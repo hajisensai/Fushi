@@ -135,6 +135,7 @@ class _ReaderCompanionPageAdapter implements ReaderCompanionPage {
   }
 
   @override
+  @writesSyncKernelTable
   Future<void> runReaderCommand(
     String action,
     Map<String, Object?> args,
@@ -183,6 +184,7 @@ class _ReaderCompanionPageAdapter implements ReaderCompanionPage {
   }
 
   @override
+  @writesSyncKernelTable
   Future<void> runAudiobookCommand(
     String action,
     Map<String, Object?> args,

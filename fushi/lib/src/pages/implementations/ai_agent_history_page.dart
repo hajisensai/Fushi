@@ -92,6 +92,7 @@ class _AiAgentHistoryPageState extends State<AiAgentHistoryPage> {
     });
   }
 
+  @writesSyncKernelTable
   Future<void> _undo(List<AiAgentActionRow> rows) async {
     final AiAgentController? controller = _controller;
     if (controller == null || _busy) return;
@@ -125,6 +126,7 @@ class _AiAgentHistoryPageState extends State<AiAgentHistoryPage> {
     await _load();
   }
 
+  @writesSyncKernelTable
   Future<void> _resume(String sessionId) async {
     final AiAgentController? controller = _controller;
     if (controller == null) return;
@@ -136,6 +138,7 @@ class _AiAgentHistoryPageState extends State<AiAgentHistoryPage> {
       row.undoPayloadJson != null && row.undoneAt == null;
 
   @override
+  @writesSyncKernelTable
   Widget build(BuildContext context) {
     return FushiPageScaffold(
       title: t.ai_agent_history_title,
@@ -150,6 +153,7 @@ class _AiAgentHistoryPageState extends State<AiAgentHistoryPage> {
   }
 
   /// [context] 必须在 [FushiPageScaffold] 正文子树之内（见 build 里的 Builder）。
+  @writesSyncKernelTable
   Widget _buildList(BuildContext context) {
     const EdgeInsets groupPadding = EdgeInsets.symmetric(horizontal: 16);
     int order = 0;
@@ -180,6 +184,7 @@ class _AiAgentHistoryPageState extends State<AiAgentHistoryPage> {
     );
   }
 
+  @writesSyncKernelTable
   Widget _sessionHeader(_SessionView session) {
     final DateTime at = DateTime.fromMillisecondsSinceEpoch(
       session.actions.last.createdAt,
@@ -216,6 +221,7 @@ class _AiAgentHistoryPageState extends State<AiAgentHistoryPage> {
     );
   }
 
+  @writesSyncKernelTable
   Widget _actionTile(AiAgentActionRow row) {
     final bool failed = row.resultCode != 'ok';
     final String status = row.undoneAt != null

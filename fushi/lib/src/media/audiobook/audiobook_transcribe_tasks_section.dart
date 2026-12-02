@@ -1,3 +1,4 @@
+import 'package:fushi_core/fushi_core.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -38,6 +39,7 @@ class AudiobookTranscribeTasksSection extends ConsumerWidget {
   final AudiobookTranscribeImportQueue? queueOverride;
 
   @override
+  @writesSyncKernelTable
   Widget build(BuildContext context, WidgetRef ref) {
     final AudiobookTranscribeImportQueue? queue =
         queueOverride ?? appQueue(ref.read(appProvider));
@@ -216,6 +218,7 @@ class AudiobookTranscribeTasksSection extends ConsumerWidget {
   /// 生产队列。与直链区同一道门：数据库没开（轻量 widget 测试 / 桩）不去拉
   /// 组装点；本机没有 ASR 的平台不建这条队列。
   /// app 持有的转录入库队列；库没就绪或本平台不支持 ASR 时为 null。
+  @writesSyncKernelTable
   static AudiobookTranscribeImportQueue? appQueue(AppModel appModel) {
     if (!appModel.isDatabaseReady || !isAsrSupported) return null;
     return appModel.audiobookTranscribeImportQueue;

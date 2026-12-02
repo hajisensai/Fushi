@@ -106,11 +106,13 @@ class AdminApi {
   final DictArchiveImporter? _dictionaryImporter;
 
   /// HTTP 入口（WebUI、`fushi_server ctl`）：按路由表分发，见 admin_wire.dart。
+  @writesSyncKernelTable
   Future<shelf.Response> handle(shelf.Request request) =>
       _table.handle(request);
 
   /// 进程内入口（远端 AI 助手的 `server.*` 操作、撤销、任务状态读数）：按端点声明
   /// 直接调同一个处理器。见 [AdminInvoke]。
+  @writesSyncKernelTable
   Future<Object?> invoke(
     OpSpec endpoint, {
     Map<String, String> pathArgs = const <String, String>{},
@@ -118,12 +120,15 @@ class AdminApi {
   }) => _table.invoke(endpoint, pathArgs: pathArgs, body: body);
 
   /// 路由表（守卫测试用）。
+  @writesSyncKernelTable
   List<CtlRoute> get routes => _table.routes;
 
   /// 登记进路由表的端点声明（守卫测试用）。
+  @writesSyncKernelTable
   Iterable<OpSpec> get endpoints => _table.endpoints;
 
   /// 路由表本身（结构守卫用）。
+  @writesSyncKernelTable
   AdminRouteTable get table => _table;
 
   /// 处理器抛的错 → 错误回包。HTTP 与进程内两个入口共用这一份映射。
@@ -168,10 +173,12 @@ class AdminApi {
     uploads: uploads,
   );
 
+  @writesSyncKernelTable
   late final AdminRouteTable _table = _buildTable();
 
   /// `/api/admin/*` 的路由表：每条端点 = 一个声明（admin_endpoints.dart）+ 处理器。
   /// 新增端点只在声明处写一次路径、在这里（或所属域的 `register`）挂一个处理器。
+  @writesSyncKernelTable
   AdminRouteTable _buildTable() {
     final AdminRouteTable t = AdminRouteTable(onError: _errorReply);
     backups.register(t);
@@ -439,6 +446,7 @@ class AdminApi {
     });
   }
 
+  @writesSyncKernelTable
   Future<CtlReply> _scrapeAiIdentify(Map<String, Object?> body) async {
     final ServerVideoScrape? scrape = ctx.host.videoScrape;
     if (scrape == null) return _err(503, 'video scrape is not running');
@@ -813,6 +821,7 @@ class AdminApi {
   ///
   /// 书 / 漫画根只认本服务端扫描时记进来源索引的书（`BookSourceIndex`）；该根从没被
   /// 扫描过（没有来源行）就没有可清理的条目。
+  @writesSyncKernelTable
   Future<CtlReply> _removeLibrary(String id, {bool purge = false}) async {
     final LibraryRootConfig? library = ctx.config.libraries
         .cast<LibraryRootConfig?>()
@@ -852,6 +861,7 @@ class AdminApi {
   }
 
   /// 库根的 force 对账（见 [_removeLibrary]）：与扫描同一份引擎实现与枚举判据。
+  @writesSyncKernelTable
   Future<LibraryPruneReport> _purgeRoot(LibraryRootConfig library) =>
       LibraryScanner(
         db: ctx.db,
@@ -859,6 +869,7 @@ class AdminApi {
         extractCovers: false,
       ).purgeRoot(library);
 
+  @writesSyncKernelTable
   CtlReply _scan(Map<String, dynamic> body) {
     final Object? raw = body['prune'];
     if (raw != null && raw is! bool) {
@@ -911,6 +922,7 @@ class AdminApi {
     });
   }
 
+  @writesSyncKernelTable
   Future<CtlReply> _putResourceIndexers(Map<String, dynamic> body) async {
     // 先整份校验（非法 → FormatException → 400），通过了才落库：不落半截。
     final ResourceIndexerUpdate update = parseResourceIndexerUpdate(
@@ -973,6 +985,7 @@ class AdminApi {
   }
 
   /// 站点变了：对正在跑的 host 立即生效（registry 换新 + 唤醒「没有可用 BT 站」暂停的订阅）。
+  @writesSyncKernelTable
   Future<void> _btSitesChanged() async =>
       ctx.host.downloads?.reloadResourceIndexers();
 
@@ -1002,6 +1015,7 @@ class AdminApi {
   /// `POST bt-sites {url, name?, domains?, enabled?, allowInsecureHttp?, parser?, cookie?}`：
   /// 先探测，认得出才保存；`domains` 省略 = 全部媒体域。带 `parser`（用户导入的
   /// 解析规则）就不自动识别，按规则验证；`cookie` 只对带规则的站点生效。
+  @writesSyncKernelTable
   Future<CtlReply> _addBtSite(Map<String, dynamic> body) async {
     final String url = (_optionalString(body, 'url') ?? '').trim();
     if (url.isEmpty) throw const FormatException('url is required');
@@ -1061,6 +1075,7 @@ class AdminApi {
   /// `PUT bt-sites/<id> {name?, domains?, enabled?, allowInsecureHttp?, url?, parser?, cookie?}`：
   /// 只改带了的字段。带非空 `url`（用户换了地址）、`parser`（空串 = 去掉规则改回
   /// 自动识别）或 `cookie` 就重新探测 / 验证，通过才保存。
+  @writesSyncKernelTable
   Future<CtlReply> _updateBtSite(String id, Map<String, dynamic> body) async {
     try {
       final BtSiteConfig current = _findBtSite(id);
@@ -1117,6 +1132,7 @@ class AdminApi {
   }
 
   /// `POST bt-sites/<id>/reprobe`：按已存地址重新检测（站点改版 / 换了分类之后用）。
+  @writesSyncKernelTable
   Future<CtlReply> _reprobeBtSite(String id) async {
     try {
       final BtSiteConfig current = _findBtSite(id);
@@ -1148,6 +1164,7 @@ class AdminApi {
     }
   }
 
+  @writesSyncKernelTable
   Future<CtlReply> _removeBtSite(String id) async {
     final bool removed = await _serialBtSites(() async {
       final List<BtSiteConfig> sites = readBtSiteConfigs(ctx.host.prefs);

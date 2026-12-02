@@ -1,6 +1,7 @@
 import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_engine/media/video/organize/video_filename_organize_service.dart'
     show VideoFilenameOrganizePlan;
+import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/video/organize/video_work_regroup.dart';
 
 import 'package:fushi/src/ops/ctl_video_organize_routes.dart';
@@ -20,6 +21,7 @@ import 'package:fushi/src/ops/op_describe_kit.dart';
 /// - 设置合集分栏 = 每个文件的手动分栏恢复成执行前
 ///   （[restoreVideoCollectionSections]）；之后又被改过的文件保留现状，报 partial /
 ///   superseded。
+@writesSyncKernelTable
 List<OpDescription> describeVideoOrganizeOps(OpDescribeKit kit) {
   OpUndo moveUndo() => opCustomUndo(
     payloadOf: (CtlCall call, Map<String, Object?> before, Object? result) =>

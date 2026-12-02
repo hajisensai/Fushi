@@ -150,12 +150,15 @@ mixin PipelineHostDownloadJobs implements HostDownloadHost {
   Future<void> cancelJob(String jobId) => requireJobsPipeline.cancelJob(jobId);
 
   @override
+  @writesSyncKernelTable
   Future<void> retryJob(String jobId) => requireJobsPipeline.retryJob(jobId);
 
   @override
+  @writesSyncKernelTable
   Future<void> resumeJob(String jobId) => requireJobsPipeline.resumeJob(jobId);
 
   @override
+  @writesSyncKernelTable
   Future<void> setJobPriority(String jobId, int priority) =>
       requireJobsPipeline.setJobPriority(jobId, priority);
 }

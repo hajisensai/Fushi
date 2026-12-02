@@ -19,6 +19,7 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fushi_anki/fushi_anki_core.dart'
     show fushiAnkiConnectCompatInstanceId;
+import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/srs/sync2/srs_host_directory.dart';
 import 'package:fushi_engine/srs/ankiconnect/srs_ankiconnect_endpoint.dart';
 import 'package:fushi_engine/srs/ankiconnect/srs_ankiconnect_handler.dart';
@@ -61,6 +62,7 @@ import 'package:fushi_engine/srs/srs_op_ledger.dart';
 
 /// 本机因作者还待确认而不替传的承袭日志的作者（[SrsSyncScheduler.heritagePending]）；模块关着时是个空集合。同步状态
 /// 页的「旧设备的数据等确认」提示行听它。单独一个 provider 是让页面测试能注入。
+@writesSyncKernelTable
 final Provider<ValueListenable<Set<String>>> srsHeritagePendingProvider =
     Provider<ValueListenable<Set<String>>>(
       (Ref ref) =>
@@ -72,6 +74,7 @@ final ValueListenable<Set<String>> _kNoHeritagePending =
     ValueNotifier<Set<String>>(const <String>{});
 
 /// 模块开着时的常驻装配（见文件头）；关着时为 null。
+@writesSyncKernelTable
 final Provider<SrsAppRuntime?>
 srsAppRuntimeProvider = Provider<SrsAppRuntime?>((Ref ref) {
   if (!ref.watch(srsModuleEnabledProvider)) return null;
@@ -159,6 +162,7 @@ srsAppRuntimeProvider = Provider<SrsAppRuntime?>((Ref ref) {
 });
 
 /// 把 [srsAppRuntimeProvider] 挂到根容器上保活（main.dart 在 initialise 之后调一次）。
+@writesSyncKernelTable
 void installSrsAppRuntime(ProviderContainer container) {
   container.listen<SrsAppRuntime?>(
     srsAppRuntimeProvider,
@@ -221,6 +225,7 @@ class SrsAppRuntime {
   final void Function() _noteSyncRoundChanged;
   final SrsProfileLinker? _profileLinker;
 
+  @writesSyncKernelTable
   late final SrsSyncScheduler sync = SrsSyncScheduler(
     readStore: _readStore,
     channels: (Future<void> Function(SyncAssetStore backend) body) =>
@@ -265,6 +270,7 @@ class SrsAppRuntime {
   /// 都在 [runExclusiveWithSync] 里跑，和常规同步、推送串行。长轮询请求本身**不**拿锁：它一挂就是 25 s，拿锁
   /// 会把常规同步挡住；它只读已解析好的会话发一个独立请求、不改共享状态（会话在锁里的 `ready` 之后才可能被
   /// 常规同步换掉，换掉时这条请求失败，走 watcher 自己的退避重连）。
+  @writesSyncKernelTable
   late final SrsInterconnectWatcher interconnectWatch = SrsInterconnectWatcher(
     // 快速通道是自动同步：开关关着时不挂长轮询（watcher 空闲重查时会再问，打开后自动恢复）。
     ready: () => runExclusiveWithSync(
@@ -282,6 +288,7 @@ class SrsAppRuntime {
 
   /// 复习同步跑某条通道时它抛了错（认证阶段或轮次里）：互联通道的就记成经 host 那一路的缺口——认证阶段的异常轮次本身
   /// 没跑到，[SrsSyncScheduler] 看不出是哪一路的错（BUG-5603）。
+  @writesSyncKernelTable
   void _noteChannelError(SyncChannel channel, Object _) {
     if (channel.isInterconnect) sync.markHostLaneGap();
   }
@@ -292,12 +299,14 @@ class SrsAppRuntime {
   /// - [cloudPush]：云盘通道（OneDrive / WebDAV / Google Drive 等，`enabledSyncChannelBackends` 里非互联的那条）。
   /// 两条各自失败退避（[SrsLocalPush]）：host 不可达时互联那条退避，不拖住云盘那条；反之亦然。
   /// 复习页开着时按最长等待批量推（[kSrsLocalPushMaxWait]，审查 S-8），离开复习页 / 进后台立即推。
+  @writesSyncKernelTable
   late final SrsLocalPush localPush = SrsLocalPush(
     push: () => _push(interconnect: true),
     batching: _reviewing,
   );
 
   /// 云盘通道那条推送（见 [localPush]）。
+  @writesSyncKernelTable
   late final SrsLocalPush cloudPush = SrsLocalPush(
     push: () => _push(interconnect: false),
     batching: _reviewing,
@@ -310,6 +319,7 @@ class SrsAppRuntime {
   static const String kCloudPushLane = 'cloud';
 
   /// 本机写了复习数据：两条推送都排上。
+  @writesSyncKernelTable
   void notifyLocalWrite() {
     localPush.trigger();
     cloudPush.trigger();
@@ -340,6 +350,7 @@ class SrsAppRuntime {
   /// 一条推送：[interconnect] 选互联那组通道（+ 本机目录）还是云盘那组。通道的启用 / 认证由
   /// `runOnAuthenticatedSyncChannels` 逐条判（与「立即同步」同一套），它也拿常规同步的互斥（反馈 XDV7Mzc2gw）。
   /// 返回这条推送是否推成（[SrsLocalPush] 的退避依据）；失败照常记日志。
+  @writesSyncKernelTable
   Future<bool> _push({required bool interconnect}) async {
     final bool leaving = interconnect
         ? _interconnectPushOnLeave
@@ -373,6 +384,7 @@ class SrsAppRuntime {
   }
 
   /// 关库前等 SRS 同步收尾（登记到 [AppModel.addDatabaseCloseQuiescer]）。
+  @writesSyncKernelTable
   late final Future<void> Function() _quiesceSync = sync.quiesce;
 
   late final SrsOptimizationScheduler optimizer = SrsOptimizationScheduler(
@@ -392,8 +404,10 @@ class SrsAppRuntime {
   SrsAnkiConnectEndpoint? _endpoint;
 
   /// 装进常规同步的通道后置步骤（卸下时按身份核对，不误卸别人装的）。
+  @writesSyncKernelTable
   late final SyncChannelPostRunHook _postRunHook = _postRun;
 
+  @writesSyncKernelTable
   Future<void> _postRun(SyncRemote backend) async {
     final SrsSync2Report? r = await sync.autoSyncWithBackend(backend);
     // 常规同步经这条通道跑通了一轮：它可达，这条通道的推送不必再等退避期满。
@@ -406,6 +420,7 @@ class SrsAppRuntime {
   /// 本机开着互联服务时，客户端经互联写进来的同步目录（host 自己不是任何一条通道的客户端，
   /// 不在这里同步，它的复习数据就到不了连它的设备、也读不到它们的）。目录身份与客户端看到的
   /// hostId 相同（host 的 hostId 就是本机设备 id）。
+  @writesSyncKernelTable
   Future<List<SrsLocalDirectory>> _localDirectories() async {
     final Directory? root = app.syncServerController.clientSyncRoot;
     if (root == null) return const <SrsLocalDirectory>[];
@@ -442,6 +457,7 @@ class SrsAppRuntime {
   }
 
   /// 已配对设备往本机 host 的 SRS 目录写了文件（只看 SRS 命名空间，书 / 视频等同步不触发）。
+  @writesSyncKernelTable
   void _onHostClientWrite(String relativePath) {
     if (srsIsHostSrsPath(relativePath)) sync.notifyLocalDirectoryWritten();
   }
@@ -485,6 +501,7 @@ class SrsAppRuntime {
     } while (_mediaRefReconcileAgain && _installed);
   }
 
+  @writesSyncKernelTable
   void install() {
     if (_installed) return;
     _installed = true;
@@ -535,6 +552,7 @@ class SrsAppRuntime {
     );
   }
 
+  @writesSyncKernelTable
   void dispose() {
     if (!_installed) return;
     _installed = false;
@@ -573,6 +591,7 @@ class SrsAppRuntime {
   }
 
   /// AnkiConnect v6 兼容端点（Fushi API 根路径）。API key 与 Fushi API 同一个偏好。
+  @writesSyncKernelTable
   SrsAnkiConnectEndpoint buildAnkiConnectEndpoint() {
     NavigatorState? navigator() => app.navigatorKey.currentState;
     return SrsAnkiConnectEndpoint(
@@ -616,6 +635,7 @@ class SrsAppRuntime {
   /// 这一轮跑遍全部通道与本机目录，是两条推送的超集：此刻排着的推送由它带上、撤掉（[SrsLocalPush.takePending]，
   /// BUG-4382）。以前排着的推送在「已同步」提示之后去抖到期又各跑一轮空同步，同步状态行在提示后继续走。这一轮
   /// 没同步成功（有错 / 抛错）就把撤掉的推送排回去，本机改动照常等推送补上。
+  @writesSyncKernelTable
   Future<SrsSyncNowResult> syncNow() {
     // 用户明说「现在就同步」：互联选路的失败退避也一并清掉。
     InterconnectSyncBackend.instance.resetResolveBackoff();
@@ -626,6 +646,7 @@ class SrsAppRuntime {
     );
   }
 
+  @writesSyncKernelTable
   void _onHomeTabChanged() {
     if (homeShellTabNotifier.value != HomeTab.srs) return;
     _maybeShowProfileConflict(tabEntry: true);
@@ -638,6 +659,7 @@ class SrsAppRuntime {
   }
 
   /// 进复习 tab：经 host 那一路有已知缺口、且不在退避 / 节流期才补跑这一路，云盘 / 文件夹只节流拉（[srsSyncOnTabEntry]）。
+  @writesSyncKernelTable
   Future<SrsTabEntrySync> _syncOnTabEntry() => srsSyncOnTabEntry(
     throttledOnly: () async =>
         !app.srsSync2MergeConfirmed || !await sync.isAutoSyncEnabled(),
@@ -669,6 +691,7 @@ class SrsAppRuntime {
   );
 
   /// 复习同步用的一组通道：[interconnect] 为真 = 互联通道（经 host 那一路），否则 = 云盘通道。
+  @writesSyncKernelTable
   SrsChannelRunner _srsChannels({required bool interconnect}) =>
       (Future<void> Function(SyncAssetStore backend) body) =>
           runOnAuthenticatedSyncChannels(
@@ -678,6 +701,7 @@ class SrsAppRuntime {
             onChannelError: _noteChannelError,
           );
 
+  @writesSyncKernelTable
   void _onReviewSessionsChanged() {
     final int now = srsActiveReviewSessions.value;
     if (now > 0) {
@@ -690,6 +714,7 @@ class SrsAppRuntime {
     }
   }
 
+  @writesSyncKernelTable
   void _onLifecycle(AppLifecycleState state) {
     if (state != AppLifecycleState.resumed) {
       optimizer.cancel();
@@ -717,6 +742,7 @@ class SrsAppRuntime {
     return state == null || state == AppLifecycleState.resumed;
   }
 
+  @writesSyncKernelTable
   void _showSyncNotice(SrsSyncNotice notice) {
     final String msg;
     switch (notice) {
@@ -768,6 +794,7 @@ class SrsAppRuntime {
   ///
   /// [_pendingConflict] 是检出那一刻的快照：之后另一台设备可能已经解决了它（采用了本机的 profile），笔记数也会变。
   /// 弹窗之前按同步位置的现状重判（[SrsSyncScheduler.recheckProfileConflict]），只问此刻仍成立的冲突、报现在的数。
+  @writesSyncKernelTable
   void _maybeShowProfileConflict({bool tabEntry = false}) {
     final SrsProfileConflict? pending = _pendingConflict;
     if (pending == null || _conflictDialogOpen) return;

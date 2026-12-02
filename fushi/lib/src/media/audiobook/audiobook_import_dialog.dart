@@ -227,6 +227,7 @@ class _AudiobookImportDialogState extends State<AudiobookImportDialog>
   // ── 构建 ────────────────────────────────────────────────────────────────────
 
   @override
+  @writesSyncKernelTable
   Widget build(BuildContext context) {
     // 2026-10 体验优化：导入 / 重新匹配进行中禁止关闭（见 buildImportPopGuard）。
     return buildImportPopGuard(
@@ -264,6 +265,7 @@ class _AudiobookImportDialogState extends State<AudiobookImportDialog>
     });
   }
 
+  @writesSyncKernelTable
   Widget _buildContent(BuildContext context) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
     if (!_existingLoaded) {
@@ -846,6 +848,7 @@ class _AudiobookImportDialogState extends State<AudiobookImportDialog>
 
   // ── 导入 ─────────────────────────────────────────────────────────────────────
 
+  @writesSyncKernelTable
   Future<void> _doImport() async {
     if (!_hasAudioSource || (!widget.audioOnly && _alignmentPath == null)) {
       // 选了音频但缺对齐文件（走到这里 [_hasAudioSource] 为真就必然是这种情形）：

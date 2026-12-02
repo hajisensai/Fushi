@@ -62,6 +62,7 @@ extension _VideoFullscreen on _VideoFushiPageState {
     systemPadding: MediaQuery.of(context).padding,
   );
 
+  @writesSyncKernelTable
   Future<void> _toggleVideoFullscreen(BuildContext context) async {
     // BUG-221: 移动端永不进 media_kit 全屏路由（横屏沉浸态即唯一形态）。统一在此单一收口
     // no-op，杜绝任何入口（双击 / 全屏按钮 / 快捷键 / 右键菜单）把移动端推进全屏路由——
@@ -96,6 +97,7 @@ extension _VideoFullscreen on _VideoFushiPageState {
   /// 只开闸：真正的尝试由 context 赋值点 [_captureVideoControlsContext] 与失败 / 缺失态
   /// 渲染事件触发，不逐帧轮询、也没有「30 帧没等到就放弃」的上限（video-36e）。两条就绪
   /// 路径（快路径直接翻真 / 慢路径 [_promoteVideoReady]）都调它，闸门去重。
+  @writesSyncKernelTable
   void _scheduleInitialFullscreenIfNeeded() {
     if (_initialFullscreen.isSettled) return;
     // 原盘会话（桌面、「播放原盘时自动全屏」开）同样在就绪后进全屏路由；退出会话时
@@ -110,12 +112,14 @@ extension _VideoFullscreen on _VideoFushiPageState {
 
   /// controls 子树 [Builder] 捕获 context 的唯一写入点：写完通知重进全屏闸门（未开闸 /
   /// 已关闸时是 no-op，同帧多次捕获合并成一次帧后尝试）。
+  @writesSyncKernelTable
   void _captureVideoControlsContext(BuildContext captured) {
     _videoControlsContext = captured;
     _initialFullscreen.notify();
   }
 
   /// 闸门的一次尝试（帧后回调里跑）：context 还没到就等下一个事件，不排下一帧。
+  @writesSyncKernelTable
   VideoInitialFullscreenStep _attemptInitialFullscreen() {
     if (!mounted) return VideoInitialFullscreenStep.settled;
     // 失败/缺失态 controls 永不建 → context 永为 null，放弃。
@@ -161,6 +165,7 @@ extension _VideoFullscreen on _VideoFushiPageState {
     unawaited(_exitVideoNativeFullscreen());
   }
 
+  @writesSyncKernelTable
   Future<void> _pushNeutralizedVideoFullscreen(BuildContext context) async {
     if (_videoFullscreenTransitioning || isFullscreen(context)) return;
     if (!context.mounted) return;
@@ -458,6 +463,7 @@ extension _VideoFullscreen on _VideoFushiPageState {
     if (route != null && route.isCurrent) route.navigator?.pop();
   }
 
+  @writesSyncKernelTable
   Widget _buildFullscreenButton({required bool desktop}) {
     // BUG-221: 移动端不提供全屏按钮。移动端视频沉浸（[_applyVideoOrientationLock] +
     // [_applyVideoImmersiveMode]），画面已占满，「全屏」无额外语义；进 media_kit 全屏路由

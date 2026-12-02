@@ -7,7 +7,8 @@ import 'package:fushi/src/diagnostics/lookup_perf_trace.dart';
 import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
-import 'package:fushi_core/fushi_core.dart' show kStatSourceBook;
+import 'package:fushi_core/fushi_core.dart'
+    show kStatSourceBook, writesSyncKernelTable;
 import 'package:fushi_dictionary/fushi_dictionary.dart';
 import 'package:fushi/src/media/media_item.dart';
 import 'package:fushi/src/mining/after_mining_popup_action.dart';
@@ -104,6 +105,7 @@ abstract class BaseSourcePageState<T extends BaseSourcePage>
   void notifyPopupBodyWebViewChanged() => _popup.bodyStaticLayer.bodyChanged();
 
   @override
+  @writesSyncKernelTable
   void initState() {
     super.initState();
     _popup.bodyStaticLayer.resolveBody = () => popupBodyWebViewId;
@@ -336,6 +338,7 @@ abstract class BaseSourcePageState<T extends BaseSourcePage>
 
   /// Handles leaving a source page. All sources should
   /// use this and wrap their [build] function with a [PopScope].
+  @writesSyncKernelTable
   Future<bool> onWillPop() async {
     final bool isSourceReview =
         SourceReviewScope.read(context)?.isReview ?? false;
@@ -374,6 +377,7 @@ abstract class BaseSourcePageState<T extends BaseSourcePage>
     return true;
   }
 
+  @writesSyncKernelTable
   Future<bool> _closeForSourceReturn() async {
     if (!mounted) return true;
     final ModalRoute<dynamic>? route = ModalRoute.of(context);

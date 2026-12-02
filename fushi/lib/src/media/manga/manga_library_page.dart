@@ -17,6 +17,7 @@ import 'package:fushi/src/pages/implementations/media_library_shell.dart';
 import 'package:fushi/src/pages/implementations/media_server/user_media_servers_view.dart';
 import 'package:fushi/src/pages/implementations/reader_fushi_history_page.dart';
 import 'package:fushi/i18n/strings.g.dart';
+import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/discovery/discovery_models.dart';
 
 /// 顶层漫画库页：书架 / 发现 / 来源 / 扩展 / 导入。
@@ -47,6 +48,7 @@ class MangaLibraryPage extends ConsumerWidget {
   ];
 
   @override
+  @writesSyncKernelTable
   Widget build(BuildContext context, WidgetRef ref) {
     // 平台常量先短路：有内置发现源的平台不订阅 appModel，行为与原来一致。
     final bool builtInDiscover =

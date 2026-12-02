@@ -3,7 +3,8 @@ import 'dart:typed_data';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fushi_audio/fushi_audio.dart' show Bookmark;
-import 'package:fushi_core/fushi_core.dart' show BookFormat, EpubBookRow;
+import 'package:fushi_core/fushi_core.dart'
+    show BookFormat, EpubBookRow, writesSyncKernelTable;
 import 'package:fushi_dictionary/fushi_dictionary.dart' show JapaneseLanguage;
 import 'package:fushi_web_core/fushi_web_core.dart';
 import 'package:material_ui/material_ui.dart';
@@ -166,6 +167,7 @@ class WebNovelPreviewDialog extends StatelessWidget {
 /// 「存进书架」要用换之前的原页——下一章 / 目录链接都在原页里）。
 ///
 /// 返回 false = 这一页没识别到正文（调用方已提示）或用户取消。
+@writesSyncKernelTable
 Future<bool> readWebNovelPageInFushi({
   required BuildContext context,
   required WidgetRef ref,

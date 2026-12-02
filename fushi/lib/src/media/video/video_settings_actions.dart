@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/foundation.dart' show ValueListenable;
+import 'package:fushi_core/fushi_core.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/utils/components/fushi_dialog_color_picker.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
@@ -57,6 +58,7 @@ bool videoHostVisible(SettingsContext context) =>
 /// 刮削运行期偏好（AniDB 客户端身份 / TMDB key / 刮削语言）的统一写穿：落
 /// prefsRepo 后重建下载流水线的刮削快照，下一次刮削即用新值。视频·媒体库
 /// （刮削语言）与在线服务（AniDB / TMDB 凭据）两个分区共用。
+@writesSyncKernelTable
 Future<void> commitVideoMetadataRuntimePreference(
   SettingsContext settingsContext,
   String key,

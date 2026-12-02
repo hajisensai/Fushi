@@ -72,6 +72,10 @@ bool _hasMark(Element element) =>
     (element is PropertyAccessorElement &&
         element.variable.metadata.annotations.any(_isMarkAnnotation));
 
+/// [element] 自己的声明上带「写内核表」标注（不看被它覆盖的超类成员）。
+bool ownsKernelWriteMark(Element? element) =>
+    element is ExecutableElement && _hasMark(element);
+
 /// [element]（被引用的方法 / 函数 / getter / setter / 构造函数，字段与顶层变量经它们的
 /// 隐式 getter / setter）是否带「写内核表」标注。类成员连同
 /// 它在超类型里同名的被覆盖成员一起看：子类覆盖了带标注的 DAO 却没标，引用子类成员
@@ -204,11 +208,92 @@ class StringEvaluator {
 
   String evaluate(Expression e) => _evaluate(e, <Element>{});
 
-  String _evaluate(Expression e, Set<Element> seen) {
+  /// 字符串 [e] 里插值引用的 for-in 循环变量迭代的是字符串常量清单（集合字面量，或
+  /// `const` 的 `List<String>` / `Set<String>` 变量）时，把循环变量逐个换成清单里的值求值，
+  /// 返回每种取值下的结果；没有这种循环变量返回 null。只展开一个循环变量（多个时
+  /// 返回 null，按求不出算）。
+  List<String>? evaluateOverLoopValues(Expression e) {
+    final _LoopVariables finder = _LoopVariables();
+    e.accept(finder);
+    final Map<Element, List<String>> loops = <Element, List<String>>{};
+    for (final SimpleIdentifier id in finder.identifiers) {
+      final Element? element = id.element;
+      if (element is! LocalVariableElement || loops.containsKey(element)) {
+        continue;
+      }
+      final List<String>? values = _loopValues(id, element);
+      if (values != null) loops[element] = values;
+    }
+    if (loops.length != 1) return null;
+    final MapEntry<Element, List<String>> loop = loops.entries.single;
+    return <String>[
+      for (final String v in loop.value)
+        _evaluate(e, <Element>{}, <Element, String>{loop.key: v}),
+    ];
+  }
+
+  /// [variable] 是 for-in 循环变量、迭代字符串常量清单时返回清单里的值。
+  static List<String>? _loopValues(AstNode at, LocalVariableElement variable) {
+    for (AstNode? n = at.parent; n != null; n = n.parent) {
+      final ForLoopParts? parts = n is ForLoop ? n.forLoopParts : null;
+      if (parts is! ForEachPartsWithDeclaration ||
+          parts.loopVariable.declaredFragment?.element != variable) {
+        continue;
+      }
+      return _stringConstants(parts.iterable);
+    }
+    return null;
+  }
+
+  static List<String>? _stringConstants(Expression iterable) {
+    final Expression e = iterable.unParenthesized;
+    if (e is TypedLiteral) {
+      final List<CollectionElement> elements = switch (e) {
+        ListLiteral(:final NodeList<CollectionElement> elements) => elements,
+        SetOrMapLiteral(:final NodeList<CollectionElement> elements) =>
+          elements,
+      };
+      final List<String> out = <String>[];
+      for (final CollectionElement c in elements) {
+        if (c is! SimpleStringLiteral) return null;
+        out.add(c.value.toLowerCase());
+      }
+      return out;
+    }
+    final Element? element = switch (e) {
+      SimpleIdentifier() => e.element,
+      PrefixedIdentifier() => e.element,
+      PropertyAccess() => e.propertyName.element,
+      _ => null,
+    };
+    final Element? variable = element is PropertyAccessorElement
+        ? element.variable
+        : element;
+    if (variable is! VariableElement || !variable.isConst) return null;
+    final DartObject? value = variable.computeConstantValue();
+    final List<DartObject>? items =
+        value?.toListValue() ?? value?.toSetValue()?.toList();
+    if (items == null) return null;
+    final List<String> out = <String>[];
+    for (final DartObject item in items) {
+      final String? v = item.toStringValue();
+      if (v == null) return null;
+      out.add(v.toLowerCase());
+    }
+    return out;
+  }
+
+  String _evaluate(
+    Expression e,
+    Set<Element> seen, [
+    Map<Element, String> overrides = const <Element, String>{},
+  ]) {
     final Expression node = e.unParenthesized;
     if (node is SimpleStringLiteral) return node.value.toLowerCase();
     if (node is AdjacentStrings) {
-      return node.strings.map((StringLiteral s) => _evaluate(s, seen)).join();
+      return node.strings
+          .map((StringLiteral s) => _evaluate(s, seen, overrides))
+          .join();
     }
     if (node is StringInterpolation) {
       final StringBuffer out = StringBuffer();
@@ -216,7 +301,7 @@ class StringEvaluator {
         if (part is InterpolationString) {
           out.write(part.value.toLowerCase());
         } else if (part is InterpolationExpression) {
-          out.write(_evaluate(part.expression, seen));
+          out.write(_evaluate(part.expression, seen, overrides));
         }
       }
       return out.toString();
@@ -224,8 +309,8 @@ class StringEvaluator {
     if (node is BinaryExpression &&
         node.operator.type == TokenType.PLUS &&
         _isStringType(node.staticType)) {
-      return _evaluate(node.leftOperand, seen) +
-          _evaluate(node.rightOperand, seen);
+      return _evaluate(node.leftOperand, seen, overrides) +
+          _evaluate(node.rightOperand, seen, overrides);
     }
     final Element? element = switch (node) {
       SimpleIdentifier() => node.element,
@@ -236,12 +321,14 @@ class StringEvaluator {
     final Element? variable = element is PropertyAccessorElement
         ? element.variable
         : element;
+    final String? overridden = overrides[variable];
+    if (overridden != null) return overridden;
     if (variable is VariableElement) {
       final String? constant = variable.computeConstantValue()?.toStringValue();
       if (constant != null) return constant.toLowerCase();
       final Expression? init = _initializers[variable];
       if (init != null && seen.add(variable)) {
-        final String value = _evaluate(init, seen);
+        final String value = _evaluate(init, seen, overrides);
         seen.remove(variable);
         return value;
       }
@@ -323,4 +410,239 @@ bool _spells(String text, String table) {
     if (boundary && best(s, 0) >= need) return true;
   }
   return false;
+}
+
+/// [element] 声明在标注规则管着的包里（[BackupMergeKernelTables.markedPackages]：
+/// fushi_core、fushi_engine、应用本体）。这些包里写内核表的声明都必须带
+/// `@writesSyncKernelTable`，被调函数的体归标注规则查。
+bool isMarkedScopeElement(Element element) {
+  final String? uri = element.library?.uri.toString();
+  if (uri == null) return false;
+  return BackupMergeKernelTables.markedPackages.any(uri.startsWith);
+}
+
+/// drift 写入口：数据库 / batch 上第一个实参是要写的表（`into(t)`、`update(t)`、
+/// `delete(t)`、`batch.insert(t, …)`……），以及表对象自己的写成员（`t.insertOne(…)`、
+/// `t.deleteWhere(…)`……，drift 的 `TableStatements` 扩展）。
+const Set<String> driftTableWriteCalls = <String>{
+  'into',
+  'update',
+  'delete',
+  'insert',
+  'insertAll',
+  'insertOne',
+  'insertAllOnConflictUpdate',
+  'insertOnConflictUpdate',
+  'insertReturning',
+  'insertReturningOrNull',
+  'replace',
+  'replaceAll',
+  'deleteWhere',
+  'deleteAll',
+};
+
+/// [type] 是**没说是哪张表**的 drift 表类型：`Table` / `TableInfo<…>` /
+/// `ResultSetImplementation<…>` 这类 drift 自己的泛型表接口（或以它们为上界的类型
+/// 形参），不是某张具体表生成的 `$<名>Table`。拿它写，目标表在运行时才定。
+bool isUnnamedDriftTable(DartType? type) {
+  if (type is TypeParameterType) return isUnnamedDriftTable(type.bound);
+  if (type is! InterfaceType) return false;
+  if (!_isDriftElement(type.element)) return false;
+  return <InterfaceType>[
+    type,
+    ...type.element.allSupertypes,
+  ].any((InterfaceType t) => _driftTableInterfaces.contains(t.element.name));
+}
+
+const Set<String> _driftTableInterfaces = <String>{
+  'Table',
+  'TableInfo',
+  'ResultSetImplementation',
+  'HasResultSet',
+};
+
+/// [type] 是元素类型为 drift 只读结果集接口（`ResultSetImplementation` / `HasResultSet`，
+/// 不是 `TableInfo` / `Table`）的集合：drift 的写入口（`into` / `update` / `delete` /
+/// `batch.*`）只收 `TableInfo`，装在这种集合里的表只能拿来读（`tableUpdates`、
+/// `readsFrom`、取表名）。
+bool isReadOnlyResultSetCollection(DartType? type) {
+  if (type is! InterfaceType || type.typeArguments.length != 1) return false;
+  final DartType element = type.typeArguments.single;
+  return element is InterfaceType &&
+      _isDriftElement(element.element) &&
+      _readOnlyResultSets.contains(element.element.name);
+}
+
+const Set<String> _readOnlyResultSets = <String>{
+  'ResultSetImplementation',
+  'HasResultSet',
+};
+
+bool _isDriftElement(Element element) =>
+    element.library?.uri.toString().startsWith('package:drift/') ?? false;
+
+/// [node] 交给了 drift 写入口当目标表：写入口的第一个位置实参，或写成员的接收者。
+bool isDriftTableWriteTarget(Expression node) {
+  AstNode child = node;
+  AstNode? parent = node.parent;
+  while (parent is ParenthesizedExpression) {
+    child = parent;
+    parent = parent.parent;
+  }
+  if (parent is MethodInvocation && identical(parent.target, child)) {
+    return driftTableWriteCalls.contains(parent.methodName.name);
+  }
+  if (parent is ArgumentList) {
+    final AstNode? call = parent.parent;
+    return call is MethodInvocation &&
+        driftTableWriteCalls.contains(call.methodName.name) &&
+        parent.arguments.isNotEmpty &&
+        identical(parent.arguments.first, child);
+  }
+  return false;
+}
+
+/// 没说是哪张表的 [node] 能不能在本单元里收窄成具体的表：它引用的 for-in 循环变量迭代
+/// 的是集合字面量（`for (final TableInfo t in <TableInfo>[a, b])`），或 `final` 局部
+/// 变量的初始化式直接是具体表。收窄得出时返回那组表达式（其中的内核表对象由集合字面量 /
+/// 初始化式自己按写入算过），收窄不出返回 null。
+List<Expression>? narrowedTableCandidates(Expression node) {
+  final Expression e = node.unParenthesized;
+  if (e is! SimpleIdentifier) return null;
+  final Element? element = e.element;
+  if (element is! LocalVariableElement) return null;
+  final AstNode root = e.root;
+  if (root is! CompilationUnit) return null;
+  final _TableSource finder = _TableSource(element);
+  root.accept(finder);
+  final Expression? source = finder.source;
+  if (source == null) return null;
+  final Expression s = source.unParenthesized;
+  if (finder.isLoop) {
+    final List<CollectionElement> elements = switch (s) {
+      ListLiteral(:final NodeList<CollectionElement> elements) => elements,
+      SetOrMapLiteral(:final NodeList<CollectionElement> elements) => elements,
+      _ => const <CollectionElement>[],
+    };
+    if (s is! TypedLiteral) return null;
+    final List<Expression> out = <Expression>[];
+    for (final CollectionElement c in elements) {
+      if (c is! Expression || isUnnamedDriftTable(c.staticType)) return null;
+      out.add(c);
+    }
+    return out;
+  }
+  return isUnnamedDriftTable(s.staticType) ? null : <Expression>[s];
+}
+
+class _TableSource extends CodeVisitor {
+  _TableSource(this.variable);
+
+  final LocalVariableElement variable;
+  Expression? source;
+  bool isLoop = false;
+
+  @override
+  void visitForEachPartsWithDeclaration(ForEachPartsWithDeclaration node) {
+    if (node.loopVariable.declaredFragment?.element == variable) {
+      source = node.iterable;
+      isLoop = true;
+    }
+    super.visitForEachPartsWithDeclaration(node);
+  }
+
+  @override
+  void visitVariableDeclaration(VariableDeclaration node) {
+    final Expression? init = node.initializer;
+    if (init != null &&
+        node.isFinal &&
+        node.declaredFragment?.element == variable) {
+      source = init;
+    }
+    super.visitVariableDeclaration(node);
+  }
+}
+
+/// [node] 是一次动态调用 / 取值（接收者静态类型是 `dynamic`），成员名与导入闭包里某个带
+/// `@writesSyncKernelTable` 的成员同名（[markedMemberNamesVisibleFrom]，只在真遇到动态
+/// 调用时才算）时返回该名字。动态调用拿不到被调声明，只能按「可能调到写内核表的成员」算。
+String? dynamicCallToMarkedName(AstNode node) {
+  final (Expression? target, String? name) = switch (node) {
+    MethodInvocation(
+      :final Expression? target,
+      :final SimpleIdentifier methodName,
+    ) =>
+      (target, methodName.name),
+    PropertyAccess(
+      :final Expression? target,
+      :final SimpleIdentifier propertyName,
+    ) =>
+      (target, propertyName.name),
+    PrefixedIdentifier(
+      :final SimpleIdentifier prefix,
+      :final SimpleIdentifier identifier,
+    ) =>
+      (prefix, identifier.name),
+    _ => (null, null),
+  };
+  if (target == null || name == null) return null;
+  if (target.staticType is! DynamicType) return null;
+  final AstNode root = node.root;
+  if (root is! CompilationUnit) return null;
+  return markedMemberNamesVisibleFrom(root).contains(name) ? name : null;
+}
+
+/// [unit] 自己与它（经 fushi 各包）导入闭包里 [isMarkedScopeElement] 各库中带
+/// `@writesSyncKernelTable` 的类成员名（方法、getter、setter）。动态调用按它判
+/// （[dynamicCallToMarkedName]）。
+Set<String> markedMemberNamesVisibleFrom(CompilationUnit unit) {
+  final LibraryElement? library = unit.declaredFragment?.element;
+  if (library == null) return const <String>{};
+  final Set<String>? cached = _markedNames[library];
+  if (cached != null) return cached;
+  final Set<String> names = <String>{};
+  final Set<LibraryElement> seen = <LibraryElement>{library};
+  final List<LibraryElement> queue = <LibraryElement>[library];
+  while (queue.isNotEmpty) {
+    final LibraryElement l = queue.removeLast();
+    for (final ClassElement c in l.classes) {
+      _collectMarked(c, names);
+    }
+    for (final MixinElement m in l.mixins) {
+      _collectMarked(m, names);
+    }
+    for (final LibraryFragment f in l.fragments) {
+      for (final LibraryElement i in f.importedLibraries) {
+        if (isMarkedScopeElement(i) && seen.add(i)) queue.add(i);
+      }
+    }
+    for (final LibraryElement e in l.exportedLibraries) {
+      if (isMarkedScopeElement(e) && seen.add(e)) queue.add(e);
+    }
+  }
+  return _markedNames[library] = names;
+}
+
+final Expando<Set<String>> _markedNames = Expando<Set<String>>();
+
+void _collectMarked(InterfaceElement c, Set<String> names) {
+  for (final ExecutableElement m in <ExecutableElement>[
+    ...c.methods,
+    ...c.getters,
+    ...c.setters,
+  ]) {
+    final String? name = m.name;
+    if (name != null && marksKernelWrite(m)) names.add(name);
+  }
+}
+
+/// 字符串表达式里插值 / 拼接引用到的标识符。
+class _LoopVariables extends CodeVisitor {
+  final List<SimpleIdentifier> identifiers = <SimpleIdentifier>[];
+
+  @override
+  void visitSimpleIdentifier(SimpleIdentifier node) {
+    identifiers.add(node);
+    super.visitSimpleIdentifier(node);
+  }
 }

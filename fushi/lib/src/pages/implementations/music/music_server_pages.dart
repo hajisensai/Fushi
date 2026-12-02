@@ -7,7 +7,8 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:fushi_core/fushi_core.dart' show FushiDatabase;
+import 'package:fushi_core/fushi_core.dart'
+    show FushiDatabase, writesSyncKernelTable;
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi_engine/media/music/apple_music/apple_music_token_source.dart'
     show AppleMusicUnavailableException;
@@ -1420,6 +1421,7 @@ class _MusicServerAlbumPageState extends ConsumerState<MusicServerAlbumPage> {
   }
 
   @override
+  @writesSyncKernelTable
   Widget build(BuildContext context) => MusicViewStyleBuilder(
     kind: MusicViewKind.tracks,
     fallback: MusicViewStyle.list,
@@ -1427,6 +1429,7 @@ class _MusicServerAlbumPageState extends ConsumerState<MusicServerAlbumPage> {
   );
 
   /// [style]：曲目区排成单列曲目行（原有）或多列封面色块。
+  @writesSyncKernelTable
   Widget _buildPage(BuildContext context, MusicViewStyle style) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
     final MusicServerAlbum album = widget.album;
@@ -1921,6 +1924,7 @@ class MusicServerTrackTile extends StatelessWidget {
   final FushiCoverBlockSize? block;
 
   @override
+  @writesSyncKernelTable
   Widget build(BuildContext context) {
     final MusicServerTrack track = tracks[index];
     final String subtitle = <String>[
@@ -2406,6 +2410,7 @@ class _MusicServerPlaylistsViewState extends State<MusicServerPlaylistsView> {
 /// 移出本机音乐库、加入本地歌单（v149，[musicServerTrackLibraryActions]）。Apple Music 走
 /// 自己的菜单（[appleMusicTrackMenu]），不能改歌单的来源回 null（由
 /// [musicServerTrackLibraryMenu] 出入库菜单）。
+@writesSyncKernelTable
 MusicItemMenu? musicServerTrackMenu(
   BuildContext context,
   MusicServerBrowser browser,

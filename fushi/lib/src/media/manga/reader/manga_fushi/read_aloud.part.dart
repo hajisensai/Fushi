@@ -112,6 +112,7 @@ class _MangaReadAloudSupport implements MangaReadAloudHost {
   }
 
   @override
+  @writesSyncKernelTable
   Future<void> show(int pageIndex, List<int> blocks) async {
     _speaking = blocks.isEmpty ? null : (pageIndex, blocks);
     if (!_s.mounted) return;

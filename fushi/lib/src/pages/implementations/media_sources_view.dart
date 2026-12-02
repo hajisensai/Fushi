@@ -509,6 +509,7 @@ class MediaSourcesViewState extends ConsumerState<MediaSourcesView>
   }
 
   @override
+  @writesSyncKernelTable
   Widget build(BuildContext context) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
     final Widget body = widget.presentation == MediaSourcesPresentation.blocks
@@ -517,6 +518,7 @@ class MediaSourcesViewState extends ConsumerState<MediaSourcesView>
     return widget.scrollable ? SingleChildScrollView(child: body) : body;
   }
 
+  @writesSyncKernelTable
   Widget _buildBody(FushiDesignTokens tokens) {
     final List<SourceLibraryRow>? rows = _rows;
     final bool? interconnectEnabled = _interconnectEnabled;
@@ -549,6 +551,7 @@ class MediaSourcesViewState extends ConsumerState<MediaSourcesView>
   }
 
   /// 色块呈现（导入稿 v2 来源区）：列数按真实宽度断点取（3 / 2 / 1）。
+  @writesSyncKernelTable
   Widget _buildBlocks() {
     final List<SourceLibraryRow>? rows = _rows;
     final bool? interconnectEnabled = _interconnectEnabled;
@@ -624,6 +627,7 @@ class MediaSourcesViewState extends ConsumerState<MediaSourcesView>
   /// Cupertino 主题下的导入页来源区（方案 A）：与色块同一份 [_blockDataFor]、同一组
   /// 动作，只交出数据，由外层 Apple 导入布局经 [AppleImportScope] 决定组放在哪一栏
   /// （macOS 档宽窗双栏）；没有外层布局时按单栏自己画。
+  @writesSyncKernelTable
   Widget _buildApple(BuildContext context) {
     final List<SourceLibraryRow>? rows = _rows;
     final bool? interconnectEnabled = _interconnectEnabled;
@@ -674,6 +678,7 @@ class MediaSourcesViewState extends ConsumerState<MediaSourcesView>
 
   /// 一个扫描根在色块上的数据：与列表行（[_buildRow] / [_buildStatusLine]）
   /// 同一批字段、同一组动作。
+  @writesSyncKernelTable
   ImportSourceBlockData _blockDataFor(SourceLibraryRow row) {
     final bool isVideo = _ui.videoScrape;
     final bool scanning =
@@ -757,6 +762,7 @@ class MediaSourcesViewState extends ConsumerState<MediaSourcesView>
     );
   }
 
+  @writesSyncKernelTable
   Widget _buildFolderRows(
     FushiDesignTokens tokens,
     List<SourceLibraryRow> rows,
@@ -854,6 +860,7 @@ class MediaSourcesViewState extends ConsumerState<MediaSourcesView>
   /// 一个扫描根的分段行（M3E）：行首形状图标、名称 / 位置 / 状态三行，行尾只留
   /// 高频动作（重新扫描；视频另有刮削与刮削设置）+「⋯」菜单（改名、诊断包、
   /// 打开文件夹、移除）。扫描 / 刮削进行中行底亮波浪进度。
+  @writesSyncKernelTable
   Widget _buildRow(FushiDesignTokens tokens, SourceLibraryRow row) {
     final ThemeData theme = Theme.of(context);
     final ColorScheme cs = theme.colorScheme;
@@ -1067,6 +1074,7 @@ class MediaSourcesViewState extends ConsumerState<MediaSourcesView>
 
   /// 一个扫描根的「⋯」菜单清单：列表行（[_buildRow]）与色块（[_blockDataFor]）
   /// 共用这一份，菜单项与可用条件只写一次。
+  @writesSyncKernelTable
   List<_SourceRowMenuAction> _menuActionsFor(
     SourceLibraryRow row, {
     required bool busy,
@@ -1323,6 +1331,7 @@ class MediaSourcesViewState extends ConsumerState<MediaSourcesView>
   /// 添加来源：让用户选本地文件夹或网络来源（各域可选的传输见 [_networkTransports]）。
   ///
   /// 公开给外层的唯一动作入口（对话框页脚 / 页面页头按钮都调它）。
+  @writesSyncKernelTable
   Future<void> addSource() async {
     if (isBusy) return;
     // 游戏来源只收本地文件夹（exe 要在本机拉起），不给本地 / 网络二选一。
@@ -1364,6 +1373,7 @@ class MediaSourcesViewState extends ConsumerState<MediaSourcesView>
   /// 「导入文件夹」统一入口：先问去向（设为常驻来源 / 仅导入这一次），再分发到
   /// [addLocalFolder] / [importLocalFolderOnce]。各媒体域的快速导入区共用同一个
   /// 对话框，仅「设为常驻来源」的提示语按 [MediaSourcesView.mediaKind] 说本域的话。
+  @writesSyncKernelTable
   Future<void> importFolder() async {
     if (isBusy) return;
     final String asSourceHint =
@@ -1400,6 +1410,7 @@ class MediaSourcesViewState extends ConsumerState<MediaSourcesView>
 
   /// 视频域选中的若是音频 CD（只有 `.cda` 快捷方式），抓轨后按「仅此一次」导入，
   /// 不登记常驻来源（BUG-3312）。返回 true 表示已接管，调用方就此结束。
+  @writesSyncKernelTable
   Future<bool> _importedAsAudioCd(String picked) async {
     if (!_ui.audioCdImport) return false;
     final bool handled = await _whileTempSourceScans(
@@ -1438,6 +1449,7 @@ class MediaSourcesViewState extends ConsumerState<MediaSourcesView>
   ///
   /// 公开：除 [addSource] 的本地分支外，「导入」视图快速导入区的「导入文件夹 →
   /// 设为常驻来源」也直接调它，跳过对话框里那层本地/网络二选一。
+  @writesSyncKernelTable
   Future<void> addLocalFolder() async {
     // 扫描根是**长期存储并反复复扫**的路径，必须是 `dart:io` 真读得动的绝对路径：
     // 安卓上裸 `getDirectoryPath()` 只是把 tree URI 拼成路径串（映射不出 volume 时
@@ -1508,6 +1520,7 @@ class MediaSourcesViewState extends ConsumerState<MediaSourcesView>
   /// 这样一次性批量导入不需要第二套导入实现：导入管线只有 scanner 一份，
   /// 去重（[DuplicatePolicy.skip]）、字幕/音频 sidecar 关联等行为与来源扫描
   /// 逐字一致。
+  @writesSyncKernelTable
   Future<void> importLocalFolderOnce() async {
     if (isBusy) return;
     final ({String path, String? bookmark})? pick = await _pickSourceFolder(
@@ -1546,6 +1559,7 @@ class MediaSourcesViewState extends ConsumerState<MediaSourcesView>
   /// （[importFromInbox]）共用，两处的忙态、成功 / 失败提示与有声书摘要逐字一致。
   ///
   /// 返回扫描摘要；扫描抛出时异常照常上抛（不会返回 null 以外的「成功」）。
+  @writesSyncKernelTable
   Future<SourceScanSummary?> _runOneShotFolderImport({
     required String path,
     required String? bookmark,
@@ -1593,6 +1607,7 @@ class MediaSourcesViewState extends ConsumerState<MediaSourcesView>
 
   /// iOS「文件」App 收件箱导入（拍板台 nLXhu0d7gV，见 `import_inbox.dart`），走与「导入
   /// 文件夹（仅此一次）」同一条管线。收件箱是空的（且没有待续导的批次）时告诉用户往哪放。
+  @writesSyncKernelTable
   Future<void> importFromInbox() async {
     // 同步检查并置忙（中间没有 await），重入被挡在这里。
     if (isBusy) return;
@@ -1669,6 +1684,7 @@ class MediaSourcesViewState extends ConsumerState<MediaSourcesView>
 
   /// 书 / 漫画：导入器把内容复制进书库，直接对收件箱子目录原地扫描，原件留给用户在
   /// 「文件」App 里处置（见 [ImportInbox.movesIntoDataRoot]）。
+  @writesSyncKernelTable
   Future<void> _importInboxInPlace(String folder) async {
     final Directory inbox = await AppPaths.importInboxDirectory();
     await ImportInbox.ensureKindFolders(inbox);
@@ -1693,6 +1709,7 @@ class MediaSourcesViewState extends ConsumerState<MediaSourcesView>
   /// 视频：库条目原地引用文件，先把文件移进数据根内的批次目录再扫。上次没导入成功的
   /// 批次（扫描报错 / 抛出、扫描途中 app 被杀）先续导，文件不会卡在「文件」App 看不见、
   /// 库里也没有的地方。批次一旦移走就扫到底，不因页面卸载半途返回。
+  @writesSyncKernelTable
   Future<void> _importInboxIntoDataRoot(String folder) async {
     final Directory inbox = await AppPaths.importInboxDirectory();
     await ImportInbox.ensureKindFolders(inbox);
@@ -1750,6 +1767,7 @@ class MediaSourcesViewState extends ConsumerState<MediaSourcesView>
 
   /// 书籍来源扫描的转录端口（反馈 z398R0ndAw）：书配上了有声书音频却没有字幕时排
   /// 转录。只有书籍来源要，其余种类显式 null。
+  @writesSyncKernelTable
   BookAudiobookTranscribePort? get _bookTranscribePort =>
       _ui.bookAudiobooks ? _appModel.folderImportTranscribePort : null;
 
@@ -1842,6 +1860,7 @@ class MediaSourcesViewState extends ConsumerState<MediaSourcesView>
 
   /// 直接打开网络来源表单（导入面「网络共享」方式块，IM7：不先弹本地 / 网络
   /// 二选一）。本域没有网络传输（游戏）时不做任何事。
+  @writesSyncKernelTable
   Future<void> addNetworkSource() async {
     if (isBusy || _networkTransports.isEmpty) return;
     await _addNetworkSource();
@@ -1849,6 +1868,7 @@ class MediaSourcesViewState extends ConsumerState<MediaSourcesView>
 
   /// 添加网络来源：弹连接表单（transport 集按域收窄，见 [_networkTransports]）
   /// → 落库连接参数 + 单独存凭据 → 立即扫描。
+  @writesSyncKernelTable
   Future<void> _addNetworkSource() async {
     final List<String> transports = _networkTransports;
     final _NetworkSourceResult? result =
@@ -1919,6 +1939,7 @@ class MediaSourcesViewState extends ConsumerState<MediaSourcesView>
   /// 解散合集（库页多选删除合集卡、合集详情删除）会留下按合集名的墓碑，普通重扫
   /// 据此不再自动归组（BUG-1739）。整批解散后系列就永久散成单集、重扫也救不回来，
   /// 而界面上看不到这层状态——这里是唯一的显式出路（BUG-3654）。
+  @writesSyncKernelTable
   Future<void> _restoreAutomaticGrouping(SourceLibraryRow row) async {
     final bool confirmed = await showFushiConfirmDialog(
       context: context,
@@ -1932,6 +1953,7 @@ class MediaSourcesViewState extends ConsumerState<MediaSourcesView>
 
   /// 重新扫描一个来源：行级 loading → scanner.scan（内部吞异常写 lastScanError）→
   /// 重读该行刷新统计/时间/错误。
+  @writesSyncKernelTable
   Future<void> _rescan(
     SourceLibraryRow row, {
     bool restoreDissolvedGroups = false,
@@ -2065,6 +2087,7 @@ class MediaSourcesViewState extends ConsumerState<MediaSourcesView>
     await _load();
   }
 
+  @writesSyncKernelTable
   Future<void> _openVideoScrapeSettings(SourceLibraryRow row) async {
     if (!_ui.videoScrape || isBusy) {
       return;
@@ -2123,6 +2146,7 @@ class MediaSourcesViewState extends ConsumerState<MediaSourcesView>
   /// [_rescan] 在 [isBusy] 时直接返回；设置对话框开着的期间另一条扫描 / 刮削可能已经
   /// 开始。此时若照写模式就会重新落进「模式已变、归组没跟」的状态，所以忙时**不改
   /// 模式**并提示用户稍后再改，保证模式只在能立即重扫时才变。
+  @writesSyncKernelTable
   Future<void> applyVideoGroupingMode(
     SourceLibraryRow row,
     String groupingMode,
@@ -2309,6 +2333,7 @@ class MediaSourcesViewState extends ConsumerState<MediaSourcesView>
     await _load();
   }
 
+  @writesSyncKernelTable
   Future<void> _remove(SourceLibraryRow row) async {
     // BUG-2755：视频来源可能还挂着下载订阅 / 未整理完的下载任务。FK 删来源时只会
     // 把它们的目标来源静默清空，订阅从此每轮失败、在途任务整理时报来源不存在，

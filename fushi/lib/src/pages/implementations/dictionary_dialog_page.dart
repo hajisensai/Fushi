@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart' show ValueListenable;
+import 'package:fushi_core/fushi_core.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart'
     show
@@ -978,6 +979,7 @@ class _DictionaryDialogPageState extends BasePageState {
   }
 
   @override
+  @writesSyncKernelTable
   Widget build(BuildContext context) {
     // Apple（玻璃）设计系统（iOS 26 / macOS 26）把导入 / 更新 / 清空
     // 放进标题栏动作，不再在内容层铺一排 MD3 tonal 按钮——iOS 的「添加」类动作
@@ -1043,6 +1045,7 @@ class _DictionaryDialogPageState extends BasePageState {
 
   /// 宽屏两栏：左列表（独立滚动）+ 右详情侧板（独立滚动）；多选态的批量栏
   /// 钉在左列底部。
+  @writesSyncKernelTable
   Widget _buildSplitBody(List<Widget> listChildren) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
     final double gutter = tokens.spacing.rowHorizontal;
@@ -2219,6 +2222,7 @@ class _DictionaryDialogPageState extends BasePageState {
 
   /// BUG-5489：列表顶部的词典文件状态横幅。文件不在优先说（要用户处理），只有读不到
   /// 时说「没删任何东西」。逐本的出路在各自详情里（行上有标签）。
+  @writesSyncKernelTable
   Widget _buildFileHealthBanner() {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
     final DictionaryFileHealth health =
@@ -2389,6 +2393,7 @@ class _DictionaryDialogPageState extends BasePageState {
     ];
   }
 
+  @writesSyncKernelTable
   Widget buildContent() {
     if (!_hasAnyRows) return buildEmptyMessage();
     final List<DictionaryManagerRow> rows = _rowsForType(_selectedType);
@@ -2639,6 +2644,7 @@ class _DictionaryDialogPageState extends BasePageState {
   ///
   /// 整行可点：普通态打开详情，多选态切换勾选。键盘：Alt+↑/↓ 挪动、Delete 删除
   /// （见 [_handleRowKey]）；手柄 A 打开详情，排序按钮在详情里。
+  @writesSyncKernelTable
   Widget _buildDictionaryTile({
     required Dictionary dictionary,
     required DictionaryManagerRow row,
@@ -2791,6 +2797,7 @@ class _DictionaryDialogPageState extends BasePageState {
   /// 开关写的是激活配置的 hidden（[AppModel.setRemoteDictionaryHidden]）。服务器上
   /// 已没有的行整行变淡，行尾多一个「忘掉」（确认后删掉它的目录行与设置）。多选态
   /// 不参与勾选：批量动作（删除文件等）对服务器词典没有意义。
+  @writesSyncKernelTable
   Widget _buildRemoteDictionaryTile({
     required DictionaryManagerRow row,
     required int index,
@@ -3029,6 +3036,7 @@ class _DictionaryDialogPageState extends BasePageState {
   ///
   /// [rows] 是当前分区在来源 / 语言筛选下看得见的行（分区顺序）；筛选生效时拖动
   /// 的落点由 [_reorderRows] 换算回整个分区。
+  @writesSyncKernelTable
   Widget _buildDictionaryList(List<DictionaryManagerRow> rows) {
     final bool split = dictionaryManagerUsesSplitLayout(
       MediaQuery.sizeOf(context).width,
@@ -3261,6 +3269,7 @@ class _DictionaryDialogPageState extends BasePageState {
   // ── 详情：宽屏右侧侧板 / 窄屏底部 sheet ─────────────────────────────────
 
   /// 点一行：宽屏把它放进右侧详情侧板（再点一次收回概览），窄屏弹底部 sheet。
+  @writesSyncKernelTable
   void _openRowDetail(DictionaryManagerRow row) {
     if (dictionaryManagerUsesSplitLayout(MediaQuery.sizeOf(context).width)) {
       setState(() {
@@ -3276,6 +3285,7 @@ class _DictionaryDialogPageState extends BasePageState {
     );
   }
 
+  @writesSyncKernelTable
   Future<void> _showRemoteDictionaryDetailSheet(String key) {
     return adaptiveModalSheet<void>(
       context: context,
@@ -3311,6 +3321,7 @@ class _DictionaryDialogPageState extends BasePageState {
     );
   }
 
+  @writesSyncKernelTable
   Widget _buildRemoteDictionaryDetail(
     RemoteDictionary remote, {
     required bool showHeader,
@@ -3358,6 +3369,7 @@ class _DictionaryDialogPageState extends BasePageState {
 
   /// 本机词典可以推去的 host：候选 host 里目录上还没有同名词典（没缺席）的那些，
   /// 按配对列表顺序。已有的就是「两者」行，不给推送。
+  @writesSyncKernelTable
   Map<String, String> _pushTargetsFor(Dictionary dictionary) {
     if (appModel.dictionaryTransferService == null) {
       return const <String, String>{};
@@ -3372,6 +3384,7 @@ class _DictionaryDialogPageState extends BasePageState {
     };
   }
 
+  @writesSyncKernelTable
   Future<void> _pushDictionaryToHost(Dictionary dictionary, String hostId) =>
       _runDictionaryTransfer(
         push: true,
@@ -3380,6 +3393,7 @@ class _DictionaryDialogPageState extends BasePageState {
         displayName: dictionary.effectiveDisplayName,
       );
 
+  @writesSyncKernelTable
   Future<void> _downloadDictionaryFromHost(RemoteDictionary remote) =>
       _runDictionaryTransfer(
         push: false,
@@ -3393,6 +3407,7 @@ class _DictionaryDialogPageState extends BasePageState {
   /// 结局由 controller 统一 toast）。传输本身走 [DictionaryTransferService]（同步锁 +
   /// 只连这一台 host 的互联后端），dio 取消令牌够不着它，所以一开始就切到不可取消
   /// 的阶段，不给一个按了没反应的取消钮。
+  @writesSyncKernelTable
   Future<void> _runDictionaryTransfer({
     required bool push,
     required String hostId,
@@ -3549,6 +3564,7 @@ class _DictionaryDialogPageState extends BasePageState {
     );
   }
 
+  @writesSyncKernelTable
   Future<void> _showDictionaryDetailSheet(Dictionary dictionary) {
     return adaptiveModalSheet<void>(
       context: context,
@@ -3595,6 +3611,7 @@ class _DictionaryDialogPageState extends BasePageState {
     return null;
   }
 
+  @writesSyncKernelTable
   Widget _buildDictionaryDetail(
     Dictionary dictionary, {
     required bool showHeader,
@@ -3667,6 +3684,7 @@ class _DictionaryDialogPageState extends BasePageState {
   /// 文件不在的本机词典可以从哪些 host 拉回来（hostId → 展示名）：目录上有同名副本（没缺席）
   /// 的 host（反馈 ujt4V8GdT8：此前只能在线重下或手选文件，host 上明明有却拉不回来）。弹窗
   /// 进程没有传输服务，不给。
+  @writesSyncKernelTable
   Map<String, String> _restoreHostsFor(Dictionary dictionary) {
     if (appModel.dictionaryTransferService == null) {
       return const <String, String>{};
@@ -3679,6 +3697,7 @@ class _DictionaryDialogPageState extends BasePageState {
 
   /// 文件不在、且有 host 副本可以恢复的本机词典，配上从哪台拉（排最前的那份，与「两者」
   /// 行详情同一口径），按管理页顺序。
+  @writesSyncKernelTable
   List<({Dictionary dictionary, String hostId})> _restorableFromHosts() {
     if (appModel.dictionaryTransferService == null) {
       return const <({Dictionary dictionary, String hostId})>[];
@@ -3695,6 +3714,7 @@ class _DictionaryDialogPageState extends BasePageState {
 
   /// 「从 <host> 恢复」：与「下载到本机」同一条单本传输（[DictionaryTransferService
   /// .downloadFromHost] 认得文件丢了的那本，照拉并保住本机的顺序 / 开关 / 改名）。
+  @writesSyncKernelTable
   Future<void> _restoreDictionaryFromHost(
     Dictionary dictionary,
     String hostId,
@@ -3707,6 +3727,7 @@ class _DictionaryDialogPageState extends BasePageState {
 
   /// 横幅上的「从服务器恢复 n 本」：同一个进度框里逐本拉回（每本一次单本传输，与详情里的
   /// 「从 <host> 恢复」同一条路），结束后一条汇总。
+  @writesSyncKernelTable
   Future<void> _restoreAllFromHosts() async {
     final DictionaryTransferService? service =
         appModel.dictionaryTransferService;
@@ -3775,6 +3796,7 @@ class _DictionaryDialogPageState extends BasePageState {
   }
 
   /// 「推送到 <服务器>」分组；没有还缺这本的查词 host 时不画。
+  @writesSyncKernelTable
   Widget? _buildTransferSection(Dictionary dictionary) {
     final Map<String, String> targets = _pushTargetsFor(dictionary);
     if (targets.isEmpty) return null;
@@ -3800,6 +3822,7 @@ class _DictionaryDialogPageState extends BasePageState {
 
   /// 宽屏右侧侧板：选中了词典 = 它的详情；没选 = 概览（四类计数 + 自动更新）。
   /// 切换时淡入 + 轻微上移（时长取 FushiMotion，减弱动态效果下归零）。
+  @writesSyncKernelTable
   Widget _buildDetailPane() {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
     // 只认此刻列表里看得见的行（当前分区 + 当前来源筛选）：换分区 / 换筛选 / 那本被

@@ -319,6 +319,7 @@ class VideoSourceScrapeCoordinator
   /// 用户指定的身份失败时不回退到另一作品。
   /// provider hydration、规范数据库写入、NFO/图片 sidecar 与 run / artifact 审计
   /// 完整复用来源刮削管线。
+  @writesSyncKernelTable
   Future<SourceScrapeReport> scrapeImportedWork(
     VideoSourceScrapeWork work, {
     required VideoMetadataLookup lookup,
@@ -496,6 +497,7 @@ class VideoSourceScrapeCoordinator
   }
 
   @override
+  @writesSyncKernelTable
   Future<SourceScrapeReport> rescrapeWorkWithLookup({
     required SourceLibraryRow source,
     required String workTitle,
@@ -532,6 +534,7 @@ class VideoSourceScrapeCoordinator
   ///
   /// 作品不存在返回 null；没有规范身份（扫描器写的 `local` 骨架）或不属于任何已登记的
   /// 本地视频来源抛 [StateError]。
+  @writesSyncKernelTable
   Future<SourceScrapeReport?> rewriteSidecarsForStoredWork(
     int workId, {
     bool replaceOwnArtifacts = false,
@@ -549,6 +552,7 @@ class VideoSourceScrapeCoordinator
     }
   }
 
+  @writesSyncKernelTable
   Future<SourceScrapeReport?> _rewriteSidecarsUnlocked(
     int workId, {
     required bool replaceOwnArtifacts,
@@ -682,6 +686,7 @@ class VideoSourceScrapeCoordinator
   bool get aiIdentityAvailable => aiIdentityAdvisor?.capabilityKey != null;
 
   @override
+  @writesSyncKernelTable
   Future<SourceScrapeReport> identifyWorkWithAi({
     required SourceLibraryRow source,
     required String workTitle,
@@ -836,6 +841,7 @@ class VideoSourceScrapeCoordinator
   ) => work.isEpisodic || (parsed.episode != null && !parsed.isMovieHint);
 
   @override
+  @writesSyncKernelTable
   Future<SourceScrapeReport> scrapeSource(
     SourceLibraryRow source, {
     required VideoSourceScrapeCancellationToken cancellationToken,
@@ -870,6 +876,7 @@ class VideoSourceScrapeCoordinator
     ).whenComplete(lease.release);
   }
 
+  @writesSyncKernelTable
   Future<SourceScrapeReport> _scrapeSourceUnlocked(
     SourceLibraryRow source, {
     required VideoSourceScrapeCancellationToken cancellationToken,
@@ -1406,6 +1413,7 @@ class VideoSourceScrapeCoordinator
     }
   }
 
+  @writesSyncKernelTable
   Future<_ResolvedWork> _resolveWork(
     VideoSourceScrapeWork localWork,
     VideoMetadataProviderKind selectedProvider,
@@ -2442,6 +2450,7 @@ class VideoSourceScrapeCoordinator
   /// 原「请拆分合集」待确认）；目录合集不在此路径（计划器不把它当剧集单元）。
   /// 身份按主源顺序给：有唯一 MAL id 用 MAL（TMDB 经映射兜底），否则 TMDB id，
   /// 都没有就让子单元自己按哈希 / 标题走常规识别。
+  @writesSyncKernelTable
   Future<List<_SplitWork>> _splitByAnidbWork(
     VideoSourceScrapeWork localWork,
     _HashWorkEvidence evidence,
@@ -2548,6 +2557,7 @@ class VideoSourceScrapeCoordinator
   /// `CrossRef_AniDB_TMDB_Movie` 形态，不合；带已确认身份的单元是用户或上一轮
   /// 定过的，不静默改键。哈希识别不了 / 关闭 / 未配置的文件原样留给主循环按既有
   /// 路径处理（那边会打出具体原因）。
+  @writesSyncKernelTable
   Future<List<VideoSourceScrapeWork>> _mergeStandaloneByAnidbWork(
     List<VideoSourceScrapeWork> works,
     SourceLibraryRow source, {
@@ -2769,6 +2779,7 @@ class VideoSourceScrapeCoordinator
   /// 剧集组 → 新建（撞名时加 AniDB 后缀）播放列表合集收下成员，作为
   /// `collection:` 剧集单元。[replacingCollectionId] 是拆分时正被拆掉的原合集：
   /// 与它同名不算撞名。
+  @writesSyncKernelTable
   Future<_SplitWork> _createAnidbEpisodicUnit(
     _PlannedSplitGroup group,
     SourceLibraryRow? source, {
@@ -4834,6 +4845,7 @@ class VideoSourceScrapeCoordinator
     }
   }
 
+  @writesSyncKernelTable
   Future<_SidecarOutcome> _writeSidecars({
     required SourceLibraryRow source,
     required int runId,
@@ -5139,6 +5151,7 @@ class VideoSourceScrapeCoordinator
     );
   }
 
+  @writesSyncKernelTable
   Future<void> _writeLegacyImages(
     VideoSourceScrapeWork localWork,
     VideoMetadataWork metadata,

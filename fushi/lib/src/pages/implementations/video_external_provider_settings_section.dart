@@ -178,12 +178,14 @@ class AppVideoExternalSettingsStore implements VideoExternalSettingsStore {
   }
 
   @override
+  @writesSyncKernelTable
   Future<void> saveTorznabConfigs(List<TorznabIndexerConfig> configs) async {
     await appModel.prefsRepo.setVideoResourceTorznabConfigs(configs);
     await appModel.reloadVideoDownloadPipelineRuntime();
   }
 
   @override
+  @writesSyncKernelTable
   Future<void> saveOpenSubtitlesConfig(OpenSubtitlesConfig config) async {
     await appModel.prefsRepo.setVideoSubtitleOpenSubtitlesConfig(config);
     await appModel.reloadVideoDownloadPipelineRuntime();
@@ -192,26 +194,31 @@ class AppVideoExternalSettingsStore implements VideoExternalSettingsStore {
   @override
   // `setJimakuApiKey` 自己会重建下载流水线运行时（字幕 registry 按 key 非空注册），
   // 所以这里不再补一次 reload。
+  @writesSyncKernelTable
   Future<void> saveJimakuApiKey(String apiKey) =>
       appModel.setJimakuApiKey(apiKey.trim());
 
   @override
   // 同上：`setJimakuEnabled` 自己重建下载流水线运行时。
+  @writesSyncKernelTable
   Future<void> saveJimakuEnabled(bool enabled) =>
       appModel.setJimakuEnabled(enabled);
 
   @override
   // 同上：`setVideoSubtitleSubdlApiKey` 自己重建下载流水线运行时。
+  @writesSyncKernelTable
   Future<void> saveSubdlApiKey(String apiKey) =>
       appModel.setVideoSubtitleSubdlApiKey(apiKey.trim());
 
   @override
   // 同上：`setVideoSubtitleSubdlEnabled` 自己重建下载流水线运行时。
+  @writesSyncKernelTable
   Future<void> saveSubdlEnabled(bool enabled) =>
       appModel.setVideoSubtitleSubdlEnabled(enabled);
 
   @override
   // 同上：`setVideoSubtitleAjattEnabled` 自己重建下载流水线运行时。
+  @writesSyncKernelTable
   Future<void> saveAjattEnabled(bool enabled) =>
       appModel.setVideoSubtitleAjattEnabled(enabled);
 
@@ -225,6 +232,7 @@ class AppVideoExternalSettingsStore implements VideoExternalSettingsStore {
       appModel.prefsRepo.setVideoDownloadTargetSourceId(sourceId);
 
   @override
+  @writesSyncKernelTable
   Future<void> savePreferredSubtitleLanguage(String language) =>
       appModel.setJimakuDefaultLanguage(language);
 }

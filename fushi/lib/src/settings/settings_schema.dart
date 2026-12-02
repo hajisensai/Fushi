@@ -27,6 +27,7 @@ import 'package:fushi/src/settings/settings_schema_system.dart';
 import 'package:fushi/src/settings/settings_schema_home_widgets.dart';
 import 'package:fushi/src/settings/settings_schema_video.dart';
 import 'package:fushi/src/sync/sync_settings_schema.dart';
+import 'package:fushi_core/fushi_core.dart';
 
 /// 记忆化的 schema 快照：整棵声明树 + 两张按 [ReaderPlacement] / [VideoPlacement]
 /// 投影出来的分组表（后两者惰性算，用到才付钱）。
@@ -57,6 +58,7 @@ class _SettingsSchemaCache {
 _SettingsSchemaCache? _schemaCache;
 
 /// 取当前 locale 下的 schema 快照；locale 变了（用户切界面语言）自动重建。
+@writesSyncKernelTable
 _SettingsSchemaCache _schemaSnapshot() {
   final AppLocale locale = LocaleSettings.currentLocale;
   final _SettingsSchemaCache? cached = _schemaCache;
@@ -84,18 +86,21 @@ void resetSettingsSchemaCache() {
 ///
 /// 形参 [context] 保留是为了调用点签名稳定与语义自述（这是「设置 schema」，逻辑上
 /// 从属于某个设置宿主），收集路径本身不解引用它。
+@writesSyncKernelTable
 List<SettingsDestination> buildSettingsSchema(SettingsContext context) =>
     _schemaSnapshot().destinations;
 
 /// 同 [buildSettingsSchema]，给只看**结构**、不求值任何可见性的调用方（控制通道按
 /// 「同一配置里有凭据 + 地址」判定哪些项模型不可写，见
 /// `ops/ctl_settings_credential_endpoints.dart`；守卫测试同一份枚举）。
+@writesSyncKernelTable
 List<SettingsDestination> settingsSchemaDestinations() =>
     _schemaSnapshot().destinations;
 
 /// 全部一级分类的声明树。**locale 之外不得依赖任何运行期状态**——见
 /// [_SettingsSchemaCache] 的「为什么可以缓存」；新增分类若需要读动态状态，写进 item
 /// 闭包，不要写在这里（有源码守卫 `settings_schema_cache_test.dart` 钉零参调用）。
+@writesSyncKernelTable
 List<SettingsDestination> _buildDestinations() {
   // 导航分组与此处共用固定顺序；平台/模块可见性仍在展示时求值。
   return List<SettingsDestination>.unmodifiable(<SettingsDestination>[
@@ -163,6 +168,7 @@ void _forEachItemDeep(
 }
 
 /// [context] 用于求值 destination 级 `visible` 谓词（见 [_collectReaderItems]）。
+@writesSyncKernelTable
 Map<ReaderGroup, List<SettingsItem>> collectReaderItems(
   SettingsContext context,
 ) {
@@ -225,6 +231,7 @@ Map<G, List<SettingsItem>> _freezeGroups<G>(
 }
 
 /// 把某个 [ReaderGroup] 的 item 包装成一个可被 SettingsRenderer 渲染的 destination。
+@writesSyncKernelTable
 SettingsDestination buildReaderGroupDestination(
   SettingsContext context,
   ReaderGroup group,
@@ -242,6 +249,7 @@ SettingsDestination buildReaderGroupDestination(
 
 /// 遍历完整 schema，收集所有带 [VideoPlacement] 的 item，按 group + order 升序
 /// 分组（与 [collectReaderItems] 同款；阶段 B 视频面板据此投影渲染）。
+@writesSyncKernelTable
 Map<VideoGroup, List<SettingsItem>> collectVideoItems(SettingsContext context) {
   final _SettingsSchemaCache snapshot = _schemaSnapshot();
   return snapshot.videoItems ??= _collectVideoItems(
@@ -280,6 +288,7 @@ Map<VideoGroup, List<SettingsItem>> _collectVideoItems(
 /// 把某个 [VideoGroup] 的 item 包装成一个可被 SettingsRenderer 渲染的 destination。
 /// 与 reader 版不同：按 [VideoPlacement.section] 把相邻同名条目并入同一个带标题小节
 /// （mpv 组的「画质 / 画面几何 / 色彩均衡」等），复刻旧手写面板的组内分区结构。
+@writesSyncKernelTable
 SettingsDestination buildVideoGroupDestination(
   SettingsContext context,
   VideoGroup group,
@@ -313,6 +322,7 @@ SettingsDestination buildVideoGroupDestination(
   );
 }
 
+@writesSyncKernelTable
 SettingsDestination buildReaderQuickSettingsDestination(
   SettingsContext context,
 ) {

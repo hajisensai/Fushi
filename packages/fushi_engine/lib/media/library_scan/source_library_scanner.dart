@@ -945,6 +945,7 @@ class _EngineKindScanner {
 /// [SourceLibraryScanner.purgeMissing] 都只按它分派，[kEngineScannedSourceKinds] 由它派生。
 /// 不在表里的种类（音乐 / 游戏）只能由宿主经 [LibraryScanHost.delegatedScanner] 扫；
 /// 两边都没有的已接种类在扫描时如实报「no scanner was provided」。
+@writesSyncKernelTable
 const Map<SourceLibraryKind, _EngineKindScanner> _kEngineKindScanners =
     <SourceLibraryKind, _EngineKindScanner>{
       SourceLibraryKind.book: _EngineKindScanner(
@@ -965,38 +966,46 @@ const Map<SourceLibraryKind, _EngineKindScanner> _kEngineKindScanners =
       ),
     };
 
+@writesSyncKernelTable
 Future<void> _scanBookKind(
   SourceLibraryScanner s,
   _KindScanRun run,
   _KindScanOutcome out,
 ) => s._scanBookKind(run, out);
+@writesSyncKernelTable
 Future<void> _scanVideoKind(
   SourceLibraryScanner s,
   _KindScanRun run,
   _KindScanOutcome out,
 ) => s._scanVideoKind(run, out);
+@writesSyncKernelTable
 Future<void> _scanMangaKind(
   SourceLibraryScanner s,
   _KindScanRun run,
   _KindScanOutcome out,
 ) => s._scanMangaKind(run, out);
+@writesSyncKernelTable
 Future<void> _scanAudiobookKind(
   SourceLibraryScanner s,
   _KindScanRun run,
   _KindScanOutcome out,
 ) => s._scanAudiobookKind(run, out);
+@writesSyncKernelTable
 Future<LibraryPruneReport> _purgeBookKind(
   SourceLibraryScanner s,
   _PurgeRun run,
 ) => s._purgeBookKind(run);
+@writesSyncKernelTable
 Future<LibraryPruneReport> _purgeVideoKind(
   SourceLibraryScanner s,
   _PurgeRun run,
 ) => s._purgeVideoKind(run);
+@writesSyncKernelTable
 Future<LibraryPruneReport> _purgeMangaKind(
   SourceLibraryScanner s,
   _PurgeRun run,
 ) => s._purgeMangaKind(run);
+@writesSyncKernelTable
 Future<LibraryPruneReport> _purgeAudiobookKind(
   SourceLibraryScanner s,
   _PurgeRun run,
@@ -1006,6 +1015,7 @@ Future<LibraryPruneReport> _purgeAudiobookKind(
 /// [LibraryScanHost.delegatedScanner] 扫。每个宿主上登记为可扫（[SourceLibraryKind.isHostedOn]）
 /// 的种类都必须落在两者之一（对齐守卫：app `source_kind_registry_alignment_test.dart`、
 /// 服务端 `library_scan_single_impl_guard_test.dart`）。
+@writesSyncKernelTable
 final Set<SourceLibraryKind> kEngineScannedSourceKinds =
     Set<SourceLibraryKind>.unmodifiable(_kEngineKindScanners.keys);
 
@@ -1913,6 +1923,7 @@ class SourceLibraryScanner {
   ///
   /// [oneShot]：[source] 是「导入文件夹（仅此一次）」的临时行（扫完即删）。视频来源里的
   /// 纯音频此时改为「仅此一次」导入音乐库，不登记挂在这个临时行上的常驻音乐来源。
+  @writesSyncKernelTable
   Future<SourceScanSummary> scan(
     SourceLibraryRow source, {
     SourceFileSystem? fs,
@@ -1938,6 +1949,7 @@ class SourceLibraryScanner {
     );
   }
 
+  @writesSyncKernelTable
   Future<SourceScanSummary> _scanUnderLock(
     SourceLibraryRow source, {
     SourceFileSystem? fs,
@@ -1966,6 +1978,7 @@ class SourceLibraryScanner {
     );
   }
 
+  @writesSyncKernelTable
   Future<SourceScanSummary> _scanGated(
     SourceLibraryRow source, {
     SourceFileSystem? fs,
@@ -2045,6 +2058,7 @@ class SourceLibraryScanner {
     );
   }
 
+  @writesSyncKernelTable
   Future<SourceScanSummary> _scanUnlocked(
     SourceLibraryRow source, {
     SourceFileSystem? fs,
@@ -2232,6 +2246,7 @@ class SourceLibraryScanner {
     );
   }
 
+  @writesSyncKernelTable
   Future<void> _scanBookKind(_KindScanRun run, _KindScanOutcome out) async {
     _host.activity.beginImport(run.source.id, run.plan.books.length);
     final _BookImportTally books = await _importBooks(
@@ -2279,6 +2294,7 @@ class SourceLibraryScanner {
     await BookSeriesGrouper(_db).groupAll();
   }
 
+  @writesSyncKernelTable
   Future<void> _scanVideoKind(_KindScanRun run, _KindScanOutcome out) async {
     // 导入阶段的进度总数 = 逐条走一遍的视频与清单；蓝光 / DVD 光盘整批交给光盘导入器，
     // 数量少，不计。
@@ -2433,6 +2449,7 @@ class SourceLibraryScanner {
     }
   }
 
+  @writesSyncKernelTable
   Future<void> _scanMangaKind(_KindScanRun run, _KindScanOutcome out) async {
     _host.activity.beginImport(
       run.source.id,
@@ -2477,6 +2494,7 @@ class SourceLibraryScanner {
     await BookSeriesGrouper(_db).groupAll();
   }
 
+  @writesSyncKernelTable
   Future<void> _scanAudiobookKind(
     _KindScanRun run,
     _KindScanOutcome out,
@@ -2518,6 +2536,7 @@ class SourceLibraryScanner {
   }
 
   /// 有声书来源：按本轮列目录划书、入库 / 就地更新（[importAudiobookSource]）。
+  @writesSyncKernelTable
   Future<AudiobookSourceTally> _importAudiobooks(
     SourceLibraryRow source,
     List<SourceFileEntry> entries,
@@ -2536,6 +2555,7 @@ class SourceLibraryScanner {
 
   /// 书 / 漫画来源的缺失对账（引擎 [pruneMissingBookRows]）：只在本轮导入前就被索引
   /// 认领的书上判失效，磁盘上现存的源取自本轮计划（与导入同一份判据，不另列目录）。
+  @writesSyncKernelTable
   Future<LibraryPruneReport> _pruneBookClaims(
     SourceLibraryRow source,
     SourceLibraryKind kind,
@@ -2559,6 +2579,7 @@ class SourceLibraryScanner {
   ///
   /// [sourceId] 是该根登记的来源行（null = 从没扫描过）：书 / 漫画 / 有声书只认来源索引
   /// 认领的书，没有来源行就没有可清理的条目；视频按根路径认行，不需要来源行。
+  @writesSyncKernelTable
   Future<LibraryPruneReport> purgeMissing({
     required SourceLibraryKind kind,
     required String rootPath,
@@ -2579,6 +2600,7 @@ class SourceLibraryScanner {
     return sourceId == null ? purge() : _host.activity.run(sourceId, purge);
   }
 
+  @writesSyncKernelTable
   Future<LibraryPruneReport> _purgeMissing(
     SourceLibraryKind kind,
     String rootPath,
@@ -2615,6 +2637,7 @@ class SourceLibraryScanner {
     );
   }
 
+  @writesSyncKernelTable
   Future<LibraryPruneReport> _purgeVideoKind(_PurgeRun run) =>
       pruneMissingVideoRows(
         repository: _videoRepo,
@@ -2623,6 +2646,7 @@ class SourceLibraryScanner {
         force: run.force,
       );
 
+  @writesSyncKernelTable
   Future<LibraryPruneReport> _purgeBookKind(_PurgeRun run) =>
       pruneMissingBookRows(
         db: _db,
@@ -2633,6 +2657,7 @@ class SourceLibraryScanner {
         force: run.force,
       );
 
+  @writesSyncKernelTable
   Future<LibraryPruneReport> _purgeMangaKind(_PurgeRun run) =>
       pruneMissingBookRows(
         db: _db,
@@ -2643,6 +2668,7 @@ class SourceLibraryScanner {
         force: run.force,
       );
 
+  @writesSyncKernelTable
   Future<LibraryPruneReport> _purgeAudiobookKind(_PurgeRun run) =>
       pruneAudiobookSourceRows(
         db: _db,
@@ -2676,6 +2702,7 @@ class SourceLibraryScanner {
   /// 已入库的书在开包之前就认出来（[_BookSourceIdentity]：来源扫描索引 + 标题预判），
   /// 不再为了「因重名丢弃」整本下载 / 解压 / 解析 / 计数；认出来的书照样给出 bookKey，
   /// 补挂有声书与 R5 配对不受影响。
+  @writesSyncKernelTable
   Future<_BookImportTally> _importBooks(
     ScanPlan plan,
     SourceLibraryRow source,
@@ -2709,6 +2736,7 @@ class SourceLibraryScanner {
     return tally;
   }
 
+  @writesSyncKernelTable
   Future<void> _importBookItems(
     ScanPlan plan,
     SourceLibraryRow source,
@@ -2837,6 +2865,7 @@ class SourceLibraryScanner {
 
   /// 导入一本书（还没认出是已入库的书时才走到这里）；返回它在库里的 bookKey，判重复
   /// 但撞上的行已不在时返回 null。
+  @writesSyncKernelTable
   Future<String?> _importOneBook(
     ScanBookItem item,
     SourceLibraryRow source,
@@ -3018,6 +3047,7 @@ class SourceLibraryScanner {
   /// - 字幕副本也丢了：[alignAndPersistAudiobook] 用原件字幕重新对齐（与首次挂载同一
   ///   函数，同一份字幕得到同一组 cue），匹配率照旧写进有声书健康度；cue 条数与原来
   ///   不同说明字幕变了，记进 [_BookImportTally.repairedFromChangedPaths] 提示。
+  @writesSyncKernelTable
   Future<void> _repairAudiobookFiles(
     ScanBookItem item, {
     required String bookKey,
@@ -3145,6 +3175,7 @@ class SourceLibraryScanner {
   ///   自己的持久目录，落库产物与本地导入同构；
   /// - 有音频没字幕 → 端口非空、本地来源、非 iOS 书签来源时交给转录端口（转完对齐到
   ///   这本书），否则计入「缺字幕」。
+  @writesSyncKernelTable
   Future<void> _attachAudiobook(
     ScanBookItem item, {
     required String bookKey,
@@ -3269,6 +3300,7 @@ class SourceLibraryScanner {
   /// 照常入库，由 [scan] 汇总成一条 lastScanError（与视频分支 BUG-2570 同语义）。
   ///
   /// 网络 transport 走 [_importMangaRemote]（整卷镜像下载后仍复用本地导入器）。
+  @writesSyncKernelTable
   Future<_MangaVolumeTally> _importManga(
     ScanPlan plan,
     SourceLibraryRow source,
@@ -3326,6 +3358,7 @@ class SourceLibraryScanner {
   /// 旧版把 `系列/卷N/页图` 的整个系列目录导成一本；本轮按新规则拆出的分卷全部在库
   /// 后，回收那本合订本（引擎 [retireFlattenedMangaSeries]，与无头服务端同一份）。
   /// 回收失败只记进本轮的部分失败汇总，不中断扫描。
+  @writesSyncKernelTable
   Future<void> _retireFlattenedSeries(
     ScanPlan plan,
     _MangaSourceIdentity id,
@@ -3372,6 +3405,7 @@ class SourceLibraryScanner {
   }
 
   /// 本地漫画来源逐卷导入（判据见 [_importManga]）。
+  @writesSyncKernelTable
   Future<void> _importMangaLocal(
     ScanPlan plan,
     _MangaSourceIdentity id,
@@ -3476,6 +3510,7 @@ class SourceLibraryScanner {
   /// [rebuildInto]（BUG-5569）：把这一卷就地重建进已入库的那一行。逐页栅格化的 PDF
   /// 卷还不支持（它先落成一本 PDF 书再转成漫画，两步都按新行写），抛出交给逐卷失败
   /// 记账提示；内容已不是漫画时同样抛出，不把它当「跳过」。
+  @writesSyncKernelTable
   Future<String?> _importMangaCarrierFile({
     required String localPath,
     required String title,
@@ -3559,6 +3594,7 @@ class SourceLibraryScanner {
   /// 缺页 / 坏 JSON 与本地语义一致：抛 [MangaImportException] 记为该卷失败。WebDAV
   /// 的 href 分段是百分号编码的，查表键与镜像文件名统一用解码后的相对路径（来源库
   /// 条目路径本就是解码态，取末段用 [sourceEntryBasename]）。
+  @writesSyncKernelTable
   Future<void> _importMangaRemote(
     ScanPlan plan,
     _MangaSourceIdentity id,
@@ -3587,6 +3623,7 @@ class SourceLibraryScanner {
 
   /// 远端一卷 `.mokuro`：先过判据，放行才镜像页图并交本地导入器。
   /// 返回 false = 已在库 / 按重复跳过，未下载页图。
+  @writesSyncKernelTable
   Future<bool> _importRemoteMokuroVolume({
     required ScanMangaItem item,
     required _MangaSourceIdentity id,
@@ -3719,6 +3756,7 @@ class SourceLibraryScanner {
   /// `<父>/_ocr/<卷名>/` 逐页 JSON）：标题只由路径派生（与本地同一个
   /// [legacyMokuroRoot]），先过判据，放行才把页图与逐页 JSON 按原布局镜像进临时
   /// 目录，再交本地导入器——`.html` 本身不下载（导入器不读它的内容，只认布局）。
+  @writesSyncKernelTable
   Future<bool> _importRemoteLegacyMokuroVolume({
     required ScanMangaItem item,
     required _MangaSourceIdentity id,
@@ -3782,6 +3820,7 @@ class SourceLibraryScanner {
   /// sidecar 必须一起下：压缩包导入器按「包旁同名文件」找 OCR 文字层，只下包的话
   /// 远端来源导进来的卷永远没有文字。下载保留原文件名，所以包与 sidecar 在临时
   /// 目录里的相对关系与远端一致。返回 false = 已在库 / 按重复跳过 / 内容不是漫画。
+  @writesSyncKernelTable
   Future<bool> _importRemoteMangaCarrier({
     required ScanMangaArchiveItem item,
     required _MangaSourceIdentity id,
@@ -3827,6 +3866,7 @@ class SourceLibraryScanner {
 
   /// 远端一卷纯页图目录：标题与本地同口径（卷目录名，解码态末段），先过判据再
   /// 下载，重扫零页图流量。返回 false = 已在库 / 按重复跳过，未下载。
+  @writesSyncKernelTable
   Future<bool> _importRemoteMangaFolder({
     required ScanMangaFolderItem item,
     required _MangaSourceIdentity id,
@@ -3945,6 +3985,7 @@ class SourceLibraryScanner {
   /// 更糟——那里的后端是**进程内** ffmpeg-kit，抽帧直接和 UI 抢 CPU，还会把
   /// `VideoSpecsService` 的 ffprobe（并发 2、20s 超时）全部挤到超时，于是整库文件被
   /// 当成「探不出规格」永久记进负缓存，技术规格角标再也不出现。
+  @writesSyncKernelTable
   Future<
     ({
       List<String> createdPaths,
@@ -4198,6 +4239,7 @@ class SourceLibraryScanner {
   /// null cover (shelf placeholder) and never aborts the scan. An empty /
   /// unparsable manifest inserts nothing (skipped, not counted, not an error).
   /// Returns the number of playlists (collections) newly imported.
+  @writesSyncKernelTable
   Future<int> _importPlaylists(
     ScanPlan plan,
     int sourceId,
@@ -4337,6 +4379,7 @@ class SourceLibraryScanner {
   /// 流水线入库原盘走同一份，BUG-4245）。形状与 m3u8 清单同构：一张盘 = 一个
   /// `playlist` 合集，一条标题 = 一行 `VideoBooks`（`videoPath` 是它自己的 `.mpls`）。
   /// 合集就绪后补盘面图（宿主的 [LibraryScanHost.applyDiscArtwork]）。
+  @writesSyncKernelTable
   Future<int> _importBlurayDiscs(
     ScanPlan plan,
     int sourceId, {
@@ -4360,6 +4403,7 @@ class SourceLibraryScanner {
   /// 同构（实现见引擎 [DiscLibraryImporter.importDvdDiscs]）。多张盘按
   /// [compareDvdDiscOrder] 排序后入库；IFO 损坏的盘记进返回的 `failed`，不中断其它盘；
   /// BD 镜像暂不入库（原因见引擎侧注释）。
+  @writesSyncKernelTable
   Future<({int imported, List<String> failed})> _importDvdDiscs(
     ScanPlan plan,
     int sourceId, {

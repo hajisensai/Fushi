@@ -12,6 +12,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_server/src/admin/admin_api.dart';
 import 'package:fushi_server/src/admin/admin_context.dart';
 import 'package:fushi_server/src/admin/web_kit.dart';
@@ -37,6 +38,7 @@ class AdminServer {
 
   int? get port => _server?.port;
 
+  @writesSyncKernelTable
   Future<void> start() async {
     final shelf.Handler handler = const shelf.Pipeline()
         .addMiddleware(_noCache)
@@ -81,6 +83,7 @@ class AdminServer {
   static bool _constantTimeEquals(String a, String b) =>
       adminConstantTimeEquals(a, b);
 
+  @writesSyncKernelTable
   Future<shelf.Response> _dispatch(shelf.Request request) async {
     final String path = '/${request.url.path}';
     final String method = request.method.toUpperCase();

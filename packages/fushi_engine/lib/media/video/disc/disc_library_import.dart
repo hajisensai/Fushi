@@ -132,6 +132,7 @@ class DiscLibraryImporter {
   ///
   /// [restoreDissolvedGroups]：用户删过同名合集时是否仍重建（扫描器的「恢复已解散
   /// 分组」开关；下载流水线恒为 true——用户刚下载了这张盘，就是入库的明确意图）。
+  @writesSyncKernelTable
   Future<DiscLibraryImportReport> importBlurayDiscs(
     List<String> discRoots, {
     required int? sourceId,
@@ -666,6 +667,7 @@ class DiscLibraryImporter {
   /// （本轮这张盘对齐 / 新建的合集）除外。只解绑，不删行——与
   /// `VideoLibraryIntake.reconcileSplitPlaylist` 同一约定；混了别的东西的合集不碰。
   /// 移出经 [_retire]：用户的合集只记建议。
+  @writesSyncKernelTable
   Future<void> _unbindRevertedEpisodes(
     List<_RevertedEpisodes> reverted, {
     required int? keepCollectionId,
@@ -720,6 +722,7 @@ class DiscLibraryImporter {
   ///
   /// 其它非标题非特典的行（厂标、章节子集等用户从原盘菜单点进去过的）不动。走既有
   /// 回收路径：不删用户文件、不写跨设备删除墓碑。拿不到刮削租约就留到下一轮。
+  @writesSyncKernelTable
   Future<void> _reclaimStaleDiscRows(BlurayDisc disc) async {
     final List<VideoBookRow> rows = await _rowsOnDisc(disc.rootPath);
     final Set<String> present = <String>{
@@ -772,6 +775,7 @@ class DiscLibraryImporter {
   /// 修前 [disc] 自己的那个单盘合集（成员全在本盘、不是 [keepCollectionId]）：成员
   /// 已经并进发布组的合集，把它们从旧合集移出，旧合集移空自删。经 [_retire]：
   /// 用户的合集（修前导入器建的合集一律是 `user`，分不出来）记成待确认建议。
+  @writesSyncKernelTable
   Future<void> _dissolveSupersededDiscCollections(
     BlurayDisc disc, {
     required int keepCollectionId,
@@ -818,6 +822,7 @@ class DiscLibraryImporter {
   /// 这个合集且不恢复时返回 null。新建时合集名是去卷标的作品名（撞上别的合集换
   /// [blurayCollectionNameCandidates] 的下一个），只有一张盘在库时也用它——之后另一张
   /// 盘到了按键并进来。成员每轮按盘序 × 盘内集序重排。
+  @writesSyncKernelTable
   Future<_DiscCollection?> _importReleaseSetCollection({
     required BlurayReleaseSet set,
     required List<PlaylistEntry> entries,
@@ -870,6 +875,7 @@ class DiscLibraryImporter {
   /// （拆分合集时「保留原合集」拆出来的「第 1 季」）也挂上同一个键——用户合集在胜方
   /// 序里排最前，下一轮收敛就把原合集整个并进那个拆出来的合集。
   /// 用户删过（同名合集墓碑 / 分组键被拒绝）且不恢复时返回 null。
+  @writesSyncKernelTable
   Future<_DiscCollection?> _resolveDiscCollection({
     required String organizeKey,
     required Iterable<String> nameCandidates,
@@ -935,6 +941,7 @@ class DiscLibraryImporter {
   /// 键还没有归属时（[collectionHoldingOrganizeKey] 找不到）认回这组盘的合集：别名里
   /// 带键的优先（它已在整理身份层里）；否则把修前的无键合集认领下来、挂上键。都没有
   /// 返回 null。
+  @writesSyncKernelTable
   Future<MediaCollectionRow?> _adoptCollection({
     required String organizeKey,
     required Set<String> wantedPaths,
@@ -1049,6 +1056,7 @@ class DiscLibraryImporter {
   /// 直接移出（用户钉住的成员拒移，见 `removeFromCollectionAutomatically`）；其它
   /// （用户的、文件夹的）记进 [removals]，本组盘处理完由 [_settleRemovals] 记成库管家
   /// 的待确认建议。
+  @writesSyncKernelTable
   Future<void> _retire(
     int collectionId,
     List<String> uids,
@@ -1120,6 +1128,7 @@ class DiscLibraryImporter {
   /// [discEpisodeOrdinalsOf]）：与原盘撞号的两个都留着、相邻排，原盘在前；超出原盘
   /// 集数的排在最后一集原盘分集后面，同号按路径。解不出集号的普通视频不参与排序，
   /// 留在原位（[FushiDatabase.reorderCollectionItemsAutomatically] 只重排给出的子集）。
+  @writesSyncKernelTable
   Future<void> _orderReleaseSetCollection(
     int collectionId,
     BlurayReleaseSet set,
@@ -1218,6 +1227,7 @@ class DiscLibraryImporter {
   /// 里（本轮确实读到了）的原盘成员——没插上的那张盘的各集、用户自己加进来的普通视频
   /// 原样留着；移出经 [_retire]（用户的合集只记建议），特典（[extraPaths]）与其它不再
   /// 是标题的成员分开说明原因。单盘合集同样走这里（[discRoots] 只有那一张盘）。
+  @writesSyncKernelTable
   Future<void> _reconcileReleaseSetCollection({
     required int collectionId,
     required List<PlaylistEntry> entries,
@@ -1328,6 +1338,7 @@ class DiscLibraryImporter {
   /// BD 的暂不入库（记进 `unreadable`）：蓝光的播放 / 规格 / 封面 / 制卡链路全部建立
   /// 在真实的 `STREAM/*.m2ts` 文件上（EDL 拼接），镜像里没有可给出的本地文件，要等
   /// 原生 libbluray 直接吃镜像那一路接上。
+  @writesSyncKernelTable
   Future<DiscLibraryImportReport> importDvdDiscs(
     List<String> discRoots, {
     required int? sourceId,
@@ -1427,6 +1438,7 @@ class DiscLibraryImporter {
   /// （`S1/DISC1` 与 `S2/DISC1` 同名不同盘）；名字只是显示，身份是键。对齐按完整路径、
   /// 只动这张盘上的原盘成员（[_reconcileReleaseSetCollection]），用户自己加进来的
   /// 普通视频不碰。
+  @writesSyncKernelTable
   Future<_DiscCollection?> _importDiscCollection({
     required String discName,
     required String discRootPath,

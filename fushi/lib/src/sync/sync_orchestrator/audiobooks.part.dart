@@ -154,6 +154,7 @@ extension _SyncOrchestratorAudiobooks on SyncOrchestrator {
   /// 由 [SyncStageId.audiobookFilesLive] 阶段调用：只有互联通道的计划里有它，且受
   /// [SyncToggle.audiobookFiles] 开关放行（见种类登记表）。
   /// 进度走 [SyncPhase.audiobooks]，临时文件 finally 清理，逐项错误进 report.errors 不中断。
+  @writesSyncKernelTable
   Future<void> _syncAudiobooksLive(
     SyncRunReport report,
     InterconnectSyncBackend backend,

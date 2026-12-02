@@ -21,6 +21,7 @@ String epubBackedSrtBookUid(String bookKey) => 'srtbook_epub_$bookKey';
 /// 配对行与「继承原书所属合集」（[FushiDatabase.inheritPairedSrtCollections]）同一
 /// 事务落库：书架上 SRT 卡顶替原书卡，配对行一出现就必须已在原书的合集里，否则这一
 /// 卷脱离合集变散卡、合集详情页少一卷。
+@writesSyncKernelTable
 Future<void> writeEpubBackedSrtBook({
   required FushiDatabase db,
   required String bookKey,

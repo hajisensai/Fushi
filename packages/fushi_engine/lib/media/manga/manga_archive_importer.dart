@@ -491,6 +491,7 @@ abstract final class MangaArchiveImporter {
     }
   }
 
+  @writesSyncKernelTable
   static Future<String> importArchive({
     required FushiDatabase db,
     required String archivePath,

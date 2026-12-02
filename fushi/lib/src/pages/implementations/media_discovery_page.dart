@@ -1,5 +1,6 @@
 import 'dart:async' show unawaited;
 import 'package:collection/collection.dart' show mergeSort;
+import 'package:fushi_core/fushi_core.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fushi/src/media/downloads/download_source_method.dart';
@@ -664,6 +665,7 @@ class _MediaDiscoveryPageState extends State<MediaDiscoveryPage> {
     unawaited(_load());
   }
 
+  @writesSyncKernelTable
   Future<void> _download(DiscoveryResourceItem item) async {
     final AppModel appModel = _appModel;
     if (!item.isDownloadable) return;
@@ -1170,6 +1172,7 @@ class _MediaDiscoveryPageState extends State<MediaDiscoveryPage> {
     );
   }
 
+  @writesSyncKernelTable
   Widget _buildBody(BuildContext context, {required bool actionsInShell}) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
     final _DiscoveryIdle idle = _idleMode(_appModel);
@@ -1228,6 +1231,7 @@ class _MediaDiscoveryPageState extends State<MediaDiscoveryPage> {
   }
 
   /// 当前状态的 sliver：引导 / 只能搜索提示 / 失败 / 加载 / 空 / 结果。
+  @writesSyncKernelTable
   List<Widget> _buildStateSlivers(BuildContext context, _DiscoveryIdle idle) {
     Widget fill(Widget child) =>
         SliverFillRemaining(hasScrollBody: false, child: child);
@@ -1448,6 +1452,7 @@ class _MediaDiscoveryPageState extends State<MediaDiscoveryPage> {
   /// 结果列表：一组 inset grouped 实色分组，长列表懒建。错峰进场——首批按可见
   /// 序播一次；翻页追加的只给新块播（序号从新一页的第一条算），已在屏上的旧块
   /// 不重播；滚动带出来的块直接出现（不拖影）。
+  @writesSyncKernelTable
   Widget _buildResultsList(
     BuildContext context,
     List<DiscoveryEntry> entries,
@@ -1587,6 +1592,7 @@ class _MediaDiscoveryPageState extends State<MediaDiscoveryPage> {
   }
 
   /// 结果块行尾：大小作巨号 + 下载钮（视觉 44、热区 48dp）/ 解析中转圈。
+  @writesSyncKernelTable
   Widget? _buildResourceTrailing(
     BuildContext context,
     DiscoveryResourceItem entry,
@@ -1626,6 +1632,7 @@ class _MediaDiscoveryPageState extends State<MediaDiscoveryPage> {
   }
 
   /// 一行结果：目录（可下钻）或资源（可下载）。
+  @writesSyncKernelTable
   Widget _buildEntryRow(
     BuildContext context,
     DiscoveryEntry entry,
@@ -1713,6 +1720,7 @@ class _MediaDiscoveryPageState extends State<MediaDiscoveryPage> {
   );
 
   @override
+  @writesSyncKernelTable
   Widget build(BuildContext context) {
     final Widget? navigation = widget.navigation;
     // 在库页 / 浏览外壳里：动作（AI / ⋯）登记进外壳的动作槽，画在浮动顶栏

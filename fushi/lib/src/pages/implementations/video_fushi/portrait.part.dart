@@ -92,6 +92,7 @@ extension _VideoPortrait on _VideoFushiPageState {
   }
 
   /// 竖屏学习版式（[kind] 非 none）：视频条 + 当前句 + 页签 + 浮动工具栏。
+  @writesSyncKernelTable
   Widget _buildPortraitLayout(
     VideoPlayerController controller,
     Widget video,
@@ -138,6 +139,7 @@ extension _VideoPortrait on _VideoFushiPageState {
 
   /// 下半屏页签：字幕列表常驻；有选集（播放列表）才出选集，有内封章节才出章节，有聊天
   /// 回放才出聊天回放。
+  @writesSyncKernelTable
   List<VideoPortraitTabSpec> _portraitTabs(VideoPlayerController controller) {
     return <VideoPortraitTabSpec>[
       VideoPortraitTabSpec(

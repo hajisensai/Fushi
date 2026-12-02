@@ -18,6 +18,7 @@ class _VideoPagePlaybackRemote
 
   /// 与快捷设置面板同一个宿主（[_VideoFushiPageState._buildVideoQuickSettingsHost]）。
   @override
+  @writesSyncKernelTable
   Object? quickSettingsHost() =>
       _state.mounted ? _state._buildVideoQuickSettingsHost() : null;
 
@@ -172,6 +173,7 @@ class _VideoPagePlaybackRemote
   }
 
   @override
+  @writesSyncKernelTable
   Future<void> selectAudioTrack(String id) async {
     final VideoPlayerController controller = _requireController();
     final AudioTrack? track = controller.audioTracks.firstWhereOrNull(
@@ -584,6 +586,7 @@ class _VideoPagePlaybackRemote
   }
 
   @override
+  @writesSyncKernelTable
   Future<VideoRemoteJob> startSubtitleOcr(
     String source, {
     bool? consentLlm,
@@ -709,6 +712,7 @@ class _VideoPagePlaybackRemote
   }
 
   @override
+  @writesSyncKernelTable
   VideoRemoteJob startTranscribe({String? language, required bool retime}) {
     final VideoPlayerController controller = _requireController();
     if (!isAsrSupported || !_state._canResolveSubtitleTimingAudio) {

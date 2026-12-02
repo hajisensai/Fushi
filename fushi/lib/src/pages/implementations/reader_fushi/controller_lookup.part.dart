@@ -101,6 +101,7 @@ class _ReaderControllerLookupTarget extends ControllerLookupTarget {
   }
 
   @override
+  @writesSyncKernelTable
   void onModeExited() {
     _modeActive = false;
     _scannedGraphemes = 0;
@@ -129,6 +130,7 @@ class _ReaderControllerLookupTarget extends ControllerLookupTarget {
   }
 
   @override
+  @writesSyncKernelTable
   Future<void> stepCursor(int dir, {required bool word}) async {
     if (!_s.mounted) return;
     await _step(
@@ -141,6 +143,7 @@ class _ReaderControllerLookupTarget extends ControllerLookupTarget {
   }
 
   @override
+  @writesSyncKernelTable
   Future<void> stepLine(int dir) async {
     if (!_s.mounted) return;
     await _step(
@@ -156,6 +159,7 @@ class _ReaderControllerLookupTarget extends ControllerLookupTarget {
   /// first word on into the next / previous block, landing on its first / last
   /// word start ([ReaderControllerWordStepScripts.entryDelta]). Falls back to a
   /// character step when the caret has no text around it.
+  @writesSyncKernelTable
   Future<void> _wordStep(int dir) async {
     final _ReaderFushiPageState s = _s;
     if (s._caretBusy || s._caretSurface == CaretSurface.popup) return;
@@ -221,6 +225,7 @@ class _ReaderControllerLookupTarget extends ControllerLookupTarget {
   /// Moves the caret [delta] UTF-16 units
   /// ([ReaderControllerWordStepScripts.stepInvocation]) and turns the page
   /// when the move ran off it. False when the page went away meanwhile.
+  @writesSyncKernelTable
   Future<bool> _wordStepMove(
     InAppWebViewController web, {
     required bool lyrics,

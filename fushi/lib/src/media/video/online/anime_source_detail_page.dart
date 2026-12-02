@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:fushi_core/fushi_core.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/utils/components/shelf_cover_material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -214,6 +215,7 @@ class _AnimeSourceDetailPageState extends ConsumerState<AnimeSourceDetailPage> {
   bool get _canRemoveFromLibrary => _libraryStatus?.canRemove ?? false;
 
   /// 「加入媒体库」：每集一行流媒体书，归进作品合集（刷新后再点只补新集）。
+  @writesSyncKernelTable
   Future<void> _addToLibrary() async {
     final AnimeSourceVideoClient? client = _client;
     final AnimeSourceLibrary? library = _libraryOrNull();
@@ -236,6 +238,7 @@ class _AnimeSourceDetailPageState extends ConsumerState<AnimeSourceDetailPage> {
 
   /// 「移出媒体库」：删在线行；已下载的集是普通本地视频，留在库里（删它们走媒体库
   /// 自己的删除，那里有「同时删除本地文件」的确认）。
+  @writesSyncKernelTable
   Future<void> _removeFromLibrary() async {
     final AnimeSourceVideoClient? client = _client;
     final AnimeSourceLibrary? library = _libraryOrNull();
@@ -261,6 +264,7 @@ class _AnimeSourceDetailPageState extends ConsumerState<AnimeSourceDetailPage> {
   }
 
   /// 下载若干集（交给 app 级下载管理器；任务在「浏览 › 下载」）。
+  @writesSyncKernelTable
   Future<void> _download(List<String> ids) async {
     final AnimeSourceVideoClient? client = _client;
     final AnimeSourceLibrary? library = _libraryOrNull();
@@ -278,6 +282,7 @@ class _AnimeSourceDetailPageState extends ConsumerState<AnimeSourceDetailPage> {
     if (mounted) await _reloadLibraryState();
   }
 
+  @writesSyncKernelTable
   Future<void> _downloadAll() async {
     final AnimeSourceVideoClient? client = _client;
     if (client == null) return;
@@ -469,6 +474,7 @@ class _AnimeSourceDetailPageState extends ConsumerState<AnimeSourceDetailPage> {
       info.id,
   ];
 
+  @writesSyncKernelTable
   Future<void> _downloadSelected() async {
     final Set<String>? selection = _selection;
     if (selection == null) return;
@@ -480,6 +486,7 @@ class _AnimeSourceDetailPageState extends ConsumerState<AnimeSourceDetailPage> {
     await _download(ids);
   }
 
+  @writesSyncKernelTable
   Widget _buildBatchActionBar(Set<String> selection) {
     final List<String> ids = _episodeIds;
     return BatchActionBar(
@@ -518,6 +525,7 @@ class _AnimeSourceDetailPageState extends ConsumerState<AnimeSourceDetailPage> {
   // ---------------------------------------------------------------------------
 
   @override
+  @writesSyncKernelTable
   Widget build(BuildContext context) {
     final Set<String>? selection = _selection;
     // 页头只留标题：「在网站打开」「刷新」收进作品头部的「⋯」菜单（M3E 详情骨架）。
@@ -561,6 +569,7 @@ class _AnimeSourceDetailPageState extends ConsumerState<AnimeSourceDetailPage> {
     );
   }
 
+  @writesSyncKernelTable
   Widget _buildBody(BuildContext context, {required bool poster}) {
     final double page = FushiDesignTokens.of(context).spacing.page;
     final bool selecting = _selection != null;
@@ -621,6 +630,7 @@ class _AnimeSourceDetailPageState extends ConsumerState<AnimeSourceDetailPage> {
     );
   }
 
+  @writesSyncKernelTable
   Widget _buildHeader({required bool poster}) {
     final Object? error = _error;
     final int resume = _resumeIndex;
@@ -785,6 +795,7 @@ class _AnimeSourceDetailPageState extends ConsumerState<AnimeSourceDetailPage> {
   }
 
   /// 剧集区（sliver）：加载骨架 / 错误占位 / 空占位 / 分段剧集列表（错峰进场）。
+  @writesSyncKernelTable
   Widget _buildEpisodeList() {
     final Object? error = _error;
     if (_loading && _episodes.isEmpty) {
@@ -847,6 +858,7 @@ class _AnimeSourceDetailPageState extends ConsumerState<AnimeSourceDetailPage> {
         : number.toString();
   }
 
+  @writesSyncKernelTable
   Widget _buildEpisodeRow(int index, int count) {
     final MihonEpisode episode = _episodes[index];
     final String? uploaded = episode.uploadedAt > 0

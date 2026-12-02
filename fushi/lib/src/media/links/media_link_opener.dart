@@ -56,6 +56,7 @@ Future<List<RemoteVideoSource>> Function() mediaLinkRemoteVideoSources({
 /// - 书 / 游戏：发现页同一个「AI 下载」入口（[discoveryAiAcquireAction]），合规门
 ///   （下载 / 外部发现）与 AI 模块门都在它里面，不在这里另写平台判断；
 /// - 音乐：音乐模块落地前没有获取入口。
+@writesSyncKernelTable
 ValueChanged<String>? mediaLinkSearchAction({
   required BuildContext context,
   required WidgetRef ref,

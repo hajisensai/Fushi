@@ -1,3 +1,4 @@
+import 'package:fushi_core/fushi_core.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi_engine/ai/mcp_client/mcp_client_toolbox.dart'
     show McpServerStatus;
@@ -63,6 +64,7 @@ import 'package:fushi_engine/media/video/subtitle/subtitle_language_preference.d
 /// **必须零参、返回纯字面量树**：schema 按 locale 缓存（见 `settings_schema.dart`
 /// 的 `_SettingsSchemaCache`），任何构造期读运行状态的口子都会让缓存发陈旧数据，
 /// 守卫 `test/settings/settings_schema_cache_test.dart` 钉死这条。
+@writesSyncKernelTable
 SettingsDestination buildAiDestination() {
   return SettingsDestination(
     id: SettingsDestinationId.ai,
@@ -534,6 +536,7 @@ SettingsDestination buildAiDestination() {
 ///
 /// 在渲染时按 id 回查本页 schema 的那一组，而不是在构造期捕获 item 列表——
 /// [buildAiDestination] 必须保持零参的纯字面量树（见其文档）。
+@writesSyncKernelTable
 String? _aiSectionModifiedSummary(String sectionId, SettingsContext context) {
   final SettingsSection section = buildAiDestination().sections.firstWhere(
     (SettingsSection candidate) => candidate.id == sectionId,
@@ -549,6 +552,7 @@ String? _aiSectionModifiedSummary(String sectionId, SettingsContext context) {
 
 /// 「AI › 交给互联电脑办」的跳转：登记一次性定位挂点，推出下载设置页，由那一行的
 /// `SettingsSearchTarget` 消费（滚入视口 + 闪烁高亮）。
+@writesSyncKernelTable
 Future<void> openDownloadExecutionHostSetting(SettingsContext c) async {
   SettingsSearchReveal.pendingItemId = kDownloadExecutionHostSettingsItemId;
   await pushSettingsPage(

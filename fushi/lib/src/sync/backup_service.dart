@@ -930,6 +930,7 @@ Future<void> _stripExcludedDataCategories(
 /// restore/merge then inserted book rows with no content = un-openable books.
 /// Filtering the rows here makes the "book content" switch / per-book
 /// selection consistent: a book that isn't packed never appears after import.
+@writesSyncKernelTable
 Future<void> _retainBooks(String dbDirectory, Set<String> keep) async {
   final FushiDatabase db = FushiDatabase.open(
     dbDirectory,
@@ -958,6 +959,7 @@ Future<void> _retainBooks(String dbDirectory, Set<String> keep) async {
 /// export). Same root fix as books: without stripping the row a restore/merge
 /// would insert a video record whose file never travelled = an un-openable
 /// "ghost video".
+@writesSyncKernelTable
 Future<void> _retainVideos(String dbDirectory, Set<String> keep) async {
   final FushiDatabase db = FushiDatabase.open(
     dbDirectory,
@@ -1012,6 +1014,7 @@ Future<void> _retainAudiobooks(String dbDirectory, Set<String> keep) async {
 /// `media_kind`/`media_type` = 'game'). [keep]
 /// empty strips every game (the games category was unticked). Shared by the
 /// export strip and the overwrite-import strip so the two never diverge.
+@writesSyncKernelTable
 Future<void> _retainGames(String dbDirectory, Set<String> keep) async {
   final FushiDatabase db = FushiDatabase.open(
     dbDirectory,
@@ -1437,6 +1440,7 @@ class BackupService {
   /// [onProgress] 报打包阶段的确定进度（0..1，已写入字节 / 待打包总字节）。它只在
   /// 真正写 zip 时才开始走 —— 之前的 VACUUM INTO、按分类裁剪行、枚举待打包文件
   /// 都没有可分的量，调用方在收到第一次回调前应显示不确定动画。
+  @writesSyncKernelTable
   Future<BackupMeta> createBackup(
     String outputPath, {
     Set<BackupCategory>? categories,
@@ -2060,6 +2064,7 @@ class BackupService {
   /// Runs AFTER [_retainBooks] / [_retainVideos] so tag-mapping cascades and the
   /// pool drain observe the final content set. Every DELETE is FK-safe (verified
   /// with `foreign_key_check` against a real v44 export copy).
+  @writesSyncKernelTable
   static Future<void> _stripOrphanUserDataTables(
     String dbDirectory, {
     required bool includeBooks,

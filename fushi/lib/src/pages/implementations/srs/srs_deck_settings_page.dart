@@ -8,6 +8,7 @@ library;
 
 import 'dart:async';
 
+import 'package:fushi_core/fushi_core.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/services.dart';
@@ -666,6 +667,7 @@ class _SrsDeckSettingsPageState extends ConsumerState<SrsDeckSettingsPage> {
 
   /// 「立即优化」：只跑本牌组所属的参数组；跳过样本门槛与触发基线（用户显式要求），
   /// 新参数在同一份数据上不比当前好就不采用（与自动优化同一条采用判据）。
+  @writesSyncKernelTable
   Future<void> _optimizeNow() async {
     final SrsAppRuntime? runtime = ref.read(srsAppRuntimeProvider);
     if (runtime == null || _optimizing) return;
@@ -732,6 +734,7 @@ class _SrsDeckSettingsPageState extends ConsumerState<SrsDeckSettingsPage> {
   }
 
   /// 参数组状态（上次优化时间与 log loss）+ 两个按钮。
+  @writesSyncKernelTable
   List<Widget> _optimizationSection(BuildContext context) {
     final SrsDeckView? owner = _owner;
     if (owner == null) return const <Widget>[];
@@ -797,6 +800,7 @@ class _SrsDeckSettingsPageState extends ConsumerState<SrsDeckSettingsPage> {
   );
 
   @override
+  @writesSyncKernelTable
   Widget build(BuildContext context) {
     final bool apple = isGlassDesign(context);
     final bool masthead = shellRedesignActive(context);
@@ -811,6 +815,7 @@ class _SrsDeckSettingsPageState extends ConsumerState<SrsDeckSettingsPage> {
     );
   }
 
+  @writesSyncKernelTable
   Widget _buildScaffold(
     BuildContext context,
     bool apple,
@@ -1063,6 +1068,7 @@ class _SrsDeckSettingsPageState extends ConsumerState<SrsDeckSettingsPage> {
     );
   }
 
+  @writesSyncKernelTable
   Widget _buildBody(BuildContext context) {
     if (_loading) {
       return const SafeArea(bottom: false, child: FushiLoadingView());
@@ -1501,6 +1507,7 @@ class _SrsDeckSettingsPageState extends ConsumerState<SrsDeckSettingsPage> {
     ];
   }
 
+  @writesSyncKernelTable
   List<Widget> _buildAdvanced(
     BuildContext context,
     SrsDeckView deck,

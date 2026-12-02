@@ -186,6 +186,7 @@ class MediaServerVideoLibrary {
   /// 已在库的集跳过（再点一次只补新集，不动已看 / 已下载的行）。返回新加的条数。
   /// 之后服务器上新出的集由后台库更新探针补（`video_library_update_probe.dart`）。
   /// 用户亲手点的：用户删过的剧名合集就此重建（BUG-5014）。
+  @writesSyncKernelTable
   Future<int> addToLibrary(
     MediaServerBrowser browser,
     MediaServerItem work,
@@ -196,6 +197,7 @@ class MediaServerVideoLibrary {
   ///
   /// 登记成库的后台工作（BUG-5387 审查遗留）：入库要逐页联网取集、逐集写行、下海报，
   /// 后台新集探针也走这里——换库时关库等它停稳，它的 SQL 与服务器请求随关库中断。
+  @writesSyncKernelTable
   Future<List<RemoteVideoInfo>> addMissing(
     MediaServerBrowser browser,
     MediaServerItem work, {
@@ -206,6 +208,7 @@ class MediaServerVideoLibrary {
         _addMissingInWork(browser, work, userIntent: userIntent),
   );
 
+  @writesSyncKernelTable
   Future<List<RemoteVideoInfo>> _addMissingInWork(
     MediaServerBrowser browser,
     MediaServerItem work, {
@@ -307,6 +310,7 @@ class MediaServerVideoLibrary {
 
   /// 移出媒体库：删本作品的 `media-server://` 行。已下载到本机的集是普通本地视频，
   /// 不跟着移出。
+  @writesSyncKernelTable
   Future<int> removeFromLibrary(
     MediaServerBrowser browser,
     MediaServerItem work,
@@ -321,6 +325,7 @@ class MediaServerVideoLibrary {
   /// [afterDeleteBeforeReclaim] 透传给
   /// [VideoBookRepository.deleteVideoBooksAndReclaimAssets]：库页在这里让卡片先
   /// 卸载，再回收封面等 app 资产（与库页单删 / 批删同一顺序）。
+  @writesSyncKernelTable
   Future<int> removeWorks(
     Set<MediaServerLibraryWork> works, {
     Future<void> Function()? afterDeleteBeforeReclaim,
@@ -374,6 +379,7 @@ class MediaServerVideoLibrary {
   /// `coverPath` 都指向它；剧的合集还没有自有封面时再拷一份给合集。共用文件的回收
   /// 口径与在线视频源同款（删行只回收不再被引用的封面）。取不到 / 写不进封面不算
   /// 入库失败（库页退回占位），失败记错误日志。
+  @writesSyncKernelTable
   Future<void> _applyCovers(
     MediaServerBrowser browser,
     MediaServerItem work,
@@ -406,6 +412,7 @@ class MediaServerVideoLibrary {
     }
   }
 
+  @writesSyncKernelTable
   Future<bool> _pointAtWorkCover(
     List<String> bookUids,
     String workCover,

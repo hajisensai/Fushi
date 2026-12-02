@@ -297,6 +297,7 @@ Widget buildProfilePickerRow(SettingsContext settingsContext) {
 /// [kSettingsPickerInlineLimit], so [AdaptiveSettingsPickerRow] renders a
 /// chevron row that pushes the searchable full-page selector instead of an
 /// overlay dropdown that would overflow the screen.
+@writesSyncKernelTable
 Widget buildLanguageSelector(SettingsContext settingsContext) {
   final AppModel appModel = settingsContext.appModel;
   final String current = appModel.appLocale.toLanguageTag();

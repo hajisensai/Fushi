@@ -152,6 +152,7 @@ class AnimeSourceLibrary {
   /// 加入媒体库：每集一行在线行，归进作品合集。已在库的集跳过（刷新后只补新集，
   /// 不动已看 / 已下载的行）。返回新加的集数。用户亲手点的：用户删过的作品合集
   /// 就此重建（BUG-5014）。
+  @writesSyncKernelTable
   Future<int> addToLibrary(AnimeSourceVideoClient client) async =>
       (await addMissing(client, userIntent: true)).length;
 
@@ -161,6 +162,7 @@ class AnimeSourceLibrary {
   ///
   /// 登记成库的后台工作（BUG-5387 审查遗留）：入库要联网取封面、逐集写行，探针在后台
   /// 跑——换库时关库等它停稳，它的 SQL 与封面请求随关库中断。
+  @writesSyncKernelTable
   Future<List<RemoteVideoInfo>> addMissing(
     AnimeSourceVideoClient client, {
     bool userIntent = false,
@@ -169,6 +171,7 @@ class AnimeSourceLibrary {
     (DatabaseWorkToken _) => _addMissingInWork(client, userIntent: userIntent),
   );
 
+  @writesSyncKernelTable
   Future<List<RemoteVideoInfo>> _addMissingInWork(
     AnimeSourceVideoClient client, {
     required bool userIntent,
@@ -227,6 +230,7 @@ class AnimeSourceLibrary {
 
   /// 移出媒体库：删掉本作品的**在线行**。已下载到本机的集是普通本地视频，
   /// 不跟着移出（删它们走媒体库自己的删除，那里有「同时删除本地文件」的确认）。
+  @writesSyncKernelTable
   Future<int> removeFromLibrary(AnimeSourceVideoClient client) async {
     final List<String> online = <String>[];
     for (final RemoteVideoInfo info in client.remoteVideos) {
@@ -244,6 +248,7 @@ class AnimeSourceLibrary {
   /// 下载是用户亲手发起的：用户删过的作品合集就此重建（BUG-5014）。
   ///
   /// 下载完成后的登记是后台写手（取默认字幕要联网），同样登记成库的后台工作。
+  @writesSyncKernelTable
   Future<void> registerDownloaded(
     AnimeSourceVideoClient client,
     RemoteVideoInfo info,
@@ -253,6 +258,7 @@ class AnimeSourceLibrary {
     (DatabaseWorkToken _) => _registerDownloadedInWork(client, info, file),
   );
 
+  @writesSyncKernelTable
   Future<void> _registerDownloadedInWork(
     AnimeSourceVideoClient client,
     RemoteVideoInfo info,
@@ -368,6 +374,7 @@ class AnimeSourceLibrary {
   /// 写文件与回写各行指针在 [VideoCoverMutationGate] 里一起做：与删行回收 / 孤儿 GC
   /// 互斥，GC 不会在「文件已写、指针未落」的窗口把新图当孤儿收走；联网取图在门外。
   /// 取不到 / 写不进封面都不算入库失败（库页退回占位），失败记错误日志。
+  @writesSyncKernelTable
   Future<void> _applyCovers(
     AnimeSourceVideoClient client,
     List<String> bookUids,
@@ -392,6 +399,7 @@ class AnimeSourceLibrary {
 
   /// 在封面写锁里：有 [bytes] 就先写作品封面文件；文件不在（且没有字节可写）返回
   /// false 交给调用方联网取。随后回写 [bookUids] 的指针，合集没有自有封面时拷一份。
+  @writesSyncKernelTable
   Future<bool> _pointAtWorkCover(
     AnimeSourceVideoClient client,
     List<String> bookUids,
@@ -542,6 +550,7 @@ String animeEpisodeDownloadFileName(
 /// 副本在这一批全部结束后释放。已在跑的集跳过；已经下完的集（落点文件已在——
 /// 管理器里任务已完成、只是作品页的库状态还没刷新，或上次下完还没来得及登记进程
 /// 就被杀了）不重下，只在库里还不是本地行时补登记。
+@writesSyncKernelTable
 Future<void> startAnimeEpisodeDownloads({
   required InterconnectDownloadManager manager,
   required AnimeSourceLibrary library,

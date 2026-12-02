@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:fushi_core/fushi_core.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'package:fushi/src/media/manga/library/manga_resume_point.dart';
@@ -40,6 +41,7 @@ import 'package:fushi/src/platform/host_platform.dart';
 /// 拆成「浏览与翻页」（最常用，默认展开）/「显示与缩放」/「跨页与分格」（默认收起），
 /// 分组头报「N 项已修改」。设置项、偏好键与行为一个不动，只改分组与折叠；设置
 /// 搜索命中被折叠的项时由 `SettingsSectionContainer` 临时展开定位。
+@writesSyncKernelTable
 SettingsDestination buildMangaDestination() {
   return SettingsDestination(
     id: SettingsDestinationId.manga,

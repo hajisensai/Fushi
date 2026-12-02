@@ -171,6 +171,7 @@ final class TagsManifestKind extends LwwManifestKind<TagManifest> {
   Future<TagManifest> loadLocal(FushiDatabase db) => loadLocalTagManifest(db);
 
   @override
+  @writesSyncKernelTable
   Future<int> apply(FushiDatabase db, TagManifest remote) =>
       applyTagManifest(db, remote);
 
@@ -203,6 +204,7 @@ final class MediaLinksManifestKind extends LwwManifestKind<MediaLinkManifest> {
       loadLocalMediaLinkManifest(db);
 
   @override
+  @writesSyncKernelTable
   Future<int> apply(FushiDatabase db, MediaLinkManifest remote) =>
       applyMediaLinkManifest(db, remote);
 

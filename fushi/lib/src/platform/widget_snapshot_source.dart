@@ -161,6 +161,7 @@ class WidgetSnapshotSource {
   bool get enabled => _publisher.platformSupported;
 
   /// app 初始化完成后调一次（不要放 build）。重复调用是 no-op。
+  @writesSyncKernelTable
   void start() {
     if (!enabled || _started || !_isActive()) return;
     _started = true;
@@ -184,6 +185,7 @@ class WidgetSnapshotSource {
   /// changed" (never a per-byte stream: ticks are throttled to one per 5 s and only
   /// run while a task is running). On deck: the dashboard's own server feed says a
   /// fetch finished; the widget sends no request of its own.
+  @writesSyncKernelTable
   void _startProgressFeeds(AppModel appModel) {
     _downloadsSubscription = appModel.database.watchVideoDownloadJobs().listen(
       (_) => _onDownloadsSignal(),
@@ -203,6 +205,7 @@ class WidgetSnapshotSource {
     _galgameRepo = appModel.galgameRepo..addListener(requestRefresh);
   }
 
+  @writesSyncKernelTable
   void dispose() {
     final AppModel? model = _playbackModel;
     if (model != null) {
@@ -234,6 +237,7 @@ class WidgetSnapshotSource {
 
   /// 根 build 每次重建都可以调：界面语言、模块开关、复习去向、每日目标、小组件隐私
   /// 或激活配置真的变了才排一次采集。
+  @writesSyncKernelTable
   void onContextChanged(AppModel appModel) {
     if (!enabled || !_started) return;
     final ModuleVisibility modules = appModel.moduleVisibility;
@@ -262,6 +266,7 @@ class WidgetSnapshotSource {
   }
 
   /// 去抖后采集（数据变化流用）。
+  @writesSyncKernelTable
   void requestRefresh() {
     if (!enabled || !_started) return;
     _debounceTimer?.cancel();
@@ -273,6 +278,7 @@ class WidgetSnapshotSource {
 
   /// 立即采集并发布（进后台 / 回前台用）。同一时刻只跑一轮，跑的时候又来请求就
   /// 在这一轮结束后补跑一次。
+  @writesSyncKernelTable
   Future<void> refreshNow() async {
     if (!enabled || !_started) return;
     _debounceTimer?.cancel();
@@ -304,6 +310,7 @@ class WidgetSnapshotSource {
 
   /// 采集一份完整快照（不发布）。
   @visibleForTesting
+  @writesSyncKernelTable
   Future<Map<String, Object?>> collect() async {
     final AppModel appModel = _ref.read(appProvider);
     final FushiDatabase db = appModel.database;
@@ -430,6 +437,7 @@ class WidgetSnapshotSource {
     return 'audiobook|${appModel.audiobookSession.book?.bookKey}|${live.playing}';
   }
 
+  @writesSyncKernelTable
   void _onPlaybackChanged() {
     final AppModel? model = _playbackModel;
     if (!enabled || !_started || model == null || !_isActive()) return;
@@ -440,6 +448,7 @@ class WidgetSnapshotSource {
   }
 
   /// 只替换 `nowPlaying` 并立即发布（绕过 [debounce]）。还没有完整快照时走一次完整采集。
+  @writesSyncKernelTable
   Future<void> _publishNowPlaying() async {
     if (_nowPlayingRunning) {
       _nowPlayingRerun = true;
@@ -748,12 +757,14 @@ class WidgetSnapshotSource {
   // Downloads widget
   // ---------------------------------------------------------------------------
 
+  @writesSyncKernelTable
   void _onDownloadsSignal() {
     if (!enabled || !_started) return;
     _scheduleDownloadsTick();
   }
 
   /// After a full publish: keep the light loop going only while a task runs.
+  @writesSyncKernelTable
   void _afterPublish(Map<String, Object?> snapshot) {
     final Object? block = snapshot['downloads'];
     if (block is Map<String, Object?> &&
@@ -765,6 +776,7 @@ class WidgetSnapshotSource {
   /// At most one pending timer, firing at most every
   /// [kWidgetDownloadsPublishInterval] since the last publish. No timer exists
   /// while idle: a tick re-arms itself only when it saw a running task.
+  @writesSyncKernelTable
   void _scheduleDownloadsTick() {
     if (_downloadsTimer != null) return;
     final Duration delay =
@@ -781,6 +793,7 @@ class WidgetSnapshotSource {
 
   /// Rebuilds only the `downloads` block of the last full snapshot (no stats /
   /// vocab / SRS re-collection) and republishes it.
+  @writesSyncKernelTable
   Future<void> _downloadsTick() async {
     if (!enabled || !_started || !_isActive()) return;
     final Map<String, Object?>? base = _lastSnapshot;
@@ -813,6 +826,7 @@ class WidgetSnapshotSource {
   /// durable video/torrent jobs (live progress + speed from the torrent backend
   /// for the active ones) and the direct-link queue. Manga catalog downloads,
   /// remote-host and transcription tasks are not included.
+  @writesSyncKernelTable
   Future<WidgetDownloadsInput> _collectDownloads(AppModel appModel) async {
     if (!StoreRestrictedCapability.downloads.isAvailable ||
         !appModel.moduleVisibility.isEnabled(ModuleId.browse)) {

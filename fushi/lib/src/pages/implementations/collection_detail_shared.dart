@@ -65,6 +65,7 @@ mixin CollectionDetailShared<T extends StatefulWidget> on State<T> {
   }
 
   /// 重命名合集：命名弹窗 → renameMediaCollection → setState 更新页题。
+  @writesSyncKernelTable
   Future<void> renameDetailCollection() async {
     final String? newName = await showCollectionNameDialog(
       context: context,
@@ -163,6 +164,7 @@ mixin CollectionDetailShared<T extends StatefulWidget> on State<T> {
   /// 交 AI 定位，落盘走 `reorderCollectionItems` 并把排序偏好切成 manual
   /// （[runCollectionAiOrder]）。没指派提供商时**一个请求都不发**，只引导去
   /// 「设置 › 模型 › LLM」（BUG-2694 的约定）。落了盘返回 true，宿主据此重载。
+  @writesSyncKernelTable
   Future<bool> runDetailAiSort({
     required AiSettingsSource settings,
     CollectionAiClientFactory? clientFactory,

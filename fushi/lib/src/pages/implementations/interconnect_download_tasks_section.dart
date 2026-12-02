@@ -20,7 +20,8 @@ import 'package:fushi_core/fushi_core.dart'
         FushiDatabase,
         LocalFileDeleteFailure,
         LocalFileDeleteReport,
-        deleteLocalFiles;
+        deleteLocalFiles,
+        writesSyncKernelTable;
 import 'package:fushi_engine/media/video/download/video_download_pipeline_service.dart'
     show VideoDownloadPipelineService;
 import 'package:fushi_engine/media/video/video_book_repository.dart';
@@ -43,6 +44,7 @@ class InterconnectDownloadTasksSection extends ConsumerWidget {
   final DownloadTasksBuilder tasksBuilder;
 
   @override
+  @writesSyncKernelTable
   Widget build(BuildContext context, WidgetRef ref) {
     final InterconnectDownloadManager manager = ref.watch(
       interconnectDownloadManagerProvider,
@@ -53,6 +55,7 @@ class InterconnectDownloadTasksSection extends ConsumerWidget {
 
 /// [manager] 此刻的互联下载任务 → 统一任务列表条目。下载页与侧栏下载速览共用
 /// 这一份映射（见 `download_task_sources.dart`）。
+@writesSyncKernelTable
 List<DownloadTaskEntry> interconnectDownloadTaskEntries(
   WidgetRef ref,
   InterconnectDownloadManager manager,
@@ -69,6 +72,7 @@ List<DownloadTaskEntry> interconnectDownloadTaskEntries(
 /// 成品落点（[InterconnectDownloadTask.destPath] 为 null）时返回 null——它们没有
 /// 可删的文件，下载中心只给「清记录」。删除本体见
 /// [deleteCompletedInterconnectDownloadFiles]（桌面控制通道共用）。
+@writesSyncKernelTable
 Future<void> Function({required bool deleteFiles})? _completedFilesDeleter(
   WidgetRef ref,
   InterconnectDownloadManager manager,
@@ -112,6 +116,7 @@ bool canDeleteCompletedDownloadFiles(InterconnectDownloadTask task) =>
 ///
 /// [task] 不满足 [canDeleteCompletedDownloadFiles] 抛 [ArgumentError]。
 /// [releaseHandles] 只给测试替换（缺省是 [MediaHandleRegistry.releaseHolding]）。
+@writesSyncKernelTable
 Future<bool> deleteCompletedInterconnectDownloadFiles({
   required FushiDatabase database,
   required VideoDownloadPipelineService? pipeline,

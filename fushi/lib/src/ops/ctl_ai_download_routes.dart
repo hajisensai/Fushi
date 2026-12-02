@@ -1,6 +1,7 @@
 import 'package:flutter/widgets.dart';
 import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi_cli/fushi_cli.dart';
+import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart' show JapaneseLanguage;
 import 'package:fushi_engine/sync/assistant/host_assistant.dart';
 
@@ -39,6 +40,7 @@ import 'package:fushi_engine/utils/net/app_http.dart';
 ///   [mediaAcquisitionBackendsFor]，在线来源是否参与同「来源」页签的门。
 ///
 /// [open] 只给测试注入假会话；生产按上面的门与组合根开会话。
+@writesSyncKernelTable
 List<CtlRoute> buildAiDownloadCtlRoutes(
   OpContext context, {
   @visibleForTesting CtlAiDownloadOpener? open,
@@ -110,6 +112,7 @@ List<CtlRoute> buildAiDownloadCtlRoutes(
 }
 
 class _AiDownloadCtl {
+  @writesSyncKernelTable
   _AiDownloadCtl(this.context, CtlAiDownloadOpener? open, this.gates) {
     sessions = CtlAiDownloadSessions(open ?? _open);
   }
@@ -122,6 +125,7 @@ class _AiDownloadCtl {
 
   // ── 开会话 ──────────────────────────────────────────────────────────────
 
+  @writesSyncKernelTable
   Future<HostAssistantSession> _open(CtlAiDownloadFeature feature) {
     final AiMediaAcquisitionDomain? domain = feature.mediaDomain;
     if (domain == null) {
@@ -158,6 +162,7 @@ class _AiDownloadCtl {
   }
 
   /// 提供商指派（`openAiMediaAcquisition` 在未指派时引导去设置，这里回 422 说明去哪配）。
+  @writesSyncKernelTable
   HostAssistantSession _openMedia(AiMediaAcquisitionDomain domain) {
     if (resolveMediaAcquireAiProvider(appModel.prefsRepo) == null) {
       throw const HostAssistantUnavailable('no_provider');
@@ -194,6 +199,7 @@ class _AiDownloadCtl {
   /// `source dl --kind novel` 同一处，不弹 app 内对话框）；其余候选调页面同一个
   /// `backend.acquire`（发现源 → 下载中心自动入库；Mihon → 加入书架 + 未锁章节入队），
   /// 它可能弹 app 内确认，所以先把主窗口带到前台。
+  @writesSyncKernelTable
   Future<CtlMediaAcquireOutcome> _acquire(
     MediaAcquisitionCandidate candidate,
   ) async {

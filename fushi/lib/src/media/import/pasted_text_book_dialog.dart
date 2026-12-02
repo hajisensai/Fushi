@@ -1,6 +1,7 @@
 import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:material_ui/material_ui.dart';
-import 'package:fushi_core/fushi_core.dart' show FushiDatabase;
+import 'package:fushi_core/fushi_core.dart'
+    show FushiDatabase, writesSyncKernelTable;
 
 import 'package:fushi/src/utils/own_route_exit.dart';
 import 'package:fushi/i18n/strings.g.dart';
@@ -97,6 +98,7 @@ class _PastedTextBookDialogState extends State<PastedTextBookDialog>
     setState(() => _bodyController.text = text);
   }
 
+  @writesSyncKernelTable
   Future<void> _doRead() async {
     if (!_canRead) return;
     final String text = _bodyController.text;
@@ -116,6 +118,7 @@ class _PastedTextBookDialogState extends State<PastedTextBookDialog>
   }
 
   @override
+  @writesSyncKernelTable
   Widget build(BuildContext context) {
     // 导入进行中禁止返回键 / 点遮罩 / Esc 关闭（HBK-AUDIT-037，见 buildImportPopGuard）。
     return buildImportPopGuard(

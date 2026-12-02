@@ -15,6 +15,7 @@ import 'dart:io';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/srs/srs_db_store.dart';
 import 'package:fushi_engine/srs/sync2/srs_folder_location.dart';
 import 'package:fushi_engine/srs/sync2/srs_fushisrs.dart';
@@ -398,6 +399,7 @@ class _SrsHistoryPageState extends ConsumerState<SrsHistoryPage> {
 
   // ---------------------------------------------------------------- 存储位置
 
+  @writesSyncKernelTable
   Future<void> _saveFolders(List<SrsFolderLocation> folders) async {
     await ref.read(appProvider).setSrsFolderLocations(folders);
     // 改完立刻跑一轮文件夹位置（新加的马上有一份完整副本）；失败显示在该行上。
@@ -405,6 +407,7 @@ class _SrsHistoryPageState extends ConsumerState<SrsHistoryPage> {
   }
 
   /// 开 / 关一个同步通道位置的复习同步（只停复习，通道的常规同步照常）。打开时立刻跑一轮全部位置。
+  @writesSyncKernelTable
   Future<void> _setChannelEnabled(String id, bool enabled) async {
     await ref.read(appProvider).setSrsLocationEnabled(id, enabled);
     if (!mounted) return;
@@ -431,6 +434,7 @@ class _SrsHistoryPageState extends ConsumerState<SrsHistoryPage> {
   );
 
   /// 「添加存储位置」：文件夹在这里直接选；云盘与 Fushi 互联去各自的设置页配置（配好后复习数据自动随它们同步）。
+  @writesSyncKernelTable
   Future<void> _addLocation() async {
     final List<SettingsDestination> destinations = srsSyncDestinations(
       ref.read(appProvider).moduleVisibility,
@@ -467,6 +471,7 @@ class _SrsHistoryPageState extends ConsumerState<SrsHistoryPage> {
     }
   }
 
+  @writesSyncKernelTable
   Future<void> _addFolder() async {
     final String? path = await pickRealDirectoryPath(
       context: context,
@@ -489,6 +494,7 @@ class _SrsHistoryPageState extends ConsumerState<SrsHistoryPage> {
     }, failure: (_) => t.srs_timeline_location_unavailable);
   }
 
+  @writesSyncKernelTable
   Future<void> _editFolder(SrsFolderLocation l) async {
     final SrsFolderLocation? edited = await showAppDialog<SrsFolderLocation>(
       context: context,
@@ -505,6 +511,7 @@ class _SrsHistoryPageState extends ConsumerState<SrsHistoryPage> {
     }, failure: (_) => t.srs_timeline_location_unavailable);
   }
 
+  @writesSyncKernelTable
   Future<void> _removeFolder(SrsFolderLocation l) async {
     final bool ok = await showFushiConfirmDialog(
       context: context,
@@ -536,6 +543,7 @@ class _SrsHistoryPageState extends ConsumerState<SrsHistoryPage> {
   }
 
   /// 位置的加密状态（最近一轮同步看到的；还没同步过的位置按本机记的密钥推断）。
+  @writesSyncKernelTable
   String? _cryptoLabel(String locationId) {
     final SrsLocationCryptoState? s = ref
         .read(srsAppRuntimeProvider)
@@ -556,6 +564,7 @@ class _SrsHistoryPageState extends ConsumerState<SrsHistoryPage> {
   }
 
   /// 位置的加密：没开 → 设口令开启；要口令 / 口令不对 → 输入口令；已开 → 说明。
+  @writesSyncKernelTable
   Future<void> _encryption(String locationId) async {
     final SrsDbStore? store = await readSrsStore(ref);
     if (store == null || !mounted) return;
@@ -659,6 +668,7 @@ class _SrsHistoryPageState extends ConsumerState<SrsHistoryPage> {
           ),
         );
 
+  @writesSyncKernelTable
   Widget _buildLocations(BuildContext context) {
     // 加密位置的上传进度记在 `<位置>#e` 下（srs_sync2_round.dart）：合回同一个位置显示，取较新的一次。
     final Map<String, int?> lastOk = <String, int?>{};
@@ -920,6 +930,7 @@ class _SrsHistoryPageState extends ConsumerState<SrsHistoryPage> {
   ];
 
   @override
+  @writesSyncKernelTable
   Widget build(BuildContext context) {
     final bool apple = isGlassDesign(context);
     final bool masthead = shellRedesignActive(context);
@@ -968,6 +979,7 @@ class _SrsHistoryPageState extends ConsumerState<SrsHistoryPage> {
     );
   }
 
+  @writesSyncKernelTable
   Widget _buildStatus(BuildContext context) {
     final int unpublished = (_status['unpublished'] as num?)?.toInt() ?? 0;
     final int pending = (_status['pending'] as num?)?.toInt() ?? 0;
@@ -1042,6 +1054,7 @@ class _SrsHistoryPageState extends ConsumerState<SrsHistoryPage> {
 
   List<SrsDeviceView> get _devices => srsDeviceViewsOf(_status);
 
+  @writesSyncKernelTable
   Widget _buildDevices(BuildContext context) =>
       ValueListenableBuilder<SrsSyncProgress?>(
         valueListenable: srsSyncProgress,
@@ -1072,6 +1085,7 @@ class _SrsHistoryPageState extends ConsumerState<SrsHistoryPage> {
       d.displayName(formatTime: (DateTime x) => srsTimeLabel(context, x));
 
   /// 改本机昵称（只替换名称部分；留空回到型号）。随下一次写 head 发布。
+  @writesSyncKernelTable
   Future<void> _renameSelf() async {
     final SrsDbStore? store = await readSrsStore(ref);
     if (store == null || !mounted) return;
@@ -1132,6 +1146,7 @@ class _SrsHistoryPageState extends ConsumerState<SrsHistoryPage> {
     }, failure: srsActionFailedText);
   }
 
+  @writesSyncKernelTable
   Widget _buildBody(BuildContext context) {
     if (_loading) {
       return const SafeArea(bottom: false, child: FushiLoadingView());

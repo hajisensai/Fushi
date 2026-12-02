@@ -44,7 +44,8 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_toggles.dart';
 import 'package:fushi/src/utils/components/settings_shared.dart';
 import 'package:fushi/src/utils/misc/fushi_byte_format.dart';
 import 'package:fushi/src/media/import/real_path_directory_picker.dart';
-import 'package:fushi_core/fushi_core.dart' show MediaSourceRow;
+import 'package:fushi_core/fushi_core.dart'
+    show MediaSourceRow, writesSyncKernelTable;
 
 /// 「管线 + 后端落点」的一次性解析结果。两者要么都有（可以开表单），要么就是
 /// 后端没配好——把它们收成一个值，调用方的重试路径才不用把三个变量各自搬一遍。
@@ -536,6 +537,7 @@ class _ManualDownloadTaskDialogState extends State<ManualDownloadTaskDialog> {
     unawaited(_loadTorrentFile(files.torrents.first));
   }
 
+  @writesSyncKernelTable
   Future<void> _submit() async {
     if (!_canSubmit) return;
     // 手动添加的只有磁力 / 种子：同样先过 P2P 说明。
@@ -610,6 +612,7 @@ class _ManualDownloadTaskDialogState extends State<ManualDownloadTaskDialog> {
   }
 
   @override
+  @writesSyncKernelTable
   Widget build(BuildContext context) {
     // 模态框开着时页级 drop target 被 `isCurrent` 守卫挡住，拖种子进框必须由框
     // 自己接（与四个导入对话框同一范式）。
@@ -1122,6 +1125,7 @@ class _ManualDownloadTaskDialogState extends State<ManualDownloadTaskDialog> {
     ];
   }
 
+  @writesSyncKernelTable
   Widget _buildSheet(BuildContext context) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
     final FushiMotionScheme motion = context.fushiMotion;

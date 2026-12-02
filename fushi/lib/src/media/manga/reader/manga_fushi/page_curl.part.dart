@@ -80,6 +80,7 @@ class _MangaPageCurlHost implements PageCurlHost {
   }
 
   @override
+  @writesSyncKernelTable
   Future<void> commitTurn({required bool forward}) async {
     final int? target = _previewTarget;
     _previewTarget = null;
@@ -88,6 +89,7 @@ class _MangaPageCurlHost implements PageCurlHost {
   }
 
   @override
+  @writesSyncKernelTable
   Future<void> fallbackTurn({required bool forward}) async {
     if (!_state.mounted) return;
     await _state._applyMangaTurnStepStages(forward ? 1 : -1, allowCurl: false);
@@ -96,6 +98,7 @@ class _MangaPageCurlHost implements PageCurlHost {
   /// 与 onMangaTurn 同一个入口 [_onMangaTurn]：进 [_turnQueue] 串行，窗口重载
   /// （`_navigating`）期间排队，换章装载期间按 BUG-3221 丢弃——与不开卷页时一致。
   @override
+  @writesSyncKernelTable
   Future<void> swipeTurn({required bool forward}) async {
     if (!_state.mounted) return;
     await _state._onMangaTurn(forward ? 'next' : 'prev');

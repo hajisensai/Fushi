@@ -407,6 +407,7 @@ class _MusicPluginCollectionPageState
   }
 
   /// 曲目行（多碟专辑按碟分组，组内序号与圆角按组算）。
+  @writesSyncKernelTable
   List<Widget> _trackRows(
     _Collection c,
     void Function({int start, bool shuffle}) play,
@@ -485,6 +486,7 @@ class _MusicPluginCollectionPageState
     ];
   }
 
+  @writesSyncKernelTable
   Widget _header(
     BuildContext context,
     _Collection c,
@@ -655,6 +657,7 @@ class _MusicPluginCollectionPageState
   }
 
   @override
+  @writesSyncKernelTable
   Widget build(BuildContext context) => MusicViewStyleBuilder(
     kind: MusicViewKind.tracks,
     // 原有画法：歌单是多列色块，专辑（各曲同一张封面、曲序有意义）是单列曲目行。
@@ -664,6 +667,7 @@ class _MusicPluginCollectionPageState
     builder: _buildPage,
   );
 
+  @writesSyncKernelTable
   Widget _buildPage(BuildContext context, MusicViewStyle layout) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
     final bool isAlbum = widget.album != null;
@@ -1253,6 +1257,7 @@ class _MusicPluginArtistPageState extends ConsumerState<MusicPluginArtistPage> {
   }
 
   /// 当前页签的内容（sliver）。
+  @writesSyncKernelTable
   List<Widget> _content(
     BuildContext context,
     _ArtistData d,
@@ -1453,11 +1458,13 @@ class _MusicPluginArtistPageState extends ConsumerState<MusicPluginArtistPage> {
   }
 
   @override
+  @writesSyncKernelTable
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: MusicViewStyleStore.instance,
     builder: (BuildContext context, Widget? _) => _buildPage(context),
   );
 
+  @writesSyncKernelTable
   Widget _buildPage(BuildContext context) {
     final _ArtistTab? shownTab = _tabs.contains(_tab)
         ? _tab

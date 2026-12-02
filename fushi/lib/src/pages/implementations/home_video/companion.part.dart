@@ -33,6 +33,7 @@ extension _VideoCompanion on _HomeVideoPageState {
 
   bool get _companionHasTools => widget.section != VideoLibrarySection.home;
 
+  @writesSyncKernelTable
   LibraryCompanionHook _createVideoCompanion() => LibraryCompanionHook(
     library: CompanionLibraryKind.video,
     snapshot: _videoCompanionSnapshot,
@@ -62,6 +63,7 @@ extension _VideoCompanion on _HomeVideoPageState {
   );
 
   /// Highlights [book] on the companion while its menu ([menu]) is open.
+  @writesSyncKernelTable
   void _companionTrackMenu(VideoBookRow book, Future<void> menu) {
     final FushiFocusId id = FushiFocusId('$_prefix${book.bookUid}');
     _companionPressedId = id;
@@ -74,6 +76,7 @@ extension _VideoCompanion on _HomeVideoPageState {
     );
   }
 
+  @writesSyncKernelTable
   CompanionLibraryMainSnapshot _videoCompanionSnapshot() {
     final bool tools = _companionHasTools;
     return CompanionLibraryMainSnapshot(
@@ -103,6 +106,7 @@ extension _VideoCompanion on _HomeVideoPageState {
     );
   }
 
+  @writesSyncKernelTable
   LibraryCompanionHighlight? _videoCompanionHighlight() {
     final FushiFocusController? focus = FushiFocusRoot.maybeControllerOf(
       context,
@@ -139,6 +143,7 @@ extension _VideoCompanion on _HomeVideoPageState {
   }
 
   /// A highlight that is not focused: Continue runs the card's open action.
+  @writesSyncKernelTable
   LibraryCompanionHighlight? _videoCompanionExplicit(String? id) {
     final CompanionLibraryItem? item = _videoCompanionItemFor(id);
     if (item == null) return null;

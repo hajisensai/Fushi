@@ -217,6 +217,7 @@ class AppSubtitleWorkbenchHost implements SubtitleWorkbenchHost {
   String get jimakuApiKey => appModel.jimakuApiKey;
 
   @override
+  @writesSyncKernelTable
   Future<void> setJimakuApiKey(String key) => appModel.setJimakuApiKey(key);
 
   @override

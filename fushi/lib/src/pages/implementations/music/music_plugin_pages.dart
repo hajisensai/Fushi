@@ -15,7 +15,8 @@ import 'package:fushi_core/fushi_core.dart'
         MusicPlaylistRow,
         MusicRemoteTrackRow,
         MusicTrackRow,
-        SourceLibraryKind;
+        SourceLibraryKind,
+        writesSyncKernelTable;
 import 'package:fushi_music/fushi_music.dart';
 import 'package:intl/intl.dart' show Intl, NumberFormat;
 import 'package:flutter/rendering.dart' show SliverConstraints;
@@ -580,15 +581,18 @@ class _MusicPluginBrowsePageState extends ConsumerState<MusicPluginBrowsePage> {
     MusicPluginSearchType.playlist => t.music_section_playlists,
   };
 
+  @writesSyncKernelTable
   Widget _itemTile(BuildContext context, int i) =>
       musicPluginItemTile(context, ref, widget.manifest, _items, i);
 
   @override
+  @writesSyncKernelTable
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: MusicViewStyleStore.instance,
     builder: (BuildContext context, Widget? _) => _buildPage(context),
   );
 
+  @writesSyncKernelTable
   Widget _buildPage(BuildContext context) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
     final List<MusicPluginSearchType> types = _types;
@@ -878,6 +882,7 @@ class _EntityRow extends StatelessWidget {
 }
 
 /// 插件条目一行（曲目 / 专辑 / 艺人 / 歌单）：搜索结果、推荐、我的歌单共用。
+@writesSyncKernelTable
 Widget musicPluginItemTile(
   BuildContext context,
   WidgetRef ref,
@@ -1003,6 +1008,7 @@ String _pluginPlaylistSubtitle(MusicPluginPlaylist playlist) => <String>[
 /// 插件条目的「色块」样式一格（[musicPluginItemTile] 的色块版）：曲目是
 /// [MusicTrackBlock]（点块起播、右键菜单、正在播放），专辑 / 艺人 / 歌单是
 /// [MusicCollectionBlock]（去处、右键菜单与行同一套；艺人是圆形头像）。key 与行相同。
+@writesSyncKernelTable
 Widget musicPluginItemBlock(
   BuildContext context,
   WidgetRef ref,
@@ -1533,6 +1539,7 @@ class MusicPluginHomeSectionPage extends StatelessWidget {
   final MusicPluginHomeSection section;
 
   @override
+  @writesSyncKernelTable
   Widget build(BuildContext context) {
     final List<Object> items = section.items
         .where((Object o) => _pluginCoverTarget(manifest, o) != null)
@@ -1691,6 +1698,7 @@ class _ItemColumn extends ConsumerWidget {
   final List<Object> items;
 
   @override
+  @writesSyncKernelTable
   Widget build(BuildContext context, WidgetRef ref) => Column(
     crossAxisAlignment: CrossAxisAlignment.stretch,
     children: <Widget>[
@@ -2307,6 +2315,7 @@ class _MusicPluginLibrarySectionState
   }
 
   @override
+  @writesSyncKernelTable
   Widget build(BuildContext context) {
     final MusicPluginManifest m = widget.manifest;
     return Column(
@@ -3060,6 +3069,7 @@ class _TrackGrid extends ConsumerWidget {
   final List<Object> items;
 
   @override
+  @writesSyncKernelTable
   Widget build(BuildContext context, WidgetRef ref) {
     Widget tile(BuildContext context, int i) =>
         musicPluginItemTile(context, ref, manifest, items, i);

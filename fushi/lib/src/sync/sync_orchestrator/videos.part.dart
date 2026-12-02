@@ -64,6 +64,7 @@ extension _SyncOrchestratorVideos on SyncOrchestrator {
   /// 就不再取第二遍，超了照常重取（三方判定要的是 host 当下的断点）。本轮推过
   /// 视频时调用方传 null——进度排在上传之后，就是为了让刚推上去的那一项这一轮能
   /// 对上，那需要上传之后的清单。
+  @writesSyncKernelTable
   Future<void> _syncVideoProgressLive(
     SyncRunReport report,
     InterconnectSyncBackend backend, {

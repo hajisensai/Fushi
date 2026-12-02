@@ -99,6 +99,7 @@ List<String> musicLocalTrackBadges(MusicTrackRow track) {
 /// 把本地 MV 文件登记进视频库（已在库则复用），返回视频库 bookUid。只有这次新建的行才
 /// 打「MV」标签：已有的行是用户自己导入 / 整理过的，标签归用户管（删掉的标签不该在
 /// 每次观看时被加回来）。落库失败抛出，由调用方提示。
+@writesSyncKernelTable
 Future<String> ensureMusicVideoInVideoLibrary(
   FushiDatabase db,
   String videoPath,

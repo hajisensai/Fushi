@@ -188,6 +188,7 @@ class _ReaderLyricsClock implements LyricsPlayerClock {
 extension _ReaderLyrics on _ReaderFushiPageState {
   // ── Lyrics Mode ──────────────────────────────────────────────────
 
+  @writesSyncKernelTable
   Future<void> _toggleLyricsMode() async {
     if (_lyricsModeTransition) return;
     if (_controller == null || _audiobookController == null) return;
@@ -279,6 +280,7 @@ extension _ReaderLyrics on _ReaderFushiPageState {
   /// `loadData` 抛错（WebView 正在销毁、换文档）时记进错误日志，不让它变成未处理
   /// 的异步错误。文档没装上时歌词层保持透明（[_lyricsPageReady] 为 false），用户
   /// 照常能退出歌词模式，下一次触发会重装。
+  @writesSyncKernelTable
   Future<void> _loadLyricsPage() async {
     try {
       await _loadLyricsPageBody();
@@ -287,6 +289,7 @@ extension _ReaderLyrics on _ReaderFushiPageState {
     }
   }
 
+  @writesSyncKernelTable
   Future<void> _loadLyricsPageBody() async {
     final InAppWebViewController? lyricsController = _lyricsController;
     if (lyricsController == null || _audiobookController == null) return;
@@ -532,6 +535,7 @@ extension _ReaderLyrics on _ReaderFushiPageState {
   /// 离开当前句、撤销正文面脱开、还原按章装的 cue，再按当前句的阅读位置落正文——
   /// 跨章走章节导航（学习单位锚），同章把当前句 reveal 一次。当前句映射不出阅读
   /// 位置（没匹配上正文的句子）时正文留在原地。
+  @writesSyncKernelTable
   Future<void> _exitLyricsMode() async {
     ++_lyricsLoadGeneration;
     _lyricsJsRouter.retireDocument();
@@ -746,6 +750,7 @@ extension _ReaderLyrics on _ReaderFushiPageState {
     child: child,
   );
 
+  @writesSyncKernelTable
   Widget _buildLyricsOverlay() {
     final AudiobookPlayerController? ctrl = _audiobookController;
     if (!_lyricsOverlayShown || ctrl == null) {
@@ -780,6 +785,7 @@ extension _ReaderLyrics on _ReaderFushiPageState {
     );
   }
 
+  @writesSyncKernelTable
   LyricsPlayerData _lyricsPlayerData(AudiobookPlayerController ctrl) {
     final String? coverPath = _bookCoverFilePath;
     final ImageProvider? cover = coverPath == null
@@ -820,6 +826,7 @@ extension _ReaderLyrics on _ReaderFushiPageState {
     );
   }
 
+  @writesSyncKernelTable
   LyricsPlayerCallbacks _lyricsPlayerCallbacks(AudiobookPlayerController ctrl) {
     return LyricsPlayerCallbacks(
       onClose: () => unawaited(_toggleLyricsMode()),
@@ -884,6 +891,7 @@ extension _ReaderLyrics on _ReaderFushiPageState {
   /// 模式」页）。面板从按钮自己的 context 弹，跟随歌词模式主题。
   ///
   /// 面板压着歌词页期间停表（BUG-2208，与阅读器的面板同一口径）。
+  @writesSyncKernelTable
   Future<void> _showLyricsTypographyPanel(LyricsMenuAnchor anchor) async {
     final ReaderFushiSource src = ReaderFushiSource.instance;
     await _withStudyClockPaused(
@@ -948,6 +956,7 @@ extension _ReaderLyrics on _ReaderFushiPageState {
 
   /// 「进度跳转」键：打开导航面板并直达「按字数跳转」所在的搜索页（不另写一份
   /// 跳转 UI）。落地走 [_jumpToGlobalCharOffset]——歌词模式下换成音频定位。
+  @writesSyncKernelTable
   Future<void> _openLyricsPositionJump() async {
     await _openReaderPanel(
       _kReaderPanelNavigation,
@@ -975,6 +984,7 @@ extension _ReaderLyrics on _ReaderFushiPageState {
   /// 布局「更多」区里的歌词按钮在 ⋯ 菜单里的那一项。需要锚点的面板（倍速 / Aa）
   /// 锚在 ⋯ 键上。当前形态下不渲染的按钮（窄屏的左右互换、没有退书回调时的
   /// 书籍模式）返回 null，与覆盖层上的判据一致。
+  @writesSyncKernelTable
   ReaderHeaderAction? _lyricsControlMenuAction(
     LyricsControlItem item,
     AudiobookPlayerController ctrl,
@@ -1092,6 +1102,7 @@ extension _ReaderLyrics on _ReaderFushiPageState {
   /// 歌词模式按钮的快捷键执行体（[ShortcutAction.audiobookReplaySentence] 等，
   /// 由 `_executeShortcutAction` 派发）。与覆盖层按钮同一漏斗：重播 / ±10 秒 /
   /// 倍速经播放控制器，遮罩写同一个偏好；倍速按面板同一档（0.05×）步进 0.1×。
+  @writesSyncKernelTable
   void _runLyricsShortcut(
     ShortcutAction action,
     AudiobookPlayerController ctrl,
@@ -1148,6 +1159,7 @@ extension _ReaderLyrics on _ReaderFushiPageState {
   ///
   /// 菜单从按钮自己的 context 弹（[LyricsMenuAnchor.context]）：歌词模式整棵
   /// 子树换了封面取色主题，页面 context 在它之外，从页面弹会是全局表面色。
+  @writesSyncKernelTable
   Future<void> _showLyricsMoreMenu(LyricsMenuAnchor menuAnchor) async {
     final Rect anchor = menuAnchor.rect;
     final BuildContext menuContext = menuAnchor.context;
@@ -1235,6 +1247,7 @@ extension _ReaderLyrics on _ReaderFushiPageState {
   /// 外扩一屏（JS `onLyricsEdge`）。整书 cue 换了（重新对齐）时退回整页重载。
   ///
   /// 返回 false = 这次什么也没下发（JS 的同向补装请求要由调用方复位）。
+  @writesSyncKernelTable
   bool _slideLyricsWindow({required bool forward, required int anchor}) {
     final InAppWebViewController? lyrics = _lyricsController;
     final AudiobookPlayerController? ctrl = _audiobookController;
@@ -1313,6 +1326,7 @@ extension _ReaderLyrics on _ReaderFushiPageState {
 
   /// cue 推进 / 播放态翻转 / seek 时同步歌词层：当前行高亮、（跟随开着时）滚动、
   /// 逐字扫过进度。只碰歌词 WebView，不碰正文、不碰统计。
+  @writesSyncKernelTable
   void _syncLyricsOverlayCue(
     AudiobookPlayerController controller, {
     required bool forceReveal,
@@ -1432,6 +1446,7 @@ extension _ReaderLyrics on _ReaderFushiPageState {
   /// （当前行 / 播放态 / 扫过进度）。不走正文的 reveal / 跨章门控——那些挡住的是
   /// 正文视口，歌词层是整书列表；滚不滚仍由 [_syncLyricsOverlayCue] 看跟随开关、
   /// JS 看浏览态。
+  @writesSyncKernelTable
   void _resyncLyricsOverlayToAudio() {
     if (!_lyricsMode) return;
     final AudiobookPlayerController? controller = _audiobookController;
@@ -1650,6 +1665,7 @@ extension _ReaderLyrics on _ReaderFushiPageState {
   /// 正文与歌词是两个 WebView，歌词就绪与正文就绪互不相干——这里**不**碰
   /// `_readerContentReady`。时钟在进歌词之前已由正文就绪建好（歌词模式只在正文
   /// 就绪后进入，见 `_pendingLyricsRestore`），这里不另建。
+  @writesSyncKernelTable
   Future<void> _onLyricsDocumentReady(
     InAppWebViewController controller, {
     required int generation,
@@ -1701,6 +1717,7 @@ extension _ReaderLyrics on _ReaderFushiPageState {
 
   /// 歌词 WebView（透明底，盖在设计系统画的背景上）。JS 桥只挂歌词文档用得到的：
   /// 选词查词 / 拖选菜单 / 悬停查词 / 点空白 / 中键与点行跳句 / 就绪。
+  @writesSyncKernelTable
   Widget _buildLyricsWebView() {
     final Widget webView = InAppWebView(
       key: const ValueKey<String>('fushi_lyrics_webview'),
@@ -1982,6 +1999,7 @@ extension _ReaderLyrics on _ReaderFushiPageState {
 
   /// 歌词 WebView 事件的落地点：[_lyricsJsRouter] 剥完信封、丢掉过期文档（含已退出歌词
   /// 模式时作废的文档）的事件、解码后交到这里。返回值原样交回 JS。
+  @writesSyncKernelTable
   FutureOr<Object?> _onLyricsJsEvent(ReaderJsEvent event) {
     switch (event) {
       case ReaderTextSelected():
@@ -2176,6 +2194,7 @@ extension _ReaderLyrics on _ReaderFushiPageState {
     return false;
   }
 
+  @writesSyncKernelTable
   void _onLyricsPointerSeek(LyricsPointerSeek event) {
     if (!_lyricsMode) return;
     final int button = event.button;

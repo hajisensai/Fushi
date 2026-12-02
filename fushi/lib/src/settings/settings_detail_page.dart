@@ -6,6 +6,7 @@ import 'package:fushi/src/settings/settings_context.dart';
 import 'package:fushi/src/settings/settings_destination.dart';
 import 'package:fushi/src/settings/settings_renderer.dart';
 import 'package:fushi/src/settings/settings_schema.dart';
+import 'package:fushi_core/fushi_core.dart';
 
 /// Renders [destination] through the active design system's settings detail
 /// shell (MD3 → [FushiPageScaffold] + 24px padding + [AdaptiveSettingsSection];
@@ -80,6 +81,7 @@ class _SettingsDetailPageState extends BasePageState<SettingsDetailPage>
   }
 
   @override
+  @writesSyncKernelTable
   Widget build(BuildContext context) {
     final SettingsContext settingsContext = createSettingsContext(
       appModel: appModel,
@@ -113,6 +115,7 @@ class _SettingsDetailPageState extends BasePageState<SettingsDetailPage>
     );
   }
 
+  @writesSyncKernelTable
   SettingsDestination _freshDestination(SettingsContext settingsContext) {
     final SettingsDestination Function()? subPage = widget.subPageBuilder;
     if (subPage != null) return subPage();

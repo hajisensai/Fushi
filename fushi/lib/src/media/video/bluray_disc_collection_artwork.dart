@@ -34,6 +34,7 @@ import 'package:path/path.dart' as p;
 /// 已登记且文件还在的槽位不重写；两个槽位都在时连盘都不读（重扫不重复读图）。
 /// 选哪份语言的元数据跟界面语言（[blurayLanguageCodes]），没有就按盘上的顺序。
 /// 写入走 [applyCollectionDiscImage]（刮削清理期租约 + 封面写互斥）；拿不到租约、图解不开都只跳过，不让整次扫描失败。
+@writesSyncKernelTable
 Future<void> applyBlurayDiscCollectionArtwork(
   FushiDatabase db,
   int collectionId,
@@ -116,6 +117,7 @@ Future<bool> _existingFile(String? path) async =>
 /// 后者是用户选图的收口（书的 override 要 `AppModel`、视频走导入弹窗），经它写会把
 /// 扫描这一侧拖进 AppModel 的大 import 环（`import_cycle_guard_test.dart`）。
 /// [collectionCoversDirectory] 是测试接缝。
+@writesSyncKernelTable
 Future<String> applyCollectionDiscImage({
   required FushiDatabase database,
   required int collectionId,

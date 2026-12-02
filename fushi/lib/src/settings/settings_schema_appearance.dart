@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:typed_data';
 
+import 'package:fushi_core/fushi_core.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart' show rootBundle;
 import 'package:fushi/src/platform/desktop/linux_steam_shortcut.dart';
@@ -134,6 +135,7 @@ bool _moduleAvailableHere(ModuleId module) => module.availableOn(
 );
 
 /// 翻转一个模块开关。导航模块的拖拽列表与无 tab 模块的开关行共用这一份。
+@writesSyncKernelTable
 Future<void> _applyModuleEnabled(
   SettingsContext settingsContext,
   ModuleId module,
@@ -166,6 +168,7 @@ String? moduleSwitchHint(ModuleId module) =>
 
 /// 「功能模块」里没有底栏 tab 的模块（听书 / 制卡 / 在线服务 / AI / 同步）的开关。
 /// 有 tab 的模块不走这里，而是进 [NavModuleOrderList]（开关 + 拖拽排序）。
+@writesSyncKernelTable
 SettingsSwitchItem _moduleSwitch(ModuleId module) {
   final ({String label, IconData icon}) identity = moduleNavIdentity(module);
   return SettingsSwitchItem(
@@ -194,6 +197,7 @@ List<ModuleId> _orderedNavModules(
     if (homeTabOfModule(module) != null && _moduleAvailableHere(module)) module,
 ];
 
+@writesSyncKernelTable
 SettingsCustomItem _navModuleOrderItem() => SettingsCustomItem(
   id: 'appearance.nav_module_order',
   searchTitle: t.settings_module_nav_order,
@@ -804,6 +808,7 @@ SettingsDestination buildAppearanceDestination() {
 
 /// 「通用 › 语言」的界面语言行。改的是整个界面的呈现语言，与内容语言并列放在
 /// 通用页；id / 持久化 key 不变（历史 appearance 前缀）。
+@writesSyncKernelTable
 SettingsItem buildInterfaceLanguageItem() {
   return SettingsCustomItem(
     id: 'appearance.language',
@@ -885,6 +890,7 @@ Future<void> _setDefaultContentLanguage(
 //
 // 分区住「导航与首页」：它决定底栏有哪些页、按什么顺序，与底栏样式 / 启动页
 // 同域。item id 保留 `system.` 历史前缀不动，理由见 [_moduleItemId]。
+@writesSyncKernelTable
 SettingsSection buildModulesSection() {
   return SettingsSection(
     id: 'appearance.section.modules',

@@ -1,3 +1,4 @@
+import 'package:fushi_core/fushi_core.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -54,6 +55,7 @@ class ModuleSettingsView extends ConsumerStatefulWidget {
 class _ModuleSettingsViewState extends ConsumerState<ModuleSettingsView>
     with SettingsContextHost<ModuleSettingsView> {
   @override
+  @writesSyncKernelTable
   Widget build(BuildContext context) {
     final AppModel appModel = ref.watch(appProvider);
     final SettingsContext settingsContext = createSettingsContext(

@@ -82,6 +82,7 @@ void openMusicTrackDetail(BuildContext context, String trackUid) {
 /// 本地曲目的菜单（行尾按钮之外的整行右键）：播放 / 曲目详情 / 加入歌单 / 从音乐库移除
 /// （只从曲库隐藏、不碰磁盘文件，重扫不复活，带撤销）；[extra] 追加在末尾（歌单页的
 /// 「从这个歌单移除」、曲目列表的「多选」）。
+@writesSyncKernelTable
 MusicItemMenu musicLocalTrackMenu(
   BuildContext context,
   MusicTrackRow track, {
@@ -661,6 +662,7 @@ class _MusicTrackListState extends ConsumerState<MusicTrackList> {
     return p.onReorder;
   }
 
+  @writesSyncKernelTable
   Widget _row(BuildContext c, int i, MusicResumeMode mode) =>
       switch (entries[i]) {
         MusicLocalEntry(:final MusicTrackRow track) => _localRow(
@@ -673,6 +675,7 @@ class _MusicTrackListState extends ConsumerState<MusicTrackList> {
       };
 
   @override
+  @writesSyncKernelTable
   Widget build(BuildContext buildContext) {
     final MusicResumeMode mode = watchMusicResumeMode(ref);
     final bool shrinkWrap = widget.shrinkWrap;
@@ -766,6 +769,7 @@ class _MusicTrackListState extends ConsumerState<MusicTrackList> {
     );
   }
 
+  @writesSyncKernelTable
   Widget _localRow(
     BuildContext c,
     int i,
@@ -1051,6 +1055,7 @@ class _MusicTrackListState extends ConsumerState<MusicTrackList> {
 
   /// 色块样式的一格（[MusicTrackBlock]）：点按 / 右键菜单 / 长按（本地曲目 = 曲目
   /// 详情）与行同一套，副行是歌手（远程曲目再跟来源名），底行 chip 是时长 / 剩余。
+  @writesSyncKernelTable
   Widget _block(
     BuildContext c,
     int i,
@@ -1073,6 +1078,7 @@ class _MusicTrackListState extends ConsumerState<MusicTrackList> {
     );
   }
 
+  @writesSyncKernelTable
   Widget _blockBody(
     BuildContext c,
     int i,

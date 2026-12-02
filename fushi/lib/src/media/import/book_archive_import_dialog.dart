@@ -1,7 +1,8 @@
 import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
-import 'package:fushi_core/fushi_core.dart' show FushiDatabase;
+import 'package:fushi_core/fushi_core.dart'
+    show FushiDatabase, writesSyncKernelTable;
 import 'package:fushi_engine/media/book_archive/book_archive_import.dart';
 import 'package:fushi_engine/utils/archive/archive_unpacker.dart'
     show ArchiveUnpackFailure;
@@ -29,6 +30,7 @@ import 'package:fushi/src/utils/misc/show_app_dialog.dart';
 /// （否则这个导入框经漫画导入框接进 app 的 UI 大环，见 import_cycle_guard_test）。
 /// [importMangaDirectories] 为 null = 漫画模块关着：不开漫画框，汇总里如实说明（与拖
 /// 漫画包进书架时的「模块已关闭」同一句）。
+@writesSyncKernelTable
 Future<bool> showBookArchiveImportDialog({
   required BuildContext context,
   required FushiDatabase db,

@@ -4,6 +4,7 @@ import 'package:fushi/src/settings/settings_destination.dart';
 import 'package:fushi/src/settings/storage_usage_actions.dart';
 import 'package:fushi/src/storage/storage_usage_service.dart';
 import 'package:fushi/i18n/strings.g.dart';
+import 'package:fushi_core/fushi_core.dart';
 
 /// 设置 →「存储」页正文（`StorageUsageView`，数据视图）里的操作在控制通道上的
 /// 入口，挂在存储分类之下（`settings_flow_ops.dart`）。
@@ -22,6 +23,7 @@ const String kCtlStorageIdPrefix = 'storage.cli.';
 /// 只按第一个冒号切）。
 const String _kEntryIdSeparator = ':';
 
+@writesSyncKernelTable
 List<SettingsItem> storageFlowOps({
   StorageUsageService Function()? service,
   StorageUsageActions Function(SettingsContext c)? actions,

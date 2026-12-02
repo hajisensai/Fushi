@@ -13,6 +13,7 @@ import 'package:fushi_engine/media/video/video_library_intake.dart';
 
 /// [disc] 上的特典 [titlePaths]（须是 [DvdDisc.extras] 里的成员路径）按扫描导入的
 /// 规则入库，返回与入参同序的库行。不在 [DvdDisc.extras] 里的路径被忽略。
+@writesSyncKernelTable
 Future<List<VideoBookRow>> ensureDvdDiscExtrasInLibrary(
   FushiDatabase db, {
   required DvdDisc disc,
@@ -52,6 +53,7 @@ Future<List<VideoBookRow>> ensureDvdDiscExtrasInLibrary(
 /// short titles) is added by the extras rule (`<disc name> - T<nn>`, the disc's
 /// source, not in the disc collection). Returns null when [titlePath] is not a
 /// title of a readable DVD.
+@writesSyncKernelTable
 Future<VideoBookRow?> ensureDvdTitleInLibrary(
   FushiDatabase db,
   String titlePath,

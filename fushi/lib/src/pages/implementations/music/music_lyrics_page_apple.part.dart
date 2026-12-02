@@ -222,6 +222,7 @@ class _AppleVolumeRowState extends State<_AppleVolumeRow> {
 
 extension _MusicLyricsAppleLayout on _MusicLyricsPageState {
   /// Apple 宽窗：左列控件 + 右列歌词（见文件头）。
+  @writesSyncKernelTable
   Widget _buildAppleWide(BuildContext context, MusicPlayItem? item) {
     return LayoutBuilder(
       builder: (BuildContext context, BoxConstraints c) {
@@ -300,6 +301,7 @@ extension _MusicLyricsAppleLayout on _MusicLyricsPageState {
 
   /// Apple 窄窗 / iOS：iPhone Apple Music 的封面态 ↔ 歌词态（[_showLyrics]，顶栏
   /// 「显示歌词 / 显示封面」切换）。
+  @writesSyncKernelTable
   Widget _buildAppleNarrow(BuildContext context, MusicPlayItem? item) {
     final Widget face = _showLyrics
         ? KeyedSubtree(

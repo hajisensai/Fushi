@@ -12,6 +12,7 @@ import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:fushi_core/fushi_core.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'package:fushi/src/storage/app_paths.dart';
@@ -100,6 +101,7 @@ class _KavitaBookSeriesPageState extends ConsumerState<KavitaBookSeriesPage>
 
   KavitaBookService? _service;
 
+  @writesSyncKernelTable
   Future<KavitaBookService> _ensureService() async {
     final KavitaBookService? existing = _service ?? widget.service;
     if (existing != null) return _service = existing;
@@ -115,6 +117,7 @@ class _KavitaBookSeriesPageState extends ConsumerState<KavitaBookSeriesPage>
   }
 
   @override
+  @writesSyncKernelTable
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
@@ -123,6 +126,7 @@ class _KavitaBookSeriesPageState extends ConsumerState<KavitaBookSeriesPage>
 
   /// 应用从后台回来：服务器上的进度可能被别处（网页端标已读 / 未读）改过，静默重取。
   @override
+  @writesSyncKernelTable
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) unawaited(_load(silent: true));
   }
@@ -141,6 +145,7 @@ class _KavitaBookSeriesPageState extends ConsumerState<KavitaBookSeriesPage>
   /// 只记日志、保留旧数据。章节的已读进度（`pagesRead`）只来自这次拉取，所以任何
   /// 「服务器可能变了」的时机都要走它。
   /// 返回这次是否成功取到并应用了列表。
+  @writesSyncKernelTable
   Future<bool> _load({bool silent = false}) async {
     if (!silent) {
       setState(() {
@@ -180,6 +185,7 @@ class _KavitaBookSeriesPageState extends ConsumerState<KavitaBookSeriesPage>
   /// 的进度才是服务器的最新值。回来时阅读器路由可能还在退场动画里没 dispose，
   /// [KavitaOpenBooks.settled] 会一直等到它真正关书并推完。新一轮 / 页面销毁让旧一轮
   /// 作废。
+  @writesSyncKernelTable
   Future<void> _reloadAfterReader(String bookKey) async {
     final int generation = ++_settleGeneration;
     await KavitaOpenBooks.settled(bookKey);
@@ -187,6 +193,7 @@ class _KavitaBookSeriesPageState extends ConsumerState<KavitaBookSeriesPage>
     await _load(silent: true);
   }
 
+  @writesSyncKernelTable
   Future<void> _refreshBound() async {
     final KavitaBookService service = await _ensureService();
     final Map<int, ({String bookKey, KavitaBookBinding binding})> bound =
@@ -195,6 +202,7 @@ class _KavitaBookSeriesPageState extends ConsumerState<KavitaBookSeriesPage>
   }
 
   /// 确保这一章在本地，返回 bookKey；失败 / 取消返回 null（已提示用户）。
+  @writesSyncKernelTable
   Future<String?> _ensureLocal(KavitaChapter chapter) async {
     final KavitaBookService service = await _ensureService();
     final KavitaCancelToken token = KavitaCancelToken();
@@ -236,6 +244,7 @@ class _KavitaBookSeriesPageState extends ConsumerState<KavitaBookSeriesPage>
     }
   }
 
+  @writesSyncKernelTable
   Future<void> _read(KavitaChapter chapter) async {
     final String? bookKey = await _ensureLocal(chapter);
     if (bookKey == null || !mounted) return;
@@ -256,6 +265,7 @@ class _KavitaBookSeriesPageState extends ConsumerState<KavitaBookSeriesPage>
 
   /// 手动标已读 / 未读（长按 / 右键菜单）：先改服务器，再把本地副本的位置与同步基线
   /// 对齐（见 [KavitaBookService.alignLocalWithServerMark]），最后重取列表。
+  @writesSyncKernelTable
   Future<void> _setRead(KavitaChapter chapter, {required bool read}) async {
     Object? failure;
     try {
@@ -298,6 +308,7 @@ class _KavitaBookSeriesPageState extends ConsumerState<KavitaBookSeriesPage>
   }
 
   /// 章节菜单（长按 / 右键）：标已读 / 未读。
+  @writesSyncKernelTable
   Future<void> _showChapterMenu(KavitaChapter chapter) async {
     final bool read = chapter.isRead;
     final bool? markRead = await showAppDialog<bool>(
@@ -335,6 +346,7 @@ class _KavitaBookSeriesPageState extends ConsumerState<KavitaBookSeriesPage>
     await _setRead(chapter, read: markRead);
   }
 
+  @writesSyncKernelTable
   Future<void> _download(KavitaChapter chapter) async {
     final String? bookKey = await _ensureLocal(chapter);
     if (bookKey == null) return;
@@ -344,6 +356,7 @@ class _KavitaBookSeriesPageState extends ConsumerState<KavitaBookSeriesPage>
   }
 
   /// 「阅读」刚产生 / 用到一份缓存副本：把缓存收回上限（不挡开书，失败只记日志）。
+  @writesSyncKernelTable
   Future<void> _trimCache({required String keep}) async {
     try {
       final KavitaBookService service = await _ensureService();
@@ -354,6 +367,7 @@ class _KavitaBookSeriesPageState extends ConsumerState<KavitaBookSeriesPage>
     if (mounted) await _refreshBound();
   }
 
+  @writesSyncKernelTable
   Future<void> _removeDownload(String bookKey) async {
     final KavitaBookService service = await _ensureService();
     final bool hasUserData = await service.hasLocalUserData(bookKey);
@@ -422,6 +436,7 @@ class _KavitaBookSeriesPageState extends ConsumerState<KavitaBookSeriesPage>
   }
 
   @override
+  @writesSyncKernelTable
   Widget build(BuildContext context) {
     if (shellRedesignActive(context)) {
       // 重设计外壳：海报面板版式（与漫画 / 视频作品详情同一套，见
@@ -449,6 +464,7 @@ class _KavitaBookSeriesPageState extends ConsumerState<KavitaBookSeriesPage>
   /// 海报面板 hero（重设计外壳）：海报 = 系列封面（背景带拿它重模糊垫底），标题
   /// 上方是所在书库；主按钮从第一章没读完的章接着读（与章节行「打开」同一条
   /// [_read]），都读完时从第一章读。
+  @writesSyncKernelTable
   Widget _posterHero() {
     final KavitaSeries series = widget.series;
     final KavitaChapter next = _chapters.firstWhere(
@@ -492,6 +508,7 @@ class _KavitaBookSeriesPageState extends ConsumerState<KavitaBookSeriesPage>
     );
   }
 
+  @writesSyncKernelTable
   Widget _body() {
     if (_loading) return Center(child: adaptiveIndicator(context: context));
     if (_error != null) {
@@ -557,6 +574,7 @@ class _KavitaBookSeriesPageState extends ConsumerState<KavitaBookSeriesPage>
     );
   }
 
+  @writesSyncKernelTable
   Widget _chapterTile(KavitaChapter chapter, {required bool canDownload}) {
     final ({String bookKey, KavitaBookBinding binding})? local =
         _bound[chapter.id];

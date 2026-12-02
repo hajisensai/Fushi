@@ -406,6 +406,7 @@ final class _CollectionsManifestRound
   final int _nextBaseline = DateTime.now().millisecondsSinceEpoch;
 
   @override
+  @writesSyncKernelTable
   Future<CollectionManifest> mergeLocked(
     _ManifestRemote<CollectionManifest> remote,
   ) async {
@@ -440,6 +441,7 @@ final class _CollectionsManifestRound
       publish.withLastWrittenAt(_nextBaseline).toJson();
 
   @override
+  @writesSyncKernelTable
   Future<void> finish({required bool heldBack}) async {
     if (!heldBack) {
       await SyncRepository(
@@ -464,6 +466,7 @@ final class _OnlineLibraryManifestRound
   OnlineLibraryApplyResult? _result;
 
   @override
+  @writesSyncKernelTable
   Future<OnlineLibraryManifest> mergeLocked(
     _ManifestRemote<OnlineLibraryManifest> remote,
   ) async {

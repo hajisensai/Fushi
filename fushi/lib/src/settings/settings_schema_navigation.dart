@@ -12,7 +12,9 @@ import 'package:fushi/src/settings/settings_destination_id.dart';
 import 'package:fushi/src/settings/settings_schema_appearance.dart';
 import 'package:fushi/src/settings/settings_schema_system.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
+import 'package:fushi_core/fushi_core.dart';
 
+@writesSyncKernelTable
 SettingsDestination buildNavigationDestination() {
   return SettingsDestination(
     id: SettingsDestinationId.navigation,

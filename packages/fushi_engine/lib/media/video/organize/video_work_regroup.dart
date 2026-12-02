@@ -111,6 +111,7 @@ Map<String, Object?> _episodeSnapshot(VideoMetadataEpisodeRow row) =>
     };
 
 /// 把 [bookUids] 挪到 [target]。
+@writesSyncKernelTable
 Future<VideoRegroupResult> regroupVideoFiles(
   FushiDatabase db, {
   required List<String> bookUids,
@@ -310,6 +311,7 @@ Future<VideoRegroupResult> regroupVideoFiles(
 /// - 原作品合集已不存在 → failed，保留现状；
 /// - 其余：移出目标合集（挪空的新建合集随之删除）、放回原合集的原位置、把当时解绑
 ///   的分集行绑回来（之后已被别的文件占用的行不抢）、恢复手动季集指定。
+@writesSyncKernelTable
 Future<VideoRegroupRevert> revertVideoRegroup(
   FushiDatabase db,
   Object? payload,

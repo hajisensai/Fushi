@@ -26,6 +26,7 @@ import 'package:fushi/src/mining/galgame_repository.dart';
 import 'package:fushi/src/pdf/pdf_importer.dart';
 
 /// PDF：`PdfImporter.importFromPath`，同名已在库跳过（返回 null）。
+@writesSyncKernelTable
 Future<String?> importDiscoveryPdf(FushiDatabase db, String filePath) async {
   try {
     return await PdfImporter.importFromPath(
@@ -42,6 +43,7 @@ Future<String?> importDiscoveryPdf(FushiDatabase db, String filePath) async {
 
 /// 书架「一包书」批量导入（拍板 83Fe7zQbhv）的生产装配：与发现页下载同一份
 /// EPUB / 文本 / PDF 导入原语，解包暂存在书库根下的 `.tmp-*`。
+@writesSyncKernelTable
 BookArchiveImporter buildProductionBookArchiveImporter(FushiDatabase db) =>
     BookArchiveImporter(
       importEpub: (String filePath) => importDiscoveryEpub(db, filePath),
@@ -50,6 +52,7 @@ BookArchiveImporter buildProductionBookArchiveImporter(FushiDatabase db) =>
       createStagingDir: () => EpubImporter.createStagingDir(db),
     );
 
+@writesSyncKernelTable
 DiscoveryDomainImporters buildProductionDiscoveryImporters({
   required FushiDatabase db,
   required SrtBookRepository srtBookRepo,

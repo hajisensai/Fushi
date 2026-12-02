@@ -57,6 +57,7 @@ List<String> sortVideoPathsByEpisode(List<String> paths) {
 ///
 /// [httpClient] / [collectionCoversDirectory] 仅供测试注入（默认自建 client /
 /// 生产 [VideoStorage.collectionCoversDir]）。
+@writesSyncKernelTable
 Future<AnimeDownloadImportOutcome?> Function(
   AnimeDownloadPlan plan,
   List<String> videoAbsolutePaths,
@@ -86,6 +87,7 @@ buildAnimeDownloadImporter(
       );
 }
 
+@writesSyncKernelTable
 Future<AnimeDownloadImportOutcome?> _importAnimeDownload(
   DatabaseWorkToken work,
   FushiDatabase db,

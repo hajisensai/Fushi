@@ -502,11 +502,13 @@ class _MusicPluginBrowseListPageState
   }
 
   @override
+  @writesSyncKernelTable
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: MusicViewStyleStore.instance,
     builder: (BuildContext context, Widget? _) => _buildPage(context),
   );
 
+  @writesSyncKernelTable
   Widget _buildPage(BuildContext context) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
     final MusicViewKind viewKind = _viewKind;

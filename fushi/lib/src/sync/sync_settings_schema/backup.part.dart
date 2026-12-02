@@ -235,6 +235,7 @@ class _BackupExportWidgetState extends State<_BackupExportWidget> {
   /// when the Videos category is selected.
   Set<String>? _selectedVideoKeys;
 
+  @writesSyncKernelTable
   Future<void> _export() async {
     // Re-entrant guard: the row's Activate (A/Enter) and the trailing button
     // both call this, so ignore a second trigger while an export is running.
@@ -715,6 +716,7 @@ class _BackupExportWidgetState extends State<_BackupExportWidget> {
   }
 
   @override
+  @writesSyncKernelTable
   Widget build(BuildContext context) {
     final AppModel appModel = widget.settingsContext.appModel;
     // 导出态的真相源在 AppModel（本 State 随分区折叠销毁），这里只订阅、不持有。
@@ -816,6 +818,7 @@ Future<void> _sweepStaleBackupArchives(Directory tmpDir) async {
 /// State 随之 dispose，旧实现在 createBackup 之后的 `if (!mounted) return` 于是把已经
 /// 打完的 zip 连同分享/另存/成功提示一起丢掉，用户看到的正是「点一下折叠箭头，备份被
 /// 取消了」。
+@writesSyncKernelTable
 Future<void> runBackupExportFlow({
   required AppModel appModel,
   required BackupService service,
@@ -984,6 +987,7 @@ class _BackupImportWidget extends StatefulWidget {
 class _BackupImportWidgetState extends State<_BackupImportWidget> {
   bool _isImporting = false;
 
+  @writesSyncKernelTable
   Future<void> _import() async {
     // Re-entrant guard: the row's Activate (A/Enter) and the trailing button
     // both call this, so ignore a second trigger while an import is running.
@@ -1009,6 +1013,7 @@ class _BackupImportWidgetState extends State<_BackupImportWidget> {
   }
 
   @override
+  @writesSyncKernelTable
   Widget build(BuildContext context) {
     return AdaptiveSettingsRow(
       title: t.backup_import,
@@ -1046,6 +1051,7 @@ class _BackupImportWidgetState extends State<_BackupImportWidget> {
 /// [confirmInitialMode] 是确认框打开时预选的导入方式（[preset] 非 null 时不弹框，
 /// 它不起作用）：缺省「覆盖」保持设置页「导入备份」的既有行为；推荐包传「合并」——
 /// 推荐包只带词典 / 音频资源，照默认点「覆盖」会整库被包里的库替换（BUG-4698）。
+@writesSyncKernelTable
 Future<void> runBackupImportFlowForFile({
   required AppModel appModel,
   required String filePath,

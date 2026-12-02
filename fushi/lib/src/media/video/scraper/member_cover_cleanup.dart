@@ -34,7 +34,7 @@ import 'package:fushi_engine/media/video/video_cover_extractor.dart'
 import 'package:fushi_engine/media/video/video_storage.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi_core/fushi_core.dart'
-    show MediaCollectionRow, VideoBookRow;
+    show MediaCollectionRow, VideoBookRow, writesSyncKernelTable;
 import 'package:path/path.dart' as p;
 
 /// 一条存量清理动作：把 [bookUid] 这个子篇身上的作品海报摘掉。
@@ -131,6 +131,7 @@ List<MemberCoverCleanup> planMemberCoverCleanup({
 /// 单条失败只记日志继续：判据幂等，下次进页面重跑。
 ///
 /// [coversDirectory] / [collectionCoversDirectory] 是测试接缝，默认生产目录。
+@writesSyncKernelTable
 Future<int> runMemberCoverCleanup({
   required VideoBookRepository repo,
   CoverMetaStore? coverMetaStore,
@@ -154,6 +155,7 @@ Future<int> runMemberCoverCleanup({
   }
 }
 
+@writesSyncKernelTable
 Future<int> _runMemberCoverCleanupUnlocked({
   required VideoBookRepository repo,
   CoverMetaStore? coverMetaStore,

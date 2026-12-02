@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:fushi_core/fushi_core.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/diagnostics/fushi_binding.dart'
     show FushiSecondaryWidgetsFlutterBinding;
@@ -33,6 +34,7 @@ import 'package:fushi/src/utils/misc/popup_channel.dart';
 import 'package:fushi/src/utils/misc/smooth_wheel_scroll.dart';
 
 @pragma('vm:entry-point')
+@writesSyncKernelTable
 void popupMain() {
   runZonedGuarded<Future<void>>(
     () async {

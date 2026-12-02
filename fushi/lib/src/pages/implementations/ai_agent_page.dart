@@ -12,6 +12,7 @@ import 'dart:convert';
 
 import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoIcons;
 import 'package:flutter_markdown/flutter_markdown.dart';
+import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/ai/agent/agent_session.dart';
 import 'package:fushi_engine/ai/agent/agent_tool.dart';
 import 'package:fushi_engine/ai/ai_chat_client.dart';
@@ -144,6 +145,7 @@ String _agentWebSearchBackendName() {
 ///
 /// 返回浮层是否真的开过（关掉后才完成）：false = 没开（没指派提供商只引导去设置 /
 /// 宿主已卸载），调用方据此把没发出去的 [initialPrompt] 还给用户，不让它丢掉。
+@writesSyncKernelTable
 Future<bool> openAiAgent(
   BuildContext context, {
   AgentUiContext? uiContext,
@@ -225,6 +227,7 @@ void returnAiAgentDraft(TextEditingController input, String text) {
 }
 
 /// 整页（浮层右上角「展开成整页」也走这里）。
+@writesSyncKernelTable
 Future<void> pushAiAgentPage(
   BuildContext context, {
   AgentUiContext? uiContext,
@@ -280,6 +283,7 @@ class _AiAgentResolution {
 /// - 远端连不上 / 开不了 → 如实报原因。本机没配 AI 时**不**退回本机；本机配了 AI、
 ///   只是上次选了远端时开本机那场（切换按钮还在，用户能再切）；
 /// - 都没有 → 保持现状：引导去「设置 › 模型 › LLM」，不发任何请求。
+@writesSyncKernelTable
 Future<_AiAgentResolution?> _resolveAiAgentConversation(
   BuildContext context, {
   String? executor,
@@ -538,6 +542,7 @@ class _AiAgentExecutorSwitcherState extends State<_AiAgentExecutorSwitcher> {
 
   bool get _remote => _controller.executorLabel != null;
 
+  @writesSyncKernelTable
   Future<void> _switch() async {
     if (_switching) return;
     setState(() => _switching = true);
@@ -559,6 +564,7 @@ class _AiAgentExecutorSwitcherState extends State<_AiAgentExecutorSwitcher> {
   }
 
   @override
+  @writesSyncKernelTable
   Widget build(BuildContext context) {
     final _AiAgentExecutorToggle? toggle = widget.initial.canSwitch
         ? _AiAgentExecutorToggle(
@@ -602,6 +608,7 @@ void _showAiAgentMessage(BuildContext context, String message) {
   );
 }
 
+@writesSyncKernelTable
 Future<void> _guideToProviderSettings(BuildContext context) async {
   final ScaffoldMessengerState? messenger = ScaffoldMessenger.maybeOf(context);
   if (messenger == null) {
@@ -629,6 +636,7 @@ Future<void> _guideToProviderSettings(BuildContext context) async {
   );
 }
 
+@writesSyncKernelTable
 Future<void> _showSidePanel(
   BuildContext context,
   _AiAgentResolution resolution,
@@ -918,6 +926,7 @@ class _AiAgentConversationState extends State<AiAgentConversation> {
   AiAgentConversationController get _controller => widget.controller;
 
   @override
+  @writesSyncKernelTable
   void initState() {
     super.initState();
     AiAgentConversation._openCount++;
@@ -937,6 +946,7 @@ class _AiAgentConversationState extends State<AiAgentConversation> {
   }
 
   @override
+  @writesSyncKernelTable
   void dispose() {
     AiAgentConversation._openCount--;
     _screenText.dispose();
@@ -948,6 +958,7 @@ class _AiAgentConversationState extends State<AiAgentConversation> {
     super.dispose();
   }
 
+  @writesSyncKernelTable
   void _onChanged() {
     if (!mounted) return;
     setState(_collectSendReports);
@@ -988,6 +999,7 @@ class _AiAgentConversationState extends State<AiAgentConversation> {
   /// 一句话连同随它提交的附件还给输入栏（[returnAiAgentDraft]、
   /// [AiAgentScreenTextAttachment.restore]），并按原因给提示；进了对话之后才出错
   /// 的不还回，只提示。
+  @writesSyncKernelTable
   void _collectSendReports() {
     for (final AiAgentSendReport report in _controller.takeSendReports(this)) {
       final AiAgentSendResult result = report.result;

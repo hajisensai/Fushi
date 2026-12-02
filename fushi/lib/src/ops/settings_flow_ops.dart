@@ -9,6 +9,7 @@ import 'package:fushi/src/ops/settings_flow_ops_media_tracking.dart';
 import 'package:fushi/src/ops/settings_flow_ops_storage.dart';
 import 'package:fushi/src/settings/settings_destination.dart';
 import 'package:fushi/src/settings/settings_destination_id.dart';
+import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi/src/sync/plex_settings_widget.dart'
     show plexAccountSignInFlowOps;
 
@@ -31,6 +32,7 @@ import 'package:fushi/src/sync/plex_settings_widget.dart'
 /// 按相等清单钉住，新增入口必须显式改清单。
 /// 流程入口住在操作层（本目录），设置 schema 不 import 它们：依赖方向保持
 /// 「控制通道 → 设置 schema」，执行体不进 UI 的 import 环。
+@writesSyncKernelTable
 const Map<String, List<SettingsItem> Function()> _rowFlowOps =
     <String, List<SettingsItem> Function()>{
       'system.check_update_now': appUpdateFlowOps,
@@ -52,6 +54,7 @@ const Map<String, List<SettingsItem> Function()> _rowFlowOps =
     };
 
 /// 正文是数据视图（不是一列设置项）的分类：入口挂在分类本身之下。
+@writesSyncKernelTable
 const Map<SettingsDestinationId, List<SettingsItem> Function()> _pageFlowOps =
     <SettingsDestinationId, List<SettingsItem> Function()>{
       SettingsDestinationId.storage: storageFlowOps,
@@ -59,15 +62,19 @@ const Map<SettingsDestinationId, List<SettingsItem> Function()> _pageFlowOps =
     };
 
 /// 拥有者行 [rowId] 的流程入口；没有就是空表。
+@writesSyncKernelTable
 List<SettingsItem> settingsRowFlowOps(String rowId) =>
     _rowFlowOps[rowId]?.call() ?? const <SettingsItem>[];
 
 /// 顶层分类 [id] 的流程入口（只挂在顶层分类上：子页共用父分类的 id）。
+@writesSyncKernelTable
 List<SettingsItem> settingsPageFlowOps(SettingsDestinationId id) =>
     _pageFlowOps[id]?.call() ?? const <SettingsItem>[];
 
 /// 登记过的拥有者（守卫逐个核对它们在 schema 里真实存在）。
+@writesSyncKernelTable
 Iterable<String> get settingsFlowOpRowOwners => _rowFlowOps.keys;
+@writesSyncKernelTable
 Iterable<SettingsDestinationId> get settingsFlowOpPageOwners =>
     _pageFlowOps.keys;
 

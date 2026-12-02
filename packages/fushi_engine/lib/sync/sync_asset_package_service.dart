@@ -371,6 +371,7 @@ class SyncAssetPackageService {
   /// book. Cross-device sync needs this because bookKey = sanitized title is
   /// stable across devices, but the override lets the caller bind the package to
   /// the exact local book it resolved.
+  @writesSyncKernelTable
   Future<void> importAudioDatabasePackage({
     required File packageFile,
     required Directory audioDatabaseRoot,
@@ -580,6 +581,7 @@ class SyncAssetPackageService {
   /// 字幕书必须有正文（bookKey 为空 = 「正文未就绪」打不开）。所以收端按包里同一份
   /// cue 用同一个生成器再生成正文（[importGeneratedSubtitleBody]）；重新下载时本机
   /// 已有正文就按新 cue 就地重建（[rebuildGeneratedSubtitleBody]），不另生一本。
+  @writesSyncKernelTable
   Future<void> _importStandaloneSrtPackage({
     required File packageFile,
     required Directory audioDatabaseRoot,
@@ -757,6 +759,7 @@ class SyncAssetPackageService {
 
   /// 撤掉一本刚生成、还没被任何 SrtBooks 行引用的正文（行 + 解包目录）。失败只留痕：
   /// 调用方正在把原始错误往上抛，清理失败不能盖掉它。
+  @writesSyncKernelTable
   Future<void> _deleteGeneratedBody(String bookKey) async {
     try {
       final EpubBookRow? row = await _db.getEpubBook(bookKey);

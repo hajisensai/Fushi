@@ -86,6 +86,7 @@ class SyncConflictPolicyDecider implements SyncConflictDecider {
       choice == SyncChoice.useLocal ? 'local' : 'remote';
 
   @override
+  @writesSyncKernelTable
   Future<void> decide({
     required FushiDatabase db,
     required SyncRemote backend,
@@ -103,6 +104,7 @@ class SyncConflictPolicyDecider implements SyncConflictDecider {
     if (positions.isNotEmpty) await _decidePositions(db, backend, positions);
   }
 
+  @writesSyncKernelTable
   Future<void> _decideBooks(
     FushiDatabase db,
     SyncRemote backend,

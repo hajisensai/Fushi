@@ -26,12 +26,14 @@ import 'package:fushi/src/ops/op_descriptions_settings.dart';
 import 'package:fushi/src/ops/op_descriptions_page_backdrop.dart';
 import 'package:fushi/src/ops/op_descriptions_settings_more.dart';
 import 'package:fushi/src/ops/op_descriptions_video.dart';
+import 'package:fushi_core/fushi_core.dart';
 
 /// **旧路径**：还没迁到 [OpSpec] 的域的操作描述（按 `METHOD pattern` 挂到手写路由
 /// 上）。迁走一个域就从这里删掉它的 `describe*Ops` 和 `op_descriptions_<域>.dart`；
 /// 已迁的域在 `buildDomainOpRoutes`（`op_routes.dart`）里以 [FushiOp] 直接进路由表，
 /// 目录从路由上取（[CtlRoute.op]）。剩余数量由 `op_catalog_ratchet_guard_test.dart`
 /// 只减不增地卡住。
+@writesSyncKernelTable
 List<OpDescription> buildAppOpDescriptions(OpDescribeKit kit) =>
     <OpDescription>[
       ...describeSettingsOps(kit),
@@ -62,6 +64,7 @@ List<OpDescription> buildAppOpDescriptions(OpDescribeKit kit) =>
 
 /// 组操作目录：[routes] 里 [OpSpec] 派生的路由直接带操作，旧描述挂到其余手写路由上。
 /// 旧描述对不上路由时抛 [StateError]。
+@writesSyncKernelTable
 OpCatalog buildAppOpCatalog(
   OpContext context,
   List<CtlRoute> routes, {

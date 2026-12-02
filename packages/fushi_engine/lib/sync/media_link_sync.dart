@@ -404,6 +404,7 @@ Future<MediaLinkManifest> loadLocalMediaLinkManifest(FushiDatabase db) async {
 ///
 /// 跨设备时间戳纪律（BUG-3367）由落地原语 [FushiDatabase.mergeRemoteMediaLink] 持有；
 /// [nowMs] 是它的「现在」，缺省取当前时刻。
+@writesSyncKernelTable
 Future<int> applyMediaLinkManifest(
   FushiDatabase db,
   MediaLinkManifest remote, {

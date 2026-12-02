@@ -261,10 +261,12 @@ class BackupMergeEngine {
   ///
   /// 复习数据不在这里并：它落进另一个文件（新代库 `srs4.db`，内核的连接），两个文件不能一起原子提交。调用方在主库
   /// 事务**提交之后**另走 [mergeSrsIntoLocal]（主库回滚时复习一行都没写；复习落库本身幂等，中途失败重跑即收敛）。
+  @writesSyncKernelTable
   Future<void> merge() async {
     await _mergeMainDatabase(await _materializeSourceManifests());
   }
 
+  @writesSyncKernelTable
   Future<void> _mergeMainDatabase(_SourceManifests source) async {
     await _db.transaction(() async {
       await _createExcludedBookKeysTable();
@@ -415,8 +417,8 @@ class BackupMergeEngine {
   /// 在备份库上物化清单类种类的清单（架构重构 B7）：与在线同步读本机清单是同一个
   /// loader（[HostedManifestKind.loadLocal]），只是读的是另一份库。
   ///
-  /// 备份库经 [FushiDatabase.atFile] 另开一条**读写**连接（库已 ATTACH 在主连接上；
-  /// `atFile` 没有只读模式，打开时照常跑 open 钩子——备份在 ATTACH 前已迁到当前 schema，
+  /// 备份库经 [FushiDatabase.openFile] 另开一条**读写**连接（库已 ATTACH 在主连接上；
+  /// 开库没有只读模式，打开时照常跑 open 钩子——备份在 ATTACH 前已迁到当前 schema，
   /// 迁移是空操作），这里只读不写。连接在主库事务开始**之前**打开、读完即关：备份库在
   /// 合并期间不变，物化与落地之间没有竞态。
   ///
@@ -427,8 +429,9 @@ class BackupMergeEngine {
   /// `design-b7-backup-game-identity`，2026-12-02 已拍板），一次合并里每一行游戏数据都
   /// 落到同一款本机游戏上。
   Future<_SourceManifests> _materializeSourceManifests() async {
-    final FushiDatabase view = FushiDatabase.atFile(
+    final FushiDatabase view = FushiDatabase.openFile(
       await _srcFilePath(),
+      access: const StorageWriteAccess.exempt('待合并的备份库：合并前物化清单，只读不写'),
       isMainProcess: false,
     );
     try {
@@ -491,6 +494,7 @@ class BackupMergeEngine {
   ///   时钟并进本机（拍板台 `design-b7-backup-tag-clocks`，2026-12-02 已拍板；毒戳纪律在
   ///   落地原语里）；只补缺模式下滤掉本机已有的知识（`…MissingFrom`），本机已有的一样
   ///   不改。
+  @writesSyncKernelTable
   Future<void> _applyKernelKinds(_SourceManifests source) async {
     final _GameRemap games = _GameRemap(
       source.games,
@@ -539,6 +543,7 @@ class BackupMergeEngine {
   /// 同步清单表达不了的两样由备份自己带（[_CollectionCarry]）：新建合集的创建时刻与
   /// 封面借用（在线同步不同步这两样：封面是设备本地路径）。空合集由清单自己表达
   /// （[CollectionManifestEntry.createdEmptyAt]，BUG-5715），与在线同步同一判据。
+  @writesSyncKernelTable
   Future<void> _applyCollections(
     CollectionManifest src,
     Map<(String, String), _CollectionCarry> carry,
@@ -689,6 +694,7 @@ class BackupMergeEngine {
   /// 标记，「别上排行榜」的意图跟着条目走，不因换了设备突然公开。本机已有该作品
   /// 的私密时钟行（用户在本机表过态）就不动。[insertedKeys] 是插入前算好的
   /// 候选（src 隐私来源下、这次会插入的行的键）。
+  @writesSyncKernelTable
   Future<void> _carrySourcePrivacy(
     TagHostKind kind,
     String table,
@@ -1092,7 +1098,7 @@ class BackupMergeEngine {
   /// passes [tombstoneKeyColumn] so the guard still matches `book_tombstones`.
   /// Overwrite import does not go through here.
   Future<void> _insertMissing(
-    String table,
+    @writtenTableName String table,
     String keyColumn, {
     bool skipBookTombstones = false,
     String? tombstoneKeyColumn,
@@ -1116,6 +1122,7 @@ class BackupMergeEngine {
   /// `book_<rowid>_<epoch>` 形 uid 可能撞本库 partial 唯一索引，撞上会炸掉整个
   /// merge 事务。撞时按同命名空间重生成（src rowid + 当前 epoch + `_m` 后缀，
   /// 批内唯一；万一再撞由唯一索引大声失败，绝不静默错配）。
+  @writesSyncKernelTable
   Future<void> _insertMissingEpubBooks() async {
     await _assertIntegerForeignKeysRemapped(
       'epub_books',
@@ -1167,6 +1174,7 @@ class BackupMergeEngine {
   /// has no autoincrement id (PK is `book_uid`), so every column travels —
   /// except `source_id`, an integer FK into the device-local `media_sources`,
   /// which is remapped by source identity ([_buildSourceIdMap], BUG-5392).
+  @writesSyncKernelTable
   Future<void> _insertMissingVideoBooks() async {
     await _assertIntegerForeignKeysRemapped(
       'video_books',
@@ -1387,7 +1395,7 @@ class BackupMergeEngine {
   /// 视频表 {date_key, hour}）。[valueColumn] is the single duration column
   /// (reading_time_ms / watch_time_ms).
   Future<void> _mergeHourlyLogs(
-    String table,
+    @writtenTableName String table,
     String valueColumn, {
     required List<String> keyColumns,
   }) async {

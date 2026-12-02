@@ -148,6 +148,7 @@ Future<void> _startPluginRadio(
 /// [inPlaylist] 是这首所在的歌单页（自己的歌单时多出「从这个歌单移除」，移除后调
 /// [onChanged] 重拉）；[inAlbum] 是这首所在的专辑页（下载时补专辑信息，见
 /// music_plugin_download.dart）。
+@writesSyncKernelTable
 MusicItemMenu? musicPluginTrackMenu(
   BuildContext context,
   WidgetRef ref,
@@ -200,6 +201,7 @@ Future<bool> _inMusicLibrary(
   return row?.libraryAddedAt != null;
 }
 
+@writesSyncKernelTable
 List<MusicMenuAction> _pluginTrackActions(
   WidgetRef ref,
   MusicPluginManifest manifest,
@@ -615,6 +617,7 @@ List<Widget> _pluginFollowActions(
 
 /// 专辑 / 歌单页按钮行里平铺的动作：别人的专辑 / 歌单给「收藏」切换；自己的歌单给「删除歌单」
 /// （删完退出页面）。没有可做的动作时回空列表。
+@writesSyncKernelTable
 List<Widget> _pluginCollectionActions(
   BuildContext context,
   WidgetRef ref,
@@ -741,6 +744,7 @@ Widget? _pluginCreatePlaylistButton(
 // -------------------------------------------------------------------------
 
 /// 当前设置下的插件下载编排；曲库没就绪时为 null（下载入口不出现）。
+@writesSyncKernelTable
 MusicPluginDownloadService? _pluginDownloads(WidgetRef ref) {
   final AppModel app = ref.read(appProvider);
   if (!app.isDatabaseReady) return null;
@@ -799,6 +803,7 @@ MusicPluginDownloadLyricsFetcher? _pluginDownloadLyrics(
   ),
 };
 
+@writesSyncKernelTable
 Future<void> _downloadPluginTrack(
   WidgetRef ref,
   MusicPluginManifest manifest,
@@ -820,6 +825,7 @@ Future<void> _downloadPluginTrack(
 }
 
 /// 专辑 / 歌单页头部的「下载全部」；没有可下载的曲目（全部不可播放）或曲库没就绪时为 null。
+@writesSyncKernelTable
 Widget? _pluginDownloadAllButton(
   WidgetRef ref,
   MusicPluginManifest manifest,
@@ -851,6 +857,7 @@ Widget? _pluginDownloadAllButton(
   );
 }
 
+@writesSyncKernelTable
 Future<void> _downloadPluginTracks(
   WidgetRef ref,
   MusicPluginManifest manifest,

@@ -128,6 +128,7 @@ bool isLegacyRemoteAudioOnlyVideoBook(VideoBookRow row) {
 /// [lyrics] 是字幕的落点，[subtitleJobsRoot] 是视频字幕任务目录根（认本管线产物），
 /// [importedSubtitlesDir] 是视频库导入字幕副本目录（`VideoStorage.subtitlesDir`，删行会
 /// 回收里面的文件）。三者必给：少了任何一个就会在删行时悄悄丢掉字幕。
+@writesSyncKernelTable
 Future<VideoAudioMigrationReport> migrateAudioOnlyVideoBooksToMusic(
   FushiDatabase db, {
   required MusicAudioIntakePort intake,

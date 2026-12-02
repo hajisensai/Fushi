@@ -86,6 +86,7 @@ class VideoCliModule extends CliModule {
       buildVideoParser(parser.addCommand('video'));
 
   @override
+  @writesSyncKernelTable
   Future<int> run(String name, ArgResults command, CliContext ctx) {
     final ArgResults? sub = command.command;
     if (sub == null) {
@@ -215,6 +216,7 @@ class VideoDeps {
 }
 
 /// 分发 `video` 的子命令。
+@writesSyncKernelTable
 Future<int> runVideoCommand(
   ArgResults sub, {
   required ServerRuntime rt,
@@ -519,6 +521,7 @@ Map<String, Object?> _reportJson(SourceScrapeReport report) =>
 String _issueText(SourceScrapeIssue issue) =>
     '${issue.message}${issue.path == null ? '' : ' (${issue.path})'}';
 
+@writesSyncKernelTable
 Future<SourceScrapeReport?> _productionSidecarRewriter(
   ServerRuntime rt,
   int workId, {
@@ -539,6 +542,7 @@ Future<SourceScrapeReport?> _productionSidecarRewriter(
   }
 }
 
+@writesSyncKernelTable
 Future<int> videoSidecarWrite(
   ArgResults leaf, {
   required ServerRuntime rt,

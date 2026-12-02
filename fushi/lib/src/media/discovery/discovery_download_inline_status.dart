@@ -27,6 +27,7 @@ import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
+import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/discovery/discovery_download_queue.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -34,6 +35,7 @@ import 'package:material_ui/material_ui.dart';
 /// AppModel）。只在 widget 里读队列的页面经它取，而不是在 build 里直接读整个
 /// [appProvider]：页面的其余依赖都是注入的（如 Audiobookshelf 的 `apiFor`），测试
 /// 覆写这一个 provider 即可，不必构造整份 AppModel。
+@writesSyncKernelTable
 final Provider<DiscoveryDownloadQueue> discoveryDownloadQueueProvider =
     Provider<DiscoveryDownloadQueue>(
       (Ref ref) => ref.read(appProvider).discoveryDownloadQueue,

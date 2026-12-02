@@ -214,6 +214,7 @@ Future<DataRootMigrationPlan> planDataRootMigration({
 /// 执行 [plan]：建 macOS 授权（失败抛 [DataRootMigrationPrecheckFailure]，此时什么都
 /// 没动）→ [onStarted] → 迁移遮罩上屏 → 关运行时资源 → 搬移 → [onMigrated] → 自动重启。
 /// 搬移失败不抛：遮罩切到失败态，返回 [DataRootMigrationRunOutcome.failed]。
+@writesSyncKernelTable
 Future<DataRootMigrationRunOutcome> runDataRootMigration({
   required AppModel appModel,
   required DataRootMigrationPlan plan,
@@ -471,6 +472,7 @@ Future<DataRootMigrationPlan> planAndroidDocumentsMigration({
 /// Android：规划并执行书库根迁移（调用方已取得用户确认）。设置页与首页一次性提示共用。
 /// 触发前失败（解析不到外部目录 / 清不掉残留）弹 snackbar、什么都没动；搬移失败由迁移
 /// 遮罩的失败态承接（见 [runDataRootMigration]）。
+@writesSyncKernelTable
 Future<void> startAndroidDocumentsMigration({
   required BuildContext context,
   required AppModel appModel,
@@ -538,6 +540,7 @@ class _DataRootWidgetState extends State<_DataRootWidget> {
   /// Android：只剩「外部 → 移回内部」一个方向（BUG-5492：外部 `Android/data` 书库能被
   /// 文件管理器 / 电脑 / 清理工具整树删掉，不再提供移出去）。目标固定，不弹目录选择器；
   /// 确认框照样列出解析后的落点。
+  @writesSyncKernelTable
   Future<void> _changeAndroidLocation() async {
     final bool? external = _androidExternal;
     if (_migrating || external != true) return;
@@ -602,6 +605,7 @@ class _DataRootWidgetState extends State<_DataRootWidget> {
     return defaultRootPath ?? t.data_storage_location_default;
   }
 
+  @writesSyncKernelTable
   Future<void> _changeLocation() async {
     // 再入保护：行 Activate（A/Enter）和 trailing 按钮都进这里，迁移中忽略二次触发。
     if (_migrating) return;
@@ -1059,6 +1063,7 @@ class _DataRootWidgetState extends State<_DataRootWidget> {
       !Platform.isAndroid || _androidExternal == true;
 
   @override
+  @writesSyncKernelTable
   Widget build(BuildContext context) {
     return AdaptiveSettingsRow(
       title: t.data_storage_location_title,

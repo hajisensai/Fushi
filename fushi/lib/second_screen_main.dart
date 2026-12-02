@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/services.dart';
+import 'package:fushi_core/fushi_core.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/diagnostics/fushi_binding.dart'
     show FushiSecondaryWidgetsFlutterBinding;
@@ -20,6 +21,7 @@ import 'package:fushi/src/reader/reader_engine_bundle.dart';
 /// The panel's mode is fixed per launch (a new mode is a new panel): the game
 /// stream's lookup panel, or the companion.
 @pragma('vm:entry-point')
+@writesSyncKernelTable
 void secondScreenMain() {
   runZonedGuarded<Future<void>>(
     () async {

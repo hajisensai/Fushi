@@ -324,6 +324,7 @@ class DissolvedOrganizerCollection {
 /// 为什么需要：各端只看得到部分合集时会选出不同的胜方——A 把 Y 并进 X，同时 B 把
 /// Z 并进 Y；A 删 Y 的墓碑到 B 是新闻，B 上 Y 连同刚并进来的 Z 的成员一起消失，
 /// 归组就丢了。把成员转给吸收者后，删除只是「换个地方放」，任何顺序都不丢东西。
+@writesSyncKernelTable
 Future<void> rehomeDissolvedOrganizerCollections(
   FushiDatabase db,
   List<DissolvedOrganizerCollection> dissolved,
@@ -440,6 +441,7 @@ Future<List<ConvergenceCollection>> loadConvergenceCollections(
 /// 合并走 [mergeMediaCollectionsInto]（`userIntent: false`：不把胜方转成用户的；
 /// 跳过胜方里用户移出过的成员）。[notBeforeMs]：败方删除墓碑时刻至少取它（同步后
 /// 调用时传「新基线 + 1」，保证删除对下一轮是新闻）。
+@writesSyncKernelTable
 Future<int> convergeOrganizedCollections(
   FushiDatabase db, {
   int? notBeforeMs,

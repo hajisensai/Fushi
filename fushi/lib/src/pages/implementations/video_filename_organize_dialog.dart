@@ -1,5 +1,6 @@
 import 'dart:async' show unawaited;
 
+import 'package:fushi_core/fushi_core.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 
@@ -23,6 +24,7 @@ import 'package:fushi_engine/media/video/organize/video_filename_organize_servic
 /// 结果提示带「撤销」。
 ///
 /// [onLibraryChanged] 在磁盘 / 库真的动过之后调（含撤销），让调用页重读视频行。
+@writesSyncKernelTable
 Future<void> runVideoFilenameOrganize(
   BuildContext context, {
   required VideoFilenameOrganizeService service,
@@ -100,6 +102,7 @@ Future<void> runVideoFilenameOrganize(
 ///
 /// 改名前先让正握着这些文件的播放器放句柄（与删除本地文件同一纪律）：Windows 上
 /// libmpv 开着文件时改名必然 errno 32，整条会回滚、用户白确认一次。
+@writesSyncKernelTable
 Future<VideoFilenameOrganizeResult> _apply(
   VideoFilenameOrganizeService service,
   VideoFilenameOrganizePlan plan,
@@ -115,6 +118,7 @@ Future<VideoFilenameOrganizeResult> _apply(
   );
 }
 
+@writesSyncKernelTable
 Future<void> _undo(
   VideoFilenameOrganizeService service,
   VideoFilenameOrganizePlan undo, {

@@ -195,6 +195,7 @@ class _WorkNetworkPageState extends State<WorkNetworkPage> {
   );
 
   @override
+  @writesSyncKernelTable
   Widget build(BuildContext context) {
     return FushiPageScaffold(
       masthead: true,
@@ -272,6 +273,7 @@ class _WorkNetworkPageState extends State<WorkNetworkPage> {
     );
   }
 
+  @writesSyncKernelTable
   Widget _buildNetwork(
     BuildContext context,
     _NetworkData data,

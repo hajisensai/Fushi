@@ -19,6 +19,7 @@ const Duration kMediaLinkRemovalUndoVisible = Duration(seconds: 6);
 
 /// 移除 [ids]（[rejectMediaLinks]），然后弹「已移除关联 · 撤销」。没有
 /// [ScaffoldMessenger]（极少的独立宿主）时退回普通 toast——那里点不了撤销。
+@writesSyncKernelTable
 Future<void> removeMediaLinksWithUndo(
   BuildContext context,
   FushiDatabase db,
@@ -47,6 +48,7 @@ Future<void> removeMediaLinksWithUndo(
     );
 }
 
+@writesSyncKernelTable
 Future<void> _revert(FushiDatabase db, MediaLinkRemovalUndo undo) async {
   final int restored = await undo.revert(db);
   FushiToast.show(

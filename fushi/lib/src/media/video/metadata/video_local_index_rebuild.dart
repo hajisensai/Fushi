@@ -16,6 +16,7 @@ import 'package:fushi_engine/media/video/metadata/video_source_metadata_indexer.
 /// 规范作品，本地特典绑定随外键级联一起没了；不立刻重建，系列墙上特典就各自成卡，
 /// 直到下次启动或重扫才归回系列（反馈 fUW6_kx9Rw）。索引本身是幂等的，什么都没变时
 /// 零写入。单个范围失败只记日志、不挡其余范围；下次启动回填会再跑一遍。
+@writesSyncKernelTable
 Future<bool> reindexLocalVideoSources(
   FushiDatabase database, {
   required String logSource,
@@ -31,6 +32,7 @@ Future<bool> reindexLocalVideoSources(
 
 /// 对一个刮削范围 [scope] 跑本地索引；失败只记日志（`<logSource>.<范围 id>`）、返回
 /// false。「导入文件夹（仅此一次）」删掉临时行后对无来源范围调它（BUG-5418）。
+@writesSyncKernelTable
 Future<bool> indexLocalVideoScope(
   FushiDatabase database,
   SourceLibraryRow scope, {

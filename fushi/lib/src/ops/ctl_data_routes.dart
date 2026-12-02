@@ -10,7 +10,8 @@ import 'package:fushi_core/fushi_core.dart'
         kLegacySchemaBridgeAppVersion,
         kLegacySchemaBridgeReleaseUrl,
         kMinSupportedSchemaVersion,
-        VideoBookRow;
+        VideoBookRow,
+        writesSyncKernelTable;
 import 'package:fushi_engine/media/video/video_book_repository.dart'
     show VideoBookRepository;
 import 'package:fushi_engine/sync/interconnect_device_name.dart'
@@ -74,6 +75,7 @@ import 'package:fushi/src/sync/sync_settings_schema.dart'
 /// 原服务里：备份 [BackupService] / [BackupRestoreService]、同步
 /// [runManualSyncWithFeedback]、媒体服务器 [MediaServerConfig.buildBrowser]、互联 [FushiSyncServerController]、存储
 /// [StorageUsageService]。
+@writesSyncKernelTable
 List<CtlRoute> buildDataCtlRoutes(OpContext context) {
   final _CtlDataTasks tasks = _CtlDataTasks();
   return <CtlRoute>[
@@ -190,6 +192,7 @@ Future<Map<String, Object?>> _backupFileToWire(File file) async {
   };
 }
 
+@writesSyncKernelTable
 List<CtlRoute> _backupRoutes(
   OpContext context,
   _CtlDataTasks tasks,
@@ -442,6 +445,7 @@ List<CtlRoute> _backupRoutes(
 
 // ── 云同步 ───────────────────────────────────────────────────────────
 
+@writesSyncKernelTable
 List<CtlRoute> _syncRoutes(OpContext context) => <CtlRoute>[
   CtlRoute.get('/api/admin/sync', (CtlCall call) async {
     final SyncRepository repo = SyncRepository(context.appModel.database);
@@ -631,6 +635,7 @@ List<CtlRoute> _mediaServerRoutes(OpContext context) => <CtlRoute>[
 
 // ── 互联 ─────────────────────────────────────────────────────────────
 
+@writesSyncKernelTable
 Future<Map<String, Object?>> _hostStatus(AppModel appModel) async {
   final FushiSyncServerController controller = appModel.syncServerController;
   final SyncRepository repo = SyncRepository(appModel.database);
@@ -642,6 +647,7 @@ Future<Map<String, Object?>> _hostStatus(AppModel appModel) async {
   };
 }
 
+@writesSyncKernelTable
 List<CtlRoute> _peerRoutes(OpContext context) => <CtlRoute>[
   // 两个方向的对端：本机作为 client 记住的 host 地址，以及已配对到本机 host 的
   // 设备。令牌 / 证书只报「有没有」。
@@ -839,6 +845,7 @@ List<CtlRoute> _peerRoutes(OpContext context) => <CtlRoute>[
 
 // ── 存储 ─────────────────────────────────────────────────────────────
 
+@writesSyncKernelTable
 List<CtlRoute> _storageRoutes(
   OpContext context,
   _CtlDataTasks tasks,

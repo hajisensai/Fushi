@@ -9,6 +9,7 @@ import 'package:fushi/src/settings/settings_destination.dart';
 import 'package:fushi/src/settings/settings_destination_id.dart';
 import 'package:fushi/src/settings/storage_usage_actions.dart';
 import 'package:fushi/src/srs/srs_retained_copy.dart';
+import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_srs/fushi_srs.dart' show SrsRetainedCopyState;
 import 'package:fushi/src/storage/storage_usage_service.dart';
 import 'package:fushi/src/sync/sync_settings_schema.dart'
@@ -27,6 +28,7 @@ import 'package:fushi/i18n/strings.g.dart';
 /// 删除接线在 [StorageUsageActions]（书 `ReaderFushiSource.deleteBook`、词典
 /// `AppModel.deleteDictionary`…，控制通道 `storage.cli.*` 共用同一份），widget
 /// 自身零裸磁盘删除。
+@writesSyncKernelTable
 SettingsDestination buildStorageDestination() {
   return SettingsDestination(
     id: SettingsDestinationId.storage,

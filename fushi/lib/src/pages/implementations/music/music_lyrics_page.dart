@@ -25,7 +25,12 @@ import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:fushi_core/fushi_core.dart'
-    show createScratchTemp, FushiDatabase, TagHostKind, kStatSourceMusic;
+    show
+        createScratchTemp,
+        FushiDatabase,
+        TagHostKind,
+        kStatSourceMusic,
+        writesSyncKernelTable;
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 
@@ -566,6 +571,7 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
   bool _autoSyncing = false;
 
   @override
+  @writesSyncKernelTable
   void initState() {
     super.initState();
     _engine.addListener(_onEngine);
@@ -600,6 +606,7 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
   }
 
   @override
+  @writesSyncKernelTable
   void dispose() {
     _controllerLookupTarget._detached = true;
     ControllerLookupMode.instance.detach(_controllerLookupTarget);
@@ -728,6 +735,7 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
   bool _visualizerOn = false;
 
   /// 每首的 AI 主题（读缓存 / 生成 / 撤销），全屏动画的悬停条里有入口。
+  @writesSyncKernelTable
   late final LyricVisualizerAiThemeController _aiTheme =
       LyricVisualizerAiThemeController.forPrefs(
         appModelNoUpdate.prefsRepo,
@@ -809,6 +817,7 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
     );
   }
 
+  @writesSyncKernelTable
   Widget _buildVisualizer(BuildContext context, MusicPlayItem? item) {
     final PreferencesRepository prefs = appModel.prefsRepo;
     final ValueListenable<MusicAudioAnalysisSnapshot>? analysis = _analysisFor(
@@ -822,6 +831,7 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
     );
   }
 
+  @writesSyncKernelTable
   Widget _visualizerView(
     MusicPlayItem? item,
     PreferencesRepository prefs,
@@ -1707,6 +1717,7 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
     return item != null && musicSubtitleGenerationAvailableForItem(item);
   }
 
+  @writesSyncKernelTable
   Future<void> _generateSubtitles() async {
     final MusicPlayItem? item = _engine.current;
     if (item == null) return;
@@ -1740,6 +1751,7 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
   /// 纯文本歌词自动对时（拍板台 niQk_Ns4OV）：拿这首的生成字幕当时间参照逐行对时间，存成
   /// 本地 LRC。还没有生成字幕时先开生成面板，转录落库后服务接着对（结果经
   /// [MusicLyricsService.autoSyncResults] 回来提示）。
+  @writesSyncKernelTable
   Future<void> _autoSyncLyrics() async {
     final MusicPlayItem? item = _engine.current;
     final LyricTimeline? plain = _lyrics?.timeline;
@@ -1845,6 +1857,7 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
 
   /// 打开通用字幕工作台（音乐工具集）：参考区是歌词逐行表格（跟随播放、点句跳转），工具是
   /// 生成字幕与纯文本歌词自动对时；自动对时的结果可逐行把起点设成播放头。
+  @writesSyncKernelTable
   Future<void> _openSubtitleStudio() async {
     final MusicPlayItem? item = _engine.current;
     if (item == null) return;
@@ -1936,6 +1949,7 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
   }
 
   @override
+  @writesSyncKernelTable
   Widget build(BuildContext context) {
     final MusicPlayItem? item = _engine.current;
     final bool apple = isGlassDesign(context);
@@ -2087,6 +2101,7 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
   // ---------------------------------------------------------------------------
 
   /// A：左封面 + 控件列，右边整块歌词。
+  @writesSyncKernelTable
   Widget _buildSplit(BuildContext context, MusicPlayItem? item) {
     return LayoutBuilder(
       builder: (BuildContext context, BoxConstraints c) {
@@ -2262,6 +2277,7 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
   }
 
   /// B：歌词居中占满舞台，底部停靠控件条（与宽屏迷你播放条同一套）。
+  @writesSyncKernelTable
   Widget _buildStage(BuildContext context, MusicPlayItem? item) {
     return Column(
       children: <Widget>[
@@ -2284,6 +2300,7 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
   }
 
   /// C：居中唱片（饼干形封面嵌在唱片里，播放时转）+ 底下一行当前歌词。
+  @writesSyncKernelTable
   Widget _buildDisc(
     BuildContext context,
     MusicPlayItem? item, {
@@ -2355,6 +2372,7 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
   }
 
   /// 窄屏（A / B 共用）：顶行 + 封面 / 歌词切换 + 底部控件。
+  @writesSyncKernelTable
   Widget _buildNarrow(BuildContext context, MusicPlayItem? item) {
     final Widget face = _showLyrics
         ? KeyedSubtree(
@@ -2411,6 +2429,7 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
   // ---------------------------------------------------------------------------
 
   /// 顶部动作：返回 + 布局切换 + 卡拉 OK / 桌面歌词 / 更多（放不下自适应收进「⋯」）。
+  @writesSyncKernelTable
   Widget _buildTopActions(
     BuildContext context, {
     required bool showBack,
@@ -2558,6 +2577,7 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
       : _layout == l;
 
   /// B / C 的顶行：小封面 + 歌名在左，动作在右。
+  @writesSyncKernelTable
   Widget _buildHeaderRow(
     BuildContext context,
     MusicPlayItem? item, {
@@ -3223,6 +3243,7 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
   }
 
   /// 唱片布局底下的一行当前歌词（+ 下一行淡出）。没歌词时换成「纯音乐 · 找歌词」。
+  @writesSyncKernelTable
   Widget _buildSingleLine(BuildContext context) {
     final LyricTimeline? timeline = _timeline;
     if (timeline == null || timeline.lines.isEmpty) {
@@ -3236,6 +3257,7 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
   }
 
   /// 没有歌词（或加载失败）：纯音乐提示 + 找歌词。
+  @writesSyncKernelTable
   Widget _buildNoLyrics(BuildContext context) {
     if (_loading || _searchingOnline) {
       return const FushiCircularProgressIndicator(
@@ -3295,6 +3317,7 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
     );
   }
 
+  @writesSyncKernelTable
   Future<void> _openSourceActions() async {
     final int? choice = await showFushiChoiceDialog<int>(
       context: _themedContext,
@@ -3379,6 +3402,7 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
     ];
   }
 
+  @writesSyncKernelTable
   Future<void> _runSourceAction(int? choice) async {
     switch (choice) {
       case 0:
@@ -3405,6 +3429,7 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
     }
   }
 
+  @writesSyncKernelTable
   Widget _buildLyricsArea(BuildContext context, MusicPlayItem? item) {
     final MusicLyricsResolution? r = _lyrics;
     if (r == null || r.timeline.lines.isEmpty) {

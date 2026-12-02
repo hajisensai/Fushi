@@ -281,6 +281,7 @@ class _GamesLibraryPageState extends ConsumerState<GamesLibraryPage>
   }
 
   @override
+  @writesSyncKernelTable
   void initState() {
     super.initState();
     _appModel.prefsRepo.addListener(_onPrefsChanged);
@@ -328,6 +329,7 @@ class _GamesLibraryPageState extends ConsumerState<GamesLibraryPage>
   }
 
   @override
+  @writesSyncKernelTable
   void dispose() {
     _pendingIdentityRefresh.dispose();
     _itemScrapeSub?.cancel();
@@ -344,6 +346,7 @@ class _GamesLibraryPageState extends ConsumerState<GamesLibraryPage>
   }
 
   /// 从 DB 全量重载（三个批量查询，无 N+1）+ 合集分组映射。
+  @writesSyncKernelTable
   Future<void> _reload() async {
     await _repo.load();
     await _loadCollectionMaps();
@@ -611,6 +614,7 @@ class _GamesLibraryPageState extends ConsumerState<GamesLibraryPage>
   }
 
   /// 打开详情页（长按 / 右键菜单入口）。返回后重载，把详情页里的编辑/刮削同步回列表。
+  @writesSyncKernelTable
   Future<void> _openDetail(GalgameEntry game, {int initialTab = 0}) async {
     await Navigator.of(context).push(
       MaterialPageRoute<void>(
@@ -631,6 +635,7 @@ class _GamesLibraryPageState extends ConsumerState<GamesLibraryPage>
   /// 精确匹配。批量属于自动路径，已有本地/手动封面不覆盖；近似结果、同一个源里的
   /// 多条同名结果留给单卡确认。不同源各有一条同名是同一部作品（BUG-4727：跨源同名曾被
   /// 当成歧义，Bangumi 与 VNDB 都收录的作品一律刮不出封面），按源顺序取第一个源。
+  @writesSyncKernelTable
   Future<void> _scrapeAllGames() async {
     final List<GalgameEntry> games = List<GalgameEntry>.of(_games);
     if (!mounted) return;
@@ -713,6 +718,7 @@ class _GamesLibraryPageState extends ConsumerState<GamesLibraryPage>
   /// 「查成员 → 幂等提示 → 落库 → 失败提示」收口在 [addMediaRefToCollection]
   /// （书架 / 视频库 / 游戏库同一份，且永不抛出——它挂在 `void` 回调上）；
   /// 真写进去了才重取合集映射刷新并报成功。
+  @writesSyncKernelTable
   Future<void> _addMediaToCollection(
     int collectionId,
     MediaRef mediaRef,
@@ -738,6 +744,7 @@ class _GamesLibraryPageState extends ConsumerState<GamesLibraryPage>
   /// 不注入 [MediaCollectionGridDetailPage.onDeleteMembersMedia]：game 维度先只支持
   /// 解散合集不删游戏本体（对齐「删除合集不删媒体本体、勾选才删」语义的保守端——
   /// 游戏本体是用户安装目录，绝不能从合集路径误删）。
+  @writesSyncKernelTable
   void _openCollectionDetail(MediaCollectionRow collection) {
     Navigator.push<void>(
       context,
@@ -786,6 +793,7 @@ class _GamesLibraryPageState extends ConsumerState<GamesLibraryPage>
 
   /// 合集详情页「打开成员」：game 成员进详情页（含启动按钮，复用库页带再入守卫的
   /// [_launchGame]）；其它 mediaType 非本页职责，忽略。
+  @writesSyncKernelTable
   void _openCollectionMember(String mediaType, String entryKey) {
     if (MediaKind.tryParse(mediaType) != MediaKind.game) return;
     final GalgameEntry? game = _repo.byId(entryKey);
@@ -797,6 +805,7 @@ class _GamesLibraryPageState extends ConsumerState<GamesLibraryPage>
   /// 游戏（[GameItemScrapeArt.hasScrapeFor]）先进详情页（[_openDetail]，「启动游戏」
   /// 在那里），没刮削的照旧直接启动。「继续游玩」行 / 伴屏的启动入口仍直接启动
   /// （[_launchGame]）；多选态由卡片自己接管点按，不走这里。
+  @writesSyncKernelTable
   Future<void> _activateGame(GalgameEntry game) async {
     if (_gameScrapeArt.hasScrapeFor(game)) {
       await _openDetail(game);
@@ -908,6 +917,7 @@ class _GamesLibraryPageState extends ConsumerState<GamesLibraryPage>
   }
 
   @override
+  @writesSyncKernelTable
   Widget build(BuildContext context) {
     final List<BookTagRow> allTags =
         ref.watch(allTagsProvider).valueOrNull ?? const <BookTagRow>[];
@@ -1021,6 +1031,7 @@ class _GamesLibraryPageState extends ConsumerState<GamesLibraryPage>
   /// 「⋯」（[FushiIconButton.overflowPriority]）。用户标签筛选并进筛选面板（不再
   /// 单占一行标签 chip），筛选生效（含用户标签）时筛选按钮亮圆点。库里还没有
   /// 游戏时只留布局切换。
+  @writesSyncKernelTable
   Widget _buildPageHeader(BuildContext context) {
     final bool hasGames = _games.isNotEmpty;
     final bool list = _listLayout;
@@ -1210,6 +1221,7 @@ class _GamesLibraryPageState extends ConsumerState<GamesLibraryPage>
   /// 图标宽。窄屏改两行：搜索框独占一行，第二行放状态筛选 + 筛选按钮 + 管理
   /// 标签，刮削 / 排序收进溢出菜单（与书架 `_compactLibraryToolbar` 同口径，
   /// 见 [LibraryToolbar.compactTrailing]）。
+  @writesSyncKernelTable
   Widget _buildToolbar(BuildContext context, List<BookTagRow> allTags) {
     final ColorScheme colors = Theme.of(context).colorScheme;
     // 管理标签（常驻，无标签时唯一的新建标签入口）。
@@ -1298,6 +1310,7 @@ class _GamesLibraryPageState extends ConsumerState<GamesLibraryPage>
     );
   }
 
+  @writesSyncKernelTable
   Widget _buildActionToolbar(ColorScheme colors) {
     return FushiToolbar(
       dense: true,
@@ -1366,6 +1379,7 @@ class _GamesLibraryPageState extends ConsumerState<GamesLibraryPage>
   }
 
   /// 窄屏溢出菜单：「全部刮削」+ 排序维度（排序维度直接平铺，少一层子菜单）。
+  @writesSyncKernelTable
   Widget _buildCompactOverflowMenu() {
     return FushiPopupMenuButton<Object>(
       key: const ValueKey<String>('games_toolbar_overflow'),
@@ -1423,6 +1437,7 @@ class _GamesLibraryPageState extends ConsumerState<GamesLibraryPage>
     ref.read(selectedTagIdsProvider.notifier).state = next;
   }
 
+  @writesSyncKernelTable
   Future<void> _reorderTags(int oldIndex, int newIndex) async {
     final List<BookTagRow>? tags = ref.read(allTagsProvider).valueOrNull;
     if (tags == null) return;
@@ -1604,6 +1619,7 @@ class _GamesLibraryPageState extends ConsumerState<GamesLibraryPage>
   /// 匹配态）这两条路径上占位整个消失——恰恰是用户最需要它的时刻（用户原话「否则
   /// 不知道是否加入了」说的正是空库那一次）。现在占位恒定排在库内容段之前；空态 /
   /// 无匹配态用 [SliverFillRemaining] 只吃它**之后**的剩余空间，挤不掉它。
+  @writesSyncKernelTable
   Widget _buildBody(
     BuildContext context,
     List<GalgameEntry> visible, {
@@ -1676,6 +1692,7 @@ class _GamesLibraryPageState extends ConsumerState<GamesLibraryPage>
   /// 下载块（与库内容段并列，见 [_buildBody]）：排在最前——用户刚点完下载，第
   /// 一眼要能确认「加进来了」。只在有任务时出现；块内逐项是「标题 + 真实状态」
   /// （[gameDownloadBlockTasks]），多于一屏横滑。
+  @writesSyncKernelTable
   List<Widget> _buildPendingDownloadSlivers(BuildContext context) {
     final List<DiscoveryDownloadTask> tasks = gameDownloadBlockTasks(
       _appModel.discoveryDownloadQueue.tasks,
@@ -1708,6 +1725,7 @@ class _GamesLibraryPageState extends ConsumerState<GamesLibraryPage>
   ///
   /// 两个提示态各自持有自己的布局（[SliverFillRemaining] 居中、不带网格那份 FAB
   /// 底部留白），所以它们只填满**占位段之后**的剩余高度，不会把占位挤出视口。
+  @writesSyncKernelTable
   List<Widget> _buildLibrarySlivers(
     BuildContext context,
     List<GalgameEntry> visible,
@@ -1825,6 +1843,7 @@ class _GamesLibraryPageState extends ConsumerState<GamesLibraryPage>
   /// 在旁边横滑；下方游戏库网格因此全是等尺寸块（见 [_buildGridSlivers]）。
   /// 封面网格 / 墨水屏：与书架同一个封面取色并列卡（[FushiContinueCardRow]）。
   /// 点按启动，长按 / 右键进详情。
+  @writesSyncKernelTable
   Widget _buildContinueSection(
     BuildContext context,
     List<GalgameEntry> games,
@@ -1977,6 +1996,7 @@ class _GamesLibraryPageState extends ConsumerState<GamesLibraryPage>
   ///
   /// [heroTaken]：上面「继续游戏」段已经出现——它的首块是本页唯一的加大块
   /// （设计稿「游戏 · 库」），网格这时全排等尺寸色块，不再有自己的拼贴首块。
+  @writesSyncKernelTable
   List<Widget> _buildGridSlivers(
     BuildContext context,
     List<GalgameEntry> visible,
@@ -2111,6 +2131,7 @@ class _GamesLibraryPageState extends ConsumerState<GamesLibraryPage>
   /// 网格里的一个格子：散卡（collection == null，单成员）走 [_buildGameCard]；
   /// 合集走 [_buildCollectionCard]。
   /// [block] 非 null = 以封面色块卡渲染（库页布局为拼贴 / 规整色块）。
+  @writesSyncKernelTable
   Widget _buildGroupCard(
     CollectionGroup<GalgameEntry> group, {
     FushiCoverBlockSize? block,
@@ -2137,6 +2158,7 @@ class _GamesLibraryPageState extends ConsumerState<GamesLibraryPage>
   }
 
   /// 角标点开的「同一作品」弹窗（与书架书卡同一形态；游戏详情页里是常驻区块）。
+  @writesSyncKernelTable
   void _showWorkLinks(MediaLinkEndpoint self) {
     unawaited(
       showMediaLinksDialog(
@@ -2177,6 +2199,7 @@ class _GamesLibraryPageState extends ConsumerState<GamesLibraryPage>
   /// **刻意不注入** onDeleteMembersMedia：游戏合集删除只解散容器、绝不连带删
   /// 游戏（游戏本体是用户安装目录，从库移除走游戏卡菜单的「移除」；用户
   /// 2026-07-28 拍板恢复此纯解散语义）。
+  @writesSyncKernelTable
   Future<void> _showCollectionMenu(
     MediaCollectionRow collection, {
     ImageProvider? coverImage,
@@ -2191,6 +2214,7 @@ class _GamesLibraryPageState extends ConsumerState<GamesLibraryPage>
   );
 
   /// 「管理合集」页：游戏库的全部合集，行动作复用本页的合集详情与合集菜单。
+  @writesSyncKernelTable
   void _openCollectionManagement() {
     Navigator.push<void>(
       context,
@@ -2214,6 +2238,7 @@ class _GamesLibraryPageState extends ConsumerState<GamesLibraryPage>
   ///   （打开详情 / 重命名 / 标签 / 排序 / 删除合集，与原横排行行头同一个）；
   /// - 焦点站点沿用原行头的 `games-collection-<id>`（手柄 / 方向键可达，A/Enter 打开）；
   /// - 拖游戏卡到这张卡 = 把该游戏加入本合集（原行头的拖放接收端搬到这里）。
+  @writesSyncKernelTable
   Widget _buildCollectionCard(
     CollectionGroup<GalgameEntry> group,
     MediaCollectionRow collection, {
@@ -2313,6 +2338,7 @@ class _GamesLibraryPageState extends ConsumerState<GamesLibraryPage>
   /// 外层 [MediaCardDraggable] = 拖卡进合集的拖拽源（桌面端；游戏库本就只在
   /// Windows 有实际使用场景）。合集行内的成员卡同样可拖——把成员从一个合集拖到
   /// 另一个合集行头即多归属（合集成员是多对多，不是移动）。
+  @writesSyncKernelTable
   Widget _buildGameCard(
     GalgameEntry game, {
     int? listIndex,
@@ -2336,6 +2362,7 @@ class _GamesLibraryPageState extends ConsumerState<GamesLibraryPage>
   /// 可能在写操作后因重排被换掉），「详情」走库页自己的 [_openDetail]（带启动
   /// 回调、返回后重载）。仓储落库后自己通知本页刷新，合集映射不在仓储里，所以
   /// 每个动作执行完再重取一次（加入合集 / 刮削 / 移除都会改它）。
+  @writesSyncKernelTable
   GalgameItemActions _itemActionsFor(GalgameEntry game) => GalgameItemActions(
     context: context,
     ref: ref,
@@ -2353,6 +2380,7 @@ class _GamesLibraryPageState extends ConsumerState<GamesLibraryPage>
     _refresh();
   }
 
+  @writesSyncKernelTable
   Widget _buildGameCardBody(
     GalgameEntry game, {
     int? listIndex,
@@ -3037,12 +3065,15 @@ class _GameCard extends StatelessWidget {
   /// [galgameItemMenuItems] 与 [GalgameItemActions.dispatch]（游戏首页也是这一份）。
   /// 用卡片自己的 context 弹：库页的「排序」入口挂在卡片祖先的
   /// [LibraryReorderScope] 上，菜单据此补一项「排序」。
+  @writesSyncKernelTable
   Future<void> _showContextMenu(BuildContext context) =>
       showGalgameItemActionsMenu(context: context, actions: actions);
 
+  @writesSyncKernelTable
   void _onScrape() => actions.dispatch(GalgameItemAction.scrape);
 
   @override
+  @writesSyncKernelTable
   Widget build(BuildContext context) {
     final ColorScheme colors = Theme.of(context).colorScheme;
     final String? sort = sortLabel;
@@ -3150,6 +3181,7 @@ class _GameCard extends StatelessWidget {
   ///
   /// 焦点站点与海报卡同一个 `game-card-<id>`（手柄 / 方向键逐行可达，A/Enter
   /// 启动，长按 A / 长按 / 右键出同一份上下文菜单，X = 详情由外层 Actions 接）。
+  @writesSyncKernelTable
   Widget _buildListRow(
     BuildContext context,
     ColorScheme colors,

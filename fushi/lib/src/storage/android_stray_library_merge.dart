@@ -2,7 +2,8 @@ import 'dart:io';
 import 'dart:isolate';
 import 'dart:typed_data';
 
-import 'package:fushi_core/fushi_core.dart' show FushiDatabase;
+import 'package:fushi_core/fushi_core.dart'
+    show FushiDatabase, writesSyncKernelTable;
 import 'package:path/path.dart' as p;
 
 import 'package:fushi/src/storage/app_paths.dart';
@@ -117,6 +118,7 @@ class AndroidStrayLibraryMerge {
   ///  ⑤ 暂存件同目录改名成正式名、删落选根的源、删同内容副本与半截文件。
   /// ④ 之后崩溃：落选根里还有没删的源 → 下次启动再作证（结论不变）→ 再合并（改写是
   /// 空操作，暂存件被重新复制覆盖），收敛。
+  @writesSyncKernelTable
   static Future<AndroidStrayMergeOutcome> run({
     required FushiDatabase db,
     required Directory libraryRoot,

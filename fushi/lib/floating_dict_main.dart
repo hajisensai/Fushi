@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:fushi_core/fushi_core.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/diagnostics/fushi_binding.dart'
     show FushiSecondaryWidgetsFlutterBinding;
@@ -24,6 +25,7 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_scope.dart';
 const _overlayChannel = MethodChannel('app.fushi.reader/floating_overlay');
 
 @pragma('vm:entry-point')
+@writesSyncKernelTable
 void floatingDictMain() {
   runZonedGuarded<Future<void>>(
     () async {

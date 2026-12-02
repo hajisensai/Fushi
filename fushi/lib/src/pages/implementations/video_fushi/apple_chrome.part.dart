@@ -68,6 +68,7 @@ extension _VideoAppleChrome on _VideoFushiPageState {
   // ---------------------------------------------------------------------------
 
   /// 顶栏（fork `topButtonBar`）：左上返回圆钮 + 靠左标题，右上玻璃胶囊。
+  @writesSyncKernelTable
   List<Widget> _appleTopButtonBar(
     VideoPlayerController controller,
     VideoControlLayout layout, {
@@ -106,6 +107,7 @@ extension _VideoAppleChrome on _VideoFushiPageState {
   }
 
   /// 左上返回：一枚玻璃圆钮（与其它控制条按钮同一执行体）。
+  @writesSyncKernelTable
   Widget _appleBackButton(
     VideoPlayerController controller, {
     required bool desktop,
@@ -140,6 +142,7 @@ extension _VideoAppleChrome on _VideoFushiPageState {
   /// 右下两个「⋯」）、触屏收进来的截图、跳转记录都在这里；传输组（播放 / ±N）恒在
   /// 底部条，不进菜单。跳转记录随历史变化、全屏路由不随页面 setState 重建，所以整组
   /// 包一层 [ListenableBuilder]（与 M3E 右上组同一个 listenable）。
+  @writesSyncKernelTable
   Widget _appleTopTrailingGroup(
     VideoPlayerController controller,
     VideoControlLayout layout,
@@ -223,6 +226,7 @@ extension _VideoAppleChrome on _VideoFushiPageState {
 
   /// 一颗按钮在 [VideoControlBar] 里的条目（与 M3E 同一执行体 / 收起优先级）。
   /// [pinned] 为 true 时不参与收起。
+  @writesSyncKernelTable
   VideoBarEntry _appleBarEntry(
     VideoApplePlacement p,
     VideoPlayerController controller, {
@@ -255,6 +259,7 @@ extension _VideoAppleChrome on _VideoFushiPageState {
   // ---------------------------------------------------------------------------
 
   /// 底栏（fork `bottomButtonBar`）：桌面单行条 / 触屏两枚胶囊。
+  @writesSyncKernelTable
   List<Widget> _appleBottomButtonBar(
     VideoPlayerController controller,
     VideoControlLayout layout, {
@@ -280,6 +285,7 @@ extension _VideoAppleChrome on _VideoFushiPageState {
     ];
   }
 
+  @writesSyncKernelTable
   List<VideoBarEntry> _appleLeadingEntries(
     VideoPlayerController controller,
     VideoAppleChromePlan plan, {
@@ -299,6 +305,7 @@ extension _VideoAppleChrome on _VideoFushiPageState {
     ];
   }
 
+  @writesSyncKernelTable
   List<VideoBarEntry> _appleTrailingEntries(
     VideoPlayerController controller,
     VideoAppleChromePlan plan, {
@@ -333,6 +340,7 @@ extension _VideoAppleChrome on _VideoFushiPageState {
   }
 
   /// 桌面：一条单行宽浮动玻璃条，进度条在行内。
+  @writesSyncKernelTable
   Widget _appleDesktopBar(
     VideoPlayerController controller,
     VideoAppleChromePlan plan, {
@@ -465,6 +473,7 @@ extension _VideoAppleChrome on _VideoFushiPageState {
   }
 
   /// 触屏：进度条一行（fork 原生进度条 + 两端时间）+ 左右两枚玻璃胶囊。
+  @writesSyncKernelTable
   Widget _appleTouchBar(
     VideoPlayerController controller,
     VideoAppleChromePlan plan, {

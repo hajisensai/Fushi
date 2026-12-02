@@ -228,7 +228,8 @@ import 'package:fushi_core/fushi_core.dart'
         VideoMetadataProviderIdentityRow,
         VideoMetadataWorkRow,
         VideoSourceScrapeRunRow,
-        VideoSourceScrapeSettingRow;
+        VideoSourceScrapeSettingRow,
+        writesSyncKernelTable;
 
 export 'package:fushi/src/models/home_tab.dart';
 
@@ -510,6 +511,7 @@ class _HomePageState extends BasePageState<HomePage>
 
   /// 来源「自动扫描」调度（启动 + 回前台，见 [SourceAutoScanScheduler]）。挂在首页：
   /// 视频来源的扫描要走本页持有的刮削任务控制器门，扫完还要串联自动刮削。
+  @writesSyncKernelTable
   late final SourceAutoScanScheduler _sourceAutoScan = SourceAutoScanScheduler(
     loadCandidates: _loadAutoScanSources,
     scan: _runAutoSourceScan,
@@ -598,6 +600,7 @@ class _HomePageState extends BasePageState<HomePage>
   }
 
   @override
+  @writesSyncKernelTable
   void initState() {
     super.initState();
     // 7a：把本页持有的刮削控制器借给互联 host（远程候选搜索 / 重刮）。getter 按
@@ -868,6 +871,7 @@ class _HomePageState extends BasePageState<HomePage>
   ///   以前挂在两个读入口里当副作用。
   ///
   /// 两步都每库只做一遍、失败只记日志（#3722 c08 / c15 遗留）。
+  @writesSyncKernelTable
   Future<void> _startupCleanupThenAutoScan() async {
     final FushiDatabase db = appModelNoUpdate.database;
     await sweepSourceScanLeftoversOnce(
@@ -993,6 +997,7 @@ class _HomePageState extends BasePageState<HomePage>
   /// / 统计 / 合集）。首帧 postFrame 与 [_periodicSyncTimer] 定时轮询共用同一入口，保持
   /// 单一逻辑。内部经 `_runAutoSyncAll` 的自动开关门控 + 5 分钟冷却 + `__all__` 去重锁，
   /// 重复触发天然安全。
+  @writesSyncKernelTable
   void _triggerFullAutoSync() {
     if (!mounted) return;
     triggerAutoSyncOnAppOpen(
@@ -1015,6 +1020,7 @@ class _HomePageState extends BasePageState<HomePage>
     setState(() {});
   }
 
+  @writesSyncKernelTable
   Future<void> _backfillVideoMetadataWorks() async {
     // 只在真写了库时才整页刷新视频库：什么都没变的启动不该让库页重载。
     final bool changed = await reindexLocalVideoSources(
@@ -1078,6 +1084,7 @@ class _HomePageState extends BasePageState<HomePage>
   }
 
   @override
+  @writesSyncKernelTable
   void dispose() {
     _sidebarLibraryHost.dispose();
     // 正文里的宿主页（子元素）先于本 State 卸载、已各自注销；这里摘浮层、释放 controller。
@@ -1126,6 +1133,7 @@ class _HomePageState extends BasePageState<HomePage>
   }
 
   @override
+  @writesSyncKernelTable
   void didChangeAppLifecycleState(AppLifecycleState state) {
     super.didChangeAppLifecycleState(state);
     if (AppLifecycleState.resumed == state) {
@@ -1614,6 +1622,7 @@ class _HomePageState extends BasePageState<HomePage>
   }
 
   @override
+  @writesSyncKernelTable
   Widget build(BuildContext context) {
     if (!appModel.isDatabaseOpen) {
       return const SizedBox.shrink();
@@ -2056,6 +2065,7 @@ class _HomePageState extends BasePageState<HomePage>
 
   /// 单个 [HomeTab] 的导航项（图标 + 标签）。底栏/侧栏/macOS 根侧栏共用同一顶层
   /// [homeNavItemFor]，保证三处标签/选中图标一致。
+  @writesSyncKernelTable
   AdaptiveNavItem _navItemFor(HomeTab tab) => homeNavItemFor(
     tab,
     peek: homeNavPeekFor(
@@ -2074,9 +2084,11 @@ class _HomePageState extends BasePageState<HomePage>
   );
 
   /// 可见 tab 列表对应的导航项（与 [_activeTabs] 顺序一致）。
+  @writesSyncKernelTable
   List<AdaptiveNavItem> _navItems(List<HomeTab> tabs) =>
       tabs.map(_navItemFor).toList();
 
+  @writesSyncKernelTable
   Widget _buildDesktopLayout(WindowSizeClass sizeClass) {
     _inMobileLayout = false;
     // Apple：「后台任务」入口进外壳大标题行（[_appleBackgroundTasksAction]）——
@@ -2189,6 +2201,7 @@ class _HomePageState extends BasePageState<HomePage>
   }
 
   /// 宽屏首页的内容区（rail / 侧栏右边那一块）。
+  @writesSyncKernelTable
   Widget _homeContentPane() => _GlassContentSurface(
     child: _withAppleScrollChrome(
       FocusTraversalGroup(child: _bodyWithMiniBar()),
@@ -2203,6 +2216,7 @@ class _HomePageState extends BasePageState<HomePage>
   /// [AppleSidebarLibraryHost]）：各库页布局登记，侧栏外壳监听。
   final AppleSidebarLibraryHost _sidebarLibraryHost = AppleSidebarLibraryHost();
 
+  @writesSyncKernelTable
   Widget _appleSidebarShell({
     required List<HomeTab> tabs,
     required bool reversed,
@@ -2279,6 +2293,7 @@ class _HomePageState extends BasePageState<HomePage>
   /// BUG-2097 之后确实活过了向导，但可见入口只剩设置 → 系统里那一行 —— 新用户
   /// 走完引导正好落在首页，屏幕上一个像素都不说明它还在下。挂在这里它才真的
   /// 「有个地方看进度」。
+  @writesSyncKernelTable
   Widget _bodyWithMiniBar() {
     // 这两条是全 app 唯一「跨全部 home tab 常驻」的挂载位，也因此是最显眼的一处
     // 模块泄漏：推荐包下载进度条属下载模块、正在听书条属听书模块，此前无条件挂着
@@ -2350,6 +2365,7 @@ class _HomePageState extends BasePageState<HomePage>
         textDirection: Directionality.of(context),
       );
 
+  @writesSyncKernelTable
   Widget _buildMobileLayout() {
     _inMobileLayout = true;
     // MD3 在悬浮底栏 FAB 正上方叠一颗 [FushiFab]（[_buildBackgroundTasksFab]）；
@@ -2545,6 +2561,7 @@ class _HomePageState extends BasePageState<HomePage>
   /// 页面不可达时入口就不该渲染，而不是渲染出来再在点击时静默失败。
   bool get _browseReachable => _activeTabs().contains(HomeTab.browse);
 
+  @writesSyncKernelTable
   VideoDiscoveryActions get _productionVideoDiscoveryActions {
     // 「查看下载」「管理订阅」两个端口本就是 nullable、消费端已按 null 不渲染
     // （video_discovery_page 的页头按钮、detail 页的订阅按钮），所以下载模块关掉时
@@ -2595,6 +2612,7 @@ class _HomePageState extends BasePageState<HomePage>
   /// 作品详情页「获取途径」的生产装配。合规门在这里决定传不传某个渠道：
   /// 在线源过 [OnlineSourceKind.anime.isAvailable]（onlineVideoSource + Mihon 宿主），
   /// BT 搜索过 [StoreRestrictedCapability.downloads]，关掉的渠道整组不出现。
+  @writesSyncKernelTable
   List<VideoAcquisitionChannelBackend> _videoWorkAcquisitionBackends(
     VideoDiscoveryItem item,
   ) {
@@ -2892,6 +2910,7 @@ class _HomePageState extends BasePageState<HomePage>
     return item.withReference(item.reference.withWorkLatinTitles(work));
   }
 
+  @writesSyncKernelTable
   Future<void> _openVideoDiscoveryResourceSearch(
     BuildContext context,
     VideoDiscoveryItem item,
@@ -3180,6 +3199,7 @@ class _HomePageState extends BasePageState<HomePage>
   /// 前置按顺序逐个引导，配完即继续：AI 提供商未指派 → 推 AI 设置页；后端 runtime
   /// 没起 → 配置引导；没有受管视频来源 → 补来源引导。页面本身不挂 Riverpod，所有
   /// 能力按闭包注入，AI 提供商每次调用时现解析。
+  @writesSyncKernelTable
   Future<void> _openAiVideoAcquisition([String? initialQuery]) async {
     final BuildContext context = this.context;
     // 「下载执行设备」指向已配对的电脑时，整场对话交给那台电脑：用它的 AI 指派、
@@ -3389,6 +3409,7 @@ class _HomePageState extends BasePageState<HomePage>
     });
   }
 
+  @writesSyncKernelTable
   Future<void> _openVideoDiscoverySubtitleSearch(
     BuildContext context,
     VideoDiscoveryItem item,
@@ -3475,6 +3496,7 @@ class _HomePageState extends BasePageState<HomePage>
   }
 
   /// 推一页独立的「设置 › AI」（提供商 + 功能指派），返回即回到原入口。
+  @writesSyncKernelTable
   Future<void> _pushAiSettings(BuildContext context) =>
       pushAiSettingsPage(context);
 
@@ -4062,6 +4084,7 @@ class _HomePageState extends BasePageState<HomePage>
     unawaited(_openVideoSourceScrapeTasks());
   }
 
+  @writesSyncKernelTable
   Future<void> _clearAllVideoScrapeRecords() async {
     await showClearAllVideoScrapeRecordsAction(
       context: context,
@@ -4143,6 +4166,7 @@ class _HomePageState extends BasePageState<HomePage>
 
   /// 「书库里有些文件不见了」提示选「重新扫描来源」：逐个走自动扫描同一个入口
   /// （[_runAutoSourceScan]，与来源页「重新扫描」收尾一致、与其它扫描共用每来源锁），串行。
+  @writesSyncKernelTable
   Future<void> _rescanLibrarySources() async {
     for (final SourceLibraryRow source in await _loadLibraryRescanSources()) {
       if (!mounted) return;
@@ -4152,6 +4176,7 @@ class _HomePageState extends BasePageState<HomePage>
 
   /// 自动扫描一个来源，收尾与来源页「重新扫描」一致；分支（视频门被占延后、只在新增
   /// 了视频时串联「扫描后自动刮削」）见 [runAutoSourceScan]。
+  @writesSyncKernelTable
   Future<SourceAutoScanOutcome> _runAutoSourceScan(SourceLibraryRow source) {
     final SourceLibraryScanner scanner = SourceLibraryScanner(
       appModelNoUpdate.database,
@@ -4195,6 +4220,7 @@ class _HomePageState extends BasePageState<HomePage>
     );
   }
 
+  @writesSyncKernelTable
   Widget buildBody() {
     final HomeTab visible = _visibleTab;
     if (_keepAliveTabs.contains(visible)) {
@@ -4412,6 +4438,7 @@ class _HomePageState extends BasePageState<HomePage>
   /// 变更流、Riverpod watch、ChangeNotifier）不受影响，照常驱动它们自己的 setState。
   final Map<HomeTab, Widget> _hiddenTabContent = <HomeTab, Widget>{};
 
+  @writesSyncKernelTable
   Widget _keepAliveTabContent(HomeTab tab, {required bool visible}) {
     if (visible) {
       _hiddenTabContent.remove(tab);
@@ -4420,6 +4447,7 @@ class _HomePageState extends BasePageState<HomePage>
     return _hiddenTabContent[tab] ??= _buildTabContent(tab);
   }
 
+  @writesSyncKernelTable
   Widget _buildTabContent(HomeTab tab) {
     final Widget content = switch (tab) {
       HomeTab.home => HomeDashboardPage(videoRepo: _videoRepository),

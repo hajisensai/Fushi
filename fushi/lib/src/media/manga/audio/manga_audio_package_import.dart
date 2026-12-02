@@ -348,6 +348,7 @@ Directory mangaPackageUndoDir(AudioProductionHost host, String runId) =>
 /// 复查本机卷忙不忙——调用方要排除这次导入任务自己（它本身就占着这些卷）。
 /// 解包阶段取消抛 [MangaAudioPackageCancelled]（暂存已删）。返回逐卷结果与 `runId`
 /// （撤销用）。
+@writesSyncKernelTable
 Future<Map<String, Object?>> runMangaAudioPackageImport(
   AudioProductionHost host,
   MangaPackageImportPlan plan, {
@@ -501,6 +502,7 @@ Future<String?> _verifyVolumeFiles(
 String _sha1Of(String text) => sha1.convert(utf8.encode(text)).toString();
 
 /// 导入一卷；失败时只回滚这一卷已做的步骤，结局记进 [o]。
+@writesSyncKernelTable
 Future<void> _importVolume(
   AudioProductionHost host,
   Directory staging,
@@ -673,6 +675,7 @@ Future<void> _importVolume(
 }
 
 /// 回滚 / 撤销时删掉这次新建的书（库行 + 书目录）。
+@writesSyncKernelTable
 Future<void> _deleteCreatedBook(FushiDatabase db, String bookKey) async {
   final EpubBookRow? row = await db.getEpubBook(bookKey);
   if (row == null) return;
@@ -699,6 +702,7 @@ Future<void> _restoreDir(Directory target, String? backup) async {
 /// 同名）合集，身份 `collection:<id>`。还不属于任何系列的成员卷进合集（显式关联的
 /// 系列写 `series-links.json`），档案按 [mergeImportedSeriesProfile] 合并、成员按包里
 /// 顺序并入。返回撤销日志条目；没有导入成功的成员卷返回 null。
+@writesSyncKernelTable
 Future<Map<String, Object?>?> _importSeries(
   AudioProductionHost host,
   Directory staging,
@@ -821,6 +825,7 @@ Map<String, Object?> _withoutUpdated(Map<String, Object?> json) =>
     Map<String, Object?>.of(json)..remove('updated');
 
 /// 按 [runId] 的撤销日志撤销一次导入。[busy] 判本机卷是否在标注 / 生成。
+@writesSyncKernelTable
 Future<MangaPackageUndoResult> revertMangaAudioPackageImport(
   AudioProductionHost host,
   String runId, {

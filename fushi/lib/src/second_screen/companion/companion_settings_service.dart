@@ -11,6 +11,7 @@ import 'package:fushi/src/settings/settings_schema.dart';
 import 'package:fushi/src/settings/settings_search.dart';
 import 'package:fushi/src/settings/settings_search_sheet.dart';
 import 'package:fushi_cli/fushi_cli.dart' show CtlFailure;
+import 'package:fushi_core/fushi_core.dart';
 import 'package:material_ui/material_ui.dart';
 
 /// The settings category that belongs to what the top screen shows; null
@@ -74,6 +75,7 @@ typedef CompanionSettingsOpener =
 /// notifications). Failures throw [CtlFailure]; the bridge turns them into
 /// error replies.
 class CompanionSettingsService {
+  @writesSyncKernelTable
   CompanionSettingsService({
     required SettingsContext Function() settingsContext,
     required CompanionContext Function() currentContext,
@@ -93,6 +95,7 @@ class CompanionSettingsService {
   final List<CtlBodyPage>? _bodyPages;
   final CompanionSettingsOpener _open;
 
+  @writesSyncKernelTable
   Map<String, SettingsIndexEntry> _index(SettingsContext context) =>
       buildSettingsIndex(
         context,
@@ -108,6 +111,7 @@ class CompanionSettingsService {
 
   /// The tab's first page: the top screen's settings, then every visible
   /// category.
+  @writesSyncKernelTable
   CompanionSettingsOverview overview() {
     final SettingsContext context = _settingsContext();
     final List<SettingsDestination> destinations = _visibleDestinations(
@@ -154,6 +158,7 @@ class CompanionSettingsService {
 
   /// Every visible row of category [id], in schema order (sub-pages
   /// included; [CompanionSettingRow.section] says where).
+  @writesSyncKernelTable
   CompanionSettingsPage category(String id) {
     final SettingsContext context = _settingsContext();
     final SettingsDestination destination = _requireDestination(context, id);
@@ -169,6 +174,7 @@ class CompanionSettingsService {
 
   /// Rows matching [query], ranked like the settings search page (titles,
   /// subtitles, option labels, synonyms); sections lead with the category.
+  @writesSyncKernelTable
   CompanionSettingsPage search(String query) {
     final SettingsContext context = _settingsContext();
     final Map<String, SettingsIndexEntry> index = _index(context);
@@ -193,6 +199,7 @@ class CompanionSettingsService {
   }
 
   /// One row (for a refresh of a single row).
+  @writesSyncKernelTable
   CompanionSettingRow get(String key) {
     final SettingsContext context = _settingsContext();
     return companionSettingRow(
@@ -204,6 +211,7 @@ class CompanionSettingsService {
   /// Writes [raw] (a `fushi_cli config set` token) through the row's own
   /// setter and returns the row re-read (setters may clamp / normalise).
   /// Only rows the companion edits directly are accepted.
+  @writesSyncKernelTable
   Future<CompanionSettingRow> set(String key, String raw) async {
     final SettingsContext context = _settingsContext();
     final SettingsIndexEntry entry = requireSettingsIndexEntry(
@@ -365,6 +373,7 @@ const Set<String> _directVirtuals = <String>{
 /// and value labels from [settingsIndexChoices] / [settingsIndexValueLabel]
 /// (the settings page's strings in the main screen's language); the companion
 /// adds steps and the enabled state.
+@writesSyncKernelTable
 CompanionSettingRow companionSettingRow(
   SettingsIndexEntry entry,
   SettingsContext context, {
@@ -457,6 +466,7 @@ void openCompanionSettingsOnMain(
 
 /// Registers the `settings.*` request methods on [bridge]. A write also
 /// pings `settingsChanged`, so other rows that depend on it refresh.
+@writesSyncKernelTable
 void registerCompanionSettingsHandlers(
   CompanionBridge bridge,
   CompanionSettingsService service,

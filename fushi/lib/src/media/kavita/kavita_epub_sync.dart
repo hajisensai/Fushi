@@ -63,6 +63,7 @@ class KavitaEpubSyncSession {
   ///
   /// [reachability] 记着这台服务器不可达时不等拉取；缺省用进程级的
   /// [KavitaReachability.session]（与漫画开章同一份：任一侧发现断开，另一侧也不再等）。
+  @writesSyncKernelTable
   static Future<KavitaEpubSyncSession?> attach({
     required FushiDatabase db,
     required EpubBookRow row,

@@ -6,6 +6,7 @@ library;
 
 import 'dart:async';
 
+import 'package:fushi_core/fushi_core.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'package:fushi_engine/srs/srs_db_store.dart';
@@ -32,6 +33,7 @@ import 'package:fushi/src/utils/misc/show_app_dialog.dart';
 import 'package:fushi/src/srs/srs_navigation.dart';
 
 /// 复习数据随之同步的设置分类（按模块可见性过滤：同步模块关掉时一个也没有）。
+@writesSyncKernelTable
 List<SettingsDestination> srsSyncDestinations(ModuleVisibility modules) =>
     <SettingsDestination>[
           buildSyncBackupDestination(),
@@ -58,6 +60,7 @@ Future<void> openSrsSyncDestination(
 );
 
 /// 「立即同步」没有任何可用通道时：说明复习数据怎么同步，并直达两个设置分类。
+@writesSyncKernelTable
 Future<void> showSrsSyncSetupDialog(
   BuildContext context,
   ModuleVisibility modules,
@@ -227,6 +230,7 @@ class SrsSyncSettingsNotice extends StatelessWidget {
   final ModuleVisibility modules;
 
   @override
+  @writesSyncKernelTable
   Widget build(BuildContext context) {
     final List<SettingsDestination> destinations = srsSyncDestinations(modules);
     return FushiInlineNotice(

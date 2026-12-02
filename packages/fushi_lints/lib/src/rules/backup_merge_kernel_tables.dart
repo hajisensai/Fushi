@@ -31,9 +31,14 @@ import 'sync_kernel_ast.dart';
 ///   带标注字段的隐式访问器同样算。给通用写入 helper 的表名形参（`@writtenTableName`）
 ///   传运行时才定的表名也算（拼得出内核表名的串已按 [BackupMergeKernelTables.sqlKind] 报）。
 ///
-/// **边界**：经函数类型变量 / 动态调用间接拿到的 DAO、fushi_engine 里写好再被调用的写法，
-/// 规则看不见（lint 拿不到别的库的解析结果；fushi_core 之外的声明不归标注规则管）——
-/// 落地入口本身在 fushi_engine，由那边的对拍测试守语义。
+/// 标注规则的作用域是所有能拿到 `FushiDatabase` 的包（`BackupMergeKernelTables.markedPackages`），
+/// fushi_engine / 应用里包一层再写内核表的函数同样带标注，备份合并调它照样命中。同步内核
+/// 的三个落地函数照实带标注，按 [BackupMergeKernelTables.kernelLandings] 具名放行。没说是
+/// 哪张表的 drift 表对象（`TableInfo` 等）交给写入口算 [BackupMergeKernelTables.tableObjectKind]；
+/// `dynamic` 接收者上与带标注成员同名的调用算 [BackupMergeKernelTables.daoKind]。
+///
+/// **边界**：经函数类型变量间接拿到的 DAO 规则看不见（拿函数值的那一处——tear-off——
+/// 照样算引用）。
 class BackupMergeKernelTablesRule extends RatchetedRule {
   BackupMergeKernelTablesRule()
     : super(BackupMergeKernelTables.ledger, description: '备份合并不碰同步内核的表');
@@ -107,12 +112,34 @@ class _Collector extends CodeGeneralizingVisitor {
         ),
       );
     }
+    if (isUnnamedDriftTable(node.staticType) &&
+        isDriftTableWriteTarget(node) &&
+        narrowedTableCandidates(node) == null) {
+      sites.add(
+        RuleSite(
+          node,
+          BackupMergeKernelTables.tableObjectKind,
+          'a drift table chosen at run time is handed to a write entry',
+        ),
+      );
+    }
+    final String? dynamicName = dynamicCallToMarkedName(node);
+    if (dynamicName != null) {
+      _dao(
+        node,
+        'dynamic call to $dynamicName, which may reach a declaration marked '
+        '@writesSyncKernelTable',
+      );
+    }
     super.visitExpression(node);
   }
 
   @override
   void visitSimpleIdentifier(SimpleIdentifier node) {
-    if (!node.inDeclarationContext() && marksKernelWrite(node.element)) {
+    if (!node.inDeclarationContext() &&
+        marksKernelWrite(node.element) &&
+        !_isKernelLanding(node.element) &&
+        !_declaredInScope(node.element)) {
       _dao(node, '${node.name} is marked @writesSyncKernelTable');
     }
     super.visitSimpleIdentifier(node);
@@ -121,7 +148,7 @@ class _Collector extends CodeGeneralizingVisitor {
   /// `Foo()` / `Foo.new` / 重定向工厂的目标：构造函数不经 [SimpleIdentifier] 引用。
   @override
   void visitConstructorName(ConstructorName node) {
-    if (marksKernelWrite(node.element)) {
+    if (marksKernelWrite(node.element) && !_declaredInScope(node.element)) {
       _dao(node, '${node.type} is marked @writesSyncKernelTable');
     }
     super.visitConstructorName(node);
@@ -144,7 +171,13 @@ class _Collector extends CodeGeneralizingVisitor {
         )
         in writtenTableNameArguments(node)) {
       final String text = strings.evaluate(value);
-      if (spelledKernelTable(text) == null && text.contains(wildcard)) {
+      final List<String>? expanded = text.contains(wildcard)
+          ? strings.evaluateOverLoopValues(value)
+          : null;
+      if (spelledKernelTable(text) == null &&
+          text.contains(wildcard) &&
+          (expanded == null ||
+              expanded.any((String t) => t.contains(wildcard)))) {
         _dao(
           argument,
           'passes a run-time table name to ${parameter.name} '
@@ -153,6 +186,29 @@ class _Collector extends CodeGeneralizingVisitor {
       }
     }
     super.visitArgumentList(node);
+  }
+
+  /// 同步内核的落地函数（[BackupMergeKernelTables.kernelLandings] 具名白名单）：备份合并
+  /// 合完清单就经它们落地。
+  static bool _isKernelLanding(Element? element) {
+    if (element is! TopLevelFunctionElement) return false;
+    return BackupMergeKernelTables.kernelLandings[element.library.uri
+            .toString()] ==
+        element.name;
+  }
+
+  /// 声明在备份合并代码自己里面（同在本规则作用域）、标注就写在它自己身上：它带标注是
+  /// 因为经落地函数 / 账本放行的那几处写内核表，体由本规则逐处查过，引用它不再算一次。
+  /// 只是继承了超类成员标注的覆盖（`Sneaky extends FushiDatabase`）照报。按声明所在文件
+  /// 的路径认（仓库相对的作用域目录）。
+  static bool _declaredInScope(Element? element) {
+    if (!ownsKernelWriteMark(element)) return false;
+    final String? path = element?.library?.firstFragment.source.fullName
+        .replaceAll(r'\', '/');
+    return path != null &&
+        BackupMergeKernelTables.ledger.scope.any(
+          (String place) => path.contains('/$place'),
+        );
   }
 
   void _dao(AstNode node, String detail) {

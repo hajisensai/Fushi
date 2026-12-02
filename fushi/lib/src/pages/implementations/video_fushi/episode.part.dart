@@ -15,6 +15,7 @@ part of '../video_fushi_page.dart';
 /// domain) keeps calling the extracted `_episodeOverlayPanel` through shared private
 /// scope.
 extension _VideoEpisode on _VideoFushiPageState {
+  @writesSyncKernelTable
   void _handlePlaybackCompleted() => _handlePlaybackEnded(
     positionMs: _controller?.positionMs,
     durationMs: _controller?.durationMs,
@@ -22,6 +23,7 @@ extension _VideoEpisode on _VideoFushiPageState {
 
   /// 播放器报 EOF（[_handlePlaybackCompleted]）：[positionMs] / [durationMs] 是 EOF
   /// 那一刻的位置与时长。
+  @writesSyncKernelTable
   void _handlePlaybackEnded({
     required int? positionMs,
     required int? durationMs,
@@ -57,6 +59,7 @@ extension _VideoEpisode on _VideoFushiPageState {
   /// OSD；没有别的可达线路 / 当前线路其实还通时按「播完」处理。整程绑定发起时的
   /// 那一程（[_reloadRemoteEpisode]）：问线路、停止上报、重新取流任一等待期间用户
   /// 换了集（那一程被取代）或退出页面，就什么都不做（HBK-AUDIT-005）。
+  @writesSyncKernelTable
   Future<void> _recoverInterruptedStream(
     VideoEpisodeSession session,
     RemoteVideoRouteFailover client,
@@ -83,6 +86,7 @@ extension _VideoEpisode on _VideoFushiPageState {
   }
 
   /// [session] 这一程「播完」的收尾：上报这一程的流停止，满足条件时进自动连播倒计时。
+  @writesSyncKernelTable
   void _finishPlaybackCompleted(VideoEpisodeSession session, int? positionMs) {
     if (positionMs != null) {
       unawaited(session.reportRemoteStopped(positionMs));
@@ -137,6 +141,7 @@ extension _VideoEpisode on _VideoFushiPageState {
   }
 
   /// 启动自动连播倒计时(TODO-639)。每秒 -1，归零调 [_runAutoAdvance] 进下一集。
+  @writesSyncKernelTable
   void _startAutoAdvanceCountdown(int targetEpisode) {
     _autoAdvanceCountdownTimer?.cancel();
     _autoAdvanceCountdownTarget = targetEpisode;
@@ -168,6 +173,7 @@ extension _VideoEpisode on _VideoFushiPageState {
   }
 
   /// 真正进下一集(倒计时归零后调用)。重入由 [_autoAdvanceInFlight] 守。
+  @writesSyncKernelTable
   void _runAutoAdvance(int targetEpisode) {
     if (_autoAdvanceInFlight) return;
     if (!mounted) return;
@@ -190,6 +196,7 @@ extension _VideoEpisode on _VideoFushiPageState {
   /// 切到第 [index] 集。统一合集 Phase 3：本地每集是独立 VideoBooks 行 → 换集 =
   /// pushReplacement 到该集的单视频页；远端保持原地 host 驱动换流。切前先把当前集
   /// 精确位置补记落库（tick 只整秒写，补这一下避免丢尾部几百 ms），确保回到本集精确续播。
+  @writesSyncKernelTable
   Future<void> _switchEpisode(
     int index, {
     required EpisodeStartIntent intent,
@@ -346,6 +353,7 @@ extension _VideoEpisode on _VideoFushiPageState {
 
   /// 第 [index] 集的书身份：本地合集成员已有；每集一本流媒体书的列表在真的换到那一集时
   /// 才落书（[ensureStreamBookEpisode]，已有就原样用）。落不了返回 null（不换）。
+  @writesSyncKernelTable
   Future<String?> _episodeTargetBookUid(int index) async {
     final _PlaylistEpisodeRef ref = _episodes[index];
     final String? uid = ref.bookUid;
@@ -582,6 +590,7 @@ extension _VideoEpisode on _VideoFushiPageState {
   /// 点剧集列表里某集：切到该集（复用 [_switchEpisode]）。换集后保持列表常驻（用户可
   /// 连续浏览/切集）；当前集高亮由面板按 currentIndex
   /// 自动跟随。
+  @writesSyncKernelTable
   void _handleEpisodeListTap(int index) {
     _pokeControlsVisible();
     _switchEpisode(index, intent: EpisodeStartIntent.listSelect);
@@ -788,6 +797,7 @@ extension _VideoEpisode on _VideoFushiPageState {
   /// **且不可聚焦**（BUG-1301：旧实现只有 [IgnorePointer]，挡不住焦点遍历——手柄
   /// 浏览剧集卡片后关面板，焦点滞留在 opacity=0 的卡片 InkWell 上，焦点环在画面上
   /// 画出一个空框）。× / Esc / 控制条按钮仍全部经 [_closeEpisodeList]，关闭副作用不分叉。
+  @writesSyncKernelTable
   Widget _episodeOverlayPanel(bool visible) {
     // M3E：剧集轨道与设置侧板同一层播放器 chrome——无色相中性深色渐变底 +
     // 面板中性主题（季 chip、卡片文字读白前景，强调色仍是 app 主色）；Apple /

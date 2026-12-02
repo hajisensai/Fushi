@@ -14,7 +14,7 @@ library;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fushi_core/fushi_core.dart'
-    show EpubBookRow, MangaOnlineSourceRow;
+    show EpubBookRow, MangaOnlineSourceRow, writesSyncKernelTable;
 import 'package:fushi_dictionary/fushi_dictionary.dart' show JapaneseLanguage;
 import 'package:fushi_engine/media/discovery/discovery_models.dart';
 
@@ -176,6 +176,7 @@ class DiscoveryAcquisitionBackend implements MediaAcquisitionBackend {
   }
 
   @override
+  @writesSyncKernelTable
   Future<DownloadStartResult> acquire(
     BuildContext context,
     MediaAcquisitionCandidate candidate,
@@ -240,6 +241,7 @@ class MihonMangaAcquisitionBackend implements MediaAcquisitionBackend {
   /// 加入书架 → 拉章节 → 全部未锁章节入队（与作品页「加入书架」+「下载全部」
   /// 同一服务与同一跳过规则）。
   @override
+  @writesSyncKernelTable
   Future<DownloadStartResult> acquire(
     BuildContext context,
     MediaAcquisitionCandidate candidate,
@@ -387,6 +389,7 @@ class LnReaderNovelAcquisitionBackend implements MediaAcquisitionBackend {
 
   /// 拉作品全章 → 作品页同一个整本下载对话框（带进度、可取消），下完入书架。
   @override
+  @writesSyncKernelTable
   Future<DownloadStartResult> acquire(
     BuildContext context,
     MediaAcquisitionCandidate candidate,

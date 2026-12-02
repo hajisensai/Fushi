@@ -32,6 +32,7 @@ const Set<String> kServerDownloadDiscoveryKinds = <String>{
 };
 
 /// 服务端的域原语装配（PDF / 游戏如实挡下）。
+@writesSyncKernelTable
 DiscoveryDomainImporters buildServerDiscoveryImporters(FushiDatabase db) =>
     DiscoveryDomainImporters(
       importEpub: (String path) => importDiscoveryEpub(db, path),
@@ -72,6 +73,7 @@ DiscoveryDomainImporters buildServerDiscoveryImporters(FushiDatabase db) =>
 /// [extractor] 是测试缝；zip / 7z 由原生库解，rar 按 `FUSHI_7ZA` / 可执行文件旁 / PATH
 /// 找 7-Zip，找不到报 `archiveToolMissing`；加密包（服务端没有口令来源）报
 /// `archivePasswordRequired`。
+@writesSyncKernelTable
 VideoDownloadDiscoveryImporter serverDiscoveryImporter(
   FushiDatabase db, {
   DiscoveryArchiveExtractor? extractor,

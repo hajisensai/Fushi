@@ -1,3 +1,4 @@
+import 'package:fushi_core/fushi_core.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'package:fushi/src/pages/implementations/module_settings_view.dart';
@@ -11,6 +12,7 @@ import 'package:fushi/i18n/strings.g.dart';
 ///
 /// 「AI 下视频」（首页）与「AI 下载」（浏览 › 发现的小说 / 漫画 / 游戏域）在未指派
 /// 提供商时都经这一处引导去配置。
+@writesSyncKernelTable
 Future<void> pushAiSettingsPage(BuildContext context) {
   return Navigator.of(context).push<void>(
     MaterialPageRoute<void>(

@@ -1,6 +1,7 @@
 import 'dart:typed_data';
 
-import 'package:fushi_core/fushi_core.dart' show FushiDatabase;
+import 'package:fushi_core/fushi_core.dart'
+    show FushiDatabase, writesSyncKernelTable;
 import 'package:fushi_engine/epub/book_title_conflict.dart';
 import 'package:fushi_engine/epub/epub_importer.dart';
 import 'package:fushi_engine/media/audiobook/text_to_epub.dart';
@@ -44,6 +45,7 @@ String? pastedTextBookTitle(
 /// 同名默认 [DuplicatePolicy.suffix]（`粘贴的文本 (2)`）：粘贴文本是一次性内容，
 /// 同名不代表同一本书，不该询问或跳过。[title] 写进 OPF `dc:title`，导入层据此
 /// 定库内书名；`fileName` 只是兜底，用净化过的书名避免路径分隔符。
+@writesSyncKernelTable
 Future<String> importPastedTextBook({
   required FushiDatabase db,
   required String text,

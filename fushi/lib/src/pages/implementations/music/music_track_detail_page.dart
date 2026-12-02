@@ -198,6 +198,7 @@ class _MusicTrackDetailPageState extends ConsumerState<MusicTrackDetailPage> {
   }
 
   @override
+  @writesSyncKernelTable
   Widget build(BuildContext context) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
     return FutureBuilder<
@@ -243,6 +244,7 @@ class _MusicTrackDetailPageState extends ConsumerState<MusicTrackDetailPage> {
     ),
   ];
 
+  @writesSyncKernelTable
   Widget _body(
     BuildContext context,
     FushiDesignTokens tokens,

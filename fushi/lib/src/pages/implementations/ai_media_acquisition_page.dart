@@ -9,6 +9,7 @@ library;
 
 import 'dart:async';
 
+import 'package:fushi_core/fushi_core.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/media/downloads/download_source_method.dart';
 import 'package:fushi/src/media/downloads/download_start_result.dart';
@@ -69,6 +70,7 @@ List<MediaAcquisitionBackend> mediaAcquisitionBackendsFor({
 };
 
 /// 打开「AI 下载」页。未指派提供商时先引导去「设置 › AI」，配好了再继续。
+@writesSyncKernelTable
 Future<void> openAiMediaAcquisition(
   BuildContext context, {
   required AppModel appModel,

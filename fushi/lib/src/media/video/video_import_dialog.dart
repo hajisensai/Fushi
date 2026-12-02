@@ -183,6 +183,7 @@ class StreamVideoUrlImporter {
   /// 时是已有条目，`created == false`，这次填了的字幕 / 请求头并进那一行）。
   /// [subtitleUrl] 不是 http(s) 时忽略；[referer] / [userAgent] 空串视为未填。原行的流
   /// 规格不是 JSON 对象、并不进去时抛 [FormatException]（调用方提示），不悄悄丢掉。
+  @writesSyncKernelTable
   Future<StreamVideoUrlImport> importUrl(
     String url, {
     String? subtitleUrl,
@@ -467,6 +468,7 @@ class _VideoImportDialogState extends State<VideoImportDialog>
   bool _streamAdvancedExpanded = false;
 
   @override
+  @writesSyncKernelTable
   void initState() {
     super.initState();
     _videoPath = widget.initialVideoPath;
@@ -580,6 +582,7 @@ class _VideoImportDialogState extends State<VideoImportDialog>
   ///
   /// 错误处理（BUG-1117）走 [ImportFlowMixin.runImport] 模板：解析/落库异常
   /// 落 ErrorLogService + toast 提示，`importing` 在 finally 复位，不逃逸 zone。
+  @writesSyncKernelTable
   Future<void> _importPlaylistFromPath(String m3u8Path) {
     return runImport(
       logTag: 'VideoImportDialog.importPlaylist',
@@ -658,6 +661,7 @@ class _VideoImportDialogState extends State<VideoImportDialog>
     );
   }
 
+  @writesSyncKernelTable
   Future<void> _doImport() async {
     if (!_canImport) return;
     // TODO-1157：粘贴了可播流 URL 时优先把它当视频源导入（进书架、可重开）；无 URL 才走
@@ -820,6 +824,7 @@ class _VideoImportDialogState extends State<VideoImportDialog>
   /// 重开时由 [buildStreamVideoLaunch] 据此重建流客户端（YouTube 重解析）。导入后 pop 回
   /// bookUid（与本地导入一致，回书架而非立即播放），身份 [streamVideoBookUid] 稳定去重；
   /// 同一视频已在库时这次填的字幕 / 请求头并进原行（[StreamVideoUrlImporter.importUrl]）。
+  @writesSyncKernelTable
   Future<void> _importStreamUrl(String url) {
     // 错误处理（BUG-1117）走 runImport 模板：流解析/落库异常（拖 URL 自动导入是
     // fire-and-forget 调用，异常必然无人接）落日志 + toast 提示，不逃逸 zone。
@@ -849,6 +854,7 @@ class _VideoImportDialogState extends State<VideoImportDialog>
   /// 拖文件进本对话框 → 有 m3u8/m3u 播放列表则走 [_importPlaylistFromPath]
   /// 一次性解析导入（与手动点「播放列表」一致，会关窗）；否则第一个视频写
   /// `_videoPath`、第一个字幕写 `_subtitlePath`。纯解析交给 [resolveVideoDialogDrop]。
+  @writesSyncKernelTable
   void _handleDialogDrop(List<String> paths, Offset _) {
     if (importing) return;
     final DroppedFiles files = classifyDroppedFiles(paths);
@@ -869,6 +875,7 @@ class _VideoImportDialogState extends State<VideoImportDialog>
   }
 
   @override
+  @writesSyncKernelTable
   Widget build(BuildContext context) {
     // 外框走统一 ImportDialogFrame（审计 §1-K：与书/有声书/漫画导入同一 chrome）；
     // 表单内容与动作按钮形态不变。
@@ -912,6 +919,7 @@ class _VideoImportDialogState extends State<VideoImportDialog>
   /// 字段一律 M3E 填充式。旧「导入文件夹（自动分组剧集）」「选择 m3u8 播放列表」
   /// 按钮已删（用户 2026-08-19 指令）：文件夹导入统一走导入页「导入文件夹」，
   /// m3u8 保留拖入与来源扫描两条路；本对话框只管单件。
+  @writesSyncKernelTable
   Widget _buildForm(BuildContext context) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
     final FushiMotionScheme motion = context.fushiMotion;

@@ -40,6 +40,7 @@ import 'package:fushi/src/ops/op_context.dart';
 ///   时等到结束再返回；
 /// - 转录：[AppModel.audiobookTranscribeImportQueue]（发现页「转录后入库」同一队列，
 ///   落盘、单并发、重启续跑；任务的进度 / 取消 / 重试都是队列自己的方法）。
+@writesSyncKernelTable
 List<CtlRoute> buildAudiobookCtlRoutes(OpContext context) {
   final _AudiobookHandlers h = _AudiobookHandlers(context);
   final OpGates gates = context.gates;
@@ -219,6 +220,7 @@ class _AudiobookHandlers {
     return task.toJson();
   }
 
+  @writesSyncKernelTable
   Future<Object?> attach(CtlCall call) async {
     final LibraryCtlKey key = _key(call);
     final List<String> audio = _existingFiles(call, 'audio');
@@ -499,6 +501,7 @@ class _AudiobookHandlers {
 
   // ── 转录任务 ─────────────────────────────────────────────────────────
 
+  @writesSyncKernelTable
   AudiobookTranscribeImportQueue _queue() {
     if (!isAsrSupported) {
       throw const CtlFailure.unsupported('本机不支持设备端语音转录');
@@ -506,6 +509,7 @@ class _AudiobookHandlers {
     return _app.audiobookTranscribeImportQueue;
   }
 
+  @writesSyncKernelTable
   Future<AudiobookTranscribeJob> _requireJob(CtlCall call) async {
     final AudiobookTranscribeImportQueue queue = _queue();
     await queue.load();
@@ -516,6 +520,7 @@ class _AudiobookHandlers {
     throw CtlFailure.notFound('没有这个转录任务：$id');
   }
 
+  @writesSyncKernelTable
   Future<Object?> listJobs(CtlCall call) async {
     final AudiobookTranscribeImportQueue queue = _queue();
     await queue.load();
@@ -527,12 +532,14 @@ class _AudiobookHandlers {
     };
   }
 
+  @writesSyncKernelTable
   Future<Object?> getJob(CtlCall call) async =>
       audiobookCtlJobJson(await _requireJob(call));
 
   /// 排一个转录任务：音频（必给，按给出顺序）+ 可选正文（有正文转完对齐，没有就
   /// 成独立字幕书），或 `into` 指定库里已有的书（转完挂到它上面）。同一组音频已有
   /// 未结束任务时队列返回那个，不重复排。
+  @writesSyncKernelTable
   Future<Object?> transcribe(CtlCall call) async {
     final AudiobookTranscribeImportQueue queue = _queue();
     final List<String> audio = _existingFiles(call, 'audio');
@@ -598,6 +605,7 @@ class _AudiobookHandlers {
     return (bookKey, row.title);
   }
 
+  @writesSyncKernelTable
   Future<Object?> cancelJob(CtlCall call) async {
     final AudiobookTranscribeJob job = await _requireJob(call);
     if (job.isTerminal) {
@@ -607,6 +615,7 @@ class _AudiobookHandlers {
     return audiobookCtlJobJson(job);
   }
 
+  @writesSyncKernelTable
   Future<Object?> retryJob(CtlCall call) async {
     final AudiobookTranscribeJob job = await _requireJob(call);
     if (job.status != AudiobookTranscribeJobStatus.failed &&
@@ -617,6 +626,7 @@ class _AudiobookHandlers {
     return audiobookCtlJobJson(job);
   }
 
+  @writesSyncKernelTable
   Future<Object?> removeJob(CtlCall call) async {
     final AudiobookTranscribeJob job = await _requireJob(call);
     if (!job.isTerminal) {

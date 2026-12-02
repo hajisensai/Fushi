@@ -1,4 +1,5 @@
 import 'package:fushi_cli/fushi_cli.dart';
+import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/library_agent/library_changeset.dart';
 
 import 'package:fushi/src/ops/ctl_library_agent_routes.dart';
@@ -10,6 +11,7 @@ import 'package:fushi/src/ops/op_descriptions_library.dart' show opUndoDisplay;
 ///
 /// `library.changes.apply` 的撤销 = 这份变更集整体撤销：合集部分按整理记录倒序撤回，
 /// 关系部分按写入回执退回；用户之后改过的那一处保留（superseded / partial）。
+@writesSyncKernelTable
 List<OpDescription> describeLibraryAgentOps(
   OpDescribeKit kit,
 ) => <OpDescription>[

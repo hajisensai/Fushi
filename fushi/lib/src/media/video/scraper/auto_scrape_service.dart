@@ -25,7 +25,8 @@ import 'package:fushi/src/media/video/scraper/member_cover_cleanup.dart'
 import 'package:fushi_engine/media/video/strm_file.dart'
     show isNetworkOnlyVideoPath;
 import 'package:fushi_engine/media/video/video_book_repository.dart';
-import 'package:fushi_core/fushi_core.dart' show VideoBookRow;
+import 'package:fushi_core/fushi_core.dart'
+    show VideoBookRow, writesSyncKernelTable;
 import 'package:fushi_engine/media/video/anime_source_video_path.dart';
 
 /// 自动刮削调度器。生命周期跟随视频页（initState 建 / dispose 销），无全局单例：
@@ -90,6 +91,7 @@ class VideoScrapeAutoService {
   /// 幂等且可重复调用：已在跑时直接返回（不排队、不并发）。全程不抛——单本失败
   /// 由 [CoverScraperService.scrapeLibrary] 收成 [ScrapeFailed] 继续下一本，整轮
   /// 异常只吞在本方法边界（后台静默任务不该把页面搞崩），下次进页面自然重试。
+  @writesSyncKernelTable
   Future<void> sweep(List<VideoBookRow> books) async {
     if (_running || _disposed) return;
     // 总闸关 = 连「哪些书未处理」的本地库查询都省掉。

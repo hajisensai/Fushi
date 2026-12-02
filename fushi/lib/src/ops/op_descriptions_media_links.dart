@@ -19,6 +19,7 @@ import 'package:fushi/src/ops/op_descriptions_library.dart' show opUndoDisplay;
 /// - 确认 / 否决同一人 → `restoreManualPersonBridge` 把这一对的手动桥恢复成执行前
 ///   （执行前没有就删掉）。
 /// 执行后用户又处理过（确认 / 否决 / 改判）的，撤销报 superseded、不覆盖。
+@writesSyncKernelTable
 List<OpDescription> describeMediaLinksOps(OpDescribeKit kit) {
   FushiDatabase db() => kit.context.appModel.database;
   return <OpDescription>[
@@ -380,6 +381,7 @@ const List<OpParam> _pickParams = <OpParam>[
 
 /// 关联 / 移除关联的撤销：载荷是连接身份、这次写入的时刻与执行前的整行快照；
 /// 执行后用户又改过这一行（`updatedAt` 变了）就报 superseded。
+@writesSyncKernelTable
 OpUndo _snapshotUndo(FushiDatabase Function() db) => opCustomUndo(
   payloadOf: (CtlCall call, Map<String, Object?> before, Object? r) {
     final Map<Object?, Object?> m = r is Map ? r : const {};

@@ -272,6 +272,7 @@ class ImportItem {
 
 /// 一次 import 命令的执行器：持有数据库与日志，按域调引擎导入原语。
 class _Importer {
+  @writesSyncKernelTable
   _Importer(this.db, this.log, this.err)
     : _executor = DiscoveryImportExecutor(
         importers: buildServerDiscoveryImporters(db),
@@ -318,6 +319,7 @@ class _Importer {
 
   static List<String>? _one(String? key) => key == null ? null : <String>[key];
 
+  @writesSyncKernelTable
   Future<List<ImportItem>> epub(String path) async {
     // 目录：与库扫描同一份列目录 + 过滤 + 归类判据（垃圾条目 / 下载暂存目录不算书，
     // BUG-5658）；服务端不收 PDF（与库根扫描同一项宿主能力）。
@@ -346,6 +348,7 @@ class _Importer {
     ];
   }
 
+  @writesSyncKernelTable
   Future<ImportItem> text(String path, {String? title, String? author}) =>
       _run(ImportItem(path: path, domain: 'book'), () async {
         if (title == null && author == null) {
@@ -371,6 +374,7 @@ class _Importer {
 
   /// 漫画：目录 = 引擎归组出的每个 `.mokuro` 卷 / 纯页图卷各一行（与库扫描同口径），
   /// 再加目录里的图包与 `manga.json`；单文件按格式分派。[title] 只在恰好一卷时生效。
+  @writesSyncKernelTable
   Future<List<ImportItem>> manga(String path, {String? title}) async {
     if (!FileSystemEntity.isDirectorySync(path)) {
       return <ImportItem>[await _mangaFile(path, title: title)];
@@ -445,6 +449,7 @@ class _Importer {
     return items;
   }
 
+  @writesSyncKernelTable
   Future<ImportItem> _mangaFile(String path, {String? title}) {
     final ImportItem item = ImportItem(path: path, domain: 'manga');
     final String ext = _ext(path);
@@ -500,6 +505,7 @@ class _Importer {
     return Future<ImportItem>.value(item);
   }
 
+  @writesSyncKernelTable
   Future<List<ImportItem>> auto(String path) async {
     final AutoImportRoute route = await routeAutoImport(path, db: db);
     switch (route.kind) {
@@ -586,6 +592,7 @@ class ImportCommands extends CliModule {
   String get usage => kImportUsage;
 
   @override
+  @writesSyncKernelTable
   Future<int> run(String name, ArgResults command, CliContext ctx) async {
     final ArgResults? leaf = command.command;
     if (name == 'books') {
@@ -608,6 +615,7 @@ class ImportCommands extends CliModule {
     return _import(leaf, ctx);
   }
 
+  @writesSyncKernelTable
   Future<int> _import(ArgResults leaf, CliContext ctx) async {
     final String sub = leaf.name!;
     final String usageLine = switch (sub) {

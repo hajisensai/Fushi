@@ -638,6 +638,7 @@ class SrtBookRepository {
   /// [deleteLocalFiles]（默认 false）：true 时连显式登记的原始音频文件一起删
   /// （[deleteAudiobookLocalFiles]，对应删除弹窗「同时删除本地文件」）。删除结果在
   /// [SrtBookDeleteResult.localFiles] 里逐条回传，调用方负责记日志并告诉用户。
+  @writesSyncKernelTable
   Future<SrtBookDeleteResult> delete(
     String uid, {
     bool propagateDeletion = false,

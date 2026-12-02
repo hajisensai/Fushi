@@ -47,6 +47,7 @@ import 'package:fushi/src/ops/op_context.dart';
 ///
 /// 发给调用方的路径一律是**相对来源库根**的（库根之外的只给文件名）；撤销要用的
 /// 绝对路径不进应答，留在本进程的 [takeVideoOrganizeUndo] 里按回执号取。
+@writesSyncKernelTable
 List<CtlRoute> buildVideoOrganizeCtlRoutes(OpContext context) =>
     buildVideoOrganizeCtlRoutesFor(
       database: () => context.appModel.database,
@@ -62,6 +63,7 @@ List<CtlRoute> buildVideoOrganizeCtlRoutes(OpContext context) =>
 const String kVideoOrganizeCtlRoot = '/api/admin/video';
 
 /// 可注入版本（测试用内存库 + 临时目录上的真实服务）。
+@writesSyncKernelTable
 List<CtlRoute> buildVideoOrganizeCtlRoutesFor({
   required FushiDatabase Function() database,
   required VideoFilenameOrganizeService Function() organizer,
@@ -1027,6 +1029,7 @@ class _VideoOrganizeCtl {
       'E${episode.toString().padLeft(2, '0')}';
 
   /// `video regroup <bookUid...> --to standalone | new --name <名> | collection:<id>`。
+  @writesSyncKernelTable
   Future<Object?> regroup(CtlCall call) async {
     final String to = call.requireString('to');
     final VideoRegroupTarget target;
@@ -1137,6 +1140,7 @@ class _VideoOrganizeCtl {
 
   /// `video organize`：执行。说不清文件是否在做种时要 `allowUnverifiedTorrents`
   /// （界面上那句「仍然改名」）。
+  @writesSyncKernelTable
   Future<Object?> applyOrganize(CtlCall call) async {
     final VideoFilenameOrganizeService service = _organizer();
     final VideoFilenameOrganizePlan plan = await service.plan(
@@ -1147,6 +1151,7 @@ class _VideoOrganizeCtl {
   }
 
   /// `video move <bookUid> --dir <相对目录> --name <文件名>`：点名落点。
+  @writesSyncKernelTable
   Future<Object?> moveFile(CtlCall call) async {
     final String bookUid = call.params['uid']!;
     if (await _db.getVideoBookByBookUid(bookUid) == null) {
@@ -1187,6 +1192,7 @@ class _VideoOrganizeCtl {
     return _apply(service, plan, call);
   }
 
+  @writesSyncKernelTable
   Future<Map<String, Object?>> _apply(
     VideoFilenameOrganizeService service,
     VideoFilenameOrganizePlan plan,
@@ -1261,6 +1267,7 @@ class _VideoOrganizeCtl {
 }
 
 /// 按撤销计划把文件搬回去（操作描述的撤销闭包用）。返回 (成功条数, 失败原因)。
+@writesSyncKernelTable
 Future<({int reverted, List<String> errors})> revertVideoOrganize(
   VideoFilenameOrganizeService service,
   VideoFilenameOrganizePlan undoPlan,

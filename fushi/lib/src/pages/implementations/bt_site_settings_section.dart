@@ -20,6 +20,7 @@ import 'dart:async';
 
 import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:fushi_core/fushi_core.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'package:fushi/src/models/app_model.dart';
@@ -76,6 +77,7 @@ class AppBtSiteSettingsStore implements BtSiteSettingsStore {
   List<BtSiteConfig> load() => appModel.btSites;
 
   @override
+  @writesSyncKernelTable
   Future<void> save(List<BtSiteConfig> sites) => appModel.setBtSites(sites);
 
   @override

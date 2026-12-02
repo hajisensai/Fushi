@@ -9,7 +9,8 @@ import 'package:fushi_core/fushi_core.dart'
         MangaDownloadJobStatus,
         MangaExtensionRow,
         MangaExtensionStoreRow,
-        MangaOnlineSourceRow;
+        MangaOnlineSourceRow,
+        writesSyncKernelTable;
 import 'package:fushi_dictionary/fushi_dictionary.dart' show JapaneseLanguage;
 import 'package:fushi_engine/epub/book_title_conflict.dart';
 import 'package:fushi_engine/media/discovery/discovery_models.dart';
@@ -75,6 +76,7 @@ import 'package:fushi_engine/utils/net/app_http.dart';
 /// 五组：扩展（`/extensions`）、在线源（`/sources`）、发现（`/discovery`）、
 /// 播放遥控（`/playback`）、页面导航（`/navigation`）。每条路由只调 app 里 UI
 /// 按钮背后的那个现成方法，门控与 UI 同一判据（合规门 + 平台宿主门）。
+@writesSyncKernelTable
 List<CtlRoute> buildOnlineCtlRoutes(OpContext context) {
   final _OnlineCtl ctl = _OnlineCtl(context);
   final OpGates gates = context.gates;
@@ -1016,6 +1018,7 @@ class _OnlineCtl {
     OnlineMangaLibraryEntry entry,
   ) => entry.chapters.reversed.toList(growable: false);
 
+  @writesSyncKernelTable
   Future<Object?> getWork(CtlCall call) async {
     final OnlineSourceKind kind = _kind(call);
     final String sourceId = call.params['sourceId']!;
@@ -1122,6 +1125,7 @@ class _OnlineCtl {
     }
   }
 
+  @writesSyncKernelTable
   LnReaderOnlineLibrary _lnReaderLibrary(LnReaderManager manager) =>
       LnReaderOnlineLibrary(
         manager: manager,
@@ -1129,6 +1133,7 @@ class _OnlineCtl {
         download: _lnReaderDownload(manager),
       );
 
+  @writesSyncKernelTable
   LnReaderBookDownload _lnReaderDownload(LnReaderManager manager) =>
       LnReaderBookDownload(
         manager: manager,
@@ -1142,6 +1147,7 @@ class _OnlineCtl {
     context.ref.invalidate(srtBooksProvider);
   }
 
+  @writesSyncKernelTable
   Future<Object?> addWork(CtlCall call) async {
     final OnlineSourceKind kind = _kind(call);
     final String sourceId = call.params['sourceId']!;
@@ -1214,6 +1220,7 @@ class _OnlineCtl {
     }
   }
 
+  @writesSyncKernelTable
   Future<Object?> downloadWork(CtlCall call) async {
     final OnlineSourceKind kind = _kind(call);
     final String sourceId = call.params['sourceId']!;
@@ -1310,6 +1317,7 @@ class _OnlineCtl {
   /// 小说整本下载：与作品页下载对话框同一个 [LnReaderBookDownload.run]，只是没有
   /// 对话框承载进度——放进 [CtlOnlineTaskRegistry]，用 `source task` 查。重名按
   /// 程序化入库口径留副本（[DuplicatePolicy.suffix]，与「加入书架」的占位书一致）。
+  @writesSyncKernelTable
   Future<Object?> _downloadNovel(
     String sourceId,
     String url,
@@ -1362,6 +1370,7 @@ class _OnlineCtl {
     return row;
   }
 
+  @writesSyncKernelTable
   Future<Object?> listMangaDownloads(CtlCall call) async {
     final Set<String> statuses = call.stringList('status').toSet();
     final String? book = call.optString('book');
@@ -1377,6 +1386,7 @@ class _OnlineCtl {
 
   /// 下载页漫画任务行「取消」：排队 / 暂停的直接改状态，正在下的中止；半成品
   /// 目录都删。
+  @writesSyncKernelTable
   Future<Object?> cancelMangaDownload(CtlCall call) async {
     final String id = call.params['id']!;
     final MangaDownloadJobRow row = await _requireMangaJob(id);
@@ -1388,6 +1398,7 @@ class _OnlineCtl {
   }
 
   /// 下载页漫画任务行「暂停」：只对排队 / 下载中成立；已落地的页留着续跑。
+  @writesSyncKernelTable
   Future<Object?> pauseMangaDownload(CtlCall call) async {
     final String id = call.params['id']!;
     final MangaDownloadJobRow row = await _requireMangaJob(id);
@@ -1399,6 +1410,7 @@ class _OnlineCtl {
   }
 
   /// 下载页漫画任务行「恢复」：只对暂停的任务成立，排回原位置续跑。
+  @writesSyncKernelTable
   Future<Object?> resumeMangaDownload(CtlCall call) async {
     final String id = call.params['id']!;
     final MangaDownloadJobRow row = await _requireMangaJob(id);
@@ -1410,6 +1422,7 @@ class _OnlineCtl {
   }
 
   /// 下载页漫画任务行「重试」：只对 failed / cancelled 成立。
+  @writesSyncKernelTable
   Future<Object?> retryMangaDownload(CtlCall call) async {
     final String id = call.params['id']!;
     final MangaDownloadJobRow row = await _requireMangaJob(id);
@@ -1422,6 +1435,7 @@ class _OnlineCtl {
   }
 
   /// 删任务行（正在下的先取消）；不删已下载的章节内容。
+  @writesSyncKernelTable
   Future<Object?> removeMangaDownload(CtlCall call) async {
     final String id = call.params['id']!;
     _requireConfirm(call, '删除漫画下载任务');
@@ -1431,6 +1445,7 @@ class _OnlineCtl {
   }
 
   /// 下载页「清除已完成」：删掉 done / failed / cancelled 的任务行。
+  @writesSyncKernelTable
   Future<Object?> clearMangaDownloads(CtlCall call) async {
     if (call.optBool('finished') != true) {
       throw const CtlFailure.badRequest('只支持清除已结束的任务（finished=true）');
@@ -1515,6 +1530,7 @@ class _OnlineCtl {
   /// 下载页「删除」：未完成任务 = 放弃（`deleteFiles` 时连 `.part` 删掉，否则只移出
   /// 列表、`.part` 留着续传）；已完成任务只清记录（成品删除走媒体库删除，那条链
   /// 还要处理库行与播放句柄）。在下的任务先暂停。
+  @writesSyncKernelTable
   Future<Object?> removeEpisodeDownload(CtlCall call) async {
     final InterconnectDownloadManager manager = _episodeManager();
     final String id = call.params['id']!;
@@ -1912,6 +1928,7 @@ class _OnlineCtl {
   /// `discover get`：发现页「下载」按钮同一个 [startDiscoveryItemDownload]（torrent /
   /// 直链 → 下载中心 → 自动入库）。它可能弹出 app 内确认（如 torrent 选目标），所以
   /// 先把主窗口带到前台。
+  @writesSyncKernelTable
   Future<Object?> acquireDiscovery(CtlCall call) async {
     final String id = call.requireString('id');
     final DiscoveryResourceItem? item = _discoveryResults[id];

@@ -10,6 +10,7 @@ import 'package:fushi/src/settings/settings_destination.dart';
 import 'package:fushi/src/settings/settings_detail_page.dart';
 import 'package:fushi/src/settings/settings_schema_services.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
+import 'package:fushi_core/fushi_core.dart';
 
 /// BT 来源设置页在「在线服务」schema 里的条目 id。
 const String kVideoResourceSiteSettingsItemId = 'services.bt_sites';
@@ -17,6 +18,7 @@ const String kVideoResourceSiteSettingsItemId = 'services.bt_sites';
 /// 推出 BT 来源设置页。按 id 在「在线服务」schema 里找那一行的子页（与设置页
 /// 里点那一行同一份 [SettingsDestination]，不另拼一份）；找不到（id 改了却没同步
 /// 这里）就退回整个「在线服务」分类，至少落在能找到它的地方。
+@writesSyncKernelTable
 Future<void> openVideoResourceSiteSettings(BuildContext context) async {
   final SettingsDestination services = buildServicesDestination();
   SettingsDestination Function()? child;

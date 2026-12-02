@@ -16,6 +16,7 @@ import 'package:fushi_engine/media/collections/collection_asset_reclaim.dart';
 /// - [deletedAt]：源合集删除墓碑时刻（缺省 now，见 [FushiDatabase.deleteMediaCollection]）。
 ///
 /// 目标不存在、或源与目标重合的 id 跳过。返回实际解散的源合集数。
+@writesSyncKernelTable
 Future<int> mergeMediaCollectionsInto(
   FushiDatabase db, {
   required int targetId,

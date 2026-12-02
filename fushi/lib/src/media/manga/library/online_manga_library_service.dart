@@ -144,6 +144,7 @@ class OnlineMangaLibraryService {
       database.getEpubBook(bookKeyOf(entry));
 
   /// 入库（已在库则只刷新，不重复建行）。
+  @writesSyncKernelTable
   Future<EpubBookRow> add(OnlineMangaLibraryEntry entry) async {
     final String bookKey = bookKeyOf(entry);
     final EpubBookRow? existing = await database.getEpubBook(bookKey);

@@ -214,6 +214,7 @@ String webVideoEpisodeTitle({
 
 /// 这一集的书：已有（导入过 / 看过）原样返回；没有就落一本普通流媒体书（与导入对话框
 /// 同一身份 [streamVideoBookUid]、同一列），记一条「添加」活动。
+@writesSyncKernelTable
 Future<VideoBookRow?> ensureWebVideoEpisodeBook(
   VideoBookRepository repo, {
   required String episodeUrl,

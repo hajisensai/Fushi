@@ -219,6 +219,7 @@ class GalgameRepository extends ChangeNotifier {
   /// 列表里没有的 id 视为删除（`galgame_sources` 经 FK cascade 连带清理；游玩会话
   /// v113 起保留、快照显示名，见 [FushiDatabase.deleteGalgame]）；其余整行 upsert。
   /// 一个事务里做完，中途失败不留半套。
+  @writesSyncKernelTable
   Future<void> setGames(List<GalgameEntry> next) async {
     final Set<String> keep = <String>{
       for (final GalgameEntry game in next) game.id,
@@ -273,6 +274,7 @@ class GalgameRepository extends ChangeNotifier {
   /// 决定（[FushiDatabase.deleteGameStatisticsForId]）。这里把当前显示名（含用户
   /// 改名 / 刮削名）交给 [FushiDatabase.deleteGalgame] 快照进会话行，统计页照常
   /// 显示名字。
+  @writesSyncKernelTable
   Future<void> remove(String id) async {
     await _db.deleteGalgame(id, sessionTitle: byId(id)?.displayName);
     await _db.removeEntryFromAllCollections(MediaKind.game, id);

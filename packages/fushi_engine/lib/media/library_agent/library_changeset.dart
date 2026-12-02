@@ -364,6 +364,7 @@ class LibraryChangesetFailure implements Exception {
 /// 执行（或 [dryRun] 预演）一份变更集。合集改动以 AI 身份（`userIntent: false`）落库、
 /// 记一条整理记录；关系改动以 `confirmed_by = ai` 落库。中途抛意外时把已完成的部分
 /// 包进 [LibraryChangesetFailure] 抛出（撤销载荷不丢）。
+@writesSyncKernelTable
 Future<LibraryChangesetOutcome> applyLibraryChangeset(
   FushiDatabase db,
   LibraryChangeset changeset, {
@@ -439,6 +440,7 @@ class _Executor {
   int? _runId;
   final Set<CollectionShelfDomain> _touchedDomains = <CollectionShelfDomain>{};
 
+  @writesSyncKernelTable
   Future<void> run(LibraryChange c) async {
     final _Result r = await switch (c) {
       final LibraryInvalidChange v => Future<_Result>.value(
@@ -638,6 +640,7 @@ class _Executor {
       );
 
   /// 执行一条变更转出来的动作；返回这次记下的改动处数与动过的合集。
+  @writesSyncKernelTable
   Future<({int recorded, Set<int> touched})> _execute(
     List<OrganizeAction> actions,
   ) async {
@@ -680,6 +683,7 @@ class _Executor {
 
   // ── move ─────────────────────────────────────────────────────────────────
 
+  @writesSyncKernelTable
   Future<_Result> _move(LibraryMoveChange c) async {
     // 去处。
     _Coll? target;
@@ -1026,6 +1030,7 @@ class _Executor {
 
   // ── merge ────────────────────────────────────────────────────────────────
 
+  @writesSyncKernelTable
   Future<_Result> _merge(LibraryMergeChange c) async {
     final _Coll? into = await _collectionRef(c.into);
     if (into == null) {
@@ -1116,6 +1121,7 @@ class _Executor {
 
   // ── rename ───────────────────────────────────────────────────────────────
 
+  @writesSyncKernelTable
   Future<_Result> _rename(LibraryRenameChange c) async {
     final _Coll? col = await _collectionRef(c.collection);
     if (col == null) {
@@ -1193,6 +1199,7 @@ class _Executor {
 
   // ── dissolve ─────────────────────────────────────────────────────────────
 
+  @writesSyncKernelTable
   Future<_Result> _dissolve(LibraryDissolveChange c) async {
     final _Coll? col = await _collectionRef(c.collection);
     if (col == null) {
@@ -1277,6 +1284,7 @@ class _Executor {
 
   // ── 关系 ─────────────────────────────────────────────────────────────────
 
+  @writesSyncKernelTable
   Future<_Result> _link(LibraryLinkChange c) async {
     final MediaLinkRelation? relation = MediaLinkRelation.tryParse(c.relation);
     if (relation == null) {
@@ -1359,6 +1367,7 @@ class _Executor {
     });
   }
 
+  @writesSyncKernelTable
   Future<_Result> _unlink(LibraryLinkChange c) async {
     MediaLinkRelation? relation;
     if (c.relation != null) {
@@ -1563,6 +1572,7 @@ Map<String, Object?> _relationReceiptJson(MediaLinkAiRelationWrite w) =>
 ///
 /// 载荷：`{runId: int?, links: [{kind: "set", id, previous?, superseded: [row]} |
 /// {kind: "unlink", rows: [{id, previous, writtenAt}]}]}`（行是 `MediaLinkRow.toJson`）。
+@writesSyncKernelTable
 Future<int> undoLibraryChangeset(
   FushiDatabase db,
   Map<String, Object?> undoPayload,

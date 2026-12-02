@@ -343,6 +343,7 @@ extension _VideoDiscMenu on _VideoFushiPageState {
     }
   }
 
+  @writesSyncKernelTable
   void _onDiscNavigationChanged() {
     final VideoPlayerController? controller = _controller;
     if (!mounted ||
@@ -417,6 +418,7 @@ extension _VideoDiscMenu on _VideoFushiPageState {
     }
   }
 
+  @writesSyncKernelTable
   Future<void> _bindDiscPlaylist(
     VideoPlayerController controller,
     String path,
@@ -813,6 +815,7 @@ extension _VideoDiscMenu on _VideoFushiPageState {
   /// 「⋯」（CLAUDE.md「工具栏默认展开、放不下才收起」）。栏内：退出原盘、顶层菜单、
   /// 弹出菜单、章节、音轨、字幕、全屏 / 退出全屏。整条随 [_discMenuChromeVisible]
   /// 淡出，隐藏时不吃点击（点穿给原盘）。
+  @writesSyncKernelTable
   Widget _buildDiscMenuChrome(VideoPlayerController controller) {
     final bool pending = controller.discMenuEntryPending;
     final VideoDiscNavigationState? state = controller.discNavigationState;

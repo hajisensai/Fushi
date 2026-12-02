@@ -709,6 +709,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
 
   /// Dual-screen companion (Library tab, Main mode): see
   /// `home_video/companion.part.dart`.
+  @writesSyncKernelTable
   late final LibraryCompanionHook _companion = _createVideoCompanion();
 
   /// The video whose menu is open (companion highlight).
@@ -1035,6 +1036,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
   AnimeDownloadSubscriptionStore? _legacySubscriptionStore;
 
   @override
+  @writesSyncKernelTable
   void initState() {
     super.initState();
     _continueShare = ref.read(videoContinueShareProvider);
@@ -1121,6 +1123,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
   /// 接「打开视频合集」请求（[requestVideoCollectionOpen]），用与视频库合集卡同一个
   /// 出口 [_openCollectionDetail] 打开，详情页因此带着本页的远端上下文
   /// （Jellyfin / 互联上「本机没有」的集照常出现、可流播）。
+  @writesSyncKernelTable
   void _onVideoCollectionOpenRequested() {
     if (!mounted) return;
     final int? collectionId = takeVideoCollectionOpenRequest();
@@ -1128,6 +1131,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
     unawaited(_openRequestedVideoCollection(collectionId));
   }
 
+  @writesSyncKernelTable
   Future<void> _openRequestedVideoCollection(int collectionId) async {
     // 远端来源平时由首轮远端取数（[_loadRemoteVideos]）产出，请求可能先于它到达
     // （tab 刚懒构建、清单还在取）。不等整份清单——Jellyfin 大库全量枚举要几十秒，
@@ -1151,6 +1155,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
   HomeTab get shellTab => HomeTab.video;
 
   @override
+  @writesSyncKernelTable
   void onTabActivated() {
     setState(() {
       _remoteFuture = _loadRemoteVideos();
@@ -1169,6 +1174,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
   }
 
   @override
+  @writesSyncKernelTable
   void didChangeDependencies() {
     super.didChangeDependencies();
     _companion.attach(
@@ -1180,6 +1186,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
   /// BUG-3610：本页被盖住（合集详情页 / 播放页）→ 又露出来的边沿，落下被盖住
   /// 期间到达的书库行快照与远端断点。
   @override
+  @writesSyncKernelTable
   void onShownToUserAgain() {
     _applyPendingLibrary();
     _reloadStaleRemotePositions();
@@ -1187,6 +1194,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
   }
 
   /// 书库行快照到达。首份立即落（首屏）；之后在眼前就落，不在眼前只留最新一份。
+  @writesSyncKernelTable
   void _onLibrarySnapshot(VideoLibrarySnapshot snapshot) {
     if (!mounted) return;
     _pendingLibrary = snapshot;
@@ -1205,6 +1213,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
   /// - 断点 / 看完时刻变了（任意入口播放、同步回灌）→ 重算「最近观看」；
   /// - 任何行变了 → 已知不存在的封面路径再探一次（抽帧 / 刮削可能刚把文件写到原先
   ///   探过的路径上）。
+  @writesSyncKernelTable
   void _applyPendingLibrary() {
     final VideoLibrarySnapshot? next = _pendingLibrary;
     if (next == null || !mounted) return;
@@ -1323,6 +1332,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
   }
 
   @override
+  @writesSyncKernelTable
   void didUpdateWidget(covariant HomeVideoPage oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (!identical(
@@ -1353,6 +1363,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
   }
 
   @override
+  @writesSyncKernelTable
   void dispose() {
     videoCollectionOpenRequest.removeListener(_onVideoCollectionOpenRequested);
     _continueShare.clearOwner(this);
@@ -1402,6 +1413,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
 
   /// BUG-793：书库 uid 集合变了（任意入库 / 删除路径）。行本身已由读缓存带到；
   /// 这里只重载依赖「库里有哪些视频」的映射（合集折叠等）并补刮新书。
+  @writesSyncKernelTable
   void _onLibraryUidSetChanged() {
     // 文件夹扫描是逐条落库（每条之间还隔着一次抽帧），几百个文件就是几百次集合
     // 变化；每次都重载全部映射 + 重算待确认队列，手机上导入期间整页持续卡顿。
@@ -1425,6 +1437,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
     );
   }
 
+  @writesSyncKernelTable
   void _refreshAfterLibraryUidSetChanged() {
     if (!mounted) return;
     // 不作废在途轮次（[_loadLibraryMapsKeepingInFlight]，BUG-3235 审查）。
@@ -1443,6 +1456,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
   DateTime? _lastLibraryUidSetRefreshAt;
   Timer? _libraryUidSetRefreshTimer;
 
+  @writesSyncKernelTable
   void _onLibraryRefreshRequested() {
     if (mounted) _refresh();
   }
@@ -1458,6 +1472,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
   /// 这是外部变更信号（扫描逐条 addToCollection 期间约每 300 ms 一次），走不作废
   /// 在途轮次的 [_loadLibraryMapsKeepingInFlight]；页面自己删 / 并合集的动作另有
   /// 作废式刷新。
+  @writesSyncKernelTable
   void _onCollectionTablesChanged(void _) {
     _collectionsReloadDebounce?.cancel();
     _collectionsReloadDebounce = Timer(const Duration(milliseconds: 300), () {
@@ -1465,6 +1480,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
     });
   }
 
+  @writesSyncKernelTable
   void _onLegacySubscriptionStoreChanged() => _onCollectionTablesChanged(null);
 
   /// 刮削批次进行中，展示层表变化的整页重载最小间隔。
@@ -1500,6 +1516,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
   }
 
   /// 露出来时补做被推迟的刮削展示刷新（没有推迟的就什么都不做）。
+  @writesSyncKernelTable
   void _reloadStaleScrapePresentation() {
     if (!mounted || !isShownToUser) return;
     final _ScrapePresentationStale stale = _scrapePresentationStale;
@@ -1514,6 +1531,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
     }
   }
 
+  @writesSyncKernelTable
   void _onScrapePresentationChanged(void _) {
     if (!isShownToUser) {
       _scrapePresentationReloadDebounce?.cancel();
@@ -1535,6 +1553,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
     );
   }
 
+  @writesSyncKernelTable
   void _reloadAfterScrapePresentationChanged() {
     if (!mounted) return;
     if (!isShownToUser) {
@@ -1551,6 +1570,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
   }
 
   /// 批次忙 → 闲：补一次完整刷新（节流窗口里最后的写入、封面回填、待确认数）。
+  @writesSyncKernelTable
   void _onScrapeTaskBusyChanged() {
     _syncBackgroundTasksVisible();
     final bool busy = widget.scrapeTaskController?.isBusy == true;
@@ -1569,6 +1589,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
 
   /// 批次结束的兜底：映射整表重读一次（作废式）+ 待确认数。批次中的增量已经让
   /// 页面跟上了，这一轮兜的是节流窗口尾巴。
+  @writesSyncKernelTable
   void _refreshAfterScrapeBatch() {
     _refresh();
     unawaited(_refreshPendingScrapeCount());
@@ -1581,6 +1602,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
   /// 不作废在途的整表轮次（那会丢掉它们带的合集 / 来源等其余映射），但清理不变式
   /// 照旧成立：整表轮次落地前先按日志补齐（[_catchUpScrapeMaps]），清理之前发起、
   /// 清理之后才落地的旧轮带不回已清掉的资料。
+  @writesSyncKernelTable
   Future<void> _patchScrapePresentation() async {
     if (_scrapePatchInFlight) {
       _scrapePatchQueued = true;
@@ -1605,6 +1627,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
     }
   }
 
+  @writesSyncKernelTable
   Future<void> _patchScrapePresentationFrom(
     VideoScrapeJournalCursor since,
   ) async {
@@ -1716,6 +1739,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
   /// 重新加载」（远端那层 FutureBuilder 无缓存顶值，future 一换即清空重拉）。
   /// 只有真正改变远端来源的路径（[_openManageSources]）才传 `remote: true` 重拉清单；
   /// 用户主动刷新走下拉 [_pullToRefresh]。
+  @writesSyncKernelTable
   void _refresh({bool remote = false}) {
     if (remote) setState(() => _remoteFuture = _loadRemoteVideos());
     _loadLibraryMaps();
@@ -1733,6 +1757,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
   /// [_loadRemoteVideos] 内部吞异常返回 `failed:true`，await 不会抛，指示器必定收起
   /// （客户端 [listRemoteVideos] 已用 listTimeout 封顶，host 卡响应也不会无限转圈）。
   /// 显式刷新失败时给一个可见 SnackBar（带原因），避免「看不到远端视频却不知为何」。
+  @writesSyncKernelTable
   Future<void> _pullToRefresh() async {
     // 同步模块门在 [runPullToRefreshSync] 里：模块关掉时只剩重拉列表。
     await runPullToRefreshSync(
@@ -1773,6 +1798,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
   ///
   /// 刻意不另写一套刷新逻辑——两个入口一旦各走各的，手动同步、TTL 穿透、封面回填
   /// 记账清空这三件事迟早在其中一边漏掉。
+  @writesSyncKernelTable
   Future<void> _refreshFromHeader() async {
     if (_headerRefreshBusy) return;
     setState(() => _headerRefreshBusy = true);
@@ -1791,6 +1817,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
   /// 作废式重载：此前在途的轮次全部作废（代次 +1）。凡是页面自己做了会让旧快照
   /// **变错**的写入（清理刮削记录、删除、合并、改归属…）以及默认的 [_refresh]
   /// 都走这里。
+  @writesSyncKernelTable
   Future<void> _loadLibraryMaps() async {
     final int requestGeneration = ++_libraryMapsRequestGeneration;
     await _runLibraryMapsRound(requestGeneration);
@@ -1815,9 +1842,11 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
   /// 请求，清理前发起的所有轮次——包括这里沿用旧代次的——都因代次不符被拒；别处
   /// 发起的清理由日志记下碰到的键，任何整表轮次落地前都先按日志补齐
   /// （[_catchUpScrapeMaps]），清理前发起的旧轮带不回已清掉的资料。
+  @writesSyncKernelTable
   Future<void> _loadLibraryMapsKeepingInFlight() =>
       _runLibraryMapsRound(_libraryMapsRequestGeneration);
 
+  @writesSyncKernelTable
   Future<void> _runLibraryMapsRound(int requestGeneration) async {
     // 库里多了东西：开了「导入后自动 AI 整理」时去抖后交 AI（门在 runner；扫描期间
     // 每秒都来一次信号，去抖把它推到扫描结束后）。
@@ -2133,6 +2162,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
 
   /// prefsRepo 变更回调：只关心「显示远端条目」门控是否翻转。其余偏好变动一概忽略
   /// ——prefsRepo 的通知很频繁，不能每次都去动远端 future。
+  @writesSyncKernelTable
   void _onPrefsChangedForRemoteGate() {
     if (!mounted) return;
     final bool gate = _shouldLoadRemoteVideos;
@@ -2161,6 +2191,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
   ///    收养只写差异）；
   ///  * 失败 → 与首轮取数失败同一语义（spec §2.4：该来源的占位卡不出现，其它来源
   ///    照旧），不再重试——重试会在离线时反复「显示旧清单 → 失败」打转。
+  @writesSyncKernelTable
   void _swapInRevalidatedList({
     required Future<List<RemoteVideoInfo>> fresh,
     required List<RemoteVideoInfo> stale,
@@ -2196,6 +2227,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
     );
   }
 
+  @writesSyncKernelTable
   Future<_RemoteVideoState?> _loadRemoteVideos({
     bool forceRefresh = false,
   }) async {
@@ -2301,6 +2333,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
 
   /// 问一个来源要清单（[_loadRemoteVideos] 的每来源一段）：墓碑、清单、后台重验、
   /// 合集收养都按来源做。
+  @writesSyncKernelTable
   Future<_RemoteSourceListing> _listRemoteSource(
     RemoteVideoSource source, {
     required int generation,
@@ -2528,6 +2561,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
   }
 
   /// 标签改动（加/删/换书）后刷新：失效共享标签 provider + 重载视频列表。
+  @writesSyncKernelTable
   void _refreshAfterTagChange() {
     ref.invalidate(videoBookTagMapProvider);
     ref.invalidate(filteredVideoBookUidsProvider);
@@ -2989,6 +3023,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
   /// - 选中合集 → 解散（[FushiDatabase.deleteMediaCollection]：只解除分组，不删媒体本体）；
   /// - 选中散卡 → 删媒体本体（[VideoBookRepository.deleteVideoBook]，现状语义）；
   /// - 混选 → 确认框文案写明「删 N 个媒体、解散 M 个合集」。
+  @writesSyncKernelTable
   Future<void> _batchDeleteConfirm() async {
     if (_batchDeleteInFlight) return;
     // 先剔幽灵键再取数：确认框里的 N / M 必须是真会被删的条数。
@@ -3140,6 +3175,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
   }
 
   /// [_batchDeleteConfirm] 点头之后的真删除（进度对话框已挂上）。
+  @writesSyncKernelTable
   Future<void> _runBatchDelete({
     required DeleteDecision decision,
     required Set<String> targetUids,
@@ -3252,6 +3288,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
     }
   }
 
+  @writesSyncKernelTable
   Future<void> _waitForVideoCardsToUnmount() async {
     try {
       // 删行已落库：取与库对齐的快照立即落，被删的卡片在下一帧卸下。
@@ -3270,6 +3307,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
   /// 批量打标签：共享标签选择器 [showTagPicker]（每个标签三态：全有/部分/全无），
   /// 应用到所有选中视频书（落库经 addTagToVideoBook / removeTagFromVideoBook）与
   /// 选中合集（合集本身 / 合集内全部条目二选一），关闭后刷新映射。
+  @writesSyncKernelTable
   Future<void> _batchShowTagPicker() async {
     // 幽灵键会让 bookTags 的外键插入抛异常，而弹窗把落库 await 在 loading 态里，
     // 一抛就永远转圈（卡死）。必须在开弹窗前剔干净。
@@ -3292,6 +3330,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
   }
 
   /// 打开「管理来源」对话框（视频来源库）。关闭后刷新列表（扫描可能新增视频）。
+  @writesSyncKernelTable
   Future<void> _openManageSources() async {
     await showAppDialog<void>(
       context: context,
@@ -3313,6 +3352,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
   /// 「拖入文件夹 → 登记常驻来源」在这里等到落库扫描完才返回：导入视图正显示
   /// 来源色块，它在 [VideoLibraryDropPort.drop] 返回后重读来源（库页落点没有
   /// 来源区要刷新，照旧不等）。
+  @writesSyncKernelTable
   Future<void> _importSurfaceDrop(List<String> paths, Offset globalPosition) =>
       _handleVideoDrop(
         paths,
@@ -3328,6 +3368,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
   /// [cardTargets] = false：落点不在库页上（导入视图），不命中视频卡。
   /// [awaitSourceChanges] = true：登记来源的那一支等到落库扫描完才返回（调用方
   /// 要在返回后重读来源列表）。
+  @writesSyncKernelTable
   Future<void> _handleVideoDrop(
     List<String> paths,
     Offset globalPosition, {
@@ -3467,6 +3508,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
   /// 媒体类型取自**当前页面**（视频页恒 `video`），不从目录内容猜——这正是用户要的
   /// 「以打开的页面为准」。走共享的 [addLocalFolderAsSource]，与来源页「添加本地
   /// 文件夹」按钮产出完全相同的来源行。
+  @writesSyncKernelTable
   Future<void> _addDroppedFoldersAsSources(List<String> directories) async {
     int added = 0;
     int folders = 0;
@@ -3512,6 +3554,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
 
   /// 拖入的纯音频交给音乐库（反馈 QAondMh4M5：纯音频不进视频库）。已被音乐来源覆盖的
   /// 重扫那个来源，其余逐个「仅此一次」导入，入库仍走音乐模块自己的扫描。
+  @writesSyncKernelTable
   Future<void> _sendDroppedAudioToMusic(List<String> audios) async {
     final MusicAudioIntakeResult r = await MusicAudioIntake(
       appModel.database,
@@ -3539,6 +3582,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
   ///
   /// 用户在某一条上点取消只跳过该条，队列继续：拖 5 个进来、其中 1 个不想要，不应该
   /// 连带取消另外 4 个。
+  @writesSyncKernelTable
   Future<void> _openVideoImportQueue(
     List<String> videos,
     List<String> subtitles,
@@ -3552,6 +3596,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
     }
   }
 
+  @writesSyncKernelTable
   Future<void> _openVideoImportPrefilled({
     required String videoPath,
     String? subtitlePath,
@@ -3569,6 +3614,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
 
   /// 拖入 m3u8/m3u 播放列表：打开 [VideoImportDialog] 并预填 playlist 路径，对话框
   /// 自动解析多集落库（与手动点「播放列表」按钮同一路径），关闭后刷新列表。
+  @writesSyncKernelTable
   Future<void> _openPlaylistImportPrefilled({
     required String playlistPath,
   }) async {
@@ -3584,6 +3630,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
 
   /// 拖入网络流 URL（浏览器地址栏/链接）→ 打开 [VideoImportDialog] 预填 URL，对话框
   /// 可播时自动走 [_importStreamUrl] 导入（进视频书架），关闭后刷新列表（TODO-1306）。
+  @writesSyncKernelTable
   Future<void> _openStreamImportPrefilled({required String streamUrl}) async {
     final String? bookUid = await showAppDialog<String>(
       context: context,
@@ -3603,6 +3650,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
   /// 发起，成败一律由这里 await 到手再变成 SnackBar。[attachSubtitleToVideoBook]
   /// 是全函数（不抛），所以「无人接的异步异常」不再可能——每种结果都有文案，且
   /// 文案与字幕搜索页安装路径同源（[subtitleAttachMessage]）。
+  @writesSyncKernelTable
   Future<void> _attachSubtitleToVideoCard(
     VideoBookRow book,
     String subtitlePath,
@@ -3633,6 +3681,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
   /// - 恰 1 合集 + 若干散卡 → 散卡并入该合集（[_combineAddToExisting]，不弹命名）；
   /// - ≥2 合集（可带散卡）→ 合并成一个（[_combineMergeCollections]，默认名=成员最多合集名）。
   /// 全部走既有 DAO（createMediaCollection / addToCollection / deleteMediaCollection）。
+  @writesSyncKernelTable
   Future<void> _batchCombineIntoSeries() async {
     // 幽灵键会让 addToCollection 撞外键，且它挂在无人 catch 的路径上——用户只会
     // 看到「点了没反应」，以为合集建好了。先剔干净再分档。
@@ -3669,6 +3718,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
   }
 
   /// 档1：仅散卡 → 命名弹窗新建合集，逐条 addToCollection。
+  @writesSyncKernelTable
   Future<void> _combineCreateNew(
     FushiDatabase db,
     List<ShelfEntryRef> refs,
@@ -3708,6 +3758,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
   }
 
   /// 档2：恰 1 合集 + 若干散卡 → 散卡并入该合集（不弹命名）。
+  @writesSyncKernelTable
   Future<void> _combineAddToExisting(
     FushiDatabase db,
     int collectionId,
@@ -3728,6 +3779,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
   /// 档3：≥2 合集（可带散卡）→ 合并成一个。目标 = 成员最多合集（其名作默认名，
   /// 确认框可改名）；目标吸收其余合集成员（addToCollection）+ 散卡加入，其余合集
   /// deleteMediaCollection 解散（只解除分组，不删媒体本体）。
+  @writesSyncKernelTable
   Future<void> _combineMergeCollections(
     FushiDatabase db,
     List<int> collectionIds,
@@ -3876,6 +3928,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
     ];
   }
 
+  @writesSyncKernelTable
   Future<void> _openRemote(
     RemoteVideoInfo video, {
     List<RemoteVideoInfo>? collectionMembers,
@@ -4014,6 +4067,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
     );
   }
 
+  @writesSyncKernelTable
   Future<void> _downloadRemote(RemoteVideoInfo video) async {
     final RemoteVideoSource? source = _remoteSourceOf(video.id);
     // #3: 服务不可达 / 未鉴权时给明确提示，不再静默 return（用户点了像没反应）。
@@ -4069,6 +4123,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
   /// 被去重隐藏的键找不到就跳过。**串行**：管理器只按 id 去重、无并发上限，
   /// 「全选 → 下载」若一帧内扇出 N 个并行下载 + 落库，对手机端 host 是真实压力；
   /// 逐个 await 让批量与用户逐张点的节奏等价。服务不可达进循环前判一次、只提示一次。
+  @writesSyncKernelTable
   Future<void> _batchDownloadSelectedRemote() async {
     final Set<String> keys = _selectedRemoteKeys;
     if (keys.isEmpty) return;
@@ -4098,6 +4153,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
   /// 整文件重下）。
   /// bookUid 用稳定的远端 video.id（与 dedupeRemoteVideos 去重键一致：upsert 同行不
   /// 撞键），故下载好的视频立即出现在列表、并从混排占位区去重隐藏。
+  @writesSyncKernelTable
   Future<Future<void> Function()> _prepareRemoteDownload(
     RemoteVideoInfo video,
     RemoteVideoSource source,
@@ -4113,6 +4169,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
 
   /// [_prepareRemoteDownload] 的本体：落点 [dest] 由调用方给（新下载按命名规则
   /// 派生，续传沿用清单里记的落点——那才是 `.part` 所在）。
+  @writesSyncKernelTable
   _RemoteVideoDownloadPlan _remoteDownloadPlan(
     RemoteVideoInfo video,
     RemoteVideoSource source,
@@ -4150,6 +4207,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
   ///
   /// 每个页面实例每条只接一次（[_resumeAttempted]）：清单刷新是高频事件，失败的
   /// 续传不该每次刷新都重打一轮。
+  @writesSyncKernelTable
   Future<void> _resumeInterruptedRemoteDownloads(
     RemoteVideoSource source,
     List<RemoteVideoInfo> videos,
@@ -4221,6 +4279,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
   /// `media_collection_items`（合集清单经 `/api/library/collections` 跨端同步，
   /// 客户端本地必然有 host 侧成员行）+ 共享远端视频清单，不需要新 wire 端点。
   /// 已在跑的成员跳过；没有可下载成员时明确提示而不是静默。
+  @writesSyncKernelTable
   Future<void> _downloadRemoteMembers(
     MediaCollectionRow collection,
     List<RemoteVideoInfo> members,
@@ -4305,6 +4364,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
   /// 启动器在起跑时**重新签发**会话——任务可能被暂停很久，旧会话 token 早已按空闲
   /// 过期；盘身份（discKey）变了就是 host 上换了盘，按失败报而不是接着下。
   /// 对端不支持（老 host）或全部签发失败时给出原因并返回空表。
+  @writesSyncKernelTable
   Future<List<Future<void> Function()>> _prepareRemoteDiscDownloads(
     List<RemoteVideoInfo> members,
     RemoteVideoSource source,
@@ -4359,6 +4419,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
 
   /// 起跑（或续跑）一张盘的整盘下载。不碰本页 State：批里排在后面的盘起跑时本页
   /// 可能早已 dispose。
+  @writesSyncKernelTable
   static Future<void> _startRemoteDiscDownload({
     required RemoteDiscShare share,
     required RemoteDiscShareSource source,
@@ -4435,6 +4496,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
 
   /// 合集卡右键「下载远端集」：先按详情页同一路径解析成员槽，取远端子集交给
   /// [_downloadRemoteMembers]。
+  @writesSyncKernelTable
   Future<void> _downloadRemoteCollection(MediaCollectionRow collection) async {
     final CollectionRemoteContext? remote = _collectionRemoteContext();
     if (remote == null) return;
@@ -4466,6 +4528,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
   /// 下载落地后同一条目不该在「按导入时间」里跳位、也不该丢掉已看完标记。
   /// 本机开始拥有的时刻 `localAddedAt` 不经这里传：由 `upsertVideoBook` 单点记成
   /// 落地那一刻（v118，删除墓碑仲裁与首页「最近添加」读它）。
+  @writesSyncKernelTable
   Future<void> _registerDownloadedVideo(
     RemoteVideoClient client,
     RemoteVideoInfo video,
@@ -4594,6 +4657,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
   /// （bookUid = 稳定的远端 [RemoteVideoInfo.id]，入库单一入口按 uid 覆盖同一行），但云清单
   /// 无外挂字幕/标签，故：无字幕（回退内嵌轨 0）、无标签重建；封面先试云端封面资产
   /// （[CloudRemoteVideoClient.getRemoteVideoCover]，可选），无则本地抽帧兜底。
+  @writesSyncKernelTable
   Future<void> _registerDownloadedCloudVideo(
     CloudRemoteVideoClient cloud,
     RemoteVideoInfo video,
@@ -4809,6 +4873,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
   ///
   /// [selectable]：这张卡在多选里能单独勾选（散卡 / 列表行；合集成员卡不能）——
   /// 能的话菜单最前面给「选择」，从这里进多选并选中它。
+  @writesSyncKernelTable
   void _showVideoMenu(
     VideoBookRow book, {
     required ImageProvider? Function() cover,
@@ -4833,6 +4898,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
 
   /// [_showVideoMenu] 的面板本体；[cover] 是当前这一轮取到的图源（可能仍是
   /// [kPendingCoverImage]，落定后外层重建再换）。
+  @writesSyncKernelTable
   Widget _buildVideoMenuFrame(
     BuildContext dialogContext,
     VideoBookRow book, {
@@ -5148,6 +5214,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
   /// 删行不可撤销（观看进度 / 字幕 / 标签随行消失），先经
   /// [confirmMediaServerLibraryRemoval] 确认；与单删同一顺序：行删后先让卡片卸载、
   /// 再回收封面等 app 资产（[_waitForVideoCardsToUnmount]）。
+  @writesSyncKernelTable
   Future<void> _removeMediaServerWorks(
     Set<MediaServerLibraryWork> works, {
     required String confirmTitle,
@@ -5205,6 +5272,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
   /// 「重新从服务端拉取字幕」：列出服务端当前能给的文本字幕（默认外挂 + 容器文本轨），
   /// 多于一份时让用户挑，然后经 [refetchRemoteVideoSubtitle] 原子替换本机字幕与 cue。
   /// 观看进度 / 调轴 / 统计不受影响。
+  @writesSyncKernelTable
   Future<void> _refetchRemoteSubtitle(VideoBookRow book) async {
     final RemoteVideoInfo? video = _remoteSubtitleRefetchSource(book);
     final RemoteVideoClient? client = video == null
@@ -5307,6 +5375,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
   }
 
   /// 把 [books] 交给音乐播放器只放声音（拍板台 oo_8_5z6Aw，见 [musicListenToVideos]）。
+  @writesSyncKernelTable
   Future<void> _listenToVideos(List<VideoBookRow> books) async {
     if (!mounted) return;
     await musicListenToVideos(
@@ -5318,6 +5387,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
 
   /// 批量「加入收听」：选中的合集按 id 序、各自按集序展开，再接散卡（按页面上的
   /// 可见顺序）；同一集只收一次。
+  @writesSyncKernelTable
   Future<void> _batchListen() async {
     if (!await _pruneStaleSelection() || !mounted) return;
     final FushiDatabase db = ref.read(appProvider).database;
@@ -5373,6 +5443,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
   /// （本地入库的媒体服务器条目同时回写服务器）；之后刷新本页（本地行走表级流，
   /// 这里再显式 [_refresh] 一次）。服务器上有东西被改过就作废当前来源的清单缓存
   /// 并强制重拉，让卡片 / 系列进度读到新的「已播放」。
+  @writesSyncKernelTable
   Future<void> _markWatched({
     required bool watched,
     List<String> localUids = const <String>[],
@@ -5454,6 +5525,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
   /// 先过确认框（与书架「重置阅读状态」同一个）：误点开一集后除了进度，还可以选择
   /// 只撤最近一次观看会话或清掉这一集的全部统计（默认都不动），落地见
   /// [resetVideoWatchState]。
+  @writesSyncKernelTable
   Future<void> _clearWatchProgress(VideoBookRow book) async {
     final StudyRecordResetScope? records = await showLibraryProgressResetDialog(
       context,
@@ -5528,6 +5600,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
     );
   }
 
+  @writesSyncKernelTable
   Future<void> _pickSubtitle(VideoBookRow book) async {
     final String? subtitlePath = await pickSystemFilePath(
       context: context,
@@ -5562,6 +5635,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
   /// bookUid（见 [shelfSelectionToEntry] 的 video 分支），落库同走
   /// addToCollection DAO；成功后按 [_combineAddToExisting] 同款
   /// [_loadLibraryMaps] 刷新分组/网格。
+  @writesSyncKernelTable
   Future<void> _addToCollection(VideoBookRow book) async {
     final bool added = await showAddToCollectionDialog(
       context: context,
@@ -5579,6 +5653,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
   /// 「查成员 → 幂等提示 → 落库 → 失败提示」收口在 [addMediaRefToCollection]
   /// （书架 / 视频库 / 游戏库同一份，且永不抛出——它挂在 `void` 回调上）；
   /// 真写进去了才走 [_loadLibraryMaps] 同款刷新并报成功。
+  @writesSyncKernelTable
   Future<void> _addMediaToCollection(
     int collectionId,
     MediaRef mediaRef,
@@ -5596,6 +5671,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
     );
   }
 
+  @writesSyncKernelTable
   Future<void> _editTags(VideoBookRow book) async {
     await showTagPicker(
       context,
@@ -5610,6 +5686,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
 
   /// 「查重 → 幂等提示 → 落库 → 失败提示」收口在 [addTagToTarget]（永不抛）；这里
   /// 只留 widget 层该管的两件事：真写进去了才刷新，`mounted` 才报成功。
+  @writesSyncKernelTable
   Future<void> _addTagToVideoBook(String bookUid, BookTagRow tag) async {
     final Map<String, List<BookTagRow>>? existing = ref
         .read(videoBookTagMapProvider)
@@ -5639,6 +5716,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
   /// `addTagToCollection` 本身幂等（INSERT OR IGNORE），这里先查现有标签给「已存在」
   /// 提示，避免静默无反馈；成功后失效 [filteredCollectionIdsProvider] 让标签过滤下
   /// 合集卡显隐立即刷新（详情页标签行走 FutureBuilder，重进即新）。
+  @writesSyncKernelTable
   Future<void> _addTagToVideoCollection(
     int collectionId,
     BookTagRow tag,
@@ -5666,6 +5744,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
   /// 设置封面：统一封面服务（P3）——[MediaCoverService.pickCoverImage] 平台感知
   /// 选图（移动端相册 / 桌面文件对话框），再经 [MediaCoverService.applyVideoCoverManual]
   /// （拷盘 + 双键驱逐旧缓存 + 落库 + 记 manual 保护标记，批量刮削永不覆盖）→ 刷新。
+  @writesSyncKernelTable
   Future<void> _pickCover(VideoBookRow book) async {
     final File? picked = await MediaCoverService.pickCoverImage();
     if (picked == null || !mounted) return;
@@ -5679,6 +5758,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
 
   /// 从视频画面选封面：挑帧弹窗 → ffmpeg 截原尺寸帧 → 走与 [_pickCover] 同一条
   /// [MediaCoverService.applyVideoCoverManual]（手选保护标记照记，批量刮削不覆盖）。
+  @writesSyncKernelTable
   Future<void> _pickFrameCover(VideoBookRow book) async {
     final bool applied = await pickAndApplyVideoFrameCover(
       context: context,
@@ -5710,6 +5790,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
 
   /// 在线搜索封面 → 下载成临时文件 → 走与 [_pickCover] 同一条
   /// [MediaCoverService.applyVideoCoverManual]（手选保护标记照记，批量刮削不覆盖）。
+  @writesSyncKernelTable
   Future<void> _pickOnlineCover(VideoBookRow book) async {
     final VideoSourceScrapeTaskController? controller = _onlineCoverController;
     if (controller == null) return;
@@ -5728,6 +5809,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
   }
 
   /// 合集「在线搜索封面」：同上，只是落盘走 [_applyCollectionCoverFile]。
+  @writesSyncKernelTable
   Future<void> _setCollectionCoverOnline(MediaCollectionRow collection) async {
     final File? picked = await _pickOnlineCollectionCoverFile(collection.name);
     if (picked == null || !mounted) return;
@@ -5757,6 +5839,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
   /// 受兼容偏好 [AppModel.videoAutoScrape] 门控；该偏好不再在设置页暴露。
   /// 服务自身负责串行/节流/去重与「每本每进程只试一次」，本方法只管喂书单，
   /// 重复调用是廉价的。刮到的新封面 / 标题经书库行读缓存自己出现在网格里。
+  @writesSyncKernelTable
   Future<void> _maybeAutoScrape() async {
     final VideoScrapeAutoService service = _autoScrape ??=
         VideoScrapeAutoService(
@@ -5842,6 +5925,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
   /// （全库唯一没走 Fushi 设计系统的改名框），且 controller 在 `await` 返回后
   /// 立即 dispose——那时弹窗还没拆完，属于过早释放（游戏改名踩过同一个坑并留了
   /// 注释）。收编后 trim / 空名短路 / controller 生命周期都由原语统一负责。
+  @writesSyncKernelTable
   Future<void> _renameVideo(VideoBookRow book) async {
     final String? newTitle = await showNameInputDialog(
       context: context,
@@ -5855,6 +5939,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
     if (mounted) _refresh();
   }
 
+  @writesSyncKernelTable
   Future<void> _confirmDelete(VideoBookRow book) async {
     final AppModel appModel = ref.read(appProvider);
     final DeleteDecision? decision = await showDeleteScopeConfirm(
@@ -5903,6 +5988,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
   }
 
   @override
+  @writesSyncKernelTable
   Widget build(BuildContext context) {
     // 「视频」tab 已毕业为常驻：导入入口恒放出（原 `kVideoImportEnabled ||
     // experimentalVideoEnabled`，后者已删且恒 true，故门控恒真）。这个 watch
@@ -5943,6 +6029,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
     );
   }
 
+  @writesSyncKernelTable
   Widget _buildPageLayout(List<BookTagRow> allTags) {
     return DesktopContentLayout(
       kind: DesktopContentKind.readerShelf,
@@ -6055,6 +6142,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
     return collectionId != null && visibility.hidesCollection(collectionId);
   }
 
+  @writesSyncKernelTable
   Widget _buildVideoLibraryBody() {
     return Builder(
       builder: (BuildContext context) {
@@ -6479,6 +6567,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
   /// 远端占位（BUG-995 血缘）照常进继续观看：只看互联远端视频（无本地视频）时也
   /// 有续播入口。没有任何继续观看项时不画主卡，「已更新未看」回到行里；全空时
   /// 整段隐藏。
+  @writesSyncKernelTable
   Widget _buildOverviewSection(
     List<VideoBookRow> all,
     List<RemoteVideoInfo> remoteVideos,
@@ -6824,6 +6913,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
   /// 不分组、只看 `positionMs > 0` 逐条进行——互联子端看过的每一集（含早已看完
   /// 的）各占一张卡，同一部番在本行铺成一排。选集走 [continueWatchingSeriesIndex]
   /// （Next-Up：最近那集没看完停它、看完取下一集），原「下一集」行因此并入本行。
+  @writesSyncKernelTable
   List<_HomeContinueItem> _collectContinueItems(
     List<VideoBookRow> filtered,
     List<RemoteVideoInfo> remoteVideos,
@@ -6899,6 +6989,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
         : _remoteCoverProvider(slot.remote!);
   }
 
+  @writesSyncKernelTable
   void _openSlot(_VideoSlot slot, {int? playlistCollectionId}) {
     final VideoBookRow? local = slot.local;
     if (local != null) {
@@ -6983,6 +7074,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
   }
 
   /// 「已更新未看」横滚行（竖排版 / 没有主卡时）：前 15 部，副行「第 n 集 · N 集未看」。
+  @writesSyncKernelTable
   Widget? _buildSubscriptionUpdatesRow(
     List<_HomeSubscriptionItem> updates,
     double cardWidth,
@@ -7046,6 +7138,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
   /// 远端占位也进本行——前提是 host 下发了 [RemoteVideoInfo.importedAt]（旧 host
   /// 不带 → 与改动前逐字节同行为，不进本行）。此前这一行结构上只装本地行，于是
   /// 「host 上新入库了一批」在子设备首页完全看不见。
+  @writesSyncKernelTable
   Widget? _buildRecentlyAddedRow(
     List<VideoBookRow> filtered,
     List<RemoteVideoInfo> remoteVideos,
@@ -7181,6 +7274,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
 
   /// 「最近添加」一项 → 行卡（合集项：竖版作品封面链 + 「第 N 集」；散项：
   /// [_recentlyAddedSpec] / [_recentlyAddedRemoteSpec]）。
+  @writesSyncKernelTable
   _VideoRowItem _recentlyAddedRowItem(_RecentlyAddedEntry entry) {
     final MediaCollectionRow? collection = entry.collection;
     final _VideoSlot latest = entry.slot;
@@ -7558,6 +7652,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
 
   /// 首屏继续观看卡·本地散片：大图 titleCard / backdrop（散装电影刮削图组）→
   /// 自身封面。
+  @writesSyncKernelTable
   _HomeHeroData _continueEntryHero(VideoBookRow book) {
     final int episodeCount = playlistEpisodeCount(book.playlistJson);
     final int? episodeNumber = episodeCount > 1
@@ -7620,6 +7715,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
   /// preferThumb 口径）→ 刮削作品横图 → 目标集截帧 → 竖版作品封面链；进度条 =
   /// 目标集集内进度（不知道片长时退回已看完成员 / 总数）。目标集只在 host 上时
   /// 点卡流播、副标题前导 ☁。
+  @writesSyncKernelTable
   _HomeHeroData _continueCollectionHero(
     VideoContinueSeriesCandidate candidate,
   ) {
@@ -7698,6 +7794,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
 
   /// 首屏继续观看卡·远端占位：大图即远端封面；点卡流播。副标题与原远端行卡
   /// 同口径（播放列表「第 N 集 · 共 M 集」，单视频「已看至 时间」）。
+  @writesSyncKernelTable
   _HomeHeroData _continueRemoteHero(RemoteVideoInfo video) {
     final String safeKey = _safeRemoteKey(video.id);
     final ImageProvider? cover = _remoteCoverProvider(video);
@@ -7719,6 +7816,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
   }
 
   /// 最近添加行卡：副行「最近添加」；点击带主合集上下文开播。
+  @writesSyncKernelTable
   _RowCardSpec _recentlyAddedSpec(VideoBookRow book) {
     final int? cid = _collectionIdByUid[book.bookUid];
     final bool playlist = playlistEpisodeCount(book.playlistJson) > 1;
@@ -7745,6 +7843,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
 
   /// 远端占位的「最近添加」行卡：与本地同形（副行「最近添加」+ 集数），另带 ☁ 表明
   /// 内容还在 host 上；短按走既有远端流播 / 下载分派。
+  @writesSyncKernelTable
   _RowCardSpec _recentlyAddedRemoteSpec(RemoteVideoInfo video) {
     final String safeKey = _safeRemoteKey(video.id);
     return _RowCardSpec(
@@ -7805,6 +7904,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
   /// [SliverGrid]：合集卡在前（保持排序模式的组间序）、散卡在后。替代旧
   /// 「合集横排行 slivers + 散卡网格」两段式（全宽横排行一屏只装下一两个合集，
   /// 认不出是哪部）。分区序（合集区恒在散卡之上）沿袭去碎片方案 A 拍板。
+  @writesSyncKernelTable
   List<Widget> _buildLocalVideoSlivers(
     List<VideoBookRow> all,
     List<VideoBookRow> books,
@@ -8203,6 +8303,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
   }
 
   /// “全部视频”逐条展示原始 VideoBook，不按合集折叠；本地预告/花絮也因此保留。
+  @writesSyncKernelTable
   List<Widget> _buildAllVideoSlivers(
     List<VideoBookRow> all,
     List<VideoBookRow> books,
@@ -8329,11 +8430,13 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
     ];
   }
 
+  @writesSyncKernelTable
   Widget _buildAllVideoListRow(VideoBookRow book) => MediaNsfwCoverScope(
     target: MediaNsfwTarget.video(book.bookUid),
     child: _buildAllVideoListRowInner(book),
   );
 
+  @writesSyncKernelTable
   Widget _buildAllVideoListRowInner(VideoBookRow book) {
     final bool selected =
         _selectionMode && _selectedUids.contains(book.bookUid);
@@ -8455,6 +8558,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
     );
   }
 
+  @writesSyncKernelTable
   Widget _buildAllVideoRemoteListRow(RemoteVideoInfo video) {
     final String safeKey = _safeRemoteKey(video.id);
     final String selectionKey = _remoteVideoSelectionKey(video);
@@ -8581,6 +8685,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
   );
 
   /// 散卡分派：本地卡 [_buildCard] / 远端占位卡 [_buildRemoteVideoCard]（任务10 union）。
+  @writesSyncKernelTable
   Widget _buildVideoSlotCard(
     _VideoSlot slot, {
     VideoCardOrientation orientation = VideoCardOrientation.portrait,
@@ -8620,6 +8725,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
   }
 
   /// 远端独立作品的资料页（BUG-3613）；主按钮沿用远端流播 [_openRemote]。
+  @writesSyncKernelTable
   void _openRemoteWorkDetail(
     RemoteVideoInfo video,
     RemoteVideoWorkMetadataFetch metadata,
@@ -8831,6 +8937,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
   ///
   /// 折叠偏好（`collapsed_collection_ids`）视频侧退役：封面卡无成员行可折叠；
   /// 书架横排行照旧读写该偏好，pref 本身不动。
+  @writesSyncKernelTable
   Widget _buildCollectionCoverCard(
     CollectionGroup<_VideoSlot> group, {
     VideoCardOrientation orientation = VideoCardOrientation.portrait,
@@ -8851,6 +8958,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
   );
 
   /// 卡片「另有：小说 · 漫画」作品角标点开的「同一作品」弹窗（AI 库管家 spec §4.3）。
+  @writesSyncKernelTable
   void _showWorkLinks(MediaLinkEndpoint self) {
     unawaited(
       showMediaLinksDialog(
@@ -8867,6 +8975,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
     );
   }
 
+  @writesSyncKernelTable
   Widget _buildCollectionCoverCardInner(
     CollectionGroup<_VideoSlot> group, {
     VideoCardOrientation orientation = VideoCardOrientation.portrait,
@@ -9426,6 +9535,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
   /// 远端封面 + 副行「☁ 远端」，混排进视频库主网格散卡区（[_buildLocalVideoSlivers]）。
   /// 短按走现有远端流播 [_openRemote]；右上角下载按钮/进度徽章复用 [_downloadRemote]
   /// （下载委托 InterconnectDownloadManager，切 tab/退页仍推进）。
+  @writesSyncKernelTable
   Widget _buildRemoteVideoCard(
     RemoteVideoInfo video, {
     List<RemoteVideoInfo>? collectionMembers,
@@ -9666,6 +9776,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
   /// * 「⋯」：布局切换（全部视频）、遥控、管理标签、管理合集、管理来源（独立
   ///   使用时）、刷新（桌面，BUG-2567）、选择。刷新进行中这一项置灰（平铺时就是
   ///   那颗按钮本身，恒外露），免得「按了没反应、于是连按五次」。
+  @writesSyncKernelTable
   Widget _buildPageHeader(List<BookTagRow> tags) {
     final bool libraryGrid = widget.section != VideoLibrarySection.home;
     final VideoSourceScrapeTaskController? scrapeTasks =
@@ -9725,6 +9836,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
   }
 
   /// 页头「⋯」的菜单项。都是低频的库管理动作；没有一项时不出「⋯」。
+  @writesSyncKernelTable
   List<FushiHeaderMoreEntry> _headerMoreEntries({required bool libraryGrid}) {
     final bool listLayout = _allVideosLayout == _AllVideosLayout.list;
     return <FushiHeaderMoreEntry>[
@@ -10231,6 +10343,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
   /// （host `VideoDeletionHost` + `DELETE /api/library/videos/<id>` + client 方法四层）。
   ///
   /// [selectable]：这张远端卡在多选里能单独勾选时，面板最前面给「选择」。
+  @writesSyncKernelTable
   void _showRemoteVideoDialog(
     RemoteVideoInfo video, {
     bool selectable = false,
@@ -10407,6 +10520,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
   /// * 成功 → 成功提示 + 列表里消失（强制刷新绕过 [RemoteLibraryCache] TTL）；
   /// * host 版本过旧不支持（404/405）→ 提示升级对端；
   /// * 其它失败（网络 / host 500）→ 提示失败。
+  @writesSyncKernelTable
   Future<void> _confirmDeleteRemoteVideo(
     RemoteVideoInfo video,
     InterconnectSyncBackend backend,
@@ -10562,6 +10676,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
   /// [part]：工具行行尾的「批量选择 / 排序」（[FushiTagFilterBarPart.actions]）
   /// 或工具行下方的标签 chip 段（[FushiTagFilterBarPart.tags]，无标签时零高度）。
   /// 两段同一组参数，批量选择按钮因此常驻在工具行里。
+  @writesSyncKernelTable
   Widget _buildTagFilterBar(
     List<BookTagRow> tags, {
     FushiTagFilterBarPart part = FushiTagFilterBarPart.tags,
@@ -10593,6 +10708,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
   }
 
   /// 「AI 整理」视频库（[onlyEntryKeys] 给「整理所选」用）。
+  @writesSyncKernelTable
   Future<void> _aiOrganizeVideos({Set<String>? onlyEntryKeys}) =>
       runLibraryOrganizeInteractive(
         context: context,
@@ -10605,6 +10721,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
       );
 
   /// 多选「AI 整理所选」：选中的散视频 + 选中合集的成员。
+  @writesSyncKernelTable
   Future<void> _batchAiOrganize() async {
     if (!await _pruneStaleSelection() || !mounted) return;
     final FushiDatabase db = ref.read(appProvider).database;
@@ -10639,6 +10756,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
     ref.read(selectedTagIdsProvider.notifier).state = next;
   }
 
+  @writesSyncKernelTable
   Future<void> _reorderTags(int oldIndex, int newIndex) async {
     final List<BookTagRow>? tags = ref.read(allTagsProvider).valueOrNull;
     if (tags == null) return;
@@ -10931,6 +11049,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
   ///
   /// [onContinue]：续播这部合集的下一集（与卡片单击同一目标）；给了时菜单主按钮
   /// 是「继续播放」、「全部集」排进主操作行（#4b）。[progressLabel] 写在头部。
+  @writesSyncKernelTable
   Future<void> _showCollectionContextMenu(
     MediaCollectionRow collection, {
     ImageProvider? Function()? cover,
@@ -11206,6 +11325,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
   ///
   /// 手选的图不会被后续刮削顶掉：刮削覆盖判据是「coverPath 为空，或该文件是
   /// sidecar 登记表里 sha256 未变的生成产物」，手选图从不进那张登记表。
+  @writesSyncKernelTable
   Future<void> _setCollectionCover(MediaCollectionRow collection) async {
     final File? picked = await MediaCoverService.pickCoverImage();
     if (picked == null) return;
@@ -11213,6 +11333,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
   }
 
   /// 本地选图与在线搜图共用的合集封面落盘 + 反馈。
+  @writesSyncKernelTable
   Future<void> _applyCollectionCoverFile(
     MediaCollectionRow collection,
     File picked,
@@ -11240,6 +11361,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
 
   /// 合集右键「恢复默认封面」：清 `coverPath` + 回收那张图（与删合集共用同一套
   /// 误删护栏，见 [clearCollectionOwnCover]），封面回落成员借用链 / canonical 海报。
+  @writesSyncKernelTable
   Future<void> _resetCollectionCover(MediaCollectionRow collection) async {
     await clearCollectionOwnCover(
       ref.read(appProvider).database,
@@ -11251,6 +11373,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
   /// 视频库「整理文件名」（反馈 ZDYNkAP3Ln）：按刮削资料改文件名（及同名字幕 /
   /// 元数据），做种的文件走下载引擎改名；预览、做种联动查不清时的提示、撤销都在
   /// [runVideoFilenameOrganize]。
+  @writesSyncKernelTable
   Future<void> _organizeVideoFilenames(List<String> bookUids) async {
     if (bookUids.isEmpty || !mounted) return;
     await runVideoFilenameOrganize(
@@ -11264,6 +11387,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
   }
 
   /// 合集整体「整理文件名」：成员里的视频一次预览、一次确认。
+  @writesSyncKernelTable
   Future<void> _organizeCollectionFilenames(
     MediaCollectionRow collection,
   ) async {
@@ -11291,6 +11415,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
   /// `collection:<id>` 匹配，改过名或同名合集都不会认错。落库走
   /// [VideoSourceScrapeTaskController.rescrapeWorkWithLookup]——与批次内确认、
   /// 下载导入后的精确刮削共用同一条 `_store.apply`，不新开第二套绑定保存。
+  @writesSyncKernelTable
   Future<void> _rescrapeCollection(MediaCollectionRow collection) async {
     final VideoSourceScrapeTaskController? controller =
         widget.scrapeTaskController;
@@ -11325,6 +11450,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
   /// 视频卡「重新刮削资料与封面」（BUG-2737）：独立电影不在任何合集里，合集菜单
   /// 那条入口够不着它，刮错了就只能整来源重刮。定位问计划器要包含这个视频的作品
   /// 单元（[planScrapeWorkForVideoBook]），之后与合集入口走同一条手动指定管线。
+  @writesSyncKernelTable
   Future<void> _rescrapeVideo(VideoBookRow book) async {
     final VideoSourceScrapeTaskController? controller =
         widget.scrapeTaskController;
@@ -11364,6 +11490,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
   /// 手动指定身份并重刮一个计划器作品单元：搜索弹窗 →
   /// [VideoSourceScrapeTaskController.rescrapeWorkWithLookup]。合集与单视频两个
   /// 入口共用，落库只有 `_store.apply` 这一条。
+  @writesSyncKernelTable
   Future<void> _rescrapePlannedWork(
     VideoSourceScrapeTaskController controller,
     VideoPendingScrapeWork chosen, {
@@ -11409,6 +11536,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
   /// 季集划分（Shoko `PreferredAlternateOrderingID`）。三样事实同样问计划器要，
   /// 写排序 + 重刮都在 [chooseVideoTmdbOrdering] 里，与 [_rescrapeCollection]
   /// 共用同一条 `rescrapeWorkWithLookup` 管线。
+  @writesSyncKernelTable
   Future<void> _chooseTmdbOrdering(MediaCollectionRow collection) async {
     final VideoSourceScrapeTaskController? controller =
         widget.scrapeTaskController;
@@ -11548,6 +11676,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
   /// 合并，每一集配着查到它的来源开播 / 取封面 / 标记已看 / 下载。
   ///
   /// 没有远端源（未启用互联 / 未配对 / 关掉「显示远端条目」）→ null = 纯本地视图。
+  @writesSyncKernelTable
   CollectionRemoteContext? _collectionRemoteContext() {
     final List<RemoteVideoSource> sources = _remoteVideoSources;
     if (sources.isEmpty || !_shouldLoadRemoteVideos) return null;
@@ -11709,6 +11838,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
   /// - **合集成员行保留**（`removeFromCollections: false`）：成员行的 entryKey 就是
   ///   对端 id，留着它这一集就退回远端集，可再流播 / 再下载；按默认把它从合集里
   ///   摘掉，这一集会从详情页整个消失，合集只剩这一集时还会被连带自删。
+  @writesSyncKernelTable
   Future<bool> _deleteDownloadedLocalCopy(VideoBookRow row) async {
     final FushiDestructiveConfirmResult? confirmed =
         await showAppDialog<FushiDestructiveConfirmResult>(
@@ -11762,6 +11892,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
 
   /// TMDB 备选排序在 host 上选：列表从 host 拿（host 的 TMDB 配置 / 网络），选定
   /// 后 host 写行 + 锁 + 重刮，回传 entry 落本地镜像（与 7a 同一收尾）。
+  @writesSyncKernelTable
   Future<void> _chooseTmdbOrderingOnHost(MediaCollectionRow collection) async {
     final InterconnectSyncBackend? backend = _metadataBackend;
     if (backend == null) return;
@@ -11837,6 +11968,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
 
   /// 7a：候选搜索与重刮都在 host 上跑（host 自己的 provider / 主源 / 资料语言），
   /// 客户端只负责让用户选身份，回来把 host 落好的作品条目落进本地并刷新。
+  @writesSyncKernelTable
   Future<void> _scrapeCollectionOnHost(MediaCollectionRow collection) async {
     final InterconnectSyncBackend? backend = _metadataBackend;
     if (backend == null) return;
@@ -11898,6 +12030,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
 
   /// 7b：本机刮削链搜候选、拉完整资料，再 PUT 到 host（host 字段锁保留旧值；
   /// host 已绑不同身份时先问用户是否替换——手动指定 ID 不静默换源）。
+  @writesSyncKernelTable
   Future<void> _scrapeCollectionForHost(MediaCollectionRow collection) async {
     final InterconnectSyncBackend? backend = _metadataBackend;
     final VideoSourceScrapeTaskController? controller =
@@ -11976,6 +12109,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
 
   /// host 写操作的收尾：成功则把 host 回传的作品条目落本地（客户端立刻看到，
   /// 不等下一轮同步）并刷新；可解释拒绝给对应提示。
+  @writesSyncKernelTable
   Future<void> _finishRemoteMetadataWrite(
     VideoMetadataWriteResult result,
   ) async {
@@ -12043,6 +12177,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
   /// 打开合集详情页（Jellyfin 式）。有序成员从 [FushiDatabase.getCollectionItems] 解析，
   /// 点某集经 playlistCollectionId 进播放器带剧集面板/上下集/连播；写库后重载库页。
   /// 「管理合集」页：视频库的全部合集，行动作复用本页的合集详情与合集菜单。
+  @writesSyncKernelTable
   void _openCollectionManagement() {
     Navigator.push<void>(
       context,
@@ -12059,6 +12194,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
     );
   }
 
+  @writesSyncKernelTable
   void _openCollectionDetail(MediaCollectionRow collection) {
     final VideoBookRepository repo = widget.repo;
     final FushiDatabase db = ref.read(appProvider).database;
@@ -12125,6 +12261,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
     );
   }
 
+  @writesSyncKernelTable
   void _openBookWorkDetail(VideoBookRow book) {
     Navigator.push<void>(
       context,
@@ -12146,6 +12283,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
   ///
   /// [selectable]（默认 true）= 该卡在多选态可单独勾选。块2：合集横排行里的成员卡
   /// 传 false——多选态不画勾选框、不可单独勾（整合集由行头勾选框选中），点击照常开播。
+  @writesSyncKernelTable
   Widget _buildCard(
     VideoBookRow book, {
     int? playlistCollectionId,
@@ -12173,6 +12311,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
     ),
   );
 
+  @writesSyncKernelTable
   Widget _buildCardInner(
     VideoBookRow book, {
     int? playlistCollectionId,
@@ -12382,6 +12521,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
   /// 块2/3/4：可用态涵盖散卡选中集 + 合集选中集。
   /// BUG-2458：散卡选中集里混着远端占位键——组合 / 打标签 / 删除三个本地动作只按
   /// 本地键判可用态与取目标；远端键只喂「下载」。
+  @writesSyncKernelTable
   List<BatchAction> _batchActions() {
     final Set<String> localUids = _selectedLocalUids;
     final Set<String> remoteKeys = _selectedRemoteKeys;
@@ -12457,6 +12597,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
   }
 
   /// 多选态下右键 / 长按卡片：批量菜单（与底部批量操作栏同一份动作）。
+  @writesSyncKernelTable
   void _showBatchMenu() {
     unawaited(
       showBatchItemActions(
@@ -12467,6 +12608,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
     );
   }
 
+  @writesSyncKernelTable
   Widget _buildBatchActionBar() {
     return BatchActionBar(
       selectedCount: _selectedUids.length + _selectedCollectionIds.length,

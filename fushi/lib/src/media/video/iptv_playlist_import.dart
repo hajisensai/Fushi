@@ -339,6 +339,7 @@ String _uniqueCollectionName(String name, Set<String> taken) {
 }
 
 /// 把 [channels] 按分组落成 [source] 这份列表的 playlist 合集（身份规则见文件头）。
+@writesSyncKernelTable
 Future<IptvPlaylistImportResult> importIptvChannels({
   required FushiDatabase db,
   required VideoBookRepository repo,

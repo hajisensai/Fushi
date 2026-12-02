@@ -99,6 +99,7 @@ class AppDownloadHost with PipelineHostDownloadJobs {
   VideoDownloadPipelineService? get jobsPipeline => _pipeline();
 
   @override
+  @writesSyncKernelTable
   Future<String> add(HostDownloadAddRequest request) async {
     final VideoDownloadPipelineService pipeline = requireJobsPipeline;
     if (_readyBackend() == null) {
@@ -149,6 +150,7 @@ class AppDownloadHost with PipelineHostDownloadJobs {
   }
 
   @override
+  @writesSyncKernelTable
   Future<bool> deleteJob(String jobId, {bool? deleteFiles}) async {
     // [deleteFiles] 是调用方在删除确认框里的显式勾选（BUG-3437），按字面执行。
     // 缺省（旧客户端不带参数）**不删磁盘文件**：host 是用户自己的机器，任务表是本机

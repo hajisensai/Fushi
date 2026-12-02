@@ -47,6 +47,7 @@ import 'package:fushi/src/media/video/metadata/video_local_index_rebuild.dart';
 /// [transcribeAudiobook]：书籍来源里「配上了有声书音频却没有字幕」的书交给转录队列
 /// 的端口（`AppModel.folderImportTranscribePort`）。必填的可空参数：每个调用方显式
 /// 表态，音乐 / 视频入口传 null。
+@writesSyncKernelTable
 Future<AddLocalFolderResult> addLocalFolderAsSource({
   required FushiDatabase db,
   required BookAudiobookTranscribePort? transcribeAudiobook,
@@ -153,6 +154,7 @@ int _nextSortOrder(List<MediaSourceRow> existing) => existing.isEmpty
 /// 原文件在 iOS 上不可再读——要长期播放请登记成常驻来源。
 ///
 /// [transcribeAudiobook]：同 [addLocalFolderAsSource]。
+@writesSyncKernelTable
 Future<SourceScanSummary?> importLocalFolderOnceAt({
   required FushiDatabase db,
   required BookAudiobookTranscribePort? transcribeAudiobook,

@@ -570,6 +570,7 @@ Future<ChannelSyncFlags> resolveChannelSyncFlags(
 /// 为单个 [backend] 通道构建并运行一轮完整同步编排。认证失败（未配置该通道）返回
 /// null，调用方视为该通道 no-op 跳过。云备份通道与互联通道各调一次（见
 /// [enabledSyncChannelBackends]），互不排斥（option B 双通道）。
+@writesSyncKernelTable
 Future<SyncRunReport?> _runSyncChannel({
   required FushiDatabase db,
   required SyncRepository repo,
@@ -606,6 +607,7 @@ Future<SyncRunReport?> _runSyncChannel({
   }
 }
 
+@writesSyncKernelTable
 Future<SyncRunReport?> _runSyncChannelInner({
   required FushiDatabase db,
   required SyncRepository repo,
@@ -712,6 +714,7 @@ void triggerAutoSyncOnBackground({
 /// book progress/content, and union-syncs dictionaries + audiobook packages.
 /// The asset directories come from [AppModel] (the sync layer must not depend
 /// on it) — [audioDatabaseRoot] is where pulled audiobook packages land.
+@writesSyncKernelTable
 void triggerAutoSyncOnAppOpen({
   required FushiDatabase db,
   required Directory dictionaryResourceRoot,
@@ -738,6 +741,7 @@ void triggerAutoSyncOnAppOpen({
 /// BUG-1569① 测试入口：以可 await 的方式跑一轮自动全量 sweep（生产入口
 /// [triggerAutoSyncOnAppOpen] 是 fire-and-forget 的 void，测试无从等它落定）。
 @visibleForTesting
+@writesSyncKernelTable
 Future<void> runAutoSyncAllForTest({
   required FushiDatabase db,
   required Directory dictionaryResourceRoot,
@@ -849,6 +853,7 @@ Future<bool> _autoSweepCooledDown(FushiDatabase db) async {
   }
 }
 
+@writesSyncKernelTable
 Future<void> _runAutoSyncAll({
   required FushiDatabase db,
   required Directory dictionaryResourceRoot,
@@ -1069,6 +1074,7 @@ SyncAssetChannelScope syncAssetChannelScopeOf(SyncChannel channel) =>
 /// [onlyChannels]：只跑这几类通道（桌面控制通道 `sync run <通道>` 用）。缺省 null =
 /// 全部已启用通道，所有既有调用点行为不变；过滤掉的通道既不认证也不计数，过滤后
 /// 一条都没跑成的结局与「没配置」同形（[ManualSyncOutcome.notConfigured]）。
+@writesSyncKernelTable
 Future<ManualSyncResult> runManualFullSync({
   required FushiDatabase db,
   required Directory dictionaryResourceRoot,
@@ -1271,6 +1277,7 @@ final ValueNotifier<SyncAssetTransferTarget?> activeAssetTransfer =
 /// 1. 不喂退避状态机（[noteAutoSweepOutcomeForBackoff]）——这不是一轮探活，一次词典
 ///    上传失败没有理由压制紧随其后的定时同步；
 /// 2. 不碰任何一本书的锁——本轮压根不同步书。
+@writesSyncKernelTable
 Future<ManualSyncResult> runManualAssetTransfer({
   required FushiDatabase db,
   required SyncAssetKind kind,
@@ -1407,6 +1414,7 @@ Future<ManualSyncResult> runManualAssetTransfer({
 
 /// 单条通道上的一次资产传输。与 [_runSyncChannel] 同形：给鉴权错误钉上通道身份再
 /// 放出去，上层才能把登出这类破坏性副作用**只**作用在出错的那条通道上（BUG-1578）。
+@writesSyncKernelTable
 Future<SyncRunReport?> _runAssetTransferChannel({
   required FushiDatabase db,
   required SyncRepository repo,
@@ -1592,6 +1600,7 @@ Duration _collectionsSyncDebounceDuration = const Duration(seconds: 8);
 ///
 /// 不成环：同步自身 apply 的写入会再触发一轮，但清单 canonicalJson 相等即不
 /// 回写、目标态调和无 diff 即不写库——第二轮收敛为纯读 no-op 后不再有表事件。
+@writesSyncKernelTable
 void installCollectionsSyncWatcher({
   required FushiDatabase db,
   Duration debounce = const Duration(seconds: 8),
@@ -1640,6 +1649,7 @@ bool get collectionsSyncWatcherInstalledForTest => _collectionsWatchSub != null;
 @visibleForTesting
 int collectionsSyncScheduledForTest = 0;
 
+@writesSyncKernelTable
 void _scheduleCollectionsSync(FushiDatabase db) {
   collectionsSyncScheduledForTest++;
   _collectionsSyncDebounce?.cancel();
@@ -1653,9 +1663,11 @@ void _scheduleCollectionsSync(FushiDatabase db) {
 /// 全量 sweep 进行中则重排到下个防抖窗——sweep 本就带合集维度，且它 apply 的
 /// 表写入还会再触发一次本观察者，最终收敛。
 @visibleForTesting
+@writesSyncKernelTable
 Future<void> runCollectionsSyncNow({required FushiDatabase db}) =>
     _runCollectionsSync(db: db);
 
+@writesSyncKernelTable
 Future<void> _runCollectionsSync({required FushiDatabase db}) async {
   if (!syncModuleGate.isOpen) return;
   if (!await _autoSyncGateOpen(db, SyncActivityKind.collections)) return;

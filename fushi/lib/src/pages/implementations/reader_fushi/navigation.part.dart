@@ -31,6 +31,7 @@ extension _ReaderNavigation on _ReaderFushiPageState {
   /// 先解开这次导航（[_unwindNavigation]）；遮罩因此撤下（[RestoreFailed.revealed]）
   /// 时再放行积压翻页、补 chrome insets、落焦、起阅读计时，并按来由提示用户（看门狗
   /// 说「加载超时」，有明确失败信号的说「恢复失败」）。
+  @writesSyncKernelTable
   void _onRestoreFailed(RestoreFailed failure) {
     debugPrint('[ReaderFushi] restore failed: ${failure.cause}');
     _unwindNavigation();
@@ -104,6 +105,7 @@ extension _ReaderNavigation on _ReaderFushiPageState {
   }
 
   /// 恢复成功落地（[RestoreSucceeded]）：正文章节与图片双页两种文档各一份收尾。
+  @writesSyncKernelTable
   void _onRestoreSucceeded(RestoreSucceeded success) {
     final Completer<bool>? completer = _restoreCompleter;
     if (completer != null && !completer.isCompleted) completer.complete(true);
@@ -120,6 +122,7 @@ extension _ReaderNavigation on _ReaderFushiPageState {
 
   /// 图片双页（spread）文档就绪：spread 路径只发 `spreadReady`、从不发
   /// `onRestoreComplete`，这是它这次导航的落地回执。
+  @writesSyncKernelTable
   void _onSpreadReady() {
     // BUG-2424：spread 内容就绪同样是一个 content-ready 完成点，积压的翻页意图在
     // 这里重放（与 _onRestoreComplete 对齐）。
@@ -136,6 +139,7 @@ extension _ReaderNavigation on _ReaderFushiPageState {
     );
   }
 
+  @writesSyncKernelTable
   void _onRestoreComplete({required bool revealed}) {
     ReaderChapterPerfTrace.mark('jsInitRestore');
     // 墨水屏全刷：翻页跨章到这里新章才真正落定，这一刻才计这一页。
@@ -552,6 +556,7 @@ extension _ReaderNavigation on _ReaderFushiPageState {
   /// 兜底计时都没有武装。持有有声书跨章守卫的调用方（[_handleCueCrossChapter]）
   /// 必须据此自己释放守卫——否则守卫等的那条回执永远不会来（BUG-3798）。
   /// `true` 之后的结局（回执 / 中止）由导航自身负责通知控制器。
+  @writesSyncKernelTable
   Future<bool> _navigateToChapter(
     int index, {
     double progress = 0.0,
@@ -614,6 +619,7 @@ extension _ReaderNavigation on _ReaderFushiPageState {
     return true;
   }
 
+  @writesSyncKernelTable
   Future<bool> _navigateToChapterAndWait(
     int index, {
     bool manual = false,
@@ -690,6 +696,7 @@ extension _ReaderNavigation on _ReaderFushiPageState {
   // navigation target). Internal book links jump within the reader; genuine
   // external schemes go to the OS handler; an unresolved fushi.local link stays
   // put (never pops a blank OS browser — see _openExternalUrl / BUG-097).
+  @writesSyncKernelTable
   Future<void> _handleInternalLinkUrl(String url) async {
     if (url.isEmpty) return;
     final ({int chapterIndex, String? fragment})? link = _book
@@ -722,6 +729,7 @@ extension _ReaderNavigation on _ReaderFushiPageState {
   /// 用户看到的「章节跳转不准」。
   ///
   /// [source]：「跳转记录」面板里这次跳转的来源（目录 / 内链 / 书签……）。
+  @writesSyncKernelTable
   Future<void> _jumpToChapterAnchor(
     int index,
     String? fragment, {
@@ -752,6 +760,7 @@ extension _ReaderNavigation on _ReaderFushiPageState {
   ///
   /// 该章没有任何 cue（纯文字章 / 对齐没覆盖到）→ 歌词里根本不存在这一章，
   /// 唯一能到达它的地方是正文：退出歌词模式后按普通跳章落到该章。
+  @writesSyncKernelTable
   Future<void> _jumpToChapterInLyricsMode(
     int index, {
     required JumpSource source,
@@ -772,6 +781,7 @@ extension _ReaderNavigation on _ReaderFushiPageState {
   /// 把音频定位到目标字数所在的那句（[_audioCueNearCharOffset]；对齐家族没有章内
   /// 字符区间时退到该章首句），跳转记录由音频侧经 `jumpSource` 记。该章一句 cue
   /// 都没有 → 歌词里不存在这一处，退出歌词模式后按正文字数跳转。
+  @writesSyncKernelTable
   Future<void> _jumpToGlobalCharOffsetInLyricsMode(
     int globalOffset, {
     required JumpSource source,
@@ -842,6 +852,7 @@ extension _ReaderNavigation on _ReaderFushiPageState {
     return null;
   }
 
+  @writesSyncKernelTable
   Future<void> _navigateToChapterWithFragment(
     int index,
     String? fragment, {
@@ -968,6 +979,7 @@ extension _ReaderNavigation on _ReaderFushiPageState {
     }
   }
 
+  @writesSyncKernelTable
   Future<void> _navigateToVirtualPage(
     int virtualIndex, {
     double progress = 0.0,
@@ -987,6 +999,7 @@ extension _ReaderNavigation on _ReaderFushiPageState {
     }
   }
 
+  @writesSyncKernelTable
   Future<void> _navigateToSpread(SpreadEntry entry) async {
     if (_book == null || _controller == null || !entry.isSpread) return;
 
@@ -1008,6 +1021,7 @@ extension _ReaderNavigation on _ReaderFushiPageState {
     }
   }
 
+  @writesSyncKernelTable
   Future<void> _loadSpreadPage(SpreadEntry entry) async {
     if (_book == null || !entry.isSpread) return;
 
@@ -1170,6 +1184,7 @@ extension _ReaderNavigation on _ReaderFushiPageState {
     appModel.einkFullRefresh.notePageTurn();
   }
 
+  @writesSyncKernelTable
   void _handlePageTurnLimit(String direction) {
     if (_book == null) {
       return;
@@ -1726,6 +1741,7 @@ extension _ReaderNavigation on _ReaderFushiPageState {
         (progress * _chapterCharCounts[_currentChapter]).round();
   }
 
+  @writesSyncKernelTable
   Future<void> _jumpToGlobalCharOffset(
     int globalOffset, {
     JumpSource source = JumpSource.positionJump,
@@ -1908,10 +1924,12 @@ final class _ReaderPositionHost implements ReadingPositionHost {
   void onRestoreBegan() => _page._onRestoreBegan();
 
   @override
+  @writesSyncKernelTable
   void onRestoreSucceeded(RestoreSucceeded success) =>
       _page._onRestoreSucceeded(success);
 
   @override
+  @writesSyncKernelTable
   void onRestoreFailed(RestoreFailed failure) =>
       _page._onRestoreFailed(failure);
 

@@ -2487,6 +2487,7 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
   /// 播放器当前句重新锚定），换 epoch key 后新 WebView 的 `onWebViewCreated` 会
   /// 走 [_loadLyricsPage] 重新装载，不存在恢复锚回退的风险。flush 侧只作废报废的
   /// controller 与就绪标志，避免新 WebView 起来前旧引用被当成活的。
+  @writesSyncKernelTable
   late final WebViewDeathGuard _lyricsWebViewDeathGuard = WebViewDeathGuard(
     surface: 'reader_fushi_lyrics',
     flushBeforeRebuild: () async {
@@ -2719,10 +2720,12 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
 
   /// 正文 / 歌词两个 WebView 的 JS 事件落地点（[ReaderJsRouter]：铸文档 id、剥信封、丢
   /// 过期文档的事件、释放悬停背压）。两个 WebView 都只注册各自这一个 router。
+  @writesSyncKernelTable
   late final ReaderJsRouter _bodyJsRouter = ReaderJsRouter(
     ReaderJsSurface.body,
     onEvent: (ReaderJsEvent event) => _onBodyJsEvent(event),
   );
+  @writesSyncKernelTable
   late final ReaderJsRouter _lyricsJsRouter = ReaderJsRouter(
     ReaderJsSurface.lyrics,
     onEvent: (ReaderJsEvent event) => _onLyricsJsEvent(event),
@@ -3271,6 +3274,7 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
   );
 
   @override
+  @writesSyncKernelTable
   void initState() {
     super.initState();
     _sourceReviewSession = SourceReviewScope.read(context);
@@ -3380,6 +3384,7 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
     _initBook();
   }
 
+  @writesSyncKernelTable
   Future<void> _initBook() async {
     // BUG-437: 整个 init 链里多处 DB await（_resolveProfileAndSettings /
     // db.getEpubBook / _resolveAudioSlot / repo.findByBookUid）此前无任何 top-level
@@ -3422,6 +3427,7 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
     }
   }
 
+  @writesSyncKernelTable
   Future<void> _initBookInner() async {
     final FushiDatabase db = appModelNoUpdate.database;
 
@@ -4399,6 +4405,7 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
   }
 
   @override
+  @writesSyncKernelTable
   void didChangeMetrics() {
     if (!mounted) {
       return;
@@ -4416,6 +4423,7 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
   /// （[didChangeMetrics] 与 [_onReaderConstraintsChanged] 此前逐字重复的两份收敛于此）。
   /// 先取消旧 timer 再起新的（拖拽期不堆积），timer 回调 mounted 守卫后调
   /// [_syncPageSize]；timer 在 dispose 取消（_resizeRepaginateDebounce?.cancel()）。
+  @writesSyncKernelTable
   void _armResizeRepaginateDebounce() {
     _resizeRepaginateDebounce?.cancel();
     _resizeRepaginateDebounce = Timer(const Duration(milliseconds: 50), () {
@@ -4424,6 +4432,7 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
   }
 
   @override
+  @writesSyncKernelTable
   void didChangeAppLifecycleState(AppLifecycleState state) {
     // BUG-3777 D：图片停留只在用户看得见阅读器时才有意义；后台（hidden / paused）
     // 发起的停留会在 App 被挂起后永远等不到恢复。
@@ -4472,6 +4481,7 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
     }
   }
 
+  @writesSyncKernelTable
   Future<void> _syncPageSize() async {
     // 覆盖层架构：正文在歌词层下面照常存活，窗口尺寸变化照常重排。
     if (_controller == null || !_readerContentReady) return;
@@ -4533,6 +4543,7 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
   /// builder 内**不做**任何几何变换，只读 constraints 并起 timer；绝不在 builder 里
   /// Future.delayed（会泄漏 / 重入）。timer 在 [dispose] 取消。约束未变（同一尺寸多帧
   /// 重建）时早退，不重复起 timer。
+  @writesSyncKernelTable
   void _onReaderConstraintsChanged(BoxConstraints constraints) {
     final double w = constraints.maxWidth;
     final double h = constraints.maxHeight;
@@ -4550,6 +4561,7 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
   }
 
   @override
+  @writesSyncKernelTable
   void didChangeDependencies() {
     super.didChangeDependencies();
     _studyCoverWatch.attach(ModalRoute.of(context));
@@ -4641,6 +4653,7 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
   // ── UI Build ──────────────────────────────────────────────────────
 
   @override
+  @writesSyncKernelTable
   Widget build(BuildContext context) {
     final Color bgColor = _themeBackgroundColor();
 
@@ -5012,6 +5025,7 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
     return WindowFullscreenHost(child: page);
   }
 
+  @writesSyncKernelTable
   Widget _buildBody() {
     if (!_audioSlotResolved || _book == null || _extractDir == null) {
       return Center(child: adaptiveIndicator(context: context));
@@ -5409,6 +5423,7 @@ $liveConfigJs
   /// 控制器监听器转发（reader attach 期才被调用）。只管 WebView 侧（正文高亮 / lyrics /
   /// 进度同步）——悬浮窗 / 媒体通知同步已上移到 session 常驻执行，这里不再做，避免双写。
   @override
+  @writesSyncKernelTable
   void onReaderCueChanged() => _onCueChanged();
 
   // ── ReaderAudiobookView（TODO-291 阶段2：reader 向 session 暴露 WebView 侧回调） ──
@@ -5417,10 +5432,12 @@ $liveConfigJs
   int getCurrentReaderSection() => _currentChapter;
 
   @override
+  @writesSyncKernelTable
   Future<void> onCueCrossChapter(int sectionIndex) =>
       _handleCueCrossChapter(sectionIndex);
 
   @override
+  @writesSyncKernelTable
   Future<void> onBoundarySkip(int delta) => _handleBoundarySkip(delta);
 
   /// BUG-1107：显式跳句（skipToCue 漏斗：音量键 / 快捷键 / 底栏按钮 / 媒体通知）
@@ -5914,6 +5931,7 @@ $liveConfigJs
   /// 反转开关校正），再经 [_executeShortcutAction] 关弹窗并翻页；其余 token 交回基类
   /// （「返回上一级」/「只关词典」= 关整条弹窗栈）。
   @override
+  @writesSyncKernelTable
   bool onDictionaryPopupInputToken(String token) {
     final InputBinding? binding = InputBinding.deserialize(token);
     if (binding != null &&
@@ -6254,6 +6272,7 @@ $liveConfigJs
   /// 同一入口；参数为空 ⇒ 不参与点击翻页区域模板（这一条不在正文视口里）。
   /// 歌词覆盖层在场时它自带全套手势，不经这里。
   @override
+  @writesSyncKernelTable
   void onCaptionBlankTap(Offset globalPosition) {
     if (!_hasEverLoaded || _lyricsOverlayShown) return;
     _handleReaderBlankTap();

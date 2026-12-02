@@ -22,6 +22,7 @@ const Key videoScrapeClearAllDeleteFilesCheckboxKey = ValueKey<String>(
 /// 已删除的「上次刮削」摘要。来源页监听此 revision 后从数据库重读。
 final ValueNotifier<int> videoScrapeCleanupRevision = ValueNotifier<int>(0);
 
+@writesSyncKernelTable
 Future<VideoScrapeCleanupResult> _clearAllCommitted(
   FushiDatabase database,
   VideoScrapeCleanupMode mode,
@@ -65,6 +66,7 @@ String videoScrapeCleanupCompletedMessage(VideoScrapeCleanupResult result) {
 /// --yes`）：确认由调用方给出，其余与 [showClearAllVideoScrapeRecordsAction] 同一条
 /// single-flight 与完成广播。已有清理在跑时抛 [StateError]；清理事务本身忙时
 /// 原样抛 [VideoScrapeCleanupBusyException]。
+@writesSyncKernelTable
 Future<VideoScrapeCleanupResult> clearAllVideoScrapeRecords(
   FushiDatabase database, {
   required VideoScrapeCleanupMode mode,
@@ -87,6 +89,7 @@ Future<VideoScrapeCleanupResult> clearAllVideoScrapeRecords(
 ///
 /// 设置页与视频「导入」页共用这一入口，避免两个按钮各自维护确认、single-flight、
 /// 错误提示和完成刷新语义。返回 true 表示清理事务已经成功提交。
+@writesSyncKernelTable
 Future<bool> showClearAllVideoScrapeRecordsAction({
   required BuildContext context,
   required FushiDatabase database,

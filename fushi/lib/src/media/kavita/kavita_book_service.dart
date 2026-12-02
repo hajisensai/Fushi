@@ -147,6 +147,7 @@ class KavitaBookService {
   /// [appModel] 只有会删书的实例（详情页、设置页）需要：删书原语要它清 override
   /// 封面，判「有没有用户数据」要它查 override 书名 / 封面。只做绑定读写 / 记同步的
   /// 实例（进度同步、进度刷新）不给，对它调删除类方法或用户数据判定抛 [StateError]。
+  @writesSyncKernelTable
   KavitaBookService({
     required FushiDatabase db,
     AppModel? appModel,
@@ -210,6 +211,7 @@ class KavitaBookService {
   /// 只在 [_lock] 内改。
   static int _evictionEpoch = 0;
 
+  @writesSyncKernelTable
   static KavitaEpubImporter _defaultImport(FushiDatabase db) =>
       (String filePath, String fileName) => EpubImporter.importFromPath(
         db: db,
@@ -219,6 +221,7 @@ class KavitaBookService {
         policy: const DuplicatePolicy.suffix(),
       );
 
+  @writesSyncKernelTable
   static KavitaBookDeleter _defaultDelete(FushiDatabase db, AppModel app) =>
       (String bookKey) async => (await ReaderFushiSource.instance.deleteBook(
         db: db,
@@ -483,6 +486,7 @@ class KavitaBookService {
 
   /// 可被清理的缓存副本（未固定、且没有用户数据）的 bookKey 列表。设置页「清理缓存」
   /// 按钮上的数字用它——与 [clearCache] 实际会动的范围一致。
+  @writesSyncKernelTable
   Future<List<String>> cachedBookKeys() async => <String>[
     for (final _Entry e in await _evictableEntries()) e.row.bookKey,
   ];
@@ -498,10 +502,12 @@ class KavitaBookService {
   /// 候选在锁内拍一次快照（批量查询，查询数与书数无关），之后逐本删、每本删前只在
   /// 锁内复核这一本（[_evictCandidates]）。淘汰期间经本服务被打开 / 固定 / 新导入的
   /// 书会让快照作废、按最新状态重新排位（[_evictionEpoch]）。
+  @writesSyncKernelTable
   Future<KavitaCacheCleanup> trimCache({String? keep}) =>
       _evictCandidates(() => _trimVictims(keep));
 
   /// 一键清理全部可清理的缓存副本（显式下载的、带用户数据的不动）。
+  @writesSyncKernelTable
   Future<KavitaCacheCleanup> clearCache() =>
       _evictCandidates(_evictableEntries);
 
@@ -518,6 +524,7 @@ class KavitaBookService {
   /// 已知边界：别的子系统（阅读器加书签等）在淘汰进行中给**另一本**未入选的书加了
   /// 用户数据，可清理集合少了一本、快照不知道——最多多淘汰一本没有用户数据、进度已
   /// 保住的缓存副本，不丢任何本机数据，下次打开时重新缓存。
+  @writesSyncKernelTable
   Future<KavitaCacheCleanup> _evictCandidates(
     Future<List<_Entry>> Function() plan,
   ) async {
@@ -560,6 +567,7 @@ class KavitaBookService {
 
   /// 这本书是否带着「移除下载」会一并删掉的本机用户数据（书签 / 单书 CSS / 有声书或
   /// 字幕配对 / 标签 / 合集）。确认框据此决定是否警告——不能只说「进度留在服务器」。
+  @writesSyncKernelTable
   Future<bool> hasLocalUserData(String bookKey) async {
     final EpubBookRow? row = await _db.getEpubBook(bookKey);
     return row != null && await _hasUserData(row);
@@ -647,6 +655,7 @@ class KavitaBookService {
   }
 
   /// 按淘汰规则此刻该删的缓存副本（最旧的在后）。
+  @writesSyncKernelTable
   Future<List<_Entry>> _trimVictims(String? keep) async {
     final List<_Entry> evictable = await _evictableEntries();
     if (evictable.length <= _cacheLimit) return const <_Entry>[];
@@ -684,6 +693,7 @@ class KavitaBookService {
 
   /// 可被自动淘汰 / 一键清理的缓存副本：未固定、且没有用户数据。一次书架扫描 +
   /// 按表批量查用户数据与阅读位置，查询数与书数无关（HBK-AUDIT-041）。
+  @writesSyncKernelTable
   Future<List<_Entry>> _evictableEntries() async {
     final List<_Cached> cached = <_Cached>[
       for (final EpubBookRow row in await _kavitaRows())
@@ -729,6 +739,7 @@ class KavitaBookService {
 
   /// 这本书是否带着删书原语（`deleteEpubBook` + override 清理）会一并删掉、而服务器
   /// 上没有副本的用户数据。判据只在 [_bookKeysWithUserData] 写一次。
+  @writesSyncKernelTable
   Future<bool> _hasUserData(EpubBookRow row) async =>
       (await _bookKeysWithUserData(<EpubBookRow>[row])).isNotEmpty;
 
@@ -736,6 +747,7 @@ class KavitaBookService {
   /// 字幕配对、标签，以及自定义显示书名 / 封面（HBK-AUDIT-032：删书原语按 bookKey 清
   /// override，自动淘汰曾借此把用户换的封面一起删掉）。阅读位置不算——它由
   /// [_settleProgress] 先推到服务器。每张表一条按键批量的查询，与 [rows] 多少无关。
+  @writesSyncKernelTable
   Future<Set<String>> _bookKeysWithUserData(List<EpubBookRow> rows) async {
     final KavitaBookCustomizationProbe? customized = _hasCustomization;
     if (customized == null) {

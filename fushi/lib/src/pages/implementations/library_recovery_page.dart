@@ -1,7 +1,8 @@
 import 'dart:async';
 import 'dart:io';
 
-import 'package:fushi_core/fushi_core.dart' show FushiDatabase;
+import 'package:fushi_core/fushi_core.dart'
+    show FushiDatabase, writesSyncKernelTable;
 import 'package:fushi_engine/epub/epub_importer.dart';
 import 'package:fushi_engine/media/manga/manga_importer.dart';
 import 'package:fushi_engine/utils/misc/fushi_time_format.dart';
@@ -38,6 +39,7 @@ import 'package:fushi/src/utils/misc/fushi_toast.dart';
 
 /// 孤儿书目录按类型重新登记的生产装配：各导入器的 `register*`。放在页面层
 /// 而非 storage 层——`PdfImporter` 的依赖闭包连到 AppModel，storage 层不得碰。
+@writesSyncKernelTable
 Map<OrphanBookKind, OrphanBookRegistrar> libraryRecoveryRegistrars() =>
     <OrphanBookKind, OrphanBookRegistrar>{
       OrphanBookKind.epub:
@@ -93,11 +95,13 @@ class _LibraryRecoveryPageState extends State<LibraryRecoveryPage> {
   AppModel get _app => widget.appModel;
 
   @override
+  @writesSyncKernelTable
   void initState() {
     super.initState();
     unawaited(_load());
   }
 
+  @writesSyncKernelTable
   Future<void> _load() async {
     setState(() {
       _loading = true;
@@ -133,6 +137,7 @@ class _LibraryRecoveryPageState extends State<LibraryRecoveryPage> {
 
   // ── 快照 ────────────────────────────────────────────────────────
 
+  @writesSyncKernelTable
   Future<void> _restoreSnapshot(OverwriteSnapshotPreview snapshot) async {
     // 书文件已不在盘上的书恢复时跳过（页面上单独列出），确认框只讲会发生什么。
     final bool confirmed = await showFushiConfirmDialog(
@@ -168,6 +173,7 @@ class _LibraryRecoveryPageState extends State<LibraryRecoveryPage> {
     }
   }
 
+  @writesSyncKernelTable
   Future<void> _deleteSnapshot(OverwriteSnapshotPreview snapshot) async {
     final bool confirmed = await showFushiConfirmDialog(
       context: context,
@@ -193,6 +199,7 @@ class _LibraryRecoveryPageState extends State<LibraryRecoveryPage> {
 
   // ── 孤儿目录 ─────────────────────────────────────────────────────
 
+  @writesSyncKernelTable
   Future<void> _restoreOrphans(List<RecoverableOrphanBook> books) async {
     final bool confirmed = await showFushiConfirmDialog(
       context: context,
@@ -226,6 +233,7 @@ class _LibraryRecoveryPageState extends State<LibraryRecoveryPage> {
     await _load();
   }
 
+  @writesSyncKernelTable
   Future<void> _deleteOrphan(UnrecoverableOrphanDirectory dir) async {
     final bool confirmed = await showFushiConfirmDialog(
       context: context,
@@ -295,6 +303,7 @@ class _LibraryRecoveryPageState extends State<LibraryRecoveryPage> {
 
   Widget _pressable({required Widget child}) => FushiPressScale(child: child);
 
+  @writesSyncKernelTable
   List<Widget> _snapshotSection(BuildContext context) {
     final OverwriteSnapshotPreview? snapshot = _snapshot;
     if (snapshot == null) {
@@ -368,6 +377,7 @@ class _LibraryRecoveryPageState extends State<LibraryRecoveryPage> {
     ];
   }
 
+  @writesSyncKernelTable
   List<Widget> _orphanSection(BuildContext context) {
     final OrphanBookScan scan = _scan!;
     final List<RecoverableOrphanBook> books = scan.recoverable;
@@ -463,6 +473,7 @@ class _LibraryRecoveryPageState extends State<LibraryRecoveryPage> {
     ];
   }
 
+  @writesSyncKernelTable
   Widget _buildBody(BuildContext context) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
     final double gutter = tokens.spacing.page;
@@ -515,6 +526,7 @@ class _LibraryRecoveryPageState extends State<LibraryRecoveryPage> {
   }
 
   @override
+  @writesSyncKernelTable
   Widget build(BuildContext context) {
     return FushiPageScaffold(
       title: t.storage_recovery_title,

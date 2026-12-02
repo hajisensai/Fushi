@@ -44,6 +44,33 @@ abstract final class BackupMergeKernelTables {
   /// 表类、数据库类与写标注所在的包（库 URI 前缀）。
   static const String corePackage = 'package:fushi_core/';
 
+  /// 写内核表的声明必须带标注的包（库 URI 前缀）：fushi_core 本身与所有能拿到
+  /// `FushiDatabase` 的包（依赖 fushi_core 的 package、应用本体）。备份合并能调用到的
+  /// 声明都在这里面，包外间接写内核表的包装 / helper 也逃不过标注
+  /// （`fushi_sync_kernel_write_marked` 的作用域与它一一对应，
+  /// `test/sync_kernel_write_marked_test.dart` 守）。
+  static const List<String> markedPackages = <String>[
+    'package:fushi_core/',
+    'package:fushi_engine/',
+    'package:fushi_audio/',
+    'package:fushi_anki/',
+    'package:fushi_dictionary/',
+    'package:fushi_music/',
+    'package:fushi_rwkv/',
+    'package:fushi_server/',
+    'package:fushi/',
+  ];
+
+  /// 同步内核的落地函数（库 URI → 顶层函数名）：备份合并合完清单只经它们写内核表，
+  /// 它们照实带 `@writesSyncKernelTable`，由 `fushi_backup_merge_kernel_tables` 按这张
+  /// 具名白名单放行。全仓只在这里写一次。
+  static const Map<String, String> kernelLandings = <String, String>{
+    'package:fushi_engine/sync/collection_sync_engine.dart':
+        'applyCollectionLocalChanges',
+    'package:fushi_engine/sync/tag_sync.dart': 'applyTagManifest',
+    'package:fushi_engine/sync/media_link_sync.dart': 'applyMediaLinkManifest',
+  };
+
   /// 「写内核表」标注的类名（`packages/fushi_core/lib/src/database/sync_kernel_write.dart`，
   /// 用常量 `writesSyncKernelTable` 标注）。
   static const String writeMarkClass = 'WritesSyncKernelTable';

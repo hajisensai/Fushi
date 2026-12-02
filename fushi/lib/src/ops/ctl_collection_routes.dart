@@ -27,6 +27,7 @@ import 'package:fushi/src/ops/op_context.dart';
 /// 成员键与 `collection get` / `add` / `remove` 同一形状（[LibraryCtlKey]：
 /// `book:` / `srt:` / `video:` / `game:`），由 [LibraryCtlShelf.keyForCollectionMember]
 /// 从成员行换算，不另立一套键。
+@writesSyncKernelTable
 List<CtlRoute> buildCollectionCtlRoutes(OpContext context) {
   return buildCollectionCtlRoutesFor(
     database: () => context.appModel.database,
@@ -42,6 +43,7 @@ List<CtlRoute> buildCollectionCtlRoutes(OpContext context) {
 
 /// 路由表本体：数据库、书架执行层与 AI 指派来源按回调注入，测试不必起
 /// [OpContext]。
+@writesSyncKernelTable
 List<CtlRoute> buildCollectionCtlRoutesFor({
   required FushiDatabase Function() database,
   required LibraryCtlShelf Function() shelf,
@@ -191,6 +193,7 @@ List<CollectionMemberKey> resolveCollectionCtlKeys(
   return out;
 }
 
+@writesSyncKernelTable
 Future<Map<String, Object?>> _sortByRule(
   FushiDatabase db,
   LibraryCtlShelf shelf,

@@ -1,6 +1,7 @@
 import 'dart:io';
 
-import 'package:fushi_core/fushi_core.dart' show FushiDatabase;
+import 'package:fushi_core/fushi_core.dart'
+    show FushiDatabase, writesSyncKernelTable;
 import 'package:material_ui/material_ui.dart';
 
 import 'package:fushi/src/media/media_item.dart';
@@ -88,6 +89,7 @@ Future<BookCoverScrapeSelection?> showBookCoverScrapeDialog({
 /// 给书架上的 [item] 开刮削弹窗：先读它的 ISBN（openBD 预填）、有效 NSFW 标记
 /// （决定显不显示 NSFW 候选）与是不是导入的歌曲（默认 iTunes），「标为 NSFW」写回同一个
 /// 宿主。书架卡菜单与编辑弹窗共用。
+@writesSyncKernelTable
 Future<BookCoverScrapeSelection?> showBookCoverScrapeDialogForItem({
   required BuildContext context,
   required FushiDatabase db,

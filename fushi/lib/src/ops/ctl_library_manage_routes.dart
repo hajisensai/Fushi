@@ -45,6 +45,7 @@ import 'package:fushi/src/utils/misc/collection_exporter.dart'
 /// - 重置：[resetBookReadingState] / [resetVideoWatchState]（库页「重置阅读状态」）；
 /// - 来源：[addLocalFolderAsSource] / [removeSourceLibrary] /
 ///   [FushiDatabase.updateMediaSourceLabel]。
+@writesSyncKernelTable
 List<CtlRoute> buildLibraryManageCtlRoutes(OpContext context) {
   final _LibraryManageHandlers h = _LibraryManageHandlers(context);
   final OpGates gates = context.gates;
@@ -285,6 +286,7 @@ class _LibraryManageHandlers {
   Future<Object?> collectionDetail(CtlCall call) =>
       _shelf.collectionDetail(_intParam(call, 'id'));
 
+  @writesSyncKernelTable
   Future<Object?> createCollection(CtlCall call) async {
     final Map<String, Object?> created = await _shelf.createCollection(
       call.requireString('name'),
@@ -294,6 +296,7 @@ class _LibraryManageHandlers {
     return created;
   }
 
+  @writesSyncKernelTable
   Future<Object?> renameCollection(CtlCall call) async {
     final Map<String, Object?> renamed = await _shelf.renameCollection(
       _intParam(call, 'id'),
@@ -303,6 +306,7 @@ class _LibraryManageHandlers {
     return renamed;
   }
 
+  @writesSyncKernelTable
   Future<Object?> deleteCollection(CtlCall call) async {
     final Map<String, Object?> deleted = await _shelf.deleteCollection(
       _intParam(call, 'id'),
@@ -311,6 +315,7 @@ class _LibraryManageHandlers {
     return deleted;
   }
 
+  @writesSyncKernelTable
   Future<Object?> addMembers(CtlCall call) async {
     final Map<String, Object?> result = await _shelf.addMembers(
       _intParam(call, 'id'),
@@ -320,6 +325,7 @@ class _LibraryManageHandlers {
     return result;
   }
 
+  @writesSyncKernelTable
   Future<Object?> removeMembers(CtlCall call) async {
     final Map<String, Object?> result = await _shelf.removeMembers(
       _intParam(call, 'id'),
@@ -331,6 +337,7 @@ class _LibraryManageHandlers {
 
   /// 合集自有封面（合集详情页「设置封面」）：本地图片路径或 http(s) URL；`reset`
   /// 清掉自有封面、回落成员借用链。
+  @writesSyncKernelTable
   Future<Object?> collectionCover(CtlCall call) async {
     final int id = _intParam(call, 'id');
     final MediaCollectionRow? row = await _db.getMediaCollectionById(id);
@@ -355,6 +362,7 @@ class _LibraryManageHandlers {
     return <String, Object?>{'id': id, 'cover': destPath};
   }
 
+  @writesSyncKernelTable
   Future<Object?> tagCollection(CtlCall call) async {
     final Map<String, Object?> result = await _shelf.addTags(
       _tagNames(call),
@@ -365,6 +373,7 @@ class _LibraryManageHandlers {
     return result;
   }
 
+  @writesSyncKernelTable
   Future<Object?> untagCollection(CtlCall call) async {
     final Map<String, Object?> result = await _shelf.removeTags(
       _tagNames(call),
@@ -396,6 +405,7 @@ class _LibraryManageHandlers {
     'tags': await _shelf.listTags(),
   };
 
+  @writesSyncKernelTable
   Future<Object?> createTag(CtlCall call) async {
     final Map<String, Object?> created = await _shelf.createTag(
       call.requireString('name'),
@@ -405,6 +415,7 @@ class _LibraryManageHandlers {
     return created;
   }
 
+  @writesSyncKernelTable
   Future<Object?> updateTag(CtlCall call) async {
     final Map<String, Object?> updated = await _shelf.updateTag(
       _intParam(call, 'id'),
@@ -415,6 +426,7 @@ class _LibraryManageHandlers {
     return updated;
   }
 
+  @writesSyncKernelTable
   Future<Object?> deleteTag(CtlCall call) async {
     final Map<String, Object?> deleted = await _shelf.deleteTag(
       _intParam(call, 'id'),
@@ -425,6 +437,7 @@ class _LibraryManageHandlers {
 
   Future<Object?> itemTags(CtlCall call) => _shelf.itemTags(_key(call));
 
+  @writesSyncKernelTable
   Future<Object?> tagItem(CtlCall call) async {
     final Map<String, Object?> result = await _shelf.addTags(
       _tagNames(call),
@@ -435,6 +448,7 @@ class _LibraryManageHandlers {
     return result;
   }
 
+  @writesSyncKernelTable
   Future<Object?> untagItem(CtlCall call) async {
     final Map<String, Object?> result = await _shelf.removeTags(
       _tagNames(call),
@@ -771,6 +785,7 @@ class _LibraryManageHandlers {
   // ── 来源库 ───────────────────────────────────────────────────────────
 
   /// 来源页「添加本地文件夹」同一函数（登记后立即扫描）。
+  @writesSyncKernelTable
   Future<Object?> addSource(CtlCall call) async {
     final String path = call.requireString('path');
     final SourceLibraryKind kind = sourceKindOf(call).kind;
@@ -848,6 +863,7 @@ class _LibraryManageHandlers {
 
   /// 来源页「移除来源」同一函数：条目保留（source_id 归空）；视频下载订阅 / 未整理
   /// 任务迁到 `migrateTo` 指定的视频来源，没给就停用（与移除对话框不选迁移一致）。
+  @writesSyncKernelTable
   Future<Object?> removeSource(CtlCall call) async {
     final int id = _intParam(call, 'id');
     final MediaSourceRow row = await _requireSource(id);

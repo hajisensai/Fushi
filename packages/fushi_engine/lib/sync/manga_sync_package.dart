@@ -103,6 +103,7 @@ Future<bool> isMangaPackage(File zipFile) async {
 /// / 同名策略 / 回滚全部复用），返回落地 bookKey。host importBookFromFile 与
 /// client 远端下载导入共用本函数（同一嗅探 + 同一落库语义，改一处两端生效）。
 /// [title] = 身份标题（bookKey 由它派生）；null 退化包文件名（去扩展名）。
+@writesSyncKernelTable
 Future<String> importMangaPackageFile({
   required FushiDatabase db,
   required File file,

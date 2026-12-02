@@ -1,5 +1,6 @@
 import 'dart:async' show unawaited;
 
+import 'package:fushi_core/fushi_core.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fushi_engine/media/video/m3u8_playlist.dart';
@@ -87,6 +88,7 @@ class _IptvPlaylistImportDialogState extends State<IptvPlaylistImportDialog>
     setState(() => _localPath = path);
   }
 
+  @writesSyncKernelTable
   Future<void> _doImport() async {
     if (!_canImport) return;
     final String url = _urlController.text.trim();
@@ -162,6 +164,7 @@ class _IptvPlaylistImportDialogState extends State<IptvPlaylistImportDialog>
   }
 
   @override
+  @writesSyncKernelTable
   Widget build(BuildContext context) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
     // 导入进行中禁止返回键 / 点遮罩 / Esc 关闭（HBK-AUDIT-037，见 buildImportPopGuard）。

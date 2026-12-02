@@ -45,6 +45,7 @@ extension _ReaderWebView on _ReaderFushiPageState {
     return ReaderFushiSource.epubUrl(_book!.chapters[index].href);
   }
 
+  @writesSyncKernelTable
   Future<void> _loadChapterDirectly(int index) async {
     final String url = _chapterUrl(index);
     // BUG-1280：交给 WebView 的是正文章节文档，清 spread 标记（见字段注释）。
@@ -381,6 +382,7 @@ extension _ReaderWebView on _ReaderFushiPageState {
 
   /// 缺图接线（[ReaderMissingImagesWiring]）：章节下发与补到图后的重载都在那里，
   /// 页面只提供状态读取与缓存 / 重载动作。
+  @writesSyncKernelTable
   ReaderMissingImagesWiring _createOnlineMissingImages(
     OnlineNovelMissingImagesRetrier retrier,
   ) => ReaderMissingImagesWiring(
@@ -979,6 +981,7 @@ extension _ReaderWebView on _ReaderFushiPageState {
 
   // ── WebView ──────────────────────────────────────────────────────────
 
+  @writesSyncKernelTable
   Widget _buildWebView() {
     // KeyedSubtree carries [_webViewKey] (a GlobalKey) on the InAppWebView's own
     // render subtree so [onDismissBarrierHover] can read the WebView's RenderBox
@@ -1396,6 +1399,7 @@ extension _ReaderWebView on _ReaderFushiPageState {
     }
   }
 
+  @writesSyncKernelTable
   Future<bool> _finalizeLyricsDocumentIfReady(
     InAppWebViewController controller, {
     required int generation,
@@ -1454,6 +1458,7 @@ extension _ReaderWebView on _ReaderFushiPageState {
   bool _isCurrentChapterDocumentUrl(String url) =>
       Uri.parse(url).path == Uri.parse(_chapterUrl(_currentChapter)).path;
 
+  @writesSyncKernelTable
   Future<void> _onChapterLoadComplete(InAppWebViewController controller) async {
     // BUG-1280（平台分叉守卫）：spread 独立文档绝不注入正文引擎。
     //
@@ -1636,6 +1641,7 @@ extension _ReaderWebView on _ReaderFushiPageState {
 
   /// 正文 WebView（章节文档与双页 spread 文档）事件的落地点：[_bodyJsRouter] 剥完信封、
   /// 丢掉过期文档的事件、解码成 [ReaderJsEvent] 后交到这里。返回值原样交回 JS。
+  @writesSyncKernelTable
   FutureOr<Object?> _onBodyJsEvent(ReaderJsEvent event) {
     switch (event) {
       case ReaderTextSelected():
@@ -1939,6 +1945,7 @@ extension _ReaderWebView on _ReaderFushiPageState {
     }
   }
 
+  @writesSyncKernelTable
   void _onBodyTap(ReaderTap event) {
     // BUG-2276：抽屉压着正文时，这次点击是「点遮罩关抽屉」，不是正文点击。
     if (_closeSideSheetForWebViewPointer()) return;
@@ -1976,6 +1983,7 @@ extension _ReaderWebView on _ReaderFushiPageState {
     _selectTextAt(event.x, event.y);
   }
 
+  @writesSyncKernelTable
   void _onBodySwipe(String dir) {
     if (_lyricsMode) return;
     // The swipe/wheel gesture handed OS focus to the WebView; reclaim it so ESC
@@ -2010,6 +2018,7 @@ extension _ReaderWebView on _ReaderFushiPageState {
   // invertSwipeDirection（TODO-737 定死）；触控板两指滑（= 滑动翻页手势）横纵两轴都按
   // 该开关折算，横向另看书写方向（BUG-3358）。横向触控板惯性先经跨 document 持久的
   // ReaderWheelGestureGate 聚合为一次手势；纵向鼠标滚轮只走既有固定窗口节流。
+  @writesSyncKernelTable
   void _onBodyWheelPaginate(ReaderWheelPaginate event) {
     if (_lyricsMode) return;
     final int throttleMs = ReaderFushiSource.instance.wheelPageTurnInterval;
@@ -2046,6 +2055,7 @@ extension _ReaderWebView on _ReaderFushiPageState {
     );
   }
 
+  @writesSyncKernelTable
   Future<void> _onBodyBoundarySwipe(ReaderBoundarySwipe event) async {
     if (_lyricsMode) return;
     // TODO-737 节流分流：连续滚轮跨章直接调 _handlePageTurnLimit、**绕过 _paginate
@@ -2125,6 +2135,7 @@ extension _ReaderWebView on _ReaderFushiPageState {
     _discardIdleChapterTransitionSnapshot();
   }
 
+  @writesSyncKernelTable
   Future<void> _onBodyPointerSeek(ReaderPointerSeek event) async {
     final int button = event.button;
     // BUG-4718（反馈 mNogI-kBAh）：这次非左键按下已把 OS 键盘焦点交给原生

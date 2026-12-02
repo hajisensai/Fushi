@@ -513,6 +513,7 @@ typedef FlattenedMangaSeries = ({
 /// - 回收方式与对账删失效书相同：`deleteEpubBook`（不写墓碑）+ 回收 `fushi_books/`
 ///   正文副本，不碰用户源文件。合订本的阅读进度 / 书签随行一起删——2000 页里的
 ///   页码对不上任何一卷，没有可迁移的落点。
+@writesSyncKernelTable
 Future<({List<String> retiredUids, List<String> errors})>
 retireFlattenedMangaSeries({
   required FushiDatabase db,
@@ -596,6 +597,7 @@ bool _entryExists(String path) =>
 ///
 /// 护栏（[force] 全部越过，只留「源确实不存在」）：库根不存在 / 一个源都枚举不到 →
 /// 拒绝；失效源所在子树疑似脱挂 → 该书不判失效；失效占比越过 [threshold] → 拒绝。
+@writesSyncKernelTable
 Future<LibraryPruneReport> pruneMissingBookRows({
   required FushiDatabase db,
   required int sourceId,

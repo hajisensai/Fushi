@@ -25,6 +25,7 @@ import 'package:fushi/src/ops/op_context.dart';
 /// `links/infer`（一批端点的关系推断）与 `links/music`（全库音乐关系批量推断）。
 const String kLibraryCurateCtlRoot = '/api/admin/library/curate';
 
+@writesSyncKernelTable
 List<CtlRoute> buildLibraryCurateCtlRoutes(OpContext context) =>
     buildLibraryCurateCtlRoutesFor(
       curator: () => libraryCuratorFor(context),
@@ -41,6 +42,7 @@ typedef LibraryCurateLinkDepsFactory =
     );
 
 /// 路由表本体：依赖按回调注入，测试不必起 [OpContext]。
+@writesSyncKernelTable
 List<CtlRoute> buildLibraryCurateCtlRoutesFor({
   required LibraryCurator Function() curator,
   required FushiDatabase Function() database,

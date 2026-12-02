@@ -54,6 +54,7 @@ import 'package:fushi/src/utils/misc/error_log_service.dart';
 ///   （与统计页一致：只进详情页，绝不静默拉起游戏）；
 /// - 导入：见 `ctl_library_import.dart`；
 /// - 扫描：[SourceLibraryScanner.scan]（来源页「重新扫描」）。
+@writesSyncKernelTable
 List<CtlRoute> buildLibraryCtlRoutes(OpContext context) {
   final _LibraryCtlHandlers handlers = _LibraryCtlHandlers(context);
   final OpGates gates = context.gates;
@@ -510,6 +511,7 @@ class _LibraryCtlHandlers {
 
   /// 与各库页的单条删除同一方法、同一顺序；删除确认框的三个选项对应 body 的
   /// `everywhere` / `deleteFiles` / `deleteStatistics`（默认全不勾，与确认框一致）。
+  @writesSyncKernelTable
   Future<Object?> removeItem(CtlCall call) async {
     final LibraryCtlKey key = _parseKey(call);
     final DeleteDecision decision = DeleteDecision(
@@ -537,6 +539,7 @@ class _LibraryCtlHandlers {
   }
 
   /// 书架 EPUB / PDF / 漫画卡「删除」（`_confirmDeleteEpub`）。
+  @writesSyncKernelTable
   Future<Object?> _removeBook(
     LibraryCtlKey key,
     DeleteDecision decision,
@@ -563,6 +566,7 @@ class _LibraryCtlHandlers {
   }
 
   /// 书架字幕书卡「删除」（`_confirmDeleteSrtBook`）。
+  @writesSyncKernelTable
   Future<Object?> _removeSrtBook(
     LibraryCtlKey key,
     DeleteDecision decision,
@@ -604,6 +608,7 @@ class _LibraryCtlHandlers {
   }
 
   /// 视频页单删（`_confirmDelete` → [deleteVideoBooksWithDecision]）。
+  @writesSyncKernelTable
   Future<Object?> _removeVideo(
     LibraryCtlKey key,
     DeleteDecision decision,
@@ -634,6 +639,7 @@ class _LibraryCtlHandlers {
   }
 
   /// 游戏库「移除」（`_removeGame`）：只从库移除，绝不删磁盘上的游戏文件。
+  @writesSyncKernelTable
   Future<Object?> _removeGame(
     LibraryCtlKey key,
     DeleteDecision decision,
@@ -891,6 +897,7 @@ class _LibraryCtlHandlers {
 
   // ── import ───────────────────────────────────────────────────────────
 
+  @writesSyncKernelTable
   Future<Object?> importPaths(CtlCall call) async {
     final List<String> paths = call.stringList('paths');
     if (paths.isEmpty) throw const CtlFailure.badRequest('paths 缺失');
@@ -1062,6 +1069,7 @@ class _LibraryCtlHandlers {
   /// 来源页「重新扫描」同一方法：逐个来源 [SourceLibraryScanner.scan]（它自己吞
   /// 异常并写回 lastScanError）。视频来源扫完**不会**自动刮削——那条编排挂在首页
   /// 的刮削任务控制器上，控制通道拿不到。
+  @writesSyncKernelTable
   Future<Object?> scan(CtlCall call) async {
     final int? sourceId = call.optInt('source');
     List<MediaSourceRow> targets = await _sources(call);

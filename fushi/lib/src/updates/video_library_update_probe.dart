@@ -39,6 +39,7 @@ import 'package:fushi/src/media/video/online/anime_source_video_client.dart';
 const String kVideoLibraryAutoUpdatePref = 'video_library_auto_update';
 
 /// 跑一轮。返回这轮补上的集数（测试与日志用）。
+@writesSyncKernelTable
 Future<int> runVideoLibraryUpdateProbe({
   required FushiDatabase database,
   required UpdateFeedPublisher feed,
@@ -53,6 +54,7 @@ Future<int> runVideoLibraryUpdateProbe({
   return total;
 }
 
+@writesSyncKernelTable
 Future<int> _refreshAnimeSourceWorks(
   FushiDatabase database,
   UpdateFeedPublisher feed,
@@ -116,6 +118,7 @@ Future<int> _refreshAnimeSourceWorks(
   return total;
 }
 
+@writesSyncKernelTable
 Future<int> _refreshMediaServerWorks(
   FushiDatabase database,
   UpdateFeedPublisher feed,

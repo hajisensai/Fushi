@@ -43,6 +43,7 @@ class VideoSourceMetadataIndexer {
   /// 零 NFO 解析：旧实现对每个带 NFO 的已有作品都整部 `apply` 重写、对每个特典
   /// 都删一次插一次，调用方再无条件整页刷新视频库——每次打开 app 都像在重新
   /// 加载资料。
+  @writesSyncKernelTable
   Future<bool> index(SourceLibraryRow source) {
     if (source.mediaKind != SourceLibraryKind.video.dbValue ||
         source.transport != 'local' ||
@@ -58,6 +59,7 @@ class VideoSourceMetadataIndexer {
     return _indexUnlocked(source).whenComplete(lease.release);
   }
 
+  @writesSyncKernelTable
   Future<bool> _indexUnlocked(SourceLibraryRow source) async {
     // 认领孤儿蓝光标题要把它们挂到一个真实来源行上；无来源范围没有扫描根、也没有
     // 可写的来源 id，不认领（它们本身就落在无来源范围里，下面照常索引）。
@@ -264,6 +266,7 @@ class VideoSourceMetadataIndexer {
   /// （[ensureBlurayTitleInLibrary]）补来源、把首版自动名改回盘名，接下来的索引就把
   /// 它当特典挂到正片下。启动回填对每个来源都跑这里，旧版本留下的行开一次 app 就
   /// 自愈；没有孤儿时零写入。
+  @writesSyncKernelTable
   Future<bool> _adoptOrphanBlurayTitles(SourceLibraryRow source) async {
     final String root = p.normalize(p.absolute(source.rootPath));
     // 按盘归组：一张盘读一次、一个事务认领完（[ensureBlurayDiscTitlesInLibrary]）。

@@ -64,11 +64,13 @@ class StorageUsageActions {
   });
 
   /// 真实接线：设置页与控制通道的设置路由从 [SettingsContext] 取。
+  @writesSyncKernelTable
   factory StorageUsageActions.of(SettingsContext c) =>
       StorageUsageActions.forApp(c.appModel, c.ref);
 
   /// 真实接线（原 `settings_schema_storage.dart` 里的闭包）。没有设置上下文的
   /// 调用点（`/api/admin/storage/usage`）直接用它，不另拼一份所有者。
+  @writesSyncKernelTable
   factory StorageUsageActions.forApp(AppModel appModel, WidgetRef ref) =>
       StorageUsageActions(
         // 「旧版残留」清理只在互联 host 停着时可用：状态直接读 host 控制器（它就是

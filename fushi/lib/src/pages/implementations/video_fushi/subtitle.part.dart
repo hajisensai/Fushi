@@ -184,6 +184,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
   /// 字幕轨侧栏）。用 [Builder] 让配色随设置面板自身主题解析（M3E 面板中性深色主题）；
   /// 行内容（自动获取字幕 / 打开字幕文件 / 关闭 / 本地内嵌+外挂源 / 远端 YouTube+内嵌+host
   /// / 副字幕入口）与选择逻辑与旧侧栏逐行一致，数据随视频页 `_rebuild` 重建。
+  @writesSyncKernelTable
   Widget _buildSubtitleTrackSettingsSection(VideoPlayerController controller) {
     return Builder(
       builder: (BuildContext context) =>
@@ -191,6 +192,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
     );
   }
 
+  @writesSyncKernelTable
   Widget _buildSubtitleTrackRows(
     BuildContext context,
     VideoPlayerController controller,
@@ -2959,6 +2961,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
   }
 
   /// 本地图形轨整轨 OCR（取数见 [_graphicTrackOcrInput]，流程见 [_runGraphicTrackOcr]）。
+  @writesSyncKernelTable
   Future<void> _generateSubtitleFromGraphicTrack(
     VideoPlayerController controller,
     SubtitleSource source, {
@@ -2986,6 +2989,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
 
   /// 远端图形轨整轨 OCR（取数见 [_remoteGraphicTrackOcrInput]：互联下 host 整轨、
   /// 媒体服务器 / URL 流按流地址 + 请求头）。产物落本机字幕目录，按远端字幕选择持久化。
+  @writesSyncKernelTable
   Future<void> _generateSubtitleFromRemoteGraphicTrack(
     VideoPlayerController controller,
     RemoteVideoEmbeddedSubtitleTrack track, {
@@ -3029,6 +3033,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
   /// [startConfirmed]：调用方已经替用户确认过开始（桌面 CLI 的 `--yes`），跳过开始
   /// 前的确认框。[consent] 给出「默认交给 LLM」与 Lens 上传两个一次性同意的无头答案
   /// （桌面 CLI 的 `--consent-llm` / `--consent-upload`），缺省在 app 内弹框询问。
+  @writesSyncKernelTable
   Future<void> _runGraphicTrackOcr(
     VideoPlayerController controller, {
     required GraphicSubtitleTimingInput input,
@@ -3630,6 +3635,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
   /// 这一集时返回 null（原盘当前 title 不可抽取）：工作台退回「生成字幕」那一行按钮走
   /// [_openSubtitleGeneration]，由它说明原因或走本机转录。非互联的远端流嵌「先拉整集
   /// 音频」的前置面板，拉好后原地换成同一个本机管线面板（[_streamSubtitleStudioPanel]）。
+  @writesSyncKernelTable
   Future<WidgetBuilder?> _subtitleStudioGeneratePanel(
     VideoPlayerController controller,
   ) async {
@@ -3735,6 +3741,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
   /// 打开字幕工作台（[openVideoSubtitleStudioPage]）。参考区读的都是播放器的现值
   /// （主 / 副字幕 cue、各自扣过调轴的等效位置、裸画面截图），页面开着时随播放实时
   /// 刷新；工具全部复用本页既有路径，就地跑、进度与结果经 OSD 转给工作台显示。
+  @writesSyncKernelTable
   Future<void> _openSubtitleStudio(VideoPlayerController controller) async {
     // 工作台在这一程上打开：await 之后的入口判据都按它（换集后不按新一集判）。
     final VideoEpisodeSession session = _episodeSlot.current;
@@ -3910,6 +3917,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
   /// 面板，面板里多一项「保存字幕文件」：开 = 管线（原「生成日语字幕」），关 = 本机
   /// 转录弹层（原「语音识别生成字幕」，可选转录完自动 AI 校对）。只有一条路能走时
   /// 直接走那条，不多弹一层。
+  @writesSyncKernelTable
   Future<void> _openSubtitleGeneration(VideoPlayerController controller) async {
     // 原盘会话里当前 title 抽不了（AACS 没密钥 / 多角度 / 片段缺失 / 菜单在前台）时
     // 两条路都读不到音轨：直接说明原因，不静默无反应。远端原盘的 title 由 host 读盘。
@@ -3954,6 +3962,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
   ///
   /// [transcribe] 见 [_transcribeVideoSpeech]。[autoProofread]：转录完自动 AI 校对一次
   /// （「生成字幕」面板里关了保存、开了 AI 校对）。
+  @writesSyncKernelTable
   Future<void> _generateSubtitleWithSpeechModel(
     VideoPlayerController controller, {
     _VideoSpeechTranscriber? transcribe,
@@ -4018,6 +4027,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
   /// [AppVideoSubtitleService]（与合集页整季、桌面 CLI 同一个服务），这里只解析当前这
   /// 一集的目标，并在任务结束后把产物切成当前字幕（面板关掉了也照样切）。
   /// [onTranscribeInApp] 见 [_openSubtitleGeneration]。
+  @writesSyncKernelTable
   Future<void> _openJapaneseSubtitlePipeline(
     VideoPlayerController controller, {
     VideoSubtitleInAppTranscribe? onTranscribeInApp,
@@ -4066,6 +4076,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
   /// 互联远端视频：在放视频的 host 上跑同一条管线（[RemoteVideoSubtitleService]），
   /// AI 用 host 自己的指派；结束后取回的 SRT 走「远端视频加外挂字幕」同一条路加载。
   /// host 播放列表的第 N 集带集下标交给 host（host 按集解析那一集的文件）。
+  @writesSyncKernelTable
   Future<void> _openRemoteJapaneseSubtitlePipeline(
     VideoPlayerController controller, {
     VideoSubtitleInAppTranscribe? onTranscribeInApp,
@@ -4146,6 +4157,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
 
   /// 远端原盘会话：当前 title 交给放盘的 host 跑同一条管线（host 读它盘上的 `.mpls`，
   /// 产物落 host 的 `disc_out`、随任务产物取回），结束后在本机内存里选中。
+  @writesSyncKernelTable
   Future<void> _openRemoteDiscSubtitlePipeline(
     VideoPlayerController controller,
     RemoteDiscHostTitle title, {
@@ -4194,6 +4206,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
   /// 远端原盘的 host 任务结束后：还是同一次加载、同一个原盘 title 世代、页面仍停在
   /// （盘, title）[title] 上，就登记取回的字幕并在内存里选中（调轴归零）。换了 title
   /// （包括同一个播放列表号的另一次进入）都不挂。
+  @writesSyncKernelTable
   Future<void> _applyRemoteDiscPipelineSubtitleWhenDone(
     VideoPlayerController controller,
     RemoteVideoSubtitleJob job,
@@ -4233,6 +4246,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
   /// 远端任务结束后：页面还停在 host 上的这一集（[videoId], 集下标 [episodeIndex]）就
   /// 加载取回的 SRT（并入字幕轨列表、调轴归零）。host 已经在它那边那一集的视频旁写了
   /// 字幕，这里不再上传回去。
+  @writesSyncKernelTable
   Future<void> _applyRemotePipelineSubtitleWhenDone(
     VideoPlayerController controller,
     RemoteVideoSubtitleJob job,
@@ -4283,6 +4297,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
   /// [_localPipelineMediaPath]），用来在结果里认出这一集；「还停在这一集」按它去掉角度
   /// 后的这一集身份与页面的 [_currentVideoPath]（原盘是不带角度的 title）比——各角度
   /// 共用 title 的时间轴，中途换了角度产物照样对得上。
+  @writesSyncKernelTable
   Future<void> _applyPipelineSubtitleWhenDone(
     VideoPlayerController controller,
     AppVideoSubtitleJob job,
@@ -4540,6 +4555,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
   /// 在线流：先把整集音频拉到本机（进度对话框，可取消），再打开与本机视频同一个管线
   /// 面板；任务结束后把产物切成当前字幕（面板关掉了也照样切）。
   /// [onTranscribeInApp] 见 [_openSubtitleGeneration]。
+  @writesSyncKernelTable
   Future<void> _openStreamSubtitlePipeline(
     VideoPlayerController controller, {
     VideoSubtitleInAppTranscribe? onTranscribeInApp,
@@ -4577,6 +4593,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
   /// 工作台内嵌的在线流生成面板：先拉整集音频（[VideoStreamSubtitleAudioPanel]，有进度、
   /// 可取消，已拉好 / 正在拉时直接接上），拉好后原地换成本机管线面板。换了集 / 播放器
   /// 重建之后不再开拉、不再出面板。
+  @writesSyncKernelTable
   WidgetBuilder? _streamSubtitleStudioPanel(
     VideoPlayerController controller,
     VideoSubtitleInAppTranscribe? inApp,
@@ -4639,6 +4656,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
   /// 在线流的管线结束后：页面还停在同一个视频、同一次加载（[_episodeSlot] 与整集
   /// 音频身份 [streamKey] 都没变）就加载产物（并入字幕轨列表、记住选择、调轴归零），
   /// 与远端「加外挂字幕」同一条路；跳过了就说明原因。
+  @writesSyncKernelTable
   Future<void> _applyStreamPipelineSubtitleWhenDone(
     VideoPlayerController controller,
     AppVideoSubtitleJob job,
@@ -5759,6 +5777,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
   ///
   /// TODO-2837：本对齐（连同波形对轴 / 自动对轴）**只作用于主字幕轨**；副字幕的
   /// asbplayer 式/波形对齐是后续工作，本轮副轨只有快速设置面板的独立调轴段。
+  @writesSyncKernelTable
   int? _snapSubtitleDelayToCue({required bool next}) {
     final VideoPlayerController? controller = _controller;
     if (controller == null) return null;
@@ -6070,6 +6089,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
   /// TODO-1206：返回本次实际写穿的整体平移 offset（毫秒），供快速设置面板把滑条/数值
   /// 输入框/波形预览同步刷新到自动算出的延迟；低置信 / noData / 输入不足等**不改延迟**
   /// 的分支返回 null（面板据此保持原值不动）。
+  @writesSyncKernelTable
   Future<int?> _autoAlignSubtitle() async {
     final VideoPlayerController? controller = _controller;
     if (controller == null) return null;
@@ -6246,6 +6266,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
   ///
   /// 降级路径与面板入口同款：无 controller / 无字幕 cue / 无本地视频路径 / 抽波形返回空
   /// （无音轨 / ffmpeg 不可用 / 超时）时不弹窗，改弹 OSD 提示不可用（不崩不空白）。
+  @writesSyncKernelTable
   Future<void> _openSubtitleWaveformAlign() async {
     final VideoPlayerController? controller = _controller;
     if (controller == null) return;

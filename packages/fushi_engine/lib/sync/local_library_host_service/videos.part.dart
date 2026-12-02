@@ -1009,6 +1009,7 @@ final class LocalVideoLibraryHost extends _LibraryHostModule
   /// 偏差余量——未来戳会永久锁死后续所有端的正常覆盖。胜出字段同时写穿
   /// row/系列级列，使 host 本机播放立即跟随（只写 row 会被非 null 系列级值遮蔽）。
   @override
+  @writesSyncKernelTable
   Future<void> putVideoPlayback(
     String id,
     VideoPlaybackSyncState incoming,
@@ -1142,6 +1143,7 @@ final class LocalVideoLibraryHost extends _LibraryHostModule
   /// DB 行 + 字幕 cue + 合集引用 + 删除墓碑及 app-owned 配图/字幕回收；host 再回收
   /// 自己接收上传时创建的视频副本。用户自己导入的原始视频文件绝不删除。
   @override
+  @writesSyncKernelTable
   Future<void> deleteVideo(String id) async {
     _assertSafeVideoId(id);
     final VideoScrapeOperationLease? lease =
@@ -1192,6 +1194,7 @@ final class LocalVideoLibraryHost extends _LibraryHostModule
   /// 覆盖同一副本、不留孤儿；`upsertVideoBook` 幂等按 bookUid 覆盖同一行。封面 best-effort
   /// 抽取，与建行解耦（绝不挡上传落库）。
   @override
+  @writesSyncKernelTable
   Future<void> importVideo(
     File videoFile, {
     required String id,
@@ -1271,6 +1274,7 @@ final class LocalVideoLibraryHost extends _LibraryHostModule
   /// 不重复；新建的行经 `upsertVideoBook` 清掉同 uid 的旧墓碑——端点已确认这是删除
   /// 之后的重新加入。YouTube 行随后尽力补一张缩略图封面，失败只是没封面。
   @override
+  @writesSyncKernelTable
   Future<bool> registerStreamVideo(
     String id,
     StreamVideoRegistration entry,

@@ -17,6 +17,7 @@ import 'package:fushi/src/pages/implementations/music/music_audio_effects_page.d
 import 'package:fushi/src/pages/implementations/music/music_analysis_models_dialog.dart';
 import 'package:fushi/src/pages/implementations/music/music_quality_sheet.dart'
     show musicPluginQualityLabel;
+import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_music/fushi_music.dart' show MusicPluginQuality;
 import 'package:fushi/src/pages/implementations/music/music_lyrics_backdrop.dart';
 import 'package:fushi/src/pages/implementations/music/music_lyrics_providers.dart';
@@ -47,6 +48,7 @@ import 'package:fushi/src/utils/misc/fushi_toast.dart';
 /// Jellyfin / Plex / Audiobookshelf 一样是用户自填地址的服务器凭据，住设置 › 在线服务 ›
 /// 媒体服务器（`services.music_servers`，`buildMusicServersDestination`）。歌词来源留在
 /// 这里，对应视频的字幕来源。
+@writesSyncKernelTable
 SettingsDestination buildMusicDestination() {
   return SettingsDestination(
     id: SettingsDestinationId.music,
@@ -893,6 +895,7 @@ SettingsDestination buildMusicAudioEffectsDestination() => SettingsDestination(
 );
 
 /// 识别整个曲库：串行跑（MusicBrainz 1 req/s），进度与结果走 toast。
+@writesSyncKernelTable
 Future<void> _identifyLibrary(SettingsContext c) async {
   FushiToast.show(msg: t.music_scrape_identifying);
   final MusicLibraryScrapeReport r = await c.appModel.musicScrape

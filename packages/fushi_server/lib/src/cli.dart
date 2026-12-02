@@ -203,6 +203,7 @@ void _usage(ArgParser parser) {
   }
 }
 
+@writesSyncKernelTable
 Future<int> runFushiServerCli(List<String> args) async {
   // 帮助文案建 parser 时就按语言出，所以先定语言（只读配置里的 language 一行）。
   serverLanguage = resolveServerLanguage(
@@ -252,6 +253,7 @@ String _commandLabel(ArgResults command) {
   return names.join(' ');
 }
 
+@writesSyncKernelTable
 Future<int> _dispatch(
   ArgParser parser,
   ArgResults command,
@@ -374,6 +376,7 @@ Future<int> _init(File configFile, ArgResults command) async {
   return 0;
 }
 
+@writesSyncKernelTable
 Future<int> _serve(ServerRuntime rt, {required bool scan, bool? prune}) async {
   final HeadlessHost host = HeadlessHost(
     config: rt.config,
@@ -498,6 +501,7 @@ Future<int> _serve(ServerRuntime rt, {required bool scan, bool? prune}) async {
   return selfUpdated ? kExitSelfUpdated : 0;
 }
 
+@writesSyncKernelTable
 Future<void> _scanInBackground(AdminContext ctx) async {
   try {
     final ScanSummary summary = await ctx.scanLibraries();
@@ -507,6 +511,7 @@ Future<void> _scanInBackground(AdminContext ctx) async {
   }
 }
 
+@writesSyncKernelTable
 Future<int> _scan(ServerRuntime rt, {bool? prune, bool? scrape}) async {
   if (rt.config.libraries.isEmpty) {
     stderr.writeln(

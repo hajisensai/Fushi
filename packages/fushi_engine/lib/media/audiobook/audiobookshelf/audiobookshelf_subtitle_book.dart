@@ -65,6 +65,7 @@ List<RemoteAudioTrack> remoteTracksOf(List<AudiobookshelfTrack> tracks) =>
 ///   `RemoteAudioBinding.subtitleOriginServer(ino)`（取自服务器条目）。
 /// - 绑定写失败时回滚刚落的字幕书与正文 EPUB 再抛，不留下「书架有卡却没有音频来源」
 ///   的半成品（那样的书会被当成普通只有字幕的书，点播放什么也不会发生）。
+@writesSyncKernelTable
 Future<SrtBook> importAudiobookshelfSubtitleBook({
   required FushiDatabase db,
   required SrtBookRepository repo,

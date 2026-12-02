@@ -83,6 +83,7 @@ class _ReaderPageCurlHost implements PageCurlHost {
   }
 
   @override
+  @writesSyncKernelTable
   Future<void> commitTurn({required bool forward}) => _state._paginateStep(
     forward
         ? ReaderNavigationDirection.forward
@@ -90,6 +91,7 @@ class _ReaderPageCurlHost implements PageCurlHost {
   );
 
   @override
+  @writesSyncKernelTable
   Future<void> fallbackTurn({required bool forward}) async {
     final ReaderNavigationDirection direction = forward
         ? ReaderNavigationDirection.forward
@@ -106,6 +108,7 @@ class _ReaderPageCurlHost implements PageCurlHost {
   /// 与 onSwipe 同一个入口 [_paginate]：在飞时进 [_pageTurnQueue] 排队重放
   /// （BUG-2424），卷页开着时排在当前卷页后面再播一页。
   @override
+  @writesSyncKernelTable
   Future<void> swipeTurn({required bool forward}) => _state._paginate(
     forward
         ? ReaderNavigationDirection.forward

@@ -13,6 +13,7 @@ import 'package:fushi/src/ops/op_descriptions_library.dart' show opUndoDisplay;
 ///   经目录落下的每一处写入）；
 /// - 两条 ④ 步操作的撤销按结果里的写入回执：生效连接退回写入前的行，建议删掉；
 ///   用户之后确认 / 否决过的保留（superseded）。
+@writesSyncKernelTable
 List<OpDescription> describeLibraryCurateOps(OpDescribeKit kit) {
   FushiDatabase db() => kit.context.appModel.database;
 

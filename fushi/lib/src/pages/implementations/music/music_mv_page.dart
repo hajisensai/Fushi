@@ -381,6 +381,7 @@ Future<void> openMusicOnlineMvPage({
 ///   走在线 MV 同一条远端起播路径串流，不登记进视频库。
 /// 进入时暂停音乐播放引擎（同一首歌不该两路同时出声）。视频模块关掉时不登记、只提示
 /// ——否则 MV 会进一个用户看不见的库。
+@writesSyncKernelTable
 Future<void> openMusicTrackVideo({
   required BuildContext context,
   required MusicTrackRow track,

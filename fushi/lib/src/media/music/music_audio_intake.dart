@@ -110,6 +110,7 @@ class MusicAudioIntake implements MusicAudioIntakePort {
   final bool Function(String path) _fileExists;
   final bool Function(String path) _dirExists;
 
+  @writesSyncKernelTable
   Future<String?> _registerRemote({
     required SourceLibraryRow videoSource,
     required String rootPath,
@@ -166,6 +167,7 @@ class MusicAudioIntake implements MusicAudioIntakePort {
     return _rescan(fresh);
   }
 
+  @writesSyncKernelTable
   Future<String?> _register({
     required String rootPath,
     required bool recursive,
@@ -194,6 +196,7 @@ class MusicAudioIntake implements MusicAudioIntakePort {
     return (await _db.getMediaSourceById(r.sourceId!))?.lastScanError;
   }
 
+  @writesSyncKernelTable
   Future<String?> _import(String path, {bool recursive = false}) async {
     final MusicFileImporter? injected = _importFile;
     if (injected != null) return injected(path, recursive: recursive);
@@ -207,6 +210,7 @@ class MusicAudioIntake implements MusicAudioIntakePort {
     return summary?.error;
   }
 
+  @writesSyncKernelTable
   Future<String?> _rescan(SourceLibraryRow source) async {
     final MusicSourceRescanner? injected = _rescanSource;
     if (injected != null) return injected(source);
@@ -216,6 +220,7 @@ class MusicAudioIntake implements MusicAudioIntakePort {
     ).scan(source)).error;
   }
 
+  @writesSyncKernelTable
   Future<void> _retire(Set<int> ids) async {
     if (ids.isEmpty) return;
     final MusicSourceRetirer? injected = _retireSources;
@@ -247,6 +252,7 @@ class MusicAudioIntake implements MusicAudioIntakePort {
   /// - [oneShot]：owner 是「导入文件夹（仅此一次）」的临时行，扫完就删：规划出的根改为
   ///   「仅此一次」导入，不登记常驻来源（否则留下 owner 已不存在的孤儿来源）。
   @override
+  @writesSyncKernelTable
   Future<MusicAudioIntakeResult> adoptVideoSourceAudio({
     required SourceLibraryRow owner,
     required List<String> audioPaths,
@@ -265,6 +271,7 @@ class MusicAudioIntake implements MusicAudioIntakePort {
     ),
   );
 
+  @writesSyncKernelTable
   Future<MusicAudioIntakeResult> _adopt({
     required SourceLibraryRow owner,
     required List<String> audioPaths,
@@ -373,6 +380,7 @@ class MusicAudioIntake implements MusicAudioIntakePort {
   /// 来源（每个来源一次）。视频扫描不需要（音乐来源自己的重扫会对账）；旧版存量迁移需要
   /// ——它只在文件已是在库曲目之后才删视频行，覆盖来源可能还没扫到这个文件。
   @override
+  @writesSyncKernelTable
   Future<MusicAudioIntakeResult> adoptRemoteVideoSourceAudio({
     required SourceLibraryRow videoSource,
     required String scanRoot,
@@ -391,6 +399,7 @@ class MusicAudioIntake implements MusicAudioIntakePort {
     ),
   );
 
+  @writesSyncKernelTable
   Future<MusicAudioIntakeResult> _adoptRemote({
     required SourceLibraryRow videoSource,
     required String scanRoot,
@@ -481,6 +490,7 @@ class MusicAudioIntake implements MusicAudioIntakePort {
   /// 文件可能是来源上次扫描之后才放进去的；同一个来源只扫一次。其余逐个「仅此一次」
   /// 导入。不是本地纯音频 / 文件不存在的，原样放进 [MusicAudioIntakeResult.skippedPaths]。
   @override
+  @writesSyncKernelTable
   Future<MusicAudioIntakeResult> importAudioFiles(Iterable<String> paths) =>
       _serial(
         () => _importFiles(paths.toList(), accepts: isAudioOnlyMediaPath),
@@ -491,11 +501,13 @@ class MusicAudioIntake implements MusicAudioIntakePort {
   /// 与 [importAudioFiles] 相同。视频库「加入收听」（拍板台 oo_8_5z6Aw）也走这里：用户明确
   /// 要把视频当 MV 收进曲库，与音乐页入口同口径。
   @override
+  @writesSyncKernelTable
   Future<MusicAudioIntakeResult> importMusicFiles(Iterable<String> paths) =>
       _serial(
         () => _importFiles(paths.toList(), accepts: isMusicLibraryMediaPath),
       );
 
+  @writesSyncKernelTable
   Future<MusicAudioIntakeResult> _importFiles(
     List<String> paths, {
     required bool Function(String path) accepts,

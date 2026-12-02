@@ -565,6 +565,7 @@ class VideoFilenameOrganizeService {
   /// 执行 [plan] 里 ready 的条目。计划的做种核对是 unverified 时必须显式
   /// [allowUnverifiedTorrents]（用户已在提示里选了「仍然改名」），否则抛
   /// [VideoFilenameUnverifiedTorrentsException]、什么都不做。
+  @writesSyncKernelTable
   Future<VideoFilenameOrganizeResult> apply(
     VideoFilenameOrganizePlan plan, {
     bool allowUnverifiedTorrents = false,
@@ -626,6 +627,7 @@ class VideoFilenameOrganizeService {
     );
   }
 
+  @writesSyncKernelTable
   Future<VideoFilenameItemOutcome> _applyItem(
     VideoFilenameItemPlan item,
     TorrentBackend? backend,

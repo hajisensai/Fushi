@@ -5,7 +5,7 @@ import 'package:fushi_engine/media/video/download/downloaded_collection_order.da
 import 'package:fushi_engine/media/collections/collection_asset_reclaim.dart';
 import 'package:fushi_engine/media/collections/library_organize/organize_convergence.dart';
 import 'package:fushi_engine/sync/collection_manifest.dart';
-import 'package:drift/drift.dart' show Table, TableInfo, Value;
+import 'package:drift/drift.dart' show ResultSetImplementation, Value;
 import 'package:fushi_core/fushi_core.dart';
 
 /// 合集同步引擎（多端库联合视图 §2.3 任务4）。
@@ -918,9 +918,10 @@ class CollectionLocalChanges {
 /// bookKey / sourceMetadata 换算书键，但它没有高频写入（阅读进度不在这张表），
 /// 而要按列收窄就得在每次写入后重读全表这三列做比对，代价与重算清单里读它的那一
 /// 步相同，省不下什么。
-List<TableInfo<Table, Object?>> collectionManifestSourceTables(
+@writesSyncKernelTable
+List<ResultSetImplementation<dynamic, dynamic>> collectionManifestSourceTables(
   FushiDatabase db,
-) => <TableInfo<Table, Object?>>[
+) => <ResultSetImplementation<dynamic, dynamic>>[
   db.mediaCollections,
   db.mediaCollectionItems,
   db.collectionMemberTombstones,
@@ -934,12 +935,12 @@ List<TableInfo<Table, Object?>> collectionManifestSourceTables(
 /// 与订阅只贡献「哪些合集由下载管理」（[collectionManifestProjection]）。下载进行中
 /// 租约续期 / 阶段推进 / 进度会频繁写这两张表，但几乎从不改这块投影——缓存对它们
 /// 只在投影真变了时作废（[HostManifestBodyCache] 的 `projection`）。
-List<TableInfo<Table, Object?>> collectionManifestProjectedTables(
-  FushiDatabase db,
-) => <TableInfo<Table, Object?>>[
-  db.videoDownloadJobs,
-  db.videoDownloadSubscriptions,
-];
+List<ResultSetImplementation<dynamic, dynamic>>
+collectionManifestProjectedTables(FushiDatabase db) =>
+    <ResultSetImplementation<dynamic, dynamic>>[
+      db.videoDownloadJobs,
+      db.videoDownloadSubscriptions,
+    ];
 
 /// [collectionManifestProjectedTables] 对清单的全部贡献，编成可比较的字符串：由下载
 /// 管理（按集序排）的合集 id，升序。loader 里只经
@@ -1160,6 +1161,7 @@ Future<CollectionManifest> loadLocalCollectionManifest(FushiDatabase db) async {
 /// [publishedAtMs]（缺省当前墙钟）。不抄合并结果里的发布戳：那是**别的通道**（云文件 /
 /// 对端 host）的首发时刻，早于它进本库的时刻；本机的互联 client 若基线落在两者之间，
 /// 拿早的那个会把没见过的墓碑判成旧闻、成员复活（BUG-3743 后续）。
+@writesSyncKernelTable
 Future<int> applyCollectionLocalChanges(
   FushiDatabase db,
   CollectionLocalChanges changes, {
@@ -1395,6 +1397,7 @@ String _tombRowKey(
 /// 晚于基线才是「新闻」，下一轮同步才会把删除推给对端；早于或同毫秒时墓碑被判成
 /// 旧闻、对端的活副本「重建胜」，败方复活又被并掉，两端永远来回。调用方须持与落盘
 /// 同一把同步状态锁。
+@writesSyncKernelTable
 Future<int> convergeCollectionsAfterSync(
   FushiDatabase db, {
   required int baselineMs,

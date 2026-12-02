@@ -9,6 +9,7 @@ library;
 import 'dart:async';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:fushi_core/fushi_core.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'package:fushi/src/media/discovery/discovery_server_probes.dart'
@@ -60,6 +61,7 @@ class _KavitaServerSettingsSectionState
   int? _cachedBookCount;
   bool _clearingCache = false;
 
+  @writesSyncKernelTable
   KavitaBookService _bookService(AppModel appModel) => KavitaBookService(
     db: appModel.database,
     appModel: appModel,
@@ -67,6 +69,7 @@ class _KavitaServerSettingsSectionState
         .apiForServerId(appModel.prefsRepo.kavitaServers, serverConfigId),
   );
 
+  @writesSyncKernelTable
   Future<void> _countCachedBooks(AppModel appModel) async {
     try {
       final int count = (await _bookService(appModel).cachedBookKeys()).length;
@@ -76,6 +79,7 @@ class _KavitaServerSettingsSectionState
     }
   }
 
+  @writesSyncKernelTable
   Future<void> _clearCachedBooks(AppModel appModel) async {
     setState(() => _clearingCache = true);
     KavitaCacheCleanup? result;
@@ -109,6 +113,7 @@ class _KavitaServerSettingsSectionState
   }
 
   @override
+  @writesSyncKernelTable
   Widget build(BuildContext context) {
     final AppModel appModel = ref.watch(appProvider);
     _appModel = appModel;

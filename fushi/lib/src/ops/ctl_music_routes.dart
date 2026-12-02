@@ -41,6 +41,7 @@ import 'package:fushi/src/pages/implementations/music/music_track_scrape_section
 /// 只给列表——不另写一套 UI 没有的歌单逻辑。
 ///
 /// CLI 侧是 `fushi_cli music …`（`packages/fushi_cli/lib/src/commands/music_commands.dart`）。
+@writesSyncKernelTable
 List<CtlRoute> buildMusicCtlRoutes(OpContext context) => buildMusicCtlRoutesFor(
   database: () => context.appModel.database,
   gates: context.gates,
@@ -217,6 +218,7 @@ class MusicScrapeJobs {
 
 /// 路由表本体：数据库、模块门、播放器、识别入口、来源移除按回调注入，测试不必起
 /// [OpContext]。
+@writesSyncKernelTable
 List<CtlRoute> buildMusicCtlRoutesFor({
   required FushiDatabase Function() database,
   required OpGates gates,

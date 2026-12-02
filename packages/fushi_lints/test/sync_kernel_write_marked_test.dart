@@ -1,3 +1,4 @@
+import 'package:fushi_lints/src/ledger/backup_merge_kernel_tables.dart';
 import 'package:fushi_lints/src/ledger/sync_kernel_write_marked.dart';
 import 'package:fushi_lints/src/rules/sync_kernel_write_marked.dart';
 import 'package:fushi_lints/src/ratchet.dart';
@@ -248,12 +249,212 @@ class Dao extends Db {
 }
 ''', const <ExpectedDiagnostic>[]);
     },
+    // 第 6 次复审：没说是哪张表的 drift 表对象交给写入口、dynamic 接收者调到带标注成员。
+    'unnamedDriftTable_toWriteEntry_reported':
+        (SyncKernelWriteMarkedTest t) async {
+          const String src = '''${_head}import 'package:drift/drift.dart';
+
+Future<void> purge(Db db) async {
+  final TableInfo<Object, dynamic> t = db.allTables.firstWhere((x) => true);
+  await db.delete(t).go();
+}
+''';
+          await t.check(src, <ExpectedDiagnostic>[
+            t.lintAt(src, 't).go', length: 1),
+          ]);
+        },
+    'unnamedDriftTable_narrowedOrForwarded_clean':
+        (SyncKernelWriteMarkedTest t) async {
+          await t.check('''${_head}import 'package:drift/drift.dart';
+
+Future<void> create(Db db) async {
+  for (final TableInfo<Object, Object?> t in <TableInfo<Object, Object?>>[
+    db.epubBooks,
+  ]) {
+    await db.delete(t).go();
+  }
+}
+
+Future<void> wipe(Db db, @writtenTableName TableInfo<Object, Object?> t) =>
+    db.delete(t).go();
+
+Future<void> wipeBooks(Db db) => wipe(db, db.epubBooks);
+
+int count(Db db) =>
+    db.allTables.where((TableInfo<Object, Object?> t) => true).length;
+''', const <ExpectedDiagnostic>[]);
+        },
+    'unnamedDriftTable_toTableNameParameter_reported':
+        (SyncKernelWriteMarkedTest t) async {
+          const String src = '''${_head}import 'package:drift/drift.dart';
+
+Future<void> wipe(Db db, @writtenTableName TableInfo<Object, Object?> t) =>
+    db.delete(t).go();
+
+Future<void> wipeAny(Db db) => wipe(db, db.allTables.first);
+
+@writesSyncKernelTable
+Future<void> wipeLinks(Db db) => wipe(db, db.mediaLinks);
+''';
+          await t.check(src, <ExpectedDiagnostic>[
+            t.lintAt(src, 'db.allTables.first'),
+          ]);
+        },
+    // 表名来自 for-in 遍历的字符串常量清单：逐个取值判。
+    'loopOverConstTableList_expanded': (SyncKernelWriteMarkedTest t) async {
+      const String src =
+          '''${_head}const List<String> _plain = <String>['epub_books', 'srt_books'];
+const List<String> _withKernel = <String>['epub_books', 'media_links'];
+
+class Dao extends Db {
+  Future<void> plain() async {
+    for (final String t in _plain) {
+      await customStatement('DELETE FROM \$t');
+    }
+    for (final String t in <String>['a_table', 'b_table']) {
+      await customStatement('DELETE FROM \$t');
+    }
+  }
+
+  Future<void> kernel() async {
+    for (final String t in _withKernel) {
+      await customStatement('DELETE FROM \$t');
+    }
+  }
+}
+''';
+      await t.check(src, <ExpectedDiagnostic>[
+        t.lintAt(src, "'DELETE FROM \$t'", occurrence: 2),
+      ]);
+    },
+    'loopOverConstTableList_toTableNameParameter': (SyncKernelWriteMarkedTest t) async {
+      const String src =
+          '''${_head}const List<String> _plain = <String>['epub_books', 'srt_books'];
+const List<String> _withKernel = <String>['epub_books', 'media_links'];
+
+class Dao extends Db {
+  Future<void> _wipe(@writtenTableName String table) =>
+      customStatement('DELETE FROM \$table');
+
+  Future<void> plain() async {
+    for (final String t in _plain) {
+      await _wipe(t);
+    }
+  }
+
+  Future<void> kernel() async {
+    for (final String t in _withKernel) {
+      await _wipe(t);
+    }
+  }
+}
+''';
+      await t.check(src, <ExpectedDiagnostic>[
+        t.lintAt(src, 't);', occurrence: 1, length: 1),
+      ]);
+    },
+    // 数据源表清单（缓存失效监听用）：元素类型是只读结果集接口，写入口收不了。
+    'readOnlyResultSetList_clean': (SyncKernelWriteMarkedTest t) async {
+      await t.check('''${_head}import 'package:drift/drift.dart';
+
+List<ResultSetImplementation<Object, Object?>> sources(Db db) =>
+    <ResultSetImplementation<Object, Object?>>[db.mediaLinks, db.epubBooks];
+''', const <ExpectedDiagnostic>[]);
+    },
+    'tableInfoList_reported': (SyncKernelWriteMarkedTest t) async {
+      const String src = '''${_head}import 'package:drift/drift.dart';
+
+List<TableInfo<Object, Object?>> targets(Db db) =>
+    <TableInfo<Object, Object?>>[db.mediaLinks];
+''';
+      await t.check(src, <ExpectedDiagnostic>[
+        t.lintAt(src, 'db.mediaLinks]'.substring(0, 13)),
+      ]);
+    },
+    'dynamicReceiver_markedName_reported': (SyncKernelWriteMarkedTest t) async {
+      const String src =
+          '''${_head}Future<void> f(dynamic db) => db.addToCollection();
+
+Future<void> g(dynamic db) => db.getCollectionItems();
+
+Db? none() => null;
+''';
+      await t.check(src, <ExpectedDiagnostic>[
+        t.lintAt(src, 'db.addToCollection()'),
+      ]);
+    },
     'outOfScope_clean': (SyncKernelWriteMarkedTest t) async {
       final String path = t.writePackageFile('tool/x.dart', '''${_head}
 Future<void> f(Db db) => db.into(db.mediaLinks).go();
 ''');
       await t.assertNoDiagnosticsInFile(path);
     },
+  });
+
+  // 第 6 次复审：fushi_engine / 应用里包一层再写内核表的函数同样要带标注（以前作用域只有
+  // fushi_core，备份合并调这种包装就绕过了 fushi_backup_merge_kernel_tables）。
+  defineRuleTests<SyncKernelWriteMarkedEngineTest>(
+    SyncKernelWriteMarkedEngineTest.new,
+    <String, RuleCase<SyncKernelWriteMarkedEngineTest>>{
+      'engineWrapper_unmarked_reported':
+          (SyncKernelWriteMarkedEngineTest t) async {
+            const String src = '''${_head}class BookSeriesGrouper {
+  BookSeriesGrouper(this._db);
+  final Db _db;
+
+  Future<void> groupAll() => _db.addToCollection();
+}
+''';
+            await t.checkIn(
+              'lib/media/collections/grouper.dart',
+              src,
+              <ExpectedDiagnostic>[
+                t.lintAt(src, 'addToCollection();', length: 15),
+              ],
+            );
+          },
+      'markedWrappers_clean': (SyncKernelWriteMarkedEngineTest t) async {
+        await t.checkIn(
+          'lib/sync/landing.dart',
+          '''${_head}@writesSyncKernelTable
+Future<int> applyCollectionLocalChanges(Db db) async {
+  await db.addToCollection();
+  return 1;
+}
+
+Future<List<int>> loadManifest(Db db) => db.getCollectionItems();
+''',
+          const <ExpectedDiagnostic>[],
+        );
+      },
+    },
+  );
+  defineRuleTests<SyncKernelWriteMarkedAppTest>(
+    SyncKernelWriteMarkedAppTest.new,
+    <String, RuleCase<SyncKernelWriteMarkedAppTest>>{
+      'appHelper_unmarked_reported': (SyncKernelWriteMarkedAppTest t) async {
+        const String src = '''${_head}Future<void> helper(Db db) async {
+  await db.customStatement('DELETE FROM media_links');
+  await db.addToCollection();
+}
+''';
+        await t.checkIn(
+          'lib/src/sync/mut_helper2.dart',
+          src,
+          <ExpectedDiagnostic>[t.lintAt(src, "'DELETE FROM media_links'")],
+        );
+      },
+    },
+  );
+
+  test('作用域与 BackupMergeKernelTables.markedPackages 一一对应', () {
+    final List<String> fromPackages = <String>[
+      for (final String uri in BackupMergeKernelTables.markedPackages)
+        uri == 'package:fushi/'
+            ? 'fushi/lib/'
+            : 'packages/${uri.substring('package:'.length, uri.length - 1)}/lib/',
+    ];
+    expect(SyncKernelWriteMarks.ledger.scope, fromPackages);
   });
 
   test('只豁免动态表名写入（写内核表的声明没有豁免），且每条都写了理由', () {
@@ -271,7 +472,55 @@ class SyncKernelWriteMarkedTest extends FushiRuleTest {
   @override
   void setUp() {
     rule = SyncKernelWriteMarkedRule();
-    newPackage('fushi_core').addFile('lib/fushi_core.dart', r'''
+    newPackage('drift').addFile('lib/drift.dart', _driftStub);
+    newPackage('fushi_core').addFile('lib/fushi_core.dart', _coreStub);
+    super.setUp();
+  }
+
+  /// 把 [src] 写成 fushi_core 数据库目录里的文件再查。
+  Future<void> check(String src, List<ExpectedDiagnostic> expected) =>
+      assertDiagnosticsInFile(writePackageFile(_dao, src), expected);
+}
+
+/// fushi_core 之外、能拿到 `FushiDatabase` 的包里的文件。
+abstract class SyncKernelWriteMarkedOutsideCoreTest extends FushiRuleTest {
+  @override
+  void setUp() {
+    rule = SyncKernelWriteMarkedRule();
+    newPackage('drift').addFile('lib/drift.dart', _driftStub);
+    newPackage('fushi_core').addFile('lib/fushi_core.dart', _coreStub);
+    super.setUp();
+  }
+
+  /// 把 [src] 写成本包内 [inPackage] 的文件再查。
+  Future<void> checkIn(
+    String inPackage,
+    String src,
+    List<ExpectedDiagnostic> expected,
+  ) => assertDiagnosticsInFile(writePackageFile(inPackage, src), expected);
+}
+
+class SyncKernelWriteMarkedEngineTest
+    extends SyncKernelWriteMarkedOutsideCoreTest {
+  @override
+  String get packageDir => 'packages/fushi_engine';
+}
+
+class SyncKernelWriteMarkedAppTest
+    extends SyncKernelWriteMarkedOutsideCoreTest {
+  @override
+  String get packageDir => 'fushi';
+}
+
+const String _driftStub = '''
+abstract class ResultSetImplementation<T, D> {}
+
+abstract class TableInfo<T, D> implements ResultSetImplementation<T, D> {}
+''';
+
+const String _coreStub = r'''
+import 'package:drift/drift.dart';
+
 final class WritesSyncKernelTable {
   const WritesSyncKernelTable();
 }
@@ -290,7 +539,8 @@ class MediaLinks extends Table {
   int get id => 0;
 }
 
-class $MediaLinksTable extends MediaLinks {}
+class $MediaLinksTable extends MediaLinks
+    implements TableInfo<Object, Object?> {}
 
 class MediaLinksCompanion {}
 
@@ -300,7 +550,7 @@ class $TagAssignmentsTable extends TagAssignments {}
 
 class EpubBooks extends Table {}
 
-class $EpubBooksTable extends EpubBooks {}
+class $EpubBooksTable extends EpubBooks implements TableInfo<Object, Object?> {}
 
 class Query {
   Query where(Object filter) => this;
@@ -324,6 +574,11 @@ class Batch {
 }
 
 class Db {
+  List<TableInfo<Object, Object?>> get allTables => throw 0;
+  Query delete(Object table) => Query();
+  @writesSyncKernelTable
+  Future<void> addToCollection() async {}
+  Future<List<int>> getCollectionItems() async => <int>[];
   $MediaLinksTable get mediaLinks => throw 0;
   $TagAssignmentsTable get tagAssignments => throw 0;
   $EpubBooksTable get epubBooks => throw 0;
@@ -336,11 +591,4 @@ class Db {
   Future<T> transaction<T>(Future<T> Function() body) => body();
   Object tableUpdates(TableUpdateQuery query) => 0;
 }
-''');
-    super.setUp();
-  }
-
-  /// 把 [src] 写成 fushi_core 数据库目录里的文件再查。
-  Future<void> check(String src, List<ExpectedDiagnostic> expected) =>
-      assertDiagnosticsInFile(writePackageFile(_dao, src), expected);
-}
+''';

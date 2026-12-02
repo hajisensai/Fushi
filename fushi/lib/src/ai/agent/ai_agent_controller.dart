@@ -304,6 +304,7 @@ class AiAgentController extends ChangeNotifier
   @override
   ValueListenable<int> get sessionsRevision => _sessionsRevision;
 
+  @writesSyncKernelTable
   AiAgentToolbox get toolbox => _toolbox ??= AiAgentToolbox(
     invoker: _invoker ??= buildAppInProcessOpInvoker(
       _opContext,
@@ -327,6 +328,7 @@ class AiAgentController extends ChangeNotifier
   };
 
   /// 交给会话的工具箱：操作目录 + 外部 MCP 工具。
+  @writesSyncKernelTable
   AgentToolbox get _agentToolbox => _sessionToolbox ??= ComposedAgentToolbox(
     toolbox,
     <AgentToolbox>[mcpToolbox],
@@ -376,6 +378,7 @@ class AiAgentController extends ChangeNotifier
   }
 
   /// 没有会话就开一场（[scene] 记进存档，便于操作记录页分组）。
+  @writesSyncKernelTable
   AgentSession ensureSession({String scene = 'general'}) {
     final AgentSession? existing = _session;
     if (existing != null) return existing;
@@ -402,6 +405,7 @@ class AiAgentController extends ChangeNotifier
   /// 这句话就不进对话、不发模型请求；[AgentSendFailedAfterEntry] 与收尾存档失败
   /// 都发生在进了对话之后，仍回 [AiAgentSendFate.entered]，错放进结果并记日志。
   @override
+  @writesSyncKernelTable
   Future<AiAgentSendResult> deliver(
     String text, {
     required AgentUiContext? context,
@@ -501,6 +505,7 @@ class AiAgentController extends ChangeNotifier
 
   /// 续接一场存档对话（「AI 操作记录」页与控制通道 `ai.ask --resume` 也走这里）。
   /// 切走之前先把当前这场存好；切到的就是当前这场时什么都不做。
+  @writesSyncKernelTable
   Future<bool> resume(String sessionId) async {
     final AgentSession? current = _session;
     if (current != null && current.id == sessionId) return true;
@@ -538,6 +543,7 @@ class AiAgentController extends ChangeNotifier
   }
 
   @override
+  @writesSyncKernelTable
   Future<bool> switchToSession(String sessionId) => resume(sessionId);
 
   /// 当前 Profile 的会话，含互联 host 替已配对设备跑的远端会话（BUG-4067：host 端
@@ -628,6 +634,7 @@ class AiAgentController extends ChangeNotifier
     return AiClientAgentLlm(client: client, provider: provider);
   }
 
+  @writesSyncKernelTable
   void _attach(AgentSession session) {
     _live.claim(session.id);
     _session = session;

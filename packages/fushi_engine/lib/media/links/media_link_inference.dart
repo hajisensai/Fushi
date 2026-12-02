@@ -542,6 +542,7 @@ bool? _earlierByYear(MediaLinkSubject a, MediaLinkSubject b) {
 /// §5.4 兜底：[mediaLinkExternalIdsConflict] 两条路径都降为建议；[workOf] 给出时，
 /// 自动路径上 [mediaLinkFusesWorks] 的降为建议（本轮已生效的连接计入分量合并；
 /// [workOf] 返回 null 的端点按单成员作品记账）。
+@writesSyncKernelTable
 Future<MediaLinkInferenceOutcome> applyMediaLinkCandidates({
   required FushiDatabase db,
   required List<MediaLinkCandidate> candidates,

@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:fushi_core/fushi_core.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'package:fushi/i18n/strings.g.dart';
@@ -54,6 +55,7 @@ class WebComicFeature extends WebBrowserFeature {
   void onTabClosed(WebBrowserTab tab) => _scanning.remove(tab.id);
 
   @override
+  @writesSyncKernelTable
   List<WebBrowserAction> actions(BuildContext context, WebBrowserTab tab) {
     final WebComicScanDriver? driver = _scanDriver;
     if (driver == null) return const <WebBrowserAction>[];
@@ -82,6 +84,7 @@ class WebComicFeature extends WebBrowserFeature {
     ];
   }
 
+  @writesSyncKernelTable
   Future<void> _readChapter(
     BuildContext context,
     WebBrowserTab tab,

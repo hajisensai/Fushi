@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:fushi_core/fushi_core.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/models/app_model.dart';
@@ -20,6 +21,7 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_scope.dart';
 /// Runs the popup's AppModel (theme, dictionary popup settings, Anki field
 /// mapping) for the dictionary WebView; everything the panel shows comes from
 /// the stream page through the panel's [channel].
+@writesSyncKernelTable
 Future<void> runGameStreamPanel(MethodChannel channel) async {
   // The relay answers whether it took each message: a lost one fails its
   // request instead of leaving it waiting forever.

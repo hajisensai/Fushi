@@ -2199,6 +2199,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   String? get debugLoadFailureReason => _failed ? _failReason : null;
 
   @override
+  @writesSyncKernelTable
   Future<void> debugLoadRemoteEpisode(int index) => _openRemoteEpisode(
     index,
     startIntent: EpisodeStartIntent.listSelect,
@@ -2206,6 +2207,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   );
 
   @override
+  @writesSyncKernelTable
   void debugHandlePlaybackEnded({
     required int positionMs,
     required int durationMs,
@@ -2245,6 +2247,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   ({String? source, int cueCount})? get debugLastLoadSubtitle =>
       _debugLastLoadSubtitle;
   @override
+  @writesSyncKernelTable
   VideoQuickSettingsHost debugQuickSettingsHost() =>
       _buildVideoQuickSettingsHost();
 
@@ -3240,6 +3243,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   /// controls 首建帧（设 [_videoControlsContext]）可能晚于就绪帧，所以就绪只是「开闸」，
   /// 真正的尝试由 context 赋值点（[_captureVideoControlsContext]）与失败 / 缺失态渲染
   /// 事件驱动，不再逐帧轮询（video-36e，见 [_scheduleInitialFullscreenIfNeeded]）。
+  @writesSyncKernelTable
   late final VideoInitialFullscreenGate _initialFullscreen =
       VideoInitialFullscreenGate(
         schedulePostFrame: (void Function() callback) => WidgetsBinding.instance
@@ -4470,6 +4474,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   }
 
   @override
+  @writesSyncKernelTable
   void initState() {
     super.initState();
     // 诊断时间轴（2026-09-22，用户：分析视频为什么卡顿 / 查词为什么卡）。探针自己判
@@ -4866,6 +4871,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   /// → 单圈，不会接力出第二个缓冲圈）。若始终不就绪（解码异常机型 / 纯音频容器 /
   /// 缓冲久拖），[_firstFramePromoteTimer] 兜底超时仍切给 media_kit，绝不无限转圈。
   /// 幂等：重复武装先撤销旧监听/定时器。
+  @writesSyncKernelTable
   void _armFirstFramePromotion(VideoPlayerController controller) {
     _firstFramePromoteTimer?.cancel();
     controller.removeListener(_promoteVideoReadyOnFirstFrame);
@@ -4890,6 +4896,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   /// 弱网下首个分片握手拖过宽限是正常的；直播流更是 duration 恒 0、只能等 position
   /// 推进才证明活着。对它们维持旧行为（到点 promote，交给 media_kit 自己的缓冲圈继续
   /// 等），否则就是拿一条 15 秒的硬线把本来能播的流判死——那是行为倒退。
+  @writesSyncKernelTable
   void _promoteVideoReadyOrDiagnose(VideoPlayerController controller) {
     if (!mounted) return;
     if (controller.mediaOpened) {
@@ -4955,6 +4962,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
 
   /// 网络流的「压根没打开」判定（见 [_kNetworkMediaOpenGraceMs]）。判失败后保留首帧
   /// 监听：媒体若之后才真打开，[_promoteVideoReadyOnFirstFrame] 会把失败态自愈掉。
+  @writesSyncKernelTable
   void _armNetworkOpenDiagnosis(VideoPlayerController controller) {
     _networkOpenDiagnoseTimer?.cancel();
     _networkOpenDiagnoseTimer = Timer(
@@ -4997,6 +5005,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   }
 
   /// [VideoPlayerController] 宽高流回调：首帧解码出画后即提升可见态。
+  @writesSyncKernelTable
   void _promoteVideoReadyOnFirstFrame() {
     // BUG-2441 自愈：[_promoteVideoReadyOrDiagnose] 的超时判失败之后，媒体仍可能真的
     // 打开（慢得离谱的盘 / 冷启动 / 原生侧迟到就绪）。此时必须把失败态收回去——否则
@@ -5025,6 +5034,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
 
   /// 把 [_videoReadyToShow] 翻真（挂载 [Video]），并撤销首帧监听 + 兜底定时器。
   /// 一次性：已就绪则空转。首帧监听 / 兜底定时器 / 快路径三处都汇聚到此。
+  @writesSyncKernelTable
   void _promoteVideoReady() {
     if (_videoReadyToShow) return;
     _firstFramePromoteTimer?.cancel();
@@ -5059,6 +5069,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   /// 合集成员查询抛、着色器 / 脚本目录枚举抛……）：此前这里 `rethrow` 进无人 await 的
   /// future，页面既不进失败态也没有重试入口，只剩永久转圈（BUG-4980）。统一收口成失败态
   /// + 原因，并撤掉首开时登记、还没交给 [_controller] 的在途控制器（否则它一直活到退页）。
+  @writesSyncKernelTable
   Future<void> _init() async {
     // 本页的一程起播从这里开始（首开与失败后的重试都经这里）：上一程还在途的任务
     // 全部作废，本集状态换新。这一程沿调用链一路传到 [_applyLoad]，中途每个 await 之后
@@ -5099,6 +5110,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     }
   }
 
+  @writesSyncKernelTable
   Future<void> _initVideo(VideoEpisodeSession session) async {
     // TODO-1063: 视频毕业为常驻媒体类型后，配置方案的「媒体类型绑定」也支持
     // 绑定 profile 到 'video'。打开视频即解析并应用绑定的 profile（与阅读器
@@ -5440,6 +5452,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
 
   /// 流式原盘会话：没有本机库行，用一条只作身份的伪行走原盘会话的同一条加载路径
   /// （BD-J 运行时检查、开盘、会话外壳），设备串交给 libmpv。
+  @writesSyncKernelTable
   Future<void> _initRemoteDisc(VideoEpisodeSession session) async {
     final RemoteDiscMenuSource source = widget.remoteDisc!;
     _bookRow = VideoBookRow(
@@ -5490,6 +5503,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     );
   }
 
+  @writesSyncKernelTable
   Future<void> _initRemote() async {
     // 客户端合集连播：有序成员列表（>1 才成合集）。起播成员 = 首页点的那个（widget.remoteInfo，
     // 其下标 = initialEpisodeIndex）。
@@ -5621,6 +5635,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   /// 远端换集 / 起播（TODO-885）：开播选集列表第 [index] 集的新一程。旧一程按 [exit]
   /// 用它自己的身份收尾（[VideoEpisodeSlot.open]：释放流 → 落断点 → 上报停止），再向
   /// 来源取流起播（[_loadRemoteStream]）。同一集重载走 [_reloadRemoteEpisode]，不经这里。
+  @writesSyncKernelTable
   Future<void> _openRemoteEpisode(
     int index, {
     required EpisodeStartIntent startIntent,
@@ -5665,6 +5680,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   /// 在 [seq] 这一程里向来源取流、下字幕、起播（换集与同一集重载共用），复用
   /// [_applyLoad]。慢路径（下字幕）期间这一程被取代就放弃应用。这一程的本集状态只经
   /// `seq.state` 读写。
+  @writesSyncKernelTable
   Future<void> _loadRemoteStream(
     VideoEpisodeSession seq, {
     required EpisodeStartIntent startIntent,
@@ -6613,6 +6629,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   /// （HBK-AUDIT-005）。[from] 是调用方在**发起时**（它自己的第一个 await 之前）捕获的
   /// 那一程；次序与每个异步边界的复核在 [VideoEpisodeSlot.reload]。返回本程是否收尾
   /// 成功（false = 页面没了或已被换集接管）。
+  @writesSyncKernelTable
   Future<bool> _reloadRemoteEpisode(
     VideoEpisodeSession from, {
     required int positionMs,
@@ -6655,6 +6672,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   /// > 内封轨自动加载。
   /// 本地单视频起播。[session] 是起播入口（[_init] / [_relinkMissingResource]）开的那一
   /// 程：每个 await 之后问它还是不是当前，作废了就停，绝不读「当前一程」顶替。
+  @writesSyncKernelTable
   Future<void> _loadSingle(
     VideoBookRow row,
     VideoEpisodeSession session,
@@ -7228,6 +7246,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     return const <String, String>{};
   }
 
+  @writesSyncKernelTable
   Future<void> _applyLoad({
     // 这次载入属于哪一程起播：起播入口传自己开的那一程（[VideoEpisodeSlot.open]），
     // 同一集内的重载（切画质档 / 回退线路）传当前一程。
@@ -7926,6 +7945,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   /// 「删除」是次要、且本身再过一道 [video_delete_confirm] 二次确认；③播放列表
   /// （多集）单集缺失不提供删除（删除粒度只有整张 video book，删一整部太重），
   /// 只给「重新导入 / 取消」。
+  @writesSyncKernelTable
   Future<void> _promptMissingResource(String title) async {
     final VideoBookRow? row = _missingRow;
     // 仅单视频条目（非播放列表、非远端）提供「删除条目」；缺 row 也不提供删除。
@@ -7979,6 +7999,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   ///   等既有状态。这正是用户对「重新导入」的预期（重新指定这个视频的文件）。
   /// - **播放列表 / 其它**：打开与视频库共用的 [VideoImportDialog] 走真实导入流程，
   ///   导入成功后退回视频库（库内出现新条目）。至少是可见的真实动作，不再空转。
+  @writesSyncKernelTable
   Future<void> _reimportMissingResource(VideoBookRow? row) async {
     if (row != null && !_isPlaylist && !_isRemote) {
       await _relinkMissingResource(row);
@@ -8008,6 +8029,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   /// 路径过一阵又会失效（反馈 HfXM-ECaE8）。
   ///
   /// 只处理单视频（非播放列表、非远端）；调用点已用 canDelete 判据门控。
+  @writesSyncKernelTable
   Future<void> _relinkMissingResource(VideoBookRow row) async {
     final PickedFilePath? picked;
     try {
@@ -8061,6 +8083,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
 
   /// 缺失态删除：二次确认后复用 repository 的完整删除 operation，DB 行、app-owned
   /// 资产回收与压缩处在同一维护门边界内；删完退回视频库。
+  @writesSyncKernelTable
   Future<void> _confirmMissingResourceDelete(VideoBookRow row) async {
     final NavigatorState nav = Navigator.of(context);
     final bool? confirmed = await showAppDialog<bool>(
@@ -8440,6 +8463,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   final PlaybackRouteMark _playbackRouteMark = PlaybackRouteMark();
 
   @override
+  @writesSyncKernelTable
   void dispose() {
     // 先停帧探针：它会把残留的最后一窗打掉。退页前那一秒往往正是要看的那一窗（卡死
     // / 黑闪就发生在退出之前），丢掉它等于丢掉现场。必须排在任何拆页步骤之前。
@@ -10165,6 +10189,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   ///
   /// 「上一句字幕」在所有输入上同一语义（恒跳句，反馈 yNNhNgXm_M 删掉了键盘 Ctrl+←
   /// 「太远退 3 秒」的特例，BUG-3339 的手柄 / 键盘分叉也随之消失）。
+  @writesSyncKernelTable
   VideoPlayerShortcutActions _buildVideoShortcutActions(
     VideoPlayerController controller,
   ) {
@@ -10460,6 +10485,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   /// 返回 true（消费该键、抑制 [GamepadService] 的 A=激活 / B=全局返回 / dpad=移焦
   /// 兜底）；未绑定返回 false，交回 [GamepadService] 的通用兜底（焦点移动等）。
   /// 执行体与键盘快捷键共用 [_buildVideoShortcutActions]，行为完全一致。
+  @writesSyncKernelTable
   bool _handleVideoGamepadButton(GamepadButton button) {
     // BUG-1453：Steam Input 等桌面映射可把一次手柄按键同时合成鼠标右键。先记录
     // 真实手柄边沿，让右键菜单入口把同源 secondary tap 去重；动作是否绑定不影响
@@ -10566,6 +10592,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   /// 到本页最外层的 [Focus]（[canRequestFocus] 为 false、不参与遍历、不夺焦，只旁观
   /// 冒泡）；仅当事件确实来自控制器类设备（[GamepadButton.fromKeyEvent] 非空）才接管，
   /// 其余键（普通键盘键、方向键光标编辑等）一律放行不消费，交回既有解析路径。
+  @writesSyncKernelTable
   KeyEventResult _handleVideoGamepadNativeKey(FocusNode node, KeyEvent event) {
     final GamepadButton? button = GamepadButton.fromKeyEvent(event);
     if (button == null) return KeyEventResult.ignored;
@@ -10668,6 +10695,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   /// 时由 [DictionaryPopupLayer] 自己的 Listener 折出 token 回传
   /// （[dictionaryPopupForwardedActions] → [onDictionaryPopupInputToken]）。那条路读的是
   /// `bindingsFor` / `resolveMouse`，与本入口共用同一份绑定，但不经过这里。
+  @writesSyncKernelTable
   void _handleVideoPointerDown(PointerDownEvent event) {
     if (_discLearningBlocked) return;
     final ShortcutAction? action = resolveMouseBindingAction(
@@ -10703,6 +10731,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   }
 
   /// 鼠标绑定的视频动作执行体（按下与按住连发共用）。返回本次是否真的执行了。
+  @writesSyncKernelTable
   bool _runVideoMouseAction(ShortcutAction action) {
     final VideoPlayerController? controller = _controller;
     if (controller == null) return false;
@@ -10728,6 +10757,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   /// 判据全在纯函数 [resolveVideoKeyboardShortcut] 里（可单测）；本方法只负责取页面
   /// 态、按判决执行。执行体与手柄通道共用 [videoActionCallbacks]，所以两条通道命中
   /// 同一动作时行为逐字一致（含 [_runWhenImmersiveAllowsShortcuts] 沉浸锁门控）。
+  @writesSyncKernelTable
   bool _handleVideoKeyboardShortcut(KeyEvent event) {
     final VideoPlayerController? controller = _controller;
     final VideoKeyboardResolution resolution = resolveVideoKeyboardShortcut(
@@ -10797,6 +10827,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   /// TODO-1342：把整页子树包进手柄输入层。外层 [Actions] 接桌面轮询派发的
   /// [GamepadButtonIntent]；内层 [Focus] 只旁观 Android 原生手柄按键的冒泡（不夺焦、
   /// 不参与焦点遍历，故不干扰 [_videoFocusNode] 的键盘持焦与既有 [autofocus] 时序）。
+  @writesSyncKernelTable
   Widget _wrapVideoGamepadControls(Widget child) {
     return Actions(
       actions: <Type, Action<Intent>>{
@@ -10895,6 +10926,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     ];
   }
 
+  @writesSyncKernelTable
   List<VideoBarEntry> _bottomSlotButtons(
     VideoControlSlot slot,
     VideoPlayerController controller, {
@@ -10966,6 +10998,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   /// 一个控件在 [VideoControlBar] 里的条目：收起优先级 / 成对组来自
   /// [videoControlItemBarPriority] / [videoControlItemBarHideGroup]，收进「⋯」后
   /// 菜单那一行与按钮本身走同一个执行体。
+  @writesSyncKernelTable
   VideoBarEntry _videoBarEntry(
     VideoControlItem item,
     VideoPlayerController controller, {
@@ -10996,6 +11029,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   /// 被收进「⋯」的控件在菜单里的那一行。音量的按钮是浮层锚点，菜单里没有可锚定的
   /// 按钮，所以菜单项就是「静音 / 取消静音」（与它的 tooltip 一致）；倍速传 null 锚点，
   /// [_showSpeedMenu] 会退回侧栏面板。其余一律交 [_activateVideoControlItem]。
+  @writesSyncKernelTable
   VideoBarMenuAction _videoBarMenuAction(
     VideoControlItem item,
     VideoPlayerController controller, {
@@ -11295,6 +11329,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     }
   }
 
+  @writesSyncKernelTable
   Widget _topBarTitle() {
     final VideoControlSlot? slot = _topBarTitleSlot();
     if (slot == null) {
@@ -11325,6 +11360,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     );
   }
 
+  @writesSyncKernelTable
   Widget _topBarTitleText({required AlignmentGeometry alignment}) {
     if (_m3eChrome) return _m3eTopBarTitle(alignment: alignment);
     // 标题不在玻璃里：Apple 控制条显隐时跟玻璃同一条进度淡（[FushiGlassPresenceFade]）。
@@ -11354,6 +11390,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   ///
   /// 集序随 [_titleNotifier] 一起重建：换集时标题推送在前，全屏路由（主题快照）里
   /// 也能跟上（BUG-120 同一条路）。
+  @writesSyncKernelTable
   Widget _m3eTopBarTitle({required AlignmentGeometry alignment}) {
     final TextAlign textAlign = alignment == AlignmentDirectional.centerEnd
         ? TextAlign.end
@@ -11474,6 +11511,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   }
 
   /// 并进标题胶囊的返回键（与左上组里的返回键同一执行体）；不合并时为 null。
+  @writesSyncKernelTable
   Widget? _m3eMergedBackButton() {
     final VideoPlayerController? controller = _controller;
     if (controller == null || !_m3eBackMergedIntoTitle(_controlLayout)) {
@@ -11493,6 +11531,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     );
   }
 
+  @writesSyncKernelTable
   Widget _buildBottomSlotButton(
     VideoControlItem item,
     VideoPlayerController controller, {
@@ -11696,6 +11735,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     );
   }
 
+  @writesSyncKernelTable
   Widget _plainSlotButton(
     VideoControlItem item,
     VideoPlayerController controller, {
@@ -11852,6 +11892,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   /// 独立的「↶ / ↷」按钮胶囊（[_videoJumpHistoryTopBarGroup]），「⋯」里有历史时多
   /// 一行「跳转记录」。两者随历史 / 自动隐藏 / 小窗 / 沉浸锁变化，全屏路由不随页面
   /// setState 重建，所以这一段包一层 [ListenableBuilder]。
+  @writesSyncKernelTable
   Widget _topBarSlotGroup(
     VideoControlSlot slot,
     VideoPlayerController controller, {
@@ -12258,6 +12299,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   /// keys go through the legacy dispatcher; transport / nav keys call the same
   /// page methods the media_kit chrome uses, so behaviour is identical wherever
   /// the user places the button.
+  @writesSyncKernelTable
   void _activateVideoControlItem(
     VideoControlItem item,
     VideoPlayerController controller, {
@@ -12462,6 +12504,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   /// 是同一个收起域。放得下时 play 照旧钉正中；放不下时先把 ±Ns 退成纯图标，再按
   /// [videoControlItemBarPriority] 把最不要紧的收进右端「⋯」。旧实现给三区各套
   /// `FittedBox(scaleDown)`，窄窗时整排传输键缩成米粒大，点击区远小于 48dp。
+  @writesSyncKernelTable
   Widget _centeredBottomControlBar(
     VideoPlayerController controller, {
     required bool desktop,
@@ -12548,6 +12591,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   /// 挂在 [slot] 那条栏尾：默认精简布局把不常用的按钮移出播放器，但动作仍一键可达；
   /// 用户在布局编辑器里把按钮拖回某个槽位，它就离开菜单、回到栏上。
   /// 标题 / 返回 / 播放 / 时间 / 音量不进菜单（钉死项或另有入口）。
+  @writesSyncKernelTable
   List<VideoBarEntry> _foldedBarEntries(
     VideoControlLayout layout,
     VideoPlayerController controller, {
@@ -12982,6 +13026,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   /// controller 侧 [VideoPlayerController.setDelayMs] 已立即重算当前 cue + notify）+
   /// 持久化到 VideoBook.delayMs（换集复用、跨重启保留）+ 刷新面板显示 + 左上角 OSD
   /// 即时反馈（BUG-373：与调速 [Icons.speed] 同范式，让快速设置面板外也看得到调整生效）。
+  @writesSyncKernelTable
   Future<void> _setDelayMs(int delayMs) async {
     final int clamped = delayMs.clamp(
       -kVideoSubtitleDelayLimitMs,
@@ -13061,6 +13106,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   /// 「重置为跟随」在合集内**两层都清**（系列级 + 本集 per-book）：决议是
   /// `系列级 ?? per-book`，只清系列级会让本集在单集时代留下的旧独立值复活——
   /// 「跟随」的语义是两层皆 null，一次写干净，不留特例。
+  @writesSyncKernelTable
   Future<void> _setSecondaryDelayMs(int? delayMs) async {
     final int? clamped = delayMs?.clamp(-600000, 600000);
     if (clamped == _secondaryDelayMs) return;
@@ -13802,6 +13848,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   /// 能力槽——把页面权威值 getter 与既有回调（[_setDelayMs] / [_setSpeed] /
   /// [_persistSubtitleStyle] 等，均即时生效 + 持久化 + 实时预览）接进去。关闭后把
   /// 键盘焦点还给 Video（覆盖层夺焦后不会自动归还），恢复空格等快捷键。
+  @writesSyncKernelTable
   Widget _buildVideoQuickSettingsSheet({
     List<settings_dest.VideoGroup> groups =
         VideoQuickSettingsSheet.settingsGroups,
@@ -13833,6 +13880,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   }
 
   /// 播放页能力槽：schema 投影的视频项经它读页面状态 / 走页面回调实时应用。
+  @writesSyncKernelTable
   VideoQuickSettingsHost _buildVideoQuickSettingsHost() {
     return VideoQuickSettingsHost(
       uiScale: _videoUiScale,
@@ -14107,6 +14155,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   Completer<void>? _graphicSubtitleOcrCancel;
 
   @override
+  @writesSyncKernelTable
   Widget build(BuildContext context) {
     final VideoPlayerController? controller = _controller;
     final VideoController? videoController = controller?.videoController;
@@ -14183,6 +14232,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     return videoShown ? fushiTitleBarColorsOn(Colors.black) : null;
   }
 
+  @writesSyncKernelTable
   Widget _buildScaffold(
     VideoPlayerController? controller,
     VideoController? videoController,
@@ -14305,6 +14355,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   /// 手柄 B 也一直通。这颗按钮补的是**可发现性**，不是可达性。
   /// 与失败态 [_buildFailedBody]、加载态 [_buildLoadingBody] 的退出走同一条
   /// [_handleBackOrExit]（同样会 flush 播放位置、清浮层栈）。
+  @writesSyncKernelTable
   Widget _buildMissingResourceBody(ColorScheme cs) {
     final VideoBookRow? row = _missingRow;
     final bool canDelete = row != null && !_isPlaylist && !_isRemote;
@@ -14502,6 +14553,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
 
   /// 加载失败态「重试」：清失败标记后从头重跑 [_init]（本地重读 row、流媒体重解析
   /// getManifest——临时流 URL 过期也会自愈）。与首次打开同一路径，覆盖所有失败点。
+  @writesSyncKernelTable
   void _retryLoad() {
     if (!mounted) return;
     setState(() {
@@ -14531,6 +14583,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   /// 加载失败态正文（替代旧的「一个居中红叹号、无任何说明」）。图标 + 标题 + 具体
   /// 原因（[_failReason]，缺省回退通用文案）+ 「重试 / 返回」按钮，让用户知道为何失败、
   /// 能一键重试或退出，不再对着孤零零的叹号发懵。
+  @writesSyncKernelTable
   Widget _buildFailedBody(ColorScheme cs) {
     final String title =
         _titleNotifier.value ??
@@ -14648,6 +14701,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     _chromeVideoPointers.remove(event.pointer);
   }
 
+  @writesSyncKernelTable
   void _handleVideoPointerUp(PointerUpEvent event) {
     if (_discLearningBlocked) return;
     // BUG-2403：这次抬起的是不是非主键。账在按下侧记（[_recordVideoPointerButton]），
@@ -14892,6 +14946,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   /// 空间沿真实渲染变换链一路映射到 **Overlay 盒子** 坐标系——其间的 FittedBox 缩放被
   /// render transform 链自动吸收，对任意 scale（含自动模式）都自洽、无残差；缩放=1 时
   /// `ancestor` 变换为单位阵，与原行为逐像素等价（向后兼容）。
+  @writesSyncKernelTable
   void _handleSecondaryTap(Offset globalPosition) {
     if (!_isDesktopVideoControls) return;
     if (!_immersiveAllowsFullControls) return;
@@ -14917,6 +14972,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   /// 在 secondary tap / gamepad 双投递去重后，同步解析当前 controls 几何并打开菜单。
   /// 延迟窗口之后才读取 [BuildContext]，全屏切换或退页时会自然读到最新 context / null，
   /// 也不让任何 context 跨 async gap 生存。
+  @writesSyncKernelTable
   void _showVideoContextMenu(Offset globalPosition) {
     final VideoPlayerController? controller = _controller;
     final BuildContext? ctx = _videoControlsContext;
@@ -14968,6 +15024,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   /// （`ShortcutAction.videoToggleShaderCompare`，见 video_player_shortcuts.dart）与设置页
   /// 进入。[_toggleShaderCompare] 方法与 `C` 接线保留，只删右键这一项；右键不再依赖
   /// 「是否启用着色器」的判定（原 `_hasShadersEnabled` getter 随该项一并移除）。
+  @writesSyncKernelTable
   List<PopupMenuEntry<VoidCallback>> _buildVideoContextMenuItems(
     VideoPlayerController controller,
   ) {

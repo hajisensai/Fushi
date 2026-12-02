@@ -481,7 +481,7 @@ class BackupRestoreService {
 
   static Future<void> _insertDeviceLocalTableFromBak(
     FushiDatabase db,
-    String table,
+    @writtenTableName String table,
   ) async {
     switch (table) {
       case 'video_download_jobs':
@@ -661,7 +661,7 @@ class BackupRestoreService {
   static Future<void> _copyTableByColumnNames(
     FushiDatabase db, {
     required String schema,
-    required String table,
+    @writtenTableName required String table,
     String? where,
   }) async {
     final List<QueryRow> targetRows = await db
@@ -919,6 +919,7 @@ class BackupRestoreService {
   ///   pre-restore.bak (both at current schema → column-aligned, FK-safe). The
   ///   sidecar + bak written before the overwrite are a crash-recovery net so
   ///   [recoverPendingRestore] can finish the restore if this crashes mid-way.
+  @writesSyncKernelTable
   static Future<void> restoreBackup({
     required String dbDirectory,
     required String zipPath,
@@ -1751,6 +1752,7 @@ class BackupRestoreService {
   ///
   /// 调用方须先关掉 app 的数据库连接（与 [mergeRestoreBackup] 同一遮罩协议），
   /// 完成后重启。快照文件保留不删（存储页可删），重复执行幂等。
+  @writesSyncKernelTable
   static Future<void> mergeFromOverwriteSnapshot({
     required String dbDirectory,
   }) async {
@@ -1863,6 +1865,7 @@ class BackupRestoreService {
   /// 复习（G11-4）：主库合并提交之后，把备份的复习数据逐份落进本机新代库（[mergeSrsIntoLocal]）。并入另一个复习库、
   /// 记下新的旧 profile 标识 / 设备公钥要用户确认：[srsConfirmed] 为假时这样的那一份不落、本机不动，回包里记成
   /// [SrsBackupMergeAction.declined]。本机复习库状态不对时在动任何文件之前抛 [SrsRestoreBlockedException]。
+  @writesSyncKernelTable
   static Future<List<SrsBackupMergeResult>> mergeRestoreBackup({
     required String dbDirectory,
     required String zipPath,

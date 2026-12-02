@@ -170,6 +170,7 @@ class OnlineLibraryApplier {
   final String Function() _novelPendingText;
 
   /// [manifests] 里 [ownDeviceId] 的那份（本机自己上次发布的）不并。
+  @writesSyncKernelTable
   Future<OnlineLibraryApplyResult> apply(
     Iterable<OnlineLibraryManifest> manifests, {
     required String ownDeviceId,
@@ -323,6 +324,7 @@ class OnlineLibraryApplier {
     return decoded;
   }
 
+  @writesSyncKernelTable
   Future<bool> _createManga(OnlineLibraryItem item) async {
     final Map<String, Object?> payload = _payloadOf(item);
     final Object? rawEntry = payload['entry'];
@@ -367,6 +369,7 @@ class OnlineLibraryApplier {
     return true;
   }
 
+  @writesSyncKernelTable
   Future<bool> _createNovel(OnlineLibraryItem item) async {
     final Map<String, Object?> payload = _payloadOf(item);
     final Object? rawDescriptor = payload['descriptor'];
@@ -423,6 +426,7 @@ class OnlineLibraryApplier {
 
   /// 返回本次是否真新建了视频行：入口按外部 uid 认身份，已在库的行原样复用（不覆盖
   /// 标题 / 路径 / spec），复用时不算变更、也不补封面。
+  @writesSyncKernelTable
   Future<bool> _createVideo(
     OnlineLibraryItem item,
     List<Future<void> Function()> followUps,
@@ -561,6 +565,7 @@ class AppOnlineLibraryParticipant implements OnlineLibraryParticipant {
       );
 
   @override
+  @writesSyncKernelTable
   Future<int> applyOnlineLibraryManifests(
     List<OnlineLibraryManifest> manifests,
   ) async {

@@ -137,6 +137,7 @@ class MusicDlsiteScraper {
 
   /// 取（或重取）一张专辑的 DLsite 资料并落库。认不出编号返回 null；网络 / 结构错误
   /// 抛 [DlsiteException]（调用方提示）。
+  @writesSyncKernelTable
   Future<MusicDlsiteAlbumInfo?> scrapeAlbum(String albumUid) async {
     final FushiDatabase? db = _database();
     if (db == null) return null;
@@ -150,6 +151,7 @@ class MusicDlsiteScraper {
     return _scrape(db, album, tracks, id);
   }
 
+  @writesSyncKernelTable
   Future<MusicDlsiteAlbumInfo> _scrape(
     FushiDatabase db,
     MusicAlbumRow album,
@@ -194,6 +196,7 @@ class MusicDlsiteScraper {
 
   /// 把作品资料落到一张专辑上：先按分级标 NSFW，再补封面（先标后补，补上的 R-18
   /// 主图一出现就是模糊的）。
+  @writesSyncKernelTable
   Future<void> _applyToAlbum(
     FushiDatabase db,
     MusicAlbumRow album,
@@ -215,6 +218,7 @@ class MusicDlsiteScraper {
   /// 时标上。用户取消过（或别的设备同步来取消）就尊重用户，重取资料不再标回去。
   /// 「没动过才标」在库里一条语句判定并写入，与并发落库的取消之间没有空档
   /// （HBK-AUDIT-216）。
+  @writesSyncKernelTable
   Future<void> _markAdultByDefault(FushiDatabase db, String albumUid) => db
       .markMediaNsfwIfUndecided(TagHostKind.musicAlbum, albumUid, at: _clock());
 
@@ -282,6 +286,7 @@ class MusicDlsiteScraper {
   /// 分两趟：第一趟只读（认编号、查缓存），不下载不写库；第二趟逐项落地，**每一项
   /// （缓存命中的专辑、要联网取的作品、同作品的其余专辑）开始前都查 [cancelled]**——
   /// 取消后不再有任何下载、改元数据或写 NSFW（HBK-AUDIT-229）。
+  @writesSyncKernelTable
   Future<MusicDlsiteLibraryReport> scrapeLibrary({
     bool Function()? cancelled,
   }) async {

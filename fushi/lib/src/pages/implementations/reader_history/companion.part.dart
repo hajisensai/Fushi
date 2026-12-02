@@ -14,6 +14,7 @@ extension _ShelfCompanion on _ReaderFushiHistoryPageState {
   static const String _collectionPrefix = 'reader-shelf-collection-';
   static const String _heroId = 'reader-shelf-continue-hero';
 
+  @writesSyncKernelTable
   LibraryCompanionHook _createShelfCompanion() => LibraryCompanionHook(
     library: _mangaOnly
         ? CompanionLibraryKind.manga
@@ -47,6 +48,7 @@ extension _ShelfCompanion on _ReaderFushiHistoryPageState {
 
   /// Runs [menu] (a card's long-press menu) with its card highlighted on
   /// the companion while the menu is open.
+  @writesSyncKernelTable
   Future<void> _companionPressed(
     FushiFocusId id,
     Future<void> Function() menu,
@@ -61,6 +63,7 @@ extension _ShelfCompanion on _ReaderFushiHistoryPageState {
     }
   }
 
+  @writesSyncKernelTable
   CompanionLibraryMainSnapshot _shelfCompanionSnapshot() =>
       CompanionLibraryMainSnapshot(
         highlighted: _shelfCompanionHighlight()?.item,
@@ -79,6 +82,7 @@ extension _ShelfCompanion on _ReaderFushiHistoryPageState {
         ),
       );
 
+  @writesSyncKernelTable
   LibraryCompanionHighlight? _shelfCompanionHighlight() {
     final FushiFocusController? focus = FushiFocusRoot.maybeControllerOf(
       context,
@@ -106,6 +110,7 @@ extension _ShelfCompanion on _ReaderFushiHistoryPageState {
     );
   }
 
+  @writesSyncKernelTable
   LibraryCompanionHighlight? _shelfHighlightFor(String? id) {
     if (id == null) return null;
     if (id == _heroId) {

@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:fushi_core/fushi_core.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fushi/i18n/strings.g.dart';
@@ -37,6 +38,7 @@ class RecommendedPackDownloadMiniBar extends ConsumerWidget {
   const RecommendedPackDownloadMiniBar({super.key});
 
   @override
+  @writesSyncKernelTable
   Widget build(BuildContext context, WidgetRef ref) {
     final AppModel appModel = ref.watch(appProvider);
     final RecommendedPackDownloadController controller =

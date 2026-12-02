@@ -1,6 +1,7 @@
 import 'dart:io';
 
-import 'package:fushi_core/fushi_core.dart' show ItemScrapeMetaRow;
+import 'package:fushi_core/fushi_core.dart'
+    show ItemScrapeMetaRow, writesSyncKernelTable;
 import 'package:fushi_engine/media/item_scrape/item_scrape_store.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/media/media_item.dart';
@@ -109,6 +110,7 @@ class _MediaItemEditDialogPageState
   }
 
   @override
+  @writesSyncKernelTable
   Widget build(BuildContext context) {
     if (_defaultImageProvider == null) {
       String? overrideTitle = mediaSource.getOverrideTitleFromMediaItem(
@@ -141,6 +143,7 @@ class _MediaItemEditDialogPageState
     return Text(mediaSource.getDisplayTitleFromMediaItem(widget.item));
   }
 
+  @writesSyncKernelTable
   Widget buildContent() {
     return ClipRect(
       child: Column(

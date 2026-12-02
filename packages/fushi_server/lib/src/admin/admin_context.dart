@@ -70,6 +70,7 @@ class AdminContext {
 
   bool get scanning => _scanInFlight != null;
 
+  @writesSyncKernelTable
   Future<ScanSummary> scanLibraries({bool? prune}) {
     final Future<ScanSummary>? running = _scanInFlight;
     if (running != null) return running;

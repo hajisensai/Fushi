@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_web_core/fushi_web_core.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -133,6 +134,7 @@ class WebBrowserReaderModeFeature extends WebBrowserFeature {
     }
   }
 
+  @writesSyncKernelTable
   Future<void> _save(BuildContext context, WebBrowserTab tab) async {
     final _ReaderModeState? state = _states[tab.id];
     final InAppWebViewController? controller = tab.controller;
@@ -147,6 +149,7 @@ class WebBrowserReaderModeFeature extends WebBrowserFeature {
   }
 
   @override
+  @writesSyncKernelTable
   List<WebBrowserAction> actions(BuildContext context, WebBrowserTab tab) {
     final bool active = isActive(tab);
     final bool busy = _busy.contains(tab.id);

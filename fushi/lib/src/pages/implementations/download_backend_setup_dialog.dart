@@ -1,3 +1,4 @@
+import 'package:fushi_core/fushi_core.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
@@ -80,6 +81,7 @@ class _DownloadBackendSetupDialogState
   bool _serviceStarting = false;
 
   @override
+  @writesSyncKernelTable
   void initState() {
     super.initState();
     _startDownloadServiceIfNeeded();
@@ -88,6 +90,7 @@ class _DownloadBackendSetupDialogState
   /// 反馈 cliIUL82nf：运行库可用而服务没起（会话中途刚开「浏览」/ 启动还没跑完）
   /// 不是「缺运行库」。这里走 AppModel 的唯一启动入口把服务补起来，落地后按真实
   /// 就绪状态重画；起不来（模块关着 / 启动抛错）就如实说「下载服务没有运行」。
+  @writesSyncKernelTable
   void _startDownloadServiceIfNeeded() {
     final AppModel appModel = widget.appModel;
     if (!_embeddedSupported ||
@@ -174,6 +177,7 @@ class _DownloadBackendSetupDialogState
     )?.showSnackBar(FushiSnackBar(content: Text(message)));
   }
 
+  @writesSyncKernelTable
   Future<void> _finish() async {
     if (_saving) return;
     setState(() => _saving = true);
@@ -277,6 +281,7 @@ class _DownloadBackendSetupDialogState
   }
 
   @override
+  @writesSyncKernelTable
   Widget build(BuildContext context) {
     final ThemeData theme = Theme.of(context);
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);

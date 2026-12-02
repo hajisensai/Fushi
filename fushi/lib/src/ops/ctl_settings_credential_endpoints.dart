@@ -5,6 +5,7 @@ import 'package:fushi/src/ops/ctl_settings_values.dart';
 import 'package:fushi/src/ops/settings_flow_ops.dart';
 import 'package:fushi/src/settings/settings_destination.dart';
 import 'package:fushi/src/settings/settings_schema.dart';
+import 'package:fushi_core/fushi_core.dart';
 
 /// 「带凭据服务的地址」：模型（AI 助手）不可写的设置（spec §10「AI 读写凭据类设置」
 /// 的延伸，2026-10-27 审查）。
@@ -67,6 +68,7 @@ const int _kMaxDepth = 3;
 
 /// 全部设置行：schema 树（含子页，深度与控制通道索引一致）+ 逃生口页面。面包屑
 /// 的拼法与控制通道索引相同（只用于分组，不展示）。
+@writesSyncKernelTable
 List<CtlSettingRow> ctlSettingRows() {
   final List<CtlSettingRow> rows = <CtlSettingRow>[];
   void walk(SettingsDestination page, String breadcrumb, int depth) {
@@ -177,5 +179,6 @@ CtlCredentialEndpoints classifyCtlCredentialEndpoints(
 CtlCredentialEndpoints? _cached;
 
 /// 当前 app 的凭据地址集合（结构不随运行期变，算一次）。
+@writesSyncKernelTable
 CtlCredentialEndpoints ctlCredentialEndpoints() =>
     _cached ??= classifyCtlCredentialEndpoints(ctlSettingRows());

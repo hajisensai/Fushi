@@ -11,6 +11,7 @@ import 'package:fushi/src/ops/op_context.dart';
 /// 也能直接调（`fushi_cli ops call library.map …`）。
 const String kLibraryAgentCtlRoot = '/api/admin/library/agent';
 
+@writesSyncKernelTable
 List<CtlRoute> buildLibraryAgentCtlRoutes(OpContext context) =>
     buildLibraryAgentCtlRoutesFor(
       database: () => context.appModel.database,
@@ -18,6 +19,7 @@ List<CtlRoute> buildLibraryAgentCtlRoutes(OpContext context) =>
     );
 
 /// 路由表本体：依赖按回调注入，测试不必起 [OpContext]。
+@writesSyncKernelTable
 List<CtlRoute> buildLibraryAgentCtlRoutesFor({
   required FushiDatabase Function() database,
   required OpGates gates,

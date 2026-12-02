@@ -232,6 +232,7 @@ class AppCompanionNowPlayingSource extends ChangeNotifier
 /// App-wide companion bridge (main engine). Inert where there is no
 /// second-screen host; elsewhere it starts once the AppModel is up and
 /// listens to preference, library and review changes.
+@writesSyncKernelTable
 final Provider<CompanionBridge>
 companionBridgeProvider = Provider<CompanionBridge>((Ref ref) {
   final AppModel appModel = ref.read(appProvider);

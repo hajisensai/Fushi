@@ -8,7 +8,8 @@ import 'package:fushi/src/media/downloads/download_source_method.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi_audio/fushi_audio.dart'
     show Bookmark, ReaderPosition, ReaderPositionRepository;
-import 'package:fushi_core/fushi_core.dart' show BookFormat, EpubBookRow;
+import 'package:fushi_core/fushi_core.dart'
+    show BookFormat, EpubBookRow, writesSyncKernelTable;
 import 'package:fushi_dictionary/fushi_dictionary.dart';
 import 'package:fushi_engine/epub/book_title_conflict.dart';
 import 'package:fushi_engine/sync/deletion_propagation.dart';
@@ -119,11 +120,13 @@ class _LnReaderNovelDetailPageState
   ReaderPosition? _position;
 
   @override
+  @writesSyncKernelTable
   void initState() {
     super.initState();
     unawaited(_load());
   }
 
+  @writesSyncKernelTable
   Future<void> _load() async {
     setState(() {
       _loading = true;
@@ -174,6 +177,7 @@ class _LnReaderNovelDetailPageState
 
   /// 源站详情回来后把头部信息记进书架书的描述符，下次进页的旧目录阶段就能
   /// 画出完整头部。只是缓存：写失败记日志，不影响已经在屏上的源站详情。
+  @writesSyncKernelTable
   Future<void> _refreshShelfDetails(LnReaderNovel novel) async {
     try {
       await _onlineLibrary().refreshDetails(widget.plugin.id, novel);
@@ -189,6 +193,7 @@ class _LnReaderNovelDetailPageState
   /// 这部作品已在书架上时，用书里存着的章节列表（上次同步到的目录）与头部信息
   /// （简介 / 作者 / 状态 / 类型标签）先渲染，源站详情回来时头部高度不变、章节
   /// 列表不下移。不在书架 / 描述符读不出章节就什么都不做，照旧等源站。
+  @writesSyncKernelTable
   Future<void> _showShelfCatalog() async {
     final EpubBookRow? shelfBook = await _onlineLibrary().findBook(
       widget.plugin.id,
@@ -232,6 +237,7 @@ class _LnReaderNovelDetailPageState
       );
 
   /// 菜单「登录」：登完立刻从源重取，用户不用自己想到去点刷新。
+  @writesSyncKernelTable
   Future<void> _login() async {
     final bool saved = await loginToLnReaderSource(
       context,
@@ -294,6 +300,7 @@ class _LnReaderNovelDetailPageState
     return section;
   }
 
+  @writesSyncKernelTable
   LnReaderOnlineLibrary _onlineLibrary() {
     final AppModel appModel = ref.read(appProvider);
     return LnReaderOnlineLibrary(
@@ -308,6 +315,7 @@ class _LnReaderNovelDetailPageState
   }
 
   /// 找到或建好这部作品的在线书（进书架），返回 bookKey；失败提示并返回 null。
+  @writesSyncKernelTable
   Future<String?> _ensureShelfBook(LnReaderNovel novel) async {
     setState(() => _opening = true);
     try {
@@ -348,6 +356,7 @@ class _LnReaderNovelDetailPageState
   }
 
   /// 「加入书架」：只建在线书、不开阅读器。
+  @writesSyncKernelTable
   Future<void> _addToShelf() async {
     final LnReaderNovel? novel = _novel;
     if (novel == null || novel.chapters.isEmpty || _opening) return;
@@ -366,6 +375,7 @@ class _LnReaderNovelDetailPageState
   }
 
   /// 「移出书架」：与书架长按删除同一个确认框、同一条 `deleteBook` 路径。
+  @writesSyncKernelTable
   Future<void> _removeFromShelf() async {
     final EpubBookRow? book = _shelfBook;
     if (book == null || _opening) return;
@@ -436,6 +446,7 @@ class _LnReaderNovelDetailPageState
 
   /// 在线阅读：找到或建好这部作品的在线书，再开阅读器。[chapterIndex] 为 null
   /// 时续读上次的位置（新书从第一章开始）。
+  @writesSyncKernelTable
   Future<void> _readOnline({int? chapterIndex}) async {
     final LnReaderNovel? novel = _novel;
     if (novel == null || novel.chapters.isEmpty || _opening) return;
@@ -464,6 +475,7 @@ class _LnReaderNovelDetailPageState
     await _refreshPosition();
   }
 
+  @writesSyncKernelTable
   Future<void> _download({int startIndex = 0}) async {
     final LnReaderNovel? novel = _novel;
     if (novel == null || novel.chapters.isEmpty || _catalogFromShelf) return;
@@ -520,6 +532,7 @@ class _LnReaderNovelDetailPageState
   }
 
   @override
+  @writesSyncKernelTable
   Widget build(BuildContext context) {
     final LnReaderNovel? novel = _novel;
     if (shellRedesignActive(context)) {
@@ -571,6 +584,7 @@ class _LnReaderNovelDetailPageState
     );
   }
 
+  @writesSyncKernelTable
   Widget _buildBody(BuildContext context) {
     final LnReaderNovel? novel = _novel;
     final List<LnReaderChapter> chapters =
@@ -620,6 +634,7 @@ class _LnReaderNovelDetailPageState
     );
   }
 
+  @writesSyncKernelTable
   Widget _buildHeader(
     List<LnReaderChapter> chapters,
     ImageProvider<Object>? backdrop,
@@ -800,6 +815,7 @@ class _LnReaderNovelDetailPageState
   }
 
   /// 章节区（sliver）：加载骨架 / 错误占位 / 空占位 / 分段章节列表（错峰进场）。
+  @writesSyncKernelTable
   Widget _buildChapterList(List<LnReaderChapter> chapters, double page) {
     final Object? error = _error;
     final Widget body;
@@ -857,6 +873,7 @@ class _LnReaderNovelDetailPageState
     );
   }
 
+  @writesSyncKernelTable
   Widget _buildChapterRow(LnReaderChapter chapter, int index, int count) {
     final String? releaseTime = chapter.releaseTime?.trim();
     return OnlineWorkItemTile(

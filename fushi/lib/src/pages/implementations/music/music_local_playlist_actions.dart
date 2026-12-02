@@ -263,6 +263,7 @@ Future<void> _showRemoteSearchMenu(
 /// YouTube 内置音源走占位路径的远程曲目；Jellyfin / Subsonic 走服务器曲目
 /// （[musicServerTrackLibraryActions]）。Apple Music 有自己的菜单；能改歌单的服务器
 /// （Jellyfin）的曲目菜单由 `musicServerTrackMenu` 出、把这几项并进去。其它来源回 null。
+@writesSyncKernelTable
 MusicItemMenu? musicServerTrackLibraryMenu(
   BuildContext context,
   MusicServerBrowser browser,

@@ -148,6 +148,7 @@ part 'sync_settings_schema/actions.part.dart';
 part 'sync_settings_schema/backup.part.dart';
 part 'sync_settings_schema/data_root.part.dart';
 
+@writesSyncKernelTable
 SettingsDestination buildSyncBackupDestination() {
   return SettingsDestination(
     id: SettingsDestinationId.syncBackup,

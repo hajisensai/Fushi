@@ -98,6 +98,7 @@ class _MusicAlbumDlsiteSectionState extends State<MusicAlbumDlsiteSection> {
     setState(() => _info = info);
   }
 
+  @writesSyncKernelTable
   Future<void> _fetch() async {
     if (_busy) return;
     setState(() => _busy = true);
@@ -124,6 +125,7 @@ class _MusicAlbumDlsiteSectionState extends State<MusicAlbumDlsiteSection> {
   }
 
   @override
+  @writesSyncKernelTable
   Widget build(BuildContext context) {
     final DlsiteWorkId? id = _id;
     return FushiAnimatedSize(
@@ -136,6 +138,7 @@ class _MusicAlbumDlsiteSectionState extends State<MusicAlbumDlsiteSection> {
     );
   }
 
+  @writesSyncKernelTable
   Widget _body(BuildContext context, DlsiteWorkId id) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
     final MusicDlsiteSnapshot? snap = _info?.snapshot;

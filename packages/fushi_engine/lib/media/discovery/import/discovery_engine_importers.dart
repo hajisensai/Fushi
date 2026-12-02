@@ -31,6 +31,7 @@ import 'package:fushi_engine/media/manga/manga_archive_importer.dart';
 import 'package:fushi_engine/sync/ttu_filename.dart';
 
 /// EPUB：`EpubImporter.importFromPath`。
+@writesSyncKernelTable
 Future<String?> importDiscoveryEpub(FushiDatabase db, String filePath) async {
   try {
     return await EpubImporter.importFromPath(
@@ -45,6 +46,7 @@ Future<String?> importDiscoveryEpub(FushiDatabase db, String filePath) async {
 }
 
 /// 文本：`TextToEpub.convert` → `EpubImporter.import`（与书导入对话框同路）。
+@writesSyncKernelTable
 Future<String?> importDiscoveryText(FushiDatabase db, String filePath) async {
   final String title = discoveryImportStem(filePath);
   final Uint8List bytes = await TextToEpub.convert(
@@ -67,6 +69,7 @@ Future<String?> importDiscoveryText(FushiDatabase db, String filePath) async {
 /// 解包、识别包内 `.mokuro` sidecar、防穿越、失败回滚）。它的默认策略是
 /// `.suffix()`（适合用户手动点的导入）；自动入库留副本会让重复下载悄悄堆出
 /// 「XXX (2)」「XXX (3)」，所以这里显式 skip。
+@writesSyncKernelTable
 Future<String?> importDiscoveryMangaArchive(
   FushiDatabase db,
   String archivePath,
@@ -85,6 +88,7 @@ Future<String?> importDiscoveryMangaArchive(
 
 /// 有声书：正文（EPUB/文本）先入库拿 bookKey，再 `alignAndPersistAudiobook`
 /// （与对话框 `_importEpubWithAlignment` 同路，进度/文案省略）。
+@writesSyncKernelTable
 Future<String?> importDiscoveryAudiobook({
   required FushiDatabase db,
   required SrtBookRepository srtBookRepo,
@@ -145,6 +149,7 @@ Future<bool> isDuplicateDiscoveryAudiobookContent(
 ///
 /// [title] 缺省取字幕文件名；转录产物的字幕叫 `transcript.srt`，调用方必须给。
 /// 同名书已在库 → 跳过（返回 null），与其它域的自动入库同一策略。
+@writesSyncKernelTable
 Future<String?> importDiscoverySubtitleAudiobook({
   required FushiDatabase db,
   required SrtBookRepository srtBookRepo,
@@ -172,6 +177,7 @@ Future<String?> importDiscoverySubtitleAudiobook({
 /// [targetBookKey] 非 null = 挂到库里已有的这本书上：与「导入书 + 字幕 + 音频」
 /// 同一个对齐落库函数 [alignAndPersistAudiobook]（首次挂有声书与换字幕都走它），
 /// 返回该 bookKey；书已被删则抛 [StateError]（任务落 failed，不悄悄新建书）。
+@writesSyncKernelTable
 Future<String?> importTranscribedAudiobook({
   required FushiDatabase db,
   required SrtBookRepository srtBookRepo,

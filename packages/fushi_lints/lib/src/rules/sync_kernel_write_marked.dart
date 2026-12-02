@@ -2,6 +2,7 @@ import 'package:analyzer/analysis_rule/rule_context.dart';
 import 'package:analyzer/dart/ast/ast.dart';
 import 'package:analyzer/dart/ast/token.dart';
 import 'package:analyzer/dart/element/element.dart';
+import 'package:analyzer/dart/element/type.dart';
 import 'package:analyzer/error/error.dart';
 
 import '../code_visitor.dart';
@@ -264,6 +265,15 @@ class _Evidence extends CodeGeneralizingVisitor {
     r'\b(insert|update|delete|replace)\b',
   );
 
+  /// 求值后的 SQL [text] 写的内核表（拼得出内核表名，且带写动词或以求不出的段开头）。
+  static String? _kernelWrite(String text) {
+    final String? table = spelledKernelTable(text);
+    return table != null &&
+            (_writeVerb.hasMatch(text) || text.trimLeft().startsWith(wildcard))
+        ? table
+        : null;
+  }
+
   void _kernel(AstNode node, String what) {
     kernel ??= (node: node, what: what);
   }
@@ -282,16 +292,26 @@ class _Evidence extends CodeGeneralizingVisitor {
   void visitExpression(Expression node) {
     if (isStringExpression(node) && !insideStringExpression(node)) {
       final String text = strings.evaluate(node);
-      final String? table = spelledKernelTable(text);
-      if (table != null &&
-          (_writeVerb.hasMatch(text) || text.trimLeft().startsWith(wildcard))) {
+      final String? table = _kernelWrite(text);
+      if (table != null) {
         _kernel(node, 'SQL on "$table"');
       } else if (writesTableNamedAtRunTime(text)) {
-        _dynamic(
-          node,
-          'SQL whose target table is not a constant',
-          writtenTableNameParametersIn(node),
-        );
+        // 表名来自 for-in 遍历的字符串常量清单：逐个取值判，清单里没有内核表就不算
+        // 动态表名写入，有就是写内核表。
+        final List<String>? expanded = strings.evaluateOverLoopValues(node);
+        final String? loopTable = expanded
+            ?.map(_kernelWrite)
+            .firstWhere((String? t) => t != null, orElse: () => null);
+        if (loopTable != null) {
+          _kernel(node, 'SQL on "$loopTable" (from a constant table list)');
+        } else if (expanded == null ||
+            expanded.any(writesTableNamedAtRunTime)) {
+          _dynamic(
+            node,
+            'SQL whose target table is not a constant',
+            writtenTableNameParametersIn(node),
+          );
+        }
       }
     }
     final KernelTableType? kernelType = kernelTableOfType(node.staticType);
@@ -301,6 +321,28 @@ class _Evidence extends CodeGeneralizingVisitor {
       } else if (!_readUse(node)) {
         _kernel(node, 'table object "${kernelType.table}"');
       }
+    }
+    if (isUnnamedDriftTable(node.staticType) &&
+        isDriftTableWriteTarget(node) &&
+        narrowedTableCandidates(node) == null) {
+      // 没说是哪张表的 drift 表对象交给写入口：目标表运行时才定（同 SQL 串的动态表名）。
+      final Expression v = node.unParenthesized;
+      final Element? forwarded = v is SimpleIdentifier ? v.element : null;
+      _dynamic(
+        node,
+        'a drift table chosen at run time is handed to a write entry',
+        isWrittenTableNameParameter(forwarded)
+            ? <Element>{forwarded!.baseElement}
+            : const <Element>{},
+      );
+    }
+    final String? dynamicName = dynamicCallToMarkedName(node);
+    if (dynamicName != null) {
+      _kernel(
+        node,
+        'dynamic call to $dynamicName, which may reach a declaration marked '
+        '@writesSyncKernelTable',
+      );
     }
     super.visitExpression(node);
   }
@@ -319,11 +361,37 @@ class _Evidence extends CodeGeneralizingVisitor {
         namingParameters.add(forwarded!.baseElement);
         continue;
       }
+      // 表名形参也可以收 drift 表对象：具体表看是不是内核表，没说是哪张表的要表态。
+      final KernelTableType? kernelType = kernelTableOfType(v.staticType);
+      if (kernelType != null) {
+        _kernel(argument, 'passes "${kernelType.table}" to ${parameter.name}');
+        continue;
+      }
+      if (_isDriftTableType(v.staticType)) {
+        if (isUnnamedDriftTable(v.staticType) &&
+            narrowedTableCandidates(v) == null) {
+          _dynamic(
+            argument,
+            'passes a drift table chosen at run time to ${parameter.name}',
+            const <Element>{},
+          );
+        }
+        continue;
+      }
       final String text = strings.evaluate(v);
-      final String? table = spelledKernelTable(text);
+      final List<String>? expanded = text.contains(wildcard)
+          ? strings.evaluateOverLoopValues(v)
+          : null;
+      final String? table =
+          spelledKernelTable(text) ??
+          expanded
+              ?.map(spelledKernelTable)
+              .firstWhere((String? t) => t != null, orElse: () => null);
       if (table != null) {
         _kernel(argument, 'passes "$table" to ${parameter.name}');
-      } else if (text.contains(wildcard)) {
+      } else if (text.contains(wildcard) &&
+          (expanded == null ||
+              expanded.any((String t) => t.contains(wildcard)))) {
         _dynamic(
           argument,
           'passes a run-time table name to ${parameter.name}',
@@ -400,7 +468,7 @@ class _Evidence extends CodeGeneralizingVisitor {
     };
   }
 
-  /// 实参交给本规则作用域里（fushi_core，或与调用处同一个库）类型就是内核表的形参：
+  /// 实参交给本规则作用域里（[isMarkedScopeElement]，或与调用处同一个库）类型就是内核表的形参：
   /// 被调函数的体归本规则查（拿形参写表就得自己带标注），这里不重复算。
   static bool _toCheckedParameter(Argument argument) {
     final FormalParameterElement? parameter = argument.correspondingParameter;
@@ -408,20 +476,31 @@ class _Evidence extends CodeGeneralizingVisitor {
       return false;
     }
     final AstNode root = argument.root;
-    return isCoreElement(parameter) ||
+    return isMarkedScopeElement(parameter) ||
         (root is CompilationUnit &&
             parameter.library == root.declaredFragment?.element);
   }
 
-  /// 装着表对象的集合字面量是只读的：`readsFrom:` 的实参，或只读调用
-  /// （`TableUpdateQuery.onAllTables([...])` 等）的实参。
-  static bool _literalIsRead(TypedLiteral literal) => switch (literal.parent) {
-    NamedArgument(:final Token name) => name.lexeme == 'readsFrom',
-    ArgumentList(:final AstNode? parent) => _readCalls.contains(
-      _callName(parent),
-    ),
-    _ => false,
-  };
+  /// 装着表对象的集合字面量是只读的：元素类型是 drift 的只读结果集接口
+  /// （`List<ResultSetImplementation>`：数据源表清单，写入口收不了这种类型）、
+  /// `readsFrom:` 的实参，或只读调用（`TableUpdateQuery.onAllTables([...])` 等）的实参。
+  static bool _literalIsRead(TypedLiteral literal) =>
+      isReadOnlyResultSetCollection(literal.staticType) ||
+      switch (literal.parent) {
+        NamedArgument(:final Token name) => name.lexeme == 'readsFrom',
+        ArgumentList(:final AstNode? parent) => _readCalls.contains(
+          _callName(parent),
+        ),
+        _ => false,
+      };
+
+  /// 具体表（生成的 `$<名>Table`）或没说是哪张表的 drift 表类型。
+  static bool _isDriftTableType(DartType? type) =>
+      isUnnamedDriftTable(type) ||
+      (type is InterfaceType &&
+          type.element.allSupertypes.any(
+            (InterfaceType t) => isUnnamedDriftTable(t),
+          ));
 
   static String? _callName(AstNode? call) => switch (call) {
     MethodInvocation(:final SimpleIdentifier methodName) => methodName.name,

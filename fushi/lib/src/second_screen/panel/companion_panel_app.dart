@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:fushi_core/fushi_core.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/models/app_model.dart';
@@ -26,6 +27,7 @@ import 'package:fushi/src/utils/misc/error_log_service.dart';
 /// Runs the popup's AppModel (theme, locale, dictionary popup settings) like
 /// the game stream panel; everything else it shows comes from the main
 /// engine through the panel's [channel] ([CompanionPanelSession]).
+@writesSyncKernelTable
 Future<void> runCompanionPanel(MethodChannel channel) async {
   // The relay answers whether it took each message: a lost one fails its
   // request instead of leaving it waiting forever.

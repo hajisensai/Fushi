@@ -180,6 +180,7 @@ class MokuroMoeCatalogViewState extends ConsumerState<MokuroMoeCatalogView> {
       : (_series?.name ?? t.manga_online_catalog_title);
 
   @override
+  @writesSyncKernelTable
   void initState() {
     super.initState();
     _enabled =
@@ -427,6 +428,7 @@ class MokuroMoeCatalogViewState extends ConsumerState<MokuroMoeCatalogView> {
 
   /// 所选卷入持久任务表（保持卷序），toast 提示后清空选择。下载/落库全在
   /// worker 后台进行——宿主可继续浏览或直接关闭。
+  @writesSyncKernelTable
   void enqueueSelected() {
     final MokuroMoeSeries? series = _series;
     if (series == null || _selectedVolumes.isEmpty) return;
@@ -438,6 +440,7 @@ class MokuroMoeCatalogViewState extends ConsumerState<MokuroMoeCatalogView> {
   }
 
   /// 系列里所有还能选的卷全部入队（「下载全部」）。
+  @writesSyncKernelTable
   void enqueueAll() {
     final MokuroMoeSeries? series = _series;
     if (series == null) return;
@@ -461,6 +464,7 @@ class MokuroMoeCatalogViewState extends ConsumerState<MokuroMoeCatalogView> {
     });
   }
 
+  @writesSyncKernelTable
   Future<void> _enqueue(String seriesName, List<String> volumes) async {
     try {
       await _downloads.enqueueMokuroVolumes(
@@ -493,6 +497,7 @@ class MokuroMoeCatalogViewState extends ConsumerState<MokuroMoeCatalogView> {
   // ── UI ───────────────────────────────────────────────────────────────
 
   @override
+  @writesSyncKernelTable
   Widget build(BuildContext context) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
     if (!_enabled) {
@@ -532,6 +537,7 @@ class MokuroMoeCatalogViewState extends ConsumerState<MokuroMoeCatalogView> {
     );
   }
 
+  @writesSyncKernelTable
   Widget _buildEmbeddedBody(
     FushiDesignTokens tokens,
     Widget body,
@@ -564,6 +570,7 @@ class MokuroMoeCatalogViewState extends ConsumerState<MokuroMoeCatalogView> {
   /// 页面语境的底部动作行：照 book_css_editor_page.dart 底栏的
   /// OutlinedButton（次要）+ FilledButton（主要）范式；关闭按钮只属于
   /// 对话框语境，这里不画。
+  @writesSyncKernelTable
   Widget _buildEmbeddedActions(FushiDesignTokens tokens) {
     return Padding(
       padding: EdgeInsets.only(top: tokens.spacing.gap),

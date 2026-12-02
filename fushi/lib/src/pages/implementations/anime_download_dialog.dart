@@ -11,7 +11,8 @@ import 'package:fushi/src/pages/implementations/bt_site_settings_route.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_feedback.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
-import 'package:fushi_core/fushi_core.dart' show VideoBookRow;
+import 'package:fushi_core/fushi_core.dart'
+    show VideoBookRow, writesSyncKernelTable;
 import 'package:fushi/src/media/downloads/download_task_entry.dart';
 import 'package:fushi/src/media/downloads/download_task_card.dart';
 
@@ -1373,6 +1374,7 @@ class _AnimeDownloadDialogState extends ConsumerState<AnimeDownloadDialog>
   /// 以前这里没有确认框、也从不删文件；勾选后经后端 `removeTorrent(deleteFiles)` 删
   /// 数据，并把已入库、指向这些文件的视频行一并清掉（否则库里留下一排打不开的壳）。
   /// 单条删除：弹确认框问「要不要连文件一起删」，再走 [_deletePlanResolved]。
+  @writesSyncKernelTable
   Future<void> _deletePlan(AnimeDownloadPlan plan) async {
     final AppModel appModel = ref.read(appProvider);
     if (appModel.animeDownloadPlanStore == null) return;
@@ -1395,6 +1397,7 @@ class _AnimeDownloadDialogState extends ConsumerState<AnimeDownloadDialog>
 
   /// 删除的执行体：**不弹任何确认框**，[deleteFiles] 由调用方定好。
   /// 批量删除对一整批只问一次，之后逐条走这里。
+  @writesSyncKernelTable
   Future<void> _deletePlanResolved(
     AnimeDownloadPlan plan, {
     required bool deleteFiles,
@@ -1450,6 +1453,7 @@ class _AnimeDownloadDialogState extends ConsumerState<AnimeDownloadDialog>
   /// 为什么必须在 app 里做：引擎按自己记的路径读盘上传，用户在资源管理器里改名
   /// 之后 app 收不到任何通知，等下一轮轮询时文件已经不见了 —— 那种情况**永远**
   /// 救不回来。走这里则由引擎自己改（做种不断），库路径同步迁移。
+  @writesSyncKernelTable
   Future<void> _relocatePlan(AnimeDownloadPlan plan) async {
     final AppModel appModel = ref.read(appProvider);
     final QbConnectionConfig config = effectiveTorrentConfig(
@@ -1588,6 +1592,7 @@ class _AnimeDownloadDialogState extends ConsumerState<AnimeDownloadDialog>
 
   /// Jimaku key 输入行：仅初始 key 为空时显示，`onChanged` 直接持久化。
   /// 输入框本体是三处共用的 [JimakuApiKeyField]（权威配置入口在设置 → 视频 → 字幕）。
+  @writesSyncKernelTable
   Widget _buildJimakuKeyField() {
     return Padding(
       padding: const EdgeInsets.only(bottom: 8),
@@ -2773,6 +2778,7 @@ class _AnimeDownloadDialogState extends ConsumerState<AnimeDownloadDialog>
 
   // ---- 下载任务折叠区 ----
 
+  @writesSyncKernelTable
   Widget _buildTasksSection(ThemeData theme) {
     return FushiExpansionTile(
       tilePadding: EdgeInsets.zero,
@@ -2880,6 +2886,7 @@ class _AnimeDownloadDialogState extends ConsumerState<AnimeDownloadDialog>
   /// deletePlan 含 deleteFiles），此前只是 [DownloadTaskEntry] 上没有槽位可填。
   /// 不填 setPriority：torrent 后端只有**文件级** priority，没有任务级调度优先级，
   /// 硬凑一个只会让批量「设为高优先级」对 legacy 行静默无效。
+  @writesSyncKernelTable
   DownloadTaskActions _planActions(
     AnimeDownloadPlan plan,
     DownloadTaskStats? stats,
@@ -3038,6 +3045,7 @@ class _AnimeDownloadDialogState extends ConsumerState<AnimeDownloadDialog>
   ///   不定进度环。eink 一律静态图标（转圈=墨水屏残影）。
   /// - 失败：failReason 直接显示为 subtitle 第二行（error 色，触屏/键盘/手柄
   ///   可读，不再只藏 hover Tooltip）+ trailing 重试按钮。
+  @writesSyncKernelTable
   Widget _buildPlanRow(ThemeData theme, AnimeDownloadPlan plan) {
     if (plan.status == AnimeDownloadPlan.statusDownloading) {
       final AnimeDownloadService? service = ref
@@ -3071,6 +3079,7 @@ class _AnimeDownloadDialogState extends ConsumerState<AnimeDownloadDialog>
     return _buildPlanRowInner(theme, plan, null, null);
   }
 
+  @writesSyncKernelTable
   Widget _buildPlanRowInner(
     ThemeData theme,
     AnimeDownloadPlan plan,
@@ -3288,6 +3297,7 @@ class _AnimeDownloadDialogState extends ConsumerState<AnimeDownloadDialog>
     );
   }
 
+  @writesSyncKernelTable
   Widget _buildTasksPage(ThemeData theme) {
     final DownloadTasksBuilder? tasksBuilder = widget.tasksBuilder;
     if (tasksBuilder != null) {
@@ -3387,6 +3397,7 @@ class _AnimeDownloadDialogState extends ConsumerState<AnimeDownloadDialog>
   }
 
   @override
+  @writesSyncKernelTable
   Widget build(BuildContext context) {
     final ThemeData theme = Theme.of(context);
     if (widget.tasksOnly) {

@@ -104,6 +104,7 @@ class _VideoControllerLookupTarget extends ControllerLookupTarget {
   }
 
   @override
+  @writesSyncKernelTable
   Future<void> stepLine(int dir) async {
     if (!_s.mounted) return;
     final VideoPlayerController? c = _s._controller;
