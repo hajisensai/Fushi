@@ -8,8 +8,14 @@
   这种把会触发加载的语句挪进本仓库 helper 的写法，兜底 catch 吞掉加载失败也不判红。
   当前代码没有借此吞加载失败的实例：`_runInitialisation`（`fushi/lib/src/models/app_model.dart`）是原先登记在案的初始化
   总出口，catch 体把失败交给 `_recordInitFailure` 停在「初始化失败」专屏，语义与登记理由一致。
-- **[ ] ① 未修复** — 根本方案：入口闭包对「普通调用方」也传播，但只用于规则 4 的「这个 `try` 体会不会触发加载」判定
-  （不让它们变成「拿句柄」的入口、不影响规则 1 / 2），全仓重盘后把命中的终点出口按身份重新登记。会改变守卫的判定范围、
-  可能盘出一批新的终点出口要定性，留给守卫维护方单独做。
-- **[ ] ② 未加自动化测试** — 随 ① 补变异实测：在真实源码里把加载语句挪进同文件私有 helper，外层兜底 catch 吞掉，必须判红。
-- **备注**：PR #4738 删掉了失效的 `AppModel` 登记项并把 `_registeredCeiling` 5 → 4。
+- **[x] ① 已修复（PR #4738 第六次返工）** — `_Scan.of` 另算规则 4 专用的「同文件普通调用方」闭包 `triggerBy`
+  （每个库、每个文件一张表：本文件里引用了该库入口的声明，及到不动点引用了它们的本文件声明），只用于判「兜底 `try`
+  体会不会触发加载」，不进 `reach` / `acquire`，不影响规则 1 / 2 / 3；只沿本文件 / 本类可见的名字上溯（跨文件的公开
+  调用方不在其列）。全仓重盘只多出 `AppModel._runInitialisation` 这一处终点，按新身份
+  `4|fushi/lib/src/models/app_model.dart|catch 罩住 AppModel._initialiseOnce` 重新登记，`_registeredCeiling` 4 → 5
+  （恢复本 PR 删登记之前的额度）。
+- **[x] ② 已加自动化测试** — `native_always_no_fallback_guard_test.dart`：合成源码自检「规则 4 沿同文件的普通调用方
+  上溯」（经本文件私有 helper、类内两层转手都红；rethrow 的不红；跨文件公开调用方不算；普通调用方不变成加载入口），
+  真实源码变异 (o2)：在 `AppModel` 里另起一个只调 `_initialiseDictionaryPopupSteps` 的兜底 `try`，必须新增
+  `4 catch 罩住 AppModel._initialiseDictionaryPopupSteps`。
+- **备注**：PR #4738 先删了失效的登记并把上限 5 → 4（守卫看不见这条终点），本轮修掉盲区后按身份重新登记、上限回到 5。

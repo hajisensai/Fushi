@@ -406,6 +406,85 @@ Object? boundary(List<dynamic> items) {
               t.lintAt(src, 'items[12]'),
             ]);
           },
+      'shapeOnlyCallee_helperByKind': (BoundaryFailuresTest t) async {
+        // parseUntrusted 型被调方（三种形状类 Error 全接、翻成 Exception）：闭包里调的本仓库 helper
+        // 只做强转（经一层转手也一样）时被接住、不报；helper 里显式抛别的 Error 时照报（PR #4738
+        // 第六次复审：mock SDK 补上 NoSuchMethodError / RangeError 后这条正向分支才测得到）。
+        t.patchSdkForShapeErrors();
+        const String src = '''
+class HelperError extends Error {}
+
+T parseShape<T>(T Function() body) {
+  try {
+    return body();
+  } on TypeError {
+    throw FormatException();
+  } on NoSuchMethodError {
+    throw FormatException();
+  } on RangeError {
+    throw FormatException();
+  }
+}
+
+int castOnly(dynamic v) => v as int;
+
+int castViaHelper(dynamic v) => castOnly(v) + 1;
+
+int explicitError(dynamic v) {
+  if (v == null) throw HelperError();
+  return 0;
+}
+
+int boundary(dynamic v) {
+  try {
+    final int a = parseShape(() => castViaHelper(v));
+    final int b = parseShape(() => explicitError(v));
+    return a + b;
+  } on Exception {
+    return 0;
+  }
+}
+''';
+        await t.assertDiagnostics(src, <ExpectedDiagnostic>[
+          t.lintAt(src, 'explicitError', occurrence: 1),
+        ]);
+      },
+      'throwWithStackTraceOfCaught_isRethrow': (BoundaryFailuresTest t) async {
+        // 被调方 catch 住后 `Error.throwWithStackTrace(e, st)` 原样带出去 = rethrow：闭包里的形状来源
+        // 照样浮到调用处；抛的是新造的异常（不是接住的那个）才算接住。
+        t.patchSdkForShapeErrors();
+        const String src = '''
+T passOn<T>(T Function() body) {
+  try {
+    return body();
+  } catch (e, st) {
+    Error.throwWithStackTrace(e, st);
+  }
+}
+
+T translate<T>(T Function() body) {
+  try {
+    return body();
+  } catch (e, st) {
+    Error.throwWithStackTrace(FormatException(), st);
+  }
+}
+
+int boundary(List<dynamic> items) {
+  try {
+    final int a = passOn(() => items[0] as int);
+    final int b = translate(() => items[1] as int);
+    return a + b;
+  } on Exception {
+    return 0;
+  }
+}
+''';
+        await t.assertDiagnostics(src, <ExpectedDiagnostic>[
+          t.lintAt(src, 'items[0] as int'),
+          t.lintAt(src, 'items[0]'),
+        ]);
+      },
       'syncCallbackRegistry_keyedByDeclaringLibrary':
           (BoundaryFailuresTest t) async {
             // 登记表按声明库认：别的包里同名的 `sortedBy`（把回调存起来，不在调用处调）不算。
