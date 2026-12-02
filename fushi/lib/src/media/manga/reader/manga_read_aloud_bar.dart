@@ -291,7 +291,8 @@ class _MangaAudioPlaybackBarState extends State<MangaAudioPlaybackBar> {
     final int total = d.totalMs;
     final double live = total <= 0
         ? 0
-        : (d.positionMs / total).clamp(0.0, 1.0).toDouble();
+        // 汇点：播放条显示。
+        : (d.positionMs.sinkMs / total).clamp(0.0, 1.0).toDouble();
     final double? drag = _dragFraction;
     final double fraction = drag ?? live;
     final MangaRenderedLine? line = d.currentLine;

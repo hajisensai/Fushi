@@ -2,6 +2,8 @@ import 'dart:io';
 
 import 'package:path/path.dart' as p;
 
+import 'source_mask.dart';
+
 /// 原生库登记表（`native/crates.json`）相关守卫共用的工具：调 `tool/native_crates.py`（登记表的
 /// 唯一读取实现，不在 Dart 里再解析一遍规则）、解析 workflow 的 job 与 `paths:` 过滤、找出
 /// 「读登记表的文件」的传递闭包。与设计系统无关，纯工具。
@@ -171,6 +173,129 @@ bool githubPathFilterMatches(List<String> patterns, String path) {
   }
   return included;
 }
+
+/// 一个原生 crate 的全部派生输入（仓库相对路径，目录原样、文件原样）：改其中任何一个都会改变
+/// 这个 crate 的产物或它的 ABI 核对结果，所以编 / 测 / 核对它的 CI job（native-<crate>-gate、
+/// build-multiplatform 的平台 job）的路径门都必须放行全部这些输入。两处来源，都不手抄：
+///
+/// - 源码键 `tool/native_crates.py paths <crate>`（crate 目录、`#[path]` 外部源码、Cargo path
+///   依赖如 `native/fushi_ffi_core`；names.sh 的产物键用的同一个实现）；
+/// - [verifyAbi] 为真时（job 跑 `native/<crate>/verify_abi.sh`），再加 [nativeVerifyAbiInputs]。
+List<String> nativeCrateInputs(
+  String repo,
+  String crate, {
+  required bool verifyAbi,
+}) => <String>[
+  ...nativeCrates(repo, <String>['paths', crate]),
+  if (verifyAbi) ...nativeVerifyAbiInputs(repo, crate),
+];
+
+/// 一段 CI 正文（一个 job，或 workflow `jobs:` 以下的全部）用到的登记 crate → 是否跑它的
+/// `native/<crate>/verify_abi.sh`。
+///
+/// 去 `#` 注释、`\` 换成 `/` 后，正文里每处 `native/<crate>`（后面不再接标识符字符，所以
+/// `working-directory: native/fushi_ios_umbrella` 这种不带尾斜杠的也算）都算用到：编 / 测 / 核对 /
+/// restore / 进它的目录 `cargo check`，都让这个 job 的结论随该 crate 的派生输入（[nativeCrateInputs]）
+/// 变。build-multiplatform 的平台 job 守卫与 native-<crate>-gate 守卫共用这一个判据，不各写一套
+/// （#4722 复审：门守卫只看门自己的 crate，web-core 门对伞形库的 cargo check 编进了全部成员，成员
+/// 源码却不在它的 paths 里）。[registered] 是 `native_crates.py list`。
+Map<String, bool> nativeCratesUsedBy(String body, Set<String> registered) {
+  final String code = maskHashComments(
+    body.replaceAll('\r\n', '\n'),
+  ).replaceAll(r'\', '/');
+  return <String, bool>{
+    for (final RegExpMatch m in RegExp(
+      r'native/([a-z0-9_]+)(?![a-z0-9_])',
+    ).allMatches(code))
+      if (registered.contains(m.group(1)))
+        m.group(1)!: code.contains('native/${m.group(1)}/verify_abi.sh'),
+  };
+}
+
+/// `native/<crate>/verify_abi.sh` 的判定读到的 crate 目录之外的文件。
+///
+/// 期望集只由 `tool/native_crates.py abi-verify <crate>` 派生（`native_crates.py check` 守着：脚本不许自己
+/// 读 Dart 绑定、不许自己求差），所以输入 = 登记表本身（[nativeRegistryFiles]）+ 它派生期望集读的文件
+/// （`native_crates.py abi-inputs <crate>`：绑定包 lib/、NativeCalls.commonSymbolsOf 所在文件、
+/// linked_symbols 文件）+ 脚本经 `$SCRIPT_DIR/../…` 另外引用的文件（及被引用的 .sh 再引用的）。
+///
+/// 后一项按行扫：去注释后每一行带 `../` 的都必须解析成一条引用，解析不出来直接抛错（换了写法就红，
+/// 不会把输入悄悄漏掉）；解析出来的路径必须存在。脚本不经 `tool/native_crates.py` 核对也抛错（那就
+/// 不知道它的期望集从哪来）。
+List<String> nativeVerifyAbiInputs(String repo, String crate) {
+  final String verifyRel = 'native/$crate/verify_abi.sh';
+  final List<String> out = <String>[];
+  final Set<String> scanned = <String>{};
+  void scan(String rel, RegExp ref) {
+    if (!scanned.add(rel)) return;
+    final File file = File(p.join(repo, rel));
+    if (!file.existsSync()) throw StateError('$rel 不存在');
+    final String dir = p.posix.dirname(rel);
+    final List<String> lines = maskHashComments(
+      file.readAsStringSync().replaceAll('\r\n', '\n'),
+    ).split('\n');
+    for (int i = 0; i < lines.length; i++) {
+      if (!lines[i].contains('../')) continue;
+      final List<RegExpMatch> ms = ref.allMatches(lines[i]).toList();
+      if (ms.isEmpty) {
+        throw StateError(
+          '$rel:${i + 1} 引用了 crate 目录之外的路径，但写法解析不了'
+          '（守卫因此看不见这个输入）：${lines[i].trim()}',
+        );
+      }
+      for (final RegExpMatch m in ms) {
+        final String target = p.posix.normalize(
+          p.posix.join(
+            dir,
+            m.group(1)!.substring(1),
+            m.groupCount > 1 ? m.group(2) : null,
+          ),
+        );
+        if (FileSystemEntity.typeSync(p.join(repo, target)) ==
+            FileSystemEntityType.notFound) {
+          throw StateError('$rel:${i + 1} 引用的 $target 不存在');
+        }
+        if (target.startsWith('native/$crate/')) continue;
+        out.add(target);
+        if (target.endsWith('.sh')) scan(target, _scriptRelativeRef);
+      }
+    }
+  }
+
+  scan(verifyRel, _verifyRelativeRef);
+  if (!out.contains('tool/native_crates.py')) {
+    throw StateError(
+      '$verifyRel 没经 tool/native_crates.py abi-verify 核对产物，守卫不知道它的期望集读哪些文件',
+    );
+  }
+  final List<String> derived = nativeCrates(repo, <String>[
+    'abi-inputs',
+    crate,
+  ]);
+  if (derived.isEmpty) {
+    throw StateError(
+      'native_crates.py abi-inputs $crate 为空，但 $verifyRel 在核对 ABI',
+    );
+  }
+  return <String>{...out, ...nativeRegistryFiles, ...derived}.toList();
+}
+
+/// verify_abi.sh 里 `$SCRIPT_DIR/..`（或 `${SCRIPT_DIR}/..`）起头、到引号为止的引用；group(1)
+/// 以 `/` 开头、相对 verify_abi.sh 所在目录。
+final RegExp _verifyRelativeRef = RegExp(r'\$\{?SCRIPT_DIR\}?(/\.\./[^"\s]+)');
+
+/// 被 source 的公共脚本里 `$(dirname "${BASH_SOURCE[0]}")/../…" && pwd)/<文件>` 的引用；group(1)
+/// 是相对脚本所在目录的 `/../…`，group(2) 是文件名。
+final RegExp _scriptRelativeRef = RegExp(
+  r'dirname "\$\{BASH_SOURCE\[0\]\}"\)(/\.\./[^"]+)" && pwd\)/([A-Za-z0-9_.]+)',
+);
+
+/// 路径门（GitHub paths 过滤 / changes job 的正则都按文件匹配）用的探针：目录给目录下一个文件，
+/// 文件原样。
+String pathFilterProbe(String repo, String rel) =>
+    FileSystemEntity.isDirectorySync(p.join(repo, rel))
+    ? '$rel/probe.dart'
+    : rel;
 
 String _stripHashComments(String text) => text
     .replaceAll('\r\n', '\n')

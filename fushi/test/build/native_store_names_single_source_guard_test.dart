@@ -312,6 +312,10 @@ final RegExp _jobHeader = RegExp(r'^  ([A-Za-z0-9_-]+):\s*$');
 // 步骤列表项可能是四格（release.yml）也可能是六格（其余 workflow）起头；只认六格时
 // release.yml 的持久库步骤整个看不见，守卫对它形同虚设（2026-09-30 实测）。
 final RegExp _stepStart = RegExp(r'^( {4}| {6})- ');
+final RegExp _vendoredStoreName = RegExp(
+  r'name: \$\{\{ steps\.[a-z0-9_]+\.outputs\.store-name \}\}',
+);
+
 final RegExp _storeName = RegExp(
   r'^\$\{\{ steps\.native_store\.outputs\.([a-z0-9_]+) \}\}$',
 );
@@ -418,9 +422,13 @@ class _Job {
     return null;
   }
 
+  /// 原生产物的持久库步骤。vendored 二进制的入库步骤不在此列：它的名字由
+  /// fetch-vendored-binaries 按 manifest 摘要算（`steps.<取件步>.outputs.store-name`），
+  /// 那个 action 就是它的唯一来源（vendored_binaries_manifest_guard_test 守着）。
   List<_StoreStep> get storeSteps => <_StoreStep>[
     for (final _Step s in steps)
-      if (s.text.contains('uses: ./.github/actions/native-artifact-store'))
+      if (s.text.contains('uses: ./.github/actions/native-artifact-store') &&
+          !_vendoredStoreName.hasMatch(s.text))
         _StoreStep(s),
   ];
 }

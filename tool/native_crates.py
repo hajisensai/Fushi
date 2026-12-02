@@ -88,8 +88,8 @@ Commands (cwd anywhere inside the repo):
   route-paths <windows|macos|ios|server> [<path>...]
   route-regex <windows|macos|ios|server> [<path>...]
       the committed native inputs a build-multiplatform.yml platform job reads (its PR path gate,
-      fushi/test/build/multiplatform_pr_gating_guard_test.dart): `paths <crate>` plus the crate's Dart
-      binding package for every crate the target builds -- windows / macos / ios: the platform has an
+      fushi/test/build/multiplatform_pr_gating_guard_test.dart): `paths <crate>` plus `abi-inputs <crate>`
+      for every crate the target builds -- windows / macos / ios: the platform has an
       entry or a build script (the iOS umbrella's paths carry every member's); server: `server` crates
       -- plus the extra <path>s (the caller passes `names.sh --inputs <platform>`, the persisted
       artifacts' inputs). route-regex prints them as one ERE / Dart RegExp, `^(<path>|...)(/|$)`.
@@ -102,6 +102,12 @@ Commands (cwd anywhere inside the repo):
       `<name>\\t<artifact>\\t<required>\\t<build script>` for every crate the app wiring bundles on <platform>.
   ios-checks
       `<name>\\t<abi_symbol>` for every iOS umbrella member that has an ABI handshake symbol.
+  abi-inputs <crate>
+      the committed files `abi-expected <crate>` derives the set from, besides the registry itself
+      (native/crates.json, tool/native_crates.py): the binding package's lib/, the NativeCalls file the common
+      export names come from, the `linked_symbols` file. Every CI job that runs the crate's verify_abi.sh /
+      the umbrella's abi-verify must be triggered by them (route-paths carries them; the native-<crate>-gate
+      guard asks for them). Nothing for a crate without a binding package or ABI handshake.
   abi-expected <crate> [--without <dir>]...
       the C symbols a built artifact of <crate> must export, one per line (abi_expected: the binding
       package's `NativeFn('<symbol>', ...)` declarations and its spec's `abiSymbol`, the NativeCalls common
@@ -290,8 +296,8 @@ def _platform_entry(crate: str, platform: str, raw: dict) -> PlatformEntry:
     )
 
 
-def load(root: Optional[Path] = None) -> List[Crate]:
-    path = (root or repo_root()) / "native" / "crates.json"
+def load(root: Path) -> List[Crate]:
+    path = root / "native" / "crates.json"
     data = json.loads(path.read_text(encoding="utf-8"))
     if data.get("schema") != 1:
         raise RegistryError(f"{path}: unsupported schema {data.get('schema')!r}")
@@ -367,14 +373,14 @@ def aggregate_members(crates: Sequence[Crate], aggregate: Crate) -> List[Crate]:
 _PATH_DEP = re.compile(r'path\s*=\s*"\.\./([A-Za-z0-9_]+)"')
 
 
-def native_path_deps(crate: Crate, root: Optional[Path] = None) -> List[str]:
+def native_path_deps(root: Path, crate: Crate) -> List[str]:
     """`native/<x>` dirs this Rust crate links as Cargo path dependencies (e.g. fushi_ffi_core).
 
     They are not libraries of their own (no artifact, not registered) -- their source is part of
     every dependent crate's source key, so editing them rebuilds those libraries. Derived from
-    Cargo.toml, never listed by hand. Transitive path deps are followed.
+    <root>'s Cargo.toml files, never listed by hand. Transitive path deps are followed.
     """
-    base = root or repo_root()
+    base = root
     seen: List[str] = []
     todo: List[str] = [crate.dir]
     while todo:
@@ -389,13 +395,13 @@ def native_path_deps(crate: Crate, root: Optional[Path] = None) -> List[str]:
     return seen
 
 
-def source_paths(crates: Sequence[Crate], crate: Crate) -> List[str]:
+def source_paths(root: Path, crates: Sequence[Crate], crate: Crate) -> List[str]:
     paths: List[str] = [crate.dir, *crate.external_sources, *crate.key_extra_inputs]
     if crate.language == "rust":
-        paths.extend(native_path_deps(crate))
+        paths.extend(native_path_deps(root, crate))
     if crate.aggregate:
         for member in aggregate_members(crates, crate):
-            paths.extend(source_paths(crates, member))
+            paths.extend(source_paths(root, crates, member))
     unique: List[str] = []
     for p in paths:
         if p not in unique:
@@ -406,7 +412,7 @@ def source_paths(crates: Sequence[Crate], crate: Crate) -> List[str]:
 ROUTE_TARGETS = ("windows", "macos", "ios", "server")
 
 
-def route_paths(crates: Sequence[Crate], target: str, extra: Sequence[str] = ()) -> List[str]:
+def route_paths(root: Path, crates: Sequence[Crate], target: str, extra: Sequence[str] = ()) -> List[str]:
     """Committed native inputs the build-multiplatform.yml job of <target> reads (see `route-paths`)."""
     if target not in ROUTE_TARGETS:
         raise RegistryError(f"route target must be one of {ROUTE_TARGETS}, got {target!r}")
@@ -415,7 +421,7 @@ def route_paths(crates: Sequence[Crate], target: str, extra: Sequence[str] = ())
         builds = c.server if target == "server" else (target in c.platforms or target in c.build)
         if not builds:
             continue
-        for path in (*source_paths(crates, c), *([c.dart_package] if c.dart_package else [])):
+        for path in (*source_paths(root, crates, c), *([c.dart_package] if c.dart_package else []), *abi_inputs(root, c)):
             if path not in out:
                 out.append(path)
     for path in extra:
@@ -491,7 +497,7 @@ def is_dirty(root: Path, paths: Sequence[str]) -> bool:
 
 
 def crate_key(root: Path, crates: Sequence[Crate], crate: Crate, with_features: bool) -> str:
-    key = tree_key(root, source_paths(crates, crate), strict=True)
+    key = tree_key(root, source_paths(root, crates, crate), strict=True)
     if with_features and crate.test_features:
         key = f"{key}+{crate.test_features}"
     return key
@@ -704,7 +710,7 @@ def host_stale(
                 todo = [rel for rel in libs if rel != loaded]
         if not todo:
             continue
-        dirty = is_dirty(root, source_paths(crates, c))
+        dirty = is_dirty(root, source_paths(root, crates, c))
         tree = "" if dirty else crate_key(root, crates, c, with_features=True)
         for rel in todo:
             lib = str(root / rel)
@@ -838,7 +844,7 @@ def check(root: Path, crates: Sequence[Crate]) -> List[str]:
         dep.split("/", 1)[1]
         for c in crates
         if c.language == "rust" and (root / c.dir).is_dir()
-        for dep in native_path_deps(c, root)
+        for dep in native_path_deps(root, c)
     }
     for missing in sorted(set(on_disk) - names - linked):
         problems.append(f"native/{missing} is not registered in native/crates.json")
@@ -856,6 +862,9 @@ def check(root: Path, crates: Sequence[Crate]) -> List[str]:
         for rel in (*c.external_sources, *c.key_extra_inputs):
             if not (root / rel).exists():
                 problems.append(f"{c.name}: listed input {rel} does not exist")
+        for rel in abi_inputs(root, c):
+            if not (root / rel).exists():
+                problems.append(f"{c.name}: ABI input {rel} (abi_inputs) does not exist")
         if c.dart_package and not (root / c.dart_package / "pubspec.yaml").is_file():
             problems.append(f"{c.name}.dart_package: {c.dart_package}/pubspec.yaml does not exist")
         if c.host_test_lib:
@@ -1356,6 +1365,33 @@ def native_fn_scan(
     for name in linked_symbols(root, c):
         add(name, c.linked_symbols or "")
     return found, problems
+
+
+def abi_inputs(root: Path, c: Crate) -> List[str]:
+    """The committed files native_fn_scan (abi_expected) reads for <c>, besides the registry itself.
+
+    The one list of them: a CI job that runs the crate's verify_abi.sh (or the umbrella's abi-verify) checks
+    the artifact against a set derived from these, so an edit to any of them changes that job's verdict
+    (route_paths carries them into build-multiplatform's PR gate, the native-<crate>-gate guard asks its paths
+    filter for them). Keep it in step with native_fn_scan / common_export_suffixes / linked_symbols.
+    """
+    if not c.dart_package or not c.abi_symbol:
+        return []
+    lib = root / c.dart_package / "lib"
+    out = [f"{c.dart_package}/lib"]
+    # common_export_suffixes is read only for a binding package with an `exportsPrefix` spec (native_fn_scan).
+    if lib.is_dir() and any(_EXPORTS_PREFIX.search(_dart_code(f)) for f in lib.rglob("*.dart")):
+        out.append(FFI_COMMON_EXPORTS)
+    # A registered linked_symbols file sits under the binding lib/ (check enforces it), which already covers it;
+    # it is listed on its own only when an entry points elsewhere (and check reports that entry).
+    if c.linked_symbols and not _under_any(c.linked_symbols, out):
+        out.append(c.linked_symbols)
+    return out
+
+
+def _under_any(rel: str, paths: Sequence[str]) -> bool:
+    """<rel> is one of <paths> or inside one of them (repo-relative, `/`-separated)."""
+    return any(rel == q or rel.startswith(f"{q}/") for q in paths)
 
 
 def abi_expected(root: Path, c: Crate, without: Sequence[str] = ()) -> Dict[str, List[str]]:
@@ -1926,7 +1962,7 @@ def main(argv: Sequence[str]) -> int:
         _print_value(value)
         return 0
     if cmd == "paths":
-        for p in source_paths(crates, by_name(crates, args[0])):
+        for p in source_paths(root, crates, by_name(crates, args[0])):
             print(p)
         return 0
     if cmd == "key":
@@ -1937,7 +1973,7 @@ def main(argv: Sequence[str]) -> int:
         unknown = flags - {"--require-clean", "--features"}
         if unknown:
             raise RegistryError(f"key: unknown option(s) {sorted(unknown)}")
-        if "--require-clean" in flags and is_dirty(root, source_paths(crates, crate)):
+        if "--require-clean" in flags and is_dirty(root, source_paths(root, crates, crate)):
             return 3
         print(crate_key(root, crates, crate, "--features" in flags))
         return 0
@@ -1955,7 +1991,7 @@ def main(argv: Sequence[str]) -> int:
     if cmd in ("route-paths", "route-regex"):
         if not args:
             raise RegistryError(f"usage: {cmd} <{'|'.join(ROUTE_TARGETS)}> [<path>...]")
-        paths = route_paths(crates, args[0], args[1:])
+        paths = route_paths(root, crates, args[0], args[1:])
         if cmd == "route-regex":
             print(route_regex(paths))
         else:
@@ -1966,6 +2002,12 @@ def main(argv: Sequence[str]) -> int:
         for c in select(crates, ios_umbrella=True):
             if c.abi_symbol:
                 print(f"{c.name}\t{c.abi_symbol}")
+        return 0
+    if cmd == "abi-inputs":
+        if len(args) != 1:
+            raise RegistryError("usage: abi-inputs <crate>")
+        for path in abi_inputs(root, by_name(crates, args[0])):
+            print(path)
         return 0
     if cmd in ("abi-expected", "abi-verify"):
         artifact_opt = " --artifact <label>" if cmd == "abi-verify" else ""

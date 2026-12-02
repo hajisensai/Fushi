@@ -208,9 +208,9 @@ extension _SyncOrchestratorBooks on SyncOrchestrator {
         }
         final BookFormat format = BookFormat.parseOrEpub(row.format);
         // PDF（反馈 Jq1_ujHa4t）：包 = 书目录里的 PDF 原件，直接上传，不重打包。
-        // 只推给显式宣称能收 PDF 的 host——老 host 会把它当 EPUB 导入失败，无头
-        // 服务端没有 PDF 引擎；这两种对端上 PDF 留在本机，报告里记一条（每轮至多
-        // 一条）说清楚：老 host 提示升级，无头服务端说明它收不了 PDF（拍板
+        // 只推给显式宣称能收 PDF 的 host——老 host 会把它当 EPUB 导入失败，宣称不支持
+        // 的 host（装配里没有 PDF 导入模块）收不下；这两种对端上 PDF 留在本机，报告里记
+        // 一条（每轮至多一条）说清楚：老 host 提示升级，宣称不支持的说明它收不了 PDF（拍板
         // other-sync-peer-version-errors）。
         File? upload;
         if (format == BookFormat.pdf) {

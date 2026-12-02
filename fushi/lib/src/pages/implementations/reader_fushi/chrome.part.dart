@@ -2396,7 +2396,10 @@ extension _ReaderChrome on _ReaderFushiPageState {
       'itemTitle': _book?.title,
       'position': 'chapter ${_currentChapter + 1} · $pct%',
       if (audio != null && audio.isPlaying)
-        'audiobookPosition': _formatAiContextDuration(audio.globalPosition),
+        // 汇点：AI 上下文里的播放位置文本（显示）。
+        'audiobookPosition': _formatAiContextDuration(
+          Duration(milliseconds: audio.globalPosition.sinkMs),
+        ),
     };
   }
 

@@ -42,6 +42,7 @@ Map<String, RatchetedRule Function()> _rules =
       NoDynamicCallsRule.ruleName: NoDynamicCallsRule.new,
       PlaybackPlaySitesRule.ruleName: PlaybackPlaySitesRule.new,
       SeekLandingGuessRule.ruleName: SeekLandingGuessRule.new,
+      SeekTargetUnwrapRule.ruleName: SeekTargetUnwrapRule.new,
       BackupMergeDatabaseHandleRule.ruleName: BackupMergeDatabaseHandleRule.new,
       StatFactReadsViaService.ruleName: StatFactReadsViaService.new,
       VideoRowsViaIntakeRule.ruleName: VideoRowsViaIntakeRule.new,

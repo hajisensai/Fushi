@@ -123,6 +123,7 @@ import 'test_flow/heavy_result_cache.dart';
 import 'test_flow/heavy_sdk_check.dart';
 import 'test_flow/heavy_test_closure.dart';
 import 'test_flow/host_native_libs.dart';
+import 'test_flow/step_processes.dart';
 import 'test_flow/suite_load_stall.dart';
 import 'test_flow/test_entry.dart';
 
@@ -546,8 +547,11 @@ class _Heavy {
     );
     final Stopwatch sw = Stopwatch()..start();
     final String script = Platform.script.toFilePath();
+    // Each part a heavy run of its own, tied to all it starts
+    // (test_flow/step_processes.dart).
+    final StepProcesses steps = StepProcesses();
     Future<HeavyAnalyzePartResult> one(String part) async {
-      final Process p = await Process.start(
+      final Process p = await steps.start(
         Platform.resolvedExecutable,
         <String>[script, ...own, '--', ...sdkCommand, part],
         environment: <String, String>{
@@ -570,16 +574,22 @@ class _Heavy {
           .transform(const LineSplitter())
           .forEach(take);
       final int code = await p.exitCode;
+      // What it left behind first: a leftover holding the pipes would keep
+      // them open.
+      await steps.end(p);
       await Future.wait(<Future<void>>[o, e]);
       stderr.writeln('[$part] exit $code');
       return (part: part, exitCode: code, lines: lines);
     }
 
-    final List<HeavyAnalyzePartResult> results = await Future.wait(
-      <Future<HeavyAnalyzePartResult>>[
+    final List<HeavyAnalyzePartResult> results;
+    try {
+      results = await Future.wait(<Future<HeavyAnalyzePartResult>>[
         for (final String part in parts) one(part),
-      ],
-    );
+      ]);
+    } finally {
+      await steps.close();
+    }
     sw.stop();
     final HeavyAnalyzeVerdict v = mergeHeavyAnalyze(results);
     final List<String> out = v.render(
@@ -720,6 +730,9 @@ class _Heavy {
     void leave(int code, String why) {
       stderr.writeln(why);
       _record(HeavyRanWhere.here, Duration.zero, code);
+      // This job's local batches: their process groups (POSIX) do not die
+      // with this process.
+      endEveryStepProcessNow();
       exit(code);
     }
 
@@ -1119,6 +1132,11 @@ class _LocalRun {
   /// The process of the current attempt (a test run cut off on a stalled
   /// suite load gets a second one, below).
   Process? _p;
+
+  /// Every attempt's process, tied to all it starts
+  /// (test_flow/step_processes.dart): ended whole when it exits, is cut off
+  /// or killed.
+  final StepProcesses _steps = StepProcesses();
   int? peakMb;
   Duration? ran;
 
@@ -1130,7 +1148,7 @@ class _LocalRun {
   void kill() {
     _killed = true;
     final Process? p = _p;
-    if (p != null) killProcessTree(p.pid);
+    if (p != null) unawaited(_steps.end(p));
   }
 
   Future<int> run({
@@ -1280,7 +1298,7 @@ class _LocalRun {
         }
         final Process p;
         try {
-          p = _p = await Process.start(
+          p = _p = await _steps.start(
             h.executable,
             <String>[
               ...command.skip(1),
@@ -1290,7 +1308,7 @@ class _LocalRun {
               ],
             ],
             workingDirectory: via?.cwd,
-            runInShell: Platform.isWindows,
+            shellOnWindows: true,
             // Through a junction: piped, to write its paths back as this
             // checkout's.
             mode: via == null && tail == null
@@ -1303,7 +1321,7 @@ class _LocalRun {
           return kHeavyCannotStartExit;
         }
         // Stopped while it was being started.
-        if (_killed) killProcessTree(p.pid);
+        if (_killed) unawaited(_steps.end(p));
         final SuiteLoadGuard? loadGuard = report == null
             ? null
             : SuiteLoadGuard(
@@ -1312,7 +1330,7 @@ class _LocalRun {
                     'heavy: $label: '
                     '${loadStallMessage(suites, kSuiteLoadStallLimit, again: attempt > 1)}',
                   );
-                  killProcessTree(p.pid);
+                  unawaited(_steps.end(p));
                 },
                 cpuTime: job?.cpuTime,
               );
@@ -1335,6 +1353,9 @@ class _LocalRun {
             : null;
         if (tail != null) p.stdin.close();
         exited = await p.exitCode;
+        // What it left behind (a flutter_tester its flutter tool outlived)
+        // ends with it, and lets go of the pipes.
+        await _steps.end(p);
         await piped;
         follow?.close();
         if (loadGuard?.stalledSuites == null ||
@@ -1348,6 +1369,7 @@ class _LocalRun {
     } finally {
       guard.stop();
       limit?.cancel();
+      await _steps.close();
       closeHeavyAnalyzeVia(via, log: (String l) => stderr.writeln(l));
     }
     ranSw.stop();
@@ -1469,22 +1491,55 @@ Future<int> _linkPatchedPub(List<String> command, String checkout) async {
     fallback: Platform.resolvedExecutable,
     isWindows: Platform.isWindows,
   );
+  return _toStderr(dart, <String>[
+    '$checkout/fushi/tool/patched_pub.dart',
+    'link',
+    '--repo=$checkout',
+  ]);
+}
+
+/// Runs [exe] with [args] as a step of its own
+/// (test_flow/step_processes.dart), its output to stderr; its exit code.
+Future<int> _toStderr(String exe, List<String> args) =>
+    inStepProcesses((StepProcesses steps) async {
+      try {
+        final Process p = await steps.start(exe, args);
+        final Future<void> out = p.stdout.forEach(stderr.add);
+        final Future<void> err = p.stderr.forEach(stderr.add);
+        final int code = await p.exitCode;
+        // What it left behind first: a leftover holding the pipes would
+        // keep them open.
+        await steps.end(p);
+        await Future.wait(<Future<void>>[out, err]);
+        return code;
+      } on ProcessException catch (e) {
+        stderr.writeln('heavy: cannot start $exe: ${e.message}');
+        return kHeavyCannotStartExit;
+      }
+    });
+
+/// Runs [exe] with [args] and inherited stdio as a step of its own
+/// (test_flow/step_processes.dart); its exit code.
+Future<int> _inherited(
+  String exe,
+  List<String> args, {
+  String? workingDirectory,
+  bool shellOnWindows = false,
+}) => inStepProcesses((StepProcesses steps) async {
   try {
-    final Process p = await Process.start(dart, <String>[
-      '$checkout/fushi/tool/patched_pub.dart',
-      'link',
-      '--repo=$checkout',
-    ]);
-    final Future<void> out = p.stdout.forEach(stderr.add);
-    final Future<void> err = p.stderr.forEach(stderr.add);
-    final int code = await p.exitCode;
-    await Future.wait(<Future<void>>[out, err]);
-    return code;
+    final Process p = await steps.start(
+      exe,
+      args,
+      workingDirectory: workingDirectory,
+      shellOnWindows: shellOnWindows,
+      mode: ProcessStartMode.inheritStdio,
+    );
+    return await p.exitCode;
   } on ProcessException catch (e) {
-    stderr.writeln('heavy: cannot start $dart: ${e.message}');
+    stderr.writeln('heavy: cannot start $exe: ${e.message}');
     return kHeavyCannotStartExit;
   }
-}
+});
 
 /// Runs fushi/tool/gen_i18n.dart (stamped: a no-op when nothing changed) with
 /// the SDK of [command]; its exit code.
@@ -1495,15 +1550,7 @@ Future<int> _genI18n(List<String> command, String checkout) async {
     fallback: Platform.resolvedExecutable,
     isWindows: Platform.isWindows,
   );
-  try {
-    final Process p = await Process.start(dart, <String>[
-      '$checkout/fushi/tool/gen_i18n.dart',
-    ], mode: ProcessStartMode.inheritStdio);
-    return await p.exitCode;
-  } on ProcessException catch (e) {
-    stderr.writeln('heavy: cannot start $dart: ${e.message}');
-    return kHeavyCannotStartExit;
-  }
+  return _inherited(dart, <String>['$checkout/fushi/tool/gen_i18n.dart']);
 }
 
 /// Runs fushi/tool/gen_shader_bundles.dart (the app's own build hook) with
@@ -1517,19 +1564,9 @@ Future<int> _genShaderBundles(List<String> command, String checkout) async {
     fallback: Platform.resolvedExecutable,
     isWindows: Platform.isWindows,
   );
-  try {
-    final Process p = await Process.start(dart, <String>[
-      '$checkout/fushi/tool/gen_shader_bundles.dart',
-    ]);
-    final Future<void> out = p.stdout.forEach(stderr.add);
-    final Future<void> err = p.stderr.forEach(stderr.add);
-    final int code = await p.exitCode;
-    await Future.wait(<Future<void>>[out, err]);
-    return code;
-  } on ProcessException catch (e) {
-    stderr.writeln('heavy: cannot start $dart: ${e.message}');
-    return kHeavyCannotStartExit;
-  }
+  return _toStderr(dart, <String>[
+    '$checkout/fushi/tool/gen_shader_bundles.dart',
+  ]);
 }
 
 /// Runs `flutter build apk --config-only` in `<checkout>/fushi` (the Flutter
@@ -1544,19 +1581,12 @@ Future<int> _gradleConfig(String checkout) async {
     checkout: checkout,
     isWindows: Platform.isWindows,
   );
-  try {
-    final Process p = await Process.start(
-      flutter,
-      <String>['build', 'apk', '--config-only'],
-      workingDirectory: '$checkout/fushi',
-      mode: ProcessStartMode.inheritStdio,
-      runInShell: Platform.isWindows,
-    );
-    return await p.exitCode;
-  } on ProcessException catch (e) {
-    stderr.writeln('heavy: cannot start $flutter: ${e.message}');
-    return kHeavyCannotStartExit;
-  }
+  return _inherited(
+    flutter,
+    <String>['build', 'apk', '--config-only'],
+    workingDirectory: '$checkout/fushi',
+    shellOnWindows: true,
+  );
 }
 
 /// `--stats[=days]`: how long the runs of the last [days] days queued and

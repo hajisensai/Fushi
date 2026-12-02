@@ -33,5 +33,7 @@ String describeAnimeDownloadFailReason(String reason) {
       return t.download_task_import_blocked_archive_password;
     case DiscoveryImportBlocker.archiveVolumesMissing:
       return t.download_task_import_blocked_archive_volumes;
+    case DiscoveryImportBlocker.documentUnreadable:
+      return t.download_task_import_blocked_document_unreadable;
   }
 }

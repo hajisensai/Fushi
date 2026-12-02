@@ -15,8 +15,8 @@
 /// 即跳过并如实报 `skipped`。
 ///
 /// 已知边界（不是本命令能修的）：
-/// - PDF：引擎没有纯 Dart 的 PDF 导入（`PdfImporter` 靠 pdfrx 插件栅格化封面），
-///   与代下载同口径以 `unsupportedOnThisHost` 报失败，不假装导入了。
+/// - PDF：走引擎的 `PdfImporter`（PDFium 由 `initServerPdfium` 加载），与代下载同口径：
+///   PDFium 加载不了报 `unsupportedOnThisHost`，文档本身打不开报 `documentUnreadable`。
 /// - `import auto` 对 zip / rar / 7z 小说包沿用代下载执行器的行为：解到**压缩包旁**
 ///   的同名目录再分类（执行器为下载目录设计，会在输入目录里留下解压产物）。
 /// - zip / 7z（含加密包）由原生库 `fushi_compute` 解；rar 需要 7-Zip 命令行

@@ -361,6 +361,45 @@ void main() {
     });
   });
 
+  group('按住期间的替用户续播意图（deferResumeWhileHeld）', () {
+    test('本来停着时被按住（试听），翻屏要续播：记成欠的续播，放手时续上', () {
+      final _FakePlayback p = _FakePlayback();
+      final PlaybackHoldSet holds = PlaybackHoldSet(p);
+      expect(holds.acquire(PlaybackHoldReason.clipPreview), isFalse);
+      expect(holds.resumeOwed, isFalse);
+      expect(holds.deferResumeWhileHeld(), isTrue);
+      expect(p.playing, isFalse, reason: '试听还按着，不压着它起播');
+      expect(holds.release(PlaybackHoldReason.clipPreview), isTrue);
+      expect(p.playing, isTrue);
+      expect(p.resumeCalls, 1);
+    });
+
+    test('没人按着：不记账，返回 false 由调用方自己起播', () {
+      final _FakePlayback p = _FakePlayback();
+      final PlaybackHoldSet holds = PlaybackHoldSet(p);
+      expect(holds.deferResumeWhileHeld(), isFalse);
+      expect(holds.resumeOwed, isFalse);
+    });
+
+    test('只登记、没要求暂停的持有者不算按着', () {
+      final _FakePlayback p = _FakePlayback();
+      final PlaybackHoldSet holds = PlaybackHoldSet(p);
+      holds.acquire(PlaybackHoldReason.lookup, pause: false);
+      expect(holds.deferResumeWhileHeld(), isFalse);
+      expect(holds.resumeOwed, isFalse);
+    });
+
+    test('记下的续播之后用户接管（surrender）：放手不续', () {
+      final _FakePlayback p = _FakePlayback();
+      final PlaybackHoldSet holds = PlaybackHoldSet(p);
+      holds.acquire(PlaybackHoldReason.clipPreview);
+      expect(holds.deferResumeWhileHeld(), isTrue);
+      holds.surrender();
+      expect(holds.release(PlaybackHoldReason.clipPreview), isFalse);
+      expect(p.resumeCalls, 0);
+    });
+  });
+
   group('手机遥控查词（remoteLookup）与页内来源同一份记账', () {
     test('遥控查词暂停期间桌面又开了页内查词：遥控端关掉不把视频播起来', () {
       final _FakePlayback p = _FakePlayback()..playing = true;
