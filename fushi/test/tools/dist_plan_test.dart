@@ -151,6 +151,101 @@ void main() {
       expect(scanSuiteRequirement("$_testOn('vm')").platforms, isEmpty);
     });
 
+    // 2026-12-02: dist_worker_watch_test's `skip: <isWindows> ? '...' : null`
+    // (runs off Windows) pinned the file to Windows, where exactly those
+    // tests skip -- the Linux / macOS memory sampler ran nowhere but CI.
+    test('a test\'s skip gate pins where the test runs, not the platform it '
+        'names', () {
+      Set<DistPlatform> pins(String src) => scanSuiteRequirement(src).platforms;
+      const DistPlatform w = DistPlatform.windows;
+      const DistPlatform m = DistPlatform.macos;
+      // Runs off Windows: macOS (Linux is left to CI / any worker).
+      expect(
+        pins("test('a', () {}, skip: ${_platform}isWindows ? 'x' : null);"),
+        <DistPlatform>{m},
+      );
+      // Runs on Windows only.
+      expect(
+        pins("test('a', () {}, skip: !${_platform}isWindows);"),
+        <DistPlatform>{w},
+      );
+      expect(
+        pins("test('a', () {}, skip: ${_platform}isWindows ? null : 'x');"),
+        <DistPlatform>{w},
+      );
+      // Skipped on macOS: Windows, never the macOS where it skips.
+      expect(
+        pins("test('a', () {}, skip: ${_platform}isMacOS);"),
+        <DistPlatform>{w},
+      );
+      expect(
+        pins(
+          "test('a', () {}, "
+          'skip: !(${_platform}isWindows || ${_platform}isMacOS));',
+        ),
+        <DistPlatform>{w, m},
+      );
+      // Only on mobile / never on a host: runs everywhere here.
+      expect(
+        pins(
+          "test('a', () {}, "
+          'skip: ${_platform}isAndroid || ${_platform}isIOS);',
+        ),
+        isEmpty,
+      );
+      // Linux only: no pin (CI and any Linux worker run it).
+      expect(pins("test('a', () {}, skip: !${_platform}isLinux);"), isEmpty);
+      // What is not a platform check may be either: it runs where some
+      // value lets it.
+      expect(
+        pins(
+          "test('a', () {}, skip: ${_platform}isMacOS && real ? false : 'x');",
+        ),
+        <DistPlatform>{m},
+      );
+      // A file-level check outside the gate still pins, with the gates.
+      expect(
+        pins(
+          'String b() => ${_platform}isWindows ? "a" : "b";\n'
+          "test('a', () {}, skip: ${_platform}isWindows ? 'x' : null);\n"
+          "test('b', () {}, skip: ${_platform}isWindows ? null : 'x');",
+        ),
+        <DistPlatform>{w, m},
+      );
+      // A gate kept in a variable is read where it is set, `??` included.
+      expect(
+        pins(
+          "final String? off = ${_platform}isWindows ? 'x' : null;\n"
+          "test('a', () {}, skip: off);",
+        ),
+        <DistPlatform>{m},
+      );
+      expect(
+        pins(
+          "test('a', () {}, skip: other ?? (!${_platform}isWindows ? 'x' : "
+          'null));',
+        ),
+        <DistPlatform>{w},
+      );
+      // A skip that does not depend on the host is no gate.
+      expect(
+        distTestGates(
+          "test('a', () {}, skip: ${_platform}environment['X'] != '1');",
+        ),
+        isEmpty,
+      );
+    });
+
+    test('a gate this cannot read is reported as such', () {
+      expect(
+        distTestGates(
+          "test('a', () {}, testOn: _posix);\n"
+          "test('b', () {}, skip: ${_platform}isWindows ? );",
+        ).map((DistTestGate g) => g.admits),
+        <Set<DistPlatform>?>[null, null],
+      );
+    });
+
     // The runner does not load a suite where its selector is false: a
     // placement there executes nothing (flatpak_launcher_x11_fallback_test
     // on the Windows / macOS workers, 2026-11-29).

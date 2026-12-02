@@ -156,6 +156,7 @@ const Set<String> kDistBaselinePrograms = <String>{
   'pkill',
   'powershell',
   'powershell.exe',
+  'ps',
   'sh',
   'tar',
   'taskkill',
@@ -190,9 +191,20 @@ class SuiteRequirement {
 
 /// Reads the platform gates and capability tags out of a test file.
 ///
-/// Static and file-level on purpose: one `Platform.isWindows` anywhere in
-/// the code pins the whole file to Windows, which over-pins a little but
-/// never lets a Windows-only branch be silently skipped on a Mac.
+/// Static: a `Platform.isWindows` in the code outside a test's own gate
+/// pins the whole file to Windows, which over-pins a little but never lets
+/// a Windows-only branch be silently skipped on a Mac.
+///
+/// A test's own gate pins per test, never the whole file to the platform it
+/// names (2026-12-02: dist_worker_watch_test's
+/// `skip: Platform.isWindows ? 'no process group memory in Git Bash' : null`
+/// pinned the file to Windows, where exactly those tests skip, so the Linux
+/// / macOS memory sampler had no run anywhere but CI's Linux): `testOn:` by
+/// its selector, `skip:` by where its value is falsy, evaluated for each
+/// host platform ([distTestGates]). Either pins to the Windows / macOS the
+/// test runs on when it does not run on every platform. A `skip:` this
+/// cannot evaluate keeps the old rule for the platform checks in it
+/// (dist_platform_gate_guard_test.dart keeps those from appearing).
 ///
 /// Only code counts, never the text of a string or a comment (2026-11-30:
 /// sched_dist_job_test writes a fixture file containing a Linux test-on
@@ -206,22 +218,24 @@ class SuiteRequirement {
 SuiteRequirement scanSuiteRequirement(String source) {
   final List<_Tok> toks = _dartTokens(source);
   final Set<DistPlatform> platforms = <DistPlatform>{};
+  final List<_Gate> gates = _testGates(toks);
+  // The platform checks a gate was evaluated from pin by the gate only.
+  final Set<int> gated = <int>{
+    for (final _Gate g in gates)
+      if (g.admits != null)
+        for (int i = g.from; i < g.to; i++) i,
+  };
   for (int i = 0; i + 2 < toks.length; i++) {
+    if (gated.contains(i)) continue;
     if (toks[i].isWord('Platform') && toks[i + 1].isPunct('.')) {
       final _Tok what = toks[i + 2];
       if (what.isWord('isWindows')) platforms.add(DistPlatform.windows);
       if (what.isWord('isMacOS')) platforms.add(DistPlatform.macos);
     }
   }
-  for (int i = 0; i + 2 < toks.length; i++) {
-    final String? selector = toks[i + 2].string;
-    if (!toks[i].isWord('testOn') ||
-        !toks[i + 1].isPunct(':') ||
-        selector == null) {
-      continue;
-    }
-    final Set<DistPlatform> one = platformsAdmittedBy(selector);
-    if (one.length < DistPlatform.values.length) {
+  for (final _Gate g in gates) {
+    final Set<DistPlatform>? one = g.admits;
+    if (one != null && one.length < DistPlatform.values.length) {
       platforms.addAll(one.where(kDistPinnablePlatforms.contains));
     }
   }
@@ -280,6 +294,264 @@ SuiteRequirement scanSuiteRequirement(String source) {
   }
   capabilities.addAll(_hostExecutablesStarted(toks));
   return SuiteRequirement(platforms: platforms, capabilities: capabilities);
+}
+
+/// One test's own platform gate: a `testOn:` or a `skip:` named argument,
+/// the tokens [from] .. [to] (its value), and the host platforms the test
+/// runs on by it -- null for a `skip:` whose value this cannot evaluate.
+class _Gate {
+  const _Gate(this.from, this.to, this.admits, this.text);
+
+  final int from;
+  final int to;
+  final Set<DistPlatform>? admits;
+  final String text;
+}
+
+/// A test's own platform gate as [distTestGates] reports it.
+typedef DistTestGate = ({String text, Set<DistPlatform>? admits});
+
+/// Every platform gate of the tests in [source]: each `testOn:` with a
+/// string selector, and each `skip:` whose value has a `Platform.isX`
+/// check (a skip that does not depend on the host is no platform gate).
+/// [DistTestGate.admits] is where the test can run (for some value of the
+/// rest of the expression); null where a `skip:` value does not parse
+/// ([_SkipEval]), or a `testOn:` is not one string literal -- such a gate
+/// pins nothing per test and keeps the file-level rule for its platform
+/// checks (dist_platform_gate_guard_test.dart keeps those out).
+List<DistTestGate> distTestGates(String source) => <DistTestGate>[
+  for (final _Gate g in _testGates(_dartTokens(source)))
+    (text: g.text, admits: g.admits),
+];
+
+/// The token range of the value after [from] (an argument's or an
+/// initializer's): up to the `,` / `;` / closing bracket that ends it.
+int _valueEnd(List<_Tok> toks, int from) {
+  int depth = 0;
+  int end = from;
+  for (; end < toks.length; end++) {
+    final _Tok t = toks[end];
+    if (t.isPunct('(') || t.isPunct('[') || t.isPunct('{')) depth++;
+    if (t.isPunct(')') || t.isPunct(']') || t.isPunct('}')) {
+      if (depth == 0) break;
+      depth--;
+    }
+    if (depth == 0 && (t.isPunct(',') || t.isPunct(';'))) break;
+  }
+  return end;
+}
+
+/// The initializers of the variables [toks] declares (`<type> name =
+/// value;`, `final name = value;`), by name: the first one of each.
+Map<String, (int, int)> _initializers(List<_Tok> toks) {
+  final Map<String, (int, int)> out = <String, (int, int)>{};
+  for (int i = 1; i + 2 < toks.length; i++) {
+    final _Tok name = toks[i];
+    if (name.string != null || name.punct || !toks[i + 1].isPunct('=')) {
+      continue;
+    }
+    if (toks[i + 2].isPunct('=') || toks[i + 2].isPunct('>')) continue;
+    final _Tok before = toks[i - 1];
+    final bool declared = before.isPunct('?') || before.isPunct('>')
+        ? true
+        : before.string == null && !before.punct;
+    if (!declared) continue;
+    out.putIfAbsent(name.text, () => (i + 2, _valueEnd(toks, i + 2)));
+  }
+  return out;
+}
+
+List<_Gate> _testGates(List<_Tok> toks) {
+  final List<_Gate> out = <_Gate>[];
+  final Map<String, (int, int)> inits = _initializers(toks);
+  for (int i = 0; i + 2 < toks.length; i++) {
+    final bool testOn = toks[i].isWord('testOn');
+    if (!(testOn || toks[i].isWord('skip')) || !toks[i + 1].isPunct(':')) {
+      continue;
+    }
+    int from = i + 2;
+    int end = _valueEnd(toks, from);
+    // A gate kept in a variable of the file (`final String? skip =
+    // <isWindows> ? null : '...'; ... skip: skip`) is read where it is
+    // set, and its platform checks pin by the gate too.
+    if (end == from + 1 && !toks[from].punct && toks[from].string == null) {
+      final (int, int)? init = inits[toks[from].text];
+      if (init != null) (from, end) = init;
+    }
+    final List<_Tok> value = toks.sublist(from, end);
+    final String text = value
+        .map((_Tok t) => t.string == null ? t.text : "'${t.string}'")
+        .join(' ');
+    if (testOn) {
+      final String? selector = value.length == 1 ? value.single.string : null;
+      out.add(
+        _Gate(
+          from,
+          end,
+          selector == null ? null : platformsAdmittedBy(selector),
+          text,
+        ),
+      );
+      continue;
+    }
+    bool check(int j) =>
+        value[j].isWord('Platform') &&
+        value[j + 1].isPunct('.') &&
+        value[j + 2].text.startsWith('is');
+    if (!<int>[for (int j = 0; j + 2 < value.length; j++) j].any(check)) {
+      continue;
+    }
+    Set<DistPlatform>? admits = <DistPlatform>{};
+    for (final DistPlatform p in DistPlatform.values) {
+      final Set<bool>? can = _SkipEval(value, p).run();
+      if (can == null) {
+        admits = null;
+        break;
+      }
+      if (can.contains(false)) admits!.add(p);
+    }
+    out.add(_Gate(from, end, admits, text));
+  }
+  return out;
+}
+
+/// Evaluates a `skip:` value on host [_host] to the values it can have
+/// there: true where the test is skipped (a reason string, `true`), false
+/// where it runs (`null`, `false`). What is not a platform check, a literal
+/// or one of `! && || ? : ( )` -- a variable, a call, a comparison -- may be
+/// either; `a ?? b` is a where a is set. Null when the value does not
+/// parse as that.
+class _SkipEval {
+  _SkipEval(this._t, this._host);
+
+  final List<_Tok> _t;
+  final DistPlatform _host;
+  int _i = 0;
+
+  static const Set<bool> _either = <bool>{true, false};
+
+  Set<bool>? run() {
+    try {
+      final Set<bool> v = _ternary();
+      return _i == _t.length ? v : null;
+    } on FormatException {
+      return null;
+    }
+  }
+
+  bool _at(String punct, [int ahead = 0]) =>
+      _i + ahead < _t.length && _t[_i + ahead].isPunct(punct);
+
+  bool get _atOperator =>
+      _i >= _t.length ||
+      _at('?') ||
+      _at(':') ||
+      _at(')') ||
+      (_at('|') && _at('|', 1)) ||
+      (_at('&') && _at('&', 1));
+
+  Set<bool> _ternary() {
+    final Set<bool> c = _ifNull();
+    if (!_at('?')) return c;
+    _i++;
+    final Set<bool> a = _ternary();
+    if (!_at(':')) throw const FormatException('no :');
+    _i++;
+    final Set<bool> b = _ternary();
+    return <bool>{if (c.contains(true)) ...a, if (c.contains(false)) ...b};
+  }
+
+  /// `a ?? b`: a where it is set (a reason), else b.
+  Set<bool> _ifNull() {
+    Set<bool> v = _or();
+    while (_at('?') && _at('?', 1)) {
+      _i += 2;
+      final Set<bool> r = _or();
+      v = <bool>{if (v.contains(true)) true, if (v.contains(false)) ...r};
+    }
+    return v;
+  }
+
+  Set<bool> _or() {
+    Set<bool> v = _and();
+    while (_at('|') && _at('|', 1)) {
+      _i += 2;
+      final Set<bool> r = _and();
+      v = <bool>{
+        for (final bool x in v)
+          for (final bool y in r) x || y,
+      };
+    }
+    return v;
+  }
+
+  Set<bool> _and() {
+    Set<bool> v = _unary();
+    while (_at('&') && _at('&', 1)) {
+      _i += 2;
+      final Set<bool> r = _unary();
+      v = <bool>{
+        for (final bool x in v)
+          for (final bool y in r) x && y,
+      };
+    }
+    return v;
+  }
+
+  Set<bool> _unary() {
+    if (_at('!') && !_at('=', 1)) {
+      _i++;
+      return <bool>{for (final bool x in _unary()) !x};
+    }
+    if (_at('(')) {
+      _i++;
+      final Set<bool> v = _ternary();
+      if (!_at(')')) throw const FormatException('no )');
+      _i++;
+      return _atOperator ? v : _rest();
+    }
+    if (_i >= _t.length) throw const FormatException('end');
+    final _Tok t = _t[_i];
+    final Set<bool>? known = t.string != null
+        ? const <bool>{true}
+        : t.isWord('null') || t.isWord('false')
+        ? const <bool>{false}
+        : t.isWord('true')
+        ? const <bool>{true}
+        : null;
+    if (known != null) {
+      _i++;
+      return _atOperator ? known : _rest();
+    }
+    if (t.isWord('Platform') && _at('.', 1) && _i + 2 < _t.length) {
+      final bool? on = switch (_t[_i + 2].text) {
+        'isWindows' => _host == DistPlatform.windows,
+        'isMacOS' => _host == DistPlatform.macos,
+        'isLinux' => _host == DistPlatform.linux,
+        'isAndroid' || 'isIOS' || 'isFuchsia' => false,
+        _ => null,
+      };
+      if (on != null) {
+        _i += 3;
+        return _atOperator ? <bool>{on} : _rest();
+      }
+    }
+    return _rest();
+  }
+
+  /// Anything else, up to the next operator outside brackets: either.
+  Set<bool> _rest() {
+    int depth = 0;
+    final int from = _i;
+    for (; _i < _t.length; _i++) {
+      final _Tok t = _t[_i];
+      if (depth == 0 && _atOperator) break;
+      if (t.isPunct('(') || t.isPunct('[') || t.isPunct('{')) depth++;
+      if (t.isPunct(')') || t.isPunct(']') || t.isPunct('}')) depth--;
+    }
+    if (_i == from) throw const FormatException('empty operand');
+    return _either;
+  }
 }
 
 /// The host executables ([kDistHostExecutables], by capability) the code
