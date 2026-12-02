@@ -209,6 +209,10 @@ sealed class FfcStreamingHash implements Finalizable {
   bool get _closed => _ctx == nullptr;
 
   int _update(Pointer<Void> ctx, Pointer<Uint8> data, int length);
+
+  /// [_update] 调的原生符号名（报错时的 op 名；必须是真实导出的符号，`verify_abi.sh` 按字面量
+  /// 收期望符号集）。
+  String get _updateOp;
   NativeCalls get _calls;
   void _free(Pointer<Void> ctx);
 
@@ -216,10 +220,7 @@ sealed class FfcStreamingHash implements Finalizable {
   void update(int length) {
     RangeError.checkValueInInterval(length, 0, bufferSize, 'length');
     _checkUsable();
-    _calls.check(
-      'ffc_hash_update',
-      _update(_ctx, _bufferOwner.pointer, length),
-    );
+    _calls.check(_updateOp, _update(_ctx, _bufferOwner.pointer, length));
   }
 
   /// 追加任意 Dart 字节（经 [buffer] 分段拷贝）；读文件时优先直接 readInto [buffer]。
@@ -272,6 +273,9 @@ final class FfcEd2kHasher extends FfcStreamingHash {
   @override
   int _update(Pointer<Void> ctx, Pointer<Uint8> data, int length) =>
       _b.ed2kUpdate(ctx, data, length);
+
+  @override
+  String get _updateOp => 'ffc_hash_ed2k_update';
 
   @override
   void _free(Pointer<Void> ctx) => _b.ed2kFree(ctx);
@@ -327,6 +331,9 @@ final class FfcSha256Hasher extends FfcStreamingHash {
   @override
   int _update(Pointer<Void> ctx, Pointer<Uint8> data, int length) =>
       _b.sha256Update(ctx, data, length);
+
+  @override
+  String get _updateOp => 'ffc_hash_sha256_update';
 
   @override
   void _free(Pointer<Void> ctx) => _b.sha256Free(ctx);
@@ -427,6 +434,9 @@ String ffcSha256FileSync(
     _fileHashCall(
       b.calls,
       arena,
+      cancel == null
+          ? 'ffc_hash_sha256_file'
+          : 'ffc_hash_sha256_file_cancellable',
       path,
       (Pointer<Uint8> p, int n, Pointer<Uint64> read) => cancel == null
           ? b.sha256File(p, n, out, read)
@@ -511,6 +521,7 @@ int ffcCrc32FileSync(String path, {FushiCompute? library}) {
     _fileHashCall(
       b.calls,
       arena,
+      'ffc_hash_crc32_file',
       path,
       (Pointer<Uint8> p, int n, Pointer<Uint64> read) =>
           b.crc32File(p, n, out, read),
@@ -525,17 +536,14 @@ int ffcCrc32FileSync(String path, {FushiCompute? library}) {
 void _fileHashCall(
   NativeCalls calls,
   Arena arena,
+  String op,
   String path,
   int Function(Pointer<Uint8> path, int pathLength, Pointer<Uint64> read) call,
 ) {
   final Uint8List bytes = utf8.encode(path);
   final Pointer<Uint8> pathPtr = arena<Uint8>(max(bytes.length, 1));
   pathPtr.asTypedListOutOfLine(bytes.length).setAll(0, bytes);
-  calls.check(
-    'ffc_hash_file',
-    call(pathPtr, bytes.length, arena<Uint64>()),
-    path: path,
-  );
+  calls.check(op, call(pathPtr, bytes.length, arena<Uint64>()), path: path);
 }
 
 String _hex(Uint8List bytes, int start, int end) {

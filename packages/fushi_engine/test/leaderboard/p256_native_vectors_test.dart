@@ -134,20 +134,23 @@ void main() {
     );
   }
 
-  test('invalid private key bytes throw FormatException (key bytes are data)', () {
-    expect(
-      () => LeaderboardIdentity.fromPrivateKey(Uint8List(32)),
-      throwsFormatException,
-    );
-    expect(
-      () => LeaderboardIdentity.fromPrivateKey(_be32(kP256Order)),
-      throwsFormatException,
-    );
-    expect(
-      () => LeaderboardIdentity.fromPrivateKey(Uint8List(31)),
-      throwsFormatException,
-    );
-  });
+  test(
+    'invalid private key bytes throw FormatException (key bytes are data)',
+    () {
+      expect(
+        () => LeaderboardIdentity.fromPrivateKey(Uint8List(32)),
+        throwsFormatException,
+      );
+      expect(
+        () => LeaderboardIdentity.fromPrivateKey(_be32(kP256Order)),
+        throwsFormatException,
+      );
+      expect(
+        () => LeaderboardIdentity.fromPrivateKey(Uint8List(31)),
+        throwsFormatException,
+      );
+    },
+  );
 
   test(
     'interconnect device key: sign / verify roundtrip, encoding unchanged',
