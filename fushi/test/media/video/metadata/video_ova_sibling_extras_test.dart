@@ -180,7 +180,7 @@ void main() {
     final SourceScanSummary? summary = await importLocalFolderOnceAt(
       db: db,
       transcribeAudiobook: null,
-      mediaKind: 'video',
+      kind: SourceLibraryKind.video,
       path: p.dirname(show),
     );
 

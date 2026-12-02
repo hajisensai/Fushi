@@ -2,9 +2,9 @@
 /// design-nmv-video-move-fingerprint，表 `video_content_fingerprints`，schema v165）。
 ///
 /// 指纹必须在文件**还在原处时**算好存下——搬家之后旧路径已经没有文件。所以有两个入口：
-/// 来源扫描新建 / 改指一行时当场记（[recordVideoContentFingerprint]），以及
-/// [backfillVideoContentFingerprints] 给存量行补算（升级后第一次、手动导入的行、
-/// 文件原地换掉后重算）。
+/// 来源扫描新建 / 改指一行时当场记（[recordVideoContentFingerprint]）、扫描复查本轮文件
+/// （[backfillVideoContentFingerprints] 的 `recheckUids`），以及入库后增强队列的指纹作业
+/// （`library_enrichment/video_fingerprint_enrichment.dart`）给其余入口落的行补算。
 ///
 /// 两级指纹（拍板台 hbk-audit-004-video-move-full-hash）：
 ///

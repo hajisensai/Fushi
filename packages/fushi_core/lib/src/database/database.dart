@@ -49,6 +49,7 @@ import '../prefs/prefs_core.dart';
 import 'pref_codec.dart';
 import 'sql_functions.dart';
 import 'sqlite_busy_timeout.dart';
+import 'source_library_kind.dart';
 import 'sync_tombstone_kind.dart';
 import 'tables.dart';
 import 'tag_host_kind.dart';

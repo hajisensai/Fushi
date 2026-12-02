@@ -46,6 +46,7 @@ import 'package:fushi/src/sync/sync_auto_trigger.dart';
 import 'package:fushi_engine/media/external_provider.dart';
 import 'package:fushi_engine/media/source_library/source_library_row.dart';
 import 'package:fushi/src/media/source_library/source_auto_scan.dart';
+import 'package:fushi/src/media/source_library/source_kind_ui.dart';
 import 'package:fushi/src/media/source_library/source_library_scanner.dart';
 import 'package:fushi/src/media/source_library/source_folder_access.dart';
 import 'package:fushi/src/media/source_library/source_scan_temp.dart';
@@ -214,6 +215,7 @@ import 'package:fushi_core/fushi_core.dart'
         MediaCollectionRow,
         MediaKind,
         MediaSourceRow,
+        SourceContentMode,
         SourceLibraryKind,
         VideoBookRow,
         VideoDownloadJobLifecycle,
@@ -4118,20 +4120,21 @@ class _HomePageState extends BasePageState<HomePage>
     );
   }
 
-  /// BUG-5570：书库内容成片缺失时可重扫的来源：书 / 漫画来源（扫描会对照原件重建）。
-  /// 视频 / 音乐是原地播放，不在受管书库里，不在此列。库处于「已迁移只读」时一个都不扫。
+  /// BUG-5570：书库内容成片缺失时可重扫的来源：内容拷进受管库的种类
+  /// （[SourceContentMode.copiedIntoLibrary]，书 / 漫画；扫描会对照原件重建）。原地引用
+  /// 源文件的种类不在受管书库里，不在此列。库处于「已迁移只读」时一个都不扫。
   Future<List<SourceLibraryRow>> _loadLibraryRescanSources() async {
     if (appModelNoUpdate.isMigrationReadonly) return const <SourceLibraryRow>[];
     final ModuleVisibility visibility = appModelNoUpdate.moduleVisibility;
     return <SourceLibraryRow>[
       for (final SourceLibraryRow source
           in await appModelNoUpdate.database.getAllMediaSources())
-        if (switch (SourceLibraryKind.tryParse(source.mediaKind)) {
-          SourceLibraryKind.book => visibility.isEnabled(ModuleId.books),
-          SourceLibraryKind.manga => visibility.isEnabled(ModuleId.manga),
-          _ => false,
-        })
-          source,
+        if (SourceLibraryKind.tryParse(source.mediaKind)
+            case final SourceLibraryKind kind
+            when kind.contentMode == SourceContentMode.copiedIntoLibrary)
+          if (sourceKindUiOf(kind) case final SourceKindUi ui
+              when visibility.isEnabled(ui.module))
+            source,
     ];
   }
 
@@ -4149,7 +4152,8 @@ class _HomePageState extends BasePageState<HomePage>
   Future<SourceAutoScanOutcome> _runAutoSourceScan(SourceLibraryRow source) {
     final SourceLibraryScanner scanner = SourceLibraryScanner(
       appModelNoUpdate.database,
-      transcribeAudiobook: source.mediaKind == SourceLibraryKind.book.dbValue
+      transcribeAudiobook:
+          sourceKindUiOfDbValue(source.mediaKind)?.bookAudiobooks == true
           ? appModelNoUpdate.folderImportTranscribePort
           : null,
     );

@@ -383,9 +383,7 @@ void main() {
       ).readAsStringSync();
     });
 
-    /// 截取 [source] 中方法 [name] 的正文（从声明行到下一个顶格方法/类结束前的
-    /// 粗粒度片段）：按声明起点向后取到下一次出现「\n  /// 」或「\n  Future<」等
-    /// 兄弟成员边界。粒度够断言调用存在即可。
+    /// 截取 [source] 中方法 [name] 的正文（从声明行到下一个兄弟成员的文档注释）。
     String methodBody(String name) {
       final int start = source.indexOf('Future<void> $name(');
       expect(start, greaterThan(0), reason: '找不到方法 $name');
@@ -393,32 +391,17 @@ void main() {
       return source.substring(start, end > start ? end : source.length);
     }
 
-    test('_maybeBackfillCovers：候选、临界区重查与失败记账都在环内', () {
-      final String body = methodBody('_maybeBackfillCovers');
-      // ① m3u8 清单/流 URL/空路径 统一走来源判据，不进抽帧队列。
-      expect(body, contains('isLocalFrameExtractableVideoSource(path)'));
-      // ② 失败记账：先问账本再抽帧，失败落账。
-      expect(
-        body,
-        contains('CoverBackfillLedger.instance.shouldAttempt(path)'),
-      );
-      expect(body, contains('CoverBackfillLedger.instance.recordFailure('));
-      // ③ 排队取得封面写锁后必须丢弃旧 listAll 快照，重读当前路径/封面；否则
-      // 刮削或手选刚提交的封面仍会被后台帧覆盖。
-      final int gate = body.indexOf('VideoCoverMutationGate.runExclusive');
-      final int freshBook = body.indexOf('widget.repo.getByBookUid(', gate);
-      final int currentCover = body.indexOf(
-        'await File(currentCover).exists()',
-      );
-      expect(gate, greaterThanOrEqualTo(0));
-      expect(freshBook, greaterThan(gate));
-      expect(currentCover, greaterThan(freshBook));
-      // ④ BUG-3756：回填环跑在 UI isolate，视频 / 封面常在网络盘上，环内不许有
-      // 同步文件调用（一次冷 stat 就能冻结界面与同 isolate 的互联 host 数秒）。
-      expect(
-        body,
-        isNot(matches(RegExp(r'(existsSync|statSync|lengthSync)\('))),
-      );
+    test('视频页不再自己补封面：抽帧回填是入库后增强队列的 worker（E5）', () {
+      // 候选过滤、临界区重读、失败记账、诊断降级都在引擎的 VideoCoverEnrichment 里，
+      // 由 packages/fushi_engine/test/media/library_enrichment/ 的行为用例钉住。
+      for (final String gone in <String>[
+        '_maybeBackfillCovers',
+        'CoverBackfillLedger',
+        'diagnosticOnly: true',
+      ]) {
+        expect(source.contains(gone), isFalse, reason: '页面里又长出了回填：$gone');
+      }
+      expect(source, contains('libraryEnrichmentCompletions.listen('));
     });
 
     test('视频页不再自己预判空洞：判据唯一真相源在抽取器层（BUG-1867）', () {
@@ -432,26 +415,11 @@ void main() {
       );
     });
 
-    test('_maybeBackfillCovers：回填抽帧失败只进诊断日志（BUG-1867）', () {
-      final String body = methodBody('_maybeBackfillCovers');
-      final int call = body.indexOf('extractVideoCover(');
-      expect(call, greaterThanOrEqualTo(0));
-      final int flag = body.indexOf('diagnosticOnly: true', call);
-      expect(
-        flag,
-        greaterThan(call),
-        reason: 'best-effort 回填的「给不出帧」不是 app 错误，不该刷用户可见错误日志页',
-      );
-    });
-
-    test('_pullToRefresh：显式刷新是唯一清账入口', () {
+    test('_pullToRefresh：显式刷新是唯一「重新获取」入口', () {
       final String body = methodBody('_pullToRefresh');
-      expect(body, contains('CoverBackfillLedger.instance.clearAll()'));
-      // 清账只许接在显式刷新：全文件仅此一处 clearAll。
+      expect(body, contains('retryFailedLibraryEnrichment('));
       expect(
-        RegExp(
-          r'CoverBackfillLedger\.instance\.clearAll\(\)',
-        ).allMatches(source).length,
+        RegExp(r'retryFailedLibraryEnrichment\(').allMatches(source).length,
         1,
       );
     });

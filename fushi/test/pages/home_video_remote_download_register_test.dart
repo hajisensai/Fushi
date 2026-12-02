@@ -130,8 +130,8 @@ void main() {
   ///
   /// 等待循环**交替**推进两个 zone：`runAsync` 一小片让真实 IO 与登记链（点击发生在
   /// runAsync 里，登记链跑在真实 zone）往前走，随后 `pump` 推进 fake zone 的假时钟与
-  /// 微任务。后者不可省——页面自己的后台封面任务（视频 uid 流触发的
-  /// `_maybeBackfillCovers`、进页的 `runMemberCoverCleanup`）挂在 fake zone，会抢到进程级
+  /// 微任务。后者不可省——页面自己的后台封面任务（进页的 `runMemberCoverCleanup`）挂在
+  /// fake zone，会抢到进程级
   /// [VideoCoverMutationGate] 后停在下一个假微任务 / 假定时器上；只在 runAsync 里空转
   /// 时它永远不放锁，登记链的封面步骤排在后面直到墙钟上限（Linux CI 上 31～32 秒、
   /// coverPath 为 null 的间歇红就是这个；由「fake 区后台任务持封面锁时」那条用例钉住）。
@@ -348,7 +348,7 @@ void main() {
   });
 
   // 上一条在 Linux CI 上的间歇红（coverPath 为 null、用例卡满 30 秒）：页面自己的后台
-  // 封面任务（视频 uid 流触发的 `_maybeBackfillCovers`、进页的 `runMemberCoverCleanup`）
+  // 封面任务（进页的 `runMemberCoverCleanup`）
   // 跑在 testWidgets 的 fake-async zone，而下载登记链跑在 runAsync 的真实 zone。两者争
   // 进程级 [VideoCoverMutationGate]：fake 区持锁者的续体只在 pump（推进假时钟 / 抽干假
   // 微任务）时才走，等待循环若只在 runAsync 里空转，登记链就排在锁后面直到墙钟上限。

@@ -9,7 +9,8 @@ import 'package:fushi_engine/epub/epub_storage.dart';
 import 'package:fushi_engine/foundation/engine_log.dart';
 import 'package:fushi_engine/foundation/engine_paths.dart';
 import 'package:fushi_engine/media/audiobook/text_to_epub.dart';
-import 'package:fushi_engine/media/source_library/book_library_prune.dart';
+import 'package:fushi_engine/media/library_scan/audiobook_source_scan.dart';
+import 'package:fushi_engine/media/source_library/source_entry_store.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 import 'package:fushi_engine/sync/local_library_host_service.dart';
 import 'package:fushi_engine/sync/sync_asset_package_service.dart';
@@ -61,11 +62,7 @@ void main() {
     );
     EpubStorage.debugBaseDirectoryOverride = null;
     db = FushiDatabase.forTesting(NativeDatabase.memory());
-    scanner = LibraryScanner(
-      db: db,
-      subtitleLanguage: 'ja',
-      extractCovers: false,
-    );
+    scanner = LibraryScanner(db: db, subtitleLanguage: 'ja');
   });
 
   tearDown(() async {
@@ -80,7 +77,11 @@ void main() {
   });
 
   Future<ScanSummary> scan() => scanner.scanAll(<LibraryRootConfig>[
-    LibraryRootConfig(id: 'ab', path: root.path, kind: 'audiobook'),
+    LibraryRootConfig(
+      id: 'ab',
+      path: root.path,
+      kind: SourceLibraryKind.audiobook,
+    ),
   ]);
 
   String rel(String path) =>
@@ -102,7 +103,13 @@ void main() {
     _writeText(p.join(root.path, 'Other.srt'), _kSrt);
     _writeText(p.join(root.path, 'NotABook', 'notes.txt'), 'x');
 
-    final List<AudiobookFolder> folders = planAudiobookFolders(root);
+    final List<AudiobookFolder> folders = planAudiobookFolders(
+      rootPath: root.path,
+      files: <String>[
+        for (final FileSystemEntity e in root.listSync(recursive: true))
+          if (e is File) e.path,
+      ],
+    );
 
     expect(folders.map((AudiobookFolder f) => rel(f.path)), <String>[
       'Author/BookB [B000000001]',
@@ -135,12 +142,11 @@ void main() {
     expect(first.errors, isEmpty);
     expect(first.audiobooksAdded, 1);
     expect(first.audiobooksNeedSubtitle, 1);
-    final MediaSourceRow? source =
-        await LibraryScanner.findLocalSourceByMediaKind(
-          db,
-          root.path,
-          kAudiobookSourceMediaKind,
-        );
+    final MediaSourceRow? source = await LibraryScanner.findLocalSource(
+      db,
+      root.path,
+      SourceLibraryKind.audiobook,
+    );
     expect(source, isNotNull);
     final List<EpubBookRow> books = await db.getAllEpubBooks();
     expect(books, hasLength(1));
@@ -161,11 +167,7 @@ void main() {
   });
 
   test('配置字幕语言留空（自动）：有声书仍按学习语言挑 .ja 字幕，不按字典序拿 .en（BUG-5465）', () async {
-    scanner = LibraryScanner(
-      db: db,
-      subtitleLanguage: '',
-      extractCovers: false,
-    );
+    scanner = LibraryScanner(db: db, subtitleLanguage: '');
     _write(p.join(root.path, 'Neko', 'neko.mp3'));
     _writeText(
       p.join(root.path, 'Neko', 'neko.en.srt'),
@@ -224,10 +226,13 @@ void main() {
         await LibraryScanner(
           db: db,
           subtitleLanguage: 'ja',
-          extractCovers: false,
           pruneForce: true,
         ).scanAll(<LibraryRootConfig>[
-          LibraryRootConfig(id: 'ab', path: root.path, kind: 'audiobook'),
+          LibraryRootConfig(
+            id: 'ab',
+            path: root.path,
+            kind: SourceLibraryKind.audiobook,
+          ),
         ]);
 
     expect(summary.errors, isEmpty);
@@ -393,14 +398,18 @@ void main() {
     _writeText(p.join(book, 'neko.srt'), _kSrt);
     await scan();
     final SrtBook before = await standalone('Neko');
-    final int sourceId = (await LibraryScanner.findLocalSourceByMediaKind(
+    final int sourceId = (await LibraryScanner.findLocalSource(
       db,
       root.path,
-      kAudiobookSourceMediaKind,
+      SourceLibraryKind.audiobook,
     ))!.id;
     const String rel = 'Neko';
     expect(
-      (await BookSourceIndex.load(db, sourceId)).signatureOf(rel),
+      (await SourceEntryIndex.load(
+        db,
+        sourceId,
+        SourceLibraryKind.audiobook,
+      )).signatureOf(rel),
       isNotNull,
     );
 
@@ -410,10 +419,24 @@ void main() {
     expect((await standalone('Neko')).importedAt, before.importedAt);
 
     // 模拟升级前导入的书：索引里只有认领、没有签名。
-    final String uid = (await BookSourceIndex.load(db, sourceId)).uidOf(rel)!;
+    final String uid = (await SourceEntryIndex.load(
+      db,
+      sourceId,
+      SourceLibraryKind.audiobook,
+    )).uidOf(rel)!;
     Future<void> resetToLegacyIndex() async {
-      await BookSourceIndex.clear(db, sourceId);
-      await (BookSourceIndex.empty(sourceId)..put(rel, uid)).save(db);
+      final SourceEntryStore store = SourceEntryStore(db);
+      await store.write(
+        sourceId,
+        deletes: <String>[
+          for (final SourceEntryRow e in await store.entriesOf(sourceId))
+            e.relPath,
+        ],
+      );
+      await (SourceEntryIndex.empty(
+        sourceId,
+        SourceLibraryKind.audiobook,
+      )..put(rel, uid)).persist(db, <String>[rel]);
     }
 
     await resetToLegacyIndex();
@@ -421,7 +444,11 @@ void main() {
     expect(firstAfterUpgrade.audiobooksUpdated, 0, reason: '字幕与导入时的副本逐字节相同');
     expect(firstAfterUpgrade.audiobooksSkipped, 1);
     expect(
-      (await BookSourceIndex.load(db, sourceId)).signatureOf(rel),
+      (await SourceEntryIndex.load(
+        db,
+        sourceId,
+        SourceLibraryKind.audiobook,
+      )).signatureOf(rel),
       isNotNull,
     );
 
@@ -622,5 +649,28 @@ void main() {
 
     expect((await scan()).audiobooksUpdated, 0);
     expect(await revision(), r3);
+  });
+
+  test('整批换成另一批有声书目录：本轮新入库的不稀释护栏，旧书全部保留', () async {
+    // 对账只在「本轮导入前就被认领的书」上算比例（扫描器把导入前基线传给对账）。没有
+    // 基线时旧书 12 / 全部 24 = 0.5，刚好不越过阈值，会被整批回收。
+    for (int i = 0; i < 12; i++) {
+      _write(p.join(root.path, 'A', 'Old$i', '01.mp3'));
+      _writeText(p.join(root.path, 'A', 'Old$i', 'old$i.srt'), _kSrt);
+    }
+    expect((await scan()).audiobooksAdded, 12);
+    Directory(p.join(root.path, 'A')).deleteSync(recursive: true);
+    for (int i = 0; i < 12; i++) {
+      _write(p.join(root.path, 'B', 'New$i', '01.mp3'));
+      _writeText(p.join(root.path, 'B', 'New$i', 'new$i.srt'), _kSrt);
+    }
+
+    final ScanSummary second = await scan();
+
+    expect(second.audiobooksAdded, 12);
+    expect(second.audiobooksPruned, 0);
+    expect(second.pruneSkipped, 1);
+    expect(second.pruneNotes.single, contains('exceeds threshold'));
+    expect(await db.getAllEpubBooks(), hasLength(24));
   });
 }

@@ -15,6 +15,7 @@
 library;
 
 import '../../../prefs/pref_key.dart';
+import 'e3_backfill.dart' show kV182SourceScanIndexPrefix;
 
 /// H1：视频断点键族前缀（含 `_at_` 戳键与 `#ep<n>` 按集键）。
 const String kV182VideoPositionPrefix = 'video_remote_position_';
@@ -45,6 +46,11 @@ final List<PrefKeyFamily<Object?>> kV183RetiredPrefKeyFamilies =
       PrefKeyFamily.retired(
         prefix: kV182VideoDurationPrefix,
         movedTo: kV183VideoProgressTable,
+      ),
+      // E3：来源扫描索引（快照 + 逐条日志 `<快照键>~<rel>`）→ `source_entries`。
+      PrefKeyFamily.retired(
+        prefix: kV182SourceScanIndexPrefix,
+        movedTo: 'source_entries',
       ),
     ]);
 

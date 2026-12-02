@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:fushi_core/fushi_core.dart' show SourceLibraryKind;
 import 'package:test/test.dart';
 import 'package:path/path.dart' as p;
 
@@ -40,28 +41,64 @@ void main() {
   });
 
   test('acceptsFile 按页面种类取导入实际认的扩展名', () {
-    expect(ImportInbox.acceptsFile('video', 'a/EP01.MKV'), isTrue);
-    expect(ImportInbox.acceptsFile('video', 'a/EP01.ass'), isTrue);
-    expect(ImportInbox.acceptsFile('video', 'a/list.m3u8'), isTrue);
     expect(
-      ImportInbox.acceptsFile('video', 'a/song.flac'),
+      ImportInbox.acceptsFile(SourceLibraryKind.video, 'a/EP01.MKV'),
+      isTrue,
+    );
+    expect(
+      ImportInbox.acceptsFile(SourceLibraryKind.video, 'a/EP01.ass'),
+      isTrue,
+    );
+    expect(
+      ImportInbox.acceptsFile(SourceLibraryKind.video, 'a/list.m3u8'),
+      isTrue,
+    );
+    expect(
+      ImportInbox.acceptsFile(SourceLibraryKind.video, 'a/song.flac'),
       isTrue,
       reason: '视频来源扫到的纯音频交给音乐库，与「导入文件夹」同一结果',
     );
-    expect(ImportInbox.acceptsFile('video', 'a/book.epub'), isFalse);
-    expect(ImportInbox.acceptsFile('book', 'a/book.epub'), isTrue);
-    expect(ImportInbox.acceptsFile('book', 'a/book.m4b'), isTrue);
-    expect(ImportInbox.acceptsFile('book', 'a/EP01.mkv'), isFalse);
-    expect(ImportInbox.acceptsFile('manga', 'a/vol1.cbz'), isTrue);
-    expect(ImportInbox.acceptsFile('manga', 'a/vol1.mokuro'), isTrue);
-    expect(ImportInbox.acceptsFile('manga', 'a/p001.webp'), isTrue);
-    expect(ImportInbox.acceptsFile('manga', 'a/notes.docx'), isFalse);
     expect(
-      ImportInbox.acceptsFile('music', 'a/song.flac'),
+      ImportInbox.acceptsFile(SourceLibraryKind.video, 'a/book.epub'),
+      isFalse,
+    );
+    expect(
+      ImportInbox.acceptsFile(SourceLibraryKind.book, 'a/book.epub'),
+      isTrue,
+    );
+    expect(
+      ImportInbox.acceptsFile(SourceLibraryKind.book, 'a/book.m4b'),
+      isTrue,
+    );
+    expect(
+      ImportInbox.acceptsFile(SourceLibraryKind.book, 'a/EP01.mkv'),
+      isFalse,
+    );
+    expect(
+      ImportInbox.acceptsFile(SourceLibraryKind.manga, 'a/vol1.cbz'),
+      isTrue,
+    );
+    expect(
+      ImportInbox.acceptsFile(SourceLibraryKind.manga, 'a/vol1.mokuro'),
+      isTrue,
+    );
+    expect(
+      ImportInbox.acceptsFile(SourceLibraryKind.manga, 'a/p001.webp'),
+      isTrue,
+    );
+    expect(
+      ImportInbox.acceptsFile(SourceLibraryKind.manga, 'a/notes.docx'),
+      isFalse,
+    );
+    expect(
+      ImportInbox.acceptsFile(SourceLibraryKind.music, 'a/song.flac'),
       isFalse,
       reason: '没有收件箱子目录的种类一律不收',
     );
-    expect(ImportInbox.acceptsFile('video', 'a/noext'), isFalse);
+    expect(
+      ImportInbox.acceptsFile(SourceLibraryKind.video, 'a/noext'),
+      isFalse,
+    );
   });
 
   test('takeBatch 收走认的文件与子目录，不认的 / 隐藏项留在收件箱', () async {
@@ -75,7 +112,7 @@ void main() {
     final ImportInboxBatch? batch = await ImportInbox.takeBatch(
       inbox: inbox,
       stagingRoot: staging,
-      mediaKind: 'video',
+      mediaKind: SourceLibraryKind.video,
       now: DateTime(2026, 11, 16, 9, 5, 7),
     );
 
@@ -112,7 +149,7 @@ void main() {
       await ImportInbox.takeBatch(
         inbox: inbox,
         stagingRoot: staging,
-        mediaKind: 'video',
+        mediaKind: SourceLibraryKind.video,
       ),
       isNull,
     );
@@ -123,7 +160,7 @@ void main() {
       await ImportInbox.takeBatch(
         inbox: inbox,
         stagingRoot: staging,
-        mediaKind: 'book',
+        mediaKind: SourceLibraryKind.book,
       ),
       isNull,
     );
@@ -132,7 +169,7 @@ void main() {
       await ImportInbox.takeBatch(
         inbox: inbox,
         stagingRoot: staging,
-        mediaKind: 'book',
+        mediaKind: SourceLibraryKind.book,
       ),
       isNull,
     );
@@ -140,14 +177,14 @@ void main() {
   });
 
   test('只有视频移进数据根；书 / 漫画原地扫收件箱（导入器已复制进书库，移走只会多占一份）', () {
-    expect(ImportInbox.movesIntoDataRoot('video'), isTrue);
-    expect(ImportInbox.movesIntoDataRoot('book'), isFalse);
-    expect(ImportInbox.movesIntoDataRoot('manga'), isFalse);
+    expect(ImportInbox.movesIntoDataRoot(SourceLibraryKind.video), isTrue);
+    expect(ImportInbox.movesIntoDataRoot(SourceLibraryKind.book), isFalse);
+    expect(ImportInbox.movesIntoDataRoot(SourceLibraryKind.manga), isFalse);
     expect(
-      ImportInbox.kindFolder(inbox, 'book')!.path,
+      ImportInbox.kindFolder(inbox, SourceLibraryKind.book)!.path,
       p.join(inbox.path, 'Books'),
     );
-    expect(ImportInbox.kindFolder(inbox, 'music'), isNull);
+    expect(ImportInbox.kindFolder(inbox, SourceLibraryKind.music), isNull);
   });
 
   test('没打完成标记的批次是待续导；打了标记的不再续导；空批次顺手删掉', () async {
@@ -155,14 +192,14 @@ void main() {
     final ImportInboxBatch? done = await ImportInbox.takeBatch(
       inbox: inbox,
       stagingRoot: staging,
-      mediaKind: 'video',
+      mediaKind: SourceLibraryKind.video,
       now: DateTime(2026, 11, 16, 9),
     );
     touch(p.join(inbox.path, 'Video', 'EP02.mkv'));
     final ImportInboxBatch? failed = await ImportInbox.takeBatch(
       inbox: inbox,
       stagingRoot: staging,
-      mediaKind: 'video',
+      mediaKind: SourceLibraryKind.video,
       now: DateTime(2026, 11, 16, 10),
     );
     final Directory empty = Directory(
@@ -180,7 +217,7 @@ void main() {
 
     final List<Directory> unfinished = await ImportInbox.unfinishedBatches(
       stagingRoot: staging,
-      mediaKind: 'video',
+      mediaKind: SourceLibraryKind.video,
     );
     expect(unfinished.map((Directory d) => d.path), <String>[
       failed!.directory.path,
@@ -189,7 +226,7 @@ void main() {
     expect(
       await ImportInbox.unfinishedBatches(
         stagingRoot: staging,
-        mediaKind: 'manga',
+        mediaKind: SourceLibraryKind.manga,
       ),
       isEmpty,
     );
@@ -249,14 +286,14 @@ void main() {
     final ImportInboxBatch? first = await ImportInbox.takeBatch(
       inbox: inbox,
       stagingRoot: staging,
-      mediaKind: 'manga',
+      mediaKind: SourceLibraryKind.manga,
       now: now,
     );
     touch(p.join(inbox.path, 'Manga', 'vol2.cbz'));
     final ImportInboxBatch? second = await ImportInbox.takeBatch(
       inbox: inbox,
       stagingRoot: staging,
-      mediaKind: 'manga',
+      mediaKind: SourceLibraryKind.manga,
       now: now,
     );
 
@@ -273,10 +310,14 @@ void main() {
   // 拍板台 kmfCiXlIU_：iTunes 文件共享只看得见 Documents 最外层。
   group('收件箱根上的散文件（iTunes）', () {
     test('Games 只是预留目录：不映射任何媒体种类（iOS 游戏模块只是串流接收端）', () {
-      expect(ImportInbox.folderNameFor('game'), isNull);
+      expect(ImportInbox.folderNameFor(SourceLibraryKind.game), isNull);
       expect(
         ImportInbox.kindFolderNames.keys,
-        unorderedEquals(<String>['book', 'video', 'manga']),
+        unorderedEquals(<SourceLibraryKind>[
+          SourceLibraryKind.book,
+          SourceLibraryKind.video,
+          SourceLibraryKind.manga,
+        ]),
       );
       expect(ImportInbox.reservedFolderNames, <String>['Games']);
       expect(
@@ -290,11 +331,11 @@ void main() {
       await ImportInbox.ensureKindFolders(inbox);
       final File game = touch(p.join(inbox.path, 'Games', 'clip.mp4'));
       final File book = touch(p.join(inbox.path, 'Games', 'novel.epub'));
-      for (final String kind in <String>['book', 'video', 'manga', 'game']) {
+      for (final SourceLibraryKind kind in SourceLibraryKind.values) {
         expect(
           await ImportInbox.pendingEntries(inbox: inbox, mediaKind: kind),
           isEmpty,
-          reason: kind,
+          reason: kind.dbValue,
         );
         expect(
           await ImportInbox.pendingRootFiles(inbox: inbox, mediaKind: kind),
@@ -308,7 +349,7 @@ void main() {
             mediaKind: kind,
           ),
           isNull,
-          reason: kind,
+          reason: kind.dbValue,
         );
       }
       expect(game.existsSync(), isTrue);
@@ -329,19 +370,28 @@ void main() {
       ];
       expect(
         names(
-          await ImportInbox.pendingRootFiles(inbox: inbox, mediaKind: 'video'),
+          await ImportInbox.pendingRootFiles(
+            inbox: inbox,
+            mediaKind: SourceLibraryKind.video,
+          ),
         ),
         <String>['Pokemon EP01.mkv', 'Pokemon EP01.srt'],
       );
       expect(
         names(
-          await ImportInbox.pendingRootFiles(inbox: inbox, mediaKind: 'book'),
+          await ImportInbox.pendingRootFiles(
+            inbox: inbox,
+            mediaKind: SourceLibraryKind.book,
+          ),
         ),
         <String>['Pokemon EP01.srt', 'novel.epub'],
         reason: '字幕几个页面都认：归属由当前页面 + 用户确认决定，不靠扩展名猜',
       );
       expect(
-        await ImportInbox.pendingRootFiles(inbox: inbox, mediaKind: 'game'),
+        await ImportInbox.pendingRootFiles(
+          inbox: inbox,
+          mediaKind: SourceLibraryKind.game,
+        ),
         isEmpty,
       );
     });
@@ -354,11 +404,11 @@ void main() {
 
       final List<File> root = await ImportInbox.pendingRootFiles(
         inbox: inbox,
-        mediaKind: 'video',
+        mediaKind: SourceLibraryKind.video,
       );
       final List<String> failures = await ImportInbox.adoptRootFiles(
         inbox: inbox,
-        mediaKind: 'video',
+        mediaKind: SourceLibraryKind.video,
         files: root,
       );
 
@@ -368,13 +418,16 @@ void main() {
       expect(File(p.join(video, 'EP01 (2).mkv')).readAsStringSync(), 'new');
       expect(File(p.join(video, 'EP02.mkv')).existsSync(), isTrue);
       expect(
-        await ImportInbox.pendingRootFiles(inbox: inbox, mediaKind: 'video'),
+        await ImportInbox.pendingRootFiles(
+          inbox: inbox,
+          mediaKind: SourceLibraryKind.video,
+        ),
         isEmpty,
       );
       expect(
         (await ImportInbox.pendingEntries(
           inbox: inbox,
-          mediaKind: 'video',
+          mediaKind: SourceLibraryKind.video,
         )).map((FileSystemEntity e) => p.basename(e.path)),
         <String>['EP01 (2).mkv', 'EP01.mkv', 'EP02.mkv'],
         reason: '移进分类子目录后与「文件」App 放进去的文件同路导入',
@@ -385,10 +438,10 @@ void main() {
     // 同组拆成不同 stem——新视频丢字幕、旧视频反而配上新字幕。
     Future<List<String>> adoptAll() async => ImportInbox.adoptRootFiles(
       inbox: inbox,
-      mediaKind: 'video',
+      mediaKind: SourceLibraryKind.video,
       files: await ImportInbox.pendingRootFiles(
         inbox: inbox,
-        mediaKind: 'video',
+        mediaKind: SourceLibraryKind.video,
       ),
     );
     String videoDirContent(String name) =>

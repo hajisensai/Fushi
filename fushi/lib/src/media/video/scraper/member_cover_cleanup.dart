@@ -126,7 +126,8 @@ List<MemberCoverCleanup> planMemberCoverCleanup({
 ///    [MediaCoverService.applyCoverFile]：原子 `.tmp`+rename + 双键驱逐）——用户
 ///    要的是「作品海报归合集封面」，不是「作品海报消失」；
 /// 2. 清成员 `cover_path` 列 + 删它的 `cover_meta.json` 记录（回落到「无记录 =
-///    autoFrame」，视频页的 `_maybeBackfillCovers` 下一轮会补一张真正的抽帧图）。
+///    autoFrame」，`cover_path` 清空这次写入让入库后增强队列对账入列，worker 补一张真正
+///    的抽帧图）。
 ///
 /// 单条失败只记日志继续：判据幂等，下次进页面重跑。
 ///

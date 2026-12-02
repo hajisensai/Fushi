@@ -21,6 +21,8 @@ import 'dart:io';
 import 'package:args/args.dart';
 import 'package:fushi_asr_core/asr_core.dart' as asr;
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/media/library_enrichment/library_enrichment.dart'
+    show retryFailedLibraryEnrichment;
 import 'package:fushi_engine/media/video/metadata/video_library_scrape_sweep.dart';
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/moss_provisioning.dart';
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/video_subtitle_recognizer_factory.dart'
@@ -375,6 +377,8 @@ Future<int> _init(File configFile, ArgResults command) async {
 }
 
 Future<int> _serve(ServerRuntime rt, {required bool scan, bool? prune}) async {
+  // 入库后增强（新视频封面等）常驻消费：扫描、上传、admin 导入落库的行都由它补。
+  rt.enrichment.start();
   final HeadlessHost host = HeadlessHost(
     config: rt.config,
     paths: rt.paths,
@@ -517,18 +521,24 @@ Future<int> _scan(ServerRuntime rt, {bool? prune, bool? scrape}) async {
     );
     return 0;
   }
+  rt.enrichment.start();
+  // 显式的 `scan` = 「重新获取」：之前失败的入库后增强（抽不出的封面等）放回队列，
+  // 与本轮新入列的一起在退出前 drain 掉。
+  await retryFailedLibraryEnrichment(rt.db);
   final ScanSummary summary = await LibraryScanner(
     db: rt.db,
     subtitleLanguage: rt.config.subtitleLanguage,
     pruneMissing: prune ?? rt.config.scanPrune,
     organizer: serverLibraryOrganizer(rt.db, rt.config.ai),
   ).scanAll(rt.config.libraries);
+  // 一次性命令：等本轮入列的增强（新视频的封面）做完再退出。
+  await rt.enrichment.drain();
   stdout.writeln(tr('库扫描完成: $summary', 'Library scan done: $summary'));
   for (final String err in summary.errors) {
     stdout.writeln('  ! $err');
   }
   final bool hasVideoRoot = rt.config.libraries.any(
-    (LibraryRootConfig l) => l.kind == 'video',
+    (LibraryRootConfig l) => l.kind == SourceLibraryKind.video,
   );
   if (hasVideoRoot && (scrape ?? rt.config.scanScrape)) {
     // 一次性命令：同步等补刮跑完再退出（只刮从未识别过的作品，见 video_scrape_host.dart）。

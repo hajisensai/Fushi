@@ -13,7 +13,7 @@ import 'package:fushi_engine/media/manga/manga_importer.dart'
     show MangaImporter;
 import 'package:fushi_engine/media/manga/manga_storage.dart';
 import 'package:fushi_engine/media/source_library/book_library_prune.dart'
-    show BookSourceIndex;
+    show SourceEntryIndex;
 import 'package:fushi_server/src/config/server_config.dart';
 import 'package:fushi_server/src/library_scanner.dart';
 import 'package:fushi_server/src/server_paths.dart';
@@ -111,11 +111,7 @@ void main() {
     // 测试的产物落进上一个已删除的临时目录。
     EpubStorage.debugBaseDirectoryOverride = null;
     db = FushiDatabase.forTesting(NativeDatabase.memory());
-    scanner = LibraryScanner(
-      db: db,
-      subtitleLanguage: 'ja',
-      extractCovers: false,
-    );
+    scanner = LibraryScanner(db: db, subtitleLanguage: 'ja');
   });
 
   tearDown(() async {
@@ -128,7 +124,11 @@ void main() {
   });
 
   Future<ScanSummary> scan() => scanner.scanAll(<LibraryRootConfig>[
-    LibraryRootConfig(id: 'm', path: libraryRoot.path, kind: 'manga'),
+    LibraryRootConfig(
+      id: 'm',
+      path: libraryRoot.path,
+      kind: SourceLibraryKind.manga,
+    ),
   ]);
 
   Future<void> expectMangaArtifacts(EpubBookRow book) async {
@@ -264,8 +264,10 @@ void main() {
       sourceId: sourceId,
       policy: const DuplicatePolicy.skip(),
     );
-    final BookSourceIndex index = BookSourceIndex.empty(sourceId)
-      ..put('ONE PIECE', (await db.getEpubBook(oldKey))!.uid);
+    final SourceEntryIndex index = SourceEntryIndex.empty(
+      sourceId,
+      SourceLibraryKind.manga,
+    )..put('ONE PIECE', (await db.getEpubBook(oldKey))!.uid);
     await index.save(db);
 
     final ScanSummary summary = await scan();
