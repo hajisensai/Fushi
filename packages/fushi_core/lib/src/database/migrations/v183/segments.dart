@@ -29,6 +29,7 @@
 /// 登记项本身（没有存量可展开）。所以两条路径上「登记项 id 都在账本里」恒成立。
 library;
 
+import 'e5_seed.dart';
 import 's01_ddl.dart';
 import 'segment.dart';
 import 'z99_verify.dart';
@@ -44,7 +45,7 @@ final List<V183Step> kV183Steps = List<V183Step>.unmodifiable(<V183Step>[
   const PendingSegment('l1/manga', owner: 'L1'),
   const PendingSegment('e3/backfill', owner: 'E3'),
   const PendingSegment('d3/backfill', owner: 'D3'),
-  const PendingSegment('e5/seed', owner: 'E5'),
+  const DbSegment('e5/seed', runE5Seed, owner: 'E5'),
   const DbSegment('z99/verify', runZ99Verify, owner: 'P0'),
 ]);
 

@@ -802,7 +802,7 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage> {
         db: _app.database,
         // 音乐来源不扫书，没有有声书要转录。
         transcribeAudiobook: null,
-        mediaKind: SourceLibraryKind.music.dbValue,
+        kind: SourceLibraryKind.music,
         path: path,
       );
       if (result.outcome == AddLocalFolderOutcome.duplicate) {
@@ -882,7 +882,7 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage> {
           db: _app.database,
           // 音乐来源不扫书，没有有声书要转录。
           transcribeAudiobook: null,
-          mediaKind: SourceLibraryKind.music.dbValue,
+          kind: SourceLibraryKind.music,
           path: folder,
         );
         if (result.outcome == AddLocalFolderOutcome.duplicate) {

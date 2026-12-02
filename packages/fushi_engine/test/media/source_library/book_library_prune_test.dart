@@ -5,6 +5,11 @@ import 'package:drift/native.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/epub/epub_storage.dart';
 import 'package:fushi_engine/foundation/engine_paths.dart';
+import 'package:fushi_engine/media/library_scan/source_library_scanner.dart'
+    show
+        classifyLocalSourceDirectory,
+        scanPlanBookFoundRelPaths,
+        scanPlanMangaFoundRelPaths;
 import 'package:fushi_engine/media/source_library/book_library_prune.dart';
 import 'package:fushi_engine/media/source_library/library_prune_guard.dart';
 import 'package:path/path.dart' as p;
@@ -94,11 +99,20 @@ void main() {
     bool dryRun = false,
     Set<String>? baseline,
     LibraryPruneThreshold threshold = const LibraryPruneThreshold(),
-  }) => pruneMissingBookRows(
+  }) async => pruneMissingBookRows(
     db: db,
     sourceId: sourceId,
     root: libraryRoot,
     kind: SourceLibraryKind.book,
+    // 现存集合与扫描同一份判据（对账自己不列目录，BUG-5658）。
+    foundRelPaths: scanPlanBookFoundRelPaths(
+      libraryRoot.path,
+      (await classifyLocalSourceDirectory(
+        libraryRoot.path,
+        kind: SourceLibraryKind.book,
+        includePdf: true,
+      )).plan,
+    ),
     baselineBookUids: baseline,
     threshold: threshold,
     force: force,
@@ -581,7 +595,7 @@ void main() {
     });
   });
 
-  test('漫画根枚举含单文件卷（与扫描器登记进索引的源同口径）', () async {
+  test('漫画根的现存集合含单文件卷（与扫描器登记进索引的源同一份计划）', () async {
     final Directory series = Directory(p.join(libraryRoot.path, 'Veil'))
       ..createSync();
     File(p.join(series.path, 'v1.cbz')).writeAsBytesSync(<int>[0]);
@@ -592,10 +606,16 @@ void main() {
       ..createSync();
     File(p.join(loose.path, '001.png')).writeAsBytesSync(<int>[0]);
 
+    // 垃圾条目（AppleDouble `._`）与扫描同样不算源。
+    File(p.join(series.path, '._v3.cbz')).writeAsBytesSync(<int>[0]);
     expect(
-      await enumerateBookSourceRelPaths(
-        libraryRoot,
-        kind: SourceLibraryKind.manga,
+      scanPlanMangaFoundRelPaths(
+        libraryRoot.path,
+        (await classifyLocalSourceDirectory(
+          libraryRoot.path,
+          kind: SourceLibraryKind.manga,
+          includePdf: true,
+        )).plan,
       ),
       <String>{'m/a.mokuro', 'Veil/v1.cbz', 'Veil/v2.zip', 'loose'},
     );

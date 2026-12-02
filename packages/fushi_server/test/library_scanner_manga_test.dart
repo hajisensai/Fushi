@@ -111,11 +111,7 @@ void main() {
     // 测试的产物落进上一个已删除的临时目录。
     EpubStorage.debugBaseDirectoryOverride = null;
     db = FushiDatabase.forTesting(NativeDatabase.memory());
-    scanner = LibraryScanner(
-      db: db,
-      subtitleLanguage: 'ja',
-      extractCovers: false,
-    );
+    scanner = LibraryScanner(db: db, subtitleLanguage: 'ja');
   });
 
   tearDown(() async {
@@ -128,7 +124,11 @@ void main() {
   });
 
   Future<ScanSummary> scan() => scanner.scanAll(<LibraryRootConfig>[
-    LibraryRootConfig(id: 'm', path: libraryRoot.path, kind: 'manga'),
+    LibraryRootConfig(
+      id: 'm',
+      path: libraryRoot.path,
+      kind: SourceLibraryKind.manga,
+    ),
   ]);
 
   Future<void> expectMangaArtifacts(EpubBookRow book) async {

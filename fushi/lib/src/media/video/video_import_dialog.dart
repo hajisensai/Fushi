@@ -14,7 +14,8 @@ import 'package:fushi/src/media/import/import_surface_spec.dart';
 import 'package:fushi/src/media/import/import_flow_mixin.dart';
 import 'package:fushi/src/media/import/real_path_directory_picker.dart';
 import 'package:fushi/src/models/app_model.dart';
-import 'package:fushi/src/media/import/sidecar_finder.dart';
+import 'package:fushi_engine/media/video/video_sidecar.dart'
+    show findSidecarSubtitle;
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi_engine/foundation/engine_paths.dart' show enginePaths;
@@ -462,25 +463,27 @@ class _VideoImportDialogState extends State<VideoImportDialog>
       _videoPath = path;
       _videoPathIsRealPath = isRealPath;
     });
-    await _autoAttachSubtitle(path);
+    await _autoAttachSubtitle(
+      path,
+      langCode: appModel.preferredSubtitleLanguageTag,
+    );
   }
 
-  /// 选中视频后扫同目录同名字幕自动填进字幕行（仅填空、不覆盖手选）。视频用
-  /// 内嵌音轨，不接外挂音频，故 `wantAudio: false`。桌面端有效；移动端缓存副本
-  /// 目录扫不到兄弟文件，[findSidecars] 静默返回空。
-  Future<void> _autoAttachSubtitle(String videoPath) async {
-    // 字幕集合与手选白名单（_pickSubtitle）一致，去掉 lrc——避免自动挂载接受
-    // 一种手动选择会拒绝的格式。
-    final SidecarMatch m = await findSidecars(
+  /// 选中视频后扫同目录同名字幕自动填进字幕行（仅填空、不覆盖手选）。与来源扫描、播放器
+  /// 同一条规则（[findSidecarSubtitle]：最长主干认领 + 按首选字幕语言 [langCode] 排语言档），
+  /// 不另立一套。桌面端有效；移动端缓存副本目录扫不到兄弟文件，静默返回 null。
+  Future<void> _autoAttachSubtitle(
+    String videoPath, {
+    required String langCode,
+  }) async {
+    final String? subtitlePath = await findSidecarSubtitle(
       videoPath,
-      wantAudio: false,
-      subtitleExts: const <String>{'srt', 'vtt', 'ass', 'ssa'},
-      subtitleRule: SidecarSubtitleRule.exactName,
+      langCode: langCode,
     );
-    if (!mounted || m.subtitlePath == null || _subtitlePath != null) return;
-    setState(() => _subtitlePath = m.subtitlePath);
+    if (!mounted || subtitlePath == null || _subtitlePath != null) return;
+    setState(() => _subtitlePath = subtitlePath);
     FushiToast.show(
-      msg: t.import_sidecar_subtitle(name: p.basename(m.subtitlePath!)),
+      msg: t.import_sidecar_subtitle(name: p.basename(subtitlePath)),
       severity: ToastSeverity.info,
     );
   }
