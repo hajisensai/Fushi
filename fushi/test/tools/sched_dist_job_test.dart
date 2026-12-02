@@ -707,16 +707,69 @@ void main() {
       makeRepo();
       const String why =
           'test/a_test.dart: no node can run it (local: platform windows; '
-          'self-mac: its worker refused it for memory: 7680 MB needed, the '
-          'machine had 8608 MB available and keeps 2048 MB free)';
+          'self-mac: its limit 13056 MB < the 14080 MB this needs)';
       final FakeClient client = FakeClient((FakeHandle h) {
         h.emit(SchedUnplaceable(units: h.unitIds, why: why));
         h.emit(const SchedJobDone());
       });
       expect(await runTest(client, spec()), kSchedUnplaceableExit);
-      expect(printed.last, startsWith('DIST TEST VERDICT: NOT RUN - no node '));
-      expect(printed.last, contains('self-mac: its worker refused it'));
+      expect(
+        printed.last,
+        startsWith('DIST TEST VERDICT: NOT RUN - no node can run '),
+      );
+      expect(printed.last, contains('self-mac: its limit 13056 MB'));
       expect(kSchedUnplaceableExit, isNot(1));
+    });
+
+    test('suites no node was available for during stalledFor (a worker '
+        'short of memory for now, a node down) are a wait that ran out: not '
+        'run, exit 75 -- not 72, which says no node ever can (review of '
+        '#4821)', () async {
+      makeRepo();
+      const String why =
+          'test/a_test.dart: no node may run it now (self-mac: short of '
+          'memory: 7680 MB needed, 8608 MB available), stalled for 600 s in '
+          'total';
+      final FakeClient client = FakeClient((FakeHandle h) {
+        final int a = h.idOf('test/a_test.dart');
+        h.emit(SchedUnplaceable(units: <int>[a], why: why, stalled: true));
+        h.remoteBatch('r1', 'self-mac', <int>[
+          for (final int id in h.unitIds)
+            if (id != a) id,
+        ]);
+        h.emit(const SchedJobDone());
+      });
+      expect(await runTest(client, spec()), kSchedHopelessExit);
+      expect(
+        printed.last,
+        'DIST TEST VERDICT: NOT RUN - no node was available for 1 of 4 '
+        'suite(s) (the other 3 passed): $why',
+      );
+      expect(runLog(), contains('NO WORKER AVAILABLE: test/a_test.dart'));
+    });
+
+    test('a suite no node can ever run beside one that only stalled: 72, '
+        'running it again would not help the first', () async {
+      makeRepo();
+      final FakeClient client = FakeClient((FakeHandle h) {
+        final int a = h.idOf('test/a_test.dart');
+        final int b = h.idOf('test/b_test.dart');
+        h.emit(
+          SchedUnplaceable(
+            units: <int>[a],
+            why: 'stalled for 600 s in total',
+            stalled: true,
+          ),
+        );
+        h.emit(SchedUnplaceable(units: <int>[b], why: 'self-mac: its limit'));
+        h.remoteBatch('r1', 'self-mac', <int>[
+          for (final int id in h.unitIds)
+            if (id != a && id != b) id,
+        ]);
+        h.emit(const SchedJobDone());
+      });
+      expect(await runTest(client, spec()), kSchedUnplaceableExit);
+      expect(printed.last, contains('NOT RUN - no node can run 2 of 4'));
     });
 
     test('a red batch beside a suite no node can run is red (1): the red '
@@ -1483,6 +1536,32 @@ void main() {
       expect(code, kSchedUnplaceableExit);
       expect(code, isNot(kSchedHopelessExit));
       expect(printed.last, contains('NOT RUN - no node can run it'));
+    });
+
+    test('a single job no node was available for during stalledFor exits 75 '
+        '(a wait that ran out), not 72', () async {
+      final FakeClient client = FakeClient((FakeHandle h) {
+        h.emit(
+          const SchedUnplaceable(
+            units: <int>[0],
+            why: 'stalled for 600 s in total',
+            stalled: true,
+          ),
+        );
+      });
+      final int code = await runSchedSingleJob(
+        client,
+        single(SchedJobKind.analyze, analyze),
+        runHere: (_, _) async => fail('ran here'),
+        out: printed.add,
+        err: printed.add,
+        source: fakeSource,
+      );
+      expect(code, kSchedHopelessExit);
+      expect(
+        printed.last,
+        contains('NOT RUN - no node was available: stalled for 600 s'),
+      );
     });
 
     test('a job stream that closes without an end is the scheduler going '

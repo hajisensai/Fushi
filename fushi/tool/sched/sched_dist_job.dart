@@ -50,7 +50,9 @@ const int kSchedTimedOutExit = kHeavyTimedOutExit;
 const int kSchedUsageExit = kHeavyUsageExit;
 
 /// Exit code of a job no node may run at all (heavy_exit_codes.dart
-/// kHeavyUnplaceableExit): not a wait that ran out.
+/// kHeavyUnplaceableExit): not a wait that ran out. A job some node could
+/// run but none was available to for kSchedStalledFor ends with
+/// [kSchedHopelessExit] instead (SchedUnplaceable.stalled).
 const int kSchedUnplaceableExit = kHeavyUnplaceableExit;
 
 /// Exit code of a job the scheduler could not take or finish: the daemon
@@ -645,15 +647,23 @@ String _queuedLine(SchedQueued q) =>
 };
 
 /// The exit code of a test job by its [verdict]: green 0; red 1 when a
-/// batch failed or a suite went missing for any other reason; and
-/// [kSchedUnplaceableExit] when every suite that did not run is one no node
-/// could run ([DistRunVerdict.noWorker], not left to CI: the scheduler
-/// handed it back with why, per node -- none has its platform /
-/// capabilities, each one that does is barred for the job, failed it,
-/// refused its memory, or stayed unavailable for kSchedStalledFor) and
-/// none that ran failed. Not a red verdict on any test and not a wait that
-/// ran out: running it again changes nothing until the nodes do.
-int schedTestExitCode(DistRunVerdict verdict) {
+/// batch failed or a suite went missing for any other reason; otherwise,
+/// when every suite that did not run is one the scheduler handed back
+/// ([DistRunVerdict.noWorker], not left to CI, with why per node) and none
+/// that ran failed -- never a red verdict on any test:
+///  - [kSchedUnplaceableExit] when one of them no node can ever run as
+///    things are (none has its platform / capabilities, or each one that
+///    does is barred for the job, past its memory limit, or failed it):
+///    running it again changes nothing until the nodes or the options do;
+///  - [kSchedHopelessExit] when every one of them is in [stalled]: some
+///    node could run it, but none was available to (unhealthy, every slot
+///    someone else's, its worker short of memory, failed to prepare) for
+///    kSchedStalledFor in total -- a wait that ran out; it may run once a
+///    node is back.
+int schedTestExitCode(
+  DistRunVerdict verdict, {
+  Iterable<DistNoWorker> stalled = const <DistNoWorker>[],
+}) {
   if (verdict.failure == null) return kHeavyOkExit;
   if (verdict.failedBatches.isNotEmpty || verdict.notRun.isEmpty) {
     return kHeavyRedExit;
@@ -673,7 +683,13 @@ int schedTestExitCode(DistRunVerdict verdict) {
     if (left == 0) return kHeavyRedExit;
     stranded[path] = left - 1;
   }
-  return kSchedUnplaceableExit;
+  final Set<DistNoWorker> waited = Set<DistNoWorker>.identity()
+    ..addAll(stalled);
+  return verdict.noWorker.every(
+        (DistNoWorker n) => n.leftToCi || waited.contains(n),
+      )
+      ? kSchedHopelessExit
+      : kSchedUnplaceableExit;
 }
 
 /// What a job's event stream closing without a [SchedJobEnded] means: the
@@ -863,6 +879,10 @@ class _TestJob {
   /// Why the scheduler found no node for each of [_noWorker] (its
   /// `unplaceable` why: per node, what keeps the suite off it).
   final List<String> _noWorkerWhy = <String>[];
+
+  /// The ones of [_noWorker] some node could have run but none was
+  /// available to for kSchedStalledFor (SchedUnplaceable.stalled).
+  final List<DistNoWorker> _stalled = <DistNoWorker>[];
   final List<DistRerun> _reruns = <DistRerun>[];
   final List<DistNotRerun> _notRerun = <DistNotRerun>[];
 
@@ -1349,7 +1369,15 @@ class _TestJob {
           );
           _noWorker.add(n);
           if (!n.leftToCi) _noWorkerWhy.add(e.why);
-          log.say('  NO WORKER CAN RUN: ${n.line} (${e.why})');
+          if (e.stalled) {
+            _stalled.add(n);
+            log.say(
+              '  NO WORKER AVAILABLE: ${u.unit.path} needs ${u.unit.label}: '
+              'no worker was free to run it (${e.why})',
+            );
+          } else {
+            log.say('  NO WORKER CAN RUN: ${n.line} (${e.why})');
+          }
         case _Purpose.retry:
           final _Held? held = _heldByRetry.remove(id);
           if (held != null && !_results.contains(held.result)) {
@@ -1548,10 +1576,11 @@ class _TestJob {
       );
     }
     final String? failure = verdict.failure;
-    final int code = schedTestExitCode(verdict);
+    final int code = schedTestExitCode(verdict, stalled: _stalled);
     log.say(
-      code == kSchedUnplaceableExit
-          ? 'DIST TEST VERDICT: NOT RUN - no node can run '
+      code == kSchedUnplaceableExit || code == kSchedHopelessExit
+          ? 'DIST TEST VERDICT: NOT RUN - '
+                '${code == kSchedHopelessExit ? 'no node was available for' : 'no node can run'} '
                 '${verdict.notRun.length} of ${verdict.requested.length} '
                 'suite(s)'
                 '${verdict.suitesRan == 0 ? '' : ' (the other ${verdict.suitesRan} passed)'}: '
@@ -1979,6 +2008,9 @@ Future<_SingleOutcome> _singleRound(
           log.say('[${e.node}] no result (${e.why})');
           final _SingleOutcome? mine = localNoVerdict;
           if (mine != null && remote.isEmpty) finish(mine);
+        case SchedUnplaceable(stalled: true):
+          log.say('DIST $tag: NOT RUN - no node was available: ${e.why}');
+          finish(const _SingleOutcome(kSchedHopelessExit));
         case SchedUnplaceable():
           log.say('DIST $tag: NOT RUN - no node can run it: ${e.why}');
           finish(const _SingleOutcome(kSchedUnplaceableExit));

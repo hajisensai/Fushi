@@ -348,7 +348,8 @@ int heavyBudgetShareMb(int totalPhysMb, HeavyBudgetShare share) =>
 /// and on every dist worker alike (sched_daemon.dart SchedNode.memBudgetMb):
 /// [share] of the RAM, by default [kHeavyBudgetShare] (64 GB -> about 48 GB,
 /// 16 GB -> about 12 GB); a worker whose config gives a `memBudgetShare`
-/// books that share of its RAM instead. It is also the most one
+/// books that share of its RAM instead (held to its RAM less what it keeps
+/// free, sched_model.dart schedRemoteLimitMb). It is also the most one
 /// batch may take on a remote node (sched_model.dart schedRemoteCapMb) and
 /// the line past which a job is not placed on a node at all
 /// (sched_policy.dart, "cannot run there"); the node's own admission by its

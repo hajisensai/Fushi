@@ -749,7 +749,7 @@ const Map<String, String> _released = <String, String>{
       'runKey,snapshot,'
       'units,waitMaxMs,work,worktreeExclusive,worktreeRoot;'
       'superseded:id;'
-      'unplaceable:id,noNode,units,why;'
+      'unplaceable:id,noNode,stalled,units,why;'
       'welcome:generation,hash,pid,proto,session',
 };
 

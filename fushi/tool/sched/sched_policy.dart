@@ -21,12 +21,12 @@
 //    taken); booked (running + foreignBookedMb) + memMb <= budget (less
 //    what a reserving job holds here); a remote node whose worker found the
 //    machine short of memory (memShortWhy) takes nothing until its backoff
-//    ends, and never again a job whose need there it refused when even
-//    with nothing else admitted the machine could not have given it
-//    (SchedJob.memRefused: a "cannot", so with no other node the unit is
-//    unplaceable at once, not retried after every backoff) -- memory
-//    nobody here booked there (a slot someone else holds) is
-//    the worker's to judge by what the machine has available
+//    ends -- unavailable for now, never a "cannot": its budget is held to
+//    what the worker could ever admit (sched_model.dart
+//    schedRemoteLimitMb), so a refusal says only that something else holds
+//    the memory now; a unit kept off that way is bounded by the daemon's
+//    kSchedStalledFor -- memory nobody here booked there (a slot someone
+//    else holds) is the worker's to judge by what the machine has available
 //    (worker_proc.sh wp_mem_admit); worktreeExclusive local tasks of the
 //    same worktree never overlap. [schedWaits] says which of these keeps a
 //    job off each node, for its queued line.
@@ -413,7 +413,6 @@ enum SchedWaitKind {
   excluded,
 
   /// The node can never run the job as things are: past its memory limit,
-  /// its worker refused the job's need for memory (SchedJob.memRefused),
   /// another Flutter, no platform / capability for any pending unit, every
   /// pending unit failed there.
   cannot,
@@ -516,8 +515,6 @@ String? _nodeBar(SchedJob job, SchedNode node, {required bool now}) {
   }
   final String? limit = _memoryLimitBar(job, node);
   if (limit != null) return limit;
-  final String? refused = job.memRefused[node.name];
-  if (refused != null) return 'its worker refused it for memory: $refused';
   final String? key = job.prepareKey;
   if (now && key != null && node.cannotPrepare.contains(key)) {
     return 'cannot prepare $key';
@@ -543,9 +540,13 @@ String? _scopeBar(SchedJob job, SchedNode node) {
 }
 
 /// Why [node] cannot run any batch of [job] by memory: one batch books more
-/// there ([SchedJob.memMbOn]) than the node's whole budget, its limit. Null
-/// when it fits or the node's RAM is unknown. The one feasibility rule by
-/// memory, for every kind of job and every node, this machine included.
+/// there ([SchedJob.memMbOn]) than the node's whole budget, its limit (a
+/// remote node's: schedRemoteLimitMb, its share of the RAM held to the RAM
+/// less what the machine keeps free, the most its worker could ever
+/// admit). Null when it fits or the node's RAM is unknown. The one
+/// structural feasibility rule by memory, for every kind of job and every
+/// node, this machine included; what a worker finds short at run time
+/// (SchedNode.memShortWhy) only makes the node unavailable for a while.
 String? _memoryLimitBar(SchedJob job, SchedNode node) {
   final int? budget = node.memBudgetMb;
   if (budget == null) return null;

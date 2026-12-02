@@ -1276,55 +1276,84 @@ void main() {
       expect(journal.first['outcome'], 'busy', reason: 'not an infra failure');
     });
 
-    test(
-      'a batch the machine could not have given its memory even with '
-      'nothing else admitted bars that need from the node for the job: '
-      'never sent there again, and with no other node the unit is '
-      'unplaceable at once, why per node (2026-12-02: a 7680 MB batch '
-      'went back to self-mac after every backoff, its job never ended)',
-      () async {
-        final _FakeRemote r1 = _FakeRemote('r1', slots: 2)
-          ..memTotalMb = 16384
-          ..shortAlways = (
-            needMb: 1000,
-            availMb: 2500,
-            heldMb: 0,
-            floorMb: 2048,
-          );
-        final SchedDaemon d = await startDaemon(
-          place: schedPlace,
-          remotes: <SchedRemote>[r1],
-          busyBackoff: const Duration(milliseconds: 50),
-        );
-        final SchedClient c = await connect();
-        await _until(() => d.debugWorld().nodes.last.healthy);
-        final List<SchedJobEvent> ev = collect(
-          c.submit(jobReq(1, localAllowed: false)),
-        );
-        await _until(() => ev.whereType<SchedJobDone>().isNotEmpty);
-        final SchedUnplaceable u = ev.whereType<SchedUnplaceable>().single;
-        expect(
-          u.why,
-          contains(
-            'r1: its worker refused it for memory: 1000 MB needed, the machine '
-            'had 2500 MB available and keeps 2048 MB free',
+    test('a batch turned down for memory the machine did not have available '
+        'even with nothing else admitted (its owner\'s programs held it) is '
+        'still only a rest of the node, never a "cannot": after the backoff '
+        'the same node runs it, nothing comes back unplaceable (review of '
+        '#4821: a passing shortage ended suites NOT RUN, exit 72)', () async {
+      final _FakeRemote r1 = _FakeRemote('r1', slots: 1)
+        ..memTotalMb = 16384
+        // 2500 - 2048 < 1000 with nothing held: short for now, not for good.
+        ..shortOnce = (needMb: 1000, availMb: 2500, heldMb: 0, floorMb: 2048);
+      final SchedDaemon d = await startDaemon(
+        place: schedPlace,
+        remotes: <SchedRemote>[r1],
+        busyBackoff: const Duration(milliseconds: 300),
+      );
+      final SchedClient c = await connect();
+      await _until(() => d.debugWorld().nodes.last.healthy);
+      final List<SchedJobEvent> ev = collect(
+        c.submit(jobReq(1, localAllowed: false)),
+      );
+      await _until(() => d.debugWorld().nodes.last.memShortWhy != null);
+      expect(r1.runCount, 1);
+      final SchedNodeWait w = schedWaits(
+        d.debugWorld(),
+        d.debugWorld().jobs.single.id,
+      ).singleWhere((SchedNodeWait w) => w.node == 'r1');
+      expect(w.kind, SchedWaitKind.unavailable, reason: 'a rest, not "cannot"');
+      await _until(() => r1.running.isNotEmpty);
+      expect(r1.runCount, 2, reason: 'the same node, after the backoff');
+      r1.finish(r1.running.keys.single, exitCode: 0);
+      await _until(() => ev.whereType<SchedJobDone>().isNotEmpty);
+      expect(ev.whereType<SchedUnplaceable>(), isEmpty);
+      expect(ev.whereType<SchedRemoteDone>().single.exitCode, 0);
+    });
+
+    test('a share of the whole RAM is held to what the worker could ever '
+        'admit: the node\'s limit, the ceiling and the need asked of it are '
+        'never past its RAM less what it keeps free', () async {
+      final _FakeRemote r1 = _FakeRemote('r1')
+        ..memTotalMb = 16384
+        ..memBudgetShare = (num: 1, den: 1);
+      final SchedDaemon d = await startDaemon(remotes: <SchedRemote>[r1]);
+      final SchedClient c = await connect();
+      await _until(() => d.debugWorld().nodes.last.healthy);
+      final int admissible = 16384 - schedRemoteReserveMb(16384);
+      expect(d.debugWorld().nodes.last.memBudgetMb, admissible);
+      final List<SchedJobEvent> ev = collect(
+        c.submit(
+          SchedJobRequest(
+            kind: SchedJobKind.test,
+            label: 'job',
+            cwd: tmp.path,
+            worktreeRoot: null,
+            units: const <SchedUnit>[
+              SchedUnit(id: 0, path: 'test/u0_test.dart', weightMs: 1000),
+            ],
+            work: const SchedTestWork(package: 'fushi'),
+            localBookMb: 16000,
+            localCapMb: 16384,
+            localAllowed: false,
+            worktreeExclusive: false,
+            snapshot: SchedSnapshot(
+              repoRoot: tmp.path,
+              commit: 'c',
+              base: 'b',
+              tree: 't',
+            ),
+            flutterVersion: '3.50.0',
           ),
-        );
-        expect(u.why, contains('no node can run it'), reason: 'not "stalled"');
-        expect(u.noNode, isFalse);
-        // Long past the backoff: the node was not asked again.
-        await Future<void>.delayed(const Duration(milliseconds: 300));
-        expect(r1.runCount, 1);
-        // What a refusal says is the job's: the next job may try the machine
-        // again (its free memory changes).
-        final List<SchedJobEvent> ev2 = collect(
-          c.submit(jobReq(1, localAllowed: false)),
-        );
-        await _until(() => ev2.whereType<SchedJobDone>().isNotEmpty);
-        expect(r1.runCount, 2);
-        expect(ev2.whereType<SchedUnplaceable>(), hasLength(1));
-      },
-    );
+        ),
+      );
+      await _until(() => r1.running.isNotEmpty);
+      final SchedRemoteMemory asked = r1.memoryAsked.single!;
+      expect((asked.capMb, asked.needMb), (admissible, admissible));
+      r1.finish(r1.running.keys.single, exitCode: 0);
+      await _until(() => ev.whereType<SchedJobDone>().isNotEmpty);
+      expect(schedRemoteLimitMb(16384, share: (num: 1, den: 1)), admissible);
+      expect(schedRemoteLimitMb(16384), defaultHeavyBudgetMb(16384));
+    });
 
     test('a node that keeps refusing for what other admitted work holds '
         'cannot keep a unit forever: a refused batch never ran, so the stall '
@@ -1356,6 +1385,7 @@ void main() {
       final SchedUnplaceable u = ev.whereType<SchedUnplaceable>().single;
       expect(u.why, contains('short of memory'));
       expect(u.why, contains('stalled for'));
+      expect(u.stalled, isTrue, reason: 'a wait that ran out, not "cannot"');
     });
 
     test('a batch the machine\'s memory ended twice on the same node (OOM '
@@ -1719,6 +1749,7 @@ void main() {
       expect(u.units, <int>[1]);
       expect(u.why, contains('platform ${d.platform.name}'));
       expect(u.noNode, isTrue);
+      expect(u.stalled, isFalse);
       h.localDone(ev.whereType<SchedRunLocal>().single.task, exitCode: 0);
       await _until(() => ev.whereType<SchedJobDone>().isNotEmpty);
     });
@@ -1763,6 +1794,7 @@ void main() {
       expect(u.units, <int>[0]);
       expect(u.why, contains('only: avoided'));
       expect(u.noNode, isFalse);
+      expect(u.stalled, isFalse, reason: 'no node ever can: at once');
       expect(ev.whereType<SchedRunLocal>(), isEmpty);
     });
 
@@ -1820,6 +1852,7 @@ void main() {
       final SchedUnplaceable u = ev.whereType<SchedUnplaceable>().single;
       expect(u.why, contains('no node may run it now'));
       expect(u.why, contains('down: unhealthy'));
+      expect(u.stalled, isTrue);
       down.probeGate!.complete();
     });
 

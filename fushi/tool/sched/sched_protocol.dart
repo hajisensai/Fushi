@@ -202,8 +202,12 @@ const int kSchedProtocol = 1;
 /// schedTrustedInstallScript), a shim worker its installed copies; never a
 /// snapshot's own. A node whose worker_prepare.sh lacks something
 /// (`prepare_missing`) or that has no worker files yet gets no work; a
-/// batch a node turned down for memory is not sent to it again, and a job
-/// no node can run ends at once (`DIST TEST VERDICT: NOT RUN`, exit 72).
+/// remote node's limit is held to its RAM less what it keeps free
+/// (schedRemoteLimitMb), so a batch its worker turns down for memory is a
+/// rest of the node, never a "cannot"; a suite no node can ever run ends
+/// at once (`DIST TEST VERDICT: NOT RUN`, exit 72), one no node was
+/// available for during kSchedStalledFor ends with exit 75 (`unplaceable`
+/// carries `stalled`).
 const int kSchedGeneration = 25;
 
 /// How long a `placeable` question waits for remote nodes not yet probed
@@ -289,7 +293,7 @@ const Map<String, List<String>> kSchedMessageFields = <String, List<String>>{
   'note': <String>['id', 'text'],
   'remoteDone': <String>['id', 'task', 'node', 'exitCode', 'ranMs'],
   'remoteLost': <String>['id', 'task', 'node', 'why'],
-  'unplaceable': <String>['id', 'units', 'why', 'noNode'],
+  'unplaceable': <String>['id', 'units', 'why', 'noNode', 'stalled'],
   'jobDone': <String>['id', 'seq'],
   'jobEnded': <String>['id', 'reason', 'etaMs', 'waitedMs', 'limitMs', 'why'],
   'statusReply': <String>['id', 'lines'],
