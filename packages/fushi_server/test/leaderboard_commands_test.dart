@@ -7,6 +7,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:fushi_core/fushi_core.dart' show NativeLibraryUnavailableError;
 import 'package:fushi_engine/foundation/engine_paths.dart';
 import 'package:fushi_engine/leaderboard/leaderboard_identity.dart';
 import 'package:fushi_engine/leaderboard/leaderboard_signing.dart';
@@ -206,13 +207,14 @@ void main() {
     List<String> args, {
     Map<String, String> env = const <String, String>{},
     Future<String?> Function(String prompt)? stdinSecret,
+    Future<http.Client> Function()? httpClientFactory,
   }) {
     out.clear();
     err.clear();
     final LeaderboardModule module = LeaderboardModule(
       env: env,
       readSecret: stdinSecret ?? (String _) async => null,
-      httpClientFactory: () async => http.Client(),
+      httpClientFactory: httpClientFactory ?? () async => http.Client(),
     );
     return runCliModule(
       module,
@@ -478,5 +480,87 @@ void main() {
     );
     expect(json()['purpose'], 'login');
     expect(server.requests.single.json, containsPair('purpose', 'login'));
+  });
+  group('原生库加载失败原样上抛，不转成 io.fail（BUG-5822 ②）', () {
+    // 注入点：客户端每个请求在签名（`LeaderboardIdentity.sign`，原生 p256）之后紧接着取出站
+    // client，这里让它抛加载失败——与签名身份 / 封面哈希加载失败从同一个 `await` 冒出来。
+    // 命令若把它并进 `on Object` 兜底，会返回退出码（io.fail）而不是抛出，本组即红。
+    late NativeLibraryUnavailableError injected;
+    Future<http.Client> broken() async => throw injected;
+
+    setUp(() {
+      injected = NativeLibraryUnavailableError('fushi_p256', 'injected');
+    });
+
+    Future<void> expectRethrown(
+      List<String> args, {
+      Map<String, String> env = const <String, String>{},
+    }) async {
+      await expectLater(
+        lb(args, env: env, httpClientFactory: broken),
+        throwsA(same(injected)),
+      );
+      expect(out.toString(), isEmpty, reason: '没有走 io.fail 写失败文档');
+    }
+
+    test('request-code', () async {
+      await expectRethrown(<String>[
+        'request-code',
+        '--email',
+        'a@b.cd',
+        '--server',
+        server.url,
+        '--json',
+      ]);
+    });
+
+    test('status（me）', () async {
+      await importAccount();
+      await expectRethrown(<String>['status', '--json']);
+    });
+
+    test('sync', () async {
+      await importAccount(consent: true);
+      await expectRethrown(<String>['sync', '--json']);
+    });
+
+    test('rank（匿名与带签名）', () async {
+      await expectRethrown(<String>['rank', '--server', server.url, '--json']);
+      await importAccount();
+      await expectRethrown(<String>['rank', '--json']);
+    });
+
+    test('import / login / register', () async {
+      await expectRethrown(
+        <String>['import', '--server', server.url, '--json'],
+        env: <String, String>{
+          kLeaderboardRecoveryCodeEnv: identity.toRecoveryCode(),
+        },
+      );
+      await expectRethrown(
+        <String>[
+          'login',
+          '--email',
+          'a@b.cd',
+          '--server',
+          server.url,
+          '--json',
+        ],
+        env: <String, String>{kLeaderboardEmailCodeEnv: '123456'},
+      );
+      await expectRethrown(
+        <String>[
+          'register',
+          '--email',
+          'a@b.cd',
+          '--nickname',
+          'neko',
+          '--server',
+          server.url,
+          '--json',
+        ],
+        env: <String, String>{kLeaderboardEmailCodeEnv: '123456'},
+      );
+    });
   });
 }
