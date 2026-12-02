@@ -31,6 +31,9 @@ typedef MangaChapterStateWrite = ({
   bool clearRead,
 });
 
+/// [_FushiDbContentMisc.getAllBookPositions] 每次 `IN (...)` 的书数（远低于 SQLite 绑定变量上限）。
+const int _kBookPositionChunk = 500;
+
 mixin _FushiDbContentMisc
     on _$FushiDatabase, _FushiDbLibrary, _FushiDbTagsSync {
   // ── dictionary metadata ─────────────────────────────────────────
@@ -1370,7 +1373,12 @@ mixin _FushiDbContentMisc
   ///   「跟随页图比例自动判定」，非漫画上 = 唯一合法值），故与 [coverPath] 相反，
   ///   必须无条件写穿，不能沿用「null = 不变」。
   ///
-  /// 单条 UPDATE，不动 `extractDir`（三种格式共用同一个书目录）。
+  /// 不动 `extractDir`（三种格式共用同一个书目录）。
+  ///
+  /// 书级进度跟着格式换存放处（设计 §3.9）：文字书 / PDF 在 `reader_positions`，漫画在它
+  /// 那一章的 `manga_chapter_states`。同一个事务里按旧形态读出、删掉旧处、按新形态原值
+  /// 写回（PDF ↔ 漫画页码一一对应；EPUB 的章下标与此前一样原样带过去），不在
+  /// `reader_positions` 里留漫画行。
   Future<void> updateEpubBookFormat(
     String bookKey, {
     required BookFormat format,
@@ -1380,8 +1388,11 @@ mixin _FushiDbContentMisc
     String? coverPath,
     String? mangaReadingMode,
     Value<String?> tocJson = const Value.absent(),
-  }) {
-    return (update(epubBooks)..where((t) => t.bookKey.equals(bookKey))).write(
+  }) => transaction(() async {
+    final EpubBookRow? before = await (select(
+      epubBooks,
+    )..where((t) => t.bookKey.equals(bookKey))).getSingleOrNull();
+    await (update(epubBooks)..where((t) => t.bookKey.equals(bookKey))).write(
       EpubBooksCompanion(
         format: Value(format.dbValue),
         epubPath: Value(epubPath),
@@ -1392,7 +1403,18 @@ mixin _FushiDbContentMisc
         tocJson: tocJson,
       ),
     );
-  }
+    if (before == null || before.uid.isEmpty) return;
+    final BookProgressShape from = before.progressShape;
+    final BookProgressShape to = BookProgressShape.of(
+      format: format.dbValue,
+      sourceMetadata: before.sourceMetadata,
+    );
+    if (from == to) return;
+    final BookPosition? carried = await _bookPositionFor(before.uid, from);
+    if (carried == null) return;
+    await _deleteBookPosition(before.uid, from);
+    if (to.hasBookLevel) await _putBookPosition(carried, to);
+  });
 
   /// v87：改写一本书的内容语言（BCP-47），决定正文用哪条字体链。
   ///
@@ -1609,11 +1631,14 @@ mixin _FushiDbContentMisc
   /// 后续的普通进度写入抹掉（重读一遍不该把已读标记退回未读）。传 null 表示
   /// 「本次不改变已读状态」，而不是「标记未读」——清除已读走
   /// [clearMangaChapterRead]，让两种意图在调用点就分开。
+  ///
+  /// [lastFraction] 的口径见 `MangaChapterStates.lastFraction`：缺省 0（页首）；-1 是
+  /// 「重置 / 回到开头」标记，只有重置写口（`putBookPosition` 写重置位置）传它。
   Future<void> saveMangaChapterState({
     required String bookUid,
     required String chapterKey,
     required int lastPage,
-    int lastFraction = -1,
+    int lastFraction = 0,
     int? pageCount,
     int? readAt,
   }) async {
@@ -1648,6 +1673,9 @@ mixin _FushiDbContentMisc
   ///
   /// 每项的列语义同 [saveMangaChapterState]：`pageCount` / `readAt` 为 null 时沿用
   /// 既有值；`clearRead` 为真时 `readAt` 置空（同 [clearMangaChapterRead]）。
+  ///
+  /// 批量写来自服务器 / 标记，不带页内偏移：`lastFraction` 写 0（页首）；`clearRead`
+  /// 的项是「标未读 = 回到开头」，写回到开头的标记 -1（`MangaChapterStates.lastFraction`）。
   Future<void> saveMangaChapterStates({
     required String bookUid,
     required List<MangaChapterStateWrite> writes,
@@ -1665,7 +1693,7 @@ mixin _FushiDbContentMisc
             bookUid: bookUid,
             chapterKey: write.chapterKey,
             lastPage: Value<int>(write.lastPage),
-            lastFraction: const Value<int>(-1),
+            lastFraction: Value<int>(write.clearRead ? -1 : 0),
             pageCount: Value<int?>(write.pageCount ?? row?.pageCount),
             readAt: Value<int?>(
               write.clearRead ? null : (write.readAt ?? row?.readAt),
@@ -1708,6 +1736,248 @@ mixin _FushiDbContentMisc
       return written;
     });
   }
+
+  // ── 书级进度（设计 §3.9 L1）──────────────────────────────────────
+  //
+  // 书级进度的唯一读写口：文字书落 `reader_positions`，单章漫画落那一章的
+  // `manga_chapter_states`（无损投影），章节式漫画没有书级进度。形态判据只有
+  // [BookProgressShape.of] 一处。书架、继续阅读、互联 / 云同步、host 端点都经这里，
+  // 不直接碰 `reader_positions`（它的写入口拒收漫画书）。
+
+  /// [bookUid] 的书级进度形态；不在 `epub_books` 里的 uid（字幕书等非 epub 域）按文字书。
+  Future<BookProgressShape> bookProgressShapeOf(String bookUid) async {
+    final TypedResult? row =
+        await (selectOnly(epubBooks)
+              ..addColumns(<Expression<Object>>[
+                epubBooks.format,
+                epubBooks.sourceMetadata,
+              ])
+              ..where(epubBooks.uid.equals(bookUid))
+              ..limit(1))
+            .getSingleOrNull();
+    if (row == null) return const TextBookProgress();
+    return BookProgressShape.of(
+      format: row.read(epubBooks.format)!,
+      sourceMetadata: row.read(epubBooks.sourceMetadata),
+    );
+  }
+
+  /// 一本书的书级进度；没有记录 / 章节式漫画返回 null。
+  Future<BookPosition?> getBookPosition(String bookUid) async {
+    if (bookUid.isEmpty) return null;
+    return _bookPositionFor(bookUid, await bookProgressShapeOf(bookUid));
+  }
+
+  /// 全部书的书级进度（书 uid → 进度），书架 / 继续阅读 / 同步 sweep 一次读齐：
+  /// `reader_positions` 一趟、漫画书一趟、单章漫画的章状态按块各一趟，无逐书查询。
+  Future<Map<String, BookPosition>> getAllBookPositions() async {
+    final Map<String, BookPosition> out = <String, BookPosition>{
+      for (final ReaderPositionRow row in await getAllReaderPositions())
+        row.bookUid: _bookPositionOfRow(row),
+    };
+    final Map<String, String> volumeKeyByUid = await _mangaVolumeChapterKeys();
+    final List<String> uids = volumeKeyByUid.keys.toList();
+    for (int start = 0; start < uids.length; start += _kBookPositionChunk) {
+      final List<String> chunk = uids.sublist(
+        start,
+        start + _kBookPositionChunk > uids.length
+            ? uids.length
+            : start + _kBookPositionChunk,
+      );
+      final List<MangaChapterStateRow> states = await (select(
+        mangaChapterStates,
+      )..where((t) => t.bookUid.isIn(chunk))).get();
+      for (final MangaChapterStateRow state in states) {
+        if (volumeKeyByUid[state.bookUid] != state.chapterKey) continue;
+        out[state.bookUid] = _bookPositionOfState(state);
+      }
+    }
+    return out;
+  }
+
+  /// 写书级进度（[position] 的 `updatedAt` 原样落库）。文字书 upsert `reader_positions`；
+  /// 单章漫画写那一章的状态（页数 / 已读标记沿用既有值）；章节式漫画没有书级进度，
+  /// 抛 [ArgumentError]——调用方先按 [BookProgressShape.hasBookLevel] 过滤。
+  Future<void> putBookPosition(BookPosition position) => transaction(() async {
+    await _putBookPosition(
+      position,
+      await bookProgressShapeOf(position.bookUid),
+    );
+  });
+
+  /// 「比较后写入」（BUG-3537）：仅当本地书级进度的时刻仍是 [expectedUpdatedAt]（无记录按
+  /// 0）时才写 [position]，返回是否写入。读-比较-写在同一个事务里：drift 把事务外的语句
+  /// 排到事务之后，本机阅读器的进度写入不会插进中间。章节式漫画同 [putBookPosition] 抛
+  /// [ArgumentError]。
+  Future<bool> putBookPositionIfUnchanged(
+    BookPosition position, {
+    required int expectedUpdatedAt,
+  }) => transaction(() async {
+    final BookProgressShape shape = await bookProgressShapeOf(position.bookUid);
+    final BookPosition? current = await _bookPositionFor(
+      position.bookUid,
+      shape,
+    );
+    if ((current?.updatedAt ?? 0) != expectedUpdatedAt) return false;
+    await _putBookPosition(position, shape);
+    return true;
+  });
+
+  /// 每本书最近一次阅读的时刻（书 uid → 毫秒），按形态取：
+  ///
+  /// - 文字书：`reader_positions.updatedAt`（漫画书在那张表里没有行）；
+  /// - 单章漫画：那一章的 `updatedAt`，就是它书级进度的时刻（v182 书级行的时刻，`l1/manga`
+  ///   原值搬来）；
+  /// - 章节式漫画：各章 `updatedAt` 取大。v182 的阅读器每翻一页都在 `reader_positions` 写一份
+  ///   「上一章读到哪」的派生副本，它的时刻就是章节式漫画的最近阅读；v183 删掉了这份副本，
+  ///   读到一半的章只在章状态上留时刻，不认章 `updatedAt` 的话在读的在线漫画会掉出「继续
+  ///   阅读」。代价是作品页「标为未读」、Kavita 后台对账这类写章状态的动作也会刷新它（v182
+  ///   不会）——行为差异已写进 PR #4801 的待拍板；要分开得给「阅读时刻」单独一列，那是
+  ///   schema 改动，不在本批 L1 的范围；
+  /// - 所有漫画章另取 `readAt`：在线漫画只在作品页「标记已读」（或 Kavita 对齐）过的章也算
+  ///   读过（BUG-5332）。
+  ///
+  /// 三种形态在一条 UNION 里一起算：单章漫画只有那一章（章 key 见 [BookProgressShape]），
+  /// 所以「各章取大」对它就是那一章。
+  Future<Map<String, int>> getBookLastReadAt() async {
+    final List<QueryRow> rows = await customSelect(
+      'SELECT book_uid AS uid, MAX(at) AS at FROM ('
+      ' SELECT book_uid, updated_at AS at FROM reader_positions'
+      ' UNION ALL'
+      ' SELECT book_uid, MAX(updated_at, COALESCE(read_at, 0)) AS at'
+      ' FROM manga_chapter_states'
+      ') GROUP BY book_uid',
+      readsFrom: <ResultSetImplementation<dynamic, dynamic>>{
+        readerPositions,
+        mangaChapterStates,
+      },
+    ).get();
+    return <String, int>{
+      for (final QueryRow row in rows)
+        row.read<String>('uid'): row.read<int>('at'),
+    };
+  }
+
+  Future<BookPosition?> _bookPositionFor(
+    String bookUid,
+    BookProgressShape shape,
+  ) async {
+    switch (shape) {
+      case TextBookProgress():
+        final ReaderPositionRow? row = await getReaderPosition(bookUid);
+        return row == null ? null : _bookPositionOfRow(row);
+      case MangaVolumeProgress(:final String chapterKey):
+        final MangaChapterStateRow? state = await getMangaChapterState(
+          bookUid: bookUid,
+          chapterKey: chapterKey,
+        );
+        return state == null ? null : _bookPositionOfState(state);
+      case MangaChapteredProgress():
+        return null;
+    }
+  }
+
+  Future<void> _putBookPosition(
+    BookPosition position,
+    BookProgressShape shape,
+  ) async {
+    switch (shape) {
+      case TextBookProgress():
+        await upsertReaderPosition(
+          ReaderPositionsCompanion(
+            bookUid: Value<String>(position.bookUid),
+            sectionIndex: Value<int>(position.sectionIndex),
+            normCharOffset: Value<int>(position.normCharOffset),
+            charOffset: Value<int>(position.charOffset),
+            updatedAt: Value<int>(position.updatedAt),
+          ),
+        );
+      case MangaVolumeProgress(:final String chapterKey):
+        final MangaChapterStateRow? existing = await getMangaChapterState(
+          bookUid: position.bookUid,
+          chapterKey: chapterKey,
+        );
+        await into(mangaChapterStates).insertOnConflictUpdate(
+          MangaChapterStatesCompanion.insert(
+            bookUid: position.bookUid,
+            chapterKey: chapterKey,
+            lastPage: Value<int>(position.sectionIndex),
+            lastFraction: Value<int>(position.charOffset),
+            pageCount: Value<int?>(existing?.pageCount),
+            readAt: Value<int?>(existing?.readAt),
+            updatedAt: position.updatedAt,
+          ),
+        );
+      case MangaChapteredProgress():
+        throw ArgumentError.value(
+          position.bookUid,
+          'bookUid',
+          'a chaptered manga has no book-level progress',
+        );
+    }
+  }
+
+  Future<void> _deleteBookPosition(
+    String bookUid,
+    BookProgressShape shape,
+  ) async {
+    switch (shape) {
+      case TextBookProgress():
+        await (delete(
+          readerPositions,
+        )..where((t) => t.bookUid.equals(bookUid))).go();
+      case MangaVolumeProgress(:final String chapterKey):
+        await (delete(mangaChapterStates)..where(
+              (t) =>
+                  t.bookUid.equals(bookUid) & t.chapterKey.equals(chapterKey),
+            ))
+            .go();
+      case MangaChapteredProgress():
+        break;
+    }
+  }
+
+  /// 单章漫画书 uid → 那一章的 key（[BookProgressShape.of]）。
+  Future<Map<String, String>> _mangaVolumeChapterKeys() async {
+    final List<TypedResult> rows =
+        await (selectOnly(epubBooks)
+              ..addColumns(<Expression<Object>>[
+                epubBooks.uid,
+                epubBooks.sourceMetadata,
+              ])
+              ..where(epubBooks.format.equals(BookFormat.manga.dbValue)))
+            .get();
+    final Map<String, String> out = <String, String>{};
+    for (final TypedResult row in rows) {
+      final String uid = row.read(epubBooks.uid)!;
+      if (uid.isEmpty) continue;
+      final BookProgressShape shape = BookProgressShape.of(
+        format: BookFormat.manga.dbValue,
+        sourceMetadata: row.read(epubBooks.sourceMetadata),
+      );
+      if (shape case MangaVolumeProgress(:final String chapterKey)) {
+        out[uid] = chapterKey;
+      }
+    }
+    return out;
+  }
+
+  static BookPosition _bookPositionOfRow(ReaderPositionRow row) => BookPosition(
+    bookUid: row.bookUid,
+    sectionIndex: row.sectionIndex,
+    normCharOffset: row.normCharOffset,
+    charOffset: row.charOffset,
+    updatedAt: row.updatedAt,
+  );
+
+  static BookPosition _bookPositionOfState(MangaChapterStateRow state) =>
+      BookPosition(
+        bookUid: state.bookUid,
+        sectionIndex: state.lastPage,
+        normCharOffset: 0,
+        charOffset: state.lastFraction,
+        updatedAt: state.updatedAt,
+      );
 
   /// 显式把一章标回未读（作品页的「标为未读」动作）。
   Future<void> clearMangaChapterRead({
@@ -1765,6 +2035,8 @@ mixin _FushiDbContentMisc
           MangaChapterStatesCompanion.insert(
             bookUid: bookUid,
             chapterKey: chapterKey,
+            // 新行没有位置：页首（列缺省的 -1 是重置标记，不能落到这里）。
+            lastFraction: const Value<int>(0),
             readAt: Value<int?>(now),
             updatedAt: now,
           ),

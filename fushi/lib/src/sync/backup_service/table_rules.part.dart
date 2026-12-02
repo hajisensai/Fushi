@@ -104,9 +104,6 @@ const Map<String, BackupTableRule> backupTableRules = <String, BackupTableRule>{
   'revealed_images': BackupTableRule.follows(<BackupCategory>{
     BackupCategory.books,
   }),
-  'manga_chapter_states': BackupTableRule.follows(<BackupCategory>{
-    BackupCategory.books,
-  }),
   'manga_reader_overrides': BackupTableRule.follows(<BackupCategory>{
     BackupCategory.books,
   }),
@@ -279,6 +276,11 @@ const Map<String, BackupTableRule> backupTableRules = <String, BackupTableRule>{
 
   // ── 进度 ──
   'reader_positions': BackupTableRule.follows(<BackupCategory>{
+    BackupCategory.progress,
+  }),
+  // v183（设计 §3.9）：漫画的进度只在章状态上（本地卷是单章作品），它就是进度，不再
+  // 随书走。
+  'manga_chapter_states': BackupTableRule.follows(<BackupCategory>{
     BackupCategory.progress,
   }),
   'bookmarks': BackupTableRule.follows(<BackupCategory>{
@@ -466,10 +468,11 @@ const Map<String, BackupTableRule> backupTableRules = <String, BackupTableRule>{
   'tts_resume_points': BackupTableRule.follows(<BackupCategory>{
     BackupCategory.progress,
   }),
-  // I1 有声书身份（§3.7）：与 srt_books 一样恒随包（无主身份行由 I1 在
-  // _retainAudiobooks 里随 audiobooks / srt_books 一起剪）。
+  // I1 有声书身份（§3.7）：与 srt_books 一样恒随包。无主身份行不靠裁剪代码：
+  // audiobooks / srt_books 的删除触发器在最后一个引用行删掉时同步删身份行，
+  // _retainAudiobooks 剪掉的书连身份一起消失。
   'audiobook_identities': BackupTableRule.rowLevel(
-    '无类别：随 audiobooks / srt_books（I1 _retainAudiobooks 剪无主行）',
+    '无类别：随 audiobooks / srt_books（删除触发器剪无主行）',
   ),
   // I2 有声书逐本播放设置、F5b 视频逐条 / 逐系列播放设置：备份「设置」类别（旧偏好键
   // 一直随设置类别走）。逐系列设置的键是合集的本机自增 id，「保留本机设置」回灌时按合集
@@ -509,6 +512,33 @@ const Map<String, BackupTableRule> backupTableRules = <String, BackupTableRule>{
   'lnreader_plugin_storage': BackupTableRule.deviceLocal(),
   'lnreader_plugins': BackupTableRule.deviceLocal(),
   'lnreader_stores': BackupTableRule.deviceLocal(),
+};
+
+/// 各类别「随它走的表」（[backupTableRules] 里 follows 到它的表集合）最近一次变动所在的
+/// schema 版本；没登记的类别自有备份格式起没变过。
+///
+/// 备份清单里的行数（[BackupMeta.progressCount] 等）是导出方按**它那一版**的规则数的，
+/// 导入时决定给不给某类别的开关、不勾时剥哪些表，用的却是本版规则。清单 schema 早于这里
+/// 登记的版本时那一项行数口径对不上（[BackupMeta.currentRuleRowCount] 返回 null），导入改为
+/// 窥探包内库、按本版口径现数。否则旧包里那张换了类别的表会被数漏：类别不出开关 → 覆盖
+/// 导入当成未勾 → 整表剥掉。
+///
+/// **生效范围**：只有 [BackupMeta.rowCountedCategories] 里的类别（清单记了行数、导入按行数
+/// 决定开关）参与这道版本门控（[BackupMeta.currentRuleRowCount] 只查它们）。「书」「设置」
+/// 等其余类别不按清单行数出开关，这里的登记只是给守卫留的表集合变动记录，不改变导入行为。
+///
+/// 改某类别的表集合时必须把它登记成那一版的 schema（守卫
+/// `test/sync/backup_category_rules_epoch_guard_test.dart` 钉住各类别的表集合，变了就红）。
+const Map<BackupCategory, int> backupCategoryRulesSince = <BackupCategory, int>{
+  // v183（设计 §3.9）：manga_chapter_states 从「书」改随「进度」——漫画进度只在章状态上。
+  BackupCategory.books: 183,
+  // v183：+ manga_chapter_states（L1）、audiobook_progress / video_progress /
+  // tts_resume_points（偏好键族搬表）。
+  BackupCategory.progress: 183,
+  // v183（F5b）：偏好键族搬成的播放设置表、galgame 捕获记忆 / 查词面。
+  BackupCategory.settings: 183,
+  // v183（F5b）：media_play_coverage（取代 *_coverage_ 偏好键族）。
+  BackupCategory.statistics: 183,
 };
 
 /// 跟着 [category] 走的表（[backupTableRules] 里 `follows` 且含该类别），按规则表顺序

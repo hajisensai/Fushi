@@ -262,7 +262,8 @@ class BackupMeta {
   /// a DB-blob peek.
   final int? gameCount;
 
-  /// Number of progress rows (`reader_positions` + `bookmarks`) carried in this
+  /// Number of progress rows (`reader_positions` + `manga_chapter_states` +
+  /// `bookmarks`) carried in this
   /// backup's DB blob (0 when the progress category was unticked). Progress is
   /// DB-only — it has no archive file tree to count — so without this the
   /// import dialog could never tell whether the backup carries any progress and
@@ -276,6 +277,43 @@ class BackupMeta {
   /// 本备份 DB 里的音乐用户数据行数（[musicUserTables] 合计；类别未勾时为 0）。
   /// 与 [srsNoteCount] 同一角色；老备份为 null → 导入回退 DB 窥探。
   final int? musicCount;
+
+  /// 清单记了行数、导入按行数决定是否出开关的 DB 内容类别（[currentRuleRowCount] 的定义域）。
+  static const List<BackupCategory> rowCountedCategories = <BackupCategory>[
+    BackupCategory.videos,
+    BackupCategory.audiobooks,
+    BackupCategory.games,
+    BackupCategory.progress,
+    BackupCategory.statistics,
+    BackupCategory.srs,
+    BackupCategory.music,
+  ];
+
+  /// 清单里 [category]（[rowCountedCategories] 之一）的行数，**仅当**它是按本版类别口径数出
+  /// 来的；字段缺失（老格式），或导出方 schema 早于该类别表集合最近一次变动
+  /// （[backupCategoryRulesSince]）时返回 null，导入回退窥探：把包内库的临时副本用导入同一个
+  /// 开库入口迁到当前 schema，再按本版口径现数（迁移失败则该类别按「存在」处理，不当成 0）。
+  ///
+  /// 例：v182 导出时 `manga_chapter_states` 随「书」走，不勾「进度」的包照样带着章状态，
+  /// 而清单的 [progressCount] 不数它（= 0）。信了这个 0，覆盖导入就不出「进度」开关、把
+  /// 章状态整表剥掉。
+  int? currentRuleRowCount(BackupCategory category) {
+    if (schemaVersion < (backupCategoryRulesSince[category] ?? 0)) return null;
+    return switch (category) {
+      BackupCategory.videos => videoBookCount,
+      BackupCategory.audiobooks => audiobookCount,
+      BackupCategory.games => gameCount,
+      BackupCategory.progress => progressCount,
+      BackupCategory.statistics => statsCount,
+      BackupCategory.srs => srsNoteCount,
+      BackupCategory.music => musicCount,
+      _ => throw ArgumentError.value(
+        category,
+        'category',
+        'not a row-counted backup category',
+      ),
+    };
+  }
 
   /// Absolute root of the extracted-books tree on the SOURCE device
   /// (`<appDoc>/hoshi_books`), captured so import can rebase stored book paths

@@ -16,6 +16,7 @@ import 'package:sqlite3/common.dart' show SqliteException;
 import '../../database.dart';
 import '../../database_host_context.dart';
 import '../../drift_remote_cause.dart';
+import 'i1_audiobook_identity_sql.dart';
 import 'ledger.dart';
 import 'managed_file_triggers.dart';
 import 'segment.dart';
@@ -130,6 +131,7 @@ Future<void> runV183Upgrade({
 /// 可搬，段组也展开不出段；口径见 segments.dart 库文档）。
 Future<void> completeV183OnCreate(FushiDatabase db, Migrator migrator) async {
   await createManagedFileTriggers(db, migrator);
+  await createAudiobookIdentityTriggers(migrator);
   final int now = DateTime.now().millisecondsSinceEpoch;
   await db.transaction(() async {
     for (final String id in <String>[

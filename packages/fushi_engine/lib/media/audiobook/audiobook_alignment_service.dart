@@ -610,7 +610,7 @@ Future<AudiobookAlignmentResult> alignAndPersistAudiobook({
   step(AudiobookAlignmentStep.persisting, detail: p.basename(subtitlePath));
   report(0.8, messages.persisting);
   // 换字幕时旧的持久副本：落库后回收（见函数尾）。
-  final Audiobook? existing = await audiobookRepo.findByBookKey(bookKey);
+  final Audiobook? existing = await audiobookRepo.registrationForBook(bookKey);
   final String previousSrt = existing?.alignmentPath ?? '';
   final Directory persistDir = await AudiobookStorage.ensurePersistDir(bookKey);
   final String persistedSrt = await AudiobookStorage.persistFileWithProgress(
@@ -734,8 +734,9 @@ Future<void> deletePersistedSubtitleCopy({
 
 /// EPUB 有声书（有 `audiobooks` 行）**只换音频**：持久目录同步成 [audioPaths]
 /// （[copyAudio] 为 false 时引用原路径，不复制），写 `audiobooks` 的音频两列，并把
-/// 配对 SrtBook（[epubBackedSrtBookUid]）的音频一起换掉——互联导出打包两行的音频都
-/// 读（`exportAudioDatabasePackage`），只换一行就会把旧音频继续发给对端。
+/// 同一身份的配对 SrtBook 的音频一起换掉（[AudiobookRepository.replaceAudio] 内同步）
+/// ——互联导出打包两行的音频都读（`exportAudioDatabasePackage`），只换一行就会把旧音频
+/// 继续发给对端。
 ///
 /// cue：对齐文件自带文件映射（SMIL / JSON），或换前换后都只有一个音频文件时，cue 不
 /// 随音频变，原样保留。对齐文件是单时间轴字幕、且换前或换后有多个文件时，cue 归哪个
@@ -752,7 +753,7 @@ Future<List<String>> replaceAudiobookAudio({
   void Function(int copiedBytes, int totalBytes)? onProgress,
 }) async {
   final AudiobookRepository audiobookRepo = AudiobookRepository(db);
-  final Audiobook? existing = await audiobookRepo.findByBookKey(bookKey);
+  final Audiobook? existing = await audiobookRepo.registrationForBook(bookKey);
   final int previousCount = (await resolveAudiobookPlaybackFiles(
     audioPaths: existing?.audioPaths,
     audioRoot: existing?.audioRoot,
@@ -783,11 +784,8 @@ Future<List<String>> replaceAudiobookAudio({
     audioPaths,
     copy: copyAudio,
     onProgress: onProgress,
-    commit: (List<String> persisted) => db.transaction(() async {
-      await audiobookRepo.replaceAudio(bookKey: bookKey, audioPaths: persisted);
-      await SrtBookRepository(
-        db,
-      ).patchByUid(epubBackedSrtBookUid(bookKey), audioPaths: persisted);
-    }),
+    commit: (List<String> persisted) => db.transaction(
+      () => audiobookRepo.replaceAudio(bookKey: bookKey, audioPaths: persisted),
+    ),
   );
 }

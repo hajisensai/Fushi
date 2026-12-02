@@ -9,7 +9,7 @@ import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/second_screen/companion/companion_continue.dart';
-import 'package:fushi_audio/fushi_audio.dart';
+import 'package:fushi_engine/media/manga/manga_progress_store.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart' show JapaneseLanguage;
 import 'package:fushi_engine/stats/stat_facts.dart';
@@ -47,11 +47,13 @@ void main() {
             format: const Value<String>('manga'),
           ),
         );
-    final ReaderPositionRepository positions = ReaderPositionRepository(db);
+    // The manga reader's write path: the volume's single chapter state.
+    final MangaProgressStore positions = MangaProgressStore(db);
     await positions.save(
       bookUid: 'uid-vol-1',
-      sectionIndex: 4,
-      normCharOffset: 0,
+      chapterKey: kLocalVolumeChapterKey,
+      page: 4,
+      fraction: 0,
     );
 
     final ProviderContainer container = ProviderContainer(
@@ -92,8 +94,9 @@ void main() {
     // until the reader's exit hook invalidates them.
     await positions.save(
       bookUid: 'uid-vol-1',
-      sectionIndex: 6,
-      normCharOffset: 0,
+      chapterKey: kLocalVolumeChapterKey,
+      page: 6,
+      fraction: 0,
     );
     expect(await progress(), closeTo(0.7, 1e-9));
   });

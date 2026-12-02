@@ -4,6 +4,7 @@ export 'src/database/activity_event_types.dart';
 export 'src/database/audiobook_state_store.dart';
 export 'src/database/batch3_tables.dart';
 export 'src/database/book_format.dart';
+export 'src/database/book_progress_shape.dart';
 export 'src/database/collection_order.dart';
 export 'src/database/collection_organize.dart';
 export 'src/database/collection_book_identity.dart';
@@ -13,6 +14,16 @@ export 'src/database/database_host_context.dart';
 export 'src/database/stored_path_inventory.dart';
 export 'src/database/stored_path_rewrite.dart';
 export 'src/database/stored_path_roots.dart';
+export 'src/database/migrations/v183/i1_audiobook_identity_sql.dart'
+    show
+        AudiobookTextBindingKind,
+        audiobookIdForBook,
+        audiobookIdForStandaloneSrt,
+        bookKeyOfAudiobookId,
+        isPairedSrtBookRow,
+        kAudiobookIdBookPrefix,
+        kAudiobookIdSrtPrefix,
+        kEpubBackedSrtUidPrefix;
 export 'src/database/migrations/v183/ledger.dart';
 export 'src/database/migrations/v183/managed_file_triggers.dart'
     show ManagedFileOwnerKind, kManagedFileReleaseTriggerName;

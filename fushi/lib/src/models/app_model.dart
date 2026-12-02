@@ -1489,12 +1489,12 @@ class AppModel
             // 对端删书时 host 上 DB 行以外的东西：有声书 / 配对字幕书持久目录、override
             // 书名与封面（#3722 c37 审查遗留，同 BUG-4973）。
             bookDiskCleanup: HostProvided<LibraryBookDiskCleanup>(
-              (EpubBookRow row, String? pairedSrtUid) =>
+              (EpubBookRow row, List<String> srtUids) =>
                   ReaderFushiSource.instance.cleanupBookFilesForHostDelete(
                     db: database,
                     appModel: this,
                     row: row,
-                    pairedSrtUid: pairedSrtUid,
+                    srtUids: srtUids,
                   ),
             ),
             // 书架上的在线漫画没下载的章由本机运行时现取给对端（iPhone 没有在线源
@@ -1799,9 +1799,19 @@ class AppModel
                 );
             deletedVideoBook = deletedVideoBook || deleted;
           case SyncTombstoneKind.audiobook:
-            await AudiobookRepository(
-              database,
-            ).deleteAudiobook(c.itemKey, propagateDeletion: false);
+            // itemKey 是 wire 身份（= progress_key）：换算成单一身份后按身份删，与互联
+            // host 消费同一条墓碑落成同一个终态。
+            final AudiobookIdentityRows? rows =
+                await loadAudiobookIdentityRowsByWireIdentity(
+                  database,
+                  c.itemKey,
+                );
+            if (rows != null) {
+              await AudiobookRepository(database).deleteAudiobookIdentity(
+                rows.identity.audiobookId,
+                propagateDeletion: false,
+              );
+            }
           case SyncTombstoneKind.srtbook:
             // 纯字幕书：itemKey = srt_books.uid。propagateDeletion 默认 false——
             // 消费远端删除标记时绝不回写墓碑，否则形成传播循环。

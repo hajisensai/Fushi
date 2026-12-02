@@ -100,10 +100,8 @@ Future<List<CompanionContinueCandidate>> _bookCandidates(
           when key == null || !lockVisibility.hidesBook(key))
         item,
   ];
-  final Map<String, int> lastReadByUid = <String, int>{
-    for (final ReaderPositionRow r in await db.getAllReaderPositions())
-      r.bookUid: r.updatedAt,
-  };
+  // 与书架「最近阅读」同一来源（漫画的进度只在章状态上，设计 §3.9）。
+  final Map<String, int> lastReadByUid = await db.getBookLastReadAt();
   final Map<String, String> uidByKey = <String, String>{
     for (final EpubBookMeta r in await db.getEpubBookMetas())
       if (r.uid.isNotEmpty) r.bookKey: r.uid,

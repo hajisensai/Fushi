@@ -6106,10 +6106,10 @@ class AudiobookIdentityRow extends DataClass
   /// 稳定 id（派生规则见设计 §3.7）。
   final String audiobookId;
 
-  /// `epub` / `standalone_srt` / `manga`。
+  /// `book`（有正文书，EPUB / 漫画看 `epub_books.format`）/ `standalone_srt`。
   final String textBinding;
 
-  /// `epub` / `manga` 绑定的正文书。
+  /// `book` 绑定的正文书。
   final String? bookKey;
 
   /// `standalone_srt` 的 `srt_books.uid`。
@@ -83377,8 +83377,11 @@ class MangaChapterStateRow extends DataClass
   /// 该章读到的 0-based 页码。
   final int lastPage;
 
-  /// webtoon 页内分数（千分比 0..1000），与 `ReaderPositions.charOffset` 同编码。
-  /// -1 = 无精确偏移。
+  /// webtoon 页内分数（千分比 0..1000），与 `ReaderPositions.charOffset` 同编码；翻页 0。
+  /// -1 = 「重置 / 回到开头」标记，只由重置（单章作品写重置位置）与标未读写——单章作品
+  /// 那一章投影成书级进度后，书架按「第 0 页 + -1」认重置（`isPageBasedResetPosition`）。
+  /// v182 及以前这里的 -1 是「无精确偏移」，v183 的 `l1/manga` 把单章作品的收成 0。
+  /// 列缺省 -1 是旧 schema 冻结的，写口一律显式传值（`saveMangaChapterState` 缺省 0）。
   final int lastFraction;
 
   /// 该章总页数；拉过页表才知道，未知为 NULL。

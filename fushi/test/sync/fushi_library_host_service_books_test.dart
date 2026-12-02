@@ -78,7 +78,7 @@ LocalLibraryHostService _buildSvc({
           },
     cleanupBookOnDisk: deletedRows == null
         ? null
-        : (EpubBookRow row, String? _) async => deletedRows.add(row),
+        : (EpubBookRow row, List<String> _) async => deletedRows.add(row),
   );
 }
 
@@ -479,7 +479,7 @@ void main() {
         );
         await db.upsertSrtBook(
           SrtBooksCompanion.insert(
-            uid: 'srt-audiobook',
+            uid: 'srtbook_epub_$audioKey',
             title: 'AudioBook',
             audioRoot: Value(rootRegistry.toStored(audioDir.path)),
             audioPathsJson: Value(jsonEncode(<String>[track.path])),

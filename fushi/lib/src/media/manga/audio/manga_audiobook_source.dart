@@ -188,7 +188,7 @@ class MangaAudiobookSourceService {
       final List<AudioCue> stored = await repo.cuesForBook(key);
       counts[key] = stored.length;
       if (stored.isEmpty) continue;
-      final Audiobook? ab = await repo.findByBookKey(key);
+      final Audiobook? ab = await repo.registrationForBook(key);
       if (ab != null && await _attachTiming(key, ab, stored)) timed.add(key);
       cues.addAll(stored.map(MangaAudiobookCue.fromAudioCue));
     }

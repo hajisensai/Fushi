@@ -119,7 +119,7 @@ class BackupRestoreService {
     // backups) → dbVideoBookCount (a DB-blob peek for old backups lacking the
     // field) → packed-file fallback (legacy).
     final int videoCount =
-        meta?.videoBookCount ??
+        meta?.currentRuleRowCount(BackupCategory.videos) ??
         dbVideoBookCount ??
         (meta != null && meta.videoFiles.isNotEmpty
             ? meta.videoFiles.length
@@ -128,24 +128,40 @@ class BackupRestoreService {
     // audiobooks table rides the overwrite blob, so a files-only count would hide
     // a row-only / old backup and import ghost audiobooks un-skippably.
     final int audiobookCount =
-        meta?.audiobookCount ?? dbAudiobookCount ?? audioDirs.length;
+        meta?.currentRuleRowCount(BackupCategory.audiobooks) ??
+        dbAudiobookCount ??
+        audioDirs.length;
     // Games decided by DB rows too: the `galgames` table rides the overwrite
     // blob whether or not any cover file was packed. Same priority chain.
-    final int gameCount = meta?.gameCount ?? dbGameCount ?? gameCoverFiles;
+    final int gameCount =
+        meta?.currentRuleRowCount(BackupCategory.games) ??
+        dbGameCount ??
+        gameCoverFiles;
     // Progress / statistics are DB-ONLY categories (no archive tree at all),
     // so without a row count the dialog could never show their toggles and
     // they imported uninvited & un-skippable. meta first (new backups), else
-    // the DB-blob peek; a legacy backup with neither stays absent.
-    final int progressCount = meta?.progressCount ?? dbProgressCount ?? 0;
-    // The peek (old backups) counts the v92 `study_segments` too; an old
-    // meta's `statsCount` summed only the legacy day aggregates, so prefer the
-    // peek when it ran and fall back to meta (new backups, no peek needed).
-    final int statisticsCount = dbStatisticsCount ?? meta?.statsCount ?? 0;
+    // the DB-blob peek; a legacy backup with neither stays absent. meta 只在按本版
+    // 类别口径数出时才算数（[BackupMeta.currentRuleRowCount]）：v182 包的 progressCount
+    // 不含随「书」走的章状态，信它会把章状态当成「没有进度」剥掉。
+    final int progressCount =
+        meta?.currentRuleRowCount(BackupCategory.progress) ??
+        dbProgressCount ??
+        0;
+    // The peek counts every table the rules file under statistics (current
+    // rules); an old meta's `statsCount` was counted under its exporter's rules
+    // (v183 added `media_play_coverage`), so prefer the peek when it ran and
+    // fall back to a current-rule meta count (new backups, no peek needed).
+    final int statisticsCount =
+        dbStatisticsCount ??
+        meta?.currentRuleRowCount(BackupCategory.statistics) ??
+        0;
     // 复习 = 用户笔记数（meta 优先，老备份窥探 DB）+ 随包媒体文件数——与导出预览
     // 同一口径。
     final int srsCount =
-        (meta?.srsNoteCount ?? dbSrsNoteCount ?? 0) + srsMediaFiles;
-    final int musicCount = meta?.musicCount ?? dbMusicCount ?? 0;
+        (meta?.currentRuleRowCount(BackupCategory.srs) ?? dbSrsNoteCount ?? 0) +
+        srsMediaFiles;
+    final int musicCount =
+        meta?.currentRuleRowCount(BackupCategory.music) ?? dbMusicCount ?? 0;
     final Map<BackupCategory, int> counts = <BackupCategory, int>{
       if (dictDirs.isNotEmpty) BackupCategory.dictionary: dictDirs.length,
       if (bookDirs.isNotEmpty) BackupCategory.books: bookDirs.length,
@@ -159,20 +175,15 @@ class BackupRestoreService {
       if (srsCount > 0) BackupCategory.srs: srsCount,
       if (musicCount > 0) BackupCategory.music: musicCount,
     };
-    // Peek needed but absent → the row counts meta lacks are UNKNOWN, and
-    // unknown must read as present (see doc). `statsCount` is always set on
-    // a parsed meta, so for statistics "meta lacks the count" means "meta
-    // predates progressCount" (the same generation that summed only the
-    // legacy aggregate tables).
+    // Peek needed but absent → the row counts meta lacks (or counted under an
+    // older exporter's category rules, [BackupMeta.currentRuleRowCount]) are
+    // UNKNOWN, and unknown must read as present (see doc): these tables ride
+    // the overwrite DB blob wholesale, so "unknown" collapsing to "absent"
+    // would strip the backup's rows.
     final Set<BackupCategory> unknownPresent = <BackupCategory>{
-      if (peekFailed && meta?.videoBookCount == null) BackupCategory.videos,
-      if (peekFailed && meta?.audiobookCount == null) BackupCategory.audiobooks,
-      if (peekFailed && meta?.gameCount == null) BackupCategory.games,
-      if (peekFailed && meta?.progressCount == null) BackupCategory.progress,
-      if (peekFailed && meta?.progressCount == null) BackupCategory.statistics,
-      // SRS 表同样随 DB 整体覆盖：未知若当成「没有」，覆盖导入会把包里的复习数据剥掉。
-      if (peekFailed && meta?.srsNoteCount == null) BackupCategory.srs,
-      if (peekFailed && meta?.musicCount == null) BackupCategory.music,
+      if (peekFailed)
+        for (final BackupCategory c in BackupMeta.rowCountedCategories)
+          if (meta?.currentRuleRowCount(c) == null) c,
     };
     return BackupContentSummary(
       counts: counts,
@@ -194,9 +205,14 @@ class BackupRestoreService {
   /// Reads a backup ZIP's central directory (never its file bodies) and returns
   /// the "what's inside" manifest for the import dialog (TODO-1358). Streams like
   /// [validateBackup]; returns an empty summary on any read error.
+  ///
+  /// [peekHostContext] 仅测试：窥探时把包内库迁到当前 schema 用的开库上下文，缺省是覆盖 /
+  /// 合并导入同一个入口 `AppDatabaseHostContexts.backupBlob(meta.sourceRoots)`。第 3 批各段
+  /// 落齐前生产上下文拒绝升级真实旧库，测试借它走通迁移成功的分支。
   static Future<BackupContentSummary> summarizeBackupFile(
-    String zipPath,
-  ) async {
+    String zipPath, {
+    @visibleForTesting DatabaseHostContext? peekHostContext,
+  }) async {
     InputFileStream? input;
     try {
       input = InputFileStream(zipPath);
@@ -214,17 +230,23 @@ class BackupRestoreService {
       // in meta, so the (one-time) peek is skipped for them.
       _ContentRowCounts? peek;
       final ArchiveFile? dbEntry = _findDbEntry(archive);
+      // 清单行数缺失、或按旧版类别口径数的（[BackupMeta.currentRuleRowCount]）同样要窥探。
       final bool needPeek =
           (meta == null ||
-              meta.videoBookCount == null ||
-              meta.audiobookCount == null ||
-              meta.gameCount == null ||
-              meta.progressCount == null ||
-              meta.srsNoteCount == null ||
-              meta.musicCount == null) &&
+              BackupMeta.rowCountedCategories.any(
+                (BackupCategory c) => meta.currentRuleRowCount(c) == null,
+              )) &&
           dbEntry != null;
       if (needPeek) {
-        peek = await _peekContentRowCounts(zipPath, dbEntry.name);
+        peek = await _peekContentRowCounts(
+          zipPath,
+          dbEntry.name,
+          hostContext:
+              peekHostContext ??
+              AppDatabaseHostContexts.backupBlob(
+                meta?.sourceRoots ?? StorageRootTable.none,
+              ),
+        );
       }
       return summarizeBackupEntries(
         names,
@@ -253,7 +275,15 @@ class BackupRestoreService {
 
   /// Streams the backup's main-DB blob (entry [dbEntryName]; the small metadata
   /// DB — media lives in separate zip entries) to a temp file and returns its
-  /// `video_books` and `audiobooks` row counts, or null on any failure. Used by
+  /// `video_books` and `audiobooks` row counts, or null on any failure.
+  ///
+  /// 数之前先用 [hostContext]（与覆盖 / 合并导入打开包内库同一个入口）把临时副本迁到当前
+  /// schema：计数用的是本版规则表的表名（[backupTablesFollowing]），覆盖导入剥离的也是迁移
+  /// 之后的库，窥探必须看到同一形状。旧库不迁就数不到 v183 才搬进表里的数据（v182 的
+  /// `audiobook_pos_*` / `tts_resume_*` 偏好键 → `audiobook_progress` / `tts_resume_points`，
+  /// `*_coverage_*` → `media_play_coverage`），会把只有这些数据的包判成「没有进度 / 统计」。
+  /// 迁移失败（如第 3 批段未齐时的 `Batch3IncompleteError`）返回 null，调用方按未知处理。
+  /// Used by
   /// [summarizeBackupFile] to offer the video / audiobooks import toggles for
   /// OLD backups that predate [BackupMeta.videoBookCount] /
   /// [BackupMeta.audiobookCount] (BUG-779 / BUG-781). Reuses the isolate-backed
@@ -261,8 +291,9 @@ class BackupRestoreService {
   /// the UI isolate.
   static Future<_ContentRowCounts?> _peekContentRowCounts(
     String zipPath,
-    String dbEntryName,
-  ) async {
+    String dbEntryName, {
+    required DatabaseHostContext hostContext,
+  }) async {
     final Directory tmp = await createScratchTemp('fushi_content_peek_');
     final String dbTmp = p.join(tmp.path, _dbName);
     try {
@@ -272,6 +303,16 @@ class BackupRestoreService {
           MapEntry<String, String>(dbEntryName, dbTmp),
         ],
       );
+      // 迁到当前 schema（已是当前版本时开库即关，无改写）。
+      final FushiDatabase migrate = FushiDatabase.atFile(
+        dbTmp,
+        hostContext: hostContext,
+      );
+      try {
+        await migrate.customStatement('PRAGMA user_version');
+      } finally {
+        await migrate.close();
+      }
       final sqlite.Database db = sqlite.sqlite3.open(
         dbTmp,
         mode: sqlite.OpenMode.readOnly,
@@ -292,11 +333,18 @@ class BackupRestoreService {
                 0,
                 (int sum, String t) => sum + _countTableIfPresent(db, t),
               ),
+          // 与进度同理从规则表派生：窥探数的必须是覆盖导入不勾时会剥掉的那组表，
+          // 只数其中几张会把只带其余表（如 galgame_sessions）的旧包判成「没有统计」。
           statistics:
-              _countTableIfPresent(db, 'reading_statistics') +
-              _countTableIfPresent(db, 'video_watch_statistics') +
-              _countTableIfPresent(db, 'mining_statistics') +
-              _countTableIfPresent(db, 'study_segments'),
+              <String>[
+                for (final String t in backupTablesFollowing(
+                  BackupCategory.statistics,
+                ))
+                  t,
+              ].fold<int>(
+                0,
+                (int sum, String t) => sum + _countTableIfPresent(db, t),
+              ),
           music: <String>[for (final String t in musicUserTables) t].fold<int>(
             0,
             (int sum, String t) => sum + _countTableIfPresent(db, t),
@@ -1942,6 +1990,11 @@ class BackupRestoreService {
   /// 复习（G11-4）：主库合并提交之后，把备份的复习数据逐份落进本机新代库（[mergeSrsIntoLocal]）。并入另一个复习库、
   /// 记下新的旧 profile 标识 / 设备公钥要用户确认：[srsConfirmed] 为假时这样的那一份不落、本机不动，回包里记成
   /// [SrsBackupMergeAction.declined]。本机复习库状态不对时在动任何文件之前抛 [SrsRestoreBlockedException]。
+  ///
+  /// [onSourceMigrated]：包内库已迁到**当前** schema、还没 ATTACH 合并时，以那份副本的路径同步回调一次（回调返回后
+  /// 副本才被合并、最后删掉，回调里只许只读）。合并的输入是这份副本而不是包里原样的库：迁移会删行、搬表（如 v183
+  /// 把漫画的 `reader_positions` 行搬进章状态），按导出时 schema 数出来的行数不能当合并后的下限，要核对「合并有没有
+  /// 丢行」的调用方（同机换包名迁移）从这里数。
   static Future<List<SrsBackupMergeResult>> mergeRestoreBackup({
     required String dbDirectory,
     required String zipPath,
@@ -1956,6 +2009,7 @@ class BackupRestoreService {
     bool adoptSourcePreferences = false,
     bool mergePortableSettings = false,
     bool srsConfirmed = false,
+    void Function(String migratedSourceDbPath)? onSourceMigrated,
   }) async {
     // Per-category merge selection (import dialog, merge mode). null = merge
     // every category (legacy full merge). Gates BOTH the DB row merge (via the
@@ -2048,6 +2102,7 @@ class BackupRestoreService {
       //     失败时删掉刚解出的临时备份主库，本机什么都没动。
       final _SrsRestoreUnits? srsUnits;
       try {
+        onSourceMigrated?.call(mergeSrcPath);
         srsUnits = mayCarrySrs
             ? await _prepareSrsRestoreUnits(
                 zipPath: zipPath,

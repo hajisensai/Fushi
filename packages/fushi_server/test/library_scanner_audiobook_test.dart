@@ -369,11 +369,13 @@ void main() {
       p.join(book, '02.mp3'),
     ];
     expect(
-      (await AudiobookRepository(db).findByBookKey(bookKey))!.audioPaths,
+      (await AudiobookRepository(db).registrationForBook(bookKey))!.audioPaths,
       both,
     );
     expect(
-      (await SrtBookRepository(db).findByBookKey(bookKey))!.audioPaths,
+      (await AudiobookRepository(
+        db,
+      ).resolveReaderBook(bookKey))!.srtBook!.audioPaths,
       both,
     );
     expect(await AudiobookRepository(db).cuesForBook(bookKey), hasLength(2));
@@ -384,7 +386,7 @@ void main() {
     expect(replaced.audiobooksUpdated, 1);
     expect(await AudiobookRepository(db).cuesForBook(bookKey), hasLength(3));
     expect(
-      (await AudiobookRepository(db).findByBookKey(bookKey))!.audioPaths,
+      (await AudiobookRepository(db).registrationForBook(bookKey))!.audioPaths,
       both,
     );
     expect(
@@ -392,6 +394,86 @@ void main() {
       hasLength(1),
       reason: '换下的字幕副本不能越堆越多',
     );
+    expect(await db.getAllEpubBooks(), hasLength(1));
+  });
+
+  test('只剩配对行的 EPUB 有声书：目录换音频 / 换字幕按正文书配音更新，补回 audiobooks 行、'
+      'cue 是 EPUB 对齐结果、持久目录按 bookKey（v183 I1 复审第 5 轮）', () async {
+    final File txt = File(p.join(tmp.path, 'neko.txt'))
+      ..writeAsStringSync('吾輩は猫である。\n\n名前はまだ無い。\n\nどこで生れたかとんと見当がつかぬ。\n');
+    final Uint8List epub = await TextToEpub.convert(file: txt, title: 'Neko');
+    final String book = p.join(root.path, 'Neko');
+    _write(p.join(book, 'Neko.epub'), epub);
+    _writeText(p.join(book, 'neko.srt'), _kSrt);
+    _write(p.join(book, '01.mp3'));
+    expect((await scan()).audiobooksAdded, 1);
+    final String bookKey = (await db.getAllAudiobooks()).single.bookKey;
+    final AudiobookRepository repo = AudiobookRepository(db);
+    final String pairUid = (await repo.resolveReaderBook(
+      bookKey,
+    ))!.srtBook!.uid;
+
+    // 只剩配对行：audiobooks 行没了，身份仍是正文书绑定。
+    Future<void> dropAudiobooksRow() async {
+      await (db.delete(
+        db.audiobooks,
+      )..where((t) => t.bookKey.equals(bookKey))).go();
+      final AudiobookSessionRecord record = (await repo.resolveReaderBook(
+        bookKey,
+      ))!;
+      expect(record.identity.binding, isA<BookTextBinding>());
+      expect(record.audiobooksRow, isNull);
+      expect(record.srtBook?.uid, pairUid);
+    }
+
+    Future<void> expectEpubAligned(int count) async {
+      final List<AudioCue> cues = await repo.cuesForBook(bookKey);
+      expect(cues, hasLength(count));
+      // EPUB 对齐把命中的正文位置编进每条 cue 的 textFragmentId；独立字幕书的重新导入
+      // 只按字幕解析出扁平 cue，没有命中位置。
+      expect(
+        SubtitleRematchCodec.computeMatchRate(cues),
+        1.0,
+        reason: '正文书的配音 cue 走 EPUB 对齐，不是独立字幕书的扁平 cue',
+      );
+      // 对齐落库回写健康度（独立字幕书的重新导入不碰 audiobooks 行）。
+      expect((await db.getAudiobookByBookKey(bookKey))?.matchRatePct, 100);
+    }
+
+    final List<String> both = <String>[
+      p.join(book, '01.mp3'),
+      p.join(book, '02.mp3'),
+    ];
+
+    await dropAudiobooksRow();
+    _write(p.join(book, '02.mp3'));
+    final ScanSummary audio = await scan();
+    expect(audio.errors, isEmpty);
+    expect(audio.audiobooksUpdated, 1);
+    expect(await db.getAudiobookByBookKey(bookKey), isNotNull);
+    expect((await repo.registrationForBook(bookKey))!.audioPaths, both);
+    expect((await repo.resolveReaderBook(bookKey))!.srtBook!.audioPaths, both);
+    await expectEpubAligned(2);
+
+    await dropAudiobooksRow();
+    _writeText(p.join(book, 'neko.srt'), srtV2);
+    final ScanSummary subtitle = await scan();
+    expect(subtitle.errors, isEmpty);
+    expect(subtitle.audiobooksUpdated, 1);
+    final AudiobookRow? restored = await db.getAudiobookByBookKey(bookKey);
+    expect(restored, isNotNull);
+    expect(restored!.alignmentPath, isNotNull);
+    expect((await repo.registrationForBook(bookKey))!.audioPaths, both);
+    await expectEpubAligned(3);
+    expect(await persistedSubtitles(bookKey), hasLength(1));
+    expect(
+      await persistedSubtitles(pairUid),
+      isEmpty,
+      reason: '字幕副本落正文 bookKey 的持久目录，不落配对 uid 的',
+    );
+    expect((await db.getAllSrtBooks()).map((SrtBookRow r) => r.uid), <String>[
+      pairUid,
+    ], reason: '没有被当成独立字幕书另起一行');
     expect(await db.getAllEpubBooks(), hasLength(1));
   });
 
@@ -558,9 +640,9 @@ void main() {
       placement(await AudiobookRepository(db).cuesForBook(bookKey)),
       <(int, int)>[(0, 0), (1, 0), (1, 2000)],
     );
-    final int importedAt = (await SrtBookRepository(
+    final int importedAt = (await AudiobookRepository(
       db,
-    ).findByBookKey(bookKey))!.importedAt;
+    ).resolveReaderBook(bookKey))!.srtBook!.importedAt;
 
     _write(p.join(book, '03.mp3'));
     final ScanSummary added = await scan();
@@ -572,7 +654,9 @@ void main() {
       reason: '只换音频也要按新文件清单重新分配（同一份持久字幕重新对齐）',
     );
     expect(
-      (await SrtBookRepository(db).findByBookKey(bookKey))!.importedAt,
+      (await AudiobookRepository(
+        db,
+      ).resolveReaderBook(bookKey))!.srtBook!.importedAt,
       importedAt,
       reason: '重新对齐不是新导入',
     );

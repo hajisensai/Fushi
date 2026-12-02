@@ -1,9 +1,7 @@
 import 'dart:async';
 
-import 'package:drift/drift.dart' show Value;
 import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:fushi/src/media/manga/interconnect/interconnect_manga_source.dart';
-import 'package:fushi/src/media/manga/library/online_manga_library_entry.dart';
 import 'package:fushi/src/sync/interconnect_sync_backend.dart';
 import 'package:fushi/src/sync/sync_baseline_scope.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
@@ -24,7 +22,7 @@ const String kInterconnectBookProgressPendingDimension =
 /// 一本书一次 live 同步的结果（[InterconnectBookProgressSync.syncOne]）。
 ///
 /// [action] 为 null = 两端已收敛、本轮什么都没做（sweep 快照判定跳过）。
-/// [localChanged] = 本端 `reader_positions` 被改写（调用方据此刷新书架）。
+/// [localChanged] = 本端书级进度被改写（调用方据此刷新书架）。
 /// [pushed] = 本端进度推给了 host 且 host 确认采纳（BUG-4431；只计确认的推送）。
 /// 冲突时 [localUpdatedAtMs] / [remoteUpdatedAtMs] 是判定所依据的两端时间戳。
 typedef BookProgressSyncStep = ({
@@ -44,10 +42,11 @@ typedef RemoteBookProgressRead = ({
 });
 
 /// 一轮书籍进度 sweep 开头一次读齐的本端状态（见
-/// [InterconnectBookProgressSync.loadSweepSnapshot]）：`reader_positions` 按书 uid，
-/// 位置基线 / 「待确认」基线按 bookKey（值是 [BookProgressBaseline.encode]）。
+/// [InterconnectBookProgressSync.loadSweepSnapshot]）：书级进度按书 uid
+/// （[FushiDatabase.getAllBookPositions]，单章漫画是章状态的投影），位置基线 / 「待确认」
+/// 基线按 bookKey（值是 [BookProgressBaseline.encode]）。
 typedef BookProgressSweepSnapshot = ({
-  Map<String, ReaderPositionRow> positions,
+  Map<String, BookPosition> positions,
   Map<String, int> baselines,
   Map<String, int> pending,
 });
@@ -122,42 +121,16 @@ class InterconnectBookProgressSync {
     return _storageDimension!;
   }
 
-  /// 这本书在 host 上的 wire 键；null = 这本书没有可与 host 对齐的书级进度，
-  /// sweep / 退出书同步 / 对比弹窗一律跳过（BUG-5352）。
+  /// 这本书在 host 上的 wire 键；null = 这本书没有书级进度（章节式漫画，
+  /// [BookProgressShape]），sweep / 退出书同步 / 对比弹窗一律跳过（BUG-5352）。
   ///
-  /// 经互联收进本机的漫画行（runtime=interconnect 的在线描述符），本机 bookKey 是
+  /// 经互联收进本机的单卷漫画（runtime=interconnect 的在线描述符），本机 bookKey 是
   /// [InterconnectMangaCatalog.localBookKeyFor] 推出的单向哈希（`interconnect-…`），
-  /// host 只认描述符里的对端键。此前进度读写直接用本机键，host 永远回空、推上去也
-  /// 判 missing：在 host 读到第 44 页，本机接过来仍从第 1 页开始。
-  ///
-  /// - 单卷条目：唯一一章就是整卷，本机 `reader_positions` 的页码与 host 那一行同一
-  ///   口径 → 用对端键同步。
-  /// - 章节式条目（`chaptered`）：`reader_positions` 只装「当前章读到第几页」，不带
-  ///   是哪一章；两端各自的当前章互不相干，拿它对齐会把 A 章的页码落到 B 章 → 不走
-  ///   书级进度（章级进度在 `manga_chapter_states`，见 BUG-5352「未尽事项」）。
-  /// - 其余书：本机键就是 wire 键。
+  /// host 只认描述符里的对端键；其余书本机键就是 wire 键。
   static String? hostBookKeyOf(EpubBookRow book) {
-    final OnlineMangaLibraryEntry? entry = interconnectMangaEntryOf(book);
-    if (entry == null) return book.bookKey;
-    if (entry.series.raw['chaptered'] == true) return null;
-    final String peerKey = entry.series.key;
-    return peerKey.isEmpty ? null : peerKey;
-  }
-
-  /// 这本书是否参与互联书级进度同步（[hostBookKeyOf] 非 null）。
-  static bool syncsBookProgress(EpubBookRow book) =>
-      hostBookKeyOf(book) != null;
-
-  /// 经互联收下的漫画行的描述符；其它书 null（非漫画不解析 JSON）。
-  static OnlineMangaLibraryEntry? interconnectMangaEntryOf(EpubBookRow book) {
-    if (BookFormat.parseOrEpub(book.format) != BookFormat.manga) return null;
-    final OnlineMangaLibraryEntry? entry = OnlineMangaLibraryEntry.tryParse(
-      book.sourceMetadata,
-    );
-    if (entry == null || entry.runtime != OnlineMangaRuntimeKind.interconnect) {
-      return null;
-    }
-    return entry;
+    if (!book.progressShape.hasBookLevel) return null;
+    return InterconnectMangaCatalog.peerBookKeyOf(book.sourceMetadata) ??
+        book.bookKey;
   }
 
   /// [hostBookKeyOf]；不参与同步的书走到 host 读写是调用方漏了过滤。
@@ -176,28 +149,18 @@ class InterconnectBookProgressSync {
   String get _baseDim => _storageDimension!;
   String get _pendingDim => _storagePendingDimension!;
 
-  /// 本端 `reader_positions` 行 → 与 host 同形的进度（无行 = [RemoteBookProgress.empty]）。
+  /// 本端书级进度 → 与 host 同形的进度（无记录 = [RemoteBookProgress.empty]）。
   Future<RemoteBookProgress> localProgress(EpubBookRow book) async {
     // v82：wire 键仍是 bookKey（REST 路径冻结），本地子表键是书 uid。
-    final ReaderPositionRow? row = await _db.getReaderPosition(book.uid);
-    if (row == null) return RemoteBookProgress.empty;
-    return RemoteBookProgress(
-      sectionIndex: row.sectionIndex,
-      normCharOffset: row.normCharOffset,
-      charOffset: row.charOffset,
-      updatedAtMs: row.updatedAt,
-    );
+    return remoteBookProgressOf(await _db.getBookPosition(book.uid));
   }
 
-  /// 一次读齐 sweep 判定要用的本端状态：全部 `reader_positions`（按书 uid）、
+  /// 一次读齐 sweep 判定要用的本端状态：全部书级进度（按书 uid）、
   /// 全部位置基线与「待确认」基线（按 bookKey），共三条查询，免逐本 N+1。
   Future<BookProgressSweepSnapshot> loadSweepSnapshot() async {
     await bind();
     return (
-      positions: <String, ReaderPositionRow>{
-        for (final ReaderPositionRow row in await _db.getAllReaderPositions())
-          row.bookUid: row,
-      },
+      positions: await _db.getAllBookPositions(),
       baselines: await _db.getSyncBaselinesForDimension(_baseDim),
       pending: await _db.getSyncBaselinesForDimension(_pendingDim),
     );
@@ -208,14 +171,7 @@ class InterconnectBookProgressSync {
     EpubBookRow book,
     BookProgressSweepSnapshot snapshot,
   ) {
-    final ReaderPositionRow? row = snapshot.positions[book.uid];
-    if (row == null) return RemoteBookProgress.empty;
-    return RemoteBookProgress(
-      sectionIndex: row.sectionIndex,
-      normCharOffset: row.normCharOffset,
-      charOffset: row.charOffset,
-      updatedAtMs: row.updatedAt,
-    );
+    return remoteBookProgressOf(snapshot.positions[book.uid]);
   }
 
   /// 两端已完全收敛、这一轮无事可做（sweep 据此跳过，不再逐本读写基线）。
@@ -347,7 +303,7 @@ class InterconnectBookProgressSync {
     ];
     switch (action) {
       case BookProgressSyncAction.synced:
-        // BUG-686: a host-newer progress pull lands in reader_positions but
+        // BUG-686: a host-newer progress pull lands in the local book position but
         // writes no book content, so it must still flag the shelf for a
         // refresh — the cached fushiBooksProvider otherwise keeps showing
         // the pre-sync progress bar and the sync looks like it did nothing.
@@ -454,7 +410,7 @@ class InterconnectBookProgressSync {
     final int now = nowMs ?? DateTime.now().millisecondsSinceEpoch;
     // 未来时间戳防护（与播放位置版同纪律）：host 已存的超限毒戳按 0 比较，抬出来
     // 的戳至少是 [now]，最后截到 [capFutureSyncStamp]——否则 `毒戳 + 1` 会被推给
-    // host、写进本端 `reader_positions.updatedAt`，扩散到各端。
+    // host、写进本端书级进度的时刻，扩散到各端。
     final int remoteTs = trustedStoredSyncStamp(remote.updatedAtMs, nowMs: now);
     int ts = local.updatedAtMs;
     if (ts <= remoteTs) {
@@ -514,7 +470,7 @@ class InterconnectBookProgressSync {
   Future<void> _dropPending(EpubBookRow book) =>
       _db.deleteSyncBaseline(book.bookKey, _pendingDim);
 
-  /// host 胜出：落回本端 `reader_positions`，记基线。返回是否真的落地。
+  /// host 胜出：落回本端书级进度，记基线。返回是否真的落地。
   ///
   /// [local] 是判定时读到的本端进度。落地是「比较后写入」（BUG-3537）：判定与
   /// 这里之间（sweep 里隔着 DB 往返，冲突弹窗里隔着用户思考），本地可能已被本机
@@ -523,7 +479,7 @@ class InterconnectBookProgressSync {
   /// 偏离基线就是真分叉，走冲突弹窗），绝不用 host 的旧值盖掉它。
   ///
   /// 落到本端的时间戳截到 [capFutureSyncStamp]：host 上的超限毒戳不进本端
-  /// `reader_positions.updatedAt`；之后两端戳不同，下一轮 [alignSynced] 把本端
+  /// 书级进度的时刻；之后两端戳不同，下一轮 [alignSynced] 把本端
   /// 可信戳推回 host，毒戳就此自愈。
   Future<bool> applyRemote(
     EpubBookRow book,
@@ -598,67 +554,32 @@ class InterconnectBookProgressSync {
     return localChanged;
   }
 
-  /// 本端落地的唯一写口：仅当本地时间戳仍是判定时读到的 [expected] 才写
-  /// （[FushiDatabase.upsertReaderPositionIfUnchanged]，BUG-3537）。
-  ///
-  /// 单卷互联漫画行还要把位置落进那唯一一章的 `manga_chapter_states`（BUG-5352）：
-  /// 书架在线条目开章时起始页只认章级进度，不读书级那行 `reader_positions`
-  /// （`MangaFushiPage` 的书架开章路径），只落书级那行，阅读器照样从第 1 页开始。
-  ///
-  /// 书级比较后写入与章级落地在**同一个事务**里（BUG-5358）：drift 把事务外的语句
-  /// 排到事务之后，阅读器存进度（同样一个事务写两张表，先书级后章级）只会整体落在
-  /// 这次落地之前（书级戳已变 → 前置条件不成立，两张表都不动）或之后（整体盖掉），
-  /// 不会夹在两次写之间让章级退回 host 旧页；章级写失败时书级一并回滚，不留半截。
+  /// 本端落地的唯一写口：仅当本地书级进度的时间戳仍是判定时读到的 [expected] 才写
+  /// （[FushiDatabase.putBookPositionIfUnchanged]，BUG-3537）。单卷互联漫画落的是它唯一
+  /// 那一章的章状态（书级进度是它的投影，设计 §3.9），阅读器开章就从这一页起。
   Future<bool> _upsertLocalIfUnchanged(
     EpubBookRow book,
     RemoteBookProgress p, {
     required RemoteBookProgress expected,
-  }) => _db.transaction<bool>(() async {
-    final bool written = await _db.upsertReaderPositionIfUnchanged(
-      ReaderPositionsCompanion(
-        bookUid: Value(book.uid),
-        sectionIndex: Value(p.sectionIndex),
-        normCharOffset: Value(p.normCharOffset),
-        charOffset: Value(p.charOffset),
-        updatedAt: Value(p.updatedAtMs),
-      ),
-      expectedUpdatedAt: expected.updatedAtMs,
-    );
-    if (written) await _landInterconnectVolumeChapter(book, p);
-    return written;
-  });
-
-  /// 把落到本端的书级位置同步进单卷互联漫画那唯一一章的章级进度；其它书不动。
-  ///
-  /// 漫画的书级位置：`sectionIndex` = 0-based 页码，`charOffset` = webtoon 页内千分比
-  /// （spread 恒 0）；章级进度同编码，只是「无精确偏移」记 -1（与阅读器写法一致）。
-  /// 页码与偏移都没变（只对齐了时间戳）就不写，不平白刷新章的 `updatedAt`。
-  Future<void> _landInterconnectVolumeChapter(
-    EpubBookRow book,
-    RemoteBookProgress p,
-  ) async {
-    if (book.uid.isEmpty) return;
-    final OnlineMangaLibraryEntry? entry = interconnectMangaEntryOf(book);
-    if (entry == null || entry.series.raw['chaptered'] == true) return;
-    if (entry.series.key.isEmpty) return;
-    final String chapterKey = InterconnectMangaCatalog.chapterFor(
-      entry.series.key,
-    ).key;
-    final int fraction = p.charOffset > 0 ? p.charOffset : -1;
-    final MangaChapterStateRow? existing = await _db.getMangaChapterState(
+  }) => _db.putBookPositionIfUnchanged(
+    BookPosition(
       bookUid: book.uid,
-      chapterKey: chapterKey,
-    );
-    if (existing != null &&
-        existing.lastPage == p.sectionIndex &&
-        (existing.lastFraction > 0 ? existing.lastFraction : -1) == fraction) {
-      return;
-    }
-    await _db.saveMangaChapterState(
-      bookUid: book.uid,
-      chapterKey: chapterKey,
-      lastPage: p.sectionIndex,
-      lastFraction: fraction,
-    );
-  }
+      sectionIndex: p.sectionIndex,
+      normCharOffset: p.normCharOffset,
+      charOffset: p.charOffset,
+      updatedAt: p.updatedAtMs,
+    ),
+    expectedUpdatedAt: expected.updatedAtMs,
+  );
 }
+
+/// 本端书级进度 → 与互联 wire 同形的进度（无记录 = [RemoteBookProgress.empty]）。
+RemoteBookProgress remoteBookProgressOf(BookPosition? position) =>
+    position == null
+    ? RemoteBookProgress.empty
+    : RemoteBookProgress(
+        sectionIndex: position.sectionIndex,
+        normCharOffset: position.normCharOffset,
+        charOffset: position.charOffset,
+        updatedAtMs: position.updatedAt,
+      );

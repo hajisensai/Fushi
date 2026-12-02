@@ -17,7 +17,7 @@ import 'package:fushi/src/media/manga/ocr/manga_ocr_engine.dart';
 import 'package:fushi/src/media/manga/ocr/manga_ocr_job_registry.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/platform/platform_providers.dart';
-import 'package:fushi_audio/fushi_audio.dart' show ReaderPositionRepository;
+import 'package:fushi_engine/media/manga/manga_progress_store.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/ocr/manga_ocr_service.dart';
 import 'package:path/path.dart' as p;
@@ -294,11 +294,11 @@ void main() {
 
     // 阅读器写位置 → 作品页跟着库的写入通知刷新，不用重进。
     await tester.runAsync(
-      () => ReaderPositionRepository(f.db).save(
+      () => MangaProgressStore(f.db).save(
         bookUid: _bookUid,
-        sectionIndex: 3,
-        normCharOffset: 0,
-        charOffset: 0,
+        chapterKey: kLocalVolumeChapterKey,
+        page: 3,
+        fraction: 0,
       ),
     );
     await _settle(tester, () => progress.evaluate().isNotEmpty);

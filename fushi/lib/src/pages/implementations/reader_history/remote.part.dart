@@ -1275,7 +1275,7 @@ extension _ReaderHistoryRemote on _ReaderFushiHistoryPageState {
   ) async {
     if (localBookKey == null) return;
 
-    // 书阅读进度 → reader_positions（新书本地无行，host 有记录即落）。
+    // 书阅读进度 → 本地书级进度（新书本地无记录，host 有记录即落）。
     // `remoteBookProgress` 是 [RemoteBookClient] 接口方法（互联 + 云盘后端都实现），
     // 故不按后端类型门控——两种远端来源下载都能带回阅读进度。
     try {
@@ -1286,14 +1286,19 @@ extension _ReaderHistoryRemote on _ReaderFushiHistoryPageState {
       final String? localUid = await appModel.database.resolveEpubBookUid(
         localBookKey,
       );
-      if (remote.updatedAtMs > 0 && localUid != null) {
-        await appModel.database.upsertReaderPosition(
-          ReaderPositionsCompanion(
-            bookUid: Value(localUid),
-            sectionIndex: Value(remote.sectionIndex),
-            normCharOffset: Value(remote.normCharOffset),
-            charOffset: Value(remote.charOffset),
-            updatedAt: Value(remote.updatedAtMs),
+      // 书级进度（单卷漫画落它那一章的状态，设计 §3.9）；章节式漫画没有书级进度。
+      if (remote.updatedAtMs > 0 &&
+          localUid != null &&
+          (await appModel.database.bookProgressShapeOf(
+            localUid,
+          )).hasBookLevel) {
+        await appModel.database.putBookPosition(
+          BookPosition(
+            bookUid: localUid,
+            sectionIndex: remote.sectionIndex,
+            normCharOffset: remote.normCharOffset,
+            charOffset: remote.charOffset,
+            updatedAt: remote.updatedAtMs,
           ),
         );
       }

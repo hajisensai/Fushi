@@ -11,6 +11,11 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:args/args.dart';
+import 'package:fushi_audio/fushi_audio_core.dart'
+    show
+        loadAudiobookIdentityRowsBySrtUid,
+        loadAudiobookIdentityRowsForBody,
+        loadAudiobookIdentityRowsByWireIdentity;
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/models/local_audio_db_entry.dart';
 import 'package:fushi_engine/sync/local_audio_library_store.dart';
@@ -79,9 +84,16 @@ Future<File> exportSyncAsset({
         outputFile: output,
       );
     case ExportKind.audiobook:
-      // 键既可以是字幕书 uid，也可以是它挂的 EPUB bookKey（app 两种身份都在用）。
+      // 键既可以是字幕书 uid，也可以是它挂的正文 bookKey（app 两种身份都在用）：先当
+      // wire 身份（有正文书是 bookKey、独立字幕书是 uid），再当 srt 行 uid（配对行的 uid），
+      // 都不是时当正文 bookKey、按阅读器同一口径（[loadAudiobookIdentityRowsForBody] 的
+      // 第一个）换算——BUG-4197 那类独立字幕书的正文是生成的 EPUB，它的 wire 身份是 uid，
+      // 拿正文 bookKey 只能从这里找到。换算成单一身份后取它名下的 srt 行（v183 I1）。
       final SrtBookRow? book =
-          await db.getSrtBookByUid(key) ?? await db.getSrtBookByBookKey(key);
+          ((await loadAudiobookIdentityRowsByWireIdentity(db, key)) ??
+                  await loadAudiobookIdentityRowsBySrtUid(db, key) ??
+                  (await loadAudiobookIdentityRowsForBody(db, key)).firstOrNull)
+              ?.srtBook;
       if (book == null) {
         throw ExportSourceMissing(
           tr(

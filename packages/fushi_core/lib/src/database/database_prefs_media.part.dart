@@ -185,6 +185,15 @@ mixin _FushiDbPrefsMedia
       );
       if (retired != null) throw retiredPrefWriteError(entry.key, retired);
     }
+    _addPrefWriteToFrame(entries, ticket);
+  }
+
+  /// [_recordPrefWrite] 的登记部分（不做退役键检查）：只有 [renamePrefRows] 直接用——
+  /// 改名不产生新值，退役族的行在段内改键名是在搬既有数据。
+  void _addPrefWriteToFrame(
+    Map<String, String?> entries, [
+    PrefWriteTicket? ticket,
+  ]) {
     final _PrefTxFrame? frame = _openPrefTxFrame();
     if (frame != null && entries.containsKey(kDownloadSaveRootPrefKey)) {
       frame.definedRootsChanged = true;
@@ -211,6 +220,49 @@ mixin _FushiDbPrefsMedia
     if (_signalsOtherProcesses(rows.keys)) await _bumpPrefsVersion();
     _recordPrefWrite(rows);
   });
+
+  /// 偏好行改键名（迁移段用：键族换命名空间，如 v183 `i1/identity` 把配对行 uid 下的
+  /// 有声书状态键改到正文 bookKey 下）。[renames] 是 `旧键 → 新键`：旧键那一行连值带 LWW
+  /// 戳整行改名，新键已有的行被覆盖；旧键不存在的跳过。返回实际改名的行数。
+  ///
+  /// 改名不产生新值，所以退役键族（值等后面的段搬进专用表）也放行；但两端必须同属一个
+  /// 退役族或都不属于退役族——不能借改名把值写进退役族、或从退役族里搬出来。一个事务，
+  /// 按键类别抬一次 `prefs_version`，旧键记为删除、新键记为写入。
+  Future<int> renamePrefRows(Map<String, String> renames) async {
+    renames.forEach((String from, String to) {
+      if (v183RetiredPrefFamilyOf(from) != v183RetiredPrefFamilyOf(to)) {
+        throw ArgumentError.value(
+          '$from -> $to',
+          'renames',
+          'a preference row rename must stay within one retired-key family',
+        );
+      }
+    });
+    if (renames.isEmpty) return 0;
+    return transaction(() async {
+      final Map<String, String?> written = <String, String?>{};
+      int renamed = 0;
+      for (final MapEntry<String, String> rename in renames.entries) {
+        if (rename.key == rename.value) continue;
+        final PreferenceRow? source = await (select(
+          preferences,
+        )..where((t) => t.key.equals(rename.key))).getSingleOrNull();
+        if (source == null) continue;
+        await (delete(
+          preferences,
+        )..where((t) => t.key.equals(rename.value))).go();
+        await (update(preferences)..where((t) => t.key.equals(rename.key)))
+            .write(PreferencesCompanion(key: Value<String>(rename.value)));
+        written[rename.key] = null;
+        written[rename.value] = source.value;
+        renamed++;
+      }
+      if (renamed == 0) return 0;
+      if (_signalsOtherProcesses(written.keys)) await _bumpPrefsVersion();
+      _addPrefWriteToFrame(written);
+      return renamed;
+    });
+  }
 
   /// 不动 LWW 戳的写入口（同步游标、远端目录缓存、同步后端配置这类不参与跨设备 LWW 的
   /// 行）：与 [setPref] 的区别只有新插入的行戳为 0、已有行保留原戳。抬不抬 `prefs_version`
@@ -807,18 +859,33 @@ mixin _FushiDbPrefsMedia
         audiobooks,
       )..where((t) => t.bookKey.equals(bookKey))).write(patch);
 
-  /// 保证 [bookKey] 有一行 audiobooks；已存在则**原样不动**（不覆盖任何列）。
-  /// NOT NULL 的 alignment 两列新建时填空串，等 [patchAudiobook] 写真值。
+  /// 保证 [bookKey] 有一行 audiobooks；已存在则**原样不动**（不覆盖任何列）。这是建
+  /// `audiobooks` 行的唯一入口（仓库的窄写入口都先经它）。
+  ///
+  /// 新建的行接过同一身份（`bk:<bookKey>`）现有的登记（v183 I1 复审）：`audiobooks` 行
+  /// 被删掉、只剩配对 `srt_books` 行的有声书，登记在配对行上（音频两列 + SRT 路径，
+  /// [pickIdentitySrtRow] 选出的那条）。新行照抄它——音频原样、对齐 `srt` + 配对行的 SRT
+  /// 路径——之后 [patchAudiobook] 只改本次要改的列，没改的列仍是原登记；不这样做，
+  /// 「只换音频」「只换字幕」会造出对齐或音频为空的行，盖掉配对行上的登记（读口
+  /// `AudiobookSessionRecord.playbackAudiobook` 有 `audiobooks` 行就只认它）。身份名下
+  /// 一行都没有时 NOT NULL 的 alignment 两列填空串，等 [patchAudiobook] 写真值。
   Future<void> ensureAudiobookRow(String bookKey) => transaction(() async {
     final AudiobookRow? existing = await (select(
       audiobooks,
     )..where((t) => t.bookKey.equals(bookKey))).getSingleOrNull();
     if (existing != null) return;
+    final SrtBookRow? registered = pickIdentitySrtRow(
+      await (select(
+        srtBooks,
+      )..where((t) => t.audiobookId.equals(audiobookIdForBook(bookKey)))).get(),
+    );
     await into(audiobooks).insert(
       AudiobooksCompanion.insert(
         bookKey: bookKey,
-        alignmentFormat: '',
-        alignmentPath: null,
+        audioRoot: Value<StoredPath?>(registered?.audioRoot),
+        audioPathsJson: Value<String?>(registered?.audioPathsJson),
+        alignmentFormat: registered == null ? '' : 'srt',
+        alignmentPath: registered?.srtPath,
       ),
     );
   });
@@ -1008,4 +1075,21 @@ final class _DatabasePrefsBacking implements PrefsBacking {
   @override
   Future<void> deletePrefRow(String key, PrefWriteTicket ticket) =>
       _db._deletePref(key, ticket);
+}
+
+/// 一个有声书身份名下挂着多条 `srt_books` 行时（旧版书架误落的配对形态行与配对行共用
+/// 正文），代表这个身份的那一条：uid 恰为 `srtbook_epub_<book_key>` 的配对行优先，其次
+/// 最早导入的（同时刻按 id）。没有行时 null。读口（`resolveAudiobookSession`）与建
+/// `audiobooks` 行时接过配对行登记（[FushiDatabase.ensureAudiobookRow]）共用这一个判据。
+SrtBookRow? pickIdentitySrtRow(Iterable<SrtBookRow> rows) {
+  SrtBookRow? first;
+  for (final SrtBookRow row in rows) {
+    if (row.uid == '$kEpubBackedSrtUidPrefix${row.bookKey}') return row;
+    if (first == null ||
+        row.importedAt < first.importedAt ||
+        (row.importedAt == first.importedAt && row.id < first.id)) {
+      first = row;
+    }
+  }
+  return first;
 }

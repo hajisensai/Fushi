@@ -20,6 +20,7 @@ import '../utils/media_title_clean.dart';
 import 'activity_event_types.dart';
 import 'batch3_tables.dart';
 import 'book_format.dart';
+import 'book_progress_shape.dart';
 import 'collection_order.dart';
 import 'collection_organize.dart';
 import 'collection_book_identity.dart';
@@ -33,6 +34,8 @@ import 'media_kind.dart';
 import 'media_kind_mappings.dart';
 import 'media_image_kind.dart';
 import 'media_link_kind.dart';
+import 'migrations/v183/i1_audiobook_identity_sql.dart'
+    show audiobookIdForBook, kEpubBackedSrtUidPrefix;
 import 'migrations/v183/ledger.dart' show kBatch3SchemaVersion;
 import 'migrations/v183/retired_pref_families.dart'
     show retiredPrefWriteError, v183RetiredPrefFamilyOf;

@@ -69,13 +69,13 @@ Future<EpubBookRow> _seedBook(FushiDatabase db) async {
 }
 
 Future<void> _setLocal(FushiDatabase db, EpubBookRow book, int page, int at) =>
-    db.upsertReaderPosition(
-      ReaderPositionsCompanion(
-        bookUid: Value(book.uid),
-        sectionIndex: Value(page),
-        normCharOffset: const Value(0),
-        charOffset: const Value(0),
-        updatedAt: Value(at),
+    db.putBookPosition(
+      BookPosition(
+        bookUid: book.uid,
+        sectionIndex: page,
+        normCharOffset: 0,
+        charOffset: 0,
+        updatedAt: at,
       ),
     );
 
@@ -234,56 +234,55 @@ void main() {
     });
     tearDown(() => db.close());
 
-    ReaderPositionsCompanion pos(int page, int at) => ReaderPositionsCompanion(
-      bookUid: Value(book.uid),
-      sectionIndex: Value(page),
-      normCharOffset: const Value(0),
-      updatedAt: Value(at),
+    // 漫画卷的书级进度是本地卷那一章状态的投影（设计 §3.9），CAS 落在章状态上。
+    BookPosition pos(int page, int at) => BookPosition(
+      bookUid: book.uid,
+      sectionIndex: page,
+      normCharOffset: 0,
+      charOffset: 0,
+      updatedAt: at,
     );
 
     test('时间戳仍等于期望值才写', () async {
       await _setLocal(db, book, 10, 1000);
       expect(
-        await db.upsertReaderPositionIfUnchanged(
+        await db.putBookPositionIfUnchanged(
           pos(20, 2000),
           expectedUpdatedAt: 1000,
         ),
         isTrue,
       );
-      expect((await db.getReaderPosition(book.uid))!.sectionIndex, 20);
+      expect((await db.getBookPosition(book.uid))!.sectionIndex, 20);
     });
 
     test('时间戳已被改写则放弃，行保持原样', () async {
       await _setLocal(db, book, 10, 1500);
       expect(
-        await db.upsertReaderPositionIfUnchanged(
+        await db.putBookPositionIfUnchanged(
           pos(20, 2000),
           expectedUpdatedAt: 1000,
         ),
         isFalse,
       );
-      final ReaderPositionRow row = (await db.getReaderPosition(book.uid))!;
+      final BookPosition row = (await db.getBookPosition(book.uid))!;
       expect(row.sectionIndex, 10);
       expect(row.updatedAt, 1500);
     });
 
     test('无行按 0 比较：期望 0 可插入，期望非 0 不插入', () async {
       expect(
-        await db.upsertReaderPositionIfUnchanged(
+        await db.putBookPositionIfUnchanged(
           pos(5, 2000),
           expectedUpdatedAt: 1000,
         ),
         isFalse,
       );
-      expect(await db.getReaderPosition(book.uid), isNull);
+      expect(await db.getBookPosition(book.uid), isNull);
       expect(
-        await db.upsertReaderPositionIfUnchanged(
-          pos(5, 2000),
-          expectedUpdatedAt: 0,
-        ),
+        await db.putBookPositionIfUnchanged(pos(5, 2000), expectedUpdatedAt: 0),
         isTrue,
       );
-      expect((await db.getReaderPosition(book.uid))!.sectionIndex, 5);
+      expect((await db.getBookPosition(book.uid))!.sectionIndex, 5);
     });
   });
 
@@ -316,7 +315,7 @@ void main() {
       await seedBaseline(backend);
       final SyncBookResult r = await _cloudSync(db, backend, book);
       expect(r.direction, SyncResult.imported);
-      expect((await db.getReaderPosition(book.uid))!.sectionIndex, 50);
+      expect((await db.getBookPosition(book.uid))!.sectionIndex, 50);
       expect(await db.getSyncBaseline(_key, dim), 5000);
     });
 
@@ -332,7 +331,7 @@ void main() {
       final SyncBookResult r = await _cloudSync(db, backend, book);
 
       expect(r.direction, SyncResult.skipped);
-      final ReaderPositionRow row = (await db.getReaderPosition(book.uid))!;
+      final BookPosition row = (await db.getBookPosition(book.uid))!;
       expect(row.sectionIndex, 120, reason: '对端新进度必须保留');
       expect(row.updatedAt, phoneAt);
       // host 回给对端的仍是对端那份，对端下一轮不会 applyRemote 倒退。
@@ -409,7 +408,7 @@ void main() {
       await localHost.putBookProgress(_key, _page(120, phoneAt));
 
       expect(await sync.applyRemote(book, remote, local: local), isFalse);
-      final ReaderPositionRow row = (await db.getReaderPosition(book.uid))!;
+      final BookPosition row = (await db.getBookPosition(book.uid))!;
       expect(row.sectionIndex, 120);
       expect(row.updatedAt, phoneAt);
       expect(
@@ -423,7 +422,7 @@ void main() {
       final RemoteBookProgress local = await sync.localProgress(book);
       final RemoteBookProgress remote = await sync.remoteProgress(book);
       expect(await sync.applyRemote(book, remote, local: local), isTrue);
-      expect((await db.getReaderPosition(book.uid))!.sectionIndex, 80);
+      expect((await db.getBookPosition(book.uid))!.sectionIndex, 80);
       expect((await sync.baseline(book))!.matches(remote), isTrue);
     });
 
@@ -439,7 +438,7 @@ void main() {
 
       await sync.pushLocal(book, local: local, remote: remote, nowMs: 3000);
 
-      final ReaderPositionRow row = (await db.getReaderPosition(book.uid))!;
+      final BookPosition row = (await db.getBookPosition(book.uid))!;
       expect(row.sectionIndex, 120);
       expect(row.updatedAt, phoneAt);
     });

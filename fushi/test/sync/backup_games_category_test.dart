@@ -351,7 +351,11 @@ void main() {
         reason: '旧 meta 无计数 → 窥探 DB 行数',
       );
       expect(viaPeek.countFor(BackupCategory.progress), 1);
-      expect(viaPeek.countFor(BackupCategory.statistics), 2);
+      expect(
+        viaPeek.countFor(BackupCategory.statistics),
+        5,
+        reason: '窥探与导出计数同一口径（都从规则表的「统计」表集合派生），不再只数其中几张',
+      );
       expect(viaPeek.has(BackupCategory.games), isTrue);
 
       // 纯函数面：legacy meta + 窥探值 → present。
@@ -407,13 +411,13 @@ void main() {
           '本机游戏库删光；未知必须按存在处理',
     );
     expect(pure.countFor(BackupCategory.games), 0, reason: '无计数，只标存在');
-    // 新格式 meta（有计数）不受 peekFailed 影响：计数是权威。
+    // 新格式 meta（有计数、且按本版类别口径数出）不受 peekFailed 影响：计数是权威。
     final BackupContentSummary known =
         BackupRestoreService.summarizeBackupEntries(
           const <String>['fushi.db'],
           BackupMeta(
             appVersion: '1',
-            schemaVersion: 1,
+            schemaVersion: kFushiDbSchemaVersion,
             createdAt: DateTime(2026),
             bookCount: 0,
             statsCount: 0,

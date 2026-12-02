@@ -1101,13 +1101,11 @@ void main() {
     final int before = booksProviderLoads;
 
     await tester.runAsync(() async {
-      await db.upsertReaderPosition(
-        ReaderPositionsCompanion.insert(
-          bookUid: 'some-manga',
-          sectionIndex: 0,
-          normCharOffset: 0,
-          updatedAt: 1,
-        ),
+      // 漫画的进度只写章状态（设计 §3.9），书架经同一条书级进度信号失效。
+      await db.saveMangaChapterState(
+        bookUid: 'some-manga',
+        chapterKey: kLocalVolumeChapterKey,
+        lastPage: 0,
       );
       // 表级变更信号经 drift 的流异步送达。
       await Future<void>.delayed(const Duration(milliseconds: 50));

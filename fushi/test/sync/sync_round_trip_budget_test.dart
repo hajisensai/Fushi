@@ -505,7 +505,7 @@ void main() {
       );
       await db.upsertSrtBook(
         SrtBooksCompanion.insert(
-          uid: 'srt-$key',
+          uid: 'srtbook_epub_$key',
           title: 'Audio Book',
           audioRoot: Value<StoredPath?>(
             rootRegistry.toStoredNullable(audioRoot.path),

@@ -99,22 +99,22 @@ void main() {
     expect(page.contains('manga://'), isFalse, reason: '页面也不得引入 manga:// 身份');
   });
 
-  // ── 进度：ReaderPositions 页码口径 ──────────────────────────────────
+  // ── 进度：章状态单表（设计 §3.9 L1） ─────────────────────────────────
 
-  test('页码进度落 ReaderPositions.sectionIndex，且显式传 charOffset', () {
+  test('页码进度只落章状态（MangaProgressStore），不写 reader_positions', () {
     final String src = read('lib/src/media/manga/reader/manga_fushi_page.dart');
-    expect(src.contains('ReaderPositionRepository('), isTrue);
+    expect(src.contains('MangaProgressStore('), isTrue);
     expect(
-      src.contains('sectionIndex: page'),
-      isTrue,
-      reason: '漫画用 sectionIndex 存 0-based 页码',
+      src.contains('ReaderPositionRepository('),
+      isFalse,
+      reason: '漫画没有第二份书级位置，reader_positions 拒收漫画书',
     );
-    // charOffset 传 null 会掉进 EPUB 专用的「跨 section 精确锚失效」启发式；
-    // spread 传 0，webtoon 存页内滚动千分比。
+    expect(src.contains('page: page,'), isTrue, reason: '章状态存 0-based 页码');
+    // 翻页 / 双页存 0，webtoon 存页内滚动千分比；-1 只留给「重置阅读状态」。
     expect(
-      src.contains('charOffset: isWebtoon'),
+      src.contains('fraction: isWebtoon'),
       isTrue,
-      reason: '必须显式传 charOffset（spread 0 / webtoon 千分比），不能传 null',
+      reason: '必须显式传 fraction（翻页 0 / webtoon 千分比）',
     );
     expect(src.contains('webtoonFractionToCharOffset'), isTrue);
     expect(

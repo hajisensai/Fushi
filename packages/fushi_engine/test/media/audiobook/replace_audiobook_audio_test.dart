@@ -48,7 +48,9 @@ void main() {
       srtPath: '/persist/book.srt',
       audioPaths: <String>[a],
     );
-    final int importedAt = (await srtRepo.findByBookKey('Book'))!.importedAt;
+    final int importedAt = (await AudiobookRepository(
+      db,
+    ).resolveReaderBook('Book'))!.srtBook!.importedAt;
     await abRepo.updatePositionMs(bookKey: 'Book', positionMs: 900);
 
     final List<String> out = await replaceAudiobookAudio(
@@ -59,7 +61,10 @@ void main() {
     );
 
     expect(out, <String>[a, b]);
-    expect((await abRepo.findByBookKey('Book'))!.audioPaths, <String>[a, b]);
+    expect((await abRepo.registrationForBook('Book'))!.audioPaths, <String>[
+      a,
+      b,
+    ]);
     final SrtBook paired = (await srtRepo.findByUid(
       epubBackedSrtBookUid('Book'),
     ))!;
@@ -77,6 +82,78 @@ void main() {
       isEmpty,
       reason: '引用导入不往持久目录拷音频',
     );
+  });
+
+  // ── v183 I1 复审第 4 轮：只剩配对行的书，登记在配对行上 ─────────────────
+
+  /// EPUB 有声书 `Book` 的 audiobooks 行被删掉、只剩配对行（登记 [audio] + 对齐
+  /// `/persist/book.srt`，不在盘上：换音频不走单时间轴重新对齐）。
+  Future<void> leaveOnlyPairedRow(List<String> audio) async {
+    final AudiobookRepository abRepo = AudiobookRepository(db);
+    await abRepo.replaceAudio(bookKey: 'Book', audioPaths: audio);
+    await writeEpubBackedSrtBook(
+      db: db,
+      bookKey: 'Book',
+      title: 'Book',
+      author: null,
+      srtPath: '/persist/book.srt',
+      audioPaths: audio,
+    );
+    await (db.delete(
+      db.audiobooks,
+    )..where(($AudiobooksTable t) => t.bookKey.equals('Book'))).go();
+    expect(await db.getAudiobookByBookKey('Book'), isNull);
+    final Audiobook registered = (await abRepo.registrationForBook('Book'))!;
+    expect(registered.alignmentFormat, 'srt');
+    expect(registered.audioPaths, audio);
+  }
+
+  test('a book left with only its paired SrtBook keeps that registration when '
+      'only the audio is replaced', () async {
+    final String a = source('01.mp3');
+    final String b = source('02.mp3');
+    await leaveOnlyPairedRow(<String>[a]);
+    final AudiobookRepository abRepo = AudiobookRepository(db);
+    await abRepo.updatePositionMs(bookKey: 'Book', positionMs: 900);
+
+    await replaceAudiobookAudio(
+      db: db,
+      bookKey: 'Book',
+      audioPaths: <String>[a, b],
+      copyAudio: false,
+    );
+
+    final AudiobookRow row = (await db.getAudiobookByBookKey('Book'))!;
+    expect(row.alignmentFormat, 'srt', reason: '补回的行接过配对行的登记，不建空对齐行');
+    expect(
+      rootRegistry.resolveNullable(row.alignmentPath),
+      '/persist/book.srt',
+    );
+    final Audiobook registered = (await abRepo.registrationForBook('Book'))!;
+    expect(registered.audioPaths, <String>[a, b]);
+    expect(registered.alignmentPath, '/persist/book.srt');
+    expect(
+      await abRepo.readPositionMs('Book'),
+      900,
+      reason: '原登记的音频是 [a]，追加分段按 survives 判据保留进度',
+    );
+  });
+
+  test('replacing only the alignment of a paired-row-only book keeps the '
+      'registered audio', () async {
+    final String a = source('01.mp3');
+    await leaveOnlyPairedRow(<String>[a]);
+    final AudiobookRepository abRepo = AudiobookRepository(db);
+
+    await abRepo.replaceAlignment(
+      bookKey: 'Book',
+      format: 'srt',
+      path: rootRegistry.toStored('/persist/new.srt'),
+    );
+
+    final Audiobook registered = (await abRepo.registrationForBook('Book'))!;
+    expect(registered.audioPaths, <String>[a], reason: '只换字幕不清音频');
+    expect(registered.alignmentPath, '/persist/new.srt');
   });
 
   test('deletePersistedSubtitleCopy only removes a replaced copy inside the '
@@ -170,7 +247,7 @@ void main() {
       throwsA(isA<FileSystemException>()),
     );
 
-    expect((await abRepo.findByBookKey('Book'))!.audioPaths, first);
+    expect((await abRepo.registrationForBook('Book'))!.audioPaths, first);
     expect(snapshot(persist), before);
   });
 
@@ -181,7 +258,7 @@ void main() {
       subtitle: writeFile('book.srt', srt('旧句')).path,
       audio: <String>[writeFile('old.mp3', 'OLD').path],
     );
-    final Audiobook before = (await abRepo.findByBookKey('Book'))!;
+    final Audiobook before = (await abRepo.registrationForBook('Book'))!;
     final Directory persist = await AudiobookStorage.ensurePersistDir('Book');
     final Map<String, String> filesBefore = snapshot(persist);
     failTranscode();
@@ -198,7 +275,7 @@ void main() {
       throwsA(isA<FileSystemException>()),
     );
 
-    final Audiobook after = (await abRepo.findByBookKey('Book'))!;
+    final Audiobook after = (await abRepo.registrationForBook('Book'))!;
     expect(after.alignmentPath, before.alignmentPath);
     expect(after.audioPaths, before.audioPaths);
     expect(
@@ -215,7 +292,7 @@ void main() {
       subtitle: writeFile('book.srt', srt('旧句')).path,
       audio: <String>[writeFile('old.mp3', 'OLD').path],
     );
-    final Audiobook before = (await abRepo.findByBookKey('Book'))!;
+    final Audiobook before = (await abRepo.registrationForBook('Book'))!;
     final Directory persist = await AudiobookStorage.ensurePersistDir('Book');
     final Map<String, String> filesBefore = snapshot(persist);
     // cue 是第五步：前四步（对齐列、音频列、health、配对行）此时都已写过。
@@ -233,7 +310,7 @@ void main() {
     );
 
     await db.customStatement('DROP TRIGGER fail_cues');
-    final Audiobook after = (await abRepo.findByBookKey('Book'))!;
+    final Audiobook after = (await abRepo.registrationForBook('Book'))!;
     expect(after.alignmentPath, before.alignmentPath, reason: '前几步的写入必须一起回滚');
     expect(after.audioPaths, before.audioPaths);
     expect(
@@ -262,7 +339,7 @@ void main() {
       audio: <String>[writeFile('v2/01.mp3', 'NEW').path],
     );
 
-    final Audiobook after = (await abRepo.findByBookKey('Book'))!;
+    final Audiobook after = (await abRepo.registrationForBook('Book'))!;
     final Directory persist = await AudiobookStorage.ensurePersistDir('Book');
     expect(snapshot(persist), <String, String>{
       p.basename(after.alignmentPath): srt('新句'),

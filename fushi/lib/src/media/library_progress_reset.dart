@@ -24,7 +24,6 @@
 /// 收藏、制卡历史、书签、高亮一律不动。
 library;
 
-import 'package:drift/drift.dart' show Value;
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/video/video_book_repository.dart';
@@ -113,20 +112,30 @@ Future<void> resetBookReadingState({
   if (bookKey.isEmpty) return;
   final EpubBookRow? book = await db.getEpubBook(bookKey);
   final String uid = book?.uid ?? '';
-  if (uid.isNotEmpty) {
-    final ReaderPositionRow? existing = await db.getReaderPosition(uid);
+  // 书级进度（单章漫画是它那一章的状态，设计 §3.9）；章节式漫画没有书级进度，
+  // 这里不动它的章状态。
+  if (uid.isNotEmpty && (book?.progressShape.hasBookLevel ?? false)) {
+    final BookPosition? existing = await db.getBookPosition(uid);
     // 从没留过位置 = 本来就是未读，不凭空造一行（否则它会顶进「最近阅读」排序）。
     if (existing != null) {
       final int now = nowMs ?? DateTime.now().millisecondsSinceEpoch;
       // 严格新于旧行：云通道按时间戳三方判定，同毫秒会被判成「没变」。
       final int ts = now > existing.updatedAt ? now : existing.updatedAt + 1;
-      await db.upsertReaderPosition(
-        ReaderPositionsCompanion(
-          bookUid: Value<String>(uid),
-          sectionIndex: const Value<int>(0),
-          normCharOffset: const Value<int>(0),
-          charOffset: const Value<int>(-1),
-          updatedAt: Value<int>(ts),
+      // 单卷漫画那一章的「读完」标记一并撤掉（读完与否和位置同属这一章的状态）；先撤
+      // 再写位置，位置那次写入的时刻才是这一章最后的 `updatedAt`。
+      if (book!.progressShape case MangaVolumeProgress(
+        :final String chapterKey,
+      )) {
+        await db.clearMangaChapterRead(bookUid: uid, chapterKey: chapterKey);
+      }
+      // 「第 0 页 + 精确锚 -1」是重置标记（[isPageBasedResetPosition]）。
+      await db.putBookPosition(
+        BookPosition(
+          bookUid: uid,
+          sectionIndex: 0,
+          normCharOffset: 0,
+          charOffset: -1,
+          updatedAt: ts,
         ),
       );
     }
@@ -135,7 +144,7 @@ Future<void> resetBookReadingState({
   // 带有声书时首次按播放正文会跟到音频位置（BUG-3430），只回写阅读位置会被音频位置
   // 原样拉回去、再被阅读器落库成「在读」；音频位置一并归零（带时间戳，互联 LWW 随之推送）。
   final AudiobookRepository audiobooks = AudiobookRepository(db);
-  if (await audiobooks.findByBookKey(bookKey) != null) {
+  if (await audiobooks.registrationForBook(bookKey) != null) {
     await audiobooks.updatePositionMs(bookKey: bookKey, positionMs: 0);
   }
 

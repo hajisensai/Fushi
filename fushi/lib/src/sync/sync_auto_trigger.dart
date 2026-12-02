@@ -1818,7 +1818,7 @@ Future<SyncConflict?> syncExitedBookOnChannel({
       ).syncOne(book);
       return null;
     }
-    if (!InterconnectBookProgressSync.syncsBookProgress(book)) return null;
+    if (!book.progressShape.hasBookLevel) return null;
     final InterconnectBookProgressSync sync = InterconnectBookProgressSync(
       db: db,
       backend: backend,

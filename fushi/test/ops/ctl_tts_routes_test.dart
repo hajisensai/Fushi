@@ -1369,7 +1369,7 @@ void main() {
     expect(rows.map((AudioCueRow c) => c.endMs), <int>[1500, 1200, 1500]);
     final Audiobook? book = await AudiobookRepository(
       db,
-    ).findByBookKey(bookKey);
+    ).registrationForBook(bookKey);
     expect(book!.audioPaths![0], endsWith(l0.file));
     // 断点原在第 3 句（p1b0）的 600 ms 处；第 1 句换了不归零，第 3 句自己也换了 →
     // 从第 3 句开头接着听。
@@ -1423,7 +1423,7 @@ void main() {
       Future<MangaRenderManifest> extManifest() async =>
           (await MangaRenderManifest.load(external))!;
       Future<Audiobook> book() async =>
-          (await AudiobookRepository(db).findByBookKey(bookKey))!;
+          (await AudiobookRepository(db).registrationForBook(bookKey))!;
 
       // 换本地音频：外部清单这句换成整形后的文件，写在外部目录里，登记仍指向外部清单。
       final (

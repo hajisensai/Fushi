@@ -16,7 +16,6 @@ import 'package:fushi_engine/epub/book_title_conflict.dart';
 import 'package:fushi_engine/epub/epub_importer.dart';
 import 'package:fushi_engine/foundation/engine_log.dart';
 import 'package:fushi_engine/media/audiobook/audiobook_alignment_service.dart';
-import 'package:fushi_engine/media/import/epub_backed_srt_book.dart';
 import 'package:path/path.dart' as p;
 
 /// 导入进行到哪一步（调用方翻译成文案）。
@@ -256,26 +255,12 @@ Future<void> rollbackStandaloneSubtitleBook({
 
 /// 字幕书的正文 EPUB 是否由 cue 生成（独立字幕书的正文）。
 ///
-/// EPUB 有声书的配对行（uid 是 [epubBackedSrtBookUid] 形态）也有 bookKey，但那本书
-/// 的正文是用户自己的 EPUB：用 cue 重新生成会直接毁掉用户的书。所以「能不能按
-/// cue 重建 / 在另一台设备上按 cue 再生成正文」只认这里的判据。
+/// EPUB 有声书的配对行也有 bookKey，但那本书的正文是用户自己的 EPUB：用 cue 重新生成
+/// 会直接毁掉用户的书。配对行的判据与有声书身份派生同一条（[isPairedSrtBookRow]：uid 带
+/// `srtbook_epub_` 前缀即是，含 v182 `bookKeyOverride` 下载沿用对端 uid 的那种），所以
+/// 「能不能按 cue 重建 / 在另一台设备上按 cue 再生成正文」只认这里。
 bool srtBookHasGeneratedBody({required String uid, required String bookKey}) =>
-    bookKey.isNotEmpty && uid != epubBackedSrtBookUid(bookKey);
-
-/// 独立字幕书（身份 = uid）：没有 Audiobooks 行的字幕书。正文要么由 cue 生成
-/// （bookKey 指向那本生成的 EPUB），要么没有（cue 为空的旧书，bookKey 为空）。
-///
-/// [audiobookKeys] 是本库全部 `Audiobooks.bookKey`。EPUB 有声书的配对行即使
-/// Audiobooks 行丢了也不算：它的正文是用户的书，不是字幕书。
-bool isStandaloneSubtitleBook({
-  required String uid,
-  required String bookKey,
-  required Set<String> audiobookKeys,
-}) {
-  if (bookKey.isEmpty) return true;
-  if (uid == epubBackedSrtBookUid(bookKey)) return false;
-  return !audiobookKeys.contains(bookKey);
-}
+    bookKey.isNotEmpty && !isPairedSrtBookRow(uid: uid, bookKey: bookKey);
 
 /// 用 [cues] 生成独立字幕书的正文 EPUB 并入库，返回正文的 bookKey。
 ///

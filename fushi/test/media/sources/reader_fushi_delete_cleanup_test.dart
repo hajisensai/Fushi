@@ -149,12 +149,12 @@ void main() {
       refreshDictionaryCache: () async {},
       runExclusive: (Future<void> Function() body) => body(),
       // 与 AppModel 里的接线同一个调用。
-      cleanupBookOnDisk: (EpubBookRow row, String? pairedSrtUid) =>
+      cleanupBookOnDisk: (EpubBookRow row, List<String> srtUids) =>
           ReaderFushiSource.instance.cleanupBookFilesForHostDelete(
             db: db,
             appModel: app,
             row: row,
-            pairedSrtUid: pairedSrtUid,
+            srtUids: srtUids,
           ),
     );
 

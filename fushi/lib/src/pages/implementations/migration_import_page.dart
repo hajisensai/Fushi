@@ -230,6 +230,9 @@ class _MigrationImportPageState extends State<MigrationImportPage>
       final String gameCoversRoot = AppStorageArea.gameCovers.pathUnder(
         appModel.appDirectory.path,
       );
+      // 每批合并源（迁到当前 schema 的包内库副本）的行数：合并后校验的下限从这里来，
+      // 不从清单来（清单是导出方按旧 schema 数的，见 aggregateExpectedCounts）。
+      final List<Map<String, int>> mergeSourceCounts = <Map<String, int>>[];
       for (final MigrationImportBatch batch in scan.ready) {
         // **不能裸调 setState**：beginBackupImport() 上的是全屏遮罩，本页已被
         // 移出 widget 树（State 进入 defunct）。循环第一句就会抛
@@ -263,11 +266,13 @@ class _MigrationImportPageState extends State<MigrationImportPage>
           // 复习数据同理：同机换包名就是要把旧包的复习库整份搬过来（另一个复习库的认领 / 旧档案标识都是本人的），
           // 不确认的话内核对还没绑定的 profile 回「要确认」、复习数据一份都不落，用户却看到迁移成功。
           srsConfirmed: true,
+          onSourceMigrated: (String migratedSourceDbPath) => mergeSourceCounts
+              .add(MigrationImporter.countMergeSource(migratedSourceDbPath)),
         );
       }
-      // 合并后聚合校验：逐表行数不得低于各批清单最大值。
+      // 合并后聚合校验：逐表行数不得低于各批合并源的最大值。
       final Map<String, int> expected =
-          MigrationImporter.aggregateExpectedCounts(scan.ready);
+          MigrationImporter.aggregateExpectedCounts(mergeSourceCounts);
       // 合并导入落到的是活库 fushi.db。改名前的 legacy hibiki.db 已不再被改名：
       // 门槛以下的库（含目录里只有 hibiki.db 的情形）在 mergeRestoreBackup 开库前
       // 就以 UnsupportedLegacySchemaException 拒绝，走不到这里。

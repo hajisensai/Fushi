@@ -190,5 +190,39 @@ void main() {
       expect(all, hasLength(1));
       expect(all.single.textFragmentId, 'new');
     });
+
+    test('replaceCuesForBook 的命名空间只由参数决定：cue 自带的 book_key 被改写', () async {
+      final db = await _openDb();
+      await db.replaceCuesForBook('body-key', [
+        AudioCuesCompanion.insert(
+          bookKey: 'body-key',
+          chapterHref: 'ch1.xhtml',
+          sentenceIndex: 0,
+          textFragmentId: 'old',
+          cueText: 'Old',
+          startMs: 0,
+          endMs: 1000,
+          audioFileIndex: 0,
+        ),
+      ]);
+
+      // 调用方解析字幕时拿的是字幕书 uid（配对行的 saveCues 正是这样）。
+      await db.replaceCuesForBook('body-key', [
+        AudioCuesCompanion.insert(
+          bookKey: 'srtbook_epub_body-key',
+          chapterHref: 'srt://default',
+          sentenceIndex: 0,
+          textFragmentId: 'new',
+          cueText: 'New',
+          startMs: 0,
+          endMs: 500,
+          audioFileIndex: 0,
+        ),
+      ]);
+
+      final List<AudioCueRow> under = await db.getCuesForBook('body-key');
+      expect(under.map((AudioCueRow c) => c.textFragmentId), <String>['new']);
+      expect(await db.getCuesForBook('srtbook_epub_body-key'), isEmpty);
+    });
   });
 }

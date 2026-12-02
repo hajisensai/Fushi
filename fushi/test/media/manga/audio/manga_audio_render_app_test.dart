@@ -309,7 +309,7 @@ void main() {
         manifest: manifest,
       );
       final AudiobookRepository repo = AudiobookRepository(db);
-      final Audiobook? book = await repo.findByBookKey(bookKey);
+      final Audiobook? book = await repo.registrationForBook(bookKey);
       expect(book!.alignmentFormat, kMangaAlignmentFormat);
       expect(book.alignmentPath, manifestFile.path);
       expect(book.audioPaths, <String>[
@@ -463,7 +463,7 @@ void main() {
       isFalse,
     );
     final AudiobookRepository repo = AudiobookRepository(db);
-    expect((await repo.findByBookKey(bookKey))!.audioPaths, <String>[
+    expect((await repo.registrationForBook(bookKey))!.audioPaths, <String>[
       p.join(manifestFile.parent.path, 'p0b0.m4a'),
     ]);
     expect((await repo.cuesForBook(bookKey)).length, 1);
@@ -603,7 +603,7 @@ void main() {
       rootRegistry.resolveNullable(registered!.alignmentPath),
       dramaFile.absolute.path,
     );
-    expect((await repo.findByBookKey(bookKey))!.audioPaths, dramaPaths);
+    expect((await repo.registrationForBook(bookKey))!.audioPaths, dramaPaths);
     expect(session.stopped, isEmpty);
     expect(
       ttsRenderFailureText(kMangaAudioDramaFailure),

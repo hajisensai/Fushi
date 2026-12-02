@@ -186,7 +186,9 @@ class _AudiobookImportDialogState extends State<AudiobookImportDialog>
   // override 时 mixin 的 dispose() 即生效）。
 
   Future<void> _initExisting() async {
-    final Audiobook? existing = await widget.repo.findByBookKey(widget.bookKey);
+    final Audiobook? existing = await widget.repo.registrationForBook(
+      widget.bookKey,
+    );
     if (!mounted) return;
     setState(() {
       _existing = existing;
@@ -1294,11 +1296,14 @@ class _AudiobookImportDialogState extends State<AudiobookImportDialog>
           widget.bookKey,
         ]);
       }
-      final LocalFileDeleteReport report = await widget.repo.deleteAudiobook(
-        widget.bookKey,
-        propagateDeletion: decision.scope == DeleteScope.syncEverywhere,
-        deleteLocalFiles: decision.deleteLocalFiles,
-      );
+      // 弹窗管的是这本正文书自己的有声书（[_existing] 即 `bk:<bookKey>` 的 audiobooks 行）：
+      // 按身份删，名下的配对行与 cue 一起走。
+      final LocalFileDeleteReport report = await widget.repo
+          .deleteAudiobookIdentity(
+            audiobookIdForBook(widget.bookKey),
+            propagateDeletion: decision.scope == DeleteScope.syncEverywhere,
+            deleteLocalFiles: decision.deleteLocalFiles,
+          );
       if (mounted) {
         reportLocalFileDeleteFailures(
           report,

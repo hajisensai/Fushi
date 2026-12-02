@@ -5,6 +5,7 @@
   - `packages/fushi_engine/lib/mining/metadata/galgame_scrape_snapshot.dart` 撤销刮削时按快照里的本机封面路径写回 `cover_path`；
   - `packages/fushi_engine/lib/media/video/metadata/anidb_file_identity_store.dart` `save` 把读出的 `filePath` 写回；
   - `packages/fushi_core/lib/src/database/database_music.part.dart` 曲目撤销快照（`snapshot?.path`）写回。
+  - `packages/fushi_audio/lib/src/audiobook/srt_book_repository.dart` `_commitReplacedAudio`（换音频）改完音频两列后 `save(book)` 整行写回（`srt_path` / `cover_path` 跟着经字符串绕一圈）。
   D2-core 已修掉引擎侧的同类写回：`SrtBookRepository.save` 限定只给新建、改作者走 `setAuthor`、重导入字幕走 `patchByUid`（`reader_media_source.dart`、`srt_book_reimport.dart`）；`GalgameEntry` 的空 exe（仅元数据游戏）不再 `toStored('')` 抛错。
   实际触发面很窄：app 上登记了全部受管根，来源删掉时库里的值已改判（`rehomeStoredPathsOfSource`），运行期解析不了只剩「Android 落选书库根消失」与「库从别的宿主搬来、还没经 D2-backup 换根」两种。
 - **[ ] ① 未修复** — 根本解（设计 §8 D2-app「app 调用点改 `StoredPath`」）：这些模型的路径字段改成 `StoredPath`（或写口只收改动的列），读文件时才 `tryResolve`；写回传原来的 `StoredPath`，不经字符串绕一圈。归 D2-app。

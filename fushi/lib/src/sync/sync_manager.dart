@@ -611,9 +611,22 @@ class SyncManager {
     required BookFolderListingObservations? observations,
   }) async {
     final Map<String, int> stamps = <String, int>{
-      for (final ReaderPositionRow row in await _db.getAllReaderPositions())
-        row.bookUid: row.updatedAt,
+      for (final BookPosition position
+          in (await _db.getAllBookPositions()).values)
+        position.bookUid: position.updatedAt,
     };
+    // 没有书级进度的书（章节式漫画）逐本阶段只交换阅读统计（[_syncStatisticsOnly]），
+    // 「本地动没动过」看统计行的最新时刻；不给戳的话指纹认不出本机新读的统计，
+    // 一致过一次就再也不导出。
+    if (books.any((EpubBookRow b) => !b.progressShape.hasBookLevel)) {
+      final Map<String, int> statsStamps = await _db
+          .getReadingStatisticsLatestModifiedByTitle();
+      for (final EpubBookRow book in books) {
+        if (book.progressShape.hasBookLevel) continue;
+        final int? stamp = statsStamps[book.title];
+        if (stamp != null) stamps[book.uid] = stamp;
+      }
+    }
     final Map<String, String> cached = _backend.cachedFolderIds;
     String? rootId;
     final List<EpubBookRow> toSync = <EpubBookRow>[];
@@ -851,8 +864,23 @@ class SyncManager {
     required bool syncContent,
     required bool importOnly,
   }) async {
-    // v82：子表键 = 书稳定 uid（wire/assetKey 仍是 title 派生键，不动）。
-    final localPosition = await _db.getReaderPosition(book.uid);
+    // 章节式漫画没有书级进度（设计 §3.9，[BookProgressShape]）：进度只在各章上，云盘的
+    // 书级进度文件装不下「哪一章」，此前同步的「上一章读到哪」会把 A 章的页码落到 B 章
+    // （BUG-5352 同类）。书级进度不收也不发，阅读统计照常交换，方向按统计自己的时刻定。
+    if (!book.progressShape.hasBookLevel) {
+      return _syncStatisticsOnly(
+        book: book,
+        syncFiles: syncFiles,
+        folderId: folderId,
+        direction: direction,
+        syncStats: syncStats,
+        statsSyncMode: statsSyncMode,
+        importOnly: importOnly,
+      );
+    }
+    // v82：子表键 = 书稳定 uid（wire/assetKey 仍是 title 派生键，不动）。单卷漫画的书级
+    // 进度是它那一章状态的投影。
+    final BookPosition? localPosition = await _db.getBookPosition(book.uid);
     // BUG-3537：有声书断点随本书进度方向一起导入，它的「决策时快照」就在这里取，
     // 落地时据此比较后写入（中间可能有互联对端 PUT 进更新的断点）。
     final int audiobookStamp = syncAudioBook
@@ -1036,6 +1064,131 @@ class SyncManager {
     }
   }
 
+  /// 没有书级进度的书（章节式漫画）的逐本同步：只交换阅读统计。
+  ///
+  /// 有书级进度的书，统计随进度方向一起收发（[_handleImport] / [_handleExport]）；这里没有
+  /// 进度方向可借，方向由统计自己定：
+  /// - [StatisticsSyncMode.merge]：逐日取大的并集与方向无关——两端时刻不同就读远端、并成
+  ///   一份，本地缺的落库、远端缺的上传，一轮收敛（手动路径按 [direction] 只做那一侧）；
+  /// - [StatisticsSyncMode.replace]：整份以时刻较新的一端为准（本地取各行
+  ///   `lastStatisticModified` 的最大值，远端取统计文件名里的同一口径），平手不动。
+  ///
+  /// 两端时刻相同就判一致、不读远端文件；变更门（[_planBookChanges]）用同一个本地时刻当
+  /// 这本书的本地戳。有声书断点不在这里：它按书键挂在有声书上，章节式在线漫画没有配对的
+  /// 有声书。
+  Future<SyncBookResult> _syncStatisticsOnly({
+    required EpubBookRow book,
+    required SyncFileTrio syncFiles,
+    required String folderId,
+    required SyncDirection? direction,
+    required bool syncStats,
+    required StatisticsSyncMode statsSyncMode,
+    required bool importOnly,
+  }) async {
+    if (!syncStats) {
+      return SyncBookResult(direction: SyncResult.skipped, title: book.title);
+    }
+    final SyncFileRef? remoteFile = syncFiles.statistics;
+    final int? remoteStamp = remoteFile == null
+        ? null
+        : parseStatisticsTimestamp(remoteFile.name);
+    final List<TtuStatistics> localStats = await _getLocalStatsForBook(
+      book.title,
+    );
+    final int? localStamp = _latestStatisticModified(localStats);
+    if (direction == null && localStamp == remoteStamp) {
+      return SyncBookResult(direction: SyncResult.synced, title: book.title);
+    }
+    final bool mayLand = direction != SyncDirection.exportToTtu;
+    final bool mayUpload =
+        !importOnly && direction != SyncDirection.importFromTtu;
+    final List<TtuStatistics> remoteStats = remoteFile == null
+        ? const <TtuStatistics>[]
+        : await _backend.getStatsFile(remoteFile.id);
+
+    final List<TtuStatistics> toLand;
+    final List<TtuStatistics> toUpload;
+    if (statsSyncMode == StatisticsSyncMode.merge) {
+      final List<TtuStatistics> union = _mergeStatistics(
+        localStats,
+        remoteStats,
+        statsSyncMode,
+      );
+      toLand = mayLand && !_sameStatistics(union, localStats)
+          ? union
+          : const <TtuStatistics>[];
+      toUpload = mayUpload && !_sameStatistics(union, remoteStats)
+          ? union
+          : const <TtuStatistics>[];
+    } else {
+      final SyncDirection winner =
+          direction ??
+          ((remoteStamp ?? -1) > (localStamp ?? -1)
+              ? SyncDirection.importFromTtu
+              : SyncDirection.exportToTtu);
+      toLand = mayLand && winner == SyncDirection.importFromTtu
+          ? _mergeStatistics(localStats, remoteStats, statsSyncMode)
+          : const <TtuStatistics>[];
+      toUpload = mayUpload && winner == SyncDirection.exportToTtu
+          ? _mergeStatistics(remoteStats, localStats, statsSyncMode)
+          : const <TtuStatistics>[];
+    }
+
+    if (toLand.isNotEmpty) {
+      // BUG-4434：落库前核对互联 host 没换（读到的可能是另一台 host 的文件箱）。
+      final ({String storageDimension, InterconnectHostPin? hostPin})? storage =
+          await _progressBaselineIfKnown();
+      if (storage != null) _checkHostPin(storage.hostPin);
+      await _writeStatisticsToDb(toLand);
+    }
+    if (toUpload.isNotEmpty) {
+      await _backend.updateStatsFile(
+        folderId: folderId,
+        fileId: remoteFile?.id,
+        stats: toUpload,
+      );
+    }
+    return SyncBookResult(
+      direction: toUpload.isNotEmpty
+          ? SyncResult.exported
+          : toLand.isNotEmpty
+          ? SyncResult.imported
+          : SyncResult.synced,
+      title: book.title,
+    );
+  }
+
+  /// 统计行的最新 `lastStatisticModified`；没有行时为 null。
+  static int? _latestStatisticModified(List<TtuStatistics> stats) {
+    int? latest;
+    for (final TtuStatistics stat in stats) {
+      if (latest == null || stat.lastStatisticModified > latest) {
+        latest = stat.lastStatisticModified;
+      }
+    }
+    return latest;
+  }
+
+  /// 两份统计按本地落库的精度（逐日字数、毫秒阅读时长、修改时刻）是否一致。本地行
+  /// 不存速度列，比较也不看速度，否则远端带速度的文件永远「不一致」。
+  static bool _sameStatistics(List<TtuStatistics> a, List<TtuStatistics> b) {
+    if (a.length != b.length) return false;
+    final Map<String, TtuStatistics> byDay = <String, TtuStatistics>{
+      for (final TtuStatistics stat in b) stat.dateKey: stat,
+    };
+    for (final TtuStatistics stat in a) {
+      final TtuStatistics? other = byDay[stat.dateKey];
+      if (other == null ||
+          other.charactersRead != stat.charactersRead ||
+          (other.readingTimeSec * 1000).round() !=
+              (stat.readingTimeSec * 1000).round() ||
+          other.lastStatisticModified != stat.lastStatisticModified) {
+        return false;
+      }
+    }
+    return true;
+  }
+
   // ── Direction ─────────────────────────────────────────────────────
 
   /// 云通道书籍进度的同步方向判定——「取较新时间戳」LWW 范式，与互联侧统一的
@@ -1118,7 +1271,7 @@ class SyncManager {
   /// 单一阅读位置列；同步精度退化为 normCharOffset 的 0-10000 粒度，可接受）。
   double? _localProgressFraction(
     EpubBookRow book,
-    ReaderPositionRow localPosition,
+    BookPosition localPosition,
     List<ChapterCharInfo> chapters,
   ) {
     // 页式书（漫画 / PDF）没有字符表，按页折算（见 paged_book_sync_position）。
@@ -1201,12 +1354,17 @@ class SyncManager {
     // （host PUT 只持同步状态窄锁，不再排在整轮同步锁后），本机阅读器也可能刚存过
     // 进度。本地时间戳一变，这次导入的决策就作废：放弃落地、不记基线，下一轮按
     // 新的本地事实重新判定——绝不能用远端旧值盖掉它。
-    final bool landed = await _db.upsertReaderPositionIfUnchanged(
-      ReaderPositionsCompanion(
-        bookUid: Value(book.uid),
-        sectionIndex: Value(pos.sectionIndex),
-        normCharOffset: Value(pos.normCharOffset),
-        updatedAt: Value(remoteProgress.lastBookmarkModified),
+    //
+    // 远端只带 (章, 章内比例)，没有章内精确锚：文字书 `charOffset` 记 -1，恢复回退比例——
+    // 留着本地旧锚会让阅读器恢复到旧位置（锚比比例陈旧，TODO-1292 同一不变量）。页式书
+    // 记 0（页首）：-1 在页式书上是「重置阅读状态」的标记（`isPageBasedResetPosition`）。
+    final bool landed = await _db.putBookPositionIfUnchanged(
+      BookPosition(
+        bookUid: book.uid,
+        sectionIndex: pos.sectionIndex,
+        normCharOffset: pos.normCharOffset,
+        charOffset: isPagedSyncBook(book) ? 0 : -1,
+        updatedAt: remoteProgress.lastBookmarkModified,
       ),
       expectedUpdatedAt: expectedLocalUpdatedAt,
     );
@@ -1268,7 +1426,7 @@ class SyncManager {
     required String assetKey,
     required String folderId,
     required List<ChapterCharInfo> chapters,
-    required ReaderPositionRow? localPosition,
+    required BookPosition? localPosition,
     required String? progressFileId,
     required String? statsFileId,
     required String? audioBookFileId,
@@ -1759,6 +1917,7 @@ class _BookChangePlan {
 
   final List<EpubBookRow> toSync;
 
-  /// bookUid → 阅读位置 updatedAt（无行不在表里）。
+  /// bookUid → 本地戳：有书级进度的书取书级进度 updatedAt，章节式漫画取它统计行的最新
+  /// `lastStatisticModified`（没有就不在表里）。
   final Map<String, int> localStamps;
 }

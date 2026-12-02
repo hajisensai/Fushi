@@ -19,6 +19,7 @@ import 'dart:io';
 import 'package:drift/drift.dart' hide isNull, isNotNull;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi_audio/fushi_audio.dart' show AudiobookStorage;
 import 'package:fushi_engine/sync/local_library_host_service.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
@@ -92,6 +93,11 @@ void main() {
 
   setUp(() async {
     work = await Directory.systemTemp.createTemp('delete_push_');
+    // host 删有声书会回收它的持久目录（AudiobookRepository.deleteAudiobookIdentity），
+    // 与真实宿主一样要装配文档根（服务端 host_bindings / app 启动各装一次）。
+    final Directory hostDocuments = Directory(p.join(work.path, 'host_docs'))
+      ..createSync(recursive: true);
+    AudiobookStorage.documentsRootResolver = () async => hostDocuments;
     hostDb = _memDb();
     hostUploads = Directory(p.join(work.path, 'host_uploads'))
       ..createSync(recursive: true);
@@ -116,6 +122,7 @@ void main() {
   });
 
   tearDown(() async {
+    AudiobookStorage.documentsRootResolver = null;
     await server.stop();
     await hostDb.close();
     if (work.existsSync()) await work.delete(recursive: true);
@@ -476,7 +483,7 @@ void main() {
     );
     await hostDb.upsertSrtBook(
       SrtBooksCompanion.insert(
-        uid: 'srt-of-ab-1',
+        uid: 'srtbook_epub_ab-1',
         title: 'AB One',
         srtPath: rootRegistry.toStored(p.join(work.path, 'ab-1.srt')),
         importedAt: 0,
@@ -496,7 +503,7 @@ void main() {
     // 关联 SRT 书身份是 bookKey，已由 audiobook 墓碑覆盖；再写 srtbook 会让
     // 对端弹两条重复确认（srt_book_repository standalone 判据）。
     expect(
-      await hostTombstoneCount(SyncTombstoneKind.srtbook, 'srt-of-ab-1'),
+      await hostTombstoneCount(SyncTombstoneKind.srtbook, 'srtbook_epub_ab-1'),
       0,
     );
   });

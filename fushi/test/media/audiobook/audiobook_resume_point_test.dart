@@ -59,28 +59,33 @@ void main() {
       expect(request.isSrtBookSource, isFalse);
     });
 
-    test('paired SRT source restores its uid-keyed position', () async {
-      const String bookKey = 'epub-B';
-      final SrtBook book = SrtBook()
-        ..uid = 'srtbook_epub_$bookKey'
-        ..title = 'Paired'
-        ..srtPath = '/src/paired.srt'
-        ..importedAt = 1
-        ..bookKey = bookKey
-        ..audioPaths = <String>[audioFile('paired-b.mp3').path];
-      await SrtBookRepository(db).save(book);
-      await db.seedAudiobookPosition(book.uid, 777);
-      await db.seedAudiobookPosition(bookKey, 999);
-      final AudiobookSessionStartRequest? request =
-          await AudiobookSessionLauncher(db).resolve(bookKey);
-      expect(request, isNotNull);
-      expect(
-        request!.prefs.positionMs,
-        777,
-        reason: 'the EPUB-keyed position belongs to a source not launched',
-      );
-      expect(request.isSrtBookSource, isTrue);
-    });
+    // v183 I1（方案 ①）：绑定在正文书上的有声书只有一个命名空间（正文 bookKey）。
+    // 只剩配对行时也按正文书身份起播，取配对行登记的那组音频；uid 命名空间里的进度是
+    // v182 的残留，升级时已搬到 bookKey（i1 段 `_unifyBookBoundNamespaces`）。
+    test(
+      'only a paired SRT row: plays its audio under the bookKey namespace',
+      () async {
+        const String bookKey = 'epub-B';
+        final SrtBook book = SrtBook()
+          ..uid = 'srtbook_epub_$bookKey'
+          ..title = 'Paired'
+          ..srtPath = '/src/paired.srt'
+          ..importedAt = 1
+          ..bookKey = bookKey
+          ..audioPaths = <String>[audioFile('paired-b.mp3').path];
+        await SrtBookRepository(db).save(book);
+        await db.seedAudiobookPosition(book.uid, 777);
+        await db.seedAudiobookPosition(bookKey, 999);
+        final AudiobookSessionStartRequest? request =
+            await AudiobookSessionLauncher(db).resolve(bookKey);
+        expect(request, isNotNull);
+        expect(request!.prefs.positionMs, 999, reason: '同一本书的进度只在正文 bookKey 上');
+        expect(request.isSrtBookSource, isFalse);
+        expect(request.audioFiles.map((File f) => f.path).toList(), <String>[
+          audioFile('paired-b.mp3').path,
+        ]);
+      },
+    );
 
     test(
       'playable audiobook row wins source selection over paired SRT',
@@ -107,34 +112,6 @@ void main() {
         expect(request, isNotNull);
         expect(request!.prefs.positionMs, 10);
         expect(request.isSrtBookSource, isFalse);
-      },
-    );
-
-    test(
-      'missing audiobook files fall through to playable SRT source',
-      () async {
-        const String bookKey = 'epub-F';
-        final AudiobookRepository abRepo = AudiobookRepository(db);
-        await abRepo.ensureAudiobook(bookKey);
-        await abRepo.replaceAudio(
-          bookKey: bookKey,
-          audioPaths: <String>['/definitely/missing/audio.mp3'],
-        );
-        final SrtBook book = SrtBook()
-          ..uid = 'srtbook_epub_$bookKey'
-          ..title = 'Paired'
-          ..srtPath = '/src/paired.srt'
-          ..importedAt = 1
-          ..bookKey = bookKey
-          ..audioPaths = <String>[audioFile('fallthrough-f.mp3').path];
-        await SrtBookRepository(db).save(book);
-        await db.seedAudiobookPosition(bookKey, 10);
-        await db.seedAudiobookPosition(book.uid, 20);
-        final AudiobookSessionStartRequest? request =
-            await AudiobookSessionLauncher(db).resolve(bookKey);
-        expect(request, isNotNull);
-        expect(request!.prefs.positionMs, 20);
-        expect(request.isSrtBookSource, isTrue);
       },
     );
   });

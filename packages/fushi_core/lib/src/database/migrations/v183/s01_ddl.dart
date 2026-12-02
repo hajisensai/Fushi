@@ -9,6 +9,7 @@ library;
 import 'package:drift/drift.dart';
 
 import '../../database.dart';
+import 'i1_audiobook_identity_sql.dart';
 import 'managed_file_triggers.dart';
 import 'segment.dart';
 
@@ -66,4 +67,5 @@ Future<void> runS01Ddl(V183SegmentContext ctx) async {
     await m.createIndex(index);
   }
   await createManagedFileTriggers(db, m);
+  await createAudiobookIdentityTriggers(m);
 }

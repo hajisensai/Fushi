@@ -4,22 +4,28 @@ import 'reader_position_model.dart';
 
 /// 阅读位置持久化。键为书稳定身份（v82 起 = EpubBooks.uid；非 epub 域沿用其
 /// 既有稳定键）。
+///
+/// 读是**书级进度**（[FushiDatabase.getBookPosition] / [FushiDatabase.getAllBookPositions]）：
+/// 单章漫画的位置是它那一章状态的投影，章节式漫画没有书级位置（设计 §3.9）。写只给文字书 /
+/// PDF / 字幕书的阅读器（[save]），漫画的进度经 `MangaProgressStore` 写章状态——
+/// `reader_positions` 的写入口拒收漫画书。
 class ReaderPositionRepository {
   const ReaderPositionRepository(this._db);
 
   final FushiDatabase _db;
 
   Future<ReaderPosition?> findByBookUid(String bookUid) async {
-    final row = await _db.getReaderPosition(bookUid);
-    if (row == null) return null;
-    return _rowToModel(row);
+    final BookPosition? position = await _db.getBookPosition(bookUid);
+    if (position == null) return null;
+    return _toModel(position);
   }
 
   /// 全部阅读位置按 bookUid 建表（书架列书一次取完，替代每本一查的 N+1）。
   Future<Map<String, ReaderPosition>> findAllByBookUid() async {
-    final List<ReaderPositionRow> rows = await _db.getAllReaderPositions();
+    final Map<String, BookPosition> positions = await _db.getAllBookPositions();
     return <String, ReaderPosition>{
-      for (final ReaderPositionRow row in rows) row.bookUid: _rowToModel(row),
+      for (final MapEntry<String, BookPosition> entry in positions.entries)
+        entry.key: _toModel(entry.value),
     };
   }
 
@@ -68,14 +74,13 @@ class ReaderPositionRepository {
 
   Future<void> delete(String bookUid) => _db.deleteReaderPosition(bookUid);
 
-  static ReaderPosition _rowToModel(ReaderPositionRow r) {
+  static ReaderPosition _toModel(BookPosition p) {
     final pos = ReaderPosition();
-    pos.id = r.id;
-    pos.bookUid = r.bookUid;
-    pos.sectionIndex = r.sectionIndex;
-    pos.normCharOffset = r.normCharOffset;
-    pos.charOffset = r.charOffset >= 0 ? r.charOffset : null;
-    pos.updatedAt = r.updatedAt;
+    pos.bookUid = p.bookUid;
+    pos.sectionIndex = p.sectionIndex;
+    pos.normCharOffset = p.normCharOffset;
+    pos.charOffset = p.charOffset >= 0 ? p.charOffset : null;
+    pos.updatedAt = p.updatedAt;
     return pos;
   }
 }

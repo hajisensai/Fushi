@@ -1,10 +1,11 @@
 import 'dart:io';
 
+import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:test/test.dart';
 import 'package:fushi_engine/sync/local_library_host_service.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart'
-    show resolvePositionLww;
+    show LivePositionWriteOutcome, LiveWriteResult, resolvePositionLww;
 import 'package:fushi_core/fushi_core.dart';
 import '../support/app_host_test_assembly.dart';
 import '../../../packages/fushi_core/test/support/audiobook_state_seams.dart';
@@ -98,6 +99,7 @@ void main() {
     });
 
     test('host 有 prefs → 返回真实位置 + 时间戳', () async {
+      await _seedHostAudiobook(db, 'book/a');
       await db.seedAudiobookPosition('book/a', 42000);
       await db.seedAudiobookPositionStamp('book/a', 9999);
       final LocalLibraryHostService svc = _svc(db);
@@ -108,6 +110,7 @@ void main() {
     });
 
     test('旧数据只有位置无时间戳 → 时间戳记 0（降级）', () async {
+      await _seedHostAudiobook(db, 'book/old');
       await db.seedAudiobookPosition('book/old', 12345);
       final LocalLibraryHostService svc = _svc(db);
       final ({int positionMs, int updatedAtMs}) p = await svc
@@ -176,5 +179,73 @@ void main() {
           .getAudiobookPosition('book/orphan');
       expect(got.positionMs, 0);
     });
+  });
+
+  group('存在性闸门：exists / GET / PUT 同一判据（v183 I1 复审）', () {
+    const String bookKey = 'paired-only';
+    const String pairedUid = 'srtbook_epub_paired-only';
+
+    Future<void> seedPairedOnly() => db.upsertSrtBook(
+      SrtBooksCompanion.insert(
+        uid: pairedUid,
+        title: 'Paired only',
+        srtPath: StoredPath.external('/tmp/paired.srt'),
+        importedAt: 1,
+        bookKey: const Value(bookKey),
+      ),
+    );
+
+    test('配对行 uid 不是 wire 身份：exists 为 false，PUT 必须 missing、不写孤儿进度', () async {
+      await seedPairedOnly();
+      await db.seedAudiobookPosition(pairedUid, 4321);
+      final LocalLibraryHostService svc = _svc(db);
+
+      expect(await svc.audiobookExists(pairedUid), isFalse);
+      final LivePositionWriteOutcome put = await svc.livePositions
+          .putAudiobookPositionChecked(pairedUid, 9000, 1000);
+      expect(put.result, LiveWriteResult.missing);
+      expect(await db.audiobookPositionStampOr(pairedUid, 0), 0);
+      expect(await svc.getAudiobookPosition(pairedUid), (
+        positionMs: 0,
+        updatedAtMs: 0,
+      ), reason: 'GET 与 exists 同一判据：不读不存在身份的残留键');
+    });
+
+    test(
+      '对任意身份，exists 为 false 时 PUT 一律 missing；为 true 时写进身份的 progress_key',
+      () async {
+        await seedPairedOnly();
+        await _seedHostAudiobook(db, 'book-live');
+        await db.upsertSrtBook(
+          SrtBooksCompanion.insert(
+            uid: 'srt-standalone',
+            title: 'Standalone',
+            srtPath: StoredPath.external('/tmp/standalone.srt'),
+            importedAt: 1,
+            bookKey: const Value(''),
+          ),
+        );
+        final LocalLibraryHostService svc = _svc(db);
+        for (final String identity in <String>[
+          pairedUid,
+          bookKey,
+          'book-live',
+          'srt-standalone',
+          'nowhere',
+        ]) {
+          final bool exists = await svc.audiobookExists(identity);
+          final LivePositionWriteOutcome put = await svc.livePositions
+              .putAudiobookPositionChecked(identity, 7000, 2000);
+          expect(
+            put.result == LiveWriteResult.missing,
+            !exists,
+            reason: '$identity：exists=$exists 与 PUT 结果 ${put.result} 不一致',
+          );
+          if (exists) {
+            expect(await db.audiobookPositionOr(identity, 0), 7000);
+          }
+        }
+      },
+    );
   });
 }

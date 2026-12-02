@@ -5,7 +5,6 @@ import 'dart:typed_data';
 import 'package:crypto/crypto.dart';
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi/src/media/manga/library/online_manga_library_entry.dart';
 import 'package:fushi/src/media/manga/library/online_manga_library_service.dart';
@@ -364,15 +363,16 @@ void main() {
     expect(parsed.chapters.single.key, '/c/1');
   });
 
-  test('选章不再清零 reader_positions（换章不丢上一章进度）', () async {
+  test('选章不动章状态（换章不丢上一章进度）', () async {
     final EpubBookRow row = await service.add(entryFor(chapters: chapters));
-    await ReaderPositionRepository(
-      database,
-    ).save(bookUid: row.uid, sectionIndex: 7, normCharOffset: 0, charOffset: 0);
-
     final OnlineMangaLibraryEntry parsed = OnlineMangaLibraryEntry.tryParse(
       row.sourceMetadata,
     )!;
+    await database.saveMangaChapterState(
+      bookUid: row.uid,
+      chapterKey: parsed.chapters[1].key,
+      lastPage: 7,
+    );
     final OnlineMangaLibraryEntry selected = await service.selectChapter(
       bookKey: row.bookKey,
       entry: parsed,
@@ -380,11 +380,12 @@ void main() {
     );
     expect(selected.currentChapter?.name, 'Chapter 2');
 
-    final ReaderPosition? position = await ReaderPositionRepository(
-      database,
-    ).findByBookUid(row.uid);
+    final MangaChapterStateRow? previous = await database.getMangaChapterState(
+      bookUid: row.uid,
+      chapterKey: parsed.chapters[1].key,
+    );
     expect(
-      position?.sectionIndex,
+      previous?.lastPage,
       7,
       reason:
           'v88 前 selectChapter 会把这一行清零，于是换章即永久丢掉上一章'
