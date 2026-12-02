@@ -16,14 +16,8 @@ set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
-# 与 pub_get_standalone.sh 同一份 SDK 选择。
-if [[ -n "${FLUTTER_ROOT:-}" && -x "${FLUTTER_ROOT//\//}/bin/dart" ]]; then
-  dart="${FLUTTER_ROOT//\//}/bin/dart"
-elif command -v flutter >/dev/null 2>&1; then
-  dart="$(dirname "$(command -v flutter)")/dart"
-else
-  dart=dart
-fi
+# 用解析这些包的同一个 dart：SDK 选择只在 pub_get_standalone.sh 里写一次，这里经 --print-dart 取。
+dart="$(bash "$root/tool/pub_get_standalone.sh" --print-dart)"
 
 bash "$root/tool/pub_get_standalone.sh" --enforce-lockfile
 
