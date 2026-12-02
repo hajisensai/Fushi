@@ -1194,7 +1194,6 @@ class _Flow {
         final Iterable<CollectionElement> elements = switch (x) {
           ListLiteral() => x.elements,
           SetOrMapLiteral() => x.elements,
-          _ => const <CollectionElement>[],
         };
         for (final CollectionElement el in elements) {
           if (el is Expression) walk(el, bound, depth + 1);
