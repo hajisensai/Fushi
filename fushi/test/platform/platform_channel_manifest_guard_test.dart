@@ -22,6 +22,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 import '../../tool/gen_platform_channels.dart';
 import '../helpers/dart_decl_ast.dart' show DartSource, nodesOf, sameCode;
+import '../helpers/source_mask.dart';
 import '../../tool/platform_channels/manifest.dart';
 
 /// `app.fushi*/…` 前缀的名字字面量（不论出现在哪）：app 通道名只许出现在生成物里。
@@ -1005,14 +1006,9 @@ String _upperSnake(String camel) => camel
 
 String _snake(String camel) => _upperSnake(camel).toLowerCase();
 
-/// 去掉 `//` 行注释与 `/* … */` 块注释（字符串里的 `//`——如 URL——不受影响的近似：
-/// 只认行首或空白后的 `//`）。
-String _stripComments(String src) => src
-    .replaceAll(RegExp(r'/\*[\s\S]*?\*/'), '')
-    .replaceAllMapped(
-      RegExp(r'(^|\s)//[^\n]*', multiLine: true),
-      (Match m) => m[1]!,
-    );
+/// `//` 行注释与 `/* … */` 块注释换成等长空白（Dart / Kotlin / Swift / C++ 同一套注释与
+/// 字符串词法，串里的 `//`——如 URL——不受影响；等长，下标仍对得上原文）。
+String _stripComments(String src) => maskComments(src);
 
 /// 从 [open]（左圆括号或左花括号下标）起配对到对应的右括号，返回括号内的参数原文。
 String _callArgs(String src, int open) {
@@ -1710,7 +1706,7 @@ void main() {
               .where((File f) => _rel(f).endsWith('/AndroidManifest.xml')))
         ..._androidEntrypointOverrides(
           _rel(f),
-          f.readAsStringSync().replaceAll(RegExp(r'<!--[\s\S]*?-->'), ''),
+          maskHtmlComments(f.readAsStringSync()),
         ),
     ];
     expect(
