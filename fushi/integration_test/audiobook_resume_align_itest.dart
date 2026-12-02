@@ -11,7 +11,7 @@ import 'package:fushi/src/media/audiobook/audiobook_controller.dart'
     show AudiobookPlayerController;
 import 'package:fushi/src/models/app_model.dart' show AppModel;
 import 'package:fushi/src/pages/implementations/reader_fushi_page.dart'
-    show ReaderFushiPage, charCountsFromChaptersJson;
+    show ReaderFushiPage;
 import 'package:fushi/src/pages/implementations/statistics_center_page.dart'
     show StatisticsCenterPage;
 import 'package:fushi/src/stats/study_diag_log.dart' show StudyDiagLog;
@@ -22,6 +22,8 @@ import 'package:fushi_audio/fushi_audio.dart'
         ReaderPosition,
         ReaderPositionRepository,
         SubtitleRematchCodec;
+import 'package:fushi_engine/epub/opened_epub_book.dart'
+    show storedChapterCharCounts;
 import 'package:fushi_core/fushi_core.dart'
     show EpubBookRow, FushiDatabase, StudySegmentsCompanion, kActivityMediaBook;
 
@@ -183,7 +185,7 @@ void main() {
           final EpubBookRow? row = await db.getEpubBook(bookKey);
           expect(row, isNotNull);
           final String uid = row!.uid;
-          final List<int>? counts = charCountsFromChaptersJson(
+          final List<int>? counts = storedChapterCharCounts(
             row.chaptersJson,
             row.chapterCount,
           );
