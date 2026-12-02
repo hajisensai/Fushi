@@ -2604,7 +2604,8 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
         'MangaFushiPage.load',
         StateError(
           'manga.json missing: bookKey=${row.bookKey} '
-          'extractDir=${row.extractDir} path=$mangaJsonPath',
+          'extractDir=${rootRegistry.readPathNullable(row.extractDir)} '
+          'path=$mangaJsonPath',
         ),
         StackTrace.current,
       );

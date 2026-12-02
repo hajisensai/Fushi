@@ -267,7 +267,9 @@ void main() {
       );
       for (final String jobId in <String>['job-ep01', 'job-ep02']) {
         expect(
-          (await db.getVideoDownloadJob(jobId))!.observedSavePath,
+          rootRegistry.readPathNullable(
+            (await db.getVideoDownloadJob(jobId))!.observedSavePath,
+          ),
           expectedRemote,
           reason: 'BUG-3540：任务记的后端保存位置必须换成移动后的位置',
         );

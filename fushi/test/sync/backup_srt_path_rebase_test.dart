@@ -56,11 +56,10 @@ void main() {
         title: 'Audio Book',
         audioRoot: Value(rootRegistry.toStored(p.join(srcAudio, 'u1'))),
         audioPathsJson: Value(
-          audioPathsJsonOverride ??
-              jsonEncode(<String>[
-                p.join(srcAudio, 'u1', '01.mp3'),
-                p.join(srcAudio, 'u1', '02.mp3'),
-              ]),
+          jsonEncode(<String>[
+            p.join(srcAudio, 'u1', '01.mp3'),
+            p.join(srcAudio, 'u1', '02.mp3'),
+          ]),
         ),
         srtPath: rootRegistry.toStored(p.join(srcAudio, 'u1', 'sub.srt')),
         coverPath: Value(
@@ -69,6 +68,13 @@ void main() {
         importedAt: 0,
       ),
     );
+    if (audioPathsJsonOverride != null) {
+      // 坏值只可能来自升级前的存量（写入边界拒收解不开的 JSON），所以绕过边界直接写库。
+      await srcDb.customStatement(
+        'UPDATE srt_books SET audio_paths_json = ? WHERE uid = ?',
+        <Object?>[audioPathsJsonOverride, 'srtbook_1'],
+      );
+    }
     final String zipPath = p.join(src.path, 'backup.zip');
     final BackupMeta meta = await BackupService(
       db: srcDb,

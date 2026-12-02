@@ -141,7 +141,10 @@ void main() {
     );
     expect(w.tracks, hasLength(3));
     expect(w.albums, hasLength(1));
-    expect(w.albums.single.coverPath.value, '/m/cover.jpg');
+    expect(
+      rootRegistry.readPathNullable(w.albums.single.coverPath.value),
+      '/m/cover.jpg',
+    );
     expect(w.albums.single.coverTrackUid.value, 't2');
     expect(w.artists, hasLength(1));
     expect(w.credits, hasLength(6));

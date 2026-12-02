@@ -64,7 +64,7 @@ Future<AudiobookContentState> audiobookContentState({
     sig
       ..writeln('alignment ${audiobook.alignmentFormat}')
       ..writeln(
-        '${audiobook.alignmentPath}\t'
+        '${rootRegistry.readPathNullable(audiobook.alignmentPath)}\t'
         '${await _fileSignature(rootRegistry.readPathOrEmpty(audiobook.alignmentPath))}',
       );
     // 配对 SrtBook 的音频也进包（`exportAudioDatabasePackage` 两行都读）。
@@ -81,7 +81,7 @@ Future<AudiobookContentState> audiobookContentState({
     );
   }
   sig.writeln(
-    'srt ${srtBook.srtPath}\t${await _fileSignature(rootRegistry.readPathOrEmpty(srtBook.srtPath))}',
+    'srt ${rootRegistry.readPathNullable(srtBook.srtPath)}\t${await _fileSignature(rootRegistry.readPathOrEmpty(srtBook.srtPath))}',
   );
   // 逐 token 时间 sidecar 跟着字幕进包（BUG-3248），换了也算换字幕。
   if (rootRegistry.readPathOrEmpty(srtBook.srtPath).isNotEmpty) {

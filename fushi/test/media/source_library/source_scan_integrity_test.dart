@@ -225,7 +225,10 @@ void main() {
       expect(summary.error, isNull);
       final Map<String, VideoBookRow> rows = await _rowsByUid(db);
       expect(rows.keys, <String>['video/ep10'], reason: '只剩一行');
-      expect(rows['video/ep10']!.videoPath, newFile);
+      expect(
+        rootRegistry.readPathNullable(rows['video/ep10']!.videoPath),
+        newFile,
+      );
       expect(rows['video/ep10']!.lastPositionMs, 107774);
     });
 
@@ -415,7 +418,11 @@ void main() {
       expect(summary.error, isNull);
       final Map<String, VideoBookRow> rows = await _rowsByUid(db);
       expect(rows.keys.toSet(), <String>{'video/01', 'video/01 (2)'});
-      expect(rows['video/01']!.videoPath, aFile, reason: 'A 行没被改指到 B 的文件');
+      expect(
+        rootRegistry.readPathNullable(rows['video/01']!.videoPath),
+        aFile,
+        reason: 'A 行没被改指到 B 的文件',
+      );
       expect(rows['video/01']!.lastPositionMs, 5000);
       expect(rows['video/01 (2)']!.videoPath, bFile);
       expect(rows['video/01 (2)']!.lastPositionMs, 0);
@@ -437,7 +444,10 @@ void main() {
 
       final Map<String, VideoBookRow> rows = await _rowsByUid(db);
       expect(rows.keys.toSet(), <String>{'video/01', 'video/01 (2)'});
-      expect(rows['video/01']!.videoPath, oldFile);
+      expect(
+        rootRegistry.readPathNullable(rows['video/01']!.videoPath),
+        oldFile,
+      );
     });
 
     test('规格缓存里记过旧文件大小：大小相等即搬家，目录名对不上也认', () async {
@@ -456,7 +466,10 @@ void main() {
 
       final Map<String, VideoBookRow> rows = await _rowsByUid(db);
       expect(rows.keys, <String>['video/01']);
-      expect(rows['video/01']!.videoPath, newFile);
+      expect(
+        rootRegistry.readPathNullable(rows['video/01']!.videoPath),
+        newFile,
+      );
       expect(rows['video/01']!.lastPositionMs, 777);
     });
 
@@ -478,7 +491,7 @@ void main() {
       expect(summary.error, isNull);
       final Map<String, VideoBookRow> rows = await _rowsByUid(db);
       expect(rows.keys.toSet(), <String>{'video/01', 'video/01 (2)'});
-      expect(rows['video/01']!.videoPath, aFile);
+      expect(rootRegistry.readPathNullable(rows['video/01']!.videoPath), aFile);
       expect(rows['video/01']!.lastPositionMs, 4242);
       expect(
         rows['video/01 (2)']!.lastPositionMs,
@@ -506,7 +519,11 @@ void main() {
       expect(summary.error, isNull);
       final Map<String, VideoBookRow> rows = await _rowsByUid(db);
       expect(rows.keys.toSet(), <String>{'video/01', 'video/01 (2)'});
-      expect(rows['video/01']!.videoPath, aFile, reason: 'A 行没被改指到 B 的文件');
+      expect(
+        rootRegistry.readPathNullable(rows['video/01']!.videoPath),
+        aFile,
+        reason: 'A 行没被改指到 B 的文件',
+      );
       expect(rows['video/01']!.lastPositionMs, 6100);
       expect(rows['video/01 (2)']!.videoPath, bFile);
       expect(rows['video/01 (2)']!.lastPositionMs, 0);
@@ -540,7 +557,10 @@ void main() {
 
       final Map<String, VideoBookRow> rows = await _rowsByUid(db);
       expect(rows.keys.toSet(), <String>{'video/NCOP', 'video/NCOP (2)'});
-      expect(rows['video/NCOP']!.videoPath, aFile);
+      expect(
+        rootRegistry.readPathNullable(rows['video/NCOP']!.videoPath),
+        aFile,
+      );
       expect(rows['video/NCOP']!.lastPositionMs, 1234);
     });
 
@@ -646,7 +666,10 @@ void main() {
 
       final Map<String, VideoBookRow> rows = await _rowsByUid(db);
       expect(rows.keys, <String>['video/01'], reason: '不再另建 X (2)');
-      expect(rows['video/01']!.videoPath, newFile);
+      expect(
+        rootRegistry.readPathNullable(rows['video/01']!.videoPath),
+        newFile,
+      );
       expect(rows['video/01']!.lastPositionMs, 31337);
       expect(
         (await db.allVideoContentFingerprints())['video/01']?.fingerprint,
@@ -686,7 +709,11 @@ void main() {
 
       Map<String, VideoBookRow> rows = await _rowsByUid(db);
       expect(rows.keys.toSet(), <String>{'video/01', 'video/01 (2)'});
-      expect(rows['video/01']!.videoPath, oldFile, reason: '旧行没被改指');
+      expect(
+        rootRegistry.readPathNullable(rows['video/01']!.videoPath),
+        oldFile,
+        reason: '旧行没被改指',
+      );
       expect(rows['video/01']!.lastPositionMs, 777);
 
       // 已经有 `X (2)` 时重扫：同样不能把旧行并进去再删掉。
@@ -882,7 +909,11 @@ void main() {
 
       final Map<String, VideoBookRow> rows = await _rowsByUid(db);
       expect(rows.keys.toSet(), <String>{'video/01', 'video/01 (2)'});
-      expect(rows['video/01']!.videoPath, aFile, reason: 'A 行没被改指到 B 的文件');
+      expect(
+        rootRegistry.readPathNullable(rows['video/01']!.videoPath),
+        aFile,
+        reason: 'A 行没被改指到 B 的文件',
+      );
       expect(rows['video/01']!.lastPositionMs, 2024);
     });
 
@@ -901,7 +932,10 @@ void main() {
 
       final Map<String, VideoBookRow> rows = await _rowsByUid(db);
       expect(rows.keys.toSet(), <String>{'video/01', 'video/01 (2)'});
-      expect(rows['video/01']!.videoPath, oldFile);
+      expect(
+        rootRegistry.readPathNullable(rows['video/01']!.videoPath),
+        oldFile,
+      );
     });
 
     test('手动导入的行没有指纹：书架补算后搬家同样认得出', () async {
@@ -934,7 +968,10 @@ void main() {
 
       final Map<String, VideoBookRow> rows = await _rowsByUid(db);
       expect(rows.keys, <String>['video/01']);
-      expect(rows['video/01']!.videoPath, newFile);
+      expect(
+        rootRegistry.readPathNullable(rows['video/01']!.videoPath),
+        newFile,
+      );
       expect(rows['video/01']!.lastPositionMs, 4500);
     });
 

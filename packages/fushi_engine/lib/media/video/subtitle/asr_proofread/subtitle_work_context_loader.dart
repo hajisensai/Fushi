@@ -124,13 +124,16 @@ class SubtitleWorkContextLoader {
     return null;
   }
 
-  /// 按视频文件路径（与 `video_books.video_path` 逐字相等）找库内视频再走
+  /// 按视频文件路径（换成库内形态后与 `video_books.video_path` 相等）找库内视频再走
   /// [forBook]；库里没有这个文件返回 null。同一路径多行（理论上不该有）取
   /// `book_uid` 最小的一行，结果确定。
   Future<SubtitleWorkContext?> forVideoPath(String videoPath) async {
     final VideoBookRow? book =
         await (database.select(database.videoBooks)
-              ..where(($VideoBooksTable t) => t.videoPath.equals(videoPath))
+              ..where(
+                ($VideoBooksTable t) =>
+                    t.videoPath.equalsValue(rootRegistry.toStored(videoPath)),
+              )
               ..orderBy(<OrderClauseGenerator<$VideoBooksTable>>[
                 ($VideoBooksTable t) => OrderingTerm.asc(t.bookUid),
               ])
@@ -244,7 +247,11 @@ class SubtitleWorkContextLoader {
           await (database.select(database.anidbFileIdentities)
                 ..where(
                   ($AnidbFileIdentitiesTable t) =>
-                      t.filePath.isIn(chunk) & t.kanjiTitle.equals('').not(),
+                      t.filePath.isInValues(<StoredPath>[
+                        for (final String path in chunk)
+                          rootRegistry.toStored(path),
+                      ]) &
+                      t.kanjiTitle.equals('').not(),
                 )
                 ..orderBy(<OrderClauseGenerator<$AnidbFileIdentitiesTable>>[
                   ($AnidbFileIdentitiesTable t) =>

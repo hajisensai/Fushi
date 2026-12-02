@@ -300,7 +300,7 @@ class MusicLoudnessScanner extends ChangeNotifier {
         ? parseEbur128Summary(r.output)
         : null;
     if (m == null) {
-      _lastError = '${track.path}: ${r.failureSummary}';
+      _lastError = '${rootRegistry.readPath(track.path)}: ${r.failureSummary}';
       debugPrint('[music-loudness] $_lastError');
     }
     return m;

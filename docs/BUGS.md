@@ -40,6 +40,7 @@
 
 | BUG | 修复 | 测试 | 标题 |
 |---|:--:|:--:|---|
+| [BUG-5801](bugs/BUG-5801-v183-s01-partial-schema-migration-tests.md) | 🚧 | 🚧 | v85 迁移测试按局部 v84 形状建库，走到 v183 S01 时 ALTER media_sources 报 no such table |
 | [BUG-5792](bugs/BUG-5792-unbounded-sql-in-lists.md) | 🚧 | 🚧 | unbounded-sql-in-lists |
 | [BUG-5788](bugs/BUG-5788-e5-enrichment-handlers-stored-path.md) | ✅ | ✅ | e5-enrichment-handlers-stored-path |
 | [BUG-5785](bugs/BUG-5785-b3-e3-video-scan-listall.md) | 🚧 | 🚧 | E3 视频扫描仍整表 listAll 两次（同名去重 / 搬家识别、指纹补算），成员表按来源替代不了 |

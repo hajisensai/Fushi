@@ -5723,7 +5723,8 @@ class VideoDownloadPipelineService {
     final Set<String> importedPaths = rows
         .where((VideoDownloadJobFileRow row) => row.kind == 'video')
         .map((VideoDownloadJobFileRow row) => row.finalAbsolutePath)
-        .whereType<String>()
+        .whereType<StoredPath>()
+        .map(rootRegistry.readPath)
         .map(normalizeVideoPath)
         .toSet();
     // 导入的文件物理上就在托管来源根目录里，库里的行必须归这个来源——扫描器

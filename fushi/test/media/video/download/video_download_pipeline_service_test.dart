@@ -959,9 +959,11 @@ void main() {
       // BUG-3540：整理把种子 moveStorage 到了来源根，任务记的后端保存位置必须
       // 跟着换成来源根（后端坐标），否则 currentRelativePath 会拼回旧下载目录。
       expect(
-        (await environment.database.getVideoDownloadJob(
-          jobId,
-        ))!.observedSavePath,
+        rootRegistry.readPathNullable(
+          (await environment.database.getVideoDownloadJob(
+            jobId,
+          ))!.observedSavePath,
+        ),
         '/media',
       );
     },
@@ -2309,7 +2311,7 @@ void main() {
     final VideoBookRow? book = await environment.database.getVideoBookByBookUid(
       detail['bookUid'] as String,
     );
-    expect(book?.coverPath, draft.imagePath);
+    expect(rootRegistry.readPathNullable(book?.coverPath), draft.imagePath);
   });
 
   test(

@@ -185,7 +185,8 @@ Future<List<CompanionContinueCandidate>> _videoCandidates(
           progress: dashboardVideoContinueProgress(
             completed: false,
             positionMs: v.lastPositionMs,
-            durationMs: specs[v.videoPath]?.durationMs,
+            durationMs:
+                specs[rootRegistry.readPathOrEmpty(v.videoPath)]?.durationMs,
             currentEpisode: v.currentEpisode,
             playlistEpisodeCount: playlistEpisodeCount(v.playlistJson),
           ).fraction,

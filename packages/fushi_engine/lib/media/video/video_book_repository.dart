@@ -1215,33 +1215,40 @@ class VideoBookRepository {
       }
       for (final MapEntry<String, String> entry in pendingSpecs.entries) {
         // 主键列：目标路径上残留的旧探测行先让位（它描述的是已不存在的文件）。
-        await (_db.delete(
-          _db.videoFileSpecs,
-        )..where((tbl) => tbl.filePath.equals(entry.value))).go();
-        await (_db.update(
-          _db.videoFileSpecs,
-        )..where((tbl) => tbl.filePath.equals(entry.key))).write(
-          VideoFileSpecsCompanion(
-            filePath: Value<StoredPath>(rootRegistry.toStored(entry.value)),
-          ),
-        );
+        await (_db.delete(_db.videoFileSpecs)..where(
+              (tbl) =>
+                  tbl.filePath.equalsValue(rootRegistry.toStored(entry.value)),
+            ))
+            .go();
+        await (_db.update(_db.videoFileSpecs)..where(
+              (tbl) =>
+                  tbl.filePath.equalsValue(rootRegistry.toStored(entry.key)),
+            ))
+            .write(
+              VideoFileSpecsCompanion(
+                filePath: Value<StoredPath>(rootRegistry.toStored(entry.value)),
+              ),
+            );
       }
       for (final MapEntry<String, String> entry in pendingAnidb.entries) {
-        await (_db.update(
-          _db.anidbFileIdentities,
-        )..where((tbl) => tbl.filePath.equals(entry.key))).write(
-          AnidbFileIdentitiesCompanion(
-            filePath: Value<StoredPath?>(
-              rootRegistry.toStoredNullable(entry.value),
-            ),
-          ),
-        );
+        await (_db.update(_db.anidbFileIdentities)..where(
+              (tbl) =>
+                  tbl.filePath.equalsValue(rootRegistry.toStored(entry.key)),
+            ))
+            .write(
+              AnidbFileIdentitiesCompanion(
+                filePath: Value<StoredPath?>(
+                  rootRegistry.toStoredNullable(entry.value),
+                ),
+              ),
+            );
       }
       for (final MapEntry<int, String> entry in pendingArtifacts.entries) {
         // 唯一键列：同上，目标路径上的陈旧所有权记录先让位。
         await (_db.delete(_db.videoSidecarArtifacts)..where(
               (tbl) =>
-                  tbl.path.equals(entry.value) & tbl.id.equals(entry.key).not(),
+                  tbl.path.equalsValue(rootRegistry.toStored(entry.value)) &
+                  tbl.id.equals(entry.key).not(),
             ))
             .go();
         await (_db.update(

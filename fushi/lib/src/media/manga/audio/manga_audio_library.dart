@@ -354,8 +354,9 @@ Future<String?> audiobookRegistrationRevision(
   final List<AudioCueRow> cues = await db.getCuesForBook(bookKey);
   final String canonical = jsonEncode(<Object?>[
     row.alignmentFormat,
-    row.alignmentPath,
-    row.audioRoot,
+    // 指纹取库内文本：与本机挂载位置无关，数据根迁移前后不变。
+    row.alignmentPath?.encode(),
+    row.audioRoot?.encode(),
     row.audioPathsJson,
     for (final AudioCueRow c in cues)
       <Object?>[
@@ -385,10 +386,10 @@ Future<Map<String, Object?>> captureAudiobookRegistration(
   }
   return <String, Object?>{
     'exists': true,
-    'audioRoot': row.audioRoot,
+    'audioRoot': rootRegistry.readPathNullable(row.audioRoot),
     'audioPathsJson': row.audioPathsJson,
     'alignmentFormat': row.alignmentFormat,
-    'alignmentPath': row.alignmentPath,
+    'alignmentPath': rootRegistry.readPathNullable(row.alignmentPath),
     'cues': <Map<String, Object?>>[
       for (final AudioCueRow c in await db.getCuesForBook(bookKey))
         <String, Object?>{
@@ -445,7 +446,7 @@ Future<void> restoreAudiobookRegistration(
           audioPathsJson: Value<String?>(snapshot['audioPathsJson'] as String?),
           alignmentFormat: Value<String>('${snapshot['alignmentFormat']}'),
           alignmentPath: Value<StoredPath?>(
-            rootRegistry.toStored('${snapshot['alignmentPath']}'),
+            rootRegistry.toStoredNullable(snapshot['alignmentPath'] as String?),
           ),
         ),
       );

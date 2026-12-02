@@ -205,7 +205,12 @@ void main() {
       rootRegistry.readPathNullable(rows.single.coverPath),
       equals(sidecar),
     );
-    expect((await db.allVideoBooks()).single.coverPath, equals(sidecar));
+    expect(
+      rootRegistry.readPathNullable(
+        (await db.allVideoBooks()).single.coverPath,
+      ),
+      equals(sidecar),
+    );
   });
 
   test('cover_path 为 null → 原样返回不报错', () async {

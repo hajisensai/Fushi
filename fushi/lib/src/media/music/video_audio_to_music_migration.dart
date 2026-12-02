@@ -267,7 +267,7 @@ Future<VideoAudioMigrationReport> migrateAudioOnlyVideoBooksToMusic(
       : await _liveTracksByPath(db, key: (String path) => path);
   List<MusicTrackRow>? tracksOf(VideoBookRow r) =>
       isLegacyRemoteAudioOnlyVideoBook(r)
-      ? remoteLive[r.videoPath]
+      ? remoteLive[rootRegistry.readPathOrEmpty(r.videoPath)]
       : live[_key(rootRegistry.readPathOrEmpty(r.videoPath))];
 
   // 3. 已在曲库的行：带走字幕与播放记录，再从视频库删除。字幕带走失败的行这次不删。
@@ -290,7 +290,7 @@ Future<VideoAudioMigrationReport> migrateAudioOnlyVideoBooksToMusic(
       carried += sub.wrote;
       if (sub.keepRow) continue;
     } on Object catch (e) {
-      errors.add('subtitle ${r.videoPath}: $e');
+      errors.add('subtitle ${rootRegistry.readPathNullable(r.videoPath)}: $e');
       continue;
     }
     final MigratedTrack target = pickMigratedTrack(

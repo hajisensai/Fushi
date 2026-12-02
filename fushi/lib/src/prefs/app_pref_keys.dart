@@ -11,10 +11,7 @@ library;
 
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/media_pref_keys.dart'
-    show
-        dbSourcePrefKey,
-        kLyricsModeBookPrefDbPrefix,
-        kReaderSourcePersistedKey;
+    show kLyricsModeBookPrefDbPrefix;
 import 'package:fushi_engine/media/override_title_key.dart';
 import 'package:fushi_engine/media/tracking/media_tracking_service.dart'
     show kTrackingSeriesMergeDeclinedPrefSuffix;
@@ -55,7 +52,8 @@ final List<PrefKeyDef> kAppPrefKeyDefs = <PrefKeyDef>[
   // ── 路径类键（第 3 批 D2）：值在库里存逻辑路径文本，形态见 pref_path_shapes.dart ──
   // 策略 / 类别与登记前的生效值相同（未登记键 = 随 Profile 的设置，名字命中「不可移植」
   // 形状的按 profileUnsynced），只是补上形态。
-  // 下载根两键在 SyncRepository.prefKeyDefs 登记（设备本地）。
+  // 下载根两键在 SyncRepository.prefKeyDefs、字体 / 发音库 / 音频来源配置在
+  // backupContentPrefKeyDefs 登记。
   ..._pathPrefKeyDefs,
   // ── 固定键：不随 Profile 的本安装状态、凭据 ──────────────────────────────
   // qBittorrent WebUI 连接配置：{host, port, username, password} JSON，密码明文。
@@ -788,44 +786,10 @@ final List<PrefKeyDef> kAppPrefKeyDefs = <PrefKeyDef>[
   ),
 ];
 
-/// 路径类偏好的字体键（`src:reader_fushi:<短键>`，经单一编码器 [dbSourcePrefKey] 生成）。
-const List<String> _fontListPrefShortKeys = <String>[
-  'custom_fonts',
-  'app_ui_fonts',
-  'dict_fonts',
-  'video_sub_fonts',
-  'game_lookup_fonts',
-  'floating_lyric_fonts',
-  'srs_card_fonts',
-];
-
-/// 路径类偏好键（下载根两键除外，见 [kAppPrefKeyDefs] 里的说明）。
+/// 路径类偏好键。另有两处登记带形态：下载根两键在 `SyncRepository.prefKeyDefs`（设备本地），
+/// 字体目录 / 旧字体列表 / 本地发音库清单 / 音频来源配置在 `backupContentPrefKeyDefs`
+/// （备份内容通道，`backup_service.dart`）——一个键只在一处登记。
 final List<PrefKeyDef> _pathPrefKeyDefs = <PrefKeyDef>[
-  PrefKey.untyped(
-    dbSourcePrefKey(kReaderSourcePersistedKey, 'font_catalog'),
-    policy: PrefPolicy.profile,
-    kind: PrefKind.setting,
-    pathShape: kFontCatalogPathShape,
-  ),
-  for (final String shortKey in _fontListPrefShortKeys)
-    PrefKey.untyped(
-      dbSourcePrefKey(kReaderSourcePersistedKey, shortKey),
-      policy: PrefPolicy.profile,
-      kind: PrefKind.setting,
-      pathShape: kFontListPathShape,
-    ),
-  PrefKey.untyped(
-    'local_audio_dbs',
-    policy: PrefPolicy.profile,
-    kind: PrefKind.setting,
-    pathShape: kLocalAudioDbsPathShape,
-  ),
-  PrefKey.untyped(
-    'audio_source_configs',
-    policy: PrefPolicy.profile,
-    kind: PrefKind.setting,
-    pathShape: kAudioSourceConfigsPathShape,
-  ),
   PrefKey.untyped(
     'local_audio_db_path',
     policy: PrefPolicy.profileUnsynced,

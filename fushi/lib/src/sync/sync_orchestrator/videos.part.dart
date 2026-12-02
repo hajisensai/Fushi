@@ -445,7 +445,8 @@ extension _SyncOrchestratorVideos on SyncOrchestrator {
         // 可传，本轮对它无事可做，不是错误；host 没有才是真的传不上去。
         if (host == null) {
           report.errors.add(
-            'live push video "${v.title}": local file missing: ${v.videoPath}',
+            'live push video "${v.title}": local file missing: '
+            '${rootRegistry.readPathNullable(v.videoPath)}',
           );
         }
         continue;

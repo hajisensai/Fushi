@@ -339,7 +339,7 @@ void main() {
       coverPath: '/covers/a.jpg',
     );
     expect(musicPlayEventSnapshotOf(local).path, '/music/a.flac');
-    expect(musicPlayEventSnapshotOf(local.coverPath), '/covers/a.jpg');
+    expect(musicPlayEventSnapshotOf(local).coverPath, '/covers/a.jpg');
   });
 
   test('写入守门：调用方直接塞带凭据的地址也落不进库', () async {

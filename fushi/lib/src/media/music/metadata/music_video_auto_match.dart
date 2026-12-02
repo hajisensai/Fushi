@@ -189,7 +189,7 @@ class MusicVideoAutoMatcher extends ChangeNotifier {
     final Stopwatch watch = Stopwatch()..start();
     ErrorLogService.instance.logDiagnostic(
       'MusicVideoAutoMatcher',
-      'align start: ${track.path} <-> ${video.path}',
+      'align start: ${rootRegistry.readPath(track.path)} <-> ${video.path}',
     );
     try {
       final bool bound = (await work.guard(
@@ -198,7 +198,7 @@ class MusicVideoAutoMatcher extends ChangeNotifier {
       ErrorLogService.instance.logDiagnostic(
         'MusicVideoAutoMatcher',
         'align done in ${watch.elapsedMilliseconds} ms (bound=$bound): '
-            '${track.path} <-> ${video.path}',
+            '${rootRegistry.readPath(track.path)} <-> ${video.path}',
       );
       return bound;
     } on DatabaseWorkCancelledException {
@@ -207,7 +207,7 @@ class MusicVideoAutoMatcher extends ChangeNotifier {
       ErrorLogService.instance.log(
         'MusicVideoAutoMatcher.align',
         'Failed after ${watch.elapsedMilliseconds} ms: '
-            '${track.path} <-> ${video.path}: $e',
+            '${rootRegistry.readPath(track.path)} <-> ${video.path}: $e',
         st,
       );
       return false;

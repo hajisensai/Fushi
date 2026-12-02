@@ -13,6 +13,7 @@ import 'package:fushi_engine/media/video/strm_file.dart'
     show isNetworkOnlyVideoPath, kSourceLibrarySftpScheme;
 import 'package:fushi/src/models/local_audio_manager.dart';
 import 'package:fushi/src/prefs/fushi_pref_registry.dart';
+import 'package:fushi/src/prefs/pref_path_shapes.dart';
 import 'package:fushi/src/sync/backup_merge_engine.dart';
 import 'package:fushi/src/sync/backup_srs_tables.dart';
 import 'package:fushi/src/sync/pref_redaction_policy.dart';
@@ -755,18 +756,23 @@ final String settingsPrefPredicate = _buildSettingsPrefPredicate();
 /// 住在 `preferences` 里、但属于**内容注册表**而不是设置的 key 的登记：收藏句、本地音频库
 /// 清单、音频来源配置、字体目录（含旧字体键）。它们各有自己的资产通道（并且值里是本机
 /// 文件路径），所以备份归 [PrefBackup.content]、不跨设备同步；仍随 Profile 快照走（现状）。
+///
+/// 这些键是它们**唯一**的登记处：值里带路径的同时在这里声明值形态（`pathShape`，见
+/// `pref_path_shapes.dart`），v183 `d2/preferences` 与偏好读写边界按它换算。
 final List<PrefKeyDef> backupContentPrefKeyDefs = <PrefKeyDef>[
-  for (final String key in <String>[
-    _favoriteSentencesPrefKey,
-    _localAudioDbsPrefKey,
-    _audioSourceConfigsPrefKey,
-    _fontCatalogPrefKey,
-    ..._legacyFontPrefKeys,
+  for (final (String key, PathValueShape? shape) in <(String, PathValueShape?)>[
+    (_favoriteSentencesPrefKey, null),
+    (_localAudioDbsPrefKey, kLocalAudioDbsPathShape),
+    (_audioSourceConfigsPrefKey, kAudioSourceConfigsPathShape),
+    (_fontCatalogPrefKey, kFontCatalogPathShape),
+    for (final String legacy in _legacyFontPrefKeys)
+      (legacy, kFontListPathShape),
   ])
     PrefKey.untyped(
       key,
       policy: PrefPolicy.profileContent,
       kind: PrefKind.setting,
+      pathShape: shape,
     ),
 ];
 
@@ -1727,7 +1733,7 @@ class BackupService {
         return _isStreamingVideoPath(
               rootRegistry.readPathOrEmpty(v.videoPath),
             ) ||
-            videoFiles.containsKey(v.videoPath);
+            videoFiles.containsKey(rootRegistry.readPathOrEmpty(v.videoPath));
       }
 
       final List<VideoBookRow> allVideos = await _db.allVideoBooks();

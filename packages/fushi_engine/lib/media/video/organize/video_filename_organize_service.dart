@@ -605,7 +605,9 @@ class VideoFilenameOrganizeService {
         await (_db.update(_db.mediaCollections)..where(
               (tbl) =>
                   tbl.id.equals(move.collectionId) &
-                  tbl.sourceFolderPath.equals(move.fromKey),
+                  tbl.sourceFolderPath.equalsValue(
+                    rootRegistry.toStored(move.fromKey),
+                  ),
             ))
             .write(
               MediaCollectionsCompanion(

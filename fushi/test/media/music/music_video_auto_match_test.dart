@@ -136,7 +136,10 @@ void main() {
         .allMusicVideoMatchChecks();
     expect(
       checks.keys,
-      containsAll(<(String, String)>[('a', stream), ('b', stream)]),
+      containsAll(<(String, StoredPath)>[
+        ('a', rootRegistry.toStored(stream)),
+        ('b', rootRegistry.toStored(stream)),
+      ]),
     );
     expect(f.matcher.boundThisRun, 1);
   });
@@ -376,8 +379,12 @@ void main() {
     expect(svc.attempted, <String>['a', 'b'], reason: 'a 出错后接着对 b');
     final Map<(String, StoredPath), MusicVideoMatchCheckRow> checks = await db
         .allMusicVideoMatchChecks();
-    expect(checks.keys, contains(('b', stream)));
-    expect(checks.keys, isNot(contains(('a', stream))), reason: '出错不算对过');
+    expect(checks.keys, contains(('b', rootRegistry.toStored(stream))));
+    expect(
+      checks.keys,
+      isNot(contains(('a', rootRegistry.toStored(stream)))),
+      reason: '出错不算对过',
+    );
 
     // 下一轮（例如启动补跑）：a 不再出错，补上绑定。
     svc.failing.clear();

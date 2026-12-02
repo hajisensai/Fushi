@@ -4082,7 +4082,8 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
     final DashboardVideoProgress p = dashboardVideoContinueProgress(
       completed: v.completedAt != null,
       positionMs: v.lastPositionMs,
-      durationMs: _videoDurationMsByPath[v.videoPath],
+      durationMs:
+          _videoDurationMsByPath[rootRegistry.readPathOrEmpty(v.videoPath)],
       currentEpisode: v.currentEpisode,
       playlistEpisodeCount: playlistEpisodeCount(v.playlistJson),
       collectionEpisode: collectionEpisode,

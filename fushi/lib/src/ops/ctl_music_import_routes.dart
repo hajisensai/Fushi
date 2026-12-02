@@ -302,7 +302,10 @@ List<CtlRoute> buildMusicImportCtlRoutesFor(
           .discService(deps.database())
           .readDisc(rootRegistry.readPath(disc.path));
     } on MusicDiscUnreadableException {
-      throw CtlFailure.rejected('读不出这张盘（不在原路径，或不是可读的 DVD / 蓝光）：${disc.path}');
+      throw CtlFailure.rejected(
+        '读不出这张盘（不在原路径，或不是可读的 DVD / 蓝光）：'
+        '${rootRegistry.readPath(disc.path)}',
+      );
     }
   }
 
@@ -428,7 +431,7 @@ List<CtlRoute> buildMusicImportCtlRoutesFor(
       return <String, Object?>{
         'deleted': true,
         'uid': disc.discUid,
-        'path': disc.path,
+        'path': rootRegistry.readPath(disc.path),
       };
     }),
     CtlRoute.get('$kMusicCtlRoot/discs/:uid/titles', (CtlCall call) async {
@@ -758,7 +761,7 @@ Map<String, Object?> _discJson(
   MusicAlbumRow? album,
 ) => <String, Object?>{
   'uid': d.discUid,
-  'path': d.path,
+  'path': rootRegistry.readPath(d.path),
   'kind': d.kind,
   if (album != null) 'albumUid': album.albumUid,
   if (album != null) 'title': album.title,

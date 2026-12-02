@@ -224,15 +224,18 @@ void main() {
         albumTitle: album.title,
       );
       expect(item.trackUid, uid);
-      expect(item.path, row.filePath);
-      expect(item.coverPath, row.coverPath);
+      expect(item.path, rootRegistry.readPathNullable(row.filePath));
+      expect(item.coverPath, rootRegistry.readPathNullable(row.coverPath));
       expect(item.codec, 'flac');
 
       // 曲库里那一行：没有服务器配置（服务器删了 / 离线）也能放、可用。
       final MusicPlayItem? offline = musicPlayItemOfRemote(lib);
-      expect(offline?.path, row.filePath);
+      expect(offline?.path, rootRegistry.readPathNullable(row.filePath));
       expect(MusicRemoteEntry(lib).available, isTrue);
-      expect(musicRemoteCoverUrlOf(lib), row.coverPath);
+      expect(
+        musicRemoteCoverUrlOf(lib),
+        rootRegistry.readPathNullable(row.coverPath),
+      );
 
       // v176：副本行带服务器种类；服务器配置不在时的播放项照样带服务器身份（离线上报 / 收藏）。
       expect(row.serverKind, 'jellyfin');
@@ -318,7 +321,7 @@ void main() {
       expect(copy.serverId, rich.serverId);
       expect(copy.trackId, track.id);
       final MusicPlayItem item = musicServerPlayItem(rich, track);
-      expect(item.path, row.filePath);
+      expect(item.path, rootRegistry.readPathNullable(row.filePath));
       expect(item.serverTrack?.trackId, track.id);
       expect(item.serverTrack?.serverId, rich.serverId);
       expect(item.rgTrackGain, -3);

@@ -250,7 +250,12 @@ void main() {
         supportRoot: p.join(sandbox.path, 'BBBB-2222', 'Support'),
       );
       expect(second.rebased, isFalse);
-      expect((await db.getAllEpubBooks()).single.extractDir, live.path);
+      expect(
+        rootRegistry.readPathNullable(
+          (await db.getAllEpubBooks()).single.extractDir,
+        ),
+        live.path,
+      );
     });
 
     test('全新安装（库是空的）→ 无事发生，不炸', () async {
@@ -376,7 +381,9 @@ void main() {
 
       expect(outcome.rebased, isFalse, reason: '嵌套根不是容器漂移，不该重基');
       expect(
-        (await db.getAllEpubBooks()).single.extractDir,
+        rootRegistry.readPathNullable(
+          (await db.getAllEpubBooks()).single.extractDir,
+        ),
         live.path,
         reason: '再重基一次就会变成 <新根>/Hibiki/data/fushi_books/book1（BUG-1174 ③）',
       );
@@ -450,7 +457,9 @@ void main() {
       expect(outcome.refusedEvidence!.contradicted, 1);
       expect(outcome.isNoteworthy, isTrue, reason: '拒绝要进诊断日志');
       expect(
-        (await db.getAllEpubBooks()).single.extractDir,
+        rootRegistry.readPathNullable(
+          (await db.getAllEpubBooks()).single.extractDir,
+        ),
         live,
         reason: '旧实现在这里把路径改到空的内部根，整个书架封面 / 音频集体丢失',
       );

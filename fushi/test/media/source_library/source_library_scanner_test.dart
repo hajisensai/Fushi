@@ -1425,7 +1425,7 @@ ep2.mp4
         expect(r.playlistJson, isNull, reason: '拆集后不再写 playlistJson');
       }
       expect(
-        byUid['video/ep1']!.videoPath,
+        rootRegistry.readPathNullable(byUid['video/ep1']!.videoPath),
         p.normalize(p.join(tmp.path, 'ep1.mp4')),
       );
 

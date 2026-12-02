@@ -742,7 +742,12 @@ void main() {
     expect((await repo.getByBookUid('video/rename'))!.title, '我的番剧系列');
 
     // 其它列不被改名波及（只动 title）。
-    expect((await repo.getByBookUid('video/rename'))!.videoPath, '/e0.mkv');
+    expect(
+      rootRegistry.readPathNullable(
+        (await repo.getByBookUid('video/rename'))!.videoPath,
+      ),
+      '/e0.mkv',
+    );
   });
   test('findByVideoPath returns the row referencing a physical file; '
       'isDuplicateVideoPath delegates to it (TODO-903 dedup source)', () async {

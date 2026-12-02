@@ -117,12 +117,17 @@ void main() {
       dbPath,
       isMainProcess: false,
     );
+    // 迁移后的库存库内形态：裸 SQL 写入要先换成库内文本。
+    final String storedMovie = rootRegistry
+        .toStored(r'D:\media\movie.mkv')
+        .encode();
     await migrated.customStatement(
       'INSERT INTO video_file_specs (file_path, file_size_bytes, '
       'file_modified_at, probed_at, probe_version, width, height, '
       'video_codec, color_transfer) '
-      r"VALUES ('D:\media\movie.mkv', 123456, 1700000000, 1700000001, 2, "
+      'VALUES (?, 123456, 1700000000, 1700000001, 2, '
       "3840, 2160, 'hevc', 'smpte2084')",
+      <Object?>[storedMovie],
     );
 
     final VideoFileSpecRow row =
@@ -139,8 +144,8 @@ void main() {
     await migrated.customStatement(
       'INSERT OR REPLACE INTO video_file_specs (file_path, file_size_bytes, '
       'file_modified_at, probed_at, probe_version, width, height) '
-      r"VALUES ('D:\media\movie.mkv', 999, 1700000000, 1700000002, 2, "
-      '1920, 1080)',
+      'VALUES (?, 999, 1700000000, 1700000002, 2, 1920, 1080)',
+      <Object?>[storedMovie],
     );
     final List<VideoFileSpecRow> after = await migrated
         .select(migrated.videoFileSpecs)

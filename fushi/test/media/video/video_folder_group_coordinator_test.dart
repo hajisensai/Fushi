@@ -170,7 +170,9 @@ void main() {
     final int collectionId = first.createdCollectionIds.single;
     expect((await db.getMediaCollectionById(collectionId))!.name, 'Easy');
     expect(
-      (await db.getMediaCollectionById(collectionId))!.sourceFolderPath,
+      rootRegistry.readPathNullable(
+        (await db.getMediaCollectionById(collectionId))!.sourceFolderPath,
+      ),
       'd:/lessons/easy',
     );
     await db.removeFromCollection(collectionId, MediaKind.video, 'one');

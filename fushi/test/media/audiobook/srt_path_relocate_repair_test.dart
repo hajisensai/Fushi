@@ -296,7 +296,9 @@ void main() {
       expect(await repo.repairMovedPaths(audiobooksRoot: root.path), 1);
 
       expect(
-        (await db.getSrtBookByUid('srtbook_broken'))!.srtPath,
+        rootRegistry.readPathNullable(
+          (await db.getSrtBookByUid('srtbook_broken'))!.srtPath,
+        ),
         p.join(root.path, 'u1', 'sub.srt'),
       );
       expect(

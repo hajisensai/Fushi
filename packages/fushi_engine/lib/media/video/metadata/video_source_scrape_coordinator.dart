@@ -2886,7 +2886,9 @@ class VideoSourceScrapeCoordinator
       // 合并预处理（[_mergeStandaloneByAnidbWork]）已经识别过的文件直接复用，
       // 一个文件一批只识别一次；没经过预处理的（合集单元成员）照常现场识别。
       final AnidbHashIdentityResult result =
-          _preIdentified.remove(member.videoPath) ??
+          _preIdentified.remove(
+            rootRegistry.readPathOrEmpty(member.videoPath),
+          ) ??
           await hashIdentityService.identifyFile(
             rootRegistry.readPathOrEmpty(member.videoPath),
             isCancelled: () => token.isCancelled,

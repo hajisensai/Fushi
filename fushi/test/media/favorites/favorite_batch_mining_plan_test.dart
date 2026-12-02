@@ -6,12 +6,7 @@ import 'package:fushi/src/media/favorites/favorite_mining_item.dart';
 import 'package:fushi_anki/fushi_anki.dart' show AnkiMiningSource;
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_core/fushi_core.dart'
-    show
-        kStatSourceBook,
-        kStatSourceGame,
-        kStatSourceMusic,
-        kStatSourceVideo,
-        rootRegistry;
+    show kStatSourceBook, kStatSourceGame, kStatSourceMusic, kStatSourceVideo;
 
 FavoriteMiningItem _item({
   String source = kFavoriteSentenceSourceBook,

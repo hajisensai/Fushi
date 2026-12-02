@@ -374,7 +374,8 @@ class AppCompanionLibraryData implements CompanionLibraryData {
     final DashboardVideoProgress progress = dashboardVideoContinueProgress(
       completed: done,
       positionMs: v.lastPositionMs,
-      durationMs: lib.specs[v.videoPath]?.durationMs,
+      durationMs:
+          lib.specs[rootRegistry.readPathOrEmpty(v.videoPath)]?.durationMs,
       currentEpisode: v.currentEpisode,
       playlistEpisodeCount: playlistEpisodeCount(v.playlistJson),
     );

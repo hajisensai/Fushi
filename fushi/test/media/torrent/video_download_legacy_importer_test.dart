@@ -1324,7 +1324,8 @@ void main() {
       final VideoDownloadJobSubtitleRow row =
           (await database.getVideoDownloadJobSubtitles(job.jobId)).single;
       shapes.add(
-        '${job.subtitlePolicy}|${row.status}|${row.stagedPath}|'
+        '${job.subtitlePolicy}|${row.status}|'
+        '${rootRegistry.readPathNullable(row.stagedPath)}|'
         '${row.originalFileName}|${row.language}|${row.episode}',
       );
     }

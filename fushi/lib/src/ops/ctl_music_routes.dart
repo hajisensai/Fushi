@@ -402,7 +402,7 @@ List<CtlRoute> buildMusicCtlRoutesFor({
       );
       return <String, Object?>{
         ..._trackJson(track, album: album),
-        'path': track.path,
+        'path': rootRegistry.readPath(track.path),
         'identification': meta == null
             ? <String, Object?>{'status': 'none'}
             : _identificationJson(meta),

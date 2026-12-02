@@ -1485,7 +1485,8 @@ Future<AdaptiveNavPeekData> _loadHome({
         final DashboardVideoProgress p = dashboardVideoContinueProgress(
           completed: row.completedAt != null,
           positionMs: row.lastPositionMs,
-          durationMs: specs[row.videoPath]?.durationMs,
+          durationMs:
+              specs[rootRegistry.readPathOrEmpty(row.videoPath)]?.durationMs,
           currentEpisode: row.currentEpisode,
           playlistEpisodeCount: playlistEpisodeCount(row.playlistJson),
           collectionEpisode: unit.collectionEpisode,

@@ -1189,7 +1189,8 @@ class WidgetSnapshotSource {
               dashboardVideoContinueProgress(
                 completed: false,
                 positionMs: v.lastPositionMs,
-                durationMs: specs[v.videoPath]?.durationMs,
+                durationMs: specs[rootRegistry.readPathOrEmpty(v.videoPath)]
+                    ?.durationMs,
                 currentEpisode: v.currentEpisode,
                 playlistEpisodeCount: playlistEpisodeCount(v.playlistJson),
               ).fraction ??
@@ -1202,7 +1203,8 @@ class WidgetSnapshotSource {
           remainingMs: playlistEpisodeCount(v.playlistJson) >= 2
               ? null
               : widgetRemainingPlaybackMs(
-                  durationMs: specs[v.videoPath]?.durationMs,
+                  durationMs: specs[rootRegistry.readPathOrEmpty(v.videoPath)]
+                      ?.durationMs,
                   positionMs: v.lastPositionMs,
                 ),
         ),

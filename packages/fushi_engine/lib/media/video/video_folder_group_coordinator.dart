@@ -374,7 +374,11 @@ class VideoFolderGroupCoordinator {
       await _database.transaction(() async {
         MediaCollectionRow? collection =
             await (_database.select(_database.mediaCollections)
-                  ..where((tbl) => tbl.sourceFolderPath.equals(entry.key))
+                  ..where(
+                    (tbl) => tbl.sourceFolderPath.equalsValue(
+                      rootRegistry.toStored(entry.key),
+                    ),
+                  )
                   ..orderBy(<OrderingTerm Function(MediaCollections)>[
                     (tbl) => OrderingTerm.asc(tbl.id),
                   ])

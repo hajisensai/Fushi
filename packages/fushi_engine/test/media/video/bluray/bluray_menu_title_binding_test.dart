@@ -52,7 +52,9 @@ void main() {
 
     expect(binding.row, isNull);
     expect(
-      binding.episodes.map((BlurayMenuEpisode e) => e.row.videoPath),
+      binding.episodes.map(
+        (BlurayMenuEpisode e) => rootRegistry.readPathNullable(e.row.videoPath),
+      ),
       <String>[episodePath(disc, 1), episodePath(disc, 2)],
     );
     expect(

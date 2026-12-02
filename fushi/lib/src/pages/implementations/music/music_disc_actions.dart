@@ -177,7 +177,9 @@ Future<int?> importMusicDiscChapters({
     return null;
   } on Exception catch (e) {
     FushiToast.show(
-      msg: t.music_disc_unreadable(path: '${disc.path} ($e)'),
+      msg: t.music_disc_unreadable(
+        path: '${rootRegistry.readPath(disc.path)} ($e)',
+      ),
       severity: ToastSeverity.error,
     );
     return null;

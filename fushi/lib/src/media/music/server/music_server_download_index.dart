@@ -314,7 +314,7 @@ class MusicServerDownloadIndex extends ChangeNotifier {
           await _fileExists(rootRegistry.readPath(r.filePath));
       if (generation != _generation) return;
       if (!exists) continue;
-      if (!_loudness.containsKey(r.filePath)) {
+      if (!_loudness.containsKey(rootRegistry.readPath(r.filePath))) {
         final MusicServerDownloadSidecar? l = await _readLoudness(
           rootRegistry.readPath(r.filePath),
         );
@@ -368,8 +368,8 @@ class MusicServerDownloadIndex extends ChangeNotifier {
       serverId: r.sourceKey,
       trackId: r.itemId,
       serverKind: MusicServerKind.fromWire(r.serverKind),
-      loudness: _loudness[r.filePath]?.server,
-      measuredLoudness: _loudness[r.filePath]?.measured,
+      loudness: _loudness[rootRegistry.readPath(r.filePath)]?.server,
+      measuredLoudness: _loudness[rootRegistry.readPath(r.filePath)]?.measured,
     );
   }
 

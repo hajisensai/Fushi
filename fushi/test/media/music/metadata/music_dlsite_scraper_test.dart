@@ -225,7 +225,9 @@ void main() {
     coverFails = false;
     await scraper().scrapeAlbum('asmr');
     expect(
-      (await db.getMusicAlbum('asmr'))!.coverPath,
+      rootRegistry.readPathNullable(
+        (await db.getMusicAlbum('asmr'))!.coverPath,
+      ),
       endsWith('dlsite_$_rj.jpg'),
     );
   });
@@ -259,7 +261,9 @@ void main() {
       await scraper().scrapeAlbum('asmr');
       expect(await nsfw('asmr'), isTrue);
       expect(
-        (await db.getMusicAlbum('asmr'))!.coverPath,
+        rootRegistry.readPathNullable(
+          (await db.getMusicAlbum('asmr'))!.coverPath,
+        ),
         endsWith('dlsite_$_rj.jpg'),
         reason: '封面照补，交给「模糊 NSFW 封面」管',
       );
@@ -396,7 +400,7 @@ void main() {
     expect(productHits.where((String w) => w == _rj).length, 1);
     for (final String uid in <String>['asmr', 'asmr-bonus']) {
       expect(
-        (await db.getMusicAlbum(uid))!.coverPath,
+        rootRegistry.readPathNullable((await db.getMusicAlbum(uid))!.coverPath),
         endsWith('dlsite_$_rj.jpg'),
         reason: '$uid 没有自己的封面，补 DLsite 主图',
       );

@@ -171,7 +171,7 @@ Future<Map<String, Object?>> itemScrapeStateJson(
         <String, Object?>{
           'kind': row.kind,
           'position': row.position,
-          'path': row.path,
+          'path': rootRegistry.readPath(row.path),
           if (row.sourceUrl != null) 'sourceUrl': row.sourceUrl,
         },
     ],

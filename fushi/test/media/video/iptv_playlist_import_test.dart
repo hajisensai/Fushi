@@ -361,7 +361,10 @@ void main() {
         source: source,
         channels: channels,
       );
-      expect((await repo.listAll()).single.videoPath, channels.single.url);
+      expect(
+        rootRegistry.readPathNullable((await repo.listAll()).single.videoPath),
+        channels.single.url,
+      );
     });
   });
 

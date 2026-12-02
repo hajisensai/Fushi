@@ -294,7 +294,12 @@ void main() {
       expect(status.canRemove, isFalse);
 
       expect(await library.addToLibrary(c), 2);
-      expect((await repository.getByBookUid(first.id))!.videoPath, file.path);
+      expect(
+        rootRegistry.readPathNullable(
+          (await repository.getByBookUid(first.id))!.videoPath,
+        ),
+        file.path,
+      );
       final AnimeSourceEpisodeStatus added = await library.episodeStatus(c);
       expect(added.online, <String>{
         for (final RemoteVideoInfo info in c.remoteVideos.skip(1)) info.id,
@@ -473,7 +478,12 @@ void main() {
     // 没起任务（起了就会向扩展取流：本夹具的运行时一取就抛）。
     expect(downloads.taskFor(first.id), isNull);
     expect(runtime.videoRequests, 0);
-    expect((await repository.getByBookUid(first.id))!.videoPath, dest.path);
+    expect(
+      rootRegistry.readPathNullable(
+        (await repository.getByBookUid(first.id))!.videoPath,
+      ),
+      dest.path,
+    );
     expect(await dest.readAsBytes(), <int>[1, 2, 3]);
     c.dispose();
   });

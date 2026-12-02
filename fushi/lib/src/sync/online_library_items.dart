@@ -548,9 +548,16 @@ Future<List<EpubBookRow>> _onlineBookRows(FushiDatabase db) =>
         ))
         .get();
 
-Future<List<VideoBookRow>> _networkVideoRows(FushiDatabase db) => (db.select(
-  db.videoBooks,
-)..where(($VideoBooksTable t) => t.videoPath.like('%://%'))).get();
+/// 视频路径是 URL 的行（在线源 / 网络来源）。库内形态里受管根 `fushi-root://` 也带
+/// `://`，先排除；来源形态 `fushi-src://` 留着（网络来源的行就是它），由调用方按解析后的
+/// 本机值再判。
+Future<List<VideoBookRow>> _networkVideoRows(FushiDatabase db) =>
+    (db.select(db.videoBooks)..where(
+          ($VideoBooksTable t) =>
+              t.videoPath.like('%://%') &
+              t.videoPath.like('${StoredPath.rootPrefix}%').not(),
+        ))
+        .get();
 
 OnlineLibraryItem? _mangaItemOf(EpubBookRow row) {
   final OnlineMangaLibraryEntry? entry = OnlineMangaLibraryEntry.tryParse(

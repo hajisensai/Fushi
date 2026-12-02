@@ -4938,7 +4938,8 @@ Future<void> _throwIfOutsideLibrary(EpubBookRow row) async {
   final String base = await EpubStorage.baseDirectory();
   throw StateError(
     'content of "${row.title}" is missing and its book folder '
-    '(${row.extractDir}) is outside the library folder ($base); '
+    '(${rootRegistry.readPathNullable(row.extractDir)}) is outside the '
+    'library folder ($base); '
     'not rebuilt',
   );
 }

@@ -2456,7 +2456,8 @@ class SyncOrchestrator {
             rootRegistry.readPathOrEmpty(v.videoPath),
           )) {
             report.errors.add(
-              'video "${v.title}": local file missing: ${v.videoPath}',
+              'video "${v.title}": local file missing: '
+              '${rootRegistry.readPathNullable(v.videoPath)}',
             );
             index++;
             continue;

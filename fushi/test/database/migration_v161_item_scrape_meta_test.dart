@@ -140,7 +140,9 @@ void main() {
         'g1',
       );
       expect(
-        rows.map((ItemImageRow r) => (r.position, r.path)),
+        rows.map(
+          (ItemImageRow r) => (r.position, rootRegistry.readPath(r.path)),
+        ),
         <(int, String)>[(0, '/a.jpg'), (1, '/b.jpg')],
       );
       dropped = await db.replaceItemImagesOfKind(
@@ -241,7 +243,9 @@ void main() {
       await db.upsertItemScrapeMeta(meta(MediaKind.srt, 's2'));
       await seedImage(MediaKind.srt, 's2');
       expect(
-        await db.deleteItemScrapeDataFor(MediaKind.srt, <String>['s2']),
+        (await db.deleteItemScrapeDataFor(MediaKind.srt, <String>[
+          's2',
+        ])).map(rootRegistry.readPath),
         <String>['/img/s2.jpg'],
       );
       expect(await db.getItemScrapeMeta(MediaKind.srt, 's2'), isNull);

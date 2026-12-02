@@ -332,7 +332,7 @@ void main() {
       );
       expect(
         (await reshelf.scan()).recoverable.single.directory,
-        row.extractDir,
+        rootRegistry.readPathNullable(row.extractDir),
       );
     });
 
@@ -444,7 +444,7 @@ void main() {
         reason: 'torrent 分类目录不搬（做种中的任务握着句柄）',
       );
       expect(
-        (await db.getEpubBook('k1'))!.extractDir,
+        rootRegistry.readPathNullable((await db.getEpubBook('k1'))!.extractDir),
         p.join(newRoot, 'manga', 'k1'),
       );
       expect((await db.getEpubBook('k2'))!.extractDir, booksDir);
@@ -473,7 +473,7 @@ void main() {
       );
       expect(Directory(p.join(oldRoot, 'manga')).existsSync(), isFalse);
       expect(
-        (await db.getEpubBook('k1'))!.extractDir,
+        rootRegistry.readPathNullable((await db.getEpubBook('k1'))!.extractDir),
         p.join(newRoot, 'manga', 'k1'),
       );
     });
@@ -501,7 +501,10 @@ void main() {
       expect(nested.failure, DownloadRootMoveFailure.nested);
 
       expect(File(p.join(mangaDir, 'a.jpg')).existsSync(), isTrue);
-      expect((await db.getEpubBook('k1'))!.extractDir, mangaDir);
+      expect(
+        rootRegistry.readPathNullable((await db.getEpubBook('k1'))!.extractDir),
+        mangaDir,
+      );
     });
 
     /// 旧根下 manga 与 music 都有内容；manga 先落地，music 失败时不能把 manga 留在
@@ -557,7 +560,10 @@ void main() {
       expect(report.failure, DownloadRootMoveFailure.copyFailed);
       expect(report.movedDomains, isEmpty);
       expectUntouched(fx);
-      expect((await db.getEpubBook('k1'))!.extractDir, fx.mangaDir);
+      expect(
+        rootRegistry.readPathNullable((await db.getEpubBook('k1'))!.extractDir),
+        fx.mangaDir,
+      );
     });
 
     test('改书库失败：事务回滚，全部域撤回', () async {
@@ -573,7 +579,10 @@ void main() {
       expect(report.failure, DownloadRootMoveFailure.databaseFailed);
       expectUntouched(fx);
       expect(Directory(p.join(fx.newRoot, 'music')).existsSync(), isFalse);
-      expect((await db.getEpubBook('k1'))!.extractDir, fx.mangaDir);
+      expect(
+        rootRegistry.readPathNullable((await db.getEpubBook('k1'))!.extractDir),
+        fx.mangaDir,
+      );
     });
   });
 
