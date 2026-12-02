@@ -6,6 +6,8 @@ import 'package:analyzer/dart/ast/token.dart';
 import 'package:analyzer/dart/ast/visitor.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import '../helpers/ast_receiver.dart';
+
 /// 等异步结果只看状态，不按「轮数 / 墙钟预算」封顶：
 ///
 /// ```dart
@@ -561,6 +563,115 @@ class _ConditionalBreakFinder extends RecursiveAstVisitor<void> {
   void visitFunctionExpression(FunctionExpression node) {}
 }
 
+/// 只看状态的等待 helper：判据之外的参数（`tester` / `what` / 超时）都不是函数字面量。
+const Set<String> _stateWaits = <String>{
+  'pumpRealUntil',
+  'untilReal',
+  'untilRealAsync',
+  'untilListenable',
+};
+
+/// [source] 里把**恒值判据**交给只看状态的等待的调用所在行（1 起算）：`() => false`、
+/// `() async => true`、`() { return false; }` 这类函数字面量，直接交给 [_stateWaits]，或交给
+/// 同文件里把参数转交给它们的本地包装（`settle(tester, () => false)`，包装套包装也认）。
+///
+/// 恒 false 必然等到兜底超时判红；恒 true 是「转满 minRounds 轮 / 立刻返回」，又回到按
+/// 轮数猜对方该好了。两者都说明这一步没有可等的状态——要么找出被测对象真实的完成信号
+/// （存储队列空了、请求答完了、回调答复了、路由出栈了），要么这一步本不该等。2026-12-02
+/// 把轮数封顶的 `settle` 改成只看状态时，旧调用里「`() => false` = 转满上限」的写法原样
+/// 留了下来，十几处必然超时（feedback_draft / feedback_pages / manga_series_page_local_ocr_entry …）。
+List<int> constantConditionWaits(String source) {
+  final CompilationUnit unit = parseString(
+    content: source,
+    throwIfDiagnostics: false,
+  ).unit;
+  // 本地包装：名字 → 它转交给等待的参数位置（位置参数记下标，命名参数记名字）。
+  final Map<String, Set<Object>> wrappers = <String, Set<Object>>{};
+  final List<(String, FormalParameterList?, FunctionBody)> functions =
+      <(String, FormalParameterList?, FunctionBody)>[
+        for (final FunctionDeclaration f in _all<FunctionDeclaration>(unit))
+          (
+            f.name.lexeme,
+            f.functionExpression.parameters,
+            f.functionExpression.body,
+          ),
+        for (final MethodDeclaration m in _all<MethodDeclaration>(unit))
+          (m.name.lexeme, m.parameters, m.body),
+      ];
+  for (bool grew = true; grew;) {
+    grew = false;
+    for (final (String name, FormalParameterList? params, FunctionBody body)
+        in functions) {
+      if (params == null) continue;
+      final Set<String> forwarded = <String>{
+        for (final MethodInvocation call in _all<MethodInvocation>(body))
+          if (_isStateWait(call, wrappers))
+            for (final Argument arg in call.argumentList.arguments)
+              for (final SimpleIdentifier id in _all<SimpleIdentifier>(arg))
+                id.name,
+      };
+      final Set<Object> slots = <Object>{};
+      int positional = 0;
+      for (final FormalParameter p in params.parameters) {
+        final String? param = p.name?.lexeme;
+        final Object slot = p.isNamed ? (param ?? '') : positional++;
+        if (param != null && forwarded.contains(param)) slots.add(slot);
+      }
+      if (slots.isEmpty) continue;
+      final Set<Object> known = wrappers[name] ?? <Object>{};
+      if (!known.containsAll(slots)) {
+        wrappers[name] = <Object>{...known, ...slots};
+        grew = true;
+      }
+    }
+  }
+  final List<int> lines = <int>[];
+  for (final MethodInvocation call in _all<MethodInvocation>(unit)) {
+    if (!_isStateWait(call, wrappers)) continue;
+    final Set<Object>? slots = wrappers[call.methodName.name];
+    int positional = 0;
+    for (final Argument arg in call.argumentList.arguments) {
+      final Object slot = arg is NamedArgument ? arg.name.lexeme : positional++;
+      final Expression value = arg.argumentExpression;
+      final bool watched =
+          _stateWaits.contains(call.methodName.name) ||
+          (slots?.contains(slot) ?? false);
+      if (watched && _isConstantPredicate(value)) {
+        lines.add(unit.lineInfo.getLocation(arg.offset).lineNumber);
+      }
+    }
+  }
+  return lines;
+}
+
+bool _isStateWait(MethodInvocation call, Map<String, Set<Object>> wrappers) =>
+    isBareCall(call) &&
+    (_stateWaits.contains(call.methodName.name) ||
+        wrappers.containsKey(call.methodName.name));
+
+/// `() => false` / `() async => true` / `() { return false; }`：不看任何状态的判据。
+bool _isConstantPredicate(Expression e) {
+  final Expression inner = e.unParenthesized;
+  if (inner is! FunctionExpression) return false;
+  final FunctionBody body = inner.body;
+  final Expression? result = switch (body) {
+    ExpressionFunctionBody(:final Expression expression) => expression,
+    BlockFunctionBody(
+      block: Block(
+        statements: [ReturnStatement(:final Expression? expression)],
+      ),
+    ) =>
+      expression,
+    _ => null,
+  };
+  return result?.unParenthesized is BooleanLiteral;
+}
+
+/// 等待 helper 自己的契约测试：拿恒 false 判据测「等不到时按 what 报失败」正是它的本职。
+const Set<String> _waitContractTests = <String>{
+  'test/helpers/wait_helpers_test.dart',
+};
+
 /// 存量账本（BUG-5767）：以 `return` 跳出、或墙钟出口写在循环体里的预算等待，判据
 /// 收紧（复审 #4785）后新认出来的，按文件冻结，只减不增、登记数与现状相等。多数是
 /// `_pumpUntil` / `waitFor` 一类本地等待 helper，按批改成 untilReal / pumpRealUntil。
@@ -575,7 +686,6 @@ const Map<String, int> _ledger = <String, int>{
   'test/media/manga/manga_series_page_phase_c_test.dart': 1,
   'test/media/manga/manga_series_page_remove_from_shelf_test.dart': 1,
   'test/media/music/analysis/music_audio_analysis_service_test.dart': 1,
-  'test/media/music/visualizer/lyric_visualizer_host_test.dart': 1,
   'test/media/novel/lnreader_novel_detail_page_test.dart': 1,
   'test/media/torrent/embedded_torrent_fast_resume_relocate_test.dart': 1,
   'test/media/video/download/video_download_pipeline_service_test.dart': 1,
@@ -816,6 +926,67 @@ void group1(bool Function() done) {
       163,
       176,
     ]);
+  });
+
+  test('判据自检：认得交给等待（含本地包装、包装套包装）的恒值判据，不误伤看状态的判据', () {
+    const String src = '''
+Future<void> settle(dynamic tester, bool Function() done) async {
+  await pumpRealUntil(tester, done, what: 'x', minRounds: 5);
+}
+Future<void> outer(dynamic tester, {required bool Function() until}) =>
+    settle(tester, until);
+Future<void> viaClosure(dynamic tester, bool Function() until) async {
+  await tester.runAsync(() async {
+    await untilRealAsync(() async {
+      await tester.pump();
+      return until();
+    }, what: 'u');
+  });
+}
+Future<void> notAWait(bool Function() f) async => f();
+Future<void> t(dynamic tester, dynamic n, dynamic x, bool ready) async {
+  await settle(tester, () => false); // HIT
+  await settle(tester, () => true); // HIT
+  await outer(tester, until: () => false); // HIT
+  await viaClosure(tester, () { return false; }); // HIT
+  await untilReal(() => (false), what: 'x'); // HIT
+  await untilRealAsync(() async => true, what: 'x'); // HIT
+  await untilListenable(n, () => false, what: 'x'); // HIT
+  await settle(tester, () => ready);
+  await settle(tester, () => !ready);
+  await outer(tester, until: () => ready);
+  await notAWait(() => false);
+  await x.settle(tester, () => ready);
+  await untilReal(() { return ready; }, what: 'x');
+}
+''';
+    final List<String> lines = src.split('\n');
+    expect(constantConditionWaits(src), <int>[
+      for (int i = 0; i < lines.length; i++)
+        if (lines[i].contains('// HIT')) i + 1,
+    ]);
+  });
+
+  test('test/ 下没有交给等待的恒值判据（() => false 必然超时、() => true 是按轮数猜）', () {
+    final List<String> hits = <String>[];
+    for (final FileSystemEntity e in Directory(
+      'test',
+    ).listSync(recursive: true)) {
+      if (e is! File || !e.path.endsWith('.dart')) continue;
+      final String path = e.path.replaceAll(r'\', '/');
+      if (_waitContractTests.contains(path)) continue;
+      for (final int line in constantConditionWaits(e.readAsStringSync())) {
+        hits.add('$path:$line');
+      }
+    }
+    expect(
+      hits,
+      isEmpty,
+      reason:
+          '等待的判据要读被测对象的真实状态（存储队列空了、请求答完了、回调答复了、'
+          '路由出栈了…）；断言「不会发生」时先等那件可能发生的事的完成信号：\n'
+          '${hits.join('\n')}',
+    );
   });
 
   test('test/ 下没有新的轮数 / 墙钟预算封顶的真实时钟等待（存量只减不增）', () {
