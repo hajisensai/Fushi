@@ -331,4 +331,461 @@ mixin _FushiDbStateTables on _$FushiDatabase {
       ),
     );
   }
+
+  // ── 跨设备同步的状态字段（state_sync.dart，BUG-5780）──────────────────
+
+  /// 本机全部可同步状态字段（[kStateSyncFields] 登记的表与字段）；从没设过也没清过
+  /// （值 null 且戳 0）的字段不出。
+  Future<List<StateSyncEntry>> readStateSyncEntries() async {
+    final List<StateSyncEntry> out = <StateSyncEntry>[];
+    void add(String table, String row, String field, Object? value, int at) {
+      if (value == null && at <= 0) return;
+      out.add(
+        StateSyncEntry(
+          table: table,
+          row: row,
+          field: field,
+          value: value,
+          at: at < 0 ? 0 : at,
+        ),
+      );
+    }
+
+    for (final VideoPlaybackSettingsRow row in await select(
+      videoPlaybackSettings,
+    ).get()) {
+      _kVideoPlaybackSyncFields.forEach((
+        String field,
+        _VideoPlaybackSyncField f,
+      ) {
+        add(
+          kStateSyncVideoPlayback,
+          row.videoUid,
+          field,
+          f.value(row),
+          f.at(row),
+        );
+      });
+    }
+    for (final QueryRow row in await customSelect(
+      'SELECT c.name AS name, c.collection_type AS collection_type, '
+      's.volume AS volume, s.volume_at AS volume_at, '
+      's.speed AS speed, s.speed_at AS speed_at '
+      'FROM video_collection_playback_settings s '
+      'JOIN media_collections c ON c.id = s.collection_id',
+      readsFrom: <ResultSetImplementation<Table, Object?>>{
+        videoCollectionPlaybackSettings,
+        mediaCollections,
+      },
+    ).get()) {
+      final String key = stateSyncCollectionRowKey(
+        row.read<String>('name'),
+        row.read<String>('collection_type'),
+      );
+      add(
+        kStateSyncCollectionPlayback,
+        key,
+        'volume',
+        row.readNullable<double>('volume'),
+        row.read<int>('volume_at'),
+      );
+      add(
+        kStateSyncCollectionPlayback,
+        key,
+        'speed',
+        row.readNullable<double>('speed'),
+        row.read<int>('speed_at'),
+      );
+    }
+    for (final MediaPlayCoverageRow row in await select(
+      mediaPlayCoverage,
+    ).get()) {
+      add(
+        kStateSyncCoverage,
+        stateSyncCoverageRowKey(row.mediaType, row.mediaUid),
+        'coverage',
+        row.coverageJson,
+        row.updatedAt,
+      );
+    }
+    for (final TtsResumePointRow row in await select(ttsResumePoints).get()) {
+      add(
+        kStateSyncTtsResume,
+        row.bookKey,
+        'point',
+        _ttsPointValue(row),
+        row.updatedAt,
+      );
+    }
+    return out;
+  }
+
+  /// 把对端（已折叠成每字段最新一份，[foldStateSyncEntries]）的状态字段按 LWW 落到本机
+  /// （[stateSyncShouldAdopt]，落库沿用对端的戳），一个事务。值形状不对的字段跳过；
+  /// 本机没有对应合集的系列设置跳过。返回实际落库的字段键。
+  ///
+  /// 删除不跨设备（与 v182 设置同步删偏好键同样不传播）：本机删掉的行，对端还有时下一轮
+  /// 会按「本机没有就收」回来。
+  Future<Set<String>> applyStateSyncEntries(Iterable<StateSyncEntry> remote) =>
+      transaction(() async {
+        final Set<String> adopted = <String>{};
+        final Map<String, Map<String, List<StateSyncEntry>>> byTable =
+            <String, Map<String, List<StateSyncEntry>>>{};
+        for (final StateSyncEntry e in remote) {
+          if (!(kStateSyncFields[e.table]?.contains(e.field) ?? false)) {
+            continue;
+          }
+          byTable
+              .putIfAbsent(e.table, () => <String, List<StateSyncEntry>>{})
+              .putIfAbsent(e.row, () => <StateSyncEntry>[])
+              .add(e);
+        }
+        await _applyVideoPlaybackSync(
+          byTable[kStateSyncVideoPlayback] ?? <String, List<StateSyncEntry>>{},
+          adopted,
+        );
+        await _applyCollectionPlaybackSync(
+          byTable[kStateSyncCollectionPlayback] ??
+              <String, List<StateSyncEntry>>{},
+          adopted,
+        );
+        await _applyCoverageSync(
+          byTable[kStateSyncCoverage] ?? <String, List<StateSyncEntry>>{},
+          adopted,
+        );
+        await _applyTtsResumeSync(
+          byTable[kStateSyncTtsResume] ?? <String, List<StateSyncEntry>>{},
+          adopted,
+        );
+        return adopted;
+      });
+
+  /// `video_playback_settings`：同一行的字段攒成一次 patch。
+  Future<void> _applyVideoPlaybackSync(
+    Map<String, List<StateSyncEntry>> byRow,
+    Set<String> adopted,
+  ) async {
+    if (byRow.isEmpty) return;
+    final Map<String, VideoPlaybackSettingsRow> locals =
+        await getVideoPlaybackSettingsFor(byRow.keys);
+    for (final MapEntry<String, List<StateSyncEntry>> v in byRow.entries) {
+      final VideoPlaybackSettingsRow? local = locals[v.key];
+      VideoPlaybackSettingsCompanion patch =
+          const VideoPlaybackSettingsCompanion();
+      bool any = false;
+      for (final StateSyncEntry e in v.value) {
+        final _VideoPlaybackSyncField f = _kVideoPlaybackSyncFields[e.field]!;
+        final (bool ok, Object? value) = f.parse(e.value);
+        if (!ok) continue;
+        if (!stateSyncShouldAdopt(
+          localValue: local == null ? null : f.value(local),
+          localAt: local == null ? 0 : f.at(local),
+          remote: e,
+        )) {
+          continue;
+        }
+        patch = f.put(patch, value, e.at);
+        adopted.add(e.key);
+        any = true;
+      }
+      if (any) await patchVideoPlaybackSettings(v.key, patch);
+    }
+  }
+
+  /// `video_collection_playback_settings`：按自然键找本机合集（同名同类型的都落）。
+  Future<void> _applyCollectionPlaybackSync(
+    Map<String, List<StateSyncEntry>> byRow,
+    Set<String> adopted,
+  ) async {
+    if (byRow.isEmpty) return;
+    final Map<String, List<int>> idsByKey = <String, List<int>>{};
+    for (final QueryRow row in await customSelect(
+      'SELECT id, name, collection_type FROM media_collections',
+      readsFrom: <ResultSetImplementation<Table, Object?>>{mediaCollections},
+    ).get()) {
+      idsByKey
+          .putIfAbsent(
+            stateSyncCollectionRowKey(
+              row.read<String>('name'),
+              row.read<String>('collection_type'),
+            ),
+            () => <int>[],
+          )
+          .add(row.read<int>('id'));
+    }
+    for (final MapEntry<String, List<StateSyncEntry>> s in byRow.entries) {
+      for (final int id in idsByKey[s.key] ?? const <int>[]) {
+        final VideoCollectionPlaybackSettingsRow? local =
+            await getVideoCollectionPlaybackSettings(id);
+        VideoCollectionPlaybackSettingsCompanion patch =
+            const VideoCollectionPlaybackSettingsCompanion();
+        bool any = false;
+        for (final StateSyncEntry e in s.value) {
+          final (bool ok, double? value) = _parseSyncDouble(e.value);
+          if (!ok) continue;
+          final bool isVolume = e.field == 'volume';
+          if (!stateSyncShouldAdopt(
+            localValue: isVolume ? local?.volume : local?.speed,
+            localAt: (isVolume ? local?.volumeAt : local?.speedAt) ?? 0,
+            remote: e,
+          )) {
+            continue;
+          }
+          patch = isVolume
+              ? patch.copyWith(
+                  volume: Value<double?>(value),
+                  volumeAt: Value<int>(e.at),
+                )
+              : patch.copyWith(
+                  speed: Value<double?>(value),
+                  speedAt: Value<int>(e.at),
+                );
+          adopted.add(e.key);
+          any = true;
+        }
+        if (any) await patchVideoCollectionPlaybackSettings(id, patch);
+      }
+    }
+  }
+
+  /// `media_play_coverage`：整行一个值，戳 = `updated_at`。
+  Future<void> _applyCoverageSync(
+    Map<String, List<StateSyncEntry>> byRow,
+    Set<String> adopted,
+  ) async {
+    for (final MapEntry<String, List<StateSyncEntry>> c in byRow.entries) {
+      final Object? key = _tryJsonDecode(c.key);
+      if (key is! List || key.length != 2) continue;
+      final Object? mediaType = key[0];
+      final Object? mediaUid = key[1];
+      if (mediaType is! String || mediaUid is! String) continue;
+      for (final StateSyncEntry e in c.value) {
+        final Object? value = e.value;
+        if (value is! String) continue;
+        final MediaPlayCoverageRow? local =
+            await (select(mediaPlayCoverage)..where(
+                  (t) =>
+                      t.mediaType.equals(mediaType) &
+                      t.mediaUid.equals(mediaUid),
+                ))
+                .getSingleOrNull();
+        if (!stateSyncShouldAdopt(
+          localValue: local?.coverageJson,
+          localAt: local?.updatedAt ?? 0,
+          remote: e,
+        )) {
+          continue;
+        }
+        await into(mediaPlayCoverage).insertOnConflictUpdate(
+          MediaPlayCoverageCompanion.insert(
+            mediaType: mediaType,
+            mediaUid: mediaUid,
+            coverageJson: value,
+            updatedAt: e.at,
+          ),
+        );
+        adopted.add(e.key);
+      }
+    }
+  }
+
+  /// `tts_resume_points`：整行一个值，戳 = `updated_at`。
+  Future<void> _applyTtsResumeSync(
+    Map<String, List<StateSyncEntry>> byRow,
+    Set<String> adopted,
+  ) async {
+    for (final MapEntry<String, List<StateSyncEntry>> t in byRow.entries) {
+      for (final StateSyncEntry e in t.value) {
+        final Object? m = e.value;
+        if (m is! Map) continue;
+        final Object? section = m['s'];
+        final Object? matchStart = m['m'];
+        final Object? offsetMs = m['o'];
+        final Object? audioKey = m['k'];
+        if (section is! int ||
+            matchStart is! int ||
+            offsetMs is! int ||
+            audioKey is! String) {
+          continue;
+        }
+        final TtsResumePointRow? local = await getTtsResumePoint(t.key);
+        if (!stateSyncShouldAdopt(
+          localValue: local == null ? null : _ttsPointValue(local),
+          localAt: local?.updatedAt ?? 0,
+          // 按本机的键序重编，值相同 ⇔ 规范编码相同。
+          remote: StateSyncEntry(
+            table: e.table,
+            row: e.row,
+            field: e.field,
+            value: <String, Object?>{
+              's': section,
+              'm': matchStart,
+              'o': offsetMs,
+              'k': audioKey,
+            },
+            at: e.at,
+          ),
+        )) {
+          continue;
+        }
+        await into(ttsResumePoints).insertOnConflictUpdate(
+          TtsResumePointsCompanion.insert(
+            bookKey: t.key,
+            section: section,
+            matchStart: matchStart,
+            offsetMs: offsetMs,
+            audioKey: audioKey,
+            updatedAt: e.at,
+          ),
+        );
+        adopted.add(e.key);
+      }
+    }
+  }
 }
+
+/// TTS 断点的同步值（键序固定，规范编码稳定）。
+Map<String, Object?> _ttsPointValue(TtsResumePointRow row) => <String, Object?>{
+  's': row.section,
+  'm': row.matchStart,
+  'o': row.offsetMs,
+  'k': row.audioKey,
+};
+
+Object? _tryJsonDecode(String text) {
+  try {
+    return jsonDecode(text);
+  } on FormatException {
+    return null;
+  }
+}
+
+(bool, int?) _parseSyncInt(Object? v) {
+  if (v == null) return (true, null);
+  if (v is int) return (true, v);
+  if (v is double && v == v.truncateToDouble()) return (true, v.toInt());
+  return (false, null);
+}
+
+(bool, double?) _parseSyncDouble(Object? v) {
+  if (v == null) return (true, null);
+  if (v is num) return (true, v.toDouble());
+  return (false, null);
+}
+
+(bool, String?) _parseSyncString(Object? v) {
+  if (v == null) return (true, null);
+  if (v is String) return (true, v.isEmpty ? null : v);
+  return (false, null);
+}
+
+(bool, Object?) _parseSyncOrientation(Object? v) =>
+    v == null || v == 'landscape' || v == 'portrait'
+    ? (true, v)
+    : (false, null);
+
+(bool, Object?) _parseSyncDanmakuEpisode(Object? v) {
+  final (bool ok, int? id) = _parseSyncInt(v);
+  return ok && (id == null || id > 0) ? (true, id) : (false, null);
+}
+
+/// `video_playback_settings` 的一个同步字段：读本机值 / 戳、校验对端值、写进 patch。
+final class _VideoPlaybackSyncField {
+  const _VideoPlaybackSyncField(this.value, this.at, this.parse, this.put);
+
+  final Object? Function(VideoPlaybackSettingsRow row) value;
+  final int Function(VideoPlaybackSettingsRow row) at;
+
+  /// (ok, 值)：ok=false = 对端值形状不对，跳过。
+  final (bool, Object?) Function(Object? raw) parse;
+
+  final VideoPlaybackSettingsCompanion Function(
+    VideoPlaybackSettingsCompanion patch,
+    Object? value,
+    int at,
+  )
+  put;
+}
+
+/// [kStateSyncFields] 里 `video_playback_settings` 各字段的读写（守卫核对两边同一组字段）。
+final Map<String, _VideoPlaybackSyncField> _kVideoPlaybackSyncFields =
+    <String, _VideoPlaybackSyncField>{
+      'delay': _VideoPlaybackSyncField(
+        (VideoPlaybackSettingsRow r) => r.delayMs,
+        (VideoPlaybackSettingsRow r) => r.delayAt,
+        _parseSyncInt,
+        (VideoPlaybackSettingsCompanion p, Object? v, int at) => p.copyWith(
+          delayMs: Value<int?>(v as int?),
+          delayAt: Value<int>(at),
+        ),
+      ),
+      'audio_track': _VideoPlaybackSyncField(
+        (VideoPlaybackSettingsRow r) => r.audioTrackId,
+        (VideoPlaybackSettingsRow r) => r.audioTrackAt,
+        _parseSyncString,
+        (VideoPlaybackSettingsCompanion p, Object? v, int at) => p.copyWith(
+          audioTrackId: Value<String?>(v as String?),
+          audioTrackAt: Value<int>(at),
+        ),
+      ),
+      'secondary_subtitle': _VideoPlaybackSyncField(
+        (VideoPlaybackSettingsRow r) => r.secondarySubtitle,
+        (VideoPlaybackSettingsRow r) => r.secondarySubtitleAt,
+        _parseSyncString,
+        (VideoPlaybackSettingsCompanion p, Object? v, int at) => p.copyWith(
+          secondarySubtitle: Value<String?>(v as String?),
+          secondarySubtitleAt: Value<int>(at),
+        ),
+      ),
+      'secondary_delay': _VideoPlaybackSyncField(
+        (VideoPlaybackSettingsRow r) => r.secondaryDelayMs,
+        (VideoPlaybackSettingsRow r) => r.secondaryDelayAt,
+        _parseSyncInt,
+        (VideoPlaybackSettingsCompanion p, Object? v, int at) => p.copyWith(
+          secondaryDelayMs: Value<int?>(v as int?),
+          secondaryDelayAt: Value<int>(at),
+        ),
+      ),
+      'volume': _VideoPlaybackSyncField(
+        (VideoPlaybackSettingsRow r) => r.volume,
+        (VideoPlaybackSettingsRow r) => r.volumeAt,
+        _parseSyncDouble,
+        (VideoPlaybackSettingsCompanion p, Object? v, int at) => p.copyWith(
+          volume: Value<double?>(v as double?),
+          volumeAt: Value<int>(at),
+        ),
+      ),
+      'speed': _VideoPlaybackSyncField(
+        (VideoPlaybackSettingsRow r) => r.speed,
+        (VideoPlaybackSettingsRow r) => r.speedAt,
+        _parseSyncDouble,
+        (VideoPlaybackSettingsCompanion p, Object? v, int at) => p.copyWith(
+          speed: Value<double?>(v as double?),
+          speedAt: Value<int>(at),
+        ),
+      ),
+      'orientation': _VideoPlaybackSyncField(
+        (VideoPlaybackSettingsRow r) => r.orientation,
+        (VideoPlaybackSettingsRow r) => r.orientationAt,
+        _parseSyncOrientation,
+        (VideoPlaybackSettingsCompanion p, Object? v, int at) => p.copyWith(
+          orientation: Value<String?>(v as String?),
+          orientationAt: Value<int>(at),
+        ),
+      ),
+      'danmaku_episode': _VideoPlaybackSyncField(
+        (VideoPlaybackSettingsRow r) => r.danmakuEpisodeId,
+        (VideoPlaybackSettingsRow r) => r.danmakuEpisodeAt,
+        _parseSyncDanmakuEpisode,
+        (VideoPlaybackSettingsCompanion p, Object? v, int at) => p.copyWith(
+          danmakuEpisodeId: Value<int?>(v as int?),
+          danmakuEpisodeAt: Value<int>(at),
+        ),
+      ),
+    };
+
+/// 守卫用：`video_playback_settings` 读写实现覆盖的字段（必须等于 [kStateSyncFields]
+/// 里登记的那组）。
+@visibleForTesting
+Set<String> get videoPlaybackSyncFieldsForTest =>
+    _kVideoPlaybackSyncFields.keys.toSet();

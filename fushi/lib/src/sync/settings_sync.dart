@@ -82,15 +82,27 @@ class PortableSettingValue {
 }
 
 /// 一台设备发布的可移植设置快照（`__settings__/settings-<deviceId>.json`）。
+///
+/// [state] 是第 3 批 F5b 搬出偏好表的状态字段（逐条视频播放设置、学习时长覆盖、TTS
+/// 断点……，`state_sync.dart` 的 [kStateSyncFields]）：v182 它们是可同步的偏好键，搬表
+/// 后照样随这份快照流动（BUG-5780）。只**增**字段、不升 [version]：v182 对端只读
+/// `entries`、忽略多出来的 `state`，还能照常同步偏好设置。
 @immutable
 class SettingsSnapshot {
-  const SettingsSnapshot({required this.deviceId, required this.entries});
+  const SettingsSnapshot({
+    required this.deviceId,
+    required this.entries,
+    this.state = const <String, StateSyncEntry>{},
+  });
 
   static const String format = 'fushi.settings';
   static const int version = 1;
 
   final String deviceId;
   final Map<String, PortableSettingValue> entries;
+
+  /// 状态字段（[StateSyncEntry.key] → 字段）。
+  final Map<String, StateSyncEntry> state;
 
   /// 确定性编码（key 排序）：内容相同 ⇒ 字节相同，回写前据此判断要不要写。
   String canonicalJson() {
@@ -106,6 +118,11 @@ class SettingsSnapshot {
             't': entries[k]!.updatedAt,
           },
       },
+      if (state.isNotEmpty)
+        'state': <String, Object?>{
+          for (final String k in state.keys.toList()..sort())
+            k: <String, Object?>{'v': state[k]!.value, 't': state[k]!.at},
+        },
     });
   }
 
@@ -135,8 +152,31 @@ class SettingsSnapshot {
       if (!PortableSettingsPolicy.isPortable(k)) return;
       entries[k] = PortableSettingValue(value, t is int ? t : 0);
     });
+    // 状态段：键不是登记过的表 / 字段的（对端版本不同）丢掉，不进合并。
+    final Map<String, StateSyncEntry> state = <String, StateSyncEntry>{};
+    final Object? rawState = json['state'];
+    if (rawState is Map) {
+      rawState.forEach((Object? k, Object? e) {
+        if (k is! String || e is! Map) return;
+        final (String, String, String)? parsed = parseStateSyncKey(k);
+        if (parsed == null) return;
+        final Object? t = e['t'];
+        final StateSyncEntry entry = StateSyncEntry(
+          table: parsed.$1,
+          row: parsed.$2,
+          field: parsed.$3,
+          value: e['v'],
+          at: t is int && t > 0 ? t : 0,
+        );
+        state[entry.key] = entry;
+      });
+    }
     final Object? id = json['deviceId'];
-    return SettingsSnapshot(deviceId: id is String ? id : '', entries: entries);
+    return SettingsSnapshot(
+      deviceId: id is String ? id : '',
+      entries: entries,
+      state: state,
+    );
   }
 }
 
@@ -223,6 +263,28 @@ Future<int> applyAdoptedSettings(
     if (wrote) changed++;
   }
   return changed;
+}
+
+/// 本机状态字段（`state_sync.dart`）按快照键排好；本机快照的 `state` 段。
+Future<Map<String, StateSyncEntry>> loadLocalStateSyncEntries(
+  FushiDatabase db,
+) async => <String, StateSyncEntry>{
+  for (final StateSyncEntry e in await db.readStateSyncEntries()) e.key: e,
+};
+
+/// 本机状态字段相对上一份已发布快照新增 / 改了值的项数（口径同
+/// [countOutgoingSettingChanges]）。
+int countOutgoingStateChanges({
+  required Map<String, StateSyncEntry> previous,
+  required Map<String, StateSyncEntry> current,
+  required Set<String> adopted,
+}) {
+  int n = 0;
+  current.forEach((String k, StateSyncEntry v) {
+    if (adopted.contains(k)) return;
+    if (previous[k]?.encodedValue != v.encodedValue) n++;
+  });
+  return n;
 }
 
 /// 本机快照相对上一份已发布快照新增 / 改了值的设置项数（BUG-4501，手动同步摘要的

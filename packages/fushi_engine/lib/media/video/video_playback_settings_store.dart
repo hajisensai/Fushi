@@ -6,8 +6,9 @@
 /// `video_speed_`（含 `_collection_`）、`video_orientation::`、`video_danmaku_episode/`
 /// 偏好键族（已退役，写它们抛错）。
 ///
-/// 值与戳同一行、同一条语句写（[FushiDatabase.patchVideoPlaybackSettings]）：值 null 且
-/// 戳 > 0 = 显式清除过，跨设备同样收敛。本机视频与远端视频（`RemoteVideoInfo.id`）共用一个
+/// 每个字段都带 LWW 戳，值与戳同一行、同一条语句写（[FushiDatabase.patchVideoPlaybackSettings]）：
+/// 值 null 且戳 > 0 = 显式清除过，跨设备同样收敛（互联 host 的带戳四字段；全部字段随
+/// 设置同步，`state_sync.dart`）。本机视频与远端视频（`RemoteVideoInfo.id`）共用一个
 /// 命名空间；不随 Profile。
 library;
 
@@ -176,22 +177,30 @@ final class VideoPlaybackSettingsStore {
     return (await row(videoUid))?.volume;
   }
 
-  /// 记住音量：作为合集某一集打开时写**系列**（全系列共享），单视频写本条目。
+  /// 记住音量：作为合集某一集打开时写**系列**（全系列共享），单视频写本条目。值与它的
+  /// LWW 戳同一条语句写（设置同步逐字段比较，`state_sync.dart`）。
   Future<void> setVolume({
     required String videoUid,
     int? collectionId,
     required double value,
-  }) => collectionId == null
-      ? _db.patchVideoPlaybackSettings(
-          videoUid,
-          VideoPlaybackSettingsCompanion(volume: Value<double?>(value)),
-        )
-      : _db.patchVideoCollectionPlaybackSettings(
-          collectionId,
-          VideoCollectionPlaybackSettingsCompanion(
-            volume: Value<double?>(value),
-          ),
-        );
+  }) {
+    final int at = _now();
+    return collectionId == null
+        ? _db.patchVideoPlaybackSettings(
+            videoUid,
+            VideoPlaybackSettingsCompanion(
+              volume: Value<double?>(value),
+              volumeAt: Value<int>(at),
+            ),
+          )
+        : _db.patchVideoCollectionPlaybackSettings(
+            collectionId,
+            VideoCollectionPlaybackSettingsCompanion(
+              volume: Value<double?>(value),
+              volumeAt: Value<int>(at),
+            ),
+          );
+  }
 
   /// 记住的倍速（读取口径同 [volume]）。
   Future<double?> speed({required String videoUid, int? collectionId}) async {
@@ -209,17 +218,24 @@ final class VideoPlaybackSettingsStore {
     required String videoUid,
     int? collectionId,
     required double value,
-  }) => collectionId == null
-      ? _db.patchVideoPlaybackSettings(
-          videoUid,
-          VideoPlaybackSettingsCompanion(speed: Value<double?>(value)),
-        )
-      : _db.patchVideoCollectionPlaybackSettings(
-          collectionId,
-          VideoCollectionPlaybackSettingsCompanion(
-            speed: Value<double?>(value),
-          ),
-        );
+  }) {
+    final int at = _now();
+    return collectionId == null
+        ? _db.patchVideoPlaybackSettings(
+            videoUid,
+            VideoPlaybackSettingsCompanion(
+              speed: Value<double?>(value),
+              speedAt: Value<int>(at),
+            ),
+          )
+        : _db.patchVideoCollectionPlaybackSettings(
+            collectionId,
+            VideoCollectionPlaybackSettingsCompanion(
+              speed: Value<double?>(value),
+              speedAt: Value<int>(at),
+            ),
+          );
+  }
 
   /// 「记住每部作品的方向」记下的方向（`landscape` / `portrait`）；没记过 null。
   Future<String?> orientation(String videoUid) async =>
@@ -229,7 +245,10 @@ final class VideoPlaybackSettingsStore {
   Future<void> setOrientation(String videoUid, String value) =>
       _db.patchVideoPlaybackSettings(
         videoUid,
-        VideoPlaybackSettingsCompanion(orientation: Value<String?>(value)),
+        VideoPlaybackSettingsCompanion(
+          orientation: Value<String?>(value),
+          orientationAt: Value<int>(_now()),
+        ),
       );
 
   /// 弹幕绑定的剧集 id；没绑定 null。
@@ -238,12 +257,13 @@ final class VideoPlaybackSettingsStore {
     return id != null && id > 0 ? id : null;
   }
 
-  /// 记下弹幕绑定的剧集 id。
+  /// 记下弹幕绑定的剧集 id；[episodeId] ≤ 0 = 解绑（值 null、戳照盖，解绑同样跨设备）。
   Future<void> setDanmakuEpisodeId(String videoUid, int episodeId) =>
       _db.patchVideoPlaybackSettings(
         videoUid,
         VideoPlaybackSettingsCompanion(
           danmakuEpisodeId: Value<int?>(episodeId > 0 ? episodeId : null),
+          danmakuEpisodeAt: Value<int>(_now()),
         ),
       );
 }

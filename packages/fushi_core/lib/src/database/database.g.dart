@@ -95560,6 +95560,18 @@ class $VideoPlaybackSettingsTable extends VideoPlaybackSettings
     type: DriftSqlType.double,
     requiredDuringInsert: false,
   );
+  static const VerificationMeta _volumeAtMeta = const VerificationMeta(
+    'volumeAt',
+  );
+  @override
+  late final GeneratedColumn<int> volumeAt = GeneratedColumn<int>(
+    'volume_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
   static const VerificationMeta _speedMeta = const VerificationMeta('speed');
   @override
   late final GeneratedColumn<double> speed = GeneratedColumn<double>(
@@ -95568,6 +95580,18 @@ class $VideoPlaybackSettingsTable extends VideoPlaybackSettings
     true,
     type: DriftSqlType.double,
     requiredDuringInsert: false,
+  );
+  static const VerificationMeta _speedAtMeta = const VerificationMeta(
+    'speedAt',
+  );
+  @override
+  late final GeneratedColumn<int> speedAt = GeneratedColumn<int>(
+    'speed_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
   );
   static const VerificationMeta _orientationMeta = const VerificationMeta(
     'orientation',
@@ -95580,6 +95604,18 @@ class $VideoPlaybackSettingsTable extends VideoPlaybackSettings
     type: DriftSqlType.string,
     requiredDuringInsert: false,
   );
+  static const VerificationMeta _orientationAtMeta = const VerificationMeta(
+    'orientationAt',
+  );
+  @override
+  late final GeneratedColumn<int> orientationAt = GeneratedColumn<int>(
+    'orientation_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
   static const VerificationMeta _danmakuEpisodeIdMeta = const VerificationMeta(
     'danmakuEpisodeId',
   );
@@ -95590,6 +95626,18 @@ class $VideoPlaybackSettingsTable extends VideoPlaybackSettings
     true,
     type: DriftSqlType.int,
     requiredDuringInsert: false,
+  );
+  static const VerificationMeta _danmakuEpisodeAtMeta = const VerificationMeta(
+    'danmakuEpisodeAt',
+  );
+  @override
+  late final GeneratedColumn<int> danmakuEpisodeAt = GeneratedColumn<int>(
+    'danmaku_episode_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
   );
   static const VerificationMeta _updatedAtMeta = const VerificationMeta(
     'updatedAt',
@@ -95614,9 +95662,13 @@ class $VideoPlaybackSettingsTable extends VideoPlaybackSettings
     secondaryDelayMs,
     secondaryDelayAt,
     volume,
+    volumeAt,
     speed,
+    speedAt,
     orientation,
+    orientationAt,
     danmakuEpisodeId,
+    danmakuEpisodeAt,
     updatedAt,
   ];
   @override
@@ -95711,10 +95763,22 @@ class $VideoPlaybackSettingsTable extends VideoPlaybackSettings
         volume.isAcceptableOrUnknown(data['volume']!, _volumeMeta),
       );
     }
+    if (data.containsKey('volume_at')) {
+      context.handle(
+        _volumeAtMeta,
+        volumeAt.isAcceptableOrUnknown(data['volume_at']!, _volumeAtMeta),
+      );
+    }
     if (data.containsKey('speed')) {
       context.handle(
         _speedMeta,
         speed.isAcceptableOrUnknown(data['speed']!, _speedMeta),
+      );
+    }
+    if (data.containsKey('speed_at')) {
+      context.handle(
+        _speedAtMeta,
+        speedAt.isAcceptableOrUnknown(data['speed_at']!, _speedAtMeta),
       );
     }
     if (data.containsKey('orientation')) {
@@ -95726,12 +95790,30 @@ class $VideoPlaybackSettingsTable extends VideoPlaybackSettings
         ),
       );
     }
+    if (data.containsKey('orientation_at')) {
+      context.handle(
+        _orientationAtMeta,
+        orientationAt.isAcceptableOrUnknown(
+          data['orientation_at']!,
+          _orientationAtMeta,
+        ),
+      );
+    }
     if (data.containsKey('danmaku_episode_id')) {
       context.handle(
         _danmakuEpisodeIdMeta,
         danmakuEpisodeId.isAcceptableOrUnknown(
           data['danmaku_episode_id']!,
           _danmakuEpisodeIdMeta,
+        ),
+      );
+    }
+    if (data.containsKey('danmaku_episode_at')) {
+      context.handle(
+        _danmakuEpisodeAtMeta,
+        danmakuEpisodeAt.isAcceptableOrUnknown(
+          data['danmaku_episode_at']!,
+          _danmakuEpisodeAtMeta,
         ),
       );
     }
@@ -95795,18 +95877,34 @@ class $VideoPlaybackSettingsTable extends VideoPlaybackSettings
         DriftSqlType.double,
         data['${effectivePrefix}volume'],
       ),
+      volumeAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}volume_at'],
+      )!,
       speed: attachedDatabase.typeMapping.read(
         DriftSqlType.double,
         data['${effectivePrefix}speed'],
       ),
+      speedAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}speed_at'],
+      )!,
       orientation: attachedDatabase.typeMapping.read(
         DriftSqlType.string,
         data['${effectivePrefix}orientation'],
       ),
+      orientationAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}orientation_at'],
+      )!,
       danmakuEpisodeId: attachedDatabase.typeMapping.read(
         DriftSqlType.int,
         data['${effectivePrefix}danmaku_episode_id'],
       ),
+      danmakuEpisodeAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}danmaku_episode_at'],
+      )!,
       updatedAt: attachedDatabase.typeMapping.read(
         DriftSqlType.int,
         data['${effectivePrefix}updated_at'],
@@ -95853,14 +95951,26 @@ class VideoPlaybackSettingsRow extends DataClass
   /// 逐条记住的音量；NULL = 跟随系列 / 全局。
   final double? volume;
 
+  /// [volume] 的 LWW 戳（毫秒；设置同步逐字段比较，0 = 没有可比的修改时刻）。
+  final int volumeAt;
+
   /// 逐条记住的倍速；NULL = 跟随系列 / 全局。
   final double? speed;
+
+  /// [speed] 的 LWW 戳（毫秒）。
+  final int speedAt;
 
   /// 「记住每部作品的方向」：`landscape` / `portrait`。
   final String? orientation;
 
+  /// [orientation] 的 LWW 戳（毫秒）。
+  final int orientationAt;
+
   /// 弹幕绑定的剧集 id。
   final int? danmakuEpisodeId;
+
+  /// [danmakuEpisodeId] 的 LWW 戳（毫秒；值 NULL 且戳 > 0 = 解绑过）。
+  final int danmakuEpisodeAt;
 
   /// 最近更新时刻（毫秒）。
   final int updatedAt;
@@ -95875,9 +95985,13 @@ class VideoPlaybackSettingsRow extends DataClass
     this.secondaryDelayMs,
     required this.secondaryDelayAt,
     this.volume,
+    required this.volumeAt,
     this.speed,
+    required this.speedAt,
     this.orientation,
+    required this.orientationAt,
     this.danmakuEpisodeId,
+    required this.danmakuEpisodeAt,
     required this.updatedAt,
   });
   @override
@@ -95903,15 +96017,19 @@ class VideoPlaybackSettingsRow extends DataClass
     if (!nullToAbsent || volume != null) {
       map['volume'] = Variable<double>(volume);
     }
+    map['volume_at'] = Variable<int>(volumeAt);
     if (!nullToAbsent || speed != null) {
       map['speed'] = Variable<double>(speed);
     }
+    map['speed_at'] = Variable<int>(speedAt);
     if (!nullToAbsent || orientation != null) {
       map['orientation'] = Variable<String>(orientation);
     }
+    map['orientation_at'] = Variable<int>(orientationAt);
     if (!nullToAbsent || danmakuEpisodeId != null) {
       map['danmaku_episode_id'] = Variable<int>(danmakuEpisodeId);
     }
+    map['danmaku_episode_at'] = Variable<int>(danmakuEpisodeAt);
     map['updated_at'] = Variable<int>(updatedAt);
     return map;
   }
@@ -95938,15 +96056,19 @@ class VideoPlaybackSettingsRow extends DataClass
       volume: volume == null && nullToAbsent
           ? const Value.absent()
           : Value(volume),
+      volumeAt: Value(volumeAt),
       speed: speed == null && nullToAbsent
           ? const Value.absent()
           : Value(speed),
+      speedAt: Value(speedAt),
       orientation: orientation == null && nullToAbsent
           ? const Value.absent()
           : Value(orientation),
+      orientationAt: Value(orientationAt),
       danmakuEpisodeId: danmakuEpisodeId == null && nullToAbsent
           ? const Value.absent()
           : Value(danmakuEpisodeId),
+      danmakuEpisodeAt: Value(danmakuEpisodeAt),
       updatedAt: Value(updatedAt),
     );
   }
@@ -95971,9 +96093,13 @@ class VideoPlaybackSettingsRow extends DataClass
       secondaryDelayMs: serializer.fromJson<int?>(json['secondaryDelayMs']),
       secondaryDelayAt: serializer.fromJson<int>(json['secondaryDelayAt']),
       volume: serializer.fromJson<double?>(json['volume']),
+      volumeAt: serializer.fromJson<int>(json['volumeAt']),
       speed: serializer.fromJson<double?>(json['speed']),
+      speedAt: serializer.fromJson<int>(json['speedAt']),
       orientation: serializer.fromJson<String?>(json['orientation']),
+      orientationAt: serializer.fromJson<int>(json['orientationAt']),
       danmakuEpisodeId: serializer.fromJson<int?>(json['danmakuEpisodeId']),
+      danmakuEpisodeAt: serializer.fromJson<int>(json['danmakuEpisodeAt']),
       updatedAt: serializer.fromJson<int>(json['updatedAt']),
     );
   }
@@ -95991,9 +96117,13 @@ class VideoPlaybackSettingsRow extends DataClass
       'secondaryDelayMs': serializer.toJson<int?>(secondaryDelayMs),
       'secondaryDelayAt': serializer.toJson<int>(secondaryDelayAt),
       'volume': serializer.toJson<double?>(volume),
+      'volumeAt': serializer.toJson<int>(volumeAt),
       'speed': serializer.toJson<double?>(speed),
+      'speedAt': serializer.toJson<int>(speedAt),
       'orientation': serializer.toJson<String?>(orientation),
+      'orientationAt': serializer.toJson<int>(orientationAt),
       'danmakuEpisodeId': serializer.toJson<int?>(danmakuEpisodeId),
+      'danmakuEpisodeAt': serializer.toJson<int>(danmakuEpisodeAt),
       'updatedAt': serializer.toJson<int>(updatedAt),
     };
   }
@@ -96009,9 +96139,13 @@ class VideoPlaybackSettingsRow extends DataClass
     Value<int?> secondaryDelayMs = const Value.absent(),
     int? secondaryDelayAt,
     Value<double?> volume = const Value.absent(),
+    int? volumeAt,
     Value<double?> speed = const Value.absent(),
+    int? speedAt,
     Value<String?> orientation = const Value.absent(),
+    int? orientationAt,
     Value<int?> danmakuEpisodeId = const Value.absent(),
+    int? danmakuEpisodeAt,
     int? updatedAt,
   }) => VideoPlaybackSettingsRow(
     videoUid: videoUid ?? this.videoUid,
@@ -96028,11 +96162,15 @@ class VideoPlaybackSettingsRow extends DataClass
         : this.secondaryDelayMs,
     secondaryDelayAt: secondaryDelayAt ?? this.secondaryDelayAt,
     volume: volume.present ? volume.value : this.volume,
+    volumeAt: volumeAt ?? this.volumeAt,
     speed: speed.present ? speed.value : this.speed,
+    speedAt: speedAt ?? this.speedAt,
     orientation: orientation.present ? orientation.value : this.orientation,
+    orientationAt: orientationAt ?? this.orientationAt,
     danmakuEpisodeId: danmakuEpisodeId.present
         ? danmakuEpisodeId.value
         : this.danmakuEpisodeId,
+    danmakuEpisodeAt: danmakuEpisodeAt ?? this.danmakuEpisodeAt,
     updatedAt: updatedAt ?? this.updatedAt,
   );
   VideoPlaybackSettingsRow copyWithCompanion(
@@ -96061,13 +96199,21 @@ class VideoPlaybackSettingsRow extends DataClass
           ? data.secondaryDelayAt.value
           : this.secondaryDelayAt,
       volume: data.volume.present ? data.volume.value : this.volume,
+      volumeAt: data.volumeAt.present ? data.volumeAt.value : this.volumeAt,
       speed: data.speed.present ? data.speed.value : this.speed,
+      speedAt: data.speedAt.present ? data.speedAt.value : this.speedAt,
       orientation: data.orientation.present
           ? data.orientation.value
           : this.orientation,
+      orientationAt: data.orientationAt.present
+          ? data.orientationAt.value
+          : this.orientationAt,
       danmakuEpisodeId: data.danmakuEpisodeId.present
           ? data.danmakuEpisodeId.value
           : this.danmakuEpisodeId,
+      danmakuEpisodeAt: data.danmakuEpisodeAt.present
+          ? data.danmakuEpisodeAt.value
+          : this.danmakuEpisodeAt,
       updatedAt: data.updatedAt.present ? data.updatedAt.value : this.updatedAt,
     );
   }
@@ -96085,9 +96231,13 @@ class VideoPlaybackSettingsRow extends DataClass
           ..write('secondaryDelayMs: $secondaryDelayMs, ')
           ..write('secondaryDelayAt: $secondaryDelayAt, ')
           ..write('volume: $volume, ')
+          ..write('volumeAt: $volumeAt, ')
           ..write('speed: $speed, ')
+          ..write('speedAt: $speedAt, ')
           ..write('orientation: $orientation, ')
+          ..write('orientationAt: $orientationAt, ')
           ..write('danmakuEpisodeId: $danmakuEpisodeId, ')
+          ..write('danmakuEpisodeAt: $danmakuEpisodeAt, ')
           ..write('updatedAt: $updatedAt')
           ..write(')'))
         .toString();
@@ -96105,9 +96255,13 @@ class VideoPlaybackSettingsRow extends DataClass
     secondaryDelayMs,
     secondaryDelayAt,
     volume,
+    volumeAt,
     speed,
+    speedAt,
     orientation,
+    orientationAt,
     danmakuEpisodeId,
+    danmakuEpisodeAt,
     updatedAt,
   );
   @override
@@ -96124,9 +96278,13 @@ class VideoPlaybackSettingsRow extends DataClass
           other.secondaryDelayMs == this.secondaryDelayMs &&
           other.secondaryDelayAt == this.secondaryDelayAt &&
           other.volume == this.volume &&
+          other.volumeAt == this.volumeAt &&
           other.speed == this.speed &&
+          other.speedAt == this.speedAt &&
           other.orientation == this.orientation &&
+          other.orientationAt == this.orientationAt &&
           other.danmakuEpisodeId == this.danmakuEpisodeId &&
+          other.danmakuEpisodeAt == this.danmakuEpisodeAt &&
           other.updatedAt == this.updatedAt);
 }
 
@@ -96142,9 +96300,13 @@ class VideoPlaybackSettingsCompanion
   final Value<int?> secondaryDelayMs;
   final Value<int> secondaryDelayAt;
   final Value<double?> volume;
+  final Value<int> volumeAt;
   final Value<double?> speed;
+  final Value<int> speedAt;
   final Value<String?> orientation;
+  final Value<int> orientationAt;
   final Value<int?> danmakuEpisodeId;
+  final Value<int> danmakuEpisodeAt;
   final Value<int> updatedAt;
   final Value<int> rowid;
   const VideoPlaybackSettingsCompanion({
@@ -96158,9 +96320,13 @@ class VideoPlaybackSettingsCompanion
     this.secondaryDelayMs = const Value.absent(),
     this.secondaryDelayAt = const Value.absent(),
     this.volume = const Value.absent(),
+    this.volumeAt = const Value.absent(),
     this.speed = const Value.absent(),
+    this.speedAt = const Value.absent(),
     this.orientation = const Value.absent(),
+    this.orientationAt = const Value.absent(),
     this.danmakuEpisodeId = const Value.absent(),
+    this.danmakuEpisodeAt = const Value.absent(),
     this.updatedAt = const Value.absent(),
     this.rowid = const Value.absent(),
   });
@@ -96175,9 +96341,13 @@ class VideoPlaybackSettingsCompanion
     this.secondaryDelayMs = const Value.absent(),
     this.secondaryDelayAt = const Value.absent(),
     this.volume = const Value.absent(),
+    this.volumeAt = const Value.absent(),
     this.speed = const Value.absent(),
+    this.speedAt = const Value.absent(),
     this.orientation = const Value.absent(),
+    this.orientationAt = const Value.absent(),
     this.danmakuEpisodeId = const Value.absent(),
+    this.danmakuEpisodeAt = const Value.absent(),
     required int updatedAt,
     this.rowid = const Value.absent(),
   }) : videoUid = Value(videoUid),
@@ -96193,9 +96363,13 @@ class VideoPlaybackSettingsCompanion
     Expression<int>? secondaryDelayMs,
     Expression<int>? secondaryDelayAt,
     Expression<double>? volume,
+    Expression<int>? volumeAt,
     Expression<double>? speed,
+    Expression<int>? speedAt,
     Expression<String>? orientation,
+    Expression<int>? orientationAt,
     Expression<int>? danmakuEpisodeId,
+    Expression<int>? danmakuEpisodeAt,
     Expression<int>? updatedAt,
     Expression<int>? rowid,
   }) {
@@ -96211,9 +96385,13 @@ class VideoPlaybackSettingsCompanion
       if (secondaryDelayMs != null) 'secondary_delay_ms': secondaryDelayMs,
       if (secondaryDelayAt != null) 'secondary_delay_at': secondaryDelayAt,
       if (volume != null) 'volume': volume,
+      if (volumeAt != null) 'volume_at': volumeAt,
       if (speed != null) 'speed': speed,
+      if (speedAt != null) 'speed_at': speedAt,
       if (orientation != null) 'orientation': orientation,
+      if (orientationAt != null) 'orientation_at': orientationAt,
       if (danmakuEpisodeId != null) 'danmaku_episode_id': danmakuEpisodeId,
+      if (danmakuEpisodeAt != null) 'danmaku_episode_at': danmakuEpisodeAt,
       if (updatedAt != null) 'updated_at': updatedAt,
       if (rowid != null) 'rowid': rowid,
     });
@@ -96230,9 +96408,13 @@ class VideoPlaybackSettingsCompanion
     Value<int?>? secondaryDelayMs,
     Value<int>? secondaryDelayAt,
     Value<double?>? volume,
+    Value<int>? volumeAt,
     Value<double?>? speed,
+    Value<int>? speedAt,
     Value<String?>? orientation,
+    Value<int>? orientationAt,
     Value<int?>? danmakuEpisodeId,
+    Value<int>? danmakuEpisodeAt,
     Value<int>? updatedAt,
     Value<int>? rowid,
   }) {
@@ -96247,9 +96429,13 @@ class VideoPlaybackSettingsCompanion
       secondaryDelayMs: secondaryDelayMs ?? this.secondaryDelayMs,
       secondaryDelayAt: secondaryDelayAt ?? this.secondaryDelayAt,
       volume: volume ?? this.volume,
+      volumeAt: volumeAt ?? this.volumeAt,
       speed: speed ?? this.speed,
+      speedAt: speedAt ?? this.speedAt,
       orientation: orientation ?? this.orientation,
+      orientationAt: orientationAt ?? this.orientationAt,
       danmakuEpisodeId: danmakuEpisodeId ?? this.danmakuEpisodeId,
+      danmakuEpisodeAt: danmakuEpisodeAt ?? this.danmakuEpisodeAt,
       updatedAt: updatedAt ?? this.updatedAt,
       rowid: rowid ?? this.rowid,
     );
@@ -96288,14 +96474,26 @@ class VideoPlaybackSettingsCompanion
     if (volume.present) {
       map['volume'] = Variable<double>(volume.value);
     }
+    if (volumeAt.present) {
+      map['volume_at'] = Variable<int>(volumeAt.value);
+    }
     if (speed.present) {
       map['speed'] = Variable<double>(speed.value);
+    }
+    if (speedAt.present) {
+      map['speed_at'] = Variable<int>(speedAt.value);
     }
     if (orientation.present) {
       map['orientation'] = Variable<String>(orientation.value);
     }
+    if (orientationAt.present) {
+      map['orientation_at'] = Variable<int>(orientationAt.value);
+    }
     if (danmakuEpisodeId.present) {
       map['danmaku_episode_id'] = Variable<int>(danmakuEpisodeId.value);
+    }
+    if (danmakuEpisodeAt.present) {
+      map['danmaku_episode_at'] = Variable<int>(danmakuEpisodeAt.value);
     }
     if (updatedAt.present) {
       map['updated_at'] = Variable<int>(updatedAt.value);
@@ -96319,9 +96517,13 @@ class VideoPlaybackSettingsCompanion
           ..write('secondaryDelayMs: $secondaryDelayMs, ')
           ..write('secondaryDelayAt: $secondaryDelayAt, ')
           ..write('volume: $volume, ')
+          ..write('volumeAt: $volumeAt, ')
           ..write('speed: $speed, ')
+          ..write('speedAt: $speedAt, ')
           ..write('orientation: $orientation, ')
+          ..write('orientationAt: $orientationAt, ')
           ..write('danmakuEpisodeId: $danmakuEpisodeId, ')
+          ..write('danmakuEpisodeAt: $danmakuEpisodeAt, ')
           ..write('updatedAt: $updatedAt, ')
           ..write('rowid: $rowid')
           ..write(')'))
@@ -96363,6 +96565,18 @@ class $VideoCollectionPlaybackSettingsTable
     type: DriftSqlType.double,
     requiredDuringInsert: false,
   );
+  static const VerificationMeta _volumeAtMeta = const VerificationMeta(
+    'volumeAt',
+  );
+  @override
+  late final GeneratedColumn<int> volumeAt = GeneratedColumn<int>(
+    'volume_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
   static const VerificationMeta _speedMeta = const VerificationMeta('speed');
   @override
   late final GeneratedColumn<double> speed = GeneratedColumn<double>(
@@ -96371,6 +96585,18 @@ class $VideoCollectionPlaybackSettingsTable
     true,
     type: DriftSqlType.double,
     requiredDuringInsert: false,
+  );
+  static const VerificationMeta _speedAtMeta = const VerificationMeta(
+    'speedAt',
+  );
+  @override
+  late final GeneratedColumn<int> speedAt = GeneratedColumn<int>(
+    'speed_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
   );
   static const VerificationMeta _updatedAtMeta = const VerificationMeta(
     'updatedAt',
@@ -96387,7 +96613,9 @@ class $VideoCollectionPlaybackSettingsTable
   List<GeneratedColumn> get $columns => [
     collectionId,
     volume,
+    volumeAt,
     speed,
+    speedAt,
     updatedAt,
   ];
   @override
@@ -96417,10 +96645,22 @@ class $VideoCollectionPlaybackSettingsTable
         volume.isAcceptableOrUnknown(data['volume']!, _volumeMeta),
       );
     }
+    if (data.containsKey('volume_at')) {
+      context.handle(
+        _volumeAtMeta,
+        volumeAt.isAcceptableOrUnknown(data['volume_at']!, _volumeAtMeta),
+      );
+    }
     if (data.containsKey('speed')) {
       context.handle(
         _speedMeta,
         speed.isAcceptableOrUnknown(data['speed']!, _speedMeta),
+      );
+    }
+    if (data.containsKey('speed_at')) {
+      context.handle(
+        _speedAtMeta,
+        speedAt.isAcceptableOrUnknown(data['speed_at']!, _speedAtMeta),
       );
     }
     if (data.containsKey('updated_at')) {
@@ -96451,10 +96691,18 @@ class $VideoCollectionPlaybackSettingsTable
         DriftSqlType.double,
         data['${effectivePrefix}volume'],
       ),
+      volumeAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}volume_at'],
+      )!,
       speed: attachedDatabase.typeMapping.read(
         DriftSqlType.double,
         data['${effectivePrefix}speed'],
       ),
+      speedAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}speed_at'],
+      )!,
       updatedAt: attachedDatabase.typeMapping.read(
         DriftSqlType.int,
         data['${effectivePrefix}updated_at'],
@@ -96476,15 +96724,23 @@ class VideoCollectionPlaybackSettingsRow extends DataClass
   /// 系列音量；NULL = 跟随全局。
   final double? volume;
 
+  /// [volume] 的 LWW 戳（毫秒；设置同步逐字段比较，0 = 没有可比的修改时刻）。
+  final int volumeAt;
+
   /// 系列倍速；NULL = 跟随全局。
   final double? speed;
+
+  /// [speed] 的 LWW 戳（毫秒）。
+  final int speedAt;
 
   /// 最近更新时刻（毫秒）。
   final int updatedAt;
   const VideoCollectionPlaybackSettingsRow({
     required this.collectionId,
     this.volume,
+    required this.volumeAt,
     this.speed,
+    required this.speedAt,
     required this.updatedAt,
   });
   @override
@@ -96494,9 +96750,11 @@ class VideoCollectionPlaybackSettingsRow extends DataClass
     if (!nullToAbsent || volume != null) {
       map['volume'] = Variable<double>(volume);
     }
+    map['volume_at'] = Variable<int>(volumeAt);
     if (!nullToAbsent || speed != null) {
       map['speed'] = Variable<double>(speed);
     }
+    map['speed_at'] = Variable<int>(speedAt);
     map['updated_at'] = Variable<int>(updatedAt);
     return map;
   }
@@ -96507,9 +96765,11 @@ class VideoCollectionPlaybackSettingsRow extends DataClass
       volume: volume == null && nullToAbsent
           ? const Value.absent()
           : Value(volume),
+      volumeAt: Value(volumeAt),
       speed: speed == null && nullToAbsent
           ? const Value.absent()
           : Value(speed),
+      speedAt: Value(speedAt),
       updatedAt: Value(updatedAt),
     );
   }
@@ -96522,7 +96782,9 @@ class VideoCollectionPlaybackSettingsRow extends DataClass
     return VideoCollectionPlaybackSettingsRow(
       collectionId: serializer.fromJson<int>(json['collectionId']),
       volume: serializer.fromJson<double?>(json['volume']),
+      volumeAt: serializer.fromJson<int>(json['volumeAt']),
       speed: serializer.fromJson<double?>(json['speed']),
+      speedAt: serializer.fromJson<int>(json['speedAt']),
       updatedAt: serializer.fromJson<int>(json['updatedAt']),
     );
   }
@@ -96532,7 +96794,9 @@ class VideoCollectionPlaybackSettingsRow extends DataClass
     return <String, dynamic>{
       'collectionId': serializer.toJson<int>(collectionId),
       'volume': serializer.toJson<double?>(volume),
+      'volumeAt': serializer.toJson<int>(volumeAt),
       'speed': serializer.toJson<double?>(speed),
+      'speedAt': serializer.toJson<int>(speedAt),
       'updatedAt': serializer.toJson<int>(updatedAt),
     };
   }
@@ -96540,12 +96804,16 @@ class VideoCollectionPlaybackSettingsRow extends DataClass
   VideoCollectionPlaybackSettingsRow copyWith({
     int? collectionId,
     Value<double?> volume = const Value.absent(),
+    int? volumeAt,
     Value<double?> speed = const Value.absent(),
+    int? speedAt,
     int? updatedAt,
   }) => VideoCollectionPlaybackSettingsRow(
     collectionId: collectionId ?? this.collectionId,
     volume: volume.present ? volume.value : this.volume,
+    volumeAt: volumeAt ?? this.volumeAt,
     speed: speed.present ? speed.value : this.speed,
+    speedAt: speedAt ?? this.speedAt,
     updatedAt: updatedAt ?? this.updatedAt,
   );
   VideoCollectionPlaybackSettingsRow copyWithCompanion(
@@ -96556,7 +96824,9 @@ class VideoCollectionPlaybackSettingsRow extends DataClass
           ? data.collectionId.value
           : this.collectionId,
       volume: data.volume.present ? data.volume.value : this.volume,
+      volumeAt: data.volumeAt.present ? data.volumeAt.value : this.volumeAt,
       speed: data.speed.present ? data.speed.value : this.speed,
+      speedAt: data.speedAt.present ? data.speedAt.value : this.speedAt,
       updatedAt: data.updatedAt.present ? data.updatedAt.value : this.updatedAt,
     );
   }
@@ -96566,21 +96836,26 @@ class VideoCollectionPlaybackSettingsRow extends DataClass
     return (StringBuffer('VideoCollectionPlaybackSettingsRow(')
           ..write('collectionId: $collectionId, ')
           ..write('volume: $volume, ')
+          ..write('volumeAt: $volumeAt, ')
           ..write('speed: $speed, ')
+          ..write('speedAt: $speedAt, ')
           ..write('updatedAt: $updatedAt')
           ..write(')'))
         .toString();
   }
 
   @override
-  int get hashCode => Object.hash(collectionId, volume, speed, updatedAt);
+  int get hashCode =>
+      Object.hash(collectionId, volume, volumeAt, speed, speedAt, updatedAt);
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
       (other is VideoCollectionPlaybackSettingsRow &&
           other.collectionId == this.collectionId &&
           other.volume == this.volume &&
+          other.volumeAt == this.volumeAt &&
           other.speed == this.speed &&
+          other.speedAt == this.speedAt &&
           other.updatedAt == this.updatedAt);
 }
 
@@ -96588,30 +96863,40 @@ class VideoCollectionPlaybackSettingsCompanion
     extends UpdateCompanion<VideoCollectionPlaybackSettingsRow> {
   final Value<int> collectionId;
   final Value<double?> volume;
+  final Value<int> volumeAt;
   final Value<double?> speed;
+  final Value<int> speedAt;
   final Value<int> updatedAt;
   const VideoCollectionPlaybackSettingsCompanion({
     this.collectionId = const Value.absent(),
     this.volume = const Value.absent(),
+    this.volumeAt = const Value.absent(),
     this.speed = const Value.absent(),
+    this.speedAt = const Value.absent(),
     this.updatedAt = const Value.absent(),
   });
   VideoCollectionPlaybackSettingsCompanion.insert({
     this.collectionId = const Value.absent(),
     this.volume = const Value.absent(),
+    this.volumeAt = const Value.absent(),
     this.speed = const Value.absent(),
+    this.speedAt = const Value.absent(),
     required int updatedAt,
   }) : updatedAt = Value(updatedAt);
   static Insertable<VideoCollectionPlaybackSettingsRow> custom({
     Expression<int>? collectionId,
     Expression<double>? volume,
+    Expression<int>? volumeAt,
     Expression<double>? speed,
+    Expression<int>? speedAt,
     Expression<int>? updatedAt,
   }) {
     return RawValuesInsertable({
       if (collectionId != null) 'collection_id': collectionId,
       if (volume != null) 'volume': volume,
+      if (volumeAt != null) 'volume_at': volumeAt,
       if (speed != null) 'speed': speed,
+      if (speedAt != null) 'speed_at': speedAt,
       if (updatedAt != null) 'updated_at': updatedAt,
     });
   }
@@ -96619,13 +96904,17 @@ class VideoCollectionPlaybackSettingsCompanion
   VideoCollectionPlaybackSettingsCompanion copyWith({
     Value<int>? collectionId,
     Value<double?>? volume,
+    Value<int>? volumeAt,
     Value<double?>? speed,
+    Value<int>? speedAt,
     Value<int>? updatedAt,
   }) {
     return VideoCollectionPlaybackSettingsCompanion(
       collectionId: collectionId ?? this.collectionId,
       volume: volume ?? this.volume,
+      volumeAt: volumeAt ?? this.volumeAt,
       speed: speed ?? this.speed,
+      speedAt: speedAt ?? this.speedAt,
       updatedAt: updatedAt ?? this.updatedAt,
     );
   }
@@ -96639,8 +96928,14 @@ class VideoCollectionPlaybackSettingsCompanion
     if (volume.present) {
       map['volume'] = Variable<double>(volume.value);
     }
+    if (volumeAt.present) {
+      map['volume_at'] = Variable<int>(volumeAt.value);
+    }
     if (speed.present) {
       map['speed'] = Variable<double>(speed.value);
+    }
+    if (speedAt.present) {
+      map['speed_at'] = Variable<int>(speedAt.value);
     }
     if (updatedAt.present) {
       map['updated_at'] = Variable<int>(updatedAt.value);
@@ -96653,7 +96948,9 @@ class VideoCollectionPlaybackSettingsCompanion
     return (StringBuffer('VideoCollectionPlaybackSettingsCompanion(')
           ..write('collectionId: $collectionId, ')
           ..write('volume: $volume, ')
+          ..write('volumeAt: $volumeAt, ')
           ..write('speed: $speed, ')
+          ..write('speedAt: $speedAt, ')
           ..write('updatedAt: $updatedAt')
           ..write(')'))
         .toString();
@@ -161057,9 +161354,13 @@ typedef $$VideoPlaybackSettingsTableCreateCompanionBuilder =
       Value<int?> secondaryDelayMs,
       Value<int> secondaryDelayAt,
       Value<double?> volume,
+      Value<int> volumeAt,
       Value<double?> speed,
+      Value<int> speedAt,
       Value<String?> orientation,
+      Value<int> orientationAt,
       Value<int?> danmakuEpisodeId,
+      Value<int> danmakuEpisodeAt,
       required int updatedAt,
       Value<int> rowid,
     });
@@ -161075,9 +161376,13 @@ typedef $$VideoPlaybackSettingsTableUpdateCompanionBuilder =
       Value<int?> secondaryDelayMs,
       Value<int> secondaryDelayAt,
       Value<double?> volume,
+      Value<int> volumeAt,
       Value<double?> speed,
+      Value<int> speedAt,
       Value<String?> orientation,
+      Value<int> orientationAt,
       Value<int?> danmakuEpisodeId,
+      Value<int> danmakuEpisodeAt,
       Value<int> updatedAt,
       Value<int> rowid,
     });
@@ -161141,8 +161446,18 @@ class $$VideoPlaybackSettingsTableFilterComposer
     builder: (column) => ColumnFilters(column),
   );
 
+  ColumnFilters<int> get volumeAt => $composableBuilder(
+    column: $table.volumeAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
   ColumnFilters<double> get speed => $composableBuilder(
     column: $table.speed,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get speedAt => $composableBuilder(
+    column: $table.speedAt,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -161151,8 +161466,18 @@ class $$VideoPlaybackSettingsTableFilterComposer
     builder: (column) => ColumnFilters(column),
   );
 
+  ColumnFilters<int> get orientationAt => $composableBuilder(
+    column: $table.orientationAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
   ColumnFilters<int> get danmakuEpisodeId => $composableBuilder(
     column: $table.danmakuEpisodeId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get danmakuEpisodeAt => $composableBuilder(
+    column: $table.danmakuEpisodeAt,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -161221,8 +161546,18 @@ class $$VideoPlaybackSettingsTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<int> get volumeAt => $composableBuilder(
+    column: $table.volumeAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   ColumnOrderings<double> get speed => $composableBuilder(
     column: $table.speed,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get speedAt => $composableBuilder(
+    column: $table.speedAt,
     builder: (column) => ColumnOrderings(column),
   );
 
@@ -161231,8 +161566,18 @@ class $$VideoPlaybackSettingsTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<int> get orientationAt => $composableBuilder(
+    column: $table.orientationAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   ColumnOrderings<int> get danmakuEpisodeId => $composableBuilder(
     column: $table.danmakuEpisodeId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get danmakuEpisodeAt => $composableBuilder(
+    column: $table.danmakuEpisodeAt,
     builder: (column) => ColumnOrderings(column),
   );
 
@@ -161293,16 +161638,32 @@ class $$VideoPlaybackSettingsTableAnnotationComposer
   GeneratedColumn<double> get volume =>
       $composableBuilder(column: $table.volume, builder: (column) => column);
 
+  GeneratedColumn<int> get volumeAt =>
+      $composableBuilder(column: $table.volumeAt, builder: (column) => column);
+
   GeneratedColumn<double> get speed =>
       $composableBuilder(column: $table.speed, builder: (column) => column);
+
+  GeneratedColumn<int> get speedAt =>
+      $composableBuilder(column: $table.speedAt, builder: (column) => column);
 
   GeneratedColumn<String> get orientation => $composableBuilder(
     column: $table.orientation,
     builder: (column) => column,
   );
 
+  GeneratedColumn<int> get orientationAt => $composableBuilder(
+    column: $table.orientationAt,
+    builder: (column) => column,
+  );
+
   GeneratedColumn<int> get danmakuEpisodeId => $composableBuilder(
     column: $table.danmakuEpisodeId,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get danmakuEpisodeAt => $composableBuilder(
+    column: $table.danmakuEpisodeAt,
     builder: (column) => column,
   );
 
@@ -161366,9 +161727,13 @@ class $$VideoPlaybackSettingsTableTableManager
                 Value<int?> secondaryDelayMs = const Value.absent(),
                 Value<int> secondaryDelayAt = const Value.absent(),
                 Value<double?> volume = const Value.absent(),
+                Value<int> volumeAt = const Value.absent(),
                 Value<double?> speed = const Value.absent(),
+                Value<int> speedAt = const Value.absent(),
                 Value<String?> orientation = const Value.absent(),
+                Value<int> orientationAt = const Value.absent(),
                 Value<int?> danmakuEpisodeId = const Value.absent(),
+                Value<int> danmakuEpisodeAt = const Value.absent(),
                 Value<int> updatedAt = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
               }) => VideoPlaybackSettingsCompanion(
@@ -161382,9 +161747,13 @@ class $$VideoPlaybackSettingsTableTableManager
                 secondaryDelayMs: secondaryDelayMs,
                 secondaryDelayAt: secondaryDelayAt,
                 volume: volume,
+                volumeAt: volumeAt,
                 speed: speed,
+                speedAt: speedAt,
                 orientation: orientation,
+                orientationAt: orientationAt,
                 danmakuEpisodeId: danmakuEpisodeId,
+                danmakuEpisodeAt: danmakuEpisodeAt,
                 updatedAt: updatedAt,
                 rowid: rowid,
               ),
@@ -161400,9 +161769,13 @@ class $$VideoPlaybackSettingsTableTableManager
                 Value<int?> secondaryDelayMs = const Value.absent(),
                 Value<int> secondaryDelayAt = const Value.absent(),
                 Value<double?> volume = const Value.absent(),
+                Value<int> volumeAt = const Value.absent(),
                 Value<double?> speed = const Value.absent(),
+                Value<int> speedAt = const Value.absent(),
                 Value<String?> orientation = const Value.absent(),
+                Value<int> orientationAt = const Value.absent(),
                 Value<int?> danmakuEpisodeId = const Value.absent(),
+                Value<int> danmakuEpisodeAt = const Value.absent(),
                 required int updatedAt,
                 Value<int> rowid = const Value.absent(),
               }) => VideoPlaybackSettingsCompanion.insert(
@@ -161416,9 +161789,13 @@ class $$VideoPlaybackSettingsTableTableManager
                 secondaryDelayMs: secondaryDelayMs,
                 secondaryDelayAt: secondaryDelayAt,
                 volume: volume,
+                volumeAt: volumeAt,
                 speed: speed,
+                speedAt: speedAt,
                 orientation: orientation,
+                orientationAt: orientationAt,
                 danmakuEpisodeId: danmakuEpisodeId,
+                danmakuEpisodeAt: danmakuEpisodeAt,
                 updatedAt: updatedAt,
                 rowid: rowid,
               ),
@@ -161455,14 +161832,18 @@ typedef $$VideoCollectionPlaybackSettingsTableCreateCompanionBuilder =
     VideoCollectionPlaybackSettingsCompanion Function({
       Value<int> collectionId,
       Value<double?> volume,
+      Value<int> volumeAt,
       Value<double?> speed,
+      Value<int> speedAt,
       required int updatedAt,
     });
 typedef $$VideoCollectionPlaybackSettingsTableUpdateCompanionBuilder =
     VideoCollectionPlaybackSettingsCompanion Function({
       Value<int> collectionId,
       Value<double?> volume,
+      Value<int> volumeAt,
       Value<double?> speed,
+      Value<int> speedAt,
       Value<int> updatedAt,
     });
 
@@ -161514,8 +161895,18 @@ class $$VideoCollectionPlaybackSettingsTableFilterComposer
     builder: (column) => ColumnFilters(column),
   );
 
+  ColumnFilters<int> get volumeAt => $composableBuilder(
+    column: $table.volumeAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
   ColumnFilters<double> get speed => $composableBuilder(
     column: $table.speed,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get speedAt => $composableBuilder(
+    column: $table.speedAt,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -161562,8 +161953,18 @@ class $$VideoCollectionPlaybackSettingsTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<int> get volumeAt => $composableBuilder(
+    column: $table.volumeAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   ColumnOrderings<double> get speed => $composableBuilder(
     column: $table.speed,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get speedAt => $composableBuilder(
+    column: $table.speedAt,
     builder: (column) => ColumnOrderings(column),
   );
 
@@ -161608,8 +162009,14 @@ class $$VideoCollectionPlaybackSettingsTableAnnotationComposer
   GeneratedColumn<double> get volume =>
       $composableBuilder(column: $table.volume, builder: (column) => column);
 
+  GeneratedColumn<int> get volumeAt =>
+      $composableBuilder(column: $table.volumeAt, builder: (column) => column);
+
   GeneratedColumn<double> get speed =>
       $composableBuilder(column: $table.speed, builder: (column) => column);
+
+  GeneratedColumn<int> get speedAt =>
+      $composableBuilder(column: $table.speedAt, builder: (column) => column);
 
   GeneratedColumn<int> get updatedAt =>
       $composableBuilder(column: $table.updatedAt, builder: (column) => column);
@@ -161682,24 +162089,32 @@ class $$VideoCollectionPlaybackSettingsTableTableManager
               ({
                 Value<int> collectionId = const Value.absent(),
                 Value<double?> volume = const Value.absent(),
+                Value<int> volumeAt = const Value.absent(),
                 Value<double?> speed = const Value.absent(),
+                Value<int> speedAt = const Value.absent(),
                 Value<int> updatedAt = const Value.absent(),
               }) => VideoCollectionPlaybackSettingsCompanion(
                 collectionId: collectionId,
                 volume: volume,
+                volumeAt: volumeAt,
                 speed: speed,
+                speedAt: speedAt,
                 updatedAt: updatedAt,
               ),
           createCompanionCallback:
               ({
                 Value<int> collectionId = const Value.absent(),
                 Value<double?> volume = const Value.absent(),
+                Value<int> volumeAt = const Value.absent(),
                 Value<double?> speed = const Value.absent(),
+                Value<int> speedAt = const Value.absent(),
                 required int updatedAt,
               }) => VideoCollectionPlaybackSettingsCompanion.insert(
                 collectionId: collectionId,
                 volume: volume,
+                volumeAt: volumeAt,
                 speed: speed,
+                speedAt: speedAt,
                 updatedAt: updatedAt,
               ),
           withReferenceMapper: (p0) => p0

@@ -147,6 +147,11 @@ void main() {
       "SELECT * FROM video_playback_settings WHERE video_uid = 'v-win-local'",
     );
     expect(local['volume'], 0.65, reason: '快照里的 0.3 不覆盖当前 Profile');
+    expect(
+      local['volume_at'],
+      1764000390000,
+      reason: '活值的修改时刻搬成字段戳（设置同步的 LWW 依据，BUG-5780），不拿迁移时刻冒充',
+    );
     expect(local['speed'], 1.5);
     expect(local['orientation'], 'portrait');
 
@@ -236,6 +241,7 @@ void main() {
       'SELECT * FROM video_collection_playback_settings WHERE collection_id = 1',
     );
     expect(c['volume'], 0.8);
+    expect(c['volume_at'], 1764000390000);
     expect(c['speed'], 1.25);
   });
 
@@ -273,11 +279,13 @@ void main() {
     expect(live['match_start'], 120);
     expect(live['offset_ms'], 2500);
     expect(live['audio_key'], 'tts-audio-key-1');
+    expect(live['updated_at'], 1764000390000, reason: '活值的修改时刻原样带过来');
     final Map<String, Object?> other = one(
       "SELECT * FROM tts_resume_points WHERE book_key = 'b-other'",
     );
     expect(other['section'], 2);
     expect(other['audio_key'], 'k2');
+    expect(other['updated_at'], 0, reason: '快照来的没有修改时刻，记 0：不在设置同步里压过别处真改过的值');
   });
 
   test('番剧日历缓存 / 更新检查时刻 / 跨页配对 / galgame 两族', () {

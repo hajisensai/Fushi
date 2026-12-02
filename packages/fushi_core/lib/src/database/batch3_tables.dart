@@ -485,14 +485,26 @@ class VideoPlaybackSettings extends Table {
   /// 逐条记住的音量；NULL = 跟随系列 / 全局。
   RealColumn get volume => real().nullable()();
 
+  /// [volume] 的 LWW 戳（毫秒；设置同步逐字段比较，0 = 没有可比的修改时刻）。
+  IntColumn get volumeAt => integer().withDefault(const Constant(0))();
+
   /// 逐条记住的倍速；NULL = 跟随系列 / 全局。
   RealColumn get speed => real().nullable()();
+
+  /// [speed] 的 LWW 戳（毫秒）。
+  IntColumn get speedAt => integer().withDefault(const Constant(0))();
 
   /// 「记住每部作品的方向」：`landscape` / `portrait`。
   TextColumn get orientation => text().nullable()();
 
+  /// [orientation] 的 LWW 戳（毫秒）。
+  IntColumn get orientationAt => integer().withDefault(const Constant(0))();
+
   /// 弹幕绑定的剧集 id。
   IntColumn get danmakuEpisodeId => integer().nullable()();
+
+  /// [danmakuEpisodeId] 的 LWW 戳（毫秒；值 NULL 且戳 > 0 = 解绑过）。
+  IntColumn get danmakuEpisodeAt => integer().withDefault(const Constant(0))();
 
   /// 最近更新时刻（毫秒）。
   IntColumn get updatedAt => integer()();
@@ -518,8 +530,14 @@ class VideoCollectionPlaybackSettings extends Table {
   /// 系列音量；NULL = 跟随全局。
   RealColumn get volume => real().nullable()();
 
+  /// [volume] 的 LWW 戳（毫秒；设置同步逐字段比较，0 = 没有可比的修改时刻）。
+  IntColumn get volumeAt => integer().withDefault(const Constant(0))();
+
   /// 系列倍速；NULL = 跟随全局。
   RealColumn get speed => real().nullable()();
+
+  /// [speed] 的 LWW 戳（毫秒）。
+  IntColumn get speedAt => integer().withDefault(const Constant(0))();
 
   /// 最近更新时刻（毫秒）。
   IntColumn get updatedAt => integer()();

@@ -31,43 +31,120 @@ import '../../database.dart';
 import '../../pref_codec.dart';
 import 'segment.dart';
 
+/// F5b 搬走的键族搬表后的跨设备去向。
+enum F5bStateSync {
+  /// 经设置同步跨设备流动（v182 是 `PrefPolicy.profile` 的可同步键，搬表后不收窄）：
+  /// 字段带 LWW 戳，载荷是设置快照里的状态段（`state_sync.dart` 的 [kStateSyncFields]）。
+  settingsSync,
+
+  /// 留在本机，理由写在 [kF5bStateFamilies] 的登记处。
+  deviceLocal,
+}
+
 /// F5b 搬走的一个键族。
 final class F5bStateFamily {
-  const F5bStateFamily(this.prefix, this.table);
+  const F5bStateFamily(this.prefix, this.table, this.sync);
 
   /// 键前缀（`airing_calendar_` 族在 v182 只有一个键 `airing_calendar_cache`）。
   final String prefix;
 
   /// 取代它的表。
   final String table;
+
+  /// 搬表后的跨设备去向（守卫核对：同步族的表恰好就是同步登记表里的表）。
+  final F5bStateSync sync;
 }
 
 /// F5b 搬走的全部键族（唯一登记；退役名单从这里派生）。
 ///
 /// 每个前缀都覆盖它的 `_at_` 戳孪生键与 `_collection_` 系列变体（同前缀开头）。
+///
+/// [F5bStateFamily.sync]：v182 里随设置同步跨设备的族搬表后照样经设置同步流动（拍板台
+/// `design-b3-f5b-backup-sync`「不收窄跨设备可达性」）。留在本机的各有理由：
+/// - `airing_calendar_`：可重算的网络缓存，v182 就不同步（`PrefPolicy.unscoped`）；
+/// - `gal_*`：v182 `profileUnsynced`，键是本机 exe 路径；
+/// - `updates_last_check_`：判的是本机 `update_feed_entries`（设备本地表）拉没拉过。同步
+///   它会让另一台设备以为「刚查过」而跳过拉取、自己的更新流却是空的，两者必须同去向
+///   （备份规则同理，`table_rules.part.dart` 把两张表一起留本机）；
+/// - `spread_match:`：EPUB 跨页配对的分析缓存，哪台设备打开书都会重算，v182 设置同步也
+///   一律剥掉（`alwaysStripped`）。
 const List<F5bStateFamily> kF5bStateFamilies = <F5bStateFamily>[
-  F5bStateFamily('video_remote_delay_', 'video_playback_settings'),
-  F5bStateFamily('video_remote_audio_track_', 'video_playback_settings'),
-  F5bStateFamily('video_remote_secondary_subtitle_', 'video_playback_settings'),
-  F5bStateFamily('video_remote_secondary_delay_', 'video_playback_settings'),
+  F5bStateFamily(
+    'video_remote_delay_',
+    'video_playback_settings',
+    F5bStateSync.settingsSync,
+  ),
+  F5bStateFamily(
+    'video_remote_audio_track_',
+    'video_playback_settings',
+    F5bStateSync.settingsSync,
+  ),
+  F5bStateFamily(
+    'video_remote_secondary_subtitle_',
+    'video_playback_settings',
+    F5bStateSync.settingsSync,
+  ),
+  F5bStateFamily(
+    'video_remote_secondary_delay_',
+    'video_playback_settings',
+    F5bStateSync.settingsSync,
+  ),
   F5bStateFamily(
     'video_volume_',
     'video_playback_settings / video_collection_playback_settings',
+    F5bStateSync.settingsSync,
   ),
   F5bStateFamily(
     'video_speed_',
     'video_playback_settings / video_collection_playback_settings',
+    F5bStateSync.settingsSync,
   ),
-  F5bStateFamily('video_orientation::', 'video_playback_settings'),
-  F5bStateFamily('video_danmaku_episode/', 'video_playback_settings'),
-  F5bStateFamily('video_watch_coverage_', 'media_play_coverage'),
-  F5bStateFamily('music_lyric_coverage_', 'media_play_coverage'),
-  F5bStateFamily('tts_resume_', 'tts_resume_points'),
-  F5bStateFamily('airing_calendar_', 'airing_calendar_cache'),
-  F5bStateFamily('updates_last_check_', 'update_feed_checks'),
-  F5bStateFamily('spread_match:', 'epub_spread_cache'),
-  F5bStateFamily('gal_capture_memory::', 'galgame_capture_memories'),
-  F5bStateFamily('gal_lookup_surface_v1::', 'galgame_lookup_surfaces'),
+  F5bStateFamily(
+    'video_orientation::',
+    'video_playback_settings',
+    F5bStateSync.settingsSync,
+  ),
+  F5bStateFamily(
+    'video_danmaku_episode/',
+    'video_playback_settings',
+    F5bStateSync.settingsSync,
+  ),
+  F5bStateFamily(
+    'video_watch_coverage_',
+    'media_play_coverage',
+    F5bStateSync.settingsSync,
+  ),
+  F5bStateFamily(
+    'music_lyric_coverage_',
+    'media_play_coverage',
+    F5bStateSync.settingsSync,
+  ),
+  F5bStateFamily('tts_resume_', 'tts_resume_points', F5bStateSync.settingsSync),
+  F5bStateFamily(
+    'airing_calendar_',
+    'airing_calendar_cache',
+    F5bStateSync.deviceLocal,
+  ),
+  F5bStateFamily(
+    'updates_last_check_',
+    'update_feed_checks',
+    F5bStateSync.deviceLocal,
+  ),
+  F5bStateFamily(
+    'spread_match:',
+    'epub_spread_cache',
+    F5bStateSync.deviceLocal,
+  ),
+  F5bStateFamily(
+    'gal_capture_memory::',
+    'galgame_capture_memories',
+    F5bStateSync.deviceLocal,
+  ),
+  F5bStateFamily(
+    'gal_lookup_surface_v1::',
+    'galgame_lookup_surfaces',
+    F5bStateSync.deviceLocal,
+  ),
 ];
 
 /// 一条偏好来源（活值或某个 Profile 的快照）。
@@ -77,7 +154,16 @@ final class _Source {
   /// null = `preferences`（活值）。
   final int? profileId;
   final Map<String, String> values = <String, String>{};
+
+  /// 活值各键的 `preferences.updated_at`（快照没有修改时刻，全按 0）。搬进新表后作那个
+  /// 字段的 LWW 戳：设置同步按它逐字段比较，不能拿迁移时刻冒充修改时刻。
+  final Map<String, int> stamps = <String, int>{};
+
+  int stampOf(String key) => stamps[key] ?? 0;
 }
+
+/// 一个值连同它的 LWW 戳（不带戳的偏好值搬进有戳的列时用）。
+typedef _Valued<T> = ({T value, int at});
 
 /// 带戳字段的一份读数：[present] = 值键或戳键至少有一个（「设过 / 清过」）。
 final class _Stamped<T> {
@@ -93,15 +179,15 @@ final class _VideoDraft {
   _Stamped<String>? audioTrack;
   _Stamped<String>? secondarySubtitle;
   _Stamped<int>? secondaryDelay;
-  double? volume;
-  double? speed;
-  String? orientation;
-  int? danmaku;
+  _Valued<double>? volume;
+  _Valued<double>? speed;
+  _Valued<String>? orientation;
+  _Valued<int>? danmaku;
 }
 
 final class _CollectionDraft {
-  double? volume;
-  double? speed;
+  _Valued<double>? volume;
+  _Valued<double>? speed;
 }
 
 /// 段内的解码失败计数。
@@ -128,7 +214,10 @@ Future<void> runF5bState(V183SegmentContext ctx) async {
   final int? activeProfile = await _activeProfileId(db);
   final _Source live = _Source(null);
   for (final F5bStateFamily f in kF5bStateFamilies) {
-    live.values.addAll(await db.getPrefsByPrefix(f.prefix));
+    for (final PreferenceRow row in await db.getPrefRowsByPrefix(f.prefix)) {
+      live.values[row.key] = row.value;
+      live.stamps[row.key] = row.updatedAt < 0 ? 0 : row.updatedAt;
+    }
   }
   final Map<int, _Source> snapshots = <int, _Source>{};
   for (final QueryRow row
@@ -162,9 +251,10 @@ Future<void> runF5bState(V183SegmentContext ctx) async {
       <Map<String, _VideoDraft>>[];
   final List<Map<int, _CollectionDraft>> collectionBySource =
       <Map<int, _CollectionDraft>>[];
-  final List<Map<(String, String), String>> coverageBySource =
-      <Map<(String, String), String>>[];
-  final List<Map<String, _TtsPoint>> ttsBySource = <Map<String, _TtsPoint>>[];
+  final List<Map<(String, String), _Valued<String>>> coverageBySource =
+      <Map<(String, String), _Valued<String>>>[];
+  final List<Map<String, _Valued<_TtsPoint>>> ttsBySource =
+      <Map<String, _Valued<_TtsPoint>>>[];
   final List<_AiringRow?> airingBySource = <_AiringRow?>[];
   final List<Map<String, int>> updatesBySource = <Map<String, int>>[];
   final List<Map<String, String>> spreadBySource = <Map<String, String>>[];
@@ -219,6 +309,10 @@ Future<void> runF5bState(V183SegmentContext ctx) async {
     final _Stamped<String>? audio = stamped((d) => d.audioTrack);
     final _Stamped<String>? secondary = stamped((d) => d.secondarySubtitle);
     final _Stamped<int>? secondaryDelay = stamped((d) => d.secondaryDelay);
+    final _Valued<double>? volume = plain((d) => d.volume);
+    final _Valued<double>? speed = plain((d) => d.speed);
+    final _Valued<String>? orientation = plain((d) => d.orientation);
+    final _Valued<int>? danmaku = plain((d) => d.danmaku);
     await db
         .into(db.videoPlaybackSettings)
         .insert(
@@ -232,10 +326,14 @@ Future<void> runF5bState(V183SegmentContext ctx) async {
             secondarySubtitleAt: Value<int>(secondary?.at ?? 0),
             secondaryDelayMs: Value<int?>(secondaryDelay?.value),
             secondaryDelayAt: Value<int>(secondaryDelay?.at ?? 0),
-            volume: Value<double?>(plain((d) => d.volume)),
-            speed: Value<double?>(plain((d) => d.speed)),
-            orientation: Value<String?>(plain((d) => d.orientation)),
-            danmakuEpisodeId: Value<int?>(plain((d) => d.danmaku)),
+            volume: Value<double?>(volume?.value),
+            volumeAt: Value<int>(volume?.at ?? 0),
+            speed: Value<double?>(speed?.value),
+            speedAt: Value<int>(speed?.at ?? 0),
+            orientation: Value<String?>(orientation?.value),
+            orientationAt: Value<int>(orientation?.at ?? 0),
+            danmakuEpisodeId: Value<int?>(danmaku?.value),
+            danmakuEpisodeAt: Value<int>(danmaku?.at ?? 0),
             updatedAt: nowMs,
           ),
           mode: InsertMode.insertOrReplace,
@@ -248,22 +346,27 @@ Future<void> runF5bState(V183SegmentContext ctx) async {
     for (final Map<int, _CollectionDraft> m in collectionBySource) ...m.keys,
   };
   for (final int id in collections) {
-    double? pick(double? Function(_CollectionDraft d) of) {
+    _Valued<double>? pick(_Valued<double>? Function(_CollectionDraft d) of) {
       for (final Map<int, _CollectionDraft> m in collectionBySource) {
         final _CollectionDraft? d = m[id];
-        final double? v = d == null ? null : of(d);
+        final _Valued<double>? v = d == null ? null : of(d);
         if (v != null) return v;
       }
       return null;
     }
+
+    final _Valued<double>? volume = pick((d) => d.volume);
+    final _Valued<double>? speed = pick((d) => d.speed);
 
     await db
         .into(db.videoCollectionPlaybackSettings)
         .insert(
           VideoCollectionPlaybackSettingsCompanion.insert(
             collectionId: Value<int>(id),
-            volume: Value<double?>(pick((d) => d.volume)),
-            speed: Value<double?>(pick((d) => d.speed)),
+            volume: Value<double?>(volume?.value),
+            volumeAt: Value<int>(volume?.at ?? 0),
+            speed: Value<double?>(speed?.value),
+            speedAt: Value<int>(speed?.at ?? 0),
             updatedAt: nowMs,
           ),
           mode: InsertMode.insertOrReplace,
@@ -280,7 +383,7 @@ Future<void> runF5bState(V183SegmentContext ctx) async {
     return out;
   }
 
-  for (final MapEntry<(String, String), String> e in firstWins(
+  for (final MapEntry<(String, String), _Valued<String>> e in firstWins(
     coverageBySource,
   ).entries) {
     await db
@@ -289,24 +392,28 @@ Future<void> runF5bState(V183SegmentContext ctx) async {
           MediaPlayCoverageCompanion.insert(
             mediaType: e.key.$1,
             mediaUid: e.key.$2,
-            coverageJson: e.value,
-            updatedAt: nowMs,
+            coverageJson: e.value.value,
+            // 修改时刻沿用旧键的（设置同步的 LWW 戳）；快照来的没有时刻，记 0。
+            updatedAt: e.value.at,
           ),
           mode: InsertMode.insertOrReplace,
         );
     counters.move('media_play_coverage');
   }
-  for (final MapEntry<String, _TtsPoint> e in firstWins(ttsBySource).entries) {
+  for (final MapEntry<String, _Valued<_TtsPoint>> e in firstWins(
+    ttsBySource,
+  ).entries) {
+    final _TtsPoint point = e.value.value;
     await db
         .into(db.ttsResumePoints)
         .insert(
           TtsResumePointsCompanion.insert(
             bookKey: e.key,
-            section: e.value.section,
-            matchStart: e.value.matchStart,
-            offsetMs: e.value.offsetMs,
-            audioKey: e.value.audioKey,
-            updatedAt: nowMs,
+            section: point.section,
+            matchStart: point.matchStart,
+            offsetMs: point.offsetMs,
+            audioKey: point.audioKey,
+            updatedAt: e.value.at,
           ),
           mode: InsertMode.insertOrReplace,
         );
@@ -539,8 +646,9 @@ final class _AiringRow {
 final class _Parsed {
   final Map<String, _VideoDraft> videos = <String, _VideoDraft>{};
   final Map<int, _CollectionDraft> collections = <int, _CollectionDraft>{};
-  final Map<(String, String), String> coverage = <(String, String), String>{};
-  final Map<String, _TtsPoint> tts = <String, _TtsPoint>{};
+  final Map<(String, String), _Valued<String>> coverage =
+      <(String, String), _Valued<String>>{};
+  final Map<String, _Valued<_TtsPoint>> tts = <String, _Valued<_TtsPoint>>{};
   _AiringRow? airing;
   final Map<String, int> updates = <String, int>{};
   final Map<String, String> spread = <String, String>{};
@@ -664,10 +772,11 @@ _Parsed _parseSource(
         id,
         _CollectionDraft.new,
       );
+      final _Valued<double> valued = (value: v, at: source.stampOf(key));
       if (isVolume) {
-        d.volume = v;
+        d.volume = valued;
       } else {
-        d.speed = v;
+        d.speed = valued;
       }
     } else if (key.startsWith('video_volume_') ||
         key.startsWith('video_speed_')) {
@@ -680,10 +789,11 @@ _Parsed _parseSource(
         counters.drop(isVolume ? 'video_volume_' : 'video_speed_');
         return;
       }
+      final _Valued<double> valued = (value: v, at: source.stampOf(key));
       if (isVolume) {
-        video(uid).volume = v;
+        video(uid).volume = valued;
       } else {
-        video(uid).speed = v;
+        video(uid).speed = valued;
       }
     } else if (key.startsWith('video_orientation::')) {
       final String uid = key.substring('video_orientation::'.length);
@@ -692,7 +802,7 @@ _Parsed _parseSource(
         counters.drop('video_orientation::');
         return;
       }
-      video(uid).orientation = v;
+      video(uid).orientation = (value: v!, at: source.stampOf(key));
     } else if (key.startsWith('video_danmaku_episode/')) {
       final String uid = key.substring('video_danmaku_episode/'.length);
       final int? v = _asInt(raw);
@@ -701,7 +811,7 @@ _Parsed _parseSource(
         if (v == null) counters.drop('video_danmaku_episode/');
         return;
       }
-      video(uid).danmaku = v;
+      video(uid).danmaku = (value: v, at: source.stampOf(key));
     } else if (key.startsWith('video_watch_coverage_') ||
         key.startsWith('music_lyric_coverage_')) {
       final bool isVideo = key.startsWith('video_watch_coverage_');
@@ -717,8 +827,9 @@ _Parsed _parseSource(
       out.coverage[(
         isVideo ? kMediaPlayCoverageVideo : kMediaPlayCoverageMusic,
         uid,
-      )] = jsonEncode(
-        decoded,
+      )] = (
+        value: jsonEncode(decoded),
+        at: source.stampOf(key),
       );
     } else if (key.startsWith('tts_resume_')) {
       final String bookKey = key.substring('tts_resume_'.length);
@@ -732,11 +843,14 @@ _Parsed _parseSource(
         counters.drop('tts_resume_');
         return;
       }
-      out.tts[bookKey] = _TtsPoint(
-        m['s']! as int,
-        m['m']! as int,
-        m['o']! as int,
-        m['k']! as String,
+      out.tts[bookKey] = (
+        value: _TtsPoint(
+          m['s']! as int,
+          m['m']! as int,
+          m['o']! as int,
+          m['k']! as String,
+        ),
+        at: source.stampOf(key),
       );
     } else if (key.startsWith('airing_calendar_')) {
       final Object? m = _json(raw);
