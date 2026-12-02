@@ -336,15 +336,20 @@ kStoredPathColumns = List<StoredPathColumn>.unmodifiable(<StoredPathColumn>[
     _bare,
     empty: EmptyStoredPath.toNull,
   ),
+  // 下载字幕的暂存 / 落位副本（`video_subtitles/staging/…`、`video_subtitles/…`）：任务行
+  // 活着时留着，任务行删掉、或暂存路径落位后清空时释放（落位副本同时被视频行的
+  // `subtitle_source` 指着时留到两边都放手）。
   StoredPathColumn(
     (FushiDatabase db) => db.videoDownloadJobSubtitles.stagedPath,
     _bare,
     empty: EmptyStoredPath.toNull,
+    ledger: _ledger(ManagedFileOwnerKind.videoDownloadJob, _kSubtitleAreas),
   ),
   StoredPathColumn(
     (FushiDatabase db) => db.videoDownloadJobSubtitles.finalPath,
     _bare,
     empty: EmptyStoredPath.toNull,
+    ledger: _ledger(ManagedFileOwnerKind.videoDownloadJob, _kSubtitleAreas),
   ),
   StoredPathColumn(
     (FushiDatabase db) => db.webBrowserDownloads.savedPath,
@@ -793,6 +798,17 @@ const List<NotStoredPathText> kNotStoredPathTextColumns = <NotStoredPathText>[
     'title',
     'source_type',
     'date_key',
+  ], _kPlain),
+  NotStoredPathText(
+    'managed_file_intake',
+    <String>['value'],
+    '账本待分类队列里属主账本列值的瞬时快照（D3）：设备本地、排空即删，不是事实来源，'
+        '不换算（事实来源是属主列本身，已在清单里）。',
+  ),
+  NotStoredPathText('managed_file_intake', <String>[
+    'owner_kind',
+    'owner_id',
+    'column_name',
   ], _kPlain),
   NotStoredPathText('managed_file_refs', <String>[
     'rel_path',

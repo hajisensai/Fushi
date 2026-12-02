@@ -171,7 +171,9 @@ void main() {
     final Map<String, Object?> cleared = await call('DELETE', 'game:g1');
     expect(cleared['cleared'], isTrue);
     expect(await db.getAllItemImages(), isEmpty);
-    expect(cleared.containsKey('files'), isFalse, reason: '文件由后台回收器删，不在响应里');
+    // `files` 只增不改地保留（旧 CLI / AI 客户端读它）；文件由后台回收器删。
+    expect(cleared['files'], isA<int>());
+    expect(cleared['filesReclaimedAsync'], isTrue);
   });
 
   test('拒绝：视频 422、条目不存在 404、坏评分 / 坏日期 400、相对路径 400、坏图 422', () async {

@@ -1273,6 +1273,7 @@ void _requireOneVideoMetadataOwner({
     SchemaMigrationSegments,
     ManagedFiles,
     ManagedFileRefs,
+    ManagedFileIntake,
     SourceEntries,
     LibraryEnrichmentJobs,
     VideoProgressRecords,

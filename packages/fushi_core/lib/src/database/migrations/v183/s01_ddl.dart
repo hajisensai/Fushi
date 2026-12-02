@@ -18,6 +18,7 @@ List<TableInfo<Table, Object?>> batch3NewTables(FushiDatabase db) =>
     <TableInfo<Table, Object?>>[
       db.managedFiles,
       db.managedFileRefs,
+      db.managedFileIntake,
       db.sourceEntries,
       db.libraryEnrichmentJobs,
       db.videoProgressRecords,

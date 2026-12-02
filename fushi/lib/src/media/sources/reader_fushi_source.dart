@@ -1213,9 +1213,8 @@ class ReaderFushiSource extends ReaderMediaSource {
             rootRegistry.localPathOrEmpty(bookRow.extractDir),
           );
         }
-        // v155：条目附加图（横版背景 / logo）行已随 deleteEpubBook 同事务删，文件
-        // 在 [compactAfterBookDeleteBestEffort] 里按「不再被任何 item_images 行引用」
-        // 回收——那一步要列整个附加图目录，批删时每本跑一遍是 N 次全目录扫描。
+        // v155：条目附加图（横版背景 / logo）行已随 deleteEpubBook 同事务删，删行的
+        // 触发器释放它们在受管文件账本里的引用，文件由回收器 ManagedFileKeeper 删。
         // 用户明确勾选后才删原始音频；两条记录可能指向同一批文件，第二次删到的
         // 已不存在，[deleteLocalFiles] 既不计入 removed 也不计入 failures。
         if (deleteLocalFiles) {

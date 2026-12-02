@@ -1,5 +1,6 @@
-// 受管文件账本的引擎侧（设计 §3.2「回收」）：跟随者补登记、单一回收器删文件（含权威核对、
-// 同名覆盖推迟、目录墓碑）、对账（磁盘核对 / 孤儿扫描）。真实临时目录 + 内存库。
+// 受管文件账本的引擎侧（设计 §3.2「回收」）：跟随者排空待分类队列、单一回收器删文件（含
+// 锁内权威核对、同名覆盖推迟、目录墓碑、失败行不饿死后面的待删）、对账（磁盘核对 / 孤儿与
+// 墓碑扫描）。真实临时目录 + 内存库。
 import 'dart:io';
 
 import 'package:drift/drift.dart' show QueryRow, Variable;
@@ -12,6 +13,7 @@ import 'package:test/test.dart';
 final ManagedAreaTable _areas = ManagedAreaTable(const <ManagedArea>[
   ManagedArea('video_covers', StorageRootId.support, 'video_covers'),
   ManagedArea('audiobooks', StorageRootId.documents, 'audiobooks'),
+  ManagedArea('epub_books', StorageRootId.documents, 'fushi_books'),
 ]);
 
 void main() {
@@ -150,10 +152,10 @@ void main() {
     final File a = await write(support, 'video_covers/a.jpg');
     await video('v1', 'fushi-root://support/video_covers/a.jpg');
     await keeper.runPass();
-    // 合集借用了同一张图，但跟随者还没来得及登记（直接写库、不经 runPass）。
+    // 另一行的**非账本**路径列也指着这张图（账本永远不会为它登记引用）。
     await db.customStatement(
-      'INSERT INTO media_collections (id, name, cover_path, created_at) '
-      "VALUES (1, 'c', 'fushi-root://support/video_covers/a.jpg', 1)",
+      'INSERT INTO video_books (book_uid, title, video_path) VALUES '
+      "('v2', 'v2', 'fushi-root://support/video_covers/a.jpg')",
     );
     await db.customStatement("DELETE FROM video_books WHERE book_uid = 'v1'");
     expect(await state('video_covers/a.jpg'), 'pending_delete');
@@ -235,6 +237,81 @@ void main() {
         .usageByArea();
     expect(usage['video_covers']!.files, 2);
     expect(usage['video_covers']!.measuredBytes, 'video_covers/a.jpg'.length);
+  });
+
+  test('属主写下后在跟随者登记前就被删（导入回滚）：目录照样由回收器删掉', () async {
+    final Directory book = Directory(p.join(documents, 'fushi_books', 'bk'));
+    await write(documents, 'fushi_books/bk/ch1.xhtml');
+    keeper.start();
+    await db.customStatement(
+      'INSERT INTO epub_books (book_key, title, epub_path, extract_dir, '
+      "chapter_count, chapters_json, imported_at) VALUES ('bk', 'bk', "
+      "'book.epub', 'fushi-root://documents/fushi_books/bk', 0, '[]', 1)",
+    );
+    await db.customStatement("DELETE FROM epub_books WHERE book_key = 'bk'");
+    await keeper.runPass();
+    expect(book.existsSync(), isFalse);
+    expect(await rows(), isEmpty);
+    expect(
+      Directory(p.join(documents, 'fushi_books')).listSync(),
+      isEmpty,
+      reason: '墓碑也删掉了',
+    );
+  });
+
+  test('删不掉的待删再多也不饿死后面的：新的待删照样轮得到', () async {
+    // 一批落在本机没有的根上的待删（tryResolve 为 null，每轮都删失败），释放得比后面的早。
+    await db.batch((b) {
+      for (int i = 0; i < 260; i++) {
+        b.customStatement(
+          'INSERT INTO managed_files (root_id, rel_path, area_id, state, '
+          "state_since, created_at) VALUES ('androidAltDocuments', ?, "
+          "'audiobooks', 'pending_delete', 1, 1)",
+          <Object>['audiobooks/x$i'],
+        );
+      }
+    });
+    await keeper.runPass();
+    final File a = await write(support, 'video_covers/a.jpg');
+    await video('v1', 'fushi-root://support/video_covers/a.jpg');
+    await keeper.runPass();
+    expect(await state('video_covers/a.jpg'), 'live');
+    await db.customStatement("DELETE FROM video_books WHERE book_uid = 'v1'");
+    await keeper.runPass();
+    expect(a.existsSync(), isFalse);
+    expect(await state('video_covers/a.jpg'), isNull);
+    final QueryRow failed = await db
+        .customSelect(
+          'SELECT COUNT(*) AS n, MIN(attempts) AS lo FROM managed_files '
+          "WHERE root_id = 'androidAltDocuments'",
+        )
+        .getSingle();
+    expect(failed.read<int>('n'), 260);
+    expect(failed.read<int>('lo'), greaterThanOrEqualTo(1));
+  });
+
+  test('对账收回收器自己的残留墓碑（改名后、删完前进程被杀，账本行已丢）', () async {
+    final ManagedFileKeeper sweeper = ManagedFileKeeper(
+      db,
+      now: () => clock,
+      orphanMinAge: Duration.zero,
+    );
+    await write(documents, 'audiobooks/s1.fushi-reclaim-5/01.mp3');
+    await write(documents, 'audiobooks/s2/01.mp3');
+    final ManagedReconcileReport report = await sweeper.reconcile();
+    expect(report.orphans, 1);
+    expect(
+      Directory(
+        p.join(documents, 'audiobooks', 's1.fushi-reclaim-5'),
+      ).existsSync(),
+      isFalse,
+    );
+    expect(
+      Directory(p.join(documents, 'audiobooks', 's2')).existsSync(),
+      isTrue,
+      reason: '没登记的有声书目录不当孤儿（可能由书键哈希认领）',
+    );
+    await sweeper.stop();
   });
 
   test('宿主没给区域表时 start 抛（装配错误，不静默）', () async {

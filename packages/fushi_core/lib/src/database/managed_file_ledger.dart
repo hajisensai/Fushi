@@ -10,12 +10,17 @@
 /// |---|---|
 /// | 属主删除（含外键级联） | 库触发器删引用（`managed_file_triggers.dart`） |
 /// | 属主改值（换封面 / 换字幕 / 清空） | 库触发器释放新值里已不出现的引用 |
-/// | 属主新值登记 | 引擎账本跟随者：属主表一变就按 [uncoveredOwners] 找没登记的行、[syncOwners] 补 |
+/// | 属主新值登记 | 库触发器在写属主行的**同一个事务**里把新值记进待分类队列 `managed_file_intake`；引擎账本跟随者 [drainIntake] 按宿主区域表分类、登记文件与引用 |
 /// | 兜底 | 低频对账 [syncAll]：按全部属主行重建引用（恢复备份后首轮对账就是它） |
 ///
-/// 引用数归零的文件由触发器置 `pending_delete`，**只有**引擎的 `ManagedFileReclaimer`
-/// 删文件；它删之前用 [referencedAnywhere] 对全部路径列做一次权威核对（任何一列还指着就
-/// 复活，不删），所以索引短暂落后（跟随者还没补登记）只会让文件多留一会儿，不会误删。
+/// 队列是属主写入事务的一部分，所以属主行写下后哪怕在分类前就被删掉（导入回滚、导入后
+/// 立刻删除、别的进程写库），它指过的文件也会在分类时进账本——此时已无引用，直接以
+/// `pending_delete` 入账交给回收器，不会漏成磁盘上没人管的文件。
+///
+/// 引用数归零的文件由触发器置 `pending_delete`，**只有**引擎的 `ManagedFileKeeper`
+/// 删文件；它在删除事务里（先拿写锁 [lockForReclaim]）用 [referencedAnywhere] 对全部路径列
+/// 做一次权威核对（任何一列还指着就复活，不删），核对与删账本行 / 改名墓碑处在同一把写锁
+/// 下，所以索引短暂落后（队列还没排空）只会让文件多留一会儿，不会误删。
 ///
 /// ## 登记口径
 ///
@@ -442,76 +447,142 @@ final class ManagedFileLedger {
       if (!column.ledger!.releaseOnChange) ...column.ledger!.areas,
   };
 
-  /// [kind] 里有「落在本列声明区域里、却还没登记引用」的值的属主（跟随者用：只把这些
-  /// 交给 [syncOwners]，不读全表进 Dart）。在库里用 SQL 判，按区域前缀过滤，所以区域外的
-  /// 值不会每次都被捞出来。
-  Future<Set<String>> uncoveredOwners(ManagedFileOwnerKind kind) async {
-    final String idSql = kind.ownerIdSql(_db, row: 't');
-    final String table = kind.ownerTable(_db).actualTableName;
-    final Set<String> out = <String>{};
-    for (final StoredPathColumn column in kind.ledgerColumns()) {
-      final List<String> prefixes = _areaPrefixes(column.ledger!);
-      if (prefixes.isEmpty) continue;
-      final String col = 't."${column.of(_db).name}"';
-      final bool listShape = switch (column.shape) {
-        BarePathShape() || SubtitleSourceShape() => false,
-        _ => true,
-      };
-      final String value = listShape ? 'j.value' : col;
-      final String from = listShape
-          ? '"$table" t, json_each(CASE WHEN json_valid($col) THEN $col '
-                "ELSE '[]' END) j"
-          : '"$table" t';
-      final String inArea = <String>[
-        for (int i = 0; i < prefixes.length; i++)
-          'substr($value, 1, ${prefixes[i].length}) = ?${i + 2}',
-      ].join(' OR ');
-      final List<QueryRow> rows = await _db
-          .customSelect(
-            'SELECT DISTINCT $idSql AS owner_id FROM $from '
-            "WHERE ${listShape ? "j.type = 'text' AND " : ''}($inArea) "
-            'AND NOT EXISTS (SELECT 1 FROM managed_file_refs r '
-            'WHERE r.owner_kind = ?1 AND r.owner_id = $idSql AND '
-            "'${StoredPath.rootPrefix}' || r.root_id || '/' || r.rel_path = $value)",
-            variables: <Variable<Object>>[
-              Variable<String>(kind.sqlValue),
-              for (final String prefix in prefixes) Variable<String>(prefix),
-            ],
-          )
-          .get();
-      for (final QueryRow row in rows) {
-        out.add(row.read<String>('owner_id'));
-      }
+  /// 排空待分类队列 `managed_file_intake`（属主表触发器在写属主行的同一个事务里入队，见
+  /// `managed_file_triggers.dart`）：每批 [batch] 条一个事务——
+  ///
+  /// 1. 队列值按本列声明的区域分类，落在区域里的文件 `INSERT OR IGNORE` 进账本（新行先记
+  ///    `pending_delete`）；
+  /// 2. 队列里出现的属主按当前行重建引用（[syncOwners] 同一实现）：还指着的文件登记引用、
+  ///    复活为 `live`；属主已删 / 已改指别处的，文件留在 `pending_delete`，交给回收器；
+  /// 3. 删掉这批队列行。
+  ///
+  /// 返回处理的队列行数。
+  Future<int> drainIntake({int batch = 500}) async {
+    int total = 0;
+    while (true) {
+      final int n = await _db.transaction(() => _drainIntakeBatch(batch));
+      total += n;
+      if (n < batch) return total;
     }
-    return out;
   }
 
-  /// [spec] 声明的区域在宿主上的逻辑路径前缀（含 `androidAltDocuments` 上的同布局区域）。
-  List<String> _areaPrefixes(ManagedLedgerSpec spec) => <String>[
-    for (final ManagedArea area in areas.areas)
-      if (spec.areas.contains(area.id))
-        for (final StorageRootId root in <StorageRootId>[
-          area.root,
-          if (area.root == StorageRootId.documents)
-            StorageRootId.androidAltDocuments,
-        ])
-          '${StoredPath.rootPrefix}${root.name}/${area.relativePath}/',
-  ];
+  Future<int> _drainIntakeBatch(int batch) async {
+    final List<QueryRow> rows = await _db
+        .customSelect(
+          'SELECT seq, owner_kind, owner_id, column_name, value FROM '
+          'managed_file_intake ORDER BY seq LIMIT ?',
+          variables: <Variable<Object>>[Variable<int>(batch)],
+        )
+        .get();
+    if (rows.isEmpty) return 0;
+    final ManagedLedgerSyncReport report = ManagedLedgerSyncReport();
+    final Map<ManagedFileOwnerKind, Set<String>> owners =
+        <ManagedFileOwnerKind, Set<String>>{};
+    final Map<ManagedFileKey, _Wanted> named = <ManagedFileKey, _Wanted>{};
+    for (final QueryRow row in rows) {
+      final ManagedFileOwnerKind? kind = ManagedFileOwnerKind.fromSql(
+        row.read<String>('owner_kind'),
+      );
+      if (kind == null) continue;
+      (owners[kind] ??= <String>{}).add(row.read<String>('owner_id'));
+      final StoredPathColumn? column = _ledgerColumn(
+        kind,
+        row.read<String>('column_name'),
+      );
+      if (column == null) continue;
+      for (final _Wanted w in _classify(
+        column,
+        row.read<String>('value'),
+        report,
+      )) {
+        named.putIfAbsent(w.key, () => w);
+      }
+    }
+    if (named.isNotEmpty) {
+      final int now = _now();
+      await _db.batch((Batch b) {
+        for (final _Wanted w in named.values) {
+          b.customStatement(
+            'INSERT OR IGNORE INTO managed_files (root_id, rel_path, area_id, '
+            "is_dir, state, state_since, attempts, created_at) VALUES (?, ?, ?, "
+            "?, 'pending_delete', ?, 0, ?)",
+            <Object>[
+              w.key.root.name,
+              w.key.rel,
+              w.areaId,
+              if (w.isDir) 1 else 0,
+              now,
+              now,
+            ],
+          );
+        }
+      });
+    }
+    for (final MapEntry<ManagedFileOwnerKind, Set<String>> e
+        in owners.entries) {
+      await _syncOwners(e.key, e.value.toList(growable: false));
+    }
+    await _db.customStatement(
+      'DELETE FROM managed_file_intake WHERE seq <= ?',
+      <Object>[rows.last.read<int>('seq')],
+    );
+    _notifyLedgerChanged();
+    return rows.length;
+  }
+
+  /// [kind] 上 SQL 名为 [name] 的账本列（列已不再是账本列时为 null，队列值丢弃）。
+  StoredPathColumn? _ledgerColumn(ManagedFileOwnerKind kind, String name) {
+    for (final StoredPathColumn column in kind.ledgerColumns()) {
+      if (column.of(_db).name == name) return column;
+    }
+    return null;
+  }
 
   // ── 回收器的库侧操作 ─────────────────────────────────────────────────
 
-  /// 等回收的文件（最早释放的在前）。
-  Future<List<ManagedFileRow>> pendingDeletions({int limit = 200}) =>
+  /// 等回收的文件的一页：释放时刻不晚于 [releasedBy] 的，按 `(state_since, root_id,
+  /// rel_path)` 排序、从 [after] 之后（键集分页游标）取 [limit] 条。
+  ///
+  /// 回收器一轮从头走到尾，每条待删都会被看到一次：删不掉的行停在原位不挡后面的
+  /// （不是只看头部一页），一轮之内推迟的行（`state_since` 推到现在）越过 [releasedBy]
+  /// 不会在同一轮被再看一次。
+  Future<List<ManagedFileRow>> pendingDeletions({
+    required int releasedBy,
+    ManagedFileRow? after,
+    int limit = 50,
+  }) =>
       (_db.select(_db.managedFiles)
-            ..where(
-              ($ManagedFilesTable t) =>
-                  t.state.equals(ManagedFileState.pendingDelete.sqlValue),
-            )
+            ..where(($ManagedFilesTable t) {
+              Expression<bool> where =
+                  t.state.equals(ManagedFileState.pendingDelete.sqlValue) &
+                  t.stateSince.isSmallerOrEqualValue(releasedBy);
+              if (after != null) {
+                where =
+                    where &
+                    (t.stateSince.isBiggerThanValue(after.stateSince) |
+                        (t.stateSince.equals(after.stateSince) &
+                            (t.rootId.isBiggerThanValue(after.rootId) |
+                                (t.rootId.equals(after.rootId) &
+                                    t.relPath.isBiggerThanValue(
+                                      after.relPath,
+                                    )))));
+              }
+              return where;
+            })
             ..orderBy(<OrderClauseGenerator<$ManagedFilesTable>>[
               ($ManagedFilesTable t) => OrderingTerm.asc(t.stateSince),
+              ($ManagedFilesTable t) => OrderingTerm.asc(t.rootId),
+              ($ManagedFilesTable t) => OrderingTerm.asc(t.relPath),
             ])
             ..limit(limit))
           .get();
+
+  /// 在调用方的事务里先拿库的写锁（等价 `BEGIN IMMEDIATE`：一条不改任何行的写语句也会
+  /// 让 SQLite 开写事务）。回收器的「权威核对 → 删账本行 / 改名墓碑」放在这把锁之后，
+  /// 核对与删除之间别的连接 / 进程写不进新的引用。
+  Future<void> lockForReclaim() => _db.customStatement(
+    'UPDATE managed_files SET attempts = attempts WHERE 0',
+  );
 
   /// [keys] 里仍被库里**任何**路径列（不只账本列：最近打开的快照、音乐播放记录……都算）
   /// 指着的文件——回收前的权威核对。目录键还认「有值落在目录里面」。
@@ -601,7 +672,7 @@ final class ManagedFileLedger {
     }
   }
 
-  /// [keys] 复活为 `live`（回收前核对发现仍被引用）。引用由跟随者 / 对账补登记。
+  /// [keys] 复活为 `live`（回收前核对发现仍被引用）。引用由队列排空 / 对账补登记。
   Future<void> revive(Iterable<ManagedFileKey> keys) async {
     final int now = _now();
     await _db.batch((Batch b) {
@@ -828,9 +899,11 @@ final class ManagedFileLedger {
   static String _marks(int n) => List<String>.filled(n, '?').join(', ');
 }
 
-/// 账本里正在等回收（`pending_delete`）的全部键：属主删掉之后、回收器删掉之前的文件 /
-/// 目录。它们有主（主是回收器），「孤儿」扫描（找回孤儿书等）据此排除，免得把刚删的书
-/// 当成可找回的孤儿列出来。
+/// 账本管着、可能正等回收的全部键：`pending_delete` 的行（属主删掉之后、回收器删掉之前），
+/// 加上待分类队列里还没分类的值（属主写下后又在分类前被删掉的，分类后就是待删）。它们
+/// 有主（主是账本），「孤儿」扫描（找回孤儿书等）据此排除，免得把刚删的书当成可找回的
+/// 孤儿列出来。队列值不按区域筛（这里没有宿主区域表）：多算的键都是库里刚指过的路径，
+/// 排除它们不会漏掉真正的孤儿。
 Future<Set<ManagedFileKey>> managedKeysAwaitingReclaim(FushiDatabase db) async {
   final List<ManagedFileRow> rows =
       await (db.select(db.managedFiles)..where(
@@ -838,9 +911,61 @@ Future<Set<ManagedFileKey>> managedKeysAwaitingReclaim(FushiDatabase db) async {
                 t.state.equals(ManagedFileState.pendingDelete.sqlValue),
           ))
           .get();
-  return <ManagedFileKey>{
+  final Set<ManagedFileKey> out = <ManagedFileKey>{
     for (final ManagedFileRow row in rows)
-      for (final StorageRootId root in StorageRootId.values)
-        if (root.name == row.rootId) ManagedFileKey(root, row.relPath),
+      if (ManagedFileLedger._rootOf(row.rootId) case final StorageRootId root)
+        ManagedFileKey(root, row.relPath),
   };
+  final List<QueryRow> queued = await db
+      .customSelect(
+        'SELECT owner_kind, column_name, value FROM managed_file_intake',
+        readsFrom: <ResultSetImplementation<dynamic, dynamic>>{
+          db.managedFileIntake,
+        },
+      )
+      .get();
+  for (final QueryRow row in queued) {
+    final ManagedFileOwnerKind? kind = ManagedFileOwnerKind.fromSql(
+      row.read<String>('owner_kind'),
+    );
+    if (kind == null) continue;
+    final String name = row.read<String>('column_name');
+    for (final StoredPathColumn column in kind.ledgerColumns()) {
+      if (column.of(db).name != name) continue;
+      final _CollectPathElements elements = _CollectPathElements();
+      try {
+        column.shape.rewrite(row.read<String>('value'), elements);
+      } on FormatException {
+        continue;
+      }
+      for (final String element in elements.paths) {
+        if (!element.startsWith(StoredPath.rootPrefix)) continue;
+        try {
+          if (StoredPath.parse(element) case final RootedPath stored
+              when kManagedFileRoots.contains(stored.root)) {
+            out.add(ManagedFileKey(stored.root, stored.rel));
+          }
+        } on FormatException {
+          continue;
+        } on ArgumentError {
+          continue;
+        }
+      }
+    }
+  }
+  return out;
 }
+
+/// 账本里 `pending_delete` 的行数（ctl 删除口在同一个事务里取删除前后的差，就是这次删除
+/// 交给回收器的文件数）。
+Future<int> managedFilesPendingDeleteCount(FushiDatabase db) async =>
+    (await db
+            .customSelect(
+              "SELECT COUNT(*) AS n FROM managed_files WHERE state = "
+              "'pending_delete'",
+              readsFrom: <ResultSetImplementation<dynamic, dynamic>>{
+                db.managedFiles,
+              },
+            )
+            .getSingle())
+        .read<int>('n');

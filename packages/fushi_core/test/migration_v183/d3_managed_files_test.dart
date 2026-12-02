@@ -1,5 +1,5 @@
-// D3 受管文件账本（设计 §3.2）：`d3/<表>` 回填段、库触发器（删除 / 改值释放）、跟随者的
-// 「未登记属主」查询、回收前的权威核对。
+// D3 受管文件账本（设计 §3.2）：`d3/<表>` 回填段、库触发器（删除 / 改值释放、同事务
+// 入队）、待分类队列的排空、回收前的权威核对。
 //
 // 段排在 `d2/paths` 之后，种子直接写 `StoredPath` 文本（行用原始 SQL 插，不依赖列的运行期
 // 类型）。
@@ -71,6 +71,22 @@ Future<List<String>> _refs(FushiDatabase db) async => <String>[
     '${row.read<String>('owner_kind')}:${row.read<String>('owner_id')}'
         '->${row.read<String>('root_id')}/${row.read<String>('rel_path')}',
 ];
+
+/// 待分类队列（`<owner_kind>:<owner_id>:<column>=<value>`，按入队顺序）。
+Future<List<String>> _intake(FushiDatabase db) async => <String>[
+  for (final QueryRow row
+      in await db
+          .customSelect(
+            'SELECT owner_kind, owner_id, column_name, value FROM '
+            'managed_file_intake ORDER BY seq',
+          )
+          .get())
+    '${row.read<String>('owner_kind')}:${row.read<String>('owner_id')}:'
+        '${row.read<String>('column_name')}=${row.read<String>('value')}',
+];
+
+Future<void> _clearIntake(FushiDatabase db) =>
+    db.customStatement('DELETE FROM managed_file_intake');
 
 Future<String?> _state(FushiDatabase db, String rel) async =>
     (await db
@@ -237,33 +253,26 @@ void main() {
     ]);
     expect(await _state(db, 'video_covers/a.jpg'), 'live');
 
-    // 换封面：旧值的引用释放（无人引用 → 待删），新值等跟随者补登记。
+    // 换封面：旧值的引用释放（无人引用 → 待删），新值在同一事务里入队、排空时登记。
+    await _clearIntake(db);
     await db.customStatement(
       "UPDATE video_books SET cover_path = '$_cover2' WHERE book_uid = 'v2'",
     );
     expect(await _refs(db), isEmpty);
     expect(await _state(db, 'video_covers/a.jpg'), 'pending_delete');
-    expect(
-      await ledger.uncoveredOwners(ManagedFileOwnerKind.videoBook),
-      <String>{'v2'},
-    );
-    await ledger.syncOwners(
-      ManagedFileOwnerKind.videoBook,
-      ownerIds: <String>['v2'],
-    );
+    expect(await _intake(db), <String>['video_book:v2:cover_path=$_cover2']);
+    expect(await ledger.drainIntake(), 1);
     expect(await _refs(db), <String>[
       'video_book:v2->support/video_covers/b.jpg',
     ]);
-    expect(
-      await ledger.uncoveredOwners(ManagedFileOwnerKind.videoBook),
-      isEmpty,
-    );
+    expect(await _intake(db), isEmpty);
 
-    // 改了别的列（标题）不释放。
+    // 改了别的列（标题）不释放、不入队。
     await db.customStatement(
       "UPDATE video_books SET title = 'x' WHERE book_uid = 'v2'",
     );
     expect(await _refs(db), hasLength(1));
+    expect(await _intake(db), isEmpty);
 
     // 被重新引用的待删文件复活。
     await db.customStatement(
@@ -390,6 +399,105 @@ void main() {
       ]),
       <ManagedFileKey>{cover, dir},
     );
+  });
+
+  group('待分类队列（属主写入的同一事务里入队）', () {
+    test('入队只认受管根上的值：区域外的照样入队（由分类丢弃），外部路径不入队', () async {
+      await _video(
+        db,
+        'v1',
+        cover: 'fushi-root://support/elsewhere/x.jpg',
+        subtitle: 'fushi-ext:E:/s/v1.srt',
+      );
+      expect(await _intake(db), <String>[
+        'video_book:v1:cover_path=fushi-root://support/elsewhere/x.jpg',
+      ]);
+      await ledger.drainIntake();
+      expect(await _files(db), isEmpty);
+      expect(await _intake(db), isEmpty);
+    });
+
+    test('属主写下后在分类前就被删（导入回滚）：文件照样入账、直接待删', () async {
+      await db.customStatement(
+        'INSERT INTO epub_books (book_key, title, epub_path, extract_dir, '
+        "chapter_count, chapters_json, imported_at) VALUES ('bk', 'bk', "
+        "'book.epub', 'fushi-root://documents/fushi_books/bk', 0, '[]', 1)",
+      );
+      await _video(db, 'v1', cover: _cover);
+      await db.customStatement("DELETE FROM epub_books WHERE book_key = 'bk'");
+      await db.customStatement("DELETE FROM video_books WHERE book_uid = 'v1'");
+      // 分类之前，孤儿扫描（找回孤儿书）已能认出它们有主。
+      expect(
+        await managedKeysAwaitingReclaim(db),
+        containsAll(<ManagedFileKey>[
+          const ManagedFileKey(StorageRootId.documents, 'fushi_books/bk'),
+          const ManagedFileKey(StorageRootId.support, 'video_covers/a.jpg'),
+        ]),
+      );
+
+      expect(await ledger.drainIntake(), 2);
+      expect(await _refs(db), isEmpty);
+      expect(await _files(db), <Map<String, Object?>>[
+        <String, Object?>{
+          'root_id': 'documents',
+          'rel_path': 'fushi_books/bk',
+          'area_id': 'epub_books',
+          'is_dir': 1,
+          'state': 'pending_delete',
+          'bytes': null,
+        },
+        <String, Object?>{
+          'root_id': 'support',
+          'rel_path': 'video_covers/a.jpg',
+          'area_id': 'video_covers',
+          'is_dir': 0,
+          'state': 'pending_delete',
+          'bytes': null,
+        },
+      ]);
+      expect(await _intake(db), isEmpty);
+    });
+
+    test('还活着的属主排空后登记引用、文件 live；已有引用的文件不被改回待删', () async {
+      await _video(db, 'v1', cover: _cover);
+      await ledger.drainIntake();
+      expect(await _state(db, 'video_covers/a.jpg'), 'live');
+      // 另一个属主借用同一张图：入队值命名的文件已 live，INSERT OR IGNORE 不动它。
+      await _video(db, 'v2', cover: _cover);
+      await db.customStatement("DELETE FROM video_books WHERE book_uid = 'v2'");
+      await ledger.drainIntake();
+      expect(await _state(db, 'video_covers/a.jpg'), 'live');
+      expect(await _refs(db), <String>[
+        'video_book:v1->support/video_covers/a.jpg',
+      ]);
+    });
+
+    test('主键改变：旧主键的引用释放，新主键的引用由入队值登记', () async {
+      await _video(db, 'v1', cover: _cover);
+      await ledger.drainIntake();
+      await db.customStatement(
+        "UPDATE video_books SET book_uid = 'v9' WHERE book_uid = 'v1'",
+      );
+      expect(await _refs(db), isEmpty);
+      await ledger.drainIntake();
+      expect(await _refs(db), <String>[
+        'video_book:v9->support/video_covers/a.jpg',
+      ]);
+      expect(await _state(db, 'video_covers/a.jpg'), 'live');
+    });
+
+    test('分批排空：超过一批的队列分几个事务排完', () async {
+      for (int i = 0; i < 7; i++) {
+        await _video(
+          db,
+          'v$i',
+          cover: 'fushi-root://support/video_covers/$i.jpg',
+        );
+      }
+      expect(await ledger.drainIntake(batch: 3), 7);
+      expect(await _refs(db), hasLength(7));
+      expect(await _intake(db), isEmpty);
+    });
   });
 
   test('区域表：最长前缀、只认受管根、区域本身不算在区域里', () {

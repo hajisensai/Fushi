@@ -241,6 +241,8 @@ void main() {
           in ManagedFileOwnerKind.values) ...<String>[
         kind.triggerName,
         kind.updateTriggerName,
+        kind.intakeInsertTriggerName,
+        kind.intakeUpdateTriggerName,
       ],
       kManagedFileReleaseTriggerName,
       for (final Trigger trigger in audiobookIdentityTriggers())
@@ -537,6 +539,7 @@ void main() {
 
 /// 本批新表（与 `s01_ddl.dart` 的 `batch3NewTables` 同一组，子表在前，便于 DROP）。
 const List<String> _kBatch3Tables = <String>[
+  'managed_file_intake',
   'managed_file_refs',
   'managed_files',
   'source_entries',
