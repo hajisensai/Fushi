@@ -15,6 +15,7 @@
 library;
 
 import '../../../prefs/pref_key.dart';
+import 'e3_backfill.dart' show kV182SourceScanIndexPrefix;
 import 'f5b_state.dart' show F5bStateFamily, kF5bStateFamilies;
 
 /// 已退役的偏好键族（见库文档）。P0 落地时为空，各项 PR 追加。
@@ -22,6 +23,11 @@ import 'f5b_state.dart' show F5bStateFamily, kF5bStateFamilies;
 /// F5b 的族从 `f5b/state` 段的登记 [kF5bStateFamilies] 派生（搬了就退役）。
 final List<PrefKeyFamily<Object?>> kV183RetiredPrefKeyFamilies =
     List<PrefKeyFamily<Object?>>.unmodifiable(<PrefKeyFamily<Object?>>[
+      // E3：来源扫描索引（快照 + 逐条日志 `<快照键>~<rel>`）→ `source_entries`。
+      PrefKeyFamily.retired(
+        prefix: kV182SourceScanIndexPrefix,
+        movedTo: 'source_entries',
+      ),
       for (final F5bStateFamily family in kF5bStateFamilies)
         PrefKeyFamily.retired(prefix: family.prefix, movedTo: family.table),
     ]);

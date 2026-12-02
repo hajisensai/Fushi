@@ -8,7 +8,7 @@
 /// （`alignAndPersistAudiobook`），字幕 + 音频成独立字幕书（`importStandaloneSubtitleBook`），
 /// 只有音频的记进 [AudiobookSourceTally.needSubtitle]——扫描不自动转录。音频是**引用导入**
 /// （留在来源根、库里记原路径）。正文行带 `sourceId`、记进来源扫描索引（引擎
-/// [BookSourceIndex]），对账与书来源同一套（[pruneAudiobookSourceRows]）。
+/// [SourceEntryIndex]，`media_uid` = 正文书 `epub_books.uid`），对账与书来源同一套（[pruneAudiobookSourceRows]）。
 library;
 
 import 'dart:convert';
@@ -37,10 +37,11 @@ import 'package:fushi_engine/media/source_library/book_library_prune.dart';
 import 'package:fushi_engine/media/source_library/library_prune_guard.dart';
 import 'package:fushi_engine/media/source_library/source_library_row.dart';
 
-/// 一个书 / 漫画 / 有声书来源本轮扫描的「认领」：来源扫描索引、磁盘上现存的源（索引键
-/// 形态）与导入前已被认领的书 uid（对账基线，本轮新导入的书不进分母）。
+/// 一个书 / 漫画 / 有声书来源本轮扫描的「认领」：来源成员工作集、本轮扫描计划见到的源
+/// （rel 形态，收尾时 [SourceEntryIndex.save] 据此标出缺失）与导入前已被认领的书 uid
+/// （对账基线，本轮新导入的书不进分母）。
 typedef SourceClaims = ({
-  BookSourceIndex index,
+  SourceEntryIndex index,
   Set<String> found,
   Set<String> baseline,
 });
@@ -69,7 +70,7 @@ class AudiobookSourceTally {
   }
 }
 
-/// 扫描一个有声书来源：按 [planAudiobookFolders] 逐本导入并记进来源索引（键 = 书目录 /
+/// 扫描一个有声书来源：按 [planAudiobookFolders] 逐本导入并记进来源成员表（rel = 书目录 /
 /// 散放音频文件的相对路径）。索引里已有、书还在库的不再导入，而是按目录签名
 /// （[_AudiobookFolderState]）判断音频 / 字幕变没变，变了就地更新
 /// （[_refreshAudiobookFolder]）；同名书已在库（别的来源 / 手动导入 / 代下载）一律
@@ -86,7 +87,11 @@ Future<AudiobookSourceTally> importAudiobookSource({
   void Function(int total)? onBegin,
   void Function(String path)? onItem,
 }) async {
-  final BookSourceIndex index = await BookSourceIndex.load(db, source.id);
+  final SourceEntryIndex index = await SourceEntryIndex.load(
+    db,
+    source.id,
+    SourceLibraryKind.audiobook,
+  );
   index.retainUids(<String>{
     for (final BookSourceRow r in await loadBookSourceRows(db))
       if (r.uid.isNotEmpty) r.uid,
@@ -102,12 +107,17 @@ Future<AudiobookSourceTally> importAudiobookSource({
     rootPath: rootPath,
     files: files,
   );
+  // 本轮见到的源一开始就全部记下：中途失败 / 被取消时收尾标缺失也只按计划算，不会把
+  // 还没轮到的书目录当成消失。
+  tally.claims.found.addAll(<String>[
+    for (final AudiobookFolder folder in folders)
+      bookSourceRelPath(rootPath, folder.path),
+  ]);
   onBegin?.call(folders.length);
   try {
     for (final AudiobookFolder folder in folders) {
       onItem?.call(folder.path);
       final String rel = bookSourceRelPath(rootPath, folder.path);
-      tally.claims.found.add(rel);
       tally.discovered.add(folder.path);
       final String? trackedUid = index.uidOf(rel);
       if (trackedUid != null) {
@@ -166,7 +176,7 @@ Future<AudiobookSourceTally> importAudiobookSource({
       }
     }
   } finally {
-    await index.save(db);
+    await index.save(db, seen: tally.claims.found);
   }
   if (untracked > 0) {
     engineLog.logDiagnostic(
@@ -295,7 +305,7 @@ Future<bool> _refreshAudiobookFolder(
   AudiobookFolder folder,
   String rel,
   String uid,
-  BookSourceIndex index,
+  SourceEntryIndex index,
   String subtitleLanguage,
 ) async {
   final _AudiobookFolderState state = _AudiobookFolderState.of(
@@ -416,13 +426,13 @@ Future<void> _rollBackBook(FushiDatabase db, String bookKey) async {
 /// 之后回收被删书在 `<documents>/audiobooks/` 下的持久目录（只放字幕副本；音频是
 /// 引用导入，留在来源根原处，不碰）。扫描对账与「移除并清理」共用。
 ///
-/// [foundRelPaths] 由调用方按与扫描同一份列目录 + [planAudiobookFolders] 给出。
+/// [index] 必须已由本轮扫描收尾（按与扫描同一份列目录 + [planAudiobookFolders] 给出的
+/// 现存源，[SourceEntryIndex.save] 带 `seen`）。
 Future<LibraryPruneReport> pruneAudiobookSourceRows({
   required FushiDatabase db,
   required int sourceId,
   required Directory root,
-  required Set<String> foundRelPaths,
-  BookSourceIndex? index,
+  required SourceEntryIndex index,
   Set<String>? baselineBookUids,
   LibraryPruneThreshold threshold = const LibraryPruneThreshold(),
   bool force = false,
@@ -443,7 +453,6 @@ Future<LibraryPruneReport> pruneAudiobookSourceRows({
     root: root,
     kind: SourceLibraryKind.audiobook,
     index: index,
-    foundRelPaths: foundRelPaths,
     baselineBookUids: baselineBookUids,
     threshold: threshold,
     force: force,
@@ -514,7 +523,7 @@ class _AudiobookFolderState {
   /// 引擎挑出的字幕；目录里没有可用字幕时为 null。
   final String? subtitlePath;
 
-  /// 存进来源索引的签名（[BookSourceIndex.putSignature]）。
+  /// 存进来源成员表的单元签名（[SourceEntryIndex.putSignature]）。
   final String signature;
 
   /// 两份签名里的字幕（路径 + stat）是否相同；读不懂的签名按「变了」处理。

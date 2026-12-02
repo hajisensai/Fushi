@@ -16,7 +16,7 @@ import 'package:fushi/src/mining/galgame_library.dart';
 import 'package:fushi/src/mining/galgame_repository.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi_core/fushi_core.dart';
-import 'package:fushi_engine/media/source_library/book_library_prune.dart';
+import 'package:fushi_engine/media/source_library/source_entry_store.dart';
 import 'package:path/path.dart' as p;
 
 void main() {
@@ -189,7 +189,10 @@ void main() {
       expect(games.keys.toSet(), <String>{'ATRI', 'GameB'});
       expect(games['ATRI']!.exePath, atri);
       expect(games['ATRI']!.workdir, p.join(tmp.path, 'ATRI'));
-      expect(await countGamesOfSource(db, sourceId), 2);
+      expect(
+        await db.countMediaBySourceId(sourceId, SourceLibraryKind.game),
+        2,
+      );
     });
 
     test('重扫增量：不重复添加，也不改回用户改过的 exe / 名称', () async {
@@ -216,7 +219,10 @@ void main() {
       final Map<String, GalgameRow> games = await gamesByName();
       expect(games.keys.toSet(), <String>{'Mine', 'NewGame'});
       expect(games['Mine']!.exePath, alt);
-      expect(await countGamesOfSource(db, sourceId), 2);
+      expect(
+        await db.countMediaBySourceId(sourceId, SourceLibraryKind.game),
+        2,
+      );
     });
 
     test('库里已有 exe 落在该目录的游戏（手动添加过）：认领、不重复添加', () async {
@@ -237,7 +243,10 @@ void main() {
       expect(result.createdGameIds, isEmpty);
       expect(result.adoptedGameIds, <String>[manual.id]);
       expect(await db.getAllGalgames(), hasLength(1));
-      expect(await countGamesOfSource(db, sourceId), 1);
+      expect(
+        await db.countMediaBySourceId(sourceId, SourceLibraryKind.game),
+        1,
+      );
     });
 
     test('用户从库里删掉的游戏：认领作废，重扫再登记（与书来源同语义）', () async {
@@ -245,7 +254,10 @@ void main() {
       final int sourceId = await insertGameSource();
       await scanGameSource(db: db, sourceId: sourceId, rootPath: tmp.path);
       await db.deleteGalgame((await db.getAllGalgames()).single.id);
-      expect(await countGamesOfSource(db, sourceId), 0);
+      expect(
+        await db.countMediaBySourceId(sourceId, SourceLibraryKind.game),
+        0,
+      );
 
       final GameSourceScanResult again = await scanGameSource(
         db: db,
@@ -254,7 +266,10 @@ void main() {
       );
 
       expect(again.createdGameIds, hasLength(1));
-      expect(await countGamesOfSource(db, sourceId), 1);
+      expect(
+        await db.countMediaBySourceId(sourceId, SourceLibraryKind.game),
+        1,
+      );
     });
 
     test('新 id 撞上库里已有 id 时顺延，不覆盖已有游戏', () async {
@@ -390,11 +405,11 @@ void main() {
     });
   });
 
-  test('移除游戏来源：游戏留在库里，只清来源扫描索引', () async {
+  test('移除游戏来源：游戏留在库里，来源成员行随来源级联删除', () async {
     touch('ATRI/atri.exe');
     final int sourceId = await insertGameSource();
     await scanGameSource(db: db, sourceId: sourceId, rootPath: tmp.path);
-    expect(await db.getPref(bookSourceScanIndexPrefKey(sourceId)), isNotNull);
+    expect(await SourceEntryStore(db).entriesOf(sourceId), hasLength(1));
     final PreferencesRepository prefs = PreferencesRepository(db);
     await prefs.loadFromDb();
 
@@ -402,6 +417,37 @@ void main() {
 
     expect(await db.getMediaSourceById(sourceId), isNull);
     expect(await db.getAllGalgames(), hasLength(1));
-    expect(await db.getPref(bookSourceScanIndexPrefKey(sourceId)), isNull);
+    expect(await SourceEntryStore(db).entriesOf(sourceId), isEmpty);
+  });
+
+  test('游戏目录消失：游戏留在库里，成员行标缺失；放回来再扫回到在场', () async {
+    touch('ATRI/atri.exe');
+    touch('Kanon/kanon.exe');
+    final int sourceId = await insertGameSource();
+    await scanGameSource(db: db, sourceId: sourceId, rootPath: tmp.path);
+    Directory(p.join(tmp.path, 'Kanon')).deleteSync(recursive: true);
+
+    await scanGameSource(db: db, sourceId: sourceId, rootPath: tmp.path);
+
+    expect(await db.getAllGalgames(), hasLength(2));
+    final Map<String, String> states = <String, String>{
+      for (final SourceEntryRow e in await SourceEntryStore(
+        db,
+      ).entriesOf(sourceId))
+        e.relPath: e.state,
+    };
+    expect(states, <String, String>{'ATRI': 'present', 'Kanon': 'missing'});
+
+    touch('Kanon/kanon.exe');
+    await scanGameSource(db: db, sourceId: sourceId, rootPath: tmp.path);
+    final List<SourceEntryRow> after = await SourceEntryStore(
+      db,
+    ).entriesOf(sourceId);
+    expect(after.map((SourceEntryRow e) => e.state).toSet(), <String>{
+      'present',
+    });
+    expect(after.map((SourceEntryRow e) => e.firstMissingAt).toSet(), <int?>{
+      null,
+    });
   });
 }

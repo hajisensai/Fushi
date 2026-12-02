@@ -95,10 +95,6 @@ const Map<String, StatePrefFamilyDisposition> kV183StatePrefFamilyDispositions =
         StatePrefFamilyFate.movedByOtherStream,
         'I2：对齐健康度浮层隐藏标记进 audiobook_playback_settings.health_overlay_hidden。',
       ),
-      'media_source_scan_index_': StatePrefFamilyDisposition(
-        StatePrefFamilyFate.movedByOtherStream,
-        'E3：书 / 漫画来源扫描索引进 source_entries（设计 §3.4）。',
-      ),
 
       // ── 留在偏好表 ──
       '*/last_picked_file': StatePrefFamilyDisposition(

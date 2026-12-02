@@ -16,7 +16,7 @@ enum SourceLibraryKind {
     'book',
     contentMode: SourceContentMode.copiedIntoLibrary,
     networkTransports: <String>['sftp', 'ftp', 'webdav', 'alist'],
-    entryStore: SourceEntryStore.bookRows,
+    itemStore: SourceItemStore.bookRows,
     app: SourceKindHosted(SourceMissingPolicy.keep),
     server: SourceKindHosted(SourceMissingPolicy.prune),
   ),
@@ -25,7 +25,7 @@ enum SourceLibraryKind {
     contentMode: SourceContentMode.referencedInPlace,
     // 网络视频条目原地流播：FTP 读不了区间、拖不了进度条，不在其中。
     networkTransports: <String>['sftp', 'webdav', 'alist'],
-    entryStore: SourceEntryStore.videoRows,
+    itemStore: SourceItemStore.videoRows,
     app: SourceKindHosted(SourceMissingPolicy.keep),
     server: SourceKindHosted(SourceMissingPolicy.prune),
   ),
@@ -33,7 +33,7 @@ enum SourceLibraryKind {
     'manga',
     contentMode: SourceContentMode.copiedIntoLibrary,
     networkTransports: <String>['sftp', 'ftp', 'webdav', 'alist'],
-    entryStore: SourceEntryStore.mangaRows,
+    itemStore: SourceItemStore.mangaRows,
     app: SourceKindHosted(SourceMissingPolicy.keep),
     server: SourceKindHosted(SourceMissingPolicy.prune),
   ),
@@ -44,7 +44,7 @@ enum SourceLibraryKind {
     contentMode: SourceContentMode.referencedInPlace,
     // 网络音乐按区间读标签：FTP 读不了区间。
     networkTransports: <String>['sftp', 'webdav', 'alist'],
-    entryStore: SourceEntryStore.musicTracks,
+    itemStore: SourceItemStore.musicTracks,
     app: SourceKindHosted(SourceMissingPolicy.softDelete),
     server: SourceKindDeferred(
       'music libraries are deferred (owner decision 2026-10-28); '
@@ -59,7 +59,7 @@ enum SourceLibraryKind {
     'game',
     contentMode: SourceContentMode.referencedInPlace,
     networkTransports: <String>[],
-    entryStore: SourceEntryStore.galgameIndex,
+    itemStore: SourceItemStore.galgameEntries,
     app: SourceKindHosted(SourceMissingPolicy.reconcile),
     server: SourceKindNotApplicable(
       'game libraries launch executables on this machine',
@@ -76,7 +76,7 @@ enum SourceLibraryKind {
     'audiobook',
     contentMode: SourceContentMode.referencedInPlace,
     networkTransports: <String>[],
-    entryStore: SourceEntryStore.bookRows,
+    itemStore: SourceItemStore.bookRows,
     app: SourceKindDeferred(
       'audiobooks are attached to book sources in the app; '
       'standalone audiobook sources are not wired yet',
@@ -88,7 +88,7 @@ enum SourceLibraryKind {
     this.dbValue, {
     required this.contentMode,
     required this.networkTransports,
-    required this.entryStore,
+    required this.itemStore,
     required SourceKindHosting app,
     required SourceKindHosting server,
   }) : _app = app,
@@ -105,7 +105,7 @@ enum SourceLibraryKind {
   final List<String> networkTransports;
 
   /// 本种类的条目落在哪里（来源累计条目数、对账都按它选表）。
-  final SourceEntryStore entryStore;
+  final SourceItemStore itemStore;
 
   final SourceKindHosting _app;
   final SourceKindHosting _server;
@@ -199,8 +199,9 @@ enum SourceContentMode {
   referencedInPlace,
 }
 
-/// 来源条目落在哪里。
-enum SourceEntryStore {
+/// 来源扫描出来的库条目（书行、视频行……）落在哪张表。来源根下「哪个文件归哪个条目」
+/// 的成员事实不在这里，统一在 `source_entries`（引擎 `SourceEntryStore`）。
+enum SourceItemStore {
   /// `epub_books` 里 `sourceId` 指向本来源的全部行（书、有声书正文、字幕书）。
   bookRows,
 
@@ -213,6 +214,7 @@ enum SourceEntryStore {
   /// `music_tracks`（软删的不算）。
   musicTracks,
 
-  /// `galgames` 行不带 `sourceId`，归属记在来源扫描索引里（`game_source_scanner.dart`）。
-  galgameIndex,
+  /// `galgames` 行不带 `sourceId`：归属是 `source_entries` 里本来源的 `primary` 行
+  /// （`media_uid` = `galgames.id`）。
+  galgameEntries,
 }
