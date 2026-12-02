@@ -4935,7 +4935,9 @@ class AppModel
         await Future<void>.delayed(Duration.zero);
       }
     } on NativeLibraryUnavailableError {
-      // fushidicts 是硬依赖：加载不了是部署缺陷，不并进「预热失败只记日志」。
+      // 实际不可达：预热只在初始化成功之后发起，那时 fushidicts 已经加载过，这里不会再
+      // 抛加载失败。转抛只表达分类——fushidicts 是硬依赖，加载不了是部署缺陷，不并进
+      // 「预热失败只记日志」；不是把它交给谁处理（预热是 unawaited 发起的，没人接）。
       rethrow;
     } catch (e, stack) {
       ErrorLogService.instance.log('AppModel.searchWarmup', e, stack);
