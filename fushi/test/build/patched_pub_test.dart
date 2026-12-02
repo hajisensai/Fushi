@@ -260,6 +260,61 @@ void main() {
     );
   });
 
+  test('会话不让走自己建的 junction（errno 448，BUG-5745）：改放条目的完整副本，'
+      'check 认它；键不变就复用，补丁一变就换成新条目的副本', () async {
+    seedPristineCache();
+    final String a = checkout(
+      'a',
+      patch: <String, String>{'lib/foo.dart': 'int answer() => 42;\n'},
+    );
+    final List<String> log = <String>[];
+    PatchedPubEnv refusing() => PatchedPubEnv(
+      repoRoot: a,
+      pubCache: cacheDir(),
+      store: '${tmp.path}/store',
+      hostedUrl: hosted,
+      log: log.add,
+      linkTraversable: (String _) => false,
+    );
+    await linkAll(refusing());
+    final String foo = '$a/$kLinkDir/foo';
+    expect(FileSystemEntity.isLinkSync(foo), isFalse, reason: '不留走不通的链接');
+    expect(
+      File('$foo/lib/foo.dart').readAsStringSync(),
+      'int answer() => 42;\n',
+    );
+    expect(
+      File('$foo/lib/src/util.dart').readAsStringSync(),
+      'int util() => 2;\n',
+    );
+    expect(File('$foo/$kEntryManifest').existsSync(), isTrue);
+    expect(checkLinks(refusing()), isEmpty);
+    expect(log.where((String l) => l.contains('a copy of')), hasLength(1));
+    // 同一个键：原样复用，不再复制，也不留临时目录。
+    await linkAll(refusing());
+    expect(log.where((String l) => l.contains('a copy of')), hasLength(1));
+    expect(
+      Directory('$a/$kLinkDir').listSync().map(
+        (FileSystemEntity e) => e.path.replaceAll(r'\', '/').split('/').last,
+      ),
+      isNot(contains(startsWith('foo.copy-'))),
+    );
+    // 补丁变了：副本换成新条目的。
+    File(
+      '$a/ci/patches/hosted/foo-1.0.0/lib/foo.dart',
+    ).writeAsStringSync('int answer() => 43;\n');
+    expect(checkLinks(refusing()), isNotEmpty, reason: '旧副本的键已过期');
+    await linkAll(refusing());
+    expect(
+      File('$foo/lib/foo.dart').readAsStringSync(),
+      'int answer() => 43;\n',
+    );
+    expect(checkLinks(refusing()), isEmpty);
+    // 能走 junction 的会话里，键对的副本照样算数（不来回折腾）。
+    await linkAll(env(a, log));
+    expect(checkLinks(env(a, log)), isEmpty);
+  });
+
   test('补丁内容一变就是新条目：旧条目不被改写（别的 checkout 还在用）', () async {
     seedPristineCache();
     final String a = checkout(
