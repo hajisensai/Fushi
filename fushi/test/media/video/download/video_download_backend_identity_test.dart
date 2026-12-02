@@ -26,13 +26,9 @@ void main() {
 
   test('missing embedded runtime is rejected before a job is persisted', () {
     expect(
-      () => buildVideoDownloadBackendIdentity(
-        config: const QbConnectionConfig(
-          backend: QbConnectionConfig.backendEmbedded,
-        ),
-        resolvedBackend: QbConnectionConfig.backendEmbedded,
-        embeddedInstallationId: 'installation-1',
-        embeddedAvailable: false,
+      () => throwNoVideoDownloadPlacement(
+        const QbConnectionConfig(backend: QbConnectionConfig.backendEmbedded),
+        embeddedSupported: true,
       ),
       throwsA(
         isA<VideoDownloadBackendUnavailable>().having(

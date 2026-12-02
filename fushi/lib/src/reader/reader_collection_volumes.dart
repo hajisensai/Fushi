@@ -3,18 +3,17 @@
 ///
 /// 数据只读、一次装载：合集归属与成员顺序都来自 `media_collection_items`（书域
 /// entryKey = `EpubBooks.uid`，与书架折叠归属同口径），不另起持久化。兄弟卷的
-/// EPUB 结构在需要「查看」（列目录 / 看插图）时才在 isolate 里解析，按卷缓存。
+/// EPUB 在需要「查看」（列目录 / 看插图）时才经 `OpenedEpubBook.open` 在后台
+/// isolate 打开，按卷缓存。
 library;
 
 import 'dart:async' show unawaited;
 import 'dart:io';
 
-import 'package:flutter/foundation.dart' show compute;
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/epub/epub_book.dart';
-import 'package:fushi_engine/epub/epub_image_index_cache.dart';
-import 'package:fushi_engine/epub/epub_parser.dart';
-import 'package:path/path.dart' as p;
+import 'package:fushi_engine/epub/epub_extract_root.dart';
+import 'package:fushi_engine/epub/opened_epub_book.dart';
 
 import 'package:fushi/src/media/audiobook/audiobook_bridge.dart'
     show TtuTocEntry;
@@ -122,89 +121,72 @@ List<TtuTocEntry> buildTtuTocForBook(
   return flattenTtuTocEntries(book.toc, book.chapterIndexForHref);
 }
 
-/// isolate 入口：解析兄弟卷并把插图表也在 isolate 里算好（`EpubBook.images`
-/// 惰性解析整本章节 HTML，放主 isolate 会卡 UI；算过的缓存随对象一起传回）。
+/// 打开一本已导入 EPUB 供「查看」（兄弟卷的目录 / 插图、书架端插图册）：与阅读器
+/// 开书同一个入口 [OpenedEpubBook.open]——后台 isolate 解析，OPF 解析失败时同一套
+/// 书行元数据 / 目录扫描回退；插图表走 [OpenedEpubBook.images]（盘上缓存、并发去重）。
 ///
-/// 缓存读写失败随结果带回（后台 isolate 没有日志装配点），由
-/// [parseVolumeBookForPeekOffUi] 在根 isolate 记日志。
-VolumePeekParse parseVolumeBookForPeek(
-  ({String extractDir, String? cacheFile}) args,
-) {
-  final EpubBook book = EpubParser.parseFromExtracted(args.extractDir);
-  // 触发并缓存；优先读盘上插图表缓存（BUG-3433），与阅读器共用同一份。
-  final String? cacheFile = args.cacheFile;
-  if (cacheFile == null) {
-    book.images;
-    return (book: book, cacheFailures: const <EpubImageIndexCacheFailure>[]);
-  }
-  final EpubImageIndexLoad load = loadEpubImagesWithCache(
-    book,
-    File(cacheFile),
+/// [uid] 为空（旧行）或书行已不在时不带书行，回退只剩目录扫描；[title] 是目录回退时
+/// 的书名。
+Future<OpenedEpubBook> openImportedEpubForPeek(
+  FushiDatabase db, {
+  required String uid,
+  required String extractDir,
+  required String title,
+}) async {
+  final EpubBookRow? stored = uid.isEmpty
+      ? null
+      : await db.getEpubBookByUid(uid);
+  return OpenedEpubBook.open(
+    root: EpubExtractRoot(extractDir),
+    stored: stored,
+    untitledTitle: title,
   );
-  return (book: book, cacheFailures: load.failures);
 }
 
-/// [parseVolumeBookForPeek] 的结果：解析好的书 + 插图表缓存读写失败。
-typedef VolumePeekParse = ({
-  EpubBook book,
-  List<EpubImageIndexCacheFailure> cacheFailures,
-});
-
-/// 在后台 isolate 跑 [parseVolumeBookForPeek]。插图表缓存路径读全局装配点，只能在
-/// 根 isolate 解析，所以在这里算好再传进去；带回的缓存失败也在这里记日志。
-Future<EpubBook> parseVolumeBookForPeekOffUi(String extractDir) async {
-  final File? cacheFile = await epubImageIndexCacheFileFor(extractDir);
-  final VolumePeekParse parsed = await compute(parseVolumeBookForPeek, (
-    extractDir: extractDir,
-    cacheFile: cacheFile?.path,
-  ));
-  reportEpubImageIndexCacheFailures(
-    'parseVolumeBookForPeek',
-    parsed.cacheFailures,
-  );
-  return parsed.book;
-}
-
-/// 兄弟卷 EPUB 结构缓存：同一卷只解析一次，失败不缓存（下次再试）。
+/// 兄弟卷打开结果缓存：同一卷只打开一次，失败不缓存（下次再试）。
 class ReaderVolumeBookCache {
-  final Map<String, Future<EpubBook>> _pending = <String, Future<EpubBook>>{};
+  ReaderVolumeBookCache(this._db);
 
-  Future<EpubBook> bookFor(ReaderVolume volume) {
+  final FushiDatabase _db;
+  final Map<String, Future<OpenedEpubBook>> _pending =
+      <String, Future<OpenedEpubBook>>{};
+
+  Future<OpenedEpubBook> bookFor(ReaderVolume volume) {
     return _pending.putIfAbsent(volume.uid, () {
-      final Future<EpubBook> parsed = parseVolumeBookForPeekOffUi(
-        volume.extractDir,
+      final Future<OpenedEpubBook> opened = openImportedEpubForPeek(
+        _db,
+        uid: volume.uid,
+        extractDir: volume.extractDir,
+        title: volume.title,
       );
       unawaited(
-        parsed.then<void>(
+        opened.then<void>(
           (_) {},
           onError: (Object _) {
             _pending.remove(volume.uid);
           },
         ),
       );
-      return parsed;
+      return opened;
     });
   }
 
-  /// 把当前书已解析好的结构直接登记进来（当前卷不重复解析）。
-  void seed(ReaderVolume volume, EpubBook book) {
-    _pending[volume.uid] = Future<EpubBook>.value(book);
+  /// 把阅读器已打开的当前书直接登记进来（当前卷不重复打开，插图表也共用）。
+  void seed(ReaderVolume volume, OpenedEpubBook opened) {
+    _pending[volume.uid] = Future<OpenedEpubBook>.value(opened);
   }
 }
 
-/// 兄弟卷的插图文件解析：与阅读器 `_readerImageFileForUrl` 同一越界判据
-/// （canonicalize 后必须落在该卷解压目录内），只是根目录换成该卷的。
+/// 兄弟卷的插图文件解析：与阅读器 `_readerImageFileForUrl` 同一个越界解析器
+/// （[EpubExtractRoot.resolve]），只是根目录换成该卷的。
 File? volumeImageFile(ReaderVolume volume, EpubImageRef ref) =>
-    epubImageFileFor(volume.extractDir, ref);
+    volume.extractDir.isEmpty
+    ? null
+    : epubImageFileFor(EpubExtractRoot(volume.extractDir), ref);
 
-/// 按解压目录 [extractDir] 解析 [ref] 指向的插图文件：canonicalize 后必须落在
-/// 目录内、且文件真实存在，否则 null。兄弟卷与书架端插图册共用。
-File? epubImageFileFor(String extractDir, EpubImageRef ref) {
-  if (extractDir.isEmpty) return null;
-  final String joined = p.join(extractDir, ref.src);
-  if (!p.isWithin(p.canonicalize(extractDir), p.canonicalize(joined))) {
-    return null;
-  }
-  final File file = File(p.normalize(joined));
-  return file.existsSync() ? file : null;
+/// 按解压根 [root] 解析 [ref] 指向的插图文件：必须落在根内、且文件真实存在，否则
+/// null。兄弟卷与书架端插图册共用。
+File? epubImageFileFor(EpubExtractRoot root, EpubImageRef ref) {
+  final File? file = root.resolve(ref.src)?.file;
+  return file != null && file.existsSync() ? file : null;
 }

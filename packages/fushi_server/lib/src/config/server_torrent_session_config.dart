@@ -11,13 +11,18 @@
 ///   max_connections: 0           # 全局连接数上限（0 = 按内存预算推导）
 ///   seed_ratio_limit: 0          # 分享率上限（0 = 不限；开上传时生效）
 ///   seed_time_limit_minutes: 0   # 做种时长上限（0 = 不限；开上传时生效）
+///   tracker_subscription: true   # 新下载自动追加订阅的公共 Tracker 列表（会联网拉列表）
+///   tracker_subscription_url: "https://cf.trackerslist.com/best.txt"
 /// ```
 ///
 /// 全部保存即生效（WebUI / admin API 改完由 [ServerDownloadHost] 重新铺到常驻会话），
-/// 不进重启集合。只对内置引擎有意义；外接 qBittorrent 由 qB 自己管。
+/// 不进重启集合。会话类设置只对内置引擎有意义（外接 qBittorrent 由 qB 自己管）；Tracker
+/// 订阅两种后端都用（与 app 的同名开关同一语义，默认值也相同）。
 library;
 
 import 'package:fushi_engine/media/torrent/anime_download_config.dart';
+import 'package:fushi_engine/media/torrent/tracker_subscription.dart'
+    show kDefaultTrackerSubscriptionUrl;
 import 'package:fushi_server/src/server_language.dart';
 
 class ServerTorrentSessionConfig {
@@ -31,6 +36,8 @@ class ServerTorrentSessionConfig {
     this.maxConnections = 0,
     this.seedRatioLimit = 0,
     this.seedTimeLimitMinutes = 0,
+    this.autoAddTrackerSubscription = true,
+    this.trackerSubscriptionUrl = kDefaultTrackerSubscriptionUrl,
   });
 
   /// 服务端默认不限同时下载数：它是已配对设备借用的 BT 引擎，远程任务交进来
@@ -65,6 +72,14 @@ class ServerTorrentSessionConfig {
 
   /// 做种时长上限（分钟，0 = 不限）。
   final int seedTimeLimitMinutes;
+
+  /// 新下载是否自动追加 [trackerSubscriptionUrl] 的 Tracker（与 app 的
+  /// [QbConnectionConfig.autoAddTrackerSubscription] 同一语义、同一默认）。开着时每次加种
+  /// 会按缓存去拉一次公网 Tracker 列表；关掉就不联网拉。
+  final bool autoAddTrackerSubscription;
+
+  /// Tracker 订阅地址（[QbConnectionConfig.trackerSubscriptionUrl]）。
+  final String trackerSubscriptionUrl;
 
   /// 读 `torrent:` 段（[raw] 是整段映射；缺项取默认，非法值拒绝启动并点名键）。
   factory ServerTorrentSessionConfig.fromYaml(Map<dynamic, dynamic> raw) {
@@ -108,6 +123,18 @@ class ServerTorrentSessionConfig {
             'torrent.seed_time_limit_minutes',
           ) ??
           d.seedTimeLimitMinutes,
+      autoAddTrackerSubscription:
+          _yamlBool(
+            raw['tracker_subscription'],
+            'torrent.tracker_subscription',
+          ) ??
+          d.autoAddTrackerSubscription,
+      trackerSubscriptionUrl:
+          _yamlUrl(
+            raw['tracker_subscription_url'],
+            'torrent.tracker_subscription_url',
+          ) ??
+          d.trackerSubscriptionUrl,
     );
   }
 
@@ -123,6 +150,8 @@ class ServerTorrentSessionConfig {
     b.writeln('  max_connections: $maxConnections');
     b.writeln('  seed_ratio_limit: $seedRatioLimit');
     b.writeln('  seed_time_limit_minutes: $seedTimeLimitMinutes');
+    b.writeln('  tracker_subscription: $autoAddTrackerSubscription');
+    b.writeln('  tracker_subscription_url: "$trackerSubscriptionUrl"');
   }
 
   /// admin API `settings.torrent` 里的会话设置部分（camelCase，与 WebUI 字段键同名）。
@@ -136,6 +165,8 @@ class ServerTorrentSessionConfig {
     'maxConnections': maxConnections,
     'seedRatioLimit': seedRatioLimit,
     'seedTimeLimitMinutes': seedTimeLimitMinutes,
+    'autoAddTrackerSubscription': autoAddTrackerSubscription,
+    'trackerSubscriptionUrl': trackerSubscriptionUrl,
   };
 
   /// admin API PUT `settings.torrent` 的增量更新：缺省 / null 的键不改；类型或
@@ -154,6 +185,11 @@ class ServerTorrentSessionConfig {
     seedRatioLimit: _jsonDouble(body, 'seedRatioLimit') ?? seedRatioLimit,
     seedTimeLimitMinutes:
         _jsonInt(body, 'seedTimeLimitMinutes') ?? seedTimeLimitMinutes,
+    autoAddTrackerSubscription:
+        _jsonBool(body, 'autoAddTrackerSubscription') ??
+        autoAddTrackerSubscription,
+    trackerSubscriptionUrl:
+        _jsonUrl(body, 'trackerSubscriptionUrl') ?? trackerSubscriptionUrl,
   );
 
   /// 叠到引擎配置上（[ServerDownloadHost] 的 `_qbConfig` 用）：只覆盖本类管的项，
@@ -168,6 +204,8 @@ class ServerTorrentSessionConfig {
     maxConnections: maxConnections,
     seedRatioLimit: seedRatioLimit,
     seedTimeLimitMinutes: seedTimeLimitMinutes,
+    autoAddTrackerSubscription: autoAddTrackerSubscription,
+    trackerSubscriptionUrl: trackerSubscriptionUrl,
   );
 
   @override
@@ -181,7 +219,9 @@ class ServerTorrentSessionConfig {
       other.maxActiveSeeds == maxActiveSeeds &&
       other.maxConnections == maxConnections &&
       other.seedRatioLimit == seedRatioLimit &&
-      other.seedTimeLimitMinutes == seedTimeLimitMinutes;
+      other.seedTimeLimitMinutes == seedTimeLimitMinutes &&
+      other.autoAddTrackerSubscription == autoAddTrackerSubscription &&
+      other.trackerSubscriptionUrl == trackerSubscriptionUrl;
 
   @override
   int get hashCode => Object.hash(
@@ -194,6 +234,8 @@ class ServerTorrentSessionConfig {
     maxConnections,
     seedRatioLimit,
     seedTimeLimitMinutes,
+    autoAddTrackerSubscription,
+    trackerSubscriptionUrl,
   );
 
   static Never _bad(String key, Object? value, String zhRule, String enRule) =>
@@ -219,6 +261,23 @@ class ServerTorrentSessionConfig {
     return n;
   }
 
+  /// http(s) 地址（订阅地址这类）；空串 / 不是 http(s) 绝对地址拒绝。
+  static bool _isHttpUrl(String s) {
+    final Uri? uri = Uri.tryParse(s);
+    return uri != null &&
+        (uri.scheme == 'http' || uri.scheme == 'https') &&
+        uri.host.isNotEmpty;
+  }
+
+  static String? _yamlUrl(Object? v, String key) {
+    if (v == null) return null;
+    final String s = '$v'.trim();
+    if (!_isHttpUrl(s)) {
+      _bad(key, v, '必须是 http(s) 地址', 'must be an http(s) URL');
+    }
+    return s;
+  }
+
   static double? _yamlDouble(Object? v, String key) {
     if (v == null) return null;
     final double? n = v is num ? v.toDouble() : double.tryParse('$v'.trim());
@@ -242,6 +301,15 @@ class ServerTorrentSessionConfig {
       throw FormatException('torrent.$key must be an integer >= $min');
     }
     return v.toInt();
+  }
+
+  static String? _jsonUrl(Map<String, dynamic> body, String key) {
+    final Object? v = body[key];
+    if (v == null) return null;
+    if (v is! String || !_isHttpUrl(v.trim())) {
+      throw FormatException('torrent.$key must be an http(s) URL');
+    }
+    return v.trim();
   }
 
   static double? _jsonDouble(Map<String, dynamic> body, String key) {
