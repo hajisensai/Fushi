@@ -2,6 +2,8 @@ import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_engine/media/video/organize/video_filename_organize_service.dart'
     show VideoFilenameOrganizePlan;
 import 'package:fushi_engine/media/video/organize/video_work_regroup.dart';
+import 'package:fushi_engine/media/video/video_library_naming.dart'
+    show videoEpisodeToken;
 
 import 'package:fushi/src/ops/ctl_video_organize_routes.dart';
 import 'package:fushi/src/ops/op_describe_kit.dart';
@@ -110,9 +112,13 @@ List<OpDescription> describeVideoOrganizeOps(OpDescribeKit kit) {
         },
         describe: (Map<String, Object?> p) {
           final Object? applied = p['applied'];
-          return applied is Map
-              ? 'S${applied['season']}E${applied['episode']}'
-              : 'cleared';
+          if (applied case {
+            'season': final num season,
+            'episode': final num episode,
+          }) {
+            return videoEpisodeToken(season.toInt(), episode.toInt());
+          }
+          return 'cleared';
         },
         revert: (Map<String, Object?> payload) async {
           final Object? uid = payload['uid'];

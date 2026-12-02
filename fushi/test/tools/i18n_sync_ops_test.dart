@@ -705,9 +705,27 @@ void main() {
       // .dart_tool/package_config.json，入口脚本退回 PATH 上的 dart。
       Directory('$root/layout/tool/git_hooks').createSync(recursive: true);
       Directory('$root/layout/fushi/tool').createSync(recursive: true);
-      File(
-        '../tool/git_hooks/i18n_merge_driver.sh',
-      ).copySync('$root/layout/tool/git_hooks/i18n_merge_driver.sh');
+      // 每个合并驱动入口都经 run_repo_dart.sh 起 dart：两个入口一起验。
+      for (final String entry in <String>[
+        'i18n_merge_driver.sh',
+        'bugs_index_merge_driver.sh',
+        'run_repo_dart.sh',
+      ]) {
+        File(
+          '../tool/git_hooks/$entry',
+        ).copySync('$root/layout/tool/git_hooks/$entry');
+      }
+      // docs/BUGS.md 驱动的探针：参数是 `merge-index %O %A %B`。
+      File('$root/layout/tool/bug.dart').writeAsStringSync('''
+import 'dart:io';
+
+void main(List<String> args) {
+  File(Platform.environment['I18N_PROBE_OUT']!).writeAsStringSync(
+    Platform.environment['GIT_DIR'] ?? '<unset>',
+  );
+  File(args[2]).writeAsStringSync(File(args[3]).readAsStringSync());
+}
+''');
       final String probe = '$root/layout/fushi/tool/i18n_merge_driver.dart';
       File(probe).writeAsStringSync('''
 import 'dart:io';
@@ -795,6 +813,14 @@ void main(List<String> args) {
         ),
         '<unset>',
         reason: '入口脚本必须清掉 GIT_DIR，Flutter 的 dart 包装脚本才不会把本仓 HEAD 当成 SDK 版本',
+      );
+      expect(
+        mergeInWorktree(
+          'bugs',
+          'sh "$root/layout/tool/git_hooks/bugs_index_merge_driver.sh" %O %A %B',
+        ),
+        '<unset>',
+        reason: 'docs/BUGS.md 的驱动入口同样要清掉 GIT_DIR',
       );
     }, timeout: const Timeout(Duration(minutes: 3)));
 

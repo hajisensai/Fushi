@@ -3,7 +3,7 @@
 /// 视频来源扫描会把扫到的纯音频交给音乐库（[MusicAudioIntakePort.adoptVideoSourceAudio]），
 /// 但下载任务入库不走来源扫描：视频来源没开自动扫描时，新下载的发布里的 CD 永远进不了
 /// 音乐库（用户库实况：MyGO OST、孤独摇滚 BD 附带 CD 都没进库）。这里给下载管线的
-/// `onReleaseAudioImported` 钩子用，规划规则与来源扫描**同一份**（`music_audio_roots.dart`），
+/// `VideoDownloadPipelineHooks.releaseAudio` 钩子用，规划规则与来源扫描**同一份**（`music_audio_roots.dart`），
 /// 只是「视频库认领的媒体目录」从库里该来源的视频行取，而不是重扫整个来源。
 ///
 /// 不对账（`reconcile: false`）：这里只看到一个来源的库内视频行，不是来源根下的完整扫描

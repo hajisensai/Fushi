@@ -182,7 +182,7 @@ void main() {
     final Finder dialog = find.byType(VideoImportDialog);
     expect(dialog, findsOneWidget, reason: '未入库的文件走与首页同一个导入框');
     expect(
-      tester.widget<VideoImportDialog>(dialog).initialVideoPath,
+      tester.widget<VideoImportDialog>(dialog).initialVideo?.path,
       '/v/Show 04.mkv',
     );
 
