@@ -196,7 +196,11 @@ const int kSchedProtocol = 1;
 /// shows each shim worker's version, whether it is behind and whether
 /// auto-update is on; only to a node it holds no slot of and runs nothing
 /// on, and develop is read only while some node is a shim worker.
-const int kSchedGeneration = 24;
+///
+/// 25: a prepare's errno 448 on a path under .dart_tool/fushi_patched is
+/// that snapshot's failure (a pre-BUG-5805 patched_pub.dart made junctions
+/// there), no longer a machine failure that takes the node out for hours.
+const int kSchedGeneration = 25;
 
 /// How long a `placeable` question waits for remote nodes not yet probed
 /// (a daemon just started) before it is answered with what is known.
