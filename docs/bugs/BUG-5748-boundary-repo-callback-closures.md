@@ -15,9 +15,14 @@
   「SDK 同步回调成员」扩成两种认法，`_ResolvedSites` / `_ParsedSites` 的闭包并入与 tear-off 访问都经它：
   - **按体派生**（`_invokesParameterSync`）：实参按位置 / 名字落到被调方的形参，被调方的声明从它所在库的解析树
     取（`getParsedLibraryByElement` + `getFragmentDeclaration`，每个库只解析一次、结果按元素缓存）。体是同步的、
-    体里直接调用这个形参（`f(x)` / `f.call(x)`）、调用点不在嵌套闭包 / 局部函数里、不在带 `catch` 的 `try` 体里、
-    形参没被同名局部遮蔽，才算在调用处同步执行。不限本仓库：任何取得到源码的库都按体认；`dart:*` 只认登记表。
-    `parseUntrusted` / `parseContract` 把回调放在带 `catch` 的 `try` 里调，按同一判据自然不算（不按名字豁免）。
+    体里直接调用这个形参（`f(x)` / `f.call(x)`）、调用点不在嵌套闭包 / 局部函数里、不在**接得住 Error** 的 `try`
+    体里、形参没被同名局部遮蔽，才算在调用处同步执行。不限本仓库：任何取得到源码的库都按体认；`dart:*` 只认登记表。
+    「接得住 Error」按 catch 子句判（`_tryContainsErrors`，第五次复审收紧）：按源码顺序，第一个接得住一切 Error 的
+    子句（裸 `catch` / `on Object` / `on dynamic` / `on Error`）不 `rethrow`、不 `throw e`、不
+    `Error.throwWithStackTrace(e, …)`，且它前面可能接住 Error 的子句（`on TypeError`、`on FooError` 等）也不原样
+    带出去，才算被调方接住；只接 `Exception` 族（`on FormatException` 这类）、接住后原样带出去的都当同步执行、并入
+    调用点。被调方只有解析树，catch 类型按写出的名字判。`parseUntrusted` / `parseContract` 是 `catch` 后翻译成别的
+    失败，按同一判据自然不算（不按名字豁免）。
   - **登记表**：SDK 的 `syncCallbackMembers` 补上 `fromIterable`（`Map` / `LinkedHashMap.fromIterable`）；新增
     `thirdPartySyncCallbackMembers`，按声明库前缀 + 名字登记核实过的第三方成员（`package:collection` 1.19.1 的
     `firstWhereOrNull` / `groupBy` / `sortedBy` / `mapIndexed` 等 50 个），补上「把回调转交给别的成员」、按体认不
@@ -26,6 +31,7 @@
     调用）；虚分派按静态目标派生。
 - **[x] ② 已加自动化测试** — `packages/fushi_lints/test/boundary_failures_are_exceptions_test.dart`：
   `syncCallbacks_thirdPartyRegistryAndHigherOrderBodies`（package:collection 替身的 `firstWhereOrNull` / `sortedBy`、
-  `LinkedHashMap.fromIterable`、本文件 / 别的包的同步高阶函数 `f()` / `f.call()` 报；被调方 catch 住的、存起来
-  以后调的、async 体里调的不报）与 `syncCallbackRegistry_keyedByDeclaringLibrary`（别的包里同名 `sortedBy` 不算）。
+  `LinkedHashMap.fromIterable`、本文件 / 别的包的同步高阶函数 `f()` / `f.call()` 报；被调方只接 `FormatException`
+  的（`narrowCatch`）、接住后 `rethrow` 的（`rethrowCatch`）、`throw e` 抛回的、前面的
+  `on TypeError` 子句 rethrow 的也报；被调方裸 `catch` / `on Error` 后翻译掉的、存起来以后调的、async 体里调的不报）与 `syncCallbackRegistry_keyedByDeclaringLibrary`（别的包里同名 `sortedBy` 不算）。
 - **备注**：BUG-5657 的隐式来源一半在这条修完之前不算完整覆盖；见 BUG-5657「管不到的」。

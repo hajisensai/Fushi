@@ -1002,9 +1002,10 @@ final Expando<Map<String, bool>> _syncInvokedParameters =
 
 /// [callee] 的体是不是在调用处同步调用形参 [name]（BUG-5748）：体是同步的（不是 async /
 /// 生成器），体里直接调用这个形参（`f(x)` / `f.call(x)`），调用点不在嵌套闭包 / 局部函数里，
-/// 也不在带 `catch` 的 `try` 体里（被调方自己接住的失败不浮到调用处：`parseUntrusted` /
-/// `parseContract` 就这样把解码回调的取值失败翻成 `FormatException` / `InvariantError`），
-/// 形参也没被同名局部遮蔽。`dart:*` 只认登记表（SDK 的体是 external / patch，不按体派生）。
+/// 也不在**接得住来源抛出的 Error** 的 `try` 体里（[_tryContainsErrors]：被调方自己接住的
+/// 失败不浮到调用处，`parseUntrusted` / `parseContract` 就这样把解码回调的取值失败翻成
+/// `FormatException` / `InvariantError`；只接 `Exception` 子类型的、接住后 `rethrow` /
+/// 抛回同一个失败的不算接住），形参也没被同名局部遮蔽。`dart:*` 只认登记表（SDK 的体是 external / patch，不按体派生）。
 bool _invokesParameterSync(ExecutableElement callee, String name) {
   final Map<String, bool> known = _syncInvokedParameters[callee] ??=
       <String, bool>{};
@@ -1056,7 +1057,7 @@ class _ParameterInvocations extends CodeVisitor {
 
   @override
   void visitTryStatement(TryStatement node) {
-    if (node.catchClauses.isEmpty) node.body.accept(this);
+    if (!_tryContainsErrors(node)) node.body.accept(this);
     for (final CatchClause c in node.catchClauses) {
       c.accept(this);
     }
@@ -1094,6 +1095,97 @@ class _ParameterInvocations extends CodeVisitor {
   void visitDeclaredVariablePattern(DeclaredVariablePattern node) {
     if (node.name.lexeme == name) shadowed = true;
     super.visitDeclaredVariablePattern(node);
+  }
+}
+
+/// 被调方的 `try` [node] 是不是把体里抛出的来源失败（各种 `Error`）接住、不再带到调用处。
+///
+/// 被调方的体只有解析结果（没有解析出的类型），catch 的类型按写出的名字判：
+/// * 接得住一切 Error 的子句：裸 `catch`、`on Object` / `on dynamic` / `on Error`；
+/// * 只接 `Exception` 族的子句（名字以 `Exception` 结尾）：接不住任何 Error；
+/// * 别的（`on TypeError`、`on FooError`、认不出的名字）：只接得住一部分 Error。
+///
+/// Dart 按源码顺序取第一个类型覆盖失败的子句，所以：走到第一个「接得住一切」的子句之前，
+/// 凡是可能接住 Error 的子句若会把失败原样带出去（[_rethrowsCaught]），这类失败就会浮到调用处；
+/// 那个「接得住一切」的子句自己也不能原样带出去。没有这样的子句（只接 Exception / 只接一部分
+/// Error）同样接不住全部来源。
+bool _tryContainsErrors(TryStatement node) {
+  for (final CatchClause c in node.catchClauses) {
+    final _ErrorCoverage coverage = _errorCoverageOf(c);
+    if (coverage == _ErrorCoverage.none) continue;
+    if (_rethrowsCaught(c)) return false;
+    if (coverage == _ErrorCoverage.all) return true;
+  }
+  return false;
+}
+
+enum _ErrorCoverage { none, some, all }
+
+_ErrorCoverage _errorCoverageOf(CatchClause clause) {
+  final TypeAnnotation? type = clause.exceptionType;
+  if (type == null) return _ErrorCoverage.all;
+  if (type is! NamedType || type.importPrefix != null) {
+    return _ErrorCoverage.some;
+  }
+  final String name = type.name.lexeme;
+  if (name == 'Object' || name == 'dynamic' || name == 'Error') {
+    return _ErrorCoverage.all;
+  }
+  if (name.endsWith('Exception')) return _ErrorCoverage.none;
+  return _ErrorCoverage.some;
+}
+
+/// catch 子句会不会把接住的失败原样带出去：体里（不跨闭包 / 局部函数）有 `rethrow`、
+/// `throw e`，或 `Error.throwWithStackTrace(e, …)`（`e` 是子句的异常形参）。按「有一处就算」
+/// 判（条件分支里的也算，偏向把回调并入调用处）。
+bool _rethrowsCaught(CatchClause clause) {
+  final _RethrowScan scan = _RethrowScan(
+    clause.exceptionParameter?.name.lexeme,
+  );
+  clause.body.accept(scan);
+  return scan.found;
+}
+
+class _RethrowScan extends CodeVisitor {
+  _RethrowScan(this.exception);
+
+  final String? exception;
+  bool found = false;
+
+  bool _isException(Expression e) {
+    final Expression x = e.unParenthesized;
+    return exception != null && x is SimpleIdentifier && x.name == exception;
+  }
+
+  @override
+  void visitFunctionExpression(FunctionExpression node) {}
+
+  @override
+  void visitFunctionDeclarationStatement(FunctionDeclarationStatement node) {}
+
+  @override
+  void visitRethrowExpression(RethrowExpression node) {
+    found = true;
+  }
+
+  @override
+  void visitThrowExpression(ThrowExpression node) {
+    if (_isException(node.expression)) found = true;
+    super.visitThrowExpression(node);
+  }
+
+  @override
+  void visitMethodInvocation(MethodInvocation node) {
+    final Expression? target = node.target;
+    final NodeList<Argument> args = node.argumentList.arguments;
+    if (node.methodName.name == 'throwWithStackTrace' &&
+        target is SimpleIdentifier &&
+        target.name == 'Error' &&
+        args.isNotEmpty &&
+        _isException(args.first.argumentExpression)) {
+      found = true;
+    }
+    super.visitMethodInvocation(node);
   }
 }
 

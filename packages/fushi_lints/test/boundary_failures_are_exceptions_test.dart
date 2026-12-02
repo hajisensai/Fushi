@@ -278,6 +278,59 @@ T? caught<T>(T Function() body) {
   }
 }
 
+T? caughtAll<T>(T Function() body) {
+  try {
+    return body();
+  } catch (e) {
+    return null;
+  }
+}
+
+T? caughtError<T>(T Function() body) {
+  try {
+    return body();
+  } on FormatException {
+    rethrow;
+  } on Error catch (e) {
+    throw Exception('wrapped: \$e');
+  }
+}
+
+T? narrowCatch<T>(T Function() body) {
+  try {
+    return body();
+  } on FormatException {
+    return null;
+  }
+}
+
+T? rethrowCatch<T>(T Function() body) {
+  try {
+    return body();
+  } catch (e) {
+    print(e);
+    rethrow;
+  }
+}
+
+T? throwSameCatch<T>(T Function() body) {
+  try {
+    return body();
+  } on Object catch (e) {
+    throw e;
+  }
+}
+
+T? partialRethrowFirst<T>(T Function() body) {
+  try {
+    return body();
+  } on TypeError {
+    rethrow;
+  } catch (_) {
+    return null;
+  }
+}
+
 final List<Object? Function()> _queue = <Object? Function()>[];
 
 void later(Object? Function() body) {
@@ -300,7 +353,13 @@ Object? boundary(List<dynamic> items) {
     later(() => items[3] as int);
     asyncRun(() => items[4] as int);
     final int i = engineGuard(() => items[5] as int);
-    return '\$a\$b\$d\$f\$g\$h\$i';
+    final int? j = caughtAll(() => items[6] as int);
+    final int? k = caughtError(() => items[7] as int);
+    final int? l = narrowCatch(() => items[8] as int);
+    final int? m = rethrowCatch(() => items[9] as int);
+    final int? n = throwSameCatch(() => items[10] as int);
+    final int? o = partialRethrowFirst(() => items[11] as int);
+    return '\$a\$b\$d\$f\$g\$h\$i\$j\$k\$l\$m\$n\$o';
   } on Exception {
     return null;
   }
@@ -316,6 +375,16 @@ Object? boundary(List<dynamic> items) {
               t.lintAt(src, 'items[1]'),
               t.lintAt(src, 'items[5] as int'),
               t.lintAt(src, 'items[5]'),
+              // 被调方的 catch 接不住 Error（只接 Exception 族）、接住后 rethrow / 抛回同一个
+              // 失败、或排在前面的只接一部分 Error 的子句 rethrow：失败照样浮到调用处（PR #4738 第五次复审）。
+              t.lintAt(src, 'items[8] as int'),
+              t.lintAt(src, 'items[8]'),
+              t.lintAt(src, 'items[9] as int'),
+              t.lintAt(src, 'items[9]'),
+              t.lintAt(src, 'items[10] as int'),
+              t.lintAt(src, 'items[10]'),
+              t.lintAt(src, 'items[11] as int'),
+              t.lintAt(src, 'items[11]'),
             ]);
           },
       'syncCallbackRegistry_keyedByDeclaringLibrary':
