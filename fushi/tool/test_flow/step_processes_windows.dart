@@ -35,6 +35,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:ffi/ffi.dart';
+import 'package:fushi_ffi_view/fushi_ffi_view.dart';
 
 /// A test's stand-in for this thread being descheduled right after
 /// CreateProcessW returned (step_processes_test.dart): called with the new
@@ -676,7 +677,7 @@ Stream<List<int>> _readStream(_Pipe pipe) {
         if (n == _kEnd) {
           done = true;
         } else if (n > 0 && !done) {
-          c.add(Uint8List.fromList(buffer.asTypedList(n)));
+          c.add(Uint8List.fromList(buffer.asTypedListOutOfLine(n)));
         }
       }
     } on FileSystemException catch (e) {
@@ -720,7 +721,7 @@ class _PipeSink implements StreamConsumer<List<int>> {
       if (chunk.isEmpty) continue;
       final Pointer<Uint8> buf = calloc<Uint8>(chunk.length);
       try {
-        buf.asTypedList(chunk.length).setAll(0, chunk);
+        buf.asTypedListOutOfLine(chunk.length).setAll(0, chunk);
         int sent = 0;
         while (sent < chunk.length) {
           sent += await pipe.write(buf + sent, chunk.length - sent);
