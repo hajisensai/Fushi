@@ -44,19 +44,6 @@ String _ext(String path) {
   return dot > 0 ? name.substring(dot) : '';
 }
 
-/// 根里的通配段换成具体的占位名。
-String _concrete(String pattern) => pattern
-    .split('/')
-    .map(
-      (String s) => s == '**'
-          ? s
-          : s
-                .replaceAll(RegExp(r'\[[^\]]*\]'), 'x')
-                .replaceAll('*', '__any__')
-                .replaceAll('?', 'x'),
-    )
-    .join('/');
-
 /// 一处扫描的探针：声明必须命中每一个，才算「覆盖整个根」。
 ///
 /// - 列目录（[DirectoryScan.pattern] 为 null）：根下实际出现的每种扩展名各一个探针，放在
@@ -72,35 +59,8 @@ List<String> scanProbes(
 ) {
   final String root = scan.root!;
   final String? pattern = scan.pattern;
-  if (pattern != null) {
-    List<String> acc = <String>[''];
-    for (final String seg in pattern.split('/')) {
-      // git pathspec 的 `*` 也匹配 `/`：带 `*` 的段另取「前面再深两层」。
-      final List<String> options = seg == '**'
-          ? <String>['', '__d1__', '__d1__/__d2__']
-          : <String>[
-              _concrete(seg),
-              if (scan.pathspec && seg.contains('*')) ...<String>[
-                '__d1__/${_concrete(seg)}',
-                '__d1__/__d2__/${_concrete(seg)}',
-              ],
-            ];
-      acc = <String>[
-        for (final String a in acc)
-          for (final String o in options)
-            o.isEmpty ? a : (a.isEmpty ? o : '$a/$o'),
-      ];
-      if (acc.length > 16) acc = acc.take(16).toList();
-    }
-    // 末段是 `**` 时「零层」得到的是目录本身，补一个文件名。
-    return <String>{
-      for (final String a in acc)
-        pattern.endsWith('**')
-            ? (a.isEmpty ? '__scope_probe__' : '$a/__scope_probe__')
-            : a,
-    }.toList();
-  }
-  final String base = _concrete(root);
+  if (pattern != null) return patternProbes(scan);
+  final String base = concreteGlob(root);
   final RegExp direct = globToRegExp(root.isEmpty ? '*' : '$root/*');
   final Set<String> exts = <String>{
     for (final String f in filesUnder(root))

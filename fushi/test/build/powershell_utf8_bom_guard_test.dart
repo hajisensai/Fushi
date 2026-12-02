@@ -53,7 +53,10 @@ String? _bomViolation(Uint8List bytes) {
 List<String> _trackedPowerShellFiles() {
   final ProcessResult r = Process.runSync(
     'git',
-    <String>['ls-files', '-z'],
+    // 按扩展名的 pathspec 交给 git 过滤：扫描面守卫据此认出扫的是全仓 PowerShell 脚本，
+    // 与上面 `tests-for-changes` 声明的触发面一致（两边都区分大小写；仓库里没有大写扩展名
+    // 的脚本）。
+    <String>['ls-files', '-z', '--', '*.ps1', '*.psm1', '*.psd1'],
     workingDirectory: '..',
     stdoutEncoding: utf8,
   );

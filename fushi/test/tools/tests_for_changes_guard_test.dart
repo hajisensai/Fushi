@@ -393,13 +393,30 @@ void main() {
         reason: '仓库文件枚举塌了（实测上万），下面的 glob 校验会假绿',
       );
 
+      // 盖住本文件按模式列（glob / pathspec）的探针的 glob 也是活的：它管的是「以后出现
+      // 这类文件也选中」（如全仓 `*.psm1` 的编码守卫），眼下一个都没有不算死。
+      final String root = fs.root.path.replaceAll(r'\', '/');
+      final RepoSourceReader read = diskReader(root);
+      final RepoDirProbe probe = diskDirProbe(root);
+      bool isDir(String p) =>
+          probe(p) && !p.split('/').any(kNonSourceDirs.contains);
       final List<String> declared = <String>[];
       final List<String> dead = <String>[];
       index.forEach((RepoPath test, TestTriggerFace face) {
+        List<String>? probes;
         for (final String glob in face.declaredGlobs) {
           declared.add('$test: $glob');
           final RegExp re = globToRegExp(glob);
-          if (!repoFiles.any(re.hasMatch)) dead.add('$test: $glob');
+          if (repoFiles.any(re.hasMatch)) continue;
+          probes ??= <String>[
+            for (final DirectoryScan s in tracedScans(
+              test,
+              read: read,
+              isDir: isDir,
+            ))
+              if (s.pattern != null && s.origin == test) ...patternProbes(s),
+          ];
+          if (!probes.any(re.hasMatch)) dead.add('$test: $glob');
         }
       });
       expect(
@@ -414,7 +431,8 @@ void main() {
         dead,
         isEmpty,
         reason:
-            '这些声明的 glob 在仓库里匹配不到任何文件，已经是死规则：\n'
+            '这些声明的 glob 在仓库里匹配不到任何文件、也不是本文件按模式列目录要盖住的，'
+            '已经是死规则：\n'
             '${dead.join('\n')}',
       );
     });
@@ -436,7 +454,14 @@ void main() {
         for (final RepoPath p in face.ignoredPaths) {
           declared.add('$test: $p');
           if (face.referencedPaths.contains(p)) continue;
-          scanRoots ??= tracedScanRoots(test, read: read, isDir: isDir);
+          scanRoots ??= <String>{
+            for (final DirectoryScan s in tracedScans(
+              test,
+              read: read,
+              isDir: isDir,
+            ))
+              ?s.root,
+          };
           if (!scanRoots.contains(p)) dead.add('$test: $p');
         }
       });

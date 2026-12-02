@@ -396,6 +396,13 @@ final Map<String, _Case> _cases = <String, _Case>{
     roots: <String>['fushi/lib@$_t'],
     declare: <String>['fushi/lib/**'],
   ),
+  '类字段初值加上类里、类外经实例 add 的元素': (
+    files: <String, String>{
+      _t: "import 'dart:io'; class R { final List<String> roots = ['lib']; void more(){ roots.add('../native/x'); } void scan(){ for (final d in roots) Directory(d).listSync(); } } void main(){ final r = R()..more(); r.roots.add('lib/src'); r.scan(); }",
+    },
+    roots: <String>['fushi/lib/src@$_t', 'fushi/lib@$_t', 'native/x@$_t'],
+    declare: <String>['fushi/lib/**', 'native/x/*', 'native/x/*/*'],
+  ),
   '与函数同名的局部变量当实参不是递归': (
     files: <String, String>{
       _t: "import 'dart:io'; void main(){ final String main = 'lib'; print(main); Directory(main).listSync(); }",
@@ -437,6 +444,15 @@ _untraceable = <String, Map<String, String>>{
   },
   '集合有了别名': <String, String>{
     _t: "import 'dart:io'; void main(){ final out = <String>['lib']; final alias = out; alias.add('../native/x'); for (final d in out) Directory(d).listSync(); }",
+  },
+  '加元素的方法被当 tear-off 交出去': <String, String>{
+    _t: "import 'dart:io'; void main(){ final out = <String>['lib']; ['../native/x'].forEach(out.add); for (final d in out) Directory(d).listSync(); }",
+  },
+  '加元素的方法 tear-off 存进变量': <String, String>{
+    _t: "import 'dart:io'; void main(){ final out = <String>['lib']; final f = out.add; f('../native/x'); for (final d in out) Directory(d).listSync(); }",
+  },
+  '类字段的加元素方法被经实例取走': <String, String>{
+    _t: "import 'dart:io'; class R { final List<String> roots = ['lib']; void scan(){ for (final d in roots) Directory(d).listSync(); } } void main(){ final r = R(); ['../native/x'].forEach(r.roots.add); r.scan(); }",
   },
   '集合放进别的集合': <String, String>{
     _t: "import 'dart:io'; void main(){ final out = <String>['lib']; final all = <List<String>>[out]; all.first.add('../native/x'); for (final d in out) Directory(d).listSync(); }",
@@ -515,13 +531,18 @@ void main() {
 
     group('package: 引进来的产品代码：按形参摘要算测试实参的根', () {
       const String lib = 'packages/x/lib/x.dart';
-      List<String> rootsWith(String libSource, String testSource) {
+      List<String> rootsWith(
+        String libSource,
+        String testSource, {
+        Map<String, String> more = const <String, String>{},
+      }) {
         final Map<String, String> files = <String, String>{
           lib: libSource,
+          ...more,
           _t: testSource,
         };
         final ListingSummaries sums = listingSummaries(
-          <String>[lib],
+          <String>[lib, ...more.keys],
           read: (String p) => files[p],
           isDir: _dirs.contains,
         );
@@ -594,6 +615,69 @@ void main() {
             "import 'package:x/x.dart'; void main(){ Scanner('lib').run(); }",
           ),
           <String>['fushi/lib/src@$_t'],
+        );
+      });
+
+      test('产品代码里转交形参（跨文件、拼后缀）沿调用往上推出摘要', () {
+        const String b = 'packages/x/lib/b.dart';
+        const String scanB =
+            "import 'dart:io'; void b(String d) { Directory(d).listSync(recursive: true); }";
+        expect(
+          rootsWith(
+            "import 'b.dart'; void a(String r) => b(r);",
+            "import 'package:x/x.dart'; void main(){ a('lib'); }",
+            more: <String, String>{b: scanB},
+          ),
+          <String>['fushi/lib(r)@$_t'],
+        );
+        // 两层转交、中间拼后缀。
+        expect(
+          rootsWith(
+            r"import 'b.dart'; void a(String r) => mid(r); void mid(String m) => b('$m/src');",
+            "import 'package:x/x.dart'; void main(){ a('lib'); }",
+            more: <String, String>{b: scanB},
+          ),
+          <String>['fushi/lib/src(r)@$_t'],
+        );
+        // 转交时经过算不出的运算：测试传仓库路径记追不到。
+        expect(
+          rootsWith(
+            "import 'b.dart'; void a(String r) => b(r.toUpperCase());",
+            "import 'package:x/x.dart'; void main(){ a('lib'); }",
+            more: <String, String>{b: scanB},
+          ),
+          <String>['?'],
+        );
+        // 转交的不是形参（写死的临时目录）：与测试实参无关。
+        expect(
+          rootsWith(
+            "import 'dart:io'; import 'b.dart'; void a(String r) => b(Directory.systemTemp.path);",
+            "import 'package:x/x.dart'; void main(){ a('lib'); }",
+            more: <String, String>{b: scanB},
+          ),
+          isEmpty,
+        );
+      });
+
+      test('export 指令按语法树认：注释掉的 export 不带出摘要', () {
+        const String y = 'packages/x/lib/src/y.dart';
+        const String scanY =
+            "import 'dart:io'; void scanTree(String d) { Directory(d).listSync(recursive: true); }";
+        expect(
+          rootsWith(
+            "export 'src/y.dart';",
+            callsLib,
+            more: <String, String>{y: scanY},
+          ),
+          <String>['fushi/lib(r)@$_t'],
+        );
+        expect(
+          rootsWith(
+            "// export 'src/y.dart';",
+            callsLib,
+            more: <String, String>{y: scanY},
+          ),
+          isEmpty,
         );
       });
 

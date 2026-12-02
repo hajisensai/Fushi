@@ -1,4 +1,5 @@
 // tests-for-changes: .github/workflows/**
+// tests-for-changes: .github/actions/*/*
 // Reads what tool/pre_push_check.dart needs out of .github/workflows/*.yml:
 // which workflows run on every push to a pull request, for which changed
 // paths, which jobs / `run:` steps they have, and for each step where and

@@ -67,17 +67,19 @@ List<DirectoryScan> repoDirectoryScans(
   Map<String, CompilationUnit?>? parsed,
   ListingSummaries summaries = const <String, List<ListingSummary>>{},
 }) {
+  final Map<String, CompilationUnit?> cache =
+      parsed ?? <String, CompilationUnit?>{};
   final (Map<String, CompilationUnit> units, bool truncated) = _closure(
     testPath,
     read,
-    parsed ?? <String, CompilationUnit?>{},
+    cache,
   );
   final List<DirectoryScan> scans =
       (_Resolver(units, isDir)
             ..summaries = summaries
             ..visibleLibs = summaries.isEmpty
                 ? const <String>{}
-                : _visibleLibs(units, read))
+                : _visibleLibs(units, read, cache))
           .scans();
   // 闭包大到截断：没读进来的文件里的列目录看不见，整体记一处追不到，不当成没有。
   if (truncated) {
@@ -101,58 +103,67 @@ List<DirectoryScan> repoDirectoryScans(
 Set<String> _visibleLibs(
   Map<String, CompilationUnit> units,
   RepoSourceReader read,
+  Map<String, CompilationUnit?> cache,
 ) {
-  final RegExp directive = RegExp(
-    r'''^\s*(import|export|part)\s+['"]([^'"]+)['"]''',
-    multiLine: true,
-  );
-  String? repoOf(String from, String uri) {
-    if (uri.startsWith('package:')) {
-      final String rest = uri.substring('package:'.length);
-      final int cut = rest.indexOf('/');
-      if (cut < 0) return null;
-      final String pkg = rest.substring(0, cut);
-      final String file = rest.substring(cut + 1);
-      return pkg == 'fushi' ? 'fushi/lib/$file' : 'packages/$pkg/lib/$file';
-    }
-    return uri.contains(':') ? null : joinRepoPath(_dirOf(from), uri);
-  }
-
   final Set<String> out = <String>{};
-  final List<String> queue = <String>[];
-  for (final MapEntry<String, CompilationUnit> e in units.entries) {
-    for (final Directive d in e.value.directives) {
-      if (d is ImportDirective) {
-        final String? uri = d.uri.stringValue;
-        if (uri != null && uri.startsWith('package:')) {
-          final String? r = repoOf(e.key, uri);
-          if (r != null) queue.add(r);
-        }
-      }
-    }
-  }
-  final Map<String, List<String>> exports = _exportCache[read] ??=
-      <String, List<String>>{};
+  final List<String> queue = <String>[
+    for (final MapEntry<String, CompilationUnit> e in units.entries)
+      for (final (Directive d, String uri) in _directiveUris(e.value))
+        if (d is ImportDirective && uri.startsWith('package:'))
+          ?_repoPathOf(e.key, uri),
+  ];
   while (queue.isNotEmpty) {
     final String path = queue.removeLast();
     if (!out.add(path)) continue;
-    queue.addAll(
-      exports.putIfAbsent(path, () {
-        final String? text = read(path);
-        return <String>[
-          if (text != null)
-            for (final RegExpMatch m in directive.allMatches(text))
-              if (m.group(1) != 'import') ?repoOf(path, m.group(2)!),
-        ];
-      }),
-    );
+    final CompilationUnit? unit = _parsed(path, read, cache);
+    if (unit == null) continue;
+    for (final (Directive d, String uri) in _directiveUris(unit)) {
+      if (d is! ImportDirective) {
+        final String? r = _repoPathOf(path, uri);
+        if (r != null) queue.add(r);
+      }
+    }
   }
   return out;
 }
 
-/// 各文件 export / part 出去的文件，按读取函数分开缓存（整棵测试树共用一个读取函数）。
-final Expando<Map<String, List<String>>> _exportCache =
-    Expando<Map<String, List<String>>>();
+/// [unit] 的 import / export / part 指令与各自的 URI（语法树里取，注释里的不算）。
+Iterable<(Directive, String)> _directiveUris(CompilationUnit unit) sync* {
+  for (final Directive d in unit.directives) {
+    final String? uri = switch (d) {
+      NamespaceDirective(:final StringLiteral uri) => uri.stringValue,
+      PartDirective(:final StringLiteral uri) => uri.stringValue,
+      _ => null,
+    };
+    if (uri != null) yield (d, uri);
+  }
+}
+
+/// 文件 [from] 里的指令 URI [uri] 指向的本仓文件（仓库根相对）：相对路径，或本仓库包的
+/// `package:`（`fushi` 在 `fushi/lib/`，其余在 `packages/<包>/lib/`）；`dart:` 等返回 null。
+String? _repoPathOf(String from, String uri) {
+  if (uri.startsWith('package:')) {
+    final String rest = uri.substring('package:'.length);
+    final int cut = rest.indexOf('/');
+    if (cut < 0) return null;
+    final String pkg = rest.substring(0, cut);
+    final String file = rest.substring(cut + 1);
+    return pkg == 'fushi' ? 'fushi/lib/$file' : 'packages/$pkg/lib/$file';
+  }
+  return uri.contains(':') ? null : joinRepoPath(_dirOf(from), uri);
+}
+
+/// 读并解析 [path]（缓存进 [cache]）；读不到返回 null。
+CompilationUnit? _parsed(
+  String path,
+  RepoSourceReader read,
+  Map<String, CompilationUnit?> cache,
+) => cache.putIfAbsent(path, () {
+  final String? text = read(path);
+  return text == null
+      ? null
+      : parseString(content: text, path: path, throwIfDiagnostics: false).unit;
+});
 
 /// [path] 连同经相对 import / export / part 可传递拉进来的本仓文件；超过 400 个就截断
 /// （第二项为真）。
@@ -167,25 +178,11 @@ final Expando<Map<String, List<String>>> _exportCache =
   while (queue.isNotEmpty && units.length < 400) {
     final String path = queue.removeLast();
     if (units.containsKey(path)) continue;
-    final CompilationUnit? unit = cache.putIfAbsent(path, () {
-      final String? text = read(path);
-      return text == null
-          ? null
-          : parseString(
-              content: text,
-              path: path,
-              throwIfDiagnostics: false,
-            ).unit;
-    });
+    final CompilationUnit? unit = _parsed(path, read, cache);
     if (unit == null) continue;
     units[path] = unit;
-    for (final Directive d in unit.directives) {
-      final String? uri = switch (d) {
-        NamespaceDirective(:final StringLiteral uri) => uri.stringValue,
-        PartDirective(:final StringLiteral uri) => uri.stringValue,
-        _ => null,
-      };
-      if (uri == null || uri.contains(':')) continue;
+    for (final (Directive _, String uri) in _directiveUris(unit)) {
+      if (uri.contains(':')) continue;
       queue.add(joinRepoPath(_dirOf(path), uri));
     }
   }
@@ -222,14 +219,37 @@ ListingSummaries listingSummaries(
   final Map<String, CompilationUnit?> cache =
       parsed ?? <String, CompilationUnit?>{};
   final ListingSummaries out = <String, List<ListingSummary>>{};
+  final Set<String> seen = <String>{};
+  // 新增成功返回真。
+  bool add(ListingSummary s) {
+    if (!seen.add(
+      '${s.key}|${s.site}|${s.recursive}|${s.pattern}|'
+      '${s.templates.join('\u0002')}',
+    )) {
+      return false;
+    }
+    (out[s.key.substring(0, s.key.indexOf('#'))] ??= <ListingSummary>[]).add(s);
+    return true;
+  }
+
+  final Map<String, _Resolver> resolvers = <String, _Resolver>{};
+  final Map<String, Set<String>> visible = <String, Set<String>>{};
+  Set<String> changed = <String>{};
   for (final String lib in libFiles) {
     final (Map<String, CompilationUnit> units, _) = _closure(lib, read, cache);
     final CompilationUnit? own = units[lib];
     if (own == null) continue;
+    final _Resolver r = _Resolver(units, isDir)
+      ..summary = true
+      ..summaries = out;
+    resolvers[lib] = r;
+    // 调得到的别的文件：闭包里的（相对 import）与 `package:` 引进来的。
+    visible[lib] = r.visibleLibs = <String>{
+      ...units.keys,
+      ..._visibleLibs(units, read, cache),
+    }..remove(lib);
     final _Sites sites = _Sites();
     own.accept(sites);
-    if (sites.lists.isEmpty) continue;
-    final _Resolver r = _Resolver(units, isDir)..summary = true;
     for (final MethodInvocation call in sites.lists) {
       final Expression? recv = receiverOf(call);
       if (recv == null) continue;
@@ -241,24 +261,102 @@ ListingSummaries listingSummaries(
           r._recursiveArg(call.argumentList) || r._inRecursion(call);
       final String site =
           '$lib:${own.lineInfo.getLocation(call.offset).lineNumber}';
-      for (final String key in r._touched) {
+      for (final String key in r._touched.toList()) {
         final String mark = summarySentinel(key);
-        final List<String> templates = <String>{
-          for (final _Val v in vals)
-            if (v is _Path && v.text.contains(mark)) v.text,
-        }.toList();
-        (out[key.substring(0, key.indexOf('#'))] ??= <ListingSummary>[]).add((
+        if (add((
           key: key,
-          templates: templates,
+          templates: <String>{
+            for (final _Val v in vals)
+              if (v is _Path && v.text.contains(mark)) v.text,
+          }.toList(),
           recursive: recursive,
           pattern: glob != null,
           site: site,
-        ));
+        ))) {
+          changed.add(lib);
+        }
       }
     }
   }
+  // 沿产品代码的调用往上推到不动点：形参交给有摘要的函数，就得到对应的摘要
+  // （`a(r) => b(r)`，跨文件也算）。每轮只重算调到上一轮新摘要的调用点。
+  Set<String> heads = <String>{
+    for (final String lib in changed)
+      for (final List<ListingSummary> l in out.values)
+        for (final ListingSummary s in l)
+          if (s.site.startsWith('$lib:'))
+            s.key.substring(0, s.key.indexOf('#')),
+  };
+  final Map<String, List<(AstNode, List<String>, String)>> invocations =
+      <String, List<(AstNode, List<String>, String)>>{};
+  for (int round = 0; changed.isNotEmpty; round++) {
+    final List<(String, ListingSummary)> fresh = <(String, ListingSummary)>[];
+    for (final MapEntry<String, _Resolver> e in resolvers.entries) {
+      if (!visible[e.key]!.any(changed.contains)) continue;
+      final CompilationUnit own = e.value.units[e.key]!;
+      final List<(AstNode, List<String>, String)>
+      calls = invocations.putIfAbsent(e.key, () {
+        final _Invocations v = _Invocations();
+        own.accept(v);
+        return <(AstNode, List<String>, String)>[
+          for (final AstNode call in v.found)
+            (
+              call,
+              _callHeads(call),
+              '${e.key}:${own.lineInfo.getLocation(call.offset).lineNumber}',
+            ),
+        ];
+      });
+      for (final (AstNode call, List<String> h, String site) in calls) {
+        if (!h.any(heads.contains)) continue;
+        for (final ListingSummary s in e.value._propagate(site, call)) {
+          fresh.add((e.key, s));
+        }
+      }
+    }
+    final Set<String> next = <String>{};
+    final Set<String> nextHeads = <String>{};
+    for (final (String lib, ListingSummary s) in fresh) {
+      // 推了很多轮还在长（自己拼自己的递归转交）：再长出来的一律当算不出路径。
+      final ListingSummary kept = round < 16
+          ? s
+          : (
+              key: s.key,
+              templates: const <String>[],
+              recursive: true,
+              pattern: s.pattern,
+              site: s.site,
+            );
+      if (add(kept)) {
+        next.add(lib);
+        nextHeads.add(s.key.substring(0, s.key.indexOf('#')));
+      }
+    }
+    changed = next;
+    heads = nextHeads;
+  }
   return out;
 }
+
+/// 调用点 [call] 可能命中的摘要头（与 `_Resolver._summaryMatches` 认的同一套）。
+List<String> _callHeads(AstNode call) => switch (call) {
+  MethodInvocation(
+    :final SimpleIdentifier methodName,
+    :final Expression? realTarget,
+  ) =>
+    <String>[
+      'f:${methodName.name}',
+      'c:${methodName.name}',
+      if (realTarget is SimpleIdentifier)
+        'c:${realTarget.name}.${methodName.name}',
+    ],
+  InstanceCreationExpression(:final ConstructorName constructorName) => <String>[
+    constructorName.name == null
+        ? 'c:${constructorName.type.name.lexeme}'
+        : 'c:${constructorName.type.name.lexeme}.${constructorName.name!.name}',
+  ],
+  _ => const <String>[],
+};
 
 /// glob 的通配段。
 bool _isWildSegment(String s) =>
@@ -423,13 +521,10 @@ class _Resolver {
     return out;
   }
 
-  /// 测试里调到 `package:` 产品代码的调用点 [call]（程序里没有同名声明）：按摘要把实参的
-  /// 根代进模板。实参追到仓库路径而摘要算不出路径的，记追不到。
-  Iterable<DirectoryScan> _summaryScans(
-    String file,
-    int line,
-    AstNode call,
-  ) sync* {
+  /// 调用点 [call] 命中的摘要与对应的实参。测试侧：调到 `package:` 产品代码（程序里没有
+  /// 同名声明）。摘要模式：调到闭包里别的文件或 `package:` 引进来的函数（本文件里有同名
+  /// 声明就是调本文件的，本文件的列目录直接求值）。只认 [visibleLibs] 里文件的摘要。
+  Iterable<(ListingSummary, Expression)> _summaryMatches(AstNode call) sync* {
     final List<String> heads = <String>[];
     final ArgumentList args;
     if (call is MethodInvocation) {
@@ -448,17 +543,19 @@ class _Resolver {
         return;
       }
       if (bare &&
-          _index.callables(name, at: call, prefixUnits: pref).isNotEmpty) {
+          _index
+              .callables(name, at: call, prefixUnits: pref)
+              .any((_Callable c) => !summary || _sameUnit(c.node, call))) {
         return;
       }
       if (bare && RegExp(r'^_*[A-Z]').hasMatch(name)) {
-        if (_index.classNamed(name) != null) return;
+        if (_declaresClass(name, call)) return;
         heads.add('c:$name');
       } else {
         heads.add('f:$name');
         if (t is SimpleIdentifier &&
             RegExp(r'^_*[A-Z]').hasMatch(t.name) &&
-            _index.classNamed(t.name) == null) {
+            !_declaresClass(t.name, call)) {
           heads.add('c:${t.name}.$name');
         }
       }
@@ -467,7 +564,7 @@ class _Resolver {
       final String type = call.constructorName.type.name.lexeme;
       final String? named = call.constructorName.name?.name;
       final String head = named == null ? 'c:$type' : 'c:$type.$named';
-      if (!summaries.containsKey(head) || _index.classNamed(type) != null) {
+      if (!summaries.containsKey(head) || _declaresClass(type, call)) {
         return;
       }
       heads.add(head);
@@ -485,7 +582,33 @@ class _Resolver {
           args,
           sum.key.substring(sum.key.indexOf('#') + 1),
         );
-        if (arg == null) continue;
+        if (arg != null) yield (sum, arg);
+      }
+    }
+  }
+
+  /// 类 [name] 由程序声明（测试侧：程序里任一文件；摘要模式：[at] 所在文件）。
+  bool _declaresClass(String name, AstNode at) {
+    final ClassDeclaration? c = _index.classNamed(name);
+    return c != null && (!summary || _sameUnit(c, at));
+  }
+
+  static bool _sameUnit(AstNode a, AstNode b) => identical(
+    a.thisOrAncestorOfType<CompilationUnit>(),
+    b.thisOrAncestorOfType<CompilationUnit>(),
+  );
+
+  /// 测试里调到 `package:` 产品代码的调用点 [call]：按摘要把实参的根代进模板。实参追到
+  /// 仓库路径而摘要算不出路径的，记追不到。
+  Iterable<DirectoryScan> _summaryScans(
+    String file,
+    int line,
+    AstNode call,
+  ) sync* {
+    {
+      for (final (ListingSummary sum, Expression arg) in _summaryMatches(
+        call,
+      )) {
         // 空串不是路径（`overrideDir: ''` 表示「不指定」），不当成列 fushi/。
         final List<_Path> repo = <_Path>[
           for (final _Val v in _eval(arg, null, 0))
@@ -531,6 +654,36 @@ class _Resolver {
             pathspec: false,
           );
         }
+      }
+    }
+  }
+
+  /// 摘要模式：本文件 [call] 把自己导出形参（原样或拼接后）交给已有摘要的函数时，得到
+  /// 这个形参的摘要（模板代入被调方的模板）；交过去的值算不出路径就是模板为空的摘要。
+  Iterable<ListingSummary> _propagate(String site, AstNode call) sync* {
+    for (final (ListingSummary sum, Expression arg) in _summaryMatches(call)) {
+      _touched.clear();
+      final List<_Val> vals = _eval(arg, null, 0).toList();
+      final List<String> keys = _touched.toList();
+      if (keys.isEmpty) continue;
+      final bool recursive = sum.recursive || _inRecursion(call);
+      final String callee = summarySentinel(sum.key);
+      for (final String key in keys) {
+        final String mark = summarySentinel(key);
+        final List<String> flows = <String>[
+          for (final _Val v in vals)
+            if (v is _Path && v.text.contains(mark)) v.text,
+        ];
+        yield (
+          key: key,
+          templates: <String>{
+            for (final String t in sum.templates)
+              for (final String f in flows) t.replaceAll(callee, f),
+          }.toList(),
+          recursive: recursive,
+          pattern: sum.pattern,
+          site: site,
+        );
       }
     }
   }
@@ -1727,15 +1880,30 @@ class _Resolver {
           srcs = _paramSources(param, depth);
         } else {
           final _VarSources? local = _localSources(x, x.name);
-          // 局部变量与使用点同一帧，沿用当前绑定；顶层的不带绑定。
+          final ClassDeclaration? cls = local == null
+              ? x.thisOrAncestorOfType<ClassDeclaration>()
+              : null;
+          final _VarSources? field = cls == null
+              ? null
+              : _index.fieldValues(cls, x.name);
+          final List<_Src> ctor = cls == null
+              ? const <_Src>[]
+              : _fieldFormalSources(cls, x.name);
+          // 局部变量与使用点同一帧，沿用当前绑定；字段与顶层的不带绑定。
           varEnv = local != null ? env : null;
-          vars = local ?? _topLevelSources(x, x.name);
+          vars =
+              local ??
+              (field != null && (!field.isEmpty || ctor.isNotEmpty)
+                  ? field
+                  : _topLevelSources(x, x.name));
           if (vars.opaque) return null;
           srcs = <_Src>[
             for (final Expression s in vars.values) _ExprSrc(s, varEnv),
+            if (identical(vars, field)) ...ctor,
           ];
         }
-        if (srcs.isEmpty && (vars == null || !vars.mutated)) return null;
+        // 一个来源都没找到：只凭别处的写不能当成完整（初值可能在看不见的地方）。
+        if (srcs.isEmpty) return null;
         final List<_Src> out = <_Src>[];
         for (final _Src s in srcs) {
           if (s is! _ExprSrc) return null;
@@ -2188,6 +2356,8 @@ List<Expression> _returnsOf(FunctionBody body) {
 /// 全部被扫文件上的声明索引。
 class _Index {
   _Index(this.units);
+
+  final Map<String, _Writes> _memberWrites = <String, _Writes>{};
   final Map<String, CompilationUnit> units;
 
   final Map<String, List<ArgumentList>> _calls = <String, List<ArgumentList>>{};
@@ -2328,6 +2498,16 @@ class _Index {
     if (!isField) return _VarSources.of(out, null);
     final _Writes w = _Writes(name, fieldsToo: true);
     cls.accept(w);
+    // 别处经实例写（`r.name = …` / `r.name.add(…)`）、交出去、取 tear-off 也算。
+    w.absorb(
+      _memberWrites.putIfAbsent(name, () {
+        final _Writes m = _Writes(name, memberOnly: true);
+        for (final CompilationUnit u in units.values) {
+          u.accept(m);
+        }
+        return m;
+      }),
+    );
     return _VarSources.of(out, w);
   }
 }
@@ -2518,6 +2698,7 @@ class _Writes extends RecursiveAstVisitor<void> {
     this.qualifier,
     this.skip,
     this.local = false,
+    this.memberOnly = false,
   }) : exact = null;
 
   _Writes.exact(Expression this.exact)
@@ -2525,7 +2706,12 @@ class _Writes extends RecursiveAstVisitor<void> {
       fieldsToo = false,
       qualifier = null,
       skip = null,
-      local = true;
+      local = true,
+      memberOnly = false;
+
+  /// 只认任意对象上的同名成员（`r.name` / `a.b.name`，不含 `this.name`）：别处经实例
+  /// 写类字段。
+  final bool memberOnly;
 
   /// 局部变量：每次进函数都是新的对象，被 return 出去不算别名。
   final bool local;
@@ -2574,6 +2760,21 @@ class _Writes extends RecursiveAstVisitor<void> {
       break;
     }
     final AstNode? p = n.parent;
+    // 增元素的方法被当 tear-off 取走（`forEach(out.add)`、`final f = out.add`）：之后
+    // 加进去什么看不见。
+    final String? member = switch (p) {
+      PrefixedIdentifier(:final SimpleIdentifier prefix)
+          when identical(prefix, n) =>
+        p.identifier.name,
+      PropertyAccess(:final Expression? realTarget)
+          when identical(realTarget, n) =>
+        p.propertyName.name,
+      _ => null,
+    };
+    if (member != null) {
+      if (_growingMethods.contains(member)) opaque = true;
+      return;
+    }
     if (n is Expression && (p is ArgumentList || p is NamedArgument)) {
       escapes.add(n);
     } else if ((p is VariableDeclaration && identical(p.initializer, n)) ||
@@ -2602,19 +2803,19 @@ class _Writes extends RecursiveAstVisitor<void> {
         (p is PrefixedIdentifier && identical(p.identifier, node)) ||
         (p is PropertyAccess && identical(p.propertyName, node)) ||
         (p is MethodInvocation && identical(p.methodName, node));
-    if (!member && _isVar(node)) _use(node);
+    if (!member && !memberOnly && _isVar(node)) _use(node);
     super.visitSimpleIdentifier(node);
   }
 
   @override
   void visitPropertyAccess(PropertyAccess node) {
-    if (fieldsToo && _isVar(node)) _use(node);
+    if ((fieldsToo || memberOnly) && _isVar(node)) _use(node);
     super.visitPropertyAccess(node);
   }
 
   @override
   void visitPrefixedIdentifier(PrefixedIdentifier node) {
-    if (qualifier != null && _isVar(node)) _use(node);
+    if ((qualifier != null || memberOnly) && _isVar(node)) _use(node);
     super.visitPrefixedIdentifier(node);
   }
 
@@ -2632,16 +2833,18 @@ class _Writes extends RecursiveAstVisitor<void> {
     if (only != null) return identical(e, only);
     final Expression x = e.unParenthesized;
     final SimpleIdentifier? site = switch (x) {
-      SimpleIdentifier() when qualifier == null && x.name == name => x,
+      SimpleIdentifier()
+          when qualifier == null && !memberOnly && x.name == name =>
+        x,
       PropertyAccess(:final Expression? realTarget)
-          when fieldsToo &&
-              realTarget is ThisExpression &&
-              x.propertyName.name == name =>
+          when x.propertyName.name == name &&
+              ((fieldsToo && realTarget is ThisExpression) ||
+                  (memberOnly && realTarget is! ThisExpression)) =>
         x.propertyName,
       PrefixedIdentifier()
-          when qualifier != null &&
-              x.prefix.name == qualifier &&
-              x.identifier.name == name =>
+          when x.identifier.name == name &&
+              (memberOnly ||
+                  (qualifier != null && x.prefix.name == qualifier)) =>
         x.identifier,
       _ => null,
     };
@@ -2699,24 +2902,31 @@ class _Writes extends RecursiveAstVisitor<void> {
           iters.add(a[0]);
         case 'insertAll' || 'setAll' when a.length == 2:
           iters.add(a[1]);
-        case 'add' ||
-            'insert' ||
-            'addAll' ||
-            'insertAll' ||
-            'setAll' ||
-            'fillRange' ||
-            'replaceRange' ||
-            'setRange' ||
-            'putIfAbsent' ||
-            'update' ||
-            'updateAll' ||
-            'addEntries':
+        case final String m when _growingMethods.contains(m):
           opaque = true;
       }
     }
     super.visitMethodInvocation(node);
   }
 }
+
+/// 给集合加元素的方法：被当 tear-off 取走时加了什么看不见。
+const Set<String> _growingMethods = <String>{
+  'add',
+  'insert',
+  'addAll',
+  'insertAll',
+  'setAll',
+  'fillRange',
+  'replaceRange',
+  'setRange',
+  'putIfAbsent',
+  'update',
+  'updateAll',
+  'addEntries',
+  'addFirst',
+  'addLast',
+};
 
 /// 函数体里调到的名字：方法 / 函数调用（不论接收者），以及作为实参的 tear-off。
 class _CallNames extends RecursiveAstVisitor<void> {
@@ -2823,62 +3033,90 @@ class _Mentions extends RecursiveAstVisitor<void> {
 /// 守卫拿这个集合逐个求一遍，断言里面没有追得到仓库目录的列目录。
 Set<String> packageReachableLibs(
   Iterable<String> tests,
-  RepoSourceReader read,
-) {
-  final RegExp directive = RegExp(
-    r"""^\s*(?:import|export|part)\s+['"]([^'"]+)['"]""",
-    multiLine: true,
-  );
+  RepoSourceReader read, {
+  Map<String, CompilationUnit?>? parsed,
+}) {
+  final Map<String, CompilationUnit?> cache =
+      parsed ?? <String, CompilationUnit?>{};
   final Set<String> seen = <String>{};
   final Set<String> libs = <String>{};
   final List<String> queue = <String>[...tests];
   while (queue.isNotEmpty) {
     final String path = queue.removeLast();
     if (!seen.add(path)) continue;
-    final String? text = read(path);
-    if (text == null) continue;
+    final CompilationUnit? unit = _parsed(path, read, cache);
+    if (unit == null) continue;
     if (path.startsWith('fushi/lib/') ||
         RegExp(r'^packages/[^/]+/lib/').hasMatch(path)) {
       libs.add(path);
     }
-    final int slash = path.lastIndexOf('/');
-    final String dir = slash < 0 ? '' : path.substring(0, slash);
-    for (final RegExpMatch m in directive.allMatches(text)) {
-      final String uri = m.group(1)!;
-      if (uri.startsWith('package:')) {
-        final String rest = uri.substring('package:'.length);
-        final int cut = rest.indexOf('/');
-        if (cut < 0) continue;
-        final String pkg = rest.substring(0, cut);
-        final String file = rest.substring(cut + 1);
-        queue.add(
-          pkg == 'fushi' ? 'fushi/lib/$file' : 'packages/$pkg/lib/$file',
-        );
-      } else if (!uri.contains(':')) {
-        queue.add(joinRepoPath(dir, uri));
-      }
+    for (final (Directive _, String uri) in _directiveUris(unit)) {
+      final String? r = _repoPathOf(path, uri);
+      if (r != null) queue.add(r);
     }
   }
   return libs;
 }
 
-/// 测试 [test]（仓库根相对）列目录追得到的仓库根：程序本身的列目录，连同经 `package:`
-/// 引进的产品代码按形参摘要算出来的那些。`// tests-for-changes-ignore:` 也作用在列目录的
-/// 根上（scan_scope_check 的 checkScanScopes），忽略声明的活性要对着引用与这里两边一起判。
-Set<String> tracedScanRoots(
+/// 根里的通配段换成具体的占位名。
+String concreteGlob(String pattern) => pattern
+    .split('/')
+    .map(
+      (String s) => s == '**'
+          ? s
+          : s
+                .replaceAll(RegExp(r'\[[^\]]*\]'), 'x')
+                .replaceAll('*', '__any__')
+                .replaceAll('?', 'x'),
+    )
+    .join('/');
+
+/// 按模式列（glob / `ls-files` pathspec）的 [scan]：照模式本身造的探针路径（通配段换成
+/// 占位名；`**` 取零到两层；git pathspec 的 `*` 跨目录，另取前面再深两层）。
+List<String> patternProbes(DirectoryScan scan) {
+  final String pattern = scan.pattern!;
+  List<String> acc = <String>[''];
+  for (final String seg in pattern.split('/')) {
+    // git pathspec 的 `*` 也匹配 `/`：带 `*` 的段另取「前面再深两层」。
+    final List<String> options = seg == '**'
+        ? <String>['', '__d1__', '__d1__/__d2__']
+        : <String>[
+            concreteGlob(seg),
+            if (scan.pathspec && seg.contains('*')) ...<String>[
+              '__d1__/${concreteGlob(seg)}',
+              '__d1__/__d2__/${concreteGlob(seg)}',
+            ],
+          ];
+    acc = <String>[
+      for (final String a in acc)
+        for (final String o in options)
+          o.isEmpty ? a : (a.isEmpty ? o : '$a/$o'),
+    ];
+    if (acc.length > 16) acc = acc.take(16).toList();
+  }
+  // 末段是 `**` 时「零层」得到的是目录本身，补一个文件名。
+  return <String>{
+    for (final String a in acc)
+      pattern.endsWith('**')
+          ? (a.isEmpty ? '__scope_probe__' : '$a/__scope_probe__')
+          : a,
+  }.toList();
+}
+
+/// 测试 [test]（仓库根相对）的全部列目录：程序本身的，连同经 `package:` 引进的产品代码按
+/// 形参摘要算出来的。`// tests-for-changes-ignore:` 也作用在列目录的根上、声明也要盖住按模式
+/// 列的探针（scan_scope_check 的 checkScanScopes），两种声明的活性要对着引用与这里两边一起判。
+List<DirectoryScan> tracedScans(
   String test, {
   required RepoSourceReader read,
   required RepoDirProbe isDir,
-}) => <String>{
-  for (final DirectoryScan s in repoDirectoryScans(
-    test,
+}) => repoDirectoryScans(
+  test,
+  read: read,
+  isDir: isDir,
+  summaries: listingSummaries(
+    packageReachableLibs(<String>[test], read),
     read: read,
     isDir: isDir,
-    summaries: listingSummaries(
-      packageReachableLibs(<String>[test], read),
-      read: read,
-      isDir: isDir,
-    ),
-  ))
-    ?s.root,
-};
+  ),
+);
