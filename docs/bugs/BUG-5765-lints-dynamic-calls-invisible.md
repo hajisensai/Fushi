@@ -1,6 +1,6 @@
 ## BUG-5765 · lints-dynamic-calls-invisible
 - **报告**：2026-12-02（PR #4761 复审 nit）
 - **真实性**：✅ 真缺口。fushi_lints 里按解析出的元素判的 ratchet 规则（如 `packages/fushi_lints/lib/src/rules/reader_position_single_writer.dart` 的 `_isDatabaseWrite` / `_isStoreCommit`，都要求 `node.element is ExecutableElement`）看不见 `dynamic` 接收者上的成员访问：它没有元素，运行期按名字查找。复审实测：库外 `final dynamic store = ReaderProgressStore(db); await store.commit(w);` 与 `final dynamic d = db; await d.upsertReaderPosition(null);` 都不进账（规则零报）。全仓 analysis_options 没有启用 `avoid_dynamic_calls`。
-- **[ ] ① 未修复** — 按类的解：全仓启用 `avoid_dynamic_calls`（或在 fushi_lints 里加一条 ratchet 版本，存量违规登记、新增一律报），让「转成 dynamic 绕开按元素判的规则」写不出来。存量 dynamic 调用（JSON 解析等）数量未盘点，需要单独一轮。已做的局部收口：进度仓文件 `packages/fushi_audio/lib/src/audiobook/reader_progress_store.dart` 里一律不许 dynamic 成员访问（`progressUnmarkedWriter`，额度 0），堵住 `(this as dynamic)._commit(w)`。
-- **[ ] ② 未加自动化测试** — 启用后加一条「新增 dynamic 调用即报」的规则用例。
-- **备注**：PR #4761（BUG-5655 第 10 轮复审）。
+- **[x] ① 已修复** — 新规则 `fushi_no_dynamic_calls`（`packages/fushi_lints/lib/src/rules/no_dynamic_calls.dart`）：语义同 linter 的 `avoid_dynamic_calls`（dynamic / 裸 `Function` 上的方法调用、属性读写、下标、可重载运算符、复合赋值、自增自减、调用无签名的函数值；`toString` / `hashCode` / `runtimeType` / `noSuchMethod` / `==` 不算），做成按文件计数的棘轮：作用域是全部 17 个挂载包的 `lib/`，存量按账本登记（`lib/src/ledger/no_dynamic_calls.dart`，启用时 59 处、12 个文件，`tool/count_sites.dart fushi_no_dynamic_calls` 对账 diffs=0），新增一律报。没走 `analysis_options.yaml` 打开 core lint：core lint 只能整包开关，存量只能靠 `// ignore:` 铺在业务代码里，做不成只减不增的账。早先进度仓文件里的局部收口（`progressUnmarkedWriter` 额度 0）保留。
+- **[x] ② 已加自动化测试** — `packages/fushi_lints/test/no_dynamic_calls_test.dart`：各写法正例（含本 bug 的原形 `final dynamic d = db; d.upsertReaderPosition(…)` 与 `(db as dynamic).…`）、Object 成员 / `==` / 先转类型的反例、测试目录不管、额度恰好用满 / 超额全报 / 过期。
+- **备注**：PR #4761（BUG-5655 第 10 轮复审）；修复在分支 fix/wave4-nits3。

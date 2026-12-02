@@ -26,6 +26,7 @@ import 'package:analyzer/dart/ast/ast.dart';
 import 'package:analyzer/dart/ast/visitor.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import '../helpers/ast_receiver.dart';
 import '../helpers/control_dependence_scan.dart';
 import '../helpers/dart_decl_ast.dart' show nodesOf, variableInitializerIn;
 
@@ -33,7 +34,7 @@ import '../helpers/dart_decl_ast.dart' show nodesOf, variableInitializerIn;
 bool _isShowCall(Expression node, String tab) {
   final Expression e = node is AwaitExpression ? node.expression : node;
   return e is MethodInvocation &&
-      e.target == null &&
+      isBareCall(e) &&
       e.methodName.name == 'showShellTabForTest' &&
       e.argumentList.arguments.length == 1 &&
       e.argumentList.arguments.single.toSource() == 'HomeTab.$tab';
@@ -64,7 +65,7 @@ bool _scopeSetsUp(FunctionBody scope, String tab) {
     if (s is! ExpressionStatement) continue;
     final Expression e = s.expression;
     if (e is! MethodInvocation ||
-        e.target != null ||
+        !isBareCall(e) ||
         e.methodName.name != 'setUp' ||
         e.argumentList.arguments.isEmpty) {
       continue;
@@ -79,9 +80,9 @@ bool _scopeSetsUp(FunctionBody scope, String tab) {
 bool _constructs(AstNode node, String widget) => switch (node) {
   InstanceCreationExpression(:final ConstructorName constructorName) =>
     constructorName.type.name.lexeme == widget,
-  MethodInvocation(target: null, :final SimpleIdentifier methodName) =>
+  MethodInvocation(realTarget: null, :final SimpleIdentifier methodName) =>
     methodName.name == widget,
-  MethodInvocation(target: SimpleIdentifier(:final String name)) =>
+  MethodInvocation(realTarget: SimpleIdentifier(:final String name)) =>
     name == widget,
   _ => false,
 };
@@ -147,7 +148,7 @@ _BodyRole _roleOf(FunctionBody body, FunctionBody? mainBody) {
   AstNode? arg = fn.parent;
   if (arg is NamedArgument) arg = arg.parent;
   final AstNode? call = arg is ArgumentList ? arg.parent : null;
-  if (call is! MethodInvocation || call.target != null) return _BodyRole.other;
+  if (call is! MethodInvocation || !isBareCall(call)) return _BodyRole.other;
   final String name = call.methodName.name;
   if (name == 'group') return _BodyRole.declaration;
   if (name == 'setUp') return _BodyRole.setUp;

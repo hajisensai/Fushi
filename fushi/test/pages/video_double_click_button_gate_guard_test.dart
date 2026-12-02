@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/shortcuts/input_binding.dart'
     show domMouseButtonFromPointerButtons;
 
+import '../helpers/ast_receiver.dart';
 import '../helpers/dart_decl_ast.dart';
 import 'video_fushi_page_source_corpus.dart';
 
@@ -106,7 +107,7 @@ void main() {
       final List<MethodInvocation> reads = <MethodInvocation>[
         for (final MethodInvocation m in nodesOf<MethodInvocation>(body))
           if (m.methodName.name == 'remove' &&
-              m.target?.toSource() == '_nonPrimaryVideoPointers')
+              receiverOf(m)?.toSource() == '_nonPrimaryVideoPointers')
             m,
       ];
       expect(

@@ -381,6 +381,120 @@ ls "\$1" | grep -c '^peak' || true
       expect('${r.stdout}'.trim(), '0', reason: 'its files are gone');
     }, timeout: const Timeout(Duration(minutes: 2)));
 
+    test('a work with no peak measured says so in its place: not sampled is '
+        'never a missing line or a 0', () async {
+      File('$checkout/runner.sh').writeAsStringSync('''
+. "$tool/worker_proc.sh"
+wp_work_begin "\$1" run
+wp_work_end "\$1"
+''');
+      final ProcessResult r = await Process.run(
+        bash,
+        <String>['$checkout/runner.sh', state],
+        environment: <String, String>{'DIST_ALIVE_EVERY': '60'},
+      );
+      expect(r.exitCode, 0, reason: '${r.stderr}');
+      final List<String> err = '${r.stderr}'.trim().split('\n');
+      expect(err, contains('$kDistPeakNoneMarker ended before a second look'));
+      expect('${r.stderr}', isNot(contains(kDistPeakMarker)));
+    }, timeout: const Timeout(Duration(minutes: 2)));
+
+    /// Runs `wp_spawn <work>` as a batch does and returns its stderr.
+    Future<String> sampled(String work) async {
+      File('$checkout/runner.sh').writeAsStringSync('''
+. "$tool/worker_proc.sh"
+state=\$1
+wp_work_begin "\$state" run
+wp_spawn $work < /dev/null
+pid=\$wp_child
+wp_wait "\$pid"
+wp_reap "\$pid"
+wp_work_end "\$state"
+''');
+      final ProcessResult r = await Process.run(
+        bash,
+        <String>['$checkout/runner.sh', state],
+        // Past the first two seconds' 0.2 s looks, none for 30 s.
+        environment: <String, String>{
+          'DIST_ALIVE_EVERY': '60',
+          'DIST_MEM_EVERY': '30',
+        },
+      );
+      expect(r.exitCode, 0, reason: '${r.stderr}');
+      return '${r.stderr}';
+    }
+
+    test(
+      'the sampler looks again within its first two seconds and never keeps '
+      'its first look: a work of a second reports what it took (macOS: its '
+      'footprint, compressed memory included), one gone before the second '
+      'look reports no peak (2026-12-02: "peak 1 MB" / "peak 6 MB" of short '
+      'batches went down as measurements)',
+      () async {
+        // 300 MB of one letter at once, held a second: perl allocates it in
+        // one go (a shell string grows at ~40 MB/s on self-mac), and memory
+        // that compressible is what macOS compresses first.
+        final String big = await sampled(
+          'perl -e \'\$x = "a" x (300 * 1024 * 1024); sleep 1\'',
+        );
+        final String peak = big
+            .split('\n')
+            .firstWhere(
+              (String l) => l.startsWith(kDistPeakMarker),
+              orElse: () => fail('no peak: $big'),
+            );
+        expect(
+          int.parse(peak.substring(kDistPeakMarker.length).trim()),
+          greaterThan(250),
+          reason: big,
+        );
+        final String quick = await sampled('sleep 0.05');
+        expect(quick, contains(kDistPeakNoneMarker), reason: quick);
+        expect(quick, isNot(contains(kDistPeakMarker)), reason: quick);
+      },
+      skip: Platform.isWindows ? 'no process group memory in Git Bash' : null,
+      timeout: const Timeout(Duration(minutes: 2)),
+    );
+
+    test('macOS measures a group by top\'s MEM (its physical footprint, '
+        'compressed and swapped memory included), never by ps rss '
+        '(2026-12-02: self-mac had 14.5 GB in its compressor, and ps put '
+        'processes top saw at 926 MB and 1236 MB at 0 MB and 6 MB)', () async {
+      final ProcessResult r = await Process.run(bash, <String>[
+        '-c',
+        '. "$tool/worker_proc.sh"; '
+            "printf 'PGRP MEM\\n55671 926M\\n55671 3040K+\\n55671 1.5G-\\n"
+            "99 5G\\n55671 1048576\\n' | wp_top_group_mb 55671",
+      ]);
+      expect(r.exitCode, 0, reason: '${r.stderr}');
+      // 926 + 3040/1024 + 1.5 * 1024 + 1 (bytes), not group 99's.
+      expect('${r.stdout}'.trim(), '2465');
+      final String proc = File('$tool/worker_proc.sh').readAsStringSync();
+      final String darwin = RegExp(
+        r'wp_group_mem_mb\(\) \{.*?Darwin\)(.*?);;',
+        dotAll: true,
+      ).firstMatch(proc)![1]!;
+      expect(darwin, contains('top -l 1 -stats pgrp,mem'));
+      expect(darwin, contains('wp_top_group_mb'));
+      expect(darwin, isNot(contains('rss')));
+    }, timeout: const Timeout(Duration(minutes: 2)));
+
+    test(
+      'where the process memory cannot be read (Git Bash) the work says so '
+      'instead of a peak',
+      () async {
+        final String err = await sampled('sleep 1');
+        expect(
+          err,
+          contains('$kDistPeakNoneMarker process memory unreadable here'),
+          reason: err,
+        );
+        expect(err, isNot(contains(kDistPeakMarker)), reason: err);
+      },
+      skip: Platform.isWindows ? null : 'Git Bash only',
+      timeout: const Timeout(Duration(minutes: 2)),
+    );
+
     test(
       'the sampler keeps the peak of the work\'s process group and ends it '
       'past DIST_MEM_CAP_MB (2026-12-02: self-linux OOM-killed full analyzes '
@@ -421,7 +535,7 @@ wp_work_end "\$state"
         expect('${r.stderr}', contains(kDistPeakMarker));
       },
       // Git Bash cannot see the resident memory of the Windows programs it
-      // starts (worker_proc.sh wp_group_rss_mb).
+      // starts (worker_proc.sh wp_group_mem_mb).
       skip: Platform.isWindows ? 'no process group memory in Git Bash' : null,
       timeout: const Timeout(Duration(minutes: 2)),
     );

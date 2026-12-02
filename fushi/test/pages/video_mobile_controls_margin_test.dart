@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:analyzer/dart/ast/ast.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import '../helpers/ast_receiver.dart';
 import '../helpers/dart_decl_ast.dart';
 
 import 'video_fushi_page_source_corpus.dart';
@@ -141,7 +142,7 @@ void main() {
     expect(
       nodesOf<MethodInvocation>(register).where(
         (MethodInvocation m) =>
-            m.target?.toSource() == 'SystemChrome' &&
+            receiverOf(m)?.toSource() == 'SystemChrome' &&
             m.methodName.name == 'setSystemUIChangeCallback',
       ),
       hasLength(1),

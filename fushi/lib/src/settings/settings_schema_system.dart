@@ -339,17 +339,13 @@ SettingsDestination buildSystemDestination() {
                 title: title,
                 subtitle: hint,
                 icon: icon,
-                value: (SettingsContext settingsContext) =>
-                    settingsContext.appModel.prefsRepo.getPref(
-                          kind.enabledPrefKey,
-                          defaultValue: true,
-                        )
-                        as bool,
+                value: (SettingsContext settingsContext) => settingsContext
+                    .appModel
+                    .updateFeedService
+                    .isKindEnabled(kind),
                 onChanged: (SettingsContext settingsContext, bool value) async {
-                  await settingsContext.appModel.prefsRepo.setPref(
-                    kind.enabledPrefKey,
-                    value,
-                  );
+                  await settingsContext.appModel.updateFeedService
+                      .setKindEnabled(kind, value);
                   settingsContext.refresh();
                 },
               ),

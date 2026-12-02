@@ -1,7 +1,6 @@
 // 提交页草稿：写到一半离开（返回 / 切走 / 进后台）就落盘，下次打开自动恢复并可丢弃；
 // 输入防抖保存；表单清空时草稿也删掉。草稿在 `<数据根>/feedback/draft/`，截图各存一个文件。
 
-import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -23,6 +22,7 @@ import 'package:http/testing.dart';
 import 'package:image/image.dart' as img;
 import 'package:material_ui/material_ui.dart';
 import '../helpers/pump_real_until.dart';
+import 'feedback_draft_waits.dart';
 
 void main() {
   late Directory root;
@@ -97,27 +97,6 @@ void main() {
     );
   }
 
-  /// 等页面已排进草稿存储串行队列的读写全部走完（调用前那次落盘必须已经发起）。
-  ///
-  /// 等的是队列本身，不轮询文件、也不设真实时间上限——轮询会撞上写到一半的目录，
-  /// 上限在机器一忙时会提前放弃。完成回调挂在测试 zone 里：写的后续微任务只在
-  /// pump 时冲刷，在真实 zone 里干等它会永远挂住。不推进假时钟。
-  Future<void> drainDraftWrites(WidgetTester tester) async {
-    bool drained = false;
-    unawaited(
-      service
-          .draftStore()
-          .then((FeedbackDraftStore store) => store.idle)
-          .then((_) => drained = true),
-    );
-    while (!drained) {
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 10)),
-      );
-      await tester.pump();
-    }
-  }
-
   Future<FeedbackComposeDraft?> readDraft(WidgetTester tester) async => tester
       .runAsync<FeedbackComposeDraft?>(() => FeedbackDraftStore(root).read());
 
@@ -139,7 +118,8 @@ void main() {
     await tester.pumpWidget(
       wrap(FeedbackComposePage(initialScreenshot: autoShot)),
     );
-    await settle(tester, () => true);
+    // 草稿读完（之后的输入才会排保存）。
+    await drainFeedbackDraftStore(tester, service);
     await tester.tap(key('feedback-category-suggestion'));
     await tester.pump();
     // 反馈 SDN2yTecu9 / LmIRnau_Fa：建议默认不带日志、不带自动截图（截图可一键附上）。
@@ -230,7 +210,8 @@ void main() {
     await tester.pumpWidget(
       wrap(FeedbackComposePage(initialScreenshot: autoShot)),
     );
-    await settle(tester, () => true);
+    // 草稿读完（之后的输入才会排保存）。
+    await drainFeedbackDraftStore(tester, service);
     await tester.enterText(key('feedback-body'), '写了一半');
     await settle(tester, draftOnDisk);
     expect((await readDraft(tester))!.body, '写了一半');
@@ -249,7 +230,8 @@ void main() {
       ]) {
         tester.binding.handleAppLifecycleStateChanged(state);
       }
-      await settle(tester, () => false);
+      // 失焦时的落盘决定是同步做的：要写就已经排进了队列，等队列走完再看记号。
+      await drainFeedbackDraftStore(tester, service);
     }
 
     await blurAndBack();
@@ -262,7 +244,7 @@ void main() {
     // 整份重写是「删旧目录 → 改名新目录」两步，且删旧目录是逐个文件删：轮询文件
     // （「记号没了 + draft.json 还在」）在 Linux 上会命中删到一半的旧目录，读到空草稿。
     // 等写队列本身走完再读。
-    await drainDraftWrites(tester);
+    await drainFeedbackDraftStore(tester, service);
     expect(marker.existsSync(), isFalse);
     expect((await readDraft(tester))!.body, '写了一半，又补一句');
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
@@ -276,7 +258,8 @@ void main() {
   testWidgets('输入防抖保存；进后台立刻保存；内容清空时草稿删掉', (WidgetTester tester) async {
     tallView(tester);
     await tester.pumpWidget(wrap(const FeedbackComposePage()));
-    await settle(tester, () => true);
+    // 草稿读完（之后的输入才会排保存）。
+    await drainFeedbackDraftStore(tester, service);
     await tester.enterText(key('feedback-body'), '第一句');
     // 防抖：不离开页面，过一会儿也会落盘。
     await settle(tester, draftOnDisk);
@@ -287,7 +270,7 @@ void main() {
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
     // 不推进假时钟（防抖定时器不会触发），只等真实 IO 走完：落盘只能来自进后台。
-    await drainDraftWrites(tester);
+    await drainFeedbackDraftStore(tester, service);
     expect((await readDraft(tester))!.body, '第一句，第二句');
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
@@ -341,7 +324,7 @@ void main() {
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
-    await drainDraftWrites(tester);
+    await drainFeedbackDraftStore(tester, service);
     expect((await readDraft(tester))!.body, '用户自己的草稿');
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);

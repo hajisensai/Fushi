@@ -378,6 +378,33 @@ DistTestArgsParse parseDistTestArgs(List<String> args, {required bool dart}) {
   );
 }
 
+/// The memory scope of the analyze [command] (resolved: the executable
+/// first) run in [cwd] (absolute), [where] relative to the checkout root
+/// when it is in one: what it analyzes (dist_plan.dart distAnalyzeScope),
+/// so the booking of an analyze of a few directories is measured apart
+/// from the whole package's. An analyze no job could carry is scoped by
+/// where it runs and its arguments.
+String heavyAnalyzeScope(
+  List<String> command, {
+  required String? where,
+  required String cwd,
+  required bool Function(String path) exists,
+}) {
+  final List<String> rest = command.length < 2
+      ? const <String>[]
+      : command.sublist(2);
+  if (where != null && command.length >= 2) {
+    final DistAnalyzeParse p = parseDistAnalyze(
+      tool: _base(command.first),
+      dir: where,
+      args: rest,
+      exists: exists,
+    );
+    if (p is DistAnalyzeJob) return p.analyze.memScope;
+  }
+  return distAnalyzeScope(where ?? cwd.replaceAll(r'\', '/'), rest);
+}
+
 /// [command] (resolved: the executable first) as work other machines may
 /// run, or null when it runs here. [where]: the directory it runs in, relative to the checkout
 /// root ([heavyOffloadWhere]); [cwd]: the same, absolute (coverage lands

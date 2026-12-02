@@ -20,6 +20,9 @@ dependencies:
   # Windows GetProcessTimes、macOS / iOS sysctl），并锁住会话目录本身
   # （src/utils/process_directory_lock.dart：POSIX flock、Windows 不共享删除的目录句柄）。
   ffi: ^2.1.3
+  # `@nonVirtual`：FushiDatabase.transaction 不许子类覆写（进度仓的落库闭包只交给 drift 事务，
+  # BUG-5655 复审）。
+  meta: ^1.9.0
 
 dev_dependencies:
   test: ^1.24.0

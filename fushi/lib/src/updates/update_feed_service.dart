@@ -11,6 +11,8 @@ import 'package:fushi_core/fushi_core.dart'
     show FushiDatabase, UpdateFeedEntriesCompanion, UpdateFeedEntryRow;
 
 import 'package:fushi/src/models/preferences_repository.dart';
+import 'package:fushi/src/prefs/app_pref_keys.dart'
+    show kUpdateSystemNotificationsEnabledPref, updateFeedEnabledPref;
 import 'package:fushi_engine/updates/update_feed_kind.dart';
 import 'package:fushi_engine/updates/update_feed_port.dart';
 // 纯数据与端口住在引擎（依赖方向 app → 引擎，见 update_feed_port.dart）；
@@ -83,18 +85,17 @@ class UpdateFeedService implements UpdateFeedPublisher {
   /// 这个域要不要提醒。默认全开——用户装了订阅功能就是想被告知，默认关等于功能
   /// 不存在。
   bool isKindEnabled(UpdateFeedKind kind) =>
-      _prefs.getPref(kind.enabledPrefKey, defaultValue: true) as bool;
+      _prefs.get(updateFeedEnabledPref(kind));
 
   Future<void> setKindEnabled(UpdateFeedKind kind, bool enabled) =>
-      _prefs.setPref(kind.enabledPrefKey, enabled);
+      _prefs.set(updateFeedEnabledPref(kind), enabled);
 
   /// 系统通知总开关（用户偏好）。默认开；关掉后仍照常投递、照常出红点。
   ///
   /// 只是偏好的一半：真能不能发还要系统点头（[systemNotificationsGranted]）。
   /// 设置页显示 [systemNotificationsActive]，发通知也以它为准。
   bool get systemNotificationsEnabled =>
-      _prefs.getPref(kUpdateSystemNotificationsPref, defaultValue: true)
-          as bool;
+      _prefs.get(kUpdateSystemNotificationsEnabledPref);
 
   /// 系统当前允不允许发（最近一次查询的结果；没查过按不允许）。
   bool get systemNotificationsGranted => _permissionGranted ?? false;
@@ -106,7 +107,7 @@ class UpdateFeedService implements UpdateFeedPublisher {
 
   /// 用户关掉「系统通知」。不碰系统权限（撤回权限只能在系统设置里做）。
   Future<void> disableSystemNotifications() async {
-    await _prefs.setPref(kUpdateSystemNotificationsPref, false);
+    await _prefs.set(kUpdateSystemNotificationsEnabledPref, false);
   }
 
   /// 用户打开「系统通知」——**这是唯一会弹系统权限对话框的地方**。偏好先写开，
@@ -114,7 +115,7 @@ class UpdateFeedService implements UpdateFeedPublisher {
   /// 开关显示为关，下次再打开就再申请一次（系统「不再询问」之后申请立即返回
   /// 拒绝，用户得去系统设置授权）。返回申请后的最终状态。
   Future<bool> enableSystemNotifications() async {
-    await _prefs.setPref(kUpdateSystemNotificationsPref, true);
+    await _prefs.set(kUpdateSystemNotificationsEnabledPref, true);
     _notifierReady ??= await _notifier.ensureReady();
     if (_notifierReady != true) return _permissionGranted = false;
     return _permissionGranted = await _notifier.requestPermission();

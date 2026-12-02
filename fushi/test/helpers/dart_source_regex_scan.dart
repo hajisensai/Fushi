@@ -50,6 +50,8 @@ import 'package:analyzer/dart/analysis/utilities.dart';
 import 'package:analyzer/dart/ast/ast.dart';
 import 'package:analyzer/dart/ast/visitor.dart';
 
+import 'ast_receiver.dart';
+
 /// 数据流的绑定：进函数 / 方法 / 构造器时，声明 → 本调用点的 [ArgumentList]；进
 /// extension 成员时，extension 声明 → 接收者表达式（`this`）。
 typedef _Bound = Map<AstNode, AstNode>;
@@ -386,7 +388,7 @@ class _Flow {
   static bool _assigns(Expression lhs, String name) =>
       lhs is SimpleIdentifier && lhs.name == name ||
       lhs is PropertyAccess &&
-          lhs.target is ThisExpression &&
+          receiverOf(lhs) is ThisExpression &&
           lhs.propertyName.name == name;
 
   /// 模式 [pattern] 里声明了变量 [name]（`final (String p, String src)`、`case Foo(:final x)`）。
@@ -456,10 +458,10 @@ class _Flow {
             e.argumentList,
         for (final MethodInvocation m in u.calls)
           if (ctor == null
-              ? m.target == null && m.methodName.name == cls
+              ? isBareCall(m) && m.methodName.name == cls
               : m.methodName.name == ctor &&
-                    m.target is SimpleIdentifier &&
-                    (m.target! as SimpleIdentifier).name == cls)
+                    receiverOf(m) is SimpleIdentifier &&
+                    (receiverOf(m)! as SimpleIdentifier).name == cls)
             m.argumentList,
       ],
     ];
@@ -655,7 +657,7 @@ class _Flow {
   bool _calls(MethodInvocation m, AstNode decl, String name) {
     if (m.methodName.name != name) return false;
     if (decl is! FunctionDeclaration) return true;
-    final Expression? target = m.target;
+    final Expression? target = receiverOf(m);
     return target == null ||
         target is SimpleIdentifier &&
             program.unitOf(m).prefixed.containsKey(target.name);
@@ -790,12 +792,12 @@ class _Flow {
         constructorName.name?.name,
         x.argumentList,
       ),
-      MethodInvocation(target: null) => (
+      MethodInvocation(realTarget: null) => (
         x.methodName.name,
         null,
         x.argumentList,
       ),
-      MethodInvocation(target: SimpleIdentifier(:final String name)) => (
+      MethodInvocation(realTarget: SimpleIdentifier(:final String name)) => (
         name,
         x.methodName.name,
         x.argumentList,
@@ -915,13 +917,14 @@ class _Flow {
       if (parent is MethodInvocation && identical(parent.methodName, id)) {
         if (_reads.contains(id.name)) {
           o.opaque = true;
-          if (parent.target != null) _path(parent.target!, bound, depth + 1, o);
+          final Expression? receiver = receiverOf(parent);
+          if (receiver != null) _path(receiver, bound, depth + 1, o);
           continue;
         }
         final List<(AstNode, _Bound)> fns = _callees(
           id.name,
           parent,
-          parent.target,
+          receiverOf(parent),
           bound,
           getter: false,
         );
@@ -937,14 +940,14 @@ class _Flow {
         }
         if (fns.isNotEmpty) continue;
         // 调的是局部变量里的闭包（`final load = () => …; load()`）：追那个闭包。
-        if (parent.target == null) {
+        if (isBareCall(parent)) {
           final List<AstNode> closures = _definitions(id.name, id, bound);
           for (final AstNode d in closures) {
             _source(d, bound, depth + 1, o);
           }
           if (closures.isNotEmpty) continue;
         }
-        if (_isExternalReceiver(parent.target, bound)) {
+        if (_isExternalReceiver(receiverOf(parent), bound)) {
           // 追不进去的函数 / 外部类型或对象的方法（`package:` / SDK 导入、外部类型的
           // `SourceReader.read(…)`）：结果随实参走——实参里的标识符由本循环逐个追，实参
           // 里的路径字面量（`readRepoFile('lib/x.dart')`）照记。本身不算 opaque：test/ 导入
@@ -1062,7 +1065,7 @@ class _Flow {
         for (final (AstNode f, _Bound b) in _callees(
           id.name,
           parent,
-          parent.target,
+          receiverOf(parent),
           bound,
           getter: false,
         )) {
@@ -1133,7 +1136,7 @@ class _Flow {
             when name.lexeme == 'RegExp' =>
           x.argumentList,
         MethodInvocation(
-          target: null,
+          realTarget: null,
           methodName: SimpleIdentifier(:final name),
         )
             when name == 'RegExp' =>
@@ -1163,7 +1166,11 @@ class _Flow {
         }
       } else if (x is MethodInvocation) {
         // 返回正则的函数（`RegExp _re(String k) => RegExp(…)`）：带着本调用点的实参走进去。
-        for (final AstNode f in _functions(x.methodName.name, x, x.target)) {
+        for (final AstNode f in _functions(
+          x.methodName.name,
+          x,
+          receiverOf(x),
+        )) {
           for (final AstNode r in _returnsOf(f)) {
             if (r is Expression) {
               walk(r, <AstNode, AstNode>{
@@ -1314,7 +1321,7 @@ class _Flow {
         member(realTarget, x.propertyName.name) ?? <String>[opaque()],
       // `RegExp.escape(x)`：结果是转义过的字面文本，不含组。
       MethodInvocation(
-        target: SimpleIdentifier(name: 'RegExp'),
+        realTarget: SimpleIdentifier(name: 'RegExp'),
         methodName: SimpleIdentifier(name: 'escape'),
       ) =>
         <String>[RegExp.escape('\${${x.argumentList.toSource()}}')],
@@ -1378,7 +1385,7 @@ class _Flow {
       }(),
       // 拼 pattern 的函数（`_pat('label')`）：带着本调用点的实参走进返回值。
       MethodInvocation() => cap(<String>[
-        for (final AstNode f in _functions(x.methodName.name, x, x.target))
+        for (final AstNode f in _functions(x.methodName.name, x, receiverOf(x)))
           for (final AstNode r in _returnsOf(f))
             if (r is Expression)
               ..._strings(r, <AstNode, AstNode>{
