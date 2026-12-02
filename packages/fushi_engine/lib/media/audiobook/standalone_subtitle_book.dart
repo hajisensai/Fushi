@@ -230,8 +230,11 @@ Future<void> rollbackStandaloneSubtitleBook({
     try {
       final EpubBookRow? row = await db.getEpubBook(bookKey);
       await db.deleteEpubBook(bookKey);
-      if (row != null && row.extractDir.isNotEmpty) {
-        final Directory dir = Directory(row.extractDir);
+      if (row != null &&
+          rootRegistry.readPathOrEmpty(row.extractDir).isNotEmpty) {
+        final Directory dir = Directory(
+          rootRegistry.readPathOrEmpty(row.extractDir),
+        );
         if (dir.existsSync()) await dir.delete(recursive: true);
       }
     } catch (e, stack) {
@@ -352,7 +355,7 @@ Future<bool> rebuildGeneratedSubtitleBody({
     );
     final RebuiltEpubTree parsed = await EpubImporter.rebuildExtractedInPlace(
       epubFilePath: epub.path,
-      extractDir: row.extractDir,
+      extractDir: rootRegistry.readPathOrEmpty(row.extractDir),
     );
     // 目录随正文一起重新生成：换了树不写目录，目录 href 就指着旧章节文件。
     await db.updateEpubBookChapters(

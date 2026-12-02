@@ -26,13 +26,14 @@ const int _kPdfMagicWindow = 1024;
 
 /// PDF 书主文件的绝对路径（`extractDir/epubPath`）——与 app 侧 `bookMainFilePath`
 /// 的 PDF 分支同一口径（那里直接调本函数）。
-String pdfBookFilePath(EpubBookRow row) => p.join(row.extractDir, row.epubPath);
+String pdfBookFilePath(EpubBookRow row) =>
+    p.join(rootRegistry.readPathOrEmpty(row.extractDir), row.epubPath);
 
 /// 这本书能不能经互联通道导出为 PDF：格式是 PDF 且原件此刻在盘上（非空）。
 /// 清单的 `hasPdfContent`、导出端点、client 推送与书架下载复用判据共用这一条。
 bool hasExportablePdfContent(EpubBookRow row) => hasExportablePdfFile(
   format: row.format,
-  extractDir: row.extractDir,
+  extractDir: rootRegistry.readPathOrEmpty(row.extractDir),
   epubPath: row.epubPath,
 );
 
@@ -57,7 +58,9 @@ bool hasExportablePdfFile({
 /// isolate 上（app 里即 UI isolate），不做同步 stat。
 Future<bool> hasExportablePdfContentAsync(EpubBookRow row) async {
   if (BookFormat.parseOrEpub(row.format) != BookFormat.pdf) return false;
-  if (row.extractDir.isEmpty || row.epubPath.isEmpty) return false;
+  if (rootRegistry.readPathOrEmpty(row.extractDir).isEmpty ||
+      row.epubPath.isEmpty)
+    return false;
   try {
     final File file = File(pdfBookFilePath(row));
     return await file.exists() && await file.length() > 0;

@@ -92,6 +92,25 @@ final class RootRegistry {
   String? tryResolveNullable(StoredPath? path) =>
       path == null ? null : mapper.tryResolve(path);
 
+  /// 仓库把一条逻辑路径交给**字符串形态的领域模型 / 调用方**时的读出换算：本机路径；解析
+  /// 不了（来源已删、宿主没有该根）时是逻辑路径文本本身。
+  ///
+  /// 与编码 / JSON 列的读出（[resolvePathValue]、`PathValueConverter`）是同一条规则（设计
+  /// §3.1「解析不了的单个元素保留逻辑路径文本」）：逻辑路径文本不可能是任何本机路径，读者的
+  /// 文件探测照常走「文件不在」；原样交回仓库写入口时经 [toStored] 还原成同一个逻辑路径，
+  /// 无损。要「解析不了就是 null」的读者用 [tryResolve]。
+  String readPath(StoredPath path) => mapper.tryResolve(path) ?? path.encode();
+
+  /// [path] 为 null 时 null，否则同 [readPath]。
+  String? readPathNullable(StoredPath? path) =>
+      path == null ? null : readPath(path);
+
+  /// 空串哨兵列（`OptionalStoredPathConverter`：`video_books.video_path`、
+  /// `epub_books.extract_dir`、`galgames.exe_path`……）交给字符串形态的读者：没有 = 空串
+  /// （与这些列在 v182 的约定相同），否则同 [readPath]。
+  String readPathOrEmpty(StoredPath? path) =>
+      path == null ? '' : readPath(path);
+
   /// 把一个本机绝对路径（或 URI、或已是逻辑路径的文本）换成要写进库的 [StoredPath]。
   /// [value] 不得为空。
   StoredPath toStored(String value) => mapper.classify(value);

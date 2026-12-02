@@ -701,7 +701,7 @@ class OcrCommands extends CliModule {
         );
         return kExitFailure;
       }
-      final String dir = row.extractDir;
+      final String dir = rootRegistry.readPathOrEmpty(row.extractDir);
       final List<MangaOcrPageFile> pages = enumerateMangaPages(Directory(dir));
       if (pages.isEmpty) {
         _io.err.writeln(

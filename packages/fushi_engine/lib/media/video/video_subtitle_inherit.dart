@@ -44,7 +44,10 @@ SiblingSubtitleChoice? pickLatestSiblingSubtitleChoice(
     }
   }
   if (best == null) return null;
-  return (videoPath: best.videoPath, subtitleSource: best.subtitleSource!);
+  return (
+    videoPath: rootRegistry.readPathOrEmpty(best.videoPath),
+    subtitleSource: best.subtitleSource!,
+  );
 }
 
 /// 兄弟集的选择在新集上意味着什么（[inheritedSubtitleIntent] 的结果）。

@@ -82,8 +82,12 @@ final class LocalVideoLibraryHost extends _LibraryHostModule
     final List<VideoBookRow> rows = (await _db.allVideoBooks())
         .where(
           (VideoBookRow row) =>
-              !isAnimeSourceVideoPath(row.videoPath) &&
-              !isMediaServerVideoPath(row.videoPath),
+              !isAnimeSourceVideoPath(
+                rootRegistry.readPathNullable(row.videoPath),
+              ) &&
+              !isMediaServerVideoPath(
+                rootRegistry.readPathNullable(row.videoPath),
+              ),
         )
         .toList();
     // 按 importedAt 降序（null 排最后）
@@ -121,7 +125,8 @@ final class LocalVideoLibraryHost extends _LibraryHostModule
     // 整批派生（[collectionGroupKeysForPaths]）：切了集的原盘上，分集进第 1 季、
     // 整条标题进 PV·特典（BUG-5391）。
     final List<String> derivedSections = collectionGroupKeysForPaths(<String>[
-      for (final VideoBookRow row in rows) row.videoPath,
+      for (final VideoBookRow row in rows)
+        rootRegistry.readPathOrEmpty(row.videoPath),
     ]);
     final Map<String, CollectionSectionResolution> sections =
         await loadCollectionSections(_db, <String, String>{
@@ -184,7 +189,7 @@ final class LocalVideoLibraryHost extends _LibraryHostModule
     Map<String, Future<List<String>?>> sidecarDirCache,
     String subtitleLanguageTag,
   ) async {
-    final String videoPath = row.videoPath;
+    final String videoPath = rootRegistry.readPathOrEmpty(row.videoPath);
     int? sizeBytes;
     bool hasSubtitle = false;
     String? subtitleFileName;
@@ -242,7 +247,9 @@ final class LocalVideoLibraryHost extends _LibraryHostModule
       fileName: fileName,
       hasSubtitle: hasSubtitle,
       subtitleFileName: subtitleFileName,
-      coverPath: await _existingFilePathAsync(row.coverPath),
+      coverPath: await _existingFilePathAsync(
+        rootRegistry.readPathNullable(row.coverPath),
+      ),
     );
   }
 
@@ -252,7 +259,7 @@ final class LocalVideoLibraryHost extends _LibraryHostModule
   Future<String?> videoCoverPath(String id) async {
     final VideoBookRow? row = await _db.getVideoBookByBookUid(id);
     if (row == null) return null;
-    return _existingFilePathAsync(row.coverPath);
+    return _existingFilePathAsync(rootRegistry.readPathNullable(row.coverPath));
   }
 
   /// 构建单条 [RemoteVideoInfo]（内部辅助，纯同步、零 IO：DB 数据与文件系统事实
@@ -409,12 +416,17 @@ final class LocalVideoLibraryHost extends _LibraryHostModule
       importedAt: row.importedAt,
       fileName: fileName,
       sectionKey: sectionKey,
-      peerPlayable: _hostServesVideoBytes(row.videoPath),
+      peerPlayable: _hostServesVideoBytes(
+        rootRegistry.readPathOrEmpty(row.videoPath),
+      ),
       // 流媒体书带上重开信息，对端据此落同 uid 的行（拍板台 Z2OhxAjKVv）。
       stream:
-          isSyncableStreamVideo(bookUid: row.bookUid, videoPath: row.videoPath)
+          isSyncableStreamVideo(
+            bookUid: row.bookUid,
+            videoPath: rootRegistry.readPathOrEmpty(row.videoPath),
+          )
           ? RemoteStreamVideoEntry(
-              url: row.videoPath.trim(),
+              url: rootRegistry.readPathOrEmpty(row.videoPath).trim(),
               streamSpecJson: row.streamSpecJson,
               addedAt: row.localAddedAt ?? row.importedAt,
             )
@@ -489,7 +501,7 @@ final class LocalVideoLibraryHost extends _LibraryHostModule
     final VideoBookRow? row = await _db.getVideoBookByBookUid(id);
     if (row == null) return null;
     return videoBookEpisodePath(
-      videoPath: row.videoPath,
+      videoPath: rootRegistry.readPathOrEmpty(row.videoPath),
       playlistJson: row.playlistJson,
       episodeIndex: episodeIndex,
     );
@@ -516,8 +528,11 @@ final class LocalVideoLibraryHost extends _LibraryHostModule
   @override
   Future<String?> resolveVideoDiscRoot(String id) async {
     final VideoBookRow? row = await _db.getVideoBookByBookUid(id);
-    if (row == null || row.videoPath.isEmpty) return null;
-    final String? root = discRootForMemberPath(row.videoPath);
+    if (row == null || rootRegistry.readPathOrEmpty(row.videoPath).isEmpty)
+      return null;
+    final String? root = discRootForMemberPath(
+      rootRegistry.readPathOrEmpty(row.videoPath),
+    );
     if (root == null) return null;
     // 异步 stat：盘根可能在网络盘上，host 端点不在 isolate 上同步卡 IO（BUG-3756）。
     final FileSystemEntityType type = await FileSystemEntity.type(root);
@@ -531,12 +546,15 @@ final class LocalVideoLibraryHost extends _LibraryHostModule
     final String target = p.normalize(discRoot);
     return <({String id, String path})>[
       for (final VideoBookRow row in await _db.allVideoBooks())
-        if (discRootForMemberPath(row.videoPath) case final String root
-            when p.equals(p.normalize(root), target))
+        if (discRootForMemberPath(rootRegistry.readPathOrEmpty(row.videoPath))
+            case final String root when p.equals(p.normalize(root), target))
           (
             id: row.bookUid,
             path: p
-                .relative(row.videoPath, from: target)
+                .relative(
+                  rootRegistry.readPathOrEmpty(row.videoPath),
+                  from: target,
+                )
                 .split(p.separator)
                 .join('/'),
           ),
@@ -691,7 +709,7 @@ final class LocalVideoLibraryHost extends _LibraryHostModule
     final VideoBookRow? row = await _db.getVideoBookByBookUid(id);
     if (row == null) return null;
     final String? path = videoBookDiscTitlePath(
-      videoPath: row.videoPath,
+      videoPath: rootRegistry.readPathOrEmpty(row.videoPath),
       discTitle: discTitle,
     );
     if (path == null || !await hasLocalMediaFile(path)) return null;
@@ -1160,7 +1178,8 @@ final class LocalVideoLibraryHost extends _LibraryHostModule
       p.join(root.path, _sanitizeVideoIdForPath(row.bookUid)),
     );
     if (!await owned.exists()) return;
-    if (!p.isWithin(owned.path, row.videoPath)) return;
+    if (!p.isWithin(owned.path, rootRegistry.readPathOrEmpty(row.videoPath)))
+      return;
     try {
       await owned.delete(recursive: true);
     } catch (_) {
@@ -1194,7 +1213,7 @@ final class LocalVideoLibraryHost extends _LibraryHostModule
         VideoBooksCompanion(
           bookUid: Value(id),
           title: Value(title),
-          videoPath: Value(dest.path),
+          videoPath: Value(rootRegistry.toStored(dest.path)),
           // 无外挂字幕上传：回退内嵌默认轨（与 client 下载无字幕分支一致）。
           embeddedSubtitleTrack: const Value<int?>(0),
           importedAt: Value(DateTime.now().millisecondsSinceEpoch),
@@ -1215,11 +1234,14 @@ final class LocalVideoLibraryHost extends _LibraryHostModule
           );
           if (!await store.allowsAutoFrameWrite(id)) return;
           final String? coverPath = await _extractVideoCover(
-            videoPath: row.videoPath,
+            videoPath: rootRegistry.readPathOrEmpty(row.videoPath),
             bookUid: id,
           );
           if (coverPath != null && coverPath.isNotEmpty) {
-            await _db.updateVideoBookCover(id, coverPath);
+            await _db.updateVideoBookCover(
+              id,
+              rootRegistry.toStored(coverPath),
+            );
             final bool committed = await store.markAutoFrameAfterWrite(id);
             if (!committed) {
               engineLog.log(
@@ -1308,7 +1330,10 @@ final class LocalVideoLibraryHost extends _LibraryHostModule
       await _placeVideoSubtitleSidecar(
         subtitleFile,
         row: row,
-        suffix: await _ownedSidecarSuffixFor(row.videoPath, suffix),
+        suffix: await _ownedSidecarSuffixFor(
+          rootRegistry.readPathOrEmpty(row.videoPath),
+          suffix,
+        ),
       );
     });
   }
@@ -1341,8 +1366,15 @@ final class LocalVideoLibraryHost extends _LibraryHostModule
         langCode: languageTag,
       )!;
       if (episodeIndex == 0) {
-        placed = await _ownedSidecarSuffixFor(row.videoPath, suffix);
-        await _displaceSidecarsFor(row.videoPath, placed, languageTag);
+        placed = await _ownedSidecarSuffixFor(
+          rootRegistry.readPathOrEmpty(row.videoPath),
+          suffix,
+        );
+        await _displaceSidecarsFor(
+          rootRegistry.readPathOrEmpty(row.videoPath),
+          placed,
+          languageTag,
+        );
         await _placeVideoSubtitleSidecar(
           subtitleFile,
           row: row,
@@ -1354,7 +1386,7 @@ final class LocalVideoLibraryHost extends _LibraryHostModule
       // （[resolveVideoSubtitle] 只对第 0 集读它），这里不碰；第 N 集的默认字幕由
       // sidecar 优先级决定，让位规则与第 0 集相同。
       final String? episodePath = videoBookEpisodePath(
-        videoPath: row.videoPath,
+        videoPath: rootRegistry.readPathOrEmpty(row.videoPath),
         playlistJson: row.playlistJson,
         episodeIndex: episodeIndex,
       );
@@ -1409,20 +1441,28 @@ final class LocalVideoLibraryHost extends _LibraryHostModule
       final Set<String> toBackUp = <String>{};
       if (which.clearsPrimary) {
         cleared['primary'] = row.subtitleSource;
-        final String? own = _ownSidecarPath(row.videoPath, row.subtitleSource);
+        final String? own = _ownSidecarPath(
+          rootRegistry.readPathOrEmpty(row.videoPath),
+          row.subtitleSource,
+        );
         if (own != null) toBackUp.add(own);
       }
       if (which.clearsSecondary) {
         cleared['secondary'] = row.secondarySubtitleSource;
         final String? own = _ownSidecarPath(
-          row.videoPath,
+          rootRegistry.readPathOrEmpty(row.videoPath),
           row.secondarySubtitleSource,
         );
         if (own != null) toBackUp.add(own);
       }
-      final String dir = p.dirname(row.videoPath);
-      final String stem = p.basenameWithoutExtension(row.videoPath);
-      if (allSidecars && !isNetworkOnlyVideoPath(row.videoPath)) {
+      final String dir = p.dirname(rootRegistry.readPathOrEmpty(row.videoPath));
+      final String stem = p.basenameWithoutExtension(
+        rootRegistry.readPathOrEmpty(row.videoPath),
+      );
+      if (allSidecars &&
+          !isNetworkOnlyVideoPath(
+            rootRegistry.readPathNullable(row.videoPath),
+          )) {
         for (final String name in listSidecarSubtitles(
           stem,
           await _listDirFileNamesAsync(dir) ?? const <String>[],
@@ -1461,7 +1501,8 @@ final class LocalVideoLibraryHost extends _LibraryHostModule
       result = VideoSubtitleClearResult(
         clearedSources: cleared,
         backedUpFiles: backedUp,
-        remainingSidecars: isNetworkOnlyVideoPath(row.videoPath)
+        remainingSidecars:
+            isNetworkOnlyVideoPath(rootRegistry.readPathNullable(row.videoPath))
             ? const <String>[]
             : listSidecarSubtitles(
                 stem,
@@ -1519,7 +1560,7 @@ final class LocalVideoLibraryHost extends _LibraryHostModule
   Future<VideoBookRow> _videoRowWithLocalFile(String id) async {
     final VideoBookRow? row = await _db.getVideoBookByBookUid(id);
     if (row == null) throw StateError('unknown video: $id');
-    final String videoPath = row.videoPath;
+    final String videoPath = rootRegistry.readPathOrEmpty(row.videoPath);
     if (videoPath.isEmpty || lacksLocalMediaFile(videoPath)) {
       throw StateError('video has no local file: $id');
     }
@@ -1605,7 +1646,7 @@ final class LocalVideoLibraryHost extends _LibraryHostModule
     required String suffix,
   }) async {
     final String id = row.bookUid;
-    final String videoPath = row.videoPath;
+    final String videoPath = rootRegistry.readPathOrEmpty(row.videoPath);
     final File dest = File(
       p.join(
         p.dirname(videoPath),

@@ -31,7 +31,8 @@ Future<List<VideoBookRow>> ensureDvdDiscExtrasInLibrary(
   return db.transaction(() async {
     final List<VideoBookRow> books = await repo.listAll();
     final Map<String, VideoBookRow> byPath = <String, VideoBookRow>{
-      for (final VideoBookRow b in books) normalizeVideoPath(b.videoPath): b,
+      for (final VideoBookRow b in books)
+        normalizeVideoPath(rootRegistry.readPathOrEmpty(b.videoPath)): b,
     };
     final Set<String> taken = <String>{
       for (final VideoBookRow b in books) b.bookUid,
@@ -56,7 +57,7 @@ Future<List<VideoBookRow>> ensureDvdDiscExtrasInLibrary(
         VideoBooksCompanion(
           bookUid: Value(uid),
           title: Value(extraByPath[key]!.name),
-          videoPath: Value(path),
+          videoPath: Value(rootRegistry.toStored(path)),
           importedAt: Value(DateTime.now().millisecondsSinceEpoch),
         ),
         sourceId: sourceId,
@@ -89,8 +90,11 @@ Future<VideoBookRow?> ensureDvdTitleInLibrary(
   final String rootKey = normalizeVideoPath(root);
   int? sourceId;
   for (final VideoBookRow row in await repo.listAll()) {
-    if (normalizeVideoPath(row.videoPath) == key) return row;
-    final String? rowRoot = dvdDiscRootForTitlePath(row.videoPath);
+    if (normalizeVideoPath(rootRegistry.readPathOrEmpty(row.videoPath)) == key)
+      return row;
+    final String? rowRoot = dvdDiscRootForTitlePath(
+      rootRegistry.readPathOrEmpty(row.videoPath),
+    );
     if (sourceId == null &&
         rowRoot != null &&
         normalizeVideoPath(rowRoot) == rootKey) {

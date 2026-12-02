@@ -205,7 +205,7 @@ Future<void> recordVideoContentFingerprint(
 /// [row] 是不是能记内容指纹的视频：本地普通文件（不是流媒体 / 播放列表 / URL）、
 /// 绝对路径。
 bool isVideoContentFingerprintCandidate(VideoBookRow row) {
-  final String path = row.videoPath;
+  final String path = rootRegistry.readPathOrEmpty(row.videoPath);
   if (row.playlistJson != null || row.streamSpecJson != null) return false;
   if (path.isEmpty || path.contains('://')) return false;
   return p.isAbsolute(path);
@@ -241,7 +241,7 @@ Future<int> backfillVideoContentFingerprints(
     final VideoContentFingerprintRow? have = existing[row.bookUid];
     final bool recheck = recheckUids.contains(row.bookUid);
     if (have != null && !recheck) continue;
-    final String path = row.videoPath;
+    final String path = rootRegistry.readPathOrEmpty(row.videoPath);
     final String root = p.rootPrefix(path);
     final bool online = rootOnline[root] ??= await _directoryExists(root);
     if (!online) continue;
@@ -306,10 +306,14 @@ Future<int> upgradeVideoContentFingerprintsToFullHash(
   for (final VideoBookRow row in rows) {
     if (isCancelled?.call() ?? false) break;
     if (!isVideoContentFingerprintCandidate(row)) continue;
-    final String root = p.rootPrefix(row.videoPath);
+    final String root = p.rootPrefix(
+      rootRegistry.readPathOrEmpty(row.videoPath),
+    );
     final bool online = rootOnline[root] ??= await _directoryExists(root);
     if (!online) continue;
-    final VideoContentFingerprint? full = await fullHashOf(row.videoPath);
+    final VideoContentFingerprint? full = await fullHashOf(
+      rootRegistry.readPathOrEmpty(row.videoPath),
+    );
     if (full == null || !full.isFullHash) continue;
     if (isCancelled?.call() ?? false) break;
     if (await _recordFullHashIfUnchanged(

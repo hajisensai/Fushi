@@ -57,7 +57,9 @@ final class LocalMangaLibraryHost extends _LibraryHostModule
   }) async {
     _assertSafeName(bookKey);
     final EpubBookRow row = await _requireMangaRow(bookKey);
-    final String imagesRoot = MangaStorage.imagesDirectory(row.extractDir).path;
+    final String imagesRoot = MangaStorage.imagesDirectory(
+      rootRegistry.readPathOrEmpty(row.extractDir),
+    ).path;
     // 对端每翻一页打一次这里。这份 manga.json 没变过（缓存命中）就不再重做「整份
     // 读 + 解析 + 逐页核对」：它上次已按 [hasExportableMangaContent] 过关，这次
     // 只核对被请求的那一页（[_pageFile]）。判据文件就是根 `manga.json`，行里记的
@@ -107,7 +109,7 @@ final class LocalMangaLibraryHost extends _LibraryHostModule
     _assertChapterDigest(chapterDigest);
     final EpubBookRow row = await _requireMangaRow(bookKey);
     final Directory chapterDir = mangaChapterDirectoryByDigest(
-      row.extractDir,
+      rootRegistry.readPathOrEmpty(row.extractDir),
       chapterDigest,
     );
     final MokuroPayload? payload = await _readDownloadedChapter(chapterDir);
@@ -162,7 +164,7 @@ final class LocalMangaLibraryHost extends _LibraryHostModule
     _assertChapterDigest(chapterDigest);
     final EpubBookRow row = await _requireMangaRow(bookKey);
     final Directory chapterDir = mangaChapterDirectoryByDigest(
-      row.extractDir,
+      rootRegistry.readPathOrEmpty(row.extractDir),
       chapterDigest,
     );
     final String imagesRoot = mangaChapterImagesDirectory(chapterDir).path;
@@ -385,11 +387,12 @@ final class LocalMangaLibraryHost extends _LibraryHostModule
     for (final Map<String, Object?> json in _mangaChapterItems(row)) {
       final String key = json['key']?.toString() ?? '';
       if (key.isEmpty) continue;
-      final MokuroPayload? payload = row.extractDir.isEmpty
+      final MokuroPayload? payload =
+          rootRegistry.readPathOrEmpty(row.extractDir).isEmpty
           ? null
           : await readDownloadedChapterPayload(
               mangaChapterDirectoryByDigest(
-                row.extractDir,
+                rootRegistry.readPathOrEmpty(row.extractDir),
                 mangaChapterDigest(key),
               ),
             );
@@ -663,7 +666,7 @@ final class LocalMangaLibraryHost extends _LibraryHostModule
   /// 缺列时回落到布局常量。
   File _mangaJsonFile(EpubBookRow row) => File(
     p.join(
-      row.extractDir,
+      rootRegistry.readPathOrEmpty(row.extractDir),
       row.epubPath.isEmpty ? kMangaPackageMarker : row.epubPath,
     ),
   );
@@ -680,7 +683,7 @@ final class LocalMangaLibraryHost extends _LibraryHostModule
   Future<MokuroPayload?> _readExportableVolume(EpubBookRow row) async {
     final File json = _mangaJsonFile(row);
     final FileStat stat = await json.stat();
-    final String extractDir = row.extractDir;
+    final String extractDir = rootRegistry.readPathOrEmpty(row.extractDir);
     final String jsonPath = json.path;
     final bool rootMarker = p.equals(
       jsonPath,

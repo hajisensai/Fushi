@@ -316,7 +316,10 @@ final class LocalBookLibraryHost extends _LibraryHostModule
     if (format == BookFormat.manga) {
       final Directory tmpDir = await createScratchTemp('fushi_book_export');
       final File out = File(p.join(tmpDir.path, '${row.bookKey}.epub'));
-      final bool ok = await repackageMangaBook(row.extractDir, out.path);
+      final bool ok = await repackageMangaBook(
+        rootRegistry.readPathOrEmpty(row.extractDir),
+        out.path,
+      );
       if (!ok) {
         await _deleteTempDir(tmpDir);
         throw StateError('manga book has no exportable content: $title');
@@ -348,7 +351,10 @@ final class LocalBookLibraryHost extends _LibraryHostModule
     final File out = File(p.join(tmpDir.path, safeBasename));
     // EPUB 根目录的判定与打包在同一个后台 isolate 里（repackageExtractedEpub）：
     // 找不到根 = 没有可导出的 EPUB 树，与旧行为一致抛 StateError → 404。
-    final bool ok = await repackageExtractedEpub(row.extractDir, out.path);
+    final bool ok = await repackageExtractedEpub(
+      rootRegistry.readPathOrEmpty(row.extractDir),
+      out.path,
+    );
     if (!ok) {
       await _deleteTempDir(tmpDir);
       throw StateError('book has no exportable EPUB root: $title');
@@ -457,8 +463,10 @@ final class LocalBookLibraryHost extends _LibraryHostModule
       }
 
       // extractDir 磁盘目录：DB 删除后再清理（与 reader_fushi_source 同顺序）。
-      if (row.extractDir.isNotEmpty) {
-        final Directory dir = Directory(row.extractDir);
+      if (rootRegistry.readPathOrEmpty(row.extractDir).isNotEmpty) {
+        final Directory dir = Directory(
+          rootRegistry.readPathOrEmpty(row.extractDir),
+        );
         if (await dir.exists()) await dir.delete(recursive: true);
       }
     });
@@ -589,7 +597,7 @@ final class LocalBookLibraryHost extends _LibraryHostModule
     row ??= _findBookByTitleOrKey(await _db.getAllEpubBooks(), id);
     if (row == null) return null;
     return resolveEpubCoverFilePathAsync(
-      extractDir: row.extractDir,
+      extractDir: rootRegistry.readPathOrEmpty(row.extractDir),
       coverPath: row.coverPath,
     );
   }

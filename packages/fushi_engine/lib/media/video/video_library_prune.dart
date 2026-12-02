@@ -74,8 +74,11 @@ List<VideoBookRow> videoRowsWithinRoot(
   if (root.isEmpty) return const <VideoBookRow>[];
   return <VideoBookRow>[
     for (final VideoBookRow row in rows)
-      if (row.videoPath.isNotEmpty &&
-          p.isWithin(root, normalizeVideoPath(row.videoPath)))
+      if (rootRegistry.readPathOrEmpty(row.videoPath).isNotEmpty &&
+          p.isWithin(
+            root,
+            normalizeVideoPath(rootRegistry.readPathOrEmpty(row.videoPath)),
+          ))
         row,
   ];
 }
@@ -102,7 +105,7 @@ List<VideoBookRow> selectStaleVideoRows({
   final bool Function(String path) fileExists = exists ?? videoMemberExistsSync;
   final List<VideoBookRow> stale = <VideoBookRow>[];
   for (final VideoBookRow row in candidates) {
-    final String primary = row.videoPath;
+    final String primary = rootRegistry.readPathOrEmpty(row.videoPath);
     if (primary.isEmpty) continue;
     if (isNetworkOnlyVideoPath(primary)) continue;
     if ((row.playlistJson ?? '').trim().isNotEmpty) continue;
@@ -178,7 +181,12 @@ Future<LibraryPruneReport> pruneMissingVideoRows({
   );
   final List<VideoBookRow> stale = <VideoBookRow>[
     for (final VideoBookRow row in missingRows)
-      if (force || !isPathInDetachedSubtree(row.videoPath, root.path)) row,
+      if (force ||
+          !isPathInDetachedSubtree(
+            rootRegistry.readPathOrEmpty(row.videoPath),
+            root.path,
+          ))
+        row,
   ];
   final int unreachable = missingRows.length - stale.length;
   if (stale.isEmpty) {

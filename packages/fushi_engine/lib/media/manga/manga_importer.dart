@@ -693,7 +693,7 @@ class MangaImporter {
         restore: (EpubBookRow existing) async {
           EpubStorage.moveDirIntoPlace(
             srcDir: Directory(stagedDir!),
-            targetDir: existing.extractDir,
+            targetDir: rootRegistry.readPathOrEmpty(existing.extractDir),
             liveExtractDirs: const <String>[],
           );
           await writeRestoredBookMetadata(
@@ -735,7 +735,8 @@ class MangaImporter {
                 srcDir: Directory(stagedDir!),
                 targetDir: await MangaStorage.bookPath(bookKey),
                 liveExtractDirs: liveBooks.map(
-                  (EpubBookMeta b) => b.extractDir,
+                  (EpubBookMeta b) =>
+                      rootRegistry.readPathOrEmpty(b.extractDir),
                 ),
               );
               placedDir = bookDir;
@@ -879,7 +880,7 @@ class MangaImporter {
       title: title,
       coverPath: Value(coverRel),
       epubPath: MangaStorage.kMangaJsonFileName,
-      extractDir: bookDir,
+      extractDir: rootRegistry.toStored(bookDir),
       chapterCount: pageCount,
       chaptersJson: '[]',
       importedAt: importedAt,

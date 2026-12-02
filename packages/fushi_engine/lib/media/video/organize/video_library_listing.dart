@@ -81,8 +81,8 @@ Future<List<VideoLibraryFile>> listVideoLibraryFiles(FushiDatabase db) async {
       e.episodeNumber,
     ));
   }
-  final Map<String, VideoFileSpecRow> specs = await db.videoFileSpecsByPath(
-    <String>{for (final VideoBookRow b in books) b.videoPath},
+  final Map<StoredPath, VideoFileSpecRow> specs = await db.videoFileSpecsByPath(
+    <StoredPath>{for (final VideoBookRow b in books) ?b.videoPath},
   );
   final List<VideoLibraryFile> out = <VideoLibraryFile>[
     for (final VideoBookRow b in books)
@@ -96,7 +96,7 @@ Future<List<VideoLibraryFile>> listVideoLibraryFiles(FushiDatabase db) async {
         return VideoLibraryFile(
           bookUid: b.bookUid,
           title: b.title,
-          videoPath: b.videoPath,
+          videoPath: rootRegistry.readPathOrEmpty(b.videoPath),
           workId: workId,
           minutes: ms == null ? null : (ms / 60000).round(),
           workTitle: work?.title,
@@ -113,4 +113,23 @@ Future<List<VideoLibraryFile>> listVideoLibraryFiles(FushiDatabase db) async {
     final int byWork = a.workId.compareTo(b.workId);
     return byWork != 0 ? byWork : a.videoPath.compareTo(b.videoPath);
   });
+}
+
+/// 按本机路径取规格缓存（[FushiDatabase.videoFileSpecsByPath] 按逻辑路径键控）：[paths]
+/// 换成逻辑路径查，结果按调用方给的本机路径交回。空串（没有主文件）跳过。
+Future<Map<String, VideoFileSpecRow>> videoFileSpecsByLocalPath(
+  FushiDatabase db,
+  Iterable<String> paths,
+) async {
+  final Map<StoredPath, String> local = <StoredPath, String>{
+    for (final String path in paths)
+      if (path.isNotEmpty) rootRegistry.toStored(path): path,
+  };
+  final Map<StoredPath, VideoFileSpecRow> specs = await db.videoFileSpecsByPath(
+    local.keys,
+  );
+  return <String, VideoFileSpecRow>{
+    for (final MapEntry<StoredPath, VideoFileSpecRow> e in specs.entries)
+      local[e.key]!: e.value,
+  };
 }

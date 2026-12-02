@@ -43,7 +43,7 @@ import 'package:fushi_engine/foundation/engine_platform_hooks.dart';
 /// **在这两处加**就能让全部删除路径同时生效——这正是把回收收成单一入口的收益
 /// （否则新资产会原样重演同一个泄漏）。
 List<String?> collectionOwnedAssetPaths(MediaCollectionRow collection) {
-  return <String?>[collection.coverPath];
+  return <String?>[rootRegistry.readPathNullable(collection.coverPath)];
 }
 
 /// 某合集当前的附加图文件路径（v68）。**必须在删行前调用**：`media_images` 行
@@ -56,7 +56,7 @@ Future<List<String>> collectionOwnedImagePaths(
     for (final MediaImageRow row in await db.getMediaImagesForCollection(
       collectionId,
     ))
-      row.path,
+      rootRegistry.readPath(row.path),
   ];
 }
 
@@ -111,7 +111,7 @@ Future<void> dropMissingCollectionAssetRefs(
 ) async {
   final MediaCollectionRow? row = await db.getMediaCollectionById(collectionId);
   if (row == null) return;
-  final String? coverPath = row.coverPath;
+  final String? coverPath = rootRegistry.readPathNullable(row.coverPath);
   if (coverPath != null &&
       coverPath.isNotEmpty &&
       !File(coverPath).existsSync()) {
@@ -121,7 +121,7 @@ Future<void> dropMissingCollectionAssetRefs(
     for (final MediaImageRow image in await db.getMediaImagesForCollection(
       collectionId,
     ))
-      if (!File(image.path).existsSync()) image.id,
+      if (!File(rootRegistry.readPath(image.path)).existsSync()) image.id,
   ];
   if (missing.isEmpty) return;
   await (db.delete(
@@ -157,7 +157,7 @@ Future<void> clearCollectionOwnCover(
   final MediaCollectionRow? snapshot = await db.getMediaCollectionById(
     collectionId,
   );
-  final String? coverPath = snapshot?.coverPath;
+  final String? coverPath = rootRegistry.readPathNullable(snapshot?.coverPath);
   if (snapshot == null || coverPath == null || coverPath.isEmpty) return;
   await db.updateMediaCollectionCoverPath(collectionId, null);
   await reclaimDeletedCollectionAssets(db, <MediaCollectionRow>[
@@ -198,7 +198,8 @@ Future<int> reclaimDeletedCollectionAssets(
       for (final MediaCollectionRow collection in survivors)
         for (final String? path in collectionOwnedAssetPaths(collection))
           if (path != null && path.isNotEmpty) path,
-      for (final MediaImageRow row in await db.getAllMediaImages()) row.path,
+      for (final MediaImageRow row in await db.getAllMediaImages())
+        rootRegistry.readPath(row.path),
     ];
     for (final String candidate in candidates) {
       if (await VideoStorage.deleteCollectionCover(

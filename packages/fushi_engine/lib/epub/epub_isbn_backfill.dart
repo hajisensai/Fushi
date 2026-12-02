@@ -18,8 +18,15 @@ import 'package:fushi_engine/foundation/engine_log.dart';
 /// 这第三种列状态）。写入走 [FushiDatabase.setEpubBookIsbnIfMissing]，不覆盖
 /// 期间由导入写下的值。
 Future<int> backfillEpubIsbns(FushiDatabase db) async {
-  final List<({String bookKey, String extractDir})> pending = await db
-      .getEpubBooksMissingIsbn();
+  // 解析不了的正文目录（来源已删、宿主没有该根）= 不在本机，跳过。
+  final List<({String bookKey, String extractDir})> pending =
+      <({String bookKey, String extractDir})>[
+        for (final ({String bookKey, StoredPath? extractDir}) b
+            in await db.getEpubBooksMissingIsbn())
+          if (rootRegistry.tryResolveNullable(b.extractDir)
+              case final String dir)
+            (bookKey: b.bookKey, extractDir: dir),
+      ];
   if (pending.isEmpty) return 0;
   final List<_IsbnReadResult> results = await Isolate.run(
     () => <_IsbnReadResult>[

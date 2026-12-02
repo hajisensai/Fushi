@@ -33,7 +33,9 @@ typedef PdfTextSectionsLoader =
 Future<List<EpubSection>> loadBookTextSectionsForRow(EpubBookRow row) {
   switch (BookFormat.parseOrEpub(row.format)) {
     case BookFormat.epub:
-      return loadEpubSectionsInBackground(row.extractDir);
+      return loadEpubSectionsInBackground(
+        rootRegistry.readPathOrEmpty(row.extractDir),
+      );
     case BookFormat.pdf:
       final PdfTextSectionsLoader? loader = pdfTextSectionsLoader;
       if (loader == null) {

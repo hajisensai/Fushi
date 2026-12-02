@@ -70,7 +70,7 @@ class VideoFolderGroupCoordinator {
     List<VideoBookRow> books = await _repository.listAll();
     Map<String, VideoBookRow> booksByPath = <String, VideoBookRow>{
       for (final VideoBookRow row in books)
-        normalizeVideoPath(row.videoPath): row,
+        normalizeVideoPath(rootRegistry.readPathOrEmpty(row.videoPath)): row,
     };
     final List<String> createdVideoUids = <String>[];
     final List<String> reusedVideoUids = <String>[];
@@ -97,7 +97,7 @@ class VideoFolderGroupCoordinator {
     books = await _repository.listAll();
     booksByPath = <String, VideoBookRow>{
       for (final VideoBookRow row in books)
-        normalizeVideoPath(row.videoPath): row,
+        normalizeVideoPath(rootRegistry.readPathOrEmpty(row.videoPath)): row,
     };
     final Map<String, VideoBookRow> booksByUid = <String, VideoBookRow>{
       for (final VideoBookRow row in books) row.bookUid: row,
@@ -206,7 +206,10 @@ class VideoFolderGroupCoordinator {
           final VideoBookRow? member = booksByUid[item.entryKey];
           if (member == null) continue;
           if (groupUids.contains(member.bookUid)) overlap++;
-          if (_seriesKeyForPath(member.videoPath) == seriesKey) {
+          if (_seriesKeyForPath(
+                rootRegistry.readPathOrEmpty(member.videoPath),
+              ) ==
+              seriesKey) {
             sameSeriesMembers++;
             if (sourceId != null && member.sourceId == sourceId) {
               sameSourceSeriesMembers++;
@@ -417,7 +420,9 @@ class VideoFolderGroupCoordinator {
             _database.mediaCollections,
           )..where((tbl) => tbl.id.equals(id))).write(
             MediaCollectionsCompanion(
-              sourceFolderPath: Value<String?>(entry.key),
+              sourceFolderPath: Value<StoredPath?>(
+                rootRegistry.toStoredNullable(entry.key),
+              ),
             ),
           );
           collection = (await _database.getMediaCollectionById(id))!;
@@ -445,7 +450,7 @@ class VideoFolderGroupCoordinator {
               );
         entry.value.sort(
           (VideoBookRow a, VideoBookRow b) =>
-              a.videoPath.compareTo(b.videoPath),
+              rootRegistry.readPathOrEmpty(a.videoPath).compareTo(b.videoPath),
         );
         for (final VideoBookRow row in entry.value) {
           if (removedMembers.contains(row.bookUid)) continue;
@@ -521,8 +526,12 @@ int _compareVideoMembers(
     if (aRow != null && bRow == null) return -1;
     return a.entryKey.compareTo(b.entryKey);
   }
-  final VideoNameInfo aInfo = parseVideoFilename(p.basename(aRow.videoPath));
-  final VideoNameInfo bInfo = parseVideoFilename(p.basename(bRow.videoPath));
+  final VideoNameInfo aInfo = parseVideoFilename(
+    p.basename(rootRegistry.readPathOrEmpty(aRow.videoPath)),
+  );
+  final VideoNameInfo bInfo = parseVideoFilename(
+    p.basename(rootRegistry.readPathOrEmpty(bRow.videoPath)),
+  );
   int result = (aInfo.season ?? 1).compareTo(bInfo.season ?? 1);
   if (result != 0) return result;
   result = (aInfo.episode ?? (1 << 30)).compareTo(bInfo.episode ?? (1 << 30));
@@ -530,8 +539,8 @@ int _compareVideoMembers(
   result = aRow.title.toLowerCase().compareTo(bRow.title.toLowerCase());
   if (result != 0) return result;
   result = normalizeVideoPath(
-    aRow.videoPath,
-  ).compareTo(normalizeVideoPath(bRow.videoPath));
+    rootRegistry.readPathOrEmpty(aRow.videoPath),
+  ).compareTo(normalizeVideoPath(rootRegistry.readPathOrEmpty(bRow.videoPath)));
   if (result != 0) return result;
   return a.entryKey.compareTo(b.entryKey);
 }

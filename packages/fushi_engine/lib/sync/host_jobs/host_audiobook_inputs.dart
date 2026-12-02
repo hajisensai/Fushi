@@ -19,7 +19,7 @@ Future<List<String>> hostAudiobookInputCandidates(FushiDatabase db) async {
     paths.addAll(
       await resolvePlayableAudiobookAudioPaths(
         row.audioPathsJson,
-        row.audioRoot,
+        rootRegistry.readPathNullable(row.audioRoot),
       ),
     );
   }
@@ -27,7 +27,7 @@ Future<List<String>> hostAudiobookInputCandidates(FushiDatabase db) async {
     paths.addAll(
       await resolvePlayableAudiobookAudioPaths(
         row.audioPathsJson,
-        row.audioRoot,
+        rootRegistry.readPathNullable(row.audioRoot),
       ),
     );
   }

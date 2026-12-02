@@ -154,7 +154,7 @@ class AudiobookRepository {
       bookKey,
       AudiobooksCompanion(
         audioPathsJson: Value(jsonEncode(audioPaths)),
-        audioRoot: const Value<String?>(null),
+        audioRoot: const Value<StoredPath?>(null),
       ),
     );
     if (resetPosition) {
@@ -224,7 +224,7 @@ class AudiobookRepository {
       bookKey,
       AudiobooksCompanion(
         alignmentFormat: Value(format),
-        alignmentPath: Value(path),
+        alignmentPath: Value(rootRegistry.toStoredNullable(path)),
       ),
     );
   }
@@ -547,12 +547,12 @@ class AudiobookRepository {
     final ab = Audiobook();
     ab.id = r.id;
     ab.bookKey = r.bookKey;
-    ab.audioRoot = r.audioRoot;
+    ab.audioRoot = rootRegistry.readPathNullable(r.audioRoot);
     ab.audioPaths = r.audioPathsJson != null
         ? (jsonDecode(r.audioPathsJson!) as List).cast<String>()
         : null;
     ab.alignmentFormat = r.alignmentFormat;
-    ab.alignmentPath = r.alignmentPath;
+    ab.alignmentPath = rootRegistry.readPathNullable(r.alignmentPath) ?? '';
     ab.healthKindRaw = r.healthKindRaw;
     ab.matchRatePct = r.matchRatePct;
     ab.healthMeasuredAt = r.healthMeasuredAt;

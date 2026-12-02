@@ -322,7 +322,7 @@ final class MultiSeasonCollectionLinkError extends StateError {
 /// `video_collection` identity of its own, so it is never listed, linked or
 /// sent twice (T1 F3).
 bool isTrackedThroughMediaServer(VideoBookRow video) =>
-    isMediaServerVideoPath(video.videoPath);
+    isMediaServerVideoPath(rootRegistry.readPathNullable(video.videoPath));
 
 /// A hand link of a library row added from a media server, or of its
 /// collection, whose server identity is not known yet: no episode of it was
@@ -1252,7 +1252,9 @@ class MediaTrackingRepository {
             for (final MediaCollectionItemRow member in collectionMembers)
               if (videosByUid[member.entryKey] case final VideoBookRow video)
                 sectionKeys[video.bookUid] ??
-                    collectionGroupKeyForFilename(video.videoPath),
+                    collectionGroupKeyForFilename(
+                      rootRegistry.readPathOrEmpty(video.videoPath),
+                    ),
           ]),
         ),
       );
@@ -1680,7 +1682,9 @@ class MediaTrackingRepository {
     return <String>[
       for (final VideoBookRow video in videos)
         sectionKeys[video.bookUid] ??
-            collectionGroupKeyForFilename(video.videoPath),
+            collectionGroupKeyForFilename(
+              rootRegistry.readPathOrEmpty(video.videoPath),
+            ),
     ];
   }
 
@@ -2354,7 +2358,9 @@ class MediaTrackingRepository {
         for (final VideoBookRow? video in videos)
           if (video != null)
             sectionKeys[video.bookUid] ??
-                collectionGroupKeyForFilename(video.videoPath),
+                collectionGroupKeyForFilename(
+                  rootRegistry.readPathOrEmpty(video.videoPath),
+                ),
       ])) {
         continue;
       }

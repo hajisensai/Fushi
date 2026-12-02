@@ -71,7 +71,10 @@ class VideoSourceMetadataIndexer {
       for (final VideoSourceScrapeWork work in allWorks)
         if (work.members.any(
           (VideoBookRow member) =>
-              classifyLocalVideoExtra(member.videoPath) == null,
+              classifyLocalVideoExtra(
+                rootRegistry.readPathOrEmpty(member.videoPath),
+              ) ==
+              null,
         ))
           work,
     ];
@@ -93,7 +96,8 @@ class VideoSourceMetadataIndexer {
               work.collection!.id,
             );
       final List<String> videoPaths = <String>[
-        for (final VideoBookRow member in work.members) member.videoPath,
+        for (final VideoBookRow member in work.members)
+          rootRegistry.readPathOrEmpty(member.videoPath),
       ];
       final String scopeRoot = videoScrapeRootFor(source, videoPaths);
       if (existing != null) {
@@ -157,16 +161,24 @@ class VideoSourceMetadataIndexer {
         .where((VideoBookRow row) => videoBookInScrapeScope(row, source))
         .toList(growable: false);
     final Map<String, String> discExtras = await discMemberExtras(
-      books.map((VideoBookRow row) => row.videoPath),
+      books.map(
+        (VideoBookRow row) => rootRegistry.readPathOrEmpty(row.videoPath),
+      ),
     );
     for (final VideoBookRow book in books) {
       final VideoLocalExtraMatch? match = classifyLocalVideoExtra(
-        book.videoPath,
+        rootRegistry.readPathOrEmpty(book.videoPath),
       );
-      final String? discMain = discExtras[normalizeVideoPath(book.videoPath)];
+      final String? discMain =
+          discExtras[normalizeVideoPath(
+            rootRegistry.readPathOrEmpty(book.videoPath),
+          )];
       final _IndexedWorkRoot? owner;
       if (match != null) {
-        owner = _ownerByDirectory(indexed.values, book.videoPath);
+        owner = _ownerByDirectory(
+          indexed.values,
+          rootRegistry.readPathOrEmpty(book.videoPath),
+        );
       } else if (discMain != null) {
         if (await _dropStaleDiscExtraEpisode(book)) changed = true;
         // 蓝光特典挂在同盘父标题的作品下：同一个 PLAYLIST 目录里可能并排着几条
@@ -215,7 +227,7 @@ class VideoSourceMetadataIndexer {
           kind: kind,
           sourceKind: 'local',
           title: book.title,
-          thumbnailPath: Value<String?>(book.coverPath),
+          thumbnailPath: Value<StoredPath?>(book.coverPath),
           sortOrder: const Value<int>(0),
           updatedAt: now,
         ),
@@ -270,15 +282,24 @@ class VideoSourceMetadataIndexer {
     final Map<String, List<String>> orphansByDisc = <String, List<String>>{};
     final Map<String, String> discRootOf = <String, String>{};
     for (final VideoBookRow row in await database.allVideoBooks()) {
-      if (row.sourceId != null || !isBlurayPlaylistPath(row.videoPath)) {
+      if (row.sourceId != null ||
+          !isBlurayPlaylistPath(rootRegistry.readPathOrEmpty(row.videoPath))) {
         continue;
       }
-      if (!p.isWithin(root, p.normalize(p.absolute(row.videoPath)))) continue;
-      final String? discRoot = blurayDiscRootForPlaylistPath(row.videoPath);
+      if (!p.isWithin(
+        root,
+        p.normalize(p.absolute(rootRegistry.readPathOrEmpty(row.videoPath))),
+      ))
+        continue;
+      final String? discRoot = blurayDiscRootForPlaylistPath(
+        rootRegistry.readPathOrEmpty(row.videoPath),
+      );
       if (discRoot == null) continue;
       final String key = normalizeVideoPath(discRoot);
       discRootOf.putIfAbsent(key, () => discRoot);
-      orphansByDisc.putIfAbsent(key, () => <String>[]).add(row.videoPath);
+      orphansByDisc
+          .putIfAbsent(key, () => <String>[])
+          .add(rootRegistry.readPathOrEmpty(row.videoPath));
     }
     bool changed = false;
     for (final MapEntry<String, List<String>> entry in orphansByDisc.entries) {
@@ -300,7 +321,7 @@ class VideoSourceMetadataIndexer {
         <int, List<VideoMetadataEpisode>>{};
     for (final VideoBookRow member in work.members) {
       final VideoNameInfo parsed = parseVideoFilename(
-        p.basename(member.videoPath),
+        p.basename(rootRegistry.readPathOrEmpty(member.videoPath)),
       );
       if (parsed.episode == null) continue;
       final int season = parsed.season ?? 1;
@@ -338,7 +359,7 @@ class VideoSourceMetadataIndexer {
 
   static Set<String> _memberPaths(VideoSourceScrapeWork work) => <String>{
     for (final VideoBookRow member in work.members)
-      normalizeVideoPath(member.videoPath),
+      normalizeVideoPath(rootRegistry.readPathOrEmpty(member.videoPath)),
   };
 
   /// 路径型特典（NCOP / 预告 / Kodi extras 目录）的父作品：根目录离它最近的那一层
@@ -379,11 +400,19 @@ class VideoSourceMetadataIndexer {
 
   static String _workRoot(List<VideoBookRow> members, String sourceRoot) {
     List<String> parts = p.split(
-      p.dirname(p.normalize(p.absolute(members.first.videoPath))),
+      p.dirname(
+        p.normalize(
+          p.absolute(rootRegistry.readPathOrEmpty(members.first.videoPath)),
+        ),
+      ),
     );
     for (final VideoBookRow member in members.skip(1)) {
       final List<String> other = p.split(
-        p.dirname(p.normalize(p.absolute(member.videoPath))),
+        p.dirname(
+          p.normalize(
+            p.absolute(rootRegistry.readPathOrEmpty(member.videoPath)),
+          ),
+        ),
       );
       int length = 0;
       while (length < parts.length &&

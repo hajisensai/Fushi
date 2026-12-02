@@ -76,7 +76,7 @@ bool videoBookInScrapeScope(VideoBookRow book, SourceLibraryRow scope) {
   if (!isSourcelessVideoScrapeScope(scope)) return book.sourceId == scope.id;
   return book.sourceId == null &&
       book.videoGroupingMode != 'folder' &&
-      isLocalVideoFilePath(book.videoPath);
+      isLocalVideoFilePath(rootRegistry.readPathOrEmpty(book.videoPath));
 }
 
 /// 本机所有可刮削范围：已登记的本机视频来源（排除临时行），末尾追加无来源范围。
@@ -119,9 +119,9 @@ List<String> videoScrapeKnownPathsFor(
 ) => <String>[
   for (final VideoBookRow book in allBooks)
     if (isSourcelessVideoScrapeScope(scope)
-        ? isLocalVideoFilePath(book.videoPath)
+        ? isLocalVideoFilePath(rootRegistry.readPathOrEmpty(book.videoPath))
         : book.sourceId == scope.id)
-      book.videoPath,
+      rootRegistry.readPathOrEmpty(book.videoPath),
 ];
 
 /// 写 [memberPaths] 这部作品的 sidecar 时交给解析器的「已知视频集合」。

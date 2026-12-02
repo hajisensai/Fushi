@@ -151,14 +151,19 @@ class SrtBookRepository {
       listEntries: listEntries,
     );
     int rowsChanged = 0;
+    // 自愈在本机路径上做：逻辑路径先解析（解析不了 = 文件不在本机，不在这里修），修好的
+    // 路径换回逻辑路径落库。
+    StoredPath? relocated(StoredPath? path) {
+      final String? local = rootRegistry.tryResolveNullable(path);
+      if (local == null) return null;
+      final String? fixed = relocator.relocate(local);
+      return fixed == null ? null : rootRegistry.toStored(fixed);
+    }
+
     for (final SrtBookRow row in rows) {
-      final String? newAudioRoot = row.audioRoot == null
-          ? null
-          : relocator.relocate(row.audioRoot!);
-      final String? newSrtPath = relocator.relocate(row.srtPath);
-      final String? newCover = row.coverPath == null
-          ? null
-          : relocator.relocate(row.coverPath!);
+      final StoredPath? newAudioRoot = relocated(row.audioRoot);
+      final StoredPath? newSrtPath = relocated(row.srtPath);
+      final StoredPath? newCover = relocated(row.coverPath);
       final String? newPathsJson = _relocateAudioPathsJson(
         row.audioPathsJson,
         relocator,
@@ -180,10 +185,8 @@ class SrtBookRepository {
       rowsChanged++;
     }
     for (final AudiobookRow row in audiobookRows) {
-      final String? newAudioRoot = row.audioRoot == null
-          ? null
-          : relocator.relocate(row.audioRoot!);
-      final String? newAlignment = relocator.relocate(row.alignmentPath);
+      final StoredPath? newAudioRoot = relocated(row.audioRoot);
+      final StoredPath? newAlignment = relocated(row.alignmentPath);
       final String? newPathsJson = _relocateAudioPathsJson(
         row.audioPathsJson,
         relocator,
@@ -243,7 +246,14 @@ class SrtBookRepository {
 
   static bool _hasMissingPath(SrtBookRow row, bool Function(String) probe) =>
       _anyMissing(
-        <String?>[row.audioRoot, row.srtPath, row.coverPath],
+        <String?>[
+          for (final StoredPath? path in <StoredPath?>[
+            row.audioRoot,
+            row.srtPath,
+            row.coverPath,
+          ])
+            rootRegistry.readPathNullable(path),
+        ],
         row.audioPathsJson,
         probe,
       );
@@ -252,7 +262,10 @@ class SrtBookRepository {
     AudiobookRow row,
     bool Function(String) probe,
   ) => _anyMissing(
-    <String?>[row.audioRoot, row.alignmentPath],
+    <String?>[
+      rootRegistry.readPathNullable(row.audioRoot),
+      rootRegistry.readPathNullable(row.alignmentPath),
+    ],
     row.audioPathsJson,
     probe,
   );
@@ -453,7 +466,7 @@ class SrtBookRepository {
     // guard 3: 带对齐字幕 = 真 EPUB 有声书（含 v29 backfill 的配对来源），绝不删。
     // alignmentPath / alignmentFormat 为 NOT NULL 列，真有声书恒非空；脏行恒为空。
     final bool hasAlignment =
-        abRow.alignmentPath.isNotEmpty || abRow.alignmentFormat.isNotEmpty;
+        abRow.alignmentPath != null || abRow.alignmentFormat.isNotEmpty;
     if (hasAlignment) return;
 
     // 确证为 audioOnly 脏行：删行（连带 bookKey 命名空间下的脏 cue）。
@@ -478,12 +491,12 @@ class SrtBookRepository {
         uid: Value(book.uid),
         title: Value(book.title),
         author: Value(book.author),
-        audioRoot: Value(book.audioRoot),
+        audioRoot: Value(rootRegistry.toStoredNullable(book.audioRoot)),
         audioPathsJson: Value(
           book.audioPaths != null ? jsonEncode(book.audioPaths) : null,
         ),
-        srtPath: Value(book.srtPath),
-        coverPath: Value(book.coverPath),
+        srtPath: Value(rootRegistry.toStoredNullable(book.srtPath)),
+        coverPath: Value(rootRegistry.toStoredNullable(book.coverPath)),
         importedAt: Value(book.importedAt),
         bookKey: Value(book.bookKey),
       ),
@@ -521,23 +534,29 @@ class SrtBookRepository {
       uid,
       SrtBooksCompanion(
         title: title == null ? const Value.absent() : Value(title),
-        srtPath: srtPath == null ? const Value.absent() : Value(srtPath),
+        srtPath: srtPath == null
+            ? const Value.absent()
+            : Value(rootRegistry.toStoredNullable(srtPath)),
         bookKey: bookKey == null ? const Value.absent() : Value(bookKey),
         importedAt: importedAt == null
             ? const Value.absent()
             : Value(importedAt),
         author: author == null ? const Value.absent() : Value(author),
-        coverPath: coverPath == null ? const Value.absent() : Value(coverPath),
+        coverPath: coverPath == null
+            ? const Value.absent()
+            : Value(rootRegistry.toStoredNullable(coverPath)),
         audioPathsJson: audioPaths == null
             ? const Value.absent()
             : Value(jsonEncode(audioPaths)),
         // 换新音频一律文件列表模式：legacy 目录模式的 audioRoot 必须同时清掉，
         // 否则读取端在 audioPaths 断链时会回退去扫早已作废的旧目录。
         audioRoot: audioPaths != null
-            ? const Value<String?>(null)
+            ? const Value<StoredPath?>(null)
             : (audioRoot == null
                   ? const Value.absent()
-                  : Value<String?>(audioRoot)),
+                  : Value<StoredPath?>(
+                      rootRegistry.toStoredNullable(audioRoot),
+                    )),
       ),
     );
     if (affected == 0) return false;
@@ -603,7 +622,7 @@ class SrtBookRepository {
           row.bookKey,
         );
         if (candidate != null &&
-            (candidate.alignmentPath.isNotEmpty ||
+            (candidate.alignmentPath != null ||
                 candidate.alignmentFormat.isNotEmpty)) {
           abRow = candidate;
         }
@@ -632,7 +651,7 @@ class SrtBookRepository {
         uid,
         SrtBooksCompanion(
           audioPathsJson: Value(json),
-          audioRoot: const Value<String?>(null),
+          audioRoot: const Value<StoredPath?>(null),
         ),
       );
       if (abRow != null) {
@@ -640,7 +659,7 @@ class SrtBookRepository {
           abRow.bookKey,
           AudiobooksCompanion(
             audioPathsJson: Value(json),
-            audioRoot: const Value<String?>(null),
+            audioRoot: const Value<StoredPath?>(null),
           ),
         );
       }
@@ -784,12 +803,12 @@ class SrtBookRepository {
     book.uid = r.uid;
     book.title = r.title;
     book.author = r.author;
-    book.audioRoot = r.audioRoot;
+    book.audioRoot = rootRegistry.readPathNullable(r.audioRoot);
     book.audioPaths = r.audioPathsJson != null
         ? (jsonDecode(r.audioPathsJson!) as List).cast<String>()
         : null;
-    book.srtPath = r.srtPath;
-    book.coverPath = r.coverPath;
+    book.srtPath = rootRegistry.readPathNullable(r.srtPath) ?? '';
+    book.coverPath = rootRegistry.readPathNullable(r.coverPath);
     book.importedAt = r.importedAt;
     book.bookKey = r.bookKey;
     book.language = r.language;

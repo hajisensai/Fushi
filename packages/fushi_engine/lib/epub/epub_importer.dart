@@ -54,7 +54,7 @@ class EpubImporter {
       EpubStorage.ensureImportResidueSwept(
         () async => <String>[
           for (final EpubBookMeta b in await db.getEpubBookMetas())
-            b.extractDir,
+            rootRegistry.readPathOrEmpty(b.extractDir),
         ],
       );
 
@@ -187,10 +187,12 @@ class EpubImporter {
         // 原书目录不记进 [extractDir]，后续失败也不会删到它。
         restore: (EpubBookRow existing) async {
           // 插图索引缓存按解压目录路径记，跟着旧树一起作废（恢复后路径不变）。
-          await deleteEpubImageIndexCache(existing.extractDir);
+          await deleteEpubImageIndexCache(
+            rootRegistry.readPathOrEmpty(existing.extractDir),
+          );
           EpubStorage.moveDirIntoPlace(
             srcDir: Directory(tempDir),
-            targetDir: existing.extractDir,
+            targetDir: rootRegistry.readPathOrEmpty(existing.extractDir),
             liveExtractDirs: const <String>[],
           );
           await writeRestoredBookMetadata(
@@ -236,7 +238,8 @@ class EpubImporter {
                     srcDir: srcDir,
                     targetDir: realDir,
                     liveExtractDirs: liveBooks.map(
-                      (EpubBookMeta b) => b.extractDir,
+                      (EpubBookMeta b) =>
+                          rootRegistry.readPathOrEmpty(b.extractDir),
                     ),
                   );
                 } catch (e) {
@@ -412,7 +415,7 @@ class EpubImporter {
           ? Value(book.coverHref)
           : const Value.absent(),
       epubPath: epubPath,
-      extractDir: extractDir,
+      extractDir: rootRegistry.toStored(extractDir),
       chapterCount: book.chapters.length,
       chaptersJson: buildChaptersJson(book, characterCounts),
       tocJson: switch (buildTocJson(book)) {

@@ -142,7 +142,7 @@ class AnidbFileIdentityDatabaseStore implements AnidbFileIdentityStore {
     required DateTime modifiedAt,
   }) async {
     final AnidbFileIdentityRow? row = await _database.anidbFileIdentityByPath(
-      filePath: filePath,
+      filePath: rootRegistry.toStored(filePath),
       fileSize: size,
     );
     if (row == null ||
@@ -192,7 +192,7 @@ class AnidbFileIdentityDatabaseStore implements AnidbFileIdentityStore {
         isDeprecated: Value(identity?.isDeprecated ?? false),
         fileState: Value(identity?.fileState ?? 0),
         animeType: Value(identity?.animeType ?? ''),
-        filePath: Value(record.filePath),
+        filePath: Value(rootRegistry.toStoredNullable(record.filePath)),
         fileModifiedAt: Value(record.fileModifiedAt?.millisecondsSinceEpoch),
         missAttempts: Value(identity == null ? record.missAttempts : 0),
         resolvedAt: Value(record.resolvedAt.millisecondsSinceEpoch),
@@ -232,7 +232,7 @@ class AnidbFileIdentityDatabaseStore implements AnidbFileIdentityStore {
               fileState: row.fileState,
               animeType: row.animeType,
             ),
-      filePath: row.filePath,
+      filePath: rootRegistry.readPathNullable(row.filePath),
       fileModifiedAt: row.fileModifiedAt == null
           ? null
           : DateTime.fromMillisecondsSinceEpoch(row.fileModifiedAt!),

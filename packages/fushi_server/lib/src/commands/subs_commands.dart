@@ -373,7 +373,8 @@ Future<int> subsSearch(
       );
     }
     libraryTitle = book.title;
-    if (videoPathFileExistsSync(book.videoPath)) videoPath = book.videoPath;
+    if (videoPathFileExistsSync(rootRegistry.readPathOrEmpty(book.videoPath)))
+      videoPath = rootRegistry.readPathNullable(book.videoPath);
   }
   final VideoNameInfo? parsed = videoPath == null
       ? null

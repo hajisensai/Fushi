@@ -352,7 +352,8 @@ class LibraryScanner {
     // `VideoBookRepository.isDuplicateVideoPath` 一致：两侧都 [normalizeVideoPath]。
     final Set<String> existingPaths = <String>{
       for (final VideoBookRow r in existingRows)
-        if (r.videoPath.isNotEmpty) normalizeVideoPath(r.videoPath),
+        if (rootRegistry.readPathOrEmpty(r.videoPath).isNotEmpty)
+          normalizeVideoPath(rootRegistry.readPathOrEmpty(r.videoPath)),
     };
     final Set<String> found = <String>{};
     for (final File file in files) {
@@ -379,7 +380,7 @@ class LibraryScanner {
           VideoBooksCompanion(
             bookUid: Value(bookUid),
             title: Value(p.basenameWithoutExtension(file.path)),
-            videoPath: Value(file.path),
+            videoPath: Value(rootRegistry.toStored(file.path)),
             subtitleSource: Value<String?>(sidecar),
             subtitleFormat: Value<String?>(subtitleFormat),
             embeddedSubtitleTrack: sidecar == null
@@ -1259,7 +1260,7 @@ class LibraryScanner {
     final EpubBookRow? row = await db.getEpubBook(bookKey);
     await db.deleteEpubBook(bookKey);
     await AudiobookStorage.deletePersistDir(bookKey);
-    final String extractDir = row?.extractDir ?? '';
+    final String extractDir = rootRegistry.readPathOrEmpty(row?.extractDir);
     if (extractDir.isNotEmpty &&
         p.isWithin(await EpubStorage.baseDirectory(), extractDir)) {
       await EpubStorage.deleteBookDir(extractDir);

@@ -103,15 +103,41 @@ void main() {
       } else if (spec.rowFilter != null) {
         expect(converter, isNull, reason: '$name：条件路径列在仓库按行条件换算');
       } else {
+        // 可空列上 drift 把转换器包一层 null 透传，拿不到 shape：按行为判——同一组样本经
+        // 列转换器写入与按清单形态 [storePathValue] 换算的结果（或同样抛）一致。
         expect(
           converter,
-          isA<PathValueConverter>().having(
-            (PathValueConverter c) => c.shape,
-            'shape',
-            same(spec.shape),
-          ),
-          reason: '$name：编码 / JSON 路径列用清单同一形态的 PathValueConverter',
+          isA<TypeConverter<Object?, Object?>>(),
+          reason: '$name：编码 / JSON 路径列必须用 PathValueConverter',
         );
+        final TypeConverter<Object?, Object?> c =
+            converter! as TypeConverter<Object?, Object?>;
+        rootRegistry.registerRoots(
+          StorageRootTable(<StorageRootId, String>{
+            StorageRootId.documents: '/d',
+          }),
+        );
+        addTearDown(rootRegistry.reset);
+        Object? outcome(String Function() run) {
+          try {
+            return run();
+          } on UnstorablePathValueException {
+            return #unstorable;
+          }
+        }
+
+        for (final String sample in <String>[
+          '/d/a.ass',
+          '["/d/a.mp3"]',
+          '[{"path":"/d/a.mkv"}]',
+          '{"imageUrl":"file:///d/a.jpg"}',
+        ]) {
+          expect(
+            outcome(() => c.toSql(sample)! as String),
+            outcome(() => storePathValue(spec.shape, sample)),
+            reason: '$name：转换器形态必须是清单里的形态（样本 $sample）',
+          );
+        }
       }
       switch (spec.empty) {
         case EmptyStoredPath.toNull:

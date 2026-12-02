@@ -194,7 +194,7 @@ Future<GalgameScrapeSnapshot> captureGalgameScrapeSnapshot(
   for (final GalgameSourceRow row in await db.getGalgameSources(gameId)) {
     if (row.source == source) sourceRow = GalgameScrapeSourceRow.fromRow(row);
   }
-  final String? coverPath = game.coverPath;
+  final String? coverPath = rootRegistry.readPathNullable(game.coverPath);
   final String? stamp = galgameCoverStamp(coverPath);
   String? backup;
   if (stamp != null) {
@@ -275,8 +275,9 @@ Future<GalgameScrapeRevertResult> revertGalgameScrape(
   }
   if (game.primarySource != after.primarySource ||
       game.releaseDate != after.releaseDate ||
-      game.coverPath != after.coverPath ||
-      galgameCoverStamp(game.coverPath) != after.coverStamp ||
+      rootRegistry.readPathNullable(game.coverPath) != after.coverPath ||
+      galgameCoverStamp(rootRegistry.readPathNullable(game.coverPath)) !=
+          after.coverStamp ||
       current == null ||
       current.externalId != after.externalId) {
     return const GalgameScrapeRevertResult(
@@ -347,7 +348,10 @@ Future<GalgameScrapeRevertResult> revertGalgameScrape(
         releaseDate: snapshot.releaseDate,
       );
       if (coverChanged) {
-        await db.setGalgameCoverPath(snapshot.gameId, beforePath);
+        await db.setGalgameCoverPath(
+          snapshot.gameId,
+          rootRegistry.toStoredNullable(beforePath),
+        );
       }
     });
   } on Object catch (e) {

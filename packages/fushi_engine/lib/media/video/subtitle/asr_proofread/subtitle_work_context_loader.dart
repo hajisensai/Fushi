@@ -115,7 +115,7 @@ class SubtitleWorkContextLoader {
         workKey: 'work:${own.id}',
         fallbackTitle: book.title,
         work: own,
-        videoPaths: <String>[book.videoPath],
+        videoPaths: <String>[rootRegistry.readPathOrEmpty(book.videoPath)],
       );
     }
     if (unscrapedCollection != null) {
@@ -154,7 +154,8 @@ class SubtitleWorkContextLoader {
         database.videoBooks,
       )..where(($VideoBooksTable t) => t.bookUid.isIn(chunk))).get();
       for (final VideoBookRow row in rows) {
-        if (row.videoPath.trim().isNotEmpty) byUid[row.bookUid] = row.videoPath;
+        if (rootRegistry.readPathOrEmpty(row.videoPath).trim().isNotEmpty)
+          byUid[row.bookUid] = rootRegistry.readPathOrEmpty(row.videoPath);
       }
     }
     final Set<String> seen = <String>{};
@@ -222,7 +223,8 @@ class SubtitleWorkContextLoader {
         database.videoBooks,
       )..where(($VideoBooksTable t) => t.bookUid.isIn(chunk))).get();
       for (final VideoBookRow row in rows) {
-        if (row.videoPath.trim().isNotEmpty) paths.add(row.videoPath);
+        if (rootRegistry.readPathOrEmpty(row.videoPath).trim().isNotEmpty)
+          paths.add(rootRegistry.readPathOrEmpty(row.videoPath));
       }
     }
     return paths;

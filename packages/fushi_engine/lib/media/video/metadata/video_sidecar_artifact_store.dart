@@ -25,7 +25,7 @@ class DatabaseSidecarGeneratedArtifactChecker
     final String path = p.normalize(p.absolute(absolutePath));
     try {
       final VideoSidecarArtifactRow? artifact = await database
-          .getVideoSidecarArtifactByPath(path);
+          .getVideoSidecarArtifactByPath(rootRegistry.toStored(path));
       if (artifact == null) {
         return false;
       }
@@ -86,10 +86,12 @@ class DatabaseSidecarArtifactStore implements SidecarArtifactHashStore {
   @override
   Future<SidecarArtifactRecord?> findByPath(String absolutePath) async {
     final VideoSidecarArtifactRow? row = await database
-        .getVideoSidecarArtifactByPath(_normalized(absolutePath));
+        .getVideoSidecarArtifactByPath(
+          rootRegistry.toStored(_normalized(absolutePath)),
+        );
     if (row == null || row.sourceId != sourceId) return null;
     return SidecarArtifactRecord(
-      path: row.path,
+      path: rootRegistry.readPath(row.path),
       sha256: row.sha256,
       generatorVersion: row.generatorVersion,
       writtenAt: DateTime.fromMillisecondsSinceEpoch(
@@ -107,7 +109,7 @@ class DatabaseSidecarArtifactStore implements SidecarArtifactHashStore {
       throw StateError('sidecar artifact context was not registered: $path');
     }
     final VideoSidecarArtifactRow? existing = await database
-        .getVideoSidecarArtifactByPath(path);
+        .getVideoSidecarArtifactByPath(rootRegistry.toStored(path));
     final int updatedAt = record.writtenAt.millisecondsSinceEpoch;
     await database.upsertVideoSidecarArtifact(
       VideoSidecarArtifactsCompanion.insert(
@@ -120,7 +122,7 @@ class DatabaseSidecarArtifactStore implements SidecarArtifactHashStore {
         seasonId: Value<int?>(context.seasonId),
         episodeId: Value<int?>(context.episodeId),
         artifactKind: context.artifactKind,
-        path: path,
+        path: rootRegistry.toStored(path),
         sha256: record.sha256,
         fileSize: Value<int?>(context.fileSize),
         generatorVersion: record.generatorVersion,

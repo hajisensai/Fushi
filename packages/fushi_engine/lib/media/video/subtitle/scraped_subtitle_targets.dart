@@ -36,8 +36,10 @@ List<SubtitleBackfillTarget> scrapedSubtitleTargets({
   final bool single = members.length == 1;
   final List<SubtitleBackfillTarget> out = <SubtitleBackfillTarget>[];
   for (final VideoBookRow book in members) {
-    if (book.videoPath.trim().isEmpty) continue;
-    final VideoNameInfo parsed = parseVideoFilename(p.basename(book.videoPath));
+    if (rootRegistry.readPathOrEmpty(book.videoPath).trim().isEmpty) continue;
+    final VideoNameInfo parsed = parseVideoFilename(
+      p.basename(rootRegistry.readPathOrEmpty(book.videoPath)),
+    );
     // 单文件电影没有集号：「Doraemon Movie 25」里的 25 是系列序号，当成 S01E25 发给
     // 字幕源只会被按集过滤掉。
     final int? episode = single && metadata.kind == VideoMetadataMediaKind.movie
@@ -48,7 +50,7 @@ List<SubtitleBackfillTarget> scrapedSubtitleTargets({
     out.add(
       SubtitleBackfillTarget(
         bookUid: book.bookUid,
-        videoPath: book.videoPath,
+        videoPath: rootRegistry.readPathOrEmpty(book.videoPath),
         hasExistingSubtitle: hasExistingSubtitle(book.bookUid),
         media: scrapedMediaReference(
           metadata,

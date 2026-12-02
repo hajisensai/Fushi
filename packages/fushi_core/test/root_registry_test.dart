@@ -294,9 +294,7 @@ void main() {
             VideoBooksCompanion.insert(
               bookUid: 'kept',
               title: 'K',
-              videoPath: Value<StoredPath?>(
-                rootRegistry.toStored('/mnt/solo/k.mkv'),
-              ),
+              videoPath: rootRegistry.toStored('/mnt/solo/k.mkv'),
               sourceId: Value<int?>(id),
               coverPath: Value<StoredPath?>(
                 rootRegistry.toStored('/mnt/solo/k.jpg'),
@@ -309,9 +307,7 @@ void main() {
             VideoBooksCompanion.insert(
               bookUid: 'docs',
               title: 'D',
-              videoPath: Value<StoredPath?>(
-                rootRegistry.toStored('/d/videos/x.mkv'),
-              ),
+              videoPath: rootRegistry.toStored('/d/videos/x.mkv'),
               sourceId: Value<int?>(inDocs),
             ),
           );

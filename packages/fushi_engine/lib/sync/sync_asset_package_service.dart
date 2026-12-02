@@ -266,11 +266,11 @@ class SyncAssetPackageService {
         ? const _EffectiveAudio.empty()
         : await _resolveEffectiveAudio(
             audiobook.audioPathsJson,
-            audiobook.audioRoot,
+            rootRegistry.readPathNullable(audiobook.audioRoot),
           );
     final _EffectiveAudio srtAudio = await _resolveEffectiveAudio(
       srtBook.audioPathsJson,
-      srtBook.audioRoot,
+      rootRegistry.readPathNullable(srtBook.audioRoot),
     );
     final List<File> files = _audioPackageFiles(
       audiobook: audiobook,
@@ -314,7 +314,10 @@ class SyncAssetPackageService {
     // 本机要么丢了逐 token 时间、要么留着上一版的旧 sidecar（BUG-3248）。
     final String? srtName = resourceNames[srtBook.srtPath];
     final File tokensSidecar = File(
-      p.setExtension(srtBook.srtPath, '.tokens.jsonl'),
+      p.setExtension(
+        rootRegistry.readPathOrEmpty(srtBook.srtPath),
+        '.tokens.jsonl',
+      ),
     );
     if (srtName != null && await tokensSidecar.exists()) {
       final String name = p.setExtension(srtName, '.tokens.jsonl');
@@ -494,10 +497,10 @@ class SyncAssetPackageService {
       await _db.upsertAudiobook(
         AudiobooksCompanion.insert(
           bookKey: bookKey,
-          audioRoot: Value(targetDir.path),
+          audioRoot: Value(rootRegistry.toStored(targetDir.path)),
           audioPathsJson: Value(jsonEncode(playableAudioPaths)),
           alignmentFormat: _stringValue(audiobook, 'alignmentFormat'),
-          alignmentPath: alignmentPath,
+          alignmentPath: rootRegistry.toStored(alignmentPath),
           healthKindRaw: Value(_nullableString(audiobook, 'healthKindRaw')),
           matchRatePct: Value(_nullableInt(audiobook, 'matchRatePct')),
           healthMeasuredAt: Value(_nullableDate(audiobook, 'healthMeasuredAt')),
@@ -525,10 +528,10 @@ class SyncAssetPackageService {
           uid: importedSrtUid,
           title: _stringValue(srtBook, 'title'),
           author: Value(_nullableString(srtBook, 'author')),
-          audioRoot: Value(targetDir.path),
+          audioRoot: Value(rootRegistry.toStored(targetDir.path)),
           audioPathsJson: Value(jsonEncode(playableAudioPaths)),
-          srtPath: srtPath,
-          coverPath: Value(coverPath),
+          srtPath: rootRegistry.toStored(srtPath),
+          coverPath: Value(rootRegistry.toStoredNullable(coverPath)),
           importedAt: _intValue(srtBook, 'importedAt'),
           bookKey: Value(bookKey),
         ),
@@ -679,10 +682,10 @@ class SyncAssetPackageService {
             uid: uid,
             title: title,
             author: Value(author),
-            audioRoot: Value(targetDir.path),
+            audioRoot: Value(rootRegistry.toStored(targetDir.path)),
             audioPathsJson: Value(jsonEncode(playableAudioPaths)),
-            srtPath: srtPath,
-            coverPath: Value(coverPath),
+            srtPath: rootRegistry.toStored(srtPath),
+            coverPath: Value(rootRegistry.toStoredNullable(coverPath)),
             importedAt: _intValue(srtBook, 'importedAt'),
             // 身份仍是 uid（没有 Audiobooks 行）；bookKey 指向本机的正文。
             bookKey: Value(bodyKey),
@@ -761,8 +764,11 @@ class SyncAssetPackageService {
     try {
       final EpubBookRow? row = await _db.getEpubBook(bookKey);
       await _db.deleteEpubBook(bookKey);
-      if (row != null && row.extractDir.isNotEmpty) {
-        final Directory dir = Directory(row.extractDir);
+      if (row != null &&
+          rootRegistry.readPathOrEmpty(row.extractDir).isNotEmpty) {
+        final Directory dir = Directory(
+          rootRegistry.readPathOrEmpty(row.extractDir),
+        );
         if (await dir.exists()) await dir.delete(recursive: true);
       }
     } catch (e, stack) {
@@ -817,11 +823,11 @@ class SyncAssetPackageService {
         ? const _EffectiveAudio.empty()
         : await _resolveEffectiveAudio(
             audiobook.audioPathsJson,
-            audiobook.audioRoot,
+            rootRegistry.readPathNullable(audiobook.audioRoot),
           );
     final _EffectiveAudio srtAudio = await _resolveEffectiveAudio(
       srtBook.audioPathsJson,
-      srtBook.audioRoot,
+      rootRegistry.readPathNullable(srtBook.audioRoot),
     );
 
     final List<String> missingResources = <String>[];
@@ -841,13 +847,14 @@ class SyncAssetPackageService {
       archivePathToSource['resources/$resolved'] = sourcePath;
     }
 
-    if (audiobook != null) addResource(audiobook.alignmentPath);
-    addResource(srtBook.srtPath);
+    if (audiobook != null)
+      addResource(rootRegistry.readPathOrEmpty(audiobook.alignmentPath));
+    addResource(rootRegistry.readPathOrEmpty(srtBook.srtPath));
     // 逐 token 时间 sidecar 与字幕**同名不同扩展**才会被读到（`<srt>.tokens.jsonl`），
     // 所以落地名跟着字幕在包里的名字走，不能独立去重成 `1-xxx.tokens.jsonl`。
     final String? srtName = resourceNames[srtBook.srtPath];
     final String tokensSidecar = p.setExtension(
-      srtBook.srtPath,
+      rootRegistry.readPathOrEmpty(srtBook.srtPath),
       '.tokens.jsonl',
     );
     if (srtName != null && File(tokensSidecar).existsSync()) {
@@ -938,7 +945,7 @@ class SyncAssetPackageService {
       }
       await _checkSubtitleAudioCount(
         localAudioPathsJson: local.audioPathsJson,
-        localAudioRoot: local.audioRoot,
+        localAudioRoot: rootRegistry.readPathNullable(local.audioRoot),
         remoteCount: _stringList(srtBook, 'audioPaths').length,
       );
       final Directory targetDir = _audioBookDir(audioDatabaseRoot, uid, 'uid');
@@ -955,9 +962,11 @@ class SyncAssetPackageService {
       );
       await _dropStaleTokenSidecar(srtPath, resources);
       await _db.transaction(() async {
-        await (_db.update(_db.srtBooks)
-              ..where(($SrtBooksTable t) => t.id.equals(local.id)))
-            .write(SrtBooksCompanion(srtPath: Value(srtPath)));
+        await (_db.update(
+          _db.srtBooks,
+        )..where(($SrtBooksTable t) => t.id.equals(local.id))).write(
+          SrtBooksCompanion(srtPath: Value(rootRegistry.toStored(srtPath))),
+        );
         await _replaceCuesKeepingPosition(uid, cueRows(uid));
       });
       // BUG-4197：阅读器按文本相等把 cue 配回正文，换了 cue 就得按新 cue 重建正文
@@ -999,7 +1008,7 @@ class SyncAssetPackageService {
     }
     await _checkSubtitleAudioCount(
       localAudioPathsJson: localAudiobook.audioPathsJson,
-      localAudioRoot: localAudiobook.audioRoot,
+      localAudioRoot: rootRegistry.readPathNullable(localAudiobook.audioRoot),
       remoteCount: _stringList(audiobook, 'audioPaths').length,
     );
     // 落点与整包导入同一目录：从对端下载来的书字幕就在这里，原位覆盖；本机自己
@@ -1034,16 +1043,18 @@ class SyncAssetPackageService {
         bookKey,
         AudiobooksCompanion(
           alignmentFormat: Value(_stringValue(audiobook, 'alignmentFormat')),
-          alignmentPath: Value(alignmentPath),
+          alignmentPath: Value(rootRegistry.toStored(alignmentPath)),
           healthKindRaw: Value(_nullableString(audiobook, 'healthKindRaw')),
           matchRatePct: Value(_nullableInt(audiobook, 'matchRatePct')),
           healthMeasuredAt: Value(_nullableDate(audiobook, 'healthMeasuredAt')),
           healthReason: Value(_nullableString(audiobook, 'healthReason')),
         ),
       );
-      await (_db.update(_db.srtBooks)
-            ..where(($SrtBooksTable t) => t.id.equals(localSrt.id)))
-          .write(SrtBooksCompanion(srtPath: Value(srtPath)));
+      await (_db.update(
+        _db.srtBooks,
+      )..where(($SrtBooksTable t) => t.id.equals(localSrt.id))).write(
+        SrtBooksCompanion(srtPath: Value(rootRegistry.toStored(srtPath))),
+      );
       await _replaceCuesKeepingPosition(bookKey, cueRows(bookKey));
     });
   }
@@ -1313,10 +1324,11 @@ List<File> _audioPackageFiles({
   final List<String> paths = <String>[
     // 纯 SRT 无 Audiobooks 行：不含 audiobook 音频/对齐文件，仅取 SrtBook 自身资源。
     ...audiobookAudioPaths,
-    if (audiobook != null) audiobook.alignmentPath,
+    if (audiobook != null)
+      rootRegistry.readPathOrEmpty(audiobook.alignmentPath),
     ...srtAudioPaths,
-    srtBook.srtPath,
-    if (srtBook.coverPath != null) srtBook.coverPath!,
+    rootRegistry.readPathOrEmpty(srtBook.srtPath),
+    if (srtBook.coverPath != null) rootRegistry.readPath(srtBook.coverPath!),
   ];
   return paths.toSet().map(File.new).toList();
 }
