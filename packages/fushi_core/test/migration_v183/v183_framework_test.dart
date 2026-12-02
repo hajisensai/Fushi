@@ -220,7 +220,7 @@ void main() {
         kind.triggerName,
       kManagedFileReleaseTriggerName,
       for (final Trigger trigger in audiobookIdentityTriggers())
-        trigger.triggerName,
+        trigger.entityName,
     });
   });
 
