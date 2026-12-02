@@ -3093,7 +3093,6 @@
   "download_location_move_done": "Konten yang diunduh telah dipindahkan",
   "download_location_move_failed_busy": "Unduhan masih berjalan. Tunggu hingga selesai atau batalkan, lalu coba lagi.",
   "download_location_move_failed_copy": "Penyalinan gagal, tidak ada yang diubah: $reason",
-  "download_location_move_failed_db": "Pembaruan pustaka gagal, tidak ada yang diubah: $reason",
   "download_location_move_failed_nested": "Folder baru dan folder unduhan lama berada di dalam satu sama lain.",
   "download_location_move_leftovers": "Dipindahkan, tetapi beberapa folder lama tidak dapat dihapus: $paths",
   "download_location_move_message": "Manga online dan lagu plugin musik yang diunduh dapat dipindahkan ke folder baru. Tugas torrent dan unduhan Jelajahi tetap di tempatnya.",

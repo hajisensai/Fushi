@@ -14,8 +14,6 @@ import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_engine/media/torrent/download_relocate_service.dart';
-import 'package:fushi/src/storage/app_paths.dart';
-import 'package:fushi/src/storage/data_root_migrator.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/torrent/torrent_backend.dart';
 import 'package:fushi_engine/media/video/download/video_download_path_mapping.dart';
@@ -290,7 +288,7 @@ void main() {
     });
   });
 
-  group('数据根迁移：任务路径按搬移作用域 rebase', () {
+  group('数据根迁移：任务路径随根解析（库不改写，第 3 批 D2）', () {
     late Directory tmp;
     late Directory oldDocs;
     late Directory oldSupport;
@@ -313,10 +311,9 @@ void main() {
     });
 
     // BUG-3542：observed_save_path 是后端坐标的保存根。内置引擎默认下载根在数据根
-    // 内，随根搬走后必须改写；远端 qBittorrent 坐标、用户外部下载根原样。
+    // 内，随根解析到新位置；远端 qBittorrent 坐标、用户外部下载根原样。
     Future<Map<String, String?>> observedAfterRebase({
       required String newDocs,
-      int runs = 1,
     }) async {
       const String remote = '/srv/qbittorrent/downloads';
       final String external = p.join(tmp.path, 'external', 'downloads');
@@ -350,15 +347,7 @@ void main() {
       } finally {
         await seed.close();
       }
-      for (int i = 0; i < runs; i++) {
-        await const DataRootMigrator().rebaseDatabasePathsForTesting(
-          dbDirectory: oldSupport.path,
-          oldDocumentsRoot: oldDocs.path,
-          newDocumentsRoot: newDocs,
-          newSupportRoot: oldSupport.path,
-          documentsScopeEntries: AppPaths.fushiOwnedDocumentsEntries,
-        );
-      }
+      // 迁移只搬文件；重启后宿主按新根登记。
       registerTestStorageRoots(documents: newDocs, support: oldSupport.path);
       final FushiDatabase post = FushiDatabase.forTestingDirectory(
         oldSupport.path,
@@ -389,7 +378,7 @@ void main() {
       expect(
         got['job-embedded'],
         p.join(newDocs, 'anime_downloads', 'content'),
-        reason: '内置引擎默认下载根随数据根搬走，不改写就停在旧根',
+        reason: '内置引擎默认下载根随数据根搬走，按新根解析',
       );
       expect(
         got['job-remote'],
@@ -399,22 +388,7 @@ void main() {
       expect(got['job-external'], got['external'], reason: '用户自选的外部下载根不随数据根走');
     });
 
-    test('任务 observed_save_path：新根落在旧根内部时连跑两次也只改一次', () async {
-      final String newDocs = p.join(oldDocs.path, 'Fushi', 'data');
-      final Map<String, String?> got = await observedAfterRebase(
-        newDocs: newDocs,
-        runs: 2,
-      );
-      expect(
-        got['job-embedded'],
-        p.join(newDocs, 'anime_downloads', 'content'),
-        reason: '幂等：已改写路径首段是 Fushi（不在白名单），第二次跳过',
-      );
-      expect(got['job-remote'], got['remote']);
-      expect(got['job-external'], got['external']);
-    });
-
-    test('默认下载根（数据根内）下的任务视频与字幕被 rebase，外部下载根不动', () async {
+    test('默认下载根（数据根内）下的任务视频与字幕随根解析，外部下载根不动', () async {
       final String inside = p.join(
         oldDocs.path,
         'anime_downloads',
@@ -437,13 +411,6 @@ void main() {
       }
 
       final String newDocs = p.join(tmp.path, 'newroot', 'Documents');
-      await const DataRootMigrator().rebaseDatabasePathsForTesting(
-        dbDirectory: oldSupport.path,
-        oldDocumentsRoot: oldDocs.path,
-        newDocumentsRoot: newDocs,
-        newSupportRoot: oldSupport.path,
-        documentsScopeEntries: AppPaths.fushiOwnedDocumentsEntries,
-      );
       registerTestStorageRoots(documents: newDocs, support: oldSupport.path);
 
       final FushiDatabase post = FushiDatabase.forTestingDirectory(

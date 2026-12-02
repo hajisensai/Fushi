@@ -3093,7 +3093,6 @@
   "download_location_move_done": "Contenu téléchargé déplacé",
   "download_location_move_failed_busy": "Des téléchargements sont encore en cours. Attendez qu'ils se terminent ou annulez-les, puis réessayez.",
   "download_location_move_failed_copy": "Échec de la copie, rien n'a changé : $reason",
-  "download_location_move_failed_db": "Échec de la mise à jour de la bibliothèque, rien n'a changé : $reason",
   "download_location_move_failed_nested": "Le nouveau dossier et l'ancien dossier de téléchargement sont imbriqués l'un dans l'autre.",
   "download_location_move_leftovers": "Déplacé, mais certains anciens dossiers n'ont pas pu être supprimés : $paths",
   "download_location_move_message": "Les mangas en ligne et les pistes des plugins musicaux téléchargés peuvent être déplacés vers le nouveau dossier. Les tâches torrent et les téléchargements Découvrir restent où ils sont.",

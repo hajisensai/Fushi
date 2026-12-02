@@ -3,7 +3,6 @@ import 'dart:io';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
 
-import 'package:fushi/src/storage/data_root_migrator.dart';
 import 'package:fushi/src/storage/directory_move.dart';
 import 'package:fushi/src/storage/download_layout.dart';
 
@@ -18,9 +17,6 @@ enum DownloadRootMoveFailure {
   /// 某个域落到新目录失败（空间不足 / 权限 / 文件被占用）。**所有**域都已撤回：
   /// 旧目录、书库、下载根偏好都没动。
   copyFailed,
-
-  /// 改写书库里的路径失败。事务已回滚、所有域都已撤回：书库仍指旧目录，旧文件都在。
-  databaseFailed,
 }
 
 /// 一次搬移的结果。
@@ -57,7 +53,7 @@ class DownloadRootMoveReport {
   /// 已搬到新根的域（只在成功时非空）。
   final List<String> movedDomains;
 
-  /// 搬完后没删掉的旧目录（文件被占用等）。数据已经在新目录、书库已指过去，
+  /// 搬完后没删掉的旧目录（文件被占用等）。数据已经在新目录、书库随下载根解析过去，
   /// 这些只是多占的空间，用户可以手动删。
   final List<String> leftoverDirectories;
   final DownloadRootMoveFailure? failure;
@@ -66,31 +62,31 @@ class DownloadRootMoveReport {
   bool get succeeded => failure == null;
 }
 
-/// 改下载根时把可搬的下载域（[kMigratableDownloadDomains]：在线漫画、音乐插件）
-/// 从旧根搬到新根，并改写书库里指向它们的绝对路径。
+/// 改下载根时可搬的下载域（[kMigratableDownloadDomains]：在线漫画、音乐插件）怎么处置。
 ///
-/// **全有或全无**（跨域也成立）：调用方只在成功时切下载根偏好，所以任何一个域
+/// 库里存逻辑路径（第 3 批 D2）：这两个域下的文件存 `fushi-root://downloads/<rel>`
+/// （下载根只覆盖这两个域，fushi_core `kDownloadsRootTopLevelEntries`；torrent 与发现页下载
+/// 不归下载根，换根时本来就留在原处）。所以换下载根只有两种处置，都不倒推路径：
+///  - **搬**（[move]）：文件搬到新根，库不动，切偏好后按新根解析；
+///  - **不搬**（[detach]）：文件留在旧根，归下载根的行改成原处的外部路径
+///    （`fushi-ext:<旧根>/<rel>`），之后不再随下载根走。
+///
+/// [move] **全有或全无**（跨域也成立）：调用方只在成功时切下载根偏好，所以任何一个域
 /// 失败都必须把本次已落到新根的域全部撤回——否则已搬走的域会落在一个既不是当前根、
-/// 也不在历史根里的目录，新下载与「重新入库」扫描都看不到它。分三阶段：
+/// 也不在历史根里的目录，新下载与「重新入库」扫描都看不到它。分两阶段：
 ///  1. **全部域落文件**（不删源）：目标不存在时先试 `rename`（同卷 O(1)）；跨卷或
 ///     目标已有内容时 [copyTreeMerging]。任何一个域失败 → 撤回本次所有已落的域
 ///     （rename 的改名回去、本次新建的目标目录删掉；目标原本就有的内容不碰，合并
 ///     复制的部分下次选同一目录时续上）→ [DownloadRootMoveFailure.copyFailed]。
-///  2. **改书库**：[DataRootMigrator.rebaseOpenDatabasePaths] 用一个事务改写所有
-///     已落域的路径列（覆盖面的真相源是 `path_rebase_coverage.dart`，与数据根迁移
-///     共用一份清单）。失败 → 事务回滚 + 同样撤回全部域 →
-///     [DownloadRootMoveFailure.databaseFailed]。
-///  3. **删旧目录**（只有复制落地的域需要）：删不掉记进
-///     [DownloadRootMoveReport.leftoverDirectories]（数据已在新根、书库已指过去）。
+///  2. **删旧目录**（只有复制落地的域需要）：删不掉记进
+///     [DownloadRootMoveReport.leftoverDirectories]（数据已在新根）。
 ///
 /// 撤回本身失败（改名回不去 / 删不掉）时把原因拼进 [DownloadRootMoveReport.detail]，
 /// 不静默。调用方负责：搬之前确认没有在写这些目录的下载任务（[busyReason]），搬
 /// 成功后再把下载根偏好切到新根。
 class DownloadRootMigrator {
-  const DownloadRootMigrator({
-    required this.database,
-    this.domains = kMigratableDownloadDomains,
-  });
+  DownloadRootMigrator({required this.database, List<String>? domains})
+    : domains = domains ?? kMigratableDownloadDomains;
 
   final FushiDatabase database;
   final List<String> domains;
@@ -188,29 +184,7 @@ class DownloadRootMigrator {
       return const DownloadRootMoveReport.success(movedDomains: <String>[]);
     }
 
-    // 2. 一个事务改写所有已落域的书库路径。
-    try {
-      await DataRootMigrator.rebaseOpenDatabasePaths(
-        db: database,
-        docs: DocumentsPathRebaser(
-          oldRoot: from,
-          newRoot: to,
-          scopeTopLevelNames: <String>{
-            for (final _PlacedDomain item in placed) item.domain,
-          },
-          storedRoot: StorageRootId.downloads,
-        ),
-        includePreferences: false,
-      );
-    } on Object catch (error) {
-      final List<String> rollback = await _rollback(placed);
-      return DownloadRootMoveReport.failed(
-        DownloadRootMoveFailure.databaseFailed,
-        detail: <String>[error.toString(), ...rollback].join('; '),
-      );
-    }
-
-    // 3. 删旧目录（复制落地的域）。
+    // 2. 删旧目录（复制落地的域）。
     final List<String> leftovers = <String>[];
     for (final _PlacedDomain item in placed) {
       if (item.renamed) continue;
@@ -227,6 +201,24 @@ class DownloadRootMigrator {
       leftoverDirectories: leftovers,
     );
   }
+
+  /// 不搬：旧下载根 [oldRoot] 里的产物留在原处。库里归下载根的行（只可能在可搬域下）改成
+  /// 原处的外部路径，一个事务；调用方在切下载根偏好**之前**调（先改行再切根：中途崩溃时
+  /// 外部路径照样指着原处的文件）。
+  Future<void> detach({required String oldRoot}) => database.transaction(
+    () => rewriteAllStoredPaths(
+      database,
+      (StoredPath stored) => switch (stored) {
+        RootedPath(root: StorageRootId.downloads, :final String rel) =>
+          ExternalPath(
+            rel.isEmpty
+                ? oldRoot
+                : p.joinAll(<String>[oldRoot, ...rel.split('/')]),
+          ),
+        _ => stored,
+      },
+    ),
+  );
 
   /// 撤回本次已落到新根的域（倒序）：rename 的改名回去，本次新建的目标目录删掉
   /// （目标原本就有的内容不碰）。返回撤回失败的原因（空 = 全部撤回）。

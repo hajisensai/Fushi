@@ -218,7 +218,6 @@ import 'package:fushi/src/storage/download_layout.dart';
 import 'package:fushi/src/storage/download_root_migrator.dart';
 import 'package:fushi/src/storage/export_directory.dart';
 import 'package:fushi/src/storage/installer_data_root_bootstrap.dart';
-import 'package:fushi/src/storage/sandbox_relocation.dart';
 import 'package:fushi/src/storage/storage_usage_service.dart'
     show StorageUsageService;
 import 'package:fushi/src/startup/database_session.dart';
@@ -6414,20 +6413,10 @@ class AppModel
         _databaseDirectory.path,
       );
 
-      // 沙箱重定位自愈：数据根被**平台**挪走后，把库里的绝对路径重基过去。
-      //
-      // iOS 每次安装/更新都会换掉 app 容器 UUID，文件随容器走、库里记的旧路径
-      // 集体悬空 —— 症状是「更新一次，整个书架全部『找不到书籍文件』」，每次更新
-      // 复发。这一步必须在**任何消费路径的东西读库之前**跑（下面的 SyncRepository
-      // 迁移、各 repository 的 load、媒体历史都要读路径列），也必须在
-      // recoverPendingImport **之后**：崩在半途的备份导入恢复出来的库同样带着
-      // 导出设备的旧根，要一起重基。
-      //
-      // 自愈失败只上报、不阻塞启动：用户至多回到修复前的状态，绝不能因为对账
-      // 出错而进不去 app（台账故意不写，下次启动会重试）。
       StartupTimeline.mark('pending-restore');
-      // 改写了全库路径、或被磁盘反证拒绝的，都要能从反馈日志里看见（反馈
-      // RCv76PPoiJ 时这一步做了什么完全无迹可查）。
+      // 书库根位置的启动期纠正要能从反馈日志里看见（反馈 RCv76PPoiJ 时这一步做了什么
+      // 完全无迹可查）。库里存逻辑路径（第 3 批 D2）：根换了位置（iOS 每次更新换容器
+      // UUID、Android 内外部判定翻转）只需按本次解析出的根登记，库不改写。
       for (final String note in AppPaths.androidLocationCorrections) {
         ErrorLogService.instance.logDataLocation(
           'AppPaths.androidLocation',
@@ -6435,9 +6424,8 @@ class AppModel
         );
       }
       // 拍板台 review-library-anchor-both-roots：两个书库根都有书、主库作证选定之后，
-      // 把散在落选根里的书并回书库根（先改写库内路径再搬文件；有内容不同的同名文件
-      // 就整次放弃、什么都不动）。必须在台账重基之前：并完之后库里不再有落选根前缀的
-      // 路径，台账若停在落选根，重基抽样也不会被那几本散书反证拦下。
+      // 把散在落选根里的书并回书库根（搬文件 + 把这批行的根从落选根改成书库根；有内容
+      // 不同的同名文件就整次放弃、什么都不动）。
       final Directory? strayLibraryRoot = AppPaths.androidStrayLibraryRoot;
       if (strayLibraryRoot != null) {
         final AndroidStrayMergeOutcome merge =
@@ -6445,25 +6433,10 @@ class AppModel
               db: _database,
               libraryRoot: _appDirectory,
               strayRoot: strayLibraryRoot,
-              supportRoot: _databaseDirectory.path,
             );
         ErrorLogService.instance.logDataLocation(
           'AppPaths.androidStrayLibrary',
           '${strayLibraryRoot.path} → ${_appDirectory.path}：${merge.describe()}',
-        );
-      }
-      final SandboxRelocationOutcome relocation =
-          await SandboxRelocation.reconcile(
-            db: _database,
-            documentsRoot: _appDirectory.path,
-            supportRoot: _databaseDirectory.path,
-            onError: (Object e, StackTrace stack) => ErrorLogService.instance
-                .log('AppModel.sandboxRelocation', e, stack),
-          );
-      if (relocation.isNoteworthy) {
-        ErrorLogService.instance.logDataLocation(
-          'AppModel.sandboxRelocation',
-          relocation.toString(),
         );
       }
       // BUG-5490：本次启动用的数据根。只在和环里上一次记的不一样时占一条——平静的启动
@@ -6478,7 +6451,7 @@ class AppModel
         ),
       );
       // BUG-5492：书库消失哨兵（只 Android：外部 `Android/data` 书库能被文件管理器 / 电脑 /
-      // 清理工具整树删掉）。必须在书库根判定、散书合并、沙箱重定位之后：此刻的
+      // 清理工具整树删掉）。必须在书库根判定、散书合并之后：此刻的
       // `_appDirectory` 才是本次真正用的书库根。只判定、只写哨兵与记录，不动书库文件；
       // 发现被清空就把现场留在记录里，首页提示用户上传日志。
       if (Platform.isAndroid) {
@@ -9808,12 +9781,13 @@ class AppModel
     if (trimmed.isEmpty) return DownloadSaveRootIssue.notAbsolute;
     final DownloadSaveRootIssue? issue = await checkDownloadSaveRoot(trimmed);
     if (issue != null) return issue;
-    await _applyDownloadSaveRoot(trimmed);
+    await _applyDownloadSaveRoot(trimmed, contentMoved: false);
     return null;
   }
 
   /// 恢复默认下载根（清空配置 key）。旧根同样降级为历史根，不丢任务。
-  Future<void> resetDownloadSaveRoot() => _applyDownloadSaveRoot('');
+  Future<void> resetDownloadSaveRoot() =>
+      _applyDownloadSaveRoot('', contentMoved: false);
 
   /// 旧下载根里有没有可以搬的已下载内容（在线漫画 / 音乐插件曲目）。设置页据此
   /// 决定改目录时要不要问「把已下载的内容一起搬过去吗」。
@@ -9826,7 +9800,8 @@ class AppModel
   /// 设置页的改下载根入口：[newRoot] 空串 = 恢复默认根。
   ///
   /// [moveContent]=true 时先把旧根里可搬的域（[kMigratableDownloadDomains]）搬到新根
-  /// 并改写书库路径，**搬成功才切根**；搬失败旧根原样生效、返回原因（不静默）。
+  /// （库不动，切根后按新根解析），**搬成功才切根**；搬失败旧根原样生效、返回原因（不
+  /// 静默）。不搬时这些域留在旧根，库里归下载根的行先改成原处的外部路径再切根。
   /// torrent 与发现页下载从不搬（见 [kMigratableDownloadDomains]）。[busyReason] 由
   /// 调用方给出（还有在写这些目录的下载任务时非空），非空则拒绝搬移。
   Future<({DownloadSaveRootIssue? issue, DownloadRootMoveReport? move})>
@@ -9853,13 +9828,33 @@ class AppModel
       );
       if (!report.succeeded) return (issue: null, move: report);
     }
-    await _applyDownloadSaveRoot(trimmed);
+    await _applyDownloadSaveRoot(trimmed, contentMoved: moveContent);
     OnlineMangaReshelf.notifyChanged();
     return (issue: null, move: report);
   }
 
   /// 落盘 + 就地换活动根。[newRoot] 空串 = 恢复默认根。
-  Future<void> _applyDownloadSaveRoot(String newRoot) async {
+  ///
+  /// [contentMoved]=false：旧下载根里可搬域的产物留在原处，库里归下载根的行先改成原处的
+  /// 外部路径（[DownloadRootMigrator.detach]），再切根——否则它们会跟着下载根解析到新根下
+  /// 不存在的位置。
+  Future<void> _applyDownloadSaveRoot(
+    String newRoot, {
+    required bool contentMoved,
+  }) async {
+    if (!contentMoved) {
+      // 库里的行此刻解析到的下载根（根注册表按库里的下载根偏好登记），不是下载服务的
+      // 活动根：配置目录不可用时服务退回默认根，库里的行仍归配置的那个根。
+      final String? rowsRoot = rootRegistry.tryResolve(
+        RootedPath(StorageRootId.downloads, ''),
+      );
+      final String newEffective = newRoot.trim().isEmpty
+          ? await _resolveDownloadDefaultSaveRoot()
+          : newRoot.trim();
+      if (rowsRoot != null && !path.equals(rowsRoot, newEffective)) {
+        await _downloadRootMigrator().detach(oldRoot: rowsRoot);
+      }
+    }
     final String previousActive =
         _embeddedTorrentSaveRoots?.active ?? prefsRepo.downloadSaveRoot.trim();
     await prefsRepo.setDownloadSaveRoot(newRoot);

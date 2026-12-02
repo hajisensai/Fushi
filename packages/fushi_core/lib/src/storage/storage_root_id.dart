@@ -56,8 +56,9 @@ enum StorageRootId {
 
   /// 下载根（第 3 批 D2，设计 §3.1）：用户在设置里选的下载目录（偏好
   /// `download_save_root`，它自己存成逻辑路径），没选时是宿主给的默认下载目录（app：
-  /// `<documents>/anime_downloads/content`）。下载产物存 `fushi-root://downloads/<rel>`，
-  /// 换下载根 = 搬文件、库不动。它的定义在库里，所以不经 `AppPaths.rootDirectory` /
+  /// `<documents>/anime_downloads/content`）。随根搬的下载域
+  /// （[kDownloadsRootTopLevelEntries]）存 `fushi-root://downloads/<rel>`，换下载根 = 搬这些域、
+  /// 库不动；不随根搬的（torrent、发现页暂存）不归这个根。它的定义在库里，所以不经 `AppPaths.rootDirectory` /
   /// `EnginePaths.rootDirectory` 解析，只经根注册表（fushi_core `buildStoredPathMapper`）；
   /// 不挂任何区域。
   downloads(migratesWithDataRoot: false, wholeRootIsCache: false);
@@ -76,3 +77,9 @@ enum StorageRootId {
   /// fushi_engine `StorageLifecycle.cache`（fushi_engine `StorageAreaRegistry` 构造期校验）。
   final bool wholeRootIsCache;
 }
+
+/// [StorageRootId.downloads] 覆盖的顶层域（小写目录名，磁盘持久化名，冻结）：在线漫画
+/// `manga` 与在线音源插件曲目 `music`。换下载根时只有它们随根搬（app `DownloadLayout`
+/// 的可搬域从这里派生）；torrent（做种中的任务由引擎持有句柄）与发现页下载（导入前暂存）
+/// 留在原处，所以它们的路径不归下载根（`StorageRootTable.scopeOf`）。
+const Set<String> kDownloadsRootTopLevelEntries = <String>{'manga', 'music'};

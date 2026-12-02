@@ -20,9 +20,8 @@
 ///
 /// 副字幕源里的本地字幕路径（`video_playback_settings.secondary_subtitle`，含从
 /// `video_books.secondary_subtitle_source` 并过来的）本段原样搬，仍是 v182 的四态编码
-/// （外挂 = 裸绝对路径）。它和 `video_books.subtitle_source` 同口径登记在
-/// `path_rebase_coverage.dart`（`documentsRooted`），换数据根时由 `DataRootMigrator`
-/// 按四态规则改写；第 3 批 D2 的 StoredPath 清单从那份登记下沉，按同一条声明收编它。
+/// （外挂 = 裸绝对路径）。它和 `video_books.subtitle_source` 同口径登记在 StoredPath 清单
+/// （`stored_path_inventory.dart`，字幕四态形态），由排在后面的 `d2/*` 段按四态规则改写。
 library;
 
 import 'dart:convert';

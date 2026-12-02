@@ -36,8 +36,16 @@ final class StorageRootTable {
   StorageRootTable(
     Map<StorageRootId, String> roots, {
     List<PathPrefixAlias> pathAliases = const <PathPrefixAlias>[],
+    Map<StorageRootId, Set<String>> scopes =
+        const <StorageRootId, Set<String>>{},
   }) : _roots = Map<StorageRootId, String>.unmodifiable(roots),
-       pathAliases = List<PathPrefixAlias>.unmodifiable(pathAliases) {
+       pathAliases = List<PathPrefixAlias>.unmodifiable(pathAliases),
+       _scopes = <StorageRootId, Set<String>>{
+         for (final MapEntry<StorageRootId, Set<String>> e in scopes.entries)
+           e.key: Set<String>.unmodifiable(<String>{
+             for (final String name in e.value) name.toLowerCase(),
+           }),
+       } {
     for (final MapEntry<StorageRootId, String> e in _roots.entries) {
       if (e.value.isEmpty) {
         throw ArgumentError.value(roots, 'roots', '${e.key.name} is empty');
@@ -48,9 +56,27 @@ final class StorageRootTable {
   /// 同一处的别名写法（见类文档）。
   final List<PathPrefixAlias> pathAliases;
 
-  /// 同样的别名、根换成 [roots]（`downloads` 这类由库里偏好决定的根补进来时用）。
+  final Map<StorageRootId, Set<String>> _scopes;
+
+  /// 同样的别名与作用域、根换成 [roots]（`downloads` 这类由库里偏好决定的根补进来时用）。
   StorageRootTable withRoots(Map<StorageRootId, String> roots) =>
-      StorageRootTable(roots, pathAliases: pathAliases);
+      StorageRootTable(roots, pathAliases: pathAliases, scopes: _scopes);
+
+  /// [root] 只覆盖的顶层项（小写基名）；null = 整个根。
+  ///
+  /// 逻辑路径 `fushi-root://<root>/<rel>` 的含义是「随根走」：根换位置（数据根迁移、换下载
+  /// 根、散书并回）时只搬文件、库不动。所以一个根只能覆盖**会随它一起搬走**的那些顶层项：
+  /// - 老安装扁平布局的 documents 根就是用户自己的 Documents（app 只搬自有顶层项），宿主
+  ///   登记自有项作用域；
+  /// - Android 落选书库根只并回自有项，宿主同样登记；
+  /// - 下载根只有在线漫画 / 音乐插件两个域随根搬（torrent 做种不搬、发现页下载是暂存），
+  ///   这是根本身的事实（[kDownloadsRootTopLevelEntries]），不由宿主决定。
+  ///
+  /// 作用域外的文件落在根目录下也不归这个根：换算器（`StoredPathMapper`）把它们交给更短的
+  /// 根（例如默认下载根里的种子落到 documents 根）或落成 `fushi-ext:`。
+  Set<String>? scopeOf(StorageRootId root) =>
+      _scopes[root] ??
+      (root == StorageRootId.downloads ? kDownloadsRootTopLevelEntries : null);
 
   /// 没有任何根（只用于不跑 v183 改写的场合：内存测试库、纯 schema 探针）。
   static final StorageRootTable none = StorageRootTable(

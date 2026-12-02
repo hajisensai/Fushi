@@ -315,50 +315,6 @@ void main() {
         containsPair('path', p.join(platformSupport.path, 'local_audio_1.db')),
       );
     });
-
-    test('路径改写幂等：同一次默认位置改写连跑两次逐字节 no-op、不产出 Hibiki/data/Hibiki/data', () async {
-      await seed(
-        documentsRoot: platformDocuments,
-        supportRoot: platformSupport,
-      );
-      // 每遍按「迁移前」的根表改写，改完按新位置登记根（模拟重启）再快照。
-      Future<void> runOnce() async {
-        registerTestStorageRoots(
-          documents: platformDocuments.path,
-          support: platformSupport.path,
-        );
-        await const DataRootMigrator().rebaseDatabasePathsForTesting(
-          dbDirectory: platformSupport.path,
-          oldDocumentsRoot: platformDocuments.path,
-          newDocumentsRoot: defaultDocsRoot,
-          // 默认位置：support 根不变。
-          newSupportRoot: platformSupport.path,
-          documentsScopeEntries: AppPaths.fushiOwnedDocumentsEntries,
-        );
-        registerTestStorageRoots(
-          documents: defaultDocsRoot,
-          support: platformSupport.path,
-        );
-      }
-
-      await runOnce();
-      final Map<String, String?> first = await dbSnapshot(platformSupport.path);
-      expect(first['extractDir'], startsWith(defaultDocsRoot));
-
-      await runOnce();
-      final Map<String, String?> second = await dbSnapshot(
-        platformSupport.path,
-      );
-      expect(second, equals(first), reason: '第二遍必须是逐字节 no-op');
-
-      final String doubled = p.joinAll(<String>[
-        defaultDocsRoot,
-        ...AppPaths.defaultDocumentsChildSegments,
-      ]);
-      for (final MapEntry<String, String?> e in second.entries) {
-        expect(e.value ?? '', isNot(contains(doubled)), reason: e.key);
-      }
-    });
   });
 
   group('BUG-1188 ③：已按旧方式搬过的用户', () {

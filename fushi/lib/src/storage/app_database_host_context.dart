@@ -15,9 +15,8 @@ library;
 import 'dart:io';
 
 import 'package:fushi/src/prefs/fushi_pref_registry.dart';
+import 'package:fushi/src/storage/android_stray_library_merge.dart';
 import 'package:fushi/src/storage/app_paths.dart';
-import 'package:fushi/src/storage/data_root_migrator.dart'
-    show kSandboxLedgerDocumentsRootPrefKey, kSandboxLedgerSupportRootPrefKey;
 import 'package:fushi/src/storage/download_layout.dart';
 import 'package:fushi_core/fushi_core.dart';
 
@@ -45,15 +44,32 @@ abstract final class AppDatabaseHostContexts {
   /// `downloads` 这里给的是**默认**下载根；用户在设置里选了下载目录时，库里的
   /// `download_save_root` 偏好覆盖它（fushi_core `buildStoredPathMapper`，迁移与运行期
   /// 同一个拼法）。
+  ///
+  /// 作用域（[StorageRootTable.scopeOf]，根只覆盖随它搬走的顶层项）：
+  /// - documents 根是老安装扁平布局的共享平台目录时
+  ///   （[AppPaths.documentsRootIsSharedPlatformDocuments]），只覆盖自有顶层项
+  ///   [AppPaths.fushiOwnedDocumentsEntries]——数据根迁移只搬这些，用户自己放在那里的
+  ///   文件留在原处，所以它们存成 `fushi-ext:`；
+  /// - 落选书库根只覆盖散书合并会并回的顶层项（[AndroidStrayLibraryMerge.mergedTopLevelNames]）。
   static Future<StorageRootTable> liveRoots() async {
     final Directory? strayLibraryRoot = AppPaths.androidStrayLibraryRoot;
-    return StorageRootTable(<StorageRootId, String>{
-      for (final StorageRootId root in _kAppRoots)
-        root: (await AppPaths.rootDirectory(root)).path,
-      if (strayLibraryRoot != null)
-        StorageRootId.androidAltDocuments: strayLibraryRoot.path,
-      StorageRootId.downloads: await DownloadRoot.defaultRoot(),
-    }, pathAliases: pathAliases);
+    return StorageRootTable(
+      <StorageRootId, String>{
+        for (final StorageRootId root in _kAppRoots)
+          root: (await AppPaths.rootDirectory(root)).path,
+        if (strayLibraryRoot != null)
+          StorageRootId.androidAltDocuments: strayLibraryRoot.path,
+        StorageRootId.downloads: await DownloadRoot.defaultRoot(),
+      },
+      pathAliases: pathAliases,
+      scopes: <StorageRootId, Set<String>>{
+        if (await AppPaths.documentsRootIsSharedPlatformDocuments())
+          StorageRootId.documents: AppPaths.fushiOwnedDocumentsEntries,
+        if (strayLibraryRoot != null)
+          StorageRootId.androidAltDocuments:
+              AndroidStrayLibraryMerge.mergedTopLevelNames,
+      },
+    );
   }
 
   /// 本设备上同一处的别名写法：Android 内部存储 `/data/data/<包名>` 与
@@ -103,19 +119,20 @@ abstract final class AppDatabaseHostContexts {
   /// 不认就把整库路径落成 `fushi-ext:`。只给本机库（[live] / [localCopy]）；备份包内库用
   /// [backupBlobLegacyHints]。
   ///
-  /// 沙盒重定位台账（上次启动时的 documents / support 根，存在库里）由 v183 从被迁移的库里
-  /// 现读、与当前根不同时当旧根认（[LegacyRootHints.ledgerPrefKeys]）：开库时根已漂移的
-  /// 安装，旧根下的值照样落到对应的根，不落成 `fushi-ext:`。
+  /// v182 的沙盒重定位台账（上次启动时的 documents / support 根，存在库里）由 v183 从被
+  /// 迁移的库里现读、与当前根不同时当旧根认（[LegacyRootHints.ledgerPrefKeys]）：开库时根
+  /// 已漂移的安装，旧根下的值照样落到对应的根，不落成 `fushi-ext:`。台账用完由
+  /// `d2/legacy_root_ledger` 段删掉（库里存逻辑路径后不再有重基，也就不再记台账）。
   static final LegacyRootHints legacyHints = LegacyRootHints(
     matchIosContainers: Platform.isIOS,
     ledgerPrefKeys: sandboxLedgerRoots,
   );
 
-  /// 沙盒重定位台账的偏好键 → 它记的根。
+  /// v182 沙盒重定位台账的偏好键 → 它记的根。
   static const Map<String, StorageRootId> sandboxLedgerRoots =
       <String, StorageRootId>{
-        kSandboxLedgerDocumentsRootPrefKey: StorageRootId.documents,
-        kSandboxLedgerSupportRootPrefKey: StorageRootId.support,
+        kV182SandboxLedgerDocumentsRootPrefKey: StorageRootId.documents,
+        kV182SandboxLedgerSupportRootPrefKey: StorageRootId.support,
       };
 
   /// Android `applicationId`（`android/app/build.gradle`）：内部存储路径

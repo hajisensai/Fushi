@@ -3093,7 +3093,6 @@
   "download_location_move_done": "已搬移下載內容",
   "download_location_move_failed_busy": "仍有下載任務正在進行，請等它們結束或取消後再試。",
   "download_location_move_failed_copy": "複製失敗，未作任何改動：$reason",
-  "download_location_move_failed_db": "更新書庫失敗，未作任何改動：$reason",
   "download_location_move_failed_nested": "新目錄與舊下載目錄互相嵌套。",
   "download_location_move_leftovers": "已搬移，但有舊資料夾未能刪除：$paths",
   "download_location_move_message": "已下載的線上漫畫和音樂插件曲目可以一起搬到新目錄；種子任務和發現頁下載留在原處。",

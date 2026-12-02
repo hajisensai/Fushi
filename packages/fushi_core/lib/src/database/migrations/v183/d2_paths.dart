@@ -40,6 +40,7 @@ import '../../database_host_context.dart';
 import '../../stored_path_inventory.dart';
 import '../../stored_path_rewrite.dart';
 import '../../stored_path_roots.dart';
+import 'retired_pref_families.dart' show kV182SandboxLedgerPrefKeys;
 import 'segment.dart';
 
 /// 每批写进映射表的值个数（设计 §2.6）。
@@ -80,7 +81,37 @@ Future<List<DbSegment>> expandD2Paths(V183SegmentContext ctx) async {
           rewriteD2Preferences(segment, PathPrefTable.profileSettings),
       owner: 'D2-core',
     ),
+    // 最后一段：前面各段都靠台账认旧根（[v183PathMappers]），它们全部提交后台账才能删。
+    const DbSegment(
+      kD2LegacyRootLedgerSegmentId,
+      dropV182SandboxLedger,
+      owner: 'D2-app',
+    ),
   ];
+}
+
+/// `d2/legacy_root_ledger` 段 id。
+const String kD2LegacyRootLedgerSegmentId = 'd2/legacy_root_ledger';
+
+/// 删掉 v182 的沙盒重定位台账（[kV182SandboxLedgerPrefKeys]）。
+///
+/// 台账记的是上次启动时的 documents / support 根，v182 每次启动按它把全库绝对路径重基
+/// 到当前根。库里存逻辑路径之后根换位置只需重新登记根，不再有重基，台账唯一的用处是
+/// 本次升级认旧根（`d2/*` 各段经 [LegacyRootHints.withDatabaseLedger] 现读），所以放在
+/// `d2/paths` 组的最后一段删：前面的段都已提交。两张偏好表都删（`profile_settings` 里不
+/// 该有，有也是旧版误收的设备本地值）。
+Future<void> dropV182SandboxLedger(V183SegmentContext ctx) async {
+  final String keys = kV182SandboxLedgerPrefKeys
+      .map((String k) => "'$k'")
+      .join(', ');
+  int dropped = 0;
+  for (final PathPrefTable table in PathPrefTable.values) {
+    dropped += await ctx.db.customUpdate(
+      'DELETE FROM ${table.sqlName} WHERE key IN ($keys)',
+      updates: <TableInfo<Table, Object?>>{},
+    );
+  }
+  ctx.detail['dropped'] = dropped;
 }
 
 /// 本次开库的两个换算器：路径值用的（[paths]）与根定义值用的（[rootDefinitions]，不含

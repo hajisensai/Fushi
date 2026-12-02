@@ -3093,7 +3093,6 @@
   "download_location_move_done": "İndirilen içerik taşındı",
   "download_location_move_failed_busy": "İndirmeler hâlâ devam ediyor. Bitmelerini bekleyin veya iptal edin, ardından tekrar deneyin.",
   "download_location_move_failed_copy": "Kopyalama başarısız oldu, hiçbir şey değiştirilmedi: $reason",
-  "download_location_move_failed_db": "Kitaplık güncellenemedi, hiçbir şey değiştirilmedi: $reason",
   "download_location_move_failed_nested": "Yeni klasör ile eski indirme klasörü iç içe.",
   "download_location_move_leftovers": "Taşındı, ancak bazı eski klasörler silinemedi: $paths",
   "download_location_move_message": "İndirilen çevrimiçi mangalar ve müzik eklentisi parçaları yeni klasöre taşınabilir. Torrent görevleri ve keşfet indirmeleri oldukları yerde kalır.",

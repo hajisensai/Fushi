@@ -3093,7 +3093,6 @@
   "download_location_move_done": "ย้ายเนื้อหาที่ดาวน์โหลดแล้ว",
   "download_location_move_failed_busy": "ยังมีการดาวน์โหลดทำงานอยู่ รอให้เสร็จหรือยกเลิก แล้วลองอีกครั้ง",
   "download_location_move_failed_copy": "คัดลอกล้มเหลว ไม่มีการเปลี่ยนแปลง: $reason",
-  "download_location_move_failed_db": "อัปเดตคลังล้มเหลว ไม่มีการเปลี่ยนแปลง: $reason",
   "download_location_move_failed_nested": "โฟลเดอร์ใหม่และโฟลเดอร์ดาวน์โหลดเดิมซ้อนกันอยู่",
   "download_location_move_leftovers": "ย้ายแล้ว แต่ลบโฟลเดอร์เก่าบางโฟลเดอร์ไม่ได้: $paths",
   "download_location_move_message": "มังงะออนไลน์และแทร็กจากปลั๊กอินเพลงที่ดาวน์โหลดแล้วย้ายไปโฟลเดอร์ใหม่ได้ งานทอร์เรนต์และการดาวน์โหลดจากหน้าค้นพบจะอยู่ที่เดิม",

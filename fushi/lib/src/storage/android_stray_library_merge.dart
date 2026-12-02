@@ -2,7 +2,13 @@ import 'dart:io';
 import 'dart:isolate';
 import 'dart:typed_data';
 
-import 'package:fushi_core/fushi_core.dart' show FushiDatabase, StorageRootId;
+import 'package:fushi_core/fushi_core.dart'
+    show
+        FushiDatabase,
+        RootedPath,
+        StorageRootId,
+        StoredPath,
+        rewriteAllStoredPaths;
 import 'package:path/path.dart' as p;
 
 import 'package:fushi/src/storage/app_paths.dart';
@@ -26,10 +32,16 @@ import 'package:fushi/src/storage/directory_move.dart'
 ///  - 只碰数据根自有的顶层项（[AppPaths.fushiOwnedDocumentsEntries]，去掉不计证据的
 ///    运行目录），别的一概不碰。
 ///
+/// 库里存逻辑路径（第 3 批 D2，设计 §3.1 修正版 (b)）：落选根里的书是
+/// `fushi-root://androidAltDocuments/<rel>`，合并 = 搬文件 + 只把这批行的根改成
+/// `documents`（[reassignStrayRootRows]），rel 不变，不做任何前缀倒推。落选根在根表里只覆盖
+/// [mergedTopLevelNames]（`AppDatabaseHostContexts.liveRoots` 登记的作用域），所以归它的行
+/// 恰好都是会被并回的文件。
+///
 /// 顺序（失败不留半成品、崩溃可续）：先把要搬的文件复制成书库根里的暂存件，全部成功
-/// 才改写主库、再提交暂存件并删源；复制失败（空间不够等）就撤掉暂存件，主库与落选根
+/// 才改主库、再提交暂存件并删源；复制失败（空间不够等）就撤掉暂存件，主库与落选根
 /// 原样不动。提交途中崩溃时落选根里还有源 → 下次启动再作证一次（尾段计票与路径前缀
-/// 无关，结论不变）→ 再合并一次（改写已是空操作，补完剩下的）。详见 [run]。
+/// 无关，结论不变）→ 再合并一次（改根已是空操作，补完剩下的）。详见 [run]。
 class AndroidStrayLibraryMerge {
   const AndroidStrayLibraryMerge._();
 
@@ -113,15 +125,14 @@ class AndroidStrayLibraryMerge {
   ///  ③ 把要搬的文件**复制**成书库根里的 `*.fushi-part`（Android 内部 filesDir 与外部
   ///     Android/data 不在同一文件系统，本来就只能复制）。空间不够 / IO 出错 → 删掉已写的
   ///     暂存件、回滚 fast-resume，库与落选根原样，书仍按原路径可读；
-  ///  ④ 改写主库（一个事务；失败同 ③ 回滚）；
+  ///  ④ 主库里归落选根的行改根到书库根（一个事务；失败同 ③ 回滚）；
   ///  ⑤ 暂存件同目录改名成正式名、删落选根的源、删同内容副本与半截文件。
-  /// ④ 之后崩溃：落选根里还有没删的源 → 下次启动再作证（结论不变）→ 再合并（改写是
+  /// ④ 之后崩溃：落选根里还有没删的源 → 下次启动再作证（结论不变）→ 再合并（改根是
   /// 空操作，暂存件被重新复制覆盖），收敛。
   static Future<AndroidStrayMergeOutcome> run({
     required FushiDatabase db,
     required Directory libraryRoot,
     required Directory strayRoot,
-    required String supportRoot,
   }) async {
     try {
       final String lib = p.normalize(libraryRoot.absolute.path);
@@ -137,12 +148,11 @@ class AndroidStrayLibraryMerge {
       }
       if (planned.isEmpty) return AndroidStrayMergeOutcome.merged(planned);
 
+      // 库外的内置引擎 fast-resume 记的是绝对 save_path，按搬移作用域改写。
       final DocumentsPathRebaser docs = DocumentsPathRebaser(
         oldRoot: strayRoot.path,
         newRoot: libraryRoot.path,
         scopeTopLevelNames: mergedTopLevelNames,
-        storedRoot: StorageRootId.androidAltDocuments,
-        newStoredRoot: StorageRootId.documents,
       );
       // ② 内置引擎 fast-resume：两个根里的都改（落选根的随后被复制过去，复制的是改写后的）。
       final List<FastResumeRebase> resumeRebases = <FastResumeRebase>[];
@@ -163,8 +173,8 @@ class AndroidStrayLibraryMerge {
           staged.add(part);
           await File(p.join(strayRoot.path, rel)).copy(part.path);
         }
-        // ④ 主库。
-        await DataRootMigrator.rebaseOpenDatabasePaths(db: db, docs: docs);
+        // ④ 主库：只改根。
+        await reassignStrayRootRows(db);
       } on Object {
         for (final File part in staged) {
           try {
@@ -201,6 +211,21 @@ class AndroidStrayLibraryMerge {
       return AndroidStrayMergeOutcome.failed(e);
     }
   }
+
+  /// 主库里归落选根的值（`fushi-root://androidAltDocuments/<rel>`）改成书库根下的同一 rel
+  /// （`fushi-root://documents/<rel>`），一个事务。别的值一个不碰；已改过的再跑是空操作。
+  static Future<void> reassignStrayRootRows(FushiDatabase db) =>
+      db.transaction(() => rewriteAllStoredPaths(db, _reassignToLibraryRoot));
+
+  static StoredPath _reassignToLibraryRoot(StoredPath stored) =>
+      switch (stored) {
+        RootedPath(
+          root: StorageRootId.androidAltDocuments,
+          :final String rel,
+        ) =>
+          RootedPath(StorageRootId.documents, rel),
+        _ => stored,
+      };
 
   /// 在后台 isolate 里跑 [plan]。单独成函数：闭包只捕获两条路径字符串，不会把
   /// [run] 里握着的主库连接一起带去序列化。

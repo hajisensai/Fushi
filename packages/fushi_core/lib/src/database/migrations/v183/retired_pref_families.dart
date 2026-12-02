@@ -40,6 +40,20 @@ const String kV182VideoDurationPrefix = 'video_duration_ms_';
 /// H1 搬去的表（[kV183RetiredPrefKeyFamilies] 里这几族的 `movedTo`）。
 const String kV183VideoProgressTable = 'video_progress';
 
+/// v182 的沙盒重定位台账：上次启动时的 documents 根（app 的
+/// `LegacyRootHints.ledgerPrefKeys` 按它认旧根，见 `d2/legacy_root_ledger` 段）。
+const String kV182SandboxLedgerDocumentsRootPrefKey =
+    'sandbox_last_documents_root';
+
+/// v182 的沙盒重定位台账：上次启动时的 support 根（同上）。
+const String kV182SandboxLedgerSupportRootPrefKey = 'sandbox_last_support_root';
+
+/// 沙盒重定位台账的两个键。v183 的 `d2/*` 段用完即由 `d2/legacy_root_ledger` 删掉。
+const List<String> kV182SandboxLedgerPrefKeys = <String>[
+  kV182SandboxLedgerDocumentsRootPrefKey,
+  kV182SandboxLedgerSupportRootPrefKey,
+];
+
 /// 已退役的偏好键族（见库文档）。P0 落地时为空，各项 PR 追加。
 ///
 /// F5b 的族从 `f5b/state` 段的登记 [kF5bStateFamilies] 派生（搬了就退役）。
@@ -107,6 +121,13 @@ final List<PrefKeyFamily<Object?>> kV183RetiredPrefKeyFamilies =
       ),
       for (final F5bStateFamily family in kF5bStateFamilies)
         PrefKeyFamily.retired(prefix: family.prefix, movedTo: family.table),
+      // D2-app：沙盒重定位台账。库里存逻辑路径后根漂移只需重新登记根，台账不再有消费者；
+      // v183 认完旧根就删（`d2/legacy_root_ledger`），不搬去任何地方。
+      for (final String key in kV182SandboxLedgerPrefKeys)
+        PrefKeyFamily.retired(
+          prefix: key,
+          movedTo: '(dropped: d2/legacy_root_ledger)',
+        ),
     ]);
 
 /// [key] 属于哪个退役键族；不属于任何一族时 null。[families] 只给测试注入，默认

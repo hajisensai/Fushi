@@ -107,8 +107,8 @@ class AppPaths {
     // Android：书库根内部 / 外部的判定（新装外部、老安装内部），外部时解析外部目录。
     await _ensureAndroidDocumentsLocationDecided();
     // 拍板台 nLXhu0d7gV：iOS 的 Documents 改作「文件」App 可见的导入收件箱，书库搬出去。
-    // 必须在解析根之前跑完：搬完之后 [_resolveDocumentsRoot] 解析出的新根才有数据，
-    // 紧随其后的 `SandboxRelocation.reconcile` 按台账把库里的绝对路径重基过去。
+    // 必须在解析根之前跑完：搬完之后 [_resolveDocumentsRoot] 解析出的新根才有数据；库里
+    // 存逻辑路径，按新根登记即可，不改写。
     await _ensureIosSharedDocumentsVacated();
     final Directory documents = await _resolveDocumentsRoot();
     final Directory support = await _resolveSupportRoot();
@@ -1127,8 +1127,8 @@ class AppPaths {
   ///
   /// 测试分支（[fushiTestDirectory]）与非 iOS 直接跳过。没搬动的条目记进台账
   /// （[vacateIosDocumentsWithLedger]），下次启动只重试它们——已搬的条目本次就从新根读，
-  /// 没搬动的留在原处，库里的路径由 `SandboxRelocation`
-  /// 统一重基到新根，重试搬完后两边自然对上（同一个白名单作用域）。失败条目记进
+  /// 没搬动的留在原处；库里的逻辑路径一律按新根解析，重试搬完后两边自然对上（同一个白名单
+  /// 作用域）。失败条目记进
   /// [iosDocumentsVacateFailures]，由错误日志服务就绪后写入，不吞。
   static Future<void> _ensureIosSharedDocumentsVacated() async {
     if (!Platform.isIOS) return;
@@ -1307,6 +1307,23 @@ class AppPaths {
     if (decided != null) return decided;
     final SharedPreferences? prefs = await _prefsOrNull();
     return prefs?.getString(documentsLayoutPrefKey) != documentsLayoutNested;
+  }
+
+  /// documents 根是不是**老安装扁平布局的共享平台目录**（桌面的用户 Documents、Android
+  /// 内部存储的 `app_flutter`）——那里除了 Fushi 自有顶层项
+  /// （[fushiOwnedDocumentsEntries]）还有别人的东西，数据根迁移只搬自有项。
+  ///
+  /// 与 [_resolveDefaultDocumentsRoot] 逐分支对应、**不探测文件系统**：测试根、iOS（书库在
+  /// `Library` 下的专属目录）、自定义数据根、Android 外部书库、nested 默认布局都是专属根。
+  /// 消费者：开库根表给 documents 根登记作用域（`AppDatabaseHostContexts.liveRoots`，作用域
+  /// 外的文件存 `fushi-ext:`，不随根搬）、数据根迁移按白名单搬（设置页规划）——两边必须
+  /// 同一个判据，否则「哪些文件随根走」在库与磁盘上对不上。
+  static Future<bool> documentsRootIsSharedPlatformDocuments() async {
+    if (fushiTestDirectory('app-documents') != null) return false;
+    if (Platform.isIOS) return false;
+    if (await _resolveDataRoot() != null) return false;
+    if (Platform.isAndroid && await androidDocumentsAreExternal()) return false;
+    return _useLegacyFlatDocumentsRoot();
   }
 
   /// BUG-1905：documents 根是不是 **Fushi 专属容器**（而不是与用户共享的平台

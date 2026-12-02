@@ -1,10 +1,8 @@
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
-import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
 
-import 'package:fushi/src/storage/app_database_host_context.dart';
 import 'package:fushi/src/storage/app_paths.dart';
 import 'package:fushi/src/storage/app_storage_areas.dart';
 import 'package:fushi_engine/media/torrent/torrent_fast_resume.dart';
@@ -12,14 +10,15 @@ import 'package:fushi/src/sync/backup_path_rebase.dart' show rebasePath;
 
 /// TODO-935 E1：把应用「数据存储位置」整目录迁到新 dataRoot 的引擎（仅桌面）。
 ///
-/// **本类只负责把数据从旧根搬到新根并把 DB 内绝对路径改写为新根**；它不接 UI、不重启
-/// 进程、不在移动端调用（沙箱固定）。设置 UI（E2）/ 重启换根（E3）在后续阶段。
+/// **本类只负责把数据从旧根搬到新根**；库里存逻辑路径（第 3 批 D2：`fushi-root://<根>/<rel>`），
+/// 根换位置后重启按新根解析，**库一个字节都不改**。唯一要改写的是库外的内置 torrent
+/// fast-resume 文件（libtorrent 自己记的绝对 `save_path`，BUG-3541）。它不接 UI、不重启进程。
 ///
 /// 设计准则：
 ///  - **可纯单测**：引擎不直接持有 `AppModel` / 全局单例。需要先关闭的运行时句柄
 ///    （Drift DB / 词典 FFI / 音频）作为 [DataRootMigrationRequest.closeResources]
 ///    回调传入；引擎只负责「确保关闭已发生」并执行文件系统 + DB 文件级改写。
-///  - **失败回滚铁律**：迁移前**绝不删**旧目录；新根校验通过 + DB rebase 成功，才删旧
+///  - **失败回滚铁律**：迁移前**绝不删**旧目录；新根校验通过 + 提交新位置成功，才删旧
 ///    根。任一步失败 → 保留旧根、清理新根半成品、抛错、**不写 data_root**（断电/跨盘安全）。
 ///  - **同盘 rename / 跨盘 copy+verify+delete**：同卷用原子 `rename`；跨卷退回逐文件
 ///    复制并按字节数校验后再删源。
@@ -214,12 +213,6 @@ class DataRootMigrationRequest {
   final Set<String>? documentsTopLevelIncludeNames;
 }
 
-/// 沙箱重定位台账（`SandboxRelocation`）：上次启动时的 documents / support 根，存在
-/// DB 的 `preferences` 表里。定义在这里而不是 `sandbox_relocation.dart`：迁移引擎改写库内
-/// 路径时要一并改写台账，而 `sandbox_relocation.dart` 已经 import 本文件。
-const String kSandboxLedgerDocumentsRootPrefKey = 'sandbox_last_documents_root';
-const String kSandboxLedgerSupportRootPrefKey = 'sandbox_last_support_root';
-
 /// 迁移过程中可恢复的失败：旧根保持完整、未切换、新根半成品已清理。
 class DataRootMigrationException implements Exception {
   const DataRootMigrationException(this.message, {this.cause});
@@ -266,11 +259,6 @@ class DataRootMigrator {
   @visibleForTesting
   static bool? debugTargetFoldsCaseOverride;
 
-  /// 仅供单测（BUG-1174 ④）：在 DB 路径改写事务里、改完 video_books 之后抛错，用来
-  /// 确定性验证「整段改写在单事务里，中途失败整体回滚、不留半改状态」。生产恒 false。
-  @visibleForTesting
-  static bool debugFailMidRebase = false;
-
   /// SharedPreferences 落盘文件的**文件名前缀**族。桌面默认根迁移时，`oldSupportRoot`
   /// 恰好等于平台固定落点 `getApplicationSupportDirectory()`，`shared_preferences_windows`
   /// 插件把 `shared_preferences.json` 就存这个目录（见 `app_paths.dart:65-70` 的鸡生蛋
@@ -285,10 +273,10 @@ class DataRootMigrator {
   /// 执行迁移。成功返回新 dataRoot 派生的 (documents, support) 根。
   ///
   /// 步骤：① await 关闭运行时句柄；② 校验新 dataRoot 可建且为空（不覆盖已有数据）；
-  /// ③ 把旧 documents/support 整目录搬进新根的 documents/support；④ 在已搬过去的
-  /// `fushi.db` 上把所有绝对路径列从旧根 rebase 到新根（含 prefs 里的字体 / 本地音频
-  /// 库 JSON）；⑤ 写 data_root pref；⑥ pref 已写成功后尽力删除旧根。pref 写入前任一
-  /// 步失败抛 [DataRootMigrationException]，旧根原样保留、新根半成品清理、不写 pref。
+  /// ③ 把旧 documents/support 整目录搬进新根的 documents/support；④ 改写新根里内置引擎
+  /// fast-resume 的绝对 save_path；⑤ 写 data_root pref；⑥ pref 已写成功后尽力删除旧根。
+  /// 库不改写：库里的路径是逻辑路径，重启后按新根解析。pref 写入前任一步失败抛
+  /// [DataRootMigrationException]，旧根原样保留、新根半成品清理、不写 pref。
   Future<(Directory documents, Directory support)> migrate(
     DataRootMigrationRequest req,
   ) async {
@@ -344,18 +332,18 @@ class DataRootMigrator {
         ),
     ];
     // BUG-1188：回滚时可以**整目录清掉**的「本次迁移自建子树」。support 根在两种情况下
-    // 绝不能进这个列表：① 未变（它就是活着的平台固定落点，里面还躺着刚 rebase 完的
-    // fushi.db）；② 合并搬入（里面有先于本次迁移就存在的 `shared_preferences.json`）。
+    // 绝不能进这个列表：① 未变（它就是活着的平台固定落点，里面还躺着 fushi.db）；
+    // ② 合并搬入（里面有先于本次迁移就存在的 `shared_preferences.json`）。
     // 整目录删掉等于抹掉用户的全部设置与 data_root 配置本身。
     final List<Directory> createdSubtrees = <Directory>[
       newDocs,
       if (!supportUnchanged && !mergeSupport) newSupport,
     ];
     final List<_MovePlan> done = <_MovePlan>[];
-    // TODO-1324（数据完整性铁律）：跨盘复制阶段**刻意保留的源**，只有在 DB rebase + pref
-    // 提交都成功后才删除。任何在提交前的中断（崩溃 / 用户强杀卡住的迁移 / 任一步抛错）都能
+    // TODO-1324（数据完整性铁律）：跨盘复制阶段**刻意保留的源**，只有在 fast-resume 改写 +
+    // pref 提交都成功后才删除。任何在提交前的中断（崩溃 / 用户强杀卡住的迁移 / 任一步抛错）都能
     // 从**完整未删的旧根**恢复；旧实现在搬移阶段就 `_deleteSourceAfterVerifiedCopy` 删源，
-    // 违反本类文档声明的「新根校验通过 + DB rebase 成功，才删旧根」，中断即丢已删源数据。
+    // 违反本类文档声明的「新根校验通过 + 提交成功，才删旧根」，中断即丢已删源数据。
     final List<FileSystemEntity> deferredSourceDeletions = <FileSystemEntity>[];
     // 跨盘复制的进度状态：累积已复制文件数 + 两子树总文件数（同盘 rename 不计）。
     // 跨盘搬移前一次性数清总数，便于 UI 显示稳定的百分比；同盘搬移此对象不被用到。
@@ -383,72 +371,34 @@ class DataRootMigrator {
       throw DataRootMigrationException('搬动数据目录失败，已回滚到旧根', cause: e);
     }
 
-    // ③ 在新根上把绝对路径从旧根 rebase 到新根：先内置引擎 fast-resume 文件
-    //    （BUG-3541，失败可逐文件写回），再新 support 根的 fushi.db（单事务）。
-    FastResumeRebase? fastResumeRebase;
+    // ③ 新根里内置引擎 fast-resume 文件的绝对 save_path 改写到新根（BUG-3541；改写失败时
+    //    已写的文件逐个写回原字节）。库不改写：库里的路径是逻辑路径，重启后按新根解析。
     try {
-      fastResumeRebase = await rebaseEmbeddedTorrentFastResume(
+      await rebaseEmbeddedTorrentFastResume(
         documentsRoot: newDocs.path,
         docs: DocumentsPathRebaser(
           oldRoot: req.oldDocumentsRoot.path,
           newRoot: newDocs.path,
           scopeTopLevelNames: req.documentsTopLevelIncludeNames,
-          storedRoot: StorageRootId.documents,
         ),
       );
-      await _rebaseDatabasePaths(
-        dbDirectory: newSupport.path,
-        oldDocumentsRoot: req.oldDocumentsRoot.path,
-        newDocumentsRoot: newDocs.path,
-        newSupportRoot: newSupport.path,
-        documentsScopeEntries: req.documentsTopLevelIncludeNames,
-      );
     } catch (e) {
-      // DB 改写失败：resume 先写回原字节（文件此刻还在新根），再把已搬目录搬回旧根、
-      // 只清迁移自建子树（不删用户选定的 newRoot 本体）。
-      await fastResumeRebase?.revert();
+      // 把已搬目录搬回旧根、只清迁移自建子树（不删用户选定的 newRoot 本体）。
       await _rollbackMoves(done);
       await _cleanupCreatedSubtrees(createdSubtrees);
-      throw DataRootMigrationException('改写数据库内绝对路径失败，已回滚到旧根', cause: e);
+      throw DataRootMigrationException('改写下载续传文件里的路径失败，已回滚到旧根', cause: e);
     }
 
     // ④ 全成功：先提交新位置（自定义根写 data_root / 默认位置清它并锚 nested 布局）；只有
-    // 提交成功后才删除旧根。若提交失败，先把新 DB 路径 rebase 回旧根，再把目录搬回旧位置，
-    // 避免下次启动仍按旧配置解析、而旧 DB 里已指向新根。提交成功后删旧根时，oldSupportRoot
-    // 若保留了 prefs 文件（默认根迁移），只删非 prefs 残留、保住 prefs 本体（那正是持久化
-    // data_root / documents_layout 的地方）。
+    // 提交成功后才删除旧根。若提交失败，把目录搬回旧位置、fast-resume 改回旧根。提交成功后
+    // 删旧根时，oldSupportRoot 若保留了 prefs 文件（默认根迁移），只删非 prefs 残留、保住
+    // prefs 本体（那正是持久化 data_root / documents_layout 的地方）。
     try {
       await req.commitLocation(req.target);
     } catch (e) {
-      // BUG-3269：先把文件搬回旧根、再在 DB **此刻所在**的根上把路径反向改写——与正向
-      // 「先搬再改写」、备份还原「先解出再改写」同一顺序。本地发音库的路径改写要看副本
-      // 实际落在哪个根（[LocalAudioManager.resolveInternalPath]），先改写后搬回会把
-      // 路径留在即将被清掉的新根。跨盘复制时旧根完好、旧 DB 从未改写过（反向改写是
-      // 空操作）；同盘 rename 时 DB 随目录回到旧根；搬回失败时 DB 仍在新根，就地改写，
-      // 绝不在没有主库的旧根上打开 [FushiDatabase]（那会新建一个空库）。
+      // BUG-3269：先把文件搬回旧根，再在 fast-resume **此刻所在**的根上把路径反向改写
+      // （跨盘复制时旧根从未改写，反向改写是空操作；同盘 rename 时文件已随目录回到旧根）。
       await _rollbackMoves(done);
-      final String dbHome =
-          File(
-            AppStorageArea.mainDatabase.pathUnder(req.oldSupportRoot.path),
-          ).existsSync()
-          ? req.oldSupportRoot.path
-          : newSupport.path;
-      try {
-        await _rebaseDatabasePaths(
-          dbDirectory: dbHome,
-          oldDocumentsRoot: newDocs.path,
-          newDocumentsRoot: req.oldDocumentsRoot.path,
-          newSupportRoot: req.oldSupportRoot.path,
-          documentsScopeEntries: req.documentsTopLevelIncludeNames,
-        );
-      } catch (rollbackError) {
-        debugPrint(
-          'DataRootMigrator: 写入 pref 失败后的 DB 路径回滚失败: '
-          '$rollbackError',
-        );
-      }
-      // fast-resume 同理：在文件**此刻所在**的根上反向改写（跨盘复制时旧根从未改写，
-      // 反向改写是空操作；同盘 rename 时文件已随目录回到旧根）。
       final String resumeHome =
           Directory(
             embeddedTorrentFastResumeDirectory(req.oldDocumentsRoot.path),
@@ -462,7 +412,6 @@ class DataRootMigrator {
             oldRoot: newDocs.path,
             newRoot: req.oldDocumentsRoot.path,
             scopeTopLevelNames: req.documentsTopLevelIncludeNames,
-            storedRoot: StorageRootId.documents,
           ),
         );
       } catch (rollbackError) {
@@ -476,7 +425,7 @@ class DataRootMigrator {
     }
 
     // pref 已成功写入（提交完成）。此刻才删除跨盘复制阶段刻意保留的源——遵守本类的
-    // 「失败回滚铁律」：DB rebase + pref 提交成功前绝不删源。删源属提交后的清理，不再属
+    // 「失败回滚铁律」：pref 提交成功前绝不删源。删源属提交后的清理，不再属
     // 关键路径：源被顽固锁住（删不掉）不判失败——校验过的完整数据已在新根、pref 已写、
     // 重启读新根；旧根残留留待后续清理（best-effort + 有界锁重试，与旧的删源语义一致）。
     for (final FileSystemEntity src in deferredSourceDeletions) {
@@ -492,7 +441,7 @@ class DataRootMigrator {
       await _deleteOldRootAfterSwitch(req.oldDocumentsRoot);
     }
     // BUG-1188：support 根未变时**绝不**跑这一步——它会把源根里除 prefs 外的一切删光，
-    // 而此时源根就是目标根（刚 rebase 好的 fushi.db 正躺在里面）。
+    // 而此时源根就是目标根（fushi.db 正躺在里面）。
     if (!supportUnchanged) {
       await _deleteOldSupportPreservingPrefs(
         req.oldSupportRoot,
@@ -1167,81 +1116,6 @@ class DataRootMigrator {
     return false;
   }
 
-  /// 在 [dbDirectory] 的 `fushi.db` 上把库里的路径值按「旧 documents 根 → 新根」重新表达
-  /// （[rebaseOpenDatabasePaths]）。
-  ///
-  /// 库里存逻辑路径（第 3 批 D2）：documents 根下的值随根表解析，搬完文件、重启后按新根
-  /// 解析，不逐行改写；只改两类值（[DocumentsPathRebaser.rebaseStored]）：首段不在搬移作用域
-  /// 里的 documents 根值（文件留在原处，落成原处的外部路径）、落在旧根作用域里的外部路径。
-  ///
-  /// BUG-1174 的两条铁律照旧：
-  ///  1. **作用域谓词 = 搬移作用域**（[DocumentsPathRebaser]）：新根落在旧根内部时改写过的
-  ///     值首段不在白名单里 → 天然跳过，函数**幂等**。
-  ///  2. **单事务**：整段改写包在 `db.transaction()` 里，中途失败整体回滚。
-  ///  `preferences` 与 `profile_settings` 用同一份换算（fushi_core [rewriteAllStoredPaths]）。
-  Future<void> _rebaseDatabasePaths({
-    required String dbDirectory,
-    required String oldDocumentsRoot,
-    required String newDocumentsRoot,
-    required String newSupportRoot,
-    required Set<String>? documentsScopeEntries,
-  }) async {
-    final FushiDatabase db = FushiDatabase(
-      dbDirectory,
-      hostContext: AppDatabaseHostContexts.live,
-    );
-    try {
-      await rebaseOpenDatabasePaths(
-        db: db,
-        docs: DocumentsPathRebaser(
-          oldRoot: oldDocumentsRoot,
-          newRoot: newDocumentsRoot,
-          scopeTopLevelNames: documentsScopeEntries,
-          storedRoot: StorageRootId.documents,
-        ),
-      );
-      // 库里的路径此刻已指向新根：沙箱重定位台账（上次启动的根）同步记成新根，与路径
-      // 「同生共死」。不记的话下次启动台账 ≠ 解析出的根，会把刚改写好的全库再按台账
-      // 重基一遍、留下一条「rebased ledger」——改写本身是空操作，但取证时看起来就像根
-      // 无故跳了一次。回滚路径同样经这里（新旧对调），台账跟着回到旧根。
-      await db.setPref(kSandboxLedgerDocumentsRootPrefKey, newDocumentsRoot);
-      await db.setPref(kSandboxLedgerSupportRootPrefKey, newSupportRoot);
-    } finally {
-      await db.close();
-    }
-  }
-
-  /// 同一段改写，作用在**已经打开**的 [db] 上。
-  ///
-  /// 抽出来是因为它有别的调用者：启动期的沙箱重定位自愈（`sandbox_relocation.dart`，app
-  /// 正握着这个库）、改下载根时搬已下载内容（`download_root_migrator.dart`）、Android 散书
-  /// 合并（`android_stray_library_merge.dart`）。
-  ///
-  /// 库里存的是逻辑路径（第 3 批 D2）：改写在库内形态上做（[DocumentsPathRebaser.rebaseStored]，
-  /// 规则见那里），覆盖面是 fushi_core 的路径列清单与路径类偏好键（[rewriteAllStoredPaths]），
-  /// 不另列表。**不经根注册表**——这些调用发生时登记的还是旧根。
-  ///
-  /// [includePreferences]=false 只改写表、不碰 `preferences` / `profile_settings`：
-  /// 改下载根发生在 app 运行中，那条路径搬的是下载域子目录，偏好里没有指向它们的路径。
-  static Future<void> rebaseOpenDatabasePaths({
-    required FushiDatabase db,
-    required DocumentsPathRebaser docs,
-    bool includePreferences = true,
-  }) async {
-    await db.transaction(() async {
-      await rewriteAllStoredPaths(
-        db,
-        docs.rebaseStored,
-        includePreferences: includePreferences,
-        afterColumns: () {
-          if (debugFailMidRebase) throw StateError('debugFailMidRebase');
-        },
-      );
-    });
-    // checkpoint 必须在事务**外**：SQLite 不允许在活动事务里 wal_checkpoint。
-    await db.customStatement('PRAGMA wal_checkpoint(TRUNCATE)');
-  }
-
   /// 内置 torrent 引擎的 fast-resume 目录 `<documents>/anime_downloads/resume`
   /// （[HostSubsystemArea.torrentFastResume] 在 app 上的落点，
   /// `AppModel.startDownloadCenter` 取的是同一个区域）。
@@ -1311,23 +1185,6 @@ class DataRootMigrator {
       rethrow;
     }
   }
-
-  /// 仅供单测（BUG-1174 ③）：直接驱动 DB 路径改写，用来验证**幂等性**（同一改写连跑
-  /// 两次，第二次必须是 no-op）。生产走 [migrate]，不经此入口。
-  @visibleForTesting
-  Future<void> rebaseDatabasePathsForTesting({
-    required String dbDirectory,
-    required String oldDocumentsRoot,
-    required String newDocumentsRoot,
-    required String newSupportRoot,
-    required Set<String>? documentsScopeEntries,
-  }) => _rebaseDatabasePaths(
-    dbDirectory: dbDirectory,
-    oldDocumentsRoot: oldDocumentsRoot,
-    newDocumentsRoot: newDocumentsRoot,
-    newSupportRoot: newSupportRoot,
-    documentsScopeEntries: documentsScopeEntries,
-  );
 }
 
 class _MovePlan {
@@ -1403,25 +1260,6 @@ class _CopyProgress {
   int get copiedBytes => _bytes;
 }
 
-/// BUG-1174 ③：数据根迁移期的 documents 根路径改写器。**本质幂等**。
-///
-/// 旧写法的判据是 `startsWith(oldRoot)`。当新根落在旧根**内部**时（正是
-/// `<Documents>` → `<Documents>/Fushi/data` 这种形态），一条已经改写过的路径**仍然**
-/// 以旧根开头，再跑一次就变成 `Documents/Fushi/data/Fushi/data/...` —— 全库路径当场
-/// 作废、且不抛任何异常，**静默毁库**。同型的坑在 iOS 容器重定位上已经踩过一次
-/// （BUG-1115）。
-///
-/// 这里不靠「保证只跑一次」的流程来回避（那是把正确性押在流程上），而是**把判据改对**：
-/// 作用域谓词收窄为「相对旧根的**首段**命中 [scopeTopLevelNames]」，也就是**本次搬移
-/// 真正会动的那些顶层项**。`Fushi` 不在白名单里（`isSafeNestedTargetInSharedDocuments`
-/// 靠的就是这一点），所以已改写过的路径首段是 `Fushi` → 天然跳过。「跑没跑过」这个
-/// 问题因此**消失**，而不是被判断掩盖。
-///
-/// [scopeTopLevelNames] 必须与 `DataRootMigrationRequest.documentsTopLevelIncludeNames`
-/// **同源**：改写作用域与搬移作用域一旦漂开，就会出现「文件搬走了但路径没改」或反过来
-/// 「路径改了但文件还在旧位置」。`null`（Fushi 专属根的整树搬移语义）= 无首段限制；
-/// 那条路径上 `_validateTarget` 已禁止新根落在旧根内部，故同样幂等。
-@immutable
 /// 一次 fast-resume 改写落盘的文件清单（BUG-3541），供后续步骤失败时写回原字节。
 class FastResumeRebase {
   const FastResumeRebase._(this._files);
@@ -1451,27 +1289,37 @@ class _FastResumeFile {
   final Uint8List rebased;
 }
 
+/// 内置引擎 fast-resume 文件里绝对 `save_path` 的根搬移改写器（数据根迁移、Android 散书
+/// 并回）。库里存逻辑路径，不经它；它只服务 libtorrent 自己记的库外绝对路径。
+///
+/// BUG-1174 ③：**本质幂等**。
+///
+/// 旧写法的判据是 `startsWith(oldRoot)`。当新根落在旧根**内部**时（正是
+/// `<Documents>` → `<Documents>/Fushi/data` 这种形态），一条已经改写过的路径**仍然**
+/// 以旧根开头，再跑一次就变成 `Documents/Fushi/data/Fushi/data/...` —— 全库路径当场
+/// 作废、且不抛任何异常，**静默毁库**。同型的坑在 iOS 容器重定位上已经踩过一次
+/// （BUG-1115）。
+///
+/// 这里不靠「保证只跑一次」的流程来回避（那是把正确性押在流程上），而是**把判据改对**：
+/// 作用域谓词收窄为「相对旧根的**首段**命中 [scopeTopLevelNames]」，也就是**本次搬移
+/// 真正会动的那些顶层项**。`Fushi` 不在白名单里（`isSafeNestedTargetInSharedDocuments`
+/// 靠的就是这一点），所以已改写过的路径首段是 `Fushi` → 天然跳过。「跑没跑过」这个
+/// 问题因此**消失**，而不是被判断掩盖。
+///
+/// [scopeTopLevelNames] 必须与 `DataRootMigrationRequest.documentsTopLevelIncludeNames`
+/// **同源**：改写作用域与搬移作用域一旦漂开，就会出现「文件搬走了但路径没改」或反过来
+/// 「路径改了但文件还在旧位置」。`null`（Fushi 专属根的整树搬移语义）= 无首段限制；
+/// 那条路径上 `_validateTarget` 已禁止新根落在旧根内部，故同样幂等。
+@immutable
 class DocumentsPathRebaser {
-  /// [storedRoot]：[oldRoot] 在库里是哪个受管根（数据根迁移 / 沙箱重定位是
-  /// [StorageRootId.documents]，换下载根是 [StorageRootId.downloads]，散书合并是
-  /// [StorageRootId.androidAltDocuments]）。[newStoredRoot]：搬过去之后归哪个根；不给 = 同一个
-  /// 根换了位置（只有散书合并是搬进另一个根）。
   const DocumentsPathRebaser({
     required this.oldRoot,
     required this.newRoot,
     required this.scopeTopLevelNames,
-    required this.storedRoot,
-    StorageRootId? newStoredRoot,
-  }) : newStoredRoot = newStoredRoot ?? storedRoot;
+  });
 
   final String oldRoot;
   final String newRoot;
-
-  /// [oldRoot] 在库里的根（见构造）。
-  final StorageRootId storedRoot;
-
-  /// 搬过去之后的根（见构造）。
-  final StorageRootId newStoredRoot;
 
   /// 本次搬移真正会动的顶层项基名集合；null = 整树搬移（无首段限制）。
   final Set<String>? scopeTopLevelNames;
@@ -1481,11 +1329,10 @@ class DocumentsPathRebaser {
       ? value.substring(0, value.length - 1)
       : value;
 
-  /// [path] 是否落在本次改写的作用域内。分隔符归一与边界判据与
-  /// `backup_service.dart` 的 `rebasePath` 逐字节一致（`/a/books_extra` 不算在
-  /// `/a/books` 下）。首段比较**大小写不敏感**——`p.canonicalize` 在 Windows 上转小写，
-  /// 原样比对会让 `hibikiExport` 漏网（它会被搬走、路径却不改 = 数据分家）。在 Linux 上
-  /// 大小写不敏感只会更宽松几个名字，而那些名字下本来就没有别人写的 DB 路径。
+  /// [path] 是否落在本次改写的作用域内。分隔符归一与边界判据与 [rebasePath] 逐字节一致
+  /// （`/a/books_extra` 不算在 `/a/books` 下）。首段比较**大小写不敏感**——`p.canonicalize`
+  /// 在 Windows 上转小写，原样比对会让 `hibikiExport` 漏网（它会被搬走、路径却不改 = 数据
+  /// 分家）。在 Linux 上大小写不敏感只会更宽松几个名字。
   bool isInScope(String path) {
     final String root = _stripTrailingSeparator(oldRoot.replaceAll('\\', '/'));
     final String normalized = path.replaceAll('\\', '/');
@@ -1504,59 +1351,4 @@ class DocumentsPathRebaser {
   /// 作用域内 → rebase 到新根；作用域外（用户外部路径 / 已改写过的路径）→ 原样返回。
   String rebase(String path) =>
       isInScope(path) ? rebasePath(path, oldRoot, newRoot) : path;
-
-  /// 库里的路径值（[StoredPath]）在库内形态上改写，**不经根注册表**（调用时登记的还是旧根）：
-  ///
-  /// - [storedRoot] 下、首段在搬移作用域里的值：文件随根搬走，值原样（同一个根换了位置）或
-  ///   只把根改成 [newStoredRoot]（散书合并）；
-  /// - [storedRoot] 下、首段**不在**作用域里的值（共享 Documents 里不属于 Fushi 的东西）：文件
-  ///   留在原处，而这个根即将指向新位置，所以按原处的绝对路径落 `fushi-ext:`；根本身没换位置
-  ///   （散书合并）时原样；
-  /// - 落在旧根作用域里的外部路径（开库时根已漂移、v183 认不出的旧根下的值）：文件随根搬到
-  ///   [newStoredRoot] 下，收编成 `RootedPath(newStoredRoot, rel)`——此后随根解析，不再停在
-  ///   `fushi-ext:`；rel 表达不了（含 `..` 等）时才落新位置的外部路径；
-  /// - 别的根、来源、URI：原样（它们随各自的根解析）。
-  StoredPath rebaseStored(StoredPath stored) => switch (stored) {
-    RootedPath(:final StorageRootId root, :final String rel)
-        when root == storedRoot =>
-      _rebaseRooted(stored, rel),
-    ExternalPath(:final String absolute) when isInScope(absolute) =>
-      _adoptExternal(absolute),
-    _ => stored,
-  };
-
-  StoredPath _adoptExternal(String absolute) {
-    final String root = _stripTrailingSeparator(oldRoot.replaceAll(r'\', '/'));
-    final String normalized = absolute.replaceAll(r'\', '/');
-    final String rel = normalized == root
-        ? ''
-        : normalized.substring(root.length + 1);
-    try {
-      return RootedPath(newStoredRoot, rel);
-    } on ArgumentError {
-      return ExternalPath(rebase(absolute));
-    }
-  }
-
-  StoredPath _rebaseRooted(RootedPath stored, String rel) {
-    if (_relInScope(rel)) {
-      return newStoredRoot == storedRoot
-          ? stored
-          : RootedPath(newStoredRoot, rel);
-    }
-    if (newStoredRoot != storedRoot) return stored;
-    return ExternalPath(
-      rel.isEmpty ? oldRoot : p.joinAll(<String>[oldRoot, ...rel.split('/')]),
-    );
-  }
-
-  /// 根下相对路径 [rel]（`/` 分隔）是否在搬移作用域里；判据与 [isInScope] 相同（首段大小写不
-  /// 敏感）。根本身（空 rel）只有整树搬移时才算。
-  bool _relInScope(String rel) {
-    final Set<String>? scope = scopeTopLevelNames;
-    if (scope == null) return true;
-    if (rel.isEmpty) return false;
-    final String first = rel.split('/').first.toLowerCase();
-    return scope.any((String owned) => owned.toLowerCase() == first);
-  }
 }

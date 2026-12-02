@@ -11,7 +11,6 @@ import 'package:fushi/src/media/manga/library/online_manga_library_service.dart'
 import 'package:fushi/src/media/manga/library/online_manga_reshelf.dart';
 import 'package:fushi/src/media/manga/library/online_manga_runtime_adapter.dart';
 import 'package:fushi/src/media/manga/library/online_manga_shelf_sidecar.dart';
-import 'package:fushi/src/storage/data_root_migrator.dart';
 import 'package:fushi/src/storage/directory_move.dart';
 import 'package:fushi/src/storage/download_layout.dart';
 import 'package:fushi/src/storage/download_root_migrator.dart';
@@ -588,23 +587,49 @@ void main() {
       );
     });
 
-    test('改书库失败：事务回滚，全部域撤回', () async {
-      final ({String oldRoot, String newRoot, String mangaDir}) fx =
-          await twoDomains();
-      DataRootMigrator.debugFailMidRebase = true;
-      addTearDown(() => DataRootMigrator.debugFailMidRebase = false);
+    test('不搬：归下载根的行改成原处的外部路径，切根后仍指旧根的文件', () async {
+      final String oldRoot = p.join(temp.path, 'old');
+      final String newRoot = p.join(temp.path, 'new');
+      final String mangaDir = p.join(oldRoot, 'manga', 'k1');
+      File(p.join(mangaDir, 'a.jpg'))
+        ..createSync(recursive: true)
+        ..writeAsStringSync('A');
+      await insertBook('k1', mangaDir);
+      expect(
+        (await db.getEpubBook('k1'))!.extractDir!.encode(),
+        'fushi-root://downloads/manga/k1',
+      );
 
-      final DownloadRootMoveReport report = await DownloadRootMigrator(
-        database: db,
-      ).move(oldRoot: fx.oldRoot, newRoot: fx.newRoot);
+      await DownloadRootMigrator(database: db).detach(oldRoot: oldRoot);
+      await useDownloadRoot(newRoot);
 
-      expect(report.failure, DownloadRootMoveFailure.databaseFailed);
-      expectUntouched(fx);
-      expect(Directory(p.join(fx.newRoot, 'music')).existsSync(), isFalse);
+      expect(
+        (await db.getEpubBook('k1'))!.extractDir!.encode(),
+        'fushi-ext:$mangaDir',
+      );
       expect(
         rootRegistry.resolveNullable((await db.getEpubBook('k1'))!.extractDir),
-        fx.mangaDir,
+        mangaDir,
       );
+    });
+
+    test('下载根只覆盖随根搬的域：torrent / 发现页产物不归下载根', () {
+      final String oldRoot = p.join(temp.path, 'old');
+      expect(
+        rootRegistry.toStored(p.join(oldRoot, 'manga', 'k', 'a.jpg')).encode(),
+        'fushi-root://downloads/manga/k/a.jpg',
+      );
+      expect(
+        rootRegistry.toStored(p.join(oldRoot, 'music', 'p', 'a.flac')).encode(),
+        'fushi-root://downloads/music/p/a.flac',
+      );
+      for (final String rel in <String>[
+        'fushi/ep01.mkv',
+        'discovery/video/x',
+      ]) {
+        final String abs = p.joinAll(<String>[oldRoot, ...rel.split('/')]);
+        expect(rootRegistry.toStored(abs).encode(), 'fushi-ext:$abs');
+      }
     });
   });
 

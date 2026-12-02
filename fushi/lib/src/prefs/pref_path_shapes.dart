@@ -6,8 +6,8 @@
 /// 在 [kAppPrefKeyDefs]（`app_pref_keys.dart`）、`backupContentPrefKeyDefs`（字体目录 / 旧字体
 /// 列表 / 本地发音库清单 / 音频来源配置，`backup_service.dart`）与 `SyncRepository.prefKeyDefs`
 /// （下载根两键）；
-/// 守卫 `test/prefs/pref_path_shape_coverage_test.dart` 要求旧 `path_rebase_coverage.dart`
-/// 里每个 documentsRooted / supportRooted 偏好都在 `PrefKey` 上带形态。
+/// 守卫 `test/prefs/pref_path_shape_coverage_test.dart` 钉住路径类偏好的全集，要求每个都在
+/// `PrefKey` 上带形态、带形态的不多于全集。
 library;
 
 import 'package:fushi_core/fushi_core.dart';

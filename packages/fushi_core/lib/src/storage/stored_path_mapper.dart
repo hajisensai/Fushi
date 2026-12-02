@@ -10,7 +10,9 @@
 /// 1. 已是 `fushi-` 前缀 → 原样解析（重入）。
 /// 2. URI 形态（`<scheme>://`）→ [UriPath] 原样。
 /// 3. 规范化（分隔符统一、去 `.` / `..`、iOS 去 `/private` 前缀；Windows 形路径大小写不
-///    敏感）后按**最长前缀**匹配根表与来源根（来源根比受管根长时来源根优先）。
+///    敏感）后按**最长前缀**匹配根表与来源根（来源根比受管根长时来源根优先）。根有作用域
+///    （[StorageRootTable.scopeOf]：只覆盖随它搬走的顶层项）时，作用域外的值不归它，接着
+///    试更短的锚点。
 ///    同一处的别名写法（Android `/data/data/<pkg>` = `/data/user/0/<pkg>`）先按根表的
 ///    [StorageRootTable.pathAliases] 归一——它是宿主事实，迁移与运行期都认。
 /// 4. 没匹配上时按 [LegacyRootHints] 认旧容器：iOS 应用容器不论 UUID（升级本身就会换
@@ -45,14 +47,27 @@ final class UnresolvableStoredPathException implements Exception {
 
 /// 一个可匹配的锚点：受管根、来源根或旧根别名。
 final class _Anchor {
-  _Anchor.root(this.root, this.canonical) : sourceId = null;
-  _Anchor.source(int this.sourceId, this.canonical) : root = null;
+  _Anchor.root(StorageRootId this.root, this.canonical, this.scope)
+    : sourceId = null;
+  _Anchor.source(int this.sourceId, this.canonical) : root = null, scope = null;
 
   final StorageRootId? root;
   final int? sourceId;
 
   /// 规范形（`/` 分隔、无尾 `/`；Windows 形已转小写比较键见 [_Canon]）。
   final _Canon canonical;
+
+  /// 根只覆盖的顶层项（小写，[StorageRootTable.scopeOf]）；null = 整个根。
+  final Set<String>? scope;
+
+  /// 根下相对路径 [rel] 是否归这个锚点：有作用域时首段（大小写不敏感）必须在作用域里，
+  /// 根目录本身不归（它不随根搬）。
+  bool covers(String rel) {
+    final Set<String>? owned = scope;
+    if (owned == null) return true;
+    if (rel.isEmpty) return false;
+    return owned.contains(rel.split('/').first.toLowerCase());
+  }
 }
 
 /// 一个路径的规范形。
@@ -98,7 +113,7 @@ final class StoredPathMapper {
        _legacyHints = legacyHints {
     final List<_Anchor> anchors = <_Anchor>[
       for (final MapEntry<StorageRootId, String> e in roots.roots.entries)
-        _Anchor.root(e.key, _canon(e.value)),
+        _Anchor.root(e.key, _canon(e.value), roots.scopeOf(e.key)),
       // 来源根是库里的数据（用户填的），不保证合规：调用方经 `databaseDefinedRootsFrom` 只交
       // 能规范化的绝对根；这里再跳过一次，坏的一条不能让整个换算器（与整次升级）失败。
       for (final MapEntry<int, String> e in _sources.entries)
@@ -107,7 +122,7 @@ final class StoredPathMapper {
             _Anchor.source(e.key, canon),
       for (final LegacyRootAlias alias in legacyHints.aliases)
         if (_tryCanon(alias.path) case final _Canon canon)
-          _Anchor.root(alias.root, canon),
+          _Anchor.root(alias.root, canon, roots.scopeOf(alias.root)),
     ];
     // 最长前缀优先；等长时受管根先于来源根、来源按 id（确定性）。
     anchors.sort((_Anchor a, _Anchor b) {
@@ -206,6 +221,8 @@ final class StoredPathMapper {
       } else {
         continue;
       }
+      // 作用域外（不随这个根搬的顶层项）：交给更短的锚点，都不归就落外部路径。
+      if (!anchor.covers(rel)) continue;
       try {
         final int? sourceId = anchor.sourceId;
         return sourceId != null

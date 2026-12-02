@@ -6630,9 +6630,11 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
             siblingChoice != null
         ? inheritedSubtitleIntent(siblingChoice)
         : null;
-    final ({String videoPath, String? subtitleSource}) paths =
-        await _relocateSingleMediaPaths(row);
-    if (!session.isCurrent) return;
+    // 库里存逻辑路径（第 3 批 D2）：容器 / 数据根换位置后按本次登记的根解析，不在读时倒推。
+    final ({String videoPath, String? subtitleSource}) paths = (
+      videoPath: rootRegistry.localPathOrEmpty(row.videoPath),
+      subtitleSource: row.subtitleSource,
+    );
     // video-20：DB 缓存 cue（整表读）改惰性——字幕显式关闭时读了就丢、外挂档重解析
     // 成功时被覆盖，只在真要用它（回退 / 内嵌轨判定 / 兜底链入口）时才读。
     List<AudioCue> cues = const <AudioCue>[];
@@ -6811,33 +6813,6 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
       externalSubtitlePath: externalSub,
       renderGraphicStreamIndex: graphicStreamIndex,
     );
-  }
-
-  Future<({String videoPath, String? subtitleSource})>
-  _relocateSingleMediaPaths(VideoBookRow row) async {
-    final String? relocatedVideo = await relocateMissingAppDocumentPath(
-      rootRegistry.tryResolveNullable(row.videoPath),
-    );
-    final String videoPath =
-        relocatedVideo ?? rootRegistry.localPathOrEmpty(row.videoPath);
-    final String? subtitleSource = row.subtitleSource;
-    final String? relocatedSubtitle =
-        subtitleSource == null || subtitleSource.isEmpty
-        ? null
-        : await relocateMissingAppDocumentPath(subtitleSource);
-    final String? effectiveSubtitle = relocatedSubtitle ?? subtitleSource;
-    if (relocatedVideo != null || relocatedSubtitle != null) {
-      await widget.repo.updateLocalMediaPaths(
-        _activeBookUid,
-        videoPath: rootRegistry.toStoredNullable(relocatedVideo),
-        subtitleSource: relocatedSubtitle,
-      );
-      debugPrint(
-        '[VideoFushiPage] relocated app-owned media path(s): '
-        'video=${relocatedVideo != null} subtitle=${relocatedSubtitle != null}',
-      );
-    }
-    return (videoPath: videoPath, subtitleSource: effectiveSubtitle);
   }
 
   /// 恢复本视频行自己持久化的字幕源 [persisted]：在 [videoPath] 的可用字幕源里用
