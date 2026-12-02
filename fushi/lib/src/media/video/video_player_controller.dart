@@ -1411,12 +1411,13 @@ class VideoPlayerController extends ChangeNotifier
   /// 无副作用（overlay 每帧读），只镜像那两条在途判据（[SeekTracker.peek]）：seek 收场后
   /// 下一帧本 getter 自然退回真实位置。
   int? get subtitleClockMs {
-    final int? raw = positionMs;
     // 与 tick 同一份调和（[SeekTracker.peek] 是 [SeekTracker.reconcile] 的无副作用版本，
-    // 读的是同一个 [positionMs]）。
+    // 读的是同一个 [positionMs]）。还没有位置（未载入）时不报时钟，哪怕有预登记的在途
+    // 目标。
+    if (positionMs == null) return null;
     final int? posMs = _seekTracker.peek();
-    if (raw == null || posMs == null) return null;
-    return _inFlightSeekClockMs(raw, posMs) ?? raw;
+    if (posMs == null) return null;
+    return _snapClockMs(posMs) ?? posMs;
   }
 
   /// [subtitleClockMs] 的主轨调轴版本（与 controller 求主字幕活动集同一根时间轴）。
@@ -1425,15 +1426,12 @@ class VideoPlayerController extends ChangeNotifier
     return clock == null ? null : effectiveSubtitlePositionMs(clock, _delayMs);
   }
 
-  /// seek 在途时字幕该停在的位置；没有在途 seek（或真实位置已落地）返回 null。
-  /// [posMs] 是 [rawPosMs] 经 [SeekTracker.peek] 调和后的位置。
-  int? _inFlightSeekClockMs(int rawPosMs, int posMs) {
+  /// 跳句快照期间字幕该停在的位置（[_snapInFlightClockMs]）；没有快照返回 null，字幕
+  /// 时钟就是 [posMs]（经 [SeekTracker.peek] 调和后的位置：在途时已是目标、刚落地时是
+  /// 落点）。不拿它和实时位置比——那在途时就是「位置 vs 目标」。
+  int? _snapClockMs(int posMs) {
     final int? snapIndex = _seekTargetCueIndex;
-    if (snapIndex != null) {
-      final int? snapMs = _snapInFlightClockMs(posMs, snapIndex);
-      if (snapMs != null) return snapMs;
-    }
-    return posMs == rawPosMs ? null : posMs;
+    return snapIndex == null ? null : _snapInFlightClockMs(posMs, snapIndex);
   }
 
   /// [skipToCue] 快照期间的字幕时钟：与主字幕渲染集**同一个取样点**（[cueRenderPositionMs]）。
@@ -1447,10 +1445,10 @@ class VideoPlayerController extends ChangeNotifier
   /// 目标句是否仍是代表 cue 与 [_applySeekTargetSnap] 同一判据：几何上在
   /// `[startMs − preRoll, endMs]` 内，或跳句的 seek 还在途。两者皆否 = 下一拍就清快照，
   /// 返回 null 跟真实位置，不把动画拽回句首。
-  int? _snapInFlightClockMs(int rawPosMs, int snapIndex) {
+  int? _snapInFlightClockMs(int posMs, int snapIndex) {
     if (snapIndex < 0 || snapIndex >= _cues.length) return null;
     final AudioCue target = _cues[snapIndex];
-    final int effectiveMs = effectiveSubtitlePositionMs(rawPosMs, _delayMs);
+    final int effectiveMs = effectiveSubtitlePositionMs(posMs, _delayMs);
     final (_, bool keepSnapshot) = cueSnapIndex(
       findCueIndex: snapIndex,
       effectiveMs: effectiveMs,

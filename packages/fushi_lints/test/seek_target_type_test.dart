@@ -147,12 +147,123 @@ bool f(SeekTracker<int> s, int pos) {
   defineRuleTests<_TrackerTest>(
     _TrackerTest.new,
     <String, RuleCase<_TrackerTest>>{
+      // `livePositionMs` 绑成常量 / `null` / 看不到返回什么的东西：之后 `peek` /
+      // `bestKnownPosition` 的非哨兵值就是在途目标。绑本库的实时读（字段的声明初值不算）
+      // 与本库方法的 tear-off 不报。
+      'liveBindingSentinel_reported_liveRead_clean': (_TrackerTest t) async {
+        const String src = '''
+import 'seek_tracker.dart';
+
+class Player {
+  int positionMs = 0;
+}
+
+class Probe {
+  Probe(this._player, this._read);
+  final Player _player;
+  final int Function() _read;
+  int _pos = 0;
+  late final SeekTracker<int?> a = SeekTracker<int?>(livePositionMs: () => null);
+  late final SeekTracker<int> b = SeekTracker<int>(livePositionMs: () => -1);
+  late final SeekTracker<int> c = SeekTracker<int>(livePositionMs: _read);
+  late final SeekTracker<int?> d = SeekTracker<int?>(
+    livePositionMs: () {
+      if (_pos < 0) return null;
+      return _pos;
+    },
+  );
+  late final SeekTracker<int> e = SeekTracker<int>(
+    livePositionMs: () => _player.positionMs,
+  );
+  late final SeekTracker<int> f = SeekTracker<int>(livePositionMs: () => _pos);
+  late final SeekTracker<int> g = SeekTracker<int>(livePositionMs: _readPos);
+  int _readPos() => _player.positionMs;
+  void onPosition(int pos) => _pos = pos;
+}
+''';
+        final String path = t.writePackageFile(_videoFile, src);
+        await t.assertDiagnosticsInFile(path, <ExpectedDiagnostic>[
+          t.lintAt(src, '() => null'),
+          t.lintAt(src, '() => -1'),
+          t.lintAt(src, '_read);', occurrence: 1, length: 5),
+          t.lintAt(
+            src,
+            '() {\n'
+            '      if (_pos < 0) return null;\n'
+            '      return _pos;\n'
+            '    }',
+          ),
+        ]);
+      },
+      // 最佳已知位置（在途时就是目标）与同一播放器的实时位置比：容差、距离、相等、
+      // `compareTo`，经局部变量、本库 getter / 字段、算术换算流过来都认
+      // （记下的最佳已知位置 `_until` 再和实时位置比也是）；和别的量比（句子边界、
+      // 记下的终点）、只拿来显示 / 定位不报。
+      'bestKnownVsLive_reported_otherUses_clean': (_TrackerTest t) async {
+        const String src = '''
+import 'seek_tracker.dart';
+
+class Port {
+  int get positionMs => 0;
+}
+
+class Probe {
+  Probe(this._player);
+  final Port _player;
+  static const int zzTol = 300;
+  late final SeekTracker<int> _seeks = SeekTracker<int>(
+    livePositionMs: () => _player.positionMs,
+  );
+  int get positionMs => _seeks.bestKnownPosition();
+  int _until = 0;
+
+  bool a() => _player.positionMs >= _seeks.bestKnownPosition() - 300;
+  bool b() => _player.positionMs >= _seeks.bestKnownPosition() - zzTol;
+  bool c() {
+    final int pos = _player.positionMs;
+    return (pos - positionMs).abs() < 300;
+  }
+  bool d() => _seeks.peek() == _player.positionMs;
+  int e() => _player.positionMs.compareTo(_seeks.peek());
+  bool f() {
+    final Port q = _player;
+    return _seeks.peek() ~/ 1000 > q.positionMs ~/ 1000;
+  }
+  bool clean(int lineStart) =>
+      positionMs >= lineStart &&
+      _seeks.peek() < _until &&
+      positionMs - lineStart > 0 &&
+      _player.positionMs > _until;
+  void onTick(int raw) {
+    final int reconciled = _seeks.reconcile(raw);
+    if (reconciled != raw) _until = reconciled;
+  }
+}
+''';
+        final String path = t.writePackageFile(_videoFile, src);
+        await t.assertDiagnosticsInFile(path, <ExpectedDiagnostic>[
+          t.lintAt(
+            src,
+            '_player.positionMs >= _seeks.bestKnownPosition() - 300',
+          ),
+          t.lintAt(
+            src,
+            '_player.positionMs >= _seeks.bestKnownPosition() - zzTol',
+          ),
+          t.lintAt(src, 'pos - positionMs'),
+          t.lintAt(src, '_seeks.peek() == _player.positionMs'),
+          t.lintAt(src, '_player.positionMs.compareTo(_seeks.peek())'),
+          t.lintAt(src, '_seeks.peek() ~/ 1000 > q.positionMs ~/ 1000'),
+          t.lintAt(src, '_player.positionMs > _until'),
+          t.lintAt(src, 'reconciled != raw'),
+        ]);
+      },
       'reconcileSentinel_reported_streamValue_clean': (_TrackerTest t) async {
         const String src = '''
 import 'seek_tracker.dart';
 
 class Probe {
-  final SeekTracker<int> s = SeekTracker<int>(livePositionMs: () => 0);
+  late final SeekTracker<int> s = SeekTracker<int>(livePositionMs: () => _pos);
   int _pos = 0;
   bool a(int pos) => pos >= s.reconcile(-1) - 300;
   bool b(int pos) {
@@ -205,11 +316,19 @@ bool f(SeekTargetMs t, SeekTargetMs? u, int pos) =>
     },
   );
 
-  test('取数登记跟着类型走：作用域是全部挂载包、kind 只有一个', () {
+  test('取数登记跟着类型走：作用域是全部挂载包、两种 kind', () {
     expect(SeekTargetUnwrap.ledger.coversEveryMount, isTrue);
     expect(SeekTargetUnwrap.ledger.kinds, <String>{
       SeekTargetUnwrap.issuedPositionRead,
+      SeekTargetUnwrap.bestKnownVsLive,
     });
+    // 最佳已知位置与实时位置比没有合法用法：账上一处都不许有。
+    expect(
+      SeekTargetUnwrap.ledger.allowances.where(
+        (a) => a.kind == SeekTargetUnwrap.bestKnownVsLive,
+      ),
+      isEmpty,
+    );
     expect(
       SeekLandingGuess.ledger.allowances.where(
         (a) => a.kind == SeekLandingGuess.trackerTargetArithmetic,
@@ -248,6 +367,37 @@ int f(SeekTargetMs t, SeekTargetMs? u, Object o) {
             ),
           ]);
         },
+    // 不经 `SeekTracker` 的「在途报目标、否则报位置」出口（有声书协调器的
+    // `effectivePosition`）：其余返回值就是实时位置，拿出口和它比同样认。
+    'targetExitVsLive_reported_cueArithmetic_clean': (_UnwrapTest t) async {
+      const String src = '''
+import 'package:fushi_core/src/utils/seek_target.dart';
+
+class Facts {
+  int positionMs = 0;
+  int fileIndex = 0;
+  SeekTargetMs? target;
+}
+
+class Coord {
+  Coord(this._facts);
+  final Facts _facts;
+  ({int fileIndex, int positionMs}) get effectivePosition {
+    final SeekTargetMs? t = _facts.target;
+    if (t != null) return t.issuedPosition;
+    return (fileIndex: _facts.fileIndex, positionMs: _facts.positionMs);
+  }
+
+  bool guess() => effectivePosition.positionMs - _facts.positionMs < 300;
+  int clean(int cueStart) => effectivePosition.positionMs - cueStart;
+}
+''';
+      final String path = t.writePackageFile(_audioFile, src);
+      await t.assertDiagnosticsInFile(path, <ExpectedDiagnostic>[
+        t.lintAt(src, 'issuedPosition;', length: 14),
+        t.lintAt(src, 'effectivePosition.positionMs - _facts.positionMs'),
+      ]);
+    },
     // 账上登记的文件按额度放行。
     'allowance_exact_clean': (_UnwrapTest t) async {
       const String src = '''

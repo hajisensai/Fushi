@@ -145,13 +145,20 @@ abstract interface class SeekEventSource {
 /// [P] 是实时位置的类型：播放器总有位置时为 `int`，可能还没有位置（未载入）时为
 /// `int?`。
 ///
-/// **实时位置由构造时绑定的来源给，调用方不能代填。** 「最佳已知位置」出口
-/// （[peek] / [bestKnownPosition]）不收回退参数：回退值若由调用方传，传一个哨兵
-/// （`bestKnownPosition(null)`、`peek(-1)`）就能原样拿回在途目标、绕开
-/// `SeekTargetMs` 的类型边界。唯一还收位置实参的是 [reconcile]——它是位置流的入口
-/// （视频控制器把每一拍的位置、网页播放器上报的位置、蓝光菜单的位置都从这里送进来，
-/// 来源不止一个），实参是编译期常量（含经局部变量流过来的）的调用记成一次在途目标取数，
-/// 由 `fushi_seek_target_unwrap` 登记。
+/// **最佳已知位置在途时就是目标，类型挡不住它和实时位置比。** [reconcile] / [peek] /
+/// [bestKnownPosition] 返回普通 `int`——它是全应用的播放位置（字幕活动集、播放条、
+/// 落库、A-B 端点、相对 seek 的基准都按它算），换成别的类型也得在这些地方取回 `int`。
+/// 所以「`live >= tracker.peek() - 300`」在编译期写得出来；`fushi_seek_target_unwrap`
+/// 在同一个库里按元素认这个形状（`bestKnownVsLive`：一侧来自这三个出口、另一侧读的是
+/// 绑定的实时来源或喂给 [reconcile] 的位置流值）。公开 getter 把最佳已知位置带出本库
+/// 后（`VideoPlayerController.resumePositionMs`），在别的库里与实时位置相比规则看不到，
+/// 由行为测试守住（规则说明的「边界」）。
+///
+/// 哨兵同样按元素认、记成一次在途目标取数（`issuedPositionRead`）：[peek] /
+/// [bestKnownPosition] 的实时位置来自构造时绑定的 `livePositionMs`，绑成常量 / `null`
+/// 就能把在途目标原样拿回来；唯一还收位置实参的 [reconcile] 是位置流的入口（视频控制器
+/// 把每一拍的位置、网页播放器上报的位置、蓝光菜单的位置都从这里送进来，来源不止一个），
+/// 实参是编译期常量（含经局部变量流过来的）的调用同记。
 class SeekTracker<P extends int?> {
   SeekTracker({required P Function() livePositionMs})
     : _livePositionMs = livePositionMs;
@@ -268,8 +275,9 @@ class SeekTracker<P extends int?> {
   /// - 刚落地、播放器的位置流还没更新（仍等于落地那一刻的旧值）：返回后端报的落点；
   /// - 其余：原样返回。
   ///
-  /// 目标与实时位置二选一的最佳已知位置（普通 `int`，是位置不是目标）。[rawMs] 只能是
-  /// 位置流里的值：传编译期常量就是拿哨兵换在途目标，`fushi_seek_target_unwrap` 记账。
+  /// 目标与实时位置二选一的最佳已知位置（普通 `int`；在途时就是目标，不和 [rawMs] /
+  /// 实时位置比）。[rawMs] 只能是位置流里的值：传编译期常量就是拿哨兵换在途目标，
+  /// `fushi_seek_target_unwrap` 记账。
   int reconcile(int rawMs) {
     final SeekRequest? request = _inFlight;
     if (request != null) {
@@ -297,8 +305,8 @@ class SeekTracker<P extends int?> {
   }
 
   /// 最佳已知位置：有 seek 在途（不分种类）时取它的目标，否则取绑定的实时位置——
-  /// 「按当前位置重开流」、相对 seek 的基准、播放条显示用。普通 `int`，是位置不是
-  /// 目标（与 [reconcile] 不同：跳句在途也报目标，不管落地后的旧值顶替）。
+  /// 「按当前位置重开流」、相对 seek 的基准、播放条显示用。普通 `int`，在途时就是目标，
+  /// 不和实时位置比（与 [reconcile] 不同：跳句在途也报目标，不管落地后的旧值顶替）。
   P bestKnownPosition() {
     final SeekRequest? request = _inFlight;
     return request == null ? _livePositionMs() : _issuedMs(request) as P;

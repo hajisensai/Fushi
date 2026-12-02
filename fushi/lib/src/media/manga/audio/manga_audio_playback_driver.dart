@@ -83,7 +83,6 @@ class MangaAudioPlaybackDriver extends ChangeNotifier
   );
 
   MangaRenderManifest get manifest => plan.manifest;
-  MangaAudioPlayerPort get player => _player;
 
   /// 当前播放形态：宿主在场且可见才是边看边听。
   MangaPlaybackMode get mode => _host != null && _readerVisible
@@ -98,7 +97,10 @@ class MangaAudioPlaybackDriver extends ChangeNotifier
   bool get isPlaying => _player.isPlaying;
 
   /// 播放条显示的位置：跳转在途时显示目标（播放器还在报旧位置）。目标与实时位置
-  /// 二选一的最佳已知位置（[SeekTracker.bestKnownPosition]），是位置不是目标。
+  /// 二选一的最佳已知位置（[SeekTracker.bestKnownPosition]）：在途时它**就是**目标，
+  /// 只拿来显示、定位当前句、算下一跳的基准，不和播放器的实时位置比（本库里那样写由
+  /// `fushi_seek_target_unwrap` 的 `bestKnownVsLive` 报；播放器端口不对外公开，实时
+  /// 位置留在本库里，别的库拿不到一对可比的数）。
   int get positionMs => _seeks.bestKnownPosition();
   int get totalMs => plan.totalMs;
   double get speed => _player.speed;

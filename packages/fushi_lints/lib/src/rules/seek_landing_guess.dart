@@ -993,18 +993,44 @@ bool _isSeekTargetClass(Element? element) =>
 ///
 /// **不变式**：在途 seek 的目标是 fushi_core 的 `SeekTargetMs`，不是 `int`——不能和
 /// 位置做算术 / 比较，这一半由类型在编译期保证（`seek_target_type_test.dart` 断言那些
-/// 写法编不过），规则不追任何写法。类型表达不了的只剩「谁能读唯一的取数出口
-/// `SeekTargetMs.issuedPosition`」：Dart 没有按调用方限制 getter 的手段。本规则把
-/// 每一处读（属性读、撕下、pattern 解构 `SeekTargetMs(:final issuedPosition)`）记成
-/// [SeekTargetUnwrap.issuedPositionRead]，按文件登记在账上（棘轮：只减不增）。
+/// 写法编不过），规则不追任何写法。类型表达不了的有两件，都按解析出的元素认、不按写法：
 ///
-/// 需要「最佳已知位置」（在途报目标、否则报实时位置）的，用 `SeekTracker` 的
-/// `reconcile` / `peek` / `bestKnownPosition`——它们是普通 `int`、是位置不是目标，
-/// 不必另开取数。`peek` / `bestKnownPosition` 的实时位置由构造时绑定的来源给，调用方
-/// 没有地方塞哨兵；唯一还收位置实参的 `reconcile`（位置流的入口）在途时不看实参、
-/// 直接报目标，所以**实参的某个值来源是编译期常量**（`reconcile(-1)`、经局部变量 /
-/// 条件流过来的常量）或把它撕下来（之后传什么看不到）也记成一次
-/// [SeekTargetUnwrap.issuedPositionRead]。
+/// 1. 谁能读唯一的取数出口 `SeekTargetMs.issuedPosition`：Dart 没有按调用方限制
+///    getter 的手段。每一处读（属性读、撕下、pattern 解构
+///    `SeekTargetMs(:final issuedPosition)`）记成 [SeekTargetUnwrap.issuedPositionRead]，
+///    按文件登记在账上（棘轮：只减不增）。
+/// 2. `SeekTracker` 的最佳已知位置出口（`reconcile` / `peek` / `bestKnownPosition`）
+///    在途时报的**就是目标本身**，返回普通 `int`（它是全应用的播放位置：字幕活动集、
+///    播放条、落库、A-B 端点都按它算，换成别的类型也得在这些地方取回 `int`，洞照样在）。
+///    所以「最佳已知位置 vs 同一播放器的实时位置」（`live >= tracker.peek() - 300`、
+///    `(live - tracker.bestKnownPosition()).abs() < k`、`peek() == live`）在编译期写得
+///    出来。本规则在**同一个库里**认这个形状，记成
+///    [SeekTargetUnwrap.bestKnownVsLive]：关系比较、`==` / `!=`、相减或 `compareTo` 的
+///    一侧的某个值来源是最佳已知出口的调用（经局部变量、私有函数形参、本库字段 / getter /
+///    私有函数的返回值、算术、`Duration` 包装与换算流过来的都算），另一侧的某个值来源
+///    读的是**实时位置**——本库里某个 `SeekTracker` 构造时绑定的 `livePositionMs` 返回
+///    的那个读（按属性元素链认：`_player.positionMs`、`player.state.position
+///    .inMilliseconds`、隐式 `this` 的 `positionMs`），或喂给 `reconcile` 的那个位置流
+///    值。
+///
+/// 塞哨兵换回在途目标也按元素认，同记 [SeekTargetUnwrap.issuedPositionRead]：
+/// - `reconcile` 是位置流的入口，在途时不看实参、直接报目标：实参的某个值来源是编译期
+///   常量（`reconcile(-1)`、经局部变量 / 条件流过来的常量），或把它撕下来（之后传什么
+///   看不到）；
+/// - `peek` / `bestKnownPosition` 的实时位置来自构造时绑定的 `livePositionMs`：它返回
+///   的某个值来源是常量或 `null`（`SeekTracker<int?>(livePositionMs: () => null)` 之后
+///   `bestKnownPosition()` 非空就是目标、`livePositionMs: () => -1` 之后
+///   `peek() != -1` 同理），或绑的不是函数字面量 / 本库函数（看不到返回什么）。
+///
+/// **边界**：最佳已知位置经**公开** getter 出了本库（`VideoPlayerController
+/// .resumePositionMs` / `subtitleClockMs`，与实时的 `positionMs` 同在一个公开类型上），
+/// 在别的库里拿两者相比，本规则看不到——值流只求本库，别的库里认不出哪个 `int` getter
+/// 背后是最佳已知出口。漫画有声驱动不再公开播放器端口（实时位置留在库内）、有声书协调器
+/// 只公开 `effectivePosition` 一个读口（实时位置是私有的播放事实），这两处没有可比的
+/// 一对；视频控制器两者都得公开（播放页要实时位置画进度、要最佳已知位置做相对 seek 的
+/// 基准），这是本规则够不着、由行为测试（`seek_tracker_test.dart`、
+/// `skip_to_cue_transient_seek_test.dart`）守住的剩余部分。另：哨兵经与实时读混算后
+/// 再变成常量（`reconcile(live * 0 - 1)`）不认。
 ///
 /// 作用域是挂了插件的全部包（看得到 `SeekTargetMs` 的包都挂了），声明它的
 /// fushi_core 库自己不算。经 `dynamic` 的读（`(t as dynamic).issuedPosition`）解析不出
@@ -1020,9 +1046,9 @@ class SeekTargetUnwrapRule extends RatchetedRule {
     'Reads the in-flight seek target ({0}): {1}',
     correctionMessage:
         'Use SeekTracker.reconcile (with a position-stream value) / peek / '
-        'bestKnownPosition for the best known position; whether a seek landed '
-        'comes from the backend. If this '
-        'read only reports / issues the target, register it in '
+        'bestKnownPosition for the best known position, and never compare it '
+        'with the live position; whether a seek landed comes from the backend. '
+        'If this only reports / issues the target, register it in '
         'packages/fushi_lints/lib/src/ledger/seek_target_unwrap.dart.',
     severity: DiagnosticSeverity.WARNING,
   );
@@ -1047,34 +1073,309 @@ class SeekTargetUnwrapRule extends RatchetedRule {
     if (unit.declaredFragment?.source.uri.toString() == _seekTargetLibrary) {
       return const <RuleSite>[];
     }
+    final List<CompilationUnit> units = <CompilationUnit>[
+      for (final RuleContextUnit u in context.allUnits) u.unit,
+    ];
+    final _ValueSources sources = _ValueSources(LibraryValueFlow.of(units));
+    // 实时位置的读按整个库（含各 part）收：tracker 在一个 part 里构造、在另一个里比。
+    final _LiveReads live = _LiveReads(sources);
+    for (final CompilationUnit u in units) {
+      u.accept(live);
+    }
     final _IssuedPositionReads reads = _IssuedPositionReads(
-      _ValueSources(
-        LibraryValueFlow.of(<CompilationUnit>[
-          for (final RuleContextUnit u in context.allUnits) u.unit,
-        ]),
-      ),
+      sources,
+      live.keys,
+      live.exits,
     );
     unit.accept(reads);
     return reads.sites;
   }
 }
 
-class _IssuedPositionReads extends CodeVisitor {
-  _IssuedPositionReads(this._sources);
+/// [element] 是 `SeekTracker` 的某个成员。
+bool _isTrackerMember(Element? element, Set<String> names) {
+  final Element? base = element?.baseElement;
+  return base is ExecutableElement &&
+      names.contains(base.name) &&
+      SeekLandingGuessRule.isTrackerType(base.enclosingElement, 'SeekTracker');
+}
+
+/// 最佳已知位置出口：在途时报目标，否则报位置。
+const Set<String> _bestKnownExits = <String>{
+  'reconcile',
+  'peek',
+  'bestKnownPosition',
+};
+
+/// 一个读的键：属性元素链（由外向内，`_player.state.position` 为
+/// `[position, state, _player]`），根是局部变量 / 形参时按它的值来源换成来源的键
+/// （`final p = _player; p.positionMs` 与 `_player.positionMs` 同键），隐式 / 显式
+/// `this` 上的读不含根（`positionMs` 为 `[positionMs]`）。根认不出（调用结果之类）时
+/// 不出键。
+List<List<Element>> _readKeys(_ValueSources sources, Expression e) =>
+    _keysOf(sources, e, <Element>[], <Element>{});
+
+List<List<Element>> _keysOf(
+  _ValueSources sources,
+  Expression e,
+  List<Element> outer,
+  Set<Element> seen,
+) {
+  final List<Element> chain = <Element>[...outer];
+  Expression x = unwrapValue(e);
+  while (true) {
+    switch (x) {
+      case PropertyAccess():
+        final Element? p = x.propertyName.element?.baseElement;
+        if (p == null) return const <List<Element>>[];
+        chain.add(p);
+        final Expression target = unwrapValue(x.realTarget);
+        if (target is ThisExpression) return <List<Element>>[chain];
+        x = target;
+      case PrefixedIdentifier():
+        final Element? p = x.identifier.element?.baseElement;
+        if (p == null) return const <List<Element>>[];
+        chain.add(p);
+        x = x.prefix;
+      case SimpleIdentifier():
+        final Element? root = x.element?.baseElement;
+        if (root == null) return const <List<Element>>[];
+        if (root is InterfaceElement || root is PrefixElement) {
+          return <List<Element>>[chain];
+        }
+        if ((root is LocalVariableElement || root is FormalParameterElement) &&
+            seen.add(root)) {
+          final List<Expression> values = sources.of(x);
+          final bool opaque =
+              values.length == 1 &&
+              values.single is SimpleIdentifier &&
+              (values.single as SimpleIdentifier).element?.baseElement == root;
+          if (!opaque) {
+            return <List<Element>>[
+              for (final Expression v in values)
+                ..._keysOf(sources, v, chain, seen),
+            ];
+          }
+        }
+        return <List<Element>>[
+          <Element>[...chain, root],
+        ];
+      default:
+        return const <List<Element>>[];
+    }
+  }
+}
+
+bool _sameKey(List<Element> a, List<Element> b) {
+  if (a.length != b.length) return false;
+  for (int i = 0; i < a.length; i++) {
+    if (!identical(a[i], b[i])) return false;
+  }
+  return true;
+}
+
+/// [s] 本身就是在途目标或最佳已知位置：`SeekTracker` 的最佳已知出口调用，或
+/// `SeekTargetMs.issuedPosition` 的读（本库里返回它的 getter / 函数经 [_derived] 的
+/// 返回值展开认出——有声书协调器的 `effectivePosition` 就是这样一个出口）。
+bool _isTargetLeaf(Expression s) {
+  if (s is MethodInvocation) {
+    return _isTrackerMember(s.methodName.element, _bestKnownExits);
+  }
+  final Element? property = switch (s) {
+    PropertyAccess() => s.propertyName.element,
+    PrefixedIdentifier() => s.identifier.element,
+    _ => null,
+  };
+  return _IssuedPositionReads._isIssuedPosition(property);
+}
+
+/// [e] 的某个值来源满足 [leaf]，或由满足它的值算出来：算术的任一操作数、数 /
+/// `Duration` / 记录上的方法与属性（`.abs()`、`.inMilliseconds`、`.positionMs`）
+/// 的接收者、`Duration(...)` 的实参，以及本库里 getter / 函数 / 方法的返回值。
+///
+/// [opaque] 里的可调用体不按返回值展开（本库的「在途报目标、否则报位置」出口：它
+/// 两支都有，按实时位置看它会把目标那一支也算进来）。
+bool _derived(
+  _ValueSources sources,
+  Expression e,
+  Set<Element> seen,
+  bool Function(Expression) leaf, {
+  Set<Element> opaque = const <Element>{},
+}) => sources._of(e, seen).any((Expression s) {
+  if (leaf(s)) return true;
+  switch (s) {
+    case BinaryExpression() when _arithmetic.contains(s.operator.type):
+      return _derived(sources, s.leftOperand, seen, leaf, opaque: opaque) ||
+          _derived(sources, s.rightOperand, seen, leaf, opaque: opaque);
+    case PrefixExpression():
+      return _derived(sources, s.operand, seen, leaf, opaque: opaque);
+    case InstanceCreationExpression()
+        when _isCoreType(s.staticType, 'Duration'):
+      return s.argumentList.arguments.any(
+        (Argument a) =>
+            _derived(sources, a.argumentExpression, seen, leaf, opaque: opaque),
+      );
+    default:
+      break;
+  }
+  final Expression? receiver = switch (s) {
+    MethodInvocation() => s.realTarget,
+    PropertyAccess() => s.realTarget,
+    PrefixedIdentifier() => s.prefix,
+    _ => null,
+  };
+  if (receiver != null &&
+      _isValueCarrier(receiver.staticType) &&
+      _derived(sources, receiver, seen, leaf, opaque: opaque)) {
+    return true;
+  }
+  final Element? callee = switch (s) {
+    MethodInvocation() => s.methodName.element,
+    PropertyAccess() => s.propertyName.element,
+    PrefixedIdentifier() => s.identifier.element,
+    SimpleIdentifier() => s.element,
+    _ => null,
+  };
+  final Element? base = callee?.baseElement;
+  final List<Expression>? body = base == null || opaque.contains(base)
+      ? null
+      : sources._flow.returns[base];
+  if (body == null || !seen.add(base!)) return false;
+  return body.any(
+    (Expression r) => _derived(sources, r, seen, leaf, opaque: opaque),
+  );
+});
+
+const Set<TokenType> _arithmetic = <TokenType>{
+  TokenType.PLUS,
+  TokenType.MINUS,
+  TokenType.STAR,
+  TokenType.SLASH,
+  TokenType.TILDE_SLASH,
+  TokenType.PERCENT,
+};
+
+/// 值从接收者算出来的类型：数、`Duration`、记录（`(fileIndex:, positionMs:)`）。
+bool _isValueCarrier(DartType? type) =>
+    type != null &&
+    (type.isDartCoreInt ||
+        type.isDartCoreDouble ||
+        type.isDartCoreNum ||
+        _isCoreType(type, 'Duration') ||
+        type is RecordType);
+
+/// 本库里的实时位置读（各按值来源展开到叶子）：每个 `SeekTracker(livePositionMs: ...)`
+/// 绑定的返回值、每次 `reconcile(<位置>)` 的实参，以及本库里「在途报目标、否则报位置」
+/// 的出口（某个返回值来源是在途目标，[_isTargetLeaf]）的其余返回值——有声书协调器
+/// `effectivePosition` 的 `(fileIndex: _facts.fileIndex, positionMs: _facts.positionMs)`。
+class _LiveReads extends CodeVisitor {
+  _LiveReads(this._sources) {
+    for (final MapEntry<Element, List<Expression>> entry
+        in _sources._flow.returns.entries) {
+      final List<Expression> values = <Expression>[
+        for (final Expression r in entry.value) ..._sources.of(r),
+      ];
+      final List<bool> target = <bool>[
+        for (final Expression v in values)
+          _derived(_sources, v, <Element>{}, _isTargetLeaf),
+      ];
+      if (!target.contains(true) || !target.contains(false)) continue;
+      exits.add(entry.key);
+      for (int i = 0; i < values.length; i++) {
+        if (!target[i]) _add(values[i]);
+      }
+    }
+  }
 
   final _ValueSources _sources;
-  final List<RuleSite> sites = <RuleSite>[];
+  final List<List<Element>> keys = <List<Element>>[];
 
-  /// [element] 是 `SeekTracker.reconcile`：唯一还收位置实参的最佳已知位置出口。
-  static bool _isReconcile(Element? element) {
-    final Element? base = element?.baseElement;
-    return base is MethodElement &&
-        base.name == 'reconcile' &&
-        SeekLandingGuessRule.isTrackerType(
-          base.enclosingElement,
-          'SeekTracker',
-        );
+  /// 本库里「在途报目标、否则报位置」的出口（返回值两支都有）。
+  final Set<Element> exits = <Element>{};
+
+  void _add(Expression e) {
+    for (final Expression s in _sources.of(e)) {
+      final Expression x = unwrapValue(s);
+      if (x is RecordLiteral) {
+        // 出口报的是记录（文件下标 + 文件内毫秒）：各字段分别是实时读。
+        for (final RecordLiteralField field in x.fields) {
+          _add(field.fieldExpression);
+        }
+        continue;
+      }
+      for (final List<Element> key in _readKeys(_sources, x)) {
+        if (!keys.any((List<Element> k) => _sameKey(k, key))) keys.add(key);
+      }
+    }
   }
+
+  @override
+  void visitInstanceCreationExpression(InstanceCreationExpression node) {
+    final List<Expression>? returns = _liveBindingReturns(node, _sources._flow);
+    returns?.forEach(_add);
+    super.visitInstanceCreationExpression(node);
+  }
+
+  @override
+  void visitMethodInvocation(MethodInvocation node) {
+    final List<Argument> args = node.argumentList.arguments;
+    if (_isTrackerMember(node.methodName.element, const <String>{
+          'reconcile',
+        }) &&
+        args.length == 1) {
+      _add(args.single.argumentExpression);
+    }
+    super.visitMethodInvocation(node);
+  }
+}
+
+/// [node] 是 `SeekTracker(livePositionMs: f)` 时 `f` 的值表达式；不是 tracker 构造时
+/// 为 null。
+Expression? _liveBinding(InstanceCreationExpression node) {
+  final ConstructorElement? ctor = node.constructorName.element;
+  if (!SeekLandingGuessRule.isTrackerType(
+    ctor?.enclosingElement,
+    'SeekTracker',
+  )) {
+    return null;
+  }
+  for (final Argument a in node.argumentList.arguments) {
+    if (a is NamedArgument && a.name.lexeme == 'livePositionMs') {
+      return a.argumentExpression;
+    }
+  }
+  return null;
+}
+
+/// `livePositionMs` 绑定返回的表达式：函数字面量的返回值，或本库函数 / 方法的 tear-off
+/// 的返回值。看不到（绑的是变量、别的库的函数）时为空列表；不是 tracker 构造时为 null。
+List<Expression>? _liveBindingReturns(
+  InstanceCreationExpression node,
+  LibraryValueFlow flow,
+) {
+  final Expression? binding = _liveBinding(node);
+  if (binding == null) return null;
+  final Expression f = unwrapValue(binding);
+  if (f is FunctionExpression) return returnedExpressions(f.body);
+  final Element? torn = switch (f) {
+    SimpleIdentifier() => f.element,
+    PrefixedIdentifier() => f.identifier.element,
+    PropertyAccess() => f.propertyName.element,
+    _ => null,
+  };
+  if (torn is ExecutableElement) {
+    return flow.returns[torn.baseElement] ?? const <Expression>[];
+  }
+  return const <Expression>[];
+}
+
+class _IssuedPositionReads extends CodeVisitor {
+  _IssuedPositionReads(this._sources, this._liveKeys, this._exits);
+
+  final _ValueSources _sources;
+  final List<List<Element>> _liveKeys;
+  final Set<Element> _exits;
+  final List<RuleSite> sites = <RuleSite>[];
 
   static bool _isIssuedPosition(Element? element) =>
       element is PropertyAccessorElement &&
@@ -1094,7 +1395,7 @@ class _IssuedPositionReads extends CodeVisitor {
     if (_isIssuedPosition(node.element)) _add(node);
     // 撕下 `tracker.reconcile`：之后传什么实参看不到，按一次取数记。
     final AstNode? parent = node.parent;
-    if (_isReconcile(node.element) &&
+    if (_isTrackerMember(node.element, const <String>{'reconcile'}) &&
         !(parent is MethodInvocation && identical(parent.methodName, node))) {
       _addSentinel(node);
     }
@@ -1102,25 +1403,125 @@ class _IssuedPositionReads extends CodeVisitor {
   }
 
   /// `SeekTracker.reconcile(<常量>)`：在途时它不看实参、直接报目标，传哨兵（含经局部
-  /// 变量 / 条件流过来的常量）就是绕开类型读目标。
+  /// 变量 / 条件流过来的常量）就是绕开类型读目标。`compareTo` 的一侧是最佳已知位置、
+  /// 另一侧是实时位置：见 [_bestKnownVsLive]。
   @override
   void visitMethodInvocation(MethodInvocation node) {
     final List<Argument> args = node.argumentList.arguments;
-    if (_isReconcile(node.methodName.element) &&
+    if (_isTrackerMember(node.methodName.element, const <String>{
+          'reconcile',
+        }) &&
         args.length == 1 &&
         _isSentinel(args.single.argumentExpression)) {
       _addSentinel(node);
     }
+    final Expression? receiver = node.realTarget;
+    if (node.methodName.name == 'compareTo' &&
+        receiver != null &&
+        args.length == 1) {
+      _bestKnownVsLive(node, receiver, args.single.argumentExpression);
+    }
     super.visitMethodInvocation(node);
   }
 
-  /// [arg] 可能是哨兵：某个值来源是常量（直写、const、经局部变量 / 条件的一支），
+  /// `SeekTracker(livePositionMs: ...)`：绑定返回的某个值来源是常量 / `null`，或看不到
+  /// 它返回什么——之后 `peek` / `bestKnownPosition` 报出的非哨兵值就是在途目标。
+  @override
+  void visitInstanceCreationExpression(InstanceCreationExpression node) {
+    final List<Expression>? returns = _liveBindingReturns(node, _sources._flow);
+    if (returns != null && (returns.isEmpty || returns.any(_isSentinel))) {
+      sites.add(
+        RuleSite(
+          _liveBinding(node)!,
+          SeekTargetUnwrap.issuedPositionRead,
+          'binding SeekTracker.livePositionMs to a sentinel (or to something '
+          'whose value cannot be seen) turns peek / bestKnownPosition into a '
+          'read of the in-flight seek target.',
+        ),
+      );
+    }
+    super.visitInstanceCreationExpression(node);
+  }
+
+  @override
+  void visitBinaryExpression(BinaryExpression node) {
+    switch (node.operator.type) {
+      case TokenType.LT ||
+          TokenType.LT_EQ ||
+          TokenType.GT ||
+          TokenType.GT_EQ ||
+          TokenType.EQ_EQ ||
+          TokenType.BANG_EQ ||
+          TokenType.MINUS:
+        _bestKnownVsLive(node, node.leftOperand, node.rightOperand);
+      default:
+        break;
+    }
+    super.visitBinaryExpression(node);
+  }
+
+  /// 一侧是最佳已知位置、另一侧是同一播放器的实时位置：在途时就是「位置 vs 目标」。
+  void _bestKnownVsLive(AstNode node, Expression a, Expression b) {
+    if (_pure(a, b) || _pure(b, a)) {
+      sites.add(
+        RuleSite(
+          node,
+          SeekTargetUnwrap.bestKnownVsLive,
+          'the best known position is the seek target while a seek is in '
+          'flight; comparing it with the live position guesses whether the '
+          'seek landed.',
+        ),
+      );
+    }
+  }
+
+  /// [bestKnown] 只来自最佳已知位置、[live] 只来自实时位置。两侧都混着两种来源的
+  /// （同一个形参既收调和后的位置又收实时位置，`posMs ~/ 1000 == _lastSavedSec` 的整秒
+  /// 节流）是按位置记账，不是拿位置去对目标。
+  bool _pure(Expression bestKnown, Expression live) =>
+      _readsBestKnown(bestKnown) &&
+      !_readsLive(bestKnown) &&
+      _readsLive(live) &&
+      !_readsBestKnown(live);
+
+  /// [e] 的某个值来源是最佳已知位置：`SeekTracker` 的出口、`issuedPosition` 的读，
+  /// 或本库里两支都有的出口（[_LiveReads.exits]）。
+  bool _readsBestKnown(Expression e) =>
+      _derived(_sources, e, <Element>{}, (Expression s) {
+        if (_isTargetLeaf(s)) return true;
+        final Element? callee = switch (s) {
+          MethodInvocation() => s.methodName.element,
+          PropertyAccess() => s.propertyName.element,
+          PrefixedIdentifier() => s.identifier.element,
+          SimpleIdentifier() => s.element,
+          _ => null,
+        };
+        return callee != null && _exits.contains(callee.baseElement);
+      }, opaque: _exits);
+
+  /// [e] 的某个值来源读的是实时位置（[_LiveReads.keys]）。
+  bool _readsLive(Expression e) => _derived(
+    _sources,
+    e,
+    <Element>{},
+    (Expression s) => _readKeys(_sources, s).any(
+      (List<Element> key) =>
+          _liveKeys.any((List<Element> k) => _sameKey(k, key)),
+    ),
+    opaque: _exits,
+  );
+
+  /// [arg] 可能是哨兵：某个值来源是常量或 `null`（直写、const、经局部变量 / 条件的一支），
   /// 字段 / 顶层变量的**声明初值**除外（`int _lastPos = 0;` 是「还没收到位置」，之后由
   /// 位置流改写）；但一个跨帧变量若除初值外也只被写成常量（从没收到过位置），照样是
   /// 哨兵。
   bool _isSentinel(Expression arg) {
     final List<Expression> sources = _sources.of(arg);
-    if (sources.any((Expression s) => _isConstant(s) && !_isFieldInitial(s))) {
+    if (sources.any(
+      (Expression s) =>
+          (_isConstant(s) || unwrapValue(s) is NullLiteral) &&
+          !_isFieldInitial(s),
+    )) {
       return true;
     }
     final List<Expression> values = <Expression>[

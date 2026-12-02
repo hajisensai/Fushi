@@ -9,8 +9,11 @@ import 'ledger.dart';
 /// `SeekTargetMs.issuedPosition`。这条规则逐文件登记每一处读：新增一处就红，要么
 /// 改走 `SeekTracker` 的最佳已知位置出口（`reconcile` / `peek` /
 /// `bestKnownPosition`），要么在这里写明它为什么只是报位置 / 发命令、不比较。
-/// 给 `SeekTracker.reconcile` 喂常量哨兵（在途时它不看实参、直接报目标）或撕下它，
-/// 也是一次取数，同记 [issuedPositionRead]。
+/// 给 `SeekTracker.reconcile` 喂常量哨兵（在途时它不看实参、直接报目标）或撕下它、
+/// 把 `SeekTracker` 的 `livePositionMs` 绑成常量 / `null`（之后 `peek` /
+/// `bestKnownPosition` 报出的非哨兵值就是目标），也是一次取数，同记
+/// [issuedPositionRead]。最佳已知位置在途时就是目标、又是普通 `int`：同一个库里拿它和
+/// 实时位置比，记 [bestKnownVsLive]（账上应为 0；边界见规则说明）。
 ///
 /// 作用域跟着类型走、不跟着 `fushi_seek_landing_guess` 的播放路径作用域走：看得到
 /// `SeekTargetMs` 的包（依赖闭包里有 fushi_core）都挂了插件，作用域就是挂了插件的
@@ -23,10 +26,15 @@ abstract final class SeekTargetUnwrap {
   /// `SeekTracker.reconcile(<常量>)` / 撕下 `reconcile`。
   static const String issuedPositionRead = 'issuedPositionRead';
 
+  /// 同一个库里，`SeekTracker` 的最佳已知位置（`reconcile` / `peek` /
+  /// `bestKnownPosition`，在途时就是目标）与这个 tracker 绑定的实时位置（或喂给
+  /// `reconcile` 的位置流值）做关系比较、`==` / `!=`、相减或 `compareTo`。
+  static const String bestKnownVsLive = 'bestKnownVsLive';
+
   static const RuleLedger ledger = RuleLedger(
     name: ruleName,
     scope: ImportSectionOrder.packages,
-    kinds: <String>{issuedPositionRead},
+    kinds: <String>{issuedPositionRead, bestKnownVsLive},
     allowances: <Allowance>[
       // ALLOWANCES-BEGIN
       Allowance(
@@ -39,9 +47,10 @@ abstract final class SeekTargetUnwrap {
       Allowance(
         'fushi/test/media/video/seek_tracker_test.dart',
         issuedPositionRead,
-        7,
-        'SeekTracker 的单测：以字面量模拟位置流喂给 reconcile，断言在途 / 落地前后'
-            '调和出的位置（测的正是这个出口本身）',
+        19,
+        'SeekTracker 的单测：以字面量模拟位置流喂给 reconcile（7 处）、以只被写成'
+            '字面量的假播放器绑 livePositionMs（12 处），断言在途 / 落地前后调和出的'
+            '位置（测的正是这几个出口本身）',
       ),
       Allowance(
         'packages/fushi_audio/lib/src/audiobook/playback_coordinator.dart',

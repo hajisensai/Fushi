@@ -11,8 +11,12 @@
 ///
 /// 需要普通 `int` 的只有两处，都经受控出口：
 /// - 「目标或实时位置二选一」的最佳已知位置（显示、相对 seek 的基准、A-B 端点、
-///   落库）由 `SeekTracker` 的 `reconcile` / `peek` / `bestKnownPosition` 产出，它们
-///   是普通 `int`、是位置而不是目标；
+///   落库）由 `SeekTracker` 的 `reconcile` / `peek` / `bestKnownPosition` 产出。它们是
+///   普通 `int`，**在途时就是目标**：拿它和同一播放器的实时位置比，类型挡不住。
+///   `fushi_seek_target_unwrap` 在同一个库里按元素认这个形状（`bestKnownVsLive`），
+///   并把给 `reconcile` 喂常量、把 `SeekTracker` 的 `livePositionMs` 绑成常量 / `null`
+///   记成取数；最佳已知位置经公开 getter 出了库（`VideoPlayerController
+///   .resumePositionMs`）再与实时位置相比，规则看不到，由行为测试守住；
 /// - 真要拿目标本身的数（`SeekTracker` 实现上面那几个出口、有声书协调器报
 ///   `effectivePosition`、测试替身模拟后端落在目标上）只能读 [issuedPosition]。
 ///   Dart 管不住「谁能调这个 getter」，这是类型表达不了的剩余部分：
