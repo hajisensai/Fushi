@@ -54,9 +54,11 @@ export const MAX_CHARS = 8 * 1024 * 1024;
 /**
  * 覆盖集的窗口（字符数）。候选超出预算时只保留一组**真实的**候选，满足不变式：任何一个真实候选里
  * 长度为 [WINDOW] 的子串、以及它的头 [WINDOW] 个字符与末 [WINDOW] 个字符，都出现在某个保留的候选
- * 里（拼接见 [seamCovering]，并集见 [minimalCover]）。守卫的判据都是这种局部文本（带引号的标签名、
- * 选择器片段、`closest('rt')`、节点名比对），所以覆盖集对它们与完整展开等价；保留的候选都是真实的
- * 值，不会多出误报。长于 [WINDOW]、又跨过一处被覆盖的拼接点的匹配不保证看得见（BUG-5783 第 8 类）。
+ * 里（拼接见 [seamCovering]，并集见 [minimalCover]）。所以对判据中长度不超过 [WINDOW] 的部分（带
+ * 引号的标签名、`closest('rt')`、短选择器片段、节点名比对），覆盖集与完整展开等价；保留的候选都是真实
+ * 的值，不会多出误报。更长的匹配（从引号起一直到标签名、`nodeName` 后隔数十个字符、`createTreeWalker`
+ * 实参）若跨过一处被覆盖的拼接点，以及在覆盖集上做改变长度的字符串方法（如 `replaceAll` 把长占位符
+ * 换成短串）之后的结果，都不保证看得见，见 BUG-5783 第 8 类。
  * 窗口取 16：fushi/lib 里最密的拼接（诊断行、阅读器 CSS、按键桥脚本）在预算内都收得下覆盖集。
  */
 export const WINDOW = 16;
@@ -430,7 +432,7 @@ const HASH_DROP_1 = powWindow(HASH_BASE_1);
 const HASH_DROP_2 = powWindow(HASH_BASE_2);
 
 /**
- * `s` 里每个长 [WINDOW] 的子串的滚动哈希（两个 32 位多项式哈希拼成一个 53 位整数；[covering]
+ * `s` 里每个长 [WINDOW] 的子串的滚动哈希（两个 32 位多项式哈希拼成一个 53 位整数；[minimalCover]
  * 只拿它判「这个窗口见没见过」，逐个切子串进 Set 太慢——覆盖集的候选是整段注入脚本）。
  */
 function windowHashes(s) {
