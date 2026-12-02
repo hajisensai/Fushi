@@ -16,7 +16,6 @@
 // 分词也不给换代之后的同句调用复用。
 library;
 
-import 'dart:async';
 import 'dart:collection';
 
 import '../engine/fushidicts.dart';
@@ -78,18 +77,15 @@ abstract final class TokenizationService {
     if (hit != null) return Future<List<String>>.value(hit);
     final Future<List<String>>? pending = _inFlight[text];
     if (pending != null) return pending;
-    final Future<List<String>> request = _tokenize(text, _boundKey);
+    // 摘登记挂在交给调用方的同一个 future 上（whenComplete 原样带着失败），不另起一条要
+    // 吞掉失败的旁支。回调必须是语句体：`=> _inFlight.remove(text)` 会把被移除的 future
+    // （它自己）当返回值交给 whenComplete 去等，永远等不完。换代后同一句可能已登记了新一代
+    // 的请求，只摘自己那一项。失败照样摘掉（下一次调用重新发命令 = 重试）。
+    late final Future<List<String>> request;
+    request = _tokenize(text, _boundKey).whenComplete(() {
+      if (identical(_inFlight[text], request)) _inFlight.remove(text);
+    });
     _inFlight[text] = request;
-    // 回调必须是语句体：`=> _inFlight.remove(text)` 会把被移除的 future（它自己）
-    // 当返回值交给 whenComplete 去等，永远等不完。换代后同一句可能已登记了新一代的
-    // 请求，只摘自己那一项。失败照样摘掉（下一次调用重新发命令 = 重试）。
-    unawaited(
-      request
-          .then<void>((List<String> _) {}, onError: (Object _) {})
-          .whenComplete(() {
-            if (identical(_inFlight[text], request)) _inFlight.remove(text);
-          }),
-    );
     return request;
   }
 

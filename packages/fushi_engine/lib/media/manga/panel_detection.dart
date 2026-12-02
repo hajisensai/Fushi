@@ -414,17 +414,25 @@ class OnnxPanelDetector implements PanelDetector {
         '$pageKey|$modelRevision|${direction.name}|$cropParameters|640x640';
     final PanelDetectionResult? cached = _cache.read(key);
     if (cached != null) return Future<PanelDetectionResult>.value(cached);
-    final Future<PanelDetectionResult> result = _serial.then((_) async {
-      final PanelDetectionResult? again = _cache.read(key);
-      if (again != null) return again;
-      final PanelDetectionResult computed = await _detectUnlocked(
-        prepare,
-        direction,
-      );
-      if (!computed.retryable) _cache.write(key, computed);
-      return computed;
+    // 串行队列只传「上一次结束了」：每次占一个只会正常完成的 [done]，失败只交给等 [result] 的
+    // 调用方，不在队列上另挂一个吞掉失败的处理函数。
+    final Future<void> previous = _serial;
+    final Completer<void> done = Completer<void>();
+    _serial = done.future;
+    final Future<PanelDetectionResult> result = previous.then((_) async {
+      try {
+        final PanelDetectionResult? again = _cache.read(key);
+        if (again != null) return again;
+        final PanelDetectionResult computed = await _detectUnlocked(
+          prepare,
+          direction,
+        );
+        if (!computed.retryable) _cache.write(key, computed);
+        return computed;
+      } finally {
+        done.complete();
+      }
     });
-    _serial = result.then<void>((_) {}, onError: (_) {});
     return result;
   }
 
@@ -514,7 +522,7 @@ class OnnxPanelDetector implements PanelDetector {
           boxData == null ||
           scoreData.length != labelData.length ||
           boxData.length != scoreData.length * 4) {
-        throw StateError('invalid processed panel output shape');
+        throw const FormatException('invalid processed panel output shape');
       }
       return <_PanelDetection>[
         for (int i = 0; i < scoreData.length; i++)
@@ -532,7 +540,9 @@ class OnnxPanelDetector implements PanelDetector {
         : outputs[outputName!];
     final Float32List? values = tensor?.floatData;
     if (values == null || tensor == null || !_isNx6Shape(tensor.shape)) {
-      throw StateError('panel detector output must contain Nx6 float values');
+      throw const FormatException(
+        'panel detector output must contain Nx6 float values',
+      );
     }
     return <_PanelDetection>[
       for (int offset = 0; offset < values.length; offset += 6)

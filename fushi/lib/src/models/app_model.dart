@@ -4636,13 +4636,14 @@ class AppModel
   void _rebuildDictPathsCache() {
     if (_engineRescheduleQueued) return;
     _engineRescheduleQueued = true;
+    // 运行期失败（[Exception]）记日志；原生库加载失败等 [Error] 不在这里吞掉，交给 zone。
     unawaited(
-      _scheduleDictPathsAsync().then<void>(
-        (bool _) {},
-        onError: (Object e, StackTrace st) {
-          ErrorLogService.instance.log('AppModel.engineReschedule', e, st);
-        },
-      ),
+      _scheduleDictPathsAsync().then<void>((bool _) {}).onError<Exception>((
+        Exception e,
+        StackTrace st,
+      ) {
+        ErrorLogService.instance.log('AppModel.engineReschedule', e, st);
+      }),
     );
   }
 
