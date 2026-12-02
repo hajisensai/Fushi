@@ -7,6 +7,7 @@ import 'dart:typed_data';
 import 'package:ffi/ffi.dart';
 import 'package:fushi_core/fushi_core.dart' show spawnOwnedIsolate;
 import 'package:fushi_ffi_view/fushi_ffi_view.dart';
+import 'package:fushi_ffi_view/native_call.dart' show FfiStatus;
 import 'package:fushi_isolate_reply/fushi_isolate_reply.dart';
 
 import 'fushi_rwkv_library.dart';
