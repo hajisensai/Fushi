@@ -196,7 +196,9 @@ void main() {
             createdAt: 1,
           ),
         );
-    await db.setPref('audiobook_pos_Bk', '12345');
+    await AudiobookStateStore(
+      db,
+    ).putPosition('Bk', positionMs: 12345, stampMs: 1);
     await db.setReadingStatistic(
       ReadingStatisticsCompanion.insert(
         title: 'Bk',
@@ -801,41 +803,40 @@ void main() {
 
   // ── TODO-1193: DB-only data categories (progress/statistics/settings/
   //    profiles) selectable to EXCLUDE ────────────────────────────────
-  test('unticking progress strips reader_positions/bookmarks/audiobook_pos_ '
-      '(statistics + settings kept)', () async {
-    final built = await buildDataSource();
-    final zip = p.join(src.path, 'no_progress.zip');
-    await built.service.createBackup(
-      zip,
-      categories: allExcept(BackupCategory.progress),
-    );
-    await built.db.close();
+  test(
+    'unticking progress strips reader_positions/bookmarks/audiobook_progress '
+    '(statistics + settings kept)',
+    () async {
+      final built = await buildDataSource();
+      final zip = p.join(src.path, 'no_progress.zip');
+      await built.service.createBackup(
+        zip,
+        categories: allExcept(BackupCategory.progress),
+      );
+      await built.db.close();
 
-    final FushiDatabase db = await openBackupDb(zip, dst);
-    try {
-      expect(await countRows(db, 'reader_positions'), 0);
-      expect(await countRows(db, 'bookmarks'), 0);
-      final Map<String, String> prefs = await db.getAllPrefs();
-      expect(
-        prefs.keys.any((String k) => k.startsWith('audiobook_pos_')),
-        isFalse,
-      );
-      expect(await countRows(db, 'reading_statistics'), 1);
-      expect(
-        await countRows(db, 'activity_events'),
-        1,
-        reason: '统计勾选 → 活动事实流照常随包',
-      );
-      expect(
-        await countRows(db, 'galgame_sessions'),
-        1,
-        reason: '统计勾选 → 游戏会话事实照常随包',
-      );
-      expect(prefs['theme_mode'], 'dark');
-    } finally {
-      await db.close();
-    }
-  });
+      final FushiDatabase db = await openBackupDb(zip, dst);
+      try {
+        expect(await countRows(db, 'reader_positions'), 0);
+        expect(await countRows(db, 'bookmarks'), 0);
+        expect(await countRows(db, 'audiobook_progress'), 0);
+        expect(await countRows(db, 'reading_statistics'), 1);
+        expect(
+          await countRows(db, 'activity_events'),
+          1,
+          reason: '统计勾选 → 活动事实流照常随包',
+        );
+        expect(
+          await countRows(db, 'galgame_sessions'),
+          1,
+          reason: '统计勾选 → 游戏会话事实照常随包',
+        );
+        expect((await db.getAllPrefs())['theme_mode'], 'dark');
+      } finally {
+        await db.close();
+      }
+    },
+  );
 
   test(
     'unticking statistics strips the statistics tables (progress kept)',
@@ -894,9 +895,9 @@ void main() {
         reason: 'pure setting stripped',
       );
       expect(
-        prefs['audiobook_pos_Bk'],
-        '12345',
-        reason: 'progress pref preserved under a settings strip',
+        (await AudiobookStateStore(db).position('Bk')).positionMs,
+        12345,
+        reason: 'audiobook progress preserved under a settings strip',
       );
       expect(
         (await db

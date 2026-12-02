@@ -20,6 +20,37 @@ import 'e3_backfill.dart' show kV182SourceScanIndexPrefix;
 /// 已退役的偏好键族（见库文档）。P0 落地时为空，各项 PR 追加。
 final List<PrefKeyFamily<Object?>> kV183RetiredPrefKeyFamilies =
     List<PrefKeyFamily<Object?>>.unmodifiable(<PrefKeyFamily<Object?>>[
+      // I2（设计 §3.8，段 `i2/state`）：有声书位置进 `audiobook_progress`，逐本播放设置
+      // 进 `audiobook_playback_settings`，健康度覆盖并回 `audiobooks` 的 health 列。
+      // `audiobook_pos_` 也覆盖它的戳键 `audiobook_pos_at_`（同理 `audiobook_delay_`）。
+      PrefKeyFamily.retired(
+        prefix: 'audiobook_pos_',
+        movedTo: 'audiobook_progress',
+      ),
+      PrefKeyFamily.retired(
+        prefix: 'audiobook_delay_',
+        movedTo: 'audiobook_playback_settings',
+      ),
+      PrefKeyFamily.retired(
+        prefix: 'audiobook_speed_',
+        movedTo: 'audiobook_playback_settings',
+      ),
+      PrefKeyFamily.retired(
+        prefix: 'audiobook_volume_',
+        movedTo: 'audiobook_playback_settings',
+      ),
+      PrefKeyFamily.retired(
+        prefix: 'audiobook_follow_',
+        movedTo: 'audiobook_playback_settings',
+      ),
+      PrefKeyFamily.retired(
+        prefix: 'audiobook_image_pause_',
+        movedTo: 'audiobook_playback_settings',
+      ),
+      PrefKeyFamily.retired(
+        prefix: 'audiobook_health_overlay_',
+        movedTo: 'audiobooks',
+      ),
       // E3：来源扫描索引（快照 + 逐条日志 `<快照键>~<rel>`）→ `source_entries`。
       PrefKeyFamily.retired(
         prefix: kV182SourceScanIndexPrefix,

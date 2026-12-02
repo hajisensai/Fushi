@@ -1091,6 +1091,5 @@ class AppTtsRenderRunner implements TtsRenderRunner {
       audioPaths: persistedAudio,
     );
     await repo.saveCues(bookKey: job.bookKey, cues: cues);
-    await repo.updateHealthOverlay(bookKey: job.bookKey, health: health);
   }
 }

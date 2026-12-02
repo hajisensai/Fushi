@@ -192,7 +192,9 @@ class _AudiobookImportDialogState extends State<AudiobookImportDialog>
       _existing = existing;
       _existingLoaded = true;
       if (existing != null) {
-        _healthFuture = widget.repo.resolveHealth(existing);
+        _healthFuture = Future<AudiobookHealth>.value(
+          AudiobookHealth.fromAudiobook(existing),
+        );
         if (!_existingHasAudio(existing)) {
           _patchingAudio = true;
           _alignmentPath = existing.alignmentPath;
@@ -1008,7 +1010,7 @@ class _AudiobookImportDialogState extends State<AudiobookImportDialog>
           );
         }
         await widget.repo.saveCues(bookKey: widget.bookKey, cues: parsed.cues);
-        await widget.repo.updateHealthOverlay(
+        await widget.repo.writeHealth(
           bookKey: widget.bookKey,
           health: parsed.health,
         );

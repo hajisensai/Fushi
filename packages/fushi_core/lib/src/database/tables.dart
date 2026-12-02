@@ -68,6 +68,9 @@ class SearchHistoryItems extends Table {
 }
 
 // ── audiobooks ──────────────────────────────────────────────────────
+/// v183（I2）删了 `follow_audio` 列：正文跟随是逐本播放设置，唯一真相在
+/// `audiobook_playback_settings.follow_audio`。旧列 v182 从不读（只认偏好），
+/// `i2/state` 不回填、直接删。
 @DataClassName('AudiobookRow')
 @TableIndex.sql(
   'CREATE UNIQUE INDEX idx_audiobooks_audiobook_id ON audiobooks (audiobook_id) '
@@ -84,7 +87,6 @@ class Audiobooks extends Table {
   IntColumn get matchRatePct => integer().nullable()();
   DateTimeColumn get healthMeasuredAt => dateTime().nullable()();
   TextColumn get healthReason => text().nullable()();
-  BoolColumn get followAudio => boolean().nullable()();
 
   /// v183（I1）：有声书单一身份 `audiobook_identities.audiobook_id`；`''` = 尚未绑定。
   /// 部分唯一索引 `idx_audiobooks_audiobook_id`（`WHERE audiobook_id != ''`）。

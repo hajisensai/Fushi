@@ -27,6 +27,7 @@ import 'package:path/path.dart' as p;
 
 import '../helpers/interconnect_legacy_host_scope.dart';
 import '../support/app_host_test_assembly.dart';
+import '../../../packages/fushi_core/test/support/audiobook_state_seams.dart';
 
 /// 记下 client DB 上执行的每条语句（`S|I|U|D|C|B <sql>`）。
 class _CountingInterceptor extends QueryInterceptor {
@@ -420,13 +421,10 @@ void main() {
       for (int i = from; i < from + n; i++) {
         final String key = 'ab-$i';
         await _seedHostAudiobook(hostDb, key);
-        await hostDb.setPrefTyped<int>(audiobookPositionPrefKey(key), 1000 + i);
-        await hostDb.setPrefTyped<int>(audiobookPositionAtPrefKey(key), 7000);
-        await localDb.setPrefTyped<int>(
-          audiobookPositionPrefKey(key),
-          1000 + i,
-        );
-        await localDb.setPrefTyped<int>(audiobookPositionAtPrefKey(key), 7000);
+        await hostDb.seedAudiobookPosition(key, 1000 + i);
+        await hostDb.seedAudiobookPositionStamp(key, 7000);
+        await localDb.seedAudiobookPosition(key, 1000 + i);
+        await localDb.seedAudiobookPositionStamp(key, 7000);
       }
     }
 
@@ -473,15 +471,12 @@ void main() {
       await seedAudiobooks(2);
       await round();
       await round();
-      await hostDb.setPrefTyped<int>(audiobookPositionPrefKey('ab-1'), 5555);
-      await hostDb.setPrefTyped<int>(audiobookPositionAtPrefKey('ab-1'), 9000);
+      await hostDb.seedAudiobookPosition('ab-1', 5555);
+      await hostDb.seedAudiobookPositionStamp('ab-1', 9000);
 
       final SyncRunReport report = await round();
       expect(report.conflicts, isEmpty);
-      expect(
-        await localDb.getPrefTyped<int>(audiobookPositionPrefKey('ab-1'), 0),
-        5555,
-      );
+      expect(await localDb.audiobookPositionOr('ab-1', 0), 5555);
       expect(
         await localDb.getSyncBaseline(
           'ab-1',

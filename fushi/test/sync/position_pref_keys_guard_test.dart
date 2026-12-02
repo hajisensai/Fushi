@@ -53,35 +53,18 @@ void main() {
     });
   });
 
-  group('有声书断点键（audiobook_pos_*）逐字节冻结', () {
-    test('位置键 / 时间戳键', () {
-      expect(audiobookPositionPrefKey('bookA'), 'audiobook_pos_bookA');
-      expect(audiobookPositionAtPrefKey('bookA'), 'audiobook_pos_at_bookA');
-    });
-
-    test('位置键逆解析：排除更长前缀的 at_ 时间戳键', () {
-      expect(audiobookKeyFromPositionPrefKey('audiobook_pos_bookA'), 'bookA');
-      expect(audiobookKeyFromPositionPrefKey('audiobook_pos_at_bookA'), isNull);
-      expect(audiobookKeyFromPositionPrefKey('audiobook_pos_'), isNull);
-      expect(audiobookKeyFromPositionPrefKey('unrelated_key'), isNull);
-    });
-  });
-
   group('PositionPrefKeys 生成器本体', () {
-    test('两个冻结实例的前缀逐字节正确', () {
+    test('冻结实例的前缀逐字节正确', () {
       expect(
         videoRemotePositionPrefKeys.positionPrefix,
         'video_remote_position_',
       );
       expect(videoRemotePositionPrefKeys.atPrefix, 'video_remote_position_at_');
-      expect(audiobookPositionPrefKeys.positionPrefix, 'audiobook_pos_');
-      expect(audiobookPositionPrefKeys.atPrefix, 'audiobook_pos_at_');
     });
 
     test('roundtrip：positionKey → idFromPositionKey 恒等；atKey 恒 null', () {
       for (final PositionPrefKeys keys in <PositionPrefKeys>[
         videoRemotePositionPrefKeys,
-        audiobookPositionPrefKeys,
       ]) {
         for (final String id in <String>['a', 'video/嵌套/名', 'u#ep3']) {
           expect(keys.idFromPositionKey(keys.positionKey(id)), id);

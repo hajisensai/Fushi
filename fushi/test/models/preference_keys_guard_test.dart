@@ -306,7 +306,7 @@ class Repo {
       patterns.keys,
       containsAll(<String>[
         'video_danmaku_episode/*',
-        'audiobook_pos_*',
+        'video_orientation::*',
         'bookmarks_*',
         'video_duration_ms_*',
       ]),
@@ -572,8 +572,9 @@ const int _kServerSubtitlePrefConstsCeiling = 8;
 /// 迁到 `prefs.get(PrefKey)` 后自然变少，届时跟着调低）。
 const int _kDefaultBindingMinChecked = 90;
 
-/// 动态键守卫至少要解析出的模式数（2026-11-28 实测 39，防解析塌掉）。
-const int _kDynamicPrefKeyPatternsFloor = 30;
+/// 动态键守卫至少要解析出的模式数（防解析塌掉）。2026-11-28 实测 39；2026-12-02 第 3 批 I2
+/// 把有声书位置 / 播放设置键族搬进表后实测 30。键族随搬表继续变少时跟着调低，留约 5 条余量。
+const int _kDynamicPrefKeyPatternsFloor = 25;
 
 /// 拼出来、却**不按键族登记**的动态键：运行时段是有限枚举或哈希，不是内容标识，名字形状
 /// 兜底在它们身上判不出别的结果（或者正是靠兜底才判对）。只减不增——新的动态键族一律登记成
@@ -596,7 +597,7 @@ const int _kEnumeratedDynamicPrefKeysCeiling = 5;
 /// 把 `preferences` 表读写调用点上的**动态键**解析成「写死的前缀 * 写死的后缀」模式。
 ///
 /// 认得的第一参形态：
-///  - 插值字面量 `'audiobook_pos_$bookKey'`；开头的插值若是字符串常量
+///  - 插值字面量 `'video_danmaku_episode/$bookUid'`；开头的插值若是字符串常量
 ///    （`'$kFooPrefix$id'`）或另一个键构造函数（`'${fooKey(id)}~'`）就继续解析下去；
 ///  - 键构造函数 / getter（`fooKey(id)`、`_key(legacy)`）：函数体是单个表达式或单条
 ///    `return`。本文件的优先，跨文件按写法收窄（见 `_buildersNamed`）；
