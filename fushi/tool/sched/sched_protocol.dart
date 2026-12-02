@@ -141,7 +141,18 @@ const int kSchedProtocol = 1;
 /// worker_proc.sh admits (SchedJob.workerAdmitsMemory, read from the
 /// snapshot): an older snapshot keeps the older rule beside a slot someone
 /// else holds. Worker scripts wait for their children through wp_wait.
-const int kSchedGeneration = 19;
+///
+/// 20: budgets are 3/4 of the RAM (was 5/8; a worker's `memBudgetShare`
+/// sets its own, DistWorkerConfig) and a node's budget is its
+/// limit: a job one batch of which books more there cannot run on it -- it
+/// is not queued for it nor counted in its ETA, and its queued line names
+/// the limit (schedWaits, the policy's own judgment, replaces the daemon's
+/// copy); the idle-node exception and the per-snapshot admission flag
+/// (SchedJob.workerAdmitsMemory, SchedNode.checksMemory) are gone, a remote
+/// batch's ceiling is the node's budget, and a red remote batch during
+/// which the kernel's OOM killer struck (worker_proc.sh WP_OOM_KILL) is a
+/// memory failure of the node, not a verdict.
+const int kSchedGeneration = 20;
 
 /// Every message type and the fields it may carry (besides `t`). Encoders
 /// go through [schedMessage], which rejects a field not listed here, so this

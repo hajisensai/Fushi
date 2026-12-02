@@ -147,21 +147,17 @@ void main() {
       // 2026-11-10: the 8 GB ceiling killed one full analyze in five.
       expect(analyze.capMb, 16384);
       expect(analyze.bookedMb, 8192);
-      // On a 64 GB machine (40 GB since 2026-11-20, the owner's call): three
-      // test runs at their fixed booking fit, as the replay that set the
-      // budget assumed; a fourth never does, nor do three next to an
-      // analyze. Two tests and an analyze fit, as do a test and both light
-      // slots.
+      // On a 64 GB machine (48 GB since 2026-12-02, the owner's call: 3/4
+      // of the RAM): the three slots' test runs fit next to an analyze, and
+      // a test with both light lanes busy does too.
       final int test = heavyNeedFor(HeavyKind.test).bookedMb;
       final int budget = defaultHeavyBudgetMb(65156);
-      expect(3 * test, lessThanOrEqualTo(budget));
-      expect(4 * test, greaterThan(budget));
-      expect(3 * test + analyze.bookedMb, greaterThan(budget));
-      expect(2 * test + analyze.bookedMb, lessThanOrEqualTo(budget));
+      expect(3 * test + analyze.bookedMb, lessThanOrEqualTo(budget));
       expect(
         test + kLightSlotCount * analyze.bookedMb,
         lessThanOrEqualTo(budget),
       );
+      expect(5 * test, greaterThan(budget));
     });
   });
 
@@ -172,10 +168,24 @@ void main() {
     expect(defaultHeavySlots(256 * 1024), 4);
   });
 
-  test('defaultHeavyBudgetMb: 5/8 of the RAM in whole GB', () {
-    expect(defaultHeavyBudgetMb(65156), 40960);
-    expect(defaultHeavyBudgetMb(32 * 1024), 20480);
-    expect(defaultHeavyBudgetMb(8 * 1024), 5120);
+  test('defaultHeavyBudgetMb: 3/4 of the RAM (or a node share), '
+      'down to 256 MB', () {
+    expect(defaultHeavyBudgetMb(65156), 48640);
+    expect(defaultHeavyBudgetMb(32 * 1024), 24576);
+    expect(defaultHeavyBudgetMb(16384), 12288);
+    expect(defaultHeavyBudgetMb(15917), 11776);
+    expect(defaultHeavyBudgetMb(19925), 14848);
+    expect(
+      defaultHeavyBudgetMb(19925, share: (num: 4, den: 5)),
+      15872,
+      reason: 'self-linux, a 20 GB VM at 4/5 (owner, 2026-12-02)',
+    );
+    expect(
+      defaultHeavyBudgetMb(16384, share: (num: 4, den: 5)),
+      13056,
+      reason: 'self-mac, 16 GB at 4/5',
+    );
+    expect(defaultHeavyBudgetMb(8 * 1024), 6144);
   });
 
   test('heavyRunKey: one run however the tool and directory are spelled', () {

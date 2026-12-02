@@ -11,6 +11,8 @@
 // from history and runs the same policy.
 
 import '../test_flow/dist_plan.dart' show DistPlatform;
+import '../test_flow/heavy_budget.dart'
+    show HeavyBudgetShare, defaultHeavyBudgetMb, kHeavyBudgetShare;
 import '../test_flow/heavy_worktree_key.dart';
 
 /// The name of this machine's node. Every other node is a dist worker slot
@@ -55,7 +57,6 @@ class SchedNode {
     this.foreignLanes = const <int>{},
     this.busySlots = const <int>{},
     this.measuredMb = const <SchedJobKind, int>{},
-    this.checksMemory = false,
     this.memShortWhy,
   });
 
@@ -74,7 +75,9 @@ class SchedNode {
   /// Memory all running tasks together may book: defaultHeavyBudgetMb of
   /// the node's RAM (this machine: FUSHI_HEAVY_BUDGET_MB or its own RAM; a
   /// remote node: the RAM its probe reported, SchedProbe.memTotalMb). Null =
-  /// RAM unknown (a shim older than `mem_total_mb`): slots only.
+  /// RAM unknown (a shim older than `mem_total_mb`): slots only. It is also
+  /// the node's limit: a job one batch of which books more here
+  /// (SchedJob.memMbOn) cannot run on it at all (sched_policy.dart).
   /// 2026-12-02: remote nodes had no budget, so self-linux (16 GB, no swap,
   /// slots 2) ran a full analyze next to a test batch and the kernel's OOM
   /// killer took the analysis server (flutter analyze exit 247 = -9).
@@ -126,15 +129,6 @@ class SchedNode {
   /// of them is not in the map (it books its ceiling, [schedBookMbOn]).
   final Map<SchedJobKind, int> measuredMb;
 
-  /// Remote nodes whose worker can admit each batch by the machine's
-  /// available memory (SchedRemote.checksMemory, RAM known). Memory nobody
-  /// here booked (a [busySlots] slot, another coordinator's run) is the
-  /// worker's to judge there for a job whose snapshot's scripts do judge it
-  /// ([SchedJob.workerAdmitsMemory]), so it does not end idleness for that
-  /// job: with nothing of this scheduler's running, the node takes one of
-  /// its batches whatever its booking, and the worker admits it or not.
-  final bool checksMemory;
-
   /// Set while the node's worker recently found the machine short of memory
   /// for a batch (SchedRemoteFailureKind.memory): why; no task goes here
   /// until the backoff ends.
@@ -177,11 +171,10 @@ class SchedUnit {
 /// the kind's ceiling [capMb] until there are enough of them -- not the
 /// client's number, which says nothing about another OS: 2026-12-02 a full
 /// analyze booked at the Windows desktop's 8 GB was OOM-killed on self-linux
-/// (16 GB, no swap) in 36 of 64 runs, at 10 GB and growing. A ceiling past
-/// the node's budget runs there only by the policy's idle rule; where the
-/// node's worker admits by the machine's memory ([SchedNode.checksMemory])
-/// what others hold there does not end idleness, elsewhere it does
-/// (SchedNode.busySlots, memory unknown).
+/// (16 GB, no swap) in 36 of 64 runs, at 10 GB and growing. A booking past
+/// the node's budget means the job cannot run there (sched_policy.dart);
+/// memory someone else holds there is the node's worker's to judge
+/// (worker_proc.sh wp_mem_admit).
 int schedBookMbOn(
   SchedJobKind kind, {
   required int memMb,
@@ -191,14 +184,20 @@ int schedBookMbOn(
 
 /// The ceiling a remote worker holds one batch to (DIST_MEM_CAP_MB,
 /// worker_proc.sh wp_mem_watch): the kind's ceiling [capMb], and never more
-/// than the node's RAM less an eighth (at least 1 GB) for the system, so a
-/// runaway is ended and reported instead of taken by the kernel's OOM
-/// killer with whatever else runs there. [memTotalMb] null (RAM unknown):
-/// [capMb].
-int schedRemoteCapMb(int capMb, int? memTotalMb) {
+/// than the node's limit -- its budget, defaultHeavyBudgetMb of its RAM, the
+/// same number that decides whether the job may go there at all -- so a
+/// runaway is ended and reported (and its peak books the kind past the
+/// limit there from then on) instead of taken by the kernel's OOM killer
+/// with whatever else runs there. [memTotalMb] null (RAM unknown): [capMb].
+/// [share]: the node's `memBudgetShare` (DistWorkerConfig.memBudgetShare).
+int schedRemoteCapMb(
+  int capMb,
+  int? memTotalMb, {
+  HeavyBudgetShare share = kHeavyBudgetShare,
+}) {
   if (memTotalMb == null) return capMb;
-  final int room = memTotalMb - schedRemoteReserveMb(memTotalMb);
-  return capMb < room ? capMb : room;
+  final int limit = defaultHeavyBudgetMb(memTotalMb, share: share);
+  return capMb < limit ? capMb : limit;
 }
 
 /// What a remote machine keeps free for its system (DIST_MEM_FLOOR_MB): an
@@ -245,7 +244,6 @@ class SchedJob {
     this.prepareKey,
     this.blockedSinceUs,
     this.runningUnits = const <SchedUnit>[],
-    this.workerAdmitsMemory = false,
   });
 
   final String id;
@@ -317,13 +315,6 @@ class SchedJob {
 
   int get pendingMs =>
       pending.fold<int>(0, (int s, SchedUnit u) => s + u.weightMs);
-
-  /// Whether the worker scripts of the job's snapshot admit each batch by
-  /// the machine's available memory (sched_worker_config.dart
-  /// distSnapshotAdmitsMemory): a batch runs its snapshot's scripts, so only
-  /// then may a node whose worker could check ([SchedNode.checksMemory])
-  /// take it beside memory nobody here booked. False until known.
-  final bool workerAdmitsMemory;
 }
 
 /// A batch running now.

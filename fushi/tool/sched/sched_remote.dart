@@ -15,6 +15,7 @@
 // / worker_build / worker_kill, exit-code decoding).
 
 import '../test_flow/dist_plan.dart' show DistPlatform;
+import '../test_flow/heavy_budget.dart' show HeavyBudgetShare;
 import 'sched_work.dart';
 import 'sched_worker_config.dart' show DistMemShort;
 
@@ -127,6 +128,7 @@ class SchedRemoteResult {
     this.peakMb,
     this.overCap,
     this.memShort,
+    this.oomKills,
   });
 
   /// The worker's exit code (distRemoteExitCode applied).
@@ -148,6 +150,10 @@ class SchedRemoteResult {
   /// Non-null: the machine could not admit the batch; nothing ran ([infra]
   /// says so too).
   final DistMemShort? memShort;
+
+  /// Non-null: processes on the machine were ended by the kernel's OOM
+  /// killer while the batch ran (how many, worker_proc.sh WP_OOM_KILL).
+  final int? oomKills;
 }
 
 /// What one remote batch may take on its node (worker_proc.sh).
@@ -180,17 +186,15 @@ abstract class SchedRemote {
   /// Every `slot` argument below is 0-based (0 .. slots - 1).
   int get slots;
 
+  /// The share of the machine's RAM its work may book
+  /// (DistWorkerConfig.memBudgetShare).
+  HeavyBudgetShare get memBudgetShare;
+
   /// Owner cap on test processes per batch (workers.local.json concurrency).
   int? get concurrency;
 
   /// Whether the node can run itest batches (trusted macOS with `itest`).
   bool get runsItests;
-
-  /// Whether its worker admits each batch by the machine's available memory
-  /// ([SchedRemoteMemory], worker_proc.sh wp_mem_admit): a trusted Linux or
-  /// macOS node. A shim runs what its installed scripts do with no
-  /// environment from here, and Git Bash cannot read Windows memory.
-  bool get checksMemory;
 
   /// The commit slot [slot] holds checked out and prepared, if any.
   String? warmCommit(int slot);

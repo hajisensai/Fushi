@@ -30,6 +30,16 @@ WP_OVER_CAP='::fushi-dist over-cap::'
 # WP_MEM_SHORT_EXIT before it starts anything (wp_mem_admit).
 WP_MEM_SHORT='::fushi-dist mem-short::'
 WP_MEM_SHORT_EXIT=77
+# The kernel's OOM killer ended processes on the machine while the work ran
+# (sched_worker_config.dart kDistOomKillMarker): `<marker> <kills>`, written
+# to stderr as the work ends; a red result then is no verdict.
+WP_OOM_KILL='::fushi-dist oom-kill::'
+
+# How many processes the kernel's OOM killer has ended since boot (Linux
+# /proc/vmstat oom_kill); empty where the machine does not say.
+wp_oom_kills() {
+  awk '$1 == "oom_kill" { print $2; exit }' /proc/vmstat 2>/dev/null
+}
 
 wp_now() { date +%s; }
 
@@ -411,6 +421,7 @@ wp_work_begin() {
   # The machine's memory first: refused, nothing has started yet.
   wp_mem_admit || exit "$WP_MEM_SHORT_EXIT"
   wp_peak_file="$state/peak.$$"
+  wp_oom_from=$(wp_oom_kills)
   # One work per checkout at a time: any other peak file is a killed one's.
   rm -f "$state"/peak.*
   wp_holder "$state" "$2"
@@ -451,7 +462,7 @@ wp_stop() {
 
 # The end of wp_work_begin, whichever way the work ended.
 wp_work_end() {
-  local peak over
+  local peak over oom
   wp_stop "${wp_heartbeat:-}"
   wp_stop "${wp_mem_pid:-}"
   wp_mem_pid=
@@ -462,6 +473,13 @@ wp_work_end() {
     [ -z "$peak" ] || echo "$WP_PEAK $peak" >&2 2> /dev/null
     rm -f "$wp_peak_file" "$wp_peak_file.over"
   fi
+  if [ -n "${wp_oom_from:-}" ]; then
+    oom=$(wp_oom_kills)
+    if [ -n "$oom" ] && [ "$oom" -gt "$wp_oom_from" ]; then
+      echo "$WP_OOM_KILL $((oom - wp_oom_from))" >&2 2> /dev/null
+    fi
+  fi
+  wp_oom_from=
   [ -z "${wp_mem_res:-}" ] || rm -f "$wp_mem_res"
   wp_mem_res=
   wp_holder_clear "$1"

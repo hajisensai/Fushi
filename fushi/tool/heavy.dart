@@ -37,7 +37,7 @@
 //     cause).
 //   * Everything else -- and everything under --here or
 //     FUSHI_HEAVY_OFFLOAD=off -- runs here once the scheduler grants a local
-//     lease (a slot whose memory booking fits the 5/8-of-RAM budget next to
+//     lease (a slot whose memory booking fits the 3/4-of-RAM budget next to
 //     the others'; the same command from the same directory submitted again
 //     while it queues takes the queued one's place). It runs at below-normal
 //     priority under a memory ceiling (a Windows Job Object), with whatever
