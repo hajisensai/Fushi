@@ -198,6 +198,8 @@ import 'package:fushi/src/srs/srs_card_appearance.dart';
 import 'package:fushi/src/srs/srs_generation_kind.dart';
 import 'package:fushi/src/srs/srs_mining.dart';
 import 'package:fushi_engine/srs/srs_mining_target.dart';
+import 'package:fushi_engine/mining/mining_destination.dart';
+import 'package:fushi/src/anki/mining_chain.dart';
 import 'package:fushi/src/srs/srs_profile_stores.dart';
 import 'package:fushi/src/srs/srs_storage_host.dart';
 import 'package:fushi/src/srs/srs_write_relay.dart';
@@ -14138,6 +14140,37 @@ class AppModel
     );
   }
 
+  /// 本机制卡此刻落到哪里（[resolveMiningDestination] 的唯一 app 侧装配：模块开关 + 叠作品
+  /// 会话的挖词目标 + 「制卡到已配对设备」）。装饰链、设置显隐、小组件、首页目标、弹窗标记
+  /// 都只读它（经 `miningDestinationProvider`），不再各自拼 `srsMiningTarget == srs`。
+  MiningDestination get miningDestination => resolveMiningDestination(
+    MiningInputs(
+      srsModuleEnabled: moduleVisibility.isEnabled(ModuleId.srs),
+      target: srsMiningTarget,
+      forwardToPairedHost: mineToServerEnabled,
+    ),
+  );
+
+  /// 替别的设备 / 浏览器扩展 / 游戏串流接收端制卡时的落点：挖词目标读激活配置的值（不叠本机
+  /// 作品会话），主机自己就是落卡端、不再转发。
+  MiningDestination get hostMiningDestination => resolveMiningDestination(
+    MiningInputs(
+      srsModuleEnabled: moduleVisibility.isEnabled(ModuleId.srs),
+      target: hostSrsMiningTarget,
+      forwardToPairedHost: false,
+    ),
+  );
+
+  /// 按 [view] 那份配置替浏览器扩展制卡时的落点（挖词目标读 [view]，模块开关是整台设备的）。
+  MiningDestination hostMiningDestinationForView(ProfileSettingsView view) =>
+      resolveMiningDestination(
+        MiningInputs(
+          srsModuleEnabled: moduleVisibility.isEnabled(ModuleId.srs),
+          target: SrsMiningTarget.fromWire(view.prefs.srsMiningTarget),
+          forwardToPairedHost: false,
+        ),
+      );
+
   // 挖词目标 = Fushi 复习时的「后台制卡」（透传 prefsRepo）：装饰链每次制卡现读它。
   bool get srsMiningBackground => prefsRepo.srsMiningBackground;
   Future<void> setSrsMiningBackground(bool value) =>
@@ -14589,13 +14622,13 @@ class AppModel
     await setStudyGoals(next);
   }
 
-  /// 复习目标为什么在首页上不出现（与 `srsMiningToReviewProvider` 同一判据：复习模块
-  /// 开着、挖词目标是 Fushi 复习时才有复习数）。
+  /// 复习目标为什么在首页上不出现（判据是 [miningDestination] 的
+  /// [MiningDestination.reviewsInFushi]：复习模块开着、复习在 Fushi 复习里时才有复习数）。
   @override
   StudyGoalReviewsHidden? get studyGoalReviewsHidden =>
       studyGoalReviewsHiddenFor(
         srsModuleEnabled: moduleVisibility.isEnabled(ModuleId.srs),
-        miningToAnki: srsMiningTarget != SrsMiningTarget.srs,
+        destination: miningDestination,
       );
 
   /// 首页「今日」格主目标（记录 id）与左右滑范围。
@@ -15711,34 +15744,38 @@ class AppModel
   /// Fushi 复习（且复习模块开着，模块开关是整台设备的）时，与 `hostMiningAnkiRepositoryProvider`
   /// 同形地包一层 [SrsMiningAnkiRepository]：制卡 / 查重 / 同词反查 / 在复习里打开都走**那份
   /// 配置**的复习副本（[extensionSrsMinerForView]），不碰 App 激活配置的复习、也不改发 Anki。
-  BaseAnkiRepository hostMiningRepositoryForView(ProfileSettingsView view) {
-    if (!moduleVisibility.isEnabled(ModuleId.srs) ||
-        SrsMiningTarget.fromWire(view.prefs.srsMiningTarget) !=
-            SrsMiningTarget.srs) {
-      return platformServices.createAnkiRepository(
-        settingsStore: view.ankiSettingsStore,
-      );
-    }
-    return _reviewMiningRepositoryForView(view);
-  }
+  BaseAnkiRepository hostMiningRepositoryForView(ProfileSettingsView view) =>
+      _hostMiningChainForView(view, hostMiningDestinationForView(view));
 
   /// 不论 [view] 自己的挖词目标，落进它那份配置复习副本的仓库（Anki 设置同样读 [view]）。
   BaseAnkiRepository _reviewMiningRepositoryForView(ProfileSettingsView view) =>
-      SrsMiningAnkiRepository(
-        inner: platformServices.createAnkiRepository(
-          settingsStore: view.ankiSettingsStore,
-        ),
+      _hostMiningChainForView(view, const ReviewDestination());
+
+  /// 按 [view] 替对端制卡的链（[MiningChainRole.host]，与 `hostMiningAnkiRepositoryProvider`
+  /// 同一个 [buildMiningChain]）：Anki 设置读 [view]，复习层落 [view] 那份配置的复习副本。
+  BaseAnkiRepository _hostMiningChainForView(
+    ProfileSettingsView view,
+    MiningDestination destination,
+  ) => buildMiningChain(
+    destination: destination,
+    role: MiningChainRole.host,
+    localBackend: platformServices.createAnkiRepository(
+      settingsStore: view.ankiSettingsStore,
+    ),
+    deps: MiningLayerDeps(
+      review: ReviewLayerDeps(
         miner: () => extensionSrsMinerForView(view),
         openNote: (String noteId) => extensionSrsOpenNote(view, noteId),
-      );
+        writer: srsNoteWriter,
+      ),
+    ),
+  );
 
   /// 互联主机的「保存到」（§4.8）：手机挑本机的 Anki 牌组 / 各配置的复习与牌组。见
   /// [HostRemoteMiningTargets]。
   late final HostRemoteMiningTargets hostRemoteMiningTargets =
       HostRemoteMiningTargets(
-        defaultKind: () =>
-            moduleVisibility.isEnabled(ModuleId.srs) &&
-                hostSrsMiningTarget == SrsMiningTarget.srs
+        defaultKind: () => hostMiningDestination.landsInLocalReview
             ? kRemoteMiningKindReview
             : kRemoteMiningKindAnki,
         defaultRepository: () => hostMiningAnkiRepository,
@@ -15786,11 +15823,18 @@ class AppModel
   ) async {
     if (srsProfileStoresReader == null) return null;
     if (profileUid == await database.resolveActiveProfileUid()) {
-      return SrsMiningAnkiRepository(
-        inner: platformServices.createAnkiRepository(),
-        miner: () => _hostReviewMiningMiner(profileUid),
-        openNote: (String noteId) async =>
-            await SrsAppHost.current?.openNote(noteId) ?? false,
+      return buildMiningChain(
+        destination: const ReviewDestination(),
+        role: MiningChainRole.host,
+        localBackend: platformServices.createAnkiRepository(),
+        deps: MiningLayerDeps(
+          review: ReviewLayerDeps(
+            miner: () => _hostReviewMiningMiner(profileUid),
+            openNote: (String noteId) async =>
+                await SrsAppHost.current?.openNote(noteId) ?? false,
+            writer: srsNoteWriter,
+          ),
+        ),
       );
     }
     final ProfileSettingsView? view = await _hostProfileViewForUid(profileUid);
@@ -15893,8 +15937,9 @@ class AppModel
   }
 
   /// 读 `ankiRepositoryProvider` 的委托（待发队列 / 自动重排 / 转发互联主机都在那条
-  /// 装饰器链里）。AppModel 不在 Riverpod 图里，由 main.dart 在根容器建好后注入。
-  BaseAnkiRepository Function()? ankiRepositoryReader;
+  /// 装饰器链里）。AppModel 不在 Riverpod 图里，由 main.dart 在根容器建好后注入；没注入就访问
+  /// 是装配错误（`LateInitializationError`），不退回裸后端——退回会静默绕过制卡目标。
+  late final BaseAnkiRepository Function() ankiRepositoryReader;
 
   /// **本机用户**在 app 外的制卡入口（Windows 查词浮窗 / gal 浮窗 / Android 原生悬浮窗）
   /// 用的仓库——必须与 app 内入口是同一条装饰器链，否则 Anki 没开时卡直接丢、
@@ -15902,18 +15947,15 @@ class AppModel
   ///
   /// 替**别的设备**制卡的入口（互联主机收转发、浏览器扩展、游戏串流）不走这里：
   /// 对端有自己的待发队列，主机侧再排一次会让「送没送到」变得不确定。
-  /// 未注入（测试、弹窗 / 悬浮词典引擎）时退回裸后端，与注入前行为一致。
-  BaseAnkiRepository get miningAnkiRepository =>
-      ankiRepositoryReader?.call() ?? platformServices.createAnkiRepository();
+  BaseAnkiRepository get miningAnkiRepository => ankiRepositoryReader();
 
-  /// 读 `hostMiningAnkiRepositoryProvider` 的委托，由 main.dart 注入。
-  BaseAnkiRepository Function()? hostMiningRepositoryReader;
+  /// 读 `hostMiningAnkiRepositoryProvider` 的委托，由 main.dart 注入（同上，未注入即装配错误）。
+  late final BaseAnkiRepository Function() hostMiningRepositoryReader;
 
   /// 替**别的设备**制卡的入口（互联主机收转发、浏览器扩展）用的仓库：裸本机后端，
-  /// 但遵守本机挖词目标（目标是 Fushi 复习时落复习）。未注入时退回裸后端。
+  /// 但遵守本机挖词目标（目标是 Fushi 复习时落复习）。
   BaseAnkiRepository get hostMiningAnkiRepository =>
-      hostMiningRepositoryReader?.call() ??
-      platformServices.createAnkiRepository();
+      hostMiningRepositoryReader();
 
   // BUG-726：内置扩展指纹缓存（refreshBrowserExtensionCopy 启动时填充）。
   String? _browserExtensionBuild;
@@ -17066,11 +17108,16 @@ class _AppModelRemoteLookupService
 
   @override
   Future<Map<String, String>> prepareForwardedSourceNote(
-    ForwardedMinePayload payload,
-  ) => _withForwardedMiningContext<Map<String, String>>(
+    ForwardedMinePayload payload, {
+    required AnkiSourceNote original,
+  }) => _withForwardedMiningContext<Map<String, String>>(
     payload,
     (BaseAnkiRepository repo, String raw, AnkiMiningContext context) =>
-        repo.prepareSourceNoteFields(rawPayloadJson: raw, context: context),
+        repo.prepareSourceNoteFields(
+          original: original,
+          rawPayloadJson: raw,
+          context: context,
+        ),
   );
 
   /// 互联「制卡到服务端」：客户端已把未渲染的 rawPayloadJson + context 文本 + 全部本地

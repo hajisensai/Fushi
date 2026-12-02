@@ -23,6 +23,7 @@ import 'package:fushi/src/media/media_cover_source.dart'
     show mediaCoverFallbackIcon;
 import 'package:fushi/src/anki/anki_view_model.dart';
 import 'package:fushi_engine/media/video/video_book_repository.dart';
+import 'package:fushi_engine/mining/mining_destination.dart';
 import 'package:fushi_engine/srs/srs_mining_target.dart';
 import 'package:fushi_engine/stats/study_goal_language.dart'
     show StudyGoalUnitChoice;
@@ -3916,19 +3917,45 @@ void main() {
 
   test('复习目标隐藏原因：复习模块关着优先，其次卡发往 Anki', () {
     expect(
-      studyGoalReviewsHiddenFor(srsModuleEnabled: false, miningToAnki: false),
+      studyGoalReviewsHiddenFor(
+        srsModuleEnabled: false,
+        destination: const ReviewDestination(),
+      ),
       StudyGoalReviewsHidden.srsModuleOff,
     );
     expect(
-      studyGoalReviewsHiddenFor(srsModuleEnabled: false, miningToAnki: true),
+      studyGoalReviewsHiddenFor(
+        srsModuleEnabled: false,
+        destination: const AnkiDestination(),
+      ),
       StudyGoalReviewsHidden.srsModuleOff,
     );
     expect(
-      studyGoalReviewsHiddenFor(srsModuleEnabled: true, miningToAnki: true),
+      studyGoalReviewsHiddenFor(
+        srsModuleEnabled: true,
+        destination: const AnkiDestination(),
+      ),
       StudyGoalReviewsHidden.cardsGoToAnki,
     );
     expect(
-      studyGoalReviewsHiddenFor(srsModuleEnabled: true, miningToAnki: false),
+      studyGoalReviewsHiddenFor(
+        srsModuleEnabled: true,
+        destination: const ReviewDestination(),
+      ),
+      isNull,
+    );
+    expect(
+      studyGoalReviewsHiddenFor(
+        srsModuleEnabled: true,
+        destination: const PairedHostDestination(reviewsInFushi: false),
+      ),
+      StudyGoalReviewsHidden.cardsGoToAnki,
+    );
+    expect(
+      studyGoalReviewsHiddenFor(
+        srsModuleEnabled: true,
+        destination: const PairedHostDestination(reviewsInFushi: true),
+      ),
       isNull,
     );
   });

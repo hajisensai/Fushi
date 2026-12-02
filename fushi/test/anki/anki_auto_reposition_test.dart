@@ -9,6 +9,7 @@ import 'package:fushi/src/anki/anki_deck_reposition_runner.dart';
 import 'package:fushi/src/anki/auto_reposition_anki_repository.dart';
 import 'package:fushi_anki/fushi_anki.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
+import 'package:fushi/src/anki/mining_chain.dart' show MiningChainLicense;
 
 // 「制卡后自动重排」调度器的行为守卫。用**真** runner + 假仓库跑，所以
 // plan/apply/pruneSnapshots 三段真实代码都在测试路径上（只有 AnkiConnect 的
@@ -345,7 +346,11 @@ void main() {
       // （它是具体类），改用真调度器 + 记 pending 的间接观测反而更脆。
       // 这里用 onRunForTesting 之外的最短路径：跑完 flushNow 后看写回次数。
       final AutoRepositionAnkiRepository decorated =
-          AutoRepositionAnkiRepository(inner: r.repo, scheduler: r.scheduler);
+          AutoRepositionAnkiRepository(
+            license: MiningChainLicense.forTesting,
+            inner: r.repo,
+            scheduler: r.scheduler,
+          );
       return (repo: r.repo, scheduler: r.scheduler, decorated: decorated);
     }
 
