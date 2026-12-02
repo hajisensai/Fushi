@@ -1093,7 +1093,7 @@ class ReaderFushiSource extends ReaderMediaSource {
       ];
       final Audiobook? audiobookBefore = deleteLocalFiles
           ? attached
-                .map((AudiobookSessionRecord r) => r.audiobook)
+                .map((AudiobookSessionRecord r) => r.audiobooksRow)
                 .nonNulls
                 .firstOrNull
           : null;
@@ -1472,7 +1472,7 @@ class ReaderFushiSource extends ReaderMediaSource {
       db,
     ).recordsForBody(bookKey)) {
       for (final List<String>? paths in <List<String>?>[
-        r.audiobook?.audioPaths,
+        r.audiobooksRow?.audioPaths,
         r.srtBook?.audioPaths,
       ]) {
         if (await resolveAudiobookHasLocalFiles(paths)) return true;

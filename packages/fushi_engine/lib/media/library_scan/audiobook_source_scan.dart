@@ -286,12 +286,13 @@ Future<String?> _importAudiobookFolder(
 /// 不做（只花目录枚举与字幕的一次 stat）；变了才去比库里的行、就地更新，返回是否
 /// 真的改了库。写入一律走 app 同一组引擎入口：
 ///
-/// - EPUB 有声书（有 `audiobooks` 行）：换字幕 = [alignAndPersistAudiobook]（app
-///   「换字幕」同一函数，连同当前音频清单重新对齐）；只换音频 =
-///   [replaceAudiobookAudio]（单时间轴字幕 + 多个文件时它按新音频重新对齐、把 cue
-///   按各文件实测时长重新分配，BUG-4279；其余情况 cue 不动）。
-/// - 独立字幕书：[reimportSrtBook]（字幕书「重新导入」同一函数，换字幕连带按新 cue
-///   重建正文）。
+/// - 正文书的配音（身份绑定 [BookTextBinding]，含只剩配对行、没有 `audiobooks` 行的，
+///   写入时补回那一行）：换字幕 = [alignAndPersistAudiobook]（app「换字幕」同一函数，
+///   连同当前音频清单重新对齐）；只换音频 = [replaceAudiobookAudio]（单时间轴字幕 +
+///   多个文件时它按新音频重新对齐、把 cue 按各文件实测时长重新分配，BUG-4279；其余
+///   情况 cue 不动）。
+/// - 独立字幕书（[StandaloneSrtTextBinding]）：[reimportSrtBook]（字幕书「重新导入」
+///   同一函数，换字幕连带按新 cue 重建正文）。
 ///
 /// 音频一律引用导入（`copyAudio: false`）。删掉的分段随新清单一起消失（整本的音频
 /// 都没了 = 目录不再算书，归对账回收）；进度键（bookKey / 字幕书 uid）不变，播放
@@ -321,21 +322,32 @@ Future<bool> _refreshAudiobookFolder(
   final String bookKey = body.bookKey;
   final AudiobookRepository audiobookRepo = AudiobookRepository(db);
   final SrtBookRepository srtRepo = SrtBookRepository(db);
-  // 正文书名下的有声书按单一身份取（v183 I1）：EPUB 有声书走 audiobooks 行，独立
-  // 字幕书走它的 srt 行。
+  // 正文书名下的有声书按单一身份取（v183 I1）。「是哪一种」只看身份绑定，不看
+  // 「有没有 audiobooks 行」：只剩配对行的 EPUB 有声书没有那一行，照样是正文书的
+  // 配音——按行分派会把它当独立字幕书，`reimportSrtBook` 把扁平 cue 写进正文命名空间、
+  // 副本落进配对 uid 的持久目录（与 `registrationForBook` 判出的种类相反）。
   final AudiobookSessionRecord? record = await audiobookRepo.resolveReaderBook(
     bookKey,
   );
-  final Audiobook? audiobook = record?.audiobook;
-  final SrtBook? srt = audiobook == null ? record?.srtBook : null;
-  if (audiobook == null && srt == null) {
+  if (record == null) {
     // 正文还在、有声书部分已被用户拆掉：不替用户再挂回去。
     index.putSignature(rel, state.signature);
     return false;
   }
-  final List<String> storedAudio =
-      (audiobook != null ? audiobook.audioPaths : srt!.audioPaths) ??
-      const <String>[];
+  // 现有登记（音频清单 + 库里那份字幕副本）：正文书绑定取 `playbackAudiobook`（与
+  // `registrationForBook` 同源，只剩配对行时按配对行登记），独立字幕书取它的 srt 行。
+  final ({List<String> audioPaths, String subtitlePath}) stored =
+      switch (record.identity.binding) {
+        BookTextBinding() => (
+          audioPaths: record.playbackAudiobook?.audioPaths ?? const <String>[],
+          subtitlePath: record.playbackAudiobook?.alignmentPath ?? '',
+        ),
+        StandaloneSrtTextBinding() => (
+          audioPaths: record.srtBook?.audioPaths ?? const <String>[],
+          subtitlePath: record.srtBook?.srtPath ?? '',
+        ),
+      };
+  final List<String> storedAudio = stored.audioPaths;
   bool audioChanged = storedAudio.length != state.audioPaths.length;
   for (int i = 0; !audioChanged && i < storedAudio.length; i++) {
     audioChanged = !p.equals(storedAudio[i], state.audioPaths[i]);
@@ -345,10 +357,7 @@ Future<bool> _refreshAudiobookFolder(
       subtitle != null &&
       (recorded != null
           ? !_AudiobookFolderState.sameSubtitle(recorded, state.signature)
-          : !await _sameFileBytes(
-              subtitle,
-              audiobook != null ? audiobook.alignmentPath : srt!.srtPath,
-            ));
+          : !await _sameFileBytes(subtitle, stored.subtitlePath));
   if (subtitle == null) {
     engineLog.logDiagnostic(
       'SourceLibraryScanner.audiobook',
@@ -357,35 +366,40 @@ Future<bool> _refreshAudiobookFolder(
     );
   }
 
-  if (audiobook != null) {
-    if (subtitleChanged) {
-      await alignAndPersistAudiobook(
-        db: db,
-        audiobookRepo: audiobookRepo,
-        bookKey: bookKey,
-        title: body.title,
-        author: body.author,
-        subtitlePath: subtitle,
-        audioPaths: state.audioPaths,
-        copyAudio: false,
-      );
-    } else if (audioChanged) {
-      await replaceAudiobookAudio(
-        db: db,
-        bookKey: bookKey,
-        audioPaths: state.audioPaths,
-        copyAudio: false,
-      );
-    }
-  } else if (audioChanged || subtitleChanged) {
-    await reimportSrtBook(
-      db: db,
-      repo: srtRepo,
-      uid: srt!.uid,
-      audioPaths: audioChanged ? state.audioPaths : null,
-      subtitlePath: subtitleChanged ? subtitle : null,
-      copyAudio: false,
-    );
+  switch (record.identity.binding) {
+    case BookTextBinding(bookKey: final String textBookKey):
+      // 写入口按正文 bookKey：只剩配对行时由 `ensureAudiobook` 接过配对行登记补回
+      // audiobooks 行，cue 走 EPUB 对齐，持久目录按 bookKey。
+      if (subtitleChanged) {
+        await alignAndPersistAudiobook(
+          db: db,
+          audiobookRepo: audiobookRepo,
+          bookKey: textBookKey,
+          title: body.title,
+          author: body.author,
+          subtitlePath: subtitle,
+          audioPaths: state.audioPaths,
+          copyAudio: false,
+        );
+      } else if (audioChanged) {
+        await replaceAudiobookAudio(
+          db: db,
+          bookKey: textBookKey,
+          audioPaths: state.audioPaths,
+          copyAudio: false,
+        );
+      }
+    case StandaloneSrtTextBinding(:final String srtUid):
+      if (audioChanged || subtitleChanged) {
+        await reimportSrtBook(
+          db: db,
+          repo: srtRepo,
+          uid: srtUid,
+          audioPaths: audioChanged ? state.audioPaths : null,
+          subtitlePath: subtitleChanged ? subtitle : null,
+          copyAudio: false,
+        );
+      }
   }
   index.putSignature(rel, state.signature);
   if (!audioChanged && !subtitleChanged) return false;

@@ -50,7 +50,7 @@ final class LocalAudiobookLibraryHost extends _LibraryHostModule
       final String identity = rows.identity.progressKey;
       final String bookKey = rows.identity.bookKey ?? '';
       final AudiobookContentState content = await audiobookContentState(
-        audiobook: rows.audiobook,
+        audiobook: rows.audiobooksRow,
         srtBook: srt,
       );
       result.add(
@@ -87,7 +87,7 @@ final class LocalAudiobookLibraryHost extends _LibraryHostModule
     final SrtBookRow? srt = rows?.srtBook;
     if (rows == null || srt == null || !rows.exists) return null;
     return (await audiobookContentState(
-      audiobook: rows.audiobook,
+      audiobook: rows.audiobooksRow,
       srtBook: srt,
     )).revision;
   }

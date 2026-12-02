@@ -92,25 +92,28 @@ final class AudiobookIdentity {
 
 /// [resolveAudiobookSession] 的结果：身份 + 它名下的两张表的行。
 ///
-/// - 有正文书（EPUB / 漫画）：[audiobook] 是 `audiobooks` 行（播放的权威来源）；
+/// - 有正文书（EPUB / 漫画）：[audiobooksRow] 是 `audiobooks` 行（播放的权威来源）；
 ///   [srtBook] 是同一身份的配对 `srt_books` 行（`srtbook_epub_*`，与 audiobooks 行登记
 ///   同一批音频，只为互联旧对端齐备两表而写），可能没有。
-/// - 独立字幕书：[srtBook] 必有，[audiobook] 恒为 null。
+/// - 独立字幕书：[srtBook] 必有，[audiobooksRow] 恒为 null。
 ///
-/// cue 与播放状态挂在哪个命名空间只看绑定：[stateKey]（身份的 `progress_key`）。
+/// cue 与播放状态挂在哪个命名空间只看绑定：[stateKey]（身份的 `progress_key`）。「这本有声书
+/// 是哪一种」只看 [identity] 的绑定，不看 [audiobooksRow] 在不在：只剩配对行的正文书配音
+/// 没有那一行，照样是正文书绑定（守卫 `audiobook_identity_single_lookup_guard_test.dart`
+/// 只放行列明理由的行级读写处读这个字段）。
 final class AudiobookSessionRecord {
   /// 见字段。
   const AudiobookSessionRecord({
     required this.identity,
-    required this.audiobook,
+    required this.audiobooksRow,
     required this.srtBook,
   });
 
   /// 身份。
   final AudiobookIdentity identity;
 
-  /// `audiobooks` 行。
-  final Audiobook? audiobook;
+  /// `audiobooks` 行（行级读写用；判种类看 [identity]，取播放登记看 [playbackAudiobook]）。
+  final Audiobook? audiobooksRow;
 
   /// 同一身份的 `srt_books` 行。
   final SrtBook? srtBook;
@@ -124,7 +127,7 @@ final class AudiobookSessionRecord {
   /// 同一身份的第二份登记，命名空间不变。独立字幕书按它的音频与 SRT 构造。没有任何一行
   /// 时 null。
   Audiobook? get playbackAudiobook {
-    final Audiobook? own = audiobook;
+    final Audiobook? own = audiobooksRow;
     if (own != null && identity.binding is! StandaloneSrtTextBinding) {
       return own;
     }
@@ -141,21 +144,21 @@ final class AudiobookSessionRecord {
 
 /// 一个身份与它名下的库行（行级；[AudiobookSessionRecord] 是它的模型版）。
 ///
-/// [audiobook] 只有有正文书的身份才可能有；[srtBook] 是同一身份的 `srt_books` 行：同一
+/// [audiobooksRow] 只有有正文书的身份才可能有（有没有它不决定种类，种类看 [identity]）；[srtBook] 是同一身份的 `srt_books` 行：同一
 /// 身份挂着多条时按 [pickIdentitySrtRow] 取一条。
 final class AudiobookIdentityRows {
   /// 见字段。
   const AudiobookIdentityRows({
     required this.identity,
-    required this.audiobook,
+    required this.audiobooksRow,
     required this.srtBook,
   });
 
   /// 身份。
   final AudiobookIdentity identity;
 
-  /// `audiobooks` 行。
-  final AudiobookRow? audiobook;
+  /// `audiobooks` 行（行级读写用；判种类看 [identity]）。
+  final AudiobookRow? audiobooksRow;
 
   /// 同一身份的 `srt_books` 行。
   final SrtBookRow? srtBook;
@@ -164,7 +167,7 @@ final class AudiobookIdentityRows {
   /// 字幕书要有 `srt_books` 行。
   bool get exists => switch (identity.binding) {
     StandaloneSrtTextBinding() => srtBook != null,
-    BookTextBinding() => audiobook != null,
+    BookTextBinding() => audiobooksRow != null,
   };
 }
 
@@ -186,7 +189,7 @@ Future<AudiobookIdentityRows?> _rowsFor(
   )..where((t) => t.audiobookId.equals(id))).get();
   return AudiobookIdentityRows(
     identity: identity,
-    audiobook: abRow,
+    audiobooksRow: abRow,
     srtBook: pickIdentitySrtRow(srtRows),
   );
 }
@@ -240,7 +243,7 @@ Future<List<AudiobookIdentityRows>> loadAllAudiobookIdentityRows(
         final AudiobookIdentity identity = AudiobookIdentity.fromRow(row);
         return AudiobookIdentityRows(
           identity: identity,
-          audiobook: identity.binding is StandaloneSrtTextBinding
+          audiobooksRow: identity.binding is StandaloneSrtTextBinding
               ? null
               : audiobooks[identity.audiobookId],
           srtBook: pickIdentitySrtRow(
@@ -264,12 +267,12 @@ Future<AudiobookSessionRecord?> resolveAudiobookSession(
     audiobookId,
   );
   if (rows == null) return null;
-  final AudiobookRow? abRow = rows.audiobook;
+  final AudiobookRow? abRow = rows.audiobooksRow;
   final SrtBookRow? srtRow = rows.srtBook;
   if (abRow == null && srtRow == null) return null;
   return AudiobookSessionRecord(
     identity: rows.identity,
-    audiobook: abRow == null ? null : audiobookFromRow(abRow),
+    audiobooksRow: abRow == null ? null : audiobookFromRow(abRow),
     srtBook: srtRow == null ? null : srtBookFromRow(srtRow),
   );
 }

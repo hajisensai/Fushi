@@ -962,8 +962,12 @@ mixin _LocalLibraryHostShared on _LibraryHostModule {
     for (final AudiobookIdentityRows rows in await loadAllAudiobookIdentityRows(
       _db,
     ))
-      if (rows.audiobook != null && rows.srtBook != null)
-        rows.identity.bookKey!,
+      // 种类看身份绑定（正文书的配音），两表齐备看行级 [AudiobookIdentityRows.exists]
+      // （正文书绑定 = 有 audiobooks 行）+ 配对行。
+      if (rows.identity.binding case BookTextBinding(
+        :final String bookKey,
+      ) when rows.exists && rows.srtBook != null)
+        bookKey,
   };
 
   /// 独立字幕书由 cue 生成的正文 EPUB 的 bookKey（BUG-4197）。[listBooks] 给这些

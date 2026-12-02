@@ -66,6 +66,19 @@ class AudiobookRepository {
     return id == null ? null : resolveSession(id);
   }
 
+  /// 正文书 [bookKey] 若是独立字幕书由 cue 生成的正文（BUG-4197），返回那本字幕书；否则
+  /// null。按 [resolveReaderBook] 的身份绑定判：正文名下有 `bk:` 身份（排在前）时它是
+  /// 正文书，只有正文指向它的 `srt:` 身份时它是生成正文。往生成正文上挂音频 / 转录会给
+  /// 同一个书架条目再造一个 `bk:` 身份，库操作的 `book:<bookKey>` 入口据此换算回字幕书
+  /// 或拒绝（与 `srt:<uid>` 入口按 [SrtBook.textBookKey] 判的是同一件事）。
+  Future<SrtBook?> standaloneSrtForGeneratedBody(String bookKey) async {
+    final AudiobookSessionRecord? record = await resolveReaderBook(bookKey);
+    return switch (record?.identity.binding) {
+      StandaloneSrtTextBinding() => record!.srtBook,
+      BookTextBinding() || null => null,
+    };
+  }
+
   /// 正文书 [bookKey] 名下的**全部**有声书（EPUB / 漫画有声书在前，其次正文指向它的独立
   /// 字幕书）。删书、清理持久目录、找原件这类「整本书连同挂在它上面的一切」的场景用它。
   Future<List<AudiobookSessionRecord>> recordsForBody(String bookKey) async {
@@ -73,12 +86,12 @@ class AudiobookRepository {
         await loadAudiobookIdentityRowsForBody(_db, bookKey);
     return <AudiobookSessionRecord>[
       for (final AudiobookIdentityRows rows in all)
-        if (rows.audiobook != null || rows.srtBook != null)
+        if (rows.audiobooksRow != null || rows.srtBook != null)
           AudiobookSessionRecord(
             identity: rows.identity,
-            audiobook: rows.audiobook == null
+            audiobooksRow: rows.audiobooksRow == null
                 ? null
-                : _rowToAudiobook(rows.audiobook!),
+                : _rowToAudiobook(rows.audiobooksRow!),
             srtBook: rows.srtBook == null
                 ? null
                 : SrtBookRepository.rowToModel(rows.srtBook!),

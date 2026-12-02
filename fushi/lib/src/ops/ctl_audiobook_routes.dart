@@ -226,7 +226,13 @@ class _AudiobookHandlers {
       if (textBookKey == null) standaloneSrt = srt;
       bookKey = textBookKey ?? '';
     } else {
-      bookKey = key.id;
+      // book:<独立字幕书由 cue 生成的正文>（BUG-4197）是那本字幕书，不是一本能另挂
+      // 有声书的正文：按身份换算回字幕书，与 srt:<uid> 同一条路径，不给生成正文再造一个
+      // `bk:` 身份。
+      standaloneSrt = await AudiobookRepository(
+        _db,
+      ).standaloneSrtForGeneratedBody(key.id);
+      bookKey = standaloneSrt == null ? key.id : '';
     }
     final AudiobookRepository audiobookRepo = AudiobookRepository(_db);
     // 正文书现有的有声书登记（只剩配对行时是配对行上的那份）；下游换音频 / 对齐用同一个
@@ -235,9 +241,14 @@ class _AudiobookHandlers {
       bookKey,
     );
     // 正在播的就是这本时先停：换音频会删 / 换持久目录里的文件，句柄不放掉必失败。
-    Future<void> stopPlayback() => _app.audiobookSession.stopIfPlayingAny(
-      <String>[key.id, if (bookKey.isNotEmpty) bookKey],
-    );
+    final List<String> playingKeys = <String>[
+      key.id,
+      if (bookKey.isNotEmpty) bookKey,
+      if (standaloneSrt != null && standaloneSrt.uid != key.id)
+        standaloneSrt.uid,
+    ];
+    Future<void> stopPlayback() =>
+        _app.audiobookSession.stopIfPlayingAny(playingKeys);
 
     if (standaloneSrt != null) {
       // 独立字幕书：交给字幕书重新导入（换字幕连带重建正文）。
@@ -573,6 +584,15 @@ class _AudiobookHandlers {
         );
       }
       bookKey = textBookKey;
+    } else if (await AudiobookRepository(
+          _db,
+        ).standaloneSrtForGeneratedBody(bookKey) !=
+        null) {
+      // book:<独立字幕书生成的正文> 同理：那是字幕书，不是能另挂有声书的正文。
+      throw const CtlFailure.rejected(
+        '这本是纯字幕书由字幕生成的正文，没有另外的正文可对齐；'
+        '换字幕用 audiobook attach --subtitle',
+      );
     }
     final EpubBookRow? row = await _db.getEpubBook(bookKey);
     if (row == null) throw CtlFailure.notFound('书架里没有 book:$bookKey');

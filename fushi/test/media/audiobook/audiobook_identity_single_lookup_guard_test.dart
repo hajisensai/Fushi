@@ -19,7 +19,9 @@ import 'package:test/test.dart';
 ///   audiobooks 行」判有声书，只剩配对行的书被当成独立字幕书，换完字幕 cue 落进它不读
 ///   的命名空间；
 /// - 「这本书有没有有声书、现有的音频 / 对齐」只经 `AudiobookRepository.registrationForBook`
-///   （`findByBookKey` 已删），`getAudiobookByBookKey` 只留在行级读写处。
+///   （`findByBookKey` 已删），`getAudiobookByBookKey` 只留在行级读写处；
+/// - 「这本有声书是哪一种」只看身份绑定：身份记录上的 `audiobooksRow` 字段只留在行级
+///   读写处（不能按它在不在分派种类）。
 void main() {
   final Directory repoRoot = Directory.current.parent;
 
@@ -136,6 +138,47 @@ void main() {
         isTrue,
         reason: '$path 已不再按行查 audiobooks，从白名单删掉',
       );
+    }
+  });
+
+  test('有声书种类只看身份绑定，audiobooks 行字段只留在行级读写处', () {
+    // v183 I1 复审第 5 轮：有声书来源重扫按 `record.audiobook == null` 分派，只剩配对行
+    // 的 EPUB 有声书被当成独立字幕书，扁平 cue 写进正文命名空间；同一个扫描器里
+    // 挂有声书却按 registrationForBook 判成「已挂 EPUB 有声书」。「是哪一种」只看
+    // `identity.binding` / `textBookKey`，身份记录上的 `audiobooks` 行字段
+    // （`AudiobookSessionRecord.audiobooksRow` / `AudiobookIdentityRows.audiobooksRow`）
+    // 只在下面列明理由的行级读写处读——新文件要判种类用绑定，要取播放登记用
+    // `playbackAudiobook` / `registrationForBook`，要判「这本在不在」用 `exists`。
+    const Map<String, String> rowLevel = <String, String>{
+      'packages/fushi_audio/lib/src/audiobook/audiobook_identity.dart':
+          '定义处：按身份装行（resolveAudiobookSession）、playbackAudiobook、exists',
+      'packages/fushi_audio/lib/src/audiobook/audiobook_repository.dart':
+          'recordsForBody 把行级结果装成模型版',
+      'packages/fushi_engine/lib/sync/local_library_host_service/audiobooks.part.dart':
+          '互联 host 的内容版本按两表的行原样算（audiobookContentState）',
+      'fushi/lib/src/media/sources/reader_fushi_source.dart':
+          '删书前快照 audiobooks 行登记的原件路径、判有没有原件（两表的行逐一看）',
+    };
+    final RegExp field = RegExp(r'\baudiobooksRow\b');
+    bool usesField(File f) => f
+        .readAsLinesSync()
+        .where((String l) => !l.trimLeft().startsWith('//'))
+        .any(field.hasMatch);
+    final List<String> offenders = <String>[
+      for (final File f in libDartFiles())
+        if (!rowLevel.containsKey(rel(f)) && usesField(f)) rel(f),
+    ];
+    expect(
+      offenders,
+      isEmpty,
+      reason:
+          '有声书种类按 identity.binding 判，不按「有没有 audiobooks 行」：只剩配对行的'
+          '正文书配音没有那一行，照样是 BookTextBinding',
+    );
+    for (final String path in rowLevel.keys) {
+      final File f = File(p.join(repoRoot.path, path));
+      expect(f.existsSync(), isTrue, reason: '白名单里的 $path 已不存在，删掉这一条');
+      expect(usesField(f), isTrue, reason: '$path 已不再读 audiobooksRow，从白名单删掉');
     }
   });
 
