@@ -22,7 +22,7 @@ const Map<String, int> regexDartSourceCaptureLedger = <String, int>{
   'test/build/import_cycle_guard_test.dart': 1,
   'test/build/lib_test_reference_guard_test.dart': 1,
   'test/build/linux_floating_lyric_runner_guard_test.dart': 3,
-  'test/build/native_always_no_fallback_guard_test.dart': 8,
+  'test/build/native_always_no_fallback_guard_test.dart': 4,
   'test/build/native_library_spec_registry_guard_test.dart': 1,
   'test/build/online_source_gate_guard_test.dart': 1,
   'test/build/online_source_session_guard_test.dart': 1,

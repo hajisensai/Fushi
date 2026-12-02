@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:analyzer/dart/analysis/utilities.dart';
 import 'package:analyzer/dart/ast/ast.dart';
+import 'package:analyzer/dart/ast/token.dart';
 import 'package:analyzer/dart/ast/visitor.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
@@ -189,16 +190,17 @@ void main() {
     ];
   }
 
-  /// 同 [mutate]，一次改几个文件（文件 → 把首个 [Pattern] 换成的结果）。
-  List<_Finding> mutateMany(
-    Map<String, (Pattern, String Function(Match m))> edits,
-  ) {
+  /// 同 [mutate]，一次改几个文件：文件 → 把原文里逐字出现的首个 [_Edit.anchor] 换成
+  /// [_Edit.replacement]（`anchor` 为空串 = 追加到文件末尾）。锚点是字面文本，不是正则。
+  List<_Finding> mutateMany(Map<String, _Edit> edits) {
     final Map<String, _Parsed> changed = <String, _Parsed>{...parsed};
-    for (final MapEntry<String, (Pattern, String Function(Match m))> e
-        in edits.entries) {
+    for (final MapEntry<String, _Edit> e in edits.entries) {
       final String original = sources[e.key]!;
-      final String next = original.replaceFirstMapped(e.value.$1, e.value.$2);
-      expect(next, isNot(original), reason: '${e.key} 里找不到变异锚点 ${e.value.$1}');
+      final _Edit edit = e.value;
+      final String next = edit.anchor.isEmpty
+          ? original + edit.replacement
+          : original.replaceFirst(edit.anchor, edit.replacement);
+      expect(next, isNot(original), reason: '${e.key} 里找不到变异锚点 ${edit.anchor}');
       changed[e.key] = _Parsed.of(e.key, next);
     }
     final _Scan mutated = _Scan.of(crates, changed);
@@ -276,7 +278,7 @@ void main() {
     const String probeFile =
         'packages/fushi_engine/lib/srs/srs_remote_store.dart';
     final RegExp end = RegExp(r'\s*$');
-    String probe(Match m) =>
+    const String probe =
         '\n\nvoid argumentErrorProbe() {\n'
         '  try {\n'
         '    FushiFsrs.instance;\n'
@@ -285,7 +287,11 @@ void main() {
         '  }\n'
         '}\n';
     expect(
-      mutate(probeFile, end, probe).map((_Finding f) => '${f.rule} ${f.what}'),
+      mutate(
+        probeFile,
+        end,
+        (Match m) => probe,
+      ).map((_Finding f) => '${f.rule} ${f.what}'),
       isEmpty,
     );
     // 换不换只看 Dart 真会走的那个处理块：`on ArgumentError` 原样转抛时，后面接一个换成加载异常的
@@ -296,16 +302,13 @@ void main() {
           '    } on Error catch (e) {\n'
           "      throw lib.missingSymbols('srs store', e);",
     ]) {
-      final List<_Finding> fresh =
-          mutateMany(<String, (Pattern, String Function(Match m))>{
-            probeFile: (end, probe),
-            'packages/fushi_srs/lib/src/store/srs_core.dart': (
-              RegExp(
-                r"throw lib\.missingSymbols\('srs store', e\.message \?\? e\);",
-              ),
-              (Match m) => replacement,
-            ),
-          });
+      final List<_Finding> fresh = mutateMany(<String, _Edit>{
+        probeFile: (anchor: '', replacement: probe),
+        'packages/fushi_srs/lib/src/store/srs_core.dart': (
+          anchor: "throw lib.missingSymbols('srs store', e.message ?? e);",
+          replacement: replacement,
+        ),
+      });
       expect(
         fresh.map((_Finding f) => '${f.rule} ${f.file} ${f.what}'),
         contains('4 $probeFile on ArgumentError 罩住 FushiFsrs.instance'),
@@ -910,9 +913,9 @@ void main() {
         const String engine =
             'packages/fushi_dictionary/lib/src/engine/engine_isolate.dart';
         const String user = 'fushi/lib/src/sync/texthooker_word_cache.dart';
-        final (Pattern, String Function(Match m)) businessCatch = (
-          RegExp(r'$'),
-          (Match m) =>
+        const _Edit businessCatch = (
+          anchor: '',
+          replacement:
               '\nFuture<List<String>> wordsQuietly(String text) async {\n'
               '  try {\n'
               '    return await TokenizationService.words(text);\n'
@@ -926,18 +929,13 @@ void main() {
               '    );\n',
         );
         // 信封带原错误对象（现状）：只接业务异常不会接住加载失败，不红。
-        expect(
-          mutateMany(<String, (Pattern, String Function(Match m))>{
-            user: businessCatch,
-          }),
-          isEmpty,
-        );
+        expect(mutateMany(<String, _Edit>{user: businessCatch}), isEmpty);
         // 引擎 isolate 没了时交出去的类型改成业务异常：同样的处理块就接得住加载失败了。
-        final List<_Finding>
-        lossy = mutateMany(<String, (Pattern, String Function(Match m))>{
+        final List<_Finding> lossy = mutateMany(<String, _Edit>{
           engine: (
-            'final class FushiBackgroundLookupException extends Error {',
-            (Match m) =>
+            anchor:
+                'final class FushiBackgroundLookupException extends Error {',
+            replacement:
                 'final class FushiBackgroundLookupException implements Exception {',
           ),
           user: businessCatch,
@@ -2754,7 +2752,16 @@ void ownTypeBuilt(SendPort port) {
             '(e is XUnavailable || strict) == false',
             'strict ? e is XUnavailable : true',
           ])
-            c: path.thenTaken(c),
+            c: path.thenTaken(
+              (parseString(
+                        content: 'final bool x = $c;',
+                      ).unit.declarations.single
+                      as TopLevelVariableDeclaration)
+                  .variables
+                  .variables
+                  .single
+                  .initializer!,
+            ),
         },
         <String, bool?>{
           'e is XUnavailable': true,
@@ -3441,6 +3448,9 @@ Map<String, String> _dartSources(String repo) {
   return out;
 }
 
+/// 变异：把原文里逐字出现的首个 [anchor] 换成 [replacement]（[anchor] 为空串 = 追加到末尾）。
+typedef _Edit = ({String anchor, String replacement});
+
 final class _Finding {
   _Finding(this.rule, this.file, this.line, this.what);
 
@@ -3456,297 +3466,138 @@ final class _Finding {
   String toString() => '规则$rule  $file:$line  $what';
 }
 
+/// 一个处理块：`try` 的一个 `on X` / `catch` 子句（语法树节点 [node]，所在的 `try` 是 [tryNode]）。
 final class _Handler {
-  _Handler(
-    this.clause,
-    this.type,
-    this.variable,
-    this.bodyStart,
-    this.bodyEnd,
-    this.offset,
-  );
+  _Handler(this.node, this.tryNode);
+
+  final CatchClause node;
+  final TryStatement tryNode;
 
   /// `on X` / `catch`。
-  final String clause;
+  String get clause => type == null ? 'catch' : 'on $type';
 
-  /// `on` 后面的类型；裸 `catch` 为 null。
-  final String? type;
+  /// `on` 后面的类型名（去掉导入前缀与类型实参）；裸 `catch` 为 null。
+  String? get type => switch (node.exceptionType) {
+    null => null,
+    NamedType(:final Token name) => name.lexeme,
+    final TypeAnnotation other => other.toSource(),
+  };
 
   /// `catch (e)` 的异常变量名；没写 `catch` 为 null。
-  final String? variable;
+  String? get variable => node.exceptionParameter?.name.lexeme;
 
   /// 处理块内容在文件里的下标范围 `[bodyStart, bodyEnd)`（[bodyEnd] 是它的 `}`）。
-  final int bodyStart;
-  final int bodyEnd;
-  final int offset;
+  int get bodyStart => node.body.leftBracket.end;
+  int get bodyEnd => node.body.rightBracket.offset;
+  int get offset => node.offset;
 }
 
+/// 一个带处理块的 `try`（语法树节点 [node]）。
 final class _Try {
-  _Try(this.offset, this.bodyStart, this.bodyEnd, this.handlers);
+  _Try(this.node)
+    : handlers = <_Handler>[
+        for (final CatchClause c in node.catchClauses) _Handler(c, node),
+      ];
 
-  final int offset;
+  final TryStatement node;
+  final List<_Handler> handlers;
+  int get offset => node.offset;
 
   /// `try` 体内容在文件里的下标范围 `[bodyStart, bodyEnd)`。
-  final int bodyStart;
-  final int bodyEnd;
-  final List<_Handler> handlers;
+  int get bodyStart => node.body.leftBracket.end;
+  int get bodyEnd => node.body.rightBracket.offset;
+}
+
+/// 源码里的每个带处理块的 `try`。
+Iterable<_Try> _tryBlocks(CompilationUnit unit) sync* {
+  for (final TryStatement t in _nodesOf<TryStatement>(unit)) {
+    if (t.catchClauses.isNotEmpty) yield _Try(t);
+  }
 }
 
 /// 表达式形态的错误处理：`<接收者>.catchError(h)`、`<接收者>.then(…, onError: h)`、
-/// `<接收者>.onError<E>(h)`、`<接收者>.handleError(h)`（含 `?.` 与级联 `..`）。接收者链就是
-/// 它罩住的「`try` 体」，处理函数 `h` 就是「处理块」：`h` 正常返回（不管返回什么值，或什么都不
-/// 返回）就是把失败换成了一个完成值，与 `catch` 里 `return` 同一回事。
+/// `<接收者>.onError<E>(h)`、`<接收者>.handleError(h)`（含 `?.` 与级联 `..`）、`<接收者>.ignore()`。
+/// 接收者就是它罩住的「`try` 体」，处理函数 `h` 就是「处理块」：`h` 正常返回（不管返回什么值，或
+/// 什么都不返回）就是把失败换成了一个完成值，与 `catch` 里 `return` 同一回事。
 final class _ExpressionHandler {
-  _ExpressionHandler({
-    required this.offset,
-    required this.form,
-    required this.receiverStart,
-    required this.receiverEnd,
-    required this.type,
-    required this.variable,
-    required this.bodyStart,
-    required this.bodyEnd,
-    required this.tearOff,
-    this.ignores = false,
-  });
+  _ExpressionHandler(this.call, this.handler);
+
+  /// 那次调用。
+  final MethodInvocation call;
+
+  /// 处理函数实参；`.ignore()` 为 null。
+  final Expression? handler;
 
   /// `.catchError` 那个 `.` 的下标。
-  final int offset;
+  int get offset => call.operator?.offset ?? call.methodName.offset;
 
-  /// `.catchError` / `.then(onError:)` / `.onError` / `.handleError`。
-  final String form;
+  /// `.catchError` / `.then(onError:)` / `.onError` / `.handleError` / `.ignore`。
+  String get form => call.methodName.name == 'then'
+      ? '.then(onError:)'
+      : '.${call.methodName.name}';
 
-  /// 接收者链在文件里的下标范围 `[receiverStart, receiverEnd)`。
-  final int receiverStart;
-  final int receiverEnd;
+  /// 接收者（级联时是级联的目标）。
+  Expression? get receiver => call.realTarget;
+
+  /// 接收者在文件里的下标范围 `[receiverStart, receiverEnd)`。
+  int get receiverStart => receiver?.offset ?? offset;
+  int get receiverEnd => receiver?.end ?? offset;
 
   /// `.onError<E>` 的 `E`；其余形态（接住一切）为 null。
-  final String? type;
+  String? get type => call.methodName.name != 'onError'
+      ? null
+      : switch (call.typeArguments?.arguments.firstOrNull) {
+          NamedType(:final Token name) => name.lexeme,
+          _ => null,
+        };
+
+  /// 处理函数是闭包时的它。
+  FunctionExpression? get closure => switch (handler) {
+    final FunctionExpression f => f,
+    _ => null,
+  };
 
   /// 处理函数第一个形参的名字（装着这次的异常）；`_` / 没有为 null。
-  final String? variable;
+  String? get variable {
+    final String? name =
+        closure?.parameters?.parameters.firstOrNull?.name?.lexeme;
+    return name == null || name.replaceAll('_', '').isEmpty ? null : name;
+  }
 
-  /// 处理函数是闭包时它的体：块体的内容，或 `=>` 后面的表达式。不是闭包时都是 -1。
-  final int bodyStart;
-  final int bodyEnd;
-
-  /// 处理函数不是闭包时它的原文（tear-off：`completer.completeError`、`_onFail`）。
-  final String? tearOff;
+  /// 处理函数不是闭包时它的原文，去掉空白（tear-off：`completer.completeError`、`_onFail`）。
+  String? tearOff(String code) {
+    final Expression? h = handler;
+    if (h == null || closure != null) return null;
+    return code.substring(h.offset, h.end).replaceAll(RegExp(r'\s+'), '');
+  }
 
   /// `.ignore()`：没有处理函数，失败直接丢掉——永远算没传出去（接收者之后还被读的除外，见
   /// [_Scan.of]：错误仍在那次读 / `await` 处抛出）。
-  final bool ignores;
+  bool get ignores => handler == null;
 }
 
-/// `<接收者>.ignore()`：Future 上丢掉错误的 API。
-final RegExp _ignoreCall = RegExp(r'\.\s*ignore\s*\(\s*\)');
-
-final RegExp _expressionHandlerCall = RegExp(
-  r'\.\s*(catchError|onError|then|handleError)\s*'
-  r'(?:<\s*([A-Za-z_][\w.]*)[^<>()]*>)?\s*\(',
-);
-final RegExp _namedArgument = RegExp(r'\s*([A-Za-z_]\w*)\s*:(?!:)');
-final RegExp _closureModifier = RegExp(r'(?:async\*?|sync\*)\s*');
-
-/// 往回找接收者时碰到就停的关键字（它们后面才是表达式）。
-const Set<String> _receiverStops = <String>{
-  'await',
-  'return',
-  'throw',
-  'yield',
-  'if',
-  'while',
-  'switch',
-  'case',
-  'in',
-  'is',
-  'as',
-  'else',
-  'new',
-  'const',
-  'final',
-  'var',
-};
-
-/// 源码里每一处表达式形态的错误处理。
-Iterable<_ExpressionHandler> _expressionHandlers(String code) sync* {
-  for (final RegExpMatch m in _expressionHandlerCall.allMatches(code)) {
-    final int open = m.end - 1;
-    final int close = _matchParen(code, open);
-    // 实参：深度 0 的逗号切开，记下标。
-    final List<(int, int)> args = <(int, int)>[];
-    int depth = 0;
-    int from = open + 1;
-    for (int i = open + 1; i < close; i++) {
-      final String c = code[i];
-      if (c == '(' || c == '[' || c == '{') depth++;
-      if (c == ')' || c == ']' || c == '}') depth--;
-      if (depth == 0 && c == ',') {
-        args.add((from, i));
-        from = i + 1;
-      }
-    }
-    if (code.substring(from, close).trim().isNotEmpty) args.add((from, close));
-    final String form = m[1]!;
-    (int, int)? handler;
-    for (final (int s, int e) in args) {
-      final Match? named = _namedArgument.matchAsPrefix(code, s);
-      if (form == 'then') {
-        if (named != null && named.group(1) == 'onError') {
-          handler = (named.end, e);
+/// 源码里每一处表达式形态的错误处理（语法树上的方法调用，见 [_ExpressionHandler]）。
+Iterable<_ExpressionHandler> _expressionHandlers(CompilationUnit unit) sync* {
+  for (final MethodInvocation call in _nodesOf<MethodInvocation>(unit)) {
+    if (call.operator == null) continue;
+    final List<Argument> args = call.argumentList.arguments;
+    switch (call.methodName.name) {
+      case 'ignore' when args.isEmpty:
+        yield _ExpressionHandler(call, null);
+      case 'then':
+        for (final Argument a in args) {
+          if (a is NamedArgument && a.name.lexeme == 'onError') {
+            yield _ExpressionHandler(call, a.argumentExpression);
+          }
         }
-      } else if (named == null) {
-        handler = (s, e);
-        break;
-      }
-    }
-    if (handler == null) continue;
-    final int receiverEnd = m.start > 0 && code[m.start - 1] == '?'
-        ? m.start - 1
-        : m.start;
-    final int receiverStart = _receiverStart(
-      code,
-      receiverEnd > 0 && code[receiverEnd - 1] == '.'
-          ? receiverEnd - 1
-          : receiverEnd,
-    );
-    final (int hs, int he) = handler;
-    final int t = _skipSpace(code, hs);
-    int bodyStart = -1;
-    int bodyEnd = -1;
-    String? variable;
-    if (t < he && code[t] == '(') {
-      final int params = _matchParen(code, t);
-      int after = _skipSpace(code, params + 1);
-      final Match? modifier = _closureModifier.matchAsPrefix(code, after);
-      if (modifier != null) after = modifier.end;
-      if (code.startsWith('=>', after)) {
-        bodyStart = after + 2;
-        bodyEnd = he;
-      } else if (after < he && code[after] == '{') {
-        bodyStart = after + 1;
-        bodyEnd = _matchBrace(code, after);
-      }
-      if (bodyStart >= 0) {
-        final String first = _splitTopLevel(
-          code.substring(t + 1, params),
-          ',',
-        ).first.replaceAll(RegExp(r'[\[\]{}]'), '');
-        final List<RegExpMatch> words = _identifier.allMatches(first).toList();
-        final String? name = words.isEmpty ? null : words.last[0];
-        variable = name == null || RegExp(r'^_+$').hasMatch(name) ? null : name;
-      }
-    }
-    yield _ExpressionHandler(
-      offset: m.start,
-      form: form == 'then' ? '.then(onError:)' : '.$form',
-      receiverStart: receiverStart,
-      receiverEnd: receiverEnd,
-      type: m[2]?.split('.').last,
-      variable: variable,
-      bodyStart: bodyStart,
-      bodyEnd: bodyEnd,
-      tearOff: bodyStart < 0
-          ? code.substring(hs, he).replaceAll(RegExp(r'\s+'), '')
-          : null,
-    );
-  }
-  for (final RegExpMatch m in _ignoreCall.allMatches(code)) {
-    final int receiverEnd = m.start > 0 && code[m.start - 1] == '?'
-        ? m.start - 1
-        : m.start;
-    yield _ExpressionHandler(
-      offset: m.start,
-      form: '.ignore',
-      receiverStart: _receiverStart(
-        code,
-        receiverEnd > 0 && code[receiverEnd - 1] == '.'
-            ? receiverEnd - 1
-            : receiverEnd,
-      ),
-      receiverEnd: receiverEnd,
-      type: null,
-      variable: null,
-      bodyStart: -1,
-      bodyEnd: -1,
-      tearOff: null,
-      ignores: true,
-    );
-  }
-}
-
-/// [end] 处（`.`、`?.` 或级联 `..` 的下标）之前那条后缀链表达式的起点：沿标识符、`.` / `?.`、
-/// 后缀 `!`、调用 / 下标的括号与类型实参往回走，碰到别的（运算符、关键字、左括号、语句边界）就停。
-int _receiverStart(String code, int end) {
-  int start = end;
-  int i = _skipSpaceBack(code, end - 1);
-  // 刚吃进去的是括号组（前面可以直接接调用名 / 类型实参）。
-  bool afterGroup = false;
-  // 下一个往回吃的得是操作数（刚吃了 `.` / 后缀 `!`，或还什么都没吃）。
-  bool needOperand = true;
-  while (i >= 0) {
-    final String c = code[i];
-    if (c == ')' || c == ']') {
-      if (!needOperand && !afterGroup) break;
-      final String openChar = c == ')' ? '(' : '[';
-      int depth = 0;
-      int j = i;
-      for (; j >= 0; j--) {
-        if (code[j] == c) depth++;
-        if (code[j] == openChar && --depth == 0) break;
-      }
-      if (j < 0) break;
-      start = j;
-      i = _skipSpaceBack(code, j - 1);
-      afterGroup = true;
-      needOperand = false;
-      continue;
-    }
-    if (c == '>' && afterGroup && i > 0 && code[i - 1] != '=') {
-      int depth = 0;
-      int j = i;
-      for (; j >= 0; j--) {
-        if (code[j] == '>') depth++;
-        if (code[j] == '<' && --depth == 0) break;
-        if (code[j] == ';' || code[j] == '{' || code[j] == '}') {
-          j = -1;
+      case 'catchError' || 'onError' || 'handleError':
+        for (final Argument a in args) {
+          if (a is! Expression) continue;
+          yield _ExpressionHandler(call, a);
           break;
         }
-      }
-      if (j < 0) break;
-      start = j;
-      i = _skipSpaceBack(code, j - 1);
-      continue;
     }
-    if (_wordChar.hasMatch(c)) {
-      if (!needOperand && !afterGroup) break;
-      final String word = _wordEndingAt(code, i);
-      if (_receiverStops.contains(word)) break;
-      start = i - word.length + 1;
-      i = _skipSpaceBack(code, start - 1);
-      afterGroup = false;
-      needOperand = false;
-      continue;
-    }
-    if (c == '!' &&
-        needOperand &&
-        i > 0 &&
-        (code[i - 1] == ')' ||
-            code[i - 1] == ']' ||
-            _wordChar.hasMatch(code[i - 1]))) {
-      // 后缀非空断言（`x!.catchError`）：它前面紧挨着的才是操作数。
-      i--;
-      continue;
-    }
-    if (c == '.' && !needOperand) {
-      i = _skipSpaceBack(code, i - (i > 0 && code[i - 1] == '?' ? 2 : 1));
-      needOperand = true;
-      afterGroup = false;
-      continue;
-    }
-    break;
   }
-  return start;
 }
 
 /// 一个有名字的声明：顶层函数 / 变量、类成员（方法、getter、构造、字段）。
@@ -3812,8 +3663,8 @@ final class _Parsed {
     }
     try {
       out._collect(out.code, 0, null);
-      out.tries.addAll(_tryBlocks(out.code));
-      out.errorHandlers.addAll(_expressionHandlers(out.code));
+      out.tries.addAll(_tryBlocks(out.ast));
+      out.errorHandlers.addAll(_expressionHandlers(out.ast));
     } on StateError catch (e) {
       throw StateError('$file: ${e.message}');
     }
@@ -3885,10 +3736,76 @@ final class _Parsed {
     return best;
   }
 
-  /// 本文件用 `part '…'` 并进本库的文件（仓库相对路径）。
+  /// 本文件用 `part '…'` 并进本库的文件（仓库相对路径，语法树的 `PartDirective`）。
   late final List<String> parts = <String>[
-    for (final RegExpMatch m in _partDirective.allMatches(withStrings))
-      _resolveDartUri(file, m[1]!),
+    for (final Directive d in ast.directives)
+      if (d is PartDirective)
+        if (d.uri.stringValue case final String uri) _resolveDartUri(file, uri),
+  ];
+
+  /// 语法树里全部 [T] 节点（源码顺序），按类型缓存。
+  List<T> nodes<T extends AstNode>() =>
+      (_nodes[T] ??= _nodesOf<T>(ast)) as List<T>;
+  final Map<Type, List<AstNode>> _nodes = <Type, List<AstNode>>{};
+
+  /// 落在 `[start, end)` 里的 [T] 节点（源码顺序）。
+  Iterable<T> nodesIn<T extends AstNode>(int start, int end) =>
+      nodes<T>().where((T n) => n.offset >= start && n.end <= end);
+
+  /// `[start, end)` 里的构造与方法调用节点（源码顺序；未解析的语法树里 `X(…)` 是方法调用）。
+  List<Expression> invocationsIn(int start, int end) => <Expression>[
+    ...nodesIn<InstanceCreationExpression>(start, end),
+    ...nodesIn<MethodInvocation>(start, end),
+  ]..sort((Expression a, Expression b) => a.offset.compareTo(b.offset));
+
+  /// 词法记号（注释不在其中；串字面量是一个记号，串插值里的名字单独成记号）。
+  late final List<Token> tokens = <Token>[
+    for (Token t = ast.beginToken; !t.isEof; t = t.next!) t,
+  ];
+
+  /// 起点落在 `[start, end)` 里的记号。
+  Iterable<Token> tokensIn(int start, int end) sync* {
+    int lo = 0;
+    int hi = tokens.length;
+    while (lo < hi) {
+      final int mid = (lo + hi) >> 1;
+      if (tokens[mid].offset < start) {
+        lo = mid + 1;
+      } else {
+        hi = mid;
+      }
+    }
+    for (int i = lo; i < tokens.length && tokens[i].offset < end; i++) {
+      yield tokens[i];
+    }
+  }
+
+  /// 声明 [u] 的语法树节点：顶层函数、方法 / getter、构造函数、字段 / 顶层变量（多变量声明里的那
+  /// 一个）。按名字记号落在 [u] 的范围里认。
+  AstNode? declarationOf(_Unit u) => _declarationOf.putIfAbsent(u.start, () {
+    for (final (Token name, AstNode d) in _declarations) {
+      if (name.offset >= u.start &&
+          name.offset < u.end &&
+          (d is ConstructorDeclaration && d.name == null
+                  ? 'new'
+                  : name.lexeme) ==
+              u.name) {
+        return d;
+      }
+    }
+    return null;
+  });
+  final Map<int, AstNode?> _declarationOf = <int, AstNode?>{};
+  late final List<(Token, AstNode)> _declarations = <(Token, AstNode)>[
+    for (final FunctionDeclaration d in nodes<FunctionDeclaration>())
+      if (d.parent is CompilationUnit) (d.name, d),
+    for (final MethodDeclaration d in nodes<MethodDeclaration>()) (d.name, d),
+    for (final ConstructorDeclaration d in nodes<ConstructorDeclaration>())
+      if (d.name ?? d.typeName?.token case final Token name) (name, d),
+    for (final VariableDeclaration d in nodes<VariableDeclaration>())
+      if (d.parent?.parent is FieldDeclaration ||
+          d.parent?.parent is TopLevelVariableDeclaration)
+        (d.name, d),
   ];
 
   /// 出现过的全部标识符（粗筛用：没出现某个名字的文件不必拿它的正则去扫）。
@@ -3906,7 +3823,7 @@ final class _Parsed {
   String? containerAt(int offset) => containerOf(offset)?.name;
 
   void _collect(String text, int base, String? container) {
-    for (final (int start, int end) in _declarations(text)) {
+    for (final (int start, int end) in _declarationChunks(text)) {
       final String decl = text.substring(start, end);
       final int brace = _topLevelIndexOf(decl, '{');
       final String header = brace < 0 ? decl : decl.substring(0, brace);
@@ -3940,7 +3857,7 @@ final RegExp _containerHeader = RegExp(
 
 /// [text] 里深度 0 的每条声明的 [start, end)：以 `;` 或花括号块收尾（块后紧跟的 `;` 并进同一条）。
 /// 圆 / 方括号里的花括号与分号（闭包实参、默认值）不切。
-Iterable<(int, int)> _declarations(String text) sync* {
+Iterable<(int, int)> _declarationChunks(String text) sync* {
   int start = 0;
   int depth = 0;
   int i = 0;
@@ -4121,8 +4038,8 @@ _Unit? _parseUnit(String file, String? container, String decl, int start) {
 /// 开库：直接 `DynamicLibrary.open/process`，或经唯一加载器按 spec 加载
 /// （`NativeLibraryLoader.load/instance/tryLoad`，packages/fushi_ffi_view）。
 final RegExp _dynamicLibrary = RegExp(
-  r'\bDynamicLibrary\s*\.\s*(open|process)\s*\('
-  r'|\bNativeLibraryLoader\s*\.\s*(load|instance|tryLoad)\s*\(',
+  r'\bDynamicLibrary\s*\.\s*(?:open|process)\s*\('
+  r'|\bNativeLibraryLoader\s*\.\s*(?:load|instance|tryLoad)\s*\(',
 );
 final RegExp _dynamicLibraryToken = RegExp(
   r'\b(?:DynamicLibrary|LoadedNativeLibrary|NativeLibraryLoader)\b',
@@ -4135,26 +4052,22 @@ const Set<String> _sharedLoadErrors = <String>{'NativeLibraryUnavailableError'};
 /// 绑定文件经唯一加载器开库（见 [_sharedLoadErrors]）。
 final RegExp _viaSharedLoader = RegExp(r'\bNativeLibraryLoader\s*\.');
 
-/// 抛 `ArgumentError` 的开库 / 查符号调用：`DynamicLibrary.open/process(`、`.lookup<` /
-/// `.lookupFunction<`（`NativeFn(sym, (s) => lib.lookupFunction<…>(s))` 在构造时就查）。
-final RegExp _argumentErrorSite = RegExp(
-  r'\bDynamicLibrary\s*\.\s*(?:open|process)\s*\(|\.\s*lookup(?:Function)?\s*<',
-);
-
-/// `NativeLibrarySpec(…, check: _checkBindings, …)`：加载器在 `_validate` 里调它，里头抛的
-/// `ArgumentError` 记成候选的失败原因，最后统一抛加载异常。
-final RegExp _specCheck = RegExp(r'\bcheck\s*:\s*([A-Za-z_]\w*)\s*[,)]');
-
-/// 一次构造：`X(`、`X._(`、`X.named(`（`X` 大写开头）。
-final RegExp _constructs = RegExp(r'\b([A-Z]\w*)(?:\s*\.\s*_?\w*)?\s*\(');
-
-/// 声明前缀里只有这些修饰词：构造函数自己的声明。
-final RegExp _constructorPrefix = RegExp(
-  r'^(?:\s|const\b|factory\b|external\b)*$',
-);
-final RegExp _lazyField = RegExp(r'^\s*(?:static|late)\b');
-final RegExp _rethrows = RegExp(r'\brethrow\b|\bthrowWithStackTrace\b');
-final RegExp _throwKeyword = RegExp(r'\bthrow\s+');
+/// 抛 `ArgumentError` 的开库 / 查符号调用：`DynamicLibrary.open/process(…)`、`.lookup<…>(…)` /
+/// `.lookupFunction<…>(…)`（`NativeFn(sym, (s) => lib.lookupFunction<…>(s))` 在构造时就查）。
+bool _throwsArgumentError(MethodInvocation m) => switch (m) {
+  MethodInvocation(
+    target: SimpleIdentifier(name: 'DynamicLibrary'),
+    methodName: SimpleIdentifier(name: 'open' || 'process'),
+  ) =>
+    true,
+  MethodInvocation(
+    operator: Token(),
+    typeArguments: TypeArgumentList(),
+    methodName: SimpleIdentifier(name: 'lookup' || 'lookupFunction'),
+  ) =>
+    true,
+  _ => false,
+};
 
 /// 规则 4 的「`on ArgumentError` 罩得住某个库的加载失败吗」按库判（复审 PR #4679）。
 ///
@@ -4164,8 +4077,9 @@ final RegExp _throwKeyword = RegExp(r'\bthrow\s+');
 /// 加载异常的库则不然：调用方的 `on ArgumentError` 接不到它的加载失败，把它算宽类型是误报，只会
 /// 逼业务代码写一条「点名加载异常并转抛」的死子句去迁就。
 ///
-/// 库的 scope（Dart 包 `lib/` + 绑定文件）里每一个 [_argumentErrorSite] 都得落在下面之一，库的
-/// `ArgumentError` 才算不冒出来（[escapes] 返回 false）：
+/// 库的 scope（Dart 包 `lib/` + 绑定文件）里每一个 [_throwsArgumentError] 调用都得落在下面之一，
+/// 库的 `ArgumentError` 才算不冒出来（[escapes] 返回 false）。全部按语法树认（`TryStatement` /
+/// `CatchClause` / `ThrowExpression` / `RethrowExpression` / 构造与调用节点），不拿正则扫源码原文：
 ///
 /// - 在一个 `try` 体里，它的某个 `on ArgumentError` / `on Error` / `on Object` / 裸 `catch` 处理块
 ///   一定把失败**换成加载异常**再抛（[_converts]：每条路径都传出去、没有 `rethrow`、每个 `throw`
@@ -4210,35 +4124,44 @@ final class _ArgumentErrorEscape {
     final Set<String> checks = <String>{};
     for (final String f in scope) {
       final _Parsed file = parsed[f]!;
-      for (final RegExpMatch m in _specCheck.allMatches(file.code)) {
-        checks.add(m[1]!);
+      for (final NamedArgument arg in file.nodes<NamedArgument>()) {
+        final Expression value = arg.argumentExpression;
+        if (arg.name.lexeme != 'check' || value is! SimpleIdentifier) {
+          continue;
+        }
+        checks.add(value.name);
         for (final _Unit u in file.units) {
-          if (u.container != null || u.name != m[1]) continue;
-          for (final RegExpMatch c in _constructs.allMatches(u.text)) {
-            validated.add(c[1]!);
+          if (u.container != null || u.name != value.name) continue;
+          for (final Expression e in file.invocationsIn(u.start, u.end)) {
+            if (_constructedType(e) case final String type) {
+              validated.add(type);
+            }
           }
         }
       }
     }
-    // 类 [owner] 的构造函数声明（`X(`、`X._(`、`const X.named(`、`factory X.of(`）。
-    RegExp constructorDecl(String owner) => RegExp(
-      '^\\s*(?:(?:const|factory|external)\\s+)*${RegExp.escape(owner)}'
-      '(?:\\s*\\.\\s*([A-Za-z_]\\w*))?\\s*\\(',
-    );
     final Map<String, bool> classFolded = <String, bool>{};
     // 最近一次判为「冒出来」的构造点（`文件:行`），拼进 [lastEscape]。
     String? escapedVia;
     late bool Function(String name, Set<String> visiting) folded;
-    bool siteFolded(_Parsed file, int offset, Set<String> visiting) {
-      if (_insideConverting(file, offset, loadTypes)) return true;
-      final _Unit? u = file.unitAt(offset);
+    bool siteFolded(_Parsed file, AstNode site, Set<String> visiting) {
+      if (_insideConverting(file, site, loadTypes)) return true;
+      final _Unit? u = file.unitAt(site.offset);
       if (u != null && u.container == null && checks.contains(u.name)) {
         return true;
       }
       final String? owner = u?.container;
       if (u == null || owner == null) return false;
-      final bool constructor = constructorDecl(owner).hasMatch(u.text);
-      final bool eagerField = u.isField && !_lazyField.hasMatch(u.text);
+      final AstNode? decl = file.declarationOf(u);
+      final bool constructor = decl is ConstructorDeclaration;
+      final bool eagerField = switch (decl) {
+        VariableDeclaration(parent: final VariableDeclarationList list) =>
+          switch (list.parent) {
+            final FieldDeclaration field => !field.isStatic && !list.isLate,
+            _ => false,
+          },
+        _ => false,
+      };
       if (!constructor && !eagerField) return false;
       return folded(owner, visiting);
     }
@@ -4251,48 +4174,48 @@ final class _ArgumentErrorEscape {
       // 构造链成环：环上的构造点由环外的那一个决定。
       if (!visiting.add(name)) return true;
       // 只认构造函数的名字：`X.load(` 这种静态方法调用不是构造点。
-      final RegExp decl = constructorDecl(name);
       final Set<String> named = <String>{};
       bool unnamed = false;
       for (final String f in scope) {
-        for (final _Unit u in parsed[f]!.units) {
-          if (u.container != name) continue;
-          final RegExpMatch? m = decl.firstMatch(u.text);
-          if (m == null) continue;
-          if (m[1] == null) {
+        for (final ConstructorDeclaration d
+            in parsed[f]!.nodes<ConstructorDeclaration>()) {
+          if (d.typeName?.name != name) continue;
+          final Token? n = d.name;
+          if (n == null) {
             unnamed = true;
           } else {
-            named.add(m[1]!);
+            named.add(n.lexeme);
           }
         }
       }
       // 没写构造函数的类有隐式的无名构造。
       if (named.isEmpty) unnamed = true;
-      final String alternatives = <String>[
-        if (unnamed) '',
-        for (final String n in named) '\\s*\\.\\s*${RegExp.escape(n)}',
-      ].join('|');
-      final RegExp construct = RegExp(
-        '\\b${RegExp.escape(name)}(?:$alternatives)\\s*\\(',
-      );
+      bool constructs(Expression e) => switch (e) {
+        InstanceCreationExpression(:final ConstructorName constructorName) =>
+          constructorName.type.name.lexeme == name &&
+              switch (constructorName.name) {
+                null => unnamed,
+                final SimpleIdentifier n => named.contains(n.name),
+              },
+        MethodInvocation(
+          target: SimpleIdentifier(name: final String owner),
+          :final SimpleIdentifier methodName,
+        )
+            when owner == name =>
+          named.contains(methodName.name),
+        MethodInvocation(:final SimpleIdentifier methodName) =>
+          methodName.name == name && unnamed,
+        _ => false,
+      };
       bool ok = true;
       bool any = false;
       for (final String f in scope) {
         final _Parsed file = parsed[f]!;
-        for (final RegExpMatch m in construct.allMatches(file.code)) {
-          final _Unit? u = file.unitAt(m.start);
-          // 构造函数自己的声明（`X._(FushiFsrs fsrs, …)`）不是构造点。
-          if (u != null &&
-              u.container == name &&
-              decl.hasMatch(u.text) &&
-              _constructorPrefix.hasMatch(
-                file.code.substring(u.start, m.start),
-              )) {
-            continue;
-          }
+        for (final Expression e in file.invocationsIn(0, file.code.length)) {
+          if (!constructs(e)) continue;
           any = true;
-          if (!siteFolded(file, m.start, visiting)) {
-            escapedVia ??= '$f:${_lineOf(file.code, m.start)}';
+          if (!siteFolded(file, e, visiting)) {
+            escapedVia ??= '$f:${_lineOf(file.code, e.offset)}';
             ok = false;
             break;
           }
@@ -4307,11 +4230,12 @@ final class _ArgumentErrorEscape {
 
     for (final String f in scope) {
       final _Parsed file = parsed[f]!;
-      for (final RegExpMatch m in _argumentErrorSite.allMatches(file.code)) {
+      for (final MethodInvocation m in file.nodes<MethodInvocation>()) {
+        if (!_throwsArgumentError(m)) continue;
         escapedVia = null;
-        if (siteFolded(file, m.start, <String>{})) continue;
+        if (siteFolded(file, m, <String>{})) continue;
         lastEscape =
-            '$f:${_lineOf(file.code, m.start)}'
+            '$f:${_lineOf(file.code, m.offset)}'
             '${escapedVia == null ? '' : '（构造于 $escapedVia）'}';
         return true;
       }
@@ -4319,21 +4243,21 @@ final class _ArgumentErrorEscape {
     return false;
   }
 
-  /// [offset] 处抛出的 `ArgumentError` 会被换成加载异常再抛。
+  /// [site] 处抛出的 `ArgumentError` 会被换成加载异常再抛。
   ///
-  /// 照 Dart 的语义走：从最内层往外，逐个看把 [offset] 包在 `try` 体里的 `try`；每个 `try` 只有
-  /// **按出现顺序第一个**接得住 `ArgumentError` 的处理块（[_catchesArgumentError]）真的会接到它，
-  /// 后面的处理块到不了，不参与判断。这一块把失败换成加载异常（[_converts]）才算换掉；它只是原样
-  /// 转抛（`rethrow;` / `throw e;`）就交给外一层 `try` 接着判；它吞掉、返回兜底值或抛别的，都算
-  /// 没换掉。一层都接不住也算没换掉。
-  bool _insideConverting(_Parsed file, int offset, Set<String> loadTypes) {
-    final List<_Try> enclosing = <_Try>[
-      for (final _Try t in file.tries)
-        if (offset >= t.bodyStart && offset < t.bodyEnd) t,
-    ]..sort((_Try a, _Try b) => b.bodyStart.compareTo(a.bodyStart));
-    for (final _Try t in enclosing) {
+  /// 照 Dart 的语义走：沿语法树从里往外，逐个看把 [site] 包在 `try` 体里的 `TryStatement`（闭包
+  /// 不隔断：`NativeFn(sym, (s) => lib.lookupFunction(s))` 在构造时就查）；每个 `try` 只有**按出现
+  /// 顺序第一个**接得住 `ArgumentError` 的处理块（[_catchesArgumentError]）真的会接到它，后面的
+  /// 处理块到不了，不参与判断。这一块把失败换成加载异常（[_converts]）才算换掉；它只是原样转抛
+  /// （`rethrow;` / `throw e;`）就交给外一层 `try` 接着判；它吞掉、返回兜底值或抛别的，都算没换掉。
+  /// 一层都接不住也算没换掉。
+  bool _insideConverting(_Parsed file, AstNode site, Set<String> loadTypes) {
+    AstNode child = site;
+    for (AstNode? n = site.parent; n != null; child = n, n = n.parent) {
+      if (n is! TryStatement || !identical(child, n.body)) continue;
       _Handler? first;
-      for (final _Handler h in t.handlers) {
+      for (final CatchClause c in n.catchClauses) {
+        final _Handler h = _Handler(c, n);
         if (_catchesArgumentError(h)) {
           first = h;
           break;
@@ -4341,7 +4265,7 @@ final class _ArgumentErrorEscape {
       }
       if (first == null) continue;
       if (_converts(file, first, loadTypes)) return true;
-      if (_passesThrough(file, first)) continue;
+      if (_passesThrough(first)) continue;
       return false;
     }
     return false;
@@ -4355,39 +4279,51 @@ final class _ArgumentErrorEscape {
         'Error',
         'Object',
         'dynamic',
-      }.contains(h.type!.trim());
+      }.contains(h.type);
 
-  /// 处理块只是把接到的失败原样转抛（`rethrow;`，或 `throw e;` 抛回同一个异常变量）。
-  static bool _passesThrough(_Parsed file, _Handler h) {
-    final String body = file.code.substring(h.bodyStart, h.bodyEnd);
-    if (RegExp(r'^\s*rethrow\s*;\s*$').hasMatch(body)) return true;
-    final String? v = h.variable;
-    return v != null &&
-        RegExp('^\\s*throw\\s+${RegExp.escape(v)}\\s*;\\s*\$').hasMatch(body);
+  /// 处理块只是把接到的失败原样转抛（只有一句 `rethrow;`，或 `throw e;` 抛回同一个异常变量）。
+  static bool _passesThrough(_Handler h) {
+    final List<Statement> body = h.node.body.statements;
+    if (body.length != 1) return false;
+    return switch (body.single) {
+      ExpressionStatement(expression: RethrowExpression()) => true,
+      ExpressionStatement(
+        expression: ThrowExpression(
+          expression: SimpleIdentifier(:final String name),
+        ),
+      ) =>
+        name == h.variable,
+      _ => false,
+    };
   }
 
   bool _converts(_Parsed file, _Handler h, Set<String> loadTypes) {
     if (!_catchesArgumentError(h)) return false;
-    final String body = file.code.substring(h.bodyStart, h.bodyEnd);
-    if (_rethrows.hasMatch(body)) return false;
-    final List<RegExpMatch> throws = _throwKeyword.allMatches(body).toList();
+    final int from = h.bodyStart;
+    final int to = h.bodyEnd;
+    if (file.nodesIn<RethrowExpression>(from, to).isNotEmpty ||
+        file
+            .tokensIn(from, to)
+            .any((Token t) => t.lexeme == 'throwWithStackTrace')) {
+      return false;
+    }
+    final List<ThrowExpression> throws = file
+        .nodesIn<ThrowExpression>(from, to)
+        .toList();
     if (throws.isEmpty) return false;
-    final RegExp loadCtor = RegExp(
-      '^(?:const\\s+|new\\s+)?(?:${loadTypes.map(RegExp.escape).join('|')})\\s*[.(]',
-    );
-    final RegExp factory = _loadFactories.isEmpty
-        ? RegExp(r'(?!)')
-        : RegExp(
-            r'^(?:[A-Za-z_$][\w$]*\s*[?!]?\s*\.\s*)*'
-            '(?:${_loadFactories.map(RegExp.escape).join('|')})\\s*\\(',
-          );
-    for (final RegExpMatch m in throws) {
-      final String rest = body.substring(m.end);
-      if (!loadCtor.hasMatch(rest) && !factory.hasMatch(rest)) return false;
+    for (final ThrowExpression t in throws) {
+      final Expression value = t.expression;
+      final bool builds = switch (_constructedType(value)) {
+        final String type => loadTypes.contains(type),
+        null => false,
+      };
+      final bool viaFactory =
+          value is MethodInvocation &&
+          _loadFactories.contains(value.methodName.name);
+      if (!builds && !viaFactory) return false;
     }
     return _FlowScope(
-      file.code,
-      file.withStrings,
+      file,
       _LoadPath(
         variable: h.variable,
         loadTypes: loadTypes,
@@ -4416,25 +4352,15 @@ const Map<String, List<String>> _isolateGates = <String, List<String>>{
     'FushiDicts.probeDictContent',
   ],
 };
-final RegExp _partOf = RegExp(
-  r"^\s*part\s+of\s+'([^']+)'\s*;",
-  multiLine: true,
-);
 
-/// [file] 所属库的主文件：`part of 'x.dart';` 的指向它，否则就是它自己。
+/// [file] 所属库的主文件：`part of 'x.dart';`（语法树的 `PartOfDirective`）指向它，否则就是它自己。
 String _libraryOf(_Parsed file) {
-  final RegExpMatch? m = _partOf.firstMatch(file.withStrings);
-  if (m == null) return file.file;
-  final int slash = file.file.lastIndexOf('/');
-  final List<String> out = file.file.substring(0, slash).split('/');
-  for (final String seg in m[1]!.split('/')) {
-    if (seg == '..') {
-      out.removeLast();
-    } else if (seg != '.') {
-      out.add(seg);
-    }
+  for (final Directive d in file.ast.directives) {
+    if (d is! PartOfDirective) continue;
+    final String? uri = d.uri?.stringValue;
+    return uri == null ? file.file : _resolveDartUri(file.file, uri);
   }
-  return out.join('/');
+  return file.file;
 }
 
 /// 「开库 / 绑符号」的成员：调 `DynamicLibrary.open/process`，或向库要符号。
@@ -4443,38 +4369,6 @@ final RegExp _loadsOrBinds = RegExp(
   r'|\bNativeLibraryLoader\s*\.\s*(?:load|instance|tryLoad)\s*\('
   r'|\.\s*lookup(?:Function)?\s*<'
   r'|\bprovidesSymbol\s*\(',
-);
-final RegExp _throwsType = RegExp(r'\bthrow\s+([A-Z]\w*)\s*[.(]');
-
-final RegExp _throwsNow = RegExp(
-  r'(?:rethrow\b|throw\b|Error\s*\.\s*throwWithStackTrace\s*\()',
-);
-final RegExp _returns = RegExp(r'return\b');
-final RegExp _breaks = RegExp(r'break\b');
-final RegExp _continues = RegExp(r'continue\b');
-final RegExp _caseLabel = RegExp(r'(?:case\b|default\s*:)');
-final RegExp _flowKeyword = RegExp(
-  r'(?:(if|while|switch|do|try)\b|((?:await\s+)?for)\b)',
-);
-final RegExp _elseKeyword = RegExp(r'else\b');
-final RegExp _doTail = RegExp(r'\s*while\s*\(');
-final RegExp _tryTail = RegExp(
-  r'\s*(?:on\s+[^{;]+?|catch\s*\([^)]*\)|finally)\s*(?=\{)',
-);
-final RegExp _onTypeAtEnd = RegExp(
-  r'\bon\s+[A-Za-z_][\w.]*(?:<[^{};()]*>)?\??$',
-);
-
-/// 语句开头的一次调用：`<接收者链>.<成员>(`（前面可以有 `await`）。
-final RegExp _callAtStart = RegExp(
-  r'(?:await\s+)?([A-Za-z_$][\w$]*(?:\s*[?!]?\s*\.\s*[A-Za-z_$][\w$]*)*)\s*\(',
-);
-
-/// 语句开头的一次赋值 / 带初始化式的局部变量声明：`name = …`、`final T name = …`。
-final RegExp _assignmentAtStart = RegExp(
-  r'(?:(?:late\s+)?(?:final|var|const)\s+)?'
-  r'(?:[A-Za-z_][\w.]*(?:<[^=;(){}]*>)?\??\s+)?'
-  r'([A-Za-z_$][\w$]*)\s*=(?![=>])',
 );
 
 /// 把错误交给别的 isolate / Future / 框架错误通道的成员（不是 `throw`，但失败照样到得了对面）。
@@ -4508,16 +4402,94 @@ const _State _start = (channels: null, carriers: '');
 /// 一条路径的去向与走到那里时的转交状态。
 typedef _Out = (_Flow, _State);
 
-/// 判断去向时的口径：正在处理的是一个加载异常，它在变量 [variable] 里。
+/// [s] 以大写字母开头（类型名的写法）。
+bool _upper(String s) =>
+    s.isNotEmpty &&
+    s.codeUnitAt(0) >= 0x41 /* A */ &&
+    s.codeUnitAt(0) <= 0x5A /* Z */;
+
+/// 去掉外层括号与后缀 `!`。
+Expression _unwrap(Expression e) {
+  Expression x = e;
+  while (true) {
+    switch (x) {
+      case ParenthesizedExpression(:final Expression expression):
+        x = expression;
+      case PostfixExpression(
+        :final Expression operand,
+        operator: Token(lexeme: '!'),
+      ):
+        x = operand;
+      default:
+        return x;
+    }
+  }
+}
+
+/// 一次就地构造（未解析的语法树里构造与调用同形）：`[const|new] T(…)`、`T<…>(…)`、
+/// `T.named(…)`（`T` 大写开头）——返回 `T`；不是构造返回 null。
+String? _constructedType(Expression e) => switch (e) {
+  InstanceCreationExpression(:final ConstructorName constructorName) =>
+    constructorName.type.name.lexeme,
+  MethodInvocation(target: null, :final SimpleIdentifier methodName)
+      when _upper(methodName.name) =>
+    methodName.name,
+  MethodInvocation(target: SimpleIdentifier(:final String name))
+      when _upper(name) =>
+    name,
+  _ => null,
+};
+
+/// `throw` 的值以哪个类型名打头（`throw X(…)`、`throw X.named(…)`、`throw const X()`、
+/// `throw X.field`）：沿接收者链找最左边那个大写开头的名字；不是这种写法返回 null。
+String? _thrownTypeName(Expression e) => switch (e) {
+  InstanceCreationExpression(:final ConstructorName constructorName) =>
+    constructorName.type.name.lexeme,
+  MethodInvocation(target: null, :final SimpleIdentifier methodName) =>
+    _upper(methodName.name) ? methodName.name : null,
+  MethodInvocation(:final Expression target) => _thrownTypeName(target),
+  PropertyAccess(:final Expression target) => _thrownTypeName(target),
+  PrefixedIdentifier(:final SimpleIdentifier prefix) =>
+    _upper(prefix.name) ? prefix.name : null,
+  SimpleIdentifier(:final String name)
+      when e.parent is MethodInvocation ||
+          e.parent is PropertyAccess ||
+          e.parent is PrefixedIdentifier =>
+    _upper(name) ? name : null,
+  _ => null,
+};
+
+/// 只由名字、`this`、`.` / `?.` 与后缀 `!` 组成的接收者链（`port`、`this._port`、`a!.b`）。
+bool _isNameChain(Expression e) => switch (e) {
+  SimpleIdentifier() || ThisExpression() || PrefixedIdentifier() => true,
+  PropertyAccess(:final Expression? target, isCascaded: false) =>
+    target != null && _isNameChain(target),
+  PostfixExpression(:final Expression operand, operator: Token(lexeme: '!')) =>
+    _isNameChain(operand),
+  _ => false,
+};
+
+/// 调用 [call]（接收者为空或是名字链）的调用链原文，去掉空白与 `!`（`port.send`、`this._die`、
+/// `a?.b.send`）。接收者是别的表达式时为 null。
+String? _chainOf(String code, MethodInvocation call) {
+  final Expression? target = call.target;
+  if (call.isCascaded || (target != null && !_isNameChain(target))) {
+    return null;
+  }
+  return code
+      .substring(call.offset, call.methodName.end)
+      .replaceAll(RegExp(r'[\s!]'), '');
+}
+
+/// 判断去向时的口径：正在处理的是一个加载异常，它在变量 [variable] 里。表达式一律按语法树判
+/// （`ThrowExpression` 的值、条件、实参都是节点），不拿正则扫源码原文。
 final class _LoadPath {
   _LoadPath({
     required this.variable,
     required this.loadTypes,
     required this.wideTypes,
     this.kinds,
-  }) : _constructsLoadType = loadTypes.isEmpty
-           ? RegExp(r'(?!)')
-           : RegExp('\\b(?:${loadTypes.map(RegExp.escape).join('|')})\\s*[.(]');
+  });
 
   /// 异常变量名（`catch (e)` 的 `e`、`if (e is X)` 的 `e`）；不知道 = null，所有条件都按
   /// 「两边都可能」算，也认不出「交出去的是它」。
@@ -4528,13 +4500,11 @@ final class _LoadPath {
 
   /// 加载异常可能属于、也可能不属于的宽类型（`Object` / `Error` / `ArgumentError` / 父类型 / `Exception`）。
   final Set<String> wideTypes;
-  final RegExp _constructsLoadType;
 
   /// 异常类型归 `Exception` 还是 `Error`（[_ThrowableKinds]）；null = 认不出任何类型。
   final _ThrowableKinds? kinds;
 
-  /// `throw <值>` 抛出的东西是不是这次的加载失败（[code] 掩掉了串，[raw] 没掩，[carriers] 是装着
-  /// 它的别的变量）：
+  /// `throw <值>` 抛出的东西是不是这次的加载失败（[carriers] 是装着它的别的变量，换行分隔）：
   ///
   /// - 值就是异常变量或装着它的变量（`throw e`、`throw failure!`、`throw (e)`）——传出去了；
   /// - 就地构造的是加载异常类型，或类头归到 `Error`、不归到 `Exception` 的类型（`StateError(…)`、
@@ -4547,283 +4517,220 @@ final class _LoadPath {
   ///   `throw _catalogException(e)` 返回业务异常算没传出去）；
   /// - 其余（归属认不出的类型、返回类型认不出或同名声明不止一种返回类型的调用、装着别的东西的
   ///   变量如 `throw downloadError`）一律算没传出去（偏严）：看不出抛的是这次的失败。
-  bool throws(String code, String raw, String carriers) {
-    String c = code.trim();
-    while (_wrapsWhole(c)) {
-      c = c.substring(1, c.length - 1).trim();
-    }
-    final Match? built = _constructorAtStart.matchAsPrefix(c);
-    if (built != null) {
-      final String type = built[1]!;
+  bool throws(Expression value, String carriers) {
+    final Expression c = _unwrap(value);
+    if (_constructedType(c) case final String type) {
       if (loadTypes.contains(type)) return true;
       return kinds?.of(type) == _Throwable.error;
     }
     // 整个值就是一次函数 / 方法调用（`throw lib.missingSymbols('hash', e)`）：按被调函数写明的
     // 返回类型判（全部扫描源码里同名声明的返回类型唯一时才认）。
-    final Match? call = _invocationAtStart.matchAsPrefix(c);
     final _ThrowableKinds? known = kinds;
-    if (call != null &&
-        known != null &&
-        _matchParen(c, call.end - 1) == c.length - 1) {
-      final Set<String> types = known.returnTypesOf(call[1]!);
+    if (c is MethodInvocation && known != null) {
+      final Set<String> types = known.returnTypesOf(c.methodName.name);
       return types.isNotEmpty &&
           types.every(
             (String type) =>
                 loadTypes.contains(type) || known.of(type) == _Throwable.error,
           );
     }
-    final String name = c.replaceAll(RegExp(r'[\s!]'), '');
-    return name == variable ||
-        carriers.split('\n').any((String n) => n.isNotEmpty && n == name);
+    if (c is! SimpleIdentifier) return false;
+    return c.name == variable ||
+        carriers.split('\n').any((String n) => n.isNotEmpty && n == c.name);
   }
 
-  /// 一段表达式（[code] 掩掉了串，[raw] 没掩）带不带着这次的加载异常：把异常变量或 [carriers]
-  /// 里装着它的变量当**值**用了（原样、包进信封、`e.toString()`、串插值 `'\$e'`），或就地构造了
-  /// 一个加载异常类型。只有一句固定的话（`log.send('load failed')`）不算；名字只出现在命名实参的
-  /// 标签上（`send(error: 'x')`）不算；表达式里又声明了同名变量（闭包形参
-  /// `xs.map((e) => e + 1)`、集合 `for (final e in xs)`）时，那个名字指的不是这次的异常，不算。
-  bool carries(String code, String raw, String carriers) {
-    if (_constructsLoadType.hasMatch(code)) return true;
+  /// [values]（一组表达式节点）带不带着这次的加载异常：把异常变量或 [carriers] 里装着它的变量当
+  /// **值**用了（原样、包进信封、`e.toString()`、串插值 `'\$e'`），或就地构造了一个加载异常类型。
+  /// 只有一句固定的话（`log.send('load failed')`）不算；名字只出现在命名实参的标签上
+  /// （`send(error: 'x')`）不算；表达式里又声明了同名变量（闭包形参 `xs.map((e) => e + 1)`、
+  /// 集合 `for (final e in xs)`）时，那个名字指的不是这次的异常，不算。
+  bool carries(_Parsed file, List<Expression> values, String carriers) {
+    for (final Expression v in values) {
+      for (final Token t in file.tokensIn(v.offset, v.end)) {
+        final String? next = t.next?.lexeme;
+        if (loadTypes.contains(t.lexeme) && (next == '(' || next == '.')) {
+          return true;
+        }
+      }
+    }
     for (final String name in <String>[
       ?variable,
       ...carriers.split('\n').where((String name) => name.isNotEmpty),
     ]) {
-      if (_usesAsValue(code, raw, name)) return true;
+      if (_usesAsValue(values, name)) return true;
     }
     return false;
   }
 
-  static bool _usesAsValue(String code, String raw, String name) {
-    final String n = RegExp.escape(name);
-    if (_redeclares(code, n)) return false;
-    for (final RegExpMatch m in RegExp('(?<![\\w.\$])$n\\b').allMatches(code)) {
-      final int before = _skipSpaceBack(code, m.start - 1);
-      final int after = _skipSpace(code, m.end);
-      // 命名实参 / 命名字段的标签：前面是实参表的开头或 `,`，后面是 `:`。三目的 `c ? e : x` 前面是
-      // `?`，不是标签。
-      final bool label =
-          (before < 0 || code[before] == '(' || code[before] == ',') &&
-          after < code.length &&
-          code[after] == ':';
-      if (!label) return true;
+  /// [values] 里把名字 [name] 当值读了：不是别人的成员（`a.e`）、不是命名实参 / 记录字段的标签；
+  /// [values] 里又声明了同名的变量（闭包形参、局部变量、`for (… in` 的循环变量、模式变量）时，
+  /// 那个名字指的不是外面那个，整段不算。
+  static bool _usesAsValue(List<Expression> values, String name) {
+    bool used = false;
+    for (final Expression v in values) {
+      for (final AstNode n in _nodesOf<AstNode>(v)) {
+        final Token? declared = switch (n) {
+          FormalParameter(:final Token? name) => name,
+          VariableDeclaration(:final Token name) => name,
+          DeclaredIdentifier(:final Token name) => name,
+          DeclaredVariablePattern(:final Token name) => name,
+          _ => null,
+        };
+        if (declared != null) {
+          if (declared.lexeme == name) return false;
+          continue;
+        }
+        if (n is SimpleIdentifier && n.name == name && _readsAsValue(n)) {
+          used = true;
+        }
+      }
     }
-    return RegExp('\\\$$n\\b|\\\$\\{[^}]*(?<![\\w.\$])$n\\b').hasMatch(raw);
+    return used;
   }
 
-  /// [code] 里又声明了一个叫 [n]（已转义）的变量：闭包形参，或 `final` / `var` / `for (T n in`
-  /// 引进的局部名。
-  static bool _redeclares(String code, String n) {
-    final RegExp named = RegExp('(?<![\\w.\$])$n\\b');
-    for (final RegExpMatch m in _parameterList.allMatches(code)) {
-      // `switch (e) {`、`if (e) {` 的圆括号不是形参表。
-      final String before = _wordEndingAt(
-        code,
-        _skipSpaceBack(code, m.start - 1),
-      );
-      if (_parenKeywords.contains(before)) continue;
-      if (named.hasMatch(m[1]!)) return true;
-    }
-    return RegExp(
-      '\\b(?:final|var)\\s+(?:[A-Za-z_][\\w<>?,. ]*\\s+)?$n\\b'
-      '|\\bfor\\s*\\(\\s*[A-Za-z_][\\w<>?,. ]*\\s+$n\\s+in\\b',
-    ).hasMatch(code);
-  }
+  /// [n] 是对一个名字的读取：不是 `x.n` 的成员、不是 `n:` 标签。
+  static bool _readsAsValue(SimpleIdentifier n) => switch (n.parent) {
+    Label() => false,
+    PrefixedIdentifier(:final SimpleIdentifier identifier) => !identical(
+      identifier,
+      n,
+    ),
+    PropertyAccess(:final SimpleIdentifier propertyName) => !identical(
+      propertyName,
+      n,
+    ),
+    MethodInvocation(
+      :final SimpleIdentifier methodName,
+      :final Expression? target,
+      :final bool isCascaded,
+    ) =>
+      !identical(methodName, n) || (target == null && !isCascaded),
+    _ => true,
+  };
 
   /// [condition] 为真时加载异常走不走 then 分支：true = 只走 then，false = 只走 else，null = 都可能。
   ///
   /// 算的是条件在「异常变量里是一个加载异常」时的真值，三值逻辑：对异常变量的类型测试
   /// （`e is X` / `e is! X` / `e.runtimeType == X`，两个方向）判得出真假，别的子式一律未知；外层
-  /// 括号、`!( … )`、`… == true|false`、`… != true|false`、`&&`、`||` 照真值表往上算。所以
-  /// `e is X == false` 与 `e is! X` 同值，`e is X && strict` 未知（两边都得走），
+  /// 括号、`!( … )`、`… == true|false`、`… != true|false`、`&&`、`||` 照真值表往上算（都按语法树
+  /// 的节点认）。所以 `e is X == false` 与 `e is! X` 同值，`e is X && strict` 未知（两边都得走），
   /// `strict || e is X` 为真。
-  bool? thenTaken(String condition) => variable == null
-      ? null
-      : _truth(condition.replaceAll(RegExp(r'\s+'), ' ').trim());
+  bool? thenTaken(Expression condition) =>
+      variable == null ? null : _truth(condition);
 
-  bool? _truth(String condition) {
-    String c = condition.trim();
-    while (_wrapsWhole(c)) {
-      c = c.substring(1, c.length - 1).trim();
+  bool? _truth(Expression condition) {
+    final Expression c = condition is ParenthesizedExpression
+        ? _unwrapParens(condition)
+        : condition;
+    switch (c) {
+      case BinaryExpression(
+        :final Expression leftOperand,
+        :final Token operator,
+        :final Expression rightOperand,
+      ):
+        switch (operator.lexeme) {
+          case '||':
+            final List<bool?> values = <bool?>[
+              _truth(leftOperand),
+              _truth(rightOperand),
+            ];
+            if (values.contains(true)) return true;
+            return values.contains(null) ? null : false;
+          case '&&':
+            final List<bool?> values = <bool?>[
+              _truth(leftOperand),
+              _truth(rightOperand),
+            ];
+            if (values.contains(false)) return false;
+            return values.contains(null) ? null : true;
+          case '==' || '!=':
+            final bool equals = operator.lexeme == '==';
+            // `… == true|false` / `true|false != …`。
+            for (final (Expression literal, Expression other)
+                in <(Expression, Expression)>[
+                  (rightOperand, leftOperand),
+                  (leftOperand, rightOperand),
+                ]) {
+              if (literal is! BooleanLiteral) continue;
+              final bool? inner = _truth(other);
+              if (inner == null) return null;
+              return equals == literal.value ? inner : !inner;
+            }
+            // `e.runtimeType == X` / `X != e.runtimeType`。
+            for (final (Expression probe, Expression type)
+                in <(Expression, Expression)>[
+                  (leftOperand, rightOperand),
+                  (rightOperand, leftOperand),
+                ]) {
+              final String? tested = _typeConstant(type);
+              if (tested == null || !_runtimeTypeOfVariable(probe)) continue;
+              return _tested(tested, negated: !equals);
+            }
+            return null;
+        }
+        return null;
+      case PrefixExpression(
+        operator: Token(lexeme: '!'),
+        :final Expression operand,
+      ):
+        if (operand is! ParenthesizedExpression) return null;
+        final bool? inner = _truth(operand);
+        return inner == null ? null : !inner;
+      case IsExpression(
+        :final Expression expression,
+        :final Token? notOperator,
+        :final TypeAnnotation type,
+      ):
+        if (expression is! SimpleIdentifier ||
+            expression.name != variable ||
+            type is! NamedType) {
+          return null;
+        }
+        return _tested(type.name.lexeme, negated: notOperator != null);
     }
-    // 从最松的运算符拆起。`?:` / `??` / `?.` 不算。
-    if (_splitTopLevel(c, '?').length > 1) return null;
-    final List<String> ors = _splitTopLevel(c, '||');
-    if (ors.length > 1) {
-      final List<bool?> values = ors.map(_truth).toList();
-      if (values.contains(true)) return true;
-      return values.contains(null) ? null : false;
+    return null;
+  }
+
+  static Expression _unwrapParens(Expression e) {
+    Expression x = e;
+    while (x is ParenthesizedExpression) {
+      x = x.expression;
     }
-    final List<String> ands = _splitTopLevel(c, '&&');
-    if (ands.length > 1) {
-      final List<bool?> values = ands.map(_truth).toList();
-      if (values.contains(false)) return false;
-      return values.contains(null) ? null : true;
-    }
-    if (c.startsWith('!') && _wrapsWhole(c.substring(1).trim())) {
-      final bool? inner = _truth(c.substring(1));
-      return inner == null ? null : !inner;
-    }
-    final RegExpMatch? right = _comparedToBoolRight.firstMatch(c);
-    final RegExpMatch? left = right == null
-        ? _comparedToBoolLeft.firstMatch(c)
-        : null;
-    if (right != null || left != null) {
-      final bool? inner = _truth(right != null ? right[1]! : left![3]!);
-      final String op = (right ?? left)![2]!;
-      final String literal = right != null ? right[3]! : left![1]!;
-      if (inner == null) return null;
-      return (op == '==') == (literal == 'true') ? inner : !inner;
-    }
-    final String name = RegExp.escape(variable!);
-    const String type = r'([A-Za-z_][\w.]*)(?:<[^()]*>)?';
-    final RegExpMatch? isTest = RegExp(
-      '^$name is ?(!)? ?$type\$',
-    ).firstMatch(c);
-    final RegExpMatch? runtime = RegExp(
-      '^$name ?\\. ?runtimeType ?(==|!=) ?$type\$',
-    ).firstMatch(c);
-    final RegExpMatch? reversed = RegExp(
-      '^$type ?(==|!=) ?$name ?\\. ?runtimeType\$',
-    ).firstMatch(c);
-    final String? tested;
-    final bool negated;
-    if (isTest != null) {
-      tested = isTest[2];
-      negated = isTest[1] != null;
-    } else if (runtime != null) {
-      tested = runtime[2];
-      negated = runtime[1] == '!=';
-    } else if (reversed != null) {
-      tested = reversed[1];
-      negated = reversed[2] == '!=';
-    } else {
-      return null;
-    }
-    final String t = tested!.split('.').last;
-    if (wideTypes.contains(t)) return null;
+    return x;
+  }
+
+  /// 类型常量 `X` / `p.X` 的类型名。
+  static String? _typeConstant(Expression e) => switch (e) {
+    SimpleIdentifier(:final String name) when _upper(name) => name,
+    PrefixedIdentifier(:final SimpleIdentifier identifier)
+        when _upper(identifier.name) =>
+      identifier.name,
+    _ => null,
+  };
+
+  /// [e] 是 `<异常变量>.runtimeType`。
+  bool _runtimeTypeOfVariable(Expression e) => switch (e) {
+    PrefixedIdentifier(
+      :final SimpleIdentifier prefix,
+      identifier: SimpleIdentifier(name: 'runtimeType'),
+    ) =>
+      prefix.name == variable,
+    _ => false,
+  };
+
+  /// 测的是类型 [type]（[negated]：测「不是」）时的真值。
+  bool? _tested(String type, {required bool negated}) {
+    if (wideTypes.contains(type)) return null;
     // 测的是加载异常 → 测试为真；测的是不相干的类型 → 为假。
-    return loadTypes.contains(t) != negated;
+    return loadTypes.contains(type) != negated;
   }
 }
 
-/// 闭包的形参表：`(…)` 后面紧跟 `=>` / `{`（中间可以有 `async` / `async*` / `sync*`）。
-final RegExp _parameterList = RegExp(
-  r'\(([^()]*)\)\s*(?:async\b\s*\*?|sync\s*\*)?\s*(?:=>|\{)',
-);
-const Set<String> _parenKeywords = <String>{
-  'if',
-  'for',
-  'while',
-  'switch',
-  'catch',
-};
-
-final RegExp _comparedToBoolRight = RegExp(r'^(.*\S) ?(==|!=) ?(true|false)$');
-final RegExp _comparedToBoolLeft = RegExp(r'^(true|false) ?(==|!=) ?(\S.*)$');
-
-/// [c] 整个被一对配对的圆括号包住。
-bool _wrapsWhole(String c) {
-  if (!c.startsWith('(') || !c.endsWith(')')) return false;
-  int depth = 0;
-  for (int i = 0; i < c.length; i++) {
-    if (c[i] == '(') depth++;
-    if (c[i] == ')' && --depth == 0) return i == c.length - 1;
-  }
-  return false;
-}
-
-/// 把 [c] 按括号深度 0 处的 [op] 拆开。
-List<String> _splitTopLevel(String c, String op) {
-  final List<String> parts = <String>[];
-  int depth = 0;
-  int start = 0;
-  for (int i = 0; i < c.length; i++) {
-    final String ch = c[i];
-    if (ch == '(' || ch == '[' || ch == '{') depth++;
-    if (ch == ')' || ch == ']' || ch == '}') depth--;
-    if (depth == 0 && c.startsWith(op, i)) {
-      parts.add(c.substring(start, i));
-      start = i + op.length;
-      i += op.length - 1;
-    }
-  }
-  parts.add(c.substring(start));
-  return parts;
-}
-
-int _skipSpace(String s, int at) {
-  while (at < s.length && (s[at] == ' ' || s[at] == '\n')) {
-    at++;
-  }
-  return at;
-}
-
-/// [at] 往前第一个非空白字符的下标（没有 = -1）。
-int _skipSpaceBack(String s, int at) {
-  while (at >= 0 && (s[at] == ' ' || s[at] == '\n')) {
-    at--;
-  }
-  return at;
-}
-
-final RegExp _wordChar = RegExp(r'[A-Za-z0-9_$]');
-
-/// 以 [end] 结尾的那个标识符 / 关键字；[end] 处不是词字符返回空串。
-String _wordEndingAt(String s, int end) {
-  int i = end;
-  while (i >= 0 && _wordChar.hasMatch(s[i])) {
-    i--;
-  }
-  return end < 0 ? '' : s.substring(i + 1, end + 1);
-}
-
-/// [open] 处是 `(`，返回与它配对的 `)` 的下标。
-int _matchParen(String code, int open) {
-  int depth = 0;
-  for (int i = open; i < code.length; i++) {
-    final String c = code[i];
-    if (c == '(') depth++;
-    if (c == ')' && --depth == 0) return i;
-  }
-  throw StateError('圆括号不配对（下标 $open）');
-}
-
-/// [close] 处是 `)`，返回与它配对的 `(` 的下标。
-int _matchParenBack(String code, int close) {
-  int depth = 0;
-  for (int i = close; i >= 0; i--) {
-    final String c = code[i];
-    if (c == ')') depth++;
-    if (c == '(' && --depth == 0) return i;
-  }
-  throw StateError('圆括号不配对（下标 $close）');
-}
-
-/// 花括号块是谁的。
-enum _BlockKind {
-  /// 函数 / 闭包 / getter 的体：走到底 = 正常返回。
-  function,
-  loop,
-  doLoop,
-  switchBody,
-
-  /// `if (…) {` / `else {`。
-  ifPart,
-
-  /// `try {` / `on X {` / `catch (e) {` / `finally {`。
-  tryPart,
-
-  /// 裸块及其它：走到底 = 接着执行块后面的语句。
-  plain,
-}
-
-/// 在一个文件上沿「加载异常这条路径」走控制流。
+/// 在一个文件上沿「加载异常这条路径」走控制流（语法树：`Block` / `IfStatement` / 循环 /
+/// `SwitchStatement` / `TryStatement` / `ThrowExpression` / `RethrowExpression` / `ReturnStatement` …）。
 ///
-/// [code] 掩掉了注释与串、[raw] 只掩注释，两者等长同下标（结构在 [code] 上认，转交调用的实参要看
-/// 串插值时回 [raw] 取）。所有下标都是文件内的绝对下标，所以处理块走到底之后能接着走 `try` 后面的
-/// 语句、跳出循环、直到函数结束。
-///
-/// 只认「一定」：
+/// 处理块走到底之后沿父节点接着走：`try` 后面的语句、跳出循环 / `switch`、直到函数体结束
+/// （[_after]）。只认「一定」：
 /// - `if` 按条件能不能判出加载异常走哪边来取分支（[_LoadPath.thenTaken]），判不出就两边都走；
 /// - 循环 / `switch` 的体不保证执行：里面的 `throw` / 转交不算，里面的 `return` 却算（可能就从
 ///   那里带着值走了）；
@@ -4837,10 +4744,9 @@ enum _BlockKind {
 /// 转交完再 `return null` / `return false` 是降级；唯一的例外是状态事件通道：交给它之后可以
 /// `return null;`（子系统的失败经状态流报出，命令回 null =「这次没有结果」），别的值照样是降级。
 final class _FlowScope {
-  _FlowScope(this.code, this.raw, this.path, this.channels);
+  _FlowScope(this.file, this.path, this.channels);
 
-  final String code;
-  final String raw;
+  final _Parsed file;
   final _LoadPath path;
 
   /// 这个文件里的通道（含转发函数）。
@@ -4848,9 +4754,9 @@ final class _FlowScope {
 
   /// 处理块 [h]（连同 `try` 之后的代码）是否一定把加载异常传出去。
   bool handlerPasses(_Handler h) => _settle(
-    _range(h.bodyStart, h.bodyEnd, _start),
-    h.bodyEnd,
-    (_Flow how, _State sent) => _afterTryPart(h.bodyEnd + 1, how, sent),
+    _statements(h.node.body.statements, _start),
+    h.node.body,
+    (_Flow how, _State sent) => _afterTry(h.tryNode, how, sent),
   );
 
   /// 表达式形态的处理函数 [h] 是否一定把加载异常传出去：抛出，或转交到错误通道后不带值地结束。
@@ -4859,20 +4765,16 @@ final class _FlowScope {
   /// `FlutterError.reportError`）；别的 tear-off 看不见体，当作没传出去。
   bool expressionHandlerPasses(_ExpressionHandler h) {
     if (h.ignores) return false;
-    final String? tearOff = h.tearOff;
-    if (tearOff != null) {
-      final String chain = tearOff.replaceAll('!', '');
-      if (chain.contains('?')) return false;
+    final FunctionExpression? closure = h.closure;
+    if (closure == null) {
+      final String? tearOff = h.tearOff(file.code)?.replaceAll('!', '');
+      if (tearOff == null || tearOff.contains('?')) return false;
       // 处理函数的第一个实参就是这次的异常：通道本身，或转发第一个形参的转发函数。
-      final _ChannelHit? hit = channels.hit(chain);
+      final _ChannelHit? hit = channels.hit(tearOff);
       return hit != null &&
           (hit.via == null || hit.via!.positional.contains(0));
     }
-    for (final (_Flow flow, _State sent) in _range(
-      h.bodyStart,
-      h.bodyEnd,
-      _start,
-    )) {
+    for (final (_Flow flow, _State sent) in _body(closure.body, _start)) {
       final bool ok = switch (flow) {
         _Flow.passes => true,
         _Flow.falls => sent.channels != null,
@@ -4883,26 +4785,31 @@ final class _FlowScope {
     return true;
   }
 
-  /// 从 [at] 处那条语句起（连同它后面的代码）是否一定把加载异常传出去。
-  bool passesFrom(int at) {
-    final (int, int, _BlockKind)? block = _enclosing(at);
-    final (Set<_Out> outs, int end) = _statement(
-      at,
-      block?.$2 ?? code.length,
-      _start,
-    );
-    return _settle(
-      outs,
-      at,
-      (_Flow how, _State sent) => _after(end, how, sent),
-    );
-  }
+  /// 从语句 [s] 起（连同它后面的代码）是否一定把加载异常传出去。
+  bool passesFrom(Statement s) => _settle(
+    _statement(s, _start),
+    s,
+    (_Flow how, _State sent) => _after(s, how, sent),
+  );
 
-  /// [outs] 是位于 [at] 所在块里的一段代码的全部去向：每一条都传出去才算。还没定的（走完了 /
+  /// 函数体 [body] 的去向。
+  Set<_Out> _body(FunctionBody body, _State sent) => switch (body) {
+    BlockFunctionBody(:final Block block) => _statements(
+      block.statements,
+      sent,
+    ),
+    ExpressionFunctionBody(:final Expression expression) => _expression(
+      expression,
+      sent,
+    ),
+    _ => <_Out>{(_Flow.falls, sent)},
+  };
+
+  /// [outs] 是位于 [at] 里的一段代码的全部去向：每一条都传出去才算。还没定的（走完了 /
   /// `break` / `continue`）交给 [next] 接着走。
   bool _settle(
     Set<_Out> outs,
-    int at,
+    AstNode at,
     bool Function(_Flow how, _State sent) next,
   ) {
     for (final (_Flow flow, _State sent) in outs) {
@@ -4916,48 +4823,35 @@ final class _FlowScope {
     return true;
   }
 
-  /// 从 [at] 所在的块里抛出（或转交后返回）时，能不能原样离开函数：途中每个 `try` 的 `finally` 都会
-  /// 执行，它自己带着值返回 / 跳走了，这次抛出就被它盖掉了（`try { … } catch (e) { rethrow; }
+  /// 从 [at] 里抛出（或转交后返回）时，能不能原样离开函数：途中每个 `try` 的 `finally` 都会执行，
+  /// 它自己带着值返回 / 跳走了，这次抛出就被它盖掉了（`try { … } catch (e) { rethrow; }
   /// finally { return null; }`）。
-  bool _leavesFunction(int at) {
-    int pos = at;
-    while (true) {
-      final (int, int, _BlockKind)? block = _enclosing(pos);
-      if (block == null) return true;
-      final (_, int close, _BlockKind kind) = block;
-      if (kind == _BlockKind.function) return true;
-      pos = close + 1;
-      if (kind != _BlockKind.tryPart) continue;
-      while (true) {
-        final Match? tail = _tryTail.matchAsPrefix(code, pos);
-        if (tail == null) break;
-        final int tailClose = _matchBrace(code, tail.end);
-        pos = tailClose + 1;
-        if (!tail.group(0)!.trimLeft().startsWith('finally')) continue;
-        final bool overrides = _range(
-          tail.end + 1,
-          tailClose,
-          _start,
-        ).any((_Out out) => out.$1 != _Flow.falls && out.$1 != _Flow.passes);
-        if (overrides) return false;
+  bool _leavesFunction(AstNode at) {
+    AstNode child = at;
+    for (AstNode? n = at.parent; n != null; child = n, n = n.parent) {
+      if (n is FunctionBody) return true;
+      if (n is! TryStatement || identical(child, n.finallyBlock)) continue;
+      final Block? last = n.finallyBlock;
+      if (last == null) continue;
+      if (_statements(
+        last.statements,
+        _start,
+      ).any((_Out out) => out.$1 != _Flow.falls && out.$1 != _Flow.passes)) {
+        return false;
       }
     }
+    return true;
   }
 
-  /// `[from, to)` 这串语句的去向（进来时已转交给 [sent]）。
-  Set<_Out> _range(int from, int to, _State sent) {
+  /// 一串语句的去向（进来时已转交给 [sent]）。
+  Set<_Out> _statements(Iterable<Statement> list, _State sent) {
     final Set<_Out> done = <_Out>{};
     Set<_State> live = <_State>{sent};
-    int at = from;
-    while (live.isNotEmpty) {
-      at = _skipSpace(code, at);
-      if (at >= to) break;
+    for (final Statement s in list) {
+      if (live.isEmpty) break;
       final Set<_State> next = <_State>{};
-      int end = to;
       for (final _State state in live) {
-        final (Set<_Out> outs, int stop) = _statement(at, to, state);
-        end = stop;
-        for (final _Out out in outs) {
+        for (final _Out out in _statement(s, state)) {
           if (out.$1 == _Flow.falls) {
             next.add(out.$2);
           } else {
@@ -4966,7 +4860,6 @@ final class _FlowScope {
         }
       }
       live = next;
-      at = end;
     }
     return <_Out>{
       ...done,
@@ -4981,419 +4874,258 @@ final class _FlowScope {
       if (out.$1 == _Flow.swallows) out,
   };
 
-  /// [at] 处那一条语句（不越过 [to]）的去向与它之后的下标。
-  (Set<_Out>, int) _statement(int at, int to, _State sent) {
-    at = _skipSpace(code, at);
-    if (at >= to) return (<_Out>{(_Flow.falls, sent)}, to);
-    if (code[at] == '{') {
-      final int close = _matchBrace(code, at);
-      return (_range(at + 1, close, sent), close + 1);
-    }
-    if (code[at] == ';') return (<_Out>{(_Flow.falls, sent)}, at + 1);
-    final Match? keyword = _flowKeyword.matchAsPrefix(code, at);
-    if (keyword != null) {
-      final String word = keyword.group(1) ?? 'for';
-      if (word == 'if') {
-        final int open = code.indexOf('(', keyword.end);
-        final int close = _matchParen(code, open);
-        final (Set<_Out> thenOuts, int afterThen) = _statement(
-          close + 1,
-          to,
-          sent,
-        );
-        int end = afterThen;
-        Set<_Out> elseOuts = <_Out>{(_Flow.falls, sent)};
-        final Match? orElse = _elseKeyword.matchAsPrefix(
-          code,
-          _skipSpace(code, afterThen),
-        );
-        if (orElse != null && orElse.end <= to) {
-          (elseOuts, end) = _statement(orElse.end, to, sent);
-        }
-        return (
-          switch (path.thenTaken(code.substring(open + 1, close))) {
-            true => thenOuts,
-            false => elseOuts,
-            null => <_Out>{...thenOuts, ...elseOuts},
-          },
-          end,
-        );
-      }
-      if (word == 'do') {
-        final (Set<_Out> body, int afterBody) = _statement(
-          keyword.end,
-          to,
-          sent,
-        );
-        final int semi = code.indexOf(';', afterBody);
-        return (_maybe(body, sent), semi < 0 || semi >= to ? to : semi + 1);
-      }
-      if (word == 'try') {
-        final int open = code.indexOf('{', keyword.end);
-        int end = _matchBrace(code, open) + 1;
-        final Set<_Out> outs = <_Out>{..._range(open + 1, end - 1, sent)};
-        Set<_Out>? last;
-        while (true) {
-          final Match? tail = _tryTail.matchAsPrefix(code, end);
-          if (tail == null) break;
-          final int close = _matchBrace(code, tail.end);
-          final Set<_Out> way = _range(tail.end + 1, close, sent);
-          end = close + 1;
-          if (tail.group(0)!.trimLeft().startsWith('finally')) {
-            last = way;
-          } else {
-            outs.addAll(way);
-          }
-        }
-        if (last != null) {
+  /// 语句 [s] 的去向。
+  Set<_Out> _statement(Statement s, _State sent) {
+    switch (s) {
+      case Block(:final NodeList<Statement> statements):
+        return _statements(statements, sent);
+      case IfStatement(
+        :final Expression expression,
+        :final CaseClause? caseClause,
+        :final Statement thenStatement,
+        :final Statement? elseStatement,
+      ):
+        final Set<_Out> thenOuts = _statement(thenStatement, sent);
+        final Set<_Out> elseOuts = elseStatement == null
+            ? <_Out>{(_Flow.falls, sent)}
+            : _statement(elseStatement, sent);
+        return switch (caseClause == null ? path.thenTaken(expression) : null) {
+          true => thenOuts,
+          false => elseOuts,
+          null => <_Out>{...thenOuts, ...elseOuts},
+        };
+      case DoStatement(:final Statement body) ||
+          WhileStatement(:final Statement body) ||
+          ForStatement(:final Statement body):
+        return _maybe(_statement(body, sent), sent);
+      case SwitchStatement(:final NodeList<SwitchMember> members):
+        return _maybe(<_Out>{
+          for (final SwitchMember m in members)
+            ..._statements(m.statements, sent),
+        }, sent);
+      case TryStatement(
+        :final Block body,
+        :final NodeList<CatchClause> catchClauses,
+        :final Block? finallyBlock,
+      ):
+        final Set<_Out> outs = <_Out>{
+          ..._statements(body.statements, sent),
+          for (final CatchClause c in catchClauses)
+            ..._statements(c.body.statements, sent),
+        };
+        if (finallyBlock != null) {
+          final Set<_Out> last = _statements(finallyBlock.statements, sent);
           final Set<_Out> leaves = <_Out>{
             for (final _Out out in last)
               if (out.$1 != _Flow.falls) out,
           };
-          if (leaves.length == last.length) return (leaves, end);
+          if (leaves.length == last.length) return leaves;
           outs.addAll(leaves);
         }
-        return (outs, end);
-      }
-      // for / while / switch：条件，再一条语句（或块）。
-      final int close = _matchParen(code, code.indexOf('(', keyword.end));
-      final (Set<_Out> body, int end) = _statement(close + 1, to, sent);
-      return (_maybe(body, sent), end);
-    }
-    // `case X:` / `default:` 标签后面才是语句。
-    if (_caseLabel.matchAsPrefix(code, at) != null) {
-      int depth = 0;
-      for (int i = at; i < to; i++) {
-        final String c = code[i];
-        if (c == '(' || c == '[' || c == '{') depth++;
-        if (c == ')' || c == ']' || c == '}') depth--;
-        if (depth < 0) break;
-        if (depth == 0 && c == ':') return _statement(i + 1, to, sent);
-      }
-    }
-    // 普通语句：到深度 0 的 `;`；不带 `;` 的局部函数声明到它的 `}`。
-    int depth = 0;
-    int end = at;
-    for (; end < to; end++) {
-      final String c = code[end];
-      if (c == '(' || c == '[' || c == '{') {
-        depth++;
-      } else if (c == ')' || c == ']') {
-        depth--;
-      } else if (c == '}') {
-        depth--;
-        if (depth == 0) {
-          final int next = _skipSpace(code, end + 1);
-          if (next >= to || RegExp(r'[A-Za-z_@{}]').hasMatch(code[next])) {
-            break;
+        return outs;
+      case LabeledStatement(:final Statement statement):
+        return _statement(statement, sent);
+      case ExpressionStatement(:final Expression expression):
+        return _expression(expression, sent);
+      case ReturnStatement(:final Expression? expression):
+        final String value = expression == null
+            ? ''
+            : file.code
+                  .substring(expression.offset, expression.end)
+                  .replaceAll(RegExp(r'\s+|[?!](?=\.)'), '');
+        // 转交之后不带值结束，或返回的就是那条通道本身（`return completer.future;` /
+        // `return completer;`），才算传出去了；从通道算出来的别的值（`done.isCompleted ? null : 1`）
+        // 不算。交给状态事件通道（`~` 开头）之后可以 `return null;`：命令的返回值不是这个子系统的
+        // 失败通道，null 只说「这次没有结果」，原因在状态事件里（别的值照样是降级）。
+        final String? channels = sent.channels;
+        final bool passes =
+            channels != null &&
+            (value.isEmpty ||
+                channels
+                    .split('\n')
+                    .any(
+                      (String channel) =>
+                          value == channel ||
+                          value == '$channel.future' ||
+                          (channel.startsWith('~') && value == 'null'),
+                    ));
+        return <_Out>{(passes ? _Flow.passes : _Flow.swallows, sent)};
+      case BreakStatement():
+        return <_Out>{(_Flow.breaks, sent)};
+      case ContinueStatement():
+        return <_Out>{(_Flow.continues, sent)};
+      case VariableDeclarationStatement(
+        variables: VariableDeclarationList(
+          :final NodeList<VariableDeclaration> variables,
+        ),
+      ):
+        _State state = sent;
+        for (final VariableDeclaration v in variables) {
+          if (v.initializer case final Expression value) {
+            state = _assign(v.name.lexeme, value, state);
           }
         }
-      } else if (c == ';' && depth == 0) {
-        break;
-      }
+        return <_Out>{(_Flow.falls, state)};
     }
-    final int stop = end < to ? end + 1 : to;
-    final Match? thrown = _throwsNow.matchAsPrefix(code, at);
-    if (thrown != null) {
-      return (
-        <_Out>{
+    return <_Out>{(_Flow.falls, sent)};
+  }
+
+  /// 一条表达式语句（或 `=>` 体）[e] 的去向：抛出、转交、赋值，或走完。
+  Set<_Out> _expression(Expression e, _State sent) {
+    switch (e) {
+      case RethrowExpression():
+        return <_Out>{(_Flow.passes, sent)};
+      case ThrowExpression(:final Expression expression):
+        return <_Out>{
           (
-            _thrownPasses(thrown, stop, sent.carriers)
+            path.throws(expression, sent.carriers)
                 ? _Flow.passes
                 : _Flow.swallows,
             sent,
           ),
-        },
-        stop,
-      );
-    }
-    final Match? returns = _returns.matchAsPrefix(code, at);
-    if (returns != null) {
-      final String value = code
-          .substring(returns.end, stop)
-          .replaceAll(RegExp(r'\s+|;|[?!](?=\.)'), '');
-      // 转交之后不带值结束，或返回的就是那条通道本身（`return completer.future;` /
-      // `return completer;`），才算传出去了；从通道算出来的别的值（`done.isCompleted ? null : 1`）不算。
-      // 交给状态事件通道（`~` 开头）之后可以 `return null;`：命令的返回值不是这个子系统的失败
-      // 通道，null 只说「这次没有结果」，原因在状态事件里（别的值照样是降级）。
-      final String? channels = sent.channels;
-      final bool passes =
-          channels != null &&
-          (value.isEmpty ||
-              channels
-                  .split('\n')
-                  .any(
-                    (String channel) =>
-                        value == channel ||
-                        value == '$channel.future' ||
-                        (channel.startsWith('~') && value == 'null'),
-                  ));
-      return (<_Out>{(passes ? _Flow.passes : _Flow.swallows, sent)}, stop);
-    }
-    if (_breaks.matchAsPrefix(code, at) != null) {
-      return (<_Out>{(_Flow.breaks, sent)}, stop);
-    }
-    if (_continues.matchAsPrefix(code, at) != null) {
-      return (<_Out>{(_Flow.continues, sent)}, stop);
-    }
-    final Match? call = _callAtStart.matchAsPrefix(code, at);
-    if (call != null && call.end <= stop) {
-      // `port?.send(e)`：接收者为 null 时什么都没发，与 `if (port != null) port.send(e);` 同值，
-      // 不是「一定转交」。
-      final bool mayNotRun = call.group(1)!.contains('?');
-      final String chain = call.group(1)!.replaceAll(RegExp(r'[\s!]'), '');
-      final _ChannelHit? hit = mayNotRun ? null : channels.hit(chain);
-      final String? channel = hit?.channel;
-      if (channel != null) {
-        final int close = _matchParen(code, call.end - 1);
-        if (close < stop &&
-            hit!.carriedBy(
-              code,
-              raw,
-              call.end,
-              close,
-              (String c, String r) => path.carries(c, r, sent.carriers),
-            )) {
-          final List<String> channels = <String>{
-            ...?sent.channels?.split('\n'),
-            channel,
-          }.toList()..sort();
-          return (
-            <_Out>{
-              (
-                _Flow.falls,
-                (channels: channels.join('\n'), carriers: sent.carriers),
-              ),
-            },
-            stop,
-          );
-        }
-      }
-    }
-    // 赋值 / 带初始化式的局部变量：右边带着加载异常，左边那个名字从此也装着它（先包成信封存进
-    // 变量、出了 `try` 再统一 `send`）；右边不带，左边就不再装着它。
-    final Match? assigned = _assignmentAtStart.matchAsPrefix(code, at);
-    if (assigned != null && assigned.end <= stop) {
-      final Set<String> carriers = <String>{
-        ...sent.carriers.split('\n').where((String name) => name.isNotEmpty),
-      };
-      final String target = assigned.group(1)!;
-      final bool changed =
-          path.carries(
-            code.substring(assigned.end, stop),
-            raw.substring(assigned.end, stop),
-            sent.carriers,
+        };
+      // `Error.throwWithStackTrace(<值>, …)` 看第一个实参。
+      case MethodInvocation(
+            target: SimpleIdentifier(name: 'Error'),
+            methodName: SimpleIdentifier(name: 'throwWithStackTrace'),
+            :final ArgumentList argumentList,
           )
-          ? carriers.add(target)
-          : carriers.remove(target);
-      if (changed) {
-        return (
-          <_Out>{
-            (
-              _Flow.falls,
-              (
-                channels: sent.channels,
-                carriers: (carriers.toList()..sort()).join('\n'),
-              ),
-            ),
-          },
-          stop,
-        );
-      }
+          when argumentList.arguments.isNotEmpty:
+        return <_Out>{
+          (
+            path.throws(
+                  argumentList.arguments.first.argumentExpression,
+                  sent.carriers,
+                )
+                ? _Flow.passes
+                : _Flow.swallows,
+            sent,
+          ),
+        };
+      // 赋值：右边带着加载异常，左边那个名字从此也装着它（先包成信封存进变量、出了 `try` 再统一
+      // `send`）；右边不带，左边就不再装着它。
+      case AssignmentExpression(
+        leftHandSide: SimpleIdentifier(:final String name),
+        operator: Token(lexeme: '='),
+        :final Expression rightHandSide,
+      ):
+        return <_Out>{(_Flow.falls, _assign(name, rightHandSide, sent))};
     }
-    return (<_Out>{(_Flow.falls, sent)}, stop);
-  }
-
-  /// [thrown] 处那条抛出语句（到 [stop]）抛的是不是这次的加载失败（见 [_LoadPath.throws]）：
-  /// `rethrow` 是；`throw <值>` 看那个值；`Error.throwWithStackTrace(<值>, …)` 看第一个实参。
-  bool _thrownPasses(Match thrown, int stop, String carriers) {
-    final String word = thrown[0]!;
-    if (word.startsWith('rethrow')) return true;
-    int from = thrown.end;
-    int until = stop;
-    if (!word.startsWith('throw')) {
-      final int close = _matchParen(code, thrown.end - 1);
-      if (close < 0) return false;
-      final List<(int, int)> args = _topLevelArguments(code, thrown.end, close);
-      if (args.isEmpty) return false;
-      (from, until) = args.first;
-    } else if (until > from && code[until - 1] == ';') {
-      until--;
-    }
-    return path.throws(
-      code.substring(from, until),
-      raw.substring(from, until),
-      carriers,
-    );
-  }
-
-  /// [at] 所在的最内层花括号块：`{`、`}` 的下标与种类；不在任何块里返回 null。
-  (int, int, _BlockKind)? _enclosing(int at) {
-    int depth = 0;
-    int close = -1;
-    for (int i = at; i < code.length; i++) {
-      final String c = code[i];
-      if (c == '{') {
-        depth++;
-      } else if (c == '}') {
-        if (depth == 0) {
-          close = i;
-          break;
-        }
-        depth--;
-      }
-    }
-    if (close < 0) return null;
-    depth = 0;
-    for (int i = close; i >= 0; i--) {
-      final String c = code[i];
-      if (c == '}') depth++;
-      if (c == '{' && --depth == 0) return (i, close, _kindOf(i));
-    }
-    return null;
-  }
-
-  /// [open] 处的 `{` 是谁的块。
-  _BlockKind _kindOf(int open) {
-    int j = _skipSpaceBack(code, open - 1);
-    while (j >= 0) {
-      final String c = code[j];
-      if (c == '*') {
-        // `async*` / `sync*`。
-        j = _skipSpaceBack(code, j - 1);
-        continue;
-      }
-      if (c == ')') {
-        final int paren = _matchParenBack(code, j);
-        return switch (_wordEndingAt(code, _skipSpaceBack(code, paren - 1))) {
-          'if' => _BlockKind.ifPart,
-          'for' || 'while' => _BlockKind.loop,
-          'switch' => _BlockKind.switchBody,
-          'catch' => _BlockKind.tryPart,
-          _ => _BlockKind.function,
+    final MethodInvocation? call = _leadingCall(e);
+    final String? chain = call == null ? null : _chainOf(file.code, call);
+    // `port?.send(e)`：接收者为 null 时什么都没发，与 `if (port != null) port.send(e);` 同值，
+    // 不是「一定转交」。
+    if (call != null && chain != null && !chain.contains('?')) {
+      final _ChannelHit? hit = channels.hit(chain);
+      if (hit != null &&
+          hit.carriedBy(
+            call.argumentList,
+            (List<Expression> values) =>
+                path.carries(file, values, sent.carriers),
+          )) {
+        final List<String> all = <String>{
+          ...?sent.channels?.split('\n'),
+          hit.channel,
+        }.toList()..sort();
+        return <_Out>{
+          (_Flow.falls, (channels: all.join('\n'), carriers: sent.carriers)),
         };
       }
-      final String head = code.substring(j < 200 ? 0 : j - 200, j + 1);
-      if (_onTypeAtEnd.hasMatch(head)) return _BlockKind.tryPart;
-      final String word = _wordEndingAt(code, j);
-      if (word.isEmpty) return _BlockKind.plain;
-      final int before = _skipSpaceBack(code, j - word.length);
-      switch (word) {
-        case 'async' || 'sync':
-          j = before;
-          continue;
-        case 'else':
-          return _BlockKind.ifPart;
-        case 'try' || 'finally':
-          return _BlockKind.tryPart;
-        case 'do':
-          return _BlockKind.doLoop;
-      }
-      return _wordEndingAt(code, before) == 'get'
-          ? _BlockKind.function
-          : _BlockKind.plain;
     }
-    return _BlockKind.plain;
+    return <_Out>{(_Flow.falls, sent)};
   }
 
-  /// 从 [at]（某个块里、上一条语句之后）起以 [how] 的方式继续：加载异常这条路径是否一定传出去。
-  bool _after(int at, _Flow how, _State sent) {
-    final (int, int, _BlockKind)? block = _enclosing(at);
-    // 不在任何函数里（合成片段）：没有后文了。
-    if (block == null) return sent.channels != null && how == _Flow.falls;
-    final (int open, int close, _BlockKind kind) = block;
-    if (how != _Flow.falls) {
-      // `break` / `continue`：找最近的循环（`break` 也认 `switch`）。`continue` 当作循环结束——
-      // 这一轮没传出去，后面的轮次传不传与这个处理块无关，看循环之后。
-      final bool target =
-          kind == _BlockKind.loop ||
-          kind == _BlockKind.doLoop ||
-          (kind == _BlockKind.switchBody && how == _Flow.breaks);
-      if (target) return _after(_afterBlock(close, kind), _Flow.falls, sent);
-      if (kind == _BlockKind.function) return false;
-      return _after(close + 1, how, sent);
-    }
-    int end = close;
-    if (kind == _BlockKind.switchBody) {
-      // 一个 `case` 的语句走完就出 `switch`（Dart 3 不落进下一个 `case`）。
-      int depth = 0;
-      for (int i = at; i < close; i++) {
-        final String c = code[i];
-        if (c == '(' || c == '[' || c == '{') depth++;
-        if (c == ')' || c == ']' || c == '}') depth--;
-        if (depth == 0 &&
-            (i == 0 || !_wordChar.hasMatch(code[i - 1])) &&
-            _caseLabel.matchAsPrefix(code, i) != null) {
-          end = i;
-          break;
-        }
-      }
-    }
-    return _settle(
-      _range(at, end, sent),
-      close,
-      (_Flow next, _State state) => next == _Flow.falls
-          ? _leave(open, close, kind, state)
-          : _after(close, next, state),
+  /// 名字 [name] 被赋成 [value] 之后的状态。
+  _State _assign(String name, Expression value, _State sent) {
+    final Set<String> carriers = <String>{
+      ...sent.carriers.split('\n').where((String n) => n.isNotEmpty),
+    };
+    final bool changed = path.carries(file, <Expression>[value], sent.carriers)
+        ? carriers.add(name)
+        : carriers.remove(name);
+    if (!changed) return sent;
+    return (
+      channels: sent.channels,
+      carriers: (carriers.toList()..sort()).join('\n'),
     );
   }
 
-  /// [close] 处的 `}`（种类 [kind]）所属的那条语句之后的下标。
-  int _afterBlock(int close, _BlockKind kind) {
-    if (kind != _BlockKind.doLoop) return close + 1;
-    final Match? tail = _doTail.matchAsPrefix(code, close + 1);
-    if (tail == null) return close + 1;
-    final int semi = code.indexOf(';', _matchParen(code, tail.end - 1));
-    return semi < 0 ? code.length : semi + 1;
-  }
-
-  /// 走到了 `{open … close}` 这个块的末尾（已转交给 [sent]）：接着是否一定传出去。
-  bool _leave(int open, int close, _BlockKind kind, _State sent) {
-    switch (kind) {
-      case _BlockKind.function:
-        // 函数正常返回了：传没传出去，就看之前有没有转交。
-        return sent.channels != null;
-      case _BlockKind.loop ||
-          _BlockKind.doLoop ||
-          _BlockKind.switchBody ||
-          _BlockKind.plain:
-        return _after(_afterBlock(close, kind), _Flow.falls, sent);
-      case _BlockKind.ifPart:
-        // 跳过后面的 `else …`。
-        int end = close + 1;
-        while (true) {
-          final Match? orElse = _elseKeyword.matchAsPrefix(
-            code,
-            _skipSpace(code, end),
-          );
-          if (orElse == null) break;
-          end = _statement(orElse.end, code.length, _start).$2;
-        }
-        return _after(end, _Flow.falls, sent);
-      case _BlockKind.tryPart:
-        return _afterTryPart(close + 1, _Flow.falls, sent);
-    }
-  }
-
-  /// 以 [how] 的方式离开了某个 `try` 的体 / 子句（[at] 是它的 `}` 之后）：跳过剩下的子句，
-  /// `finally` 一定执行，它自己离开了就以它为准。
-  bool _afterTryPart(int at, _Flow how, _State sent) {
-    int end = at;
+  /// 语句开头的那次调用：`await` 之后，沿接收者链往左第一个调用（`a.b(…).c(…)` 的 `a.b(…)`）。
+  static MethodInvocation? _leadingCall(Expression e) {
+    Expression x = e is AwaitExpression ? e.expression : e;
     while (true) {
-      final Match? tail = _tryTail.matchAsPrefix(code, end);
-      if (tail == null) break;
-      final int close = _matchBrace(code, tail.end);
-      end = close + 1;
-      if (!tail.group(0)!.trimLeft().startsWith('finally')) continue;
-      final int afterTry = end;
-      return _settle(
-        _range(tail.end + 1, close, sent),
-        close,
-        (_Flow next, _State state) =>
-            _after(afterTry, next == _Flow.falls ? how : next, state),
-      );
+      switch (x) {
+        case MethodInvocation(:final Expression? target, isCascaded: false):
+          if (target == null || _isNameChain(target)) return x;
+          x = target;
+        case PropertyAccess(:final Expression? target, isCascaded: false)
+            when target != null:
+          x = target;
+        case PostfixExpression(
+          :final Expression operand,
+          operator: Token(lexeme: '!'),
+        ):
+          x = operand;
+        case IndexExpression(:final Expression? target) when target != null:
+          x = target;
+        default:
+          return null;
+      }
     }
-    return _after(end, how, sent);
+  }
+
+  /// 节点 [node]（一条语句 / 块）以 [how] 的方式走完了：沿父节点接着走，加载异常这条路径是否一定
+  /// 传出去。
+  bool _after(AstNode node, _Flow how, _State sent) {
+    final AstNode? parent = node.parent;
+    switch (parent) {
+      case null || CompilationUnit():
+        // 不在任何函数里（合成片段）：没有后文了。
+        return sent.channels != null && how == _Flow.falls;
+      case FunctionBody():
+        // 函数正常返回了：传没传出去，就看之前有没有转交。`break` / `continue` 出不了函数。
+        return how == _Flow.falls && sent.channels != null;
+      case Block(:final NodeList<Statement> statements) ||
+          SwitchMember(:final NodeList<Statement> statements):
+        if (how != _Flow.falls) return _after(parent, how, sent);
+        final int at = statements.indexOf(node as Statement);
+        return _settle(
+          _statements(statements.skip(at + 1), sent),
+          parent,
+          (_Flow next, _State state) => _after(parent, next, state),
+        );
+      case SwitchStatement():
+        // 一个 `case` 的语句走完就出 `switch`（Dart 3 不落进下一个 `case`）；`break` 也到这里。
+        return _after(
+          parent,
+          how == _Flow.continues ? _Flow.continues : _Flow.falls,
+          sent,
+        );
+      case DoStatement() || WhileStatement() || ForStatement():
+        // `break` / `continue` / 体走完都接着看循环之后：`continue` 当作循环结束——这一轮没传
+        // 出去，后面的轮次传不传与这个处理块无关。
+        return _after(parent, _Flow.falls, sent);
+      case CatchClause():
+        return _after(parent, how, sent);
+      case TryStatement(:final Block? finallyBlock):
+        if (identical(node, finallyBlock)) return _after(parent, how, sent);
+        return _afterTry(parent, how, sent);
+      default:
+        return _after(parent, how, sent);
+    }
+  }
+
+  /// 以 [how] 的方式离开了 `try` [t] 的体 / 某个子句：跳过剩下的子句，`finally` 一定执行，它自己
+  /// 离开了就以它为准。
+  bool _afterTry(TryStatement t, _Flow how, _State sent) {
+    final Block? last = t.finallyBlock;
+    if (last == null) return _after(t, how, sent);
+    return _settle(
+      _statements(last.statements, sent),
+      last,
+      (_Flow next, _State state) =>
+          _after(t, next == _Flow.falls ? how : next, state),
+    );
   }
 }
 
@@ -5445,17 +5177,6 @@ final class _NodeCollector<T extends AstNode>
   }
 }
 
-/// 表达式开头的一次构造：`[const|new] 类型[<…>][.命名构造](`。
-final RegExp _constructorAtStart = RegExp(
-  r'(?:(?:const|new)\s+)?([A-Z]\w*)\s*(?:<[^()]*>)?\s*(?:\.\s*[A-Za-z_]\w*)?\s*\(',
-);
-
-/// 开头是一次函数 / 方法调用（`f(`、`lib.missingSymbols(`、`_wrap<T>(`），第 1 组是被调的名字
-/// （小写或 `_` 开头：大写开头的是构造，归 [_constructorAtStart]）。
-final RegExp _invocationAtStart = RegExp(
-  r'(?:[A-Za-z_$][\w$]*\s*\.\s*)*([a-z_$][\w$]*)\s*(?:<[^()]*>)?\s*\(',
-);
-
 /// 异常类型的归属。
 enum _Throwable {
   /// 类头经 `extends` / `implements` / `with` 归到 `Exception`（同时也归到 `Error` 时仍算这一类：
@@ -5475,7 +5196,7 @@ enum _Throwable {
 /// 不手抄类型名单、不拿正则抠类头。同名的类（不同文件各声明一个）任何一个归到 `Exception` 就按
 /// `exception` 算（偏严）。
 final class _ThrowableKinds {
-  _ThrowableKinds(this._supers, this._codes);
+  _ThrowableKinds(this._supers, this._files);
 
   /// 全部扫描源码的超类型子句，连同 SDK 的。
   factory _ThrowableKinds.of(Map<String, _Parsed> parsed) {
@@ -5488,38 +5209,41 @@ final class _ThrowableKinds {
         (supers[e.key] ??= <String>[]).addAll(e.value);
       }
     }
-    return _ThrowableKinds(supers, <String>[
-      for (final _Parsed f in parsed.values) f.code,
-    ]);
+    return _ThrowableKinds(supers, parsed.values.toList());
   }
 
   /// 类型名 → 它的 `extends` / `with` / `implements` 子句里提到的类型名（同名声明合在一起）。
   final Map<String, List<String>> _supers;
-  final List<String> _codes;
+  final List<_Parsed> _files;
   final Map<String, _Throwable> _memo = <String, _Throwable>{};
-  final Map<String, Set<String>> _returns = <String, Set<String>>{};
 
   _Throwable of(String type) => _memo[type] ??= _resolve(type);
 
   /// 名为 [name] 的函数 / 方法写明的返回类型（去掉类型实参与 `?`）：全部扫描源码里同名声明的
   /// 返回类型都给出来（不同类的同名成员各算一种），调用方要求**每一种**都算传出去才认；没有声明
   /// 时为空。按名字找，不按接收者的类型分（偏严）。
-  Set<String> returnTypesOf(String name) {
-    final Set<String>? memo = _returns[name];
-    if (memo != null) return memo;
-    final RegExp declaration = RegExp(
-      r'(?<![\w$.])([A-Z][\w$]*)\s*'
-      r'(?:<[^;{}()=<>]*(?:<[^;{}()=<>]*>[^;{}()=<>]*)*>)?\??\s+'
-      '${RegExp.escape(name)}'
-      r'\s*(?:<[^;{}()=]*>)?\s*\(',
-    );
-    final Set<String> types = <String>{
-      for (final String code in _codes)
-        if (code.contains(name))
-          for (final RegExpMatch m in declaration.allMatches(code)) m[1]!,
-    };
-    return _returns[name] = types;
-  }
+  Set<String> returnTypesOf(String name) => _returns[name] ?? const <String>{};
+
+  /// 全部扫描源码里函数 / 方法（含局部函数，不含 getter）名 → 写明的返回类型名（大写开头的
+  /// `NamedType`），按语法树读。
+  late final Map<String, Set<String>> _returns = () {
+    final Map<String, Set<String>> out = <String, Set<String>>{};
+    void add(Token name, TypeAnnotation? type) {
+      if (type is NamedType && _upper(type.name.lexeme)) {
+        (out[name.lexeme] ??= <String>{}).add(type.name.lexeme);
+      }
+    }
+
+    for (final _Parsed f in _files) {
+      for (final FunctionDeclaration d in f.nodes<FunctionDeclaration>()) {
+        if (!d.isGetter) add(d.name, d.returnType);
+      }
+      for (final MethodDeclaration d in f.nodes<MethodDeclaration>()) {
+        if (!d.isGetter) add(d.name, d.returnType);
+      }
+    }
+    return out;
+  }();
 
   _Throwable _resolve(String type) {
     final Set<String> seen = <String>{};
@@ -5645,33 +5369,37 @@ final class _Entries {
       _members.keys.any(file.identifiers.contains) ||
       _publics.any(file.identifiers.contains);
 
-  /// [text]（位于 [file] 的 [container] 里）有没有引用任何入口：`类.成员`、`类(`（默认构造）、公开的
-  /// 顶层名、本库（含 part 文件）私有的顶层名、类内不带限定名的成员。后三种前面不能是 `.` / 标识符字符（那是别人的
-  /// 成员）；公开顶层名与类内成员后面不能跟 `:`（那是命名实参 / 标签）。
+  /// [file] 的 `[start, end)`（位于 [container] 里）有没有引用任何入口：`类.成员`、`类(`（默认
+  /// 构造）、公开的顶层名、本库（含 part 文件）私有的顶层名、类内不带限定名的成员。后三种不能是
+  /// 别人的成员（前面是 `.` / `?.` / `..`）；公开顶层名与类内成员后面不能跟 `:`（那是命名实参 /
+  /// 标签）。按词法记号走（注释、串字面量不是记号，不会被当成引用；串插值里的名字是）。
   ///
-  /// 逐个标识符查表，不拼「所有入口」的大交替正则：入口有几百个，那样的正则在每个位置都要把分支试
+  /// 逐个记号查表，不拼「所有入口」的大交替正则：入口有几百个，那样的正则在每个位置都要把分支试
   /// 一遍，全仓扫一次要一分多钟。
   ///
   /// [callsOnly]：只认**调用**（名字后面紧跟 `(` / `<`）。把方法撕下来当回调交出去
   /// （`stream.listen(_onText)`）时它不在这里跑，抛出的也不经这里的处理块（同 [_Carriers] 的
   /// 转手函数判据）；普通调用方闭包（`triggerBy`）用它。
   bool refs(
-    String text,
-    String file,
+    _Parsed file,
+    int start,
+    int end,
     String? container, {
     bool callsOnly = false,
-  }) => firstRef(text, file, container, callsOnly: callsOnly) != null;
+  }) => firstRef(file, start, end, container, callsOnly: callsOnly) != null;
 
   /// 同 [refs]，返回引用到的第一个入口（`类.成员` / 顶层名）；没有返回 null。
   String? firstRef(
-    String text,
-    String file,
+    _Parsed file,
+    int start,
+    int end,
     String? container, {
     bool callsOnly = false,
   }) {
     for (final String key in refsIn(
-      text,
       file,
+      start,
+      end,
       container,
       callsOnly: callsOnly,
     )) {
@@ -5680,45 +5408,53 @@ final class _Entries {
     return null;
   }
 
-  /// [text] 里按出现顺序引用到的每个入口（`类.成员` / 顶层名）；[callsOnly] 见 [refs]。
+  /// [file] 的 `[start, end)` 里按出现顺序引用到的每个入口（`类.成员` / 顶层名）；[callsOnly] 见
+  /// [refs]。
   Iterable<String> refsIn(
-    String text,
-    String file,
+    _Parsed file,
+    int start,
+    int end,
     String? container, {
     bool callsOnly = false,
   }) sync* {
-    bool called(int end) =>
-        !callsOnly || _thenCallOrTypeArgs.matchAsPrefix(text, end) != null;
-    final Set<String>? privates = _privates[_library(file)];
+    bool called(Token t) =>
+        !callsOnly || t.next?.lexeme == '(' || t.next?.lexeme == '<';
+    // `t.名字`：返回那个名字的记号。
+    Token? memberAfter(Token t) {
+      final Token? dot = t.next;
+      final Token? name = dot?.next;
+      return dot?.lexeme == '.' && name != null && name.isKeywordOrIdentifier
+          ? name
+          : null;
+    }
+
+    final Set<String>? privates = _privates[_library(file.file)];
     final Set<String>? own = container == null ? null : _members[container];
-    for (final RegExpMatch m in _identifier.allMatches(text)) {
-      final String id = m[0]!;
+    for (final Token t in file.tokensIn(start, end)) {
+      if (!t.isKeywordOrIdentifier) continue;
+      final String id = t.lexeme;
       final Set<String>? members = _members[id];
       if (members != null) {
-        final Match? first = _thenMember.matchAsPrefix(text, m.end);
-        final String? member = first?.group(1);
+        final Token? first = memberAfter(t);
+        final String? member = first?.lexeme;
         if (member != null &&
             member != 'new' &&
             members.contains(member) &&
-            called(first!.end)) {
+            called(first!)) {
           yield '$id.$member';
           continue;
         }
         // `类.单例.成员`：经类自己的静态 getter 取到实例再调
         // （`_EngineClient.instance.content(`）。
-        if (first != null) {
-          final Match? viaMatch = _thenMember.matchAsPrefix(text, first.end);
-          final String? via = viaMatch?.group(1);
-          if (via != null &&
-              via != 'new' &&
-              members.contains(via) &&
-              called(viaMatch!.end)) {
-            yield '$id.$via';
-            continue;
-          }
+        final Token? via = first == null ? null : memberAfter(first);
+        if (via != null &&
+            via.lexeme != 'new' &&
+            members.contains(via.lexeme) &&
+            called(via)) {
+          yield '$id.${via.lexeme}';
+          continue;
         }
-        if (members.contains('new') &&
-            _thenCall.matchAsPrefix(text, m.end) != null) {
+        if (members.contains('new') && t.next?.lexeme == '(') {
           yield '$id.new';
           continue;
         }
@@ -5727,11 +5463,11 @@ final class _Entries {
       final bool public = _publics.contains(id);
       final bool member = own != null && id != 'new' && own.contains(id);
       if (!private && !public && !member) continue;
-      if (m.start > 0 && _memberOrWordBefore.hasMatch(text[m.start - 1])) {
+      if (const <String>{'.', '?.', '..', '?..'}.contains(t.previous?.lexeme)) {
         continue;
       }
-      if (!called(m.end)) continue;
-      if (private || _thenColon.matchAsPrefix(text, m.end) == null) {
+      if (!called(t)) continue;
+      if (private || t.next?.lexeme != ':') {
         yield private || public ? id : '$container.$id';
       }
     }
@@ -5739,12 +5475,6 @@ final class _Entries {
 }
 
 final RegExp _identifier = RegExp(r'[A-Za-z_]\w*');
-
-/// `part 'x.dart';`（不含 `part of`）。
-final RegExp _partDirective = RegExp(
-  r'''^\s*part\s+['"]([^'"]+)['"]\s*;''',
-  multiLine: true,
-);
 
 /// 把 [from]（仓库相对路径）里写的 [uri] 解析成仓库相对路径：相对路径按 [from] 的目录，
 /// `package:fushi/…` → `fushi/lib/…`，`package:<包>/…` → `packages/<包>/lib/…`。
@@ -5758,12 +5488,6 @@ String _resolveDartUri(String from, String uri) {
   }
   return p.posix.normalize(p.posix.join(p.posix.dirname(from), uri));
 }
-
-final RegExp _thenMember = RegExp(r'\s*\.\s*([A-Za-z_]\w*)');
-final RegExp _thenCall = RegExp(r'\s*\(');
-final RegExp _thenCallOrTypeArgs = RegExp(r'\s*[(<]');
-final RegExp _thenColon = RegExp(r'\s*:');
-final RegExp _memberOrWordBefore = RegExp(r'[\w.]');
 
 final class _Scan {
   _Scan._(this.libraryOf);
@@ -6021,7 +5745,7 @@ final class _Scan {
                 ? holderFiles.contains(u.file)
                 : holders.contains(u.container);
             if (!yields && !relays) continue;
-            if (!reach.refs(u.text, u.file, u.container)) continue;
+            if (!reach.refs(file, u.start, u.end, u.container)) continue;
             if (reach.add(u)) grew = true;
             scan.reach.add(u);
             if (yields) {
@@ -6063,8 +5787,14 @@ final class _Scan {
           for (final _Parsed file in lib.value) {
             for (final _Unit u in file.units) {
               if (callers.has(u)) continue;
-              if (!reachBy[c].refs(u.text, u.file, u.container) &&
-                  !callers.refs(u.text, u.file, u.container, callsOnly: true)) {
+              if (!reachBy[c].refs(file, u.start, u.end, u.container) &&
+                  !callers.refs(
+                    file,
+                    u.start,
+                    u.end,
+                    u.container,
+                    callsOnly: true,
+                  )) {
                 continue;
               }
               if (callers.add(u)) grew = true;
@@ -6080,7 +5810,12 @@ final class _Scan {
       final String body = file.code.substring(t.bodyStart, t.bodyEnd);
       return _dynamicLibrary.hasMatch(body) ||
           constructs.hasMatch(body) ||
-          scan.reach.refs(body, file.file, file.containerAt(t.offset));
+          scan.reach.refs(
+            file,
+            t.bodyStart,
+            t.bodyEnd,
+            file.containerAt(t.offset),
+          );
     }
 
     // 加载异常：绑定文件里声明、且在开库 / 绑符号的成员或「返回绑定类的入口」里抛出的类型。
@@ -6095,22 +5830,27 @@ final class _Scan {
             );
       for (final String f in files) {
         final _Parsed file = parsed[f]!;
-        final List<String> loading = <String>[
+        final List<(int, int)> loading = <(int, int)>[
           for (final _Unit u in file.units)
-            if (_loadsOrBinds.hasMatch(u.text)) u.text,
+            if (_loadsOrBinds.hasMatch(u.text)) (u.start, u.end),
           // 把开库 / 绑符号的失败换成自己的类型再抛（`on ArgumentError { throw XUnavailableError }`）。
           for (final _Try t in file.tries)
             if (loadsIn(file, t, constructs))
-              for (final _Handler h in t.handlers)
-                file.code.substring(h.bodyStart, h.bodyEnd),
+              for (final _Handler h in t.handlers) (h.bodyStart, h.bodyEnd),
         ];
-        for (final String text in loading) {
-          for (final RegExpMatch m in _throwsType.allMatches(text)) {
-            if (!declared.contains(m[1]) && !_sharedLoadErrors.contains(m[1])) {
+        for (final (int from, int to) in loading) {
+          for (final ThrowExpression t in file.nodesIn<ThrowExpression>(
+            from,
+            to,
+          )) {
+            final String? type = _thrownTypeName(t.expression);
+            if (type == null ||
+                (!declared.contains(type) &&
+                    !_sharedLoadErrors.contains(type))) {
               continue;
             }
-            scan.errorTypes.add(m[1]!);
-            errorTypesBy[c].add(m[1]!);
+            scan.errorTypes.add(type);
+            errorTypesBy[c].add(type);
           }
         }
         for (final MapEntry<String, List<String>> d
@@ -6180,8 +5920,7 @@ final class _Scan {
       Set<String> loadTypes,
       Iterable<int> cs,
     ) => _FlowScope(
-      file.code,
-      file.withStrings,
+      file,
       _LoadPath(
         variable: variable,
         loadTypes: loadTypes,
@@ -6206,17 +5945,17 @@ final class _Scan {
             '\\b(?:${loaderClasses.map(RegExp.escape).join('|')})'
             r'(?:\s*\.\s*_?\w*)?\s*\(',
           );
-    // 类型测试（起于 [start]，测的是变量 [operand] 是不是 [type]）是某个 `if` 的条件，并且从那个
+    // 类型测试（节点 [test]，测的是变量 [operand] 是不是 [type]）是某个 `if` 的条件，并且从那个
     // `if` 起，[type] 所属的库加载失败这条路径一定传出去。条件不恰好是这次测试
     // （`e is X && strict`）时判不出走哪边，两边都得传出去；`e is X == false`、`!(e is X)` 这些
     // 等价写法按真值算。
     bool reportsWhenMatched(
       _Parsed file,
-      int start,
+      AstNode test,
       String? operand,
       String type,
     ) {
-      final int? at = _enclosingIf(file.code, start);
+      final IfStatement? at = _enclosingIf(test);
       return at != null &&
           flowOf(file, operand, familyOf(type), cratesOf(type)).passesFrom(at);
     }
@@ -6228,24 +5967,16 @@ final class _Scan {
     final Set<String> asyncKeys = <String>{
       for (final _Parsed f in parsed.values)
         for (final _Unit u in f.units)
-          if (_Carriers.isAsync(u)) u.key,
+          if (_Carriers.isAsync(f, u)) u.key,
     };
     _Carriers carriersOf(_Parsed file, int c) =>
         carriers[(file.file, c)] ??= _Carriers.of(file, reachBy[c], asyncKeys);
-    // [text]（文件下标 [offset] 起，在 [container] 里）碰到了库 [c] 的入口：直接引用，或读了装着它
-    // 产出值的名字。返回那个入口。
-    String? refBy(
-      int c,
-      _Parsed file,
-      String text,
-      int offset,
-      String? container,
-    ) => !reachBy[c].mayTouch(file)
+    // [file] 的 `[from, to)`（在 [container] 里）碰到了库 [c] 的入口：直接引用，或读了装着它产出值
+    // 的名字。返回那个入口。
+    String? refBy(int c, _Parsed file, int from, int to, String? container) =>
+        !reachBy[c].mayTouch(file)
         ? null
-        : carriersOf(
-            file,
-            c,
-          ).firstRef(file, reachBy[c], text, offset, container);
+        : carriersOf(file, c).firstRef(file, reachBy[c], from, to, container);
 
     for (final _Parsed file in parsed.values) {
       final String code = file.code;
@@ -6273,18 +6004,19 @@ final class _Scan {
         final Set<int> touched = <int>{
           if (touchesReach)
             for (int c = 0; c < crates.length; c++)
-              if (refBy(c, file, body, t.bodyStart, container) != null) c,
+              if (refBy(c, file, t.bodyStart, t.bodyEnd, container) != null) c,
         };
         final String? reached = touched.isEmpty
             ? null
-            : refBy(touched.first, file, body, t.bodyStart, container);
+            : refBy(touched.first, file, t.bodyStart, t.bodyEnd, container);
         // 体里只经普通调用方触发了哪些库的加载（[triggerBy]，只给规则 4 用）。
         final Set<int> viaCallers = <int>{
           for (int c = 0; c < crates.length; c++)
             if (!touched.contains(c) &&
                 (triggerBy[c][library]?.refs(
-                      body,
-                      file.file,
+                      file,
+                      t.bodyStart,
+                      t.bodyEnd,
                       container,
                       callsOnly: true,
                     ) ??
@@ -6342,11 +6074,17 @@ final class _Scan {
           }
           final int line = _lineOf(code, h.offset);
           final String? covered =
-              acquireBy[swallowed].firstRef(body, file.file, container) ??
-              refBy(swallowed, file, body, t.bodyStart, container) ??
+              acquireBy[swallowed].firstRef(
+                file,
+                t.bodyStart,
+                t.bodyEnd,
+                container,
+              ) ??
+              refBy(swallowed, file, t.bodyStart, t.bodyEnd, container) ??
               triggerBy[swallowed][library]?.firstRef(
-                body,
-                file.file,
+                file,
+                t.bodyStart,
+                t.bodyEnd,
                 container,
                 callsOnly: true,
               );
@@ -6363,21 +6101,17 @@ final class _Scan {
       // 处理函数当处理块，同一套判据。
       if (touchesReach || namesError) {
         for (final _ExpressionHandler h in file.errorHandlers) {
-          final String receiver = code.substring(
-            h.receiverStart,
-            h.receiverEnd,
-          );
+          final int from = h.receiverStart;
+          final int to = h.receiverEnd;
           final String? container = file.containerAt(h.offset);
           final Set<int> touched = <int>{
             if (touchesReach)
               for (int c = 0; c < crates.length; c++)
-                if (refBy(c, file, receiver, h.receiverStart, container) !=
-                    null)
-                  c,
+                if (refBy(c, file, from, to, container) != null) c,
           };
           // `x.ignore()` 之后同一个声明里还读 `x`（`await x`）：错误在那里照样抛出，ignore 只是
           // 让它在没人读之前不算未处理。
-          if (h.ignores && _readAfter(file, receiver, h.offset)) continue;
+          if (h.ignores && _readAfter(file, h)) continue;
           final Set<int> named = cratesOf(h.type);
           final Set<int> atStake = named.isNotEmpty
               ? named
@@ -6397,8 +6131,8 @@ final class _Scan {
           if (swallowed == null) continue;
           final int line = _lineOf(code, h.offset);
           final String? covered =
-              acquireBy[swallowed].firstRef(receiver, file.file, container) ??
-              refBy(swallowed, file, receiver, h.receiverStart, container);
+              acquireBy[swallowed].firstRef(file, from, to, container) ??
+              refBy(swallowed, file, from, to, container);
           scan.findings.add(
             named.isNotEmpty
                 ? _Finding(3, file.file, line, h.form)
@@ -6410,7 +6144,7 @@ final class _Scan {
       if (!namesError) continue;
       for (final _TypeTest t in _typeTests(file.ast, scan.errorTypes)) {
         if (t.conditional &&
-            reportsWhenMatched(file, t.at, t.operand, t.type)) {
+            reportsWhenMatched(file, t.node, t.operand, t.type)) {
           continue;
         }
         scan.findings.add(
@@ -6428,30 +6162,55 @@ final class _Scan {
   }
 }
 
-/// `<receiver>.ignore()`（`.` 在 [at]）的接收者是一个名字（`x` / `this.x`），并且同一个声明里在
-/// 它之后又读了这个名字（`await x`、`x.then(…)`）。
-bool _readAfter(_Parsed file, String receiver, int at) {
-  final RegExpMatch? name = RegExp(
-    r'^\s*(?:this\s*\.\s*)?([A-Za-z_$][\w$]*)\s*$',
-  ).firstMatch(receiver);
+/// `<receiver>.ignore()`（[h]）的接收者是一个名字（`x` / `this.x`），并且同一个声明里在它之后
+/// 又读了这个名字（`await x`、`x.then(…)`）。按语法树认：别的对象的同名成员（`a.x`）、对它重新
+/// 赋值（`x = …`）不是读。
+bool _readAfter(_Parsed file, _ExpressionHandler h) {
+  final String? name = switch (h.receiver) {
+    SimpleIdentifier(:final String name) => name,
+    PropertyAccess(
+      target: ThisExpression(),
+      :final SimpleIdentifier propertyName,
+    ) =>
+      propertyName.name,
+    _ => null,
+  };
   if (name == null) return false;
-  final _Unit? unit = file.unitAt(at);
+  final _Unit? unit = file.unitAt(h.offset);
   if (unit == null) return false;
-  final String rest = file.code.substring(at + 1, unit.end);
-  for (final RegExpMatch m in RegExp(
-    '(?<![\\w\$])${RegExp.escape(name[1]!)}(?![\\w\$])',
-  ).allMatches(rest)) {
-    final int before = _skipSpaceBack(rest, m.start - 1);
-    if (before >= 0 && rest[before] == '.') {
-      if (_wordEndingAt(rest, _skipSpaceBack(rest, before - 1)) != 'this') {
-        continue;
-      }
-    }
-    final int after = _skipSpace(rest, m.end);
-    // 只是重新赋值（`x = …`）不是读。
-    if (after < rest.length &&
-        rest[after] == '=' &&
-        !rest.startsWith('==', after)) {
+  for (final SimpleIdentifier id in file.nodesIn<SimpleIdentifier>(
+    h.offset + 1,
+    unit.end,
+  )) {
+    if (id.name != name) continue;
+    final AstNode? parent = id.parent;
+    // 别人的成员：`a.x`（`this.x` 照样是它）。
+    final bool member = switch (parent) {
+      PrefixedIdentifier(:final SimpleIdentifier identifier) => identical(
+        identifier,
+        id,
+      ),
+      PropertyAccess(
+        :final SimpleIdentifier propertyName,
+        :final Expression? target,
+      ) =>
+        identical(propertyName, id) && target is! ThisExpression,
+      MethodInvocation(
+        :final SimpleIdentifier methodName,
+        :final Expression? target,
+      ) =>
+        identical(methodName, id) &&
+            target != null &&
+            target is! ThisExpression,
+      _ => false,
+    };
+    if (member) continue;
+    // 只是重新赋值（`x = …` / `this.x = …`）不是读。
+    final AstNode written = parent is PropertyAccess ? parent : id;
+    if (written.parent case AssignmentExpression(
+      :final Expression leftHandSide,
+      operator: Token(lexeme: '='),
+    ) when identical(leftHandSide, written)) {
       continue;
     }
     return true;
@@ -6466,6 +6225,7 @@ bool _readAfter(_Parsed file, String receiver, int at) {
 /// `_pending.failAll(XException(…))`，或先存进局部变量再交出去。通道用的是 [_Channels] 同一份判据：
 /// 通道本身看全部实参，转发函数（本文件的、别的文件公开类的静态 / 实例转发方法）只看它转发的那几个
 /// 实参。返回这些类型连同 `Exception` 本身；交出去的是原错误对象（或换成的类型是 `Error`）时为空。
+/// 调用、实参、构造、局部变量的初始化式 / 赋值都按语法树认。
 ///
 /// 规则 4 认定「只接业务异常（`on Exception`）不会接住加载失败」，前提是加载失败到了调用方仍是
 /// `Error`。信封一旦把它换成业务异常，接 `Exception` / 那个类型的处理块就和兜底子句一样接得住
@@ -6495,48 +6255,42 @@ Set<String> _lossyTypes(
   for (final String f in bindingLayer) {
     final _Parsed file = parsed[f]!;
     if (_libraryOf(file) != library) continue;
-    final String code = file.code;
-    for (final RegExpMatch call in _anyCall.allMatches(code)) {
-      String chain = call[1]!.replaceAll(RegExp(r'[\s!]'), '');
-      if (call.start > 0 &&
-          _memberOrWordBefore.hasMatch(code[call.start - 1])) {
-        // 接收者是一个表达式（`_waiting.remove(id)!.completeError(e)`）：只有「成员本身就是错误
-        // 通道」的（`completeError` / `send`）不看接收者也认得出。
-        if (code[call.start - 1] != '.' ||
-            !_forwardingMembers.contains(chain)) {
-          continue;
-        }
-        chain = '_.$chain';
-      }
-      if (chain.contains('?')) continue;
+    for (final MethodInvocation call in file.nodes<MethodInvocation>()) {
+      // 接收者是一个表达式（`_waiting.remove(id)!.completeError(e)`）：只有「成员本身就是错误
+      // 通道」的（`completeError` / `send`）不看接收者也认得出。
+      final String? chain =
+          _chainOf(file.code, call) ??
+          (_forwardingMembers.contains(call.methodName.name)
+              ? '_.${call.methodName.name}'
+              : null);
+      if (chain == null || chain.contains('?')) continue;
       final _ChannelHit? hit = file.channels.hit(chain);
       if (hit == null || hit.state) continue;
-      final int close = _matchParen(code, call.end - 1);
-      if (close < 0) continue;
-      for (final (int from, int to) in hit.forwarded(code, call.end, close)) {
-        for (final (int s, int e) in _topLevelArguments(code, from, to)) {
-          final Match? label = _namedArgument.matchAsPrefix(code, s);
-          String value = code.substring(label?.end ?? s, e).trim();
-          while (_wrapsWhole(value)) {
-            value = value.substring(1, value.length - 1).trim();
+      for (final Expression forwarded in hit.forwarded(call.argumentList)) {
+        final Expression value = _unwrap(forwarded);
+        if (_constructedType(value) case final String type) {
+          record(type);
+          continue;
+        }
+        // 局部变量：它在这个声明里（调用之前）的初始化式 / 赋值 `name = Type(…)`。
+        if (value is! SimpleIdentifier) continue;
+        final int lo = file.unitAt(call.offset)?.start ?? 0;
+        for (final VariableDeclaration d in file.nodesIn<VariableDeclaration>(
+          lo,
+          call.offset,
+        )) {
+          if (d.name.lexeme == value.name && d.initializer != null) {
+            record(_constructedType(_unwrap(d.initializer!)));
           }
-          final Match? built = _constructorAtStart.matchAsPrefix(value);
-          if (built != null) {
-            record(built[1]);
-            continue;
-          }
-          // 局部变量：它在这个声明里的初始化式 / 赋值 `name = Type(`。
-          final String name = value.replaceAll(RegExp(r'[\s!]'), '');
-          if (!_identifierOnly.hasMatch(name)) continue;
-          final _Unit? unit = file.unitAt(call.start);
-          final int lo = unit?.start ?? 0;
-          final String scope = code.substring(lo, call.start);
-          for (final RegExpMatch m in RegExp(
-            r'(?<![\w$.])'
-            '${RegExp.escape(name)}'
-            r'\s*=(?![=>])\s*',
-          ).allMatches(scope)) {
-            record(_constructorAtStart.matchAsPrefix(scope, m.end)?.group(1));
+        }
+        for (final AssignmentExpression a in file.nodesIn<AssignmentExpression>(
+          lo,
+          call.offset,
+        )) {
+          if (a.leftHandSide case SimpleIdentifier(
+            :final String name,
+          ) when name == value.name && a.operator.lexeme == '=') {
+            record(_constructedType(_unwrap(a.rightHandSide)));
           }
         }
       }
@@ -6545,8 +6299,6 @@ Set<String> _lossyTypes(
   return out;
 }
 
-/// 类型测试（起于 [from]）所在的 `if`：它位于某个 `if (…)` 的条件里时返回那个 `if` 的下标；不在
-/// 条件里（`final ok = e is X;`、三目、`=>`、条件里的闭包体）返回 null。
 /// 规则 1 的可空出口：返回类型恰是可空句柄类型（`H?`）的函数 / 方法 / getter、函数类型
 /// （`H? Function()`）、函数类型形参（`H? f()`）与旧式 typedef。`Future<H?>` 这类包在泛型里的
 /// 不认（见文件头）；字段（缓存槽）不是出口。返回（类型名的下标, 描述）。
@@ -6579,6 +6331,7 @@ String? _returnTypeOf(NamedType t) => switch (t.parent) {
 /// 变量名（成员访问 / 调用结果为 null）；`as` 与模式没有「测中了」那条路径，一律红。
 typedef _TypeTest = ({
   int at,
+  AstNode node,
   String how,
   String type,
   String? operand,
@@ -6621,6 +6374,7 @@ List<_TypeTest> _typeTests(CompilationUnit unit, Set<String> errorTypes) {
       if (named(e.type) case final String type)
         (
           at: e.isOperator.offset,
+          node: e,
           how: e.notOperator == null ? 'is' : 'is!',
           type: type,
           operand: variable(e.expression),
@@ -6630,6 +6384,7 @@ List<_TypeTest> _typeTests(CompilationUnit unit, Set<String> errorTypes) {
       if (named(e.type) case final String type)
         (
           at: e.asOperator.offset,
+          node: e,
           how: 'as',
           type: type,
           operand: null,
@@ -6649,6 +6404,7 @@ List<_TypeTest> _typeTests(CompilationUnit unit, Set<String> errorTypes) {
       if (tested == null || type == null) continue;
       out.add((
         at: b.offset,
+        node: b,
         how: 'runtimeType $op',
         type: type,
         operand: tested.$1,
@@ -6672,6 +6428,7 @@ List<_TypeTest> _typeTests(CompilationUnit unit, Set<String> errorTypes) {
     for (final MapEntry<String, int> t in types.entries) {
       out.add((
         at: t.value,
+        node: g,
         how: 'pattern',
         type: t.key,
         operand: null,
@@ -6682,23 +6439,16 @@ List<_TypeTest> _typeTests(CompilationUnit unit, Set<String> errorTypes) {
   return out;
 }
 
-int? _enclosingIf(String code, int from) {
-  int depth = 0;
-  for (int i = from - 1; i >= 0; i--) {
-    final String c = code[i];
-    if (c == ')' || c == ']') {
-      depth++;
-    } else if (c == '(' || c == '[') {
-      if (depth > 0) {
-        depth--;
-        continue;
-      }
-      if (c == '(') {
-        final int word = _skipSpaceBack(code, i - 1);
-        if (_wordEndingAt(code, word) == 'if') return word - 1;
-      }
-      // 不是 `if (`：接着往外找（`if ((e is X) == false)`、`if (check(e is X))`）。
-    } else if (depth == 0 && (c == ';' || c == '{' || c == '}')) {
+/// 类型测试 [test] 所在的 `if`：它位于某个 `if (…)` 的条件里时返回那个 `IfStatement`；不在条件里
+/// （`final ok = e is X;`、三目的值、`=>`、条件里的闭包体）返回 null。按语法树的父节点往上找，
+/// 碰到语句、函数体、集合里的 `if` / `for` 就停。
+IfStatement? _enclosingIf(AstNode test) {
+  AstNode child = test;
+  for (AstNode? n = test.parent; n != null; child = n, n = n.parent) {
+    if (n is IfStatement) return identical(child, n.expression) ? n : null;
+    if (n is Statement ||
+        n is FunctionBody ||
+        (n is CollectionElement && n is! Expression)) {
       return null;
     }
   }
@@ -6719,45 +6469,6 @@ int _matchBrace(String code, int open) {
   throw StateError('花括号不配对（下标 $open）');
 }
 
-final RegExp _tryStart = RegExp(r'\btry\s*\{');
-final RegExp _onClause = RegExp(
-  r'\s*on\s+([A-Za-z_][\w.]*)(?:<[^{]*?>)?\??\s*(?:catch\s*\([^)]*\)\s*)?\{',
-);
-final RegExp _catchClause = RegExp(r'\s*catch\s*\([^)]*\)\s*\{');
-final RegExp _catchVariable = RegExp(r'\bcatch\s*\(\s*([A-Za-z_]\w*)');
-
-/// 源码里的每个带处理块的 `try`。
-Iterable<_Try> _tryBlocks(String code) sync* {
-  for (final RegExpMatch t in _tryStart.allMatches(code)) {
-    final int open = t.end - 1;
-    final int close = _matchBrace(code, open);
-    final List<_Handler> handlers = <_Handler>[];
-    int at = close + 1;
-    while (true) {
-      final Match? on = _onClause.matchAsPrefix(code, at);
-      final Match? clause = on ?? _catchClause.matchAsPrefix(code, at);
-      if (clause == null) break;
-      final int hOpen = clause.end - 1;
-      final int hClose = _matchBrace(code, hOpen);
-      final String? type = on?.group(1)?.split('.').last;
-      handlers.add(
-        _Handler(
-          type == null ? 'catch' : 'on $type',
-          type,
-          _catchVariable.firstMatch(clause.group(0)!)?.group(1),
-          hOpen + 1,
-          hClose,
-          clause.start +
-              (clause.group(0)!.length - clause.group(0)!.trimLeft().length),
-        ),
-      );
-      at = hClose + 1;
-    }
-    if (handlers.isEmpty) continue;
-    yield _Try(t.start, open + 1, close, handlers);
-  }
-}
-
 // ── 通道与转发函数 ────────────────────────────────────────────────────────
 
 /// 一个通道命中：交出去的去向记作 [channel]（错误通道的接收者 / `FlutterError.reportError` /
@@ -6771,34 +6482,37 @@ final class _ChannelHit {
   final bool state;
   final _Forwarder? via;
 
-  /// `code[open + 1 … close)`（调用的实参表）里，会被交出去的那些实参是否带着这次的异常
-  /// （[carries] 判一段实参）。通道本身看全部实参；转发函数只看它转发的那几个位置 / 命名实参。
+  /// 实参表 [args] 里会被交出去的那些实参是否带着这次的异常（[carries] 判一组实参节点）。通道
+  /// 本身看全部实参；转发函数只看它转发的那几个位置 / 命名实参。
   bool carriedBy(
-    String code,
-    String raw,
-    int open,
-    int close,
-    bool Function(String code, String raw) carries,
+    ArgumentList args,
+    bool Function(List<Expression> values) carries,
   ) {
-    for (final (int from, int e) in forwarded(code, open, close)) {
-      if (carries(code.substring(from, e), raw.substring(from, e))) return true;
+    if (via == null) {
+      return carries(<Expression>[
+        for (final Argument a in args.arguments) a.argumentExpression,
+      ]);
+    }
+    for (final Expression value in forwarded(args)) {
+      if (carries(<Expression>[value])) return true;
     }
     return false;
   }
 
-  /// `code[open … close)`（调用的实参表）里会被交出去的实参的值 `[start, end)`（命名实参去掉
-  /// 标签）：通道本身是全部实参；转发函数是它转发的那几个位置 / 命名实参。
-  List<(int, int)> forwarded(String code, int open, int close) {
+  /// 实参表 [args] 里会被交出去的实参的值（命名实参去掉标签）：通道本身是全部实参；转发函数是它
+  /// 转发的那几个位置 / 命名实参。
+  List<Expression> forwarded(ArgumentList args) {
     final _Forwarder? f = via;
-    if (f == null) return <(int, int)>[(open, close)];
-    final List<(int, int)> out = <(int, int)>[];
+    final List<Expression> out = <Expression>[];
     int position = 0;
-    for (final (int s, int e) in _topLevelArguments(code, open, close)) {
-      final Match? named = _namedArgument.matchAsPrefix(code, s);
-      final bool forwarded = named == null
-          ? f.positional.contains(position++)
-          : f.named.contains(named.group(1));
-      if (forwarded) out.add((named?.end ?? s, e));
+    for (final Argument a in args.arguments) {
+      if (a is NamedArgument) {
+        if (f == null || f.named.contains(a.name.lexeme)) {
+          out.add(a.argumentExpression);
+        }
+      } else if (f == null || f.positional.contains(position++)) {
+        out.add(a.argumentExpression);
+      }
     }
     return out;
   }
@@ -6807,25 +6521,8 @@ final class _ChannelHit {
 /// 转发函数转发的形参：位置下标与命名形参名；[state] = 只流进了状态事件通道。
 typedef _Forwarder = ({Set<int> positional, Set<String> named, bool state});
 
-/// `code(open … close)` 里深度 0 的逗号切开的每个实参 `[start, end)`。
-List<(int, int)> _topLevelArguments(String code, int open, int close) {
-  final List<(int, int)> args = <(int, int)>[];
-  int depth = 0;
-  int from = open;
-  for (int i = open; i < close; i++) {
-    final String c = code[i];
-    if (c == '(' || c == '[' || c == '{') depth++;
-    if (c == ')' || c == ']' || c == '}') depth--;
-    if (depth == 0 && c == ',') {
-      args.add((from, i));
-      from = i + 1;
-    }
-  }
-  if (code.substring(from, close).trim().isNotEmpty) args.add((from, close));
-  return args;
-}
-
-/// 一个文件里能把异常交出去的通道。判据是**值流向**，不是函数名：
+/// 一个文件里能把异常交出去的通道。判据是**值流向**，不是函数名，全部按语法树认（调用节点、
+/// 形参表、变量声明与赋值）：
 ///
 /// - 错误通道：`<接收者>.send(…)` / `<接收者>.completeError(…)` / `FlutterError.reportError(…)`；
 /// - 状态事件通道：本文件里声明的 `StreamController`（声明类型或初始化式是它）的 `.add(…)` /
@@ -6854,7 +6551,7 @@ final class _Channels {
     for (final _Unit u in file.units) {
       final String? container = u.container;
       if (container == null || container.startsWith('_')) continue;
-      if (u.isField || !_staticMember.hasMatch(u.text)) continue;
+      if (u.isField || !_isStatic(file.declarationOf(u))) continue;
       final _Forwarder? f = _functions[u.name];
       if (f != null) {
         yield MapEntry<String, _Forwarder>('$container.${u.name}', f);
@@ -6870,7 +6567,7 @@ final class _Channels {
       final String? container = u.container;
       if (container == null || container.startsWith('_')) continue;
       if (u.isField || u.name.startsWith('_')) continue;
-      if (_staticMember.hasMatch(u.text)) continue;
+      if (_isStatic(file.declarationOf(u))) continue;
       final _Forwarder? f = _functions[u.name];
       if (f != null) {
         yield MapEntry<String, _Forwarder>('$container.${u.name}', f);
@@ -6878,25 +6575,50 @@ final class _Channels {
     }
   }
 
+  static bool _isStatic(AstNode? decl) => switch (decl) {
+    MethodDeclaration(:final bool isStatic) => isStatic,
+    _ => false,
+  };
+
   /// 本文件里名字 [name] 的声明类型（字段 / 局部变量 / 形参写明的类型，或初始化式构造的类型），
   /// 去掉类型实参；认不出为 null。按名字找，不分作用域（同名的不同变量取第一个）。
   String? _declaredType(String name) {
     final _Parsed? file = _file;
     if (file == null) return null;
     return _types.putIfAbsent(name, () {
-      final String n = RegExp.escape(name);
-      final RegExpMatch? typed = RegExp(
-        r'\b([A-Z][\w$]*)\s*'
-        r'(?:<[^;{}()=<>]*(?:<[^;{}()=<>]*>[^;{}()=<>]*)*>)?\??\s+'
-        '$n'
-        r'\s*[=;,)]',
-      ).firstMatch(file.code);
-      if (typed != null) return typed[1];
-      return RegExp(
-        r'(?<![\w$.])'
-        '$n'
-        r'\s*=\s*(?:const\s+|new\s+)?([A-Z][\w$]*)\s*[<(]',
-      ).firstMatch(file.code)?.group(1);
+      String? typed(TypeAnnotation? t) =>
+          t is NamedType && _upper(t.name.lexeme) ? t.name.lexeme : null;
+      final List<(int, String)> written = <(int, String)>[
+        for (final VariableDeclaration d in file.nodes<VariableDeclaration>())
+          if (d.name.lexeme == name)
+            if (typed((d.parent as VariableDeclarationList?)?.type)
+                case final String t)
+              (d.offset, t),
+        for (final FormalParameter d in file.nodes<FormalParameter>())
+          if (d.name?.lexeme == name)
+            if (typed(d.type) case final String t) (d.offset, t),
+      ]..sort(((int, String) a, (int, String) b) => a.$1.compareTo(b.$1));
+      if (written.isNotEmpty) return written.first.$2;
+      for (final (_, Expression value)
+          in <(int, Expression)>[
+            for (final VariableDeclaration d
+                in file.nodes<VariableDeclaration>())
+              if (d.name.lexeme == name && d.initializer != null)
+                (d.offset, d.initializer!),
+            for (final AssignmentExpression a
+                in file.nodes<AssignmentExpression>())
+              if (a.leftHandSide case SimpleIdentifier(
+                name: final String n,
+              ) when n == name)
+                (a.offset, a.rightHandSide),
+          ]..sort(
+            ((int, Expression) a, (int, Expression) b) => a.$1.compareTo(b.$1),
+          )) {
+        if (_constructedType(_unwrap(value)) case final String type) {
+          return type;
+        }
+      }
+      return null;
     });
   }
 
@@ -6948,10 +6670,10 @@ final class _Channels {
   }
 
   static _Channels of(_Parsed file) {
-    final _Channels out = _Channels._(<String>{
-      for (final RegExpMatch m in _controllerDeclaration.allMatches(file.code))
-        (m[1] ?? m[2])!,
-    }, <String, _Forwarder>{}).._file = file;
+    final _Channels out = _Channels._(
+      _streamControllers(file),
+      <String, _Forwarder>{},
+    ).._file = file;
     bool grew = true;
     while (grew) {
       grew = false;
@@ -6966,87 +6688,120 @@ final class _Channels {
     return out;
   }
 
+  /// 本文件里装着 `StreamController` 的名字：声明类型是它的变量 / 形参，或初始化式 / 赋值右边
+  /// 构造了它（`final _status = StreamController<S>.broadcast()`、`_events = StreamController()`）。
+  static Set<String> _streamControllers(_Parsed file) {
+    bool controller(TypeAnnotation? t) =>
+        t is NamedType && t.name.lexeme == 'StreamController';
+    bool built(Expression? e) =>
+        e != null && _constructedType(_unwrap(e)) == 'StreamController';
+    return <String>{
+      for (final VariableDeclaration d in file.nodes<VariableDeclaration>())
+        if (controller((d.parent as VariableDeclarationList?)?.type) ||
+            built(d.initializer))
+          d.name.lexeme,
+      for (final FormalParameter d in file.nodes<FormalParameter>())
+        if (controller(d.type) && d.name != null) d.name!.lexeme,
+      for (final AssignmentExpression a in file.nodes<AssignmentExpression>())
+        if (built(a.rightHandSide))
+          if (switch (a.leftHandSide) {
+                SimpleIdentifier(:final String name) => name,
+                PropertyAccess(:final SimpleIdentifier propertyName) =>
+                  propertyName.name,
+                _ => null,
+              }
+              case final String name)
+            name,
+    };
+  }
+
   /// [u] 若是转发函数，它转发哪些形参。
   _Forwarder? _forwarderOf(_Parsed file, _Unit u) {
-    final int open = u.text.indexOf('(');
-    if (open < 0) return null;
-    final int close = _matchParen(u.text, open);
-    if (close < 0 || close + 1 >= u.text.length) return null;
-    final List<({String name, String? label})> params =
-        <({String name, String? label})>[];
-    bool namedSection = false;
-    for (final String raw in _splitTopLevel(
-      u.text.substring(open + 1, close),
-      ',',
-    )) {
-      String p = raw.trim();
-      if (p.startsWith('{')) namedSection = true;
-      p = p.replaceAll(RegExp(r'[\[\]{}]'), '').split('=').first.trim();
-      final List<RegExpMatch> words = _identifier.allMatches(p).toList();
-      if (words.isEmpty) continue;
-      final String name = words.last[0]!;
-      params.add((name: name, label: namedSection ? name : null));
+    final AstNode? decl = file.declarationOf(u);
+    final FormalParameterList? params = switch (decl) {
+      FunctionDeclaration(:final FunctionExpression functionExpression) =>
+        functionExpression.parameters,
+      MethodDeclaration(:final FormalParameterList? parameters) => parameters,
+      ConstructorDeclaration(:final FormalParameterList parameters) =>
+        parameters,
+      _ => null,
+    };
+    if (decl == null || params == null || params.parameters.isEmpty) {
+      return null;
     }
-    if (params.isEmpty) return null;
-    final int bodyStart = u.start + close + 1;
-    final int bodyEnd = u.end;
-    final String body = file.code.substring(bodyStart, bodyEnd);
-    final String rawBody = file.withStrings.substring(bodyStart, bodyEnd);
+    // 体：形参表之后到声明结束（构造函数含初始化列表）。
+    final int bodyStart = params.end;
+    final int bodyEnd = decl.end;
+    // 体里不经别的表达式、直接按名字链发起的调用（`_die(e)`、`port.send(e)`、`this._set(s)`）。
+    final List<(MethodInvocation, String)> calls = <(MethodInvocation, String)>[
+      for (final MethodInvocation call in file.nodesIn<MethodInvocation>(
+        bodyStart,
+        bodyEnd,
+      ))
+        if (_chainOf(file.code, call) case final String chain
+            when !chain.contains('?'))
+          (call, chain),
+    ];
     final Set<int> positional = <int>{};
     final Set<String> named = <String>{};
     bool state = true;
     int position = 0;
-    for (final ({String name, String? label}) param in params) {
-      final int index = param.label == null ? position++ : -1;
-      final Set<String> names = _derived(body, rawBody, param.name);
+    for (final FormalParameter param in params.parameters) {
+      final int index = param.isNamed ? -1 : position++;
+      final String? name = param.name?.lexeme;
+      if (name == null) continue;
+      final Set<String> names = _derived(file, bodyStart, bodyEnd, name);
       bool forwards = false;
-      for (final RegExpMatch call in _anyCall.allMatches(body)) {
-        if (call.start > 0 &&
-            _memberOrWordBefore.hasMatch(body[call.start - 1])) {
-          continue;
-        }
-        final String chain = call[1]!.replaceAll(RegExp(r'[\s!]'), '');
-        if (chain.contains('?')) continue;
+      for (final (MethodInvocation call, String chain) in calls) {
         final _ChannelHit? hit = this.hit(chain);
         if (hit == null) continue;
-        final int argsClose = _matchParen(body, call.end - 1);
-        if (argsClose < 0) continue;
         final bool carried = hit.carriedBy(
-          body,
-          rawBody,
-          call.end,
-          argsClose,
-          (String c, String r) =>
-              names.any((String n) => _LoadPath._usesAsValue(c, r, n)),
+          call.argumentList,
+          (List<Expression> values) =>
+              names.any((String n) => _LoadPath._usesAsValue(values, n)),
         );
         if (!carried) continue;
         forwards = true;
         if (!hit.state) state = false;
       }
       if (!forwards) continue;
-      if (param.label == null) {
-        positional.add(index);
+      if (param.isNamed) {
+        named.add(name);
       } else {
-        named.add(param.label!);
+        positional.add(index);
       }
     }
     if (positional.isEmpty && named.isEmpty) return null;
     return (positional: positional, named: named, state: state);
   }
 
-  /// [body] 里装着形参 [name] 的值的名字：它自己，加上初始化式 / 赋值右边用到了它们的局部变量。
-  static Set<String> _derived(String body, String rawBody, String name) {
+  /// `[start, end)` 里装着形参 [name] 的值的名字：它自己，加上初始化式 / 赋值右边用到了它们的
+  /// 局部变量（到不动点）。
+  static Set<String> _derived(_Parsed file, int start, int end, String name) {
+    final List<(String, Expression)> writes = <(String, Expression)>[
+      for (final VariableDeclaration d in file.nodesIn<VariableDeclaration>(
+        start,
+        end,
+      ))
+        if (d.initializer case final Expression value) (d.name.lexeme, value),
+      for (final AssignmentExpression a in file.nodesIn<AssignmentExpression>(
+        start,
+        end,
+      ))
+        if (a.leftHandSide case SimpleIdentifier(
+          name: final String target,
+        ) when a.operator.lexeme == '=')
+          (target, a.rightHandSide),
+    ];
     final Set<String> names = <String>{name};
     bool grew = true;
     while (grew) {
       grew = false;
-      for (final RegExpMatch m in _localAssignment.allMatches(body)) {
-        final String target = m[1]!;
+      for (final (String target, Expression value) in writes) {
         if (names.contains(target)) continue;
-        final int end = _expressionEnd(body, m.end);
-        final String c = body.substring(m.end, end);
-        final String r = rawBody.substring(m.end, end);
-        if (names.any((String n) => _LoadPath._usesAsValue(c, r, n))) {
+        if (names.any(
+          (String n) => _LoadPath._usesAsValue(<Expression>[value], n),
+        )) {
           grew |= names.add(target);
         }
       }
@@ -7063,63 +6818,25 @@ final RegExp _staticChannelHint = RegExp(
 /// 只是一个名字（不带 `.`）。
 final RegExp _identifierOnly = RegExp(r'^[A-Za-z_$][\w$]*$');
 
-/// 声明以 `static` 开头（前面可以有注解）。
-final RegExp _staticMember = RegExp(
-  r'^\s*(?:@[\w.]+(?:\([^)]*\))?\s*)*static\b',
-);
-
-/// `StreamController<T> name` / `name = StreamController…`。
-final RegExp _controllerDeclaration = RegExp(
-  r'\bStreamController\s*(?:<[^;{}()]*>)?\s*\??\s+([A-Za-z_$][\w$]*)\s*[=;,)]'
-  r'|([A-Za-z_$][\w$]*)\s*=\s*StreamController\b',
-);
-
-/// 任意一次调用：`<链>(`。
-final RegExp _anyCall = RegExp(
-  r'([A-Za-z_$][\w$]*(?:\s*[?!]?\s*\.\s*[A-Za-z_$][\w$]*)*)\s*\(',
-);
-
-/// 局部变量声明 / 赋值：`final T x = `、`x = `（不是 `==` / `=>`）。
-final RegExp _localAssignment = RegExp(
-  r'(?<![\w$.])([A-Za-z_$][\w$]*)\s*=(?![=>])',
-);
-
-/// [code] 里从 [from] 起那个表达式的结束下标：深度 0 的 `;` / `,`，或越出起点所在括号的闭括号。
-int _expressionEnd(String code, int from) {
-  int depth = 0;
-  for (int i = from; i < code.length; i++) {
-    final String c = code[i];
-    if (c == '(' || c == '[' || c == '{') {
-      depth++;
-    } else if (c == ')' || c == ']' || c == '}') {
-      if (depth == 0) return i;
-      depth--;
-    } else if (depth == 0 && (c == ';' || c == ',')) {
-      return i;
-    }
-  }
-  return code.length;
-}
-
 // ── Future 数据流（规则 4） ──────────────────────────────────────────────
 
-/// 一处可能把值存进某个名字的写入：变量声明 / 赋值（`x = e`、`x ??= e`、`x[i] = e`）、往集合里放
-/// （`xs.add(e)` / `addAll` / `insert` / `putIfAbsent` / `update`…）、`for (x in e)` 的循环变量。
-/// [valueStart, valueEnd) 是被存进去的那个表达式。
+/// 一处可能把值存进某个名字的写入（语法树节点）：变量声明 / 赋值（`x = e`、`x ??= e`、`x[i] = e`）、
+/// 往集合里放（`xs.add(e)` / `addAll` / `insert` / `putIfAbsent` / `update`…）、`for (x in e)` 的循环
+/// 变量、形参默认值。[values] 是被存进去的那些表达式（集合方法是它的全部实参）。
 final class _CarrierSite {
   _CarrierSite(
     this.name,
     this.at,
-    this.valueStart,
-    this.valueEnd, {
+    this.values, {
     required this.viaThis,
     this.type,
   });
 
   final String name;
   final int at;
-  final int valueStart;
-  final int valueEnd;
+  final List<Expression> values;
+  int get valueStart => values.first.offset;
+  int get valueEnd => values.last.end;
 
   /// 这一处同时是声明时写下的类型：`final Future<X> f = …` 的 `Future<X>`；`final f = …` /
   /// `var f = …` 为空串（没写，按值推）；不是声明（`f = …`、`xs.add(…)`）为 null。
@@ -7129,102 +6846,116 @@ final class _CarrierSite {
   final bool viaThis;
 }
 
-final RegExp _assignmentSite = RegExp(
-  r'(?<![\w$.])(this\s*\.\s*)?([A-Za-z_$][\w$]*)\s*(?:\[[^\[\]]*\]\s*)?(?:\?\?=|=(?![=>]))',
-);
-final RegExp _collectionSite = RegExp(
-  r'(?<![\w$.])(this\s*\.\s*)?([A-Za-z_$][\w$]*)\s*(?:\?\.|\.\.|\.)\s*'
-  r'(?:add|addAll|insert|insertAll|putIfAbsent|update|addEntries|complete)\s*\(',
-);
-final RegExp _forInSite = RegExp(
-  r'(?<![\w$])(await\s+)?for\s*\(\s*(?:final|var)?\s*'
-  r'(?:[A-Za-z_$][\w$<>?,. ]*\s+)?([A-Za-z_$][\w$]*)\s+in\b',
-);
+/// 集合 / Completer 上存值的方法。
+const Set<String> _storingMembers = <String>{
+  'add',
+  'addAll',
+  'insert',
+  'insertAll',
+  'putIfAbsent',
+  'update',
+  'addEntries',
+  'complete',
+};
+
+/// 写入的目标：名字或 `this.名字`（下标写入 `x[i]` 记到 `x`）。返回（名字, 写成 `this.`, 名字的下标）。
+(String, bool, int)? _storeTarget(Expression? e) => switch (e) {
+  SimpleIdentifier(:final String name) => (name, false, e.offset),
+  PropertyAccess(
+    target: ThisExpression(),
+    :final SimpleIdentifier propertyName,
+  ) =>
+    (propertyName.name, true, e.offset),
+  IndexExpression(:final Expression? target) when target != null =>
+    _storeTarget(target),
+  _ => null,
+};
 
 List<_CarrierSite> _carrierSites(_Parsed file) {
   final String code = file.code;
-  final List<_CarrierSite> out = <_CarrierSite>[];
-  for (final RegExpMatch m in _assignmentSite.allMatches(code)) {
-    // `==`、`<=`、`>=`、`!=` 进不来（名字与 `=` 之间只有空白 / 下标）；`=>` 已排除。
-    out.add(
-      _CarrierSite(
-        m[2]!,
-        m.start,
-        m.end,
-        _expressionEnd(code, m.end),
-        viaThis: m[1] != null,
-        type: m[1] != null ? null : _declaredTypeBefore(code, m.start),
-      ),
-    );
-  }
-  for (final RegExpMatch m in _collectionSite.allMatches(code)) {
-    final int close = _matchParen(code, m.end - 1);
-    if (close < 0) continue;
-    out.add(_CarrierSite(m[2]!, m.start, m.end, close, viaThis: m[1] != null));
-  }
-  for (final RegExpMatch m in _forInSite.allMatches(code)) {
+  String source(AstNode n) => code.substring(n.offset, n.end);
+  final List<_CarrierSite> out = <_CarrierSite>[
+    for (final VariableDeclaration d in file.nodes<VariableDeclaration>())
+      if (d.initializer case final Expression value)
+        _CarrierSite(
+          d.name.lexeme,
+          d.name.offset,
+          <Expression>[value],
+          viaThis: false,
+          type: switch ((d.parent as VariableDeclarationList?)?.type) {
+            final TypeAnnotation t => source(t),
+            null => '',
+          },
+        ),
+    for (final FormalParameter d in file.nodes<FormalParameter>())
+      if ((d.defaultClause?.value, d.name) case (
+        final Expression value,
+        final Token name,
+      ))
+        _CarrierSite(
+          name.lexeme,
+          name.offset,
+          <Expression>[value],
+          viaThis: false,
+          type: switch (d.type) {
+            final TypeAnnotation type => source(type),
+            null => null,
+          },
+        ),
+    for (final AssignmentExpression a in file.nodes<AssignmentExpression>())
+      if (a.operator.lexeme == '=' || a.operator.lexeme == '??=')
+        if (_storeTarget(a.leftHandSide) case (
+          final String name,
+          final bool viaThis,
+          final int at,
+        ))
+          _CarrierSite(name, at, <Expression>[
+            a.rightHandSide,
+          ], viaThis: viaThis),
+    for (final MethodInvocation m in file.nodes<MethodInvocation>())
+      if (_storingMembers.contains(m.methodName.name) &&
+          m.argumentList.arguments.isNotEmpty)
+        if (_storeTarget(m.realTarget) case (
+          final String name,
+          final bool viaThis,
+          final int at,
+        ))
+          _CarrierSite(name, at, <Expression>[
+            for (final Argument a in m.argumentList.arguments)
+              a.argumentExpression,
+          ], viaThis: viaThis),
+  ];
+  for (final ForEachParts parts in file.nodes<ForEachParts>()) {
     // `await for (x in stream)`：x 是流里的值，不是 Future。
-    if (m[1] != null) continue;
-    final int open = code.indexOf('(', m.start);
-    final int close = _matchParen(code, open);
-    if (close < 0) continue;
-    out.add(
-      _CarrierSite(
-        m[2]!,
-        m.start,
-        m.end,
-        close,
-        viaThis: false,
-        type: _declaredTypeBefore(code, m.start + m[0]!.lastIndexOf(m[2]!)),
-      ),
-    );
-  }
-  return out;
-}
-
-/// [at] 处的名字若是在声明它（前面是类型或 `final` / `var` / `late` / `const`），返回写下的类型
-/// （没写类型为空串）；不是声明返回 null。
-String? _declaredTypeBefore(String code, int at) {
-  int i = _skipSpaceBack(code, at - 1);
-  if (i < 0) return null;
-  final String c = code[i];
-  if (!(c == '>' || c == '?' || c == ')' || _wordChar.hasMatch(c))) {
-    return null;
-  }
-  // 往回到语句 / 形参的边界（深度 0 的 `;` `{` `}` `(` `,`）。
-  int depth = 0;
-  int j = i;
-  for (; j >= 0; j--) {
-    final String d = code[j];
-    if (d == '>' || d == ')' || d == ']') {
-      depth++;
-    } else if (d == '<' || d == '(' || d == '[') {
-      if (depth == 0) break;
-      depth--;
-    } else if (depth == 0 && (d == ';' || d == '{' || d == '}' || d == ',')) {
-      break;
+    final Token? awaitKeyword = switch (parts.parent) {
+      ForStatement(:final Token? awaitKeyword) => awaitKeyword,
+      ForElement(:final Token? awaitKeyword) => awaitKeyword,
+    };
+    if (awaitKeyword != null) continue;
+    switch (parts) {
+      case ForEachPartsWithDeclaration(:final DeclaredIdentifier loopVariable):
+        out.add(
+          _CarrierSite(
+            loopVariable.name.lexeme,
+            loopVariable.name.offset,
+            <Expression>[parts.iterable],
+            viaThis: false,
+            type: switch (loopVariable.type) {
+              final TypeAnnotation t => source(t),
+              null => '',
+            },
+          ),
+        );
+      case ForEachPartsWithIdentifier(:final SimpleIdentifier identifier):
+        out.add(
+          _CarrierSite(identifier.name, identifier.offset, <Expression>[
+            parts.iterable,
+          ], viaThis: false),
+        );
+      default:
     }
   }
-  final String head = code
-      .substring(j + 1, i + 1)
-      .replaceAll(
-        RegExp(r'\b(?:final|var|late|const|static|covariant|required)\b'),
-        ' ',
-      )
-      .trim();
-  final String raw = code.substring(j + 1, i + 1);
-  if (head.isEmpty) {
-    return RegExp(r'\b(?:final|var|late|const)\b').hasMatch(raw) ? '' : null;
-  }
-  // 前面是一个表达式（`return x`、`a + b`、`await x`）而不是类型：只有标识符、类型实参、
-  // `?`、`.`、函数类型才是类型。
-  if (RegExp(
-        r'\b(?:return|await|yield|throw|case|in|is|as|if|else)\b',
-      ).hasMatch(head) ||
-      RegExp(r'[=+\-*/%!&|^~:]').hasMatch(head.replaceAll('?', ''))) {
-    return null;
-  }
-  return head;
+  return out;
 }
 
 /// 能装着「还没抛出来的加载失败」的类型：Future / FutureOr / Stream / Completer，含函数类型的
@@ -7252,6 +6983,9 @@ final RegExp _asyncCarrierType = RegExp(
 ///   存进变量的是转手函数的返回值时，只有异步的转手函数（返回 Future / Stream 或带 `async`）带着
 ///   没抛出来的加载失败。
 ///
+/// 写入点、闭包、`await`、getter、异步声明、形参类型都按语法树认；「读了哪个名字」按词法记号
+/// （注释与串字面量不是记号，串插值里的名字是）。
+///
 /// 看不见的：经形参 / 返回值跨文件流动（`void f(Future<X> pending)` 在别的文件被调用；别的文件的
 /// 普通函数返回入口的 Future——包里的服务转发由「转交层」闭包认）、函数体里的局部函数声明、同一个
 /// 库里别的 part / 扩展里声明的成员、注入的闭包字段（构造时传进来的 `Future<…> Function(…)`）、
@@ -7272,21 +7006,29 @@ final class _Carriers {
   /// 转手函数：名字 → 声明它的类（顶层为 null）、它带着的入口、是不是异步声明、是不是 getter。
   final Map<String, List<_Relay>> _relays = <String, List<_Relay>>{};
 
-  static final RegExp _getterHead = RegExp(r'\bget\s+$');
-
-  /// [u] 是 getter：名字前面紧挨着 `get`（读它就是调用它）。
-  static bool _getterOf(_Unit u) {
-    final int at = u.text.indexOf(RegExp('\\b${RegExp.escape(u.name)}\\b'));
-    return at > 0 && _getterHead.hasMatch(u.text.substring(0, at));
-  }
+  /// [u] 是 getter（读它就是调用它）。
+  static bool _getterOf(_Parsed file, _Unit u) =>
+      switch (file.declarationOf(u)) {
+        MethodDeclaration(:final bool isGetter) => isGetter,
+        FunctionDeclaration(:final bool isGetter) => isGetter,
+        _ => false,
+      };
 
   static final RegExp _asyncType = RegExp(r'\b(?:Future|FutureOr|Stream)\b');
-  static final RegExp _asyncBody = RegExp(r'\)\s*async\b');
 
-  /// [u] 是异步声明：返回 Future / FutureOr / Stream，或体前写着 `async`。
-  static bool isAsync(_Unit u) =>
+  /// [u] 是异步声明：返回 Future / FutureOr / Stream，或体带 `async` / `async*`。
+  static bool isAsync(_Parsed file, _Unit u) =>
       !u.isField &&
-      (_asyncType.hasMatch(u.type) || _asyncBody.hasMatch(u.text));
+      (_asyncType.hasMatch(u.type) ||
+          switch (file.declarationOf(u)) {
+            MethodDeclaration(:final FunctionBody body) ||
+            ConstructorDeclaration(
+              :final FunctionBody body,
+            ) => body.isAsynchronous,
+            FunctionDeclaration(:final FunctionExpression functionExpression) =>
+              functionExpression.body.isAsynchronous,
+            _ => false,
+          });
 
   static _Carriers of(_Parsed file, _Entries reach, Set<String> asyncKeys) {
     final _Carriers out = _Carriers._(<String, String>{});
@@ -7303,27 +7045,25 @@ final class _Carriers {
         final _Unit u = file.units[i];
         if (u.isField || u.name == 'new') continue;
         final String? origin =
-            reach.firstRef(u.text, file.file, u.container) ??
-            out._nameRef(u.text, u.start) ??
-            out._relayRef(u.text, u.container);
+            reach.firstRef(file, u.start, u.end, u.container) ??
+            out._nameRef(file, u.start, u.end) ??
+            out._relayRef(file, u.start, u.end, u.container);
         if (origin == null) continue;
         relayed.add(i);
         (out._relays[u.name] ??= <_Relay>[]).add((
           container: u.container,
           origin: origin,
-          async: isAsync(u),
-          getter: _getterOf(u),
+          async: isAsync(file, u),
+          getter: _getterOf(file, u),
         ));
         grew = true;
       }
       for (int i = 0; i < sites.length; i++) {
         if (taken.contains(i)) continue;
         final _CarrierSite site = sites[i];
-        final String value = file.code
-            .substring(site.valueStart, site.valueEnd)
-            .trim();
-        final bool closure = _closureStart.hasMatch(value);
-        if (!closure && value.startsWith('await')) continue;
+        final Expression first = site.values.first;
+        final bool closure = first is FunctionExpression;
+        if (!closure && first is AwaitExpression) continue;
         final String? container = file.containerAt(site.at);
         // 名字的静态类型（声明处写下的，或同一作用域里那个名字的声明）：写了类型就按类型认——
         // 不是 Future / Stream / Completer（或它们的函数类型 / 集合）的名字装不住没抛出来的加载
@@ -7337,13 +7077,15 @@ final class _Carriers {
         // 存的是闭包：调用它时同步、异步的加载失败都会出来，引用任何入口都算。存的是值：只有
         // 异步入口的值（还没 await 的 Future / Stream）带着没抛出来的加载失败——同步入口在
         // 这里已经抛了。
+        final int from = site.valueStart;
+        final int to = site.valueEnd;
         final String? origin = closure
-            ? reach.firstRef(value, file.file, container) ??
-                  out._nameRef(value, site.valueStart) ??
-                  out._relayRef(value, container)
-            : _asyncRef(file, reach, value, container, asyncKeys) ??
-                  out._nameRef(value, site.valueStart) ??
-                  out._relayRef(value, container, asyncOnly: true);
+            ? reach.firstRef(file, from, to, container) ??
+                  out._nameRef(file, from, to) ??
+                  out._relayRef(file, from, to, container)
+            : _asyncRef(file, reach, from, to, container, asyncKeys) ??
+                  out._nameRef(file, from, to) ??
+                  out._relayRef(file, from, to, container, asyncOnly: true);
         if (origin == null) continue;
         taken.add(i);
         final (int start, int end) = _scopeOf(file, site);
@@ -7355,49 +7097,54 @@ final class _Carriers {
     return out;
   }
 
-  /// [text] 引用了一个异步入口（声明返回 Future / FutureOr / Stream 或带 `async`）：返回它。
+  /// `[from, to)` 引用了一个异步入口（声明返回 Future / FutureOr / Stream 或带 `async`）：返回它。
   static String? _asyncRef(
     _Parsed file,
     _Entries reach,
-    String text,
+    int from,
+    int to,
     String? container,
     Set<String> asyncKeys,
   ) {
-    for (final String key in reach.refsIn(text, file.file, container)) {
+    for (final String key in reach.refsIn(file, from, to, container)) {
       if (asyncKeys.contains(key)) return key;
     }
     return null;
   }
 
-  /// [text]（从文件下标 [offset] 起）读了一个装着入口产出值的名字：返回那个入口。写它（`x = …`）、
-  /// 别人的成员（`a.x`，`this.x` 除外）、命名实参的标签不算。
-  String? _nameRef(String text, int offset) {
+  /// [t] 前面是成员访问的 `.` / `?.` / `..`：返回那个记号，否则 null。
+  static Token? _memberDot(Token t) {
+    final Token? before = t.previous;
+    return before != null &&
+            const <String>{'.', '?.', '..', '?..'}.contains(before.lexeme)
+        ? before
+        : null;
+  }
+
+  /// [t] 处的名字是被写（`x = …` / `x ??= …`），或是命名实参 / 记录字段的标签（[labelAfter] 是
+  /// 标签前面可以出现的记号）。
+  static bool _writtenOrLabel(Token t, Set<String> labelAfter) {
+    final Token? next = t.next;
+    if (next == null) return false;
+    if (next.lexeme == '=' || next.lexeme == '??=') return true;
+    return next.lexeme == ':' &&
+        (t.previous == null || labelAfter.contains(t.previous!.lexeme));
+  }
+
+  /// `[from, to)` 读了一个装着入口产出值的名字：返回那个入口。写它（`x = …`）、别人的成员（`a.x`，
+  /// `this.x` 除外）、命名实参的标签不算。
+  String? _nameRef(_Parsed file, int from, int to) {
     if (_names.isEmpty) return null;
-    for (final RegExpMatch m in _identifier.allMatches(text)) {
-      final String id = m[0]!;
-      final int before = _skipSpaceBack(text, m.start - 1);
-      if (before >= 0 && text[before] == '.') {
-        final int owner = _skipSpaceBack(text, before - 1);
-        if (_wordEndingAt(text, owner) != 'this') continue;
-      } else if (m.start > 0 && _wordChar.hasMatch(text[m.start - 1])) {
+    for (final Token t in file.tokensIn(from, to)) {
+      if (!t.isIdentifier) continue;
+      final Token? dot = _memberDot(t);
+      if (dot != null &&
+          (dot.lexeme != '.' || dot.previous?.lexeme != 'this')) {
         continue;
       }
-      final int after = _skipSpace(text, m.end);
-      if (after < text.length) {
-        if (text.startsWith('??=', after)) continue;
-        if (text[after] == '=' &&
-            !text.startsWith('==', after) &&
-            !text.startsWith('=>', after)) {
-          continue;
-        }
-        if (text[after] == ':' &&
-            (before < 0 || text[before] == '(' || text[before] == ',')) {
-          continue;
-        }
-      }
-      final int at = offset + m.start;
+      if (_writtenOrLabel(t, const <String>{'(', ','})) continue;
       for (final ({String name, int start, int end}) n in _names) {
-        if (n.name == id && at >= n.start && at < n.end) {
+        if (n.name == t.lexeme && t.offset >= n.start && t.offset < n.end) {
           return _origins['${n.name}@${n.start}'];
         }
       }
@@ -7405,44 +7152,39 @@ final class _Carriers {
     return null;
   }
 
-  /// [text]（位于 [container] 里）调用 / 引用了一个转手函数：返回它带着的入口。[asyncOnly] 时只认
-  /// 异步的转手函数（取它的返回值存起来的场合）。
+  /// `[from, to)`（位于 [container] 里）调用 / 引用了一个转手函数：返回它带着的入口。[asyncOnly] 时
+  /// 只认异步的转手函数（取它的返回值存起来的场合）。
   ///
   /// 名字按作用域解析：不带限定名的只认顶层函数与同一个类里的成员；`this.m` 认同一个类的成员；
   /// `类.m` 认那个类的（静态）成员；别的限定（`other.m`、`).m`、`?.m`）不算。写它（`m = …`）、
   /// 命名实参的标签不算。只认**调用**（`m(…)` / `m<T>(…)`）与 getter 的读取：把方法撕下来当回调
   /// 交出去（`stream.listen(_onOutput)`）时它不在这里跑，抛出的也不经这里的处理块。
-  String? _relayRef(String text, String? container, {bool asyncOnly = false}) {
+  String? _relayRef(
+    _Parsed file,
+    int from,
+    int to,
+    String? container, {
+    bool asyncOnly = false,
+  }) {
     if (_relays.isEmpty) return null;
-    for (final RegExpMatch m in _identifier.allMatches(text)) {
-      final List<_Relay>? hits = _relays[m[0]!];
+    for (final Token t in file.tokensIn(from, to)) {
+      if (!t.isIdentifier) continue;
+      final List<_Relay>? hits = _relays[t.lexeme];
       if (hits == null) continue;
       String? owner;
-      final int before = _skipSpaceBack(text, m.start - 1);
-      if (before >= 0 && text[before] == '.') {
-        owner = _wordEndingAt(text, _skipSpaceBack(text, before - 1));
-        if (owner.isEmpty) continue;
-      } else if (m.start > 0 && _wordChar.hasMatch(text[m.start - 1])) {
-        continue;
-      }
-      final int after = _skipSpace(text, m.end);
-      if (after < text.length) {
-        if (text.startsWith('??=', after)) continue;
-        if (text[after] == '=' &&
-            !text.startsWith('==', after) &&
-            !text.startsWith('=>', after)) {
+      final Token? dot = _memberDot(t);
+      if (dot != null) {
+        final Token? before = dot.previous;
+        if (dot.lexeme != '.' ||
+            before == null ||
+            !before.isKeywordOrIdentifier) {
           continue;
         }
-        if (text[after] == ':' &&
-            (before < 0 ||
-                text[before] == '(' ||
-                text[before] == ',' ||
-                text[before] == '{')) {
-          continue;
-        }
+        owner = before.lexeme;
       }
-      final bool call =
-          after < text.length && (text[after] == '(' || text[after] == '<');
+      if (_writtenOrLabel(t, const <String>{'(', ',', '{'})) continue;
+      final String? next = t.next?.lexeme;
+      final bool call = next == '(' || next == '<';
       for (final _Relay r in hits) {
         if (asyncOnly && !r.async) continue;
         if (!call && !r.getter) continue;
@@ -7457,20 +7199,21 @@ final class _Carriers {
     return null;
   }
 
-  /// [text] 直接引用了入口、读了装着入口产出值的名字，或调用了转手函数：返回那个入口。
+  /// `[from, to)` 直接引用了入口、读了装着入口产出值的名字，或调用了转手函数：返回那个入口。
   String? firstRef(
     _Parsed file,
     _Entries reach,
-    String text,
-    int offset,
+    int from,
+    int to,
     String? container,
   ) =>
-      reach.firstRef(text, file.file, container) ??
-      _nameRef(text, offset) ??
-      _relayRef(text, container);
+      reach.firstRef(file, from, to, container) ??
+      _nameRef(file, from, to) ??
+      _relayRef(file, from, to, container);
 
   /// [site] 写入的那个名字的静态类型：这一处就是声明时用它；否则找字段 / 顶层变量的声明类型，
-  /// 再找同一个声明（函数）里同名的那个声明。没写类型为空串，找不到为 null（按值推）。
+  /// 再找同一个声明（函数）里同名的那个声明，最后是那个声明的形参。没写类型为空串，找不到为 null
+  /// （按值推）。
   static String? _declaredType(
     _Parsed file,
     List<_CarrierSite> sites,
@@ -7493,12 +7236,21 @@ final class _Carriers {
       }
     }
     // 形参：`(Future<X> pending)` / `{List<Future<X>> all}`。
-    final int brace = unit.text.indexOf('{');
-    final String header = brace < 0 ? unit.text : unit.text.substring(0, brace);
-    final RegExpMatch? param = RegExp(
-      '([A-Za-z_\$][\\w\$<>?,. ]*?)\\s+${RegExp.escape(site.name)}\\s*[,)}\\]=]',
-    ).firstMatch(header);
-    return param?.group(1)?.trim();
+    final FormalParameterList? params = switch (file.declarationOf(unit)) {
+      FunctionDeclaration(:final FunctionExpression functionExpression) =>
+        functionExpression.parameters,
+      MethodDeclaration(:final FormalParameterList? parameters) => parameters,
+      ConstructorDeclaration(:final FormalParameterList parameters) =>
+        parameters,
+      _ => null,
+    };
+    for (final FormalParameter p in params?.parameters ?? <FormalParameter>[]) {
+      if (p.name?.lexeme != site.name) continue;
+      if (p.type case final TypeAnnotation type) {
+        return file.code.substring(type.offset, type.end);
+      }
+    }
+    return null;
   }
 
   static (int, int) _scopeOf(_Parsed file, _CarrierSite site) {
@@ -7517,8 +7269,3 @@ final class _Carriers {
     return (unit.start, unit.end);
   }
 }
-
-/// 以闭包开头的表达式：`(…) =>` / `(…) async {` / `() {`。
-final RegExp _closureStart = RegExp(
-  r'^\((?:[^()]|\([^()]*\))*\)\s*(?:async\*?|sync\*)?\s*(?:=>|\{)',
-);
