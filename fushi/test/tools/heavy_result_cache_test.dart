@@ -285,6 +285,39 @@ void main() {
     expect(lines.last, '00:03 +40: All tests passed!');
   });
 
+  test('heavyRememberedOutput keeps every line [keep] accepts before the '
+      'tail, so a hit repeats an analyze\'s issues however long its output '
+      '(review of #4794)', () {
+    final List<String> run = <String>[
+      'Analyzing fushi...',
+      '   info • A • lib/a.dart:1:1 • x',
+      for (int i = 0; i < 40; i++) 'progress $i',
+      '   info • B • lib/b.dart:2:1 • y',
+      '2 issues found. (ran in 3.0s)',
+    ];
+    bool issue(String l) => l.contains(' • ');
+    final List<String> kept = heavyRememberedOutput(
+      run,
+      keep: issue,
+    ).split('\n');
+    expect(kept.first, '   info • A • lib/a.dart:1:1 • x');
+    expect(kept.where(issue), hasLength(2));
+    expect(kept.last, '2 issues found. (ran in 3.0s)');
+    expect(kept, hasLength(1 + kHeavyResultTailLines));
+    expect(
+      heavyRememberedOutput(run).split('\n'),
+      hasLength(kHeavyResultTailLines),
+      reason: 'without keep: the tail only',
+    );
+    // Bytes in pieces, a line split across them, CRLF: the same lines.
+    final HeavyOutputTail t = HeavyOutputTail(keep: issue);
+    final List<int> bytes = utf8.encode('${run.join('\r\n')}\r\n');
+    for (int i = 0; i < bytes.length; i += 7) {
+      t.add(bytes.sublist(i, i + 7 > bytes.length ? bytes.length : i + 7));
+    }
+    expect(t.text, heavyRememberedOutput(run, keep: issue));
+  });
+
   group('heavyWorkingTree', () {
     late Directory repo;
     late Directory scratch;

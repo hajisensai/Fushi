@@ -178,7 +178,22 @@ const int kSchedProtocol = 1;
 /// analyze, its package, the kind); measured keys book p95 + 10% like this
 /// machine (heavy_history heavyBookFromPeaks); a key ended at the kind's
 /// ceiling is held to the node's whole limit next time (schedRemoteCapMb).
+/// Also from 23: what remote nodes measured is the machine's, shared by
+/// every daemon on it (sched_peaks.dart: <heavyDir>/remote_peaks.jsonl), so
+/// a private daemon books by what the shared one learned; a batch ended at
+/// a node's ceiling holds its key there only when the key's batches are of
+/// one shape (schedMemKeyFixedShape: an analyze scope, a build -- not a
+/// test, whose key carries its batch shape, heavy_budget testMemScope); and
+/// `placeable` asks which other machines could run some works at all
+/// (sched_policy.dart schedRemoteCandidates), answered once every remote
+/// node has been probed (or [kSchedPlaceableProbeWait] passed): a whole-app
+/// analyze is split into parts only when one of them may leave this
+/// machine (heavy.dart _analyzeParts).
 const int kSchedGeneration = 23;
+
+/// How long a `placeable` question waits for remote nodes not yet probed
+/// (a daemon just started) before it is answered with what is known.
+const Duration kSchedPlaceableProbeWait = Duration(seconds: 30);
 
 /// Every message type and the fields it may carry (besides `t`). Encoders
 /// go through [schedMessage], which rejects a field not listed here, so this
@@ -235,6 +250,14 @@ const Map<String, List<String>> kSchedMessageFields = <String, List<String>>{
   'more': <String>['id', 'seq', 'units', 'avoid'],
   'cancel': <String>['id'],
   'status': <String>['id'],
+  'placeable': <String>[
+    'id',
+    'kind',
+    'works',
+    'flutterVersion',
+    'nodes',
+    'capMb',
+  ],
   'retire': <String>['generation'],
   // daemon -> client
   'welcome': <String>['proto', 'generation', 'pid', 'session', 'hash'],
@@ -255,6 +278,7 @@ const Map<String, List<String>> kSchedMessageFields = <String, List<String>>{
   'jobDone': <String>['id', 'seq'],
   'jobEnded': <String>['id', 'reason', 'etaMs', 'waitedMs', 'limitMs', 'why'],
   'statusReply': <String>['id', 'lines'],
+  'placeableReply': <String>['id', 'nodes'],
   'retiring': <String>['pid'],
 };
 

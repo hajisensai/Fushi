@@ -112,6 +112,32 @@ int testBookMb({
   return booked < _test.capMb ? booked : _test.capMb;
 }
 
+/// The shape a test run's memory is classed by, on this machine (its
+/// history scope, heavy_history.dart) and on every node (its scheduler
+/// memory key `test:<shape>`, sched_model.dart schedMemKey) alike -- the
+/// same inputs as [testBookMb]: `dart` for a `dart test` (one VM, any
+/// size), else its import-closure bucket (`small` up to
+/// [kSmallTestClosureFiles] files, `large`, `dir` for whole directories /
+/// an unread closure) and, when they are fixed, its test processes
+/// (`:j<n>`; null: each node's own concurrency, which its measurements
+/// there already are of). Batches of different shapes are never one
+/// class: before 2026-12-02 every remote test batch was the key `test`,
+/// so one fat batch's peak set what the smallest ones booked (review of
+/// #4794).
+String testMemScope({
+  required int? closureFiles,
+  required int? testers,
+  bool flutter = true,
+}) {
+  if (!flutter) return 'dart';
+  final String bucket = closureFiles == null
+      ? 'dir'
+      : closureFiles <= kSmallTestClosureFiles
+      ? 'small'
+      : 'large';
+  return testers == null ? bucket : '$bucket:j${testers.clamp(1, 64)}';
+}
+
 /// The `--concurrency` / `-j` a test argv sets, or null.
 int? testConcurrencyOf(List<String> argv) {
   for (int i = 0; i < argv.length; i++) {

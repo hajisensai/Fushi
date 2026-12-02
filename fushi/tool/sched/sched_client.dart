@@ -358,6 +358,31 @@ abstract class SchedJobHandle {
   void cancel();
 }
 
+/// A question to the daemon: which other machines could run each of
+/// [works] at all, as one-unit jobs of [kind] ([SchedClient.placeable]).
+class SchedPlaceableRequest {
+  const SchedPlaceableRequest({
+    required this.kind,
+    required this.works,
+    required this.capMb,
+    this.flutterVersion,
+    this.nodes,
+  });
+
+  final SchedJobKind kind;
+  final List<SchedWork> works;
+
+  /// The kind's ceiling (SchedJobRequest.localCapMb): what an unmeasured
+  /// work books on a node, held to its budget.
+  final int capMb;
+
+  /// The checkout's Flutter (SchedJobRequest.flutterVersion).
+  final String? flutterVersion;
+
+  /// `--workers`, as the job would carry it.
+  final Set<String>? nodes;
+}
+
 /// One line of `--status`.
 class SchedStatus {
   const SchedStatus(this.lines);
@@ -392,6 +417,11 @@ abstract class SchedClient {
   SchedJobHandle submit(SchedJobRequest request);
 
   Future<SchedStatus> status();
+
+  /// For each of [request]'s works, the other machines that could run it
+  /// at all (sched_policy.dart schedRemoteCandidates); empty sets when the
+  /// scheduler is off.
+  Future<List<Set<String>>> placeable(SchedPlaceableRequest request);
 
   /// Closes the session (cancels whatever is left).
   Future<void> close();
@@ -650,6 +680,8 @@ class _DaemonClient implements SchedClient {
   final Map<String, _DaemonJob> _jobs = <String, _DaemonJob>{};
   final Map<String, Completer<SchedStatus>> _statuses =
       <String, Completer<SchedStatus>>{};
+  final Map<String, Completer<List<Set<String>>>> _placeables =
+      <String, Completer<List<Set<String>>>>{};
 
   @override
   String? get off => null;
@@ -741,6 +773,31 @@ class _DaemonClient implements SchedClient {
   }
 
   @override
+  Future<List<Set<String>>> placeable(SchedPlaceableRequest r) {
+    if (_closed) {
+      return Future<List<Set<String>>>.error(
+        const SchedFailed('client closed'),
+      );
+    }
+    final String id = 'p${++_seq}';
+    final Completer<List<Set<String>>> c = Completer<List<Set<String>>>();
+    _placeables[id] = c;
+    _send(
+      schedMessage('placeable', <String, Object?>{
+        'id': id,
+        'kind': r.kind.name,
+        'works': <Map<String, Object?>>[
+          for (final SchedWork w in r.works) w.toJson(),
+        ],
+        'flutterVersion': r.flutterVersion,
+        'nodes': r.nodes?.toList(),
+        'capMb': r.capMb,
+      }),
+    );
+    return c.future;
+  }
+
+  @override
   Future<void> close() async {
     if (_closed) return;
     _closing = true;
@@ -749,7 +806,11 @@ class _DaemonClient implements SchedClient {
   }
 
   void _lost(Object? error) {
-    if (_closed && _leases.isEmpty && _jobs.isEmpty && _statuses.isEmpty) {
+    if (_closed &&
+        _leases.isEmpty &&
+        _jobs.isEmpty &&
+        _statuses.isEmpty &&
+        _placeables.isEmpty) {
       return;
     }
     _closed = true;
@@ -768,6 +829,10 @@ class _DaemonClient implements SchedClient {
       if (!c.isCompleted) c.completeError(why);
     }
     _statuses.clear();
+    for (final Completer<List<Set<String>>> c in _placeables.values) {
+      if (!c.isCompleted) c.completeError(why);
+    }
+    _placeables.clear();
   }
 
   void _onMessage(Map<String, Object?> m) {
@@ -782,6 +847,13 @@ class _DaemonClient implements SchedClient {
                   .cast<String>(),
             ),
           );
+      return;
+    }
+    if (type == 'placeableReply') {
+      _placeables.remove(id)?.complete(<Set<String>>[
+        for (final Object? n in m['nodes'] as List<Object?>? ?? <Object?>[])
+          (n! as List<Object?>).cast<String>().toSet(),
+      ]);
       return;
     }
     if (type == 'retiring') return;
@@ -1087,6 +1159,10 @@ class _OffClient implements SchedClient {
   @override
   Future<SchedStatus> status() async =>
       SchedStatus(<String>['scheduler off: $off']);
+
+  @override
+  Future<List<Set<String>>> placeable(SchedPlaceableRequest r) async =>
+      <Set<String>>[for (final SchedWork _ in r.works) <String>{}];
 
   @override
   Future<void> close() async {}

@@ -55,6 +55,7 @@ sealed class SchedWork {
       concurrency: j['concurrency'] as int?,
       coverage: j['coverage'] == true,
       itest: j['itest'] == true,
+      memScope: j['memScope'] as String?,
     ),
     'analyze' => SchedAnalyzeWork.fromJson(j),
     'build' => SchedBuildWork(
@@ -75,6 +76,7 @@ class SchedTestWork extends SchedWork {
     this.concurrency,
     this.coverage = false,
     this.itest = false,
+    this.memScope,
   });
 
   /// Relative to the checkout root: `fushi` or `packages/<name>`
@@ -90,9 +92,15 @@ class SchedTestWork extends SchedWork {
   final bool coverage;
   final bool itest;
 
+  /// The shape its batches' memory is measured and booked under
+  /// (heavy_budget.dart testMemScope); null: the kind as a whole (a client
+  /// before generation 23).
+  final String? memScope;
+
   @override
   Map<String, Object?> toJson() => <String, Object?>{
     'type': 'test',
+    if (memScope != null) 'memScope': memScope,
     'package': package,
     'flutterArgs': flutterArgs,
     'concurrency': concurrency,

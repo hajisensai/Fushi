@@ -309,29 +309,83 @@ void writeHeavyResult(
   }
 }
 
-/// Keeps the last [kHeavyResultTailLines] lines of what passes through.
-class HeavyOutputTail {
-  final List<int> _bytes = <int>[];
-  static const int _keep = 16 * 1024;
+/// Past this many kept lines ([HeavyOutputTail.keep]) the rest is dropped.
+const int kHeavyResultKeptLines = 5000;
 
+final RegExp _ansi = RegExp(r'\x1B\[[0-9;]*[A-Za-z]');
+
+/// What a cache hit repeats of a green run's output [lines]: every line
+/// [keep] accepts (an analyze's issue lines, heavy_analyze_split.dart
+/// HeavyAnalyzeIssue: a green dart analyze can still list infos, and a hit
+/// must list them as the run did -- review of #4794: a split analyze's part
+/// answered from the cache lost them from the merged verdict), then the last
+/// [kHeavyResultTailLines] lines (the summary, a test count). Without ANSI
+/// codes and blank lines. One rule for every path a run's output takes
+/// ([HeavyOutputTail] here, a job's run.log, a split analyze's verdict).
+String heavyRememberedOutput(
+  Iterable<String> lines, {
+  bool Function(String line)? keep,
+}) {
+  final HeavyOutputTail t = HeavyOutputTail(keep: keep);
+  lines.forEach(t.addLine);
+  return t.text;
+}
+
+/// What passes through, as [heavyRememberedOutput] keeps it: the last
+/// [kHeavyResultTailLines] lines, and before them every earlier line [keep]
+/// accepts (at most [kHeavyResultKeptLines]).
+class HeavyOutputTail {
+  HeavyOutputTail({this.keep});
+
+  final bool Function(String line)? keep;
+  final List<String> _kept = <String>[];
+  final List<String> _last = <String>[];
+  final List<int> _partial = <int>[];
+
+  /// Raw output bytes, split into lines here.
   void add(List<int> data) {
-    _bytes.addAll(data);
-    if (_bytes.length > _keep * 2) {
-      _bytes.removeRange(0, _bytes.length - _keep);
+    int from = 0;
+    for (int i = 0; i < data.length; i++) {
+      if (data[i] != 0x0A) continue;
+      _partial.addAll(data.sublist(from, i));
+      _line(utf8.decode(_partial, allowMalformed: true));
+      _partial.clear();
+      from = i + 1;
+    }
+    _partial.addAll(data.sublist(from));
+  }
+
+  /// One whole line.
+  void addLine(String line) => _line(line);
+
+  void _line(String raw) {
+    final String l = raw.replaceAll(_ansi, '').replaceAll('\r', '');
+    if (l.trim().isEmpty) return;
+    _last.add(l);
+    if (_last.length <= kHeavyResultTailLines) return;
+    final String out = _last.removeAt(0);
+    final bool Function(String line)? k = keep;
+    if (k != null && _kept.length < kHeavyResultKeptLines && k(out)) {
+      _kept.add(out);
     }
   }
 
   String get text {
-    final String s = utf8.decode(_bytes, allowMalformed: true);
-    final List<String> lines = const LineSplitter()
-        .convert(s)
-        .map((String l) => l.replaceAll(RegExp(r'\x1B\[[0-9;]*[A-Za-z]'), ''))
-        .where((String l) => l.trim().isNotEmpty)
-        .toList();
-    final int from = lines.length > kHeavyResultTailLines
-        ? lines.length - kHeavyResultTailLines
-        : 0;
-    return lines.sublist(from).join('\n');
+    final List<String> last = <String>[
+      ..._last,
+      if (_partial.isNotEmpty)
+        utf8
+            .decode(_partial, allowMalformed: true)
+            .replaceAll(_ansi, '')
+            .replaceAll('\r', ''),
+    ].where((String l) => l.trim().isNotEmpty).toList();
+    final int over = last.length - kHeavyResultTailLines;
+    final bool Function(String line)? k = keep;
+    return <String>[
+      ..._kept,
+      if (over > 0 && k != null) ...last.take(over).where(k),
+      ...last.skip(over > 0 ? over : 0),
+    ].join('\n');
   }
 }
 

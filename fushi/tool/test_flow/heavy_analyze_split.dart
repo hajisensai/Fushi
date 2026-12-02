@@ -53,6 +53,30 @@
 
 import 'dart:io';
 
+import 'dist_plan.dart'
+    show DistAnalyze, DistAnalyzeJob, DistAnalyzeParse, parseDistAnalyze;
+
+/// The analyze part [part] (a top-level directory of [whole]'s package) runs
+/// as its own heavy run (heavy.dart _splitAnalyze: `<whole's command>
+/// <part>` from the package directory), parsed as that run parses it, so
+/// what the scheduler is asked about it (sched_client.dart placeable) is
+/// the work it will be submitted as -- its memory scope included. [exists]:
+/// the path exists relative to the package directory. Null when it is not
+/// an analyze job.
+DistAnalyze? heavyAnalyzePartWork(
+  DistAnalyze whole,
+  String part, {
+  required bool Function(String path) exists,
+}) {
+  final DistAnalyzeParse p = parseDistAnalyze(
+    tool: whole.tool,
+    dir: whole.dir,
+    args: <String>[...whole.options, part],
+    exists: exists,
+  );
+  return p is DistAnalyzeJob ? p.analyze : null;
+}
+
 /// The environment variable a part's heavy run gets its part's name in
 /// (heavy.dart: its label, so --status tells the parts apart).
 const String kHeavyAnalyzePartEnv = 'FUSHI_HEAVY_ANALYZE_PART';
@@ -207,6 +231,12 @@ class HeavyAnalyzeIssue implements Comparable<HeavyAnalyzeIssue> {
   }
 }
 
+/// Whether [line] is an analyzer's issue line ([HeavyAnalyzeIssue.parse]):
+/// what a remembered green analyze keeps whole (heavy_result_cache.dart
+/// heavyRememberedOutput), so a cache hit lists the issues its run listed.
+bool heavyAnalyzeIssueLine(String line) =>
+    HeavyAnalyzeIssue.parse(line) != null;
+
 /// What one part came to: its analyzer's exit code and every line it
 /// printed (the scheduler's own lines among them; only issue lines count).
 typedef HeavyAnalyzePartResult = ({
@@ -235,11 +265,20 @@ class HeavyAnalyzeVerdict {
   /// ([seconds]: the whole run's wall time). With a part [missing] the
   /// summary says the analyze is incomplete instead: no "No issues found!"
   /// for code nobody analyzed.
-  List<String> render({required bool windows, required String seconds}) {
+  ///
+  /// [analyzing] is what the whole run analyzes as flutter analyze names it
+  /// (`fushi`: the package directory's name), for its first line
+  /// `Analyzing fushi...` -- the output then reads as one whole run's.
+  List<String> render({
+    required bool windows,
+    required String seconds,
+    required String analyzing,
+  }) {
     final ({String part, int exitCode})? gap = missing;
     final String count =
         '${issues.length} issue${issues.length == 1 ? '' : 's'} found';
     return <String>[
+      'Analyzing $analyzing...',
       if (issues.isNotEmpty) '',
       for (final HeavyAnalyzeIssue i in issues) i.render(windows: windows),
       if (issues.isNotEmpty) '',

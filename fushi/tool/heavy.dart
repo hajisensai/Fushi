@@ -105,6 +105,7 @@ import 'sched/sched_launch.dart' show schedStateDir;
 import 'sched/sched_local_task.dart';
 import 'sched/sched_model.dart' show SchedJobKind, kSchedLocalNode;
 import 'sched/sched_stats.dart';
+import 'sched/sched_work.dart' show SchedAnalyzeWork, SchedWork;
 import 'test_flow/bounded_log.dart';
 import 'test_flow/dist_plan.dart' show DistAnalyze, kDistAppPackage;
 import 'test_flow/heavy_analyze_path.dart';
@@ -197,7 +198,9 @@ Future<void> main(List<String> args) async {
   // heavyAnalyzeScope): a part of a split whole-app analyze is not the
   // whole run.
   final String cwdHere = Directory.current.absolute.path.replaceAll(r'\', '/');
-  final String? memScope = classified.kind == HeavyKind.analyze
+  final String? memScope = testPlan != null
+      ? testPlan.memScope
+      : classified.kind == HeavyKind.analyze
       ? heavyAnalyzeScope(
           sdk.command,
           where: checkout == null ? null : heavyOffloadWhere(cwdHere, checkout),
@@ -275,6 +278,7 @@ Future<void> main(List<String> args) async {
     need: need,
     bookMeasured: book.measured,
     memScope: memScope,
+    remoteTestMemScope: testPlan?.remoteMemScope,
     waitMax: waitMax > 0 ? Duration(minutes: waitMax) : null,
     maxMinutes: maxMinutes,
     label: label,
@@ -289,7 +293,7 @@ Future<void> main(List<String> args) async {
   // ended, closing that Job ends every part with it, instead of leaving
   // them queued and booked as orphans.
   final HeavyOffload? offload = run._offloadPlan();
-  final List<String>? parts = run._analyzeParts(offload);
+  final List<String>? parts = await run._analyzeParts(offload);
   if (parts != null) {
     run.job = joinHeavyJob(null, log: (String l) => stderr.writeln(l));
     exit(await run.settle(await run._splitAnalyze(parts)));
@@ -317,6 +321,7 @@ class _Heavy {
     required this.need,
     required this.bookMeasured,
     required this.memScope,
+    required this.remoteTestMemScope,
     required this.waitMax,
     required this.maxMinutes,
     required this.label,
@@ -353,6 +358,10 @@ class _Heavy {
   /// What part of its kind this run is, for memory (heavy_offload.dart
   /// heavyAnalyzeScope); null: the kind as a whole.
   final String? memScope;
+
+  /// A test's memory class on another node (heavy_budget.dart testMemScope
+  /// with its -j only, not this machine's concurrency); null: not a test.
+  final String? remoteTestMemScope;
   final Duration? waitMax;
   final int maxMinutes;
   final String label;
@@ -449,9 +458,14 @@ class _Heavy {
   /// The parts a whole-app `flutter analyze` goes out as
   /// (test_flow/heavy_analyze_split.dart), or null when this run is not
   /// one: [offload] an analyze of fushi/ itself with no paths, by flutter,
-  /// and FUSHI_HEAVY_ANALYZE_SPLIT not `off`. A run that stays here
-  /// (no other machine, --here) is not split: this machine takes the whole.
-  List<String>? _analyzeParts(HeavyOffload? offload) {
+  /// FUSHI_HEAVY_ANALYZE_SPLIT not `off`, and the scheduler naming another
+  /// machine that could run at least one part (sched_client.dart
+  /// placeable: its feasibility, memory measured on each node included).
+  /// A run that stays here (no other machine could take any part, --here)
+  /// is not split: each part resolves nearly the whole app, so all of them
+  /// here take far more than the one whole run (review of #4794: the
+  /// config listing remote workers decided it before).
+  Future<List<String>?> _analyzeParts(HeavyOffload? offload) async {
     if (offload is! HeavyOffloadAnalyze) return null;
     final DistAnalyze a = offload.analyze;
     if (a.tool != 'flutter' ||
@@ -460,8 +474,62 @@ class _Heavy {
         Platform.environment['FUSHI_HEAVY_ANALYZE_SPLIT'] == 'off') {
       return null;
     }
-    final List<String>? parts = heavyAnalyzeParts('$_repoRoot/fushi');
-    return parts == null || parts.length < 2 ? null : parts;
+    final String app = '$_repoRoot/$kDistAppPackage';
+    final List<String>? parts = heavyAnalyzeParts(app);
+    if (parts == null || parts.length < 2) return null;
+    final List<SchedWork> works = <SchedWork>[];
+    for (final String part in parts) {
+      final DistAnalyze? w = heavyAnalyzePartWork(
+        a,
+        part,
+        exists: (String p) =>
+            FileSystemEntity.typeSync('$app/$p') !=
+            FileSystemEntityType.notFound,
+      );
+      if (w == null) return null;
+      works.add(SchedAnalyzeWork.of(w));
+    }
+    final SchedEntry entry;
+    try {
+      entry = await SchedEntry.open(
+        'heavy $label (where its parts could run)',
+        log: (String l) => stderr.writeln(l),
+      );
+    } on SchedUnavailable {
+      return null;
+    }
+    final List<Set<String>> where;
+    try {
+      where = await entry.client.placeable(
+        SchedPlaceableRequest(
+          kind: SchedJobKind.analyze,
+          works: works,
+          capMb: need.capMb,
+          flutterVersion: readFvmrcFlutterVersion(_repoRoot),
+        ),
+      );
+    } on SchedFailed catch (e) {
+      stderr.writeln(
+        'heavy: cannot ask the scheduler where the parts could run ($e); '
+        'analyzing the app whole',
+      );
+      return null;
+    } finally {
+      await entry.close();
+    }
+    if (where.every((Set<String> n) => n.isEmpty)) {
+      stderr.writeln(
+        'heavy: no other machine could run any part of this whole-app '
+        'analyze; it runs whole (its ${parts.length} parts would each '
+        'resolve nearly the whole app here)',
+      );
+      return null;
+    }
+    stderr.writeln(
+      'heavy: other machines that could run its parts: '
+      '${<String>[for (int i = 0; i < parts.length; i++) '${parts[i]}: ${where[i].isEmpty ? 'none' : (where[i].toList()..sort()).join(',')}'].join('; ')}',
+    );
+    return parts;
   }
 
   /// Runs [parts] side by side, each as `heavy.dart <own options> --
@@ -517,6 +585,7 @@ class _Heavy {
     final List<String> out = v.render(
       windows: Platform.isWindows,
       seconds: (sw.elapsedMilliseconds / 1000).toStringAsFixed(1),
+      analyzing: kDistAppPackage,
     );
     out.forEach(stdout.writeln);
     final ({String part, int exitCode})? missing = v.missing;
@@ -530,7 +599,8 @@ class _Heavy {
       HeavyRanWhere.elsewhere,
       v.exitCode,
       ran: sw.elapsed,
-      tail: out.last,
+      // The verdict as printed, issue lines and all: a hit repeats it.
+      tail: heavyRememberedOutput(out, keep: heavyAnalyzeIssueLine),
     );
     return v.exitCode;
   }
@@ -707,6 +777,7 @@ class _Heavy {
           waitMax: waitMax,
           maxRun: _maxRun,
           outputDir: out.path,
+          memScope: remoteTestMemScope,
         ),
       ),
     );
@@ -789,7 +860,15 @@ class _Heavy {
     await w.ctrlC.cancel();
     if (!ranHere) {
       _record(HeavyRanWhere.elsewhere, Duration.zero, code, ran: sw.elapsed);
-      _remember(HeavyRanWhere.elsewhere, code, ran: sw.elapsed);
+      _remember(
+        HeavyRanWhere.elsewhere,
+        code,
+        ran: sw.elapsed,
+        tail: _JobOutcome.rememberedOf(
+          out,
+          keep: o is HeavyOffloadAnalyze ? heavyAnalyzeIssueLine : null,
+        ),
+      );
     }
     return code;
   }
@@ -1135,9 +1214,13 @@ class _LocalRun {
     // A cacheable run whose output goes to a pipe (an agent's tool call) is
     // teed, so a later cache hit can repeat its last lines (test count,
     // "No issues found"). On a terminal it keeps the live reporter.
+    // An analyze is always kept, issue lines and all: a hit must list what
+    // the run listed (heavyRememberedOutput), and its output has no live
+    // reporter to lose.
+    final bool analyze = h.classified.kind == HeavyKind.analyze;
     final HeavyOutputTail? tail =
-        h.cacheKey != null && via == null && !stdout.hasTerminal
-        ? HeavyOutputTail()
+        h.cacheKey != null && (analyze || (via == null && !stdout.hasTerminal))
+        ? HeavyOutputTail(keep: analyze ? heavyAnalyzeIssueLine : null)
         : null;
     bool cut = false;
     final Timer? limit = h.maxMinutes <= 0
@@ -1237,7 +1320,7 @@ class _LocalRun {
             ? null
             : (JsonReportTail(report, loadGuard!)..start());
         final Future<void>? piped = via != null
-            ? forwardHeavyAnalyzeOutput(p, via)
+            ? forwardHeavyAnalyzeOutput(p, via, onLine: tail?.addLine)
             : tail != null
             ? Future.wait(<Future<void>>[
                 p.stdout.forEach((List<int> d) {
@@ -1347,13 +1430,7 @@ class _JobOutcome {
     } on Object {
       // No batch ran (not admitted, refused): nothing queued on record.
     }
-    String tail = '';
-    try {
-      final List<String> lines = File('${dir.path}/run.log').readAsLinesSync();
-      tail = lines.skip(lines.length > 6 ? lines.length - 6 : 0).join('\n');
-    } on Object {
-      // Bookkeeping only.
-    }
+    final String tail = rememberedOf(dir);
     Duration queued = first == null ? Duration.zero : first.difference(begun);
     if (queued.isNegative) queued = Duration.zero;
     if (queued > took) queued = took;
@@ -1362,6 +1439,23 @@ class _JobOutcome {
       queued,
       tail,
     );
+  }
+
+  /// What a cache hit of the job written to [dir] repeats: its run.log as
+  /// heavyRememberedOutput keeps it ([keep]: the lines kept whole).
+  static String rememberedOf(
+    Directory dir, {
+    bool Function(String line)? keep,
+  }) {
+    try {
+      return heavyRememberedOutput(
+        File('${dir.path}/run.log').readAsLinesSync(),
+        keep: keep,
+      );
+    } on Object {
+      // Bookkeeping only.
+      return '';
+    }
   }
 }
 
@@ -1524,7 +1618,12 @@ void _replay(int days) {
 }
 
 /// How a test command runs here and what it books.
-typedef _TestPlan = ({int bookMb, List<String> local});
+typedef _TestPlan = ({
+  int bookMb,
+  List<String> local,
+  String memScope,
+  String remoteMemScope,
+});
 
 /// What a test [command] books (its import closure and tester count,
 /// heavy_budget.dart testBookMb) and the command that runs here: [command]
@@ -1569,6 +1668,19 @@ _TestPlan _testPlan(List<String> command) {
       flutter: flutter,
     ),
     local: local,
+    // Its memory class here: the same inputs as its booking.
+    memScope: testMemScope(
+      closureFiles: closureFiles,
+      testers: testers,
+      flutter: flutter,
+    ),
+    // On another node: its batches run that node's concurrency unless -j
+    // fixes it.
+    remoteMemScope: testMemScope(
+      closureFiles: closureFiles,
+      testers: testConcurrencyOf(command),
+      flutter: flutter,
+    ),
   );
 }
 

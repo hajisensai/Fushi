@@ -303,14 +303,22 @@ String unaliasHeavyAnalyzeOutput(String text, HeavyAnalyzeVia via) {
 }
 
 /// Copies [p]'s stdout / stderr to this process's, line by line through
-/// [unaliasHeavyAnalyzeOutput]; completes when both streams are drained.
-Future<void> forwardHeavyAnalyzeOutput(Process p, HeavyAnalyzeVia via) {
+/// [unaliasHeavyAnalyzeOutput], each line also to [onLine] (what a cache
+/// hit repeats, heavy_result_cache.dart HeavyOutputTail); completes when both
+/// streams are drained.
+Future<void> forwardHeavyAnalyzeOutput(
+  Process p,
+  HeavyAnalyzeVia via, {
+  void Function(String line)? onLine,
+}) {
   Future<void> pipe(Stream<List<int>> from, IOSink to) => from
       .transform(const Utf8Decoder(allowMalformed: true))
       .transform(const LineSplitter())
-      .forEach(
-        (String line) => to.writeln(unaliasHeavyAnalyzeOutput(line, via)),
-      );
+      .forEach((String line) {
+        final String own = unaliasHeavyAnalyzeOutput(line, via);
+        to.writeln(own);
+        onLine?.call(own);
+      });
   return Future.wait(<Future<void>>[
     pipe(p.stdout, stdout),
     pipe(p.stderr, stderr),

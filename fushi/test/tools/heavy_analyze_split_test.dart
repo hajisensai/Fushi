@@ -3,6 +3,8 @@ import 'dart:io';
 import 'package:test/test.dart';
 
 import '../../tool/test_flow/heavy_analyze_split.dart';
+import '../../tool/test_flow/heavy_exit_codes.dart';
+import '../../tool/test_flow/heavy_result_cache.dart';
 
 void main() {
   group('heavyAnalyzeParts', () {
@@ -161,16 +163,20 @@ linter:
         'warning',
         'info',
       ], reason: 'same place: errors first; then by file');
-      expect(v.render(windows: false, seconds: '9.0'), <String>[
-        '',
-        '  error • Undefined name • lib/src/media/a.dart:9:1 • '
-            'undefined_identifier',
-        'warning • Dead code • lib/src/media/a.dart:9:1 • dead_code',
-        '   info • Prefer single quotes • test/x_test.dart:1:1 • '
-            'prefer_single_quotes',
-        '',
-        '3 issues found. (ran in 9.0s)',
-      ]);
+      expect(
+        v.render(windows: false, seconds: '9.0', analyzing: 'fushi'),
+        <String>[
+          'Analyzing fushi...',
+          '',
+          '  error • Undefined name • lib/src/media/a.dart:9:1 • '
+              'undefined_identifier',
+          'warning • Dead code • lib/src/media/a.dart:9:1 • dead_code',
+          '   info • Prefer single quotes • test/x_test.dart:1:1 • '
+              'prefer_single_quotes',
+          '',
+          '3 issues found. (ran in 9.0s)',
+        ],
+      );
     });
 
     test('all green: green, flutter analyze\'s line', () {
@@ -185,9 +191,79 @@ linter:
         ),
       ]);
       expect(v.exitCode, 0);
-      expect(v.render(windows: true, seconds: '1.5'), <String>[
-        'No issues found! (ran in 1.5s)',
+      expect(
+        v.render(windows: true, seconds: '1.5', analyzing: 'fushi'),
+        <String>['Analyzing fushi...', 'No issues found! (ran in 1.5s)'],
+      );
+    });
+
+    test('a part answered from the cache keeps the issues its remembered '
+        'run listed (a green run with non-fatal infos): the merged output '
+        'reads as one whole run\'s', () {
+      // What the part printed: heavy's repeat of the remembered output
+      // (heavy_result_cache.dart heavyRememberedOutput keeps issue lines).
+      final String remembered = heavyRememberedOutput(<String>[
+        'Analyzing test...',
+        b,
+        for (int i = 0; i < 40; i++) 'progress $i',
+        '1 issue found. (ran in 3.0s)',
+      ], keep: heavyAnalyzeIssueLine);
+      expect(remembered.split('\n'), contains(b));
+      final HeavyAnalyzeVerdict v = mergeHeavyAnalyze(<HeavyAnalyzePartResult>[
+        (part: 'lib', exitCode: 0, lines: <String>['No issues found!']),
+        (
+          part: 'test',
+          exitCode: 0,
+          lines: <String>[
+            'heavy: --- output of the remembered run (last lines) ---',
+            ...remembered.split('\n'),
+            'heavy: ---',
+            'heavy: CACHED PASS -- `dart analyze` already exited 0',
+          ],
+        ),
       ]);
+      expect(v.exitCode, 0);
+      expect(v.missing, isNull);
+      expect(
+        v.render(windows: false, seconds: '2.0', analyzing: 'fushi'),
+        <String>[
+          'Analyzing fushi...',
+          '',
+          b,
+          '',
+          '1 issue found. (ran in 2.0s)',
+        ],
+      );
+    });
+
+    test('a part whose tree changed (73) or went away (74) under it is no '
+        'verdict, whatever it printed', () {
+      for (final int code in <int>[kHeavyTreeChangedExit, kHeavyTreeGoneExit]) {
+        for (final List<String> lines in <List<String>>[
+          <String>['No issues found!'],
+          <String>[a, '1 issue found.'],
+          <String>['heavy: CACHED PASS -- `flutter analyze` already exited 0'],
+        ]) {
+          final HeavyAnalyzePartResult r = (
+            part: 'test',
+            exitCode: code,
+            lines: lines,
+          );
+          expect(
+            heavyAnalyzePartConcluded(r, lines.contains(a) ? 1 : 0),
+            isFalse,
+            reason: '$code $lines',
+          );
+          final HeavyAnalyzeVerdict v = mergeHeavyAnalyze(
+            <HeavyAnalyzePartResult>[
+              (part: 'lib', exitCode: 0, lines: <String>['No issues found!']),
+              r,
+            ],
+          );
+          expect(v.exitCode, code, reason: '$code $lines');
+          expect(v.missing, (part: 'test', exitCode: code));
+        }
+      }
     });
 
     test('a part with no verdict (gave up in the queue, killed) is the '
@@ -200,7 +276,7 @@ linter:
       expect(v.missing, (part: 'test', exitCode: 75));
       expect(v.issues, hasLength(1));
       expect(
-        v.render(windows: false, seconds: '2.0').last,
+        v.render(windows: false, seconds: '2.0', analyzing: 'fushi').last,
         'Analyze incomplete: part test came to no verdict (exit 75); '
         '1 issue found in the parts that ran. (ran in 2.0s)',
       );
@@ -211,7 +287,7 @@ linter:
         ],
       );
       expect(
-        none.render(windows: true, seconds: '1.0'),
+        none.render(windows: true, seconds: '1.0', analyzing: 'fushi'),
         isNot(contains(startsWith('No issues found'))),
         reason: 'nothing green is said of a part nobody analyzed',
       );
@@ -237,7 +313,7 @@ linter:
         expect(v.missing?.part, 'test', reason: '$code $lines');
         expect(v.exitCode, 1, reason: '$code $lines');
         expect(
-          v.render(windows: false, seconds: '1.0').last,
+          v.render(windows: false, seconds: '1.0', analyzing: 'fushi').last,
           startsWith('Analyze incomplete: part test'),
           reason: '$code $lines',
         );

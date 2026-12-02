@@ -62,6 +62,7 @@ import '../test_flow/heavy_history.dart'
 import '../test_flow/heavy_job.dart'
     show heavyBudgetMb, heavySlotCount, readMemorySnapshot;
 import 'sched_exes.dart';
+import 'sched_peaks.dart';
 import 'sched_launch.dart';
 import 'sched_model.dart';
 import 'sched_policy.dart';
@@ -72,10 +73,8 @@ import 'sched_worker_config.dart' show kSchedMachineFailureFor;
 import 'sched_stats.dart'
     show
         SchedTaskOutcome,
-        SchedTaskRecord,
         kSchedMeasuredMaxSamples,
         kSchedMeasuredWindow,
-        readSchedTasks,
         schedMeasuredBookMb;
 import 'sched_work.dart';
 
@@ -180,6 +179,41 @@ class _Session {
   bool gone = false;
 }
 
+/// What a job of [work] is measured and booked under (SchedJob.memScope):
+/// an analyze's, from what it analyzes (SchedAnalyzeWork.memScope); a
+/// test's, the shape of its batches (SchedTestWork.memScope,
+/// heavy_budget.dart testMemScope); else the kind as a whole.
+String? _memScopeOf(SchedWork? work) => switch (work) {
+  final SchedAnalyzeWork w => w.memScope,
+  final SchedTestWork w => w.memScope,
+  _ => null,
+};
+
+/// A `placeable` question waiting for the remote nodes' first probes.
+class _PlaceableAsk {
+  _PlaceableAsk({
+    required this.session,
+    required this.id,
+    required this.kind,
+    required this.works,
+    required this.flutterVersion,
+    required this.nodes,
+    required this.capMb,
+  });
+
+  final _Session session;
+  final Object? id;
+  final SchedJobKind kind;
+  final List<SchedWork> works;
+  final String? flutterVersion;
+  final Set<String>? nodes;
+  final int capMb;
+
+  /// [kSchedPlaceableProbeWait] passed: answered with what is known.
+  bool due = false;
+  Timer? timer;
+}
+
 class _Job {
   _Job({
     required this.key,
@@ -230,12 +264,9 @@ class _Job {
   final bool localAllowed;
   final SchedSnapshot? snapshot;
 
-  /// What its memory is measured and booked under (SchedJob.memScope): an
-  /// analyze's, from what it analyzes (SchedAnalyzeWork.memScope).
-  String? get memScope => switch (work) {
-    final SchedAnalyzeWork w => w.memScope,
-    _ => null,
-  };
+  /// What its memory is measured and booked under (SchedJob.memScope,
+  /// [_memScopeOf]).
+  String? get memScope => _memScopeOf(work);
 
   String get memKey => schedMemKey(kind, memScope);
 
@@ -712,10 +743,14 @@ class SchedDaemon {
     }
   }
 
+  /// What every daemon of this machine learned about the remote nodes
+  /// (sched_peaks.dart): [_peaks] and [_pastCap] are its view, rebuilt
+  /// whenever the file changed ([_refreshPeaks]).
+  late final SchedPeakStore _peakStore = SchedPeakStore(heavyDir);
+
   /// Remote node -> memory key (SchedJob.memKey) -> peaks its worker
-  /// reported, oldest first (the journal's `peakMb` of remote tasks): what
-  /// a batch under that key books there ([SchedNode.measuredMb],
-  /// schedMeasuredBookMb).
+  /// reported, oldest first ([_peakStore]): what a batch under that key
+  /// books there ([SchedNode.measuredMb], schedMeasuredBookMb).
   final Map<String, Map<String, List<int>>> _peaks =
       <String, Map<String, List<int>>>{};
 
@@ -725,19 +760,45 @@ class SchedDaemon {
   /// the node can give, so the key needs at least that there from then on
   /// and, past the node's budget, cannot run there ([_measuredOn]) --
   /// without five samples first, every one of them a batch run into the
-  /// ceiling.
+  /// ceiling. Only for keys of a fixed shape (schedMemKeyFixedShape): a test
+  /// batch's size varies, and one fat batch must not bar every batch of
+  /// its kind from the node.
   final Map<String, Map<String, int>> _pastCap = <String, Map<String, int>>{};
 
+  /// Starts the machine's measurement file from the journals the daemons
+  /// kept before it existed (this one's, the shared daemon's, every private
+  /// one's), then reads it.
   void _loadPeaks() {
-    final List<SchedTaskRecord> records = readSchedTasks(
+    final Set<String> seen = <String>{};
+    final List<File> journals = <File>[
       File('${stateDir.path}/tasks.jsonl'),
-      since: DateTime.now().subtract(kSchedMeasuredWindow),
-    )..sort((SchedTaskRecord a, SchedTaskRecord b) => a.endedUs - b.endedUs);
-    for (final SchedTaskRecord r in records) {
-      final int? peak = r.peakMb;
-      // Not sampled (no peakMb, or a peakNone) is no measurement.
-      if (peak == null || r.node == kSchedLocalNode) continue;
-      _notePeak(r.node, r.memKey, peak, overCap: r.overCapMb != null);
+      File('${heavyDir.path}/sched/tasks.jsonl'),
+      ...() {
+        try {
+          return Directory('${heavyDir.path}/sched-dev')
+              .listSync(followLinks: false)
+              .whereType<Directory>()
+              .map((Directory d) => File('${d.path}/tasks.jsonl'));
+        } on FileSystemException {
+          return const <File>[];
+        }
+      }(),
+    ].where((File f) => seen.add(f.absolute.path)).toList();
+    _peakStore.seed(journals, window: kSchedMeasuredWindow);
+    _refreshPeaks();
+  }
+
+  /// Rebuilds [_peaks] / [_pastCap] when another daemon (or this one)
+  /// recorded something since the last look.
+  void _refreshPeaks() {
+    final List<SchedPeak>? all = _peakStore.readIfChanged(
+      window: kSchedMeasuredWindow,
+    );
+    if (all == null) return;
+    _peaks.clear();
+    _pastCap.clear();
+    for (final SchedPeak p in all) {
+      _notePeak(p.node, p.memKey, p.peakMb, overCap: p.overCapMb != null);
     }
   }
 
@@ -746,7 +807,7 @@ class SchedDaemon {
         <int>[];
     peaks.add(peakMb);
     if (peaks.length > kSchedMeasuredMaxSamples) peaks.removeAt(0);
-    if (overCap) {
+    if (overCap && schedMemKeyFixedShape(key)) {
       final Map<String, int> past = _pastCap[node] ??= <String, int>{};
       if (peakMb > (past[key] ?? 0)) past[key] = peakMb;
     }
@@ -759,6 +820,7 @@ class SchedDaemon {
   /// measurement; that batch's next try is held to the node's whole limit,
   /// schedRemoteCapMb, so past the limit it is not placed there again).
   Map<String, int> _measuredOn(String node) {
+    _refreshPeaks();
     final Map<String, int> out = <String, int>{
       for (final MapEntry<String, List<int>> e
           in (_peaks[node] ?? const <String, List<int>>{}).entries)
@@ -952,6 +1014,8 @@ class SchedDaemon {
       case 'cancel':
         final _Job? j = _jobs['${s.id}/${m['id']}'];
         if (j != null) _end(j, kSchedEndCancelled);
+      case 'placeable':
+        _onPlaceable(s, m);
       case 'status':
         s.wire.send(
           schedMessage('statusReply', <String, Object?>{
@@ -969,6 +1033,86 @@ class SchedDaemon {
         throw FormatException('unknown message ${m['t']}');
     }
   }
+
+  final List<_PlaceableAsk> _placeableAsks = <_PlaceableAsk>[];
+
+  /// Which other machines could run each of the works asked about at all
+  /// (sched_policy.dart schedRemoteCandidates), for a client deciding how
+  /// to cut its run (heavy.dart _analyzeParts). Answered once every remote
+  /// node has been probed: a daemon just started knows nothing of them yet,
+  /// and "none" would then keep the run whole only because it asked too
+  /// early. A node whose probe does not come within
+  /// [kSchedPlaceableProbeWait] is left out.
+  void _onPlaceable(_Session s, Map<String, Object?> m) {
+    final Object? nodes = m['nodes'];
+    final _PlaceableAsk ask = _PlaceableAsk(
+      session: s,
+      id: m['id'],
+      kind: SchedJobKind.values.byName(m['kind']! as String),
+      works: <SchedWork>[
+        for (final Object? w in m['works']! as List<Object?>)
+          SchedWork.fromJson(
+            (w! as Map<Object?, Object?>).cast<String, Object?>(),
+          ),
+      ],
+      flutterVersion: m['flutterVersion'] as String?,
+      nodes: nodes is List<Object?> ? nodes.cast<String>().toSet() : null,
+      capMb: m['capMb']! as int,
+    );
+    _placeableAsks.add(ask);
+    ask.timer = Timer(kSchedPlaceableProbeWait, () {
+      ask.due = true;
+      _guard('placeable', _answerPlaceable);
+    });
+    _ensureProbing();
+    _answerPlaceable();
+  }
+
+  /// Answers every `placeable` question that can be: all remote nodes
+  /// probed, or its wait over.
+  void _answerPlaceable() {
+    if (_placeableAsks.isEmpty) return;
+    final bool probed = _remotes.values.every((_RemoteNode n) => n.probed);
+    final int now = _nowUs;
+    List<SchedNode>? nodes;
+    for (final _PlaceableAsk ask in _placeableAsks.toList()) {
+      if (!probed && !ask.due && !ask.session.gone) continue;
+      _placeableAsks.remove(ask);
+      ask.timer?.cancel();
+      if (ask.session.gone) continue;
+      final List<SchedNode> all = nodes ??= _nodes(now);
+      ask.session.wire.send(
+        schedMessage('placeableReply', <String, Object?>{
+          'id': ask.id,
+          'nodes': <List<String>>[
+            for (final SchedWork w in ask.works)
+              schedRemoteCandidates(_placeableView(ask, w, now), all).toList()
+                ..sort(),
+          ],
+        }),
+      );
+    }
+  }
+
+  /// [ask]'s [work] as the one-unit job it would be submitted as
+  /// (sched_dist_job.dart runSchedSingleJob), allowed anywhere but here.
+  SchedJob _placeableView(_PlaceableAsk ask, SchedWork work, int now) =>
+      SchedJob(
+        id: 'placeable/${ask.session.id}/${ask.id}',
+        session: ask.session.id,
+        kind: ask.kind,
+        submittedUs: now,
+        pending: const <SchedUnit>[
+          SchedUnit(id: 0, path: 'placeable', weightMs: 0),
+        ],
+        localAllowed: false,
+        remoteAllowed: true,
+        nodes: ask.nodes,
+        memMb: ask.capMb,
+        capMb: ask.capMb,
+        memScope: _memScopeOf(work),
+        flutterVersion: ask.flutterVersion,
+      );
 
   /// A request that could not be handled gets a definite end.
   void _failRequest(
@@ -993,6 +1137,7 @@ class SchedDaemon {
     if (s.gone) return;
     s.gone = true;
     _sessions.remove(s.id);
+    _answerPlaceable();
     _log(
       'session ${s.id} (${s.purpose}) closed'
       '${error == null ? '' : ': $error'}; cancelling ${s.jobs.length} job(s)',
@@ -1663,6 +1808,9 @@ class SchedDaemon {
 
   /// Tests: probes every remote node now.
   void debugProbeAll() => _probeAll();
+
+  /// Tests: takes [path] as the workers config, as a client's hello does.
+  void debugUseConfig(String path) => _useConfig(path);
 
   /// Gives every pending unit without a way out a definite end. The one
   /// judgment is the policy's (sched_policy.dart schedUnitOutlet: the same
@@ -2339,7 +2487,10 @@ class SchedDaemon {
       j.localCapMb,
       n.memTotalMb,
       share: n.remote.memBudgetShare,
-      pastCapMb: _pastCap[n.name]?[j.memKey],
+      pastCapMb: (() {
+        _refreshPeaks();
+        return _pastCap[n.name]?[j.memKey];
+      })(),
     );
     final SchedRemoteResult r;
     try {
@@ -2386,7 +2537,15 @@ class SchedDaemon {
       final ({int capMb, int seenMb})? over = r.overCap;
       final int? sample = peak ?? over?.seenMb;
       if (sample != null) {
-        _notePeak(n.name, j.memKey, sample, overCap: over != null);
+        // For every daemon of the machine, this one included.
+        _peakStore.append((
+          node: n.name,
+          memKey: j.memKey,
+          peakMb: sample,
+          overCapMb: over?.capMb,
+          endedUs: _nowUs,
+        ));
+        _refreshPeaks();
       }
       final String? infra = r.infra;
       if (r.memShort != null && infra != null) {
@@ -2716,6 +2875,7 @@ class SchedDaemon {
               n.flutterVersion = p.flutterVersion;
               n.memTotalMb = p.memTotalMb;
               _kick();
+              _answerPlaceable();
             },
             onError: (Object e, StackTrace st) {
               n.probing = false;
@@ -2724,6 +2884,7 @@ class SchedDaemon {
               n.unhealthyWhy = 'probe failed: $e';
               _log('${n.name} probe failed: $e\n$st');
               _kick();
+              _answerPlaceable();
             },
           );
     }
@@ -2843,6 +3004,10 @@ class SchedDaemon {
     _log('shutting down: $why');
     _tick?.cancel();
     _probeTimer?.cancel();
+    for (final _PlaceableAsk ask in _placeableAsks) {
+      ask.timer?.cancel();
+    }
+    _placeableAsks.clear();
     try {
       await _server?.close();
     } on Object catch (e) {

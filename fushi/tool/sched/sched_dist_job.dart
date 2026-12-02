@@ -22,12 +22,14 @@ import '../test_flow/dist_coverage.dart';
 import '../test_flow/dist_plan.dart';
 import '../test_flow/dist_results.dart';
 import '../test_flow/dist_snapshot.dart';
-import '../test_flow/heavy_budget.dart' show HeavyKind, heavyNeedFor;
+import '../test_flow/heavy_budget.dart'
+    show HeavyKind, heavyNeedFor, testMemScope;
 import '../test_flow/heavy_exit_codes.dart';
 import '../test_flow/heavy_job.dart' show withHeavyWorktreeForRun;
 import '../test_flow/flutter_test_failure_filter.dart'
     show renderFlutterTestFailureSummary;
 import '../test_flow/suite_timings.dart';
+import '../test_flow/test_entry.dart' show TestRunner, testRunnerOfDir;
 import 'sched_client.dart';
 import 'sched_local_runner.dart';
 import 'sched_local_task.dart';
@@ -95,6 +97,7 @@ class SchedTestJobSpec {
     this.waitMax,
     this.maxRun,
     this.outputDir,
+    this.memScope,
   });
 
   /// The checkout root (forward slashes).
@@ -141,6 +144,11 @@ class SchedTestJobSpec {
 
   /// Default `<repoRoot>/.codex-test/dist/<runId>`.
   final String? outputDir;
+
+  /// The shape its batches' memory is classed by (heavy_budget.dart
+  /// testMemScope; heavy.dart knows the import closure); null: a whole
+  /// directory run of [concurrency] processes.
+  final String? memScope;
 }
 
 /// An analyze, a compile check or any other single-unit heavy command.
@@ -701,6 +709,15 @@ Future<int> runSchedTestJob(
       concurrency: spec.concurrency,
       coverage: spec.coverage,
       itest: spec.itest,
+      memScope:
+          spec.memScope ??
+          testMemScope(
+            closureFiles: null,
+            testers: spec.concurrency,
+            flutter:
+                testRunnerOfDir('${spec.repoRoot}/${spec.package}') !=
+                TestRunner.dart,
+          ),
     );
     return await _TestJob(
       client: client,

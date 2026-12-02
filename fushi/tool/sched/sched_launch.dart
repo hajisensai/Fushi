@@ -507,9 +507,14 @@ const String kSchedGenerationFile = 'sched/sched_generation.json';
 /// resources) and all whitespace taken out, so a comment, a
 /// reformat or a doc edit leaves it alone and any code change does not.
 ///
-/// Which daemon serves is decided by [kSchedGeneration] alone, never by the
-/// source hash (checkouts of different source would replace each other's
-/// daemon back and forth). So a change of behaviour must bump the
+/// Whether the machine's shared daemon may serve a checkout is decided by
+/// [kSchedGeneration] and this hash together ([schedScope]: both must equal
+/// what [kSchedReleasedRef] records), and a shared daemon is replaced by
+/// generation alone, never by its source hash (released checkouts of
+/// different source would replace each other's daemon back and forth). A
+/// private daemon serves one checkout and is replaced whenever its source
+/// hash differs from the checkout's (sched_client.dart _connect: the branch
+/// moved on). So a change of behaviour must bump the
 /// generation, and test/tools/sched_protocol_test.dart makes forgetting it
 /// impossible: it compares this hash with the one [kSchedGenerationFile]
 /// records for the current generation. Behaviour changed: bump

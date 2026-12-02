@@ -382,6 +382,26 @@ Set<String> schedFeasibleNodes(SchedJob job, List<SchedNode> nodes) => <String>{
       n.name,
 };
 
+/// The other machines among [nodes] that could run some pending unit of
+/// [job] at all: healthy, their Flutter known and the job's, and nothing
+/// that does not change by itself keeping the job off ([_nodeBar] with
+/// `now: false`: the job's nodes, its memory measured past the node's
+/// budget, no platform / capability for any unit). What runs there now does
+/// not count. heavy.dart splits a whole-app analyze into parts only when one
+/// part has such a machine (sched_daemon.dart `placeable`): without one the
+/// parts all run here, and each resolves nearly the whole app, together far
+/// more than the one whole run (review of #4794).
+Set<String> schedRemoteCandidates(SchedJob job, List<SchedNode> nodes) =>
+    <String>{
+      for (final SchedNode n in nodes)
+        if (!n.local &&
+            n.healthy &&
+            n.flutterVersion != null &&
+            _nodeBar(job, n, now: false) == null &&
+            job.pending.any((SchedUnit u) => _unitBar(job, u, n) == null))
+          n.name,
+    };
+
 /// What keeps a job off a node now ([schedWaits]).
 enum SchedWaitKind {
   /// The job leaves the node out: not in its nodes, local or remote not

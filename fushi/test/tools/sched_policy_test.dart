@@ -820,6 +820,52 @@ void main() {
       expect(schedRemoteCapMb(16384, 19925, pastCapMb: 16384), 14848);
     });
 
+    test('a ceiling end holds a key only when its batches are of one shape: '
+        'an analyze scope, a build -- never a test, whose batches differ '
+        '(review of #4794)', () {
+      expect(schedMemKeyFixedShape('analyze'), isTrue);
+      expect(schedMemKeyFixedShape('analyze:fushi:0123abcd'), isTrue);
+      expect(schedMemKeyFixedShape('build'), isTrue);
+      expect(schedMemKeyFixedShape('test'), isFalse);
+      expect(schedMemKeyFixedShape('test:large:j4'), isFalse);
+      expect(schedMemKeyFixedShape('itest'), isFalse);
+    });
+
+    test('schedRemoteCandidates: the other machines that could run the job '
+        'at all -- healthy, Flutter known and equal, not measured past their '
+        'budget, in its nodes -- whatever runs there now', () {
+      SchedJob part({Set<String>? nodes}) => _job(
+        'P',
+        kind: SchedJobKind.analyze,
+        pending: <SchedUnit>[_u(1, 1000)],
+        remoteAllowed: true,
+        localAllowed: false,
+        memMb: 16384,
+        capMb: 16384,
+        memScope: 'fushi:0123abcd',
+        nodes: nodes,
+      );
+      final List<SchedNode> nodes = <SchedNode>[
+        _local(),
+        _remote('ok', memBudgetMb: 12288),
+        _remote('busy', memBudgetMb: 12288, busySlots: <int>{0, 1}),
+        _remote(
+          'past',
+          memBudgetMb: 12288,
+          measuredMb: <String, int>{'analyze:fushi:0123abcd': 13056},
+        ),
+        _remote('down', memBudgetMb: 12288, healthy: false),
+        _remote('unprobed', memBudgetMb: 12288, flutterVersion: null),
+        _remote('other', memBudgetMb: 12288, flutterVersion: '3.49.0'),
+      ];
+      expect(schedRemoteCandidates(part(), nodes), <String>{'ok', 'busy'});
+      expect(
+        schedRemoteCandidates(part(nodes: <String>{'busy'}), nodes),
+        <String>{'busy'},
+      );
+      expect(schedRemoteCandidates(part(), <SchedNode>[_local()]), isEmpty);
+    });
+
     test('this machine: a booking that is an estimate past the budget runs '
         'alone, a measured one past it cannot run here (a release build '
         'books 16384 and a pre-push --parallel 28672: on a 32 GB machine, '

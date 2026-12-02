@@ -1104,11 +1104,6 @@ bool isSafeDistAnalyzeRepoPath(String path) =>
 /// one this machine would have given.
 const List<String> kDistAnalyzeTools = <String>['flutter', 'dart'];
 
-/// An analyze job: `[tool] analyze [options] [paths]` run from [dir], the
-/// same command as typed there. One analyzer run however many packages the
-/// paths touch (in the workspace each package is its own analysis context
-/// either way), so the output and the exit code are the ones a run here
-/// gives.
 /// The memory scope of an analyze in [dir] of [paths] (checkout-relative):
 /// [dir] for the whole package, else [dir] and a hash of the sorted paths.
 /// What an analyze takes is what the libraries its files reach take, so an
@@ -1139,6 +1134,11 @@ String? distAnalyzeScopeParent(String scope) {
   return m?.group(1);
 }
 
+/// An analyze job: `[tool] analyze [options] [paths]` run from [dir], the
+/// same command as typed there. One analyzer run however many packages the
+/// paths touch (in the workspace each package is its own analysis context
+/// either way), so the output and the exit code are the ones a run here
+/// gives.
 class DistAnalyze {
   const DistAnalyze({
     required this.tool,

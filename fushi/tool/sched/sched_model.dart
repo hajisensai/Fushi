@@ -174,6 +174,21 @@ class SchedUnit {
 String schedMemKey(SchedJobKind kind, String? scope) =>
     scope == null ? kind.name : '${kind.name}:$scope';
 
+/// Whether batches under memory key [key] ([schedMemKey]) are all of one
+/// shape, so that one ended at a node's ceiling says what every next one
+/// needs there (sched_daemon.dart _pastCap: a hard floor, and past the
+/// node's budget "cannot run there"): an analyze of one scope, a build. Not
+/// a test (nor an itest): its batches are cut from a queue to the node's slots and
+/// concurrency, one fat batch is no measure of the others, and its key
+/// carries only the shape the client knows (heavy_budget.dart
+/// testMemScope) -- its over-the-ceiling end counts as one more peak
+/// sample of that key, and the batch goes elsewhere (review of #4794: one
+/// fat batch barred every test from a 16 GB node for 14 days).
+bool schedMemKeyFixedShape(String key) => !<String>{
+  SchedJobKind.test.name,
+  SchedJobKind.itest.name,
+}.contains(key.split(':').first);
+
 /// The memory keys a job of [kind] and [scope] books by, its own first and
 /// then each enclosing one ([schedMemKey]; dist_plan.dart
 /// distAnalyzeScopeParent): a part of a split analyze, then its whole

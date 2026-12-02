@@ -134,29 +134,24 @@ void main() {
 
     // 2026-10-25: analyze is mostly memory and under one core; holding a
     // regular slot at its full ceiling made tests queue behind it.
-    test('only analyze is light and books less than its ceiling', () {
+    test('only analyze is light; with nothing measured every kind books its '
+        'ceiling (2026-12-02: no fixed analyze booking any more)', () {
       for (final HeavyKind k in HeavyKind.values) {
         final HeavyNeed n = heavyNeedFor(k);
         expect(n.light, k == HeavyKind.analyze, reason: '$k');
-        expect(n.bookedMb, lessThanOrEqualTo(n.capMb), reason: '$k');
-        if (k != HeavyKind.analyze) {
-          expect(n.bookedMb, n.capMb, reason: '$k');
-        }
+        expect(n.bookedMb, n.capMb, reason: '$k');
       }
-      final HeavyNeed analyze = heavyNeedFor(HeavyKind.analyze);
-      // 2026-11-10: the 8 GB ceiling killed one full analyze in five.
-      expect(analyze.capMb, 16384);
-      expect(analyze.bookedMb, 8192);
+      // 2026-11-10: the 8 GB ceiling killed one full analyze in five. The
+      // fixed 8 GB booking went 2026-12-02 (whole-app runs peaked at 11-17
+      // GB): an analyze books what runs of its scope measured, else the
+      // enclosing scope's, else this ceiling (heavy_history.dart
+      // heavyLocalBook).
+      expect(heavyNeedFor(HeavyKind.analyze).capMb, 16384);
       // On a 64 GB machine (48 GB since 2026-12-02, the owner's call: 3/4
-      // of the RAM): the three slots' test runs fit next to an analyze, and
-      // a test with both light lanes busy does too.
+      // of the RAM): the three slots' unmeasured test runs fit, five do not.
       final int test = heavyNeedFor(HeavyKind.test).bookedMb;
       final int budget = defaultHeavyBudgetMb(65156);
-      expect(3 * test + analyze.bookedMb, lessThanOrEqualTo(budget));
-      expect(
-        test + kLightSlotCount * analyze.bookedMb,
-        lessThanOrEqualTo(budget),
-      );
+      expect(3 * test, lessThanOrEqualTo(budget));
       expect(5 * test, greaterThan(budget));
     });
   });
@@ -260,6 +255,23 @@ void main() {
     expect(testBookMb(closureFiles: 1039, testers: 1), greaterThan(3331));
     expect(testBookMb(closureFiles: 2276, testers: 1), greaterThan(4832));
     expect(testBookMb(closureFiles: 8683, testers: 4), greaterThan(5593));
+  });
+
+  test('testMemScope: the memory class of a test run, the same inputs as its '
+      'booking (closure bucket, testers; dart test apart)', () {
+    expect(testMemScope(closureFiles: 1039, testers: null), 'small');
+    expect(testMemScope(closureFiles: 8683, testers: 4), 'large:j4');
+    expect(testMemScope(closureFiles: null, testers: 2), 'dir:j2');
+    expect(testMemScope(closureFiles: 8683, testers: 0), 'large:j1');
+    expect(testMemScope(closureFiles: 8683, testers: 99), 'large:j64');
+    expect(
+      testMemScope(closureFiles: 8683, testers: 4, flutter: false),
+      'dart',
+    );
+    expect(
+      testMemScope(closureFiles: kSmallTestClosureFiles, testers: 1),
+      isNot(testMemScope(closureFiles: kSmallTestClosureFiles + 1, testers: 1)),
+    );
   });
 
   test('dartTestCommandFor: shared flags pass, flutter-only flags refuse', () {

@@ -660,6 +660,8 @@ const Map<String, String> _released = <String, String>{
       'localDone:exitCode,id,infra,peakMb,ranMs,task;'
       'more:avoid,id,seq,units;'
       'note:id,text;'
+      'placeable:capMb,flutterVersion,id,kind,nodes,works;'
+      'placeableReply:id,nodes;'
       'queued:ahead,etaMs,id,why;'
       'refuse:generation,proto,why;'
       'release:exitCode,id,peakMb,ranMs;'
