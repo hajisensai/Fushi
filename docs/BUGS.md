@@ -37,49 +37,40 @@
 <!-- BUGS-INDEX:BEGIN（自动生成，勿手改；改完跑 `dart run tool/bug.dart reindex`）-->
 
 > 点号进各自文件。
-> 共 4912 条。点号进各自文件。
-> 共 4902 条。点号进各自文件。
-> 共 4906 条。点号进各自文件。
-> 共 4908 条。点号进各自文件。
-> 共 4899 条。点号进各自文件。
 
 | BUG | 修复 | 测试 | 标题 |
 |---|:--:|:--:|---|
-| [BUG-5642](bugs/BUG-5642-web-video-poll-deadline-loops.md) | 🚧 | 🚧 | 网页播放页等站点状态用「截止时刻 + 定时轮询」：切音轨等 3 秒、制卡导航等 30 秒 |
-| [BUG-5641](bugs/BUG-5641-audiobook-two-hold-sets-one-player.md) | 🚧 | 🚧 | 有声书主播放器被两套 PlaybackHoldSet 各自按住：插图停留到点续播会顶掉查词弹窗的暂停 |
-| [BUG-5631](bugs/BUG-5631-wavy-seekbar-landing-guess.md) | 🚧 | 🚧 | 共用进度条 FushiWavySeekBar 松手后按位置差 / 时间寿命猜 seek 落地 |
-| [BUG-5630](bugs/BUG-5630-audiobook-seek-tracker-migration.md) | ✅ | ✅ | 有声书显式 seek 仍按位置猜落地，未收编进 SeekTracker |
-> 共 4896 条。点号进各自文件。
-> 共 4901 条。点号进各自文件。
-
-| BUG | 修复 | 测试 | 标题 |
-|---|:--:|:--:|---|
+| [BUG-5790](bugs/BUG-5790-old-ladder-migration-tests-cannot-cross-v183.md) | 🚧 | 🚧 | old-ladder-migration-tests-cannot-cross-v183 |
+| [BUG-5758](bugs/BUG-5758-host-repair-legacy-rows-revoked.md) | 🚧 | ✅ | host-repair-legacy-rows-revoked |
+| [BUG-5753](bugs/BUG-5753-popup-host-state-key-kind-guard.md) | 🚧 | 🚧 | popup-host-state-key-kind-guard |
 | [BUG-5752](bugs/BUG-5752-update-feed-indexes-missing-on-fresh-install.md) | 🚧 | 🚧 | 新装库没有 `update_feed_entries` 的两条索引，只有从 v102 之前升级上来的库才有 |
+| [BUG-5747](bugs/BUG-5747-host-keyed-stale-writer.md) | ✅ | ✅ | 按 host 记账的写入方拿着旧键整份写回，抹掉归并结果并留下永久孤儿键 |
+| [BUG-5734](bugs/BUG-5734-valid-regexps-extended-pictographic.md) | 🚧 | 🚧 | fushi_server dictionary_host.dart 的 \p{Extended_Pictographic} 被 valid_regexps 误报 |
+| [BUG-5732](bugs/BUG-5732-cli-paths-resolved-on-cli-host.md) | 🚧 | 🚧 | cli-paths-resolved-on-cli-host |
+| [BUG-5730](bugs/BUG-5730-path-rebase-guard-unscanned-table-files.md) | 🚧 | 🚧 | 路径覆盖守卫只扫 tables.dart，另外 7 个表定义文件的路径列从未登记 |
 | [BUG-5728](bugs/BUG-5728-open-recovery-ladder-runs-on-migration-time-ioerr.md) | 🚧 | ✅ | 迁移里抛的 IOERR 被当成侧车残留：恢复阶梯在另一个进程正升级的活库上跑 checkpoint + journal_mode=DELETE（可删侧车） |
 | [BUG-5727](bugs/BUG-5727-v183-typed-open-refusals-stay-wrapped-in-drift-remote.md) | 🚧 | ✅ | v183 的类型化开库拒绝（正在升级 / 段未实现 / 快照写不下 / 校验失败）到调用方手里仍包在 DriftRemoteException 里，按类型分派接不住 |
 | [BUG-5726](bugs/BUG-5726-v183-snapshot-staging-race-between-processes.md) | 🚧 | ✅ | 两个进程同时升级到 v183 时，升级前快照的暂存件被互相删除 / 改名，出现未分类失败或残缺快照 |
-| [BUG-5717](bugs/BUG-5717-legacy-srs-tables-created-for-pre-v117-libraries.md) | 🚧 | 🚧 | v117 之前的库升级时被凭空建出协议 1 的 SRS 表，SRS 存储随即被「先用旧版本搬迁」挡住 |
-| [BUG-5758](bugs/BUG-5758-host-repair-legacy-rows-revoked.md) | 🚧 | ✅ | host-repair-legacy-rows-revoked |
-| [BUG-5747](bugs/BUG-5747-host-keyed-stale-writer.md) | ✅ | ✅ | 按 host 记账的写入方拿着旧键整份写回，抹掉归并结果并留下永久孤儿键 |
 | [BUG-5720](bugs/BUG-5720-srs-interconnect-binding-not-adopted-on-hostid.md) | 🚧 | 🚧 | 老 host 学到 hostId 后复习库互联绑定 / 位置键成孤儿 |
 | [BUG-5719](bugs/BUG-5719-audiobook-revisions-not-adopted-on-hostid.md) | ✅ | ✅ | 老 host 学到 hostId 后有声书版本记录成孤儿 |
 | [BUG-5718](bugs/BUG-5718-hidden-remote-books-not-adopted-on-hostid.md) | ✅ | ✅ | 老 host 学到 hostId 后「仅从本机移除」的远端书重新出现 |
-| [BUG-5753](bugs/BUG-5753-popup-host-state-key-kind-guard.md) | 🚧 | 🚧 | popup-host-state-key-kind-guard |
+| [BUG-5717](bugs/BUG-5717-legacy-srs-tables-created-for-pre-v117-libraries.md) | 🚧 | 🚧 | v117 之前的库升级时被凭空建出协议 1 的 SRS 表，SRS 存储随即被「先用旧版本搬迁」挡住 |
 | [BUG-5713](bugs/BUG-5713-mihon-uninstall-clear-data-host-store.md) | 🚧 | 🚧 | mihon-uninstall-clear-data-host-store |
-| [BUG-5732](bugs/BUG-5732-cli-paths-resolved-on-cli-host.md) | 🚧 | 🚧 | cli-paths-resolved-on-cli-host |
-| [BUG-5734](bugs/BUG-5734-valid-regexps-extended-pictographic.md) | 🚧 | 🚧 | fushi_server dictionary_host.dart 的 \p{Extended_Pictographic} 被 valid_regexps 误报 |
-| [BUG-5730](bugs/BUG-5730-path-rebase-guard-unscanned-table-files.md) | 🚧 | 🚧 | 路径覆盖守卫只扫 tables.dart，另外 7 个表定义文件的路径列从未登记 |
 | [BUG-5657](bugs/BUG-5657-narrowed-boundary-runtime-errors.md) | 🚧 | 🚧 | 收窄成 on Exception 的错误边界下游仍有以 Error 抛出的运行期失败 |
 | [BUG-5651](bugs/BUG-5651-atomic-write-rename-denied-by-metadata-probe.md) | ✅ | ✅ | Windows 上原子写的替换撞上目标的元数据探测（existsSync / stat）以「拒绝访问」失败 |
 | [BUG-5649](bugs/BUG-5649-drift-background-isolate-unclosed-leak.md) | 🚧 | 🚧 | drift-background-isolate-unclosed-leak |
 | [BUG-5648](bugs/BUG-5648-sched-compat-layer-cleanup.md) | 🚧 | 🚧 | 调度器过渡兼容层（旧 heavy.dart 文件锁）待清理 |
 | [BUG-5644](bugs/BUG-5644-shortcut-scope-absent-falls-back-to-defaults.md) | ✅ | ✅ | 快捷键注册表宿主（ShortcutBindingScope）缺席时回落平台默认 / 硬绑键：宿主缺席的问法兼作测试 seam |
+| [BUG-5642](bugs/BUG-5642-web-video-poll-deadline-loops.md) | 🚧 | 🚧 | 网页播放页等站点状态用「截止时刻 + 定时轮询」：切音轨等 3 秒、制卡导航等 30 秒 |
+| [BUG-5641](bugs/BUG-5641-audiobook-two-hold-sets-one-player.md) | 🚧 | 🚧 | 有声书主播放器被两套 PlaybackHoldSet 各自按住：插图停留到点续播会顶掉查词弹窗的暂停 |
 | [BUG-5639](bugs/BUG-5639-dist-plan-platform-text-pin.md) | 🚧 | 🚧 | dist 排布器按源码文本判平台：用例文件里出现一次 `Platform.isWindows` 就整个钉到 Windows，逐用例的 `testOn:` 不看 |
 | [BUG-5638](bugs/BUG-5638-ui-dbready-gates-as-test-seams.md) | 🚧 | 🚧 | 页面 / 任务区里的 `isDatabaseReady` 门兼作测试 seam（生产代码里的测试退回） |
 | [BUG-5637](bugs/BUG-5637-dictrepo-ready-load-state.md) | ✅ | ✅ | 词典仓库「就绪了没有」是没标记的第二个装载状态来源，读成值给默认值 |
 | [BUG-5635](bugs/BUG-5635-mobile-native-prebuilt-staleness.md) | 🚧 | 🚧 | mobile-native-prebuilt-staleness |
 | [BUG-5634](bugs/BUG-5634-server-data-lock-file-unlink.md) | 🚧 | 🚧 | fushi_server 数据目录锁绑在锁文件上：POSIX 下锁文件被删后第二个进程能同时打开同一个数据库 |
 | [BUG-5632](bugs/BUG-5632-galhook-prefs-before-start.md) | 🚧 | 🚧 | galgame 台词浮窗控制器未启动时偏好读写退回默认值 / 静默丢弃 |
+| [BUG-5631](bugs/BUG-5631-wavy-seekbar-landing-guess.md) | 🚧 | 🚧 | 共用进度条 FushiWavySeekBar 松手后按位置差 / 时间寿命猜 seek 落地 |
+| [BUG-5630](bugs/BUG-5630-audiobook-seek-tracker-migration.md) | ✅ | ✅ | 有声书显式 seek 仍按位置猜落地，未收编进 SeekTracker |
 | [BUG-5628](bugs/BUG-5628-torrent-local-seeder-metadata-stall.md) | ✅ | ✅ | 本地 rig 拿不到元数据：做种端 UDP 被挪走后，重复 connect_peer 撤销 uTP→TCP 回退 |
 | [BUG-5627](bugs/BUG-5627-ios-umbrella-check-sigpipe-guard-gap.md) | ✅ | ✅ | iOS 伞形库检查 SIGPIPE 假红（BUG-2804 同一机制重演）：pipefail + `\| grep -q` 守卫只扫 workflow |
 | [BUG-5626](bugs/BUG-5626-torrent-upload-gate-swallowed-requests-stall.md) | ✅ | ✅ | 单种子停上传闸静默吞请求：截停期间被 unchoke 的连接，解除后下载卡满一分钟 |

@@ -553,7 +553,8 @@ void main() {
       done,
       lastPlayedAt: 300,
       lastPositionMs: 0,
-      completedAt: DateTime.fromMillisecondsSinceEpoch(400),
+      // 看完时刻按秒存（视图投影 drift 的 DateTime 秒口径）：取整秒。
+      completedAt: DateTime.fromMillisecondsSinceEpoch(400000),
     );
     final MusicAudioIntake intake = MusicAudioIntake(
       db,

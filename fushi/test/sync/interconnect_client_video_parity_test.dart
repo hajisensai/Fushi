@@ -585,7 +585,10 @@ void main() {
       );
     }
 
-    test('host 只有行位置（无 prefs）：清单戳是 importedAt，与 GET 相同', () async {
+    // 第 3 批 H1：断点只有 `video_progress` 一份（不再是「行位置 + prefs」两份取较新），
+    // 时刻未知的断点戳就是 0（迁移时 `last_played_at` 为空的存量断点），不拿 importedAt
+    // 冒充；清单与 GET 读同一行，给出同一对 (位置, 戳)。
+    test('时刻未知的断点（戳 0）：清单与 GET 相同，不拿 importedAt 冒充戳', () async {
       const int importedMs = 1700000000000;
       await db.upsertVideoBook(
         VideoBooksCompanion.insert(
@@ -603,31 +606,7 @@ void main() {
       final ({int positionMs, int updatedAtMs}) viaGet = await endpointPosition(
         'video/row-only',
       );
-      expect(viaGet, (positionMs: 90000, updatedAtMs: importedMs));
-      expect(listed, viaGet);
-    });
-
-    test('prefs 戳早于 importedAt：清单与 GET 取同一个胜者', () async {
-      const int importedMs = 1700000000000;
-      await db.upsertVideoBook(
-        VideoBooksCompanion.insert(
-          bookUid: 'video/both',
-          title: 'Both',
-          videoPath: writeVideo('Both.mkv', 16).path,
-          importedAt: const Value(importedMs),
-        ),
-      );
-      await seedVideoProgress(db, 'video/both', positionMs: 90000);
-      await setTestVideoPositionMs(db, 'video/both', 30000);
-      await setTestVideoPositionAt(db, 'video/both', importedMs - 1000);
-
-      final ({int positionMs, int updatedAtMs}) listed = await listedPosition(
-        'video/both',
-      );
-      final ({int positionMs, int updatedAtMs}) viaGet = await endpointPosition(
-        'video/both',
-      );
-      expect(viaGet, (positionMs: 90000, updatedAtMs: importedMs));
+      expect(viaGet, (positionMs: 90000, updatedAtMs: 0));
       expect(listed, viaGet);
     });
 

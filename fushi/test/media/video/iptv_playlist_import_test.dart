@@ -15,6 +15,7 @@ import 'package:fushi/src/media/video/iptv_playlist_import.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/foundation/engine_paths.dart';
 import 'package:fushi_engine/media/video/m3u8_playlist.dart';
+import 'package:fushi_engine/media/video/progress/video_progress_store.dart';
 import 'package:fushi_engine/media/video/video_book_repository.dart';
 import 'package:fushi_engine/utils/net/bounded_read.dart';
 import 'package:http/http.dart' as http;

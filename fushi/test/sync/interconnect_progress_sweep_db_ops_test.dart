@@ -259,7 +259,7 @@ void main() {
             videoPath: '/nonexistent/$uid.mp4',
           ),
         );
-        await seedVideoProgress(db, uid, positionMs: 60000);
+        await seedVideoProgress(localDb, uid, positionMs: 60000);
       } else {
         await setTestVideoPositionMs(localDb, uid, 60000);
       }

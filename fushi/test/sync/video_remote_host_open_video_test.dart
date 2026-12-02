@@ -299,7 +299,7 @@ void main() {
       await insert('old', 'Old import', importedAt: 1);
       await insert('new', 'New import', importedAt: 5);
       await insert('played', 'Episode 3', playedAt: 100, positionMs: 4200);
-      await insert('earlier', 'Episode 1', playedAt: 50);
+      await insert('earlier', 'Episode 1', playedAt: 50, positionMs: 1000);
       final int collection = await db.createMediaCollection('Show');
       await db.addToCollection(collection, MediaKind.video, 'played');
 

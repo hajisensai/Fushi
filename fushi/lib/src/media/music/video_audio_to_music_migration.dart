@@ -470,7 +470,10 @@ Future<bool> _carryOverPlay(
   MigratedTrack target,
 ) async {
   final MusicTrackRow track = target.track;
-  final int? playedAt = row.lastPlayedAt;
+  // 观看时刻：有断点取留下断点的时刻；看完的（断点已归零，视图不投影 lastPlayedAt）
+  // 取看完时刻——看完本身就是一次观看记录。
+  final int? playedAt =
+      row.lastPlayedAt ?? row.completedAt?.millisecondsSinceEpoch;
   if (playedAt == null) return false;
   final List<MusicPlayEventRow> existing =
       await (db.select(db.musicPlayEvents)..where(

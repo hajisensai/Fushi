@@ -1154,8 +1154,10 @@ void main() {
       expect(progress.updatedAtMs, 0);
     });
 
-    test('BUG-996: lastPositionMs 回退用 importedAt 作下界时间戳', () async {
-      // host 本机播放只写 lastPositionMs（无 remote_position prefs），但行有 importedAt。
+    test('v183：时刻未知的断点戳为 0，不拿 importedAt 作下界戳', () async {
+      // 第 3 批 H1：断点只有 `video_progress` 一份，播放写入一律盖戳；戳 0 只出现在迁移
+      // 时 `last_played_at` 为空的存量断点上。BUG-996 要的「client 没有有效断点时 host
+      // 能续上」由 LWW 的平局规则（取较大位置）给出，不再借 importedAt 冒充时刻。
       const int importedMs = 1700000000000;
       await db.upsertVideoBook(
         VideoBooksCompanion.insert(
@@ -1171,8 +1173,7 @@ void main() {
       final ({int positionMs, int updatedAtMs}) progress = await svc
           .getVideoPosition('video/legacy');
       expect(progress.positionMs, 900746);
-      // BUG-996：不再恒 0——用 importedAt 作下界戳，host 真进度不被无效本地断点吃掉。
-      expect(progress.updatedAtMs, importedMs);
+      expect(progress.updatedAtMs, 0);
     });
 
     test('prefs progress wins over lastPositionMs', () async {

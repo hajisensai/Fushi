@@ -74,9 +74,12 @@ void main() {
         videoPath: file.path,
       ),
     );
-    await seedVideoProgress(db, _uid, positionMs: _oldPositionMs);
-    await setTestVideoPositionMs(hostDb, _uid, _oldPositionMs);
-    await setTestVideoPositionAt(hostDb, _uid, 5000);
+    await seedVideoProgress(
+      hostDb,
+      _uid,
+      positionMs: _oldPositionMs,
+      playedAt: 5000,
+    );
     await localDb.upsertVideoBook(
       VideoBooksCompanion.insert(
         bookUid: _uid,
@@ -84,9 +87,12 @@ void main() {
         videoPath: '/tmp/ep1.mp4',
       ),
     );
-    await seedVideoProgress(db, _uid, positionMs: _oldPositionMs);
-    await setTestVideoPositionMs(localDb, _uid, _oldPositionMs);
-    await setTestVideoPositionAt(localDb, _uid, 5000);
+    await seedVideoProgress(
+      localDb,
+      _uid,
+      positionMs: _oldPositionMs,
+      playedAt: 5000,
+    );
     // 「上次同步已对齐」要落成位置基线：无基线时两端不等判冲突、不比墙钟
     // （BUG-4435），标记已看要靠「只一端偏离基线」才能单向收敛。
     await localDb.setSyncBaseline(

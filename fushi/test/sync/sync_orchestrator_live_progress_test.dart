@@ -713,7 +713,7 @@ void main() {
             videoPath: '/tmp/v1.mp4',
           ),
         );
-        await seedVideoProgress(db, 'video/v1', positionMs: 600000);
+        await seedVideoProgress(localDb, 'video/v1', positionMs: 600000);
         await setTestVideoPositionAt(localDb, 'video/v1', 3000);
 
         final Directory tmp = Directory(p.join(work.path, 'tv1'))..createSync();
@@ -752,7 +752,7 @@ void main() {
             videoPath: '/tmp/v2.mp4',
           ),
         );
-        await seedVideoProgress(db, 'video/v2', positionMs: 100000);
+        await seedVideoProgress(localDb, 'video/v2', positionMs: 100000);
         await setTestVideoPositionAt(localDb, 'video/v2', 2000);
         // BUG-3367：上次两端对齐在本机这个位置，之后只有 host 动了。
         await localDb.setSyncBaseline(
@@ -1030,7 +1030,7 @@ void main() {
           videoPath: 'https://www.netflix.com/watch/81731212',
         ),
       );
-      await seedVideoProgress(db, webUid, positionMs: 100000);
+      await seedVideoProgress(localDb, webUid, positionMs: 100000);
       await localDb.upsertVideoBook(
         VideoBooksCompanion.insert(
           bookUid: strmUid,
@@ -1038,7 +1038,7 @@ void main() {
           videoPath: '/tmp/live.strm',
         ),
       );
-      await seedVideoProgress(db, strmUid, positionMs: 100000);
+      await seedVideoProgress(localDb, strmUid, positionMs: 100000);
       for (final String uid in <String>[webUid, strmUid]) {
         await setTestVideoPositionAt(localDb, uid, 2000);
         await localDb.setSyncBaseline(
@@ -1536,7 +1536,7 @@ void main() {
             videoPath: '/tmp/fork.mp4',
           ),
         );
-        await seedVideoProgress(db, 'video/fork', positionMs: 800000);
+        await seedVideoProgress(localDb, 'video/fork', positionMs: 800000);
         await setTestVideoPositionAt(localDb, 'video/fork', 5000);
         await localDb.setSyncBaseline(
           'video/fork',
@@ -1785,7 +1785,7 @@ void main() {
           videoPath: '/tmp/vrun.mp4',
         ),
       );
-      await seedVideoProgress(db, 'video/run', positionMs: 450000);
+      await seedVideoProgress(localDb, 'video/run', positionMs: 450000);
       await setTestVideoPositionAt(localDb, 'video/run', 4000);
 
       final Directory tmp = Directory(p.join(work.path, 'trun'))..createSync();
