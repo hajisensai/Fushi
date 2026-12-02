@@ -1272,10 +1272,20 @@ void main() {
       expect(fetch, greaterThan(build));
       expect(verify, greaterThan(fetch));
       expect(export, greaterThan(verify));
+      // 条件只写先后依赖（备库那一步成功），不按 job 种类（inputs.*）挑：两种 job 都跑。
+      final RegExpMatch? verifyIf = RegExp(
+        r'^\s+if:\s*(.+)$',
+        multiLine: true,
+      ).firstMatch(maskHashComments(steps[verify]));
+      expect(verifyIf, isNotNull, reason: '核对步骤要点名它核对的库从哪来');
+      expect(verifyIf!.group(1), isNot(contains('inputs.')));
       expect(
-        maskHashComments(steps[verify]),
-        isNot(contains(RegExp(r'^\s+if:', multiLine: true))),
-        reason: '核对步骤不带条件：两种 job 都跑',
+        verifyIf.group(1),
+        allOf(
+          contains("steps.build.outcome == 'success'"),
+          contains("steps.fetch.outcome == 'success'"),
+        ),
+        reason: '核对步骤不按 job 种类挑：两种 job 都跑',
       );
     });
     test('host-test-checks 对每个声明测试 feature 的主机测试库逐份核对', () {

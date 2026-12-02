@@ -63,25 +63,30 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
       # 工具链钉法与 native-p2p-gate.yml 一致（Rust 1.95.0、cargo-ndk 4.1.2）。
       - name: Set up Rust (fushi_fsrs, Android targets)
+        if: ${{ success() }}
         uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
         with:
           toolchain: '1.95.0'
           targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android
       - name: Cache Rust build (fushi_fsrs)
+        if: ${{ success() }}
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: native/fushi_fsrs -> target
           key: fushi-fsrs-android
       - name: Install cargo-ndk
+        if: ${{ success() }}
         uses: taiki-e/install-action@75a7c0f87bd666af3cdb75c5b9e9d03ab6044e6f # v2.90.6
         with:
           tool: cargo-ndk@4.1.2
       - name: Build fushi_fsrs Android .so (arm64-v8a, armeabi-v7a, x86_64)
+        if: ${{ success() }}
         shell: bash
         run: |
           set -euo pipefail
           bash native/fushi_fsrs/build_android_so.sh "$ANDROID_NDK_LATEST_HOME" arm64-v8a armeabi-v7a x86_64
       - name: Verify .so architecture and exported C ABI surface
+        if: ${{ success() }}
         shell: bash
         run: |
           set -euo pipefail
@@ -140,15 +145,19 @@ jobs:
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
       - name: Set up Rust (fushi_fsrs)
+        if: ${{ success() }}
+        id: rust
         uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
         with:
           toolchain: '1.95.0'
       - name: Cache Rust build (fushi_fsrs tests)
+        if: ${{ success() }}
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: native/fushi_fsrs -> target
           key: fushi-fsrs-tests-${{ matrix.name }}
       - name: cargo test (fushi_fsrs, quick profile, multi-process)
+        if: ${{ !cancelled() && steps.rust.outcome == 'success' }}
         shell: bash
         run: |
           set -euo pipefail
@@ -156,7 +165,7 @@ jobs:
       # `id_audit` 打开的是桥入口（exec / select / batch / read_session）上的审计分支，默认构建里那几行
       # 不编译；在一格上带 feature 编一遍跑一遍，免得它烂掉没人知道。依赖产物与上一步共用，只重编本 crate。
       - name: cargo test --features id_audit (fushi_fsrs, quick profile, multi-process)
-        if: matrix.name == 'linux-x86_64'
+        if: ${{ !cancelled() && matrix.name == 'linux-x86_64' && steps.rust.outcome == 'success' }}
         shell: bash
         run: |
           set -euo pipefail
