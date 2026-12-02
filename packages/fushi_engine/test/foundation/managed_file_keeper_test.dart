@@ -1,5 +1,5 @@
 // 受管文件账本的引擎侧（设计 §3.2「回收」）：跟随者排空待分类队列、单一回收器删文件（含
-// 锁内权威核对、同名覆盖作废待删、目录墓碑、失败行不饿死后面的待删）、对账（磁盘核对 / 孤儿与
+// 锁内权威核对、同名覆盖作废待删、目录墓碑（删到一半失败后接着删）、失败行不饿死后面的待删）、对账（磁盘核对 / 孤儿与
 // 墓碑扫描）。真实临时目录 + 内存库。
 import 'dart:io';
 
@@ -222,6 +222,34 @@ void main() {
       reason: '墓碑也删掉了',
     );
     expect(await rows(), isEmpty);
+  });
+
+  test('墓碑删到一半失败后 mtime 被刷新：下一轮照样接着删，不当同名覆盖作废', () async {
+    // 上一轮改名成墓碑后递归删到一半失败（目录里有文件被占用）或中途崩溃：账本记着墓碑、
+    // 释放时刻沿用改名前的，删掉的子项把墓碑目录的 mtime 刷成了删的那一刻。
+    const String tombRel =
+        'audiobooks/s1$kManagedReclaimTombstoneMarker'
+        '1000';
+    final int now = DateTime.now().millisecondsSinceEpoch;
+    await db.customStatement(
+      'INSERT INTO managed_files (root_id, rel_path, area_id, state, '
+      "state_since, created_at, attempts, last_error) VALUES ('documents', ?, "
+      "'audiobooks', 'pending_delete', ?, 1, 1, 'in use')",
+      <Object>[tombRel, now - 60000],
+    );
+    await write(documents, '$tombRel/01.mp3');
+    final File deleted = await write(documents, '$tombRel/02.mp3');
+    await deleted.delete();
+    final Directory tomb = Directory(p.join(documents, tombRel));
+    expect(
+      tomb.statSync().modified.millisecondsSinceEpoch,
+      greaterThan(now - 60000),
+      reason: '前提：删子项刷新了墓碑目录的 mtime',
+    );
+    clock = now + 1000;
+    await keeper.runPass();
+    expect(tomb.existsSync(), isFalse, reason: '墓碑按构造就是被释放的内容，接着删掉');
+    expect(await rows(), isEmpty, reason: '删完才收账本行');
   });
 
   test('对账：磁盘上不在的置 missing、补 bytes；扫目录把旧孤儿交给回收器', () async {

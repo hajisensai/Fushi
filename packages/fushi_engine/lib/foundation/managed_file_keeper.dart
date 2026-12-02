@@ -405,22 +405,28 @@ final class ManagedFileKeeper {
         done.add(key);
         return;
       }
+      if (type == FileSystemEntityType.directory &&
+          key.rel.contains(kManagedReclaimTombstoneMarker)) {
+        // 墓碑是回收器自己改名出来的，按构造就是被释放的那份内容，不做同名覆盖判断：
+        // 上一轮递归删到一半失败（目录里有文件被占用）或中途崩溃时，删掉的子项会把墓碑
+        // 目录的 mtime 刷成删的那一刻，晚于 [ManagedFileLedger.retarget] 保留的释放时刻；
+        // 先比 mtime 就会把它当成新内容作废，账本行连同失败记录一起丢掉、残留没人删。
+        tombstones.add((path: path, tomb: key, key: key));
+        return;
+      }
       final FileStat stat = await FileStat.stat(path);
       if (stat.modified.millisecondsSinceEpoch > row.stateSince) {
         // 释放之后又被写过（同名覆盖、重新导入到同一目录）：盘上已不是被释放的那份内容，
         // 这条待删作废——删账本行、不删文件。释放时刻不改写（改写成「现在」只挡得住一轮：
         // 下一轮 mtime 就早于新时刻、照删不误）。新内容的属主行落库时经待分类队列重新
-        // 登记；始终没人认领就是未登记文件：图片区域由对账扫描（过了 [orphanMinAge]）
-        // 兜底，书目录交给孤儿书找回。
+        // 登记；始终没人认领的就是未登记文件：图片区域由对账扫描（过了 [orphanMinAge]）
+        // 兜底，书的解压目录交给孤儿书找回；有声书目录**没有**兜底（`audiobooks/` 只扫
+        // 墓碑，见 [kEngineManagedSweeps]；持久目录全部入账后才能改扫未登记目录，BUG-5825）。
         await _ledger.abandonSuperseded(key);
         report.superseded++;
         return;
       }
       if (type == FileSystemEntityType.directory) {
-        if (key.rel.contains(kManagedReclaimTombstoneMarker)) {
-          tombstones.add((path: path, tomb: key, key: key));
-          return;
-        }
         final String tombRel =
             '${key.rel}$kManagedReclaimTombstoneMarker${_now()}';
         final String tombPath = rootRegistry.resolve(
