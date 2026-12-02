@@ -158,7 +158,7 @@ void main() {
             bookKey: 'Bk',
             title: 'Bk',
             epubPath: p.join(books, 'Bk', 'original.epub'),
-            extractDir: p.join(books, 'Bk'),
+            extractDir: rootRegistry.toStored(p.join(books, 'Bk')),
             chapterCount: 1,
             chaptersJson: '["c"]',
             importedAt: 0,
@@ -168,15 +168,17 @@ void main() {
           AudiobooksCompanion.insert(
             bookKey: 'Bk',
             alignmentFormat: 'srt',
-            alignmentPath: p.join(audio, 'h', 'align.srt'),
-            audioRoot: Value(p.join(audio, 'h')),
+            alignmentPath: rootRegistry.toStored(
+              p.join(audio, 'h', 'align.srt'),
+            ),
+            audioRoot: Value(rootRegistry.toStored(p.join(audio, 'h'))),
           ),
         );
         await db.upsertVideoBook(
           VideoBooksCompanion.insert(
             bookUid: 'video/film',
             title: 'Film',
-            videoPath: p.join(videos, 'Film.mp4'),
+            videoPath: rootRegistry.toStored(p.join(videos, 'Film.mp4')),
           ),
         );
 

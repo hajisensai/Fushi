@@ -198,9 +198,8 @@ class DownloadRootMigrator {
           scopeTopLevelNames: <String>{
             for (final _PlacedDomain item in placed) item.domain,
           },
+          storedRoot: StorageRootId.downloads,
         ),
-        // 只有偏好改写用得到 support 根；这里不碰偏好（见 includePreferences）。
-        newSupportRoot: '',
         includePreferences: false,
       );
     } on Object catch (error) {

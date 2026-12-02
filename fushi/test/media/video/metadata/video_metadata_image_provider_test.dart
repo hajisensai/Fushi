@@ -38,7 +38,7 @@ VideoMetadataImageRow _row({
   kind: kind,
   provider: 'tmdb',
   remoteUrl: remoteUrl,
-  localPath: localPath,
+  localPath: rootRegistry.toStoredNullable(localPath),
   position: position,
   updatedAt: 0,
 );

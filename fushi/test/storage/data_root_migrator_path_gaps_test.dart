@@ -10,7 +10,8 @@ import 'package:path/path.dart' as p;
 import 'package:fushi/src/profile/profile_repository.dart';
 import 'package:fushi/src/storage/app_paths.dart';
 import 'package:fushi/src/storage/data_root_migrator.dart';
-import 'package:fushi/src/storage/path_rebase_coverage.dart';
+import '../helpers/app_prefs_host_context.dart';
+import '../helpers/test_storage_roots.dart';
 
 /// BUG-1174：数据根迁移的**路径改写**四处存量缺陷的行为守卫。
 ///
@@ -64,6 +65,7 @@ void main() {
   });
 
   tearDown(() {
+    restoreEmptyTestStorageRoots();
     if (tmp.existsSync()) tmp.deleteSync(recursive: true);
   });
 
@@ -71,7 +73,17 @@ void main() {
       p.joinAll(<String>[oldDocs.path, ...segments]);
 
   /// 铺一份「每个漏项各有一条数据」的旧库。返回外部路径常量供断言复用。
-  Future<void> seed(String dbDir) async {
+  ///
+  /// [registerRoots] 为 true（缺省）时按生产宿主的样子登记旧的 documents / support 根，
+  /// 数据根内的值落 `fushi-root://`（迁移不改写、随根表解析）；false 时保持空根表，
+  /// 全部值落 `fushi-ext:`，迁移逐值改写（④ 要验改写本身的事务性）。
+  Future<void> seed(String dbDir, {bool registerRoots = true}) async {
+    if (registerRoots) {
+      registerTestStorageRoots(
+        documents: oldDocs.path,
+        support: oldSupport.path,
+      );
+    }
     for (final String rel in <String>[
       p.join('game_covers', 'g1.jpg'),
       p.join('video_covers', 'v1.jpg'),
@@ -84,24 +96,32 @@ void main() {
         ..createSync(recursive: true)
         ..writeAsStringSync('x');
     }
-    final FushiDatabase db = FushiDatabase.forTestingDirectory(dbDir);
+    // 偏好按 app 的登记表开库写：路径类键与生产一样落库内形态（逻辑路径文本）。
+    final FushiDatabase db = FushiDatabase.forTestingDirectory(
+      dbDir,
+      hostContext: appPrefsTestHostContext(),
+    );
     try {
       await db.upsertGalgame(
         GalgamesCompanion.insert(
           id: 'g1',
           name: 'Game One',
-          exePath: p.join('E:', 'Games', 'g1', 'g1.exe'),
-          workdir: p.join('E:', 'Games', 'g1'),
+          exePath: rootRegistry.toStored(p.join('E:', 'Games', 'g1', 'g1.exe')),
+          workdir: rootRegistry.toStored(p.join('E:', 'Games', 'g1')),
           addedAt: 1,
-          coverPath: Value(docs(<String>['game_covers', 'g1.jpg'])),
+          coverPath: Value(
+            rootRegistry.toStored(docs(<String>['game_covers', 'g1.jpg'])),
+          ),
         ),
       );
       await db.upsertVideoBook(
         VideoBooksCompanion.insert(
           bookUid: 'video/V1',
           title: 'V1',
-          videoPath: p.join('E:', 'anime', 'V1.mkv'),
-          coverPath: Value(docs(<String>['video_covers', 'v1.jpg'])),
+          videoPath: rootRegistry.toStored(p.join('E:', 'anime', 'V1.mkv')),
+          coverPath: Value(
+            rootRegistry.toStored(docs(<String>['video_covers', 'v1.jpg'])),
+          ),
           subtitleSource: Value(docs(<String>['video_subtitles', 'ep01.ass'])),
         ),
       );
@@ -109,22 +129,27 @@ void main() {
         VideoBooksCompanion.insert(
           bookUid: 'video/V2',
           title: 'V2',
-          videoPath: p.join('E:', 'anime', 'V2.mkv'),
+          videoPath: rootRegistry.toStored(p.join('E:', 'anime', 'V2.mkv')),
           subtitleSource: const Value('off:'),
         ),
       );
       // F5b：副字幕源在 video_playback_settings（v183 由 video_books 并入）。V1 是数据根内
-      // 外挂副本，V2 是 embedded: 哨兵。
-      await db.customStatement(
-        'INSERT INTO video_playback_settings '
-        '(video_uid, secondary_subtitle, secondary_subtitle_at, updated_at) '
-        'VALUES (?, ?, 7, 1), (?, ?, 0, 1)',
-        <Object?>[
-          'video/V1',
-          docs(<String>['video_subtitles', 'ep01.sub.ass']),
-          'video/V2',
-          'embedded:2',
-        ],
+      // 外挂副本，V2 是 embedded: 哨兵。经类型化写口写（列转换器落库内形态，同生产）。
+      await db.patchVideoPlaybackSettings(
+        'video/V1',
+        VideoPlaybackSettingsCompanion(
+          secondarySubtitle: Value<String?>(
+            docs(<String>['video_subtitles', 'ep01.sub.ass']),
+          ),
+          secondarySubtitleAt: const Value<int>(7),
+        ),
+      );
+      await db.patchVideoPlaybackSettings(
+        'video/V2',
+        const VideoPlaybackSettingsCompanion(
+          secondarySubtitle: Value<String?>('embedded:2'),
+          secondarySubtitleAt: Value<int>(0),
+        ),
       );
       // v106 AniDB 文件身份：一条数据根内（下载副本）、一条用户原位外部文件。
       await db.upsertAnidbFileIdentity(
@@ -135,7 +160,9 @@ void main() {
           anidbAnimeId: const Value(2),
           anidbEpisodeId: const Value(3),
           filePath: Value(
-            docs(<String>['anime_downloads', 'content', 'ep.mkv']),
+            rootRegistry.toStored(
+              docs(<String>['anime_downloads', 'content', 'ep.mkv']),
+            ),
           ),
           resolvedAt: const Value(1),
           updatedAt: const Value(1),
@@ -145,7 +172,9 @@ void main() {
         AnidbFileIdentitiesCompanion(
           ed2k: const Value('ffffffffffffffffffffffffffffffff'),
           fileSize: const Value(2),
-          filePath: Value(p.join('E:', 'anime', 'V2.mkv')),
+          filePath: Value(
+            rootRegistry.toStored(p.join('E:', 'anime', 'V2.mkv')),
+          ),
           resolvedAt: const Value(1),
           updatedAt: const Value(1),
         ),
@@ -166,8 +195,10 @@ void main() {
           kind: 'extra',
           sourceKind: 'local',
           title: 'Local extra',
-          thumbnailPath: Value<String?>(
-            docs(<String>['video_covers', 'v1.jpg']),
+          thumbnailPath: Value<StoredPath?>(
+            rootRegistry.toStoredNullable(
+              docs(<String>['video_covers', 'v1.jpg']),
+            ),
           ),
           updatedAt: 1,
         ),
@@ -254,27 +285,28 @@ void main() {
 
   /// 读回一份「路径快照」：所有被改写的字段的当前值，用来做等值断言与幂等断言。
   Future<Map<String, String?>> snapshot(String dbDir) async {
-    final FushiDatabase db = FushiDatabase.forTestingDirectory(dbDir);
+    final FushiDatabase db = FushiDatabase.forTestingDirectory(
+      dbDir,
+      hostContext: appPrefsTestHostContext(),
+    );
     try {
       final Map<String, String?> out = <String, String?>{};
       final GalgameRow g = (await db.getAllGalgames()).single;
-      out['galgames.coverPath'] = g.coverPath;
-      out['galgames.exePath'] = g.exePath;
+      out['galgames.coverPath'] = rootRegistry.resolveNullable(g.coverPath);
+      out['galgames.exePath'] = rootRegistry.resolveNullable(g.exePath);
       for (final VideoBookRow v in await db.allVideoBooks()) {
-        out['video.${v.bookUid}.cover'] = v.coverPath;
+        out['video.${v.bookUid}.cover'] = rootRegistry.resolveNullable(
+          v.coverPath,
+        );
         out['video.${v.bookUid}.sub'] = v.subtitleSource;
-        out['video.${v.bookUid}.path'] = v.videoPath;
+        out['video.${v.bookUid}.path'] = rootRegistry.resolveNullable(
+          v.videoPath,
+        );
       }
-      for (final QueryRow r
-          in await db
-              .customSelect(
-                'SELECT video_uid, secondary_subtitle, secondary_subtitle_at '
-                'FROM video_playback_settings',
-              )
-              .get()) {
-        final String uid = r.read<String>('video_uid');
-        out['video.$uid.sub2'] = r.read<String?>('secondary_subtitle');
-        out['video.$uid.sub2At'] = '${r.read<int>('secondary_subtitle_at')}';
+      for (final VideoPlaybackSettingsRow r
+          in await db.select(db.videoPlaybackSettings).get()) {
+        out['video.${r.videoUid}.sub2'] = r.secondarySubtitle;
+        out['video.${r.videoUid}.sub2At'] = '${r.secondarySubtitleAt}';
       }
       for (final MediaOpenHistoryRow m in await db.getAllMediaOpenHistory()) {
         final Map<String, dynamic> snap =
@@ -288,18 +320,21 @@ void main() {
           )
           .get();
       for (final QueryRow row in extras) {
-        out['extra.${row.read<String>('extra_key')}.thumbnail'] = row
-            .read<String?>('thumbnail_path');
+        out['extra.${row.read<String>('extra_key')}.thumbnail'] = _localPathOf(
+          row.read<String?>('thumbnail_path'),
+        );
       }
       final List<QueryRow> anidbFiles = await db
           .customSelect('SELECT ed2k, file_path FROM anidb_file_identities')
           .get();
       for (final QueryRow row in anidbFiles) {
-        out['anidb.${row.read<String>('ed2k')}.path'] = row.read<String?>(
-          'file_path',
+        out['anidb.${row.read<String>('ed2k')}.path'] = _localPathOf(
+          row.read<String?>('file_path'),
         );
       }
-      final Map<String, String> prefs = await db.getAllPrefs();
+      // 偏好低层读口与 profile_settings 快照都是库内形态（路径类键是逻辑路径文本），
+      // 断言本机路径经同一个读出换算（fixedPrefsCore）。
+      final PrefsCore prefs = db.fixedPrefsCore(await db.getAllPrefs());
       for (final String key in <String>[
         'galgame_library',
         'video_remote_subtitle',
@@ -309,15 +344,20 @@ void main() {
         'video_mpv_shader_dir',
         'src:reader_fushi:font_catalog',
       ]) {
-        out['pref.$key'] = prefs[key];
+        out['pref.$key'] = prefs.rawOf(key);
       }
       final List<QueryRow> rows = await db
           .customSelect(
             "SELECT key, value FROM profile_settings WHERE category = 'pref'",
           )
           .get();
+      final PrefsCore profileView = db.fixedPrefsCore(<String, String>{
+        for (final QueryRow r in rows)
+          r.read<String>('key'): r.read<String>('value'),
+      });
       for (final QueryRow r in rows) {
-        out['profile.${r.read<String>('key')}'] = r.read<String>('value');
+        final String key = r.read<String>('key');
+        out['profile.$key'] = profileView.rawOf(key);
       }
       return out;
     } finally {
@@ -458,6 +498,8 @@ void main() {
       ),
     );
     expect(prefWrites, equals(<String>[newDataRoot]));
+    // 模拟重启后宿主按新位置登记根。
+    registerTestStorageRoots(documents: newDocs.path, support: newSupport.path);
     expectRebasedOnto(await snapshot(newSupport.path), newDocs.path);
   });
 
@@ -466,6 +508,7 @@ void main() {
     // 先造一个 Profile 并快照当前（旧根）prefs —— 这正是用户迁移前的真实状态。
     final FushiDatabase pre = FushiDatabase.forTestingDirectory(
       oldSupport.path,
+      hostContext: appPrefsTestHostContext(),
     );
     late int profileId;
     try {
@@ -498,7 +541,12 @@ void main() {
         reason: 'download_save_root 是设备本地键，按设计不进 Profile 快照',
       );
       expect(
-        jsonDecode(snapshotted['video_remote_subtitle']!)['remote/1#ep0'],
+        jsonDecode(
+          pre.localPrefValue(
+            'video_remote_subtitle',
+            snapshotted['video_remote_subtitle']!,
+          ),
+        )['remote/1#ep0'],
         equals(docs(<String>['video_subtitles', 'ep01.ass'])),
         reason: '前提：快照里确实存着旧根绝对路径',
       );
@@ -522,8 +570,11 @@ void main() {
     );
 
     // 真正走一次 applyProfile（= 用户切 Profile），再看 live prefs 有没有被写回旧根。
+    // 先模拟重启后宿主按新位置登记根。
+    registerTestStorageRoots(documents: newDocs.path, support: newSupport.path);
     final FushiDatabase post = FushiDatabase.forTestingDirectory(
       newSupport.path,
+      hostContext: appPrefsTestHostContext(),
     );
     try {
       final ProfileRepository repo = ProfileRepository(
@@ -531,19 +582,19 @@ void main() {
         _FakeAnkiRepository(),
       );
       await repo.applyProfile(profileId);
-      final Map<String, String> prefs = await post.getAllPrefs();
+      final PrefsCore prefs = post.fixedPrefsCore(await post.getAllPrefs());
       expect(
-        prefs['download_save_root'],
+        prefs.rawOf('download_save_root'),
         equals(p.join(newDocs.path, 'anime_downloads', 'content')),
         reason: '设备本地键不进快照，切 Profile 后仍是迁移后的新值',
       );
       expect(
-        (jsonDecode(prefs['src:reader_fushi:font_catalog']!)
+        (jsonDecode(prefs.rawOf('src:reader_fushi:font_catalog')!)
             as Map<String, dynamic>)['fonts'][0]['path'],
         equals(p.join(newDocs.path, 'custom_fonts', 'a.ttf')),
       );
       expect(
-        jsonDecode(prefs['video_remote_subtitle']!)['remote/1#ep0'],
+        jsonDecode(prefs.rawOf('video_remote_subtitle')!)['remote/1#ep0'],
         equals(p.join(newDocs.path, 'video_subtitles', 'ep01.ass')),
         reason:
             'BUG-1174 ②：切 Profile 把 profile_settings 快照原样写回 preferences，'
@@ -551,7 +602,7 @@ void main() {
             '几天后用户切一次 Profile 才突然坏，极难归因',
       );
       expect(
-        jsonDecode(prefs['galgame_library']!).single['coverPath'],
+        jsonDecode(prefs.rawOf('galgame_library')!).single['coverPath'],
         equals(p.join(newDocs.path, 'game_covers', 'g1.jpg')),
       );
     } finally {
@@ -567,14 +618,21 @@ void main() {
       oldDocs.path,
       ...AppPaths.defaultDocumentsChildSegments,
     ]);
-    Future<void> runOnce() =>
-        const DataRootMigrator().rebaseDatabasePathsForTesting(
-          dbDirectory: oldSupport.path,
-          oldDocumentsRoot: oldDocs.path,
-          newDocumentsRoot: newDocs,
-          newSupportRoot: oldSupport.path,
-          documentsScopeEntries: AppPaths.fushiOwnedDocumentsEntries,
-        );
+    // 每遍都按「迁移前」的根表跑改写，跑完按新位置登记根（模拟重启）再快照。
+    Future<void> runOnce() async {
+      registerTestStorageRoots(
+        documents: oldDocs.path,
+        support: oldSupport.path,
+      );
+      await const DataRootMigrator().rebaseDatabasePathsForTesting(
+        dbDirectory: oldSupport.path,
+        oldDocumentsRoot: oldDocs.path,
+        newDocumentsRoot: newDocs,
+        newSupportRoot: oldSupport.path,
+        documentsScopeEntries: AppPaths.fushiOwnedDocumentsEntries,
+      );
+      registerTestStorageRoots(documents: newDocs, support: oldSupport.path);
+    }
 
     await runOnce();
     final Map<String, String?> first = await snapshot(oldSupport.path);
@@ -595,7 +653,9 @@ void main() {
     }
   });
 
-  test('v145：数据根内的曲目改写路径时路径键跟着改；音乐来源的 owner 与「不再登记」不受影响', () async {
+  test('v145：数据根内的曲目随根搬家、路径键不变；音乐来源的 owner 与「不再登记」不受影响', () async {
+    // 生产宿主开库前按当前根登记根注册表：数据根内的曲目落 `fushi-root://documents/…`。
+    registerTestStorageRoots(documents: oldDocs.path, support: oldSupport.path);
     final FushiDatabase db = FushiDatabase.forTestingDirectory(oldSupport.path);
     final int video = await db.insertMediaSource(
       MediaSourcesCompanion.insert(
@@ -621,7 +681,7 @@ void main() {
         tracks: <MusicTracksCompanion>[
           MusicTracksCompanion.insert(
             trackUid: 'cd1',
-            path: oldTrack,
+            path: rootRegistry.toStored(oldTrack),
             title: 'cd1',
             fileMtimeAt: 1,
             fileSize: 1,
@@ -633,6 +693,8 @@ void main() {
         credits: const <MusicTrackCreditsCompanion>[],
       ),
     );
+    final String keyBefore =
+        (await db.select(db.musicTracks).getSingle()).pathKey!;
     await db.close();
 
     final String newDocs = p.join(tmp.path, 'NewDocs');
@@ -643,6 +705,8 @@ void main() {
       newSupportRoot: oldSupport.path,
       documentsScopeEntries: AppPaths.fushiOwnedDocumentsEntries,
     );
+    // 重启后宿主按新位置登记根。
+    registerTestStorageRoots(documents: newDocs, support: oldSupport.path);
 
     final FushiDatabase post = FushiDatabase.forTestingDirectory(
       oldSupport.path,
@@ -651,8 +715,10 @@ void main() {
       final MusicTrackRow t =
           (await post.select(post.musicTracks).get()).single;
       final String newTrack = p.join(newDocs, 'audio_cd', 'Disc', '01.flac');
-      expect(t.path, newTrack);
-      expect(t.pathKey, musicTrackPathKey(newTrack));
+      expect(rootRegistry.tryResolve(t.path), newTrack);
+      // 比较键按逻辑路径算（BUG-5806）：根搬了家，键与搬家前同一个。
+      expect(t.pathKey, musicTrackStoredPathKey(t.path));
+      expect(t.pathKey, keyBefore);
       expect((await post.getMediaSourceById(auto))!.autoOwnerSourceId, video);
       expect(await post.musicAutoSourceDismissalsOf(video), <String>[
         'E:/Anime/Other',
@@ -667,6 +733,7 @@ void main() {
       oldRoot: '/home/u/Documents',
       newRoot: '/home/u/Documents/Hibiki/data',
       scopeTopLevelNames: AppPaths.fushiOwnedDocumentsEntries,
+      storedRoot: StorageRootId.documents,
     );
     expect(
       rebaser.rebase('/home/u/Documents/audiobooks/a.mp3'),
@@ -704,6 +771,7 @@ void main() {
       oldRoot: '/old/documents',
       newRoot: '/new/documents',
       scopeTopLevelNames: null,
+      storedRoot: StorageRootId.documents,
     );
     expect(
       rebaser.rebase('/old/documents/anything/deep/x'),
@@ -713,7 +781,8 @@ void main() {
   });
 
   test('④ 改写中途失败：整段回滚，不留半改状态', () async {
-    await seed(oldSupport.path);
+    // 空根表：值全是 `fushi-ext:`，改写真的会逐值改，回滚才有东西可验。
+    await seed(oldSupport.path, registerRoots: false);
     final Map<String, String?> before = await snapshot(oldSupport.path);
     DataRootMigrator.debugFailMidRebase = true;
     try {
@@ -738,82 +807,8 @@ void main() {
           '会留下「一半指新根、一半指旧根」的库，而外层回滚只搬文件、救不了半改的 DB',
     );
   });
-
-  test('video_remote_subtitle_files：按集的本机字幕档列表随数据根改写，外部路径不动', () {
-    final DocumentsPathRebaser rebaser = DocumentsPathRebaser(
-      oldRoot: '/home/u/Documents',
-      newRoot: '/home/u/Documents/Hibiki/data',
-      scopeTopLevelNames: AppPaths.fushiOwnedDocumentsEntries,
-    );
-    final String raw = jsonEncode(<String, List<String>>{
-      'remote/1#ep0': <String>[
-        '/home/u/Documents/video_subtitles/a.srt',
-        '/mnt/ext/subs/b.ass',
-      ],
-      'remote/1#ep1': <String>['/home/u/Documents/video_subtitles/c.vtt'],
-    });
-    final String once = rebaseMigratedPrefValue(
-      'video_remote_subtitle_files',
-      raw,
-      documents: rebaser,
-      newSupportRoot: '/support',
-    );
-    expect(
-      jsonDecode(once),
-      equals(<String, dynamic>{
-        'remote/1#ep0': <dynamic>[
-          '/home/u/Documents/Hibiki/data/video_subtitles/a.srt',
-          '/mnt/ext/subs/b.ass',
-        ],
-        'remote/1#ep1': <dynamic>[
-          '/home/u/Documents/Hibiki/data/video_subtitles/c.vtt',
-        ],
-      }),
-    );
-    // 新根落在旧根内部：再跑一次是 no-op。
-    expect(
-      rebaseMigratedPrefValue(
-        'video_remote_subtitle_files',
-        once,
-        documents: rebaser,
-        newSupportRoot: '/support',
-      ),
-      equals(once),
-    );
-    // 坏值原样返回，不中断迁移。
-    expect(
-      rebaseMigratedPrefValue(
-        'video_remote_subtitle_files',
-        'not json',
-        documents: rebaser,
-        newSupportRoot: '/support',
-      ),
-      equals('not json'),
-    );
-  });
-
-  test('rebaseMigratedPrefValue 不动未登记的 key（profile_settings 里躺着全部 pref）', () {
-    final DocumentsPathRebaser rebaser = DocumentsPathRebaser(
-      oldRoot: '/home/u/Documents',
-      newRoot: '/home/u/Documents/Hibiki/data',
-      scopeTopLevelNames: AppPaths.fushiOwnedDocumentsEntries,
-    );
-    for (final String key in <String>[
-      'theme_mode',
-      'video_mpv_shader_dir',
-      'manga_external_mokuro_path',
-    ]) {
-      expect(
-        rebaseMigratedPrefValue(
-          key,
-          '/home/u/Documents/audiobooks/looks_like_a_path',
-          documents: rebaser,
-          newSupportRoot: '/support',
-        ),
-        equals('/home/u/Documents/audiobooks/looks_like_a_path'),
-        reason: key,
-      );
-    }
-    expect(pathRebasePrefFor('theme_mode'), isNull);
-  });
 }
+
+/// 裸 SQL 读到的整值路径列是库内文本（逻辑路径）；换成本机路径再断言。
+String? _localPathOf(String? stored) =>
+    stored == null ? null : rootRegistry.resolve(StoredPath.parse(stored));

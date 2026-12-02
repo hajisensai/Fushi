@@ -41,7 +41,7 @@ Future<void> _insertBook(
         uid: Value<String>('u-$key'),
         title: 'T $key',
         epubPath: 'manga.json',
-        extractDir: '/m/$key',
+        extractDir: StoredPath.external('/m/$key'),
         chapterCount: 10,
         chaptersJson: '[]',
         importedAt: 1,

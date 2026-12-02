@@ -241,7 +241,7 @@ Future<EpubBookRow> _insertBook(
       bookKey: bookKey,
       title: title,
       epubPath: 'book.epub',
-      extractDir: extractDir,
+      extractDir: rootRegistry.toStored(extractDir),
       chapterCount: 1,
       chaptersJson: '[]',
       importedAt: DateTime.now().millisecondsSinceEpoch,
@@ -385,7 +385,12 @@ void main() {
     // 身份取远端资产名去扩展名，不含临时文件的时间戳（否则每次下载漂成新书）。
     expect(rows.single.bookKey, sanitizeTtuFilename('ワンピース 01'));
     expect(
-      File(p.join(rows.single.extractDir, kMangaPackageMarker)).existsSync(),
+      File(
+        p.join(
+          rootRegistry.localPathOrEmpty(rows.single.extractDir),
+          kMangaPackageMarker,
+        ),
+      ).existsSync(),
       isTrue,
       reason: '页图与 manga.json 必须真的落盘',
     );

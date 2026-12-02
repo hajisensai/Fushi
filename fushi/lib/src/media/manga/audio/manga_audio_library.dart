@@ -84,7 +84,7 @@ Future<void> registerMangaAudio(
   await repo.replaceAlignment(
     bookKey: bookKey,
     format: kMangaAlignmentFormat,
-    path: manifestFile.absolute.path,
+    path: rootRegistry.toStored(manifestFile.absolute.path),
   );
   await repo.replaceAudio(
     bookKey: bookKey,
@@ -187,7 +187,9 @@ Future<MangaAudioRegistration?> loadMangaAudio(
 ) async {
   final AudiobookRow? row = await db.getAudiobookByBookKey(bookKey);
   if (row == null || row.alignmentFormat != kMangaAlignmentFormat) return null;
-  final File manifestFile = File(row.alignmentPath);
+  final File manifestFile = File(
+    rootRegistry.localPathOrEmpty(row.alignmentPath),
+  );
   final MangaRenderManifest? manifest = await MangaRenderManifest.load(
     manifestFile,
   );
@@ -274,7 +276,9 @@ Future<MangaAudioManifestCheck> checkMangaAudioManifest(
   int? volumePages;
   final EpubBookRow? row = await db.getEpubBook(bookKey);
   if (row != null) {
-    final File mangaJson = File(p.join(row.extractDir, row.epubPath));
+    final File mangaJson = File(
+      p.join(rootRegistry.localPathOrEmpty(row.extractDir), row.epubPath),
+    );
     if (await mangaJson.exists()) {
       MokuroPayload? payload;
       try {
@@ -335,7 +339,7 @@ Future<MangaAudioImportResult> importMangaAudioManifest(
 
 /// [row] 是不是一份真的登记（`ensureAudiobookRow` 建出的空行不算）。
 bool audiobookRowHasRegistration(AudiobookRow row) =>
-    row.alignmentPath.isNotEmpty ||
+    rootRegistry.localPathOrEmpty(row.alignmentPath).isNotEmpty ||
     row.audioRoot != null ||
     (row.audioPathsJson != null && row.audioPathsJson != '[]');
 
@@ -350,8 +354,9 @@ Future<String?> audiobookRegistrationRevision(
   final List<AudioCueRow> cues = await db.getCuesForBook(bookKey);
   final String canonical = jsonEncode(<Object?>[
     row.alignmentFormat,
-    row.alignmentPath,
-    row.audioRoot,
+    // 指纹取库内文本：与本机挂载位置无关，数据根迁移前后不变。
+    row.alignmentPath?.encode(),
+    row.audioRoot?.encode(),
     row.audioPathsJson,
     for (final AudioCueRow c in cues)
       <Object?>[
@@ -381,10 +386,10 @@ Future<Map<String, Object?>> captureAudiobookRegistration(
   }
   return <String, Object?>{
     'exists': true,
-    'audioRoot': row.audioRoot,
+    'audioRoot': rootRegistry.tryResolveNullable(row.audioRoot),
     'audioPathsJson': row.audioPathsJson,
     'alignmentFormat': row.alignmentFormat,
-    'alignmentPath': row.alignmentPath,
+    'alignmentPath': rootRegistry.tryResolveNullable(row.alignmentPath),
     'cues': <Map<String, Object?>>[
       for (final AudioCueRow c in await db.getCuesForBook(bookKey))
         <String, Object?>{
@@ -435,10 +440,14 @@ Future<void> restoreAudiobookRegistration(
       await db.patchAudiobook(
         bookKey,
         AudiobooksCompanion(
-          audioRoot: Value<String?>(snapshot['audioRoot'] as String?),
+          audioRoot: Value<StoredPath?>(
+            rootRegistry.toStoredNullable(snapshot['audioRoot'] as String?),
+          ),
           audioPathsJson: Value<String?>(snapshot['audioPathsJson'] as String?),
           alignmentFormat: Value<String>('${snapshot['alignmentFormat']}'),
-          alignmentPath: Value<String>('${snapshot['alignmentPath']}'),
+          alignmentPath: Value<StoredPath?>(
+            rootRegistry.toStoredNullable(snapshot['alignmentPath'] as String?),
+          ),
         ),
       );
       await db.replaceCuesForBook(bookKey, cues);

@@ -50,9 +50,17 @@ mixin _FushiDbLibrary on _$FushiDatabase, _FushiDbTagsSync, _FushiDbMediaLinks {
   // TODO-817：网络/本地来源库 CRUD。configJson 绝不裸存明文密码（本地恒 NULL，
   // 网络只存凭据引用键，密码本体 M3 才落）。
 
-  /// 插入一条来源，返回自增 id。
-  Future<int> insertMediaSource(MediaSourcesCompanion source) =>
-      into(mediaSources).insert(source);
+  /// 插入一条来源，返回自增 id。返回时根注册表已登记这条来源（本地来源的根），紧接着
+  /// 写进来的来源下的路径就是 `fushi-src://<id>/…`；库里此前判给别处、本机上落在它根下的
+  /// 值同一事务里改判到它名下（[adoptStoredPathsIntoSource]）。
+  Future<int> insertMediaSource(MediaSourcesCompanion source) => transaction(
+    () async {
+      final int id = await into(mediaSources).insert(source);
+      await adoptStoredPathsIntoSource(this as FushiDatabase, id);
+      await (this as FushiDatabase)._noteDefinedRootsChanged(bumpVersion: true);
+      return id;
+    },
+  );
 
   /// 全部来源，按 sortOrder 升序、id 升序（列表稳定排序）。
   Future<List<MediaSourceRow>> getAllMediaSources() =>
@@ -142,6 +150,10 @@ mixin _FushiDbLibrary on _$FushiDatabase, _FushiDbTagsSync, _FushiDbMediaLinks {
   /// 删除来源：依赖 FK onDelete:setNull，归属本来源的 video_books / epub_books
   /// 自动把 source_id 归 NULL（条目保留，不连坐删）。返回删除行数。
   ///
+  /// 保留下来的条目（以及别的来源下、因同根取 id 小者而写成本来源形态的行）里的
+  /// `fushi-src://<id>/…` 在同一事务里按去掉本来源后的根重新判根
+  /// （[rehomeStoredPathsOfSource]），删完照样解析得到原处的文件。
+  ///
   /// BUG-2755：视频下载的订阅与未整理完的任务也经 FK 指向来源。
   /// - [migrateVideoDownloadsTo] 非 null：同一事务里把订阅与未整理完任务改写到
   ///   该来源（必须是另一个视频来源，否则抛 [ArgumentError]，什么都不删）；
@@ -229,7 +241,14 @@ mixin _FushiDbLibrary on _$FushiDatabase, _FushiDbTagsSync, _FushiDbMediaLinks {
         VideoBooksCompanion(videoGroupingMode: Value(source.videoGroupingMode)),
       );
     }
-    return (delete(mediaSources)..where((t) => t.id.equals(id))).go();
+    if (source != null) {
+      await rehomeStoredPathsOfSource(this as FushiDatabase, source);
+    }
+    final int deleted = await (delete(
+      mediaSources,
+    )..where((t) => t.id.equals(id))).go();
+    await (this as FushiDatabase)._noteDefinedRootsChanged(bumpVersion: true);
+    return deleted;
   });
 
   /// 回写一次扫描结果（媒体数 / 时间 / 失败原因）。
@@ -1168,7 +1187,7 @@ mixin _FushiDbLibrary on _$FushiDatabase, _FushiDbTagsSync, _FushiDbMediaLinks {
   /// 与 [updateMediaCollectionCover] 是两回事：那个记「借哪个成员的封面」，这个记
   /// 合集自己那张图的绝对路径。null = 清掉、回落成员借用链。
   /// **只写 media_collections 一行**——不碰任何 [VideoBooks] 成员（BUG-1211）。
-  Future<void> updateMediaCollectionCoverPath(int id, String? coverPath) =>
+  Future<void> updateMediaCollectionCoverPath(int id, StoredPath? coverPath) =>
       (update(mediaCollections)..where((t) => t.id.equals(id))).write(
         MediaCollectionsCompanion(coverPath: Value(coverPath)),
       );

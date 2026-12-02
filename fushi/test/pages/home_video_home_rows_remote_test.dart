@@ -134,7 +134,7 @@ void main() {
       VideoBooksCompanion(
         bookUid: const Value('video/local-ep1'),
         title: const Value('Local Ep1'),
-        videoPath: const Value('/abs/ep1.mp4'),
+        videoPath: Value(rootRegistry.toStored('/abs/ep1.mp4')),
       ),
     );
     await seedVideoProgress(
@@ -300,7 +300,7 @@ void main() {
       VideoBooksCompanion(
         bookUid: const Value('video/local-new'),
         title: const Value('Local New'),
-        videoPath: const Value('/abs/local-new.mp4'),
+        videoPath: Value(rootRegistry.toStored('/abs/local-new.mp4')),
         importedAt: Value(nowMs - 1000),
       ),
     );
@@ -337,7 +337,7 @@ void main() {
       VideoBooksCompanion(
         bookUid: const Value('video/local-new'),
         title: const Value('Local New'),
-        videoPath: const Value('/abs/local-new.mp4'),
+        videoPath: Value(rootRegistry.toStored('/abs/local-new.mp4')),
         importedAt: Value(nowMs - 1000),
       ),
     );
@@ -367,7 +367,7 @@ void main() {
       VideoBooksCompanion(
         bookUid: const Value('video/local-new'),
         title: const Value('Local New'),
-        videoPath: const Value('/abs/local-new.mp4'),
+        videoPath: Value(rootRegistry.toStored('/abs/local-new.mp4')),
         importedAt: Value(nowMs - 1000),
       ),
     );

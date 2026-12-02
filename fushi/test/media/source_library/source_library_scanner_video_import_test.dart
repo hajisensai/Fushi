@@ -163,7 +163,7 @@ void main() {
       final List<VideoBookRow> rows = await VideoBookRepository(db).listAll();
       expect(rows, hasLength(3));
       expect(
-        rows.map((VideoBookRow r) => r.coverPath),
+        rows.map((VideoBookRow r) => rootRegistry.resolveNullable(r.coverPath)),
         everyElement(isNull),
         reason: '留空封面 = 交给补齐产线的信号',
       );
@@ -202,7 +202,12 @@ void main() {
       expect(summary.importedMediaCount, 2, reason: '坏文件只作废自己，好文件必须入库');
       final List<VideoBookRow> rows = await VideoBookRepository(db).listAll();
       expect(
-        rows.map((VideoBookRow r) => p.basename(r.videoPath)).toSet(),
+        rows
+            .map(
+              (VideoBookRow r) =>
+                  p.basename(rootRegistry.localPathOrEmpty(r.videoPath)),
+            )
+            .toSet(),
         <String>{'good1.mkv', 'good2.mkv'},
       );
 

@@ -231,8 +231,13 @@ Future<SrtBookReimportOutcome> reimportSrtBook({
       report(0.8, messages.saving);
       await db.transaction(() async {
         await repo.saveCues(uid: uid, cues: cues);
+        // 只改字幕路径列（[SrtBookRepository.patchByUid]）：整行覆盖会把读出的本机路径
+        // 再写回其余路径列，本机解析不了的值（空串）就被抹掉。
+        await repo.patchByUid(
+          uid,
+          srtPath: rootRegistry.toStored(persistedSrt),
+        );
         book.srtPath = persistedSrt;
-        await repo.save(book);
         if (binding != null) {
           await bindings.save(
             binding.copyWith(

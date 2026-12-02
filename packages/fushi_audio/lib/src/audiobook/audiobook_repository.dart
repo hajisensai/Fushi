@@ -272,7 +272,7 @@ class AudiobookRepository {
       bookKey,
       AudiobooksCompanion(
         audioPathsJson: Value(jsonEncode(audioPaths)),
-        audioRoot: const Value<String?>(null),
+        audioRoot: const Value<StoredPath?>(null),
       ),
     );
     // 同一身份的配对行登记的是同一批音频（互联导出两行都读）：一起换成这一组，与
@@ -282,7 +282,7 @@ class AudiobookRepository {
     )..where((t) => t.audiobookId.equals(audiobookIdForBook(bookKey)))).write(
       SrtBooksCompanion(
         audioPathsJson: Value<String?>(jsonEncode(audioPaths)),
-        audioRoot: const Value<String?>(null),
+        audioRoot: const Value<StoredPath?>(null),
       ),
     );
     if (resetPosition) {
@@ -343,18 +343,19 @@ class AudiobookRepository {
     );
   });
 
-  /// 换对齐字幕（唯一写 alignment 两列的入口）。
+  /// 换对齐字幕（唯一写 alignment 两列的入口）。[path] 是逻辑路径：调用方在自己的边界
+  /// 把本机路径换成 [StoredPath]（`rootRegistry.toStored`），仓库不收字符串路径。
   Future<void> replaceAlignment({
     required String bookKey,
     required String format,
-    required String path,
+    required StoredPath path,
   }) async {
     await ensureAudiobook(bookKey);
     await _db.patchAudiobook(
       bookKey,
       AudiobooksCompanion(
         alignmentFormat: Value(format),
-        alignmentPath: Value(path),
+        alignmentPath: Value<StoredPath?>(path),
       ),
     );
   }
@@ -475,8 +476,9 @@ class AudiobookRepository {
       await AudiobookStorage.audiobooksRootDir(),
     );
     for (final String? audioRoot in <String?>[
-      audiobookRow?.audioRoot,
-      for (final SrtBookRow srt in srtRows) srt.audioRoot,
+      rootRegistry.tryResolveNullable(audiobookRow?.audioRoot),
+      for (final SrtBookRow srt in srtRows)
+        rootRegistry.tryResolveNullable(srt.audioRoot),
     ]) {
       // 只删持久根**里面**的目录：用户「引用导入」的外部目录绝不递归删（TODO-935 ①A），
       // 持久根本身也不删。
@@ -618,12 +620,12 @@ class AudiobookRepository {
     final ab = Audiobook();
     ab.id = r.id;
     ab.bookKey = r.bookKey;
-    ab.audioRoot = r.audioRoot;
+    ab.audioRoot = rootRegistry.tryResolveNullable(r.audioRoot);
     ab.audioPaths = r.audioPathsJson != null
         ? (jsonDecode(r.audioPathsJson!) as List).cast<String>()
         : null;
     ab.alignmentFormat = r.alignmentFormat;
-    ab.alignmentPath = r.alignmentPath;
+    ab.alignmentPath = rootRegistry.tryResolveNullable(r.alignmentPath) ?? '';
     ab.healthKindRaw = r.healthKindRaw;
     ab.matchRatePct = r.matchRatePct;
     ab.healthMeasuredAt = r.healthMeasuredAt;

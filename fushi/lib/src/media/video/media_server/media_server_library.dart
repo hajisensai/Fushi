@@ -116,7 +116,9 @@ typedef MediaServerLibraryWork = ({String serverId, String workId});
 
 /// [row] 若是媒体服务器入库行，返回它所属的作品；否则 null。纯函数，不读库。
 MediaServerLibraryWork? mediaServerWorkOfRow(VideoBookRow row) {
-  if (!isMediaServerVideoPath(row.videoPath)) return null;
+  if (!isMediaServerVideoPath(rootRegistry.tryResolveNullable(row.videoPath))) {
+    return null;
+  }
   final MediaServerBookSpec? spec = MediaServerBookSpec.tryParse(
     row.streamSpecJson,
   );
@@ -127,7 +129,9 @@ MediaServerLibraryWork? mediaServerWorkOfRow(VideoBookRow row) {
 /// [row] 若是媒体服务器入库行，返回它那一集的条目键（[mediaServerItemKey]）；否则
 /// null。首页「继续」区与侧栏首页速览据此让已入库的服务器条目让位给本地卡。
 String? localMediaServerItemKeyOfVideo(VideoBookRow row) {
-  if (!isMediaServerVideoPath(row.videoPath)) return null;
+  if (!isMediaServerVideoPath(rootRegistry.tryResolveNullable(row.videoPath))) {
+    return null;
+  }
   final MediaServerBookSpec? spec = MediaServerBookSpec.tryParse(
     row.streamSpecJson,
   );
@@ -232,8 +236,10 @@ class MediaServerVideoLibrary {
           VideoBooksCompanion(
             bookUid: Value<String>(info.id),
             title: Value<String>(info.title),
-            videoPath: Value<String>(
-              mediaServerVideoPath(itemId: info.id, label: info.title),
+            videoPath: Value<StoredPath?>(
+              rootRegistry.toStored(
+                mediaServerVideoPath(itemId: info.id, label: info.title),
+              ),
             ),
             streamSpecJson: Value<String?>(
               MediaServerBookSpec(
@@ -288,7 +294,11 @@ class MediaServerVideoLibrary {
     final Set<({String serverId, String workId})> works =
         <({String serverId, String workId})>{};
     for (final VideoBookRow row in await database.allVideoBooks()) {
-      if (!isMediaServerVideoPath(row.videoPath)) continue;
+      if (!isMediaServerVideoPath(
+        rootRegistry.tryResolveNullable(row.videoPath),
+      )) {
+        continue;
+      }
       final MediaServerBookSpec? spec = MediaServerBookSpec.tryParse(
         row.streamSpecJson,
       );
@@ -421,7 +431,7 @@ class MediaServerVideoLibrary {
           return false;
         }
         for (final String uid in bookUids) {
-          await repository.updateCover(uid, workCover);
+          await repository.updateCover(uid, rootRegistry.toStored(workCover));
         }
         if (collectionName == null) return true;
         final MediaCollectionRow? collection = await database
@@ -438,7 +448,10 @@ class MediaServerVideoLibrary {
             source: File(workCover),
             destPath: path,
           );
-          await repository.updateMediaCollectionCoverPath(collection.id, path);
+          await repository.updateMediaCollectionCoverPath(
+            collection.id,
+            rootRegistry.toStoredNullable(path),
+          );
         }
         return true;
       });
@@ -524,7 +537,10 @@ buildMediaServerLaunch({
       final VideoBookRow? member = item.entryKey == row.bookUid
           ? row
           : await repository.getByBookUid(item.entryKey);
-      if (member == null || !isMediaServerVideoPath(member.videoPath)) {
+      if (member == null ||
+          !isMediaServerVideoPath(
+            rootRegistry.tryResolveNullable(member.videoPath),
+          )) {
         continue;
       }
       final MediaServerBookSpec? memberSpec = MediaServerBookSpec.tryParse(
@@ -581,7 +597,9 @@ Future<RemoteAnimeEpisode?> mediaServerTrackingEpisodeOf({
   required VideoBookRow row,
   required Future<List<MediaServerConfig>> Function() loadConfigs,
 }) async {
-  if (!isMediaServerVideoPath(row.videoPath)) return null;
+  if (!isMediaServerVideoPath(rootRegistry.tryResolveNullable(row.videoPath))) {
+    return null;
+  }
   final MediaServerBookSpec? spec = MediaServerBookSpec.tryParse(
     row.streamSpecJson,
   );

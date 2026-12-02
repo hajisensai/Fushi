@@ -24,7 +24,7 @@ VideoBookRow _row({required String videoPath, String? streamSpecJson}) =>
     VideoBookRow(
       bookUid: 'video/stream/abc',
       title: 'stream',
-      videoPath: videoPath,
+      videoPath: rootRegistry.toStored(videoPath),
       lastPositionMs: 0,
       currentEpisode: 0,
       streamSpecJson: streamSpecJson,

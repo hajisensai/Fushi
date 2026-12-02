@@ -179,7 +179,7 @@ class _Rig {
           bookKey: key,
           title: title,
           epubPath: '/tmp/$key.epub',
-          extractDir: '/tmp/$key',
+          extractDir: rootRegistry.toStored('/tmp/$key'),
           chapterCount: 1,
           chaptersJson: '[{"title":"c1","characters":1000}]',
           importedAt: 1,

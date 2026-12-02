@@ -867,7 +867,7 @@ void main() {
           bookKey: 'vol',
           title: 'Volume 1',
           epubPath: p.join(tmp.path, 'vol.cbz'),
-          extractDir: extract.path,
+          extractDir: rootRegistry.toStored(extract.path),
           chapterCount: 1,
           chaptersJson: '[]',
           importedAt: 1000,

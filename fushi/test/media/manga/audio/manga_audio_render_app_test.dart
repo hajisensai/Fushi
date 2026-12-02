@@ -41,7 +41,7 @@ Future<String> _insertBook(
       bookKey: bookKey,
       title: bookKey,
       epubPath: 'manga.json',
-      extractDir: '/x/$bookKey',
+      extractDir: rootRegistry.toStored('/x/$bookKey'),
       chapterCount: 1,
       chaptersJson: '[]',
       importedAt: 1000,
@@ -599,7 +599,10 @@ void main() {
       isTrue,
     );
     final AudiobookRow? registered = await db.getAudiobookByBookKey(bookKey);
-    expect(registered!.alignmentPath, dramaFile.absolute.path);
+    expect(
+      rootRegistry.resolveNullable(registered!.alignmentPath),
+      dramaFile.absolute.path,
+    );
     expect((await repo.registrationForBook(bookKey))!.audioPaths, dramaPaths);
     expect(session.stopped, isEmpty);
     expect(

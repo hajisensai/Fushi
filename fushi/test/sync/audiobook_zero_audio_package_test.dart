@@ -62,19 +62,19 @@ Future<void> _seedHealthyBook(FushiDatabase db, Directory root) async {
   await db.upsertAudiobook(
     AudiobooksCompanion.insert(
       bookKey: 'ttu-99',
-      audioRoot: Value(root.path),
+      audioRoot: Value(rootRegistry.toStored(root.path)),
       audioPathsJson: Value(jsonEncode(<String>[track.path])),
       alignmentFormat: 'srt',
-      alignmentPath: alignment.path,
+      alignmentPath: rootRegistry.toStored(alignment.path),
     ),
   );
   await db.upsertSrtBook(
     SrtBooksCompanion.insert(
       uid: 'srtbook_epub_ttu-99',
       title: 'Healthy',
-      audioRoot: Value(root.path),
+      audioRoot: Value(rootRegistry.toStored(root.path)),
       audioPathsJson: Value(jsonEncode(<String>[track.path])),
-      srtPath: alignment.path,
+      srtPath: rootRegistry.toStored(alignment.path),
       importedAt: 9,
       bookKey: const Value('ttu-99'),
     ),
@@ -109,18 +109,18 @@ Future<void> _seedFolderModeBookWithoutAudio(
   await db.upsertAudiobook(
     AudiobooksCompanion.insert(
       bookKey: 'ttu-88',
-      audioRoot: Value(audioRoot.path),
+      audioRoot: Value(rootRegistry.toStored(audioRoot.path)),
       alignmentFormat: 'srt',
-      alignmentPath: alignment.path,
+      alignmentPath: rootRegistry.toStored(alignment.path),
     ),
   );
   await db.upsertSrtBook(
     SrtBooksCompanion.insert(
       uid: 'srtbook_epub_ttu-88',
       title: 'Folder mode',
-      audioRoot: Value(audioRoot.path),
-      srtPath: alignment.path,
-      coverPath: Value(cover.path),
+      audioRoot: Value(rootRegistry.toStored(audioRoot.path)),
+      srtPath: rootRegistry.toStored(alignment.path),
+      coverPath: Value(rootRegistry.toStored(cover.path)),
       importedAt: 8,
       bookKey: const Value('ttu-88'),
     ),
@@ -221,7 +221,7 @@ void main() {
         SrtBooksCompanion.insert(
           uid: 'srt-text-only',
           title: 'Subtitles only',
-          srtPath: subs.path,
+          srtPath: rootRegistry.toStored(subs.path),
           importedAt: 9,
           bookKey: const Value(''),
         ),
@@ -263,8 +263,8 @@ void main() {
         SrtBooksCompanion.insert(
           uid: 'srt-lost-audio',
           title: 'Lost audio',
-          audioRoot: Value(dir.path), // 声明了，但目录里没有任何音频文件
-          srtPath: subs.path,
+          audioRoot: Value(rootRegistry.toStored(dir.path)), // 声明了，但目录里没有任何音频文件
+          srtPath: rootRegistry.toStored(subs.path),
           importedAt: 9,
           bookKey: const Value(''),
         ),

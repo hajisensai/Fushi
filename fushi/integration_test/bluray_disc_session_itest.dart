@@ -59,7 +59,7 @@ void main() {
         VideoBooksCompanion(
           bookUid: Value(uid),
           title: const Value('BD session integration fixture'),
-          videoPath: Value(entryPath),
+          videoPath: Value(rootRegistry.toStored(entryPath)),
         ),
       );
 

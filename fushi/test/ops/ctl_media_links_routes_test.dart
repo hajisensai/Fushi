@@ -38,7 +38,7 @@ void main() {
       VideoBooksCompanion.insert(
         bookUid: 'video/anime',
         title: 'アニメ',
-        videoPath: '/v/anime.mkv',
+        videoPath: rootRegistry.toStored('/v/anime.mkv'),
       ),
     );
   });
@@ -242,7 +242,7 @@ void main() {
         .insert(
           MusicTracksCompanion.insert(
             trackUid: 't1',
-            path: '/m/t1.flac',
+            path: rootRegistry.toStored('/m/t1.flac'),
             title: 'Sea, Sky, Lake',
             albumUid: const Value<String?>('a1'),
             fileMtimeAt: 1,

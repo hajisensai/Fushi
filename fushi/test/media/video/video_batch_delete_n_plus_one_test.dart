@@ -109,7 +109,7 @@ Future<void> _seedVideo(
     VideoBooksCompanion.insert(
       bookUid: bookUid,
       title: title,
-      videoPath: videoPath ?? 'D:/Videos/$bookUid.mkv',
+      videoPath: rootRegistry.toStored(videoPath ?? 'D:/Videos/$bookUid.mkv'),
     ),
   );
   await db.upsertStudySegment(

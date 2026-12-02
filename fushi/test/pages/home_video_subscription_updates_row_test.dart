@@ -131,7 +131,9 @@ void main() {
         VideoBooksCompanion(
           bookUid: Value<String>('video/ep$ep'),
           title: Value<String>('Ep$ep'),
-          videoPath: Value<String>('/abs/ep$ep.mp4'),
+          videoPath: Value<StoredPath?>(
+            rootRegistry.toStored('/abs/ep$ep.mp4'),
+          ),
           importedAt: Value<int?>(nowMs - (4 - ep) * 1000),
         ),
       );

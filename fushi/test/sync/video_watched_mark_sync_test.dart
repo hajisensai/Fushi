@@ -70,7 +70,7 @@ void main() {
       VideoBooksCompanion.insert(
         bookUid: _uid,
         title: 'EP1',
-        videoPath: file.path,
+        videoPath: rootRegistry.toStored(file.path),
       ),
     );
     await seedVideoProgress(
@@ -83,7 +83,7 @@ void main() {
       VideoBooksCompanion.insert(
         bookUid: _uid,
         title: 'EP1',
-        videoPath: '/tmp/ep1.mp4',
+        videoPath: rootRegistry.toStored('/tmp/ep1.mp4'),
       ),
     );
     await seedVideoProgress(

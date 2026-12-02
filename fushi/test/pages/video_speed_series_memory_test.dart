@@ -119,7 +119,7 @@ void main() {
             VideoBooksCompanion(
               bookUid: Value<String>(uid),
               title: Value<String>(uid),
-              videoPath: Value<String>(path),
+              videoPath: Value<StoredPath?>(rootRegistry.toStored(path)),
             ),
           );
           await db.upsertCollectionItemAt(

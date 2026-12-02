@@ -166,7 +166,7 @@ void main() {
           bookKey: key,
           title: 'Enhanced scaling fixture',
           epubPath: 'manga.json',
-          extractDir: bookDir.path,
+          extractDir: rootRegistry.toStored(bookDir.path),
           chapterCount: pages.length,
           chaptersJson: '[]',
           importedAt: DateTime.now().millisecondsSinceEpoch,

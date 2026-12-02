@@ -85,7 +85,11 @@ class GameIdentityIndex {
         if (s.source == source && id.isNotEmpty) add('$source:$id');
       }
     }
-    final String exe = game.exePath.trim().replaceAll(r'\', '/').toLowerCase();
+    final String exe = rootRegistry
+        .localPathOrEmpty(game.exePath)
+        .trim()
+        .replaceAll(r'\', '/')
+        .toLowerCase();
     if (exe.isNotEmpty) add('exe:$exe');
     add(_titleKey(_customName(game.customDataJson)));
     for (final GalgameSourceRow s in sources) {
@@ -93,7 +97,10 @@ class GameIdentityIndex {
       add(_titleKey(data['nameCn']));
       add(_titleKey(data['name']));
     }
-    if (!_isDefaultExeName(game.name, game.exePath)) {
+    if (!_isDefaultExeName(
+      game.name,
+      rootRegistry.localPathOrEmpty(game.exePath),
+    )) {
       add(_titleKey(game.name));
     }
     return out;

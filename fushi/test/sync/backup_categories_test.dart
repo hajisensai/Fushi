@@ -10,6 +10,7 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
 
 import 'sync_settings_schema_source_corpus.dart';
+import '../helpers/app_prefs_host_context.dart';
 import 'temp_dir_cleanup.dart';
 
 /// TODO-106/TODO-249: the export dialog lets the user pick which sidecar trees
@@ -67,7 +68,7 @@ void main() {
         bookKey: 'Bk',
         title: 'Bk',
         epubPath: p.join(books, 'Bk', 'original.epub'),
-        extractDir: p.join(books, 'Bk'),
+        extractDir: rootRegistry.toStored(p.join(books, 'Bk')),
         chapterCount: 1,
         chaptersJson: '["c"]',
         importedAt: 0,
@@ -77,8 +78,8 @@ void main() {
       AudiobooksCompanion.insert(
         bookKey: 'Bk',
         alignmentFormat: 'srt',
-        alignmentPath: p.join(audio, 'h', 'align.srt'),
-        audioRoot: Value(p.join(audio, 'h')),
+        alignmentPath: rootRegistry.toStored(p.join(audio, 'h', 'align.srt')),
+        audioRoot: Value(rootRegistry.toStored(p.join(audio, 'h'))),
       ),
     );
     // A dictionary meta row whose resource dir exists → counts as "complete".
@@ -93,7 +94,7 @@ void main() {
       VideoBooksCompanion.insert(
         bookUid: 'video/film',
         title: 'Film',
-        videoPath: p.join(videos, 'Film.mp4'),
+        videoPath: rootRegistry.toStored(p.join(videos, 'Film.mp4')),
         playlistJson: Value(
           jsonEncode(<Map<String, Object?>>[
             <String, Object?>{
@@ -169,7 +170,7 @@ void main() {
         bookKey: 'Bk',
         title: 'Bk',
         epubPath: 'x',
-        extractDir: 'y',
+        extractDir: rootRegistry.toStored('y'),
         chapterCount: 1,
         chaptersJson: '["c"]',
         importedAt: 0,
@@ -224,8 +225,8 @@ void main() {
       GalgamesCompanion.insert(
         id: '111000000',
         name: 'G1',
-        exePath: r'D:\g\g.exe',
-        workdir: r'D:\g',
+        exePath: rootRegistry.toStored(r'D:\g\g.exe'),
+        workdir: rootRegistry.toStored(r'D:\g'),
         addedAt: 1,
       ),
     );
@@ -385,8 +386,14 @@ void main() {
           'video/film',
         );
         expect(row, isNotNull);
-        expect(row!.videoPath, startsWith(dstVideos));
-        expect(File(row.videoPath).readAsStringSync(), 'MP4');
+        expect(
+          rootRegistry.resolveNullable(row!.videoPath),
+          startsWith(dstVideos),
+        );
+        expect(
+          File(rootRegistry.localPathOrEmpty(row.videoPath)).readAsStringSync(),
+          'MP4',
+        );
         final List<dynamic> playlist =
             jsonDecode(row.playlistJson!) as List<dynamic>;
         final String episodePath =
@@ -599,11 +606,17 @@ void main() {
       'LA2',
     );
 
-    final FushiDatabase restored = FushiDatabase.forTestingDirectory(dstDbDir);
+    final FushiDatabase restored = FushiDatabase.forTestingDirectory(
+      dstDbDir,
+      hostContext: appPrefsTestHostContext(),
+    );
     try {
-      final Map<String, String> prefs = await restored.getAllPrefs();
+      // 低层读口交库内形态；按本机路径断言经同一个读出换算。
+      final PrefsCore prefs = restored.fixedPrefsCore(
+        await restored.getAllPrefs(),
+      );
       final List<dynamic> dbs =
-          jsonDecode(prefs['local_audio_dbs']!) as List<dynamic>;
+          jsonDecode(prefs.rawOf('local_audio_dbs')!) as List<dynamic>;
       for (final dynamic e in dbs) {
         final String path = (e as Map<String, dynamic>)['path'] as String;
         expect(
@@ -725,7 +738,7 @@ void main() {
         bookKey: 'Keep',
         title: 'Keep',
         epubPath: p.join(books, 'Keep', 'k.epub'),
-        extractDir: p.join(books, 'Keep'),
+        extractDir: rootRegistry.toStored(p.join(books, 'Keep')),
         chapterCount: 1,
         chaptersJson: '["c"]',
         importedAt: 0,
@@ -736,7 +749,7 @@ void main() {
         bookKey: 'Drop',
         title: 'Drop',
         epubPath: p.join(books, 'Drop', 'd.epub'),
-        extractDir: p.join(books, 'Drop'),
+        extractDir: rootRegistry.toStored(p.join(books, 'Drop')),
         chapterCount: 1,
         chaptersJson: '["c"]',
         importedAt: 0,

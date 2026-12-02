@@ -104,10 +104,10 @@ class VideoAudioMigrationReport {
 /// 纯函数：这一行是不是要搬的旧版「无画面视频」——本地纯音频单文件（多集合集行的
 /// `videoPath` 只是其中一集，不在此列；网络来源的行见 [isLegacyRemoteAudioOnlyVideoBook]）。
 bool isLegacyAudioOnlyVideoBook(VideoBookRow row) =>
-    isAudioOnlyMediaPath(row.videoPath) &&
+    isAudioOnlyMediaPath(rootRegistry.localPathOrEmpty(row.videoPath)) &&
     (row.playlistJson ?? '').trim().isEmpty &&
-    !isNetworkOnlyVideoPath(row.videoPath) &&
-    p.isAbsolute(row.videoPath);
+    !isNetworkOnlyVideoPath(rootRegistry.tryResolveNullable(row.videoPath)) &&
+    p.isAbsolute(rootRegistry.localPathOrEmpty(row.videoPath));
 
 /// 纯函数：这一行是不是要搬的旧版网络来源纯音频（反馈 QAondMh4M5）——属于某个来源、
 /// 路径是网络来源条目地址（`sftp://` 稳定地址 / WebDAV·AList 的 http(s) 地址）的纯音频
@@ -115,9 +115,13 @@ bool isLegacyAudioOnlyVideoBook(VideoBookRow row) =>
 /// 网络来源可以收它们。
 bool isLegacyRemoteAudioOnlyVideoBook(VideoBookRow row) {
   if (row.sourceId == null) return false;
-  if (!isAudioOnlyMediaPath(row.videoPath)) return false;
+  if (!isAudioOnlyMediaPath(rootRegistry.localPathOrEmpty(row.videoPath))) {
+    return false;
+  }
   if ((row.playlistJson ?? '').trim().isNotEmpty) return false;
-  final String lower = row.videoPath.toLowerCase();
+  final String lower = rootRegistry
+      .localPathOrEmpty(row.videoPath)
+      .toLowerCase();
   return lower.startsWith('sftp://') ||
       lower.startsWith('https://') ||
       lower.startsWith('http://');
@@ -141,7 +145,9 @@ Future<VideoAudioMigrationReport> migrateAudioOnlyVideoBooksToMusic(
   final List<VideoBookRow> all = await repo.listAll();
   final List<VideoBookRow> rows = <VideoBookRow>[
     for (final VideoBookRow r in all)
-      if (isLegacyAudioOnlyVideoBook(r) && fileExists(r.videoPath)) r,
+      if (isLegacyAudioOnlyVideoBook(r) &&
+          fileExists(rootRegistry.localPathOrEmpty(r.videoPath)))
+        r,
   ];
   final List<VideoBookRow> remoteRows = <VideoBookRow>[
     for (final VideoBookRow r in all)
@@ -170,21 +176,30 @@ Future<VideoAudioMigrationReport> migrateAudioOnlyVideoBooksToMusic(
     final MusicAudioIntakeResult r = await hand.adoptVideoSourceAudio(
       owner: source,
       audioPaths: <String>[
-        for (final VideoBookRow row in e.value) row.videoPath,
+        for (final VideoBookRow row in e.value)
+          rootRegistry.localPathOrEmpty(row.videoPath),
       ],
       videoMediaDirs: <String>{
         for (final VideoBookRow other in all)
           if (other.sourceId == e.key &&
-              !isAudioOnlyMediaPath(other.videoPath) &&
-              !isNetworkOnlyVideoPath(other.videoPath))
-            p.dirname(other.videoPath),
+              !isAudioOnlyMediaPath(
+                rootRegistry.localPathOrEmpty(other.videoPath),
+              ) &&
+              !isNetworkOnlyVideoPath(
+                rootRegistry.tryResolveNullable(other.videoPath),
+              ))
+            p.dirname(rootRegistry.localPathOrEmpty(other.videoPath)),
       },
       videoFilePaths: <String>[
         for (final VideoBookRow other in all)
           if (other.sourceId == e.key &&
-              !isAudioOnlyMediaPath(other.videoPath) &&
-              !isNetworkOnlyVideoPath(other.videoPath))
-            other.videoPath,
+              !isAudioOnlyMediaPath(
+                rootRegistry.localPathOrEmpty(other.videoPath),
+              ) &&
+              !isNetworkOnlyVideoPath(
+                rootRegistry.tryResolveNullable(other.videoPath),
+              ))
+            rootRegistry.localPathOrEmpty(other.videoPath),
       ],
     );
     errors.addAll(r.errors);
@@ -209,17 +224,24 @@ Future<VideoAudioMigrationReport> migrateAudioOnlyVideoBooksToMusic(
       videoSource: source,
       scanRoot: remoteSourceNamespacedRoot(source),
       audioPaths: <String>[
-        for (final VideoBookRow row in e.value) row.videoPath,
+        for (final VideoBookRow row in e.value)
+          rootRegistry.localPathOrEmpty(row.videoPath),
       ],
       videoMediaDirs: <String>{
         for (final VideoBookRow other in all)
-          if (other.sourceId == e.key && !isAudioOnlyMediaPath(other.videoPath))
-            p.url.dirname(other.videoPath),
+          if (other.sourceId == e.key &&
+              !isAudioOnlyMediaPath(
+                rootRegistry.localPathOrEmpty(other.videoPath),
+              ))
+            p.url.dirname(rootRegistry.localPathOrEmpty(other.videoPath)),
       },
       videoFilePaths: <String>[
         for (final VideoBookRow other in all)
-          if (other.sourceId == e.key && !isAudioOnlyMediaPath(other.videoPath))
-            other.videoPath,
+          if (other.sourceId == e.key &&
+              !isAudioOnlyMediaPath(
+                rootRegistry.localPathOrEmpty(other.videoPath),
+              ))
+            rootRegistry.localPathOrEmpty(other.videoPath),
       ],
       rescanCoveringSources: true,
     );
@@ -230,7 +252,8 @@ Future<VideoAudioMigrationReport> migrateAudioOnlyVideoBooksToMusic(
   Map<String, List<MusicTrackRow>> live = await _liveTracksByPath(db);
   final List<String> pending = <String>[
     for (final VideoBookRow r in rows)
-      if (!live.containsKey(_key(r.videoPath))) r.videoPath,
+      if (!live.containsKey(_key(rootRegistry.localPathOrEmpty(r.videoPath))))
+        rootRegistry.localPathOrEmpty(r.videoPath),
   ];
   if (pending.isNotEmpty) {
     final MusicAudioIntakeResult r = await hand.importAudioFiles(pending);
@@ -244,8 +267,8 @@ Future<VideoAudioMigrationReport> migrateAudioOnlyVideoBooksToMusic(
       : await _liveTracksByPath(db, key: (String path) => path);
   List<MusicTrackRow>? tracksOf(VideoBookRow r) =>
       isLegacyRemoteAudioOnlyVideoBook(r)
-      ? remoteLive[r.videoPath]
-      : live[_key(r.videoPath)];
+      ? remoteLive[rootRegistry.localPathOrEmpty(r.videoPath)]
+      : live[_key(rootRegistry.localPathOrEmpty(r.videoPath))];
 
   // 3. 已在曲库的行：带走字幕与播放记录，再从视频库删除。字幕带走失败的行这次不删。
   final List<VideoBookRow> done = <VideoBookRow>[];
@@ -267,7 +290,9 @@ Future<VideoAudioMigrationReport> migrateAudioOnlyVideoBooksToMusic(
       carried += sub.wrote;
       if (sub.keepRow) continue;
     } on Object catch (e) {
-      errors.add('subtitle ${r.videoPath}: $e');
+      errors.add(
+        'subtitle ${rootRegistry.tryResolveNullable(r.videoPath)}: $e',
+      );
       continue;
     }
     final MigratedTrack target = pickMigratedTrack(
@@ -288,7 +313,8 @@ Future<VideoAudioMigrationReport> migrateAudioOnlyVideoBooksToMusic(
       compactDatabase: false,
       keepLocalFiles: <String>[
         for (final VideoBookRow r in done)
-          if (!isLegacyRemoteAudioOnlyVideoBook(r)) r.videoPath,
+          if (!isLegacyRemoteAudioOnlyVideoBook(r))
+            rootRegistry.localPathOrEmpty(r.videoPath),
       ],
     );
   }
@@ -319,7 +345,7 @@ Future<({int wrote, bool keepRow})> _carryOverSubtitles(
   required Directory importedSubtitlesDir,
   required List<String> errors,
 }) async {
-  final String audio = row.videoPath;
+  final String audio = rootRegistry.localPathOrEmpty(row.videoPath);
   final String dir = p.dirname(audio);
   final String stem = p.basenameWithoutExtension(audio);
   bool own(String path) => isDefaultVideoSubtitlePipelineOutput(
@@ -415,7 +441,12 @@ Future<Map<String, List<MusicTrackRow>>> _liveTracksByPath(
   for (final MusicTrackRow t in await (db.select(
     db.musicTracks,
   )..where(($MusicTracksTable t) => t.deletedAt.isNull())).get()) {
-    out.putIfAbsent(key(t.path), () => <MusicTrackRow>[]).add(t);
+    out
+        .putIfAbsent(
+          key(rootRegistry.localPathOrEmpty(t.path)),
+          () => <MusicTrackRow>[],
+        )
+        .add(t);
   }
   for (final List<MusicTrackRow> tracks in out.values) {
     tracks.sort(

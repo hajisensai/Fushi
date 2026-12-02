@@ -225,8 +225,8 @@ void main() {
         GalgamesCompanion.insert(
           id: 'g1',
           name: 'g1',
-          exePath: '/g/g1.exe',
-          workdir: '/g',
+          exePath: rootRegistry.toStored('/g/g1.exe'),
+          workdir: rootRegistry.toStored('/g'),
           addedAt: 0,
         ),
       );
@@ -507,7 +507,7 @@ void main() {
           bookKey: key,
           title: title,
           epubPath: '/tmp/$key.epub',
-          extractDir: '/tmp/$key',
+          extractDir: rootRegistry.toStored('/tmp/$key'),
           chapterCount: 1,
           chaptersJson: '["c"]',
           importedAt: 1,
@@ -584,8 +584,8 @@ void main() {
       GalgamesCompanion.insert(
         id: 'g1',
         name: 'G',
-        exePath: 'g.exe',
-        workdir: '.',
+        exePath: rootRegistry.toStored('g.exe'),
+        workdir: rootRegistry.toStored('.'),
         addedAt: 0,
       ),
     );
@@ -631,8 +631,8 @@ void main() {
         GalgamesCompanion.insert(
           id: id,
           name: 'G',
-          exePath: '$id.exe',
-          workdir: '.',
+          exePath: rootRegistry.toStored('$id.exe'),
+          workdir: rootRegistry.toStored('.'),
           addedAt: 0,
         ),
       );

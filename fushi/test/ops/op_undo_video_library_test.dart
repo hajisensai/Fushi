@@ -315,7 +315,7 @@ void main() {
       VideoBooksCompanion.insert(
         bookUid: uid,
         title: title ?? uid,
-        videoPath: file.path,
+        videoPath: rootRegistry.toStored(file.path),
       ),
     );
   }
@@ -725,7 +725,7 @@ void main() {
         VideoBooksCompanion.insert(
           bookUid: 'video/movie',
           title: 'Movie',
-          videoPath: video.path,
+          videoPath: rootRegistry.toStored(video.path),
         ),
       );
       final int workId = await db.upsertVideoMetadataWork(

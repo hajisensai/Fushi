@@ -166,7 +166,9 @@ void main() {
     // M4B 按章节拆）。
     expect(tracks, hasLength(_goldenTrackCount()));
     expect(
-      tracks.every((MusicTrackRow t) => t.path.startsWith('$_root/')),
+      tracks.every(
+        (MusicTrackRow t) => rootRegistry.resolve(t.path).startsWith('$_root/'),
+      ),
       isTrue,
     );
     expect(tracks.every((MusicTrackRow t) => t.sourceId == sourceId), isTrue);
@@ -181,7 +183,7 @@ void main() {
     final MusicAlbumRow albumA = (await db.listMusicAlbums()).singleWhere(
       (MusicAlbumRow a) => a.title == 'Album A',
     );
-    final String cover = albumA.coverPath!;
+    final String cover = rootRegistry.resolve(albumA.coverPath!);
     expect(p.isWithin(covers.path, cover), isTrue, reason: cover);
     expect(
       File(cover).readAsBytesSync(),

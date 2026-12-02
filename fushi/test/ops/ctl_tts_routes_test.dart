@@ -277,7 +277,7 @@ void main() {
         bookKey: bookKey,
         title: '第1巻',
         epubPath: 'manga.json',
-        extractDir: volDir.path,
+        extractDir: rootRegistry.toStored(volDir.path),
         // 漫画卷的 chapterCount 是页数（MangaImporter 落库约定）。
         chapterCount: 3,
         chaptersJson: '[]',
@@ -290,7 +290,7 @@ void main() {
         bookKey: 'novel',
         title: '小説',
         epubPath: 'x.epub',
-        extractDir: '/x/novel',
+        extractDir: rootRegistry.toStored('/x/novel'),
         chapterCount: 1,
         chaptersJson: '[]',
         importedAt: 1000,
@@ -1080,7 +1080,10 @@ void main() {
     expect(r1, containsPair('durationMs', 2001));
     AudiobookRow? row = await db.getAudiobookByBookKey(bookKey);
     expect(row!.alignmentFormat, kMangaAlignmentFormat);
-    expect(row.alignmentPath, first.absolute.path);
+    expect(
+      rootRegistry.resolveNullable(row.alignmentPath),
+      first.absolute.path,
+    );
     expect(await db.getCuesForBook(bookKey), hasLength(2));
 
     final File second = await writeExternalManifest(
@@ -1092,7 +1095,9 @@ void main() {
       coded(409, 'manga_audio_exists', first.absolute.path),
     );
     expect(
-      (await db.getAudiobookByBookKey(bookKey))!.alignmentPath,
+      rootRegistry.resolveNullable(
+        (await db.getAudiobookByBookKey(bookKey))!.alignmentPath,
+      ),
       first.absolute.path,
     );
 
@@ -1113,7 +1118,10 @@ void main() {
 
     expect((await undoSecond()).status, OpUndoStatus.done);
     row = await db.getAudiobookByBookKey(bookKey);
-    expect(row!.alignmentPath, first.absolute.path);
+    expect(
+      rootRegistry.resolveNullable(row!.alignmentPath),
+      first.absolute.path,
+    );
     expect(jsonDecode(row.audioPathsJson!) as List<dynamic>, hasLength(2));
     final List<AudioCueRow> cues = await db.getCuesForBook(bookKey);
     expect(cues.map((AudioCueRow c) => c.cueText), <String>[

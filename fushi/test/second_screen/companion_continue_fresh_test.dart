@@ -40,7 +40,7 @@ void main() {
             uid: const Value<String>('uid-vol-1'),
             title: 'Volume 1',
             epubPath: '/fake/vol-1.cbz',
-            extractDir: '/fake/vol-1',
+            extractDir: rootRegistry.toStored('/fake/vol-1'),
             chapterCount: 10,
             chaptersJson: '[]',
             importedAt: 1000,

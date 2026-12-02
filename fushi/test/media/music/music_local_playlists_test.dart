@@ -11,7 +11,7 @@ final p.Context _posix = p.Context(style: p.Style.posix);
 
 MusicTrackRow _row(String uid, String path, {int? cueStartMs}) => MusicTrackRow(
   trackUid: uid,
-  path: path,
+  path: rootRegistry.toStored(path),
   title: uid,
   cueStartMs: cueStartMs,
   isLossless: false,
@@ -24,7 +24,7 @@ MusicTrackRow _row(String uid, String path, {int? cueStartMs}) => MusicTrackRow(
 MusicTracksCompanion _insert(String uid, String path) =>
     MusicTracksCompanion.insert(
       trackUid: uid,
-      path: path,
+      path: rootRegistry.toStored(path),
       title: 'title-$uid',
       durationMs: const Value<int?>(1000),
       fileMtimeAt: 1,

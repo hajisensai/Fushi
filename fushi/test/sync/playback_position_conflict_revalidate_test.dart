@@ -54,7 +54,11 @@ void main() {
       final File f = File(p.join(work.path, 'v.mp4'))
         ..writeAsBytesSync(<int>[0, 1, 2, 3]);
       await hostDb.upsertVideoBook(
-        VideoBooksCompanion.insert(bookUid: uid, title: 'V', videoPath: f.path),
+        VideoBooksCompanion.insert(
+          bookUid: uid,
+          title: 'V',
+          videoPath: rootRegistry.toStored(f.path),
+        ),
       );
       server = partialSyncServer(
         syncDataDir: p.join(work.path, 'server_data'),

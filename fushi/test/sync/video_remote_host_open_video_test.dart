@@ -284,7 +284,7 @@ void main() {
           VideoBooksCompanion.insert(
             bookUid: uid,
             title: title,
-            videoPath: '/videos/$uid.mp4',
+            videoPath: rootRegistry.toStored('/videos/$uid.mp4'),
             importedAt: Value<int?>(importedAt),
           ),
         );

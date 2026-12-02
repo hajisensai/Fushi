@@ -384,7 +384,7 @@ class _LibraryCtlHandlers {
           'chapterCount': row.chapterCount,
           'importedAt': row.importedAt,
           if (row.language != null) 'language': row.language,
-          'extractDir': row.extractDir,
+          'extractDir': rootRegistry.tryResolveNullable(row.extractDir),
           if (row.sourceId != null) 'sourceId': row.sourceId,
           if (srt != null)
             'audiobookKey': '${LibraryCtlStore.srt.prefix}:${srt.uid}',
@@ -422,7 +422,7 @@ class _LibraryCtlHandlers {
           ..._videoEntry(row).toJson(),
           // 看完时刻（撤销「标记已看 / 未看」原样恢复用）。
           'completedAt': row.completedAt?.millisecondsSinceEpoch,
-          'videoPath': row.videoPath,
+          'videoPath': rootRegistry.tryResolveNullable(row.videoPath),
           if (row.subtitleSource != null) 'subtitleSource': row.subtitleSource,
           'currentEpisode': row.currentEpisode,
           'hasPlaylist': row.playlistJson != null,

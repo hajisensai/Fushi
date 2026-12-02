@@ -131,7 +131,7 @@ void main() {
       VideoBooksCompanion(
         bookUid: Value<String>(uid),
         title: Value<String>(title),
-        videoPath: Value<String>('/abs/$title.mp4'),
+        videoPath: Value<StoredPath?>(rootRegistry.toStored('/abs/$title.mp4')),
       ),
     );
     await seedVideoProgress(

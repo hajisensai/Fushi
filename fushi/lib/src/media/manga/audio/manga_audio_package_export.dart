@@ -12,7 +12,6 @@ library;
 
 import 'dart:convert';
 import 'dart:io';
-import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:fushi_compute/fushi_compute.dart' show ffcSha256File;
@@ -244,11 +243,13 @@ Future<MangaPackageExportVolume> _planVolume(
     throw MangaAudioPackageException('busy', '「${row.title}」$busyReason');
   }
   final String dir = mangaAudioPackageVolumeDir(id);
-  final File mangaJson = File(p.join(row.extractDir, row.epubPath));
+  final File mangaJson = File(
+    p.join(rootRegistry.localPathOrEmpty(row.extractDir), row.epubPath),
+  );
   final MokuroPayload payload;
   try {
     final String raw = await mangaJson.readAsString();
-    payload = await Isolate.run(() => parseMangaJson(raw));
+    payload = await runIsolateWithRoots(() => parseMangaJson(raw));
   } on Object {
     throw MangaAudioPackageException(
       'unreadable',
@@ -322,7 +323,9 @@ Future<MangaPackageExportVolume> _planVolume(
       );
     }
     final String active = p.normalize(
-      File(registration.alignmentPath).absolute.path,
+      File(
+        rootRegistry.localPathOrEmpty(registration.alignmentPath),
+      ).absolute.path,
     );
     final File internalAudio = mangaRenderManifestFile(host, bookKey).absolute;
     final File internalDrama = mangaDramaManifestFile(host, bookKey).absolute;

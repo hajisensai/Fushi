@@ -343,7 +343,9 @@ void main() {
       for (final MediaCollectionItemRow item in await d.db.getCollectionItems(
         collectionId,
       ))
-        (await d.db.getVideoBookByBookUid(item.entryKey))!.videoPath,
+        rootRegistry.localPathOrEmpty(
+          (await d.db.getVideoBookByBookUid(item.entryKey))!.videoPath,
+        ),
     ];
     expect(paths, <String>[
       'D:/anime/Show/Season 1/01.mkv',

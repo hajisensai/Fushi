@@ -45,11 +45,11 @@ void main() {
     AudiobooksCompanion.insert(
       bookKey: bookKey,
       alignmentFormat: 'srt',
-      alignmentPath: p.join(tmp.path, 'align.srt'),
+      alignmentPath: rootRegistry.toStored(p.join(tmp.path, 'align.srt')),
       audioPathsJson: Value<String?>(
         audioPaths == null ? null : jsonEncode(audioPaths),
       ),
-      audioRoot: Value<String?>(audioRoot),
+      audioRoot: Value<StoredPath?>(rootRegistry.toStoredNullable(audioRoot)),
     ),
   );
 
@@ -109,10 +109,16 @@ void main() {
       AudiobooksCompanion.insert(
         bookKey: 'book/broken',
         alignmentFormat: 'srt',
-        alignmentPath: p.join(tmp.path, 'align.srt'),
-        audioPathsJson: const Value<String?>('{not json'),
-        audioRoot: Value<String?>(music.path),
+        alignmentPath: rootRegistry.toStored(p.join(tmp.path, 'align.srt')),
+        audioRoot: Value<StoredPath?>(
+          rootRegistry.toStoredNullable(music.path),
+        ),
       ),
+    );
+    // 坏值只可能是库里已有的脏数据（写入边界拒收解不开的路径 JSON）：裸 SQL 落进去。
+    await db.customStatement(
+      "UPDATE audiobooks SET audio_paths_json = '{not json' "
+      "WHERE book_key = 'book/broken'",
     );
 
     // 一次 JSON 解码失败绝不能把爆炸半径从「删这几个文件」升级成
@@ -122,11 +128,16 @@ void main() {
       SrtBooksCompanion.insert(
         uid: 'srt/broken',
         title: 'broken',
-        srtPath: p.join(tmp.path, 'x.srt'),
+        srtPath: rootRegistry.toStored(p.join(tmp.path, 'x.srt')),
         importedAt: 0,
-        audioPathsJson: const Value<String?>('{not json'),
-        audioRoot: Value<String?>(music.path),
+        audioRoot: Value<StoredPath?>(
+          rootRegistry.toStoredNullable(music.path),
+        ),
       ),
+    );
+    await db.customStatement(
+      "UPDATE srt_books SET audio_paths_json = '{not json' "
+      "WHERE uid = 'srt/broken'",
     );
     final SrtBookDeleteResult result = await srt.delete(
       'srt/broken',
@@ -186,11 +197,13 @@ void main() {
           SrtBooksCompanion.insert(
             uid: '$kEpubBackedSrtUidPrefix$bookKey',
             title: bookKey,
-            srtPath: p.join(tmp.path, '$bookKey.srt'),
+            srtPath: rootRegistry.toStored(p.join(tmp.path, '$bookKey.srt')),
             importedAt: 1,
             bookKey: Value<String>(bookKey),
             audioPathsJson: const Value<String?>('["/a.mp3"]'),
-            audioRoot: Value<String?>(audioRoot),
+            audioRoot: Value<StoredPath?>(
+              rootRegistry.toStoredNullable(audioRoot),
+            ),
           ),
         );
 
@@ -270,7 +283,7 @@ void main() {
         SrtBooksCompanion.insert(
           uid: 'srtbook_1',
           title: 'solo',
-          srtPath: p.join(tmp.path, 'solo.srt'),
+          srtPath: rootRegistry.toStored(p.join(tmp.path, 'solo.srt')),
           importedAt: 1,
         ),
       );

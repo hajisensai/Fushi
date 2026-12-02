@@ -156,7 +156,9 @@ Future<VideoLibraryPresence> resolveVideoLibraryPresence(
       item.entryKey,
     );
     if (book == null) continue;
-    final VideoNameInfo parsed = parseVideoFilename(book.videoPath);
+    final VideoNameInfo parsed = parseVideoFilename(
+      rootRegistry.localPathOrEmpty(book.videoPath),
+    );
     final int? episode = parsed.episode;
     if (episode == null || episode <= 0) continue;
     result.add(videoEpisodeKey(parsed.season ?? 1, episode));

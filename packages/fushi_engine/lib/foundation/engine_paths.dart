@@ -68,7 +68,13 @@ abstract class EnginePaths {
     StorageRootId.platformSupport ||
     StorageRootId.appCache ||
     StorageRootId.userExports ||
-    StorageRootId.hostData => hostRootDirectory(root),
+    StorageRootId.hostData ||
+    StorageRootId.androidAltDocuments => hostRootDirectory(root),
+    // 由库里的下载根偏好定义（fushi_core `buildStoredPathMapper`），只经根注册表解析。
+    StorageRootId.downloads => throw StateError(
+      'storage root ${root.name} is defined by the database; resolve it through '
+      'rootRegistry',
+    ),
   };
 
   /// 宿主专属根。默认没有：向不具备该根的宿主要它是编程错误。

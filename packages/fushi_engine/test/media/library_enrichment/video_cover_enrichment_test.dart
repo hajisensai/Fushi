@@ -44,15 +44,22 @@ void main() {
   late LibraryEnrichmentWorker worker;
   late List<EnrichmentCompletion> completions;
 
+  // 裸 SQL 写库内形态（`video_path` / `cover_path` 存 `StoredPath` 文本）。
   Future<void> insertVideo(String uid, String path, {String? cover}) =>
       db.customStatement(
         'INSERT INTO video_books (book_uid, title, video_path, cover_path) '
         'VALUES (?, ?, ?, ?)',
-        <Object?>[uid, uid, path, cover],
+        <Object?>[
+          uid,
+          uid,
+          rootRegistry.toStored(path).encode(),
+          rootRegistry.toStoredNullable(cover)?.encode(),
+        ],
       );
 
-  Future<String?> coverOf(String uid) async =>
-      (await VideoBookRepository(db).getByBookUid(uid))?.coverPath;
+  Future<String?> coverOf(String uid) async => rootRegistry.resolveNullable(
+    (await VideoBookRepository(db).getByBookUid(uid))?.coverPath,
+  );
 
   Future<List<Map<String, Object?>>> jobs() async => <Map<String, Object?>>[
     for (final QueryRow row
@@ -144,7 +151,7 @@ void main() {
           VideoBooksCompanion.insert(
             bookUid: 'late',
             title: 'late',
-            videoPath: ep.path,
+            videoPath: rootRegistry.toStored(ep.path),
           ),
         );
     await done.timeout(const Duration(seconds: 20));
@@ -343,6 +350,53 @@ void main() {
     await worker.drain();
     expect(extractor.calls, <(String, bool)>[(ep.path, true)]);
     expect(await jobs(), isEmpty);
+  });
+
+  test('库内形态是逻辑路径（fushi-root）的行照常抽帧；封面不在的对账也认得（BUG-5788）', () async {
+    rootRegistry.registerRoots(
+      StorageRootTable(<StorageRootId, String>{
+        StorageRootId.documents: tmp.path,
+      }),
+    );
+    addTearDown(() => rootRegistry.registerRoots(StorageRootTable.none));
+    final File fresh = videoFile('rooted.mkv');
+    final File lost = videoFile('rooted_lost.mkv');
+    await insertVideo('rooted', fresh.path);
+    await insertVideo(
+      'rooted_lost',
+      lost.path,
+      cover: p.join(coversDir.path, 'rooted_lost.jpg'),
+    );
+    final List<String> stored = <String>[
+      for (final QueryRow row
+          in await db
+              .customSelect('SELECT video_path, cover_path FROM video_books')
+              .get()) ...<String>[
+        row.read<String>('video_path'),
+        ?row.read<String?>('cover_path'),
+      ],
+    ];
+    expect(stored, everyElement(startsWith(StoredPath.rootPrefix)));
+
+    worker.start();
+    await worker.drain();
+    expect(extractor.calls.map(((String, bool) c) => c.$1).toSet(), <String>{
+      fresh.path,
+      lost.path,
+    });
+    expect(await coverOf('rooted'), p.join(coversDir.path, 'rooted.jpg'));
+    expect(await jobs(), isEmpty);
+  });
+
+  test('逻辑路径在本宿主解析不了：记 file-missing，不当成流静默放过（BUG-5788）', () async {
+    await db.customStatement(
+      'INSERT INTO video_books (book_uid, title, video_path) VALUES (?, ?, ?)',
+      <Object?>['gone_src', 'gone_src', '${StoredPath.sourcePrefix}999/ep.mkv'],
+    );
+    worker.start();
+    await worker.drain();
+    expect(extractor.calls, isEmpty);
+    expect((await jobs()).single['last_error'], 'file-missing');
   });
 
   test('封面增强不做同步文件 IO（app 上跑在 UI isolate，视频常在网络盘）', () {

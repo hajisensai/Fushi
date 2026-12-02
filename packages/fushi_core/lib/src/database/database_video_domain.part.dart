@@ -347,7 +347,7 @@ mixin _FushiDbVideoDomain
   Future<void> setCollectionDiscImage(
     int collectionId,
     MediaImageKind kind,
-    String path,
+    StoredPath path,
   ) {
     if (kind != MediaImageKind.discArt && kind != MediaImageKind.discCover) {
       throw ArgumentError.value(kind, 'kind', 'not a disc image kind');
@@ -1069,14 +1069,14 @@ mixin _FushiDbVideoDomain
   /// 人物照片落地后回写本地路径（Shoko `AutoDownloadStaffImages`）；行不存在不写。
   Future<void> updateVideoMetadataPersonProfilePath(
     String personKey,
-    String? profilePath,
+    StoredPath? profilePath,
   ) =>
       (update(videoMetadataPeople)..where(
             ($VideoMetadataPeopleTable t) => t.personKey.equals(personKey),
           ))
           .write(
             VideoMetadataPeopleCompanion(
-              profilePath: Value<String?>(profilePath),
+              profilePath: Value<StoredPath?>(profilePath),
             ),
           );
 
@@ -1711,9 +1711,12 @@ mixin _FushiDbVideoDomain
         );
   }
 
-  Future<VideoSidecarArtifactRow?> getVideoSidecarArtifactByPath(String path) =>
-      (select(videoSidecarArtifacts)
-            ..where(($VideoSidecarArtifactsTable t) => t.path.equals(path)))
+  Future<VideoSidecarArtifactRow?> getVideoSidecarArtifactByPath(
+    StoredPath path,
+  ) =>
+      (select(
+            videoSidecarArtifacts,
+          )..where(($VideoSidecarArtifactsTable t) => t.path.equalsValue(path)))
           .getSingleOrNull();
 
   Future<int> upsertVideoSidecarArtifact(
@@ -1732,7 +1735,7 @@ mixin _FushiDbVideoDomain
     final VideoSidecarArtifactRow row =
         await (select(videoSidecarArtifacts)..where(
               ($VideoSidecarArtifactsTable t) =>
-                  t.path.equals(artifact.path.value),
+                  t.path.equalsValue(artifact.path.value),
             ))
             .getSingle();
     return row.id;
@@ -1774,30 +1777,37 @@ mixin _FushiDbVideoDomain
   /// 生成物的「当前路径」传进来，本方法只在路径仍与快照一致时原子清引用；其间
   /// 用户若换过封面，条件更新不会覆盖新选择。
   Future<void> clearAllVideoScrapeRecords({
-    Map<String, String> clearBookCoverPaths = const <String, String>{},
-    Map<int, String> clearCollectionCoverPaths = const <int, String>{},
-    Map<int, String> clearLegacyScrapedMediaImagePaths = const <int, String>{},
+    Map<String, StoredPath> clearBookCoverPaths = const <String, StoredPath>{},
+    Map<int, StoredPath> clearCollectionCoverPaths = const <int, StoredPath>{},
+    Map<int, StoredPath> clearLegacyScrapedMediaImagePaths =
+        const <int, StoredPath>{},
     bool preserveAllSidecarArtifacts = false,
     Set<int>? clearSidecarArtifactIds,
   }) => transaction(() async {
     if (await hasRunningVideoSourceScrapeRun()) {
       throw const VideoScrapeRecordsBusyException();
     }
-    for (final MapEntry<String, String> entry in clearBookCoverPaths.entries) {
+    for (final MapEntry<String, StoredPath> entry
+        in clearBookCoverPaths.entries) {
       await (update(videoBooks)..where(
             ($VideoBooksTable t) =>
-                t.bookUid.equals(entry.key) & t.coverPath.equals(entry.value),
+                t.bookUid.equals(entry.key) &
+                t.coverPath.equalsValue(entry.value),
           ))
-          .write(const VideoBooksCompanion(coverPath: Value<String?>(null)));
+          .write(
+            const VideoBooksCompanion(coverPath: Value<StoredPath?>(null)),
+          );
     }
-    for (final MapEntry<int, String> entry
+    for (final MapEntry<int, StoredPath> entry
         in clearCollectionCoverPaths.entries) {
       await (update(mediaCollections)..where(
             ($MediaCollectionsTable t) =>
-                t.id.equals(entry.key) & t.coverPath.equals(entry.value),
+                t.id.equals(entry.key) & t.coverPath.equalsValue(entry.value),
           ))
           .write(
-            const MediaCollectionsCompanion(coverPath: Value<String?>(null)),
+            const MediaCollectionsCompanion(
+              coverPath: Value<StoredPath?>(null),
+            ),
           );
     }
 
@@ -1836,12 +1846,12 @@ mixin _FushiDbVideoDomain
     // v68 会把旧 collection_scrape_meta.backdrop_path 搬入 media_images，
     // 但迁移行没有 sourceUrl。调用方携带清理前 meta 快照作精确 CAS，避免把
     // 这类遗留刮削投影误认成手工附加图；其余 sourceUrl=null 仍全部保留。
-    for (final MapEntry<int, String> entry
+    for (final MapEntry<int, StoredPath> entry
         in clearLegacyScrapedMediaImagePaths.entries) {
       await (delete(mediaImages)..where(
             ($MediaImagesTable t) =>
                 t.collectionId.equals(entry.key) &
-                t.path.equals(entry.value) &
+                t.path.equalsValue(entry.value) &
                 t.kind.equals('backdrop') &
                 t.sourceUrl.isNull(),
           ))
@@ -2139,7 +2149,7 @@ mixin _FushiDbVideoDomain
     double? progress,
     String? backendTaskId,
     String? torrentHash,
-    String? observedSavePath,
+    StoredPath? observedSavePath,
     String? targetRelativeRoot,
     bool resetAttempts = true,
   }) async {
@@ -2163,8 +2173,8 @@ mixin _FushiDbVideoDomain
                     ? const Value<String?>.absent()
                     : Value<String?>(torrentHash),
                 observedSavePath: observedSavePath == null
-                    ? const Value<String?>.absent()
-                    : Value<String?>(observedSavePath),
+                    ? const Value<StoredPath?>.absent()
+                    : Value<StoredPath?>(observedSavePath),
                 targetRelativeRoot: targetRelativeRoot == null
                     ? const Value<String?>.absent()
                     : Value<String?>(targetRelativeRoot),
@@ -3524,7 +3534,11 @@ mixin _FushiDbVideoDomain
           ..write('\u0001')
           ..write(row.read(videoBooks.currentEpisode))
           ..write('\u0001')
-          ..write(row.read(videoBooks.playlistJson)?.hashCode)
+          ..write(
+            row
+                .readWithConverter<String?, String>(videoBooks.playlistJson)
+                ?.hashCode,
+          )
           ..write('\u0002');
       }
       return buffer.toString();
@@ -3602,9 +3616,9 @@ mixin _FushiDbVideoDomain
   );
 
   /// 更新视频封面图绝对路径（用户在书架/视频库长按菜单手动设置）。
-  Future<void> updateVideoBookCover(String bookUid, String coverPath) =>
+  Future<void> updateVideoBookCover(String bookUid, StoredPath coverPath) =>
       (update(videoBooks)..where((t) => t.bookUid.equals(bookUid))).write(
-        VideoBooksCompanion(coverPath: Value(coverPath)),
+        VideoBooksCompanion(coverPath: Value<StoredPath?>(coverPath)),
       );
 
   /// 清空视频封面图路径（回落到「无封面」占位）。
@@ -3614,7 +3628,7 @@ mixin _FushiDbVideoDomain
   /// 和「有意清空」在类型上无法区分。
   Future<void> clearVideoBookCover(String bookUid) =>
       (update(videoBooks)..where((t) => t.bookUid.equals(bookUid))).write(
-        const VideoBooksCompanion(coverPath: Value<String?>(null)),
+        const VideoBooksCompanion(coverPath: Value<StoredPath?>(null)),
       );
 
   /// 更新视频/播放列表标题（用户在视频库长按菜单「重命名」）。title 列已存在，
@@ -3704,16 +3718,16 @@ mixin _FushiDbVideoDomain
           videoPlaybackSettings,
         )..where((t) => t.videoUid.isIn(chunk))).go();
       }
-      final List<String> filePaths = <String>{
+      final List<StoredPath> filePaths = <StoredPath>{
         for (final VideoBookRow row in rows) ...videoBookFilePaths(row),
       }.toList(growable: false);
-      for (final List<String> chunk in _chunkForSqlVariables<String>(
+      for (final List<StoredPath> chunk in _chunkForSqlVariables<StoredPath>(
         filePaths,
         _kVideoDeleteChunkSize,
       )) {
         await (delete(
           videoFileSpecs,
-        )..where((t) => t.filePath.isIn(chunk))).go();
+        )..where((t) => t.filePath.isInValues(chunk))).go();
       }
       if (removeFromCollections) {
         await removeEntriesFromAllCollections(MediaKind.video, uids);
@@ -3801,24 +3815,24 @@ mixin _FushiDbVideoDomain
   // ── video_file_specs（v95 规格探测缓存）────────────────────────────
 
   /// 读一个文件的规格；没探过返回 null。
-  Future<VideoFileSpecRow?> videoFileSpec(String filePath) => (select(
+  Future<VideoFileSpecRow?> videoFileSpec(StoredPath filePath) => (select(
     videoFileSpecs,
-  )..where((t) => t.filePath.equals(filePath))).getSingleOrNull();
+  )..where((t) => t.filePath.equalsValue(filePath))).getSingleOrNull();
 
   /// 批量读一屏卡片的规格。
   ///
   /// 库页一次要渲染几十张卡，逐张 `videoFileSpec` 会打出几十条查询；这里一条
   /// `IN` 拿全。返回 **map 而不是 list**：调用方要按路径查，返回 list 会逼每个
   /// 调用方自己再 build 一次 map（还容易写成 O(n²) 的 firstWhere）。
-  Future<Map<String, VideoFileSpecRow>> videoFileSpecsByPath(
-    Iterable<String> filePaths,
+  Future<Map<StoredPath, VideoFileSpecRow>> videoFileSpecsByPath(
+    Iterable<StoredPath> filePaths,
   ) async {
-    final List<String> paths = filePaths.toSet().toList();
-    if (paths.isEmpty) return const <String, VideoFileSpecRow>{};
+    final List<StoredPath> paths = filePaths.toSet().toList();
+    if (paths.isEmpty) return const <StoredPath, VideoFileSpecRow>{};
     final List<VideoFileSpecRow> rows = await (select(
       videoFileSpecs,
-    )..where((t) => t.filePath.isIn(paths))).get();
-    return <String, VideoFileSpecRow>{
+    )..where((t) => t.filePath.isInValues(paths))).get();
+    return <StoredPath, VideoFileSpecRow>{
       for (final VideoFileSpecRow row in rows) row.filePath: row,
     };
   }
@@ -3833,8 +3847,9 @@ mixin _FushiDbVideoDomain
       into(videoFileSpecs).insert(spec, mode: InsertMode.insertOrReplace);
 
   /// 删一个文件的规格缓存（文件被删/被移出库时）。
-  Future<void> deleteVideoFileSpec(String filePath) =>
-      (delete(videoFileSpecs)..where((t) => t.filePath.equals(filePath))).go();
+  Future<void> deleteVideoFileSpec(StoredPath filePath) => (delete(
+    videoFileSpecs,
+  )..where((t) => t.filePath.equalsValue(filePath))).go();
 
   // ── anidb_file_identities（v106 AniDB 文件级身份）────────────────────
 
@@ -3852,25 +3867,29 @@ mixin _FushiDbVideoDomain
   /// 按「路径 + 大小」取最近一次记下的身份（免重算哈希的快路径）；调用方
   /// 还要再比 `fileModifiedAt`——同名同大小但内容换过的文件靠这个判出来。
   Future<AnidbFileIdentityRow?> anidbFileIdentityByPath({
-    required String filePath,
+    required StoredPath filePath,
     required int fileSize,
   }) =>
       (select(anidbFileIdentities)
             ..where(
-              (t) => t.filePath.equals(filePath) & t.fileSize.equals(fileSize),
+              (t) =>
+                  t.filePath.equalsValue(filePath) &
+                  t.fileSize.equals(fileSize),
             )
             ..orderBy([(t) => OrderingTerm.desc(t.updatedAt)])
             ..limit(1))
           .getSingleOrNull();
 
   /// 一批路径里哪些已经有身份行（补刮排队用）：返回有行的路径集合。
-  Future<Set<String>> anidbFileIdentityPaths(Iterable<String> filePaths) async {
-    final List<String> paths = filePaths.toSet().toList();
-    if (paths.isEmpty) return const <String>{};
+  Future<Set<StoredPath>> anidbFileIdentityPaths(
+    Iterable<StoredPath> filePaths,
+  ) async {
+    final List<StoredPath> paths = filePaths.toSet().toList();
+    if (paths.isEmpty) return const <StoredPath>{};
     final List<AnidbFileIdentityRow> rows = await (select(
       anidbFileIdentities,
-    )..where((t) => t.filePath.isIn(paths))).get();
-    return <String>{
+    )..where((t) => t.filePath.isInValues(paths))).get();
+    return <StoredPath>{
       for (final AnidbFileIdentityRow row in rows)
         if (row.filePath != null) row.filePath!,
     };
@@ -3940,11 +3959,12 @@ mixin _FushiDbVideoDomain
 /// 见 `video_file_specs` 表注释），所以删书时必须由调用方按这份清单去清，否则那些行
 /// 永远没人回收。
 ///
-/// `playlistJson` 是 `[{title, path}]` 数组，其中 `path` 与 `videoPath` 同语义。
-/// **坏 JSON 只当作「没有播放列表」**：删书事务绝不能因为一条脏缓存键而整个回滚。
-List<String> videoBookFilePaths(VideoBookRow row) {
-  final Set<String> out = <String>{};
-  if (row.videoPath.isNotEmpty) out.add(row.videoPath);
+/// `playlistJson` 是 `[{title, path}]` 数组，其中 `path` 与 `videoPath` 同语义（行里是读出
+/// 换算后的本机形态，解析不了的仍是逻辑路径文本，这里经 `rootRegistry.toStored` 换回缓存表
+/// 的键形态）。**坏 JSON / 坏路径文本只当作「没有这一项」**：删书事务绝不能因为一条脏缓存
+/// 键而整个回滚。
+List<StoredPath> videoBookFilePaths(VideoBookRow row) {
+  final Set<StoredPath> out = <StoredPath>{?row.videoPath};
   final String? playlist = row.playlistJson;
   if (playlist != null && playlist.isNotEmpty) {
     try {
@@ -3953,14 +3973,20 @@ List<String> videoBookFilePaths(VideoBookRow row) {
         for (final Object? item in decoded) {
           if (item is! Map) continue;
           final Object? path = item['path'];
-          if (path is String && path.isNotEmpty) out.add(path);
+          if (path is String && path.isNotEmpty) {
+            try {
+              out.add(rootRegistry.toStored(path));
+            } on FormatException {
+              // 坏路径文本：同上。
+            }
+          }
         }
       }
     } catch (_) {
       // 见上：只清主视频，不抛。
     }
   }
-  return List<String>.unmodifiable(out);
+  return List<StoredPath>.unmodifiable(out);
 }
 
 /// 批量删除类 `IN (...)` 每块的绑定变量数。低于旧 SQLite（Android 老系统库）

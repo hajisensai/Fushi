@@ -62,7 +62,7 @@ void main() {
           VideoBooksCompanion(
             bookUid: const Value(_kVideoBookUid),
             title: const Value('itest sample'),
-            videoPath: Value(fixture.absolute.path),
+            videoPath: Value(rootRegistry.toStored(fixture.absolute.path)),
           ),
         );
 

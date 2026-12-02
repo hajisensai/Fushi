@@ -60,7 +60,9 @@ void main() {
         VideoBooksCompanion(
           bookUid: const Value(_kBookUid),
           title: const Value('hwdec hi10p probe'),
-          videoPath: Value(File(videoPath!).absolute.path),
+          videoPath: Value(
+            rootRegistry.toStored(File(videoPath!).absolute.path),
+          ),
         ),
       );
       await seedVideoProgress(appModel.database, _kBookUid, positionMs: 60000);

@@ -82,6 +82,8 @@ import 'package:fushi_engine/media/video/video_book_repository.dart';
 import 'package:fushi_engine/stats/stat_facts.dart' show loadStatFacts;
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
+import 'package:fushi_engine/media/video/organize/video_library_listing.dart'
+    show videoFileSpecsByLocalPath;
 
 /// [CompanionLibraryData] over the main app (main engine only): the library
 /// providers (`fushiBooksProvider`, `srtBooksProvider`, the home dashboard's
@@ -345,8 +347,12 @@ class AppCompanionLibraryData implements CompanionLibraryData {
     final Map<String, int> watchedAt = await _db.getLatestStudyEndAtByMedia(
       kActivityMediaVideo,
     );
-    final Map<String, VideoFileSpecRow> specs = await _db.videoFileSpecsByPath(
-      <String>[for (final VideoBookRow v in books) v.videoPath],
+    final Map<String, VideoFileSpecRow> specs = await videoFileSpecsByLocalPath(
+      _db,
+      <String>[
+        for (final VideoBookRow v in books)
+          rootRegistry.localPathOrEmpty(v.videoPath),
+      ],
     );
     return _VideoLibrary(
       books: books,
@@ -368,7 +374,8 @@ class AppCompanionLibraryData implements CompanionLibraryData {
     final DashboardVideoProgress progress = dashboardVideoContinueProgress(
       completed: done,
       positionMs: v.lastPositionMs,
-      durationMs: lib.specs[v.videoPath]?.durationMs,
+      durationMs:
+          lib.specs[rootRegistry.localPathOrEmpty(v.videoPath)]?.durationMs,
       currentEpisode: v.currentEpisode,
       playlistEpisodeCount: playlistEpisodeCount(v.playlistJson),
     );
@@ -395,10 +402,10 @@ class AppCompanionLibraryData implements CompanionLibraryData {
       addedAt: v.localAddedAt ?? v.importedAt ?? 0,
       collectionId: member?.collectionId,
       sortIndex: member?.sortIndex,
-      searchTitles: <String>[p.basename(v.videoPath)],
+      searchTitles: <String>[p.basename(storedPathNamingText(v.videoPath))],
       resolveCover: () => dashboardVideoCoverPath(
         collectionCovers: const <String?>[],
-        ownCover: v.coverPath,
+        ownCover: rootRegistry.tryResolveNullable(v.coverPath),
         exists: (String path) => File(path).exists(),
       ),
     );
@@ -437,7 +444,9 @@ class AppCompanionLibraryData implements CompanionLibraryData {
         id: c.id,
         title: c.name,
         resolveCover: () => dashboardVideoCoverPath(
-          collectionCovers: <String?>[c.coverPath],
+          collectionCovers: <String?>[
+            rootRegistry.tryResolveNullable(c.coverPath),
+          ],
           ownCover: null,
           exists: (String path) => File(path).exists(),
         ),
@@ -464,7 +473,8 @@ class AppCompanionLibraryData implements CompanionLibraryData {
             subtitle: a.albumArtistCredit,
             addedAt: a.addedAt,
             count: trackCount[a.albumUid],
-            resolveCover: () => _existing(a.coverPath),
+            resolveCover: () =>
+                _existing(rootRegistry.tryResolveNullable(a.coverPath)),
           ),
       ],
       artists: <CompanionLibraryRecord>[
@@ -499,7 +509,8 @@ class AppCompanionLibraryData implements CompanionLibraryData {
         subtitle: t.artistCredit ?? album?.albumArtistCredit,
         addedAt: t.addedAt,
         searchTitles: <String>[?album?.title],
-        resolveCover: () => _existing(album?.coverPath),
+        resolveCover: () =>
+            _existing(rootRegistry.tryResolveNullable(album?.coverPath)),
       );
 
   @override
@@ -1157,7 +1168,9 @@ class AppCompanionLibraryData implements CompanionLibraryData {
       finished: members.every((CompanionLibraryRecord m) => m.finished),
       resolveCover: () async {
         final String? own = await dashboardVideoCoverPath(
-          collectionCovers: <String?>[collection!.coverPath],
+          collectionCovers: <String?>[
+            rootRegistry.tryResolveNullable(collection!.coverPath),
+          ],
           ownCover: null,
           exists: (String path) => File(path).exists(),
         );
@@ -1223,7 +1236,8 @@ class AppCompanionLibraryData implements CompanionLibraryData {
         title: album.title,
         subtitle: album.albumArtistCredit,
         count: tracks.length,
-        resolveCover: () => _existing(album.coverPath),
+        resolveCover: () =>
+            _existing(rootRegistry.tryResolveNullable(album.coverPath)),
       ),
       author: album.albumArtistCredit,
       year: released == null || released.length < 4
@@ -1315,7 +1329,11 @@ class AppCompanionLibraryData implements CompanionLibraryData {
         return null;
       case CompanionLibraryItemKind.musicAlbum:
         return _existing(
-          (await _db.getMusicAlbum(CompanionLibraryRef.keyOf(ref)))?.coverPath,
+          rootRegistry.tryResolveNullable(
+            (await _db.getMusicAlbum(
+              CompanionLibraryRef.keyOf(ref),
+            ))?.coverPath,
+          ),
         );
       case CompanionLibraryItemKind.musicTrack ||
           CompanionLibraryItemKind.musicArtist ||
@@ -1414,7 +1432,7 @@ class AppCompanionLibraryData implements CompanionLibraryData {
           kind: CompanionLibraryItemKind.video,
           key: row.bookUid,
           title: row.title,
-          coverPath: row.coverPath,
+          coverPath: rootRegistry.tryResolveNullable(row.coverPath),
         );
       }
     }
@@ -1569,7 +1587,7 @@ class AppCompanionLibraryData implements CompanionLibraryData {
       source: MusicPlaySource.album(
         album.albumUid,
         title: album.title,
-        cover: album.coverPath,
+        cover: rootRegistry.tryResolveNullable(album.coverPath),
       ),
     );
     unawaited(openWidgetMusicPlayer(_app));

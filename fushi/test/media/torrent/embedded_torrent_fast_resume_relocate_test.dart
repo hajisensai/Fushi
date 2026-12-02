@@ -10,6 +10,7 @@ import 'dart:typed_data';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/storage/data_root_migrator.dart';
 import 'package:fushi/src/storage/app_paths.dart';
+import 'package:fushi_core/fushi_core.dart' show StorageRootId;
 import 'package:fushi_engine/media/torrent/torrent_fast_resume.dart';
 import 'package:fushi_torrent/fushi_torrent.dart';
 import 'package:path/path.dart' as p;
@@ -106,6 +107,7 @@ void main() {
               oldRoot: oldDocs,
               newRoot: newDocs,
               scopeTopLevelNames: AppPaths.fushiOwnedDocumentsEntries,
+              storedRoot: StorageRootId.documents,
             ),
           );
       expect(rebase.rewrittenCount, 1);

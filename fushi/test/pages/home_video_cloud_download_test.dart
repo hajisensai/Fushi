@@ -158,10 +158,10 @@ void main() {
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
     await db.upsertVideoBook(
-      const VideoBooksCompanion(
+      VideoBooksCompanion(
         bookUid: Value('video/local-1'),
         title: Value('Local One'),
-        videoPath: Value('/abs/local-1.mp4'),
+        videoPath: Value(rootRegistry.toStored('/abs/local-1.mp4')),
       ),
     );
 
@@ -253,7 +253,7 @@ void main() {
     expect(row, isNotNull, reason: '云视频下载后必须建 VideoBooks 行');
     expect(row!.title, 'Cloud Vid');
     expect(
-      row.videoPath,
+      rootRegistry.resolveNullable(row.videoPath),
       '${pathProviderDir.path}/${'cloud/vid1'.hashCode}.mp4',
     );
     // 下载委托 client.getRemoteVideo 拉整文件（勿双重导入：只建单行）。

@@ -378,7 +378,7 @@ Future<EpubBookRow> _seedBook(
       // Import keeps the source name, not a standalone file. Requiring this path
       // to exist would silently skip the real extracted-book storage model.
       epubPath: p.join(temporaryDirectory.path, 'original.epub'),
-      extractDir: extracted.path,
+      extractDir: rootRegistry.toStored(extracted.path),
       chapterCount: 1,
       chaptersJson: _chaptersJson,
       importedAt: 1,
@@ -990,7 +990,7 @@ void main() {
       AudiobooksCompanion.insert(
         bookKey: book.bookKey,
         alignmentFormat: 'srt',
-        alignmentPath: 'alignment.srt',
+        alignmentPath: rootRegistry.toStored('alignment.srt'),
         audioPathsJson: Value(jsonEncode(<String>[audio.path])),
       ),
     );

@@ -64,7 +64,9 @@ Future<String> importMangaFromPdf({
 Future<void> _rollbackBook(FushiDatabase db, String bookKey) async {
   String? bookDir;
   try {
-    bookDir = (await db.getEpubBook(bookKey))?.extractDir;
+    bookDir = rootRegistry.tryResolveNullable(
+      (await db.getEpubBook(bookKey))?.extractDir,
+    );
   } catch (e, stack) {
     ErrorLogService.instance.log('importMangaFromPdf.rollbackLookup', e, stack);
   }

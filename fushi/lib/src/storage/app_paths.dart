@@ -1795,6 +1795,18 @@ class AppPaths {
     StorageRootId.hostData => throw StateError(
       'the app has no ${root.name} root (headless server only)',
     ),
+    StorageRootId.androidAltDocuments => Future<Directory>.value(
+      androidStrayLibraryRoot ??
+          (throw StateError(
+            'no ${root.name} root: this process has no stray Android library '
+            'root',
+          )),
+    ),
+    // 由库里的下载根偏好定义（fushi_core `buildStoredPathMapper`），只经根注册表解析。
+    StorageRootId.downloads => throw StateError(
+      'the ${root.name} root is defined by the database; resolve it through '
+      'rootRegistry',
+    ),
   };
 
   /// 受管区域 [area] 的绝对路径目录（不创建）。目录名只登记在区域上

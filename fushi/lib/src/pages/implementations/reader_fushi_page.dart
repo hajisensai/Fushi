@@ -1634,10 +1634,9 @@ Future<List<EpubImageRef>> _buildBookImagesOffUiIsolate(
     final File? cacheFile = extractDir == null
         ? null
         : await epubImageIndexCacheFileFor(extractDir);
-    final EpubImageIndexLoad result = await compute(_epubBookImagesOf, (
-      book: book,
-      cacheFile: cacheFile?.path,
-    ));
+    final EpubImageIndexLoad result = await runIsolateWithRoots(
+      () => _epubBookImagesOf((book: book, cacheFile: cacheFile?.path)),
+    );
     reportEpubImageIndexCacheFailures(
       'ReaderFushiPage.bookImages',
       result.failures,
@@ -3686,7 +3685,7 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
     // 缺失（旧书 / 异常）时为 null → 后台 compute 补算，首屏不阻塞。
     List<int>? charsFromDb;
     try {
-      _book = await compute(parseBookOnly, extractDir);
+      _book = await runIsolateWithRoots(() => parseBookOnly(extractDir));
       debugPrint(
         '[ReaderFushi] parsed EPUB: ${_book!.chapters.length} chapters',
       );
@@ -3918,7 +3917,9 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
     // Locate the book on disk by its stored extract_dir column (the on-disk
     // folder name may still be a legacy int id; the column is the truth).
     final EpubBookRow? bookRow = await db.getEpubBook(widget.bookKey);
-    final String extractDir = bookRow?.extractDir ?? '';
+    final String extractDir = rootRegistry.localPathOrEmpty(
+      bookRow?.extractDir,
+    );
     final bool exists = await EpubStorage.bookDirExists(extractDir);
     return _BookLocateResult(
       bookRow: bookRow,
@@ -4013,7 +4014,9 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
     final String? extractDir = _extractDir;
     if (extractDir == null) return;
     try {
-      final EpubBook reparsed = await compute(parseBookOnly, extractDir);
+      final EpubBook reparsed = await runIsolateWithRoots(
+        () => parseBookOnly(extractDir),
+      );
       if (!mounted || !identical(_book, book)) return;
       final int before = book.chapters.length;
       if (reparsed.chapters.length != grownCounts.length ||
@@ -4068,7 +4071,7 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
     final EpubBook? book = _book;
     if (book == null || book.chapters.isEmpty) return;
     unawaited(
-      compute(countChapterCharsWithPending, book)
+      runIsolateWithRoots(() => countChapterCharsWithPending(book))
           .then((({List<int> counts, List<bool> pending}) result) {
             final List<int> recomputed = result.counts;
             // 书可能在重算期间被换（重载 / 退出）；仅当仍是同一本、长度一致才采用。
@@ -4130,7 +4133,7 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
     );
     if (!hasFragment(book.toc)) return;
     unawaited(
-      compute(computeTocAnchorCharOffsets, book)
+      runIsolateWithRoots(() => computeTocAnchorCharOffsets(book))
           .then((Map<String, int> offsets) {
             if (!mounted || !identical(_book, book)) return;
             _tocAnchorCharOffsets = offsets;

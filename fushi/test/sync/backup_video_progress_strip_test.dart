@@ -49,7 +49,7 @@ void main() {
         VideoBooksCompanion.insert(
           bookUid: 'video/$name',
           title: name,
-          videoPath: path,
+          videoPath: rootRegistry.toStored(path),
         ),
       );
       await store.putPosition(

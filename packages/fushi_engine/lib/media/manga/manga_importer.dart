@@ -1,6 +1,5 @@
 import 'dart:convert';
 import 'dart:io';
-import 'dart:isolate';
 
 import 'package:drift/drift.dart';
 import 'package:path/path.dart' as p;
@@ -297,7 +296,9 @@ class MangaImporter {
     String relativeUrl,
   ) async {
     final Uint8List bytes = await src.readAsBytes();
-    final Uint8List? png = await Isolate.run(() => encodeImageAsPng(bytes));
+    final Uint8List? png = await runIsolateWithRoots(
+      () => encodeImageAsPng(bytes),
+    );
     if (png == null) {
       throw MangaImportException('Could not decode manga page: $relativeUrl');
     }
@@ -693,7 +694,7 @@ class MangaImporter {
         restore: (EpubBookRow existing) async {
           EpubStorage.moveDirIntoPlace(
             srcDir: Directory(stagedDir!),
-            targetDir: existing.extractDir,
+            targetDir: rootRegistry.localPathOrEmpty(existing.extractDir),
             liveExtractDirs: const <String>[],
           );
           await writeRestoredBookMetadata(
@@ -735,7 +736,8 @@ class MangaImporter {
                 srcDir: Directory(stagedDir!),
                 targetDir: await MangaStorage.bookPath(bookKey),
                 liveExtractDirs: liveBooks.map(
-                  (EpubBookMeta b) => b.extractDir,
+                  (EpubBookMeta b) =>
+                      rootRegistry.localPathOrEmpty(b.extractDir),
                 ),
               );
               placedDir = bookDir;
@@ -879,7 +881,7 @@ class MangaImporter {
       title: title,
       coverPath: Value(coverRel),
       epubPath: MangaStorage.kMangaJsonFileName,
-      extractDir: bookDir,
+      extractDir: rootRegistry.toStored(bookDir),
       chapterCount: pageCount,
       chaptersJson: '[]',
       importedAt: importedAt,

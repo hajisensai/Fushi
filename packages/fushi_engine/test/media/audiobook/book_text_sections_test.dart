@@ -31,7 +31,9 @@ void main() {
         bookKey: bookKey,
         title: bookKey,
         epubPath: format == BookFormat.pdf ? 'document.pdf' : '$bookKey.epub',
-        extractDir: '${Directory.systemTemp.path}/fushi_missing_$bookKey',
+        extractDir: rootRegistry.toStored(
+          '${Directory.systemTemp.path}/fushi_missing_$bookKey',
+        ),
         chapterCount: 3,
         chaptersJson: '[]',
         importedAt: 0,

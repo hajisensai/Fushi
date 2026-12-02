@@ -41,7 +41,10 @@ Future<File> _giveCover(
 ) async {
   final File file = File(p.join(coversDir.path, '$collectionId.jpg'));
   await file.writeAsBytes(<int>[0xFF, 0xD8, 0xFF]);
-  await db.updateMediaCollectionCoverPath(collectionId, file.path);
+  await db.updateMediaCollectionCoverPath(
+    collectionId,
+    rootRegistry.toStored(file.path),
+  );
   return file;
 }
 
@@ -94,7 +97,9 @@ void main() {
         reason: '同目录里其余合集的封面必须原样保留——这是删文件代码的第一红线',
       );
       expect(
-        (await db.getMediaCollectionById(bystander))!.coverPath,
+        rootRegistry.resolveNullable(
+          (await db.getMediaCollectionById(bystander))!.coverPath,
+        ),
         bystanderCover.path,
       );
     });
@@ -105,7 +110,10 @@ void main() {
       final int victim = await db.createMediaCollection('victim');
       final int sharer = await db.createMediaCollection('sharer');
       final File shared = await _giveCover(db, covers, victim);
-      await db.updateMediaCollectionCoverPath(sharer, shared.path);
+      await db.updateMediaCollectionCoverPath(
+        sharer,
+        rootRegistry.toStored(shared.path),
+      );
 
       await deleteMediaCollectionWithAssets(
         db,
@@ -128,7 +136,10 @@ void main() {
       final File external = File(p.join(outside.path, 'my_photo.jpg'));
       await external.writeAsBytes(<int>[1, 2, 3]);
       final int id = await db.createMediaCollection('A');
-      await db.updateMediaCollectionCoverPath(id, external.path);
+      await db.updateMediaCollectionCoverPath(
+        id,
+        rootRegistry.toStored(external.path),
+      );
 
       await deleteMediaCollectionWithAssets(
         db,
@@ -317,12 +328,20 @@ void main() {
       final int a = await db.createMediaCollection('A');
       final int b = await db.createMediaCollection('B');
       final File shared = await _giveCover(db, covers, a);
-      await db.updateMediaCollectionCoverPath(b, shared.path);
+      await db.updateMediaCollectionCoverPath(
+        b,
+        rootRegistry.toStored(shared.path),
+      );
 
       await clearCollectionOwnCover(db, a, collectionCoversDirectory: covers);
 
       expect((await db.getMediaCollectionById(a))!.coverPath, isNull);
-      expect((await db.getMediaCollectionById(b))!.coverPath, shared.path);
+      expect(
+        rootRegistry.resolveNullable(
+          (await db.getMediaCollectionById(b))!.coverPath,
+        ),
+        shared.path,
+      );
       expect(shared.existsSync(), isTrue, reason: '还有合集指着这张图，删了就是误删——护栏第 3 条');
     });
 
@@ -338,7 +357,10 @@ void main() {
       final File userImage = File(p.join(outside.path, 'my.jpg'));
       await userImage.writeAsBytes(<int>[0xFF, 0xD8, 0xFF]);
       final int id = await db.createMediaCollection('A');
-      await db.updateMediaCollectionCoverPath(id, userImage.path);
+      await db.updateMediaCollectionCoverPath(
+        id,
+        rootRegistry.toStored(userImage.path),
+      );
 
       await clearCollectionOwnCover(db, id, collectionCoversDirectory: covers);
 

@@ -240,7 +240,7 @@ void main() {
       VideoBooksCompanion.insert(
         bookUid: uid,
         title: title,
-        videoPath: '/anime/$uid.mkv',
+        videoPath: rootRegistry.toStored('/anime/$uid.mkv'),
       ),
     );
     await seedVideoProgress(
@@ -254,8 +254,8 @@ void main() {
     GalgamesCompanion.insert(
       id: 'game',
       name: 'Some game',
-      exePath: '/games/game.exe',
-      workdir: '/games',
+      exePath: rootRegistry.toStored('/games/game.exe'),
+      workdir: rootRegistry.toStored('/games'),
       addedAt: 1000,
       playStatus: const Value<int>(2),
     ),
@@ -895,7 +895,7 @@ void main() {
           bookKey: 'Ajin 01',
           title: 'Ajin 01',
           epubPath: '/books/ajin01.cbz',
-          extractDir: '/books/ajin01',
+          extractDir: rootRegistry.toStored('/books/ajin01'),
           chapterCount: 1,
           chaptersJson: '[]',
           importedAt: 1,
@@ -995,7 +995,7 @@ void main() {
         VideoBooksCompanion.insert(
           bookUid: 'btg46',
           title: title,
-          videoPath: 'C:/anime/$title.mkv',
+          videoPath: rootRegistry.toStored('C:/anime/$title.mkv'),
         ),
       ),
     );
@@ -1072,7 +1072,7 @@ void main() {
           bookKey: 'Ajin 01.pdf',
           title: 'Ajin 01.pdf',
           epubPath: '/books/ajin01.pdf',
-          extractDir: '/books/ajin01',
+          extractDir: rootRegistry.toStored('/books/ajin01'),
           chapterCount: 200,
           chaptersJson: '[]',
           importedAt: 1,
@@ -1131,7 +1131,7 @@ void main() {
           bookKey: 'Ajin 01.pdf',
           title: 'Ajin 01.pdf',
           epubPath: '/books/ajin01.pdf',
-          extractDir: '/books/ajin01',
+          extractDir: rootRegistry.toStored('/books/ajin01'),
           chapterCount: 200,
           chaptersJson: '[]',
           importedAt: 1,
@@ -1178,7 +1178,7 @@ void main() {
             bookKey: 'Ajin 01',
             title: 'Ajin 01',
             epubPath: '/books/ajin01.cbz',
-            extractDir: '/books/ajin01',
+            extractDir: rootRegistry.toStored('/books/ajin01'),
             chapterCount: 1,
             chaptersJson: '[]',
             importedAt: 1,

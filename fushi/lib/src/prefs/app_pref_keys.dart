@@ -33,6 +33,7 @@ import 'package:fushi/src/models/preference_keys.dart'
         kSrsLapisMigrationReminderPrefKey;
 import 'package:fushi/src/models/preferences_repository.dart'
     show PreferencesRepository;
+import 'package:fushi/src/prefs/pref_path_shapes.dart';
 
 /// Windows 上点关闭按钮 / Alt+F4 时把主窗口收进托盘而不是退出（`desktop_tray.dart`）。
 /// 根组件按键订阅它（`prefProvider`）来同步托盘菜单，不靠全局广播。随 Profile、进备份、
@@ -47,6 +48,12 @@ const PrefKey<bool> kDesktopCloseToTrayPref = PrefKey<bool>(
 /// app 侧固定键与键族的登记（见文件头）。
 final List<PrefKeyDef> kAppPrefKeyDefs = <PrefKeyDef>[
   kDesktopCloseToTrayPref,
+  // ── 路径类键（第 3 批 D2）：值在库里存逻辑路径文本，形态见 pref_path_shapes.dart ──
+  // 策略 / 类别与登记前的生效值相同（未登记键 = 随 Profile 的设置，名字命中「不可移植」
+  // 形状的按 profileUnsynced），只是补上形态。
+  // 下载根两键在 SyncRepository.prefKeyDefs、字体 / 发音库 / 音频来源配置在
+  // backupContentPrefKeyDefs 登记。
+  ..._pathPrefKeyDefs,
   // ── 固定键：不随 Profile 的本安装状态、凭据 ──────────────────────────────
   // qBittorrent WebUI 连接配置：{host, port, username, password} JSON，密码明文。
   PrefKey<String>(
@@ -532,5 +539,35 @@ final List<PrefKeyDef> kAppPrefKeyDefs = <PrefKeyDef>[
     suffix: kTrackingSeriesMergeDeclinedPrefSuffix,
     policy: PrefPolicy.local,
     kind: PrefKind.state,
+  ),
+];
+
+/// 路径类偏好键。另有两处登记带形态：下载根两键在 `SyncRepository.prefKeyDefs`（设备本地），
+/// 字体目录 / 旧字体列表 / 本地发音库清单 / 音频来源配置在 `backupContentPrefKeyDefs`
+/// （备份内容通道，`backup_service.dart`）——一个键只在一处登记。
+final List<PrefKeyDef> _pathPrefKeyDefs = <PrefKeyDef>[
+  PrefKey.untyped(
+    'local_audio_db_path',
+    policy: PrefPolicy.profileUnsynced,
+    kind: PrefKind.setting,
+    pathShape: kLocalAudioDbPathShape,
+  ),
+  PrefKey.untyped(
+    'galgame_library',
+    policy: PrefPolicy.profileUnsynced,
+    kind: PrefKind.setting,
+    pathShape: kLegacyGalgameLibraryPathShape,
+  ),
+  PrefKey.untyped(
+    'video_remote_subtitle',
+    policy: PrefPolicy.profile,
+    kind: PrefKind.setting,
+    pathShape: kVideoRemoteSubtitlePathShape,
+  ),
+  PrefKey.untyped(
+    'video_remote_subtitle_files',
+    policy: PrefPolicy.profile,
+    kind: PrefKind.setting,
+    pathShape: kVideoRemoteSubtitleFilesPathShape,
   ),
 ];

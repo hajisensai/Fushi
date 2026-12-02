@@ -39,8 +39,8 @@ void main() {
       GalgamesCompanion.insert(
         id: 'g1',
         name: 'Game',
-        exePath: r'D:\g\g.exe',
-        workdir: r'D:\g',
+        exePath: rootRegistry.toStored(r'D:\g\g.exe'),
+        workdir: rootRegistry.toStored(r'D:\g'),
         addedAt: 1,
       ),
     );

@@ -13,6 +13,7 @@ import 'package:fushi/src/models/preference_keys.dart'
         kWhatsNewSeenVersionPrefKey,
         kWorkProfileSessionPrefKey;
 import 'package:fushi/src/prefs/fushi_pref_registry.dart';
+import 'package:fushi/src/prefs/pref_path_shapes.dart';
 import 'package:fushi/src/utils/adaptive/shell_style.dart'
     show ShellLayoutInstallDefault;
 import 'package:fushi/src/models/preferences_repository.dart'
@@ -2665,17 +2666,21 @@ class SyncRepository {
     // to recognise) describes this device's disks, not a reading profile.
     // Snapshotting it would make a profile switch redirect downloads onto a
     // path that may not even exist on this machine.
+    // 第 3 批 D2：两者都是下载根的**定义**（不能相对 `downloads` 根自己表达），库里存
+    // 逻辑路径文本（`RootDefinitionShape`）。
     PrefKey<String>(
       'download_save_root',
       defaultValue: '',
       policy: PrefPolicy.local,
       kind: PrefKind.setting,
+      pathShape: kDownloadSaveRootPathShape,
     ),
     PrefKey<String>(
       'download_save_root_history',
       defaultValue: '',
       policy: PrefPolicy.local,
       kind: PrefKind.state,
+      pathShape: kDownloadSaveRootHistoryPathShape,
     ),
     // 发现/下载闭环：第三方 indexer / 字幕服务配置、下载后端路径映射和受管来源
     // 都描述本机能力。跨设备恢复会携带明文凭据、无效绝对路径或错误 source id。

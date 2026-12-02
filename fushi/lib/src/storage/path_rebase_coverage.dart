@@ -1364,8 +1364,9 @@ const List<PathRebaseColumn> kPathRebaseColumns = <PathRebaseColumn>[
     'F5b 副字幕来源（v183 由 video_books.secondary_subtitle_source 并入，BUG-1174 '
         '漏项的同一列），与 VideoBooks.subtitleSource 同款四态编码：外挂 = 裸绝对路径'
         '（多为 <documents>/video_subtitles/ 内部副本）/ embedded:<n> / off: / null。'
-        '只有绝对路径态参与改写（rebaseSubtitleSource）。D2 的 StoredPath 清单从本登记'
-        '下沉，收编前它仍是绝对路径。',
+        '库内是 PathValueConverter(kSubtitleSourceShape)：外挂态存逻辑路径，换根改写由 '
+        'fushi_core 路径列清单（kStoredPathColumns）驱动的 rewriteAllStoredPaths 完成，'
+        '哨兵态原样。',
   ),
   PathRebaseColumn(
     'LnreaderStores',

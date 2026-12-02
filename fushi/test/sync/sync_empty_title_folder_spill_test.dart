@@ -193,7 +193,7 @@ Future<EpubBookRow> _insertBook(FushiDatabase db, String title) async {
       bookKey: bookKey,
       title: title,
       epubPath: '/fake/book.epub',
-      extractDir: '/fake/extract',
+      extractDir: rootRegistry.toStored('/fake/extract'),
       chapterCount: 1,
       chaptersJson: '[]',
       importedAt: DateTime.now().millisecondsSinceEpoch,

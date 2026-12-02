@@ -19,6 +19,8 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/source_library/source_entry_store.dart';
 import 'package:path/path.dart' as p;
 
+import '../../helpers/test_storage_roots.dart';
+
 void main() {
   late Directory tmp;
   late FushiDatabase db;
@@ -53,6 +55,7 @@ void main() {
         setup: (dynamic raw) => raw.execute('PRAGMA foreign_keys = ON'),
       ),
     );
+    await bindTestDatabaseRoots(db);
   });
 
   tearDown(() async {
@@ -187,8 +190,11 @@ void main() {
       expect(result.adoptedGameIds, isEmpty);
       final Map<String, GalgameRow> games = await gamesByName();
       expect(games.keys.toSet(), <String>{'ATRI', 'GameB'});
-      expect(games['ATRI']!.exePath, atri);
-      expect(games['ATRI']!.workdir, p.join(tmp.path, 'ATRI'));
+      expect(rootRegistry.resolveNullable(games['ATRI']!.exePath), atri);
+      expect(
+        rootRegistry.resolveNullable(games['ATRI']!.workdir),
+        p.join(tmp.path, 'ATRI'),
+      );
       expect(
         await db.countMediaBySourceId(sourceId, SourceLibraryKind.game),
         2,
@@ -205,7 +211,10 @@ void main() {
       await db.upsertGalgame(
         first
             .toCompanion(true)
-            .copyWith(exePath: Value<String>(alt), name: const Value('Mine')),
+            .copyWith(
+              exePath: Value<StoredPath?>(rootRegistry.toStored(alt)),
+              name: const Value('Mine'),
+            ),
       );
       touch('NewGame/new.exe');
 
@@ -218,7 +227,7 @@ void main() {
       expect(again.createdGameIds, hasLength(1), reason: '只有新目录 NewGame');
       final Map<String, GalgameRow> games = await gamesByName();
       expect(games.keys.toSet(), <String>{'Mine', 'NewGame'});
-      expect(games['Mine']!.exePath, alt);
+      expect(rootRegistry.resolveNullable(games['Mine']!.exePath), alt);
       expect(
         await db.countMediaBySourceId(sourceId, SourceLibraryKind.game),
         2,
@@ -290,7 +299,10 @@ void main() {
 
       expect(result.createdGameIds.single, isNot(other.id));
       final Map<String, GalgameRow> games = await gamesByName();
-      expect(games['other']!.exePath, r'E:\Elsewhere\other.exe');
+      expect(
+        rootRegistry.resolveNullable(games['other']!.exePath),
+        r'E:\Elsewhere\other.exe',
+      );
       expect(games.keys.toSet(), <String>{'other', 'ATRI'});
     });
 

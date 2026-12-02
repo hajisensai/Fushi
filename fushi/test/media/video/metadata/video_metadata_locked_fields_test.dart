@@ -72,7 +72,9 @@ void main() {
         VideoBooksCompanion(
           bookUid: const Value<String>('movie-1'),
           title: const Value<String>('Example Movie'),
-          videoPath: const Value<String>('D:/Movies/Example Movie (2025).mkv'),
+          videoPath: Value<StoredPath?>(
+            rootRegistry.toStored('D:/Movies/Example Movie (2025).mkv'),
+          ),
           sourceId: Value<int?>(sourceId),
         ),
       );
@@ -270,7 +272,7 @@ void main() {
       );
       expect(cover.remoteUrl, 'https://image.example/old-poster.jpg');
       expect(
-        cover.localPath,
+        rootRegistry.resolveNullable(cover.localPath),
         'D:/Movies/old-poster.jpg',
         reason: '已下载的本地封面不能被重刮清掉',
       );

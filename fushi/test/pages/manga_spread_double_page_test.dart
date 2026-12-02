@@ -176,7 +176,7 @@ Future<void> _pumpBook(
         bookKey: bookKey,
         title: bookKey,
         epubPath: 'manga.json',
-        extractDir: bookDir.path,
+        extractDir: rootRegistry.toStored(bookDir.path),
         chapterCount: 4,
         chaptersJson: '[]',
         importedAt: DateTime.now().millisecondsSinceEpoch,

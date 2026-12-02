@@ -196,7 +196,8 @@ Future<MusicScanUidRemap> _remapScannedMusicTracks(
   ];
   if (fresh.isEmpty) return (tracks: trackRemap, albums: albumRemap);
   final List<String> keys = <String>{
-    for (final MusicTracksCompanion t in fresh) musicTrackPathKey(t.path.value),
+    for (final MusicTracksCompanion t in fresh)
+      musicTrackStoredPathKey(t.path.value),
   }.toList();
   final Map<MusicTrackIdentityKey, List<MusicTrackRow>> byIdentity =
       <MusicTrackIdentityKey, List<MusicTrackRow>>{};
@@ -226,7 +227,7 @@ Future<MusicScanUidRemap> _remapScannedMusicTracks(
   for (final MusicTracksCompanion t in fresh) {
     final List<MusicTrackRow>? candidates =
         byIdentity[_identityOf(
-          pathKey: musicTrackPathKey(t.path.value),
+          pathKey: musicTrackStoredPathKey(t.path.value),
           cueStartMs: t.cueStartMs.present ? t.cueStartMs.value : null,
           durationMs: t.durationMs.present ? t.durationMs.value : null,
           sampleRate: t.sampleRate.present ? t.sampleRate.value : null,
@@ -630,16 +631,22 @@ mixin _FushiDbMusicIdentity on _$FushiDatabase {
     await transaction(() async {
       for (final MusicTrackRow track in owned) {
         final bool hidden = track.hiddenAt != null;
-        final String dir = ctx.dirname(track.path);
+        // 曲目路径是逻辑路径：按本机路径判归属；本机解析不了（根已不在）就没有可接手的
+        // 来源。
+        final String? absolute = rootRegistry.tryResolve(track.path);
         MediaSourceRow? cover;
-        for (final MediaSourceRow s in covers) {
-          if (ctx.equals(s.rootPath, dir) ||
-              (s.recursive && ctx.isWithin(s.rootPath, dir))) {
-            cover = s;
-            break;
+        if (absolute != null) {
+          final String dir = ctx.dirname(absolute);
+          for (final MediaSourceRow s in covers) {
+            if (ctx.equals(s.rootPath, dir) ||
+                (s.recursive && ctx.isWithin(s.rootPath, dir))) {
+              cover = s;
+              break;
+            }
           }
         }
         if (cover != null) {
+          // 只改归属；路径形态由删来源事务统一重新判根（[rehomeStoredPathsOfSource]）。
           await (update(musicTracks)..where(
                 ($MusicTracksTable t) => t.trackUid.equals(track.trackUid),
               ))

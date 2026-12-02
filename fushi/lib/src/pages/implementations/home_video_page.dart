@@ -1051,7 +1051,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
   /// 判成附件（与来源扫描排除特典同一个 [classifyLocalVideoExtra]）。
   bool _isLocalExtra(VideoBookRow book) =>
       _localExtraBookUids.contains(book.bookUid) ||
-      _isExtraPathCached(book.videoPath);
+      _isExtraPathCached(rootRegistry.localPathOrEmpty(book.videoPath));
 
   /// TODO-2486：横滚行控制器（每行独立，横向偏移在 rebuild 间不串行）。
   final ScrollController _recentRowController = ScrollController();
@@ -2085,8 +2085,13 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
     if (rows == null) return null;
     for (final MediaImageKind kind in preference) {
       for (final MediaImageRow row in rows) {
-        if (row.kind != kind.dbValue || row.path.isEmpty) continue;
-        final ImageProvider? image = _localFileCover(row.path);
+        if (row.kind != kind.dbValue ||
+            rootRegistry.localPathOrEmpty(row.path).isEmpty) {
+          continue;
+        }
+        final ImageProvider? image = _localFileCover(
+          rootRegistry.localPathOrEmpty(row.path),
+        );
         if (image != null) return image;
       }
     }
@@ -2132,7 +2137,9 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
     for (final String kind in kinds) {
       for (final VideoMetadataImageRow row in ordered) {
         if (row.kind != kind) continue;
-        final ImageProvider? local = _localFileCover(row.localPath);
+        final ImageProvider? local = _localFileCover(
+          rootRegistry.tryResolveNullable(row.localPath),
+        );
         if (local != null) return local;
         // 远程回落与本地分支（[_localFileCover] = 720 宽）同一解码上限（#3722
         // video-18）：刮削图默认是 TMDB 原图，裸解码几张就压满 ImageCache。
@@ -2828,7 +2835,9 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
       ) &&
       matchesVideoMediaType(
         filter: _effectiveMediaTypeFilter,
-        isAudio: _isAudioOnlyPathCached(b.videoPath),
+        isAudio: _isAudioOnlyPathCached(
+          rootRegistry.localPathOrEmpty(b.videoPath),
+        ),
       ) &&
       // 特典判据要跑路径正则，「全部」档位不求值（每次 build 对全库求值）。
       (_effectiveExtrasFilter == VideoExtrasFilter.all ||
@@ -2847,7 +2856,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
   /// 合集按成员逐条判、再折成合集卡，所以「合集里任一成员命中」即整张卡出现。
   bool _passesSpecFilter(VideoBookRow b) {
     if (_specFilters.isEmpty) return true;
-    final String path = b.videoPath;
+    final String path = rootRegistry.localPathOrEmpty(b.videoPath);
     final DiscFormatResolver resolver = ref.read(discFormatResolverProvider);
     if (_specFilters.any(kVideoSpecCarrierFilters.contains) &&
         !resolver.isResolved(path)) {
@@ -4573,7 +4582,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
       VideoBooksCompanion(
         bookUid: Value(bookUid),
         title: Value(video.title),
-        videoPath: Value(dest.path),
+        videoPath: Value(rootRegistry.toStored(dest.path)),
         subtitleSource: Value<String?>(subtitle.source),
         subtitleFormat: Value<String?>(subtitle.format),
         embeddedSubtitleTrack: subtitle.source == null
@@ -4634,7 +4643,10 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
               hostCover ??
               await extractVideoCover(videoPath: dest.path, bookUid: bookUid);
           if (coverPath == null) return false;
-          await widget.repo.updateCover(bookUid, coverPath);
+          await widget.repo.updateCover(
+            bookUid,
+            rootRegistry.toStored(coverPath),
+          );
           return _commitAutoFrameCover(coverMetaStore, bookUid);
         },
       );
@@ -4688,7 +4700,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
       VideoBooksCompanion(
         bookUid: Value(bookUid),
         title: Value(video.title),
-        videoPath: Value(dest.path),
+        videoPath: Value(rootRegistry.toStored(dest.path)),
         // 云视频无外挂字幕：回退内嵌默认轨（与 _registerDownloadedVideo 无字幕分支一致）。
         embeddedSubtitleTrack: const Value<int?>(0),
         importedAt: Value(DateTime.now().millisecondsSinceEpoch),
@@ -4720,7 +4732,10 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
           try {
             final File coverDest = await _remoteCoverDestination(bookUid);
             if (await cloud.getRemoteVideoCover(bookUid, coverDest)) {
-              await widget.repo.updateCover(bookUid, coverDest.path);
+              await widget.repo.updateCover(
+                bookUid,
+                rootRegistry.toStored(coverDest.path),
+              );
               return await _commitAutoFrameCover(coverMetaStore, bookUid);
             }
           } catch (e) {
@@ -4731,7 +4746,10 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
             bookUid: bookUid,
           );
           if (coverPath == null) return false;
-          await widget.repo.updateCover(bookUid, coverPath);
+          await widget.repo.updateCover(
+            bookUid,
+            rootRegistry.toStored(coverPath),
+          );
           return _commitAutoFrameCover(coverMetaStore, bookUid);
         },
       );
@@ -4987,7 +5005,9 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
         // 从视频画面选封面（拍板 wb8RZZbn90）：紧跟「选择封面图片」，同一条手选落盘。
         // 只对本地可抽帧的源出现（网络流 / .strm / 播放列表清单 / 蓝光分集虚拟路径
         // 抽不了帧）。
-        if (isVideoFrameCoverPickableSource(book.videoPath))
+        if (isVideoFrameCoverPickableSource(
+          rootRegistry.localPathOrEmpty(book.videoPath),
+        ))
           DialogQuickAction(
             label: t.video_cover_from_frame,
             slot: ItemMenuSlot.edit,
@@ -5161,7 +5181,9 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
         ),
         // 加入收听（拍板台 oo_8_5z6Aw）：交给音乐播放器只放声音，可后台 / 随机播放。
         // 只对本机视频文件出现（网络流 / 原盘 / 清单不行）。
-        if (musicListenAvailableFor(<String>[book.videoPath]))
+        if (musicListenAvailableFor(<String>[
+          rootRegistry.localPathOrEmpty(book.videoPath),
+        ]))
           DialogListAction(
             label: t.video_listen_action,
             icon: FushiIcons.audiobook,
@@ -5383,7 +5405,9 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
     return <VideoBookRow>[
       for (final String uid in memberUidOrder)
         if (byUid[uid] case final VideoBookRow b
-            when musicListenAvailableFor(<String>[b.videoPath]))
+            when musicListenAvailableFor(<String>[
+              rootRegistry.localPathOrEmpty(b.videoPath),
+            ]))
           b,
     ];
   }
@@ -5394,7 +5418,10 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
     await musicListenToVideos(
       context,
       appModel: ref.read(appProvider),
-      videoPaths: <String>[for (final VideoBookRow b in books) b.videoPath],
+      videoPaths: <String>[
+        for (final VideoBookRow b in books)
+          rootRegistry.localPathOrEmpty(b.videoPath),
+      ],
     );
   }
 
@@ -5578,7 +5605,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
   Future<void> _openVideoFileLocation(VideoBookRow book) async {
     final bool revealed = await revealFirstOf(
       localVideoFileCandidates(
-        videoPath: book.videoPath,
+        videoPath: rootRegistry.localPathOrEmpty(book.videoPath),
         playlistJson: book.playlistJson,
       ),
     );
@@ -5762,7 +5789,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
   Future<void> _pickFrameCover(VideoBookRow book) async {
     final bool applied = await pickAndApplyVideoFrameCover(
       context: context,
-      videoPath: book.videoPath,
+      videoPath: rootRegistry.localPathOrEmpty(book.videoPath),
       probeDurationMs: widget.frameCoverDurationProbe,
       grabFrame: widget.frameCoverGrabber,
       apply: (String framePath) => MediaCoverService.applyVideoCoverManual(
@@ -8496,7 +8523,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
                               book.playlistJson,
                             ),
                           ) ??
-                          book.videoPath,
+                          rootRegistry.localPathOrEmpty(book.videoPath),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: FushiDesignTokens.of(context).type.metadata,
@@ -8725,7 +8752,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
 
   /// 本地卡朝向探测/渲染共用封面 provider（缺失/悬空路径 = null → 占位 + 恒竖卡）。
   ImageProvider? _localCoverProvider(VideoBookRow book) =>
-      _localFileCover(book.coverPath);
+      _localFileCover(rootRegistry.tryResolveNullable(book.coverPath));
 
   /// 远端占位卡封面 provider（本地缓存文件 → 钉扎客户端 URL；两者皆无 = null）。
   /// 渲染（[_buildRemoteVideoCover]）与其它取封面的地方都从这里拿：同一个 provider
@@ -9004,7 +9031,8 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
       ),
       memberPaths: <String>[
         for (final CollectionOrderingItem<_VideoSlot> it in group.items)
-          if (it.payload.local case final VideoBookRow local) local.videoPath,
+          if (it.payload.local case final VideoBookRow local)
+            rootRegistry.localPathOrEmpty(local.videoPath),
       ],
     );
     // 菜单头部与本卡同源：封面走 [_buildCollectionCover] 的同一条取图链，标题同副行。
@@ -9247,7 +9275,9 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
     for (final CollectionOrderingItem<_VideoSlot> it in group.items) {
       final VideoBookRow? local = it.payload.local;
       if (local == null) continue;
-      final ImageProvider? cover = _localFileCover(local.coverPath);
+      final ImageProvider? cover = _localFileCover(
+        rootRegistry.tryResolveNullable(local.coverPath),
+      );
       if (cover != null) {
         return (
           image: cover,
@@ -9352,7 +9382,8 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
     CollectionGroup<_VideoSlot> group,
   ) => <String>[
     for (final CollectionOrderingItem<_VideoSlot> item in group.items)
-      item.payload.local?.videoPath ?? item.payload.remote!.parseName,
+      rootRegistry.tryResolveNullable(item.payload.local?.videoPath) ??
+          item.payload.remote!.parseName,
   ];
 
   /// 合集分组换代时把各合集的成员名单整批发往后台解析集号（名单没变的跳过）。
@@ -9397,7 +9428,9 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
         (group.collection != null &&
             _canonicalCollectionPosterProvider(group.collection!.id) != null);
     ImageProvider? coverOf(_VideoSlot slot) => slot.local != null
-        ? _localFileCover(slot.local!.coverPath)
+        ? _localFileCover(
+            rootRegistry.tryResolveNullable(slot.local!.coverPath),
+          )
         : _remoteCoverProvider(slot.remote!);
     // 前层借成员封面时的那一张（与 [_buildCollectionCover] 同链：先本地后远端）。
     ImageProvider? front;
@@ -11209,7 +11242,8 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
             slot: ItemMenuSlot.edit,
             onPressed: () => _setCollectionCoverOnline(collection),
           ),
-        if (collection.coverPath?.isNotEmpty ?? false)
+        if (rootRegistry.tryResolveNullable(collection.coverPath)?.isNotEmpty ??
+            false)
           DialogListAction(
             label: t.collection_cover_reset,
             icon: Icons.undo_outlined,
@@ -12308,12 +12342,13 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
     final bool selected = showSelection && _selectedUids.contains(book.bookUid);
     final Widget? discBadge = _discFormatBadge(
       badgeKey: ValueKey<String>('home_video_disc_badge_${book.bookUid}'),
-      memberPaths: <String>[book.videoPath],
+      memberPaths: <String>[rootRegistry.localPathOrEmpty(book.videoPath)],
     );
     // 原盘的规格由原盘角标说（BD / UHD），不再对盘目录跑 ffprobe。
-    final String? specsPath = isDiscMemberPath(book.videoPath)
+    final String? specsPath =
+        isDiscMemberPath(rootRegistry.localPathOrEmpty(book.videoPath))
         ? null
-        : book.videoPath;
+        : rootRegistry.tryResolveNullable(book.videoPath);
     final FushiCard fushiCard = shelfCoverCard(
       key: ValueKey<String>('home_video_${book.bookUid}'),
       focusId: FushiFocusId('home-video-${book.bookUid}'),
@@ -12968,7 +13003,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
     bool poster = false,
     bool landscapeSlot = false,
   }) {
-    final String? cover = book.coverPath;
+    final String? cover = rootRegistry.tryResolveNullable(book.coverPath);
     // 已知不存在 / 还在探测的封面直接占位，避免对缺失文件发起无谓的异步解码。存在性
     // 读异步记忆表、零同步 IO（BUG-3756：封面常在网络盘上，旧实现在这里同步
     // existsSync，冷目录一次 stat 数秒、整页与同 isolate 的互联 host 一起冻结）。

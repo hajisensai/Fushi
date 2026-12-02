@@ -205,10 +205,15 @@ Future<void> recordVideoContentFingerprint(
 /// [row] 是不是能记内容指纹的视频：本地普通文件（不是流媒体 / 播放列表 / URL）、
 /// 绝对路径。
 bool isVideoContentFingerprintCandidate(VideoBookRow row) {
-  final String path = row.videoPath;
   if (row.playlistJson != null || row.streamSpecJson != null) return false;
-  if (path.isEmpty || path.contains('://')) return false;
-  return p.isAbsolute(path);
+  // 判「是不是本地文件」只看库内形态，不看本宿主此刻能否解析：解析不了的本地文件之后按
+  // 「文件不在」记失败，不被当成流静默放过（BUG-5788）。
+  return switch (row.videoPath) {
+    null || UriPath() => false,
+    ExternalPath(:final String absolute) =>
+      !absolute.contains('://') && p.isAbsolute(absolute),
+    RootedPath() || SourcePath() => true,
+  };
 }
 
 /// 给库里的视频行补算 / 重算内容指纹，返回写入的行数。
@@ -242,7 +247,7 @@ Future<int> backfillVideoContentFingerprints(
     final VideoContentFingerprintRow? have = existing[row.bookUid];
     final bool recheck = recheckUids.contains(row.bookUid);
     if (have != null && !recheck) continue;
-    final String path = row.videoPath;
+    final String path = rootRegistry.localPathOrEmpty(row.videoPath);
     final String root = p.rootPrefix(path);
     final bool online = rootOnline[root] ??= await _directoryExists(root);
     if (!online) continue;
@@ -307,10 +312,14 @@ Future<int> upgradeVideoContentFingerprintsToFullHash(
   for (final VideoBookRow row in rows) {
     if (isCancelled?.call() ?? false) break;
     if (!isVideoContentFingerprintCandidate(row)) continue;
-    final String root = p.rootPrefix(row.videoPath);
+    final String root = p.rootPrefix(
+      rootRegistry.localPathOrEmpty(row.videoPath),
+    );
     final bool online = rootOnline[root] ??= await _directoryExists(root);
     if (!online) continue;
-    final VideoContentFingerprint? full = await fullHashOf(row.videoPath);
+    final VideoContentFingerprint? full = await fullHashOf(
+      rootRegistry.localPathOrEmpty(row.videoPath),
+    );
     if (full == null || !full.isFullHash) continue;
     if (isCancelled?.call() ?? false) break;
     if (await _recordFullHashIfUnchanged(

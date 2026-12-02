@@ -78,7 +78,9 @@ void main() {
       VideoBooksCompanion(
         bookUid: const Value(_kVideoBookUid),
         title: const Value('long seek itest'),
-        videoPath: Value(File(_kVideoFixture).absolute.path),
+        videoPath: Value(
+          rootRegistry.toStored(File(_kVideoFixture).absolute.path),
+        ),
       ),
     );
 

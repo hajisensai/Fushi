@@ -221,7 +221,7 @@ Future<void> _seedSettledBook(
       bookKey: title,
       title: title,
       epubPath: '$title.epub',
-      extractDir: extract.path,
+      extractDir: rootRegistry.toStored(extract.path),
       chapterCount: 1,
       chaptersJson: _chapters,
       importedAt: 1,
@@ -369,7 +369,7 @@ void main() {
           bookKey: 'Twin copy',
           title: 'Twin',
           epubPath: 'Twin copy.epub',
-          extractDir: '${work.path}/Twin',
+          extractDir: rootRegistry.toStored('${work.path}/Twin'),
           chapterCount: 1,
           chaptersJson: _chapters,
           importedAt: 2,
@@ -486,7 +486,7 @@ void main() {
           bookKey: 'Audio Book',
           title: 'Audio Book',
           epubPath: '/fake/a.epub',
-          extractDir: '/fake/a',
+          extractDir: rootRegistry.toStored('/fake/a'),
           chapterCount: 1,
           chaptersJson: '[]',
           importedAt: 1,
@@ -495,19 +495,23 @@ void main() {
       await db.upsertAudiobook(
         AudiobooksCompanion.insert(
           bookKey: key,
-          audioRoot: Value<String?>(audioRoot.path),
+          audioRoot: Value<StoredPath?>(
+            rootRegistry.toStoredNullable(audioRoot.path),
+          ),
           audioPathsJson: Value<String>(jsonEncode(<String>[track.path])),
           alignmentFormat: 'srt',
-          alignmentPath: align.path,
+          alignmentPath: rootRegistry.toStored(align.path),
         ),
       );
       await db.upsertSrtBook(
         SrtBooksCompanion.insert(
           uid: 'srtbook_epub_$key',
           title: 'Audio Book',
-          audioRoot: Value<String?>(audioRoot.path),
+          audioRoot: Value<StoredPath?>(
+            rootRegistry.toStoredNullable(audioRoot.path),
+          ),
           audioPathsJson: Value<String>(jsonEncode(<String>[track.path])),
-          srtPath: align.path,
+          srtPath: rootRegistry.toStored(align.path),
           importedAt: 1,
           bookKey: Value<String>(key),
         ),

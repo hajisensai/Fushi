@@ -210,7 +210,10 @@ void main() {
     expect(await library.addToLibrary(browser, series), 3);
 
     final VideoBookRow row = (await repository.getByBookUid('e2'))!;
-    expect(isMediaServerVideoPath(row.videoPath), isTrue);
+    expect(
+      isMediaServerVideoPath(rootRegistry.resolveNullable(row.videoPath)),
+      isTrue,
+    );
     expect(isStreamVideoBook(row), isTrue);
     final MediaCollectionRow collection = (await database
         .getMediaCollectionByNaturalKey('The Show', 'playlist'))!;
@@ -376,7 +379,7 @@ void main() {
     final VideoBookRow local = VideoBookRow(
       bookUid: 'local',
       title: 'Local',
-      videoPath: 'C:/videos/a.mkv',
+      videoPath: rootRegistry.toStored('C:/videos/a.mkv'),
       currentEpisode: 0,
       lastPositionMs: 0,
       importedAt: 0,

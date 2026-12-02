@@ -53,7 +53,7 @@ Future<void> _seedHostVideo(FushiDatabase db, Directory dir) async {
     VideoBooksCompanion.insert(
       bookUid: _uid,
       title: 'host_long',
-      videoPath: file.path,
+      videoPath: rootRegistry.toStored(file.path),
     ),
   );
 }

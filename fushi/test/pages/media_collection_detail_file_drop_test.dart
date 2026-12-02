@@ -41,7 +41,7 @@ void main() {
         VideoBooksCompanion(
           bookUid: Value(uid),
           title: Value(title),
-          videoPath: Value('/v/$title.mkv'),
+          videoPath: Value(rootRegistry.toStored('/v/$title.mkv')),
         ),
       );
     }

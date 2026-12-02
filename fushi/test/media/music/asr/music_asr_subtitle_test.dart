@@ -116,7 +116,7 @@ void main() {
       .insert(
         MusicTracksCompanion.insert(
           trackUid: uid,
-          path: path,
+          path: rootRegistry.toStored(path),
           title: 'Track $uid',
           albumUid: Value<String?>(albumUid),
           trackNo: Value<int?>(trackNo),
@@ -632,7 +632,7 @@ void main() {
       VideoBooksCompanion(
         bookUid: const Value<String>('v1'),
         title: const Value<String>('v1'),
-        videoPath: Value<String>(video),
+        videoPath: Value<StoredPath?>(rootRegistry.toStored(video)),
       ),
     );
     final AppVideoSubtitleService svc = service();

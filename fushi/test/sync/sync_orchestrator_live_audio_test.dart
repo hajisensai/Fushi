@@ -104,7 +104,7 @@ Future<void> _seedHostBookWithContent({
       bookKey: bookKey,
       title: title,
       epubPath: p.join(extractDir, 'original.epub'),
-      extractDir: extractDir,
+      extractDir: rootRegistry.toStored(extractDir),
       chapterCount: 1,
       chaptersJson: '["ch1"]',
       importedAt: DateTime.now().millisecondsSinceEpoch,
@@ -601,7 +601,7 @@ void main() {
           bookKey: 'HostAudioBook',
           title: 'Host Audio Book',
           epubPath: p.join(work.path, 'host_audio.epub'),
-          extractDir: '',
+          extractDir: null,
           chapterCount: 1,
           chaptersJson: '["ch1"]',
           importedAt: DateTime.now().millisecondsSinceEpoch,
@@ -617,10 +617,10 @@ void main() {
         SrtBooksCompanion.insert(
           uid: 'srtbook_epub_uid-host-srt-1',
           title: 'Host Audio Book',
-          srtPath: hostSrtFile.path,
+          srtPath: rootRegistry.toStored(hostSrtFile.path),
           importedAt: DateTime.now().millisecondsSinceEpoch,
           bookKey: const Value('HostAudioBook'),
-          audioRoot: Value(hostAudioRoot.path),
+          audioRoot: Value(rootRegistry.toStored(hostAudioRoot.path)),
         ),
       );
 
@@ -628,9 +628,9 @@ void main() {
       await hostDb.upsertAudiobook(
         AudiobooksCompanion.insert(
           bookKey: 'HostAudioBook',
-          audioRoot: Value(hostAudioRoot.path),
+          audioRoot: Value(rootRegistry.toStored(hostAudioRoot.path)),
           alignmentFormat: 'srt',
-          alignmentPath: hostSrtFile.path,
+          alignmentPath: rootRegistry.toStored(hostSrtFile.path),
         ),
       );
 
@@ -701,7 +701,7 @@ void main() {
           bookKey: 'HostAudioBook',
           title: 'Host Audio Book',
           epubPath: p.join(work.path, 'local_host_audio.epub'),
-          extractDir: '',
+          extractDir: null,
           chapterCount: 1,
           chaptersJson: '["ch1"]',
           importedAt: DateTime.now().millisecondsSinceEpoch,
@@ -754,7 +754,7 @@ void main() {
       expect(
         await audiobookAudioIsIntact(
           audioPathsJson: pulled!.audioPathsJson,
-          audioRoot: pulled.audioRoot,
+          audioRoot: rootRegistry.resolveNullable(pulled.audioRoot),
         ),
         isTrue,
         reason: '拉回来的必须是一本能播的书，不是一本只有字幕的壳',
@@ -783,7 +783,7 @@ void main() {
           bookKey: 'HostAudioBook',
           title: 'Host Audio Book',
           epubPath: p.join(work.path, '$name.epub'),
-          extractDir: '',
+          extractDir: null,
           chapterCount: 1,
           chaptersJson: '["ch1"]',
           importedAt: DateTime.now().millisecondsSinceEpoch,
@@ -924,7 +924,7 @@ void main() {
           bookKey: 'LocalAudioBook',
           title: 'Local Audio Book',
           epubPath: p.join(work.path, 'local_audio.epub'),
-          extractDir: '',
+          extractDir: null,
           chapterCount: 1,
           chaptersJson: '["ch1"]',
           importedAt: DateTime.now().millisecondsSinceEpoch,
@@ -938,18 +938,18 @@ void main() {
         SrtBooksCompanion.insert(
           uid: 'srtbook_epub_uid-local-srt-1',
           title: 'Local Audio Book',
-          srtPath: localSrtFile.path,
+          srtPath: rootRegistry.toStored(localSrtFile.path),
           importedAt: DateTime.now().millisecondsSinceEpoch,
           bookKey: const Value('LocalAudioBook'),
-          audioRoot: Value(localAudioRoot.path),
+          audioRoot: Value(rootRegistry.toStored(localAudioRoot.path)),
         ),
       );
       await localDb.upsertAudiobook(
         AudiobooksCompanion.insert(
           bookKey: 'LocalAudioBook',
-          audioRoot: Value(localAudioRoot.path),
+          audioRoot: Value(rootRegistry.toStored(localAudioRoot.path)),
           alignmentFormat: 'srt',
-          alignmentPath: localSrtFile.path,
+          alignmentPath: rootRegistry.toStored(localSrtFile.path),
         ),
       );
 
@@ -1009,7 +1009,7 @@ void main() {
           bookKey: 'HostAudioBook',
           title: 'Host Audio Book',
           epubPath: p.join(work.path, 'local_broken_audio.epub'),
-          extractDir: '',
+          extractDir: null,
           chapterCount: 1,
           chaptersJson: '["ch1"]',
           importedAt: DateTime.now().millisecondsSinceEpoch,
@@ -1024,7 +1024,7 @@ void main() {
         SrtBooksCompanion.insert(
           uid: 'srtbook_epub_uid-local-broken',
           title: 'Host Audio Book',
-          srtPath: localSrt.path,
+          srtPath: rootRegistry.toStored(localSrt.path),
           importedAt: DateTime.now().millisecondsSinceEpoch,
           bookKey: const Value('HostAudioBook'),
         ),
@@ -1034,7 +1034,7 @@ void main() {
           bookKey: 'HostAudioBook',
           audioPathsJson: const Value('[]'),
           alignmentFormat: 'srt',
-          alignmentPath: localSrt.path,
+          alignmentPath: rootRegistry.toStored(localSrt.path),
         ),
       );
 
@@ -1065,7 +1065,7 @@ void main() {
       expect(
         await audiobookAudioIsIntact(
           audioPathsJson: healed!.audioPathsJson,
-          audioRoot: healed.audioRoot,
+          audioRoot: rootRegistry.resolveNullable(healed.audioRoot),
         ),
         isTrue,
         reason: '拉回后这本书应该真的能播',
@@ -1084,7 +1084,7 @@ void main() {
           bookKey: 'HealPushBook',
           title: 'Heal Push Book',
           epubPath: p.join(work.path, 'host_heal.epub'),
-          extractDir: '',
+          extractDir: null,
           chapterCount: 1,
           chaptersJson: '["ch1"]',
           importedAt: DateTime.now().millisecondsSinceEpoch,
@@ -1094,7 +1094,7 @@ void main() {
         SrtBooksCompanion.insert(
           uid: 'srtbook_epub_uid-host-broken',
           title: 'Heal Push Book',
-          srtPath: hostBrokenSrt.path,
+          srtPath: rootRegistry.toStored(hostBrokenSrt.path),
           importedAt: DateTime.now().millisecondsSinceEpoch,
           bookKey: const Value('HealPushBook'),
         ),
@@ -1104,7 +1104,7 @@ void main() {
           bookKey: 'HealPushBook',
           audioPathsJson: const Value('[]'),
           alignmentFormat: 'srt',
-          alignmentPath: hostBrokenSrt.path,
+          alignmentPath: rootRegistry.toStored(hostBrokenSrt.path),
         ),
       );
 
@@ -1121,7 +1121,7 @@ void main() {
           bookKey: 'HealPushBook',
           title: 'Heal Push Book',
           epubPath: p.join(work.path, 'local_heal.epub'),
-          extractDir: '',
+          extractDir: null,
           chapterCount: 1,
           chaptersJson: '["ch1"]',
           importedAt: DateTime.now().millisecondsSinceEpoch,
@@ -1131,20 +1131,20 @@ void main() {
         SrtBooksCompanion.insert(
           uid: 'srtbook_epub_uid-local-heal',
           title: 'Heal Push Book',
-          srtPath: localSrt.path,
+          srtPath: rootRegistry.toStored(localSrt.path),
           importedAt: DateTime.now().millisecondsSinceEpoch,
           bookKey: const Value('HealPushBook'),
-          audioRoot: Value(localRoot.path),
+          audioRoot: Value(rootRegistry.toStored(localRoot.path)),
           audioPathsJson: Value(jsonEncode(<String>[localTrack.path])),
         ),
       );
       await localDb.upsertAudiobook(
         AudiobooksCompanion.insert(
           bookKey: 'HealPushBook',
-          audioRoot: Value(localRoot.path),
+          audioRoot: Value(rootRegistry.toStored(localRoot.path)),
           audioPathsJson: Value(jsonEncode(<String>[localTrack.path])),
           alignmentFormat: 'srt',
-          alignmentPath: localSrt.path,
+          alignmentPath: rootRegistry.toStored(localSrt.path),
         ),
       );
 
@@ -1175,7 +1175,7 @@ void main() {
       expect(
         await audiobookAudioIsIntact(
           audioPathsJson: onHost!.audioPathsJson,
-          audioRoot: onHost.audioRoot,
+          audioRoot: rootRegistry.resolveNullable(onHost.audioRoot),
         ),
         isTrue,
         reason: 'host 上那本坏书应被一本能播的书覆盖',
@@ -1219,18 +1219,18 @@ void main() {
         SrtBooksCompanion.insert(
           uid: 'srtbook_epub_uid-b2-srt-1',
           title: remoteOnlyTitle,
-          srtPath: hostSrt.path,
+          srtPath: rootRegistry.toStored(hostSrt.path),
           importedAt: DateTime.now().millisecondsSinceEpoch,
           bookKey: const Value(remoteOnlyKey),
-          audioRoot: Value(hostAudioRoot.path),
+          audioRoot: Value(rootRegistry.toStored(hostAudioRoot.path)),
         ),
       );
       await hostDb.upsertAudiobook(
         AudiobooksCompanion.insert(
           bookKey: remoteOnlyKey,
-          audioRoot: Value(hostAudioRoot.path),
+          audioRoot: Value(rootRegistry.toStored(hostAudioRoot.path)),
           alignmentFormat: 'srt',
-          alignmentPath: hostSrt.path,
+          alignmentPath: rootRegistry.toStored(hostSrt.path),
         ),
       );
 
@@ -1550,7 +1550,7 @@ void main() {
           bookKey: bookKey,
           title: 'Todo894 Book',
           epubPath: p.join(work.path, '$bookKey.epub'),
-          extractDir: '',
+          extractDir: null,
           chapterCount: 1,
           chaptersJson: '["ch1"]',
           importedAt: DateTime.now().millisecondsSinceEpoch,
@@ -1561,7 +1561,7 @@ void main() {
           bookKey: bookKey,
           audioPathsJson: Value(jsonEncode(<String>[track.path])),
           alignmentFormat: 'srt',
-          alignmentPath: srt.path,
+          alignmentPath: rootRegistry.toStored(srt.path),
         ),
       );
       if (withSrtBook) {
@@ -1570,7 +1570,7 @@ void main() {
           SrtBooksCompanion.insert(
             uid: 'srtbook_epub_$bookKey',
             title: 'Todo894 Book',
-            srtPath: srt.path,
+            srtPath: rootRegistry.toStored(srt.path),
             importedAt: DateTime.now().millisecondsSinceEpoch,
             bookKey: const Value(bookKey),
           ),

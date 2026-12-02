@@ -187,7 +187,7 @@ Future<({String bookKey, String bookDir})> _seedBook(
       bookKey: bookKey,
       title: 'Jump history fixture ($mode)',
       epubPath: MangaStorage.kMangaJsonFileName,
-      extractDir: bookDir,
+      extractDir: rootRegistry.toStored(bookDir),
       chapterCount: entry.chapters.length,
       chaptersJson: '[]',
       importedAt: DateTime.now().millisecondsSinceEpoch,

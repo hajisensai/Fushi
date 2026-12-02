@@ -124,7 +124,9 @@ MusicScanBatchWrite _splitCd() => MusicScanBatchWrite(
 MusicTracksCompanion _track(String uid, String albumUid, String title) =>
     MusicTracksCompanion.insert(
       trackUid: uid,
-      path: '${Directory.systemTemp.path}/music/CD/$uid.flac',
+      path: rootRegistry.toStored(
+        '${Directory.systemTemp.path}/music/CD/$uid.flac',
+      ),
       title: title,
       albumUid: Value<String?>(albumUid),
       sourceId: const Value<int?>(1),

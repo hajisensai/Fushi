@@ -34,7 +34,7 @@ void main() {
         bookKey: 'Book',
         title: 'Book',
         epubPath: 'b.epub',
-        extractDir: '/abs/b',
+        extractDir: rootRegistry.toStored('/abs/b'),
         chapterCount: 1,
         chaptersJson: '[]',
         importedAt: 1111,
@@ -44,23 +44,23 @@ void main() {
       SrtBooksCompanion.insert(
         uid: 'srt-1',
         title: 'Srt',
-        srtPath: '/abs/s.srt',
+        srtPath: rootRegistry.toStored('/abs/s.srt'),
         importedAt: 2222,
       ),
     );
     await db.upsertVideoBook(
-      const VideoBooksCompanion(
+      VideoBooksCompanion(
         bookUid: Value<String>('vid-1'),
         title: Value<String>('Vid'),
-        videoPath: Value<String>('/abs/v.mp4'),
+        videoPath: Value<StoredPath?>(rootRegistry.toStored('/abs/v.mp4')),
         importedAt: Value<int?>(3333),
       ),
     );
     await db.upsertVideoBook(
-      const VideoBooksCompanion(
+      VideoBooksCompanion(
         bookUid: Value<String>('vid-legacy'),
         title: Value<String>('Legacy'),
-        videoPath: Value<String>('/abs/l.mp4'),
+        videoPath: Value<StoredPath?>(rootRegistry.toStored('/abs/l.mp4')),
         importedAt: Value<int?>(null),
       ),
     );

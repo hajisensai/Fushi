@@ -94,7 +94,9 @@ void main() {
       VideoBooksCompanion(
         bookUid: const Value<String>('video/show-01'),
         title: const Value<String>('Show - 01'),
-        videoPath: Value<String>('${tempDir.path}/Show - 01.mkv'),
+        videoPath: Value<StoredPath?>(
+          rootRegistry.toStored('${tempDir.path}/Show - 01.mkv'),
+        ),
       ),
     );
     final VideoBookRepository repo = VideoBookRepository(db);
@@ -162,7 +164,9 @@ void main() {
       VideoBooksCompanion(
         bookUid: const Value<String>('video/show-01'),
         title: const Value<String>('Show - 01'),
-        videoPath: Value<String>('${tempDir.path}/Show - 01.mkv'),
+        videoPath: Value<StoredPath?>(
+          rootRegistry.toStored('${tempDir.path}/Show - 01.mkv'),
+        ),
       ),
     );
     final VideoBookRepository repo = VideoBookRepository(db);

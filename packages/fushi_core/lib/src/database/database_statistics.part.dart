@@ -1007,9 +1007,9 @@ mixin _FushiDbStatistics
       );
 
   /// 只改本地封面路径（null = 回落默认手柄图标）。
-  Future<int> setGalgameCoverPath(String id, String? path) =>
+  Future<int> setGalgameCoverPath(String id, StoredPath? path) =>
       (update(galgames)..where((t) => t.id.equals(id))).write(
-        GalgamesCompanion(coverPath: Value<String?>(path)),
+        GalgamesCompanion(coverPath: Value<StoredPath?>(path)),
       );
 
   /// 只改该游戏的窗口超分档位（'auto' / 'installed_only' / 'off'；空串 = 未设置，

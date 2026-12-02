@@ -200,7 +200,7 @@ void main() {
       VideoBooksCompanion(
         bookUid: Value<String>(uid),
         title: Value<String>(title),
-        videoPath: Value<String>('/abs/$title.mp4'),
+        videoPath: Value<StoredPath?>(rootRegistry.toStored('/abs/$title.mp4')),
       ),
     );
     await seedVideoProgress(db, uid, positionMs: 60000);
@@ -211,7 +211,7 @@ void main() {
     VideoBooksCompanion(
       bookUid: Value<String>(uid),
       title: Value<String>(title),
-      videoPath: Value<String>('/abs/$title.mp4'),
+      videoPath: Value<StoredPath?>(rootRegistry.toStored('/abs/$title.mp4')),
       importedAt: Value<int?>(DateTime.now().millisecondsSinceEpoch),
     ),
   );
@@ -226,7 +226,9 @@ void main() {
       VideoBooksCompanion(
         bookUid: const Value<String>('video/hero-decoy'),
         title: const Value<String>('HeroDecoy Ep1'),
-        videoPath: const Value<String>('/abs/hero-decoy.mp4'),
+        videoPath: Value<StoredPath?>(
+          rootRegistry.toStored('/abs/hero-decoy.mp4'),
+        ),
       ),
     );
     await seedVideoProgress(

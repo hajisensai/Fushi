@@ -123,7 +123,9 @@ abstract final class BookFormatRebuild {
           probe: BookSourceProbe(
             sourceExists: File(source).existsSync(),
             sourceIsImageArchive: false,
-            recoverableOriginalPath: recoverableBookSource(row.extractDir),
+            recoverableOriginalPath: recoverableBookSource(
+              rootRegistry.localPathOrEmpty(row.extractDir),
+            ),
           ),
           sourcePath: source,
         );
@@ -193,7 +195,7 @@ abstract final class BookFormatRebuild {
     required BookFormat sourceFormat,
     void Function(int done, int total)? onProgress,
   }) async {
-    final String bookDir = row.extractDir;
+    final String bookDir = rootRegistry.localPathOrEmpty(row.extractDir);
     final ({int pageCount, String coverRel})? reused = _reusableMangaArtifacts(
       bookDir,
     );
@@ -390,7 +392,10 @@ abstract final class BookFormatRebuild {
       chaptersJson = '[]';
       epubPath = p.basename(sourcePath);
       final File cover = File(
-        p.join(row.extractDir, PdfImporter.kCoverFileName),
+        p.join(
+          rootRegistry.localPathOrEmpty(row.extractDir),
+          PdfImporter.kCoverFileName,
+        ),
       );
       coverPath = cover.existsSync() ? PdfImporter.kCoverFileName : null;
     } else {

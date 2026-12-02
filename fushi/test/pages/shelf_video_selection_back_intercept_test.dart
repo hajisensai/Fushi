@@ -84,10 +84,10 @@ void main() {
 
   Future<void> seedVideo() async {
     await db.upsertVideoBook(
-      const VideoBooksCompanion(
+      VideoBooksCompanion(
         bookUid: Value('video/1'),
         title: Value('My Episode'),
-        videoPath: Value('/abs/ep1.mp4'),
+        videoPath: Value(rootRegistry.toStored('/abs/ep1.mp4')),
       ),
     );
   }

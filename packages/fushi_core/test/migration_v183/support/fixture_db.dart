@@ -182,6 +182,9 @@ int readUserVersion(String dbPath) => readDatabase(
 /// 业务列里出现时刻，说明迁移该从上下文拿时钟而不是读墙钟（否则「两次结果相同」无从谈起）。
 const Set<String> kMigrationVolatileColumns = <String>{
   'schema_migration_segments.completed_at',
+  // `e5/seed` 入列的封面作业带入列时刻。
+  'library_enrichment_jobs.created_at',
+  'library_enrichment_jobs.updated_at',
 };
 
 /// [dbPath] 的整库导出（[dumpDatabase] 口径），用于「两次结果逐字节相同」类断言（重入、

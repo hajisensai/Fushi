@@ -113,7 +113,7 @@ void main() {
         VideoBooksCompanion(
           bookUid: const Value(bookUid),
           title: const Value('resume seek probe'),
-          videoPath: Value(videoFile.absolute.path),
+          videoPath: Value(rootRegistry.toStored(videoFile.absolute.path)),
         ),
       );
       await seedVideoProgress(

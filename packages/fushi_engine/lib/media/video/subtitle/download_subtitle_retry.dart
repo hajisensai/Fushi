@@ -127,8 +127,9 @@ Future<DownloadSubtitleRetryReport> retryUnavailableDownloadSubtitles({
   // 任务文件行只记得最终路径，库里的视频按路径认（导入就是按这条路径落库的）。
   final Map<String, String> bookUidByPath = <String, String>{
     for (final VideoBookRow book in await database.allVideoBooks())
-      if (book.videoPath.trim().isNotEmpty)
-        p.canonicalize(book.videoPath): book.bookUid,
+      if (rootRegistry.localPathOrEmpty(book.videoPath).trim().isNotEmpty)
+        p.canonicalize(rootRegistry.localPathOrEmpty(book.videoPath)):
+            book.bookUid,
   };
 
   int attempted = 0;
@@ -141,7 +142,9 @@ Future<DownloadSubtitleRetryReport> retryUnavailableDownloadSubtitles({
       )
       in rows) {
     final String? bookUid =
-        bookUidByPath[p.canonicalize(file.finalAbsolutePath!)];
+        bookUidByPath[p.canonicalize(
+          rootRegistry.localPathOrEmpty(file.finalAbsolutePath!),
+        )];
     final int at = nowMs;
     // 路径对不上**不是**「视频已离库」的证据：app 内的改名 / 移动
     // （`AppModel.downloadRelocateService` →
@@ -175,7 +178,9 @@ Future<DownloadSubtitleRetryReport> retryUnavailableDownloadSubtitles({
         subtitle.subtitleId,
         VideoDownloadJobSubtitlesCompanion(
           language: Value<String?>(report.language),
-          finalPath: Value<String?>(report.installedPath),
+          finalPath: Value<StoredPath?>(
+            rootRegistry.toStoredNullable(report.installedPath),
+          ),
           status: const Value<String>(VideoDownloadJobSubtitleStatus.placed),
           error: const Value<String?>(null),
           updatedAt: Value<int>(at),

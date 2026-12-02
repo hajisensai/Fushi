@@ -149,7 +149,7 @@ void main() {
         SrtBooksCompanion.insert(
           uid: 'srtbook_42',
           title: 'solo',
-          srtPath: p.join(tmp.path, 'solo.srt'),
+          srtPath: rootRegistry.toStored(p.join(tmp.path, 'solo.srt')),
           importedAt: 1,
           bookKey: const Value<String>('generated-body'),
         ),
@@ -159,7 +159,7 @@ void main() {
         SrtBooksCompanion.insert(
           uid: '${kEpubBackedSrtUidPrefix}K',
           title: 'K',
-          srtPath: p.join(tmp.path, 'k.srt'),
+          srtPath: rootRegistry.toStored(p.join(tmp.path, 'k.srt')),
           importedAt: 1,
           bookKey: const Value<String>('K'),
         ),

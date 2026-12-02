@@ -225,7 +225,8 @@ import 'package:fushi_core/fushi_core.dart'
         VideoMetadataProviderIdentityRow,
         VideoMetadataWorkRow,
         VideoSourceScrapeRunRow,
-        VideoSourceScrapeSettingRow;
+        VideoSourceScrapeSettingRow,
+        rootRegistry;
 
 export 'package:fushi/src/models/home_tab.dart';
 
@@ -553,7 +554,10 @@ class _HomePageState extends BasePageState<HomePage>
         final List<String> eligible = <String>[];
         for (final String uid in await store.pendingBookUids()) {
           final VideoBookRow? row = await repo.getByBookUid(uid);
-          if (row != null && shouldOpenInWebVideoPlayer(row.videoPath)) {
+          if (row != null &&
+              shouldOpenInWebVideoPlayer(
+                rootRegistry.localPathOrEmpty(row.videoPath),
+              )) {
             eligible.add(uid);
           }
         }

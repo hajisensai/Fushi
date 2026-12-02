@@ -158,7 +158,7 @@ extension _SyncOrchestratorAudiobooks on SyncOrchestrator {
     for (final AudiobookRow ab in localAudiobooks) {
       if (await audiobookAudioIsIntact(
         audioPathsJson: ab.audioPathsJson,
-        audioRoot: ab.audioRoot,
+        audioRoot: rootRegistry.tryResolveNullable(ab.audioRoot),
       )) {
         localKeys.add(ab.bookKey);
       }

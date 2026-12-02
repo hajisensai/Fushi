@@ -159,7 +159,7 @@ void main() {
         VideoBooksCompanion(
           bookUid: const Value(_kBookUid),
           title: const Value('itest chaptered mkv'),
-          videoPath: Value(video.absolute.path),
+          videoPath: Value(rootRegistry.toStored(video.absolute.path)),
         ),
       );
 

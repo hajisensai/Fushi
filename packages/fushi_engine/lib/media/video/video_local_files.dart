@@ -24,7 +24,8 @@ import 'package:fushi_core/fushi_core.dart'
         VideoBookRow,
         VideoPlaybackSettingsRow,
         deleteLocalFiles,
-        platformPathKey;
+        platformPathKey,
+        rootRegistry;
 import 'package:path/path.dart' as p;
 
 import 'package:fushi_engine/media/video/bluray/bluray_source.dart'
@@ -197,7 +198,7 @@ List<String> localVideoFileCandidates({
 /// 纯函数：这一行有没有本机可删的原始文件——删除确认框据此决定摆不摆
 /// 「同时删除本地文件」勾选框。
 bool videoBookHasLocalFiles(VideoBookRow row) => localVideoFileCandidates(
-  videoPath: row.videoPath,
+  videoPath: rootRegistry.localPathOrEmpty(row.videoPath),
   playlistJson: row.playlistJson,
 ).isNotEmpty;
 
@@ -206,7 +207,7 @@ bool videoBookHasLocalFiles(VideoBookRow row) => localVideoFileCandidates(
 Set<String> referencedLocalVideoPaths(Iterable<VideoBookRow> rows) => <String>{
   for (final VideoBookRow row in rows)
     for (final String path in localVideoFileCandidates(
-      videoPath: row.videoPath,
+      videoPath: rootRegistry.localPathOrEmpty(row.videoPath),
       playlistJson: row.playlistJson,
     ))
       platformPathKey(path),
@@ -399,7 +400,7 @@ Future<String> adoptPickedVideoCopy({
 List<({int index, String path})> themeSongFilesOf(VideoBookRow row) {
   final List<String> playlist = playlistEntryPaths(row.playlistJson);
   final List<String> paths = playlist.isEmpty
-      ? <String>[row.videoPath]
+      ? <String>[rootRegistry.localPathOrEmpty(row.videoPath)]
       : playlist;
   return <({int index, String path})>[
     for (int i = 0; i < paths.length; i++)

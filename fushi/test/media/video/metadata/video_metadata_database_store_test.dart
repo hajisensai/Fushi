@@ -30,7 +30,9 @@ void main() {
       VideoBooksCompanion(
         bookUid: const Value<String>('movie-1'),
         title: const Value<String>('Example Movie'),
-        videoPath: const Value<String>('D:/Movies/Example Movie (2025).mkv'),
+        videoPath: Value<StoredPath?>(
+          rootRegistry.toStored('D:/Movies/Example Movie (2025).mkv'),
+        ),
         sourceId: Value<int?>(sourceId),
       ),
     );
@@ -88,9 +90,11 @@ void main() {
     final List<VideoMetadataImageRow> images = await database
         .getVideoMetadataImages(workId: second.workId);
     expect(
-      images
-          .singleWhere((VideoMetadataImageRow row) => row.kind == 'cover')
-          .localPath,
+      rootRegistry.resolveNullable(
+        images
+            .singleWhere((VideoMetadataImageRow row) => row.kind == 'cover')
+            .localPath,
+      ),
       'D:/Movies/Example Movie (2025)-poster.jpg',
     );
     expect(
@@ -296,7 +300,9 @@ void main() {
       VideoBooksCompanion(
         bookUid: const Value<String>('moving-episode'),
         title: const Value<String>('moving-episode'),
-        videoPath: const Value<String>('D:/A/Show/Show S02E03.mkv'),
+        videoPath: Value<StoredPath?>(
+          rootRegistry.toStored('D:/A/Show/Show S02E03.mkv'),
+        ),
       ),
     );
     workA = VideoSourceScrapeWork(
@@ -932,7 +938,7 @@ Future<(SourceLibraryRow, VideoBookRow)> _addSourceEpisode(
     VideoBooksCompanion(
       bookUid: Value<String>(bookUid),
       title: Value<String>(bookUid),
-      videoPath: Value<String>(videoPath),
+      videoPath: Value<StoredPath?>(rootRegistry.toStored(videoPath)),
       sourceId: Value<int?>(sourceId),
     ),
   );

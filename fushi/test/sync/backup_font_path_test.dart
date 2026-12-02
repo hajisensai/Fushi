@@ -6,6 +6,7 @@ import 'package:fushi/src/sync/backup_service.dart';
 import 'package:fushi/src/sync/backup_path_rebase.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'temp_dir_cleanup.dart';
+import '../helpers/app_prefs_host_context.dart';
 
 void main() {
   // ── BUG-183 unit: pure font-list path rebasing ──────────────────────────
@@ -262,12 +263,15 @@ void main() {
 
       final FushiDatabase dstDb = FushiDatabase.forTestingDirectory(
         dstDir.path,
+        hostContext: appPrefsTestHostContext(),
       );
       addTearDown(dstDb.close);
-      final Map<String, String> prefs = await dstDb.getAllPrefs();
+      // 低层读口交库内形态；读回的库用 app 偏好登记表开、经同一个读出换算按本机路径断言。
+      final PrefsCore prefs = dstDb.fixedPrefsCore(await dstDb.getAllPrefs());
 
       final List<dynamic> body =
-          jsonDecode(prefs['src:reader_fushi:custom_fonts']!) as List<dynamic>;
+          jsonDecode(prefs.rawOf('src:reader_fushi:custom_fonts')!)
+              as List<dynamic>;
       expect((body[0] as Map)['path'], '${dstFontsDir.path}/Klee_1.ttf');
       expect(
         await File((body[0] as Map)['path'] as String).exists(),
@@ -276,12 +280,14 @@ void main() {
       );
 
       final List<dynamic> ui =
-          jsonDecode(prefs['src:reader_fushi:app_ui_fonts']!) as List<dynamic>;
+          jsonDecode(prefs.rawOf('src:reader_fushi:app_ui_fonts')!)
+              as List<dynamic>;
       expect((ui[0] as Map)['path'], '${dstFontsDir.path}/Mincho_2.otf');
       expect((ui[1] as Map)['path'], isNull);
 
       final List<dynamic> dict =
-          jsonDecode(prefs['src:reader_fushi:dict_fonts']!) as List<dynamic>;
+          jsonDecode(prefs.rawOf('src:reader_fushi:dict_fonts')!)
+              as List<dynamic>;
       expect((dict[0] as Map)['path'], '${dstFontsDir.path}/Klee_1.ttf');
       expect((dict[0] as Map)['enabled'], false);
 
@@ -289,7 +295,7 @@ void main() {
       // rebased onto this device's root (not leaked), proving the new key is in
       // both `_legacyFontPrefKeys` whitelists.
       final List<dynamic> videoSub =
-          jsonDecode(prefs['src:reader_fushi:video_sub_fonts']!)
+          jsonDecode(prefs.rawOf('src:reader_fushi:video_sub_fonts')!)
               as List<dynamic>;
       expect((videoSub[0] as Map)['path'], '${dstFontsDir.path}/Mincho_2.otf');
       expect(
@@ -300,7 +306,7 @@ void main() {
             'device root',
       );
       final List<dynamic> gameLookup =
-          jsonDecode(prefs['src:reader_fushi:game_lookup_fonts']!)
+          jsonDecode(prefs.rawOf('src:reader_fushi:game_lookup_fonts')!)
               as List<dynamic>;
       expect((gameLookup[0] as Map)['path'], '${dstFontsDir.path}/Klee_1.ttf');
       expect(
@@ -311,7 +317,7 @@ void main() {
             'device root',
       );
       final List<dynamic> floatingLyric =
-          jsonDecode(prefs['src:reader_fushi:floating_lyric_fonts']!)
+          jsonDecode(prefs.rawOf('src:reader_fushi:floating_lyric_fonts')!)
               as List<dynamic>;
       expect(
         (floatingLyric[0] as Map)['path'],
@@ -326,7 +332,7 @@ void main() {
       );
 
       final Map<String, dynamic> catalog =
-          jsonDecode(prefs['src:reader_fushi:font_catalog']!)
+          jsonDecode(prefs.rawOf('src:reader_fushi:font_catalog')!)
               as Map<String, dynamic>;
       final List<dynamic> catalogFonts = catalog['fonts'] as List<dynamic>;
       final Map<String, Object?> catalogPathById = <String, Object?>{
@@ -338,7 +344,7 @@ void main() {
       expect(catalogPathById['font_3'], isNull);
 
       final Map<String, dynamic> targets =
-          jsonDecode(prefs['src:reader_fushi:font_targets']!)
+          jsonDecode(prefs.rawOf('src:reader_fushi:font_targets')!)
               as Map<String, dynamic>;
       final Map<String, dynamic> targetRows =
           (targets['targets'] as Map<dynamic, dynamic>).cast<String, dynamic>();

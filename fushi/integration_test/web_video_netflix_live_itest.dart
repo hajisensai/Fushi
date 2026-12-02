@@ -109,7 +109,7 @@ void main() {
         VideoBooksCompanion(
           bookUid: Value(uid),
           title: const Value('Netflix live itest'),
-          videoPath: Value(_url),
+          videoPath: Value(rootRegistry.toStored(_url)),
         ),
       );
       debugPrint('[web-video-itest] seeded uid=$uid url=$_url');

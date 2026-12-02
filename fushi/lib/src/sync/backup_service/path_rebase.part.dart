@@ -68,11 +68,11 @@ Future<void> _rebaseGameCoverPaths({
   );
   try {
     for (final GalgameRow g in await db.getAllGalgames()) {
-      final String? cover = g.coverPath;
+      final String? cover = rootRegistry.tryResolveNullable(g.coverPath);
       if (cover == null) continue;
       final String rebased = rebasePath(cover, oldRoot, newGameCoversRoot);
       if (rebased == cover) continue;
-      await db.setGalgameCoverPath(g.id, rebased);
+      await db.setGalgameCoverPath(g.id, rootRegistry.toStored(rebased));
     }
     await db.customStatement('PRAGMA wal_checkpoint(TRUNCATE)');
   } finally {
@@ -132,10 +132,16 @@ Future<void> _rebaseContentPaths({
         await db.updateEpubBookContentPaths(
           b.bookKey,
           epubPath: rebasePath(b.epubPath, oldBooks, newBooksRoot),
-          extractDir: _resolveExtractDirOnDevice(
-            rebasePath(b.extractDir, oldBooks, newBooksRoot),
-            b.bookKey,
-            newBooksRoot,
+          extractDir: rootRegistry.toStoredNullable(
+            _resolveExtractDirOnDevice(
+              rebasePath(
+                rootRegistry.localPathOrEmpty(b.extractDir),
+                oldBooks,
+                newBooksRoot,
+              ),
+              b.bookKey,
+              newBooksRoot,
+            ),
           ),
           coverPath: b.coverPath == null
               ? null
@@ -155,17 +161,25 @@ Future<void> _rebaseContentPaths({
           a.bookKey,
           audioRoot: a.audioRoot == null
               ? null
-              : rebasePath(a.audioRoot!, oldAudio, newAudiobooksRoot),
+              : rootRegistry.toStored(
+                  rebasePath(
+                    rootRegistry.localPathOrEmpty(a.audioRoot!),
+                    oldAudio,
+                    newAudiobooksRoot,
+                  ),
+                ),
           audioPathsJson: _rebaseAudioPathsJson(
             a.audioPathsJson,
             oldAudio,
             newAudiobooksRoot,
             a.bookKey,
           ),
-          alignmentPath: rebasePath(
-            a.alignmentPath,
-            oldAudio,
-            newAudiobooksRoot,
+          alignmentPath: rootRegistry.toStoredNullable(
+            rebasePath(
+              rootRegistry.localPathOrEmpty(a.alignmentPath),
+              oldAudio,
+              newAudiobooksRoot,
+            ),
           ),
         );
       }
@@ -188,22 +202,36 @@ Future<void> _rebaseContentPaths({
           srt.uid,
           audioRoot: srt.audioRoot == null
               ? null
-              : rebasePath(srt.audioRoot!, oldAudio, newAudiobooksRoot),
+              : rootRegistry.toStored(
+                  rebasePath(
+                    rootRegistry.localPathOrEmpty(srt.audioRoot!),
+                    oldAudio,
+                    newAudiobooksRoot,
+                  ),
+                ),
           audioPathsJson: _rebaseAudioPathsJson(
             srt.audioPathsJson,
             oldAudio,
             newAudiobooksRoot,
             srt.uid,
           ),
-          srtPath: rebasePath(srt.srtPath, oldAudio, newAudiobooksRoot),
+          srtPath: rootRegistry.toStoredNullable(
+            rebasePath(
+              rootRegistry.localPathOrEmpty(srt.srtPath),
+              oldAudio,
+              newAudiobooksRoot,
+            ),
+          ),
           coverPath: srt.coverPath == null
               ? null
-              : _rebaseEither(
-                  srt.coverPath!,
-                  oldAudio,
-                  newAudiobooksRoot,
-                  oldBooks,
-                  newBooksRoot,
+              : rootRegistry.toStored(
+                  _rebaseEither(
+                    rootRegistry.localPathOrEmpty(srt.coverPath!),
+                    oldAudio,
+                    newAudiobooksRoot,
+                    oldBooks,
+                    newBooksRoot,
+                  ),
                 ),
         );
       }
@@ -215,10 +243,16 @@ Future<void> _rebaseContentPaths({
 }
 
 /// Rebases every path inside a persisted `audioPathsJson` string list from
-/// [oldRoot] onto [newRoot]. A malformed value (corrupt row, not a JSON
-/// string-list) must not abort the whole import -- it is returned verbatim
-/// and the failure is logged with [rowKey] (review W3). Shared by the
-/// `audiobooks` and `srt_books` rebases so the two can never drift.
+/// [oldRoot] onto [newRoot]. Returns null when the column should be left as
+/// it is (`updateAudiobookPaths` / `updateSrtBookPaths` treat null as "don't
+/// touch"): no value, nothing changed, or a malformed value (corrupt row, not
+/// a JSON string-list). A malformed value must not abort the whole import --
+/// it stays verbatim in the row and the failure is logged with [rowKey]
+/// (review W3). It is left untouched rather than written back: the write
+/// boundary rejects a value it cannot parse (`UnstorablePathValueException`),
+/// and writing back what is already there would change nothing anyway.
+/// Shared by the `audiobooks` and `srt_books` rebases so the two can never
+/// drift.
 String? _rebaseAudioPathsJson(
   String? json,
   String oldRoot,
@@ -228,18 +262,19 @@ String? _rebaseAudioPathsJson(
   if (json == null) return null;
   try {
     final dynamic decoded = jsonDecode(json);
-    if (decoded is! List) return json;
-    return jsonEncode(
+    if (decoded is! List) return null;
+    final String rebased = jsonEncode(
       decoded
           .whereType<String>()
           .map((String s) => rebasePath(s, oldRoot, newRoot))
           .toList(),
     );
+    return rebased == json ? null : rebased;
   } catch (e) {
     debugPrint(
       'BackupService: skipped rebasing audioPathsJson for $rowKey: $e',
     );
-    return json;
+    return null;
   }
 }
 
@@ -261,7 +296,8 @@ Future<void> _rebaseFontPaths({
     hostContext: AppDatabaseHostContexts.live,
   );
   try {
-    final Map<String, String> prefs = await db.getAllPrefs();
+    // 低层读口交库内形态；字体路径按本机形态改写，写回经 setPref（写入口换回库内形态）。
+    final Map<String, String> prefs = await _localPrefValues(db);
     final String? catalog = prefs[_fontCatalogPrefKey];
     if (catalog != null) {
       final String rebasedCatalog = rebaseFontCatalogJson(
@@ -312,7 +348,8 @@ Future<void> _rebaseLocalAudioPaths({
     hostContext: AppDatabaseHostContexts.live,
   );
   try {
-    final Map<String, String> prefs = await db.getAllPrefs();
+    // 低层读口交库内形态；发音库路径按本机形态改写（同上）。
+    final Map<String, String> prefs = await _localPrefValues(db);
     await _normalizePrefInPlace(
       db,
       prefs,
@@ -332,9 +369,20 @@ Future<void> _rebaseLocalAudioPaths({
   }
 }
 
-/// Reads [key] from [prefs], runs the tag-aware [transform] on its stored
-/// value, and writes it back when it changed. No-op when the key is absent or
-/// the value is unchanged.
+/// The imported DB's raw pref values (with their `PrefCodec` tags) in LOCAL
+/// form: path-shaped keys are stored as logical paths, and the rebasers below
+/// rewrite local paths, so each value goes through the same read-side
+/// conversion as the app's `prefsCore` ([FushiDatabase.localPrefValue]).
+/// Writes go back through [FushiDatabase.setPref], which converts back.
+Future<Map<String, String>> _localPrefValues(FushiDatabase db) async =>
+    <String, String>{
+      for (final MapEntry<String, String> e in (await db.getAllPrefs()).entries)
+        e.key: db.localPrefValue(e.key, e.value),
+    };
+
+/// Reads [key] from [prefs] (local form), runs the tag-aware [transform] on
+/// its value, and writes it back when it changed. No-op when the key is absent
+/// or the value is unchanged.
 Future<void> _normalizePrefInPlace(
   FushiDatabase db,
   Map<String, String> prefs,
@@ -386,7 +434,7 @@ Future<void> _rebaseVideoPaths({
   try {
     for (final VideoBookRow row in await db.allVideoBooks()) {
       final String videoPath = _rebaseVideoPath(
-        row.videoPath,
+        rootRegistry.localPathOrEmpty(row.videoPath),
         meta.videoFiles,
         newVideosRoot,
       );
@@ -395,13 +443,23 @@ Future<void> _rebaseVideoPaths({
         meta.videoFiles,
         newVideosRoot,
       );
-      if (videoPath == row.videoPath && playlistJson == row.playlistJson) {
+      if (videoPath == rootRegistry.localPathOrEmpty(row.videoPath) &&
+          playlistJson == row.playlistJson) {
         continue;
       }
+      // 行值是解析后的本机形态；裸 SQL 写回前换回库内形态。
+      final Map<String, Object?> stored = storeRawPathColumns(
+        db,
+        'video_books',
+        <String, Object?>{
+          'video_path': videoPath,
+          'playlist_json': playlistJson,
+        },
+      );
       await db.customStatement(
         'UPDATE video_books SET video_path = ?, playlist_json = ? '
         'WHERE book_uid = ?',
-        <Object?>[videoPath, playlistJson, row.bookUid],
+        <Object?>[stored['video_path'], stored['playlist_json'], row.bookUid],
       );
     }
     await db.customStatement('PRAGMA wal_checkpoint(TRUNCATE)');

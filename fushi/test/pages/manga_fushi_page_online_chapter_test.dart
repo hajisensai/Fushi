@@ -344,7 +344,10 @@ void main() {
       final EpubBookRow row = await library.add(_entry());
       bookKey = row.bookKey;
       // 新读者从最旧一话（列表末尾 = Chapter 1）开始。
-      await _writeDownloadedChapter(row.extractDir, '/chapter/1');
+      await _writeDownloadedChapter(
+        rootRegistry.localPathOrEmpty(row.extractDir),
+        '/chapter/1',
+      );
 
       await tester.pumpWidget(_harness(appModel, bookKey));
       await _pumpUntil(
@@ -483,7 +486,7 @@ void main() {
     await tester.runAsync(() async {
       final EpubBookRow row = await library.add(_entry());
       bookKey = row.bookKey;
-      bookDir = row.extractDir;
+      bookDir = rootRegistry.localPathOrEmpty(row.extractDir);
       await tester.pumpWidget(_harness(appModel, bookKey));
       await _pumpUntil(
         tester,
@@ -506,7 +509,10 @@ void main() {
     // runAsync 里跑，FakeAsync 区里 await 它会永远挂住。
     final EpubBookRow after = (await db.getEpubBook(bookKey))!;
     final bool downloaded = (await tester.runAsync(
-      () => isChapterDownloaded(after.extractDir, '/chapter/1'),
+      () => isChapterDownloaded(
+        rootRegistry.localPathOrEmpty(after.extractDir),
+        '/chapter/1',
+      ),
     ))!;
     expect(downloaded, isFalse);
     expect(

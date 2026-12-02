@@ -188,7 +188,7 @@ String preferredTranscriptExportPath(String srtPath) {
 ///
 /// 1–2 步（整书重切的打包 / 编辑距离对齐 FFI / 结果组装、换正文、读能量包络与吸附）
 /// 整段放在一个后台 isolate 里跑（与匹配器的 `EpubCueMatcher.matchInIsolate` 同一种
-/// `Isolate.run`；fushi_compute 在工作 isolate 里按同一套规则自行加载），大书不在 UI
+/// `runIsolateWithRoots`；fushi_compute 在工作 isolate 里按同一套规则自行加载），大书不在 UI
 /// isolate 上卡帧。cue 与匹配结果是纯数据，拷过去、算完经 `Isolate.exit` 交回：返回的
 /// cue 是新对象，调用方一律用返回值（对话框据此换掉自己持有的列表内容）。两步都不需要
 /// （不是转录产物、没有 token 时间）时不派发，原列表原样返回。
@@ -343,11 +343,11 @@ const String kAlignedCueIsolateName = 'fushi-aligned-cue-finish';
 @visibleForTesting
 String? debugLastAlignedCueIsolate;
 
-/// 单独成函数：交给 `Isolate.run` 的闭包只捕获 [request]，不把调用方的其它局部变量
+/// 单独成函数：交给 `runIsolateWithRoots` 的闭包只捕获 [request]，不把调用方的其它局部变量
 /// 一起拷过 isolate 边界。
 Future<AlignedCueComputation> _computeAlignedCuesInBackground(
   AlignedCueRequest request,
-) => Isolate.run(
+) => runIsolateWithRoots(
   () => computeAlignedCues(request),
   debugName: kAlignedCueIsolateName,
 );
@@ -440,7 +440,7 @@ List<EpubSection> epubSectionsFromBook(EpubBook epubBook) {
 /// isolate 的临时实例上，不进主 isolate 的错误日志（与 `EpubImporter` 的导入
 /// isolate 同款）；解析整体失败仍会抛回调用方并由其记日志。
 Future<List<EpubSection>> loadEpubSectionsInBackground(String extractDir) =>
-    Isolate.run(() => epubSectionsFromExtractDir(extractDir));
+    runIsolateWithRoots(() => epubSectionsFromExtractDir(extractDir));
 
 /// 按字幕扩展名分派解析器（原两个导入对话框各持等价副本，已收敛到此单一真相源）。
 Future<List<AudioCue>> parseCuesForFormat(
@@ -660,7 +660,7 @@ Future<AudiobookAlignmentResult> alignAndPersistAudiobook({
           await audiobookRepo.replaceAlignment(
             bookKey: bookKey,
             format: ext,
-            path: persistedSrt,
+            path: rootRegistry.toStored(persistedSrt),
           );
           if (landedAudio.isNotEmpty) {
             await audiobookRepo.replaceAudio(

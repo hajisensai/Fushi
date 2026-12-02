@@ -379,7 +379,9 @@ Future<VideoPendingScrapeWork> _seedPendingWork(FushiDatabase db) async {
     VideoBooksCompanion(
       bookUid: const Value<String>('movie-a'),
       title: const Value<String>('Unscraped Movie'),
-      videoPath: const Value<String>('/nonexistent/video/Unscraped Movie.mkv'),
+      videoPath: Value<StoredPath?>(
+        rootRegistry.toStored('/nonexistent/video/Unscraped Movie.mkv'),
+      ),
       sourceId: Value<int?>(sourceId),
     ),
   );

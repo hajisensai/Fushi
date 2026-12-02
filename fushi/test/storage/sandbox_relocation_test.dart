@@ -10,6 +10,8 @@ import 'package:fushi/src/storage/data_root_migrator.dart'
     show DocumentsPathRebaser;
 import 'package:fushi/src/storage/sandbox_relocation.dart';
 
+import '../helpers/test_storage_roots.dart';
+
 /// iOS「每次更新文件都失效」的回归。
 ///
 /// 根因：库里存绝对路径，而 iOS 的 app 容器 UUID **每次安装/更新都会变**。文件
@@ -127,7 +129,7 @@ void main() {
           bookKey: 'book1',
           title: '言の葉の庭',
           epubPath: 'manga.json',
-          extractDir: staleDir,
+          extractDir: rootRegistry.toStored(staleDir),
           chapterCount: 1,
           chaptersJson: '[]',
           importedAt: DateTime.now().millisecondsSinceEpoch,
@@ -145,6 +147,7 @@ void main() {
     });
 
     tearDown(() async {
+      restoreEmptyTestStorageRoots();
       await db.close();
       if (sandbox.existsSync()) sandbox.deleteSync(recursive: true);
     });
@@ -152,6 +155,11 @@ void main() {
     test('台账为空 + 存量已被挪走 → 反推并重基（补救已经坏掉的安装）', () async {
       final String staleDir = await seedMovedBook();
 
+      // 生产上宿主先按当前根登记根注册表，再做启动期对账。
+      registerTestStorageRoots(
+        documents: newRoot.path,
+        support: p.join(sandbox.path, 'BBBB-2222', 'Support'),
+      );
       final SandboxRelocationOutcome outcome =
           await SandboxRelocation.reconcile(
             db: db,
@@ -163,14 +171,16 @@ void main() {
       expect(outcome.source, SandboxRelocationSource.derivedFromData);
 
       final EpubBookRow row = (await db.getAllEpubBooks()).single;
-      expect(row.extractDir, isNot(staleDir));
+      expect(rootRegistry.resolveNullable(row.extractDir), isNot(staleDir));
       expect(
-        Directory(row.extractDir).existsSync(),
+        Directory(rootRegistry.localPathOrEmpty(row.extractDir)).existsSync(),
         isTrue,
         reason: '重基后的目录必须真的存在——否则等于把一种坏换成另一种坏',
       );
       expect(
-        File(p.join(row.extractDir, 'manga.json')).existsSync(),
+        File(
+          p.join(rootRegistry.localPathOrEmpty(row.extractDir), 'manga.json'),
+        ).existsSync(),
         isTrue,
         reason: '书的正文文件要能沿新路径打开，这才是用户口中的「书回来了」',
       );
@@ -178,6 +188,11 @@ void main() {
 
     test('重基后写下台账：下一次漂移走精确路径，不再依赖反推', () async {
       await seedMovedBook();
+      // 生产上宿主先按当前根登记根注册表，再做启动期对账。
+      registerTestStorageRoots(
+        documents: newRoot.path,
+        support: p.join(sandbox.path, 'BBBB-2222', 'Support'),
+      );
       await SandboxRelocation.reconcile(
         db: db,
         documentsRoot: newRoot.path,
@@ -199,6 +214,11 @@ void main() {
         p.join(thirdRoot.path, 'fushi_books', 'book1', 'manga.json'),
       ).writeAsStringSync('{}');
 
+      // 生产上宿主先按当前根登记根注册表，再做启动期对账。
+      registerTestStorageRoots(
+        documents: thirdRoot.path,
+        support: p.join(sandbox.path, 'CCCC-3333', 'Support'),
+      );
       final SandboxRelocationOutcome second = await SandboxRelocation.reconcile(
         db: db,
         documentsRoot: thirdRoot.path,
@@ -209,7 +229,13 @@ void main() {
       expect(second.source, SandboxRelocationSource.ledger);
       expect(second.oldDocumentsRoot, newRoot.path);
       final EpubBookRow row = (await db.getAllEpubBooks()).single;
-      expect(p.isWithin(thirdRoot.path, row.extractDir), isTrue);
+      expect(
+        p.isWithin(
+          thirdRoot.path,
+          rootRegistry.localPathOrEmpty(row.extractDir),
+        ),
+        isTrue,
+      );
     });
 
     test('根没变 → 一个字节都不改，只记台账', () async {
@@ -221,13 +247,18 @@ void main() {
           bookKey: 'book1',
           title: 'stable',
           epubPath: 'manga.json',
-          extractDir: live.path,
+          extractDir: rootRegistry.toStored(live.path),
           chapterCount: 1,
           chaptersJson: '[]',
           importedAt: DateTime.now().millisecondsSinceEpoch,
         ),
       );
 
+      // 生产上宿主先按当前根登记根注册表，再做启动期对账。
+      registerTestStorageRoots(
+        documents: newRoot.path,
+        support: p.join(sandbox.path, 'BBBB-2222', 'Support'),
+      );
       final SandboxRelocationOutcome first = await SandboxRelocation.reconcile(
         db: db,
         documentsRoot: newRoot.path,
@@ -236,16 +267,31 @@ void main() {
       expect(first.rebased, isFalse);
 
       // 第二次启动，根仍然没变。
+      // 生产上宿主先按当前根登记根注册表，再做启动期对账。
+      registerTestStorageRoots(
+        documents: newRoot.path,
+        support: p.join(sandbox.path, 'BBBB-2222', 'Support'),
+      );
       final SandboxRelocationOutcome second = await SandboxRelocation.reconcile(
         db: db,
         documentsRoot: newRoot.path,
         supportRoot: p.join(sandbox.path, 'BBBB-2222', 'Support'),
       );
       expect(second.rebased, isFalse);
-      expect((await db.getAllEpubBooks()).single.extractDir, live.path);
+      expect(
+        rootRegistry.resolveNullable(
+          (await db.getAllEpubBooks()).single.extractDir,
+        ),
+        live.path,
+      );
     });
 
     test('全新安装（库是空的）→ 无事发生，不炸', () async {
+      // 生产上宿主先按当前根登记根注册表，再做启动期对账。
+      registerTestStorageRoots(
+        documents: newRoot.path,
+        support: p.join(sandbox.path, 'BBBB-2222', 'Support'),
+      );
       final SandboxRelocationOutcome outcome =
           await SandboxRelocation.reconcile(
             db: db,
@@ -270,13 +316,18 @@ void main() {
           bookKey: 'external1',
           title: 'external',
           epubPath: 'x.epub',
-          extractDir: external.path,
+          extractDir: rootRegistry.toStored(external.path),
           chapterCount: 1,
           chaptersJson: '[]',
           importedAt: DateTime.now().millisecondsSinceEpoch,
         ),
       );
 
+      // 生产上宿主先按当前根登记根注册表，再做启动期对账。
+      registerTestStorageRoots(
+        documents: newRoot.path,
+        support: p.join(sandbox.path, 'BBBB-2222', 'Support'),
+      );
       await SandboxRelocation.reconcile(
         db: db,
         documentsRoot: newRoot.path,
@@ -287,7 +338,7 @@ void main() {
         (EpubBookRow r) => r.bookKey == 'external1',
       );
       expect(
-        kept.extractDir,
+        rootRegistry.resolveNullable(kept.extractDir),
         external.path,
         reason: '数据根之外的路径不在重基作用域内，改它就是数据损坏',
       );
@@ -307,13 +358,18 @@ void main() {
           bookKey: 'foreign1',
           title: 'foreign',
           epubPath: 'x.epub',
-          extractDir: foreign.path,
+          extractDir: rootRegistry.toStored(foreign.path),
           chapterCount: 1,
           chaptersJson: '[]',
           importedAt: DateTime.now().millisecondsSinceEpoch,
         ),
       );
 
+      // 生产上宿主先按当前根登记根注册表，再做启动期对账。
+      registerTestStorageRoots(
+        documents: newRoot.path,
+        support: p.join(sandbox.path, 'BBBB-2222', 'Support'),
+      );
       final SandboxRelocationOutcome outcome =
           await SandboxRelocation.reconcile(
             db: db,
@@ -326,7 +382,7 @@ void main() {
         (EpubBookRow r) => r.bookKey == 'foreign1',
       );
       expect(
-        kept.extractDir,
+        rootRegistry.resolveNullable(kept.extractDir),
         foreign.path,
         reason:
             'MyNasLibrary 不是 Fushi 的顶层项，重基不该碰它 —— '
@@ -352,13 +408,18 @@ void main() {
           bookKey: 'nested1',
           title: 'nested',
           epubPath: 'x.epub',
-          extractDir: live.path,
+          extractDir: rootRegistry.toStored(live.path),
           chapterCount: 1,
           chaptersJson: '[]',
           importedAt: DateTime.now().millisecondsSinceEpoch,
         ),
       );
 
+      // 生产上宿主先按当前根登记根注册表，再做启动期对账。
+      registerTestStorageRoots(
+        documents: nested.path,
+        support: p.join(sandbox.path, 'BBBB-2222', 'Support'),
+      );
       final SandboxRelocationOutcome outcome =
           await SandboxRelocation.reconcile(
             db: db,
@@ -368,7 +429,9 @@ void main() {
 
       expect(outcome.rebased, isFalse, reason: '嵌套根不是容器漂移，不该重基');
       expect(
-        (await db.getAllEpubBooks()).single.extractDir,
+        rootRegistry.resolveNullable(
+          (await db.getAllEpubBooks()).single.extractDir,
+        ),
         live.path,
         reason: '再重基一次就会变成 <新根>/Hibiki/data/fushi_books/book1（BUG-1174 ③）',
       );
@@ -397,6 +460,7 @@ void main() {
     });
 
     tearDown(() async {
+      restoreEmptyTestStorageRoots();
       await db.close();
       if (sandbox.existsSync()) sandbox.deleteSync(recursive: true);
     });
@@ -412,7 +476,7 @@ void main() {
           bookKey: 'norway',
           title: 'ノルウェイの森',
           epubPath: 'o.epub',
-          extractDir: dir,
+          extractDir: rootRegistry.toStored(dir),
           chapterCount: 1,
           chaptersJson: '[]',
           importedAt: 0,
@@ -430,6 +494,11 @@ void main() {
         external.path,
       );
 
+      // 生产上宿主先按当前根登记根注册表，再做启动期对账。
+      registerTestStorageRoots(
+        documents: internal.path,
+        support: p.join(sandbox.path, 'data', 'files'),
+      );
       final SandboxRelocationOutcome outcome =
           await SandboxRelocation.reconcile(
             db: db,
@@ -442,7 +511,9 @@ void main() {
       expect(outcome.refusedEvidence!.contradicted, 1);
       expect(outcome.isNoteworthy, isTrue, reason: '拒绝要进诊断日志');
       expect(
-        (await db.getAllEpubBooks()).single.extractDir,
+        rootRegistry.resolveNullable(
+          (await db.getAllEpubBooks()).single.extractDir,
+        ),
         live,
         reason: '旧实现在这里把路径改到空的内部根，整个书架封面 / 音频集体丢失',
       );
@@ -467,6 +538,11 @@ void main() {
         internal.path,
       );
 
+      // 生产上宿主先按当前根登记根注册表，再做启动期对账。
+      registerTestStorageRoots(
+        documents: external.path,
+        support: p.join(sandbox.path, 'data', 'files'),
+      );
       final SandboxRelocationOutcome outcome =
           await SandboxRelocation.reconcile(
             db: db,
@@ -475,7 +551,9 @@ void main() {
           );
 
       expect(outcome.rebased, isTrue);
-      final String repaired = (await db.getAllEpubBooks()).single.extractDir;
+      final String repaired = rootRegistry.localPathOrEmpty(
+        (await db.getAllEpubBooks()).single.extractDir,
+      );
       expect(
         File(p.join(repaired, 'cover.jpg')).existsSync(),
         isTrue,
@@ -495,6 +573,11 @@ void main() {
         external.path,
       );
 
+      // 生产上宿主先按当前根登记根注册表，再做启动期对账。
+      registerTestStorageRoots(
+        documents: internal.path,
+        support: p.join(sandbox.path, 'data', 'files'),
+      );
       final SandboxRelocationOutcome outcome =
           await SandboxRelocation.reconcile(
             db: db,
@@ -504,7 +587,9 @@ void main() {
 
       expect(outcome.rebased, isTrue);
       expect(outcome.refusedEvidence, isNull);
-      final String repaired = (await db.getAllEpubBooks()).single.extractDir;
+      final String repaired = rootRegistry.localPathOrEmpty(
+        (await db.getAllEpubBooks()).single.extractDir,
+      );
       expect(p.isWithin(internal.path, repaired), isTrue);
       expect(File(p.join(repaired, 'cover.jpg')).existsSync(), isTrue);
       expect(
@@ -521,6 +606,7 @@ void main() {
       oldRoot: oldRoot,
       newRoot: newRoot,
       scopeTopLevelNames: AppPaths.fushiOwnedDocumentsEntries,
+      storedRoot: StorageRootId.documents,
     );
 
     SandboxRebaseEvidence evidence(List<String> stored, Set<String> onDisk) =>

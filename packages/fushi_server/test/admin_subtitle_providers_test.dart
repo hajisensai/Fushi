@@ -561,7 +561,9 @@ void main() {
         originalRelativePath: p.basename(video.path),
         currentRelativePath: p.basename(video.path),
         targetRelativePath: Value<String?>(p.basename(video.path)),
-        finalAbsolutePath: Value<String?>(video.path),
+        finalAbsolutePath: Value<StoredPath?>(
+          rootRegistry.toStoredNullable(video.path),
+        ),
         kind: const Value<String>('video'),
         season: const Value<int?>(1),
         episode: const Value<int?>(2),

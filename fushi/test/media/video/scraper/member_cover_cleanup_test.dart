@@ -178,8 +178,8 @@ void main() {
         VideoBooksCompanion(
           bookUid: Value(uid),
           title: Value(uid),
-          videoPath: Value('D:/v/$uid.mkv'),
-          coverPath: Value(coverPath),
+          videoPath: Value(rootRegistry.toStored('D:/v/$uid.mkv')),
+          coverPath: Value(rootRegistry.toStoredNullable(coverPath)),
         ),
       );
     }
@@ -258,7 +258,12 @@ void main() {
         collectionCovers.path,
         videoCoverFileName('$a'),
       );
-      expect((await db.getMediaCollectionById(a))!.coverPath, promoted);
+      expect(
+        rootRegistry.resolveNullable(
+          (await db.getMediaCollectionById(a))!.coverPath,
+        ),
+        promoted,
+      );
       expect(File(promoted).readAsBytesSync(), _jpegBytes);
 
       // 误删方向：其余四本全部原封不动。
@@ -271,7 +276,7 @@ void main() {
       ]) {
         final VideoBookRow row = (await db.getVideoBookByBookUid(uid))!;
         expect(row.coverPath, isNotNull, reason: '$uid 的封面被误清了');
-        expect(File(row.coverPath!).existsSync(), isTrue);
+        expect(File(rootRegistry.resolve(row.coverPath!)).existsSync(), isTrue);
       }
       expect((await coverMeta.get('video/ep2'))!.origin, CoverOrigin.autoFrame);
       expect(
@@ -298,11 +303,16 @@ void main() {
       await db.addToCollection(cid, MediaKind.video, 'video/e2');
       final File own = File(p.join(collectionCovers.path, 'own.jpg'));
       await own.writeAsBytes(fakePngBytes());
-      await db.updateMediaCollectionCoverPath(cid, own.path);
+      await db.updateMediaCollectionCoverPath(
+        cid,
+        rootRegistry.toStored(own.path),
+      );
 
       expect(await run(), 1);
       expect(
-        (await db.getMediaCollectionById(cid))!.coverPath,
+        rootRegistry.resolveNullable(
+          (await db.getMediaCollectionById(cid))!.coverPath,
+        ),
         own.path,
         reason: '合集已有的自有封面（用户刮的）不许被存量清理顶掉',
       );
@@ -322,9 +332,16 @@ void main() {
       await db.addToCollection(cid, MediaKind.video, 'video/a2');
 
       expect(await run(), 1);
-      final String? after = (await db.getMediaCollectionById(cid))!.coverPath;
+      final String? after = rootRegistry.resolveNullable(
+        (await db.getMediaCollectionById(cid))!.coverPath,
+      );
       expect(await run(), 0);
-      expect((await db.getMediaCollectionById(cid))!.coverPath, after);
+      expect(
+        rootRegistry.resolveNullable(
+          (await db.getMediaCollectionById(cid))!.coverPath,
+        ),
+        after,
+      );
       expect(
         (await db.getVideoBookByBookUid('video/a2'))!.coverPath,
         isNotNull,
@@ -343,14 +360,14 @@ void main() {
       await db.addToCollection(cid, MediaKind.video, 'video/g2');
       await run();
 
-      final String promoted = (await db.getMediaCollectionById(
-        cid,
-      ))!.coverPath!;
+      final String promoted = rootRegistry.resolve(
+        (await db.getMediaCollectionById(cid))!.coverPath!,
+      );
       // GC 的保留集只含全库 video_books.cover_path（清完 g1 后就剩 g2）。
       await VideoStorage.gcOrphanCovers(
         referencedCoverPaths: <String>[
           for (final VideoBookRow r in await db.allVideoBooks())
-            if (r.coverPath != null) r.coverPath!,
+            if (r.coverPath != null) rootRegistry.resolve(r.coverPath!),
         ],
         coversDirectory: covers,
       );
@@ -361,7 +378,9 @@ void main() {
       );
       expect(
         File(
-          (await db.getVideoBookByBookUid('video/g2'))!.coverPath!,
+          rootRegistry.resolve(
+            (await db.getVideoBookByBookUid('video/g2'))!.coverPath!,
+          ),
         ).existsSync(),
         isTrue,
         reason: '仍被引用的成员封面不许被 GC 删',

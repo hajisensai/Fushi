@@ -32,7 +32,7 @@ MusicTracksCompanion _track(
 }) => MusicTracksCompanion.insert(
   trackUid: uid,
   sourceId: Value<int?>(sourceId),
-  path: path,
+  path: rootRegistry.toStored(path),
   durationMs: Value<int?>(durationMs),
   sampleRate: const Value<int?>(44100),
   channels: const Value<int?>(2),
@@ -222,7 +222,18 @@ void main() {
       );
       expect(
         await _col(db, 'SELECT path_key FROM music_tracks GROUP BY path_key'),
-        <String>[musicTrackPathKey(x.a)],
+        <String>[
+          // v183 起比较键按库内逻辑路径算（BUG-5806）：落在登记来源下的曲目是
+          // `fushi-src://<id>/<rel>`，否则是规范化后的外部路径。
+          musicTrackStoredPathKey(
+            StoredPath.parse(
+              (await _col(
+                db,
+                'SELECT path FROM music_tracks ORDER BY track_uid LIMIT 1',
+              )).single,
+            ),
+          ),
+        ],
       );
     }
 
@@ -296,7 +307,7 @@ void main() {
       expect(remap, <String, String>{'new': 'old'});
       final List<MusicTrackRow> rows = await db.select(db.musicTracks).get();
       expect(rows.single.trackUid, 'old');
-      expect(rows.single.path, x.b);
+      expect(rootRegistry.resolveNullable(rows.single.path), x.b);
       expect(rows.single.albumUid, 'albOld');
       expect(rows.single.addedAt, 1, reason: '入库时刻不被冲掉');
       expect(await _col(db, 'SELECT album_uid FROM music_albums'), <String>[

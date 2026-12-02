@@ -71,7 +71,7 @@ void main() {
         bookKey: bookKey,
         title: '漫画の読書設定 — Desktop settings',
         epubPath: 'manga.json',
-        extractDir: bookDir.path,
+        extractDir: rootRegistry.toStored(bookDir.path),
         chapterCount: pages.length,
         chaptersJson: '[]',
         importedAt: DateTime.now().millisecondsSinceEpoch,

@@ -172,7 +172,7 @@ class SrtBookRepository {
       await _mirrorAudioToAudiobook(
         row,
         audioPathsJson: Value<String?>(jsonEncode(persisted)),
-        audioRoot: const Value<String?>(null),
+        audioRoot: const Value<StoredPath?>(null),
       );
     }
 
@@ -246,7 +246,7 @@ class SrtBookRepository {
   Future<void> _mirrorAudioToAudiobook(
     SrtBookRow row, {
     required Value<String?> audioPathsJson,
-    required Value<String?> audioRoot,
+    required Value<StoredPath?> audioRoot,
   }) async {
     if (!_isBookBound(row)) return;
     await (_db.update(
@@ -256,6 +256,9 @@ class SrtBookRepository {
     );
   }
 
+  /// 建一条字幕书（或按 uid 整行覆盖）：只给**新建**的书用——模型里的路径是调用方刚落盘
+  /// 的本机路径。已有的书改几列走 [patchByUid] / [setAuthor]：读出的模型里，本机解析
+  /// 不了的路径是空串（`localPathOrEmpty` 口径），整行写回会把它们抹掉。
   Future<void> save(SrtBook book) async {
     await _db.upsertSrtBook(
       SrtBooksCompanion(
@@ -267,12 +270,12 @@ class SrtBookRepository {
         uid: Value(book.uid),
         title: Value(book.title),
         author: Value(book.author),
-        audioRoot: Value(book.audioRoot),
+        audioRoot: Value(rootRegistry.toStoredNullable(book.audioRoot)),
         audioPathsJson: Value(
           book.audioPaths != null ? jsonEncode(book.audioPaths) : null,
         ),
-        srtPath: Value(book.srtPath),
-        coverPath: Value(book.coverPath),
+        srtPath: Value(rootRegistry.toStoredNullable(book.srtPath)),
+        coverPath: Value(rootRegistry.toStoredNullable(book.coverPath)),
         importedAt: Value(book.importedAt),
         bookKey: Value(book.bookKey),
       ),
@@ -298,13 +301,13 @@ class SrtBookRepository {
   Future<bool> patchByUid(
     String uid, {
     String? title,
-    String? srtPath,
+    StoredPath? srtPath,
     String? bookKey,
     int? importedAt,
     String? author,
-    String? coverPath,
+    StoredPath? coverPath,
     List<String>? audioPaths,
-    String? audioRoot,
+    StoredPath? audioRoot,
   }) async {
     final int affected = await _db.patchSrtBook(
       uid,
@@ -316,17 +319,19 @@ class SrtBookRepository {
             ? const Value.absent()
             : Value(importedAt),
         author: author == null ? const Value.absent() : Value(author),
-        coverPath: coverPath == null ? const Value.absent() : Value(coverPath),
+        coverPath: coverPath == null
+            ? const Value.absent()
+            : Value<StoredPath?>(coverPath),
         audioPathsJson: audioPaths == null
             ? const Value.absent()
             : Value(jsonEncode(audioPaths)),
         // 换新音频一律文件列表模式：legacy 目录模式的 audioRoot 必须同时清掉，
         // 否则读取端在 audioPaths 断链时会回退去扫早已作废的旧目录。
         audioRoot: audioPaths != null
-            ? const Value<String?>(null)
+            ? const Value<StoredPath?>(null)
             : (audioRoot == null
                   ? const Value.absent()
-                  : Value<String?>(audioRoot)),
+                  : Value<StoredPath?>(audioRoot)),
       ),
     );
     if (affected == 0) return false;
@@ -335,6 +340,15 @@ class SrtBookRepository {
       uid,
     );
     return true;
+  }
+
+  /// 只改作者（null = 清空），其余列不动。行不存在返回 false。
+  Future<bool> setAuthor(String uid, String? author) async {
+    final int affected = await _db.patchSrtBook(
+      uid,
+      SrtBooksCompanion(author: Value<String?>(author)),
+    );
+    return affected > 0;
   }
 
   /// 把一条字幕书的文件列表模式音频清空（`audio_paths_json` 置 NULL），其余列不动。
@@ -352,7 +366,7 @@ class SrtBookRepository {
     await _mirrorAudioToAudiobook(
       row,
       audioPathsJson: const Value<String?>(null),
-      audioRoot: const Value<String?>.absent(),
+      audioRoot: const Value<StoredPath?>.absent(),
     );
     return true;
   });
@@ -389,7 +403,7 @@ class SrtBookRepository {
     await _mirrorAudioToAudiobook(
       row,
       audioPathsJson: const Value<String?>(null),
-      audioRoot: const Value<String?>.absent(),
+      audioRoot: const Value<StoredPath?>.absent(),
     );
     return paths;
   });
@@ -401,21 +415,21 @@ class SrtBookRepository {
         final SrtBookRow? row = await _db.getSrtBookByUid(uid);
         if (row == null) return null;
         if (_decodePaths(row.audioPathsJson).isNotEmpty) return null;
-        if (row.audioRoot != null && row.audioRoot!.isNotEmpty) return null;
+        if (row.audioRoot != null) return null;
         final List<String> paths = _decodePaths(row.detachedAudioPathsJson);
         if (paths.isEmpty) return null;
         await _db.patchSrtBook(
           uid,
           SrtBooksCompanion(
             audioPathsJson: Value<String?>(jsonEncode(paths)),
-            audioRoot: const Value<String?>(null),
+            audioRoot: const Value<StoredPath?>(null),
             detachedAudioPathsJson: const Value<String?>(null),
           ),
         );
         await _mirrorAudioToAudiobook(
           row,
           audioPathsJson: Value<String?>(jsonEncode(paths)),
-          audioRoot: const Value<String?>(null),
+          audioRoot: const Value<StoredPath?>(null),
         );
         return paths;
       });
@@ -480,13 +494,13 @@ class SrtBookRepository {
         uid,
         SrtBooksCompanion(
           audioPathsJson: Value(json),
-          audioRoot: const Value<String?>(null),
+          audioRoot: const Value<StoredPath?>(null),
         ),
       );
       await _mirrorAudioToAudiobook(
         row,
         audioPathsJson: Value<String?>(json),
-        audioRoot: const Value<String?>(null),
+        audioRoot: const Value<StoredPath?>(null),
       );
       return const SrtBookRelocated();
     });
@@ -636,12 +650,12 @@ class SrtBookRepository {
     book.uid = r.uid;
     book.title = r.title;
     book.author = r.author;
-    book.audioRoot = r.audioRoot;
+    book.audioRoot = rootRegistry.tryResolveNullable(r.audioRoot);
     book.audioPaths = r.audioPathsJson != null
         ? (jsonDecode(r.audioPathsJson!) as List).cast<String>()
         : null;
-    book.srtPath = r.srtPath;
-    book.coverPath = r.coverPath;
+    book.srtPath = rootRegistry.tryResolveNullable(r.srtPath) ?? '';
+    book.coverPath = rootRegistry.tryResolveNullable(r.coverPath);
     book.importedAt = r.importedAt;
     book.bookKey = r.bookKey;
     book.language = r.language;

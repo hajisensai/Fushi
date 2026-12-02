@@ -36,7 +36,55 @@ mixin _FushiDbPrefsMedia
   PrefsCore get prefsCore => _prefsCore ??= PrefsCore(
     _DatabasePrefsBacking(this),
     versionKey: FushiDatabase.prefsVersionKey,
+    liveValue: _livePathPref,
   );
+
+  /// 固定快照（非激活 Profile 的设置视图）上的只读 [PrefsCore]：读出换算与 [prefsCore]
+  /// 相同（路径类键在快照里同样是逻辑路径文本）。
+  PrefsCore fixedPrefsCore(Map<String, String> values) =>
+      PrefsCore.fixed(values, liveValue: _livePathPref);
+
+  /// 一条偏好原值的读出换算（库内形态 → 本机形态）：路径类键换成本机路径，其余原样。与
+  /// [prefsCore] 同一个换算；给手里拿着库内文本（[getAllPrefs]、`profile_settings` 快照
+  /// 行）又要按本机路径改写的代码用（数据根迁移、备份恢复的路径改写）。
+  String localPrefValue(String key, String stored) =>
+      _livePathPref(key, stored);
+
+  /// [localPrefValue] 的逆（本机形态 → 库内形态）：写进不经偏好写入口的库内文本前用
+  /// （`profile_settings` 快照行的裸 SQL 写回）。偏好写入口（[setPref] 系）自己会换算。
+  String storedPrefValue(String key, String local) =>
+      _storedPathPref(key, local);
+
+  /// 声明了 `PrefKey.pathShape` 的键（第 3 批 D2）：值在库里存逻辑路径文本。
+  late final Map<String, PathValueShape> _pathPrefShapes =
+      <String, PathValueShape>{
+        for (final PrefKey<Object?> key in prefRegistry.pathKeys)
+          key.name: key.pathShape!,
+      };
+
+  /// 读边界：路径类键的库内值换成本机路径（[resolvePrefPathValue]）。
+  String _livePathPref(String key, String raw) {
+    final PathValueShape? shape = _pathPrefShapes[key];
+    return shape == null ? raw : resolvePrefPathValue(shape, raw);
+  }
+
+  /// 写边界：路径类键的值换成逻辑路径文本再落库（[storePrefPathValue]）。所有偏好写入口
+  /// 都经它，绝对路径写不进这些键。
+  String _storedPathPref(String key, String raw) {
+    final PathValueShape? shape = _pathPrefShapes[key];
+    return shape == null ? raw : storePrefPathValue(shape, raw);
+  }
+
+  Map<String, String> _storedPathPrefs(Map<String, String> entries) {
+    if (_pathPrefShapes.isEmpty ||
+        !entries.keys.any(_pathPrefShapes.containsKey)) {
+      return entries;
+    }
+    return <String, String>{
+      for (final MapEntry<String, String> e in entries.entries)
+        e.key: _storedPathPref(e.key, e.value),
+    };
+  }
 
   /// 事务帧的 zone key：**每条连接一个**。别的连接的事务 zone 里调本连接的写入口时，本连接
   /// 看不到那一帧，自己开最外层帧、提交后报告给自己的缓存。
@@ -78,9 +126,22 @@ mixin _FushiDbPrefsMedia
         frame.closed = true;
         final List<PrefWriteTicket> tickets = frame.tickets;
         if (tickets.isNotEmpty) _prefsCore?.abandonWrites(tickets);
+        // 这一层改过来源表 / 下载根偏好又回滚了：注册表在事务里已按未提交的值刷新过，退回
+        // 库里（外层事务视角）的真值。
+        if (frame.definedRootsChanged) {
+          await rootRegistry.refreshDatabaseRootsOf(this as FushiDatabase);
+        }
         rethrow;
       }
       frame.closed = true;
+      if (frame.definedRootsChanged) {
+        if (parent != null && !parent.closed) {
+          parent.definedRootsChanged = true;
+        } else {
+          // 最外层提交了：库里定义的根以提交后的为准。
+          await rootRegistry.refreshDatabaseRootsOf(this as FushiDatabase);
+        }
+      }
       if (frame.writes.isEmpty) return result;
       if (parent != null && !parent.closed) {
         parent.writes.addAll(frame.writes);
@@ -99,6 +160,20 @@ mixin _FushiDbPrefsMedia
   /// 每个偏好写入口都经这里，所以退役键族（`kV183RetiredPrefKeyFamilies`，值已由 v183
   /// 段搬进专用表）的拦截也只在这里做一次：写（值非 null）退役键抛 [StateError]，所在
   /// 事务整体回滚、乐观写凭据随之摘掉；删除照常放行。
+  /// 本事务改了库里定义的根（来源表；下载根偏好经 [_recordPrefWrite] 自动登记）：记在事务
+  /// 帧上，最外层事务结束（提交或回滚）后刷新根注册表；此刻再按事务里的视图刷新一次，同一
+  /// 事务里接着写的路径按新根判。来源表不是偏好，[bumpVersion] 抬一次跨进程水位，别的进程
+  /// 的偏好缓存按水位重载时重读根（`bindDatabaseDefinedRoots`）。必须在本连接的事务体里调。
+  Future<void> _noteDefinedRootsChanged({required bool bumpVersion}) async {
+    final _PrefTxFrame? frame = _openPrefTxFrame();
+    if (frame == null) {
+      throw StateError('database-defined roots changed outside a transaction');
+    }
+    frame.definedRootsChanged = true;
+    if (bumpVersion) await _bumpPrefsVersion();
+    await rootRegistry.refreshDatabaseRootsOf(this as FushiDatabase);
+  }
+
   void _recordPrefWrite(
     Map<String, String?> entries, [
     PrefWriteTicket? ticket,
@@ -120,6 +195,9 @@ mixin _FushiDbPrefsMedia
     PrefWriteTicket? ticket,
   ]) {
     final _PrefTxFrame? frame = _openPrefTxFrame();
+    if (frame != null && entries.containsKey(kDownloadSaveRootPrefKey)) {
+      frame.definedRootsChanged = true;
+    }
     if (frame == null) {
       throw StateError(
         'preference rows written outside FushiDatabase.transaction: '
@@ -189,14 +267,18 @@ mixin _FushiDbPrefsMedia
   /// 不动 LWW 戳的写入口（同步游标、远端目录缓存、同步后端配置这类不参与跨设备 LWW 的
   /// 行）：与 [setPref] 的区别只有新插入的行戳为 0、已有行保留原戳。抬不抬 `prefs_version`
   /// 与别的入口一样按键类别。照样进提交报告，本连接的 [prefsCore] 里不会留一份过期的行。
-  Future<void> putPrefRowUnstamped(String key, String value) =>
-      transaction(() async {
-        await into(preferences).insertOnConflictUpdate(
-          PreferencesCompanion.insert(key: key, value: value),
-        );
-        if (_signalsOtherProcesses(<String>[key])) await _bumpPrefsVersion();
-        _recordPrefWrite(<String, String?>{key: value});
-      });
+  ///
+  /// 路径类键与别的写入口同样经写边界换算（[_storedPathPref]；已是库内形态的值不变）。
+  Future<void> putPrefRowUnstamped(String key, String rawValue) async {
+    final String value = _storedPathPref(key, rawValue);
+    await transaction(() async {
+      await into(preferences).insertOnConflictUpdate(
+        PreferencesCompanion.insert(key: key, value: value),
+      );
+      if (_signalsOtherProcesses(<String>[key])) await _bumpPrefsVersion();
+      _recordPrefWrite(<String, String?>{key: value});
+    });
+  }
 
   /// 一个事务删掉一批键，按键类别抬一次 `prefs_version`；空集合不开事务。
   ///
@@ -225,6 +307,14 @@ mixin _FushiDbPrefsMedia
   /// 只删不写、与当前值全同），这一次替换本身仍然要让别的进程重新对账。
   Future<void> signalPrefsSnapshotReplaced() => transaction(_bumpPrefsVersion);
 
+  /// [key] 这一行的**库内原值**。
+  ///
+  /// 偏好行的低层读口（[getPref]、[getPrefsByPrefix]、[getAllPrefs]、`getPrefRowsByPrefix`、
+  /// `getAllPrefRows`、`watchPref*`）一律交库内形态：路径类键（`PrefKey.pathShape`，第 3 批
+  /// D2）是逻辑路径文本，不是本机路径。要本机路径只读 [prefsCore]（读出换算在那里做一次）；
+  /// 低层读口只给不读路径类键的代码、根定义的读取（`readDatabaseDefinedRoots`）与搬运整表的
+  /// 同步 / 备份（逻辑路径正是要搬的形态）。写入口（[setPref] 系）两种形态都收：本机路径
+  /// 换成逻辑路径，已是逻辑路径的原样——所以把这里读到的值原样写回是无损的。
   Future<String?> getPref(String key) async {
     final q = select(preferences)..where((t) => t.key.equals(key));
     final row = await q.getSingleOrNull();
@@ -418,10 +508,11 @@ mixin _FushiDbPrefsMedia
       _setPrefs(<String, String>{key: value}, null);
 
   Future<void> _setPrefs(
-    Map<String, String> entries,
+    Map<String, String> rawEntries,
     PrefWriteTicket? ticket,
   ) async {
-    if (entries.isEmpty) return;
+    if (rawEntries.isEmpty) return;
+    final Map<String, String> entries = _storedPathPrefs(rawEntries);
     // BUG-906 (A): the business write and the version bump MUST land in one
     // transaction. Previously these were two independent awaits, so two
     // concurrent setPref calls could interleave between the insert and the
@@ -490,24 +581,28 @@ mixin _FushiDbPrefsMedia
     required String expectedValue,
     required String newValue,
   }) async {
+    // 两边都换成库内形态再比：路径类键的调用方手里是本机路径（偏好缓存的读出换算），库里
+    // 是逻辑路径文本。
+    final String storedExpected = _storedPathPref(key, expectedValue);
+    final String storedValue = _storedPathPref(key, newValue);
     return transaction(() async {
       final int updated =
           await (update(preferences)..where(
-                (t) => t.key.equals(key) & t.value.equals(expectedValue),
+                (t) => t.key.equals(key) & t.value.equals(storedExpected),
               ))
               .write(
                 PreferencesCompanion(
-                  value: Value<String>(newValue),
+                  value: Value<String>(storedValue),
                   // BUG-1502: same rule as [setPref] — a write that changes the
                   // value advances the LWW stamp; a same-value write keeps it.
-                  updatedAt: newValue == expectedValue
+                  updatedAt: storedValue == storedExpected
                       ? const Value<int>.absent()
                       : Value<int>(DateTime.now().millisecondsSinceEpoch),
                 ),
               );
       if (updated != 1) return false;
       if (_signalsOtherProcesses(<String>[key])) await _bumpPrefsVersion();
-      _recordPrefWrite(<String, String?>{key: newValue});
+      _recordPrefWrite(<String, String?>{key: storedValue});
       return true;
     });
   }
@@ -525,7 +620,8 @@ mixin _FushiDbPrefsMedia
   /// looking at anything, and the existence check is the primary-key conflict
   /// itself. The prefs-version bump rides the same transaction only when a row
   /// actually landed, so other processes reload exactly when something changed.
-  Future<bool> insertPrefIfAbsent(String key, String value) async {
+  Future<bool> insertPrefIfAbsent(String key, String rawValue) async {
+    final String value = _storedPathPref(key, rawValue);
     return transaction(() async {
       final int inserted = await customUpdate(
         'INSERT OR IGNORE INTO preferences (key, value, updated_at) '
@@ -592,11 +688,17 @@ mixin _FushiDbPrefsMedia
   /// Bumps the cross-process prefs version when it writes a key whose class
   /// asks for it, so a popup / second process re-reads instead of serving a
   /// stale cached name.
+  ///
+  /// The value is the peer's LOCAL form (settings sync publishes local paths,
+  /// `loadLocalPortableSettings`); path-shaped keys go through the same write
+  /// boundary as [setPref] ([_storedPathPref]) so a peer's absolute path never
+  /// lands in a logical-path key unconverted.
   Future<bool> setPrefIfNewer(
     String key,
-    String value, {
+    String rawValue, {
     required int updatedAt,
   }) async {
+    final String value = _storedPathPref(key, rawValue);
     return transaction(() async {
       final PreferenceRow? existing = await (select(
         preferences,
@@ -643,6 +745,7 @@ mixin _FushiDbPrefsMedia
         _recordPrefWrite(<String, String?>{key: null}, ticket);
       });
 
+  /// 全部偏好行的库内原值（形态见 [getPref]）。
   Future<Map<String, String>> getAllPrefs() async {
     final rows = await select(preferences).get();
     return Map.fromEntries(rows.map((r) => MapEntry(r.key, r.value)));
@@ -779,10 +882,10 @@ mixin _FushiDbPrefsMedia
     await into(audiobooks).insert(
       AudiobooksCompanion.insert(
         bookKey: bookKey,
-        audioRoot: Value<String?>(registered?.audioRoot),
+        audioRoot: Value<StoredPath?>(registered?.audioRoot),
         audioPathsJson: Value<String?>(registered?.audioPathsJson),
         alignmentFormat: registered == null ? '' : 'srt',
-        alignmentPath: registered?.srtPath ?? '',
+        alignmentPath: registered?.srtPath,
       ),
     );
   });
@@ -885,7 +988,9 @@ mixin _FushiDbPrefsMedia
         (
           bookUid: r.read(videoBooks.bookUid)!,
           title: r.read(videoBooks.title)!,
-          videoPath: r.read(videoBooks.videoPath)!,
+          videoPath: rootRegistry.localPathOrEmpty(
+            r.readWithConverter<StoredPath?, String>(videoBooks.videoPath),
+          ),
         ),
     ];
   }
@@ -941,6 +1046,9 @@ final class _PrefTxFrame {
   bool closed = false;
 
   final List<PrefRowsWrite> writes = <PrefRowsWrite>[];
+
+  /// 这一层（含并进来的内层）改过库里定义的根（来源表 / 下载根偏好）。
+  bool definedRootsChanged = false;
 
   List<PrefWriteTicket> get tickets => <PrefWriteTicket>[
     for (final PrefRowsWrite write in writes) ?write.ticket,

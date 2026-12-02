@@ -27,7 +27,7 @@ void main() {
         VideoBooksCompanion(
           bookUid: Value<String>(uid),
           title: Value<String>(uid),
-          videoPath: Value<String>(path),
+          videoPath: Value<StoredPath?>(rootRegistry.toStored(path)),
           sourceId: Value<int?>(sourceId),
         ),
       );
@@ -422,7 +422,12 @@ void main() {
     ).plan(source)).single;
     expect(work.isEpisodic, isTrue);
     expect(work.title, '魔女の旅々');
-    expect(work.members.map((VideoBookRow row) => row.videoPath), paths);
+    expect(
+      work.members.map(
+        (VideoBookRow row) => rootRegistry.resolveNullable(row.videoPath),
+      ),
+      paths,
+    );
     final Map<String, (int, int)> overrides = discOrdinalEpisodeOverrides(work);
     expect(
       <(int, int)>[

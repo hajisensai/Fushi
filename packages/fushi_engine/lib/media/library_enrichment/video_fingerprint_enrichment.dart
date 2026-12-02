@@ -116,7 +116,7 @@ final class VideoFingerprintEnrichment implements EnrichmentHandler {
   Future<String?> signatureOf(EnrichmentUnit unit) async {
     final VideoBookRow? row = await _repo.getByBookUid(unit.uid);
     if (row == null || !isVideoContentFingerprintCandidate(row)) return null;
-    return videoFileSignature(row.videoPath);
+    return videoFileSignature(rootRegistry.localPathOrEmpty(row.videoPath!));
   }
 
   @override
@@ -130,7 +130,9 @@ final class VideoFingerprintEnrichment implements EnrichmentHandler {
       return const EnrichmentOutcome.done();
     }
     if (await _hasFingerprint(bookUid)) return const EnrichmentOutcome.done();
-    final String path = row.videoPath;
+    final StoredPath stored = row.videoPath!;
+    // 解析不了时是逻辑路径文本：签名按「文件不在」记失败。
+    final String path = rootRegistry.localPathOrEmpty(stored);
     final String signature = await videoFileSignature(path);
     if (signature == kVideoFileMissingSignature) {
       return const EnrichmentOutcome.failed(
@@ -151,7 +153,7 @@ final class VideoFingerprintEnrichment implements EnrichmentHandler {
     }
     // 算的期间行可能被删、被改指：只给还指着同一个文件的行记。
     final VideoBookRow? current = await _repo.getByBookUid(bookUid);
-    if (current == null || current.videoPath != path) {
+    if (current == null || current.videoPath != stored) {
       return const EnrichmentOutcome.done();
     }
     await recordVideoContentFingerprint(_db, bookUid, fingerprint);

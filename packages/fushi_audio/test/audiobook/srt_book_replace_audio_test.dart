@@ -165,7 +165,7 @@ void main() {
       await abRepo.replaceAlignment(
         bookKey: bookKey,
         format: 'srt',
-        path: '/src/align.srt',
+        path: rootRegistry.toStored('/src/align.srt'),
       );
       await abRepo.replaceAudio(bookKey: bookKey, audioPaths: audio);
     }

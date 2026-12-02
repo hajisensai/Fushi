@@ -181,7 +181,7 @@ void main() {
     ));
     expect(host.covers.single, contains('/covers/'));
     final MusicServerDownloadRow row = index.rowOf('host-uid')!;
-    expect(row.coverPath, endsWith('cover.jpg'));
+    expect(rootRegistry.resolveNullable(row.coverPath), endsWith('cover.jpg'));
     expect(row.serverKind, MusicServerKind.fushiHost.wire);
     expect(savedLyrics.single.trackUid, 'host-uid');
     expect(savedLyrics.single.lyrics?.offsetMs, 250);
@@ -190,14 +190,17 @@ void main() {
     final MusicRemoteTrackRow lib = (await db.getMusicRemoteTrack('host-uid'))!;
     expect(lib.kind, MusicRemoteTrackKind.fushiHost.wire);
     final MusicPlayItem? offline = musicPlayItemOfRemote(lib);
-    expect(offline?.path, row.filePath);
+    expect(offline?.path, rootRegistry.resolveNullable(row.filePath));
     expect(offline?.serverTrack, isNull);
-    expect(musicRemoteCoverUrlOf(lib), row.coverPath);
+    expect(
+      musicRemoteCoverUrlOf(lib),
+      rootRegistry.resolveNullable(row.coverPath),
+    );
     expect(MusicRemoteEntry(lib).available, isTrue);
     // 服务器页直接点开：同一个 uid（host 的 track_uid）、本机文件。
     final MusicPlayItem item = musicServerPlayItem(browser, track);
     expect(item.trackUid, 'host-uid');
-    expect(item.path, row.filePath);
+    expect(item.path, rootRegistry.resolveNullable(row.filePath));
     expect(item.serverTrack, isNull);
   });
 

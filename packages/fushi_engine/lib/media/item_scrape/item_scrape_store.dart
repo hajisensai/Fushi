@@ -165,15 +165,15 @@ class ItemScrapeStore {
     await dir.create(recursive: true);
     final String dest = p.join(dir.path, itemImageFileName(key, kind, source));
     await copyCoverFileAtomically(source: source, destPath: dest);
-    final List<String> dropped = await _db.replaceItemImagesOfKind(
+    final List<StoredPath> dropped = await _db.replaceItemImagesOfKind(
       mediaType: key.mediaType,
       entryKey: key.entryKey,
       kind: kind,
-      images: <({String path, String? sourceUrl})>[
-        (path: dest, sourceUrl: sourceUrl),
+      images: <({StoredPath path, String? sourceUrl})>[
+        (path: rootRegistry.toStored(dest), sourceUrl: sourceUrl),
       ],
     );
-    await _deleteOwned(dropped);
+    await _deleteOwned(_localPaths(dropped));
     return dest;
   }
 
@@ -197,13 +197,13 @@ class ItemScrapeStore {
 
   /// 清掉 [key] 的 [kind] 图（行 + 文件）。
   Future<void> clearImage(ItemScrapeKey key, MediaImageKind kind) async {
-    final List<String> dropped = await _db.replaceItemImagesOfKind(
+    final List<StoredPath> dropped = await _db.replaceItemImagesOfKind(
       mediaType: key.mediaType,
       entryKey: key.entryKey,
       kind: kind,
-      images: const <({String path, String? sourceUrl})>[],
+      images: const <({StoredPath path, String? sourceUrl})>[],
     );
-    await _deleteOwned(dropped);
+    await _deleteOwned(_localPaths(dropped));
   }
 
   /// 回收附加图目录里不再被任何 item_images 行引用的文件（宿主删除后调用）。
@@ -220,7 +220,8 @@ class ItemScrapeStore {
       return await VideoStorage.deleteOwnedImageFiles(
         deletedPaths: candidates,
         stillReferencedPaths: <String>[
-          for (final ItemImageRow row in await _db.getAllItemImages()) row.path,
+          for (final ItemImageRow row in await _db.getAllItemImages())
+            rootRegistry.localPathOrEmpty(row.path),
         ],
         ownedDir: dir,
       );
@@ -235,7 +236,8 @@ class ItemScrapeStore {
     await VideoStorage.deleteOwnedImageFiles(
       deletedPaths: paths,
       stillReferencedPaths: <String>[
-        for (final ItemImageRow row in await _db.getAllItemImages()) row.path,
+        for (final ItemImageRow row in await _db.getAllItemImages())
+          rootRegistry.localPathOrEmpty(row.path),
       ],
       ownedDir: await _dir(),
     );
@@ -508,3 +510,8 @@ String itemImageFileName(ItemScrapeKey key, MediaImageKind kind, File source) {
   }
   return '${key.mediaType.dbValue}_${digest}_${kind.dbValue}$ext';
 }
+
+/// 换下的图在本机上的路径（解析不了的不在本机，没有可删的文件）。
+List<String> _localPaths(List<StoredPath> paths) => <String>[
+  for (final StoredPath path in paths) ?rootRegistry.tryResolve(path),
+];

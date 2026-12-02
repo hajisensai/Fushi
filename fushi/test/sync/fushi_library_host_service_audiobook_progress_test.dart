@@ -28,7 +28,7 @@ Future<void> _seedHostAudiobook(FushiDatabase db, String bookKey) =>
       AudiobooksCompanion.insert(
         bookKey: bookKey,
         alignmentFormat: 'srt',
-        alignmentPath: '/tmp/$bookKey.srt',
+        alignmentPath: rootRegistry.toStored('/tmp/$bookKey.srt'),
       ),
     );
 
@@ -189,7 +189,7 @@ void main() {
       SrtBooksCompanion.insert(
         uid: pairedUid,
         title: 'Paired only',
-        srtPath: '/tmp/paired.srt',
+        srtPath: StoredPath.external('/tmp/paired.srt'),
         importedAt: 1,
         bookKey: const Value(bookKey),
       ),
@@ -220,7 +220,7 @@ void main() {
           SrtBooksCompanion.insert(
             uid: 'srt-standalone',
             title: 'Standalone',
-            srtPath: '/tmp/standalone.srt',
+            srtPath: StoredPath.external('/tmp/standalone.srt'),
             importedAt: 1,
             bookKey: const Value(''),
           ),

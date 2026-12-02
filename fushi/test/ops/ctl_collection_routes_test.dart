@@ -69,7 +69,7 @@ void main() {
     VideoBooksCompanion(
       bookUid: Value<String>(uid),
       title: Value<String>(file),
-      videoPath: Value<String>('/a/$file'),
+      videoPath: Value<StoredPath?>(rootRegistry.toStored('/a/$file')),
     ),
   );
 
@@ -331,7 +331,7 @@ void main() {
           bookKey: bookKey,
           title: bookKey,
           epubPath: '/x/$bookKey.epub',
-          extractDir: '/x/$bookKey',
+          extractDir: rootRegistry.toStored('/x/$bookKey'),
           chapterCount: 1,
           chaptersJson: '[]',
           importedAt: 1000,

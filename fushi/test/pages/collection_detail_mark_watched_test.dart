@@ -34,7 +34,7 @@ void main() {
         VideoBooksCompanion(
           bookUid: Value('video/e$i'),
           title: Value('Show 0$i'),
-          videoPath: Value('/v/Show 0$i.mkv'),
+          videoPath: Value(rootRegistry.toStored('/v/Show 0$i.mkv')),
         ),
       );
       await seedVideoProgress(

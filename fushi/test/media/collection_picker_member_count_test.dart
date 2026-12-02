@@ -32,7 +32,7 @@ void main() {
           bookKey: key,
           title: key,
           epubPath: '/tmp/$key.epub',
-          extractDir: '/tmp',
+          extractDir: rootRegistry.toStored('/tmp'),
           chapterCount: 1,
           chaptersJson: '["a"]',
           importedAt: 0,
@@ -176,7 +176,9 @@ void main() {
           VideoBooksCompanion(
             bookUid: Value<String>('video/local$ep'),
             title: Value<String>('Frieren - 0$ep'),
-            videoPath: Value<String>('/anime/Frieren/Frieren - 0$ep.mkv'),
+            videoPath: Value<StoredPath?>(
+              rootRegistry.toStored('/anime/Frieren/Frieren - 0$ep.mkv'),
+            ),
           ),
         );
       }

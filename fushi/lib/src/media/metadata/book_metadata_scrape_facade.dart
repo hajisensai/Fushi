@@ -239,7 +239,8 @@ class BookMetadataScrapeFacade {
     );
     if (srtUid != null) {
       final SrtBookRow? row = await db.getSrtBookByUid(srtUid);
-      return row != null && isLyricsSyncPath(row.srtPath);
+      return row != null &&
+          isLyricsSyncPath(rootRegistry.localPathOrEmpty(row.srtPath));
     }
     final String? bookKey = ReaderFushiSource.parseBookKey(
       item.mediaIdentifier,

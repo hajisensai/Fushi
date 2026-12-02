@@ -30,7 +30,7 @@ void main() {
       await repo.replaceAlignment(
         bookKey: bookKey,
         format: 'srt',
-        path: r'C:\b\tts_audiobook.srt',
+        path: rootRegistry.toStored(r'C:\b\tts_audiobook.srt'),
       );
     });
 

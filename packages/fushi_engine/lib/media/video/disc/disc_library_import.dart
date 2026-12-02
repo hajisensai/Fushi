@@ -314,7 +314,9 @@ class DiscLibraryImporter {
     }
     if (!deleted) return false;
     for (final VideoBookRow row in await _rowsOnDisc(disc.rootPath)) {
-      if (isBlurayEpisodePath(row.videoPath)) return false;
+      if (isBlurayEpisodePath(rootRegistry.localPathOrEmpty(row.videoPath))) {
+        return false;
+      }
     }
     return true;
   }
@@ -324,8 +326,8 @@ class DiscLibraryImporter {
     final String root = normalizeVideoPath(discRootPath);
     return <VideoBookRow>[
       for (final VideoBookRow row in await _videoRepo.listAll())
-        if (discRootForMemberPath(row.videoPath) case final String owner
-            when normalizeVideoPath(owner) == root)
+        if (discRootForMemberPath(rootRegistry.localPathOrEmpty(row.videoPath))
+            case final String owner when normalizeVideoPath(owner) == root)
           row,
     ];
   }
@@ -348,7 +350,10 @@ class DiscLibraryImporter {
         normalizeVideoPath(title.playlistPath): title.name,
     };
     for (final VideoBookRow row in await _rowsOnDisc(disc.rootPath)) {
-      final String? expected = nameByPath[normalizeVideoPath(row.videoPath)];
+      final String? expected =
+          nameByPath[normalizeVideoPath(
+            rootRegistry.localPathOrEmpty(row.videoPath),
+          )];
       if (expected == null || expected == row.title) continue;
       if (!_isAutoDiscTitle(row.title, disc.name)) continue;
       await _videoRepo.updateTitle(row.bookUid, expected);
@@ -370,7 +375,7 @@ class DiscLibraryImporter {
     if (episodesBySource.isEmpty) return const <_WholeTitleCarry>[];
     final Map<String, VideoBookRow> byPath = <String, VideoBookRow>{
       for (final VideoBookRow row in await _rowsOnDisc(disc.rootPath))
-        normalizeVideoPath(row.videoPath): row,
+        normalizeVideoPath(rootRegistry.localPathOrEmpty(row.videoPath)): row,
     };
     final List<_WholeTitleCarry> carries = <_WholeTitleCarry>[];
     for (final MapEntry<String, List<BlurayTitle>> entry
@@ -392,7 +397,7 @@ class DiscLibraryImporter {
       if (adopted) {
         await _videoRepo.updateLocalMediaPaths(
           whole.bookUid,
-          videoPath: first.playlistPath,
+          videoPath: rootRegistry.toStored(first.playlistPath),
         );
         if (_isAutoDiscTitle(whole.title, disc.name)) {
           await _videoRepo.updateTitle(whole.bookUid, first.name);
@@ -427,7 +432,7 @@ class DiscLibraryImporter {
     if (spans.length != carry.episodePaths.length) return;
     final Map<String, VideoBookRow> byPath = <String, VideoBookRow>{
       for (final VideoBookRow row in await _videoRepo.listAll())
-        normalizeVideoPath(row.videoPath): row,
+        normalizeVideoPath(rootRegistry.localPathOrEmpty(row.videoPath)): row,
     };
     final List<VideoBookRow> episodes = <VideoBookRow>[];
     for (final String path in carry.episodePaths) {
@@ -516,9 +521,15 @@ class DiscLibraryImporter {
         playlist.id: playlist,
     };
     for (final VideoBookRow row in await _rowsOnDisc(disc.rootPath)) {
-      final BlurayEpisodeRef? ref = parseBlurayEpisodePath(row.videoPath);
+      final BlurayEpisodeRef? ref = parseBlurayEpisodePath(
+        rootRegistry.localPathOrEmpty(row.videoPath),
+      );
       if (ref == null) continue;
-      if (titlePaths.contains(normalizeVideoPath(row.videoPath))) continue;
+      if (titlePaths.contains(
+        normalizeVideoPath(rootRegistry.localPathOrEmpty(row.videoPath)),
+      )) {
+        continue;
+      }
       final BlurayPlaylist? backing =
           byId[p.basenameWithoutExtension(ref.playlistPath)];
       if (backing == null || !disc.hasAllClipsOf(backing)) return true;
@@ -546,12 +557,14 @@ class DiscLibraryImporter {
     final List<VideoBookRow> rows = await _rowsOnDisc(disc.rootPath);
     final Map<String, VideoBookRow> byPath = <String, VideoBookRow>{
       for (final VideoBookRow row in rows)
-        normalizeVideoPath(row.videoPath): row,
+        normalizeVideoPath(rootRegistry.localPathOrEmpty(row.videoPath)): row,
     };
     final Map<String, List<({int playItem, VideoBookRow row})>> bySource =
         <String, List<({int playItem, VideoBookRow row})>>{};
     for (final VideoBookRow row in rows) {
-      final BlurayEpisodeRef? ref = parseBlurayEpisodePath(row.videoPath);
+      final BlurayEpisodeRef? ref = parseBlurayEpisodePath(
+        rootRegistry.localPathOrEmpty(row.videoPath),
+      );
       if (ref == null) continue;
       final String source = p.basenameWithoutExtension(ref.playlistPath);
       if (!wholeTitles.containsKey(source)) continue;
@@ -575,7 +588,7 @@ class DiscLibraryImporter {
       if (adopted) {
         await _videoRepo.updateLocalMediaPaths(
           first.bookUid,
-          videoPath: title.playlistPath,
+          videoPath: rootRegistry.toStored(title.playlistPath),
         );
         if (_isAutoDiscTitle(first.title, disc.name)) {
           await _videoRepo.updateTitle(first.bookUid, title.name);
@@ -735,7 +748,8 @@ class DiscLibraryImporter {
   Future<void> _reclaimStaleDiscRows(BlurayDisc disc) async {
     final List<VideoBookRow> rows = await _rowsOnDisc(disc.rootPath);
     final Set<String> present = <String>{
-      for (final VideoBookRow row in rows) normalizeVideoPath(row.videoPath),
+      for (final VideoBookRow row in rows)
+        normalizeVideoPath(rootRegistry.localPathOrEmpty(row.videoPath)),
     };
     final Set<String> keep = <String>{
       for (final BlurayTitle title in disc.titles)
@@ -760,10 +774,18 @@ class DiscLibraryImporter {
     };
     final List<String> stale = <String>[
       for (final VideoBookRow row in rows)
-        if (isBlurayPlaylistPath(row.videoPath) &&
-            !isBlurayEpisodePath(row.videoPath) &&
-            !keep.contains(normalizeVideoPath(row.videoPath)) &&
-            retired.contains(p.basenameWithoutExtension(row.videoPath)))
+        if (isBlurayPlaylistPath(
+              rootRegistry.localPathOrEmpty(row.videoPath),
+            ) &&
+            !isBlurayEpisodePath(
+              rootRegistry.localPathOrEmpty(row.videoPath),
+            ) &&
+            !keep.contains(
+              normalizeVideoPath(rootRegistry.localPathOrEmpty(row.videoPath)),
+            ) &&
+            retired.contains(
+              p.basenameWithoutExtension(storedPathNamingText(row.videoPath)),
+            ))
           row.bookUid,
     ];
     if (stale.isEmpty) return;
@@ -1033,8 +1055,14 @@ class DiscLibraryImporter {
         final VideoBookRow? row = byUid[item.entryKey];
         if (row == null) continue;
         videos++;
-        if (wantedPaths.contains(normalizeVideoPath(row.videoPath))) titles++;
-        final String? owner = discRootForMemberPath(row.videoPath);
+        if (wantedPaths.contains(
+          normalizeVideoPath(rootRegistry.localPathOrEmpty(row.videoPath)),
+        )) {
+          titles++;
+        }
+        final String? owner = discRootForMemberPath(
+          rootRegistry.localPathOrEmpty(row.videoPath),
+        );
         if (owner != null && owns(owner)) {
           owned++;
           roots.add(normalizeVideoPath(owner));
@@ -1155,13 +1183,13 @@ class DiscLibraryImporter {
           ? byUid[item.entryKey]
           : null;
       if (row == null) continue;
-      final String? owner = discRootForMemberPath(row.videoPath);
+      final String videoPath = rootRegistry.localPathOrEmpty(row.videoPath);
+      final String? owner = discRootForMemberPath(videoPath);
       if (owner == null) {
-        final VideoNameInfo info = parseVideoPath(row.videoPath);
+        final VideoNameInfo info = parseVideoPath(videoPath);
         if (info.episode case final int episode
-            when (info.season ?? 1) == 1 &&
-                !isAudioOnlyMediaPath(row.videoPath)) {
-          loose.add((uid: row.bookUid, episode: episode, path: row.videoPath));
+            when (info.season ?? 1) == 1 && !isAudioOnlyMediaPath(videoPath)) {
+          loose.add((uid: row.bookUid, episode: episode, path: videoPath));
         }
         continue;
       }
@@ -1171,7 +1199,7 @@ class DiscLibraryImporter {
             volumeByRoot[normalizeVideoPath(owner)] ??
             discDirectoryVolumeOrder(owner),
         root: owner,
-        path: row.videoPath,
+        path: videoPath,
       ));
     }
     members.sort((a, b) {
@@ -1243,7 +1271,10 @@ class DiscLibraryImporter {
     final Map<String, VideoBookRow> byUid = <String, VideoBookRow>{};
     for (final VideoBookRow row in books) {
       byUid[row.bookUid] = row;
-      byPath.putIfAbsent(normalizeVideoPath(row.videoPath), () => row);
+      byPath.putIfAbsent(
+        normalizeVideoPath(rootRegistry.localPathOrEmpty(row.videoPath)),
+        () => row,
+      );
     }
     final Set<String> taken = byUid.keys.toSet();
     final Set<String> members = <String>{
@@ -1278,7 +1309,7 @@ class DiscLibraryImporter {
             VideoBooksCompanion(
               bookUid: Value<String>(uid),
               title: Value<String>(entry.title),
-              videoPath: Value<String>(entry.path),
+              videoPath: Value<StoredPath?>(rootRegistry.toStored(entry.path)),
               embeddedSubtitleTrack: const Value<int?>(0),
               importedAt: Value<int>(DateTime.now().millisecondsSinceEpoch),
             ),
@@ -1297,11 +1328,15 @@ class DiscLibraryImporter {
       for (final String uid in members) {
         final VideoBookRow? row = byUid[uid];
         if (row == null) continue;
-        final String? owner = discRootForMemberPath(row.videoPath);
+        final String? owner = discRootForMemberPath(
+          rootRegistry.localPathOrEmpty(row.videoPath),
+        );
         if (owner == null || !discRoots.contains(normalizeVideoPath(owner))) {
           continue;
         }
-        final String path = normalizeVideoPath(row.videoPath);
+        final String path = normalizeVideoPath(
+          rootRegistry.localPathOrEmpty(row.videoPath),
+        );
         if (wanted.contains(path)) continue;
         (extraPaths.contains(path) ? extras : stale).add(uid);
       }
@@ -1333,7 +1368,9 @@ class DiscLibraryImporter {
     )) {
       final VideoBookRow? row = await _videoRepo.getByBookUid(item.entryKey);
       if (row == null) continue;
-      final String? owner = discRootForMemberPath(row.videoPath);
+      final String? owner = discRootForMemberPath(
+        rootRegistry.localPathOrEmpty(row.videoPath),
+      );
       if (owner == null ||
           normalizeVideoPath(discReleaseDirectory(owner)) != parent) {
         return false;

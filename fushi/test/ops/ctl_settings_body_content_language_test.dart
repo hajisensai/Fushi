@@ -109,7 +109,7 @@ void main() {
         bookKey: 'Bk',
         title: 'Bk',
         epubPath: '/Bk.epub',
-        extractDir: '/Bk',
+        extractDir: rootRegistry.toStored('/Bk'),
         chapterCount: 1,
         chaptersJson: '[]',
         importedAt: 1000,
@@ -119,7 +119,7 @@ void main() {
       VideoBooksCompanion.insert(
         bookUid: 'v1',
         title: 'V',
-        videoPath: '/v.mp4',
+        videoPath: rootRegistry.toStored('/v.mp4'),
       ),
     );
 

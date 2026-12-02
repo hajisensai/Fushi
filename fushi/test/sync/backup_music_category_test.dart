@@ -129,7 +129,7 @@ Future<String> _backupWithMusic(
       tracks: <MusicTracksCompanion>[
         MusicTracksCompanion.insert(
           trackUid: 'catalog',
-          path: '/src/device/a.flac',
+          path: rootRegistry.toStored('/src/device/a.flac'),
           title: 'a',
           fileMtimeAt: 1,
           fileSize: 1,

@@ -12,7 +12,7 @@ library;
 import 'package:drift/drift.dart' show Value;
 import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:fushi_core/fushi_core.dart'
-    show VideoBookRow, VideoBooksCompanion;
+    show VideoBookRow, VideoBooksCompanion, StoredPath, rootRegistry;
 import 'package:fushi_engine/media/video/external_video.dart';
 import 'package:fushi_engine/media/video/metadata/video_scrape_operation_gate.dart';
 import 'package:fushi_engine/media/video/scraper/cover_meta_store.dart';
@@ -93,8 +93,8 @@ Future<ExternalVideoUpsert> upsertExternalVideoBook(
     VideoBooksCompanion(
       bookUid: Value(candidateUid),
       title: Value(p.basenameWithoutExtension(videoPath)),
-      videoPath: Value(videoPath),
-      coverPath: Value<String?>(coverPath),
+      videoPath: Value(rootRegistry.toStored(videoPath)),
+      coverPath: Value<StoredPath?>(rootRegistry.toStoredNullable(coverPath)),
       importedAt: Value(DateTime.now().millisecondsSinceEpoch),
     ),
   );

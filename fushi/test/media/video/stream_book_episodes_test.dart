@@ -22,11 +22,11 @@ void main() {
   }) => VideoBookRow(
     bookUid: uid,
     title: 't',
-    videoPath: 'https://www.youtube.com/watch?v=x',
+    videoPath: rootRegistry.toStored('https://www.youtube.com/watch?v=x'),
     currentEpisode: 0,
     lastPositionMs: lastPositionMs,
     completedAt: completedAt,
-    coverPath: coverPath,
+    coverPath: rootRegistry.toStoredNullable(coverPath),
     importedAt: 0,
   );
 

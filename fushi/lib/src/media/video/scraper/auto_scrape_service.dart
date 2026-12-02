@@ -25,7 +25,7 @@ import 'package:fushi/src/media/video/scraper/member_cover_cleanup.dart'
 import 'package:fushi_engine/media/video/strm_file.dart'
     show isNetworkOnlyVideoPath;
 import 'package:fushi_engine/media/video/video_book_repository.dart';
-import 'package:fushi_core/fushi_core.dart' show VideoBookRow;
+import 'package:fushi_core/fushi_core.dart' show VideoBookRow, rootRegistry;
 import 'package:fushi_engine/media/video/anime_source_video_path.dart';
 
 /// 自动刮削调度器。生命周期跟随视频页（initState 建 / dispose 销），无全局单例：
@@ -162,7 +162,7 @@ class VideoScrapeAutoService {
   /// 本地 `.strm` 流指针照常算本地：Kodi / Jellyfin 的 `.strm` 库常在同目录带
   /// 同名 NFO / 海报 sidecar，这里只找 sidecar、不读媒体本体。
   static bool _isLocal(VideoBookRow book) {
-    final String path = book.videoPath;
+    final String path = rootRegistry.localPathOrEmpty(book.videoPath);
     return path.isNotEmpty && !isNetworkOnlyVideoPath(path);
   }
 

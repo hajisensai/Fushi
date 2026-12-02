@@ -279,7 +279,7 @@ MusicTracksCompanion _track(
   int? sourceId,
 }) => MusicTracksCompanion.insert(
   trackUid: uid,
-  path: path ?? '/music/$uid.flac',
+  path: rootRegistry.toStored(path ?? '/music/$uid.flac'),
   title: title ?? 'title-$uid',
   sourceId: Value<int?>(sourceId),
   fileMtimeAt: 1,

@@ -22,7 +22,7 @@ import '../helpers/scan_scale.dart';
 ///     登记（不按列名猜；列名形似路径的只许进前者，逐列写处置与理由）；
 ///  2. 登记的列必须真实存在（删了列就要删声明，杜绝陈旧豁免）；
 ///  3. 每条声明必须给出非空理由（豁免要说得出为什么）；
-///  4. 标了「必须 rebase」的列，其列名必须真的出现在 `data_root_migrator.dart` 里；
+///  4. 迁移器的库内改写交给 fushi_core 按路径列清单改写（不留逐表入口）；
 ///  5. pref 侧同规则：lib/ 里名字形似路径的 pref key 字面量必须登记；
 ///  6. 字体 key 的硬编码字面值必须与单一真相编码器 [dbSourcePrefKey] 一致。
 ///
@@ -162,7 +162,7 @@ void main() {
       isEmpty,
       reason:
           '这些 TextColumn 没有登记。请判定它是否存路径：存数据根内绝对路径 → 在 '
-          'DataRootMigrator 里补改写并在 kPathRebaseColumns 声明 documentsRooted/'
+          'fushi_core 路径列清单（kStoredPathColumns）登记并在 kPathRebaseColumns 声明 documentsRooted/'
           'supportRooted；存外部路径 / 逻辑路径 → 声明 externalUserPath / storedPath；'
           '不存路径 → 列名形似路径的在 kPathRebaseColumns 声明 notAPath 并写理由，'
           '其余加进 kPathFreeTextColumns。漏改的代价是用户换数据位置后这一列指向的'
@@ -215,49 +215,21 @@ void main() {
     expect(ids.length, equals(kPathRebaseColumns.length), reason: '有重复声明');
   });
 
-  test('标为必须 rebase 的列，列名真的出现在 data_root_migrator.dart 里', () {
+  test('迁移器的库内改写交给 fushi_core 按路径列清单改写，不留逐表入口', () {
+    // 第 3 批 D2：库里存逻辑路径，改写的覆盖面是 fushi_core 的路径列清单
+    // （kStoredPathColumns，结构守卫断言每个文本列都在里面）与路径类偏好键——由
+    // rewriteAllStoredPaths 一处遍历。迁移器里再出现逐表的 `_rebase<Table>` 就是第二份
+    // 会漂开的覆盖面。
     final String src = File(migratorPath).readAsStringSync();
-    final List<String> notWired = <String>[];
-    for (final PathRebaseColumn c in kPathRebaseColumns) {
-      if (!c.mustRebase) continue;
-      // 迁移器有的走裸 SQL（snake_case 列名），有的走 drift 生成的具名参数（Dart 名），
-      // 两种写法都算已接线。
-      if (src.contains(c.sqlColumn) || src.contains(c.column)) continue;
-      notWired.add(c.toString());
-    }
     expect(
-      notWired,
-      isEmpty,
-      reason: '这些列声明为必须 rebase，但迁移器源码里根本没提到它们：$notWired',
+      'rewriteAllStoredPaths('.allMatches(src).length,
+      equals(1),
+      reason: 'rebaseOpenDatabasePaths 必须交给 rewriteAllStoredPaths',
     );
-  });
-
-  test('每张含必须 rebase 列的表，迁移器都有 _rebase<Table> 入口且在事务里被调用', () {
-    final String src = File(migratorPath).readAsStringSync();
-    // 命名约定：一张表一个 `_rebase<Dart 表类名>` 静态方法，全部在 db.transaction 里
-    // 依次调用。上一条按列名比对的守卫抓不到「整张表的改写被整段删掉」（列名会与别的
-    // 表撞名而侥幸通过）——这一条抓得到。
-    final Set<String> tables = kPathRebaseColumns
-        .where((PathRebaseColumn c) => c.mustRebase)
-        .map((PathRebaseColumn c) => c.table)
-        .toSet();
-    final List<String> missing = <String>[];
-    for (final String table in tables) {
-      // Preferences 表的 KV 入口按语义命名为 _rebasePreferences。
-      final String entry = '_rebase$table';
-      final int declared = 'static Future<void> $entry('.allMatches(src).length;
-      final int called = 'await $entry(db, docs'.allMatches(src).length;
-      if (declared != 1 || called != 1) {
-        missing.add('$entry(declared=$declared, called=$called)');
-      }
-    }
-    expect(
-      missing,
-      isEmpty,
-      reason:
-          '这些表声明了必须 rebase 的列，但迁移器缺少对应的 _rebase<Table> 入口，'
-          '或该入口没有在 DB 改写事务里被调用：$missing',
-    );
+    final List<String> perTable = RegExp(
+      r'static Future<void> (_rebase[A-Z]\w*)\(',
+    ).allMatches(src).map((RegExpMatch m) => m.group(1)!).toList();
+    expect(perTable, isEmpty, reason: '迁移器里又出现了逐表改写入口：$perTable');
   });
 
   test('lib/ 里每个路径形 pref key 字面量都在 kPathRebasePrefs 里登记', () {

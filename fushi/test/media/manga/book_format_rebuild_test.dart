@@ -75,7 +75,7 @@ void main() {
         bookKey: bookKey,
         title: bookKey,
         epubPath: epubPath,
-        extractDir: bookDir,
+        extractDir: rootRegistry.toStored(bookDir),
         chapterCount: chapterCount,
         chaptersJson: chaptersJson,
         importedAt: 1700000000000,
@@ -126,7 +126,11 @@ void main() {
     expect(after.chaptersJson, '[]');
     expect(after.coverPath, payload.images.first.url);
     expect(after.mangaReadingMode, isNull, reason: 'null = 跟随页图比例自动判定');
-    expect(after.extractDir, bookDir, reason: '三种格式共用同一个书目录');
+    expect(
+      rootRegistry.resolveNullable(after.extractDir),
+      bookDir,
+      reason: '三种格式共用同一个书目录',
+    );
     expect(after.author, '作者');
   });
 

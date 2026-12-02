@@ -218,8 +218,8 @@ Future<List<VideoBookRow>> _seedMembers(
       VideoBooksCompanion(
         bookUid: Value<String>(uid),
         title: Value<String>(title),
-        videoPath: Value<String>('/v/$title.mkv'),
-        coverPath: Value<String?>(cover),
+        videoPath: Value<StoredPath?>(rootRegistry.toStored('/v/$title.mkv')),
+        coverPath: Value<StoredPath?>(rootRegistry.toStoredNullable(cover)),
         importedAt: Value<int?>(DateTime(2026, 1, 1).millisecondsSinceEpoch),
       ),
     );
@@ -270,7 +270,7 @@ MediaCollectionRow _collectionRow(int id, String name, String coverPath) =>
       name: name,
       collectionType: 'playlist',
       coverSource: null,
-      coverPath: coverPath,
+      coverPath: rootRegistry.toStored(coverPath),
       sortOrder: 0,
       createdAt: 0,
       orderUpdatedAt: 0,
@@ -286,7 +286,10 @@ Future<_Fixture> _legacyFull(FushiDatabase db, Directory images) async {
   );
   final List<VideoBookRow> rows = await _seedMembers(db, images, collectionId);
   final String poster = await _writeImage(images, 'poster', w: 400, h: 600);
-  await db.updateMediaCollectionCoverPath(collectionId, poster);
+  await db.updateMediaCollectionCoverPath(
+    collectionId,
+    rootRegistry.toStored(poster),
+  );
   await db.upsertCollectionScrapeMeta(
     CollectionScrapeMetaCompanion.insert(
       collectionId: Value<int>(collectionId),
@@ -327,12 +330,12 @@ Future<_Fixture> _legacyFull(FushiDatabase db, Directory images) async {
     MediaImagesCompanion.insert(
       collectionId: Value<int?>(collectionId),
       kind: MediaImageKind.backdrop.dbValue,
-      path: backdrop,
+      path: rootRegistry.toStored(backdrop),
     ),
     MediaImagesCompanion.insert(
       collectionId: Value<int?>(collectionId),
       kind: MediaImageKind.logo.dbValue,
-      path: logo,
+      path: rootRegistry.toStored(logo),
     ),
   ]);
   final RemoteVideoInfo remote = _remoteEpisode();
@@ -366,7 +369,10 @@ Future<_Fixture> _canonical(
   );
   final List<VideoBookRow> rows = await _seedMembers(db, images, collectionId);
   final String poster = await _writeImage(images, 'poster2', w: 400, h: 600);
-  await db.updateMediaCollectionCoverPath(collectionId, poster);
+  await db.updateMediaCollectionCoverPath(
+    collectionId,
+    rootRegistry.toStored(poster),
+  );
   final int workId = await db.upsertVideoMetadataWork(
     VideoMetadataWorksCompanion.insert(
       collectionId: Value<int?>(collectionId),

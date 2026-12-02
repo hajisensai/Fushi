@@ -226,8 +226,10 @@ void main() {
       VideoBooksCompanion(
         bookUid: const Value<String>(uid),
         title: const Value<String>('Local Ep1'),
-        videoPath: const Value<String>('/abs/local-ep1.mp4'),
-        coverPath: Value<String>(missingCover),
+        videoPath: Value<StoredPath?>(
+          rootRegistry.toStored('/abs/local-ep1.mp4'),
+        ),
+        coverPath: Value<StoredPath?>(rootRegistry.toStored(missingCover)),
         importedAt: Value<int>(DateTime.now().millisecondsSinceEpoch),
       ),
     );

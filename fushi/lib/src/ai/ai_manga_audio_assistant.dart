@@ -15,7 +15,6 @@
 library;
 
 import 'dart:io';
-import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:fushi_compute/fushi_compute.dart';
@@ -117,10 +116,13 @@ Future<MangaAnnotateVolume> loadMangaAnnotateVolume(
   if (OnlineMangaLibraryEntry.tryParse(row.sourceMetadata) != null) {
     throw const MangaAudioAnnotateError('online_unsupported');
   }
-  final String jsonPath = p.join(row.extractDir, row.epubPath);
-  final String dir = row.extractDir;
+  final String jsonPath = p.join(
+    rootRegistry.localPathOrEmpty(row.extractDir),
+    row.epubPath,
+  );
+  final String dir = rootRegistry.localPathOrEmpty(row.extractDir);
   final ({MokuroPayload payload, Map<String, String> files})? read =
-      await Isolate.run(() => _readVolume(jsonPath, dir));
+      await runIsolateWithRoots(() => _readVolume(jsonPath, dir));
   if (read == null) throw const MangaAudioAnnotateError('unreadable');
   final MangaAnnotateVolume volume = MangaAnnotateVolume(
     row: row,
@@ -184,7 +186,7 @@ Future<AiChatImage?> loadMangaAnnotatePageImage(
           ? null
           : AiChatImage(bytes: replaced, mimeType: 'image/jpeg');
     }
-    final ({Uint8List bytes, String mime})? out = await Isolate.run(
+    final ({Uint8List bytes, String mime})? out = await runIsolateWithRoots(
       () => _preparePageImage(path, target),
     );
     return out == null

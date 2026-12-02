@@ -46,19 +46,19 @@ Future<String> _insertAudiobook({
   await db.upsertAudiobook(
     AudiobooksCompanion.insert(
       bookKey: bookKey,
-      audioRoot: Value(audioDir.path),
+      audioRoot: Value(rootRegistry.toStored(audioDir.path)),
       audioPathsJson: Value(jsonEncode(<String>[track.path])),
       alignmentFormat: 'srt',
-      alignmentPath: align.path,
+      alignmentPath: rootRegistry.toStored(align.path),
     ),
   );
   await db.upsertSrtBook(
     SrtBooksCompanion.insert(
       uid: srtUid,
       title: 'Test Audiobook',
-      audioRoot: Value(audioDir.path),
+      audioRoot: Value(rootRegistry.toStored(audioDir.path)),
       audioPathsJson: Value(jsonEncode(<String>[track.path])),
-      srtPath: align.path,
+      srtPath: rootRegistry.toStored(align.path),
       importedAt: 0,
       bookKey: Value(bookKey),
     ),
@@ -338,7 +338,7 @@ void main() {
       final EpubBookRow row = (await from.getEpubBook(bookKey))!;
       final StringBuffer out = StringBuffer();
       await for (final FileSystemEntity e in Directory(
-        row.extractDir,
+        rootRegistry.localPathOrEmpty(row.extractDir),
       ).list(recursive: true)) {
         if (e is File && e.path.endsWith('.xhtml')) {
           out.write(await e.readAsString());
@@ -358,9 +358,9 @@ void main() {
         SrtBooksCompanion.insert(
           uid: uid,
           title: title,
-          audioRoot: Value(audioDir.path),
+          audioRoot: Value(rootRegistry.toStored(audioDir.path)),
           audioPathsJson: Value(jsonEncode(<String>[track.path])),
-          srtPath: subs.path,
+          srtPath: rootRegistry.toStored(subs.path),
           importedAt: 1,
           bookKey: const Value(''),
         ),
@@ -465,7 +465,7 @@ void main() {
         SrtBooksCompanion.insert(
           uid: epubBackedSrtBookUid(bookKey),
           title: 'UserNovel',
-          srtPath: p.join(temp.path, 'x.srt'),
+          srtPath: rootRegistry.toStored(p.join(temp.path, 'x.srt')),
           importedAt: 1,
           bookKey: const Value(bookKey),
         ),
@@ -871,9 +871,9 @@ void main() {
       await db.upsertAudiobook(
         AudiobooksCompanion.insert(
           bookKey: 'orphan-audiobook',
-          audioRoot: Value(p.join(tmp.path, 'orphan')),
+          audioRoot: Value(rootRegistry.toStored(p.join(tmp.path, 'orphan'))),
           alignmentFormat: 'srt',
-          alignmentPath: p.join(tmp.path, 'orphan.srt'),
+          alignmentPath: rootRegistry.toStored(p.join(tmp.path, 'orphan.srt')),
         ),
       );
 

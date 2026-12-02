@@ -51,7 +51,7 @@ Future<EpubBookRow> _seedBook(FushiDatabase db) async {
       bookKey: _key,
       title: _key,
       epubPath: '/tmp/$_key.epub',
-      extractDir: '/tmp/$_key',
+      extractDir: rootRegistry.toStored('/tmp/$_key'),
       chapterCount: _pageCount,
       chaptersJson: '[]',
       importedAt: 1,
@@ -62,7 +62,7 @@ Future<EpubBookRow> _seedBook(FushiDatabase db) async {
     AudiobooksCompanion.insert(
       bookKey: _key,
       alignmentFormat: 'srt',
-      alignmentPath: '/tmp/$_key.srt',
+      alignmentPath: rootRegistry.toStored('/tmp/$_key.srt'),
     ),
   );
   return (await db.getEpubBook(_key))!;

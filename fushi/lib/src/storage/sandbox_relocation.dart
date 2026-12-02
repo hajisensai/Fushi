@@ -121,6 +121,7 @@ class SandboxRelocation {
         // 刻意保留的「不碰非 Fushi 内容」保护 —— 用户自选的外部媒体库只要
         // 恰好落在旧根之下，就会被一起改写。
         scopeTopLevelNames: AppPaths.fushiOwnedDocumentsEntries,
+        storedRoot: StorageRootId.documents,
       );
 
       // 反馈 RCv76PPoiJ：台账只说明「上次启动解析到的根是哪个」，不说明「文件现在在
@@ -141,11 +142,7 @@ class SandboxRelocation {
           evidence: evidence,
         );
       }
-      await DataRootMigrator.rebaseOpenDatabasePaths(
-        db: db,
-        docs: docs,
-        newSupportRoot: supportRoot,
-      );
+      await DataRootMigrator.rebaseOpenDatabasePaths(db: db, docs: docs);
       // 内置引擎 fast-resume 里的绝对 save_path 同一判据重基（BUG-3541）。这里在
       // AppModel.initialise 早段、下载服务与引擎都还没起，没有并发落盘。失败落到
       // 下面的 catch：台账不写，下次启动重试（两步都按作用域判据幂等）。
@@ -232,7 +229,9 @@ class SandboxRelocation {
   static Future<List<String>> _sampleStoredPaths(FushiDatabase db) async {
     final List<String> paths = <String>[];
     for (final EpubBookRow row in await db.getAllEpubBooks()) {
-      if (row.extractDir.isNotEmpty) paths.add(row.extractDir);
+      if (rootRegistry.localPathOrEmpty(row.extractDir).isNotEmpty) {
+        paths.add(rootRegistry.localPathOrEmpty(row.extractDir));
+      }
       if (paths.length >= deriveSampleLimit) break;
     }
     return paths;

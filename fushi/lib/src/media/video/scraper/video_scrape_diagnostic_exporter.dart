@@ -6,7 +6,6 @@ library;
 
 import 'dart:convert';
 import 'dart:io';
-import 'dart:isolate';
 
 import 'package:archive/archive_io.dart';
 import 'package:fushi_engine/media/metadata/credential_redaction.dart';
@@ -153,9 +152,12 @@ class VideoScrapeDiagnosticExporter {
         };
     final List<Map<String, Object?>> scrapeData = <Map<String, Object?>>[];
     for (final VideoBookRow book in books) {
-      final String? relative = _safeRelativePath(root, book.videoPath);
+      final String? relative = _safeRelativePath(
+        root,
+        rootRegistry.localPathOrEmpty(book.videoPath),
+      );
       final ParsedMediaName parsed = FilenameParser.parse(
-        p.basename(book.videoPath),
+        p.basename(storedPathNamingText(book.videoPath)),
       );
       final VideoScrapeMetaRow? meta = metaByUid[book.bookUid];
       scrapeData.add(<String, Object?>{
@@ -306,7 +308,7 @@ before posting it publicly.
     Map<String, String> textFiles,
     List<_NfoFile> nfoFiles,
   ) async {
-    await Isolate.run(() async {
+    await runIsolateWithRoots(() async {
       final ZipFileEncoder encoder = ZipFileEncoder()..create(outputPath);
       try {
         for (final MapEntry<String, String> entry in textFiles.entries) {

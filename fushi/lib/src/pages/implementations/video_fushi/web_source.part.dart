@@ -303,7 +303,9 @@ extension _VideoWebSource on _VideoFushiPageState {
         widget.webHosting ??
         resolveWebVideoHostingFromPrefs(
           appModel.prefsRepo.getPref,
-          siteKey: webVideoSiteKey(Uri.parse(row.videoPath)),
+          siteKey: webVideoSiteKey(
+            Uri.parse(rootRegistry.localPathOrEmpty(row.videoPath)),
+          ),
           underlaySupported: underlay,
           displayHeightPx: webVideoDisplayHeightPx(context),
         );
@@ -427,7 +429,7 @@ extension _VideoWebSource on _VideoFushiPageState {
     final bool captureFirst = _webHosting == WebVideoHosting.builtin;
     final WebVideoSession session = WebVideoSession(
       bookUid: _activeBookUid,
-      pageUrl: row.videoPath,
+      pageUrl: rootRegistry.localPathOrEmpty(row.videoPath),
       hosting: _webHosting,
       // 「制卡优先」：可捕获档（软件 DRM 垫片 + Chrome UA），离屏纹理画在 Flutter 树里；输入归属
       // 由 [_wrapWebVideoSurface] 的命中测试管，不经底层合成。
@@ -470,12 +472,12 @@ extension _VideoWebSource on _VideoFushiPageState {
       _pendingController = controller;
       handedToPlayer = true;
       _webBoundEpisodeUrl = widget.webSite == null
-          ? webVideoEpisodeUrl(row.videoPath)
+          ? webVideoEpisodeUrl(rootRegistry.localPathOrEmpty(row.videoPath))
           : null;
       await controller.loadWeb(
         platform: platform,
         bookUid: _activeBookUid,
-        pageUrl: row.videoPath,
+        pageUrl: rootRegistry.localPathOrEmpty(row.videoPath),
         initialSpeed: _playbackSpeed,
         initialVolume: _playbackVolume,
       );
@@ -798,9 +800,11 @@ extension _VideoWebSource on _VideoFushiPageState {
     }
     final bool needsTitle = webVideoEpisodeTitleIsPlaceholder(
       row.title,
-      row.videoPath,
+      rootRegistry.localPathOrEmpty(row.videoPath),
     );
-    final bool needsCover = row.coverPath == null || row.coverPath!.isEmpty;
+    final bool needsCover =
+        row.coverPath == null ||
+        rootRegistry.localPathOrEmpty(row.coverPath!).isEmpty;
     if (!needsTitle && !needsCover) {
       _webEpisodeMetaDoneUrl = url;
       return;
@@ -831,10 +835,11 @@ extension _VideoWebSource on _VideoFushiPageState {
       }
       final bool titleDone = !webVideoEpisodeTitleIsPlaceholder(
         updated.title,
-        updated.videoPath,
+        rootRegistry.localPathOrEmpty(updated.videoPath),
       );
       final bool coverDone =
-          updated.coverPath != null && updated.coverPath!.isNotEmpty;
+          updated.coverPath != null &&
+          rootRegistry.localPathOrEmpty(updated.coverPath!).isNotEmpty;
       if (titleDone && coverDone) _webEpisodeMetaDoneUrl = url;
     } catch (e, st) {
       ErrorLogService.instance.log('VideoFushi.webEpisodeMeta', e, st);
@@ -1990,7 +1995,7 @@ extension _VideoWebSource on _VideoFushiPageState {
     final String fieldSentence = (fields['sentence'] ?? '').trim();
     final String href = state != null && state.href.isNotEmpty
         ? state.href
-        : row.videoPath;
+        : rootRegistry.localPathOrEmpty(row.videoPath);
     final String sentence = fieldSentence.isEmpty
         ? cue.text.trim()
         : fieldSentence;
@@ -2138,7 +2143,9 @@ extension _VideoWebSource on _VideoFushiPageState {
     final WebVideoSession? session = _webSession;
     final WebVideoPlaybackState? state = session?.lastState;
     final Uri? site = Uri.tryParse(
-      session?.pageUrl ?? _bookRow?.videoPath ?? '',
+      session?.pageUrl ??
+          rootRegistry.tryResolveNullable(_bookRow?.videoPath) ??
+          '',
     );
     if (site != null && site.host.isNotEmpty) {
       await appModel.prefsRepo.setPref(

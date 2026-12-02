@@ -9,6 +9,9 @@ import 'preferences_via_prefs_core.dart';
 import 'process_entry_claims_scratch_session.dart';
 import 'pure_dart_package_imports.dart';
 import 'seek_landing_guess.dart';
+import 'stored_path_compare_by_value.dart';
+import 'stored_path_expect_mismatch.dart';
+import 'stored_path_untyped_leak.dart';
 import 'tree_bytes_via_storage_walk.dart';
 
 /// 全部规则的账。`lib/src/rules.dart` 的规则类各持其中一份，门校验两边一一对应。
@@ -23,5 +26,8 @@ List<RuleLedger> fushiLedgers() => <RuleLedger>[
   PlaybackPlaySites.ledger,
   EpisodeSessionThreading.ledger,
   SeekLandingGuess.ledger,
+  StoredPathComparisons.ledger,
+  StoredPathExpectMismatches.ledger,
+  StoredPathUntypedLeaks.ledger,
   TreeBytesWalks.ledger,
 ];

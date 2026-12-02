@@ -114,7 +114,7 @@ Future<void> _seedLocalVideoRow(
     VideoBooksCompanion.insert(
       bookUid: uid,
       title: uid,
-      videoPath: '/tmp/$uid.mp4',
+      videoPath: rootRegistry.toStored('/tmp/$uid.mp4'),
     ),
   );
   await seedVideoProgress(db, uid, positionMs: positionMs, playedAt: playedAt);
@@ -257,14 +257,14 @@ void main() {
         VideoBooksCompanion.insert(
           bookUid: 'video/v',
           title: 'V',
-          videoPath: f.path,
+          videoPath: rootRegistry.toStored(f.path),
         ),
       );
       await hostDb.upsertAudiobook(
         AudiobooksCompanion.insert(
           bookKey: 'AB',
           alignmentFormat: 'srt',
-          alignmentPath: '/tmp/AB.srt',
+          alignmentPath: rootRegistry.toStored('/tmp/AB.srt'),
         ),
       );
     });

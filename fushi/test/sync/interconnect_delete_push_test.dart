@@ -134,7 +134,7 @@ void main() {
       VideoBooksCompanion.insert(
         bookUid: 'video/mine',
         title: 'Mine',
-        videoPath: hostOwnVideo.path,
+        videoPath: rootRegistry.toStored(hostOwnVideo.path),
       ),
     );
 
@@ -189,7 +189,7 @@ void main() {
       VideoBooksCompanion.insert(
         bookUid: 'video/mine',
         title: 'Mine',
-        videoPath: hostOwnVideo.path,
+        videoPath: rootRegistry.toStored(hostOwnVideo.path),
       ),
     );
 
@@ -233,7 +233,7 @@ void main() {
       VideoBooksCompanion.insert(
         bookUid: 'video/mine',
         title: 'Mine',
-        videoPath: hostOwnVideo.path,
+        videoPath: rootRegistry.toStored(hostOwnVideo.path),
       ),
     );
     final FushiDatabase localDb = _memDb();
@@ -265,7 +265,7 @@ void main() {
       VideoBooksCompanion.insert(
         bookUid: 'video/mine',
         title: 'Mine Again',
-        videoPath: hostOwnVideo.path,
+        videoPath: rootRegistry.toStored(hostOwnVideo.path),
       ),
     );
     final SyncRunReport second = SyncRunReport();
@@ -408,7 +408,7 @@ void main() {
         bookKey: 'bk-1',
         title: 'Book One',
         epubPath: p.join(extractDir, 'original.epub'),
-        extractDir: extractDir,
+        extractDir: rootRegistry.toStored(extractDir),
         chapterCount: 1,
         chaptersJson: '["c"]',
         importedAt: 0,
@@ -437,7 +437,7 @@ void main() {
         bookKey: 'bk-rev',
         title: 'Book Rev',
         epubPath: p.join(work.path, 'x.epub'),
-        extractDir: '',
+        extractDir: null,
         chapterCount: 1,
         chaptersJson: '["c"]',
         importedAt: 0,
@@ -478,14 +478,14 @@ void main() {
       AudiobooksCompanion.insert(
         bookKey: 'ab-1',
         alignmentFormat: 'srt',
-        alignmentPath: p.join(work.path, 'ab-1.srt'),
+        alignmentPath: rootRegistry.toStored(p.join(work.path, 'ab-1.srt')),
       ),
     );
     await hostDb.upsertSrtBook(
       SrtBooksCompanion.insert(
         uid: 'srtbook_epub_ab-1',
         title: 'AB One',
-        srtPath: p.join(work.path, 'ab-1.srt'),
+        srtPath: rootRegistry.toStored(p.join(work.path, 'ab-1.srt')),
         importedAt: 0,
         bookKey: const Value<String>('ab-1'),
       ),
@@ -513,7 +513,7 @@ void main() {
       SrtBooksCompanion.insert(
         uid: 'srt-solo',
         title: 'Solo',
-        srtPath: p.join(work.path, 'solo.srt'),
+        srtPath: rootRegistry.toStored(p.join(work.path, 'solo.srt')),
         importedAt: 0,
       ),
     );

@@ -48,7 +48,7 @@ Future<VideoBookRow> _row(FushiDatabase db, String videoPath) async {
     VideoBooksCompanion(
       bookUid: Value(uid),
       title: const Value('t'),
-      videoPath: Value(videoPath),
+      videoPath: Value(rootRegistry.toStored(videoPath)),
       importedAt: const Value(1),
     ),
   );
@@ -169,7 +169,11 @@ void main() {
     // 第三方主机拿到的是空 map。
     final ({UrlStreamVideoClient client, RemoteVideoInfo info}) launch =
         await buildStreamVideoLaunch(
-          strmRow.copyWith(videoPath: 'https://cdn.other.example/c.m3u8'),
+          strmRow.copyWith(
+            videoPath: Value<StoredPath?>(
+              rootRegistry.toStored('https://cdn.other.example/c.m3u8'),
+            ),
+          ),
         );
     addTearDown(launch.client.close);
     expect(launch.client.streamUrl, 'https://cdn.other.example/c.m3u8');

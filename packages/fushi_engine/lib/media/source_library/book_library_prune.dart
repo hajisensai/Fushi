@@ -207,7 +207,9 @@ Future<List<BookSourceRow>> loadBookSourceRows(FushiDatabase db) async {
         title: r.read(t.title)!,
         format: r.read(t.format) ?? BookFormat.epub.dbValue,
         epubPath: r.read(t.epubPath) ?? '',
-        extractDir: r.read(t.extractDir) ?? '',
+        extractDir: rootRegistry.localPathOrEmpty(
+          r.readWithConverter<StoredPath?, String>(t.extractDir),
+        ),
         sourceId: r.read(t.sourceId),
       ),
   ];

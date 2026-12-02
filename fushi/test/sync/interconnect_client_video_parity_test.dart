@@ -110,14 +110,14 @@ void main() {
         VideoBooksCompanion.insert(
           bookUid: 'video/kon-s1e1',
           title: '冬日！',
-          videoPath: s1.path,
+          videoPath: rootRegistry.toStored(s1.path),
         ),
       );
       await db.upsertVideoBook(
         VideoBooksCompanion.insert(
           bookUid: 'video/kon-s2e1',
           title: '企划会议！',
-          videoPath: s2.path,
+          videoPath: rootRegistry.toStored(s2.path),
         ),
       );
 
@@ -179,7 +179,7 @@ void main() {
         VideoBooksCompanion.insert(
           bookUid: 'local-e2',
           title: 'Show S01E02',
-          videoPath: '/videos/Show/Show S01E02.mkv',
+          videoPath: rootRegistry.toStored('/videos/Show/Show S01E02.mkv'),
         ),
       );
       final VideoBookRow local = (await db.getVideoBookByBookUid('local-e2'))!;
@@ -214,7 +214,7 @@ void main() {
           VideoBooksCompanion.insert(
             bookUid: uid,
             title: '集名 $uid',
-            videoPath: f.path,
+            videoPath: rootRegistry.toStored(f.path),
           ),
         );
       }
@@ -314,7 +314,7 @@ void main() {
           VideoBooksCompanion.insert(
             bookUid: uid,
             title: uid,
-            videoPath: f.path,
+            videoPath: rootRegistry.toStored(f.path),
           ),
         );
         final VideoBookRow row = (await db.getVideoBookByBookUid(uid))!;
@@ -370,7 +370,7 @@ void main() {
         VideoBooksCompanion.insert(
           bookUid: 'video/ep01',
           title: '刮削后的集名',
-          videoPath: video.path,
+          videoPath: rootRegistry.toStored(video.path),
         ),
       );
 
@@ -433,7 +433,7 @@ void main() {
         VideoBooksCompanion.insert(
           bookUid: 'video/stream',
           title: 'Stream',
-          videoPath: 'https://example.com/a.mp4',
+          videoPath: rootRegistry.toStored('https://example.com/a.mp4'),
         ),
       );
       expect(
@@ -458,7 +458,7 @@ void main() {
         VideoBooksCompanion.insert(
           bookUid: 'video/ep01',
           title: 'Ep01',
-          videoPath: video.path,
+          videoPath: rootRegistry.toStored(video.path),
           subtitleSource: Value<String?>(downloaded.path),
         ),
       );
@@ -504,7 +504,7 @@ void main() {
         VideoBooksCompanion.insert(
           bookUid: 'video/ep02',
           title: 'Ep02',
-          videoPath: video.path,
+          videoPath: rootRegistry.toStored(video.path),
           subtitleSource: Value<String?>(downloaded.path),
         ),
       );
@@ -526,7 +526,7 @@ void main() {
         VideoBooksCompanion.insert(
           bookUid: 'video/ep03',
           title: 'Ep03',
-          videoPath: video.path,
+          videoPath: rootRegistry.toStored(video.path),
           subtitleSource: const Value<String?>('embedded:0'),
         ),
       );
@@ -542,7 +542,7 @@ void main() {
         VideoBooksCompanion.insert(
           bookUid: 'video/playlist',
           title: 'Playlist',
-          videoPath: video.path,
+          videoPath: rootRegistry.toStored(video.path),
           subtitleSource: Value<String?>(downloaded.path),
           playlistJson: Value<String?>(
             jsonEncode(<Map<String, String>>[
@@ -594,7 +594,7 @@ void main() {
         VideoBooksCompanion.insert(
           bookUid: 'video/row-only',
           title: 'Row only',
-          videoPath: writeVideo('RowOnly.mkv', 16).path,
+          videoPath: rootRegistry.toStored(writeVideo('RowOnly.mkv', 16).path),
           importedAt: const Value(importedMs),
         ),
       );
@@ -616,7 +616,7 @@ void main() {
         VideoBooksCompanion.insert(
           bookUid: 'video/newer',
           title: 'Newer',
-          videoPath: writeVideo('Newer.mkv', 16).path,
+          videoPath: rootRegistry.toStored(writeVideo('Newer.mkv', 16).path),
           importedAt: const Value(importedMs),
         ),
       );

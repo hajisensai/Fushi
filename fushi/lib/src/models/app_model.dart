@@ -1369,7 +1369,7 @@ class AppModel
             final MusicRemoteStream? s = await resolver.resolve(
               MusicPlayItem(
                 trackUid: row.trackUid,
-                path: row.path,
+                path: rootRegistry.localPathOrEmpty(row.path),
                 title: row.title,
                 sourceId: row.sourceId,
               ),
@@ -2011,6 +2011,15 @@ class AppModel
       );
     }
     _ownDatabaseCloseQuiescers(session);
+    // 第 3 批 D2：`fushi-src://<来源>/<rel>` 与 `fushi-root://downloads/<rel>` 按这一代库
+    // 的来源表与下载根偏好解析。
+    final DatabaseRootsBinding databaseRoots = await bindDatabaseDefinedRoots(
+      database,
+    );
+    session.onClosing(
+      () => unawaited(databaseRoots.cancel()),
+      label: 'databaseDefinedRoots',
+    );
     return session;
   }
 
@@ -2925,7 +2934,12 @@ class AppModel
     final MediaTrackingService service = mediaTrackingService;
     for (final String uid in videoUids) {
       final VideoBookRow? row = await _database.getVideoBookByBookUid(uid);
-      if (row == null || !isMediaServerVideoPath(row.videoPath)) continue;
+      if (row == null ||
+          !isMediaServerVideoPath(
+            rootRegistry.tryResolveNullable(row.videoPath),
+          )) {
+        continue;
+      }
       try {
         final RemoteAnimeEpisode? episode = await mediaServerTrackingEpisodeOf(
           row: row,
@@ -6244,6 +6258,9 @@ class AppModel
     _temporaryDirectory = _appPaths.tempRoot;
     _appDirectory = _appPaths.documentsRoot;
     _databaseDirectory = _appPaths.supportRoot;
+    // 第 3 批 D2：库里的路径列存逻辑路径，运行期经引擎根注册表解析；根表与 v183 迁移
+    // 用的是同一张（[AppDatabaseHostContexts.liveRoots]）。必须在开库前登记。
+    await registerAppStorageRoots();
   }
 
   /// Public entry point for app initialisation.
@@ -10214,7 +10231,7 @@ class AppModel
     ).getByBookUid(videoId);
     if (row == null) return null;
     final String? path = videoBookEpisodePath(
-      videoPath: row.videoPath,
+      videoPath: rootRegistry.localPathOrEmpty(row.videoPath),
       playlistJson: row.playlistJson,
       episodeIndex: episodeIndex,
     );
@@ -10235,7 +10252,7 @@ class AppModel
     ).getByBookUid(videoId);
     if (row == null) return null;
     final String? path = videoBookDiscTitlePath(
-      videoPath: row.videoPath,
+      videoPath: rootRegistry.localPathOrEmpty(row.videoPath),
       discTitle: discTitle,
     );
     if (path == null) return null;

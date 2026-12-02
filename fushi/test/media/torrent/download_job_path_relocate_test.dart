@@ -22,6 +22,8 @@ import 'package:fushi_engine/media/video/download/video_download_path_mapping.da
 import 'package:fushi_engine/media/video/video_book_repository.dart';
 import 'package:path/path.dart' as p;
 
+import '../../helpers/test_storage_roots.dart';
+
 /// 只实现改名 / 移动 / 列文件三条路径的后端：恒成功。
 class _OkBackend implements TorrentBackend {
   _OkBackend(this.files);
@@ -71,7 +73,9 @@ Future<int> _seedJobFile(
       fingerprint: 'fp-$jobId',
       torrentHash: Value<String?>(torrentHash),
       backendTaskId: Value<String?>(torrentHash),
-      observedSavePath: Value<String?>(observedSavePath),
+      observedSavePath: Value<StoredPath?>(
+        rootRegistry.toStoredNullable(observedSavePath),
+      ),
       lifecycle: const Value<String>(VideoDownloadJobLifecycle.completed),
       stage: const Value<String>(VideoDownloadJobStage.scrape),
       createdAt: 1,
@@ -85,7 +89,9 @@ Future<int> _seedJobFile(
       originalRelativePath:
           currentRelativePath ?? p.basename(finalAbsolutePath),
       currentRelativePath: currentRelativePath ?? p.basename(finalAbsolutePath),
-      finalAbsolutePath: Value<String?>(finalAbsolutePath),
+      finalAbsolutePath: Value<StoredPath?>(
+        rootRegistry.toStoredNullable(finalAbsolutePath),
+      ),
       kind: const Value<String>('video'),
       status: const Value<String>(VideoDownloadJobFileStatus.imported),
       createdAt: 1,
@@ -96,7 +102,9 @@ Future<int> _seedJobFile(
 }
 
 Future<String?> _jobPath(FushiDatabase db, String jobId) async =>
-    (await db.getVideoDownloadJobFiles(jobId)).single.finalAbsolutePath;
+    rootRegistry.resolveNullable(
+      (await db.getVideoDownloadJobFiles(jobId)).single.finalAbsolutePath,
+    );
 
 Future<VideoBookRow> _book(FushiDatabase db, String uid) async =>
     (await db.allVideoBooks()).firstWhere((VideoBookRow r) => r.bookUid == uid);
@@ -126,7 +134,7 @@ void main() {
         VideoBooksCompanion.insert(
           bookUid: 'video/ep01',
           title: 'ep01',
-          videoPath: p.join(root, 'Show', 'ep01.mkv'),
+          videoPath: rootRegistry.toStored(p.join(root, 'Show', 'ep01.mkv')),
           // Fushi 下载后放在视频旁的字幕：不在种子里，引擎不搬。
           subtitleSource: Value<String?>(p.join(root, 'Show', 'ep01.zh.srt')),
         ),
@@ -183,7 +191,7 @@ void main() {
       expect(outcome.status, RelocateStatus.success);
       final String renamed = p.join(root, 'Show', 'Show - 01.mkv');
       final VideoBookRow book = await _book(db, 'video/ep01');
-      expect(book.videoPath, renamed);
+      expect(rootRegistry.resolveNullable(book.videoPath), renamed);
       expect(
         book.subtitleSource,
         p.join(root, 'Show', 'ep01.zh.srt'),
@@ -238,7 +246,10 @@ void main() {
       expect(outcome.rowsMigrated, 1, reason: '返回值仍只计库行');
 
       final VideoBookRow book = await _book(db, 'video/ep01');
-      expect(book.videoPath, p.join(moved, 'Show', 'ep01.mkv'));
+      expect(
+        rootRegistry.resolveNullable(book.videoPath),
+        p.join(moved, 'Show', 'ep01.mkv'),
+      );
       expect(
         book.subtitleSource,
         p.join(root, 'Show', 'ep01.zh.srt'),
@@ -263,13 +274,17 @@ void main() {
       );
       for (final String jobId in <String>['job-ep01', 'job-ep02']) {
         expect(
-          (await db.getVideoDownloadJob(jobId))!.observedSavePath,
+          rootRegistry.resolveNullable(
+            (await db.getVideoDownloadJob(jobId))!.observedSavePath,
+          ),
           expectedRemote,
           reason: 'BUG-3540：任务记的后端保存位置必须换成移动后的位置',
         );
       }
       expect(
-        (await db.getVideoDownloadJob('job-other'))!.observedSavePath,
+        rootRegistry.resolveNullable(
+          (await db.getVideoDownloadJob('job-other'))!.observedSavePath,
+        ),
         p.dirname(elsewhere),
       );
     });
@@ -286,8 +301,14 @@ void main() {
         ..createSync(recursive: true);
       oldSupport = Directory(p.join(tmp.path, 'support'))
         ..createSync(recursive: true);
+      // 按生产宿主登记受管根：开库写路径时是旧根，迁移后按新根再登记（模拟重启）。
+      registerTestStorageRoots(
+        documents: oldDocs.path,
+        support: oldSupport.path,
+      );
     });
     tearDown(() {
+      restoreEmptyTestStorageRoots();
       if (tmp.existsSync()) tmp.deleteSync(recursive: true);
     });
 
@@ -338,6 +359,7 @@ void main() {
           documentsScopeEntries: AppPaths.fushiOwnedDocumentsEntries,
         );
       }
+      registerTestStorageRoots(documents: newDocs, support: oldSupport.path);
       final FushiDatabase post = FushiDatabase.forTestingDirectory(
         oldSupport.path,
       );
@@ -348,7 +370,9 @@ void main() {
             'job-remote',
             'job-external',
           ])
-            id: (await post.getVideoDownloadJob(id))!.observedSavePath,
+            id: rootRegistry.resolveNullable(
+              (await post.getVideoDownloadJob(id))!.observedSavePath,
+            ),
           'remote': remote,
           'external': external,
         };
@@ -420,6 +444,7 @@ void main() {
         newSupportRoot: oldSupport.path,
         documentsScopeEntries: AppPaths.fushiOwnedDocumentsEntries,
       );
+      registerTestStorageRoots(documents: newDocs, support: oldSupport.path);
 
       final FushiDatabase post = FushiDatabase.forTestingDirectory(
         oldSupport.path,
@@ -440,10 +465,22 @@ void main() {
                   in await post.select(post.videoDownloadJobSubtitles).get())
                 row.jobId: row,
             };
-        expect(subs['job-in']!.finalPath, p.setExtension(rebased, '.ja.srt'));
-        expect(subs['job-in']!.stagedPath, p.setExtension(rebased, '.ja.srt'));
-        expect(subs['job-out']!.finalPath, outsideSub);
-        expect(subs['job-out']!.stagedPath, outsideSub);
+        expect(
+          rootRegistry.resolveNullable(subs['job-in']!.finalPath),
+          p.setExtension(rebased, '.ja.srt'),
+        );
+        expect(
+          rootRegistry.resolveNullable(subs['job-in']!.stagedPath),
+          p.setExtension(rebased, '.ja.srt'),
+        );
+        expect(
+          rootRegistry.resolveNullable(subs['job-out']!.finalPath),
+          outsideSub,
+        );
+        expect(
+          rootRegistry.resolveNullable(subs['job-out']!.stagedPath),
+          outsideSub,
+        );
       } finally {
         await post.close();
       }
@@ -468,8 +505,12 @@ Future<void> _seedJobWithSubtitle(
       jobId: Value<String>(jobId),
       jobFileId: Value<int?>(fileId),
       provider: const Value<String>('auto'),
-      stagedPath: Value<String?>(subtitlePath),
-      finalPath: Value<String?>(subtitlePath),
+      stagedPath: Value<StoredPath?>(
+        rootRegistry.toStoredNullable(subtitlePath),
+      ),
+      finalPath: Value<StoredPath?>(
+        rootRegistry.toStoredNullable(subtitlePath),
+      ),
       status: const Value<String>(VideoDownloadJobSubtitleStatus.placed),
       createdAt: const Value<int>(1),
       updatedAt: const Value<int>(1),

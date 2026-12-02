@@ -97,7 +97,7 @@ void main() {
       VideoBooksCompanion(
         bookUid: Value(uid),
         title: Value(title),
-        videoPath: Value('/abs/$uid.mp4'),
+        videoPath: Value(rootRegistry.toStored('/abs/$uid.mp4')),
         importedAt: Value(DateTime(2026, 1, 1).millisecondsSinceEpoch),
       ),
     );
@@ -409,7 +409,7 @@ void main() {
       VideoBooksCompanion(
         bookUid: const Value('video/fresh'),
         title: const Value('新片'),
-        videoPath: const Value('/abs/fresh.mp4'),
+        videoPath: Value(rootRegistry.toStored('/abs/fresh.mp4')),
         importedAt: Value(DateTime.now().millisecondsSinceEpoch),
       ),
     );

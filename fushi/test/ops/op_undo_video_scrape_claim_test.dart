@@ -26,6 +26,7 @@ import 'package:fushi/src/ops/op_context.dart';
 import 'package:fushi/src/ops/op_routes.dart';
 
 import '../helpers/test_platform_services.dart';
+import '../helpers/test_storage_roots.dart';
 
 /// 视频刮削认领的撤销往返（`video.scrape.confirm` pick / identity / skip、
 /// `video.work.identify`）：执行 → 撤销 → 认领涉及的全部表与 sidecar 文件与执行前
@@ -194,7 +195,9 @@ class _ClaimRunner
     final PersistedVideoMetadata persisted = await VideoMetadataDatabaseStore(
       db,
     ).apply(unit, metadata);
-    final Directory dir = File(unit.members.first.videoPath).parent;
+    final Directory dir = File(
+      rootRegistry.localPathOrEmpty(unit.members.first.videoPath),
+    ).parent;
     final File nfo = File(p.join(dir.path, 'claim_$id.nfo'))
       ..writeAsStringSync('<id>$id</id>');
     final File poster = File(p.join(dir.path, 'poster.jpg'))
@@ -204,10 +207,13 @@ class _ClaimRunner
     if (unit.collection case final MediaCollectionRow c) {
       await db.customStatement(
         'UPDATE media_collections SET cover_path = ? WHERE id = ?',
-        <Object?>[poster.path, c.id],
+        <Object?>[rootRegistry.toStored(poster.path).encode(), c.id],
       );
     } else {
-      await db.updateVideoBookCover(unit.members.single.bookUid, poster.path);
+      await db.updateVideoBookCover(
+        unit.members.single.bookUid,
+        rootRegistry.toStored(poster.path),
+      );
     }
   }
 
@@ -215,7 +221,7 @@ class _ClaimRunner
     final String path = p.normalize(p.absolute(file.path));
     await db.customStatement(
       'DELETE FROM video_sidecar_artifacts WHERE path = ?',
-      <Object?>[path],
+      <Object?>[rootRegistry.toStored(path).encode()],
     );
     await db
         .into(db.videoSidecarArtifacts)
@@ -223,7 +229,7 @@ class _ClaimRunner
           VideoSidecarArtifactsCompanion.insert(
             workId: Value<int?>(workId),
             artifactKind: kind,
-            path: path,
+            path: rootRegistry.toStored(path),
             sha256: sha256.convert(file.readAsBytesSync()).toString(),
             generatorVersion: 'test',
             writePolicy: 'overwrite_own',
@@ -348,6 +354,8 @@ void main() {
     db = FushiDatabase.forTesting(NativeDatabase.memory());
     // 与生产连接同口径（`applyPragmas`）：外键开着，级联 / 约束都按真实行为走。
     await db.customStatement('PRAGMA foreign_keys = ON');
+    // 按生产开库：库里定义的根（来源根）绑定进根注册表。
+    await bindTestDatabaseRoots(db);
     final PreferencesRepository prefs = PreferencesRepository(db);
     await prefs.loadFromDb();
     model = _TestAppModel(
@@ -418,7 +426,7 @@ void main() {
       VideoBooksCompanion(
         bookUid: Value<String>(uid),
         title: Value<String>(uid),
-        videoPath: Value<String>(file.path),
+        videoPath: Value<StoredPath?>(rootRegistry.toStored(file.path)),
         sourceId: Value<int?>(sourceId),
       ),
     );

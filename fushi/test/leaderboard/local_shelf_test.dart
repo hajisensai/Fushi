@@ -64,7 +64,7 @@ void main() {
       author: Value<String?>(author),
       coverPath: Value<String?>(coverPath),
       epubPath: '/x/$key.epub',
-      extractDir: '/x/$key',
+      extractDir: rootRegistry.toStored('/x/$key'),
       chapterCount: 1,
       chaptersJson: '[]',
       importedAt: 0,
@@ -82,8 +82,8 @@ void main() {
           VideoBooksCompanion.insert(
             bookUid: uid,
             title: 'file $uid',
-            videoPath: '/v/$uid.mkv',
-            coverPath: Value<String?>(cover),
+            videoPath: rootRegistry.toStored('/v/$uid.mkv'),
+            coverPath: Value<StoredPath?>(rootRegistry.toStoredNullable(cover)),
           ),
         );
     await seedVideoProgress(db, uid, completedAt: completedAt);
@@ -386,7 +386,9 @@ void main() {
             MediaCollectionsCompanion.insert(
               name: '剧合集',
               createdAt: 0,
-              coverPath: const Value<String?>('/c/show.jpg'),
+              coverPath: Value<StoredPath?>(
+                rootRegistry.toStoredNullable('/c/show.jpg'),
+              ),
             ),
           );
       final int c2 = await db
@@ -890,12 +892,14 @@ void main() {
             GalgamesCompanion.insert(
               id: id,
               name: 'exe_$id',
-              exePath: 'C:/g/$id.exe',
-              workdir: 'C:/g',
+              exePath: rootRegistry.toStored('C:/g/$id.exe'),
+              workdir: rootRegistry.toStored('C:/g'),
               addedAt: 0,
               playStatus: Value<int>(status),
               completedAt: Value<int?>(completedAt),
-              coverPath: Value<String?>('/c/$id.jpg'),
+              coverPath: Value<StoredPath?>(
+                rootRegistry.toStoredNullable('/c/$id.jpg'),
+              ),
               customDataJson: id == 'g1'
                   ? const Value<String?>('{"developer":"自定义社"}')
                   : const Value<String?>(null),
@@ -1110,8 +1114,8 @@ void main() {
             GalgamesCompanion.insert(
               id: 'gp',
               name: 'exe_gp',
-              exePath: 'C:/g/gp.exe',
-              workdir: 'C:/g',
+              exePath: rootRegistry.toStored('C:/g/gp.exe'),
+              workdir: rootRegistry.toStored('C:/g'),
               addedAt: 0,
               playStatus: const Value<int>(2),
             ),
@@ -1308,8 +1312,8 @@ void main() {
           GalgamesCompanion.insert(
             id: id,
             name: 'local_$id',
-            exePath: 'C:/g/$id.exe',
-            workdir: 'C:/g',
+            exePath: rootRegistry.toStored('C:/g/$id.exe'),
+            workdir: rootRegistry.toStored('C:/g'),
             addedAt: 0,
             playStatus: const Value<int>(2),
             customDataJson: Value<String?>(custom),

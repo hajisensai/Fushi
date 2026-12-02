@@ -10,7 +10,6 @@
 library;
 
 import 'dart:io';
-import 'dart:isolate';
 
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_core/fushi_core.dart';
@@ -83,12 +82,14 @@ Future<MangaAudioVolume?> loadMangaAudioVolume(
 ) async {
   final EpubBookRow? row = await appModel.database.getEpubBook(bookKey);
   if (row == null || !isLocalMangaVolume(row)) return null;
-  final File json = File(p.join(row.extractDir, row.epubPath));
+  final File json = File(
+    p.join(rootRegistry.localPathOrEmpty(row.extractDir), row.epubPath),
+  );
   if (!await json.exists()) return null;
   final String raw = await json.readAsString();
   final MokuroPayload payload;
   try {
-    payload = await Isolate.run(() => parseMangaJson(raw));
+    payload = await runIsolateWithRoots(() => parseMangaJson(raw));
   } on FormatException {
     return null;
   }

@@ -87,7 +87,7 @@ void main() {
       VideoBooksCompanion.insert(
         bookUid: uid,
         title: uid,
-        videoPath: '/anime/$uid.mkv',
+        videoPath: rootRegistry.toStored('/anime/$uid.mkv'),
       ),
     );
     await seedVideoProgress(

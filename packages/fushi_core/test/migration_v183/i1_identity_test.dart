@@ -108,8 +108,9 @@ void main() {
       );
       // fixture 的 dismissed 值是整数（不是 v182 写的路径 JSON）：解不出路径集，丢弃。
       expect(solo['d'], isNull);
+      // 随后 d2/srt_books 段换成库内形态（夹具没登记该根 → 外部路径）。
       expect(jsonDecode(solo['p']! as String), <String>[
-        r'C:\Users\fx\Documents\Fushi\srt_books\srt-solo\old.mp3',
+        r'fushi-ext:C:\Users\fx\Documents\Fushi\srt_books\srt-solo\old.mp3',
       ]);
       final int left = readDatabase(
         dbPath,
@@ -163,7 +164,7 @@ void main() {
           SrtBooksCompanion.insert(
             uid: uid,
             title: uid,
-            srtPath: '/s/$uid.srt',
+            srtPath: StoredPath.external('/s/$uid.srt'),
             importedAt: 1,
             bookKey: Value<String>(bookKey),
           ),
@@ -176,7 +177,7 @@ void main() {
         AudiobooksCompanion.insert(
           bookKey: 'K',
           alignmentFormat: 'srt',
-          alignmentPath: '/a.srt',
+          alignmentPath: StoredPath.external('/a.srt'),
         ),
       );
       expect(await srtId('solo'), 'srt:solo');
@@ -244,7 +245,7 @@ void main() {
           id: Value<int>(row.id),
           uid: const Value<String>('solo'),
           title: const Value<String>('renamed'),
-          srtPath: const Value<String>('/s/solo.srt'),
+          srtPath: Value<StoredPath?>(StoredPath.external('/s/solo.srt')),
           importedAt: const Value<int>(1),
         ),
       );
@@ -264,12 +265,12 @@ void main() {
     test('合并顺序：配对行先于 audiobooks 行插入、带源库 audiobook_id，不中止', () async {
       await db.customStatement(
         "INSERT INTO srt_books (uid, title, srt_path, imported_at, book_key, "
-        "audiobook_id) VALUES ('srtbook_epub_HOST', 't', '/s.srt', 1, 'LOCAL', "
+        "audiobook_id) VALUES ('srtbook_epub_HOST', 't', 'fushi-ext:/s.srt', 1, 'LOCAL', "
         "'bk:LOCAL')",
       );
       await db.customStatement(
         "INSERT INTO audiobooks (book_key, alignment_format, alignment_path, "
-        "audiobook_id) VALUES ('LOCAL', 'srt', '/a.srt', 'bk:LOCAL')",
+        "audiobook_id) VALUES ('LOCAL', 'srt', 'fushi-ext:/a.srt', 'bk:LOCAL')",
       );
       expect(await srtId('srtbook_epub_HOST'), 'bk:LOCAL');
       expect(
@@ -300,7 +301,7 @@ void main() {
               SrtBooksCompanion.insert(
                 uid: uid,
                 title: uid,
-                srtPath: '/s/$uid.srt',
+                srtPath: StoredPath.external('/s/$uid.srt'),
                 importedAt: 1,
                 bookKey: Value<String>(bookKey),
               ),
@@ -504,7 +505,8 @@ INSERT INTO preferences (key, value, updated_at) VALUES
                     .single['a']
                 as String,
       );
-      expect(jsonDecode(audio), <String>['/p3/new.mp3']);
+      // d2/audiobooks 段换成库内形态。
+      expect(jsonDecode(audio), <String>['fushi-ext:/p3/new.mp3']);
     });
 
     test('沿用对端 uid 的配对行与本机 audiobooks 行同一身份', () {

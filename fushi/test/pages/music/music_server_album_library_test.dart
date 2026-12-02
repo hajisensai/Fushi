@@ -238,7 +238,7 @@ void main() {
           trackUid: uid,
           sourceKey: server.serverId,
           itemId: first.id,
-          filePath: file,
+          filePath: rootRegistry.toStored(file),
           downloadedAt: 1,
         ),
         track: musicServerRemoteTrackCompanion(server, first)!,

@@ -240,7 +240,7 @@ void main() {
       row.bookUid,
     );
     expect(
-      row.videoPath,
+      rootRegistry.resolveNullable(row.videoPath),
       '${pathProviderDir.path}/${'remote-clip'.hashCode}.mp4',
     );
   });
@@ -251,17 +251,17 @@ void main() {
   // tap，故去重不靠 UI 二次点击而靠稳定身份 + upsert）。
   test('重复下载同一对端视频 upsert 同一行（同 video.id 不新增条目）', () async {
     await repo.saveVideoBook(
-      const VideoBooksCompanion(
+      VideoBooksCompanion(
         bookUid: Value('remote-clip'),
         title: Value('Remote Clip'),
-        videoPath: Value('/dl/remote-clip.mp4'),
+        videoPath: Value(rootRegistry.toStored('/dl/remote-clip.mp4')),
       ),
     );
     await repo.saveVideoBook(
-      const VideoBooksCompanion(
+      VideoBooksCompanion(
         bookUid: Value('remote-clip'),
         title: Value('Remote Clip Re-downloaded'),
-        videoPath: Value('/dl/remote-clip-2.mp4'),
+        videoPath: Value(rootRegistry.toStored('/dl/remote-clip-2.mp4')),
       ),
     );
     final List<VideoBookRow> rows = await repo.listAll();
@@ -272,7 +272,10 @@ void main() {
     final VideoBookRow row =
         await repo.getByBookUid('remote-clip') as VideoBookRow;
     expect(row.title, 'Remote Clip Re-downloaded');
-    expect(row.videoPath, '/dl/remote-clip-2.mp4');
+    expect(
+      rootRegistry.resolveNullable(row.videoPath),
+      '/dl/remote-clip-2.mp4',
+    );
   });
 
   testWidgets('host 有外挂字幕时连带下载并解析成 cue 写入', (WidgetTester tester) async {
@@ -343,7 +346,10 @@ void main() {
       'http://x/videos/remote-clip/cover',
     }, reason: 'host 有 coverUrl 时先拉 host 封面');
     expect(row.coverPath, isNotNull);
-    expect(File(row.coverPath!).readAsBytesSync(), decodableTinyPngBytes());
+    expect(
+      File(rootRegistry.resolve(row.coverPath!)).readAsBytesSync(),
+      decodableTinyPngBytes(),
+    );
     await releaseCoverFileHandles(tester);
   });
 
@@ -389,7 +395,10 @@ void main() {
     final VideoBookRow? row = await repo.getByBookUid('remote-clip');
     expect(row, isNotNull);
     expect(row!.coverPath, isNotNull);
-    expect(File(row.coverPath!).readAsBytesSync(), decodableTinyPngBytes());
+    expect(
+      File(rootRegistry.resolve(row.coverPath!)).readAsBytesSync(),
+      decodableTinyPngBytes(),
+    );
   });
 }
 

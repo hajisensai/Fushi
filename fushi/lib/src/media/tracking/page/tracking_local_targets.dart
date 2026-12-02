@@ -177,7 +177,8 @@ Future<List<MediaTrackingLocalTarget>> loadMediaTrackingLocalTargets(
       .map((MediaCollectionItemRow row) => row.collectionId)
       .toSet();
   final Map<String, String> videoPathByUid = <String, String>{
-    for (final VideoBookRow video in videos) video.bookUid: video.videoPath,
+    for (final VideoBookRow video in videos)
+      video.bookUid: rootRegistry.localPathOrEmpty(video.videoPath),
   };
   // 分栏与合集详情页同一入口（手动分栏 / 手动季集指定优先）。
   final Map<String, String> sectionKeys =

@@ -1078,7 +1078,7 @@ class AppTtsRenderRunner implements TtsRenderRunner {
     await repo.replaceAlignment(
       bookKey: job.bookKey,
       format: 'srt',
-      path: srtPath,
+      path: rootRegistry.toStored(srtPath),
     );
     await repo.replaceAudio(bookKey: job.bookKey, audioPaths: persistedAudio);
     await repo.writeHealth(bookKey: job.bookKey, health: health);

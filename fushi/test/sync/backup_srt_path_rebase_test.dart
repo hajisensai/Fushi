@@ -54,19 +54,27 @@ void main() {
       SrtBooksCompanion.insert(
         uid: 'srtbook_1',
         title: 'Audio Book',
-        audioRoot: Value(p.join(srcAudio, 'u1')),
+        audioRoot: Value(rootRegistry.toStored(p.join(srcAudio, 'u1'))),
         audioPathsJson: Value(
-          audioPathsJsonOverride ??
-              jsonEncode(<String>[
-                p.join(srcAudio, 'u1', '01.mp3'),
-                p.join(srcAudio, 'u1', '02.mp3'),
-              ]),
+          jsonEncode(<String>[
+            p.join(srcAudio, 'u1', '01.mp3'),
+            p.join(srcAudio, 'u1', '02.mp3'),
+          ]),
         ),
-        srtPath: p.join(srcAudio, 'u1', 'sub.srt'),
-        coverPath: Value(p.join(srcAudio, 'u1', 'cover.jpg')),
+        srtPath: rootRegistry.toStored(p.join(srcAudio, 'u1', 'sub.srt')),
+        coverPath: Value(
+          rootRegistry.toStored(p.join(srcAudio, 'u1', 'cover.jpg')),
+        ),
         importedAt: 0,
       ),
     );
+    if (audioPathsJsonOverride != null) {
+      // 坏值只可能来自升级前的存量（写入边界拒收解不开的 JSON），所以绕过边界直接写库。
+      await srcDb.customStatement(
+        'UPDATE srt_books SET audio_paths_json = ? WHERE uid = ?',
+        <Object?>[audioPathsJsonOverride, 'srtbook_1'],
+      );
+    }
     final String zipPath = p.join(src.path, 'backup.zip');
     final BackupMeta meta = await BackupService(
       db: srcDb,
@@ -102,15 +110,27 @@ void main() {
       try {
         final SrtBookRow? row = await dstDb.getSrtBookByUid('srtbook_1');
         expect(row, isNotNull);
-        expect(row!.audioRoot, p.join(dstAudio, 'u1'));
-        expect(row.srtPath, p.join(dstAudio, 'u1', 'sub.srt'));
-        expect(row.coverPath, p.join(dstAudio, 'u1', 'cover.jpg'));
+        expect(
+          rootRegistry.resolveNullable(row!.audioRoot),
+          p.join(dstAudio, 'u1'),
+        );
+        expect(
+          rootRegistry.resolveNullable(row.srtPath),
+          p.join(dstAudio, 'u1', 'sub.srt'),
+        );
+        expect(
+          rootRegistry.resolveNullable(row.coverPath),
+          p.join(dstAudio, 'u1', 'cover.jpg'),
+        );
         expect(jsonDecode(row.audioPathsJson!), <String>[
           p.join(dstAudio, 'u1', '01.mp3'),
           p.join(dstAudio, 'u1', '02.mp3'),
         ]);
         // 文件也真的落在新根下：rebase 后的路径必须解析得开，否则书架照样断链。
-        expect(File(row.srtPath).existsSync(), isTrue);
+        expect(
+          File(rootRegistry.localPathOrEmpty(row.srtPath)).existsSync(),
+          isTrue,
+        );
         expect(
           File(jsonDecode(row.audioPathsJson!)[0] as String).existsSync(),
           isTrue,
@@ -139,9 +159,18 @@ void main() {
     final FushiDatabase dstDb = FushiDatabase.forTestingDirectory(dstDbDir);
     try {
       final SrtBookRow? row = await dstDb.getSrtBookByUid('srtbook_1');
-      expect(row!.srtPath, p.join(dstAudio, 'u1', 'sub.srt'));
-      expect(row.audioRoot, p.join(dstAudio, 'u1'));
-      expect(row.coverPath, p.join(dstAudio, 'u1', 'cover.jpg'));
+      expect(
+        rootRegistry.resolveNullable(row!.srtPath),
+        p.join(dstAudio, 'u1', 'sub.srt'),
+      );
+      expect(
+        rootRegistry.resolveNullable(row.audioRoot),
+        p.join(dstAudio, 'u1'),
+      );
+      expect(
+        rootRegistry.resolveNullable(row.coverPath),
+        p.join(dstAudio, 'u1', 'cover.jpg'),
+      );
       expect(jsonDecode(row.audioPathsJson!), <String>[
         p.join(dstAudio, 'u1', '01.mp3'),
         p.join(dstAudio, 'u1', '02.mp3'),
@@ -175,8 +204,14 @@ void main() {
       final SrtBookRow? row = await dstDb.getSrtBookByUid('srtbook_1');
       expect(row, isNotNull, reason: '坏 JSON 不得让整次导入失败');
       expect(row!.audioPathsJson, '{not json at all', reason: '坏值原样保留');
-      expect(row.srtPath, p.join(dstAudio, 'u1', 'sub.srt'));
-      expect(row.coverPath, p.join(dstAudio, 'u1', 'cover.jpg'));
+      expect(
+        rootRegistry.resolveNullable(row.srtPath),
+        p.join(dstAudio, 'u1', 'sub.srt'),
+      );
+      expect(
+        rootRegistry.resolveNullable(row.coverPath),
+        p.join(dstAudio, 'u1', 'cover.jpg'),
+      );
     } finally {
       await dstDb.close();
     }

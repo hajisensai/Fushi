@@ -230,6 +230,8 @@ import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/pages/implementations/feedback/feedback_common.dart';
 import 'package:fushi/src/utils/components/apple/apple_radii.dart';
+import 'package:fushi_engine/media/video/organize/video_library_listing.dart'
+    show videoFileSpecsByLocalPath;
 
 part 'home_dashboard_widget_cells.part.dart';
 
@@ -1480,10 +1482,11 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
 
     // 在看视频的总时长（「继续」卡进度条 / 百分比角标）：只查有断点的本地文件，
     // 一条 IN 查询拿全；探测缓存里没有的（流媒体 / 没探测过）不进表。
-    final Map<String, VideoFileSpecRow> specs = await db
-        .videoFileSpecsByPath(<String>[
+    final Map<String, VideoFileSpecRow> specs =
+        await videoFileSpecsByLocalPath(db, <String>[
           for (final VideoBookRow v in videos)
-            if (v.lastPositionMs > 0 && v.completedAt == null) v.videoPath,
+            if (v.lastPositionMs > 0 && v.completedAt == null)
+              rootRegistry.localPathOrEmpty(v.videoPath),
         ]);
     final Map<String, int> durationByPath = <String, int>{
       for (final MapEntry<String, VideoFileSpecRow> e in specs.entries)
@@ -2734,8 +2737,10 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
           ? const <String>[]
           : _collectionCoverById[cid] ?? const <String>[];
       final Set<String> present = await existing(<String?>[
-        for (final MediaImageRow row in images) row.path,
-        for (final VideoMetadataImageRow row in workImages) row.localPath,
+        for (final MediaImageRow row in images)
+          rootRegistry.localPathOrEmpty(row.path),
+        for (final VideoMetadataImageRow row in workImages)
+          rootRegistry.tryResolveNullable(row.localPath),
         ...ownCovers,
       ]);
       final ImageProvider? Function(String? path) local = fileOf(present);
@@ -2803,7 +2808,11 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
             for (final MediaImageRow r in await db.getMediaImagesForCollection(
               cid,
             ))
-              (kind: r.kind, position: r.position, path: r.path),
+              (
+                kind: r.kind,
+                position: r.position,
+                path: rootRegistry.localPathOrEmpty(r.path),
+              ),
           ]);
       final FushiSeriesMeta? own = collectionSeriesMeta(
         scrape: scrape,
@@ -2819,7 +2828,11 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
     final ({ImageProvider? backdrop, ImageProvider? logo}) art =
         await firstImages(<({String kind, int position, String path})>[
           for (final ItemImageRow r in await db.getItemImages(kind, entryKey))
-            (kind: r.kind, position: r.position, path: r.path),
+            (
+              kind: r.kind,
+              position: r.position,
+              path: rootRegistry.localPathOrEmpty(r.path),
+            ),
         ]);
     return itemSeriesMeta(
       scrape: scrape,
@@ -4065,7 +4078,8 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
     final DashboardVideoProgress p = dashboardVideoContinueProgress(
       completed: v.completedAt != null,
       positionMs: v.lastPositionMs,
-      durationMs: _videoDurationMsByPath[v.videoPath],
+      durationMs:
+          _videoDurationMsByPath[rootRegistry.localPathOrEmpty(v.videoPath)],
       currentEpisode: v.currentEpisode,
       playlistEpisodeCount: playlistEpisodeCount(v.playlistJson),
       collectionEpisode: collectionEpisode,
@@ -4388,7 +4402,8 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
     final String cacheKey = '${cid ?? ''}|${video.bookUid}';
     final _VideoCoverCandidates? cached =
         _videoCoverCandidatesByEntry[cacheKey];
-    if (cached != null && cached.own == video.coverPath) return cached;
+    final String? ownCover = rootRegistry.tryResolveNullable(video.coverPath);
+    if (cached != null && cached.own == ownCover) return cached;
     final List<String> collectionCovers = cid == null
         ? const <String>[]
         : _collectionCoverById[cid] ?? const <String>[];
@@ -4398,12 +4413,8 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
     return _videoCoverCandidatesByEntry[cacheKey] = (
       collection: collectionCovers,
       members: memberCovers,
-      own: video.coverPath,
-      key: _videoCoverCandidateKey(
-        collectionCovers,
-        video.coverPath,
-        memberCovers,
-      ),
+      own: ownCover,
+      key: _videoCoverCandidateKey(collectionCovers, ownCover, memberCovers),
     );
   }
 
@@ -4901,7 +4912,7 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
               return _localCover(
                 tokens,
                 kind: MediaKind.video,
-                path: v.coverPath,
+                path: rootRegistry.tryResolveNullable(v.coverPath),
                 title: item.mediaTitle,
               );
             }

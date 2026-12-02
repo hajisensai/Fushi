@@ -31,8 +31,8 @@ Future<String> _insertGame(FushiDatabase db, String id) async {
     GalgamesCompanion.insert(
       id: id,
       name: id,
-      exePath: 'Z:\\vn\\$id.exe',
-      workdir: 'Z:\\vn',
+      exePath: rootRegistry.toStored('Z:\\vn\\$id.exe'),
+      workdir: rootRegistry.toStored('Z:\\vn'),
       addedAt: 1700000000000,
     ),
   );
@@ -199,7 +199,7 @@ void main() {
           bookKey: 'book-1',
           title: 'book-1',
           epubPath: '/tmp/book-1.epub',
-          extractDir: '/tmp/book-1',
+          extractDir: rootRegistry.toStored('/tmp/book-1'),
           chapterCount: 1,
           chaptersJson: '[]',
           importedAt: 1700000000000,

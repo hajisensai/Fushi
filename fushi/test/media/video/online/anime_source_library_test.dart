@@ -153,8 +153,14 @@ void main() {
     for (int i = 0; i < ids.length; i++) {
       final VideoBookRow row = (await repository.getByBookUid(ids[i]))!;
       expect(row.title, 'Episode ${i + 1}');
-      expect(isAnimeSourceVideoPath(row.videoPath), isTrue);
-      expect(row.videoPath, 'anime-source://$pkg/42/Fixture Show - E0${i + 1}');
+      expect(
+        isAnimeSourceVideoPath(rootRegistry.resolveNullable(row.videoPath)),
+        isTrue,
+      );
+      expect(
+        rootRegistry.resolveNullable(row.videoPath),
+        'anime-source://$pkg/42/Fixture Show - E0${i + 1}',
+      );
       final AnimeSourceBookSpec spec = AnimeSourceBookSpec.tryParse(
         row.streamSpecJson,
       )!;
@@ -243,9 +249,12 @@ void main() {
 
     final VideoBookRow row = (await repository.getByBookUid(first.id))!;
     expect(row.bookUid, first.id);
-    expect(row.videoPath, file.path);
+    expect(rootRegistry.resolveNullable(row.videoPath), file.path);
     expect(row.streamSpecJson, isNull);
-    expect(isNetworkOnlyVideoPath(row.videoPath), isFalse);
+    expect(
+      isNetworkOnlyVideoPath(rootRegistry.resolveNullable(row.videoPath)),
+      isFalse,
+    );
     expect((await library.episodeStatus(c)).downloaded, <String>{first.id});
     expect((await database.allVideoBooks()).length, 3);
     // 仍在作品合集里、顺序不变。
@@ -257,7 +266,7 @@ void main() {
     expect(await library.removeFromLibrary(c), 2);
     final List<VideoBookRow> left = await database.allVideoBooks();
     expect(left.map((VideoBookRow r) => r.bookUid), <String>[first.id]);
-    expect(left.single.videoPath, file.path);
+    expect(rootRegistry.resolveNullable(left.single.videoPath), file.path);
     expect(await file.exists(), isTrue);
     final AnimeSourceEpisodeStatus left2 = await library.episodeStatus(c);
     expect(left2.online, isEmpty);
@@ -287,7 +296,12 @@ void main() {
       expect(status.canRemove, isFalse);
 
       expect(await library.addToLibrary(c), 2);
-      expect((await repository.getByBookUid(first.id))!.videoPath, file.path);
+      expect(
+        rootRegistry.resolveNullable(
+          (await repository.getByBookUid(first.id))!.videoPath,
+        ),
+        file.path,
+      );
       final AnimeSourceEpisodeStatus added = await library.episodeStatus(c);
       expect(added.online, <String>{
         for (final RemoteVideoInfo info in c.remoteVideos.skip(1)) info.id,
@@ -382,7 +396,9 @@ void main() {
     ];
     final Set<String?> covers = <String?>{
       for (final String id in ids)
-        (await repository.getByBookUid(id))!.coverPath,
+        rootRegistry.resolveNullable(
+          (await repository.getByBookUid(id))!.coverPath,
+        ),
     };
     expect(covers.length, 1, reason: 'every episode points at one file');
     final String cover = covers.single!;
@@ -396,7 +412,10 @@ void main() {
     expect(runtime.coverFetches, 1);
     final MediaCollectionRow collection = await playlist();
     expect(collection.coverPath, isNotNull);
-    expect(await File(collection.coverPath!).exists(), isTrue);
+    expect(
+      await File(rootRegistry.resolve(collection.coverPath!)).exists(),
+      isTrue,
+    );
 
     // 删一集：别的集还引用着，共用封面留着。
     await repository.deleteVideoBooksAndReclaimAssets(<String>[ids.first]);
@@ -438,7 +457,12 @@ void main() {
     // 没起任务（起了就会向扩展取流：本夹具的运行时一取就抛）。
     expect(downloads.taskFor(first.id), isNull);
     expect(runtime.videoRequests, 0);
-    expect((await repository.getByBookUid(first.id))!.videoPath, dest.path);
+    expect(
+      rootRegistry.resolveNullable(
+        (await repository.getByBookUid(first.id))!.videoPath,
+      ),
+      dest.path,
+    );
     expect(await dest.readAsBytes(), <int>[1, 2, 3]);
     c.dispose();
   });
@@ -451,7 +475,7 @@ void main() {
       ..writeAsBytesSync(<int>[9]);
     await library.registerDownloaded(c, second, file);
     final VideoBookRow row = (await repository.getByBookUid(second.id))!;
-    expect(row.videoPath, file.path);
+    expect(rootRegistry.resolveNullable(row.videoPath), file.path);
     expect(row.importedAt, isNotNull);
     expect(await playlistOrder(), <String>[second.id]);
   });

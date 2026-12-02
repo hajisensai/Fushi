@@ -68,7 +68,7 @@ Future<EpubBookRow> _seedBook(FushiDatabase db) async {
       bookKey: _bookKey,
       title: _bookKey,
       epubPath: '/tmp/$_bookKey.epub',
-      extractDir: '/tmp/$_bookKey',
+      extractDir: rootRegistry.toStored('/tmp/$_bookKey'),
       chapterCount: 3,
       chaptersJson: '["a","b","c"]',
       importedAt: 1,

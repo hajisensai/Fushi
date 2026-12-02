@@ -39,7 +39,7 @@ void main() {
         bookKey: 'B1',
         title: 'B1',
         epubPath: 'B1.epub',
-        extractDir: p.join(books, 'B1'),
+        extractDir: rootRegistry.toStored(p.join(books, 'B1')),
         chapterCount: 1,
         chaptersJson: '["c"]',
         importedAt: _now(),

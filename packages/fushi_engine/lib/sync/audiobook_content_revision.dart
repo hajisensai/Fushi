@@ -59,29 +59,36 @@ Future<AudiobookContentState> audiobookContentState({
     hasAudio = await addAudio(
       'audiobook-audio',
       audiobook.audioPathsJson,
-      audiobook.audioRoot,
+      rootRegistry.tryResolveNullable(audiobook.audioRoot),
     );
     sig
       ..writeln('alignment ${audiobook.alignmentFormat}')
       ..writeln(
-        '${audiobook.alignmentPath}\t'
-        '${await _fileSignature(audiobook.alignmentPath)}',
+        '${rootRegistry.tryResolveNullable(audiobook.alignmentPath)}\t'
+        '${await _fileSignature(rootRegistry.localPathOrEmpty(audiobook.alignmentPath))}',
       );
     // 配对 SrtBook 的音频也进包（`exportAudioDatabasePackage` 两行都读）。
-    await addAudio('srt-audio', srtBook.audioPathsJson, srtBook.audioRoot);
+    await addAudio(
+      'srt-audio',
+      srtBook.audioPathsJson,
+      rootRegistry.tryResolveNullable(srtBook.audioRoot),
+    );
   } else {
     hasAudio = await addAudio(
       'srt-audio',
       srtBook.audioPathsJson,
-      srtBook.audioRoot,
+      rootRegistry.tryResolveNullable(srtBook.audioRoot),
     );
   }
   sig.writeln(
-    'srt ${srtBook.srtPath}\t${await _fileSignature(srtBook.srtPath)}',
+    'srt ${rootRegistry.tryResolveNullable(srtBook.srtPath)}\t${await _fileSignature(rootRegistry.localPathOrEmpty(srtBook.srtPath))}',
   );
   // 逐 token 时间 sidecar 跟着字幕进包（BUG-3248），换了也算换字幕。
-  if (srtBook.srtPath.isNotEmpty) {
-    final String sidecar = p.setExtension(srtBook.srtPath, '.tokens.jsonl');
+  if (rootRegistry.localPathOrEmpty(srtBook.srtPath).isNotEmpty) {
+    final String sidecar = p.setExtension(
+      rootRegistry.localPathOrEmpty(srtBook.srtPath),
+      '.tokens.jsonl',
+    );
     sig.writeln('tokens\t${await _fileSignature(sidecar)}');
   }
 

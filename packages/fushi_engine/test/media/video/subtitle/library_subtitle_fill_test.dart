@@ -176,7 +176,7 @@ void main() {
         VideoBooksCompanion.insert(
           bookUid: uid,
           title: uid,
-          videoPath: video.path,
+          videoPath: rootRegistry.toStored(video.path),
         ),
       );
       if (source != null) await db.updateVideoBookSubtitleSource(uid, source);
@@ -196,7 +196,11 @@ void main() {
       ).writeAsBytes(<int>[1], flush: true);
       final String path = p.join(playlist.path, '00001.p01.mpls');
       await db.upsertVideoBook(
-        VideoBooksCompanion.insert(bookUid: uid, title: uid, videoPath: path),
+        VideoBooksCompanion.insert(
+          bookUid: uid,
+          title: uid,
+          videoPath: rootRegistry.toStored(path),
+        ),
       );
       final SubtitleFillItem item = (await librarySubtitleFillItems(
         db,
@@ -392,7 +396,11 @@ void main() {
         ('m2ts', p.join(root.path, 'd2', 'BDMV', 'STREAM', '00000.m2ts')),
       ]) {
         await db.upsertVideoBook(
-          VideoBooksCompanion.insert(bookUid: uid, title: uid, videoPath: path),
+          VideoBooksCompanion.insert(
+            bookUid: uid,
+            title: uid,
+            videoPath: rootRegistry.toStored(path),
+          ),
         );
       }
       final List<String> uids = <String>[
@@ -433,7 +441,7 @@ void main() {
         VideoBooksCompanion.insert(
           bookUid: 'ep2',
           title: 'ep2',
-          videoPath: path,
+          videoPath: rootRegistry.toStored(path),
         ),
       );
       await _scrapeAsEpisode(db, 'ep2', season: 1, episode: 2);

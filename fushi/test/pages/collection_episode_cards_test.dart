@@ -41,7 +41,7 @@ void main() {
         VideoBooksCompanion(
           bookUid: Value(uid),
           title: Value(title),
-          videoPath: Value('/v/$title.mkv'),
+          videoPath: Value(rootRegistry.toStored('/v/$title.mkv')),
         ),
       );
     }
@@ -168,7 +168,7 @@ void main() {
       VideoBooksCompanion(
         bookUid: const Value('video/e1'),
         title: const Value(longTitle),
-        videoPath: const Value('/v/Show 01.mkv'),
+        videoPath: Value(rootRegistry.toStored('/v/Show 01.mkv')),
       ),
     );
     await tester.pumpWidget(memoryHostScope(_testHost, buildApp()));

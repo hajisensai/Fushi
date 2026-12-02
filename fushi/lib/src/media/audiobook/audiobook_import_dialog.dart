@@ -1435,7 +1435,7 @@ Future<void> commitAudiobookImportRow({
     await repo.replaceAlignment(
       bookKey: bookKey,
       format: cueFormats.contains(ext) ? ext : 'json',
-      path: alignmentPath,
+      path: rootRegistry.toStored(alignmentPath),
     );
   }
   if (audioPaths.isNotEmpty) {

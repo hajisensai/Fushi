@@ -12,7 +12,7 @@ AudiobooksCompanion _audiobook({String bookKey = 'book/1'}) {
   return AudiobooksCompanion.insert(
     bookKey: bookKey,
     alignmentFormat: 'srt',
-    alignmentPath: '/tmp/align.srt',
+    alignmentPath: rootRegistry.toStored('/tmp/align.srt'),
   );
 }
 
@@ -41,7 +41,7 @@ void main() {
         AudiobooksCompanion.insert(
           bookKey: 'book/1',
           alignmentFormat: 'vtt',
-          alignmentPath: '/tmp/new.vtt',
+          alignmentPath: rootRegistry.toStored('/tmp/new.vtt'),
         ),
       );
 

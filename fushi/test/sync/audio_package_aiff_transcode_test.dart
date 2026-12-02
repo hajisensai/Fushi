@@ -59,19 +59,19 @@ void main() {
     await sourceDb.upsertAudiobook(
       AudiobooksCompanion.insert(
         bookKey: 'aiff-book',
-        audioRoot: Value(src.path),
+        audioRoot: Value(rootRegistry.toStored(src.path)),
         audioPathsJson: Value(jsonEncode(tracks)),
         alignmentFormat: 'srt',
-        alignmentPath: srt.path,
+        alignmentPath: rootRegistry.toStored(srt.path),
       ),
     );
     await sourceDb.upsertSrtBook(
       SrtBooksCompanion.insert(
         uid: 'srtbook_epub_aiff-book',
         title: 'AIFF Book',
-        audioRoot: Value(src.path),
+        audioRoot: Value(rootRegistry.toStored(src.path)),
         audioPathsJson: Value(jsonEncode(tracks)),
-        srtPath: srt.path,
+        srtPath: rootRegistry.toStored(srt.path),
         importedAt: 1,
         bookKey: const Value('aiff-book'),
       ),
@@ -141,9 +141,9 @@ void main() {
       SrtBooksCompanion.insert(
         uid: 'srt-solo',
         title: 'Solo',
-        audioRoot: Value(src.path),
+        audioRoot: Value(rootRegistry.toStored(src.path)),
         audioPathsJson: Value(jsonEncode(<String>[track.path])),
-        srtPath: srt.path,
+        srtPath: rootRegistry.toStored(srt.path),
         importedAt: 1,
         bookKey: const Value(''),
       ),

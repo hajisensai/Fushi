@@ -25,8 +25,8 @@ void main() {
     return GalgameRow(
       id: id,
       name: name,
-      exePath: r'Z:\g\game.exe',
-      workdir: r'Z:\g',
+      exePath: rootRegistry.toStored(r'Z:\g\game.exe'),
+      workdir: rootRegistry.toStored(r'Z:\g'),
       launchArgs: launchArgs,
       upscalingMode: upscalingMode,
       japaneseLocaleMode: japaneseLocaleMode,

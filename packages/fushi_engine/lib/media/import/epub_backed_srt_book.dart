@@ -45,7 +45,7 @@ Future<void> writeEpubBackedSrtBook({
     final bool patched = await repo.patchByUid(
       uid,
       title: title,
-      srtPath: srtPath,
+      srtPath: rootRegistry.toStoredNullable(srtPath),
       bookKey: bookKey,
       author: author,
       audioPaths: audioPaths.isNotEmpty ? List<String>.of(audioPaths) : null,

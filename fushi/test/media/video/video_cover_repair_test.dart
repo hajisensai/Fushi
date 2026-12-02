@@ -82,8 +82,8 @@ void main() {
       VideoBooksCompanion.insert(
         bookUid: 'video/Bk',
         title: 'Bk',
-        videoPath: p.join('E:', 'anime', 'Bk.mkv'),
-        coverPath: Value(staleCover),
+        videoPath: rootRegistry.toStored(p.join('E:', 'anime', 'Bk.mkv')),
+        coverPath: Value(rootRegistry.toStored(staleCover)),
       ),
     );
 
@@ -91,10 +91,13 @@ void main() {
     final List<VideoBookRow> rows = await repo.listForShelf();
 
     // 返回行已指向当前根下真实文件。
-    expect(rows.single.coverPath, equals(realCover));
+    expect(
+      rootRegistry.resolveNullable(rows.single.coverPath),
+      equals(realCover),
+    );
     // DB 已被持久回写（再查一次不再是旧路径）。
     final VideoBookRow reread = (await db.allVideoBooks()).single;
-    expect(reread.coverPath, equals(realCover));
+    expect(rootRegistry.resolveNullable(reread.coverPath), equals(realCover));
   });
 
   test('封面文件在当前根也不存在 → 不改写，保持原值（真删除的封面留占位）', () async {
@@ -109,15 +112,18 @@ void main() {
       VideoBooksCompanion.insert(
         bookUid: 'video/Gone',
         title: 'Gone',
-        videoPath: p.join('E:', 'anime', 'Gone.mkv'),
-        coverPath: Value(staleCover),
+        videoPath: rootRegistry.toStored(p.join('E:', 'anime', 'Gone.mkv')),
+        coverPath: Value(rootRegistry.toStored(staleCover)),
       ),
     );
 
     final List<VideoBookRow> rows = await VideoBookRepository(
       db,
     ).listForShelf();
-    expect(rows.single.coverPath, equals(staleCover));
+    expect(
+      rootRegistry.resolveNullable(rows.single.coverPath),
+      equals(staleCover),
+    );
   });
 
   test('封面文件本就存在于存储路径 → 原样返回，不触发写', () async {
@@ -129,15 +135,15 @@ void main() {
       VideoBooksCompanion.insert(
         bookUid: 'video/Ok',
         title: 'Ok',
-        videoPath: p.join('E:', 'anime', 'Ok.mkv'),
-        coverPath: Value(good),
+        videoPath: rootRegistry.toStored(p.join('E:', 'anime', 'Ok.mkv')),
+        coverPath: Value(rootRegistry.toStored(good)),
       ),
     );
 
     final List<VideoBookRow> rows = await VideoBookRepository(
       db,
     ).listForShelf();
-    expect(rows.single.coverPath, equals(good));
+    expect(rootRegistry.resolveNullable(rows.single.coverPath), equals(good));
   });
 
   // video-17：目录外的封面（刮削写进 cover_path 的媒体目录 sidecar 海报，常在
@@ -150,8 +156,10 @@ void main() {
       VideoBooksCompanion.insert(
         bookUid: 'video/Nas',
         title: 'Nas',
-        videoPath: p.join(tmp.path, 'nas', 'Show', 'Show.mkv'),
-        coverPath: Value(sidecar),
+        videoPath: rootRegistry.toStored(
+          p.join(tmp.path, 'nas', 'Show', 'Show.mkv'),
+        ),
+        coverPath: Value(rootRegistry.toStored(sidecar)),
       ),
     );
     final _FileProbeRecorder probes = _FileProbeRecorder();
@@ -161,7 +169,10 @@ void main() {
       probes,
     );
 
-    expect(rows.single.coverPath, equals(sidecar));
+    expect(
+      rootRegistry.resolveNullable(rows.single.coverPath),
+      equals(sidecar),
+    );
     expect(
       probes.paths,
       isNot(contains(sidecar)),
@@ -181,8 +192,8 @@ void main() {
       VideoBooksCompanion.insert(
         bookUid: 'video/Nas',
         title: 'Nas',
-        videoPath: p.join(show.path, 'Show.mkv'),
-        coverPath: Value(sidecar),
+        videoPath: rootRegistry.toStored(p.join(show.path, 'Show.mkv')),
+        coverPath: Value(rootRegistry.toStored(sidecar)),
       ),
     );
 
@@ -190,8 +201,14 @@ void main() {
       db,
     ).listForShelf();
 
-    expect(rows.single.coverPath, equals(sidecar));
-    expect((await db.allVideoBooks()).single.coverPath, equals(sidecar));
+    expect(
+      rootRegistry.resolveNullable(rows.single.coverPath),
+      equals(sidecar),
+    );
+    expect(
+      rootRegistry.resolveNullable((await db.allVideoBooks()).single.coverPath),
+      equals(sidecar),
+    );
   });
 
   test('cover_path 为 null → 原样返回不报错', () async {
@@ -199,7 +216,7 @@ void main() {
       VideoBooksCompanion.insert(
         bookUid: 'video/NoCover',
         title: 'NoCover',
-        videoPath: p.join('E:', 'anime', 'NoCover.mkv'),
+        videoPath: rootRegistry.toStored(p.join('E:', 'anime', 'NoCover.mkv')),
       ),
     );
 

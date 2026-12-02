@@ -432,7 +432,7 @@ Future<void> _rollBackBook(FushiDatabase db, String bookKey) async {
   final EpubBookRow? row = await db.getEpubBook(bookKey);
   await db.deleteEpubBook(bookKey);
   await AudiobookStorage.deletePersistDir(bookKey);
-  final String extractDir = row?.extractDir ?? '';
+  final String extractDir = rootRegistry.localPathOrEmpty(row?.extractDir);
   if (extractDir.isNotEmpty &&
       p.isWithin(await EpubStorage.baseDirectory(), extractDir)) {
     await EpubStorage.deleteBookDir(extractDir);

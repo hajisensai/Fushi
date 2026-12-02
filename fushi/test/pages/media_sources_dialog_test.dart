@@ -100,7 +100,7 @@ Future<void> _seedVideo(
   VideoBooksCompanion(
     bookUid: Value(bookUid),
     title: Value(bookUid),
-    videoPath: Value('/srv/$bookUid.mp4'),
+    videoPath: Value(rootRegistry.toStored('/srv/$bookUid.mp4')),
     sourceId: Value(sourceId),
     importedAt: Value(DateTime.now().millisecondsSinceEpoch),
   ),
@@ -116,7 +116,7 @@ Future<void> _seedBook(
     bookKey: bookKey,
     title: bookKey,
     epubPath: '/srv/$bookKey.epub',
-    extractDir: '/srv/$bookKey',
+    extractDir: rootRegistry.toStored('/srv/$bookKey'),
     chapterCount: 1,
     chaptersJson: '[]',
     importedAt: DateTime.now().millisecondsSinceEpoch,
@@ -251,7 +251,7 @@ void main() {
       VideoBooksCompanion(
         bookUid: const Value('video/owned'),
         title: const Value('Owned'),
-        videoPath: const Value('/srv/anime/owned.mp4'),
+        videoPath: Value(rootRegistry.toStored('/srv/anime/owned.mp4')),
         sourceId: Value(sid),
         importedAt: Value(DateTime.now().millisecondsSinceEpoch),
       ),

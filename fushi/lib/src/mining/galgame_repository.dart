@@ -53,13 +53,15 @@ GalgameEntry galgameEntryFromRow(
   return GalgameEntry(
     id: row.id,
     name: row.name,
-    exePath: row.exePath,
-    workdir: row.workdir,
+    exePath: rootRegistry.localPathOrEmpty(row.exePath),
+    workdir: rootRegistry.localPathOrEmpty(row.workdir),
     launchArgs: row.launchArgs,
     upscalingMode: row.upscalingMode,
     japaneseLocaleMode: row.japaneseLocaleMode,
     language: row.language,
-    coverPath: (row.coverPath?.isEmpty ?? true) ? null : row.coverPath,
+    coverPath: (rootRegistry.tryResolveNullable(row.coverPath)?.isEmpty ?? true)
+        ? null
+        : rootRegistry.tryResolveNullable(row.coverPath),
     addedAt: DateTime.fromMillisecondsSinceEpoch(row.addedAt),
     playStatus: GalgamePlayStatus.fromValue(row.playStatus),
     primarySource: row.primarySource,
@@ -86,12 +88,16 @@ GalgamesCompanion galgamesCompanionFromEntry(GalgameEntry entry) {
   return GalgamesCompanion.insert(
     id: entry.id,
     name: entry.name,
-    exePath: entry.exePath,
-    workdir: entry.workdir,
+    // 空串 = 没有（仅元数据的游戏没有 exe）：列是空串哨兵（`OptionalStoredPathConverter`），
+    // 写 null；`toStored` 不收空串。
+    exePath: rootRegistry.toStoredNullable(entry.exePath),
+    workdir: rootRegistry.toStoredNullable(entry.workdir),
     launchArgs: Value<String>(entry.launchArgs),
     upscalingMode: Value<String>(entry.upscalingMode),
     japaneseLocaleMode: Value<String>(entry.japaneseLocaleMode),
-    coverPath: Value<String?>(entry.coverPath),
+    coverPath: Value<StoredPath?>(
+      rootRegistry.toStoredNullable(entry.coverPath),
+    ),
     addedAt: entry.addedAt.millisecondsSinceEpoch,
     playStatus: Value<int>(entry.playStatus.value),
     primarySource: Value<String?>(entry.primarySource),
@@ -143,7 +149,7 @@ class GalgameRepository extends ChangeNotifier {
         gameId,
       )) {
         if (row.kind == MediaImageKind.backdrop.dbValue &&
-            await File(row.path).exists()) {
+            await File(rootRegistry.localPathOrEmpty(row.path)).exists()) {
           return;
         }
       }
@@ -315,7 +321,7 @@ class GalgameRepository extends ChangeNotifier {
   Future<void> setCoverPath(String id, String? path) async {
     await _db.setGalgameCoverPath(
       id,
-      (path == null || path.isEmpty) ? null : path,
+      (path == null || path.isEmpty) ? null : rootRegistry.toStored(path),
     );
     await load();
   }

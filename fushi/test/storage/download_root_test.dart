@@ -21,6 +21,8 @@ import 'package:fushi_engine/epub/epub_storage.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 import 'package:path/path.dart' as p;
 
+import '../helpers/test_storage_roots.dart';
+
 /// 统一下载根（BUG-4702）：路径派生、在线漫画跟随下载根、旧位置搬家、改根搬移、
 /// 保留文件后重新入库、备份带走下载根里的漫画。
 void main() {
@@ -138,9 +140,14 @@ void main() {
     test('入库落 <用户下载根>/manga/<bookKey> 并写侧车', () async {
       final String root = p.join(temp.path, 'custom-dl');
       final EpubBookRow row = await serviceAt(root).add(entry('/s/1'));
-      expect(row.extractDir, p.join(root, 'manga', row.bookKey));
+      expect(
+        rootRegistry.resolveNullable(row.extractDir),
+        p.join(root, 'manga', row.bookKey),
+      );
       final OnlineMangaShelfSidecar? sidecar =
-          await OnlineMangaShelfSidecar.read(row.extractDir);
+          await OnlineMangaShelfSidecar.read(
+            rootRegistry.localPathOrEmpty(row.extractDir),
+          );
       expect(sidecar, isNotNull);
       expect(sidecar!.bookKey, row.bookKey);
       expect(sidecar.uid, row.uid);
@@ -156,30 +163,46 @@ void main() {
         added.bookKey,
       );
       Directory(legacy).parent.createSync(recursive: true);
-      Directory(added.extractDir).renameSync(legacy);
+      Directory(
+        rootRegistry.localPathOrEmpty(added.extractDir),
+      ).renameSync(legacy);
       File(p.join(legacy, 'chapters', 'x', 'page.jpg'))
         ..createSync(recursive: true)
         ..writeAsStringSync('page');
       File(
         p.join(legacy, kOnlineMangaShelfSidecarFileName),
       ).deleteSync(); // 存量目录没有侧车
-      await db.updateEpubBookContentPaths(added.bookKey, extractDir: legacy);
+      await db.updateEpubBookContentPaths(
+        added.bookKey,
+        extractDir: rootRegistry.toStored(legacy),
+      );
 
       final EpubBookRow moved = await service.ensureBookDirectory(
         (await db.getEpubBook(added.bookKey))!,
       );
-      expect(moved.extractDir, p.join(root, 'manga', added.bookKey));
+      expect(
+        rootRegistry.resolveNullable(moved.extractDir),
+        p.join(root, 'manga', added.bookKey),
+      );
       expect(moved.uid, added.uid);
       expect(Directory(legacy).existsSync(), isFalse);
       expect(
         File(
-          p.join(moved.extractDir, 'chapters', 'x', 'page.jpg'),
+          p.join(
+            rootRegistry.localPathOrEmpty(moved.extractDir),
+            'chapters',
+            'x',
+            'page.jpg',
+          ),
         ).readAsStringSync(),
         'page',
       );
       expect(
         File(
-          p.join(moved.extractDir, kOnlineMangaShelfSidecarFileName),
+          p.join(
+            rootRegistry.localPathOrEmpty(moved.extractDir),
+            kOnlineMangaShelfSidecarFileName,
+          ),
         ).existsSync(),
         isTrue,
         reason: '搬家时补写侧车',
@@ -194,7 +217,10 @@ void main() {
       );
       final EpubBookRow same = await newService.ensureBookDirectory(added);
       expect(same.extractDir, added.extractDir);
-      expect(Directory(added.extractDir).existsSync(), isTrue);
+      expect(
+        Directory(rootRegistry.localPathOrEmpty(added.extractDir)).existsSync(),
+        isTrue,
+      );
     });
 
     test('改根迁移中断在「已改名、库未改写」：按目录事实把行指回当前根', () async {
@@ -203,12 +229,15 @@ void main() {
       final EpubBookRow added = await serviceAt(oldRoot).add(entry('/s/4'));
       Directory(p.join(newRoot, 'manga')).createSync(recursive: true);
       Directory(
-        added.extractDir,
+        rootRegistry.localPathOrEmpty(added.extractDir),
       ).renameSync(p.join(newRoot, 'manga', added.bookKey));
       final EpubBookRow healed = await serviceAt(
         newRoot,
       ).ensureBookDirectory(added);
-      expect(healed.extractDir, p.join(newRoot, 'manga', added.bookKey));
+      expect(
+        rootRegistry.resolveNullable(healed.extractDir),
+        p.join(newRoot, 'manga', added.bookKey),
+      );
       expect(
         (await db.getEpubBook(added.bookKey))!.extractDir,
         healed.extractDir,
@@ -228,7 +257,10 @@ void main() {
       final Directory wrong = Directory(p.join(root, 'manga', 'mihon-wrong'))
         ..createSync();
       File(
-        p.join(row.extractDir, kOnlineMangaShelfSidecarFileName),
+        p.join(
+          rootRegistry.localPathOrEmpty(row.extractDir),
+          kOnlineMangaShelfSidecarFileName,
+        ),
       ).copySync(p.join(wrong.path, kOnlineMangaShelfSidecarFileName));
 
       final OnlineMangaReshelf reshelf = OnlineMangaReshelf(database: db);
@@ -302,7 +334,7 @@ void main() {
       );
       expect(
         (await reshelf.scan()).recoverable.single.directory,
-        row.extractDir,
+        rootRegistry.resolveNullable(row.extractDir),
       );
     });
 
@@ -316,10 +348,16 @@ void main() {
           (await reshelf.scan()).recoverable.single;
       await reshelf.reshelve(item);
       await expectLater(reshelf.discard(item), throwsStateError);
-      expect(Directory(row.extractDir).existsSync(), isTrue);
+      expect(
+        Directory(rootRegistry.localPathOrEmpty(row.extractDir)).existsSync(),
+        isTrue,
+      );
       await db.deleteEpubBook(row.bookKey);
       await reshelf.discard(item);
-      expect(Directory(row.extractDir).existsSync(), isFalse);
+      expect(
+        Directory(rootRegistry.localPathOrEmpty(row.extractDir)).existsSync(),
+        isFalse,
+      );
     });
   });
 
@@ -355,12 +393,27 @@ void main() {
   });
 
   group('DownloadRootMigrator', () {
+    // 按生产宿主装配：受管根已登记、库定义的根已绑定，当前下载根偏好是旧根；搬成功后
+    // app 再把偏好切到新根（`AppModel.changeDownloadSaveRoot` 的 `_applyDownloadSaveRoot`）。
+    Future<void> useDownloadRoot(String root) =>
+        db.setPref(kDownloadSaveRootPrefKey, PrefCodec.encode(root));
+
+    setUp(() async {
+      registerTestStorageRoots(
+        documents: p.join(temp.path, 'docs'),
+        support: p.join(temp.path, 'support'),
+      );
+      addTearDown(restoreEmptyTestStorageRoots);
+      await bindTestDatabaseRoots(db);
+      await useDownloadRoot(p.join(temp.path, 'old'));
+    });
+
     Future<void> insertBook(String key, String extractDir) => db.insertEpubBook(
       EpubBooksCompanion.insert(
         bookKey: key,
         title: key,
         epubPath: 'manga.json',
-        extractDir: extractDir,
+        extractDir: rootRegistry.toStored(extractDir),
         chapterCount: 0,
         chaptersJson: '[]',
         importedAt: 0,
@@ -392,6 +445,7 @@ void main() {
       );
 
       expect(report.succeeded, isTrue, reason: report.detail);
+      await useDownloadRoot(newRoot);
       expect(report.movedDomains, <String>['manga', 'music']);
       expect(
         File(p.join(newRoot, 'manga', 'k1', 'manga.json')).existsSync(),
@@ -408,10 +462,13 @@ void main() {
         reason: 'torrent 分类目录不搬（做种中的任务握着句柄）',
       );
       expect(
-        (await db.getEpubBook('k1'))!.extractDir,
+        rootRegistry.resolveNullable((await db.getEpubBook('k1'))!.extractDir),
         p.join(newRoot, 'manga', 'k1'),
       );
-      expect((await db.getEpubBook('k2'))!.extractDir, booksDir);
+      expect(
+        rootRegistry.resolveNullable((await db.getEpubBook('k2'))!.extractDir),
+        booksDir,
+      );
     });
 
     test('目标已有部分内容（上次中断）：走合并复制，删源，路径改写', () async {
@@ -431,13 +488,14 @@ void main() {
       ).move(oldRoot: oldRoot, newRoot: newRoot);
 
       expect(report.succeeded, isTrue);
+      await useDownloadRoot(newRoot);
       expect(
         File(p.join(newRoot, 'manga', 'k1', 'a.jpg')).readAsStringSync(),
         'A',
       );
       expect(Directory(p.join(oldRoot, 'manga')).existsSync(), isFalse);
       expect(
-        (await db.getEpubBook('k1'))!.extractDir,
+        rootRegistry.resolveNullable((await db.getEpubBook('k1'))!.extractDir),
         p.join(newRoot, 'manga', 'k1'),
       );
     });
@@ -465,7 +523,10 @@ void main() {
       expect(nested.failure, DownloadRootMoveFailure.nested);
 
       expect(File(p.join(mangaDir, 'a.jpg')).existsSync(), isTrue);
-      expect((await db.getEpubBook('k1'))!.extractDir, mangaDir);
+      expect(
+        rootRegistry.resolveNullable((await db.getEpubBook('k1'))!.extractDir),
+        mangaDir,
+      );
     });
 
     /// 旧根下 manga 与 music 都有内容；manga 先落地，music 失败时不能把 manga 留在
@@ -521,7 +582,10 @@ void main() {
       expect(report.failure, DownloadRootMoveFailure.copyFailed);
       expect(report.movedDomains, isEmpty);
       expectUntouched(fx);
-      expect((await db.getEpubBook('k1'))!.extractDir, fx.mangaDir);
+      expect(
+        rootRegistry.resolveNullable((await db.getEpubBook('k1'))!.extractDir),
+        fx.mangaDir,
+      );
     });
 
     test('改书库失败：事务回滚，全部域撤回', () async {
@@ -537,7 +601,10 @@ void main() {
       expect(report.failure, DownloadRootMoveFailure.databaseFailed);
       expectUntouched(fx);
       expect(Directory(p.join(fx.newRoot, 'music')).existsSync(), isFalse);
-      expect((await db.getEpubBook('k1'))!.extractDir, fx.mangaDir);
+      expect(
+        rootRegistry.resolveNullable((await db.getEpubBook('k1'))!.extractDir),
+        fx.mangaDir,
+      );
     });
   });
 
@@ -557,7 +624,7 @@ void main() {
         bookKey: 'mihon-k',
         title: 'Online',
         epubPath: 'manga.json',
-        extractDir: srcManga,
+        extractDir: rootRegistry.toStored(srcManga),
         chapterCount: 1,
         chaptersJson: '[]',
         importedAt: 0,
@@ -600,7 +667,12 @@ void main() {
     );
     final FushiDatabase dstDb = FushiDatabase.forTestingDirectory(dstDbDir);
     try {
-      expect((await dstDb.getEpubBook('mihon-k'))!.extractDir, expected);
+      expect(
+        rootRegistry.resolveNullable(
+          (await dstDb.getEpubBook('mihon-k'))!.extractDir,
+        ),
+        expected,
+      );
     } finally {
       await dstDb.close();
     }

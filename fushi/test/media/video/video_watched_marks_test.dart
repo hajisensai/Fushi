@@ -34,7 +34,7 @@ void main() {
       VideoBooksCompanion(
         bookUid: Value<String>(uid),
         title: Value<String>(uid),
-        videoPath: Value<String>('/abs/$uid.mkv'),
+        videoPath: Value<StoredPath?>(rootRegistry.toStored('/abs/$uid.mkv')),
       ),
     );
     await seedVideoProgress(db, uid, positionMs: positionMs);
@@ -239,8 +239,10 @@ void main() {
       VideoBooksCompanion(
         bookUid: const Value<String>('item-1'),
         title: const Value<String>('E1'),
-        videoPath: Value<String>(
-          mediaServerVideoPath(itemId: 'item-1', label: 'E1'),
+        videoPath: Value<StoredPath?>(
+          rootRegistry.toStored(
+            mediaServerVideoPath(itemId: 'item-1', label: 'E1'),
+          ),
         ),
         streamSpecJson: Value<String?>(
           const MediaServerBookSpec(
@@ -281,7 +283,9 @@ void main() {
       VideoBooksCompanion(
         bookUid: const Value<String>('item-1'),
         title: const Value<String>('E1'),
-        videoPath: const Value<String>('media-server://item-1/E1'),
+        videoPath: Value<StoredPath?>(
+          rootRegistry.toStored('media-server://item-1/E1'),
+        ),
         streamSpecJson: Value<String?>(
           const MediaServerBookSpec(
             serverId: 'gone-server',
@@ -322,7 +326,9 @@ void main() {
       VideoBooksCompanion(
         bookUid: const Value<String>('plex-1'),
         title: const Value<String>('M'),
-        videoPath: const Value<String>('media-server://plex-1/M'),
+        videoPath: Value<StoredPath?>(
+          rootRegistry.toStored('media-server://plex-1/M'),
+        ),
         streamSpecJson: Value<String?>(
           const MediaServerBookSpec(
             serverId: 'plex',

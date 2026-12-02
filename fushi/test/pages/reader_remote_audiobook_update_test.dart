@@ -94,7 +94,7 @@ void main() {
         uid: _uid,
         title: 'Solo Cast',
         audioPathsJson: Value(jsonEncode(<String>[localAudio.path])),
-        srtPath: localSrt.path,
+        srtPath: rootRegistry.toStored(localSrt.path),
         importedAt: 1,
       ),
     );
@@ -115,7 +115,7 @@ void main() {
         uid: _uid,
         title: 'Solo Cast',
         audioPathsJson: Value(jsonEncode(<String>[hostAudio.path])),
-        srtPath: hostSrt.path,
+        srtPath: rootRegistry.toStored(hostSrt.path),
         importedAt: 1,
       ),
     );

@@ -9,6 +9,8 @@ import 'package:fushi/src/storage/android_library_db_witness.dart';
 import 'package:fushi/src/storage/android_stray_library_merge.dart';
 import 'package:fushi/src/storage/app_paths.dart';
 
+import '../helpers/test_storage_roots.dart';
+
 /// 拍板台 review-library-anchor-both-roots（承接 BUG-5375 / #4356）：Android 两个书库根
 /// 都有文件时，用主库存量路径作证选根，并把散在落选根里的书并回来。
 void main() {
@@ -124,6 +126,55 @@ void main() {
       );
     });
 
+    test('v183 库内文本：fushi-root 在 rel 上找、fushi-ext 在绝对路径上找，来源 / URI 不算', () {
+      // 第 3 批 D2：路径列存逻辑路径，裸 SQL 读出的是库内文本；只认裸绝对路径时整库
+      // 0 样本，两根都有书时主库作证与书库内容对账全部失效。
+      expect(
+        AndroidLibraryDbWitness.libraryRelativeTail(
+          'fushi-root://documents/fushi_books/Bk',
+        ),
+        'fushi_books/Bk',
+      );
+      expect(
+        AndroidLibraryDbWitness.libraryRelativeTail(
+          'fushi-root://androidAltDocuments/audiobooks/Bk/a.mp3',
+        ),
+        'audiobooks/Bk/a.mp3',
+      );
+      expect(
+        AndroidLibraryDbWitness.libraryRelativeTail(
+          'fushi-ext:/data/user/0/app/app_flutter/Fushi/data/fushi_books/Bk',
+        ),
+        'fushi_books/Bk',
+      );
+      for (final String s in <String>[
+        'fushi-root://documents/fushi_books',
+        'fushi-src://3/fushi_books/Bk',
+        'content://media/fushi_books/Bk',
+        'fushi-root://nope/fushi_books/Bk',
+      ]) {
+        expect(
+          AndroidLibraryDbWitness.libraryRelativeTail(s),
+          isNull,
+          reason: s,
+        );
+      }
+      expect(
+        AndroidLibraryDbWitness.storedAbsolutePath('fushi-ext:/x/a.mp4'),
+        '/x/a.mp4',
+      );
+      expect(
+        AndroidLibraryDbWitness.storedAbsolutePath('/x/a.mp4'),
+        '/x/a.mp4',
+      );
+      expect(
+        AndroidLibraryDbWitness.storedAbsolutePath(
+          'fushi-root://documents/fushi_books/Bk',
+        ),
+        isNull,
+      );
+    });
+
     test('相对路径 / 非数据根路径 / 只有首段 / 不计证据的运行目录 → null', () {
       for (final String s in <String>[
         '',
@@ -162,6 +213,7 @@ void main() {
     });
 
     tearDown(() {
+      restoreEmptyTestStorageRoots();
       if (tmp.existsSync()) tmp.deleteSync(recursive: true);
     });
 
@@ -184,7 +236,7 @@ void main() {
               bookKey: e.key,
               title: e.key,
               epubPath: p.join(dir, 'o.epub'),
-              extractDir: dir,
+              extractDir: rootRegistry.toStored(dir),
               chapterCount: 1,
               chaptersJson: '["c"]',
               importedAt: 0,
@@ -201,7 +253,7 @@ void main() {
       try {
         return <String, String>{
           for (final EpubBookRow r in await db.getAllEpubBooks())
-            r.bookKey: r.extractDir,
+            r.bookKey: rootRegistry.localPathOrEmpty(r.extractDir),
         };
       } finally {
         await db.close();
@@ -263,6 +315,11 @@ void main() {
       File(
         p.join(internalRoot.path, 'fushi_books', 'A', 'big.bin.fushi-part'),
       ).writeAsStringSync('half');
+      // 按生产宿主登记受管根：合并在宿主选定书库根（外部）之后跑。
+      registerTestStorageRoots(
+        documents: externalRoot.path,
+        support: support.path,
+      );
       await seed(<String, Directory>{'A': externalRoot, 'New': internalRoot});
 
       final FushiDatabase db = FushiDatabase.forTestingDirectory(support.path);
@@ -428,7 +485,9 @@ void main() {
         await db.updateEpubBookContentPaths(
           'New',
           epubPath: p.join(externalRoot.path, 'fushi_books', 'New', 'o.epub'),
-          extractDir: p.join(externalRoot.path, 'fushi_books', 'New'),
+          extractDir: rootRegistry.toStored(
+            p.join(externalRoot.path, 'fushi_books', 'New'),
+          ),
         );
       } finally {
         await db.close();

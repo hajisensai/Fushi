@@ -63,7 +63,7 @@ void main() {
       VideoBooksCompanion(
         bookUid: const Value(_kBookUid),
         title: const Value('watch coverage probe'),
-        videoPath: Value(videoFile.absolute.path),
+        videoPath: Value(rootRegistry.toStored(videoFile.absolute.path)),
       ),
     );
     await seedVideoProgress(db, _kBookUid, positionMs: 0);

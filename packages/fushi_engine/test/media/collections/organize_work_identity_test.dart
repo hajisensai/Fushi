@@ -272,7 +272,9 @@ void main() {
           VideoBooksCompanion.insert(
             bookUid: id,
             title: info.title,
-            videoPath: mediaServerVideoPath(itemId: id, label: info.title),
+            videoPath: rootRegistry.toStored(
+              mediaServerVideoPath(itemId: id, label: info.title),
+            ),
             streamSpecJson: Value<String?>(
               _mediaServerSpec(info, 'series-$prefix'),
             ),

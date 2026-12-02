@@ -94,7 +94,7 @@ void main() {
         },
         videoNames: <String>{
           for (final VideoBookRow v in await db.allVideoBooks())
-            p.basename(v.videoPath),
+            p.basename(rootRegistry.localPathOrEmpty(v.videoPath)),
         },
         pdfImports: Set<String>.of(host.pdfImports),
       );

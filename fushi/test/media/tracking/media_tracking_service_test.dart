@@ -372,7 +372,7 @@ void main() {
         VideoBooksCompanion.insert(
           bookUid: 'legacy-episode-2',
           title: 'Legacy anime 02',
-          videoPath: r'C:\Anime\Legacy\02.mkv',
+          videoPath: rootRegistry.toStored(r'C:\Anime\Legacy\02.mkv'),
         ),
       );
       await seedVideoProgress(db, 'legacy-episode-2', completedAt: completedAt);
@@ -426,7 +426,9 @@ void main() {
           VideoBooksCompanion.insert(
             bookUid: uid,
             title: 'Episode ${index + 1}',
-            videoPath: 'C:/Anime/Legacy/${index + 1}.mkv',
+            videoPath: rootRegistry.toStored(
+              'C:/Anime/Legacy/${index + 1}.mkv',
+            ),
           ),
         );
         if (index < 2) {
@@ -673,7 +675,7 @@ void main() {
           bookKey: 'legacy-novel',
           title: 'Legacy novel',
           epubPath: '/tmp/legacy.epub',
-          extractDir: '/tmp/legacy',
+          extractDir: rootRegistry.toStored('/tmp/legacy'),
           chapterCount: 8,
           chaptersJson: '[]',
           importedAt: 1,
@@ -891,7 +893,7 @@ void main() {
         VideoBooksCompanion.insert(
           bookUid: 'video-1',
           title: '葬送的芙莉莲 01',
-          videoPath: r'C:\Anime\Frieren\01.mkv',
+          videoPath: rootRegistry.toStored(r'C:\Anime\Frieren\01.mkv'),
         ),
       );
       await db.upsertVideoScrapeMeta(
@@ -925,7 +927,7 @@ void main() {
         bookKey: 'novel-key',
         title: '药屋少女的呢喃',
         epubPath: '/tmp/novel.epub',
-        extractDir: '/tmp/novel',
+        extractDir: rootRegistry.toStored('/tmp/novel'),
         chapterCount: 12,
         chaptersJson: '[]',
         importedAt: 1,
@@ -969,7 +971,7 @@ void main() {
           bookKey: 'series-volume-1',
           title: '同名系列 01 (MFブックス)',
           epubPath: '/tmp/series-1.epub',
-          extractDir: '/tmp/series-1',
+          extractDir: rootRegistry.toStored('/tmp/series-1'),
           chapterCount: 4,
           chaptersJson: '''
 [
@@ -1107,7 +1109,7 @@ void main() {
         bookKey: key,
         title: 'Title $key',
         epubPath: '/tmp/$key.epub',
-        extractDir: '/tmp/$key',
+        extractDir: rootRegistry.toStored('/tmp/$key'),
         chapterCount: 10,
         chaptersJson: '[]',
         importedAt: 1,
@@ -1147,7 +1149,7 @@ void main() {
         bookKey: 'novel-key',
         title: '药屋少女的呢喃',
         epubPath: '/tmp/novel.epub',
-        extractDir: '/tmp/novel',
+        extractDir: rootRegistry.toStored('/tmp/novel'),
         chapterCount: 12,
         chaptersJson: '[]',
         importedAt: 1,
@@ -1258,7 +1260,7 @@ void main() {
           bookKey: 'pdf-key',
           title: '单册 PDF 第3卷',
           epubPath: '/tmp/single.pdf',
-          extractDir: '/tmp/pdf',
+          extractDir: rootRegistry.toStored('/tmp/pdf'),
           chapterCount: 200,
           chaptersJson: '[]',
           importedAt: 1,
@@ -1357,7 +1359,7 @@ void main() {
           bookKey: 'manual-pdf',
           title: '手动映射 PDF',
           epubPath: '/tmp/manual.pdf',
-          extractDir: '/tmp/manual-pdf',
+          extractDir: rootRegistry.toStored('/tmp/manual-pdf'),
           chapterCount: 88,
           chaptersJson: '[]',
           importedAt: 1,
@@ -1404,7 +1406,7 @@ void main() {
           bookKey: 'manga-key',
           title: '迷宫饭 第3卷',
           epubPath: '/tmp/manga/manga.json',
-          extractDir: '/tmp/manga',
+          extractDir: rootRegistry.toStored('/tmp/manga'),
           chapterCount: 200,
           chaptersJson: '[]',
           importedAt: 1,
@@ -1469,7 +1471,7 @@ void main() {
         bookKey: 'ambiguous-key',
         title: '同名作品',
         epubPath: '/tmp/ambiguous.epub',
-        extractDir: '/tmp/ambiguous',
+        extractDir: rootRegistry.toStored('/tmp/ambiguous'),
         chapterCount: 2,
         chaptersJson: '[]',
         importedAt: 1,
@@ -1520,8 +1522,8 @@ void main() {
       GalgamesCompanion.insert(
         id: id,
         name: name,
-        exePath: 'C:\\games\\$id.exe',
-        workdir: 'C:\\games',
+        exePath: rootRegistry.toStored('C:\\games\\$id.exe'),
+        workdir: rootRegistry.toStored('C:\\games'),
         addedAt: 1000,
         playStatus: Value<int>(playStatus),
       ),
@@ -1837,7 +1839,7 @@ void main() {
           bookKey: 'retry-book',
           title: 'Retry Book',
           epubPath: '/tmp/retry.epub',
-          extractDir: '/tmp/retry',
+          extractDir: rootRegistry.toStored('/tmp/retry'),
           chapterCount: 4,
           chaptersJson: '[]',
           importedAt: 1,
@@ -1904,7 +1906,7 @@ void main() {
           bookKey: 'manual-book',
           title: 'Manual Book',
           epubPath: '/tmp/manual.epub',
-          extractDir: '/tmp/manual',
+          extractDir: rootRegistry.toStored('/tmp/manual'),
           chapterCount: 4,
           chaptersJson: '[]',
           importedAt: 1,
@@ -1951,7 +1953,7 @@ void main() {
           bookKey: 'offline-book',
           title: 'Offline Book',
           epubPath: '/tmp/offline.epub',
-          extractDir: '/tmp/offline',
+          extractDir: rootRegistry.toStored('/tmp/offline'),
           chapterCount: 2,
           chaptersJson: '[]',
           importedAt: 1,
@@ -1989,7 +1991,7 @@ void main() {
           VideoBooksCompanion.insert(
             bookUid: uid,
             title: title,
-            videoPath: 'C:/anime/$title.mkv',
+            videoPath: rootRegistry.toStored('C:/anime/$title.mkv'),
           ),
         );
       }
@@ -2077,7 +2079,7 @@ void main() {
           VideoBooksCompanion.insert(
             bookUid: uid,
             title: title,
-            videoPath: 'C:/anime/$title.mkv',
+            videoPath: rootRegistry.toStored('C:/anime/$title.mkv'),
           ),
         );
       }
@@ -2118,7 +2120,9 @@ void main() {
         VideoBooksCompanion.insert(
           bookUid: 'pv',
           title: 'Adachi to Shimamura Fan Disc',
-          videoPath: 'C:/anime/Adachi to Shimamura Fan Disc.mkv',
+          videoPath: rootRegistry.toStored(
+            'C:/anime/Adachi to Shimamura Fan Disc.mkv',
+          ),
         ),
       );
       await db.addToCollection(cid, MediaKind.video, 'pv');

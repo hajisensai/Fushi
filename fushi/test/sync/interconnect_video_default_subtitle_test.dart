@@ -89,7 +89,7 @@ Future<File> _seedVideo(FushiDatabase db, Directory dir) async {
     VideoBooksCompanion.insert(
       bookUid: 'video/movie',
       title: 'Movie',
-      videoPath: vid.path,
+      videoPath: rootRegistry.toStored(vid.path),
     ),
   );
   return vid;
@@ -105,7 +105,7 @@ Future<(File, File)> _seedPlaylist(FushiDatabase db, Directory dir) async {
     VideoBooksCompanion.insert(
       bookUid: 'video/show',
       title: 'Show',
-      videoPath: ep1.path,
+      videoPath: rootRegistry.toStored(ep1.path),
       playlistJson: Value<String?>(
         jsonEncode(<Map<String, String>>[
           <String, String>{'title': 'EP1', 'path': ep1.path},
@@ -278,7 +278,7 @@ void main() {
         ep2Ja.path,
       );
       final VideoBookRow row = (await db.getVideoBookByBookUid('video/show'))!;
-      expect(row.videoPath, ep1.path);
+      expect(rootRegistry.resolveNullable(row.videoPath), ep1.path);
       expect(row.subtitleSource, isNull, reason: '行上的字幕源属于第 0 集');
       expect(await db.getCuesForBook('video/show'), isEmpty);
       expect(ep2.existsSync(), isTrue);

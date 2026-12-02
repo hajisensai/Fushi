@@ -73,7 +73,7 @@ Future<List<String>> _memberPaths(FushiDatabase db, int collectionId) async {
     collectionId,
   )) {
     final VideoBookRow? row = await db.getVideoBookByBookUid(item.entryKey);
-    if (row != null) out.add(row.videoPath);
+    if (row != null) out.add(rootRegistry.localPathOrEmpty(row.videoPath));
   }
   return out;
 }
@@ -229,11 +229,16 @@ void main() {
     expect(first.firstBookUid, isNotNull);
 
     final List<VideoBookRow> rows = await repo.listAll();
-    expect(rows.map((VideoBookRow r) => r.videoPath).toSet(), <String>{
-      'http://iptv.example/a.m3u8',
-      'rtsp://iptv.example/b',
-      'http://iptv.example/c.ts',
-    });
+    expect(
+      rows
+          .map((VideoBookRow r) => rootRegistry.resolveNullable(r.videoPath))
+          .toSet(),
+      <String>{
+        'http://iptv.example/a.m3u8',
+        'rtsp://iptv.example/b',
+        'http://iptv.example/c.ts',
+      },
+    );
     expect(rows.map((VideoBookRow r) => r.title).toSet(), <String>{
       'Ch A',
       'Ch B',
@@ -292,7 +297,9 @@ void main() {
         );
         expect(result.channelCount, 1);
         expect(
-          (await repo.listAll()).map((VideoBookRow r) => r.videoPath),
+          (await repo.listAll()).map(
+            (VideoBookRow r) => rootRegistry.resolveNullable(r.videoPath),
+          ),
           <String>['http://ok.example/live.m3u8'],
         );
       },
@@ -324,7 +331,9 @@ void main() {
       );
       expect(result.channelCount, 1);
       expect(
-        (await repo.listAll()).map((VideoBookRow r) => r.videoPath),
+        (await repo.listAll()).map(
+          (VideoBookRow r) => rootRegistry.resolveNullable(r.videoPath),
+        ),
         <String>['rtsp://ok.example/1'],
       );
     });
@@ -353,7 +362,10 @@ void main() {
         source: source,
         channels: channels,
       );
-      expect((await repo.listAll()).single.videoPath, channels.single.url);
+      expect(
+        rootRegistry.resolveNullable((await repo.listAll()).single.videoPath),
+        channels.single.url,
+      );
     });
   });
 
@@ -414,7 +426,7 @@ void main() {
       final List<VideoBookRow> rows = await repo.listAll();
       expect(rows, hasLength(4));
       expect(
-        rows.map((VideoBookRow r) => r.videoPath),
+        rows.map((VideoBookRow r) => rootRegistry.resolveNullable(r.videoPath)),
         isNot(contains('http://a.example/ch1/index.m3u8?token=1')),
       );
       expect((await repo.getByBookUid(cUid))!.lastPositionMs, 42000);

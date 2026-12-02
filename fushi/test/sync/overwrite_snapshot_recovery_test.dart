@@ -44,7 +44,7 @@ void main() {
         bookKey: key,
         title: key,
         epubPath: '$key.epub',
-        extractDir: extractDir,
+        extractDir: rootRegistry.toStored(extractDir),
         chapterCount: 3,
         chaptersJson: '[]',
         importedAt: 1,
@@ -193,7 +193,7 @@ void main() {
     addTearDown(after.close);
     // 缺的补回来：bookKey 不变，进度与统计随之回来。
     final EpubBookRow a = (await after.getEpubBook('A'))!;
-    expect(a.extractDir, bookDirA);
+    expect(rootRegistry.resolveNullable(a.extractDir), bookDirA);
     expect((await after.getReaderPosition(a.uid))?.sectionIndex, 2);
     expect(await statChars(after, 'A'), 1234);
     // 书文件已不在盘上的 C 不恢复（维护者 2026-11-16）：不插打不开的空壳行，
@@ -242,14 +242,14 @@ void main() {
       VideoBooksCompanion.insert(
         bookUid: 'video/dvd',
         title: 'DVD',
-        videoPath: dvdTitle,
+        videoPath: rootRegistry.toStored(dvdTitle),
       ),
     );
     await cur.upsertVideoBook(
       VideoBooksCompanion.insert(
         bookUid: 'video/gone',
         title: 'Gone',
-        videoPath: goneVideo,
+        videoPath: rootRegistry.toStored(goneVideo),
       ),
     );
     await cur.close();
@@ -282,7 +282,9 @@ void main() {
     final FushiDatabase after = FushiDatabase.forTestingDirectory(curDir.path);
     addTearDown(after.close);
     expect(
-      (await after.allVideoBooks()).map((VideoBookRow v) => v.videoPath),
+      (await after.allVideoBooks()).map(
+        (VideoBookRow v) => rootRegistry.resolveNullable(v.videoPath),
+      ),
       <String>[dvdTitle],
     );
   });
@@ -299,7 +301,7 @@ void main() {
       VideoBooksCompanion.insert(
         bookUid: 'video/kept',
         title: 'Kept',
-        videoPath: videoPath,
+        videoPath: rootRegistry.toStored(videoPath),
       ),
     );
     await cur.close();
@@ -338,7 +340,9 @@ void main() {
     addTearDown(after.close);
     expect(await after.getEpubBook('A'), isNotNull);
     expect(
-      (await after.allVideoBooks()).map((VideoBookRow v) => v.videoPath),
+      (await after.allVideoBooks()).map(
+        (VideoBookRow v) => rootRegistry.resolveNullable(v.videoPath),
+      ),
       <String>[videoPath],
     );
   });

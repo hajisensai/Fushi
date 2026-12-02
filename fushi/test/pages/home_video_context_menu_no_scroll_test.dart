@@ -92,7 +92,7 @@ void main() {
         VideoBooksCompanion(
           bookUid: Value<String>(uid),
           title: Value<String>(title),
-          videoPath: Value<String>('/abs/c$i.mp4'),
+          videoPath: Value<StoredPath?>(rootRegistry.toStored('/abs/c$i.mp4')),
           importedAt: Value<int>(DateTime(2026, 1, 1).millisecondsSinceEpoch),
         ),
       );

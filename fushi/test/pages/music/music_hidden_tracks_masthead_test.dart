@@ -28,7 +28,7 @@ import '../../helpers/test_platform_services.dart';
 
 MusicTracksCompanion _track(String uid) => MusicTracksCompanion.insert(
   trackUid: uid,
-  path: '/music/$uid.flac',
+  path: rootRegistry.toStored('/music/$uid.flac'),
   title: 'title-$uid',
   sourceId: const Value<int?>(null),
   fileMtimeAt: 1,

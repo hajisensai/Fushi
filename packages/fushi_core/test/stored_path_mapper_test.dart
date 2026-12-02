@@ -1,0 +1,320 @@
+import 'package:fushi_core/fushi_core.dart';
+import 'package:test/test.dart';
+
+void main() {
+  group('StoredPathMapper.classify', () {
+    final StoredPathMapper posix = StoredPathMapper(
+      roots: StorageRootTable(<StorageRootId, String>{
+        StorageRootId.documents: '/home/u/Fushi/data',
+        StorageRootId.support: '/home/u/.local/share/fushi',
+      }),
+      sources: <int, String>{
+        7: '/home/u/Fushi/data/anime',
+        3: '/mnt/media/anime',
+      },
+    );
+
+    test('受管根下的路径 → fushi-root，rel 用 / 分隔', () {
+      expect(
+        posix.classify('/home/u/Fushi/data/video_covers/a.jpg').encode(),
+        'fushi-root://documents/video_covers/a.jpg',
+      );
+      expect(
+        posix.classify('/home/u/Fushi/data').encode(),
+        'fushi-root://documents/',
+      );
+    });
+
+    test('最长前缀：嵌在受管根里的来源根优先', () {
+      expect(
+        posix.classify('/home/u/Fushi/data/anime/ep1.mkv'),
+        StoredPath.inSource(7, 'ep1.mkv'),
+      );
+      expect(
+        posix.classify('/mnt/media/anime/s1/ep1.mkv'),
+        StoredPath.inSource(3, 's1/ep1.mkv'),
+      );
+    });
+
+    test('边界：同前缀的兄弟目录不算在根下', () {
+      expect(
+        posix.classify('/home/u/Fushi/data_extra/x'),
+        StoredPath.external('/home/u/Fushi/data_extra/x'),
+      );
+    });
+
+    test('规范化 . 与 ..', () {
+      expect(
+        posix.classify('/home/u/Fushi/data/a/../b/./c.txt'),
+        StoredPath.inRoot(StorageRootId.documents, 'b/c.txt'),
+      );
+    });
+
+    test('URI 原样、fushi- 形态重入、外部路径无损', () {
+      expect(
+        posix.classify('content://media/external/1'),
+        StoredPath.uri('content://media/external/1'),
+      );
+      expect(
+        posix.classify('https://x.test/a.jpg'),
+        StoredPath.uri('https://x.test/a.jpg'),
+      );
+      expect(
+        posix.classify('fushi-root://documents/a'),
+        StoredPath.inRoot(StorageRootId.documents, 'a'),
+      );
+      expect(posix.classify('/opt/x.mkv'), StoredPath.external('/opt/x.mkv'));
+      expect(
+        posix.classify('relative.txt'),
+        StoredPath.external('relative.txt'),
+      );
+    });
+
+    test('rel 表达不了（POSIX 文件名里有反斜杠）→ 外部路径', () {
+      expect(
+        posix.classify(r'/home/u/Fushi/data/a\b.txt'),
+        StoredPath.external(r'/home/u/Fushi/data/a\b.txt'),
+      );
+    });
+
+    test('Windows：大小写不敏感、反斜杠、盘符根', () {
+      final StoredPathMapper win = StoredPathMapper(
+        roots: StorageRootTable(<StorageRootId, String>{
+          StorageRootId.documents: r'C:\Users\U\Documents\Fushi',
+        }),
+        sources: <int, String>{2: r'E:\'},
+      );
+      expect(
+        win.classify(r'c:\users\u\documents\fushi\Video_Covers\A.jpg'),
+        StoredPath.inRoot(StorageRootId.documents, 'Video_Covers/A.jpg'),
+      );
+      expect(
+        win.classify(r'E:\Anime\x.mkv'),
+        StoredPath.inSource(2, 'Anime/x.mkv'),
+      );
+      expect(
+        win.classify(r'D:\Games\a.exe'),
+        StoredPath.external(r'D:\Games\a.exe'),
+      );
+    });
+
+    test('iOS：换了容器 UUID 的旧路径按当前容器认根；/private 前缀等价', () {
+      const String now =
+          '/var/mobile/Containers/Data/Application/11111111-2222-3333-4444-555555555555';
+      const String old =
+          '/private/var/mobile/Containers/Data/Application/AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE';
+      final StoredPathMapper ios = StoredPathMapper(
+        roots: StorageRootTable(<StorageRootId, String>{
+          StorageRootId.documents:
+              '$now/Library/Application Support/Fushi/docs',
+          StorageRootId.support: '$now/Library/Application Support',
+          StorageRootId.appCache: '$now/Library/Caches',
+          StorageRootId.temp: '$now/tmp',
+        }),
+        legacyHints: const LegacyRootHints(matchIosContainers: true),
+      );
+      expect(
+        ios.classify('$old/Library/Application Support/Fushi/docs/b/x.epub'),
+        StoredPath.inRoot(StorageRootId.documents, 'b/x.epub'),
+      );
+      expect(
+        ios.classify('$old/tmp/picked.mp4'),
+        StoredPath.inRoot(StorageRootId.temp, 'picked.mp4'),
+      );
+      expect(
+        ios.classify('/private$now/Library/Caches/c.png'),
+        StoredPath.inRoot(StorageRootId.appCache, 'c.png'),
+      );
+    });
+
+    test('iOS：当前容器只从宿主根认，落在旧容器里、比宿主根长的旧根别名不算', () {
+      const String now =
+          '/var/mobile/Containers/Data/Application/11111111-2222-3333-4444-555555555555';
+      const String old =
+          '/var/mobile/Containers/Data/Application/AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE';
+      final StoredPathMapper ios = StoredPathMapper(
+        roots: StorageRootTable(<StorageRootId, String>{
+          StorageRootId.documents: '$now/Documents',
+          StorageRootId.temp: '$now/tmp',
+        }),
+        legacyHints: const LegacyRootHints(
+          matchIosContainers: true,
+          aliases: <LegacyRootAlias>[
+            LegacyRootAlias(
+              StorageRootId.documents,
+              '$old/Library/Application Support/Fushi/relocated/docs',
+            ),
+          ],
+        ),
+      );
+      // 换容器 UUID 的旧值按宿主根所在的**当前**容器认根，不被旧容器里的别名带偏。
+      expect(
+        ios.classify('$old/tmp/picked.mp4'),
+        StoredPath.inRoot(StorageRootId.temp, 'picked.mp4'),
+      );
+      expect(
+        ios.classify('$old/Documents/b/x.epub'),
+        StoredPath.inRoot(StorageRootId.documents, 'b/x.epub'),
+      );
+    });
+
+    test('iOS 提示关着时旧容器路径落外部路径', () {
+      final StoredPathMapper noHints = StoredPathMapper(
+        roots: StorageRootTable(<StorageRootId, String>{
+          StorageRootId.temp:
+              '/var/mobile/Containers/Data/Application/11111111-2222-3333-4444-555555555555/tmp',
+        }),
+      );
+      const String old =
+          '/var/mobile/Containers/Data/Application/AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE/tmp/a';
+      expect(noHints.classify(old), StoredPath.external(old));
+    });
+
+    test('iOS 设备的值在非 iOS 宿主上按容器子目录兜底', () {
+      final StoredPathMapper elsewhere = StoredPathMapper(
+        roots: StorageRootTable(<StorageRootId, String>{
+          StorageRootId.documents: r'C:\Fushi',
+        }),
+        legacyHints: const LegacyRootHints(matchIosContainers: true),
+      );
+      expect(
+        elsewhere.classify(
+          '/var/mobile/Containers/Data/Application/AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE/Documents/a.epub',
+        ),
+        StoredPath.inRoot(StorageRootId.documents, 'a.epub'),
+      );
+    });
+
+    test('Android：/data/data/<pkg> 与 /data/user/0/<pkg> 互为别名', () {
+      final StoredPathMapper android = StoredPathMapper(
+        roots: StorageRootTable(
+          <StorageRootId, String>{
+            StorageRootId.support: '/data/user/0/app.fushi.reader/files',
+          },
+          pathAliases: const <PathPrefixAlias>[
+            PathPrefixAlias(
+              '/data/data/app.fushi.reader',
+              '/data/user/0/app.fushi.reader',
+            ),
+          ],
+        ),
+      );
+      expect(
+        android.classify('/data/data/app.fushi.reader/files/local_audio.db'),
+        StoredPath.inRoot(StorageRootId.support, 'local_audio.db'),
+      );
+    });
+
+    test('显式登记的旧根别名', () {
+      final StoredPathMapper aliased = StoredPathMapper(
+        roots: StorageRootTable(<StorageRootId, String>{
+          StorageRootId.documents: '/new/docs',
+        }),
+        legacyHints: const LegacyRootHints(
+          aliases: <LegacyRootAlias>[
+            LegacyRootAlias(StorageRootId.documents, '/old/docs'),
+          ],
+        ),
+      );
+      expect(
+        aliased.classify('/old/docs/a/b.txt'),
+        StoredPath.inRoot(StorageRootId.documents, 'a/b.txt'),
+      );
+    });
+  });
+
+  group('LegacyRootHints.withDatabaseLedger', () {
+    const LegacyRootHints hints = LegacyRootHints(
+      ledgerPrefKeys: <String, StorageRootId>{
+        'docs': StorageRootId.documents,
+        'support': StorageRootId.support,
+      },
+    );
+    final StorageRootTable current = StorageRootTable(<StorageRootId, String>{
+      StorageRootId.documents: '/new/Documents',
+      StorageRootId.support: '/new/Support',
+    });
+
+    test('台账里与当前根不同的旧根成为别名，旧根下的值落到对应根', () {
+      final LegacyRootHints withLedger = hints.withDatabaseLedger(
+        <String, String?>{'docs': '/old/Documents', 'support': '/new/Support'},
+        current,
+      );
+      expect(withLedger.aliases, hasLength(1));
+      final StoredPathMapper mapper = StoredPathMapper(
+        roots: current,
+        legacyHints: withLedger,
+      );
+      expect(
+        mapper.classify('/old/Documents/books/a/x.epub'),
+        StoredPath.inRoot(StorageRootId.documents, 'books/a/x.epub'),
+      );
+      expect(
+        mapper.classify('/new/Documents/books/a/x.epub'),
+        StoredPath.inRoot(StorageRootId.documents, 'books/a/x.epub'),
+      );
+    });
+
+    test('空值、相对路径、与当前根相同或互相嵌套的台账值不加', () {
+      for (final String? recorded in <String?>[
+        null,
+        '',
+        'relative/docs',
+        '/new/Documents',
+        '/new/Documents/Fushi/data',
+        '/new',
+      ]) {
+        expect(
+          hints.withDatabaseLedger(<String, String?>{
+            'docs': recorded,
+          }, current).aliases,
+          isEmpty,
+          reason: '$recorded',
+        );
+      }
+    });
+  });
+
+  group('StoredPathMapper.resolve', () {
+    test('按宿主分隔符拼回绝对路径；外部路径与 URI 原样', () {
+      final StoredPathMapper win = StoredPathMapper(
+        roots: StorageRootTable(<StorageRootId, String>{
+          StorageRootId.documents: r'C:\Fushi',
+        }),
+        sources: <int, String>{4: '/mnt/a'},
+      );
+      expect(
+        win.resolve(StoredPath.inRoot(StorageRootId.documents, 'a/b.jpg')),
+        r'C:\Fushi\a\b.jpg',
+      );
+      expect(win.resolve(StoredPath.inSource(4, 'x/y.mkv')), '/mnt/a/x/y.mkv');
+      expect(win.resolve(StoredPath.external('/z')), '/z');
+      expect(win.resolve(StoredPath.uri('http://h/x')), 'http://h/x');
+      expect(
+        win.resolve(StoredPath.inRoot(StorageRootId.documents, '')),
+        r'C:\Fushi',
+      );
+    });
+
+    test('没有的根 / 来源抛类型化异常', () {
+      final StoredPathMapper m = StoredPathMapper(roots: StorageRootTable.none);
+      expect(
+        () => m.resolve(StoredPath.inRoot(StorageRootId.support, 'a')),
+        throwsA(isA<UnresolvableStoredPathException>()),
+      );
+      expect(m.tryResolve(StoredPath.inSource(9, 'a')), isNull);
+    });
+
+    test('classify ∘ resolve 往返', () {
+      final StoredPathMapper m = StoredPathMapper(
+        roots: StorageRootTable(<StorageRootId, String>{
+          StorageRootId.documents: '/d',
+        }),
+        sources: <int, String>{5: '/d/src'},
+      );
+      for (final String abs in <String>['/d/a/b.txt', '/d/src/c.mkv', '/x/y']) {
+        expect(m.resolve(m.classify(abs)), abs);
+      }
+    });
+  });
+}

@@ -1792,12 +1792,14 @@ class BackupRestoreService {
       };
       final List<String> missingVideoPaths = <String>[
         for (final VideoBookRow v in await src.allVideoBooks())
-          if (!liveVideoUids.contains(v.bookUid)) v.videoPath,
+          if (!liveVideoUids.contains(v.bookUid))
+            rootRegistry.localPathOrEmpty(v.videoPath),
       ];
       final _OverwriteSnapshotReachability reachable =
           await _overwriteSnapshotReachability(
             extractDirs: <String>[
-              for (final EpubBookMeta b in missing) b.extractDir,
+              for (final EpubBookMeta b in missing)
+                rootRegistry.localPathOrEmpty(b.extractDir),
             ],
             videoPaths: missingVideoPaths,
           );
@@ -1845,7 +1847,7 @@ class BackupRestoreService {
   static Future<_OverwriteSnapshotReachability> _overwriteSnapshotReachability({
     required List<String> extractDirs,
     required List<String> videoPaths,
-  }) => Isolate.run<_OverwriteSnapshotReachability>(
+  }) => runIsolateWithRoots<_OverwriteSnapshotReachability>(
     () => (
       bookFiles: <bool>[
         for (final String dir in extractDirs)
@@ -1896,27 +1898,32 @@ class BackupRestoreService {
 
     // 迁到当前 schema（快照可能来自升级前的版本），顺带取出还能播放的本地视频
     // 与书文件已不在盘上的书。
-    final Set<String> reachableVideos = <String>{};
+    final Set<StoredPath> reachableVideos = <StoredPath>{};
     final Set<String> booksWithoutFiles = <String>{};
     final FushiDatabase srcMigrate = FushiDatabase.atFile(
       mergeSrcPath,
       hostContext: AppDatabaseHostContexts.localCopy,
     );
     try {
-      final List<String> videoPaths = <String>[
+      final List<StoredPath> storedVideoPaths = <StoredPath>[
         for (final VideoBookRow v in await srcMigrate.allVideoBooks())
-          v.videoPath,
+          ?v.videoPath,
+      ];
+      final List<String> videoPaths = <String>[
+        for (final StoredPath path in storedVideoPaths)
+          rootRegistry.localPathOrEmpty(path),
       ];
       final List<EpubBookMeta> books = await srcMigrate.getEpubBookMetas();
       final _OverwriteSnapshotReachability reachable =
           await _overwriteSnapshotReachability(
             extractDirs: <String>[
-              for (final EpubBookMeta b in books) b.extractDir,
+              for (final EpubBookMeta b in books)
+                rootRegistry.localPathOrEmpty(b.extractDir),
             ],
             videoPaths: videoPaths,
           );
       for (int i = 0; i < videoPaths.length; i++) {
-        if (reachable.videos[i]) reachableVideos.add(videoPaths[i]);
+        if (reachable.videos[i]) reachableVideos.add(storedVideoPaths[i]);
       }
       for (int i = 0; i < books.length; i++) {
         if (!reachable.bookFiles[i]) booksWithoutFiles.add(books[i].bookKey);
@@ -2153,8 +2160,7 @@ class BackupRestoreService {
             // set is the exact video files packed by export (meta.videoFiles keys).
             await BackupMergeEngine(
               db,
-              carriedVideoSourcePaths:
-                  meta?.videoFiles.keys.toSet() ?? const <String>{},
+              carriedVideoSourcePaths: _carriedVideoStoredPaths(meta),
               enabledCategoryNames: enabledCategoryNames,
               adoptSourcePreferences: adoptSourcePreferences,
               mergePortableSettings: mergePortableSettings,
@@ -2361,8 +2367,9 @@ class BackupRestoreService {
       final ArchiveFile? dbFile = _findDbEntry(archive);
       if (dbFile == null) return null;
 
-      final Set<String> carriedVideoSourcePaths =
-          meta?.videoFiles.keys.toSet() ?? const <String>{};
+      final Set<StoredPath> carriedVideoSourcePaths = _carriedVideoStoredPaths(
+        meta,
+      );
 
       await _safeDelete(tmpSrc);
       await _safeDelete('$tmpSrc-wal');
@@ -2445,13 +2452,23 @@ class BackupRestoreService {
     );
     try {
       for (final EpubBookRow b in await db.getAllEpubBooks()) {
-        if (!DownloadLayout.isMangaBookDirectory(b.extractDir, b.bookKey)) {
+        if (!DownloadLayout.isMangaBookDirectory(
+          rootRegistry.localPathOrEmpty(b.extractDir),
+          b.bookKey,
+        )) {
           continue;
         }
-        if (Directory(b.extractDir).existsSync()) continue;
+        if (Directory(
+          rootRegistry.localPathOrEmpty(b.extractDir),
+        ).existsSync()) {
+          continue;
+        }
         final String local = p.join(mangaRoot, b.bookKey);
         if (!Directory(local).existsSync()) continue;
-        await db.updateEpubBookContentPaths(b.bookKey, extractDir: local);
+        await db.updateEpubBookContentPaths(
+          b.bookKey,
+          extractDir: rootRegistry.toStored(local),
+        );
       }
     } finally {
       await db.close();
@@ -3364,3 +3381,11 @@ class _BackupExtractRequest {
   final List<MapEntry<String, String>> entries;
   final SendPort sendPort;
 }
+
+/// 随包视频（`BackupMeta.videoFiles` 的键：导出端本机绝对路径）在包内库里的库内形态，
+/// 合并引擎拿它与包内库的 `video_books.video_path` 库内文本比较。包内库开库时由本机
+/// 根表做 v183 改写，这里用同一个 [rootRegistry] 换算，两边是同一个映射的结果。
+Set<StoredPath> _carriedVideoStoredPaths(BackupMeta? meta) => <StoredPath>{
+  for (final String path in meta?.videoFiles.keys ?? const <String>[])
+    rootRegistry.toStored(path),
+};

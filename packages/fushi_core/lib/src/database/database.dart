@@ -49,6 +49,12 @@ import 'music_tables.dart';
 import 'music_video_match_cache_tables.dart';
 import '../prefs/pref_key.dart';
 import '../prefs/prefs_core.dart';
+import '../storage/root_registry.dart';
+import '../storage/storage_root_id.dart';
+import '../storage/stored_path.dart';
+import 'stored_path_rewrite.dart';
+import 'stored_path_roots.dart';
+import '../storage/stored_path_shape.dart';
 import 'pref_codec.dart';
 import 'sql_functions.dart';
 import 'sqlite_busy_timeout.dart';
@@ -1350,7 +1356,7 @@ class FushiDatabase extends _$FushiDatabase
          // 只从本身标了 @visibleForTesting 的测试构造器里取默认测试上下文，链条仍只对
          // 测试开放。
          // ignore: invalid_use_of_visible_for_testing_member
-         hostContext: hostContext ?? DatabaseHostContext.forTests(),
+         hostContext: _testOpenContext(hostContext),
          isMainProcess: isMainProcess,
        );
 
@@ -1402,7 +1408,7 @@ class FushiDatabase extends _$FushiDatabase
          // 只从本身标了 @visibleForTesting 的测试构造器里取默认测试上下文，链条仍只对
          // 测试开放。
          // ignore: invalid_use_of_visible_for_testing_member
-         hostContext: hostContext ?? DatabaseHostContext.forTests(),
+         hostContext: _testOpenContext(hostContext),
          isMainProcess: isMainProcess,
        );
 
@@ -1415,7 +1421,7 @@ class FushiDatabase extends _$FushiDatabase
         true,
         // 同上：默认测试上下文只经本测试构造器取得。
         // ignore: invalid_use_of_visible_for_testing_member
-        hostContext ?? DatabaseHostContext.forTests(),
+        _testOpenContext(hostContext),
         null,
         DatabaseBackgroundWork(),
       );
@@ -1495,6 +1501,7 @@ class FushiDatabase extends _$FushiDatabase
   /// 网络请求同时被中断），最后关连接。
   @override
   Future<void> close() async {
+    await _rootsBinding?.cancel();
     _prefsCore?.dispose();
     backgroundWork.seal();
     await quiesceBackgroundWork();
@@ -1503,6 +1510,9 @@ class FushiDatabase extends _$FushiDatabase
 
   /// 见 [_OpenedExecutorRef]；只有按目录开的主库有。
   final _OpenedExecutorRef? _openedRef;
+
+  /// [FushiDatabaseLink.connect] 在后台 isolate 里绑定的库定义根（随本连接关闭解除）。
+  DatabaseRootsBinding? _rootsBinding;
 
   /// 能发给别的 isolate 的本库连接（在那边 `await c.connect()` 后交给
   /// [FushiDatabase.shared]）。
@@ -1517,8 +1527,15 @@ class FushiDatabase extends _$FushiDatabase
   ///
   /// 返回的 [FushiDatabaseLink] 连同本库的 [hostContext] 一起交出，对端经
   /// [FushiDatabaseLink.connect] 开库，上下文不会漏。
-  Future<FushiDatabaseLink> backgroundConnection() async =>
-      FushiDatabaseLink._(await _backgroundIsolate(), hostContext);
+  ///
+  /// 本 isolate 登记过根注册表时，受管根表也随连接交过去：对端 [FushiDatabaseLink.connect]
+  /// 时登记进它自己的 `rootRegistry` 并绑定库里定义的根（每个 isolate 一份注册表，后台
+  /// isolate 读写路径列同样要换算）。
+  Future<FushiDatabaseLink> backgroundConnection() async => FushiDatabaseLink._(
+    await _backgroundIsolate(),
+    hostContext,
+    rootRegistry.isRegistered ? rootRegistry.hostRoots : null,
+  );
 
   Future<DriftIsolate> _backgroundIsolate() async {
     // 开库是惰性的：先让原连接把库开好（迁移跑完），再交出端口。
@@ -4230,10 +4247,24 @@ String generateEpubBookUid() =>
     'book_${DateTime.now().microsecondsSinceEpoch}_'
     '${_epubBookUidCounter++}';
 
+/// 测试开库（`FushiDatabase.forTesting*`）的上下文：缺省 [DatabaseHostContext.forTests]。
+///
+/// 本 isolate 还没登记受管根时先登记一张空根表——与生产宿主「开库前 `registerRoots`」
+/// 同一套装配，测试库读写路径列不会因没登记而抛 [StateError]。空根表下本机路径存成外部
+/// 路径（`fushi-ext:`）、读回原样。要验判根的测试在开库前自己登记根表（已登记的不动）。
+DatabaseHostContext _testOpenContext(DatabaseHostContext? hostContext) {
+  if (!rootRegistry.isRegistered) {
+    rootRegistry.registerRoots(StorageRootTable.none);
+  }
+  // 本函数只被标了 @visibleForTesting 的测试构造器调用。
+  // ignore: invalid_use_of_visible_for_testing_member
+  return hostContext ?? DatabaseHostContext.forTests();
+}
+
 /// 交给别的 isolate 的本库连接：drift 后台连接的端口 + 本库的开库上下文（见
 /// [FushiDatabase.backgroundConnection]）。两者都可跨 isolate 发送。
 final class FushiDatabaseLink {
-  FushiDatabaseLink._(this.isolate, this.hostContext);
+  FushiDatabaseLink._(this.isolate, this.hostContext, this.storageRoots);
 
   /// drift 后台连接的端口。
   final DriftIsolate isolate;
@@ -4241,7 +4272,21 @@ final class FushiDatabaseLink {
   /// 原库的开库上下文（对端开库时原样带上）。
   final DatabaseHostContext hostContext;
 
-  /// 在当前 isolate 接上同一个库（见 [FushiDatabase.shared]）。
-  Future<FushiDatabase> connect() async =>
-      FushiDatabase.shared(await isolate.connect(), hostContext: hostContext);
+  /// 原 isolate 登记的受管根表（没登记时 null）。
+  final StorageRootTable? storageRoots;
+
+  /// 在当前 isolate 接上同一个库（见 [FushiDatabase.shared]）。带着受管根表时先登记进本
+  /// isolate 的 `rootRegistry`，开库后绑定库里定义的根（来源根、下载根偏好）——与开库
+  /// 进程同一套装配，本 isolate 里读写路径列不会因没登记而抛 [StateError]。绑定随这条
+  /// 连接关闭解除。
+  Future<FushiDatabase> connect() async {
+    final StorageRootTable? roots = storageRoots;
+    if (roots != null) rootRegistry.registerRoots(roots);
+    final FushiDatabase db = FushiDatabase.shared(
+      await isolate.connect(),
+      hostContext: hostContext,
+    );
+    if (roots != null) db._rootsBinding = await bindDatabaseDefinedRoots(db);
+    return db;
+  }
 }

@@ -133,7 +133,7 @@ void main() {
           VideoBooksCompanion(
             bookUid: Value<String>(uid),
             title: Value<String>(uid),
-            videoPath: Value<String>(video(uid)),
+            videoPath: Value<StoredPath?>(rootRegistry.toStored(video(uid))),
             subtitleSource: Value<String?>(
               uid == 'ep1' ? ep1Subtitle : ep2Subtitle,
             ),

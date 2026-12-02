@@ -12,16 +12,21 @@ final PrefKeyRegistry kFushiServerPrefRegistry = PrefKeyRegistry(<PrefKeyDef>[
   ...kV183RetiredPrefKeyFamilies,
 ]);
 
+/// [paths] 上服务端有的根。v183 迁移（[serverDatabaseHostContext]）与运行期根注册表
+/// （`rootRegistry.registerRoots`）用同一张。
+StorageRootTable serverStorageRoots(ServerPaths paths) =>
+    StorageRootTable(<StorageRootId, String>{
+      StorageRootId.documents: paths.documents.path,
+      StorageRootId.support: paths.support.path,
+      StorageRootId.temp: paths.temp.path,
+      StorageRootId.scratch: scratchRootDirectory().path,
+      StorageRootId.hostData: paths.dataDir,
+    });
+
 /// [paths] 上开服务端库的上下文（根表惰性解析，见 [DatabaseHostContext.resolveRoots]）。
 DatabaseHostContext serverDatabaseHostContext(ServerPaths paths) =>
     DatabaseHostContext(
-      resolveRoots: () async => StorageRootTable(<StorageRootId, String>{
-        StorageRootId.documents: paths.documents.path,
-        StorageRootId.support: paths.support.path,
-        StorageRootId.temp: paths.temp.path,
-        StorageRootId.scratch: scratchRootDirectory().path,
-        StorageRootId.hostData: paths.dataDir,
-      }),
+      resolveRoots: () async => serverStorageRoots(paths),
       prefRegistry: kFushiServerPrefRegistry,
       legacyHints: LegacyRootHints.none,
     );

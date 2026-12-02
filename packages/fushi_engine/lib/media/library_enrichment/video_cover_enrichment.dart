@@ -108,7 +108,7 @@ final class VideoCoverEnrichment implements EnrichmentHandler {
     );
     final List<EnrichmentUnit> units = <EnrichmentUnit>[
       for (final QueryRow row in rows)
-        if (isLocalFrameExtractableVideoSource(row.read<String>('path')))
+        if (isLocalFrameExtractableStoredVideo(_videoPathOf(row)))
           EnrichmentUnit.video(row.read<String>('uid')),
     ];
     if (units.isNotEmpty) await queue.enqueueAll(units, kind);
@@ -137,10 +137,10 @@ final class VideoCoverEnrichment implements EnrichmentHandler {
     for (final QueryRow row in rows) {
       final String uid = row.read<String>('uid');
       if (!full && !reported.contains(uid)) continue;
-      if (!isLocalFrameExtractableVideoSource(row.read<String>('path'))) {
-        continue;
-      }
-      final String cover = row.read<String>('cover');
+      if (!isLocalFrameExtractableStoredVideo(_videoPathOf(row))) continue;
+      final StoredPath? storedCover = _coverPathOf(row);
+      if (storedCover == null) continue;
+      final String cover = rootRegistry.localPathOrEmpty(storedCover);
       final bool usable;
       if (names != null && names.contains(p.basename(cover))) {
         usable = true;
@@ -155,6 +155,14 @@ final class VideoCoverEnrichment implements EnrichmentHandler {
     if (full) _fullCoverAuditPending = false;
     _reportedUnusableCovers.removeAll(reported);
   }
+
+  /// [_rowsWithoutJob] 一行的 `video_path`：裸 SQL 读出的是库内形态，经本列的转换器还原。
+  static StoredPath? _videoPathOf(QueryRow row) =>
+      $VideoBooksTable.$convertervideoPath.fromSql(row.read<String>('path'));
+
+  /// [_rowsWithoutJob] 一行的 `cover_path`（同上）。
+  static StoredPath? _coverPathOf(QueryRow row) =>
+      $VideoBooksTable.$convertercoverPathn.fromSql(row.read<String?>('cover'));
 
   /// 还没有本类作业、且满足 [where]（对 `video_books v` 的条件）的行：`uid` / `path` / `cover`。
   Future<List<QueryRow>> _rowsWithoutJob(String where) => _db
@@ -231,10 +239,13 @@ final class VideoCoverEnrichment implements EnrichmentHandler {
   @override
   Future<String?> signatureOf(EnrichmentUnit unit) async {
     final VideoBookRow? row = await _repo.getByBookUid(unit.uid);
-    if (row == null || !isLocalFrameExtractableVideoSource(row.videoPath)) {
+    if (row == null || !isLocalFrameExtractableStoredVideo(row.videoPath)) {
       return null;
     }
-    return _signature(unit.uid, await videoFileSignature(row.videoPath));
+    return _signature(
+      unit.uid,
+      await videoFileSignature(rootRegistry.localPathOrEmpty(row.videoPath!)),
+    );
   }
 
   /// 作业的输入签名 = 视频文件签名 + 封面来源（[CoverMetaStore] 记的 origin，没有记录为
@@ -275,10 +286,12 @@ final class VideoCoverEnrichment implements EnrichmentHandler {
     if (await _hasUsableCover(row.coverPath)) {
       return const EnrichmentOutcome.done();
     }
-    final String path = row.videoPath;
-    if (!isLocalFrameExtractableVideoSource(path)) {
+    final StoredPath? stored = row.videoPath;
+    if (!isLocalFrameExtractableStoredVideo(stored)) {
       return const EnrichmentOutcome.done(); // 空 / 流 URL / 播放列表清单：无本地帧可抽。
     }
+    // 解析不了（盘没挂、宿主没有该根）时是逻辑路径文本，下面的签名按「文件不在」记失败。
+    final String path = rootRegistry.localPathOrEmpty(stored!);
     // 文件不在磁盘上（外接盘没挂、已被移走）：抽不出帧，而下面的抽帧整个 ffmpeg 子进程
     // 期间都占着进程级封面写锁（VideoCoverMutationGate），白等一个必然失败的抽帧会把同期
     // 的删除、手选封面、刮削一起堵在后面。判据必须在进闸门之前。
@@ -293,7 +306,7 @@ final class VideoCoverEnrichment implements EnrichmentHandler {
       // 重读当前行：已有可用封面就不再拿旧快照覆盖；视频路径变了，这一行的 `video_books`
       // 写入会触发对账重新入列，本条作废。
       final VideoBookRow? current = await _repo.getByBookUid(bookUid);
-      if (current == null || current.videoPath != path) {
+      if (current == null || current.videoPath != stored) {
         return const EnrichmentOutcome.done();
       }
       if (await _hasUsableCover(current.coverPath)) {
@@ -325,7 +338,7 @@ final class VideoCoverEnrichment implements EnrichmentHandler {
           signature: await _signature(bookUid, await videoFileSignature(path)),
         );
       }
-      await _repo.updateCover(bookUid, extracted);
+      await _repo.updateCover(bookUid, rootRegistry.toStored(extracted));
       if (!await _commitAutoFrame(coverMetaStore, bookUid)) {
         return EnrichmentOutcome.failed(
           'provenance-commit-failed',
@@ -336,8 +349,9 @@ final class VideoCoverEnrichment implements EnrichmentHandler {
     });
   }
 
-  static Future<bool> _hasUsableCover(String? cover) async =>
-      cover != null && cover.isNotEmpty && await File(cover).exists();
+  static Future<bool> _hasUsableCover(StoredPath? cover) async =>
+      cover != null &&
+      await File(rootRegistry.localPathOrEmpty(cover)).exists();
 
   Future<bool> _commitAutoFrame(CoverMetaStore store, String bookUid) async {
     try {

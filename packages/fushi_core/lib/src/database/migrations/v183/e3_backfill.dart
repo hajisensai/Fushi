@@ -91,7 +91,7 @@ Future<void> _backfillSource(
     case 'video':
       written = await _backfillVideo(db, source, all);
     case 'music':
-      written = await _backfillMusic(db, source);
+      written = await _backfillMusic(db, source, all);
     default:
       break;
   }
@@ -214,6 +214,7 @@ Future<int> _backfillVideo(
           row.readNullable<int>('source_id') == source.id
               ? <_SourceRoot>[if (source.isLocal) source]
               : localRoots,
+          all,
         );
         if (rel == null) continue;
         written += await _insertEntry(
@@ -251,7 +252,11 @@ Iterable<String> _playlistPaths(String? json) sync* {
 /// 音乐：`source_id` = 本来源的曲目一个文件一行；软删 = `missing`。CUE 整轨的多首共用一个
 /// 文件，代表曲目与运行期扫描同一个选法（[musicSourceMemberPrefers]：未软删优先，其次
 /// `track_uid` 最小）。
-Future<int> _backfillMusic(FushiDatabase db, _SourceRoot source) async {
+Future<int> _backfillMusic(
+  FushiDatabase db,
+  _SourceRoot source,
+  List<_SourceRoot> all,
+) async {
   final List<QueryRow> rows = await db
       .customSelect(
         'SELECT track_uid, path, file_size, file_mtime_at, deleted_at '
@@ -269,6 +274,7 @@ Future<int> _backfillMusic(FushiDatabase db, _SourceRoot source) async {
       row.read<String>('path'),
       source,
       <_SourceRoot>[if (source.isLocal) source],
+      all,
     );
     if (rel == null) continue;
     final QueryRow? have = byRel[rel];
@@ -299,24 +305,34 @@ Future<int> _backfillMusic(FushiDatabase db, _SourceRoot source) async {
 
 /// [stored] 在来源 [source] 下的 `rel_path`；不在它下面（或判不出来）时 null。
 ///
-/// `fushi-src://<id>/<rel>` 直接取；绝对路径在 [localRoots] 里按最长根归属（嵌套来源时
+/// `fushi-src://<本来源>/<rel>` 直接取；绝对路径在 [localRoots] 里按最长根归属（嵌套来源时
 /// 归内层，与 d2 同口径），归属到的不是 [source] 就不算。
+///
+/// `fushi-src://<别的来源>/<rel>`（d2 按最长前缀把嵌在本来源根下的文件判给了内层来源）
+/// 先经 [all] 里该来源的根还原成绝对路径，再按同一套根归属判：成员属于谁只看文件落在
+/// 哪个根下、以及这一行归哪个来源，不看 d2 写成了哪种形态。
 String? _relUnderSource(
   String stored,
   _SourceRoot source,
   List<_SourceRoot> localRoots,
+  List<_SourceRoot> all,
 ) {
   if (stored.isEmpty) return null;
+  String path = stored;
   if (stored.startsWith(StoredPath.sourcePrefix)) {
-    return sourceEntryRelOfSourceUri(stored, source.id);
-  }
-  if (StoredPath.isFushiForm(stored) || StoredPath.looksLikeUri(stored)) {
+    final String? own = sourceEntryRelOfSourceUri(stored, source.id);
+    if (own != null) return own;
+    final String? absolute = _absoluteOfLocalSourcePath(stored, all);
+    if (absolute == null) return null;
+    path = absolute;
+  } else if (StoredPath.isFushiForm(stored) ||
+      StoredPath.looksLikeUri(stored)) {
     return null;
   }
   _SourceRoot? owner;
   String? ownerRel;
   for (final _SourceRoot root in localRoots) {
-    final String? rel = _relativeTo(root.rootPath, stored);
+    final String? rel = _relativeTo(root.rootPath, path);
     if (rel == null) continue;
     if (owner == null || root.rootPath.length > owner.rootPath.length) {
       owner = root;
@@ -325,6 +341,31 @@ String? _relUnderSource(
   }
   if (owner == null || owner.id != source.id) return null;
   return ownerRel;
+}
+
+/// `fushi-src://<id>/<rel>` 在本机来源 `<id>` 根下的绝对路径；来源不存在、不是本机来源或
+/// 文本解不开时 null。
+String? _absoluteOfLocalSourcePath(String stored, List<_SourceRoot> all) {
+  final StoredPath parsed;
+  try {
+    parsed = StoredPath.parse(stored);
+  } on FormatException {
+    return null;
+  }
+  if (parsed is! SourcePath) return null;
+  final int sourceId = parsed.sourceId;
+  final _SourceRoot? owner = all
+      .where((_SourceRoot s) => s.id == sourceId && s.isLocal)
+      .firstOrNull;
+  if (owner == null) return null;
+  if (parsed.rel.isEmpty) return owner.rootPath;
+  final bool windows =
+      RegExp(r'^[A-Za-z]:').hasMatch(owner.rootPath) ||
+      owner.rootPath.contains(r'\');
+  final p.Context context = windows
+      ? p.Context(style: p.Style.windows)
+      : p.Context(style: p.Style.posix);
+  return context.joinAll(<String>[owner.rootPath, ...parsed.rel.split('/')]);
 }
 
 /// [path] 相对 [root] 的 `/` 分隔路径（等于根本身时为 `.`）；不在根下 null。Windows 形态

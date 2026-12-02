@@ -92,7 +92,9 @@ void main() {
         jobFileId: Value<int?>(fileId),
         provider: 'jimaku',
         language: const Value<String?>('ja'),
-        stagedPath: const Value<String?>(r'D:\staging\episode.ass'),
+        stagedPath: Value<StoredPath?>(
+          rootRegistry.toStoredNullable(r'D:\staging\episode.ass'),
+        ),
         status: const Value<String>(VideoDownloadJobSubtitleStatus.staged),
         createdAt: 100,
         updatedAt: 100,

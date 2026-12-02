@@ -122,7 +122,7 @@ void main() {
       VideoBooksCompanion(
         bookUid: const Value('video/e2'),
         title: const Value('Show 02'),
-        videoPath: const Value('/v/Show 02.mkv'),
+        videoPath: Value(rootRegistry.toStored('/v/Show 02.mkv')),
       ),
     );
     for (final String uid in <String>['video/e1', 'video/e2', 'video/e3']) {
@@ -165,7 +165,7 @@ void main() {
       VideoBooksCompanion(
         bookUid: const Value('video/e2'),
         title: const Value('Show 02'),
-        videoPath: const Value('/v/Show 02.mkv'),
+        videoPath: Value(rootRegistry.toStored('/v/Show 02.mkv')),
       ),
     );
     await db.addToCollection(collectionId, MediaKind.video, 'video/e1');
@@ -287,7 +287,7 @@ void main() {
       VideoBooksCompanion(
         bookUid: const Value('video/e2'),
         title: const Value('Show 02'),
-        videoPath: const Value('/v/Show 02.mkv'),
+        videoPath: Value(rootRegistry.toStored('/v/Show 02.mkv')),
       ),
     );
     for (final String uid in <String>['video/e1', 'video/e2']) {
@@ -473,14 +473,14 @@ void main() {
       VideoBooksCompanion(
         bookUid: const Value('video/e1'),
         title: const Value('Show 01'),
-        videoPath: const Value('/remote_videos/Show 01.mkv'),
+        videoPath: Value(rootRegistry.toStored('/remote_videos/Show 01.mkv')),
       ),
     );
     await db.upsertVideoBook(
       VideoBooksCompanion(
         bookUid: const Value('video/e2'),
         title: const Value('Show 02'),
-        videoPath: const Value('/v/Show 02.mkv'),
+        videoPath: Value(rootRegistry.toStored('/v/Show 02.mkv')),
       ),
     );
     for (final String uid in <String>['video/e1', 'video/e2', 'video/e3']) {

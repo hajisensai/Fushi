@@ -201,7 +201,7 @@ void main() {
         collectionId,
       )) {
         final VideoBookRow? row = await repo.getByBookUid(m.entryKey);
-        if (row != null) out.add(row.videoPath);
+        if (row != null) out.add(rootRegistry.localPathOrEmpty(row.videoPath));
       }
       return out;
     }
@@ -287,10 +287,12 @@ void main() {
         ],
       );
       await repo.saveVideoBook(
-        const VideoBooksCompanion(
+        VideoBooksCompanion(
           bookUid: Value<String>('manual-e2'),
           title: Value<String>('Manual E2'),
-          videoPath: Value<String>('/v/Show E02.mkv'),
+          videoPath: Value<StoredPath?>(
+            rootRegistry.toStored('/v/Show E02.mkv'),
+          ),
         ),
       );
       await seedVideoProgress(db, 'manual-e2', positionMs: 1234);

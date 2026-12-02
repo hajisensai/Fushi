@@ -309,7 +309,7 @@ void main() {
         VideoBooksCompanion.insert(
           bookUid: 'video/re',
           title: 'ぼっち・ざ・ろっく！ Re:',
-          videoPath: video,
+          videoPath: rootRegistry.toStored(video),
           subtitleSource: Value<String?>(subtitle),
         ),
       );
@@ -337,7 +337,7 @@ void main() {
           .into(db.videoFileSpecs)
           .insert(
             VideoFileSpecsCompanion.insert(
-              filePath: video,
+              filePath: rootRegistry.toStored(video),
               fileSizeBytes: 4,
               fileModifiedAt: 1,
               probedAt: 1,
@@ -385,7 +385,10 @@ void main() {
       expect(File(newSubtitle()).existsSync(), isTrue);
       expect(File(video).existsSync(), isFalse);
       final VideoBookRow row = await book('video/re');
-      expect(row.videoPath, p.normalize(newVideo()));
+      expect(
+        rootRegistry.resolveNullable(row.videoPath),
+        p.normalize(newVideo()),
+      );
       expect(row.subtitleSource, p.normalize(newSubtitle()));
       expect(
         (await db.getVideoPlaybackSettings('video/re'))?.secondarySubtitle,
@@ -395,7 +398,10 @@ void main() {
       final List<VideoFileSpecRow> specs = await db
           .select(db.videoFileSpecs)
           .get();
-      expect(specs.single.filePath, p.normalize(newVideo()));
+      expect(
+        rootRegistry.resolveNullable(specs.single.filePath),
+        p.normalize(newVideo()),
+      );
 
       final VideoFilenameOrganizeResult undo = await service.apply(
         result.undoPlan!,
@@ -403,7 +409,10 @@ void main() {
       expect(undo.renamedCount, 1);
       expect(File(video).existsSync(), isTrue);
       expect(File(subtitle).existsSync(), isTrue);
-      expect((await book('video/re')).videoPath, p.normalize(video));
+      expect(
+        rootRegistry.resolveNullable((await book('video/re')).videoPath),
+        p.normalize(video),
+      );
     });
 
     test('在做种：种子里的文件走引擎改名，种子外的字幕直接改，任务行跟着改', () async {
@@ -418,7 +427,9 @@ void main() {
           fingerprint: 'fp',
           torrentHash: const Value<String?>('abc123'),
           backendTaskId: const Value<String?>('abc123'),
-          observedSavePath: Value<String?>(p.join(tmp.path, 'dl')),
+          observedSavePath: Value<StoredPath?>(
+            rootRegistry.toStoredNullable(p.join(tmp.path, 'dl')),
+          ),
           createdAt: 1,
           updatedAt: 1,
         ),
@@ -429,7 +440,9 @@ void main() {
           backendFileIndex: const Value<int?>(0),
           originalRelativePath: 'Bocchi/${p.basename(video)}',
           currentRelativePath: 'Bocchi/${p.basename(video)}',
-          finalAbsolutePath: Value<String?>(video),
+          finalAbsolutePath: Value<StoredPath?>(
+            rootRegistry.toStoredNullable(video),
+          ),
           createdAt: 1,
           updatedAt: 1,
         ),
@@ -470,7 +483,10 @@ void main() {
       final VideoDownloadJobFileRow jobFile =
           (await db.getVideoDownloadJobFiles('job')).single;
       expect(jobFile.currentRelativePath, 'Bocchi/${p.basename(newVideo())}');
-      expect(jobFile.finalAbsolutePath, p.normalize(newVideo()));
+      expect(
+        rootRegistry.resolveNullable(jobFile.finalAbsolutePath),
+        p.normalize(newVideo()),
+      );
 
       await service.apply(result.undoPlan!);
       expect(backend.renameCalls.last, 'abc123#0->Bocchi/${p.basename(video)}');
@@ -533,7 +549,10 @@ void main() {
       expect(File(video).existsSync(), isTrue);
       expect(File(subtitle).existsSync(), isTrue);
       expect(File(newVideo()).existsSync(), isFalse);
-      expect((await book('video/re')).videoPath, video);
+      expect(
+        rootRegistry.resolveNullable((await book('video/re')).videoPath),
+        video,
+      );
     });
 
     test('剧集：取作品名 + 季集号命名（分集标题不进文件名）', () async {
@@ -566,7 +585,7 @@ void main() {
         VideoBooksCompanion.insert(
           bookUid: 'video/ep3',
           title: 'Episode title',
-          videoPath: ep,
+          videoPath: rootRegistry.toStored(ep),
         ),
       );
       await db
@@ -601,7 +620,7 @@ void main() {
       File(fanart).writeAsStringSync('fanart');
       // 共享目录电影：封面就是视频旁的 <stem>-poster.jpg（刮削经
       // updateVideoBookCover 写入）。
-      await db.updateVideoBookCover('video/re', poster);
+      await db.updateVideoBookCover('video/re', rootRegistry.toStored(poster));
       final int workId =
           (await db.select(db.videoMetadataWorks).get()).single.id;
       await db
@@ -610,7 +629,7 @@ void main() {
             MediaImagesCompanion.insert(
               bookUid: const Value<String?>('video/re'),
               kind: 'backdrop',
-              path: fanart,
+              path: rootRegistry.toStored(fanart),
             ),
           );
       await db
@@ -621,7 +640,9 @@ void main() {
               provider: 'tmdb',
               kind: 'cover',
               remoteUrl: 'https://image.example/poster.jpg',
-              localPath: Value<String?>(poster),
+              localPath: Value<StoredPath?>(
+                rootRegistry.toStoredNullable(poster),
+              ),
               updatedAt: 1,
             ),
           );
@@ -663,10 +684,20 @@ void main() {
       final String newPoster = p.normalize(p.join(dir, '$newStem-poster.jpg'));
       final String newFanart = p.normalize(p.join(dir, '$newStem-fanart.jpg'));
       expect(File(newPoster).existsSync(), isTrue);
-      expect((await book('video/re')).coverPath, newPoster);
-      expect((await db.select(db.mediaImages).get()).single.path, newFanart);
       expect(
-        (await db.select(db.videoMetadataImages).get()).single.localPath,
+        rootRegistry.resolveNullable((await book('video/re')).coverPath),
+        newPoster,
+      );
+      expect(
+        rootRegistry.resolveNullable(
+          (await db.select(db.mediaImages).get()).single.path,
+        ),
+        newFanart,
+      );
+      expect(
+        rootRegistry.resolveNullable(
+          (await db.select(db.videoMetadataImages).get()).single.localPath,
+        ),
         newPoster,
       );
       // 播放器按新字幕路径算出的键仍命中那条改动。
@@ -691,9 +722,14 @@ void main() {
 
       // 撤销：全部回到旧路径 / 旧键。
       await service.apply(result.undoPlan!);
-      expect((await book('video/re')).coverPath, p.normalize(poster));
       expect(
-        (await db.select(db.videoMetadataImages).get()).single.localPath,
+        rootRegistry.resolveNullable((await book('video/re')).coverPath),
+        p.normalize(poster),
+      );
+      expect(
+        rootRegistry.resolveNullable(
+          (await db.select(db.videoMetadataImages).get()).single.localPath,
+        ),
         p.normalize(poster),
       );
       expect(
@@ -710,7 +746,7 @@ void main() {
         VideoBooksCompanion.insert(
           bookUid: 'video/raw',
           title: 'raw',
-          videoPath: p.join(dir, 'raw.mkv'),
+          videoPath: rootRegistry.toStored(p.join(dir, 'raw.mkv')),
         ),
       );
       File(p.join(dir, 'raw.mkv')).writeAsStringSync('x');
@@ -867,7 +903,7 @@ void main() {
         VideoBooksCompanion.insert(
           bookUid: uid,
           title: movieTitle,
-          videoPath: path ?? video,
+          videoPath: rootRegistry.toStored(path ?? video),
           subtitleSource: Value<String?>(path == null ? subtitle : null),
           sourceId: Value<int?>(sourceId),
         ),
@@ -942,7 +978,10 @@ void main() {
       expect(Directory(p.join(root, 'dl')).existsSync(), isFalse);
       expect(Directory(root).existsSync(), isTrue, reason: '库根本身绝不删');
       final VideoBookRow row = await book('video/re');
-      expect(row.videoPath, p.normalize(newVideo()));
+      expect(
+        rootRegistry.resolveNullable(row.videoPath),
+        p.normalize(newVideo()),
+      );
       expect(row.subtitleSource, p.normalize(newSubtitle()));
       expect(row.lastPositionMs, 777);
 
@@ -953,7 +992,10 @@ void main() {
       expect(File(video).readAsStringSync(), 'mkv!');
       expect(File(subtitle).existsSync(), isTrue);
       expect(Directory(newDir()).existsSync(), isFalse);
-      expect((await book('video/re')).videoPath, p.normalize(video));
+      expect(
+        rootRegistry.resolveNullable((await book('video/re')).videoPath),
+        p.normalize(video),
+      );
     });
 
     // HBK-AUDIT-031：两次独立发起的搬动（ctl / 对话框各一次）落到同一个目标。
@@ -1028,7 +1070,10 @@ void main() {
       expect(File(newVideo()).readAsStringSync(), 'another video entirely');
       expect(File(video).existsSync(), isFalse);
       expect(File(newSubtitle()).existsSync(), isTrue, reason: '整条不动');
-      expect((await book('video/re')).videoPath, p.normalize(newVideo()));
+      expect(
+        rootRegistry.resolveNullable((await book('video/re')).videoPath),
+        p.normalize(newVideo()),
+      );
     });
 
     test('不在任何来源库根下：outsideLibraryRoot；只改文件名照常可做', () async {
@@ -1108,8 +1153,10 @@ void main() {
             MediaCollectionsCompanion.insert(
               name: 'dl',
               createdAt: 1,
-              sourceFolderPath: Value<String?>(
-                videoSourceFolderPath(video, root),
+              sourceFolderPath: Value<StoredPath?>(
+                rootRegistry.toStoredNullable(
+                  videoSourceFolderPath(video, root),
+                ),
               ),
             ),
           );
@@ -1127,12 +1174,16 @@ void main() {
       final VideoFilenameOrganizeResult result = await service.apply(plan);
       expect(result.appliedCollectionMoves, hasLength(1));
       expect(
-        (await db.getMediaCollectionById(collectionId))!.sourceFolderPath,
+        rootRegistry.resolveNullable(
+          (await db.getMediaCollectionById(collectionId))!.sourceFolderPath,
+        ),
         videoSourceFolderPath(newVideo(), root),
       );
       await service.apply(result.undoPlan!);
       expect(
-        (await db.getMediaCollectionById(collectionId))!.sourceFolderPath,
+        rootRegistry.resolveNullable(
+          (await db.getMediaCollectionById(collectionId))!.sourceFolderPath,
+        ),
         videoSourceFolderPath(video, root),
       );
 
@@ -1143,7 +1194,7 @@ void main() {
         VideoBooksCompanion.insert(
           bookUid: 'video/other',
           title: 'other',
-          videoPath: other,
+          videoPath: rootRegistry.toStored(other),
           sourceId: Value<int?>(sourceId),
         ),
       );
@@ -1191,7 +1242,7 @@ void main() {
         VideoBooksCompanion.insert(
           bookUid: 'video/pl',
           title: 'Show',
-          videoPath: a,
+          videoPath: rootRegistry.toStored(a),
           sourceId: Value<int?>(sourceId),
           playlistJson: Value<String?>(
             jsonEncode(<Object?>[
@@ -1223,7 +1274,7 @@ void main() {
             VideoSidecarArtifactsCompanion.insert(
               workId: Value<int?>(workId),
               artifactKind: 'nfo',
-              path: nfo,
+              path: rootRegistry.toStored(nfo),
               sha256: 'x',
               generatorVersion: '1',
               writePolicy: 'managed',
@@ -1255,11 +1306,16 @@ void main() {
       final String newNfo = p.join(root, 'Show (2020)', 'tvshow.nfo');
       expect(File(newNfo).existsSync(), isTrue);
       expect(
-        (await db.select(db.videoSidecarArtifacts).get()).single.path,
+        rootRegistry.resolveNullable(
+          (await db.select(db.videoSidecarArtifacts).get()).single.path,
+        ),
         p.normalize(newNfo),
       );
       final VideoBookRow row = await book('video/pl');
-      expect(row.videoPath, p.normalize(p.join(season, 'show 01.mkv')));
+      expect(
+        rootRegistry.resolveNullable(row.videoPath),
+        p.normalize(p.join(season, 'show 01.mkv')),
+      );
       final List<Object?> entries =
           jsonDecode(row.playlistJson!) as List<Object?>;
       expect((entries[1]! as Map<String, Object?>)['positionMs'], 22);

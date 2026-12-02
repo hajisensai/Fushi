@@ -19,6 +19,7 @@
 library;
 
 import 'package:meta/meta.dart' show visibleForTesting;
+import 'package:path/path.dart' as p;
 
 import '../prefs/pref_key.dart';
 import '../storage/storage_root_id.dart';
@@ -26,16 +27,30 @@ import '../storage/storage_root_id.dart';
 /// 本次开库用来判「绝对路径属于哪个根」的根表：根 id → 该宿主上的绝对路径。
 ///
 /// 宿主没有的根（app 的 `hostData`、服务端的 `platformSupport` …）不登记。
+///
+/// [pathAliases] 是本宿主上「同一处的另一种写法」（Android `/data/data/<包名>` 与
+/// `/data/user/0/<包名>`）：它是宿主文件系统的事实，不是「旧」的提示，所以挂在根表上——
+/// v183 迁移与运行期根注册表用的都是同一张根表，判根口径因此逐字节一致。
 final class StorageRootTable {
   /// [roots] 的值必须是非空绝对路径（构造期只校验非空：平台差异由宿主负责）。
-  StorageRootTable(Map<StorageRootId, String> roots)
-    : _roots = Map<StorageRootId, String>.unmodifiable(roots) {
+  StorageRootTable(
+    Map<StorageRootId, String> roots, {
+    List<PathPrefixAlias> pathAliases = const <PathPrefixAlias>[],
+  }) : _roots = Map<StorageRootId, String>.unmodifiable(roots),
+       pathAliases = List<PathPrefixAlias>.unmodifiable(pathAliases) {
     for (final MapEntry<StorageRootId, String> e in _roots.entries) {
       if (e.value.isEmpty) {
         throw ArgumentError.value(roots, 'roots', '${e.key.name} is empty');
       }
     }
   }
+
+  /// 同一处的别名写法（见类文档）。
+  final List<PathPrefixAlias> pathAliases;
+
+  /// 同样的别名、根换成 [roots]（`downloads` 这类由库里偏好决定的根补进来时用）。
+  StorageRootTable withRoots(Map<StorageRootId, String> roots) =>
+      StorageRootTable(roots, pathAliases: pathAliases);
 
   /// 没有任何根（只用于不跑 v183 改写的场合：内存测试库、纯 schema 探针）。
   static final StorageRootTable none = StorageRootTable(
@@ -49,6 +64,19 @@ final class StorageRootTable {
 
   /// [root] 在本宿主上的绝对路径；宿主没有这个根时为 null。
   String? pathOf(StorageRootId root) => _roots[root];
+}
+
+/// 宿主上同一处的两种写法：以 [alias] 开头的绝对路径等同于把这段前缀换成 [canonical]
+/// （POSIX 形，不带尾 `/`）。
+final class PathPrefixAlias {
+  /// 见字段。
+  const PathPrefixAlias(this.alias, this.canonical);
+
+  /// 别名前缀（例如 `/data/data/app.fushi.reader`）。
+  final String alias;
+
+  /// 规范前缀（例如 `/data/user/0/app.fushi.reader`）。
+  final String canonical;
 }
 
 /// 一个旧根别名：[root] 曾经落在 [path]（沙盒重定位台账里的旧根、旧数据根……）。
@@ -65,27 +93,73 @@ final class LegacyRootAlias {
 
 /// 认旧容器 / 旧根的提示（设计 §3.1 改写规则第 4 步）。
 ///
-/// iOS 容器 UUID（升级本身就会换）与 Android `/data/user/0/<pkg>` ↔ `/data/data/<pkg>`
-/// 两类是**按模式**认的，由 v183 的 D2 段实现；这里只带模式需要的参数与显式登记的旧根。
+/// iOS 容器 UUID（升级本身就会换）是**按模式**认的，由 v183 的 D2 段实现；这里只带模式
+/// 开关与显式登记的旧根。Android `/data/user/0/<pkg>` ↔ `/data/data/<pkg>` 不是「旧」，是
+/// 宿主上同一处的两种写法，登记在根表的 [StorageRootTable.pathAliases] 上（运行期同样要认）。
 final class LegacyRootHints {
   /// 见字段。
   const LegacyRootHints({
     this.aliases = const <LegacyRootAlias>[],
     this.matchIosContainers = false,
-    this.androidPackageName,
+    this.ledgerPrefKeys = const <String, StorageRootId>{},
   });
 
   /// 没有任何提示。
   static const LegacyRootHints none = LegacyRootHints();
 
-  /// 显式登记的旧根（沙盒重定位台账、数据根迁移记下的旧根）。
+  /// 显式登记的旧根（数据根迁移记下的旧根等宿主已知的旧位置）。
   final List<LegacyRootAlias> aliases;
 
   /// 是否按 iOS 应用容器模式（不论 UUID）把旧容器路径映射到对应根。
   final bool matchIosContainers;
 
-  /// Android 包名：`/data/user/0/<pkg>/` 与 `/data/data/<pkg>/` 互为别名。null = 不认。
-  final String? androidPackageName;
+  /// **库里**记着旧根的偏好键 → 它记的是哪个根（app 的沙盒重定位台账：上次启动时的
+  /// documents / support 根）。台账跟库同生共死（恢复到别的设备、容器被系统挪走后它仍是
+  /// 写库那台的根），v183 开库时从被迁移的库里现读，与当前根不同、也不互相嵌套时作为
+  /// [LegacyRootAlias] 加进旧根提示（[withDatabaseLedger]）。
+  final Map<String, StorageRootId> ledgerPrefKeys;
+
+  /// 本提示加上 [ledger]（偏好键 → 库里记的值）里与 [current] 不同的旧根。值为空、不是绝对
+  /// 路径、与当前根相同或与当前根互相嵌套（数据根迁移把数据收进旧根内部 / 搬到旧根外层：
+  /// 那条路径当时已整库改写，台账停在旧根，按它认会把根外的东西误认成根内）时不加。
+  LegacyRootHints withDatabaseLedger(
+    Map<String, String?> ledger,
+    StorageRootTable current,
+  ) {
+    final List<LegacyRootAlias> extra = <LegacyRootAlias>[
+      for (final MapEntry<String, StorageRootId> e in ledgerPrefKeys.entries)
+        if (_ledgerAlias(e.value, ledger[e.key], current.pathOf(e.value))
+            case final LegacyRootAlias alias)
+          alias,
+    ];
+    if (extra.isEmpty) return this;
+    return LegacyRootHints(
+      aliases: <LegacyRootAlias>[...aliases, ...extra],
+      matchIosContainers: matchIosContainers,
+      ledgerPrefKeys: ledgerPrefKeys,
+    );
+  }
+
+  static LegacyRootAlias? _ledgerAlias(
+    StorageRootId root,
+    String? recorded,
+    String? current,
+  ) {
+    if (recorded == null || recorded.isEmpty) return null;
+    final p.Context ctx =
+        RegExp(r'^[A-Za-z]:[\\/]').hasMatch(recorded) ||
+            recorded.startsWith(r'\\')
+        ? p.windows
+        : p.posix;
+    if (!ctx.isAbsolute(recorded)) return null;
+    if (current != null &&
+        (ctx.equals(recorded, current) ||
+            ctx.isWithin(recorded, current) ||
+            ctx.isWithin(current, recorded))) {
+      return null;
+    }
+    return LegacyRootAlias(root, recorded);
+  }
 }
 
 /// v183 迁移与宿主文件步骤里可注入故障的位置（只给测试用，见 [MigrationFaultInjector]）。

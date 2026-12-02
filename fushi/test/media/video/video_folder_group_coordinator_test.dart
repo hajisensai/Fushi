@@ -52,8 +52,8 @@ void main() {
       VideoBooksCompanion(
         bookUid: Value<String>(uid),
         title: Value<String>(path.split('/').last.split('.').first),
-        videoPath: Value<String>(path),
-        coverPath: Value<String?>(coverPath),
+        videoPath: Value<StoredPath?>(rootRegistry.toStored(path)),
+        coverPath: Value<StoredPath?>(rootRegistry.toStoredNullable(coverPath)),
         subtitleSource: Value<String?>(subtitlePath),
       ),
       sourceId: sourceId,
@@ -174,7 +174,9 @@ void main() {
     final int collectionId = first.createdCollectionIds.single;
     expect((await db.getMediaCollectionById(collectionId))!.name, 'Easy');
     expect(
-      (await db.getMediaCollectionById(collectionId))!.sourceFolderPath,
+      rootRegistry.resolveNullable(
+        (await db.getMediaCollectionById(collectionId))!.sourceFolderPath,
+      ),
       'd:/lessons/easy',
     );
     await db.removeFromCollection(collectionId, MediaKind.video, 'one');
@@ -274,7 +276,7 @@ void main() {
     final VideoBookRow second = (await repository.getByBookUid('show-02'))!;
     expect(first.sourceId, sourceId);
     expect(first.lastPositionMs, 111);
-    expect(first.coverPath, '/covers/e01.jpg');
+    expect(rootRegistry.resolveNullable(first.coverPath), '/covers/e01.jpg');
     expect(first.subtitleSource, '/library/Show S01E01.srt');
     expect(second.sourceId, otherSourceId, reason: '不得抢占其它来源的既有归属');
     expect(second.lastPositionMs, 222);
@@ -652,7 +654,7 @@ void main() {
       for (final MediaCollectionRow c in await db.getAllMediaCollections()) {
         if (c.name == '聖域') {
           expect(c.collectionType, 'collection');
-          expect(c.sourceFolderPath, albumB);
+          expect(rootRegistry.resolveNullable(c.sourceFolderPath), albumB);
         }
       }
       final VideoFolderGroupSummary rescan = await coordinator.groupPaths(
@@ -711,8 +713,10 @@ void main() {
       await (db.update(
         db.mediaCollections,
       )..where((tbl) => tbl.id.equals(legacy))).write(
-        const MediaCollectionsCompanion(
-          sourceFolderPath: Value<String?>('$root/CDs'),
+        MediaCollectionsCompanion(
+          sourceFolderPath: Value<StoredPath?>(
+            rootRegistry.toStoredNullable('$root/CDs'),
+          ),
         ),
       );
       for (final String uid in <String>['v0', 'v1', 'v2', 'v3']) {
@@ -924,7 +928,7 @@ void main() {
       );
       final List<String> newPaths = <String>[
         for (final VideoBookRow row in await repository.listAll())
-          row.videoPath,
+          rootRegistry.localPathOrEmpty(row.videoPath),
       ];
       expect(newPaths, everyElement(contains('Season 01')));
 

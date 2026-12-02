@@ -51,7 +51,7 @@ Future<String> _insertBookWithExtractDir({
       bookKey: bookKey ?? title,
       title: title,
       epubPath: p.join(extractDir, 'original.epub'),
-      extractDir: extractDir,
+      extractDir: rootRegistry.toStored(extractDir),
       chapterCount: 1,
       chaptersJson: '["ch1"]',
       importedAt: DateTime.now().millisecondsSinceEpoch,
@@ -262,7 +262,7 @@ void main() {
           bookKey: title,
           title: title,
           epubPath: 'manga.json',
-          extractDir: extractDir,
+          extractDir: rootRegistry.toStored(extractDir),
           chapterCount: 1,
           chaptersJson: '[]',
           importedAt: DateTime.now().millisecondsSinceEpoch,
@@ -393,7 +393,13 @@ void main() {
       final EpubBookRow? row = await db2.getEpubBook(key);
       expect(row!.format, 'manga');
       expect(
-        File(p.join(row.extractDir, 'images', 'p1.jpg')).existsSync(),
+        File(
+          p.join(
+            rootRegistry.localPathOrEmpty(row.extractDir),
+            'images',
+            'p1.jpg',
+          ),
+        ).existsSync(),
         isTrue,
       );
     });
@@ -407,7 +413,7 @@ void main() {
           bookKey: 'StampedBook',
           title: 'StampedBook',
           epubPath: p.join(extractDir, 'original.epub'),
-          extractDir: extractDir,
+          extractDir: rootRegistry.toStored(extractDir),
           chapterCount: 1,
           chaptersJson: '["ch1"]',
           importedAt: 1712345678000,
@@ -465,19 +471,19 @@ void main() {
         await db.upsertAudiobook(
           AudiobooksCompanion.insert(
             bookKey: audioKey,
-            audioRoot: Value(audioDir.path),
+            audioRoot: Value(rootRegistry.toStored(audioDir.path)),
             audioPathsJson: Value(jsonEncode(<String>[track.path])),
             alignmentFormat: 'srt',
-            alignmentPath: align.path,
+            alignmentPath: rootRegistry.toStored(align.path),
           ),
         );
         await db.upsertSrtBook(
           SrtBooksCompanion.insert(
             uid: 'srtbook_epub_$audioKey',
             title: 'AudioBook',
-            audioRoot: Value(audioDir.path),
+            audioRoot: Value(rootRegistry.toStored(audioDir.path)),
             audioPathsJson: Value(jsonEncode(<String>[track.path])),
-            srtPath: align.path,
+            srtPath: rootRegistry.toStored(align.path),
             importedAt: 0,
             bookKey: Value(audioKey),
           ),
@@ -513,9 +519,9 @@ void main() {
         await db.upsertAudiobook(
           AudiobooksCompanion.insert(
             bookKey: orphanKey,
-            audioRoot: Value(audioDir.path),
+            audioRoot: Value(rootRegistry.toStored(audioDir.path)),
             alignmentFormat: 'srt',
-            alignmentPath: align.path,
+            alignmentPath: rootRegistry.toStored(align.path),
           ),
         );
         // 故意不插 SrtBooks 行。
@@ -586,7 +592,7 @@ void main() {
           bookKey: 'Ghost',
           title: 'Ghost',
           epubPath: '/nonexistent/ghost.epub',
-          extractDir: '/nonexistent/ghost',
+          extractDir: rootRegistry.toStored('/nonexistent/ghost'),
           chapterCount: 0,
           chaptersJson: '[]',
           importedAt: 0,
@@ -648,7 +654,10 @@ void main() {
         extractDir: realEpubRoot,
       );
       final EpubBookRow row = (await db.getAllEpubBooks()).single;
-      await db.updateEpubBookContentPaths(row.bookKey, extractDir: outerDir);
+      await db.updateEpubBookContentPaths(
+        row.bookKey,
+        extractDir: rootRegistry.toStored(outerDir),
+      );
 
       final LocalLibraryHostService svc = _buildSvc(db: db);
       final List<RemoteBookInfo> list = await svc.listBooks();
@@ -677,7 +686,7 @@ void main() {
           bookKey: 'NoContent',
           title: 'NoContent',
           epubPath: '/nowhere/nc.epub',
-          extractDir: '/nowhere/nc',
+          extractDir: rootRegistry.toStored('/nowhere/nc'),
           chapterCount: 0,
           chaptersJson: '[]',
           importedAt: 0,

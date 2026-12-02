@@ -16,7 +16,9 @@ import 'package:fushi_core/fushi_core.dart'
         MediaKind,
         VideoBookRow,
         VideoBooksCompanion,
-        VideoMetadataWorksCompanion;
+        VideoMetadataWorksCompanion,
+        StoredPath,
+        rootRegistry;
 import 'package:fushi_engine/sync/fushi_library_host_service.dart'
     show RemoteVideoInfo;
 
@@ -45,7 +47,7 @@ VideoBookRow _local(
 }) => VideoBookRow(
   bookUid: uid,
   title: uid,
-  videoPath: '/videos/$uid.mkv',
+  videoPath: rootRegistry.toStored('/videos/$uid.mkv'),
   lastPositionMs: positionMs,
   currentEpisode: 0,
   lastPlayedAt: lastPlayedAt,
@@ -282,7 +284,9 @@ void main() {
         VideoBooksCompanion(
           bookUid: Value<String>(uid),
           title: Value<String>(uid),
-          videoPath: Value<String>('/videos/$uid.mkv'),
+          videoPath: Value<StoredPath?>(
+            rootRegistry.toStored('/videos/$uid.mkv'),
+          ),
         ),
       );
       await seedVideoProgress(db, uid, positionMs: 1000, playedAt: 5000);

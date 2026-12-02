@@ -223,7 +223,11 @@ List<CollectionGroupRow<T>> groupCollectionItems<T>({
   final int episodeCount = playlistEpisodeCount(row.playlistJson);
   if (episodeCount <= 0) {
     // 单视频：直接用 videoPath（与播放器单视频路径一致）。
-    return (filePath: row.videoPath, startMs: startMs, endMs: endMs);
+    return (
+      filePath: rootRegistry.localPathOrEmpty(row.videoPath),
+      startMs: startMs,
+      endMs: endMs,
+    );
   }
 
   // 多集播放列表：按收藏的集索引取那一集的绝对路径。

@@ -214,7 +214,7 @@ void main() {
           bookKey: bookKey,
           title: 'BUG-1604 fixture',
           epubPath: '/tmp/$bookKey/original.epub',
-          extractDir: '/tmp/$bookKey',
+          extractDir: rootRegistry.toStored('/tmp/$bookKey'),
           chapterCount: 1,
           chaptersJson: '["c"]',
           importedAt: 0,

@@ -99,7 +99,7 @@ void main() {
       .insert(
         MusicTracksCompanion.insert(
           trackUid: uid,
-          path: '/m/$uid.flac',
+          path: rootRegistry.toStored('/m/$uid.flac'),
           title: 'Title $uid',
           fileMtimeAt: 1,
           fileSize: 1,
@@ -213,8 +213,8 @@ void main() {
         GalgamesCompanion.insert(
           id: 'g1',
           name: 'Some Game',
-          exePath: '/g/g1.exe',
-          workdir: '/g',
+          exePath: rootRegistry.toStored('/g/g1.exe'),
+          workdir: rootRegistry.toStored('/g'),
           addedAt: 0,
         ),
       );

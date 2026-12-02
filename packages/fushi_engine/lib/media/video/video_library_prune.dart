@@ -79,8 +79,12 @@ Future<Map<String, String>> videoSourceMembers(
     final String uid = row.read(t.bookUid)!;
     final bool unowned = row.read(t.sourceId) == null;
     for (final String path in <String>{
-      row.read(t.videoPath) ?? '',
-      ...playlistEntryPaths(row.read(t.playlistJson)),
+      rootRegistry.localPathOrEmpty(
+        row.readWithConverter<StoredPath?, String>(t.videoPath),
+      ),
+      ...playlistEntryPaths(
+        row.readWithConverter<String?, String>(t.playlistJson),
+      ),
     }) {
       if (path.isEmpty) continue;
       if (unowned &&
@@ -208,8 +212,12 @@ Future<Map<String, List<String>>> _videoRowMemberPaths(
     for (final TypedResult row in rows) {
       out[row.read(t.bookUid)!] = <String>[
         ...<String>{
-          row.read(t.videoPath) ?? '',
-          ...playlistEntryPaths(row.read(t.playlistJson)),
+          rootRegistry.localPathOrEmpty(
+            row.readWithConverter<StoredPath?, String>(t.videoPath),
+          ),
+          ...playlistEntryPaths(
+            row.readWithConverter<String?, String>(t.playlistJson),
+          ),
         }.where((String path) => path.isNotEmpty),
       ];
     }

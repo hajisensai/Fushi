@@ -856,7 +856,9 @@ final class VideoDownloadLegacyImportStep extends FileHostStep {
               ? 'none'
               : 'bestEffort',
         ),
-        observedSavePath: Value<String?>(_nonEmpty(binding?.observedSavePath)),
+        observedSavePath: Value<StoredPath?>(
+          rootRegistry.toStoredNullable(_nonEmpty(binding?.observedSavePath)),
+        ),
         lifecycle: Value<String>(lifecycle),
         stage: Value<String>(_legacyPlanStage(plan)),
         stageProgress: Value<double>(
@@ -887,7 +889,9 @@ final class VideoDownloadLegacyImportStep extends FileHostStep {
           language: Value<String?>(_nonEmpty(subtitle.language)),
           episode: Value<int?>(subtitle.episode),
           originalFileName: Value<String?>(subtitle.fileName),
-          stagedPath: Value<String?>(subtitle.stagedPath),
+          stagedPath: Value<StoredPath?>(
+            rootRegistry.toStoredNullable(subtitle.stagedPath),
+          ),
           status: const Value<String>(VideoDownloadJobSubtitleStatus.staged),
           createdAt: importedAt,
           updatedAt: importedAt,

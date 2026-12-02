@@ -125,7 +125,10 @@ void main() {
 
     final AudiobookRow row = (await db.getAudiobookByBookKey('Book'))!;
     expect(row.alignmentFormat, 'srt', reason: '补回的行接过配对行的登记，不建空对齐行');
-    expect(row.alignmentPath, '/persist/book.srt');
+    expect(
+      rootRegistry.resolveNullable(row.alignmentPath),
+      '/persist/book.srt',
+    );
     final Audiobook registered = (await abRepo.registrationForBook('Book'))!;
     expect(registered.audioPaths, <String>[a, b]);
     expect(registered.alignmentPath, '/persist/book.srt');
@@ -145,7 +148,7 @@ void main() {
     await abRepo.replaceAlignment(
       bookKey: 'Book',
       format: 'srt',
-      path: '/persist/new.srt',
+      path: rootRegistry.toStored('/persist/new.srt'),
     );
 
     final Audiobook registered = (await abRepo.registrationForBook('Book'))!;

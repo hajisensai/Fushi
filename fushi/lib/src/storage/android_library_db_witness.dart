@@ -1,6 +1,8 @@
 import 'dart:io';
 import 'dart:isolate';
 
+import 'package:fushi_core/fushi_core.dart'
+    show ExternalPath, RootedPath, SourcePath, StoredPath, UriPath;
 import 'package:path/path.dart' as p;
 import 'package:sqlite3/sqlite3.dart' as sqlite;
 
@@ -111,23 +113,69 @@ class AndroidLibraryDbWitness {
     }
   }
 
-  /// 存量绝对路径在数据根内的相对尾段（`fushi_books/<key>/...`，`/` 分隔）；不是数据根
-  /// 内路径（相对路径、外部媒体库、不计证据的运行目录）返回 null。
+  /// 库里一条路径值在数据根内的相对尾段（`fushi_books/<key>/...`，`/` 分隔）；不是数据根
+  /// 内路径（相对路径、外部媒体库、用户来源、URI、不计证据的运行目录）返回 null。
+  ///
+  /// [storedPath] 是裸 SQL 读出的**库内文本**，两种来源都要认：v183 起路径列存逻辑路径
+  /// （`fushi-root://<根>/<rel>`、`fushi-ext:<绝对路径>` 等，第 3 批 D2）；这一步跑在
+  /// [AppPaths.resolve] 里、早于开库跑迁移，库还可能是 v182，存裸绝对路径。
+  /// `fushi-root://` 直接在 `rel` 上找（与根表无关，不需要注册表）；`fushi-ext:` 与裸绝对路径
+  /// 在绝对路径上找；`fushi-src://`（用户来源）与 URI 不是数据根内容。
   ///
   /// 从右往左找 [AppPaths.fushiOwnedDocumentsEntries] 段（同 `SandboxRelocation` 反推旧根的
   /// 判据：根自己的路径里也可能出现同名段，靠右那个才是数据根首段）。
   static String? libraryRelativeTail(String storedPath) {
     if (storedPath.isEmpty) return null;
-    final String normalized = storedPath.replaceAll('\\', '/');
-    final bool absolute =
-        normalized.startsWith('/') ||
-        RegExp(r'^[A-Za-z]:/').hasMatch(normalized);
-    if (!absolute) return null;
-    final List<String> segments = normalized
-        .split('/')
-        .where((String s) => s.isNotEmpty)
-        .toList();
-    for (int i = segments.length - 1; i > 0; i--) {
+    if (StoredPath.isFushiForm(storedPath)) {
+      final StoredPath parsed;
+      try {
+        parsed = StoredPath.parse(storedPath);
+      } on FormatException {
+        return null;
+      }
+      return switch (parsed) {
+        RootedPath(:final String rel) => _ownedTail(
+          rel.split('/').where((String s) => s.isNotEmpty).toList(),
+          firstIndex: 0,
+        ),
+        ExternalPath(:final String absolute) => _absoluteTail(absolute),
+        SourcePath() || UriPath() => null,
+      };
+    }
+    return _absoluteTail(storedPath);
+  }
+
+  /// 库内文本对应的本机绝对路径，不经注册表就能得出的那些：`fushi-ext:` 的绝对路径与 v182
+  /// 的裸绝对路径；`fushi-root://` / `fushi-src://` / URI / 相对路径返回 null（它们只能按
+  /// [libraryRelativeTail] 接到本次的书库根上看）。
+  static String? storedAbsolutePath(String storedPath) {
+    if (StoredPath.isFushiForm(storedPath)) {
+      try {
+        final StoredPath parsed = StoredPath.parse(storedPath);
+        return parsed is ExternalPath ? parsed.absolute : null;
+      } on FormatException {
+        return null;
+      }
+    }
+    return _isAbsolute(storedPath.replaceAll(r'\', '/')) ? storedPath : null;
+  }
+
+  static bool _isAbsolute(String normalized) =>
+      normalized.startsWith('/') || RegExp(r'^[A-Za-z]:/').hasMatch(normalized);
+
+  static String? _absoluteTail(String absolute) {
+    final String normalized = absolute.replaceAll(r'\', '/');
+    if (!_isAbsolute(normalized)) return null;
+    // 绝对路径的首段是盘符 / 根下第一级目录，不会是数据根首段。
+    return _ownedTail(
+      normalized.split('/').where((String s) => s.isNotEmpty).toList(),
+      firstIndex: 1,
+    );
+  }
+
+  /// 在 [segments] 里从右往左（到 [firstIndex] 为止）找自有顶层段，取它起的尾段。
+  static String? _ownedTail(List<String> segments, {required int firstIndex}) {
+    for (int i = segments.length - 1; i >= firstIndex; i--) {
       final String segment = segments[i];
       String? owned;
       for (final String name in AppPaths.fushiOwnedDocumentsEntries) {

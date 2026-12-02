@@ -9,6 +9,8 @@ import 'package:fushi/src/media/import/import_inbox.dart';
 import 'package:fushi/src/storage/app_paths.dart';
 import 'package:fushi/src/storage/sandbox_relocation.dart';
 
+import '../helpers/test_storage_roots.dart';
+
 /// 拍板台 nLXhu0d7gV：iOS Documents 改作「文件」App 可见的导入收件箱前，存量书库要先搬出去，
 /// 库里的绝对路径随后由 `SandboxRelocation` 重基——两步合起来就是用户升级那一刻的真实路径。
 void main() {
@@ -340,6 +342,7 @@ void main() {
     });
 
     tearDown(() async {
+      restoreEmptyTestStorageRoots();
       await db.close();
     });
 
@@ -349,7 +352,7 @@ void main() {
           bookKey: 'book1',
           title: '言の葉の庭',
           epubPath: 'manga.json',
-          extractDir: extractDir,
+          extractDir: rootRegistry.toStored(extractDir),
           chapterCount: 1,
           chaptersJson: '[]',
           importedAt: DateTime.now().millisecondsSinceEpoch,
@@ -374,6 +377,11 @@ void main() {
         ),
         isEmpty,
       );
+      // 宿主开库前按本次启动的位置登记受管根（同 `sandbox_relocation_test`）。
+      registerTestStorageRoots(
+        documents: target.path,
+        support: p.join(sandbox.path, 'C', 'Support'),
+      );
       final SandboxRelocationOutcome outcome =
           await SandboxRelocation.reconcile(
             db: db,
@@ -384,8 +392,16 @@ void main() {
       expect(outcome.rebased, isTrue);
       expect(outcome.source, SandboxRelocationSource.ledger);
       final EpubBookRow row = (await db.getAllEpubBooks()).single;
-      expect(p.isWithin(target.path, row.extractDir), isTrue);
-      expect(File(p.join(row.extractDir, 'manga.json')).existsSync(), isTrue);
+      expect(
+        p.isWithin(target.path, rootRegistry.localPathOrEmpty(row.extractDir)),
+        isTrue,
+      );
+      expect(
+        File(
+          p.join(rootRegistry.localPathOrEmpty(row.extractDir), 'manga.json'),
+        ).existsSync(),
+        isTrue,
+      );
     });
 
     test('flat 老安装、台账为空：靠磁盘证据反推旧根，照样重基', () async {
@@ -402,6 +418,11 @@ void main() {
         ),
         isEmpty,
       );
+      // 宿主开库前按本次启动的位置登记受管根（同 `sandbox_relocation_test`）。
+      registerTestStorageRoots(
+        documents: target.path,
+        support: p.join(sandbox.path, 'C', 'Support'),
+      );
       final SandboxRelocationOutcome outcome =
           await SandboxRelocation.reconcile(
             db: db,
@@ -411,7 +432,12 @@ void main() {
 
       expect(outcome.rebased, isTrue);
       final EpubBookRow row = (await db.getAllEpubBooks()).single;
-      expect(File(p.join(row.extractDir, 'manga.json')).existsSync(), isTrue);
+      expect(
+        File(
+          p.join(rootRegistry.localPathOrEmpty(row.extractDir), 'manga.json'),
+        ).existsSync(),
+        isTrue,
+      );
     });
   });
 }

@@ -75,7 +75,7 @@ void main() {
           VideoBooksCompanion(
             bookUid: const Value(_kBookUid),
             title: const Value('itest pos restore'),
-            videoPath: Value(_kEp0),
+            videoPath: Value(rootRegistry.toStored(_kEp0)),
             playlistJson: Value(json),
             currentEpisode: const Value(0),
           ),

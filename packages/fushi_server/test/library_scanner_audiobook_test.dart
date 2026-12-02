@@ -183,7 +183,10 @@ void main() {
     expect(books, hasLength(1));
     final SrtBookRow? srt = await db.getSrtBookByBookKey(books.single.bookKey);
     expect(srt, isNotNull);
-    expect(File(srt!.srtPath).readAsStringSync(), contains('吾輩は猫である'));
+    expect(
+      File(rootRegistry.localPathOrEmpty(srt!.srtPath)).readAsStringSync(),
+      contains('吾輩は猫である'),
+    );
   });
 
   test('EPUB + 字幕 + 音频走对齐落库：有声书行引用库根里的音频', () async {
@@ -339,7 +342,7 @@ void main() {
     final EpubBookRow body = (await db.getEpubBook(before.bookKey))!;
     final String bodyText = <String>[
       for (final FileSystemEntity e in Directory(
-        body.extractDir,
+        rootRegistry.localPathOrEmpty(body.extractDir),
       ).listSync(recursive: true))
         if (e is File && e.path.endsWith('html')) e.readAsStringSync(),
     ].join();
@@ -459,7 +462,7 @@ void main() {
     expect(subtitle.audiobooksUpdated, 1);
     final AudiobookRow? restored = await db.getAudiobookByBookKey(bookKey);
     expect(restored, isNotNull);
-    expect(restored!.alignmentPath, isNotEmpty);
+    expect(restored!.alignmentPath, isNotNull);
     expect((await repo.registrationForBook(bookKey))!.audioPaths, both);
     await expectEpubAligned(3);
     expect(await persistedSubtitles(bookKey), hasLength(1));

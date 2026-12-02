@@ -30,7 +30,7 @@ void main() {
         bookKey: 'B1',
         title: 'B1',
         epubPath: 'B1.epub',
-        extractDir: p.join(books, 'B1'),
+        extractDir: rootRegistry.toStored(p.join(books, 'B1')),
         chapterCount: 1,
         chaptersJson: '["c"]',
         importedAt: _now(),
@@ -42,7 +42,7 @@ void main() {
           SrtBooksCompanion.insert(
             uid: 'srtbook_epub_B1',
             title: 'B1',
-            srtPath: 'B1.srt',
+            srtPath: rootRegistry.toStored('B1.srt'),
             importedAt: _now(),
             bookKey: const Value('B1'),
           ),
@@ -79,7 +79,9 @@ void main() {
         bookKey: 'B1',
         title: 'B1',
         epubPath: 'B1.epub',
-        extractDir: p.join(curRoot.path, 'documents', 'fushi_books', 'B1'),
+        extractDir: rootRegistry.toStored(
+          p.join(curRoot.path, 'documents', 'fushi_books', 'B1'),
+        ),
         chapterCount: 1,
         chaptersJson: '["c"]',
         importedAt: _now(),
@@ -91,7 +93,7 @@ void main() {
           SrtBooksCompanion.insert(
             uid: 'srtbook_epub_B1',
             title: 'B1',
-            srtPath: 'B1.srt',
+            srtPath: rootRegistry.toStored('B1.srt'),
             importedAt: _now(),
             bookKey: const Value('B1'),
           ),
@@ -147,7 +149,7 @@ void main() {
           SrtBooksCompanion.insert(
             uid: 'standalone_srt',
             title: 'Standalone',
-            srtPath: 's.srt',
+            srtPath: rootRegistry.toStored('s.srt'),
             importedAt: _now(),
             // no bookKey -> defaults to ''
           ),
@@ -172,7 +174,7 @@ void main() {
         bookKey: 'Other',
         title: 'Other',
         epubPath: 'o.epub',
-        extractDir: 'o',
+        extractDir: rootRegistry.toStored('o'),
         chapterCount: 1,
         chaptersJson: '["c"]',
         importedAt: _now(),

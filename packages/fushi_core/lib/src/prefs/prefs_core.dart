@@ -220,13 +220,29 @@ final class PrefMirrorRegistration {
 /// 见库文档。
 final class PrefsCore {
   /// 建在 [backing] 上的实例。[versionKey] 是跨进程水位行的键（[reloadIfVersionChanged]）。
-  PrefsCore(PrefsBacking backing, {this.versionKey}) : _backing = backing;
+  ///
+  /// [liveValue]：已提交 / 在途的原始值（库里的形态）→ 读者拿到的原始值。路径类偏好键
+  /// （第 3 批 D2，`PrefKey.pathShape`）在库里存逻辑路径文本，读出时在这里换回本机路径；
+  /// 缓存里始终是库里的形态，跟提交报告、跨进程重读对得上。
+  PrefsCore(
+    PrefsBacking backing, {
+    this.versionKey,
+    String Function(String key, String raw)? liveValue,
+  }) : _backing = backing,
+       _liveValue = liveValue;
 
   /// 固定快照上的只读实例（某个非激活 Profile 的设置视图、测试）：不落盘、不叠加层，
   /// 任何写入抛 [UnsupportedError]。
-  PrefsCore.fixed(Map<String, String> values)
-    : _backing = null,
-      versionKey = null {
+  ///
+  /// [liveValue] 与活动实例同义且必须给（快照里的值同样是库里的形态，路径类键是逻辑路径
+  /// 文本）：所有实例的读出语义一致。生产代码经 `FushiDatabase.fixedPrefsCore` 取得，
+  /// 与本连接的 [PrefsCore] 用同一个换算；值里没有路径的测试快照传 null。
+  PrefsCore.fixed(
+    Map<String, String> values, {
+    required String Function(String key, String raw)? liveValue,
+  }) : _backing = null,
+       versionKey = null,
+       _liveValue = liveValue {
     _base.addAll(values);
     _loaded = true;
   }
@@ -240,6 +256,13 @@ final class PrefsCore {
   }
 
   final PrefsBacking? _backing;
+
+  final String Function(String key, String raw)? _liveValue;
+
+  String? _live(String key, String? raw) {
+    final String Function(String key, String raw)? live = _liveValue;
+    return raw == null || live == null ? raw : live(key, raw);
+  }
 
   /// 跨进程水位行的键；null = 没有水位（固定快照、测试持久层）。
   final String? versionKey;
@@ -428,7 +451,7 @@ final class PrefsCore {
   /// [keysWithPrefix]）。
   String? rawOf(String key) {
     requireLoaded();
-    return _effectiveRaw(key);
+    return _live(key, _effectiveRaw(key));
   }
 
   String? _effectiveRaw(String key) =>
@@ -437,7 +460,7 @@ final class PrefsCore {
   /// [key] 的**全局**原始编码值，不看叠加层。
   String? baseRawOf(String key) {
     requireLoaded();
-    return _globalRaw(key);
+    return _live(key, _globalRaw(key));
   }
 
   /// [key] 有没有生效值。

@@ -165,7 +165,7 @@ void main() {
           bookKey: bookKey,
           title: bookKey,
           epubPath: 'document.pdf',
-          extractDir: dir.path,
+          extractDir: rootRegistry.toStored(dir.path),
           chapterCount: 3,
           chaptersJson: '[]',
           importedAt: DateTime.now().millisecondsSinceEpoch,

@@ -33,7 +33,7 @@ void main() {
   VideoBookRow localRow(String uid, String path) => VideoBookRow(
     bookUid: uid,
     title: path,
-    videoPath: path,
+    videoPath: rootRegistry.toStored(path),
     lastPositionMs: 0,
     currentEpisode: 0,
   );
@@ -55,7 +55,11 @@ void main() {
         VideoBooksCompanion(
           bookUid: Value('video/local$ep'),
           title: Value('[Sub] Frieren - 0$ep [1080p]'),
-          videoPath: Value('/anime/Frieren/[Sub] Frieren - 0$ep [1080p].mkv'),
+          videoPath: Value(
+            rootRegistry.toStored(
+              '/anime/Frieren/[Sub] Frieren - 0$ep [1080p].mkv',
+            ),
+          ),
         ),
       );
     }
@@ -94,10 +98,12 @@ void main() {
 
   test('远端只问本机缺的那几个成员 id；全员本地时一次都不问', () async {
     await db.upsertVideoBook(
-      const VideoBooksCompanion(
+      VideoBooksCompanion(
         bookUid: Value('video/local1'),
         title: Value('Frieren - 01'),
-        videoPath: Value('/anime/Frieren/Frieren - 01.mkv'),
+        videoPath: Value(
+          rootRegistry.toStored('/anime/Frieren/Frieren - 01.mkv'),
+        ),
       ),
     );
     for (final String key in <String>['video/local1', 'jf-2', 'jf-3']) {

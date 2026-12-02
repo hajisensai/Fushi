@@ -1595,10 +1595,14 @@ class SyncManager {
     final bool exportable =
         format != BookFormat.pdf &&
         !isLnReaderOnlineBookMetadata(book.sourceMetadata) &&
-        book.extractDir.isNotEmpty &&
-        Directory(book.extractDir).existsSync() &&
+        rootRegistry.localPathOrEmpty(book.extractDir).isNotEmpty &&
+        Directory(
+          rootRegistry.localPathOrEmpty(book.extractDir),
+        ).existsSync() &&
         (format != BookFormat.manga ||
-            hasExportableMangaContent(book.extractDir));
+            hasExportableMangaContent(
+              rootRegistry.localPathOrEmpty(book.extractDir),
+            ));
     if (exportable) {
       // 漫画包用漫画专属名 `<title>.manga.zip`（所有者 2026-10-21：书籍和漫画分开），
       // EPUB 仍是 `<title>.epub`。旧版本把漫画包也传成 `<title>.epub`：远端已有那份
@@ -1651,8 +1655,14 @@ class SyncManager {
           // 此前恒走 repackageExtractedEpub：漫画目录无 EPUB 根 → 恒 false →
           // 漫画在所有云盘后端静默永不上传。
           final bool built = format == BookFormat.manga
-              ? await repackageMangaBook(book.extractDir, epubTmp.path)
-              : await repackageExtractedEpub(book.extractDir, epubTmp.path);
+              ? await repackageMangaBook(
+                  rootRegistry.localPathOrEmpty(book.extractDir),
+                  epubTmp.path,
+                )
+              : await repackageExtractedEpub(
+                  rootRegistry.localPathOrEmpty(book.extractDir),
+                  epubTmp.path,
+                );
           if (built) {
             await _backend.uploadContentFile(
               folderId: folderId,

@@ -55,7 +55,7 @@ void main() {
           bookKey: 'Bk',
           title: 'Bk',
           epubPath: p.join(srcBooks, 'Bk', 'original.epub'),
-          extractDir: p.join(srcBooks, 'Bk'),
+          extractDir: rootRegistry.toStored(p.join(srcBooks, 'Bk')),
           chapterCount: 1,
           chaptersJson: '["c"]',
           importedAt: 0,
@@ -66,8 +66,10 @@ void main() {
         AudiobooksCompanion.insert(
           bookKey: 'Bk',
           alignmentFormat: 'srt',
-          alignmentPath: p.join(srcAudio, 'h', 'align.srt'),
-          audioRoot: Value(p.join(srcAudio, 'h')),
+          alignmentPath: rootRegistry.toStored(
+            p.join(srcAudio, 'h', 'align.srt'),
+          ),
+          audioRoot: Value(rootRegistry.toStored(p.join(srcAudio, 'h'))),
           // Built via jsonEncode so Windows backslashes are escaped — mirrors how
           // the app persists audio paths.
           audioPathsJson: Value(jsonEncode([p.join(srcAudio, 'h', 'a.mp3')])),
@@ -124,7 +126,10 @@ void main() {
       try {
         final book = await dstDb.getEpubBook('Bk');
         expect(book!.epubPath, p.join(dstBooks, 'Bk', 'original.epub'));
-        expect(book.extractDir, p.join(dstBooks, 'Bk'));
+        expect(
+          rootRegistry.resolveNullable(book.extractDir),
+          p.join(dstBooks, 'Bk'),
+        );
         expect(book.coverPath, p.join(dstBooks, 'Bk', 'cover.jpg'));
         expect(
           File(book.epubPath).existsSync(),
@@ -133,8 +138,14 @@ void main() {
         );
 
         final ab = await dstDb.getAudiobookByBookKey('Bk');
-        expect(ab!.audioRoot, p.join(dstAudio, 'h'));
-        expect(ab.alignmentPath, p.join(dstAudio, 'h', 'align.srt'));
+        expect(
+          rootRegistry.resolveNullable(ab!.audioRoot),
+          p.join(dstAudio, 'h'),
+        );
+        expect(
+          rootRegistry.resolveNullable(ab.alignmentPath),
+          p.join(dstAudio, 'h', 'align.srt'),
+        );
         final List<dynamic> audioPaths =
             jsonDecode(ab.audioPathsJson!) as List<dynamic>;
         expect(audioPaths, [p.join(dstAudio, 'h', 'a.mp3')]);
@@ -189,7 +200,7 @@ void main() {
         bookKey: 'Bk',
         title: 'Bk',
         epubPath: p.join(srcBooks, 'Bk', 'original.epub'),
-        extractDir: p.join(srcBooks, 'Bk'),
+        extractDir: rootRegistry.toStored(p.join(srcBooks, 'Bk')),
         chapterCount: 1,
         chaptersJson: '["c"]',
         importedAt: 0,

@@ -47,7 +47,7 @@ registerDownloadedRemoteDisc({
         title: Value(
           info?.title ?? p.basenameWithoutExtension(title.path.split('/').last),
         ),
-        videoPath: Value(memberPath),
+        videoPath: Value(rootRegistry.toStored(memberPath)),
         // 与本机原盘导入同一口径（`importSplitPlaylist`）：盘内 PGS 由盘自己管。
         embeddedSubtitleTrack: const Value<int?>(0),
         importedAt: Value(info?.importedAt ?? importedAt),

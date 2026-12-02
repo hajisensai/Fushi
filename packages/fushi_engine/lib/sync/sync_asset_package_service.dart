@@ -1,6 +1,5 @@
 import 'dart:convert';
 import 'dart:io';
-import 'dart:isolate';
 
 import 'package:archive/archive_io.dart';
 import 'package:drift/drift.dart';
@@ -272,11 +271,11 @@ class SyncAssetPackageService {
         ? const _EffectiveAudio.empty()
         : await _resolveEffectiveAudio(
             audiobook.audioPathsJson,
-            audiobook.audioRoot,
+            rootRegistry.tryResolveNullable(audiobook.audioRoot),
           );
     final _EffectiveAudio srtAudio = await _resolveEffectiveAudio(
       srtBook.audioPathsJson,
-      srtBook.audioRoot,
+      rootRegistry.tryResolveNullable(srtBook.audioRoot),
     );
     final List<File> files = _audioPackageFiles(
       audiobook: audiobook,
@@ -318,9 +317,13 @@ class SyncAssetPackageService {
     // 逐 token 时间 sidecar 跟着字幕走（与 [exportAudioSubtitlePackage] 同口径）：
     // 只有与字幕**同名不同扩展**才会被读到。此前整包不带它，「重新下载有声书」后
     // 本机要么丢了逐 token 时间、要么留着上一版的旧 sidecar（BUG-3248）。
-    final String? srtName = resourceNames[srtBook.srtPath];
+    final String? srtName =
+        resourceNames[rootRegistry.localPathOrEmpty(srtBook.srtPath)];
     final File tokensSidecar = File(
-      p.setExtension(srtBook.srtPath, '.tokens.jsonl'),
+      p.setExtension(
+        rootRegistry.localPathOrEmpty(srtBook.srtPath),
+        '.tokens.jsonl',
+      ),
     );
     if (srtName != null && await tokensSidecar.exists()) {
       final String name = p.setExtension(srtName, '.tokens.jsonl');
@@ -500,10 +503,10 @@ class SyncAssetPackageService {
       await _db.upsertAudiobook(
         AudiobooksCompanion.insert(
           bookKey: bookKey,
-          audioRoot: Value(targetDir.path),
+          audioRoot: Value(rootRegistry.toStored(targetDir.path)),
           audioPathsJson: Value(jsonEncode(playableAudioPaths)),
           alignmentFormat: _stringValue(audiobook, 'alignmentFormat'),
-          alignmentPath: alignmentPath,
+          alignmentPath: rootRegistry.toStored(alignmentPath),
           healthKindRaw: Value(_nullableString(audiobook, 'healthKindRaw')),
           matchRatePct: Value(_nullableInt(audiobook, 'matchRatePct')),
           healthMeasuredAt: Value(_nullableDate(audiobook, 'healthMeasuredAt')),
@@ -533,10 +536,10 @@ class SyncAssetPackageService {
           uid: importedSrtUid,
           title: _stringValue(srtBook, 'title'),
           author: Value(_nullableString(srtBook, 'author')),
-          audioRoot: Value(targetDir.path),
+          audioRoot: Value(rootRegistry.toStored(targetDir.path)),
           audioPathsJson: Value(jsonEncode(playableAudioPaths)),
-          srtPath: srtPath,
-          coverPath: Value(coverPath),
+          srtPath: rootRegistry.toStored(srtPath),
+          coverPath: Value(rootRegistry.toStoredNullable(coverPath)),
           importedAt: _intValue(srtBook, 'importedAt'),
           bookKey: Value(bookKey),
         ),
@@ -687,10 +690,10 @@ class SyncAssetPackageService {
             uid: uid,
             title: title,
             author: Value(author),
-            audioRoot: Value(targetDir.path),
+            audioRoot: Value(rootRegistry.toStored(targetDir.path)),
             audioPathsJson: Value(jsonEncode(playableAudioPaths)),
-            srtPath: srtPath,
-            coverPath: Value(coverPath),
+            srtPath: rootRegistry.toStored(srtPath),
+            coverPath: Value(rootRegistry.toStoredNullable(coverPath)),
             importedAt: _intValue(srtBook, 'importedAt'),
             // 身份仍是 uid（没有 Audiobooks 行）；bookKey 指向本机的正文。
             bookKey: Value(bodyKey),
@@ -771,8 +774,11 @@ class SyncAssetPackageService {
     try {
       final EpubBookRow? row = await _db.getEpubBook(bookKey);
       await _db.deleteEpubBook(bookKey);
-      if (row != null && row.extractDir.isNotEmpty) {
-        final Directory dir = Directory(row.extractDir);
+      if (row != null &&
+          rootRegistry.localPathOrEmpty(row.extractDir).isNotEmpty) {
+        final Directory dir = Directory(
+          rootRegistry.localPathOrEmpty(row.extractDir),
+        );
         if (await dir.exists()) await dir.delete(recursive: true);
       }
     } catch (e, stack) {
@@ -820,11 +826,11 @@ class SyncAssetPackageService {
         ? const _EffectiveAudio.empty()
         : await _resolveEffectiveAudio(
             audiobook.audioPathsJson,
-            audiobook.audioRoot,
+            rootRegistry.tryResolveNullable(audiobook.audioRoot),
           );
     final _EffectiveAudio srtAudio = await _resolveEffectiveAudio(
       srtBook.audioPathsJson,
-      srtBook.audioRoot,
+      rootRegistry.tryResolveNullable(srtBook.audioRoot),
     );
 
     final List<String> missingResources = <String>[];
@@ -844,13 +850,16 @@ class SyncAssetPackageService {
       archivePathToSource['resources/$resolved'] = sourcePath;
     }
 
-    if (audiobook != null) addResource(audiobook.alignmentPath);
-    addResource(srtBook.srtPath);
+    if (audiobook != null) {
+      addResource(rootRegistry.localPathOrEmpty(audiobook.alignmentPath));
+    }
+    addResource(rootRegistry.localPathOrEmpty(srtBook.srtPath));
     // 逐 token 时间 sidecar 与字幕**同名不同扩展**才会被读到（`<srt>.tokens.jsonl`），
     // 所以落地名跟着字幕在包里的名字走，不能独立去重成 `1-xxx.tokens.jsonl`。
-    final String? srtName = resourceNames[srtBook.srtPath];
+    final String? srtName =
+        resourceNames[rootRegistry.localPathOrEmpty(srtBook.srtPath)];
     final String tokensSidecar = p.setExtension(
-      srtBook.srtPath,
+      rootRegistry.localPathOrEmpty(srtBook.srtPath),
       '.tokens.jsonl',
     );
     if (srtName != null && File(tokensSidecar).existsSync()) {
@@ -941,7 +950,7 @@ class SyncAssetPackageService {
       }
       await _checkSubtitleAudioCount(
         localAudioPathsJson: local.audioPathsJson,
-        localAudioRoot: local.audioRoot,
+        localAudioRoot: rootRegistry.tryResolveNullable(local.audioRoot),
         remoteCount: _stringList(srtBook, 'audioPaths').length,
       );
       final Directory targetDir = _audioBookDir(audioDatabaseRoot, uid, 'uid');
@@ -958,9 +967,11 @@ class SyncAssetPackageService {
       );
       await _dropStaleTokenSidecar(srtPath, resources);
       await _db.transaction(() async {
-        await (_db.update(_db.srtBooks)
-              ..where(($SrtBooksTable t) => t.id.equals(local.id)))
-            .write(SrtBooksCompanion(srtPath: Value(srtPath)));
+        await (_db.update(
+          _db.srtBooks,
+        )..where(($SrtBooksTable t) => t.id.equals(local.id))).write(
+          SrtBooksCompanion(srtPath: Value(rootRegistry.toStored(srtPath))),
+        );
         final String cueKey = await SrtBookRepository(_db).stateKeyOf(uid);
         await _replaceCuesKeepingPosition(cueKey, cueRows(cueKey));
       });
@@ -1042,16 +1053,18 @@ class SyncAssetPackageService {
         bookKey,
         AudiobooksCompanion(
           alignmentFormat: Value(_stringValue(audiobook, 'alignmentFormat')),
-          alignmentPath: Value(alignmentPath),
+          alignmentPath: Value(rootRegistry.toStored(alignmentPath)),
           healthKindRaw: Value(_nullableString(audiobook, 'healthKindRaw')),
           matchRatePct: Value(_nullableInt(audiobook, 'matchRatePct')),
           healthMeasuredAt: Value(_nullableDate(audiobook, 'healthMeasuredAt')),
           healthReason: Value(_nullableString(audiobook, 'healthReason')),
         ),
       );
-      await (_db.update(_db.srtBooks)
-            ..where(($SrtBooksTable t) => t.id.equals(localSrt.id)))
-          .write(SrtBooksCompanion(srtPath: Value(srtPath)));
+      await (_db.update(
+        _db.srtBooks,
+      )..where(($SrtBooksTable t) => t.id.equals(localSrt.id))).write(
+        SrtBooksCompanion(srtPath: Value(rootRegistry.toStored(srtPath))),
+      );
       await _replaceCuesKeepingPosition(bookKey, cueRows(bookKey));
     });
   }
@@ -1212,7 +1225,9 @@ class SyncAssetPackageService {
       'bookKey': row.bookKey,
       'audioPaths': audioPaths,
       'alignmentFormat': row.alignmentFormat,
-      'alignmentPath': row.alignmentPath,
+      // 清单里的路径一律是导出端的本机路径（与 `resources` 的键同一口径），导入端按
+      // 资源名改写成自己的位置。
+      'alignmentPath': rootRegistry.tryResolveNullable(row.alignmentPath),
       'healthKindRaw': row.healthKindRaw,
       'matchRatePct': row.matchRatePct,
       'healthMeasuredAt': row.healthMeasuredAt?.toIso8601String(),
@@ -1235,8 +1250,8 @@ class SyncAssetPackageService {
       'title': row.title,
       'author': row.author,
       'audioPaths': audioPaths,
-      'srtPath': row.srtPath,
-      'coverPath': row.coverPath,
+      'srtPath': rootRegistry.tryResolveNullable(row.srtPath),
+      'coverPath': rootRegistry.tryResolveNullable(row.coverPath),
       'importedAt': row.importedAt,
       'bookKey': row.bookKey,
     };
@@ -1325,10 +1340,12 @@ List<File> _audioPackageFiles({
   final List<String> paths = <String>[
     // 纯 SRT 无 Audiobooks 行：不含 audiobook 音频/对齐文件，仅取 SrtBook 自身资源。
     ...audiobookAudioPaths,
-    if (audiobook != null) audiobook.alignmentPath,
+    if (audiobook != null)
+      rootRegistry.localPathOrEmpty(audiobook.alignmentPath),
     ...srtAudioPaths,
-    srtBook.srtPath,
-    if (srtBook.coverPath != null) srtBook.coverPath!,
+    rootRegistry.localPathOrEmpty(srtBook.srtPath),
+    if (srtBook.coverPath != null)
+      rootRegistry.localPathOrEmpty(srtBook.coverPath!),
   ];
   return paths.toSet().map(File.new).toList();
 }
@@ -1575,7 +1592,7 @@ DateTime? _nullableDate(Map<String, Object?> map, String key) {
 // ── 打包辅助（跑在后台 isolate，纯文件→文件，不依赖 DB / Flutter）─────────
 //
 // OOM 根因修复：旧实现把整个资源文件读进内存、整个 zip 在内存里编解码，且整条
-// 编解码链跑在 UI isolate。这里整体放进 Isolate.run（deflate/inflate 的 CPU 与
+// 编解码链跑在 UI isolate。这里整体放进 runIsolateWithRoots（deflate/inflate 的 CPU 与
 // 磁盘 IO 都离开 UI isolate），不再整 zip 入内存，并按包类型选择压缩策略：
 //
 // - 音频包用 STORE（[storeResources]=true）：走 [addFileStored]——Rust ffcCrc32
@@ -1598,7 +1615,7 @@ Future<void> _zipPackageInIsolate({
   required Map<String, String> archivePathToSource,
   required bool storeResources,
 }) async {
-  await Isolate.run(() async {
+  await runIsolateWithRoots(() async {
     final ZipFileEncoder encoder = ZipFileEncoder();
     encoder.create(outputPath);
     try {
@@ -1635,7 +1652,7 @@ Future<void> _zipPackageInIsolate({
 /// 只读取包内 `manifest.json`（小，进内存）。decodeBuffer 只读中央目录 + 惰性流，
 /// 不解压全部条目，因此很轻。
 Future<String> _readManifestInIsolate(String packagePath) async {
-  return Isolate.run(() {
+  return runIsolateWithRoots(() {
     final InputFileStream input = InputFileStream(packagePath);
     try {
       final Archive archive = ZipDecoder().decodeBuffer(input);
@@ -1658,7 +1675,7 @@ Future<void> _extractResourcesInIsolate({
   required String targetDirPath,
   required String prefix,
 }) async {
-  await Isolate.run(() {
+  await runIsolateWithRoots(() {
     final InputFileStream input = InputFileStream(packagePath);
     try {
       final Archive archive = ZipDecoder().decodeBuffer(input);

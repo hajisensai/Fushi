@@ -382,7 +382,7 @@ void main() {
         '$season/Show (2026) - S01E01.chs.ass',
       );
       expect(
-        rows[1]!.finalAbsolutePath,
+        rootRegistry.resolveNullable(rows[1]!.finalAbsolutePath),
         p.join(
           env.root.path,
           'Show (2026)',
@@ -654,10 +654,12 @@ class _Env {
       originalRelativePath: original,
       currentRelativePath: current,
       targetRelativePath: Value<String?>(target),
-      finalAbsolutePath: Value<String?>(
-        target == null
-            ? null
-            : p.joinAll(<String>[root.path, ...target.split('/')]),
+      finalAbsolutePath: Value<StoredPath?>(
+        rootRegistry.toStoredNullable(
+          target == null
+              ? null
+              : p.joinAll(<String>[root.path, ...target.split('/')]),
+        ),
       ),
       kind: Value<String>(kind),
       status: Value<String>(

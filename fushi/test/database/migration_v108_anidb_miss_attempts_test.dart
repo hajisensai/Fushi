@@ -59,7 +59,7 @@ void main() {
       );
       expect(hit, isNotNull);
       expect(hit!.anidbFileId, 200);
-      expect(hit.filePath, '/v/Show.mkv');
+      expect(rootRegistry.resolveNullable(hit.filePath), '/v/Show.mkv');
       expect(hit.missAttempts, 0);
       final AnidbFileIdentityRow? miss = await migrated.anidbFileIdentityByHash(
         ed2k: 'ffffffffffffffffffffffffffffffff',
@@ -71,10 +71,10 @@ void main() {
 
       // 新列写得进、读得出（未收录行计一次复查）。
       await migrated.upsertAnidbFileIdentity(
-        const AnidbFileIdentitiesCompanion(
+        AnidbFileIdentitiesCompanion(
           ed2k: Value('ffffffffffffffffffffffffffffffff'),
           fileSize: Value(2),
-          filePath: Value('/v/Unknown.mkv'),
+          filePath: Value(rootRegistry.toStored('/v/Unknown.mkv')),
           missAttempts: Value(1),
           resolvedAt: Value(4000),
           updatedAt: Value(4000),
@@ -176,10 +176,10 @@ void main() {
     );
     addTearDown(fresh.close);
     await fresh.upsertAnidbFileIdentity(
-      const AnidbFileIdentitiesCompanion(
+      AnidbFileIdentitiesCompanion(
         ed2k: Value('0123456789abcdef0123456789abcdef'),
         fileSize: Value(1),
-        filePath: Value('/v/Unknown.mkv'),
+        filePath: Value(rootRegistry.toStored('/v/Unknown.mkv')),
         resolvedAt: Value(1),
         updatedAt: Value(1),
       ),

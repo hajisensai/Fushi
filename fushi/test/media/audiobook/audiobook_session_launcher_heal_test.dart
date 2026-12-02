@@ -130,7 +130,7 @@ void main() {
     await realRepo.replaceAlignment(
       bookKey: bookKey,
       format: 'srt',
-      path: alignment.path,
+      path: rootRegistry.toStored(alignment.path),
     );
     await realRepo.replaceAudio(
       bookKey: bookKey,

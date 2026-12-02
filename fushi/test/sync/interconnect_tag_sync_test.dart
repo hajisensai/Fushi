@@ -34,7 +34,7 @@ void main() {
       bookKey: bookKey,
       title: bookKey,
       epubPath: '/tmp/$bookKey.epub',
-      extractDir: '/tmp/$bookKey',
+      extractDir: rootRegistry.toStored('/tmp/$bookKey'),
       chapterCount: 1,
       chaptersJson: '["ch1"]',
       importedAt: 0,
@@ -46,7 +46,7 @@ void main() {
     VideoBooksCompanion(
       bookUid: Value(uid),
       title: Value(uid),
-      videoPath: Value('/abs/$uid.mp4'),
+      videoPath: Value(rootRegistry.toStored('/abs/$uid.mp4')),
     ),
   );
 
@@ -54,7 +54,7 @@ void main() {
     SrtBooksCompanion.insert(
       uid: uid,
       title: uid,
-      srtPath: '/abs/$uid.srt',
+      srtPath: rootRegistry.toStored('/abs/$uid.srt'),
       importedAt: 1,
     ),
   );
@@ -70,8 +70,8 @@ void main() {
       GalgamesCompanion.insert(
         id: id,
         name: name ?? id,
-        exePath: exe ?? 'Z:\\vn\\$id\\$id.exe',
-        workdir: 'Z:\\vn\\$id',
+        exePath: rootRegistry.toStored(exe ?? 'Z:\\vn\\$id\\$id.exe'),
+        workdir: rootRegistry.toStored('Z:\\vn\\$id'),
         addedAt: 1700000000000,
       ),
     );
@@ -408,7 +408,7 @@ void main() {
                 tracks: <MusicTracksCompanion>[
                   MusicTracksCompanion.insert(
                     trackUid: '$uid-t',
-                    path: '/m/$uid/01.mp3',
+                    path: rootRegistry.toStored('/m/$uid/01.mp3'),
                     title: '01',
                     albumUid: Value<String?>(uid),
                     fileMtimeAt: 1,

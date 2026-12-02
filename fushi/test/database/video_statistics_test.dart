@@ -58,7 +58,7 @@ void main() {
       VideoBooksCompanion.insert(
         bookUid: 'u1',
         title: 'A',
-        videoPath: '/v.mp4',
+        videoPath: rootRegistry.toStored('/v.mp4'),
       ),
     );
     final t1 = DateTime(2026, 6, 6, 10);
@@ -78,7 +78,7 @@ void main() {
       VideoBooksCompanion.insert(
         bookUid: 'u2',
         title: 'B',
-        videoPath: '/v2.mp4',
+        videoPath: rootRegistry.toStored('/v2.mp4'),
       ),
     );
     final row = await db.getVideoBookByBookUid('u2');

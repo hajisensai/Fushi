@@ -11,7 +11,6 @@ library;
 
 import 'dart:async';
 import 'dart:io';
-import 'dart:isolate';
 
 import 'package:flutter/foundation.dart' show Listenable;
 import 'package:fushi_audio/fushi_audio.dart' show AudiobookStorage;
@@ -170,7 +169,7 @@ String? Function() _reclaimScratchSessionJob(
 /// `fushi_sessions` 的目录），不另外去问 fushi_core 的专属临时根：宿主报告的根是唯一
 /// 判据，换了根（测试注入的根、无头服务端的根）就不会把别处的会话算进来。
 class ScratchSessionsOwner extends StorageAreaOwner with StorageEntryOwner {
-  const ScratchSessionsOwner({this.run = Isolate.run});
+  const ScratchSessionsOwner({this.run = runIsolateWithRoots});
 
   final StorageIsolateRunner run;
 
@@ -377,7 +376,7 @@ Future<List<StorageBookRef>> loadStorageBookRefs(FushiDatabase db) async {
     if (ab.bookKey.isEmpty) continue;
     (audioPathsByBookKey[ab.bookKey] ??= <String>[]).addAll(
       AudiobookStorage.recordedAudioPaths(
-        audioRoot: ab.audioRoot,
+        audioRoot: rootRegistry.tryResolveNullable(ab.audioRoot),
         audioPathsJson: ab.audioPathsJson,
       ),
     );
@@ -392,7 +391,7 @@ Future<List<StorageBookRef>> loadStorageBookRefs(FushiDatabase db) async {
     (srtUidsByBookKey[srt.bookKey] ??= <String>[]).add(srt.uid);
     (audioPathsByBookKey[srt.bookKey] ??= <String>[]).addAll(
       AudiobookStorage.recordedAudioPaths(
-        audioRoot: srt.audioRoot,
+        audioRoot: rootRegistry.tryResolveNullable(srt.audioRoot),
         audioPathsJson: srt.audioPathsJson,
       ),
     );
@@ -402,7 +401,7 @@ Future<List<StorageBookRef>> loadStorageBookRefs(FushiDatabase db) async {
       StorageBookRef(
         id: row.bookKey,
         title: row.title,
-        extractDir: row.extractDir,
+        extractDir: rootRegistry.localPathOrEmpty(row.extractDir),
         persistKeys: <String>[
           row.bookKey,
           ...srtUidsByBookKey[row.bookKey] ?? const <String>[],
@@ -417,7 +416,7 @@ Future<List<StorageBookRef>> loadStorageBookRefs(FushiDatabase db) async {
         extractDir: '',
         persistKeys: <String>[srt.uid],
         audioPaths: AudiobookStorage.recordedAudioPaths(
-          audioRoot: srt.audioRoot,
+          audioRoot: rootRegistry.tryResolveNullable(srt.audioRoot),
           audioPathsJson: srt.audioPathsJson,
         ),
         standaloneSubtitleBook: true,
@@ -787,7 +786,7 @@ class InterconnectSyncDataOwner extends StorageAreaOwner
 
   static Future<InterconnectSyncDataUsage> _measureInIsolate(
     String syncDataDir,
-  ) => Isolate.run(() => measureInterconnectSyncData(syncDataDir));
+  ) => runIsolateWithRoots(() => measureInterconnectSyncData(syncDataDir));
 
   @override
   StorageCategoryId get category => StorageCategoryId.database;
@@ -1054,7 +1053,7 @@ class EpubImageIndexStorageOwner extends StorageAreaOwner
 
   static Future<EpubImageIndexClearResult> _clearInBackground(
     String cacheDir,
-  ) => Isolate.run(() => clearEpubImageIndexCache(Directory(cacheDir)));
+  ) => runIsolateWithRoots(() => clearEpubImageIndexCache(Directory(cacheDir)));
 
   /// 线上 `kind` 名。
   static const String kWireKind = 'epubImageIndex';

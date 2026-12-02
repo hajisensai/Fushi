@@ -46,6 +46,7 @@ import 'package:fushi_anki/fushi_anki.dart';
 import 'package:fushi/src/anki/source_review_session.dart';
 import 'package:fushi/src/anki/source_review_navigation.dart';
 import 'package:fushi_audio/fushi_audio.dart';
+import 'package:drift/drift.dart' show Value;
 import 'package:fushi_core/fushi_core.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
@@ -4765,7 +4766,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   /// 常落在网络盘（BUG-3756），冷目录一次同步 stat 就是数秒的 UI 冻结。缓存未命中先不
   /// 带封面，交给 [_probeBackgroundMediaCover] 异步探测，探完再把卡片重推一次。
   Uri? _backgroundMediaCoverUri() {
-    final String? path = _bookRow?.coverPath;
+    final String? path = rootRegistry.tryResolveNullable(_bookRow?.coverPath);
     if (path == null || path.isEmpty) return null;
     final ({String path, Uri? uri})? cached = _backgroundMediaCover;
     if (cached != null && cached.path == path) return cached.uri;
@@ -5136,7 +5137,9 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
       // 播放器，会记进站点观看记录）在回看中不进，见下方分流。
       // 在线视频源（Aniyomi）入库集：按行里的规格重建扩展 client（起播时向扩展
       // 取流），合集里同一作品的在线行作连播成员。
-      if (isAnimeSourceVideoPath(row.videoPath)) {
+      if (isAnimeSourceVideoPath(
+        rootRegistry.tryResolveNullable(row.videoPath),
+      )) {
         _setLoadingPhase(_VideoLoadPhase.connecting);
         try {
           // 合规门 + 运行时平台门（iOS 不带在线源宿主、没有 Mihon 宿主的平台）：
@@ -5190,7 +5193,9 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
       }
       // 媒体服务器入库条目：按行里的服务器身份找设置里同一台服务器现建客户端
       // （流地址带令牌、换线路就变，不落库），合集里同一部剧的入库行作连播成员。
-      if (isMediaServerVideoPath(row.videoPath)) {
+      if (isMediaServerVideoPath(
+        rootRegistry.tryResolveNullable(row.videoPath),
+      )) {
         _setLoadingPhase(_VideoLoadPhase.connecting);
         // 当前线路不通时由客户端的请求漏斗自动换线路（MediaServerRouteFailover），
         // 这里不用管。
@@ -5243,7 +5248,10 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
       // 引擎能做底层合成时**就在本页**播（站点画面垫在原生控件下面，控件 / 字幕 / 查词
       // 与本地视频同一套），否则交给内置网页播放器页。在这里分流而非各 push 点：书架 /
       // 首页 / 合集 / 作品页 / app 外打开 8 处入口全部自动覆盖。见 web_source.part.dart。
-      if (!_sourceReviewActive && shouldOpenInWebVideoPlayer(row.videoPath)) {
+      if (!_sourceReviewActive &&
+          shouldOpenInWebVideoPlayer(
+            rootRegistry.localPathOrEmpty(row.videoPath),
+          )) {
         if (!session.isCurrent) return;
         await _openWebSource(row);
         return;
@@ -5260,7 +5268,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
         // 只用于读 `.strm` 本身（它在来源根内），目标多为第三方主机，下面按目标
         // 地址重新解析、自然拿不到来源凭据。
         VideoBookRow launchRow = row;
-        if (isStrmPath(row.videoPath)) {
+        if (isStrmPath(rootRegistry.localPathOrEmpty(row.videoPath))) {
           final StreamUrlResolver? strmResolver =
               await resolveSourceStreamUrlResolver(
                 db: appModel.database,
@@ -5268,15 +5276,17 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
               );
           try {
             final String strmTarget = await resolveStrmStreamTarget(
-              row.videoPath,
+              rootRegistry.localPathOrEmpty(row.videoPath),
               strmHttpHeaders: await resolveSourceStreamHeaders(
                 db: appModel.database,
                 sourceId: row.sourceId,
-                targetUrl: row.videoPath,
+                targetUrl: rootRegistry.localPathOrEmpty(row.videoPath),
               ),
               urlResolver: strmResolver,
             );
-            launchRow = row.copyWith(videoPath: strmTarget);
+            launchRow = row.copyWith(
+              videoPath: Value<StoredPath?>(rootRegistry.toStored(strmTarget)),
+            );
           } finally {
             strmResolver?.close();
           }
@@ -5290,7 +5300,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
             await resolveSourceStreamHeaders(
               db: appModel.database,
               sourceId: row.sourceId,
-              targetUrl: launchRow.videoPath,
+              targetUrl: rootRegistry.localPathOrEmpty(launchRow.videoPath),
             );
         // AList / OpenList 来源：条目地址不能直接播，起播前经 fs/get 换临期签名
         // 直链；非该来源解析为 null，零分支。
@@ -5419,7 +5429,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     // widget.initialCueStartMs 与该行 lastPositionMs 续播）。
     if (widget.openBlurayMenu) {
       final _DiscMenuRuntimeCheck? runtime = await _ensureDiscMenuRuntime(
-        row.videoPath,
+        rootRegistry.localPathOrEmpty(row.videoPath),
       );
       if (runtime == null || !mounted || !session.isCurrent) return;
       _currentSubtitleSource = null;
@@ -5429,7 +5439,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
       _secondaryDelayMs = null;
       await _applyLoad(
         session: session,
-        videoPath: row.videoPath,
+        videoPath: rootRegistry.tryResolveNullable(row.videoPath),
         cues: const <AudioCue>[],
         title: row.title,
         initialPositionMs: 0,
@@ -5448,7 +5458,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     _bookRow = VideoBookRow(
       bookUid: widget.bookUid,
       title: source.title,
-      videoPath: source.representativeMemberPath,
+      videoPath: rootRegistry.toStored(source.representativeMemberPath),
       lastPositionMs: 0,
       currentEpisode: 0,
     );
@@ -6592,7 +6602,9 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   ) async {
     // iOS：下面先要读同目录字幕 / 封面等原文件，访问窗口得在第一次读盘前就位
     // （BUG-3697；控制器 load 里还有一道，覆盖不经这里的打开路径）。
-    await SourceFolderAccess.instance.ensureForPath(row.videoPath);
+    await SourceFolderAccess.instance.ensureForPath(
+      rootRegistry.localPathOrEmpty(row.videoPath),
+    );
     if (!session.isCurrent) return;
     _loadAlignmentHint = null;
     // 这一集自动挑字幕（同目录外挂 / 字幕文件夹 / 内封轨）的目标语言：读库解析一次，
@@ -6804,9 +6816,10 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   Future<({String videoPath, String? subtitleSource})>
   _relocateSingleMediaPaths(VideoBookRow row) async {
     final String? relocatedVideo = await relocateMissingAppDocumentPath(
-      row.videoPath,
+      rootRegistry.tryResolveNullable(row.videoPath),
     );
-    final String videoPath = relocatedVideo ?? row.videoPath;
+    final String videoPath =
+        relocatedVideo ?? rootRegistry.localPathOrEmpty(row.videoPath);
     final String? subtitleSource = row.subtitleSource;
     final String? relocatedSubtitle =
         subtitleSource == null || subtitleSource.isEmpty
@@ -6816,7 +6829,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     if (relocatedVideo != null || relocatedSubtitle != null) {
       await widget.repo.updateLocalMediaPaths(
         _activeBookUid,
-        videoPath: relocatedVideo,
+        videoPath: rootRegistry.toStoredNullable(relocatedVideo),
         subtitleSource: relocatedSubtitle,
       );
       debugPrint(
@@ -7955,10 +7968,15 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     // 倍速等按 bookUid 的列不动。旧值不是本地绝对路径（早年入库的 content:// 等）时
     // 没有任何路径列可迁，只写 videoPath。
     final int migrated = await widget.repo.applyMediaFileMoves(
-      moved: MovedMediaFiles(<String, String>{row.videoPath: newPath}),
+      moved: MovedMediaFiles(<String, String>{
+        rootRegistry.localPathOrEmpty(row.videoPath): newPath,
+      }),
     );
     if (migrated == 0) {
-      await widget.repo.updateLocalMediaPaths(row.bookUid, videoPath: newPath);
+      await widget.repo.updateLocalMediaPaths(
+        row.bookUid,
+        videoPath: rootRegistry.toStored(newPath),
+      );
     }
     // 重读最新行（承载新 videoPath + 其它未变列），清缺失态后原地重新载入播放。
     final VideoBookRow? updated = await widget.repo.getByBookUid(row.bookUid);

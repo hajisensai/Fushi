@@ -96,7 +96,7 @@ void main() {
       VideoBooksCompanion(
         bookUid: const Value(uid),
         title: const Value('ep01'),
-        videoPath: Value(p.join(tmp.path, 'ep01.mp4')),
+        videoPath: Value(rootRegistry.toStored(p.join(tmp.path, 'ep01.mp4'))),
       ),
     );
     await seedVideoProgress(db, uid, positionMs: 720000);

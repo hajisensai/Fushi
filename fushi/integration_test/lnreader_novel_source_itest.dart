@@ -311,8 +311,10 @@ void main() {
       appModel.database.getEpubBook(onlineKey),
     ))!;
     expect(onlineRow.chapterCount, novel.chapters.length);
-    File chapterFile(int index) =>
-        lnReaderOnlineChapterFile(onlineRow.extractDir, index);
+    File chapterFile(int index) => lnReaderOnlineChapterFile(
+      rootRegistry.localPathOrEmpty(onlineRow.extractDir),
+      index,
+    );
     bool pending(int index) => chapterFile(
       index,
     ).readAsStringSync().contains(kLnReaderPendingChapterAttribute);

@@ -24,7 +24,6 @@ library;
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:args/args.dart';
@@ -701,7 +700,7 @@ class OcrCommands extends CliModule {
         );
         return kExitFailure;
       }
-      final String dir = row.extractDir;
+      final String dir = rootRegistry.localPathOrEmpty(row.extractDir);
       final List<MangaOcrPageFile> pages = enumerateMangaPages(Directory(dir));
       if (pages.isEmpty) {
         _io.err.writeln(
@@ -1059,7 +1058,8 @@ class OcrCommands extends CliModule {
           final PanelDetectionResult result = await detector.detectPrepared(
             pageKey: path,
             direction: direction,
-            prepare: () => Isolate.run(() => preprocessPanelPageBytes(bytes)),
+            prepare: () =>
+                runIsolateWithRoots(() => preprocessPanelPageBytes(bytes)),
           );
           rows.add(<String, Object?>{
             'path': path,

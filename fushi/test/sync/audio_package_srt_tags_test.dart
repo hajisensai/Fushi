@@ -29,19 +29,19 @@ void main() {
     await sourceDb.upsertAudiobook(
       AudiobooksCompanion.insert(
         bookKey: 'ttu-tag',
-        audioRoot: Value(sourceAudio.path),
+        audioRoot: Value(rootRegistry.toStored(sourceAudio.path)),
         audioPathsJson: Value(jsonEncode(<String>[track.path])),
         alignmentFormat: 'srt',
-        alignmentPath: alignment.path,
+        alignmentPath: rootRegistry.toStored(alignment.path),
       ),
     );
     await sourceDb.upsertSrtBook(
       SrtBooksCompanion.insert(
         uid: 'srtbook_epub_ttu-tag',
         title: 'Tagged',
-        audioRoot: Value(sourceAudio.path),
+        audioRoot: Value(rootRegistry.toStored(sourceAudio.path)),
         audioPathsJson: Value(jsonEncode(<String>[track.path])),
-        srtPath: alignment.path,
+        srtPath: rootRegistry.toStored(alignment.path),
         importedAt: 1,
         bookKey: const Value('ttu-tag'),
       ),
@@ -151,7 +151,7 @@ void main() {
           bookKey: 'ttu-tag',
           title: 'Tagged',
           epubPath: '/t.epub',
-          extractDir: '/t',
+          extractDir: rootRegistry.toStored('/t'),
           chapterCount: 1,
           chaptersJson: '[]',
           importedAt: 100,

@@ -11,7 +11,6 @@
 library;
 
 import 'dart:io';
-import 'dart:isolate';
 
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_core/fushi_core.dart';
@@ -99,8 +98,9 @@ bool attachTokenTimingIfAligned(List<AudioCue> stored, List<AudioCue> parsed) {
 Future<MangaAudiobookMatchResult> matchMangaAudiobookInBackground(
   List<MangaAudiobookQueryLine> lines,
   List<MangaAudiobookCue> corpus,
-) =>
-    Isolate.run(() => matchMangaLinesToAudiobook(lines: lines, corpus: corpus));
+) => runIsolateWithRoots(
+  () => matchMangaLinesToAudiobook(lines: lines, corpus: corpus),
+);
 
 /// 按 bookKey 与库里的原始标题给出展示名。
 typedef MangaBookTitleResolver =
@@ -154,8 +154,12 @@ class MangaAudiobookSourceService {
   /// `manga.json`、演出稿的页下标没有统一坐标，不支持——返回 null，读不出来也返回 null。
   Future<MokuroPayload?> loadPayload(String bookKey) async {
     final EpubBookRow? row = await _db.getEpubBook(bookKey);
-    if (row == null || row.extractDir.isEmpty) return null;
-    final File json = File(p.join(row.extractDir, row.epubPath));
+    if (row == null || rootRegistry.localPathOrEmpty(row.extractDir).isEmpty) {
+      return null;
+    }
+    final File json = File(
+      p.join(rootRegistry.localPathOrEmpty(row.extractDir), row.epubPath),
+    );
     if (!await json.exists()) return null;
     try {
       return parseMangaJson(await json.readAsString());

@@ -120,9 +120,10 @@ void main() {
         VideoBooksCompanion.insert(
           bookUid: 'item$number',
           title: 'The Ramparts of Ice - S01E0$number',
-          videoPath:
-              'media-server://item$number/The Ramparts of Ice - S01E0'
-              '$number',
+          videoPath: rootRegistry.toStored(
+            'media-server://item$number/The Ramparts of Ice - S01E0'
+            '$number',
+          ),
         ),
       );
       await seedVideoProgress(

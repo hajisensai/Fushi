@@ -75,10 +75,12 @@ void main() {
       GalgamesCompanion.insert(
         id: gameId,
         name: 'Game One',
-        exePath: exePath,
-        workdir: p.dirname(exePath),
+        exePath: rootRegistry.toStored(exePath),
+        workdir: rootRegistry.toStored(p.dirname(exePath)),
         addedAt: 1,
-        coverPath: Value<String?>(p.join(covers, '$gameId.png')),
+        coverPath: Value<StoredPath?>(
+          rootRegistry.toStoredNullable(p.join(covers, '$gameId.png')),
+        ),
       ),
     );
     await db.upsertGalgameSource(
@@ -137,7 +139,7 @@ void main() {
         bookKey: 'Bk',
         title: 'Bk',
         epubPath: 'x',
-        extractDir: 'y',
+        extractDir: rootRegistry.toStored('y'),
         chapterCount: 1,
         chaptersJson: '["c"]',
         importedAt: 0,
@@ -472,7 +474,10 @@ void main() {
     try {
       final List<GalgameRow> games = await cur.getAllGalgames();
       expect(games, hasLength(1));
-      expect(games.single.coverPath, p.join(curCovers, 'G1.png'));
+      expect(
+        rootRegistry.resolveNullable(games.single.coverPath),
+        p.join(curCovers, 'G1.png'),
+      );
       expect(File(p.join(curCovers, 'G1.png')).existsSync(), isTrue);
       expect(await countRows(cur, 'galgame_sessions'), 1);
     } finally {
@@ -557,10 +562,12 @@ void main() {
       GalgamesCompanion.insert(
         id: 'G2',
         name: 'Game Two',
-        exePath: r'D:\games\g2\g2.exe',
-        workdir: r'D:\games\g2',
+        exePath: rootRegistry.toStored(r'D:\games\g2\g2.exe'),
+        workdir: rootRegistry.toStored(r'D:\games\g2'),
         addedAt: 2,
-        coverPath: Value<String?>(p.join(s.coversRoot, 'G2.png')),
+        coverPath: Value<StoredPath?>(
+          rootRegistry.toStoredNullable(p.join(s.coversRoot, 'G2.png')),
+        ),
       ),
     );
     final String zip = p.join(src.path, 'merge.zip');
@@ -579,10 +586,12 @@ void main() {
       GalgamesCompanion.insert(
         id: 'T1',
         name: 'Game One (local)',
-        exePath: r'E:\gal\one\one.exe',
-        workdir: r'E:\gal\one',
+        exePath: rootRegistry.toStored(r'E:\gal\one\one.exe'),
+        workdir: rootRegistry.toStored(r'E:\gal\one'),
         addedAt: 9,
-        coverPath: Value<String?>(p.join(curCovers, 'T1.jpg')),
+        coverPath: Value<StoredPath?>(
+          rootRegistry.toStoredNullable(p.join(curCovers, 'T1.jpg')),
+        ),
       ),
     );
     await seed.upsertGalgameSource(
@@ -619,11 +628,15 @@ void main() {
         'G2',
       }, reason: 'G1 与 T1 同刮削身份 → 去重不插；G2 独有 → 插入');
       final GalgameRow t1 = games.singleWhere((GalgameRow g) => g.id == 'T1');
-      expect(t1.coverPath, p.join(curCovers, 'T1.jpg'), reason: '目标自己的行原样保留');
-      expect(t1.exePath, r'E:\gal\one\one.exe');
+      expect(
+        rootRegistry.resolveNullable(t1.coverPath),
+        p.join(curCovers, 'T1.jpg'),
+        reason: '目标自己的行原样保留',
+      );
+      expect(rootRegistry.resolveNullable(t1.exePath), r'E:\gal\one\one.exe');
       final GalgameRow g2 = games.singleWhere((GalgameRow g) => g.id == 'G2');
       expect(
-        g2.coverPath,
+        rootRegistry.resolveNullable(g2.coverPath),
         p.join(curCovers, 'G2.png'),
         reason: '新插入行的 cover_path 重定位到本机 game_covers',
       );

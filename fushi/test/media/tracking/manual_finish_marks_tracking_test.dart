@@ -123,7 +123,7 @@ void main() {
       bookKey: bookKey,
       title: bookKey,
       epubPath: '/tmp/$bookKey',
-      extractDir: '/tmp/$bookKey',
+      extractDir: rootRegistry.toStored('/tmp/$bookKey'),
       chapterCount: 0,
       chaptersJson: '[]',
       importedAt: 1,
@@ -216,7 +216,7 @@ void main() {
       VideoBooksCompanion.insert(
         bookUid: 'ep-03',
         title: 'Ajin 03',
-        videoPath: '/anime/Ajin/03.mkv',
+        videoPath: rootRegistry.toStored('/anime/Ajin/03.mkv'),
       ),
     );
     await repository.saveMapping(

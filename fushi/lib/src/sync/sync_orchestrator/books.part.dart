@@ -197,8 +197,10 @@ extension _SyncOrchestratorBooks on SyncOrchestrator {
           orElse: () => null,
         );
         if (row == null ||
-            row.extractDir.isEmpty ||
-            !Directory(row.extractDir).existsSync()) {
+            rootRegistry.localPathOrEmpty(row.extractDir).isEmpty ||
+            !Directory(
+              rootRegistry.localPathOrEmpty(row.extractDir),
+            ).existsSync()) {
           // 本地内容不可用，跳过（与 importRemoteBooks 对称语义）。
           report.errors.add(
             'live push book "$title": extractDir missing or empty',
@@ -237,7 +239,9 @@ extension _SyncOrchestratorBooks on SyncOrchestrator {
         }
         // 在线合集只有元数据占位，没有可上传的漫画页图。
         if (format == BookFormat.manga &&
-            !hasExportableMangaContent(row.extractDir)) {
+            !hasExportableMangaContent(
+              rootRegistry.localPathOrEmpty(row.extractDir),
+            )) {
           index++;
           continue;
         }
@@ -251,8 +255,14 @@ extension _SyncOrchestratorBooks on SyncOrchestrator {
           // 漫画 → 书目录整树 zip（manga.json 标记，host importBook 内容嗅探分流）；
           // EPUB → 既有 repackage。
           final bool built = format == BookFormat.manga
-              ? await repackageMangaBook(row.extractDir, tmp.path)
-              : await repackageExtractedEpub(row.extractDir, tmp.path);
+              ? await repackageMangaBook(
+                  rootRegistry.localPathOrEmpty(row.extractDir),
+                  tmp.path,
+                )
+              : await repackageExtractedEpub(
+                  rootRegistry.localPathOrEmpty(row.extractDir),
+                  tmp.path,
+                );
           if (!built) {
             report.errors.add(
               'live push book "$title": repackage produced no output',

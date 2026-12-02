@@ -168,7 +168,7 @@ VideoBooksCompanion streamVideoRowCompanion({
 }) => VideoBooksCompanion(
   bookUid: Value<String>(bookUid),
   title: Value<String>(title.isEmpty ? bookUid : title),
-  videoPath: Value<String>(url),
+  videoPath: Value<StoredPath?>(rootRegistry.toStored(url)),
   streamSpecJson: Value<String?>(streamSpecJson),
   importedAt: Value<int?>(importedAt ?? nowMs),
 );
@@ -188,12 +188,15 @@ Future<String?> backfillStreamVideoThumbnailCover(
   if (videoId == null || videoId.isEmpty) return null;
   final VideoBookRow? row = await db.getVideoBookByBookUid(bookUid);
   if (row == null) return null;
-  if (row.coverPath != null && row.coverPath!.isNotEmpty) return null;
+  if (row.coverPath != null &&
+      rootRegistry.localPathOrEmpty(row.coverPath!).isNotEmpty) {
+    return null;
+  }
   final String? cover = await downloadVideoCoverToPath(
     coverUrl: youtubeThumbnailUrl(videoId),
     outputPath: p.join(coversDir.path, videoCoverFileName(bookUid)),
   );
   if (cover == null) return null;
-  await db.updateVideoBookCover(bookUid, cover);
+  await db.updateVideoBookCover(bookUid, rootRegistry.toStored(cover));
   return cover;
 }

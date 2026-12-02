@@ -7,7 +7,7 @@ import 'dart:typed_data';
 import 'dart:ui' as ui show Image;
 
 import 'package:drift/drift.dart' show Value;
-import 'package:flutter/foundation.dart' show compute, kDebugMode;
+import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart' hide ModifierKey;
@@ -2574,7 +2574,10 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
     // 同目录的 images/ 下（manga.json 里的 url 是 images/ 内正斜杠相对路径）。
     await _loadLocalPayload(
       row: row,
-      mangaJsonPath: p.join(row.extractDir, row.epubPath),
+      mangaJsonPath: p.join(
+        rootRegistry.localPathOrEmpty(row.extractDir),
+        row.epubPath,
+      ),
       initialPage: widget.initialPage,
     );
   }
@@ -2607,7 +2610,8 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
         'MangaFushiPage.load',
         StateError(
           'manga.json missing: bookKey=${row.bookKey} '
-          'extractDir=${row.extractDir} path=$mangaJsonPath',
+          'extractDir=${rootRegistry.tryResolveNullable(row.extractDir)} '
+          'path=$mangaJsonPath',
         ),
         StackTrace.current,
       );
@@ -2888,12 +2892,12 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
     // ONNX and Lens results remain queryable across reader restarts.
     unawaited(
       _recoverIncrementalOcrCache(
-        row.extractDir,
-        p.join(row.extractDir, row.epubPath),
+        rootRegistry.localPathOrEmpty(row.extractDir),
+        p.join(rootRegistry.localPathOrEmpty(row.extractDir), row.epubPath),
         payload,
       ),
     );
-    _reattachRunningOcrJob(row.extractDir);
+    _reattachRunningOcrJob(rootRegistry.localPathOrEmpty(row.extractDir));
     unawaited(_maybeStartVolumeOcr());
   }
 
@@ -2994,7 +2998,7 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
     _shelfChapterIndex = chapterIndex;
     _edgeToastShown = false;
     final Directory chapterDir = mangaChapterDirectory(
-      row.extractDir,
+      rootRegistry.localPathOrEmpty(row.extractDir),
       chapter.key,
     );
     // 判据解析出的 payload 直接交给装载（manga-4）：判「已下载」本来就要读并
@@ -3084,7 +3088,7 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
     await _loadLocalPayload(
       row: row.copyWith(
         epubPath: p.basename(mangaJson.path),
-        extractDir: chapterDir.path,
+        extractDir: Value<StoredPath?>(rootRegistry.toStored(chapterDir.path)),
       ),
       mangaJsonPath: mangaJson.path,
       initialPage: initialPage,
@@ -3184,7 +3188,9 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
       await _presentPayload(
         row: row.copyWith(
           epubPath: p.basename(mangaChapterJsonFile(chapterDir).path),
-          extractDir: chapterDir.path,
+          extractDir: Value<StoredPath?>(
+            rootRegistry.toStored(chapterDir.path),
+          ),
         ),
         payload: payload,
         imagesDir: session.directory.path,
@@ -3295,7 +3301,12 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
         chapterKey == null) {
       return;
     }
-    if (!await isChapterDownloaded(row.extractDir, chapterKey)) return;
+    if (!await isChapterDownloaded(
+      rootRegistry.localPathOrEmpty(row.extractDir),
+      chapterKey,
+    )) {
+      return;
+    }
     if (!mounted || !_chapterNotDownloaded) return;
     await _openShelfChapter(
       row: row,
@@ -3354,7 +3365,8 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
           recovery.recoveredPageIndices.isEmpty ||
           current == null ||
           current.images.length != recovery.payload.images.length ||
-          _bookRow?.extractDir != managedDirectory) {
+          rootRegistry.tryResolveNullable(_bookRow?.extractDir) !=
+              managedDirectory) {
         return;
       }
       final List<MokuroImage> merged = List<MokuroImage>.of(current.images);
@@ -4047,7 +4059,9 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
             : PanelReadingDirection.ltr,
         prepare: () async {
           final MangaPageBytes page = await session.page(pageIndex);
-          return compute(preprocessPanelPageBytes, page.bytes);
+          return runIsolateWithRoots(
+            () => preprocessPanelPageBytes(page.bytes),
+          );
         },
       );
       if (mounted && generation == _panelGeneration) {
@@ -4433,7 +4447,9 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
             );
       // 选章按 key 写回、交回库里最新的章表（gap-mangamisc-1）：下标以它为准。
       await _openShelfChapter(
-        row: row.copyWith(extractDir: bookDir),
+        row: row.copyWith(
+          extractDir: Value<StoredPath?>(rootRegistry.toStored(bookDir)),
+        ),
         service: service,
         entry: selected,
         chapterIndex: selected.currentChapterIndex ?? index,
@@ -5406,7 +5422,7 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
     if (!mounted || row == null || _payload == null || _noChapterOcr) {
       return;
     }
-    final String directory = row.extractDir;
+    final String directory = rootRegistry.localPathOrEmpty(row.extractDir);
     final MangaOcrBackgroundJob? job = await MangaModule.openBookOcr(
       context: context,
       db: appModel.database,
@@ -5434,9 +5450,16 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
     }
     final bool queued = _ocrRegistry
         .queuedDirectories(widget.bookKey)
-        .any((String directory) => p.equals(directory, row.extractDir));
+        .any(
+          (String directory) => p.equals(
+            directory,
+            rootRegistry.localPathOrEmpty(row.extractDir),
+          ),
+        );
     if (queued != _volumeOcrQueued) setState(() => _volumeOcrQueued = queued);
-    if (_observedOcrJob == null) _reattachRunningOcrJob(row.extractDir);
+    if (_observedOcrJob == null) {
+      _reattachRunningOcrJob(rootRegistry.localPathOrEmpty(row.extractDir));
+    }
     // 排队的任务被放弃 / 结束了又没接上新任务：朗读等的页文字不会再来。
     _readAloud._settleOrphanWaiters();
   }
@@ -5467,7 +5490,7 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
     // 已识别、只缺行几何的本地卷：只补几何，不是新的一次识别——不看触发方式，
     // 也不接受除本地引擎之外的任何引擎（BUG-2813）。
     final bool relayout = _volumeOcrSettled && _volumeOcrRelayoutCandidate;
-    final String directory = row.extractDir;
+    final String directory = rootRegistry.localPathOrEmpty(row.extractDir);
     if (relayout) {
       final bool canRelayout = await _localEngineCanRelayout(directory);
       if (!mounted) return;
@@ -5522,7 +5545,10 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
       if (!mounted ||
           _noChapterOcr ||
           _bookRow == null ||
-          !p.equals(_bookRow!.extractDir, directory)) {
+          !p.equals(
+            rootRegistry.localPathOrEmpty(_bookRow!.extractDir),
+            directory,
+          )) {
         return;
       }
       switch (outcome) {
@@ -5563,7 +5589,9 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
       // 探测引擎 / 等授权期间换了章：上面因目录不符直接返回，而新章那次调用又被
       // _volumeOcrStarting 挡掉了——这里替新章补排一次（按目录去重，不会循环）。
       final EpubBookRow? now = _bookRow;
-      if (mounted && now != null && !p.equals(now.extractDir, directory)) {
+      if (mounted &&
+          now != null &&
+          !p.equals(rootRegistry.localPathOrEmpty(now.extractDir), directory)) {
         unawaited(_maybeStartVolumeOcr());
       }
     }
@@ -5954,7 +5982,9 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
   /// HUD 取消按钮：这是用户**真停**任务的入口（区别于退出页面的仅不再观察）。
   void _cancelWholeVolumeOcr() {
     // 用户真停了：本页实例里不再自动把这一卷排回去（重开这卷才会续跑）。
-    final String? directory = _bookRow?.extractDir;
+    final String? directory = rootRegistry.tryResolveNullable(
+      _bookRow?.extractDir,
+    );
     if (directory != null) _volumeOcrScheduledDirs.add(directory);
     unawaited(_ocrRegistry.cancel(widget.bookKey));
     unawaited(_wholeVolumeOcrSubscription?.cancel());
@@ -7969,7 +7999,10 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
     final EpubBookRow? row = _bookRow;
     if (source == null || row == null || !await source.exists()) return;
     final String relative = p
-        .relative(source.path, from: row.extractDir)
+        .relative(
+          source.path,
+          from: rootRegistry.tryResolveNullable(row.extractDir),
+        )
         .replaceAll('\\', '/');
     await (appModel.database.update(appModel.database.epubBooks)
           ..where((t) => t.uid.equals(row.uid)))

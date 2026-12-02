@@ -42,7 +42,7 @@ void main() {
       await repo.replaceAlignment(
         bookKey: bookKey,
         format: 'srt',
-        path: '/persisted/$bookKey/align.srt',
+        path: rootRegistry.toStored('/persisted/$bookKey/align.srt'),
       );
       await repo.replaceAudio(
         bookKey: bookKey,

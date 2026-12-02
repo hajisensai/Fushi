@@ -124,14 +124,14 @@ void main() {
         VideoBooksCompanion.insert(
           bookUid: 'video/local',
           title: 'Local',
-          videoPath: videoFile.path,
+          videoPath: rootRegistry.toStored(videoFile.path),
         ),
       );
       await db.upsertVideoBook(
         VideoBooksCompanion.insert(
           bookUid: 'anime-source:pkg:42:/ep/1',
           title: 'Episode 1',
-          videoPath: 'anime-source://pkg/42/Show - E01',
+          videoPath: rootRegistry.toStored('anime-source://pkg/42/Show - E01'),
           streamSpecJson: const Value<String?>('{"kind":"anime-source"}'),
         ),
       );
@@ -169,7 +169,7 @@ void main() {
         VideoBooksCompanion.insert(
           bookUid: 'video/film',
           title: 'Film Title',
-          videoPath: videoFile.path,
+          videoPath: rootRegistry.toStored(videoFile.path),
         ),
       );
 
@@ -193,8 +193,10 @@ void main() {
         VideoBooksCompanion.insert(
           bookUid: 'video/covered',
           title: 'Covered Video',
-          videoPath: videoFile.path,
-          coverPath: Value<String?>(coverFile.path),
+          videoPath: rootRegistry.toStored(videoFile.path),
+          coverPath: Value<StoredPath?>(
+            rootRegistry.toStoredNullable(coverFile.path),
+          ),
         ),
       );
 
@@ -209,7 +211,7 @@ void main() {
         VideoBooksCompanion.insert(
           bookUid: 'video/ghost',
           title: 'Ghost',
-          videoPath: p.join(tmp.path, 'nonexistent.mp4'),
+          videoPath: rootRegistry.toStored(p.join(tmp.path, 'nonexistent.mp4')),
         ),
       );
 
@@ -230,7 +232,7 @@ void main() {
         VideoBooksCompanion.insert(
           bookUid: 'video/show',
           title: 'Show',
-          videoPath: videoPath,
+          videoPath: rootRegistry.toStored(videoPath),
         ),
       );
 
@@ -254,7 +256,7 @@ void main() {
         VideoBooksCompanion.insert(
           bookUid: 'video/show',
           title: 'Show',
-          videoPath: videoPath,
+          videoPath: rootRegistry.toStored(videoPath),
         ),
       );
 
@@ -283,7 +285,7 @@ void main() {
           VideoBooksCompanion.insert(
             bookUid: 'video/embedded',
             title: 'Embedded',
-            videoPath: videoPath,
+            videoPath: rootRegistry.toStored(videoPath),
           ),
         );
 
@@ -306,7 +308,7 @@ void main() {
         VideoBooksCompanion.insert(
           bookUid: 'video/delayed',
           title: 'Delayed',
-          videoPath: '/tmp/delayed.mp4',
+          videoPath: rootRegistry.toStored('/tmp/delayed.mp4'),
         ),
       );
       // 本机调过的逐条调轴（无戳：v183 从 video_books 行列并进表的那类值）。
@@ -331,7 +333,7 @@ void main() {
           VideoBooksCompanion.insert(
             bookUid: 'video/delayed2',
             title: 'Delayed2',
-            videoPath: '/tmp/delayed2.mp4',
+            videoPath: rootRegistry.toStored('/tmp/delayed2.mp4'),
           ),
         );
         await db.patchVideoPlaybackSettings(
@@ -405,7 +407,7 @@ void main() {
         VideoBooksCompanion.insert(
           bookUid: uid,
           title: 'Delay Sync',
-          videoPath: '/tmp/delay-sync.mp4',
+          videoPath: rootRegistry.toStored('/tmp/delay-sync.mp4'),
         ),
       );
       if (delayMs != 0) {
@@ -535,7 +537,7 @@ void main() {
         VideoBooksCompanion.insert(
           bookUid: 'video/s1',
           title: 'S1',
-          videoPath: '/tmp/s1.mp4',
+          videoPath: rootRegistry.toStored('/tmp/s1.mp4'),
         ),
       );
       await seedVideoProgress(
@@ -579,7 +581,7 @@ void main() {
         VideoBooksCompanion.insert(
           bookUid: 'video/s2',
           title: 'S2',
-          videoPath: '/tmp/s2.mp4',
+          videoPath: rootRegistry.toStored('/tmp/s2.mp4'),
         ),
       );
       final int cid = await db.createMediaCollection('Series S2');
@@ -645,7 +647,7 @@ void main() {
           VideoBooksCompanion.insert(
             bookUid: 'video/series',
             title: 'My Series',
-            videoPath: ep0.path,
+            videoPath: rootRegistry.toStored(ep0.path),
             playlistJson: Value<String?>(playlistJson),
             currentEpisode: const Value<int>(1),
           ),
@@ -688,7 +690,7 @@ void main() {
           VideoBooksCompanion.insert(
             bookUid: 'video/single',
             title: 'Single',
-            videoPath: f.path,
+            videoPath: rootRegistry.toStored(f.path),
           ),
         );
         final LocalLibraryHostService svc = _makeService(db: db, tmp: tmp);
@@ -752,7 +754,7 @@ void main() {
         VideoBooksCompanion.insert(
           bookUid: 'video/series2',
           title: 'Series2',
-          videoPath: ep0.path,
+          videoPath: rootRegistry.toStored(ep0.path),
           playlistJson: Value<String?>(playlistJson),
         ),
       );
@@ -820,7 +822,7 @@ void main() {
           VideoBooksCompanion.insert(
             bookUid: 'video/plain',
             title: 'Plain',
-            videoPath: f.path,
+            videoPath: rootRegistry.toStored(f.path),
           ),
         );
         final LocalLibraryHostService svc = _makeService(db: db, tmp: tmp);
@@ -859,7 +861,7 @@ void main() {
         VideoBooksCompanion.insert(
           bookUid: 'video/clip',
           title: 'Clip',
-          videoPath: videoFile.path,
+          videoPath: rootRegistry.toStored(videoFile.path),
         ),
       );
 
@@ -880,7 +882,9 @@ void main() {
         VideoBooksCompanion.insert(
           bookUid: 'video/vanished',
           title: 'Vanished',
-          videoPath: p.join(tmp.path, 'vanished.mp4'), // 不创建文件
+          videoPath: rootRegistry.toStored(
+            p.join(tmp.path, 'vanished.mp4'),
+          ), // 不创建文件
         ),
       );
 
@@ -905,7 +909,7 @@ void main() {
         VideoBooksCompanion.insert(
           bookUid: 'video/channel',
           title: 'Channel',
-          videoPath: 'rtsp://10.0.0.1:554/live/1',
+          videoPath: rootRegistry.toStored('rtsp://10.0.0.1:554/live/1'),
         ),
       );
       // 本地 `.strm` 在磁盘上**存在**——旧判据只看 existsSync，会把这一行地址文本
@@ -916,7 +920,7 @@ void main() {
         VideoBooksCompanion.insert(
           bookUid: 'video/strm',
           title: 'Strm',
-          videoPath: strm.path,
+          videoPath: rootRegistry.toStored(strm.path),
         ),
       );
 
@@ -942,7 +946,7 @@ void main() {
         VideoBooksCompanion.insert(
           bookUid: 'disc/main',
           title: 'Main',
-          videoPath: main.path,
+          videoPath: rootRegistry.toStored(main.path),
         ),
       );
       final File plain = File(p.join(tmp.path, 'plain.mkv'))
@@ -951,7 +955,7 @@ void main() {
         VideoBooksCompanion.insert(
           bookUid: 'video/plain',
           title: 'Plain',
-          videoPath: plain.path,
+          videoPath: rootRegistry.toStored(plain.path),
         ),
       );
       final LocalLibraryHostService svc = _makeService(db: db, tmp: tmp);
@@ -995,7 +999,7 @@ void main() {
           VideoBooksCompanion.insert(
             bookUid: 'video/local',
             title: 'Local',
-            videoPath: videoFile.path,
+            videoPath: rootRegistry.toStored(videoFile.path),
           ),
         );
         for (final (String uid, String path) in <(String, String)>[
@@ -1007,7 +1011,7 @@ void main() {
             VideoBooksCompanion.insert(
               bookUid: uid,
               title: uid,
-              videoPath: path,
+              videoPath: rootRegistry.toStored(path),
             ),
           );
           expect(
@@ -1022,7 +1026,7 @@ void main() {
           VideoBooksCompanion.insert(
             bookUid: 'video/pointer',
             title: 'Pointer',
-            videoPath: strm.path,
+            videoPath: rootRegistry.toStored(strm.path),
           ),
         );
 
@@ -1072,14 +1076,14 @@ void main() {
         VideoBooksCompanion.insert(
           bookUid: 'video/pushed',
           title: 'Pushed',
-          videoPath: strm.path,
+          videoPath: rootRegistry.toStored(strm.path),
         ),
       );
       await db.upsertVideoBook(
         VideoBooksCompanion.insert(
           bookUid: 'video/channel',
           title: 'Channel',
-          videoPath: 'rtsp://10.0.0.1:554/live/1',
+          videoPath: rootRegistry.toStored('rtsp://10.0.0.1:554/live/1'),
         ),
       );
       final LocalLibraryHostService svc = _makeService(db: db, tmp: tmp);
@@ -1108,7 +1112,7 @@ void main() {
         VideoBooksCompanion.insert(
           bookUid: 'video/ep01',
           title: 'Ep01',
-          videoPath: videoPath,
+          videoPath: rootRegistry.toStored(videoPath),
         ),
       );
 
@@ -1133,7 +1137,7 @@ void main() {
         VideoBooksCompanion.insert(
           bookUid: 'video/nosub',
           title: 'NoSub',
-          videoPath: videoPath,
+          videoPath: rootRegistry.toStored(videoPath),
         ),
       );
 
@@ -1157,7 +1161,7 @@ void main() {
         VideoBooksCompanion.insert(
           bookUid: 'video/local',
           title: 'Local',
-          videoPath: '/tmp/local.mp4',
+          videoPath: rootRegistry.toStored('/tmp/local.mp4'),
         ),
       );
       await seedVideoProgress(db, 'video/local', positionMs: 360000);
@@ -1183,7 +1187,7 @@ void main() {
         VideoBooksCompanion.insert(
           bookUid: 'video/legacy',
           title: 'Legacy',
-          videoPath: '/tmp/legacy.mp4',
+          videoPath: rootRegistry.toStored('/tmp/legacy.mp4'),
           importedAt: const Value(importedMs),
         ),
       );
@@ -1201,7 +1205,7 @@ void main() {
         VideoBooksCompanion.insert(
           bookUid: 'video/both',
           title: 'Both',
-          videoPath: '/tmp/both.mp4',
+          videoPath: rootRegistry.toStored('/tmp/both.mp4'),
         ),
       );
       await seedVideoProgress(db, 'video/both', positionMs: 100000);
@@ -1236,7 +1240,7 @@ void main() {
       VideoBooksCompanion.insert(
         bookUid: uid,
         title: uid,
-        videoPath: '/tmp/$uid.mp4',
+        videoPath: rootRegistry.toStored('/tmp/$uid.mp4'),
         importedAt: const Value(importedMs),
       ),
     );
@@ -1356,10 +1360,19 @@ void main() {
       expect(row, isNotNull);
       expect(row!.title, '映画タイトル');
       // 落在 uploadedVideoRoot 下，保留上传原始扩展名（media_kit 依赖）。
-      expect(p.isWithin(uploads.path, row.videoPath), isTrue);
-      expect(p.extension(row.videoPath), '.mkv');
-      expect(File(row.videoPath).existsSync(), isTrue);
-      expect(File(row.videoPath).lengthSync(), 2048);
+      expect(
+        p.isWithin(uploads.path, rootRegistry.localPathOrEmpty(row.videoPath)),
+        isTrue,
+      );
+      expect(p.extension(rootRegistry.localPathOrEmpty(row.videoPath)), '.mkv');
+      expect(
+        File(rootRegistry.localPathOrEmpty(row.videoPath)).existsSync(),
+        isTrue,
+      );
+      expect(
+        File(rootRegistry.localPathOrEmpty(row.videoPath)).lengthSync(),
+        2048,
+      );
       // 上传临时源已被搬走（rename/move 语义），不留孤儿。
       expect(upload.existsSync(), isFalse);
 
@@ -1398,7 +1411,10 @@ void main() {
       final VideoBookRow row =
           await db.getVideoBookByBookUid('video/dup') as VideoBookRow;
       expect(row.title, 'Second');
-      expect(File(row.videoPath).lengthSync(), 200);
+      expect(
+        File(rootRegistry.localPathOrEmpty(row.videoPath)).lengthSync(),
+        200,
+      );
     });
 
     test('best-effort 抽取封面回写 coverPath', () async {
@@ -1424,7 +1440,7 @@ void main() {
 
       final VideoBookRow row =
           await db.getVideoBookByBookUid('video/withcover') as VideoBookRow;
-      expect(row.coverPath, coverFile.path);
+      expect(rootRegistry.resolveNullable(row.coverPath), coverFile.path);
     });
 
     test('videoExists 拒路径穿越 id', () async {
