@@ -11,6 +11,7 @@
 //
 // 比的是提交里的版本（`git show <提交>:<路径>`），不读工作树。要全历史：浅克隆、没有
 // 基线提交时判红并说怎么补，不放行。
+import 'dart:convert';
 import 'dart:io';
 
 import '../../../fushi/tool/test_flow/regex_ledger_monotonic.dart';
@@ -89,8 +90,15 @@ void main(List<String> args) {
   );
 }
 
-ProcessResult _run(List<String> args, String root) =>
-    Process.runSync('git', args, workingDirectory: root);
+// 表里有中文：按 UTF-8 读 git 的输出，不用系统代码页（Windows 上是 GBK 一类，读坏了
+// 语法树取不到条目，两边都成空表、上调就漏过去）。
+ProcessResult _run(List<String> args, String root) => Process.runSync(
+  'git',
+  args,
+  workingDirectory: root,
+  stdoutEncoding: utf8,
+  stderrEncoding: utf8,
+);
 
 String _git(List<String> args) {
   final ProcessResult r = Process.runSync('git', args);
