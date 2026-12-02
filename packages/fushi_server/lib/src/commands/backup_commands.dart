@@ -69,6 +69,14 @@ class BackupModule extends CliModule {
           'restore: do not restore the config file, only the data',
         ),
       )
+      ..addOption(
+        'source-data-dir',
+        help: tr(
+          'restore：备份那台机器上 data_dir 的绝对路径（只有旧格式的包、且包里配置认不出它时才要）',
+          'restore: absolute data_dir on the machine that made the backup (only needed for '
+              'older-format archives whose config does not reveal it)',
+        ),
+      )
       ..addFlag('json', negatable: false, help: tr('输出 JSON', 'Output JSON'));
   }
 
@@ -77,12 +85,12 @@ class BackupModule extends CliModule {
     '''
 backup create -o <file> [--no-documents] [--force] [--json]
     整机备份：数据库快照 + 配置 + 数据目录（serve 在跑时用 ctl backup create）
-backup restore <file> --yes [--no-config] [--json]
+backup restore <file> --yes [--no-config] [--source-data-dir <dir>] [--json]
     从备份还原（须先停服）；旧数据挪到 <data_dir>.pre-restore-<时间>/，不删除''',
     '''
 backup create -o <file> [--no-documents] [--force] [--json]
     Full backup: database snapshot + config + data directory (use ctl backup create while serve is running)
-backup restore <file> --yes [--no-config] [--json]
+backup restore <file> --yes [--no-config] [--source-data-dir <dir>] [--json]
     Restore from a backup (stop the server first); old data is moved to <data_dir>.pre-restore-<time>/ and not deleted''',
   );
 
@@ -183,8 +191,8 @@ backup restore <file> --yes [--no-config] [--json]
     if (command.rest.length != 2) {
       e.writeln(
         tr(
-          '用法: backup restore <file> --yes [--no-config]',
-          'Usage: backup restore <file> --yes [--no-config]',
+          '用法: backup restore <file> --yes [--no-config] [--source-data-dir <dir>]',
+          'Usage: backup restore <file> --yes [--no-config] [--source-data-dir <dir>]',
         ),
       );
       return kExitUsage;
@@ -248,6 +256,7 @@ backup restore <file> --yes [--no-config] [--json]
         backup: backup,
         dataDir: config.dataDir,
         configFile: (command['no-config'] as bool) ? null : ctx.configFile,
+        sourceDataDir: command['source-data-dir'] as String?,
       );
       if (command['json'] as bool) {
         o.writeln(

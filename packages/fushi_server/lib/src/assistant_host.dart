@@ -158,7 +158,7 @@ VideoAcquisitionAssistantHost createServerAssistantHostWith({
         defaults: readVideoAcquisitionDefaults(
           prefs,
           sources: sources,
-          // 服务端只有一个托管来源（`<documents>/downloads`），直接当默认目标。
+          // 服务端只有一个托管来源（`<documents>/anime_downloads/content`），直接当默认目标。
           defaultSourceId: source.id,
           locale: speakerLocale,
         ),

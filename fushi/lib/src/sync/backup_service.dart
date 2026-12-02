@@ -12,6 +12,8 @@ import 'package:fushi_engine/utils/archive/native_zip.dart';
 import 'package:fushi_engine/media/video/strm_file.dart'
     show isNetworkOnlyVideoPath, kSourceLibrarySftpScheme;
 import 'package:fushi/src/models/local_audio_manager.dart';
+import 'package:fushi_engine/sync/local_audio_library_store.dart'
+    show LocalAudioLibraryStore, kLocalAudioDbsPrefKey;
 import 'package:fushi/src/prefs/fushi_pref_registry.dart';
 import 'package:fushi/src/prefs/pref_path_shapes.dart';
 import 'package:fushi/src/sync/backup_merge_engine.dart';
@@ -511,7 +513,7 @@ bool _isSrsMediaTempFile(String path) => path.endsWith('.tmp');
 /// local-audio library list `[{path, displayName, enabled, sources}]`. The
 /// `path` of each entry points at a `local_audio_*.db` file in the support
 /// directory and is rebased onto this device's root on import (TODO-941).
-const String _localAudioDbsPrefKey = 'local_audio_dbs';
+const String _localAudioDbsPrefKey = LocalAudioLibraryStore.entriesPrefKey;
 const String _audioSourceConfigsPrefKey = 'audio_source_configs';
 
 /// Matches a packed local-audio database file (and its `-wal`/`-shm`
@@ -797,11 +799,12 @@ final String settingsPrefPredicate = _buildSettingsPrefPredicate();
 /// 文件路径），所以备份归 [PrefBackup.content]、不跨设备同步；仍随 Profile 快照走（现状）。
 ///
 /// 这些键是它们**唯一**的登记处：值里带路径的同时在这里声明值形态（`pathShape`，见
-/// `pref_path_shapes.dart`），v183 `d2/preferences` 与偏好读写边界按它换算。
+/// `pref_path_shapes.dart`），v183 `d2/preferences` 与偏好读写边界按它换算。本地音频库
+/// 清单 `local_audio_dbs` 的声明在引擎（[kLocalAudioDbsPrefKey]：无头服务端存同一个键，
+/// 两个宿主的登记表引用同一份声明）。
 final List<PrefKeyDef> backupContentPrefKeyDefs = <PrefKeyDef>[
   for (final (String key, PathValueShape? shape) in <(String, PathValueShape?)>[
     (_favoriteSentencesPrefKey, null),
-    (_localAudioDbsPrefKey, kLocalAudioDbsPathShape),
     (_audioSourceConfigsPrefKey, kAudioSourceConfigsPathShape),
     (_fontCatalogPrefKey, kFontCatalogPathShape),
     for (final String legacy in _legacyFontPrefKeys)
@@ -813,6 +816,7 @@ final List<PrefKeyDef> backupContentPrefKeyDefs = <PrefKeyDef>[
       kind: PrefKind.setting,
       pathShape: shape,
     ),
+  kLocalAudioDbsPrefKey,
 ];
 
 /// 由登记表拼出「不归 `settings` 类别管」的 SQL 排除条件：备份归进度 / 内容

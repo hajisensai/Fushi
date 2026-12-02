@@ -951,7 +951,7 @@ void main() {
       reason:
           '从根的路径后面又手拼了一段。数据根下的目录或状态文件必须先登记成区域'
           '（app_storage_areas.dart 的 AppStorageArea / fushi_engine 的 '
-          'EngineStorageArea、HostSubsystemArea，写明类目、性质与可删性），再用 '
+          'EngineStorageArea，写明类目、性质与可删性），再用 '
           'AppPaths.areaDirectory / area.pathUnder(根路径) 取路径；一次性临时文件放 '
           'createScratchTemp（专属临时根）。手拼的条目不在登记表里：'
           '存储页会把它归进「数据库 · 只读」，迁移 / 清理也不认识它。区域内部的目录别起'
@@ -1063,8 +1063,9 @@ const DerivationCounts _rootLayout = <String, Map<String, int>>{
 /// 「数据库 · 只读」里。
 ///
 /// - `local_audio_library_store.dart` / `local_audio_manager.dart`：
-///   `<support>/local_audio_<时间戳>.db`（本地音频库，文件名带导入时间戳；两处是引擎与
-///   app 各一个派生点，外加按库里存的文件名找回它的那一处）。
+///   `local_audio_<时间戳>.db`（本地音频库，文件名带导入时间戳；引擎那份落
+///   `<support>/local_audio`，库里存成 `fushi-root://`，不再按文件名找回；app 那份
+///   还在 `<support>` 顶层，外加按库里存的文件名找回它的那一处）。
 /// - `app_icon_preferences.dart`：`<平台 support>/window_icon_<预设>.png`（预设窗口图标的
 ///   导出副本，每个预设一个文件）。
 /// - `shortcut_icon_sync.dart`：`<平台 support>/shortcut_icon_<内容哈希>.ico`（快捷方式
@@ -1081,10 +1082,7 @@ const DerivationCounts _rootLayout = <String, Map<String, int>>{
 ///   名字形状认领）。
 const DerivationCounts _pendingLayoutMigration = <String, Map<String, int>>{
   '../packages/fushi_engine/lib/sync/local_audio_library_store.dart':
-      <String, int>{
-        r"'local_audio_$stamp.db'": 2,
-        r'_basenameAnySep(storedPath)': 1,
-      },
+      <String, int>{r"'local_audio_$stamp.db'": 2},
   'lib/src/creator/enhancements/audio_recorder_enhancement.dart': <String, int>{
     r'${field.uniqueKey}': 2,
   },
@@ -1106,9 +1104,9 @@ const DerivationCounts _pendingLayoutMigration = <String, Map<String, int>>{
   'lib/src/utils/misc/shortcut_icon_sync.dart': <String, int>{r'$name': 1},
 };
 
-/// 互联 host 基目录下按**登记过的常量名**拼的子目录：基目录由宿主给（app 是 support
-/// 根，服务端是 `<data_dir>/interconnect`），名字常量与两个宿主的落点表
-/// （`kAppHostAreas` / `kServerHostAreas`）是同一个，所以路径与登记逐字节一致。
+/// 互联 host 基目录下按**登记过的常量名**拼的子目录：基目录由宿主给（两个宿主都是
+/// support 根），名字常量与引擎登记的区域（`EngineStorageArea.interconnectTlsIdentity` 等）
+/// 是同一个，所以路径与登记逐字节一致。
 /// `sync-data`、`video_fingerprints.json` 在 `fushi_sync_server.dart` 里是同样的写法
 /// （那里的形参名字不像根，词法上看不到）。
 const DerivationCounts _hostBaseDirectoryNames = <String, Map<String, int>>{
@@ -1259,7 +1257,7 @@ const DerivationCounts _temporaryWorkFiles = <String, Map<String, int>>{
         r'chunk.webm': 1,
       },
   'lib/src/pages/implementations/video_fushi/subtitle.part.dart': <String, int>{
-    r"'fushi_remote_graphic_${safeId}_e${episodeIndex}_s${track.streamIndex}' '_${DateTime.now().microsecondsSinceEpoch}'":
+    r"'fushi_remote_graphic_${safeId}_e${episodeIndex.value}_s${track.streamIndex}' '_${DateTime.now().microsecondsSinceEpoch}'":
         1,
   },
   'lib/src/sync/font_sync.dart': <String, int>{

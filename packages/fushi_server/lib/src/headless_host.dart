@@ -451,9 +451,9 @@ class HeadlessHost {
       // 对端交来的有声书转录：本机库里已有内容相同（SHA-256）的音频就不必上传。
       inputMatcher: HostInputMatcher(
         candidates: () => hostAudiobookInputCandidates(db),
-        // 纯派生缓存放 `<data_dir>/tmp`，不进 support 根。
+        // 纯派生缓存放缓存根 `<data_dir>/cache`（与 app 的 appCache 同落点），不进 support 根。
         cache: FileContentHashCache(
-          store: File(paths.hostArea(HostSubsystemArea.contentHashCache).path),
+          store: File(paths.area(EngineStorageArea.contentHashCache).path),
         ),
       ),
       runners: <HostJobRunner>[
@@ -534,7 +534,7 @@ class HeadlessHost {
           db: db,
           dictionaryResourceRoot: paths.dictionaryResources,
           indexCacheDirectory: paths.area(
-            kServerHostAreas[HostSubsystemArea.dictionaryFilterCache],
+            EngineStorageArea.dictionaryFilterCache,
           ),
         );
     try {
@@ -592,7 +592,7 @@ class HeadlessHost {
       screenOcr: HostProvided<ScreenOcrHost>(
         ScreenOcrHost(
           service: ocrService,
-          workDir: paths.hostArea(HostSubsystemArea.screenOcr),
+          workDir: paths.area(EngineStorageArea.screenOcr),
         ),
       ),
       hostJobs: HostProvided<HostJobManager>(jobs),
@@ -726,7 +726,7 @@ class HeadlessHost {
       graphicSubtitleTrackExporter: HostProvided<GraphicSubtitleTrackExporter>(
         InterconnectGraphicSubtitleExporter(
           locateExportDirectory: () async =>
-              paths.hostArea(HostSubsystemArea.graphicSubTracks),
+              paths.area(EngineStorageArea.graphicSubTracks),
         ).export,
       ),
       // 远程自更新：与 app 当 host 同一个端点。开关是配置 `remote_update`（默认关，
@@ -1060,12 +1060,12 @@ class HeadlessHost {
 
   // ── 库服务 ────────────────────────────────────────────────────────────
 
-  /// 本地音频库的存储中转登记（BUG-2815）：库副本落 `<support>/local_audio_<n>.db`、
+  /// 本地音频库的存储中转登记（BUG-2815）：库副本落 `<support>/local_audio/local_audio_<n>.db`、
   /// 登记落 `local_audio_dbs` 偏好——与 app 的 `LocalAudioManager` 同目录同键，
   /// 服务端不做查词发音，只存、列、导出、删。
   late final LocalAudioLibraryStore localAudio = LocalAudioLibraryStore(
     prefs: prefs,
-    databaseDirectory: paths.support,
+    databaseDirectory: paths.localAudioLibraries,
   );
 
   /// 互联推送与 WebUI 共用的那一个库服务实例：删词典等改动都经它的库锁与引擎重载。
