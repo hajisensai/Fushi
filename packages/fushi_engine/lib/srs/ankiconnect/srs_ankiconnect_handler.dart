@@ -453,15 +453,19 @@ class SrsAnkiConnectHandler {
         await _editTags(p, add: false);
         return null;
       case 'getTags':
-        return <String>[
-          for (final Object? t
-              in (await (await _store()).browseCommand(
-                    SrsKernelOp.ankiTags,
-                    <String, Object?>{'owner': browseOwner},
-                  )).map['tags']!
-                  as List<Object?>)
-            t! as String,
-        ];
+        final Map<String, Object?> tags = (await (await _store()).browseCommand(
+          SrsKernelOp.ankiTags,
+          <String, Object?>{'owner': browseOwner},
+        )).map;
+        // 内核回包是契约数据：形状不符是编程错误（InvariantError），不折成 AnkiConnect 的错误回包。
+        return parseContract(
+          'anki_tags',
+          tags,
+          (Object? _) => <String>[
+            for (final Object? t in tags['tags']! as List<Object?>)
+              t! as String,
+          ],
+        );
       case 'suspend':
         return _setSuspended(_requireIntList(p, 'cards'), true);
       case 'unsuspend':

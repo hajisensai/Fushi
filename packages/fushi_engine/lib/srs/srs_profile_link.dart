@@ -43,7 +43,7 @@ import 'dart:io';
 
 import 'package:drift/drift.dart' show QueryRow, Variable;
 import 'package:fushi_core/fushi_core.dart'
-    show FushiDatabase, InvariantError, scratchSessionDirectory;
+    show FushiDatabase, InvariantError, parseContract, scratchSessionDirectory;
 import 'package:fushi_engine/srs/srs_collection_binding.dart';
 import 'package:fushi_engine/srs/srs_db_store.dart';
 import 'package:fushi_engine/srs/srs_profile_data.dart'
@@ -92,12 +92,15 @@ const int kSrsLocationJsonMaxBytes = 64 * 1024;
 /// 让协议 3 的旧版本读到「要升级」就停下；它不是任何设备，[srsListRemoteProfiles] 不把它算成写入者——否则每个新代集合都像
 /// 「已经有别的设备」，关联永远判成保持。派生规则只在内核（`ids` 的 `tombstone_device` → `gen4/location.rs`
 /// `tombstone_device`，与立围栏写的是同一个函数），Dart 不自己拿命名空间算（`srs_kernel_ids_guard_test`）；一批一次 FFI。
-List<String> srsTombstoneDevices(List<String> dirs) => <String>[
-  for (final Object? d in SrsKernelIds.askFor(null, <List<Object?>>[
+List<String> srsTombstoneDevices(List<String> dirs) => parseContract(
+  'tombstone_device',
+  SrsKernelIds.askFor(null, <List<Object?>>[
     for (final String dir in dirs) <Object?>['tombstone_device', dir],
-  ]))
-    d! as String,
-];
+  ]),
+  (Object? reply) => <String>[
+    for (final Object? d in reply! as List<Object?>) d! as String,
+  ],
+);
 
 /// 内核 `collection_info` 回包的 `joins`（`{op, from, dir, salts, trusted}` 的列表）里受信作者写的那些 `Join`：
 /// 被并入的集合标识 `from` 与它的位置目录名 `dir`（没有为 null）。内核 `AlreadyJoined`（`identity.rs` `ix.joined`）也只认
@@ -1156,14 +1159,24 @@ class SrsDbProfileLinker implements SrsProfileLinker {
     final List<({String from, String? dir})> joins = srsTrustedJoins(
       info['joins'],
     );
-    return (
-      collection: info['collection']! as String,
-      dir: info['dir']! as String,
-      joined: <String>{for (final j in joins) j.from},
-      joins: joins,
-      otherCollections: includeOtherCollections
-          ? (info['otherCollections']! as List<Object?>).cast<String>().toSet()
-          : const <String>{},
+    // 内核回包是契约数据：取值对不上是两侧代码不一致（编程错误），经 parseContract 定型成
+    // InvariantError，不当成运行期失败被上面的 `on Exception` 边界收进「下一轮再补」。
+    return parseContract(
+      'collection_info',
+      info,
+      (Object? _) => (
+        collection: info['collection']! as String,
+        dir: info['dir']! as String,
+        joined: <String>{for (final j in joins) j.from},
+        joins: joins,
+        otherCollections: includeOtherCollections
+            ? <String>{
+                for (final Object? c
+                    in info['otherCollections']! as List<Object?>)
+                  c! as String,
+              }
+            : const <String>{},
+      ),
     );
   }
 

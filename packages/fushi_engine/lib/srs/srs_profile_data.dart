@@ -9,6 +9,7 @@ library;
 import 'dart:isolate';
 import 'dart:typed_data';
 
+import 'package:fushi_core/fushi_core.dart' show parseContract;
 import 'package:fushi_srs/fushi_srs.dart' show SrsCore, SrsKernelOp;
 
 /// 一个 profile 在本机 srs.db 里的规模。
@@ -209,9 +210,13 @@ Future<Set<String>> srsEditMetaSet(
     SrsKernelOp.metaSetEdit,
     <String, Object?>{'set': set.wire, 'add': ?add, 'remove': ?remove},
   );
-  return <String>{
-    for (final Object? v
-        in (r['values'] as List<Object?>?) ?? const <Object?>[])
-      v! as String,
-  };
+  return parseContract(
+    'meta_set_edit',
+    r,
+    (Object? _) => <String>{
+      for (final Object? v
+          in (r['values'] as List<Object?>?) ?? const <Object?>[])
+        v! as String,
+    },
+  );
 }
