@@ -11,9 +11,11 @@
 // 3. 查词 service 不再有探测式可选接口与按类型分派。
 import 'dart:io';
 
+import 'package:analyzer/dart/ast/ast.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 
+import '../helpers/dart_decl_ast.dart';
 import '../helpers/source_mask.dart';
 
 void main() {
@@ -347,34 +349,46 @@ void main() {
 
   group('本机用户查词只有 AppModel.lookup(LookupQuery) 一个入口', () {
     test('AppModel 不再有 searchDictionary 一族；公开的查词入口恰好一个', () {
-      final String source = codeOf(
-        File('lib/src/models/app_model.dart').readAsStringSync(),
-      );
-      final int classAt = source.indexOf(
-        RegExp(r'^class AppModel\b', multiLine: true),
-      );
-      final int serviceAt = source.indexOf(
-        'class _AppModelRemoteLookupService',
-      );
-      expect(classAt, greaterThan(-1));
-      expect(serviceAt, greaterThan(classAt));
-      final String appModel = source.substring(classAt, serviceAt);
-      final List<String> entries = RegExp(
-        r'Future<DictionarySearchResult\??>\s+(\w+)\(',
-      ).allMatches(appModel).map((RegExpMatch m) => m.group(1)!).toList();
+      // 按语法树取 AppModel 的方法声明：返回类型是 `Future<DictionarySearchResult>`（可空也算）的
+      // 就是查词入口。
+      final CompilationUnit unit = DartSource.file(
+        'lib/src/models/app_model.dart',
+      ).unit;
+      final List<MethodDeclaration> entries = <MethodDeclaration>[
+        for (final MethodDeclaration m in nodesOf<MethodDeclaration>(unit))
+          if (ownerOf(m) == 'AppModel' &&
+              !m.isGetter &&
+              !m.isSetter &&
+              _isLookupResultFuture(m.returnType))
+            m,
+      ];
       expect(
-        entries.where((String name) => !name.startsWith('_')),
+        <String>[
+          for (final MethodDeclaration m in entries)
+            if (!m.name.lexeme.startsWith('_')) m.name.lexeme,
+        ],
         <String>['lookup'],
         reason:
             '多一个维度就给 LookupQuery 加字段，不给 AppModel 加第二个查词入口'
             '（此前是 searchDictionary / searchDictionaryWithRuby / '
             'searchDictionaryForUser 三个，各带一截参数）',
       );
+      final MethodDeclaration lookup = entries.singleWhere(
+        (MethodDeclaration m) => m.name.lexeme == 'lookup',
+      );
+      final TypeArgumentList? resultType =
+          (lookup.returnType! as NamedType).typeArguments;
       expect(
-        RegExp(
-          r'Future<DictionarySearchResult>\s+lookup\(\s*LookupQuery\s+query,',
-        ).hasMatch(appModel),
-        isTrue,
+        (resultType!.arguments.single as NamedType).question,
+        isNull,
+        reason: '唯一入口的结果不可空',
+      );
+      final FormalParameter first = lookup.parameters!.parameters.first;
+      expect(first.isPositional, isTrue);
+      expect(first.name?.lexeme, 'query');
+      expect(
+        nodesOf<NamedType>(first).map((NamedType t) => t.name.lexeme),
+        contains('LookupQuery'),
       );
     });
 
@@ -412,3 +426,13 @@ String _repoRoot() {
   }
   return dir.path;
 }
+
+/// [type] 是 `Future<DictionarySearchResult>` 或 `Future<DictionarySearchResult?>`。
+bool _isLookupResultFuture(TypeAnnotation? type) =>
+    type is NamedType &&
+    type.name.lexeme == 'Future' &&
+    type.typeArguments?.arguments.length == 1 &&
+    switch (type.typeArguments!.arguments.single) {
+      final NamedType n => n.name.lexeme == 'DictionarySearchResult',
+      _ => false,
+    };

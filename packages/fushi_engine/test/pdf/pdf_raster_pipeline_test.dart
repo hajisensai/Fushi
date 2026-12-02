@@ -95,6 +95,45 @@ void main() {
     expect(rendered, <int>[0, 1]);
   });
 
+  // 加载失败（`NativeLibraryUnavailableError`）与编程错误是 [Error]：同样先排空，再原样抛出，
+  // 不包成「这本 PDF 转不了」的 [PdfRasterException]。
+  test('render 抛 Error：先排空在途写入，再原样抛出', () async {
+    final w = slowWriter(const Duration(milliseconds: 80));
+    await expectLater(
+      runPdfRasterPipeline<int>(
+        total: 5,
+        maxInFlight: 3,
+        render: (int i) async {
+          if (i == 2) throw StateError('encoder library missing');
+          return i;
+        },
+        write: w.write,
+      ),
+      throwsA(isA<StateError>()),
+    );
+    expect(w.active.single, 0, reason: '返回时不能还有写入在途');
+    expect(w.finished, unorderedEquals(<int>[0, 1]));
+  });
+
+  test('某页写入抛 Error：排空后原样抛出，不包成 PdfRasterException', () async {
+    final List<int> rendered = <int>[];
+    await expectLater(
+      runPdfRasterPipeline<int>(
+        total: 10,
+        maxInFlight: 1,
+        render: (int i) async {
+          rendered.add(i);
+          return i;
+        },
+        write: (int pixels, int page) async {
+          if (page == 1) throw StateError('encoder library missing');
+        },
+      ),
+      throwsA(isA<StateError>()),
+    );
+    expect(rendered, <int>[0, 1]);
+  });
+
   test('全部成功：并发不超过上限，进度按页落盘回报', () async {
     int peak = 0;
     int active = 0;

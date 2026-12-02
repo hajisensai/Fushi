@@ -55,7 +55,6 @@ const Map<String, int> regexDartSourceCaptureLedger = <String, int>{
   'test/helpers/win32_interactivity_guard.dart': 1,
   'test/i18n/ja_appearance_nav_peek_localization_guard_test.dart': 1,
   'test/i18n/onboarding_localization_guard_test.dart': 2,
-  'test/lookup/floating_lyric_global_lookup_guard_test.dart': 1,
   'test/media/audiobook/audiobook_highlight_unawaited_error_test.dart': 1,
   'test/media/audiobook/reader_quick_settings_sheet_static_test.dart': 1,
   'test/media/discovery/sources/opds_atom_namespace_test.dart': 1,

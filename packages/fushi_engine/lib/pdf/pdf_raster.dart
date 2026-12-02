@@ -44,8 +44,9 @@ const int kPdfRasterMaxInFlight = 3;
 String pdfPageImageName(int pageIndex) =>
     'page_${pageIndex.toString().padLeft(6, '0')}.jpg';
 
-/// 渲染 [page]（等比缩到宽 [targetWidth]，白底）后编码成 [encoding]。渲染 / 编码失败记日志并
-/// 返回 null（调用方决定是整体失败还是无图继续）。
+/// 渲染 [page]（等比缩到宽 [targetWidth]，白底）后编码成 [encoding]。渲染 / 编码的运行期失败
+/// （[Exception]）记日志并返回 null（调用方决定是整体失败还是无图继续）；[Error]（编码库
+/// `fushi_compute` 加载失败的 `NativeLibraryUnavailableError`、编程错误）原样上抛，不当成「这页没图」。
 Future<Uint8List?> renderPdfPage(
   PdfPage page, {
   required double targetWidth,
@@ -56,7 +57,7 @@ Future<Uint8List?> renderPdfPage(
     final _RenderedPixels? pixels = await _renderBgra(page, targetWidth);
     if (pixels == null) return null;
     return await _encodeInBackground(pixels, encoding, quality);
-  } catch (e, stack) {
+  } on Exception catch (e, stack) {
     engineLog.log('PdfRaster.renderPage', e, stack);
     return null;
   }
@@ -110,8 +111,11 @@ Future<int> rasterizeDocumentToJpegs(
 /// 不变式：**不论从哪条路径退出**（[render] 返回 null、[render] 直接抛、某页 [write] 失败），
 /// 返回 / 抛出之前都先排空在途的 [write]。调用方失败后会立刻清掉输出目录（`BookFormatRebuild`
 /// 清 staging）：还有 isolate 在写的话，Windows 上文件被占删不掉、留下 `.tmp-*` 残留，别的平台
-/// 上 isolate 会在目录删掉之后才写进去。三条失败路径（[render] 返回 null、[render] 抛出、某页
-/// [write] 失败）一律抛 [PdfRasterException]：原异常进 [PdfRasterException.cause]，抛出时带原调用栈。
+/// 上 isolate 会在目录删掉之后才写进去。三条失败路径（[render] 返回 null、[render] 抛出
+/// [Exception]、某页 [write] 以 [Exception] 失败）一律抛 [PdfRasterException]：原异常进
+/// [PdfRasterException.cause]，抛出时带原调用栈。[render] / [write] 抛的是 [Error]（编码库加载失败的
+/// `NativeLibraryUnavailableError`、编程错误）时同样先排空，再把那个 [Error] 原样抛出，不包成
+/// 「这本 PDF 转不了」。
 @visibleForTesting
 Future<void> runPdfRasterPipeline<P extends Object>({
   required int total,
@@ -122,15 +126,15 @@ Future<void> runPdfRasterPipeline<P extends Object>({
 }) async {
   final int limit = math.max(1, maxInFlight);
   final Set<Future<void>> inFlight = <Future<void>>{};
-  final List<(PdfRasterException, StackTrace)> failures =
-      <(PdfRasterException, StackTrace)>[];
+  // 运行期失败包成 [PdfRasterException]；[Error] 原样保留。
+  final List<(Object, StackTrace)> failures = <(Object, StackTrace)>[];
   int done = 0;
   try {
     for (int i = 0; i < total && failures.isEmpty; i++) {
       final P? pixels;
       try {
         pixels = await render(i);
-      } catch (e, stack) {
+      } on Exception catch (e, stack) {
         failures.add((
           PdfRasterException('render failed on page ${i + 1}', cause: e),
           stack,
@@ -151,10 +155,12 @@ Future<void> runPdfRasterPipeline<P extends Object>({
             (_) => onProgress?.call(++done, total),
             onError: (Object e, StackTrace stack) {
               failures.add((
-                PdfRasterException(
-                  'encode / write failed on page ${page + 1}',
-                  cause: e,
-                ),
+                e is Error
+                    ? e
+                    : PdfRasterException(
+                        'encode / write failed on page ${page + 1}',
+                        cause: e,
+                      ),
                 stack,
               ));
               engineLog.log('PdfRaster.encodePage', e, stack);
@@ -167,11 +173,12 @@ Future<void> runPdfRasterPipeline<P extends Object>({
       }
     }
   } finally {
-    // 每个 job 自己吞掉 write 的错误（记进 failures），这里的 wait 不会抛。
+    // 每个 job 自己接住 write 的失败（记进 failures），这里的 wait 不会抛；[render] 抛的 [Error]
+    // 也要等这里排空之后才出去。
     await Future.wait(inFlight.toList());
   }
   if (failures.isNotEmpty) {
-    final (PdfRasterException error, StackTrace stack) = failures.first;
+    final (Object error, StackTrace stack) = failures.first;
     Error.throwWithStackTrace(error, stack);
   }
 }
