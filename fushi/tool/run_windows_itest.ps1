@@ -1,4 +1,4 @@
-# Runs a Fushi Windows integration test in an isolated background runner.
+﻿# Runs a Fushi Windows integration test in an isolated background runner.
 #
 # The script never touches user-owned Fushi instances (e.g.
 # D:\APP\Fushi\fushi.exe) or IDE dart/flutter processes: those are only recorded
