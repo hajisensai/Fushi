@@ -36,6 +36,22 @@ class _CountingDatabase extends FushiDatabase {
 
   int closeCalls = 0;
 
+  /// 非 null：下一次「列媒体来源」（下载中心启动里算 resume 保留集合的第一步）卡在它上面。
+  _Gate? sourcesGate;
+
+  /// 「列媒体来源」被问了几次。
+  int sourcesAsks = 0;
+
+  @override
+  Future<List<MediaSourceRow>> getAllMediaSources() {
+    sourcesAsks++;
+    final _Gate? gate = sourcesGate;
+    sourcesGate = null;
+    return gate == null
+        ? super.getAllMediaSources()
+        : gate.hold(super.getAllMediaSources);
+  }
+
   final Completer<void> _backgroundWorkQuiesced = Completer<void>();
 
   /// 关库途中「本库名下的后台工作已退出」的那一刻完成。
@@ -138,13 +154,6 @@ class _PipelineAppModel extends AppModel {
   /// 下一代打开时「浏览」（下载中心）模块开不开。
   bool browseEnabledOnOpen = true;
 
-  /// 非 null：下一次「取内置引擎安装 id」（下载中心启动里、迁移旧任务之前的那一步）卡在
-  /// 它上面。
-  _Gate? installationIdGate;
-
-  /// 「取内置引擎安装 id」被问了几次。
-  int installationIdAsks = 0;
-
   /// 非 null：内置引擎会话的 resume 落盘口（生产是工作 isolate 里的宿主）。
   EmbeddedResumeSnapshotSaver? resumeSaver;
 
@@ -163,7 +172,7 @@ class _PipelineAppModel extends AppModel {
   Future<void> initialise() async {
     final _CountingDatabase db = _CountingDatabase(NativeDatabase.memory());
     reopened.add(db);
-    final PreferencesRepository prefs = _GatedPreferences(db, this);
+    final PreferencesRepository prefs = PreferencesRepository(db);
     await prefs.loadFromDb();
     await prefs.setModuleEnabled(ModuleId.browse, browseEnabledOnOpen);
     wireLocalAudioForTesting(
@@ -199,23 +208,6 @@ class _PipelineAppModel extends AppModel {
   }
 }
 
-/// 偏好仓库：只把「取内置引擎安装 id」换成可卡住的。
-class _GatedPreferences extends PreferencesRepository {
-  _GatedPreferences(FushiDatabase database, this._model) : super(database);
-
-  final _PipelineAppModel _model;
-
-  @override
-  Future<String> ensureVideoDownloadEmbeddedInstallationId() async {
-    _model.installationIdAsks++;
-    final _Gate? gate = _model.installationIdGate;
-    _model.installationIdGate = null;
-    return gate == null
-        ? super.ensureVideoDownloadEmbeddedInstallationId()
-        : gate.hold(super.ensureVideoDownloadEmbeddedInstallationId);
-  }
-}
-
 const String _runtimeLabel = 'videoDownloadPipelineRuntime';
 
 void main() {
@@ -248,20 +240,17 @@ void main() {
     return AppPaths.areaDirectory(AppStorageArea.animeDownloads);
   }
 
-  group('下载中心启动（startAnimeDownloadService，生产代码全程）', () {
-    test('重试开库后下一代重建番剧下载 / 订阅服务与流水线运行时，旧的随上一代停', () async {
+  group('下载中心启动（startDownloadCenter，生产代码全程）', () {
+    test('重试开库后下一代重新登记内置引擎维护节拍与流水线运行时，旧的随上一代停', () async {
       await downloadsDirectory();
       final _PipelineAppModel model = await opened();
       // 直接调（不经吞错的入口）：启动里任何一步抛错都让用例红在原地。
-      await model.startAnimeDownloadService();
-      final Object oldDownloads = model.animeDownloadService!;
-      final Object oldSubscriptions = model.animeDownloadSubscriptionService!;
+      await model.startDownloadCenter();
       final Object oldPipeline = model.videoDownloadPipelineService!;
       expect(
         ownedBySession(model),
         containsAll(<String>[
-          'animeDownloadService',
-          'animeDownloadSubscriptionService',
+          'embeddedTorrentMaintenance',
           'videoDownloadPipelineLaunch',
           _runtimeLabel,
         ]),
@@ -270,19 +259,15 @@ void main() {
       await model.retryInitialise();
 
       expect(model.reopened.first.closeCalls, 1);
-      expect(model.animeDownloadService, isNull);
-      expect(model.animeDownloadSubscriptionService, isNull);
+      expect(
+        ownedBySession(model),
+        isNot(contains('embeddedTorrentMaintenance')),
+      );
       expect(model.videoDownloadPipelineService, isNull);
 
-      await model.ensureAnimeDownloadServiceRunning();
+      await model.ensureDownloadCenterRunning();
 
-      expect(model.animeDownloadService, isNotNull);
-      expect(identical(model.animeDownloadService, oldDownloads), isFalse);
-      expect(
-        identical(model.animeDownloadSubscriptionService, oldSubscriptions),
-        isFalse,
-      );
-      expect(model.animeDownloadSubscriptionService, isNotNull);
+      expect(ownedBySession(model), contains('embeddedTorrentMaintenance'));
       expect(model.videoDownloadPipelineService, isNotNull);
       expect(
         identical(model.videoDownloadPipelineService, oldPipeline),
@@ -298,45 +283,50 @@ void main() {
       expect(model.reopened.last.closeCalls, 1);
     });
 
-    test('上一代卡在「迁移旧任务」之前的启动，在下一代打开之后才醒：不在下一代的库上跑迁移，'
+    test('上一代卡在算保留集合的启动，在下一代打开之后才醒：不写下一代的保留集合、'
         '不起任何服务', () async {
-      final Directory downloads = await downloadsDirectory();
+      await downloadsDirectory();
       final _PipelineAppModel model = await opened();
-      // 一份坏掉的旧任务 JSON：迁移一旦跑过，它会被挪进隔离目录，并在库里留一行报告。
-      final File legacy = File(
-        '${downloads.path}${Platform.pathSeparator}plans'
-        '${Platform.pathSeparator}stale.json',
-      )..createSync(recursive: true);
-      legacy.writeAsStringSync('not json');
+      final _CountingDatabase first = model.reopened.single;
       final _Gate gate = _Gate();
-      model.installationIdGate = gate;
+      first.sourcesGate = gate;
+      final int asksBefore = first.sourcesAsks;
 
-      final Future<void> stale = model.ensureAnimeDownloadServiceRunning();
+      final Future<void> stale = model.ensureDownloadCenterRunning();
       await gate.reached;
-      expect(model.installationIdAsks, 1, reason: '启动正卡在迁移旧任务之前');
+      expect(
+        first.sourcesAsks,
+        asksBefore + 1,
+        reason: '启动正卡在算 resume 保留集合（维护节拍登记之前）',
+      );
 
-      // 下一代不自己起下载中心：之后库里 / 盘上出现的任何迁移痕迹只可能来自上一代的启动。
+      // 下一代不自己起下载中心：之后出现的保留集合 / 服务只可能来自上一代的启动。
       model.browseEnabledOnOpen = false;
       await model.retryInitialise();
       await stale;
       final _CountingDatabase next = model.reopened.last;
+      expect(identical(next, first), isFalse);
 
       // 卡住的那一步在下一代开着的时候落地。它后面没有任何续体可跑（启动早在上一代开始
       // 关闭时就停在了那个 await 上，`stale` 已落地）：落地的那一刻就是最终状态。
       gate.open();
       await gate.passed;
 
-      expect(legacy.existsSync(), isTrue, reason: '旧任务迁移没有在下一代打开之后再跑');
-      expect(await next.watchVideoDownloadJobs().first, isEmpty);
-      expect(model.installationIdAsks, 1);
-      expect(model.animeDownloadService, isNull);
+      expect(
+        model.embeddedTorrentKeepIdsForTesting,
+        isNull,
+        reason: '上一代读到一半的保留集合不能盖到下一代上（盖了 = 下一次剪枝按旧集合删 resume）',
+      );
       expect(model.videoDownloadPipelineService, isNull);
-      expect(ownedBySession(model), isNot(contains('animeDownloadService')));
+      expect(
+        ownedBySession(model),
+        isNot(contains('embeddedTorrentMaintenance')),
+      );
 
-      // 对照：下一代自己的启动照常做迁移（坏文件进隔离、库里留报告行）。
-      await model.startAnimeDownloadService();
-      expect(legacy.existsSync(), isFalse);
-      expect(await next.watchVideoDownloadJobs().first, hasLength(1));
+      // 对照：下一代自己的启动照常算保留集合、登记维护节拍。
+      await model.startDownloadCenter();
+      expect(model.embeddedTorrentKeepIdsForTesting, isNotNull);
+      expect(ownedBySession(model), contains('embeddedTorrentMaintenance'));
 
       await model.closeDatabase();
     });
@@ -400,9 +390,9 @@ void main() {
         (void _) => downloadCenterReleased.complete(),
         label: 'test.beforeDownloadCenter',
       );
-      await model.startAnimeDownloadService();
+      await model.startDownloadCenter();
       expect(
-        model.animeDownloadKeepIdsForTesting,
+        model.embeddedTorrentKeepIdsForTesting,
         isNot(contains(hash)),
         reason: '启动时算的保留集合里还没有这个任务',
       );
@@ -463,7 +453,7 @@ void main() {
       expect(saves.single.keepIds, contains(hash), reason: '保留集合读自这一代的库');
       expect(saves.single.connectionCloses, 0, reason: '落盘先于关连接');
       expect(
-        model.animeDownloadKeepIdsForTesting,
+        model.embeddedTorrentKeepIdsForTesting,
         contains(hash),
         reason: '紧接着的数据根迁移 / 退出落盘按这份集合剪枝：必须是刷新过的',
       );
@@ -478,7 +468,7 @@ void main() {
         embeddedJob(),
       );
 
-      expect(model.animeDownloadKeepIdsForTesting, isNull);
+      expect(model.embeddedTorrentKeepIdsForTesting, isNull);
       await model.closeDatabase();
     });
   });

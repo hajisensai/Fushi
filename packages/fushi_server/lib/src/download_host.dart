@@ -1,7 +1,7 @@
 /// 服务端的代下载：用引擎的 `VideoDownloadPipelineService` + 内置 libtorrent 引擎
 /// 或外接 qBittorrent。
 ///
-/// 与 app 的 `AppModel.startAnimeDownloadService` 同一条管线、同一张
+/// 与 app 的 `AppModel.startDownloadCenter` 同一条管线、同一张
 /// `video_download_jobs` 表；区别只在装配：后端按 `torrent.engine` 三态解析
 /// （auto：找得到 libfushi_torrent_ffi 就内置，否则配了 qBittorrent 就外接）、
 /// 目标视频源固定为 `<documents>/downloads`（首次启动自动建 media_sources 行）。
@@ -24,6 +24,7 @@ import 'package:fushi_engine/media/torrent/torznab_client.dart';
 import 'package:fushi_engine/media/torrent/embedded_torrent_host.dart';
 import 'package:fushi_engine/media/torrent/embedded_torrent_host_client.dart';
 import 'package:fushi_engine/media/torrent/embedded_torrent_host_slot.dart';
+import 'package:fushi_engine/media/torrent/embedded_torrent_maintenance.dart';
 import 'package:fushi_engine/media/torrent/embedded_torrent_worker.dart'
     show
         EmbeddedTorrentHostFactory,
@@ -73,7 +74,7 @@ class ServerDownloadHost implements HostDownloadHost {
     required this.scrape,
     this.backendOverride,
     this.pollInterval = const Duration(seconds: 5),
-    this.maintenanceInterval = const Duration(seconds: 20),
+    this.maintenanceInterval = kEmbeddedTorrentMaintenanceInterval,
     String Function()? subtitleLanguage,
     VideoSubtitleRegistry Function()? subtitleRegistryFactory,
     List<String> Function()? peerTorrentRoots,
@@ -118,12 +119,23 @@ class ServerDownloadHost implements HostDownloadHost {
   /// 管线轮询间隔（测试缩短；生产 5 秒，与 app 同）。
   final Duration pollInterval;
 
-  /// 内置引擎维护周期（反吸血 + 上传 / 做种策略扫描 + resume 落盘；生产 20 秒，
-  /// 与 app 的下载服务 tick 同）。
+  /// 内置引擎维护周期（测试缩短；生产 [kEmbeddedTorrentMaintenanceInterval]，与 app 同）。
   final Duration maintenanceInterval;
 
-  /// 内置引擎维护定时器（[start] 解析到内置引擎时起，[stop] 停）。
-  Timer? _maintenanceTimer;
+  /// 内置引擎维护节拍（BUG-5160；与 app 同一个实现）。[start] 解析到内置引擎时起，
+  /// [stop] 停。
+  late final EmbeddedTorrentMaintenanceTicker _maintenance =
+      EmbeddedTorrentMaintenanceTicker(
+        slot: _embedded,
+        interval: maintenanceInterval,
+        saveResume: (EmbeddedTorrentHostClient host) async =>
+            host.saveResumeSnapshot(await _embeddedKeepIds()),
+        onError: (Object error, StackTrace stack) => engineLog.log(
+          'ServerDownloadHost.embeddedTorrentMaintenance',
+          error,
+          stack,
+        ),
+      );
 
   /// 配置里的字幕语言（`subtitle_language`，每轮字幕阶段现读：WebUI 改完下一个任务生效）。
   final String Function() _subtitleLanguage;
@@ -319,21 +331,6 @@ class ServerDownloadHost implements HostDownloadHost {
     return true;
   }
 
-  /// 维护 tick（BUG-5160）：上传 / 做种策略只能靠周期扫描兑现（做种时长、分享
-  /// 率上限，以及新加进来的已完成种子按「关上传」暂停），反吸血同理；resume
-  /// 周期落盘（宿主内部按 resumeSaveInterval 节流），进程被强杀也不丢续传进度。
-  /// 引擎没起时什么也不做，不为维护拉起 session。
-  Future<void> _maintenanceTick() async {
-    final EmbeddedTorrentHostClient? host = _embedded.current;
-    if (host == null) return;
-    host.postMaintenanceSweep();
-    try {
-      await host.saveResumeSnapshot(await _embeddedKeepIds());
-    } on Object catch (e, st) {
-      engineLog.log('ServerDownloadHost.saveResumeSnapshot', e, st);
-    }
-  }
-
   /// `torrent.engine` 三态 → 实际后端。探测只加载库、不建 session。
   String? _resolveEngine() {
     if (backendOverride != null) return ServerConfig.torrentEngineEmbedded;
@@ -370,10 +367,7 @@ class ServerDownloadHost implements HostDownloadHost {
     // preferences 表）。订阅服务的在场校验看它，客户端搜到的 provider id 才对得上。
     _startPipeline(_buildRegistry());
     if (_resolvedBackend == ServerConfig.torrentEngineEmbedded) {
-      _maintenanceTimer ??= Timer.periodic(
-        maintenanceInterval,
-        (_) => unawaited(_maintenanceTick()),
-      );
+      _maintenance.start();
     }
     // 有远程租约就立刻起内置引擎：已配对设备交来的种子随本机启动续传，而不是等
     // 对端下一次轮询才把 session 拉起来。
@@ -635,8 +629,7 @@ class ServerDownloadHost implements HostDownloadHost {
   Future<void> stop() async {
     // 等在途的索引器重载落地，否则它会在 stop 之后再起一套没人关的管线。
     await _reloadOps;
-    _maintenanceTimer?.cancel();
-    _maintenanceTimer = null;
+    await _maintenance.stop();
     final VideoDownloadSubscriptionService? subscriptions =
         _subscriptionService;
     _subscriptionService = null;

@@ -19,6 +19,8 @@ import 'package:fushi_server/src/self_update/server_self_updater.dart'
     show kExitSelfUpdated;
 import 'package:fushi_server/src/self_update/server_update_recovery.dart';
 import 'package:fushi_server/src/server_data_lock.dart';
+import 'package:fushi_server/src/server_database_host_context.dart';
+import 'package:fushi_server/src/server_host_steps.dart';
 import 'package:fushi_server/src/server_identity.dart';
 import 'package:fushi_server/src/server_log.dart';
 import 'package:fushi_server/src/server_paths.dart';
@@ -218,7 +220,12 @@ Future<int> _withInstalledRuntime(
   await primeAppProxy();
   final String? ffmpegProblem = await validateFfmpeg(config);
   if (ffmpegProblem != null) log.info(ffmpegProblem);
-  final FushiDatabase db = FushiDatabase(paths.support.path);
+  final FushiDatabase db = FushiDatabase(
+    paths.support.path,
+    hostContext: serverDatabaseHostContext(paths),
+  );
+  // v183 宿主文件步骤：开库（升级）之后、任何服务读写文件之前（设计 §2.5）。
+  await runServerHostSteps(db);
   final ServerPrefs prefs = await ServerPrefs.open(db);
   await settleServerLegacyBuiltinBtSites(db, prefs);
   final ServerIdentity identity = await ServerIdentity.loadOrCreate(prefs);

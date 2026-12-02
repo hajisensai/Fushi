@@ -22,6 +22,7 @@ SourceLibraryRow _row(
   id: id,
   label: 'source $id',
   mediaKind: kind,
+  lastScanId: 0,
   transport: 'local',
   rootPath: '/media/$id',
   mediaCount: 0,

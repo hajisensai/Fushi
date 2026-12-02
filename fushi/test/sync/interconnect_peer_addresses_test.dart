@@ -982,7 +982,7 @@ void main() {
         ],
       );
       await server.start();
-      db = FushiDatabase(dir.path);
+      db = FushiDatabase.forTestingDirectory(dir.path);
       repo = SyncRepository(db);
       InterconnectAddressLearner.resetForTest();
     }

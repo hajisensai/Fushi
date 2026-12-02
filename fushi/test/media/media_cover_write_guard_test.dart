@@ -19,7 +19,7 @@
 //
 // ③（BUG-1394 补的覆盖洞）**豁免是逐函数的，不是整文件的**。②/① 都是「同一个
 //    文件里同时出现派生 + 裸写」才报，于是「派生点与写盘点跨文件」两边都逃：
-//    anime_download_importer.dart 派生了 videoCoverFileName 目的地但自己不写盘
+//    当时的番剧下载导入器（已随旧 JSON 计划系统删除）派生了 videoCoverFileName 目的地但自己不写盘
 //    （→ ② 的 rawWrite 不命中直接放行），真正的裸 writeAsBytes 在被整文件豁免的
 //    video_cover_extractor.dart 里（→ ② 的白名单直接 continue）。结果是给「导入
 //    期首写」开的豁免被三个**覆盖写**调用点（番剧下载重放、流媒体换封面、导入
@@ -157,12 +157,6 @@ kCoverPathDerivers = <String, (CoverDeriverRole, String)>{
         '合集封面的目的地在这里派生（animeSourceWorkCoverFileName / videoCoverFileName / '
         'VideoStorage.coversDir），落盘一律经 MediaCoverService.applyCoverBytes，'
         '本文件不裸写。',
-  ),
-  'lib/src/media/torrent/anime_download_importer.dart': (
-    CoverDeriverRole.derivesPathOnly,
-    'BUG-1394 那条跨文件洞的派生半边：它算出目的地后交给 video_cover_extractor '
-        '落盘，自己一个字节都不写。当年正因为「派生在这、裸写在那」，逐文件判据两边'
-        '都不命中；现在这半边由本注册表钉住，写盘那半边由 writesViaService 钉住。',
   ),
   'lib/src/media/video/scraper/cover_scraper_service.dart': (
     CoverDeriverRole.writesViaService,

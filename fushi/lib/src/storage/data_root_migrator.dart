@@ -13,6 +13,7 @@ import 'package:fushi_engine/media/video/video_subtitle_source.dart'
 import 'package:fushi/src/models/local_audio_manager.dart'
     show LocalAudioManager;
 import 'package:fushi/src/profile/profile_keys.dart' show ProfileKeys;
+import 'package:fushi/src/storage/app_database_host_context.dart';
 import 'package:fushi/src/storage/app_paths.dart';
 import 'package:fushi/src/storage/app_storage_areas.dart';
 import 'package:fushi/src/storage/path_rebase_coverage.dart';
@@ -1213,7 +1214,10 @@ class DataRootMigrator {
     required String newSupportRoot,
     required Set<String>? documentsScopeEntries,
   }) async {
-    final FushiDatabase db = FushiDatabase(dbDirectory);
+    final FushiDatabase db = FushiDatabase(
+      dbDirectory,
+      hostContext: AppDatabaseHostContexts.live,
+    );
     try {
       await rebaseOpenDatabasePaths(
         db: db,
@@ -1794,7 +1798,7 @@ class DataRootMigrator {
 
   /// 内置 torrent 引擎的 fast-resume 目录 `<documents>/anime_downloads/resume`
   /// （[HostSubsystemArea.torrentFastResume] 在 app 上的落点，
-  /// `AppModel.startAnimeDownloadService` 取的是同一个区域）。
+  /// `AppModel.startDownloadCenter` 取的是同一个区域）。
   static String embeddedTorrentFastResumeDirectory(String documentsRoot) =>
       kAppHostAreas[HostSubsystemArea.torrentFastResume].pathUnder(
         documentsRoot,

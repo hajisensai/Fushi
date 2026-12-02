@@ -268,7 +268,7 @@ void main() {
       );
       node.hostListen(tunnelPort);
       extraAddresses = () => hostRuntime.hostAddresses(tls: false);
-      db = FushiDatabase(dir.path);
+      db = FushiDatabase.forTestingDirectory(dir.path);
       repo = SyncRepository(db);
       installInterconnectP2pClient(repo);
     });

@@ -21,7 +21,7 @@ const String _ssUrl =
 Future<String> _backupWithCredentialedRows(Directory root) async {
   final String dbDir = p.join(root.path, 'support');
   Directory(dbDir).createSync(recursive: true);
-  final FushiDatabase src = FushiDatabase(dbDir);
+  final FushiDatabase src = FushiDatabase.forTestingDirectory(dbDir);
   // 绕过写入守门：模拟旧版本落库 / 手工拼出的同版本备份。
   await src.customStatement(
     'INSERT INTO music_play_events (track_uid, started_at, listened_ms, '
@@ -44,7 +44,7 @@ Future<String> _backupWithCredentialedRows(Directory root) async {
 }
 
 Future<void> _expectScrubbed(String dbDir) async {
-  final FushiDatabase db = FushiDatabase(dbDir);
+  final FushiDatabase db = FushiDatabase.forTestingDirectory(dbDir);
   addTearDown(db.close);
   final List<QueryRow> rows = await db
       .customSelect(
@@ -80,7 +80,7 @@ void main() {
     addTearDown(() => cleanupTempDir(curRoot));
     final String curDir = p.join(curRoot.path, 'support');
     Directory(curDir).createSync(recursive: true);
-    await FushiDatabase(curDir).close();
+    await FushiDatabase.forTestingDirectory(curDir).close();
 
     await BackupRestoreService.mergeRestoreBackup(
       dbDirectory: curDir,

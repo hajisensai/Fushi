@@ -69,6 +69,10 @@ class SearchHistoryItems extends Table {
 
 // ── audiobooks ──────────────────────────────────────────────────────
 @DataClassName('AudiobookRow')
+@TableIndex.sql(
+  'CREATE UNIQUE INDEX idx_audiobooks_audiobook_id ON audiobooks (audiobook_id) '
+  "WHERE audiobook_id != ''",
+)
 class Audiobooks extends Table {
   IntColumn get id => integer().autoIncrement()();
   TextColumn get bookKey => text().unique()();
@@ -81,6 +85,10 @@ class Audiobooks extends Table {
   DateTimeColumn get healthMeasuredAt => dateTime().nullable()();
   TextColumn get healthReason => text().nullable()();
   BoolColumn get followAudio => boolean().nullable()();
+
+  /// v183（I1）：有声书单一身份 `audiobook_identities.audiobook_id`；`''` = 尚未绑定。
+  /// 部分唯一索引 `idx_audiobooks_audiobook_id`（`WHERE audiobook_id != ''`）。
+  TextColumn get audiobookId => text().withDefault(const Constant(''))();
 }
 
 // ── audio_cues ──────────────────────────────────────────────────────
@@ -104,6 +112,7 @@ class AudioCues extends Table {
 
 // ── srt_books ───────────────────────────────────────────────────────
 @DataClassName('SrtBookRow')
+@TableIndex(name: 'idx_srt_books_audiobook_id', columns: <Symbol>{#audiobookId})
 class SrtBooks extends Table {
   IntColumn get id => integer().autoIncrement()();
   TextColumn get uid => text().unique()();
@@ -127,6 +136,19 @@ class SrtBooks extends Table {
   /// v88：字幕书/有声书的内容语言（BCP-47）。SRT 文件本身不声明语言，所以这一列
   /// 只能由用户指定；null = 未知，正文不写 font-family（不猜）。
   TextColumn get language => text().nullable()();
+
+  /// v183（I1）：有声书单一身份 `audiobook_identities.audiobook_id`；`''` = 尚未绑定。
+  TextColumn get audiobookId => text().withDefault(const Constant(''))();
+
+  /// v183（I1，吸收 `srt_book_audio_missing_dismissed_` 键族）：用户关掉「音频缺失」
+  /// 提示时的那组音频路径（`StoredPath` 文本形态的 JSON 数组）；NULL = 没关过。提示只对
+  /// **这一组**路径关闭，路径换了重新提示（`SrtBookMissingAudio.isDismissed` 的语义），
+  /// 所以存路径集而不是时刻（设计稿 §3.7 写的 `audio_missing_dismissed_at` 表达不了它）。
+  TextColumn get audioMissingDismissedPathsJson => text().nullable()();
+
+  /// v183（I1，吸收 `srt_book_detached_audio_paths_` 键族）：已解绑的音频路径列表
+  /// （`StoredPath` 文本形态的 JSON 数组）。
+  TextColumn get detachedAudioPathsJson => text().nullable()();
 }
 
 // ── reader_positions ────────────────────────────────────────────────
@@ -1273,6 +1295,10 @@ class MediaSources extends Table {
     #id,
     onDelete: KeyAction.setNull,
   )();
+
+  /// 扫描轮次（v183，E3）：每轮扫描 +1，`source_entries.last_seen_scan_id` 小于它的行在
+  /// 一轮结束后置 `missing`。
+  IntColumn get lastScanId => integer().withDefault(const Constant(0))();
 }
 
 /// 用户在音乐来源页单独删掉的自动来源（schema v145）：之后再扫 owner 视频来源时不再把

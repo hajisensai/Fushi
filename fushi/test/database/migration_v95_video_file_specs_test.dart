@@ -27,7 +27,7 @@ void main() {
   /// 建一个真实的 v94 形状库：当前 schema 建满、塞一行存量视频书，
   /// 再把新表整个 DROP 掉、版本写回 94。
   Future<void> seedV94() async {
-    final FushiDatabase fresh = FushiDatabase.atFile(
+    final FushiDatabase fresh = FushiDatabase.forTestingFile(
       dbPath,
       isMainProcess: false,
     );
@@ -73,7 +73,7 @@ void main() {
   test('v94 -> v95：建表、初始为空、存量视频书无损', () async {
     await seedV94();
 
-    final FushiDatabase migrated = FushiDatabase.atFile(
+    final FushiDatabase migrated = FushiDatabase.forTestingFile(
       dbPath,
       isMainProcess: false,
     );
@@ -110,7 +110,7 @@ void main() {
   test('迁移后新表可正常读写，主键是文件路径', () async {
     await seedV94();
 
-    final FushiDatabase migrated = FushiDatabase.atFile(
+    final FushiDatabase migrated = FushiDatabase.forTestingFile(
       dbPath,
       isMainProcess: false,
     );
@@ -151,12 +151,12 @@ void main() {
   test('重复打开幂等：第二次开库不因表已存在而报错', () async {
     await seedV94();
 
-    final FushiDatabase first = FushiDatabase.atFile(
+    final FushiDatabase first = FushiDatabase.forTestingFile(
       dbPath,
       isMainProcess: false,
     );
     await first.close();
-    final FushiDatabase second = FushiDatabase.atFile(
+    final FushiDatabase second = FushiDatabase.forTestingFile(
       dbPath,
       isMainProcess: false,
     );

@@ -437,6 +437,74 @@ const Map<String, BackupTableRule> backupTableRules = <String, BackupTableRule>{
   'remote_audio_bindings': BackupTableRule.deviceLocal(),
   // v153：服务器托管词典的本机目录行，键是本机配对的 hostId（见 _deviceLocalTables）。
   'remote_dictionary_metadata': BackupTableRule.deviceLocal(),
+
+  // ── 第 3 批（v183，fushi_core batch3_tables.dart）──
+  // 段账本：这台设备的迁移 / 宿主文件步骤历史（见 _deviceLocalTables）。
+  'schema_migration_segments': BackupTableRule.deviceLocal(),
+  // D3 受管文件账本（设计 §3.2）：设备本地、不随包，也**不从本机 bak 回灌**——恢复出来
+  // 的库里路径列才是事实来源，由首轮对账按 StoredPath 重建。子表在前。
+  'managed_file_refs': BackupTableRule.alwaysStripped(),
+  'managed_files': BackupTableRule.alwaysStripped(),
+  // E3 来源成员表（§3.3）：外键指着随包恢复的 media_sources，回灌本机旧行会对不上
+  // 来源 id；恢复后由下一轮扫描重建。
+  'source_entries': BackupTableRule.alwaysStripped(),
+  // E5 增强作业（§3.4）：单元身份属于本机书库，恢复后由扫描重新入列。
+  'library_enrichment_jobs': BackupTableRule.alwaysStripped(),
+  // H1 视频进度（§3.6）、I2 有声书位置（§3.8）、F5b TTS 朗读断点：备份「进度」类别。
+  // tts_resume_ 旧键族归「设置」类别只是没登记时的默认策略；它是续读位置，与有声书
+  // 位置同类（集成方代拍，见 #4752 正文「F5b 备份去向」、拍板台
+  // design-b3-f5b-backup-sync）。
+  'video_progress': BackupTableRule.follows(<BackupCategory>{
+    BackupCategory.progress,
+  }),
+  'audiobook_progress': BackupTableRule.follows(<BackupCategory>{
+    BackupCategory.progress,
+  }),
+  'tts_resume_points': BackupTableRule.follows(<BackupCategory>{
+    BackupCategory.progress,
+  }),
+  // I1 有声书身份（§3.7）：与 srt_books 一样恒随包（无主身份行由 I1 在
+  // _retainAudiobooks 里随 audiobooks / srt_books 一起剪）。
+  'audiobook_identities': BackupTableRule.rowLevel(
+    '无类别：随 audiobooks / srt_books（I1 _retainAudiobooks 剪无主行）',
+  ),
+  // I2 有声书逐本播放设置、F5b 视频逐条 / 逐系列播放设置：备份「设置」类别（旧偏好键
+  // 一直随设置类别走）。
+  'audiobook_playback_settings': BackupTableRule.follows(<BackupCategory>{
+    BackupCategory.settings,
+  }),
+  'video_playback_settings': BackupTableRule.follows(<BackupCategory>{
+    BackupCategory.settings,
+  }),
+  'video_collection_playback_settings': BackupTableRule.follows(
+    <BackupCategory>{BackupCategory.settings},
+  ),
+  // F5b 学习时长覆盖窗口：统计页的观看 / 听歌时长来源，跟「统计」类别——它是
+  // video_watch_statistics 等计数的去重依据，两者必须同进同出，否则只恢复其中一边会
+  // 重复计时或漏计（旧键族归「设置」类别是没登记时的默认策略）。
+  'media_play_coverage': BackupTableRule.follows(<BackupCategory>{
+    BackupCategory.statistics,
+  }),
+  // F5b 纯缓存（放送日历、EPUB 跨页配对）：可重算，不随包、不回灌。
+  'airing_calendar_cache': BackupTableRule.alwaysStripped(),
+  'epub_spread_cache': BackupTableRule.alwaysStripped(),
+  // F5b 更新流检查时刻：与它判定的 update_feed_entries 同为设备本地。旧键族随备份恢复
+  // 检查时刻却不恢复条目，换机恢复后到期判据以为刚查过、更新流空到下个周期——两者必须
+  // 同去向。
+  'update_feed_checks': BackupTableRule.deviceLocal(),
+  // F5b 游戏捕获记忆 / 查词浮层方案：键是本机 exe 路径（不跨设备同步），但旧键族一直随
+  // 备份「设置」类别走（profileUnsynced）——同一台机器重装后恢复备份要能找回，不改。
+  'galgame_capture_memories': BackupTableRule.follows(<BackupCategory>{
+    BackupCategory.settings,
+  }),
+  'galgame_lookup_surfaces': BackupTableRule.follows(<BackupCategory>{
+    BackupCategory.settings,
+  }),
+  // M2b LNReader（§3.10）：与 <support>/lnreader/ 目录的去向一致（不进备份，覆盖恢复后
+  // 从本机 bak 回灌）。子表在前。
+  'lnreader_plugin_storage': BackupTableRule.deviceLocal(),
+  'lnreader_plugins': BackupTableRule.deviceLocal(),
+  'lnreader_stores': BackupTableRule.deviceLocal(),
 };
 
 /// 守卫测试用：各段专门剥离逻辑点名的表清单，用来核对与 [backupTableRules]
@@ -458,7 +526,10 @@ Future<void> _stripTablesOfExcludedCategories(
   String dbDirectory,
   Set<BackupCategory> included,
 ) async {
-  final FushiDatabase db = FushiDatabase(dbDirectory);
+  final FushiDatabase db = FushiDatabase(
+    dbDirectory,
+    hostContext: AppDatabaseHostContexts.live,
+  );
   try {
     await db.transaction(() async {
       for (final MapEntry<String, BackupTableRule> e

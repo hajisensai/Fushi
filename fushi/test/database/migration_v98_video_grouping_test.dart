@@ -14,7 +14,7 @@ void main() {
       );
       addTearDown(() => directory.deleteSync(recursive: true));
       final String path = '${directory.path}/test.db';
-      final FushiDatabase original = FushiDatabase.atFile(
+      final FushiDatabase original = FushiDatabase.forTestingFile(
         path,
         isMainProcess: false,
       );
@@ -59,7 +59,7 @@ void main() {
       } finally {
         raw.dispose();
       }
-      final FushiDatabase upgraded = FushiDatabase.atFile(
+      final FushiDatabase upgraded = FushiDatabase.forTestingFile(
         path,
         isMainProcess: false,
       );

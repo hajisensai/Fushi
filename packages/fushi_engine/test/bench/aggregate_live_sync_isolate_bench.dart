@@ -111,8 +111,12 @@ Future<void> main(List<String> args) async {
   final Directory root = await Directory.systemTemp.createTemp('agg_bench_');
   await Directory('${root.path}/c').create();
   await Directory('${root.path}/h').create();
-  final FushiDatabase client = FushiDatabase('${root.path}/c');
-  final FushiDatabase host = FushiDatabase('${root.path}/h');
+  final FushiDatabase client = FushiDatabase.forTestingDirectory(
+    '${root.path}/c',
+  );
+  final FushiDatabase host = FushiDatabase.forTestingDirectory(
+    '${root.path}/h',
+  );
   final Stopwatch sw = Stopwatch()..start();
   await client.transaction(
     () => AggregateSyncService(

@@ -45,7 +45,7 @@ void main() {
 
   Future<String> createDbAt(Directory directory) async {
     final String path = '${directory.path}/test.db';
-    final FushiDatabase original = FushiDatabase.atFile(
+    final FushiDatabase original = FushiDatabase.forTestingFile(
       path,
       isMainProcess: false,
     );
@@ -98,7 +98,7 @@ void main() {
       final String path = await createDbAt(directory);
       downgradeToV116(path);
 
-      final FushiDatabase migrated = FushiDatabase.atFile(
+      final FushiDatabase migrated = FushiDatabase.forTestingFile(
         path,
         isMainProcess: false,
       );
@@ -199,7 +199,7 @@ void main() {
       probe.execute('PRAGMA user_version = 116');
       probe.dispose();
 
-      final FushiDatabase reopened = FushiDatabase.atFile(
+      final FushiDatabase reopened = FushiDatabase.forTestingFile(
         path,
         isMainProcess: false,
       );
@@ -252,7 +252,10 @@ void main() {
       addTearDown(() => directory.deleteSync(recursive: true));
       final String path = await createDbAt(directory);
 
-      final FushiDatabase db = FushiDatabase.atFile(path, isMainProcess: false);
+      final FushiDatabase db = FushiDatabase.forTestingFile(
+        path,
+        isMainProcess: false,
+      );
       addTearDown(db.close);
       // 新插入的 profile 行（各处插入点不写 uid）。
       await db.customStatement(

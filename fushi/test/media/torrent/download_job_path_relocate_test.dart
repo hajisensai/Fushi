@@ -13,7 +13,7 @@ import 'dart:io';
 import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:fushi/src/media/torrent/download_relocate_service.dart';
+import 'package:fushi_engine/media/torrent/download_relocate_service.dart';
 import 'package:fushi/src/storage/app_paths.dart';
 import 'package:fushi/src/storage/data_root_migrator.dart';
 import 'package:fushi_core/fushi_core.dart';
@@ -294,7 +294,9 @@ void main() {
     }) async {
       const String remote = '/srv/qbittorrent/downloads';
       final String external = p.join(tmp.path, 'external', 'downloads');
-      final FushiDatabase seed = FushiDatabase(oldSupport.path);
+      final FushiDatabase seed = FushiDatabase.forTestingDirectory(
+        oldSupport.path,
+      );
       try {
         await _seedJobFile(
           seed,
@@ -331,7 +333,9 @@ void main() {
           documentsScopeEntries: AppPaths.fushiOwnedDocumentsEntries,
         );
       }
-      final FushiDatabase post = FushiDatabase(oldSupport.path);
+      final FushiDatabase post = FushiDatabase.forTestingDirectory(
+        oldSupport.path,
+      );
       try {
         return <String, String?>{
           for (final String id in <String>[
@@ -393,7 +397,9 @@ void main() {
       final String outside = p.join(tmp.path, 'external', 'Show', 'ep02.mkv');
       final String outsideSub = p.setExtension(outside, '.ja.srt');
 
-      final FushiDatabase seed = FushiDatabase(oldSupport.path);
+      final FushiDatabase seed = FushiDatabase.forTestingDirectory(
+        oldSupport.path,
+      );
       try {
         await _seedJobWithSubtitle(seed, 'job-in', inside, insideSub);
         await _seedJobWithSubtitle(seed, 'job-out', outside, outsideSub);
@@ -410,7 +416,9 @@ void main() {
         documentsScopeEntries: AppPaths.fushiOwnedDocumentsEntries,
       );
 
-      final FushiDatabase post = FushiDatabase(oldSupport.path);
+      final FushiDatabase post = FushiDatabase.forTestingDirectory(
+        oldSupport.path,
+      );
       try {
         final String rebased = p.join(
           newDocs,

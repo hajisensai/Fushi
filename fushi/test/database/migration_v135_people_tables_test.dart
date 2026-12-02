@@ -23,7 +23,10 @@ void main() {
     final Directory dir = Directory.systemTemp.createTempSync('people_v135');
     addTearDown(() => dir.deleteSync(recursive: true));
     final String path = '${dir.path}/test.db';
-    final FushiDatabase db = FushiDatabase.atFile(path, isMainProcess: false);
+    final FushiDatabase db = FushiDatabase.forTestingFile(
+      path,
+      isMainProcess: false,
+    );
     await db.getAllTags();
     await db.close();
 
@@ -34,7 +37,7 @@ void main() {
     raw.execute('PRAGMA user_version = 134');
     raw.dispose();
 
-    final FushiDatabase migrated = FushiDatabase.atFile(
+    final FushiDatabase migrated = FushiDatabase.forTestingFile(
       path,
       isMainProcess: false,
     );
@@ -65,7 +68,7 @@ void main() {
     raw.execute('PRAGMA user_version = 134');
     raw.dispose();
 
-    final FushiDatabase reopened = FushiDatabase.atFile(
+    final FushiDatabase reopened = FushiDatabase.forTestingFile(
       path,
       isMainProcess: false,
     );
@@ -76,7 +79,7 @@ void main() {
   test('桥与对应点的读写语义', () async {
     final Directory dir = Directory.systemTemp.createTempSync('people_rw');
     addTearDown(() => dir.deleteSync(recursive: true));
-    final FushiDatabase db = FushiDatabase.atFile(
+    final FushiDatabase db = FushiDatabase.forTestingFile(
       '${dir.path}/t.db',
       isMainProcess: false,
     );

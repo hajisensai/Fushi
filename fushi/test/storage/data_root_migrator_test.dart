@@ -64,7 +64,7 @@ void main() {
       ..createSync(recursive: true)
       ..writeAsBytesSync(<int>[10, 11, 12]);
 
-    final FushiDatabase db = FushiDatabase(oldSupportPath);
+    final FushiDatabase db = FushiDatabase.forTestingDirectory(oldSupportPath);
     try {
       await db.insertEpubBook(
         EpubBooksCompanion.insert(
@@ -204,7 +204,9 @@ void main() {
         expect(wroteDataRoot, equals(newDataRoot));
 
         // DB 内绝对路径已 rebase 到新根。
-        final FushiDatabase db = FushiDatabase(newSupport.path);
+        final FushiDatabase db = FushiDatabase.forTestingDirectory(
+          newSupport.path,
+        );
         try {
           final EpubBookRow b = (await db.getAllEpubBooks()).single;
           expect(b.epubPath, startsWith(newDocs.path));
@@ -332,7 +334,9 @@ void main() {
       );
       expect(File(p.join(oldSupportPath, 'fushi.db')).existsSync(), isTrue);
 
-      final FushiDatabase db = FushiDatabase(oldSupportPath);
+      final FushiDatabase db = FushiDatabase.forTestingDirectory(
+        oldSupportPath,
+      );
       try {
         final EpubBookRow b = (await db.getAllEpubBooks()).single;
         expect(b.epubPath, startsWith(oldDocsPath));
@@ -506,7 +510,9 @@ void main() {
         );
 
         // DB 内绝对路径仍正确 rebase 到新根（选择性搬移不破坏 rebase）。
-        final FushiDatabase db = FushiDatabase(newSupport.path);
+        final FushiDatabase db = FushiDatabase.forTestingDirectory(
+          newSupport.path,
+        );
         try {
           final EpubBookRow b = (await db.getAllEpubBooks()).single;
           expect(b.epubPath, startsWith(newDocs.path));
@@ -749,7 +755,9 @@ void main() {
       expect(Link(p.join(newDocs.path, 'My Music')).existsSync(), isFalse);
       // pref 已写、DB 绝对路径已 rebase 到新根。
       expect(wrote, equals(newDataRoot));
-      final FushiDatabase db = FushiDatabase(newSupport.path);
+      final FushiDatabase db = FushiDatabase.forTestingDirectory(
+        newSupport.path,
+      );
       try {
         final EpubBookRow b = (await db.getAllEpubBooks()).single;
         expect(b.epubPath, startsWith(newDocs.path));
@@ -815,7 +823,9 @@ void main() {
       expect(userDoc.readAsStringSync(), equals('user data, do not touch'));
       // pref 已写，DB 路径 rebase 到新根。
       expect(wrote, equals(newDataRoot));
-      final FushiDatabase db = FushiDatabase(newSupport.path);
+      final FushiDatabase db = FushiDatabase.forTestingDirectory(
+        newSupport.path,
+      );
       try {
         final EpubBookRow b = (await db.getAllEpubBooks()).single;
         expect(b.epubPath, startsWith(newDocs.path));
@@ -1202,7 +1212,9 @@ void main() {
       expect(Directory(p.join(newDataRoot, 'documents')).existsSync(), isFalse);
       expect(Directory(p.join(newDataRoot, 'support')).existsSync(), isFalse);
       // 旧根 DB 从未被改写（原始 DB 仍指向旧路径）——数据可直接继续使用。
-      final FushiDatabase db = FushiDatabase(oldSupportPath);
+      final FushiDatabase db = FushiDatabase.forTestingDirectory(
+        oldSupportPath,
+      );
       try {
         final EpubBookRow b = (await db.getAllEpubBooks()).single;
         expect(b.epubPath, startsWith(oldDocsPath));
@@ -1302,7 +1314,9 @@ void main() {
         expect(oldSupport.existsSync(), isFalse);
         expect(wrote, equals(newDataRoot));
         // DB 内绝对路径已 rebase 到新根。
-        final FushiDatabase db = FushiDatabase(newSupport.path);
+        final FushiDatabase db = FushiDatabase.forTestingDirectory(
+          newSupport.path,
+        );
         try {
           final EpubBookRow b = (await db.getAllEpubBooks()).single;
           expect(b.epubPath, startsWith(newDocs.path));

@@ -2,58 +2,11 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_cli/fushi_cli.dart';
 
 import 'package:fushi/src/leaderboard/leaderboard_service.dart';
-import 'package:fushi/src/media/torrent/anime_download_plan.dart';
-import 'package:fushi/src/media/torrent/anime_download_service.dart';
-import 'package:fushi/src/ops/ctl_anime_download_routes.dart';
 import 'package:fushi/src/ops/ctl_leaderboard_routes.dart';
 
 Matcher _status(int status) => throwsA(
   isA<CtlFailure>().having((CtlFailure f) => f.status, 'status', status),
 );
-
-AnimeDownloadPlan _plan(String id, {String status = 'downloading'}) =>
-    AnimeDownloadPlan(
-      id: id,
-      createdAtMs: 0,
-      seriesTitle: 'Series $id',
-      torrentTitle: 'Torrent $id',
-      magnet: 'magnet:?xt=urn:btih:$id',
-      qbCategory: 'anime',
-      status: status,
-    );
-
-class _FakeStore implements AnimeDownloadPlanStore {
-  _FakeStore(this.plans);
-
-  final List<AnimeDownloadPlan> plans;
-
-  @override
-  Future<List<AnimeDownloadPlan>> loadAll() async => plans;
-
-  @override
-  dynamic noSuchMethod(Invocation invocation) =>
-      throw UnsupportedError('${invocation.memberName}');
-}
-
-class _FakeAnime implements AnimeDownloadService {
-  _FakeAnime(this.store);
-
-  @override
-  final AnimeDownloadPlanStore store;
-  final List<String> importedNow = <String>[];
-  bool ready = true;
-
-  @override
-  Future<bool> importNow(String planId) async {
-    if (!ready) return false;
-    importedNow.add(planId);
-    return true;
-  }
-
-  @override
-  dynamic noSuchMethod(Invocation invocation) =>
-      throw UnsupportedError('${invocation.memberName}');
-}
 
 class _FakeLeaderboard implements LeaderboardService {
   final List<(String, bool)> imported = <(String, bool)>[];
@@ -109,55 +62,6 @@ Future<Object?> _call(
 }
 
 void main() {
-  group('动画下载计划', () {
-    late _FakeAnime anime;
-    late List<CtlRoute> routes;
-    late bool available;
-
-    setUp(() {
-      available = true;
-      anime = _FakeAnime(
-        _FakeStore(<AnimeDownloadPlan>[
-          _plan('a'),
-          _plan('b', status: AnimeDownloadPlan.statusImported),
-        ]),
-      );
-      routes = <CtlRoute>[
-        for (final FushiOp op in buildAnimeDownloadOpsFor(
-          () => available ? anime : null,
-        ))
-          op.route,
-      ];
-    });
-
-    test('列出计划；边下边播只认下载中的计划', () async {
-      final Map<Object?, Object?> listed =
-          await _call(routes, 'GET', AnimeDownloadOps.root)
-              as Map<Object?, Object?>;
-      expect(listed['plans'], hasLength(2));
-      await _call(routes, 'POST', '${AnimeDownloadOps.root}/a/import-now');
-      expect(anime.importedNow, <String>['a']);
-      expect(
-        () => _call(routes, 'POST', '${AnimeDownloadOps.root}/b/import-now'),
-        _status(409),
-      );
-      expect(
-        () => _call(routes, 'POST', '${AnimeDownloadOps.root}/x/import-now'),
-        _status(404),
-      );
-    });
-
-    test('元数据没就绪 409；服务不可用 501', () async {
-      anime.ready = false;
-      expect(
-        () => _call(routes, 'POST', '${AnimeDownloadOps.root}/a/import-now'),
-        _status(409),
-      );
-      available = false;
-      expect(() => _call(routes, 'GET', AnimeDownloadOps.root), _status(501));
-    });
-  });
-
   group('排行榜恢复码', () {
     late _FakeLeaderboard service;
     late List<CtlRoute> routes;

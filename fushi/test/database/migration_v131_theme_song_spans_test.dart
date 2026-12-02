@@ -36,7 +36,10 @@ void main() {
     );
     addTearDown(() => directory.deleteSync(recursive: true));
     final String path = '${directory.path}/test.db';
-    final FushiDatabase db = FushiDatabase.atFile(path, isMainProcess: false);
+    final FushiDatabase db = FushiDatabase.forTestingFile(
+      path,
+      isMainProcess: false,
+    );
     await db.getAllTags(); // 触发建库
     await db.close();
 
@@ -45,7 +48,7 @@ void main() {
     raw.execute('PRAGMA user_version = 130');
     raw.dispose();
 
-    final FushiDatabase migrated = FushiDatabase.atFile(
+    final FushiDatabase migrated = FushiDatabase.forTestingFile(
       path,
       isMainProcess: false,
     );
@@ -68,7 +71,7 @@ void main() {
     probe.execute('PRAGMA user_version = 130');
     probe.dispose();
 
-    final FushiDatabase reopened = FushiDatabase.atFile(
+    final FushiDatabase reopened = FushiDatabase.forTestingFile(
       path,
       isMainProcess: false,
     );
@@ -84,7 +87,7 @@ void main() {
       'theme_song_check',
     );
     addTearDown(() => directory.deleteSync(recursive: true));
-    final FushiDatabase db = FushiDatabase.atFile(
+    final FushiDatabase db = FushiDatabase.forTestingFile(
       '${directory.path}/t.db',
       isMainProcess: false,
     );

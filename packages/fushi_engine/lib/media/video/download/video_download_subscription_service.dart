@@ -474,7 +474,7 @@ class VideoDownloadSubscriptionService {
     VideoDownloadSubscriptionRow subscription,
   ) async {
     _ensureLeaseHeld();
-    _validateSubscription(subscription);
+    _validateSubscriptionBinding(subscription);
     final List<VideoDownloadSubscriptionItemRow> existingItems = await database
         .getVideoDownloadSubscriptionItems(subscription.subscriptionId);
     // 一次性订阅「已经下过了」的判据只能看**整包那一条**（`batch` / 电影的
@@ -527,10 +527,9 @@ class VideoDownloadSubscriptionService {
               resourceRegistry.resolveProvider(persisted, category: category),
               provider,
             ));
-    final _SubscriptionFilter filter = _SubscriptionFilter.parse(
-      subscription.filterJson,
-      providerBase: providerBase,
-    );
+    // 版本规则在来源解析之后才校验：没有可用 BT 站是「等用户加站点」的状态，优先于
+    // 规则问题报出（固定间隔重查，不指数退避）。
+    final _SubscriptionFilter filter = _parseSubscriptionFilter(subscription);
     final VideoMediaReference media = _mediaReference(subscription);
     final List<VideoResourceCandidate> providerCandidates =
         await _searchSubscriptionCandidates(
@@ -974,33 +973,6 @@ class VideoDownloadSubscriptionService {
     lease.ensureHeld();
   }
 
-  void _validateSubscription(VideoDownloadSubscriptionRow subscription) {
-    if (subscription.mode != 'oneShot' && subscription.mode != 'ongoing') {
-      throw const VideoDownloadSubscriptionConfigurationError(
-        VideoDownloadSubscriptionConfigIssue.invalidMode,
-      );
-    }
-    if (subscription.targetSourceId == null) {
-      throw const VideoDownloadSubscriptionConfigurationError(
-        VideoDownloadSubscriptionConfigIssue.targetSourceUnavailable,
-      );
-    }
-    if (subscription.backendProfileId?.trim().isEmpty != false ||
-        subscription.category?.trim().isEmpty != false) {
-      throw const VideoDownloadSubscriptionConfigurationError(
-        VideoDownloadSubscriptionConfigIssue.backendBindingIncomplete,
-      );
-    }
-    if (subscription.organizationPolicy != 'library') {
-      throw const VideoDownloadSubscriptionConfigurationError(
-        VideoDownloadSubscriptionConfigIssue.legacyOrganization,
-      );
-    }
-    _mediaKind(subscription.mediaKind);
-    _discoveryCategory(subscription);
-    _subtitlePolicy(subscription.subtitlePolicy);
-  }
-
   /// 一次成功检查之后隔多久再查。
   ///
   /// 连载订阅按自己的历史发布时刻学出每周更新点，热窗加密、冷窗拉长；样本不足
@@ -1060,6 +1032,61 @@ class VideoDownloadSubscriptionService {
     return Duration(milliseconds: milliseconds);
   }
 }
+
+/// 订阅行在配置层面能不能被 [VideoDownloadSubscriptionService] 检查：null = 能跑，
+/// 否则是检查时会落进 `lastError` 的那个分类（[VideoDownloadSubscriptionConfigIssue.message]）。
+///
+/// 与每次检查用的是同一套校验（[_validateSubscriptionBinding] + [_parseSubscriptionFilter]），
+/// 写订阅行的一方（例如旧版订阅的最后一次导入）用它判「导进来能不能跑」，不另写一套规则。
+/// 来源站是否可用（BT 站缺失、索引器没配）是运行期状态，不在此列。
+VideoDownloadSubscriptionConfigIssue? videoDownloadSubscriptionConfigIssue(
+  VideoDownloadSubscriptionRow subscription,
+) {
+  try {
+    _validateSubscriptionBinding(subscription);
+    _parseSubscriptionFilter(subscription);
+    return null;
+  } on VideoDownloadSubscriptionConfigurationError catch (error) {
+    return error.issue;
+  }
+}
+
+/// 订阅的配置校验（模式、落地来源、后端绑定、整理策略、媒体种类、字幕策略）；不通过抛
+/// [VideoDownloadSubscriptionConfigurationError]。版本规则见 [_parseSubscriptionFilter]。
+void _validateSubscriptionBinding(VideoDownloadSubscriptionRow subscription) {
+  if (subscription.mode != 'oneShot' && subscription.mode != 'ongoing') {
+    throw const VideoDownloadSubscriptionConfigurationError(
+      VideoDownloadSubscriptionConfigIssue.invalidMode,
+    );
+  }
+  if (subscription.targetSourceId == null) {
+    throw const VideoDownloadSubscriptionConfigurationError(
+      VideoDownloadSubscriptionConfigIssue.targetSourceUnavailable,
+    );
+  }
+  if (subscription.backendProfileId?.trim().isEmpty != false ||
+      subscription.category?.trim().isEmpty != false) {
+    throw const VideoDownloadSubscriptionConfigurationError(
+      VideoDownloadSubscriptionConfigIssue.backendBindingIncomplete,
+    );
+  }
+  if (subscription.organizationPolicy != 'library') {
+    throw const VideoDownloadSubscriptionConfigurationError(
+      VideoDownloadSubscriptionConfigIssue.legacyOrganization,
+    );
+  }
+  _mediaKind(subscription.mediaKind);
+  _discoveryCategory(subscription);
+  _subtitlePolicy(subscription.subtitlePolicy);
+}
+
+/// 订阅的版本规则；不完整 / 写坏抛 [VideoDownloadSubscriptionConfigurationError]。
+_SubscriptionFilter _parseSubscriptionFilter(
+  VideoDownloadSubscriptionRow subscription,
+) => _SubscriptionFilter.parse(
+  subscription.filterJson,
+  providerBase: _providerBase(subscription.resourceProvider),
+);
 
 class _SubscriptionCheckOutcome {
   const _SubscriptionCheckOutcome({

@@ -34,10 +34,9 @@ import '../helpers/source_guard.dart';
 
 /// 替某一代跑的启动 / 重建流程（签名到参数表左括号为止）。
 const List<String> _startupFlows = <String>[
-  'Future<void> startAnimeDownloadService()',
+  'Future<void> startDownloadCenter()',
   'Future<void> _launchVideoDownloadPipeline(',
-  'Future<void> _importLegacyVideoDownloads(',
-  'Future<Set<String>> _refreshAnimeDownloadPlanIds(',
+  'Future<Set<String>> _refreshEmbeddedTorrentKeepIds(',
   'Future<void> _restoreEmbeddedTorrentSession(',
   'Future<void> _startVideoDownloadPipelineRuntime(',
   'VideoDownloadPipelineRuntime _buildVideoDownloadPipelineRuntime(',
@@ -52,19 +51,19 @@ const Map<String, String> _resourceCallbacks = <String, String>{
       'VideoDownloadJobRowjob,SessionCallbackcallback,)async{',
   'Future<void> _saveEmbeddedTorrentResume(':
       'Future<void>_saveEmbeddedTorrentResume(SessionCallbackcallback)async{',
-  'Future<Set<String>> _refreshAnimeDownloadPlanIdsInCallback(':
-      'Future<Set<String>>_refreshAnimeDownloadPlanIdsInCallback('
-      'AnimeDownloadPlanStorestore,SessionCallbackcallback,)async{',
+  'Future<Set<String>> _refreshEmbeddedTorrentKeepIdsInCallback(':
+      'Future<Set<String>>_refreshEmbeddedTorrentKeepIdsInCallback('
+      'SessionCallbackcallback,)async{',
 };
 
 /// 两类调用方共用的只读一层：连接由调用方按自己握的那一代给。
 const List<String> _sharedReads = <String>[
-  'Future<Set<String>> _loadAnimeDownloadKeepIds(',
+  'Future<Set<String>> _loadEmbeddedTorrentKeepIds(',
 ];
 
 /// 流程开头「取这一代」的那两行：只有流程的入口可以读当前的一代与它的偏好仓库。
 const Map<String, List<String>> _entryCaptures = <String, List<String>>{
-  'Future<void> startAnimeDownloadService()': <String>[
+  'Future<void> startDownloadCenter()': <String>[
     'final DatabaseSession session = _requireSession();',
     'final PreferencesRepository prefs = prefsRepo;',
   ],
@@ -230,21 +229,24 @@ void main() {
     // 两类各自的提交层都读同一个只读层，连接各给各的。
     expect(
       compactCode(
-        methodBody(source, 'Future<Set<String>> _refreshAnimeDownloadPlanIds('),
+        methodBody(
+          source,
+          'Future<Set<String>> _refreshEmbeddedTorrentKeepIds(',
+        ),
       ),
       contains(
         'awaitsession.whileOpen('
-        '_loadAnimeDownloadKeepIds(store,session.database),);',
+        '_loadEmbeddedTorrentKeepIds(session.database),);',
       ),
     );
     expect(
       compactCode(
         methodBody(
           source,
-          'Future<Set<String>> _refreshAnimeDownloadPlanIdsInCallback(',
+          'Future<Set<String>> _refreshEmbeddedTorrentKeepIdsInCallback(',
         ),
       ),
-      contains('await_loadAnimeDownloadKeepIds(store,callback.database,);'),
+      contains('await_loadEmbeddedTorrentKeepIds(callback.database,);'),
     );
   });
 
@@ -259,7 +261,7 @@ void main() {
       contains(
         "session.postResourceCallback('torrent.leaseKeepIds',"
         '(SessionCallbackcallback)=>'
-        '_refreshAnimeDownloadPlanIdsInCallback(store,callback),);',
+        '_refreshEmbeddedTorrentKeepIdsInCallback(callback),);',
       ),
       reason: '租约变更引发的刷新是开着的那一代名下的回调：由它的关闭排空，错误有出口',
     );
@@ -269,14 +271,12 @@ void main() {
       reason: '裸 unawaited 的刷新在关库途中会变成没人接的异步错误',
     );
     expect(
-      compactCode(
-        methodBody(source, 'Future<void> startAnimeDownloadService()'),
-      ),
+      compactCode(methodBody(source, 'Future<void> startDownloadCenter()')),
       contains(
         "session.postResourceCallback('torrent.resumeTick',"
         '_saveEmbeddedTorrentResume,);',
       ),
-      reason: '周期 resume 保存是番剧下载服务（这一代的资源）发出的回调',
+      reason: '周期 resume 保存是这一代登记的维护节拍发出的回调',
     );
     expect(
       compactCode(
@@ -431,11 +431,14 @@ void main() {
     for (final String line in <String>[
       'await save(keepIds, force: true);',
       'final Set<String> ids = await _load(store, callback.database);',
-      'if (!callback.sessionClosed) _animeDownloadPlanIds = ids;',
+      'if (!callback.sessionClosed) _embeddedTorrentKeepIds = ids;',
     ]) {
       expect(_flowOnlyInCallback.hasMatch(line), isFalse, reason: line);
     }
-    expect(_privateFieldWrite.hasMatch('_animeDownloadPlanIds = ids;'), isTrue);
+    expect(
+      _privateFieldWrite.hasMatch('_embeddedTorrentKeepIds = ids;'),
+      isTrue,
+    );
     expect(_privateFieldWrite.hasMatch('_cache ??= ids;'), isTrue);
     expect(
       _privateFieldWrite.hasMatch(

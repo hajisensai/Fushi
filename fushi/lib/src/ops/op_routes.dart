@@ -21,8 +21,8 @@ import 'package:fushi/src/ops/ctl_tts_routes.dart';
 import 'package:fushi/src/ops/ctl_music_routes.dart';
 import 'package:fushi/src/ops/ctl_music_import_routes.dart';
 import 'package:fushi/src/ops/ctl_data_routes.dart';
+import 'package:fushi/src/ops/ctl_download_job_routes.dart';
 import 'package:fushi/src/ops/ctl_feedback_routes.dart';
-import 'package:fushi/src/ops/ctl_anime_download_routes.dart';
 import 'package:fushi/src/ops/ctl_leaderboard_routes.dart';
 import 'package:fushi/src/ops/ctl_dictionary_routes.dart';
 import 'package:fushi/src/ops/ctl_game_routes.dart';
@@ -99,6 +99,7 @@ List<CtlRoute> buildDomainOpRoutes(OpContext context) {
     ...buildSettingsCtlRoutes(context),
     ...buildPageBackdropCtlRoutes(context),
     ...buildDataCtlRoutes(context),
+    ..._routesOf(buildDownloadJobOps(kit)),
     ...buildOnlineCtlRoutes(context),
     ...buildVideoCtlRoutes(context),
     ...buildGameCtlRoutes(context),
@@ -116,7 +117,6 @@ List<CtlRoute> buildDomainOpRoutes(OpContext context) {
     ..._routesOf(buildWebSearchOps(kit)),
     ...buildFeedbackCtlRoutes(context),
     ..._routesOf(buildLeaderboardOps(kit)),
-    ..._routesOf(buildAnimeDownloadOps(kit)),
     ...buildAiAgentCtlRoutes(context),
   ];
   kit.attach(routes);
