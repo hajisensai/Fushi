@@ -90,7 +90,7 @@ jobs:
   # 判据 = 各平台 job **实际读到的输入**（下面五组正则），不是「凡 fushi/** 都算」：
   #   * app_common：三个 app 平台共用——依赖锁 / 根 pubspec 的 overrides、ci/ 补丁与
   #     appSmoke 脚本、编进每个 app 的原生库（fushidicts / fushi_p2p / fushi_fsrs / fushi_compute /
-  #     fushi_web_core / fushi_rwkv，各 verify_abi.sh 还读 packages/fushi_p2p / packages/fushi_srs /
+  #     fushi_web_core / fushi_rwkv，各 verify_abi.sh 经 tool/native_crates.py abi-expected 还读 packages/fushi_p2p / packages/fushi_srs /
   #     packages/fushi_compute / packages/fushi_web_core / packages/fushi_rwkv 的 Dart 绑定）、本文件、三个平台 job 都
   #     uses 的本地 action（含生成不入库 strings.g.dart 的 gen-i18n 与它调的 fushi/tool/gen_i18n.dart），以及
   #     vendored 插件的 pubspec.yaml（原生依赖声明在那里）。原生库登记表 native/crates.json 与它的
@@ -1626,10 +1626,22 @@ jobs:
         run: |
           set -euo pipefail
           bash native/fushi_ios_umbrella/build_ios_staticlib.sh device
+      # Flutter 把 Xcode 的编译 / 链接失败折叠成一段「需要选 Development Team」的提示
+      # （--no-codesign 下照样如此），真正的 `error:` 行只在 -v 输出里，CI 日志里看不到
+      # 失败原因。全量 verbose 日志落盘，失败时只摘出错误行与结尾，原因直接出现在这一步。
       - name: Build iOS (debug, no codesign)
         working-directory: fushi
-        run: >-
-          flutter build ios --debug --no-codesign
+        shell: bash
+        run: |
+          log="$RUNNER_TEMP/flutter-build-ios.log"
+          if ! flutter build ios --debug --no-codesign -v > "$log" 2>&1; then
+            grep -nE '(^|[^A-Za-z])error:|\*\* BUILD FAILED \*\*|The following build commands failed|Command [A-Za-z]+ failed' "$log" | head -n 300 || true
+            echo "::group::log tail"
+            tail -n 200 "$log"
+            echo "::endgroup::"
+            exit 1
+          fi
+          tail -n 20 "$log"
       # 静态库 + -force_load 的失败形态是「链接成功、符号被 dead-strip / strip 掉」，
       # DynamicLibrary.process().lookup 在用户手里才抛。直接查 Runner 主二进制的导出表。
       # Xcode 的 debug 构建会把 app 代码放进 Runner.debug.dylib（ENABLE_DEBUG_DYLIB），有就查它。

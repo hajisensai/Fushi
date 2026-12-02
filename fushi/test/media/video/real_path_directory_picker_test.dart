@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_core/fushi_core.dart' show SourceLibraryKind;
 import '../../helpers/scan_scale.dart';
+import '../../helpers/source_guard.dart' show compactCode;
 
 /// TODO-949 守卫：安卓「导入视频文件夹/选单个视频」改走**系统原生 SAF 选择器**
 /// （`pickRealDirectory` / `pickRealFile`），原生把 content URI 解析回真实绝对
@@ -110,6 +111,13 @@ void main() {
           reason: '${kind.dbValue} 网络 transport 必须收窄到可原地流播的 SFTP/WebDAV/AList',
         );
       }
+      expect(
+        compactCode(src),
+        contains(
+          'List<String>get_networkTransports=>widget.kind.networkTransports;',
+        ),
+        reason: '来源页的网络传输集必须从种类登记派生',
+      );
     });
 
     test('android branch uses native SAF channel, no custom browser', () {

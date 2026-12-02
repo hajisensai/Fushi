@@ -11,6 +11,7 @@ import 'package:fushi/src/shortcuts/input_binding.dart';
 import 'package:fushi/src/shortcuts/shortcut_action.dart';
 import 'package:fushi/src/shortcuts/shortcut_defaults.dart';
 import 'package:fushi/src/shortcuts/shortcut_registry.dart';
+import 'package:fushi/src/shortcuts/shortcut_surface.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 
 import '../../helpers/source_guard.dart';
@@ -156,15 +157,19 @@ void main() {
         ],
       ),
     );
-    final ShortcutAction? primary = registry.resolveKeyboard(
-      LogicalKeyboardKey.keyC,
-      modifiers: const <ModifierKey>{ModifierKey.ctrl},
-      scope: ShortcutScope.video,
+    final ShortcutAction? primary = registry.resolve(
+      ShortcutSurface.video,
+      KeyboardShortcutInput(
+        LogicalKeyboardKey.keyC,
+        modifiers: const <ModifierKey>{ModifierKey.ctrl},
+      ),
     );
-    final ShortcutAction? secondary = registry.resolveKeyboard(
-      LogicalKeyboardKey.keyC,
-      modifiers: const <ModifierKey>{ModifierKey.ctrl, ModifierKey.shift},
-      scope: ShortcutScope.video,
+    final ShortcutAction? secondary = registry.resolve(
+      ShortcutSurface.video,
+      KeyboardShortcutInput(
+        LogicalKeyboardKey.keyC,
+        modifiers: const <ModifierKey>{ModifierKey.ctrl, ModifierKey.shift},
+      ),
     );
     expect(primary, ShortcutAction.videoCopyCurrentSubtitle);
     expect(secondary, ShortcutAction.videoCopyCurrentSecondarySubtitle);

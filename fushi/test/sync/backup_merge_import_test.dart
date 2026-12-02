@@ -880,7 +880,6 @@ void main() {
       mediaType: 'book',
       title: 'A',
       mediaKey: 'A',
-      dateKey: '2026-01-01',
       timestampMs: 1111,
       durationMs: 60000,
       charsDelta: 100,
@@ -890,7 +889,6 @@ void main() {
       eventType: 'watch',
       mediaType: 'video',
       title: 'V',
-      dateKey: '2026-01-02',
       timestampMs: 2222,
       durationMs: 30000,
       charsDelta: 50,
@@ -904,7 +902,6 @@ void main() {
       eventType: 'watch',
       mediaType: 'video',
       title: 'V',
-      dateKey: '2026-01-02',
       timestampMs: 2222,
       durationMs: 30000,
       charsDelta: 50,
@@ -914,7 +911,6 @@ void main() {
       eventType: 'read',
       mediaType: 'book',
       title: 'B',
-      dateKey: '2026-01-03',
       timestampMs: 3333,
       durationMs: 90000,
       charsDelta: 200,
@@ -924,7 +920,6 @@ void main() {
       eventType: 'added',
       mediaType: 'video',
       title: 'V',
-      dateKey: '2026-01-02',
       timestampMs: 2222,
     );
     final zipDir = await _tempDir('mg_zip_');
@@ -982,13 +977,10 @@ void main() {
       ),
     );
     await cur.insertGalgameSession(
-      GalgameSessionsCompanion.insert(
-        gameId: '222000000',
-        startMs: 1000,
-        endMs: 61000,
-        durationSeconds: 60,
-        dateKey: '2026-01-01',
-      ),
+      gameId: '222000000',
+      startMs: 1000,
+      endMs: 61000,
+      durationSeconds: 60,
     );
     await cur.close();
 
@@ -1005,13 +997,10 @@ void main() {
       ),
     );
     await src.insertGalgameSession(
-      GalgameSessionsCompanion.insert(
-        gameId: '111000000',
-        startMs: 5000,
-        endMs: 125000,
-        durationSeconds: 120,
-        dateKey: '2026-02-02',
-      ),
+      gameId: '111000000',
+      startMs: 5000,
+      endMs: 125000,
+      durationSeconds: 120,
     );
     final zipDir = await _tempDir('mg_zip_');
     addTearDown(() => cleanupTempDir(zipDir));

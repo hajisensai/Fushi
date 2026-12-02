@@ -1,9 +1,11 @@
 import 'dart:io';
 
-import 'package:test/test.dart';
+import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 
 import 'package:fushi/src/media/video/subtitle/video_subtitle_folder_memory.dart';
+
+import '../../helpers/source_guard.dart' show maskComments, methodBody;
 
 /// 反馈 0PZAhFd1RO：按系列记住字幕文件夹，之后各集按集号自动匹配。
 void main() {
@@ -91,20 +93,16 @@ void main() {
       final String page = read(
         'lib/src/pages/implementations/video_fushi_page.dart',
       );
-      final int load = page.indexOf(
-        'Future<void> _loadSingle(VideoBookRow row)',
+      // 窗口按花括号配对取 _loadSingle 本体（H2 起签名多了起播那一程参数）。
+      final String body = maskComments(
+        methodBody(page, 'Future<void> _loadSingle('),
       );
-      expect(load, greaterThanOrEqualTo(0));
-      final int sidecar = page.indexOf('await _detectSidecar(', load);
-      final int folder = page.indexOf(
-        'await _detectSubtitleFolderMatch(',
-        load,
-      );
-      final int embeddedFallback = page.indexOf(
+      final int sidecar = body.indexOf('await _detectSidecar(');
+      final int folder = body.indexOf('await _detectSubtitleFolderMatch(');
+      final int embeddedFallback = body.indexOf(
         'SubtitleTrackRef.parse(externalSub) is! SubtitleTrackEmbedded',
-        load,
       );
-      expect(sidecar, greaterThan(load));
+      expect(sidecar, isNonNegative);
       expect(folder, greaterThan(sidecar));
       expect(embeddedFallback, greaterThan(folder));
     });

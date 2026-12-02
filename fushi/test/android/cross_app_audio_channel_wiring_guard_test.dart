@@ -38,7 +38,10 @@ void main() {
   }
 
   test('provider RPC 方法按判定投到后台执行器（BUG-4791）', () {
-    final String body = methodBody(channel, 'static void registerWith(');
+    final String body = methodBody(
+      channel,
+      'static MethodChannel.MethodCallHandler handler(',
+    );
     expect(body, contains('CrossAppAudioPolicy.callsProviderOffMain(method)'));
     expect(body, contains('PROVIDER_IO.execute('));
     expect(body, contains('runProviderCall(app, method, backMs)'));

@@ -18,7 +18,7 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:fushi/src/lookup/overlay_window_channel.dart';
-import 'package:fushi/src/utils/misc/channel_constants.dart';
+import 'package:fushi_platform/fushi_channels.dart';
 
 export 'package:fushi/src/lookup/overlay_window_channel.dart'
     show GlobalLookupRoute, GlobalLookupShowResult, OverlayReverseEvent;

@@ -6,6 +6,7 @@ import 'package:fushi/src/shortcuts/input_binding.dart';
 import 'package:fushi/src/shortcuts/shortcut_action.dart';
 import 'package:fushi/src/shortcuts/shortcut_defaults.dart';
 import 'package:fushi/src/shortcuts/shortcut_registry.dart';
+import 'package:fushi/src/shortcuts/shortcut_surface.dart';
 
 /// BUG-2948：macOS 上快捷键「无法识别」。
 ///
@@ -86,7 +87,7 @@ void main() {
     });
   });
 
-  group('resolveKeyboard', () {
+  group('resolve(reader, keyboard)', () {
     FushiShortcutRegistry registryWith(InputBinding binding) {
       final FushiShortcutRegistry registry = FushiShortcutRegistry()
         ..loadDefaults(TargetPlatform.macOS);
@@ -100,20 +101,24 @@ void main() {
     test('macOS 事件 question+物理 slash 命中 Shift+Slash 绑定', () {
       final FushiShortcutRegistry registry = registryWith(shiftSlash);
       expect(
-        registry.resolveKeyboard(
-          LogicalKeyboardKey.question,
-          modifiers: <ModifierKey>{ModifierKey.shift},
-          scope: ShortcutScope.reader,
-          physicalKey: PhysicalKeyboardKey.slash,
+        registry.resolve(
+          ShortcutSurface.reader,
+          KeyboardShortcutInput(
+            LogicalKeyboardKey.question,
+            modifiers: <ModifierKey>{ModifierKey.shift},
+            physicalKey: PhysicalKeyboardKey.slash,
+          ),
         ),
         ShortcutAction.readerToggleChrome,
       );
       // 文本框 composing 时调用方传 null：不回退。
       expect(
-        registry.resolveKeyboard(
-          LogicalKeyboardKey.question,
-          modifiers: <ModifierKey>{ModifierKey.shift},
-          scope: ShortcutScope.reader,
+        registry.resolve(
+          ShortcutSurface.reader,
+          KeyboardShortcutInput(
+            LogicalKeyboardKey.question,
+            modifiers: <ModifierKey>{ModifierKey.shift},
+          ),
         ),
         isNull,
       );
@@ -126,11 +131,13 @@ void main() {
         )!,
       );
       expect(
-        registry.resolveKeyboard(
-          LogicalKeyboardKey.question,
-          modifiers: <ModifierKey>{ModifierKey.shift},
-          scope: ShortcutScope.reader,
-          physicalKey: PhysicalKeyboardKey.slash,
+        registry.resolve(
+          ShortcutSurface.reader,
+          KeyboardShortcutInput(
+            LogicalKeyboardKey.question,
+            modifiers: <ModifierKey>{ModifierKey.shift},
+            physicalKey: PhysicalKeyboardKey.slash,
+          ),
         ),
         ShortcutAction.readerToggleChrome,
       );

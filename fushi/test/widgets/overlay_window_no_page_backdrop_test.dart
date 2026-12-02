@@ -12,7 +12,7 @@ import 'package:fushi/src/utils/adaptive/fushi_page_backdrop.dart';
 /// 反馈 jDuyvS-Hly：app 外查词弹窗（popup_main）卡片以外铺了一层页面底色 +
 /// 角落 M3E 形状，应当透出背后的 app。根因是透明浮窗的 MaterialApp 直接用用户
 /// 主题，主题转场里的 [FushiBackdropPageTransitionsBuilder] 给 `home` 路由垫了
-/// [FushiPageBackdrop]。透明浮窗（popup_main / floating_dict_main）一律经
+/// [FushiPageBackdrop]。透明浮窗（popup_main）一律经
 /// [withoutFushiPageBackdrop] 去掉这层。
 void main() {
   const Map<TargetPlatform, PageTransitionsBuilder> wrapped =
@@ -102,10 +102,7 @@ void main() {
   });
 
   group('transparent overlay entry points strip the backdrop', () {
-    for (final String path in <String>[
-      'lib/popup_main.dart',
-      'lib/floating_dict_main.dart',
-    ]) {
+    for (final String path in <String>['lib/popup_main.dart']) {
       test(path, () {
         final String src = File(
           path,
