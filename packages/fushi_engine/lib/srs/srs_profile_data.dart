@@ -213,9 +213,9 @@ Future<Set<String>> srsEditMetaSet(
   return parseContract(
     'meta_set_edit',
     r,
-    (Object? _) => <String>{
+    (reply) => <String>{
       for (final Object? v
-          in (r['values'] as List<Object?>?) ?? const <Object?>[])
+          in (reply['values'] as List<Object?>?) ?? const <Object?>[])
         v! as String,
     },
   );

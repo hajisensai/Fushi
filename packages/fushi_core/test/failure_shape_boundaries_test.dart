@@ -7,15 +7,17 @@ void main() {
   group('parseUntrusted', () {
     test('cast / index / positional failures become FormatException', () {
       expect(
-        () => parseUntrusted<String>('doc', <String, Object?>{'k': 1}, (
-          Object? j,
-        ) {
-          return (j! as Map<String, Object?>)['k']! as String;
-        }),
+        () => parseUntrusted<Object?, String>(
+          'doc',
+          <String, Object?>{'k': 1},
+          (Object? j) {
+            return (j! as Map<String, Object?>)['k']! as String;
+          },
+        ),
         throwsA(isA<FormatException>()),
       );
       expect(
-        () => parseUntrusted<Object?>(
+        () => parseUntrusted<Object?, Object?>(
           'doc',
           <Object?>[],
           (Object? j) => (j! as List<Object?>)[3],
@@ -28,7 +30,7 @@ void main() {
   group('parseContract', () {
     test('well-formed replies decode as usual', () {
       expect(
-        parseContract<int>('srs reply', <String, Object?>{
+        parseContract<Object?, int>('srs reply', <String, Object?>{
           'n': 3,
         }, (Object? r) => (r! as Map<String, Object?>)['n']! as int),
         3,
@@ -43,7 +45,7 @@ void main() {
             (Object? r) => (r as dynamic).nope,
           ]) {
         expect(
-          () => parseContract<Object?>('srs reply', <String, Object?>{
+          () => parseContract<Object?, Object?>('srs reply', <String, Object?>{
             'n': 3,
           }, parse),
           throwsA(

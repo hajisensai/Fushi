@@ -34,7 +34,7 @@ class LrclibRecord {
   factory LrclibRecord.fromJson(Map<String, Object?> j) => parseUntrusted(
     'lrclib record',
     j,
-    (Object? _) => LrclibRecord._decode(j),
+    (Map<String, Object?> json) => LrclibRecord._decode(json),
   );
 
   factory LrclibRecord._decode(Map<String, Object?> j) => LrclibRecord(

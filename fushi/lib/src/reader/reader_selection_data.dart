@@ -35,7 +35,7 @@ class ReaderSelectionData {
     return parseUntrusted(
       'reader selection',
       json,
-      (_) => ReaderSelectionData(
+      (json) => ReaderSelectionData(
         text: json['text'] as String? ?? '',
         sentence: json['sentence'] as String? ?? '',
         rect: _readRect(json['rect']),

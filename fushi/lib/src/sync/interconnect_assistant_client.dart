@@ -96,7 +96,7 @@ class HostAssistantEnvelope {
       parseUntrusted(
         'assistant envelope',
         json,
-        (Object? _) => HostAssistantEnvelope(
+        (json) => HostAssistantEnvelope(
           id: json['id']! as String,
           revision: (json['revision']! as num).toInt(),
           view: (json['view']! as Map<Object?, Object?>).map(

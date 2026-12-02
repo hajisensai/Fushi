@@ -115,3 +115,11 @@
   - `split` 结果定位访问（`/proc/self/stat` 字段、`database.dart` 版本串、光盘路径段）：改成带校验的解析函数。
   - 还在用 `StateError` / `RangeError` 表达运行期状态的少数点（`audiobook_controller.dart` 定位越界等）与
     Galgame Hook 域的 `gal_ingame_lookup_controller.dart:1598`（改它前要先按 `docs/agent/galgame-hooking.md` 走）。
+- **进展（PR #4679 复审返工，2026-12-02）**：账本写着「归零」，但 develop 与本分支同一份代码上
+  `dart analyze packages/fushi_engine/lib/srs/ankiconnect/srs_ankiconnect_handler.dart packages/fushi_engine/lib/srs/srs_profile_link.dart`
+  仍报两处（规则一次只报每个边界的第一个来源）：`_ownCollection → srsTrustedJoins` 的 `j['from']! as String`（已改成
+  `case final String` 模式）、AnkiConnect `_dispatch` 一串。`_dispatch` 下游已改：`guiBrowse` 的 `q as String?`（校验一次、
+  之后只用校验过的值）、`_apiReflect` 的 `actions as List`（按模式收下）、`_parseNote` 的 `deckName as String`（先判型）、
+  `anki_find` / `anki_dupes` 内核回包（经 `parseContract`）。规则接着报的是 `_prepareAll` 里按构造保证合法的定位访问
+  （`out[i]`，同一函数里还有 `norms[k]`、`dupAt[i]!`、`r as _PreparedNote`）：要把「候选 → 结果」改成按位置的类型化结构
+  （不靠下标对齐），之后还要重跑 analyze 看这条边界下游是否还有别的来源；不在这一轮复审的范围里，留在本条。

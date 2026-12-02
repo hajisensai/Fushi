@@ -179,7 +179,7 @@ class MigrationManifest {
             (sqlite.Row r) => parseContract(
               'sqlite_master.name',
               r,
-              (Object? _) => r['name'] as String,
+              (reply) => reply['name'] as String,
             ),
           )
           .toSet();

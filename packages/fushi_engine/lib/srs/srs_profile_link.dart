@@ -110,11 +110,15 @@ List<({String from, String? dir})> srsTrustedJoins(Object? joins) =>
     <({String from, String? dir})>[
       if (joins is List)
         for (final Object? j in joins)
-          if (j is Map && j['trusted'] == true && j['from'] is String)
-            (
-              from: j['from']! as String,
-              dir: j['dir'] is String ? j['dir']! as String : null,
-            ),
+          if (j is Map && j['trusted'] == true)
+            if (j['from'] case final String from)
+              (
+                from: from,
+                dir: switch (j['dir']) {
+                  final String dir => dir,
+                  _ => null,
+                },
+              ),
     ];
 
 /// 一个并入提示：别的设备的集合 [collection]（位置目录名 [dir]）已经把这个集合并了进去。
@@ -1164,15 +1168,15 @@ class SrsDbProfileLinker implements SrsProfileLinker {
     return parseContract(
       'collection_info',
       info,
-      (Object? _) => (
-        collection: info['collection']! as String,
-        dir: info['dir']! as String,
+      (reply) => (
+        collection: reply['collection']! as String,
+        dir: reply['dir']! as String,
         joined: <String>{for (final j in joins) j.from},
         joins: joins,
         otherCollections: includeOtherCollections
             ? <String>{
                 for (final Object? c
-                    in info['otherCollections']! as List<Object?>)
+                    in reply['otherCollections']! as List<Object?>)
                   c! as String,
               }
             : const <String>{},

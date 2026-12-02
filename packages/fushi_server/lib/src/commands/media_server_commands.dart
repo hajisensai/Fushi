@@ -93,8 +93,7 @@ class PlexCredentialStore {
       return parseUntrusted(
         'Plex credentials ${file.path}',
         decoded,
-        (Object? _) =>
-            PlexAccountCredential.fromJson(decoded.cast<String, Object?>()),
+        (json) => PlexAccountCredential.fromJson(json.cast<String, Object?>()),
       );
     }
     final Random rng = Random.secure();

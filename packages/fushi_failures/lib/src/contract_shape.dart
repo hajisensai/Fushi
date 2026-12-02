@@ -12,11 +12,10 @@ import 'programming_errors.dart';
 ///
 /// 只用于契约数据。磁盘上的序列化（含本进程自己写的：可能来自旧版本）、网络、别的设备、
 /// 平台通道 / WebView 回包都是不可信数据，一律走 `parseUntrusted`。
-T parseContract<T>(
-  String context,
-  Object? document,
-  T Function(Object? reply) parse,
-) {
+///
+/// [parse] 拿到的 `reply` 就是 [document]，静态类型 [D] 跟着 [document] 走：回调对它取值，
+/// 不绕回外层变量（守卫 `fushi/test/build/shape_boundary_reads_document_guard_test.dart`）。
+T parseContract<D, T>(String context, D document, T Function(D reply) parse) {
   try {
     return parse(document);
     // 这里接的正是「契约应答形状不符」这一类：[parse] 里只有对 [document] 的取值。
