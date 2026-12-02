@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:fushi_engine/media/video/host_episode_index.dart';
 import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:flutter/gestures.dart';
@@ -26,6 +27,8 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../helpers/fake_anki_repository.dart';
 import '../helpers/test_platform_services.dart';
 import '../helpers/shell_layout.dart';
+
+import '../helpers/video_progress_seed.dart';
 
 /// BUG-2002：视频页所有卡都要有悬停抬升（[FushiHoverLift]，与书架/游戏库同壳）。
 ///
@@ -192,14 +195,16 @@ void main() {
     );
   }
 
-  Future<void> seedInProgress(String uid, String title) => db.upsertVideoBook(
-    VideoBooksCompanion(
-      bookUid: Value<String>(uid),
-      title: Value<String>(title),
-      videoPath: Value<String>('/abs/$title.mp4'),
-      lastPositionMs: const Value<int>(60000),
-    ),
-  );
+  Future<void> seedInProgress(String uid, String title) async {
+    await db.upsertVideoBook(
+      VideoBooksCompanion(
+        bookUid: Value<String>(uid),
+        title: Value<String>(title),
+        videoPath: Value<String>('/abs/$title.mp4'),
+      ),
+    );
+    await seedVideoProgress(db, uid, positionMs: 60000);
+  }
 
   /// 刚导入、没播过的单片：进「最近添加」横滚行。
   Future<void> seedRecent(String uid, String title) => db.upsertVideoBook(
@@ -222,9 +227,13 @@ void main() {
         bookUid: const Value<String>('video/hero-decoy'),
         title: const Value<String>('HeroDecoy Ep1'),
         videoPath: const Value<String>('/abs/hero-decoy.mp4'),
-        lastPositionMs: const Value<int>(60000),
-        lastPlayedAt: Value<int?>(DateTime.now().millisecondsSinceEpoch),
       ),
+    );
+    await seedVideoProgress(
+      db,
+      'video/hero-decoy',
+      positionMs: 60000,
+      playedAt: DateTime.now().millisecondsSinceEpoch,
     );
     await db.addToCollection(cid, MediaKind.video, 'video/hero-decoy');
   }
@@ -322,7 +331,7 @@ class _ListFakeRemoteVideoClient implements RemoteVideoClient {
   @override
   Future<RemoteVideoStreamUrls> remoteVideoStreamUrls(
     String id, {
-    int episodeIndex = 0,
+    HostEpisodeIndex episodeIndex = HostEpisodeIndex.single,
   }) async => const RemoteVideoStreamUrls(streamUrl: 'http://x/stream');
 
   @override
@@ -331,7 +340,7 @@ class _ListFakeRemoteVideoClient implements RemoteVideoClient {
     File dest, {
     int? embeddedStreamIndex,
     void Function(double progress)? onProgress,
-    int episodeIndex = 0,
+    HostEpisodeIndex episodeIndex = HostEpisodeIndex.single,
   }) async {}
 
   @override
@@ -346,7 +355,7 @@ class _ListFakeRemoteVideoClient implements RemoteVideoClient {
   @override
   Future<({int positionMs, int updatedAtMs})> remoteVideoPosition(
     String id, {
-    int episodeIndex = 0,
+    HostEpisodeIndex episodeIndex = HostEpisodeIndex.single,
   }) async => (positionMs: 0, updatedAtMs: 0);
 
   @override
@@ -354,6 +363,6 @@ class _ListFakeRemoteVideoClient implements RemoteVideoClient {
     String id,
     int positionMs,
     int updatedAtMs, {
-    int episodeIndex = 0,
+    HostEpisodeIndex episodeIndex = HostEpisodeIndex.single,
   }) async {}
 }

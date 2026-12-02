@@ -21,6 +21,8 @@ import 'package:test/test.dart';
 import '../support/app_host_test_assembly.dart';
 import '../../../packages/fushi_core/test/support/audiobook_state_seams.dart';
 
+import '../helpers/video_progress_fields.dart';
+
 const String _token = 'live-write-contract-token';
 const String _header = 'x-fushi-live-write';
 
@@ -97,25 +99,13 @@ void main() {
     late int storedAt;
 
     Future<({int pos, int at})> stored() async => (
-      pos: await hostDb.getPrefTyped<int>(
-        videoRemotePositionEpisodePrefKey(id, 0),
-        0,
-      ),
-      at: await hostDb.getPrefTyped<int>(
-        videoRemotePositionEpisodeAtPrefKey(id, 0),
-        0,
-      ),
+      pos: await testVideoPositionMs(hostDb, id),
+      at: await testVideoPositionAt(hostDb, id),
     );
 
     Future<void> seed(int pos, int at) async {
-      await hostDb.setPrefTyped<int>(
-        videoRemotePositionEpisodePrefKey(id, 0),
-        pos,
-      );
-      await hostDb.setPrefTyped<int>(
-        videoRemotePositionEpisodeAtPrefKey(id, 0),
-        at,
-      );
+      await setTestVideoPositionMs(hostDb, id, pos);
+      await setTestVideoPositionAt(hostDb, id, at);
     }
 
     setUp(() async {

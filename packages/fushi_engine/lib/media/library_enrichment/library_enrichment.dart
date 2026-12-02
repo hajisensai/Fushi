@@ -4,19 +4,19 @@ library;
 
 import 'package:fushi_core/fushi_core.dart';
 
-import 'enrichment_handler.dart';
-import 'enrichment_job.dart';
-import 'library_enrichment_queue.dart';
-import 'library_enrichment_worker.dart';
-import 'video_cover_enrichment.dart';
-import 'video_fingerprint_enrichment.dart';
+import 'package:fushi_engine/media/library_enrichment/enrichment_handler.dart';
+import 'package:fushi_engine/media/library_enrichment/enrichment_job.dart';
+import 'package:fushi_engine/media/library_enrichment/library_enrichment_queue.dart';
+import 'package:fushi_engine/media/library_enrichment/library_enrichment_worker.dart';
+import 'package:fushi_engine/media/library_enrichment/video_cover_enrichment.dart';
+import 'package:fushi_engine/media/library_enrichment/video_fingerprint_enrichment.dart';
 
-export 'enrichment_handler.dart';
-export 'enrichment_job.dart';
-export 'library_enrichment_queue.dart';
-export 'library_enrichment_worker.dart';
-export 'video_cover_enrichment.dart';
-export 'video_fingerprint_enrichment.dart';
+export 'package:fushi_engine/media/library_enrichment/enrichment_handler.dart';
+export 'package:fushi_engine/media/library_enrichment/enrichment_job.dart';
+export 'package:fushi_engine/media/library_enrichment/library_enrichment_queue.dart';
+export 'package:fushi_engine/media/library_enrichment/library_enrichment_worker.dart';
+export 'package:fushi_engine/media/library_enrichment/video_cover_enrichment.dart';
+export 'package:fushi_engine/media/library_enrichment/video_fingerprint_enrichment.dart';
 
 /// 宿主的 worker 消费哪些增强——app 与服务端共用这一份清单，新增一类增强只加在这里。
 List<EnrichmentHandler> libraryEnrichmentHandlers(FushiDatabase db) =>

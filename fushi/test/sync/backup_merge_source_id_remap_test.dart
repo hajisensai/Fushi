@@ -110,7 +110,7 @@ void main() {
     String uid,
   ) async {
     final VideoBookRow row = await (db.select(
-      db.videoBooks,
+      db.videoBookEntries,
     )..where((t) => t.bookUid.equals(uid))).getSingle();
     return (sourceId: row.sourceId, grouping: row.videoGroupingMode);
   }

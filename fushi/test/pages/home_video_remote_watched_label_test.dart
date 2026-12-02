@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:fushi_engine/media/video/host_episode_index.dart';
 import 'package:drift/native.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -25,6 +26,8 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../helpers/fake_anki_repository.dart';
 import '../helpers/test_platform_services.dart';
+
+import '../helpers/video_progress_fields.dart';
 
 /// BUG-4303：视频页远端卡的「看到 X」只显示 host 清单快照（缓存 + 页面常驻），
 /// 互联 sweep 落地 host 的新断点 / 本机看完回来后不变（Linux Phase 4 r4-13：
@@ -120,8 +123,8 @@ void main() {
   /// 本机库里的远端断点：与互联 sweep（`InterconnectPlaybackPositionSync._writeLocal`）
   /// 同样直接写库，不经偏好仓库。
   Future<void> writeLocal(int positionMs, int at) async {
-    await db.setPrefTyped<int>(videoRemotePositionPrefKey(uid), positionMs);
-    await db.setPrefTyped<int>(videoRemotePositionAtPrefKey(uid), at);
+    await setTestVideoPositionMs(db, uid, positionMs);
+    await setTestVideoPositionAt(db, uid, at);
   }
 
   Finder watchedTo(int positionMs) =>
@@ -207,7 +210,7 @@ class _ListFakeRemoteVideoClient implements RemoteVideoClient {
   @override
   Future<RemoteVideoStreamUrls> remoteVideoStreamUrls(
     String id, {
-    int episodeIndex = 0,
+    HostEpisodeIndex episodeIndex = HostEpisodeIndex.single,
   }) async => const RemoteVideoStreamUrls(streamUrl: 'http://x/stream');
 
   @override
@@ -216,7 +219,7 @@ class _ListFakeRemoteVideoClient implements RemoteVideoClient {
     File dest, {
     int? embeddedStreamIndex,
     void Function(double progress)? onProgress,
-    int episodeIndex = 0,
+    HostEpisodeIndex episodeIndex = HostEpisodeIndex.single,
   }) async {}
 
   @override
@@ -231,7 +234,7 @@ class _ListFakeRemoteVideoClient implements RemoteVideoClient {
   @override
   Future<({int positionMs, int updatedAtMs})> remoteVideoPosition(
     String id, {
-    int episodeIndex = 0,
+    HostEpisodeIndex episodeIndex = HostEpisodeIndex.single,
   }) async => (positionMs: 0, updatedAtMs: 0);
 
   @override
@@ -239,6 +242,6 @@ class _ListFakeRemoteVideoClient implements RemoteVideoClient {
     String id,
     int positionMs,
     int updatedAtMs, {
-    int episodeIndex = 0,
+    HostEpisodeIndex episodeIndex = HostEpisodeIndex.single,
   }) async {}
 }

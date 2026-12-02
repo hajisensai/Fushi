@@ -747,7 +747,7 @@ class EpubBooks extends Table {
   TextColumn get mangaReadingMode => text().nullable()();
 
   /// 书「读完」的时间戳（用户手动标记，或读到全书末尾自动写入）；null = 未完成。
-  /// 镜像 [VideoBooks.completedAt]，书架概览「Completed」统计用。跳过后记/附录的
+  /// 镜像视频的看完标记（`video_progress.completed_at`），书架概览「Completed」统计用。跳过后记/附录的
   /// 读者靠手动标记即可计入完成，不再受「必须读到最后一字」限制。
   DateTimeColumn get completedAt => dateTime().nullable()();
 
@@ -903,7 +903,11 @@ class SyncBaselines extends Table {
 }
 
 // ── video_books ─────────────────────────────────────────────────────
-@DataClassName('VideoBookRow')
+/// 视频库的一行（v183 起不含观看进度：进度在 `video_progress`，由引擎
+/// `VideoProgressStore` 独写）。读一律走视图 `video_book_entries`（
+/// 行类 `VideoBookRow`，带上本行 `(book_uid, 0)` 的进度投影）；本表的行类
+/// [VideoBookRecord] 只在写口与迁移里出现。
+@DataClassName('VideoBookRecord')
 class VideoBooks extends Table {
   /// 最近一次导入的分组选择（schema v98）；来源删除后仍保留目录/作品模式。
   /// NULL 是旧视频，按作品模式处理；存在来源时以来源当前设置为准。
@@ -927,22 +931,6 @@ class VideoBooks extends Table {
   TextColumn get subtitleFormat => text().nullable()();
   IntColumn get embeddedSubtitleTrack => integer().nullable()();
   TextColumn get coverPath => text().nullable()();
-  IntColumn get lastPositionMs => integer().withDefault(const Constant(0))();
-
-  /// 最近一次播放的毫秒时刻（schema v85，BUG-1542）；null = 从未播放 / v85 前旧行
-  /// 回填不到。与 [lastPositionMs] **成对写入**（同一个 `updateVideoBookPosition`
-  /// 事务），使「这一行有进度」和「这进度是什么时候留下的」不可能失配。
-  ///
-  /// 有了它，合集续播的锚点才能是「用户刚才在看哪一集」。此前 `VideoBooks` 只有
-  /// 位置没有时刻，`continueMemberIndex` 只能拿「排序位置最靠后的有痕迹成员」当
-  /// 代理——等价于假设用户永远按集号单调前进，用户回头看 PV/补看早期某集后就选错
-  /// （BUG-1542：刚退出 PV 第 1 集，头部显示「继续看 第233集」）。
-  ///
-  /// 为什么不复用 `video_watch_statistics.lastModified`：那是**按天聚合**行的
-  /// mtime，且云聚合合并（`setVideoWatchStatistic`）会改写它 → 不是「本机最近播放
-  /// 这一集」的可靠事实；远端进度经 sync 写进 [lastPositionMs] 时也根本不产生统计
-  /// 行。v85 迁移仍从它回填存量库（唯一可得的历史近似），新写入一律走本列。
-  IntColumn get lastPlayedAt => integer().nullable()();
 
   /// 导入时间（毫秒戳，同 [EpubBooks].importedAt / [SrtBooks].importedAt int
   /// 范式）；null = 旧数据无导入时间。v57 前是 drift DateTime（Unix 秒存储），
@@ -961,9 +949,6 @@ class VideoBooks extends Table {
 
   /// 当前播放到的集索引（对应 [playlistJson] 数组下标）；单视频恒 0。
   IntColumn get currentEpisode => integer().withDefault(const Constant(0))();
-
-  /// 视频首次播放进度 ≥ 90% 的时间戳（完成标记）；null = 未完成。统计去重计数用。
-  DateTimeColumn get completedAt => dateTime().nullable()();
 
   /// TODO-817：归属的网络/本地来源库（[MediaSources].id）。可空 = 手动导入无来源。
   /// onDelete:setNull = 移除来源时保留视频（归 NULL），不连坐删条目。

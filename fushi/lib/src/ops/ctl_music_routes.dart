@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:fushi/src/media/playback/starts_playback.dart';
 import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/metadata/dlsite/dlsite_client.dart'
@@ -71,16 +72,21 @@ abstract interface class MusicCtlPlayer {
   bool get isPlaying;
   Duration get position;
   Duration? get duration;
+  @startsPlayback
   Future<void> playQueue(
     List<MusicPlayItem> items, {
     int? startIndex,
     MusicQueueContext context,
     bool shuffle,
   });
+  @startsPlayback
   Future<void> play();
   Future<void> pause();
+  @startsPlayback
   Future<void> skipNext();
+  @startsPlayback
   Future<void> skipPrevious();
+  @startsPlayback
   Future<void> jumpTo(int index);
 }
 

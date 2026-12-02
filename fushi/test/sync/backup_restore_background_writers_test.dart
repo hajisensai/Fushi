@@ -153,7 +153,7 @@ void main() {
     );
     addTearDown(reopened.close);
     expect(
-      await reopened.select(reopened.videoBooks).get(),
+      await reopened.select(reopened.videoBookEntries).get(),
       isEmpty,
       reason: '取消后的扫描一条视频都不能入库',
     );

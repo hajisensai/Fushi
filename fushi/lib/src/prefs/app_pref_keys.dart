@@ -528,36 +528,6 @@ final List<PrefKeyDef> kAppPrefKeyDefs = <PrefKeyDef>[
     policy: PrefPolicy.profile,
     kind: PrefKind.setting,
   ),
-  // 视频远端看完标记镜像（值 = completedAt 毫秒、0 = 未看完）与它的 LWW 戳（H1 搬走）。
-  PrefKeyFamily.untyped(
-    prefix: 'video_remote_completed_',
-    policy: PrefPolicy.profile,
-    kind: PrefKind.state,
-  ),
-  PrefKeyFamily.untyped(
-    prefix: 'video_remote_completed_at_',
-    policy: PrefPolicy.profile,
-    kind: PrefKind.state,
-  ),
-  // int（毫秒）：`video_duration_ms_<bookUid>`——本机播放器记下的每集真实片长
-  // （engine 的 kVideoDurationPrefPrefix，BUG-3491）。一直经常量前缀读写、没登记过；按
-  // 现状（默认策略）登记。
-  PrefKeyFamily<int>(
-    prefix: 'video_duration_ms_',
-    defaultValue: 0,
-    policy: PrefPolicy.profile,
-    kind: PrefKind.state,
-  ),
-  PrefKeyFamily.untyped(
-    prefix: 'video_remote_position_',
-    policy: PrefPolicy.profile,
-    kind: PrefKind.state,
-  ),
-  PrefKeyFamily.untyped(
-    prefix: 'video_remote_position_at_',
-    policy: PrefPolicy.profile,
-    kind: PrefKind.state,
-  ),
   PrefKeyFamily.untyped(
     suffix: kTrackingSeriesMergeDeclinedPrefSuffix,
     policy: PrefPolicy.local,

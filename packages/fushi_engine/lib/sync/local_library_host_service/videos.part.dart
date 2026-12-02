@@ -105,11 +105,14 @@ final class LocalVideoLibraryHost extends _LibraryHostModule
     collections = await _primaryCollectionData();
     final Map<String, RemoteCollectionMembership> membership =
         collections.membership;
-    // 批量预取：位置 prefs / 标签 LWW 时钟 / 移除墓碑各一趟查询，sidecar 同目录只扫
+    // 批量预取：进度 / 播放设置 / 标签 LWW 时钟 / 移除墓碑各一趟查询，sidecar 同目录只扫
     // 一次。旧实现逐行 2~3 次 prefs 读 + 1 次行重查 + 2 次标签查询 + 1 次全目录
     // listSync——500 行清单一次 ≈ 2500 次 DB 往返 + 500 次目录扫描，且封面端点每张
     // 封面重跑整份清单时按 N² 放大（见 [videoCoverPath]）。
-    final Map<String, String> allPrefs = await _db.getAllPrefs();
+    final Map<VideoProgressKey, VideoProgress> progressByKey =
+        await VideoProgressStore.of(
+          _db,
+        ).readMany(<String>[for (final VideoBookRow row in rows) row.bookUid]);
     final Map<String, VideoPlaybackSettingsRow> playbackRows =
         await VideoPlaybackSettingsStore(
           _db,
@@ -166,7 +169,10 @@ final class LocalVideoLibraryHost extends _LibraryHostModule
           collection: membership[MediaKind.video.compositeKey(row.bookUid)],
           collectionRow: collections
               .collectionByEntry[MediaKind.video.compositeKey(row.bookUid)],
-          prefs: allPrefs,
+          progress: VideoProgressStore.pick(
+            progressByKey,
+            VideoProgressKey(row.bookUid),
+          ),
           playbackRow: playbackRows[row.bookUid],
           tagsAddedAt: tagAddedAtByUid[row.bookUid] ?? const <String, int>{},
           tagTombstones: tagTombByUid[row.bookUid] ?? const <String, int>{},
@@ -265,7 +271,7 @@ final class LocalVideoLibraryHost extends _LibraryHostModule
   RemoteVideoInfo _videoInfoFromRow(
     VideoBookRow row, {
     required _VideoFileFacts fileFacts,
-    required Map<String, String> prefs,
+    required VideoProgress progress,
     required VideoPlaybackSettingsRow? playbackRow,
     required Map<String, int> tagsAddedAt,
     required Map<String, int> tagTombstones,
@@ -280,42 +286,17 @@ final class LocalVideoLibraryHost extends _LibraryHostModule
     final String? fileName = fileFacts.fileName;
     final String? coverPath = fileFacts.coverPath;
     // TODO-653: 把 host 端记录的播放断点带进清单条目，供 client 跨设备恢复。
-    // 语义与 [getVideoPosition]\(id, episodeIndex: 0\) 完全一致（同一个
-    // [_hostVideoPositionOf]）：prefs 断点（本机/远端播放统一键）与旧
-    // `VideoBooks.lastPositionMs`（戳取 importedAt）取较新——只是行已在手、prefs 已
-    // 批量预取，不再逐行发查询。
+    // 与 [getVideoPosition] `(id, episodeIndex: 0)` 同一行（`video_progress` 的
+    // `(id, 0)`），只是整批预取、不逐行发查询（BUG-4430：清单、GET 与 PUT 判定对同一
+    // 断点给出同一对 (位置, 戳)）。
     // 播放设置：与本机播放、[getVideoPlayback] 同一决议
     // （[VideoPlaybackSettingsStore.resolve]）；设置行已批量预取，不逐行发查询。
-
     final VideoPlaybackSyncState playback = VideoPlaybackSettingsStore.resolve(
       playbackRow,
       series: collectionRow,
-      baseCompletedAt: row.completedAt?.millisecondsSinceEpoch,
-      completedAt: _completedAtFromPref(
-        PrefCodec.decode<int>(
-          prefs[videoRemoteCompletedPrefKey(row.bookUid)] ?? '',
-          0,
-        ),
-      ),
-      completedMarkedAt: PrefCodec.decode<int>(
-        prefs[videoRemoteCompletedAtPrefKey(row.bookUid)] ?? '',
-        0,
-      ),
-    );
-    // BUG-4430：与 [getVideoPosition] 同一个派生函数（行位置戳取 importedAt），清单、
-    // GET 与 PUT 判定对同一断点给出同一对 (位置, 戳)。整书键与第 0 集键是同一个
-    // （[videoRemotePositionEpisodePrefKey] 对 episodeIndex<=0 回退整书键）。
-    final ({int positionMs, int updatedAtMs}) progress = _hostVideoPositionOf(
-      prefsPositionMs: PrefCodec.decode<int>(
-        prefs[videoRemotePositionPrefKey(row.bookUid)] ?? '',
-        0,
-      ),
-      prefsUpdatedAtMs: PrefCodec.decode<int>(
-        prefs[videoRemotePositionAtPrefKey(row.bookUid)] ?? '',
-        0,
-      ),
-      rowPositionMs: row.lastPositionMs,
-      rowImportedAtMs: row.importedAt ?? 0,
+      baseCompletedAt: progress.completedAt,
+      completedAt: progress.completedAt,
+      completedMarkedAt: progress.completedStampAt,
     );
     // TODO-885: 解析 playlistJson → 远端剧集（只 index+title，绝不带 host path）。
     final List<RemoteVideoEpisode> episodes = _episodesFromRow(row);
@@ -333,7 +314,7 @@ final class LocalVideoLibraryHost extends _LibraryHostModule
       hasCover: coverPath != null,
       coverPath: coverPath,
       positionMs: progress.positionMs,
-      positionUpdatedAtMs: progress.updatedAtMs,
+      positionUpdatedAtMs: progress.positionAt,
       // 播放偏好随清单下发（BUG-996 调轴起步，播放偏好同步泛化批扩展为全字段）：
       // client 起播据带戳字段做逐字段 LWW 决议，sweep 免逐视频 GET。
       delayMs: playback.delayMs,
@@ -349,7 +330,7 @@ final class LocalVideoLibraryHost extends _LibraryHostModule
       completedAt: playback.completedAt,
       completedMarkedAtMs: playback.completedMarkedAt,
       episodes: episodes,
-      currentEpisode: currentEpisode,
+      currentEpisode: HostEpisodeIndex(currentEpisode),
       tags: tags,
       // tags 稳健档：带上标签 LWW 时钟 + 移除墓碑，供 client mergeRemoteVideoTags 传播
       // host 侧删除/改名、防复活（旧 client 忽略、按 tags 名单只增）。
@@ -408,7 +389,7 @@ final class LocalVideoLibraryHost extends _LibraryHostModule
     if (entries.length <= 1) return const <RemoteVideoEpisode>[];
     return <RemoteVideoEpisode>[
       for (int i = 0; i < entries.length; i++)
-        RemoteVideoEpisode(index: i, title: entries[i].title),
+        RemoteVideoEpisode(index: HostEpisodeIndex(i), title: entries[i].title),
     ];
   }
 
@@ -730,39 +711,15 @@ final class LocalVideoLibraryHost extends _LibraryHostModule
 
   /// 读 host 端 [id] 视频的播放断点（TODO-653 / TODO-816 断点②）。
   ///
-  /// 真相源是 `video_remote_position_<bookUid>` + `video_remote_position_at_<bookUid>`
-  /// prefs（host 本机播放与远端 resume 路径统一写此键空间，见 video_fushi_page
-  /// `_persistPosition` / `_persistRemotePosition`）。
-  ///
-  /// 向后兼容：TODO-816 之前 host 本机播放只写 `VideoBooks.lastPositionMs`、不写 prefs，
-  /// 那部分旧进度在 prefs 里缺失。故 prefs 无记录时回退查 `VideoBooks.lastPositionMs`
-  /// （旧数据无独立时间戳记 0），与 prefs 经 [resolvePositionLww] 取较新——既能读
-  /// 出旧本机播放进度（client 跨设备恢复），又不让无时间戳的旧值盖过更新的 prefs 进度。
+  /// 真相源是 `video_progress` 的 `(id, episodeIndex)`（[VideoProgressStore]）：host
+  /// 本机播放、client 上报与远端回灌都落这一行。
   @override
   Future<({int positionMs, int updatedAtMs})> getVideoPosition(
     String id, {
     int episodeIndex = 0,
-  }) async {
-    final int prefsPos = await _db.getPrefTyped<int>(
-      videoRemotePositionEpisodePrefKey(id, episodeIndex),
-      0,
-    );
-    final int prefsAt = await _db.getPrefTyped<int>(
-      videoRemotePositionEpisodeAtPrefKey(id, episodeIndex),
-      0,
-    );
-    // 旧 host 本机播放只写 VideoBooks.lastPositionMs（整书一个值，无按集语义）；只在
-    // episodeIndex<=0（当前集 / 单视频）回退它，避免给某集错配整书的旧进度。
-    final VideoBookRow? row = episodeIndex <= 0
-        ? await _db.getVideoBookByBookUid(id)
-        : null;
-    return _hostVideoPositionOf(
-      prefsPositionMs: prefsPos,
-      prefsUpdatedAtMs: prefsAt,
-      rowPositionMs: row?.lastPositionMs ?? 0,
-      rowImportedAtMs: row?.importedAt ?? 0,
-    );
-  }
+  }) async => (await VideoProgressStore.of(
+    _db,
+  ).read(VideoProgressKey(id, episodeIndex: episodeIndex))).position;
 
   /// 把 client 上报的 [id] 视频断点写入 host（TODO-653）。旧口径（无前置条件、
   /// 丢弃回执），等价于 [putVideoPositionChecked]`(expectedPositionsMs: null)`。
@@ -826,35 +783,19 @@ final class LocalVideoLibraryHost extends _LibraryHostModule
     return outcome;
   }
 
+  /// 胜者落 `(id, episodeIndex)`。戳是**对端的** updatedAtMs（绝不是 now）：传 now
+  /// 会把对方三天前看的冒充成本机刚看的，钉死合集续播锚点（BUG-1542）。host 自己的
+  /// UI（继续观看 / 下一集 / 合集续播锚点）读同一行，对端进度不再需要另行镜像
+  /// （BUG-1731）。
   Future<void> _writeVideoPositionWinner(
     String id,
     int episodeIndex,
     ({int positionMs, int updatedAtMs}) winner,
-  ) async {
-    await _db.setPrefTyped<int>(
-      videoRemotePositionEpisodePrefKey(id, episodeIndex),
-      winner.positionMs,
-    );
-    await _db.setPrefTyped<int>(
-      videoRemotePositionEpisodeAtPrefKey(id, episodeIndex),
-      winner.updatedAtMs,
-    );
-    // BUG-1731：prefs 键空间只被「下发清单给子端」消费，host 自己的 UI（继续观看
-    // / 下一集 / 合集续播锚点）读的是 VideoBooks.lastPositionMs / lastPlayedAt。
-    // 子端上报只写 prefs 会让 host 端 UI 永远看不到对端进度——胜者来自对端时镜像
-    // 写行，与 client 侧 sync_orchestrator 的 writeBackLocal 同纪律。playedAt 用
-    // **对端的** updatedAtMs（绝不是 now）：传 now 会把对方三天前看的冒充成本机刚
-    // 看的，钉死合集续播锚点（BUG-1542）。仅 episodeIndex<=0（合集每集一行 / 单
-    // 视频）镜像；episodeIndex>0 是 host-playlist 单行多集形态，行级
-    // lastPositionMs 无按集语义，写它会把某一集的进度错配成整行进度。
-    if (episodeIndex <= 0 && await _db.getVideoBookByBookUid(id) != null) {
-      await _db.updateVideoBookPosition(
-        id,
-        winner.positionMs,
-        playedAt: winner.updatedAtMs,
-      );
-    }
-  }
+  ) => VideoProgressStore.of(_db).putPosition(
+    VideoProgressKey(id, episodeIndex: episodeIndex),
+    positionMs: winner.positionMs,
+    at: winner.updatedAtMs,
+  );
 
   /// [id] 视频的主归属合集行（无归属 / 未知 id 返回 null）。系列级播放偏好
   /// （`subtitleDelayMs`）解析用，与清单侧 [_primaryCollectionData] 同折叠语义
@@ -877,17 +818,15 @@ final class LocalVideoLibraryHost extends _LibraryHostModule
     final MediaCollectionRow? col = row == null
         ? null
         : await _primaryVideoCollectionRow(id);
+    final VideoProgress progress = await VideoProgressStore.of(
+      _db,
+    ).read(VideoProgressKey(id));
     return VideoPlaybackSettingsStore.resolve(
       await VideoPlaybackSettingsStore(_db).row(id),
       series: col,
-      baseCompletedAt: row?.completedAt?.millisecondsSinceEpoch,
-      completedAt: _completedAtFromPref(
-        await _db.getPrefTyped<int>(videoRemoteCompletedPrefKey(id), 0),
-      ),
-      completedMarkedAt: await _db.getPrefTyped<int>(
-        videoRemoteCompletedAtPrefKey(id),
-        0,
-      ),
+      baseCompletedAt: progress.completedAt,
+      completedAt: progress.completedAt,
+      completedMarkedAt: progress.completedStampAt,
     );
   }
 
@@ -976,23 +915,14 @@ final class LocalVideoLibraryHost extends _LibraryHostModule
         );
       }
     }
-    // 看完标记：对端手动标记 / 取消已看（严格较新）→ 镜像键 + 行同时落地，host
-    // 本机库页与之后下发给其它 client 的清单都跟着变。
+    // 看完标记：对端手动标记 / 取消已看（严格较新）→ 落进度表，host 本机库页与之后
+    // 下发给其它 client 的清单都跟着变。
     if (merged.completedMarkedAt > 0 &&
         merged.completedMarkedAt != held.completedMarkedAt) {
-      await _db.setPrefTyped<int>(
-        videoRemoteCompletedPrefKey(id),
-        merged.completedAt ?? 0,
-      );
-      await _db.setPrefTyped<int>(
-        videoRemoteCompletedAtPrefKey(id),
-        merged.completedMarkedAt,
-      );
-      await _db.updateVideoBookCompletedAt(
+      await VideoProgressStore.of(_db).mergeCompleted(
         id,
-        merged.completedAt == null
-            ? null
-            : DateTime.fromMillisecondsSinceEpoch(merged.completedAt!),
+        completedAt: merged.completedAt,
+        stampAt: merged.completedMarkedAt,
       );
     }
   }
@@ -1540,25 +1470,6 @@ final class LocalVideoLibraryHost extends _LibraryHostModule
   }
 }
 
-/// host 视频播放断点的唯一派生口径（BUG-4430）：清单条目、`GET .../position` 与
-/// `PUT .../position` 的判定都经它，同一条视频永远给出同一对 (位置, 戳)。
-///
-/// prefs 断点（本机 / 远端播放统一键）与旧 `VideoBooks.lastPositionMs` 经
-/// [resolvePositionLww] 取较新。BUG-996：行位置列无时间戳，用 importedAt 作「进度至少
-/// 和导入一样旧」的下界戳——client 真更近才看过仍会赢，但 client 无有效断点时 host
-/// 能续上；行位置为 0 时戳也记 0。
-({int positionMs, int updatedAtMs}) _hostVideoPositionOf({
-  required int prefsPositionMs,
-  required int prefsUpdatedAtMs,
-  required int rowPositionMs,
-  required int rowImportedAtMs,
-}) => resolvePositionLww(
-  localPositionMs: prefsPositionMs,
-  localUpdatedAtMs: prefsUpdatedAtMs,
-  remotePositionMs: rowPositionMs,
-  remoteUpdatedAtMs: rowPositionMs > 0 ? rowImportedAtMs : 0,
-);
-
 /// [clipVideoAudio] 的 ffmpeg 超时：句子片段沿用 120s；整集音轨（client 远端对轴 /
 /// 重定时拉整条音轨）按「至少 10 倍速转码」放大，两小时电影给到 12 分钟。
 Duration clipVideoAudioTimeout(int spanMs) {
@@ -1702,6 +1613,3 @@ Future<void> _moveFileInto(File src, File dest) async {
     }
   }
 }
-
-/// `video_remote_completed_` 镜像键的值 → 看完时刻（0 / 负数 = 未看完）。
-int? _completedAtFromPref(int raw) => raw > 0 ? raw : null;

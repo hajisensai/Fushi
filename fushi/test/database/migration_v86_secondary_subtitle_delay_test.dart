@@ -95,7 +95,7 @@ void main() {
     expect(version.read<int>('user_version'), kFushiDbSchemaVersion);
     expect(db.schemaVersion, kFushiDbSchemaVersion);
 
-    final List<VideoBookRow> rows = await db.select(db.videoBooks).get();
+    final List<VideoBookRow> rows = await db.select(db.videoBookEntries).get();
     expect(rows, hasLength(2), reason: '迁移丢一行就是丢一部视频的记录');
     final VideoBookRow ep0 = rows.firstWhere(
       (VideoBookRow r) => r.bookUid == 'video/ep0',

@@ -13,6 +13,8 @@ import 'package:fushi_engine/media/video/video_filename_parser.dart';
 import 'package:fushi_engine/media/video/metadata/video_source_work_planner.dart';
 import 'package:fushi_core/fushi_core.dart';
 
+import '../../helpers/video_progress_seed.dart';
+
 void main() {
   late FushiDatabase db;
   late VideoBookRepository repository;
@@ -45,17 +47,19 @@ void main() {
     int position = 0,
     String? coverPath,
     String? subtitlePath,
-  }) => repository.saveVideoBook(
-    VideoBooksCompanion(
-      bookUid: Value<String>(uid),
-      title: Value<String>(path.split('/').last.split('.').first),
-      videoPath: Value<String>(path),
-      lastPositionMs: Value<int>(position),
-      coverPath: Value<String?>(coverPath),
-      subtitleSource: Value<String?>(subtitlePath),
-    ),
-    sourceId: sourceId,
-  );
+  }) async {
+    await repository.saveVideoBook(
+      VideoBooksCompanion(
+        bookUid: Value<String>(uid),
+        title: Value<String>(path.split('/').last.split('.').first),
+        videoPath: Value<String>(path),
+        coverPath: Value<String?>(coverPath),
+        subtitleSource: Value<String?>(subtitlePath),
+      ),
+      sourceId: sourceId,
+    );
+    await seedVideoProgress(db, uid, positionMs: position);
+  }
 
   test('一级难度目录的 1500 个不相关文件保持三个合集，重扫幂等且不生成刮削计划', () async {
     final int sourceId = await db.insertMediaSource(

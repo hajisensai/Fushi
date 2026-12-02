@@ -240,8 +240,8 @@ extension _VideoSidePanel on _VideoFushiPageState {
     if (current == null || current.kind == kind) return;
     if (kind == _VideoSidePanelKind.quality &&
         _isYoutubeStream &&
-        !_youtubeVariantsResolved &&
-        !_youtubeVariantsLoading) {
+        !_episode.youtubeVariantsResolved &&
+        !_episode.youtubeVariantsLoading) {
       unawaited(_ensureYoutubeVariantsLoaded());
     }
     _videoSidePanel.value = _VideoSidePanelState(

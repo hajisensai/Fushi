@@ -12,6 +12,10 @@ import 'package:fushi_engine/media/video/media_server_video_path.dart';
 import 'package:fushi_engine/media/video/video_book_repository.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 
+import '../../helpers/video_progress_seed.dart';
+import 'package:fushi_engine/media/video/progress/video_progress_store.dart';
+import '../../helpers/video_progress_fields.dart';
+
 /// 手动「标记已看 / 未看」：真写库 + 真跑「下一集」选择器，焊死两件事：
 /// 1. 标记会清掉续播位置——否则已打勾但断点停在中途会被判成「重看到一半」，
 ///    「下一集」不推进；
@@ -25,15 +29,16 @@ void main() {
     return db;
   }
 
-  Future<void> seed(FushiDatabase db, String uid, {int positionMs = 0}) =>
-      db.upsertVideoBook(
-        VideoBooksCompanion(
-          bookUid: Value<String>(uid),
-          title: Value<String>(uid),
-          videoPath: Value<String>('/abs/$uid.mkv'),
-          lastPositionMs: Value<int>(positionMs),
-        ),
-      );
+  Future<void> seed(FushiDatabase db, String uid, {int positionMs = 0}) async {
+    await db.upsertVideoBook(
+      VideoBooksCompanion(
+        bookUid: Value<String>(uid),
+        title: Value<String>(uid),
+        videoPath: Value<String>('/abs/$uid.mkv'),
+      ),
+    );
+    await seedVideoProgress(db, uid, positionMs: positionMs);
+  }
 
   CollectionMemberProgress progressOf(VideoBookRow row) =>
       CollectionMemberProgress(
@@ -72,7 +77,9 @@ void main() {
   test('取消已看：完成标记与片尾位置一起收回', () async {
     final FushiDatabase db = openDb();
     await seed(db, 'ep1', positionMs: durationMs - 1000);
-    await db.markVideoCompleted('ep1', DateTime.now());
+    await VideoProgressStore.of(
+      db,
+    ).markCompleted('ep1', at: (DateTime.now()).millisecondsSinceEpoch);
 
     await setVideosWatched(
       db: db,
@@ -91,7 +98,9 @@ void main() {
     final FushiDatabase db = openDb();
     await seed(db, 'ep1', positionMs: 60 * 1000);
     final DateTime first = DateTime.fromMillisecondsSinceEpoch(1700000000000);
-    await db.markVideoCompleted('ep1', first);
+    await VideoProgressStore.of(
+      db,
+    ).markCompleted('ep1', at: (first).millisecondsSinceEpoch);
 
     await setVideosWatched(
       db: db,
@@ -159,7 +168,7 @@ void main() {
     final FushiDatabase db = openDb();
     await seed(db, 'ep1', positionMs: 5 * 60 * 1000);
     // 旧断点的戳停在很早以前：标记若不盖新戳，同步会拿 host 的旧断点灌回来。
-    await db.setPrefTyped<int>(videoRemotePositionAtPrefKey('ep1'), 1000);
+    await setTestVideoPositionAt(db, 'ep1', 1000);
     final DateTime now = DateTime.fromMillisecondsSinceEpoch(1800000000000);
 
     await setVideosWatched(
@@ -170,24 +179,15 @@ void main() {
       now: now,
     );
 
+    expect(await testVideoPositionMs(db, 'ep1'), 0);
+    expect(await testVideoPositionAt(db, 'ep1'), now.millisecondsSinceEpoch);
+    expect(await testVideoCompletedAt(db, 'ep1'), now.millisecondsSinceEpoch);
     expect(
-      await db.getPrefTyped<int>(videoRemotePositionPrefKey('ep1'), -1),
-      0,
-    );
-    expect(
-      await db.getPrefTyped<int>(videoRemotePositionAtPrefKey('ep1'), 0),
+      await testVideoCompletedStampAt(db, 'ep1'),
       now.millisecondsSinceEpoch,
     );
     expect(
-      await db.getPrefTyped<int>(videoRemoteCompletedPrefKey('ep1'), 0),
-      now.millisecondsSinceEpoch,
-    );
-    expect(
-      await db.getPrefTyped<int>(videoRemoteCompletedAtPrefKey('ep1'), 0),
-      now.millisecondsSinceEpoch,
-    );
-    expect(
-      await db.getPrefTyped<int>(videoRemoteCompletedAtPrefKey('missing'), 0),
+      await testVideoCompletedStampAt(db, 'missing'),
       0,
       reason: '不存在的行不写镜像键（否则凭空进同步基底）',
     );
@@ -201,12 +201,12 @@ void main() {
       now: later,
     );
     expect(
-      await db.getPrefTyped<int>(videoRemoteCompletedPrefKey('ep1'), -1),
+      await testVideoCompletedAt(db, 'ep1'),
       0,
       reason: '取消已看 = 「未看完」也是一次带戳写，能跨设备收敛',
     );
     expect(
-      await db.getPrefTyped<int>(videoRemoteCompletedAtPrefKey('ep1'), 0),
+      await testVideoCompletedStampAt(db, 'ep1'),
       later.millisecondsSinceEpoch,
     );
   });
@@ -229,14 +229,8 @@ void main() {
     final VideoBookRow ep1 = (await db.getVideoBookByBookUid('ep1'))!;
     expect(ep1.completedAt, done);
     expect(ep1.lastPositionMs, 90 * 1000);
-    expect(
-      await db.getPrefTyped<int>(videoRemotePositionPrefKey('ep1'), 0),
-      90 * 1000,
-    );
-    expect(
-      await db.getPrefTyped<int>(videoRemoteCompletedPrefKey('ep1'), 0),
-      done.millisecondsSinceEpoch,
-    );
+    expect(await testVideoPositionMs(db, 'ep1'), 90 * 1000);
+    expect(await testVideoCompletedAt(db, 'ep1'), done.millisecondsSinceEpoch);
   });
 
   test('本地入库的媒体服务器条目：本地写库 + 回写那台服务器；同一条目不重发', () async {

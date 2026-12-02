@@ -2,6 +2,8 @@ import 'package:drift/native.dart';
 import 'package:test/test.dart';
 import 'package:fushi_core/fushi_core.dart';
 
+import 'package:fushi_engine/media/video/progress/video_progress_store.dart';
+
 // v92 起累加 DAO（addVideoWatchStatistic / addVideoHourlyWatchTime / recordWatchFlush）
 // 已删：本地写入面只写 study_segments 事实表（新语义见 study_segments_test.dart）。
 // video_watch_statistics / video_hourly_logs 冻结为 legacy，只剩同步落地的 OVERWRITE
@@ -61,8 +63,12 @@ void main() {
     );
     final t1 = DateTime(2026, 6, 6, 10);
     final t2 = DateTime(2026, 6, 6, 12);
-    await db.markVideoCompleted('u1', t1);
-    await db.markVideoCompleted('u1', t2); // 不覆盖
+    await VideoProgressStore.of(
+      db,
+    ).markCompleted('u1', at: (t1).millisecondsSinceEpoch);
+    await VideoProgressStore.of(
+      db,
+    ).markCompleted('u1', at: (t2).millisecondsSinceEpoch); // 不覆盖
     final row = await db.getVideoBookByBookUid('u1');
     expect(row!.completedAt, t1);
   });

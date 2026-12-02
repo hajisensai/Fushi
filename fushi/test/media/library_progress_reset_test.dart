@@ -8,6 +8,8 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/video/video_book_repository.dart';
 import 'package:fushi_engine/stats/stat_facts.dart';
 
+import '../helpers/video_progress_seed.dart';
+
 // 库页「重置阅读状态 / 清除观看进度」（用户 2026-10-05：误点开一本书之后要能变回
 // 没读过，并可选撤掉学习记录）的落地层行为契约：
 //  * 位置写回开头（不删行——删行会被互联 / 云同步从对端灌回），读完标记清空；
@@ -282,11 +284,15 @@ void main() {
               bookUid: 'v1',
               title: 'Ep 1',
               videoPath: '/tmp/v1.mp4',
-              lastPositionMs: const Value(90000),
-              lastPlayedAt: const Value(123),
-              completedAt: Value(DateTime(2026, 9, 1)),
             ),
           );
+      await seedVideoProgress(
+        db,
+        'v1',
+        positionMs: 90000,
+        playedAt: 123,
+        completedAt: DateTime(2026, 9, 1),
+      );
     }
 
     test('清进度 + 撤最近一次观看会话', () async {
@@ -314,7 +320,7 @@ void main() {
       );
 
       final VideoBookRow row = await (db.select(
-        db.videoBooks,
+        db.videoBookEntries,
       )..where((t) => t.bookUid.equals('v1'))).getSingle();
       expect(row.lastPositionMs, 0);
       expect(row.lastPlayedAt, isNull);

@@ -24,15 +24,10 @@ import 'package:fushi_engine/media/video/subtitle/asr_proofread/video_subtitle_d
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/video_subtitle_pipeline.dart'
     show videoSubtitleJobsRootUnder;
 import 'package:fushi_engine/media/video/video_local_files.dart';
+import 'package:fushi_engine/media/video/progress/video_progress_store.dart';
 import 'package:fushi_engine/media/video/video_path_migration.dart';
 import 'package:fushi_engine/media/video/video_storage.dart';
 import 'package:fushi_engine/sync/deletion_propagation.dart';
-import 'package:fushi_engine/sync/fushi_library_host_service.dart'
-    show
-        videoRemoteCompletedAtPrefKey,
-        videoRemoteCompletedPrefKey,
-        videoRemotePositionAtPrefKey,
-        videoRemotePositionPrefKey;
 import 'package:fushi_engine/media/video/video_playback_settings_store.dart';
 import 'package:fushi_engine/utils/misc/fushi_time_format.dart';
 import 'package:fushi_engine/foundation/engine_log.dart';
@@ -257,7 +252,7 @@ class VideoBookRepository {
 
   /// 统一合集 Phase 2：把一个多集播放列表拆成 N 条独立 VideoBooks 行 + 一个 playlist
   /// [MediaCollections]（成员按序）。是「导入时拆集」的单一真相源，落库形状沿用已
-  /// 删除的 v38 拆集迁移（每集自带 positionMs 进 lastPositionMs；
+  /// 删除的 v38 拆集迁移（每集自带的 positionMs 记成该集的断点，时刻未知；
   /// 每集 uid = coreUniqueVideoBookUid(coreSingleVideoBookUid(path))；playlistJson 不写、
   /// currentEpisode 恒 0；completed_at 不设）。整批包一个事务：全成或全回滚。
   ///
@@ -323,12 +318,12 @@ class VideoBookRepository {
               e.title.isNotEmpty ? e.title : p.basenameWithoutExtension(e.path),
             ),
             videoPath: Value(e.path),
-            lastPositionMs: Value(e.positionMs),
             embeddedSubtitleTrack: const Value<int?>(0),
             importedAt: Value(DateTime.now().millisecondsSinceEpoch),
           ),
           sourceId: sourceId,
         );
+        await _adoptPlaylistEntryPosition(uid, e);
         if (reuseExistingPaths) {
           // 同一份清单里同一路径出现两次：第二次复用本次刚建的那行。
           final VideoBookRow created = (await _db.getVideoBookByBookUid(uid))!;
@@ -468,12 +463,12 @@ class VideoBookRepository {
               e.title.isNotEmpty ? e.title : p.basenameWithoutExtension(e.path),
             ),
             videoPath: Value(e.path),
-            lastPositionMs: Value(e.positionMs),
             embeddedSubtitleTrack: const Value<int?>(0),
             importedAt: Value(DateTime.now().millisecondsSinceEpoch),
           ),
           sourceId: sourceId,
         );
+        await _adoptPlaylistEntryPosition(uid, e);
         await _db.addToCollection(
           collectionId,
           MediaKind.video,
@@ -622,6 +617,9 @@ class VideoBookRepository {
 
   Future<List<VideoBookRow>> listAll() => _db.allVideoBooks();
 
+  /// 本库的视频进度写口（[VideoProgressStore.of]）。
+  VideoProgressStore get progress => VideoProgressStore.of(_db);
+
   /// 监听视频库行集合（uid）变化，供库页在任意导入路径（页内 / 拖拽 / 外部
   /// 「用 Fushi 打开」/ 远端下载）落库后自动刷新（BUG-793）。
   Stream<List<String>> watchVideoBookUids() => _db.watchVideoBookUids();
@@ -768,129 +766,67 @@ class VideoBookRepository {
     return out;
   }
 
-  /// 写播放断点。[playedAt] 默认取当下（本机播放路径）——断点与「什么时候留下的」
-  /// 同一次落库，合集续播才能按「刚才在看哪一集」选集（BUG-1542）。远端进度回灌
-  /// 显式传对端时刻，别用默认值。
-  Future<void> updatePosition(
-    String bookUid,
-    int positionMs, {
-    int? playedAt,
-  }) => _db.updateVideoBookPosition(
-    bookUid,
-    positionMs,
-    playedAt: playedAt ?? DateTime.now().millisecondsSinceEpoch,
-  );
+  /// 播放列表条目自带的断点（m3u8 清单里记的每集进度）记成新建那一集的断点；时刻
+  /// 未知（戳 0），任何带戳的进度都比它新。
+  Future<void> _adoptPlaylistEntryPosition(String uid, PlaylistEntry e) async {
+    if (e.positionMs <= 0) return;
+    await VideoProgressStore.of(
+      _db,
+    ).putPosition(VideoProgressKey(uid), positionMs: e.positionMs, at: 0);
+  }
 
-  /// 清除观看进度（卡菜单「清除观看进度」）：行级四列归零走
-  /// [FushiDatabase.clearVideoBookWatchProgress]，再把互联 LWW 镜像键
-  /// `video_remote_position_<uid>` / `_at_` 盖成「位置 0 @ 现在」。
+  /// 清除观看进度（卡菜单「清除观看进度」）：进度表上断点归零、看完标记清掉，两者都
+  /// 盖戳 = 现在（[VideoProgressStore.clear]）；同一事务把行上的集指针归零——这几项
+  /// 合起来才是「这一集有没有看过的痕迹」。
   ///
-  /// 为什么必须盖戳：全量同步（sync_orchestrator `_syncVideoProgressLive`）读本地
-  /// 进度时位置取行、**时间戳取 `_at_` prefs**，与 host 逐条「严格较新者胜」。只清行
-  /// 不盖戳，本地仍是「0 @ 上次播放时刻」，host 那边同一时刻的旧进度至少打平、
-  /// 对端后来看过就直接更新——下一次同步把刚清掉的进度原样灌回来，用户清了等于
-  /// 没清。盖成 now 后本地严格更新，把「清除」当成一次进度写入推给 host。
-  ///
-  /// 看完标记同理：行上的 completedAt 一起清，镜像键 `video_remote_completed_` 盖成
-  /// 「未看完 @ 现在」，对端的旧「已看」不会被同步回来（[setWatched] 同一纪律）。
-  ///
-  /// 已知边界：进度 wire 只有 (positionMs, updatedAtMs) 两个字段，host 收到后镜像
-  /// 行会写 `lastPlayedAt = now`（BUG-1731 纪律），所以 host 侧这一集会剩「位置 0
-  /// 但有时刻」的痕迹——不显示「已看到」徽标，但合集续播锚点仍停在这一集而不是回退。
-  /// 要消掉得给 wire 加「清除」语义，超出本方法范围。
+  /// 盖戳的理由：同步时本机进度与对端逐条「严格较新者胜」。不盖戳，本机仍是「0 @
+  /// 上次播放时刻」，对端同一时刻的旧进度至少打平、后来看过就直接更新——下一次同步把
+  /// 刚清掉的进度原样灌回来。盖成现在后本机严格更新，「清除」作为一次写入推给对端。
   Future<void> clearWatchProgress(String bookUid) => _db.transaction(() async {
-    await _db.clearVideoBookWatchProgress(bookUid);
-    final int nowMs = DateTime.now().millisecondsSinceEpoch;
-    await _stampWatchState(
-      bookUid,
-      positionMs: 0,
-      completedAt: null,
-      nowMs: nowMs,
-    );
+    await VideoProgressStore.of(_db).clear(bookUid);
+    await _db.updateVideoBookEpisode(bookUid, 0);
   });
 
   /// 手动「标记已看 / 未看」（视频库卡菜单、合集详情页、CLI / AI 操作共用的唯一
-  /// 写入口）：行级 completedAt + 断点归零走
-  /// [FushiDatabase.setVideoBooksWatched]，同一事务里给每条存在的行盖互联 LWW 镜像
-  /// ——位置 `video_remote_position_` = 「0 @ 现在」、看完标记
-  /// `video_remote_completed_` = 「行上的 completedAt @ 现在」。
-  ///
-  /// 为什么必须盖戳（与 [clearWatchProgress] 同理）：全量同步读本地进度的时间戳取
-  /// `_at_` prefs。只清行不盖戳，本地仍是「0 @ 上次播放时刻」，host 上的旧断点至少
-  /// 打平——下一次同步把中途断点灌回来，刚标的已看立刻变成「重看到一半」。看完标记
-  /// 本身也经播放偏好通道（`VideoPlaybackSyncState.completedAt`）逐字段 LWW，两台
-  /// 设备收敛到同一份真相，而不是各留各的。
-  ///
-  /// [watched] = true 时已看过的行保留原完成时刻。返回 completedAt 真变了的条数与
-  /// 写后的行（调用方据此做服务器回写等后续）。
+  /// 写入口），见 [VideoProgressStore.setWatched]。只对存在的行写；返回看完标记真变了的
+  /// 条数与写后的行（调用方据此做服务器回写等后续）。
   Future<({int changed, List<VideoBookRow> rows})> setWatched(
     List<String> bookUids, {
     required bool watched,
     DateTime? now,
-  }) {
-    if (bookUids.isEmpty) {
-      return Future<({int changed, List<VideoBookRow> rows})>.value((
-        changed: 0,
-        rows: const <VideoBookRow>[],
-      ));
-    }
-    final DateTime at = now ?? DateTime.now();
-    return _db.transaction(() async {
-      final ({int changed, List<VideoBookRow> rows}) result = await _db
-          .setVideoBooksWatched(bookUids, watched ? at : null);
-      for (final VideoBookRow row in result.rows) {
-        await _stampWatchState(
-          row.bookUid,
-          positionMs: 0,
-          completedAt: row.completedAt,
-          nowMs: at.millisecondsSinceEpoch,
+  }) => _db.transaction(() async {
+    final List<String> present = <String>[
+      for (final VideoBookRow row in await _db.getVideoBooksByBookUids(
+        bookUids,
+      ))
+        row.bookUid,
+    ];
+    final ({int changed, List<VideoWatchState> before}) result =
+        await VideoProgressStore.of(_db).setWatched(
+          present,
+          watched: watched,
+          at: now?.millisecondsSinceEpoch,
         );
-      }
-      return result;
-    });
-  }
+    return (
+      changed: result.changed,
+      rows: await _db.getVideoBooksByBookUids(present),
+    );
+  });
 
   /// 原样恢复一行的「看完标记 + 断点」（撤销 [setWatched] 用：AI / CLI 写操作必须
-  /// 可撤销，取消已看清掉的断点要能还回去）。恢复本身是一次新的本地写入，镜像键
-  /// 按「现在」盖戳，对端随下一次同步跟上，而不是被对端旧值盖回去。行不存在时
-  /// no-op。
+  /// 可撤销）。行不存在时 no-op。
   Future<void> restoreWatchState(
     String bookUid, {
     required DateTime? completedAt,
     required int positionMs,
   }) => _db.transaction(() async {
     if (await _db.getVideoBookByBookUid(bookUid) == null) return;
-    await _db.restoreVideoBookWatchState(
-      bookUid,
-      completedAt: completedAt,
+    await VideoProgressStore.of(_db).restoreWatchState((
+      videoUid: bookUid,
+      completedAt: completedAt?.millisecondsSinceEpoch,
       positionMs: positionMs,
-    );
-    await _stampWatchState(
-      bookUid,
-      positionMs: positionMs,
-      completedAt: completedAt,
-      nowMs: DateTime.now().millisecondsSinceEpoch,
-    );
+    ));
   });
-
-  /// 给一行的断点与看完标记盖互联 LWW 镜像（值 + `_at_` 戳）。
-  Future<void> _stampWatchState(
-    String bookUid, {
-    required int positionMs,
-    required DateTime? completedAt,
-    required int nowMs,
-  }) async {
-    await _db.setPrefTyped<int>(
-      videoRemotePositionPrefKey(bookUid),
-      positionMs,
-    );
-    await _db.setPrefTyped<int>(videoRemotePositionAtPrefKey(bookUid), nowMs);
-    await _db.setPrefTyped<int>(
-      videoRemoteCompletedPrefKey(bookUid),
-      completedAt?.millisecondsSinceEpoch ?? 0,
-    );
-    await _db.setPrefTyped<int>(videoRemoteCompletedAtPrefKey(bookUid), nowMs);
-  }
 
   /// Updates local file paths after app-owned media is relocated.
   ///

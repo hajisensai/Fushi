@@ -35,6 +35,8 @@ import 'package:fushi_core/fushi_core.dart';
 
 import 'test_helpers.dart';
 
+import '../test/helpers/video_progress_seed.dart';
+
 /// 故障现场素材：6.7GB / h264 1080p / 16 条流（flac + truehd + ac3 + ass×2 +
 /// PGS×2 + 8 个字体附件）。容器重是复现条件的一部分，别换成轻素材。
 const String _kEpisode =
@@ -74,9 +76,9 @@ void main() {
           bookUid: const Value(_kBookUid),
           title: const Value('itest reopen same episode'),
           videoPath: const Value(_kEpisode),
-          lastPositionMs: const Value(0),
         ),
       );
+      await seedVideoProgress(appModel.database, _kBookUid, positionMs: 0);
 
       final NavigatorState navigator = tester.state<NavigatorState>(
         find.byType(Navigator).first,

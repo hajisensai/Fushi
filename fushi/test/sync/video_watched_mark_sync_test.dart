@@ -21,11 +21,13 @@ import 'package:fushi/src/sync/sync_orchestrator.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/video/video_book_repository.dart';
-import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
 import 'package:fushi_engine/sync/local_library_host_service.dart';
 import 'package:path/path.dart' as p;
 import '../support/app_host_test_assembly.dart';
+
+import '../helpers/video_progress_seed.dart';
+import '../helpers/video_progress_fields.dart';
 
 FushiDatabase _memDb() =>
     FushiDatabase.forTesting(DatabaseConnection(NativeDatabase.memory()));
@@ -69,27 +71,27 @@ void main() {
         bookUid: _uid,
         title: 'EP1',
         videoPath: file.path,
-        lastPositionMs: const Value(_oldPositionMs),
       ),
     );
-    await hostDb.setPrefTyped<int>(
-      videoRemotePositionPrefKey(_uid),
-      _oldPositionMs,
+    await seedVideoProgress(
+      hostDb,
+      _uid,
+      positionMs: _oldPositionMs,
+      playedAt: 5000,
     );
-    await hostDb.setPrefTyped<int>(videoRemotePositionAtPrefKey(_uid), 5000);
     await localDb.upsertVideoBook(
       VideoBooksCompanion.insert(
         bookUid: _uid,
         title: 'EP1',
         videoPath: '/tmp/ep1.mp4',
-        lastPositionMs: const Value(_oldPositionMs),
       ),
     );
-    await localDb.setPrefTyped<int>(
-      videoRemotePositionPrefKey(_uid),
-      _oldPositionMs,
+    await seedVideoProgress(
+      localDb,
+      _uid,
+      positionMs: _oldPositionMs,
+      playedAt: 5000,
     );
-    await localDb.setPrefTyped<int>(videoRemotePositionAtPrefKey(_uid), 5000);
     // 「上次同步已对齐」要落成位置基线：无基线时两端不等判冲突、不比墙钟
     // （BUG-4435），标记已看要靠「只一端偏离基线」才能单向收敛。
     await localDb.setSyncBaseline(
@@ -157,10 +159,7 @@ void main() {
       host.completedAt!.millisecondsSinceEpoch,
       local.completedAt!.millisecondsSinceEpoch,
     );
-    expect(
-      await hostDb.getPrefTyped<int>(videoRemotePositionPrefKey(_uid), -1),
-      0,
-    );
+    expect(await testVideoPositionMs(hostDb, _uid), 0);
 
     // 再同步一轮：两端已收敛，状态不抖动。
     await syncOnce();

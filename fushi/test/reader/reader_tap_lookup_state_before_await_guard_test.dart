@@ -186,7 +186,7 @@ void main() {
       );
       // 顺序：写点 → 续播 cue → cue 文本覆盖 currentSentence → 查词。
       final int restart = body.indexOf(
-        'if (_pausedForLookup) _lookupRestartCue = _lookupCue;',
+        'if (_lookupHolds.resumeOwed) _lookupRestartCue = _lookupCue;',
       );
       final int sync = body.indexOf('_syncCueSentence();');
       expect(restart, greaterThan(apply));

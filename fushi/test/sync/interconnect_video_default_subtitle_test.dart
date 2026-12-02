@@ -23,6 +23,7 @@ import 'dart:io';
 import 'package:drift/drift.dart' hide isNull, isNotNull;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi_engine/media/video/host_episode_index.dart';
 import 'package:fushi_engine/media/video/video_sidecar.dart';
 import 'package:fushi_engine/sync/local_library_host_service.dart';
 import 'package:fushi/src/sync/interconnect_sync_backend.dart';
@@ -484,7 +485,7 @@ void main() {
           'video/show',
           sub,
           suffix: '.ja.srt',
-          episodeIndex: 1,
+          episodeIndex: HostEpisodeIndex(1),
         ),
         RemoteSubtitleDefaultUpload.applied,
       );
@@ -697,7 +698,7 @@ void main() {
           'video/movie',
           sub,
           suffix: '.ja.srt',
-          episodeIndex: 1,
+          episodeIndex: HostEpisodeIndex(1),
         ),
         RemoteSubtitleDefaultUpload.hostUnsupported,
       );

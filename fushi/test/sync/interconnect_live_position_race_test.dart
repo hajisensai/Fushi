@@ -23,6 +23,8 @@ import 'package:fushi_engine/sync/local_library_host_service.dart';
 import 'package:path/path.dart' as p;
 import '../support/app_host_test_assembly.dart';
 
+import '../helpers/video_progress_fields.dart';
+
 FushiDatabase _memDb() =>
     FushiDatabase.forTesting(DatabaseConnection(NativeDatabase.memory()));
 
@@ -166,14 +168,8 @@ void main() {
       );
 
   Future<void> setLocal(int pos, int at) async {
-    await clientDb.setPrefTyped<int>(
-      videoRemotePositionPrefKey(_videoUid),
-      pos,
-    );
-    await clientDb.setPrefTyped<int>(
-      videoRemotePositionAtPrefKey(_videoUid),
-      at,
-    );
+    await setTestVideoPositionMs(clientDb, _videoUid, pos);
+    await setTestVideoPositionAt(clientDb, _videoUid, at);
   }
 
   Future<int> hostPos() async =>

@@ -634,26 +634,6 @@ mixin _FushiDbPrefsMedia
   Future<void> setPrefTyped<T>(String key, T value) =>
       setPref(key, PrefCodec.encode(value));
 
-  /// 「比较后写入」（BUG-3537）：仅当 int 偏好 [stampKey]（缺省按 0 读）仍等于
-  /// [expectedStamp] 时执行 [write]，返回是否执行。
-  ///
-  /// 给「位置 + 时间戳」成对存在偏好里的视频远端断点用（有声书断点 v183 起在
-  /// `audiobook_progress` 的同一行里，见 `AudiobookStateStore`）：出站同步在
-  /// 「读本地 → 等网络 → 写本地」之间，本机作为互联 host 的对端 PUT 或本机播放器
-  /// 可能已写进更新的断点；时间戳一变，旧决策即作废，放弃这次落地交给下一轮。
-  /// 重读与 [write] 同在一个事务里（[write] 内的 drift 写自动落进同一事务），
-  /// 中间不会有写者插队。
-  Future<bool> runIfIntPrefUnchanged({
-    required String stampKey,
-    required int expectedStamp,
-    required Future<void> Function() write,
-  }) => transaction(() async {
-    final int current = await getPrefTyped<int>(stampKey, 0);
-    if (current != expectedStamp) return false;
-    await write();
-    return true;
-  });
-
   Future<void> deletePref(String key) => _deletePref(key, null);
 
   Future<void> _deletePref(String key, PrefWriteTicket? ticket) =>
@@ -878,11 +858,13 @@ mixin _FushiDbPrefsMedia
     return changed;
   }
 
+  /// 一行视频连同它 `(book_uid, 0)` 的进度投影（视图 `video_book_entries`）。
   Future<VideoBookRow?> getVideoBookByBookUid(String bookUid) => (select(
-    videoBooks,
+    videoBookEntries,
   )..where((t) => t.bookUid.equals(bookUid))).getSingleOrNull();
 
-  Future<List<VideoBookRow>> allVideoBooks() => select(videoBooks).get();
+  /// 全部视频行（含进度投影，见 [getVideoBookByBookUid]）。
+  Future<List<VideoBookRow>> allVideoBooks() => select(videoBookEntries).get();
 
   /// 全部视频行的瘦投影：只取 `book_uid` / `title` / `video_path`，顺序同
   /// [allVideoBooks]（rowid）。
@@ -919,7 +901,9 @@ mixin _FushiDbPrefsMedia
       _kVideoDeleteChunkSize,
     )) {
       rows.addAll(
-        await (select(videoBooks)..where((t) => t.bookUid.isIn(chunk))).get(),
+        await (select(
+          videoBookEntries,
+        )..where((t) => t.bookUid.isIn(chunk))).get(),
       );
     }
     return rows;

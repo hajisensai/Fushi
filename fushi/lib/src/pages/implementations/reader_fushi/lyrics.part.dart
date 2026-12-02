@@ -785,7 +785,7 @@ extension _ReaderLyrics on _ReaderFushiPageState {
       isPlaying: ctrl.isPlaying,
       // 查词临时暂停 + 关弹窗后恢复在途（播放器异步起播）都算「按住」：这期间覆盖层
       // 布局冻结（awLXfD49Ep / M8YDOqJ5Bm）。
-      playbackHeldForLookup: _pausedForLookup || _lookupResumeInFlight,
+      playbackHeldForLookup: _lookupHolds.resumeOwed || _lookupResumeInFlight,
       speed: ctrl.speed,
       lyricsMasked: ReaderFushiSource.instance.lyricsBlur,
       clock: _ReaderLyricsClock(this),
