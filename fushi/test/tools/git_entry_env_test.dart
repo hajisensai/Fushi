@@ -3,7 +3,7 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
-/// 本仓交给 git 去跑的脚本（post-checkout / post-merge 钩子、i18n 合并驱动）
+/// 本仓交给 git 去跑的脚本（post-checkout / post-merge 钩子、合并驱动）
 /// 起任何 Dart / Flutter 之前必须先清掉 git 导出的仓库局部变量（BUG-5537、
 /// BUG-5749）。
 ///
@@ -22,22 +22,28 @@ import 'package:test/test.dart';
 /// 这里分两层钉死整类：
 ///  1. 登记面：扫描面从 `git ls-files` 派生（全部受跟踪的脚本 / 配置 / 代码，见
 ///     [_scanSurface]），不手列文件。其中每一处 git 配置写入——持久的
-///     `git config`、单次的 `git -c`、Dart / JS 参数表里的 `'config', 键, 值` 与
-///     `'-c', '键=值'`、`GIT_CONFIG_KEY_<n>` 环境注入——只要键不在一份很短的
-///     无害白名单（[_inertKey]）里，就当成 git 会执行的命令：值必须是
-///     `sh tool/git_hooks/` 下的入口脚本，且入口在下面的实跑场景里。
-///     `include.path` / `includeIf.*.path`、`GIT_CONFIG_GLOBAL` 这类引入别的配置
-///     文件的写法一律红（被引入的文件里能定义驱动 / 别名，扫描看不到）；键名或
-///     值认不出来同样红。钩子只许 `tool/git_hooks/install.sh` 装：别的文件里出现
-///     钩子目录或直接改 git 配置文件（`--git-path hooks`、`.git/hooks`、
-///     `.git/config`）就红。新出现的执行类键、新的注册源都默认变红，而不是默认
-///     放行。
-///  2. 实跑：临时仓库 + linked worktree，装真钩子块、按 setup 注册的原样命令
-///     接驱动，FLUTTER_ROOT 指向一份假 SDK——它的启动脚本和自带 dart 都是记录
+///     `git config`、单次的 `git -c`、Dart / JS / Python / Rust 参数表与
+///     PowerShell `@( … )` 数组里的 `'config', 键, 值` 与 `'-c', '键=值'`、
+///     `GIT_CONFIG_KEY_<n>` 环境注入——只要键不在一份很短的无害白名单
+///     （[_inertKey]）里，就当成 git 会执行的命令：值必须整串就是
+///     `sh tool/git_hooks/<入口>.sh [%O %A %B]`（[_entryCommand]），且入口在下面
+///     的实跑场景里。`include.path` / `includeIf.*.path`、`GIT_CONFIG_GLOBAL` 这类
+///     引入别的配置文件的写法一律红（被引入的文件里能定义驱动 / 别名，扫描看
+///     不到）；键名、值或 git 的子命令认不出来（变量、PowerShell `@` 展开）同样
+///     红。钩子只许 `tool/git_hooks/install.sh` 装：别的文件里取了 git 目录
+///     （`--git-dir` / `--git-common-dir` / `--absolute-git-dir` / `--git-path`、
+///     `.git` 路径）又出现 `hooks` 路径段，或把 git 目录与 hooks / config 拼成
+///     路径，就红（[findGitDirWrites]）。新出现的执行类键、新的注册源都默认变红，
+///     而不是默认放行；逐文件核过的例外按「键 + 值的形状」/ 行原文登记。
+///  2. 实跑：临时仓库 + linked worktree，装真钩子块（预先放着上一版不清变量的
+///     块，验 install.sh 原地升级且幂等）、按 install.sh 注册的原样命令接两个合并
+///     驱动，FLUTTER_ROOT 指向一份假 SDK——它的启动脚本和自带 dart 都是记录
 ///     身份与 `GIT_DIR` 的探针。每次 checkout / merge 后入口起的必须是 SDK 自带
-///     的 dart 二进制、且看到的 `GIT_DIR` 是 `<unset>`；同一钩子里用户自己的一行
-///     （对照组）必须看得到 `GIT_DIR`，证明场景确实带着这些变量。探针不是真
-///     SDK，测试本身绝不会把跑测试那台机器的 SDK 写坏。
+///     的 dart 二进制、且看到的 `GIT_DIR` 是 `<unset>`；checkout 到 gen_i18n.sh
+///     还是旧版（不清变量、经启动脚本起 Dart）的提交时，旧脚本看到的也必须是
+///     `<unset>`——变量由所有 worktree 共用的钩子块自己清。同一钩子里用户自己的
+///     一行（对照组）必须看得到 `GIT_DIR`，证明场景确实带着这些变量。探针不是
+///     真 SDK，测试本身绝不会把跑测试那台机器的 SDK 写坏。
 void main() {
   final Directory repoRoot = Directory('..').absolute;
   String read(String rel) =>
@@ -52,28 +58,45 @@ void main() {
       all.scannedFiles.add(rel);
       final GitConfigVerdict one = judgeGitConfigWrites(
         scanGitConfigRegistrations(text),
-        reviewed: _reviewedNonCommandWrites[rel] ?? const <String>{},
+        reviewed: _reviewedNonCommandWrites[rel] ?? const <String, RegExp>{},
       );
       one.commands.forEach((String key, String value) {
         all.commands.putIfAbsent(key, () => value);
         all.sources.putIfAbsent(key, () => rel);
       });
-      all.problems.addAll(one.problems.map((String p) => '$rel: $p'));
+      final Map<String, String> opaque =
+          _reviewedOpaqueGitCalls[rel] ?? const <String, String>{};
+      all.problems.addAll(
+        one.problems
+            .where(
+              (String p) =>
+                  !opaque.keys.any((String l) => p.trimRight().endsWith(l)),
+            )
+            .map((String p) => '$rel: $p'),
+      );
       if (rel != 'tool/git_hooks/install.sh') {
+        final Map<String, String> ok =
+            _reviewedGitDirLines[rel] ?? const <String, String>{};
         all.problems.addAll(
-          findGitDirWrites(text).map(
-            (String l) =>
-                '$rel: 直接碰了 git 钩子目录 / 配置文件（钩子只许 tool/git_hooks/install.sh 装，'
-                '配置只许经 git config 写）：$l',
-          ),
+          findGitDirWrites(text)
+              .where((String l) => !ok.containsKey(l))
+              .map(
+                (String l) =>
+                    '$rel: 直接碰了 git 钩子目录 / 配置文件（钩子只许 tool/git_hooks/install.sh 装，'
+                    '配置只许经 git config 写）：$l',
+              ),
         );
       }
     }
     return all;
   }
 
-  /// install.sh 写进钩子块、由钩子调用的脚本。install.sh 是唯一装钩子的地方，
-  /// 由 [findGitDirWrites] 对全部受跟踪文件保证。
+  /// install.sh 写进钩子块、由钩子调用的脚本。install.sh 是唯一装钩子的地方：
+  /// [findGitDirWrites] 按机制（取 git 目录 + 出现 `hooks` 路径段 / 把 git 目录
+  /// 与 hooks、config 拼成路径）扫全部受跟踪文件，核过的行逐条登记在
+  /// [_reviewedGitDirLines]。它是源码扫描：`git rev-parse` 的输出经过别的进程、
+  /// 文件中转后再拼路径的写法看不到——钩子块本身先清变量再调脚本（实跑 ④）兜住
+  /// 这类漏网的后果。
   Set<String> hookScripts() {
     final String installer = read('tool/git_hooks/install.sh');
     return RegExp(
@@ -83,7 +106,19 @@ void main() {
   }
 
   /// 实跑场景覆盖到的 git 入口脚本。新入口要先在下面加场景再加进这里。
-  const Set<String> covered = <String>{'gen_i18n.sh', 'i18n_merge_driver.sh'};
+  const Set<String> covered = <String>{
+    'gen_i18n.sh',
+    'i18n_merge_driver.sh',
+    'bugs_index_merge_driver.sh',
+  };
+
+  /// tool/git_hooks/ 下不是 git 入口的脚本：安装器与入口共用的库 / 起 Dart 的
+  /// 公共跑法（入口经它们起 Dart，实跑场景随入口一起覆盖到）。
+  const Set<String> helpers = <String>{
+    'install.sh',
+    'git_env.sh',
+    'run_repo_dart.sh',
+  };
 
   group('登记面解析器', () {
     Map<String, String> commandsOf(String src) =>
@@ -109,6 +144,26 @@ void main() {
         "\$env:GIT_CONFIG_COUNT = '1'\n"
             "\$env:GIT_CONFIG_KEY_0 = 'merge.x.driver'\n"
             "\$env:GIT_CONFIG_VALUE_0 = 'dart fushi/tool/x.dart %O %A %B'\n",
+        // PowerShell 的 @( … ) 数组参数（本仓 build.ps1 / build_runtime.ps1 在用）。
+        "Invoke-Checked git @('-C', \$Src, 'config', 'merge.x.driver', "
+            "'dart fushi/tool/x.dart %O %A %B')",
+        "& git @('-C',\$here,'config','merge.x.driver',"
+            "'dart fushi/tool/x.dart %O %A %B')",
+        "Run-Native git @(\n  '-C'\n  \$Src\n  'config'\n  'merge.x.driver'\n"
+            "  'dart fushi/tool/x.dart %O %A %B'\n)",
+        "& \$gitExe @('config', 'merge.x.driver', "
+            "'dart fushi/tool/x.dart %O %A %B')",
+        "Invoke-Git @('-C', \$self, 'config', 'merge.x.driver', "
+            "'dart fushi/tool/x.dart %O %A %B')",
+        // 名字带 git 的调用 / 第一个参数是 git 可执行文件 / Rust。
+        "_gitRun(<String>['config', 'merge.x.driver', "
+            "'dart fushi/tool/x.dart %O %A %B']);",
+        "runProcess(gitExe, <String>['config', 'merge.x.driver', "
+            "'dart fushi/tool/x.dart %O %A %B']);",
+        'Command::new("git").current_dir(&dir).args(["config", '
+            '"merge.x.driver", "dart fushi/tool/x.dart %O %A %B"])',
+        'Command::new("git").args(&["-c", '
+            '"merge.x.driver=dart fushi/tool/x.dart %O %A %B", "merge"])',
       ]) {
         final GitConfigVerdict v = judgeGitConfigWrites(
           scanGitConfigRegistrations(src),
@@ -149,6 +204,10 @@ void main() {
         "runFushiServerCli(<String>['-c', config.path, 'init'])",
         "Process.runSync('git', ['ls-files', '-i', '-c', '--exclude-standard']);",
         "Process.runSync(bash, <String>['-c', 'chmod +x \"\\\$1\"', '-', f]);",
+        "Invoke-Checked git @('-C', \$Src, 'checkout', '-q', \$Rev)",
+        "Run-Native cmake @('-c', 'x=y')",
+        "& git @('ls-files', '-c')",
+        'Command::new("ffmpeg").args(["-i", a, "-c", "copy", out])',
         '-e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=safe.directory '
             "-e GIT_CONFIG_VALUE_0='*'",
       ]) {
@@ -163,6 +222,12 @@ void main() {
         r'git config alias.gen "sh $script"',
         r'git config $key "sh tool/git_hooks/x.sh"',
         r'git config @args',
+        r'& git @gitArgs',
+        r'git $args',
+        r'git "$@"',
+        r'& git $(Get-Args)',
+        r"$a = @('config', 'merge.x.driver', 'dart x'); & git @a",
+        "Invoke-Checked git @('config', \$key, 'dart x')",
         'git config',
         'git config include.path ../tool/fushi.gitconfig',
         'git config includeIf.gitdir:~/w/.path x.gitconfig',
@@ -178,12 +243,24 @@ void main() {
       }
     });
 
-    test('直接碰钩子目录 / git 配置文件判红', () {
+    test('直接碰钩子目录 / git 配置文件判红（按机制：取 git 目录再拼 hooks / config）', () {
       for (final String src in <String>[
         r'hooks=$(git rev-parse --git-path hooks)',
         'cp x .git/hooks/post-merge',
         'printf x >> .git/config',
         "git(<String>['rev-parse', '--git-path', 'hooks']);",
+        r'cp x "$(git rev-parse --git-dir)/hooks/post-merge"',
+        r'cp x "$(git rev-parse --git-common-dir)/hooks/post-merge"',
+        r'printf x >> "$(git rev-parse --absolute-git-dir)/config"',
+        // 取目录与拼路径分在两行、经过变量（tool/symindex/refresh.ps1 的写法）。
+        "\$commonDir = (& git rev-parse --git-common-dir).Trim()\n"
+            "Copy-Item x (Join-Path \$commonDir 'hooks/post-merge')",
+        "final String gitDir = run(<String>['rev-parse', '--absolute-git-dir']);\n"
+            "File(p.join(gitDir, 'hooks', 'post-merge')).writeAsStringSync(x);",
+        "common=\$(git rev-parse --git-common-dir)\nd=\"\$common\"\n"
+            "cp x \"\$d/hooks/post-merge\"",
+        "File(p.join(gitDir, 'config')).writeAsStringSync(x);",
+        r'Add-Content (Join-Path $gitDir "config") x',
       ]) {
         expect(findGitDirWrites(src), isNotEmpty, reason: src);
       }
@@ -191,9 +268,56 @@ void main() {
         '# git rev-parse --git-path hooks',
         "expect(installer, contains('--git-path hooks'));",
         "git(<String>['rev-parse', '--git-path', 'shallow']);",
+        r'common=$(git rev-parse --git-common-dir); echo "$common/info"',
+        "git config merge.x.name y\ngit rev-parse --git-dir",
+        "Process.run('git', <String>['config', 'user.name', 'x']);",
+        "subprocess.run([\"git\", \"config\", \"user.name\", \"x\"])",
+        "d=\$(git rev-parse --git-dir)\nls .dart_tool/hooks_runner/shared",
+        // 不取 git 目录的文件里出现 hooks 路径段（如 Claude 钩子目录）不算。
+        "cp x .claude/hooks/y.mjs",
       ]) {
         expect(findGitDirWrites(src), isEmpty, reason: src);
       }
+    });
+
+    test('入口命令整串锚定：不许在入口后面链别的命令', () {
+      for (final String ok in <String>[
+        'sh tool/git_hooks/i18n_merge_driver.sh %O %A %B',
+        'sh tool/git_hooks/gen_i18n.sh',
+      ]) {
+        expect(_entryCommand.hasMatch(ok), isTrue, reason: ok);
+      }
+      for (final String bad in <String>[
+        'sh tool/git_hooks/i18n_merge_driver.sh %O && dart x',
+        'sh tool/git_hooks/gen_i18n.sh; dart x',
+        'sh tool/git_hooks/gen_i18n.sh | dart x',
+        r'sh tool/git_hooks/gen_i18n.sh $(dart x)',
+        'sh tool/git_hooks/gen_i18n.sh\ndart x',
+        'dart fushi/tool/i18n_merge_driver.dart %O %A %B',
+      ]) {
+        expect(_entryCommand.hasMatch(bad), isFalse, reason: bad);
+      }
+    });
+
+    test('逐文件例外按「键 + 值的形状」放行，同键改成别的值照样当命令', () {
+      final Map<String, RegExp> reviewed = <String, RegExp>{
+        'merge.fushi-i18n-json.driver': RegExp(r'^sh "\$entry" %O %A %B$'),
+      };
+      GitConfigVerdict judge(String src) => judgeGitConfigWrites(
+        scanGitConfigRegistrations(src),
+        reviewed: reviewed,
+      );
+      final GitConfigVerdict ok = judge(
+        "git(<String>['config', 'merge.fushi-i18n-json.driver', "
+        "'sh \"\$entry\" %O %A %B']);",
+      );
+      expect(ok.commands, isEmpty);
+      expect(ok.problems, isEmpty);
+      final GitConfigVerdict changed = judge(
+        "git(<String>['config', 'merge.fushi-i18n-json.driver', "
+        "'dart fushi/tool/i18n_merge_driver.dart %O %A %B']);",
+      );
+      expect(changed.commands.keys, <String>['merge.fushi-i18n-json.driver']);
     });
   });
 
@@ -218,22 +342,26 @@ void main() {
           '_reviewedNonCommandWrites 并写明理由：\n${scan.problems.join('\n')}',
     );
     final Map<String, String> registered = scan.commands;
-    expect(
-      scan.sources['merge.fushi-i18n-json.driver'],
-      'tool/setup_worktree.ps1',
-      reason: '解析器没认出 setup_worktree.ps1 注册的 i18n 合并驱动，登记面扫描失效',
-    );
+    for (final String key in <String>[
+      'merge.fushi-i18n-json.driver',
+      'merge.fushi-bugs-index.driver',
+    ]) {
+      expect(
+        scan.sources[key],
+        'tool/git_hooks/install.sh',
+        reason: '解析器没认出 install.sh 注册的合并驱动 $key，登记面扫描失效',
+      );
+    }
     final Set<String> entries = <String>{...hookScripts()};
     for (final MapEntry<String, String> e in registered.entries) {
-      final RegExpMatch? m = RegExp(
-        r'^sh tool/git_hooks/([\w.-]+\.sh)(?:\s|$)',
-      ).firstMatch(e.value);
+      final RegExpMatch? m = _entryCommand.firstMatch(e.value);
       expect(
         m,
         isNotNull,
         reason:
             '${scan.sources[e.key]}：${e.key} 写成「${e.value}」。不在无害白名单里的键都当作 '
-            'git 会执行的命令，必须经 tool/git_hooks/ 下的 sh 入口，入口先 '
+            'git 会执行的命令，必须整串就是 `sh tool/git_hooks/<入口>.sh [%O %A %B …]`'
+            '（不许再用 ; && | 链别的命令），入口先 '
             'fushi_drop_git_env 再起 Dart（直接 dart / flutter 会把共用 SDK 的版本缓存写坏）；'
             '确实不执行任何东西的键加进 _inertKey',
       );
@@ -252,9 +380,9 @@ void main() {
         .where((String n) => n.endsWith('.sh'))
         .toSet();
     expect(
-      onDisk.difference(<String>{'install.sh', 'git_env.sh'}),
+      onDisk.difference(helpers),
       covered,
-      reason: 'tool/git_hooks/ 下的脚本除安装器与 git_env.sh 外都是 git 入口，都要有实跑场景',
+      reason: 'tool/git_hooks/ 下的脚本除 helpers 外都是 git 入口，都要有实跑场景',
     );
   });
 
@@ -280,7 +408,10 @@ void main() {
         ..createSync(recursive: true)
         ..writeAsStringSync('''#!/bin/sh
 printf '%s %s %s\\n' ${p.value} "\$(basename "\${1:-none}")" "\${GIT_DIR-<unset>}" >> "\$PROBE_LOG"
-case "\${1:-}" in *i18n_merge_driver.dart) cp "\$4" "\$3" ;; esac
+case "\${1:-}" in
+  *i18n_merge_driver.dart) cp "\$4" "\$3" ;;
+  *bug.dart) cp "\$5" "\$4" ;;
+esac
 exit 0
 ''');
     }
@@ -339,32 +470,33 @@ exit 0
       'fushi/tool/gen_i18n.dart',
       'fushi/tool/patched_pub.dart',
       'fushi/tool/i18n_merge_driver.dart',
+      'tool/bug.dart',
     ]) {
       File('$main/$rel')
         ..createSync(recursive: true)
         ..writeAsStringSync('void main() {}\n');
     }
-    File(
-      '$main/.gitattributes',
-    ).writeAsStringSync('*.i18n.json merge=fushi-i18n-json\n');
+    File('$main/.gitattributes').writeAsStringSync(
+      '*.i18n.json merge=fushi-i18n-json\n*.bugs merge=fushi-bugs-index\n',
+    );
     File('$main/s.i18n.json').writeAsStringSync('{\n  "a": "base"\n}\n');
+    File('$main/b.bugs').writeAsStringSync('base\n');
 
     ok(main, <String>['init', '-q', '-b', 'main']);
     ok(main, <String>['config', 'core.autocrlf', 'false']);
-    // 驱动按 setup_worktree.ps1 注册的原样命令接上。
-    final String driver =
-        registeredGitCommands().commands['merge.fushi-i18n-json.driver']!;
-    // 注册命令若不经入口脚本（例如直接 `dart …`），下面的合并会带着 GIT_DIR 起
-    // 本机真 SDK 的启动脚本、把它写坏——先拦下，不跑。
-    expect(
-      driver,
-      startsWith('sh tool/git_hooks/'),
-      reason: '合并驱动注册命令必须经 tool/git_hooks/ 入口脚本：$driver',
-    );
-    ok(main, <String>['config', 'merge.fushi-i18n-json.driver', driver]);
 
-    // 对照组：用户钩子里自己的一行，直接起「SDK 的 dart」。install.sh 把 fushi 块
-    // 插在 shebang 之后，这一行留在块后照常跑——它必须看得到 GIT_DIR。
+    // 钩子目录（主 checkout 与所有 worktree 共用）预先放着上一版 install.sh 写的块
+    // ——它不清变量、直接调「刚 checkout 出来那棵树」里的 gen_i18n.sh——和用户自己
+    // 的一行（对照组：直接起「SDK 的 dart」，留在块后照常跑，必须看得到 GIT_DIR）。
+    // 重跑 install.sh（setup_worktree.ps1 / bootstrap.sh 每次都跑）必须把旧块原地
+    // 换成新块，且幂等。
+    final String installer = read('tool/git_hooks/install.sh');
+    String marker(String name) => RegExp(
+      "^$name='([^']+)'\$",
+      multiLine: true,
+    ).firstMatch(installer)!.group(1)!;
+    final String begin = marker('begin');
+    final String end = marker('end');
     final ProcessResult hooksDir = git(main, <String>[
       'rev-parse',
       '--path-format=absolute',
@@ -372,24 +504,90 @@ exit 0
       'hooks',
     ]);
     final String hooks = (hooksDir.stdout as String).trim();
-    for (final String hook in <String>['post-checkout', 'post-merge']) {
+    const String controlLine =
+        '"\$FLUTTER_ROOT/bin/cache/dart-sdk/bin/dart" control';
+    String legacyCall(String hook) => '  sh "\$_fushi_gen_i18n" $hook "\$@"\n';
+    const List<String> hookNames = <String>['post-checkout', 'post-merge'];
+    for (final String hook in hookNames) {
       File('$hooks/$hook')
         ..createSync(recursive: true)
         ..writeAsStringSync(
-          '#!/bin/sh\n"\$FLUTTER_ROOT/bin/cache/dart-sdk/bin/dart" control\n',
+          '#!/bin/sh\n$begin\n'
+          '_fushi_gen_i18n="\$(git rev-parse --show-toplevel 2>/dev/null)'
+          '/tool/git_hooks/gen_i18n.sh"\n'
+          'if [ -f "\$_fushi_gen_i18n" ]; then\n${legacyCall(hook)}fi\n'
+          '$end\n$controlLine\n',
         );
     }
-    final ProcessResult install = Process.runSync('sh', <String>[
-      'tool/git_hooks/install.sh',
-    ], workingDirectory: main);
-    expect(install.exitCode, 0, reason: '${install.stdout}${install.stderr}');
+    Map<String, String> installHooks() {
+      final ProcessResult r = Process.runSync('sh', <String>[
+        'tool/git_hooks/install.sh',
+      ], workingDirectory: main);
+      expect(r.exitCode, 0, reason: '${r.stdout}${r.stderr}');
+      return <String, String>{
+        for (final String hook in hookNames)
+          hook: File('$hooks/$hook').readAsStringSync(),
+      };
+    }
+
+    final Map<String, String> installed = installHooks();
+    for (final String hook in hookNames) {
+      final String text = installed[hook]!;
+      expect(
+        begin.allMatches(text).length,
+        1,
+        reason: '$hook：fushi 块必须原地替换、只留一份：\n$text',
+      );
+      expect(
+        text,
+        isNot(contains(legacyCall(hook))),
+        reason: '$hook：旧版钩子块（不清变量直接调脚本）没被换掉：\n$text',
+      );
+      expect(
+        text.trimRight(),
+        endsWith(controlLine),
+        reason: '$hook：块外用户自己的行必须原样保留：\n$text',
+      );
+    }
+    expect(installHooks(), installed, reason: '重跑 install.sh 必须幂等');
+
+    // 合并驱动：install.sh 在临时仓库里写的 git config，必须就是登记面从本仓源码里
+    // 读出的注册命令（整串是 tool/git_hooks/ 的入口）。命令若不经入口（例如直接
+    // `dart …`），下面的合并会带着 GIT_DIR 起本机真 SDK 的启动脚本、把它写坏——
+    // 先拦下，不跑。
+    final Map<String, String> registered = registeredGitCommands().commands;
+    for (final String key in <String>[
+      'merge.fushi-i18n-json.driver',
+      'merge.fushi-bugs-index.driver',
+    ]) {
+      final String driver = registered[key]!;
+      expect(
+        _entryCommand.hasMatch(driver),
+        isTrue,
+        reason: '合并驱动注册命令必须整串是 tool/git_hooks/ 入口脚本：$key = $driver',
+      );
+      final ProcessResult got = git(main, <String>['config', '--get', key]);
+      expect(
+        (got.stdout as String).trim(),
+        driver,
+        reason: '$key：install.sh 没按登记写',
+      );
+    }
 
     ok(main, <String>['add', '-A']);
     ok(main, <String>['commit', '-q', '-m', 'base']);
     ok(main, <String>['branch', 'side']);
     ok(main, <String>['branch', 'theirs']);
+    // 上一版的 gen_i18n.sh（BUG-5749 修复前 71d205e412 起的提交）：不清变量，经
+    // SDK 启动脚本起 Dart。审查旧 PR 分支时 checkout 到这样的提交是常事。
+    ok(main, <String>['checkout', '-q', '-b', 'legacy']);
+    File(
+      '$main/tool/git_hooks/gen_i18n.sh',
+    ).writeAsStringSync('#!/bin/sh\n"\$FLUTTER_ROOT/bin/dart" legacy-gen\n');
+    ok(main, <String>['commit', '-q', '-am', 'legacy gen_i18n.sh']);
     ok(main, <String>['checkout', '-q', 'theirs']);
     File('$main/s.i18n.json').writeAsStringSync('{\n  "a": "theirs"\n}\n');
+    File('$main/b.bugs').writeAsStringSync('theirs\n');
     ok(main, <String>['commit', '-q', '-am', 'theirs']);
     ok(main, <String>['checkout', '-q', 'main']);
 
@@ -408,12 +606,9 @@ exit 0
           .toList();
     }
 
-    void expectClean(String what, List<List<String>> rows, Set<String> want) {
+    void expectControl(String what, List<List<String>> rows) {
       final List<List<String>> control = rows
           .where((List<String> r) => r[1] == 'control')
-          .toList();
-      final List<List<String>> entry = rows
-          .where((List<String> r) => r[1] != 'control')
           .toList();
       expect(control, isNotEmpty, reason: '$what：对照组没跑，测不到东西：$rows');
       for (final List<String> r in control) {
@@ -424,6 +619,13 @@ exit 0
           reason: '$what：对照组必须看得到 git 导出的 GIT_DIR，否则场景没带变量：$rows',
         );
       }
+    }
+
+    void expectClean(String what, List<List<String>> rows, Set<String> want) {
+      expectControl(what, rows);
+      final List<List<String>> entry = rows
+          .where((List<String> r) => r[1] != 'control')
+          .toList();
       expect(
         entry.map((List<String> r) => r[1]).toSet(),
         containsAll(want),
@@ -467,8 +669,10 @@ exit 0
       <String>{'patched_pub.dart', 'gen_i18n.dart'},
     );
 
-    // ③ 合并：两边改同一行 i18n json，按行必冲突——走合并驱动；合并完 post-merge。
+    // ③ 合并：两边改同一行 i18n json 与 b.bugs，按行必冲突——两个合并驱动都走；
+    // 合并完 post-merge。
     File('$wt/s.i18n.json').writeAsStringSync('{\n  "a": "ours"\n}\n');
+    File('$wt/b.bugs').writeAsStringSync('ours\n');
     ok(wt, <String>['commit', '-q', '-am', 'ours']);
     expectClean(
       'merge（合并驱动 + post-merge）',
@@ -476,15 +680,53 @@ exit 0
         'merge',
         () => ok(wt, <String>['merge', '--no-ff', '--no-edit', 'theirs']),
       ),
-      <String>{'i18n_merge_driver.dart', 'patched_pub.dart', 'gen_i18n.dart'},
+      <String>{
+        'i18n_merge_driver.dart',
+        'bug.dart',
+        'patched_pub.dart',
+        'gen_i18n.dart',
+      },
     );
     expect(
       File('$wt/s.i18n.json').readAsStringSync(),
       '{\n  "a": "theirs"\n}\n',
-      reason: '合并驱动（探针）的结果没落到工作区，驱动没按注册命令跑通',
+      reason: 'i18n 合并驱动（探针）的结果没落到工作区，驱动没按注册命令跑通',
     );
+    expect(
+      File('$wt/b.bugs').readAsStringSync(),
+      'theirs\n',
+      reason: 'BUGS.md 合并驱动（探针）的结果没落到工作区，驱动没按注册命令跑通',
+    );
+
+    // ④ checkout 到 gen_i18n.sh 还是旧版（不清变量、经启动脚本起 Dart）的提交：
+    // 钩子块调的是那棵树里的旧脚本，变量只能由所有 worktree 共用的钩子块自己清。
+    final List<List<String>> legacyRows = run(
+      'checkout（旧版 gen_i18n.sh）',
+      () => ok(wt, <String>['checkout', '-q', 'legacy']),
+    );
+    expectControl('checkout（旧版 gen_i18n.sh）', legacyRows);
+    final List<List<String>> legacy = legacyRows
+        .where((List<String> r) => r[1] == 'legacy-gen')
+        .toList();
+    expect(legacy, isNotEmpty, reason: '钩子块没调到旧版 gen_i18n.sh：$legacyRows');
+    for (final List<String> r in legacy) {
+      expect(
+        r.sublist(2).join(' '),
+        '<unset>',
+        reason:
+            '钩子块调旧版 gen_i18n.sh 前没清 git 的仓库局部变量：旧脚本经 SDK 启动脚本'
+            '起 Dart，会把共用 SDK 的 flutter.version.json 写坏（BUG-5749）：$legacyRows',
+      );
+    }
   }, timeout: const Timeout(Duration(minutes: 3)));
 }
+
+/// 白名单外键（git 会执行的命令）唯一允许的值：整串就是 `sh tool/git_hooks/<入口>.sh`，
+/// 后面只许跟 git 的占位符（`%O %A %B` 等）。不许链别的命令（`; dart x`、`&& dart x`），
+/// 链上去的命令同样带着 GIT_DIR 起来。
+final RegExp _entryCommand = RegExp(
+  r'^sh tool/git_hooks/([\w.-]+\.sh)(?: %[OABLPSXY])*$',
+);
 
 /// 会被执行、能起 git 的文本格式：脚本、workflow、构建脚本、Dart / JS / Python /
 /// Rust 代码。另加无扩展名但带 shebang 的脚本（[_readText] 判）。
@@ -528,20 +770,37 @@ String? _readText(File f) {
   return utf8.decode(bytes, allowMalformed: true).replaceAll('\r\n', '\n');
 }
 
-/// 逐条核过的白名单外写入：文件 → 键（小写）。只放单个文件里的特例（每条写明
-/// 为什么不会把 Dart 带着 git 的变量起在本仓 / 共用 SDK 上）；通用的无害键进
-/// [_inertKey]。
-const Map<String, Set<String>> _reviewedNonCommandWrites =
-    <String, Set<String>>{
+/// 逐条核过的白名单外写入：文件 → 键（小写）→ 值原文必须符合的形状。只放单个
+/// 文件里的特例（每条写明为什么不会把 Dart 带着 git 的变量起在本仓 / 共用 SDK
+/// 上）；通用的无害键进 [_inertKey]。按「键 + 值的形状」放行，不按整键放行：同一
+/// 个键将来改成别的值（例如直接 `dart …`）照样判红。
+final Map<String, Map<String, RegExp>> _reviewedNonCommandWrites =
+    <String, Map<String, RegExp>>{
       // `git -c core.hooksPath=<临时仓库>/no-hooks commit`：指向不存在的目录，
       // 作用是关掉钩子，不会让 git 执行任何东西。
-      'fushi/test/build/release_sequence_floor_guard_test.dart': <String>{
-        'core.hookspath',
+      'fushi/test/build/release_sequence_floor_guard_test.dart':
+          <String, RegExp>{
+            'core.hookspath': RegExp(r'^\$\{repo\.path\}/no-hooks$'),
+          },
+      // 临时仓库夹具：驱动注册成 `sh "$entry" %O %A %B`，`entry` 是本仓
+      // tool/git_hooks/i18n_merge_driver.sh 的绝对路径——经的正是本文件实跑
+      // 场景覆盖的入口脚本，只是路径换成绝对路径。
+      'fushi/test/tools/i18n_sync_ops_test.dart': <String, RegExp>{
+        'merge.fushi-i18n-json.driver': RegExp(r'^sh "\$entry" %O %A %B$'),
       },
-      // 临时仓库夹具：驱动注册成 `sh "<本仓 tool/git_hooks/i18n_merge_driver.sh>"`，
-      // 经的正是本文件实跑场景覆盖的入口脚本，只是路径换成绝对路径。
-      'fushi/test/tools/i18n_sync_ops_test.dart': <String>{
-        'merge.fushi-i18n-json.driver',
+      // 同上：`entry` 是本仓 tool/git_hooks/bugs_index_merge_driver.sh 的绝对路径。
+      'fushi/test/tools/bug_index_merge_test.dart': <String, RegExp>{
+        'merge.fushi-bugs-index.driver': RegExp(r'^sh "\$entry" %O %A %B$'),
+      },
+    };
+
+/// 逐文件核过的「参数看不出来」的 git 调用（文件 → 行原文 → 理由）：只放转发
+/// 参数的包装函数本体，它的调用点由名字带 git 的调用规则按参数表扫描。
+const Map<String, Map<String, String>> _reviewedOpaqueGitCalls =
+    <String, Map<String, String>>{
+      'tool/native_crates_test.py': <String, String>{
+        '& git @Arguments 2>&1 | Out-Null':
+            'Invoke-Git 的转发本体；调用点 `Invoke-Git @(…)` 按 PowerShell 数组参数扫描',
       },
     };
 
@@ -568,7 +827,7 @@ final RegExp _gitKeyShape = RegExp(r'^[A-Za-z][\w-]*\.\S+$');
 
 /// 一处 git 配置写入（持久 `git config`、单次 `git -c` 或环境注入）。
 class GitConfigWrite {
-  const GitConfigWrite(this.key, this.value, this.line);
+  const GitConfigWrite(this.key, this.value, this.line, {this.rawValue});
 
   /// 原样的键名。
   final String key;
@@ -578,6 +837,10 @@ class GitConfigWrite {
 
   /// 出处行文本。
   final String line;
+
+  /// 值在源码里的原文（去掉外层引号，展开不求值）；没有值时为 null。逐文件核过
+  /// 的例外按它的形状判（[_reviewedNonCommandWrites]），不按整键放行。
+  final String? rawValue;
 }
 
 /// [scanGitConfigRegistrations] 的结果：认出来的写入，外加认不出来的写法。
@@ -605,14 +868,14 @@ class GitConfigVerdict {
 /// 键）放行；其余都当成 git 会执行的命令，值必须是字面量。
 GitConfigVerdict judgeGitConfigWrites(
   GitConfigScan scan, {
-  Set<String> reviewed = const <String>{},
+  Map<String, RegExp> reviewed = const <String, RegExp>{},
 }) {
   final GitConfigVerdict v = GitConfigVerdict()..problems.addAll(scan.problems);
   for (final GitConfigWrite w in scan.writes) {
     if (_includeKey.hasMatch(w.key)) {
       v.problems.add('${w.key} 引入别的配置文件，里面能定义驱动 / 别名而扫描看不到：${w.line}');
     } else if (_inertKey.hasMatch(w.key) ||
-        reviewed.contains(w.key.toLowerCase())) {
+        (reviewed[w.key.toLowerCase()]?.hasMatch(w.rawValue ?? '') ?? false)) {
       continue;
     } else if (w.value == null) {
       v.problems.add(
@@ -741,12 +1004,9 @@ void _addInline(
     scan.problems.add('认不出 git -c 的键名：$line');
     return;
   }
+  final String raw = eq < 0 ? 'true' : text.substring(eq + 1);
   scan.writes.add(
-    GitConfigWrite(
-      key,
-      literal ? (eq < 0 ? 'true' : text.substring(eq + 1)) : null,
-      line,
-    ),
+    GitConfigWrite(key, literal ? raw : null, line, rawValue: raw),
   );
 }
 
@@ -779,6 +1039,20 @@ void _scanShellLine(String line, GitConfigScan scan) {
       }
       j += eq < 0 && _gitGlobalOptionsWithArg.contains(opt) ? 2 : 1;
     }
+    if (j < words.length && words[j].text.startsWith('@')) {
+      // PowerShell：`git @( … )` 是字面量数组，由 [_scanArgLists] 按参数表读；
+      // `git @args` 是变量展开（splat），看不出内容。
+      if (!words[j].text.startsWith('@(')) {
+        scan.problems.add('git 的参数来自 PowerShell 的 @ 展开，看不出 git 会跑什么：$line');
+      }
+      continue;
+    }
+    if (j < words.length && words[j].text.startsWith(r'$')) {
+      // 子命令位置是变量 / 展开（`git $args`、`git "$@"`、`git $(…)`）：同样看不出
+      // git 会跑什么（可能就是 `config …`）。
+      scan.problems.add('git 的子命令来自变量 / 展开，看不出 git 会跑什么：$line');
+      continue;
+    }
     if (j >= words.length || words[j].text != 'config') continue;
     j++;
     bool write = true;
@@ -810,6 +1084,7 @@ void _scanShellLine(String line, GitConfigScan scan) {
         words[j].text,
         hasValue && words[j + 1].literal ? words[j + 1].text : null,
         line,
+        rawValue: hasValue ? words[j + 1].text : null,
       ),
     );
   }
@@ -826,7 +1101,13 @@ class _Element {
 }
 
 /// 从 [start] 起读参数表的后续元素（逗号分隔，到 `]` / `)` 为止），最多 [max] 个。
-List<_Element> _elementsFrom(String src, int start, int max) {
+/// [newlineSeparates]：PowerShell 的 `@( … )` 数组里换行也分隔元素。
+List<_Element> _elementsFrom(
+  String src,
+  int start,
+  int max, {
+  bool newlineSeparates = false,
+}) {
   final List<_Element> out = <_Element>[];
   int i = start;
   while (out.length < max && i < src.length) {
@@ -854,10 +1135,15 @@ List<_Element> _elementsFrom(String src, int start, int max) {
       i = k + 1;
       // 紧跟的不是分隔符（例如字符串相加、方法调用）就不是单纯的字面量。
       int after = i;
-      while (after < src.length && ' \t\n'.contains(src[after])) {
+      bool newline = false;
+      while (after < src.length && ' \t\r\n'.contains(src[after])) {
+        if (src[after] == '\n') newline = true;
         after++;
       }
-      final bool plain = after >= src.length || ',])'.contains(src[after]);
+      final bool plain =
+          after >= src.length ||
+          ',])'.contains(src[after]) ||
+          (newlineSeparates && newline);
       out.add(
         _Element(
           text,
@@ -877,6 +1163,7 @@ List<_Element> _elementsFrom(String src, int start, int max) {
           depth--;
         }
         if (c == ',' && depth == 0) break;
+        if (c == '\n' && depth == 0 && newlineSeparates) break;
         i++;
       }
       out.add(
@@ -887,11 +1174,23 @@ List<_Element> _elementsFrom(String src, int start, int max) {
   return out;
 }
 
-/// 参数表直接交给 git 的调用写法：`git(…[`、`_git(repo, <String>[`、
-/// `runGit(const [`、`Process.run('git', <String>[`。
+/// 参数表直接交给 git 的调用写法：名字里带 git 的调用（`git(…[`、
+/// `_git(repo, <String>[`、`runGit(const [`、`_gitRun([`）、第一个参数是 git
+/// 或名字带 git 的变量（`Process.run('git', <String>[`、`runProcess(gitExe, [`）、
+/// Rust 的 `Command::new("git")….args([` / `.args(&[`。
 final RegExp _gitCallBeforeList = RegExp(
-  r'''(?:(?:^|[^\w])_?git|Git)\s*\(\s*(?:[^()\[\];,]*,\s*)?(?:const\s*)?(?:<String>\s*)?$'''
-  r'''|['"]git(?:\.exe)?['"]\s*,\s*(?:const\s*)?(?:<String>\s*)?$''',
+  r'''(?:^|[^\w])\w*[gG]it\w*\s*\(\s*(?:[^()\[\];,]*,\s*)?(?:const\s*)?(?:<String>\s*)?$'''
+  r'''|['"]git(?:\.exe)?['"]\s*,\s*(?:const\s*)?(?:<String>\s*)?$'''
+  r'''|\(\s*\w*[gG]it\w*\s*,\s*(?:const\s*)?(?:<String>\s*)?$'''
+  r'''|Command::new\(\s*"git(?:\.exe)?"\s*\)[^;]*\.args\(\s*&?\s*(?:vec!\s*)?$''',
+);
+
+/// PowerShell 把 `@( … )` 数组交给 git 的写法：`git @(`、`& git @(`、
+/// `Invoke-Checked git @(`、`& $gitExe @(`、名字带 Git 的包装函数
+/// `Invoke-Git @(`（`@(` 之前紧挨着的命令词）。
+final RegExp _psGitBeforeArray = RegExp(
+  r'''(?:^|[\s&;|({])(?:[^\s'"]*[/\\])?'''
+  r'''(?:git(?:\.exe)?|\$\w*[gG]it\w*|[\w-]*[gG]it[\w-]*)['"]?\s+$''',
 );
 
 /// [at] 处的元素是不是 git 命令行里子命令或全局选项的位置：所在参数表交给
@@ -904,6 +1203,7 @@ bool _atGitTopLevel(String src, int at) {
     src,
     open + 1,
     64,
+    newlineSeparates: src[open] == '(',
   ).where((_Element e) => e.start < at).toList();
   int j = 0;
   if (before.isNotEmpty &&
@@ -918,13 +1218,18 @@ bool _atGitTopLevel(String src, int at) {
   return j == before.length;
 }
 
-/// [at] 所在参数表的 `[` 偏移；表不是交给 git 的就返回 -1。
+/// [at] 所在参数表的开括号偏移（Dart / JS / Python / Rust 的 `[`、PowerShell
+/// `@(` 的 `(`）；表不是交给 git 的就返回 -1。
 int _gitListOpen(String src, int at) {
   int depth = 0;
   int open = -1;
   for (int i = at - 1; i >= 0 && at - i < 2000; i--) {
     final String c = src[i];
     if (c == ']' || c == ')') depth++;
+    if (c == '(' && depth == 0 && i > 0 && src[i - 1] == '@') {
+      final String before = src.substring(i < 201 ? 0 : i - 201, i - 1);
+      return _psGitBeforeArray.hasMatch(before) ? i : -1;
+    }
     if (c == '(' || c == '{' || c == ';') {
       if (depth == 0) break;
       depth--;
@@ -955,16 +1260,22 @@ String _lineAt(String src, int at) {
 }
 
 /// Dart / JS / Python / Rust 参数表里交给 git 的 `'config', 键, 值`、
-/// `'-c', '键=值'` 与 `'--config-env', …`（见 [_listPassedToGit]）。同名参数交给
+/// `'-c', '键=值'` 与 `'--config-env', …`（见 [_atGitTopLevel]）。同名参数交给
 /// 别的程序（ffmpeg 的 `-c copy`、fushi_server 的 `-c <配置文件>`）或落在子命令
 /// 之后（`git ls-files -c`）都不算。
 void _scanArgLists(String src, GitConfigScan scan) {
+  // PowerShell 的 `@( … )` 数组元素也可以换行分隔（不写逗号）。
   for (final RegExpMatch m in RegExp(
-    r'''(['"])(config|-c|--config-env)\1\s*,''',
+    r'''(['"])(config|-c|--config-env)\1(?=[ \t]*(?:,|\r?\n))''',
   ).allMatches(src)) {
     final String line = _lineAt(src, m.start);
     if (line.startsWith('//') || !_atGitTopLevel(src, m.start)) continue;
-    final List<_Element> els = _elementsFrom(src, m.end, 8);
+    final List<_Element> els = _elementsFrom(
+      src,
+      m.end,
+      8,
+      newlineSeparates: src[_gitListOpen(src, m.start)] == '(',
+    );
     switch (m.group(2)) {
       case '--config-env':
         scan.problems.add('git --config-env 的值来自环境变量，看不出 git 会跑什么：$line');
@@ -1018,6 +1329,7 @@ void _scanConfigElements(
       key.text,
       hasValue && els[j + 1].literal ? els[j + 1].text : null,
       line,
+      rawValue: hasValue ? els[j + 1].text : null,
     ),
   );
 }
@@ -1085,6 +1397,7 @@ void _scanEnvInjection(String src, GitConfigScan scan) {
         key.text,
         v != null && v.$2.literal ? v.$2.text : null,
         line,
+        rawValue: v?.$2.text,
       ),
     );
   }
@@ -1107,27 +1420,56 @@ GitConfigScan scanGitConfigRegistrations(String source) {
   return scan;
 }
 
-/// 直接碰 git 钩子目录或 git 配置文件的地方（绕过 `git config` 与 install.sh）。
+/// 取 git 目录的写法：`git rev-parse` 的 `--git-dir` / `--git-common-dir` /
+/// `--absolute-git-dir` / `--git-path`，或字面量的 `.git` 路径段。
+final RegExp _gitDirAccess = RegExp(
+  r'''--(?:git-dir|git-common-dir|absolute-git-dir|git-path)\b'''
+  r'''|(?:^|[\s'"/\\(=$])\.git(?=[/\\'"\s)]|$)''',
+  multiLine: true,
+);
+
+/// 钩子目录 / git 配置文件的路径段：`/hooks`、`\hooks`、`'hooks'`、`"hooks/`，
+/// `/config`、`'config'` 只在路径拼接里算（[_gitDirFileLine]）。
+final RegExp _hooksSegment = RegExp(
+  r'''[/\\]hooks(?=[/\\'"\s)]|$)|['"]hooks(?=['"/\\])''',
+  multiLine: true,
+);
+
+/// 一行里把 git 目录和 `hooks` / `config` 拼成路径：`$dir/config`、
+/// `Join-Path $dir 'config'`、`p.join(gitDir, 'config')`、`.git/config`。
+final RegExp _gitDirFileLine = RegExp(
+  r'''\.git[/\\]+(?:hooks|config)\b'''
+  r'''|(?:^|[\s(])--git-path\s+['"]?(?:hooks|config)\b'''
+  r'''|['"]--git-path['"]\s*,\s*['"](?:hooks|config)\b'''
+  r'''|[\w$]*[gG]it\w*[)}]*[/\\](?:hooks|config)\b'''
+  r'''|(?:git-dir|git-common-dir|absolute-git-dir)['"]?\)['"]?[/\\](?:hooks|config)\b'''
+  r'''|(?<![\w'"])\w*[gG]it\w*\s*,\s*['"](?:hooks|config)['"/\\]'''
+  r'''|\$\w*[gG]it\w*\s+['"](?:hooks|config)['"/\\]''',
+);
+
+/// 逐文件核过、确实不装钩子 / 不改 git 配置文件的行（文件 → 去掉首尾空白的
+/// 行原文 → 理由）。`--git-dir` / `--git-common-dir` 取目录再拼 `hooks` /
+/// `config` 是本仓真实在用的写法，判据按机制，个别核过的放这里。
+const Map<String, Map<String, String>> _reviewedGitDirLines =
+    <String, Map<String, String>>{};
+
+/// 直接碰 git 钩子目录或 git 配置文件的地方（绕过 `git config` 与 install.sh）：
+///  - 同一文件里既取了 git 目录（[_gitDirAccess]），又出现 `hooks` 路径段
+///    （[_hooksSegment]）——取目录再拼钩子路径，不管中间经过几个变量；
+///  - 一行里把 git 目录与 `hooks` / `config` 拼成路径（[_gitDirFileLine]）。
+/// 注释行不算。返回命中的行（去掉首尾空白）。
 List<String> findGitDirWrites(String source) {
   final List<String> hits = <String>[];
-  if (!source.contains('.git') && !source.contains('--git-path')) return hits;
-  final RegExp gitDirFile = RegExp(r'\.git[/\\]+(?:hooks|config)\b');
-  for (final String line in _logicalLines(source)) {
-    if (!line.contains('.git') && !line.contains('--git-path')) continue;
-    final List<_Word> words = _words(line);
-    final String code = words.map((_Word w) => w.text).join(' ');
-    final int at = words.indexWhere((_Word w) => w.text == '--git-path');
-    if ((at >= 0 &&
-            at + 1 < words.length &&
-            RegExp(r'^(?:hooks|config)\b').hasMatch(words[at + 1].text)) ||
-        gitDirFile.hasMatch(code)) {
-      hits.add(line.trim());
+  final List<String> code = _logicalLines(source)
+      .map((String l) => l.trim())
+      .where((String l) => l.isNotEmpty && !l.startsWith('#'))
+      .toList();
+  final bool takesGitDir = code.any(_gitDirAccess.hasMatch);
+  for (final String line in code) {
+    if ((takesGitDir && _hooksSegment.hasMatch(line)) ||
+        _gitDirFileLine.hasMatch(line)) {
+      hits.add(line);
     }
-  }
-  for (final RegExpMatch m in RegExp(
-    r'''(['"])--git-path\1\s*,\s*(['"])(?:hooks|config)\b''',
-  ).allMatches(source)) {
-    hits.add(_lineAt(source, m.start));
   }
   return hits;
 }

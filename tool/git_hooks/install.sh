@@ -40,13 +40,27 @@ mkdir -p "$hooks"
 begin='# >>> fushi gen-i18n (tool/git_hooks/install.sh rewrites this block) >>>'
 end='# <<< fushi gen-i18n <<<'
 
+# The block is the one entry every worktree on the machine shares, while the
+# script it calls comes from whatever tree was just checked out -- possibly a
+# ref whose gen_i18n.sh still starts Dart through the Flutter launcher with
+# git's GIT_DIR & co. inherited (which rewrites the shared SDK's version cache,
+# BUG-5749). So the block itself drops git's repository-local variables
+# (`git rev-parse --local-env-vars`, git's own list) before calling anything,
+# in a subshell: the hook's own lines after the block still see them. A hook
+# runs at the top of the worktree, so the script finds the repository from its
+# working directory. Re-running this installer (setup_worktree.ps1 /
+# bootstrap.sh) replaces an older block in place.
 for name in post-checkout post-merge; do
   f="$hooks/$name"
   block=$(cat <<EOF
 $begin
 _fushi_gen_i18n="\$(git rev-parse --show-toplevel 2>/dev/null)/tool/git_hooks/gen_i18n.sh"
 if [ -f "\$_fushi_gen_i18n" ]; then
-  sh "\$_fushi_gen_i18n" $name "\$@"
+  if _fushi_git_vars=\$(git rev-parse --local-env-vars) && [ -n "\$_fushi_git_vars" ]; then
+    (unset \$_fushi_git_vars; sh "\$_fushi_gen_i18n" $name "\$@")
+  else
+    echo "fushi gen-i18n ($name): git rev-parse --local-env-vars failed; strings.g.dart NOT regenerated -- run: dart fushi/tool/gen_i18n.dart" >&2
+  fi
 fi
 $end
 EOF
