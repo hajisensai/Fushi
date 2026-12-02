@@ -21,9 +21,11 @@
 ///
 /// 区域里有一处 `throw`、抛的东西里不带 [NativeCallException] 对象（`throw failed`、
 /// `throw X(failed.error)`、`throw X(e.explain(…))` 带着 `<p>_last_error` 的原因），或者调了一个
-/// 返回 `Never` 的函数、实参里不带 [NativeCallException] 对象（`if (s != FfiStatus.ok)
-/// throwStatus(op, s)`：抛被藏进 helper，与就地 `throw` 是同一回事；同文件里声明的 `Never` 函数
-/// 自动认，跨文件的由调用方经 `neverHelpers` 传进来），就是按原始返回码分流后抛：原因没人读、
+/// 「调了就抛」的函数、实参里不带 [NativeCallException] 对象（`if (s != FfiStatus.ok)
+/// throwStatus(op, s)`：抛被藏进 helper，与就地 `throw` 是同一回事。「调了就抛」按被调函数的体
+/// 派生（[_neverNames]：返回 `Never`、`=> throw …`、没有 `return` 且每条路径都以 throw 结束的
+/// 块体，`void` / 省略返回类型的都算）；同文件里声明的自动认，跨文件的由调用方经 `neverHelpers`
+/// 传进来，同一个判据），就是按原始返回码分流后抛：原因没人读、
 /// 丢了，失败定性也绕开了 `NativeCalls.classify`。要按失败码分流，先
 /// `calls.failure(op, status)`，按 `failed.status` 分支，异常里带上 `failed.error`。
 /// 「`badInput` 当作没有：先 `return null`，再 `calls.check`」这种写法不在其列。
@@ -73,22 +75,93 @@ List<int> rawStatusThrowLines(
   return lines.toList()..sort();
 }
 
-/// [source] 里声明的返回 `Never` 的函数 / 方法名（顶层与类型成员）。
+/// [source] 里声明的「调了就抛」的函数 / 方法名（顶层与类型成员，判据见 [_neverNames]）。
 Set<String> neverReturningFunctions(String source) =>
     _neverNames(parseString(content: source, throwIfDiagnostics: false).unit);
 
+/// 「调了就抛」的函数 / 方法：**按体派生**，不只认字面写成 `Never` 的返回类型。满足任一条：
+/// - 返回类型写成 `Never`；
+/// - 体是 `=> throw …`（不写返回类型、写成 `void` 都算）；
+/// - 同步块体里没有 `return`（不跨闭包 / 局部函数），且块的每条路径都以 throw 结束
+///   （[_blockAlwaysThrows]：某条语句一定抛；`if` 两支都一定抛）。
+///
+/// 调用一个已认出的这类函数与就地 throw 同等（`void _raise(int s) { _fail(s); }`），按不动点收齐。
+/// 跨文件 `neverHelpers` 的收集（[neverReturningFunctions]）用同一个判据。
 Set<String> _neverNames(CompilationUnit unit) {
   bool isNever(TypeAnnotation? t) => t is NamedType && t.name.lexeme == 'Never';
+  final List<(String, TypeAnnotation?, FunctionBody)> declarations =
+      <(String, TypeAnnotation?, FunctionBody)>[
+        for (final AstNode scope in _scopes(unit))
+          if (scope is FunctionDeclaration)
+            (scope.name.lexeme, scope.returnType, scope.functionExpression.body)
+          else if (scope is MethodDeclaration)
+            (scope.name.lexeme, scope.returnType, scope.body),
+      ];
   final Set<String> out = <String>{};
-  for (final AstNode scope in _scopes(unit)) {
-    if (scope is FunctionDeclaration && isNever(scope.returnType)) {
-      out.add(scope.name.lexeme);
-    }
-    if (scope is MethodDeclaration && isNever(scope.returnType)) {
-      out.add(scope.name.lexeme);
-    }
+  while (true) {
+    final Set<String> next = <String>{
+      for (final (String name, TypeAnnotation? type, FunctionBody body)
+          in declarations)
+        if (!out.contains(name) &&
+            (isNever(type) || _bodyAlwaysThrows(body, out)))
+          name,
+    };
+    if (next.isEmpty) return out;
+    out.addAll(next);
   }
-  return out;
+}
+
+/// 同步函数体 [body] 的每条路径都以 throw（或调用 [throwing] 里的函数）结束。
+bool _bodyAlwaysThrows(FunctionBody body, Set<String> throwing) {
+  if (body.isAsynchronous || body.isGenerator) return false;
+  if (body is ExpressionFunctionBody) {
+    return _isThrowExpression(body.expression, throwing);
+  }
+  if (body is! BlockFunctionBody) return false;
+  final _ReturnFinder returns = _ReturnFinder();
+  body.block.accept(returns);
+  return !returns.found && _blockAlwaysThrows(body.block, throwing);
+}
+
+bool _isThrowExpression(Expression e, Set<String> throwing) {
+  final Expression x = e.unParenthesized;
+  return x is ThrowExpression ||
+      x is RethrowExpression ||
+      (x is MethodInvocation && throwing.contains(x.methodName.name));
+}
+
+bool _blockAlwaysThrows(Statement s, Set<String> throwing) => switch (s) {
+  ExpressionStatement(:final Expression expression) => _isThrowExpression(
+    expression,
+    throwing,
+  ),
+  Block(:final NodeList<Statement> statements) => statements.any(
+    (Statement t) => _blockAlwaysThrows(t, throwing),
+  ),
+  IfStatement(
+    :final Statement thenStatement,
+    :final Statement? elseStatement,
+  ) =>
+    elseStatement != null &&
+        _blockAlwaysThrows(thenStatement, throwing) &&
+        _blockAlwaysThrows(elseStatement, throwing),
+  _ => false,
+};
+
+/// 体里（不跨闭包 / 局部函数）有没有 `return`。
+class _ReturnFinder extends RecursiveAstVisitor<void> {
+  bool found = false;
+
+  @override
+  void visitReturnStatement(ReturnStatement node) {
+    found = true;
+  }
+
+  @override
+  void visitFunctionExpression(FunctionExpression node) {}
+
+  @override
+  void visitFunctionDeclarationStatement(FunctionDeclarationStatement node) {}
 }
 
 /// 作用单元：顶层声明，类型声明（class / mixin / enum / extension / extension

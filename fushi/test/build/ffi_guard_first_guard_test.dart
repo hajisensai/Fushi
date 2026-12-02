@@ -303,6 +303,11 @@ void main() {
       // 抛藏进返回 Never 的 helper（同文件声明的自动认）：与就地 throw 同罪（2026-12 复审）。
       'Never _fail(String op, int s) => throw StateError(op);\nvoid f(int status) {\n  if (status != FfiStatus.badInput) return;\n  _fail(\'op\', status);\n}',
       'Never _fail(int s) => throw StateError(\'x\');\nint g(int rc) {\n  if (rc == FfiStatus.ioError) _fail(rc);\n  return rc;\n}',
+      // 「调了就抛」按体派生，不只认字面 Never（PR #4738 第五次复审）：void 块体里 throw、省略返回
+      // 类型的 => throw、经另一个这类 helper 转一手的，都与就地 throw 同罪。
+      'void _raise(int s) {\n  log(s);\n  throw StateError(\'x\');\n}\nvoid f(int s) {\n  if (s == FfiStatus.ioError) _raise(s);\n}',
+      '_raise(int s) => throw StateError(\'x\');\nvoid f(int s) {\n  if (s == FfiStatus.ioError) _raise(s);\n}',
+      'void _fail(int s) {\n  if (s > 0) {\n    throw StateError(\'a\');\n  } else {\n    throw StateError(\'b\');\n  }\n}\nvoid _raise(int s) {\n  _fail(s);\n}\nvoid f(int s) {\n  if (s == FfiStatus.ioError) _raise(s);\n}',
       "int g(({int status, Uint8List bytes}) r) {\n  if (r.status == FfiStatus.ok) return 0;\n  throw StateError('g');\n}",
     ];
     const List<String> fine = <String>[
@@ -331,6 +336,9 @@ void main() {
       'if (status == FfiStatus.badInput) return null;\nreturn decode(bytes);',
       // 返回 Never 的 helper 收到的是 NativeCallException 对象：原因在。
       'Never _raise(NativeCallException failed) => throw failed;\nvoid f(int status) {\n  final NativeCallException? failed = calls.failure(op, status);\n  if (failed == null) return;\n  if (failed.status == FfiStatus.badInput) _raise(failed);\n}',
+      // 有正常返回路径的 helper（条件抛、带 return）不是「调了就抛」，按普通调用算。
+      'void _log(int s) {\n  if (s < 0) throw StateError(\'neg\');\n}\nvoid f(int s) {\n  if (s == FfiStatus.ioError) _log(s);\n}',
+      'int _parse(int s) {\n  if (s < 0) throw StateError(\'neg\');\n  return s;\n}\nvoid f(int s) {\n  if (s == FfiStatus.badInput) _parse(s);\n}',
       // `inputStatuses:` 是交给 NativeCalls 定性的声明，不是绑定自己分流。
       "final NativeCallException? failed = calls.failure(\n  op,\n  status,\n  inputStatuses: const <int>{FfiStatus.invalidArgument},\n);\nif (failed == null) return;\nif (out.isEmpty) throw StateError('empty');\nthrow failed;",
       '// if (status != FfiStatus.ok) throw StateError(\'x\');',
