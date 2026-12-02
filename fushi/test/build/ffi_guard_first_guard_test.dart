@@ -23,8 +23,8 @@ import '../helpers/source_mask.dart';
 ///   `StateError`，不按原始返回码分流后抛：这一条按 AST 的作用单元查（`raw_status_branch_scan.dart`），
 ///   同一个函数 / 成员里既有拿不出自 `NativeCallException` 的值对 `FfiStatus.<x>` 的比较 / 匹配 / 引用，
 ///   又有不带 `NativeCallException` 的 throw 就红，控制流形状（if / else / guard-clause / 条件抛 / switch /
-///   三元 / 闭包）与别名写法（赋值、记录解构）都不影响判定；读不到原因，要先 `calls.failure`、按
-///   `failed.status` 分流）；`fushi/lib` 里不拿 `FfiStatus.ok` 比较。
+///   三元 / 闭包）与别名写法（赋值、记录解构）都不影响判定；读不到原因，要先 `calls.failure(fn, …)`、按
+///   `failed.status` 分流）；NativeCalls 只收 `NativeFn`、由它自己调用，调用点拿不到裸返回码（BUG-5776）；`fushi/lib` 里不拿 `FfiStatus.ok` 比较。
 ///   判定式自身的覆盖面由「判定式自检」用例钉住。
 /// - Dart：`NativeCallException(` 只许在 `NativeCalls` 内部构造（`fushi_ffi_view/lib/src/native_call.dart`），
 ///   绑定一律经 `NativeCalls` 抛，异常里总带着 `<p>_last_error` 的原因。
@@ -482,10 +482,10 @@ void main() {
       stray,
       isEmpty,
       reason:
-          '返回码的成败只经该库的 NativeCalls 判断：`calls.check(op, status)`（失败抛带 <p>_last_error 原因的 '
-          '异常，成功返回非负值）、`calls.failure(op, status)`（要按失败码分支或抛领域异常时，带上 '
-          '`failed.error`）、`calls.handle(op, ptr)`（返回句柄的调用）；不要自己和 FfiStatus.ok / 0 比较，'
-          '不要抛只带返回码的 StateError',
+          '返回码的成败只经该库的 NativeCalls 判断：`calls.check(fn, (f) => f(…))`（失败抛带 <p>_last_error '
+          '原因的异常，成功返回非负值）、`calls.failure(fn, (f) => f(…))`（要按失败码分支或抛领域异常时，带上 '
+          '`failed.error`）、`calls.handle(fn, (f) => f(…))`（返回句柄的调用），`fn` 是该导出的 NativeFn；'
+          '不要自己和 FfiStatus.ok / 0 比较，不要抛只带返回码的 StateError',
     );
   });
 
@@ -517,7 +517,7 @@ void main() {
       isEmpty,
       reason:
           '绑定里别自己 `throw NativeCallException(op, status)`（会丢掉 <p>_last_error 的原因）：'
-          '用该库的 `calls.check(op, status)`',
+          '用该库的 `calls.check(fn, (f) => f(…))`（`fn` 是该导出的 NativeFn）',
     );
   });
 }

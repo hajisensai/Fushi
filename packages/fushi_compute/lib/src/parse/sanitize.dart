@@ -89,8 +89,8 @@ final class ReaderSanitizeNative implements Finalizable {
   /// 只由 [chapterHtml] 的 `withTextMap` 置上，调用方不直接传。
   static const int _wantTextMap = 0x200;
 
-  final _ChapterDart _chapter;
-  final _CssDart _css;
+  final NativeFn<_ChapterDart> _chapter;
+  final NativeFn<_CssDart> _css;
   final void Function(Pointer<Uint8>, int) _freeBytes;
 
   /// 固定输出槽：outPtr（指针）+ outLen（size_t）+ mapPtr（指针）+ mapLen（size_t）。
@@ -108,16 +108,20 @@ final class ReaderSanitizeNative implements Finalizable {
 
   static ReaderSanitizeNative _load() {
     final FushiCompute compute = FushiCompute.require();
-    // lookup 名写成字符串字面量：verify_abi.sh 从绑定源码抓期望符号集。
+    // 符号经 NativeFn 声明（名字写成字面量）：`tool/native_crates.py` 从这些声明派生产物必须导出的符号集。
     try {
       return ReaderSanitizeNative._(
-        compute.library.lookupFunction<_ChapterC, _ChapterDart>(
+        NativeFn(
           'ffc_parse_sanitize_chapter',
-          isLeaf: true,
+          (String s) => compute.library.lookupFunction<_ChapterC, _ChapterDart>(
+            s,
+            isLeaf: true,
+          ),
         ),
-        compute.library.lookupFunction<_CssC, _CssDart>(
+        NativeFn(
           'ffc_parse_sanitize_css',
-          isLeaf: true,
+          (String s) =>
+              compute.library.lookupFunction<_CssC, _CssDart>(s, isLeaf: true),
         ),
         compute.freeBytes,
       );
@@ -160,25 +164,23 @@ final class ReaderSanitizeNative implements Finalizable {
     if (images != null) view.setRange(imagesAt, headStartAt, images);
     if (headStart != null) view.setRange(headStartAt, headEndAt, headStart);
     if (headEnd != null) view.setRange(headEndAt, total, headEnd);
-    final int status = _chapter(
-      base,
-      input.length,
-      withTextMap ? steps | _wantTextMap : steps,
-      base + imagesAt,
-      imagesLen,
-      base + headStartAt,
-      headStartLen,
-      base + headEndAt,
-      headEndLen,
-      _outPtr,
-      _outLen,
-      _mapPtr,
-      _mapLen,
-    );
-    const String op = 'ffc_parse_sanitize_chapter';
     final NativeCallException? failed = FushiCompute.require().calls.failure(
-      op,
-      status,
+      _chapter,
+      (f) => f(
+        base,
+        input.length,
+        withTextMap ? steps | _wantTextMap : steps,
+        base + imagesAt,
+        imagesLen,
+        base + headStartAt,
+        headStartLen,
+        base + headEndAt,
+        headEndLen,
+        _outPtr,
+        _outLen,
+        _mapPtr,
+        _mapLen,
+      ),
     );
     if (failed != null) {
       // 原生侧返回 `badInput`：`</head>` 出现在 `<head…>` 结束之前。章节 HTML 来自书文件（运行期
@@ -208,12 +210,10 @@ final class ReaderSanitizeNative implements Finalizable {
   Uint8List css(Uint8List input, {int flags = 0}) {
     final Pointer<Uint8> base = _reserve(input.length);
     base.asTypedListOutOfLine(input.length).setAll(0, input);
-    final int status = _css(base, input.length, flags, _outPtr, _outLen);
-    return _takeOutput(status, 'ffc_parse_sanitize_css');
-  }
-
-  Uint8List _takeOutput(int status, String symbol) {
-    FushiCompute.require().calls.check(symbol, status);
+    FushiCompute.require().calls.check(
+      _css,
+      (f) => f(base, input.length, flags, _outPtr, _outLen),
+    );
     return _takeBytes(_outPtr, _outLen);
   }
 

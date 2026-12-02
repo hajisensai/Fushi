@@ -164,18 +164,28 @@ typedef FfcGalPixels = ({
 /// galgame 查词校准用（见 galcal.rs）。
 class FushiComputeGal {
   FushiComputeGal._(FushiCompute lib)
-    : _measure = lib.library.lookupFunction<_MeasureC, _MeasureDart>(
+    : _measure = NativeFn(
         'ffc_gal_measure_ink',
+        (String s) => lib.library.lookupFunction<_MeasureC, _MeasureDart>(s),
       ),
-      _fit = lib.library.lookupFunction<_FitC, _FitDart>('ffc_gal_fit_sample'),
-      _score = lib.library.lookupFunction<_ScoreC, _ScoreDart>('ffc_gal_score'),
-      _ink = lib.library.lookupFunction<_InkC, _InkDart>('ffc_gal_ink_search'),
+      _fit = NativeFn(
+        'ffc_gal_fit_sample',
+        (String s) => lib.library.lookupFunction<_FitC, _FitDart>(s),
+      ),
+      _score = NativeFn(
+        'ffc_gal_score',
+        (String s) => lib.library.lookupFunction<_ScoreC, _ScoreDart>(s),
+      ),
+      _ink = NativeFn(
+        'ffc_gal_ink_search',
+        (String s) => lib.library.lookupFunction<_InkC, _InkDart>(s),
+      ),
       _lib = lib;
 
-  final _MeasureDart _measure;
-  final _FitDart _fit;
-  final _ScoreDart _score;
-  final _InkDart _ink;
+  final NativeFn<_MeasureDart> _measure;
+  final NativeFn<_FitDart> _fit;
+  final NativeFn<_ScoreDart> _score;
+  final NativeFn<_InkDart> _ink;
   final FushiCompute _lib;
 
   static FushiComputeGal? _instance;
@@ -197,7 +207,8 @@ class FushiComputeGal {
   static const int modeCount = 6;
 
   /// 失败（负数状态码）时抛带 `ffc_last_error` 原因的 [NativeCallException]；成功返回非负返回值。
-  int _check(String symbol, int status) => _lib.calls.check(symbol, status);
+  int _check<F extends Object>(NativeFn<F> fn, int Function(F f) invoke) =>
+      _lib.calls.check(fn, invoke);
 
   static Pointer<Uint8> _pixelsIn(FfcGalPixels p) {
     final Pointer<Uint8> ptr = NativeScratch.input.reserve(p.pixels.length);
@@ -224,21 +235,20 @@ class FushiComputeGal {
       rect[1] = top;
       rect[2] = right;
       rect[3] = bottom;
-      final int status = _measure(
-        src,
-        image.pixels.length,
-        image.stride,
-        image.channels,
-        image.width,
-        image.height,
-        rect,
-        outPtr,
-        outLen,
-      );
       // 搜索框来自校准数据（运行期），落到图外（invalidArgument）是输入被拒收，不是绑定契约被破坏。
       final NativeCallException? failed = _lib.calls.failure(
-        'ffc_gal_measure_ink',
-        status,
+        _measure,
+        (f) => f(
+          src,
+          image.pixels.length,
+          image.stride,
+          image.channels,
+          image.width,
+          image.height,
+          rect,
+          outPtr,
+          outLen,
+        ),
         inputStatuses: const <int>{FfiStatus.invalidArgument},
       );
       if (failed != null) {
@@ -341,17 +351,19 @@ class FushiComputeGal {
     final p = _sampleIn(rows, width, units);
     final Pointer<Double> out = malloc<Double>(5);
     try {
-      final int status = _fit(
-        p.rows,
-        rows.length,
-        p.columns,
-        width,
-        p.units,
-        units.length,
-        hookBreak ? 1 : 0,
-        out,
+      final int fitted = _check(
+        _fit,
+        (f) => f(
+          p.rows,
+          rows.length,
+          p.columns,
+          width,
+          p.units,
+          units.length,
+          hookBreak ? 1 : 0,
+          out,
+        ),
       );
-      final int fitted = _check('ffc_gal_fit_sample', status);
       if (fitted == 0) return null;
       return (
         columns: out[0].toInt(),
@@ -380,8 +392,8 @@ class FushiComputeGal {
     final Pointer<Double> out = malloc<Double>(1);
     try {
       _check(
-        'ffc_gal_score',
-        _score(
+        _score,
+        (f) => f(
           p.rows,
           rows.length,
           p.columns,
@@ -426,26 +438,29 @@ class FushiComputeGal {
         cells[i] = anchors[i].cellOffset;
       }
       final Pointer<Double> out = centers + math.max(1, n);
-      final int status = _ink(
-        src,
-        image.pixels.length,
-        image.stride,
-        image.channels,
-        image.width,
-        image.height,
-        x0,
-        y0,
-        width,
-        height,
-        pitch,
-        initialLeft,
-        centers,
-        cells,
-        n,
-        out,
-        mask,
+
+      final int found = _check(
+        _ink,
+        (f) => f(
+          src,
+          image.pixels.length,
+          image.stride,
+          image.channels,
+          image.width,
+          image.height,
+          x0,
+          y0,
+          width,
+          height,
+          pitch,
+          initialLeft,
+          centers,
+          cells,
+          n,
+          out,
+          mask,
+        ),
       );
-      final int found = _check('ffc_gal_ink_search', status);
       if (found == 0) return null;
       return (
         score: out[0],

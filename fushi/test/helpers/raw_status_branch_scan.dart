@@ -28,10 +28,10 @@
 /// [neverReturningFunctions] 在全部绑定文件的声明表上求同一个不动点），并作本文件不动点的初值：
 /// 本文件里只转调跨文件 helper 的私有函数同样认得出），就是按原始返回码分流后抛：原因没人读、
 /// 丢了，失败定性也绕开了 `NativeCalls.classify`。要按失败码分流，先
-/// `calls.failure(op, status)`，按 `failed.status` 分支，异常里带上 `failed.error`。
+/// `calls.failure(fn, (f) => f(…))`，按 `failed.status` 分支，异常里带上 `failed.error`。
 /// 「`badInput` 当作没有：先 `return null`，再 `calls.check`」这种写法不在其列。
 ///
-/// 交给 `NativeCalls` 的「按输入拒收」声明（`calls.failure(op, s, inputStatuses: {FfiStatus.x})`
+/// 交给 `NativeCalls` 的「按输入拒收」声明（`calls.failure(fn, (f) => f(…), inputStatuses: {FfiStatus.x})`
 /// 等调用的 `inputStatuses:` 实参）不是原始码引用：码交进去由 `NativeCalls.classify` 定性，不是
 /// 绑定自己分流。
 ///

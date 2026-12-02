@@ -22,7 +22,7 @@ import 'package:fushi/src/models/module_registry.dart';
 import 'package:fushi/src/models/store_compliance.dart';
 import 'package:fushi/src/media/online/host/online_source_kind.dart';
 import 'package:fushi/src/pages/implementations/feedback/feedback_common.dart'
-    show openFeedbackCenter;
+    show openFeedbackCenter, openFeedbackWithLogs;
 import 'package:fushi/src/pages/implementations/leaderboard/leaderboard_tab.dart'
     show LeaderboardPage;
 import 'package:fushi/src/pages/implementations/updates_center_open.dart'
@@ -683,7 +683,8 @@ SettingsDestination buildSystemDestination() {
             titleBuilder: (_) =>
                 t.error_log_label(n: ErrorLogService.instance.entries.length),
             icon: Icons.report_problem_outlined,
-            builder: (_) => const ErrorLogPage(),
+            builder: (_) =>
+                const ErrorLogPage(sendWithFeedback: openFeedbackWithLogs),
           ),
           // TODO-607 P0-3：崩溃转储（native minidump）。仅 Windows 显示——native
           // 端只在 Windows runner 经 SetUnhandledExceptionFilter 写 .dmp，移动端无此
@@ -720,7 +721,8 @@ SettingsDestination buildSystemDestination() {
             visible: (_) =>
                 DebugLogService.instance.enabled ||
                 DebugLogService.instance.entries.isNotEmpty,
-            builder: (_) => const DebugLogPage(),
+            builder: (_) =>
+                const DebugLogPage(sendWithFeedback: openFeedbackWithLogs),
           ),
           SettingsSwitchItem(
             id: 'diagnostics.debug_log_enabled',

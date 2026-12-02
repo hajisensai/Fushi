@@ -84,7 +84,7 @@ final class FushiComputeStats {
   FushiComputeStats._(this._compute, this._derive);
 
   final FushiCompute _compute;
-  final _DeriveDart _derive;
+  final NativeFn<_DeriveDart> _derive;
 
   static final Expando<FushiComputeStats> _cache = Expando<FushiComputeStats>();
 
@@ -94,15 +94,17 @@ final class FushiComputeStats {
 
   /// 绑定到指定的已加载库。缺本域符号（库比绑定旧）抛 [NativeLibraryUnavailableError]。
   ///
-  /// lookup 名写成字符串字面量：`native/fushi_compute/verify_abi.sh` 从这里抓期望符号集。
+  /// 符号经 NativeFn 声明（名字写成字面量）：`tool/native_crates.py` 从这些声明派生产物必须导出的符号集。
   factory FushiComputeStats.of(FushiCompute compute) {
     final FushiComputeStats? cached = _cache[compute];
     if (cached != null) return cached;
     try {
       return _cache[compute] = FushiComputeStats._(
         compute,
-        compute.library.lookupFunction<_DeriveC, _DeriveDart>(
+        NativeFn(
           'ffc_stats_derive',
+          (String s) =>
+              compute.library.lookupFunction<_DeriveC, _DeriveDart>(s),
         ),
       );
     } on ArgumentError catch (e) {
@@ -128,19 +130,10 @@ final class FushiComputeStats {
       ints.asTypedListOutOfLine(nInts).setRange(0, nInts, input._ints);
       ends.asTypedListOutOfLine(nEnds).setRange(0, nEnds, input._ends);
       text.asTypedListOutOfLine(nText).setRange(0, nText, input._text);
-      final int status = _derive(
-        ints,
-        nInts,
-        ends,
-        nEnds,
-        text,
-        nText,
-        outPtr,
-        outLen,
-      );
+
       final NativeCallException? failed = FushiCompute.require().calls.failure(
-        'ffc_stats_derive',
-        status,
+        _derive,
+        (f) => f(ints, nInts, ends, nEnds, text, nText, outPtr, outLen),
       );
       if (failed != null) {
         if (failed.status == FfiStatus.badInput) {

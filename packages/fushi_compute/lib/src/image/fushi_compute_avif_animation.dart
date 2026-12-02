@@ -39,24 +39,28 @@ typedef FfcAvifFrame = ({int index, int durationMs, Uint8List pixels});
 /// `ffc_image_avif_anim_*` 的域绑定（符号 lookup 一次，每 isolate 一份）。
 final class _AvifAnimationBindings {
   _AvifAnimationBindings(FushiCompute lib)
-    : open = lib.library.lookupFunction<_OpenC, _OpenDart>(
+    : open = NativeFn(
         'ffc_image_avif_anim_open',
+        (String s) => lib.library.lookupFunction<_OpenC, _OpenDart>(s),
       ),
-      next = lib.library.lookupFunction<_NextC, _NextDart>(
+      next = NativeFn(
         'ffc_image_avif_anim_next',
+        (String s) => lib.library.lookupFunction<_NextC, _NextDart>(s),
       ),
-      close = lib.library.lookupFunction<_CloseC, _CloseDart>(
+      close = NativeFn(
         'ffc_image_avif_anim_close',
+        (String s) => lib.library.lookupFunction<_CloseC, _CloseDart>(s),
       ),
       finalizer = NativeFinalizer(
-        lib.library
-            .lookup<NativeFunction<_CloseC>>('ffc_image_avif_anim_close')
-            .cast(),
+        NativeFn(
+          'ffc_image_avif_anim_close',
+          (String s) => lib.library.lookup<NativeFunction<_CloseC>>(s),
+        ).fn.cast(),
       );
 
-  final _OpenDart open;
-  final _NextDart next;
-  final _CloseDart close;
+  final NativeFn<_OpenDart> open;
+  final NativeFn<_NextDart> next;
+  final NativeFn<_CloseDart> close;
   final NativeFinalizer finalizer;
 
   static _AvifAnimationBindings? _instance;
@@ -111,9 +115,14 @@ final class FfcAvifAnimation implements Finalizable {
     final Pointer<Uint32> info = Pointer<Uint32>.fromAddress(
       slots.pointer.address + 8,
     );
-    final int status = b.open(src, bytes.length, maxWidth, handleOut, info);
-    if (status == FfiStatus.badInput) return null;
-    FushiCompute.require().calls.check('ffc_image_avif_anim_open', status);
+    final NativeCallException? failed = FushiCompute.require().calls.failure(
+      b.open,
+      (f) => f(src, bytes.length, maxWidth, handleOut, info),
+    );
+    if (failed != null) {
+      if (failed.status == FfiStatus.badInput) return null;
+      throw failed;
+    }
     final FfcAvifAnimation anim = FfcAvifAnimation._(
       b,
       handleOut.value,
@@ -159,9 +168,14 @@ final class FfcAvifAnimation implements Finalizable {
     final int len = width * height * 4;
     final Pointer<Uint8> out = _out.pointer;
     final Pointer<Uint32> meta = _meta.pointer.cast();
-    final int status = _b.next(_handle, out, len, meta);
-    if (status == FfiStatus.badInput) return null;
-    FushiCompute.require().calls.check('ffc_image_avif_anim_next', status);
+    final NativeCallException? failed = FushiCompute.require().calls.failure(
+      _b.next,
+      (f) => f(_handle, out, len, meta),
+    );
+    if (failed != null) {
+      if (failed.status == FfiStatus.badInput) return null;
+      throw failed;
+    }
     return (
       index: meta[0],
       durationMs: meta[1],
@@ -174,7 +188,7 @@ final class FfcAvifAnimation implements Finalizable {
     if (_closed) return;
     _closed = true;
     _b.finalizer.detach(this);
-    _b.close(_handle);
+    _b.close.fn(_handle);
     _out.release();
     _meta.release();
   }

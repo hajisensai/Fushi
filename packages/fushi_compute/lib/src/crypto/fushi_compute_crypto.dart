@@ -65,72 +65,91 @@ typedef _CbcPkcs7Dart =
 final class FushiComputeCrypto implements Finalizable {
   FushiComputeCrypto._(FushiCompute lib)
     : _calls = lib.calls,
-      _aacsOpen = lib.library.lookupFunction<_AacsOpenC, _AacsOpenDart>(
+      _aacsOpen = NativeFn(
         'ffc_crypto_aacs_open',
+        (String s) => lib.library.lookupFunction<_AacsOpenC, _AacsOpenDart>(s),
       ),
       _aacsClose = NativeFinalizer(
-        lib.library
-            .lookup<NativeFunction<_AacsCloseC>>('ffc_crypto_aacs_close')
-            .cast(),
+        NativeFn(
+          'ffc_crypto_aacs_close',
+          (String s) => lib.library.lookup<NativeFunction<_AacsCloseC>>(s),
+        ).fn.cast(),
       ),
-      _aacsDecrypt = lib.library
-          .lookupFunction<_AacsDecryptC, _AacsDecryptDart>(
-            'ffc_crypto_aacs_decrypt_units',
-            isLeaf: true,
-          ),
-      _ecbDecrypt = lib.library.lookupFunction<_EcbC, _EcbDart>(
+      _aacsDecrypt = NativeFn(
+        'ffc_crypto_aacs_decrypt_units',
+        (String s) => lib.library
+            .lookupFunction<_AacsDecryptC, _AacsDecryptDart>(s, isLeaf: true),
+      ),
+      _ecbDecrypt = NativeFn(
         'ffc_crypto_aes128_ecb_decrypt',
-        isLeaf: true,
+        (String s) =>
+            lib.library.lookupFunction<_EcbC, _EcbDart>(s, isLeaf: true),
       ),
-      _ecbEncrypt = lib.library.lookupFunction<_EcbC, _EcbDart>(
+      _ecbEncrypt = NativeFn(
         'ffc_crypto_aes128_ecb_encrypt',
-        isLeaf: true,
+        (String s) =>
+            lib.library.lookupFunction<_EcbC, _EcbDart>(s, isLeaf: true),
       ),
-      _cbcPkcs7 = lib.library.lookupFunction<_CbcPkcs7C, _CbcPkcs7Dart>(
+      _cbcPkcs7 = NativeFn(
         'ffc_crypto_aes_cbc_pkcs7_decrypt',
-        isLeaf: true,
+        (String s) => lib.library.lookupFunction<_CbcPkcs7C, _CbcPkcs7Dart>(
+          s,
+          isLeaf: true,
+        ),
       ),
-      _cbcEncrypt = lib.library.lookupFunction<_CbcEncryptC, _CbcEncryptDart>(
+      _cbcEncrypt = NativeFn(
         'ffc_crypto_aes_cbc_encrypt',
-        isLeaf: true,
+        (String s) => lib.library.lookupFunction<_CbcEncryptC, _CbcEncryptDart>(
+          s,
+          isLeaf: true,
+        ),
       ),
-      _syncObfuscateFile = lib.library
-          .lookupFunction<_SyncFileC, _SyncFileDart>(
-            'ffc_crypto_sync_obfuscate_file',
-          ),
-      _syncDeobfuscateFile = lib.library
-          .lookupFunction<_SyncFileC, _SyncFileDart>(
-            'ffc_crypto_sync_deobfuscate_file',
-          ),
-      _p256PublicKey = lib.library
-          .lookupFunction<_P256PublicKeyC, _P256PublicKeyDart>(
-            'ffc_crypto_p256_public_key',
-            isLeaf: true,
-          ),
-      _p256Sign = lib.library.lookupFunction<_P256SignC, _P256SignDart>(
+      _syncObfuscateFile = NativeFn(
+        'ffc_crypto_sync_obfuscate_file',
+        (String s) => lib.library.lookupFunction<_SyncFileC, _SyncFileDart>(s),
+      ),
+      _syncDeobfuscateFile = NativeFn(
+        'ffc_crypto_sync_deobfuscate_file',
+        (String s) => lib.library.lookupFunction<_SyncFileC, _SyncFileDart>(s),
+      ),
+      _p256PublicKey = NativeFn(
+        'ffc_crypto_p256_public_key',
+        (String s) =>
+            lib.library.lookupFunction<_P256PublicKeyC, _P256PublicKeyDart>(
+              s,
+              isLeaf: true,
+            ),
+      ),
+      _p256Sign = NativeFn(
         'ffc_crypto_p256_sign_sha256',
-        isLeaf: true,
+        (String s) => lib.library.lookupFunction<_P256SignC, _P256SignDart>(
+          s,
+          isLeaf: true,
+        ),
       ),
-      _p256Verify = lib.library.lookupFunction<_P256SignC, _P256SignDart>(
+      _p256Verify = NativeFn(
         'ffc_crypto_p256_verify_sha256',
-        isLeaf: true,
+        (String s) => lib.library.lookupFunction<_P256SignC, _P256SignDart>(
+          s,
+          isLeaf: true,
+        ),
       );
 
   /// `ffc_last_error` 与状态码检查（失败抛带原因的 [NativeCallException]）。
   final NativeCalls _calls;
 
-  final _AacsOpenDart _aacsOpen;
+  final NativeFn<_AacsOpenDart> _aacsOpen;
   final NativeFinalizer _aacsClose;
-  final _AacsDecryptDart _aacsDecrypt;
-  final _EcbDart _ecbDecrypt;
-  final _EcbDart _ecbEncrypt;
-  final _CbcPkcs7Dart _cbcPkcs7;
-  final _CbcEncryptDart _cbcEncrypt;
-  final _SyncFileDart _syncObfuscateFile;
-  final _SyncFileDart _syncDeobfuscateFile;
-  final _P256PublicKeyDart _p256PublicKey;
-  final _P256SignDart _p256Sign;
-  final _P256SignDart _p256Verify;
+  final NativeFn<_AacsDecryptDart> _aacsDecrypt;
+  final NativeFn<_EcbDart> _ecbDecrypt;
+  final NativeFn<_EcbDart> _ecbEncrypt;
+  final NativeFn<_CbcPkcs7Dart> _cbcPkcs7;
+  final NativeFn<_CbcEncryptDart> _cbcEncrypt;
+  final NativeFn<_SyncFileDart> _syncObfuscateFile;
+  final NativeFn<_SyncFileDart> _syncDeobfuscateFile;
+  final NativeFn<_P256PublicKeyDart> _p256PublicKey;
+  final NativeFn<_P256SignDart> _p256Sign;
+  final NativeFn<_P256SignDart> _p256Verify;
 
   // 本 isolate 的原生暂存区（随 isolate 存活；调用全是同步的，不会并发复用）。
   final NativeScratch _scratch = NativeScratch();
@@ -169,13 +188,13 @@ final class FushiComputeCrypto implements Finalizable {
 
   /// AES-128 ECB 原地加 [data]（长度须为 16 的倍数，填充由调用方做）。
   void aes128EcbEncryptInPlace(Uint8List key, Uint8List data) =>
-      _ecbInPlace(_ecbEncrypt, 'ffc_crypto_aes128_ecb_encrypt', key, data);
+      _ecbInPlace(_ecbEncrypt, key, data);
 
   /// AES-128 ECB 原地解 [data]（长度须为 16 的倍数）。
   void aes128EcbDecryptInPlace(Uint8List key, Uint8List data) =>
-      _ecbInPlace(_ecbDecrypt, 'ffc_crypto_aes128_ecb_decrypt', key, data);
+      _ecbInPlace(_ecbDecrypt, key, data);
 
-  void _ecbInPlace(_EcbDart op, String symbol, Uint8List key, Uint8List data) {
+  void _ecbInPlace(NativeFn<_EcbDart> op, Uint8List key, Uint8List data) {
     if (key.length != 16) {
       throw ArgumentError.value(key.length, 'key', 'AES-128 needs 16 bytes');
     }
@@ -187,9 +206,11 @@ final class FushiComputeCrypto implements Finalizable {
     final Pointer<Uint8> buf = _scratchFor(data.length);
     final Uint8List view = buf.asTypedListOutOfLine(data.length)
       ..setAll(0, data);
-    final int code = op(_keyBuf, buf, data.length);
-    _keyBuf.asTypedListOutOfLine(32).fillRange(0, 32, 0);
-    _calls.check(symbol, code);
+    try {
+      _calls.check(op, (f) => f(_keyBuf, buf, data.length));
+    } finally {
+      _keyBuf.asTypedListOutOfLine(32).fillRange(0, 32, 0);
+    }
     data.setAll(0, view);
   }
 
@@ -220,19 +241,15 @@ final class FushiComputeCrypto implements Finalizable {
     final Pointer<Uint8> buf = _scratchFor(data.length);
     final Uint8List view = buf.asTypedListOutOfLine(data.length)
       ..setAll(0, data);
-    final int code = _cbcPkcs7(
-      _keyBuf,
-      key.length,
-      _ivBuf,
-      buf,
-      data.length,
-      _outLen,
-    );
-    _keyBuf.asTypedListOutOfLine(32).fillRange(0, 32, 0);
-    final NativeCallException? failed = _calls.failure(
-      'ffc_crypto_aes_cbc_pkcs7_decrypt',
-      code,
-    );
+    final NativeCallException? failed;
+    try {
+      failed = _calls.failure(
+        _cbcPkcs7,
+        (f) => f(_keyBuf, key.length, _ivBuf, buf, data.length, _outLen),
+      );
+    } finally {
+      _keyBuf.asTypedListOutOfLine(32).fillRange(0, 32, 0);
+    }
     if (failed != null) {
       if (failed is NativeInputRejected) {
         // 消息与 pointycastle 逐字一致（crypto_vectors.json 钉住），不拼原生原因。
@@ -262,9 +279,14 @@ final class FushiComputeCrypto implements Finalizable {
     final Pointer<Uint8> buf = _scratchFor(data.length);
     final Uint8List view = buf.asTypedListOutOfLine(data.length)
       ..setAll(0, data);
-    final int code = _cbcEncrypt(_keyBuf, key.length, _ivBuf, buf, data.length);
-    _keyBuf.asTypedListOutOfLine(32).fillRange(0, 32, 0);
-    _calls.check('ffc_crypto_aes_cbc_encrypt', code);
+    try {
+      _calls.check(
+        _cbcEncrypt,
+        (f) => f(_keyBuf, key.length, _ivBuf, buf, data.length),
+      );
+    } finally {
+      _keyBuf.asTypedListOutOfLine(32).fillRange(0, 32, 0);
+    }
     return Uint8List.fromList(view);
   }
 
@@ -282,7 +304,7 @@ final class FushiComputeCrypto implements Finalizable {
       _syncFile(_syncDeobfuscateFile, 'deobfuscate', source, destination);
 
   void _syncFile(
-    _SyncFileDart fn,
+    NativeFn<_SyncFileDart> fn,
     String op,
     String source,
     String destination,
@@ -299,8 +321,8 @@ final class FushiComputeCrypto implements Finalizable {
         ..setAll(src.length, dst);
       // 读写失败是 [NativeIoFailure]（`FileSystemException`，带两端路径与原生原因）。
       _calls.check(
-        'ffc_crypto_sync_${op}_file',
-        fn(buf, src.length, buf + src.length, dst.length),
+        fn,
+        (f) => f(buf, src.length, buf + src.length, dst.length),
         path: '$source -> $destination',
       );
     } finally {
@@ -313,10 +335,12 @@ final class FushiComputeCrypto implements Finalizable {
   /// 抛 [ContractError]。
   Uint8List p256PublicKey(Uint8List privateKey) {
     _loadScalar(privateKey);
-    final int code = _p256PublicKey(_scalarBuf, _pointBuf);
-    _scalarBuf.asTypedListOutOfLine(32).fillRange(0, 32, 0);
-    // invalidArgument = 标量不在 [1, n-1]：调用方违约，[NativeCalls.check] 抛 ContractError。
-    _calls.check('ffc_crypto_p256_public_key', code);
+    try {
+      // invalidArgument = 标量不在 [1, n-1]：调用方违约，[NativeCalls.check] 抛 ContractError。
+      _calls.check(_p256PublicKey, (f) => f(_scalarBuf, _pointBuf));
+    } finally {
+      _scalarBuf.asTypedListOutOfLine(32).fillRange(0, 32, 0);
+    }
     return Uint8List.fromList(_pointBuf.asTypedListOutOfLine(65));
   }
 
@@ -327,10 +351,15 @@ final class FushiComputeCrypto implements Finalizable {
     final Pointer<Uint8> msg = _scratchFor(message.length);
     if (message.isNotEmpty)
       msg.asTypedListOutOfLine(message.length).setAll(0, message);
-    final int code = _p256Sign(_scalarBuf, msg, message.length, _sigBuf);
-    _scalarBuf.asTypedListOutOfLine(32).fillRange(0, 32, 0);
-    // invalidArgument = 标量不在 [1, n-1]：调用方违约，[NativeCalls.check] 抛 ContractError。
-    _calls.check('ffc_crypto_p256_sign_sha256', code);
+    try {
+      // invalidArgument = 标量不在 [1, n-1]：调用方违约，[NativeCalls.check] 抛 ContractError。
+      _calls.check(
+        _p256Sign,
+        (f) => f(_scalarBuf, msg, message.length, _sigBuf),
+      );
+    } finally {
+      _scalarBuf.asTypedListOutOfLine(32).fillRange(0, 32, 0);
+    }
     return Uint8List.fromList(_sigBuf.asTypedListOutOfLine(64));
   }
 
@@ -347,13 +376,16 @@ final class FushiComputeCrypto implements Finalizable {
     final Pointer<Uint8> msg = _scratchFor(message.length);
     if (message.isNotEmpty)
       msg.asTypedListOutOfLine(message.length).setAll(0, message);
-    final int code = _p256Verify(_pointBuf, msg, message.length, _sigBuf);
-    if (code == FfiStatus.computeP256SignatureInvalid ||
-        code == FfiStatus.badInput) {
+    final NativeCallException? failed = _calls.failure(
+      _p256Verify,
+      (f) => f(_pointBuf, msg, message.length, _sigBuf),
+    );
+    if (failed == null) return true;
+    if (failed.status == FfiStatus.computeP256SignatureInvalid ||
+        failed.status == FfiStatus.badInput) {
       return false;
     }
-    _calls.check('ffc_crypto_p256_verify_sha256', code);
-    return true;
+    throw failed;
   }
 
   void _loadScalar(Uint8List privateKey) {
@@ -383,8 +415,8 @@ final class FushiComputeCrypto implements Finalizable {
     final Pointer<Pointer<Void>> handle = calloc<Pointer<Void>>();
     try {
       keys.asTypedListOutOfLine(packed.length).setAll(0, packed);
-      final int code = _aacsOpen(keys, unitKeys.length, handle);
-      _calls.check('ffc_crypto_aacs_open', code);
+
+      _calls.check(_aacsOpen, (f) => f(keys, unitKeys.length, handle));
       return AacsNativeDecoder._(this, handle.value);
     } finally {
       keys.asTypedListOutOfLine(packed.length).fillRange(0, packed.length, 0);
@@ -461,8 +493,8 @@ final class AacsNativeDecoder implements Finalizable {
       ..setAll(0, units);
     final Pointer<Size> doneOut = _done.pointer.cast<Size>();
     final NativeCallException? failed = _crypto._calls.failure(
-      'ffc_crypto_aacs_decrypt_units',
-      _crypto._aacsDecrypt(_handle, buf, units.length, doneOut),
+      _crypto._aacsDecrypt,
+      (f) => f(_handle, buf, units.length, doneOut),
     );
     // 「这个单元没解开」的三种域失败经 [AacsUnitsResult] 交回；其余失败直接抛。
     final AacsUnitOutcome outcome = failed == null

@@ -53,27 +53,32 @@ typedef _LowerDart = int Function(Pointer<Uint16>, int);
 
 final class _AnkiBindings {
   _AnkiBindings._(DynamicLibrary lib)
-    : matcherNew = lib.lookupFunction<_MatcherNewC, _MatcherNewDart>(
+    : matcherNew = NativeFn(
         'ffc_parse_anki_matcher_new',
+        (String s) => lib.lookupFunction<_MatcherNewC, _MatcherNewDart>(s),
       ),
-      matcherFreePointer = lib.lookup<NativeFunction<_MatcherFreeC>>(
+      matcherFreePointer = NativeFn(
         'ffc_parse_anki_matcher_free',
+        (String s) => lib.lookup<NativeFunction<_MatcherFreeC>>(s),
       ),
-      namesIn = lib.lookupFunction<_NamesInC, _NamesInDart>(
+      namesIn = NativeFn(
         'ffc_parse_anki_names_in',
+        (String s) => lib.lookupFunction<_NamesInC, _NamesInDart>(s),
       ),
-      lower = lib.lookupFunction<_LowerC, _LowerDart>(
+      lower = NativeFn(
         'ffc_parse_anki_lower_utf16',
-        isLeaf: true,
+        (String s) => lib.lookupFunction<_LowerC, _LowerDart>(s, isLeaf: true),
       );
 
-  final _MatcherNewDart matcherNew;
-  final Pointer<NativeFunction<_MatcherFreeC>> matcherFreePointer;
-  late final NativeFinalizer matcherFree = NativeFinalizer(matcherFreePointer);
-  late final void Function(Pointer<Void>) matcherFreeNow = matcherFreePointer
+  final NativeFn<_MatcherNewDart> matcherNew;
+  final NativeFn<Pointer<NativeFunction<_MatcherFreeC>>> matcherFreePointer;
+  late final NativeFinalizer matcherFree = NativeFinalizer(
+    matcherFreePointer.fn,
+  );
+  late final void Function(Pointer<Void>) matcherFreeNow = matcherFreePointer.fn
       .asFunction<void Function(Pointer<Void>)>();
-  final _NamesInDart namesIn;
-  final _LowerDart lower;
+  final NativeFn<_NamesInDart> namesIn;
+  final NativeFn<_LowerDart> lower;
 
   static final Expando<_AnkiBindings> _cache = Expando<_AnkiBindings>();
 
@@ -144,14 +149,11 @@ final class FfcMediaNameMatcher implements Finalizable {
     final _Utf16Batch batch = _Utf16Batch(names);
     final Pointer<Pointer<Void>> out = calloc<Pointer<Void>>();
     try {
-      final int status = bindings.matcherNew(
-        batch.units,
-        batch.unitCount,
-        batch.offsets,
-        names.length,
-        out,
+      FushiCompute.require().calls.check(
+        bindings.matcherNew,
+        (f) =>
+            f(batch.units, batch.unitCount, batch.offsets, names.length, out),
       );
-      FushiCompute.require().calls.check('ffc_parse_anki_matcher_new', status);
       final FfcMediaNameMatcher matcher = FfcMediaNameMatcher._(
         compute,
         bindings,
@@ -187,18 +189,21 @@ final class FfcMediaNameMatcher implements Finalizable {
         at += groups[g].length;
       }
       groupOffsets[groups.length] = at;
-      final int status = _bindings.namesIn(
-        _handle,
-        batch.units,
-        batch.unitCount,
-        batch.offsets,
-        texts.length,
-        groupOffsets,
-        groups.length,
-        outPtr,
-        outLen,
+
+      FushiCompute.require().calls.check(
+        _bindings.namesIn,
+        (f) => f(
+          _handle,
+          batch.units,
+          batch.unitCount,
+          batch.offsets,
+          texts.length,
+          groupOffsets,
+          groups.length,
+          outPtr,
+          outLen,
+        ),
       );
-      FushiCompute.require().calls.check('ffc_parse_anki_names_in', status);
       final Pointer<Uint8> out = outPtr.value;
       final int length = outLen.value;
       try {
@@ -247,8 +252,11 @@ final class FfcMediaNameMatcher implements Finalizable {
       for (int i = 0; i < text.length; i++) {
         buffer[i] = text.codeUnitAt(i);
       }
-      final int status = bindings.lower(buffer, text.length);
-      FushiCompute.require().calls.check('ffc_parse_anki_lower_utf16', status);
+
+      FushiCompute.require().calls.check(
+        bindings.lower,
+        (f) => f(buffer, text.length),
+      );
       return String.fromCharCodes(buffer.asTypedListOutOfLine(text.length));
     } finally {
       malloc.free(buffer);

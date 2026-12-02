@@ -39,7 +39,6 @@ final Map<String, ExcludeProof> allowedScopeExcludes = <String, ExcludeProof>{
   for (final String pattern in generatedSourcePatterns)
     pattern: ExcludeProof.generated,
   '**/google_oauth_secret.dart': ExcludeProof.constantsOnly,
-  '**/log_upload_secret.dart': ExcludeProof.constantsOnly,
 };
 
 /// [content] 过不了 [proof] 时返回原因，过了返回 null。

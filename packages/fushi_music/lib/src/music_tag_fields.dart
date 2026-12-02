@@ -118,11 +118,13 @@ Map<MusicTagField, String> decodeMusicTagFields(Uint8List bytes) {
 class MusicTagFieldsIo {
   MusicTagFieldsIo._(FushiMusic lib) : _lib = lib {
     try {
-      _read = lib.library.lookupFunction<_ReadC, _ReadDart>(
+      _read = NativeFn(
         'ffm_tags_read_fields',
+        (String s) => lib.library.lookupFunction<_ReadC, _ReadDart>(s),
       );
-      _write = lib.library.lookupFunction<_WriteC, _WriteDart>(
+      _write = NativeFn(
         'ffm_tags_write_fields',
+        (String s) => lib.library.lookupFunction<_WriteC, _WriteDart>(s),
       );
     } on ArgumentError catch (e) {
       throw lib.missingSymbols('tag-write', e);
@@ -130,8 +132,8 @@ class MusicTagFieldsIo {
   }
 
   final FushiMusic _lib;
-  late final _ReadDart _read;
-  late final _WriteDart _write;
+  late final NativeFn<_ReadDart> _read;
+  late final NativeFn<_WriteDart> _write;
 
   static MusicTagFieldsIo? _instance;
 
@@ -150,9 +152,9 @@ class MusicTagFieldsIo {
     try {
       pathPtr.asTypedListOutOfLine(p.length).setAll(0, p);
       final Uint8List bytes = _lib.calls.callBytes(
-        'ffm_tags_read_fields',
-        (Pointer<Pointer<Uint8>> outPtr, Pointer<Size> outLen) =>
-            _read(pathPtr, p.length, outPtr, outLen),
+        _read,
+        (f, Pointer<Pointer<Uint8>> outPtr, Pointer<Size> outLen) =>
+            f(pathPtr, p.length, outPtr, outLen),
       );
       if (bytes.isEmpty) return <MusicTagField, String>{};
       return decodeMusicTagFields(bytes);
@@ -175,8 +177,8 @@ class MusicTagFieldsIo {
       // 字段值来自用户编辑（运行期数据）：数字字段非法 / 键不认识（invalidArgument）是输入被拒收，
       // 文件不动，不是绑定契约被破坏。
       final NativeCallException? failed = _lib.calls.failure(
-        'ffm_tags_write_fields',
-        _write(pathPtr, p.length, kvPtr, kv.length),
+        _write,
+        (f) => f(pathPtr, p.length, kvPtr, kv.length),
         inputStatuses: const <int>{FfiStatus.invalidArgument},
       );
       if (failed != null) {

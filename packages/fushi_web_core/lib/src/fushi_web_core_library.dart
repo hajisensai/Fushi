@@ -63,16 +63,16 @@ class FushiWebCoreLibrary {
         );
 
   /// 原生库版本串（= native/fushi_web_core 的 crate 版本）。
-  String version() => bindings.fwc_version().cast<Utf8>().toDartString();
+  String version() => bindings.fwc_version.fn().cast<Utf8>().toDartString();
 
   /// 本线程最近一次失败的原因（取完即释放）。
   String? lastError() {
-    final ffi.Pointer<ffi.Char> p = bindings.fwc_last_error();
+    final ffi.Pointer<ffi.Char> p = bindings.fwc_last_error.fn();
     if (p == ffi.nullptr) return null;
     try {
       return p.cast<Utf8>().toDartString();
     } finally {
-      bindings.fwc_string_free(p);
+      bindings.fwc_string_free.fn(p);
     }
   }
 
@@ -89,7 +89,7 @@ class FushiWebCoreLibrary {
       try {
         return Uint8List.fromList(ptr.asTypedListOutOfLine(len));
       } finally {
-        bindings.fwc_bytes_free(ptr, len);
+        bindings.fwc_bytes_free.fn(ptr, len);
       }
     } finally {
       calloc.free(outLen);

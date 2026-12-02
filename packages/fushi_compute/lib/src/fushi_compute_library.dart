@@ -14,6 +14,7 @@ export 'package:fushi_ffi_view/native_call.dart'
         NativeCallException,
         NativeCalls,
         NativeError,
+        NativeFn,
         NativeInputRejected,
         NativeIoFailure;
 

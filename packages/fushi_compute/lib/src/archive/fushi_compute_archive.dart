@@ -64,16 +64,20 @@ typedef _ExtractDart =
 
 /// native/fushi_compute/src/archive.rs 的 `ffc_archive_*` 绑定。
 ///
-/// lookup 名写成字符串字面量：`native/fushi_compute/verify_abi.sh` 从这里抓期望符号集。
+/// 符号经 NativeFn 声明（名字写成字面量）：`tool/native_crates.py` 从这些声明派生产物必须导出的符号集。
 final class _ArchiveBindings {
   _ArchiveBindings._(DynamicLibrary lib)
-    : probe = lib.lookupFunction<_ProbeC, _ProbeDart>('ffc_archive_probe'),
-      extract = lib.lookupFunction<_ExtractC, _ExtractDart>(
+    : probe = NativeFn(
+        'ffc_archive_probe',
+        (String s) => lib.lookupFunction<_ProbeC, _ProbeDart>(s),
+      ),
+      extract = NativeFn(
         'ffc_archive_extract',
+        (String s) => lib.lookupFunction<_ExtractC, _ExtractDart>(s),
       );
 
-  final _ProbeDart probe;
-  final _ExtractDart extract;
+  final NativeFn<_ProbeDart> probe;
+  final NativeFn<_ExtractDart> extract;
 
   static final Expando<_ArchiveBindings> _cache = Expando<_ArchiveBindings>();
 
@@ -238,8 +242,8 @@ FfcArchiveInfo ffcArchiveProbeSync(String path, {FushiCompute? library}) {
     final Pointer<Uint64> size = arena<Uint64>();
     final Pointer<Uint8> fp = arena<Uint8>(32);
     final NativeCallException? failed = compute.calls.failure(
-      'ffc_archive_probe',
-      b.probe(p, pathLen, format, encryption, count, size, fp),
+      b.probe,
+      (f) => f(p, pathLen, format, encryption, count, size, fp),
       path: path,
     );
     if (failed != null) throw _archiveFailure(path, failed);
@@ -291,24 +295,24 @@ FfcArchiveExtractStats ffcArchiveExtractSync(
     );
     final Pointer<Uint64> files = arena<Uint64>();
     final Pointer<Uint64> bytes = arena<Uint64>();
-    final int status = b.extract(
-      p,
-      pathLen,
-      d,
-      destLen,
-      pw,
-      pwLen,
-      inc,
-      includeLen,
-      maxTotalBytes,
-      maxEntries,
-      cancel == null ? nullptr : Pointer<Uint32>.fromAddress(cancel.address),
-      files,
-      bytes,
-    );
+
     final NativeCallException? failed = compute.calls.failure(
-      'ffc_archive_extract',
-      status,
+      b.extract,
+      (f) => f(
+        p,
+        pathLen,
+        d,
+        destLen,
+        pw,
+        pwLen,
+        inc,
+        includeLen,
+        maxTotalBytes,
+        maxEntries,
+        cancel == null ? nullptr : Pointer<Uint32>.fromAddress(cancel.address),
+        files,
+        bytes,
+      ),
       path: archivePath,
     );
     if (failed != null) throw _archiveFailure(archivePath, failed);

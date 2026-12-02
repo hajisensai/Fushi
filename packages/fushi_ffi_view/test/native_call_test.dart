@@ -3,8 +3,11 @@
 @TestOn('vm')
 library;
 
+import 'dart:ffi';
 import 'dart:io';
+import 'dart:typed_data';
 
+import 'package:ffi/ffi.dart';
 import 'package:fushi_failures/fushi_failures.dart';
 import 'package:fushi_ffi_view/native_call.dart';
 import 'package:fushi_ffi_view/native_library.dart';
@@ -19,7 +22,190 @@ const NativeLibrarySpec _exports = NativeLibrarySpec.rust(
   exportsPrefix: 'fdemo',
 );
 
+/// 记账的假公共导出：`lastError` 交出 [pendingError]（读一次即取走），`freeBytes` 记下释放过的缓冲区。
+final class _FakeExports {
+  String? pendingError;
+  final List<int> freed = <int>[];
+  int stringsFreed = 0;
+
+  late final NativeCalls calls = NativeCalls.withExports(
+    freeBytes: (Pointer<Uint8> ptr, int len) {
+      freed.add(len);
+      malloc.free(ptr);
+    },
+    freeString: (Pointer<Utf8> raw) {
+      stringsFreed++;
+      malloc.free(raw);
+    },
+    lastError: () {
+      final String? json = pendingError;
+      pendingError = null;
+      return json == null ? nullptr : json.toNativeUtf8();
+    },
+  );
+}
+
+typedef _Op = int Function(int);
+
 void main() {
+  group('NativeFn binds the symbol to the looked-up function (BUG-5776)', () {
+    test('the lookup resolves exactly the declared symbol', () {
+      final List<String> asked = <String>[];
+      final NativeFn<_Op> fn = NativeFn<_Op>('fdemo_op', (String s) {
+        asked.add(s);
+        return (int x) => x + 1;
+      });
+      expect(asked, <String>['fdemo_op']);
+      expect(fn.symbol, 'fdemo_op');
+      expect(fn.fn(1), 2);
+      expect(fn.toString(), 'NativeFn(fdemo_op)');
+    });
+
+    test('optional is null for a symbol the library does not provide', () {
+      bool looked = false;
+      final NativeFn<_Op>? fn = NativeFn.optional<_Op>(
+        'fdemo_definitely_not_exported',
+        DynamicLibrary.executable(),
+        (String s) {
+          looked = true;
+          return (int x) => x;
+        },
+      );
+      expect(fn, isNull);
+      expect(looked, isFalse);
+    });
+
+    test('check / failure label every failure with fn.symbol', () {
+      final _FakeExports fake = _FakeExports();
+      final NativeFn<_Op> fn = NativeFn<_Op>(
+        'fdemo_op',
+        (_) =>
+            (int x) => x,
+      );
+      expect(fake.calls.check(fn, (_Op f) => f(7)), 7);
+      expect(fake.calls.failure(fn, (_Op f) => f(0)), isNull);
+
+      fake.pendingError =
+          '{"kind":"invalid_argument","message":"bad size","status":-2}';
+      // inputStatuses 原样交给 classify：这个调用的 invalidArgument 是输入被拒，不是契约违反。
+      final NativeCallException failed = fake.calls.failure(
+        fn,
+        (_Op f) => f(FfiStatus.invalidArgument),
+        inputStatuses: const <int>{FfiStatus.invalidArgument},
+      )!;
+      expect(failed, isA<NativeInputRejected>());
+      expect(failed.operation, 'fdemo_op');
+      expect(failed.status, FfiStatus.invalidArgument);
+      expect(failed.error?.message, 'bad size');
+      expect(fake.stringsFreed, 1);
+
+      expect(
+        () => fake.calls.check(fn, (_Op f) => f(FfiStatus.badInput)),
+        throwsA(
+          isA<NativeCallException>()
+              .having(
+                (NativeCallException e) => e.operation,
+                'operation',
+                'fdemo_op',
+              )
+              .having(
+                (NativeCallException e) => e.status,
+                'status',
+                FfiStatus.badInput,
+              ),
+        ),
+      );
+    });
+
+    test('handle labels a null handle with fn.symbol', () {
+      final _FakeExports fake = _FakeExports();
+      final NativeFn<Pointer<Void> Function()> open =
+          NativeFn<Pointer<Void> Function()>(
+            'fdemo_open',
+            (_) =>
+                () => nullptr,
+          );
+      fake.pendingError = '{"kind":"io","message":"gone","status":-5}';
+      expect(
+        () => fake.calls.handle(
+          open,
+          (Pointer<Void> Function() f) => f(),
+          path: '/tmp/x',
+        ),
+        throwsA(
+          isA<NativeIoFailure>()
+              .having(
+                (NativeCallException e) => e.operation,
+                'operation',
+                'fdemo_open',
+              )
+              .having(
+                (NativeCallException e) => e.status,
+                'status',
+                FfiStatus.ioError,
+              ),
+        ),
+      );
+      expect(
+        () => fake.calls.handle(open, (Pointer<Void> Function() f) => f()),
+        throwsA(
+          isA<InvariantError>().having(
+            (InvariantError e) => '${e.message}',
+            'message',
+            startsWith('fdemo_open returned a null handle'),
+          ),
+        ),
+      );
+    });
+
+    test(
+      'callBytes copies and frees on success, frees and labels on failure',
+      () {
+        final _FakeExports fake = _FakeExports();
+        int out(
+          int status,
+          Pointer<Pointer<Uint8>> outPtr,
+          Pointer<Size> outLen,
+        ) {
+          final Pointer<Uint8> buf = malloc<Uint8>(3);
+          buf.asTypedList(3).setAll(0, <int>[1, 2, 3]);
+          outPtr.value = buf;
+          outLen.value = 3;
+          return status;
+        }
+
+        final NativeFn<_Op> fn = NativeFn<_Op>(
+          'fdemo_bytes',
+          (_) =>
+              (int x) => x,
+        );
+        final Uint8List bytes = fake.calls.callBytes(
+          fn,
+          (_Op f, Pointer<Pointer<Uint8>> p, Pointer<Size> n) =>
+              out(f(0), p, n),
+        );
+        expect(bytes, <int>[1, 2, 3]);
+        expect(fake.freed, <int>[3]);
+
+        expect(
+          () => fake.calls.callBytes(
+            fn,
+            (_Op f, Pointer<Pointer<Uint8>> p, Pointer<Size> n) =>
+                out(f(FfiStatus.badInput), p, n),
+          ),
+          throwsA(
+            isA<NativeCallException>().having(
+              (NativeCallException e) => e.operation,
+              'operation',
+              'fdemo_bytes',
+            ),
+          ),
+        );
+        expect(fake.freed, <int>[3, 3]);
+      },
+    );
+  });
+
   test('last_error JSON carries kind, message and status', () {
     final NativeError? error = NativeError.fromLastErrorJson(
       '{"kind":"invalid_argument","message":"bad size","status":-2}',

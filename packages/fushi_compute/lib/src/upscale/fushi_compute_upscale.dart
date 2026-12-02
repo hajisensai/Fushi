@@ -7,7 +7,7 @@ import 'package:ffi/ffi.dart';
 import 'package:fushi_failures/fushi_failures.dart';
 import 'package:fushi_ffi_view/fushi_ffi_view.dart';
 import 'package:fushi_ffi_view/native_call.dart'
-    show NativeEventPort, PostCObjectNative;
+    show NativeFn, NativeEventPort, PostCObjectNative;
 
 import '../fushi_compute_library.dart';
 
@@ -195,49 +195,61 @@ typedef _LastErrorDart = int Function(Pointer<Pointer<Uint8>>, Pointer<Size>);
 class FushiComputeUpscale {
   FushiComputeUpscale._(FushiCompute lib)
     : _lib = lib,
-      _start = lib.library.lookupFunction<_StartC, _StartDart>(
+      _start = NativeFn(
         'ffc_upscale_start',
+        (String s) => lib.library.lookupFunction<_StartC, _StartDart>(s),
       ),
-      _available = lib.library.lookupFunction<_AvailC, _AvailDart>(
+      _available = NativeFn(
         'ffc_upscale_backend_available',
+        (String s) => lib.library.lookupFunction<_AvailC, _AvailDart>(s),
       ),
-      _tierSupported = lib.library
-          .lookupFunction<_TierSupportedC, _TierSupportedDart>(
-            'ffc_upscale_tier_supported',
-          ),
-      _configure = lib.library.lookupFunction<_ConfigureC, _ConfigureDart>(
+      _tierSupported = NativeFn(
+        'ffc_upscale_tier_supported',
+        (String s) =>
+            lib.library.lookupFunction<_TierSupportedC, _TierSupportedDart>(s),
+      ),
+      _configure = NativeFn(
         'ffc_upscale_configure',
+        (String s) =>
+            lib.library.lookupFunction<_ConfigureC, _ConfigureDart>(s),
       ),
-      _submit = lib.library.lookupFunction<_SubmitC, _SubmitDart>(
+      _submit = NativeFn(
         'ffc_upscale_submit',
+        (String s) => lib.library.lookupFunction<_SubmitC, _SubmitDart>(s),
       ),
-      _query = lib.library.lookupFunction<_QueryC, _QueryDart>(
+      _query = NativeFn(
         'ffc_upscale_query',
+        (String s) => lib.library.lookupFunction<_QueryC, _QueryDart>(s),
       ),
-      _focus = lib.library.lookupFunction<_FocusC, _FocusDart>(
+      _focus = NativeFn(
         'ffc_upscale_focus',
+        (String s) => lib.library.lookupFunction<_FocusC, _FocusDart>(s),
       ),
-      _clear = lib.library.lookupFunction<_ClearC, _ClearDart>(
+      _clear = NativeFn(
         'ffc_upscale_clear',
+        (String s) => lib.library.lookupFunction<_ClearC, _ClearDart>(s),
       ),
-      _cached = lib.library.lookupFunction<_CachedC, _CachedDart>(
+      _cached = NativeFn(
         'ffc_upscale_cached_path',
+        (String s) => lib.library.lookupFunction<_CachedC, _CachedDart>(s),
       ),
-      _lastError = lib.library.lookupFunction<_LastErrorC, _LastErrorDart>(
+      _lastError = NativeFn(
         'ffc_upscale_last_error',
+        (String s) =>
+            lib.library.lookupFunction<_LastErrorC, _LastErrorDart>(s),
       );
 
   final FushiCompute _lib;
-  final _StartDart _start;
-  final _AvailDart _available;
-  final _TierSupportedDart _tierSupported;
-  final _ConfigureDart _configure;
-  final _SubmitDart _submit;
-  final _QueryDart _query;
-  final _FocusDart _focus;
-  final _ClearDart _clear;
-  final _CachedDart _cached;
-  final _LastErrorDart _lastError;
+  final NativeFn<_StartDart> _start;
+  final NativeFn<_AvailDart> _available;
+  final NativeFn<_TierSupportedDart> _tierSupported;
+  final NativeFn<_ConfigureDart> _configure;
+  final NativeFn<_SubmitDart> _submit;
+  final NativeFn<_QueryDart> _query;
+  final NativeFn<_FocusDart> _focus;
+  final NativeFn<_ClearDart> _clear;
+  final NativeFn<_CachedDart> _cached;
+  final NativeFn<_LastErrorDart> _lastError;
 
   static FushiComputeUpscale? _instance;
 
@@ -280,8 +292,8 @@ class FushiComputeUpscale {
     final NativeEventPort port = _port ??= NativeEventPort(_onEvent);
     return using((Arena arena) {
       return _lib.calls.failure(
-        'ffc_upscale_start',
-        _start(
+        _start,
+        (f) => f(
           ortPath == null ? nullptr : ortPath.toNativeUtf8(allocator: arena),
           cacheDir.toNativeUtf8(allocator: arena),
           cacheBytes,
@@ -294,11 +306,11 @@ class FushiComputeUpscale {
 
   /// 已接上的 ORT 能不能用 [backend]。
   bool backendAvailable(FfcUpscaleBackend backend) =>
-      _available(backend.code) == 1;
+      _available.fn(backend.code) == 1;
 
   /// [tier] 在 [backend] 上能不能跑（引擎的实测结论：高质量档只在 DirectML 上）。下载模型前据此降档。
   bool tierSupported(FfcUpscaleTier tier, FfcUpscaleBackend backend) =>
-      _tierSupported(tier.code, backend.code) == 1;
+      _tierSupported.fn(tier.code, backend.code) == 1;
 
   /// 配置档位与模型文件；配置变了，引擎在下一页之前重载模型（并丢掉旧配置排队的任务）。
   ///
@@ -313,17 +325,20 @@ class FushiComputeUpscale {
   }) {
     return using((Arena arena) {
       final Pointer<Uint64> generation = arena<Uint64>();
-      final int status = _configure(
-        tier.code,
-        backend.code,
-        insideModel == null
-            ? nullptr
-            : insideModel.toNativeUtf8(allocator: arena),
-        outsideModel.toNativeUtf8(allocator: arena),
-        generation,
-      );
+
       return (
-        failure: _lib.calls.failure('ffc_upscale_configure', status),
+        failure: _lib.calls.failure(
+          _configure,
+          (f) => f(
+            tier.code,
+            backend.code,
+            insideModel == null
+                ? nullptr
+                : insideModel.toNativeUtf8(allocator: arena),
+            outsideModel.toNativeUtf8(allocator: arena),
+            generation,
+          ),
+        ),
         generation: generation.value,
       );
     });
@@ -343,24 +358,30 @@ class FushiComputeUpscale {
     if (floats % 4 != 0) throw ArgumentError.value(floats, 'boxes');
     final Pointer<Uint8> dataPtr = malloc<Uint8>(data.length);
     final Pointer<Float> boxPtr = floats == 0 ? nullptr : malloc<Float>(floats);
+    int result = 0;
     try {
       dataPtr.asTypedListOutOfLine(data.length).setAll(0, data);
       if (floats > 0) boxPtr.asTypedListOutOfLine(floats).setAll(0, boxes!);
-      final int status = using(
-        (Arena arena) => _submit(
-          token,
-          key.toNativeUtf8(allocator: arena),
-          page,
-          dataPtr,
-          data.length,
-          boxPtr,
-          floats ~/ 4,
+      final NativeCallException? failed = _lib.calls.failure(
+        _submit,
+        (f) => result = using(
+          (Arena arena) => f(
+            token,
+            key.toNativeUtf8(allocator: arena),
+            page,
+            dataPtr,
+            data.length,
+            boxPtr,
+            floats ~/ 4,
+          ),
         ),
       );
-      if (status == FfiStatus.computeUpscaleNotReady) {
-        return FfcUpscaleSubmit.notReady;
+      if (failed != null) {
+        if (failed.status == FfiStatus.computeUpscaleNotReady) {
+          return FfcUpscaleSubmit.notReady;
+        }
+        throw failed;
       }
-      final int result = _lib.calls.check('ffc_upscale_submit', status);
       return switch (result) {
         FfcUpscaleSubmitResult.queued => FfcUpscaleSubmit.queued,
         FfcUpscaleSubmitResult.alreadyCached => FfcUpscaleSubmit.alreadyCached,
@@ -377,13 +398,18 @@ class FushiComputeUpscale {
 
   /// 引擎对 [key] 的认知；据此决定要不要读原图来 [submit]。
   FfcUpscaleKeyState query(String key) {
-    final int status = using(
-      (Arena arena) => _query(key.toNativeUtf8(allocator: arena)),
+    int state = 0;
+    final NativeCallException? failed = _lib.calls.failure(
+      _query,
+      (f) =>
+          state = using((Arena arena) => f(key.toNativeUtf8(allocator: arena))),
     );
-    if (status == FfiStatus.computeUpscaleNotReady) {
-      return FfcUpscaleKeyState.notReady;
+    if (failed != null) {
+      if (failed.status == FfiStatus.computeUpscaleNotReady) {
+        return FfcUpscaleKeyState.notReady;
+      }
+      throw failed;
     }
-    final int state = _lib.calls.check('ffc_upscale_query', status);
     return switch (state) {
       0 => FfcUpscaleKeyState.unknown,
       1 => FfcUpscaleKeyState.cached,
@@ -395,25 +421,30 @@ class FushiComputeUpscale {
   }
 
   /// 换当前页与往后预取页数；窗口外的任务丢弃。
-  void focus(int page, int window) => _focus(page, window);
+  void focus(int page, int window) => _focus.fn(page, window);
 
   /// 清空队列。
-  void clear() => _clear();
+  void clear() => _clear.fn();
 
   /// 缓存命中时返回结果 JPEG 的路径（并刷新为最近使用）。
   String? cachedPath(String key) {
     final Pointer<Pointer<Uint8>> outPtr = malloc<Pointer<Uint8>>();
     final Pointer<Size> outLen = malloc<Size>();
     try {
-      final int status = using(
-        (Arena arena) =>
-            _cached(key.toNativeUtf8(allocator: arena), outPtr, outLen),
+      final NativeCallException? failed = _lib.calls.failure(
+        _cached,
+        (f) => using(
+          (Arena arena) =>
+              f(key.toNativeUtf8(allocator: arena), outPtr, outLen),
+        ),
       );
-      if (status == FfiStatus.computeUpscaleNotCached ||
-          status == FfiStatus.computeUpscaleNotReady) {
-        return null;
+      if (failed != null) {
+        if (failed.status == FfiStatus.computeUpscaleNotCached ||
+            failed.status == FfiStatus.computeUpscaleNotReady) {
+          return null;
+        }
+        throw failed;
       }
-      _lib.calls.check('ffc_upscale_cached_path', status);
       final Pointer<Uint8> data = outPtr.value;
       final int n = outLen.value;
       try {
@@ -432,10 +463,15 @@ class FushiComputeUpscale {
     final Pointer<Pointer<Uint8>> outPtr = malloc<Pointer<Uint8>>();
     final Pointer<Size> outLen = malloc<Size>();
     try {
-      final int status = _lastError(outPtr, outLen);
-      // 没有待取的引擎错误。
-      if (status == FfiStatus.computeUpscaleNotCached) return null;
-      _lib.calls.check('ffc_upscale_last_error', status);
+      final NativeCallException? failed = _lib.calls.failure(
+        _lastError,
+        (f) => f(outPtr, outLen),
+      );
+      if (failed != null) {
+        // 没有待取的引擎错误。
+        if (failed.status == FfiStatus.computeUpscaleNotCached) return null;
+        throw failed;
+      }
       final Pointer<Uint8> data = outPtr.value;
       final int n = outLen.value;
       try {

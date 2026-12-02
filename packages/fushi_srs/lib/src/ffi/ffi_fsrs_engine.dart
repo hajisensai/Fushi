@@ -129,7 +129,7 @@ class FfiFsrsEngine implements FsrsBatchEngine {
         view[3 * slots + i] = elapsedDays[i];
       }
       _decodeResponse(
-        _b.ffsrs_retrievability_batch(
+        _b.ffsrs_retrievability_batch.fn(
           model,
           buf,
           buf + slots,
@@ -258,7 +258,7 @@ class FfiFsrsEngine implements FsrsBatchEngine {
       f.asTypedListOutOfLine(n).setAll(0, fsrs);
       rp.asTypedListOutOfLine(rwkvPreds.length).setAll(0, rwkvPreds);
       final Object? result = _decodeResponse(
-        _b.ffsrs_calibration_report(
+        _b.ffsrs_calibration_report.fn(
           req,
           n,
           i64(cards),
@@ -319,7 +319,7 @@ class FfiFsrsEngine implements FsrsBatchEngine {
       // 留出预测（[predictTimeSeries]）与优化 / 评估同一份训练集打包，只是入口与输出缓冲区不同。
       return _decodeResponse(
         predictions == null
-            ? _b.ffsrs_fit(
+            ? _b.ffsrs_fit.fn(
                 req,
                 ratings,
                 deltas,
@@ -333,7 +333,7 @@ class FfiFsrsEngine implements FsrsBatchEngine {
                 control?.cancelPointer ?? nullptr,
                 control?.progressPointer ?? nullptr,
               )
-            : _b.ffsrs_predict_tss(
+            : _b.ffsrs_predict_tss.fn(
                 req,
                 ratings,
                 deltas,
@@ -372,7 +372,7 @@ class FfiFsrsEngine implements FsrsBatchEngine {
     final Pointer<Size> outLen = calloc<Size>();
     try {
       input.asTypedListOutOfLine(data.length).setAll(0, data);
-      final Pointer<Uint8> out = b.ffsrs_zstd_decompress(
+      final Pointer<Uint8> out = b.ffsrs_zstd_decompress.fn(
         input,
         data.length,
         outLen,
@@ -382,7 +382,7 @@ class FfiFsrsEngine implements FsrsBatchEngine {
       try {
         return Uint8List.fromList(out.asTypedListOutOfLine(len));
       } finally {
-        b.ffsrs_free_bytes(out, len);
+        b.ffsrs_free_bytes.fn(out, len);
       }
     } finally {
       calloc.free(input);
@@ -404,7 +404,7 @@ class FfiFsrsEngine implements FsrsBatchEngine {
     final Pointer<Utf8> i = inPath.toNativeUtf8();
     final Pointer<Utf8> o = outPath.toNativeUtf8();
     try {
-      final int code = lib.bindings.ffsrs_zstd_decompress_file(
+      final int code = lib.bindings.ffsrs_zstd_decompress_file.fn(
         i.cast<Char>(),
         o.cast<Char>(),
       );
@@ -454,7 +454,7 @@ class FfiFsrsEngine implements FsrsBatchEngine {
   Object? _call(Map<String, Object?> request) {
     final Pointer<Char> req = _encode(request).toNativeUtf8().cast<Char>();
     try {
-      return _decodeResponse(_b.ffsrs_call(req));
+      return _decodeResponse(_b.ffsrs_call.fn(req));
     } finally {
       calloc.free(req);
     }
@@ -478,7 +478,7 @@ class FfiFsrsEngine implements FsrsBatchEngine {
     try {
       text = resp.cast<Utf8>().toDartString();
     } finally {
-      _b.ffsrs_free_string(resp);
+      _b.ffsrs_free_string.fn(resp);
     }
     final Object? body;
     try {

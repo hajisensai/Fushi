@@ -80,12 +80,9 @@ final class CueMatchWindowResult {
 final class FushiComputeText {
   FushiComputeText._(this._compute, this._cueMatch, this._alignPositions);
 
-  static const String cueMatchSymbol = 'ffc_text_cue_match';
-  static const String alignPositionsSymbol = 'ffc_text_align_positions';
-
   final FushiCompute _compute;
-  final _CueMatchDart _cueMatch;
-  final _AlignPositionsDart _alignPositions;
+  final NativeFn<_CueMatchDart> _cueMatch;
+  final NativeFn<_AlignPositionsDart> _alignPositions;
 
   static FushiComputeText? _instance;
 
@@ -95,21 +92,23 @@ final class FushiComputeText {
 
   /// 绑定指定的已加载库（测试用）；缺符号时抛 [NativeLibraryUnavailableError]。
   static FushiComputeText forLibrary(FushiCompute compute) {
-    for (final String symbol in <String>[
-      cueMatchSymbol,
-      alignPositionsSymbol,
-    ]) {
-      if (!compute.providesSymbol(symbol)) {
-        throw compute.missingSymbols('text', 'missing $symbol');
-      }
+    try {
+      return FushiComputeText._(
+        compute,
+        NativeFn(
+          'ffc_text_cue_match',
+          (String s) =>
+              compute.library.lookupFunction<_CueMatchC, _CueMatchDart>(s),
+        ),
+        NativeFn(
+          'ffc_text_align_positions',
+          (String s) => compute.library
+              .lookupFunction<_AlignPositionsC, _AlignPositionsDart>(s),
+        ),
+      );
+    } on ArgumentError catch (e) {
+      throw compute.missingSymbols('text', e.message ?? e);
     }
-    return FushiComputeText._(
-      compute,
-      compute.library.lookupFunction<_CueMatchC, _CueMatchDart>(cueMatchSymbol),
-      compute.library.lookupFunction<_AlignPositionsC, _AlignPositionsDart>(
-        alignPositionsSymbol,
-      ),
-    );
   }
 
   /// 编辑距离位置对齐（有声书 cue 重切的前置步骤），整批一次调用。
@@ -140,19 +139,21 @@ final class FushiComputeText {
       );
       final int outLen = aLen + count;
       final Pointer<Int32> out = arena<Int32>(outLen);
-      final int code = _alignPositions(
-        aUnits,
-        aLen,
-        aOff,
-        bUnits,
-        bLen,
-        bOff,
-        count,
-        maxCells,
-        out,
-        outLen,
+      FushiCompute.require().calls.check(
+        _alignPositions,
+        (f) => f(
+          aUnits,
+          aLen,
+          aOff,
+          bUnits,
+          bLen,
+          bOff,
+          count,
+          maxCells,
+          out,
+          outLen,
+        ),
       );
-      FushiCompute.require().calls.check(alignPositionsSymbol, code);
       final Int32List all = out.asTypedListOutOfLine(outLen);
       final Int32List offsets = aOff.asTypedListOutOfLine(count + 1);
       return <Int32List>[
@@ -272,34 +273,36 @@ final class FushiComputeText {
       final Pointer<Int32> outRecover = arena<Int32>(outLen * 4 + 1);
       final Pointer<Int32> outRecoverCount = arena<Int32>(windowCount + 1);
 
-      final int code = _cueMatch(
-        basePtr,
-        base.length,
-        startsPtr,
-        sectionStarts.length,
-        readingPtr,
-        readingLen,
-        mapsPtr,
-        unitsPtr,
-        cueUnits,
-        offsetsPtr,
-        flagsPtr,
-        cueCount,
-        windowsPtr,
-        windowCount,
-        paramsPtr,
-        intParams.length,
-        threshold,
-        startMinRemainingRatio,
-        outSection,
-        outStart,
-        outEnd,
-        outScore,
-        outStats,
-        outRecover,
-        outRecoverCount,
+      FushiCompute.require().calls.check(
+        _cueMatch,
+        (f) => f(
+          basePtr,
+          base.length,
+          startsPtr,
+          sectionStarts.length,
+          readingPtr,
+          readingLen,
+          mapsPtr,
+          unitsPtr,
+          cueUnits,
+          offsetsPtr,
+          flagsPtr,
+          cueCount,
+          windowsPtr,
+          windowCount,
+          paramsPtr,
+          intParams.length,
+          threshold,
+          startMinRemainingRatio,
+          outSection,
+          outStart,
+          outEnd,
+          outScore,
+          outStats,
+          outRecover,
+          outRecoverCount,
+        ),
       );
-      FushiCompute.require().calls.check(cueMatchSymbol, code);
 
       final Int32List stats = outStats.asTypedListOutOfLine(windowCount * 3);
       final Int32List recoverCounts = outRecoverCount.asTypedListOutOfLine(
