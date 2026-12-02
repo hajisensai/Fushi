@@ -610,7 +610,7 @@ Future<AudiobookAlignmentResult> alignAndPersistAudiobook({
   step(AudiobookAlignmentStep.persisting, detail: p.basename(subtitlePath));
   report(0.8, messages.persisting);
   // 换字幕时旧的持久副本：落库后回收（见函数尾）。
-  final Audiobook? existing = await audiobookRepo.findByBookKey(bookKey);
+  final Audiobook? existing = await audiobookRepo.registrationForBook(bookKey);
   final String previousSrt = existing?.alignmentPath ?? '';
   final Directory persistDir = await AudiobookStorage.ensurePersistDir(bookKey);
   final String persistedSrt = await AudiobookStorage.persistFileWithProgress(
@@ -757,7 +757,7 @@ Future<List<String>> replaceAudiobookAudio({
   void Function(int copiedBytes, int totalBytes)? onProgress,
 }) async {
   final AudiobookRepository audiobookRepo = AudiobookRepository(db);
-  final Audiobook? existing = await audiobookRepo.findByBookKey(bookKey);
+  final Audiobook? existing = await audiobookRepo.registrationForBook(bookKey);
   final int previousCount = (await resolveAudiobookPlaybackFiles(
     audioPaths: existing?.audioPaths,
     audioRoot: existing?.audioRoot,

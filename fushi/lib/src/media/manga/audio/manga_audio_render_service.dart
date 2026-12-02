@@ -140,7 +140,7 @@ Future<AppMangaRenderBackend> _backendFor(
   final Map<String, List<String>> clipSources = <String, List<String>>{};
   final AudiobookRepository repo = AudiobookRepository(appModel.database);
   for (final String key in script.audiobookSources) {
-    final Audiobook? book = await repo.findByBookKey(key);
+    final Audiobook? book = await repo.registrationForBook(key);
     final List<String>? paths = book?.audioPathsInCueOrder;
     if (paths != null) clipSources[key] = paths;
   }

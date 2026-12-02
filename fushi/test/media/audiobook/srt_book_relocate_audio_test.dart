@@ -167,7 +167,9 @@ void main() {
 
     final SrtBook? srt = await SrtBookRepository(db).findByUid(uid);
     expect(srt!.audioPaths, before);
-    final Audiobook? ab = await AudiobookRepository(db).findByBookKey(bookKey);
+    final Audiobook? ab = await AudiobookRepository(
+      db,
+    ).registrationForBook(bookKey);
     expect(ab!.audioPaths, before);
   });
 
@@ -214,7 +216,9 @@ void main() {
     }
     final SrtBook? srt = await SrtBookRepository(db).findByUid(uid);
     expect(srt!.audioPaths, srtBefore);
-    final Audiobook? ab = await AudiobookRepository(db).findByBookKey(bookKey);
+    final Audiobook? ab = await AudiobookRepository(
+      db,
+    ).registrationForBook(bookKey);
     expect(ab!.audioPaths, abBefore);
   });
 
@@ -272,7 +276,9 @@ void main() {
       db,
     ).relocateAudioPaths('srtbook_epub_$dirtyKey', <String>[fresh.path]);
     expect(result, isA<SrtBookRelocated>());
-    final Audiobook? ab = await AudiobookRepository(db).findByBookKey(dirtyKey);
+    final Audiobook? ab = await AudiobookRepository(
+      db,
+    ).registrationForBook(dirtyKey);
     expect(ab!.audioPaths, <String>[
       fresh.path,
     ], reason: '会话按身份读 audiobooks 行：只改配对行等于没改');
@@ -308,7 +314,9 @@ void main() {
       db,
     ).relocateAudioPaths('srtbook_epub_$dirtyKey', <String>[picked.path]);
     expect(result, isA<SrtBookRelocated>());
-    final Audiobook? ab = await AudiobookRepository(db).findByBookKey(dirtyKey);
+    final Audiobook? ab = await AudiobookRepository(
+      db,
+    ).registrationForBook(dirtyKey);
     expect(ab!.audioPaths, <String>[picked.path]);
     expect(picked.existsSync(), isTrue);
     expect(stale.existsSync(), isTrue);
@@ -341,7 +349,9 @@ void main() {
       db,
     ).relocateAudioPaths('srtbook_epub_$dirtyKey', picked);
     expect(result, isA<SrtBookRelocateCountMismatch>());
-    final Audiobook? ab = await AudiobookRepository(db).findByBookKey(dirtyKey);
+    final Audiobook? ab = await AudiobookRepository(
+      db,
+    ).registrationForBook(dirtyKey);
     expect(ab!.audioPaths, <String>[stale.path]);
     expect(stale.existsSync(), isTrue);
   });

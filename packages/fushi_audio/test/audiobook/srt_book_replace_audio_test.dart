@@ -189,7 +189,7 @@ void main() {
 
       final Audiobook? ab = await AudiobookRepository(
         db,
-      ).findByBookKey(bookKey);
+      ).registrationForBook(bookKey);
       expect(
         ab!.audioPaths,
         persisted,
@@ -218,7 +218,7 @@ void main() {
 
       final Audiobook? ab = await AudiobookRepository(
         db,
-      ).findByBookKey(bookKey);
+      ).registrationForBook(bookKey);
       expect(ab!.audioPaths, abAudio);
     });
   });

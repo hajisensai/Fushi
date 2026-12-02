@@ -50,7 +50,7 @@ void main() {
       );
 
       // 自检：确实是已有完整有声书（否则测试不锁闸门，等同没断言）。
-      final Audiobook? loaded = await repo.findByBookKey(bookKey);
+      final Audiobook? loaded = await repo.registrationForBook(bookKey);
       expect(loaded, isNotNull);
       expect(loaded!.audioPaths, isNotEmpty);
 

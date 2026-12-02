@@ -366,7 +366,7 @@ void main() {
       p.join(book, '02.mp3'),
     ];
     expect(
-      (await AudiobookRepository(db).findByBookKey(bookKey))!.audioPaths,
+      (await AudiobookRepository(db).registrationForBook(bookKey))!.audioPaths,
       both,
     );
     expect(
@@ -383,7 +383,7 @@ void main() {
     expect(replaced.audiobooksUpdated, 1);
     expect(await AudiobookRepository(db).cuesForBook(bookKey), hasLength(3));
     expect(
-      (await AudiobookRepository(db).findByBookKey(bookKey))!.audioPaths,
+      (await AudiobookRepository(db).registrationForBook(bookKey))!.audioPaths,
       both,
     );
     expect(

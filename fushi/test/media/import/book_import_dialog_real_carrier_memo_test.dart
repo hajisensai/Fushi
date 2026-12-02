@@ -200,7 +200,7 @@ void main() {
           final List<EpubBookRow> books = await db.getAllEpubBooks();
           if (books.length != 1) return false;
           return AudiobookRepository(db)
-              .findByBookKey(books.single.bookKey)
+              .registrationForBook(books.single.bookKey)
               .then((Audiobook? value) => value != null);
         },
       );
@@ -212,7 +212,7 @@ void main() {
       expect(books, hasLength(1), reason: '必须由真 EpubImporter 完成导入');
       final Audiobook? audiobook = await AudiobookRepository(
         db,
-      ).findByBookKey(books.single.bookKey);
+      ).registrationForBook(books.single.bookKey);
       expect(
         audiobook,
         isNotNull,
@@ -220,7 +220,7 @@ void main() {
       );
       final SrtBook? paired = await SrtBookRepository(
         db,
-      ).findByBookKey(books.single.bookKey);
+      ).registrationForBook(books.single.bookKey);
       expect(paired, isNotNull, reason: '匹配字幕必须落配对 SRT 书记录');
     },
   );

@@ -24,12 +24,6 @@ class AudiobookRepository {
 
   // ── audiobook CRUD ──────────────────────────────────────────────
 
-  Future<Audiobook?> findByBookKey(String bookKey) async {
-    final row = await _db.getAudiobookByBookKey(bookKey);
-    if (row == null) return null;
-    return _rowToAudiobook(row);
-  }
-
   /// 有声书的唯一读口（v183 I1，设计 §3.7）：按单一身份取正文绑定与它名下的
   /// `audiobooks` / `srt_books` 行。会话来源怎么选、cue 与进度挂在哪个命名空间，一律由
   /// [AudiobookSessionRecord.identity] 的绑定决定，不再按「先查哪张表、查不到再退另一张」
@@ -41,6 +35,25 @@ class AudiobookRepository {
         audiobookFromRow: _rowToAudiobook,
         srtBookFromRow: SrtBookRepository.rowToModel,
       );
+
+  /// 正文书 [bookKey] 现有的有声书登记：`bk:<bookKey>` 身份的
+  /// [AudiobookSessionRecord.playbackAudiobook]——有 `audiobooks` 行取它，只剩配对行时按
+  /// 配对行登记的音频与字幕。没有时 null。
+  ///
+  /// 「这本书有没有有声书、现有的音频 / 对齐是什么」一律经它（v183 I1 复审第 4 轮）：v182
+  /// 的 `findByBookKey` 只看 `audiobooks` 行，只剩配对行的书在一处算有声书、在下一处算
+  /// 没有，同一本书走进两条互相矛盾的分支。`audiobooks` 行本身的行级读写（漫画有声的
+  /// 清单登记、同步包整行物化）才直接查 [FushiDatabase.getAudiobookByBookKey]（守卫
+  /// `audiobook_identity_single_lookup_guard_test.dart`）。
+  ///
+  /// 只认正文书绑定：独立字幕书生成的正文 [bookKey] 不是它的身份（它的身份是 `srt:<uid>`），
+  /// 返回 null。
+  Future<Audiobook?> registrationForBook(String bookKey) async {
+    if (bookKey.isEmpty) return null;
+    return (await resolveSession(
+      audiobookIdForBook(bookKey),
+    ))?.playbackAudiobook;
+  }
 
   /// 正文书 [bookKey]（阅读器 / 书架拿到的那个）对应的有声书身份；没有有声书时 null。
   Future<String?> audiobookIdForReaderBook(String bookKey) =>
@@ -209,31 +222,35 @@ class AudiobookRepository {
   /// 判据是数据本身：重复导入同一组音频不会误伤「听到哪儿了」；集合变了但断点所在
   /// 文件及其之前的文件都没变（追加章节、断点之后增删分段）也不归零——同一个毫秒数
   /// 仍指向同一段声音（[audiobookPositionSurvivesAudioChange]）。
-  /// 旧行不存在时也归零：bookKey 是 sanitize 后的书名，删书重导会拿到同一个 key，
-  /// 而 preferences 不随书删除，上一世的进度会原样复活。
+  /// 原先没有任何音频登记时也归零：bookKey 是 sanitize 后的书名，删书重导会拿到同一个
+  /// key，而 preferences 不随书删除，上一世的进度会原样复活。
+  ///
+  /// 「原先的音频」是这本书现有的登记，不是「有没有 `audiobooks` 行」：只剩配对行的书
+  /// 由 [ensureAudiobook] 建行时接过配对行登记的音频（[FushiDatabase.ensureAudiobookRow]），
+  /// 所以下面读到的 [before] 就是它的原登记，进度按同一判据保留或归零。
   Future<void> replaceAudio({
     required String bookKey,
     required List<String> audioPaths,
   }) async {
     await ensureAudiobook(bookKey);
-    final AudiobookRow? before = await _db.getAudiobookByBookKey(bookKey);
+    final AudiobookRow before = (await _db.getAudiobookByBookKey(bookKey))!;
+    final List<String> oldPaths = _audioPathsOf(before);
     final bool audioChanged =
-        before == null ||
         before.audioRoot != null ||
-        !AudiobookStorage.sameAudioPathList(_audioPathsOf(before), audioPaths);
+        !AudiobookStorage.sameAudioPathList(oldPaths, audioPaths);
     // 只有断点所在文件及其之前的文件变了才归零（追加章节 / 断点之后的分段增删不丢
-    // 进度，判据见 [audiobookPositionSurvivesAudioChange]）。旧行不存在 / 目录模式
+    // 进度，判据见 [audiobookPositionSurvivesAudioChange]）。原先没有音频 / 目录模式
     // 照旧归零：前者是上一世的残留进度，后者的文件列表没法逐个比。
     final bool resetPosition =
         audioChanged &&
-        (before == null ||
+        (oldPaths.isEmpty ||
             before.audioRoot != null ||
             !audiobookPositionSurvivesAudioChange(
               globalMs: await readPositionMs(bookKey),
               durationsMs: audiobookFileDurationsFromCues(
                 await cuesForBook(bookKey),
               ),
-              oldPaths: _audioPathsOf(before),
+              oldPaths: oldPaths,
               newPaths: audioPaths,
             ));
 

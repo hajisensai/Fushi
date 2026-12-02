@@ -188,7 +188,7 @@ void main() {
       path: '/persist/new.srt',
     );
 
-    final Audiobook after = (await repo.findByBookKey('Demo'))!;
+    final Audiobook after = (await repo.registrationForBook('Demo'))!;
     expect(
       after.audioPaths,
       equals(<String>['/persist/01.mp3']),
@@ -209,7 +209,7 @@ void main() {
       audioPaths: <String>['/persist/01.mp3'],
     );
 
-    final Audiobook after = (await repo.findByBookKey('Demo'))!;
+    final Audiobook after = (await repo.registrationForBook('Demo'))!;
     expect(after.alignmentFormat, 'srt');
     expect(after.alignmentPath, '/persist/a.srt', reason: '换音频不得清空字幕');
   });
@@ -230,7 +230,7 @@ void main() {
 
       await repo.ensureAudiobook('Demo');
 
-      final Audiobook after = (await repo.findByBookKey('Demo'))!;
+      final Audiobook after = (await repo.registrationForBook('Demo'))!;
       expect(after.alignmentPath, '/persist/a.srt');
       expect(after.audioPaths, equals(<String>['/persist/01.mp3']));
     },

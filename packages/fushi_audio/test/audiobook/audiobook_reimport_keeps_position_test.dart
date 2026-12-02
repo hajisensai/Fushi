@@ -310,7 +310,7 @@ void main() {
       paths: <int, String>{0: '/a/0.new.m4a'},
     );
     expect(await repo.readPositionMs('Vol'), 1500 + 1000 + 400);
-    expect((await repo.findByBookKey('Vol'))!.audioPaths, <String>[
+    expect((await repo.registrationForBook('Vol'))!.audioPaths, <String>[
       '/a/0.new.m4a',
       '/a/1.m4a',
       '/a/2.m4a',

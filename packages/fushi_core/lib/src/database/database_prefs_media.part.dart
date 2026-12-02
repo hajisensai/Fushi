@@ -906,18 +906,33 @@ mixin _FushiDbPrefsMedia
         audiobooks,
       )..where((t) => t.bookKey.equals(bookKey))).write(patch);
 
-  /// 保证 [bookKey] 有一行 audiobooks；已存在则**原样不动**（不覆盖任何列）。
-  /// NOT NULL 的 alignment 两列新建时填空串，等 [patchAudiobook] 写真值。
+  /// 保证 [bookKey] 有一行 audiobooks；已存在则**原样不动**（不覆盖任何列）。这是建
+  /// `audiobooks` 行的唯一入口（仓库的窄写入口都先经它）。
+  ///
+  /// 新建的行接过同一身份（`bk:<bookKey>`）现有的登记（v183 I1 复审）：`audiobooks` 行
+  /// 被删掉、只剩配对 `srt_books` 行的有声书，登记在配对行上（音频两列 + SRT 路径，
+  /// [pickIdentitySrtRow] 选出的那条）。新行照抄它——音频原样、对齐 `srt` + 配对行的 SRT
+  /// 路径——之后 [patchAudiobook] 只改本次要改的列，没改的列仍是原登记；不这样做，
+  /// 「只换音频」「只换字幕」会造出对齐或音频为空的行，盖掉配对行上的登记（读口
+  /// `AudiobookSessionRecord.playbackAudiobook` 有 `audiobooks` 行就只认它）。身份名下
+  /// 一行都没有时 NOT NULL 的 alignment 两列填空串，等 [patchAudiobook] 写真值。
   Future<void> ensureAudiobookRow(String bookKey) => transaction(() async {
     final AudiobookRow? existing = await (select(
       audiobooks,
     )..where((t) => t.bookKey.equals(bookKey))).getSingleOrNull();
     if (existing != null) return;
+    final SrtBookRow? registered = pickIdentitySrtRow(
+      await (select(
+        srtBooks,
+      )..where((t) => t.audiobookId.equals(audiobookIdForBook(bookKey)))).get(),
+    );
     await into(audiobooks).insert(
       AudiobooksCompanion.insert(
         bookKey: bookKey,
-        alignmentFormat: '',
-        alignmentPath: '',
+        audioRoot: Value<String?>(registered?.audioRoot),
+        audioPathsJson: Value<String?>(registered?.audioPathsJson),
+        alignmentFormat: registered == null ? '' : 'srt',
+        alignmentPath: registered?.srtPath ?? '',
       ),
     );
   });
@@ -1098,4 +1113,21 @@ final class _DatabasePrefsBacking implements PrefsBacking {
   @override
   Future<void> deletePrefRow(String key, PrefWriteTicket ticket) =>
       _db._deletePref(key, ticket);
+}
+
+/// 一个有声书身份名下挂着多条 `srt_books` 行时（旧版书架误落的配对形态行与配对行共用
+/// 正文），代表这个身份的那一条：uid 恰为 `srtbook_epub_<book_key>` 的配对行优先，其次
+/// 最早导入的（同时刻按 id）。没有行时 null。读口（`resolveAudiobookSession`）与建
+/// `audiobooks` 行时接过配对行登记（[FushiDatabase.ensureAudiobookRow]）共用这一个判据。
+SrtBookRow? pickIdentitySrtRow(Iterable<SrtBookRow> rows) {
+  SrtBookRow? first;
+  for (final SrtBookRow row in rows) {
+    if (row.uid == '$kEpubBackedSrtUidPrefix${row.bookKey}') return row;
+    if (first == null ||
+        row.importedAt < first.importedAt ||
+        (row.importedAt == first.importedAt && row.id < first.id)) {
+      first = row;
+    }
+  }
+  return first;
 }

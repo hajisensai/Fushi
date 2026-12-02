@@ -990,18 +990,23 @@ class SyncAssetPackageService {
 
     final String bookKey =
         bookKeyOverride ?? _stringValue(audiobook, 'bookKey');
-    final AudiobookRow? localAudiobook = await _db.getAudiobookByBookKey(
-      bookKey,
-    );
+    // 本机现有的登记走唯一读口（只剩配对行的书，登记在配对行上，照样是本机的有声书）；
+    // 不按「有没有 audiobooks 行」判，否则这类书「只更新字幕」一律报不在本机。
+    final Audiobook? localRegistration = await AudiobookRepository(
+      _db,
+    ).registrationForBook(bookKey);
     final SrtBookRow? localSrt = await _pairedSrtRowFor(bookKey);
-    if (localAudiobook == null || localSrt == null) {
+    if (localRegistration == null || localSrt == null) {
       throw const AudiobookSubtitleRefreshException(
         AudiobookSubtitleRefreshFailure.notLocal,
       );
     }
+    final List<String>? localAudioPaths = localRegistration.audioPaths;
     await _checkSubtitleAudioCount(
-      localAudioPathsJson: localAudiobook.audioPathsJson,
-      localAudioRoot: localAudiobook.audioRoot,
+      localAudioPathsJson: localAudioPaths == null
+          ? null
+          : jsonEncode(localAudioPaths),
+      localAudioRoot: localRegistration.audioRoot,
       remoteCount: _stringList(audiobook, 'audioPaths').length,
     );
     // 落点与整包导入同一目录：从对端下载来的书字幕就在这里，原位覆盖；本机自己
@@ -1031,7 +1036,9 @@ class SyncAssetPackageService {
     await _dropStaleTokenSidecar(srtPath, resources);
     await _db.transaction(() async {
       // 只写字幕侧的列：audioRoot / audioPathsJson / followAudio（用户的本机设置）
-      // 原样不动。健康度是对齐质量的度量，跟着新对齐一起换。
+      // 原样不动。健康度是对齐质量的度量，跟着新对齐一起换。只剩配对行时先按配对行的
+      // 登记补回 audiobooks 行（音频照抄），再改字幕侧的列。
+      await _db.ensureAudiobookRow(bookKey);
       await _db.patchAudiobook(
         bookKey,
         AudiobooksCompanion(

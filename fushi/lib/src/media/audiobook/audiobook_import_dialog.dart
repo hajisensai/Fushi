@@ -186,7 +186,9 @@ class _AudiobookImportDialogState extends State<AudiobookImportDialog>
   // override 时 mixin 的 dispose() 即生效）。
 
   Future<void> _initExisting() async {
-    final Audiobook? existing = await widget.repo.findByBookKey(widget.bookKey);
+    final Audiobook? existing = await widget.repo.registrationForBook(
+      widget.bookKey,
+    );
     if (!mounted) return;
     setState(() {
       _existing = existing;

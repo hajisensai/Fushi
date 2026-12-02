@@ -14,11 +14,12 @@ import 'package:test/test.dart';
 /// - `getSrtBookByBookKey` 只允许出现在它在 fushi_core 里的定义处；
 /// - `SrtBookRepository` 不再有 `findByBookKey`（按正文查走身份换算）；
 /// - 「一条字幕书行是有声书的第二份登记还是独立字幕书」只认身份绑定
-///   （`SrtBook.textBookKey` / `bookKeyOfAudiobookId`）：同时经手 `SrtBook` / `SrtBookRow`
-///   又按 bookKey 查 `audiobooks` 行的文件必须在下面的白名单里写明查的是哪本正文书。
+///   （`SrtBook.textBookKey` / `bookKeyOfAudiobookId`）。
 ///   v183 复审：书架「重新导入」与 `audiobook attach` 曾按「这个 bookKey 有没有
 ///   audiobooks 行」判有声书，只剩配对行的书被当成独立字幕书，换完字幕 cue 落进它不读
-///   的命名空间。
+///   的命名空间；
+/// - 「这本书有没有有声书、现有的音频 / 对齐」只经 `AudiobookRepository.registrationForBook`
+///   （`findByBookKey` 已删），`getAudiobookByBookKey` 只留在行级读写处。
 void main() {
   final Directory repoRoot = Directory.current.parent;
 
@@ -74,49 +75,82 @@ void main() {
     expect(src.contains('getSrtBookByBookKey('), isFalse);
   });
 
-  test('经手字幕书行的代码不以 audiobooks 行判有声书种类', () {
-    // 文件 → 它按 bookKey 查 audiobooks 行时，那个 bookKey 是哪本正文书（不是拿字幕书
-    // 行的 book_key 去猜种类）。新文件要进来先改成按 [SrtBook.textBookKey] 分派。
-    const Map<String, String> allowed = <String, String>{
-      'packages/fushi_audio/lib/src/audiobook/audiobook_repository.dart':
-          'findByBookKey 的定义与按正文 bookKey 的写入口',
-      'fushi/lib/src/media/audiobook/audiobook_import_dialog.dart':
-          '对话框入参就是正文书 bookKey（书架按 textBookKey 分派进来）',
-      'fushi/lib/src/media/metadata/book_metadata_scrape_facade.dart':
-          '书键来自 book: 媒体标识；srt: 标识另走 getSrtBookByUid',
-      'fushi/lib/src/ops/ctl_audiobook_routes.dart':
-          'rematch 的 bookKey 来自书键或 SrtBook.textBookKey',
-      'packages/fushi_engine/lib/media/audiobook/audiobook_alignment_service.dart':
-          '对齐落库 / 换音频的入参是正文书 bookKey',
-      'packages/fushi_engine/lib/sync/sync_asset_package_service.dart':
-          '包的 audiobook 段按正文 bookKey 取登记行；cue 命名空间走 stateKeyOf',
-    };
-    final RegExp srtType = RegExp(r'\bSrtBook(Row)?\b');
-    final RegExp audiobookRowLookup = RegExp(
-      r'\b(getAudiobookByBookKey|findByBookKey)\(',
-    );
+  test('「这本书有没有有声书 / 现有登记」只经 registrationForBook', () {
+    // v183 I1 复审第 4 轮：attach 按身份读口判「已是有声书」，下游换音频、导入对话框、
+    // rematch 仍按「有没有 audiobooks 行」判，只剩配对行的书在两处得到相反的答案，
+    // 换音频时补出一行空对齐、盖掉配对行上的登记。模型级的按 bookKey 读行入口
+    // （`AudiobookRepository.findByBookKey`）已删，读登记只剩
+    // `AudiobookRepository.registrationForBook`。
     final List<String> offenders = <String>[
       for (final File f in libDartFiles())
-        if (!allowed.containsKey(rel(f)) &&
-            rel(f) !=
-                'packages/fushi_core/lib/src/database/database_prefs_media.part.dart')
-          if (srtType.hasMatch(f.readAsStringSync()) &&
-              audiobookRowLookup.hasMatch(f.readAsStringSync()))
-            rel(f),
+        if (f.readAsStringSync().contains('findByBookKey(')) rel(f),
+    ];
+    expect(
+      offenders,
+      isEmpty,
+      reason: '读正文书的有声书登记一律走 AudiobookRepository.registrationForBook',
+    );
+  });
+
+  test('audiobooks 行级查询只留在行级读写处', () {
+    // 文件 → 它为什么要的是 `audiobooks` 那一行本身（不是「这本书的有声书登记」）。新
+    // 文件要判「这本书有没有有声书 / 现有音频与对齐」时改用 registrationForBook，
+    // 不进这张表。
+    const Map<String, String> rowLevel = <String, String>{
+      'packages/fushi_core/lib/src/database/database_prefs_media.part.dart':
+          '定义处',
+      'packages/fushi_audio/lib/src/audiobook/audiobook_repository.dart':
+          '窄写入口改行前读本行（ensureAudiobook 之后，行必在）',
+      'packages/fushi_engine/lib/sync/sync_asset_package_service.dart':
+          '同步包按行原样序列化 audiobooks 段',
+      'fushi/lib/src/media/manga/audio/manga_audio_library.dart':
+          '漫画有声成品的清单登记行（alignmentFormat = manga）与它的快照 / 指纹',
+      'fushi/lib/src/media/manga/audio/manga_audio_package_export.dart':
+          '漫画有声包导出读清单登记行',
+      'fushi/lib/src/media/manga/audio/manga_audio_package_import.dart':
+          '漫画有声包导入判是否覆盖已登记的成品行',
+      'fushi/lib/src/media/manga/audio/manga_audio_stores.dart':
+          '漫画有声编辑目标读清单登记行',
+      'fushi/lib/src/media/manga/audio/manga_audio_workbench_entry.dart':
+          '漫画有声成品存在性（清单登记行）',
+      'fushi/lib/src/ops/ctl_tts_routes.dart': '漫画有声成品导入判是否覆盖已登记的清单行',
+    };
+    final List<String> offenders = <String>[
+      for (final File f in libDartFiles())
+        if (!rowLevel.containsKey(rel(f)) &&
+            f.readAsStringSync().contains('getAudiobookByBookKey('))
+          rel(f),
     ];
     expect(
       offenders,
       isEmpty,
       reason:
-          '字幕书行的种类只按身份绑定判（SrtBook.textBookKey / '
-          'bookKeyOfAudiobookId），不按「有没有 audiobooks 行」',
+          '「这本书有没有有声书」按身份读（registrationForBook），不按「有没有 '
+          'audiobooks 行」：只剩配对行的书没有那一行，照样是正文书的配音',
     );
-    for (final String path in allowed.keys) {
+    for (final String path in rowLevel.keys) {
+      final File f = File(p.join(repoRoot.path, path));
+      expect(f.existsSync(), isTrue, reason: '白名单里的 $path 已不存在，删掉这一条');
       expect(
-        File(p.join(repoRoot.path, path)).existsSync(),
+        f.readAsStringSync().contains('getAudiobookByBookKey('),
         isTrue,
-        reason: '白名单里的 $path 已不存在，删掉这一条',
+        reason: '$path 已不再按行查 audiobooks，从白名单删掉',
       );
     }
+  });
+
+  test('有声书库操作按身份绑定判字幕书种类', () {
+    // attach / rematch / transcribe 判「这条字幕书行是正文书的配音还是独立字幕书」只认
+    // SrtBook.textBookKey。`book_key` 非空不等于有正文书绑定：独立字幕书的 book_key 指向
+    // 由 cue 生成的正文（BUG-4197），往那本正文挂音频会给同一个书架条目再造一个身份。
+    final String src = File(
+      p.join(repoRoot.path, 'fushi/lib/src/ops/ctl_audiobook_routes.dart'),
+    ).readAsStringSync();
+    expect(src.contains('textBookKey'), isTrue, reason: '扫描对象找错了');
+    expect(
+      RegExp(r'\bsrt\w*\.bookKey\b').hasMatch(src),
+      isFalse,
+      reason: '用 SrtBook.textBookKey 判种类，不看 srt.bookKey',
+    );
   });
 }

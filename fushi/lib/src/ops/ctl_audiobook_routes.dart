@@ -229,13 +229,11 @@ class _AudiobookHandlers {
       bookKey = key.id;
     }
     final AudiobookRepository audiobookRepo = AudiobookRepository(_db);
-    // 正文书现有的有声书登记：`audiobooks` 行，只剩配对行时按配对行登记的音频与字幕
-    // （[AudiobookSessionRecord.playbackAudiobook]，同一身份的第二份登记）。
-    final Audiobook? existing = bookKey.isEmpty
-        ? null
-        : (await audiobookRepo.resolveSession(
-            audiobookIdForBook(bookKey),
-          ))?.playbackAudiobook;
+    // 正文书现有的有声书登记（只剩配对行时是配对行上的那份）；下游换音频 / 对齐用同一个
+    // 读口判存在，两处不会对同一本书给出不同答案。
+    final Audiobook? existing = await audiobookRepo.registrationForBook(
+      bookKey,
+    );
     // 正在播的就是这本时先停：换音频会删 / 换持久目录里的文件，句柄不放掉必失败。
     Future<void> stopPlayback() => _app.audiobookSession.stopIfPlayingAny(
       <String>[key.id, if (bookKey.isNotEmpty) bookKey],
@@ -390,9 +388,8 @@ class _AudiobookHandlers {
       bookKey = srt.textBookKey ?? '';
     }
     final AudiobookRepository repo = AudiobookRepository(_db);
-    final Audiobook? ab = bookKey.isEmpty
-        ? null
-        : await repo.findByBookKey(bookKey);
+    // 存在性与 attach 同一读口：只剩配对行的书照样能重新匹配。
+    final Audiobook? ab = await repo.registrationForBook(bookKey);
     if (ab == null) {
       throw const CtlFailure.rejected('只有挂在书正文（EPUB / PDF）上的有声书才能重新匹配');
     }
@@ -567,12 +564,15 @@ class _AudiobookHandlers {
     if (key.store == LibraryCtlStore.srt) {
       final SrtBook? srt = await SrtBookRepository(_db).findByUid(key.id);
       if (srt == null) throw CtlFailure.notFound('书架里没有 ${key.wire}');
-      if (srt.bookKey.isEmpty) {
+      // 按身份绑定判（与 attach / rematch 同一判据）：独立字幕书哪怕有 cue 生成的正文
+      // （BUG-4197），转录进那本正文也会给同一个书架条目再造一个 `bk:` 身份。
+      final String? textBookKey = srt.textBookKey;
+      if (textBookKey == null) {
         throw const CtlFailure.rejected(
           '纯字幕书没有正文可对齐；换字幕用 audiobook attach --subtitle',
         );
       }
-      bookKey = srt.bookKey;
+      bookKey = textBookKey;
     }
     final EpubBookRow? row = await _db.getEpubBook(bookKey);
     if (row == null) throw CtlFailure.notFound('书架里没有 book:$bookKey');

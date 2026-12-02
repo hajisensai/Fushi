@@ -142,8 +142,7 @@ final class AudiobookSessionRecord {
 /// 一个身份与它名下的库行（行级；[AudiobookSessionRecord] 是它的模型版）。
 ///
 /// [audiobook] 只有有正文书的身份才可能有；[srtBook] 是同一身份的 `srt_books` 行：同一
-/// 身份挂着多条时（旧版书架误落的非配对行与配对行共用正文）取配对形态的 uid，其次最早
-/// 导入的。
+/// 身份挂着多条时按 [pickIdentitySrtRow] 取一条。
 final class AudiobookIdentityRows {
   /// 见字段。
   const AudiobookIdentityRows({
@@ -169,19 +168,6 @@ final class AudiobookIdentityRows {
   };
 }
 
-SrtBookRow? _pickSrtRow(Iterable<SrtBookRow> rows) {
-  SrtBookRow? first;
-  for (final SrtBookRow row in rows) {
-    if (row.uid == '$kEpubBackedSrtUidPrefix${row.bookKey}') return row;
-    if (first == null ||
-        row.importedAt < first.importedAt ||
-        (row.importedAt == first.importedAt && row.id < first.id)) {
-      first = row;
-    }
-  }
-  return first;
-}
-
 Future<AudiobookIdentityRows?> _rowsFor(
   FushiDatabase db,
   AudiobookIdentityRow? identityRow,
@@ -201,7 +187,7 @@ Future<AudiobookIdentityRows?> _rowsFor(
   return AudiobookIdentityRows(
     identity: identity,
     audiobook: abRow,
-    srtBook: _pickSrtRow(srtRows),
+    srtBook: pickIdentitySrtRow(srtRows),
   );
 }
 
@@ -257,7 +243,7 @@ Future<List<AudiobookIdentityRows>> loadAllAudiobookIdentityRows(
           audiobook: identity.binding is StandaloneSrtTextBinding
               ? null
               : audiobooks[identity.audiobookId],
-          srtBook: _pickSrtRow(
+          srtBook: pickIdentitySrtRow(
             srtRows[identity.audiobookId] ?? const <SrtBookRow>[],
           ),
         );

@@ -3223,7 +3223,9 @@ class SourceLibraryScanner {
   }) async {
     if (!item.isAudiobook && !item.hasAudioWithoutSubtitle) return;
     final AudiobookRepository audiobookRepo = AudiobookRepository(_db);
-    final Audiobook? existing = await audiobookRepo.findByBookKey(bookKey);
+    final Audiobook? existing = await audiobookRepo.registrationForBook(
+      bookKey,
+    );
     if (existing != null) {
       // 已挂过：不重挂、不覆盖用户手动重匹配；只把丢了的持久副本补回（BUG-5569）。
       await _repairAudiobookFiles(
