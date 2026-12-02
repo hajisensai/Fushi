@@ -21,6 +21,7 @@ import 'package:fushi_engine/epub/epub_book.dart';
 import 'package:fushi/src/focus/fushi_focus_controller.dart';
 import 'package:fushi/src/media/audiobook/audiobook_bridge.dart';
 import 'package:fushi_audio/fushi_audio.dart';
+import 'package:fushi_compute/fushi_compute.dart' show StudyOffset;
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/module_id.dart';
@@ -298,8 +299,8 @@ class ReaderQuickSettingsSheet extends StatefulWidget {
   /// TTS 朗读中快速切换声音（[ReaderAudiobookPanel.onSwitchTtsVoice]）。
   final VoidCallback? onSwitchTtsVoice;
 
-  /// cue 音频坐标 → 章内学习单位偏移（[ReaderAudiobookPanel.cueStudyOffset]）。
-  final int? Function(SubtitleRematchFragment fragment)? cueStudyOffset;
+  /// cue 可匹配坐标 → 章内学习单位偏移（[ReaderAudiobookPanel.cueStudyOffset]）。
+  final StudyOffset? Function(SubtitleRematchFragment fragment)? cueStudyOffset;
 
   /// 导航抽屉打开即把焦点放进书内搜索框（Ctrl+F 的语义就是要搜）。
   final bool autofocusSearch;

@@ -1,12 +1,13 @@
 import 'dart:io';
 import 'dart:math' as math;
+import 'dart:async';
+
 import 'package:fushi/src/models/home_data_changes.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart'
     show FushiShellHeaderActions;
 import 'package:fushi/src/utils/components/fushi_continue_hero.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
-import 'dart:async';
 import 'package:drift/drift.dart' show ResultSetImplementation;
 import 'package:fushi_engine/media/video/library/video_library_projection.dart';
 import 'package:fushi_engine/sync/remote_collection_adoption_service.dart';
@@ -66,7 +67,6 @@ import 'package:fushi_engine/media/video/m3u8_playlist.dart';
 import 'package:fushi_engine/media/video/video_book_repository.dart';
 import 'package:fushi/src/pages/base_module_tab_page.dart';
 import 'package:fushi/src/pages/implementations/dashboard_continue_logic.dart';
-export 'package:fushi/src/pages/implementations/dashboard_continue_logic.dart';
 import 'package:fushi/src/pages/implementations/home_continue_compose.dart';
 import 'package:fushi/src/pages/implementations/home_dashboard_widgets.dart';
 import 'package:fushi/src/pages/implementations/home_dashboard_derived.dart';
@@ -233,6 +233,8 @@ import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/pages/implementations/feedback/feedback_common.dart';
 import 'package:fushi/src/utils/components/apple/apple_radii.dart';
+
+export 'package:fushi/src/pages/implementations/dashboard_continue_logic.dart';
 
 part 'home_dashboard_widget_cells.part.dart';
 

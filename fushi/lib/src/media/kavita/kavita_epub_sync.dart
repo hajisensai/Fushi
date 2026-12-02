@@ -169,11 +169,21 @@ class KavitaEpubSyncSession {
       switch (action) {
         case KavitaSyncAction.adoptServer:
           final int page = remote.pageNum.clamp(0, lastSection);
-          await ReaderPositionRepository(
-            db,
-          ).save(bookUid: row.uid, sectionIndex: page, normCharOffset: 0);
-          lastPushedPage = page;
-          await store.recordSync(row.bookKey, pulled: true, page: page);
+          // 决定（含冲突时问用户）是对着上面读到的 local 做的；写入时本地已被别的写者
+          // 改写就作废，按现行本地位置开书，下次开书 / 后台对账重判。
+          final ReaderProgressOutcome adopted = await ReaderProgressStore(db)
+              .commit(
+                kavitaServerProgressWrite(
+                  bookUid: row.uid,
+                  page: page,
+                  serverAt: remote.lastModifiedUtc,
+                  decidedAgainst: local,
+                ),
+              );
+          if (adopted.written) {
+            lastPushedPage = page;
+            await store.recordSync(row.bookKey, pulled: true, page: page);
+          }
         case KavitaSyncAction.pushLocal:
           pushLocalNow = local != null;
           localPageToPush = local?.sectionIndex;

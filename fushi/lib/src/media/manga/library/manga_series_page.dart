@@ -1,19 +1,18 @@
 import 'dart:async';
+import 'dart:io';
+
 import 'package:fushi/src/media/kavita/kavita_manga_sync.dart';
 import 'package:fushi/src/media/kavita/kavita_api_registry.dart';
 import 'package:fushi/src/media/kavita/kavita_server_config.dart';
 import 'package:fushi/src/media/downloads/download_source_method.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_cloudflare_action.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_web_login_page.dart';
-import 'dart:io';
-
 import 'package:drift/drift.dart'
     show ResultSetImplementation, TableUpdateQuery;
 import 'package:flutter/foundation.dart' show mapEquals, setEquals;
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/utils/components/shelf_cover_material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi/src/media/manga/audio/manga_audiobook_source_page.dart';
@@ -66,7 +65,7 @@ import 'package:fushi/src/media/manga/reader/manga_chapter_navigation_guard.dart
 import 'package:fushi/src/media/manga/reader/manga_fushi_page.dart';
 import 'package:fushi/src/media/manga/reader/manga_reader_auto_ocr.dart';
 import 'package:fushi_audio/fushi_audio.dart'
-    show ReaderPosition, ReaderPositionRepository;
+    show ReaderPosition, ReaderProgressStore;
 import 'package:fushi/src/media/sources/manga_fushi_source.dart';
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 import 'package:fushi/src/models/app_model.dart';
@@ -1306,7 +1305,7 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage> {
     OnlineMangaLibraryEntry? entry,
   ) async {
     if (entry != null || row.uid.isEmpty) return null;
-    return ReaderPositionRepository(_appModel.database).findByBookUid(row.uid);
+    return ReaderProgressStore(_appModel.database).findByBookUid(row.uid);
   }
 
   @writesSyncKernelTable
@@ -3298,13 +3297,12 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage> {
       db
           .tableUpdates(
             TableUpdateQuery.onAllTables(
-              <ResultSetImplementation<dynamic, dynamic>>[
-                db.epubBooks,
-                db.readerPositions,
-              ],
+              <ResultSetImplementation<dynamic, dynamic>>[db.epubBooks],
             ),
           )
           .listen(sync),
+      // 阅读位置的变化信号只经数据层入口取（reader_positions 的表对象不出数据层）。
+      db.watchReaderPositionsChanged().listen(sync),
       // 改名覆盖层在偏好里：偏好表的变化信号只经偏好入口取。
       db.watchPrefRowsChanged().listen(sync),
     ];

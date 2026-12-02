@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:fushi/src/media/audiobook/audiobook_bridge.dart';
 import 'package:fushi/src/media/audiobook/highlight_bridge.dart';
 import 'package:fushi/src/reader/reader_engine_bundle.dart';
 import 'package:fushi/src/reader/reader_engine_config.dart';
@@ -95,6 +96,8 @@ String readerEngineJsFixture() {
         segment: readerInjectionSegmentPlaceholder(segment),
     }).script,
     'highlightBridgeInstall': HighlightBridge.installScript,
+    // 有声书本章没有 cue 时并进装章注入的自动句子标注（`window.__fushiAnnotate`）。
+    'audiobookAnnotate': AudiobookBridge.annotateScript,
     // 装章注入批第一段：带信封的事件发送口（doc 与 [readerEngineFixtureConfig] 的
     // navigationGeneration 对应 jsdom 测试里断言的信封）。
     'bridgeInstall': webViewEventBridgeScript(

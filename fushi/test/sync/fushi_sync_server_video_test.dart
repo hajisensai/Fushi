@@ -1,13 +1,15 @@
 import 'dart:typed_data';
-import 'package:fushi_engine/sync/aggregate_wire_codec.dart';
 import 'dart:convert';
 import 'dart:io';
+
+import 'package:fushi_engine/sync/aggregate_wire_codec.dart';
 import 'package:test/test.dart';
 import 'package:fushi_engine/media/video/ffmpeg_backend.dart';
 import 'package:fushi_engine/sync/aggregate_snapshot.dart';
 import 'package:fushi_engine/sync/collection_manifest.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
+
 import '../support/app_host_test_assembly.dart';
 
 const List<int> _coverBytes = <int>[0x89, 0x50, 0x4e, 0x47, 5, 6, 7, 8];

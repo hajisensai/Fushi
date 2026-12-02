@@ -1,11 +1,11 @@
+import 'dart:async';
+import 'dart:io';
+
 import 'package:fushi/src/storage/app_storage_areas.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/pages/implementations/home_nav_peek.dart';
 import 'package:fushi/src/utils/components/glass/fushi_apple_scroll_chrome.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
-import 'dart:async';
-import 'dart:io';
-
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart' show BoxParentData, RenderShiftedBox;
 import 'package:flutter/scheduler.dart' show SchedulerBinding, SchedulerPhase;

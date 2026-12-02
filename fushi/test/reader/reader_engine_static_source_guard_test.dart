@@ -305,7 +305,9 @@ void main() {
       // 引擎源码 + boot 拼成同一份字符串、同一次注入，位置就是改动前
       // evaluateJavascript(整份 setup 脚本) 的那一处：docLoad 打点之后、
       // evalSetupScript 打点之前、同一个 _navigateGeneration 守卫下。
-      final int buildIdx = webview.indexOf('final String setupScript =');
+      final int buildIdx = webview.indexOf(
+        RegExp(r'final String\s+setupScript ='),
+      );
       final int evalIdx = webview.indexOf(
         'await controller.evaluateJavascript(source: setupScript),',
       );

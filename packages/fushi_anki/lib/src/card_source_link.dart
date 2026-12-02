@@ -1,6 +1,7 @@
-import 'package:fushi_core/sha256_digest.dart';
 import 'dart:convert';
 import 'dart:math';
+
+import 'package:fushi_core/sha256_digest.dart';
 
 /// Source identities are library UIDs, never device-local filenames. Book and
 /// manga UIDs are machine-local (`book_<time>` minted at import), so those

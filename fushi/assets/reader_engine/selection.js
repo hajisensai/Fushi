@@ -414,7 +414,7 @@ if (typeof window.__fushiEnsureHighlightPaintable !== 'function') {
 // ::highlight()（查词 / 收藏 / 搜索）只能设 background-color，铺满整个文字盒；元素背景（有声书当前句
 // wrapper、ruby 分流 class、旧 WebView 的包裹 span）同样按文字盒铺。盒厚 = 字体 ascent + descent，随字体变
 // （Hiragino 1.14em、Noto Sans JP 约 1.45em），收不窄。现在所有高亮的底色都由这里统一画：
-// - 来源：CSS.highlights 里登记的 Range，加上带高亮 class 的元素（见 GROUPS），逐文本节点（跳过 rt / rp
+// - 来源：CSS.highlights 里登记的 Range，加上带高亮 class 的元素（见 GROUPS），逐文本节点（跳过 ruby 注释 rt / rp / rtc
 //   注音与 VN 未显现的字）取行片段。各路径自己的底色一律透明（reader_content_styles.dart），字色、收藏
 //   下划线、墨水屏线式标记仍由原来的 ::highlight / class 规则负责。
 // - 形状：CJK 沿块方向居中、厚 1em；西文按字体真实度量盖住上伸 / 下延（BUG-3435）；有注音时收到振假名
@@ -629,7 +629,7 @@ if (typeof window.__fushiLanes !== 'object' || !window.__fushiLanes) {
     var annotationInk = function(ruby, cache) {
       for (var c = 0; c < cache.length; c++) if (cache[c].ruby === ruby) return cache[c].ink;
       var ink = [];
-      var walker = document.createTreeWalker(ruby, NodeFilter.SHOW_TEXT);
+      var walker = window.fushiSelection.renderedTextWalker(ruby);
       for (var n = walker.nextNode(); n; n = walker.nextNode()) {
         var rt = n.parentElement && n.parentElement.closest('rt');
         if (!rt || !ruby.contains(rt) || !n.data.trim()) continue;
@@ -706,7 +706,8 @@ if (typeof window.__fushiLanes !== 'object' || !window.__fushiLanes) {
       var parent = node.parentElement;
       if (!parent || end <= start) return;
       // VN 逐字显现时未显现的字（data-fushi-visual-novel-unrevealed）是 visibility:hidden 的，窄条不能先露出来。
-      if (parent.closest('rt, rp, [data-fushi-visual-novel-unrevealed], ' + HOST)) return;
+      if (window.fushiSelection.isNonBodyText(parent) ||
+          parent.closest('[data-fushi-visual-novel-unrevealed], ' + HOST)) return;
       // Range 版逐字显现（BUG-3778）：未显现的部分同样不画，只留已显现的那截。
       var unrevealed = window.__fushiRevealRange;
       if (unrevealed && typeof window.__fushiTextUnrevealed === 'function') {
@@ -747,13 +748,13 @@ if (typeof window.__fushiLanes !== 'object' || !window.__fushiLanes) {
         nodeRects(node, start, end, null, out);
       };
       if (root.nodeType === 3) { visit(root); return; }
-      var walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+      var walker = window.fushiSelection.bodyTextWalker(root);
       for (var n = walker.nextNode(); n; n = walker.nextNode()) {
         if (range.intersectsNode(n)) visit(n);
       }
     };
     var elementRects = function(el, seen, out) {
-      var walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+      var walker = window.fushiSelection.bodyTextWalker(el);
       for (var n = walker.nextNode(); n; n = walker.nextNode()) nodeRects(n, 0, n.data.length, seen, out);
     };
     // 行片段 → 窄条（块方向范围见 blockExtent）。同一行（文字盒中线一致、字号一致）里相隔不超过 join 个字的
@@ -1461,7 +1462,7 @@ if (typeof window.__fushiLanes !== 'object' || !window.__fushiLanes) {
       if (root.nodeType === 3) {
         nodes.push(root);
       } else {
-        var walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+        var walker = window.fushiSelection.renderedTextWalker(root);
         for (var n = walker.nextNode(); n; n = walker.nextNode()) {
           if (range.intersectsNode(n)) nodes.push(n);
         }
@@ -1706,13 +1707,59 @@ window.fushiSelection = {
     }
     return this.isIntraWordApostrophe(before + content[index] + after, 1);
   },
+  // 「哪些文本算正文」的唯一 JS 判据是 [isNonBodyText]：落在下面两类子树里的文字都不是正文。
+  // - ruby 注释（rt 振假名 / rp 括号 / rtc 注释容器）：[rubyAnnotationSelector]。
+  // - 从不渲染的元素：[unrenderedSelector]。HTML 规范 UA 样式表里 display:none 的带文字元素
+  //   （script / style / template / title / noembed / noframes / datalist），加上脚本开着时
+  //   的 noscript（WebView 一律开脚本）。清洗链不按标签白名单删元素，body 里的这些元素会
+  //   原样进 DOM，它们的文字不显示，也不能进正文坐标。
+  // 引擎 core 的 textSemantics.isNonBodyText（分页 / 连续的正文遍历与装章对账）、VN 的
+  // contentStream、选区 / 命中、注音度量、窄条、有声书高亮与收藏锚点都转交到这里。Rust 侧
+  // 逐字对应 native/fushi_compute/src/parse/epub.rs 的 `is_non_body_text`：章节纯文本（有声书
+  // 匹配器的 normCharStart/End、学习字数、目录锚点）、全书搜索文本与章节坐标映射表都按它
+  // 数，这里多认 / 少认一个标签，所有经映射表换算的坐标一起错位。两边对齐由共享夹具
+  // test/js/fixtures/chapter_text_map_cases.json 钉住。
+  // [isFurigana] 只回答「是不是 ruby 注释」，给需要 ruby 语义的地方（基字段配对、点在注音上
+  // 时回到基字），不再当正文判据用。
+  rubyAnnotationSelector: 'rt, rp, rtc',
+  unrenderedSelector: 'script, style, noscript, template, title, noembed, noframes, datalist',
+  nonBodyTextSelector: 'rt, rp, rtc, script, style, noscript, template, title, noembed, noframes, datalist',
   isFurigana: function(node) {
     var el = node.nodeType === Node.TEXT_NODE ? node.parentElement : node;
-    return !!(el && el.closest('rt, rp'));
+    return !!(el && el.nodeType === Node.ELEMENT_NODE &&
+      el.closest(window.fushiSelection.rubyAnnotationSelector));
   },
-  rubyForNode: function(node) {
+  isNonBodyText: function(node) {
+    var el = node.nodeType === Node.TEXT_NODE ? node.parentElement : node;
+    return !!(el && el.nodeType === Node.ELEMENT_NODE &&
+      el.closest(window.fushiSelection.nonBodyTextSelector));
+  },
+  isUnrendered: function(node) {
     var el = node && node.nodeType === Node.TEXT_NODE ? node.parentElement : node;
-    return el && el.closest ? el.closest('ruby') : null;
+    return !!(el && el.nodeType === Node.ELEMENT_NODE &&
+      el.closest(window.fushiSelection.unrenderedSelector));
+  },
+  // ruby 的元素判据也只在这里写（引擎其余文件与注入阅读器正文的 Dart 内嵌 JS 不按标签名
+  // 自判 ruby / rt，守卫 test/js/reader_engine_modes.test.mjs 会红）：
+  // - [rubyForNode]：node（文本节点按父元素）所在的 <ruby>，含 node 自身是 <ruby>。给了
+  //   [root] 时只在 root 子树内找（root 自身可以是那颗 ruby），越过 root 的祖先不算。
+  // - [rubiesIn]：root 子树里的全部 <ruby>（活的 HTMLCollection，文档序）。
+  // - [containsRuby]：元素子树里有没有 <ruby>（不含自身）。
+  // - [rubyTextOf]：一颗 <ruby> 的第一个 <rt>（读音注释），没有时 null。
+  rubyForNode: function(node, root) {
+    var el = node && node.nodeType === Node.TEXT_NODE ? node.parentElement : node;
+    var ruby = el && el.closest ? el.closest('ruby') : null;
+    if (!ruby || !root || ruby === root) return ruby;
+    return root.contains && root.contains(ruby) ? ruby : null;
+  },
+  rubiesIn: function(root) {
+    return root && root.getElementsByTagName ? root.getElementsByTagName('ruby') : [];
+  },
+  containsRuby: function(el) {
+    return !!(el && el.querySelector && el.querySelector('ruby'));
+  },
+  rubyTextOf: function(ruby) {
+    return ruby && ruby.querySelector ? ruby.querySelector('rt') : null;
   },
   // 文本节点所在的 ruby 基字段：{ nodes: 该段基字的文本节点（文档序）, reading: 配对的
   // <rt> 文本 }。一个 <ruby> 可有多对基字 / rt（<ruby>漢<rt>かん</rt>字<rt>じ</rt></ruby>），
@@ -1874,12 +1921,36 @@ window.fushiSelection = {
     return !this.hasSentenceDelimiter(cueA.textContent) &&
       !this.hasSentenceDelimiter(cueB.textContent);
   },
+  // 阅读器文档里的文本遍历只有下面三种，各自只写这一次（守卫
+  // test/js/reader_engine_modes.test.mjs「every reader-body text walker …」钉住：阅读器正文文档里
+  // 的 TreeWalker 一律经它们或在过滤器里问 isNonBodyText / isUnrendered，不带过滤的 walker、
+  // 自写的标签判断都不许出现）。
+  // - [bodyTextWalker]：全部正文文本节点（含纯空白），即 [isNonBodyText] 之外的文本。
+  // - [createWalker]：正文里有字的文本节点（再跳过纯空白节点），选区 / 句子扫描用。
+  // - [renderedTextWalker]：会渲染的全部文本（含 ruby 注释，只跳过 [isUnrendered]），只给量几何 /
+  //   画高亮这类要连振假名一起算的地方用，不决定什么算正文。
+  bodyTextWalker: function(rootNode) {
+    var self = this;
+    return document.createTreeWalker(rootNode || document.body, NodeFilter.SHOW_TEXT, {
+      acceptNode: function(n) {
+        return self.isNonBodyText(n) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT;
+      }
+    });
+  },
+  renderedTextWalker: function(rootNode) {
+    var self = this;
+    return document.createTreeWalker(rootNode || document.body, NodeFilter.SHOW_TEXT, {
+      acceptNode: function(n) {
+        return self.isUnrendered(n) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT;
+      }
+    });
+  },
   createWalker: function(rootNode) {
     var root = rootNode || document.body;
     var self = this;
     return document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
       acceptNode: function(n) {
-        if (self.isFurigana(n)) return NodeFilter.FILTER_REJECT;
+        if (self.isNonBodyText(n)) return NodeFilter.FILTER_REJECT;
         // TODO-956：跳过纯空白 / 纯换行文本节点（块间缩进、HTML 排版换行）。它们的
         // nodeValue 全是空白，被当作句子内容会让 rawSentence.trim() 退化成空字符串。
         var v = n.nodeValue;
@@ -1899,12 +1970,7 @@ window.fushiSelection = {
   // 跳过的纯空白节点（振假名 / 注音不算）。中间只会是被拒的节点，guard 只防异常 DOM。
   hasSkippedWhitespaceBetween: function(a, b) {
     if (!a || !b || a === b) return false;
-    var self = this;
-    var raw = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT, {
-      acceptNode: function(n) {
-        return self.isFurigana(n) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT;
-      }
-    });
+    var raw = this.bodyTextWalker(document.body);
     raw.currentNode = a;
     var guard = 0;
     for (var n = raw.nextNode(); n && n !== b && guard < 256; n = raw.nextNode(), guard++) {
@@ -2163,7 +2229,7 @@ window.fushiSelection = {
     var range = this.getCaretRange(x, y, box);
     if (!range) return null;
     var node = range.startContainer;
-    if (node.nodeType !== Node.TEXT_NODE || this.isFurigana(node)) return null;
+    if (node.nodeType !== Node.TEXT_NODE || this.isNonBodyText(node)) return null;
     var text = node.textContent;
     var caret = range.startOffset;
     var offsets = [caret, caret - 1, caret + 1];
@@ -2267,7 +2333,7 @@ window.fushiSelection = {
   normalizeEndpoint: function(node, offset, forward) {
     if (!node || node.nodeType !== Node.TEXT_NODE) return null;
     var text = node.textContent || '';
-    var walkable = text.length > 0 && !this.isFurigana(node) && !/^[\s　]*$/.test(text);
+    var walkable = text.length > 0 && !this.isNonBodyText(node) && !/^[\s　]*$/.test(text);
     if (walkable) return { node: node, offset: Math.max(0, Math.min(offset, text.length - 1)) };
     for (var attempt = 0; attempt < 2; attempt++) {
       var searchForward = attempt === 0 ? forward : !forward;
@@ -2310,7 +2376,7 @@ window.fushiSelection = {
         // A WebView may expose an unsupported native entry point. Try the other.
         continue;
       }
-      if (!node || node.nodeType !== Node.TEXT_NODE || this.isFurigana(node)) continue;
+      if (!node || node.nodeType !== Node.TEXT_NODE || this.isNonBodyText(node)) continue;
       if (!this.caretHasVisibleNeighbour(node, offset, box)) continue;
       return { node: node, offset: offset };
     }
@@ -3198,9 +3264,7 @@ window.fushiSelection = {
         // Other reader nodes retain the cue/paragraph boundary rule above.
         if (!(container.classList && container.classList.contains('ocr-box')) ||
             this.findParagraph(scanNode) !== container) break;
-        var gapWalker = document.createTreeWalker(container, NodeFilter.SHOW_TEXT, {
-          acceptNode: function(n) { return NodeFilter.FILTER_ACCEPT; }
-        });
+        var gapWalker = this.bodyTextWalker(container);
         gapWalker.currentNode = scannedNode;
         var gapNodes = [];
         var gapText = '';

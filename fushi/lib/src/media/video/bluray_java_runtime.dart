@@ -1,9 +1,9 @@
-import 'package:fushi_core/sha256_digest.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 
+import 'package:fushi_core/sha256_digest.dart';
 import 'package:fushi/src/utils/misc/child_process_containment.dart';
 import 'package:fushi_compute/fushi_compute.dart';
 import 'package:fushi_core/fushi_core.dart' show createScratchTemp;

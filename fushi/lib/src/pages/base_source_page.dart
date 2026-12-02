@@ -89,7 +89,10 @@ abstract class BaseSourcePageState<T extends BaseSourcePage>
   /// 本页所属的功能模块：「底部停靠」按模块细分开关听哪一个
   /// （[AppModel.popupBottomDockedFor]，`null` = 听非模块宿主的开关），「制卡后行为」
   /// 听哪一行（[afterMiningPopupAction]，`null` 归查词那行）。
-  ModuleId? get lookupHostModule => null;
+  ///
+  /// 抽象、没有默认值：每个宿主都要显式回答「我属于哪个模块」。此前默认 `null`，
+  /// 手机遥控页（控制的是电脑上的视频）漏写，制卡后行为落到了查词那一行。
+  ModuleId? get lookupHostModule;
 
   /// 本页查词弹窗实际是否底部停靠（[lookupHostModule] 自己的开关）。
   bool get popupBottomDocked => appModel.popupBottomDockedFor(lookupHostModule);
@@ -1983,9 +1986,12 @@ abstract class BaseSourcePageState<T extends BaseSourcePage>
 
   /// 制卡后按「关闭弹窗、不续播」关栈之前调用：撤掉「因查词暂停」的标记、保持暂停，
   /// 随后的关栈汇聚点（[clearDictionaryResult] → [onAllPopupsDismissed]）就不会续播。
-  /// 默认无事可做（没有查词暂停的宿主）；会因查词暂停播放的宿主覆写。
+  ///
+  /// 故意不给默认实现：每个宿主都要显式声明自己查词时有没有按住播放——会按住的撤掉
+  /// 那份标记，不会的写空实现并注明。给了默认空实现，新宿主（或像漫画阅读器那样把
+  /// 持有集合包进辅助类的宿主）漏覆写也编得过，「关闭、不续播」就照样续播。
   @protected
-  void dropLookupPauseMark() {}
+  void dropLookupPauseMark();
 
   /// TODO-1204：本次查词归属的书身份（[bookKey] + [title]），供 per-book 查词计数。
   /// 阅读器（EPUB/有声书）覆写返回当前书（[title] 与阅读统计 tile 的 title 聚合键

@@ -1,6 +1,11 @@
 import 'dart:async';
 
-import 'package:drift/drift.dart' show Value;
+import 'package:fushi_audio/fushi_audio_core.dart'
+    show
+        AdoptedProgressWrite,
+        DecidedAgainst,
+        ReaderCharAnchor,
+        ReaderProgressStore;
 import 'package:fushi/src/media/manga/interconnect/interconnect_manga_source.dart';
 import 'package:fushi/src/media/manga/library/online_manga_library_entry.dart';
 import 'package:fushi/src/sync/interconnect_register_remote.dart';
@@ -292,7 +297,7 @@ final class _BookProgressLocal
   }) => _upsertLocalIfUnchanged(key, landed, expected: expected);
 
   /// 本端落地的唯一写口：仅当本地时间戳仍是判定时读到的 [expected] 才写
-  /// （[FushiDatabase.upsertReaderPositionIfUnchanged]，BUG-3537）。
+  /// （进度仓 [ReaderProgressStore] 的 [DecidedAgainst]，BUG-3537）。
   ///
   /// 单卷互联漫画行还要把位置落进那唯一一章的 `manga_chapter_states`（BUG-5352）：
   /// 书架在线条目开章时起始页只认章级进度，不读书级那行 `reader_positions`
@@ -306,20 +311,19 @@ final class _BookProgressLocal
     EpubBookRow book,
     RemoteBookProgress p, {
     required RemoteBookProgress expected,
-  }) => _db.transaction<bool>(() async {
-    final bool written = await _db.upsertReaderPositionIfUnchanged(
-      ReaderPositionsCompanion(
-        bookUid: Value(book.uid),
-        sectionIndex: Value(p.sectionIndex),
-        normCharOffset: Value(p.normCharOffset),
-        charOffset: Value(p.charOffset),
-        updatedAt: Value(p.updatedAtMs),
-      ),
-      expectedUpdatedAt: expected.updatedAtMs,
-    );
-    if (written) await _landInterconnectVolumeChapter(book, p);
-    return written;
-  });
+  }) async => (await ReaderProgressStore(_db).commit(
+    AdoptedProgressWrite(
+      bookUid: book.uid,
+      sectionIndex: p.sectionIndex,
+      normCharOffset: p.normCharOffset,
+      charAnchor: p.charOffset >= 0
+          ? ReaderCharAnchor.exact(p.charOffset)
+          : ReaderCharAnchor.none,
+      sourceStamp: p.updatedAtMs,
+      guard: DecidedAgainst(expected.updatedAtMs),
+    ),
+    alongside: () => _landInterconnectVolumeChapter(book, p),
+  )).written;
 
   /// 把落到本端的书级位置同步进单卷互联漫画那唯一一章的章级进度；其它书不动。
   ///
