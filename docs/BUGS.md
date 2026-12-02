@@ -40,7 +40,7 @@
 
 | BUG | 修复 | 测试 | 标题 |
 |---|:--:|:--:|---|
-| [BUG-5782](bugs/BUG-5782-b3-i1-audiobook-identity-remaining-dual-lookups.md) | 🚧 | 🚧 | b3-i1-audiobook-identity-remaining-dual-lookups |
+| [BUG-5782](bugs/BUG-5782-b3-i1-audiobook-identity-remaining-dual-lookups.md) | ✅ | ✅ | b3-i1-audiobook-identity-remaining-dual-lookups |
 | [BUG-5758](bugs/BUG-5758-host-repair-legacy-rows-revoked.md) | 🚧 | ✅ | host-repair-legacy-rows-revoked |
 | [BUG-5753](bugs/BUG-5753-popup-host-state-key-kind-guard.md) | 🚧 | 🚧 | popup-host-state-key-kind-guard |
 | [BUG-5752](bugs/BUG-5752-update-feed-indexes-missing-on-fresh-install.md) | 🚧 | 🚧 | 新装库没有 `update_feed_entries` 的两条索引，只有从 v102 之前升级上来的库才有 |

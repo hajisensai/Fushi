@@ -11,6 +11,8 @@ import 'package:fushi_engine/media/audiobook/standalone_subtitle_book.dart'
         generatedSubtitleBodyRow,
         importGeneratedSubtitleBody,
         rebuildGeneratedSubtitleBody;
+import 'package:fushi_engine/media/import/epub_backed_srt_book.dart'
+    show epubBackedSrtBookUid;
 import 'package:fushi_engine/models/local_audio_content_id.dart';
 import 'package:fushi_engine/models/local_audio_source_pref.dart';
 import 'package:fushi_engine/sync/audiobook_content_revision.dart'
@@ -506,17 +508,20 @@ class SyncAssetPackageService {
         ),
       );
 
-      // BUG-3098：本机已有这本书的 SrtBooks 行（重新下载有声书、坏包补拉）时必须
-      // 带上它的 `id` 做原位更新——`upsertSrtBook` 的冲突目标是主键 `id`，不带
-      // id 的插入撞的是 UNIQUE(uid)，整个事务回滚，「重新下载」永远失败。按 bookKey
-      // 找到的行沿用本机 uid：书架条目 / 标签 / 合集都挂在本机 uid 上，换成 host
-      // uid 会凭空多出一本同 bookKey 的 SRT 书。
-      final SrtBookRow? existingSrt = await _existingSrtBookFor(
-        bookKey: bookKey,
-        uid: _stringValue(srtBook, 'uid'),
-      );
+      // BUG-3098：本机已有这本书的配对行（重新下载有声书、坏包补拉）时必须带上它的
+      // `id` 做原位更新——`upsertSrtBook` 的冲突目标是主键 `id`，不带 id 的插入撞的是
+      // UNIQUE(uid)，整个事务回滚，「重新下载」永远失败。沿用本机配对行的 uid：书架
+      // 条目 / 标签 / 合集都挂在本机 uid 上。
+      //
+      // 配对行按单一身份 `bk:<bookKey>` 找（v183 I1），本机没有时按本机 bookKey 派生
+      // uid（[epubBackedSrtBookUid]），不沿用对端的 uid：对端 uid 是
+      // `srtbook_epub_<对端 bookKey>`，带 `bookKeyOverride` 落地时它与本机 bookKey 对不上，
+      // 读到这种 uid 的旧版判据（`uid == srtbook_epub_<bookKey>`）都会把它当成别的书。也不按
+      // 「同 bookKey 的任一 srt 行」找：那可能是正文恰好是这本书的独立字幕书（另一个
+      // 身份），整行覆盖就把它改成了配对行。
+      final SrtBookRow? existingSrt = await _pairedSrtRowFor(bookKey);
       final String importedSrtUid =
-          existingSrt?.uid ?? _stringValue(srtBook, 'uid');
+          existingSrt?.uid ?? epubBackedSrtBookUid(bookKey);
       await _db.upsertSrtBook(
         SrtBooksCompanion.insert(
           id: existingSrt == null
@@ -770,24 +775,13 @@ class SyncAssetPackageService {
     }
   }
 
-  /// BUG-3098：本机与包对应的那一行 SrtBooks——先按包里的 [uid]，再按 [bookKey]
-  /// （本机自己导入、uid 与 host 不同的同一本书）。按 bookKey 只取一行：历史上
-  /// 撞过号的库里同 bookKey 可能不止一行，`getSingleOrNull` 会直接抛。
-  Future<SrtBookRow?> _existingSrtBookFor({
-    required String bookKey,
-    required String uid,
-  }) async {
-    final SrtBookRow? byUid = await _db.getSrtBookByUid(uid);
-    if (byUid != null) return byUid;
-    if (bookKey.isEmpty) return null;
-    return (_db.select(_db.srtBooks)
-          ..where(($SrtBooksTable t) => t.bookKey.equals(bookKey))
-          ..orderBy(<OrderClauseGenerator<$SrtBooksTable>>[
-            ($SrtBooksTable t) => OrderingTerm.asc(t.id),
-          ])
-          ..limit(1))
-        .getSingleOrNull();
-  }
+  /// 本机 [bookKey] 这本 EPUB / 漫画有声书的配对行（单一身份 `bk:<bookKey>` 名下的
+  /// srt 行；同一身份挂多条时取规范 uid 那条，见 [loadAudiobookIdentityRows]）。
+  Future<SrtBookRow?> _pairedSrtRowFor(String bookKey) async =>
+      (await loadAudiobookIdentityRows(
+        _db,
+        audiobookIdForBook(bookKey),
+      ))?.srtBook;
 
   /// 只含**字幕侧**的有声书包（`kind: audioSubtitles`）：对齐文件 + 字幕 + 逐 token
   /// 时间 sidecar（有则带）+ 全部 cue，**不含音频与封面**。
@@ -988,10 +982,7 @@ class SyncAssetPackageService {
     final AudiobookRow? localAudiobook = await _db.getAudiobookByBookKey(
       bookKey,
     );
-    final SrtBookRow? localSrt = await _existingSrtBookFor(
-      bookKey: bookKey,
-      uid: _stringValue(srtBook, 'uid'),
-    );
+    final SrtBookRow? localSrt = await _pairedSrtRowFor(bookKey);
     if (localAudiobook == null || localSrt == null) {
       throw const AudiobookSubtitleRefreshException(
         AudiobookSubtitleRefreshFailure.notLocal,

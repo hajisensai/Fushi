@@ -33,89 +33,67 @@ class AudiobookSessionLauncher {
   /// 解析一本书的会话启动材料。[bookKey] 是阅读器 / 书架拿到的正文书 key（独立字幕书是它
   /// 生成的正文 key）。
   ///
-  /// v183（I1）：先换算成有声书单一身份，再按身份的正文绑定分派——EPUB / 漫画有声书的
-  /// cue 与进度一律挂在正文 bookKey 上，独立字幕书一律挂在 uid 上。以前这里「先查
-  /// audiobooks、没音频再退 srt_books」，配对行退过去就按 uid 身份起播：字幕不跟、进度
-  /// 归零（反馈 XDtB1kYT0C 那一类），现在退无可退。
+  /// v183（I1）：先换算成有声书单一身份，再按身份的正文绑定分派。cue 与播放状态只挂在
+  /// 身份的命名空间（[AudiobookSessionRecord.stateKey]）上：EPUB / 漫画有声书是正文
+  /// bookKey，独立字幕书是 uid。以前这里「先查 audiobooks、没音频再退 srt_books」，配对行
+  /// 退过去就按 uid 身份起播：字幕不跟、进度归零（反馈 XDtB1kYT0C 那一类），现在没有
+  /// 第二个命名空间可退。
   Future<AudiobookSessionStartRequest?> resolve(String bookKey) async {
-    final AudiobookRepository repo = AudiobookRepository(_db);
-    final String? audiobookId = await repo.audiobookIdForReaderBook(bookKey);
-    if (audiobookId == null) return null;
-    final AudiobookSessionRecord? record = await repo.resolveSession(
-      audiobookId,
-    );
+    final AudiobookSessionRecord? record = await AudiobookRepository(
+      _db,
+    ).resolveReaderBook(bookKey);
     if (record == null) return null;
     return switch (record.identity.binding) {
-      StandaloneSrtTextBinding() =>
-        record.srtBook == null
-            ? Future<AudiobookSessionStartRequest?>.value()
-            : _resolveSrtDriven(record.srtBook!, statsMediaKey: bookKey),
+      StandaloneSrtTextBinding() => _resolveStandalone(
+        record,
+        statsMediaKey: bookKey,
+      ),
       EpubTextBinding() ||
       MangaTextBinding() => _resolveBookBound(record, statsMediaKey: bookKey),
     };
   }
 
-  /// EPUB / 漫画有声书（身份 `bk:<bookKey>`）。谁驱动会话：
-  ///
-  /// - `audiobooks` 行有可播放音频：它驱动，cue 与进度挂在正文 bookKey（身份的
-  ///   `progressKey`）。
-  /// - `audiobooks` 行带对齐字幕、但音频一个都解析不到：它仍驱动（cue / 进度还在正文
-  ///   bookKey 上），音频取同一身份配对行登记的那批文件（同一批文件的第二份登记）。以前
-  ///   这里退到配对行就改按 uid 身份起播：字幕不跟、进度归零（反馈 XDtB1kYT0C 那一类）。
-  /// - 没有 `audiobooks` 行，或只有不带对齐字幕的旧版 audioOnly 脏行且它放不出声：配对行
-  ///   自己驱动，cue 与进度在它的 uid 命名空间——与它的写入口（`SrtBookRepository.
-  ///   saveCues` / `replaceAudio`）同源。
+  /// EPUB / 漫画有声书（身份 `bk:<bookKey>`）：控制器描述取 `audiobooks` 行（只剩配对行时
+  /// 取配对行登记的同一批音频，见 [AudiobookSessionRecord.playbackAudiobook]），cue 与
+  /// 进度一律在正文 bookKey。
   Future<AudiobookSessionStartRequest?> _resolveBookBound(
     AudiobookSessionRecord record, {
     required String statsMediaKey,
   }) async {
-    final Audiobook? audiobook = record.audiobook;
-    final SrtBook? paired = record.srtBook;
-    if (audiobook != null) {
-      final List<File> own = await _resolveAudioFiles(
-        audioPaths: audiobook.audioPaths,
-        audioRoot: audiobook.audioRoot,
-      );
-      final bool aligned =
-          audiobook.alignmentPath.isNotEmpty ||
-          audiobook.alignmentFormat.isNotEmpty;
-      final List<File> audioFiles = own.isNotEmpty || !aligned || paired == null
-          ? own
-          : await _resolveAudioFiles(
-              audioPaths: paired.audioPaths,
-              audioRoot: paired.audioRoot,
-            );
-      if (audioFiles.isNotEmpty) {
-        return _resolveAudiobook(
-          audiobook,
-          audioFiles,
-          record.identity.progressKey,
-          statsMediaKey: statsMediaKey,
-        );
-      }
-      if (aligned) return null;
-    }
-    if (paired == null) return null;
-    return _resolveSrtDriven(paired, statsMediaKey: statsMediaKey);
+    final Audiobook? playback = record.playbackAudiobook;
+    if (playback == null) return null;
+    final List<File> audioFiles = await _resolveAudioFiles(
+      audioPaths: playback.audioPaths,
+      audioRoot: playback.audioRoot,
+    );
+    if (audioFiles.isEmpty) return null;
+    return _resolveAudiobook(
+      playback,
+      audioFiles,
+      record.stateKey,
+      statsMediaKey: statsMediaKey,
+    );
   }
 
-  /// 由 `srt_books` 行驱动的会话（独立字幕书，或只有配对行的 EPUB 有声书）：cue 与进度
-  /// 挂在行的 uid 上。本机没有音频时看是不是绑在服务器上的流式书（本机有音频的书永远
-  /// 走本机，远端绑定只在「没有本机音频」时才起作用）。
-  Future<AudiobookSessionStartRequest?> _resolveSrtDriven(
-    SrtBook srtBook, {
+  /// 独立字幕书：cue 与进度挂在 uid 上。本机没有音频时看是不是绑在服务器上的流式书
+  /// （本机有音频的书永远走本机，远端绑定只在「没有本机音频」时才起作用）。
+  Future<AudiobookSessionStartRequest?> _resolveStandalone(
+    AudiobookSessionRecord record, {
     required String statsMediaKey,
   }) async {
+    final SrtBook? srtBook = record.srtBook;
+    if (srtBook == null) return null;
     final List<File> audioFiles = await _resolveAudioFiles(
       audioPaths: srtBook.audioPaths,
       audioRoot: srtBook.audioRoot,
     );
     if (audioFiles.isNotEmpty) {
-      return _resolveSrtBook(srtBook, audioFiles, statsMediaKey);
+      return _resolveSrtBook(record, srtBook, audioFiles, statsMediaKey);
     }
     final AudiobookRemotePlayback? remote = await _resolveRemote(srtBook.uid);
     if (remote == null) return null;
     return _resolveSrtBook(
+      record,
       srtBook,
       remote.placeholderFiles,
       statsMediaKey,
@@ -188,13 +166,14 @@ class AudiobookSessionLauncher {
   }
 
   Future<AudiobookSessionStartRequest?> _resolveSrtBook(
+    AudiobookSessionRecord record,
     SrtBook srtBook,
     List<File> audioFiles,
     String statsMediaKey, {
     AudiobookRemotePlayback? remote,
   }) async {
     final AudiobookRepository repo = AudiobookRepository(_db);
-    final String key = srtBook.uid;
+    final String key = record.stateKey;
     final SessionPrefs prefs = await _readPrefs(repo, key);
     final SessionPersistCallbacks persist = _persistFor(repo, key);
     // 独立字幕书的 cue 全挂在 SrtParser.defaultChapter 下（扁平），按 uid 取（与 reader
@@ -213,7 +192,7 @@ class AudiobookSessionLauncher {
     return AudiobookSessionStartRequest(
       info: SessionBookInfo(
         bookKey: key,
-        audiobook: standaloneSrtPlaybackAudiobook(srtBook),
+        audiobook: record.playbackAudiobook!,
         title: overrideTitle ?? srtBook.title,
         mediaIdentifier:
             'fushi://book/'

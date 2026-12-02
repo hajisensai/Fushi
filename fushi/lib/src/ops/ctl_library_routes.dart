@@ -363,7 +363,9 @@ class _LibraryCtlHandlers {
         _requireKindVisible(kind);
         final MediaItem? item = await ReaderFushiSource.instance
             .mediaItemForBookKey(key.id);
-        final SrtBook? srt = await SrtBookRepository(_db).findByBookKey(key.id);
+        final SrtBook? srt = (await AudiobookRepository(
+          _db,
+        ).resolveReaderBook(key.id))?.srtBook;
         return <String, Object?>{
           'key': key.wire,
           'kind': kind.wireName,

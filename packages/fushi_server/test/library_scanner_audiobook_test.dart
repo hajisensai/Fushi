@@ -365,7 +365,9 @@ void main() {
       both,
     );
     expect(
-      (await SrtBookRepository(db).findByBookKey(bookKey))!.audioPaths,
+      (await AudiobookRepository(
+        db,
+      ).resolveReaderBook(bookKey))!.srtBook!.audioPaths,
       both,
     );
     expect(await AudiobookRepository(db).cuesForBook(bookKey), hasLength(2));
@@ -528,9 +530,9 @@ void main() {
       placement(await AudiobookRepository(db).cuesForBook(bookKey)),
       <(int, int)>[(0, 0), (1, 0), (1, 2000)],
     );
-    final int importedAt = (await SrtBookRepository(
+    final int importedAt = (await AudiobookRepository(
       db,
-    ).findByBookKey(bookKey))!.importedAt;
+    ).resolveReaderBook(bookKey))!.srtBook!.importedAt;
 
     _write(p.join(book, '03.mp3'));
     final ScanSummary added = await scan();
@@ -542,7 +544,9 @@ void main() {
       reason: '只换音频也要按新文件清单重新分配（同一份持久字幕重新对齐）',
     );
     expect(
-      (await SrtBookRepository(db).findByBookKey(bookKey))!.importedAt,
+      (await AudiobookRepository(
+        db,
+      ).resolveReaderBook(bookKey))!.srtBook!.importedAt,
       importedAt,
       reason: '重新对齐不是新导入',
     );

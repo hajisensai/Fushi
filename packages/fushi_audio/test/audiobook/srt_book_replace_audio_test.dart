@@ -2,6 +2,8 @@ import 'dart:io';
 
 import 'package:drift/native.dart';
 import 'package:test/test.dart';
+import 'package:fushi_audio/src/audiobook/audiobook_model.dart';
+import 'package:fushi_audio/src/audiobook/audiobook_repository.dart';
 import 'package:fushi_audio/src/audiobook/audiobook_storage.dart';
 import 'package:fushi_audio/src/audiobook/srt_book_model.dart';
 import 'package:fushi_audio/src/audiobook/srt_book_repository.dart';
@@ -145,5 +147,79 @@ void main() {
       () => repo.replaceAudio(uid: 'missing', pickedPaths: <String>[src.path]),
       throwsStateError,
     );
+  });
+
+  group('同一身份的两份音频登记一起写（v183 I1）', () {
+    const String bookKey = 'epub-mirror';
+
+    Future<List<String>> pick(String name) async {
+      final Directory dir = Directory(p.join(docsDir.path, name))
+        ..createSync(recursive: true);
+      return <String>[
+        (File(p.join(dir.path, '01.mp3'))..writeAsStringSync('$name-1')).path,
+      ];
+    }
+
+    Future<void> seedAudiobookRow(List<String> audio) async {
+      final AudiobookRepository abRepo = AudiobookRepository(db);
+      await abRepo.replaceAlignment(
+        bookKey: bookKey,
+        format: 'srt',
+        path: '/src/align.srt',
+      );
+      await abRepo.replaceAudio(bookKey: bookKey, audioPaths: audio);
+    }
+
+    test('配对行换音频：同一身份的 audiobooks 行跟着换成同一组', () async {
+      await seedAudiobookRow(await pick('old'));
+      final SrtBookRepository repo = SrtBookRepository(db);
+      await repo.save(
+        SrtBook()
+          ..uid = 'srtbook_epub_$bookKey'
+          ..title = 'Paired'
+          ..srtPath = '/src/align.srt'
+          ..importedAt = 1
+          ..bookKey = bookKey,
+      );
+
+      final List<String> persisted = await repo.replaceAudio(
+        uid: 'srtbook_epub_$bookKey',
+        pickedPaths: await pick('new'),
+      );
+
+      final Audiobook? ab = await AudiobookRepository(
+        db,
+      ).findByBookKey(bookKey);
+      expect(
+        ab!.audioPaths,
+        persisted,
+        reason: '会话按身份读 audiobooks 行：只改配对行等于没换',
+      );
+      expect(ab.alignmentPath, '/src/align.srt');
+    });
+
+    test('正文恰是这本书的独立字幕书换音频：不碰别的身份的 audiobooks 行', () async {
+      final List<String> abAudio = await pick('ab');
+      await seedAudiobookRow(abAudio);
+      final SrtBookRepository repo = SrtBookRepository(db);
+      await repo.save(
+        SrtBook()
+          ..uid = 'srtbook_standalone_body'
+          ..title = 'Standalone'
+          ..srtPath = '/src/solo.srt'
+          ..importedAt = 1
+          ..bookKey = bookKey,
+      );
+
+      await repo.replaceAudio(
+        uid: 'srtbook_standalone_body',
+        pickedPaths: await pick('solo'),
+      );
+
+      final Audiobook? ab = await AudiobookRepository(
+        db,
+      ).findByBookKey(bookKey);
+      expect(ab!.audioPaths, abAudio);
+    });
   });
 }

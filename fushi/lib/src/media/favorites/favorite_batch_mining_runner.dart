@@ -499,58 +499,21 @@ class FavoriteBatchMiningRunner {
   Future<_AudiobookSource?> _audiobook(String bookKey) =>
       _audiobookCache.putIfAbsent(bookKey, () => _loadAudiobook(bookKey));
 
-  /// 与收藏夹页 `_load` 同一套来源解析：先 SRT 书（有 cue 且有音频才算），再
-  /// Sasayaki 有声书。
+  /// 这本书的有声书按单一身份取（v183 I1），cue 与音频文件与会话启动器同一条口径
+  /// （[AudiobookRepository.playbackMaterial]），收藏夹页 / 合集页同源。
   Future<_AudiobookSource?> _loadAudiobook(String bookKey) async {
-    final SrtBook? srtBook = await SrtBookRepository(
-      _db,
-    ).findByBookKey(bookKey);
-    if (srtBook != null) {
-      final List<AudioCue> cues = await SrtBookRepository(
-        _db,
-      ).cuesFor(srtBook.uid);
-      if (cues.isNotEmpty) {
-        final List<String> files = await _resolveAudioFiles(
-          audioPaths: srtBook.audioPaths,
-          audioRoot: srtBook.audioRoot,
-        );
-        if (files.isNotEmpty) {
-          return _AudiobookSource(cues: cues, audioFiles: files);
-        }
-      }
-    }
-    final AudiobookRepository abRepo = AudiobookRepository(_db);
-    final Audiobook? ab = (await abRepo.buildBookKeyMap())[bookKey];
-    if (ab == null) return null;
-    final List<AudioCue> cues = await abRepo.cuesForBook(ab.bookKey);
-    if (cues.isEmpty) return null;
-    final List<String> files = await _resolveAudioFiles(
-      audioPaths: ab.audioPaths,
-      audioRoot: ab.audioRoot,
+    final AudiobookRepository repo = AudiobookRepository(_db);
+    final AudiobookSessionRecord? record = await repo.resolveReaderBook(
+      bookKey,
     );
-    if (files.isEmpty) return null;
-    return _AudiobookSource(cues: cues, audioFiles: files);
-  }
-
-  /// 文件模式：按给定顺序、只留仍在盘上的；文件夹模式：扫目录再排序。与收藏夹页
-  /// `_resolveAudioFiles` 同口径（cue 的 audioFileIndex 依赖这个顺序）。
-  static Future<List<String>> _resolveAudioFiles({
-    required List<String>? audioPaths,
-    required String? audioRoot,
-  }) async {
-    if (audioPaths != null && audioPaths.isNotEmpty) {
-      final List<String> files = <String>[];
-      for (final String path in audioPaths) {
-        if (await File(path).exists()) files.add(path);
-      }
-      return files;
-    }
-    if (audioRoot == null) return const <String>[];
-    final Directory dir = Directory(audioRoot);
-    if (!await dir.exists()) return const <String>[];
-    final List<FileSystemEntity> entries = await dir.list().toList();
-    return selectAudiobookFilesInRoot(
-      entries.whereType<File>().map((File f) => f.path),
+    if (record == null) return null;
+    final AudiobookPlaybackMaterial? material = await repo.playbackMaterial(
+      record,
+    );
+    if (material == null) return null;
+    return _AudiobookSource(
+      cues: material.cues,
+      audioFiles: <String>[for (final File f in material.audioFiles) f.path],
     );
   }
 }

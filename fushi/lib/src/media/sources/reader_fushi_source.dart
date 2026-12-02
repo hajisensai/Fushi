@@ -1081,8 +1081,19 @@ class ReaderFushiSource extends ReaderMediaSource {
     try {
       // 原件位置在 audiobooks / srt_books 行上，deleteEpubBook 的事务会把它们
       // 级联删掉，必须先快照。
+      // 这本书名下的全部有声书（EPUB / 漫画有声书、正文指向它的独立字幕书），按单一身份取。
+      final List<AudiobookSessionRecord> attached = await AudiobookRepository(
+        db,
+      ).recordsForBody(bookKey);
+      final List<SrtBook> srtBooks = <SrtBook>[
+        for (final AudiobookSessionRecord r in attached)
+          if (r.srtBook != null) r.srtBook!,
+      ];
       final Audiobook? audiobookBefore = deleteLocalFiles
-          ? await AudiobookRepository(db).findByBookKey(bookKey)
+          ? attached
+                .map((AudiobookSessionRecord r) => r.audiobook)
+                .nonNulls
+                .firstOrNull
           : null;
       LocalFileDeleteReport localFileReport = const LocalFileDeleteReport();
       // HBK-AUDIT-041: db.deleteEpubBook removes every associated DB row
@@ -1096,8 +1107,7 @@ class ReaderFushiSource extends ReaderMediaSource {
       // The book's on-disk extract dir and the srt uid must be resolved BEFORE
       // the transaction, because deleteEpubBook deletes the rows they live on.
       final EpubBookRow? bookRow = await db.getEpubBook(bookKey);
-      final SrtBookRepository srtRepo = SrtBookRepository(db);
-      final SrtBook? srt = await srtRepo.findByBookKey(bookKey);
+      final SrtBook? srt = srtBooks.firstOrNull;
 
       // BUG-439：bookKey 指向的行不存在（孤儿壳行 bookKey==''、key 不匹配、或重复
       // 删除）时，以前 deleteEpubBook 删 0 行后仍无条件 return true 谎报成功，调用方
@@ -1145,7 +1155,10 @@ class ReaderFushiSource extends ReaderMediaSource {
         await deleteBookStatistics(
           db: db,
           title: bookRow?.title ?? srt!.title,
-          mediaKeys: <String>[bookKey, if (srt != null) srt.uid],
+          mediaKeys: <String>[
+            bookKey,
+            for (final SrtBook book in srtBooks) book.uid,
+          ],
         );
       }
 
@@ -1201,8 +1214,8 @@ class ReaderFushiSource extends ReaderMediaSource {
         // On-disk cleanups (not covered by the DB transaction). The audiobook
         // persist dir is keyed by the book's own key now (no legacy uid).
         await AudiobookStorage.deletePersistDir(bookKey);
-        if (srt != null) {
-          await AudiobookStorage.deletePersistDir(srt.uid);
+        for (final SrtBook book in srtBooks) {
+          await AudiobookStorage.deletePersistDir(book.uid);
         }
         // Locate the extracted dir by the stored extract_dir column (the on-disk
         // folder name may still be the legacy int id; the column is the truth).
@@ -1220,9 +1233,9 @@ class ReaderFushiSource extends ReaderMediaSource {
               await deleteAudiobookLocalFiles(audiobookBefore.audioPaths),
             );
           }
-          if (srt != null) {
+          for (final SrtBook book in srtBooks) {
             localFileReport = localFileReport.merge(
-              await deleteAudiobookLocalFiles(srt.audioPaths),
+              await deleteAudiobookLocalFiles(book.audioPaths),
             );
           }
           for (final LocalFileDeleteFailure failure
@@ -1457,12 +1470,17 @@ class ReaderFushiSource extends ReaderMediaSource {
     required String bookKey,
   }) async {
     if (bookKey.isEmpty) return false;
-    final Audiobook? ab = await AudiobookRepository(db).findByBookKey(bookKey);
-    if (ab != null && await resolveAudiobookHasLocalFiles(ab.audioPaths)) {
-      return true;
+    for (final AudiobookSessionRecord r in await AudiobookRepository(
+      db,
+    ).recordsForBody(bookKey)) {
+      for (final List<String>? paths in <List<String>?>[
+        r.audiobook?.audioPaths,
+        r.srtBook?.audioPaths,
+      ]) {
+        if (await resolveAudiobookHasLocalFiles(paths)) return true;
+      }
     }
-    final SrtBook? srt = await SrtBookRepository(db).findByBookKey(bookKey);
-    return srt != null && await resolveAudiobookHasLocalFiles(srt.audioPaths);
+    return false;
   }
 
   // ── Settings (same keys as ReaderTtuSource for seamless migration) ──

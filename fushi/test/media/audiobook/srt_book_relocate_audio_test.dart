@@ -233,7 +233,7 @@ void main() {
     );
   }
 
-  test('没有对齐字幕的 audiobooks 脏行：重新定位后被删，启动器读到新文件', () async {
+  test('没有对齐字幕的 audiobooks 脏行：重新定位两份登记一起改，行与 cue 都留着', () async {
     const String dirtyKey = 'dirty';
     final Directory dirtyPersist = await AudiobookStorage.ensurePersistDir(
       dirtyKey,
@@ -241,6 +241,20 @@ void main() {
     final File stale = File(p.join(dirtyPersist.path, 'stale.mp3'))
       ..writeAsStringSync('S');
     await seedDirtyRow(dirtyKey, stale.path);
+    await AudiobookRepository(db).saveCues(
+      bookKey: dirtyKey,
+      cues: <AudioCue>[
+        AudioCue()
+          ..bookKey = dirtyKey
+          ..chapterHref = 'ch1.xhtml'
+          ..sentenceIndex = 0
+          ..textFragmentId = '#s0'
+          ..text = 'Hello'
+          ..startMs = 0
+          ..endMs = 1000
+          ..audioFileIndex = 0,
+      ],
+    );
     final Directory freshDir = Directory(p.join(docsDir.path, 'fresh'))
       ..createSync(recursive: true);
     final File fresh = File(p.join(freshDir.path, 'fresh.mp3'))
@@ -250,23 +264,27 @@ void main() {
       db,
     ).relocateAudioPaths('srtbook_epub_$dirtyKey', <String>[fresh.path]);
     expect(result, isA<SrtBookRelocated>());
+    final Audiobook? ab = await AudiobookRepository(db).findByBookKey(dirtyKey);
+    expect(ab!.audioPaths, <String>[
+      fresh.path,
+    ], reason: '会话按身份读 audiobooks 行：只改配对行等于没改');
     expect(
-      await AudiobookRepository(db).findByBookKey(dirtyKey),
-      isNull,
-      reason: '脏行不救活也不删时，启动器永远优先读它，重新定位不生效',
+      await AudiobookRepository(db).cuesForBook(dirtyKey),
+      hasLength(1),
+      reason: 'v182 删脏行会连带删掉正文 bookKey 命名空间里的 cue',
     );
-    expect(dirtyPersist.existsSync(), isFalse, reason: '脏行的持久目录随行删除');
+    expect(dirtyPersist.existsSync(), isTrue);
 
     final AudiobookSessionStartRequest? request =
         await AudiobookSessionLauncher(db).resolve(dirtyKey);
     expect(request, isNotNull);
-    expect(request!.isSrtBookSource, isTrue);
+    expect(request!.isSrtBookSource, isFalse);
     expect(request.audioFiles.map((File f) => f.path).toList(), <String>[
       fresh.path,
     ]);
   });
 
-  test('新选的文件就在脏行持久目录里：删行但保留目录，不删刚选的文件', () async {
+  test('新选的文件就在脏行持久目录里：照常改两份登记，不删任何文件', () async {
     const String dirtyKey = 'dirty-inside';
     final Directory dirtyPersist = await AudiobookStorage.ensurePersistDir(
       dirtyKey,
@@ -282,13 +300,15 @@ void main() {
       db,
     ).relocateAudioPaths('srtbook_epub_$dirtyKey', <String>[picked.path]);
     expect(result, isA<SrtBookRelocated>());
-    expect(await AudiobookRepository(db).findByBookKey(dirtyKey), isNull);
-    expect(picked.existsSync(), isTrue, reason: '整目录删除会删掉用户刚选的文件');
+    final Audiobook? ab = await AudiobookRepository(db).findByBookKey(dirtyKey);
+    expect(ab!.audioPaths, <String>[picked.path]);
+    expect(picked.existsSync(), isTrue);
+    expect(stale.existsSync(), isTrue);
 
     final AudiobookSessionStartRequest? request =
         await AudiobookSessionLauncher(db).resolve(dirtyKey);
     expect(request, isNotNull);
-    expect(request!.isSrtBookSource, isTrue);
+    expect(request!.isSrtBookSource, isFalse);
     expect(request.audioFiles.map((File f) => f.path).toList(), <String>[
       picked.path,
     ]);

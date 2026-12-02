@@ -48,7 +48,9 @@ void main() {
       srtPath: '/persist/book.srt',
       audioPaths: <String>[a],
     );
-    final int importedAt = (await srtRepo.findByBookKey('Book'))!.importedAt;
+    final int importedAt = (await AudiobookRepository(
+      db,
+    ).resolveReaderBook('Book'))!.srtBook!.importedAt;
     await abRepo.updatePositionMs(bookKey: 'Book', positionMs: 900);
 
     final List<String> out = await replaceAudiobookAudio(

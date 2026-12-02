@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:drift/drift.dart';
 import 'package:fushi_core/fushi_core.dart';
@@ -6,6 +7,7 @@ import 'audiobook_health.dart';
 import 'audiobook_identity.dart';
 import 'audiobook_model.dart';
 import 'audiobook_local_files.dart';
+import 'audiobook_playback_files.dart';
 import 'audiobook_position_rebase.dart';
 import 'audiobook_storage.dart';
 import 'srt_book_repository.dart';
@@ -42,6 +44,73 @@ class AudiobookRepository {
   /// 正文书 [bookKey]（阅读器 / 书架拿到的那个）对应的有声书身份；没有有声书时 null。
   Future<String?> audiobookIdForReaderBook(String bookKey) =>
       audiobookIdForReaderBookKey(_db, bookKey);
+
+  /// 正文书 [bookKey] 的有声书（[audiobookIdForReaderBook] 换算后 [resolveSession]）；没有
+  /// 时 null。阅读器、书架、库操作「这本书有没有有声书 / 字幕书、是哪种」一律经它。
+  Future<AudiobookSessionRecord?> resolveReaderBook(String bookKey) async {
+    final String? id = await audiobookIdForReaderBook(bookKey);
+    return id == null ? null : resolveSession(id);
+  }
+
+  /// 正文书 [bookKey] 名下的**全部**有声书（EPUB / 漫画有声书在前，其次正文指向它的独立
+  /// 字幕书）。删书、清理持久目录、找原件这类「整本书连同挂在它上面的一切」的场景用它。
+  Future<List<AudiobookSessionRecord>> recordsForBody(String bookKey) async {
+    final List<AudiobookIdentityRows> all =
+        await loadAudiobookIdentityRowsForBody(_db, bookKey);
+    return <AudiobookSessionRecord>[
+      for (final AudiobookIdentityRows rows in all)
+        if (rows.audiobook != null || rows.srtBook != null)
+          AudiobookSessionRecord(
+            identity: rows.identity,
+            audiobook: rows.audiobook == null
+                ? null
+                : _rowToAudiobook(rows.audiobook!),
+            srtBook: rows.srtBook == null
+                ? null
+                : SrtBookRepository.rowToModel(rows.srtBook!),
+          ),
+    ];
+  }
+
+  /// 字幕书卡 / 导出拿到的 `srt_books.uid` 所属的有声书；查无时 null。
+  Future<AudiobookSessionRecord?> resolveSrtBook(String uid) async {
+    final AudiobookIdentityRows? rows = await loadAudiobookIdentityRowsBySrtUid(
+      _db,
+      uid,
+    );
+    return rows == null ? null : resolveSession(rows.identity.audiobookId);
+  }
+
+  /// 互联 / 云同步 wire 身份（[AudiobookIdentity.progressKey]）所属的有声书；查无时 null。
+  Future<AudiobookSessionRecord?> resolveWireIdentity(String identity) async {
+    final AudiobookIdentityRows? rows =
+        await loadAudiobookIdentityRowsByWireIdentity(_db, identity);
+    return rows == null ? null : resolveSession(rows.identity.audiobookId);
+  }
+
+  /// [record] 当前可播放的 cue（命名空间 [AudiobookSessionRecord.stateKey]）与音频文件；
+  /// 任一为空时 null。收藏夹 / 合集的句子回放、批量制卡与会话启动器同一条口径：独立字幕书
+  /// 取它扁平章节下的 cue，正文书绑定取正文 bookKey 下的全部 cue。
+  Future<AudiobookPlaybackMaterial?> playbackMaterial(
+    AudiobookSessionRecord record,
+  ) async {
+    final Audiobook? playback = record.playbackAudiobook;
+    if (playback == null) return null;
+    final List<AudioCue> cues = switch (record.identity.binding) {
+      StandaloneSrtTextBinding() => await SrtBookRepository(
+        _db,
+      ).cuesFor(record.stateKey),
+      EpubTextBinding() ||
+      MangaTextBinding() => await cuesForBook(record.stateKey),
+    };
+    if (cues.isEmpty) return null;
+    final List<File> files = await resolveAudiobookPlaybackFiles(
+      audioPaths: playback.audioPaths,
+      audioRoot: playback.audioRoot,
+    );
+    if (files.isEmpty) return null;
+    return AudiobookPlaybackMaterial(cues: cues, audioFiles: files);
+  }
 
   Future<Map<String, Audiobook>> buildBookKeyMap() async {
     final rows = await _db.getAllAudiobooks();
@@ -172,6 +241,16 @@ class AudiobookRepository {
       bookKey,
       AudiobooksCompanion(
         audioPathsJson: Value(jsonEncode(audioPaths)),
+        audioRoot: const Value<String?>(null),
+      ),
+    );
+    // 同一身份的配对行登记的是同一批音频（互联导出两行都读）：一起换成这一组，与
+    // [SrtBookRepository] 在配对行上写音频时同步本行是同一条规则。
+    await (_db.update(
+      _db.srtBooks,
+    )..where((t) => t.audiobookId.equals(audiobookIdForBook(bookKey)))).write(
+      SrtBooksCompanion(
+        audioPathsJson: Value<String?>(jsonEncode(audioPaths)),
         audioRoot: const Value<String?>(null),
       ),
     );

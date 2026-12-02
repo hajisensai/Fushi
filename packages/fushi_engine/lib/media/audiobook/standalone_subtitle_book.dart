@@ -253,11 +253,12 @@ Future<void> rollbackStandaloneSubtitleBook({
 
 /// 字幕书的正文 EPUB 是否由 cue 生成（独立字幕书的正文）。
 ///
-/// EPUB 有声书的配对行（uid 是 [epubBackedSrtBookUid] 形态）也有 bookKey，但那本书
-/// 的正文是用户自己的 EPUB：用 cue 重新生成会直接毁掉用户的书。所以「能不能按
-/// cue 重建 / 在另一台设备上按 cue 再生成正文」只认这里的判据。
+/// EPUB 有声书的配对行也有 bookKey，但那本书的正文是用户自己的 EPUB：用 cue 重新生成
+/// 会直接毁掉用户的书。配对行的判据与有声书身份派生同一条（[isPairedSrtBookRow]：uid 带
+/// `srtbook_epub_` 前缀即是，含 v182 `bookKeyOverride` 下载沿用对端 uid 的那种），所以
+/// 「能不能按 cue 重建 / 在另一台设备上按 cue 再生成正文」只认这里。
 bool srtBookHasGeneratedBody({required String uid, required String bookKey}) =>
-    bookKey.isNotEmpty && uid != epubBackedSrtBookUid(bookKey);
+    bookKey.isNotEmpty && !isPairedSrtBookRow(uid: uid, bookKey: bookKey);
 
 /// 用 [cues] 生成独立字幕书的正文 EPUB 并入库，返回正文的 bookKey。
 ///

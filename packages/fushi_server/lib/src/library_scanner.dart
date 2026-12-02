@@ -1165,10 +1165,12 @@ class LibraryScanner {
     final String bookKey = body.bookKey;
     final AudiobookRepository audiobookRepo = AudiobookRepository(db);
     final SrtBookRepository srtRepo = SrtBookRepository(db);
-    final Audiobook? audiobook = await audiobookRepo.findByBookKey(bookKey);
-    final SrtBook? srt = audiobook == null
-        ? await srtRepo.findByBookKey(bookKey)
-        : null;
+    // 正文书名下的有声书按单一身份取（v183 I1）：EPUB 有声书走 audiobooks 行，独立
+    // 字幕书走它的 srt 行。
+    final AudiobookSessionRecord? record = await audiobookRepo
+        .resolveReaderBook(bookKey);
+    final Audiobook? audiobook = record?.audiobook;
+    final SrtBook? srt = audiobook == null ? record?.srtBook : null;
     if (audiobook == null && srt == null) {
       // 正文还在、有声书部分已被用户在客户端拆掉：不替用户再挂回去。
       index.putSignature(rel, state.signature);
@@ -1331,10 +1333,11 @@ class LibraryScanner {
     final Map<String, List<String>> persistKeys = <String, List<String>>{};
     for (final BookSourceRow row in await loadBookSourceRows(db)) {
       if (row.sourceId != source.id) continue;
-      final SrtBookRow? srt = await db.getSrtBookByBookKey(row.bookKey);
       persistKeys[row.bookKey] = <String>[
         row.bookKey,
-        if (srt != null && srt.uid.isNotEmpty) srt.uid,
+        for (final AudiobookIdentityRows r
+            in await loadAudiobookIdentityRowsForBody(db, row.bookKey))
+          if (r.srtBook != null && r.srtBook!.uid.isNotEmpty) r.srtBook!.uid,
       ];
     }
     final LibraryPruneReport report = await pruneMissingBookRows(

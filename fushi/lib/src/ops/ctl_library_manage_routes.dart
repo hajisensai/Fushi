@@ -651,7 +651,9 @@ class _LibraryManageHandlers {
       case LibraryCtlStore.book:
         final EpubBookRow? row = await _db.getEpubBook(key.id);
         if (row == null) throw CtlFailure.notFound('书架里没有 ${key.wire}');
-        final SrtBook? srt = await SrtBookRepository(_db).findByBookKey(key.id);
+        final SrtBook? srt = (await AudiobookRepository(
+          _db,
+        ).resolveReaderBook(key.id))?.srtBook;
         await resetBookReadingState(
           db: _db,
           bookKey: key.id,

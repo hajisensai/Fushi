@@ -256,13 +256,13 @@ final class LocalAudiobookLibraryHost extends _LibraryHostModule
           await _deleteAudioRootIfPersisted(audioRoot);
         case StandaloneSrtTextBinding():
           // 独立字幕书：按 uid 删 SrtBooks 行（级联 uid 命名空间的 audioCues）+ 其持久
-          // 音频目录。srtbook 墓碑只对 bookKey 为空的行写（有生成正文的由正文书的 book
+          // 音频目录。srtbook 墓碑只对 [ownsSrtbookTombstone] 的行写（有生成正文的由正文书的 book
           // 墓碑覆盖），与 SrtBookRepository.delete / _collectPresentDeletionKeys 同一
           // 判据。
           final SrtBookRow srt = rows.srtBook!;
           final String? audioRoot = srt.audioRoot;
           if (await _db.deleteSrtBookByUid(srt.uid) > 0 &&
-              srt.bookKey.isEmpty) {
+              ownsSrtbookTombstone(srt)) {
             await _writeHostSyncTombstone(SyncTombstoneKind.srtbook, srt.uid);
           }
           await _deleteAudioRootIfPersisted(audioRoot);

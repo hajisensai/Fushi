@@ -651,10 +651,10 @@ class LibraryCtlImporter {
         );
       }
       // 独立字幕书的正文 EPUB 生成失败时导入器回的是 SrtBook.uid（bookKey 为空）。
-      final SrtBookRepository srtRepo = SrtBookRepository(_db);
+      final AudiobookRepository audiobooks = AudiobookRepository(_db);
       final SrtBook? srt =
-          await srtRepo.findByBookKey(bookKey) ??
-          await srtRepo.findByUid(bookKey);
+          (await audiobooks.resolveReaderBook(bookKey))?.srtBook ??
+          (await audiobooks.resolveSrtBook(bookKey))?.srtBook;
       return LibraryCtlImportResult(
         path: label,
         status: LibraryCtlImportStatus.imported,

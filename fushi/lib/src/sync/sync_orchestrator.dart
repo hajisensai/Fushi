@@ -95,7 +95,8 @@ import 'package:fushi_audio/fushi_audio.dart'
     show
         FavoriteSentence,
         FavoriteSentenceRepository,
-        loadAudiobookIdentityRowsByWireIdentity;
+        loadAudiobookIdentityRowsByWireIdentity,
+        ownsSrtbookTombstone;
 import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
 import 'package:fushi/src/storage/app_storage_areas.dart';

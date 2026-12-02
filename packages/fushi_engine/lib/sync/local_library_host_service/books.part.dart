@@ -433,9 +433,11 @@ final class LocalBookLibraryHost extends _LibraryHostModule
       // 配对字幕书的 uid 住在即将被级联删掉的 srt_books 行上：删行前先取，DB 行外
       // 的清理（[_cleanupBookOnDisk]）放到删行**成功之后**——先删有声书持久目录 /
       // override 封面、再删行失败，书留着而它的有声书副本已经没了。
-      final String? pairedSrtUid = (await _db.getSrtBookByBookKey(
+      // 按单一身份取这本书名下的字幕书行（v183 I1），与 app 侧删书同一入口。
+      final String? pairedSrtUid = (await loadAudiobookIdentityRowsForBody(
+        _db,
         row.bookKey,
-      ))?.uid;
+      )).map((AudiobookIdentityRows r) => r.srtBook?.uid).nonNulls.firstOrNull;
 
       // DB 事务：删除 EpubBooks 行及其所有关联行（readerPositions / bookmarks /
       // srtBooks / audioCues / audiobooks）。见 HBK-AUDIT-041。

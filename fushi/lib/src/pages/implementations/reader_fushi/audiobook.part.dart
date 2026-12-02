@@ -152,38 +152,32 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
 
       final String bookKey = widget.bookKey;
 
-      // 两张内容表都查一次：媒体类型判定只需要知道「有没有」，但语言级绑定要读
-      // 它们的 language 列。`audiobooks` 表自身**没有** language 列——有声书的
-      // 语言跟着它配对的 srt_books / epub_books 行走，所以这里不按 mediaType
-      // 分支去取，两张都取、SRT 优先（有声书多数配 SRT）。
-      final srtRow = await db.getSrtBookByBookKey(bookKey);
+      // 有声书按单一身份取（v183 I1）：种类看正文绑定，不看「哪张表有行」；语言级绑定
+      // 读同一身份字幕书行的 language（`audiobooks` 表自身没有 language 列），没有时取
+      // 正文书的。
+      final AudiobookSessionRecord? record = await AudiobookRepository(
+        db,
+      ).resolveReaderBook(bookKey);
       final epubRow = await db.getEpubBook(bookKey);
 
-      ProfileMediaKind mediaType;
-      if (mediaTypeOverride != null) {
-        mediaType = mediaTypeOverride;
-      } else {
-        // 有声书种类按单一身份的正文绑定判（v183 I1），不按「哪张表有行」。
-        final AudiobookRepository audiobooks = AudiobookRepository(db);
-        final String? audiobookId = await audiobooks.audiobookIdForReaderBook(
-          bookKey,
-        );
-        final AudiobookSessionRecord? record = audiobookId == null
-            ? null
-            : await audiobooks.resolveSession(audiobookId);
-        mediaType = switch (record?.identity.binding) {
-          null => ProfileMediaKind.epub,
-          StandaloneSrtTextBinding() => ProfileMediaKind.srtbook,
-          EpubTextBinding() || MangaTextBinding() => ProfileMediaKind.audiobook,
-        };
-      }
+      // 只剩配对行的 EPUB 有声书 v182 按 srtbook 种类套作品配置（配对行在 uid 命名空间
+      // 驱动会话）；v183 起它与有 audiobooks 行的同一本书同绑定、同命名空间，统一按
+      // audiobook 种类（PR #4798 说明）。
+      final ProfileMediaKind mediaType =
+          mediaTypeOverride ??
+          switch (record?.identity.binding) {
+            null => ProfileMediaKind.epub,
+            StandaloneSrtTextBinding() => ProfileMediaKind.srtbook,
+            EpubTextBinding() ||
+            MangaTextBinding() => ProfileMediaKind.audiobook,
+          };
 
       // 反馈 kEFPY4cuKZ：作品级配置只在这本书的会话里生效（会话覆盖层），不切 App 的
       // 激活配置；页面 dispose 时离开会话。
       await profileVm.enterWorkSession(
         owner: this,
         bookUid: bookKey,
-        languageTag: srtRow?.language ?? epubRow?.language,
+        languageTag: record?.srtBook?.language ?? epubRow?.language,
         mediaType: mediaType,
       );
     } catch (e, st) {
