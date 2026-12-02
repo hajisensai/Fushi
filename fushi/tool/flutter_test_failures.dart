@@ -12,6 +12,7 @@ import 'test_flow/heavy_exit_codes.dart';
 import 'test_flow/heavy_history.dart';
 import 'test_flow/heavy_job.dart';
 import 'test_flow/host_native_libs.dart';
+import 'test_flow/step_processes.dart';
 import 'test_flow/suite_load_stall.dart';
 import 'test_flow/suite_timings.dart';
 import 'test_flow/test_entry.dart';
@@ -229,60 +230,67 @@ Future<_TestRun> _runFlutterTest(
     stderr.writeln(e.message);
     exit(kHeavyUsageExit);
   }
-  final Process process = await Process.start(
-    command.first,
-    command.skip(1).toList(),
-    runInShell: Platform.isWindows,
-  );
-  final SuiteLoadGuard guard = SuiteLoadGuard(
-    onStall: (List<String> suites) => killProcessTree(process.pid),
-    cpuTime: _job?.cpuTime,
-    enabled: loadsSuitesOneByOne(flutterArgs),
-  );
-  final List<String> jsonLines = <String>[];
-  final Completer<void> stdoutDone = Completer<void>();
-  final Completer<void> stderrDone = Completer<void>();
-  const Utf8Decoder decoder = Utf8Decoder(allowMalformed: true);
+  // Tied to all it starts (test_flow/step_processes.dart): a flutter_tester
+  // the flutter tool outlived ends with it.
+  return inStepProcesses((StepProcesses steps) async {
+    final Process process = await steps.start(
+      command.first,
+      command.skip(1).toList(),
+      shellOnWindows: true,
+    );
+    final SuiteLoadGuard guard = SuiteLoadGuard(
+      onStall: (List<String> suites) => unawaited(steps.end(process)),
+      cpuTime: steps.cpuTime ?? _job?.cpuTime,
+      enabled: loadsSuitesOneByOne(flutterArgs),
+    );
+    final List<String> jsonLines = <String>[];
+    final Completer<void> stdoutDone = Completer<void>();
+    final Completer<void> stderrDone = Completer<void>();
+    const Utf8Decoder decoder = Utf8Decoder(allowMalformed: true);
 
-  process.stdout
-      .transform(decoder)
-      .transform(const LineSplitter())
-      .listen(
-        (String line) {
-          jsonLines.add(line);
-          guard.watch.addLine(line);
-          logSink.writeln(line);
-          if (verbose) {
-            stdout.writeln(line);
-          }
-        },
-        onDone: stdoutDone.complete,
-        onError: stdoutDone.completeError,
-      );
+    process.stdout
+        .transform(decoder)
+        .transform(const LineSplitter())
+        .listen(
+          (String line) {
+            jsonLines.add(line);
+            guard.watch.addLine(line);
+            logSink.writeln(line);
+            if (verbose) {
+              stdout.writeln(line);
+            }
+          },
+          onDone: stdoutDone.complete,
+          onError: stdoutDone.completeError,
+        );
 
-  // Always mirror the child's stderr. Native-assets / compile failures report
-  // exclusively there, and swallowing it is what makes a dead run look silent
-  // and therefore green.
-  process.stderr
-      .transform(decoder)
-      .listen(
-        (String chunk) {
-          stderrSink.write(chunk);
-          stderr.write(chunk);
-        },
-        onDone: stderrDone.complete,
-        onError: stderrDone.completeError,
-      );
+    // Always mirror the child's stderr. Native-assets / compile failures report
+    // exclusively there, and swallowing it is what makes a dead run look silent
+    // and therefore green.
+    process.stderr
+        .transform(decoder)
+        .listen(
+          (String chunk) {
+            stderrSink.write(chunk);
+            stderr.write(chunk);
+          },
+          onDone: stderrDone.complete,
+          onError: stderrDone.completeError,
+        );
 
-  final int exitCode = await process.exitCode;
-  await Future.wait(<Future<void>>[stdoutDone.future, stderrDone.future]);
-  guard.stop();
-  return (
-    exitCode: exitCode,
-    lines: jsonLines,
-    watch: guard.watch,
-    stalled: guard.stalledSuites,
-  );
+    final int exitCode = await process.exitCode;
+    // What it left behind first: a leftover holding the pipes would keep
+    // them open.
+    await steps.end(process);
+    await Future.wait(<Future<void>>[stdoutDone.future, stderrDone.future]);
+    guard.stop();
+    return (
+      exitCode: exitCode,
+      lines: jsonLines,
+      watch: guard.watch,
+      stalled: guard.stalledSuites,
+    );
+  });
 }
 
 /// One batch ([files]; none: the package's whole test/) to a summary: a run

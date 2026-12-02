@@ -661,6 +661,22 @@ void main() {
       expect(schedRemoteReserveMb(16384), 2048);
       expect(schedRemoteReserveMb(4096), 1024);
       expect(schedRemoteReserveMb(null), 1024);
+      // The limit: the share, held to the RAM less what is kept free (the
+      // most the worker could ever admit), and the ceiling held to it.
+      expect(schedRemoteLimitMb(16384), defaultHeavyBudgetMb(16384));
+      expect(schedRemoteLimitMb(16384, share: (num: 1, den: 1)), 14336);
+      expect(schedRemoteLimitMb(16384, share: (num: 15, den: 16)), 14336);
+      expect(schedRemoteLimitMb(4096, share: (num: 1, den: 1)), 3072);
+      expect(schedRemoteCapMb(16384, 16384, share: (num: 1, den: 1)), 14336);
+      expect(
+        schedRemoteCapMb(
+          12288,
+          16384,
+          share: (num: 1, den: 1),
+          pastCapMb: 12288,
+        ),
+        14336,
+      );
     });
 
     test('a job past a node\'s limit cannot run there, whatever its kind: '
@@ -2100,6 +2116,63 @@ void main() {
         ]).open,
         isTrue,
       );
+    });
+
+    test('a node whose worker found the machine short of memory is only '
+        'unavailable for the job, never a "cannot", whatever the need: the '
+        'unit is stalled (bounded by kSchedStalledFor), not never placeable; '
+        'only a need past the node\'s limit is (review of #4821: a passing '
+        'shortage was taken for "cannot" and ended suites NOT RUN)', () {
+      final SchedUnit macOnly = _u(
+        1,
+        1000,
+        platforms: <DistPlatform>{DistPlatform.macos},
+      );
+      final int limit = schedRemoteLimitMb(16384, share: (num: 4, den: 5));
+      final SchedJob job = _job(
+        'J',
+        pending: <SchedUnit>[macOnly],
+        remoteAllowed: true,
+        memMb: 7680,
+      );
+      SchedNode mac({String? short, int? measured}) => _remote(
+        'mac',
+        platform: DistPlatform.macos,
+        memBudgetMb: limit,
+        memShortWhy: short,
+        measuredMb: measured == null
+            ? const <String, int>{}
+            : <String, int>{job.memKey: measured},
+      );
+      const String short =
+          '7680 MB needed, 8608 MB available, 0 MB held, 2048 MB kept free';
+      final List<SchedNode> resting = <SchedNode>[_local(), mac(short: short)];
+      expect(schedPlace(_world(resting, <SchedJob>[job])), isEmpty);
+      final SchedOutlet o = schedUnitOutlet(job, macOnly, resting);
+      expect(o.never, isNull, reason: 'it may run once the machine has it');
+      expect(o.stalled, contains('mac: short of memory: $short'));
+      expect(
+        schedWaits(
+          _world(resting, <SchedJob>[job]),
+          'J',
+        ).singleWhere((SchedNodeWait w) => w.node == 'mac').kind,
+        SchedWaitKind.unavailable,
+      );
+      expect(schedRemoteCandidates(job, resting), <String>{'mac'});
+      // The rest over, the same node takes it.
+      expect(
+        schedPlace(
+          _world(<SchedNode>[_local(), mac()], <SchedJob>[job]),
+        ).single.node,
+        'mac',
+      );
+      // Measured past the limit: the one structural "cannot", at once.
+      final SchedOutlet never = schedUnitOutlet(job, macOnly, <SchedNode>[
+        _local(),
+        mac(measured: limit + 256),
+      ]);
+      expect(never.never, contains('mac: its limit $limit MB'));
+      expect(never.noNode, isFalse);
     });
 
     test('never once the only possible node failed it (the 2026-11-30 '

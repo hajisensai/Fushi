@@ -1022,26 +1022,29 @@ jobs:
   });
 
   // 每个带租约的步骤自己一个 job、自己的内存上限。
-  test('pre_push_check 只有一处起进程，带租约的步骤都把自己的 job 交给它', () {
+  test('pre_push_check 只有一处起进程，带租约的步骤都把自己的进程组交给它', () {
+    // 直接 Process.start 在 tool/ 里整体禁止（step_processes_guard_test.dart）；
+    // 这里管 pre_push_check 自己：起进程只走 _spawn 里那一处 steps.start。
     expect(
-      'Process.start('.allMatches(prePush).length,
+      RegExp(r'\b(?:Process|steps?)\.start\b').allMatches(prePush).length,
       1,
       reason:
-          '起进程只走 _spawn：别处直接 Process.start 的子进程不进步骤的 job，'
+          '起进程只走 _spawn：别处起的子进程不进步骤的 StepProcesses，'
           '既不受该步骤的内存上限约束，步骤结束时也不会被收掉',
     );
     final List<String> leased = prePush.split('gate.run(').skip(1).toList();
     expect(leased.length, greaterThanOrEqualTo(5));
     for (final String call in leased) {
-      // 步骤体的形参就是它的 job；形参之后要真的把它交出去（step: step / 传给
-      // _spawn），否则子进程还是只在工具的 job 里。
+      // 步骤体的形参就是它的 StepProcesses；形参之后要真的把它交出去
+      // （steps: steps / 传给 _spawn），否则子进程不归这个步骤。
       final String head = call.substring(0, call.length.clamp(0, 900));
-      final int param = head.indexOf('HeavyStepJob? step');
-      expect(param, isNonNegative, reason: '有带租约的步骤没接自己的 job：$head');
+      const String p = 'StepProcesses steps';
+      final int param = head.indexOf(p);
+      expect(param, isNonNegative, reason: '有带租约的步骤没接自己的进程组：$head');
       expect(
-        RegExp(r'\bstep\b').hasMatch(head.substring(param + 18)),
+        RegExp(r'\bsteps\b').hasMatch(head.substring(param + p.length)),
         isTrue,
-        reason: '步骤拿到了 job 却没交给子进程：$head',
+        reason: '步骤拿到了进程组却没交给子进程：$head',
       );
     }
     // 整棵树的上限装得下每一种步骤自己的上限（不再让 analyze 跑在测试的上限下）。

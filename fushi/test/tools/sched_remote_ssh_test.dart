@@ -19,6 +19,7 @@ import '../../tool/sched/sched_remote_ssh.dart';
 import '../../tool/sched/sched_work.dart';
 import '../../tool/test_flow/dist_plan.dart';
 import '../../tool/sched/sched_worker_config.dart';
+import '../../tool/sched/sched_worker_scripts.dart';
 
 const String _a = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
 const String _b = 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb';
@@ -43,6 +44,18 @@ final RegExp _tenure = RegExp(r'^\d{8}-\d{6}-[0-9a-f]{4}$');
 final String _slotScript = File(
   'tool/dist_test/worker_slot.sh',
 ).readAsStringSync().replaceAll('\r\n', '\n');
+
+/// develop's worker files as the daemon would hold them.
+final SchedWorkerFiles _files = SchedWorkerFiles(
+  version: 'f' * 40,
+  files: <String, List<int>>{
+    'worker_run.sh': utf8.encode('echo run\n'),
+    'worker_prepare.sh': utf8.encode('echo prepare\n'),
+  },
+);
+
+({SchedWorkerFiles? files, String? why}) _haveFiles() =>
+    (files: _files, why: null);
 
 /// One process the code under test started.
 class _Call {
@@ -202,6 +215,7 @@ void main() {
   SshSchedRemote make(DistWorkerConfig config) => SshSchedRemote(
     config,
     slotScript: _slotScript,
+    workerFiles: _haveFiles,
     start: t.start,
     killTree: (Process p) async => p.kill(),
   );
@@ -211,6 +225,44 @@ void main() {
     t = _Transport(_happy);
     node = make(_shimConfig);
   });
+
+  // Review of #4821: ssh that does not start here (no perl for its process
+  // group) is this machine's failure; the node was never asked.
+  test(
+    'a probe whose ssh cannot start here says so, not unreachable',
+    () async {
+      const String noPerl =
+          'this machine has no perl (none on PATH /usr/bin), which every step '
+          'process needs for its process group; install perl';
+      final SshSchedRemote here = SshSchedRemote(
+        _shimConfig,
+        slotScript: _slotScript,
+        workerFiles: _haveFiles,
+        start:
+            (
+              String executable,
+              List<String> arguments, {
+              Map<String, String>? environment,
+              String? workingDirectory,
+            }) async =>
+                throw ProcessException(executable, arguments, noPerl, 2),
+        killTree: (Process p) async {},
+      );
+      final SchedProbe p = await here.probe();
+      expect(p.localWhy, contains(noPerl));
+      expect(
+        p.unhealthyWhy,
+        startsWith('not reached from here: cannot start '),
+      );
+      expect(p.unhealthyWhy, contains('has no perl'));
+      expect(p.unhealthyWhy, isNot(contains('unreachable')));
+      // A node that does not answer still is.
+      expect(
+        const SchedProbe(reachable: false, why: 'timeout').unhealthyWhy,
+        'unreachable: timeout',
+      );
+    },
+  );
 
   test(
     'the lock is taken once and kept across batches and snapshots',
@@ -845,10 +897,20 @@ void main() {
         'lock', () async {
       await node.ready(1, _snapA, log: log);
       final String tenure = node.tenureOf(1)!;
-      final _Call take = t.calls.first;
+      // develop's worker files go first, under their version; never a
+      // snapshot's own.
+      final String scripts = schedTrustedScriptsDir(_files.version);
+      final _Call install = t.calls.first;
+      expect(install.stdin, schedTrustedInstallScript(_files));
+      final _Call take = t.calls[1];
       expect(take.remote, contains('fushi-dist/work-2'));
       expect(take.remote, contains('bash -s -- take'));
-      expect(take.remote, endsWith('$tenure 0'));
+      expect(take.remote, contains('DIST_SCRIPTS=$scripts '));
+      // ... and once the lock is its own, the version is pinned in it.
+      expect(
+        take.remote,
+        endsWith('$tenure 0 && ${schedTrustedPinCommand(_files.version)}'),
+      );
       expect(take.stdin, _slotScript);
       expect(t.pushes.single.args, contains('me@mac:fushi-dist/work-2'));
       final _Call checkout = t.calls.firstWhere(
@@ -860,6 +922,8 @@ void main() {
         (_Call c) => !c.isGit && c.remote.contains('worker_prepare.sh'),
       );
       expect(prepare.remote, contains("HTTPS_PROXY='http://p:1'"));
+      expect(prepare.remote, contains('bash $scripts/worker_prepare.sh'));
+      expect(prepare.remote, contains('DIST_CHECKOUT="\$HOME"/'));
       expect(prepare.remote, contains('DIST_NATIVE_PEER="\$HOME"/'));
       expect(node.runsItests, isTrue);
 
@@ -871,7 +935,10 @@ void main() {
         onLine: (_) {},
         log: log,
       );
-      expect(t.calls.last.remote, contains('worker_run.sh itest'));
+      expect(
+        t.calls.last.remote,
+        contains('bash $scripts/worker_run.sh itest'),
+      );
       expect(t.calls.last.remote, contains(tenure));
 
       // The ceiling goes to the worker; what its work took comes back and
@@ -908,7 +975,7 @@ void main() {
         t.calls.last.remote,
         contains(
           'DIST_MEM_CAP_MB=13928 DIST_MEM_NEED_MB=9984 '
-          'DIST_MEM_FLOOR_MB=2048 bash',
+          'DIST_MEM_FLOOR_MB=2048 DIST_CHECKOUT=',
         ),
       );
       expect(capped.peakMb, 14100);
@@ -955,20 +1022,123 @@ void main() {
       expect(t.calls.last.remote, endsWith(tenure));
     });
 
+    test('a slot runs the worker files its take installed until it is '
+        'taken again', () async {
+      SchedWorkerFiles have = _files;
+      final SshSchedRemote pinned = SshSchedRemote(
+        mac,
+        slotScript: _slotScript,
+        workerFiles: () => (files: have, why: null),
+        start: t.start,
+        killTree: (Process p) async => p.kill(),
+      );
+      await pinned.ready(1, _snapA, log: log);
+      Future<String> analyze() async {
+        await pinned.run(
+          1,
+          const SchedAnalyzeWork(
+            options: <String>[],
+            paths: <String>['fushi/lib'],
+            tool: 'flutter',
+            dir: 'fushi',
+          ),
+          const <String>['fushi/lib'],
+          timeout: const Duration(minutes: 1),
+          onLine: (_) {},
+          log: log,
+        );
+        return t.calls.last.remote;
+      }
+
+      final String a = schedTrustedScriptsDir(_files.version);
+      expect(await analyze(), contains('bash $a/worker_analyze.sh'));
+      // The daemon reads a newer set: the tenure's steps keep theirs.
+      final SchedWorkerFiles newer = SchedWorkerFiles(
+        version: 'e' * 40,
+        files: _files.files,
+      );
+      have = newer;
+      // A probe meanwhile installs it on the machine (the next take's).
+      t.reply = (_Call c) => c.remote.contains('flutter --version')
+          ? _ok('flutter=3.50.0\nfree_disk_gb=300\n')
+          : trusted(c);
+      await pinned.probe();
+      t.reply = trusted;
+      expect(await analyze(), contains('bash $a/worker_analyze.sh'));
+      // The next ready takes again, with the new set, and pins that.
+      await pinned.ready(1, _snapA, log: log);
+      final String b = schedTrustedScriptsDir(newer.version);
+      final _Call take = t.calls.lastWhere(
+        (_Call c) => c.remote.contains('bash -s -- take'),
+      );
+      expect(take.remote, contains('DIST_SCRIPTS=$b '));
+      expect(await analyze(), contains('bash $b/worker_analyze.sh'));
+    });
+
     test('probe asks flutter and df under the configured PATH', () async {
       t.reply = (_Call c) =>
           _ok('flutter=3.50.0\nfree_disk_gb=300\nmem_total_mb=16384\n');
       final SchedProbe p = await node.probe();
-      expect(t.calls.single.remote, contains('mem_total_mb='));
+      // develop's worker files go first (once), then the probe proper.
+      expect(t.calls, hasLength(2));
+      expect(t.calls.first.stdin, schedTrustedInstallScript(_files));
+      expect(t.calls.last.remote, contains('mem_total_mb='));
       expect(p.memTotalMb, 16384);
       expect(
-        t.calls.single.remote,
+        t.calls.last.remote,
         startsWith('export PATH="\$HOME/flutter/bin'),
       );
-      expect(t.calls.single.remote, contains('flutter --version'));
+      expect(t.calls.last.remote, contains('flutter --version'));
       expect(p.flutterVersion, '3.50.0');
       expect(p.freeDiskGb, 300);
       expect(p.unhealthyWhy, isNull);
+    });
+
+    test('a trusted worker that lacks what its prepare needs, or a daemon '
+        'without develop\'s worker files, is no place to run', () async {
+      // Known at the first probe: the files are installed before it, and
+      // the probe asks the installed worker_prepare.sh.
+      t.reply = (_Call c) =>
+          _ok('flutter=3.50.0\nfree_disk_gb=300\nprepare_missing=python\n');
+      expect(
+        (await node.probe()).unhealthyWhy,
+        contains('missing python, which its worker_prepare.sh needs'),
+      );
+      expect(
+        t.calls.last.remote,
+        contains('d=${schedTrustedScriptsDir(_files.version)};'),
+      );
+      expect(
+        t.calls.last.remote,
+        contains('bash "\$d/worker_prepare.sh" --missing'),
+      );
+
+      final SshSchedRemote bare = SshSchedRemote(
+        mac,
+        slotScript: _slotScript,
+        workerFiles: () => (files: null, why: 'develop unreachable'),
+        start: t.start,
+        killTree: (Process p) async => p.kill(),
+      );
+      t.reply = (_Call c) => _ok('flutter=3.50.0\nfree_disk_gb=300\n');
+      expect(
+        (await bare.probe()).unhealthyWhy,
+        contains('develop unreachable'),
+      );
+      t.calls.clear();
+      t.reply = trusted;
+      await expectLater(
+        bare.ready(0, _snapA, log: log),
+        throwsA(
+          isA<SchedRemoteFailure>().having(
+            (SchedRemoteFailure f) => '$f',
+            'text',
+            contains('a snapshot\'s own are never run'),
+          ),
+        ),
+      );
+      // Nothing was taken, pushed or run.
+      expect(t.calls, isEmpty);
     });
 
     test(
@@ -977,11 +1147,11 @@ void main() {
         t.reply = (_Call c) =>
             _ok('flutter=3.50.0\nfree_disk_gb=300\nexes=ffmpeg\n');
         final SchedProbe p = await node.probe(executables: true);
-        expect(t.calls.single.remote, contains('; bash -s -- exes '));
+        expect(t.calls.last.remote, contains('; bash -s -- exes '));
         for (final String spec in schedExeProbeSpecs()) {
-          expect(t.calls.single.remote, contains(spec));
+          expect(t.calls.last.remote, contains(spec));
         }
-        expect(t.calls.single.stdin, _slotScript);
+        expect(t.calls.last.stdin, _slotScript);
         expect(p.executables, <String>{'ffmpeg'});
         expect(node.capabilities, <String>{kDistItestCapability});
       },
@@ -1015,6 +1185,7 @@ void main() {
     final List<SchedRemote> nodes = createSchedRemotes(
       config.absolute.path,
       slotScript: _slotScript,
+      workerFiles: _haveFiles,
     );
     expect(nodes.map((SchedRemote n) => '${n.name}:${n.slots}'), <String>[
       'mac:3',
@@ -1024,12 +1195,17 @@ void main() {
       () => createSchedRemotes(
         '${dir.absolute.path}/missing.json',
         slotScript: _slotScript,
+        workerFiles: _haveFiles,
       ),
       throwsFormatException,
     );
     config.writeAsStringSync('{"workers": [{"name": "x"}]}');
     expect(
-      () => createSchedRemotes(config.absolute.path, slotScript: _slotScript),
+      () => createSchedRemotes(
+        config.absolute.path,
+        slotScript: _slotScript,
+        workerFiles: _haveFiles,
+      ),
       throwsFormatException,
     );
   });
@@ -1077,6 +1253,7 @@ void main() {
     final SchedRemote linux = createSchedRemotes(
       config.path,
       slotScript: loaded.slotScript,
+      workerFiles: _haveFiles,
       start: t.start,
       killTree: (Process p) async => p.kill(),
     ).single;
@@ -1089,7 +1266,11 @@ void main() {
     // Relative paths are refused, not resolved against the cwd.
     expect(() => SchedResources.load('tool'), throwsStateError);
     expect(
-      () => createSchedRemotes('workers.local.json', slotScript: _slotScript),
+      () => createSchedRemotes(
+        'workers.local.json',
+        slotScript: _slotScript,
+        workerFiles: _haveFiles,
+      ),
       throwsFormatException,
     );
   });

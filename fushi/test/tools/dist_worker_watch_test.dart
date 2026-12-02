@@ -723,7 +723,7 @@ wp_reap "\$pid"
       final String prepare = File(
         '$distWorkerScriptsDir/worker_prepare.sh',
       ).readAsStringSync();
-      expect(prepare, contains('worker_watch.sh "\$state" prepare'));
+      expect(prepare, contains('/worker_watch.sh" "\$state" prepare'));
       expect(prepare, isNot(contains('while sleep')));
       // Every `==>` step of the prepare names its limits.
       expect(
