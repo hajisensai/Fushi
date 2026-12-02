@@ -99,6 +99,17 @@ void main() {
         );
       },
     );
+
+    test('mine receipt has a deadline and resolve is in finally', () {
+      expect(src.contains('runOverlayMineWithDeadline('), isTrue);
+      expect(src.contains('kOverlayMineReceiptTimeout'), isTrue);
+      final int handle = src.indexOf('Future<void> _handleMineBridge(');
+      expect(handle, greaterThanOrEqualTo(0));
+      final int finallyAt = src.indexOf('} finally {', handle);
+      final int resolveAt = src.indexOf('resolveBridge(id, reply)', finallyAt);
+      expect(finallyAt, greaterThan(handle));
+      expect(resolveAt, greaterThan(finallyAt));
+    });
   });
 
   test('C++ overlay DEFERS mineEntry / duplicateCheck', () {

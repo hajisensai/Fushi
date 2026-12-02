@@ -43,6 +43,31 @@ import 'package:fushi_core/fushi_core.dart';
 /// (window.__fushiBridgeResolve via the channel's resolveBridge).
 typedef OverlayBridgeResolver = Future<void> Function(int id, Object? value);
 
+/// Last-resort receipt bound for the popup's deferred mine bridge. The mining
+/// coordinator has tighter per-stage limits; this one guarantees the button
+/// leaves its busy state even if an unexpected dependency never settles.
+const Duration kOverlayMineReceiptTimeout = Duration(seconds: 12);
+
+@visibleForTesting
+Future<Map<String, Object?>> runOverlayMineWithDeadline(
+  Future<Map<String, Object?>> Function() mine, {
+  Duration timeout = kOverlayMineReceiptTimeout,
+}) async {
+  try {
+    return await mine().timeout(timeout);
+  } on TimeoutException {
+    ErrorLogService.instance.log(
+      'overlay.mine',
+      'mine bridge receipt timed out after ${timeout.inMilliseconds}ms',
+    );
+    return <String, Object?>{
+      'ankiConnect': false,
+      'noteId': null,
+      'message': t.game_card_capture_timeout,
+    };
+  }
+}
+
 /// 可选的场景制卡委托。瞬态查词窗仍负责解析 popup.js payload 和统计；委托只替换
 /// 最终的创建/覆盖写入，以便 Hook 查词附加精确台词、游戏画面和句子音频。
 typedef OverlayMiningHandler =
@@ -512,6 +537,14 @@ Future<void> _handleMineBridge(
         e.key.toString(): e.value?.toString() ?? '',
     };
     final String expression = requested['expression'] ?? '';
+    final int payloadChars = requested.values.fold<int>(
+      0,
+      (int sum, String value) => sum + value.length,
+    );
+    glog(
+      'mine: begin term=$expression payloadChars=$payloadChars '
+      'keys=${requested.length}',
+    );
     // 反馈 uEnwXmBIR0：卡上点的是「编辑例句后制卡」就先让用户改例句（默认路径与各表面
     // 委托共用这一处；委托自己的截图 / 句子音频照旧带上）。取消 = 不制这张卡。
     final Map<String, String>? fields = model == null || expression.isEmpty
@@ -524,27 +557,33 @@ Future<void> _handleMineBridge(
     if (fields == null) {
       reply = const MinePopupResult.cancelled().toJson();
     } else if (model != null && expression.isNotEmpty) {
-      if (miningHandler == null) {
-        reply = await _mineEntry(
-          model,
-          fields,
-          sentenceContext,
-          sentenceAudio: sentenceAudio,
-        );
-      } else {
+      glog('mine: handler-start term=$expression');
+      reply = await runOverlayMineWithDeadline(() async {
+        if (miningHandler == null) {
+          return _mineEntry(
+            model,
+            fields,
+            sentenceContext,
+            sentenceAudio: sentenceAudio,
+          );
+        }
         await writeDictionaryMediaCache(fields['dictionaryMedia'] ?? '');
-        reply = await miningHandler(fields: fields);
-        if (reply['ankiConnect'] == true) {
+        final Map<String, Object?> handled = await miningHandler(
+          fields: fields,
+        );
+        if (handled['ankiConnect'] == true) {
           unawaited(
             recordOverlayMinedStats(
               model,
               fields,
-              (reply['noteId'] as num?)?.toInt(),
+              (handled['noteId'] as num?)?.toInt(),
               resolveMineSentence(fields, sentenceContext),
             ),
           );
         }
-      }
+        return handled;
+      });
+      glog('mine: handler-done term=$expression');
     }
   } catch (e, st) {
     glog('mine: EXCEPTION $e\n$st');
@@ -555,15 +594,35 @@ Future<void> _handleMineBridge(
       'noteId': null,
       'message': t.card_export_failed,
     };
-  }
-  // 失败原因恰好说一次：卡还在就交给它就地说，卡已关 / 换了词就宿主 toast。
-  reply = MineFailureNotice.settle(
-    reply,
-    originOnScreen: isOriginOnScreen?.call() ?? true,
-  );
-  if (id != null) {
-    glog('mine: mineEntry -> reply=$reply (id=$id)');
-    unawaited(resolveBridge(id, reply));
+  } finally {
+    // 失败原因恰好说一次：卡还在就交给它就地说，卡已关 / 换了词就宿主 toast。
+    // 收尾自身抛异常也必须继续 resolve，否则按钮会永久停在忙碌态。
+    try {
+      reply = MineFailureNotice.settle(
+        reply,
+        originOnScreen: isOriginOnScreen?.call() ?? true,
+      );
+    } catch (error, stack) {
+      ErrorLogService.instance.log('overlay.mine.settle', error, stack);
+      reply = <String, Object?>{
+        'ankiConnect': false,
+        'noteId': null,
+        'message': t.card_export_failed,
+      };
+    }
+    if (id != null) {
+      glog('mine: mineEntry -> reply=$reply (id=$id)');
+      try {
+        final Future<void> resolved = resolveBridge(id, reply);
+        unawaited(
+          resolved.catchError((Object error, StackTrace stack) {
+            ErrorLogService.instance.log('overlay.mine.resolve', error, stack);
+          }),
+        );
+      } catch (error, stack) {
+        ErrorLogService.instance.log('overlay.mine.resolve', error, stack);
+      }
+    }
   }
 }
 

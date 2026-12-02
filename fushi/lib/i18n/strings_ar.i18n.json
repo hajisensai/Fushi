@@ -4007,6 +4007,7 @@
   "game_capture_workbench": "مساحة الالتقاط",
   "game_capture_workbench_tab": "مساحة عمل الالتقاط",
   "game_captured_lines": "الأسطر الملتقطة",
+  "game_card_capture_timeout": "Screen capture timed out. Try again, or check that the game window is visible.",
   "game_card_line_unavailable": "لم يعد هذا السطر متاحًا (غادر الجلسة الحالية، أو لم تعد لقطة الشاشة تطابقه)؛ لم تُنشأ أي بطاقة",
   "game_card_mapping_missing": "تعيينات حقول Anki تفتقر إلى رموز بطاقة اللعبة",
   "game_card_mining_failed": "فشل استخراج البطاقة: $reason",

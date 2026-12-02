@@ -4007,6 +4007,7 @@
   "game_capture_workbench": "Рабочая область захвата",
   "game_capture_workbench_tab": "Рабочая область захвата",
   "game_captured_lines": "Захваченные строки",
+  "game_card_capture_timeout": "Screen capture timed out. Try again, or check that the game window is visible.",
   "game_card_line_unavailable": "Эта реплика больше недоступна (она вышла из текущего сеанса или её снимок экрана больше не соответствует ей); карточка не создана",
   "game_card_mapping_missing": "В маппинге полей Anki отсутствуют токены игровых карточек",
   "game_card_mining_failed": "Не удалось создать карточку: $reason",

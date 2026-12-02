@@ -4007,6 +4007,7 @@
   "game_capture_workbench": "Ruang kerja tangkapan",
   "game_capture_workbench_tab": "Ruang kerja tangkapan",
   "game_captured_lines": "Baris yang ditangkap",
+  "game_card_capture_timeout": "Screen capture timed out. Try again, or check that the game window is visible.",
   "game_card_line_unavailable": "Baris ini tidak lagi tersedia (sudah keluar dari sesi saat ini, atau tangkapan layarnya tidak lagi cocok); tidak ada kartu yang dibuat",
   "game_card_mapping_missing": "Pemetaan bidang Anki tidak memiliki token kartu game",
   "game_card_mining_failed": "Pembuatan kartu gagal: $reason",
