@@ -127,8 +127,18 @@ void main() {
     worker.start();
     await worker.drain();
     final File ep = videoFile('late.mkv');
-    await insertVideo('late', ep.path);
-    await worker.drain();
+    final Future<EnrichmentCompletion> done = worker.completions.first;
+    // 经 drift 写口落库（发表更新通知），不调 drain：只靠 worker 自己的对账触发。
+    await db
+        .into(db.videoBooks)
+        .insert(
+          VideoBooksCompanion.insert(
+            bookUid: 'late',
+            title: 'late',
+            videoPath: ep.path,
+          ),
+        );
+    await done.timeout(const Duration(seconds: 20));
     expect(await coverOf('late'), p.join(coversDir.path, 'late.jpg'));
   });
 

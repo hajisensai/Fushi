@@ -96,9 +96,16 @@ final class VideoFingerprintEnrichment implements EnrichmentHandler {
 
   bool _upgradeRequestedOnPlan = false;
 
+  /// 只看新行落库：改指 / 搬家的行由扫描当场记指纹，播放进度等行内更新与指纹无关。
   @override
-  Stream<void> planTriggers() =>
-      _db.tableUpdates(TableUpdateQuery.onTable(_db.videoBooks)).map((_) {});
+  Stream<void> planTriggers() => _db
+      .tableUpdates(
+        TableUpdateQuery.onTable(
+          _db.videoBooks,
+          limitUpdateKind: UpdateKind.insert,
+        ),
+      )
+      .map((_) {});
 
   @override
   Stream<void> unblocked() => const Stream<void>.empty();
