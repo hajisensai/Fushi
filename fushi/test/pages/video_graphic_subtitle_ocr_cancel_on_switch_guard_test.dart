@@ -31,15 +31,30 @@ void main() {
   });
 
   test('远端换集与光盘换标题同样取消', () {
-    // 两处都在开新一程起播（_episodeSlot.open / renew）的地方紧跟取消。
+    // 光盘换标题：在开新一程（_episodeSlot.renew）的地方紧跟取消。
     final RegExp bumpThenCancel = RegExp(
       r'_episodeSlot\.renew\(\);\s*\n(?:\s*//[^\n]*\n)*\s*_cancelGraphicSubtitleOcr\(\);',
     );
-    final RegExp remote = RegExp(
-      r'final VideoEpisodeSession seq = _episodeSlot\.open\(\);\s*\n\s*_cancelGraphicSubtitleOcr\(\);',
-    );
-    expect(remote.hasMatch(src), isTrue, reason: '远端换集');
     expect(bumpThenCancel.hasMatch(src), isTrue, reason: '光盘换标题');
+    // 远端：换集（_openRemoteEpisode 开新一程）与同一集重载都经唯一的取流出口
+    // _loadRemoteStream，取消放在那里、且在它第一次 await（向来源取流）之前。
+    final String open = bodyOf('Future<void> _openRemoteEpisode(');
+    final int openAt = open.indexOf('_episodeSlot.open(');
+    expect(openAt, isNonNegative, reason: '远端换集应开新一程');
+    expect(
+      open.indexOf('_loadRemoteStream(', openAt),
+      greaterThan(openAt),
+      reason: '远端换集开新一程后经 _loadRemoteStream 取流',
+    );
+    final String load = bodyOf('Future<void> _loadRemoteStream(');
+    final int cancelAt = load.indexOf('_cancelGraphicSubtitleOcr();');
+    expect(cancelAt, isNonNegative, reason: '远端换集');
+    final int firstAwait = load.indexOf('await ');
+    expect(
+      firstAwait == -1 || cancelAt < firstAwait,
+      isTrue,
+      reason: '远端取流前先取消旧流的整轨转文字',
+    );
   });
 
   test('取消信号就是抽轨与逐条识别共用的那一个', () {

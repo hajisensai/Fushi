@@ -281,13 +281,15 @@ void main() {
 
     test('会因查词暂停播放的查词宿主都覆写 dropLookupPauseMark（目录枚举）', () {
       // 宿主 = 混入 DictionaryPageMixin / 继承 BaseSourcePageState 的文件（连同它的
-      // part 文件）；「会因查词暂停播放」= 持有暂停持有方集合（PlaybackHoldSet）或发出
-      // 悬浮歌词查词的关卡续播信号（notifyLookupClosed）。漏覆写 = 「关闭、不续播」
-      // 照样续播（审查发现的悬浮歌词漏洞即此类）。
+      // part 文件）；「会因查词暂停播放」= 持有暂停持有方集合（PlaybackHoldSet，自建
+      // 或取自播放会话都算）或发出悬浮歌词查词的关卡续播信号（notifyLookupClosed）。
+      // 漏覆写 = 「关闭、不续播」照样续播（审查发现的悬浮歌词漏洞即此类）。
       final RegExp hostDecl = RegExp(
         r'with DictionaryPageMixin|extends BaseSourcePageState<',
       );
-      final RegExp pauses = RegExp(r'PlaybackHoldSet\(|notifyLookupClosed\(\)');
+      final RegExp pauses = RegExp(
+        r'\bPlaybackHoldSet\b|notifyLookupClosed\(\)',
+      );
       final RegExp override = RegExp(
         r'@override\s+void dropLookupPauseMark\(\)',
       );

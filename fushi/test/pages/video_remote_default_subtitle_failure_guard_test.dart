@@ -72,7 +72,7 @@ void main() {
     );
     final int extAt = branch.indexOf('externalSub = subtitle.path;');
     final int pathAt = branch.indexOf(
-      '_episode.remoteSubtitlePath = subtitle.path;',
+      'seq.state.remoteSubtitlePath = subtitle.path;',
     );
     expect(cuesAt, greaterThan(-1));
     expect(extAt, greaterThan(cuesAt), reason: 'externalSub 应在 cue 解析成功后才赋值');
