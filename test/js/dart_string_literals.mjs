@@ -229,6 +229,28 @@ const isPunct = (t, v) => t !== undefined && t.type === "punct" && t.value === v
 const isStr = (t) => t !== undefined && t.type === "str";
 const isId = (t) => t !== undefined && t.type === "id";
 
+/**
+ * 集合候选序列的拼接：左边每个候选序列后面接右边每个候选序列（封顶 [MAX_VARIANTS]）。
+ * 一个候选序列是一串槽位，槽位是那个位置上元素的候选值。
+ */
+function concatSequences(left, right) {
+  const out = [];
+  for (const a of left) {
+    for (const b of right) {
+      out.push([...a, ...b]);
+      if (out.length >= MAX_VARIANTS) return out;
+    }
+  }
+  return out;
+}
+
+/** 候选序列的并集（按槽位内容去重、封顶 [MAX_VARIANTS]）。 */
+function unionSequences(lists) {
+  const out = new Map();
+  for (const list of lists) for (const seq of list) if (out.size < MAX_VARIANTS) out.set(JSON.stringify(seq), seq);
+  return [...out.values()];
+}
+
 /** 候选值列表的笛卡尔拼接（封顶 [MAX_VARIANTS]）。 */
 function concatCandidates(left, right) {
   const out = [];
@@ -412,7 +434,7 @@ const ELEMENT_GETTERS = new Set(["first", "last", "single"]);
 /**
  * 求值器：`resolve(qualifiedName)` 返回一个名字的候选值（字符串数组；追不到返回空数组），
  * `resolve.defined(name)` 说这个名字有没有「值位置上牵涉字面量却折叠不了」的定义，
- * `resolve.lists(name)` 给出名字定义成列表字面量时每个定义的元素候选值。
+ * `resolve.lists(name)` 给出名字定义成列表字面量时每个定义的 [elementValues]（按顺序的候选序列 + 槽位并集）。
  *
  * 判据只有一条，`+` 拼接、插值、`?:` / `??` 分支、`join`、字符串方法、`StringBuffer` 共用：
  * **值位置**上的字符串字面量或可追名字折叠不了，就判红（`foldable: false`）。值位置 = 表达式
@@ -474,52 +496,79 @@ function evaluator(resolve) {
     return { values: [PLACEHOLDER], foldable: !(covers && whole.red), str: false };
   }
 
-  /** 列表元素（非严格口径）：`{ elements: values[][], foldable }`。 */
+  /**
+   * 集合字面量的元素（非严格口径）：`{ sequences, elements, foldable }`。
+   * - `sequences` 是集合**按顺序**的候选：每个候选是一串槽位，一个槽位是那个位置上一个元素的
+   *   候选值（`values[]`）。展开、集合 `if` / `for` 改变的是元素的个数与位置，所以按序列算，
+   *   不塌成一个「所有元素取并集」的元素——`join` / `writeAll` 拼出来的才是整段注入脚本。
+   * - `elements` 是所有候选序列里出现过的槽位，给「取出一个元素」（`[i]` / `.first` / map 取值）用：
+   *   取出的那个元素可以是其中任何一个，取并集正是它的语义。
+   */
   function elementValues(elements) {
     let foldable = true;
-    const out = [];
+    let sequences = [[]];
     for (const el of elements) {
-      const e = elementValue(el);
+      const e = elementSequences(el);
       foldable = foldable && e.foldable;
-      out.push(e.values);
+      sequences = concatSequences(sequences, e.sequences);
     }
-    return { elements: out, foldable };
+    const slots = [];
+    for (const seq of sequences) slots.push(...seq);
+    return { sequences, elements: slots, foldable };
   }
 
   /**
-   * 一个集合元素：普通表达式；`if (c) a else b` 取两支；`for (…) e` 取 `e`；`...xs` 展开
-   * 已知列表取它的元素、否则是数据。
+   * 一个集合元素按顺序给出的候选子序列：`{ sequences: values[][][], foldable }`。
+   * - 普通表达式：恰好一个槽位；
+   * - `if (c) a else b`：`a` 的子序列或 `b` 的子序列；没有 `else` 时还可以一个元素都没有；
+   * - `for (…) e`：`e` 重复的次数是运行期的，取 0、1、2 次（相邻两轮之间拼出来的东西也看得见；
+   *   循环变量本身是数据，见 BUG-5783）；
+   * - `...xs` / `...?xs`：已知列表（列表字面量、追得到的列表名）按顺序原样插入它的元素，名字有
+   *   多个定义时每个定义各是一种候选；运行期集合是「没有元素」或「一个运行期元素」。
    */
-  function elementValue(el) {
+  function elementSequences(el) {
     if (isId(el[0]) && el[0].value === "if" && isPunct(el[1], "(")) {
       const close = matchForward(el, 1);
       const rest = el.slice(close + 1);
       const elseAt = rest.findIndex((t, k) => isId(t) && t.value === "else" && depthAt(rest, k) === 0);
-      const parts = elseAt < 0 ? [rest] : [rest.slice(0, elseAt), rest.slice(elseAt + 1)];
-      const values = parts.map(elementValue);
-      return { values: unionCandidates(values.map((v) => v.values)), foldable: values.every((v) => v.foldable) };
+      const then = elementSequences(elseAt < 0 ? rest : rest.slice(0, elseAt));
+      const otherwise = elseAt < 0 ? { sequences: [[]], foldable: true } : elementSequences(rest.slice(elseAt + 1));
+      return { sequences: unionSequences([then.sequences, otherwise.sequences]), foldable: then.foldable && otherwise.foldable };
     }
-    if (isId(el[0]) && el[0].value === "for" && isPunct(el[1], "(")) return elementValue(el.slice(matchForward(el, 1) + 1));
+    if (isId(el[0]) && el[0].value === "for" && isPunct(el[1], "(")) {
+      const body = elementSequences(el.slice(matchForward(el, 1) + 1));
+      const twice = concatSequences(body.sequences, body.sequences);
+      return { sequences: unionSequences([[[]], body.sequences, twice]), foldable: body.foldable };
+    }
     if (isPunct(el[0], "...")) {
       const rest = el.slice(isPunct(el[1], "?") ? 2 : 1);
+      const lit = rest.length > 0 ? listLiteralAt(rest, 0) : null;
+      if (lit !== null && lit.end === rest.length) {
+        const els = elementValues(lit.elements);
+        return { sequences: els.sequences, foldable: els.foldable };
+      }
       if (rest.length > 0 && isId(rest[0]) && qualifiedAt(rest, 0).end === rest.length) {
         const defs = lists(qualifiedAt(rest, 0).name);
-        if (defs.length > 0) {
-          return { values: unionCandidates(defs.flatMap((d) => d.elements)), foldable: defs.every((d) => d.foldable) };
-        }
+        if (defs.length > 0) return { sequences: unionSequences(defs.map((d) => d.sequences)), foldable: defs.every((d) => d.foldable) };
       }
-      return { values: [PLACEHOLDER], foldable: true };
+      return { sequences: [[], [[PLACEHOLDER]]], foldable: true };
     }
-    return exprValues(el, false);
+    const e = exprValues(el, false);
+    return { sequences: [[e.values]], foldable: e.foldable };
   }
 
-  /** 元素候选值按分隔符候选值拼起来（`List.join` / `StringBuffer.writeAll`）。 */
-  function joinElements(elements, separators) {
-    let acc = null;
-    for (const values of elements) {
-      acc = acc === null ? values : concatCandidates(concatCandidates(acc, separators), values);
-    }
-    return acc ?? [""];
+  /**
+   * 集合的候选序列按分隔符候选值拼起来（`List.join` / `StringBuffer.writeAll`）：每个候选序列
+   * 各拼一遍，结果取并集。
+   */
+  function joinElements(sequences, separators) {
+    return unionCandidates(
+      sequences.map((seq) => {
+        let acc = null;
+        for (const values of seq) acc = acc === null ? values : concatCandidates(concatCandidates(acc, separators), values);
+        return acc ?? [""];
+      }),
+    );
   }
 
   /** 调用实参（非严格口径）：`{ args: values[][], foldable, end }`；命名实参丢掉。 */
@@ -559,7 +608,7 @@ function evaluator(resolve) {
           const els = elementValues(list.elements);
           const sep = argValues(tokens, list.end + 2);
           const ok = els.foldable && sep.foldable;
-          return finishOperand(tokens, { values: joinElements(els.elements, sep.args[0] ?? [""]), foldable: ok, red: !ok, end: sep.end, str: true });
+          return finishOperand(tokens, { values: joinElements(els.sequences, sep.args[0] ?? [""]), foldable: ok, red: !ok, end: sep.end, str: true });
         }
         // `['rt', 'rp'].first` / `[…][0]` / `[…].elementAt(0)`：取出的元素在值位置。
         const pick = elementPickEnd(tokens, list.end);
@@ -595,7 +644,7 @@ function evaluator(resolve) {
         if (defs.length > 0) {
           const sep = argValues(tokens, end);
           const ok = defs.every((d) => d.foldable) && sep.foldable;
-          const values = unionCandidates(defs.map((d) => joinElements(d.elements, sep.args[0] ?? [""])));
+          const values = joinElements(unionSequences(defs.map((d) => d.sequences)), sep.args[0] ?? [""]);
           return finishOperand(tokens, { values, foldable: ok, red: !ok, end: sep.end, str: true });
         }
       }
@@ -963,10 +1012,10 @@ export function dartStringExpressions(src, resolve, tokens = tokenizeDart(src)) 
         if (lit !== null && lit.end === args[0].length) {
           const els = elementValues(lit.elements);
           if (!els.foldable || !sep.foldable) unfoldable.push(text(method, list[close]));
-          append(key, joinElements(els.elements, sep.values));
+          append(key, joinElements(els.sequences, sep.values));
         } else if (named.length > 0) {
           if (!named.every((d) => d.foldable) || !sep.foldable) unfoldable.push(text(method, list[close]));
-          append(key, unionCandidates(named.map((d) => joinElements(d.elements, sep.values))));
+          append(key, joinElements(unionSequences(named.map((d) => d.sequences)), sep.values));
         } else {
           const e = args.length > 0 ? exprValues(args[0], false) : { values: [PLACEHOLDER], foldable: true };
           if (!e.foldable || !sep.foldable) unfoldable.push(text(method, list[close]));
@@ -1154,7 +1203,7 @@ const isListDef = (d) => listLiteralAt(d.valueTokens, 0)?.end === d.valueTokens.
  * `obj.field` 是运行期值，不追），定义的值用 `resolverOf(def)`（定义所在库的解析器）求，名字之间的
  * 环按追不到算。
  * 返回的 `resolve` 带 `defined(name)`（有牵涉字符串的定义）与 `lists(name)`（列表字面量定义的
- * 元素候选值）。
+ * 候选序列与槽位，见 [elementValues]）。
  */
 function definitionResolver(lookup, resolverOf) {
   const memo = new Map();

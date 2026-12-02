@@ -430,6 +430,9 @@ test("Dart string literals are read back as the runtime text that gets injected"
     ["const m = <String, String>{'k': 'v'}; final k = 'a${m['k']}';", ["k", "v", "k", "av"]],
     ["final k = 'a${['b'].first}';", ["b", "ab"]],
     ["final k = 'a${'b'.nullIfEmpty}';", ["b", "b", "_", "ab", "a_"]],
+    // 复审（PR #4796 第四轮）：展开按顺序插入元素；集合 if 没有 else 时可以缺这个元素。
+    ["const p = ['a', 'b']; final k = ['x', ...p].join('-');", ["a", "b", "x-a-b", "x", "-"]],
+    ["final k = ['a', if (c) 'b', 'c'].join();", ["abc", "ac", "a", "b", "c"]],
     // 注释里的引号不开字面量；块注释可嵌套。
     ["// it's\n/* a /* 'b' */ c' */ final k = 'x';", ["x"]],
   ];
@@ -574,6 +577,15 @@ test("the reader-body Dart guard judges the injected text, not a list of DOM spe
     interpolatedListFirst: `final String k = "if (n.closest('\${['rt'].first}')) return;";`,
     interpolatedMapValue: `const Map<String, String> kMap = <String, String>{'a': 'rt'};\nfinal String k = "if (n.closest('\${kMap['a']}')) return;";`,
     interpolatedExtension: `final String k = "if (n.closest('\${'rt'.nullIfEmpty}')) return;";`,
+    // 复审变异（PR #4796 第四轮）：集合展开按顺序原样插入元素，集合 if / for 可以一个元素都不出——
+    // 序列语义不塌成「所有元素取并集」的一个元素。
+    spreadNamedJoin: `const List<String> kParts = <String>["if (n.closest('", 'rt', "')) return;"];\nfinal String k = [...kParts].join();`,
+    spreadNamedWriteAll: `const List<String> kParts = <String>["if (n.closest('", 'rt', "')) return;"];\nString f() {\n  final b = StringBuffer();\n  b.writeAll([...kParts]);\n  return b.toString();\n}`,
+    spreadInDefinition: `const List<String> _kHead = <String>["if (n.closest('", 'rt'];\nconst List<String> kParts = <String>[..._kHead, "')) return;"];\nfinal String k = kParts.join();`,
+    spreadListLiteral: `final String k = [...["if (n.closest('", 'rt'], "')) return;"].join();`,
+    collectionIfAbsent: `final String k = ["if (n.closest('", 'r', if (c) 'x', 't', "')) return;"].join();`,
+    nullAwareSpreadEmpty: `final String k = ["if (n.closest('", 'r', ...?extra, 't', "')) return;"].join();`,
+    collectionForZero: `final String k = ["if (n.closest('r", for (final x in xs) 'x', "t')) return;"].join();`,
   };
   const missed = Object.entries(caught).filter(
     ([, src]) => readerBodyDartScripts([[path, dartStringLiterals(src)]]).every(([, js]) => readerBodyViolations(js).length === 0),
