@@ -17,7 +17,7 @@
 # 对齐守卫：fushi/test/build/standalone_packages_guard_test.dart。
 set -euo pipefail
 
-# 根 tool/ 下自带 pubspec 的小工具（barrel_imports、symindex）同理：它们直接用
+# 根 tool/ 下自带 pubspec 的小工具（barrel_imports、regex_ledger、symindex）同理：它们直接用
 # analyzer 14 的 API，进不了 workspace。它们也登记在这里，因为格式化器按「文件属于
 # 哪个包」取语言版本——没解析的包会被算给根包 fushi_workspace、按另一个语言版本
 # 排版，于是「本机跑过这个工具（解析过）」与「CI（没解析）」排出两种风格。
@@ -27,6 +27,7 @@ set -euo pipefail
 standalone_packages=(
   packages/fushi_lints
   tool/barrel_imports
+  tool/regex_ledger
   tool/symindex
 )
 

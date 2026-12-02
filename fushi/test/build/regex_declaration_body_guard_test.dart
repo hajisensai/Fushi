@@ -2,13 +2,13 @@
 // 只解析这三棵树），只有那里的 .dart 改动能改变结论。源码里 `lib/…`、`assets/…`、
 // `.github/workflows` 与裸 `test` 只是判据自检的合成语料 / 豁免说明里的字面量，不触发。
 // tests-for-changes: fushi/test/**.dart fushi/integration_test/**.dart fushi/tool/**.dart
+// tests-for-changes: tool/regex_ledger/**
 // tests-for-changes-ignore: fushi/test fushi/integration_test fushi/tool fushi/lib fushi/assets .github/workflows
 import 'dart:io';
 
-import 'package:analyzer/dart/analysis/utilities.dart';
-import 'package:analyzer/dart/ast/ast.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import '../../tool/test_flow/regex_ledger_monotonic.dart';
 import '../helpers/dart_resolved_tree.dart';
 import '../helpers/dart_source_regex_scan.dart';
 import 'regex_dart_source_capture_ledger.dart';
@@ -113,102 +113,6 @@ const Map<String, Map<String, (String, int)>> _notDartSource =
             ),
           },
     };
-
-/// 账本与 [_notDartSource] 只随判据收紧而升（第六审）：对着 `merge-base HEAD origin/develop`
-/// 上这两张表的版本比，新键或处数上调只在同一 diff 里判据（[_judgeFiles]）本身也改了时放行。
-const List<String> _judgeFiles = <String>[
-  'fushi/test/helpers/dart_source_regex_scan.dart',
-  'fushi/test/helpers/dart_resolved_tree.dart',
-];
-const String _ledgerFile =
-    'fushi/test/build/regex_dart_source_capture_ledger.dart';
-const String _guardFile =
-    'fushi/test/build/regex_declaration_body_guard_test.dart';
-
-/// [was] → [now] 里上调的条目（新键、处数变大）；[judgeChanged] 时全部放行。键是
-/// 「文件」（账本）或「文件 ⟂ 正则」（豁免表）。
-List<String> ratchetProblems({
-  required Map<String, int> was,
-  required Map<String, int> now,
-  required bool judgeChanged,
-  required String table,
-}) => <String>[
-  if (!judgeChanged)
-    for (final MapEntry<String, int> e in now.entries)
-      if (e.value > (was[e.key] ?? 0))
-        '$table 的 ${e.key} ${was[e.key] ?? 0} → ${e.value}：相对 merge-base 上调，'
-            '而判据（${_judgeFiles.join('、')}）在这次 diff 里没改。账本 / 豁免表只能随'
-            '判据收紧而升：新增的改走语法树或改进判据，不许往表里加',
-];
-
-/// 一份账本源码里 `regexDartSourceCaptureLedger` 的条目（按语法树取；没有为空）。
-Map<String, int> parseLedger(String? source) {
-  final Map<String, int> out = <String, int>{};
-  for (final MapLiteralEntry e in _mapEntriesOf(
-    source,
-    'regexDartSourceCaptureLedger',
-  )) {
-    final Expression k = e.key;
-    final Expression v = e.value;
-    if (k is SimpleStringLiteral && v is IntegerLiteral) {
-      out[k.value] = v.value ?? 0;
-    }
-  }
-  return out;
-}
-
-/// 一份守卫源码里 `_notDartSource` 的「文件 ⟂ 正则 → 处数」（按语法树取）。旧格式（值是
-/// 语料说明字符串、没有处数）按 1 处算。
-Map<String, int> parseExemptions(String? source) {
-  final Map<String, int> out = <String, int>{};
-  for (final MapLiteralEntry f in _mapEntriesOf(source, '_notDartSource')) {
-    final Expression file = f.key;
-    final Expression inner = f.value;
-    if (file is! SimpleStringLiteral || inner is! SetOrMapLiteral) continue;
-    for (final CollectionElement p in inner.elements) {
-      if (p is! MapLiteralEntry) continue;
-      final Expression pattern = p.key;
-      if (pattern is! SimpleStringLiteral) continue;
-      final Expression v = p.value;
-      out['${file.value} ⟂ ${pattern.value}'] = switch (v) {
-        RecordLiteral(:final NodeList<Expression> fields)
-            when fields.length == 2 && fields[1] is IntegerLiteral =>
-          (fields[1] as IntegerLiteral).value ?? 0,
-        _ => 1,
-      };
-    }
-  }
-  return out;
-}
-
-/// 豁免表现状展平成 [parseExemptions] 的形状。
-Map<String, int> _exemptionCounts() => <String, int>{
-  for (final MapEntry<String, Map<String, (String, int)>> f
-      in _notDartSource.entries)
-    for (final MapEntry<String, (String, int)> p in f.value.entries)
-      '${f.key} ⟂ ${p.key}': p.value.$2,
-};
-
-List<MapLiteralEntry> _mapEntriesOf(String? source, String variable) {
-  if (source == null) return const <MapLiteralEntry>[];
-  final CompilationUnit unit = parseString(
-    content: source,
-    throwIfDiagnostics: false,
-  ).unit;
-  for (final CompilationUnitMember d in unit.declarations) {
-    if (d is! TopLevelVariableDeclaration) continue;
-    for (final VariableDeclaration v in d.variables.variables) {
-      final Expression? init = v.initializer;
-      if (v.name.lexeme == variable && init is SetOrMapLiteral) {
-        return <MapLiteralEntry>[
-          for (final CollectionElement e in init.elements)
-            if (e is MapLiteralEntry) e,
-        ];
-      }
-    }
-  }
-  return const <MapLiteralEntry>[];
-}
 
 /// 本守卫与扫描器自身（样例都在字符串里，不是调用）。
 const Set<String> _self = <String>{
@@ -1156,114 +1060,94 @@ Future<String> snapshot(Runner git) async {
     // 首次解析要把 package:fushi 的 lib/ 建成元素模型，冷启动约 40 秒。
   }, timeout: const Timeout(Duration(minutes: 10)));
 
-  test('判据自检：账本 / 豁免表的上调只随判据改动放行（变异：豁免表加一条）', () {
-    const String oldGuard = r"""
-const Map<String, Map<String, String>> _notDartSource = <String, Map<String, String>>{
-  'test/a_test.dart': <String, String>{r'x: (\w+)': 'JS'},
-};
-""";
-    final Map<String, int> was = parseExemptions(oldGuard);
-    expect(was, <String, int>{r'test/a_test.dart ⟂ x: (\w+)': 1});
-    // 复审的 zz_mut 场景：豁免表加一条、判据没改 → 红。
-    final Map<String, int> mutated = <String, int>{
-      ...was,
-      r'test/b_test.dart ⟂ y: (\d+)': 1,
-    };
-    expect(
-      ratchetProblems(
-        was: was,
-        now: mutated,
-        judgeChanged: false,
-        table: '_notDartSource',
-      ),
-      hasLength(1),
-    );
-    expect(
-      ratchetProblems(
-        was: was,
-        now: mutated,
-        judgeChanged: true,
-        table: '_notDartSource',
-      ),
-      isEmpty,
-      reason: '判据在同一 diff 里改了：随判据收紧而升，放行',
-    );
-    const String oldLedger = '''
+  // 「表相对基线只减不增」要全历史，不在本测试里比（dist worker 拿的是工作树快照、PR CI
+  // 多数 job 是浅克隆）：由 tool/regex_ledger/bin/regex_ledger_monotonic.dart（规则在
+  // tool/test_flow/regex_ledger_monotonic.dart）在
+  // history-guard.yml 的全历史 job 里跑。这里对它的判据做自检，基线文本直接注入。
+  group('只减不增（tool/regex_ledger）', () {
+    test('取表的语法树读法与两张表现状一致', () {
+      expect(
+        parseLedger(
+          File(
+            'test/build/regex_dart_source_capture_ledger.dart',
+          ).readAsStringSync(),
+        ),
+        regexDartSourceCaptureLedger,
+      );
+      expect(
+        parseExemptions(
+          File(
+            'test/build/regex_declaration_body_guard_test.dart',
+          ).readAsStringSync(),
+        ),
+        <String, int>{
+          for (final MapEntry<String, Map<String, (String, int)>> f
+              in _notDartSource.entries)
+            for (final MapEntry<String, (String, int)> p in f.value.entries)
+              '${f.key} ⟂ ${p.key}': p.value.$2,
+        },
+      );
+    });
+
+    test('变异：豁免表加一条、判据未改 → 红；判据改了才放行', () {
+      const String ledger = '''
 const Map<String, int> regexDartSourceCaptureLedger = <String, int>{
   'test/a_test.dart': 2,
 };
 ''';
-    final Map<String, int> ledger = parseLedger(oldLedger);
-    expect(ledger, <String, int>{'test/a_test.dart': 2});
-    expect(
-      ratchetProblems(
-        was: ledger,
-        now: <String, int>{'test/a_test.dart': 3},
-        judgeChanged: false,
-        table: '账本',
-      ),
-      hasLength(1),
-      reason: '处数上调',
-    );
-    expect(
-      ratchetProblems(
-        was: ledger,
-        now: <String, int>{'test/a_test.dart': 1},
-        judgeChanged: false,
-        table: '账本',
-      ),
-      isEmpty,
-      reason: '只减是允许的',
-    );
-  });
+      // 旧格式（值只是语料说明）按 1 处算。
+      const String baseGuard = r"""
+const Map<String, Map<String, String>> _notDartSource = <String, Map<String, String>>{
+  'test/a_test.dart': <String, String>{r'x: (\w+)': 'JS'},
+};
+""";
+      const String mutatedGuard = r"""
+const Map<String, Map<String, (String, int)>> _notDartSource =
+    <String, Map<String, (String, int)>>{
+  'test/a_test.dart': <String, (String, int)>{r'x: (\w+)': ('JS', 1)},
+  'test/zz_mut_test.dart': <String, (String, int)>{r'y: (\d+)': ('CSS', 1)},
+};
+""";
+      List<String> run(String headGuard, {required bool judgeChanged}) =>
+          monotonicProblems(
+            baseLedger: ledger,
+            headLedger: ledger,
+            baseGuard: baseGuard,
+            headGuard: headGuard,
+            judgeChanged: judgeChanged,
+          );
+      expect(run(baseGuard, judgeChanged: false), isEmpty);
+      expect(run(mutatedGuard, judgeChanged: false), <Matcher>[
+        contains('test/zz_mut_test.dart'),
+      ]);
+      expect(run(mutatedGuard, judgeChanged: true), isEmpty);
+    });
 
-  test('账本与 _notDartSource 相对 merge-base 只减不增（只随判据改动而升）', () {
-    final String repo = Directory.current.parent.path;
-    ProcessResult git(List<String> args) =>
-        Process.runSync('git', args, workingDirectory: repo);
-    final ProcessResult mb = git(<String>[
-      'merge-base',
-      'HEAD',
-      'origin/develop',
-    ]);
-    if (mb.exitCode != 0) {
-      fail(
-        '拿不到 HEAD 与 origin/develop 的 merge-base（${'${mb.stderr}'.trim()}）。'
-        '账本 / 豁免表只减不增要对着 merge-base 比，拿不到不放行：先 '
-        '`git fetch origin develop`；浅克隆先 `git fetch --unshallow`'
-        '（CI 的 checkout 要 fetch-depth: 0）。',
+    test('账本：处数上调 / 新键红，下调与删键放行；基线没有这张表时全算新增', () {
+      List<String> run(Map<String, int> now, {String? base}) => ratchetProblems(
+        was: parseLedger(
+          base ??
+              '''
+const Map<String, int> regexDartSourceCaptureLedger = <String, int>{
+  'test/a_test.dart': 2,
+  'test/b_test.dart': 1,
+};
+''',
+        ),
+        now: now,
+        judgeChanged: false,
+        table: '账本',
       );
-    }
-    final String base = '${mb.stdout}'.trim();
-    String? at(String path) {
-      final ProcessResult r = git(<String>['show', '$base:$path']);
-      return r.exitCode == 0 ? '${r.stdout}' : null;
-    }
-
-    // 比的是工作树：CI 上工作树就是 HEAD，本地未提交的判据改动也算这次 diff。
-    final ProcessResult diff = git(<String>[
-      'diff',
-      '--quiet',
-      base,
-      '--',
-      ..._judgeFiles,
-    ]);
-    if (diff.exitCode > 1) fail('git diff 失败：${diff.stderr}');
-    final bool judgeChanged = diff.exitCode == 1;
-    final List<String> problems = <String>[
-      ...ratchetProblems(
-        was: parseLedger(at(_ledgerFile)),
-        now: regexDartSourceCaptureLedger,
-        judgeChanged: judgeChanged,
-        table: '账本',
-      ),
-      ...ratchetProblems(
-        was: parseExemptions(at(_guardFile)),
-        now: _exemptionCounts(),
-        judgeChanged: judgeChanged,
-        table: '_notDartSource',
-      ),
-    ];
-    expect(problems, isEmpty, reason: problems.join('\n'));
+      expect(run(<String, int>{'test/a_test.dart': 3}), hasLength(1));
+      expect(
+        run(<String, int>{'test/a_test.dart': 2, 'test/c_test.dart': 1}),
+        hasLength(1),
+      );
+      expect(run(<String, int>{'test/a_test.dart': 1}), isEmpty);
+      expect(
+        run(<String, int>{'test/a_test.dart': 1}, base: '// 没有账本'),
+        hasLength(1),
+      );
+    });
   });
 }

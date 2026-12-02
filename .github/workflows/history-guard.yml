@@ -29,6 +29,13 @@
 # （本机由 pre-commit / pre-merge-commit 钩子跑同一个脚本的 staged 模式）。起因：
 # 「入库占位 + skip-worktree 藏真值」两次把真值提交进了 develop（5fd180a60b、
 # 28ddd5347e），见 docs/bugs/BUG-5786-secret-files-tracked.md。
+#
+# 第四个 job 守正则抠 Dart 源码守卫（fushi/test/build/regex_declaration_body_guard_test.dart）
+# 的两张表——账本与 `_notDartSource` 豁免表——相对基线只随判据收紧而升：新键或处数上调
+# 只在同一 diff 里判据文件本身也改了时放行。要基线的历史，守卫测试拿不到（dist worker
+# 是工作树快照、PR CI 多数 job 浅克隆），所以拆成脚本放在这里的全历史 job 跑。PR 比
+# merge-base(base.sha, 合并提交)..合并提交，推 develop / main 比 before..after。规则在
+# fushi/tool/test_flow/regex_ledger_monotonic.dart（#4830），tool/regex_ledger 只为不装 Flutter 解析 analyzer。
 name: History guard
 
 on:
@@ -83,3 +90,32 @@ jobs:
           # PR：基线提交；push：推送前的尖端（新分支是全 0，脚本退回只查树）。
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: bash tool/git_hooks/secret_guard.sh ci "$BASE_SHA"
+
+  regex-ledger-monotonic:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      # 全历史：要基线提交上那两张表的版本。
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          fetch-depth: 0
+          filter: blob:none
+          persist-credentials: false
+      # 与 Flutter 3.50.0 自带的 Dart 同版本（tool/regex_ledger 的 analyzer 14 要 ≥ 3.13）。
+      - uses: dart-lang/setup-dart@2286a0c042b44434fe26d292bbce8d34f7ec662b # v1.8.2
+        if: ${{ success() }}
+        with:
+          sdk: '3.14.0'
+      # 各自求解的包（含 tool/regex_ledger）统一由清单脚本解析，不碰 workspace。
+      - name: Resolve the standalone packages
+        if: ${{ success() }}
+        env:
+          FUSHI_CI_EFFECT: none
+        run: bash tool/pub_get_standalone.sh --enforce-lockfile
+      - name: Regex ledger only grows with the criterion
+        if: ${{ success() }}
+        env:
+          FUSHI_CI_EFFECT: none
+          # PR：base 分支的提交；push：推送前的尖端（全 0 的新分支判红，见脚本）。
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: dart tool/regex_ledger/bin/regex_ledger_monotonic.dart "$BASE_SHA"

@@ -35,6 +35,10 @@ enum LocalGate {
   /// history-guard.yml: no baked-in secret tracked (tool/git_hooks/secret_guard.sh).
   trackedSecretsGuard,
 
+  /// history-guard.yml: the regex guard's ledger and exemption table only grow
+  /// with the criterion (tool/regex_ledger).
+  regexLedgerMonotonic,
+
   /// `bash tool/rust_format.sh check`.
   rustFormat,
 
@@ -202,6 +206,13 @@ kPrGateSteps = <String, Map<String, GateCoverage>>{
   'history-guard.yml/no-tracked-secrets': <String, GateCoverage>{
     'Reject tracked baked-in secrets': GateCoverage.local(
       LocalGate.trackedSecretsGuard,
+    ),
+  },
+  'history-guard.yml/regex-ledger-monotonic': <String, GateCoverage>{
+    // Locally tool/pub_get_standalone.sh (bootstrap) has resolved it.
+    'Resolve the standalone packages': _setup,
+    'Regex ledger only grows with the criterion': GateCoverage.local(
+      LocalGate.regexLedgerMonotonic,
     ),
   },
   'leaderboard-worker.yml/test': <String, GateCoverage>{

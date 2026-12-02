@@ -1,0 +1,7 @@
+name: regex_ledger
+description: 正则抠 Dart 源码守卫的账本与豁免表相对基线只随判据改动而升（规则在 fushi/tool/test_flow/regex_ledger_monotonic.dart，CI 在 history-guard.yml 跑；本包只为不装 Flutter 解析 analyzer）。
+publish_to: none
+environment:
+  sdk: ^3.9.0
+dependencies:
+  analyzer: ^14.7.0

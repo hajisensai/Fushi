@@ -42,6 +42,7 @@ GateLane laneOf(LocalGate gate) => switch (gate) {
   LocalGate.oldHistoryGuard ||
   LocalGate.shallowFetchGuard ||
   LocalGate.trackedSecretsGuard ||
+  LocalGate.regexLedgerMonotonic ||
   LocalGate.rustFormat ||
   LocalGate.dartFormat ||
   LocalGate.claudeHookTests ||
@@ -66,6 +67,7 @@ GateRun runOf(LocalGate gate) => switch (gate) {
   LocalGate.oldHistoryGuard ||
   LocalGate.shallowFetchGuard ||
   LocalGate.trackedSecretsGuard ||
+  LocalGate.regexLedgerMonotonic ||
   LocalGate.rustFormat ||
   LocalGate.dartFormat ||
   LocalGate.claudeHookTests ||
@@ -96,6 +98,7 @@ bool loadsHostNativeLibs(LocalGate gate) => switch (gate) {
   LocalGate.oldHistoryGuard ||
   LocalGate.shallowFetchGuard ||
   LocalGate.trackedSecretsGuard ||
+  LocalGate.regexLedgerMonotonic ||
   LocalGate.rustFormat ||
   LocalGate.dartFormat ||
   LocalGate.claudeHookTests ||
@@ -119,6 +122,8 @@ Set<String> providedEnvOf(LocalGate gate) => switch (gate) {
   // secret_guard.sh ci "$BASE_SHA": every commit since the merge base, so a
   // value committed and deleted again on the branch is caught before the push.
   LocalGate.trackedSecretsGuard => const <String>{'BASE_SHA'},
+  // regex_ledger_monotonic.dart "$BASE_SHA": the tables against the merge base.
+  LocalGate.regexLedgerMonotonic => const <String>{'BASE_SHA'},
   _ => const <String>{},
 };
 
@@ -169,6 +174,7 @@ Set<LocalGate> scheduledGates(
       LocalGate.oldHistoryGuard ||
       LocalGate.shallowFetchGuard ||
       LocalGate.trackedSecretsGuard ||
+      LocalGate.regexLedgerMonotonic ||
       LocalGate.rustFormat ||
       LocalGate.dartFormat ||
       LocalGate.claudeHookTests ||
