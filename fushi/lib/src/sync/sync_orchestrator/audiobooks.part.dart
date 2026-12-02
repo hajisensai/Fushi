@@ -231,7 +231,13 @@ extension _SyncOrchestratorAudiobooks on SyncOrchestrator {
           );
       if (hostTombstones != null) {
         for (final String key in diff.toPush) {
-          final SrtBookRow? srt = await _db.getSrtBookByBookKey(key);
+          // key 是 wire 身份（srt-backed 有声书 = 正文 bookKey）：经单一身份换算出它名下的
+          // 配对行（v183 I1），不按 book_key 猜。
+          final SrtBookRow? srt =
+              (await loadAudiobookIdentityRowsByWireIdentity(
+                _db,
+                key,
+              ))?.srtBook;
           if (_hostVetoesPush(
             hostTombstones,
             kinds: const <SyncTombstoneKind>[
