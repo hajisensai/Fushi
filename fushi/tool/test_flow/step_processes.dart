@@ -107,12 +107,17 @@ const String _kPerlGroup =
     r'print STDERR "fushi step: cannot run $file: $!\n"; exit 127;';
 
 /// Why this machine cannot start step processes, or null when it can
-/// (POSIX: perl not found on PATH).
+/// (POSIX: perl not found on PATH). The one test of it: the local batches
+/// (sched_local_runner.dart), the remote nodes' local ends (ssh, git push:
+/// sched_remote_ssh.dart, through [StepProcesses.start]'s
+/// ProcessException) and the scheduler's status
+/// (sched_remote.dart schedNoStepsLine) all say this text.
 String? stepProcessesUnavailable() {
   if (Platform.isWindows) return null;
   if (_posixPerl != null) return null;
-  return 'process groups for heavy steps need perl on PATH (none found in '
-      '${Platform.environment['PATH']}); install perl';
+  return 'this machine has no perl (none on PATH '
+      '${Platform.environment['PATH']}, nor /usr/bin/perl), which every step '
+      'process needs for its process group; install perl';
 }
 
 /// perl, looked up once on this tool's PATH.

@@ -41,6 +41,7 @@ class SchedProbe {
     this.scripts,
     this.prepareMissing,
     this.workerScriptsWhy,
+    this.localWhy,
   });
 
   /// ssh answered.
@@ -85,8 +86,15 @@ class SchedProbe {
   /// scripts yet (it has not read them); says why.
   final String? workerScriptsWhy;
 
+  /// Non-null: this machine could not start the node's local end (ssh, git
+  /// push) -- the probe never reached the node, which says nothing about
+  /// it: no perl here ([schedNoStepsLine]), no ssh here.
+  final String? localWhy;
+
   /// The reason this node takes no work, or null when it may.
   String? get unhealthyWhy {
+    final String? local = localWhy;
+    if (local != null) return 'not reached from here: $local';
     if (!reachable) return 'unreachable${why == null ? '' : ': $why'}';
     if (setupWhy != null) return 'needs worker_setup: $setupWhy';
     if (paused) return 'paused by its owner';
@@ -104,6 +112,15 @@ class SchedProbe {
     return null;
   }
 }
+
+/// The line the scheduler's log and status give when this machine cannot
+/// start step processes at all ([why]: test_flow/step_processes.dart
+/// stepProcessesUnavailable()), null when it can: then no local batch runs
+/// and no remote node is reached, and it is this machine, not the nodes.
+String? schedNoStepsLine(String? why) => why == null
+    ? null
+    : 'this machine cannot start steps: $why -- no local batch runs and no '
+          'remote node is reached until it is fixed';
 
 /// ready() could not bring the slot to the snapshot.
 class SchedRemoteFailure implements Exception {

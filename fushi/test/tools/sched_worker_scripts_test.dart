@@ -13,7 +13,11 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
-import '../../tool/sched/sched_remote_ssh.dart' show schedTrustedInstallScript;
+import '../../tool/sched/sched_remote_ssh.dart'
+    show
+        kSchedTrustedCheckouts,
+        schedTrustedInstallScript,
+        schedTrustedPinCommand;
 import '../../tool/sched/sched_worker_scripts.dart';
 import '../helpers/git_https_server.dart';
 
@@ -407,6 +411,103 @@ void main() {
     ]);
     expect(missing.exitCode, 0, reason: '${missing.stderr}');
     expect('${missing.stdout}'.trim(), anyOf('', 'python'));
+  });
+
+  // Review of #4821: an install kept the 5 newest versions and deleted the
+  // rest, also one a slot (of this daemon or another on the machine) still
+  // runs. A take pins its version in the checkout's lock; an install skips
+  // every pinned version, and the pin goes with the lock.
+  test('an install keeps every version a held slot pinned, whoever took '
+      'it, and only while the lock is there', () {
+    final String home = _slash('${tmp.path}/home');
+    final String scripts = '$home/.fushi-dist/scripts';
+    final List<String> old = <String>[for (int i = 1; i <= 7; i++) '$i' * 40];
+    // Seven older versions, 1 the oldest; a checkout under a workdir of its
+    // own (another daemon's naming) whose lock pins 1, one whose lock pins
+    // 2 is gone again (its listing stays: harmless).
+    final ProcessResult setup = Process.runSync(_bash(), <String>[
+      '-c',
+      r'set -e; H=$1; shift; i=1; for v in "$@"; do '
+          r'mkdir -p "$H/.fushi-dist/scripts/$v"; '
+          r'touch -t "2020010${i}0000" "$H/.fushi-dist/scripts/$v"; '
+          r'i=$((i + 1)); done; '
+          r'mkdir -p "$H/other/place/.git/fushi-dist/lock" "$H/gone"',
+      'x',
+      home,
+      ...old,
+    ]);
+    expect(setup.exitCode, 0, reason: '${setup.stderr}');
+    ProcessResult inCheckout(String dir, String command) =>
+        Process.runSync(_bash(), <String>[
+          '-c',
+          r'cd "$2" && HOME="$1" bash -c "$3"',
+          'x',
+          home,
+          dir,
+          command,
+        ]);
+    final ProcessResult pin = inCheckout(
+      '$home/other/place',
+      schedTrustedPinCommand(old[0]),
+    );
+    expect(pin.exitCode, 0, reason: '${pin.stderr}');
+    expect(
+      File(
+        '$home/other/place/.git/fushi-dist/lock/scripts',
+      ).readAsStringSync().trim(),
+      old[0],
+    );
+    expect(Directory('$home/$kSchedTrustedCheckouts').listSync(), hasLength(1));
+    // A pin never turns a refused take into a granted one, and never fails
+    // a granted take itself (no lock directory to write into).
+    expect(
+      inCheckout(home, 'exit 75 && ${schedTrustedPinCommand(old[1])}').exitCode,
+      75,
+    );
+    expect(
+      inCheckout(
+        '$home/gone',
+        'true && ${schedTrustedPinCommand(old[1])}',
+      ).exitCode,
+      0,
+    );
+
+    final SchedWorkerFiles files = SchedWorkerFiles(
+      version: 'f' * 40,
+      files: <String, List<int>>{'worker_run.sh': utf8.encode('echo run\n')},
+    );
+    File(
+      '${tmp.path}/install.sh',
+    ).writeAsStringSync(schedTrustedInstallScript(files));
+    Set<String> install() {
+      final ProcessResult r = Process.runSync(_bash(), <String>[
+        '-c',
+        'HOME="\$1" bash "\$2"',
+        'x',
+        home,
+        _slash('${tmp.path}/install.sh'),
+      ]);
+      expect(r.exitCode, 0, reason: '${r.stderr}');
+      return <String>{
+        for (final FileSystemEntity e in Directory(scripts).listSync())
+          _slash(e.path).split('/').last,
+      };
+    }
+
+    // The newest five (the new one and 7..4) and the pinned 1.
+    expect(install(), <String>{
+      files.version,
+      old[6],
+      old[5],
+      old[4],
+      old[3],
+      old[0],
+    });
+    // The slot let go (drop / a stale lock taken over): 1 is old like any.
+    Directory(
+      '$home/other/place/.git/fushi-dist/lock',
+    ).deleteSync(recursive: true);
+    expect(install(), <String>{files.version, old[6], old[5], old[4], old[3]});
   });
 
   test('status: version, behind or current, and what the owner has to do', () {

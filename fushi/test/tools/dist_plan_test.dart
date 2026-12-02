@@ -292,6 +292,46 @@ void main() {
         ).single.admits,
         <DistPlatform>{m, l},
       );
+      // A field / static field of a class read through `c.w` / `C.w`: which
+      // declaration `w` is cannot be told from the tokens (second review of
+      // #4821: this pinned the file to Windows and no guard went red).
+      const String field =
+          'class C { final bool w = ${_platform}isWindows; }\n'
+          'final C c = C();\n'
+          "test('a', () {}, skip: c.w ? 'no' : null);";
+      expect(distTestGates(field).single.admits, isNull);
+      expect(
+        distTestGates(
+          'class C { static final bool w = ${_platform}isWindows; }\n'
+          "test('a', () {}, skip: C.w ? 'no' : null);\n"
+          "test('b', () {}, skip: c?.w);",
+        ).map((DistTestGate g) => g.admits),
+        <Set<DistPlatform>?>[null, null],
+      );
+      // `Platform.operatingSystem` compared with a name is a platform check,
+      // either way round; any other use of it cannot be read.
+      const String os =
+          "test('a', () {}, skip: ${_platform}operatingSystem == 'windows' "
+          "? 'no' : null);";
+      expect(distTestGates(os).single.admits, <DistPlatform>{m, l});
+      expect(scanSuiteRequirement(os).platforms, <DistPlatform>{m});
+      expect(
+        distTestGates(
+          "test('a', () {}, skip: 'macos' != ${_platform}operatingSystem);\n"
+          "test('b', () {}, skip: ${_platform}operatingSystem.startsWith('w'));",
+        ).map((DistTestGate g) => g.admits),
+        <Set<DistPlatform>?>[
+          <DistPlatform>{m},
+          null,
+        ],
+      );
+      // Outside a gate it pins like `Platform.isMacOS`.
+      expect(
+        scanSuiteRequirement(
+          "void main() { if (${_platform}operatingSystem == 'macos') {} }",
+        ).platforms,
+        <DistPlatform>{m},
+      );
     });
 
     test('a gate this cannot read is reported as such', () {

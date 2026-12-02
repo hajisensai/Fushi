@@ -122,9 +122,34 @@ typedef SchedWorkerFilesFn =
 String schedTrustedScriptsDir(String version) =>
     '"\$HOME"/.fushi-dist/scripts/$version';
 
+/// Where a trusted worker lists its checkouts (one file each, holding the
+/// checkout's path), under its account's home: every daemon that takes a
+/// slot there adds its checkout ([schedTrustedPinCommand]), whatever its
+/// workdir is called, so an install by any of them sees every pin.
+const String kSchedTrustedCheckouts = '.fushi-dist/checkouts';
+
+/// What a trusted take runs in the checkout once the lock is its own: pins
+/// [version] -- the worker files the slot's steps run until it is taken
+/// again -- in the lock (`.git/fushi-dist/lock/scripts`) and lists the
+/// checkout in [kSchedTrustedCheckouts]. The pin lives inside the lock
+/// directory, so it goes with the lock: a drop, a stale lock taken over,
+/// a lock found gone. Never fails the take (a pin it could not write only
+/// leaves that version to the age rule).
+String schedTrustedPinCommand(String version) =>
+    '{ mkdir -p "\$HOME"/$kSchedTrustedCheckouts && '
+    r'c=$(pwd -P) && '
+    r'''printf '%s\n' "$c" > "$HOME"/'''
+    '$kSchedTrustedCheckouts/'
+    r'"$(printf %s "$c" | cksum | cut -d" " -f1)" && '
+    "printf '%s\\n' $version > .git/fushi-dist/lock/scripts || true; }";
+
 /// The shell script that installs [files] on a trusted worker under
 /// [schedTrustedScriptsDir] (heredocs: the files travel as the script's own
-/// text, nothing is read from a checkout) and keeps the newest 5 versions.
+/// text, nothing is read from a checkout) and keeps the newest 5 versions,
+/// and every older one a slot still runs: one pinned in the lock of a
+/// checkout listed in [kSchedTrustedCheckouts] ([schedTrustedPinCommand]),
+/// by this daemon or any other on the machine -- a step of a tenure must
+/// find the files its take pinned (2026-12-02, review of #4821).
 ///
 /// Every run writes the files into a temp directory first. Then: nothing
 /// there yet -> it is renamed into place in one rename(2) (perl: `mv` onto
@@ -174,10 +199,22 @@ String schedTrustedInstallScript(SchedWorkerFiles files) {
       r'elif ! same; then echo "error: $d does not hold the files of its '
       r'version" >&2; exit 1; fi',
     )
+    ..writeln("pinned=' '")
+    ..writeln('for f in "\$HOME"/$kSchedTrustedCheckouts/*; do')
+    ..writeln(r'  [ -f "$f" ] || continue')
+    ..writeln(
+      r'  v=$(cat "$(cat "$f")/.git/fushi-dist/lock/scripts" 2>/dev/null) '
+      r'|| continue',
+    )
+    ..writeln(r'  pinned="$pinned$v "')
+    ..writeln('done')
     ..writeln(
       r'ls -1dt "$HOME"/.fushi-dist/scripts/*/ 2>/dev/null | '
-      r'tail -n +6 | while IFS= read -r o; do rm -rf "$o"; done',
+      r'tail -n +6 | while IFS= read -r o; do',
     )
+    ..writeln(r'  case "$pinned" in *" $(basename "$o") "*) continue ;; esac')
+    ..writeln(r'  rm -rf "$o"')
+    ..writeln('done')
     ..writeln('exit 0');
   return b.toString();
 }
@@ -551,6 +588,13 @@ class SshSchedRemote implements SchedRemote {
         input: !_shim && specs.isNotEmpty ? _slotScript : null,
         ceiling: specs.isEmpty ? kSchedProbeCeiling : kSchedExeProbeCeiling,
       );
+    } on ProcessException catch (e) {
+      // ssh did not start here (no perl for its process group, no ssh):
+      // this machine's failure, not the node's.
+      return SchedProbe(
+        reachable: false,
+        localWhy: 'cannot start ${e.executable}: ${e.message}',
+      );
     } on Object catch (e) {
       return SchedProbe(reachable: false, why: '$e');
     }
@@ -590,6 +634,7 @@ class SshSchedRemote implements SchedRemote {
       why: p.why,
       executables: p.executables,
       prepareMissing: p.prepareMissing,
+      localWhy: p.localWhy,
       workerScriptsWhy:
           'develop\'s worker scripts not read yet (${have.why ?? 'not checked'})',
     );
@@ -751,7 +796,8 @@ class SshSchedRemote implements SchedRemote {
           // runs `git gc --auto` itself.
           'git config receive.autogc false && '
           '${scripts == null ? '' : 'DIST_SCRIPTS=${schedTrustedScriptsDir(scripts)} '}'
-          'bash -s -- take "\$HOME"/$workdir $tenure 0',
+          'bash -s -- take "\$HOME"/$workdir $tenure 0'
+          '${scripts == null ? '' : ' && ${schedTrustedPinCommand(scripts)}'}',
           input: _slotScript,
           ceiling: kDistTakeGrace,
         );

@@ -24,7 +24,10 @@ import '../../tool/sched/sched_local_runner.dart';
 import '../../tool/sched/sched_work.dart';
 import '../../tool/test_flow/step_processes.dart';
 import '../../tool/test_flow/step_processes_windows.dart'
-    show debugAfterStepProcessCreated;
+    show
+        debugAfterStepProcessCreated,
+        debugFailStepWait,
+        debugStepResourcesHeld;
 import '../helpers/real_until.dart';
 
 /// Whether [pid] is a live process (a zombie is not).
@@ -403,6 +406,52 @@ void main() {
       ], mode: ProcessStartMode.inheritStdio);
       expect(() => p.stdout, throwsStateError);
       expect(await p.exitCode, 5);
+    });
+
+    // Review of #4821: a wait Windows refuses (the process's exit, a pipe's
+    // operations) left handles and memory behind, and the process running.
+    test('the exit cannot be watched: the start fails and gives back every '
+        'handle, and the process does not run', () async {
+      addTearDown(() {
+        debugFailStepWait = null;
+        debugAfterStepProcessCreated = null;
+      });
+      final int before = debugStepResourcesHeld;
+      int? started;
+      debugAfterStepProcessCreated = (int pid) => started = pid;
+      debugFailStepWait = () => true;
+      await expectLater(
+        steps.start('ping', const <String>['-n', '300', '127.0.0.1']),
+        throwsA(isA<ProcessException>()),
+      );
+      expect(started, isNotNull, reason: 'it was created');
+      addTearDown(() => Process.killPid(started!));
+      expect(debugStepResourcesHeld, before);
+      await _gone(started!);
+    });
+
+    test('a pipe cannot be watched: its stream fails, and once the process '
+        'is gone every handle is given back', () async {
+      addTearDown(() => debugFailStepWait = null);
+      final int before = debugStepResourcesHeld;
+      int asked = 0;
+      // The process's exit is watched; each pipe's first operation is not.
+      debugFailStepWait = () => ++asked > 1;
+      final Process p = await steps.start('cmd', const <String>[
+        '/c',
+        'echo',
+        'hi',
+      ]);
+      final List<Object> errors = <Object>[];
+      Future<void> drain(Stream<List<int>> s) =>
+          s.drain<void>().catchError((Object e) => errors.add(e));
+      await Future.wait(<Future<void>>[drain(p.stdout), drain(p.stderr)]);
+      await p.stdin.close();
+      expect(errors, hasLength(2));
+      expect(errors, everyElement(isA<FileSystemException>()));
+      await p.exitCode;
+      await steps.end(p);
+      expect(debugStepResourcesHeld, before);
     });
 
     test('a program that does not exist does not start', () async {

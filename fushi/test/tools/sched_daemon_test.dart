@@ -77,6 +77,8 @@ void main() {
     Duration scanEvery = const Duration(milliseconds: 100),
     String stateName = 'sched',
     SchedOfficialScriptsFn? officialScripts,
+    String? Function()? stepProcessesWhy,
+    void Function(String line)? onLog,
   }) async {
     if (remotes.isNotEmpty) {
       File(configPath()).writeAsStringSync(
@@ -110,6 +112,8 @@ void main() {
       remoteIdleRelease: remoteIdleRelease,
       stalledFor: stalledFor,
       officialScripts: officialScripts,
+      stepProcessesWhy: stepProcessesWhy ?? () => null,
+      onLog: onLog,
     );
     await d.start();
     daemons.add(d);
@@ -373,6 +377,30 @@ void main() {
     expect(journal, hasLength(2));
     expect(journal.first['legacyAnalyzeFrom'], kSchedGeneration);
     expect(journal.last.containsKey('legacyAnalyzeFrom'), isFalse);
+  });
+
+  // Review of #4821: on a POSIX machine without perl no step process can
+  // start, local or ssh; that is said once for the machine, not as every
+  // remote node being unreachable.
+  test('a machine that cannot start steps says so at start and in its '
+      'status', () async {
+    final List<String> logs = <String>[];
+    const String why = 'this machine has no perl (test)';
+    final SchedDaemon d = await startDaemon(
+      stepProcessesWhy: () => why,
+      onLog: logs.add,
+    );
+    final String line = schedNoStepsLine(why)!;
+    expect(line, startsWith('this machine cannot start steps: $why'));
+    expect(d.statusLines(), contains(line));
+    expect(logs.where((String l) => l.endsWith(line)), hasLength(1));
+
+    final SchedDaemon fine = await startDaemon(stateName: 'fine');
+    expect(
+      fine.statusLines().where((String l) => l.contains('cannot start')),
+      isEmpty,
+    );
+    expect(schedNoStepsLine(null), isNull);
   });
 
   group('local leases', () {

@@ -226,6 +226,44 @@ void main() {
     node = make(_shimConfig);
   });
 
+  // Review of #4821: ssh that does not start here (no perl for its process
+  // group) is this machine's failure; the node was never asked.
+  test(
+    'a probe whose ssh cannot start here says so, not unreachable',
+    () async {
+      const String noPerl =
+          'this machine has no perl (none on PATH /usr/bin), which every step '
+          'process needs for its process group; install perl';
+      final SshSchedRemote here = SshSchedRemote(
+        _shimConfig,
+        slotScript: _slotScript,
+        workerFiles: _haveFiles,
+        start:
+            (
+              String executable,
+              List<String> arguments, {
+              Map<String, String>? environment,
+              String? workingDirectory,
+            }) async =>
+                throw ProcessException(executable, arguments, noPerl, 2),
+        killTree: (Process p) async {},
+      );
+      final SchedProbe p = await here.probe();
+      expect(p.localWhy, contains(noPerl));
+      expect(
+        p.unhealthyWhy,
+        startsWith('not reached from here: cannot start '),
+      );
+      expect(p.unhealthyWhy, contains('has no perl'));
+      expect(p.unhealthyWhy, isNot(contains('unreachable')));
+      // A node that does not answer still is.
+      expect(
+        const SchedProbe(reachable: false, why: 'timeout').unhealthyWhy,
+        'unreachable: timeout',
+      );
+    },
+  );
+
   test(
     'the lock is taken once and kept across batches and snapshots',
     () async {
@@ -868,7 +906,11 @@ void main() {
       expect(take.remote, contains('fushi-dist/work-2'));
       expect(take.remote, contains('bash -s -- take'));
       expect(take.remote, contains('DIST_SCRIPTS=$scripts '));
-      expect(take.remote, endsWith('$tenure 0'));
+      // ... and once the lock is its own, the version is pinned in it.
+      expect(
+        take.remote,
+        endsWith('$tenure 0 && ${schedTrustedPinCommand(_files.version)}'),
+      );
       expect(take.stdin, _slotScript);
       expect(t.pushes.single.args, contains('me@mac:fushi-dist/work-2'));
       final _Call checkout = t.calls.firstWhere(

@@ -41,6 +41,29 @@ import 'package:ffi/ffi.dart';
 /// process's pid before anything else is done with it. Null outside tests.
 void Function(int pid)? debugAfterStepProcessCreated;
 
+/// A test's stand-in for RegisterWaitForSingleObject refusing: asked before
+/// each registration (the process's exit, a pipe's first operation), true
+/// fails it. Null outside tests.
+bool Function()? debugFailStepWait;
+
+/// The handles (pipe ends, events, the process) and I/O blocks this file
+/// holds right now: every path, failures included, gives back what it
+/// took (step_processes_test.dart counts them around failed starts).
+int get debugStepResourcesHeld => _held;
+int _held = 0;
+
+/// Counts [handle] as held; returns it.
+int _hold(int handle) {
+  _held++;
+  return handle;
+}
+
+/// Closes [handle], counted by [_hold].
+void _release(int handle) {
+  _held--;
+  _closeHandle(handle);
+}
+
 /// Starts [executable] with [arguments] inside the Job Object [job] (a
 /// handle with JOB_OBJECT_ASSIGN_PROCESS) from its creation on. [mode]:
 /// [ProcessStartMode.normal] or [ProcessStartMode.inheritStdio]. Throws
@@ -171,14 +194,23 @@ Process startProcessInJob(
         throw _startFailure(executable, arguments, null, lastError());
       }
       _closeHandle(pi.ref.hThread);
+      final int process = _hold(pi.ref.hProcess);
       debugAfterStepProcessCreated?.call(pi.ref.dwProcessId);
-      return _JobProcess(
-        pi.ref.dwProcessId,
-        pi.ref.hProcess,
-        ownStdio ? ours[0] : null,
-        ownStdio ? ours[1] : null,
-        ownStdio ? ours[2] : null,
-      );
+      try {
+        return _JobProcess(
+          pi.ref.dwProcessId,
+          process,
+          ownStdio ? ours[0] : null,
+          ownStdio ? ours[1] : null,
+          ownStdio ? ours[2] : null,
+        );
+      } on StateError catch (e) {
+        // Its exit could not be watched: a process nobody can wait for does
+        // not run (its pipes go below).
+        _terminateProcess(process, 0xFFFFFFFF);
+        _release(process);
+        throw ProcessException(executable, arguments, e.message);
+      }
     } finally {
       _deleteAttributes(list);
     }
@@ -190,7 +222,7 @@ Process startProcessInJob(
   } finally {
     // The child has its copies (or was never created).
     for (final int h in toClose) {
-      _closeHandle(h);
+      _release(h);
     }
     arena.releaseAll();
   }
@@ -345,6 +377,7 @@ int _pipeSerial = 0;
       0,
       nullptr,
     );
+    if (ours != _kInvalidHandle) _hold(ours);
     if (ours == _kInvalidHandle) {
       throw ProcessException(
         name,
@@ -367,10 +400,10 @@ int _pipeSerial = 0;
     );
     if (theirs == _kInvalidHandle) {
       final int code = lastError();
-      _closeHandle(ours);
+      _release(ours);
       throw ProcessException(name, const <String>[], _systemMessage(code));
     }
-    return (ours, theirs);
+    return (ours, _hold(theirs));
   } finally {
     arena.releaseAll();
   }
@@ -385,7 +418,7 @@ int _inheritableCopy(int handle) {
     final int self = _currentProcess();
     return _duplicateHandle(self, handle, self, out, 0, 1, _kDuplicateSame) == 0
         ? 0
-        : out.value;
+        : _hold(out.value);
   } finally {
     calloc.free(out);
   }
@@ -430,15 +463,16 @@ void _expect(int delta) {
   _onSignal[id] = onSignal;
   final Pointer<IntPtr> wait = calloc<IntPtr>();
   try {
-    if (_registerWaitFor(
-          wait,
-          object,
-          _waitCallback.nativeFunction,
-          Pointer<Void>.fromAddress(id),
-          _kInfinite,
-          _kWtExecuteInWaitThread | (once ? _kWtExecuteOnlyOnce : 0),
-        ) ==
-        0) {
+    if ((debugFailStepWait?.call() ?? false) ||
+        _registerWaitFor(
+              wait,
+              object,
+              _waitCallback.nativeFunction,
+              Pointer<Void>.fromAddress(id),
+              _kInfinite,
+              _kWtExecuteInWaitThread | (once ? _kWtExecuteOnlyOnce : 0),
+            ) ==
+            0) {
       _onSignal.remove(id);
       throw StateError(
         'RegisterWaitForSingleObject: ${_systemMessage(lastError())}',
@@ -491,12 +525,8 @@ class _Pipe {
     required int length,
   }) {
     if (_handle == 0 || _closing) return _failed(write, _kStatusCancelled);
-    if (_event == 0) {
-      _event = _createEvent(nullptr, 0, 0, nullptr);
-      _iosb = calloc<_IoStatusBlock>();
-      final (int, int) w = _registerWait(_event, _signalled, once: false);
-      _wait = w.$1;
-      _id = w.$2;
+    if (_event == 0 && !_arm()) {
+      return Future<int>.error(_pipeError(_kStatusInsufficientResources));
     }
     _iosb.ref
       ..status = _kStatusPending
@@ -520,6 +550,31 @@ class _Pipe {
     _writing = write;
     _expect(1);
     return (_pending = Completer<int>()).future;
+  }
+
+  /// Makes the event, the I/O block and the wait the pipe's operations
+  /// complete through; false, with none of them left behind, when Windows
+  /// refuses one.
+  bool _arm() {
+    final int event = _createEvent(nullptr, 0, 0, nullptr);
+    if (event == 0) return false;
+    _hold(event);
+    final Pointer<_IoStatusBlock> iosb = calloc<_IoStatusBlock>();
+    _held++;
+    final (int, int) w;
+    try {
+      w = _registerWait(event, _signalled, once: false);
+    } on StateError {
+      calloc.free(iosb);
+      _held--;
+      _release(event);
+      return false;
+    }
+    _event = event;
+    _iosb = iosb;
+    _wait = w.$1;
+    _id = w.$2;
+    return true;
   }
 
   Future<int> _failed(bool write, int status) => !write && _endOfStream(status)
@@ -565,12 +620,13 @@ class _Pipe {
     if (_handle == 0) return;
     if (_event != 0) {
       _unregisterWait(_wait, _id, blocking: true);
-      _closeHandle(_event);
+      _release(_event);
       _event = 0;
       calloc.free(_iosb);
+      _held--;
       _iosb = nullptr;
     }
-    _closeHandle(_handle);
+    _release(_handle);
     _handle = 0;
   }
 }
@@ -718,7 +774,7 @@ final class _JobProcess implements Process {
         ? -1
         : code.value.toSigned(32);
     calloc.free(code);
-    _closeHandle(_process);
+    _release(_process);
     _process = 0;
     // As Dart does: the input of a process that is gone goes nowhere.
     _stdinPipe?.close();
@@ -853,6 +909,7 @@ const int _kStatusEof = 0xC0000011;
 const int _kStatusCancelled = 0xC0000120;
 const int _kStatusPipeBroken = 0xC000014B;
 const int _kStatusPipeClosing = 0xC00000B1;
+const int _kStatusInsufficientResources = 0xC000009A;
 const int _kStatusPipeDisconnected = 0xC00000B0;
 
 final DynamicLibrary _kernel32 = DynamicLibrary.open('kernel32.dll');

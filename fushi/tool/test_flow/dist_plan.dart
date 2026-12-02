@@ -231,6 +231,13 @@ SuiteRequirement scanSuiteRequirement(String source) {
       if (what.isWord('isWindows')) platforms.add(DistPlatform.windows);
       if (what.isWord('isMacOS')) platforms.add(DistPlatform.macos);
     }
+    // `Platform.operatingSystem == 'windows'` is the same check written
+    // another way.
+    final ({String os, bool not, int from, int to})? cmp = _osCompared(toks, i);
+    if (cmp != null && !cmp.not && !gated.contains(cmp.from)) {
+      final DistPlatform? p = _platformNamed(cmp.os);
+      if (p != null && kDistPinnablePlatforms.contains(p)) platforms.add(p);
+    }
   }
   for (final _Gate g in gates) {
     final Set<DistPlatform>? one = g.admits;
@@ -369,11 +376,57 @@ Map<String, List<(int, int)>> _definitions(List<_Tok> toks) {
   return out;
 }
 
+/// A host platform check at [i]: `Platform.isX`, or `Platform.operatingSystem`
+/// (compared with a name, [_osCompared]; any other use of it is a check this
+/// cannot read).
 bool _isPlatformCheck(List<_Tok> toks, int i) =>
     i + 2 < toks.length &&
     toks[i].isWord('Platform') &&
     toks[i + 1].isPunct('.') &&
-    toks[i + 2].text.startsWith('is');
+    (toks[i + 2].text.startsWith('is') ||
+        toks[i + 2].isWord('operatingSystem'));
+
+/// The platform `Platform.operatingSystem` at [i] is compared with, and
+/// whether it is `!=`, and the token range of the comparison:
+/// `Platform.operatingSystem == 'windows'` (or the other way round);
+/// null when [i] is no such comparison.
+({String os, bool not, int from, int to})? _osCompared(List<_Tok> toks, int i) {
+  bool os(int k) =>
+      k >= 0 &&
+      k + 2 < toks.length &&
+      toks[k].isWord('Platform') &&
+      toks[k + 1].isPunct('.') &&
+      toks[k + 2].isWord('operatingSystem');
+  bool eq(int k) =>
+      k >= 0 &&
+      k + 1 < toks.length &&
+      (toks[k].isPunct('=') || toks[k].isPunct('!')) &&
+      toks[k + 1].isPunct('=');
+  if (os(i) && eq(i + 3) && i + 5 < toks.length) {
+    final String? name = toks[i + 5].string;
+    if (name != null) {
+      return (os: name, not: toks[i + 3].isPunct('!'), from: i, to: i + 6);
+    }
+  }
+  // `'windows' == Platform.operatingSystem`.
+  if (toks[i].string != null && eq(i + 1) && os(i + 3)) {
+    return (
+      os: toks[i].string!,
+      not: toks[i + 1].isPunct('!'),
+      from: i,
+      to: i + 6,
+    );
+  }
+  return null;
+}
+
+/// The host [os] names (`Platform.operatingSystem`).
+DistPlatform? _platformNamed(String os) => switch (os) {
+  'windows' => DistPlatform.windows,
+  'macos' => DistPlatform.macos,
+  'linux' => DistPlatform.linux,
+  _ => null,
+};
 
 /// The index of the bracket closing the one at [open], or -1.
 int _closing(List<_Tok> toks, int open) {
@@ -477,6 +530,19 @@ List<_Tok>? _resolved(
   for (int j = from; j < end; j++) {
     final _Tok t = toks[j];
     used.add(j);
+    // `c.w` / `C.w` / `c?.w` where some declaration `w` of the file (a
+    // field, a getter, a method) depends on the host: which one this is
+    // cannot be read from the tokens (2026-12-02, second review of #4821:
+    // `skip: c.w ? ...` with `final bool w = Platform.isWindows;` in a
+    // class pinned the file to Windows and no guard saw it).
+    if (j > 0 &&
+        toks[j - 1].isPunct('.') &&
+        t.string == null &&
+        !t.punct &&
+        !(j > 1 && toks[j - 2].isWord('Platform')) &&
+        platform.contains(t.text)) {
+      return null;
+    }
     final bool name =
         t.string == null &&
         !t.punct &&
@@ -686,6 +752,14 @@ class _SkipEval {
     }
     if (_i >= _t.length) throw const FormatException('end');
     final _Tok t = _t[_i];
+    // Before the literals: `'windows' == Platform.operatingSystem` starts
+    // with one.
+    final ({String os, bool not, int from, int to})? cmp = _osCompared(_t, _i);
+    if (cmp != null) {
+      final bool on = (_platformNamed(cmp.os) == _host) != cmp.not;
+      _i = cmp.to;
+      return _atOperator ? <bool>{on} : _rest();
+    }
     final Set<bool>? known = t.string != null
         ? const <bool>{true}
         : t.isWord('null') || t.isWord('false')
@@ -696,6 +770,12 @@ class _SkipEval {
     if (known != null) {
       _i++;
       return _atOperator ? known : _rest();
+    }
+    if (t.isWord('Platform') &&
+        _at('.', 1) &&
+        _i + 2 < _t.length &&
+        _t[_i + 2].isWord('operatingSystem')) {
+      throw const FormatException('operatingSystem not compared to a name');
     }
     if (t.isWord('Platform') && _at('.', 1) && _i + 2 < _t.length) {
       final bool? on = switch (_t[_i + 2].text) {

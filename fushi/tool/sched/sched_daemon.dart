@@ -59,6 +59,7 @@ import '../test_flow/bounded_log.dart';
 import '../test_flow/heavy_budget.dart';
 import '../test_flow/heavy_history.dart'
     show heavyPadMb, heavyTypicalRuns, kHeavyTypicalWindow, readHeavyHistory;
+import '../test_flow/step_processes.dart' show stepProcessesUnavailable;
 import '../test_flow/heavy_job.dart'
     show heavyBudgetMb, heavySlotCount, readMemorySnapshot;
 import 'sched_exes.dart';
@@ -550,7 +551,9 @@ class SchedDaemon {
     this.busyBackoff = kSchedBusyBackoff,
     this.stalledFor = kSchedStalledFor,
     this.onLog,
+    String? Function()? stepProcessesWhy,
   }) : heavyDir = heavyDir ?? stateDir.parent,
+       _stepsWhy = stepProcessesWhy ?? stepProcessesUnavailable,
        env = environment ?? Platform.environment,
        _workerFiles = SchedWorkerFilesBox(
          files: SchedWorkerFiles.load(_keptWorkerFiles(stateDir)),
@@ -670,6 +673,11 @@ class SchedDaemon {
   late final String token = schedNewToken();
   final Completer<void> _done = Completer<void>();
   final int _startedUs = DateTime.now().microsecondsSinceEpoch;
+
+  /// Why this machine cannot start step processes (test_flow/
+  /// step_processes.dart stepProcessesUnavailable; tests hand in their
+  /// own), said at start and in every status.
+  final String? Function() _stepsWhy;
   bool _retiring = false;
   bool _stopped = false;
   bool _kickQueued = false;
@@ -769,6 +777,8 @@ class SchedDaemon {
       '${schedInJob() ? 'yes' : 'no'}; host executables '
       '${_localExes.isEmpty ? 'none' : (_localExes.toList()..sort()).join(',')}',
     );
+    final String? noSteps = schedNoStepsLine(_stepsWhy());
+    if (noSteps != null) _log(noSteps);
     _readTypical();
     final String? fromEnv = env['FUSHI_DIST_CONFIG'];
     if (fromEnv != null && fromEnv.isNotEmpty) _useConfig(fromEnv);
@@ -3255,6 +3265,7 @@ class SchedDaemon {
           '$kSchedGeneration, build $hash), up ${mins(now - _startedUs)}, '
           '${_sessions.length} session(s), in a job: '
           '${schedInJob() ? 'yes' : 'no'}${_retiring ? ', RETIRING' : ''}',
+      ?schedNoStepsLine(_stepsWhy()),
     ];
     final List<_Task> local = <_Task>[
       for (final _Task t in _tasks.values)
