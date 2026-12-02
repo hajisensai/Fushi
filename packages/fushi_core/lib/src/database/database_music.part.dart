@@ -108,9 +108,7 @@ mixin _FushiDbMusic on _$FushiDatabase {
     }
     final Map<int, Set<String>> touchedDirs = <int, Set<String>>{};
     for (final MusicTracksCompanion raw in batch.tracks) {
-      final String pathKey = musicTrackPathKey(
-        rootRegistry.resolve(raw.path.value),
-      );
+      final String pathKey = musicTrackStoredPathKey(raw.path.value);
       // 落库值是按标签算的原始归属：生效专辑与原始归属同值落下，归组在本事务末尾按
       // 受影响目录重算。
       final MusicTracksCompanion track = raw.copyWith(
@@ -180,10 +178,8 @@ mixin _FushiDbMusic on _$FushiDatabase {
                 uid: r.read(musicTracks.trackUid)!,
                 pathKey:
                     r.read(musicTracks.pathKey) ??
-                    musicTrackPathKey(
-                      rootRegistry.resolve(
-                        r.readWithConverter(musicTracks.path)!,
-                      ),
+                    musicTrackStoredPathKey(
+                      r.readWithConverter(musicTracks.path)!,
                     ),
               ),
             )
@@ -301,10 +297,8 @@ mixin _FushiDbMusic on _$FushiDatabase {
       for (final TypedResult r in await q.get())
         if (musicTrackDirPrefix(
               r.read(musicTracks.pathKey) ??
-                  musicTrackPathKey(
-                    rootRegistry.resolve(
-                      r.readWithConverter(musicTracks.path)!,
-                    ),
+                  musicTrackStoredPathKey(
+                    r.readWithConverter(musicTracks.path)!,
                   ),
             )
             case final String dir)
@@ -381,12 +375,14 @@ mixin _FushiDbMusic on _$FushiDatabase {
             .get();
     return <({String path, int mtimeAt, int size, String trackUid})>[
       for (final MusicTrackRow r in rows)
-        (
-          path: rootRegistry.resolve(r.path),
-          mtimeAt: r.fileMtimeAt,
-          size: r.fileSize,
-          trackUid: r.trackUid,
-        ),
+        // 解析不了（来源已删、宿主没有这个根）= 文件不在，不进比对清单。
+        if (rootRegistry.tryResolve(r.path) case final String path)
+          (
+            path: path,
+            mtimeAt: r.fileMtimeAt,
+            size: r.fileSize,
+            trackUid: r.trackUid,
+          ),
     ];
   }
 
@@ -1655,11 +1651,11 @@ mixin _FushiDbMusic on _$FushiDatabase {
                 sourceKey: d.sourceKey,
                 itemId: d.itemId,
                 title: musicServerDownloadTitleFromPath(
-                  rootRegistry.resolve(d.filePath),
+                  storedPathNamingText(d.filePath),
                 ),
                 album: Value<String?>(
                   musicServerDownloadAlbumFromPath(
-                    rootRegistry.resolve(d.filePath),
+                    storedPathNamingText(d.filePath),
                   ),
                 ),
                 libraryAddedAt: Value<int?>(d.downloadedAt),
@@ -2142,3 +2138,9 @@ String? musicServerDownloadAlbumFromPath(String filePath) {
       .trim();
   return name.isEmpty || name == dir ? null : name;
 }
+
+/// 一条曲目逻辑路径的比较键（[musicTrackPathKey]）：按本机路径算；本机解析不了（来源已删、
+/// 宿主没有这个根）= 文件不在本机，按逻辑路径文本算——这样的行认不回任何本机文件，但整批
+/// 写入 / 比对不因一行失败。
+String musicTrackStoredPathKey(StoredPath path) =>
+    musicTrackPathKey(rootRegistry.tryResolve(path) ?? path.encode());

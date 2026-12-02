@@ -47,6 +47,8 @@ import '../prefs/pref_key.dart';
 import '../prefs/prefs_core.dart';
 import '../storage/root_registry.dart';
 import '../storage/stored_path.dart';
+import 'stored_path_rewrite.dart';
+import 'stored_path_roots.dart';
 import '../storage/stored_path_shape.dart';
 import 'pref_codec.dart';
 import 'sql_functions.dart';

@@ -27,15 +27,14 @@ void main() {
     expect(rootRegistry.resolveNullable(null), isNull);
   });
 
-  test('来源根跟着 media_sources 变化', () async {
+  test('来源根跟着 media_sources 变化（直接对表写的兜底：tableUpdates 流）', () async {
     rootRegistry.registerRoots(
       StorageRootTable(<StorageRootId, String>{StorageRootId.documents: '/d'}),
     );
     final FushiDatabase db = FushiDatabase.forTesting(NativeDatabase.memory());
     addTearDown(db.close);
-    final StreamSubscription<DatabaseDefinedRoots> sub =
-        await bindDatabaseDefinedRoots(db);
-    addTearDown(sub.cancel);
+    final DatabaseRootsBinding binding = await bindDatabaseDefinedRoots(db);
+    addTearDown(binding.cancel);
     final StoredPath inSource = StoredPath.inSource(1, 'ep1.mkv');
     expect(rootRegistry.tryResolve(inSource), isNull);
 
@@ -81,9 +80,8 @@ void main() {
     );
     final FushiDatabase db = FushiDatabase.forTesting(NativeDatabase.memory());
     addTearDown(db.close);
-    final StreamSubscription<DatabaseDefinedRoots> sub =
-        await bindDatabaseDefinedRoots(db);
-    addTearDown(sub.cancel);
+    final DatabaseRootsBinding binding = await bindDatabaseDefinedRoots(db);
+    addTearDown(binding.cancel);
     final StoredPath episode = StoredPath.inRoot(
       StorageRootId.downloads,
       'show/ep1.mkv',
@@ -174,5 +172,167 @@ void main() {
       '["/d/a.ttf"]',
     );
     expect(PathValueReadDiagnostics.undecodable, 2);
+  });
+
+  group('写入口返回时注册表已是新的', () {
+    late FushiDatabase db;
+    late DatabaseRootsBinding binding;
+
+    setUp(() async {
+      rootRegistry.registerRoots(
+        StorageRootTable(<StorageRootId, String>{
+          StorageRootId.documents: '/d',
+          StorageRootId.downloads: '/d/dl',
+        }),
+      );
+      db = FushiDatabase.forTesting(NativeDatabase.memory());
+      binding = await bindDatabaseDefinedRoots(db);
+    });
+
+    tearDown(() async {
+      await binding.cancel();
+      await db.close();
+    });
+
+    MediaSourcesCompanion local(String root, {String kind = 'video'}) =>
+        MediaSourcesCompanion.insert(
+          label: root,
+          mediaKind: kind,
+          transport: const Value<String>('local'),
+          rootPath: root,
+          createdAt: 1,
+        );
+
+    test('insertMediaSource 之后立刻 toStored 来源下的文件得到 fushi-src 形态', () async {
+      final int id = await db.insertMediaSource(local('/mnt/anime'));
+      expect(
+        rootRegistry.toStored('/mnt/anime/s1/e1.mkv'),
+        StoredPath.inSource(id, 's1/e1.mkv'),
+      );
+    });
+
+    test('事务里插来源：同一事务接着写的路径按新根判；回滚后注册表退回库里的真值', () async {
+      await expectLater(
+        db.transaction(() async {
+          final int id = await db.insertMediaSource(local('/mnt/rolled'));
+          expect(
+            rootRegistry.toStored('/mnt/rolled/a.mkv'),
+            StoredPath.inSource(id, 'a.mkv'),
+          );
+          throw StateError('rollback');
+        }),
+        throwsStateError,
+      );
+      expect(
+        rootRegistry.toStored('/mnt/rolled/a.mkv'),
+        StoredPath.external('/mnt/rolled/a.mkv'),
+      );
+    });
+
+    test('setPref(download_save_root) 返回时下载根已换', () async {
+      await db.setPref(
+        kDownloadSaveRootPrefKey,
+        PrefCodec.encode('/mnt/sd/dl'),
+      );
+      expect(
+        rootRegistry.toStored('/mnt/sd/dl/a.mkv'),
+        StoredPath.inRoot(StorageRootId.downloads, 'a.mkv'),
+      );
+    });
+
+    test('插 / 删来源抬跨进程水位（别的进程按水位重读根）', () async {
+      Future<String?> version() => db.getPref(FushiDatabase.prefsVersionKey);
+      final String? before = await version();
+      final int id = await db.insertMediaSource(local('/mnt/v'));
+      final String? afterInsert = await version();
+      expect(afterInsert, isNot(before));
+      await db.deleteMediaSource(id);
+      expect(await version(), isNot(afterInsert));
+    });
+
+    test('删掉同根两条来源里 id 小的那条：另一条名下的行改挂到剩下的来源，照样解析', () async {
+      final int video = await db.insertMediaSource(local('/mnt/m'));
+      final int book = await db.insertMediaSource(
+        local('/mnt/m', kind: 'book'),
+      );
+      expect(video, lessThan(book));
+      final StoredPath episode = rootRegistry.toStored('/mnt/m/a.mkv');
+      expect(episode, StoredPath.inSource(video, 'a.mkv'), reason: '同根取 id 小的');
+      await db
+          .into(db.videoBooks)
+          .insert(
+            VideoBooksCompanion.insert(
+              bookUid: 'v1',
+              title: 'A',
+              videoPath: Value<StoredPath?>(episode),
+              sourceId: Value<int?>(book),
+              playlistJson: Value<String?>(
+                '[{"path":"fushi-src://$video/a.mkv"},{"path":"https://h/x"}]',
+              ),
+            ),
+          );
+
+      await db.deleteMediaSource(video);
+
+      final VideoBookRow row = await (db.select(
+        db.videoBooks,
+      )..where(($VideoBooksTable t) => t.bookUid.equals('v1'))).getSingle();
+      expect(row.videoPath, StoredPath.inSource(book, 'a.mkv'));
+      expect(rootRegistry.resolve(row.videoPath!), '/mnt/m/a.mkv');
+      expect(
+        row.playlistJson,
+        '[{"path":"fushi-src://$book/a.mkv"},{"path":"https://h/x"}]',
+      );
+    });
+
+    test('删掉有保留条目的视频来源：条目路径落到受管根 / fushi-ext:，删完照样解析', () async {
+      final int id = await db.insertMediaSource(local('/mnt/solo'));
+      final int inDocs = await db.insertMediaSource(local('/d/videos'));
+      await db
+          .into(db.videoBooks)
+          .insert(
+            VideoBooksCompanion.insert(
+              bookUid: 'kept',
+              title: 'K',
+              videoPath: Value<StoredPath?>(
+                rootRegistry.toStored('/mnt/solo/k.mkv'),
+              ),
+              sourceId: Value<int?>(id),
+              coverPath: Value<StoredPath?>(
+                rootRegistry.toStored('/mnt/solo/k.jpg'),
+              ),
+            ),
+          );
+      await db
+          .into(db.videoBooks)
+          .insert(
+            VideoBooksCompanion.insert(
+              bookUid: 'docs',
+              title: 'D',
+              videoPath: Value<StoredPath?>(
+                rootRegistry.toStored('/d/videos/x.mkv'),
+              ),
+              sourceId: Value<int?>(inDocs),
+            ),
+          );
+
+      await db.deleteMediaSource(id);
+      await db.deleteMediaSource(inDocs);
+
+      final Map<String, VideoBookRow> rows = <String, VideoBookRow>{
+        for (final VideoBookRow r in await db.select(db.videoBooks).get())
+          r.bookUid: r,
+      };
+      expect(rows['kept']!.sourceId, isNull, reason: '条目保留（FK setNull）');
+      expect(rows['kept']!.videoPath, StoredPath.external('/mnt/solo/k.mkv'));
+      expect(rows['kept']!.coverPath, StoredPath.external('/mnt/solo/k.jpg'));
+      expect(
+        rows['docs']!.videoPath,
+        StoredPath.inRoot(StorageRootId.documents, 'videos/x.mkv'),
+      );
+      for (final VideoBookRow r in rows.values) {
+        expect(rootRegistry.tryResolve(r.videoPath!), isNotNull);
+      }
+    });
   });
 }

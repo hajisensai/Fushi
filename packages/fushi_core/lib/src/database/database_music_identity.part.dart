@@ -197,7 +197,7 @@ Future<MusicScanUidRemap> _remapScannedMusicTracks(
   if (fresh.isEmpty) return (tracks: trackRemap, albums: albumRemap);
   final List<String> keys = <String>{
     for (final MusicTracksCompanion t in fresh)
-      musicTrackPathKey(rootRegistry.resolve(t.path.value)),
+      musicTrackStoredPathKey(t.path.value),
   }.toList();
   final Map<MusicTrackIdentityKey, List<MusicTrackRow>> byIdentity =
       <MusicTrackIdentityKey, List<MusicTrackRow>>{};
@@ -227,7 +227,7 @@ Future<MusicScanUidRemap> _remapScannedMusicTracks(
   for (final MusicTracksCompanion t in fresh) {
     final List<MusicTrackRow>? candidates =
         byIdentity[_identityOf(
-          pathKey: musicTrackPathKey(rootRegistry.resolve(t.path.value)),
+          pathKey: musicTrackStoredPathKey(t.path.value),
           cueStartMs: t.cueStartMs.present ? t.cueStartMs.value : null,
           durationMs: t.durationMs.present ? t.durationMs.value : null,
           sampleRate: t.sampleRate.present ? t.sampleRate.value : null,
@@ -631,8 +631,8 @@ mixin _FushiDbMusicIdentity on _$FushiDatabase {
     await transaction(() async {
       for (final MusicTrackRow track in owned) {
         final bool hidden = track.hiddenAt != null;
-        // 曲目路径是逻辑路径（多半是 `fushi-src://<本来源>/…`）：按本机路径判归属；
-        // 本机解析不了（根已不在）就没有可接手的来源。
+        // 曲目路径是逻辑路径：按本机路径判归属；本机解析不了（根已不在）就没有可接手的
+        // 来源。
         final String? absolute = rootRegistry.tryResolve(track.path);
         MediaSourceRow? cover;
         if (absolute != null) {
@@ -646,20 +646,11 @@ mixin _FushiDbMusicIdentity on _$FushiDatabase {
           }
         }
         if (cover != null) {
-          // 换了来源，路径也换成相对新来源根表达（旧来源行随后删除，旧形态会悬空）。
-          final StoredPath moved = StoredPath.inSource(
-            cover.id,
-            ctx.split(ctx.relative(absolute!, from: cover.rootPath)).join('/'),
-          );
+          // 只改归属；路径形态由删来源事务统一重新判根（[rehomeStoredPathsOfSource]）。
           await (update(musicTracks)..where(
                 ($MusicTracksTable t) => t.trackUid.equals(track.trackUid),
               ))
-              .write(
-                MusicTracksCompanion(
-                  sourceId: Value<int?>(cover.id),
-                  path: Value<StoredPath>(moved),
-                ),
-              );
+              .write(MusicTracksCompanion(sourceId: Value<int?>(cover.id)));
           if (!hidden) reassigned++;
         } else if (hidden) {
           // 已软删（隐藏即软删），只清墓碑：离开「已移除的曲目」，不能再被恢复。

@@ -24,6 +24,7 @@ import 'package:meta/meta.dart' show visibleForTesting;
 import '../database/database.dart';
 import '../database/database_host_context.dart';
 import '../database/stored_path_roots.dart';
+import '../prefs/prefs_core.dart';
 import '../utils/fushi_debug_print.dart';
 import 'stored_path.dart';
 import 'stored_path_mapper.dart';
@@ -35,6 +36,7 @@ final class RootRegistry {
 
   StorageRootTable? _roots;
   DatabaseDefinedRoots _databaseRoots = DatabaseDefinedRoots.none;
+  FushiDatabase? _boundDatabase;
   StoredPathMapper? _mapper;
   StoredPathMapper? _rootDefinitionMapper;
 
@@ -49,6 +51,12 @@ final class RootRegistry {
         'host must call rootRegistry.registerRoots(...) before resolving '
         'stored paths',
       ));
+
+  /// 宿主登记的受管根表。没登记时抛 [StateError]（同 [mapper]）。
+  StorageRootTable get hostRoots {
+    mapper; // 没登记就抛 StateError。
+    return _roots!;
+  }
 
   /// 登记（或在数据根迁移后重新登记）本宿主的受管根（含同一处的别名写法与默认下载根）。
   void registerRoots(StorageRootTable roots) {
@@ -99,9 +107,21 @@ final class RootRegistry {
   StoredPath? toStoredNullable(String? value) =>
       value == null || value.isEmpty ? null : mapper.classify(value);
 
+  /// [db] 是本注册表绑定的库（[bindDatabaseDefinedRoots]）时，现读它定义的根并整体替换。
+  ///
+  /// fushi_core 里改来源表 / 下载根偏好的写入口都在**自己的事务里改完之后**（库里定义的根
+  /// 已经是新的）与**最外层事务结束之后**（提交或回滚）各调一次：写入口返回时注册表已经是
+  /// 新的，紧接着写进来的路径按新根判（不依赖异步的 `tableUpdates` 流）；回滚后回到库里的
+  /// 真值。别的库（备份副本、合并预览）的写入不动注册表。
+  Future<void> refreshDatabaseRootsOf(FushiDatabase db) async {
+    if (!identical(db, _boundDatabase)) return;
+    registerDatabaseRoots(await readDatabaseDefinedRoots(db));
+  }
+
   /// 回到没登记的状态（测试用）。
   @visibleForTesting
   void reset() {
+    _boundDatabase = null;
     _roots = null;
     _databaseRoots = DatabaseDefinedRoots.none;
     _mapper = null;
@@ -112,19 +132,61 @@ final class RootRegistry {
 /// 本 isolate 的根注册表。
 final RootRegistry rootRegistry = RootRegistry._();
 
+/// 只用来**起名字**（标题、专辑名从文件名 / 目录名推断）的路径文本：本机解析得了用本机
+/// 路径，否则用逻辑路径里的相对段 / 外部路径 / URI——文件名与上级目录名在两种写法里相同。
+/// 不得拿它开文件。
+String storedPathNamingText(StoredPath path) =>
+    rootRegistry.tryResolve(path) ??
+    switch (path) {
+      RootedPath(:final String rel) || SourcePath(:final String rel) => rel,
+      ExternalPath(:final String absolute) => absolute,
+      UriPath(:final String uri) => uri,
+    };
+
+/// [bindDatabaseDefinedRoots] 的绑定；这一代连接关闭时 [cancel]。
+final class DatabaseRootsBinding {
+  DatabaseRootsBinding._(this._db, this._tables, this._snapshots);
+
+  final FushiDatabase _db;
+  final StreamSubscription<void> _tables;
+  final void Function(PrefsSnapshotReplaced event) _snapshots;
+
+  /// 解除绑定：不再跟随这条连接（库里定义的根保留最后一次读到的值）。
+  Future<void> cancel() async {
+    _db.prefsCore.removeSnapshotListener(_snapshots);
+    if (identical(rootRegistry._boundDatabase, _db)) {
+      rootRegistry._boundDatabase = null;
+    }
+    await _tables.cancel();
+  }
+}
+
 /// 把 [db] 里定义的根（本地来源根、下载根偏好，fushi_core [readDatabaseDefinedRoots]）登记进
-/// [rootRegistry]，并跟着 `media_sources` / `preferences` 的变化更新。返回的订阅在这一代
-/// 连接关闭时取消。
-Future<StreamSubscription<DatabaseDefinedRoots>> bindDatabaseDefinedRoots(
-  FushiDatabase db,
-) async {
+/// [rootRegistry]，并跟着它们的变化更新。三条路各管一种变化：
+///
+/// - **本连接**的写入：fushi_core 的写入口在写完后同步刷新（[RootRegistry.refreshDatabaseRootsOf]，
+///   `FushiDatabase.insertMediaSource` / `deleteMediaSource` / 偏好写入口），写入口返回时注册表已是新的；
+/// - **同一 isolate 里别的写法**（直接对表下语句）：`tableUpdates` 流兜底；
+/// - **别的进程 / 连接**：来源表写入与下载根偏好都抬跨进程水位 `prefs_version`，本进程的偏好
+///   缓存按水位重载（[PrefsSnapshotCause.crossProcess] 等）后在这里重读。
+///
+/// 返回的绑定在这一代连接关闭时取消。
+Future<DatabaseRootsBinding> bindDatabaseDefinedRoots(FushiDatabase db) async {
+  rootRegistry._boundDatabase = db;
   rootRegistry.registerDatabaseRoots(await readDatabaseDefinedRoots(db));
-  return db
+  final StreamSubscription<void> tables = db
       .watchPrefRowsOrTablesChanged(<ResultSetImplementation<dynamic, dynamic>>[
         db.mediaSources,
       ])
-      .asyncMap((void _) => readDatabaseDefinedRoots(db))
-      .listen(rootRegistry.registerDatabaseRoots);
+      .asyncMap((void _) => rootRegistry.refreshDatabaseRootsOf(db))
+      .listen(null);
+  void onSnapshot(PrefsSnapshotReplaced event) {
+    if (!event.baseReplaced) return;
+    unawaited(rootRegistry.refreshDatabaseRootsOf(db));
+  }
+
+  db.prefsCore.addSnapshotListener(onSnapshot);
+  return DatabaseRootsBinding._(db, tables, onSnapshot);
 }
 
 /// 写入边界遇到解不开的值（值本该是 JSON 却解不开）：路径类值落库前必须经形态换算，换不了

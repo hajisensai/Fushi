@@ -1,0 +1,399 @@
+/// 按路径列清单（[kStoredPathColumns]）与路径类偏好键改写库里路径值的**唯一实现**（第 3 批
+/// D2-core）。两个调用方共用它：
+///
+/// - v183 `d2/*` 段：裸绝对路径 → 逻辑路径（`migrations/v183/d2_paths.dart`）；
+/// - 运行期删来源：`fushi-src://<被删来源>/…` → 按去掉这条来源后的根重新判根
+///   （[rehomeStoredPathsOfSource]，`FushiDatabase.deleteMediaSource` 的同一事务里）。
+///
+/// 列改写是集合 SQL（设计 §2.6）：一次读出这一列满足条件的**不同**值，在 Dart 里按形态换算，
+/// 有变化的「旧值 → 新值」按批写进带主键的临时映射表，唯一约束里的列先按清单声明的留行顺序
+/// 并掉撞键的行，最后一条 `UPDATE` 改完整列。
+library;
+
+import 'package:drift/drift.dart';
+
+import '../prefs/pref_key.dart';
+import '../storage/root_registry.dart';
+import '../storage/stored_path.dart';
+import '../storage/stored_path_mapper.dart';
+import '../storage/stored_path_shape.dart';
+import 'database.dart';
+import 'stored_path_inventory.dart';
+import 'stored_path_roots.dart';
+
+/// 每批写进映射表的值个数（设计 §2.6）。
+const int kStoredPathRewriteBatchSize = 500;
+
+/// 一列改写的计数（v183 写进段账本 `detail_json`）。
+final class StoredPathColumnCounts {
+  /// 改了的不同值个数。
+  int distinctRewritten = 0;
+
+  /// 改了的行数。
+  int rowsRewritten = 0;
+
+  /// 新值是 `fushi-ext:` 的不同值个数。
+  int external = 0;
+
+  /// 空串改成 NULL 的行数（v183）。
+  int emptiedToNull = 0;
+
+  /// 空串行删掉的行数（v183）。
+  int emptyRowsDeleted = 0;
+
+  /// 按形态解不开、原样保留的不同值个数。
+  int undecodable = 0;
+
+  /// 撞键并掉的行数（[UniquePathKey]）。
+  int collisionRowsMerged = 0;
+
+  /// 账本形态。
+  Map<String, int> toJson() => <String, int>{
+    'distinctRewritten': distinctRewritten,
+    'rowsRewritten': rowsRewritten,
+    'external': external,
+    'emptiedToNull': emptiedToNull,
+    'emptyRowsDeleted': emptyRowsDeleted,
+    'undecodable': undecodable,
+    'collisionRowsMerged': collisionRowsMerged,
+  };
+}
+
+/// [spec] 这一列的 SQL 表名 / 列名（带引号）与行条件（`AND (...)`，没有时空串）。
+({String table, String col, String andFilter}) storedPathColumnSql(
+  FushiDatabase db,
+  StoredPathColumn spec,
+) {
+  final GeneratedColumn<Object> column = spec.of(db);
+  final String? filter = spec.rowFilter;
+  return (
+    table: '"${column.tableName}"',
+    col: '"${column.name}"',
+    andFilter: filter == null ? '' : ' AND ($filter)',
+  );
+}
+
+/// 改写 [spec] 这一列里满足 [where]（SQL 条件，引用列名用 `storedPathColumnSql` 的 `col`）的
+/// 非空值：每个值按列的形态经 [elements] 换算。[counts] 累计计数（不处理空串，那是 v183 的
+/// 事）；[checkpoint] 每写完一批映射调一次（故障注入用）。
+Future<void> rewriteStoredPathColumn(
+  FushiDatabase db,
+  StoredPathColumn spec, {
+  required String where,
+  required PathElementMapper elements,
+  required StoredPathColumnCounts counts,
+  void Function(String label)? checkpoint,
+}) async {
+  final GeneratedColumn<Object> column = spec.of(db);
+  final (:String table, :String col, :String andFilter) = storedPathColumnSql(
+    db,
+    spec,
+  );
+  final List<QueryRow> rows = await db
+      .customSelect(
+        'SELECT DISTINCT $col AS v FROM $table '
+        "WHERE $col IS NOT NULL AND $col <> '' AND ($where)$andFilter",
+      )
+      .get();
+  if (rows.isEmpty) return;
+
+  await db.customStatement(
+    'CREATE TEMP TABLE IF NOT EXISTS stored_path_map '
+    '(old TEXT NOT NULL PRIMARY KEY, new TEXT NOT NULL) WITHOUT ROWID',
+  );
+  await db.customStatement('DELETE FROM temp.stored_path_map');
+  try {
+    final List<(String, String)> pending = <(String, String)>[];
+    int written = 0;
+    Future<void> flush() async {
+      if (pending.isEmpty) return;
+      await db.customStatement(
+        'INSERT INTO temp.stored_path_map (old, new) VALUES '
+        '${List<String>.filled(pending.length, '(?, ?)').join(', ')}',
+        <Object?>[
+          for (final (String old, String next) in pending) ...<Object?>[
+            old,
+            next,
+          ],
+        ],
+      );
+      written += pending.length;
+      checkpoint?.call('${column.tableName}.${column.name}@$written');
+      pending.clear();
+    }
+
+    for (final QueryRow row in rows) {
+      final String value = row.read<String>('v');
+      final String next;
+      try {
+        next = spec.shape.rewrite(value, elements);
+      } on FormatException {
+        counts.undecodable++;
+        continue;
+      }
+      if (next == value) continue;
+      pending.add((value, next));
+      counts.distinctRewritten++;
+      if (next.startsWith(StoredPath.externalPrefix)) counts.external++;
+      if (pending.length >= kStoredPathRewriteBatchSize) await flush();
+    }
+    await flush();
+    if (written == 0) return;
+
+    if (spec.unique case final UniquePathKey unique) {
+      counts.collisionRowsMerged += await mergeStoredPathCollisions(
+        db,
+        spec,
+        unique,
+      );
+    }
+    counts.rowsRewritten += await db.customUpdate(
+      'UPDATE $table SET $col = '
+      '(SELECT m.new FROM temp.stored_path_map AS m WHERE m.old = $table.$col) '
+      'WHERE $col IN (SELECT old FROM temp.stored_path_map)$andFilter',
+      updates: <TableInfo<Table, Object?>>{_tableOf(db, column)},
+      updateKind: UpdateKind.update,
+    );
+  } finally {
+    await db.customStatement('DROP TABLE IF EXISTS temp.stored_path_map');
+  }
+}
+
+TableInfo<Table, Object?> _tableOf(
+  FushiDatabase db,
+  GeneratedColumn<Object> column,
+) => db.allTables.firstWhere(
+  (TableInfo<Table, Object?> t) => t.actualTableName == column.tableName,
+);
+
+/// 改写前删掉撞键的行（[unique]）：按「路径列以外的唯一键列 + 改写后的值」分组，每组按
+/// [UniquePathKey.keepOrder] 留第一行。返回删掉的行数。映射表 `temp.stored_path_map` 须已
+/// 建好（空表也行：结构守卫就在空映射上跑这条 SQL，列名写错即红）。
+Future<int> mergeStoredPathCollisions(
+  FushiDatabase db,
+  StoredPathColumn spec,
+  UniquePathKey unique,
+) {
+  final (:String table, :String col, :String andFilter) = storedPathColumnSql(
+    db,
+    spec,
+  );
+  final String partition = <String>[
+    for (final String other in unique.otherColumns) '"$other"',
+    'coalesce((SELECT m.new FROM temp.stored_path_map AS m '
+        'WHERE m.old = $table.$col), $col)',
+  ].join(', ');
+  return db.customUpdate(
+    'DELETE FROM $table WHERE rowid IN ('
+    'SELECT rid FROM (SELECT rowid AS rid, row_number() OVER ('
+    'PARTITION BY $partition ORDER BY ${unique.keepOrder}) AS rn '
+    'FROM $table WHERE $col IS NOT NULL$andFilter) WHERE rn > 1)',
+    updateKind: UpdateKind.delete,
+  );
+}
+
+/// 有路径类键的两张偏好表。
+enum PathPrefTable {
+  /// `preferences`（按 `key` 定位一行）。
+  preferences('preferences', 'key'),
+
+  /// `profile_settings`（按 `id` 定位一行；同一键在多个 Profile 里各一行）。
+  profileSettings('profile_settings', 'id');
+
+  const PathPrefTable(this.sqlName, this.rowKey);
+
+  /// 表名（SQL）。
+  final String sqlName;
+
+  /// 定位一行用的列。
+  final String rowKey;
+}
+
+/// [registry] 里声明了 `pathShape` 的键 → 形态。
+Map<String, PathValueShape> pathPrefShapesOf(PrefKeyRegistry registry) =>
+    <String, PathValueShape>{
+      for (final PrefKey<Object?> key in registry.pathKeys)
+        key.name: key.pathShape!,
+    };
+
+/// 改写 [target] 里路径类键（[shapes]）的值：偏好值带 `PrefCodec` 标签，只改标签后的正文
+/// （[rewritePrefPathValue]），按形态取 [elementsFor] 的换算。[valueContains] 非 null 时只
+/// 读值里含这段文本的行。[live] 为 true（运行期）时 `preferences` 的改动经
+/// [FushiDatabase.writePrefRowsDirect] 落库（进本连接偏好缓存的提交报告、按键类别抬水位）；
+/// v183 段在开库前跑，没有缓存可报告，直接改行。返回（改了的行数, 解不开的行数）。
+Future<({int rewritten, int undecodable})> rewritePathPrefRows(
+  FushiDatabase db,
+  PathPrefTable target,
+  Map<String, PathValueShape> shapes, {
+  required PathElementMapper Function(PathValueShape shape) elementsFor,
+  required bool live,
+  String? valueContains,
+}) async {
+  if (shapes.isEmpty) return (rewritten: 0, undecodable: 0);
+  final List<String> keys = shapes.keys.toList()..sort();
+  final List<QueryRow> rows = await db
+      .customSelect(
+        'SELECT ${target.rowKey} AS k, key, value FROM ${target.sqlName} '
+        'WHERE key IN (${List<String>.filled(keys.length, '?').join(', ')})'
+        '${valueContains == null ? '' : ' AND instr(value, ?) > 0'}',
+        variables: <Variable<Object>>[
+          for (final String key in keys) Variable<String>(key),
+          if (valueContains != null) Variable<String>(valueContains),
+        ],
+      )
+      .get();
+  int rewritten = 0;
+  int undecodable = 0;
+  for (final QueryRow row in rows) {
+    final String key = row.read<String>('key');
+    final String value = row.read<String>('value');
+    final PathValueShape shape = shapes[key]!;
+    final String next;
+    try {
+      next = rewritePrefPathValue(value, shape, elementsFor(shape));
+    } on FormatException {
+      undecodable++;
+      continue;
+    }
+    if (next == value) continue;
+    switch (target) {
+      case PathPrefTable.preferences when live:
+        await db.writePrefRowsDirect(
+          <String, String?>{key: next},
+          () => db.customStatement(
+            'UPDATE preferences SET value = ? WHERE key = ?',
+            <Object?>[next, key],
+          ),
+        );
+      case PathPrefTable.preferences:
+        await db.customUpdate(
+          'UPDATE preferences SET value = ?1 WHERE key = ?2',
+          variables: <Variable<Object>>[
+            Variable<String>(next),
+            Variable<String>(key),
+          ],
+          updateKind: UpdateKind.update,
+        );
+      case PathPrefTable.profileSettings:
+        await db.customUpdate(
+          'UPDATE profile_settings SET value = ?1 WHERE id = ?2',
+          variables: <Variable<Object>>[
+            Variable<String>(next),
+            Variable<int>(row.read<int>('k')),
+          ],
+          updates: <TableInfo<Table, Object?>>{db.profileSettings},
+          updateKind: UpdateKind.update,
+        );
+    }
+    rewritten++;
+  }
+  return (rewritten: rewritten, undecodable: undecodable);
+}
+
+/// 删来源 [source] 前，把库里每一处 `fushi-src://<source.id>/…`（路径列清单的整值列与
+/// JSON 形态列、两张偏好表里的路径类键）先解析成本机绝对路径，再按**去掉这条来源后**的根
+/// 重新判根：交给仍覆盖它的来源、受管根，或落 `fushi-ext:`（无损）。必须在删来源的同一
+/// 事务里、来源行还在时调。
+///
+/// 为什么要做：来源删掉后条目按设计保留（FK `onDelete: setNull`），文件也还在原处；而同一
+/// 文件夹登记成多条来源时换算器取 id 小的那条，所以引用这条来源的不只是它自己名下的行。
+/// 不改写，这些行（视频 / 书 / 曲目、sidecar、合集封面、字幕、播放列表、偏好……）就解析
+/// 不了——v182 存绝对路径时删来源照常能用，这是回归。返回改了的值个数（诊断）。
+Future<int> rehomeStoredPathsOfSource(
+  FushiDatabase db,
+  MediaSourceRow source,
+) async {
+  final String prefix = '${StoredPath.sourcePrefix}${source.id}/';
+  final DatabaseDefinedRoots defined = await readDatabaseDefinedRoots(db);
+  if (!defined.sources.containsKey(source.id)) return 0;
+  final _RehomeMappers mappers = _RehomeMappers(defined, source.id);
+  final _RehomingElements paths = _RehomingElements(
+    prefix,
+    mappers.withSource,
+    () => mappers.withoutSource,
+  );
+  final _RehomingElements rootDefinitions = _RehomingElements(
+    prefix,
+    mappers.withSource,
+    () => mappers.rootDefinitionsWithoutSource,
+  );
+  PathElementMapper elementsFor(PathValueShape shape) =>
+      shape is RootDefinitionShape ? rootDefinitions : paths;
+
+  final StoredPathColumnCounts counts = StoredPathColumnCounts();
+  for (final StoredPathColumn spec in kStoredPathColumns) {
+    final String col = storedPathColumnSql(db, spec).col;
+    await rewriteStoredPathColumn(
+      db,
+      spec,
+      where: "instr($col, '$prefix') > 0",
+      elements: elementsFor(spec.shape),
+      counts: counts,
+    );
+  }
+  int total = counts.distinctRewritten;
+  final Map<String, PathValueShape> shapes = pathPrefShapesOf(db.prefRegistry);
+  for (final PathPrefTable table in PathPrefTable.values) {
+    total += (await rewritePathPrefRows(
+      db,
+      table,
+      shapes,
+      elementsFor: elementsFor,
+      live: true,
+      valueContains: prefix,
+    )).rewritten;
+  }
+  return total;
+}
+
+/// 删来源时用的两组换算器（惰性：没有值要改时不碰根注册表）。
+final class _RehomeMappers {
+  _RehomeMappers(this._defined, this._sourceId);
+
+  final DatabaseDefinedRoots _defined;
+  final int _sourceId;
+
+  late final DatabaseDefinedRoots _without = DatabaseDefinedRoots(
+    sources: <int, String>{
+      for (final MapEntry<int, String> e in _defined.sources.entries)
+        if (e.key != _sourceId) e.key: e.value,
+    },
+    rejectedSources: _defined.rejectedSources,
+    downloadSaveRoot: _defined.downloadSaveRoot,
+  );
+
+  late final StoredPathMapper withSource = buildStoredPathMapper(
+    rootRegistry.hostRoots,
+    _defined,
+  );
+
+  late final StoredPathMapper withoutSource = buildStoredPathMapper(
+    rootRegistry.hostRoots,
+    _without,
+  );
+
+  late final StoredPathMapper rootDefinitionsWithoutSource =
+      rootDefinitionMapper(rootRegistry.hostRoots, _without);
+}
+
+/// 只动以 [_prefix]（`fushi-src://<被删来源>/`）开头的元素：先用含这条来源的换算器解析成
+/// 绝对路径，再用不含它的换算器判根。
+final class _RehomingElements implements PathElementMapper {
+  _RehomingElements(this._prefix, this._with, this._without);
+
+  final String _prefix;
+  final StoredPathMapper _with;
+  final StoredPathMapper Function() _without;
+
+  String _rehome(String value) {
+    if (!value.startsWith(_prefix)) return value;
+    final StoredPath stored = StoredPath.parse(value);
+    return _without().classify(_with.resolve(stored)).encode();
+  }
+
+  @override
+  String path(String value) => _rehome(value);
+
+  @override
+  String fileUri(String value) => _rehome(value);
+}

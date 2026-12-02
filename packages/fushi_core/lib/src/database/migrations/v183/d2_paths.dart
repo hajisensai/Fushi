@@ -39,11 +39,12 @@ import '../../../storage/stored_path_shape.dart';
 import '../../database.dart';
 import '../../database_host_context.dart';
 import '../../stored_path_inventory.dart';
+import '../../stored_path_rewrite.dart';
 import '../../stored_path_roots.dart';
 import 'segment.dart';
 
 /// 每批写进映射表的值个数（设计 §2.6）。
-const int kD2BatchSize = 500;
+const int kD2BatchSize = kStoredPathRewriteBatchSize;
 
 /// `d2/preferences` 段 id。
 const String kD2PreferencesSegmentId = 'd2/preferences';
@@ -71,13 +72,13 @@ Future<List<DbSegment>> expandD2Paths(V183SegmentContext ctx) async {
     DbSegment(
       kD2PreferencesSegmentId,
       (V183SegmentContext segment) =>
-          rewriteD2Preferences(segment, D2PrefTable.preferences),
+          rewriteD2Preferences(segment, PathPrefTable.preferences),
       owner: 'D2-core',
     ),
     DbSegment(
       kD2ProfileSettingsSegmentId,
       (V183SegmentContext segment) =>
-          rewriteD2Preferences(segment, D2PrefTable.profileSettings),
+          rewriteD2Preferences(segment, PathPrefTable.profileSettings),
       owner: 'D2-core',
     ),
   ];
@@ -133,7 +134,7 @@ Future<void> rewriteD2Table(
   _recordRejectedSources(ctx, mappers);
   for (final StoredPathColumn spec in columns) {
     final GeneratedColumn<Object> column = spec.of(ctx.db);
-    final _ColumnCounts counts = await _rewriteColumn(
+    final StoredPathColumnCounts counts = await _rewriteColumn(
       ctx,
       column,
       spec,
@@ -158,44 +159,24 @@ String d2RewriteValue(
   StoredPathMapper mapper,
 ) => shape.rewrite(value, StoringPathElements(mapper.classify));
 
-final class _ColumnCounts {
-  int distinctRewritten = 0;
-  int rowsRewritten = 0;
-  int external = 0;
-  int emptiedToNull = 0;
-  int emptyRowsDeleted = 0;
-  int undecodable = 0;
-  int collisionRowsMerged = 0;
-
-  Map<String, int> toJson() => <String, int>{
-    'distinctRewritten': distinctRewritten,
-    'rowsRewritten': rowsRewritten,
-    'external': external,
-    'emptiedToNull': emptiedToNull,
-    'emptyRowsDeleted': emptyRowsDeleted,
-    'undecodable': undecodable,
-    'collisionRowsMerged': collisionRowsMerged,
-  };
-}
-
 /// SQL：值不是三种逻辑路径形态之一（已改写的值不再读，重入）。
 String _notStoredForm(String col) => <String>[
   for (final String prefix in StoredPath.fushiPrefixes)
     "substr($col, 1, ${prefix.length}) <> '$prefix'",
 ].join(' AND ');
 
-Future<_ColumnCounts> _rewriteColumn(
+Future<StoredPathColumnCounts> _rewriteColumn(
   V183SegmentContext ctx,
   GeneratedColumn<Object> column,
   StoredPathColumn spec,
   PathElementMapper elements,
 ) async {
   final FushiDatabase db = ctx.db;
-  final String table = '"${column.tableName}"';
-  final String col = '"${column.name}"';
-  final String? filter = spec.rowFilter;
-  final String andFilter = filter == null ? '' : ' AND ($filter)';
-  final _ColumnCounts counts = _ColumnCounts();
+  final (:String table, :String col, :String andFilter) = storedPathColumnSql(
+    db,
+    spec,
+  );
+  final StoredPathColumnCounts counts = StoredPathColumnCounts();
 
   switch (spec.empty) {
     case EmptyStoredPath.toNull:
@@ -212,173 +193,37 @@ Future<_ColumnCounts> _rewriteColumn(
       break;
   }
 
-  final List<QueryRow> rows = await db
-      .customSelect(
-        'SELECT DISTINCT $col AS v FROM $table '
-        "WHERE $col IS NOT NULL AND $col <> '' AND ${_notStoredForm(col)}"
-        '$andFilter',
-      )
-      .get();
-  if (rows.isEmpty) return counts;
-
-  await db.customStatement(
-    'CREATE TEMP TABLE IF NOT EXISTS d2_path_map '
-    '(old TEXT NOT NULL PRIMARY KEY, new TEXT NOT NULL) WITHOUT ROWID',
+  await rewriteStoredPathColumn(
+    db,
+    spec,
+    where: _notStoredForm(col),
+    elements: elements,
+    counts: counts,
+    checkpoint: ctx.checkpoint,
   );
-  await db.customStatement('DELETE FROM temp.d2_path_map');
-  try {
-    final List<(String, String)> pending = <(String, String)>[];
-    Future<void> flush() async {
-      if (pending.isEmpty) return;
-      await db.customStatement(
-        'INSERT INTO temp.d2_path_map (old, new) VALUES '
-        '${List<String>.filled(pending.length, '(?, ?)').join(', ')}',
-        <Object?>[
-          for (final (String old, String next) in pending) ...<Object?>[
-            old,
-            next,
-          ],
-        ],
-      );
-      ctx.checkpoint(
-        '${column.tableName}.${column.name}@${counts.distinctRewritten}',
-      );
-      pending.clear();
-    }
-
-    for (final QueryRow row in rows) {
-      final String value = row.read<String>('v');
-      final String next;
-      try {
-        next = spec.shape.rewrite(value, elements);
-      } on FormatException {
-        counts.undecodable++;
-        continue;
-      }
-      if (next == value) continue;
-      pending.add((value, next));
-      counts.distinctRewritten++;
-      if (next.startsWith(StoredPath.externalPrefix)) counts.external++;
-      if (pending.length >= kD2BatchSize) await flush();
-    }
-    await flush();
-    if (counts.distinctRewritten == 0) return counts;
-
-    if (spec.unique case final UniquePathKey unique) {
-      counts.collisionRowsMerged = await _mergeCollisions(
-        db,
-        table: table,
-        col: col,
-        unique: unique,
-        andFilter: andFilter,
-      );
-    }
-    counts.rowsRewritten = await db.customUpdate(
-      'UPDATE $table SET $col = '
-      '(SELECT m.new FROM temp.d2_path_map AS m WHERE m.old = $table.$col) '
-      'WHERE $col IN (SELECT old FROM temp.d2_path_map)$andFilter',
-      updateKind: UpdateKind.update,
-    );
-  } finally {
-    await db.customStatement('DROP TABLE IF EXISTS temp.d2_path_map');
-  }
   return counts;
-}
-
-/// 改写前删掉撞键的行（[UniquePathKey]）：按「路径列以外的唯一键列 + 改写后的值」分组，
-/// 每组按 [UniquePathKey.keepOrder] 留第一行。返回删掉的行数。映射表 `temp.d2_path_map`
-/// 已写好。
-Future<int> _mergeCollisions(
-  FushiDatabase db, {
-  required String table,
-  required String col,
-  required UniquePathKey unique,
-  required String andFilter,
-}) async {
-  final String partition = <String>[
-    for (final String other in unique.otherColumns) '"$other"',
-    'coalesce((SELECT m.new FROM temp.d2_path_map AS m '
-        'WHERE m.old = $table.$col), $col)',
-  ].join(', ');
-  return db.customUpdate(
-    'DELETE FROM $table WHERE rowid IN ('
-    'SELECT rid FROM (SELECT rowid AS rid, row_number() OVER ('
-    'PARTITION BY $partition ORDER BY ${unique.keepOrder}) AS rn '
-    'FROM $table WHERE $col IS NOT NULL$andFilter) WHERE rn > 1)',
-    updateKind: UpdateKind.delete,
-  );
-}
-
-/// 有路径类键的两张偏好表。
-enum D2PrefTable {
-  /// `preferences`（按 `key` 定位一行）。
-  preferences('preferences', 'key'),
-
-  /// `profile_settings`（按 `id` 定位一行；同一键在多个 Profile 里各一行）。
-  profileSettings('profile_settings', 'id');
-
-  const D2PrefTable(this.sqlName, this.rowKey);
-
-  /// 表名（SQL）。
-  final String sqlName;
-
-  /// 定位一行用的列。
-  final String rowKey;
 }
 
 /// 改写一张偏好表里路径类键（开库上下文偏好登记表里声明了 `pathShape` 的固定键）的值。
 /// 偏好值带 `PrefCodec` 标签，只改标签后的正文（[rewritePrefPathValue]）。
 Future<void> rewriteD2Preferences(
   V183SegmentContext ctx,
-  D2PrefTable target,
+  PathPrefTable target,
 ) async {
-  final Map<String, PathValueShape> shapes = <String, PathValueShape>{
-    for (final PrefKey<Object?> key in ctx.host.prefRegistry.pathKeys)
-      key.name: key.pathShape!,
-  };
+  final Map<String, PathValueShape> shapes = pathPrefShapesOf(
+    ctx.host.prefRegistry,
+  );
   if (shapes.isEmpty) return;
   final V183PathMappers mappers = await v183PathMappers(ctx);
   _recordRejectedSources(ctx, mappers);
-  final List<String> keys = shapes.keys.toList()..sort();
-  final List<QueryRow> rows = await ctx.db
-      .customSelect(
-        'SELECT ${target.rowKey} AS k, key, value FROM ${target.sqlName} '
-        'WHERE key IN (${List<String>.filled(keys.length, '?').join(', ')})',
-        variables: <Variable<Object>>[
-          for (final String key in keys) Variable<String>(key),
-        ],
-      )
-      .get();
-  int rewritten = 0;
-  int undecodable = 0;
-  for (final QueryRow row in rows) {
-    final String key = row.read<String>('key');
-    final String value = row.read<String>('value');
-    final PathValueShape shape = shapes[key]!;
-    final String next;
-    try {
-      next = rewritePrefPathValue(
-        value,
-        shape,
+  final ({int rewritten, int undecodable}) result = await rewritePathPrefRows(
+    ctx.db,
+    target,
+    shapes,
+    elementsFor: (PathValueShape shape) =>
         StoringPathElements(mappers.forShape(shape).classify),
-      );
-    } on FormatException {
-      undecodable++;
-      continue;
-    }
-    if (next == value) continue;
-    await ctx.db.customUpdate(
-      'UPDATE ${target.sqlName} SET value = ?1 WHERE ${target.rowKey} = ?2',
-      variables: <Variable<Object>>[
-        Variable<String>(next),
-        target == D2PrefTable.preferences
-            ? Variable<String>(row.read<String>('k'))
-            : Variable<int>(row.read<int>('k')),
-      ],
-      updateKind: UpdateKind.update,
-    );
-    rewritten++;
-  }
-  ctx.detail['rewritten'] = rewritten;
-  ctx.detail['undecodable'] = undecodable;
+    live: false,
+  );
+  ctx.detail['rewritten'] = result.rewritten;
+  ctx.detail['undecodable'] = result.undecodable;
 }

@@ -10,6 +10,7 @@ export 'src/database/database.dart';
 export 'src/database/database_background_work.dart';
 export 'src/database/database_host_context.dart';
 export 'src/database/stored_path_inventory.dart';
+export 'src/database/stored_path_rewrite.dart';
 export 'src/database/stored_path_roots.dart';
 export 'src/database/migrations/v183/ledger.dart';
 export 'src/database/migrations/v183/managed_file_triggers.dart'

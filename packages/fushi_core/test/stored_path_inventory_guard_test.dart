@@ -155,4 +155,37 @@ void main() {
       expect(unique.reason.trim(), isNotEmpty, reason: name);
     }
   });
+
+  test(
+    '每条撞键合并与行条件的 SQL 都真跑一遍（keepOrder / otherColumns / rowFilter 写错列名即红）',
+    () async {
+      // SQLite 在准备语句时就核对列名，空表上执行即可；撞键合并要的映射表按运行期同一个
+      // 名字建好（空表）。
+      await db.customStatement(
+        'CREATE TEMP TABLE stored_path_map '
+        '(old TEXT NOT NULL PRIMARY KEY, new TEXT NOT NULL) WITHOUT ROWID',
+      );
+      for (final StoredPathColumn spec in kStoredPathColumns) {
+        if (spec.unique case final UniquePathKey unique) {
+          await expectLater(
+            mergeStoredPathCollisions(db, spec, unique),
+            completion(0),
+            reason: key(spec.of(db)),
+          );
+        }
+      }
+      await db.customStatement('DROP TABLE temp.stored_path_map');
+      for (final StoredPathColumn spec in kStoredPathColumns) {
+        final StoredPathColumnCounts counts = StoredPathColumnCounts();
+        await rewriteStoredPathColumn(
+          db,
+          spec,
+          where: '1',
+          elements: const StoringPathElements(StoredPath.external),
+          counts: counts,
+        );
+        expect(counts.distinctRewritten, 0, reason: key(spec.of(db)));
+      }
+    },
+  );
 }

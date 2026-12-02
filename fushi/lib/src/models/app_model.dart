@@ -1991,8 +1991,9 @@ class AppModel
     _ownDatabaseCloseQuiescers(session);
     // 第 3 批 D2：`fushi-src://<来源>/<rel>` 与 `fushi-root://downloads/<rel>` 按这一代库
     // 的来源表与下载根偏好解析。
-    final StreamSubscription<DatabaseDefinedRoots> databaseRoots =
-        await bindDatabaseDefinedRoots(database);
+    final DatabaseRootsBinding databaseRoots = await bindDatabaseDefinedRoots(
+      database,
+    );
     session.onClosing(
       () => unawaited(databaseRoots.cancel()),
       label: 'databaseDefinedRoots',

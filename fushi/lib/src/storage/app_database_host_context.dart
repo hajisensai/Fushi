@@ -86,11 +86,20 @@ abstract final class AppDatabaseHostContexts {
       DatabaseHostContext.forBackupBlob(
         resolveRoots: () async => sourceRoots,
         prefRegistry: kFushiPrefRegistry,
-        legacyHints: legacyHints,
+        legacyHints: backupBlobLegacyHints,
       );
 
-  /// 本设备认旧容器的提示（设计 §3.1 改写规则第 4 步）：iOS 升级本身就会换容器 UUID，
-  /// 不认就把整库路径落成 `fushi-ext:`。
+  /// 备份包内库认旧容器的提示：包可能来自任何平台的设备，**不论本机是什么平台**都按 iOS
+  /// 容器模式认（设计 §4.1：字段缺失的旧包只剩这一步能落到根）。宿主不在 iOS 容器里时
+  /// 换算器按容器子目录兜底（`Documents` → documents、`Library/Application Support` →
+  /// support……）；本机 iOS 上照常按当前容器换 UUID。
+  static const LegacyRootHints backupBlobLegacyHints = LegacyRootHints(
+    matchIosContainers: true,
+  );
+
+  /// 本设备库认旧容器的提示（设计 §3.1 改写规则第 4 步）：iOS 升级本身就会换容器 UUID，
+  /// 不认就把整库路径落成 `fushi-ext:`。只给本机库（[live] / [localCopy]）；备份包内库用
+  /// [backupBlobLegacyHints]。
   static final LegacyRootHints legacyHints = LegacyRootHints(
     matchIosContainers: Platform.isIOS,
   );
