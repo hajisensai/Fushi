@@ -32,6 +32,7 @@ import 'dart:io';
 import 'package:test/test.dart';
 
 import '../../tool/tests_for_changes.dart';
+import '../helpers/scan_scope_scan.dart';
 
 /// 改成「从声明派生」之前 `docs/agent/fast-workflow.md`「合并后必跑」手抄的 59 条
 /// （`be8d97a2a2`）。派生清单必须是它的超集：哪条掉出去，就是判据把一条真在扫 Dart 源码树
@@ -421,13 +422,22 @@ void main() {
     test('声明的 tests-for-changes-ignore 必须对得上本文件真被提取到的引用', () {
       // 忽略声明同样是人写的：提取器改了口径、或 fixture 路径改名之后，一条对不上
       // 任何引用的忽略就是哑的，而它哑掉的方向是「以后谁往这个路径加真依赖也被
-      // 静默吞掉」。
+      // 静默吞掉」。忽略声明也作用在本文件列目录的根上（scan_scope_check），
+      // 那边追得到的根同样算活的。
+      final String root = fs.root.path.replaceAll(r'\', '/');
+      final RepoSourceReader read = diskReader(root);
+      final RepoDirProbe probe = diskDirProbe(root);
+      bool isDir(String p) =>
+          probe(p) && !p.split('/').any(kNonSourceDirs.contains);
       final List<String> declared = <String>[];
       final List<String> dead = <String>[];
       index.forEach((RepoPath test, TestTriggerFace face) {
+        Set<String>? scanRoots;
         for (final RepoPath p in face.ignoredPaths) {
           declared.add('$test: $p');
-          if (!face.referencedPaths.contains(p)) dead.add('$test: $p');
+          if (face.referencedPaths.contains(p)) continue;
+          scanRoots ??= tracedScanRoots(test, read: read, isDir: isDir);
+          if (!scanRoots.contains(p)) dead.add('$test: $p');
         }
       });
       expect(
@@ -441,7 +451,8 @@ void main() {
         dead,
         isEmpty,
         reason:
-            '这些忽略声明在本文件里提取不到对应引用，已经是死声明：\n'
+            '这些忽略声明在本文件里提取不到对应引用、也不是本文件列目录的根，'
+            '已经是死声明：\n'
             '${dead.join('\n')}',
       );
     });

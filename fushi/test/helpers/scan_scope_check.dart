@@ -125,7 +125,8 @@ List<String> scanProbes(
   ];
 }
 
-/// 跑一遍判定。[tests] 是要查的测试（仓库根相对）；[unscoped] / [broad] 是豁免账本。
+/// 跑一遍判定。[tests] 是要查的测试（仓库根相对）；[unscoped] / [broad] 是豁免账本；
+/// [summaries] 是测试经 `package:` 引到的产品代码里列目录函数的形参摘要（[listingSummaries]）。
 ScanScopeReport checkScanScopes({
   required Iterable<String> tests,
   required RepoSourceReader read,
@@ -133,6 +134,7 @@ ScanScopeReport checkScanScopes({
   required List<String> Function(String root) filesUnder,
   required Map<String, UnscopedListing> unscoped,
   required Map<String, BroadScope> broad,
+  ListingSummaries summaries = const <String, List<ListingSummary>>{},
 }) {
   final Map<String, String?> sources = <String, String?>{};
   String? cachedRead(String p) => sources.putIfAbsent(p, () => read(p));
@@ -154,6 +156,7 @@ ScanScopeReport checkScanScopes({
       read: cachedRead,
       isDir: isDir,
       parsed: parsed,
+      summaries: summaries,
     );
     scanned++;
     if (scans.isEmpty) continue;
@@ -288,50 +291,4 @@ List<String> Function(String root) gitFilesUnder(String repoRoot) {
         if (re.hasMatch(f)) f,
     ];
   });
-}
-
-/// 从 [tests]（仓库根相对）出发，沿 import / export / part 指令（相对路径与本仓库包的
-/// `package:`，可传递）到得了的本仓库产品代码：`fushi/lib/**` 与 `packages/<包>/lib/**`。
-///
-/// [repoDirectoryScans] 只沿相对指令收程序，`package:` 引进来的代码里的列目录它看不见；
-/// 守卫拿这个集合逐个求一遍，断言里面没有追得到仓库目录的列目录。
-Set<String> packageReachableLibs(
-  Iterable<String> tests,
-  RepoSourceReader read,
-) {
-  final RegExp directive = RegExp(
-    r"""^\s*(?:import|export|part)\s+['"]([^'"]+)['"]""",
-    multiLine: true,
-  );
-  final Set<String> seen = <String>{};
-  final Set<String> libs = <String>{};
-  final List<String> queue = <String>[...tests];
-  while (queue.isNotEmpty) {
-    final String path = queue.removeLast();
-    if (!seen.add(path)) continue;
-    final String? text = read(path);
-    if (text == null) continue;
-    if (path.startsWith('fushi/lib/') ||
-        RegExp(r'^packages/[^/]+/lib/').hasMatch(path)) {
-      libs.add(path);
-    }
-    final int slash = path.lastIndexOf('/');
-    final String dir = slash < 0 ? '' : path.substring(0, slash);
-    for (final RegExpMatch m in directive.allMatches(text)) {
-      final String uri = m.group(1)!;
-      if (uri.startsWith('package:')) {
-        final String rest = uri.substring('package:'.length);
-        final int cut = rest.indexOf('/');
-        if (cut < 0) continue;
-        final String pkg = rest.substring(0, cut);
-        final String file = rest.substring(cut + 1);
-        queue.add(
-          pkg == 'fushi' ? 'fushi/lib/$file' : 'packages/$pkg/lib/$file',
-        );
-      } else if (!uri.contains(':')) {
-        queue.add(joinRepoPath(dir, uri));
-      }
-    }
-  }
-  return libs;
 }

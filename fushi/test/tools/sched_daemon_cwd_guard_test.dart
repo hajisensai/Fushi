@@ -1,3 +1,6 @@
+// `SchedDaemon(stateDir: Directory('sched'))` 只为断言相对 state 目录在构造时就被拒
+// （throwsArgumentError），列不到它的父目录 fushi/。
+// tests-for-changes-ignore: fushi
 // Guard: the scheduler daemon depends on no working directory.
 //
 // The daemon runs from a kernel under <state>/sched/bin with <state>/sched

@@ -65,9 +65,103 @@ List<DirectoryScan> repoDirectoryScans(
   required RepoSourceReader read,
   required RepoDirProbe isDir,
   Map<String, CompilationUnit?>? parsed,
+  ListingSummaries summaries = const <String, List<ListingSummary>>{},
 }) {
-  final Map<String, CompilationUnit?> cache =
-      parsed ?? <String, CompilationUnit?>{};
+  final (Map<String, CompilationUnit> units, bool truncated) = _closure(
+    testPath,
+    read,
+    parsed ?? <String, CompilationUnit?>{},
+  );
+  final List<DirectoryScan> scans =
+      (_Resolver(units, isDir)
+            ..summaries = summaries
+            ..visibleLibs = summaries.isEmpty
+                ? const <String>{}
+                : _visibleLibs(units, read))
+          .scans();
+  // 闭包大到截断：没读进来的文件里的列目录看不见，整体记一处追不到，不当成没有。
+  if (truncated) {
+    scans.add((
+      file: testPath,
+      line: 0,
+      root: null,
+      recursive: true,
+      pattern: null,
+      pathspec: false,
+      origin: testPath,
+      filesOnly: false,
+    ));
+  }
+  return scans;
+}
+
+/// 程序 [units] 的命名空间里看得见的本仓库产品代码：各文件 `package:` 直接 import 的库，
+/// 连同它们经 export / part 可传递带出来的文件（Dart 只把直接 import 的库与其 export 放进
+/// 命名空间）。
+Set<String> _visibleLibs(
+  Map<String, CompilationUnit> units,
+  RepoSourceReader read,
+) {
+  final RegExp directive = RegExp(
+    r'''^\s*(import|export|part)\s+['"]([^'"]+)['"]''',
+    multiLine: true,
+  );
+  String? repoOf(String from, String uri) {
+    if (uri.startsWith('package:')) {
+      final String rest = uri.substring('package:'.length);
+      final int cut = rest.indexOf('/');
+      if (cut < 0) return null;
+      final String pkg = rest.substring(0, cut);
+      final String file = rest.substring(cut + 1);
+      return pkg == 'fushi' ? 'fushi/lib/$file' : 'packages/$pkg/lib/$file';
+    }
+    return uri.contains(':') ? null : joinRepoPath(_dirOf(from), uri);
+  }
+
+  final Set<String> out = <String>{};
+  final List<String> queue = <String>[];
+  for (final MapEntry<String, CompilationUnit> e in units.entries) {
+    for (final Directive d in e.value.directives) {
+      if (d is ImportDirective) {
+        final String? uri = d.uri.stringValue;
+        if (uri != null && uri.startsWith('package:')) {
+          final String? r = repoOf(e.key, uri);
+          if (r != null) queue.add(r);
+        }
+      }
+    }
+  }
+  final Map<String, List<String>> exports = _exportCache[read] ??=
+      <String, List<String>>{};
+  while (queue.isNotEmpty) {
+    final String path = queue.removeLast();
+    if (!out.add(path)) continue;
+    queue.addAll(
+      exports.putIfAbsent(path, () {
+        final String? text = read(path);
+        return <String>[
+          if (text != null)
+            for (final RegExpMatch m in directive.allMatches(text))
+              if (m.group(1) != 'import') ?repoOf(path, m.group(2)!),
+        ];
+      }),
+    );
+  }
+  return out;
+}
+
+/// 各文件 export / part 出去的文件，按读取函数分开缓存（整棵测试树共用一个读取函数）。
+final Expando<Map<String, List<String>>> _exportCache =
+    Expando<Map<String, List<String>>>();
+
+/// [path] 连同经相对 import / export / part 可传递拉进来的本仓文件；超过 400 个就截断
+/// （第二项为真）。
+(Map<String, CompilationUnit>, bool) _closure(
+  String path,
+  RepoSourceReader read,
+  Map<String, CompilationUnit?> cache,
+) {
+  final String testPath = path;
   final Map<String, CompilationUnit> units = <String, CompilationUnit>{};
   final List<String> queue = <String>[testPath];
   while (queue.isNotEmpty && units.length < 400) {
@@ -95,21 +189,75 @@ List<DirectoryScan> repoDirectoryScans(
       queue.add(joinRepoPath(_dirOf(path), uri));
     }
   }
-  final List<DirectoryScan> scans = _Resolver(units, isDir).scans();
-  // 闭包大到截断：没读进来的文件里的列目录看不见，整体记一处追不到，不当成没有。
-  if (queue.any((String p) => !units.containsKey(p))) {
-    scans.add((
-      file: testPath,
-      line: 0,
-      root: null,
-      recursive: true,
-      pattern: null,
-      pathspec: false,
-      origin: testPath,
-      filesOnly: false,
-    ));
+  return (units, queue.any((String p) => !units.containsKey(p)));
+}
+
+/// 产品代码里「形参决定根」的一处列目录：哪个函数 / 构造的哪个形参（[key]，
+/// `f:<函数或方法名>#<位置序号或命名形参名>` / `c:<类>[.<命名构造>]#…`）流到列目录的接收者，
+/// 流过去之后的路径模板（形参处是 [summarySentinel]）。[templates] 为空表示形参流进去了但
+/// 算不出路径（经过了追不到的运算），测试按它传仓库路径就记追不到。
+typedef ListingSummary = ({
+  String key,
+  List<String> templates,
+  bool recursive,
+  bool pattern,
+  String site,
+});
+
+/// [ListingSummary] 按 [ListingSummary.key] 的 `#` 前一段索引。
+typedef ListingSummaries = Map<String, List<ListingSummary>>;
+
+/// 摘要模板里代表形参 [key] 的占位。
+String summarySentinel(String key) => '\u0001$key\u0001';
+
+/// 给 [libFiles]（`package:` 引进来的本仓库产品代码）里每一处列目录生成形参摘要：形参先
+/// 换成占位求接收者，占位留在结果里的就是模板。测试侧调用这些函数 / 构造时，按摘要把实参
+/// 的根算出来（[repoDirectoryScans] 的 `summaries`）——不必把整段产品代码并进每个测试。
+ListingSummaries listingSummaries(
+  Iterable<String> libFiles, {
+  required RepoSourceReader read,
+  required RepoDirProbe isDir,
+  Map<String, CompilationUnit?>? parsed,
+}) {
+  final Map<String, CompilationUnit?> cache =
+      parsed ?? <String, CompilationUnit?>{};
+  final ListingSummaries out = <String, List<ListingSummary>>{};
+  for (final String lib in libFiles) {
+    final (Map<String, CompilationUnit> units, _) = _closure(lib, read, cache);
+    final CompilationUnit? own = units[lib];
+    if (own == null) continue;
+    final _Sites sites = _Sites();
+    own.accept(sites);
+    if (sites.lists.isEmpty) continue;
+    final _Resolver r = _Resolver(units, isDir)..summary = true;
+    for (final MethodInvocation call in sites.lists) {
+      final Expression? recv = receiverOf(call);
+      if (recv == null) continue;
+      final Expression x = recv.unParenthesized;
+      final Expression? glob = r._globPattern(x);
+      r._touched.clear();
+      final List<_Val> vals = r._eval(glob ?? x, null, 0).toList();
+      final bool recursive =
+          r._recursiveArg(call.argumentList) || r._inRecursion(call);
+      final String site =
+          '$lib:${own.lineInfo.getLocation(call.offset).lineNumber}';
+      for (final String key in r._touched) {
+        final String mark = summarySentinel(key);
+        final List<String> templates = <String>{
+          for (final _Val v in vals)
+            if (v is _Path && v.text.contains(mark)) v.text,
+        }.toList();
+        (out[key.substring(0, key.indexOf('#'))] ??= <ListingSummary>[]).add((
+          key: key,
+          templates: templates,
+          recursive: recursive,
+          pattern: glob != null,
+          site: site,
+        ));
+      }
+    }
   }
-  return scans;
+  return out;
 }
 
 /// glob 的通配段。
@@ -203,6 +351,17 @@ class _Resolver {
   final Set<Object> _active = <Object>{};
   late final _Index _index = _Index(units);
 
+  /// 产品代码摘要模式（[listingSummaries]）：没有绑定的形参与 `this.x` 构造形参除了
+  /// 程序里调用点的实参，再给一个占位，并记进 [_touched]。
+  bool summary = false;
+  final Set<String> _touched = <String>{};
+
+  /// 测试侧：`package:` 引进来的产品代码里列目录函数的形参摘要。
+  ListingSummaries summaries = const <String, List<ListingSummary>>{};
+
+  /// 测试侧：命名空间里看得见的产品代码文件（[_visibleLibs]），只按这些文件里的摘要匹配。
+  Set<String> visibleLibs = const <String>{};
+
   String? _pathOf(AstNode n) {
     final CompilationUnit? unit = n.thisOrAncestorOfType<CompilationUnit>();
     for (final MapEntry<String, CompilationUnit> e in units.entries) {
@@ -243,8 +402,7 @@ class _Resolver {
             e.key,
             lineOf(call),
             (glob == null ? _eval(r, null, 0) : _eval(glob, null, 0)).toList(),
-            recursive:
-                _recursiveArg(call.argumentList) || _selfRecursiveWalk(call),
+            recursive: _recursiveArg(call.argumentList) || _inRecursion(call),
             pattern: glob != null,
             pathspec: false,
             filesOnly: glob == null && _filesOnly(call),
@@ -254,8 +412,211 @@ class _Resolver {
       for (final ListLiteral list in sites.lsFiles) {
         out.addAll(_lsFiles(e.key, lineOf(list), list));
       }
+      if (summaries.isNotEmpty) {
+        final _Invocations calls = _Invocations();
+        e.value.accept(calls);
+        for (final AstNode call in calls.found) {
+          out.addAll(_summaryScans(e.key, lineOf(call), call));
+        }
+      }
     }
     return out;
+  }
+
+  /// 测试里调到 `package:` 产品代码的调用点 [call]（程序里没有同名声明）：按摘要把实参的
+  /// 根代进模板。实参追到仓库路径而摘要算不出路径的，记追不到。
+  Iterable<DirectoryScan> _summaryScans(
+    String file,
+    int line,
+    AstNode call,
+  ) sync* {
+    final List<String> heads = <String>[];
+    final ArgumentList args;
+    if (call is MethodInvocation) {
+      args = call.argumentList;
+      final String name = call.methodName.name;
+      final Expression? t = call.realTarget;
+      final List<CompilationUnit>? pref = t is SimpleIdentifier
+          ? _nonEmpty(_prefixedUnits(t.name, call))
+          : null;
+      final bool bare = t == null || pref != null;
+      // 先看有没有同名摘要：绝大多数调用点到这里就结束，不必去程序里找声明。
+      if (!summaries.containsKey('f:$name') &&
+          !summaries.containsKey('c:$name') &&
+          !(t is SimpleIdentifier &&
+              summaries.containsKey('c:${t.name}.$name'))) {
+        return;
+      }
+      if (bare &&
+          _index.callables(name, at: call, prefixUnits: pref).isNotEmpty) {
+        return;
+      }
+      if (bare && RegExp(r'^_*[A-Z]').hasMatch(name)) {
+        if (_index.classNamed(name) != null) return;
+        heads.add('c:$name');
+      } else {
+        heads.add('f:$name');
+        if (t is SimpleIdentifier &&
+            RegExp(r'^_*[A-Z]').hasMatch(t.name) &&
+            _index.classNamed(t.name) == null) {
+          heads.add('c:${t.name}.$name');
+        }
+      }
+    } else if (call is InstanceCreationExpression) {
+      args = call.argumentList;
+      final String type = call.constructorName.type.name.lexeme;
+      final String? named = call.constructorName.name?.name;
+      final String head = named == null ? 'c:$type' : 'c:$type.$named';
+      if (!summaries.containsKey(head) || _index.classNamed(type) != null) {
+        return;
+      }
+      heads.add(head);
+    } else {
+      return;
+    }
+    for (final String head in heads) {
+      for (final ListingSummary sum in summaries[head] ?? <ListingSummary>[]) {
+        if (!visibleLibs.contains(
+          sum.site.substring(0, sum.site.lastIndexOf(':')),
+        )) {
+          continue;
+        }
+        final Expression? arg = _argumentFor(
+          args,
+          sum.key.substring(sum.key.indexOf('#') + 1),
+        );
+        if (arg == null) continue;
+        // 空串不是路径（`overrideDir: ''` 表示「不指定」），不当成列 fushi/。
+        final List<_Path> repo = <_Path>[
+          for (final _Val v in _eval(arg, null, 0))
+            if (v is _Path && v.text.isNotEmpty && _normalize(v) != null) v,
+        ];
+        final List<_Src> els = _elements(arg, null, 0) ?? <_Src>[];
+        final bool repoElements = _srcVals(els, 0).any(
+          (_Val v) => v is _Path && v.text.isNotEmpty && _normalize(v) != null,
+        );
+        final String mark = summarySentinel(sum.key);
+        if (sum.templates.isEmpty) {
+          if (repo.isNotEmpty || repoElements) {
+            yield* _emit(
+              file,
+              line,
+              <_Val>[_unknown],
+              recursive: sum.recursive,
+              pattern: sum.pattern,
+              pathspec: false,
+            );
+          }
+          continue;
+        }
+        for (final String template in sum.templates) {
+          final List<_Val> vals = <_Val>[
+            for (final _Path v in repo)
+              if (template.replaceAll(mark, v.text).contains('\u0001'))
+                _unknown
+              else
+                _Path(
+                  template.replaceAll(mark, v.text),
+                  prefixUnknown: v.prefixUnknown,
+                  origin: v.origin ?? file,
+                ),
+          ];
+          if (vals.isEmpty) continue;
+          yield* _emit(
+            file,
+            line,
+            vals,
+            recursive: sum.recursive,
+            pattern: sum.pattern,
+            pathspec: false,
+          );
+        }
+      }
+    }
+  }
+
+  static List<CompilationUnit>? _nonEmpty(List<CompilationUnit> l) =>
+      l.isEmpty ? null : l;
+
+  /// 摘要里的形参（位置序号或命名形参名）对应 [args] 里的实参；没传返回 null。
+  static Expression? _argumentFor(ArgumentList args, String param) {
+    final int? index = int.tryParse(param);
+    int i = 0;
+    for (final Argument a in args.arguments) {
+      if (a is NamedArgument) {
+        if (index == null && a.name.lexeme == param) {
+          return a.argumentExpression;
+        }
+      } else {
+        if (index == i) return a.argumentExpression;
+        i++;
+      }
+    }
+    return null;
+  }
+
+  /// 形参 [name] 在 [params] 里的摘要键尾：位置形参是序号，命名形参是名字。
+  static String _paramKey(FormalParameterList? params, String name) {
+    int i = 0;
+    for (final FormalParameter p in params?.parameters ?? <FormalParameter>[]) {
+      if (p.isNamed) {
+        if (p.name?.lexeme == name) return name;
+      } else {
+        if (p.name?.lexeme == name) return '$i';
+        i++;
+      }
+    }
+    return name;
+  }
+
+  /// 摘要模式：[e] 里字面提到的、库外调得到的形参（与 `this.x` 构造形参对应的字段）都记进
+  /// [_touched]。求值在追不到的运算（`d.toUpperCase()`）处就停了、不会再去取形参，只靠
+  /// 求值时记，形参流进去却算不出路径的列目录会漏成「与形参无关」。
+  void _touchMentions(Expression e, _Env? env) {
+    final _Mentions m = _Mentions();
+    e.accept(m);
+    for (final SimpleIdentifier id in m.found) {
+      final String name = id.name;
+      if (env?.bindings[name] != null) continue;
+      if (_localSources(id, name) != null) continue;
+      final _ParamSite? site = _enclosingParam(id, name);
+      if (site != null) {
+        if (site.exported) _touched.add(_siteKey(site));
+        continue;
+      }
+      final ClassDeclaration? cls = id.thisOrAncestorOfType<ClassDeclaration>();
+      final ClassBody? body = cls?.body;
+      if (cls == null || body is! BlockClassBody) continue;
+      final String className = cls.namePart.typeName.lexeme;
+      if (className.startsWith('_')) continue;
+      for (final ClassMember c in body.members) {
+        if (c is! ConstructorDeclaration) continue;
+        final String? ctor = c.name?.lexeme;
+        if (ctor?.startsWith('_') ?? false) continue;
+        for (final FormalParameter f in c.parameters.parameters) {
+          if (f is FieldFormalParameter && f.name.lexeme == name) {
+            _touched.add(
+              'c:$className${ctor == null ? '' : '.$ctor'}#'
+              '${_paramKey(c.parameters, name)}',
+            );
+          }
+        }
+      }
+    }
+  }
+
+  /// 形参 [site] 的摘要键。
+  static String _siteKey(_ParamSite site) {
+    final String pk = _paramKey(site.params, site.name);
+    return site.function != null
+        ? 'f:${site.function}#$pk'
+        : 'c:${site.className}${site.ctorName == null ? '' : '.${site.ctorName}'}#$pk';
+  }
+
+  /// 摘要模式下给形参 / 构造形参一个占位并记下。
+  _Src _sentinel(String key) {
+    _touched.add(key);
+    return _ValSrc(_Path(summarySentinel(key), prefixUnknown: true));
   }
 
   /// 一处列目录的各个取值记成 [DirectoryScan]。[pattern] 为真时取值是 glob / pathspec：
@@ -443,20 +804,40 @@ class _Resolver {
     return fixed.isEmpty || isDir(fixed);
   }
 
-  /// 列目录所在的函数自己调自己（`void walk(Directory d) { for (… in d.listSync()) walk(…); }`）：
-  /// 手写的递归遍历，按递归列目录算。求值时递归调用点的实参（子项）会撞上环而被截掉，
-  /// 不这样认就只看得见第一层。
-  static bool _selfRecursiveWalk(MethodInvocation call) {
-    for (AstNode? n = call.parent; n != null; n = n.parent) {
-      final String? name = switch (n) {
-        FunctionDeclaration() => n.name.lexeme,
-        MethodDeclaration() => n.name.lexeme,
-        _ => null,
-      };
-      if (name == null) continue;
-      final _CallsByName calls = _CallsByName(name);
-      n.accept(calls);
-      if (calls.found) return true;
+  /// 列目录所在的函数在调用图的环上（自己调自己，或经别的函数绕回来）：手写的递归遍历，
+  /// 按递归列目录算。求值时递归调用点的实参（子项）会撞上环而被截掉，不这样认就只看得见
+  /// 第一层。
+  bool _inRecursion(AstNode at) {
+    for (AstNode? n = at.parent; n != null; n = n.parent) {
+      if ((n is FunctionDeclaration || n is MethodDeclaration) &&
+          _reaches(n, n)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /// 从 [from] 的函数体出发，沿调用（按名字，含 tear-off）能不能走到声明 [target]。
+  bool _reaches(AstNode from, AstNode target) {
+    final Set<AstNode> seen = <AstNode>{};
+    final List<AstNode> todo = <AstNode>[from];
+    while (todo.isNotEmpty) {
+      final AstNode f = todo.removeLast();
+      if (!seen.add(f)) continue;
+      final _CallNames calls = _CallNames();
+      f.accept(calls);
+      for (final (String name, AstNode site) in calls.found) {
+        // 作为实参的名字是局部变量 / 形参时不是 tear-off。
+        if (site is SimpleIdentifier &&
+            (_localSources(site, name) != null ||
+                _enclosingParam(site, name) != null)) {
+          continue;
+        }
+        for (final _Callable c in _index.callables(name, at: site)) {
+          if (identical(c.node, target)) return true;
+          todo.add(c.node);
+        }
+      }
     }
     return false;
   }
@@ -489,6 +870,7 @@ class _Resolver {
   // ---- 求值 -----------------------------------------------------------------
 
   Iterable<_Val> _eval(Expression e, _Env? env, int depth) sync* {
+    if (summary) _touchMentions(e, env);
     if (depth > 14) {
       yield _unknown;
       return;
@@ -1200,6 +1582,17 @@ class _Resolver {
           }
           final Expression? dv = _defaultValue(p);
           if (dv != null) out.add(_ExprSrc(dv, null));
+          if (summary &&
+              !className.startsWith('_') &&
+              !(m.name?.lexeme.startsWith('_') ?? false)) {
+            final String? ctor = m.name?.lexeme;
+            out.add(
+              _sentinel(
+                'c:$className${ctor == null ? '' : '.$ctor'}#'
+                '${_paramKey(m.parameters, name)}',
+              ),
+            );
+          }
         }
       }
     }
@@ -1224,6 +1617,7 @@ class _Resolver {
         out.addAll(els ?? <_Src>[const _ValSrc(_unknown)]);
       }
     }
+    if (summary && site.exported) out.add(_sentinel(_siteKey(site)));
     return out;
   }
 
@@ -1462,7 +1856,12 @@ class _Resolver {
     if (m is SimpleIdentifier) {
       final _VarSources srcs =
           _localSources(m, m.name) ?? _topLevelSources(m, m.name);
-      if (srcs.mutated || srcs.values.length != 1) return null;
+      final _Writes? w = srcs.writes;
+      if (srcs.mutated ||
+          (w != null && _mayBeRewritten(w)) ||
+          srcs.values.length != 1) {
+        return null;
+      }
       m = srcs.values.single.unParenthesized;
     }
     if (m is! SetOrMapLiteral) return null;
@@ -1490,7 +1889,7 @@ class _Resolver {
           }
         }
         if (decl != null) {
-          final _Writes w = _Writes(name);
+          final _Writes w = _Writes(name, local: true);
           parent.accept(w);
           return _VarSources.of(<Expression>[?decl.initializer], w);
         }
@@ -1500,7 +1899,7 @@ class _Resolver {
             parent.forLoopParts as ForPartsWithDeclarations;
         for (final VariableDeclaration v in parts.variables.variables) {
           if (v.name.lexeme == name) {
-            final _Writes w = _Writes(name);
+            final _Writes w = _Writes(name, local: true);
             parent.accept(w);
             return _VarSources.of(<Expression>[?v.initializer], w);
           }
@@ -1512,9 +1911,88 @@ class _Resolver {
     return null;
   }
 
+  /// 集合变量除了 [w] 记下的写，还可能在别处被改：算不出的写、别名（赋给别的变量 / 字段、
+  /// 放进别的集合、非局部变量被 return 出去）、交给不确定只读的调用。
+  bool _mayBeRewritten(_Writes w) =>
+      w.opaque ||
+      w.aliased ||
+      w.escapes.any((Expression u) => !_readOnlyUse(u, <Object>{}));
+
+  /// [use]（一处实参）交给的调用只读不写：已知只读的名字（`expect`、`List.of`、
+  /// `other.addAll(xs)` …），或程序里声明的函数且对应形参在函数体里不被写、不再外传
+  /// （可传递；环上的调用各自查到自己的写）。
+  bool _readOnlyUse(Expression use, Set<Object> seen) {
+    final AstNode? p = use.parent;
+    final ArgumentList? al = p is ArgumentList
+        ? p
+        : (p is NamedArgument && p.parent is ArgumentList
+              ? p.parent! as ArgumentList
+              : null);
+    if (al == null) return false;
+    final AstNode? call = al.parent;
+    if (call is InstanceCreationExpression) {
+      return _readOnlyCallees.contains(
+        call.constructorName.name?.name ??
+            call.constructorName.type.name.lexeme,
+      );
+    }
+    if (call is! MethodInvocation) return false;
+    final String name = call.methodName.name;
+    if (_readOnlyCallees.contains(name)) return true;
+    final Expression? t = call.realTarget;
+    final List<_Callable> decls = _index.callables(
+      name,
+      at: call,
+      prefixUnits: t is SimpleIdentifier
+          ? _nonEmpty(_prefixedUnits(t.name, call))
+          : null,
+    );
+    if (decls.isEmpty) return false;
+    for (final _Callable c in decls) {
+      final String? param = _paramFor(c.params, al, use);
+      if (param == null) return false;
+      if (!seen.add((c.node, param))) continue;
+      final _Writes w = _Writes(param);
+      c.node.accept(w);
+      if (w.opaque || w.aliased || w.elems.isNotEmpty || w.iters.isNotEmpty) {
+        return false;
+      }
+      if (w.escapes.any((Expression u) => !_readOnlyUse(u, seen))) return false;
+    }
+    return true;
+  }
+
+  /// [use] 在 [args] 里对应 [params] 的哪个形参。
+  static String? _paramFor(
+    FormalParameterList? params,
+    ArgumentList args,
+    Expression use,
+  ) {
+    final List<FormalParameter> ps =
+        params?.parameters.toList() ?? <FormalParameter>[];
+    final AstNode? p = use.parent;
+    if (p is NamedArgument) {
+      final String n = p.name.lexeme;
+      return ps.any((FormalParameter f) => f.isNamed && f.name?.lexeme == n)
+          ? n
+          : null;
+    }
+    int i = 0;
+    for (final Argument a in args.arguments) {
+      if (a is NamedArgument) continue;
+      if (identical(a, use)) break;
+      i++;
+    }
+    final List<FormalParameter> positional = <FormalParameter>[
+      for (final FormalParameter f in ps)
+        if (!f.isNamed) f,
+    ];
+    return i < positional.length ? positional[i].name?.lexeme : null;
+  }
+
   /// [base] 加上 [w] 写进集合的元素；有算不出的写返回 null（追不到）。
   List<_Src>? _withWrites(List<_Src> base, _Writes w, _Env? env, int depth) {
-    if (w.opaque) return null;
+    if (_mayBeRewritten(w)) return null;
     final List<_Src> out = <_Src>[
       ...base,
       for (final Expression e in w.elems) _ExprSrc(e, env),
@@ -1635,9 +2113,18 @@ class _Resolver {
         (FormalParameter p) => p.name?.lexeme == name,
       );
       if (!has) continue;
-      if (fn.$1 != null) return _ParamSite.function(fn.$1!, params, name);
+      // 库外调得到：顶层函数 / 类成员，名字与所在类都不是私有的。
+      final ClassDeclaration? cls = n.thisOrAncestorOfType<ClassDeclaration>();
+      final bool exported =
+          (n is! FunctionDeclaration || n.parent is CompilationUnit) &&
+          !(fn.$1 ?? fn.$4 ?? '').startsWith('_') &&
+          !(cls?.namePart.typeName.lexeme.startsWith('_') ?? false);
+      if (fn.$1 != null) {
+        return _ParamSite.function(fn.$1!, params, name)..exported = exported;
+      }
       if (fn.$3 != null) {
-        return _ParamSite.constructor(fn.$3!, fn.$4, params, name);
+        return _ParamSite.constructor(fn.$3!, fn.$4, params, name)
+          ..exported = exported;
       }
       return null;
     }
@@ -1658,6 +2145,9 @@ class _ParamSite {
   final FormalParameterList params;
   final String name;
 
+  /// 库外调得到（摘要只给这种形参出占位）。
+  bool exported = false;
+
   List<ArgumentList> calls(_Index index) => function != null
       ? index.callsTo(function!)
       : index.constructorCalls(className!, ctorName);
@@ -1665,9 +2155,12 @@ class _ParamSite {
 
 /// 一个可调用声明：形参表与 return 表达式。
 class _Callable {
-  _Callable(this.params, this.returns);
+  _Callable(this.params, this.returns, this.node);
   final FormalParameterList? params;
   final List<Expression> returns;
+
+  /// 声明本身（函数 / 方法）。
+  final AstNode node;
 }
 
 class _Returns extends RecursiveAstVisitor<void> {
@@ -1875,6 +2368,7 @@ class _Decls extends RecursiveAstVisitor<void> {
         _Callable(
           node.functionExpression.parameters,
           _returnsOf(node.functionExpression.body),
+          node,
         ),
       );
     }
@@ -1884,7 +2378,7 @@ class _Decls extends RecursiveAstVisitor<void> {
   @override
   void visitMethodDeclaration(MethodDeclaration node) {
     if (node.name.lexeme == name) {
-      callables.add(_Callable(node.parameters, _returnsOf(node.body)));
+      callables.add(_Callable(node.parameters, _returnsOf(node.body), node));
     }
     super.visitMethodDeclaration(node);
   }
@@ -1973,12 +2467,19 @@ RepoSourceReader diskReader(String repoRoot) => (String repoPath) {
 /// 从磁盘判目录（`''` 是仓库根）。
 RepoDirProbe diskDirProbe(String repoRoot) {
   final Map<String, bool> cache = <String, bool>{};
-  return (String repoPath) => cache.putIfAbsent(
-    repoPath,
-    () => Directory(
-      repoPath.isEmpty ? repoRoot : '$repoRoot/$repoPath',
-    ).existsSync(),
-  );
+  bool probe(String repoPath) {
+    try {
+      return Directory(
+        repoPath.isEmpty ? repoRoot : '$repoRoot/$repoPath',
+      ).existsSync();
+    } on FileSystemException {
+      // 不是合法路径的字符串（`Deck::Sub` 这种在 Windows 上 existsSync 直接抛）：不是目录。
+      return false;
+    }
+  }
+
+  return (String repoPath) =>
+      cache.putIfAbsent(repoPath, () => probe(repoPath));
 }
 
 /// 一个变量的全部来源：初值 / 零参 getter 的 return 与赋值右值（[values]），加上作用域里
@@ -2011,14 +2512,29 @@ final class _VarSources {
 /// [skip] 判掉被同名局部变量 / 形参遮住的写；[_Writes.exact] 只认与给定接收者同一个
 /// 节点的写（级联段）。
 class _Writes extends RecursiveAstVisitor<void> {
-  _Writes(this.name, {this.fieldsToo = false, this.qualifier, this.skip})
-    : exact = null;
+  _Writes(
+    this.name, {
+    this.fieldsToo = false,
+    this.qualifier,
+    this.skip,
+    this.local = false,
+  }) : exact = null;
 
   _Writes.exact(Expression this.exact)
     : name = '',
       fieldsToo = false,
       qualifier = null,
-      skip = null;
+      skip = null,
+      local = true;
+
+  /// 局部变量：每次进函数都是新的对象，被 return 出去不算别名。
+  final bool local;
+
+  /// 变量作为实参交出去的地方（是否只读由取值方判，见 `_readOnlyUse`）。
+  final List<Expression> escapes = <Expression>[];
+
+  /// 变量有了别名：赋给别的变量 / 字段、放进别的集合 / record、非局部变量被 return。
+  bool aliased = false;
 
   final String name;
   final bool fieldsToo;
@@ -2034,7 +2550,80 @@ class _Writes extends RecursiveAstVisitor<void> {
     values.addAll(other.values);
     elems.addAll(other.elems);
     iters.addAll(other.iters);
+    escapes.addAll(other.escapes);
     opaque = opaque || other.opaque;
+    aliased = aliased || other.aliased;
+  }
+
+  /// 变量被读到的一处 [node]：按它所在的位置判是不是交出去了。
+  void _use(Expression node) {
+    if (exact != null) return;
+    AstNode n = node;
+    while (true) {
+      final AstNode? p = n.parent;
+      if (p is ParenthesizedExpression ||
+          p is AsExpression ||
+          p is AwaitExpression ||
+          (p is ConditionalExpression && !identical(p.condition, n)) ||
+          (p is BinaryExpression && p.operator.lexeme == '??') ||
+          (p is PostfixExpression && p.operator.lexeme == '!') ||
+          (p is CascadeExpression && identical(receiverOf(p), n))) {
+        n = p!;
+        continue;
+      }
+      break;
+    }
+    final AstNode? p = n.parent;
+    if (n is Expression && (p is ArgumentList || p is NamedArgument)) {
+      escapes.add(n);
+    } else if ((p is VariableDeclaration && identical(p.initializer, n)) ||
+        (p is AssignmentExpression && identical(p.rightHandSide, n)) ||
+        (p is ConstructorFieldInitializer && identical(p.expression, n)) ||
+        p is ListLiteral ||
+        p is SetOrMapLiteral ||
+        p is MapLiteralEntry ||
+        p is IfElement ||
+        p is ForElement ||
+        p is RecordLiteral ||
+        p is RecordLiteralNamedField) {
+      aliased = true;
+    } else if (p is ReturnStatement ||
+        p is ExpressionFunctionBody ||
+        p is YieldStatement) {
+      if (!local) aliased = true;
+    }
+  }
+
+  @override
+  void visitSimpleIdentifier(SimpleIdentifier node) {
+    final AstNode? p = node.parent;
+    // 写的左值、调用的接收者、成员名本身由各自的 visit 处理。
+    final bool member =
+        (p is PrefixedIdentifier && identical(p.identifier, node)) ||
+        (p is PropertyAccess && identical(p.propertyName, node)) ||
+        (p is MethodInvocation && identical(p.methodName, node));
+    if (!member && _isVar(node)) _use(node);
+    super.visitSimpleIdentifier(node);
+  }
+
+  @override
+  void visitPropertyAccess(PropertyAccess node) {
+    if (fieldsToo && _isVar(node)) _use(node);
+    super.visitPropertyAccess(node);
+  }
+
+  @override
+  void visitPrefixedIdentifier(PrefixedIdentifier node) {
+    if (qualifier != null && _isVar(node)) _use(node);
+    super.visitPrefixedIdentifier(node);
+  }
+
+  @override
+  void visitConstructorFieldInitializer(ConstructorFieldInitializer node) {
+    if (fieldsToo && exact == null && node.fieldName.name == name) {
+      values.add(node.expression);
+    }
+    super.visitConstructorFieldInitializer(node);
   }
 
   bool _isVar(Expression? e) {
@@ -2129,18 +2718,167 @@ class _Writes extends RecursiveAstVisitor<void> {
   }
 }
 
-/// 有没有不带接收者（或接收者是 `this`）地调用名为 [name] 的函数。
-class _CallsByName extends RecursiveAstVisitor<void> {
-  _CallsByName(this.name);
-  final String name;
-  bool found = false;
+/// 函数体里调到的名字：方法 / 函数调用（不论接收者），以及作为实参的 tear-off。
+class _CallNames extends RecursiveAstVisitor<void> {
+  final List<(String, AstNode)> found = <(String, AstNode)>[];
 
   @override
   void visitMethodInvocation(MethodInvocation node) {
-    final Expression? t = node.realTarget;
-    if (node.methodName.name == name && (t == null || t is ThisExpression)) {
-      found = true;
-    }
+    found.add((node.methodName.name, node));
     super.visitMethodInvocation(node);
   }
+
+  @override
+  void visitSimpleIdentifier(SimpleIdentifier node) {
+    final AstNode? p = node.parent;
+    if (p is ArgumentList || p is NamedArgument) found.add((node.name, node));
+    super.visitSimpleIdentifier(node);
+  }
 }
+
+/// 一个编译单元里的全部方法调用与构造调用（测试侧按摘要查 `package:` 产品代码）。
+class _Invocations extends RecursiveAstVisitor<void> {
+  final List<AstNode> found = <AstNode>[];
+
+  @override
+  void visitMethodInvocation(MethodInvocation node) {
+    found.add(node);
+    super.visitMethodInvocation(node);
+  }
+
+  @override
+  void visitInstanceCreationExpression(InstanceCreationExpression node) {
+    found.add(node);
+    super.visitInstanceCreationExpression(node);
+  }
+}
+
+/// 把集合当实参交给它们只读不写：测试断言与 matcher、拷贝构造、拿它当数据源的集合方法、
+/// 进程参数、序列化。
+const Set<String> _readOnlyCallees = <String>{
+  'expect',
+  'expectLater',
+  'print',
+  'identical',
+  'fail',
+  'reason',
+  'equals',
+  'orderedEquals',
+  'unorderedEquals',
+  'containsAll',
+  'containsAllInOrder',
+  'isIn',
+  'hasLength',
+  'same',
+  'isNot',
+  'contains',
+  'everyElement',
+  'anyElement',
+  'of',
+  'from',
+  'unmodifiable',
+  'UnmodifiableListView',
+  'UnmodifiableSetView',
+  'UnmodifiableMapView',
+  'addAll',
+  'addEntries',
+  'insertAll',
+  'setAll',
+  'difference',
+  'intersection',
+  'union',
+  'followedBy',
+  'join',
+  'joinAll',
+  'jsonEncode',
+  'encode',
+  'run',
+  'runSync',
+  'start',
+  'listEquals',
+  'setEquals',
+  'mapEquals',
+};
+
+/// 表达式里字面出现的标识符（成员名、命名实参名不算）。
+class _Mentions extends RecursiveAstVisitor<void> {
+  final List<SimpleIdentifier> found = <SimpleIdentifier>[];
+
+  @override
+  void visitSimpleIdentifier(SimpleIdentifier node) {
+    final AstNode? p = node.parent;
+    final bool member =
+        (p is PrefixedIdentifier && identical(p.identifier, node)) ||
+        (p is PropertyAccess && identical(p.propertyName, node)) ||
+        (p is MethodInvocation && identical(p.methodName, node));
+    if (!member) found.add(node);
+    super.visitSimpleIdentifier(node);
+  }
+}
+
+/// 从 [tests]（仓库根相对）出发，沿 import / export / part 指令（相对路径与本仓库包的
+/// `package:`，可传递）到得了的本仓库产品代码：`fushi/lib/**` 与 `packages/<包>/lib/**`。
+///
+/// [repoDirectoryScans] 只沿相对指令收程序，`package:` 引进来的代码里的列目录它看不见；
+/// 守卫拿这个集合逐个求一遍，断言里面没有追得到仓库目录的列目录。
+Set<String> packageReachableLibs(
+  Iterable<String> tests,
+  RepoSourceReader read,
+) {
+  final RegExp directive = RegExp(
+    r"""^\s*(?:import|export|part)\s+['"]([^'"]+)['"]""",
+    multiLine: true,
+  );
+  final Set<String> seen = <String>{};
+  final Set<String> libs = <String>{};
+  final List<String> queue = <String>[...tests];
+  while (queue.isNotEmpty) {
+    final String path = queue.removeLast();
+    if (!seen.add(path)) continue;
+    final String? text = read(path);
+    if (text == null) continue;
+    if (path.startsWith('fushi/lib/') ||
+        RegExp(r'^packages/[^/]+/lib/').hasMatch(path)) {
+      libs.add(path);
+    }
+    final int slash = path.lastIndexOf('/');
+    final String dir = slash < 0 ? '' : path.substring(0, slash);
+    for (final RegExpMatch m in directive.allMatches(text)) {
+      final String uri = m.group(1)!;
+      if (uri.startsWith('package:')) {
+        final String rest = uri.substring('package:'.length);
+        final int cut = rest.indexOf('/');
+        if (cut < 0) continue;
+        final String pkg = rest.substring(0, cut);
+        final String file = rest.substring(cut + 1);
+        queue.add(
+          pkg == 'fushi' ? 'fushi/lib/$file' : 'packages/$pkg/lib/$file',
+        );
+      } else if (!uri.contains(':')) {
+        queue.add(joinRepoPath(dir, uri));
+      }
+    }
+  }
+  return libs;
+}
+
+/// 测试 [test]（仓库根相对）列目录追得到的仓库根：程序本身的列目录，连同经 `package:`
+/// 引进的产品代码按形参摘要算出来的那些。`// tests-for-changes-ignore:` 也作用在列目录的
+/// 根上（scan_scope_check 的 checkScanScopes），忽略声明的活性要对着引用与这里两边一起判。
+Set<String> tracedScanRoots(
+  String test, {
+  required RepoSourceReader read,
+  required RepoDirProbe isDir,
+}) => <String>{
+  for (final DirectoryScan s in repoDirectoryScans(
+    test,
+    read: read,
+    isDir: isDir,
+    summaries: listingSummaries(
+      packageReachableLibs(<String>[test], read),
+      read: read,
+      isDir: isDir,
+    ),
+  ))
+    ?s.root,
+};

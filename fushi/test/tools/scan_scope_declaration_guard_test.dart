@@ -375,6 +375,34 @@ final Map<String, _Case> _cases = <String, _Case>{
     roots: <String>['fushi/lib@$_t', 'native/x@$_t'],
     declare: <String>['fushi/lib/**', 'native/x/**'],
   ),
+  '集合交给 expect（只读）': (
+    files: <String, String>{
+      _t: "import 'dart:io'; void main(){ final out = <String>['lib']; expect(out, isNotEmpty); for (final d in out) Directory(d).listSync(recursive: true); }",
+    },
+    roots: <String>['fushi/lib@$_t'],
+    declare: <String>['fushi/lib/**'],
+  ),
+  '集合交给程序里只读的函数': (
+    files: <String, String>{
+      _t: "import 'dart:io'; int count(List<String> xs) => xs.length; void main(){ final out = <String>['lib']; count(out); for (final d in out) Directory(d).listSync(recursive: true); }",
+    },
+    roots: <String>['fushi/lib@$_t'],
+    declare: <String>['fushi/lib/**'],
+  ),
+  '互相调用的递归遍历按递归算': (
+    files: <String, String>{
+      _t: "import 'dart:io'; void a(Directory d){ for (final e in d.listSync()) { if (e is Directory) b(e); } } void b(Directory d) => a(d); void main(){ a(Directory('lib')); }",
+    },
+    roots: <String>['fushi/lib@$_t'],
+    declare: <String>['fushi/lib/**'],
+  ),
+  '与函数同名的局部变量当实参不是递归': (
+    files: <String, String>{
+      _t: "import 'dart:io'; void main(){ final String main = 'lib'; print(main); Directory(main).listSync(); }",
+    },
+    roots: <String>['fushi/lib@$_t'],
+    declare: <String>['fushi/lib/*', 'fushi/lib/*/*'],
+  ),
 };
 
 /// 追不到的写法：每种都必须记成「追不到」，账本为空时判定红。
@@ -400,6 +428,18 @@ _untraceable = <String, Map<String, String>>{
   },
   '别的类实例的 toString': <String, String>{
     _t: "import 'dart:io'; class S { S(this.p); final String p; } void main(){ Directory(S('lib').toString()).listSync(); }",
+  },
+  '集合交给不知道写不写的函数': <String, String>{
+    _t: "import 'dart:io'; void main(){ final out = <String>['lib']; fill(out); for (final d in out) Directory(d).listSync(); }",
+  },
+  '集合交给程序里会写它的函数': <String, String>{
+    _t: "import 'dart:io'; void fill(List<String> xs) { xs.add('../native/x'); } void main(){ final out = <String>['lib']; fill(out); for (final d in out) Directory(d).listSync(); }",
+  },
+  '集合有了别名': <String, String>{
+    _t: "import 'dart:io'; void main(){ final out = <String>['lib']; final alias = out; alias.add('../native/x'); for (final d in out) Directory(d).listSync(); }",
+  },
+  '集合放进别的集合': <String, String>{
+    _t: "import 'dart:io'; void main(){ final out = <String>['lib']; final all = <List<String>>[out]; all.first.add('../native/x'); for (final d in out) Directory(d).listSync(); }",
   },
   '已知前缀后接追不到的段': <String, String>{
     _t: "import 'dart:io'; void main(String x){ Directory('lib/\$x').listSync(); }",
@@ -459,6 +499,156 @@ void main() {
         }),
         isEmpty,
       );
+    });
+
+    test('互相调用的递归遍历：只声明前两层红', () {
+      final Map<String, String> files = _cases['互相调用的递归遍历按递归算']!.files;
+      expect(
+        _problems(<String, String>{
+          _t:
+              '// tests-for-changes: fushi/lib/*\n'
+              '// tests-for-changes: fushi/lib/*/*\n${files[_t]!}',
+        }),
+        isNotEmpty,
+      );
+    });
+
+    group('package: 引进来的产品代码：按形参摘要算测试实参的根', () {
+      const String lib = 'packages/x/lib/x.dart';
+      List<String> rootsWith(String libSource, String testSource) {
+        final Map<String, String> files = <String, String>{
+          lib: libSource,
+          _t: testSource,
+        };
+        final ListingSummaries sums = listingSummaries(
+          <String>[lib],
+          read: (String p) => files[p],
+          isDir: _dirs.contains,
+        );
+        return <String>{
+          for (final DirectoryScan s in repoDirectoryScans(
+            _t,
+            read: (String p) => files[p],
+            isDir: _dirs.contains,
+            summaries: sums,
+          ))
+            s.root == null
+                ? '?'
+                : '${s.pattern ?? s.root}${s.recursive ? '(r)' : ''}@${s.origin}',
+        }.toList()..sort();
+      }
+
+      List<String> problemsWith(
+        String libSource,
+        String testSource, {
+        Map<String, UnscopedListing> unscoped =
+            const <String, UnscopedListing>{},
+      }) {
+        final Map<String, String> files = <String, String>{
+          lib: libSource,
+          _t: testSource,
+        };
+        return checkScanScopes(
+          tests: <String>[_t],
+          read: (String p) => files[p],
+          isDir: _dirs.contains,
+          filesUnder: _synthFiles,
+          unscoped: unscoped,
+          broad: const <String, BroadScope>{},
+          summaries: listingSummaries(
+            <String>[lib],
+            read: (String p) => files[p],
+            isDir: _dirs.contains,
+          ),
+        ).problems;
+      }
+
+      const String scanTree =
+          "import 'dart:io'; void scanTree(String d) { Directory(d).listSync(recursive: true); }";
+      const String callsLib =
+          "import 'package:x/x.dart'; void main(){ scanTree('lib'); }";
+
+      test('函数形参：测试传仓库路径就是列那个目录', () {
+        expect(rootsWith(scanTree, callsLib), <String>['fushi/lib(r)@$_t']);
+        expect(problemsWith(scanTree, callsLib), isNotEmpty);
+        expect(
+          problemsWith(
+            scanTree,
+            '// tests-for-changes: fushi/lib/**\n$callsLib',
+          ),
+          isEmpty,
+        );
+      });
+
+      test('命名形参、构造的 this.x 字段、拼接后缀都代进模板', () {
+        expect(
+          rootsWith(
+            "import 'dart:io'; void scanTree({required String dir}) { Directory(dir).listSync(); }",
+            "import 'package:x/x.dart'; void main(){ scanTree(dir: 'lib'); }",
+          ),
+          <String>['fushi/lib@$_t'],
+        );
+        expect(
+          rootsWith(
+            r"import 'dart:io'; class Scanner { Scanner(this.root); final String root; void run() { Directory('$root/src').listSync(); } }",
+            "import 'package:x/x.dart'; void main(){ Scanner('lib').run(); }",
+          ),
+          <String>['fushi/lib/src@$_t'],
+        );
+      });
+
+      test('产品代码里的互相递归按递归算', () {
+        expect(
+          rootsWith(
+            "import 'dart:io'; void a(Directory d){ for (final e in d.listSync()) { if (e is Directory) b(e); } } void b(Directory d) => a(d);",
+            "import 'dart:io'; import 'package:x/x.dart'; void main(){ a(Directory('lib')); }",
+          ),
+          <String>['fushi/lib(r)@$_t'],
+        );
+      });
+
+      test('临时目录、空串、没 import 的同名函数、私有函数都不算', () {
+        expect(
+          rootsWith(
+            scanTree,
+            "import 'dart:io'; import 'package:x/x.dart'; void main(){ scanTree(Directory.systemTemp.path); scanTree(''); }",
+          ),
+          isEmpty,
+        );
+        expect(rootsWith(scanTree, "void main(){ scanTree('lib'); }"), isEmpty);
+        expect(
+          rootsWith(
+            "import 'dart:io'; void _scan(String d) { Directory(d).listSync(); } void scanAll() => _scan('/abs');",
+            "import 'package:x/x.dart'; void main(){ _scan('lib'); }",
+          ),
+          isEmpty,
+        );
+      });
+
+      test('摘要算不出路径：测试传仓库路径就记追不到，登记后绿', () {
+        const String lost =
+            "import 'dart:io'; void scanTree(String d) { Directory(d.toUpperCase()).listSync(); }";
+        expect(rootsWith(lost, callsLib), <String>['?']);
+        expect(problemsWith(lost, callsLib).single, contains('追不到根'));
+        expect(
+          problemsWith(
+            lost,
+            callsLib,
+            unscoped: const <String, UnscopedListing>{
+              _t: (sites: 1, reason: '合成语料'),
+            },
+          ),
+          isEmpty,
+        );
+        // 传的是临时目录：不算。
+        expect(
+          rootsWith(
+            lost,
+            "import 'dart:io'; import 'package:x/x.dart'; void main(){ scanTree(Directory.systemTemp.path); }",
+          ),
+          isEmpty,
+        );
+      });
     });
 
     test('不是列目录的 list(…) 不算', () {
@@ -604,14 +794,28 @@ void main() {
     final RepoFs fs = RepoFs(locateRepoRoot(Directory.current));
     final String root = fs.root.path.replaceAll(r'\', '/');
     final RepoDirProbe probe = diskDirProbe(root);
-    final ScanScopeReport report = checkScanScopes(
-      tests: listAppTestFiles(fs),
+    final List<String> tests = listAppTestFiles(fs);
+    bool isDir(String p) =>
+        probe(p) && !p.split('/').any(kNonSourceDirs.contains);
+    // 测试经 `package:` 引到的产品代码：列目录函数的形参摘要（测试传仓库路径进去也算扫描）。
+    final ListingSummaries summaries = listingSummaries(
+      packageReachableLibs(tests, diskReader(root)),
       read: diskReader(root),
-      isDir: (String p) =>
-          probe(p) && !p.split('/').any(kNonSourceDirs.contains),
+      isDir: isDir,
+    );
+    expect(
+      summaries.length,
+      greaterThan(100),
+      reason: '产品代码里形参决定根的列目录实测三百多处，塌了是摘要坏了',
+    );
+    final ScanScopeReport report = checkScanScopes(
+      tests: tests,
+      read: diskReader(root),
+      isDir: isDir,
       filesUnder: gitFilesUnder(root),
       unscoped: kUnscopedListings,
       broad: kBroadScopeGlobs,
+      summaries: summaries,
     );
     expect(report.scanned, greaterThan(3000), reason: '测试文件枚举塌了');
     expect(
