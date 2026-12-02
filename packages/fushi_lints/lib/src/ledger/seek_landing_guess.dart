@@ -38,12 +38,10 @@ abstract final class SeekLandingGuess {
   static const String timedLifetime = 'timedLifetime';
 
   /// 拿在途 seek 的目标（带 fushi_core `@seekTarget` 的字段 / getter）做算术 / 比较。
+  /// 目标只按标记认、不沿未标记的返回值展开；「返回值读了目标的可调用体必须标记」由
+  /// 不受本账作用域限制的 `fushi_seek_target_projection`（`seek_target_projection.dart`）
+  /// 在声明处查，于是同一个值包不包进 getter、getter 放在哪个文件，判定都不变。
   static const String trackerTargetArithmetic = 'trackerTargetArithmetic';
-
-  /// 返回值读了在途目标、却没声明自己是什么的函数 / 方法 / getter：标
-  /// `@seekTarget`（使用点按目标查）或 `@bestKnownPosition`（目标与实时位置二选一的
-  /// 最佳已知位置）。规则不沿未标记的返回值展开，靠这一条让目标包进 getter 也躲不掉。
-  static const String unmarkedTargetProjection = 'unmarkedTargetProjection';
 
   /// 构造 `SeekBackendEvent`：只有播放后端能宣布 seek 收场。
   static const String eventFabrication = 'seekEventFabrication';
@@ -76,7 +74,6 @@ abstract final class SeekLandingGuess {
       deadlineLifetime,
       timedLifetime,
       trackerTargetArithmetic,
-      unmarkedTargetProjection,
       eventFabrication,
       eventSourceImpl,
     },

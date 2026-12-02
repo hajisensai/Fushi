@@ -37,6 +37,7 @@ Map<String, RatchetedRule Function()> _rules =
       EpisodeSessionThreadingRule.ruleName: EpisodeSessionThreadingRule.new,
       PlaybackPlaySitesRule.ruleName: PlaybackPlaySitesRule.new,
       SeekLandingGuessRule.ruleName: SeekLandingGuessRule.new,
+      SeekTargetProjectionRule.ruleName: SeekTargetProjectionRule.new,
     };
 
 Future<void> main(List<String> args) async {

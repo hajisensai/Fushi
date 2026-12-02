@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:fushi_lints/src/gate/repo_checks.dart';
 import 'package:fushi_lints/src/gate/suppressions.dart';
 import 'package:fushi_lints/src/ledger/ledgers.dart';
+import 'package:fushi_lints/src/ledger/seek_target_projection.dart';
 import 'package:fushi_lints/src/ratchet.dart';
 import 'package:fushi_lints/src/rules.dart';
 import 'package:path/path.dart' as p;
@@ -72,4 +73,45 @@ void main() {
     ];
     expect(problems, isEmpty, reason: problems.join('\n'));
   });
+
+  // `@seekTarget` 声明在 fushi_core：依赖它的包都看得到在途目标、都可能写出目标投影，
+  // 投影检查（fushi_seek_target_projection）的作用域必须盖住它们——跟着标记走，不跟着
+  // 某条规则的播放路径作用域走。新包依赖了 fushi_core 却没挂插件，这里红。
+  test('依赖 fushi_core 的包都在 fushi_seek_target_projection 的作用域里', () {
+    final List<String> dependents = <String>[
+      for (final String dir in <String>[
+        'fushi',
+        for (final FileSystemEntity e in Directory(
+          p.join(repoRoot.path, 'packages'),
+        ).listSync())
+          if (e is Directory) 'packages/${p.basename(e.path)}',
+      ])
+        if (dir != 'packages/fushi_core' &&
+            dir != 'packages/fushi_lints' &&
+            _dependsOnFushiCore(
+              File(
+                p.joinAll(<String>[
+                  repoRoot.path,
+                  ...dir.split('/'),
+                  'pubspec.yaml',
+                ]),
+              ),
+            ))
+          dir,
+    ];
+    expect(dependents, containsAll(<String>['fushi', 'packages/fushi_audio']));
+    final List<String> uncovered = <String>[
+      for (final String dir in dependents)
+        if (!SeekTargetProjection.ledger.appliesTo('$dir/lib/x.dart')) dir,
+    ];
+    expect(uncovered, isEmpty, reason: uncovered.join('\n'));
+  });
 }
+
+/// [pubspec] 在 dependencies / dev_dependencies 里声明了 fushi_core。
+bool _dependsOnFushiCore(File pubspec) =>
+    pubspec.existsSync() &&
+    RegExp(
+      r'^\s+fushi_core\s*:',
+      multiLine: true,
+    ).hasMatch(pubspec.readAsStringSync());

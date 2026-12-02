@@ -8,6 +8,7 @@ import 'package:analyzer/error/error.dart';
 import '../code_visitor.dart';
 import '../flow/value_flow.dart';
 import '../ledger/seek_landing_guess.dart';
+import '../ledger/seek_target_projection.dart';
 import '../ratchet.dart';
 
 /// 「seek 落地了没有」只听播放后端的事件（架构重构 H4，`SeekTracker`）。
@@ -56,11 +57,10 @@ import '../ratchet.dart';
 ///   解构（`case AudioSeekInFlight(:final positionMs)`）、字段缓存流过来的同样认
 ///   （[_ValueSources.readsSeekTarget]）——不靠「这个读是字段还是 getter」、也不从
 ///   返回表达式的形状去猜它是不是目标；
-/// - [SeekLandingGuess.unmarkedTargetProjection]：返回值读了在途目标、却没标
-///   `@seekTarget` / `@bestKnownPosition` 的本库函数 / 方法 / getter。规则不沿未标记
-///   的返回值展开，靠这一条让「把目标包进 getter」躲不掉：返回的就是目标标
-///   `@seekTarget`（使用点照常查），目标与实时位置二选一的最佳已知位置
-///   （`inFlightTargetMs ?? positionMs`）标 `@bestKnownPosition`（位置，不是目标）；
+/// - 返回值读了在途目标的可调用体（函数 / 方法 / getter，含扩展成员与存进变量 /
+///   字段的闭包）必须自己声明是什么——规则不沿未标记的返回值展开，这道声明处检查
+///   是同库下的另一条规则 [SeekTargetProjectionRule]（`fushi_seek_target_projection`），
+///   作用域是挂了插件的全部包、跟着标记走，所以投影放进作用域外的邻近文件也躲不掉；
 /// - [SeekLandingGuess.eventFabrication]：构造 `SeekBackendEvent`——只有后端能宣布
 ///   收场；
 /// - [SeekLandingGuess.eventSourceImpl]：实现 `SeekEventSource` 的类。
@@ -381,14 +381,46 @@ class _ValueSources {
       PropertyAccess() => x.propertyName.element,
       SimpleIdentifier() => x.element,
       MethodInvocation() => x.methodName.element,
+      // 调用存了闭包的变量 / 字段（`f()`）：标记在变量上。
+      FunctionExpressionInvocation(function: final Expression f) =>
+        switch (unwrapValue(f)) {
+          final SimpleIdentifier i => i.element,
+          final PrefixedIdentifier i => i.identifier.element,
+          final PropertyAccess a => a.propertyName.element,
+          _ => null,
+        },
       _ => null,
     };
     return SeekLandingGuessRule.isSeekTarget(element);
   }
 
-  /// 本库可调用体 [element] 的某个返回值读了在途目标（[readsSeekTarget]）。
-  bool projectsSeekTarget(Element element) =>
-      _flow.returns[element.baseElement]?.any(readsSeekTarget) ?? false;
+  /// 返回表达式 [returns] 里有一个读了在途目标（[readsSeekTarget]）。
+  bool projectsSeekTarget(List<Expression> returns) =>
+      returns.any(readsSeekTarget);
+
+  /// 返回表达式 [returns] 的值来源**全部**来自在途目标：每个来源（展开局部变量 /
+  /// 条件两支 / `??` 两边之后）都读到了目标（含 `target + 0` 这类在目标上做算术的），
+  /// 没有一个是实时位置之类的非目标值（`null` 不算兜底）。标了 `@bestKnownPosition`
+  /// 却满足这条的，就是目标本身。
+  bool onlyTargetSources(List<Expression> returns) {
+    bool sawTarget = false;
+    for (final Expression r in returns) {
+      for (final FlowSource s in _sourcesOf(r, <Element>{})) {
+        final Expression at = unwrapValue(s.at);
+        if (at is NullLiteral) continue;
+        if (!_isTargetSource(s) && !_mentionsTarget(at)) return false;
+        sawTarget = true;
+      }
+    }
+    return sawTarget;
+  }
+
+  /// [e] 或它的某个子表达式读了在途目标。
+  bool _mentionsTarget(Expression e) {
+    final _TargetMention visitor = _TargetMention(this);
+    e.accept(visitor);
+    return visitor.found;
+  }
 
   /// 值就是其中某个参与比较的量的调用：`dart:math` 的 `max` / `min` 换成参数，
   /// `num.clamp` 换成接收者。
@@ -951,39 +983,6 @@ class _Collector extends CodeVisitor {
     );
   }
 
-  // 返回值读了在途目标的可调用体必须自己声明是什么（`@seekTarget` /
-  // `@bestKnownPosition`）：使用点只认标记，不沿未标记的返回值展开，所以未标记的
-  // 投影在声明处报，同一个值包不包在 getter 里判定不变。
-  @override
-  void visitMethodDeclaration(MethodDeclaration node) {
-    _projection(node.body, node.declaredFragment?.element);
-    super.visitMethodDeclaration(node);
-  }
-
-  @override
-  void visitFunctionDeclaration(FunctionDeclaration node) {
-    _projection(node.functionExpression.body, node.declaredFragment?.element);
-    super.visitFunctionDeclaration(node);
-  }
-
-  void _projection(FunctionBody body, Element? element) {
-    if (element == null ||
-        SeekLandingGuessRule.isSeekTarget(element) ||
-        SeekLandingGuessRule.isBestKnownPosition(element) ||
-        !_sources.projectsSeekTarget(element)) {
-      return;
-    }
-    sites.add(
-      RuleSite(
-        body,
-        SeekLandingGuess.unmarkedTargetProjection,
-        'a callable returning an in-flight seek target must be marked '
-        '@seekTarget (or @bestKnownPosition when it falls back to the live '
-        'position).',
-      ),
-    );
-  }
-
   @override
   void visitClassDeclaration(ClassDeclaration node) {
     final ClassElement? element = node.declaredFragment?.element;
@@ -1038,5 +1037,205 @@ class _StoredNumberWrites extends CodeVisitor {
   void visitPrefixExpression(PrefixExpression node) {
     _write(node.writeElement);
     super.visitPrefixExpression(node);
+  }
+}
+
+/// [_ValueSources.onlyTargetSources] 用：表达式里有没有哪个读取读到了在途目标。
+class _TargetMention extends CodeVisitor {
+  _TargetMention(this._sources);
+
+  final _ValueSources _sources;
+  bool found = false;
+
+  @override
+  void visitSimpleIdentifier(SimpleIdentifier node) {
+    if (!found && _sources.readsSeekTarget(node)) found = true;
+  }
+
+  @override
+  void visitFunctionExpressionInvocation(FunctionExpressionInvocation node) {
+    if (!found && _sources.readsSeekTarget(node)) found = true;
+    super.visitFunctionExpressionInvocation(node);
+  }
+}
+
+/// 「在途目标」的投影必须自己声明是什么（`fushi_seek_target_projection`，架构重构 H4）。
+///
+/// [SeekLandingGuessRule] 只按 fushi_core 的 `@seekTarget` 标记认目标，使用点**不**沿
+/// 未标记的返回值展开。这一半由本规则在**声明处**补齐，作用域跟着标记走（挂了插件的
+/// 全部包，[SeekTargetProjection.ledger]），不跟着播放路径作用域走——否则把投影 getter
+/// 挪到作用域外的邻近文件（`extension on AudioSeekInFlight { int get lowMs => positionMs; }`、
+/// `int targetOf(AudioSeekInFlight s) => s.positionMs;`）两边就都查不到。
+///
+/// - [SeekTargetProjection.unmarkedTargetProjection]：返回值读了在途目标（值来源同
+///   [_ValueSources.readsSeekTarget]）、却没标 `@seekTarget` / `@bestKnownPosition` 的
+///   函数 / 方法 / getter（含扩展成员、局部函数），以及存进局部变量 / 字段 / 顶层变量
+///   的闭包（`final int Function() f = () => target;`，标记写在变量上，使用点 `f()`
+///   照常按目标查）。返回的就是目标标 `@seekTarget`；目标与实时位置二选一的最佳已知
+///   位置（`inFlightTargetMs ?? positionMs`）标 `@bestKnownPosition`。
+/// - [SeekTargetProjection.mislabeledBestKnownPosition]：标了 `@bestKnownPosition`、
+///   返回值的来源却全是目标（没有实时位置兜底，[_ValueSources.onlyTargetSources]）——
+///   它就是目标，标记让使用点放过了目标算术，应标 `@seekTarget`。
+///
+/// **边界**：直接当实参传走的闭包（`list.map((s) => s.positionMs)`）不在声明处查——
+/// 它的值去了别的 API，回不到这里的位置比较；目标经集合元素流动（`[target].first`）
+/// 同 [LibraryValueFlow] 的边界。
+class SeekTargetProjectionRule extends RatchetedRule {
+  SeekTargetProjectionRule()
+    : super(SeekTargetProjection.ledger, description: '在途目标的投影必须声明');
+
+  static const String ruleName = SeekTargetProjection.ruleName;
+
+  static const LintCode code = LintCode(
+    ruleName,
+    'Unmarked seek-target projection ({0}): {1}',
+    correctionMessage:
+        'Mark the declaration @seekTarget (it is the in-flight target) or '
+        '@bestKnownPosition (target-or-live best known position) from '
+        'package:fushi_core.',
+    severity: DiagnosticSeverity.WARNING,
+  );
+
+  static const LintCode stale = LintCode(
+    '${ruleName}_stale_allowance',
+    'fushi_lints allows {1} {0} site(s) in this file but found {2}.',
+    correctionMessage:
+        'Lower or delete the Allowance in '
+        'packages/fushi_lints/lib/src/ledger/seek_target_projection.dart.',
+    severity: DiagnosticSeverity.WARNING,
+  );
+
+  @override
+  LintCode get violationCode => code;
+
+  @override
+  LintCode get staleCode => stale;
+
+  @override
+  List<RuleSite> collect(CompilationUnit unit, RuleContext context) {
+    final List<CompilationUnit> units = <CompilationUnit>[
+      for (final RuleContextUnit u in context.allUnits) u.unit,
+    ];
+    // 作用域是全部挂载包：库里一处带标记的成员都没碰到，就不可能有投影，先用一遍
+    // 廉价的元素扫描挡掉，不为每个库建值流。
+    final _MarkerUse markers = _MarkerUse();
+    for (final CompilationUnit u in units) {
+      u.accept(markers);
+      if (markers.found) break;
+    }
+    if (!markers.found) return const <RuleSite>[];
+    final _ProjectionCollector collector = _ProjectionCollector(
+      _ValueSources(LibraryValueFlow.of(units)),
+    );
+    unit.accept(collector);
+    return collector.sites;
+  }
+}
+
+/// 库里碰到了带 `@seekTarget` 的成员（读取、pattern 取成员），或声明了带
+/// `@bestKnownPosition` 的可调用体。
+class _MarkerUse extends CodeVisitor {
+  bool found = false;
+  final Map<Element, bool> _seen = <Element, bool>{};
+
+  bool _marked(Element? element) {
+    if (element == null) return false;
+    return _seen[element] ??=
+        SeekLandingGuessRule.isSeekTarget(element) ||
+        SeekLandingGuessRule.isBestKnownPosition(element);
+  }
+
+  @override
+  void visitSimpleIdentifier(SimpleIdentifier node) {
+    if (!found && _marked(node.element)) found = true;
+  }
+
+  @override
+  void visitPatternField(PatternField node) {
+    if (!found && _marked(node.element)) found = true;
+    super.visitPatternField(node);
+  }
+
+  @override
+  void visitMethodDeclaration(MethodDeclaration node) {
+    if (!found && _marked(node.declaredFragment?.element)) found = true;
+    super.visitMethodDeclaration(node);
+  }
+
+  @override
+  void visitFunctionDeclaration(FunctionDeclaration node) {
+    if (!found && _marked(node.declaredFragment?.element)) found = true;
+    super.visitFunctionDeclaration(node);
+  }
+
+  @override
+  void visitVariableDeclaration(VariableDeclaration node) {
+    if (!found && _marked(node.declaredFragment?.element)) found = true;
+    super.visitVariableDeclaration(node);
+  }
+}
+
+class _ProjectionCollector extends CodeVisitor {
+  _ProjectionCollector(this._sources);
+
+  final _ValueSources _sources;
+  final List<RuleSite> sites = <RuleSite>[];
+
+  @override
+  void visitMethodDeclaration(MethodDeclaration node) {
+    _check(node.body, node.declaredFragment?.element);
+    super.visitMethodDeclaration(node);
+  }
+
+  @override
+  void visitFunctionDeclaration(FunctionDeclaration node) {
+    _check(node.functionExpression.body, node.declaredFragment?.element);
+    super.visitFunctionDeclaration(node);
+  }
+
+  // 存进变量 / 字段的闭包：标记写在变量上（`@seekTarget final f = () => …`）。
+  @override
+  void visitFunctionExpression(FunctionExpression node) {
+    final AstNode? parent = node.parent;
+    final Element? holder = switch (parent) {
+      VariableDeclaration(initializer: final Expression? init)
+          when identical(init, node) =>
+        parent.declaredFragment?.element,
+      AssignmentExpression(rightHandSide: final Expression rhs)
+          when identical(rhs, node) =>
+        parent.writeElement,
+      _ => null,
+    };
+    if (holder != null) _check(node.body, holder);
+    super.visitFunctionExpression(node);
+  }
+
+  void _check(FunctionBody body, Element? element) {
+    if (element == null || SeekLandingGuessRule.isSeekTarget(element)) return;
+    final List<Expression> returns = returnExpressions(body);
+    if (SeekLandingGuessRule.isBestKnownPosition(element)) {
+      if (_sources.onlyTargetSources(returns)) {
+        sites.add(
+          RuleSite(
+            body,
+            SeekTargetProjection.mislabeledBestKnownPosition,
+            'every value returned here comes from the in-flight seek target '
+            '(no live-position fallback): it is the target, mark it '
+            '@seekTarget.',
+          ),
+        );
+      }
+      return;
+    }
+    if (!_sources.projectsSeekTarget(returns)) return;
+    sites.add(
+      RuleSite(
+        body,
+        SeekTargetProjection.unmarkedTargetProjection,
+        'a callable returning an in-flight seek target must be marked '
+        '@seekTarget (or @bestKnownPosition when it falls back to the live '
+        'position).',
+      ),
+    );
   }
 }

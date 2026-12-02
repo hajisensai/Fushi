@@ -2,9 +2,13 @@ import 'package:analyzer_testing/analysis_rule/analysis_rule.dart'
     show PackageBuilder;
 import 'package:fushi_lints/src/ledger/ledger.dart';
 import 'package:fushi_lints/src/ledger/playback_play_sites.dart';
+import 'package:fushi_lints/src/ledger/seek_landing_guess.dart';
+import 'package:fushi_lints/src/ledger/seek_target_projection.dart';
 import 'package:fushi_lints/src/rules/episode_session_threading.dart';
 import 'package:fushi_lints/src/rules/playback_play_sites.dart';
 import 'package:fushi_lints/src/rules/seek_landing_guess.dart';
+import 'package:test/test.dart'
+    show contains, expect, isEmpty, isFalse, isNot, isTrue, test;
 
 import 'rule_test_base.dart';
 
@@ -143,15 +147,42 @@ class _SeekTest extends FushiRuleTest {
     // 「在途 seek 的目标」标记按真实的库 URI 认（fushi_core）。
     final PackageBuilder core = newPackage('fushi_core');
     super.setUp();
-    core.addFile('lib/src/utils/seek_target.dart', '''
+    core.addFile('lib/src/utils/seek_target.dart', _seekTargetMarkers);
+    writePackageFile(_trackerLib, _trackerSrc);
+  }
+}
+
+class _ProjectionTest extends FushiRuleTest {
+  @override
+  void setUp() {
+    rule = SeekTargetProjectionRule();
+    final PackageBuilder core = newPackage('fushi_core');
+    super.setUp();
+    core.addFile('lib/src/utils/seek_target.dart', _seekTargetMarkers);
+    writePackageFile(_trackerLib, _trackerSrc);
+  }
+}
+
+/// 复审的原样复现：投影写在 fushi_audio 里 `fushi_seek_landing_guess` 作用域外的文件。
+class _ProjectionAudioTest extends FushiRuleTest {
+  @override
+  String get packageDir => 'packages/fushi_audio';
+
+  @override
+  void setUp() {
+    rule = SeekTargetProjectionRule();
+    final PackageBuilder core = newPackage('fushi_core');
+    super.setUp();
+    core.addFile('lib/src/utils/seek_target.dart', _seekTargetMarkers);
+  }
+}
+
+const String _seekTargetMarkers = '''
 final class SeekTarget { const SeekTarget._(); }
 const SeekTarget seekTarget = SeekTarget._();
 final class BestKnownPosition { const BestKnownPosition._(); }
 const BestKnownPosition bestKnownPosition = BestKnownPosition._();
-''');
-    writePackageFile(_trackerLib, _trackerSrc);
-  }
-}
+''';
 
 const String _page = 'lib/src/pages/implementations/video_fushi_page.dart';
 
@@ -180,6 +211,60 @@ import '../../../media/video/video_player_controller.dart';
 void f(VideoPlayerController c) {
   c.loadWeb();
 ${'  c.play();\n' * n}}
+''';
+
+/// 「目标只按标记认」的共用样例：seek 规则查使用点，投影规则查声明处。
+const String _marksOnlySrc = '''
+import 'package:fushi_core/src/utils/seek_target.dart';
+
+final class AudioSeekInFlight {
+  const AudioSeekInFlight(this.fileIndex, this.positionMs);
+  @seekTarget
+  final int fileIndex;
+  @seekTarget
+  final int positionMs;
+}
+abstract interface class Facts {
+  AudioSeekInFlight? get seekInFlight;
+  int get positionMs;
+}
+class Coordinator {
+  Coordinator(this._facts);
+  final Facts _facts;
+  bool get seekInFlight => _facts.seekInFlight != null;
+  @seekTarget
+  int? get _targetA => _facts.seekInFlight?.positionMs;
+  @seekTarget
+  int _targetB() => _facts.seekInFlight!.positionMs;
+  int get _live => _facts.positionMs;
+  int? get _unmarked => _facts.seekInFlight?.positionMs;
+  int get _probeBest => _facts.seekInFlight?.positionMs ?? _facts.positionMs;
+  int get _probeCond =>
+      seekInFlight ? _facts.seekInFlight!.positionMs : _facts.positionMs;
+  @bestKnownPosition
+  int get best => _targetA ?? _live;
+  bool a(int posMs) => posMs < (_targetA ?? 0) - 300;
+  bool b(int posMs) => posMs >= _targetB() - 300;
+  bool c(int posMs) => posMs.compareTo(_facts.seekInFlight!.positionMs) < 0;
+  bool d(int posMs) {
+    if (_facts.seekInFlight case AudioSeekInFlight(:final int positionMs)) {
+      return posMs < positionMs - 300;
+    }
+    return false;
+  }
+  bool e(int posMs) {
+    final AudioSeekInFlight(:positionMs) = _facts.seekInFlight!;
+    return posMs >= positionMs;
+  }
+  bool inline(int posMs) {
+    final int lo = _facts.seekInFlight?.positionMs ?? _facts.positionMs;
+    return seekInFlight && posMs >= lo - 300;
+  }
+  bool viaUnmarked(int posMs) =>
+      seekInFlight && (posMs >= _probeBest - 300 || posMs >= _probeCond - 300);
+  bool viaBest(int posMs) => posMs < best - 300;
+  bool live(int posMs) => posMs.compareTo(_live) < 0 || posMs < _live - 300;
+}
 ''';
 
 void main() {
@@ -1494,76 +1579,16 @@ class Coordinator {
     // 复审变异（PR #4733 第二、三轮）：目标**只按标记认**，不沿未标记的返回值展开、
     // 不从返回表达式的形状推断。标了 `@seekTarget` 的投影 getter / 方法、num 的
     // `compareTo`、pattern 解构（`if-case` / 解构声明）、局部变量里混进实时位置兜底
-    // 的内联写法，再和位置比都报 trackerTargetArithmetic；返回值读了目标却没标记的
-    // getter（纯投影、`target ?? live`、`seekInFlight ? target : live`）在声明处报
-    // unmarkedTargetProjection——同一个值包不包在 getter 里都躲不掉。标了
-    // `@bestKnownPosition` 的最佳已知位置（声明与使用点）、和实时位置比的都不报。
+    // 的内联写法，再和位置比都报 trackerTargetArithmetic；经未标记 getter 的使用点
+    // 不报——那一半由 fushi_seek_target_projection 在声明处报（见本文件末尾）。标了
+    // `@bestKnownPosition` 的最佳已知位置、和实时位置比的都不报。
     'seekTarget_marksOnly_unmarkedProjection_reported': (_SeekTest t) async {
-      const String src = '''
-import 'package:fushi_core/src/utils/seek_target.dart';
-
-final class AudioSeekInFlight {
-  const AudioSeekInFlight(this.fileIndex, this.positionMs);
-  @seekTarget
-  final int fileIndex;
-  @seekTarget
-  final int positionMs;
-}
-abstract interface class Facts {
-  AudioSeekInFlight? get seekInFlight;
-  int get positionMs;
-}
-class Coordinator {
-  Coordinator(this._facts);
-  final Facts _facts;
-  bool get seekInFlight => _facts.seekInFlight != null;
-  @seekTarget
-  int? get _targetA => _facts.seekInFlight?.positionMs;
-  @seekTarget
-  int _targetB() => _facts.seekInFlight!.positionMs;
-  int get _live => _facts.positionMs;
-  int? get _unmarked => _facts.seekInFlight?.positionMs;
-  int get _probeBest => _facts.seekInFlight?.positionMs ?? _facts.positionMs;
-  int get _probeCond =>
-      seekInFlight ? _facts.seekInFlight!.positionMs : _facts.positionMs;
-  @bestKnownPosition
-  int get best => _targetA ?? _live;
-  bool a(int posMs) => posMs < (_targetA ?? 0) - 300;
-  bool b(int posMs) => posMs >= _targetB() - 300;
-  bool c(int posMs) => posMs.compareTo(_facts.seekInFlight!.positionMs) < 0;
-  bool d(int posMs) {
-    if (_facts.seekInFlight case AudioSeekInFlight(:final int positionMs)) {
-      return posMs < positionMs - 300;
-    }
-    return false;
-  }
-  bool e(int posMs) {
-    final AudioSeekInFlight(:positionMs) = _facts.seekInFlight!;
-    return posMs >= positionMs;
-  }
-  bool inline(int posMs) {
-    final int lo = _facts.seekInFlight?.positionMs ?? _facts.positionMs;
-    return seekInFlight && posMs >= lo - 300;
-  }
-  bool viaUnmarked(int posMs) =>
-      seekInFlight && (posMs >= _probeBest - 300 || posMs >= _probeCond - 300);
-  bool viaBest(int posMs) => posMs < best - 300;
-  bool live(int posMs) => posMs.compareTo(_live) < 0 || posMs < _live - 300;
-}
-''';
+      const String src = _marksOnlySrc;
       final String path = t.writePackageFile(
         'lib/src/media/audiobook/y.dart',
         src,
       );
-      ExpectedDiagnostic body(String getter) {
-        final int at = src.indexOf('$getter =>') + getter.length + 1;
-        return t.lint(at, src.indexOf(';', at) + 1 - at);
-      }
-
       await t.assertDiagnosticsInFile(path, <ExpectedDiagnostic>[
-        body('_unmarked'),
-        body('_probeBest'),
-        body('_probeCond'),
         t.lintAt(src, '(_targetA ?? 0)'),
         t.lintAt(src, '_targetB() - 300', length: '_targetB()'.length),
         t.lintAt(
@@ -1577,6 +1602,38 @@ class Coordinator {
           'positionMs'.length,
         ),
         t.lintAt(src, 'lo - 300', length: 'lo'.length),
+      ]);
+    },
+    // 复审 nit（PR #4733 第九轮）：存进变量 / 字段的闭包标了 `@seekTarget`，调用它
+    // （`f()`）再和位置比，与读标记字段同样按目标查。
+    'seekTarget_markedClosureCall_reported': (_SeekTest t) async {
+      const String src = '''
+import 'package:fushi_core/src/utils/seek_target.dart';
+
+final class S {
+  const S(this.positionMs);
+  @seekTarget
+  final int positionMs;
+}
+class C {
+  C(this._s);
+  final S _s;
+  @seekTarget
+  late final int Function() _target = () => _s.positionMs;
+  bool a(int posMs) {
+    @seekTarget
+    final int Function() f = () => _s.positionMs;
+    return posMs < f() - 300 || posMs < _target() - 300;
+  }
+}
+''';
+      final String path = t.writePackageFile(
+        'lib/src/media/audiobook/z.dart',
+        src,
+      );
+      await t.assertDiagnosticsInFile(path, <ExpectedDiagnostic>[
+        t.lintAt(src, 'f() - 300', length: 'f()'.length),
+        t.lintAt(src, '_target() - 300', length: '_target()'.length),
       ]);
     },
     'fieldCountdown_reported_localCursor_clean': (_SeekTest t) async {
@@ -2063,6 +2120,138 @@ bool same(int a, int b) => (a - b).abs() < 500;
       ]);
     },
   });
+
+  // `fushi_seek_target_projection`：返回值读了在途目标的可调用体必须标记，作用域是全部
+  // 挂载包（跟着标记走，不跟着 seek 规则的播放路径作用域走）。
+  test('投影检查的作用域是全部挂载包，没有豁免；seek 规则不再兼管', () {
+    expect(SeekTargetProjection.ledger.coversEveryMount, isTrue);
+    expect(SeekTargetProjection.ledger.allowances, isEmpty);
+    expect(
+      SeekLandingGuess.ledger.kinds,
+      isNot(contains(SeekTargetProjection.unmarkedTargetProjection)),
+    );
+  });
+
+  defineRuleTests<_ProjectionTest>(
+    _ProjectionTest.new,
+    <String, RuleCase<_ProjectionTest>>{
+      // 未标记的纯投影、`target ?? live`、`seekInFlight ? target : live` 在声明处报；
+      // 标了 `@seekTarget` / `@bestKnownPosition`（有实时位置兜底）的、返回 bool 的不报。
+      'unmarkedProjection_declarationSite_reported': (_ProjectionTest t) async {
+        const String src = _marksOnlySrc;
+        final String path = t.writePackageFile(
+          'lib/src/media/audiobook/y.dart',
+          src,
+        );
+        ExpectedDiagnostic body(String getter) {
+          final int at = src.indexOf('$getter =>') + getter.length + 1;
+          return t.lint(at, src.indexOf(';', at) + 1 - at);
+        }
+
+        await t.assertDiagnosticsInFile(path, <ExpectedDiagnostic>[
+          body('_unmarked'),
+          body('_probeBest'),
+          body('_probeCond'),
+        ]);
+      },
+      // 投影放在 seek 规则作用域外的文件里照样报（复审第九轮的缺口）。
+      'unmarkedProjection_outsideSeekScope_reported':
+          (_ProjectionTest t) async {
+            const String src = '''
+import '../media/video/seek_tracker.dart';
+
+int lowOf(SeekTracker t) => t.inFlightTargetMs ?? 0;
+int? targetOf(SeekRequest? r) => r?.targetMs;
+''';
+            final String path = t.writePackageFile(
+              'lib/src/utils/seek_probe.dart',
+              src,
+            );
+            expect(
+              SeekLandingGuess.ledger.appliesTo(
+                'fushi/lib/src/utils/seek_probe.dart',
+              ),
+              isFalse,
+            );
+            await t.assertDiagnosticsInFile(path, <ExpectedDiagnostic>[
+              t.lintAt(src, '=> t.inFlightTargetMs ?? 0;'),
+              t.lintAt(src, '=> r?.targetMs;'),
+            ]);
+          },
+      // 真实的 `SeekTracker.reconcile`（标 `@bestKnownPosition`，有实时位置兜底）不报。
+      'bestKnownPosition_withLiveFallback_clean': (_ProjectionTest t) async {
+        final String path = t.writePackageFile(_trackerLib, _trackerSrc);
+        await t.assertDiagnosticsInFile(path, <ExpectedDiagnostic>[]);
+      },
+    },
+  );
+
+  defineRuleTests<_ProjectionAudioTest>(
+    _ProjectionAudioTest.new,
+    <String, RuleCase<_ProjectionAudioTest>>{
+      // 复审第九轮的原样探针：作用域外文件里的扩展 getter / 顶层函数、标错成
+      // `@bestKnownPosition` 的纯目标（含在目标上做算术）、存进字段 / 局部变量的闭包都报；
+      // 标了 `@seekTarget` 的、有实时位置兜底的 `@bestKnownPosition`（`??` 与块体多 return）、
+      // 直接当实参传走的闭包不报。
+      'projection_inOutOfScopeAudioFile_reported':
+          (_ProjectionAudioTest t) async {
+            const String src = '''
+import 'package:fushi_core/src/utils/seek_target.dart';
+
+final class AudioSeekInFlight {
+  const AudioSeekInFlight(this.positionMs);
+  @seekTarget
+  final int positionMs;
+}
+extension ZzProbe on AudioSeekInFlight {
+  int get zzLowMs => positionMs;
+  @seekTarget
+  int get zzMarkedMs => positionMs;
+}
+int zzTargetOf(AudioSeekInFlight s) => s.positionMs;
+class Probe {
+  Probe(this._seek, this._live);
+  final AudioSeekInFlight? _seek;
+  final int _live;
+  @bestKnownPosition
+  int get mislabel => _seek!.positionMs;
+  @bestKnownPosition
+  int get mislabelArith => _seek!.positionMs + 0;
+  @bestKnownPosition
+  int get best => _seek?.positionMs ?? _live;
+  @bestKnownPosition
+  int bestBlock() {
+    final AudioSeekInFlight? s = _seek;
+    if (s != null) return s.positionMs;
+    return _live;
+  }
+  late final int Function() closure = () => _seek!.positionMs;
+  @seekTarget
+  late final int Function() markedClosure = () => _seek!.positionMs;
+  bool use(int posMs) {
+    final int Function() f = () => _seek!.positionMs;
+    return posMs < f() - 300;
+  }
+  Iterable<int> mapIt(List<AudioSeekInFlight> xs) =>
+      xs.map((AudioSeekInFlight s) => s.positionMs);
+}
+''';
+            final String path = t.writePackageFile(
+              'lib/src/audiobook/zz_probe_ext.dart',
+              src,
+            );
+            const String closureBody = '=> _seek!.positionMs';
+            await t.assertDiagnosticsInFile(path, <ExpectedDiagnostic>[
+              t.lintAt(src, '=> positionMs;'),
+              t.lintAt(src, '=> s.positionMs;'),
+              t.lintAt(src, '$closureBody;'),
+              t.lintAt(src, '=> _seek!.positionMs + 0;'),
+              t.lintAt(src, closureBody, occurrence: 2),
+              t.lintAt(src, closureBody, occurrence: 4),
+            ]);
+          },
+    },
+  );
 }
 
 /// [src] 里从 [start] 开头、到那一行行尾（不含换行）的整个声明。
