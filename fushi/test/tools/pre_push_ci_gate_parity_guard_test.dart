@@ -107,6 +107,19 @@ void main() {
       expect(stepOf('rust-format.yml/format', 'Check rustfmt').condition, null);
     });
 
+    test('本守卫所在的那步不因前面的主机库构建红而被跳过', () {
+      // PR #4776：guards job 的主机库构建红了，后面的守卫步骤整步跳过，它往 main.yml
+      // 新加、没登记进账本的步骤一次都没被本守卫查到，随合并进了 develop。守卫步骤
+      // 必须在前面有步骤失败时照跑（`!cancelled()`），只认 pub get / i18n 准备好了没有。
+      final String? condition = stepOf(
+        'ci-config-gate.yml/guards',
+        'Run workflow / release-script guard tests',
+      ).condition;
+      expect(condition, isNotNull);
+      expect(condition, contains('!cancelled()'));
+      expect(condition, isNot(contains('success()')));
+    });
+
     test('env / defaults 的作用域：workflow < job < 步骤，后者覆盖前者', () {
       final CiWorkflow w = parseCiWorkflow('x.yml', '''
 name: x
