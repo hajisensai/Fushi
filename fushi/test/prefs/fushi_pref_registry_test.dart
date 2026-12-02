@@ -237,7 +237,7 @@ void main() {
     test('备份 SQL 条件由登记表拼出，文本与迁移前逐字一致（持久化行为不变）', () {
       expect(
         settingsPrefPredicate,
-        "key NOT IN ("
+        'key NOT IN ('
         "'favorite_sentences', 'local_audio_dbs', 'audio_source_configs', "
         "'src:reader_fushi:font_catalog', 'src:reader_fushi:custom_fonts', "
         "'src:reader_fushi:app_ui_fonts', 'src:reader_fushi:dict_fonts', "
