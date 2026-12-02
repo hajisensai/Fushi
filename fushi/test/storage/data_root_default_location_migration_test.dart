@@ -130,14 +130,15 @@ void main() {
     try {
       final EpubBookRow b = (await db.getAllEpubBooks()).single;
       final VideoBookRow v = (await db.allVideoBooks()).single;
-      final Map<String, String> prefs = await db.getAllPrefs();
+      // 低层读口交库内形态（路径类键是逻辑路径文本）；按本机路径断言经同一个读出换算。
+      final PrefsCore prefs = db.fixedPrefsCore(await db.getAllPrefs());
       return <String, String?>{
         'epubPath': b.epubPath,
         'extractDir': rootRegistry.readPathNullable(b.extractDir),
         'coverPath': b.coverPath,
         'videoPath': rootRegistry.readPathNullable(v.videoPath),
         'videoCover': rootRegistry.readPathNullable(v.coverPath),
-        'localAudioDbs': prefs['local_audio_dbs'],
+        'localAudioDbs': prefs.rawOf('local_audio_dbs'),
       };
     } finally {
       await db.close();

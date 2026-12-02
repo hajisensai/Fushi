@@ -1095,7 +1095,9 @@ void main() {
       coded(409, 'manga_audio_exists', first.absolute.path),
     );
     expect(
-      (await db.getAudiobookByBookKey(bookKey))!.alignmentPath,
+      rootRegistry.readPathNullable(
+        (await db.getAudiobookByBookKey(bookKey))!.alignmentPath,
+      ),
       first.absolute.path,
     );
 

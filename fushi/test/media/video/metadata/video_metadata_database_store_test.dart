@@ -90,9 +90,11 @@ void main() {
     final List<VideoMetadataImageRow> images = await database
         .getVideoMetadataImages(workId: second.workId);
     expect(
-      images
-          .singleWhere((VideoMetadataImageRow row) => row.kind == 'cover')
-          .localPath,
+      rootRegistry.readPathNullable(
+        images
+            .singleWhere((VideoMetadataImageRow row) => row.kind == 'cover')
+            .localPath,
+      ),
       'D:/Movies/Example Movie (2025)-poster.jpg',
     );
     expect(

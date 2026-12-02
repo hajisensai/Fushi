@@ -397,7 +397,10 @@ void main() {
       expect(undo.renamedCount, 1);
       expect(File(video).existsSync(), isTrue);
       expect(File(subtitle).existsSync(), isTrue);
-      expect((await book('video/re')).videoPath, p.normalize(video));
+      expect(
+        rootRegistry.readPathNullable((await book('video/re')).videoPath),
+        p.normalize(video),
+      );
     });
 
     test('在做种：种子里的文件走引擎改名，种子外的字幕直接改，任务行跟着改', () async {
@@ -534,7 +537,10 @@ void main() {
       expect(File(video).existsSync(), isTrue);
       expect(File(subtitle).existsSync(), isTrue);
       expect(File(newVideo()).existsSync(), isFalse);
-      expect((await book('video/re')).videoPath, video);
+      expect(
+        rootRegistry.readPathNullable((await book('video/re')).videoPath),
+        video,
+      );
     });
 
     test('剧集：取作品名 + 季集号命名（分集标题不进文件名）', () async {
@@ -666,10 +672,20 @@ void main() {
       final String newPoster = p.normalize(p.join(dir, '$newStem-poster.jpg'));
       final String newFanart = p.normalize(p.join(dir, '$newStem-fanart.jpg'));
       expect(File(newPoster).existsSync(), isTrue);
-      expect((await book('video/re')).coverPath, newPoster);
-      expect((await db.select(db.mediaImages).get()).single.path, newFanart);
       expect(
-        (await db.select(db.videoMetadataImages).get()).single.localPath,
+        rootRegistry.readPathNullable((await book('video/re')).coverPath),
+        newPoster,
+      );
+      expect(
+        rootRegistry.readPathNullable(
+          (await db.select(db.mediaImages).get()).single.path,
+        ),
+        newFanart,
+      );
+      expect(
+        rootRegistry.readPathNullable(
+          (await db.select(db.videoMetadataImages).get()).single.localPath,
+        ),
         newPoster,
       );
       // 播放器按新字幕路径算出的键仍命中那条改动。
@@ -694,9 +710,14 @@ void main() {
 
       // 撤销：全部回到旧路径 / 旧键。
       await service.apply(result.undoPlan!);
-      expect((await book('video/re')).coverPath, p.normalize(poster));
       expect(
-        (await db.select(db.videoMetadataImages).get()).single.localPath,
+        rootRegistry.readPathNullable((await book('video/re')).coverPath),
+        p.normalize(poster),
+      );
+      expect(
+        rootRegistry.readPathNullable(
+          (await db.select(db.videoMetadataImages).get()).single.localPath,
+        ),
         p.normalize(poster),
       );
       expect(
@@ -957,7 +978,10 @@ void main() {
       expect(File(video).readAsStringSync(), 'mkv!');
       expect(File(subtitle).existsSync(), isTrue);
       expect(Directory(newDir()).existsSync(), isFalse);
-      expect((await book('video/re')).videoPath, p.normalize(video));
+      expect(
+        rootRegistry.readPathNullable((await book('video/re')).videoPath),
+        p.normalize(video),
+      );
     });
 
     // HBK-AUDIT-031：两次独立发起的搬动（ctl / 对话框各一次）落到同一个目标。
@@ -1032,7 +1056,10 @@ void main() {
       expect(File(newVideo()).readAsStringSync(), 'another video entirely');
       expect(File(video).existsSync(), isFalse);
       expect(File(newSubtitle()).existsSync(), isTrue, reason: '整条不动');
-      expect((await book('video/re')).videoPath, p.normalize(newVideo()));
+      expect(
+        rootRegistry.readPathNullable((await book('video/re')).videoPath),
+        p.normalize(newVideo()),
+      );
     });
 
     test('不在任何来源库根下：outsideLibraryRoot；只改文件名照常可做', () async {
@@ -1133,12 +1160,16 @@ void main() {
       final VideoFilenameOrganizeResult result = await service.apply(plan);
       expect(result.appliedCollectionMoves, hasLength(1));
       expect(
-        (await db.getMediaCollectionById(collectionId))!.sourceFolderPath,
+        rootRegistry.readPathNullable(
+          (await db.getMediaCollectionById(collectionId))!.sourceFolderPath,
+        ),
         videoSourceFolderPath(newVideo(), root),
       );
       await service.apply(result.undoPlan!);
       expect(
-        (await db.getMediaCollectionById(collectionId))!.sourceFolderPath,
+        rootRegistry.readPathNullable(
+          (await db.getMediaCollectionById(collectionId))!.sourceFolderPath,
+        ),
         videoSourceFolderPath(video, root),
       );
 
@@ -1261,7 +1292,9 @@ void main() {
       final String newNfo = p.join(root, 'Show (2020)', 'tvshow.nfo');
       expect(File(newNfo).existsSync(), isTrue);
       expect(
-        (await db.select(db.videoSidecarArtifacts).get()).single.path,
+        rootRegistry.readPathNullable(
+          (await db.select(db.videoSidecarArtifacts).get()).single.path,
+        ),
         p.normalize(newNfo),
       );
       final VideoBookRow row = await book('video/pl');

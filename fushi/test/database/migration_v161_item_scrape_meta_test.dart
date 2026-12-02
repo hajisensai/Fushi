@@ -153,7 +153,7 @@ void main() {
           (path: rootRegistry.toStored('/b.jpg'), sourceUrl: null),
         ],
       );
-      expect(dropped, <String>['/a.jpg']);
+      expect(dropped.map(rootRegistry.readPath), <String>['/a.jpg']);
       expect(
         () => db.replaceItemImagesOfKind(
           mediaType: MediaKind.game,
@@ -168,7 +168,9 @@ void main() {
         reason: '只有 backdrop 允许多张',
       );
       expect(
-        (await db.getItemImagesOfKind(MediaImageKind.backdrop)).single.path,
+        rootRegistry.readPathNullable(
+          (await db.getItemImagesOfKind(MediaImageKind.backdrop)).single.path,
+        ),
         '/b.jpg',
       );
     });

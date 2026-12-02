@@ -289,7 +289,9 @@ void main() {
     );
     // 成员那张封面一个字节没动（换合集封面绝不写成员）。
     expect(
-      (await VideoBookRepository(db).getByBookUid('video/ep1'))?.coverPath,
+      rootRegistry.readPathNullable(
+        (await VideoBookRepository(db).getByBookUid('video/ep1'))?.coverPath,
+      ),
       memberCover.path,
     );
   });

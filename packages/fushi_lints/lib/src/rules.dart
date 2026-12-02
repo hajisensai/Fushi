@@ -7,6 +7,7 @@ import 'rules/preferences_via_prefs_core.dart';
 import 'rules/process_entry_claims_scratch_session.dart';
 import 'rules/pure_dart_package_imports.dart';
 import 'rules/stored_path_compare_by_value.dart';
+import 'rules/stored_path_expect_mismatch.dart';
 import 'rules/stored_path_untyped_leak.dart';
 import 'rules/tree_bytes_via_storage_walk.dart';
 
@@ -20,6 +21,7 @@ List<RatchetedRule> fushiRules() => <RatchetedRule>[
   ProcessEntryClaimsScratchSession(),
   PureDartPackageImports(),
   StoredPathCompareByValue(),
+  StoredPathExpectMismatch(),
   StoredPathUntypedLeak(),
   TreeBytesViaStorageWalk(),
 ];

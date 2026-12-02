@@ -258,7 +258,12 @@ void main() {
         collectionCovers.path,
         videoCoverFileName('$a'),
       );
-      expect((await db.getMediaCollectionById(a))!.coverPath, promoted);
+      expect(
+        rootRegistry.readPathNullable(
+          (await db.getMediaCollectionById(a))!.coverPath,
+        ),
+        promoted,
+      );
       expect(File(promoted).readAsBytesSync(), _jpegBytes);
 
       // 误删方向：其余四本全部原封不动。
@@ -308,7 +313,9 @@ void main() {
 
       expect(await run(), 1);
       expect(
-        (await db.getMediaCollectionById(cid))!.coverPath,
+        rootRegistry.readPathNullable(
+          (await db.getMediaCollectionById(cid))!.coverPath,
+        ),
         own.path,
         reason: '合集已有的自有封面（用户刮的）不许被存量清理顶掉',
       );
@@ -332,7 +339,12 @@ void main() {
         (await db.getMediaCollectionById(cid))!.coverPath,
       );
       expect(await run(), 0);
-      expect((await db.getMediaCollectionById(cid))!.coverPath, after);
+      expect(
+        rootRegistry.readPathNullable(
+          (await db.getMediaCollectionById(cid))!.coverPath,
+        ),
+        after,
+      );
       expect(
         (await db.getVideoBookByBookUid('video/a2'))!.coverPath,
         isNotNull,

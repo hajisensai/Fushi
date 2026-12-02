@@ -899,7 +899,10 @@ void main() {
         transcribeAudiobook: null,
       );
       expect((await scanner.scan(source)).succeeded, isTrue);
-      expect((await discCollection()).coverPath, picked);
+      expect(
+        rootRegistry.readPathNullable((await discCollection()).coverPath),
+        picked,
+      );
       expect(await ownCandidates(), <String>[picked, tall]);
 
       await clearCollectionOwnCover(db, id);

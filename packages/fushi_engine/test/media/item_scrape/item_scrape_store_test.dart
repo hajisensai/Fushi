@@ -109,7 +109,9 @@ void main() {
     expect(second, isNot(first));
     expect(File(first).existsSync(), isFalse, reason: '旧图随换图回收');
     expect(
-      (await db.getItemImages(MediaKind.epub, 'uid-1')).single.path,
+      rootRegistry.readPathNullable(
+        (await db.getItemImages(MediaKind.epub, 'uid-1')).single.path,
+      ),
       second,
     );
   });

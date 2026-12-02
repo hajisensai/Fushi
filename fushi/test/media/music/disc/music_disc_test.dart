@@ -378,7 +378,10 @@ void main() {
         'T2C1',
       ]);
       expect(tracks.map((MusicTrackRow t) => t.trackNo), <int?>[1, 2, 3, 4]);
-      expect(tracks[1].path, dvdTitlePath(root, 1));
+      expect(
+        rootRegistry.readPathNullable(tracks[1].path),
+        dvdTitlePath(root, 1),
+      );
       expect(tracks[1].cueStartMs, 240000);
       expect(tracks[1].cueEndMs, 540000);
       // 每个 title 的最后一章播到 title 结尾。
@@ -387,7 +390,7 @@ void main() {
       expect(tracks.every((MusicTrackRow t) => t.sourceId == null), isTrue);
       final MusicDiscSourceRow disc = (await db.listMusicDiscSources()).single;
       expect(disc.kind, 'dvd');
-      expect(disc.path, root);
+      expect(rootRegistry.readPathNullable(disc.path), root);
       expect(
         decodeMusicDiscTitleMap(
           disc.titleMapJson,

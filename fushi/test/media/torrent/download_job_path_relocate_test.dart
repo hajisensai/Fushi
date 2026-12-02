@@ -275,7 +275,9 @@ void main() {
         );
       }
       expect(
-        (await db.getVideoDownloadJob('job-other'))!.observedSavePath,
+        rootRegistry.readPathNullable(
+          (await db.getVideoDownloadJob('job-other'))!.observedSavePath,
+        ),
         p.dirname(elsewhere),
       );
     });
@@ -448,10 +450,22 @@ void main() {
                   in await post.select(post.videoDownloadJobSubtitles).get())
                 row.jobId: row,
             };
-        expect(subs['job-in']!.finalPath, p.setExtension(rebased, '.ja.srt'));
-        expect(subs['job-in']!.stagedPath, p.setExtension(rebased, '.ja.srt'));
-        expect(subs['job-out']!.finalPath, outsideSub);
-        expect(subs['job-out']!.stagedPath, outsideSub);
+        expect(
+          rootRegistry.readPathNullable(subs['job-in']!.finalPath),
+          p.setExtension(rebased, '.ja.srt'),
+        );
+        expect(
+          rootRegistry.readPathNullable(subs['job-in']!.stagedPath),
+          p.setExtension(rebased, '.ja.srt'),
+        );
+        expect(
+          rootRegistry.readPathNullable(subs['job-out']!.finalPath),
+          outsideSub,
+        );
+        expect(
+          rootRegistry.readPathNullable(subs['job-out']!.stagedPath),
+          outsideSub,
+        );
       } finally {
         await post.close();
       }

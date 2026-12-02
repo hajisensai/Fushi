@@ -1048,7 +1048,9 @@ mixin _FushiDbPrefsMedia
         (
           bookUid: r.read(videoBooks.bookUid)!,
           title: r.read(videoBooks.title)!,
-          videoPath: r.read(videoBooks.videoPath)!,
+          videoPath: rootRegistry.readPathOrEmpty(
+            r.readWithConverter<StoredPath?, String>(videoBooks.videoPath),
+          ),
         ),
     ];
   }

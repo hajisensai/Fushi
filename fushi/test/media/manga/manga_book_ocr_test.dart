@@ -94,7 +94,10 @@ void main() {
     final List<MangaOcrTarget> targets = await pendingMangaOcrTargets(row);
     expect(targets, hasLength(1));
     expect(targets.single.bookKey, 'vol1');
-    expect(targets.single.directory, row.extractDir);
+    expect(
+      targets.single.directory,
+      rootRegistry.readPathNullable(row.extractDir),
+    );
     expect(
       targets.single.mangaJsonPath,
       p.join(rootRegistry.readPathOrEmpty(row.extractDir), 'manga.json'),

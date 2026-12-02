@@ -302,7 +302,9 @@ void main() {
         p.join(root.path, 'u1', 'sub.srt'),
       );
       expect(
-        (await db.getSrtBookByUid('srtbook_healthy'))!.srtPath,
+        rootRegistry.readPathNullable(
+          (await db.getSrtBookByUid('srtbook_healthy'))!.srtPath,
+        ),
         healthySrt,
         reason: '健康行绝不能被同批改写',
       );

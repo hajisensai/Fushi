@@ -41,6 +41,8 @@ MusicRelease? _release(List<VideoDownloadJobFileRow> rows) =>
 /// 用户库实况：VCB 发布的 CD 留在原发布目录，NCOP / NCED / PV 整理进
 /// `<作品 (年)>/Extras/SPs`，整个来源后来又被搬到 NAS 映射盘。
 void main() {
+  // 用例在声明期就建行（`_row` 写 StoredPath 列）：先登记一张空根表。
+  rootRegistry.registerRoots(StorageRootTable.none);
   final p.Context win = p.Context(style: p.Style.windows);
   const String cd =
       r'[SweetSub&VCB-Studio] Oniichan ha Oshimai! [Ma10p_1080p]\CDs\[230125] OP\01.flac';

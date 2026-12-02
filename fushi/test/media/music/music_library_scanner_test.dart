@@ -566,7 +566,9 @@ void main() {
       'legacyB',
     });
     expect(
-      rows.firstWhere((MusicTrackRow t) => t.trackUid == 'legacyB').path,
+      rootRegistry.readPathNullable(
+        rows.firstWhere((MusicTrackRow t) => t.trackUid == 'legacyB').path,
+      ),
       canonB,
     );
   });

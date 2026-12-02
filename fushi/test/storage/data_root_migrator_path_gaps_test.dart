@@ -280,18 +280,21 @@ void main() {
           )
           .get();
       for (final QueryRow row in extras) {
-        out['extra.${row.read<String>('extra_key')}.thumbnail'] = row
-            .read<String?>('thumbnail_path');
+        out['extra.${row.read<String>('extra_key')}.thumbnail'] = _localPathOf(
+          row.read<String?>('thumbnail_path'),
+        );
       }
       final List<QueryRow> anidbFiles = await db
           .customSelect('SELECT ed2k, file_path FROM anidb_file_identities')
           .get();
       for (final QueryRow row in anidbFiles) {
-        out['anidb.${row.read<String>('ed2k')}.path'] = row.read<String?>(
-          'file_path',
+        out['anidb.${row.read<String>('ed2k')}.path'] = _localPathOf(
+          row.read<String?>('file_path'),
         );
       }
-      final Map<String, String> prefs = await db.getAllPrefs();
+      // 偏好低层读口与 profile_settings 快照都是库内形态（路径类键是逻辑路径文本），
+      // 断言本机路径经同一个读出换算（fixedPrefsCore）。
+      final PrefsCore prefs = db.fixedPrefsCore(await db.getAllPrefs());
       for (final String key in <String>[
         'galgame_library',
         'video_remote_subtitle',
@@ -301,15 +304,20 @@ void main() {
         'video_mpv_shader_dir',
         'src:reader_fushi:font_catalog',
       ]) {
-        out['pref.$key'] = prefs[key];
+        out['pref.$key'] = prefs.rawOf(key);
       }
       final List<QueryRow> rows = await db
           .customSelect(
             "SELECT key, value FROM profile_settings WHERE category = 'pref'",
           )
           .get();
+      final PrefsCore profileView = db.fixedPrefsCore(<String, String>{
+        for (final QueryRow r in rows)
+          r.read<String>('key'): r.read<String>('value'),
+      });
       for (final QueryRow r in rows) {
-        out['profile.${r.read<String>('key')}'] = r.read<String>('value');
+        final String key = r.read<String>('key');
+        out['profile.$key'] = profileView.rawOf(key);
       }
       return out;
     } finally {
@@ -517,19 +525,19 @@ void main() {
         _FakeAnkiRepository(),
       );
       await repo.applyProfile(profileId);
-      final Map<String, String> prefs = await post.getAllPrefs();
+      final PrefsCore prefs = post.fixedPrefsCore(await post.getAllPrefs());
       expect(
-        prefs['download_save_root'],
+        prefs.rawOf('download_save_root'),
         equals(p.join(newDocs.path, 'anime_downloads', 'content')),
         reason: '设备本地键不进快照，切 Profile 后仍是迁移后的新值',
       );
       expect(
-        (jsonDecode(prefs['src:reader_fushi:font_catalog']!)
+        (jsonDecode(prefs.rawOf('src:reader_fushi:font_catalog')!)
             as Map<String, dynamic>)['fonts'][0]['path'],
         equals(p.join(newDocs.path, 'custom_fonts', 'a.ttf')),
       );
       expect(
-        jsonDecode(prefs['video_remote_subtitle']!)['remote/1#ep0'],
+        jsonDecode(prefs.rawOf('video_remote_subtitle')!)['remote/1#ep0'],
         equals(p.join(newDocs.path, 'video_subtitles', 'ep01.ass')),
         reason:
             'BUG-1174 ②：切 Profile 把 profile_settings 快照原样写回 preferences，'
@@ -537,7 +545,7 @@ void main() {
             '几天后用户切一次 Profile 才突然坏，极难归因',
       );
       expect(
-        jsonDecode(prefs['galgame_library']!).single['coverPath'],
+        jsonDecode(prefs.rawOf('galgame_library')!).single['coverPath'],
         equals(p.join(newDocs.path, 'game_covers', 'g1.jpg')),
       );
     } finally {
@@ -637,7 +645,7 @@ void main() {
       final MusicTrackRow t =
           (await post.select(post.musicTracks).get()).single;
       final String newTrack = p.join(newDocs, 'audio_cd', 'Disc', '01.flac');
-      expect(t.path, newTrack);
+      expect(rootRegistry.readPathNullable(t.path), newTrack);
       expect(t.pathKey, musicTrackPathKey(newTrack));
       expect((await post.getMediaSourceById(auto))!.autoOwnerSourceId, video);
       expect(await post.musicAutoSourceDismissalsOf(video), <String>[
@@ -803,3 +811,7 @@ void main() {
     expect(pathRebasePrefFor('theme_mode'), isNull);
   });
 }
+
+/// 裸 SQL 读到的整值路径列是库内文本（逻辑路径）；换成本机路径再断言。
+String? _localPathOf(String? stored) =>
+    stored == null ? null : rootRegistry.readPath(StoredPath.parse(stored));

@@ -169,7 +169,10 @@ void main() {
     final List<MusicPlayItem> items = <MusicPlayItem>[
       for (final MusicServerTrack t in tracks) musicServerPlayItem(client, t),
     ];
-    expect(items.first.path, index.rowOf(uids.first)!.filePath);
+    expect(
+      items.first.path,
+      rootRegistry.readPathNullable(index.rowOf(uids.first)!.filePath),
+    );
 
     // 4b. 同身份、地址不可达的客户端（等同服务器离线）：照样放本地文件。
     final JellyfinServerConfig dead = JellyfinServerConfig(
@@ -202,7 +205,10 @@ void main() {
     final MusicPlayItem? current = app.musicSession.engine.current;
     // ignore: avoid_print
     print('[itest] offline playing ${current?.path} at $pos');
-    expect(current?.path, index.rowOf(uids.first)!.filePath);
+    expect(
+      current?.path,
+      rootRegistry.readPathNullable(index.rowOf(uids.first)!.filePath),
+    );
     expect(File(current!.path).existsSync(), isTrue);
     expect(pos, greaterThan(Duration.zero), reason: '本地文件应在播放');
     await captureFlutterFrame(tester, 'jf_offline_playing', settle: false);
@@ -224,7 +230,7 @@ void main() {
     expect(mine.every((MusicRemoteEntry e) => e.server == null), isTrue);
     expect(
       mine.first.playItem(const <String, MusicAlbumRow>{})?.path,
-      index.rowOf(mine.first.trackUid)!.filePath,
+      rootRegistry.readPathNullable(index.rowOf(mine.first.trackUid)!.filePath),
     );
 
     // 收尾：移出曲库 → 离线副本连文件删掉（下载 ⊂ 音乐库）。

@@ -447,7 +447,10 @@ void main() {
         rootRegistry.readPathNullable((await db.getEpubBook('k1'))!.extractDir),
         p.join(newRoot, 'manga', 'k1'),
       );
-      expect((await db.getEpubBook('k2'))!.extractDir, booksDir);
+      expect(
+        rootRegistry.readPathNullable((await db.getEpubBook('k2'))!.extractDir),
+        booksDir,
+      );
     });
 
     test('目标已有部分内容（上次中断）：走合并复制，删源，路径改写', () async {
@@ -645,7 +648,12 @@ void main() {
     );
     final FushiDatabase dstDb = FushiDatabase.forTestingDirectory(dstDbDir);
     try {
-      expect((await dstDb.getEpubBook('mihon-k'))!.extractDir, expected);
+      expect(
+        rootRegistry.readPathNullable(
+          (await dstDb.getEpubBook('mihon-k'))!.extractDir,
+        ),
+        expected,
+      );
     } finally {
       await dstDb.close();
     }

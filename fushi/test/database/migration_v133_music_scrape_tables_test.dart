@@ -215,7 +215,12 @@ void main() {
         ),
         isTrue,
       );
-      expect((await db.getMusicAlbum('a1'))?.coverPath, '/covers/caa.jpg');
+      expect(
+        rootRegistry.readPathNullable(
+          (await db.getMusicAlbum('a1'))?.coverPath,
+        ),
+        '/covers/caa.jpg',
+      );
       expect(
         await db.setMusicAlbumScrapedCover(
           albumUid: 'a1',

@@ -1427,7 +1427,7 @@ class DataRootMigrator {
         .get();
     for (final QueryRow row in rows) {
       final String oldPath = row.read<String>('file_path');
-      final String newPath = docs.rebase(oldPath);
+      final String newPath = docs.rebaseStoredText(oldPath);
       if (newPath == oldPath) continue;
       await db.customStatement(
         'UPDATE OR REPLACE video_file_specs SET file_path = ? '
@@ -1454,7 +1454,7 @@ class DataRootMigrator {
         .get();
     for (final QueryRow row in rows) {
       final String oldPath = row.read<String>('file_path');
-      final String newPath = docs.rebase(oldPath);
+      final String newPath = docs.rebaseStoredText(oldPath);
       if (newPath == oldPath) continue;
       await db.customStatement(
         'UPDATE anidb_file_identities SET file_path = ? '
@@ -1624,7 +1624,7 @@ class DataRootMigrator {
     for (final QueryRow row in rows) {
       final String key = row.read<String>('extra_key');
       final String? current = row.read<String?>('thumbnail_path');
-      final String? rebased = docs.rebaseNullable(current);
+      final String? rebased = docs.rebaseStoredTextNullable(current);
       if (rebased == current) continue;
       await db.customStatement(
         'UPDATE video_metadata_extras SET thumbnail_path = ? '
@@ -1653,7 +1653,7 @@ class DataRootMigrator {
         .get();
     for (final QueryRow row in rows) {
       final String current = row.read<String>('observed_save_path');
-      final String rebased = docs.rebase(current);
+      final String rebased = docs.rebaseStoredText(current);
       if (rebased == current) continue;
       await db.customStatement(
         'UPDATE video_download_jobs SET observed_save_path = ? '
@@ -1681,7 +1681,7 @@ class DataRootMigrator {
         .get();
     for (final QueryRow row in rows) {
       final String current = row.read<String>('final_absolute_path');
-      final String rebased = docs.rebase(current);
+      final String rebased = docs.rebaseStoredText(current);
       if (rebased == current) continue;
       await db.customStatement(
         'UPDATE video_download_job_files SET final_absolute_path = ? '
@@ -1707,8 +1707,8 @@ class DataRootMigrator {
     for (final QueryRow row in rows) {
       final String? staged = row.read<String?>('staged_path');
       final String? finalPath = row.read<String?>('final_path');
-      final String? newStaged = docs.rebaseNullable(staged);
-      final String? newFinal = docs.rebaseNullable(finalPath);
+      final String? newStaged = docs.rebaseStoredTextNullable(staged);
+      final String? newFinal = docs.rebaseStoredTextNullable(finalPath);
       if (newStaged == staged && newFinal == finalPath) continue;
       await db.customStatement(
         'UPDATE video_download_job_subtitles SET staged_path = ?, '
@@ -2129,6 +2129,15 @@ class DocumentsPathRebaser {
 
   StoredPath? rebaseStoredNullable(StoredPath? stored) =>
       stored == null ? null : rebaseStored(stored);
+
+  /// 裸 SQL 读出的路径列库内文本（`StoredPath.encode()` 的形态）的 [rebaseStored]，
+  /// 返回同一形态的文本。不能对库内文本直接做前缀替换：外部路径前面带着 `fushi-ext:`，
+  /// 受管根下的值根本不是绝对路径。
+  String rebaseStoredText(String stored) =>
+      rebaseStored(StoredPath.parse(stored)).encode();
+
+  String? rebaseStoredTextNullable(String? stored) =>
+      stored == null ? null : rebaseStoredText(stored);
 
   /// 改写 `file://<绝对路径>` URI（`media_items.image_url`）。必须先解码成文件路径再
   /// 改写、再重新编码：对 URI 字符串直接做前缀替换，分隔符与百分号编码都不对。

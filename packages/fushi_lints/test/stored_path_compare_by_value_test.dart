@@ -50,9 +50,32 @@ void f(String local) {
               t.lintAt(src, 'equals'),
             ]);
           },
+      'typedResultRead_reported': (StoredPathCompareByValueTest t) async {
+        const String src = '''
+import 'package:drift/drift.dart';
+import 'package:fushi_core/src/storage/stored_path.dart';
+
+void f(
+  TypedResult r,
+  GeneratedColumnWithTypeConverter<StoredPath?, String> dir,
+  GeneratedColumn<String> title,
+  GeneratedColumnWithTypeConverter<String, String> playlistJson,
+) {
+  r.read(dir);
+  r.readWithConverter(dir);
+  r.read(title);
+  r.read(playlistJson);
+  playlistJson.equals('[]');
+}
+''';
+        await t.assertDiagnostics(src, <ExpectedDiagnostic>[
+          t.lintAt(src, 'read(dir)', length: 4),
+          t.lintAt(src, 'read(playlistJson)', length: 4),
+          t.lintAt(src, 'equals'),
+        ]);
+      },
       'byValue_andOtherColumns_clean': (StoredPathCompareByValueTest t) async {
-        // 按值比较；普通文本列；Dart 类型不是 StoredPath 的转换器列（编码 / JSON 路径列、
-        // 枚举列）；名字叫 equals 但不是 drift 的方法。
+        // 按值比较；普通文本列；名字叫 equals 但不是 drift 的方法。
         await t.assertNoDiagnostics('''
 import 'package:drift/drift.dart';
 import 'package:fushi_core/src/storage/stored_path.dart';
@@ -64,14 +87,12 @@ class Other {
 void f(
   GeneratedColumnWithTypeConverter<StoredPath, String> path,
   GeneratedColumn<String> title,
-  GeneratedColumnWithTypeConverter<String, String> playlistJson,
   StoredPath stored,
   Other other,
 ) {
   path.equalsValue(stored);
   path.isInValues(<StoredPath>[stored]);
   title.equals('x');
-  playlistJson.equals('[]');
   other.equals('x');
 }
 ''');
@@ -88,16 +109,19 @@ void f(GeneratedColumnWithTypeConverter<StoredPath, String> path) {
 }
 ''');
       },
-      'testDirectory_notInScope': (StoredPathCompareByValueTest t) async {
-        final String path = t.writePackageFile('test/a_test.dart', '''
+      'testDirectory_inScope': (StoredPathCompareByValueTest t) async {
+        const String src = '''
 import 'package:drift/drift.dart';
 import 'package:fushi_core/src/storage/stored_path.dart';
 
 void f(GeneratedColumnWithTypeConverter<StoredPath, String> path) {
   path.equals('x');
 }
-''');
-        await t.assertNoDiagnosticsInFile(path);
+''';
+        final String path = t.writePackageFile('test/a_test.dart', src);
+        await t.assertDiagnosticsInFile(path, <ExpectedDiagnostic>[
+          t.lintAt(src, 'equals'),
+        ]);
       },
     },
   );
@@ -129,6 +153,13 @@ abstract class Expression<D extends Object> {
 }
 
 class GeneratedColumn<T extends Object> extends Expression<T> {}
+
+class TypedResult {
+  D? read<D extends Object>(Expression<D> expr) => throw 0;
+  D? readWithConverter<D, S extends Object>(
+    GeneratedColumnWithTypeConverter<D, S> column,
+  ) => throw 0;
+}
 
 class GeneratedColumnWithTypeConverter<D, S extends Object>
     extends GeneratedColumn<S> {

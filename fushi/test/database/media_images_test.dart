@@ -72,7 +72,7 @@ void main() {
     final List<MediaImageRow> rows = await db.getMediaImagesForCollection(id);
     expect(rows, hasLength(2), reason: '整组替换必须删干净旧行，不是逐条 upsert');
     expect(rows.first.kind, MediaImageKind.backdrop.dbValue);
-    expect(rows.first.path, '/b0v2.jpg');
+    expect(rootRegistry.readPathNullable(rows.first.path), '/b0v2.jpg');
     expect(rows.last.kind, MediaImageKind.titleCard.dbValue);
   });
 
@@ -99,11 +99,15 @@ void main() {
     ]);
 
     expect(
-      (await db.getMediaImagesForCollection(cid)).single.path,
+      rootRegistry.readPathNullable(
+        (await db.getMediaImagesForCollection(cid)).single.path,
+      ),
       '/c_b0.jpg',
     );
     expect(
-      (await db.getMediaImagesForBook('video/movie1')).single.path,
+      rootRegistry.readPathNullable(
+        (await db.getMediaImagesForBook('video/movie1')).single.path,
+      ),
       '/v_b0.jpg',
     );
     expect(await db.getAllMediaImages(), hasLength(2));

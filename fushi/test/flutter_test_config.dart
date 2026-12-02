@@ -18,7 +18,8 @@ import 'package:fushi/src/utils/components/fushi_continue_card_row.dart'
 import 'package:fushi/src/utils/net/app_http_image.dart';
 import 'package:fushi/src/sync/interconnect_host_channel.dart'
     show resetInterconnectCapabilitiesCache;
-import 'package:fushi_core/fushi_core.dart' show DatabaseBackgroundWork;
+import 'package:fushi_core/fushi_core.dart'
+    show DatabaseBackgroundWork, StorageRootTable, rootRegistry;
 import 'package:fushi/src/media/links/work_graph_store.dart'
     show debugWorkGraphInline;
 import 'package:fushi/src/media/video/video_continue_watching.dart'
@@ -86,7 +87,18 @@ Future<void> testExecutable(FutureOr<void> Function() testMain) async {
   // 找不到不在这里报错——用到它的测试第一次加载时抛 FushiWebCoreLibraryMissing，照常失败。
   useDevFushiWebCoreLibrary();
   installPerTestInterconnectCapabilitiesCache();
+  installEmptyStorageRoots();
   await testMain();
+}
+
+/// 受管根（[rootRegistry]）：生产宿主在开库前登记根表，测试进程里先登记一张空根表——
+/// 不开库就建行 / 读路径列的纯函数用例（`MusicTrackRow(path: rootRegistry.toStored(…))`）
+/// 与开库的用例走同一套装配（测试开库 `FushiDatabase.forTesting*` 也只在没登记时补空表）。
+/// 空根表下本机路径存成外部路径（`fushi-ext:`）、读回原样；要验判根的用例自己再登记。
+void installEmptyStorageRoots() {
+  if (!rootRegistry.isRegistered) {
+    rootRegistry.registerRoots(StorageRootTable.none);
+  }
 }
 
 /// 互联能力表缓存（[resetInterconnectCapabilitiesCache]）是进程级的：同一个测试文件里

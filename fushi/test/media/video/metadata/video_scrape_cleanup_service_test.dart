@@ -307,7 +307,10 @@ void main() {
       rootRegistry.readPathNullable(books['user']!.coverPath),
       coverFiles['user']!.path,
     );
-    expect(books['external-auto']!.coverPath, externalCover.path);
+    expect(
+      rootRegistry.readPathNullable(books['external-auto']!.coverPath),
+      externalCover.path,
+    );
     for (final VideoBookRow book in books.values) {
       expect(book.lastPositionMs, 4321);
     }
@@ -712,7 +715,9 @@ void main() {
     ).clearAll();
     expect(await cover.readAsBytes(), userBytes);
     expect(
-      (await database.getVideoBookByBookUid(bookUid))!.coverPath,
+      rootRegistry.readPathNullable(
+        (await database.getVideoBookByBookUid(bookUid))!.coverPath,
+      ),
       cover.path,
     );
     expect((await store.get(bookUid))!.origin, CoverOrigin.cleanupReplacement);
@@ -875,7 +880,9 @@ void main() {
     expect(await cover.readAsBytes(), userReplacementBytes);
     expect(await quarantine.exists(), isFalse);
     expect(
-      (await database.getVideoBookByBookUid(bookUid))!.coverPath,
+      rootRegistry.readPathNullable(
+        (await database.getVideoBookByBookUid(bookUid))!.coverPath,
+      ),
       cover.path,
     );
     expect((await store.get(bookUid))!.origin, CoverOrigin.cleanupReplacement);

@@ -36,8 +36,6 @@ MusicTrackRow _track(
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
-  // 纯函数组不开库：先登记一张空根表（开库的组由测试开库沿用这张表）。
-  setUpAll(() => rootRegistry.registerRoots(StorageRootTable.none));
 
   group('isVideoMediaPath / isMusicLocalVideoTrack', () {
     test('视频容器（含 mp4、大小写）算 MV，纯音频与非媒体不算', () {

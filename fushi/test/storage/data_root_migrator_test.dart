@@ -279,19 +279,20 @@ void main() {
             equals(p.join('E:', 'anime', 'Bk.mkv')),
           );
 
-          final Map<String, String> prefs = await db.getAllPrefs();
+          // 低层读口交库内形态；按本机路径断言经同一个读出换算。
+          final PrefsCore prefs = db.fixedPrefsCore(await db.getAllPrefs());
           // local_audio_dbs rebased onto new support root.
-          expect(prefs['local_audio_dbs'], contains('local_audio_1.db'));
-          expect(prefs['local_audio_dbs'], startsWith('[{"path":'));
+          expect(prefs.rawOf('local_audio_dbs'), contains('local_audio_1.db'));
+          expect(prefs.rawOf('local_audio_dbs'), startsWith('[{"path":'));
           final List<dynamic> la =
-              jsonDecode(prefs['local_audio_dbs']!) as List<dynamic>;
+              jsonDecode(prefs.rawOf('local_audio_dbs')!) as List<dynamic>;
           expect(
             (la.single as Map)['path'] as String,
             startsWith(newSupport.path),
           );
           // font catalog rebased onto new documents root.
           final Map<String, dynamic> cat =
-              jsonDecode(prefs['src:reader_fushi:font_catalog']!)
+              jsonDecode(prefs.rawOf('src:reader_fushi:font_catalog')!)
                   as Map<String, dynamic>;
           final String fpath =
               ((cat['fonts'] as List).single as Map)['path'] as String;
@@ -416,15 +417,15 @@ void main() {
           startsWith(oldDocsPath),
         );
 
-        final Map<String, String> prefs = await db.getAllPrefs();
+        final PrefsCore prefs = db.fixedPrefsCore(await db.getAllPrefs());
         final List<dynamic> localAudio =
-            jsonDecode(prefs['local_audio_dbs']!) as List<dynamic>;
+            jsonDecode(prefs.rawOf('local_audio_dbs')!) as List<dynamic>;
         expect(
           (localAudio.single as Map)['path'] as String,
           startsWith(oldSupportPath),
         );
         final Map<String, dynamic> fontCatalog =
-            jsonDecode(prefs['src:reader_fushi:font_catalog']!)
+            jsonDecode(prefs.rawOf('src:reader_fushi:font_catalog')!)
                 as Map<String, dynamic>;
         final String fontPath =
             ((fontCatalog['fonts'] as List).single as Map)['path'] as String;

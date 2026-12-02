@@ -243,10 +243,16 @@ Future<void> _rebaseContentPaths({
 }
 
 /// Rebases every path inside a persisted `audioPathsJson` string list from
-/// [oldRoot] onto [newRoot]. A malformed value (corrupt row, not a JSON
-/// string-list) must not abort the whole import -- it is returned verbatim
-/// and the failure is logged with [rowKey] (review W3). Shared by the
-/// `audiobooks` and `srt_books` rebases so the two can never drift.
+/// [oldRoot] onto [newRoot]. Returns null when the column should be left as
+/// it is (`updateAudiobookPaths` / `updateSrtBookPaths` treat null as "don't
+/// touch"): no value, nothing changed, or a malformed value (corrupt row, not
+/// a JSON string-list). A malformed value must not abort the whole import --
+/// it stays verbatim in the row and the failure is logged with [rowKey]
+/// (review W3). It is left untouched rather than written back: the write
+/// boundary rejects a value it cannot parse (`UnstorablePathValueException`),
+/// and writing back what is already there would change nothing anyway.
+/// Shared by the `audiobooks` and `srt_books` rebases so the two can never
+/// drift.
 String? _rebaseAudioPathsJson(
   String? json,
   String oldRoot,
@@ -256,18 +262,19 @@ String? _rebaseAudioPathsJson(
   if (json == null) return null;
   try {
     final dynamic decoded = jsonDecode(json);
-    if (decoded is! List) return json;
-    return jsonEncode(
+    if (decoded is! List) return null;
+    final String rebased = jsonEncode(
       decoded
           .whereType<String>()
           .map((String s) => rebasePath(s, oldRoot, newRoot))
           .toList(),
     );
+    return rebased == json ? null : rebased;
   } catch (e) {
     debugPrint(
       'BackupService: skipped rebasing audioPathsJson for $rowKey: $e',
     );
-    return json;
+    return null;
   }
 }
 

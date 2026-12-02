@@ -424,7 +424,10 @@ void main() {
         reason: 'A 行没被改指到 B 的文件',
       );
       expect(rows['video/01']!.lastPositionMs, 5000);
-      expect(rows['video/01 (2)']!.videoPath, bFile);
+      expect(
+        rootRegistry.readPathNullable(rows['video/01 (2)']!.videoPath),
+        bFile,
+      );
       expect(rows['video/01 (2)']!.lastPositionMs, 0);
     });
 
@@ -525,7 +528,10 @@ void main() {
         reason: 'A 行没被改指到 B 的文件',
       );
       expect(rows['video/01']!.lastPositionMs, 6100);
-      expect(rows['video/01 (2)']!.videoPath, bFile);
+      expect(
+        rootRegistry.readPathNullable(rows['video/01 (2)']!.videoPath),
+        bFile,
+      );
       expect(rows['video/01 (2)']!.lastPositionMs, 0);
     });
 

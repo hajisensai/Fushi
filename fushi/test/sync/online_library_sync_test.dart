@@ -408,7 +408,9 @@ void main() {
       ).apply(<OnlineLibraryManifest>[fromA], ownDeviceId: 'devB');
       expect(r.changed, 0);
       expect(
-        (await b.getVideoBookByBookUid(_animeUid))!.videoPath,
+        rootRegistry.readPathNullable(
+          (await b.getVideoBookByBookUid(_animeUid))!.videoPath,
+        ),
         p.join(work.path, 'ep1.mp4'),
       );
       // 标成本机设备 id 的清单整份跳过。

@@ -7,6 +7,7 @@ import 'preferences_via_prefs_core.dart';
 import 'process_entry_claims_scratch_session.dart';
 import 'pure_dart_package_imports.dart';
 import 'stored_path_compare_by_value.dart';
+import 'stored_path_expect_mismatch.dart';
 import 'stored_path_untyped_leak.dart';
 import 'tree_bytes_via_storage_walk.dart';
 
@@ -20,6 +21,7 @@ List<RuleLedger> fushiLedgers() => <RuleLedger>[
   ProcessEntries.ledger,
   PureDartPackages.ledger,
   StoredPathComparisons.ledger,
+  StoredPathExpectMismatches.ledger,
   StoredPathUntypedLeaks.ledger,
   TreeBytesWalks.ledger,
 ];

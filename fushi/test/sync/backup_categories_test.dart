@@ -605,9 +605,12 @@ void main() {
 
     final FushiDatabase restored = FushiDatabase.forTestingDirectory(dstDbDir);
     try {
-      final Map<String, String> prefs = await restored.getAllPrefs();
+      // 低层读口交库内形态；按本机路径断言经同一个读出换算。
+      final PrefsCore prefs = restored.fixedPrefsCore(
+        await restored.getAllPrefs(),
+      );
       final List<dynamic> dbs =
-          jsonDecode(prefs['local_audio_dbs']!) as List<dynamic>;
+          jsonDecode(prefs.rawOf('local_audio_dbs')!) as List<dynamic>;
       for (final dynamic e in dbs) {
         final String path = (e as Map<String, dynamic>)['path'] as String;
         expect(

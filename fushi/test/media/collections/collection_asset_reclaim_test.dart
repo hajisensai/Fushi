@@ -97,7 +97,9 @@ void main() {
         reason: '同目录里其余合集的封面必须原样保留——这是删文件代码的第一红线',
       );
       expect(
-        (await db.getMediaCollectionById(bystander))!.coverPath,
+        rootRegistry.readPathNullable(
+          (await db.getMediaCollectionById(bystander))!.coverPath,
+        ),
         bystanderCover.path,
       );
     });
@@ -334,7 +336,12 @@ void main() {
       await clearCollectionOwnCover(db, a, collectionCoversDirectory: covers);
 
       expect((await db.getMediaCollectionById(a))!.coverPath, isNull);
-      expect((await db.getMediaCollectionById(b))!.coverPath, shared.path);
+      expect(
+        rootRegistry.readPathNullable(
+          (await db.getMediaCollectionById(b))!.coverPath,
+        ),
+        shared.path,
+      );
       expect(shared.existsSync(), isTrue, reason: '还有合集指着这张图，删了就是误删——护栏第 3 条');
     });
 

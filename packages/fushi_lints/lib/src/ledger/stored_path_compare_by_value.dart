@@ -1,5 +1,6 @@
 import 'ledger.dart';
 import 'scratch_root_reach.dart';
+import 'stored_path_expect_mismatch.dart';
 
 /// `fushi_stored_path_compare_by_value` 的账。规则说明见
 /// `lib/src/rules/stored_path_compare_by_value.dart`。
@@ -18,8 +19,12 @@ abstract final class StoredPathComparisons {
 
   static final RuleLedger ledger = RuleLedger(
     name: ruleName,
-    // 路径列只有依赖闭包里有 fushi_core 的代码碰得到：与专属临时根同一份名单。
-    scope: ScratchRootReach.scope,
+    // 路径列只有依赖闭包里有 fushi_core 的代码碰得到：与专属临时根同一份名单；测试目录
+    // 一并管（测试里按文本比较同样永远查不到，`getSingle` 报 No element）。
+    scope: <String>[
+      ...ScratchRootReach.scope,
+      ...StoredPathExpectMismatches.testScope,
+    ],
     kinds: <String>{textCompareKind},
     allowances: exemptions,
   );

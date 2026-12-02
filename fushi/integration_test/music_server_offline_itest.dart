@@ -203,7 +203,7 @@ void main() {
           lib1,
           server: (await musicServerBindingLoader!())[browser.serverId],
         )!;
-        expect(copy1.path, row1.filePath);
+        expect(copy1.path, rootRegistry.readPathNullable(row1.filePath));
         final double gain1 = await _playAndReadGain(tester, app, copy1);
         debugPrint(
           '[srv-offline] local copy play: volume-gain=$gain1 dB '

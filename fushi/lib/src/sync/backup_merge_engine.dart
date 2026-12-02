@@ -81,7 +81,7 @@ class BackupMergeEngine {
   BackupMergeEngine(
     this._db, {
     String srcAlias = 'mergesrc',
-    Set<String> carriedVideoSourcePaths = const <String>{},
+    Set<StoredPath> carriedVideoSourcePaths = const <StoredPath>{},
     Set<String>? enabledCategoryNames,
     bool adoptSourcePreferences = false,
     bool mergePortableSettings = false,
@@ -176,8 +176,10 @@ class BackupMergeEngine {
   bool _wants(String name) =>
       _enabledCategoryNames == null || _enabledCategoryNames.contains(name);
 
-  /// Source-device absolute video paths whose file actually travelled inside the
-  /// backup (= `BackupMeta.videoFiles.keys`). A merged `video_books` row is only
+  /// The `video_books.video_path` values (as [StoredPath], compared against the
+  /// source DB's stored text) whose file actually travelled inside the backup
+  /// (= `BackupMeta.videoFiles.keys`, or the snapshot's still-reachable videos).
+  /// A merged `video_books` row is only
   /// materialised when it is REACHABLE on this device: either a streaming book
   /// (its `video_path` is a network stream URL — http(s) / rtsp … —
   /// self-contained, re-opens by URL) or a local-file book whose file is in this
@@ -186,7 +188,7 @@ class BackupMergeEngine {
   /// travelled would otherwise import as a dead "empty video" shell that can
   /// never play (TODO-1261). The preview counter applies the SAME predicate so
   /// the confirm dialog's "will add N" matches what the merge actually inserts.
-  final Set<String> _carriedVideoSourcePaths;
+  final Set<StoredPath> _carriedVideoSourcePaths;
 
   /// SQL fragment (on the src alias `s`) selecting only REACHABLE video rows —
   /// streaming URLs plus local files carried by the backup. Empty carried set →
@@ -222,7 +224,13 @@ class BackupMergeEngine {
   /// Positional args matching the `?` placeholders in [_reachableVideoPredicate]
   /// (the carried local-file paths, in a stable order). Same order as the set is
   /// iterated when the predicate's placeholders are built.
-  List<String> get _reachableVideoArgs => _carriedVideoSourcePaths.toList();
+  ///
+  /// The predicate runs on the source DB's raw `video_path` column, so the args
+  /// are the stored text ([StoredPath.encode]) — a local absolute path never
+  /// equals it (BUG-5788 class: raw SQL on a path column).
+  List<String> get _reachableVideoArgs => <String>[
+    for (final StoredPath path in _carriedVideoSourcePaths) path.encode(),
+  ];
 
   /// Content-config preference keys carrying the local-audio registry (their
   /// referenced `.db` files travel in the backup), merged by

@@ -741,7 +741,12 @@ void main() {
       ).existsSync(),
       isTrue,
     );
-    expect((await db.getVideoBookByBookUid('ep2'))!.videoPath, moved);
+    expect(
+      rootRegistry.readPathNullable(
+        (await db.getVideoBookByBookUid('ep2'))!.videoPath,
+      ),
+      moved,
+    );
     // 搬空的旧目录顺手删掉。
     expect(
       Directory(p.join(root.path, 'Show/Season 00')).existsSync(),
@@ -772,7 +777,12 @@ void main() {
       ).existsSync(),
       isTrue,
     );
-    expect((await db.getVideoBookByBookUid('ep2'))!.videoPath, original);
+    expect(
+      rootRegistry.readPathNullable(
+        (await db.getVideoBookByBookUid('ep2'))!.videoPath,
+      ),
+      original,
+    );
     // 回执只能取一次。
     expect(takeVideoOrganizeUndo(result['undoToken']), isNull);
   });
@@ -802,7 +812,12 @@ void main() {
       ).existsSync(),
       isTrue,
     );
-    expect((await db.getVideoBookByBookUid('ep2'))!.videoPath, moved);
+    expect(
+      rootRegistry.readPathNullable(
+        (await db.getVideoBookByBookUid('ep2'))!.videoPath,
+      ),
+      moved,
+    );
 
     final VideoFilenameOrganizePlan undoPlan = videoOrganizePlanFromJson(
       jsonDecode(jsonEncode(takeVideoOrganizeUndo(result['undoToken']))),

@@ -476,7 +476,10 @@ void main() {
       rootRegistry.readPathNullable(rows['weird']!.coverPath),
       'https://img.example/plain.jpg',
     );
-    expect(rows['plg']!.path, 'fushi-music-plugin://demo/1');
+    expect(
+      rootRegistry.readPathNullable(rows['plg']!.path),
+      'fushi-music-plugin://demo/1',
+    );
 
     // 存量行重播：占位里没服务器身份，按 uid 在当前配置里找回；同 id 的另一台服务器
     // 对不上 uid，不会把 Jellyfin 的记录接到 Subsonic 上。

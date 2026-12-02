@@ -103,7 +103,7 @@ void main() {
 
     test('没有盘面图：刮削海报照旧写进自有层', () async {
       await scrape();
-      expect((await row()).coverPath, scraped);
+      expect(rootRegistry.readPathNullable((await row()).coverPath), scraped);
     });
 
     test('先刮削后扫描 / 先扫描后刮削：终态相同，盘面图在刮削海报之前', () async {
@@ -130,7 +130,10 @@ void main() {
       );
       await scanDiscCover();
       await scrape();
-      expect((await row()).coverPath, 'picked.jpg');
+      expect(
+        rootRegistry.readPathNullable((await row()).coverPath),
+        'picked.jpg',
+      );
       expect(await candidates(), <String>['picked.jpg', 'disc.jpg']);
     });
   });

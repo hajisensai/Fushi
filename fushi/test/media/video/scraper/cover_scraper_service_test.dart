@@ -184,7 +184,9 @@ void main() {
         await build().applySidecarCover(book) as ScrapeApplied;
     expect(await File(outcome.coverPath).readAsBytes(), kTransparentImage);
     expect(
-      (await repo.getByBookUid(book.bookUid))!.coverPath,
+      rootRegistry.readPathNullable(
+        (await repo.getByBookUid(book.bookUid))!.coverPath,
+      ),
       outcome.coverPath,
     );
     expect((await coverMeta.get(book.bookUid))!.origin, CoverOrigin.sidecar);

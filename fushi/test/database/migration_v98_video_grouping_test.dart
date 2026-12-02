@@ -124,8 +124,10 @@ void main() {
       );
       expect(updated.configJson, isNull);
       expect(
-        (await upgraded.select(upgraded.mediaCollections).getSingle())
-            .sourceFolderPath,
+        rootRegistry.readPathNullable(
+          (await upgraded.select(upgraded.mediaCollections).getSingle())
+              .sourceFolderPath,
+        ),
         'D:/lessons/easy',
       );
     },

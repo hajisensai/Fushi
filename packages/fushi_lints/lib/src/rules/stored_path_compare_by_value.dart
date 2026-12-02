@@ -7,9 +7,10 @@ import 'package:analyzer/error/error.dart';
 import '../ledger/stored_path_compare_by_value.dart';
 import '../ratchet.dart';
 
-/// 路径列（Dart 类型是 fushi_core 的 `StoredPath`）上不许用 drift 的文本比较
-/// `equals` / `isIn` / `isNotIn`，一律用按值比较的 `equalsValue` / `isInValues` /
-/// `isNotInValues`。
+/// 路径列（Dart 类型是 fushi_core 的 `StoredPath`）上不许用 drift 按库内文本处理的 API：
+/// 文本比较 `equals` / `isIn` / `isNotIn`（一律用按值比较的 `equalsValue` / `isInValues` /
+/// `isNotInValues`），以及 `TypedResult.read(列)`（拿到的是库内文本，用
+/// `readWithConverter`）。
 ///
 /// 被守住的那类问题：带转换器的列上，drift 的 `equals(String)` 比的是**库内文本**
 /// （`fushi-root://…` / `fushi-src://<id>/…` / `fushi-ext:…`），调用方手里的却是本机
@@ -20,8 +21,8 @@ import '../ratchet.dart';
 ///
 /// 按接收者的静态类型认（drift 的 `GeneratedColumnWithTypeConverter`，且 Dart 类型是
 /// fushi_core 的 `StoredPath`），比较方法按解析出的元素认（声明在 drift 里），不按名字
-/// 字面量。编码 / JSON 路径列（`PathValueConverter`，Dart 类型是 `String`）不在此列：
-/// 那些列不按整值比较。
+/// 字面量。编码 / JSON 路径列（`PathValueConverter`，Dart 类型是 `String`）同样按库内
+/// 文本存，`equals` / `read` 一样拿到的是逻辑路径文本，一并管。
 class StoredPathCompareByValue extends RatchetedRule {
   StoredPathCompareByValue()
     : super(StoredPathComparisons.ledger, description: '路径列按值比较');
@@ -70,7 +71,9 @@ class StoredPathCompareByValue extends RatchetedRule {
     return collector.sites;
   }
 
-  /// [type] 是不是 Dart 类型为 `StoredPath` 的 drift 转换器列（含可空）。
+  /// [type] 是不是路径列：Dart 类型为 `StoredPath` 的 drift 转换器列（含可空），或 Dart
+  /// 类型为 `String` 的转换器列（编码 / JSON 路径列，`PathValueConverter`——schema 里
+  /// String→String 的转换器只有它）。
   static bool isStoredPathColumn(DartType? type) {
     if (type is! InterfaceType) return false;
     for (final InterfaceType t in <InterfaceType>[
@@ -83,8 +86,12 @@ class StoredPathCompareByValue extends RatchetedRule {
       }
       final DartType dartType = t.typeArguments.first;
       return dartType is InterfaceType &&
-          dartType.element.name == 'StoredPath' &&
-          dartType.element.library.uri.toString() == _storedPathLibrary;
+          ((dartType.element.name == 'StoredPath' &&
+                  dartType.element.library.uri.toString() ==
+                      _storedPathLibrary) ||
+              // Dart 侧是 String 的转换器列只有编码 / JSON 路径列
+              // （`PathValueConverter`：行值是本机形态，库里是逻辑路径文本）。
+              dartType.isDartCoreString);
     }
     return false;
   }
@@ -114,6 +121,24 @@ class _Collector extends RecursiveAstVisitor<void> {
           node.methodName,
           StoredPathComparisons.textCompareKind,
           '$name compares the stored text, not the path; use $byValue.',
+        ),
+      );
+    }
+    // `typedResult.read(t.path)`：带转换器的列在 `selectOnly` / join 结果上用 `read`
+    // 拿到的是库内文本（列的 SQL 类型），要 Dart 值得 `readWithConverter`。
+    if (name == 'read' &&
+        declaredIn != null &&
+        StoredPathCompareByValue._isDrift(declaredIn) &&
+        node.argumentList.arguments.length == 1 &&
+        StoredPathCompareByValue.isStoredPathColumn(
+          node.argumentList.arguments.first.argumentExpression.staticType,
+        )) {
+      sites.add(
+        RuleSite(
+          node.methodName,
+          StoredPathComparisons.textCompareKind,
+          'read returns the stored text of a StoredPath column; use '
+          'readWithConverter.',
         ),
       );
     }

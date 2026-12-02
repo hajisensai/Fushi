@@ -296,7 +296,7 @@ void main() {
       expect(remap, <String, String>{'new': 'old'});
       final List<MusicTrackRow> rows = await db.select(db.musicTracks).get();
       expect(rows.single.trackUid, 'old');
-      expect(rows.single.path, x.b);
+      expect(rootRegistry.readPathNullable(rows.single.path), x.b);
       expect(rows.single.albumUid, 'albOld');
       expect(rows.single.addedAt, 1, reason: '入库时刻不被冲掉');
       expect(await _col(db, 'SELECT album_uid FROM music_albums'), <String>[

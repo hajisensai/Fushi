@@ -1660,7 +1660,12 @@ void main() {
     final SourceScrapeReport wrong = await bindTo('1');
     expect(wrong.succeededWorks, 1, reason: '${wrong.errors}');
     expect(await poster.readAsString(), 'IMG https://images.test/1.jpg');
-    expect((await db.getVideoBookByBookUid('liz'))?.coverPath, poster.path);
+    expect(
+      rootRegistry.readPathNullable(
+        (await db.getVideoBookByBookUid('liz'))?.coverPath,
+      ),
+      poster.path,
+    );
     expect(evicted, isEmpty, reason: '首次写入没有旧解码可清');
     // 用户手改过的 NFO：不是 Fushi 未改动的生成物，换身份也不能动它。
     await nfo.writeAsString('<movie><title>my notes</title></movie>');
@@ -1674,7 +1679,12 @@ void main() {
       reason: '旧身份写下的 poster 必须被换掉，否则库页封面永远是错的那张',
     );
     expect(evicted, contains(poster.path));
-    expect((await db.getVideoBookByBookUid('liz'))?.coverPath, poster.path);
+    expect(
+      rootRegistry.readPathNullable(
+        (await db.getVideoBookByBookUid('liz'))?.coverPath,
+      ),
+      poster.path,
+    );
     expect(await nfo.readAsString(), '<movie><title>my notes</title></movie>');
     expect(fixed.protectedArtifacts, 1);
   });
