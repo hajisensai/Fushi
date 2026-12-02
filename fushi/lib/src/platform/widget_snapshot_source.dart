@@ -522,7 +522,8 @@ class WidgetSnapshotSource {
             title: info.title,
             subtitle: info.author ?? '',
             coverPath: await _widgetCoverFile(info.coverPath),
-            positionMs: controller.globalPosition.inMilliseconds,
+            // 汇点：桌面小组件的播放快照（显示）。
+            positionMs: controller.globalPosition.sinkMs,
             durationMs: controller.totalDuration.inMilliseconds,
             playing: live.playing,
             updatedAt: now,

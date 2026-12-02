@@ -819,7 +819,8 @@ class AudiobookSession extends ChangeNotifier {
     final bool full = _showMediaNotification();
     handler.updatePlaybackState(
       playing: controller.isPlaying,
-      position: controller.position,
+      // 汇点：媒体通知的进度显示（文件内位置，与 duration 同一时基）。
+      position: Duration(milliseconds: controller.currentFilePosition.sinkMs),
       speed: controller.speed,
       duration: controller.duration,
       minimal: !full,

@@ -1,6 +1,9 @@
 import 'dart:io';
 
+import 'package:analyzer/dart/analysis/features.dart';
 import 'package:analyzer/dart/analysis/results.dart';
+import 'package:analyzer/dart/analysis/utilities.dart';
+import 'package:analyzer/dart/ast/ast.dart';
 import 'package:analyzer/diagnostic/diagnostic.dart';
 import 'package:analyzer_testing/analysis_rule/analysis_rule.dart'
     show PackageBuilder;
@@ -148,6 +151,102 @@ bool f(SeekTracker s, int live, Duration liveD, BestKnownPositionMs eff) {
         final String path = t.writePackageFile(_videoFile, src);
         final ResolvedUnitResult result = await t.resolveFile(path);
         final int line = src.indexOf(m.value);
+        final List<Diagnostic> errors = <Diagnostic>[
+          for (final Diagnostic d in result.diagnostics)
+            if (d.severity == Severity.error &&
+                d.offset >= line &&
+                d.offset < line + m.value.length)
+              d,
+        ];
+        expect(
+          errors,
+          isNotEmpty,
+          reason: '`${m.value}` 应当编不过，实际诊断：${result.diagnostics}',
+        );
+      } finally {
+        await t.tearDown();
+      }
+    });
+  }
+
+  // 复审（PR 4733 第二轮）：有声书控制器的公开读口曾在 getter 里就 `.sinkMs`、对外报
+  // 裸 `Duration` / record 的 int 字段，同库里的实时 `_player.position` 换个 token 就能
+  // 和它比（`_player.position >= position - 300ms`、
+  // `live >= currentFilePosition.positionMs - 300`），编得过、账不涨。这里按**真实**
+  // `audiobook_controller.dart` 的公开签名（解析源码取返回类型）生成桩，断言那几种
+  // 写法编不过；签名退回 `Duration` / record，这组就红。
+  final Map<String, String> controllerGetters = _realAudiobookPositionGetters();
+
+  test('有声书控制器对外的位置读口一律是最佳已知位置', () {
+    expect(
+      controllerGetters.keys,
+      containsAll(<String>[
+        'currentFilePosition',
+        'cueClock',
+        'globalPosition',
+      ]),
+      reason: '读口改名 / 删除时探针跟着改，不要让探针因为 getter 不存在而空转',
+    );
+    expect(
+      <String, String>{
+        for (final MapEntry<String, String> g in controllerGetters.entries)
+          if (g.value != 'BestKnownPositionMs') g.key: g.value,
+      },
+      isEmpty,
+      reason:
+          '有声书控制器上叫 *position / *clock 的公开 getter 必须报 '
+          'BestKnownPositionMs：取 int 只在消费者的汇点上经 .sinkMs（按文件登记）',
+    );
+  });
+
+  // 测试用的 mock SDK 里 `Duration` 只有构造与 `compareTo`（没有 `-` / `>=` /
+  // `inMilliseconds`），Duration 形态一律写成 `compareTo`，探针才不会因为 mock 缺
+  // 运算符而「编不过」得毫无意义（签名退回 `Duration` / record 时这组真的会红）。
+  const Map<String, String> controllerPairs = <String, String>{
+    // 复审探针 A：:1338 的 Duration 形态（实时 Duration vs 公开读口）。
+    'Duration form vs file position':
+        'return liveD.compareTo(c.currentFilePosition) >= 0;',
+    'Duration form vs global position':
+        'return liveD.compareTo(c.globalPosition) >= 0;',
+    'global position compareTo live':
+        'return c.globalPosition.compareTo(liveD) < 0;',
+    // 复审探针 B：按句时钟与实时位置的距离。
+    'cue clock field distance': 'return (c.cueClock.cueMs - live).abs() < 300;',
+    'cue clock distance': 'return (c.cueClock - live).abs() < 300;',
+    // 复审探针 C：:1336，record 的 int 字段。
+    'file position field minus tolerance':
+        'return live >= c.currentFilePosition.positionMs - 300;',
+    'file position minus tolerance':
+        'return live >= c.currentFilePosition - 300;',
+    'wrap in Duration':
+        'return Duration(milliseconds: c.globalPosition).compareTo(liveD) < 0;',
+  };
+  for (final MapEntry<String, String> m in controllerPairs.entries) {
+    test('有声书控制器的位置读口与实时位置写不出比较：${m.key}', () async {
+      final _TypeTest t = _TypeTest();
+      t.setUp();
+      try {
+        final String src =
+            '''
+import 'package:fushi_core/src/utils/seek_target.dart';
+
+class AudiobookPlayerController {
+${_controllerStub(controllerGetters)}}
+
+bool f(AudiobookPlayerController c, int live, Duration liveD) {
+  ${m.value}
+}
+''';
+        final String path = t.writePackageFile(_videoFile, src);
+        final ResolvedUnitResult result = await t.resolveFile(path);
+        final int line = src.indexOf(m.value);
+        final List<Diagnostic> outside = <Diagnostic>[
+          for (final Diagnostic d in result.diagnostics)
+            if (d.severity == Severity.error &&
+                (d.offset < line || d.offset >= line + m.value.length))
+              d,
+        ];
+        expect(outside, isEmpty, reason: '桩本身应当编得过：$outside');
         final List<Diagnostic> errors = <Diagnostic>[
           for (final Diagnostic d in result.diagnostics)
             if (d.severity == Severity.error &&
@@ -370,6 +469,54 @@ final String _realSeekTracker = File(
     'seek_tracker.dart',
   ),
 ).readAsStringSync();
+
+/// 真实 `fushi/lib/src/media/audiobook/audiobook_controller.dart` 里
+/// `AudiobookPlayerController` 上名字以 position / clock 结尾的公开实例 getter → 返回
+/// 类型源码（纯语法解析，不解析 Flutter 依赖）。
+Map<String, String> _realAudiobookPositionGetters() {
+  final String source = File(
+    p.join(
+      '..',
+      '..',
+      'fushi',
+      'lib',
+      'src',
+      'media',
+      'audiobook',
+      'audiobook_controller.dart',
+    ),
+  ).readAsStringSync();
+  final CompilationUnit unit = parseString(
+    content: source,
+    featureSet: FeatureSet.latestLanguageVersion(),
+    throwIfDiagnostics: false,
+  ).unit;
+  final ClassDeclaration controller = unit.declarations
+      .whereType<ClassDeclaration>()
+      .singleWhere(
+        (ClassDeclaration c) =>
+            c.namePart.typeName.lexeme == 'AudiobookPlayerController',
+      );
+  final RegExp positionLike = RegExp(r'([pP]osition|[cC]lock)$');
+  return <String, String>{
+    for (final ClassMember m in controller.body.members)
+      if (m is MethodDeclaration &&
+          m.isGetter &&
+          !m.isStatic &&
+          !m.name.lexeme.startsWith('_') &&
+          positionLike.hasMatch(m.name.lexeme) &&
+          !_notPositionGetters.contains(m.name.lexeme))
+        m.name.lexeme: m.returnType?.toSource() ?? 'dynamic',
+  };
+}
+
+/// 名字以 position 结尾、但报的不是位置的 getter（句下标）。
+const Set<String> _notPositionGetters = <String>{'allBookCueIdxAtPosition'};
+
+String _controllerStub(Map<String, String> getters) => <String>[
+  for (final MapEntry<String, String> g in getters.entries)
+    '  ${g.value} get ${g.key} => throw 0;\n',
+].join();
 
 class _TrackerTest extends FushiRuleTest {
   @override

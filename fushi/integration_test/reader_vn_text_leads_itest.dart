@@ -25,7 +25,8 @@ import 'package:fushi_audio/fushi_audio.dart'
         AudioCue,
         AudioTextNormalizer,
         AudiobookRepository,
-        SubtitleRematchCodec;
+        SubtitleRematchCodec,
+        TextLeadsPageBounds;
 import 'package:fushi_engine/epub/epub_importer.dart';
 
 import 'helpers/library_fixture.dart'
@@ -37,6 +38,7 @@ import 'helpers/observe_capture.dart'
 import 'support/itest_startup_guard.dart';
 import 'support/test_app_launcher.dart';
 import 'test_helpers.dart';
+import '../test/helpers/best_known_position.dart';
 
 /// 文字领读（「跟随音频」领读方向 = 文字）在真 app 里的端到端行为，VN 模式。
 ///
@@ -315,7 +317,7 @@ void main() {
             return 'bounds=${b == null ? 'null' : '${idx(b.first)}..${idx(b.last)}'} '
                 'cue=${idx(c.currentCue)} playing=${c.isPlaying} '
                 'pausedAtEnd=${c.pausedAtPageEnd} '
-                'pos=${c.position.inMilliseconds} '
+                'pos=${bestKnownMs(c.currentFilePosition)!} '
                 'section=${c.getCurrentReaderSection?.call()}';
           }
 
@@ -360,7 +362,8 @@ void main() {
             idx(c.currentCue) == 1,
             '2b current cue stayed on the last cue of the screen (${describe()})',
           );
-          final int overshoot = c.position.inMilliseconds - cues[1].endMs;
+          final int overshoot =
+              bestKnownMs(c.currentFilePosition)! - cues[1].endMs;
           check(
             overshoot >= -150 && overshoot <= 250,
             '2c stopped within the gap after the last cue (overshoot ${overshoot}ms)',

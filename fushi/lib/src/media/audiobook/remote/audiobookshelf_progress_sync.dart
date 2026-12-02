@@ -28,6 +28,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:fushi/src/media/audiobook/remote/audiobook_remote_playback.dart';
 import 'package:fushi_audio/fushi_audio.dart';
+import 'package:fushi_core/fushi_core.dart' show BestKnownPositionMs;
 import 'package:fushi_engine/media/audiobook/audiobookshelf/audiobookshelf_api.dart';
 import 'package:fushi_engine/media/audiobook/audiobookshelf/audiobookshelf_models.dart';
 import 'package:fushi_engine/media/external_provider.dart';
@@ -322,9 +323,10 @@ class AudiobookshelfProgressSync {
   double _absoluteSeconds() {
     final RemotePlaybackHost? host = _host;
     if (host == null || binding.tracks.isEmpty) return 0;
-    final ({int fileIndex, int positionMs}) at = host.filePosition();
+    final BestKnownPositionMs at = host.filePosition();
     final int index = at.fileIndex.clamp(0, binding.tracks.length - 1);
-    return (binding.tracks[index].startOffsetMs + at.positionMs) / 1000;
+    // 汇点：远端进度同步（wire）上报的全书真实秒数。
+    return (binding.tracks[index].startOffsetMs + at.sinkMs) / 1000;
   }
 
   /// 把截至此刻的「在播时长」记进账（只在播放状态变化 / 同步时调用）。

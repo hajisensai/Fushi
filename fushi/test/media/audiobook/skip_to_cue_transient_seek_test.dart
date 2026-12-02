@@ -7,6 +7,7 @@ import 'package:fushi_audio/fushi_audio.dart';
 import 'package:just_audio_platform_interface/just_audio_platform_interface.dart';
 
 import 'support/gated_just_audio_platform.dart';
+import '../../helpers/best_known_position.dart';
 
 /// BUG-061 / 3798 / 5630：有声书的 seek 落地只认平台回报（just_audio 的 seek
 /// Future 恰在落地时完成），不再从位置去猜「到没到」。
@@ -108,8 +109,8 @@ void main() {
     final Future<void> seek = c.seekMs(2500);
     await Future<void>.delayed(Duration.zero);
     expect(c.pendingSeekKindForTesting, SeekKind.plain);
-    expect(c.position.inMilliseconds, 2500);
-    expect(c.globalPosition.inMilliseconds, 2500);
+    expect(bestKnownMs(c.currentFilePosition)!, 2500);
+    expect(bestKnownMs(c.globalPosition)!, 2500);
 
     player.landNextSeek();
     await seek;

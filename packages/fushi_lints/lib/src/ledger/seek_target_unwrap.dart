@@ -32,14 +32,50 @@ abstract final class SeekTargetUnwrap {
       Allowance(
         'fushi/lib/src/media/audiobook/audiobook_controller.dart',
         bestKnownSink,
-        6,
-        '有声书控制器的公开读口：currentFilePosition（远端进度同步 wire）、cueClock（按位置查句）、position / globalPosition（播放条、媒体通知、落库）、末文件已知时长（显示总长）、单句试听回原位（播放器命令）',
+        10,
+        '有声书控制器：换算时基后仍报成最佳已知位置的两个读口（cueClock 扣音画延迟、globalPosition 加前序文件时长），末文件已知时长（显示总长），单句试听回原位与快进快退的基准（播放器命令，2），跳转历史的出发点（持久化），三条落库路径（周期写 / 退后台写穿 / 停播前采样，3），按位置查句的导航',
+      ),
+      Allowance(
+        'fushi/lib/src/media/audiobook/audiobook_play_bar.dart',
+        bestKnownSink,
+        2,
+        '有声书播放条两套设计（M3E / Apple）的进度显示',
+      ),
+      Allowance(
+        'fushi/lib/src/media/audiobook/audiobook_session.dart',
+        bestKnownSink,
+        1,
+        '媒体通知的进度显示',
+      ),
+      Allowance(
+        'fushi/lib/src/media/audiobook/now_listening_mini_bar.dart',
+        bestKnownSink,
+        1,
+        '正在收听迷你条的圆环进度显示',
+      ),
+      Allowance(
+        'fushi/lib/src/media/audiobook/reader_quick_settings_sheet.dart',
+        bestKnownSink,
+        1,
+        '快捷设置里的播放进度行显示',
+      ),
+      Allowance(
+        'fushi/lib/src/media/audiobook/remote/audiobookshelf_progress_sync.dart',
+        bestKnownSink,
+        1,
+        '远端书进度同步上报的全书秒数（wire）',
       ),
       Allowance(
         'fushi/lib/src/media/manga/audio/manga_audio_playback_driver.dart',
         bestKnownSink,
         5,
         '漫画有声驱动：按位置取条目 / 页 / 本页那句（2 + 1 + 1），上 / 下一跳的基准（播放器命令，2 处合计其中 2）',
+      ),
+      Allowance(
+        'fushi/lib/src/media/manga/audio/manga_audio_session.dart',
+        bestKnownSink,
+        1,
+        '漫画有声驱动的播放器端口（适配边界，驱动在那里读成实时位置）',
       ),
       Allowance(
         'fushi/lib/src/media/manga/reader/manga_read_aloud_bar.dart',
@@ -66,10 +102,46 @@ abstract final class SeekTargetUnwrap {
         '字幕 overlay：选择器去重键里的字幕时钟（显示），ASS 动画按 cue 取轴（ad / \move / 	 / \k 时间，6 处）',
       ),
       Allowance(
+        'fushi/lib/src/ops/ctl_online_routes.dart',
+        bestKnownSink,
+        2,
+        '互联播放快照（wire）与远程相对跳转的基准（播放器命令）',
+      ),
+      Allowance(
         'fushi/lib/src/pages/implementations/music/music_lyrics_mv_backdrop.dart',
         bestKnownSink,
         1,
         'MV 背景：与歌曲时钟对齐的画面位置交给对齐计划（在途时取目标）',
+      ),
+      Allowance(
+        'fushi/lib/src/pages/implementations/reader_fushi/audiobook.part.dart',
+        bestKnownSink,
+        1,
+        '按 cue 时钟判句内是否回到翻页时刻之前（按位置取页）',
+      ),
+      Allowance(
+        'fushi/lib/src/pages/implementations/reader_fushi/chrome.part.dart',
+        bestKnownSink,
+        1,
+        'AI 上下文里的播放位置文本（显示）',
+      ),
+      Allowance(
+        'fushi/lib/src/pages/implementations/reader_fushi/companion.part.dart',
+        bestKnownSink,
+        1,
+        '伴屏快照里的播放位置（wire）',
+      ),
+      Allowance(
+        'fushi/lib/src/pages/implementations/reader_fushi/jump_history.part.dart',
+        bestKnownSink,
+        2,
+        '阅读器跳转历史的音频点（持久化）与面板「当前位置」行（显示）',
+      ),
+      Allowance(
+        'fushi/lib/src/pages/implementations/reader_fushi/lyrics.part.dart',
+        bestKnownSink,
+        3,
+        '歌词模式播放时钟（显示）、歌词行进度与插图按位置弹出、插图表按位置标已听到',
       ),
       Allowance(
         'fushi/lib/src/pages/implementations/video_fushi/controls_theme.part.dart',
@@ -138,16 +210,28 @@ abstract final class SeekTargetUnwrap {
         '网页视频相对跳转的基准（发给站点播放器的命令）',
       ),
       Allowance(
+        'fushi/lib/src/platform/home_widgets/home_widget_live_activities.dart',
+        bestKnownSink,
+        2,
+        '实时活动的进度显示（全书轴剩余时长、文件内墙钟与进度）',
+      ),
+      Allowance(
+        'fushi/lib/src/platform/widget_snapshot_source.dart',
+        bestKnownSink,
+        1,
+        '桌面小组件播放快照（显示）',
+      ),
+      Allowance(
+        'fushi/lib/src/reader/reader_audiobook_panel.dart',
+        bestKnownSink,
+        2,
+        '有声书面板整书进度条与大号时间、概览卡剩余时长（显示）',
+      ),
+      Allowance(
         'fushi/test/helpers/best_known_position.dart',
         bestKnownSink,
         1,
-        '测试共用的断言出口 bestKnownMs（测试一律经它读）',
-      ),
-      Allowance(
-        'fushi/test/media/video/seek_tracker_test.dart',
-        bestKnownSink,
-        1,
-        'SeekTracker 单测的断言出口（测的正是调和出的最佳已知位置）',
+        '测试共用的断言出口 bestKnownMs（fushi/test 与 integration_test 一律经它读；不得在别的测试文件再建同类包装函数，要读就 import 它）',
       ),
       Allowance(
         'packages/fushi_audio/lib/src/audiobook/playback_coordinator.dart',

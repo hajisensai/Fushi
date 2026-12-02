@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/audiobook/audiobook_controller.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:just_audio_platform_interface/just_audio_platform_interface.dart';
+import '../../helpers/best_known_position.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -342,7 +343,7 @@ void main() {
         expect(controller.pendingSeekKindForTesting, isNull);
         await controller.restoreToFileOffset(fileIndex: 0, positionMs: 55000);
         expect(
-          controller.position.inMilliseconds,
+          bestKnownMs(controller.currentFilePosition)!,
           55000,
           reason:
               'unknown duration must not clamp an original file offset to zero',

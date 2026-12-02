@@ -19,6 +19,7 @@ import 'package:just_audio/just_audio.dart'
     show AudioSource, StreamAudioResponse, StreamAudioSource;
 import 'package:just_audio_platform_interface/just_audio_platform_interface.dart';
 import '../../helpers/real_until.dart';
+import '../../helpers/best_known_position.dart';
 
 /// TODO-291 阶段2 行为守卫：[AudiobookSession] 是进程级常驻控制器持有者。
 /// 钉住：
@@ -698,7 +699,7 @@ void main() {
       );
       final AudiobookPlayerController c = session.controller!;
       expect(
-        c.globalPosition.inMilliseconds,
+        bestKnownMs(c.globalPosition)!,
         13000,
         reason: 'precondition: restored to file 1 at 3s under the old cues',
       );
@@ -772,7 +773,7 @@ void main() {
     );
     final AudiobookPlayerController c = session.controller!;
     expect(
-      c.globalPosition.inMilliseconds,
+      bestKnownMs(c.globalPosition)!,
       13000,
       reason: 'precondition: file 1 at 3s under the old cues',
     );
@@ -783,11 +784,11 @@ void main() {
       cues: <AudioCue>[fileCue(0, 0, 12000), fileCue(1, 1, 25000)],
     );
     await untilReal(
-      () => c.globalPosition.inMilliseconds == 15000,
-      what: 'c.globalPosition.inMilliseconds == 15000',
+      () => bestKnownMs(c.globalPosition)! == 15000,
+      what: 'bestKnownMs(c.globalPosition)! == 15000',
     );
     expect(
-      c.globalPosition.inMilliseconds,
+      bestKnownMs(c.globalPosition)!,
       12000 + 3000,
       reason:
           'the live controller adopts the new cues before any stop, so '

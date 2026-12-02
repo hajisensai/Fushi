@@ -1856,7 +1856,8 @@ class _ReaderQuickSettingsSheetState extends State<ReaderQuickSettingsSheet>
     return ListenableBuilder(
       listenable: ctrl,
       builder: (BuildContext context, _) {
-        final Duration pos = ctrl.globalPosition;
+        // 汇点：快捷设置里的播放进度行显示。
+        final Duration pos = Duration(milliseconds: ctrl.globalPosition.sinkMs);
         final Duration dur = ctrl.totalDuration;
         final double fraction = dur.inMilliseconds > 0
             ? (pos.inMilliseconds / dur.inMilliseconds).clamp(0.0, 1.0)

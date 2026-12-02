@@ -17,12 +17,16 @@ import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_compute/fushi_compute.dart' show StudyOffset;
 import 'package:just_audio/just_audio.dart';
 
+// 本库公开读口（[AudiobookPlayerController.currentFilePosition] / cueClock /
+// globalPosition）的位置类型随本库一起给出：消费者不必另去 import fushi_core。
+export 'package:fushi_core/fushi_core.dart' show BestKnownPositionMs;
+
 /// 有声书播放控制器。
 ///
 /// 职责：
 /// - 持有 [AudioPlayer]，管理单文件或多文件播放（[ConcatenatingAudioSource]）；
 /// - 每 200 ms 轮询 positionStream，在当前章节 cue 列表中二分定位当前句；
-/// - 暴露 [currentCue]、[isPlaying]、[position] 供 UI 订阅；
+/// - 暴露 [currentCue]、[isPlaying]、[currentFilePosition] 供 UI 订阅；
 /// - 提供 play/pause/seek/skipToCue/setSpeed API。
 /// 一次 play 激活何时算「结束」：`play()` 的 Future 完成，**或**播放态翻回 false。
 ///
@@ -472,7 +476,8 @@ class AudiobookPlayerController extends ChangeNotifier {
   void _reportAudioJump(int targetGlobalMs, JumpSource source) {
     final void Function(int, JumpSource)? listener = onBeforeAudioJump;
     if (listener == null) return;
-    final int fromMs = globalPosition.inMilliseconds;
+    // 汇点：跳转历史记下的出发点（交给监听方持久化）。
+    final int fromMs = globalPosition.sinkMs;
     if (!isAudioJump(
       fromGlobalMs: fromMs,
       targetGlobalMs: targetGlobalMs,
@@ -632,22 +637,24 @@ class AudiobookPlayerController extends ChangeNotifier {
   /// 是否正在播放。
   bool get isPlaying => _player.playing;
 
-  /// 当前位置：第几个音频文件、文件内毫秒（含激活落点的瞬态修正）。远端书的进度
-  /// 同步用它换算全书真实秒数。
-  ({int fileIndex, int positionMs}) get currentFilePosition {
-    final BestKnownPositionMs at = _effectiveFilePosition;
-    // 汇点：远端进度同步（wire）换算全书真实秒数。
-    return (fileIndex: at.fileIndex, positionMs: at.sinkMs);
-  }
+  /// 当前位置（音频文件时基）：第几个音频文件、文件内毫秒（含激活落点的瞬态修正）。
+  ///
+  /// 本控制器对外的位置读口（[currentFilePosition] / [cueClock] / [globalPosition]）
+  /// 一律是 [BestKnownPositionMs]：有 seek 在途时它就是目标，和播放器的实时位置写不出
+  /// 比较（`seek_target_type_test.dart` 按本类的真实签名断言）。要 `int` 的消费者在
+  /// 真正的汇点（显示、落库、wire、按位置取句）各自经 [BestKnownPositionMs.sinkMs]
+  /// 读、按文件登记在 `fushi_seek_target_unwrap` 的账上。
+  BestKnownPositionMs get currentFilePosition => _effectiveFilePosition;
 
   /// cue 时间域的此刻位置（音频文件下标 + 文件内毫秒，已扣音画延迟 [delayMs]），与
-  /// [AudioCue.startMs] / [AudioCue.endMs] 同一量纲——播放 tick 查当前句用的就是它。
-  ({int fileIndex, int cueMs}) get cueClock {
+  /// [AudioCue.startMs] / [AudioCue.endMs] 同一量纲——按位置查句用的就是它。换了时基，
+  /// 仍是最佳已知位置。
+  BestKnownPositionMs get cueClock {
     final BestKnownPositionMs at = _effectiveFilePosition;
-    return (
+    return BestKnownPositionMs(
+      // 汇点：换算到 cue 时基（扣音画延迟）后仍报成最佳已知位置。
+      (at.sinkMs - delayMs.value).clamp(0, 1 << 30),
       fileIndex: at.fileIndex,
-      // 汇点：cue 时间域的位置，按位置查句用。
-      cueMs: (at.sinkMs - delayMs.value).clamp(0, 1 << 30),
     );
   }
 
@@ -674,11 +681,6 @@ class AudiobookPlayerController extends ChangeNotifier {
   }
 
   void clearCueEdgeWatch() => _coord.clearCueEdgeWatch();
-
-  /// 当前全局播放位置。
-  Duration get position =>
-      // 汇点：播放条 / 媒体通知显示、落库。
-      Duration(milliseconds: _effectiveFilePosition.sinkMs);
 
   /// 当前文件时长（per-file，供 [seekRelative] / [seekMs] 钳制用）。
   Duration get duration => _player.duration ?? Duration.zero;
@@ -746,17 +748,15 @@ class AudiobookPlayerController extends ChangeNotifier {
   /// 全书累计播放位置 = 当前文件之前所有文件时长之和 + 当前文件内位置。
   /// 与 [totalDuration] 配对供进度条显示；无 cue 数据时退化为当前文件位置。
   ///
-  /// 前序文件用 cue 估算时长累加，当前文件内用真实 `_player.position`——
+  /// 前序文件用 cue 估算时长累加，当前文件内用最佳已知位置——
   /// 二者精度不同，跨文件瞬间可能轻微抖动（真实文件长常 > 末句 endMs），
   /// 仅结尾几百毫秒的视觉抖动，不影响只读进度条的正确性。
-  Duration get globalPosition {
+  ///
+  /// 全书时间轴只有一条，报成文件下标 0 的最佳已知位置（在途时就是目标换算到全书轴）。
+  BestKnownPositionMs get globalPosition {
     final BestKnownPositionMs at = _effectiveFilePosition;
-    int base = 0;
-    for (int i = 0; i < at.fileIndex && i < _fileDurationsMs.length; i++) {
-      base += _fileDurationsMs[i];
-    }
-    // 汇点：全书进度条显示。
-    return Duration(milliseconds: base + at.sinkMs);
+    // 汇点：换算到全书时间轴（加前序文件时长）后仍报成最佳已知位置。
+    return BestKnownPositionMs(_globalBaseOfFile(at.fileIndex) + at.sinkMs);
   }
 
   /// 当前速度。
@@ -1124,7 +1124,8 @@ class AudiobookPlayerController extends ChangeNotifier {
     if (_stopRequested) return;
     final String? uid = _audiobook?.bookKey;
     if (uid == null) return;
-    final int posMs = globalPosition.inMilliseconds;
+    // 汇点：周期落库的全书毫秒。
+    final int posMs = globalPosition.sinkMs;
     final int wholeSec = posMs ~/ 1000;
     if (!force && wholeSec == _lastSavedWholeSec) {
       return;
@@ -1157,7 +1158,8 @@ class AudiobookPlayerController extends ChangeNotifier {
       await _positionWriteTail;
       return;
     }
-    final int posMs = globalPosition.inMilliseconds;
+    // 汇点：退后台前写穿的全书毫秒。
+    final int posMs = globalPosition.sinkMs;
     _lastSavedWholeSec = posMs ~/ 1000;
     await _enqueuePositionWrite(uid, posMs);
   }
@@ -1510,7 +1512,8 @@ class AudiobookPlayerController extends ChangeNotifier {
 
   /// 快进 / 快退（秒）。
   Future<void> seekRelative(int deltaSeconds) async {
-    final int newMs = (position.inMilliseconds + deltaSeconds * 1000).clamp(
+    // 汇点：快进 / 快退的基准（发给播放器的 seek 命令）。
+    final int newMs = (currentFilePosition.sinkMs + deltaSeconds * 1000).clamp(
       0,
       duration.inMilliseconds,
     );
@@ -2006,7 +2009,8 @@ class AudiobookPlayerController extends ChangeNotifier {
 
   /// 当前播放位置换算到 cue 时基（减音画偏移，下界 0），供按位置查句的导航用。
   int get _cueTimePositionMs =>
-      (position.inMilliseconds - delayMs.value).clamp(0, 1 << 30);
+      // 汇点：按位置查句（上 / 下一句、本句的导航）。
+      cueClock.sinkMs;
 
   int _clampToKnownDuration(int positionMs) {
     final Duration? dur = _player.duration;
@@ -2068,7 +2072,8 @@ class AudiobookPlayerController extends ChangeNotifier {
     final String? uid = _audiobook?.bookKey;
     final int? sampledPosMs = uid == null
         ? null
-        : globalPosition.inMilliseconds;
+        // 汇点：停播前落库的全书毫秒。
+        : globalPosition.sinkMs;
 
     // 位置写必须在 `_player.stop()` **之前发出**（这里只建链，不 await），真正的
     // await 放到 stop 之后 —— 两个位置都不能挪：

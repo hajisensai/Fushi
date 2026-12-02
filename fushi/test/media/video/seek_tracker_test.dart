@@ -5,6 +5,8 @@ import 'package:fushi/src/media/video/seek_tracker.dart';
 import 'package:fushi/src/media/video/web_video_seek_ledger.dart';
 import 'package:media_kit/native_seek.dart';
 
+import '../../helpers/best_known_position.dart';
+
 /// 架构重构 H4：「这次 seek 落地了没有」的唯一记账处。
 void main() {
   group('SeekTracker', () {
@@ -12,18 +14,18 @@ void main() {
       final _Live live = _Live();
       final SeekTracker t = SeekTracker(livePositionMs: live.read);
       t.begin(kind: SeekKind.plain, targetMs: 5000, fromMs: 1000);
-      expect(_ms(t.bestKnownPosition()), 5000);
-      expect(_ms(t.reconcile(LivePositionMs(1000))), 5000);
+      expect(bestKnownMs(t.bestKnownPosition()), 5000);
+      expect(bestKnownMs(t.reconcile(LivePositionMs(1000))), 5000);
       live.ms = 1125;
-      expect(_ms(t.peek()), 5000);
+      expect(bestKnownMs(t.peek()), 5000);
 
       t.begin(kind: SeekKind.restore, targetMs: 9000, fromMs: null);
       expect(t.isInFlight(SeekKind.restore), isTrue);
-      expect(_ms(t.reconcile(LivePositionMs(0))), 9000);
+      expect(bestKnownMs(t.reconcile(LivePositionMs(0))), 9000);
 
       t.begin(kind: SeekKind.cue, targetMs: 1820, fromMs: 300);
       expect(
-        _ms(t.reconcile(LivePositionMs(300))),
+        bestKnownMs(t.reconcile(LivePositionMs(300))),
         300,
         reason: '跳句的高亮由快照钉住，位置不改写',
       );
@@ -32,11 +34,11 @@ void main() {
     test('最佳已知位置出口只读绑定的实时来源：没有 seek 在途时报它，可空来源原样报空', () {
       final _Live live = _Live()..ms = 700;
       final SeekTracker t = SeekTracker(livePositionMs: live.read);
-      expect(_ms(t.bestKnownPosition()), 700);
-      expect(_ms(t.peek()), 700);
+      expect(bestKnownMs(t.bestKnownPosition()), 700);
+      expect(bestKnownMs(t.peek()), 700);
       t.begin(kind: SeekKind.cue, targetMs: 1820, fromMs: 700);
-      expect(_ms(t.bestKnownPosition()), 1820, reason: '跳句在途也报目标');
-      expect(_ms(t.peek()), 700, reason: '跳句在途的字幕时钟按实时位置走（快照钉高亮）');
+      expect(bestKnownMs(t.bestKnownPosition()), 1820, reason: '跳句在途也报目标');
+      expect(bestKnownMs(t.peek()), 700, reason: '跳句在途的字幕时钟按实时位置走（快照钉高亮）');
 
       int? nullable;
       final SeekTracker u = SeekTracker(
@@ -45,13 +47,13 @@ void main() {
           return ms == null ? null : LivePositionMs(ms);
         },
       );
-      expect(_ms(u.bestKnownPosition()), isNull);
-      expect(_ms(u.peek()), isNull);
+      expect(bestKnownMs(u.bestKnownPosition()), isNull);
+      expect(bestKnownMs(u.peek()), isNull);
       u.begin(kind: SeekKind.plain, targetMs: 4000, fromMs: null);
-      expect(_ms(u.bestKnownPosition()), 4000);
-      expect(_ms(u.peek()), 4000);
+      expect(bestKnownMs(u.bestKnownPosition()), 4000);
+      expect(bestKnownMs(u.peek()), 4000);
       nullable = 10;
-      expect(_ms(u.peek()), 4000);
+      expect(bestKnownMs(u.peek()), 4000);
     });
 
     test('没有拍数：不回报就一直在途', () {
@@ -59,7 +61,7 @@ void main() {
       final SeekTracker t = SeekTracker(livePositionMs: live.read);
       t.begin(kind: SeekKind.plain, targetMs: 5000, fromMs: 1000);
       for (int i = 0; i < 10000; i++) {
-        expect(_ms(t.reconcile(LivePositionMs(1000 + i))), 5000);
+        expect(bestKnownMs(t.reconcile(LivePositionMs(1000 + i))), 5000);
       }
       expect(t.inFlight, isNotNull);
     });
@@ -81,12 +83,12 @@ void main() {
       expect(settled.single.outcome, SeekOutcome.landed);
       expect(settled.single.positionMs, 1480);
       // 暂停态：位置流还吐着跳转前的 9000（BUG-796 / BUG-3313）。
-      expect(_ms(t.peek()), 1480);
-      expect(_ms(t.reconcile(LivePositionMs(9000))), 1480);
-      expect(_ms(t.reconcile(LivePositionMs(9000))), 1480);
+      expect(bestKnownMs(t.peek()), 1480);
+      expect(bestKnownMs(t.reconcile(LivePositionMs(9000))), 1480);
+      expect(bestKnownMs(t.reconcile(LivePositionMs(9000))), 1480);
       // 位置流更新了：从此原样，哪怕以后又回到 9000（逐帧 / 自然播放）。
-      expect(_ms(t.reconcile(LivePositionMs(1480))), 1480);
-      expect(_ms(t.reconcile(LivePositionMs(9000))), 9000);
+      expect(bestKnownMs(t.reconcile(LivePositionMs(1480))), 1480);
+      expect(bestKnownMs(t.reconcile(LivePositionMs(9000))), 9000);
     });
 
     test('不是在途那条请求的回报（更早一次 seek 的）被忽略', () {
@@ -175,7 +177,7 @@ void main() {
         fromMs: 0,
       );
       t.abandon(first);
-      expect(_ms(t.bestKnownPosition()), 2);
+      expect(bestKnownMs(t.bestKnownPosition()), 2);
       t.onBackendEvent(SeekBackendEvent.failed(tag: second));
       expect(t.inFlight, isNull);
       final SeekRequest third = t.begin(
@@ -426,6 +428,3 @@ final class _Live {
   int ms = 0;
   LivePositionMs read() => LivePositionMs(ms);
 }
-
-/// 断言用：最佳已知位置交给断言（测试是这个出口的汇点）。
-int? _ms(BestKnownPositionMs? p) => p?.sinkMs;

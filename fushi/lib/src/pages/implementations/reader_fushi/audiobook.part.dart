@@ -1149,11 +1149,12 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
   void _syncAudioCueTail(AudiobookPlayerController controller, AudioCue? cue) {
     final ({AudioCue cue, int fromMs})? tail = _audioCueTail;
     if (tail == null) return;
-    final ({int fileIndex, int cueMs}) clock = controller.cueClock;
+    final BestKnownPositionMs clock = controller.cueClock;
     if (cue != null &&
         sameTextLeadsCue(tail.cue, cue) &&
         clock.fileIndex == cue.audioFileIndex &&
-        clock.cueMs >= tail.fromMs) {
+        // 汇点：按 cue 时钟判是否回到翻页时刻之前（同一句内按位置取页）。
+        clock.sinkMs >= tail.fromMs) {
       return;
     }
     _audioCueTail = null;
