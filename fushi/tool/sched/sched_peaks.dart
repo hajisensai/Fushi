@@ -24,6 +24,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import '../test_flow/bounded_log.dart';
 import 'sched_stats.dart' show SchedTaskRecord, readSchedTasks;
 
 /// The shared file, under the heavy state directory.
@@ -98,26 +99,6 @@ class SchedPeakStore {
     }
   }
 
-  /// Replaces the file with [content] at once (readers see the old file or
-  /// the new one, never half of it): written next to it, then renamed over
-  /// it. A rename that fails (Windows: a reader holds the file open) takes
-  /// its temporary file with it before the failure goes on -- one left
-  /// behind per failed attempt piled up in the heavy directory.
-  void _replace(String content) {
-    final File tmp = File('${file.path}.$pid.tmp');
-    try {
-      tmp.writeAsStringSync(content, flush: true);
-      tmp.renameSync(file.path);
-    } on FileSystemException {
-      try {
-        tmp.deleteSync();
-      } on FileSystemException {
-        // Never written, or already gone.
-      }
-      rethrow;
-    }
-  }
-
   /// Starts the file from the journals of the daemons of this machine when
   /// there is none yet: [journals] (every <stateDir>/tasks.jsonl), the
   /// measured remote batches of [window] in them, oldest first. Once: a
@@ -149,7 +130,7 @@ class SchedPeakStore {
             ),
           );
         }
-        _replace(b.toString());
+        replaceFileWhole(file, b.toString());
       });
     } on FileSystemException {
       // Without the file every daemon books by priors until it has one.
@@ -160,15 +141,11 @@ class SchedPeakStore {
   void append(SchedPeak p) {
     try {
       _locked<void>(() {
-        file.writeAsStringSync(
+        appendBoundedLog(
+          file,
           '${jsonEncode(_toJson(p))}\n',
-          mode: FileMode.append,
-          flush: true,
+          maxBytes: kSchedPeaksMaxBytes,
         );
-        if (file.lengthSync() <= kSchedPeaksMaxBytes) return;
-        final String all = file.readAsStringSync();
-        final int cut = all.indexOf('\n', all.length ~/ 2);
-        _replace(cut < 0 ? '' : all.substring(cut + 1));
       });
     } on FileSystemException {
       // A measurement lost is a prior kept longer.
