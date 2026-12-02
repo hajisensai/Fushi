@@ -615,7 +615,7 @@ Future<List<LocalShelfEntry>> _videoEntries(
   FushiDatabase db,
   _ShelfBuild build,
 ) async {
-  final List<VideoBookRow> videos = await db.select(db.videoBooks).get();
+  final List<VideoBookRow> videos = await db.select(db.videoBookEntries).get();
   if (videos.isEmpty) return const <LocalShelfEntry>[];
   final List<VideoMetadataWorkRow> works = await db.getAllVideoMetadataWorks();
   final Map<String, VideoMetadataWorkRow> workByBook =

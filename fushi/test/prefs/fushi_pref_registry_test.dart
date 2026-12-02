@@ -122,18 +122,8 @@ void main() {
         }
       });
 
-      test('听书进度键、改名键：进备份、不打码、类别不变', () {
+      test('改名键等内容键族：进备份、不打码、类别不变', () {
         for (final String id in ids) {
-          for (final String key in <String>[
-            'audiobook_pos_$id',
-            'audiobook_pos_at_$id',
-          ]) {
-            expect(
-              kFushiPrefRegistry.policyOf(key),
-              PrefPolicy.progress,
-              reason: key,
-            );
-          }
           final String rename =
               'src:reader_fushi:override_title://fushi://book/$id';
           expect(
@@ -141,57 +131,21 @@ void main() {
             PrefPolicy.content,
             reason: rename,
           );
-          for (final String key in <String>[
-            'audiobook_pos_$id',
-            'audiobook_pos_at_$id',
-            'audiobook_speed_$id',
-            'audiobook_delay_$id',
-            rename,
-            'video_watch_coverage_$id',
-            'video_volume_$id',
-            'video_speed_$id',
-            'video_remote_position_$id',
-            'video_remote_position_at_$id',
-            'video_duration_ms_$id',
-            'spread_match:$id',
-            'tts_resume_$id',
-            'bookmarks_$id',
-          ]) {
-            expect(
-              kFushiPrefRegistry.has(key, PrefTrait.notBackedUp),
-              isFalse,
-              reason: '$key 应进备份',
-            );
-            expect(
-              PrefRedactionPolicy.isDeviceLocalOrCredential(key),
-              isFalse,
-              reason: '$key 不该打码',
-            );
-          }
-        }
-      });
-
-      test('随 Profile 可同步的内容键族：名字里带 Windows / server / path 的那一条照样同步', () {
-        for (final String id in ids) {
-          for (final String key in <String>[
-            'video_watch_coverage_$id',
-            'video_volume_$id',
-            'video_speed_$id',
-            'video_remote_position_$id',
-            'video_duration_ms_$id',
-            'music_lyric_coverage_$id',
-            'tts_resume_$id',
-          ]) {
-            expect(PortableSettingsPolicy.isPortable(key), isTrue, reason: key);
-          }
+          expect(
+            kFushiPrefRegistry.has(rename, PrefTrait.notBackedUp),
+            isFalse,
+            reason: '$rename 应进备份',
+          );
+          expect(
+            PrefRedactionPolicy.isDeviceLocalOrCredential(rename),
+            isFalse,
+            reason: '$rename 不该打码',
+          );
         }
       });
 
       test('运行时段是本机路径的键族整族声明成不同步（不靠形状切出 exe）', () {
         for (final String key in <String>[
-          r'gal_capture_memory::d:\games\yurialice\yurialice.exe',
-          r'gal_capture_memory::d:\games\no extension here',
-          r'gal_lookup_surface_v1::c:\games\atri\atri.exe',
           'srt_book_audio_missing_dismissed_book-1',
           'srt_book_detached_audio_paths_book-1',
         ]) {
@@ -251,7 +205,7 @@ void main() {
     test('备份 SQL 条件由登记表拼出，文本与迁移前逐字一致（持久化行为不变）', () {
       expect(
         settingsPrefPredicate,
-        "key NOT LIKE 'audiobook_pos_%' AND key NOT IN ("
+        'key NOT IN ('
         "'favorite_sentences', 'local_audio_dbs', 'audio_source_configs', "
         "'src:reader_fushi:font_catalog', 'src:reader_fushi:custom_fonts', "
         "'src:reader_fushi:app_ui_fonts', 'src:reader_fushi:dict_fonts', "
@@ -261,18 +215,17 @@ void main() {
         "'src:reader_fushi:srs_card_fonts') "
         "AND instr(key, 'override_title://') = 0",
       );
-      expect(progressPrefPredicate, "key LIKE 'audiobook_pos_%'");
     });
   });
 
   group('prefSelectionSql（合成登记表）', () {
     PrefKeyRegistry build(List<PrefKeyDef> defs) => PrefKeyRegistry(defs);
 
-    test('进度类固定键：排除出设置类别，并归进度类处理', () {
+    test('内容类固定键：排除出设置类别', () {
       final PrefKeyRegistry r = build(<PrefKeyDef>[
         PrefKey.untyped(
           'reading_streak_position',
-          policy: PrefPolicy.progress,
+          policy: PrefPolicy.content,
           kind: PrefKind.state,
         ),
         PrefKey.untyped(
@@ -282,7 +235,7 @@ void main() {
         ),
         PrefKeyFamily.untyped(
           prefix: 'pos_',
-          policy: PrefPolicy.progress,
+          policy: PrefPolicy.content,
           kind: PrefKind.state,
         ),
       ]);
@@ -295,8 +248,12 @@ void main() {
         "('reading_streak_position', 'favorite_things')",
       );
       expect(
-        prefSelectionSql(r.select(PrefTrait.progressBackup), matching: true),
-        "key LIKE 'pos_%' OR key IN ('reading_streak_position')",
+        prefSelectionSql(
+          r.select(PrefTrait.outsideSettingsBackup),
+          matching: true,
+        ),
+        "key LIKE 'pos_%' OR key IN "
+        "('reading_streak_position', 'favorite_things')",
       );
       expect(
         r.has('reading_streak_position', PrefTrait.outsideSettingsBackup),
@@ -308,12 +265,12 @@ void main() {
       final PrefKeyRegistry r = build(<PrefKeyDef>[
         PrefKeyFamily.untyped(
           prefix: 'pos_',
-          policy: PrefPolicy.progress,
+          policy: PrefPolicy.content,
           kind: PrefKind.state,
         ),
         PrefKeyFamily.untyped(
           prefix: 'pos_at_',
-          policy: PrefPolicy.progress,
+          policy: PrefPolicy.content,
           kind: PrefKind.state,
         ),
         PrefKeyFamily.untyped(
@@ -341,7 +298,7 @@ void main() {
     test('空选择：matching 恒假 / 取反恒真', () {
       final PrefKeySelection none = build(
         <PrefKeyDef>[],
-      ).select(PrefTrait.progressBackup);
+      ).select(PrefTrait.outsideSettingsBackup);
       expect(prefSelectionSql(none, matching: true), '0');
       expect(prefSelectionSql(none, matching: false), '1');
     });
@@ -354,10 +311,10 @@ void main() {
             PrefKeyFamily.untyped(
               prefix: 'a_',
               suffix: '_pos',
-              policy: PrefPolicy.progress,
+              policy: PrefPolicy.content,
               kind: PrefKind.state,
             ),
-          ]).select(PrefTrait.progressBackup),
+          ]).select(PrefTrait.outsideSettingsBackup),
           matching: true,
         ),
         throwsStateError,

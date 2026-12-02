@@ -23,6 +23,7 @@ import 'package:fushi_engine/epub/epub_book.dart';
 import 'package:fushi_engine/tts/render/tts_cast.dart';
 import 'package:fushi_engine/tts/tts_audio_cache.dart';
 import 'package:fushi_engine/tts/tts_provider.dart';
+import 'package:fushi_engine/tts/tts_resume_store.dart';
 import 'package:fushi_engine/tts/tts_synthesis_scheduler.dart';
 import 'package:fushi_engine/tts/tts_types.dart';
 import 'package:fushi_engine/tts/tts_voice_preset.dart';
@@ -124,7 +125,7 @@ class TtsReadAlong extends ChangeNotifier {
     required _TtsVoiceRig rig,
     required List<String> slots,
     required Map<String, TtsResolvedVoice> slotVoices,
-    required TtsPresetStore store,
+    required TtsResumeStore? resume,
     required TtsAudioCache cache,
     required TtsHost host,
     required this.cues,
@@ -133,7 +134,7 @@ class TtsReadAlong extends ChangeNotifier {
        _rig = rig,
        _slots = slots,
        _slotVoices = slotVoices,
-       _store = store,
+       _resume = resume,
        _cache = cache,
        _host = host;
 
@@ -145,7 +146,6 @@ class TtsReadAlong extends ChangeNotifier {
     required TtsProviderDescriptor descriptor,
     required TtsAudioCache cache,
     required TtsHost host,
-    required TtsPresetStore store,
     String bookKey = 'debug',
     TtsCast? cast,
     Map<String, TtsResolvedVoice> slotVoices =
@@ -169,7 +169,8 @@ class TtsReadAlong extends ChangeNotifier {
       ),
       slots: slots,
       slotVoices: slotVoices,
-      store: store,
+      // 调试会话不挂播放器、不落断点。
+      resume: null,
       cache: cache,
       host: host,
       cues: <AudioCue>[
@@ -230,7 +231,8 @@ class TtsReadAlong extends ChangeNotifier {
         : voiceAt(index);
   }
 
-  final TtsPresetStore _store;
+  /// 断点存储；null = 不落断点（[debugCreate]）。
+  final TtsResumeStore? _resume;
   final TtsAudioCache _cache;
   final TtsHost _host;
 
@@ -271,6 +273,7 @@ class TtsReadAlong extends ChangeNotifier {
     required SessionBookInfo info,
     required TtsStartPoint startPoint,
     required TtsResolvedVoice? voice,
+    required TtsResumeStore resume,
     bool autoplay = true,
     TtsCast? cast,
   }) async {
@@ -347,7 +350,7 @@ class TtsReadAlong extends ChangeNotifier {
       rig: rig,
       slots: slots,
       slotVoices: slotVoices,
-      store: tts.store,
+      resume: resume,
       cache: cache,
       host: tts.host,
       cues: cues,
@@ -355,6 +358,7 @@ class TtsReadAlong extends ChangeNotifier {
 
     final ({int index, int offsetMs}) start = readAlong._resolveStart(
       startPoint,
+      startPoint is TtsStartAtResume ? await resume.load(info.bookKey) : null,
     );
     // session.start 顶掉旧会话（录音有声书或上一次朗读）时会先调旧会话的释放回调。
     final AudiobookPlayerController? controller = await session.start(
@@ -429,7 +433,11 @@ class TtsReadAlong extends ChangeNotifier {
     return out;
   }
 
-  ({int index, int offsetMs}) _resolveStart(TtsStartPoint point) {
+  /// [resume] 是 [TtsStartAtResume] 时预先读出的断点（别的起点不用）。
+  ({int index, int offsetMs}) _resolveStart(
+    TtsStartPoint point,
+    TtsResumePoint? resume,
+  ) {
     TtsStartAtReader reader;
     switch (point) {
       case TtsStartAtReader():
@@ -438,7 +446,6 @@ class TtsReadAlong extends ChangeNotifier {
         final int index = plan.indexAtMatchStart(section, matchStart);
         return (index: index < 0 ? 0 : index, offsetMs: 0);
       case TtsStartAtResume(:final TtsStartAtReader fallback):
-        final TtsResumePoint? resume = _store.resumeFor(bookKey);
         if (resume != null) {
           final int index = plan.indexAtMatchStart(
             resume.section,
@@ -707,15 +714,16 @@ class TtsReadAlong extends ChangeNotifier {
 
   /// 控制器周期 / 停止时的位置写入：把全书毫秒拆回（句, 句内毫秒）存断点。
   Future<void> _persistPosition(String _, int globalMs) async {
+    final TtsResumeStore? store = _resume;
     final AudiobookPlayerController? c = _controller;
-    if (c == null || cues.isEmpty) return;
+    if (store == null || c == null || cues.isEmpty) return;
     final List<int> durations = c.fileDurationsMs;
     if (durations.isEmpty) return;
     final ({int fileIndex, int offsetMs}) at =
         AudiobookPlayerController.splitGlobalMs(globalMs, durations);
     final int index = at.fileIndex.clamp(0, plan.length - 1);
     final TtsPlanSentence sentence = plan.sentences[index];
-    await _store.saveResume(
+    await store.save(
       bookKey,
       TtsResumePoint(
         section: sentence.section,

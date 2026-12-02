@@ -19,6 +19,7 @@ import 'package:fushi/src/sync/interconnect_sync_backend.dart';
 import 'package:fushi/src/sync/sync_orchestrator.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/media/video/host_episode_index.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
 import 'package:fushi_engine/sync/host_identity.dart'
@@ -27,6 +28,8 @@ import 'package:fushi_engine/sync/local_library_host_service.dart';
 import 'package:fushi_engine/sync/sync_channel_scope.dart';
 import 'package:path/path.dart' as p;
 import '../support/app_host_test_assembly.dart';
+
+import '../helpers/video_progress_fields.dart';
 
 FushiDatabase _memDb() =>
     FushiDatabase.forTesting(DatabaseConnection(NativeDatabase.memory()));
@@ -149,7 +152,7 @@ class _SwitchingBackend extends InterconnectSyncBackend {
   @override
   Future<LivePosition> getLiveVideoPosition(
     String id, {
-    int episodeIndex = 0,
+    HostEpisodeIndex episodeIndex = HostEpisodeIndex.single,
     InterconnectHostPin? pin,
   }) {
     if (++reads == switchOnRead) debugSwitchHostScope(switchTo);
@@ -305,14 +308,8 @@ void main() {
 
   test('绑定后会话换 host：live 读写在发请求前抛出，不写 host、不留待确认行', () async {
     await _seedHostVideo(hostA.db, work, 'video/p');
-    await hostA.db.setPrefTyped<int>(
-      videoRemotePositionPrefKey('video/p'),
-      100,
-    );
-    await hostA.db.setPrefTyped<int>(
-      videoRemotePositionAtPrefKey('video/p'),
-      1000,
-    );
+    await setTestVideoPositionMs(hostA.db, 'video/p', 100);
+    await setTestVideoPositionAt(hostA.db, 'video/p', 1000);
     final FushiDatabase localDb = _memDb();
     addTearDown(localDb.close);
     final InterconnectSyncBackend backend = await _buildBackend(twoHosts());
@@ -339,10 +336,7 @@ void main() {
       throwsA(isA<InterconnectHostChangedException>()),
     );
     expect(
-      await hostA.db.getPrefTyped<int>(
-        videoRemotePositionPrefKey('video/p'),
-        0,
-      ),
+      await testVideoPositionMs(hostA.db, 'video/p'),
       100,
       reason: 'host 没收到写入',
     );
@@ -359,10 +353,10 @@ void main() {
     addTearDown(localDb.close);
     for (final String uid in <String>['video/1', 'video/2']) {
       await _seedHostVideo(hostA.db, work, uid);
-      await hostA.db.setPrefTyped<int>(videoRemotePositionPrefKey(uid), 0);
-      await hostA.db.setPrefTyped<int>(videoRemotePositionAtPrefKey(uid), 1000);
-      await localDb.setPrefTyped<int>(videoRemotePositionPrefKey(uid), 5000);
-      await localDb.setPrefTyped<int>(videoRemotePositionAtPrefKey(uid), 2000);
+      await setTestVideoPositionMs(hostA.db, uid, 0);
+      await setTestVideoPositionAt(hostA.db, uid, 1000);
+      await setTestVideoPositionMs(localDb, uid, 5000);
+      await setTestVideoPositionAt(localDb, uid, 2000);
       // 上次与 A 一致在 0，之后只有本机动了 → pushLocal。
       await localDb.setSyncBaseline(
         uid,
@@ -385,7 +379,7 @@ void main() {
     expect(report.errors.single, contains('host changed'));
     final List<int> hostPositions = <int>[
       for (final String uid in <String>['video/1', 'video/2'])
-        await hostA.db.getPrefTyped<int>(videoRemotePositionPrefKey(uid), 0),
+        await testVideoPositionMs(hostA.db, uid),
     ];
     expect(hostPositions..sort(), <int>[0, 5000], reason: '只有切换前那一条推了');
     for (final String dim in <String>[

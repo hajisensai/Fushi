@@ -16,15 +16,78 @@ library;
 
 import '../../../prefs/pref_key.dart';
 import 'e3_backfill.dart' show kV182SourceScanIndexPrefix;
+import 'f5b_state.dart' show F5bStateFamily, kF5bStateFamilies;
+
+/// H1：视频断点键族前缀（含 `_at_` 戳键与 `#ep<n>` 按集键）。
+const String kV182VideoPositionPrefix = 'video_remote_position_';
+
+/// H1：视频看完标记键族前缀（含 `_at_` 戳键）。
+const String kV182VideoCompletedPrefix = 'video_remote_completed_';
+
+/// H1：视频片长键族前缀。
+const String kV182VideoDurationPrefix = 'video_duration_ms_';
+
+/// H1 搬去的表（[kV183RetiredPrefKeyFamilies] 里这几族的 `movedTo`）。
+const String kV183VideoProgressTable = 'video_progress';
 
 /// 已退役的偏好键族（见库文档）。P0 落地时为空，各项 PR 追加。
+///
+/// F5b 的族从 `f5b/state` 段的登记 [kF5bStateFamilies] 派生（搬了就退役）。
 final List<PrefKeyFamily<Object?>> kV183RetiredPrefKeyFamilies =
     List<PrefKeyFamily<Object?>>.unmodifiable(<PrefKeyFamily<Object?>>[
+      // H1（§3.6）：视频断点 / 看完标记 / 片长 → `video_progress`。前缀含各自的
+      // `_at_` 戳键（`video_remote_position_at_` / `video_remote_completed_at_`）与
+      // 按集键（`#ep<n>`）。
+      PrefKeyFamily.retired(
+        prefix: kV182VideoPositionPrefix,
+        movedTo: kV183VideoProgressTable,
+      ),
+      PrefKeyFamily.retired(
+        prefix: kV182VideoCompletedPrefix,
+        movedTo: kV183VideoProgressTable,
+      ),
+      PrefKeyFamily.retired(
+        prefix: kV182VideoDurationPrefix,
+        movedTo: kV183VideoProgressTable,
+      ),
+      // I2（设计 §3.8，段 `i2/state`）：有声书位置进 `audiobook_progress`，逐本播放设置
+      // 进 `audiobook_playback_settings`，健康度覆盖并回 `audiobooks` 的 health 列。
+      // `audiobook_pos_` 也覆盖它的戳键 `audiobook_pos_at_`（同理 `audiobook_delay_`）。
+      PrefKeyFamily.retired(
+        prefix: 'audiobook_pos_',
+        movedTo: 'audiobook_progress',
+      ),
+      PrefKeyFamily.retired(
+        prefix: 'audiobook_delay_',
+        movedTo: 'audiobook_playback_settings',
+      ),
+      PrefKeyFamily.retired(
+        prefix: 'audiobook_speed_',
+        movedTo: 'audiobook_playback_settings',
+      ),
+      PrefKeyFamily.retired(
+        prefix: 'audiobook_volume_',
+        movedTo: 'audiobook_playback_settings',
+      ),
+      PrefKeyFamily.retired(
+        prefix: 'audiobook_follow_',
+        movedTo: 'audiobook_playback_settings',
+      ),
+      PrefKeyFamily.retired(
+        prefix: 'audiobook_image_pause_',
+        movedTo: 'audiobook_playback_settings',
+      ),
+      PrefKeyFamily.retired(
+        prefix: 'audiobook_health_overlay_',
+        movedTo: 'audiobooks',
+      ),
       // E3：来源扫描索引（快照 + 逐条日志 `<快照键>~<rel>`）→ `source_entries`。
       PrefKeyFamily.retired(
         prefix: kV182SourceScanIndexPrefix,
         movedTo: 'source_entries',
       ),
+      for (final F5bStateFamily family in kF5bStateFamilies)
+        PrefKeyFamily.retired(prefix: family.prefix, movedTo: family.table),
     ]);
 
 /// [key] 属于哪个退役键族；不属于任何一族时 null。[families] 只给测试注入，默认

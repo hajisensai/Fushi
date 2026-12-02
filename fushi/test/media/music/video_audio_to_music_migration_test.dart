@@ -20,6 +20,8 @@ import 'package:fushi_music/fushi_music.dart';
 import 'package:fushi_engine/media/video/video_book_repository.dart';
 import 'package:path/path.dart' as p;
 
+import '../../helpers/video_progress_seed.dart';
+
 void main() {
   late FushiDatabase db;
   late VideoBookRepository repo;
@@ -49,19 +51,25 @@ void main() {
     int lastPositionMs = 0,
     DateTime? completedAt,
     String? subtitleSource,
-  }) => repo.saveVideoBook(
-    VideoBooksCompanion(
-      bookUid: Value<String>(uid),
-      title: Value<String>(p.basenameWithoutExtension(path)),
-      videoPath: Value<StoredPath?>(rootRegistry.toStored(path)),
-      importedAt: const Value<int>(1),
-      sourceId: Value<int?>(sourceId),
-      lastPlayedAt: Value<int?>(lastPlayedAt),
-      lastPositionMs: Value<int>(lastPositionMs),
-      completedAt: Value<DateTime?>(completedAt),
-      subtitleSource: Value<String?>(subtitleSource),
-    ),
-  );
+  }) async {
+    await repo.saveVideoBook(
+      VideoBooksCompanion(
+        bookUid: Value<String>(uid),
+        title: Value<String>(p.basenameWithoutExtension(path)),
+        videoPath: Value<StoredPath?>(rootRegistry.toStored(path)),
+        importedAt: const Value<int>(1),
+        sourceId: Value<int?>(sourceId),
+        subtitleSource: Value<String?>(subtitleSource),
+      ),
+    );
+    await seedVideoProgress(
+      db,
+      uid,
+      positionMs: lastPositionMs,
+      playedAt: lastPlayedAt,
+      completedAt: completedAt,
+    );
+  }
 
   MusicLyricsService lyricsService() => MusicLyricsService(
     database: () => db,
@@ -549,7 +557,8 @@ void main() {
       done,
       lastPlayedAt: 300,
       lastPositionMs: 0,
-      completedAt: DateTime.fromMillisecondsSinceEpoch(400),
+      // 看完时刻按秒存（视图投影 drift 的 DateTime 秒口径）：取整秒。
+      completedAt: DateTime.fromMillisecondsSinceEpoch(400000),
     );
     final MusicAudioIntake intake = MusicAudioIntake(
       db,

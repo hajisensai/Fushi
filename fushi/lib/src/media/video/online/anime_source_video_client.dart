@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:fushi_engine/media/video/host_episode_index.dart';
 import 'package:flutter/foundation.dart' show debugPrint, visibleForTesting;
 import 'dart:typed_data';
 
@@ -497,7 +498,7 @@ class AnimeSourceVideoClient
   @override
   Future<RemoteVideoStreamUrls> remoteVideoStreamUrls(
     String id, {
-    int episodeIndex = 0,
+    HostEpisodeIndex episodeIndex = HostEpisodeIndex.single,
   }) async {
     final MihonEpisode? episode = episodeForVideoId(id);
     if (episode == null) {
@@ -615,7 +616,7 @@ class AnimeSourceVideoClient
     String id,
     File dest, {
     int? embeddedStreamIndex,
-    int episodeIndex = 0,
+    HostEpisodeIndex episodeIndex = HostEpisodeIndex.single,
     void Function(double progress)? onProgress,
   }) async {
     // 按集 id 取这一集自己选中的流：「最近一次」槽可能已被另一集（下载中心并发的
@@ -807,7 +808,7 @@ class AnimeSourceVideoClient
   @override
   Future<({int positionMs, int updatedAtMs})> remoteVideoPosition(
     String id, {
-    int episodeIndex = 0,
+    HostEpisodeIndex episodeIndex = HostEpisodeIndex.single,
   }) async => (positionMs: 0, updatedAtMs: 0);
 
   @override
@@ -815,7 +816,7 @@ class AnimeSourceVideoClient
     String id,
     int positionMs,
     int updatedAtMs, {
-    int episodeIndex = 0,
+    HostEpisodeIndex episodeIndex = HostEpisodeIndex.single,
   }) async {}
 
   /// 封面必须经扩展自己的 OkHttp 客户端取（站点 Referer / cookie / 拦截器），裸

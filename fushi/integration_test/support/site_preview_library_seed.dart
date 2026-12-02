@@ -20,6 +20,8 @@ import 'package:fushi_engine/media/manga/manga_archive_importer.dart';
 import 'package:fushi_engine/media/video/video_book_repository.dart';
 import 'package:path/path.dart' as p;
 
+import 'package:fushi_engine/media/video/progress/video_progress_store.dart';
+
 /// 播种结果：各域条目在库里的标识，供后续开页 / 断言。
 class SitePreviewLibrary {
   SitePreviewLibrary(
@@ -158,10 +160,10 @@ Future<SitePreviewLibrary> seedSitePreviewLibrary(
     videoUids.insert(0, uid);
   }
   for (int i = 0; i < videoUids.length && i < 3; i++) {
-    await db.updateVideoBookPosition(
-      videoUids[i],
-      12000 + i * 5000,
-      playedAt: now.subtract(Duration(hours: i + 1)).millisecondsSinceEpoch,
+    await VideoProgressStore.of(db).putPosition(
+      VideoProgressKey(videoUids[i]),
+      positionMs: 12000 + i * 5000,
+      at: now.subtract(Duration(hours: i + 1)).millisecondsSinceEpoch,
     );
     await segment(
       kActivityMediaVideo,

@@ -33,6 +33,8 @@ import 'package:path/path.dart' as p;
 import '../helpers/fake_anki_repository.dart';
 import '../helpers/test_platform_services.dart';
 
+import '../helpers/video_progress_seed.dart';
+
 class _TestAppModel extends AppModel {
   _TestAppModel(PlatformServices platformServices, this._db)
     : super(platformServices);
@@ -135,8 +137,12 @@ void main() {
             subtitleSource: Value<String?>(
               uid == 'ep1' ? ep1Subtitle : ep2Subtitle,
             ),
-            lastPlayedAt: Value<int?>(uid == 'ep1' ? ep1PlayedAt : null),
           ),
+        );
+        await seedVideoProgress(
+          db,
+          uid,
+          playedAt: uid == 'ep1' ? ep1PlayedAt : null,
         );
         await db.upsertCollectionItemAt(
           id,

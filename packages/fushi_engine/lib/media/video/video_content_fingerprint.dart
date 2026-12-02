@@ -235,7 +235,8 @@ Future<int> backfillVideoContentFingerprints(
       computeVideoContentFingerprint,
   bool Function()? isCancelled,
 }) async {
-  final List<VideoBookRow> all = rows ?? await (db.select(db.videoBooks)).get();
+  final List<VideoBookRow> all =
+      rows ?? await (db.select(db.videoBookEntries)).get();
   final Map<String, VideoContentFingerprintRow> existing =
       known ?? await db.allVideoContentFingerprints();
   final Map<String, bool> rootOnline = <String, bool>{};
@@ -304,8 +305,8 @@ Future<int> upgradeVideoContentFingerprintsToFullHash(
   };
   if (pending.isEmpty) return 0;
   final List<VideoBookRow> rows = await (db.select(
-    db.videoBooks,
-  )..where(($VideoBooksTable t) => t.bookUid.isIn(pending))).get();
+    db.videoBookEntries,
+  )..where((VideoBookEntries t) => t.bookUid.isIn(pending))).get();
   final Map<String, bool> rootOnline = <String, bool>{};
   int written = 0;
   for (final VideoBookRow row in rows) {
@@ -344,8 +345,8 @@ Future<bool> _recordFullHashIfUnchanged(
   VideoContentFingerprint full,
 ) => db.transaction<bool>(() async {
   final VideoBookRow? live =
-      await (db.select(db.videoBooks)
-            ..where(($VideoBooksTable t) => t.bookUid.equals(row.bookUid)))
+      await (db.select(db.videoBookEntries)
+            ..where((VideoBookEntries t) => t.bookUid.equals(row.bookUid)))
           .getSingleOrNull();
   if (live == null || live.videoPath != row.videoPath) return false;
   final VideoContentFingerprintRow? now =

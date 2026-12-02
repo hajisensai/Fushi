@@ -5,8 +5,6 @@ import 'dart:math';
 
 import 'package:drift/drift.dart';
 import 'package:flutter/foundation.dart';
-import 'package:fushi_engine/sync/fushi_library_host_service.dart'
-    show audiobookPositionAtPrefKey;
 import 'package:fushi_engine/sync/manga_sync_package.dart';
 import 'package:fushi_engine/sync/sync_asset_store.dart' show AssetEntry;
 import 'package:fushi_engine/sync/online_novel_book.dart';
@@ -754,9 +752,8 @@ class SyncManager {
     // BUG-619 / TODO-1329: an empty sanitized title has no unique bookKey and no
     // per-book folder — `ensureBookFolder('')` collapses onto the sync root and
     // scatters this book's progress_/statistics_/audioBook_ JSON (plus cover /
-    // epub) straight into `fushi-data/` next to real book folders. Mirror the
-    // LAN audiobook sweep, which already filters empty keys via
-    // audiobookKeyFromPositionPrefKey — such a book is not syncable, skip it.
+    // epub) straight into `fushi-data/` next to real book folders. Such a book
+    // is not syncable, skip it.
     if (sanitizeTtuFilename(book.title).isEmpty) {
       return SyncBookResult(direction: SyncResult.skipped, title: book.title);
     }
@@ -859,10 +856,7 @@ class SyncManager {
     // BUG-3537：有声书断点随本书进度方向一起导入，它的「决策时快照」就在这里取，
     // 落地时据此比较后写入（中间可能有互联对端 PUT 进更新的断点）。
     final int audiobookStamp = syncAudioBook
-        ? await _db.getPrefTyped<int>(
-            audiobookPositionAtPrefKey(book.bookKey),
-            0,
-          )
+        ? (await AudiobookStateStore(_db).position(book.bookKey)).updatedAtMs
         : 0;
     // BUG-4337：页式书（含在线扩展源漫画）不解析 chaptersJson，见 [syncChapterCharTable]。
     final chapters = syncChapterCharTable(book);
@@ -1251,11 +1245,12 @@ class SyncManager {
     if (syncAudioBook && audioBookFileId != null) {
       final remoteAudio = await _backend.getAudioBookFile(audioBookFileId);
       final posMs = (remoteAudio.playbackPositionSec * 1000).round();
-      // BUG-3537：同上，比较后写入——断点时间戳已被别的写者推进就放弃。
-      await _db.runIfIntPrefUnchanged(
-        stampKey: audiobookPositionAtPrefKey(book.bookKey),
-        expectedStamp: expectedAudiobookStamp,
-        write: () => _repo.setAudiobookPosition(book.bookKey, posMs),
+      // BUG-3537：同上，比较后写入——断点时间戳已被别的写者推进就放弃。云端文件只带
+      // 位置不带戳，落位置、戳保持原值（与 v182 只写位置键一致）。
+      await AudiobookStateStore(_db).compareAndSetPosition(
+        book.bookKey,
+        expectedStampMs: expectedAudiobookStamp,
+        positionMs: posMs,
       );
     }
 
@@ -1372,7 +1367,9 @@ class SyncManager {
 
       // Export audiobook position
       if (syncAudioBook) {
-        final posMs = await _repo.getAudiobookPosition(book.bookKey);
+        final int posMs = (await AudiobookStateStore(
+          _db,
+        ).position(book.bookKey)).positionMs;
         if (posMs > 0) {
           final audioBook = TtuAudioBook(
             title: book.title,

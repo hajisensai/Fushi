@@ -37,6 +37,8 @@ import '../sync/fake_asset_store.dart';
 import '../helpers/shell_layout.dart';
 import '../helpers/shortcut_scope.dart';
 
+import '../helpers/video_progress_seed.dart';
+
 /// 多端库联合视图 §2.2/§2.6：云后端「上传视频文件」推上去的 `__videos__` 资产，经
 /// [CloudRemoteVideoClient] 适配成主网格云视频占位卡（云角标 ☁）+ 点击下载整文件入库。
 /// 断言：① 云视频清单条目混排进主网格散卡区带云角标；② 下载写穿 VideoBooks（真 DB 行）。
@@ -489,13 +491,11 @@ void main() {
     addTearDown(tester.view.resetDevicePixelRatio);
 
     // 流播时播放页按云端条目 uid 落的断点（键与临期直链 / 本地端口无关）。
-    await prefs.setPref(
-      videoRemotePositionEpisodePrefKey('cloud/vid1', 0),
-      42000,
-    );
-    await prefs.setPref(
-      videoRemotePositionEpisodeAtPrefKey('cloud/vid1', 0),
-      1700000000000,
+    await seedVideoProgress(
+      db,
+      'cloud/vid1',
+      positionMs: 42000,
+      playedAt: 1700000000000,
     );
 
     await tester.pumpWidget(

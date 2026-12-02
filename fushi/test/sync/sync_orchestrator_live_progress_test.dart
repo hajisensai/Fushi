@@ -32,6 +32,10 @@ import 'package:path/path.dart' as p;
 
 import '../helpers/interconnect_legacy_host_scope.dart';
 import '../support/app_host_test_assembly.dart';
+import '../../../packages/fushi_core/test/support/audiobook_state_seams.dart';
+
+import '../helpers/video_progress_seed.dart';
+import '../helpers/video_progress_fields.dart';
 
 FushiDatabase _memDb() =>
     FushiDatabase.forTesting(DatabaseConnection(NativeDatabase.memory()));
@@ -708,13 +712,10 @@ void main() {
             bookUid: 'video/v1',
             title: 'V1',
             videoPath: rootRegistry.toStored('/tmp/v1.mp4'),
-            lastPositionMs: const Value(600000),
           ),
         );
-        await localDb.setPrefTyped<int>(
-          videoRemotePositionAtPrefKey('video/v1'),
-          3000,
-        );
+        await seedVideoProgress(localDb, 'video/v1', positionMs: 600000);
+        await setTestVideoPositionAt(localDb, 'video/v1', 3000);
 
         final Directory tmp = Directory(p.join(work.path, 'tv1'))..createSync();
         final InterconnectSyncBackend backend = await _buildClientBackend(
@@ -729,15 +730,9 @@ void main() {
 
         await orch.syncVideoProgressLiveForTest(SyncRunReport(), backend);
 
-        final int hostPos = await hostDb.getPrefTyped<int>(
-          videoRemotePositionPrefKey('video/v1'),
-          0,
-        );
+        final int hostPos = await testVideoPositionMs(hostDb, 'video/v1');
         expect(hostPos, 600000);
-        final int hostAt = await hostDb.getPrefTyped<int>(
-          videoRemotePositionAtPrefKey('video/v1'),
-          0,
-        );
+        final int hostAt = await testVideoPositionAt(hostDb, 'video/v1');
         expect(hostAt, 3000);
       },
     );
@@ -746,14 +741,8 @@ void main() {
       'host newer video progress -> apply to local lastPositionMs',
       () async {
         await _seedHostVideo(hostDb, work, 'video/v2', 'V2');
-        await hostDb.setPrefTyped<int>(
-          videoRemotePositionPrefKey('video/v2'),
-          1200000,
-        );
-        await hostDb.setPrefTyped<int>(
-          videoRemotePositionAtPrefKey('video/v2'),
-          8000,
-        );
+        await setTestVideoPositionMs(hostDb, 'video/v2', 1200000);
+        await setTestVideoPositionAt(hostDb, 'video/v2', 8000);
 
         final FushiDatabase localDb = _memDb();
         addTearDown(localDb.close);
@@ -762,13 +751,10 @@ void main() {
             bookUid: 'video/v2',
             title: 'V2',
             videoPath: rootRegistry.toStored('/tmp/v2.mp4'),
-            lastPositionMs: const Value(100000),
           ),
         );
-        await localDb.setPrefTyped<int>(
-          videoRemotePositionAtPrefKey('video/v2'),
-          2000,
-        );
+        await seedVideoProgress(localDb, 'video/v2', positionMs: 100000);
+        await setTestVideoPositionAt(localDb, 'video/v2', 2000);
         // BUG-3367：上次两端对齐在本机这个位置，之后只有 host 动了。
         await localDb.setSyncBaseline(
           'video/v2',
@@ -804,14 +790,8 @@ void main() {
         await _seedHostVideo(hostDb, work, 'video/stream', 'Stream');
         final FushiDatabase localDb = _memDb();
         addTearDown(localDb.close);
-        await localDb.setPrefTyped<int>(
-          videoRemotePositionPrefKey('video/stream'),
-          720000,
-        );
-        await localDb.setPrefTyped<int>(
-          videoRemotePositionAtPrefKey('video/stream'),
-          5000,
-        );
+        await setTestVideoPositionMs(localDb, 'video/stream', 720000);
+        await setTestVideoPositionAt(localDb, 'video/stream', 5000);
 
         final Directory tmp = Directory(p.join(work.path, 'tvs'))..createSync();
         final InterconnectSyncBackend backend = await _buildClientBackend(
@@ -826,10 +806,7 @@ void main() {
 
         await orch.syncVideoProgressLiveForTest(SyncRunReport(), backend);
 
-        final int hostPos = await hostDb.getPrefTyped<int>(
-          videoRemotePositionPrefKey('video/stream'),
-          0,
-        );
+        final int hostPos = await testVideoPositionMs(hostDb, 'video/stream');
         expect(
           hostPos,
           720000,
@@ -851,25 +828,13 @@ void main() {
       'streamed video receives newer host progress into prefs (no row)',
       () async {
         await _seedHostVideo(hostDb, work, 'video/stream2', 'Stream2');
-        await hostDb.setPrefTyped<int>(
-          videoRemotePositionPrefKey('video/stream2'),
-          990000,
-        );
-        await hostDb.setPrefTyped<int>(
-          videoRemotePositionAtPrefKey('video/stream2'),
-          9000,
-        );
+        await setTestVideoPositionMs(hostDb, 'video/stream2', 990000);
+        await setTestVideoPositionAt(hostDb, 'video/stream2', 9000);
 
         final FushiDatabase localDb = _memDb();
         addTearDown(localDb.close);
-        await localDb.setPrefTyped<int>(
-          videoRemotePositionPrefKey('video/stream2'),
-          100000,
-        );
-        await localDb.setPrefTyped<int>(
-          videoRemotePositionAtPrefKey('video/stream2'),
-          2000,
-        );
+        await setTestVideoPositionMs(localDb, 'video/stream2', 100000);
+        await setTestVideoPositionAt(localDb, 'video/stream2', 2000);
         await localDb.setSyncBaseline(
           'video/stream2',
           kInterconnectVideoPositionDimension,
@@ -890,19 +855,16 @@ void main() {
 
         await orch.syncVideoProgressLiveForTest(SyncRunReport(), backend);
 
-        final int localPos = await localDb.getPrefTyped<int>(
-          videoRemotePositionPrefKey('video/stream2'),
-          0,
+        final int localPos = await testVideoPositionMs(
+          localDb,
+          'video/stream2',
         );
         expect(
           localPos,
           990000,
           reason: 'host-newer streamed progress must write back to prefs',
         );
-        final int localAt = await localDb.getPrefTyped<int>(
-          videoRemotePositionAtPrefKey('video/stream2'),
-          0,
-        );
+        final int localAt = await testVideoPositionAt(localDb, 'video/stream2');
         expect(localAt, 9000);
         final VideoBookRow? localRow = await localDb.getVideoBookByBookUid(
           'video/stream2',
@@ -917,22 +879,19 @@ void main() {
       await _seedHostAudiobook(hostDb, 'abk-push');
       await _seedHostAudiobook(hostDb, 'abk-pull');
       // host 侧 abk-pull 有带戳调轴（host 本机 updateDelayMs 盖戳的效果）。
-      await hostDb.setPrefTyped<int>(audiobookDelayPrefKey('abk-pull'), 800);
-      await hostDb.setPrefTyped<int>(audiobookDelayAtPrefKey('abk-pull'), 9000);
+      await hostDb.seedAudiobookDelay('abk-pull', 800);
+      await hostDb.seedAudiobookDelayStamp('abk-pull', 9000);
 
       final FushiDatabase localDb = _memDb();
       addTearDown(localDb.close);
       // 两本都进 sweep 基底（有听书位置 prefs）。
       for (final String key in <String>['abk-push', 'abk-pull']) {
-        await localDb.setPrefTyped<int>(audiobookPositionPrefKey(key), 1000);
-        await localDb.setPrefTyped<int>(audiobookPositionAtPrefKey(key), 500);
+        await localDb.seedAudiobookPosition(key, 1000);
+        await localDb.seedAudiobookPositionStamp(key, 500);
       }
       // 本地 abk-push 有带戳调轴。
-      await localDb.setPrefTyped<int>(audiobookDelayPrefKey('abk-push'), -700);
-      await localDb.setPrefTyped<int>(
-        audiobookDelayAtPrefKey('abk-push'),
-        8000,
-      );
+      await localDb.seedAudiobookDelay('abk-push', -700);
+      await localDb.seedAudiobookDelayStamp('abk-push', 8000);
 
       final Directory tmp = Directory(p.join(work.path, 'tabd'))..createSync();
       final InterconnectSyncBackend backend = await _buildClientBackend(
@@ -955,23 +914,17 @@ void main() {
       await orch.syncAudiobookProgressLiveForTest(SyncRunReport(), backend);
 
       expect(
-        await hostDb.getPrefTyped<int>(audiobookDelayPrefKey('abk-push'), 0),
+        await hostDb.audiobookDelayOr('abk-push', 0),
         -700,
         reason: '本地较新调轴须收敛到 host',
       );
+      expect(await hostDb.audiobookDelayStampOr('abk-push', 0), 8000);
       expect(
-        await hostDb.getPrefTyped<int>(audiobookDelayAtPrefKey('abk-push'), 0),
-        8000,
-      );
-      expect(
-        await localDb.getPrefTyped<int>(audiobookDelayPrefKey('abk-pull'), 0),
+        await localDb.audiobookDelayOr('abk-pull', 0),
         800,
         reason: 'host 较新调轴须回灌本地',
       );
-      expect(
-        await localDb.getPrefTyped<int>(audiobookDelayAtPrefKey('abk-pull'), 0),
-        9000,
-      );
+      expect(await localDb.audiobookDelayStampOr('abk-pull', 0), 9000);
     });
   });
 
@@ -989,14 +942,8 @@ void main() {
       final FushiDatabase localDb = _memDb();
       addTearDown(localDb.close);
       // 本地听过：进度 prefs 按 uid 键（standalone 的 identity）。
-      await localDb.setPrefTyped<int>(
-        audiobookPositionPrefKey('srt-uid-1'),
-        123000,
-      );
-      await localDb.setPrefTyped<int>(
-        audiobookPositionAtPrefKey('srt-uid-1'),
-        7000,
-      );
+      await localDb.seedAudiobookPosition('srt-uid-1', 123000);
+      await localDb.seedAudiobookPositionStamp('srt-uid-1', 7000);
 
       final Directory tmp = Directory(p.join(work.path, 'tsrt'))..createSync();
       final InterconnectSyncBackend backend = await _buildClientBackend(
@@ -1012,22 +959,13 @@ void main() {
       await orch.syncAudiobookProgressLiveForTest(SyncRunReport(), backend);
 
       expect(
-        await hostDb.getPrefTyped<int>(
-          audiobookPositionPrefKey('srt-uid-1'),
-          0,
-        ),
+        await hostDb.audiobookPositionOr('srt-uid-1', 0),
         123000,
         reason:
             '此前 hostKeys 用裸 bookKey（standalone 恒空串）建交集，'
             '纯 SRT 的进度永远不同步；必须用 identity（bookKey ?? uid）',
       );
-      expect(
-        await hostDb.getPrefTyped<int>(
-          audiobookPositionAtPrefKey('srt-uid-1'),
-          0,
-        ),
-        7000,
-      );
+      expect(await hostDb.audiobookPositionStampOr('srt-uid-1', 0), 7000);
     });
   });
 
@@ -1055,10 +993,16 @@ void main() {
         ),
       );
       for (final String uid in <String>[webUid, strmUid]) {
-        await hostDb.setPrefTyped<int>(videoRemotePositionPrefKey(uid), 900000);
-        await hostDb.setPrefTyped<int>(videoRemotePositionAtPrefKey(uid), 9000);
-        await hostDb.setPrefTyped<int>(videoRemoteDelayPrefKey(uid), 700);
-        await hostDb.setPrefTyped<int>(videoRemoteDelayAtPrefKey(uid), 9000);
+        await setTestVideoPositionMs(hostDb, uid, 900000);
+        await setTestVideoPositionAt(hostDb, uid, 9000);
+        await hostDb.patchVideoPlaybackSettings(
+          uid,
+          VideoPlaybackSettingsCompanion(delayMs: Value(700)),
+        );
+        await hostDb.patchVideoPlaybackSettings(
+          uid,
+          VideoPlaybackSettingsCompanion(delayAt: Value(9000)),
+        );
       }
 
       // client：同一条也在本机书架上（同 bookUid），进度落后。
@@ -1071,22 +1015,19 @@ void main() {
           videoPath: rootRegistry.toStored(
             'https://www.netflix.com/watch/81731212',
           ),
-          lastPositionMs: const Value(100000),
         ),
       );
+      await seedVideoProgress(localDb, webUid, positionMs: 100000);
       await localDb.upsertVideoBook(
         VideoBooksCompanion.insert(
           bookUid: strmUid,
           title: 'Live',
           videoPath: rootRegistry.toStored('/tmp/live.strm'),
-          lastPositionMs: const Value(100000),
         ),
       );
+      await seedVideoProgress(localDb, strmUid, positionMs: 100000);
       for (final String uid in <String>[webUid, strmUid]) {
-        await localDb.setPrefTyped<int>(
-          videoRemotePositionAtPrefKey(uid),
-          2000,
-        );
+        await setTestVideoPositionAt(localDb, uid, 2000);
         await localDb.setSyncBaseline(
           uid,
           kInterconnectVideoPositionDimension,
@@ -1124,9 +1065,13 @@ void main() {
       for (final String uid in <String>[webUid, strmUid]) {
         final VideoBookRow? row = await localDb.getVideoBookByBookUid(uid);
         expect(row!.lastPositionMs, 900000, reason: '$uid：两端都有的条目进度必须照常同步');
-        expect(row.delayMs, 700, reason: '$uid：播放偏好必须照常同步');
         expect(
-          await localDb.getPrefTyped<int>(videoRemoteDelayAtPrefKey(uid), 0),
+          (await localDb.getVideoPlaybackSettings(uid))?.delayMs,
+          700,
+          reason: '$uid：播放偏好必须照常同步',
+        );
+        expect(
+          ((await localDb.getVideoPlaybackSettings(uid))?.delayAt ?? 0),
           9000,
         );
       }
@@ -1156,14 +1101,8 @@ void main() {
       final FushiDatabase localDb = _memDb();
       addTearDown(localDb.close);
       for (final String uid in <String>[webUid, strmUid]) {
-        await localDb.setPrefTyped<int>(
-          videoRemotePositionPrefKey(uid),
-          654000,
-        );
-        await localDb.setPrefTyped<int>(
-          videoRemotePositionAtPrefKey(uid),
-          7000,
-        );
+        await setTestVideoPositionMs(localDb, uid, 654000);
+        await setTestVideoPositionAt(localDb, uid, 7000);
       }
 
       final Directory tmp = Directory(p.join(work.path, 't3875pos'))
@@ -1187,14 +1126,11 @@ void main() {
       );
       for (final String uid in <String>[webUid, strmUid]) {
         expect(
-          await hostDb.getPrefTyped<int>(videoRemotePositionPrefKey(uid), 0),
+          await testVideoPositionMs(hostDb, uid),
           654000,
           reason: '$uid：client 较新的进度必须落到 host',
         );
-        expect(
-          await hostDb.getPrefTyped<int>(videoRemotePositionAtPrefKey(uid), 0),
-          7000,
-        );
+        expect(await testVideoPositionAt(hostDb, uid), 7000);
       }
     });
 
@@ -1247,20 +1183,14 @@ void main() {
       expect(await put('video%2Fno-such'), 404);
       expect(await put('video%2Fseries', episode: 5), 404);
       expect(
-        await hostDb.getPrefTyped<int>(
-          videoRemotePositionEpisodePrefKey('video/series', 5),
-          0,
-        ),
+        await testVideoPositionMs(hostDb, 'video/series', episode: 5),
         0,
         reason: '越界集不得写脏 prefs',
       );
       expect(await put('video%2Fseries'), 200);
       expect(await put('video%2Fseries', episode: 1), 200);
       expect(
-        await hostDb.getPrefTyped<int>(
-          videoRemotePositionEpisodePrefKey('video/series', 1),
-          0,
-        ),
+        await testVideoPositionMs(hostDb, 'video/series', episode: 1),
         1000,
       );
     });
@@ -1278,10 +1208,16 @@ void main() {
       );
       final FushiDatabase localDb = _memDb();
       addTearDown(localDb.close);
-      await localDb.setPrefTyped<int>(videoRemotePositionPrefKey(uid), 1000);
-      await localDb.setPrefTyped<int>(videoRemotePositionAtPrefKey(uid), 1000);
-      await localDb.setPrefTyped<int>(videoRemoteDelayPrefKey(uid), -1200);
-      await localDb.setPrefTyped<int>(videoRemoteDelayAtPrefKey(uid), 5000);
+      await setTestVideoPositionMs(localDb, uid, 1000);
+      await setTestVideoPositionAt(localDb, uid, 1000);
+      await localDb.patchVideoPlaybackSettings(
+        uid,
+        VideoPlaybackSettingsCompanion(delayMs: Value(-1200)),
+      );
+      await localDb.patchVideoPlaybackSettings(
+        uid,
+        VideoPlaybackSettingsCompanion(delayAt: Value(5000)),
+      );
 
       final Directory tmp = Directory(p.join(work.path, 't3875p'))
         ..createSync();
@@ -1297,11 +1233,11 @@ void main() {
       await orch.syncVideoProgressLiveForTest(SyncRunReport(), backend);
 
       expect(
-        await hostDb.getPrefTyped<int>(videoRemoteDelayPrefKey(uid), 0),
+        ((await hostDb.getVideoPlaybackSettings(uid))?.delayMs ?? 0),
         -1200,
       );
       expect(
-        await hostDb.getPrefTyped<int>(videoRemoteDelayAtPrefKey(uid), 0),
+        ((await hostDb.getVideoPlaybackSettings(uid))?.delayAt ?? 0),
         5000,
       );
     });
@@ -1315,21 +1251,15 @@ void main() {
         final FushiDatabase localDb = _memDb();
         addTearDown(localDb.close);
         // 本地看过该视频（有断点 prefs 即进 sweep 基底）+ 带戳调轴。
-        await localDb.setPrefTyped<int>(
-          videoRemotePositionPrefKey('video/d1'),
-          60000,
+        await setTestVideoPositionMs(localDb, 'video/d1', 60000);
+        await setTestVideoPositionAt(localDb, 'video/d1', 1000);
+        await localDb.patchVideoPlaybackSettings(
+          'video/d1',
+          VideoPlaybackSettingsCompanion(delayMs: Value(-1500)),
         );
-        await localDb.setPrefTyped<int>(
-          videoRemotePositionAtPrefKey('video/d1'),
-          1000,
-        );
-        await localDb.setPrefTyped<int>(
-          videoRemoteDelayPrefKey('video/d1'),
-          -1500,
-        );
-        await localDb.setPrefTyped<int>(
-          videoRemoteDelayAtPrefKey('video/d1'),
-          5000,
+        await localDb.patchVideoPlaybackSettings(
+          'video/d1',
+          VideoPlaybackSettingsCompanion(delayAt: Value(5000)),
         );
 
         final Directory tmp = Directory(p.join(work.path, 'td1'))..createSync();
@@ -1346,44 +1276,34 @@ void main() {
         await orch.syncVideoProgressLiveForTest(SyncRunReport(), backend);
 
         expect(
-          await hostDb.getPrefTyped<int>(
-            videoRemoteDelayPrefKey('video/d1'),
-            0,
-          ),
+          ((await hostDb.getVideoPlaybackSettings('video/d1'))?.delayMs ?? 0),
           -1500,
           reason: '离线时段调的轴须在全量同步收敛到 host',
         );
         expect(
-          await hostDb.getPrefTyped<int>(
-            videoRemoteDelayAtPrefKey('video/d1'),
-            0,
-          ),
+          ((await hostDb.getVideoPlaybackSettings('video/d1'))?.delayAt ?? 0),
           5000,
-        );
-        // host 端写穿行值：host 本机播放（读 row.delayMs）跟随。
-        expect(
-          (await hostDb.getVideoBookByBookUid('video/d1'))!.delayMs,
-          -1500,
         );
       },
     );
 
     test(
-      'host stamped delay newer -> pull into local prefs (+ row if exists)',
+      'host stamped delay newer -> pull into local playback settings',
       () async {
         await _seedHostVideo(hostDb, work, 'video/d2', 'D2');
         // host 上有人带戳调过轴（如 host 本机播放镜像盖戳）。
-        await hostDb.setPrefTyped<int>(
-          videoRemoteDelayPrefKey('video/d2'),
-          800,
+        await hostDb.patchVideoPlaybackSettings(
+          'video/d2',
+          VideoPlaybackSettingsCompanion(delayMs: Value(800)),
         );
-        await hostDb.setPrefTyped<int>(
-          videoRemoteDelayAtPrefKey('video/d2'),
-          9000,
+        await hostDb.patchVideoPlaybackSettings(
+          'video/d2',
+          VideoPlaybackSettingsCompanion(delayAt: Value(9000)),
         );
         final FushiDatabase localDb = _memDb();
         addTearDown(localDb.close);
-        // 本地书架也有该视频（下载过），行值应被写穿。
+        // 本地书架也有该视频（下载过）：调轴只有 video_playback_settings 这一份（BUG-5781
+        // 删了 video_books 上的重复列），不再写穿行。
         await localDb.upsertVideoBook(
           VideoBooksCompanion.insert(
             bookUid: 'video/d2',
@@ -1406,22 +1326,15 @@ void main() {
         await orch.syncVideoProgressLiveForTest(SyncRunReport(), backend);
 
         expect(
-          await localDb.getPrefTyped<int>(
-            videoRemoteDelayPrefKey('video/d2'),
-            0,
-          ),
+          ((await localDb.getVideoPlaybackSettings('video/d2'))?.delayMs ?? 0),
           800,
           reason: 'host 的带戳调轴须回灌本地',
         );
         expect(
-          await localDb.getPrefTyped<int>(
-            videoRemoteDelayAtPrefKey('video/d2'),
-            0,
-          ),
+          ((await localDb.getVideoPlaybackSettings('video/d2'))?.delayAt ?? 0),
           9000,
           reason: '时间戳用对端的（不冒充 now），与进度写回同纪律',
         );
-        expect((await localDb.getVideoBookByBookUid('video/d2'))!.delayMs, 800);
       },
     );
   });
@@ -1433,14 +1346,8 @@ void main() {
         await _seedHostAudiobook(hostDb, 'AB1');
         final FushiDatabase localDb = _memDb();
         addTearDown(localDb.close);
-        await localDb.setPrefTyped<int>(
-          audiobookPositionPrefKey('AB1'),
-          480000,
-        );
-        await localDb.setPrefTyped<int>(
-          audiobookPositionAtPrefKey('AB1'),
-          3000,
-        );
+        await localDb.seedAudiobookPosition('AB1', 480000);
+        await localDb.seedAudiobookPositionStamp('AB1', 3000);
 
         final Directory tmp = Directory(p.join(work.path, 'ta1'))..createSync();
         final InterconnectSyncBackend backend = await _buildClientBackend(
@@ -1457,26 +1364,20 @@ void main() {
         await orch.syncAudiobookProgressLiveForTest(report, backend);
         expect(report.errors, isEmpty, reason: '${report.errors}');
 
-        expect(
-          await hostDb.getPrefTyped<int>(audiobookPositionPrefKey('AB1'), 0),
-          480000,
-        );
-        expect(
-          await hostDb.getPrefTyped<int>(audiobookPositionAtPrefKey('AB1'), 0),
-          3000,
-        );
+        expect(await hostDb.audiobookPositionOr('AB1', 0), 480000);
+        expect(await hostDb.audiobookPositionStampOr('AB1', 0), 3000);
       },
     );
 
     test('host newer audiobook progress -> apply to local prefs', () async {
       await _seedHostAudiobook(hostDb, 'AB2');
-      await hostDb.setPrefTyped<int>(audiobookPositionPrefKey('AB2'), 990000);
-      await hostDb.setPrefTyped<int>(audiobookPositionAtPrefKey('AB2'), 8000);
+      await hostDb.seedAudiobookPosition('AB2', 990000);
+      await hostDb.seedAudiobookPositionStamp('AB2', 8000);
 
       final FushiDatabase localDb = _memDb();
       addTearDown(localDb.close);
-      await localDb.setPrefTyped<int>(audiobookPositionPrefKey('AB2'), 100000);
-      await localDb.setPrefTyped<int>(audiobookPositionAtPrefKey('AB2'), 2000);
+      await localDb.seedAudiobookPosition('AB2', 100000);
+      await localDb.seedAudiobookPositionStamp('AB2', 2000);
       await localDb.setSyncBaseline(
         'AB2',
         kInterconnectAudiobookPositionDimension,
@@ -1496,25 +1397,19 @@ void main() {
 
       await orch.syncAudiobookProgressLiveForTest(SyncRunReport(), backend);
 
-      expect(
-        await localDb.getPrefTyped<int>(audiobookPositionPrefKey('AB2'), 0),
-        990000,
-      );
-      expect(
-        await localDb.getPrefTyped<int>(audiobookPositionAtPrefKey('AB2'), 0),
-        8000,
-      );
+      expect(await localDb.audiobookPositionOr('AB2', 0), 990000);
+      expect(await localDb.audiobookPositionStampOr('AB2', 0), 8000);
     });
 
     test('local newer not rolled back by host old', () async {
       await _seedHostAudiobook(hostDb, 'AB3');
-      await hostDb.setPrefTyped<int>(audiobookPositionPrefKey('AB3'), 1000);
-      await hostDb.setPrefTyped<int>(audiobookPositionAtPrefKey('AB3'), 1000);
+      await hostDb.seedAudiobookPosition('AB3', 1000);
+      await hostDb.seedAudiobookPositionStamp('AB3', 1000);
 
       final FushiDatabase localDb = _memDb();
       addTearDown(localDb.close);
-      await localDb.setPrefTyped<int>(audiobookPositionPrefKey('AB3'), 700000);
-      await localDb.setPrefTyped<int>(audiobookPositionAtPrefKey('AB3'), 9000);
+      await localDb.seedAudiobookPosition('AB3', 700000);
+      await localDb.seedAudiobookPositionStamp('AB3', 9000);
       await localDb.setSyncBaseline(
         'AB3',
         kInterconnectAudiobookPositionDimension,
@@ -1534,33 +1429,21 @@ void main() {
 
       await orch.syncAudiobookProgressLiveForTest(SyncRunReport(), backend);
 
+      expect(await localDb.audiobookPositionOr('AB3', 0), 700000);
       expect(
-        await localDb.getPrefTyped<int>(audiobookPositionPrefKey('AB3'), 0),
-        700000,
-      );
-      expect(
-        await hostDb.getPrefTyped<int>(audiobookPositionPrefKey('AB3'), 0),
+        await hostDb.audiobookPositionOr('AB3', 0),
         700000,
         reason: 'local newer must propagate to host',
       );
-      expect(
-        await hostDb.getPrefTyped<int>(audiobookPositionAtPrefKey('AB3'), 0),
-        9000,
-      );
+      expect(await hostDb.audiobookPositionStampOr('AB3', 0), 9000);
     });
 
     test('local has audiobook but host does not -> skip (no error)', () async {
       // host 没有这本有声书：listAudiobooks 不含它 → 跳过，不报错。
       final FushiDatabase localDb = _memDb();
       addTearDown(localDb.close);
-      await localDb.setPrefTyped<int>(
-        audiobookPositionPrefKey('AB_local_only'),
-        60000,
-      );
-      await localDb.setPrefTyped<int>(
-        audiobookPositionAtPrefKey('AB_local_only'),
-        4000,
-      );
+      await localDb.seedAudiobookPosition('AB_local_only', 60000);
+      await localDb.seedAudiobookPositionStamp('AB_local_only', 4000);
 
       final Directory tmp = Directory(p.join(work.path, 'ta4'))..createSync();
       final InterconnectSyncBackend backend = await _buildClientBackend(
@@ -1577,13 +1460,7 @@ void main() {
       await orch.syncAudiobookProgressLiveForTest(report, backend);
       expect(report.errors, isEmpty);
       // host 无该有声书 → 不写脏 prefs。
-      expect(
-        await hostDb.getPrefTyped<int>(
-          audiobookPositionPrefKey('AB_local_only'),
-          0,
-        ),
-        0,
-      );
+      expect(await hostDb.audiobookPositionOr('AB_local_only', 0), 0);
     });
   });
 
@@ -1594,14 +1471,8 @@ void main() {
       'video: both moved off the baseline -> conflict, neither side written',
       () async {
         await _seedHostVideo(hostDb, work, 'video/fork', 'Fork Episode');
-        await hostDb.setPrefTyped<int>(
-          videoRemotePositionPrefKey('video/fork'),
-          300000,
-        );
-        await hostDb.setPrefTyped<int>(
-          videoRemotePositionAtPrefKey('video/fork'),
-          9000,
-        );
+        await setTestVideoPositionMs(hostDb, 'video/fork', 300000);
+        await setTestVideoPositionAt(hostDb, 'video/fork', 9000);
         final FushiDatabase localDb = _memDb();
         addTearDown(localDb.close);
         await localDb.upsertVideoBook(
@@ -1609,13 +1480,10 @@ void main() {
             bookUid: 'video/fork',
             title: 'Fork Episode',
             videoPath: rootRegistry.toStored('/tmp/fork.mp4'),
-            lastPositionMs: const Value(800000),
           ),
         );
-        await localDb.setPrefTyped<int>(
-          videoRemotePositionAtPrefKey('video/fork'),
-          5000,
-        );
+        await seedVideoProgress(localDb, 'video/fork', positionMs: 800000);
+        await setTestVideoPositionAt(localDb, 'video/fork', 5000);
         await localDb.setSyncBaseline(
           'video/fork',
           kInterconnectVideoPositionDimension,
@@ -1647,10 +1515,7 @@ void main() {
           reason: 'host 时间戳更新也不能盖掉本机的新进度',
         );
         expect(
-          await hostDb.getPrefTyped<int>(
-            videoRemotePositionPrefKey('video/fork'),
-            0,
-          ),
+          await testVideoPositionMs(hostDb, 'video/fork'),
           300000,
           reason: '冲突时也不能把本机进度推上 host',
         );
@@ -1663,24 +1528,12 @@ void main() {
     test('video: no baseline and positions differ -> conflict, '
         'neither side written, no baseline recorded', () async {
       await _seedHostVideo(hostDb, work, 'video/nobase', 'NoBase');
-      await hostDb.setPrefTyped<int>(
-        videoRemotePositionPrefKey('video/nobase'),
-        300000,
-      );
-      await hostDb.setPrefTyped<int>(
-        videoRemotePositionAtPrefKey('video/nobase'),
-        9000,
-      );
+      await setTestVideoPositionMs(hostDb, 'video/nobase', 300000);
+      await setTestVideoPositionAt(hostDb, 'video/nobase', 9000);
       final FushiDatabase localDb = _memDb();
       addTearDown(localDb.close);
-      await localDb.setPrefTyped<int>(
-        videoRemotePositionPrefKey('video/nobase'),
-        800000,
-      );
-      await localDb.setPrefTyped<int>(
-        videoRemotePositionAtPrefKey('video/nobase'),
-        5000,
-      );
+      await setTestVideoPositionMs(localDb, 'video/nobase', 800000);
+      await setTestVideoPositionAt(localDb, 'video/nobase', 5000);
 
       final Directory tmp = Directory(p.join(work.path, 'tvn'))..createSync();
       final InterconnectSyncBackend backend = await _buildClientBackend(
@@ -1703,18 +1556,12 @@ void main() {
         kInterconnectVideoPositionDimension,
       );
       expect(
-        await localDb.getPrefTyped<int>(
-          videoRemotePositionPrefKey('video/nobase'),
-          0,
-        ),
+        await testVideoPositionMs(localDb, 'video/nobase'),
         800000,
         reason: 'host 时间戳更新也不能在无基线时盖掉本机进度',
       );
       expect(
-        await hostDb.getPrefTyped<int>(
-          videoRemotePositionPrefKey('video/nobase'),
-          0,
-        ),
+        await testVideoPositionMs(hostDb, 'video/nobase'),
         300000,
         reason: '冲突时也不能把本机进度推上 host',
       );
@@ -1730,24 +1577,12 @@ void main() {
     test('video: same position, different stamps -> aligned + baseline, '
         'no conflict', () async {
       await _seedHostVideo(hostDb, work, 'video/same', 'Same');
-      await hostDb.setPrefTyped<int>(
-        videoRemotePositionPrefKey('video/same'),
-        420000,
-      );
-      await hostDb.setPrefTyped<int>(
-        videoRemotePositionAtPrefKey('video/same'),
-        9000,
-      );
+      await setTestVideoPositionMs(hostDb, 'video/same', 420000);
+      await setTestVideoPositionAt(hostDb, 'video/same', 9000);
       final FushiDatabase localDb = _memDb();
       addTearDown(localDb.close);
-      await localDb.setPrefTyped<int>(
-        videoRemotePositionPrefKey('video/same'),
-        420000,
-      );
-      await localDb.setPrefTyped<int>(
-        videoRemotePositionAtPrefKey('video/same'),
-        5000,
-      );
+      await setTestVideoPositionMs(localDb, 'video/same', 420000);
+      await setTestVideoPositionAt(localDb, 'video/same', 5000);
 
       final Directory tmp = Directory(p.join(work.path, 'tvsm'))..createSync();
       final InterconnectSyncBackend backend = await _buildClientBackend(
@@ -1763,13 +1598,7 @@ void main() {
       await orch.syncVideoProgressLiveForTest(report, backend);
 
       expect(report.conflicts, isEmpty);
-      expect(
-        await localDb.getPrefTyped<int>(
-          videoRemotePositionAtPrefKey('video/same'),
-          0,
-        ),
-        9000,
-      );
+      expect(await testVideoPositionAt(localDb, 'video/same'), 9000);
       expect(
         await localDb.getSyncBaseline(
           'video/same',
@@ -1781,24 +1610,12 @@ void main() {
 
     test('audiobook: both moved off the baseline -> conflict', () async {
       await _seedHostAudiobook(hostDb, 'ABFork');
-      await hostDb.setPrefTyped<int>(
-        audiobookPositionPrefKey('ABFork'),
-        200000,
-      );
-      await hostDb.setPrefTyped<int>(
-        audiobookPositionAtPrefKey('ABFork'),
-        9000,
-      );
+      await hostDb.seedAudiobookPosition('ABFork', 200000);
+      await hostDb.seedAudiobookPositionStamp('ABFork', 9000);
       final FushiDatabase localDb = _memDb();
       addTearDown(localDb.close);
-      await localDb.setPrefTyped<int>(
-        audiobookPositionPrefKey('ABFork'),
-        700000,
-      );
-      await localDb.setPrefTyped<int>(
-        audiobookPositionAtPrefKey('ABFork'),
-        5000,
-      );
+      await localDb.seedAudiobookPosition('ABFork', 700000);
+      await localDb.seedAudiobookPositionStamp('ABFork', 5000);
       await localDb.setSyncBaseline(
         'ABFork',
         kInterconnectAudiobookPositionDimension,
@@ -1823,28 +1640,16 @@ void main() {
         report.conflicts.single.dimension,
         kInterconnectAudiobookPositionDimension,
       );
-      expect(
-        await localDb.getPrefTyped<int>(audiobookPositionPrefKey('ABFork'), 0),
-        700000,
-      );
-      expect(
-        await hostDb.getPrefTyped<int>(audiobookPositionPrefKey('ABFork'), 0),
-        200000,
-      );
+      expect(await localDb.audiobookPositionOr('ABFork', 0), 700000);
+      expect(await hostDb.audiobookPositionOr('ABFork', 0), 200000);
     });
 
     test('push records the agreed position as the new baseline', () async {
       await _seedHostAudiobook(hostDb, 'ABBase');
       final FushiDatabase localDb = _memDb();
       addTearDown(localDb.close);
-      await localDb.setPrefTyped<int>(
-        audiobookPositionPrefKey('ABBase'),
-        480000,
-      );
-      await localDb.setPrefTyped<int>(
-        audiobookPositionAtPrefKey('ABBase'),
-        3000,
-      );
+      await localDb.seedAudiobookPosition('ABBase', 480000);
+      await localDb.seedAudiobookPositionStamp('ABBase', 3000);
 
       final Directory tmp = Directory(p.join(work.path, 'tab'))..createSync();
       final InterconnectSyncBackend backend = await _buildClientBackend(
@@ -1879,14 +1684,8 @@ void main() {
       await _seedBook(hostDb, 'BookRun');
       await _seedBook(localDb, 'BookRun');
       await _seedHostAudiobook(hostDb, 'ABRun');
-      await localDb.setPrefTyped<int>(
-        audiobookPositionPrefKey('ABRun'),
-        360000,
-      );
-      await localDb.setPrefTyped<int>(
-        audiobookPositionAtPrefKey('ABRun'),
-        4000,
-      );
+      await localDb.seedAudiobookPosition('ABRun', 360000);
+      await localDb.seedAudiobookPositionStamp('ABRun', 4000);
       await _seedPosition(
         localDb,
         'BookRun',
@@ -1900,13 +1699,10 @@ void main() {
           bookUid: 'video/run',
           title: 'VRun',
           videoPath: rootRegistry.toStored('/tmp/vrun.mp4'),
-          lastPositionMs: const Value(450000),
         ),
       );
-      await localDb.setPrefTyped<int>(
-        videoRemotePositionAtPrefKey('video/run'),
-        4000,
-      );
+      await seedVideoProgress(localDb, 'video/run', positionMs: 450000);
+      await setTestVideoPositionAt(localDb, 'video/run', 4000);
 
       final Directory tmp = Directory(p.join(work.path, 'trun'))..createSync();
       final InterconnectSyncBackend backend = await _buildClientBackend(
@@ -1930,16 +1726,10 @@ void main() {
       expect(hostBook, isNotNull);
       expect(hostBook!.sectionIndex, 3);
 
-      final int hostVidPos = await hostDb.getPrefTyped<int>(
-        videoRemotePositionPrefKey('video/run'),
-        0,
-      );
+      final int hostVidPos = await testVideoPositionMs(hostDb, 'video/run');
       expect(hostVidPos, 450000);
 
-      final int hostAbPos = await hostDb.getPrefTyped<int>(
-        audiobookPositionPrefKey('ABRun'),
-        0,
-      );
+      final int hostAbPos = await hostDb.audiobookPositionOr('ABRun', 0);
       expect(
         hostAbPos,
         360000,
@@ -2073,24 +1863,12 @@ void main() {
     test('video: host-newer pull counts as received, summary is not '
         '"no changes"; the converged rerun counts nothing', () async {
       await _seedHostVideo(hostDb, work, 'video/sum-in', 'SumIn');
-      await hostDb.setPrefTyped<int>(
-        videoRemotePositionPrefKey('video/sum-in'),
-        50000,
-      );
-      await hostDb.setPrefTyped<int>(
-        videoRemotePositionAtPrefKey('video/sum-in'),
-        3000,
-      );
+      await setTestVideoPositionMs(hostDb, 'video/sum-in', 50000);
+      await setTestVideoPositionAt(hostDb, 'video/sum-in', 3000);
       final FushiDatabase localDb = _memDb();
       addTearDown(localDb.close);
-      await localDb.setPrefTyped<int>(
-        videoRemotePositionPrefKey('video/sum-in'),
-        20000,
-      );
-      await localDb.setPrefTyped<int>(
-        videoRemotePositionAtPrefKey('video/sum-in'),
-        2000,
-      );
+      await setTestVideoPositionMs(localDb, 'video/sum-in', 20000);
+      await setTestVideoPositionAt(localDb, 'video/sum-in', 2000);
       await localDb.setSyncBaseline(
         'video/sum-in',
         kInterconnectVideoPositionDimension,
@@ -2102,13 +1880,7 @@ void main() {
       final SyncRunReport report = SyncRunReport();
       await orch.syncVideoProgressLiveForTest(report, backend);
       expect(report.errors, isEmpty, reason: '${report.errors}');
-      expect(
-        await localDb.getPrefTyped<int>(
-          videoRemotePositionPrefKey('video/sum-in'),
-          0,
-        ),
-        50000,
-      );
+      expect(await testVideoPositionMs(localDb, 'video/sum-in'), 50000);
       expect(report.videoPositionsReceived, 1);
       expect(report.videoPositionsSent, 0);
       final String summary = summarizeSyncReport(report);
@@ -2125,24 +1897,12 @@ void main() {
 
     test('video: local-newer push counts as sent', () async {
       await _seedHostVideo(hostDb, work, 'video/sum-out', 'SumOut');
-      await hostDb.setPrefTyped<int>(
-        videoRemotePositionPrefKey('video/sum-out'),
-        20000,
-      );
-      await hostDb.setPrefTyped<int>(
-        videoRemotePositionAtPrefKey('video/sum-out'),
-        2000,
-      );
+      await setTestVideoPositionMs(hostDb, 'video/sum-out', 20000);
+      await setTestVideoPositionAt(hostDb, 'video/sum-out', 2000);
       final FushiDatabase localDb = _memDb();
       addTearDown(localDb.close);
-      await localDb.setPrefTyped<int>(
-        videoRemotePositionPrefKey('video/sum-out'),
-        30000,
-      );
-      await localDb.setPrefTyped<int>(
-        videoRemotePositionAtPrefKey('video/sum-out'),
-        4000,
-      );
+      await setTestVideoPositionMs(localDb, 'video/sum-out', 30000);
+      await setTestVideoPositionAt(localDb, 'video/sum-out', 4000);
       await localDb.setSyncBaseline(
         'video/sum-out',
         kInterconnectVideoPositionDimension,
@@ -2154,13 +1914,7 @@ void main() {
       final SyncRunReport report = SyncRunReport();
       await orch.syncVideoProgressLiveForTest(report, backend);
       expect(report.errors, isEmpty, reason: '${report.errors}');
-      expect(
-        await hostDb.getPrefTyped<int>(
-          videoRemotePositionPrefKey('video/sum-out'),
-          0,
-        ),
-        30000,
-      );
+      expect(await testVideoPositionMs(hostDb, 'video/sum-out'), 30000);
       expect(report.videoPositionsSent, 1);
       expect(report.videoPositionsReceived, 0);
       expect(
@@ -2173,24 +1927,12 @@ void main() {
       'video: same position, only the stamp differs -> not a change',
       () async {
         await _seedHostVideo(hostDb, work, 'video/sum-same', 'SumSame');
-        await hostDb.setPrefTyped<int>(
-          videoRemotePositionPrefKey('video/sum-same'),
-          40000,
-        );
-        await hostDb.setPrefTyped<int>(
-          videoRemotePositionAtPrefKey('video/sum-same'),
-          9000,
-        );
+        await setTestVideoPositionMs(hostDb, 'video/sum-same', 40000);
+        await setTestVideoPositionAt(hostDb, 'video/sum-same', 9000);
         final FushiDatabase localDb = _memDb();
         addTearDown(localDb.close);
-        await localDb.setPrefTyped<int>(
-          videoRemotePositionPrefKey('video/sum-same'),
-          40000,
-        );
-        await localDb.setPrefTyped<int>(
-          videoRemotePositionAtPrefKey('video/sum-same'),
-          5000,
-        );
+        await setTestVideoPositionMs(localDb, 'video/sum-same', 40000);
+        await setTestVideoPositionAt(localDb, 'video/sum-same', 5000);
         final (SyncOrchestrator orch, InterconnectSyncBackend backend) =
             await orchFor(localDb, 'sum-v-same');
 
@@ -2263,46 +2005,22 @@ void main() {
     test('audiobook: host-newer pull counts as received, local-newer push '
         'as sent', () async {
       await _seedHostAudiobook(hostDb, 'SumAbIn');
-      await hostDb.setPrefTyped<int>(
-        audiobookPositionPrefKey('SumAbIn'),
-        990000,
-      );
-      await hostDb.setPrefTyped<int>(
-        audiobookPositionAtPrefKey('SumAbIn'),
-        8000,
-      );
+      await hostDb.seedAudiobookPosition('SumAbIn', 990000);
+      await hostDb.seedAudiobookPositionStamp('SumAbIn', 8000);
       await _seedHostAudiobook(hostDb, 'SumAbOut');
-      await hostDb.setPrefTyped<int>(
-        audiobookPositionPrefKey('SumAbOut'),
-        1000,
-      );
-      await hostDb.setPrefTyped<int>(
-        audiobookPositionAtPrefKey('SumAbOut'),
-        1000,
-      );
+      await hostDb.seedAudiobookPosition('SumAbOut', 1000);
+      await hostDb.seedAudiobookPositionStamp('SumAbOut', 1000);
       final FushiDatabase localDb = _memDb();
       addTearDown(localDb.close);
-      await localDb.setPrefTyped<int>(
-        audiobookPositionPrefKey('SumAbIn'),
-        100000,
-      );
-      await localDb.setPrefTyped<int>(
-        audiobookPositionAtPrefKey('SumAbIn'),
-        2000,
-      );
+      await localDb.seedAudiobookPosition('SumAbIn', 100000);
+      await localDb.seedAudiobookPositionStamp('SumAbIn', 2000);
       await localDb.setSyncBaseline(
         'SumAbIn',
         kInterconnectAudiobookPositionDimension,
         100000,
       );
-      await localDb.setPrefTyped<int>(
-        audiobookPositionPrefKey('SumAbOut'),
-        700000,
-      );
-      await localDb.setPrefTyped<int>(
-        audiobookPositionAtPrefKey('SumAbOut'),
-        9000,
-      );
+      await localDb.seedAudiobookPosition('SumAbOut', 700000);
+      await localDb.seedAudiobookPositionStamp('SumAbOut', 9000);
       await localDb.setSyncBaseline(
         'SumAbOut',
         kInterconnectAudiobookPositionDimension,

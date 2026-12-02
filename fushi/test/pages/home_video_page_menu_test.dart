@@ -36,8 +36,7 @@ import 'package:fushi/src/media/video/video_library_section.dart';
 import 'package:fushi_engine/sync/deletion_propagation.dart';
 import 'package:fushi_engine/media/video/video_storage.dart';
 import 'package:fushi_engine/media/video/video_subtitle_source.dart';
-import 'package:fushi_engine/sync/fushi_library_host_service.dart'
-    show videoRemotePositionAtPrefKey;
+
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/pages/implementations/home_video_page.dart';
 import 'package:fushi/src/pages/implementations/media_item_dialog_page.dart'
@@ -57,6 +56,9 @@ import '../helpers/fake_anki_repository.dart';
 import '../helpers/test_platform_services.dart';
 import '../helpers/video_header_more.dart';
 import '../helpers/shortcut_scope.dart';
+
+import 'package:fushi_engine/media/video/progress/video_progress_store.dart';
+import '../helpers/video_progress_fields.dart';
 
 /// 永不被真调用的刮削 runner：菜单测试只需要一个在场的 controller 来点亮入口。
 class _IdleScrapeRunner implements VideoSourceScrapeRunner {
@@ -1258,8 +1260,13 @@ void main() {
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
     await seedTaggedVideo();
-    await db.updateVideoBookPosition('video/1', 2000, playedAt: 5000);
-    await db.markVideoCompleted('video/1', DateTime(2026, 1, 1));
+    await VideoProgressStore.of(
+      db,
+    ).putPosition(VideoProgressKey('video/1'), positionMs: 2000, at: 5000);
+    await VideoProgressStore.of(db).markCompleted(
+      'video/1',
+      at: (DateTime(2026, 1, 1)).millisecondsSinceEpoch,
+    );
     await tester.pumpWidget(buildApp());
     await tester.pumpAndSettle();
 
@@ -1277,7 +1284,7 @@ void main() {
     expect(row.lastPlayedAt, isNull);
     expect(row.completedAt, isNull);
     expect(
-      await db.getPrefTyped<int>(videoRemotePositionAtPrefKey('video/1'), 0),
+      await testVideoPositionAt(db, 'video/1'),
       greaterThan(5000),
       reason: '互联 LWW 镜像戳要盖成现在，否则下次同步 host 把旧进度灌回来',
     );

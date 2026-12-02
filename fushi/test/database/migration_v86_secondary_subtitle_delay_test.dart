@@ -1,4 +1,4 @@
-import 'package:drift/drift.dart' show QueryRow;
+import 'package:drift/drift.dart' show QueryRow, Value;
 import 'package:drift/native.dart';
 import 'package:test/test.dart';
 import 'package:fushi_core/fushi_core.dart';
@@ -12,6 +12,9 @@ import 'package:fushi_core/fushi_core.dart';
 ///  2. **跟随语义**：升级后两列全 NULL = 副字幕继续跟随主字幕调轴——v86 前
 ///     「主副共用一个 offset」的行为逐字节保留（Never break userspace），任何
 ///     非 NULL 回填都是在替用户做没做过的决定。
+///
+/// v183（第 3 批 F5b）起逐条的两条调轴从 `video_books` 并进 `video_playback_settings`
+/// 再删列；本文件一路升到当前版本，所以逐条值在新表里断言。
 void _seedV85(dynamic rawDb) {
   // v85 形状的 video_books：**没有** secondary_delay_ms。列集照抄升级前真实形状
   // （v84 形状 + v85 的 last_played_at），多写少写都会让这条迁移在测试里走上一条
@@ -92,12 +95,17 @@ void main() {
     expect(version.read<int>('user_version'), kFushiDbSchemaVersion);
     expect(db.schemaVersion, kFushiDbSchemaVersion);
 
-    final List<VideoBookRow> rows = await db.select(db.videoBooks).get();
+    final List<VideoBookRow> rows = await db.select(db.videoBookEntries).get();
     expect(rows, hasLength(2), reason: '迁移丢一行就是丢一部视频的记录');
     final VideoBookRow ep0 = rows.firstWhere(
       (VideoBookRow r) => r.bookUid == 'video/ep0',
     );
-    expect(ep0.delayMs, 800, reason: '主轨调轴值不许被迁移动到');
+    expect(ep0.bookUid, 'video/ep0');
+    expect(
+      (await db.getVideoPlaybackSettings('video/ep0'))?.delayMs,
+      800,
+      reason: '主轨调轴值不许被迁移动到（v183 起在逐条播放设置里）',
+    );
 
     final List<MediaCollectionRow> cols = await db
         .select(db.mediaCollections)
@@ -109,18 +117,12 @@ void main() {
   test('跟随语义：升级后两层副轨列全 NULL = 副字幕继续跟随主字幕（行为不变）', () async {
     final FushiDatabase db = openUpgraded();
     expect(
-      await _colInt(
-        db,
-        "SELECT secondary_delay_ms FROM video_books WHERE book_uid = 'video/ep0'",
-      ),
+      (await db.getVideoPlaybackSettings('video/ep0'))?.secondaryDelayMs,
       isNull,
       reason: '主轨调过（+800）的行也不回填副轨——NULL=跟随，本就等价旧「主副共用」行为',
     );
     expect(
-      await _colInt(
-        db,
-        "SELECT secondary_delay_ms FROM video_books WHERE book_uid = 'video/ep1'",
-      ),
+      (await db.getVideoPlaybackSettings('video/ep1'))?.secondaryDelayMs,
       isNull,
     );
     expect(
@@ -134,21 +136,27 @@ void main() {
 
   test('升级后新写入照常（per-book 与合集级两层写入口）', () async {
     final FushiDatabase db = openUpgraded();
-    await db.updateVideoBookSecondaryDelayMs('video/ep0', -250);
-    expect(
-      await _colInt(
-        db,
-        "SELECT secondary_delay_ms FROM video_books WHERE book_uid = 'video/ep0'",
+    await db.patchVideoPlaybackSettings(
+      'video/ep0',
+      const VideoPlaybackSettingsCompanion(
+        secondaryDelayMs: Value<int?>(-250),
+        secondaryDelayAt: Value<int>(1),
       ),
+    );
+    expect(
+      (await db.getVideoPlaybackSettings('video/ep0'))?.secondaryDelayMs,
       -250,
     );
     // 重置为跟随：写回 NULL（不是 0——0 是显式独立值）。
-    await db.updateVideoBookSecondaryDelayMs('video/ep0', null);
-    expect(
-      await _colInt(
-        db,
-        "SELECT secondary_delay_ms FROM video_books WHERE book_uid = 'video/ep0'",
+    await db.patchVideoPlaybackSettings(
+      'video/ep0',
+      const VideoPlaybackSettingsCompanion(
+        secondaryDelayMs: Value<int?>(null),
+        secondaryDelayAt: Value<int>(2),
       ),
+    );
+    expect(
+      (await db.getVideoPlaybackSettings('video/ep0'))?.secondaryDelayMs,
       isNull,
     );
 

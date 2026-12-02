@@ -75,47 +75,62 @@ extension _ReaderLookup on _ReaderFushiPageState {
   }
 
   /// "Pause on lookup": a lookup opened, from the in-page popup path
-  /// ([_handleTextSelected]) or on the dual-screen companion (any lookup it
-  /// shows while this page owns the context, incl. ones started on its
-  /// transcript). Pauses a playing audiobook and remembers it, so the lookup
-  /// closing resumes it ([_releaseLookupPause]). Idempotent: an already
-  /// paused audiobook is left alone and keeps its mark.
-  void _pauseForLookup() {
-    if (!ReaderFushiSource.instance.pauseOnLookup) return;
-    final AudiobookPlayerController? abc = _audiobookController;
-    if (abc != null && abc.isPlaying) {
-      abc.pause();
-      _pausedForLookup = true;
-    }
+  /// ([_handleTextSelected], [PlaybackHoldReason.lookup]) or on the
+  /// dual-screen companion (any lookup it shows while this page owns the
+  /// context, incl. ones started on its transcript,
+  /// [PlaybackHoldReason.companionLookup]). Pauses a playing audiobook and
+  /// owes it a resume, paid when every lookup has closed
+  /// ([_releaseLookupPause]). Idempotent: an already paused audiobook is left
+  /// alone.
+  void _pauseForLookup(PlaybackHoldReason reason) {
+    _lookupHolds.acquire(
+      reason,
+      pause: ReaderFushiSource.instance.pauseOnLookup,
+    );
   }
 
   /// The in-page popup stack closed (from [onAllPopupsDismissed]). A
   /// companion lookup still open for this page keeps the pause: its close
   /// resumes ([_companionLookupClosed]).
   void _clearLookupState() {
-    if (_companion.lookupOpen) return;
-    _releaseLookupPause(resume: true);
+    _releaseLookupPause(PlaybackHoldReason.lookup, resume: true);
   }
 
   /// The companion's lookup for this page closed ([resume]: the user closed
   /// it) or went away with it ([resume] false). An in-page popup still open
   /// keeps the pause: its close resumes.
   void _companionLookupClosed({required bool resume}) {
-    if (!mounted || dictionaryPopupShown) return;
-    _releaseLookupPause(resume: resume);
+    if (!mounted) return;
+    _releaseLookupPause(PlaybackHoldReason.companionLookup, resume: resume);
   }
 
-  /// Ends the lookup's hold on the audiobook: plays it again when [resume]
-  /// (the lookup was closed), else only drops the mark and leaves it paused.
-  void _releaseLookupPause({required bool resume}) {
-    if (!_pausedForLookup) return;
-    if (!resume) {
-      _lookupRestartCue = null;
-      // The lyrics overlay reads playbackHeldForLookup: rebuild for it.
-      _rebuild(() => _pausedForLookup = false);
-      return;
-    }
-    _pausedForLookup = false;
+  /// [reason] lets go of the audiobook. The last holder letting go plays it
+  /// again when [resume] (the lookup was closed, see
+  /// [_resumeAudiobookAfterLookup]); otherwise the owed resume is only
+  /// dropped and it stays paused.
+  void _releaseLookupPause(PlaybackHoldReason reason, {required bool resume}) {
+    final bool owed = _lookupHolds.resumeOwed;
+    final bool resumed = _lookupHolds.release(reason, resume: resume);
+    if (owed && !resumed && !_lookupHolds.resumeOwed) _lookupPauseDebtDropped();
+  }
+
+  /// 制卡后「关闭弹窗、不续播」: drops the owed resume; the holders keep
+  /// holding and their close no longer plays.
+  void _dropLookupPauseDebt() {
+    if (!_lookupHolds.resumeOwed) return;
+    _lookupHolds.surrender();
+    _lookupPauseDebtDropped();
+  }
+
+  void _lookupPauseDebtDropped() {
+    _lookupRestartCue = null;
+    // The lyrics overlay reads playbackHeldForLookup: rebuild for it.
+    _rebuild(() {});
+  }
+
+  /// [PlaybackHoldTarget.resume] of the audiobook: the lookup holds are all
+  /// released and the pause was theirs.
+  void _resumeAudiobookAfterLookup() {
     final AudiobookPlayerController? ctrl = _audiobookController;
     if (ctrl != null) {
       // 恢复是异步的（激活链 + 等播放器真正起播）：在途期间仍算查词「按住」，
@@ -349,7 +364,7 @@ extension _ReaderLookup on _ReaderFushiPageState {
       // 草稿若不在此清空，上一个词攒的上下文会带到下一个词的卡（用户报「弹窗会缓存」）。
       _miningDraft.clear();
 
-      _pauseForLookup();
+      _pauseForLookup(PlaybackHoldReason.lookup);
 
       final Map<String, double>? rect = data.rect;
       final Rect selectionRect = rect != null
@@ -455,7 +470,7 @@ extension _ReaderLookup on _ReaderFushiPageState {
           );
         }
         _lookupCue ??= _audiobookController?.currentCue;
-        if (_pausedForLookup) _lookupRestartCue = _lookupCue;
+        if (_lookupHolds.resumeOwed) _lookupRestartCue = _lookupCue;
         _syncCueSentence();
         matched = lookupMatchedGraphemes(
           query.text,
@@ -486,7 +501,7 @@ extension _ReaderLookup on _ReaderFushiPageState {
       // 是「新句子 + 新 cue + 旧选区范围」，连点两个词时先点那次的尾段还会在后点那次
       // 之后落下，留下与弹窗不符的范围（收藏 / 制卡 / 导出都读它）。
       _applyLookupStateFromSelectionData(data);
-      if (_pausedForLookup) _lookupRestartCue = _lookupCue;
+      if (_lookupHolds.resumeOwed) _lookupRestartCue = _lookupCue;
       _syncCueSentence();
 
       matched = lookupMatchedGraphemes(

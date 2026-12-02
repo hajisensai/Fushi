@@ -227,5 +227,4 @@ VideoBookRow _row({
   lastPositionMs: 0,
   playlistJson: playlistJson,
   currentEpisode: currentEpisode,
-  delayMs: 0,
 );

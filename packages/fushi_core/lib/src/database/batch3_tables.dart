@@ -233,8 +233,14 @@ class VideoProgressRecords extends Table {
   /// 断点（毫秒）。
   IntColumn get positionMs => integer().withDefault(const Constant(0))();
 
-  /// 断点的 LWW 戳（毫秒）；0 = 时刻未知。
+  /// 断点的 LWW 戳（毫秒）；0 = 时刻未知。只管「两份断点谁新」：标记已看 / 清除进度 /
+  /// 互联抬戳都会动它，它不是观看时刻（[playedAt]）。
   IntColumn get positionAt => integer().withDefault(const Constant(0))();
+
+  /// 这一集最近一次被播放的时刻（毫秒）；NULL = 没有观看痕迹。本机播放 = 当时；对端 /
+  /// 媒体服务器 / 导入落地的断点 = 它留下时的那个时刻。标记已看 / 未看、互联抬戳不动它
+  /// （v182 `video_books.last_played_at` 的语义，合集续播锚点，BUG-1542）；清除进度清掉。
+  IntColumn get playedAt => integer().nullable()();
 
   /// 片长（毫秒）；未知为 NULL。
   IntColumn get durationMs => integer().nullable()();
@@ -300,6 +306,11 @@ class AudiobookProgressRecords extends Table {
 }
 
 /// 有声书逐本播放设置（备份「设置」类别）。值与戳同行原子写。
+///
+/// 没有「健康度浮层」列：v182 的 `audiobook_health_overlay_` 偏好存的不是开关，而是对齐
+/// 健康度的一份 JSON 记录（kind / pct / reason / at），与 `audiobooks` 行上的 health
+/// 四列是同一个量的两份真相；`i2/state` 把它并回 `audiobooks` 的 health 列（设计 §3.8 的
+/// `health_overlay_hidden BOOLEAN` 是对该键语义的误读，I2 落地时更正）。
 @DataClassName('AudiobookPlaybackSettingsRow')
 class AudiobookPlaybackSettings extends Table {
   /// 与 `audiobook_identities.progress_key` 同口径。
@@ -322,9 +333,6 @@ class AudiobookPlaybackSettings extends Table {
 
   /// 插图暂停秒数。
   IntColumn get imagePauseSec => integer().nullable()();
-
-  /// 对齐健康度浮层已隐藏。
-  BoolColumn get healthOverlayHidden => boolean().nullable()();
 
   /// 最近更新时刻（毫秒）。
   IntColumn get updatedAt => integer()();
@@ -489,14 +497,26 @@ class VideoPlaybackSettings extends Table {
   /// 逐条记住的音量；NULL = 跟随系列 / 全局。
   RealColumn get volume => real().nullable()();
 
+  /// [volume] 的 LWW 戳（毫秒；设置同步逐字段比较，0 = 没有可比的修改时刻）。
+  IntColumn get volumeAt => integer().withDefault(const Constant(0))();
+
   /// 逐条记住的倍速；NULL = 跟随系列 / 全局。
   RealColumn get speed => real().nullable()();
+
+  /// [speed] 的 LWW 戳（毫秒）。
+  IntColumn get speedAt => integer().withDefault(const Constant(0))();
 
   /// 「记住每部作品的方向」：`landscape` / `portrait`。
   TextColumn get orientation => text().nullable()();
 
+  /// [orientation] 的 LWW 戳（毫秒）。
+  IntColumn get orientationAt => integer().withDefault(const Constant(0))();
+
   /// 弹幕绑定的剧集 id。
   IntColumn get danmakuEpisodeId => integer().nullable()();
+
+  /// [danmakuEpisodeId] 的 LWW 戳（毫秒；值 NULL 且戳 > 0 = 解绑过）。
+  IntColumn get danmakuEpisodeAt => integer().withDefault(const Constant(0))();
 
   /// 最近更新时刻（毫秒）。
   IntColumn get updatedAt => integer()();
@@ -522,8 +542,14 @@ class VideoCollectionPlaybackSettings extends Table {
   /// 系列音量；NULL = 跟随全局。
   RealColumn get volume => real().nullable()();
 
+  /// [volume] 的 LWW 戳（毫秒；设置同步逐字段比较，0 = 没有可比的修改时刻）。
+  IntColumn get volumeAt => integer().withDefault(const Constant(0))();
+
   /// 系列倍速；NULL = 跟随全局。
   RealColumn get speed => real().nullable()();
+
+  /// [speed] 的 LWW 戳（毫秒）。
+  IntColumn get speedAt => integer().withDefault(const Constant(0))();
 
   /// 最近更新时刻（毫秒）。
   IntColumn get updatedAt => integer()();

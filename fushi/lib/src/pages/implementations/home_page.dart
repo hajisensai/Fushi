@@ -52,7 +52,6 @@ import 'package:fushi/src/media/source_library/source_folder_access.dart';
 import 'package:fushi/src/media/source_library/source_scan_temp.dart';
 import 'package:fushi/src/media/import/real_path_directory_picker.dart';
 import 'package:fushi/src/media/collections/collection_continue.dart';
-import 'package:fushi/src/media/video/video_duration_pref.dart';
 import 'package:fushi/src/sync/interconnect_assistant_client.dart';
 import 'package:fushi/src/sync/interconnect_download_client.dart';
 import 'package:fushi/src/sync/interconnect_host_channel.dart';
@@ -3786,11 +3785,7 @@ class _HomePageState extends BasePageState<HomePage>
               completed: book.completedAt != null,
               lastPlayedAt: book.lastPlayedAt,
               // BUG-3491：片长用来分辨「已打勾的集正在重看」。
-              durationMs: videoDurationMsFromPref(
-                appModelNoUpdate.prefsRepo.getPref(
-                  videoDurationPrefKey(book.bookUid),
-                ),
-              ),
+              durationMs: book.durationMs,
             ),
           )
           .toList(growable: false),

@@ -30,7 +30,6 @@ void main() {
     videoPath: rootRegistry.toStored(videoPath),
     lastPositionMs: 0,
     currentEpisode: 0,
-    delayMs: 0,
   );
 
   MangaOnlineSourceRow source(String package, String id, String name) =>

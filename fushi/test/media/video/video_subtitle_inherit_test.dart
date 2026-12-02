@@ -25,7 +25,6 @@ VideoBookRow _row(
   lastPlayedAt: lastPlayedAt,
   lastPositionMs: 0,
   currentEpisode: 0,
-  delayMs: 0,
 );
 
 EmbeddedSubtitleTrack _track(

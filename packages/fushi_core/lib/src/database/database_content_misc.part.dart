@@ -1094,7 +1094,10 @@ mixin _FushiDbContentMisc
           mediaKind: kActivityMediaVideo,
           mediaKeys: identified,
         );
-        await _deleteVideoWatchCoveragePrefs(identified);
+        await (this as FushiDatabase).deleteMediaPlayCoverage(
+          kMediaPlayCoverageVideo,
+          mediaUids: identified,
+        );
       }
       // 本 tile 自身的 title 恒立碑（被删行的防复活；同名幸存者被连带压制是
       // wire title 粒度的已知限制，见 [deleteVideoStatisticsForIdentity] doc）。
@@ -1165,36 +1168,6 @@ mixin _FushiDbContentMisc
         );
       });
     });
-  }
-
-  /// 删这些视频的「已看过区间」偏好：整书键 + 远端 host-playlist 的按集并集
-  /// （`#ep<n>` 后缀，BUG-2587）。uid 可含 LIKE 通配 `_` / `%`：LIKE 只粗筛，精确
-  /// 前缀在 Dart 里复核，按精确键删，不误删邻名视频的按集键。
-  Future<void> _deleteVideoWatchCoveragePrefs(List<String> bookUids) async {
-    final Set<String> wholeKeys = <String>{
-      for (final String uid in bookUids) videoWatchCoveragePrefKey(uid),
-    };
-    final FushiDatabase self = this as FushiDatabase;
-    // 读写都经偏好入口（按前缀读、状态行删除进提交报告；deletePrefs 自己分块）。
-    await self.deletePrefs(<String>[
-      ...wholeKeys,
-      for (final PreferenceRow row in await self.getPrefRowsByPrefix(
-        kVideoWatchCoveragePrefPrefix,
-      ))
-        if (_isEpisodeKeyOf(row.key, wholeKeys)) row.key,
-    ]);
-  }
-
-  /// [key] 是否形如 `<wholeKeys 之一>#ep…`（键里可能不止一处 `#ep`，逐处试）。
-  static bool _isEpisodeKeyOf(String key, Set<String> wholeKeys) {
-    for (
-      int at = key.indexOf('#ep');
-      at >= 0;
-      at = key.indexOf('#ep', at + 1)
-    ) {
-      if (wholeKeys.contains(key.substring(0, at))) return true;
-    }
-    return false;
   }
 
   /// [titles] 里过不了歧义复核的那些：库表同名 ≥2，或还挂着非空身份的观看行 /
@@ -1343,15 +1316,11 @@ mixin _FushiDbContentMisc
   Future<void> clearAllVideoStatistics() => transaction(() async {
     final int profileId = await resolveActiveProfileId();
     await clearStudySegments(kActivityMediaVideo, profileId: profileId);
-    // BUG-2108：清统计 = 全部当没看过，覆盖并集一并清。经偏好入口删（进提交报告），
-    // 不在活连接上不报告地删行——那会让连接的偏好缓存留着已删的覆盖并集。
-    final FushiDatabase self = this as FushiDatabase;
-    final List<PreferenceRow> coverage = await self.getPrefRowsByPrefix(
-      kVideoWatchCoveragePrefPrefix,
+    // BUG-2108：清统计 = 全部当没看过，覆盖并集一并清（`media_play_coverage` 不随
+    // Profile，见 F5b）。
+    await (this as FushiDatabase).deleteMediaPlayCoverage(
+      kMediaPlayCoverageVideo,
     );
-    await self.deletePrefs(<String>[
-      for (final PreferenceRow row in coverage) row.key,
-    ]);
     if (!await legacyStatsVisibleTo(profileId)) return;
     await delete(videoWatchStatistics).go();
     await delete(videoHourlyLogs).go();

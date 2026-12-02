@@ -643,7 +643,7 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage> {
   void _continueListening(MusicTrackRow track, MusicLibrarySnapshot snap) {
     final MusicPlayerEngine engine = _app.musicSession.engine;
     if (engine.current?.trackUid == track.trackUid) {
-      if (!engine.isPlaying) unawaited(engine.play());
+      if (!engine.playIntent) unawaited(engine.play());
     } else {
       final MusicAlbumRow? album = track.albumUid == null
           ? null

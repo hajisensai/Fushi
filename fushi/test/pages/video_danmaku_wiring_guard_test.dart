@@ -252,7 +252,7 @@ void main() {
     expect(page, contains('Future<void> _setVideoDanmakuOnlineEnabled'));
     expect(page, contains('Future<void> _setVideoDanmakuMaxActive'));
     expect(page, contains('void _clearDanmakuForCurrentVideo'));
-    expect(page, contains('++_danmakuLoadSeq'));
+    expect(page, contains('VideoEpisodeTaskKind.danmakuLoad'));
     expect(
       page,
       contains('unawaited(_loadDanmakuForVideo(_currentVideoPath))'),
@@ -316,7 +316,7 @@ void main() {
     // 失败必须先于「落 episodeId」返回：此前非 2xx 被吞成空列表，直接走成功分支
     // （面板关闭 + episodeId 落库 + 弹幕为空 + 零提示）。
     final int gate = body.indexOf('result.status != DandanplayFetchStatus.hit');
-    final int persist = body.indexOf('setVideoDanmakuEpisodeId');
+    final int persist = body.indexOf('setDanmakuEpisodeId');
     expect(gate, greaterThanOrEqualTo(0), reason: '手动绑定必须检查拉弹幕的状态，而不是只看是否抛异常');
     expect(
       persist,

@@ -32,6 +32,8 @@ import 'package:fushi_engine/media/video/video_book_repository.dart';
 import 'package:fushi_engine/media/video/video_content_fingerprint.dart';
 import 'package:path/path.dart' as p;
 
+import '../../helpers/video_progress_seed.dart';
+
 FushiDatabase _memDb() => FushiDatabase.forTesting(NativeDatabase.memory());
 
 Future<SourceLibraryRow> _source(
@@ -79,12 +81,7 @@ File _video(String path, {int bytes = 4, int fill = 7}) => File(path)
   ..writeAsBytesSync(List<int>.filled(bytes, fill));
 
 Future<void> _setProgress(FushiDatabase db, String bookUid, int ms) =>
-    (db.update(db.videoBooks)..where((t) => t.bookUid.equals(bookUid))).write(
-      VideoBooksCompanion(
-        lastPositionMs: Value<int>(ms),
-        lastPlayedAt: const Value<int?>(99),
-      ),
-    );
+    seedVideoProgress(db, bookUid, positionMs: ms, playedAt: 99);
 
 Future<void> _recordSpec(FushiDatabase db, String path, int bytes) =>
     db.upsertVideoFileSpec(

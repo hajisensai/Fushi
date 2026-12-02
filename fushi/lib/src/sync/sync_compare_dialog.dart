@@ -470,7 +470,9 @@ Future<List<SyncCompareEntry>> _fetchCompareData(
           ).localPosition(liveAudioKey);
           localAudioMs = liveLocalAudio.positionMs;
         } else {
-          localAudioMs = await repo.getAudiobookPosition(local.bookKey);
+          localAudioMs = (await AudiobookStateStore(
+            db,
+          ).position(local.bookKey)).positionMs;
         }
         if (localAudioMs == 0) localAudioMs = null;
       } catch (e) {

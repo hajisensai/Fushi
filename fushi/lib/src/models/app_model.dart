@@ -519,7 +519,7 @@ import 'package:fushi/src/media/music/music_view_style.dart'
     show MusicViewStyleStore;
 import 'package:fushi/src/media/music/lyrics/lyrics_provider_list.dart';
 import 'package:fushi/src/media/music/lyrics/music_desktop_lyrics_surface.dart';
-import 'package:fushi/src/media/music/lyrics/music_lookup_pause.dart';
+import 'package:fushi/src/media/playback/playback_hold_set.dart';
 import 'package:fushi/src/media/music/lyrics/music_lyrics_live.dart';
 import 'package:fushi/src/media/music/lyrics/music_lyrics_service.dart';
 import 'package:fushi/src/media/music/metadata/music_scrape_service.dart';
@@ -2654,7 +2654,7 @@ class AppModel
       ),
     );
     final UpdateCheckScheduler scheduler = UpdateCheckScheduler(
-      prefs: prefsRepo,
+      db: database,
       // 番剧新集域只看 `video_library_auto_update`，不看提醒开关（见
       // [updateCheckKindGate]）。
       isKindEnabled: updateCheckKindGate(
@@ -3236,20 +3236,21 @@ class AppModel
       ),
     );
     // 桌面歌词点词查词遵守「查词时暂停」（与歌词页同一个设置）；关卡后续播。
-    final MusicLookupPause lookupPause = MusicLookupPause(
-      playback: engine,
-      isPlaying: () => engine.isPlaying,
-      play: engine.play,
-      pause: engine.pause,
-      settingEnabled: () => prefsRepo.musicLyricsLookupPause,
+    // 查词卡开着期间用户自己恢复了播放就不再欠续播（`playback: engine` 观察到的
+    // 「停 → 播」），之后用户再暂停，关卡也不替用户续播。
+    // 与歌词页、系统音频打断同一份记账（会话唯一的 [MusicSession.holds]）。
+    final PlaybackHoldSet lookupHolds = session.holds;
+    void lookupStarted() => lookupHolds.acquire(
+      PlaybackHoldReason.desktopLyricsLookup,
+      pause: prefsRepo.musicLyricsLookupPause,
     );
-    GlobalLookupController.instance.addHiddenListener(lookupPause.lookupClosed);
-    FloatingLyricLookupNotifier.instance.lookupClosed.addListener(
-      lookupPause.lookupClosed,
-    );
-    // 制卡后「关闭弹窗、不续播」（拍板台 8ldy3d8XFA）：宿主关栈前先撤暂停标记。
+    void lookupClosed() =>
+        lookupHolds.release(PlaybackHoldReason.desktopLyricsLookup);
+    GlobalLookupController.instance.addHiddenListener(lookupClosed);
+    FloatingLyricLookupNotifier.instance.lookupClosed.addListener(lookupClosed);
+    // 制卡后「关闭弹窗、不续播」（拍板台 8ldy3d8XFA）：宿主关栈前先销掉欠的续播。
     FloatingLyricLookupNotifier.instance.lookupPauseDropped.addListener(
-      lookupPause.dropPauseMark,
+      lookupHolds.surrender,
     );
     final MusicLyricsLive live = MusicLyricsLive(
       engine: engine,
@@ -3269,12 +3270,12 @@ class AppModel
               wordRect: wordRect,
             )) {
               // 全局查词卡确实弹出来了才暂停：关卡回调（onHidden）只对弹出过的卡触发。
-              lookupPause.lookupStarted();
+              lookupStarted();
               return;
             }
             // requestLookup 对空白文本直接忽略、不会弹卡，也就不会有关卡回调来续播。
             if (text.trim().isEmpty) return;
-            lookupPause.lookupStarted();
+            lookupStarted();
             FloatingLyricLookupNotifier.instance.requestLookup(
               text,
               index,
@@ -8451,12 +8452,6 @@ class AppModel
   Future<void> setVideoDanmakuConfig(DandanplayConfig config) =>
       prefsRepo.setVideoDanmakuConfig(config);
 
-  int? getVideoDanmakuEpisodeId(String bookUid) =>
-      prefsRepo.getVideoDanmakuEpisodeId(bookUid);
-
-  Future<void> setVideoDanmakuEpisodeId(String bookUid, int episodeId) =>
-      prefsRepo.setVideoDanmakuEpisodeId(bookUid, episodeId);
-
   /// 弹幕样式（字号/不透明度/速度/显示区域，TODO-1376）。
   VideoDanmakuStyle get videoDanmakuStyle => prefsRepo.videoDanmakuStyle;
 
@@ -8510,13 +8505,6 @@ class AppModel
 
   Future<void> setVideoRememberOrientation(bool value) =>
       prefsRepo.setVideoRememberOrientation(value);
-
-  /// 某部作品记住的方向（`landscape` / `portrait`，空串 = 没记过）。
-  String videoOrientationForWork(String bookUid) =>
-      prefsRepo.videoOrientationForWork(bookUid);
-
-  Future<void> setVideoOrientationForWork(String bookUid, String value) =>
-      prefsRepo.setVideoOrientationForWork(bookUid, value);
 
   /// YouTube 显式画质目标高度（0=自动；非 0 起播即选 ≤目标 的最高档，可达 1440p/4K）。
   int get youtubeQualityTargetHeight => prefsRepo.youtubeQualityTargetHeight;

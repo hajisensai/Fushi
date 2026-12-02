@@ -2011,7 +2011,7 @@ extension _ReaderHistoryRemote on _ReaderFushiHistoryPageState {
     // BUG-1637：下载后回填 host 端听书断点（与 srt-backed 路径的
     // [_downloadRemoteBookProgress] 有声书段对称——此前纯 SRT 下载完从 0 开始，
     // 且 sweep 交集键 bug 让它之后也永远同步不上）。standalone 的 identity=uid
-    // 恰为本地 `audiobook_pos_<uid>` 进度键，写穿即正确命名空间。best-effort。
+    // 恰为本地进度行的 progress key，写穿即正确的行。best-effort。
     await backfillRemoteAudiobookPosition(
       client: client,
       database: appModel.database,
@@ -2386,9 +2386,10 @@ class _RemoteAudiobookException implements Exception {
 /// 互联下载编排里「把 host 端听书断点拉回本机」的唯一实现（gap-novelmisc-6：整书下载、
 /// 补拉有声书、纯 SRT 有声书下载三处原先各抄一份）。
 ///
-/// 用 host 端真实 key [remoteKey] 拉，写本机键空间 [localKey]（`audiobook_pos_*` 与
-/// 时间戳两键，与 resume / 播放 / sync sweep 同源）。host 没有记录（updatedAtMs == 0）
-/// 不写；拉取或落库出错记进 [logSource] 后吞掉——best-effort，绝不阻断主下载。
+/// 用 host 端真实 key [remoteKey] 拉，写本机进度行 [localKey]（`audiobook_progress`，
+/// 与 resume / 播放 / sync sweep 同源）。host 没有记录（updatedAtMs == 0）不写；按 LWW
+/// 落地（[AudiobookStateStore.applyPositionIfNewer]：本机已有更新的断点就不盖）；拉取或
+/// 落库出错记进 [logSource] 后吞掉——best-effort，绝不阻断主下载。
 Future<void> backfillRemoteAudiobookPosition({
   required InterconnectSyncBackend client,
   required FushiDatabase database,
@@ -2400,13 +2401,10 @@ Future<void> backfillRemoteAudiobookPosition({
     final ({int positionMs, int updatedAtMs}) pos = await client
         .remoteAudiobookPosition(remoteKey);
     if (pos.updatedAtMs <= 0) return;
-    await database.setPrefTyped<int>(
-      audiobookPositionPrefKey(localKey),
-      pos.positionMs,
-    );
-    await database.setPrefTyped<int>(
-      audiobookPositionAtPrefKey(localKey),
-      pos.updatedAtMs,
+    await AudiobookStateStore(database).applyPositionIfNewer(
+      localKey,
+      positionMs: pos.positionMs,
+      stampMs: pos.updatedAtMs,
     );
   } catch (e, stack) {
     ErrorLogService.instance.log(logSource, e, stack);

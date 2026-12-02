@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:fushi_engine/media/video/host_episode_index.dart';
 import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:material_ui/material_ui.dart';
@@ -26,6 +27,8 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../helpers/fake_anki_repository.dart';
 import '../helpers/test_platform_services.dart';
 import '../helpers/shell_layout.dart';
+
+import '../helpers/video_progress_seed.dart';
 
 /// 视频首页（[VideoLibrarySection.home]）三条横滚行的互联覆盖面。
 ///
@@ -132,10 +135,14 @@ void main() {
         bookUid: const Value('video/local-ep1'),
         title: const Value('Local Ep1'),
         videoPath: Value(rootRegistry.toStored('/abs/ep1.mp4')),
-        lastPositionMs: const Value(60000),
-        completedAt: Value(DateTime.now()),
-        lastPlayedAt: Value(DateTime.now().millisecondsSinceEpoch),
       ),
+    );
+    await seedVideoProgress(
+      db,
+      'video/local-ep1',
+      positionMs: 60000,
+      playedAt: DateTime.now().millisecondsSinceEpoch,
+      completedAt: DateTime.now(),
     );
     await db.addToCollection(cid, MediaKind.video, 'video/local-ep1');
 
@@ -439,7 +446,7 @@ class _ListFakeRemoteVideoClient implements RemoteVideoClient {
   @override
   Future<RemoteVideoStreamUrls> remoteVideoStreamUrls(
     String id, {
-    int episodeIndex = 0,
+    HostEpisodeIndex episodeIndex = HostEpisodeIndex.single,
   }) async => const RemoteVideoStreamUrls(streamUrl: 'http://x/stream');
 
   @override
@@ -448,7 +455,7 @@ class _ListFakeRemoteVideoClient implements RemoteVideoClient {
     File dest, {
     int? embeddedStreamIndex,
     void Function(double progress)? onProgress,
-    int episodeIndex = 0,
+    HostEpisodeIndex episodeIndex = HostEpisodeIndex.single,
   }) async {}
 
   @override
@@ -463,7 +470,7 @@ class _ListFakeRemoteVideoClient implements RemoteVideoClient {
   @override
   Future<({int positionMs, int updatedAtMs})> remoteVideoPosition(
     String id, {
-    int episodeIndex = 0,
+    HostEpisodeIndex episodeIndex = HostEpisodeIndex.single,
   }) async => (positionMs: 0, updatedAtMs: 0);
 
   @override
@@ -471,6 +478,6 @@ class _ListFakeRemoteVideoClient implements RemoteVideoClient {
     String id,
     int positionMs,
     int updatedAtMs, {
-    int episodeIndex = 0,
+    HostEpisodeIndex episodeIndex = HostEpisodeIndex.single,
   }) async {}
 }

@@ -55,7 +55,6 @@ VideoPendingScrapeWork _pending(int index, {VideoScrapePendingNote? note}) =>
             videoPath: rootRegistry.toStored('/videos/video-$index.mkv'),
             lastPositionMs: 0,
             currentEpisode: 0,
-            delayMs: 0,
           ),
         ],
       ),

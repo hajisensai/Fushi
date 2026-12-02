@@ -101,20 +101,4 @@ void main() {
       expect(r.updatedAtMs, 5000);
     });
   });
-
-  group('video position prefs key 单一真相源', () {
-    test('位置 key 与 video_fushi_page _remotePositionPrefKey 同公式', () {
-      expect(
-        videoRemotePositionPrefKey('video/sample'),
-        'video_remote_position_video/sample',
-      );
-    });
-
-    test('时间戳 key 公式稳定', () {
-      expect(
-        videoRemotePositionAtPrefKey('video/sample'),
-        'video_remote_position_at_video/sample',
-      );
-    });
-  });
 }

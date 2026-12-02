@@ -9,7 +9,7 @@ import 'package:fushi_engine/media/tracking/remote_anime_link.dart';
 import 'package:fushi_engine/media/video/media_server_video_path.dart';
 import 'package:fushi_engine/media/video/episode_near_end.dart';
 import 'package:fushi_engine/media/video/scraper/filename_parser.dart';
-import 'package:fushi_engine/media/video/video_duration_pref.dart';
+import 'package:fushi_engine/media/video/progress/video_progress_store.dart';
 import 'package:fushi_engine/mining/metadata/galgame_metadata_source.dart';
 import 'package:fushi_engine/privacy/media_privacy.dart';
 import 'package:fushi_core/fushi_core.dart';
@@ -1166,7 +1166,9 @@ class MediaTrackingRepository {
         (type == TrackingMediaType.book && seriesBooks.contains(key));
 
     final List<VideoBookRow> videos = await _db.allVideoBooks();
-    final Map<String, int> durations = await loadKnownVideoDurationsMs(_db);
+    final Map<String, int> durations = await VideoProgressStore.of(
+      _db,
+    ).knownDurationsMs();
     final Map<String, VideoBookRow> videosByUid = <String, VideoBookRow>{
       for (final VideoBookRow video in videos) video.bookUid: video,
     };
@@ -2293,7 +2295,9 @@ class MediaTrackingRepository {
     )) {
       return result;
     }
-    final Map<String, int> durations = await loadKnownVideoDurationsMs(_db);
+    final Map<String, int> durations = await VideoProgressStore.of(
+      _db,
+    ).knownDurationsMs();
 
     for (final MediaTrackingMappingRow mapping in mappings) {
       if (mapping.progressMode != TrackingProgressMode.episode.value) {

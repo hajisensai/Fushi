@@ -58,14 +58,6 @@ String animeSourceEpisodeLabel(MihonAnime anime, MihonEpisode episode) {
   return '${anime.title} - $suffix';
 }
 
-/// 一集在线播放留下的断点（播放页合集模式按 `(成员 id, 0)` 落 prefs 的位置与时刻，
-/// 见 `videoRemotePositionEpisodePrefKey` / `videoRemotePositionEpisodeAtPrefKey`）。
-typedef AnimeOnlinePosition = ({int positionMs, int playedAt});
-
-/// 读一集的在线断点；没有返回 null。由调用方注入（prefs 在 app 层，本类不碰）。
-typedef AnimeOnlinePositionReader =
-    AnimeOnlinePosition? Function(String episodeId);
-
 /// 本作品各集在媒体库里的状态（一次遍历读出）。三个集合互斥。
 @immutable
 class AnimeSourceEpisodeStatus {
@@ -93,18 +85,11 @@ class AnimeSourceEpisodeStatus {
 
 /// 在线作品的入库 / 移出 / 下载后入库。
 class AnimeSourceLibrary {
-  AnimeSourceLibrary({
-    required this.database,
-    VideoBookRepository? repository,
-    this.onlinePositionReader,
-  }) : repository = repository ?? VideoBookRepository(database);
+  AnimeSourceLibrary({required this.database, VideoBookRepository? repository})
+    : repository = repository ?? VideoBookRepository(database);
 
   final FushiDatabase database;
   final VideoBookRepository repository;
-
-  /// 下载完登记成本地行时，把在线播放留下的断点接到行上（本地播放读
-  /// `VideoBooks.lastPositionMs`，不读在线断点的 prefs）。为空时不接。
-  final AnimeOnlinePositionReader? onlinePositionReader;
 
   /// 本作品各集的入库状态：有在线行 / 已下载 / 库里没有。
   Future<AnimeSourceEpisodeStatus> episodeStatus(
@@ -219,7 +204,8 @@ class AnimeSourceLibrary {
   }
 
   /// 下载完成：把 [file] 登记成本地视频行（同 bookUid 覆盖在线行），归进作品合集，
-  /// 补封面与默认字幕，并把在线播放留下的断点接过来（见 [onlinePositionReader]）。
+  /// 补封面与默认字幕。在线播放留下的断点本就记在同一个 bookUid 的进度行上
+  /// （`video_progress (id, 0)`），登记成本地行后原样接着看，这里不搬进度。
   /// 下载是用户亲手发起的：用户删过的作品合集就此重建（BUG-5014）。
   ///
   /// 下载完成后的登记是后台写手（取默认字幕要联网），同样登记成库的后台工作。
@@ -241,17 +227,6 @@ class AnimeSourceLibrary {
     final ({String? source, String? format}) subtitle =
         await _downloadDefaultSubtitle(client, info, file);
     final bool hasSubtitle = subtitle.source != null;
-    // 在线看过的断点（prefs）比行上的新就接到行上：没进库时在作品页在线看、或进库
-    // 后仍从作品页在线看，进度只落 prefs，行上是 0 / 更旧的值——本地播放只读行。
-    final AnimeOnlinePosition? online = onlinePositionReader?.call(info.id);
-    final AnimeOnlinePosition? adopted =
-        online != null &&
-            online.positionMs > 0 &&
-            (existing == null ||
-                existing.lastPositionMs <= 0 ||
-                (existing.lastPlayedAt ?? 0) < online.playedAt)
-        ? online
-        : null;
     await repository.saveVideoBook(
       VideoBooksCompanion(
         bookUid: Value<String>(info.id),
@@ -267,12 +242,6 @@ class AnimeSourceLibrary {
         subtitleFormat: hasSubtitle
             ? Value<String?>(subtitle.format)
             : const Value<String?>.absent(),
-        lastPositionMs: adopted != null
-            ? Value<int>(adopted.positionMs)
-            : const Value<int>.absent(),
-        lastPlayedAt: adopted != null && adopted.playedAt > 0
-            ? Value<int?>(adopted.playedAt)
-            : const Value<int?>.absent(),
         importedAt: Value<int?>(
           existing?.importedAt ?? DateTime.now().millisecondsSinceEpoch,
         ),

@@ -37,6 +37,8 @@ import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi_core/fushi_core.dart';
 import '../../helpers/memory_prefs.dart';
 
+import '../../helpers/video_progress_seed.dart';
+
 const String _fontFamily = 'PreviewCJK';
 
 /// Windows 自带的可变字重 Noto Sans SC（.ttf，FontLoader 认；.ttc 不行）。
@@ -218,19 +220,19 @@ Future<List<VideoBookRow>> _seedMembers(
         title: Value<String>(title),
         videoPath: Value<StoredPath?>(rootRegistry.toStored('/v/$title.mkv')),
         coverPath: Value<StoredPath?>(rootRegistry.toStoredNullable(cover)),
-        completedAt: i == 0
-            ? Value<DateTime?>(DateTime(2026, 1, 2))
-            : const Value<DateTime?>(null),
-        lastPositionMs: Value<int>(i == 1 ? 754000 : 0),
-        lastPlayedAt: Value<int?>(
-          i == 0
-              ? DateTime(2026, 1, 2).millisecondsSinceEpoch
-              : i == 1
-              ? DateTime(2026, 1, 3).millisecondsSinceEpoch
-              : null,
-        ),
         importedAt: Value<int?>(DateTime(2026, 1, 1).millisecondsSinceEpoch),
       ),
+    );
+    await seedVideoProgress(
+      db,
+      uid,
+      positionMs: i == 1 ? 754000 : 0,
+      playedAt: i == 0
+          ? DateTime(2026, 1, 2).millisecondsSinceEpoch
+          : i == 1
+          ? DateTime(2026, 1, 3).millisecondsSinceEpoch
+          : null,
+      completedAt: i == 0 ? DateTime(2026, 1, 2) : null,
     );
     await db.addToCollection(collectionId, MediaKind.video, uid);
     rows.add((await db.getVideoBookByBookUid(uid))!);

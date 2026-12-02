@@ -183,16 +183,18 @@ void main() {
       );
     });
 
-    test('续播点写库只有 _persistPosition 一个出口，且先过判据', () {
+    test('续播点写库只有 _recordProgress 一个出口，且先过判据', () {
       final String code = maskComments(page);
-      expect(RegExp(r'\.updatePosition\(').allMatches(code), hasLength(1));
+      expect(RegExp(r'\.record\(').allMatches(code), hasLength(1));
       final String persist = maskComments(
-        methodBody(page, 'Future<void> _persistPosition(int posMs) async'),
+        methodBody(page, 'Future<void> _recordProgress(int posMs) async'),
       );
-      expect(persist, contains('.updatePosition('));
-      final int gate = persist.indexOf('if (!_playheadIsUsers) return;');
+      expect(persist, contains('.record('));
+      final int gate = persist.indexOf(
+        'if (!_playheadIsUsers || _row == null) return;',
+      );
       expect(gate, greaterThanOrEqualTo(0));
-      expect(gate, lessThan(persist.indexOf('setPref(')));
+      expect(gate, lessThan(persist.indexOf('.record(')));
     });
 
     test('观看采样只在判据成立时起', () {

@@ -35,7 +35,6 @@ import 'package:fushi/src/media/drag_drop/drop_classification.dart';
 import 'package:fushi/src/media/async_file_existence_cache.dart';
 import 'package:fushi/src/media/drag_drop/fushi_file_drop_target.dart';
 import 'package:fushi/src/media/video/video_import_dialog.dart';
-import 'package:fushi/src/media/video/video_duration_pref.dart';
 import 'package:fushi/src/media/video/metadata/video_collection_section_dialog.dart';
 import 'package:fushi/src/media/video/metadata/video_episode_binding_dialog.dart';
 import 'package:fushi/src/media/collections/collection_episode_slot.dart';
@@ -437,9 +436,6 @@ class _MediaCollectionDetailPageState extends State<MediaCollectionDetailPage>
   List<VideoMetadataTermRow> _workTerms = const <VideoMetadataTermRow>[];
   List<VideoMetadataExtraRow> _workExtras = const <VideoMetadataExtraRow>[];
 
-  /// 播放器记下的各集真实片长（bookUid → 毫秒，BUG-3491，见 video_duration_pref.dart）。
-  Map<String, int> _knownDurationsMs = const <String, int>{};
-
   /// 只能在线播放（在线视频源入库、还没下载）的集：bookUid → 源名（查不到为
   /// null）。集卡状态行据此写「Streams · 源名」代替空着的规格摘要（拍板台
   /// 646L8W6DK2），一眼分清哪些集还没下载。
@@ -700,9 +696,6 @@ class _MediaCollectionDetailPageState extends State<MediaCollectionDetailPage>
     }
     final MediaCollectionRow? fresh = await widget.database
         .getMediaCollectionById(widget.collection.id);
-    final Map<String, int> knownDurations = await loadKnownVideoDurationsMs(
-      widget.database,
-    );
     final Map<String, String?> streamingSources =
         await loadAnimeSourceStreamingNames(widget.database, members);
     final List<DiscRef> discs = collectDiscRefs(members);
@@ -716,7 +709,6 @@ class _MediaCollectionDetailPageState extends State<MediaCollectionDetailPage>
     setState(() {
       _discs = discs;
       _hasRemoteDisc = remoteDisc;
-      _knownDurationsMs = knownDurations;
       _streamingSourceByUid = streamingSources;
       _slots = episodeSlots;
       _groupKeyByEntry = groupKeys;
@@ -1174,8 +1166,10 @@ class _MediaCollectionDetailPageState extends State<MediaCollectionDetailPage>
         durationMs: _exactDurationMs(slot),
       );
 
+  /// 本机集取播放器记下的真实片长（`video_progress.duration_ms`，BUG-3491），远端集取
+  /// 对端下发的片长。
   int? _exactDurationMs(CollectionEpisodeSlot slot) =>
-      _knownDurationsMs[slot.entryKey] ?? slot.remote?.durationMs;
+      slot.local?.durationMs ?? slot.remote?.durationMs;
 
   /// 续播成员的键：分季视图里行下标是**节内**下标，与全局 [_continueIndex]
   /// 对不上，高亮统一按成员键判定（平铺视图两者等价）。

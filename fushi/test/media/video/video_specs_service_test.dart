@@ -491,7 +491,7 @@ void main() {
       expect(await db.videoFileSpec(rootRegistry.toStored(main)), isNull);
       expect(
         await (db.select(
-          db.videoBooks,
+          db.videoBookEntries,
         )..where((t) => t.bookUid.equals('broken'))).getSingleOrNull(),
         isNull,
         reason: '书本身必须删掉——不能因为一条脏缓存键让整个事务回滚',

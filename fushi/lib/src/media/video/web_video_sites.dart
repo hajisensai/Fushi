@@ -95,7 +95,6 @@ VideoBookRow webVideoSiteRow(WebVideoSite site) => VideoBookRow(
   videoPath: rootRegistry.toStored(site.url),
   lastPositionMs: 0,
   currentEpisode: 0,
-  delayMs: 0,
 );
 
 bool isWebVideoSiteBookUid(String bookUid) =>

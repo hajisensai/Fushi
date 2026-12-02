@@ -36,6 +36,7 @@ import 'media_link_kind.dart';
 import 'migrations/v183/ledger.dart' show kBatch3SchemaVersion;
 import 'migrations/v183/retired_pref_families.dart'
     show retiredPrefWriteError, v183RetiredPrefFamilyOf;
+import 'migrations/v183/h1_progress.dart' show createVideoProgressRowTrigger;
 import 'migrations/v183/runner.dart';
 import 'media_source_util.dart'
     show musicAlbumNameKey, musicTrackDirPrefix, musicTrackPathKey;
@@ -54,6 +55,7 @@ import 'pref_codec.dart';
 import 'sql_functions.dart';
 import 'sqlite_busy_timeout.dart';
 import 'source_library_kind.dart';
+import 'state_sync.dart';
 import 'sync_tombstone_kind.dart';
 import 'tables.dart';
 import 'tag_host_kind.dart';
@@ -88,6 +90,7 @@ part 'database_media_link_ai_verdicts.part.dart';
 part 'database_people.part.dart';
 part 'database_ai_agent.part.dart';
 part 'database_favorite_sentences.part.dart';
+part 'database_state_tables.part.dart';
 
 /// 开库被**按类型拒绝**的异常（降级、低于最低版本、主库坏了、v183 升级被拒……）的共同
 /// 标记。app 层按具体类型分派各自的专屏 / 提示，所以这类异常必须以原类型到达调用方：
@@ -1285,6 +1288,9 @@ void _requireOneVideoMetadataOwner({
     GalgameCaptureMemories,
     GalgameLookupSurfaces,
   ],
+  // 第 3 批 H1：视频库读模型 `video_book_entries`（`video_books` 左连 `(book_uid, 0)`
+  // 的进度投影，见 video_book_entries_view.dart）。
+  include: {'video_book_entries.drift'},
 )
 class FushiDatabase extends _$FushiDatabase
     with
@@ -1313,7 +1319,8 @@ class FushiDatabase extends _$FushiDatabase
         _FushiDbPeople,
         _FushiDbAiAgent,
         _FushiDbItemScrape,
-        _FushiDbFavoriteSentences {
+        _FushiDbFavoriteSentences,
+        _FushiDbStateTables {
   /// [isMainProcess] gates the TODO-905 sidecar rebuild: the main app passes
   /// the default `true` (it may physically delete a poisoned `-wal`/`-shm`),
   /// while the separate `:popup` process passes `false` so it backs off on an
@@ -2354,7 +2361,11 @@ class FushiDatabase extends _$FushiDatabase
       if (from < 85 &&
           await _tableExists('video_books') &&
           !await _columnExists('video_books', 'last_played_at')) {
-        await m.addColumn(videoBooks, videoBooks.lastPlayedAt);
+        // 列定义已随 v183 H1 删掉（进度搬进 video_progress）：阶梯这一步按 v85 的形状
+        // 写死 DDL，v183 的 `h1/progress` 段读完它再删。
+        await customStatement(
+          'ALTER TABLE video_books ADD COLUMN last_played_at INTEGER NULL',
+        );
         if (await _tableExists('video_watch_statistics')) {
           await customStatement('''
               UPDATE video_books SET last_played_at = (
@@ -2378,7 +2389,11 @@ class FushiDatabase extends _$FushiDatabase
         // _columnExists 短路 no-op）。
         if (await _tableExists('video_books') &&
             !await _columnExists('video_books', 'secondary_delay_ms')) {
-          await m.addColumn(videoBooks, videoBooks.secondaryDelayMs);
+          // 列定义已随 v183 F5b 删掉（并进 video_playback_settings）：阶梯这一步按
+          // v86 的形状写死 DDL，v183 的 `f5b/state` 段读完它再删。
+          await customStatement(
+            'ALTER TABLE video_books ADD COLUMN secondary_delay_ms INTEGER NULL',
+          );
         }
         if (await _tableExists('media_collections') &&
             !await _columnExists(
@@ -4084,6 +4099,9 @@ class FushiDatabase extends _$FushiDatabase
       await _ensureStatIndexes();
       // v183：受管文件触发器 + 全部 v183 段记为完成（新库没有存量可搬）。
       await completeV183OnCreate(this, m);
+      // v183 H1：本地视频行插入即带 `(book_uid, 0)` 进度行。插入触发器只是写口便利，
+      // 视图 `video_book_entries` 左连接进度表、不依赖它。
+      await createVideoProgressRowTrigger(m);
     },
     beforeOpen: (details) async {
       // Second, belt-and-suspenders downgrade guard. drift calls beforeOpen

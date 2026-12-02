@@ -27,6 +27,8 @@ import 'package:test/test.dart';
 import '../bluray/bluray_episode_fixture.dart';
 import '../bluray/bluray_fixture.dart';
 
+import 'package:fushi_engine/media/video/progress/video_progress_store.dart';
+
 void main() {
   late FushiDatabase db;
   late Directory temp;
@@ -188,9 +190,12 @@ void main() {
         bookUid: const Value<String>('video/00001 (13)'),
         title: const Value<String>('魔女の旅々　上巻 - 01'),
         videoPath: Value<StoredPath?>(rootRegistry.toStored(whole)),
-        lastPositionMs: const Value<int>(positionMs),
-        lastPlayedAt: const Value<int?>(1794318869583),
       ),
+    );
+    await VideoProgressStore.of(db).putPosition(
+      VideoProgressKey('video/00001 (13)'),
+      positionMs: positionMs,
+      at: 1794318869583,
     );
     await db.upsertVideoBook(
       VideoBooksCompanion(
@@ -263,8 +268,12 @@ void main() {
         bookUid: const Value<String>('video/00001'),
         title: const Value<String>('魔女の旅々　上巻 - 00001'),
         videoPath: Value<StoredPath?>(rootRegistry.toStored(whole)),
-        lastPositionMs: const Value<int>(600 * 1000),
       ),
+    );
+    await VideoProgressStore.of(db).putPosition(
+      VideoProgressKey('video/00001'),
+      positionMs: 600 * 1000,
+      at: 0,
     );
     await import(<String>[disc1]);
     expect(await db.getVideoBookByBookUid('video/00001'), isNull);
@@ -286,10 +295,10 @@ void main() {
           rootRegistry.readPathOrEmpty(row.videoPath) == episodePath(disc1, 3),
     );
     // 早先在分集行上看到第 3 集的第 300 秒。
-    await db.updateVideoBookPosition(
-      third.bookUid,
-      300 * 1000,
-      playedAt: 1794318000000,
+    await VideoProgressStore.of(db).putPosition(
+      VideoProgressKey(third.bookUid),
+      positionMs: 300 * 1000,
+      at: 1794318000000,
     );
     // 之后从原盘菜单「本編再生」播整卷，看到第 3 集的第 900 秒。
     final String whole = p.join(disc1, 'BDMV', 'PLAYLIST', '00001.mpls');
@@ -298,9 +307,12 @@ void main() {
         bookUid: const Value<String>('video/00001'),
         title: const Value<String>('魔女の旅々　上巻 - 00001'),
         videoPath: Value<StoredPath?>(rootRegistry.toStored(whole)),
-        lastPositionMs: const Value<int>((2864 + 900) * 1000),
-        lastPlayedAt: const Value<int?>(1794318869583),
       ),
+    );
+    await VideoProgressStore.of(db).putPosition(
+      VideoProgressKey('video/00001'),
+      positionMs: (2864 + 900) * 1000,
+      at: 1794318869583,
     );
     await import(<String>[disc1]);
     expect(await db.getVideoBookByBookUid('video/00001'), isNull);
@@ -315,10 +327,10 @@ void main() {
       (VideoBookRow row) =>
           rootRegistry.readPathOrEmpty(row.videoPath) == episodePath(disc1, 3),
     );
-    await db.updateVideoBookPosition(
-      third.bookUid,
-      300 * 1000,
-      playedAt: 1794318869583,
+    await VideoProgressStore.of(db).putPosition(
+      VideoProgressKey(third.bookUid),
+      positionMs: 300 * 1000,
+      at: 1794318869583,
     );
     final String whole = p.join(disc1, 'BDMV', 'PLAYLIST', '00001.mpls');
     await db.upsertVideoBook(
@@ -326,9 +338,12 @@ void main() {
         bookUid: const Value<String>('video/00001'),
         title: const Value<String>('魔女の旅々　上巻 - 00001'),
         videoPath: Value<StoredPath?>(rootRegistry.toStored(whole)),
-        lastPositionMs: const Value<int>((2864 + 900) * 1000),
-        lastPlayedAt: const Value<int?>(1794318000000),
       ),
+    );
+    await VideoProgressStore.of(db).putPosition(
+      VideoProgressKey('video/00001'),
+      positionMs: (2864 + 900) * 1000,
+      at: 1794318000000,
     );
     await import(<String>[disc1]);
     final VideoBookRow after = (await db.getVideoBookByBookUid(third.bookUid))!;
@@ -401,10 +416,10 @@ void main() {
       (VideoBookRow row) =>
           rootRegistry.readPathOrEmpty(row.videoPath) == episodePath(disc1, 3),
     );
-    await db.updateVideoBookPosition(
-      third.bookUid,
-      300 * 1000,
-      playedAt: 1794318869583,
+    await VideoProgressStore.of(db).putPosition(
+      VideoProgressKey(third.bookUid),
+      positionMs: 300 * 1000,
+      at: 1794318869583,
     );
     // 第 3 集的片段还没拷过来：00001 这一轮选不成标题，只剩 90 秒的 00002。
     File(p.join(disc1, 'BDMV', 'STREAM', '00005.m2ts')).deleteSync();
@@ -437,15 +452,18 @@ void main() {
         .bookUid;
     final String firstUid = uidAt(episodePath(disc1, 1));
     final String thirdUid = uidAt(episodePath(disc1, 3));
-    await db.markVideoCompleted(firstUid, DateTime(2026, 11, 1));
-    await db.markVideoCompleted(
-      uidAt(episodePath(disc1, 2)),
-      DateTime(2026, 11, 2),
+    await VideoProgressStore.of(db).markCompleted(
+      firstUid,
+      at: (DateTime(2026, 11, 1)).millisecondsSinceEpoch,
     );
-    await db.updateVideoBookPosition(
-      thirdUid,
-      100 * 1000,
-      playedAt: 1794318869583,
+    await VideoProgressStore.of(db).markCompleted(
+      uidAt(episodePath(disc1, 2)),
+      at: (DateTime(2026, 11, 2)).millisecondsSinceEpoch,
+    );
+    await VideoProgressStore.of(db).putPosition(
+      VideoProgressKey(thirdUid),
+      positionMs: 100 * 1000,
+      at: 1794318869583,
     );
     // 同一条 00001，但各集开头不再有章节点（只剩第一段开头那个）：切集判据给出
     // 「不切」，整条重新被选成标题。
@@ -590,11 +608,14 @@ void main() {
           await db.addToCollection(id, MediaKind.video, uid, userIntent: false);
         }
       }
-      await db.markVideoCompleted('video/legacy-2-1', DateTime(2026, 11, 20));
-      await db.updateVideoBookPosition(
-        'video/legacy-2-2',
-        300 * 1000,
-        playedAt: 1794318869583,
+      await VideoProgressStore.of(db).markCompleted(
+        'video/legacy-2-1',
+        at: (DateTime(2026, 11, 20)).millisecondsSinceEpoch,
+      );
+      await VideoProgressStore.of(db).putPosition(
+        VideoProgressKey('video/legacy-2-2'),
+        positionMs: 300 * 1000,
+        at: 1794318869583,
       );
 
       final DiscLibraryImportReport report = await import(<String>[

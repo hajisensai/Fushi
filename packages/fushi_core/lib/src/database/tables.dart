@@ -74,6 +74,9 @@ class SearchHistoryItems extends Table {
 }
 
 // ── audiobooks ──────────────────────────────────────────────────────
+/// v183（I2）删了 `follow_audio` 列：正文跟随是逐本播放设置，唯一真相在
+/// `audiobook_playback_settings.follow_audio`。旧列 v182 从不读（只认偏好），
+/// `i2/state` 不回填、直接删。
 @DataClassName('AudiobookRow')
 @TableIndex.sql(
   'CREATE UNIQUE INDEX idx_audiobooks_audiobook_id ON audiobooks (audiobook_id) '
@@ -93,7 +96,6 @@ class Audiobooks extends Table {
   IntColumn get matchRatePct => integer().nullable()();
   DateTimeColumn get healthMeasuredAt => dateTime().nullable()();
   TextColumn get healthReason => text().nullable()();
-  BoolColumn get followAudio => boolean().nullable()();
 
   /// v183（I1）：有声书单一身份 `audiobook_identities.audiobook_id`；`''` = 尚未绑定。
   /// 部分唯一索引 `idx_audiobooks_audiobook_id`（`WHERE audiobook_id != ''`）。
@@ -760,7 +762,7 @@ class EpubBooks extends Table {
   TextColumn get mangaReadingMode => text().nullable()();
 
   /// 书「读完」的时间戳（用户手动标记，或读到全书末尾自动写入）；null = 未完成。
-  /// 镜像 [VideoBooks.completedAt]，书架概览「Completed」统计用。跳过后记/附录的
+  /// 镜像视频的看完标记（`video_progress.completed_at`），书架概览「Completed」统计用。跳过后记/附录的
   /// 读者靠手动标记即可计入完成，不再受「必须读到最后一字」限制。
   DateTimeColumn get completedAt => dateTime().nullable()();
 
@@ -916,7 +918,11 @@ class SyncBaselines extends Table {
 }
 
 // ── video_books ─────────────────────────────────────────────────────
-@DataClassName('VideoBookRow')
+/// 视频库的一行（v183 起不含观看进度：进度在 `video_progress`，由引擎
+/// `VideoProgressStore` 独写）。读一律走视图 `video_book_entries`（
+/// 行类 `VideoBookRow`，带上本行 `(book_uid, 0)` 的进度投影）；本表的行类
+/// [VideoBookRecord] 只在写口与迁移里出现。
+@DataClassName('VideoBookRecord')
 class VideoBooks extends Table {
   /// 最近一次导入的分组选择（schema v98）；来源删除后仍保留目录/作品模式。
   /// NULL 是旧视频，按作品模式处理；存在来源时以来源当前设置为准。
@@ -938,33 +944,10 @@ class VideoBooks extends Table {
 
   TextColumn get subtitleSource =>
       text().nullable().map(const PathValueConverter(kSubtitleSourceShape))();
-
-  /// 副字幕源（TODO-857 视频双字幕 Path A）：与 [subtitleSource] 同款四态编码
-  /// （外挂存绝对路径；内嵌存 `embedded:<n>`；关闭存 `off:`；无副字幕存 null）。
-  /// TODO-1312 起副字幕走独立 Dart cue 流（Flutter overlay 副层渲染，可逐字符
-  /// 查词），**不再**由 libmpv `secondary-sid` 自渲染；持久化编码沿用不变。
-  TextColumn get secondarySubtitleSource =>
-      text().nullable().map(const PathValueConverter(kSubtitleSourceShape))();
   TextColumn get subtitleFormat => text().nullable()();
   IntColumn get embeddedSubtitleTrack => integer().nullable()();
   TextColumn get coverPath =>
       text().nullable().map(const StoredPathConverter())();
-  IntColumn get lastPositionMs => integer().withDefault(const Constant(0))();
-
-  /// 最近一次播放的毫秒时刻（schema v85，BUG-1542）；null = 从未播放 / v85 前旧行
-  /// 回填不到。与 [lastPositionMs] **成对写入**（同一个 `updateVideoBookPosition`
-  /// 事务），使「这一行有进度」和「这进度是什么时候留下的」不可能失配。
-  ///
-  /// 有了它，合集续播的锚点才能是「用户刚才在看哪一集」。此前 `VideoBooks` 只有
-  /// 位置没有时刻，`continueMemberIndex` 只能拿「排序位置最靠后的有痕迹成员」当
-  /// 代理——等价于假设用户永远按集号单调前进，用户回头看 PV/补看早期某集后就选错
-  /// （BUG-1542：刚退出 PV 第 1 集，头部显示「继续看 第233集」）。
-  ///
-  /// 为什么不复用 `video_watch_statistics.lastModified`：那是**按天聚合**行的
-  /// mtime，且云聚合合并（`setVideoWatchStatistic`）会改写它 → 不是「本机最近播放
-  /// 这一集」的可靠事实；远端进度经 sync 写进 [lastPositionMs] 时也根本不产生统计
-  /// 行。v85 迁移仍从它回填存量库（唯一可得的历史近似），新写入一律走本列。
-  IntColumn get lastPlayedAt => integer().nullable()();
 
   /// 导入时间（毫秒戳，同 [EpubBooks].importedAt / [SrtBooks].importedAt int
   /// 范式）；null = 旧数据无导入时间。v57 前是 drift DateTime（Unix 秒存储），
@@ -984,24 +967,6 @@ class VideoBooks extends Table {
 
   /// 当前播放到的集索引（对应 [playlistJson] 数组下标）；单视频恒 0。
   IntColumn get currentEpisode => integer().withDefault(const Constant(0))();
-
-  /// 用户选中的音轨（libmpv `AudioTrack.id`）；null=未选过，跟随 libmpv 默认。
-  /// 多集播放列表换集时复用同一值（如选了日语音轨，每集都用日语）。
-  TextColumn get audioTrackId => text().nullable()();
-
-  /// 音画延迟（毫秒）：正值=画面先于文字，查 cue 时把位置往回拨，让字幕与画面对齐。
-  /// 跨重启保留；多集播放列表换集时复用同一值（手动校准一次全片受用）。
-  IntColumn get delayMs => integer().withDefault(const Constant(0))();
-
-  /// 副字幕独立调轴（毫秒，schema v86，TODO-2837 主副字幕分开调轴）。**nullable**
-  /// （区别于 [delayMs] 的 withDefault(0)）：NULL = 未单独设置 = 副字幕跟随
-  /// [delayMs]（与 v86 前「主副共用一个 offset」逐字节一致，Never break
-  /// userspace——旧库升级后全 NULL，行为零变化）；非 NULL = 副字幕独立于主字幕
-  /// 调轴（主副字幕轴不同源时各调各的）。含义与 [delayMs] 同向（正值=字幕延后）。
-  IntColumn get secondaryDelayMs => integer().nullable()();
-
-  /// 视频首次播放进度 ≥ 90% 的时间戳（完成标记）；null = 未完成。统计去重计数用。
-  DateTimeColumn get completedAt => dateTime().nullable()();
 
   /// TODO-817：归属的网络/本地来源库（[MediaSources].id）。可空 = 手动导入无来源。
   /// onDelete:setNull = 移除来源时保留视频（归 NULL），不连坐删条目。
@@ -1457,22 +1422,22 @@ class MediaCollections extends Table {
   /// 系列级音轨偏好（libmpv `AudioTrack.id`，schema v52）。统一合集迁移前多集视频
   /// 共享一行 [VideoBooks]，天然「整片一个音轨」；迁移后每集是独立行、换集不再共享 →
   /// 同系列音轨记忆退化（回归）。把偏好提升回系列容器修根：合集内任一集选音轨即写这里，
-  /// 任一集加载优先读这里（回退各集自己行的 [VideoBooks.audioTrackId]，兼容迁移前已存的
+  /// 任一集加载优先读这里（回退各集自己行的 `video_playback_settings.audio_track_id`，兼容迁移前已存的
   /// per-book 值）。NULL = 系列内没人选过（回退 per-book / libmpv 默认）。无损迁移：
   /// nullable 无 default → 旧库既有行全 NULL = 行为与旧版一致（Never break userspace）。
   TextColumn get audioTrackId => text().nullable()();
 
   /// 系列级字幕调轴（音画延迟，毫秒，schema v52）。与 [audioTrackId] 同款「系列共享」
   /// 语义，恢复统一合集迁移前多集共享一个调轴值的行为。合集内任一集调轴即写这里，任一集
-  /// 加载优先读这里（回退各集自己行的 [VideoBooks.delayMs]）。**nullable**（区别于
-  /// [VideoBooks.delayMs] 的 withDefault(0)）：NULL = 系列内没人调过（回退 per-book / 0），
+  /// 加载优先读这里（回退各集自己的 `video_playback_settings.delay_ms`）。**nullable**（区别于
+  /// 逐条值 NULL 时按 0）：NULL = 系列内没人调过（回退 per-book / 0），
   /// 与「显式调成 0」区分，避免 0 哨兵歧义。无损迁移：nullable 无 default → 旧库既有行全
   /// NULL = 行为与旧版一致（Never break userspace）。
   IntColumn get subtitleDelayMs => integer().nullable()();
 
   /// 系列级**副字幕**独立调轴（毫秒，schema v86，TODO-2837）。与 [subtitleDelayMs]
   /// 同款「系列共享」语义：合集内任一集调副轨轴即写这里，任一集加载优先读这里
-  /// （回退各集自己行的 [VideoBooks.secondaryDelayMs]）。两层都 NULL = 副字幕跟随
+  /// （回退各集自己行的 `video_playback_settings.secondary_delay_ms`）。两层都 NULL = 副字幕跟随
   /// 主字幕调轴（v86 前行为）。无损迁移：nullable 无 default → 旧库既有行全 NULL =
   /// 行为与旧版一致（Never break userspace）。
   IntColumn get secondarySubtitleDelayMs => integer().nullable()();

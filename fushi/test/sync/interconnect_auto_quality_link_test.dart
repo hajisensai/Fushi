@@ -10,6 +10,7 @@ import 'package:fushi/src/sync/remote_video_client.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/video/ffmpeg_backend.dart';
+import 'package:fushi_engine/media/video/host_episode_index.dart';
 import 'package:fushi_engine/media/video/live_transcode.dart';
 import 'package:fushi_engine/sync/aggregate_snapshot.dart';
 import 'package:fushi_engine/sync/collection_manifest.dart';
@@ -198,7 +199,7 @@ void main() {
     // 换一集 = 换一个源：重新按链路对源码率起步。
     final RemoteVideoStreamUrls next = await backend.remoteVideoStreamUrls(
       _videoId,
-      episodeIndex: 1,
+      episodeIndex: const HostEpisodeIndex(1),
     );
     expect(next.streamUrl, contains('/stream?'));
     expect(backend.adaptiveQualityIndex, -1);
@@ -360,7 +361,7 @@ void main() {
       await stop(backend);
       final RemoteVideoStreamUrls second = await backend.remoteVideoStreamUrls(
         _videoId,
-        episodeIndex: 0,
+        episodeIndex: HostEpisodeIndex.single,
       );
       expect(await streamStatus(first.streamUrl), 403);
       expect(await streamStatus(second.streamUrl), 206);

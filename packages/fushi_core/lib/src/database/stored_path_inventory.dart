@@ -185,11 +185,6 @@ final List<StoredPathColumn> kStoredPathColumns =
         empty: EmptyStoredPath.keep,
       ),
       StoredPathColumn(
-        (FushiDatabase db) => db.videoBooks.secondarySubtitleSource,
-        _subtitle,
-        empty: EmptyStoredPath.keep,
-      ),
-      StoredPathColumn(
         (FushiDatabase db) => db.videoBooks.coverPath,
         _bare,
         empty: EmptyStoredPath.toNull,

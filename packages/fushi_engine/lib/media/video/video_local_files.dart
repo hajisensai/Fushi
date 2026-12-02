@@ -22,6 +22,7 @@ import 'package:fushi_core/fushi_core.dart'
     show
         LocalFileDeleteReport,
         VideoBookRow,
+        VideoPlaybackSettingsRow,
         deleteLocalFiles,
         platformPathKey,
         rootRegistry;
@@ -331,22 +332,24 @@ Future<List<String>> _listFileNames(String dir) async {
   }
 }
 
-/// 纯函数：[rows] 引用的、形如本机绝对路径的字幕文件（主 + 副字幕源，按
-/// [platformPathKey] 归一）。
+/// 纯函数：[rows] 引用的、形如本机绝对路径的字幕文件（主字幕源 + [settings] 里这些行的
+/// 副字幕源，按 [platformPathKey] 归一）。
 ///
 /// 与 [referencedLocalVideoPaths] 并用作删除护栏：幸存行手动挂着的外挂字幕，哪怕
 /// 正好躺在被删视频旁边、名字也对得上，也绝不能删。`embedded:<n>` / `off:` 两种
 /// 非路径编码由 [isLocalVideoFilePath] 天然滤掉。
-Set<String> referencedLocalSubtitlePaths(Iterable<VideoBookRow> rows) =>
-    <String>{
-      for (final VideoBookRow row in rows)
-        for (final String? source in <String?>[
-          row.subtitleSource,
-          row.secondarySubtitleSource,
-        ])
-          if (source != null && isLocalVideoFilePath(source))
-            platformPathKey(source.trim()),
-    };
+Set<String> referencedLocalSubtitlePaths(
+  Iterable<VideoBookRow> rows,
+  Map<String, VideoPlaybackSettingsRow> settings,
+) => <String>{
+  for (final VideoBookRow row in rows)
+    for (final String? source in <String?>[
+      row.subtitleSource,
+      settings[row.bookUid]?.secondarySubtitle,
+    ])
+      if (source != null && isLocalVideoFilePath(source))
+        platformPathKey(source.trim()),
+};
 
 /// 把选择器交回的视频路径变成**可长期落库**的路径（反馈 HfXM-ECaE8）。
 ///

@@ -18,15 +18,17 @@ import '../helpers/scan_scale.dart';
 ///
 /// 本测试扫源码、与 `path_rebase_coverage.dart` 的声明**双向**比对：
 ///  1. 各 Drift 表定义文件（[tableSources]：tables.dart 与第 3 批的 batch3_tables.dart）
-///     里名字形似路径的 TextColumn 必须在 [kPathRebaseColumns] 里登记；
+///     里**每个** TextColumn 必须在 [kPathRebaseColumns] 或 [kPathFreeTextColumns] 里显式
+///     登记（不按列名猜；列名形似路径的只许进前者，逐列写处置与理由）；
 ///  2. 登记的列必须真实存在（删了列就要删声明，杜绝陈旧豁免）；
 ///  3. 每条声明必须给出非空理由（豁免要说得出为什么）；
 ///  4. 迁移器的库内改写交给 fushi_core 按路径列清单改写（不留逐表入口）；
 ///  5. pref 侧同规则：lib/ 里名字形似路径的 pref key 字面量必须登记；
 ///  6. 字体 key 的硬编码字面值必须与单一真相编码器 [dbSourcePrefKey] 一致。
 ///
-/// **正则刻意宽松**（`path|dir|root|url|source|file|json`）：宁可多要求几条
-/// `notAPath` 声明，也不放过一个真的存绝对路径的新列。
+/// 表列一侧不靠列名正则挑选（名字不像路径的路径列会漏，F5b 复审实例）：每个 TextColumn
+/// 都要显式登记。正则（`path|dir|root|url|source|file|json`）只剩一个用处：形似路径的列名
+/// 不许进无路径名单，必须逐列写处置理由。pref 一侧仍按键名正则扫字面量（第 5 条）。
 void main() {
   // 所有声明 Drift 表的源文件：新开一个表定义文件就加进来，否则那里的路径列逃过本守卫。
   // 「表文件清单完整」用例反向核对：fushi_core 的 database/ 下凡是声明了 `extends Table`
@@ -137,25 +139,59 @@ void main() {
     );
   });
 
-  test('各表定义文件里每个路径形 TextColumn 都在 kPathRebaseColumns 里登记', () {
-    final Set<String> declared = kPathRebaseColumns
-        .map((PathRebaseColumn c) => '${c.table}.${c.column}')
-        .toSet();
+  /// [kPathFreeTextColumns] 展开成 `表.列`。
+  Set<String> pathFreeIds() => <String>{
+    for (final MapEntry<String, Set<String>> e in kPathFreeTextColumns.entries)
+      for (final String column in e.value) '${e.key}.$column',
+  };
+
+  test('各表定义文件里每个 TextColumn 都显式登记（路径处置或无路径名单）', () {
+    // 不按列名猜：名字不带 path / source 之类的路径列（如 F5b 的
+    // `VideoPlaybackSettings.secondarySubtitle`）以前就从正则底下漏过去。
+    final Set<String> declared = <String>{
+      ...kPathRebaseColumns.map(
+        (PathRebaseColumn c) => '${c.table}.${c.column}',
+      ),
+      ...pathFreeIds(),
+    };
     final List<String> missing =
-        allTextColumns()
-            .where((String id) => pathLikeName.hasMatch(id.split('.').last))
-            .where((String id) => !declared.contains(id))
-            .toList()
+        allTextColumns().where((String id) => !declared.contains(id)).toList()
           ..sort();
     expect(
       missing,
       isEmpty,
       reason:
-          '这些列名形似路径却没在 kPathRebaseColumns 登记。请判定它是否存数据根内'
-          '绝对路径：是 → 在 DataRootMigrator 里补改写并声明 documentsRooted/'
-          'supportRooted；否 → 声明 notAPath/externalUserPath 并写清理由。'
-          '漏改的代价是用户换数据位置后这一列指向的内容全部失效：$missing',
+          '这些 TextColumn 没有登记。请判定它是否存路径：存数据根内绝对路径 → 在 '
+          'fushi_core 路径列清单（kStoredPathColumns）登记并在 kPathRebaseColumns 声明 documentsRooted/'
+          'supportRooted；存外部路径 / 逻辑路径 → 声明 externalUserPath / storedPath；'
+          '不存路径 → 列名形似路径的在 kPathRebaseColumns 声明 notAPath 并写理由，'
+          '其余加进 kPathFreeTextColumns。漏改的代价是用户换数据位置后这一列指向的'
+          '内容全部失效：$missing',
     );
+  });
+
+  test('kPathFreeTextColumns 不与 kPathRebaseColumns 重叠、不收路径形列名、没有陈旧条目', () {
+    final Set<String> declared = kPathRebaseColumns
+        .map((PathRebaseColumn c) => '${c.table}.${c.column}')
+        .toSet();
+    final Set<String> actual = allTextColumns();
+    final List<String> overlap = pathFreeIds().where(declared.contains).toList()
+      ..sort();
+    final List<String> pathLike =
+        pathFreeIds()
+            .where((String id) => pathLikeName.hasMatch(id.split('.').last))
+            .toList()
+          ..sort();
+    final List<String> stale =
+        pathFreeIds().where((String id) => !actual.contains(id)).toList()
+          ..sort();
+    expect(overlap, isEmpty, reason: '同一列登记了两处：$overlap');
+    expect(
+      pathLike,
+      isEmpty,
+      reason: '列名形似路径的列要在 kPathRebaseColumns 逐列写处置与理由：$pathLike',
+    );
+    expect(stale, isEmpty, reason: '这些条目指向已不存在的列，删列时请一并删：$stale');
   });
 
   test('kPathRebaseColumns 里没有陈旧声明（列必须真实存在）', () {

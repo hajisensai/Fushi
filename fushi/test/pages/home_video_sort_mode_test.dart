@@ -22,6 +22,8 @@ import '../helpers/fake_anki_repository.dart';
 import '../helpers/test_platform_services.dart';
 import '../helpers/shell_layout.dart';
 
+import '../helpers/video_progress_seed.dart';
+
 /// 排序交互重设计层次 A（spec 2026-07-12）：视频库「排序方式」菜单端到端接线。
 ///
 /// 锁死三件事：①默认「最近观看」= watch-stats 最新者在前、无记录退导入时间
@@ -114,10 +116,10 @@ void main() {
         bookUid: const Value('video/beta'),
         title: const Value('Beta'),
         videoPath: Value(rootRegistry.toStored('/abs/beta.mp4')),
-        lastPositionMs: const Value(60000),
         importedAt: Value(DateTime(2026, 1, 2).millisecondsSinceEpoch),
       ),
     );
+    await seedVideoProgress(db, 'video/beta', positionMs: 60000);
     // Alpha 第10话：导入最新（1/3），无观看记录。
     await db.upsertVideoBook(
       VideoBooksCompanion(

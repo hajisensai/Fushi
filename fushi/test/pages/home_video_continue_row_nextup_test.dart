@@ -21,6 +21,8 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../helpers/fake_anki_repository.dart';
 import '../helpers/test_platform_services.dart';
 
+import '../helpers/video_progress_seed.dart';
+
 /// 视频首页「继续观看」行的 Next-Up 语义（用户实报）：一集从头看到尾再退出，
 /// 合集就从「继续观看」消失、只剩「下一集」行有它；中途退出的反而在。同一部番在
 /// 首页时有时无，而 hero 大卡的「继续看·第 N 集」早就是「看完 → 下一集」口径。
@@ -124,16 +126,22 @@ void main() {
     int positionMs = 0,
     bool completed = false,
     int? lastPlayedAt,
-  }) => db.upsertVideoBook(
-    VideoBooksCompanion(
-      bookUid: Value<String>(uid),
-      title: Value<String>(title),
-      videoPath: Value<StoredPath?>(rootRegistry.toStored('/abs/$title.mp4')),
-      lastPositionMs: Value<int>(positionMs),
-      completedAt: Value<DateTime?>(completed ? DateTime.now() : null),
-      lastPlayedAt: Value<int?>(lastPlayedAt),
-    ),
-  );
+  }) async {
+    await db.upsertVideoBook(
+      VideoBooksCompanion(
+        bookUid: Value<String>(uid),
+        title: Value<String>(title),
+        videoPath: Value<StoredPath?>(rootRegistry.toStored('/abs/$title.mp4')),
+      ),
+    );
+    await seedVideoProgress(
+      db,
+      uid,
+      positionMs: positionMs,
+      playedAt: lastPlayedAt,
+      completedAt: completed ? DateTime.now() : null,
+    );
+  }
 
   Finder continueCard(int cid) =>
       find.byKey(ValueKey<String>('home_video_continue_collection_$cid'));

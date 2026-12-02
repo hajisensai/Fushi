@@ -20,6 +20,8 @@ import 'package:fushi_engine/utils/misc/safe_file_name.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 
+import 'package:fushi_engine/media/video/progress/video_progress_store.dart';
+
 /// 内置引擎替身：一个种子，save_path 就是本机目录；改名真的改磁盘（与
 /// libtorrent `rename_file` 一样由引擎动文件）。
 class _FakeBackend implements TorrentBackend {
@@ -309,8 +311,15 @@ void main() {
           title: 'ぼっち・ざ・ろっく！ Re:',
           videoPath: rootRegistry.toStored(video),
           subtitleSource: Value<String?>(subtitle),
-          secondarySubtitleSource: const Value<String?>('embedded:2'),
-          lastPositionMs: const Value<int>(12345),
+        ),
+      );
+      await VideoProgressStore.of(
+        db,
+      ).putPosition(VideoProgressKey('video/re'), positionMs: 12345, at: 0);
+      await db.patchVideoPlaybackSettings(
+        'video/re',
+        const VideoPlaybackSettingsCompanion(
+          secondarySubtitle: Value<String?>('embedded:2'),
         ),
       );
       await db
@@ -381,7 +390,10 @@ void main() {
         p.normalize(newVideo()),
       );
       expect(row.subtitleSource, p.normalize(newSubtitle()));
-      expect(row.secondarySubtitleSource, 'embedded:2');
+      expect(
+        (await db.getVideoPlaybackSettings('video/re'))?.secondarySubtitle,
+        'embedded:2',
+      );
       expect(row.lastPositionMs, 12345);
       final List<VideoFileSpecRow> specs = await db
           .select(db.videoFileSpecs)
@@ -894,9 +906,11 @@ void main() {
           videoPath: rootRegistry.toStored(path ?? video),
           subtitleSource: Value<String?>(path == null ? subtitle : null),
           sourceId: Value<int?>(sourceId),
-          lastPositionMs: const Value<int>(777),
         ),
       );
+      await VideoProgressStore.of(
+        db,
+      ).putPosition(VideoProgressKey(uid), positionMs: 777, at: 0);
       return db
           .into(db.videoMetadataWorks)
           .insert(

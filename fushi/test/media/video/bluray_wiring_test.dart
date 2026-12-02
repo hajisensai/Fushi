@@ -21,7 +21,6 @@ VideoBookRow _row({required String videoPath}) => VideoBookRow(
   videoPath: rootRegistry.toStored(videoPath),
   currentEpisode: 0,
   lastPositionMs: 0,
-  delayMs: 0,
   importedAt: 0,
 );
 

@@ -319,7 +319,7 @@ void main() {
     inspectOnly: inspectOnly,
   );
 
-  String key() => GalLookupSurfaceProfileV1.preferenceKeyForExePath(_exePath);
+  String key() => GalLookupSurfaceProfileV1.storeKeyForExePath(_exePath);
 
   GalLookupSurfaceVariantV1 measuredVariant({
     GalLookupReferenceClientV1 client = _client,

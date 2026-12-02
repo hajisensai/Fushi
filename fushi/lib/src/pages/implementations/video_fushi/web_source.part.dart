@@ -405,10 +405,13 @@ extension _VideoWebSource on _VideoFushiPageState {
   /// 页面（登录页在有视频之前就要能用）。
   Future<void> _initWebSource(VideoBookRow row) async {
     _setLoadingPhase(_VideoLoadPhase.connecting);
-    _delayMs = row.delayMs;
-    _secondaryDelayMs = row.secondaryDelayMs;
-    _playbackSpeed = _readPersistedSpeed();
-    _playbackVolume = _readPersistedVolume();
+    final VideoPlaybackSettingsRow? playbackRow = await _playbackSettings.row(
+      row.bookUid,
+    );
+    _delayMs = playbackRow?.delayMs ?? 0;
+    _secondaryDelayMs = playbackRow?.secondaryDelayMs;
+    _playbackSpeed = await _readPersistedSpeed();
+    _playbackVolume = await _readPersistedVolume();
     _subtitleStyle = VideoSubtitleStyle.decode(appModel.videoSubtitleStyle);
     _asbConfig = VideoAsbplayerConfig.decode(appModel.videoAsbplayerConfig);
     _controlLayoutNotifier.value = appModel.videoControlLayout;
@@ -441,6 +444,7 @@ extension _VideoWebSource on _VideoFushiPageState {
       onPageLookup: _onWebPageLookup,
       hoverLookupModifier: () => ReaderFushiSource.instance.hoverLookupModifier,
       onSeekDone: (WebVideoSeekDone done) => _webPlatform?.applySeekDone(done),
+      onDocumentReady: () => _webPlatform?.applyDocumentReplaced(),
       onCommandFailed: (String command, String _) =>
           _webPlatform?.applyCommandFailed(command),
       onTrackFailed: _onWebTrackFailed,
@@ -498,7 +502,7 @@ extension _VideoWebSource on _VideoFushiPageState {
     }
     controller.setDelayMs(_delayMs);
     controller.setSecondaryDelayMs(_secondaryDelayMs);
-    controller.onPositionWrite = _persistWebPosition;
+    controller.onPositionWrite = _recordWebProgress;
     _titleNotifier.value = row.title;
     session.mainFrameUrl.addListener(_onWebNav);
     _rebuild(() {
@@ -554,12 +558,15 @@ extension _VideoWebSource on _VideoFushiPageState {
     }
   }
 
-  /// 进度写库：与本地书同一条 [_persistPosition]（lastPositionMs + 远端进度镜像 + 片长），
-  /// 但播放头不足 [kWebVideoMinPersistPositionMs] 不算「看过」（站点自己从片头起播 /
-  /// 片头广告，不能把已有进度抹成 0）。
-  Future<void> _persistWebPosition(String uid, int posMs) async {
-    if (posMs < kWebVideoMinPersistPositionMs) return;
-    await _persistPosition(uid, posMs);
+  /// 进度写库：与本地书同一个写入口 [_recordProgress]（断点 + 片长），按远端流的门槛
+  /// 记（[VideoProgressSource.remotePlayback]）：播放头近起点不算「看过」（站点自己从
+  /// 片头起播 / 片头广告，不能把已有进度抹成 0）。
+  Future<void> _recordWebProgress(String uid, int posMs) async {
+    await _recordProgress(
+      VideoProgressKey(uid),
+      posMs,
+      source: VideoProgressSource.remotePlayback,
+    );
   }
 
   /// 页面快照 → 播放器状态；换集 / 有无视频的切换驱动选轨、输入归属与布局。
@@ -704,6 +711,10 @@ extension _VideoWebSource on _VideoFushiPageState {
     } catch (e, st) {
       ErrorLogService.instance.log('VideoFushi.webEpisode', e, st);
     }
+    // 这一集的两条调轴在逐条播放设置里（v183 F5b）。
+    final VideoPlaybackSettingsRow? playbackRow = row == null
+        ? null
+        : await _playbackSettings.row(row.bookUid);
     if (_webBindingEpisodeUrl == url) _webBindingEpisodeUrl = null;
     final WebVideoPlaybackState? latest = session.lastState;
     if (!mounted ||
@@ -715,13 +726,20 @@ extension _VideoWebSource on _VideoFushiPageState {
       return;
     }
     final VideoBookRow bound = row;
+    // 站内换到了另一集（落到另一本书上）：新一程，上一集还在途的任务（含各类任务票）
+    // 作废。网页档的断点由站点状态回调按书落（[_recordWebProgress]），旧一程没有要
+    // 另落的。
+    _episodeSlot.open(
+      _localEpisodeIdentity(bound.bookUid),
+      exit: const VideoEpisodeExit.discard(),
+    );
     _rebuild(() {
       _webEpisodeBookUid = bound.bookUid;
       _webBoundEpisodeUrl = url;
       _bookRow = bound;
       _title = bound.title;
-      _delayMs = bound.delayMs;
-      _secondaryDelayMs = bound.secondaryDelayMs;
+      _delayMs = playbackRow?.delayMs ?? 0;
+      _secondaryDelayMs = playbackRow?.secondaryDelayMs;
       _favoritedVideoSentences.clear();
       _webTrackSel.clearTracks();
     });

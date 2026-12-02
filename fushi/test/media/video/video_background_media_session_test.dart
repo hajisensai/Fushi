@@ -4,6 +4,7 @@ import 'package:audio_service/audio_service.dart' as ag;
 import 'package:audio_session/audio_session.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/media/playback/playback_hold_set.dart';
 import 'package:fushi/src/media/video/video_background_media_session.dart';
 import 'package:fushi/src/models/audio_controller.dart';
 import 'package:fushi/src/utils/misc/fushi_audio_handler.dart';
@@ -174,6 +175,7 @@ void main() {
     late _Controls controls;
     late FushiAudioHandler handler;
     late DateTime now;
+    late PlaybackHoldSet holds;
     bool full = true;
 
     VideoBackgroundMediaSession build() => VideoBackgroundMediaSession(
@@ -181,6 +183,7 @@ void main() {
       handler: () async => handler,
       controls: controls.controls,
       fullNotification: () => full,
+      holds: holds,
       focus: focus,
       now: () => now,
     );
@@ -188,6 +191,13 @@ void main() {
     setUp(() {
       audio = AudioController();
       target = _FakeTarget();
+      holds = PlaybackHoldSet(
+        CallbackPlaybackHoldTarget(
+          isPlaying: () => target.isPlaying,
+          pause: () => unawaited(target.pause()),
+          resume: () => unawaited(target.play()),
+        ),
+      );
       focus = _FakeFocus();
       controls = _Controls();
       handler = _handler();
@@ -277,6 +287,37 @@ void main() {
         AudioInterruptionEvent(true, AudioInterruptionType.pause),
       );
       controls.play.add(MediaPlayIntent.pause);
+      focus.interruptionsCtrl.add(
+        AudioInterruptionEvent(false, AudioInterruptionType.pause),
+      );
+      expect(target.isPlaying, isFalse);
+      await session.release();
+    });
+
+    test('打断与页内查词同一份记账：打断结束时查词还按着不续播，查词关掉才续', () async {
+      final VideoBackgroundMediaSession session = build();
+      await session.engage(target, () => _info);
+      focus.interruptionsCtrl.add(
+        AudioInterruptionEvent(true, AudioInterruptionType.pause),
+      );
+      expect(target.isPlaying, isFalse);
+      holds.acquire(PlaybackHoldReason.lookup);
+      focus.interruptionsCtrl.add(
+        AudioInterruptionEvent(false, AudioInterruptionType.pause),
+      );
+      expect(target.isPlaying, isFalse, reason: '查词还开着');
+      holds.release(PlaybackHoldReason.lookup);
+      expect(target.isPlaying, isTrue);
+      await session.release();
+    });
+
+    test('系统没说能恢复的打断：暂停、结束也不续播', () async {
+      final VideoBackgroundMediaSession session = build();
+      await session.engage(target, () => _info);
+      focus.interruptionsCtrl.add(
+        AudioInterruptionEvent(true, AudioInterruptionType.unknown),
+      );
+      expect(target.isPlaying, isFalse);
       focus.interruptionsCtrl.add(
         AudioInterruptionEvent(false, AudioInterruptionType.pause),
       );

@@ -60,9 +60,10 @@ final class VideoFingerprintEnrichment implements EnrichmentHandler {
       unitType: EnrichmentUnitType.video,
       liveUnitsSql: 'SELECT book_uid FROM video_books',
     );
+    // 读模型视图（`VideoBookRow`，第 3 批 H1）：`video_books` 表本身的数据类不带进度投影。
     final List<VideoBookRow> rows = await _db
         .customSelect(
-          'SELECT v.* FROM video_books v '
+          'SELECT v.* FROM video_book_entries v '
           'WHERE NOT EXISTS (SELECT 1 FROM video_content_fingerprints f '
           'WHERE f.book_uid = v.book_uid) '
           'AND NOT EXISTS (SELECT 1 FROM library_enrichment_jobs j '
@@ -74,11 +75,12 @@ final class VideoFingerprintEnrichment implements EnrichmentHandler {
           ],
           readsFrom: <ResultSetImplementation<dynamic, dynamic>>{
             _db.videoBooks,
+            _db.videoProgressRecords,
             _db.videoContentFingerprints,
             _db.libraryEnrichmentJobs,
           },
         )
-        .asyncMap((QueryRow row) => _db.videoBooks.mapFromRow(row))
+        .asyncMap((QueryRow row) => _db.videoBookEntries.mapFromRow(row))
         .get();
     final List<EnrichmentUnit> units = <EnrichmentUnit>[
       for (final VideoBookRow row in rows)

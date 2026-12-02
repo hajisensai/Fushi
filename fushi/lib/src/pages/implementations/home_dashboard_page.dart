@@ -50,7 +50,6 @@ import 'package:fushi_engine/media/collections/shelf_sort.dart'
     show shelfReadFraction;
 import 'package:fushi/src/media/kavita/kavita_api_registry.dart';
 import 'package:fushi/src/media/kavita/kavita_progress_refresher.dart';
-import 'package:fushi/src/media/video/video_duration_pref.dart';
 import 'package:fushi/src/media/media_cover_source.dart';
 import 'package:fushi_engine/media/tracking/media_tracking_repository.dart';
 import 'package:fushi_engine/media/tracking/media_tracking_service.dart';
@@ -3198,7 +3197,6 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
     // 侧栏首页速览用同一个函数（BUG-5331）；这里只把单元映射成卡片条目。
     final ({bool mediaServers, bool audiobookshelf, String signature}) gates =
         _serverContinueGates(appModel);
-    final PreferencesRepository prefs = appModel.prefsRepo;
     final List<HomeContinueUnit> units = composeHomeContinue(
       HomeContinueInputs(
         books: books,
@@ -3211,9 +3209,6 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
         collectionNamesById: _collectionNamesById,
         videoIndex: _videoIndex,
         videoWatchAtByUid: _videoWatchAtByUid,
-        videoDurationMsOf: (String bookUid) => videoDurationMsFromPref(
-          prefs.getPref(videoDurationPrefKey(bookUid)),
-        ),
         videoResumeTargetOf: _collectionResumeTarget,
         localMediaServerItemKeyOf: localMediaServerItemKeyOfVideo,
         games: _games,
@@ -4152,12 +4147,7 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
   ({VideoBookRow row, int index, int count})? _computeResumeTarget(
     List<VideoBookRow> sorted,
   ) {
-    final PreferencesRepository prefs = ref.read(appProvider).prefsRepo;
-    return homeContinueVideoResumeTarget(
-      sorted,
-      durationMsOf: (String bookUid) =>
-          videoDurationMsFromPref(prefs.getPref(videoDurationPrefKey(bookUid))),
-    );
+    return homeContinueVideoResumeTarget(sorted);
   }
 
   /// 「继续」卡封面本体（远端 / 视频 / 游戏 / 书四路）。封面行不再挂标题文字，

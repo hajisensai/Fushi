@@ -21,6 +21,9 @@ import 'package:http/testing.dart';
 import 'package:path/path.dart' as p;
 import '../support/app_host_test_assembly.dart';
 
+import '../helpers/video_progress_seed.dart';
+import '../helpers/video_progress_fields.dart';
+
 /// iPad 经互联看电脑上的视频，与「下载到本机再看」的三处差异（反馈 _sZllpFQWm）：
 ///
 /// - BUG-3613：host 刮削把 `VideoBooks.title` 改成分集名后，client 按标题解析季号
@@ -582,17 +585,20 @@ void main() {
       );
     }
 
-    test('host 只有行位置（无 prefs）：清单戳是 importedAt，与 GET 相同', () async {
+    // 第 3 批 H1：断点只有 `video_progress` 一份（不再是「行位置 + prefs」两份取较新），
+    // 时刻未知的断点戳就是 0（迁移时 `last_played_at` 为空的存量断点），不拿 importedAt
+    // 冒充；清单与 GET 读同一行，给出同一对 (位置, 戳)。
+    test('时刻未知的断点（戳 0）：清单与 GET 相同，不拿 importedAt 冒充戳', () async {
       const int importedMs = 1700000000000;
       await db.upsertVideoBook(
         VideoBooksCompanion.insert(
           bookUid: 'video/row-only',
           title: 'Row only',
           videoPath: rootRegistry.toStored(writeVideo('RowOnly.mkv', 16).path),
-          lastPositionMs: const Value(90000),
           importedAt: const Value(importedMs),
         ),
       );
+      await seedVideoProgress(db, 'video/row-only', positionMs: 90000);
 
       final ({int positionMs, int updatedAtMs}) listed = await listedPosition(
         'video/row-only',
@@ -600,37 +606,7 @@ void main() {
       final ({int positionMs, int updatedAtMs}) viaGet = await endpointPosition(
         'video/row-only',
       );
-      expect(viaGet, (positionMs: 90000, updatedAtMs: importedMs));
-      expect(listed, viaGet);
-    });
-
-    test('prefs 戳早于 importedAt：清单与 GET 取同一个胜者', () async {
-      const int importedMs = 1700000000000;
-      await db.upsertVideoBook(
-        VideoBooksCompanion.insert(
-          bookUid: 'video/both',
-          title: 'Both',
-          videoPath: rootRegistry.toStored(writeVideo('Both.mkv', 16).path),
-          lastPositionMs: const Value(90000),
-          importedAt: const Value(importedMs),
-        ),
-      );
-      await db.setPrefTyped<int>(
-        videoRemotePositionPrefKey('video/both'),
-        30000,
-      );
-      await db.setPrefTyped<int>(
-        videoRemotePositionAtPrefKey('video/both'),
-        importedMs - 1000,
-      );
-
-      final ({int positionMs, int updatedAtMs}) listed = await listedPosition(
-        'video/both',
-      );
-      final ({int positionMs, int updatedAtMs}) viaGet = await endpointPosition(
-        'video/both',
-      );
-      expect(viaGet, (positionMs: 90000, updatedAtMs: importedMs));
+      expect(viaGet, (positionMs: 90000, updatedAtMs: 0));
       expect(listed, viaGet);
     });
 
@@ -641,18 +617,12 @@ void main() {
           bookUid: 'video/newer',
           title: 'Newer',
           videoPath: rootRegistry.toStored(writeVideo('Newer.mkv', 16).path),
-          lastPositionMs: const Value(90000),
           importedAt: const Value(importedMs),
         ),
       );
-      await db.setPrefTyped<int>(
-        videoRemotePositionPrefKey('video/newer'),
-        120000,
-      );
-      await db.setPrefTyped<int>(
-        videoRemotePositionAtPrefKey('video/newer'),
-        importedMs + 5000,
-      );
+      await seedVideoProgress(db, 'video/newer', positionMs: 90000);
+      await setTestVideoPositionMs(db, 'video/newer', 120000);
+      await setTestVideoPositionAt(db, 'video/newer', importedMs + 5000);
 
       final ({int positionMs, int updatedAtMs}) listed = await listedPosition(
         'video/newer',

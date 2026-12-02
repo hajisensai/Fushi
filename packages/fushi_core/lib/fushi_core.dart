@@ -1,6 +1,7 @@
 library fushi_core;
 
 export 'src/database/activity_event_types.dart';
+export 'src/database/audiobook_state_store.dart';
 export 'src/database/batch3_tables.dart';
 export 'src/database/book_format.dart';
 export 'src/database/collection_order.dart';
@@ -30,11 +31,13 @@ export 'src/database/migrations/v183/segments.dart'
         kV183Steps,
         kV183LedgerSegmentId,
         pendingV183Segments;
+export 'src/database/migrations/v183/state_family_dispositions.dart';
 export 'src/database/db_disk_space.dart';
 export 'src/database/db_schema_version.dart';
 export 'src/database/database_check.dart';
 export 'src/database/sql_functions.dart';
 export 'src/database/sqlite_busy_timeout.dart';
+export 'src/database/state_sync.dart';
 export 'src/database/epub_book_meta.dart';
 export 'src/database/media_image_kind.dart';
 export 'src/database/media_kind.dart';
@@ -60,6 +63,7 @@ export 'src/database/sync_tombstone_kind.dart';
 export 'src/database/srs_rows.dart';
 export 'src/database/tables.dart';
 export 'src/database/tag_host_kind.dart';
+export 'src/database/video_book_entries_view.dart';
 export 'src/prefs/load_state.dart';
 export 'src/prefs/pref_key.dart';
 export 'src/prefs/prefs_core.dart';

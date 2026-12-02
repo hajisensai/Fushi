@@ -451,6 +451,9 @@ const Map<String, BackupTableRule> backupTableRules = <String, BackupTableRule>{
   // E5 增强作业（§3.4）：单元身份属于本机书库，恢复后由扫描重新入列。
   'library_enrichment_jobs': BackupTableRule.alwaysStripped(),
   // H1 视频进度（§3.6）、I2 有声书位置（§3.8）、F5b TTS 朗读断点：备份「进度」类别。
+  // video_progress 另随 video_books 行级裁剪：_retainVideos 剪掉的视频连带剪它的进度行
+  // （本地视频的进度行键就是 book_uid）。视图 video_book_entries 对它左连接，整表清空
+  // 只让视频按「没看过」投影，视频行照常可见。
   // tts_resume_ 旧键族归「设置」类别只是没登记时的默认策略；它是续读位置，与有声书
   // 位置同类（集成方代拍，见 #4752 正文「F5b 备份去向」、拍板台
   // design-b3-f5b-backup-sync）。
@@ -469,7 +472,8 @@ const Map<String, BackupTableRule> backupTableRules = <String, BackupTableRule>{
     '无类别：随 audiobooks / srt_books（I1 _retainAudiobooks 剪无主行）',
   ),
   // I2 有声书逐本播放设置、F5b 视频逐条 / 逐系列播放设置：备份「设置」类别（旧偏好键
-  // 一直随设置类别走）。
+  // 一直随设置类别走）。逐系列设置的键是合集的本机自增 id，「保留本机设置」回灌时按合集
+  // 语义身份改指（restore.part `_snapshotRebinders`）。
   'audiobook_playback_settings': BackupTableRule.follows(<BackupCategory>{
     BackupCategory.settings,
   }),
@@ -506,6 +510,37 @@ const Map<String, BackupTableRule> backupTableRules = <String, BackupTableRule>{
   'lnreader_plugins': BackupTableRule.deviceLocal(),
   'lnreader_stores': BackupTableRule.deviceLocal(),
 };
+
+/// 跟着 [category] 走的表（[backupTableRules] 里 `follows` 且含该类别），按规则表顺序
+/// （同组子表在前）。类别的剥离面、计数面与「保留本机」回灌面都从这里派生，不再各自
+/// 手写表名：新表登记进规则表就自动跟上（以前进度类别的计数只数 `reader_positions` +
+/// `bookmarks`，剥离却另有一份名单，两边一漂移就静默丢数据）。
+List<String> backupTablesFollowing(BackupCategory category) => <String>[
+  for (final MapEntry<String, BackupTableRule> e in backupTableRules.entries)
+    if (e.value.fate == BackupTableFate.followsCategories &&
+        e.value.categories.contains(category))
+      e.key,
+];
+
+/// 覆盖导入时从本机恢复前快照整表回灌的表面（都走
+/// `BackupRestoreService._reapplyTableFromSnapshot`）：设备本地表、「保留本机设置」时回灌
+/// 的设置类别表与配置档案层、词典层、收藏句。这些表若有整数外键指向随包恢复的表（自增
+/// id 已换成备份包里的），原样拷回就撞外键或挂错行，必须登记改指法
+/// （[backupSnapshotRebinderTablesForTesting]）。守卫 `backup_table_rules_guard_test.dart`
+/// 用 `PRAGMA foreign_key_list` 核对两边一致。
+@visibleForTesting
+Set<String> get backupLocalReapplySurfaceForTesting => <String>{
+  ..._deviceLocalTables,
+  ...backupTablesFollowing(BackupCategory.settings),
+  ...BackupRestoreService._settingsLayerTables,
+  ...BackupRestoreService._dictionaryLayerTables,
+  'favorite_sentences',
+};
+
+/// 回灌时按语义身份改指外键的表（`BackupRestoreService._snapshotRebinders`）。
+@visibleForTesting
+Set<String> get backupSnapshotRebinderTablesForTesting =>
+    BackupRestoreService._snapshotRebinders.keys.toSet();
 
 /// 守卫测试用：各段专门剥离逻辑点名的表清单，用来核对与 [backupTableRules]
 /// 不漂移。

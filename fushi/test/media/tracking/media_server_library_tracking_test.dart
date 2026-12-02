@@ -1,4 +1,3 @@
-import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
@@ -11,6 +10,8 @@ import 'package:fushi_engine/media/tracking/media_tracking_service.dart';
 import 'package:fushi_engine/media/tracking/remote_anime_link.dart';
 import 'package:fushi_engine/media/tracking/tracking_provider.dart';
 import 'package:fushi_engine/media/tracking/tracking_subject_search.dart';
+
+import '../../helpers/video_progress_seed.dart';
 
 /// T1 F3: a library row added from a media server (`media-server://`) has
 /// one tracking identity, its server's (episode / season), whatever the
@@ -123,10 +124,12 @@ void main() {
             'media-server://item$number/The Ramparts of Ice - S01E0'
             '$number',
           ),
-          completedAt: Value<DateTime?>(
-            number == 1 ? DateTime(2026, 11, 11) : null,
-          ),
         ),
+      );
+      await seedVideoProgress(
+        db,
+        'item$number',
+        completedAt: number == 1 ? DateTime(2026, 11, 11) : null,
       );
     }
     final int id = await db.createMediaCollection(

@@ -16,20 +16,15 @@ import 'package:fushi_engine/media/video/subtitle/asr_proofread/video_subtitle_p
 import 'package:fushi_engine/media/video/video_book_repository.dart';
 import 'package:fushi_engine/media/video/video_local_files.dart'
     show isPickerImportCopyPath;
+import 'package:fushi_engine/media/video/video_playback_settings_store.dart';
 import 'package:fushi_engine/sync/deletion_propagation.dart';
-import 'package:fushi_engine/sync/fushi_library_host_service.dart'
-    show
-        videoRemoteAudioTrackAtPrefKey,
-        videoRemoteAudioTrackPrefKey,
-        videoRemoteDelayAtPrefKey,
-        videoRemoteDelayPrefKey,
-        videoRemotePositionAtPrefKey,
-        videoRemotePositionPrefKey,
-        videoRemoteSecondaryDelayAtPrefKey,
-        videoRemoteSecondaryDelayPrefKey;
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
+
+import '../../helpers/video_progress_seed.dart';
+import 'package:fushi_engine/media/video/progress/video_progress_store.dart';
+import '../../helpers/video_progress_fields.dart';
 
 class _PausingDeleteVideoBookRepository extends VideoBookRepository {
   _PausingDeleteVideoBookRepository(super.db);
@@ -88,7 +83,11 @@ void main() {
       expect(cues, hasLength(1));
       expect(cues.first.text, 'hello');
 
-      await repo.updatePosition('video/1', 5000);
+      await repo.progress.putPosition(
+        VideoProgressKey('video/1'),
+        positionMs: 5000,
+        at: DateTime.now().millisecondsSinceEpoch,
+      );
       final row2 = await repo.getByBookUid('video/1');
       expect(row2!.lastPositionMs, 5000);
     },
@@ -137,10 +136,9 @@ void main() {
           title: Value('Relocated'),
           videoPath: Value(rootRegistry.toStored('/old/movie.mp4')),
           subtitleSource: Value('/old/movie.srt'),
-          lastPositionMs: Value(1234),
-          delayMs: Value(250),
         ),
       );
+      await seedVideoProgress(db, 'video/relocated', positionMs: 1234);
 
       await repo.updateLocalMediaPaths(
         'video/relocated',
@@ -153,7 +151,6 @@ void main() {
       expect(row.subtitleSource, '/new/movie.srt');
       expect(row.title, 'Relocated');
       expect(row.lastPositionMs, 1234);
-      expect(row.delayMs, 250);
     },
   );
 
@@ -168,11 +165,9 @@ void main() {
         title: Value('Relink'),
         videoPath: Value(rootRegistry.toStored('/cleared/cache/movie.mp4')),
         subtitleSource: Value('/keep/movie.srt'),
-        audioTrackId: Value('aid1'),
-        lastPositionMs: Value(4321),
-        delayMs: Value(180),
       ),
     );
+    await seedVideoProgress(db, 'video/relink', positionMs: 4321);
 
     // Missing-video relink: only videoPath is passed (subtitleSource absent).
     // Everything else must survive so playback resumes with prior state.
@@ -184,9 +179,7 @@ void main() {
     final VideoBookRow row = (await repo.getByBookUid('video/relink'))!;
     expect(rootRegistry.readPathNullable(row.videoPath), '/new/real/movie.mp4');
     expect(row.subtitleSource, '/keep/movie.srt');
-    expect(row.audioTrackId, 'aid1');
     expect(row.lastPositionMs, 4321);
-    expect(row.delayMs, 180);
     expect(row.title, 'Relink');
   });
 
@@ -235,8 +228,7 @@ void main() {
     },
   );
 
-  test('updateSecondarySubtitleSource round-trips independently of '
-      'primary subtitle (TODO-857)', () async {
+  test('副字幕源存在逐条播放设置里，与主字幕互不影响（TODO-857；v183 F5b）', () async {
     final db = FushiDatabase.forTesting(NativeDatabase.memory());
     addTearDown(db.close);
     final repo = VideoBookRepository(db);
@@ -248,24 +240,30 @@ void main() {
       ),
     );
 
-    // Fresh row: secondary subtitle defaults to NULL (no secondary subtitle).
-    expect(
-      (await repo.getByBookUid('video/dual'))!.secondarySubtitleSource,
-      isNull,
-    );
+    final VideoPlaybackSettingsStore settings = VideoPlaybackSettingsStore(db);
+    // Fresh row: no secondary subtitle.
+    expect((await settings.row('video/dual'))?.secondarySubtitle, isNull);
 
     // Set primary + secondary to different sources; both persist independently.
     await repo.updateSubtitleSource('video/dual', 'embedded:0');
-    await repo.updateSecondarySubtitleSource('video/dual', 'embedded:1');
-    final row = (await repo.getByBookUid('video/dual'))!;
-    expect(row.subtitleSource, 'embedded:0');
-    expect(row.secondarySubtitleSource, 'embedded:1');
+    await settings.stampSecondarySubtitle('video/dual', 'embedded:1');
+    expect(
+      (await repo.getByBookUid('video/dual'))!.subtitleSource,
+      'embedded:0',
+    );
+    expect((await settings.row('video/dual'))!.secondarySubtitle, 'embedded:1');
 
-    // Clearing secondary (null) leaves primary untouched.
-    await repo.updateSecondarySubtitleSource('video/dual', null);
-    final row2 = (await repo.getByBookUid('video/dual'))!;
-    expect(row2.subtitleSource, 'embedded:0');
-    expect(row2.secondarySubtitleSource, isNull);
+    // Clearing secondary (null) leaves primary untouched; the clear is stamped.
+    await settings.stampSecondarySubtitle('video/dual', null);
+    expect(
+      (await repo.getByBookUid('video/dual'))!.subtitleSource,
+      'embedded:0',
+    );
+    final VideoPlaybackSettingsRow cleared = (await settings.row(
+      'video/dual',
+    ))!;
+    expect(cleared.secondarySubtitle, isNull);
+    expect(cleared.secondarySubtitleAt, greaterThan(0));
   });
 
   // video-36k：循环判重的调用方读一次整表建查表，口径与 findByVideoPath 相同。
@@ -359,7 +357,7 @@ void main() {
   test(
     'per-episode position survives a playlistJson round-trip via repo',
     () async {
-      // Mirrors the exit-flush path: VideoFushiPage._persistPosition encodes the
+      // Mirrors the exit-flush path: VideoFushiPage._recordLocalProgress encodes the
       // updated _episodes back to playlistJson; on re-open _init reads
       // entry.positionMs and seeks there. This locks the persistence half.
       final db = FushiDatabase.forTesting(NativeDatabase.memory());
@@ -402,11 +400,18 @@ void main() {
         currentEpisode: Value(3),
       ),
     );
-    // 本机播放路径留下的进度 + 镜像键（video_fushi_page._persistPosition 同形）。
-    await repo.updatePosition('video/ep2', 2000, playedAt: 5000);
-    await db.markVideoCompleted('video/ep2', DateTime(2026, 1, 1));
-    await db.setPrefTyped<int>(videoRemotePositionPrefKey('video/ep2'), 2000);
-    await db.setPrefTyped<int>(videoRemotePositionAtPrefKey('video/ep2'), 5000);
+    // 本机播放路径留下的进度 + 镜像键（video_fushi_page._recordLocalProgress 同形）。
+    await repo.progress.putPosition(
+      const VideoProgressKey('video/ep2'),
+      positionMs: 2000,
+      at: 5000,
+    );
+    await VideoProgressStore.of(db).markCompleted(
+      'video/ep2',
+      at: (DateTime(2026, 1, 1)).millisecondsSinceEpoch,
+    );
+    await setTestVideoPositionMs(db, 'video/ep2', 2000);
+    await setTestVideoPositionAt(db, 'video/ep2', 5000);
 
     final int before = DateTime.now().millisecondsSinceEpoch;
     await repo.clearWatchProgress('video/ep2');
@@ -417,12 +422,12 @@ void main() {
     expect(row.completedAt, isNull);
     expect(row.currentEpisode, 0);
     expect(
-      await db.getPrefTyped<int>(videoRemotePositionPrefKey('video/ep2'), -1),
+      await testVideoPositionMs(db, 'video/ep2'),
       0,
       reason: '镜像位置也归零，否则 host 清单读到的还是旧进度',
     );
     expect(
-      await db.getPrefTyped<int>(videoRemotePositionAtPrefKey('video/ep2'), 0),
+      await testVideoPositionAt(db, 'video/ep2'),
       greaterThanOrEqualTo(before),
       reason:
           '时间戳必须盖成现在：LWW 里「清除」要严格新于 host 的旧进度才推得出去，'
@@ -430,7 +435,7 @@ void main() {
     );
   });
 
-  test('updateDelayMs round-trips the A/V delay', () async {
+  test('stampDelay round-trips the A/V delay (逐条播放设置，v183 F5b)', () async {
     final db = FushiDatabase.forTesting(NativeDatabase.memory());
     addTearDown(db.close);
     final repo = VideoBookRepository(db);
@@ -442,15 +447,15 @@ void main() {
       ),
     );
 
-    // Default is 0; negative and positive both persist.
-    final row0 = await repo.getByBookUid('video/d');
-    expect(row0!.delayMs, 0);
+    final VideoPlaybackSettingsStore settings = VideoPlaybackSettingsStore(db);
+    // Default is no row (reads as 0); negative and positive both persist.
+    expect((await settings.row('video/d'))?.delayMs, isNull);
 
-    await repo.updateDelayMs('video/d', -350);
-    expect((await repo.getByBookUid('video/d'))!.delayMs, -350);
+    await settings.stampDelay('video/d', -350);
+    expect((await settings.row('video/d'))!.delayMs, -350);
 
-    await repo.updateDelayMs('video/d', 1200);
-    expect((await repo.getByBookUid('video/d'))!.delayMs, 1200);
+    await settings.stampDelay('video/d', 1200);
+    expect((await settings.row('video/d'))!.delayMs, 1200);
   });
 
   test(
@@ -477,12 +482,12 @@ void main() {
       expect((await db.getMediaCollectionById(cid))!.subtitleDelayMs, -777);
       for (final String uid in <String>['video/m1', 'video/m2']) {
         expect(
-          await db.getPrefTyped<int>(videoRemoteDelayPrefKey(uid), 0),
+          ((await db.getVideoPlaybackSettings(uid))?.delayMs ?? 0),
           -777,
           reason: '系列级调轴对全体成员生效，须镜像进每个成员的互联 LWW 键空间',
         );
         expect(
-          await db.getPrefTyped<int>(videoRemoteDelayAtPrefKey(uid), 0),
+          ((await db.getVideoPlaybackSettings(uid))?.delayAt ?? 0),
           greaterThan(0),
           reason: '无戳（0）会让本机系列级调轴永远输给对端旧戳、传不出去',
         );
@@ -492,7 +497,7 @@ void main() {
       await repo.updateCollectionSubtitleDelayMs(cid, null);
       expect((await db.getMediaCollectionById(cid))!.subtitleDelayMs, isNull);
       expect(
-        await db.getPrefTyped<int>(videoRemoteDelayPrefKey('video/m1'), 0),
+        ((await db.getVideoPlaybackSettings('video/m1'))?.delayMs ?? 0),
         -777,
       );
 
@@ -501,35 +506,24 @@ void main() {
       await repo.updateCollectionSecondarySubtitleDelayMs(cid, 250);
       for (final String uid in <String>['video/m1', 'video/m2']) {
         expect(
-          await db.getPrefTyped<String>(videoRemoteAudioTrackPrefKey(uid), ''),
+          ((await db.getVideoPlaybackSettings(uid))?.audioTrackId ?? ''),
           '3',
         );
         expect(
-          await db.getPrefTyped<int>(videoRemoteAudioTrackAtPrefKey(uid), 0),
+          ((await db.getVideoPlaybackSettings(uid))?.audioTrackAt ?? 0),
           greaterThan(0),
         );
-        expect(
-          await db.getPrefTyped<String>(
-            videoRemoteSecondaryDelayPrefKey(uid),
-            '',
-          ),
-          '250',
-        );
+        expect((await db.getVideoPlaybackSettings(uid))?.secondaryDelayMs, 250);
       }
       // 副字幕调轴清除（回跟随）也是带戳写：值空 + at 存活 → 清除跨设备收敛。
       await repo.updateCollectionSecondarySubtitleDelayMs(cid, null);
       expect(
-        await db.getPrefTyped<String>(
-          videoRemoteSecondaryDelayPrefKey('video/m1'),
-          '',
-        ),
-        '',
+        (await db.getVideoPlaybackSettings('video/m1'))?.secondaryDelayMs,
+        isNull,
       );
       expect(
-        await db.getPrefTyped<int>(
-          videoRemoteSecondaryDelayAtPrefKey('video/m1'),
-          0,
-        ),
+        ((await db.getVideoPlaybackSettings('video/m1'))?.secondaryDelayAt ??
+            0),
         greaterThan(0),
         reason: '清除必须带戳，否则对端旧值在 LWW 里复活',
       );

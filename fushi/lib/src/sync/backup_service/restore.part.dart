@@ -23,6 +23,10 @@ typedef _ContentRowCounts = ({
 ///
 /// 全部 static：恢复侧不需要导出侧的实例状态（库目录等都是参数）。共用的常量与
 /// 纯 helper 在主文件顶层，`_rebase*` 族在 path_rebase.part.dart。
+/// 从恢复前快照回灌一张表、并按语义身份改指其外键的写法（[schema] 是 ATTACH 名）。
+typedef _SnapshotRebinder =
+    Future<void> Function(FushiDatabase db, String schema);
+
 class BackupRestoreService {
   BackupRestoreService._();
 
@@ -277,9 +281,17 @@ class BackupRestoreService {
           videos: _countTableIfPresent(db, 'video_books'),
           audiobooks: _countTableIfPresent(db, 'audiobooks'),
           games: _countTableIfPresent(db, 'galgames'),
+          // 与导出侧剥离 / 本机计数同一份表清单（规则表派生）。
           progress:
-              _countTableIfPresent(db, 'reader_positions') +
-              _countTableIfPresent(db, 'bookmarks'),
+              <String>[
+                for (final String t in backupTablesFollowing(
+                  BackupCategory.progress,
+                ))
+                  t,
+              ].fold<int>(
+                0,
+                (int sum, String t) => sum + _countTableIfPresent(db, t),
+              ),
           statistics:
               _countTableIfPresent(db, 'reading_statistics') +
               _countTableIfPresent(db, 'video_watch_statistics') +
@@ -413,7 +425,7 @@ class BackupRestoreService {
           await db!.customStatement('DELETE FROM $t');
         }
         for (final String t in _deviceLocalTablesParentFirst) {
-          await _insertDeviceLocalTableFromBak(db!, t);
+          await _reapplyTableFromSnapshot(db!, schema: 'devbak', table: t);
         }
         // 老形态备份（SRS 表随主库覆盖进来）的 SRS 本机状态 / 缓存：既不沿用备份里的
         // （导出时已清空，这里兜底更老 / 外来的备份），也不从 bak 回灌——搬进 srs.db 后
@@ -482,49 +494,82 @@ class BackupRestoreService {
     }
   }
 
-  static Future<void> _insertDeviceLocalTableFromBak(
-    FushiDatabase db,
-    String table,
-  ) async {
-    switch (table) {
-      case 'video_download_jobs':
-        await _insertVideoDownloadJobsFromBak(db);
-      case 'video_download_subscriptions':
-        await _insertVideoDownloadSubscriptionsFromBak(db);
-      default:
-        await _copyTableByColumnNames(db, schema: 'devbak', table: table);
+  /// 从本机快照整表回灌 [table]——所有「覆盖导入后从恢复前快照回灌」路径（设备本地表、
+  /// 保留本机设置 / 配置档案 / 词典 / 收藏句）的唯一入口。[schema] 是 ATTACH 进来的
+  /// 恢复前快照。
+  ///
+  /// 表里有整数外键指向**随包恢复**的表（自增 id 已换成备份包里的）时，原样拷回要么撞
+  /// 外键（整个回灌事务回滚）、要么挂到别的行上，所以这类表必须在 [_snapshotRebinders]
+  /// 登记按语义身份改指的回灌法；守卫 `backup_table_rules_guard_test.dart` 用
+  /// `PRAGMA foreign_key_list` 核对「有出界外键」与「登记了改指」两边一致。
+  static Future<void> _reapplyTableFromSnapshot(
+    FushiDatabase db, {
+    required String schema,
+    required String table,
+  }) async {
+    final _SnapshotRebinder? rebind = _snapshotRebinders[table];
+    if (rebind != null) {
+      await rebind(db, schema);
+      return;
     }
+    await _copyTableByColumnNames(db, schema: schema, table: table);
   }
+
+  /// 回灌时要按语义身份改指外键的表（见 [_reapplyTableFromSnapshot]）。
+  static final Map<String, _SnapshotRebinder> _snapshotRebinders =
+      <String, _SnapshotRebinder>{
+        'video_download_jobs': _insertVideoDownloadJobsFromSnapshot,
+        'video_download_subscriptions':
+            _insertVideoDownloadSubscriptionsFromSnapshot,
+        'video_collection_playback_settings':
+            _insertVideoCollectionPlaybackSettingsFromSnapshot,
+      };
+
+  /// 快照里 `[ref]` 这个来源 id 在当前库里的对应来源（同媒体类型、传输与根路径）。
+  /// 数字 id 是各设备自己的自增值，撞号不代表同一个来源，所以按语义身份找。
+  static String _reboundSourceIdSql(String schema, String ref) =>
+      'SELECT current_source.id FROM media_sources AS current_source '
+      'JOIN $schema.media_sources AS old_source '
+      'ON current_source.media_kind = old_source.media_kind '
+      'AND current_source.transport = old_source.transport '
+      'AND current_source.root_path = old_source.root_path '
+      'WHERE old_source.id = $ref '
+      'ORDER BY current_source.id LIMIT 1';
+
+  /// 快照里 `[ref]` 这个合集 id 在当前库里的对应合集（同名同类型）。
+  static String _reboundCollectionIdSql(String schema, String ref) =>
+      'SELECT current_collection.id '
+      'FROM media_collections AS current_collection '
+      'JOIN $schema.media_collections AS old_collection '
+      'ON current_collection.name = old_collection.name '
+      'AND current_collection.collection_type = '
+      'old_collection.collection_type '
+      'WHERE old_collection.id = $ref '
+      'ORDER BY current_collection.id LIMIT 1';
 
   /// Rebind a local job only when the imported DB still has the same semantic
   /// source/collection. Numeric ids are device-local autoincrements and may
   /// collide with an unrelated row from the backup device, so id existence by
   /// itself is not sufficient. A missing target is nulled and the job becomes
   /// actionable instead of aborting the whole FK-checked restore.
-  static Future<void> _insertVideoDownloadJobsFromBak(FushiDatabase db) async {
+  static Future<void> _insertVideoDownloadJobsFromSnapshot(
+    FushiDatabase db,
+    String schema,
+  ) async {
     final List<String> columns = await _tableColumns(db, 'video_download_jobs');
-    const String sourceLookup =
-        'SELECT current_source.id FROM media_sources AS current_source '
-        'JOIN devbak.media_sources AS old_source '
-        'ON current_source.media_kind = old_source.media_kind '
-        'AND current_source.transport = old_source.transport '
-        'AND current_source.root_path = old_source.root_path '
-        'WHERE old_source.id = j.target_source_id '
-        'ORDER BY current_source.id LIMIT 1';
-    const String collectionLookup =
-        'SELECT current_collection.id '
-        'FROM media_collections AS current_collection '
-        'JOIN devbak.media_collections AS old_collection '
-        'ON current_collection.name = old_collection.name '
-        'AND current_collection.collection_type = '
-        'old_collection.collection_type '
-        'WHERE old_collection.id = j.collection_id '
-        'ORDER BY current_collection.id LIMIT 1';
-    const String sourceMissing =
+    final String sourceLookup = _reboundSourceIdSql(
+      schema,
+      'j.target_source_id',
+    );
+    final String collectionLookup = _reboundCollectionIdSql(
+      schema,
+      'j.collection_id',
+    );
+    final String sourceMissing =
         'j.target_source_id IS NOT NULL AND NOT EXISTS ($sourceLookup)';
-    const String collectionMissing =
+    final String collectionMissing =
         'j.collection_id IS NOT NULL AND NOT EXISTS ($collectionLookup)';
-    const String referenceMissing =
+    final String referenceMissing =
         '(($sourceMissing) OR ($collectionMissing))';
     const String attentionMessage =
         'needsAttention: restored target source or collection is unavailable '
@@ -562,42 +607,34 @@ class BackupRestoreService {
       'INSERT INTO video_download_jobs '
       '(${columns.map(_quoteIdentifier).join(', ')}) '
       'SELECT ${selectExpressions.join(', ')} '
-      'FROM devbak.video_download_jobs AS j',
+      'FROM $schema.video_download_jobs AS j',
     );
   }
 
   /// Subscriptions have no lifecycle field. Missing local targets are surfaced
   /// by disabling the schedule, clearing its lease, and persisting the same
   /// `needsAttention:` marker consumed by the task UI.
-  static Future<void> _insertVideoDownloadSubscriptionsFromBak(
+  static Future<void> _insertVideoDownloadSubscriptionsFromSnapshot(
     FushiDatabase db,
+    String schema,
   ) async {
     final List<String> columns = await _tableColumns(
       db,
       'video_download_subscriptions',
     );
-    const String sourceLookup =
-        'SELECT current_source.id FROM media_sources AS current_source '
-        'JOIN devbak.media_sources AS old_source '
-        'ON current_source.media_kind = old_source.media_kind '
-        'AND current_source.transport = old_source.transport '
-        'AND current_source.root_path = old_source.root_path '
-        'WHERE old_source.id = s.target_source_id '
-        'ORDER BY current_source.id LIMIT 1';
-    const String collectionLookup =
-        'SELECT current_collection.id '
-        'FROM media_collections AS current_collection '
-        'JOIN devbak.media_collections AS old_collection '
-        'ON current_collection.name = old_collection.name '
-        'AND current_collection.collection_type = '
-        'old_collection.collection_type '
-        'WHERE old_collection.id = s.collection_id '
-        'ORDER BY current_collection.id LIMIT 1';
-    const String sourceMissing =
+    final String sourceLookup = _reboundSourceIdSql(
+      schema,
+      's.target_source_id',
+    );
+    final String collectionLookup = _reboundCollectionIdSql(
+      schema,
+      's.collection_id',
+    );
+    final String sourceMissing =
         's.target_source_id IS NOT NULL AND NOT EXISTS ($sourceLookup)';
-    const String collectionMissing =
+    final String collectionMissing =
         's.collection_id IS NOT NULL AND NOT EXISTS ($collectionLookup)';
-    const String referenceMissing =
+    final String referenceMissing =
         '(($sourceMissing) OR ($collectionMissing))';
     const String attentionMessage =
         'needsAttention: restored target source or collection is unavailable '
@@ -634,7 +671,36 @@ class BackupRestoreService {
       'INSERT INTO video_download_subscriptions '
       '(${columns.map(_quoteIdentifier).join(', ')}) '
       'SELECT ${selectExpressions.join(', ')} '
-      'FROM devbak.video_download_subscriptions AS s',
+      'FROM $schema.video_download_subscriptions AS s',
+    );
+  }
+
+  /// 逐系列播放设置（键是合集的本机自增 id）：按合集语义身份（同名同类型）改指到当前
+  /// 库里的合集；当前库里没有对应合集的设置无处可挂，丢弃（合集本身不在恢复后的库里，
+  /// 系列设置也就无从谈起）。几个旧合集改指到同一个合集时留最近改过的那份。
+  static Future<void> _insertVideoCollectionPlaybackSettingsFromSnapshot(
+    FushiDatabase db,
+    String schema,
+  ) async {
+    const String table = 'video_collection_playback_settings';
+    final List<String> columns = await _tableColumns(db, table);
+    final String collectionLookup = _reboundCollectionIdSql(
+      schema,
+      's.collection_id',
+    );
+    final List<String> selectExpressions = columns
+        .map(
+          (String column) => column == 'collection_id'
+              ? '($collectionLookup) AS collection_id'
+              : 's.${_quoteIdentifier(column)}',
+        )
+        .toList(growable: false);
+    final String list = columns.map(_quoteIdentifier).join(', ');
+    await db.customStatement(
+      'INSERT OR IGNORE INTO $table ($list) '
+      'SELECT $list FROM (SELECT ${selectExpressions.join(', ')} '
+      'FROM $schema.$table AS s) '
+      'WHERE collection_id IS NOT NULL ORDER BY updated_at DESC',
     );
   }
 
@@ -765,7 +831,7 @@ class BackupRestoreService {
                 .get()
                 .then((List<QueryRow> r) => r.isNotEmpty)) {
           await db!.customStatement('DELETE FROM favorite_sentences');
-          await _copyTableByColumnNames(
+          await _reapplyTableFromSnapshot(
             db!,
             schema: 'crbak',
             table: 'favorite_sentences',
@@ -2545,8 +2611,8 @@ class BackupRestoreService {
       await db.customStatement("ATTACH DATABASE '$safeBak' AS bak");
       await db.transaction(() async {
         // preferences: keep this device's SETTINGS from bak, but let CONTENT
-        // prefs (audiobook positions, favorites, local-audio / audio-source
-        // registry, font registry, 书名改名) follow the imported backup — the
+        // prefs (favorites, local-audio / audio-source registry, font registry,
+        // 书名改名) follow the imported backup — the
         // same content-vs-settings split as the export strip
         // ([settingsPrefPredicate], derived from the pref-key registry), so the
         // two restore paths stay symmetric. Device-local `sync_*` config is
@@ -2561,17 +2627,16 @@ class BackupRestoreService {
           table: 'preferences',
           where: settingsPrefPredicate,
         );
-        // 制卡映射归 settings（[backupTableRules]）：保留本机设置时一并保留。
-        await db.customStatement('DELETE FROM anki_mappings');
-        await _copyTableByColumnNames(
-          db,
-          schema: 'bak',
-          table: 'anki_mappings',
-        );
+        // 跟「设置」走的表（制卡映射、逐本播放设置……，[backupTablesFollowing]）：
+        // 保留本机设置时一并保留。
+        for (final String t in backupTablesFollowing(BackupCategory.settings)) {
+          await db.customStatement('DELETE FROM $t');
+          await _reapplyTableFromSnapshot(db, schema: 'bak', table: t);
+        }
         // profiles before its FK dependents.
         for (final String t in _settingsLayerTables) {
           await db.customStatement('DELETE FROM $t');
-          await _copyTableByColumnNames(db, schema: 'bak', table: t);
+          await _reapplyTableFromSnapshot(db, schema: 'bak', table: t);
         }
       });
       await db.customStatement('DETACH DATABASE bak');
@@ -2587,8 +2652,9 @@ class BackupRestoreService {
   /// device's settings/profiles to empty (TODO-1193). The exact mirror of the
   /// export strip:
   ///  - [reapplySettings]: the pure-settings preference rows
-  ///    ([settingsPrefPredicate]) — progress / favorites / content-registry /
-  ///    sync prefs stay from the backup (they are content or handled elsewhere).
+  ///    ([settingsPrefPredicate]) plus the tables following the `settings`
+  ///    category — favorites / content-registry / sync prefs stay from the
+  ///    backup (they are content or handled elsewhere).
   ///  - [reapplyProfiles]: the four profile-layer tables (child-first DELETE
   ///    then parent-first INSERT for FK-safety).
   /// Runs while both DBs are at the current schema (bak is a copy of the live
@@ -2632,13 +2698,14 @@ class BackupRestoreService {
             table: 'preferences',
             where: settingsPrefPredicate,
           );
-          // 制卡映射归 settings（[backupTableRules]）：导出侧整表剥离，这里对称回灌。
-          await db.customStatement('DELETE FROM anki_mappings');
-          await _copyTableByColumnNames(
-            db,
-            schema: 'setbak',
-            table: 'anki_mappings',
-          );
+          // 跟「设置」走的表（制卡映射、逐本播放设置……，[backupTablesFollowing]）：
+          // 导出侧整表剥离，这里对称回灌。
+          for (final String t in backupTablesFollowing(
+            BackupCategory.settings,
+          )) {
+            await db.customStatement('DELETE FROM $t');
+            await _reapplyTableFromSnapshot(db, schema: 'setbak', table: t);
+          }
         }
         if (reapplyProfiles) {
           // Child-first DELETE so an enforced FK to `profiles` never blocks the
@@ -2648,7 +2715,7 @@ class BackupRestoreService {
             await db.customStatement('DELETE FROM $t');
           }
           for (final String t in _settingsLayerTables) {
-            await _copyTableByColumnNames(db, schema: 'setbak', table: t);
+            await _reapplyTableFromSnapshot(db, schema: 'setbak', table: t);
           }
         }
       });
@@ -2701,7 +2768,7 @@ class BackupRestoreService {
       await db.transaction(() async {
         for (final String t in _dictionaryLayerTables) {
           await db.customStatement('DELETE FROM $t');
-          await _copyTableByColumnNames(db, schema: 'dictbak', table: t);
+          await _reapplyTableFromSnapshot(db, schema: 'dictbak', table: t);
         }
       });
       await db.customStatement('DETACH DATABASE dictbak');

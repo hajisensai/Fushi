@@ -23,7 +23,6 @@ void main() {
     bookUid: uid,
     title: 't',
     videoPath: rootRegistry.toStored('https://www.youtube.com/watch?v=x'),
-    delayMs: 0,
     currentEpisode: 0,
     lastPositionMs: lastPositionMs,
     completedAt: completedAt,

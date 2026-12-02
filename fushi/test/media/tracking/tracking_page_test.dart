@@ -37,6 +37,8 @@ import 'package:material_ui/material_ui.dart';
 import '../../../integration_test/helpers/focus_driver.dart';
 import '../../helpers/test_platform_services.dart';
 
+import '../../helpers/video_progress_seed.dart';
+
 final class _Session implements TrackingProviderSession {
   @override
   void close() {}
@@ -233,14 +235,20 @@ void main() {
     await settle(tester);
   }
 
-  Future<void> seedVideo(String uid, String title) => db.upsertVideoBook(
-    VideoBooksCompanion.insert(
-      bookUid: uid,
-      title: title,
-      videoPath: rootRegistry.toStored('/anime/$uid.mkv'),
-      completedAt: Value<DateTime?>(DateTime.fromMillisecondsSinceEpoch(2000)),
-    ),
-  );
+  Future<void> seedVideo(String uid, String title) async {
+    await db.upsertVideoBook(
+      VideoBooksCompanion.insert(
+        bookUid: uid,
+        title: title,
+        videoPath: rootRegistry.toStored('/anime/$uid.mkv'),
+      ),
+    );
+    await seedVideoProgress(
+      db,
+      uid,
+      completedAt: DateTime.fromMillisecondsSinceEpoch(2000),
+    );
+  }
 
   Future<void> seedGame() => db.upsertGalgame(
     GalgamesCompanion.insert(

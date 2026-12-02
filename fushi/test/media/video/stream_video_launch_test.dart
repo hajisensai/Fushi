@@ -15,7 +15,6 @@ VideoBookRow _row({required String videoPath, String? streamSpecJson}) =>
       videoPath: rootRegistry.toStored(videoPath),
       lastPositionMs: 0,
       currentEpisode: 0,
-      delayMs: 0,
       streamSpecJson: streamSpecJson,
     );
 
@@ -129,7 +128,6 @@ void main() {
       ),
       lastPositionMs: 0,
       currentEpisode: 0,
-      delayMs: 0,
       streamSpecJson: null,
     );
 

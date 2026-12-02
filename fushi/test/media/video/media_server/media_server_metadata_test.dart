@@ -23,6 +23,8 @@ import 'package:path/path.dart' as p;
 
 import '../../../pages/media_server/fake_media_server_browser.dart';
 
+import 'package:fushi_engine/media/video/progress/video_progress_store.dart';
+
 /// 剧集带剧名合集归属；图片 URL 像 Jellyfin 一样带令牌，取图返回固定字节。
 class _ArtBrowser extends FakeMediaServerBrowser {
   _ArtBrowser() : super(serverId: 'jellyfin:http://srv|u1');
@@ -271,10 +273,10 @@ void main() {
     expect((await repository.getByBookUid('e3'))!.completedAt, isNull);
 
     // 本机之后看得更新：服务器的旧断点不回灌。
-    await database.updateVideoBookPosition(
-      'e2',
-      900000,
-      playedAt: 1700000900000,
+    await VideoProgressStore.of(database).putPosition(
+      VideoProgressKey('e2'),
+      positionMs: 900000,
+      at: 1700000900000,
     );
     await library.addMissing(browser, _series);
     expect((await repository.getByBookUid('e2'))!.lastPositionMs, 900000);

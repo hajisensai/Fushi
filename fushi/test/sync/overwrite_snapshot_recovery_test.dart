@@ -119,9 +119,10 @@ void main() {
     await stat(cur, 'A', 1234);
     await stat(cur, 'B', 999);
     await stat(cur, 'C', 77);
-    await cur.setPref('audiobook_pos_A', '11');
-    await cur.setPref('audiobook_pos_C', '33');
-    await cur.setPref('audiobook_pos_at_C', '34');
+    await AudiobookStateStore(cur).putPosition('A', positionMs: 11, stampMs: 1);
+    await AudiobookStateStore(
+      cur,
+    ).putPosition('C', positionMs: 33, stampMs: 34);
     await cur.close();
 
     // 推荐包一类的「别人的库」：只有书 B（进度更旧、统计更少）。
@@ -206,10 +207,11 @@ void main() {
             .read<int>('c');
     expect(positions, 2, reason: 'only A and B carry a reading position');
     expect(await statChars(after, 'C'), 77);
-    // 有声书进度跟着书走：A 补回，跳过的 C 连同时间戳孪生键都不落（不留孤儿进度）。
-    expect(await after.getPref('audiobook_pos_A'), '11');
-    expect(await after.getPref('audiobook_pos_C'), isNull);
-    expect(await after.getPref('audiobook_pos_at_C'), isNull);
+    // 有声书进度跟着书走：A 补回，跳过的 C 整行不落（不留孤儿进度）。
+    expect(
+      await AudiobookStateStore(after).allPositions(),
+      <String, AudiobookPosition>{'A': (positionMs: 11, updatedAtMs: 1)},
+    );
     // 已有的不动：B 的进度（快照里更新）与统计（快照里更大）都保持当前库的值。
     final EpubBookRow b = (await after.getEpubBook('B'))!;
     expect((await after.getReaderPosition(b.uid))?.sectionIndex, 1);

@@ -54,7 +54,6 @@ final class _ThrowingHandler implements EnrichmentHandler {
   @override
   Future<String?> signatureOf(EnrichmentUnit unit) async {
     final Object? error = signatureError;
-    // 要抛的是 Exception 与 Error 两类（静态类型只能是 Object），原样抛出。
     if (error != null) Error.throwWithStackTrace(error, StackTrace.current);
     return 'sig';
   }

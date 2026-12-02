@@ -90,7 +90,7 @@ void main() {
     );
     // 走真实查询路径：列缺失时这一句就会 SqliteException，正是线上会炸的地方。
     final List<VideoBookRow> rows = await migrated
-        .select(migrated.videoBooks)
+        .select(migrated.videoBookEntries)
         .get();
     expect(rows, hasLength(1), reason: '迁移丢一行就是丢一部视频的记录');
     expect(rows.single.bookUid, 'video/ep0');
@@ -130,7 +130,7 @@ void main() {
     // `SET language = ?` 打在没有该列的表上必然报错。
     await migrated.updateVideoBookLanguage('video/ep0', 'ja');
     final List<VideoBookRow> rows = await migrated
-        .select(migrated.videoBooks)
+        .select(migrated.videoBookEntries)
         .get();
     expect(rows.single.language, 'ja');
   });
@@ -148,7 +148,7 @@ void main() {
       isMainProcess: false,
     );
     final List<VideoBookRow> rows = await second
-        .select(second.videoBooks)
+        .select(second.videoBookEntries)
         .get();
     expect(rows, hasLength(1));
     await second.close();

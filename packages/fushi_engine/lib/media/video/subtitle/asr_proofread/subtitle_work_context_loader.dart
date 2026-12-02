@@ -129,13 +129,13 @@ class SubtitleWorkContextLoader {
   /// `book_uid` 最小的一行，结果确定。
   Future<SubtitleWorkContext?> forVideoPath(String videoPath) async {
     final VideoBookRow? book =
-        await (database.select(database.videoBooks)
+        await (database.select(database.videoBookEntries)
               ..where(
-                ($VideoBooksTable t) =>
+                (VideoBookEntries t) =>
                     t.videoPath.equalsValue(rootRegistry.toStored(videoPath)),
               )
-              ..orderBy(<OrderClauseGenerator<$VideoBooksTable>>[
-                ($VideoBooksTable t) => OrderingTerm.asc(t.bookUid),
+              ..orderBy(<OrderClauseGenerator<VideoBookEntries>>[
+                (VideoBookEntries t) => OrderingTerm.asc(t.bookUid),
               ])
               ..limit(1))
             .getSingleOrNull();
@@ -154,8 +154,8 @@ class SubtitleWorkContextLoader {
         i + _kInChunk > uids.length ? uids.length : i + _kInChunk,
       );
       final List<VideoBookRow> rows = await (database.select(
-        database.videoBooks,
-      )..where(($VideoBooksTable t) => t.bookUid.isIn(chunk))).get();
+        database.videoBookEntries,
+      )..where((VideoBookEntries t) => t.bookUid.isIn(chunk))).get();
       for (final VideoBookRow row in rows) {
         if (rootRegistry.readPathOrEmpty(row.videoPath).trim().isNotEmpty) {
           byUid[row.bookUid] = rootRegistry.readPathOrEmpty(row.videoPath);
@@ -224,8 +224,8 @@ class SubtitleWorkContextLoader {
         i + _kInChunk > bookUids.length ? bookUids.length : i + _kInChunk,
       );
       final List<VideoBookRow> rows = await (database.select(
-        database.videoBooks,
-      )..where(($VideoBooksTable t) => t.bookUid.isIn(chunk))).get();
+        database.videoBookEntries,
+      )..where((VideoBookEntries t) => t.bookUid.isIn(chunk))).get();
       for (final VideoBookRow row in rows) {
         if (rootRegistry.readPathOrEmpty(row.videoPath).trim().isNotEmpty) {
           paths.add(rootRegistry.readPathOrEmpty(row.videoPath));

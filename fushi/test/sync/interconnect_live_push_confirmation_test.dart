@@ -24,6 +24,8 @@ import 'package:path/path.dart' as p;
 import '../helpers/interconnect_legacy_host_scope.dart';
 import '../support/app_host_test_assembly.dart';
 
+import '../helpers/video_progress_fields.dart';
+
 FushiDatabase _memDb() =>
     FushiDatabase.forTesting(DatabaseConnection(NativeDatabase.memory()));
 
@@ -55,8 +57,8 @@ Future<void> _seedBook(FushiDatabase db) => db.insertEpubBook(
 );
 
 Future<void> _setLocalVideo(FushiDatabase db, int pos, int at) async {
-  await db.setPrefTyped<int>(videoRemotePositionPrefKey(_videoUid), pos);
-  await db.setPrefTyped<int>(videoRemotePositionAtPrefKey(_videoUid), at);
+  await setTestVideoPositionMs(db, _videoUid, pos);
+  await setTestVideoPositionAt(db, _videoUid, at);
 }
 
 void main() {

@@ -152,6 +152,14 @@ void main() {
             .get()) {
       await fresh.customStatement('DROP TRIGGER "${row.read<String>('name')}"');
     }
+    // 本批的视图（H1 `video_book_entries`）引用本批的表：先删视图，否则删表后任何
+    // `DROP COLUMN` 重新解析 schema 都会因视图悬空而失败。
+    for (final QueryRow row
+        in await fresh
+            .customSelect("SELECT name FROM sqlite_master WHERE type = 'view'")
+            .get()) {
+      await fresh.customStatement('DROP VIEW "${row.read<String>('name')}"');
+    }
     await fresh.customStatement('DROP INDEX idx_audiobooks_audiobook_id');
     await fresh.customStatement('DROP INDEX idx_srt_books_audiobook_id');
     for (final String table in <String>[
@@ -166,6 +174,11 @@ void main() {
     await fresh.customStatement(
       'ALTER TABLE audiobooks DROP COLUMN audiobook_id',
     );
+    // I2 删掉的列加回去（v182 的定义原样）。
+    await fresh.customStatement(
+      'ALTER TABLE audiobooks ADD COLUMN follow_audio INTEGER NULL '
+      'CHECK ("follow_audio" IN (0, 1))',
+    );
     await fresh.customStatement(
       'ALTER TABLE srt_books DROP COLUMN audiobook_id',
     );
@@ -175,6 +188,14 @@ void main() {
     await fresh.customStatement(
       'ALTER TABLE srt_books DROP COLUMN detached_audio_paths_json',
     );
+    // H1 删掉的三列（v182 的进度列）加回来。
+    for (final String column in <String>[
+      'last_position_ms INTEGER NOT NULL DEFAULT 0',
+      'last_played_at INTEGER NULL',
+      'completed_at INTEGER NULL',
+    ]) {
+      await fresh.customStatement('ALTER TABLE video_books ADD COLUMN $column');
+    }
     await fresh.customStatement('PRAGMA user_version = 182');
     await fresh.close();
   }
@@ -217,6 +238,7 @@ void main() {
       for (final ManagedFileOwnerKind kind in ManagedFileOwnerKind.values)
         kind.triggerName,
       kManagedFileReleaseTriggerName,
+      kVideoBookProgressRowTriggerName,
     });
   });
 

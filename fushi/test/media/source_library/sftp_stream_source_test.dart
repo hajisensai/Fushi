@@ -428,7 +428,6 @@ void main() {
       videoPath: rootRegistry.toStored(videoPath),
       lastPositionMs: 0,
       currentEpisode: 0,
-      delayMs: 0,
       streamSpecJson: StreamVideoSpec(
         subtitleUrl: subtitleUrl,
         subtitleFileName: 'ep1.srt',

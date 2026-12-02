@@ -116,7 +116,7 @@ void main() {
       ),
     );
     final List<VideoBookRow> rows = await migrated
-        .select(migrated.videoBooks)
+        .select(migrated.videoBookEntries)
         .get();
     expect(rows, hasLength(1), reason: '迁移丢一行就是丢一部视频的记录');
     expect(rows.single.language, isNull);

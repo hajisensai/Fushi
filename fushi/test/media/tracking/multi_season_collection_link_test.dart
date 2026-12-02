@@ -1,6 +1,5 @@
 // T1 finding F1: one link for a video collection that holds more than one
 // season was saved and then never sent anything, silently.
-import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/tracking/page/tracking_page_data.dart';
@@ -10,6 +9,8 @@ import 'package:fushi_engine/media/tracking/media_tracking_repository.dart';
 import 'package:fushi_engine/media/tracking/media_tracking_service.dart';
 import 'package:fushi_engine/media/tracking/remote_anime_link.dart';
 import 'package:fushi_engine/media/tracking/tracking_provider.dart';
+
+import '../../helpers/video_progress_seed.dart';
 
 final class _Session implements TrackingProviderSession {
   @override
@@ -86,8 +87,12 @@ void main() {
           bookUid: '$name-$i',
           title: titles[i],
           videoPath: rootRegistry.toStored('C:/anime/${titles[i]}.mkv'),
-          completedAt: Value<DateTime?>(i == 0 ? DateTime(2026, 11) : null),
         ),
+      );
+      await seedVideoProgress(
+        db,
+        '$name-$i',
+        completedAt: i == 0 ? DateTime(2026, 11) : null,
       );
     }
     final int id = await db.createMediaCollection(

@@ -44,7 +44,6 @@ VideoBookRow _video(
   videoPath: rootRegistry.toStored('/videos/$uid.mkv'),
   lastPositionMs: positionMs,
   currentEpisode: 0,
-  delayMs: 0,
   completedAt: completedAt,
 );
 
@@ -101,7 +100,6 @@ HomeContinueInputs _inputs({
     memberSortIndex: const <String, int>{},
   ),
   videoWatchAtByUid: watchAt,
-  videoDurationMsOf: (_) => null,
   localMediaServerItemKeyOf: (_) => null,
   games: games,
   remote: remote,

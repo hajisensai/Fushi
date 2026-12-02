@@ -27,6 +27,8 @@ import 'helpers/observe_capture.dart';
 import 'support/test_app_launcher.dart';
 import 'test_helpers.dart';
 
+import '../test/helpers/video_progress_seed.dart';
+
 const String _bookUid = 'video/itest-card-source-return';
 const int _savedPositionMs = 30000;
 const int _clipStartMs = 5000;
@@ -137,14 +139,15 @@ void main() {
           bookUid: const Value(_bookUid),
           title: const Value('Source return video fixture'),
           videoPath: Value(rootRegistry.toStored(video.absolute.path)),
-          lastPositionMs: const Value(_savedPositionMs),
         ),
       );
+      await seedVideoProgress(db, _bookUid, positionMs: _savedPositionMs);
       final VideoBookRow before = (await videos.getByBookUid(_bookUid))!;
       final int statsBefore = await _count(db, 'study_segments');
       final int historyBefore = await _count(db, 'media_open_history');
-      final String? coverageBefore = await db.getPref(
-        videoWatchCoveragePrefKey(_bookUid),
+      final String? coverageBefore = await db.getMediaPlayCoverage(
+        kMediaPlayCoverageVideo,
+        _bookUid,
       );
       final WidgetRef ref =
           tester.element(find.byType(FushiReaderApp))
@@ -202,7 +205,7 @@ void main() {
       expect(await _count(db, 'study_segments'), statsBefore);
       expect(await _count(db, 'media_open_history'), historyBefore);
       expect(
-        await db.getPref(videoWatchCoveragePrefKey(_bookUid)),
+        await db.getMediaPlayCoverage(kMediaPlayCoverageVideo, _bookUid),
         coverageBefore,
       );
       debugPrint('[video-source-itest] manual review playback preserved DB');
@@ -258,8 +261,9 @@ void main() {
       expect(saved.completedAt, before.completedAt);
       final int normalStats = await _count(db, 'study_segments');
       expect(normalStats, greaterThan(statsBefore));
-      final String? normalCoverage = await db.getPref(
-        videoWatchCoveragePrefKey(_bookUid),
+      final String? normalCoverage = await db.getMediaPlayCoverage(
+        kMediaPlayCoverageVideo,
+        _bookUid,
       );
       expect(normalCoverage, isNot(coverageBefore));
 
@@ -284,7 +288,7 @@ void main() {
       );
       expect(await _count(db, 'study_segments'), normalStats);
       expect(
-        await db.getPref(videoWatchCoveragePrefKey(_bookUid)),
+        await db.getMediaPlayCoverage(kMediaPlayCoverageVideo, _bookUid),
         normalCoverage,
       );
       debugPrint(

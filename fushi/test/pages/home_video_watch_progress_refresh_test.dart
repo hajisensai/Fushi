@@ -24,6 +24,9 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../helpers/fake_anki_repository.dart';
 import '../helpers/test_platform_services.dart';
 
+import '../helpers/video_progress_seed.dart';
+import 'package:fushi_engine/media/video/progress/video_progress_store.dart';
+
 /// BUG-3610：从合集详情页播放 → 退回详情页 → 再退回视频媒体库，库页卡片上的
 /// 观看进度停在旧值（看到第 7 集仍显示第 6 集），要下拉同步或杀进程才刷新。
 ///
@@ -130,16 +133,22 @@ void main() {
     int positionMs = 0,
     bool completed = false,
     int? lastPlayedAt,
-  }) => db.upsertVideoBook(
-    VideoBooksCompanion(
-      bookUid: Value<String>(uid),
-      title: Value<String>(title),
-      videoPath: Value<StoredPath?>(rootRegistry.toStored('/abs/$title.mp4')),
-      lastPositionMs: Value<int>(positionMs),
-      completedAt: Value<DateTime?>(completed ? DateTime.now() : null),
-      lastPlayedAt: Value<int?>(lastPlayedAt),
-    ),
-  );
+  }) async {
+    await db.upsertVideoBook(
+      VideoBooksCompanion(
+        bookUid: Value<String>(uid),
+        title: Value<String>(title),
+        videoPath: Value<StoredPath?>(rootRegistry.toStored('/abs/$title.mp4')),
+      ),
+    );
+    await seedVideoProgress(
+      db,
+      uid,
+      positionMs: positionMs,
+      playedAt: lastPlayedAt,
+      completedAt: completed ? DateTime.now() : null,
+    );
+  }
 
   Finder nextUpText(int cid, int n, {bool skipOffstage = true}) =>
       find.descendant(
@@ -185,8 +194,13 @@ void main() {
   /// 别处把第 2 集看完了：与播放页退出落库同一批写入（断点 + 时刻 + 看完）。
   Future<void> watchEpisode2ToEnd() async {
     final int nowMs = DateTime.now().millisecondsSinceEpoch;
-    await db.updateVideoBookPosition('video/ps-ep2', 1, playedAt: nowMs);
-    await db.markVideoCompleted('video/ps-ep2', DateTime.now());
+    await VideoProgressStore.of(
+      db,
+    ).putPosition(VideoProgressKey('video/ps-ep2'), positionMs: 1, at: nowMs);
+    await VideoProgressStore.of(db).markCompleted(
+      'video/ps-ep2',
+      at: (DateTime.now()).millisecondsSinceEpoch,
+    );
   }
 
   testWidgets('库页在前台时，别处写下的观看进度立即反映到卡片上', (WidgetTester tester) async {

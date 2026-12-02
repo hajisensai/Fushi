@@ -17,6 +17,7 @@ import 'package:fushi_engine/sync/local_library_host_service.dart';
 import 'package:fushi_engine/sync/ttu_models.dart';
 import '../helpers/interconnect_legacy_host_scope.dart';
 import '../support/app_host_test_assembly.dart';
+import '../../../packages/fushi_core/test/support/audiobook_state_seams.dart';
 
 /// BUG-3537：本机落 `reader_positions` / 播放断点的出站写口（云导入、互联 client
 /// 落地）在「读本地 → 等网络 → 写本地」之间不持任何与 host PUT 共享的锁，且是
@@ -284,37 +285,6 @@ void main() {
       );
       expect((await db.getReaderPosition(book.uid))!.sectionIndex, 5);
     });
-
-    test('偏好时间戳 CAS：一致才执行写入，不一致不执行', () async {
-      const String stamp = 'audiobook_pos_at_x';
-      bool wrote = false;
-      Future<void> write() async {
-        wrote = true;
-        await db.setPrefTyped<int>('audiobook_pos_x', 42);
-      }
-
-      await db.setPrefTyped<int>(stamp, 700);
-      expect(
-        await db.runIfIntPrefUnchanged(
-          stampKey: stamp,
-          expectedStamp: 600,
-          write: write,
-        ),
-        isFalse,
-      );
-      expect(wrote, isFalse);
-      expect(await db.getPrefTyped<int>('audiobook_pos_x', 0), 0);
-
-      expect(
-        await db.runIfIntPrefUnchanged(
-          stampKey: stamp,
-          expectedStamp: 700,
-          write: write,
-        ),
-        isTrue,
-      );
-      expect(await db.getPrefTyped<int>('audiobook_pos_x', 0), 42);
-    });
   });
 
   group('云导入（SyncManager）', () {
@@ -373,8 +343,8 @@ void main() {
     });
 
     test('有声书断点：拉取期间对端 PUT 了新断点，不被云端旧断点盖掉', () async {
-      await db.setPrefTyped<int>(audiobookPositionPrefKey(_key), 1000);
-      await db.setPrefTyped<int>(audiobookPositionAtPrefKey(_key), 100);
+      await db.seedAudiobookPosition(_key, 1000);
+      await db.seedAudiobookPositionStamp(_key, 100);
       final _CloudBackend backend = _CloudBackend(
         remotePage: 50,
         remoteAt: 5000,
@@ -392,8 +362,8 @@ void main() {
     });
 
     test('有声书断点对照：无插队时照常导入', () async {
-      await db.setPrefTyped<int>(audiobookPositionPrefKey(_key), 1000);
-      await db.setPrefTyped<int>(audiobookPositionAtPrefKey(_key), 100);
+      await db.seedAudiobookPosition(_key, 1000);
+      await db.seedAudiobookPositionStamp(_key, 100);
       final _CloudBackend backend = _CloudBackend(
         remotePage: 50,
         remoteAt: 5000,
@@ -403,10 +373,7 @@ void main() {
 
       await _cloudSync(db, backend, book, syncAudioBook: true);
 
-      expect(
-        await db.getPrefTyped<int>(audiobookPositionPrefKey(_key), 0),
-        30000,
-      );
+      expect(await db.audiobookPositionOr(_key, 0), 30000);
     });
   });
 
@@ -494,8 +461,8 @@ void main() {
         kind: PlaybackPositionKind.audiobook,
       );
       localHost = _appWiredHost(db);
-      await db.setPrefTyped<int>(audiobookPositionPrefKey(_key), 1000);
-      await db.setPrefTyped<int>(audiobookPositionAtPrefKey(_key), 100);
+      await db.seedAudiobookPosition(_key, 1000);
+      await db.seedAudiobookPositionStamp(_key, 100);
       await sync.recordBaseline(_key, 1000);
       remoteHost.audio[_key] = (positionMs: 5000, updatedAtMs: 200);
     });

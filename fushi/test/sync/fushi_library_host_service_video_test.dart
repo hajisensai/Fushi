@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
+import 'package:fushi_engine/media/video/host_episode_index.dart';
 import 'package:test/test.dart';
 import 'package:fushi_engine/media/video/ffmpeg_backend.dart';
 import 'package:fushi_engine/sync/local_library_host_service.dart';
@@ -10,6 +11,10 @@ import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
 import '../support/app_host_test_assembly.dart';
+
+import '../helpers/video_progress_seed.dart';
+import 'package:fushi_engine/media/video/progress/video_progress_store.dart';
+import '../helpers/video_progress_fields.dart';
 
 /// 最小 LocalLibraryHostService 实例（不需要词典/书籍功能）。
 LocalLibraryHostService _makeService({
@@ -304,16 +309,16 @@ void main() {
           bookUid: 'video/delayed',
           title: 'Delayed',
           videoPath: rootRegistry.toStored('/tmp/delayed.mp4'),
-          delayMs: const Value(-1500),
         ),
+      );
+      // 本机调过的逐条调轴（无戳：v183 从 video_books 行列并进表的那类值）。
+      await db.patchVideoPlaybackSettings(
+        'video/delayed',
+        const VideoPlaybackSettingsCompanion(delayMs: Value<int?>(-1500)),
       );
       final LocalLibraryHostService svc = _makeService(db: db, tmp: tmp);
       final List<RemoteVideoInfo> list = await svc.listVideos();
-      expect(
-        list.single.delayMs,
-        -1500,
-        reason: 'host 的 VideoBooks.delayMs 必须下发给远端',
-      );
+      expect(list.single.delayMs, -1500, reason: 'host 的逐条调轴必须下发给远端');
       // toJson/fromJson 往返保真；delayMs==0 不写键的向后兼容。
       expect(RemoteVideoInfo.fromJson(list.single.toJson()).delayMs, -1500);
       const RemoteVideoInfo zero = RemoteVideoInfo(id: 'x', title: 'X');
@@ -329,8 +334,11 @@ void main() {
             bookUid: 'video/delayed2',
             title: 'Delayed2',
             videoPath: rootRegistry.toStored('/tmp/delayed2.mp4'),
-            delayMs: const Value(-1500),
           ),
+        );
+        await db.patchVideoPlaybackSettings(
+          'video/delayed2',
+          const VideoPlaybackSettingsCompanion(delayMs: Value<int?>(-1500)),
         );
         // client 上报过带戳调轴（prefs 通道）→ 清单应下发 prefs 胜者而非旧行值。
         final LocalLibraryHostService svc = _makeService(db: db, tmp: tmp);
@@ -394,14 +402,21 @@ void main() {
   group('BUG-1620 video delay host sync', () {
     const String uid = 'video/delay-sync';
 
-    Future<void> insertVideo({int delayMs = 0}) => db.upsertVideoBook(
-      VideoBooksCompanion.insert(
-        bookUid: uid,
-        title: 'Delay Sync',
-        videoPath: rootRegistry.toStored('/tmp/delay-sync.mp4'),
-        delayMs: Value(delayMs),
-      ),
-    );
+    Future<void> insertVideo({int delayMs = 0}) async {
+      await db.upsertVideoBook(
+        VideoBooksCompanion.insert(
+          bookUid: uid,
+          title: 'Delay Sync',
+          videoPath: rootRegistry.toStored('/tmp/delay-sync.mp4'),
+        ),
+      );
+      if (delayMs != 0) {
+        await db.patchVideoPlaybackSettings(
+          uid,
+          VideoPlaybackSettingsCompanion(delayMs: Value<int?>(delayMs)),
+        );
+      }
+    }
 
     test('无带戳 prefs 时回退行/系列级基底（戳 0）；未知 id 返回默认', () async {
       await insertVideo(delayMs: -800);
@@ -416,7 +431,7 @@ void main() {
       expect(missing.delayAt, 0);
     });
 
-    test('putVideoPlayback 落键对 + 写穿 row；逐字段严格较新者胜', () async {
+    test('putVideoPlayback 落逐条播放设置；逐字段严格较新者胜', () async {
       await insertVideo();
       final LocalLibraryHostService svc = _makeService(db: db, tmp: tmp);
       await svc.videos.putVideoPlayback(
@@ -437,11 +452,13 @@ void main() {
       expect(s.audioTrackId, '3');
       expect(s.secondarySubtitleSource, 'embedded:4');
       expect(s.secondaryDelayMs, 250);
-      // 写穿行值：host 本机播放（读 row 列）立即跟随。
-      final VideoBookRow row = (await db.getVideoBookByBookUid(uid))!;
+      // host 本机播放读的是同一张表：立即跟随。
+      final VideoPlaybackSettingsRow row = (await db.getVideoPlaybackSettings(
+        uid,
+      ))!;
       expect(row.delayMs, -1500);
       expect(row.audioTrackId, '3');
-      expect(row.secondarySubtitleSource, 'embedded:4');
+      expect(row.secondarySubtitle, 'embedded:4');
       expect(row.secondaryDelayMs, 250);
       // 滞后设备旧戳不得回退（逐字段独立判定：只带旧戳 delay 的 PUT 不影响其它字段）。
       await svc.videos.putVideoPlayback(
@@ -458,7 +475,10 @@ void main() {
       );
       s = await svc.videos.getVideoPlayback(uid);
       expect(s.secondaryDelayMs, isNull, reason: '带戳清除必须覆盖旧值（回跟随）');
-      expect((await db.getVideoBookByBookUid(uid))!.secondaryDelayMs, isNull);
+      expect(
+        (await db.getVideoPlaybackSettings(uid))!.secondaryDelayMs,
+        isNull,
+      );
     });
 
     test('putVideoPlayback 未知 id / 空状态 no-op（不写脏 prefs）', () async {
@@ -468,12 +488,12 @@ void main() {
         const VideoPlaybackSyncState(delayMs: 1234, delayAt: 1700000000000),
       );
       expect(
-        await db.getPrefTyped<int>(videoRemoteDelayPrefKey('video/ghost'), 0),
+        ((await db.getVideoPlaybackSettings('video/ghost'))?.delayMs ?? 0),
         0,
         reason: '存在性闸门：任意 id 上报不得写出孤儿 prefs',
       );
       expect(
-        await db.getPrefTyped<int>(videoRemoteDelayAtPrefKey('video/ghost'), 0),
+        ((await db.getVideoPlaybackSettings('video/ghost'))?.delayAt ?? 0),
         0,
       );
     });
@@ -518,11 +538,18 @@ void main() {
           bookUid: 'video/s1',
           title: 'S1',
           videoPath: rootRegistry.toStored('/tmp/s1.mp4'),
-          delayMs: const Value(-100),
-          audioTrackId: const Value<String?>('1'),
-          completedAt: Value<DateTime?>(
-            DateTime.fromMillisecondsSinceEpoch(1700000000000),
-          ),
+        ),
+      );
+      await seedVideoProgress(
+        db,
+        'video/s1',
+        completedAt: DateTime.fromMillisecondsSinceEpoch(1700000000000),
+      );
+      await db.patchVideoPlaybackSettings(
+        'video/s1',
+        const VideoPlaybackSettingsCompanion(
+          delayMs: Value<int?>(-100),
+          audioTrackId: Value<String?>('1'),
         ),
       );
       final int cid = await db.createMediaCollection('Series S');
@@ -549,7 +576,7 @@ void main() {
       expect(back.completedAt, 1700000000000);
     });
 
-    test('getVideoPlayback 用系列级基底；putVideoPlayback 写穿 row + 系列级', () async {
+    test('getVideoPlayback 用系列级基底；putVideoPlayback 写逐条设置 + 系列级', () async {
       await db.upsertVideoBook(
         VideoBooksCompanion.insert(
           bookUid: 'video/s2',
@@ -577,7 +604,7 @@ void main() {
           audioTrackAt: 1700000000000,
         ),
       );
-      expect((await db.getVideoBookByBookUid('video/s2'))!.delayMs, 1500);
+      expect((await db.getVideoPlaybackSettings('video/s2'))!.delayMs, 1500);
       expect(
         (await db.getMediaCollectionById(cid))!.subtitleDelayMs,
         1500,
@@ -681,11 +708,11 @@ void main() {
       const RemoteVideoInfo info = RemoteVideoInfo(
         id: 'video/s',
         title: 'S',
-        currentEpisode: 2,
+        currentEpisode: HostEpisodeIndex(2),
         episodes: <RemoteVideoEpisode>[
-          RemoteVideoEpisode(index: 0, title: 'A'),
-          RemoteVideoEpisode(index: 1, title: 'B'),
-          RemoteVideoEpisode(index: 2, title: 'C'),
+          RemoteVideoEpisode(index: HostEpisodeIndex.single, title: 'A'),
+          RemoteVideoEpisode(index: HostEpisodeIndex(1), title: 'B'),
+          RemoteVideoEpisode(index: HostEpisodeIndex(2), title: 'C'),
         ],
       );
       final Map<String, Object?> json = info.toJson();
@@ -702,7 +729,7 @@ void main() {
         id: 'video/one',
         title: 'One',
         episodes: <RemoteVideoEpisode>[
-          RemoteVideoEpisode(index: 0, title: 'A'),
+          RemoteVideoEpisode(index: HostEpisodeIndex.single, title: 'A'),
         ],
       );
       expect(info.toJson().containsKey('episodes'), isFalse);
@@ -810,14 +837,8 @@ void main() {
 
     test('per-episode progress prefs keys are isolated by episode', () async {
       await seedSeries();
-      await db.setPrefTyped<int>(
-        videoRemotePositionEpisodePrefKey('video/series2', 1),
-        50000,
-      );
-      await db.setPrefTyped<int>(
-        videoRemotePositionEpisodeAtPrefKey('video/series2', 1),
-        9000,
-      );
+      await setTestVideoPositionMs(db, 'video/series2', 50000, episode: 1);
+      await setTestVideoPositionAt(db, 'video/series2', 9000, episode: 1);
       final LocalLibraryHostService svc = _makeService(db: db, tmp: tmp);
 
       final ({int positionMs, int updatedAtMs}) ep1 = await svc
@@ -1141,9 +1162,9 @@ void main() {
           bookUid: 'video/local',
           title: 'Local',
           videoPath: rootRegistry.toStored('/tmp/local.mp4'),
-          lastPositionMs: const Value(360000),
         ),
       );
+      await seedVideoProgress(db, 'video/local', positionMs: 360000);
       final LocalLibraryHostService svc = _makeService(db: db, tmp: tmp);
 
       final ({int positionMs, int updatedAtMs}) progress = await svc
@@ -1157,25 +1178,26 @@ void main() {
       expect(progress.updatedAtMs, 0);
     });
 
-    test('BUG-996: lastPositionMs 回退用 importedAt 作下界时间戳', () async {
-      // host 本机播放只写 lastPositionMs（无 remote_position prefs），但行有 importedAt。
+    test('v183：时刻未知的断点戳为 0，不拿 importedAt 作下界戳', () async {
+      // 第 3 批 H1：断点只有 `video_progress` 一份，播放写入一律盖戳；戳 0 只出现在迁移
+      // 时 `last_played_at` 为空的存量断点上。BUG-996 要的「client 没有有效断点时 host
+      // 能续上」由 LWW 的平局规则（取较大位置）给出，不再借 importedAt 冒充时刻。
       const int importedMs = 1700000000000;
       await db.upsertVideoBook(
         VideoBooksCompanion.insert(
           bookUid: 'video/legacy',
           title: 'Legacy',
           videoPath: rootRegistry.toStored('/tmp/legacy.mp4'),
-          lastPositionMs: const Value(900746),
           importedAt: const Value(importedMs),
         ),
       );
+      await seedVideoProgress(db, 'video/legacy', positionMs: 900746);
       final LocalLibraryHostService svc = _makeService(db: db, tmp: tmp);
 
       final ({int positionMs, int updatedAtMs}) progress = await svc
           .getVideoPosition('video/legacy');
       expect(progress.positionMs, 900746);
-      // BUG-996：不再恒 0——用 importedAt 作下界戳，host 真进度不被无效本地断点吃掉。
-      expect(progress.updatedAtMs, importedMs);
+      expect(progress.updatedAtMs, 0);
     });
 
     test('prefs progress wins over lastPositionMs', () async {
@@ -1184,17 +1206,11 @@ void main() {
           bookUid: 'video/both',
           title: 'Both',
           videoPath: rootRegistry.toStored('/tmp/both.mp4'),
-          lastPositionMs: const Value(100000),
         ),
       );
-      await db.setPrefTyped<int>(
-        videoRemotePositionPrefKey('video/both'),
-        800000,
-      );
-      await db.setPrefTyped<int>(
-        videoRemotePositionAtPrefKey('video/both'),
-        7000,
-      );
+      await seedVideoProgress(db, 'video/both', positionMs: 100000);
+      await setTestVideoPositionMs(db, 'video/both', 800000);
+      await setTestVideoPositionAt(db, 'video/both', 7000);
       final LocalLibraryHostService svc = _makeService(db: db, tmp: tmp);
 
       final ({int positionMs, int updatedAtMs}) progress = await svc
@@ -1248,10 +1264,10 @@ void main() {
     test('host 本机行进度较旧时被对端推进（用户场景：手机看完后续集数）', () async {
       await seedRow('video/ep15');
       // host 本机曾播过一点（行级进度 + 本机时刻）。
-      await db.updateVideoBookPosition(
-        'video/ep15',
-        300000,
-        playedAt: importedMs + 1000,
+      await VideoProgressStore.of(db).putPosition(
+        VideoProgressKey('video/ep15'),
+        positionMs: 300000,
+        at: importedMs + 1000,
       );
       final LocalLibraryHostService svc = _makeService(db: db, tmp: tmp);
 

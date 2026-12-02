@@ -24,6 +24,9 @@ import 'package:fushi/src/reader/reader_session_remote.dart';
 
 import '../helpers/test_platform_services.dart';
 
+import 'package:fushi_engine/media/video/progress/video_progress_store.dart';
+import 'package:fushi_engine/media/video/video_book_repository.dart';
+
 /// 视频与书库域可撤销操作的往返测试（spec §11）：每种撤销形态「执行 → 撤销 →
 /// 状态与执行前一致」，以及「执行后手动改过 → 撤销报 superseded、不覆盖」。
 /// 全部经 `OpInvoker(buildAppOpCatalog(...))` 以模型身份调用，撤销载荷先过一遍
@@ -814,7 +817,7 @@ void main() {
 
     test('取消已看 → 撤销还回看完时刻与被清掉的断点', () async {
       await seedVideo('video/a');
-      await db.restoreVideoBookWatchState(
+      await VideoBookRepository(db).restoreWatchState(
         'video/a',
         completedAt: finishedAt,
         positionMs: 600000,
@@ -838,11 +841,9 @@ void main() {
 
     test('标已看 → 撤销回到未看 + 原断点；之后又看过 → superseded、不覆盖', () async {
       await seedVideo('video/b');
-      await db.restoreVideoBookWatchState(
-        'video/b',
-        completedAt: null,
-        positionMs: 300000,
-      );
+      await VideoBookRepository(
+        db,
+      ).restoreWatchState('video/b', completedAt: null, positionMs: 300000);
 
       final OpInvocation marked = await run(
         'library.item.complete',
@@ -859,7 +860,9 @@ void main() {
         <String, Object?>{'key': 'video:video/b', 'completed': true},
       );
       // 用户之后接着看了一段：撤销不得把他的新断点盖掉。
-      await db.updateVideoBookPosition('video/b', 42000, playedAt: 1);
+      await VideoProgressStore.of(
+        db,
+      ).putPosition(VideoProgressKey('video/b'), positionMs: 42000, at: 1);
       expect(await undo(again), OpUndoStatus.superseded);
       expect((await row('video/b')).lastPositionMs, 42000);
       expect((await row('video/b')).completedAt, isNotNull);

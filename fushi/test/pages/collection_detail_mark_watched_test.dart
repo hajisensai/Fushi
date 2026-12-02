@@ -9,6 +9,9 @@ import 'package:material_ui/material_ui.dart';
 import '../helpers/memory_prefs.dart';
 import '../helpers/shortcut_scope.dart';
 
+import '../helpers/video_progress_seed.dart';
+import 'package:fushi_engine/media/video/progress/video_progress_store.dart';
+
 /// 每条用例一份「初始化完成后」的宿主资源（`setUp` 里开）：页面只在初始化完成后
 /// 可达，测试按生产同一组接线显式接上（[wireMemoryHost]）。
 late MemoryHost _testHost;
@@ -32,8 +35,12 @@ void main() {
           bookUid: Value('video/e$i'),
           title: Value('Show 0$i'),
           videoPath: Value(rootRegistry.toStored('/v/Show 0$i.mkv')),
-          lastPositionMs: Value<int>(i == 1 ? 5 * 60 * 1000 : 0),
         ),
+      );
+      await seedVideoProgress(
+        db,
+        'video/e$i',
+        positionMs: i == 1 ? 5 * 60 * 1000 : 0,
       );
     }
     collectionId = await db.createMediaCollection(
@@ -143,7 +150,9 @@ void main() {
   testWidgets('全选本季 → 标记未看：全部取消已看', (WidgetTester tester) async {
     useSurface(tester);
     for (int i = 1; i <= 3; i++) {
-      await db.markVideoCompleted('video/e$i', DateTime(2026));
+      await VideoProgressStore.of(
+        db,
+      ).markCompleted('video/e$i', at: (DateTime(2026)).millisecondsSinceEpoch);
     }
     await tester.pumpWidget(memoryHostScope(_testHost, buildApp()));
     await tester.pumpAndSettle();

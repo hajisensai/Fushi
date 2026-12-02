@@ -552,8 +552,8 @@ Future<List<EpubBookRow>> _onlineBookRows(FushiDatabase db) =>
 /// `://`，先排除；来源形态 `fushi-src://` 留着（网络来源的行就是它），由调用方按解析后的
 /// 本机值再判。
 Future<List<VideoBookRow>> _networkVideoRows(FushiDatabase db) =>
-    (db.select(db.videoBooks)..where(
-          ($VideoBooksTable t) =>
+    (db.select(db.videoBookEntries)..where(
+          (VideoBookEntries t) =>
               t.videoPath.like('%://%') &
               t.videoPath.like('${StoredPath.rootPrefix}%').not(),
         ))

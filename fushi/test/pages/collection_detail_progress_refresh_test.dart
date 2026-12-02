@@ -5,11 +5,13 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/collections/collection_detail_layout.dart';
 import 'package:fushi/src/media/collections/collection_episode_slot.dart';
-import 'package:fushi/src/media/video/video_duration_pref.dart';
 import 'package:fushi/src/pages/implementations/media_collection_detail_page.dart';
 import 'package:fushi_core/fushi_core.dart';
 import '../helpers/memory_prefs.dart';
 import '../helpers/shortcut_scope.dart';
+
+import 'package:fushi_engine/media/video/progress/video_progress_store.dart';
+import '../helpers/video_progress_fields.dart';
 
 /// 每条用例一份「初始化完成后」的宿主资源（`setUp` 里开）：页面只在初始化完成后
 /// 可达，测试按生产同一组接线显式接上（[wireMemoryHost]）。
@@ -106,7 +108,7 @@ void main() {
   }
 
   Future<void> setDuration(String uid, int ms) =>
-      db.setPref(videoDurationPrefKey(uid), PrefCodec.encode(ms));
+      setTestVideoDurationMs(db, uid, ms);
 
   testWidgets('① 播放页退回来，集卡进度立即刷新', (WidgetTester tester) async {
     useSurface(tester);
@@ -126,10 +128,10 @@ void main() {
 
     // 播放页在播的时候写断点（真实播放页每秒落库）。
     await tester.runAsync(
-      () => db.updateVideoBookPosition(
-        'video/e2',
-        9 * 60 * 1000,
-        playedAt: DateTime.now().millisecondsSinceEpoch,
+      () => VideoProgressStore.of(db).putPosition(
+        VideoProgressKey('video/e2'),
+        positionMs: 9 * 60 * 1000,
+        at: DateTime.now().millisecondsSinceEpoch,
       ),
     );
     navigator.currentState!.pop();
@@ -155,8 +157,14 @@ void main() {
   testWidgets('② 重看已打勾的第 1 集到一半：继续看停在第 1 集', (WidgetTester tester) async {
     useSurface(tester);
     final int now = DateTime.now().millisecondsSinceEpoch;
-    await db.markVideoCompleted('video/e1', DateTime(2026));
-    await db.updateVideoBookPosition('video/e1', 9 * 60 * 1000, playedAt: now);
+    await VideoProgressStore.of(
+      db,
+    ).markCompleted('video/e1', at: (DateTime(2026)).millisecondsSinceEpoch);
+    await VideoProgressStore.of(db).putPosition(
+      VideoProgressKey('video/e1'),
+      positionMs: 9 * 60 * 1000,
+      at: now,
+    );
     await setDuration('video/e1', episodeMs);
 
     await tester.pumpWidget(memoryHostScope(_testHost, buildApp()));
@@ -172,8 +180,14 @@ void main() {
   testWidgets('② 不知道片长（旧库）时照旧推进到下一集', (WidgetTester tester) async {
     useSurface(tester);
     final int now = DateTime.now().millisecondsSinceEpoch;
-    await db.markVideoCompleted('video/e1', DateTime(2026));
-    await db.updateVideoBookPosition('video/e1', 9 * 60 * 1000, playedAt: now);
+    await VideoProgressStore.of(
+      db,
+    ).markCompleted('video/e1', at: (DateTime(2026)).millisecondsSinceEpoch);
+    await VideoProgressStore.of(db).putPosition(
+      VideoProgressKey('video/e1'),
+      positionMs: 9 * 60 * 1000,
+      at: now,
+    );
 
     await tester.pumpWidget(memoryHostScope(_testHost, buildApp()));
     await tester.pumpAndSettle();
@@ -186,11 +200,13 @@ void main() {
 
   testWidgets('④ 已打勾的集保留时间进度并给百分比', (WidgetTester tester) async {
     useSurface(tester);
-    await db.markVideoCompleted('video/e1', DateTime(2026));
-    await db.updateVideoBookPosition(
-      'video/e1',
-      9 * 60 * 1000,
-      playedAt: DateTime.now().millisecondsSinceEpoch,
+    await VideoProgressStore.of(
+      db,
+    ).markCompleted('video/e1', at: (DateTime(2026)).millisecondsSinceEpoch);
+    await VideoProgressStore.of(db).putPosition(
+      VideoProgressKey('video/e1'),
+      positionMs: 9 * 60 * 1000,
+      at: DateTime.now().millisecondsSinceEpoch,
     );
     await setDuration('video/e1', episodeMs);
 
@@ -234,10 +250,10 @@ void main() {
     WidgetTester tester,
   ) async {
     useSurface(tester);
-    await db.updateVideoBookPosition(
-      'video/e1',
-      23 * 60 * 1000,
-      playedAt: DateTime.now().millisecondsSinceEpoch,
+    await VideoProgressStore.of(db).putPosition(
+      VideoProgressKey('video/e1'),
+      positionMs: 23 * 60 * 1000,
+      at: DateTime.now().millisecondsSinceEpoch,
     );
     await setDuration('video/e1', episodeMs);
 

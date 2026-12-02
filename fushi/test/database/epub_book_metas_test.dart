@@ -87,19 +87,19 @@ void main() {
   group('getPrefsByPrefix', () {
     test('returns only keys under the prefix, literal underscore', () async {
       final FushiDatabase db = await _openDb();
-      await db.setPref('audiobook_health_overlay_A', 'a');
-      await db.setPref('audiobook_health_overlay_B', 'b');
-      // `_` 若被当通配符，这条会被 'audiobook_health_overlay_' 误命中。
-      await db.setPref('audiobookXhealthXoverlayXC', 'c');
+      await db.setPref('scratch_overlay_A', 'a');
+      await db.setPref('scratch_overlay_B', 'b');
+      // `_` 若被当通配符，这条会被 'scratch_overlay_' 误命中。
+      await db.setPref('scratchXoverlayXC', 'c');
       await db.setPref('other', 'o');
 
       final Map<String, String> got = await db.getPrefsByPrefix(
-        'audiobook_health_overlay_',
+        'scratch_overlay_',
       );
 
       expect(got, <String, String>{
-        'audiobook_health_overlay_A': 'a',
-        'audiobook_health_overlay_B': 'b',
+        'scratch_overlay_A': 'a',
+        'scratch_overlay_B': 'b',
       });
     });
 

@@ -25,6 +25,7 @@ import 'package:fushi_engine/sync/ttu_filename.dart';
 import 'package:fushi_engine/sync/ttu_models.dart';
 import 'package:fushi_core/fushi_core.dart';
 import '../helpers/interconnect_legacy_host_scope.dart';
+import '../../../packages/fushi_core/test/support/audiobook_state_seams.dart';
 
 /// BUG-2506：互联通道的冲突对比弹窗此前只看 host 上的 WebDAV 文件箱
 /// （`progress_*.json`，client 自己写、host 从不读回），永远看不到「host DB 与本机
@@ -616,8 +617,8 @@ void main() {
     final EpubBookRow book = await _seedBook(db, 'BookA');
     await _seedPosition(db, book.uid, norm: 3000, updatedAt: 1000);
     await SyncRepository(db).setInterconnectSyncStatsEnabled(true);
-    await db.setPrefTyped<int>(audiobookPositionPrefKey('BookA'), 4000);
-    await db.setPrefTyped<int>(audiobookPositionAtPrefKey('BookA'), 2000);
+    await db.seedAudiobookPosition('BookA', 4000);
+    await db.seedAudiobookPositionStamp('BookA', 2000);
     final _FakeInterconnectBackend fake = _FakeInterconnectBackend(
       hostProgress: <String, RemoteBookProgress>{'BookA': _host(3000, 1000)},
     );
@@ -646,18 +647,15 @@ void main() {
       tempDir: tmp,
     );
     expect(result.errors, isEmpty);
-    expect(
-      await db.getPrefTyped<int>(audiobookPositionPrefKey('BookA'), 0),
-      9000,
-    );
+    expect(await db.audiobookPositionOr('BookA', 0), 9000);
     // 两端都没有统计：合并结果为空不 PUT（syncOverClient 的空合并短路），但必须向
     // host 取过一次聚合做并集。
     expect(fake.aggregateGets, getsBeforeApply + 1, reason: '统计按并集与 host 合并一次');
     expect(fake.aggregatePuts, 0);
 
     // 本机又听到 15000，选「用本地」：推给 host。
-    await db.setPrefTyped<int>(audiobookPositionPrefKey('BookA'), 15000);
-    await db.setPrefTyped<int>(audiobookPositionAtPrefKey('BookA'), 9000);
+    await db.seedAudiobookPosition('BookA', 15000);
+    await db.seedAudiobookPositionStamp('BookA', 9000);
     result = await applySyncCompareChoices(
       db: db,
       backend: fake,
@@ -747,14 +745,11 @@ void main() {
     expect(result.errors, isEmpty, reason: result.describeFailures());
     expect(fake.bookProgressReads, 0);
     expect(fake.putProgress, isEmpty);
-    expect(
-      await db.getPrefTyped<int>(audiobookPositionPrefKey(localKey), 0),
-      9000,
-    );
+    expect(await db.audiobookPositionOr(localKey, 0), 9000);
 
     // 「全部用本地」：同样不碰书级端点，有声书断点推给 host。
-    await db.setPrefTyped<int>(audiobookPositionPrefKey(localKey), 15000);
-    await db.setPrefTyped<int>(audiobookPositionAtPrefKey(localKey), 9000);
+    await db.seedAudiobookPosition(localKey, 15000);
+    await db.seedAudiobookPositionStamp(localKey, 9000);
     result = await applySyncCompareChoices(
       db: db,
       backend: fake,
@@ -813,8 +808,8 @@ void main() {
     await _seedPosition(db, book.uid, norm: 3000, updatedAt: 1000);
     await _seedBaseline(db, 'BookA', 1000);
     // 有声书：基线 = 本端 4000；host 前进到 8000。
-    await db.setPrefTyped<int>(audiobookPositionPrefKey('BookA'), 4000);
-    await db.setPrefTyped<int>(audiobookPositionAtPrefKey('BookA'), 2000);
+    await db.seedAudiobookPosition('BookA', 4000);
+    await db.seedAudiobookPositionStamp('BookA', 2000);
     await db.setSyncBaseline(
       'BookA',
       kInterconnectAudiobookPositionDimension,
@@ -860,7 +855,7 @@ void main() {
     );
     expect(fake.hostAudioPositions['BookA']?.positionMs, 8000);
     expect(
-      await db.getPrefTyped<int>(audiobookPositionPrefKey('BookA'), 0),
+      await db.audiobookPositionOr('BookA', 0),
       8000,
       reason: '按三方结论把 host 断点落回本机',
     );
@@ -880,8 +875,8 @@ void main() {
     await _seedPosition(db, book.uid, norm: 3000, updatedAt: 1000);
     await _seedBaseline(db, 'BookA', 1000);
     // 有声书：基线 4000，本端 5000，host 7000 —— 真分叉。
-    await db.setPrefTyped<int>(audiobookPositionPrefKey('BookA'), 5000);
-    await db.setPrefTyped<int>(audiobookPositionAtPrefKey('BookA'), 2000);
+    await db.seedAudiobookPosition('BookA', 5000);
+    await db.seedAudiobookPositionStamp('BookA', 2000);
     await db.setSyncBaseline(
       'BookA',
       kInterconnectAudiobookPositionDimension,
@@ -923,10 +918,7 @@ void main() {
     expect(result.errors, isEmpty);
     expect(fake.putAudioPositions, isEmpty, reason: '用户没见过 7500，不覆盖');
     expect(fake.hostAudioPositions['BookA']?.positionMs, 7500);
-    expect(
-      await db.getPrefTyped<int>(audiobookPositionPrefKey('BookA'), 0),
-      5000,
-    );
+    expect(await db.audiobookPositionOr('BookA', 0), 5000);
     expect(
       await db.getSyncBaseline(
         'BookA',
@@ -958,8 +950,8 @@ void main() {
     final EpubBookRow book = await _seedBook(db, 'BookA');
     await _seedPosition(db, book.uid, norm: 3000, updatedAt: 1000);
     await _seedBaseline(db, 'BookA', 1000);
-    await db.setPrefTyped<int>(audiobookPositionPrefKey('BookA'), 5000);
-    await db.setPrefTyped<int>(audiobookPositionAtPrefKey('BookA'), 2000);
+    await db.seedAudiobookPosition('BookA', 5000);
+    await db.seedAudiobookPositionStamp('BookA', 2000);
     await db.setSyncBaseline(
       'BookA',
       kInterconnectAudiobookPositionDimension,

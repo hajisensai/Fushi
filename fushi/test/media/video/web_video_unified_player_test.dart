@@ -125,7 +125,7 @@ void main() {
       final String init = _slice(
         webSource,
         'Future<void> _initWebSource(',
-        'Future<void> _persistWebPosition(',
+        'Future<void> _recordWebProgress(',
       );
       expect(
         init,
@@ -264,7 +264,7 @@ void main() {
       final String init = _slice(
         webSource,
         'Future<void> _initWebSource(',
-        'Future<void> _persistWebPosition(',
+        'Future<void> _recordWebProgress(',
       );
       expect(init, contains('onKeyToken: _onWebKeyToken,'));
       final String token = _slice(

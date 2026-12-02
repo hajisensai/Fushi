@@ -6,6 +6,9 @@ import 'package:drift/native.dart';
 import 'package:test/test.dart';
 import 'package:fushi_core/fushi_core.dart';
 
+import '../helpers/video_progress_seed.dart';
+import 'package:fushi_engine/media/video/progress/video_progress_store.dart';
+
 /// 数落到 video_books 上的 SELECT：只读 `book_uid` 的 vs 整行读的。
 class _UidSelectCounter extends QueryInterceptor {
   int uidSelects = 0;
@@ -57,10 +60,12 @@ void main() {
       expect(row.lastPositionMs, 0);
     });
 
-    test('updateVideoBookPosition writes through', () async {
+    test('progress store position reads back through the row view', () async {
       final db = await _openDb();
       await db.upsertVideoBook(_book());
-      await db.updateVideoBookPosition('video/1', 12345, playedAt: 1700);
+      await VideoProgressStore.of(
+        db,
+      ).putPosition(VideoProgressKey('video/1'), positionMs: 12345, at: 1700);
       final row = await db.getVideoBookByBookUid('video/1');
       expect(row!.lastPositionMs, 12345);
     });
@@ -75,9 +80,9 @@ void main() {
             bookUid: Value('video/1'),
             title: Value('Updated'),
             videoPath: Value(rootRegistry.toStored('/abs/sample2.mp4')),
-            lastPositionMs: Value(999),
           ),
         );
+        await seedVideoProgress(db, 'video/1', positionMs: 999);
         final row = await db.getVideoBookByBookUid('video/1');
         expect(row!.title, 'Updated');
         expect(
@@ -85,7 +90,7 @@ void main() {
           '/abs/sample2.mp4',
         );
         expect(row.lastPositionMs, 999);
-        final all = await db.select(db.videoBooks).get();
+        final all = await db.select(db.videoBookEntries).get();
         expect(all, hasLength(1));
       },
     );
@@ -123,7 +128,9 @@ void main() {
 
         // 纯列更新（进度回写）：即便 Drift 表级失效再发流，集合仍是 {video/1}，
         // 消费方据此去重不触发无谓刷新（避免自愈写回→重刷环）。
-        await db.updateVideoBookPosition('video/1', 5000, playedAt: 1700);
+        await VideoProgressStore.of(
+          db,
+        ).putPosition(VideoProgressKey('video/1'), positionMs: 5000, at: 1700);
         await pumpEventQueue();
         expect(
           emissions.every(
@@ -212,11 +219,16 @@ void main() {
         await pumpEventQueue();
         expect(emissions, 0, reason: '首次查询只登记基线，库页进页已首载');
 
-        await db.updateVideoBookPosition('video/1', 5000, playedAt: 1700);
+        await VideoProgressStore.of(
+          db,
+        ).putPosition(VideoProgressKey('video/1'), positionMs: 5000, at: 1700);
         await pumpEventQueue();
         expect(emissions, 1, reason: '断点变了 = 进度变了');
 
-        await db.markVideoCompleted('video/1', DateTime(2026, 10, 19));
+        await VideoProgressStore.of(db).markCompleted(
+          'video/1',
+          at: (DateTime(2026, 10, 19)).millisecondsSinceEpoch,
+        );
         await pumpEventQueue();
         expect(emissions, 2, reason: '看完标记变了');
 
@@ -247,8 +259,12 @@ void main() {
         await pumpEventQueue();
         expect(emissions, 0, reason: '非进度列的写入不改签名');
 
-        await db.updateVideoBookPosition('video/1', 5000, playedAt: 1700);
-        await db.updateVideoBookPosition('video/1', 5000, playedAt: 1700);
+        await VideoProgressStore.of(
+          db,
+        ).putPosition(VideoProgressKey('video/1'), positionMs: 5000, at: 1700);
+        await VideoProgressStore.of(
+          db,
+        ).putPosition(VideoProgressKey('video/1'), positionMs: 5000, at: 1700);
         await pumpEventQueue();
         expect(emissions, 1, reason: '同值重写不算变化');
       },

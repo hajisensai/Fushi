@@ -99,11 +99,12 @@ enum BackupCategory {
   /// 本机绝对路径，属设备本地、不随这个类别走；封面缓存同样不进备份。
   music,
 
-  /// Reading progress: where you left off in every book. Covers the
-  /// `reader_positions` + `bookmarks` tables and the `audiobook_pos_*`
-  /// preference rows. When unticked these rows are stripped from the exported
-  /// DB copy, so the backup carries the library WITHOUT any position/bookmark.
-  /// Included by default.
+  /// Reading progress: where you left off in every book. Covers every table
+  /// the table rules file under this category (`backupTablesFollowing`):
+  /// `reader_positions`, `bookmarks`, the in-app browser history / bookmarks,
+  /// and the v183 playback-progress tables (`audiobook_progress`, …). When
+  /// unticked these rows are stripped from the exported DB copy, so the backup
+  /// carries the library WITHOUT any position/bookmark. Included by default.
   progress,
 
   /// Reading / video / mining statistics + favorite words. Covers
@@ -117,9 +118,10 @@ enum BackupCategory {
   statistics,
 
   /// App + reader settings -- the `preferences` table's pure-settings rows
-  /// (everything EXCEPT audiobook positions/progress, favorite sentences, and
-  /// the content-registry prefs owned by the fonts / local-audio / audio
-  /// categories; see [BackupService.settingsPrefPredicate]). Stripped from the
+  /// (everything EXCEPT favorite sentences and the content-registry prefs owned
+  /// by the fonts / local-audio / audio categories; see
+  /// [BackupService.settingsPrefPredicate]) plus the tables the table rules
+  /// file under this category (`anki_mappings`, per-book playback settings…). Stripped from the
   /// DB copy when unticked; on import the LOCAL device's settings are preserved
   /// instead of being wiped to empty (never turn "exclude settings" into "wipe
   /// settings"). Included by default.
@@ -730,7 +732,6 @@ const List<String> _profilesLayerTablesChildFirst = <String>[
 /// category governs (TODO-1193): the PURE app/reader settings only. It
 /// EXCLUDES (preserves) the rows owned by other categories or that are
 /// content, so an "exclude settings" export never collaterally drops them:
-///   - `audiobook_pos_*`         -> progress (the `progress` category)
 ///   - `favorite_sentences`      -> favorites content, gated on `books`
 ///     (BUG-816, stripped/restored separately by the content-registry path)
 ///   - `local_audio_dbs`         -> local-audio registry (`localAudio`, BUG-816)
@@ -775,17 +776,6 @@ final List<PrefKeyDef> backupContentPrefKeyDefs = <PrefKeyDef>[
       pathShape: shape,
     ),
 ];
-
-/// The `preferences` rows the `progress` backup category owns (audiobook
-/// positions): what an "exclude progress" export strips and what decides
-/// whether a backup carries any progress. Derived from the pref-key registry
-/// ([PrefTrait.progressBackup]), the same declaration [settingsPrefPredicate]
-/// reads — a key declared progress is excluded from `settings` AND handled by
-/// `progress`, never one without the other.
-final String progressPrefPredicate = prefSelectionSql(
-  kFushiPrefRegistry.select(PrefTrait.progressBackup),
-  matching: true,
-);
 
 /// 由登记表拼出「不归 `settings` 类别管」的 SQL 排除条件：备份归进度 / 内容
 /// （[PrefTrait.outsideSettingsBackup]）的固定键与键族，一视同仁。
@@ -856,8 +846,8 @@ String prefSelectionSql(PrefKeySelection selection, {required bool matching}) {
 /// migration runs). Operates ONLY on the export copy — the live user DB is
 /// never touched.
 ///
-/// - [stripProgress]   : `reader_positions`, `bookmarks`, and the
-///   `audiobook_pos_*` preference rows.
+/// - [stripProgress]   : every table following the `progress` category
+///   ([backupTablesFollowing]) plus the browser deletion tombstones.
 /// - [stripStatistics] : [_statisticsTables].
 /// - [stripSettings]   : the pure-settings `preferences` rows
 ///   ([settingsPrefPredicate]) — progress / favorites / content-registry /
@@ -890,15 +880,16 @@ Future<void> _stripExcludedDataCategories(
   );
   try {
     if (stripProgress) {
-      await db.customStatement('DELETE FROM reader_positions');
-      await db.customStatement('DELETE FROM bookmarks');
-      await db.customStatement(
-        'DELETE FROM preferences WHERE $progressPrefPredicate',
-      );
-      // v128 内置浏览器历史 / 书签随「进度」走；它们的删除墓碑（逻辑键，不随表
-      // cascade）同样只在勾了进度时出境——否则「没导出浏览数据」的备份仍带着删过的网址。
-      await db.customStatement('DELETE FROM web_browser_history');
-      await db.customStatement('DELETE FROM web_browser_bookmarks');
+      // 跟「进度」走的表一律从规则表派生（与导出侧 [_stripTablesOfExcludedCategories]、
+      // 计数 [_countProgressRows] 同一份）：阅读位置、书签、内置浏览器历史 / 书签、
+      // v183 的有声书 / 视频 / 朗读进度表。
+      for (final String table in backupTablesFollowing(
+        BackupCategory.progress,
+      )) {
+        await db.customStatement('DELETE FROM $table');
+      }
+      // v128 内置浏览器历史 / 书签的删除墓碑（逻辑键，不随表 cascade）同样只在勾了
+      // 进度时出境——否则「没导出浏览数据」的备份仍带着删过的网址。
       await db.customStatement(
         'DELETE FROM sync_deletion_tombstones WHERE media_type IN '
         "('webhistory', 'webbookmark')",
@@ -985,6 +976,9 @@ Future<void> _retainBooks(String dbDirectory, Set<String> keep) async {
 /// export). Same root fix as books: without stripping the row a restore/merge
 /// would insert a video record whose file never travelled = an un-openable
 /// "ghost video".
+///
+/// 第 3 批 H1：断点在 `video_progress`（删视频行不连带删进度——同 uid 重新导入要
+/// 接上），所以被剪掉的视频的进度行在这里一并剪，否则包里留下没有视频的进度。
 Future<void> _retainVideos(String dbDirectory, Set<String> keep) async {
   final FushiDatabase db = FushiDatabase(
     dbDirectory,
@@ -993,7 +987,13 @@ Future<void> _retainVideos(String dbDirectory, Set<String> keep) async {
   try {
     for (final VideoBookRow v in await db.allVideoBooks()) {
       if (keep.contains(v.bookUid)) continue;
-      await db.deleteVideoBook(v.bookUid);
+      await db.transaction(() async {
+        await db.deleteVideoBook(v.bookUid);
+        await db.customUpdate(
+          'DELETE FROM video_progress WHERE video_uid = ?',
+          variables: <Variable<Object>>[Variable<String>(v.bookUid)],
+        );
+      });
     }
     await db.customStatement('VACUUM');
     await db.customStatement('PRAGMA wal_checkpoint(TRUNCATE)');
@@ -1192,26 +1192,20 @@ class BackupService {
     return row.data['c'] as int;
   }
 
-  /// `_countRows` 的带条件版——给「某个类别只裁一张表里的部分行」那种裁剪面用
-  /// （目前是 progress 的 `preferences` 里的 `audiobook_pos_*`）。
-  Future<int> _countRowsWhere(String table, String where) async {
-    final row = await _db
-        .customSelect('SELECT COUNT(*) AS c FROM $table WHERE $where')
-        .getSingle();
-    return row.data['c'] as int;
-  }
-
   /// Progress rows on the live DB — counted over **exactly** what the
-  /// `progress` category strips (`_stripExcludedDataCategories`): the two
-  /// tables plus the `audiobook_pos_*` preference rows.
+  /// `progress` category strips (`_stripExcludedDataCategories`): every table
+  /// [backupTablesFollowing] the category.
   ///
   /// 判据面必须等于裁剪面。少数一样东西，纯有声书用户就会被算成「没有进度数据」，
   /// 类别不出现在导入 UI 上 → 不进 chosen set → 覆盖导入按「用户没选 progress」
-  /// 把包里的听书进度裁掉。静默丢数据。
-  Future<int> _countProgressRows() async =>
-      await _countRows('reader_positions') +
-      await _countRows('bookmarks') +
-      await _countRowsWhere('preferences', progressPrefPredicate);
+  /// 把包里的听书进度裁掉。静默丢数据。两面都从同一份规则表派生，结构上不会再漂。
+  Future<int> _countProgressRows() async {
+    int total = 0;
+    for (final String table in backupTablesFollowing(BackupCategory.progress)) {
+      total += await _countRows(table);
+    }
+    return total;
+  }
 
   /// Statistics records on the live DB: the legacy day aggregates the old
   /// `statsCount` already summed PLUS the v92 `study_segments` fact table —

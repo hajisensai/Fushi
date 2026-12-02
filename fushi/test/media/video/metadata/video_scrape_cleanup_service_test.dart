@@ -12,6 +12,8 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
 import 'package:sqlite3/common.dart' show CommonDatabase;
 
+import '../../../helpers/video_progress_seed.dart';
+
 FushiDatabase _freshDatabase() => FushiDatabase.forTesting(
   NativeDatabase.memory(
     setup: (CommonDatabase raw) {
@@ -72,10 +74,10 @@ void main() {
           coverPath: Value<StoredPath?>(
             rootRegistry.toStoredNullable(cover.path),
           ),
-          lastPositionMs: const Value<int>(4321),
           sourceId: Value<int?>(sourceId),
         ),
       );
+      await seedVideoProgress(database, uid, positionMs: 4321);
     }
     final File externalMedia = File(
       p.join(sourceDirectory.path, 'external-auto.mkv'),
@@ -95,10 +97,10 @@ void main() {
         coverPath: Value<StoredPath?>(
           rootRegistry.toStoredNullable(externalCover.path),
         ),
-        lastPositionMs: const Value<int>(4321),
         sourceId: Value<int?>(sourceId),
       ),
     );
+    await seedVideoProgress(database, 'external-auto', positionMs: 4321);
 
     final CoverMetaStore coverMetaStore = CoverMetaStore(coversDirectory);
     await coverMetaStore.set(

@@ -295,7 +295,12 @@ class BackupMergeEngine {
       // always merge the grouping itself; orphan members are kept and folded in
       // the UI. Self-guards against missing src tables (pre-migration backups).
       await _mergeMediaCollections();
-      if (_wants('progress')) await _mergeReaderPositions();
+      if (_wants('progress')) {
+        await _mergeReaderPositions();
+        // 排在 [_insertMissingVideoBooks] 之后：新插入的视频行由触发器建了零值进度
+        // 行，这里按戳盖上备份里的断点 / 看完标记。
+        await _mergeVideoProgress();
+      }
       // v105：Profile 先于统计并入——段 / 游玩会话按 Profile **名字**落到本机
       // 同名 Profile，src 独有的 Profile 得先按名建出来，统计才有归属可落。
       await _mergeProfilesAndChildren();
@@ -346,7 +351,7 @@ class BackupMergeEngine {
       await _insertMissing('anki_mappings', 'label');
       if (_wants('progress')) {
         await _mergeBookmarks();
-        await _mergeAudiobookPositionPrefs();
+        await _mergeAudiobookProgress();
         await _mergeWebBrowserHistory();
         await _mergeWebBrowserBookmarks();
       }
@@ -364,7 +369,10 @@ class BackupMergeEngine {
       if (_mergePortableSettings && _wants('settings')) {
         await _mergePortableSettingsFromSource();
       }
-      if (_adoptSourcePreferences) await _adoptMissingPreferences();
+      if (_adoptSourcePreferences) {
+        await _adoptMissingPreferences();
+        await _adoptMissingAudiobookPlaybackSettings();
+      }
       // 本机曲库并掉过重复曲目（v145）：合进来的歌单项 / 歌词 / 播放记录 / 收藏句可能
       // 还挂着败者 uid（别的设备或旧备份），按别名表改指胜者。放在全部合并之后。
       await _db.applyMusicTrackUidAliases();
@@ -392,7 +400,7 @@ class BackupMergeEngine {
   /// 不搬它；但 `epub_books` / `video_books` 的 `source_id` 是指向它的**自增整数**
   /// 外键，两库的 id 互不相干，原样搬进来就挂到本机碰巧同号的另一个来源上（或
   /// 悬空）。来源的跨库身份是 `(media_kind, transport, root_path)`——与覆盖导入
-  /// 回填下载任务目标来源（`_insertVideoDownloadJobsFromBak`）同一判据；
+  /// 回填下载任务目标来源（`BackupRestoreService._reboundSourceIdSql`）同一判据；
   /// `root_path` 落库时已按 `normalizeSourceRootPath` 归一，直接比字符串。多个本机
   /// 候选取最小 id，结果确定。映射不到的 src 来源不进表，行上的 `source_id` 落 NULL
   /// （见 [_mappedSourceIdSql]）。
@@ -937,9 +945,11 @@ class BackupMergeEngine {
   /// carried.
   /// A local-file video whose file never travelled is skipped so it never lands
   /// as a dead "empty video" shell that can't play (TODO-1261). `video_books`
-  /// has no autoincrement id (PK is `book_uid`), so every column travels —
+  /// has no autoincrement id (PK is `book_uid`), so its columns travel as-is —
   /// except `source_id`, an integer FK into the device-local `media_sources`,
   /// which is remapped by source identity ([_buildSourceIdMap], BUG-5392).
+  /// The playback progress is NOT on this row (第 3 批 H1：`video_progress`）：
+  /// it merges under the progress category in [_mergeVideoProgress].
   Future<void> _insertMissingVideoBooks() async {
     await _assertIntegerForeignKeysRemapped(
       'video_books',
@@ -1389,6 +1399,111 @@ class BackupMergeEngine {
       'WHERE EXISTS (SELECT 1 FROM $_srcAlias.reader_positions AS s '
       'WHERE $_srcBookUidRekey = reader_positions.book_uid '
       'AND ${_srcStampNewer('s.updated_at', 'reader_positions.updated_at')})',
+    );
+  }
+
+  /// 视频进度（第 3 批 H1，`video_progress`）按 `(video_uid, episode_index)` 合并。
+  ///
+  /// 断点按 `position_at`、看完标记按 `completed_stamp_at` 各自 LWW，与
+  /// `VideoProgressStore.mergePosition` / `mergeCompleted` 同一口径：严格较新者胜；
+  /// 断点平局取较大位置（戳不动）。比较用 [_srcStampNewer] 的可信戳，落地戳截到
+  /// [_landedStamp]。播放时刻（`played_at`）随断点走：src 断点胜出就连同它的播放时刻
+  /// 一起落（截到同一未来余量），平局不动——与 `VideoProgressStore.mergeFrom` 同口径，
+  /// 合集续播锚点不会因合并错位（BUG-1542）。片长是文件事实，本机未知时补上。
+  ///
+  /// 只并「能落到本机的」进度：src 里有视频行的 uid（本地视频）要本机也有这行视频
+  /// （[_insertMissingVideoBooks] 没落下来的视频不留孤儿进度）；src 里没有视频行的
+  /// uid 是远端条目，照并。
+  ///
+  /// [_fillMissingOnly]：只补缺——本机没有的行插入，本机「空白」的行（触发器建的
+  /// 零值行：无断点、无播放时刻、无看完标记、两个戳都是 0）按 src 整行补上，其余既有行
+  /// 不动。
+  Future<void> _mergeVideoProgress() async {
+    const String match =
+        's.video_uid = video_progress.video_uid '
+        'AND s.episode_index = video_progress.episode_index';
+    final String eligible =
+        '(NOT EXISTS (SELECT 1 FROM $_srcAlias.video_books AS sb '
+        'WHERE sb.book_uid = s.video_uid) '
+        'OR EXISTS (SELECT 1 FROM video_books AS tb '
+        'WHERE tb.book_uid = s.video_uid))';
+    String fromSrc(String expr) =>
+        '(SELECT $expr FROM $_srcAlias.video_progress AS s WHERE $match)';
+    final String landedPositionAt = _landedStamp('s.position_at');
+    final String landedCompletedStamp = _landedStamp('s.completed_stamp_at');
+    final String landedPlayedAt = _landedStamp('s.played_at');
+
+    await _db.customStatement(
+      'INSERT INTO video_progress (video_uid, episode_index, position_ms, '
+      'position_at, played_at, duration_ms, completed_at, completed_stamp_at) '
+      'SELECT s.video_uid, s.episode_index, s.position_ms, $landedPositionAt, '
+      '$landedPlayedAt, s.duration_ms, s.completed_at, $landedCompletedStamp '
+      'FROM $_srcAlias.video_progress AS s '
+      'WHERE NOT EXISTS (SELECT 1 FROM video_progress AS t '
+      'WHERE t.video_uid = s.video_uid AND t.episode_index = s.episode_index) '
+      'AND $eligible',
+    );
+
+    if (_fillMissingOnly) {
+      await _db.customStatement(
+        'UPDATE video_progress SET '
+        'position_ms = ${fromSrc('s.position_ms')}, '
+        'position_at = ${fromSrc(landedPositionAt)}, '
+        'played_at = ${fromSrc(landedPlayedAt)}, '
+        'duration_ms = COALESCE(duration_ms, ${fromSrc('s.duration_ms')}), '
+        'completed_at = ${fromSrc('s.completed_at')}, '
+        'completed_stamp_at = ${fromSrc(landedCompletedStamp)} '
+        'WHERE position_ms = 0 AND position_at = 0 AND played_at IS NULL '
+        'AND completed_at IS NULL AND completed_stamp_at = 0 '
+        'AND EXISTS (SELECT 1 FROM $_srcAlias.video_progress AS s '
+        'WHERE $match AND $eligible)',
+      );
+      return;
+    }
+
+    // 断点：src 严格较新 → 位置、戳与播放时刻一起落。
+    await _db.customStatement(
+      'UPDATE video_progress SET '
+      'position_ms = ${fromSrc('s.position_ms')}, '
+      'position_at = ${fromSrc(landedPositionAt)}, '
+      'played_at = ${fromSrc(landedPlayedAt)} '
+      'WHERE EXISTS (SELECT 1 FROM $_srcAlias.video_progress AS s '
+      'WHERE $match AND $eligible '
+      'AND ${_srcStampNewer('s.position_at', 'video_progress.position_at')})',
+    );
+    // 断点平局：取较大位置，戳不动（newestVideoPosition 的平局规则）。
+    final String trustedSrcAt = trustedStoredSyncStampSql(
+      's.position_at',
+      nowMs: _nowMs,
+    );
+    final String trustedTargetAt = trustedStoredSyncStampSql(
+      'video_progress.position_at',
+      nowMs: _nowMs,
+    );
+    await _db.customStatement(
+      'UPDATE video_progress SET position_ms = ${fromSrc('s.position_ms')} '
+      'WHERE EXISTS (SELECT 1 FROM $_srcAlias.video_progress AS s '
+      'WHERE $match AND $eligible AND $trustedSrcAt = $trustedTargetAt '
+      'AND s.position_ms > video_progress.position_ms)',
+    );
+    // 看完标记（含显式取消）：src 的标记戳严格较新 → 看完时刻与戳一起落。
+    final String completedNewer = _srcStampNewer(
+      's.completed_stamp_at',
+      'video_progress.completed_stamp_at',
+    );
+    await _db.customStatement(
+      'UPDATE video_progress SET '
+      'completed_at = ${fromSrc('s.completed_at')}, '
+      'completed_stamp_at = ${fromSrc(landedCompletedStamp)} '
+      'WHERE EXISTS (SELECT 1 FROM $_srcAlias.video_progress AS s '
+      'WHERE $match AND $eligible AND $completedNewer)',
+    );
+    // 片长：文件事实，本机未知时补上。
+    await _db.customStatement(
+      'UPDATE video_progress SET duration_ms = ${fromSrc('s.duration_ms')} '
+      'WHERE duration_ms IS NULL '
+      'AND EXISTS (SELECT 1 FROM $_srcAlias.video_progress AS s '
+      'WHERE $match AND $eligible AND s.duration_ms IS NOT NULL)',
     );
   }
 
@@ -2397,43 +2512,40 @@ class BackupMergeEngine {
     );
   }
 
-  /// Preferences are device settings -> kept (non-merge by default). The single
-  /// exception is audiobook positions (per-book content): UNION push-only so the
-  /// backup positions for books the device lacks are added, without clobbering
-  /// the device's existing positions.
+  /// 有声书播放位置（`audiobook_progress`，逐本的内容，不是设备设置）：UNION
+  /// push-only——本机没有的书补上备份里的位置，本机已有的位置不动（v182 合并偏好行
+  /// 的同一语义）。
   ///
   /// 与书库行同一道「这本书不得落进本库」闸（[_blockedBookKeysSubquery]：删除墓碑 +
   /// `excludedBookKeys`）：被挡住的书，它的进度也不落，否则恢复后留下没有书的孤儿
-  /// 进度，按同一 key 重新导入时还会捡回删除前的旧进度。
-  Future<void> _mergeAudiobookPositionPrefs() async {
+  /// 进度，按同一 key 重新导入时还会捡回删除前的旧进度。progress key 对普通有声书
+  /// 就是 bookKey，对字幕书是 `srt_books.uid`，经源库 `srt_books` 换成该行的
+  /// `book_key` 再比。
+  Future<void> _mergeAudiobookProgress() async {
     await _db.customStatement(
-      'INSERT INTO preferences ("key", "value") '
-      'SELECT "key", "value" FROM $_srcAlias.preferences AS s '
-      "WHERE s.\"key\" LIKE 'audiobook_pos_%' "
-      'AND NOT EXISTS (SELECT 1 FROM preferences AS t WHERE t."key" = s."key") '
-      'AND $_audiobookPositionBookKey NOT IN $_blockedBookKeysSubquery',
+      'INSERT INTO audiobook_progress (progress_key, position_ms, position_at) '
+      'SELECT s.progress_key, s.position_ms, ${_landedStamp('s.position_at')} '
+      'FROM $_srcAlias.audiobook_progress AS s '
+      'WHERE NOT EXISTS (SELECT 1 FROM audiobook_progress AS t '
+      'WHERE t.progress_key = s.progress_key) '
+      'AND COALESCE((SELECT sb.book_key FROM $_srcAlias.srt_books AS sb '
+      'WHERE sb.uid = s.progress_key), s.progress_key) '
+      'NOT IN $_blockedBookKeysSubquery',
     );
   }
 
-  /// `audiobook_pos_<身份>` / `audiobook_pos_at_<身份>`（位置与它的 LWW 时间戳孪生
-  /// 键）行 `s` 所属书的 bookKey。身份对普通有声书就是 bookKey
-  /// （`AudiobookRepository`），对字幕书是 `srt_books.uid`（`SrtBookRepository`），
-  /// 经源库 `srt_books` 换成该行的 `book_key` 再比。
-  static const String _audiobookPositionIdentity =
-      "CASE WHEN substr(s.\"key\", 1, 17) = 'audiobook_pos_at_' "
-      'THEN substr(s."key", 18) ELSE substr(s."key", 15) END';
-
-  String get _audiobookPositionBookKey =>
-      'COALESCE((SELECT sb.book_key FROM $_srcAlias.srt_books AS sb '
-      'WHERE sb.uid = $_audiobookPositionIdentity), '
-      '$_audiobookPositionIdentity)';
+  /// 有声书逐本播放设置（`audiobook_playback_settings`）是设备设置：与偏好表同一律，
+  /// 平时不合并；只有同机换包名的迁移（[_adoptSourcePreferences]）补本机没有的行
+  /// （v182 时这些是偏好键，走的正是 [_adoptMissingPreferences] 的 insert-if-absent）。
+  Future<void> _adoptMissingAudiobookPlaybackSettings() =>
+      _insertMissing('audiobook_playback_settings', 'progress_key');
 
   /// 用户给书改的名字（BUG-1488）。
   ///
   /// 改名不写 `epub_books.title`（那一列派生主键 `bookKey`，改列 = 换身份），而是
   /// 往 `preferences` 写一行 `…override_title://fushi://book/<bookKey>` 覆盖。
   /// 于是它撞上了本引擎「preferences 是设备设置 → 不合并」的默认律：母设备改过名
-  /// 的书合并到子设备后，子设备显示的仍是导入时的原始书名。它和 `audiobook_pos_%`
+  /// 的书合并到子设备后，子设备显示的仍是导入时的原始书名。它和有声书播放位置
   /// 一样是**内容**（跟着书走，不是这台设备的偏好），必须合并。
   ///
   /// 裁决 last-write-wins（BUG-1502），与 [_mergeReaderPositions] /

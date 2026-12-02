@@ -8,6 +8,8 @@ import 'package:fushi/src/pages/implementations/media_collection_detail_page.dar
 import 'package:fushi_core/fushi_core.dart';
 import '../helpers/memory_prefs.dart';
 
+import 'package:fushi_engine/media/video/progress/video_progress_store.dart';
+
 /// 每条用例一份「初始化完成后」的宿主资源（`setUp` 里开）：页面只在初始化完成后
 /// 可达，测试按生产同一组接线显式接上（[wireMemoryHost]）。
 late MemoryHost _testHost;
@@ -104,11 +106,13 @@ void main() {
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
-    await db.markVideoCompleted('video/e151', DateTime(2026));
-    await db.updateVideoBookPosition(
-      'video/e151',
-      1000,
-      playedAt: DateTime.now().millisecondsSinceEpoch,
+    await VideoProgressStore.of(
+      db,
+    ).markCompleted('video/e151', at: (DateTime(2026)).millisecondsSinceEpoch);
+    await VideoProgressStore.of(db).putPosition(
+      VideoProgressKey('video/e151'),
+      positionMs: 1000,
+      at: DateTime.now().millisecondsSinceEpoch,
     );
 
     await tester.pumpWidget(memoryHostScope(_testHost, buildApp()));

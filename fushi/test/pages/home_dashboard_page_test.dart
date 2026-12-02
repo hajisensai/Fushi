@@ -85,6 +85,8 @@ import 'package:fushi/src/sync/sync_activity.dart' show SyncActivityKind;
 import 'package:fushi/src/sync/sync_task_board.dart'
     show SyncTaskHandle, beginSyncTask, resetSyncTasksForTest;
 
+import '../helpers/video_progress_seed.dart';
+
 /// 首页仪表盘布局回归：**宽屏（PC/横屏）曾因把 stretch/Expanded 的 Row 直接放进纵向
 /// ListView（高度无界）而在 layout 阶段抛「BoxConstraints forces an infinite height」，
 /// 导致整页空白**。本测试锁死宽/窄两分支渲染都不抛异常、各区块结构可见。
@@ -326,9 +328,9 @@ void main() {
         bookUid: Value('video/keep-watching'),
         title: Value('继续看的视频'),
         videoPath: Value(rootRegistry.toStored('/abs/keep.mp4')),
-        lastPositionMs: Value(754000),
       ),
     );
+    await seedVideoProgress(db, 'video/keep-watching', positionMs: 754000);
   }
 
   void useSize(WidgetTester tester, Size size) {
@@ -411,9 +413,25 @@ void main() {
   Future<int> seedCollectionTwoEpisodes({
     required VideoBooksCompanion e1,
     required VideoBooksCompanion e2,
+    int e1PositionMs = 0,
+    DateTime? e1CompletedAt,
+    int e2PositionMs = 0,
+    DateTime? e2CompletedAt,
   }) async {
     await db.upsertVideoBook(e1);
     await db.upsertVideoBook(e2);
+    await seedVideoProgress(
+      db,
+      'e1',
+      positionMs: e1PositionMs,
+      completedAt: e1CompletedAt,
+    );
+    await seedVideoProgress(
+      db,
+      'e2',
+      positionMs: e2PositionMs,
+      completedAt: e2CompletedAt,
+    );
     final int cid = await db.createMediaCollection('进击的巨人');
     await db.addToCollection(cid, MediaKind.video, 'e1');
     await db.addToCollection(cid, MediaKind.video, 'e2');
@@ -952,13 +970,13 @@ void main() {
         bookUid: Value('e1'),
         title: Value('S01E01'),
         videoPath: Value(rootRegistry.toStored('/abs/e1.mp4')),
-        lastPositionMs: Value(60000),
       ),
       e2: VideoBooksCompanion(
         bookUid: Value('e2'),
         title: Value('S01E02'),
         videoPath: Value(rootRegistry.toStored('/abs/e2.mp4')),
       ),
+      e1PositionMs: 60000,
     );
     await db.replaceMediaImagesForCollection(cid, <MediaImagesCompanion>[
       MediaImagesCompanion.insert(
@@ -1560,19 +1578,17 @@ void main() {
         bookUid: Value('v-known'),
         title: Value('知道时长的视频'),
         videoPath: Value(rootRegistry.toStored('/abs/known.mp4')),
-        lastPositionMs: Value(600000),
-        lastPlayedAt: Value(2),
       ),
     );
+    await seedVideoProgress(db, 'v-known', positionMs: 600000, playedAt: 2);
     await db.upsertVideoBook(
       VideoBooksCompanion(
         bookUid: Value('v-unknown'),
         title: Value('不知道时长的视频'),
         videoPath: Value(rootRegistry.toStored('/abs/unknown.mp4')),
-        lastPositionMs: Value(754000),
-        lastPlayedAt: Value(1),
       ),
     );
+    await seedVideoProgress(db, 'v-unknown', positionMs: 754000, playedAt: 1);
     final int now = DateTime.now().millisecondsSinceEpoch;
     await db.upsertVideoFileSpec(
       VideoFileSpecsCompanion.insert(
@@ -1770,9 +1786,9 @@ void main() {
         title: const Value('在看的横版视频'),
         videoPath: Value(rootRegistry.toStored('/abs/continue-landscape.mp4')),
         coverPath: Value(rootRegistry.toStored(cover.path)),
-        lastPositionMs: const Value(60000),
       ),
     );
+    await seedVideoProgress(db, 'continue-landscape', positionMs: 60000);
     // 书A 最近读 → 主角卡；横版视频与书B 进横滑行。
     final MediaItem book = readingBook('书A', '书A', position: 30);
     final MediaItem other = readingBook('书B', '书B', position: 60);
@@ -1852,13 +1868,13 @@ void main() {
         title: const Value('S01E01'),
         videoPath: Value(rootRegistry.toStored('/abs/e1.mp4')),
         coverPath: Value(rootRegistry.toStored(frame.path)),
-        lastPositionMs: const Value(60000),
       ),
       e2: VideoBooksCompanion(
         bookUid: Value('e2'),
         title: Value('S01E02'),
         videoPath: Value(rootRegistry.toStored('/abs/e2.mp4')),
       ),
+      e1PositionMs: 60000,
     );
     await db.updateMediaCollectionCoverPath(
       cid,
@@ -1897,13 +1913,13 @@ void main() {
         title: const Value('S01E01'),
         videoPath: Value(rootRegistry.toStored('/abs/e1.mp4')),
         coverPath: Value(rootRegistry.toStored(frame.path)),
-        lastPositionMs: const Value(60000),
       ),
       e2: VideoBooksCompanion(
         bookUid: Value('e2'),
         title: Value('S01E02'),
         videoPath: Value(rootRegistry.toStored('/abs/e2.mp4')),
       ),
+      e1PositionMs: 60000,
     );
     await db.updateMediaCollectionCoverPath(
       cid,
@@ -1972,9 +1988,9 @@ void main() {
         title: const Value('横版主角'),
         videoPath: Value(rootRegistry.toStored('/abs/hero-landscape.mp4')),
         coverPath: Value(rootRegistry.toStored(frame.path)),
-        lastPositionMs: const Value(60000),
       ),
     );
+    await seedVideoProgress(db, 'hero-landscape', positionMs: 60000);
     await pumpDecoded(tester, buildApp());
 
     expect(tester.takeException(), isNull);
@@ -2011,13 +2027,13 @@ void main() {
         title: const Value('S01E01'),
         videoPath: Value(rootRegistry.toStored('/abs/e1.mp4')),
         coverPath: Value(rootRegistry.toStored(frame.path)),
-        lastPositionMs: const Value(60000),
       ),
       e2: VideoBooksCompanion(
         bookUid: Value('e2'),
         title: Value('S01E02'),
         videoPath: Value(rootRegistry.toStored('/abs/e2.mp4')),
       ),
+      e1PositionMs: 60000,
     );
     await db.updateMediaCollectionCoverPath(
       cid,
@@ -2045,13 +2061,13 @@ void main() {
         bookUid: Value('e1'),
         title: Value('S01E01'),
         videoPath: Value(rootRegistry.toStored('/abs/e1.mp4')),
-        lastPositionMs: Value(60000),
       ),
       e2: VideoBooksCompanion(
         bookUid: Value('e2'),
         title: Value('S01E02'),
         videoPath: Value(rootRegistry.toStored('/abs/e2.mp4')),
       ),
+      e1PositionMs: 60000,
     );
     await db.updateMediaCollectionCoverPath(
       cid,
@@ -2161,9 +2177,13 @@ void main() {
           bookUid: Value('ep$i'),
           title: Value('E$i'),
           videoPath: Value(rootRegistry.toStored('/abs/ep$i.mp4')),
-          lastPositionMs: Value(i == 12 ? 60000 : 1400000),
-          completedAt: i < 12 ? Value(DateTime.now()) : const Value(null),
         ),
+      );
+      await seedVideoProgress(
+        db,
+        'ep$i',
+        positionMs: i == 12 ? 60000 : 1400000,
+        completedAt: i < 12 ? DateTime.now() : null,
       );
       await db.addToCollection(cid, MediaKind.video, 'ep$i');
     }
@@ -2217,13 +2237,13 @@ void main() {
         bookUid: Value('e1'),
         title: Value('S01E01'),
         videoPath: Value(rootRegistry.toStored('/abs/e1.mp4')),
-        lastPositionMs: Value(60000),
       ),
       e2: VideoBooksCompanion(
         bookUid: Value('e2'),
         title: Value('S01E02'),
         videoPath: Value(rootRegistry.toStored('/abs/e2.mp4')),
       ),
+      e1PositionMs: 60000,
     );
     final List<(String, int?)> opened = <(String, int?)>[];
     await tester.pumpWidget(
@@ -2291,10 +2311,10 @@ void main() {
           bookUid: const Value('local'),
           title: const Value('本地视频'),
           videoPath: Value(rootRegistry.toStored('/abs/local.mp4')),
-          lastPositionMs: const Value(1000),
           importedAt: Value(now - 100000),
         ),
       );
+      await seedVideoProgress(db, 'local', positionMs: 1000);
       final List<String> opened = <String>[];
       await tester.pumpWidget(
         buildApp(
@@ -2530,9 +2550,9 @@ void main() {
         bookUid: Value('v-1'),
         title: Value('某视频'),
         videoPath: Value(rootRegistry.toStored('/abs/v1.mp4')),
-        lastPositionMs: Value(5000),
       ),
     );
+    await seedVideoProgress(db, 'v-1', positionMs: 5000);
     await seedGame(
       id: 'g-1',
       name: '某游戏',
@@ -2596,14 +2616,14 @@ void main() {
         bookUid: const Value('e1'),
         title: const Value('S01E01'),
         videoPath: Value(rootRegistry.toStored('/abs/e1.mp4')),
-        lastPositionMs: const Value(1200000),
-        completedAt: Value(DateTime.now()),
       ),
       e2: VideoBooksCompanion(
         bookUid: Value('e2'),
         title: Value('S01E02'),
         videoPath: Value(rootRegistry.toStored('/abs/e2.mp4')),
       ),
+      e1CompletedAt: DateTime.now(),
+      e1PositionMs: 1200000,
     );
 
     final List<(String, int?)> opened = <(String, int?)>[];
@@ -2751,16 +2771,16 @@ void main() {
         bookUid: const Value('e1'),
         title: const Value('S01E01'),
         videoPath: Value(rootRegistry.toStored('/abs/e1.mp4')),
-        lastPositionMs: const Value(1200000),
-        completedAt: Value(DateTime.now()),
       ),
       e2: VideoBooksCompanion(
         bookUid: const Value('e2'),
         title: const Value('S01E02'),
         videoPath: Value(rootRegistry.toStored('/abs/e2.mp4')),
-        lastPositionMs: const Value(1300000),
-        completedAt: Value(DateTime.now()),
       ),
+      e1CompletedAt: DateTime.now(),
+      e1PositionMs: 1200000,
+      e2CompletedAt: DateTime.now(),
+      e2PositionMs: 1300000,
     );
 
     await tester.pumpWidget(buildApp());
@@ -4860,9 +4880,9 @@ void main() {
         bookUid: Value('video/second'),
         title: Value('第二个在看的视频'),
         videoPath: Value(rootRegistry.toStored('/abs/second.mp4')),
-        lastPositionMs: Value(30000),
       ),
     );
+    await seedVideoProgress(db, 'video/second', positionMs: 30000);
     await tester.pumpWidget(buildApp());
     await pumpDashboard(tester);
     expect(rowCards(), findsOneWidget);

@@ -13,7 +13,6 @@ VideoBookRow _book(String uid, String path) => VideoBookRow(
   title: uid,
   videoPath: rootRegistry.toStored(path),
   lastPositionMs: 0,
-  delayMs: 0,
   currentEpisode: 0,
 );
 

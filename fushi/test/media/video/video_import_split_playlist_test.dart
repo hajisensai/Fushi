@@ -5,6 +5,8 @@ import 'package:fushi_engine/media/video/m3u8_playlist.dart';
 import 'package:fushi_engine/media/video/video_book_repository.dart';
 import 'package:fushi_core/fushi_core.dart';
 
+import '../../helpers/video_progress_seed.dart';
+
 /// 统一合集 Phase 2：[VideoBookRepository.importSplitPlaylist] 把一个多集播放列表拆成
 /// N 条独立 VideoBooks 行 + 一个 playlist 合集（成员按序），与 v38 迁移落库形状对齐。
 FushiDatabase _memDb() => FushiDatabase.forTesting(NativeDatabase.memory());
@@ -291,9 +293,9 @@ void main() {
           videoPath: Value<StoredPath?>(
             rootRegistry.toStored('/v/Show E02.mkv'),
           ),
-          lastPositionMs: Value<int>(1234),
         ),
       );
+      await seedVideoProgress(db, 'manual-e2', positionMs: 1234);
 
       final ({int added, int removed}) recon = await repo
           .reconcileSplitPlaylist(
