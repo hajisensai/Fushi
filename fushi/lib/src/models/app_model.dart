@@ -2187,18 +2187,6 @@ class AppModel
     });
   }
 
-  /// 用户显式「重新获取」：把失败的增强作业放回队列（可按单元类型 / 种类收窄），本代的
-  /// worker 随作业表写入醒来接着做。
-  Future<int> retryFailedLibraryEnrichment({
-    EnrichmentUnitType? unitType,
-    EnrichmentJobKind? kind,
-  }) => database.runBackgroundWork<int>(
-    'libraryEnrichment.retryFailed',
-    (_) => LibraryEnrichmentQueue(
-      database,
-    ).retryFailed(unitType: unitType, kind: kind),
-  );
-
   /// 单步重跑入口（各步骤消费端的「重试」）：已完成时只补收尾，失败原样抛。本进程
   /// 没有执行器（非主进程 / 测试 seam）时抛 [StateError]。
   Future<void> _runHostStep(V183HostStepId id) async {

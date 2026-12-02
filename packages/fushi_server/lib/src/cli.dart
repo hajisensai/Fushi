@@ -21,6 +21,8 @@ import 'dart:io';
 import 'package:args/args.dart';
 import 'package:fushi_asr_core/asr_core.dart' as asr;
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/media/library_enrichment/library_enrichment.dart'
+    show retryFailedLibraryEnrichment;
 import 'package:fushi_engine/media/video/metadata/video_library_scrape_sweep.dart';
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/moss_provisioning.dart';
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/video_subtitle_recognizer_factory.dart'
@@ -520,6 +522,9 @@ Future<int> _scan(ServerRuntime rt, {bool? prune, bool? scrape}) async {
     return 0;
   }
   rt.enrichment.start();
+  // 显式的 `scan` = 「重新获取」：之前失败的入库后增强（抽不出的封面等）放回队列，
+  // 与本轮新入列的一起在退出前 drain 掉。
+  await retryFailedLibraryEnrichment(rt.db);
   final ScanSummary summary = await LibraryScanner(
     db: rt.db,
     subtitleLanguage: rt.config.subtitleLanguage,

@@ -8,6 +8,8 @@ import 'dart:io';
 import 'package:fushi_asr_core/asr_core.dart' as asr;
 import 'package:fushi_anki/fushi_anki_core.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/media/library_enrichment/library_enrichment.dart'
+    show retryFailedLibraryEnrichment;
 import 'package:fushi_engine/ai/ai_provider_config.dart';
 import 'package:fushi_engine/anki_sync/anki_box_landing.dart';
 import 'package:fushi_engine/anki_sync/anki_sync_session.dart';
@@ -892,6 +894,9 @@ class AdminApi {
     final ({AdminTask task, bool started}) scan = tasks.start(
       AdminTaskKind.scan,
       run: () async {
+        // 用户点的「扫描」= 「重新获取」：之前失败的入库后增强（抽不出的封面等）放回
+        // 队列再试一次（serve 起动时的自动扫描不放，失败跨重启记住）。
+        await retryFailedLibraryEnrichment(ctx.db);
         // 任务跟的就是那一次真实扫描的 Future：扫描整体抛错 → failed + error。
         // 扫描器逐文件 / 逐库根出的错不抛、只记在摘要里，终态按摘要判
         // （[scanTaskOutcome]）。

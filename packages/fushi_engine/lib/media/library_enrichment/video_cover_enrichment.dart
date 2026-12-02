@@ -30,6 +30,7 @@ import 'package:fushi_engine/media/video/scraper/scraper_types.dart'
 import 'package:fushi_engine/media/video/video_book_repository.dart';
 import 'package:fushi_engine/media/video/video_cover_extractor.dart';
 import 'package:fushi_engine/media/video/video_storage.dart';
+import 'package:meta/meta.dart' show visibleForTesting;
 import 'package:path/path.dart' as p;
 
 import 'enrichment_handler.dart';
@@ -47,6 +48,12 @@ typedef VideoCoverEnrichmentExtractor =
 /// 封面目录的取法（默认 [VideoStorage.coversDir]）；测试注入临时目录。
 typedef VideoCoversDirectory = Future<Directory> Function();
 
+/// 测试替身：非 null 时，没显式注入抽帧函数的 [VideoCoverEnrichment]（宿主经
+/// `libraryEnrichmentHandlers` 建的那些）用它代替 [extractVideoCover]——宿主装配层的用例
+/// （服务端 `scan` 走真 runtime）借它在没有 ffmpeg 的机器上验证接线。只有测试写它。
+@visibleForTesting
+VideoCoverEnrichmentExtractor? debugVideoCoverEnrichmentExtractor;
+
 /// 签名里「文件不在」的值。
 const String kVideoFileMissingSignature = 'missing';
 
@@ -58,7 +65,8 @@ final class VideoCoverEnrichment implements EnrichmentHandler {
     VideoCoverEnrichmentExtractor? extract,
     VideoCoversDirectory? coversDirectory,
   }) : _repo = VideoBookRepository(_db),
-       _extract = extract ?? _extractForBackfill,
+       _extract =
+           extract ?? debugVideoCoverEnrichmentExtractor ?? _extractForBackfill,
        _coversDirectory = coversDirectory ?? VideoStorage.coversDir;
 
   final FushiDatabase _db;

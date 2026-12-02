@@ -53,7 +53,8 @@ import 'package:fushi_engine/media/library_enrichment/library_enrichment.dart'
         EnrichmentDone,
         EnrichmentJobKind,
         EnrichmentOutcome,
-        EnrichmentUnitType;
+        EnrichmentUnitType,
+        retryFailedLibraryEnrichment;
 import 'package:fushi_engine/media/collections/collection_cover.dart'
     show collectionOwnCoverCandidates;
 import 'package:fushi_engine/media/collections/collection_merge.dart';
@@ -1788,7 +1789,8 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
     // BUG-1564：显式下拉 = 用户要「重新获取」——抽帧失败的封面作业放回队列再试一次
     // （自动路径仍被失败记账拦住：文件不变就不再白烧 ffmpeg）。
     unawaited(
-      appModelNoUpdate.retryFailedLibraryEnrichment(
+      retryFailedLibraryEnrichment(
+        appModelNoUpdate.database,
         unitType: EnrichmentUnitType.video,
         kind: EnrichmentJobKind.cover,
       ),
