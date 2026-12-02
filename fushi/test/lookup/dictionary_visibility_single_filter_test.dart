@@ -1,3 +1,8 @@
+// tests-for-changes: fushi/assets/browser_extension/**
+// tests-for-changes: fushi/lib/**
+// tests-for-changes: packages/*/*
+// tests-for-changes: packages/*/lib/**
+// tests-for-changes: tools/browser-extension/**
 // 词典可见性（词典管理里的显示开关）只有一个实现，渲染方不过滤：
 //
 //   `LookupDocument.withoutDictionaries`（`visibleUnder(DictionarySelection)`；
@@ -290,16 +295,22 @@ void main() {
 
     test('词典开关的判据只有 Dictionary.isTermHidden 一处', () {
       final List<String> offenders = <String>[];
-      for (final String dir in <String>['fushi/lib', 'packages']) {
-        for (final FileSystemEntity f in Directory(
-          '$root/$dir',
-        ).listSync(recursive: true)) {
+      // 产品代码：app 的 lib/ 与各包的 lib/。
+      final List<Directory> roots = <Directory>[
+        Directory('$root/fushi/lib'),
+        for (final Directory pkg in Directory(
+          '$root/packages',
+        ).listSync().whereType<Directory>())
+          Directory('${pkg.path}/lib'),
+      ];
+      for (final Directory dir in roots) {
+        if (!dir.existsSync()) continue;
+        for (final FileSystemEntity f in dir.listSync(recursive: true)) {
           if (f is! File || !f.path.endsWith('.dart')) continue;
           final String path = f.path.replaceAll('\\', '/');
           if (path.contains('/.dart_tool/') || path.contains('/build/')) {
             continue;
           }
-          if (!path.contains('/lib/')) continue;
           final String source = f.readAsStringSync();
           if (RegExp(r'\.isHidden\(\s*JapaneseLanguage').hasMatch(source) ||
               RegExp(r'bool isHidden\(Language').hasMatch(source)) {

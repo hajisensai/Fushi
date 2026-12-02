@@ -1,3 +1,7 @@
+// tests-for-changes: fushi/lib/**
+// tests-for-changes: packages/*/*
+// tests-for-changes: packages/*/bin/**
+// tests-for-changes: packages/*/lib/**
 // 本机查词只有一条管线、查词 service 只有一个入口——再写第二条就红。
 //
 // 架构重构 J2 之前：app 与无头服务端各有一套「清洗 → 对齐 → 引擎请求 → 结果」，

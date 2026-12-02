@@ -39,6 +39,13 @@ kUnscopedListings = <String, UnscopedListing>{
     reason:
         '接了 ffi_exports! 的绑定包 lib（运行时按 spec 筛出），由本文件声明的 packages/*/lib/** 覆盖',
   ),
+  'fushi/test/build/native_always_no_fallback_guard_test.dart': (
+    sites: 1,
+    reason:
+        '_readSdkSupertypes 递归列 Dart SDK 的 lib/（FLUTTER_ROOT 或测试宿主可执行文件往上找）'
+        '读异常类型的超类型子句：SDK 在仓库外、随 Flutter 版本变，不是仓库树，没有可声明的扫描面；'
+        '仓库里的扫描面由本文件头的声明覆盖',
+  ),
   'fushi/test/build/native_crate_registry_guard_test.dart': (
     sites: 1,
     reason:
