@@ -93,14 +93,48 @@ void main() {
     });
   });
 
-  test('互联单卷章状态不比书级行旧：章状态不动', () {
+  test('互联单卷章状态不比书级行旧：章状态留下，v182 的 -1（无精确偏移）收成 0', () {
     expect(state('u-m-single-synced', 'host-vol-11'), <String, Object?>{
       'last_page': 5,
-      'last_fraction': 200,
+      'last_fraction': 0,
       'page_count': 40,
       'read_at': null,
       'updated_at': 1764000600000,
     });
+  });
+
+  test('互联单卷停在第 0 页：迁移后不是重置标记（第 0 页 + -1），书级投影仍是 (0, 0)', () {
+    expect(state('u-m-single-zero', 'host-vol-12'), <String, Object?>{
+      'last_page': 0,
+      'last_fraction': 0,
+      'page_count': 40,
+      'read_at': null,
+      'updated_at': 1764000700000,
+    });
+  });
+
+  test('v182 重置过的互联单卷：书级重置标记照原值搬，读完标记随重置撤掉', () {
+    expect(state('u-m-single-reset', 'host-vol-13'), <String, Object?>{
+      'last_page': 0,
+      'last_fraction': -1,
+      'page_count': 40,
+      'read_at': null,
+      'updated_at': 1764000800000,
+    });
+  });
+
+  test('单章作品的章状态里不剩 v182 口径的 -1（只剩书级行搬来的重置标记）', () {
+    final List<String> left = readDatabase(
+      dbPath,
+      (sqlite3.Database db) => <String>[
+        for (final sqlite3.Row r in db.select(
+          'SELECT book_uid FROM manga_chapter_states '
+          'WHERE last_fraction < 0 ORDER BY book_uid',
+        ))
+          r['book_uid'] as String,
+      ],
+    );
+    expect(left, <String>['u-m-single-reset']);
   });
 
   test('章节式条目（Mihon / 互联章节式）：书级派生行删掉，章状态不动、不加 fushi:volume', () {
@@ -135,9 +169,10 @@ void main() {
     expect(
       row['detail_json'],
       allOf(
-        contains('"moved":3'),
-        contains('"dropped":3'),
-        contains('"deleted":6'),
+        contains('"moved":4'),
+        contains('"dropped":4'),
+        contains('"normalized":4'),
+        contains('"deleted":8'),
       ),
     );
   });

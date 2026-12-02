@@ -1659,11 +1659,14 @@ mixin _FushiDbContentMisc
   /// 后续的普通进度写入抹掉（重读一遍不该把已读标记退回未读）。传 null 表示
   /// 「本次不改变已读状态」，而不是「标记未读」——清除已读走
   /// [clearMangaChapterRead]，让两种意图在调用点就分开。
+  ///
+  /// [lastFraction] 的口径见 `MangaChapterStates.lastFraction`：缺省 0（页首）；-1 是
+  /// 「重置 / 回到开头」标记，只有重置写口（`putBookPosition` 写重置位置）传它。
   Future<void> saveMangaChapterState({
     required String bookUid,
     required String chapterKey,
     required int lastPage,
-    int lastFraction = -1,
+    int lastFraction = 0,
     int? pageCount,
     int? readAt,
   }) async {
@@ -1698,6 +1701,9 @@ mixin _FushiDbContentMisc
   ///
   /// 每项的列语义同 [saveMangaChapterState]：`pageCount` / `readAt` 为 null 时沿用
   /// 既有值；`clearRead` 为真时 `readAt` 置空（同 [clearMangaChapterRead]）。
+  ///
+  /// 批量写来自服务器 / 标记，不带页内偏移：`lastFraction` 写 0（页首）；`clearRead`
+  /// 的项是「标未读 = 回到开头」，写回到开头的标记 -1（`MangaChapterStates.lastFraction`）。
   Future<void> saveMangaChapterStates({
     required String bookUid,
     required List<MangaChapterStateWrite> writes,
@@ -1715,7 +1721,7 @@ mixin _FushiDbContentMisc
             bookUid: bookUid,
             chapterKey: write.chapterKey,
             lastPage: Value<int>(write.lastPage),
-            lastFraction: const Value<int>(-1),
+            lastFraction: Value<int>(write.clearRead ? -1 : 0),
             pageCount: Value<int?>(write.pageCount ?? row?.pageCount),
             readAt: Value<int?>(
               write.clearRead ? null : (write.readAt ?? row?.readAt),
@@ -1845,9 +1851,22 @@ mixin _FushiDbContentMisc
     return true;
   });
 
-  /// 每本书最近一次阅读的时刻（书 uid → 毫秒）：`reader_positions.updatedAt` 与该书各章
-  /// `manga_chapter_states` 的 `updatedAt` / `readAt` 取大。漫画的进度只在章状态上；在线
-  /// 漫画在作品页「标记已读」（或 Kavita 对齐）过的章也算读过（BUG-5332）。
+  /// 每本书最近一次阅读的时刻（书 uid → 毫秒），按形态取：
+  ///
+  /// - 文字书：`reader_positions.updatedAt`（漫画书在那张表里没有行）；
+  /// - 单章漫画：那一章的 `updatedAt`，就是它书级进度的时刻（v182 书级行的时刻，`l1/manga`
+  ///   原值搬来）；
+  /// - 章节式漫画：各章 `updatedAt` 取大。v182 的阅读器每翻一页都在 `reader_positions` 写一份
+  ///   「上一章读到哪」的派生副本，它的时刻就是章节式漫画的最近阅读；v183 删掉了这份副本，
+  ///   读到一半的章只在章状态上留时刻，不认章 `updatedAt` 的话在读的在线漫画会掉出「继续
+  ///   阅读」。代价是作品页「标为未读」、Kavita 后台对账这类写章状态的动作也会刷新它（v182
+  ///   不会）——行为差异已写进 PR #4801 的待拍板；要分开得给「阅读时刻」单独一列，那是
+  ///   schema 改动，不在本批 L1 的范围；
+  /// - 所有漫画章另取 `readAt`：在线漫画只在作品页「标记已读」（或 Kavita 对齐）过的章也算
+  ///   读过（BUG-5332）。
+  ///
+  /// 三种形态在一条 UNION 里一起算：单章漫画只有那一章（章 key 见 [BookProgressShape]），
+  /// 所以「各章取大」对它就是那一章。
   Future<Map<String, int>> getBookLastReadAt() async {
     final List<QueryRow> rows = await customSelect(
       'SELECT book_uid AS uid, MAX(at) AS at FROM ('
@@ -2044,6 +2063,8 @@ mixin _FushiDbContentMisc
           MangaChapterStatesCompanion.insert(
             bookUid: bookUid,
             chapterKey: chapterKey,
+            // 新行没有位置：页首（列缺省的 -1 是重置标记，不能落到这里）。
+            lastFraction: const Value<int>(0),
             readAt: Value<int?>(now),
             updatedAt: now,
           ),

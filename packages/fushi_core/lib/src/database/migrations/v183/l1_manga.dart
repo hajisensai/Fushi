@@ -5,13 +5,20 @@
 /// 进度只在章状态上（书级进度是单章作品那一章的投影，`BookProgressShape`），本段把旧行
 /// 搬过去、然后删掉全部漫画的 `reader_positions` 行。
 ///
-/// 每本有 `reader_positions` 行的漫画（形态判据 [BookProgressShape.of]）：
+/// `last_fraction` 的口径在这一跳收成一种（见 `MangaChapterStates.lastFraction`）：v182 章状态
+/// 里的 -1 是「无精确偏移」（阅读器翻页模式恒写 -1，互联单卷落地写
+/// `charOffset > 0 ? charOffset : -1`），v183 的 -1 只表示「重置 / 回到开头」——单章作品那一章
+/// 投影成书级进度后，`isPageBasedResetPosition` 认它是重置标记。v182 的重置只写
+/// `reader_positions`、从不写章状态，所以单章作品章状态里的 -1 一律是「无精确偏移」，收成 0
+/// （页首）；书级行里的 -1 才是真正的重置标记，照原值搬。章节式作品的章不投影成书级进度，
+/// 它们的 -1 不改（阅读器开章只认 `>= 0` 的页内偏移，-1 与 0 读出来一样）。
+///
+/// 每本漫画（形态判据 [BookProgressShape.of]）：
 ///
 /// | 形态 | 处理 |
 /// |---|---|
-/// | 章节式（Mihon / Kavita / 网页 / 互联章节式条目） | 派生副本，直接删 |
-/// | 单章（本地卷 `fushi:volume`、互联单卷 = 对端 bookKey）且那一章还没有状态，或状态比书级行旧 | 书级行 → 那一章：`last_page = section_index`、`last_fraction = char_offset`（逐位同口径，含重置标记 -1）、`updated_at` 取书级行；页数沿用；书已读完（`completed_at`）且该章还没有已读标记时写 `read_at = completed_at` |
-/// | 单章且那一章的状态不比书级行旧 | 书级行是同一位置的副本（阅读器 / 互联落地两张表同事务写），直接删 |
+/// | 章节式（Mihon / Kavita / 网页 / 互联章节式条目） | 书级行是派生副本，直接删 |
+/// | 单章（本地卷 `fushi:volume`、互联单卷 = 对端 bookKey） | ① 那一章已有状态时把 `last_fraction < 0` 收成 0（不动 `updated_at`）；② 有书级行时：那一章还没有状态、或状态比书级行旧 → 书级行搬到那一章（`last_page = section_index`、`last_fraction = char_offset` 原值、`updated_at` 取书级行，页数沿用；书级行是重置标记「第 0 页 + -1」时撤掉读完标记，与 v183 的重置同形，否则书已读完（`completed_at`）且那一章还没有读完标记时写 `read_at = completed_at`）；状态不比书级行旧 → 书级行是同一位置的副本（阅读器 / 互联落地两张表同事务写），直接删 |
 ///
 /// 与设计表的两处细化（都更严）：互联单卷的章 key 用它真实的唯一一章（对端 bookKey，
 /// 阅读器、书签、章节下载目录都认它），不用 `fushi:volume`；「已有章状态就删」按
@@ -28,57 +35,66 @@ import 'segment.dart';
 /// `l1/manga` 的段体。
 Future<void> runL1Manga(V183SegmentContext ctx) async {
   final FushiDatabase db = ctx.db;
-  final List<QueryRow> rows = await db
+  final List<QueryRow> books = await db
       .customSelect(
         'SELECT b.uid AS uid, b.source_metadata AS source_metadata, '
         'b.completed_at AS completed_at, p.section_index AS section_index, '
-        'p.char_offset AS char_offset, p.updated_at AS updated_at, '
-        's.updated_at AS state_updated_at, s.page_count AS page_count, '
-        's.read_at AS read_at '
+        'p.char_offset AS char_offset, p.updated_at AS updated_at '
         'FROM epub_books b '
-        'JOIN reader_positions p ON p.book_uid = b.uid '
-        'LEFT JOIN manga_chapter_states s '
-        '  ON s.book_uid = b.uid AND s.chapter_key = ?1 '
+        'LEFT JOIN reader_positions p ON p.book_uid = b.uid '
         "WHERE b.format = 'manga' AND b.uid <> ''",
-        variables: <Variable<Object>>[Variable<String>(kLocalVolumeChapterKey)],
       )
       .get();
 
   int moved = 0;
   int dropped = 0;
-  for (final QueryRow row in rows) {
-    final String uid = row.read<String>('uid');
+  int normalized = 0;
+  for (final QueryRow book in books) {
+    final String uid = book.read<String>('uid');
+    final int? positionAt = book.readNullable<int>('updated_at');
     final BookProgressShape shape = BookProgressShape.of(
       format: 'manga',
-      sourceMetadata: row.readNullable<String>('source_metadata'),
+      sourceMetadata: book.readNullable<String>('source_metadata'),
     );
     if (shape is! MangaVolumeProgress) {
-      dropped++;
+      if (positionAt != null) dropped++;
       continue;
     }
-    // 互联单卷的那一章不是 `fushi:volume`，上面的 LEFT JOIN 没取到它，单独读。
-    final QueryRow? state = shape.chapterKey == kLocalVolumeChapterKey
-        ? (row.readNullable<int>('state_updated_at') == null ? null : row)
-        : await db
-              .customSelect(
-                'SELECT updated_at AS state_updated_at, page_count, read_at '
-                'FROM manga_chapter_states WHERE book_uid = ?1 AND chapter_key = ?2',
-                variables: <Variable<Object>>[
-                  Variable<String>(uid),
-                  Variable<String>(shape.chapterKey),
-                ],
-              )
-              .getSingleOrNull();
-    final int positionAt = row.read<int>('updated_at');
-    final int? stateAt = state?.read<int>('state_updated_at');
+    final String chapterKey = shape.chapterKey;
+    final List<Variable<Object>> key = <Variable<Object>>[
+      Variable<String>(uid),
+      Variable<String>(chapterKey),
+    ];
+    final QueryRow? state = await db
+        .customSelect(
+          'SELECT updated_at, page_count, read_at FROM manga_chapter_states '
+          'WHERE book_uid = ?1 AND chapter_key = ?2',
+          variables: key,
+        )
+        .getSingleOrNull();
+    if (state != null) {
+      normalized += await db.customUpdate(
+        'UPDATE manga_chapter_states SET last_fraction = 0 '
+        'WHERE book_uid = ?1 AND chapter_key = ?2 AND last_fraction < 0',
+        variables: key,
+        updates: <TableInfo<Table, Object?>>{db.mangaChapterStates},
+      );
+    }
+    if (positionAt == null) continue;
+    final int? stateAt = state?.read<int>('updated_at');
     if (stateAt != null && stateAt >= positionAt) {
       dropped++;
       continue;
     }
-    final int? completedAtSec = row.readNullable<int>('completed_at');
-    final int? readAt =
-        state?.readNullable<int>('read_at') ??
-        (completedAtSec == null ? null : completedAtSec * 1000);
+    final int page = book.read<int>('section_index');
+    final int fraction = book.read<int>('char_offset');
+    // v182 `resetBookReadingState` 写的「第 0 页 + -1」：v183 的重置同时撤掉那一章的读完标记。
+    final bool isReset = page == 0 && fraction < 0;
+    final int? completedAtSec = book.readNullable<int>('completed_at');
+    final int? readAt = isReset
+        ? null
+        : state?.readNullable<int>('read_at') ??
+              (completedAtSec == null ? null : completedAtSec * 1000);
     await db.customStatement(
       'INSERT INTO manga_chapter_states '
       '(book_uid, chapter_key, last_page, last_fraction, page_count, read_at, '
@@ -88,9 +104,9 @@ Future<void> runL1Manga(V183SegmentContext ctx) async {
       'read_at = excluded.read_at, updated_at = excluded.updated_at',
       <Object?>[
         uid,
-        shape.chapterKey,
-        row.read<int>('section_index'),
-        row.read<int>('char_offset'),
+        chapterKey,
+        page,
+        fraction,
         state?.readNullable<int>('page_count'),
         readAt,
         positionAt,
@@ -106,5 +122,6 @@ Future<void> runL1Manga(V183SegmentContext ctx) async {
   );
   ctx.detail['moved'] = moved;
   ctx.detail['dropped'] = dropped;
+  ctx.detail['normalized'] = normalized;
   ctx.detail['deleted'] = deleted;
 }

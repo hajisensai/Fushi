@@ -303,5 +303,54 @@ void main() {
       );
       expect((await db.getReaderPosition('u-pdf'))?.sectionIndex, 7);
     });
+
+    // `last_fraction` 的 -1 只给「重置 / 回到开头」：单章作品那一章投影成书级进度后，书架
+    // 按「第 0 页 + -1」认重置（`isPageBasedResetPosition`），写口不能默认写出它。
+    test('章状态写口：缺省页首 0，只有标未读 / 重置写 -1', () async {
+      Future<int?> fraction(String key) async => (await db.getMangaChapterState(
+        bookUid: 'u-vol',
+        chapterKey: key,
+      ))?.lastFraction;
+
+      await db.saveMangaChapterState(
+        bookUid: 'u-vol',
+        chapterKey: kLocalVolumeChapterKey,
+        lastPage: 0,
+      );
+      expect(await fraction(kLocalVolumeChapterKey), 0);
+      expect(
+        (await db.getBookPosition('u-vol'))?.charOffset,
+        0,
+        reason: '停在第 0 页不是重置标记',
+      );
+
+      await db.markMangaChaptersRead(
+        bookUid: 'u-vol',
+        chapterKeys: <String>['m'],
+      );
+      expect(await fraction('m'), 0);
+
+      await db.saveMangaChapterStates(
+        bookUid: 'u-vol',
+        writes: <MangaChapterStateWrite>[
+          (
+            chapterKey: 'r',
+            lastPage: 9,
+            pageCount: 10,
+            readAt: 5,
+            clearRead: false,
+          ),
+          (
+            chapterKey: 'u',
+            lastPage: 0,
+            pageCount: 10,
+            readAt: null,
+            clearRead: true,
+          ),
+        ],
+      );
+      expect(await fraction('r'), 0);
+      expect(await fraction('u'), -1);
+    });
   });
 }
