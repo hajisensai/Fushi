@@ -11,9 +11,12 @@
  * - 词法：跳过行注释与可嵌套的块注释；认 `'` / `"` / `'''` / `"""` 与 `r` 前缀的原始字符串；非原始
  *   字符串按 Dart 规则反转义（`\'` → `'`、`\n` → 换行、`\xHH`、`\uHHHH`、`\u{H…}`，其余 `\c` → `c`）；
  *   相邻字面量（中间只隔空白 / 注释）按 Dart 语义拼成一段。
- * - 折叠：插值 `${…}` / `$name`、`+` 拼接、条件表达式 `?:` 与 `??`（各分支都是候选值）、列表字面量
- *   的 `join`、字符串方法（`replaceAll` / `replaceFirst` / 大小写 / `trim`）、同一个 `StringBuffer` 的
- *   几次 `write` / `writeln` / `writeAll`（按源码顺序拼成一段）都按常量折叠回值。名字（`$kRubySel`、
+ * - 折叠：插值 `${…}` / `$name`、`+` 拼接、条件表达式 `?:` / `??` 与 `switch` 表达式（各分支都是候选
+ *   值）、列表字面量的 `join`、字符串方法（`replaceAll` / `replaceFirst` / 大小写 / `trim` / `toString` /
+ *   `substring` / `padLeft` …，接收者是字面量或可追名字）、取元素（`[…].first`、`kTags[0]`、
+ *   `kMap['k']`）、同一个 `StringBuffer` 的构造器初始内容与几次 `write` / `writeln` / `writeAll`（按
+ *   源码顺序拼成一段，`writeAll` 的实参可以是已知列表名）都按常量折叠回值；认不出的成员（扩展方法）
+ *   取「接收者的值或运行期值」两种候选。名字（`$kRubySel`、
  *   `${Sel.rt}`、`${p.kSel}`、getter `${G.rt}`、函数 `${sel()}`、已知列表的下标 `${kTags[0]}`）追到
  *   定义：同库（本文件 + part）任何深度的 `name = 值`、`get name => 值`、`name(…) => 值` /
  *   `{ return 值; }`；import / export 链上的库（fushi/lib 以及传进来的别的包，`@<包名>/…`）只取顶层，
@@ -316,6 +319,18 @@ const isCollectionControl = (el) =>
  * 返回 `{ elements, end }`。
  */
 function listLiteralAt(tokens, i) {
+  const k = typeArgumentsEnd(tokens, i);
+  if (k === null || !isPunct(tokens[k], "[")) return null;
+  const close = matchForward(tokens, k);
+  const elements = splitTopLevel(tokens.slice(k + 1, close), ",").filter((el) => el.length > 0);
+  return { elements, end: close + 1 };
+}
+
+/**
+ * 集合字面量前缀 `const` 与类型实参 `<…>` 之后的位置（没有前缀就是 `i`）；`<` 后面不像类型实参
+ * （`a < b` 这种比较）时 null。
+ */
+function typeArgumentsEnd(tokens, i) {
   let k = i;
   if (isId(tokens[k]) && tokens[k].value === "const") k++;
   if (isPunct(tokens[k], "<")) {
@@ -333,10 +348,30 @@ function listLiteralAt(tokens, i) {
     if (k >= limit) return null;
     k++;
   }
-  if (!isPunct(tokens[k], "[")) return null;
+  return k;
+}
+
+/**
+ * map 字面量（可带 `const` 与 `<K, V>`）的值 token：`tokens[i]` 起不是 map 字面量（含 set 字面量、
+ * 空 `{}`）时 null。返回 `{ values, end }`；带控制流的条目（`if` / `for` / 展开）按数据算。
+ */
+function mapLiteralAt(tokens, i) {
+  let k = typeArgumentsEnd(tokens, i);
+  if (k === null || !isPunct(tokens[k], "{")) return null;
   const close = matchForward(tokens, k);
-  const elements = splitTopLevel(tokens.slice(k + 1, close), ",").filter((el) => el.length > 0);
-  return { elements, end: close + 1 };
+  const entries = splitTopLevel(tokens.slice(k + 1, close), ",").filter((el) => el.length > 0);
+  const values = [];
+  for (const entry of entries) {
+    if (isCollectionControl(entry)) {
+      values.push([]);
+      continue;
+    }
+    const colon = entry.findIndex((t, j) => isPunct(t, ":") && depthAt(entry, j) === 0 && topLevelTernary(entry.slice(0, j + 1)) === null);
+    if (colon < 0) return null;
+    values.push(entry.slice(colon + 1));
+  }
+  if (values.length === 0) return null;
+  return { values, end: close + 1 };
 }
 
 /** 字符串上能按值折叠的方法：`(值, 实参候选[]) => 新值`；不在表里的方法结果不当字符串折叠。 */
@@ -348,7 +383,31 @@ const STRING_METHODS = {
   trim: (s) => s.trim(),
   trimLeft: (s) => s.trimStart(),
   trimRight: (s) => s.trimEnd(),
+  toString: (s) => s,
+  substring: (s, [a, b]) => (isIntText(a) && (b === undefined || isIntText(b)) ? s.substring(Number(a), b === undefined ? undefined : Number(b)) : null),
+  padLeft: (s, [w, p = " "]) => (isIntText(w) ? p.repeat(Math.max(0, Number(w) - s.length)) + s : null),
+  padRight: (s, [w, p = " "]) => (isIntText(w) ? s + p.repeat(Math.max(0, Number(w) - s.length)) : null),
 };
+
+/** 数字字面量的文本是不是整数（`substring(0, 2)`、`'-' * 3` 的实参）。 */
+const isIntText = (v) => typeof v === "string" && /^(?:0[xX][0-9a-fA-F]+|\d+)$/.test(v);
+
+/** 字符串上不改值的 getter（`'…'.toJS` 把同一段文本交给 JS）。 */
+const STRING_IDENTITY_GETTERS = new Set(["toJS"]);
+
+/**
+ * 字符串上结果不是字符串的成员：结果是数据（长度、判断、下标、切分、编码单元 …）。不在这里、
+ * 也不在 [STRING_METHODS] / [STRING_IDENTITY_GETTERS] 里的成员（扩展方法等），结果按「接收者的值或
+ * 运行期值」两种候选算。
+ */
+const NON_STRING_MEMBERS = new Set([
+  "length", "isEmpty", "isNotEmpty", "hashCode", "runtimeType", "codeUnits", "runes", "characters",
+  "contains", "startsWith", "endsWith", "indexOf", "lastIndexOf", "codeUnitAt", "compareTo", "split",
+  "allMatches", "matchAsPrefix", "hasMatch", "firstMatch", "stringMatch", "noSuchMethod",
+]);
+
+/** 集合上取出单个元素的 getter（`.first` / `.last` / `.single`）。 */
+const ELEMENT_GETTERS = new Set(["first", "last", "single"]);
 
 /**
  * 求值器：`resolve(qualifiedName)` 返回一个名字的候选值（字符串数组；追不到返回空数组），
@@ -366,6 +425,7 @@ const STRING_METHODS = {
 function evaluator(resolve) {
   const defined = resolve.defined ?? (() => false);
   const lists = resolve.lists ?? (() => []);
+  const maps = resolve.maps ?? (() => []);
 
   /** 字符串 token 的值：`{ values, foldable }`。插值按 [exprValues] 的非严格口径求。 */
   function strValue(tok) {
@@ -471,13 +531,13 @@ function evaluator(resolve) {
   }
 
   /**
-   * `tokens[i]` 起的一个操作数：字符串、（带前缀的）名字、`名字(…)` 调用、括号里的表达式、
-   * 接 `.join(…)` 的列表字面量。返回 `{ values, foldable, red, end, str, sval }`：`foldable` 是值
-   * 能折叠，`red` 是值位置上有字面量 / 可追名字折叠不了（运行期值 `foldable: false, red: false`），
-   * `str` 是操作数在语法上就是字符串（字面量、`join`、字符串方法），`sval` 是名字追到了字符串
-   * 定义——名字按名追、会撞上别处同名的局部变量（`left`、`h`），所以它只让折叠出的值多一段
-   * 字面量，不让 `left + width` 这种数值加法算成字符串拼接、按 `+` 的从严口径判红；不是操作数
-   * 时 null。
+   * `tokens[i]` 起的一个操作数：字符串、数字、（带前缀的）名字、`名字(…)` 调用、括号里的表达式、
+   * `switch` 表达式、集合字面量（接 `.join(…)` / 取元素）。返回 `{ values, foldable, red, end, str,
+   * sval, num }`：`foldable` 是值能折叠，`red` 是值位置上有字面量 / 可追名字折叠不了（运行期值
+   * `foldable: false, red: false`），`str` 是操作数在语法上就是字符串（字面量、`join`、字符串方法），
+   * `sval` 是名字追到了字符串定义——名字按名追、会撞上别处同名的局部变量（`left`、`h`），所以它
+   * 只让折叠出的值多一段字面量，不让 `left + width` 这种数值加法算成字符串拼接、按 `+` 的从严
+   * 口径判红；`num` 是数字字面量（只给 `substring(0, 2)` 这类实参与 `'-' * 3` 用）；不是操作数时 null。
    */
   function operandAt(tokens, i) {
     const t = tokens[i];
@@ -485,14 +545,36 @@ function evaluator(resolve) {
       const s = strValue(t);
       return finishOperand(tokens, { values: s.values, foldable: s.foldable, red: !s.foldable, end: i + 1, str: true });
     }
-    if (isId(t) || isPunct(t, "[") || isPunct(t, "<")) {
+    if (t !== undefined && t.type === "num") return { values: [t.value], foldable: true, red: false, end: i + 1, num: true };
+    // `switch (x) { p => e, … }`：各分支的 `e` 都是候选值（与 `?:` 同口径）；语句形态不认。
+    if (isId(t) && t.value === "switch" && isPunct(tokens[i + 1], "(")) {
+      const sw = switchExpressionAt(tokens, i);
+      if (sw !== null) return finishOperand(tokens, sw);
+    }
+    if (isId(t) || isPunct(t, "[") || isPunct(t, "<") || isPunct(t, "{")) {
       const list = listLiteralAt(tokens, i);
       if (list !== null) {
-        if (!(isPunct(tokens[list.end], ".") && isId(tokens[list.end + 1]) && tokens[list.end + 1].value === "join" && isPunct(tokens[list.end + 2], "("))) return null;
-        const els = elementValues(list.elements);
-        const sep = argValues(tokens, list.end + 2);
-        const ok = els.foldable && sep.foldable;
-        return finishOperand(tokens, { values: joinElements(els.elements, sep.args[0] ?? [""]), foldable: ok, red: !ok, end: sep.end, str: true });
+        const after = tokens[list.end + 1];
+        if (isPunct(tokens[list.end], ".") && isId(after) && after.value === "join" && isPunct(tokens[list.end + 2], "(")) {
+          const els = elementValues(list.elements);
+          const sep = argValues(tokens, list.end + 2);
+          const ok = els.foldable && sep.foldable;
+          return finishOperand(tokens, { values: joinElements(els.elements, sep.args[0] ?? [""]), foldable: ok, red: !ok, end: sep.end, str: true });
+        }
+        // `['rt', 'rp'].first` / `[…][0]` / `[…].elementAt(0)`：取出的元素在值位置。
+        const pick = elementPickEnd(tokens, list.end);
+        if (pick !== null) {
+          const els = elementValues(list.elements);
+          return finishOperand(tokens, { values: unionCandidates(els.elements), foldable: els.foldable, red: !els.foldable, end: pick, sval: true });
+        }
+        return null;
+      }
+      const map = mapLiteralAt(tokens, i);
+      if (map !== null) {
+        // `{'a': 'rt'}['a']`：map 取出的值在值位置（键是数据，取并集）。
+        if (!isPunct(tokens[map.end], "[")) return null;
+        const els = elementValues(map.values);
+        return finishOperand(tokens, { values: unionCandidates(els.elements), foldable: els.foldable, red: !els.foldable, end: matchForward(tokens, map.end) + 1, sval: true });
       }
     }
     if (isId(t)) {
@@ -506,7 +588,7 @@ function evaluator(resolve) {
           return finishOperand(tokens, { values: ok ? values : [PLACEHOLDER], foldable: ok, red: !ok, end: args.end, sval: ok });
         }
       }
-      // `kParts.join(…)` / `kTags[i]`：名字定义成列表字面量。
+      // `kParts.join(…)`：名字定义成列表字面量。
       const dot = name.lastIndexOf(".");
       if (dot > 0 && name.slice(dot + 1) === "join" && isPunct(tokens[end], "(")) {
         const defs = lists(name.slice(0, dot));
@@ -517,15 +599,32 @@ function evaluator(resolve) {
           return finishOperand(tokens, { values, foldable: ok, red: !ok, end: sep.end, str: true });
         }
       }
+      // `kTags[i]` / `kMap['k']`：名字定义成列表 / map 字面量，取出的元素（map 取值）在值位置。
       if (isPunct(tokens[end], "[")) {
         const defs = lists(name);
-        if (defs.length > 0) {
+        const picked = defs.length > 0 ? defs : maps(name);
+        if (picked.length > 0) {
           const close = matchForward(tokens, end);
-          const ok = defs.every((d) => d.foldable);
-          return finishOperand(tokens, { values: unionCandidates(defs.flatMap((d) => d.elements)), foldable: ok, red: !ok, end: close + 1, sval: true });
+          const ok = picked.every((d) => d.foldable);
+          return finishOperand(tokens, { values: unionCandidates(picked.flatMap((d) => d.elements)), foldable: ok, red: !ok, end: close + 1, sval: true });
         }
       }
       const values = resolve(name);
+      if (values.length === 0 && !defined(name) && dot > 0) {
+        const receiver = name.slice(0, dot);
+        // `kTags.first` / `kTags.elementAt(0)`：已知列表取元素。
+        const pick = elementPickEnd(tokens, end - 2);
+        const defs = pick !== null ? lists(receiver) : [];
+        if (defs.length > 0) {
+          const ok = defs.every((d) => d.foldable);
+          return finishOperand(tokens, { values: unionCandidates(defs.flatMap((d) => d.elements)), foldable: ok, red: !ok, end: pick, sval: true });
+        }
+        // `kTpl.replaceAll(…)` / `G.rt.toUpperCase()`：末段是接收者上的成员。接收者是可追名字时按它的值
+        // 交给 [finishOperand]（与字面量接收者同一条路）。
+        const rv = resolve(receiver);
+        if (rv.length > 0) return finishOperand(tokens, { values: rv, foldable: true, red: false, end: end - 2, sval: true });
+        if (defined(receiver)) return finishOperand(tokens, { values: [PLACEHOLDER], foldable: false, red: true, end: end - 2 });
+      }
       const ok = values.length > 0;
       return finishOperand(tokens, { values: ok ? values : [PLACEHOLDER], foldable: ok, red: !ok && defined(name), end, sval: ok });
     }
@@ -538,36 +637,102 @@ function evaluator(resolve) {
     return null;
   }
 
+  /** `tokens[i]` 是 `switch`：表达式形态（每个分支都是 `模式 => 值`）时的操作数，否则 null。 */
+  function switchExpressionAt(tokens, i) {
+    const close = matchForward(tokens, i + 1);
+    if (!isPunct(tokens[close + 1], "{")) return null;
+    const bodyClose = matchForward(tokens, close + 1);
+    const cases = splitTopLevel(tokens.slice(close + 2, bodyClose), ",").filter((c) => c.length > 0);
+    const arms = [];
+    for (const c of cases) {
+      const arrow = c.findIndex((tok, k) => isPunct(tok, "=>") && depthAt(c, k) === 0);
+      if (arrow < 0) return null;
+      arms.push(exprValues(c.slice(arrow + 1), false));
+    }
+    if (arms.length === 0) return null;
+    const ok = arms.every((a) => a.foldable);
+    return { values: unionCandidates(arms.map((a) => a.values)), foldable: ok, red: !ok, end: bodyClose + 1, str: arms.some((a) => a.str) };
+  }
+
   /**
-   * 操作数后面接着调用 / 下标 / 成员访问 / 更高优先级运算时，它就不是可折叠的值了——除非是
-   * 字符串上能按值折叠的方法（`replaceAll` / `toUpperCase` …）。字符串方法的接收者与实参在
-   * 值位置：接收者是字符串、方法在 [STRING_METHODS] 里却折叠不了时判红；其余后缀的结果是数据。
+   * 集合在 `tokens[at]` 处接取元素（`.first` / `.last` / `.single` / `[…]` / `.elementAt(…)`）时，
+   * 取元素表达式的终点；不是取元素时 null。
+   */
+  function elementPickEnd(tokens, at) {
+    if (isPunct(tokens[at], "[")) return matchForward(tokens, at) + 1;
+    if (!isPunct(tokens[at], ".") || !isId(tokens[at + 1])) return null;
+    const member = tokens[at + 1].value;
+    if (ELEMENT_GETTERS.has(member) && !isPunct(tokens[at + 2], "(")) return at + 2;
+    if (member === "elementAt" && isPunct(tokens[at + 2], "(")) return matchForward(tokens, at + 2) + 1;
+    return null;
+  }
+
+  /**
+   * 操作数后面的后缀。接收者是字符串（字面量 / 可追名字）时，结果仍在值位置：
+   * - 能按值折叠的方法 / 运算（[STRING_METHODS]、[STRING_IDENTITY_GETTERS]、`[i]`、`* n`、`!`）照常
+   *   折叠；接收者或实参在值位置上折叠不了时判红；实参是运行期值（`RegExp(…)`、变量下标）时结果是数据；
+   * - 结果不是字符串的成员（[NON_STRING_MEMBERS]：`length`、`contains`、`split` …）是数据；
+   * - 其余成员（`'rt'.foo()`、扩展方法 `nullIfEmpty`）的结果按「接收者的值或运行期值」两种候选算：
+   *   扩展方法多半原样返回接收者，宁多不漏；不判红（它们大多是 UI 文案上的空串处理，判红只会误报）。
+   * 接收者不是字符串时，任何后缀的结果都是数据。
    */
   function finishOperand(tokens, op) {
     let cur = op;
     for (;;) {
-      const method = isPunct(tokens[cur.end], ".") && isId(tokens[cur.end + 1]) ? tokens[cur.end + 1].value : null;
-      if (method === null || !Object.hasOwn(STRING_METHODS, method) || !isPunct(tokens[cur.end + 2], "(") || (cur.str !== true && cur.sval !== true)) break;
-      const call = argValues(tokens, cur.end + 2);
+      const next = tokens[cur.end];
+      // `!` 非空断言不改值。
+      if (isPunct(next, "!")) {
+        cur = { ...cur, end: cur.end + 1 };
+        continue;
+      }
+      if ((cur.str !== true && cur.sval !== true) || next === undefined || next.type !== "punct") break;
+      let fold = null;
+      if (next.value === ".") {
+        const member = isId(tokens[cur.end + 1]) ? tokens[cur.end + 1].value : null;
+        if (member === null) break;
+        if (STRING_IDENTITY_GETTERS.has(member) && !isPunct(tokens[cur.end + 2], "(")) {
+          cur = { ...cur, end: cur.end + 2 };
+          continue;
+        }
+        if (NON_STRING_MEMBERS.has(member)) break;
+        if (!Object.hasOwn(STRING_METHODS, member) || !isPunct(tokens[cur.end + 2], "(")) {
+          // 认不出的成员（扩展方法 `nullIfEmpty` / `ifEmptyNull()`、`let(…)` …）：结果可能就是接收者，
+          // 也可能是别的运行期值——两种都是候选（宁多不漏），接收者的值不因换了个写法就从判据里消失。
+          const memberEnd = isPunct(tokens[cur.end + 2], "(") ? matchForward(tokens, cur.end + 2) + 1 : cur.end + 2;
+          cur = { ...cur, values: unionCandidates([cur.values, [PLACEHOLDER]]), end: memberEnd };
+          continue;
+        }
+        const call = argValues(tokens, cur.end + 2);
+        fold = { apply: STRING_METHODS[member], args: call.args, foldable: call.foldable, end: call.end };
+      } else if (next.value === "[") {
+        const close = matchForward(tokens, cur.end);
+        const index = exprValues(tokens.slice(cur.end + 1, close), false);
+        fold = { apply: (s, [k]) => (isIntText(k) ? (s[Number(k)] ?? null) : null), args: [index.values], foldable: index.foldable, end: close + 1 };
+      } else if (next.value === "*") {
+        const count = operandAt(tokens, cur.end + 1);
+        if (count === null || count.num !== true) break;
+        fold = { apply: (s, [n]) => (isIntText(n) ? s.repeat(Number(n)) : null), args: [count.values], foldable: true, end: count.end };
+      } else break;
+      if (!cur.foldable || !fold.foldable) {
+        cur = { values: [PLACEHOLDER], foldable: false, red: true, end: fold.end };
+        break;
+      }
       // 实参是 `RegExp(…)` 之类的运行期值：结果看不见，按数据算（接收者照样作为一段字面量出现）。
-      const runtimeArg = call.args.some((a) => a.includes(PLACEHOLDER));
-      if (!cur.foldable || !call.foldable) {
-        cur = { values: [PLACEHOLDER], foldable: false, red: true, end: call.end };
-        break;
-      }
-      if (runtimeArg) {
-        cur = { values: [PLACEHOLDER], foldable: false, red: false, end: call.end };
-        break;
-      }
       // 实参有多个候选时每个组合都算一遍（宁多不漏）。
       const all = [];
-      for (const v of cur.values) {
-        for (const combo of cartesian(call.args)) {
-          const r = STRING_METHODS[method](v, combo);
-          if (r !== null && all.length < MAX_VARIANTS) all.push(r);
+      if (!fold.args.some((a) => a.includes(PLACEHOLDER))) {
+        for (const v of cur.values) {
+          for (const combo of cartesian(fold.args)) {
+            const r = fold.apply(v, combo);
+            if (r !== null && all.length < MAX_VARIANTS) all.push(r);
+          }
         }
       }
-      cur = { values: unionCandidates([all]), foldable: true, red: false, end: call.end, str: true };
+      if (all.length === 0) {
+        cur = { values: [PLACEHOLDER], foldable: false, red: false, end: fold.end };
+        break;
+      }
+      cur = { values: unionCandidates([all]), foldable: true, red: false, end: fold.end, str: true };
     }
     const next = tokens[cur.end];
     if (next !== undefined && next.type === "punct" && ["(", "[", ".", "?.", "!", "*", "/", "%", "~/", ".."].includes(next.value)) {
@@ -591,6 +756,7 @@ function evaluator(resolve) {
     let operands = 1;
     let hasStr = first.str === true;
     let hasStrVal = hasStr || first.sval === true;
+    let numeric = first.num === true;
     while (isPunct(tokens[end], "+")) {
       const next = operandAt(tokens, end + 1);
       if (next === null) {
@@ -599,6 +765,7 @@ function evaluator(resolve) {
         break;
       }
       hasStr = hasStr || next.str === true;
+      numeric = numeric || next.num === true;
       hasStrVal = hasStrVal || next.str === true || next.sval === true;
       red = red || next.red === true;
       values = concatCandidates(values, next.values);
@@ -606,6 +773,8 @@ function evaluator(resolve) {
       end = next.end;
       operands++;
     }
+    // 有数字字面量操作数的 `+` 是数值加法（Dart 里 String + int 编不过）：名字追到的字符串是撞名。
+    if (numeric && !hasStr) hasStrVal = false;
     // `+` 拼接从严：有字符串参与、整体却折叠不了就判红（含运行期操作数）。
     if (operands > 1 && hasStr && !foldable) red = true;
     return { values, foldable, red, end, operands, hasStr, hasStrVal, first };
@@ -654,6 +823,7 @@ export function dartStringExpressions(src, resolve, tokens = tokenizeDart(src)) 
   const lookup = resolve ?? fileResolver(tokens);
   const ev = evaluator(lookup);
   const { strValue, chainAt, exprValues, elementValues, joinElements } = ev;
+  const lists = lookup.lists ?? (() => []);
   const literals = [];
   const unfoldable = [];
   const text = (from, to) => src.slice(from.start, to.end);
@@ -692,7 +862,7 @@ export function dartStringExpressions(src, resolve, tokens = tokenizeDart(src)) 
         // 拼接链里的插值、括号 / 调用实参里的子表达式同样要扫。
         for (let k = i + 1; k < chain.end; k++) {
           if (isStr(list[k])) for (const part of list[k].parts) if (part.expr !== undefined) emit(part.expr);
-          if (isPunct(list[k], "(") || isPunct(list[k], "[")) {
+          if (isPunct(list[k], "(") || isPunct(list[k], "[") || isPunct(list[k], "{")) {
             const close = matchForward(list, k);
             emit(list.slice(k + 1, close));
             k = close;
@@ -723,7 +893,7 @@ export function dartStringExpressions(src, resolve, tokens = tokenizeDart(src)) 
       if (folded.str === true) literals.push(...folded.values);
       for (let k = i; k < chain.end; k++) {
         if (isStr(list[k])) for (const part of list[k].parts) if (part.expr !== undefined) emit(part.expr);
-        if (isPunct(list[k], "(") || isPunct(list[k], "[")) {
+        if (isPunct(list[k], "(") || isPunct(list[k], "[") || isPunct(list[k], "{")) {
           const close = matchForward(list, k);
           emit(list.slice(k + 1, close));
           k = close;
@@ -736,8 +906,9 @@ export function dartStringExpressions(src, resolve, tokens = tokenizeDart(src)) 
   /**
    * 同一个 `StringBuffer` 的写入（`b.write(…)`、级联 `..write(…)`、`writeAll`）按源码顺序拼成
    * 一段：注入脚本拆在几次 `write` 里时判据照样看得见。缓冲区按接收者名字认（`b = StringBuffer(`
-   * 重新开一段）；没名字的级联（`StringBuffer()..write(…)`）自成一段。实参按非严格口径求：
-   * 运行期值是数据，牵涉字面量 / 可追名字却折叠不了的判红。
+   * 重新开一段）；没名字的级联（`StringBuffer()..write(…)`）自成一段。构造器的初始内容
+   * `StringBuffer('…')` 是缓冲区的第一段。实参按非严格口径求：运行期值是数据，牵涉字面量 /
+   * 可追名字却折叠不了的判红。
    */
   function emitBuffers(list) {
     const buffers = new Map();
@@ -751,12 +922,21 @@ export function dartStringExpressions(src, resolve, tokens = tokenizeDart(src)) 
     };
     for (let i = 0; i < list.length; i++) {
       const t = list[i];
-      // `b = StringBuffer(` / `final b = StringBuffer(`：同名缓冲区重新开一段。
-      if (isId(t) && isPunct(list[i + 1], "=") && isId(list[i + 2]) && list[i + 2].value === "StringBuffer") {
-        if (buffers.has(t.value)) {
-          buffers.set(`${t.value}#${i}`, buffers.get(t.value));
-          order[order.indexOf(t.value)] = `${t.value}#${i}`;
-          buffers.delete(t.value);
+      // 构造 `StringBuffer(初始内容)`：`b = StringBuffer(` / `final StringBuffer b = new StringBuffer(`
+      // 让同名缓冲区重新开一段；构造器的实参是这个缓冲区的第一段（值位置，与 `write` 同口径）。
+      if (isId(t) && t.value === "StringBuffer" && isPunct(list[i + 1], "(") && !isPunct(list[i - 1], ".") && !isPunct(list[i - 1], "?.")) {
+        const key = bufferOwner(list, i);
+        if (!key.startsWith("#") && buffers.has(key)) {
+          buffers.set(`${key}#${i}`, buffers.get(key));
+          order[order.indexOf(key)] = `${key}#${i}`;
+          buffers.delete(key);
+        }
+        const close = matchForward(list, i + 1);
+        const args = splitTopLevel(list.slice(i + 2, close), ",").filter((a) => a.length > 0);
+        if (args.length > 0) {
+          const e = exprValues(args[0], false);
+          if (!e.foldable) unfoldable.push(text(t, list[close]));
+          append(key, e.values);
         }
         continue;
       }
@@ -778,10 +958,15 @@ export function dartStringExpressions(src, resolve, tokens = tokenizeDart(src)) 
       if (method.value === "writeAll") {
         const lit = args.length > 0 ? listLiteralAt(args[0], 0) : null;
         const sep = args.length > 1 ? exprValues(args[1], false) : { values: [""], foldable: true };
+        // 实参是已知列表名：与 `kParts.join()` 同一条路，按元素值拼。
+        const named = args.length > 0 && isId(args[0][0]) && qualifiedAt(args[0], 0).end === args[0].length ? lists(qualifiedAt(args[0], 0).name) : [];
         if (lit !== null && lit.end === args[0].length) {
           const els = elementValues(lit.elements);
           if (!els.foldable || !sep.foldable) unfoldable.push(text(method, list[close]));
           append(key, joinElements(els.elements, sep.values));
+        } else if (named.length > 0) {
+          if (!named.every((d) => d.foldable) || !sep.foldable) unfoldable.push(text(method, list[close]));
+          append(key, unionCandidates(named.map((d) => joinElements(d.elements, sep.values))));
         } else {
           const e = args.length > 0 ? exprValues(args[0], false) : { values: [PLACEHOLDER], foldable: true };
           if (!e.foldable || !sep.foldable) unfoldable.push(text(method, list[close]));
@@ -828,12 +1013,21 @@ function cascadeKey(list, at) {
         k -= 2;
         continue;
       }
-      if (t.value !== "StringBuffer") return t.value;
-      if (isPunct(list[k - 1], "=") && isId(list[k - 2])) return list[k - 2].value;
-      return `#cascade${k}`;
+      return t.value === "StringBuffer" ? bufferOwner(list, k) : t.value;
     }
     return null;
   }
+}
+
+/**
+ * `list[k]` 是构造器 `StringBuffer(` 的名字：缓冲区的键。`b = StringBuffer(` / `b = new StringBuffer(`
+ * 算 `b`；其余（实参里、级联起头、`return StringBuffer(…)`）按构造位置自成一段 `#cascade<k>`。
+ */
+function bufferOwner(list, k) {
+  let p = k - 1;
+  if (isId(list[p]) && list[p].value === "new") p--;
+  if (isPunct(list[p], "=") && isId(list[p - 1])) return list[p - 1].value;
+  return `#cascade${k}`;
 }
 
 /** 兼容入口：只要值（单文件解析）。 */
@@ -845,7 +1039,8 @@ const NOT_FUNCTION_NAMES = new Set(["if", "for", "while", "switch", "catch", "re
 
 /** `tokens[from]` 起的表达式到 `;` / `,` / 配对外的 `)` `}` 为止的终点。 */
 function expressionEnd(tokens, from, stopAtComma = true) {
-  let end = from;
+  // 集合字面量开头的类型实参（`<String, String>{…}`）里的逗号不是表达式的终点。
+  let end = typeArgumentsEnd(tokens, from) ?? from;
   let nest = 0;
   for (; end < tokens.length; end++) {
     const v = tokens[end];
@@ -967,6 +1162,7 @@ function definitionResolver(lookup, resolverOf) {
   const definedMemo = new Map();
   const definedVisiting = new Set();
   const listMemo = new Map();
+  const mapMemo = new Map();
   // `name` / `Class.name` / `prefix.name` / `prefix.Class.name`。
   const split = (qualified) => {
     const segments = qualified.split(".");
@@ -1020,6 +1216,22 @@ function definitionResolver(lookup, resolverOf) {
       out.push(els);
     }
     listMemo.set(qualified, out);
+    return out;
+  };
+  resolve.maps = (qualified) => {
+    if (mapMemo.has(qualified)) return mapMemo.get(qualified);
+    mapMemo.set(qualified, []);
+    const { scope, name } = split(qualified);
+    const out = [];
+    for (const d of lookup(scope, name)) {
+      const lit = mapLiteralAt(d.valueTokens, 0);
+      if (lit === null || lit.end !== d.valueTokens.length) continue;
+      const els = evaluator(resolverOf(d)).elementValues(lit.values.map((v) => (v.length > 0 ? v : [])));
+      // 值全是运行期值的 map 不是字符串表，不算。
+      if (els.foldable && els.elements.every((v) => v.length === 1 && v[0] === PLACEHOLDER)) continue;
+      out.push(els);
+    }
+    mapMemo.set(qualified, out);
     return out;
   };
   return resolve;

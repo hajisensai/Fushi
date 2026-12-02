@@ -419,6 +419,17 @@ test("Dart string literals are read back as the runtime text that gets injected"
     ["final k = 'aXXc'.replaceAll('XX', 'b');", ["aXXc", "abc", "XX", "b"]],
     ["void f() { final b = StringBuffer()..write('a')..writeln('b'); b.write('c'); }", ["a", "b", "c", "ab\nc"]],
     [`final k = "n.matches('rt" + ", rp')";`, ["n.matches('rt, rp')"]],
+    // 复审（PR #4796 第三轮）：StringBuffer 构造器的初始内容是第一段；writeAll 已知列表名；常量名
+    // 作接收者的字符串方法；switch 表达式的各分支；toString / substring / 取元素 / map 取值按值折叠；
+    // 认不出的成员（扩展方法）取「接收者或运行期值」两种候选。
+    ["void f() { final b = StringBuffer('a')..write('b'); b.write('c'); }", ["a", "b", "c", "abc"]],
+    ["const p = ['a', 'b']; void f() { final b = StringBuffer(); b.writeAll(p, '-'); }", ["a", "b", "-", "a-b"]],
+    ["const t = 'aXXc'; final k = t.replaceAll('XX', 'b');", ["aXXc", "abc", "XX", "b"]],
+    ["final k = 'a${switch (c) { 1 => 'b', _ => 'c' }}';", ["b", "c", "b", "c", "ab", "ac"]],
+    ["final k = 'a${'bcd'.substring(0, 2)}${'x'.toString()}';", ["bcd", "bc", "x", "x", "abcx"]],
+    ["const m = <String, String>{'k': 'v'}; final k = 'a${m['k']}';", ["k", "v", "k", "av"]],
+    ["final k = 'a${['b'].first}';", ["b", "ab"]],
+    ["final k = 'a${'b'.nullIfEmpty}';", ["b", "b", "_", "ab", "a_"]],
     // 注释里的引号不开字面量；块注释可嵌套。
     ["// it's\n/* a /* 'b' */ c' */ final k = 'x';", ["x"]],
   ];
@@ -443,6 +454,11 @@ test("Dart string literals are read back as the runtime text that gets injected"
     "final List<String> t = ['r' + f()]; final k = '${t[0]}';",
     "final k = ['a', 'r' + f()].join();",
     "void g() { final b = StringBuffer(); b.write('r' + f()); }",
+    "void g() { final b = StringBuffer('r' + f()); }",
+    `${bad}void g() { final b = StringBuffer(); b.writeAll([kBad]); }`,
+    `${bad}final k = '\${switch (c) { true => kBad, _ => 'rp' }}';`,
+    `${bad}final k = kBad.replaceAll('a', 'b');`,
+    `${bad}const m = {'k': kBad}; final k = '\${m['k']}';`,
   ]) {
     assert.ok(red(src), src);
   }
@@ -453,6 +469,9 @@ test("Dart string literals are read back as the runtime text that gets injected"
     "final k = [a, b].join(', ');",
     "void g() { final b = StringBuffer(); b.write(x); }",
     "final double w = left + width;",
+    "final int n = 'abc'.length + 1;",
+    "void f(int c) { switch (c) { case 1: print('a'); } }",
+    "final k = 'a${'b'.nullIfEmpty}';",
   ]) {
     assert.ok(!red(src), src);
   }
@@ -542,6 +561,19 @@ test("the reader-body Dart guard judges the injected text, not a list of DOM spe
     bufferStatements: `String f() {\n  final b = StringBuffer();\n  b.write("if (n.closest('");\n  b.write('rt');\n  b.write("')) return;");\n  return b.toString();\n}`,
     listJoin: `final String k = ["if (n.closest('", 'rt', "')) return;"].join();`,
     replaceAll: `final String k = "if (n.closest('XX')) return;".replaceAll('XX', 'rt');`,
+    // 复审变异（PR #4796 第三轮）：带初始内容的 StringBuffer 构造器（逐句 / 级联 write）、writeAll
+    // 已知列表名、常量名作接收者的 replaceAll、switch 表达式分支，以及 toString / substring / 取元素 /
+    // map 取值 / 扩展方法把字面量换了个写法。
+    bufferCtorStatements: `String f() {\n  final StringBuffer b = StringBuffer("if (n.closest('");\n  b.write('rt');\n  b.write("')) return;");\n  return b.toString();\n}`,
+    bufferCtorCascade: `String f() => (StringBuffer("if (n.closest('")..write('rt')..write("')) return;")).toString();`,
+    writeAllNamedList: `const List<String> kParts = <String>["if (n.closest('", 'rt', "')) return;"];\nString f() {\n  final b = StringBuffer();\n  b.writeAll(kParts);\n  return b.toString();\n}`,
+    constReceiverReplaceAll: `const String kTpl = "if (n.closest('XX')) return;";\nfinal String k = kTpl.replaceAll('XX', 'rt');`,
+    interpolatedSwitch: `final String k = "if (n.closest('\${switch (c) { true => 'rt', false => 'rp' }}')) return;";`,
+    interpolatedToString: `final String k = "if (n.closest('\${'rt'.toString()}')) return;";`,
+    interpolatedSubstring: `final String k = "if (n.closest('\${'rtx'.substring(0, 2)}')) return;";`,
+    interpolatedListFirst: `final String k = "if (n.closest('\${['rt'].first}')) return;";`,
+    interpolatedMapValue: `const Map<String, String> kMap = <String, String>{'a': 'rt'};\nfinal String k = "if (n.closest('\${kMap['a']}')) return;";`,
+    interpolatedExtension: `final String k = "if (n.closest('\${'rt'.nullIfEmpty}')) return;";`,
   };
   const missed = Object.entries(caught).filter(
     ([, src]) => readerBodyDartScripts([[path, dartStringLiterals(src)]]).every(([, js]) => readerBodyViolations(js).length === 0),
