@@ -10,6 +10,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/utils/components/fushi_continue_hero.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/models/home_tab.dart';
 import 'package:fushi/src/anki/anki_view_model.dart';
 import 'package:fushi_engine/media/video/video_book_repository.dart';
 import 'package:fushi/src/media/video/video_library_section.dart';
@@ -25,6 +26,7 @@ import '../helpers/fake_anki_repository.dart';
 import '../helpers/test_platform_services.dart';
 import '../helpers/shell_layout.dart';
 import '../helpers/video_header_more.dart';
+import '../helpers/shell_tab.dart';
 
 /// BUG-3235：视频库首屏「一块块加载」（用户实报：点开视频库，里面的视频是一块块
 /// 出来的）。
@@ -68,6 +70,9 @@ void main() {
   setUp(() async {
     SharedPreferences.setMockInitialValues(<String, Object>{});
     LocaleSettings.setLocale(AppLocale.zhCn);
+    // 库页只在自己的 tab 是当前 shell tab 时把首帧之后的库写入落到墙上
+    // （isShownToUser，H5 起书库行快照同样受它管）。
+    showShellTabForTest(HomeTab.video);
     db = _GatedMapsDatabase();
     prefs = PreferencesRepository(db);
     await prefs.loadFromDb();

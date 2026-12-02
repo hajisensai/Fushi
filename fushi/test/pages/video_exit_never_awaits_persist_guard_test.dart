@@ -39,27 +39,51 @@ void main() {
   });
 
   test('换集（episode.part）同样不 await 落库，走 persistInBackground', () {
-    final String source = maskComments(
-      File(
-        'lib/src/pages/implementations/video_fushi/episode.part.dart',
-      ).readAsStringSync(),
-    );
-    // 本地分支与远端分支各一处，两处都必须走后台落库。
-    expect(
-      'persistInBackground('.allMatches(source).length,
-      greaterThanOrEqualTo(2),
-      reason: '换集有本地 / 远端两条分支，两条都要不等落库',
-    );
-    for (final String awaited in <String>[
-      'await _persistPosition(',
+    final String source = File(
+      'lib/src/pages/implementations/video_fushi/episode.part.dart',
+    ).readAsStringSync().replaceAll('\r\n', '\n');
+    final String structural = maskCommentsAndStrings(source);
+    // persistInBackground 每次调用的实参区间。
+    final List<EnclosingCall> background = <EnclosingCall>[
+      for (final Match m in identifierCall(
+        'persistInBackground',
+        allowNamedConstructor: false,
+      ).allMatches(structural))
+        enclosingCall(source, m.end),
+    ];
+    expect(background, isNotEmpty, reason: '换集必须经 persistInBackground 落库');
+    // 换集有本地 / 远端（以及每集一本流媒体书的网页档）几条落库分支：可以合成一次
+    // persistInBackground 里按来源分派，也可以各写一次；不变式是**每一条**都落在
+    // persistInBackground 的实参里——本地、远端两条缺一不可。
+    for (final String persist in <String>[
+      '_persistPosition',
       // 远端分支此前漏在外面：守卫只查了本地那个符号，用例名却声称覆盖了整个
       // episode.part，于是远端 await 稳稳地绿着通过。
-      'await _persistRemotePosition(',
+      '_persistRemotePosition',
     ]) {
+      final List<int> calls = <int>[
+        for (final Match m in identifierCall(
+          persist,
+          allowNamedConstructor: false,
+        ).allMatches(structural))
+          m.start,
+      ];
+      expect(calls, isNotEmpty, reason: '换集的 `$persist` 落库分支必须还在');
+      for (final int at in calls) {
+        expect(
+          background.any((EnclosingCall c) => at > c.start && at < c.end),
+          isTrue,
+          reason:
+              '换集前 `$persist` 落库必须经 persistInBackground（不等落库）：'
+              '连接被毒化时换集按钮 / 剧集列表 / 连播全部卡死',
+        );
+      }
       expect(
-        source,
-        isNot(contains(awaited)),
-        reason: '换集前 `$awaited` 落库：连接被毒化时换集按钮 / 剧集列表 / 连播全部卡死',
+        RegExp(
+          r'(?<![A-Za-z0-9_$])await\s+' + RegExp.escape(persist) + r'\s*\(',
+        ).hasMatch(structural),
+        isFalse,
+        reason: '换集前 `await $persist(` 落库：连接被毒化时换集按钮 / 剧集列表 / 连播全部卡死',
       );
     }
   });
