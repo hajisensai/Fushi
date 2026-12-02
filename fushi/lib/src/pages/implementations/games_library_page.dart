@@ -1,3 +1,7 @@
+import 'dart:async';
+import 'dart:io';
+import 'dart:math' as math;
+
 import 'package:fushi/src/utils/components/fushi_animated_size.dart';
 import 'package:fushi/src/utils/components/fushi_continue_blocks.dart';
 import 'package:fushi/src/utils/components/fushi_continue_card_row.dart';
@@ -16,10 +20,6 @@ import 'package:fushi_engine/media/identity/pending_identity.dart';
 import 'package:fushi/src/media/nsfw/media_nsfw_cover.dart';
 import 'package:fushi/src/media/privacy/media_visibility.dart';
 import 'package:fushi/src/media/downloads/download_source_method.dart';
-import 'dart:async';
-import 'dart:io';
-import 'dart:math' as math;
-
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/components/fushi_reorderable_grid.dart';
 import 'package:fushi/src/utils/components/library_reorder.dart';
@@ -32,7 +32,6 @@ import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/pages/implementations/collection_management_page.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fushi_core/fushi_core.dart';
-
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/focus/fushi_focus_controller.dart';
 import 'package:fushi/src/shortcuts/gamepad_forwarding_action.dart';
@@ -72,10 +71,6 @@ import 'package:fushi/src/mining/galgame_helper_installer.dart';
 import 'package:fushi/src/mining/galgame_japanese_locale.dart';
 import 'package:fushi/src/mining/galgame_library.dart';
 import 'package:fushi/src/pages/implementations/games/galgame_play_status_style.dart';
-// 游玩状态文案挪到叶子文件（首页 Apple 版面要用、本文件在大 import 环里），
-// 详情 / 条目菜单等既有调用点照旧从这里拿。
-export 'package:fushi/src/pages/implementations/games/galgame_play_status_style.dart'
-    show galgamePlayStatusLabel;
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/models/module_registry.dart' show isAiModuleEnabled;
 import 'package:fushi/src/mining/galgame_library_query.dart';
@@ -149,6 +144,11 @@ import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/utils/components/fushi_divider.dart';
 import 'package:fushi/src/utils/misc/platform_utils.dart'
     show HorizontalDragScrollable, WindowSizeClass;
+
+// 游玩状态文案挪到叶子文件（首页 Apple 版面要用、本文件在大 import 环里），
+// 详情 / 条目菜单等既有调用点照旧从这里拿。
+export 'package:fushi/src/pages/implementations/games/galgame_play_status_style.dart'
+    show galgamePlayStatusLabel;
 
 // 游戏进合集（统一媒体库）：mediaType 用 [MediaKind.game]（P5 枚举地基，取代旧
 // 常量 kGameCollectionMediaType）。entryKey = `galgames.id`（添加时刻微秒时间戳

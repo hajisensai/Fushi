@@ -1,11 +1,11 @@
 // 反馈页面共用：状态 / 分类文案、状态徽标、错误转人话、时间线、图片压缩、入口。
 
-import 'package:fushi_engine/updates/release_model.dart';
 import 'dart:async';
 import 'dart:io';
 import 'dart:isolate';
 import 'dart:math' as math;
 
+import 'package:fushi_engine/updates/release_model.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fushi/src/feedback/feedback_diagnostics.dart';

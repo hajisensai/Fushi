@@ -20,14 +20,13 @@
 /// is installed, so following the setting would offer versions it cannot install.
 library;
 
-import 'package:fushi_engine/updates/release_model.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:fushi_engine/updates/release_model.dart';
 import 'package:dbus/dbus.dart';
 import 'package:flutter/foundation.dart';
-
 import 'package:fushi/src/platform/desktop/desktop_lifecycle_service.dart';
 import 'package:fushi/src/storage/app_storage_areas.dart';
 import 'package:fushi/src/utils/misc/platform_updater.dart';

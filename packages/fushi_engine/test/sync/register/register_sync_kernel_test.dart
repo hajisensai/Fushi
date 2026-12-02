@@ -9,7 +9,6 @@ import 'package:drift/native.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 import 'package:fushi_engine/sync/register/register_semantics.dart';
-import 'package:fushi_engine/sync/register/register_stamp.dart';
 import 'package:fushi_engine/sync/register/register_sync_kernel.dart';
 import 'package:test/test.dart';
 

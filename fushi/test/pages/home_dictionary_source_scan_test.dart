@@ -11,12 +11,12 @@ import 'package:fushi/src/sync/desktop_lookup_service.dart';
 import 'package:fushi/src/utils/components/clipboard_lookup_text_panel.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
+import 'package:fushi/src/platform/platform_providers.dart';
+import 'package:fushi_engine/sync/lookup_query.dart';
 
 import '../helpers/fake_inappwebview_platform.dart';
 import '../helpers/test_platform_services.dart';
 import '../helpers/memory_prefs.dart';
-import 'package:fushi/src/platform/platform_providers.dart';
-import 'package:fushi_engine/sync/lookup_query.dart';
 
 /// 源文本条点字 = Yomitan 式**扫描**：整句留在条上、留在搜索框里，变的只有下方那份
 /// 查词结果和条上的高亮跨度。

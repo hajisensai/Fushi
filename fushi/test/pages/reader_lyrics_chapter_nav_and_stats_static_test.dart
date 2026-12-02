@@ -308,7 +308,7 @@ void main() {
         isTrue,
         reason: '音频 matchable 坐标必须先换成学习单位（BUG-2333）',
       );
-      expect(containsIdentifierCall(unit, 'studyRangeForUniqueText'), isTrue);
+      expect(containsIdentifierCall(unit, 'studySpanOfUniqueText'), isTrue);
       expect(
         containsIdentifier(unit, '_chapterIndexForText'),
         isFalse,

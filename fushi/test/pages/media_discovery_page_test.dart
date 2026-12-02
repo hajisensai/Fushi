@@ -1,6 +1,7 @@
 import 'dart:io';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
+
 import 'package:drift/drift.dart';
 import 'package:drift/native.dart';
 import 'package:material_ui/material_ui.dart';
@@ -25,11 +26,12 @@ import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
+import 'package:fushi/src/media/discovery/sources/nyaa_discovery_source.dart';
+import 'package:fushi_engine/media/torrent/nyaa_client.dart';
+
 import '../helpers/source_guard.dart';
 import '../helpers/test_platform_services.dart';
 import '../torrent/nyaa_html_fixture.dart';
-import 'package:fushi/src/media/discovery/sources/nyaa_discovery_source.dart';
-import 'package:fushi_engine/media/torrent/nyaa_client.dart';
 import '../helpers/memory_prefs.dart';
 
 /// 统一发现页的「不发请求」契约（BUG-1711）。

@@ -22,12 +22,12 @@ import 'package:fushi_srs/fushi_srs.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 import 'package:test/test.dart' as package_test;
+import 'package:fushi_engine/srs/srs_storage.dart';
 
 import 'support/srs_fake_engine.dart';
 import 'support/srs_rwkv_transcript.dart';
 import 'support/srs_stats_rows.dart';
 import 'support/srs_test_storage.dart';
-import 'package:fushi_engine/srs/srs_storage.dart';
 
 const String kProfile = '01928c3e-0000-7000-8000-0000000000aa';
 const int kDay = 86400000;

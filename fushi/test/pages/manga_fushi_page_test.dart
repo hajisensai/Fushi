@@ -1,9 +1,9 @@
 import 'dart:async';
-import 'package:fushi/src/media/media_source.dart';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:fushi/src/media/media_source.dart';
 import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:material_ui/material_ui.dart';
@@ -427,11 +427,13 @@ void main() {
       );
       // 预存进度：第 2 页（0-based sectionIndex=1，charOffset 显式 0）。
       // v82：进度键 = epub_books.uid（insertEpubBook 自动生成，取回换算）。
-      await ReaderPositionRepository(db).save(
-        bookUid: (await db.resolveEpubBookUid(bookKey))!,
-        sectionIndex: 1,
-        normCharOffset: 0,
-        charOffset: 0,
+      await ReaderProgressStore(db).commit(
+        LocalProgressWrite(
+          bookUid: (await db.resolveEpubBookUid(bookKey))!,
+          sectionIndex: 1,
+          normCharOffset: 0,
+          charAnchor: ReaderCharAnchor.exact(0),
+        ),
       );
 
       await tester.pumpWidget(_harness(appModel, _item(bookKey), bookKey));
@@ -518,12 +520,14 @@ void main() {
           ),
         );
         final String uid = (await db.resolveEpubBookUid(bookKey))!;
-        final ReaderPositionRepository positions = ReaderPositionRepository(db);
-        await positions.save(
-          bookUid: uid,
-          sectionIndex: 0,
-          normCharOffset: 0,
-          charOffset: 0,
+        final ReaderProgressStore positions = ReaderProgressStore(db);
+        await positions.commit(
+          LocalProgressWrite(
+            bookUid: uid,
+            sectionIndex: 0,
+            normCharOffset: 0,
+            charAnchor: ReaderCharAnchor.exact(0),
+          ),
         );
         final ReaderPosition? original = await positions.findByBookUid(uid);
         await tester.pumpWidget(
@@ -1693,14 +1697,18 @@ void main() {
     await db.prefsCore.load();
     addTearDown(db.close);
     const String bookKey = 'webtoon_book';
-    final ReaderPositionRepository repo = ReaderPositionRepository(db);
+    final ReaderProgressStore repo = ReaderProgressStore(db);
 
     // 页面的落库口径：sectionIndex=页码、normCharOffset=0、charOffset=千分比。
-    await repo.save(
-      bookUid: bookKey,
-      sectionIndex: 3,
-      normCharOffset: 0,
-      charOffset: MangaFushiPage.webtoonFractionToCharOffset(0.75),
+    await repo.commit(
+      LocalProgressWrite(
+        bookUid: bookKey,
+        sectionIndex: 3,
+        normCharOffset: 0,
+        charAnchor: ReaderCharAnchor.exact(
+          MangaFushiPage.webtoonFractionToCharOffset(0.75),
+        ),
+      ),
     );
     final ReaderPosition? restored = await repo.findByBookUid(bookKey);
     expect(restored, isNotNull);
