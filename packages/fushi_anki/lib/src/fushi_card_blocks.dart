@@ -6,9 +6,9 @@
 /// 的首次出现顺序与这里一致，两条渲染路径不会显示不同的字段集合 / 顺序。
 library;
 
-import 'package:fushi_core/sha256_digest.dart';
 import 'dart:convert';
 
+import 'package:fushi_core/sha256_digest.dart';
 import 'package:crypto/crypto.dart';
 import 'package:fushi_core/fushi_core.dart' show InvariantError;
 

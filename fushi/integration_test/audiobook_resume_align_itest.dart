@@ -4,8 +4,6 @@ import 'package:drift/drift.dart' show Value;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
-
-import 'support/test_app_launcher.dart';
 import 'package:fushi/i18n/strings.g.dart' show t;
 import 'package:fushi/src/media/audiobook/audiobook_controller.dart'
     show AudiobookPlayerController;
@@ -19,14 +17,17 @@ import 'package:fushi_audio/fushi_audio.dart'
     show
         AudioCue,
         AudiobookRepository,
+        LocalProgressWrite,
+        ReaderCharAnchor,
         ReaderPosition,
-        ReaderPositionRepository,
+        ReaderProgressStore,
         SubtitleRematchCodec;
 import 'package:fushi_engine/epub/opened_epub_book.dart'
     show storedChapterCharCounts;
 import 'package:fushi_core/fushi_core.dart'
     show EpubBookRow, FushiDatabase, StudySegmentsCompanion, kActivityMediaBook;
 
+import 'support/test_app_launcher.dart';
 import 'helpers/library_fixture.dart'
     show openBookViaProductionPath, readyAppModel, seedAudiobook;
 import 'helpers/media_fixtures.dart' show buildSampleCues, kFixtureChapterHref;
@@ -90,7 +91,7 @@ Future<void> _closeReader(WidgetTester tester) async {
 Future<ReaderPosition?> _openAndSettle(
   WidgetTester tester,
   String bookKey,
-  ReaderPositionRepository positions,
+  ReaderProgressStore positions,
   String uid,
   bool Function(ReaderPosition pos) accept,
   String label,
@@ -214,17 +215,17 @@ void main() {
           final AudiobookRepository audio = AudiobookRepository(db);
           await audio.saveCues(bookKey: bookKey, cues: cues);
           await audio.updateFollowAudio(bookKey: bookKey, value: true);
-          final ReaderPositionRepository positions = ReaderPositionRepository(
-            db,
-          );
+          final ReaderProgressStore positions = ReaderProgressStore(db);
 
           try {
             // ── A. 正文存档 5%、音频在第 90 句 → 重开书起点在音频处 ────────
-            await positions.save(
-              bookUid: uid,
-              sectionIndex: 0,
-              normCharOffset: 500,
-              charOffset: null,
+            await positions.commit(
+              LocalProgressWrite(
+                bookUid: uid,
+                sectionIndex: 0,
+                normCharOffset: 500,
+                charAnchor: ReaderCharAnchor.unmeasured,
+              ),
             );
             const int audioCue = 90;
             await audio.updatePositionMs(

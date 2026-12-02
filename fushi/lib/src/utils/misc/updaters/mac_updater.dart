@@ -2,9 +2,9 @@
 /// `.app` 并重启，结果经 [MacUpdateHandoff] 在下次启动对账。
 library;
 
-import 'package:fushi_engine/updates/release_model.dart';
 import 'dart:io';
 
+import 'package:fushi_engine/updates/release_model.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/platform/app_exit_coordinator.dart';
 import 'package:fushi/src/storage/app_storage_areas.dart';

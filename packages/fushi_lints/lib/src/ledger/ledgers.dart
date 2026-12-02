@@ -1,6 +1,7 @@
 import 'boundary_failures_are_exceptions.dart';
 import 'episode_session_threading.dart';
 import 'host_assembly_shape.dart';
+import 'import_section_order.dart';
 import 'ledger.dart';
 import 'manga_chapter_navigation_boundary.dart';
 import 'no_legacy_design_import.dart';
@@ -44,4 +45,5 @@ List<RuleLedger> fushiLedgers() => <RuleLedger>[
   ReaderPositionWriters.ledger,
   TreeBytesWalks.ledger,
   VideoRowsViaIntake.ledger,
+  ImportSectionOrder.ledger,
 ];

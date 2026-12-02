@@ -357,6 +357,9 @@ final class MountSurvey {
   /// 规则作用域内、分析器真的会看的全部文件（仓库相对）。
   final List<String> analyzed = <String>[];
 
+  /// 挂了插件的全部包目录（仓库相对，不论有没有文件在规则作用域内）。
+  final List<String> mounted = <String>[];
+
   List<String> get mountDirs =>
       <String>{for (final MountProbe probe in probes) probe.mount.dir}.toList();
 }
@@ -374,6 +377,10 @@ final class MountSurvey {
 /// 4. 作用域内的文件被 `analyzer: exclude:` 挡住，且那条模式不在
 ///    [allowedScopeExcludes] 里，或文件过不了登记的 [ExcludeProof]；
 /// 5. 挂载点的 `analysis_options.yaml` 里把规则关掉 / 降级（[optionsProblems]）。
+///
+/// 声明了 [RuleLedger.coversEveryMount] 的规则「作用域与真实挂载点一致」由调用方
+/// 拿 [MountSurvey.mounted] 交给 [everyMountScopeProblems] 对账（门与
+/// `allowance_table_test` 都做）。
 MountSurvey surveyMounts(Directory repoRoot, List<RatchetedRule> rules) {
   final MountSurvey survey = MountSurvey();
   final List<String> problems = survey.problems;
@@ -405,6 +412,7 @@ MountSurvey surveyMounts(Directory repoRoot, List<RatchetedRule> rules) {
       }
       continue;
     }
+    survey.mounted.add(dir);
     problems.addAll(
       optionsProblems(
         dir,
@@ -497,4 +505,36 @@ MountSurvey surveyMounts(Directory repoRoot, List<RatchetedRule> rules) {
     }
   }
   return survey;
+}
+
+/// 声明 [RuleLedger.coversEveryMount] 的账本，作用域必须恰好是 [mounted] 里每个
+/// 包目录加 `/`——作用域是手写数据，挂载点是各包 `analysis_options.yaml`，两边
+/// 漂移时这里报出来，新挂插件的包才不会静默落在规则之外。
+List<String> everyMountScopeProblems(
+  List<String> mounted,
+  List<RuleLedger> ledgers,
+) {
+  final Set<String> expected = <String>{
+    for (final String dir in mounted) '$dir/',
+  };
+  final List<String> problems = <String>[];
+  for (final RuleLedger ledger in ledgers) {
+    if (!ledger.coversEveryMount) continue;
+    final Set<String> scope = ledger.scope.toSet();
+    final List<String> missing = expected.difference(scope).toList()..sort();
+    final List<String> stale = scope.difference(expected).toList()..sort();
+    if (missing.isNotEmpty) {
+      problems.add(
+        '${ledger.name}: 账本声明管全部挂载点，但作用域缺挂了插件的 '
+        '${missing.join(', ')}；把它们加进账本的 scope',
+      );
+    }
+    if (stale.isNotEmpty) {
+      problems.add(
+        '${ledger.name}: 账本声明管全部挂载点，但作用域里的 ${stale.join(', ')} '
+        '不是挂了插件的包目录；从账本的 scope 删掉',
+      );
+    }
+  }
+  return problems;
 }

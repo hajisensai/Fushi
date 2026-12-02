@@ -23,10 +23,10 @@ import 'package:fushi_engine/srs/srs_remote_store.dart';
 import 'package:fushi_srs/fushi_srs.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
+import 'package:fushi_engine/srs/srs_reads.dart';
 
 import 'support/srs_bulk_fixture.dart';
 import 'support/srs_remote_wire.dart';
-import 'package:fushi_engine/srs/srs_reads.dart';
 
 typedef _Cost = ({int statements, int core});
 

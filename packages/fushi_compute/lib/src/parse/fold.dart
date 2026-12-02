@@ -25,29 +25,6 @@ typedef _FoldUtf16Dart =
       Pointer<Size>,
     );
 
-typedef _FoldStudyUtf16C =
-    Int32 Function(
-      Pointer<Uint16>,
-      Size,
-      Pointer<Uint16>,
-      Pointer<Uint32>,
-      Pointer<Uint32>,
-      Size,
-      Pointer<Size>,
-      Pointer<Uint32>,
-    );
-typedef _FoldStudyUtf16Dart =
-    int Function(
-      Pointer<Uint16>,
-      int,
-      Pointer<Uint16>,
-      Pointer<Uint32>,
-      Pointer<Uint32>,
-      int,
-      Pointer<Size>,
-      Pointer<Uint32>,
-    );
-
 /// 有声书 / 阅读器匹配坐标系的日文正文归一化（`native/fushi_compute/src/parse/fold.rs`
 /// 的 `ffc_parse_fold_audio_utf16`）：白名单外码点丢弃，全角字母数字→半角、大写→小写、
 /// 半角片假名→全角、片假名→平假名。上层语义入口是 fushi_audio 的 `AudioTextNormalizer`。
@@ -58,27 +35,23 @@ typedef _FoldStudyUtf16Dart =
 /// 每个 isolate 各持一份实例与一组复用的原生暂存区（[NativeScratch]：随 isolate 存活，
 /// isolate 退出时由 finalizer 释放——字幕重匹配、TTS 等短命 worker 不留下外部分配）。
 final class AudioTextFoldNative implements Finalizable {
-  AudioTextFoldNative._(this._foldUtf16, this._foldStudyUtf16);
+  AudioTextFoldNative._(this._foldUtf16);
 
   final _FoldUtf16Dart _foldUtf16;
-  final _FoldStudyUtf16Dart _foldStudyUtf16;
 
-  /// 固定槽：outLen（size_t）+ total（u32）。
-  final NativeScratch _slots = NativeScratch.fixed(16);
+  /// 固定槽：outLen（size_t）。
+  final NativeScratch _slots = NativeScratch.fixed(8);
   final NativeScratch _inputScratch = NativeScratch(minCapacity: 2048);
   final NativeScratch _outputScratch = NativeScratch(minCapacity: 2048);
   final NativeScratch _startsScratch = NativeScratch(minCapacity: 4096);
-  final NativeScratch _endsScratch = NativeScratch(minCapacity: 4096);
 
   // 本次调用的缓冲（[_ensureCapacity] 之后有效；下一次 [_ensureCapacity] 可能换块）。
   Pointer<Uint16> _input = nullptr;
   Pointer<Uint16> _output = nullptr;
   Pointer<Uint32> _starts = nullptr;
-  Pointer<Uint32> _ends = nullptr;
   int _capacity = 0;
 
   Pointer<Size> get _outLen => _slots.pointer.cast<Size>();
-  Pointer<Uint32> get _total => (_slots.pointer + 8).cast<Uint32>();
 
   static AudioTextFoldNative? _instance;
 
@@ -94,22 +67,17 @@ final class AudioTextFoldNative implements Finalizable {
           'ffc_parse_fold_audio_utf16',
           isLeaf: true,
         ),
-        compute.library.lookupFunction<_FoldStudyUtf16C, _FoldStudyUtf16Dart>(
-          'ffc_parse_fold_audio_study_utf16',
-          isLeaf: true,
-        ),
       );
     } on ArgumentError catch (e) {
       throw compute.missingSymbols('parse', e.message ?? e);
     }
   }
 
-  /// 四块缓冲都至少 [length] 个元素（原生侧保证输出不比输入长，容量传 [length] 即可）。
+  /// 三块缓冲都至少 [length] 个元素（原生侧保证输出不比输入长，容量传 [length] 即可）。
   void _ensureCapacity(int length) {
     _input = _inputScratch.reserve(length * 2).cast<Uint16>();
     _output = _outputScratch.reserve(length * 2).cast<Uint16>();
     _starts = _startsScratch.reserve(length * 4).cast<Uint32>();
-    _ends = _endsScratch.reserve(length * 4).cast<Uint32>();
     _capacity = length;
   }
 
@@ -155,41 +123,6 @@ final class AudioTextFoldNative implements Finalizable {
     return (
       text: String.fromCharCodes(_output.asTypedListOutOfLine(n)),
       starts: Uint32List.fromList(_starts.asTypedListOutOfLine(n)),
-    );
-  }
-
-  /// 阅读器有声书坐标（`ReaderAudioPositionIndex`）：[text] 的归一化文本，以及每个输出
-  /// UTF-16 码元所在输入码点的学习单位起点 `offsets` / 终点 `ends`（`fushi_engine` 的
-  /// `countStudyChars` 口径，从右往左判收尾）与学习单位总数 `total`，一次 FFI 算完。
-  /// 多个 DOM 文本节点用 U+0000 连接后传入，等价于逐节点各算一次再接起来。返回的列表是拷贝。
-  ({String text, Uint32List offsets, Uint32List ends, int total}) foldStudy(
-    String text,
-  ) {
-    if (text.isEmpty) {
-      return (text: '', offsets: Uint32List(0), ends: Uint32List(0), total: 0);
-    }
-    final int length = text.length;
-    _copyIn(text);
-    final int status = _foldStudyUtf16(
-      _input,
-      length,
-      _output,
-      _starts,
-      _ends,
-      _capacity,
-      _outLen,
-      _total,
-    );
-    FushiCompute.require().calls.check(
-      'ffc_parse_fold_audio_study_utf16',
-      status,
-    );
-    final int n = _outLen.value;
-    return (
-      text: n == 0 ? '' : String.fromCharCodes(_output.asTypedListOutOfLine(n)),
-      offsets: Uint32List.fromList(_starts.asTypedListOutOfLine(n)),
-      ends: Uint32List.fromList(_ends.asTypedListOutOfLine(n)),
-      total: _total.value,
     );
   }
 

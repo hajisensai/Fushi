@@ -83,8 +83,7 @@ class HighlightBridge {
   }
 
   function _rubyForNode(node) {
-    var el = node && node.nodeType === Node.TEXT_NODE ? node.parentElement : node;
-    return el && el.closest ? el.closest('ruby') : null;
+    return window.fushiSelection.rubyForNode(node);
   }
 
   function _removeFavoriteRubyClasses(ruby) {
@@ -145,18 +144,10 @@ class HighlightBridge {
     }
   }
 
+  // 正文文本节点：ruby 注释（rt / rp / rtc）与 script / style 不算，判据只在 selection.js 的
+  // isNonBodyText。
   function _walker(root) {
-    return document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
-      acceptNode: function(n) {
-        var p = n.parentNode;
-        while (p && p !== root) {
-          var tag = (p.nodeName || '').toLowerCase();
-          if (tag === 'rt' || tag === 'rp') return NodeFilter.FILTER_REJECT;
-          p = p.parentNode;
-        }
-        return NodeFilter.FILTER_ACCEPT;
-      }
-    });
+    return window.fushiSelection.bodyTextWalker(root);
   }
 
   // Text anchors retain punctuation and every script. Only layout whitespace

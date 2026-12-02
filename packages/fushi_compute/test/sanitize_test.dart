@@ -329,14 +329,15 @@ String refStripImageLoading(String html) {
   });
 }
 
-Uint8List _chain(List<int> bytes, int steps, String images) =>
-    _native.chapterHtml(
+Uint8List _chain(List<int> bytes, int steps, String images) => _native
+    .chapterHtml(
       Uint8List.fromList(bytes),
       steps: steps,
       images: utf8.encode(images),
       headStart: utf8.encode(kHeadStart),
       headEnd: utf8.encode(kHeadEnd),
-    );
+    )
+    .html;
 
 void _addOutput(Fnv fnv, Uint8List Function() run) {
   try {
@@ -453,10 +454,12 @@ void main() {
     );
     // 已解码文本（String 入口）的 U+FEFF 是正文。
     expect(
-      _native.chapterHtml(
-        Uint8List.fromList(<int>[0xEF, 0xBB, 0xBF, 0x61]),
-        steps: ReaderSanitizeNative.inputIsText,
-      ),
+      _native
+          .chapterHtml(
+            Uint8List.fromList(<int>[0xEF, 0xBB, 0xBF, 0x61]),
+            steps: ReaderSanitizeNative.inputIsText,
+          )
+          .html,
       <int>[0xEF, 0xBB, 0xBF, 0x61],
     );
   });
@@ -474,5 +477,50 @@ void main() {
       () => _native.chapterHtml(Uint8List(0), steps: 0x10),
       throwsA(isA<ContractError>()),
     );
+  });
+
+  test('withTextMap：映射表取自同一次输出的 HTML', () {
+    // 不展开自闭合 `<script/>` 时它吞掉后面整段正文（BUG-079）；映射表跟着输出走。
+    final Uint8List input = utf8.encode(
+      '<html><head></head><body><p>猫だ</p><script/>'
+      '<p><ruby>犬<rt>いぬ</rt></ruby>。ab cd</p></body></html>',
+    );
+    final ({Uint8List html, ChapterTextMap? textMap}) served = _native
+        .chapterHtml(
+          input,
+          steps: 0xF,
+          headStart: utf8.encode(kHeadStart),
+          headEnd: utf8.encode(kHeadEnd),
+          withTextMap: true,
+        );
+    final ChapterTextMap map = served.textMap!;
+    expect(map.matchableText, '猫だ犬abcd');
+    // 猫・だ・犬・ab・cd：五个学习单位。
+    expect(map.studyUnitCount, 5);
+    expect(
+      map.studySpanOfMatchable(
+        const MatchableOffset(3),
+        const MatchableOffset(5),
+      ),
+      (offset: const StudyOffset(3), length: 1),
+    );
+    expect(
+      map.matchableTextOfStudySpan((offset: const StudyOffset(1), length: 2)),
+      'だ犬',
+    );
+    expect(map.studySpanOfUniqueText('犬'), (
+      offset: const StudyOffset(2),
+      length: 1,
+    ));
+    expect(map.matchableOccurrences('ab'), <MatchableOffset>[
+      const MatchableOffset(3),
+    ]);
+    // 不要映射表时不建。
+    expect(_native.chapterHtml(input, steps: 0xF).textMap, isNull);
+    // 不展开时 DOM 不同，映射表也不同（后半段被 script 吞掉成了脚本文本）。
+    final ChapterTextMap raw = _native
+        .chapterHtml(input, steps: 0, withTextMap: true)
+        .textMap!;
+    expect(raw.matchableText, isNot(map.matchableText));
   });
 }
