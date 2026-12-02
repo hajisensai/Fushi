@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:test/test.dart';
+import '../helpers/dart_decl_ast.dart';
 
 /// BUG-772 Task 3 源码守卫：DB probe-open 的 busy 超时必须先于 `journal_mode=WAL`。
 ///
@@ -18,12 +19,7 @@ void main() {
     final String src = File(
       '../packages/fushi_core/lib/src/database/database.dart',
     ).readAsStringSync();
-    final RegExpMatch? body = RegExp(
-      r'\nvoid _applyOpenPragmas\(CommonDatabase db\) \{(.*?)\n\}',
-      dotAll: true,
-    ).firstMatch(src);
-    expect(body, isNotNull, reason: '找不到 _applyOpenPragmas 函数体');
-    final String b = body!.group(1)!;
+    final String b = DartSource(src).bodyCode('_applyOpenPragmas');
     final int busyAt = b.indexOf('installWallClockBusyTimeout(db)');
     // 只认真正执行的语句，注释里提到的 journal_mode=WAL 不算。
     final int walAt = b.indexOf("db.execute('PRAGMA journal_mode=WAL')");

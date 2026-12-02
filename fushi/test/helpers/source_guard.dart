@@ -20,10 +20,13 @@ export 'source_mask.dart';
 /// 两种漂移都不是「行为退化」，而是守卫自身塌掉——本仓已因此在 CI 上红过。
 /// [methodBody] 用花括号配对定边界：窗口由源码结构决定，与长度、嵌套无关。
 ///
-/// 三处词法保护：
+/// 四处词法保护：
 /// - 签名在**注释里**首现时不再锚错（先掩码注释再 indexOf）；
 /// - 命名参数 `foo({required int a})` 的左花括号在参数表里，先把参数表圆括号配对掉；
-/// - 方法体里字符串（含三引号 JS/CSS）与注释中的花括号不参与配对。
+/// - 方法体里字符串（含三引号 JS/CSS）与注释中的花括号不参与配对；
+/// - **返回的体里注释已换成等长空白**（字符串原样）：调用方几乎都拿体做 `contains`，
+///   带注释返回时把要求的那一行注释掉（`// _flag = true;`）`contains` 照样命中——
+///   要求型断言被注释喂绿（2026-12 复审 #4778 实测）。体只给代码，不给注释。
 ///
 /// 找不到签名、找不到方法体、括号不配对一律 `fail`，绝不返回空串也绝不返回**邻居的
 /// 实现**——两者都会让后续 `contains` 静默变假（要求型断言假红 / 禁止型断言假绿），
@@ -158,7 +161,8 @@ String methodBody(
       '这是个没有体的声明）：$signature',
     );
   }
-  return src.substring(start, bounds.close + 1);
+  // 体只给代码：注释掩成等长空白（见文件头第四条）。
+  return searchable.substring(start, bounds.close + 1);
 }
 
 /// 按**函数名**取 [src] 里那个函数 / 方法的**实现体**原文；`=> expr;` 与 `{ … }`
@@ -177,11 +181,13 @@ String methodBody(
 ///   是数据（来自另一处解析出的 callee），写不出固定签名文本。
 ///
 /// 返回的是**体本身**：花括号体含 `{}`，箭头体是 `=>` 与 `;` 之间的表达式原文（不含
-/// 两端）。调用方拿它做 [containsIdentifierCall] 之类的可达性判据。
+/// 两端），注释已换成等长空白（同 [methodBody]）。调用方拿它做
+/// [containsIdentifierCall] 之类的可达性判据。
 ///
 /// 收口逻辑与 [methodBody] 共用 [_arrowBodyEnd] / [_balancedBraceEnd]：箭头体的
 /// "深度 0 分号"规则只有一份，不会两处各写一遍再慢慢漂开。
 String? topLevelFunctionBody(String src, String name) {
+  final String code = maskComments(src);
   final String structural = maskCommentsAndStrings(src);
   final RegExp declaration = RegExp(
     r'(?<![A-Za-z0-9_$.])' + RegExp.escape(name) + r'\s*\(',
@@ -207,12 +213,12 @@ String? topLevelFunctionBody(String src, String name) {
         structural[i + 1] == '>') {
       final int semi = _arrowBodyEnd(structural, i + 2);
       if (semi < 0) return null;
-      return src.substring(i + 2, semi);
+      return code.substring(i + 2, semi);
     }
     if (i < structural.length && structural[i] == '{') {
       final int end = _balancedBraceEnd(structural, i);
       if (end < 0) return null;
-      return src.substring(i, end + 1);
+      return code.substring(i, end + 1);
     }
     // 既不是 `=>` 也不是 `{`：这一处是**调用**而不是声明，继续找下一处。
   }
