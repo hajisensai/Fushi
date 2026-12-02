@@ -99,22 +99,17 @@ void main() {
         if (entity is! File || !entity.path.endsWith('.dart')) continue;
         final String source = entity.readAsStringSync();
         if (!source.contains('extendBodyBehindAppBar: true')) continue;
-        int from = 0;
-        while (true) {
-          final int start = source.indexOf('FushiAppBar(', from);
-          if (start < 0) break;
-          final String args = _balancedArgs(
-            source,
-            start + 'FushiAppBar'.length,
-          );
-          from = start + 1;
-          final RegExpMatch? bg = RegExp(
-            r'(?<![A-Za-z])backgroundColor:\s*([^,)\n]+)',
-          ).firstMatch(args);
-          if (bg != null && bg.group(1)!.trim() != 'Colors.transparent') {
-            offenders.add('${entity.path}: backgroundColor ${bg.group(1)}');
+        // 按语法树取 FushiAppBar 调用的命名实参：注释掉的实参不算，实参值里含逗号 /
+        // 括号也不截断。
+        for (final Expression bar in callsNamed(
+          DartSource(source).unit,
+          'FushiAppBar',
+        )) {
+          final Expression? bg = namedArgumentOf(bar, 'backgroundColor');
+          if (bg != null && bg.toSource() != 'Colors.transparent') {
+            offenders.add('${entity.path}: backgroundColor ${bg.toSource()}');
           }
-          if (args.contains('flexibleSpace:')) {
+          if (namedArgumentOf(bar, 'flexibleSpace') != null) {
             offenders.add('${entity.path}: flexibleSpace');
           }
         }
@@ -410,18 +405,4 @@ void main() {
       }
     });
   });
-}
-
-/// 从 [open]（指向 `(`）开始取配平的参数文本。
-String _balancedArgs(String source, int open) {
-  int depth = 0;
-  for (int i = open; i < source.length; i++) {
-    final String c = source[i];
-    if (c == '(') depth++;
-    if (c == ')') {
-      depth--;
-      if (depth == 0) return source.substring(open, i + 1);
-    }
-  }
-  return source.substring(open);
 }

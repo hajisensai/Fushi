@@ -3,6 +3,8 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/utils/components/settings_shared.dart'
     show kSettingsRowTitleMaxLines;
+import 'package:analyzer/dart/ast/ast.dart'
+    show Expression, SimpleStringLiteral;
 
 import '../../helpers/dart_decl_ast.dart';
 import '../../helpers/source_guard.dart';
@@ -547,15 +549,14 @@ void main() {
       'lib/src/media/audiobook/reader_quick_settings_sheet.dart',
     ).readAsStringSync();
 
-    // 窄窗主页 navigationRows 的分类顺序（按 page: 出现顺序）。
-    final String mainSource = _between(
-      source,
-      '  Widget _buildMainPage(BuildContext context, ThemeData theme)',
-      '  Widget _buildSubPage(BuildContext context, ThemeData theme)',
-    );
-    final List<String> narrowOrder = RegExp(
-      r"page: '([a-z]+)'",
-    ).allMatches(mainSource).map((Match m) => m.group(1)!).toList();
+    // 窄窗主页 navigationRows 的分类顺序（按 page: 出现顺序，按语法树取实参）。
+    final List<String> narrowOrder = <String>[
+      for (final Expression e in namedArgumentNodes(
+        DartSource(source).body('_buildMainPage'),
+        'page',
+      ))
+        if (e is SimpleStringLiteral) e.value,
+    ];
 
     // TODO-802：「外观」分类已删，顺序里不再含 appearance。
     const List<String> expected = <String>[

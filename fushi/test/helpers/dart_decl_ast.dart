@@ -363,3 +363,46 @@ num numericValue(Expression e) => switch (e) {
     },
   _ => fail('`${e.toSource()}` 不是数字字面量常量表达式'),
 };
+
+/// [scope] 子树里全部命名实参 `label:` 的值，源码顺序。注释掉的实参不是 AST 节点，
+/// 不算（正则扫原文时 `// stillFormat: x,` 照样命中，复审 #4785 实测）。
+List<Expression> namedArgumentNodes(AstNode scope, String label) =>
+    <Expression>[
+      for (final NamedArgument a in nodesOf<NamedArgument>(scope))
+        if (a.name.lexeme == label) a.argumentExpression,
+    ];
+
+/// [scope] 子树里名为 [name] 的调用：`name(...)`、`x.name(...)`、`Name(...)`、
+/// `Name.ctor(...)`、`const Name(...)`，源码顺序（未解析 AST 里不带 `new` / `const` 的
+/// `Name.ctor(...)` 是 target 为 `Name` 的方法调用，一并认）。
+List<Expression> callsNamed(AstNode scope, String name) => <Expression>[
+  for (final Expression e in nodesOf<Expression>(scope))
+    if (_isCallTo(e, name)) e,
+];
+
+bool _isCallTo(Expression e, String name) => switch (e) {
+  MethodInvocation(
+    :final SimpleIdentifier methodName,
+    :final Expression? target,
+  ) =>
+    methodName.name == name ||
+        target is SimpleIdentifier && target.name == name,
+  InstanceCreationExpression(:final ConstructorName constructorName) =>
+    constructorName.type.name.lexeme == name,
+  _ => false,
+};
+
+/// 调用 [call]（[callsNamed] 的元素）的命名实参 `label:` 的值；没有返回 null。
+Expression? namedArgumentOf(Expression call, String label) =>
+    namedArgumentsOf(call)[label];
+
+/// 字符串字面量 [e] 的值（相邻字符串拼起来）；带插值或不是字符串字面量一律 `fail`。
+String stringValue(Expression e) {
+  final String? value = switch (e) {
+    SimpleStringLiteral() => e.value,
+    AdjacentStrings() => e.stringValue,
+    _ => null,
+  };
+  if (value == null) fail('`${e.toSource()}` 不是不带插值的字符串字面量');
+  return value;
+}

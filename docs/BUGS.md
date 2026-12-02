@@ -36,10 +36,12 @@
 
 <!-- BUGS-INDEX:BEGIN（自动生成，勿手改；改完跑 `dart run tool/bug.dart reindex`）-->
 
-> 共 4966 条。点号进各自文件。
+> 共 4968 条。点号进各自文件。
 
 | BUG | 修复 | 测试 | 标题 |
 |---|:--:|:--:|---|
+| [BUG-5767](bugs/BUG-5767-real-wait-return-exit-budget.md) | 🚧 | ✅ | 测试里以 `return` 跳出（或墙钟出口写在循环体里）的预算封顶真实时钟等待，存量 36 个文件 39 处 |
+| [BUG-5766](bugs/BUG-5766-regex-capture-dart-source-ledger.md) | 🚧 | ✅ | 源码守卫拿正则捕获 Dart 源码原文（非抠值档）存量约 290 个测试文件 |
 | [BUG-5764](bugs/BUG-5764-source-guard-indexof-body-slices.md) | 🚧 | 🚧 | 源码守卫在原文上 `indexOf` 截方法体再 `contains`，注释掉要求的那一行照样绿 |
 | [BUG-5763](bugs/BUG-5763-heavy-dart-test-server-local-pub-flutter-sdk.md) | 🚧 | 🚧 | heavy-dart-test-server-local-pub-flutter-sdk |
 | [BUG-5762](bugs/BUG-5762-pref-key-scanner-regex-decls.md) | 🚧 | 🚧 | 偏好键守卫的 DynamicPrefKeyScanner 仍用正则从 Dart 源码取 String 声明的初值 / 箭头体 |

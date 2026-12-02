@@ -7,7 +7,22 @@ import 'package:fushi/src/models/theme_notifier.dart';
 import 'package:fushi/src/prefs/fushi_pref_registry.dart';
 import 'package:fushi/src/profile/work_profile_scope.dart';
 import 'package:fushi_engine/sync/interconnect_service_config.dart';
+import 'package:analyzer/dart/ast/ast.dart'
+    show
+        Argument,
+        BooleanLiteral,
+        DoubleLiteral,
+        Expression,
+        IntegerLiteral,
+        MethodInvocation,
+        NamedArgument,
+        PrefixExpression,
+        PrefixedIdentifier,
+        PropertyAccess,
+        SimpleIdentifier,
+        SimpleStringLiteral;
 
+import '../helpers/dart_decl_ast.dart';
 import '../helpers/source_guard.dart';
 
 /// `preferences` 表的**新增键必须有登记**（数据层重构 2026-08 P2 → 架构重构 F1）。
@@ -351,12 +366,6 @@ class Repo {
   test('默认值只有一个：调用点写的字面量默认值必须等于登记表里的 defaultValue', () {
     // 读写还没改成 `prefs.get(PrefKey)`（F2）之前，默认值同时写在登记表和调用点两处。
     // 这条把两处绑死：调用点的字面量默认值与登记的不一致就红，漂不开。
-    final RegExp defaultCallPattern = RegExp(
-      r'getPref\w*(?:<[^>()]*>)?\(\s*'
-      r"""(?:'([^'$]*)'|"([^"$]*)"|([A-Za-z_][\w.]*))\s*,\s*"""
-      r'defaultValue:\s*'
-      r"""(true|false|-?\d+(?:\.\d+)?|'[^'$\\]*'|"[^"$\\]*")\s*,?\s*\)""",
-    );
     final List<File> files = libDartFiles();
     final Map<String, String> masked = <String, String>{
       for (final File f in files) f.path: maskComments(f.readAsStringSync()),
@@ -387,14 +396,36 @@ class Repo {
     final List<String> mismatches = <String>[];
     for (final File f in files) {
       final String source = masked[f.path]!;
-      for (final RegExpMatch m in defaultCallPattern.allMatches(source)) {
-        final List<String> keys = switch ((
-          m.group(1) ?? m.group(2),
-          m.group(3),
-        )) {
-          (final String literalKey, _) => <String>[literalKey],
-          (_, final String expr) => resolveNamedPrefKeys(
-            'getPref($expr)',
+      // 按语法树认 `getPref…(<键>, defaultValue: <字面量>)`：键是字符串字面量或
+      // 常量名（经 resolveNamedPrefKeys 解析），默认值是布尔 / 数字 / 字符串字面量。
+      for (final MethodInvocation call in nodesOf<MethodInvocation>(
+        DartSource(source).unit,
+      )) {
+        if (!call.methodName.name.startsWith('getPref')) continue;
+        final List<Argument> args = call.argumentList.arguments;
+        if (args.length != 2 || args.first is NamedArgument) continue;
+        final Expression keyArg = args.first.argumentExpression;
+        final Expression? defaultArg = namedArgumentOf(call, 'defaultValue');
+        final String? literal = switch (defaultArg) {
+          final Expression e
+              when e is BooleanLiteral ||
+                  e is IntegerLiteral ||
+                  e is DoubleLiteral =>
+            e.toSource(),
+          final PrefixExpression e
+              when e.operator.lexeme == '-' &&
+                  (e.operand is IntegerLiteral || e.operand is DoubleLiteral) =>
+            e.toSource(),
+          SimpleStringLiteral(:final String value) => "'$value'",
+          _ => null,
+        };
+        if (literal == null) continue;
+        final List<String> keys = switch (keyArg) {
+          SimpleStringLiteral(:final String value) => <String>[value],
+          SimpleIdentifier() ||
+          PrefixedIdentifier() ||
+          PropertyAccess() => resolveNamedPrefKeys(
+            'getPref(${keyArg.toSource()})',
             fileConsts: constsByFile[f.path]!,
             globalConsts: globalConsts,
           ),
@@ -406,9 +437,9 @@ class Repo {
             continue;
           }
           checked++;
-          if (!sameDefault(def.defaultValue, m.group(4)!)) {
+          if (!sameDefault(def.defaultValue, literal)) {
             mismatches.add(
-              '  $key：登记 ${def.defaultValue}，调用点 ${m.group(4)} ← ${f.path}',
+              '  $key：登记 ${def.defaultValue}，调用点 $literal ← ${f.path}',
             );
           }
         }

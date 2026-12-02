@@ -113,7 +113,9 @@ void main() {
       what: '_finish() 跑完',
       realStep: const Duration(milliseconds: 5),
     );
-    expect(settled(), isTrue, reason: '_finish() 10 秒还没跑完，不是时序问题了');
+    // pumpRealUntil 到点（默认 20 秒挂死兜底）会先按 what 报红；走到这里一定已成立，
+    // 这条断言只是把「成立」写在明处。
+    expect(settled(), isTrue, reason: '_finish() 没跑完');
     await tester.pumpAndSettle();
   }
 

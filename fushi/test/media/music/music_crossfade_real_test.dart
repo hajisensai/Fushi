@@ -1116,20 +1116,26 @@ void main() {
             ),
         ]);
         List<double> seen = xf.debugLastOverlapOffsetsMs;
-        final Stopwatch sw = Stopwatch()..start();
-        while (medians.length < 4 && sw.elapsed < const Duration(seconds: 60)) {
-          await Future<void>.delayed(const Duration(milliseconds: 50));
-          final List<double> o = xf.debugLastOverlapOffsetsMs;
-          if (identical(o, seen) || o.isEmpty) continue;
-          seen = o;
-          final List<double> s = List<double>.of(o)..sort();
-          medians.add(s[s.length ~/ 2]);
-          rows.add(
-            '#${medians.length} median=${s[s.length ~/ 2].toStringAsFixed(1)}ms '
-            'min=${s.first.toStringAsFixed(1)} max=${s.last.toStringAsFixed(1)} '
-            'n=${s.length} → lead now ${xf.debugStartLead.inMicroseconds / 1000}ms',
-          );
-        }
+        // 等采满 4 次交叉淡入的重叠偏移（每次有新一批偏移就记一个中位数）。
+        await untilReal(
+          () {
+            final List<double> o = xf.debugLastOverlapOffsetsMs;
+            if (!identical(o, seen) && o.isNotEmpty) {
+              seen = o;
+              final List<double> s = List<double>.of(o)..sort();
+              medians.add(s[s.length ~/ 2]);
+              rows.add(
+                '#${medians.length} median=${s[s.length ~/ 2].toStringAsFixed(1)}ms '
+                'min=${s.first.toStringAsFixed(1)} max=${s.last.toStringAsFixed(1)} '
+                'n=${s.length} → lead now ${xf.debugStartLead.inMicroseconds / 1000}ms',
+              );
+            }
+            return medians.length >= 4;
+          },
+          what: 'WASAPI 链路采满 4 次交叉淡入重叠偏移',
+          timeout: const Duration(seconds: 60),
+          interval: const Duration(milliseconds: 50),
+        );
       } finally {
         await engine.stop();
         engine.dispose();

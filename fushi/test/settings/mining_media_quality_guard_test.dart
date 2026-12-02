@@ -10,7 +10,7 @@ import 'package:fushi_engine/utils/misc/desktop_audio_clipper.dart';
 import 'package:fushi_core/fushi_core.dart';
 
 import 'package:analyzer/dart/ast/ast.dart'
-    show VariableDeclaration, VariableDeclarationList;
+    show Expression, VariableDeclaration, VariableDeclarationList;
 
 import '../helpers/dart_decl_ast.dart';
 import '../helpers/source_guard.dart';
@@ -27,6 +27,13 @@ import '../helpers/source_guard.dart';
 
 /// [src] 里由 [pref] 初始化的 `final <type> x = …;` 局部变量名（按语法树取初值：注释掉的
 /// 诱饵声明不算，初值里的分号也不会把它截断）。
+/// [src] 里全部命名实参 `label:` 的值（按语法树取：注释掉的实参不算，复审 #4785 实测
+/// 正则扫原文时 `// stillFormat: x,` 照样命中，漏传不红）。
+List<String> _namedArgs(String src, String label) => <String>[
+  for (final Expression e in namedArgumentNodes(DartSource(src).unit, label))
+    e.toSource(),
+];
+
 Set<String> _localsDerivedFrom(String src, String type, String pref) =>
     <String>{
       for (final VariableDeclaration v in nodesOf<VariableDeclaration>(
@@ -337,9 +344,7 @@ void main() {
           ..._localsDerivedFrom(src, 'MiningAnimatedFormat', pref),
         };
         for (final String param in <String>['format', 'animatedFormat']) {
-          final Iterable<String> actual = RegExp(
-            '\\b$param:\\s*([\\w.]+)',
-          ).allMatches(src).map((RegExpMatch m) => m.group(1)!);
+          final List<String> actual = _namedArgs(src, param);
           expect(
             actual.isNotEmpty && actual.every(allowed.contains),
             isTrue,
@@ -377,9 +382,7 @@ void main() {
           pref,
           ..._localsDerivedFrom(src, 'MiningStillFormat', pref),
         };
-        final Iterable<String> actual = RegExp(
-          r'\bstillFormat:\s*([\w.]+)',
-        ).allMatches(src).map((RegExpMatch m) => m.group(1)!);
+        final List<String> actual = _namedArgs(src, 'stillFormat');
         expect(
           actual.isNotEmpty && actual.every(allowed.contains),
           isTrue,
@@ -422,9 +425,7 @@ void main() {
           'stillFormat',
           'clipFormat',
         ]) {
-          final Iterable<String> actual = RegExp(
-            '\\b$axis:\\s*([\\w.]+)',
-          ).allMatches(src).map((RegExpMatch m) => m.group(1)!);
+          final List<String> actual = _namedArgs(src, axis);
           expect(
             actual.isNotEmpty &&
                 actual.every((String v) => v == 'mining.$axis'),

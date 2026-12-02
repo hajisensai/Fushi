@@ -501,7 +501,9 @@ void main() {
       );
       addTearDown(sub.cancel);
       rwkv.now = const SrsRwkvStatus(SrsRwkvPhase.ready);
-      // 等到客户端自己问到（墙钟定时器 + 一次真实握手，耗时随机器负载）；等不到由下面的断言报红。
+      // 等到客户端自己问到（墙钟定时器 + 一次真实握手，耗时随机器负载）。30 秒只是挂死兜底，
+      // 到点由 untilReal 报出 what；本条 test 的超时放宽到 90 秒，保证先到点的是这里而不是
+      // 框架默认的 30 秒超时。
       await untilReal(
         () => events.isNotEmpty,
         what: '客户端问到 RWKV 就绪',
@@ -519,7 +521,7 @@ void main() {
         SrsRemoteRwkvStatus.pollEvery + const Duration(milliseconds: 600),
       );
       expect(host.ops.length, asked, reason: '就绪后不再轮询');
-    });
+    }, timeout: const Timeout(Duration(seconds: 90)));
 
     test('主机没报 RWKV 状态（老主机 / 没有运行时）：只按就绪与否', () async {
       final SrsRemoteStore remote = await host.remote();

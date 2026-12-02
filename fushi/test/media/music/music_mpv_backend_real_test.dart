@@ -515,16 +515,20 @@ void main() {
           final NativePlayer native =
               backend.debugPlayer.platform! as NativePlayer;
           final List<String> gainsInWindow = <String>[];
-          final Stopwatch sw = Stopwatch()..start();
-          while (advancedAt == null &&
-              sw.elapsed < const Duration(seconds: 10)) {
-            await Future<void>.delayed(const Duration(milliseconds: 5));
-            if (index == 1 && advancedAt == null) {
-              final String g = await native.getPropertyAsync('volume-gain');
-              // 读回来之前 Advanced 已发的那一个样本不算切换期。
-              if (advancedAt == null) gainsInWindow.add(g);
-            }
-          }
+          // 等到 Advanced 为止，期间每轮采一次 volume-gain（等的是状态，墙钟只是
+          // 挂死兜底）。
+          await untilRealAsync(
+            () async {
+              if (index == 1 && advancedAt == null) {
+                final String g = await native.getPropertyAsync('volume-gain');
+                // 读回来之前 Advanced 已发的那一个样本不算切换期。
+                if (advancedAt == null) gainsInWindow.add(g);
+              }
+              return advancedAt != null;
+            },
+            what: 'gapless 推进到 t2（Advanced 事件）',
+            timeout: const Duration(seconds: 10),
+          );
           expect(advancedAt, isNotNull);
           expect(advancedUid, 't2');
           final ({int at, Duration pos, int index}) lastFirst = raw.lastWhere(
@@ -967,12 +971,17 @@ void main() {
           _item('b', b, durationMs: 1500),
           _item('c', a, durationMs: 1500),
         ], context: MusicQueueContext.album);
-        final Stopwatch sw = Stopwatch()..start();
         final List<int> playlistSizes = <int>[];
-        while (started.length < 3 && sw.elapsed < const Duration(seconds: 15)) {
-          await Future<void>.delayed(const Duration(milliseconds: 50));
-          playlistSizes.add(backend.debugPlayer.state.playlist.medias.length);
-        }
+        // 等三首都起播，期间每轮采一次 mpv 播放列表长度。
+        await untilReal(
+          () {
+            playlistSizes.add(backend.debugPlayer.state.playlist.medias.length);
+            return started.length >= 3;
+          },
+          what: '队列 a → b → c 三首都起播',
+          timeout: const Duration(seconds: 15),
+          interval: const Duration(milliseconds: 50),
+        );
         expect(started, <String>['a', 'b', 'c']);
         expect(engine.current?.trackUid, 'c');
         // 推进后 replaceNext 收尾：稳态下 mpv 播放列表恒 ≤ 2 项。

@@ -37,21 +37,33 @@ import 'package:flutter_test/flutter_test.dart';
 /// `while (!done() && sw.elapsed < const Duration(seconds: 5))`（墙钟预算）、
 /// `while (DateTime.now().isBefore(deadline)) { ...; if (done()) break; }` 都是这一类。
 ///
-/// 判据按语法树，三条同时成立才算：
-/// 1. 预算封顶：循环条件（`for` / `while` / `do`）里有一项是**预算**——拿计数器（`for` 的
-///    循环变量，或循环体 / 条件里自增自减的变量）跟上限比（`i < N`、`N > i` 等，左右两侧
-///    都认），或拿真实时钟读数比（`sw.elapsed…`、`DateTime.now()`、`.isBefore` /
-///    `.isAfter`）；并且要么条件是 `&&` 链（还带着「没等到」那一项），要么条件只有预算、
-///    循环体里有跳出本循环、以 `break;` 收尾的 `if (<cond>) { ...; break; }`；
-/// 2. 循环体里有**真实时钟**等待：`tester.runAsync(...)`、`Future.delayed(...)`、
-///    `Future(...)`、`pumpEventQueue()`、`sleep(...)`，或调用了同文件里含这些的函数
-///    （`_flush(tester)` 一类本地包装，往里看一层）；
+/// 判据按语法树，分两种预算（循环体里都得有**真实时钟**等待：`tester.runAsync(...)`、
+/// `Future.delayed(...)`、`Future(...)`、`pumpEventQueue()`、`sleep(...)`，或调用了同文件
+/// 里含这些的函数——`_flush(tester)` 一类本地包装，往里看一层）：
+///
+/// **墙钟预算**——只认结构，与循环体里别的语句无关：循环的「出口」（循环条件的 `&&` 各项，
+/// 加上循环体里以 `break;` / `return` 收尾、跳出本循环的 `if` 的条件 `||` 各项）里有一项
+/// 读了真实时钟（`sw.elapsed…`、`DateTime.now()`、`.isBefore` / `.isAfter`），而且出口不止
+/// 这一项（还带着「等到了」那一项）。墙钟到点就静默出循环，结果取决于整机多忙；循环体里
+/// 顺手采样（`sizes.add(...)`）、推一步（`proc.progress(...)`）都改变不了这一点（复审 #4785：
+/// 原判据把「不带 await 的调用语句」一律当驱动，采样一行就放过了三处墙钟轮询）。只有墙钟
+/// 一项的（`while (sw.elapsed < d) { await ...; }`，定时观察一段时间）、到点抛异常的
+/// （`if (sw.elapsed > d) throw ...;`，挂死兜底）不在其列。
+///
+/// **轮数预算**——三条同时成立才算：
+/// 1. 循环条件里拿计数器（`for` 的循环变量，或循环体 / 条件里自增自减的变量）跟上限比
+///    （`i < N`、`N > i` 等，左右两侧都认）；并且要么条件是 `&&` 链（还带着「没等到」那一项），
+///    要么条件只有轮数、循环体里有以 `break;` / `return` 收尾、跳出本循环的 `if`；
+/// 2. 循环体里有真实时钟等待（同上）；
 /// 3. 循环体只是在等：没有交互 / 驱动动作（`tester.tap` / `sendKeyEvent` / `drag` …，或不带
-///    `await` 的调用语句，如模拟进程的 `proc.progress(...)`）。带动作的是「一步步驱动直到到位」
-///    的步进循环，每轮的结果由动作决定，不是在猜后台多久做完。调用的正是循环条件 /
-///    跳出条件里那个判定（`done();`）的不算驱动，那只是重查一次状态。
-/// 只 `await tester.pump(...)` 的循环推进的是 fake 时钟，结果确定，不在其列。存量已全部
-/// 改完，不留豁免表。
+///    `await` 的调用语句，如模拟进程的 `proc.progress(...)`、冲 fake 队列的
+///    `fake.flushMicrotasks()`）。带动作的是「一步步驱动直到到位」的步进循环，每轮的结果由
+///    动作决定，轮数上限只防死循环。不算驱动的调用语句：调用的正是出口条件里那个判定
+///    （`done();`，只是重查状态）；记录观测值——往本函数里声明的局部集合 / 缓冲里
+///    `add` / `addAll` / `insert` / `write…`，或 `print` / `debugPrint`。
+/// 只 `await tester.pump(...)` 的循环推进的是 fake 时钟，结果确定，不在其列。以 `break`
+/// 跳出的存量已全部改完；判据收紧后新认出的 `return` 跳出 / 体内墙钟出口存量按文件冻结在
+/// [_ledger]（BUG-5767），只减不增。
 const Set<String> _realClockWaits = <String>{
   'runAsync',
   'delayed',
@@ -107,9 +119,13 @@ class _Finder extends RecursiveAstVisitor<void> {
     Set<String> counters,
     Statement body,
   ) {
+    if (!_waitsOnRealClock(body, waitFunctions)) return;
+    if (_isClockBudgeted(condition, body)) {
+      found.add(loop);
+      return;
+    }
     if (condition != null &&
         _isBudgetCapped(condition, counters, body) &&
-        _waitsOnRealClock(body, waitFunctions) &&
         !_drivesSomething(body, waitFunctions, condition)) {
       found.add(loop);
     }
@@ -226,7 +242,8 @@ bool _drivesSomethingIn(
       if (onExitPath(s)) return false;
       final Expression e = s.expression;
       return switch (e) {
-        MethodInvocation() => !judgedCalls.contains(e.methodName.name),
+        MethodInvocation() =>
+          !judgedCalls.contains(e.methodName.name) && !_recordsObservation(e),
         FunctionExpressionInvocation() => true,
         _ => false,
       };
@@ -297,6 +314,56 @@ Set<String> _steppedIn(AstNode scope) => <String>{
   for (final Expression e in _all<Expression>(scope)) ?_steppedName(e),
 };
 
+/// 墙钟预算（判法见文件头）：出口里有一项读真实时钟，且出口不止这一项。
+bool _isClockBudgeted(Expression? condition, Statement body) {
+  final List<Expression> exits = <Expression>[
+    if (condition != null && condition.unParenthesized is! BooleanLiteral)
+      ..._andChain(condition),
+    for (final IfStatement s in _breaksOnCondition(body))
+      ..._orChain(s.expression),
+  ];
+  return exits.length >= 2 && exits.any(_readsClock);
+}
+
+Iterable<Expression> _orChain(Expression e) sync* {
+  final Expression inner = e.unParenthesized;
+  if (inner is BinaryExpression && inner.operator.lexeme == '||') {
+    yield* _orChain(inner.leftOperand);
+    yield* _orChain(inner.rightOperand);
+  } else {
+    yield inner;
+  }
+}
+
+/// 只是在记录观测值的调用语句：`print` / `debugPrint`，或往本函数里声明的局部集合 /
+/// 缓冲里 `add` / `addAll` / `insert` / `insertAll` / `write` / `writeln` / `writeAll`。
+bool _recordsObservation(MethodInvocation m) {
+  final Expression? target = m.target;
+  if (target == null) {
+    return const <String>{'print', 'debugPrint'}.contains(m.methodName.name);
+  }
+  if (target is! SimpleIdentifier ||
+      !const <String>{
+        'add',
+        'addAll',
+        'insert',
+        'insertAll',
+        'write',
+        'writeln',
+        'writeAll',
+      }.contains(m.methodName.name)) {
+    return false;
+  }
+  for (AstNode? p = m.parent; p != null; p = p.parent) {
+    if (p is FunctionBody) {
+      return _all<VariableDeclaration>(
+        p,
+      ).any((VariableDeclaration v) => v.name.lexeme == target.name);
+    }
+  }
+  return false;
+}
+
 bool _isBudgetCapped(
   Expression condition,
   Set<String> counters,
@@ -353,8 +420,8 @@ bool _isWithin(AstNode node, AstNode scope) {
   return false;
 }
 
-/// 循环体里跳出**本**循环的 `if (<cond>) ... break;`：then 分支是 `break;` 或以 `break;`
-/// 收尾的块（不算嵌套循环 / switch 里的 break，也不算带标签跳到外层的 break）。
+/// 循环体里跳出**本**循环的 `if (<cond>) ... break;`：then 分支是 `break;` / `return`，或以
+/// 它们收尾的块（不算嵌套循环 / switch 里的 break，也不算带标签跳到外层的 break）。
 List<IfStatement> _breaksOnCondition(Statement body) {
   final _ConditionalBreakFinder finder = _ConditionalBreakFinder();
   body.accept(finder);
@@ -370,7 +437,10 @@ class _ConditionalBreakFinder extends RecursiveAstVisitor<void> {
     final Statement? last = then is Block
         ? (then.statements.isEmpty ? null : then.statements.last)
         : then;
-    if (last is BreakStatement && last.label == null) found.add(node);
+    if (last is BreakStatement && last.label == null ||
+        last is ReturnStatement) {
+      found.add(node);
+    }
     super.visitIfStatement(node);
   }
 
@@ -391,6 +461,48 @@ class _ConditionalBreakFinder extends RecursiveAstVisitor<void> {
   @override
   void visitFunctionExpression(FunctionExpression node) {}
 }
+
+/// 存量账本（BUG-5767）：以 `return` 跳出、或墙钟出口写在循环体里的预算等待，判据
+/// 收紧（复审 #4785）后新认出来的，按文件冻结，只减不增、登记数与现状相等。多数是
+/// `_pumpUntil` / `waitFor` 一类本地等待 helper，按批改成 untilReal / pumpRealUntil。
+const Map<String, int> _ledger = <String, int>{
+  'test/ai/agent/ai_agent_controller_test.dart': 2,
+  'test/media/audiobook/audiobook_transcribe_import_queue_test.dart': 1,
+  'test/media/import/book_archive_import_dialog_test.dart': 1,
+  'test/media/import/book_import_dialog_epub_metadata_title_test.dart': 1,
+  'test/media/import/book_import_dialog_real_carrier_memo_test.dart': 1,
+  'test/media/manga/manga_series_page_download_first_test.dart': 1,
+  'test/media/manga/manga_series_page_locked_chapter_test.dart': 2,
+  'test/media/manga/manga_series_page_phase_c_test.dart': 1,
+  'test/media/manga/manga_series_page_remove_from_shelf_test.dart': 1,
+  'test/media/music/analysis/music_audio_analysis_service_test.dart': 1,
+  'test/media/music/visualizer/lyric_visualizer_host_test.dart': 1,
+  'test/media/novel/lnreader_novel_detail_page_test.dart': 1,
+  'test/media/torrent/embedded_torrent_fast_resume_relocate_test.dart': 1,
+  'test/media/video/download/video_download_pipeline_service_test.dart': 1,
+  'test/media/video/download/video_download_subscription_cadence_test.dart': 1,
+  'test/media/video/download/video_download_subscription_service_test.dart': 1,
+  'test/mining/advanced_mining/advanced_mining_mosaic_test.dart': 1,
+  'test/mining/gal_hook_session_controller_test.dart': 2,
+  'test/mining/gal_voice_dump_index_test.dart': 1,
+  'test/ops/ctl_music_import_routes_test.dart': 1,
+  'test/pages/book_css_editor_page_test.dart': 1,
+  'test/pages/collection_detail_poster_hero_test.dart': 1,
+  'test/pages/home_video_cloud_download_test.dart': 1,
+  'test/pages/manga_fushi_page_online_chapter_test.dart': 1,
+  'test/pages/manual_download_task_dialog_torrent_drop_test.dart': 1,
+  'test/pages/media_server/media_server_detail_library_test.dart': 1,
+  'test/srs/srs_conflicts_duplicates_test.dart': 1,
+  'test/srs/srs_conflicts_held_delete_test.dart': 1,
+  'test/srs/srs_conflicts_pending_adopt_test.dart': 1,
+  'test/srs/srs_device_names_test.dart': 1,
+  'test/srs/srs_device_trust_test.dart': 1,
+  'test/srs/srs_history_page_test.dart': 1,
+  'test/srs/srs_review_rwkv_pending_test.dart': 1,
+  'test/srs/srs_test_support.dart': 1,
+  'test/third_party/media_kit_observe_changes_test.dart': 1,
+  'test/third_party/media_kit_seek_events_test.dart': 1,
+};
 
 void main() {
   test('判据自检：认得预算轮询，不误伤 fake 时钟循环与普通循环', () {
@@ -507,9 +619,33 @@ Future<void> h(dynamic tester, bool Function() done) async {
   while (sw.elapsed < const Duration(seconds: 1)) {
     await Future<void>.delayed(Duration.zero);
   }
-  while (!done() && sw.elapsed < const Duration(seconds: 5)) {
+  while (!done() && sw.elapsed < const Duration(seconds: 5)) { // HIT
     await Future<void>.delayed(Duration.zero);
     tester.poke();
+  }
+}
+Future<void> k(bool Function() done, dynamic proc) async {
+  final List<int> sizes = <int>[];
+  final Stopwatch sw = Stopwatch()..start();
+  while (!done() && sw.elapsed < const Duration(seconds: 10)) { // HIT
+    await Future<void>.delayed(Duration.zero);
+    sizes.add(1);
+  }
+  for (int i = 0; i < 20 && !done(); i++) { // HIT
+    await Future<void>.delayed(Duration.zero);
+    sizes.add(i);
+  }
+  while (!done()) { // HIT
+    await Future<void>.delayed(Duration.zero);
+    if (sw.elapsed > const Duration(seconds: 5)) break;
+  }
+  for (int i = 0; i < 20; i++) { // HIT
+    if (done()) return;
+    await Future<void>.delayed(Duration.zero);
+  }
+  for (int i = 0; i < 20 && !done(); i++) {
+    await Future<void>.delayed(Duration.zero);
+    proc.add(i);
   }
 }
 ''';
@@ -526,27 +662,42 @@ Future<void> h(dynamic tester, bool Function() done) async {
       91,
       98,
       102,
+      113,
+      121,
+      125,
+      129,
+      133,
     ]);
   });
 
-  test('test/ 下没有轮数 / 墙钟预算封顶的真实时钟等待', () {
-    final List<String> offenders = <String>[];
+  test('test/ 下没有新的轮数 / 墙钟预算封顶的真实时钟等待（存量只减不增）', () {
+    final Map<String, int> counts = <String, int>{};
+    final List<String> lines = <String>[];
     for (final FileSystemEntity e in Directory(
       'test',
     ).listSync(recursive: true)) {
       if (e is! File || !e.path.endsWith('.dart')) continue;
       final String path = e.path.replaceAll(r'\', '/');
       for (final int line in roundCappedRealWaits(e.readAsStringSync())) {
-        offenders.add('$path:$line');
+        counts[path] = (counts[path] ?? 0) + 1;
+        lines.add('$path:$line');
       }
     }
+    final List<String> problems = <String>[
+      for (final String path in <String>{...counts.keys, ..._ledger.keys})
+        if ((counts[path] ?? 0) > (_ledger[path] ?? 0))
+          '$path：${_ledger[path] ?? 0} → ${counts[path]} 处。新增的改用 '
+              'untilListenable（有变化信号）/ pumpRealUntil（testWidgets）/ '
+              'untilReal（其余），只看状态，不许往账本里加'
+        else if ((counts[path] ?? 0) < (_ledger[path] ?? 0))
+          '$path：已从 ${_ledger[path]} 减到 ${counts[path] ?? 0} 处，把 _ledger '
+              '里的登记数改成 ${counts[path] ?? 0}'
+              '${counts[path] == null ? '（删掉这一行）' : ''}',
+    ];
     expect(
-      offenders,
+      problems,
       isEmpty,
-      reason:
-          '下列循环按轮数封顶地在真实时钟上等，满载会伪红。改用 untilListenable（有变化'
-          '信号）/ pumpRealUntil（testWidgets）/ untilReal（其余），只看状态：\n'
-          '${offenders.join('\n')}',
+      reason: '${problems.join('\n')}\n\n当前全部命中：\n${lines.join('\n')}',
     );
   });
 }
