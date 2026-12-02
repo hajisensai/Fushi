@@ -126,7 +126,7 @@ Future<void> runPdfRasterPipeline<P extends Object>({
 }) async {
   final int limit = math.max(1, maxInFlight);
   final Set<Future<void>> inFlight = <Future<void>>{};
-  // 运行期失败包成 [PdfRasterException]；[Error] 原样保留。
+  // 运行期失败（[Exception]）包成 [PdfRasterException]；其余原样保留。
   final List<(Object, StackTrace)> failures = <(Object, StackTrace)>[];
   int done = 0;
   try {
@@ -154,13 +154,15 @@ Future<void> runPdfRasterPipeline<P extends Object>({
           .then(
             (_) => onProgress?.call(++done, total),
             onError: (Object e, StackTrace stack) {
+              // 与 render 端同一口径：只有 [Exception] 包成 [PdfRasterException]，其余
+              // （[Error]、抛出的非异常对象）原样保留。
               failures.add((
-                e is Error
-                    ? e
-                    : PdfRasterException(
+                e is Exception
+                    ? PdfRasterException(
                         'encode / write failed on page ${page + 1}',
                         cause: e,
-                      ),
+                      )
+                    : e,
                 stack,
               ));
               engineLog.log('PdfRaster.encodePage', e, stack);
