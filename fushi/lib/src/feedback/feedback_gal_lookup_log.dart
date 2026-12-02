@@ -11,8 +11,6 @@
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:fushi/src/utils/misc/capped_log_file.dart';
-
 import 'package:fushi/src/lookup/global_lookup_log.dart';
 
 /// 读文件末尾的字节上限。
@@ -33,6 +31,8 @@ const List<String> kFeedbackGalLookupLogPrefixes = <String>[
   'lookup reveal',
   'lookup activation',
   'lookup repark',
+  // 异步写队列拥塞时的丢失摘要（`global_lookup_log.dart`），只含行数。
+  'glog:',
   // 平台线程卡顿计量（`windows/runner/hang_watchdog.cpp`，反馈 JjjCk58rPZ）：
   // 只含毫秒数与 dump 文件名。
   'main-thread stall:',
@@ -66,12 +66,30 @@ List<String> galLookupDiagnosticLines(
 
 /// 读 [file]（默认 [glookupLogFile]）末尾 [tailBytes] 字节并摘诊断行。文件不存在
 /// 或读失败返回空列表——这一节只是锦上添花，不能让反馈提交失败。
-List<String> readGalLookupDiagnosticLines({
+Future<List<String>> readGalLookupDiagnosticLines({
   File? file,
   int tailBytes = kFeedbackGalLookupLogTailBytes,
-}) {
+}) async {
+  await flushGlookupLog();
   final File source = file ?? glookupLogFile();
-  return galLookupDiagnosticLines(
-    readLogTailSync(source, tailBytes: tailBytes),
-  );
+  RandomAccessFile? handle;
+  try {
+    if (!await source.exists()) return const <String>[];
+    handle = await source.open();
+    final int length = await handle.length();
+    final int start = length > tailBytes ? length - tailBytes : 0;
+    await handle.setPosition(start);
+    final List<int> bytes = await handle.read(length - start);
+    String text = utf8.decode(bytes, allowMalformed: true);
+    if (start > 0) {
+      // 从中间截开的首行不完整，丢掉。
+      final int firstBreak = text.indexOf('\n');
+      text = firstBreak < 0 ? '' : text.substring(firstBreak + 1);
+    }
+    return galLookupDiagnosticLines(text);
+  } on FileSystemException {
+    return const <String>[];
+  } finally {
+    await handle?.close();
+  }
 }

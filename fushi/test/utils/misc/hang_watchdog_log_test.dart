@@ -151,6 +151,7 @@ void main() {
 
     test('卡顿行在反馈日志白名单里', () {
       expect(kFeedbackGalLookupLogPrefixes, contains('main-thread stall:'));
+      expect(kFeedbackGalLookupLogPrefixes, contains('glog:'));
       const String raw =
           '2026-11-07T16:16:01  [native] main-thread stall: ms=13687 dumped=1';
       expect(galLookupDiagnosticLines(raw), hasLength(1));

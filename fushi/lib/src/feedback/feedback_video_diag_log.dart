@@ -71,8 +71,8 @@ List<String> videoDiagFeedbackLines(
 
 /// 读 [file]（默认 [VideoDiagLog.timelineFile]）末尾 [tailBytes] 字节并摘白名单行。
 /// 文件不存在 / 诊断从没开过 / 读失败都返回空列表——这一节只是锦上添花，不能让反馈
-/// 提交失败。同步读：与 [readGalLookupDiagnosticLines] 一样只读末尾 2 MB，在
-/// `collectFeedbackLogText` 这个同步汇总点里调用。
+/// 提交失败。与 [readGalLookupDiagnosticLines] 一样只读末尾 2 MB；视频诊断本身仍是
+/// 提交时的一次同步读，在 `collectFeedbackLogText` 汇总函数里调用。
 List<String> readVideoDiagFeedbackLines({
   File? file,
   int tailBytes = kFeedbackVideoDiagTailBytes,
