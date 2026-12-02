@@ -25,7 +25,10 @@ import 'regex_dart_source_capture_ledger.dart';
 /// 变量、集合里逐个取、经形参传进来都一样；文本追到读文件的路径（`.dart` 才算，`.css` /
 /// `.cpp` / `.yml` … 自动不算，不用逐条豁免），形参逐个调用点绑定实参分别判，经构造器
 /// `this.x` / 初始化列表存进字段的文本追到构造调用点，模式解构（record for-in、
-/// `if (x case …)`）出来的变量追到被解构的值。
+/// `if (x case …)`）出来的变量追到被解构的值。数据流跨文件：相对 import 进来的 helper
+/// （`readVideoFushiSource()` 这类零参语料 helper、顶层变量、类的 static 成员）一并解析，
+/// 读 `.dart` 的就判 Dart（复审 #4785 第六轮：经语料 helper 抠值曾漏判）；tear-off
+/// `xs.map(re.firstMatch)` 与级联 `re..firstMatch(s)` 同一用途表。
 ///
 /// **不在本守卫范围内**（复审 #4785 nit，口径维持「捕获组」）：不带捕获组、只拿
 /// `group(0)` / `stringMatch` 的整段匹配，以及 `hasMatch` / `contains(RegExp)` 一类存在性
@@ -49,7 +52,7 @@ const Map<String, Map<String, String>> _notDartSource =
             'YAML（workflowPathFilters 扫 workflow 触发器；调用方在别的测试文件）',
       },
       'test/lookup/sentence_extraction_test.dart': <String, String>{
-        "\$field: '([^']*)'": 'JS（readReaderSources 拼进来的阅读器引擎脚本对象字段）',
+        r"\$field: '([^']*)'": 'JS（readReaderSources 拼进来的阅读器引擎脚本对象字段）',
       },
     };
 
@@ -151,6 +154,99 @@ void css() => CssScanner(File('assets/a.css').readAsStringSync()).c();
     );
   });
 
+  test('判据自检：跨文件追 import 进来的语料 helper / static 成员 / tear-off / 级联', () {
+    // 被扫文件相对 import 的 helper 一并解析：零参语料 helper 读的是 `.dart`（经
+    // StringBuffer 拼接、export 转出、顶层变量）就判 Dart；读 CSS 的、只拼字面量的生成
+    // 函数追进去看不到 `.dart` 路径就不算。
+    const Map<String, String> files = <String, String>{
+      'test/helpers/corpus.dart': r"""
+import 'dart:io';
+export 'engine.dart';
+const List<String> _files = <String>['lib/a.dart', 'lib/b.dart'];
+final String kSource = File('lib/k.dart').readAsStringSync();
+String readCorpus() => _join(_files);
+String _join(List<String> files) {
+  final StringBuffer buffer = StringBuffer();
+  for (final String f in files) {
+    buffer.writeln(File(f).readAsStringSync());
+  }
+  return buffer.toString();
+}
+String readCss() => File('assets/a.css').readAsStringSync();
+""",
+      'test/helpers/engine.dart': r"""
+import 'dart:io';
+String readEngine() => File('lib/engine.dart').readAsStringSync();
+""",
+      'test/helpers/gen.dart': r"""
+String buildHtml() {
+  final StringBuffer b = StringBuffer();
+  b.write('<div label: x>');
+  return b.toString();
+}
+""",
+    };
+    const String src = r"""
+import 'dart:io';
+import '../helpers/corpus.dart';
+import '../helpers/gen.dart' as gen;
+class _P { static const String decl = r'final x = ([^;]+);'; }
+void main() {
+  RegExp(r'stillFormat:\s*([\w.]+)').firstMatch(readCorpus());
+  final String eng = readEngine();
+  RegExp(r'final y = ([^;]+);').firstMatch(eng);
+  RegExp(r'color:\s*([^;]+)').firstMatch(readCss());
+  RegExp(r'label:\s*([^,]+)').firstMatch(gen.buildHtml());
+  final String dart = File('lib/a.dart').readAsStringSync();
+  RegExp(_P.decl).firstMatch(dart);
+  final RegExp re = RegExp(r'final u = ([^;]+);');
+  dart.split('\n').map(re.firstMatch).toList();
+  re..firstMatch(dart);
+  RegExp(r'class (\w+)').allMatches(kSource);
+  RegExp('(?<!x)${RegExp.escape(dart)}\\s*\\(').allMatches(dart);
+  RegExp(r'flag: !\(([^)]*)\)').firstMatch(dart);
+}
+String _shell(String path, String Function() read) {
+  if (path.endsWith('.pbxproj')) return _scan(read());
+  return '';
+}
+String _scan(String pbx) => RegExp(r'shellScript = "([^"]*)";').firstMatch(pbx)![1]!;
+void more() {
+  for (final File f in Directory('ios').listSync().whereType<File>()) {
+    _shell(f.path, () => f.readAsStringSync());
+  }
+}
+""";
+    final List<RegexCapture> hits = dartSourceRegexCaptures(
+      src,
+      path: 'test/x/main_test.dart',
+      readFile: (String path) => files[path],
+    );
+    expect(
+      <String>[
+        for (final RegexCapture c in hits)
+          '${c.line}${c.valueCapture ? ' value' : ''}',
+      ],
+      <String>[
+        // 零参语料 helper（StringBuffer 拼 `.dart` 文件）与 export 转出的 helper。
+        '6 value',
+        '8 value',
+        // 第 9 行 helper 读 CSS、第 10 行带前缀导入的生成函数只拼字面量：都不算。
+        // 类的 static 常量当 pattern。
+        '12 value',
+        // tear-off（文本是 `xs` 的元素）与级联。
+        '14 value',
+        '15 value',
+        // import 进来的顶层变量。
+        '16',
+        // 第 17 行 `${RegExp.escape(x)}` 里的括号不是组：不算。
+        // 命名实参取值里的 `!(...)`。
+        '18 value',
+        // 第 24 行只在 `endsWith('.pbxproj')` 分支里被传 pbxproj：不算。
+      ],
+    );
+  });
+
   test('test/ 下不拿正则从 Dart 源码原文抠值；其余正则捕获只减不增', () {
     final Map<String, List<RegexCapture>> found =
         <String, List<RegexCapture>>{};
@@ -162,6 +258,7 @@ void css() => CssScanner(File('assets/a.css').readAsStringSync()).c();
       if (_self.contains(path)) continue;
       final List<RegexCapture> hits = dartSourceRegexCaptures(
         e.readAsStringSync(),
+        path: path,
       );
       if (hits.isNotEmpty) found[path] = hits;
     }

@@ -1,4 +1,4 @@
-## BUG-5766 · 源码守卫拿正则捕获 Dart 源码原文（非抠值档）存量约 290 个测试文件
+## BUG-5766 · 源码守卫拿正则捕获 Dart 源码原文（非抠值档）存量 134 个测试文件 229 处
 - **报告**：2026-12-02（来源：#4785 第四轮复审「正则取源码守卫只认 pattern 写法」，分支 fix/devreds-nits-reader-media）
 - **真实性**：✅ 测试侧缺陷，与 BUG-5760 / BUG-5762 / BUG-5764 同一类：正则扫的是带注释的原文，注释掉的代码照样被当成真实现。
   `fushi/test/build/regex_declaration_body_guard_test.dart` 改成认用途（`fushi/test/helpers/dart_source_regex_scan.dart`：
@@ -6,8 +6,13 @@
   pattern 有捕获组、text 是 Dart 源码，两头按数据流追到定义，含构造器字段、模式解构、集合里的正则）后，「抠值」档
   （锚点 `=` / `=>` / `{` / `label:` 后紧跟捕获组）已清零（偏好键扫描器那几处经 BUG-5762 改成 AST 后清零，不是看不见）；
   其余捕获（拿正则结果断言名字列表、调用点、键名等）第五轮复审后按新口径重盘为 145 个文件 257 处（拿字符串当 Pattern 的
-  `'
-'.allMatches(src)` 一类不再算——字符串没有组；经构造器字段、`replaceAllMapped` 拿到的捕获新算进来），冻结在
+  `'\n'.allMatches(src)` 一类不再算——字符串没有组；经构造器字段、`replaceAllMapped` 拿到的捕获新算进来）；第六轮
+  复审后扫描器跨文件追相对 import 的语料 helper、static 成员、tear-off / 级联、`buf.writeln(x)` 写入，插值里
+  `${RegExp.escape(x)}` 的括号不再误当成组、列目录（`listSync`）不再算读内容，重盘为 134 个文件 229 处（新判中的
+  视频页守卫 8 处——复审点名的 6 处加 `video_episode_panel_entries_memo` 2 处——与新判成抠值的
+  `srs_store_ownership`、`reader_js_bridge` 各 1 处已改走语法树；按文件补进账本的是 `native_always_no_fallback` +2、
+  `schema_doc_version_matches_migration` +2（`queue.add(x)` 一类写入新追到的 Dart 派生文本）与 `reader_js_bridge` 1 处
+  （JS 与 Dart 拼在一份语料里找 `fushiBridge.emit`）），冻结在
   `fushi/test/build/regex_dart_source_capture_ledger.dart`。例：`fushi/test/helpers/storage_derivation_scan.dart`、
   `fushi/test/ops/process_local_id_guard_test.dart`。
 - **口径**：只认带捕获组的匹配。不带组、只拿 `group(0)` / `stringMatch` 的整段匹配，与 `hasMatch` / `contains(RegExp)`
