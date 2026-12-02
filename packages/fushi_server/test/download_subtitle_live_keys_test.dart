@@ -25,6 +25,7 @@ import 'package:fushi_server/src/server_subtitle_providers.dart';
 import 'package:fushi_server/src/video_scrape_host.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
+import 'support/test_database_roots.dart';
 
 /// 下载管线的字幕来源跟着运行期的偏好走：服务端起来之后才写进来的 key（互联 / WebUI /
 /// ctl 写的都是同一张 preferences 表），下一个任务的字幕阶段就用上；删掉 key 就不再用；
@@ -57,6 +58,7 @@ void main() {
     tmp = await Directory.systemTemp.createTemp('fushi_server_subs_live_');
     enginePaths = ServerPaths(p.join(tmp.path, 'data'));
     db = FushiDatabase.forTesting(NativeDatabase.memory());
+    await bindServerTestDatabaseRoots(db);
     built = <_RecordingSubtitleProvider>[];
     searchGate = null;
     offered = const <String>[];

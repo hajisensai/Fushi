@@ -35,6 +35,7 @@ import 'package:shelf/shelf.dart' as shelf;
 import 'package:shelf/shelf_io.dart' as shelf_io;
 import 'package:test/test.dart';
 import 'support/fake_rwkv.dart';
+import 'support/test_database_roots.dart';
 
 /// 在线字幕来源的设置入口（WebUI「设置」页 / `PUT /api/admin/settings` /
 /// `ctl settings`）：写与 app 同名的偏好键；key / 密码永不回显；留空 = 不改、
@@ -88,6 +89,7 @@ void main() {
     tmp = await Directory.systemTemp.createTemp('fushi_admin_subs_');
     enginePaths = ServerPaths(p.join(tmp.path, 'data'));
     db = FushiDatabase.forTesting(NativeDatabase.memory());
+    await bindServerTestDatabaseRoots(db);
     configFile = File(p.join(tmp.path, 'fushi_server.yaml'));
   });
 

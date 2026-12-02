@@ -22,6 +22,7 @@ import 'package:fushi_server/src/server_paths.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 import '../../fushi_engine/test/support/host_test_assembly.dart';
+import 'support/test_database_roots.dart';
 
 /// 服务端有声书根（kind=audiobook）：含音频的目录 / 散放音频文件各算一本，交给引擎
 /// 同一套有声书判据入库；音频引用导入（不拷进数据目录）；源目录消失后对账回收。
@@ -62,6 +63,7 @@ void main() {
     );
     EpubStorage.debugBaseDirectoryOverride = null;
     db = FushiDatabase.forTesting(NativeDatabase.memory());
+    await bindServerTestDatabaseRoots(db);
     scanner = LibraryScanner(db: db, subtitleLanguage: 'ja');
   });
 

@@ -21,6 +21,7 @@ import 'package:path/path.dart' as p;
 import 'package:shelf/shelf.dart' as shelf;
 import 'package:test/test.dart';
 import 'support/fake_rwkv.dart';
+import 'support/test_database_roots.dart';
 
 /// 扫描根 kind 的一致性：admin API 新增库根、yaml 加载与扫描器分派认同一份
 /// `kServerLibraryRootKinds`；`music` 明确拒绝并指向缺口文档；有声书根可「移除并清理」。
@@ -32,6 +33,7 @@ void main() {
   setUp(() async {
     tmp = await Directory.systemTemp.createTemp('fushi_admin_kinds_');
     db = FushiDatabase.forTesting(NativeDatabase.memory());
+    await bindServerTestDatabaseRoots(db);
     configFile = File(p.join(tmp.path, 'fushi_server.yaml'));
     EpubStorage.debugBaseDirectoryOverride = null;
   });

@@ -26,6 +26,7 @@ import 'package:fushi_server/src/server_prefs.dart';
 import 'package:fushi_server/src/video_scrape_host.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
+import 'support/test_database_roots.dart';
 
 /// 服务端扫描进来的视频要能被刮削（设计文档第 0 期：扫描器「视频经
 /// `VideoBookRepository` upsert + ffmpeg 封面 + 刮削协调器」）。
@@ -49,6 +50,7 @@ void main() {
         setup: (db) => db.execute('PRAGMA foreign_keys = ON'),
       ),
     );
+    await bindServerTestDatabaseRoots(db);
   });
 
   tearDown(() async {

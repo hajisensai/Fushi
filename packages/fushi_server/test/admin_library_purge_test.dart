@@ -21,6 +21,7 @@ import 'package:path/path.dart' as p;
 import 'package:shelf/shelf.dart' as shelf;
 import 'package:test/test.dart';
 import 'support/fake_rwkv.dart';
+import 'support/test_database_roots.dart';
 
 /// admin API「移除并清理」（`DELETE /api/admin/libraries/<id>?purge=true`）与
 /// `serve --no-prune` 的作用范围（BUG-2809）。
@@ -44,6 +45,7 @@ void main() {
         setup: (db) => db.execute('PRAGMA foreign_keys = ON'),
       ),
     );
+    await bindServerTestDatabaseRoots(db);
     repo = VideoBookRepository(db);
     configFile = File(p.join(tmp.path, 'fushi_server.yaml'));
     enginePaths = ServerPaths(p.join(tmp.path, 'data'));
