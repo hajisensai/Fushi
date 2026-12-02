@@ -277,9 +277,6 @@ final class DynamicPrefKeyScanner {
   final Map<String, List<String>> _globalBuilders = <String, List<String>>{};
   final Map<String, Expression> _parsedBodies = <String, Expression>{};
 
-  /// [patterns] 正在扫的文件里的 `String x = …` 声明（源码顺序）。
-  List<VariableDeclaration> _stringLocals = const <VariableDeclaration>[];
-
   /// 嵌套解析的深度上限（键构造函数套键构造函数）。
   static const int _maxDepth = 4;
 
@@ -307,13 +304,6 @@ final class DynamicPrefKeyScanner {
         final String? source = _sources[path];
         if (source == null) return const <int, PrefKeyCallPatterns>{};
         final CompilationUnit unit = _parse(source);
-        _stringLocals = <VariableDeclaration>[
-          for (final VariableDeclarationList list
-              in _all<VariableDeclarationList>(unit))
-            if (_isPlainStringType(list.type))
-              for (final VariableDeclaration v in list.variables)
-                if (v.initializer != null) v,
-        ];
         final Map<int, PrefKeyCallPatterns> out = <int, PrefKeyCallPatterns>{};
         for (final MethodInvocation m in _all<MethodInvocation>(unit)) {
           if (!isPrefLibraryEntry(m.methodName.name)) continue;
@@ -325,7 +315,6 @@ final class DynamicPrefKeyScanner {
           final _Affixes found = _affixesOf(
             keyArg,
             path: path,
-            before: m.methodName.offset,
             depth: 0,
             byName: positional != null,
           );
@@ -352,7 +341,6 @@ final class DynamicPrefKeyScanner {
   _Affixes _affixesOf(
     Expression expression, {
     required String path,
-    required int before,
     required int depth,
     bool byName = true,
   }) {
@@ -384,7 +372,6 @@ final class DynamicPrefKeyScanner {
         final _Affixes r = _affixesOf(
           branch,
           path: path,
-          before: before,
           depth: depth,
           byName: byName,
         );
@@ -440,12 +427,7 @@ final class DynamicPrefKeyScanner {
         }
         continue;
       }
-      final _Affixes inner = _affixesOf(
-        first,
-        path: path,
-        before: before,
-        depth: depth + 1,
-      );
+      final _Affixes inner = _affixesOf(first, path: path, depth: depth + 1);
       if (inner.affixes.isEmpty) {
         if (!accept('', tail)) complete = false;
         continue;
@@ -485,9 +467,15 @@ final class DynamicPrefKeyScanner {
     final (String qualified, bool isCall) = named;
     final String name = qualified.split('.').last;
     if (!isCall && !qualified.contains('.')) {
-      final Expression? local = _localStringNamed(name, path, before);
-      if (local != null) {
-        return _affixesOf(local, path: path, before: before, depth: depth + 1);
+      // 裸名字是变量时只顺着「值不会变」的那条声明取初值，与 [resolvePrefKeyArgument] 同一口径
+      // （[_variableBindingOf]）；可重新赋值的、作用域外的、形参 / 循环变量这类都拆不出。
+      switch (_variableBindingOf(expression, name)) {
+        case _FinalVariable(:final Expression initializer):
+          return _affixesOf(initializer, path: path, depth: depth + 1);
+        case _OpaqueVariable():
+          return _kNoAffixes;
+        case null:
+          break;
       }
     }
     // 同名键构造函数可能有好几个（[_buildersNamed]）：每一个都拆完才算拆完。
@@ -499,12 +487,7 @@ final class DynamicPrefKeyScanner {
     );
     bool allBodies = bodies.isNotEmpty;
     for (final Expression body in bodies) {
-      final _Affixes r = _affixesOf(
-        body,
-        path: path,
-        before: before,
-        depth: depth + 1,
-      );
+      final _Affixes r = _affixesOf(body, path: path, depth: depth + 1);
       out.addAll(r.affixes);
       allBodies = allBodies && r.complete;
     }
@@ -575,17 +558,6 @@ final class DynamicPrefKeyScanner {
     return constantLike && global != null && global.length == 1
         ? global.single
         : null;
-  }
-
-  /// 正在扫的文件里位于 [before] 之前、最近的一次 `String name = …` 的初值（[path] 总是
-  /// 调用点所在的文件，即 [_stringLocals] 那一份）。
-  Expression? _localStringNamed(String name, String path, int before) {
-    Expression? found;
-    for (final VariableDeclaration v in _stringLocals) {
-      if (v.offset >= before) break;
-      if (v.name.lexeme == name) found = v.initializer;
-    }
-    return found;
   }
 }
 
@@ -792,13 +764,10 @@ String? _defaultLiteralOf(MethodInvocation call) {
       case SimpleIdentifier(:final String name):
         switch (_localBindingOf(e, name)) {
           case _LocalVariable(:final VariableDeclaration declaration):
-            final AstNode? list = declaration.parent;
-            final Expression? init = declaration.initializer;
-            return list is VariableDeclarationList &&
-                    (list.isFinal || list.isConst) &&
-                    init != null
-                ? resolve(init)
-                : opaque;
+            return switch (_fixedInitializerOf(declaration)) {
+              final Expression init => resolve(init),
+              null => opaque,
+            };
           case _Parameter():
             return (origin: PrefKeyOrigin.parameter, keys: const <String>[]);
           case _OtherLocal():
@@ -1003,6 +972,85 @@ _LocalBinding? _localBindingOf(AstNode use, String name) {
       _ => null,
     };
     if (found != null) return found;
+  }
+  return null;
+}
+
+/// 名字作为变量取值时绑定到的那条声明（[_variableBindingOf]）。
+sealed class _VariableBinding {
+  const _VariableBinding();
+}
+
+/// 值不会变的变量（`final` / `const` 且带初值）：键就是它的初值。
+final class _FinalVariable extends _VariableBinding {
+  const _FinalVariable(this.initializer);
+  final Expression initializer;
+}
+
+/// 值来自运行时或会被重新赋值的绑定（`var` / 非 `final` 的局部变量与字段、`late` 不带初值的、
+/// 形参、for-in 循环变量、模式变量、catch 参数）：守卫看不出键是谁。
+final class _OpaqueVariable extends _VariableBinding {
+  const _OpaqueVariable();
+}
+
+/// `final` / `const` 且带初值的变量声明的初值，否则 null。局部变量与字段同一口径
+/// （[resolvePrefKeyArgument] 与 [DynamicPrefKeyScanner] 都按它顺着名字取值）。
+Expression? _fixedInitializerOf(VariableDeclaration declaration) {
+  final AstNode? list = declaration.parent;
+  return list is VariableDeclarationList && (list.isFinal || list.isConst)
+      ? declaration.initializer
+      : null;
+}
+
+/// 出现在 [use] 处的裸名字 [name]（不带接收者、不是调用）作为变量时绑定到哪条声明，按 Dart 的
+/// 作用域由内向外：
+///  1. 局部绑定（[_localBindingOf]）——作用域外的同名局部变量不算；
+///  2. 所在类型（类 / mixin / enum / 扩展）声明的同名字段；
+///  3. 本文件的同名顶层变量。
+/// 找到的变量只有 `final` / `const` 且带初值时是 [_FinalVariable]，其余是 [_OpaqueVariable]。
+/// 名字不是本文件可见的变量（getter、方法、import 进来的、继承来的）返回 null。
+_VariableBinding? _variableBindingOf(Expression use, String name) {
+  if (use is! SimpleIdentifier) return null;
+  _VariableBinding of(VariableDeclaration v) =>
+      switch (_fixedInitializerOf(v)) {
+        final Expression init => _FinalVariable(init),
+        null => const _OpaqueVariable(),
+      };
+  switch (_localBindingOf(use, name)) {
+    case _LocalVariable(:final VariableDeclaration declaration):
+      return of(declaration);
+    case _Parameter() || _OtherLocal():
+      return const _OpaqueVariable();
+    case null:
+      break;
+  }
+  // 使用点所在的顶层声明：类型声明里先找它自己的字段（Dart 没有嵌套类型，类型声明下的
+  // FieldDeclaration 都是它自己的成员）。
+  AstNode? top = use;
+  while (top != null && top.parent is! CompilationUnit) {
+    top = top.parent;
+  }
+  if (top == null) return null;
+  if (top is! FunctionDeclaration && top is! TopLevelVariableDeclaration) {
+    // 本类型里同名的是方法 / getter 时它不是变量（由键构造函数那一路处理）。
+    if (_all<MethodDeclaration>(
+      top,
+    ).any((MethodDeclaration m) => m.name.lexeme == name)) {
+      return null;
+    }
+    for (final VariableDeclaration v in _all<VariableDeclaration>(top)) {
+      if (v.name.lexeme == name && v.parent?.parent is FieldDeclaration) {
+        return of(v);
+      }
+    }
+  }
+  final CompilationUnit unit = top.parent! as CompilationUnit;
+  for (final CompilationUnitMember d in unit.declarations) {
+    if (d is TopLevelVariableDeclaration) {
+      for (final VariableDeclaration v in d.variables.variables) {
+        if (v.name.lexeme == name) return of(v);
+      }
+    }
   }
   return null;
 }

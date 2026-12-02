@@ -339,6 +339,60 @@ class Repo {
     }, reason: '拆得出的那几路照样交给键族守卫；键族守卫取的键实参与登记守卫同一个（不是 defaultValue）');
   });
 
+  test('扫描器自检：按名字取初值只认作用域内值不会变的那条声明，不借作用域外 / 可重新赋值的同名初值', () {
+    // 前缀都用已登记的键族（audiobook_pos_）：借到同名初值就会被判成「全由键族守卫管」漏掉。
+    const String sample = r'''
+class Repo {
+  String w1rrField = '';
+  String w1rrVar = 'audiobook_pos_${DateTime.now()}';
+  final String w1rrFixed = 'audiobook_pos_${DateTime.now()}';
+  void shadow(String x) {
+    final String w1rrField = 'audiobook_pos_$x';
+    print(w1rrField);
+  }
+  void a(Prefs p) => p.setPref(w1rrField, 1);
+  void b(Prefs p) {
+    w1rrVar = 'arbitrary_unregistered';
+    p.setPref(w1rrVar, 1);
+  }
+  void c(Prefs p, String id) {
+    var k = 'audiobook_pos_$id';
+    k = 'arbitrary_unregistered';
+    p.setPref(k, 1);
+  }
+  void d(Prefs p) => p.setPref(w1rrFixed, 1);
+  void e(Prefs p, String id) {
+    final String k = 'audiobook_pos_$id';
+    p.setPref(k, 1);
+  }
+}
+''';
+    final Map<String, String> sources = <String, String>{
+      'lib/src/zz_probe.dart': maskComments(sample),
+    };
+    expect(
+      _ratchetDiff(
+        _scanKeyRegistration(sources).unresolved,
+        const <String, int>{},
+      ).added,
+      <String>[
+        "'lib/src/zz_probe.dart|Repo.a|w1rrField': 1, // 名单 0",
+        "'lib/src/zz_probe.dart|Repo.b|w1rrVar': 1, // 名单 0",
+        "'lib/src/zz_probe.dart|Repo.c|k': 1, // 名单 0",
+      ],
+      reason: '作用域外的同名局部变量、可重新赋值的字段 / 局部变量：键随时可改，不能借同名初值交给键族守卫',
+    );
+    final Map<int, PrefKeyCallPatterns> found = DynamicPrefKeyScanner(
+      sources,
+    ).callPatterns('lib/src/zz_probe.dart');
+    expect(
+      <String>{for (final PrefKeyCallPatterns p in found.values) ...p.patterns},
+      <String>{'audiobook_pos_*'},
+    );
+    expect(found.length, 2, reason: '只有 final 字段与作用域内的 final 局部变量拆得出');
+    expect(found.values.every((PrefKeyCallPatterns p) => p.complete), isTrue);
+  });
+
   test('扫描器自检：名字登记表按完整相对路径跳过，同名后缀的新文件照扫', () {
     const String sample = r'''
 void f(Prefs p) => p.setPref('w1q_suffix_unreg', 1);
