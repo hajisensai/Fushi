@@ -8,6 +8,8 @@ import 'dart:io';
 import 'package:fushi_asr_core/asr_core.dart' as asr;
 import 'package:fushi_anki/fushi_anki_core.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/media/library_enrichment/library_enrichment.dart'
+    show retryFailedLibraryEnrichment;
 import 'package:fushi_engine/ai/ai_provider_config.dart';
 import 'package:fushi_engine/anki_sync/anki_box_landing.dart';
 import 'package:fushi_engine/anki_sync/anki_sync_session.dart';
@@ -30,14 +32,10 @@ import 'package:fushi_engine/utils/net/app_http.dart'
     show createAppHttpIoClient;
 import 'package:fushi_engine/media/video/download/video_download_pipeline_service.dart'
     show VideoDownloadPipelineActionRequired;
-import 'package:fushi_engine/media/source_library/book_library_prune.dart';
 import 'package:fushi_engine/media/source_library/library_prune_guard.dart';
-import 'package:fushi_engine/media/source_library/source_library_row.dart';
 import 'package:fushi_engine/media/video/metadata/video_library_scrape_sweep.dart';
 import 'package:fushi_engine/media/video/metadata/video_source_scrape_task.dart'
     show SourceScrapeReport;
-import 'package:fushi_engine/media/video/video_book_repository.dart';
-import 'package:fushi_engine/media/video/video_library_prune.dart';
 import 'package:fushi_engine/sync/downloads/host_download_host.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
 import 'package:fushi_engine/sync/host_jobs/host_job.dart';
@@ -800,10 +798,9 @@ class AdminApi {
   Future<shelf.Response> _addLibrary(Map<String, dynamic> body) async {
     final String path = (body['path'] ?? '').toString().trim();
     if (path.isEmpty) throw const FormatException('path required');
-    final String kind = (body['kind'] ?? 'video').toString();
-    if (!kServerLibraryRootKinds.contains(kind)) {
-      throw FormatException(unsupportedLibraryKindMessage(kind));
-    }
+    final SourceLibraryKind kind = parseServerLibraryRootKind(
+      (body['kind'] ?? SourceLibraryKind.video.dbValue).toString(),
+    );
     final String id = (body['id'] ?? '').toString().trim().isEmpty
         ? 'lib${DateTime.now().millisecondsSinceEpoch}'
         : body['id'].toString().trim();
@@ -828,8 +825,8 @@ class AdminApi {
 
   /// 移除一个库根。
   ///
-  /// [purge] 为真时，**在移除配置前**对该根跑一次对账（视频根 `pruneMissingVideoRows`、
-  /// 书 / 漫画根 `pruneMissingBookRows`），回收「行还在、源文件已消失」的条目及其刮削
+  /// [purge] 为真时，**在移除配置前**对该根跑一次对账（引擎 `SourceLibraryScanner.purgeMissing`，
+  /// 与扫描同一份枚举判据），回收「行还在、源文件已消失」的条目及其刮削
   /// 资料 / 正文副本。不删任何用户文件。
   ///
   /// 这是显式的用户意图，所以用 `force`：扫描时的推测性护栏（库根不存在 / 空挂载点 /
@@ -837,8 +834,8 @@ class AdminApi {
   /// 判据仍只有「文件确实不存在」。对账没做成（租约被占 / 删除出错）就**不移除**
   /// 配置、回 409：移除后这些行不在任何库根下，再也没有机会被清理。
   ///
-  /// 书 / 漫画根只认本服务端扫描时记进来源索引的书（`BookSourceIndex`）；该根从没被
-  /// 扫描过（没有来源行）就没有可清理的条目。
+  /// 只认来源成员表（`source_entries`）里的条目；该根还没有来源行时先按扫描同一口径
+  /// 登记，视频根下还没有归属的旧行由成员同步认进来（见 `LibraryScanner.purgeRoot`）。
   Future<shelf.Response> _removeLibrary(String id, {bool purge = false}) async {
     final LibraryRootConfig? library = ctx.config.libraries
         .cast<LibraryRootConfig?>()
@@ -877,62 +874,12 @@ class AdminApi {
     });
   }
 
-  /// 按库根 kind 分派的 force 对账（见 [_removeLibrary]）。
-  Future<LibraryPruneReport> _purgeRoot(LibraryRootConfig library) async {
-    if (library.kind == kAudiobookSourceMediaKind) {
-      final SourceLibraryRow? source =
-          await LibraryScanner.findLocalSourceByMediaKind(
-            ctx.db,
-            library.path,
-            kAudiobookSourceMediaKind,
-          );
-      if (source == null) {
-        return const LibraryPruneReport(considered: 0, missing: 0, deleted: 0);
-      }
-      return LibraryScanner.pruneAudiobookSource(
+  /// 库根的 force 对账（见 [_removeLibrary]）：与扫描同一份引擎实现与枚举判据。
+  Future<LibraryPruneReport> _purgeRoot(LibraryRootConfig library) =>
+      LibraryScanner(
         db: ctx.db,
-        source: source,
-        root: Directory(library.path),
-        force: true,
-      );
-    }
-    final SourceLibraryKind? kind = SourceLibraryKind.tryParse(library.kind);
-    switch (kind) {
-      case SourceLibraryKind.video:
-        return pruneMissingVideoRows(
-          repository: VideoBookRepository(ctx.db),
-          root: Directory(library.path),
-          force: true,
-        );
-      case SourceLibraryKind.book:
-      case SourceLibraryKind.manga:
-        final SourceLibraryRow? source = await LibraryScanner.findLocalSource(
-          ctx.db,
-          library.path,
-          kind!,
-        );
-        if (source == null) {
-          return const LibraryPruneReport(
-            considered: 0,
-            missing: 0,
-            deleted: 0,
-          );
-        }
-        return pruneMissingBookRows(
-          db: ctx.db,
-          sourceId: source.id,
-          root: Directory(library.path),
-          kind: kind,
-          force: true,
-        );
-      case SourceLibraryKind.music:
-      case SourceLibraryKind.game:
-      case null:
-        throw FormatException(
-          'library "${library.id}": ${unsupportedLibraryKindMessage(library.kind)}',
-        );
-    }
-  }
+        subtitleLanguage: ctx.config.subtitleLanguage,
+      ).purgeRoot(library);
 
   shelf.Response _scan(Map<String, dynamic> body) {
     final Object? raw = body['prune'];
@@ -947,6 +894,9 @@ class AdminApi {
     final ({AdminTask task, bool started}) scan = tasks.start(
       AdminTaskKind.scan,
       run: () async {
+        // 用户点的「扫描」= 「重新获取」：之前失败的入库后增强（抽不出的封面等）放回
+        // 队列再试一次（serve 起动时的自动扫描不放，失败跨重启记住）。
+        await retryFailedLibraryEnrichment(ctx.db);
         // 任务跟的就是那一次真实扫描的 Future：扫描整体抛错 → failed + error。
         // 扫描器逐文件 / 逐库根出的错不抛、只记在摘要里，终态按摘要判
         // （[scanTaskOutcome]）。

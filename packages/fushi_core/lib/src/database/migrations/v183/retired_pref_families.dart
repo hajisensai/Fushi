@@ -15,6 +15,7 @@
 library;
 
 import '../../../prefs/pref_key.dart';
+import 'e3_backfill.dart' show kV182SourceScanIndexPrefix;
 
 /// I1（`i1/identity`）搬走的键族前缀：「对这组路径不再提示音频缺失」→
 /// `srt_books.audio_missing_dismissed_paths_json`。
@@ -37,6 +38,11 @@ final List<PrefKeyFamily<Object?>> kV183RetiredPrefKeyFamilies =
       PrefKeyFamily.retired(
         prefix: kSrtBookDetachedAudioPathsPrefix,
         movedTo: 'srt_books.detached_audio_paths_json',
+      ),
+      // E3：来源扫描索引（快照 + 逐条日志 `<快照键>~<rel>`）→ `source_entries`。
+      PrefKeyFamily.retired(
+        prefix: kV182SourceScanIndexPrefix,
+        movedTo: 'source_entries',
       ),
     ]);
 

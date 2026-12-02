@@ -201,11 +201,20 @@ mixin _FushiDbPrefsMedia
       });
 
   /// 一个事务删掉一批键，按键类别抬一次 `prefs_version`；空集合不开事务。
+  ///
+  /// [keys] 不设上限（迁移段一次删一个来源的全部扫描日志键，可达数万）：`IN (...)` 在
+  /// 这里按 [_chunkForSqlVariables] 分块，调用方不必自己切，也不会撞 SQLite 的绑定变量上限
+  /// （`too many SQL variables`）。提交报告与 `prefs_version` 仍按整批各记一次。
   Future<void> deletePrefs(Iterable<String> keys) async {
-    final List<String> rows = keys.toList(growable: false);
+    final List<String> rows = keys.toSet().toList(growable: false);
     if (rows.isEmpty) return;
     await transaction(() async {
-      await (delete(preferences)..where((t) => t.key.isIn(rows))).go();
+      for (final List<String> chunk in _chunkForSqlVariables<String>(
+        rows,
+        _kVideoDeleteChunkSize,
+      )) {
+        await (delete(preferences)..where((t) => t.key.isIn(chunk))).go();
+      }
       if (_signalsOtherProcesses(rows)) await _bumpPrefsVersion();
       _recordPrefWrite(<String, String?>{
         for (final String key in rows) key: null,
@@ -867,9 +876,12 @@ mixin _FushiDbPrefsMedia
                 ..limit(surplus))
               .map((r) => r.id)
               .get();
-      await (delete(
-        searchHistoryItems,
-      )..where((t) => t.id.isIn(oldestIds))).go();
+      for (final List<int> chunk in _chunkForSqlVariables<int>(
+        oldestIds,
+        _kVideoDeleteChunkSize,
+      )) {
+        await (delete(searchHistoryItems)..where((t) => t.id.isIn(chunk))).go();
+      }
     });
   }
 

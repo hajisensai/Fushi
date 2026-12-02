@@ -1167,19 +1167,14 @@ mixin _FushiDbContentMisc
       for (final String uid in bookUids) videoWatchCoveragePrefKey(uid),
     };
     final FushiDatabase self = this as FushiDatabase;
-    // 读写都经偏好入口（按前缀读、状态行删除进提交报告）。
-    final List<String> episodeKeys = <String>[
+    // 读写都经偏好入口（按前缀读、状态行删除进提交报告；deletePrefs 自己分块）。
+    await self.deletePrefs(<String>[
+      ...wholeKeys,
       for (final PreferenceRow row in await self.getPrefRowsByPrefix(
         kVideoWatchCoveragePrefPrefix,
       ))
         if (_isEpisodeKeyOf(row.key, wholeKeys)) row.key,
-    ];
-    for (final List<String> chunk in _chunkForSqlVariables<String>(<String>[
-      ...wholeKeys,
-      ...episodeKeys,
-    ], _kVideoDeleteChunkSize)) {
-      await self.deletePrefs(chunk);
-    }
+    ]);
   }
 
   /// [key] 是否形如 `<wholeKeys 之一>#ep…`（键里可能不止一处 `#ep`，逐处试）。

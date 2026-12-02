@@ -974,8 +974,12 @@ class _LibraryCtlHandlers {
         SourceLibraryKind.book => _kindVisible(LibraryCtlKind.book),
         SourceLibraryKind.video => _kindVisible(LibraryCtlKind.video),
         SourceLibraryKind.manga => _kindVisible(LibraryCtlKind.manga),
-        // ctl 没有音乐 / 游戏库命令（见 ctl_library_manage_routes 的加来源分支），不列出。
-        SourceLibraryKind.music || SourceLibraryKind.game || null => false,
+        // ctl 没有音乐 / 游戏库命令（见 ctl_library_manage_routes 的加来源分支），不列出；
+        // 有声书来源 app 上没接（种类登记），也不列。
+        SourceLibraryKind.music ||
+        SourceLibraryKind.game ||
+        SourceLibraryKind.audiobook ||
+        null => false,
       };
 
   Future<List<MediaSourceRow>> _sources(CtlCall call) async {
@@ -1002,7 +1006,11 @@ class _LibraryCtlHandlers {
         'transport': row.transport,
         'path': row.rootPath,
         'mediaCount': row.mediaCount,
-        'totalCount': await _db.countMediaBySourceId(row.id, row.mediaKind),
+        // 只列 [_sourceKindVisible] 放行的书 / 视频 / 漫画来源，种类必然解析得出。
+        'totalCount': await _db.countMediaBySourceId(
+          row.id,
+          SourceLibraryKind.tryParse(row.mediaKind)!,
+        ),
         if (row.lastScannedAt != null)
           'lastScannedAt': row.lastScannedAt!.millisecondsSinceEpoch,
         if (row.lastScanError != null) 'lastScanError': row.lastScanError,

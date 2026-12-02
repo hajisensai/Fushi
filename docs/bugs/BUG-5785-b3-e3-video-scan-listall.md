@@ -1,0 +1,12 @@
+## BUG-5785 · E3 视频扫描仍整表 listAll 两次（同名去重 / 搬家识别、指纹补算），成员表按来源替代不了
+- **报告**：2026-12-02（第 3 批 E3 复审 #4802：设计 §3.3「替代并删除」列了这一项，落地没做，只写在 PR 正文里）
+- **真实性**：✅ 设计项未落地，且设计写的替代手段不成立。根因：
+  - `packages/fushi_engine/lib/media/library_scan/source_library_scanner.dart:4045` `_importVideos` 开头 `_videoRepo.listAll()`，派生四样东西：`existingKeys`（全库 `book_uid`，给 `uniqueVideoBookUid` 防撞名）、`existingPaths` / `rowByPath`（全库归一路径，重扫去重，含手动导入 / 别的来源的行）、`rowByUid`（全库按 uid，BUG-2979 / BUG-5530 搬家识别：旧行可能在**别的来源或没有来源**）。
+  - 同文件 `:4328` 扫描收尾 `backfillVideoContentFingerprints(rows: _videoRepo.listAll(), …)`：给全库还没有指纹的本地行补指纹（不限本来源）。
+  - 来源成员表 `source_entries` 主键是 `(source_id, rel_path)`，只回答「本来源根下这个 rel 属于谁」；上面四样都是**跨来源**按路径 / uid / 指纹查，成员表回答不了。v182/v183 的 `video_path` 还是绝对路径（D2 之前），按路径查只能对 `video_books` 全表扫（没有路径索引，且比较要按 `normalizeVideoPath` 归一）。
+- **[ ] ① 未修复** — 已上拍板台（`design-b3-e3-video-listall`）。可选根本方案：
+  - a（推荐）：等 D2-app 把来源根下的 `video_path` 改写成 `fushi-src://<source_id>/<rel>` 之后，`_importVideos` 改成按需查：同名防撞 = `book_uid` 主键前缀范围查；重扫去重 = 成员表 `(source_id, rel)` 主键查 + 路径等值查（D2 后路径是规范形态，可等值）；搬家识别 = 按 `singleVideoBookUid` 主键查旧行。指纹补算改成「`video_books LEFT JOIN video_content_fingerprints` 缺指纹的本地行 + 本轮 `seenUids`」一条查询。
+  - b：现在就给 `video_books` 加归一路径列 + 索引（v183 `s01/ddl` 再加一列、回填一次），按路径等值查；与 D2 的路径改写重复建设，D2 之后多一列冗余。
+  - 只用成员表不够：跨来源 / 无来源的旧行（BUG-5530 那 241 集、手动导入后又被加成来源的目录）不在本来源成员表里，按成员表去重会把它们重复入库成 `X (2)`。
+- **[ ] ② 未加自动化测试** — 随 ① 补：`fushi/test/media/source_library/source_library_scanner_test.dart` 加「扫描不调用 `VideoBookRepository.listAll`」的替身断言，原有 BUG-2979 / BUG-5530 搬家与去重用例全绿。
+- **备注**：PR #4802 正文「需要拍板 / 偏离设计之处」第 6 条指向本条。

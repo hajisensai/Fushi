@@ -10,8 +10,8 @@ import 'helpers/fake_audiobook_duration_probe.dart';
 import 'helpers/fake_inappwebview_platform.dart';
 import 'helpers/fake_video_specs_probe.dart';
 import 'package:fushi/src/engine_bindings.dart';
-import 'package:fushi/src/media/video/cover_backfill_ledger.dart'
-    show debugVideoCoverBackfillEnabled;
+import 'package:fushi/src/models/app_model.dart'
+    show debugLibraryEnrichmentWorkerEnabled;
 import 'package:fushi/src/mining/gal_hook_session_controller.dart';
 import 'package:fushi/src/utils/components/fushi_continue_card_row.dart'
     show coverColorSchemeCache;
@@ -54,9 +54,9 @@ import 'package:fushi_web_core/testing.dart';
 ///    [installNoGalgameProcessProbe].
 /// 8. Runs `loadStatFacts` on the calling isolate (FakeAsync can't drive the
 ///    production background isolate). See [installInlineStatFacts].
-/// 9. Keeps the video library's background cover backfill off (its real file
-///    I/O never completes under FakeAsync and `db.close()` waits for it). See
-///    [installNoVideoCoverBackfill].
+/// 9. Keeps the post-intake enrichment worker (video cover backfill) off: its
+///    real file I/O never completes under FakeAsync and `db.close()` waits for
+///    it. See [installNoLibraryEnrichmentWorker].
 /// 10. Lets `FushiDatabase.close()` stop waiting for background work whose
 ///    continuations are parked in a finished test's FakeAsync zone. See
 ///    [installReleaseOfParkedDatabaseWork].
@@ -78,7 +78,7 @@ Future<void> testExecutable(FutureOr<void> Function() testMain) async {
   installFakeAudiobookDurationProbe();
   installNoGalgameProcessProbe();
   installInlineStatFacts();
-  installNoVideoCoverBackfill();
+  installNoLibraryEnrichmentWorker();
   installNoCoverSeedLoadTimeout();
   installReleaseOfParkedDatabaseWork();
   installInlineMediaPathProbe();
@@ -155,16 +155,15 @@ void installNoCoverSeedLoadTimeout() {
   coverColorSchemeCache.loadTimeout = null;
 }
 
-/// 视频库页的缺封面后台抽帧回填（[debugVideoCoverBackfillEnabled]）在整个
-/// `test/` 套件里默认**不起**。
+/// 主库开库后的入库后增强 worker（[debugLibraryEnrichmentWorkerEnabled]，视频缺封面抽帧
+/// 回填等）在整个 `test/` 套件里默认**不起**。
 ///
-/// 回填登记成库上的后台工作，关库（`FushiDatabase.close()`）要等它退出（BUG-5387）；
-/// 它逐行做真实文件 I/O 与 ffmpeg，这些回调落在组件测试的 FakeAsync 里，用例体结束后
-/// 没人再推，tearDown 的 `db.close()` 就永远等下去（BUG-5422 修好 debug 下回填被断言
-/// 掀掉之后，几十个挂载视频库页的测试会成片挂到超时）。测回填本身的用例显式打开、
-/// 用例体内卸页并推进到关库完成（`home_video_floating_toolbar_test.dart`）。
-void installNoVideoCoverBackfill() {
-  debugVideoCoverBackfillEnabled = false;
+/// worker 的每一步登记成库上的后台工作，关库（`FushiDatabase.close()`）要等它退出
+/// （BUG-5387）；它逐条做真实文件 I/O 与 ffmpeg，这些回调落在组件测试的 FakeAsync 里，
+/// 用例体结束后没人再推，tearDown 的 `db.close()` 就永远等下去。worker 本身的行为由
+/// `packages/fushi_engine/test/media/library_enrichment/` 直接建 worker 测。
+void installNoLibraryEnrichmentWorker() {
+  debugLibraryEnrichmentWorkerEnabled = false;
 }
 
 /// 关库（`FushiDatabase.close()`）不再等「续体停在已结束用例的 FakeAsync Zone 里」的
