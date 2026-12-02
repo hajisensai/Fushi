@@ -648,7 +648,32 @@ void main() {
         "\\fushi_patched\\fushi-subtitles\\packages\\asr_subtitles' (OS Error: "
         '无法遍历该路径，因为它包含不受信任的装入点。, errno = 448)\n'
         'Failed to update packages.\n';
-    expect(distMachineFailureLine(wightWin), startsWith('Exists failed'));
+    // Under .dart_tool/fushi_patched: the snapshot's own (pre-BUG-5805)
+    // patched_pub.dart made those junctions; the current one copies there.
+    expect(
+      distMachineFailureLine(wightWin),
+      isNull,
+      reason: 'an old snapshot, not the machine',
+    );
+    expect(
+      distMachineFailureLine(
+        'FileSystemException: Windows refuses to traverse the junction this '
+        'process just made (ERROR_UNTRUSTED_MOUNT_POINT, errno = 448: the '
+        'path contains an untrusted mount point): patched packages cannot be '
+        "linked in this session., path = 'C:/Users/fushitest/.fushi-worker/"
+        "work/.dart_tool/fushi_patched/archive'",
+      ),
+      isNull,
+    );
+    // Anywhere else (the pub cache, the checkout itself): the machine.
+    expect(
+      distMachineFailureLine(
+        r"Exists failed, path = 'C:\Users\fushitest\AppData\Local\Pub\Cache"
+        r"\hosted\pub.dev\path-1.9.1' (OS Error: 无法遍历该路径，"
+        '因为它包含不受信任的装入点。, errno = 448)',
+      ),
+      startsWith('Exists failed'),
+    );
     expect(
       distMachineFailureLine(
         'The path cannot be traversed because it contains an untrusted '
