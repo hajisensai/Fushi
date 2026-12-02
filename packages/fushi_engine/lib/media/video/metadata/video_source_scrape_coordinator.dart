@@ -67,7 +67,6 @@ import 'package:path/path.dart' as p;
 import 'package:fushi_engine/media/video/metadata/anidb_title_catalog.dart';
 import 'package:fushi_engine/media/video/metadata/anime_episode_relations.dart';
 import 'package:fushi_engine/foundation/engine_paths.dart';
-import 'package:fushi_engine/media/collections/collection_asset_reclaim.dart';
 import 'package:fushi_engine/media/cover_file_writer.dart';
 import 'package:fushi_engine/media/video/metadata/anime_identity_mapping.dart';
 import 'package:fushi_engine/media/video/metadata/video_metadata_json.dart'
@@ -2437,7 +2436,7 @@ class VideoSourceScrapeCoordinator
   ///  - 其余（电视剧 / OVA / Web…）→ 每个 AniDB 作品**新建一个播放列表合集**
   ///    收下该组成员，作为 `collection:` 剧集单元刮——剧集作品以合集为锚、一合集
   ///    一部，所以对齐 Shoko 多 series 的方式就是把合集拆成多个。
-  /// 原合集：视频成员全被拆走时整个删除（`deleteMediaCollectionWithAssets`，
+  /// 原合集：视频成员全被拆走时整个删除（`FushiDatabase.deleteMediaCollection`，
   /// 写合集级墓碑，按文件名归组的重扫不再把它按原名重建）；否则只移走已拆成员
   /// 并清掉合集级作品残留。任一成员没有 AniDB 身份 → 空表（不能猜归属，保持
   /// 原「请拆分合集」待确认）；目录合集不在此路径（计划器不把它当剧集单元）。
@@ -2489,11 +2488,7 @@ class VideoSourceScrapeCoordinator
     );
     if (wholeCollection) {
       // 刮削按 AniDB 作品拆分是自动整理，不是用户拒绝这个分组（不记整理分组键）。
-      await deleteMediaCollectionWithAssets(
-        database,
-        collection.id,
-        userIntent: false,
-      );
+      await database.deleteMediaCollection(collection.id, userIntent: false);
     } else {
       for (final String uid in splitUids) {
         await database.removeFromCollection(

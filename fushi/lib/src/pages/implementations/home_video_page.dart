@@ -46,7 +46,6 @@ import 'package:fushi/src/second_screen/companion/companion_protocol.dart'
     show CompanionLibraryKind;
 import 'package:fushi/src/second_screen/companion/modules/library_companion_hook.dart';
 import 'package:fushi/src/second_screen/companion/modules/library_companion_schema.dart';
-import 'package:fushi_engine/media/collections/collection_asset_reclaim.dart';
 import 'package:fushi_engine/media/library_enrichment/library_enrichment.dart'
     show
         EnrichmentCompletion,
@@ -3258,7 +3257,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
     if (deleteSubscriptions) await subscriptions.delete(db);
     int dissolved = 0;
     for (final int id in toDissolve) {
-      final int removed = await deleteMediaCollectionWithAssets(db, id);
+      final int removed = await db.deleteMediaCollection(id);
       if (removed > 0) dissolved++;
     }
     // 再删选中散卡的媒体本体（现状语义）。
@@ -11360,12 +11359,12 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
   }
 
   /// 合集右键「恢复默认封面」：清 `coverPath` + 回收那张图（与删合集共用同一套
-  /// 误删护栏，见 [clearCollectionOwnCover]），封面回落成员借用链 / canonical 海报。
+  /// 受管文件账本回收），封面回落成员借用链 / canonical 海报。
   Future<void> _resetCollectionCover(MediaCollectionRow collection) async {
-    await clearCollectionOwnCover(
-      ref.read(appProvider).database,
-      collection.id,
-    );
+    await ref
+        .read(appProvider)
+        .database
+        .updateMediaCollectionCoverPath(collection.id, null);
     _refresh();
   }
 

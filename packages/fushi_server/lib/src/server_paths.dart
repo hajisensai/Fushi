@@ -14,7 +14,7 @@ library;
 import 'dart:io';
 
 import 'package:fushi_core/fushi_core.dart'
-    show StorageRootTable, scratchRootDirectory;
+    show ManagedAreaTable, StorageRootTable, scratchRootDirectory;
 import 'package:fushi_engine/foundation/engine_paths.dart';
 import 'package:fushi_engine/foundation/storage_area.dart';
 import 'package:path/path.dart' as p;
@@ -247,7 +247,14 @@ class ServerPaths extends EnginePaths {
 /// [dataDir] 可以是别的机器上的路径（读 v2 备份包时是包里配置记的源 `data_dir`），所以按它
 /// 自己的形态（盘符 / UNC 判 Windows，否则 POSIX）拼路径，不用本机的 `path` 上下文。
 /// 本机临时根（`scratch`）不进表：那里的东西不该被持久引用，旧值落 `fushi-ext:` 原样保留。
-StorageRootTable serverV182MigrationRoots(String dataDir) {
+///
+/// [managedAreas] 给 v183 的受管文件账本回填（D3）判区域：开本机库升级时传
+/// [kServerStorageAreas] 的受管区域（受管区域都在 `documents` / `support` 根下、v182 与
+/// 当前布局相同，`d2/layout_server` 不搬它们）；读备份包内库时留空（不登记账本）。
+StorageRootTable serverV182MigrationRoots(
+  String dataDir, {
+  ManagedAreaTable? managedAreas,
+}) {
   final p.Context ctx = dataDirPathContext(dataDir);
   final Map<StorageRootId, String> roots = <StorageRootId, String>{
     StorageRootId.documents: ctx.join(dataDir, 'documents'),
@@ -259,7 +266,7 @@ StorageRootTable serverV182MigrationRoots(String dataDir) {
     roots[ServerV182Area.downloads.root]!,
     ...ServerV182Area.downloads.segments,
   ]);
-  return StorageRootTable(roots);
+  return StorageRootTable(roots, managedAreas: managedAreas);
 }
 
 /// v182 服务端的旧落点（第 3 批 D2-server 收拢到 app 布局之前）。旧布局只在这里声明一次：

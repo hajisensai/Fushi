@@ -21,8 +21,6 @@ import 'package:fushi_engine/media/source_library/source_library_row.dart';
 import 'package:fushi_engine/media/video/bluray/bluray_library_title.dart';
 import 'package:fushi_engine/media/video/metadata/video_source_metadata_indexer.dart';
 import 'package:fushi_engine/media/video/metadata/video_source_work_planner.dart';
-import 'package:fushi_engine/media/collections/collection_asset_reclaim.dart'
-    show clearCollectionOwnCover;
 import 'package:fushi_engine/media/collections/collection_cover.dart'
     show loadCollectionOwnCoverCandidates;
 import 'package:fushi_engine/media/video/ffmpeg_backend.dart';
@@ -905,7 +903,7 @@ void main() {
       );
       expect(await ownCandidates(), <String>[picked, tall]);
 
-      await clearCollectionOwnCover(db, id);
+      await db.updateMediaCollectionCoverPath(id, null);
       expect((await scanner.scan(source)).succeeded, isTrue);
       expect((await discCollection()).coverPath, isNull, reason: '不写回');
       expect(await ownCandidates(), <String>[tall], reason: '回落盘面竖图');

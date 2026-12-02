@@ -1,0 +1,574 @@
+/// 受管文件账本的引擎侧（第 3 批 D3，设计 §3.2「回收」）：每个宿主一个，开库后由宿主起。
+///
+/// 三件事，都在这一个对象里，都只经 fushi_core 的 [ManagedFileLedger] 读写账本：
+///
+/// - **跟随者**：排空待分类队列（[ManagedFileLedger.drainIntake]）。登记本身已在写属主行的
+///   事务里由库触发器入队（`managed_file_triggers.dart`），跟随者只做「按宿主区域表分类、
+///   写账本」这一步，晚一点做不会漏：队列是持久的，属主行在分类前被删掉时文件照样以
+///   待删入账。表更新通知、启动、对账都会唤醒它（裸 SQL / 别的进程写的队列行下一次唤醒
+///   时排空）。释放由库触发器做（属主删除 / 改值），这里不管。
+/// - **回收器**：Fushi 里**唯一**删受管文件的地方。账本行进 `pending_delete` 后被唤醒，
+///   按键集分页把待删从头走到尾（删不掉的行不挡后面的）。每页一个事务、先拿写锁
+///   （[ManagedFileLedger.lockForReclaim]），在锁内对全部路径列做权威核对（仍被指着就
+///   复活、不删）、再删文件 / 改名墓碑、删账本行，核对与删除之间别处写不进新引用；
+///   文件在释放之后又被写过（同名覆盖、重新导入到同一目录）就作废这条待删（删账本行、
+///   不删文件：盘上已不是被释放的那份）；删不掉（被占用 / 权限）保持待删、
+///   `attempts + 1`、记原因，**不原地重试**——等下一次有新回收工作的唤醒或下次启动。
+/// - **对账**（低频）：先排空队列，再按全部属主行重建引用（恢复备份后的首轮对账就是它）、
+///   没引用的行置待删、核对磁盘（置 `missing` / 补 `bytes`）、扫「只放账本文件」的目录
+///   （[ManagedSweep]）把没登记的孤儿 / 残留墓碑交给回收器（取代旧的 `gcOrphanCovers` /
+///   附加图目录扫描）。
+///
+/// 目录回收先在库事务里把目录改名成墓碑（`<rel>.fushi-reclaim-<ms>`）并把账本行改记成
+/// 墓碑名，事务外再递归删：大目录不在事务里删，中途崩溃账本也记着墓碑、下次接着删。
+library;
+
+import 'dart:async';
+import 'dart:io';
+
+import 'package:drift/drift.dart';
+import 'package:fushi_core/fushi_core.dart';
+import 'package:path/path.dart' as p;
+
+import 'package:fushi_engine/foundation/engine_log.dart';
+import 'package:fushi_engine/foundation/engine_platform_hooks.dart';
+import 'package:fushi_engine/storage/storage_tree_walk.dart';
+
+/// 对账扫描收什么。
+enum ManagedSweepKind {
+  /// 目录只放账本文件：没登记的图片文件（非递归、只认图片扩展名）是孤儿。
+  images,
+
+  /// 目录里放着账本管的目录（书的解压目录、有声书目录），没登记的目录**不**一定是孤儿
+  /// （见 [kEngineManagedSweeps]），只收回收器自己留下的墓碑（`*.fushi-reclaim-*`：
+  /// 改名后、递归删完前进程被杀，账本行又随库事务回滚丢了的那种）。
+  reclaimTombstones,
+}
+
+/// 对账时扫描的目录：区域 [areaId] 下的 [subdir]（空串 = 区域本身），按 [kind] 收孤儿。
+final class ManagedSweep {
+  /// 见字段。
+  const ManagedSweep(
+    this.areaId, {
+    this.subdir = '',
+    this.kind = ManagedSweepKind.images,
+  });
+
+  /// 区域 id（`StorageArea.id`）。
+  final String areaId;
+
+  /// 区域下的子目录（`/` 分隔）。
+  final String subdir;
+
+  /// 收什么。
+  final ManagedSweepKind kind;
+}
+
+/// 引擎的对账扫描表：
+///
+/// - 视频封面目录顶层（各书封面）与合集封面、附加图、条目附加图三个子目录只放账本文件，
+///   没登记的图片是孤儿。
+/// - 书的解压目录区域、有声书区域只收回收墓碑，**不**把没登记的目录当孤儿：
+///   `fushi_books/` 里没人引用的书目录是「孤儿书找回」（app `orphan_book_recovery.dart`）
+///   列给用户找回的数据，自动删掉就毁了这项功能；`audiobooks/` 的目录有的只由书键哈希
+///   派生地认领（`AudiobookStorage.persistDirPathUnder`，存储页 `storage_owners.dart`），
+///   不全在路径列里。这两个区域的「属主写下又删掉」靠待分类队列入账，不靠扫盘。
+/// - 字幕目录不扫：外挂字幕副本池里不是每一份都由路径列引用（见 `VideoStorage` 类文档）。
+const List<ManagedSweep> kEngineManagedSweeps = <ManagedSweep>[
+  ManagedSweep('video_covers'),
+  ManagedSweep('video_covers', subdir: 'collections'),
+  ManagedSweep('video_covers', subdir: 'images'),
+  ManagedSweep('video_covers', subdir: 'items'),
+  ManagedSweep('epub_books', kind: ManagedSweepKind.reclaimTombstones),
+  ManagedSweep('audiobooks', kind: ManagedSweepKind.reclaimTombstones),
+];
+
+/// 回收器一页的条数（一页一个持写锁的事务：页小一点，前台写库等锁的时间就短）。
+const int _kReclaimPage = 50;
+
+/// 孤儿扫描只认的扩展名（封面 / 附加图）。
+const Set<String> _kSweepExtensions = <String>{
+  '.jpg',
+  '.jpeg',
+  '.png',
+  '.webp',
+  '.gif',
+  '.bmp',
+  '.avif',
+};
+
+/// 墓碑名的标记（目录回收：先改名、后递归删）。
+const String kManagedReclaimTombstoneMarker = '.fushi-reclaim-';
+
+/// 一轮回收的结果。
+final class ManagedReclaimReport {
+  /// 删掉的（含磁盘上本来就不在的）。
+  int reclaimed = 0;
+
+  /// 核对发现仍被引用、复活的。
+  int revived = 0;
+
+  /// 删失败的。
+  int failed = 0;
+
+  /// 释放后又被写过、作废待删（不删文件）的。
+  int superseded = 0;
+}
+
+/// 一次对账的结果。
+final class ManagedReconcileReport {
+  /// 引用重建。
+  ManagedLedgerSyncReport sync = ManagedLedgerSyncReport();
+
+  /// 无引用置待删的行数。
+  int released = 0;
+
+  /// 磁盘上不在的（`missing`）。
+  int missing = 0;
+
+  /// 扫目录登记的孤儿。
+  int orphans = 0;
+
+  /// 随后那一轮回收。
+  ManagedReclaimReport reclaim = ManagedReclaimReport();
+}
+
+/// 受管文件账本的引擎侧（见库文档）。
+final class ManagedFileKeeper {
+  /// [areas] 缺省取本 isolate 根注册表登记的区域表；[now] 只给测试。
+  ManagedFileKeeper(
+    this._db, {
+    ManagedAreaTable? areas,
+    this.sweeps = kEngineManagedSweeps,
+    this.debounce = const Duration(milliseconds: 800),
+    this.reconcileEvery = const Duration(hours: 12),
+    this.firstReconcileAfter = const Duration(seconds: 30),
+    this.orphanMinAge = const Duration(hours: 1),
+    int Function()? now,
+  }) : _now = now ?? _wallClockMs,
+       _ledger = ManagedFileLedger(
+         _db,
+         areas ?? rootRegistry.hostRoots.managedAreas,
+         now: now,
+       );
+
+  static int _wallClockMs() => DateTime.now().millisecondsSinceEpoch;
+
+  final FushiDatabase _db;
+  final ManagedFileLedger _ledger;
+  final int Function() _now;
+
+  /// 对账扫描的目录。
+  final List<ManagedSweep> sweeps;
+
+  /// 表更新通知合并窗口。
+  final Duration debounce;
+
+  /// 对账间隔。
+  final Duration reconcileEvery;
+
+  /// 启动后第一次对账的延迟（不和启动抢 IO）。
+  final Duration firstReconcileAfter;
+
+  /// 孤儿扫描只收比这更旧的文件：刚写下、库里还没指过去的新封面不算孤儿。
+  final Duration orphanMinAge;
+
+  /// 本库的账本读写口。
+  ManagedFileLedger get ledger => _ledger;
+
+  StreamSubscription<Set<TableUpdate>>? _updates;
+  Timer? _debounceTimer;
+  Timer? _reconcileTimer;
+  bool _dirty = false;
+  Future<void>? _running;
+  bool _again = false;
+  bool _stopped = false;
+
+  /// 本进程里删失败过的键：只有这些待删时不唤醒回收（自己记失败的那次写会再通知一次），
+  /// 有新的待删工作时连同它们一起重试；下次启动清空（设计：等下一次唤醒或下次启动）。
+  final Set<ManagedFileKey> _failedThisSession = <ManagedFileKey>{};
+
+  /// 起跟随者 / 回收器、排对账。启动时先跑一轮：上次进程退出前没排空的队列这一轮排空，
+  /// 遗留的待删接着回收。
+  void start() {
+    if (_updates != null || _stopped) return;
+    if (_ledger.areas.areas.isEmpty) {
+      // 宿主没给区域表：账本什么都登记不了，对账会把全部引用当过时释放。是装配错误。
+      throw StateError(
+        'ManagedFileKeeper: the host registered no managed storage areas',
+      );
+    }
+    _updates = _db
+        .tableUpdates(
+          TableUpdateQuery.onAllTables(<
+            ResultSetImplementation<dynamic, dynamic>
+          >[
+            for (final ManagedFileOwnerKind kind in ManagedFileOwnerKind.values)
+              kind.ownerTable(_db),
+            _db.managedFiles,
+            _db.managedFileRefs,
+          ]),
+        )
+        .listen((Set<TableUpdate> _) {
+          _dirty = true;
+          _schedule();
+        });
+    _dirty = true;
+    _schedule();
+    _reconcileTimer = Timer(firstReconcileAfter, _reconcileTick);
+  }
+
+  /// 停止（宿主关库前）。进行中的一轮跑完才返回。
+  Future<void> stop() async {
+    _stopped = true;
+    _debounceTimer?.cancel();
+    _reconcileTimer?.cancel();
+    await _updates?.cancel();
+    _updates = null;
+    await _running;
+  }
+
+  void _reconcileTick() {
+    if (_stopped) return;
+    unawaited(
+      _serialized(() async {
+        await _reconcileUnlocked();
+      }).whenComplete(() {
+        if (!_stopped) _reconcileTimer = Timer(reconcileEvery, _reconcileTick);
+      }),
+    );
+  }
+
+  void _schedule() {
+    if (_stopped) return;
+    _debounceTimer?.cancel();
+    _debounceTimer = Timer(
+      debounce,
+      () => unawaited(_serialized(_passUnlocked)),
+    );
+  }
+
+  /// 立刻跑一整轮：排空待分类队列、回收待删。宿主「立刻收拾」（一次性命令退出前）与
+  /// 测试用；平时由表更新唤醒。不依赖表更新通知，所以裸 SQL 写库（drift 不通知）之后也
+  /// 能补上。
+  Future<void> runPass() => _serialized(_passUnlocked);
+
+  /// 立刻对账一次（含随后的回收）。
+  Future<ManagedReconcileReport> reconcile() async {
+    late ManagedReconcileReport report;
+    await _serialized(() async {
+      report = await _reconcileUnlocked();
+    });
+    return report;
+  }
+
+  /// 同一时刻只跑一轮；跑的时候来的唤醒合并成跑完后的再一轮。
+  Future<void> _serialized(Future<void> Function() body) async {
+    while (_running != null) {
+      _again = true;
+      await _running;
+    }
+    final Completer<void> done = Completer<void>();
+    _running = done.future;
+    try {
+      await body();
+    } catch (e, stack) {
+      engineLog.log('managedFiles.pass', e, stack);
+    } finally {
+      _running = null;
+      done.complete();
+    }
+    if (_again && !_stopped) {
+      _again = false;
+      if (_dirty) _schedule();
+    }
+  }
+
+  Future<void> _passUnlocked() async {
+    _dirty = false;
+    await _ledger.drainIntake();
+    await _reclaimUnlocked();
+  }
+
+  /// 回收待删（见库文档）：键集分页走一遍释放时刻不晚于本轮开始的全部待删，每个键一轮只
+  /// 看一次（改名的墓碑换了键，可能在游标后面再出现，用 `seen` 挡掉）。本会话删失败过的键先跳过；这一轮有新的回收工作时再连同它们一起重试一次（只剩它们时不重试：那是
+  /// 自己记失败的写唤醒的，原地重试就成了忙等）。
+  Future<ManagedReclaimReport> _reclaimUnlocked() async {
+    final ManagedReclaimReport report = ManagedReclaimReport();
+    final int horizon = _now();
+    final List<ManagedFileRow> retry = <ManagedFileRow>[];
+    final Set<ManagedFileKey> seen = <ManagedFileKey>{};
+    bool newWork = false;
+    ManagedFileRow? cursor;
+    while (!_stopped) {
+      final List<ManagedFileRow> rows = await _ledger.pendingDeletions(
+        releasedBy: horizon,
+        after: cursor,
+        limit: _kReclaimPage,
+      );
+      if (rows.isEmpty) break;
+      cursor = rows.last;
+      final List<ManagedFileRow> fresh = <ManagedFileRow>[];
+      for (final ManagedFileRow row in rows) {
+        final ManagedFileKey? key = _keyOf(row);
+        if (key == null || !seen.add(key)) continue;
+        (_failedThisSession.contains(key) ? retry : fresh).add(row);
+      }
+      if (fresh.isEmpty) continue;
+      newWork = true;
+      await _reclaimPage(fresh, report, seen);
+    }
+    if (!newWork) return report;
+    for (int i = 0; i < retry.length && !_stopped; i += _kReclaimPage) {
+      await _reclaimPage(
+        retry.sublist(
+          i,
+          i + _kReclaimPage > retry.length ? retry.length : i + _kReclaimPage,
+        ),
+        report,
+        seen,
+      );
+    }
+    return report;
+  }
+
+  /// 一页待删：一个先拿写锁的事务里做权威核对、删文件 / 改名墓碑、删账本行；墓碑在事务外
+  /// 递归删。新墓碑的键记进 [seen]（本轮不再看它）。
+  Future<void> _reclaimPage(
+    List<ManagedFileRow> rows,
+    ManagedReclaimReport report,
+    Set<ManagedFileKey> seen,
+  ) async {
+    final List<({String path, ManagedFileKey tomb, ManagedFileKey key})>
+    tombstones = <({String path, ManagedFileKey tomb, ManagedFileKey key})>[];
+    final Set<ManagedFileKey> done = <ManagedFileKey>{};
+    await _db.transaction(() async {
+      await _ledger.lockForReclaim();
+      final Set<ManagedFileKey> referenced = await _ledger
+          .referencedAnywhere(<(ManagedFileKey, bool)>[
+            for (final ManagedFileRow row in rows)
+              if (_keyOf(row) case final ManagedFileKey key) (key, row.isDir),
+          ]);
+      if (referenced.isNotEmpty) {
+        await _ledger.revive(referenced);
+        report.revived += referenced.length;
+      }
+      for (final ManagedFileRow row in rows) {
+        final ManagedFileKey? key = _keyOf(row);
+        if (key == null || referenced.contains(key)) continue;
+        await _reclaimOneLocked(row, key, report, tombstones, done);
+      }
+    });
+    for (final ({String path, ManagedFileKey tomb, ManagedFileKey key}) t
+        in tombstones) {
+      seen.add(t.tomb);
+      try {
+        await Directory(t.path).delete(recursive: true);
+      } on FileSystemException catch (e) {
+        await _fail(t.tomb, e.toString(), report);
+        continue;
+      }
+      await _ledger.forgetReclaimed(t.tomb);
+      done.add(t.key);
+    }
+    for (final ManagedFileKey key in done) {
+      _failedThisSession.remove(key);
+      report.reclaimed++;
+    }
+  }
+
+  /// 在 [_reclaimPage] 的写锁事务里处理一条（已过权威核对）。
+  Future<void> _reclaimOneLocked(
+    ManagedFileRow row,
+    ManagedFileKey key,
+    ManagedReclaimReport report,
+    List<({String path, ManagedFileKey tomb, ManagedFileKey key})> tombstones,
+    Set<ManagedFileKey> done,
+  ) async {
+    if (!await _ledger.stillReclaimable(key, row.stateSince)) return;
+    final String? path = rootRegistry.tryResolve(key.stored);
+    if (path == null) {
+      await _fail(
+        key,
+        'storage root ${key.root.name} is not available',
+        report,
+      );
+      return;
+    }
+    try {
+      final FileSystemEntityType type = await FileSystemEntity.type(
+        path,
+        followLinks: false,
+      );
+      if (type == FileSystemEntityType.notFound) {
+        await _ledger.forgetReclaimed(key);
+        done.add(key);
+        return;
+      }
+      if (type == FileSystemEntityType.directory &&
+          key.rel.contains(kManagedReclaimTombstoneMarker)) {
+        // 墓碑是回收器自己改名出来的，按构造就是被释放的那份内容，不做同名覆盖判断：
+        // 上一轮递归删到一半失败（目录里有文件被占用）或中途崩溃时，删掉的子项会把墓碑
+        // 目录的 mtime 刷成删的那一刻，晚于 [ManagedFileLedger.retarget] 保留的释放时刻；
+        // 先比 mtime 就会把它当成新内容作废，账本行连同失败记录一起丢掉、残留没人删。
+        tombstones.add((path: path, tomb: key, key: key));
+        return;
+      }
+      final FileStat stat = await FileStat.stat(path);
+      if (stat.modified.millisecondsSinceEpoch > row.stateSince) {
+        // 释放之后又被写过（同名覆盖、重新导入到同一目录）：盘上已不是被释放的那份内容，
+        // 这条待删作废——删账本行、不删文件。释放时刻不改写（改写成「现在」只挡得住一轮：
+        // 下一轮 mtime 就早于新时刻、照删不误）。新内容的属主行落库时经待分类队列重新
+        // 登记；始终没人认领的就是未登记文件：图片区域由对账扫描（过了 [orphanMinAge]）
+        // 兜底，书的解压目录交给孤儿书找回；有声书目录**没有**兜底（`audiobooks/` 只扫
+        // 墓碑，见 [kEngineManagedSweeps]；持久目录全部入账后才能改扫未登记目录，BUG-5825）。
+        await _ledger.abandonSuperseded(key);
+        report.superseded++;
+        return;
+      }
+      if (type == FileSystemEntityType.directory) {
+        final String tombRel =
+            '${key.rel}$kManagedReclaimTombstoneMarker${_now()}';
+        final String tombPath = rootRegistry.resolve(
+          RootedPath(key.root, tombRel),
+        );
+        await Directory(path).rename(tombPath);
+        await _ledger.retarget(key, tombRel);
+        tombstones.add((
+          path: tombPath,
+          tomb: ManagedFileKey(key.root, tombRel),
+          key: key,
+        ));
+        return;
+      }
+      await _releaseImageCache(File(path));
+      await File(path).delete();
+      await _ledger.forgetReclaimed(key);
+      done.add(key);
+    } on FileSystemException catch (e) {
+      await _fail(key, e.toString(), report);
+    }
+  }
+
+  Future<void> _fail(
+    ManagedFileKey key,
+    String error,
+    ManagedReclaimReport report,
+  ) async {
+    _failedThisSession.add(key);
+    report.failed++;
+    await _ledger.recordReclaimFailure(key, error);
+    engineLog.log('managedFiles.reclaim', '$key: $error');
+  }
+
+  static Future<void> _releaseImageCache(File file) async {
+    try {
+      await releaseImageCacheBeforeDelete(file);
+    } catch (_) {
+      // 只是释放句柄的提示：纯存储测试 / 无图片缓存的宿主没有它，不挡删除。
+    }
+  }
+
+  Future<ManagedReconcileReport> _reconcileUnlocked() async {
+    final ManagedReconcileReport report = ManagedReconcileReport();
+    await _ledger.drainIntake();
+    report.sync = await _ledger.syncAll();
+    report.released = await _ledger.releaseUnreferenced();
+    for (final ManagedFileRow row in await _ledger.referencedFiles()) {
+      if (_stopped) return report;
+      final ManagedFileKey? key = _keyOf(row);
+      if (key == null) continue;
+      final String? path = rootRegistry.tryResolve(key.stored);
+      if (path == null) continue;
+      final FileSystemEntityType type = await FileSystemEntity.type(
+        path,
+        followLinks: false,
+      );
+      final bool present = type != FileSystemEntityType.notFound;
+      if (!present) report.missing++;
+      final int? bytes = present && row.bytes == null
+          ? await _sizeOf(path, type)
+          : null;
+      final bool stateChanged =
+          row.state !=
+          (present ? ManagedFileState.live : ManagedFileState.missing).sqlValue;
+      if (stateChanged || bytes != null || row.lastVerifiedAt == null) {
+        await _ledger.recordVerified(key, present: present, bytes: bytes);
+      }
+    }
+    report.orphans = await _sweepOrphans();
+    report.reclaim = await _reclaimUnlocked();
+    return report;
+  }
+
+  static Future<int?> _sizeOf(String path, FileSystemEntityType type) async {
+    try {
+      if (type == FileSystemEntityType.file) return await File(path).length();
+      if (type != FileSystemEntityType.directory) return null;
+      return await measureTreeBytes(path);
+    } on FileSystemException {
+      return null;
+    }
+  }
+
+  Future<int> _sweepOrphans() async {
+    int adopted = 0;
+    final int cutoff = _now() - orphanMinAge.inMilliseconds;
+    for (final ManagedSweep sweep in sweeps) {
+      final ManagedArea? area = _ledger.areas.byId[sweep.areaId];
+      if (area == null) continue;
+      final String baseRel = sweep.subdir.isEmpty
+          ? area.relativePath
+          : '${area.relativePath}/${sweep.subdir}';
+      final String? dirPath = rootRegistry.tryResolve(
+        RootedPath(area.root, baseRel),
+      );
+      if (dirPath == null) continue;
+      final Directory dir = Directory(dirPath);
+      if (!await dir.exists()) continue;
+      final Set<String> known = await _ledger.knownRels(area.root, '$baseRel/');
+      final List<(ManagedFileKey, String)> orphans =
+          <(ManagedFileKey, String)>[];
+      final bool tombstones = sweep.kind == ManagedSweepKind.reclaimTombstones;
+      try {
+        await for (final FileSystemEntity e in dir.list(followLinks: false)) {
+          final String name = p.basename(e.path);
+          if (tombstones) {
+            if (e is! Directory ||
+                !name.contains(kManagedReclaimTombstoneMarker)) {
+              continue;
+            }
+          } else {
+            if (e is! File) continue;
+            final String lower = name.toLowerCase();
+            if (!_kSweepExtensions.contains(p.extension(lower)) ||
+                lower.contains('.tmp.') ||
+                lower.contains('.fushi-scrape-cleanup')) {
+              continue;
+            }
+          }
+          final String rel = '$baseRel/$name';
+          if (known.contains(rel)) continue;
+          final FileStat stat = await e.stat();
+          if (stat.modified.millisecondsSinceEpoch > cutoff) continue;
+          orphans.add((ManagedFileKey(area.root, rel), area.id));
+        }
+      } on FileSystemException catch (e) {
+        engineLog.log('managedFiles.sweep', e);
+        continue;
+      }
+      if (orphans.isNotEmpty) {
+        await _ledger.adoptOrphans(orphans, isDir: tombstones);
+        adopted += orphans.length;
+      }
+    }
+    return adopted;
+  }
+
+  static ManagedFileKey? _keyOf(ManagedFileRow row) {
+    for (final StorageRootId root in StorageRootId.values) {
+      if (root.name == row.rootId) return ManagedFileKey(root, row.relPath);
+    }
+    return null;
+  }
+}

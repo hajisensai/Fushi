@@ -21,8 +21,7 @@ import 'package:fushi/src/pages/base_page.dart';
 import 'package:fushi/src/pages/implementations/reader_fushi_history_page.dart';
 import 'package:fushi/src/pages/implementations/reader_fushi_page.dart';
 import 'package:fushi_core/fushi_core.dart';
-import 'package:fushi_engine/epub/epub_storage.dart';
-import 'package:fushi_engine/media/item_scrape/item_scrape_store.dart';
+import 'package:fushi_engine/epub/epub_image_index_cache.dart';
 import 'package:fushi/src/media/audiobook/lyrics_player/lyrics_theme_host.dart';
 import 'package:fushi/src/media/audiobook/lyrics_player/lyrics_control_layout.dart';
 import 'package:fushi/src/media/audiobook/lyrics_player/lyrics_illustrations.dart'
@@ -1205,16 +1204,17 @@ class ReaderFushiSource extends ReaderMediaSource {
         await AudiobookStorage.deleteBookAudioPersistDirs(bookKey, <String>[
           for (final SrtBook book in srtBooks) book.uid,
         ]);
-        // Locate the extracted dir by the stored extract_dir column (the on-disk
-        // folder name may still be the legacy int id; the column is the truth).
+        // 解压目录（`fushi_books/<key>`）不在这里删：`epub_books.extract_dir` 带受管
+        // 文件账本声明（第 3 批 D3），删行的触发器已释放引用，由唯一回收器
+        // `ManagedFileKeeper` 删（目录被占用时记失败、下轮再试，不翻转删除结果）。这里
+        // 只删按解压路径命名、落在 support 根的派生插图表缓存。
         if (bookRow != null && !keepFiles) {
-          await EpubStorage.deleteBookDir(
+          await deleteEpubImageIndexCache(
             rootRegistry.localPathOrEmpty(bookRow.extractDir),
           );
         }
-        // v155：条目附加图（横版背景 / logo）行已随 deleteEpubBook 同事务删，文件
-        // 在 [compactAfterBookDeleteBestEffort] 里按「不再被任何 item_images 行引用」
-        // 回收——那一步要列整个附加图目录，批删时每本跑一遍是 N 次全目录扫描。
+        // v155：条目附加图（横版背景 / logo）行已随 deleteEpubBook 同事务删，删行的
+        // 触发器释放它们在受管文件账本里的引用，文件由回收器 ManagedFileKeeper 删。
         // 用户明确勾选后才删原始音频；两条记录可能指向同一批文件，第二次删到的
         // 已不存在，[deleteLocalFiles] 既不计入 removed 也不计入 failures。
         if (deleteLocalFiles) {
@@ -1362,12 +1362,11 @@ class ReaderFushiSource extends ReaderMediaSource {
       bookKey: row.bookKey,
       logSource: 'ReaderFushiSource.hostDeleteBook.overrides',
     );
-    // 自己吞错记日志，不翻转删除结果。
-    await ItemScrapeStore(db).reclaimUnreferencedFiles();
   }
 
-  /// 删书后的整批收尾：回收不再被引用的条目附加图文件，再回收数据库空间（整库
-  /// `VACUUM` + `PRAGMA wal_checkpoint(TRUNCATE)`）。
+  /// 删书后的整批收尾：回收数据库空间（整库 `VACUUM` + `PRAGMA
+  /// wal_checkpoint(TRUNCATE)`）。条目附加图等受管文件由受管文件账本的回收器删，
+  /// 不在这里。
   ///
   /// [deleteBook] 默认每次删完调一次；一次删多本的调用方给每本传
   /// `compactDatabase: false`，循环结束后在 `finally` 里调本函数一次——附加图回收
@@ -1375,7 +1374,6 @@ class ReaderFushiSource extends ReaderMediaSource {
   /// 遗留：附加图回收以前留在每本的尾活里）。VACUUM 必须在事务外。两步各自失败只记
   /// 日志（附加图回收自己吞错记日志）、互不连带，也不翻转任何删除结果（行已删）。
   static Future<void> compactAfterBookDeleteBestEffort(FushiDatabase db) async {
-    await ItemScrapeStore(db).reclaimUnreferencedFiles();
     try {
       await db.customStatement('VACUUM');
       await db.customStatement('PRAGMA wal_checkpoint(TRUNCATE)');

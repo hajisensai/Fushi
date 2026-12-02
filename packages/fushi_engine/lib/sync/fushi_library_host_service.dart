@@ -3814,8 +3814,8 @@ abstract interface class VideoDeletionHost {
   /// 语义与 host 用户在自己视频库里长按删除**完全一致**：删 `VideoBooks` 行 + 其字幕
   /// cue、清合集引用、记删除墓碑（供 host 的其它已配对设备继续传播），磁盘侧**只回收
   /// app 自己拥有的文件**——client 上传副本目录、封面 / 字幕缓存。
-  /// **用户自己导入的原始视频文件绝不删除**（本地删除路径同此约束，见
-  /// `VideoBookRepository.reclaimDeletedVideoBookAssets`）。
+  /// **用户自己导入的原始视频文件绝不删除**（本地删除路径同此约束：`video_path` 不进受管
+  /// 文件账本，见 `kStoredPathColumns`）。
   ///
   /// 幂等：[id] 不存在时静默返回。[id] 含路径穿越字符时抛 [ArgumentError]。
   Future<void> deleteVideo(String id);

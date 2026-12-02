@@ -2027,9 +2027,8 @@ class CollectionRelations extends Table {
 // 与 [CollectionScrapeMeta] 同族：可重建的刮削缓存（重刮即回填）。v64 的
 // `CollectionScrapeMeta.backdropPath` 由 v68 迁移搬进本表（kind='backdrop',
 // position=0），旧列冻结为遗留残留（Series 先例）——读写一律走本表，勿再碰旧列。
-// 删合集 / 删视频经 FK cascade 清行；磁盘文件回收走 collection_asset_reclaim /
-// VideoBookRepository 的既有单一入口（文件不在 gcOrphanCovers 的扫描面内，见
-// VideoStorage 子目录免疫说明）。
+// 删合集 / 删视频经 FK cascade 清行；磁盘文件由受管文件账本回收（`path` 带账本声明，
+// 删行触发器释放引用，唯一回收器 `ManagedFileKeeper` 删，第 3 批 D3）。
 @DataClassName('MediaImageRow')
 class MediaImages extends Table {
   IntColumn get id => integer().autoIncrement()();
@@ -2054,8 +2053,8 @@ class MediaImages extends Table {
   /// 同归属同种类内的排序位（仅 backdrop 允许 >0；其余恒 0）。
   IntColumn get position => integer().withDefault(const Constant(0))();
 
-  /// 本地文件绝对路径（合集图落 `video_covers/collections/`，视频图落
-  /// `video_covers/images/`——两个子目录都在 gcOrphanCovers 扫描面外）。
+  /// 本地文件路径（合集图落 `video_covers/collections/`，视频图落
+  /// `video_covers/images/`；受管文件账本登记，见上）。
   TextColumn get path => text().map(const StoredPathConverter())();
 
   /// 来源远程 URL（重下/诊断用；手动设置的图为 null）。
@@ -2157,7 +2156,7 @@ class ItemScrapeMeta extends Table {
 /// (mediaType, entryKey)。不进本表的：主封面（书的 override 封面 / 游戏
 /// `galgames.cover_path` 照旧）。文件落 `<documents>/video_covers/items/`
 /// （`VideoStorage.itemImagesDir`，与合集 / 单视频附加图同一目录族：数据根迁移、
-/// 存储占用统计照常覆盖，gcOrphanCovers 不扫子目录）。
+/// 存储占用统计照常覆盖；文件由受管文件账本回收）。
 @DataClassName('ItemImageRow')
 class ItemImages extends Table {
   /// 宿主种类（`MediaKind.dbValue`），同 [ItemScrapeMeta.mediaType]。

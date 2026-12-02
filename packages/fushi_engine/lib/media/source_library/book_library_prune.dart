@@ -26,7 +26,7 @@ import 'package:drift/drift.dart';
 import 'package:path/path.dart' as p;
 
 import 'package:fushi_core/fushi_core.dart';
-import 'package:fushi_engine/epub/epub_storage.dart';
+import 'package:fushi_engine/epub/epub_image_index_cache.dart';
 import 'package:fushi_engine/media/source_library/library_prune_guard.dart';
 import 'package:fushi_engine/media/source_library/source_entry_store.dart';
 import 'package:fushi_engine/sync/ttu_filename.dart';
@@ -345,16 +345,15 @@ retireFlattenedMangaSeries({
   return (retiredUids: retired, errors: errors);
 }
 
-/// 回收一本**已删行**的书导入时拷进 `fushi_books/` 的正文副本；不碰源文件。
+/// 一本**已删行**的书的尾活：只删按解压路径命名的派生插图表缓存；不碰源文件。
 ///
-/// 书目录只在确实位于书库根（[EpubStorage.baseDirectory]）之内时才删——PDF 等把
-/// `extractDir` 写成占位 / 外部路径的行绝不会因此删到库外的东西。
+/// 导入时拷进 `fushi_books/` 的正文副本不在这里删：`epub_books.extract_dir` 带受管
+/// 文件账本声明（第 3 批 D3），删行的触发器已释放引用，由唯一回收器
+/// `ManagedFileKeeper` 删；PDF 等把 `extractDir` 写成占位 / 外部路径的行不在任何受管
+/// 区之内，账本从不登记，自然不会删到库外的东西。
 Future<void> reclaimBookAssets(BookSourceRow row) async {
   if (row.extractDir.isEmpty) return;
-  final String base = await EpubStorage.baseDirectory();
-  if (p.isWithin(base, row.extractDir)) {
-    await EpubStorage.deleteBookDir(row.extractDir);
-  }
+  await deleteEpubImageIndexCache(row.extractDir);
 }
 
 bool _entryExists(String path) =>

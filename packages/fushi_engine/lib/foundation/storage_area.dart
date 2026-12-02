@@ -22,7 +22,8 @@ library;
 export 'package:fushi_core/fushi_core.dart' show StorageRootId;
 
 import 'package:fushi_anki/fushi_anki_core.dart' show kAnkiMediaStagingDirName;
-import 'package:fushi_core/fushi_core.dart' show StorageRootId;
+import 'package:fushi_core/fushi_core.dart'
+    show ManagedArea, ManagedAreaTable, StorageRootId, kManagedFileRoots;
 import 'package:fushi_engine/media/torrent/torrent_fast_resume.dart'
     show kEmbeddedTorrentFastResumeDirName;
 import 'package:fushi_engine/sync/fushi_sync_server.dart'
@@ -252,6 +253,15 @@ class StorageAreaRegistry {
   }
 
   final List<StorageArea> areas;
+
+  /// 受管文件账本（第 3 批 D3）认的区域表：落在受管根（[kManagedFileRoots]）上的全部区域。
+  /// 宿主登记根表时一并交给 fushi_core（`StorageRootTable.managedAreas`），迁移回填与运行期
+  /// 账本按它判「这个文件落在哪个区域」；哪一列认哪些区域由路径清单上的账本声明决定。
+  late final ManagedAreaTable managedAreas = ManagedAreaTable(<ManagedArea>[
+    for (final StorageArea a in areas)
+      if (kManagedFileRoots.contains(a.root))
+        ManagedArea(a.id, a.root, a.relativePath),
+  ]);
 
   /// [root] 下的全部区域。
   Iterable<StorageArea> under(StorageRootId root) =>

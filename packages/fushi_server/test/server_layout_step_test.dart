@@ -357,6 +357,18 @@ void main() {
       paths.area(EngineStorageArea.downloadSaveRoot).path,
     );
   });
+
+  test('开本机库升级的根表带受管区域（D3 回填要判区域），备份包内库不带', () async {
+    final StorageRootTable live = await serverDatabaseHostContext(
+      paths,
+    ).resolveRoots();
+    expect(live.managedAreas.areas, kServerStorageAreas.managedAreas.areas);
+    expect(live.managedAreas.areas, isNotEmpty);
+    final StorageRootTable blob = await serverBackupBlobHostContext(
+      paths.dataDir,
+    ).resolveRoots();
+    expect(blob.managedAreas.areas, isEmpty);
+  });
 }
 
 final class _InjectedCrash implements Exception {}

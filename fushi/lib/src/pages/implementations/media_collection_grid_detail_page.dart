@@ -43,7 +43,6 @@ import 'package:fushi/src/utils/components/batch_action_bar.dart';
 import 'package:fushi/src/utils/components/fushi_floating_toolbar.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/components/library_reorder.dart';
-import 'package:fushi_engine/media/collections/collection_asset_reclaim.dart';
 import 'package:fushi_engine/media/collections/shelf_sort.dart'
     show ShelfReadStatus;
 import 'package:fushi/src/media/collections/collection_one_key_sort.dart'
@@ -572,10 +571,7 @@ class _MediaCollectionGridDetailPageState
         result.deleteStatistics,
       );
     }
-    await deleteMediaCollectionWithAssets(
-      widget.database,
-      widget.collection.id,
-    );
+    await widget.database.deleteMediaCollection(widget.collection.id);
     if (!mounted) return;
     widget.onChanged();
     Navigator.of(context).maybePop();

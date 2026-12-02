@@ -19,7 +19,6 @@ import 'package:fushi/src/utils/components/shelf_cover_material.dart';
 import 'package:path/path.dart' as p;
 import 'package:fushi/src/focus/fushi_focus_controller.dart';
 import 'package:fushi/src/focus/fushi_focus_target.dart';
-import 'package:fushi_engine/media/collections/collection_asset_reclaim.dart';
 import 'package:fushi_engine/media/collections/collection_cover.dart'
     show collectionOwnCoverCandidates;
 import 'package:fushi/src/media/collections/collection_continue.dart';
@@ -1540,9 +1539,12 @@ class _MediaCollectionDetailPageState extends State<MediaCollectionDetailPage>
   }
 
   /// AppBar「恢复默认封面」：清 `coverPath` + 回收那张图（与删合集共用同一套误删
-  /// 护栏，见 [clearCollectionOwnCover]），封面回落成员借用链 / canonical 海报。
+  /// 护栏，见 受管文件账本回收），封面回落成员借用链 / canonical 海报。
   Future<void> _resetCover() async {
-    await clearCollectionOwnCover(widget.database, widget.collection.id);
+    await widget.database.updateMediaCollectionCoverPath(
+      widget.collection.id,
+      null,
+    );
     if (!mounted) return;
     await _reload();
     widget.onChanged();
@@ -2022,7 +2024,7 @@ class _MediaCollectionDetailPageState extends State<MediaCollectionDetailPage>
   /// IGNORE、replaceCollectionRelations 整体替换）。「保留原合集 = 成员不动」而
   /// 非「变空壳」：removeFromCollection* 清空即自动删合集，空壳在数据模型上不存
   /// 在；成员本就允许多归属，拆分只是**新增**每季的归属映射，不动原映射。删除
-  /// 原合集在事务外走 deleteMediaCollectionWithAssets（含文件 IO，语义与
+  /// 原合集在事务外走 FushiDatabase.deleteMediaCollection（含文件 IO，语义与
   /// 「删除合集」菜单一致：只解链 + 回收合集自有封面，绝不删条目）。
   Future<void> _splitBySeason() async {
     if (!_hasSeasonTabs) return;
@@ -2102,10 +2104,7 @@ class _MediaCollectionDetailPageState extends State<MediaCollectionDetailPage>
       }
     });
     if (!choice.keepOriginal) {
-      await deleteMediaCollectionWithAssets(
-        widget.database,
-        widget.collection.id,
-      );
+      await widget.database.deleteMediaCollection(widget.collection.id);
     }
     if (!mounted) return;
     widget.onChanged();
@@ -2154,7 +2153,7 @@ class _MediaCollectionDetailPageState extends State<MediaCollectionDetailPage>
     }
     // 先删各集视频本体（DB 行 + 封面/字幕副本），再解散容器。删视频会连带清各合集
     // 引用行并自删空合集，故随后的解散多为幂等收尾（写合集级墓碑）。解散必须走
-    // [deleteMediaCollectionWithAssets]：裸 deleteMediaCollection 只删 DB 行，合集
+    // [FushiDatabase.deleteMediaCollection]：裸 deleteMediaCollection 只删 DB 行，合集
     // 自有封面会永久留在磁盘上（BUG-1319）。
     if (result.checked && widget.onDeleteMembersMedia != null) {
       await widget.onDeleteMembersMedia!(
@@ -2163,10 +2162,7 @@ class _MediaCollectionDetailPageState extends State<MediaCollectionDetailPage>
         result.deleteStatistics,
       );
     }
-    await deleteMediaCollectionWithAssets(
-      widget.database,
-      widget.collection.id,
-    );
+    await widget.database.deleteMediaCollection(widget.collection.id);
     if (!mounted) return;
     widget.onChanged();
     Navigator.of(context).maybePop();
