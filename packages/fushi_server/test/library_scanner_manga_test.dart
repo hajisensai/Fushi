@@ -13,7 +13,7 @@ import 'package:fushi_engine/media/manga/manga_importer.dart'
     show MangaImporter;
 import 'package:fushi_engine/media/manga/manga_storage.dart';
 import 'package:fushi_engine/media/source_library/book_library_prune.dart'
-    show BookSourceIndex;
+    show SourceEntryIndex;
 import 'package:fushi_server/src/config/server_config.dart';
 import 'package:fushi_server/src/library_scanner.dart';
 import 'package:fushi_server/src/server_paths.dart';
@@ -264,8 +264,10 @@ void main() {
       sourceId: sourceId,
       policy: const DuplicatePolicy.skip(),
     );
-    final BookSourceIndex index = BookSourceIndex.empty(sourceId)
-      ..put('ONE PIECE', (await db.getEpubBook(oldKey))!.uid);
+    final SourceEntryIndex index = SourceEntryIndex.empty(
+      sourceId,
+      SourceLibraryKind.manga,
+    )..put('ONE PIECE', (await db.getEpubBook(oldKey))!.uid);
     await index.save(db);
 
     final ScanSummary summary = await scan();
