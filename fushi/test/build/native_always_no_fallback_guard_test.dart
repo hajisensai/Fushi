@@ -562,7 +562,9 @@ void main() {
     test('(o2) AppModel 里另起一个兜底 try、只经本类装载步骤触发加载（BUG-5773）', () {
       final List<_Finding> added = mutate(
         'fushi/lib/src/models/app_model.dart',
-        RegExp(r'Future<void> _runInitialisation\(_InitOutlet outlet\) async \{'),
+        RegExp(
+          r'Future<void> _runInitialisation\(_InitOutlet outlet\) async \{',
+        ),
         (Match m) =>
             'Future<void> _fakePopupInit() async {\n'
             '    try {\n'
