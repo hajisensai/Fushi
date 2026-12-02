@@ -33,6 +33,7 @@ import 'package:fushi_engine/sync/manga_ocr_content_cache.dart';
 import 'package:fushi/src/sync/interconnect_manga_ocr_client.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import '../support/app_host_test_assembly.dart';
+import '../helpers/real_until.dart';
 
 Future<String> _sha256File(String path) async =>
     crypto.sha256.convert(await File(path).readAsBytes()).toString();
@@ -153,9 +154,7 @@ class _PlainService implements MangaOcrService {
 }
 
 Future<void> _waitTerminal(MangaOcrHostJob job) async {
-  for (int i = 0; i < 300 && !job.state.isTerminal; i++) {
-    await Future<void>.delayed(const Duration(milliseconds: 10));
-  }
+  await untilReal(() => job.state.isTerminal, what: 'job.state.isTerminal');
 }
 
 Future<Map<String, dynamic>> _result(

@@ -14,6 +14,7 @@ import 'package:fushi_engine/sync/fushi_library_host_service.dart'
     show RemoteDictionaryInfo;
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import '../helpers/real_until.dart';
 
 /// 服务器托管词典目录的对账状态机（新增 / 消失 / 回来 / 目录列更新 / 不可达不动），
 /// 以及刷新只问开着「用它查词典」的那台 host。
@@ -504,10 +505,11 @@ void main() {
         ]),
         200,
       );
-      final Stopwatch sw = Stopwatch()..start();
-      while (reach.isUnreachable('host-1') && sw.elapsed.inSeconds < 5) {
-        await Future<void>.delayed(const Duration(milliseconds: 10));
-      }
+      await untilReal(
+        () => !reach.isUnreachable('host-1'),
+        what: 'host-1 探通',
+        interval: const Duration(milliseconds: 10),
+      );
       expect(reach.hosts['host-1']!.reachable, isTrue);
       expect(requested.length, greaterThan(before));
       // 探通顺带对账了目录。

@@ -104,11 +104,13 @@ Future<void> _pumpUntil(
   Duration timeout = const Duration(seconds: 30),
 }) async {
   // 先泵一帧再判：点按之后旧状态（如上一轮的完成态按钮）可能还在树上，要先让点按生效。
+  // 只看 [done]：[timeout] 是挂死兜底，到点按失败报出，不是「等够了就当成立」往下走。
   final Stopwatch clock = Stopwatch()..start();
   do {
+    if (clock.elapsed > timeout) fail('_pumpUntil：$timeout 内条件没成立');
     await tester.pump(const Duration(milliseconds: 20));
     await Future<void>.delayed(const Duration(milliseconds: 20));
-  } while (!done() && clock.elapsed < timeout);
+  } while (!done());
 }
 
 class _FakeService extends AsrTranscriptionService {

@@ -45,6 +45,7 @@ import 'package:fushi/src/ocr/system_ocr_channel.dart';
 import 'package:path/path.dart' as p;
 
 import '../helpers/test_platform_services.dart';
+import '../helpers/real_until.dart';
 
 /// 暴露内存库的测试 [AppModel]：漫画页 post-frame 的 `_loadBook` 无需真实后端即可
 /// 查询。弹窗布局 getter 照 base_source_page 系测试惯例覆写（热槽 seed 会读）。
@@ -271,6 +272,20 @@ class _FakeMangaOcrService implements MangaOcrService {
   }
 }
 
+/// 在 `tester.runAsync` 区里等阅读器内容区就绪（书行 + manga.json 的 IO / isolate /
+/// DB 加载链跑完、`manga_content_ready` 标记上屏）。只看这个状态，不按轮数封顶。
+Future<void> _untilContentReady(WidgetTester tester) => untilRealAsync(
+  () async {
+    await tester.pump();
+    return find
+        .byKey(const ValueKey<String>('manga_content_ready'))
+        .evaluate()
+        .isNotEmpty;
+  },
+  what: 'manga_content_ready shown (book row + manga.json loaded)',
+  interval: const Duration(milliseconds: 50),
+);
+
 Widget _harness(
   AppModel appModel,
   MediaItem item,
@@ -451,16 +466,7 @@ void main() {
 
       await tester.pumpWidget(_harness(appModel, _item(bookKey), bookKey));
       // post-frame 触发 _loadBook；轮询等待加载链（IO + isolate + DB）完成。
-      for (int i = 0; i < 50; i++) {
-        await Future<void>.delayed(const Duration(milliseconds: 50));
-        await tester.pump();
-        if (find
-            .byKey(const ValueKey<String>('manga_content_ready'))
-            .evaluate()
-            .isNotEmpty) {
-          break;
-        }
-      }
+      await _untilContentReady(tester);
     });
     await tester.pump();
 
@@ -556,16 +562,7 @@ void main() {
             ),
           ),
         );
-        for (int attempt = 0; attempt < 50; attempt++) {
-          await Future<void>.delayed(const Duration(milliseconds: 50));
-          await tester.pump();
-          if (find
-              .byKey(const ValueKey<String>('manga_content_ready'))
-              .evaluate()
-              .isNotEmpty) {
-            break;
-          }
-        }
+        await _untilContentReady(tester);
         // 底部滑块胶囊的读数：当前页 2 / 总页数 2（来源回看直接打开第 2 页）。
         expect(
           tester
@@ -648,16 +645,7 @@ void main() {
           ],
         ),
       );
-      for (int i = 0; i < 50; i++) {
-        await Future<void>.delayed(const Duration(milliseconds: 50));
-        await tester.pump();
-        if (find
-            .byKey(const ValueKey<String>('manga_content_ready'))
-            .evaluate()
-            .isNotEmpty) {
-          break;
-        }
-      }
+      await _untilContentReady(tester);
     });
     await tester.pump();
 
@@ -799,16 +787,7 @@ void main() {
           ],
         ),
       );
-      for (int i = 0; i < 50; i++) {
-        await Future<void>.delayed(const Duration(milliseconds: 50));
-        await tester.pump();
-        if (find
-            .byKey(const ValueKey<String>('manga_content_ready'))
-            .evaluate()
-            .isNotEmpty) {
-          break;
-        }
-      }
+      await _untilContentReady(tester);
     });
     await tester.pump();
     expect(ocrService.folderRequests, 0, reason: '已识别的卷不自动重排');
@@ -902,10 +881,14 @@ void main() {
           ),
         ),
       );
-      for (int i = 0; i < 60 && runner.requests.isEmpty; i++) {
-        await Future<void>.delayed(const Duration(milliseconds: 50));
-        await tester.pump();
-      }
+      await untilRealAsync(
+        () async {
+          await tester.pump();
+          return runner.requests.isNotEmpty;
+        },
+        what: 'runner.requests.isNotEmpty',
+        interval: const Duration(milliseconds: 50),
+      );
       runner.completeNext();
       for (int i = 0; i < 10; i++) {
         await Future<void>.delayed(const Duration(milliseconds: 20));
@@ -1004,10 +987,14 @@ void main() {
           systemOcrSetup: setup,
         ),
       );
-      for (int i = 0; i < 60 && runner.requests.isEmpty; i++) {
-        await Future<void>.delayed(const Duration(milliseconds: 50));
-        await tester.pump();
-      }
+      await untilRealAsync(
+        () async {
+          await tester.pump();
+          return runner.requests.isNotEmpty;
+        },
+        what: 'runner.requests.isNotEmpty',
+        interval: const Duration(milliseconds: 50),
+      );
       runner.failNext(
         const SystemOcrUnavailableException(kSystemOcrModelUnavailableReason),
       );
@@ -1173,16 +1160,7 @@ void main() {
     Future<void> pumpReady(AppModel appModel) async {
       await tester.runAsync(() async {
         await tester.pumpWidget(_harness(appModel, _item(bookKey), bookKey));
-        for (int i = 0; i < 50; i++) {
-          await Future<void>.delayed(const Duration(milliseconds: 50));
-          await tester.pump();
-          if (find
-              .byKey(const ValueKey<String>('manga_content_ready'))
-              .evaluate()
-              .isNotEmpty) {
-            break;
-          }
-        }
+        await _untilContentReady(tester);
       });
       await tester.pump();
       expect(
@@ -1331,16 +1309,7 @@ void main() {
           ],
         ),
       );
-      for (int i = 0; i < 50; i++) {
-        await Future<void>.delayed(const Duration(milliseconds: 50));
-        await tester.pump();
-        if (find
-            .byKey(const ValueKey<String>('manga_content_ready'))
-            .evaluate()
-            .isNotEmpty) {
-          break;
-        }
-      }
+      await _untilContentReady(tester);
       await Future<void>.delayed(const Duration(milliseconds: 50));
       await tester.pump();
     });
@@ -1440,16 +1409,7 @@ void main() {
           ],
         ),
       );
-      for (int i = 0; i < 50; i++) {
-        await Future<void>.delayed(const Duration(milliseconds: 50));
-        await tester.pump();
-        if (find
-            .byKey(const ValueKey<String>('manga_content_ready'))
-            .evaluate()
-            .isNotEmpty) {
-          break;
-        }
-      }
+      await _untilContentReady(tester);
       await Future<void>.delayed(const Duration(milliseconds: 50));
       await tester.pump();
     });
@@ -1550,16 +1510,7 @@ void main() {
           ],
         ),
       );
-      for (int i = 0; i < 50; i++) {
-        await Future<void>.delayed(const Duration(milliseconds: 50));
-        await tester.pump();
-        if (find
-            .byKey(const ValueKey<String>('manga_content_ready'))
-            .evaluate()
-            .isNotEmpty) {
-          break;
-        }
-      }
+      await _untilContentReady(tester);
       await Future<void>.delayed(const Duration(milliseconds: 50));
       await tester.pump();
     });

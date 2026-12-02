@@ -5384,17 +5384,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     _delayMs = row.delayMs;
     // TODO-2837：副字幕独立调轴（null = 跟随主字幕）。
     _secondaryDelayMs = row.secondaryDelayMs;
-    _playbackSpeed = _readPersistedSpeed();
-    _playbackVolume = _readPersistedVolume();
-    _subtitleStyle = VideoSubtitleStyle.decode(appModel.videoSubtitleStyle);
-    _asbConfig = VideoAsbplayerConfig.decode(appModel.videoAsbplayerConfig);
-    _controlLayoutNotifier.value = appModel.videoControlLayout;
-    _immersiveControlLayoutJson.value =
-        appModel.videoImmersiveControlLayoutJson;
-    _customActionBindingsNotifier.value = appModel.videoCustomActionBindings;
-    _lockWindowAspectRatio = appModel.videoLockWindowAspectRatio;
-    _videoFitMode = appModel.videoFitMode;
-    _videoHdrOutputMode = appModel.videoHdrOutputMode;
+    _restorePagePlaybackPreferences();
 
     // 统一合集 Phase 3：本集若作为某 playlist 合集的一集打开（widget.playlistCollectionId
     // 非空），从合集成员建兄弟集列表（剧集面板 / 上下集 / 连播上下文）。每集是独立
@@ -5509,6 +5499,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     _currentAudioTrackId = null;
     _delayMs = 0;
     _secondaryDelayMs = null;
+    _restorePagePlaybackPreferences();
     await _applyLoad(
       session: session,
       videoPath: null,
@@ -5552,19 +5543,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     // TODO-2837 远端副字幕支持：先置中性值，真实来源/调轴在 [_loadRemoteEpisode]
     // 按 (uid, ep) 从本地 prefs 恢复（副字幕轨是本机自选的，host 不参与同步）。
     _secondaryDelayMs = null;
-    _playbackSpeed = _readPersistedSpeed();
-    _playbackVolume = _readPersistedVolume();
-    _subtitleStyle = VideoSubtitleStyle.decode(appModel.videoSubtitleStyle);
-    _asbConfig = VideoAsbplayerConfig.decode(appModel.videoAsbplayerConfig);
-    _controlLayoutNotifier.value = appModel.videoControlLayout;
-    _immersiveControlLayoutJson.value =
-        appModel.videoImmersiveControlLayoutJson;
-    _customActionBindingsNotifier.value = appModel.videoCustomActionBindings;
-    // BUG-2691：画面 fit 与 HDR 输出是全局设置，本地路径（上面 `_init` 本体）读了，
-    // 远端路径此前漏读——Emby / Jellyfin / 互联播放恒按默认 auto / contain，用户设的
-    // 「关闭」「始终」对远端片源全不生效。
-    _videoFitMode = appModel.videoFitMode;
-    _videoHdrOutputMode = appModel.videoHdrOutputMode;
+    _restorePagePlaybackPreferences();
 
     // 客户端合集连播（Phase 3 合集 = N 个独立 VideoBooks 行）：host 不把兄弟集填进
     // RemoteVideoInfo.episodes（那是旧单行 playlistJson 模型），故由 client 用合集成员列表
@@ -6247,6 +6226,28 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     bookUid: _activeBookUid,
     collectionId: widget.playlistCollectionId,
   );
+
+  /// 起播前读一次页面级播放偏好：按条目 / 系列记的倍速与音量，以及字幕样式、
+  /// asbplayer 配置、控件布局、自定义动作、窗口跟随视频比例、画面 fit、HDR 输出这些
+  /// 全局设置。
+  ///
+  /// 本地（[_initVideo]）、远端（[_initRemote]）、远端光盘（[_initRemoteDisc]）、网页
+  /// （[_initWebSource]）四个起播入口都只调这一处，不各抄一份：此前各入口各抄一段、
+  /// 各漏一块——远端漏读 fit / HDR（BUG-2691）、远端与网页漏读窗口比例锁、远端光盘
+  /// 整段没读（音量 / 倍速恒为 100 / 1.0，BUG-5755）。
+  void _restorePagePlaybackPreferences() {
+    _playbackSpeed = _readPersistedSpeed();
+    _playbackVolume = _readPersistedVolume();
+    _subtitleStyle = VideoSubtitleStyle.decode(appModel.videoSubtitleStyle);
+    _asbConfig = VideoAsbplayerConfig.decode(appModel.videoAsbplayerConfig);
+    _controlLayoutNotifier.value = appModel.videoControlLayout;
+    _immersiveControlLayoutJson.value =
+        appModel.videoImmersiveControlLayoutJson;
+    _customActionBindingsNotifier.value = appModel.videoCustomActionBindings;
+    _lockWindowAspectRatio = appModel.videoLockWindowAspectRatio;
+    _videoFitMode = appModel.videoFitMode;
+    _videoHdrOutputMode = appModel.videoHdrOutputMode;
+  }
 
   /// 读持久化倍速（无则 1.0）：系列键优先、回退本条目键（[videoSpeedReadKeys]）。
   double _readPersistedSpeed() {

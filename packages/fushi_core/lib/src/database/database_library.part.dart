@@ -909,11 +909,15 @@ mixin _FushiDbLibrary on _$FushiDatabase, _FushiDbTagsSync, _FushiDbMediaLinks {
   ///
   /// [origin] / [organizeKey]：整理器（规则归组、AI 整理）建合集时标明来源与分组键
   /// （schema v124）；复用已有同名合集时**不**改它们（已有合集的来源归它自己）。
+  ///
+  /// [createdAt]：建行时刻（毫秒）；null = 现在。同步落地「用户建的空合集」时传清单里的
+  /// 建行时刻（BUG-5715），各端同一个值。
   Future<int> createMediaCollection(
     String name, {
     String collectionType = 'collection',
     CollectionOrigin origin = CollectionOrigin.user,
     String? organizeKey,
+    int? createdAt,
   }) => transaction(() async {
     // 先按自然键查重：已存在同 (name, collectionType) 行则复用其 id，绝不再造重复
     // 自然键行（否则同名两行让合集同步引擎每轮判不一致永不收敛，BUG 修复）。
@@ -929,7 +933,7 @@ mixin _FushiDbLibrary on _$FushiDatabase, _FushiDbTagsSync, _FushiDbMediaLinks {
         name: name,
         collectionType: Value(collectionType),
         sortOrder: Value(nextOrder),
-        createdAt: DateTime.now().millisecondsSinceEpoch,
+        createdAt: createdAt ?? DateTime.now().millisecondsSinceEpoch,
         origin: Value(origin.dbValue),
         organizeKey: Value(organizeKey),
       ),

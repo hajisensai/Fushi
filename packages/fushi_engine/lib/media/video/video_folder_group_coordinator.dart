@@ -254,6 +254,19 @@ class VideoFolderGroupCoordinator {
               )) {
             continue;
           }
+          // 成员全被用户移出过（合集已移空自删，只剩成员墓碑）就不建：先建行再逐个
+          // 跳过会留下一行空的规则合集（BUG-5715 复审，与书系列归组器同一判据）。
+          if (!restoreDissolvedGroups) {
+            final Set<String> removed = await _removedFolderMembers(
+              group.series,
+              'playlist',
+            );
+            if (groupRows.every(
+              (VideoBookRow row) => removed.contains(row.bookUid),
+            )) {
+              continue;
+            }
+          }
           final int id = await _database.createMediaCollection(
             group.series,
             collectionType: 'playlist',
@@ -288,10 +301,9 @@ class VideoFolderGroupCoordinator {
       // 用户 / AI 从这个合集里移出过的成员不由重扫按文件名并回去（目录合集早有
       // 这道门；系列合集缺它时，把错挂在某部剧下的电影拆出去，下一次扫描就又被
       // 文件名里的系列名拉回来，`addToCollection` 还会顺手清掉墓碑）。刚新建的
-      // 合集没有历史，`createMediaCollection` 已清同名墓碑；显式「恢复自动分组」
-      // 照旧越过。
-      final Set<String> removedMembers =
-          createdCollection || restoreDissolvedGroups
+      // 合集同样要过：`createMediaCollection` 只清合集级删除墓碑、不清成员墓碑，
+      // 移空自删后重建的同名合集仍带着用户的移出知识。显式「恢复自动分组」照旧越过。
+      final Set<String> removedMembers = restoreDissolvedGroups
           ? const <String>{}
           : await _removedFolderMembers(
               collection.name,

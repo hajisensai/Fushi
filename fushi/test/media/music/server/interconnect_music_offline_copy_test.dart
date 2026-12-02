@@ -175,6 +175,7 @@ void main() {
     await untilListenable(
       Listenable.merge(<Listenable>[index, downloads]),
       () => index.isDownloaded('host-uid'),
+      what: 'host-uid 落进下载索引',
     );
 
     // 原样（不带码率上限）+ 整首，按通道的证书指纹钉扎直取。

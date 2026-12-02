@@ -23,7 +23,13 @@ const Set<String> _recursiveVisitors = <String>{
   'BreadthFirstVisitor',
 };
 
-/// `lib/` 里每个递归访问器都继承 `CodeVisitor`（不进文档注释）：文档注释里的
+/// 不进文档注释的共享基类（`lib/src/code_visitor.dart`）。
+const Set<String> _codeVisitors = <String>{
+  'CodeVisitor',
+  'CodeGeneralizingVisitor',
+};
+
+/// `lib/` 里每个递归访问器都继承 `CodeVisitor` / `CodeGeneralizingVisitor`（不进文档注释）：文档注释里的
 /// `[_onEvent]` 是 `CommentReference`，按元素判的访问器走进去会把它当成 tear-off /
 /// 构造 / 读写（值流因此曾把事件处理函数的形参判成来源未知，播放意图规则误报）。
 /// 按解析出的父类型判，不按类名文本。
@@ -46,7 +52,7 @@ void main() {
     }
   });
 
-  test('lib/ 里的递归访问器都继承 CodeVisitor', () {
+  test('lib/ 里的递归访问器都继承 CodeVisitor / CodeGeneralizingVisitor', () {
     final List<String> offenders = <String>[];
     int checked = 0;
     for (final ResolvedUnitResult result in units) {
@@ -63,10 +69,10 @@ void main() {
         if (!recursive) continue;
         checked++;
         final bool viaCodeVisitor =
-            c.name == 'CodeVisitor' ||
+            _codeVisitors.contains(c.name) ||
             c.allSupertypes.any(
               (InterfaceType t) =>
-                  t.element.name == 'CodeVisitor' &&
+                  _codeVisitors.contains(t.element.name) &&
                   t.element.library.uri.toString() ==
                       'package:fushi_lints/src/code_visitor.dart',
             );

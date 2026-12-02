@@ -188,9 +188,8 @@ Widget _harness({
               // bodyBeforeSections）一律取生产对象，不手抄。
               return MaterialSettingsRenderer().buildDetailContent(
                 settingsContext: sctx,
-                destination: buildJellyfinSettingsDestination().copyWith(
-                  body: body,
-                ),
+                destination: buildJellyfinSettingsDestination()
+                    .withReplacedBody(body),
                 shrinkWrap: true,
               );
             },

@@ -29,6 +29,7 @@ import 'package:path/path.dart' as p;
 
 import '../helpers/fake_anki_repository.dart';
 import '../helpers/test_platform_services.dart';
+import '../helpers/pump_real_until.dart';
 
 class _TestAppModel extends AppModel {
   _TestAppModel(PlatformServices platformServices, this._db)
@@ -113,12 +114,13 @@ void main() {
   );
 
   Future<void> drive(WidgetTester tester, bool Function() done) async {
-    for (int round = 0; round < 30 && !done(); round++) {
-      await tester.runAsync(() async {
-        await Future<void>.delayed(const Duration(milliseconds: 50));
-      });
-      await tester.pump(const Duration(milliseconds: 20));
-    }
+    await pumpRealUntil(
+      tester,
+      done,
+      what: 'done()',
+      realStep: const Duration(milliseconds: 50),
+      pumpStep: const Duration(milliseconds: 20),
+    );
     await tester.pump(const Duration(milliseconds: 20));
   }
 

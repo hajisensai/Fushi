@@ -55,3 +55,22 @@ RegExp prefKeyCall(
     '\\s*(?:key:\\s*)?(?:$argument)',
   );
 }
+
+/// 方法名级别的判定（按语法树扫描用，`test/helpers/pref_key_source_scan.dart` 与偏好键守卫
+/// 的默认值对账）：与上面的正则片段同一份清单，整名匹配。
+final RegExp _readName = RegExp('^(?:$kPrefReadEntry)\$');
+final RegExp _keyedName = RegExp(
+  '^(?:$kPrefReadEntry|$kPrefWriteEntry|$kPrefSourceEntry)\$',
+);
+final RegExp _libraryName = RegExp(
+  '^(?:$kPrefReadEntry|$kPrefWriteEntry|$kPrefOtherLibraryEntry)\$',
+);
+
+/// [name] 是读入口（`getPref*` / `prefOf` / `prefOrNull` …）。
+bool isPrefReadEntry(String name) => _readName.hasMatch(name);
+
+/// [name] 是第一参为键的读写入口：读 / 写入口与来源短键入口（同 [kPrefKeyedCall]）。
+bool isPrefKeyedEntry(String name) => _keyedName.hasMatch(name);
+
+/// [name] 是库层按键入口：读 / 写 / 删除 / 监听（同 [kPrefLibraryCall]）。
+bool isPrefLibraryEntry(String name) => _libraryName.hasMatch(name);

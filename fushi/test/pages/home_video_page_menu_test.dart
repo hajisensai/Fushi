@@ -11,6 +11,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/models/home_tab.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/models/app_model.dart';
@@ -54,9 +55,11 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
 
 import '../helpers/fake_anki_repository.dart';
+import '../helpers/shell_tab.dart';
 import '../helpers/test_platform_services.dart';
 import '../helpers/video_header_more.dart';
 import '../helpers/shortcut_scope.dart';
+import '../helpers/pump_real_until.dart';
 
 /// 永不被真调用的刮削 runner：菜单测试只需要一个在场的 controller 来点亮入口。
 class _IdleScrapeRunner implements VideoSourceScrapeRunner {
@@ -168,6 +171,8 @@ class PausingBatchDeleteVideoBookRepository extends VideoBookRepository {
 /// （而非只看源码）。AppModel 用 [AppModel.wireDatabaseForTesting] /
 /// [AppModel.wireLocalAudioForTesting] 注入内存库，跳过完整 initialise。
 void main() {
+  setUp(() => showShellTabForTest(HomeTab.video));
+
   final TestWidgetsFlutterBinding binding =
       TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -323,13 +328,14 @@ void main() {
     // 会完成，只是拿不到足够 wall-clock 片，2s 内没删完 → 后续 existsSync 断言误红。放宽
     // 到 30s 纯属等待上界（isDone 一真即刻退出，通过路径零变慢），不弱化任何断言；若回收
     // 真的永不完成（真 bug）仍会在更宽上界后照样失败。
-    final DateTime deadline = DateTime.now().add(const Duration(seconds: 30));
-    while (!isDone() && DateTime.now().isBefore(deadline)) {
-      await tester.pump(const Duration(milliseconds: 20));
-      await tester.runAsync(() async {
-        await Future<void>.delayed(const Duration(milliseconds: 20));
-      });
-    }
+    await pumpRealUntil(
+      tester,
+      isDone,
+      what: '回收跑完',
+      timeout: const Duration(seconds: 30),
+      realStep: const Duration(milliseconds: 20),
+      pumpStep: const Duration(milliseconds: 20),
+    );
     await tester.pumpAndSettle();
   }
 
@@ -340,15 +346,15 @@ void main() {
   /// 删除真的卡死，照样失败。
   Future<void> finishBatchDelete(WidgetTester tester) async {
     final Finder progress = find.text(t.video_library_delete_progress_title);
-    final DateTime deadline = DateTime.now().add(const Duration(seconds: 30));
     await tester.pump();
-    while (progress.evaluate().isNotEmpty &&
-        DateTime.now().isBefore(deadline)) {
-      await tester.runAsync(() async {
-        await Future<void>.delayed(const Duration(milliseconds: 20));
-      });
-      await tester.pump(const Duration(milliseconds: 20));
-    }
+    await pumpRealUntil(
+      tester,
+      () => progress.evaluate().isEmpty,
+      what: '批量删除进度对话框关掉',
+      timeout: const Duration(seconds: 30),
+      realStep: const Duration(milliseconds: 20),
+      pumpStep: const Duration(milliseconds: 20),
+    );
     await tester.pumpAndSettle();
     expect(progress, findsNothing, reason: '删除结束后进度对话框必须关掉');
   }
@@ -473,14 +479,15 @@ void main() {
     WidgetTester tester,
     bool Function() isDone,
   ) async {
-    final DateTime deadline = DateTime.now().add(const Duration(seconds: 30));
     await tester.pump();
-    while (!isDone() && DateTime.now().isBefore(deadline)) {
-      await tester.runAsync(() async {
-        await Future<void>.delayed(const Duration(milliseconds: 20));
-      });
-      await tester.pump(const Duration(milliseconds: 20));
-    }
+    await pumpRealUntil(
+      tester,
+      isDone,
+      what: '条件成立',
+      timeout: const Duration(seconds: 30),
+      realStep: const Duration(milliseconds: 20),
+      pumpStep: const Duration(milliseconds: 20),
+    );
     await tester.pumpAndSettle();
   }
 
@@ -611,18 +618,13 @@ void main() {
     );
 
     // 让真实 IO 回话（File.exists 的续体排在 fakeAsync 里，runAsync 后 pump 才跑）。
-    for (
-      int i = 0;
-      i < 200 &&
+    await pumpRealUntil(
+      tester,
+      () =>
           tester.widget<MediaItemDialogFrame>(menu).coverBackdrop
-              is PendingCoverImage;
-      i++
-    ) {
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 10)),
-      );
-      await tester.pump();
-    }
+              is! PendingCoverImage,
+      what: '菜单封面背景不再是 PendingCoverImage',
+    );
 
     expect(
       tester.widget<MediaItemDialogFrame>(menu).coverBackdrop,

@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:isolate';
 
 import 'package:fushi_cli/fushi_cli.dart';
+import 'package:shelf/shelf.dart' as shelf;
 import 'package:test/test.dart';
 
 const OpParam _key = OpParam.string(
@@ -913,6 +914,71 @@ void main() {
           ]),
         ).spec.params.length,
         2,
+      );
+    });
+
+    test('撞名在每个登记入口与每次解析都拒绝：bindRoute / bindRaw / OpArgs.parse', () {
+      const List<OpParam> clashing = <OpParam>[
+        OpParam.string('a', description: 'x', legacyNames: <String>['b']),
+        OpParam.string('b', description: 'x'),
+      ];
+      const OpSpec json = OpSpec(
+        id: 'thing.peek',
+        method: 'GET',
+        pattern: '/api/admin/peek',
+        summary: 'Peek.',
+        params: clashing,
+      );
+      const OpSpec raw = OpSpec.raw(
+        id: 'thing.raw',
+        method: 'GET',
+        pattern: '/api/admin/raw',
+        summary: 'Raw.',
+        params: clashing,
+      );
+      expect(
+        () => json.bindRoute((CtlCall call) async => null),
+        throwsArgumentError,
+      );
+      expect(
+        () => raw.bindRaw(
+          (shelf.Request request, Map<String, String> params) async =>
+              throw StateError('unused'),
+        ),
+        throwsArgumentError,
+      );
+      // 绕过登记直接解析也建不出静默覆盖的映射：索引只有 opParamsByWireName 一处。
+      expect(
+        () => OpArgs.parse(
+          json,
+          CtlCall(
+            method: 'GET',
+            path: '/api/admin/peek',
+            body: const <String, Object?>{'b': 'v'},
+          ),
+          typedHandler: true,
+        ),
+        throwsArgumentError,
+      );
+      // 旧名撞到 inPath 参数的正式名同样算撞名。
+      expect(
+        () => opParamsByWireName(
+          const OpSpec(
+            id: 'thing.get',
+            method: 'GET',
+            pattern: '/api/admin/things/:id',
+            summary: 'Get.',
+            params: <OpParam>[
+              OpParam.string('id', description: 'x', inPath: true),
+              OpParam.string(
+                'q',
+                description: 'x',
+                legacyNames: <String>['id'],
+              ),
+            ],
+          ),
+        ),
+        throwsArgumentError,
       );
     });
 

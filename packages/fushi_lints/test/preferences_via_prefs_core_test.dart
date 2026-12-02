@@ -1298,6 +1298,24 @@ Object reads(N n) {
 ''';
           await t.assertNoDiagnostics(src);
         },
+    'sql_backupMergeFacade_counts': (PreferencesViaPrefsCoreTest t) async {
+      // 备份合并门面（app 的 BackupMergeTarget.write / select）把 SQL 原样转交 drift，
+      // 门面在别的库、值流追不进去：门面本身按执行原语认，交给它的 SQL 照样算。门面上
+      // 别的 String 形参（目标表的说明之类）不是 SQL。
+      const String src = '''
+import 'package:fushi/src/sync/backup_merge_target.dart';
+
+Future<void> f(BackupMergeTarget t) async {
+  await t.write(Target.prefs, 'INSERT INTO preferences (key) VALUES (1)');
+  t.select('SELECT value FROM preferences');
+  t.note('FROM preferences');
+}
+''';
+      await t.assertDiagnostics(src, <ExpectedDiagnostic>[
+        t.lintAt(src, "'INSERT INTO preferences (key) VALUES (1)'"),
+        t.lintAt(src, "'SELECT value FROM preferences'"),
+      ]);
+    },
     'sql_onlyTextReachingAnExecutor_counts':
         (PreferencesViaPrefsCoreTest t) async {
           // 不变式：只有交给执行原语（drift / sqlite3 收 SQL 文本的方法）的字符串才按 SQL
@@ -1908,6 +1926,15 @@ class PreferencesViaPrefsCoreTest extends FushiRuleTest {
     newPackage('flutter').addFile('lib/widgets.dart', _flutterWidgets);
     newPackage('drift').addFile('lib/drift.dart', _drift);
     newPackage('sqlite3').addFile('lib/sqlite3.dart', _sqlite3);
+    newPackage('fushi').addFile('lib/src/sync/backup_merge_target.dart', '''
+enum Target { prefs }
+
+final class BackupMergeTarget {
+  Future<void> write(Target target, String sql) async {}
+  Object select(String sql) => sql;
+  void note(String text) {}
+}
+''');
     super.setUp();
   }
 }

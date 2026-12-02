@@ -7,8 +7,24 @@ import 'package:fushi/src/models/theme_notifier.dart';
 import 'package:fushi/src/prefs/fushi_pref_registry.dart';
 import 'package:fushi/src/profile/work_profile_scope.dart';
 import 'package:fushi_engine/sync/interconnect_service_config.dart';
+import 'package:analyzer/dart/ast/ast.dart'
+    show
+        Argument,
+        BooleanLiteral,
+        DoubleLiteral,
+        Expression,
+        IntegerLiteral,
+        MethodInvocation,
+        NamedArgument,
+        PrefixExpression,
+        PrefixedIdentifier,
+        PropertyAccess,
+        SimpleIdentifier,
+        SimpleStringLiteral;
 
+import '../helpers/dart_decl_ast.dart';
 import '../helpers/pref_entry_points.dart';
+import '../helpers/pref_key_source_scan.dart';
 import '../helpers/source_guard.dart';
 
 /// `preferences` 表的**新增键必须有登记**（数据层重构 2026-08 P2 → 架构重构 F1）。
@@ -26,7 +42,8 @@ import '../helpers/source_guard.dart';
 ///  - **命名常量**：解析回它的字符串值再查登记（同文件的 `const`，或全仓唯一取值的
 ///    `kXxx` 常量 / `Type.member` 静态常量）。只扫字面量时，`getPref(_keyFoo)` 这种写法
 ///    的新键完全不受管——存量里就这样漏了 60 个键和 1 个键族。
-/// 先 [maskComments] 再匹配，注释里的示例键不算调用。
+/// 按语法树扫（`test/helpers/pref_key_source_scan.dart`），注释不是 AST 节点，注释里的示例键
+/// 不算调用。
 ///
 /// **动态键**（插值字面量、键构造函数、由它们赋值的局部变量）另有一条守卫：把键名里写死的
 /// 那段前后缀解析出来，必须落在登记表的某个键族里（[DynamicPrefKeyScanner]）。运行时段是
@@ -34,67 +51,6 @@ import '../helpers/source_guard.dart';
 /// 凭据（BUG-5618）。解析不出写死部分的第一参（纯参数转发的包装函数、字段）不在扫描面内，
 /// 要等读写改成 `prefs.get(PrefKey)`（F2）才能从类型上管住。
 void main() {
-  final RegExp literalCallPattern = RegExp(
-    '$kPrefKeyedCall'
-    r"""\s*(?:'([^']*)'|"([^"]*)")""",
-  );
-  final RegExp namedCallPattern = RegExp(
-    '$kPrefKeyedCall'
-    r'\s*([A-Za-z_][\w.]*)\s*[,)]',
-  );
-  final RegExp constPattern = RegExp(
-    r'const\s+(?:String\s+)?(\w+)\s*=\s*'
-    r"""(?:'([^'$\\]*)'|"([^"$\\]*)")\s*;""",
-  );
-  final RegExp constantLikeName = RegExp(r'^_?k[A-Z]\w*$');
-  final RegExp staticMemberExpr = RegExp(r'^_?[A-Z]\w*\.\w+$');
-
-  List<String> extractPrefKeyLiterals(String source) {
-    final String masked = maskComments(source);
-    return <String>[
-      for (final RegExpMatch m in literalCallPattern.allMatches(masked))
-        (m.group(1) ?? m.group(2))!,
-    ].where((String key) => !key.contains(r'$')).toList();
-  }
-
-  /// `const` 字符串声明：名字 → 取值集合。
-  Map<String, Set<String>> extractStringConsts(String maskedSource) {
-    final Map<String, Set<String>> out = <String, Set<String>>{};
-    for (final RegExpMatch m in constPattern.allMatches(maskedSource)) {
-      out
-          .putIfAbsent(m.group(1)!, () => <String>{})
-          .add((m.group(2) ?? m.group(3))!);
-    }
-    return out;
-  }
-
-  /// 调用点里以命名常量作第一参的键：解析成字符串值。同文件声明优先；跨文件只认
-  /// 「看起来就是常量」的写法（`kXxx` / `Type.member`）且全仓取值唯一，避免把同名的局部
-  /// 变量 / 参数（`key`、`prefix`）误认成某个不相干的常量。
-  List<String> resolveNamedPrefKeys(
-    String maskedSource, {
-    required Map<String, Set<String>> fileConsts,
-    required Map<String, Set<String>> globalConsts,
-  }) {
-    final List<String> out = <String>[];
-    for (final RegExpMatch m in namedCallPattern.allMatches(maskedSource)) {
-      final String expr = m.group(1)!;
-      final String name = expr.split('.').last;
-      final Set<String>? local = expr.contains('.') ? null : fileConsts[name];
-      if (local != null) {
-        out.addAll(local);
-        continue;
-      }
-      final bool constantLike =
-          constantLikeName.hasMatch(expr) || staticMemberExpr.hasMatch(expr);
-      final Set<String>? global = globalConsts[name];
-      if (constantLike && global != null && global.length == 1) {
-        out.add(global.single);
-      }
-    }
-    return out;
-  }
-
   /// [includeKeyRegistry]：连 `preference_keys.dart`（只登记名字的那份清单，也是一批前缀
   /// 常量的声明处）一起给。查「键有没有登记」的扫描不能扫它自己；解析常量的扫描要它。
   List<File> libDartFiles({bool includeKeyRegistry = false}) {
@@ -268,6 +224,7 @@ String fooKey(String id) => '$kFooPrefix$id';
 String fooEpisodeKey(String id, int ep) =>
     ep <= 0 ? fooKey(id) : 'foo_pos_$id#ep$ep';
 String journalPrefix(String id) => '${fooKey(id)}~';
+String semiKey(String id) => 'semi_${id.replaceAll(';', '')}_tail';
 class Repo {
   String _key(String legacy) => 'legacy_marks_$legacy';
   String get scoped => '${base}__$id';
@@ -284,6 +241,11 @@ class Repo {
     await db.getPref(passthrough);
     await db.getPref(scoped);
     await db.getPref('fixed_key');
+    // 初值 / 箭头体里含分号、插值里嵌套花括号：按语法树取，不截早。
+    await db.getPref(semiKey(id));
+    final String semiLocal = 'loc_${id.split(';').first}_x';
+    await db.getPref(semiLocal);
+    await db.setPref('brace_${ids.map((String x) { return x; }).join()}_suffix', 1);
     // await db.getPref('commented_$id');
     source.getPreference<String>(key: 'short_$id');
   }
@@ -299,6 +261,9 @@ class Repo {
       'legacy_marks_*',
       '*_tail_suffix',
       'typed_dyn_*',
+      'semi_*_tail',
+      'loc_*_x',
+      'brace_*_suffix',
     });
   });
 
@@ -365,14 +330,6 @@ class Repo {
   test('默认值只有一个：调用点写的字面量默认值必须等于登记表里的 defaultValue', () {
     // 读写还没改成 `prefs.get(PrefKey)`（F2）之前，默认值同时写在登记表和调用点两处。
     // 这条把两处绑死：调用点的字面量默认值与登记的不一致就红，漂不开。
-    final RegExp defaultCallPattern = RegExp(
-      '$kPrefReadCall'
-      r"""\s*(?:'([^'$]*)'|"([^"$]*)"|([A-Za-z_][\w.]*))\s*,\s*"""
-      // `getPref(k, defaultValue: v)` / `prefOrNull<T>(k, defaultValue: v)`，
-      // 以及默认值是第二个位置实参的 `prefOf<T>(k, v)` / `getPrefTyped<T>(k, v)`。
-      r'(?:defaultValue:\s*)?'
-      r"""(true|false|-?\d+(?:\.\d+)?|'[^'$\\]*'|"[^"$\\]*")\s*,?\s*\)""",
-    );
     final List<File> files = libDartFiles();
     final Map<String, String> masked = <String, String>{
       for (final File f in files) f.path: maskComments(f.readAsStringSync()),
@@ -403,17 +360,49 @@ class Repo {
     final List<String> mismatches = <String>[];
     for (final File f in files) {
       final String source = masked[f.path]!;
-      for (final RegExpMatch m in defaultCallPattern.allMatches(source)) {
-        final List<String> keys = switch ((
-          m.group(1) ?? m.group(2),
-          m.group(3),
-        )) {
-          (final String literalKey, _) => <String>[literalKey],
-          (_, final String expr) => resolveNamedPrefKeys(
-            'getPref($expr)',
-            fileConsts: constsByFile[f.path]!,
-            globalConsts: globalConsts,
-          ),
+      // 按语法树认读入口（[isPrefReadEntry]：`getPref*` / `prefOf` / `prefOrNull` …）的
+      // `(<键>, defaultValue: <字面量>)`，以及默认值是第二个位置实参的 `prefOf<T>(k, v)` /
+      // `getPrefTyped<T>(k, v)`：键是字符串字面量或常量名（经 resolveNamedPrefKeys 解析），
+      // 默认值是布尔 / 数字 / 字符串字面量。
+      for (final MethodInvocation call in nodesOf<MethodInvocation>(
+        DartSource(source).unit,
+      )) {
+        if (!isPrefReadEntry(call.methodName.name)) continue;
+        final List<Argument> args = call.argumentList.arguments;
+        if (args.length != 2 || args.first is NamedArgument) continue;
+        final Expression keyArg = args.first.argumentExpression;
+        final Expression? defaultArg =
+            namedArgumentOf(call, 'defaultValue') ??
+            switch (args.last) {
+              NamedArgument() => null,
+              final Argument a => a.argumentExpression,
+            };
+        final String? literal = switch (defaultArg) {
+          final Expression e
+              when e is BooleanLiteral ||
+                  e is IntegerLiteral ||
+                  e is DoubleLiteral =>
+            e.toSource(),
+          final PrefixExpression e
+              when e.operator.lexeme == '-' &&
+                  (e.operand is IntegerLiteral || e.operand is DoubleLiteral) =>
+            e.toSource(),
+          SimpleStringLiteral(:final String value) => "'$value'",
+          _ => null,
+        };
+        if (literal == null) continue;
+        final List<String> keys = switch (keyArg) {
+          SimpleStringLiteral(:final String value) => <String>[value],
+          SimpleIdentifier() ||
+          PrefixedIdentifier() ||
+          PropertyAccess() => switch (qualifiedName(keyArg)) {
+            final String expr => resolveNamedPrefKey(
+              expr,
+              fileConsts: constsByFile[f.path]!,
+              globalConsts: globalConsts,
+            ),
+            null => const <String>[],
+          },
           _ => const <String>[],
         };
         for (final String key in keys) {
@@ -422,9 +411,9 @@ class Repo {
             continue;
           }
           checked++;
-          if (!sameDefault(def.defaultValue, m.group(4)!)) {
+          if (!sameDefault(def.defaultValue, literal)) {
             mismatches.add(
-              '  $key：登记 ${def.defaultValue}，调用点 ${m.group(4)} ← ${f.path}',
+              '  $key：登记 ${def.defaultValue}，调用点 $literal ← ${f.path}',
             );
           }
         }
@@ -608,269 +597,3 @@ const Map<String, String> _kEnumeratedDynamicPrefKeys = <String, String>{
 
 /// [_kEnumeratedDynamicPrefKeys] 的条数上限（2026-11-28 现值）。
 const int _kEnumeratedDynamicPrefKeysCeiling = 5;
-
-/// 把 `preferences` 表读写调用点上的**动态键**解析成「写死的前缀 * 写死的后缀」模式。
-///
-/// 认得的第一参形态：
-///  - 插值字面量 `'audiobook_pos_$bookKey'`；开头的插值若是字符串常量
-///    （`'$kFooPrefix$id'`）或另一个键构造函数（`'${fooKey(id)}~'`）就继续解析下去；
-///  - 键构造函数 / getter（`fooKey(id)`、`_key(legacy)`）：函数体是单个表达式或单条
-///    `return`。本文件的优先，跨文件按写法收窄（见 `_buildersNamed`）；
-///  - 局部变量：向上找本文件里最近的一次 `String x = …;` 声明。
-/// 解析不出任何写死部分的（参数原样转发、字段、`'${base}__$id'`）不产出模式。
-///
-/// 只看库层的读写入口（`getPref*` / `setPref*` / `prefOf` / `prefOrNull` / `deletePref*` /
-/// `removePref*` / `watchPref*`，清单见 `test/helpers/pref_entry_points.dart`）。来源自己的短键（`getPreference(key: …)`）落在开放命名空间 `src:` 里，
-/// 那里的成员按设计仍由名字形状兜底管着，不在这条守卫的范围内。
-final class DynamicPrefKeyScanner {
-  DynamicPrefKeyScanner(this._masked) {
-    _masked.forEach((String path, String source) {
-      final Map<String, Set<String>> consts = <String, Set<String>>{};
-      for (final RegExpMatch m in _constPattern.allMatches(source)) {
-        final String value = (m.group(2) ?? m.group(3))!;
-        consts.putIfAbsent(m.group(1)!, () => <String>{}).add(value);
-        _globalConsts.putIfAbsent(m.group(1)!, () => <String>{}).add(value);
-      }
-      _fileConsts[path] = consts;
-      final Map<String, List<String>> builders = <String, List<String>>{};
-      for (final RegExp pattern in <RegExp>[_arrowBuilder, _blockBuilder]) {
-        for (final RegExpMatch m in pattern.allMatches(source)) {
-          builders.putIfAbsent(m.group(1)!, () => <String>[]).add(m.group(2)!);
-          if (!m.group(1)!.startsWith('_')) {
-            _globalBuilders
-                .putIfAbsent(m.group(1)!, () => <String>[])
-                .add(m.group(2)!);
-          }
-        }
-      }
-      _fileBuilders[path] = builders;
-    });
-  }
-
-  final Map<String, String> _masked;
-  final Map<String, Map<String, Set<String>>> _fileConsts =
-      <String, Map<String, Set<String>>>{};
-  final Map<String, Set<String>> _globalConsts = <String, Set<String>>{};
-  final Map<String, Map<String, List<String>>> _fileBuilders =
-      <String, Map<String, List<String>>>{};
-  final Map<String, List<String>> _globalBuilders = <String, List<String>>{};
-
-  static final RegExp _callPattern = RegExp(kPrefLibraryCall);
-  static final RegExp _constPattern = RegExp(
-    r'const\s+(?:String\s+)?(\w+)\s*=\s*'
-    r"""(?:'([^'$\\]*)'|"([^"$\\]*)")\s*;""",
-  );
-  static final RegExp _arrowBuilder = RegExp(
-    r'\bString\s+(?:get\s+)?(\w+)\s*(?:\([^)]*\))?\s*=>\s*([^;]+);',
-  );
-  static final RegExp _blockBuilder = RegExp(
-    r'\bString\s+(?:get\s+)?(\w+)\s*(?:\([^)]*\))?\s*\{\s*return\s+([^;]+);\s*\}',
-  );
-  static final RegExp _interpolatedLiteral = RegExp(
-    r"""(?<![\w'"])'((?:\\.|\$\{[^}]*\}|[^'\\\n])*)'"""
-    r'''|(?<![\w'"])"((?:\\.|\$\{[^}]*\}|[^"\\\n])*)"''',
-  );
-  static final RegExp _hole = RegExp(r'\$\{([^}]*)\}|\$([A-Za-z_]\w*)');
-  static final RegExp _nameOrCall = RegExp(
-    r'^([\w.]+?)(\(.*\))?$',
-    dotAll: true,
-  );
-  static final RegExp _plainName = RegExp(r'^[\w.]+$');
-  static final RegExp _typeName = RegExp(r'^_?[A-Z]\w*$');
-  static final RegExp _constantLikeName = RegExp(r'^_?k[A-Z]\w*$');
-
-  /// 嵌套解析的深度上限（键构造函数套键构造函数）。
-  static const int _maxDepth = 4;
-
-  /// 模式（`前缀*后缀`）→ 出现它的文件。
-  Map<String, Set<String>> patterns() {
-    final Map<String, Set<String>> out = <String, Set<String>>{};
-    _masked.forEach((String path, String source) {
-      for (final RegExpMatch m in _callPattern.allMatches(source)) {
-        final String argument = _firstArgument(source, m.end);
-        for (final (String head, String tail) in _affixesOf(
-          argument,
-          path: path,
-          before: m.start,
-          depth: 0,
-        )) {
-          // 只有后缀时要求它够长：一两个字符的尾巴（`~`、`_`）认不出是哪个键族。
-          if (head.isEmpty && tail.length < 4) continue;
-          out.putIfAbsent('$head*$tail', () => <String>{}).add(path);
-        }
-      }
-    });
-    return out;
-  }
-
-  /// 从 [start]（开括号之后）读到第一参结束：顶层逗号或配对的右括号。
-  static String _firstArgument(String source, int start) {
-    int depth = 0;
-    int i = start;
-    while (i < source.length) {
-      final String c = source[i];
-      if (c == "'" || c == '"') {
-        i = _skipString(source, i);
-        continue;
-      }
-      if (c == '(' || c == '[' || c == '{') depth++;
-      if (c == ')' || c == ']' || c == '}') {
-        if (depth == 0) break;
-        depth--;
-      }
-      if (c == ',' && depth == 0) break;
-      i++;
-    }
-    return source.substring(start, i).trim();
-  }
-
-  /// 跳过从 [i] 处引号开始的字符串字面量，返回闭引号之后的下标。
-  static int _skipString(String source, int i) {
-    final String quote = source[i];
-    int braces = 0;
-    i++;
-    while (i < source.length) {
-      final String c = source[i];
-      if (c == r'\') {
-        i += 2;
-        continue;
-      }
-      if (c == r'$' && i + 1 < source.length && source[i + 1] == '{') {
-        braces++;
-        i += 2;
-        continue;
-      }
-      if (braces > 0) {
-        if (c == '{') braces++;
-        if (c == '}') braces--;
-      } else if (c == quote) {
-        return i + 1;
-      }
-      i++;
-    }
-    return i;
-  }
-
-  /// [expression] 能拼出的键的（写死前缀, 写死后缀）；解析不出就是空。
-  List<(String, String)> _affixesOf(
-    String expression, {
-    required String path,
-    required int before,
-    required int depth,
-  }) {
-    if (depth > _maxDepth) return const <(String, String)>[];
-    final List<(String, String)> out = <(String, String)>[];
-    bool sawLiteral = false;
-    for (final RegExpMatch m in _interpolatedLiteral.allMatches(expression)) {
-      final String body = (m.group(1) ?? m.group(2))!;
-      final List<RegExpMatch> holes = _hole.allMatches(body).toList();
-      if (holes.isEmpty) continue;
-      sawLiteral = true;
-      final String tail = body.substring(holes.last.end);
-      final String literalHead = body.substring(0, holes.first.start);
-      if (literalHead.isNotEmpty) {
-        out.add((literalHead, tail));
-        continue;
-      }
-      // 开头就是插值：它是字符串常量或另一个键构造函数时，前缀从那里来。
-      final String first = (holes.first.group(1) ?? holes.first.group(2))!
-          .trim();
-      final String? constant = _constantNamed(first, path);
-      if (constant != null) {
-        if (holes.length == 1) continue; // 整个字面量是常量，不是动态键
-        out.add((
-          constant + body.substring(holes.first.end, holes[1].start),
-          tail,
-        ));
-        continue;
-      }
-      final List<(String, String)> inner = _affixesOf(
-        first,
-        path: path,
-        before: before,
-        depth: depth + 1,
-      );
-      if (inner.isEmpty && tail.isNotEmpty) out.add(('', tail));
-      for (final (String head, _) in inner) {
-        if (head.isNotEmpty) out.add((head, tail));
-      }
-    }
-    if (sawLiteral) return out;
-
-    final RegExpMatch? named = _nameOrCall.firstMatch(expression);
-    if (named == null) return out;
-    final String qualified = named.group(1)!;
-    final String name = qualified.split('.').last;
-    final bool isCall = named.group(2) != null;
-    if (!isCall && !qualified.contains('.')) {
-      final String? local = _localStringNamed(name, path, before);
-      if (local != null) {
-        return _affixesOf(local, path: path, before: before, depth: depth + 1);
-      }
-    }
-    for (final String body in _buildersNamed(
-      name,
-      path: path,
-      receiver: qualified.contains('.') ? qualified.split('.').first : null,
-      isCall: isCall,
-    )) {
-      out.addAll(
-        _affixesOf(body.trim(), path: path, before: before, depth: depth + 1),
-      );
-    }
-    return out;
-  }
-
-  /// 名字 [name] 的键构造函数 / getter 的函数体。认错对象比认不出更糟（`e.key`、
-  /// `x.value` 会撞上全仓无数个同名 getter），所以按写法收窄：
-  ///  - 本文件里声明的优先；
-  ///  - 不带接收者的**调用**（顶层函数）、接收者是类型名的（静态成员）：全仓同名的都算；
-  ///  - 接收者是实例的（`keys.kindEnabled(kind)`）：全仓只有一个同名声明时才算；
-  ///  - 不带接收者的裸名字：只认本文件的（别处的同名 getter 与它无关）。
-  List<String> _buildersNamed(
-    String name, {
-    required String path,
-    required String? receiver,
-    required bool isCall,
-  }) {
-    final List<String>? local = _fileBuilders[path]?[name];
-    if (local != null) return local;
-    final List<String> global = _globalBuilders[name] ?? const <String>[];
-    if (receiver == null) return isCall ? global : const <String>[];
-    if (_typeName.hasMatch(receiver)) return global;
-    return global.length == 1 ? global : const <String>[];
-  }
-
-  /// [expression] 对应的字符串常量：本文件的声明优先；跨文件只认「看起来就是常量」的写法
-  /// （`kXxx` / `Type.member`）且全仓取值唯一。
-  String? _constantNamed(String expression, String path) {
-    if (!_plainName.hasMatch(expression)) return null;
-    final List<String> segments = expression.split('.');
-    final String name = segments.last;
-    if (segments.length == 1) {
-      final Set<String>? local = _fileConsts[path]?[name];
-      if (local != null) return local.length == 1 ? local.single : null;
-    }
-    final bool constantLike =
-        _constantLikeName.hasMatch(name) ||
-        (segments.length > 1 && _typeName.hasMatch(segments.first));
-    final Set<String>? global = _globalConsts[name];
-    return constantLike && global != null && global.length == 1
-        ? global.single
-        : null;
-  }
-
-  /// 本文件里 [before] 之前最近的一次 `String name = …;` 的右值。
-  String? _localStringNamed(String name, String path, int before) {
-    final String source = _masked[path]!;
-    final RegExp declaration = RegExp(
-      '\\bString\\s+${RegExp.escape(name)}\\s*=\\s*([^;]+);',
-    );
-    String? found;
-    for (final RegExpMatch m in declaration.allMatches(source)) {
-      if (m.start >= before) break;
-      found = m.group(1);
-    }
-    return found;
-  }
-}

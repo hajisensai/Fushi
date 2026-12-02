@@ -2,6 +2,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/lookup/overlay_bridge_handlers.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi_anki/fushi_anki.dart';
+import '../helpers/real_until.dart';
 
 import '../helpers/fake_platform_services.dart';
 
@@ -80,10 +81,7 @@ Future<Object?> _ask(_Repo repo, {bool? openChooser}) async {
     },
   );
   expect(handled, isTrue);
-  for (int i = 0; i < 100 && !replied; i++) {
-    await Future<void>.delayed(const Duration(milliseconds: 10));
-  }
-  expect(replied, isTrue, reason: '桥必须回包，✓ 不能挂');
+  await untilReal(() => replied, what: '桥必须回包，✓ 不能挂');
   return reply;
 }
 

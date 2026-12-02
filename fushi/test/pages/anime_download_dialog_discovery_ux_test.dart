@@ -27,6 +27,7 @@ import '../helpers/test_platform_services.dart';
 import '../torrent/nyaa_html_fixture.dart';
 import '../helpers/glass_unwrap.dart';
 import '../helpers/memory_prefs.dart';
+import '../helpers/real_until.dart';
 
 /// 番剧下载「发现」流 UX 回归：
 /// - Nyaa 搜索网络故障不再吞成「无结果」/统一文案：错误态展示真实异常串 +
@@ -768,11 +769,14 @@ void main() {
     // 推送期间按钮还是无限旋转的进度指示器，pumpAndSettle 也永远等不到静止。
     await tester.runAsync(() async {
       await tester.tap(find.text(t.anime_download_push));
-      for (int i = 0; i < 200; i++) {
-        await tester.pump();
-        await Future<void>.delayed(const Duration(milliseconds: 10));
-        if (find.byType(SnackBar).evaluate().isNotEmpty) break;
-      }
+      await untilRealAsync(
+        () async {
+          await tester.pump();
+          return find.byType(SnackBar).evaluate().isNotEmpty;
+        },
+        what: 'push result SnackBar shown',
+        interval: const Duration(milliseconds: 10),
+      );
     });
     await tester.pump();
 

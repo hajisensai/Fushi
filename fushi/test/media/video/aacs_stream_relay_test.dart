@@ -12,6 +12,7 @@ import 'package:fushi_engine/media/video/bluray/aacs_media_session.dart';
 import 'package:fushi_engine/media/video/bluray/aacs_stream_relay.dart';
 import 'package:fushi_engine/media/video/bluray/bluray_encryption.dart';
 import 'package:fushi_compute/fushi_compute.dart';
+import '../../helpers/real_until.dart';
 
 void main() {
   late Directory directory;
@@ -278,9 +279,7 @@ void main() {
         await response.drain<void>();
       }(), throwsA(isA<HttpException>()));
       // The report crosses an isolate port; it may land after the socket dies.
-      for (var i = 0; i < 100 && logged.isEmpty; i++) {
-        await Future<void>.delayed(const Duration(milliseconds: 20));
-      }
+      await untilReal(() => logged.isNotEmpty, what: 'logged.isNotEmpty');
       expect(logged, [
         'AacsStreamRelay: Corrupt Blu-ray stream data in fixture.m2ts at byte '
             '12288 (aligned unit 2): earlier units of this stream decrypted '

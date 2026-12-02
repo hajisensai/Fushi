@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/platform/mobile/ios_background_download.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
 import 'package:fushi_engine/utils/net/app_proxy.dart';
+import '../helpers/real_until.dart';
 
 /// BUG-3887：iOS 词典包后台传输的 Dart 半边。
 ///
@@ -71,9 +72,7 @@ void main() {
   }
 
   Future<String> startedId() async {
-    for (int i = 0; i < 20 && calls.isEmpty; i++) {
-      await Future<void>.delayed(Duration.zero);
-    }
+    await untilReal(() => calls.isNotEmpty, what: 'calls.isNotEmpty');
     final MethodCall start = calls.firstWhere(
       (MethodCall c) => c.method == 'start',
     );
@@ -394,9 +393,7 @@ void main() {
       final Future<void> done = adopted.wait(
         onReceiveProgress: (int r, int t) => seen.add(r),
       );
-      for (int i = 0; i < 20 && seen.isEmpty; i++) {
-        await Future<void>.delayed(Duration.zero);
-      }
+      await untilReal(() => seen.isNotEmpty, what: 'seen.isNotEmpty');
       expect(argsOf('attach')['id'], 'old-1');
       await nativeSends('progress', <String, Object?>{
         'id': 'old-1',

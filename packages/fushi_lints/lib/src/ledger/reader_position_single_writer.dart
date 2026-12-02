@@ -144,10 +144,10 @@ abstract final class ReaderPositionWriters {
       '外部阅读器（Hoshi）备份导入（来源更新才落）',
     ),
     Allowance(
-      'fushi/lib/src/sync/backup_merge_engine.dart',
+      'fushi/lib/src/sync/backup_merge_target.dart',
       commitKind,
       1,
-      '备份合并导入：src 库的阅读位置整批经进度仓 commitAll（来源更新 / 只补缺才落）',
+      '备份合并导入：门面把 src 库的阅读位置整批经进度仓 commitAll（来源更新 / 只补缺才落）',
     ),
     Allowance(
       'fushi/lib/src/sync/backup_service.dart',

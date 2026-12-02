@@ -2,7 +2,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 
-import '../../helpers/source_guard.dart' show compactCode;
+import '../../helpers/source_guard.dart' show compactCode, methodBody;
 
 /// 书架流媒体书（YouTube/直链，TODO-1157）进度写穿源码守卫。
 ///
@@ -24,17 +24,10 @@ void main() {
     'lib/src/pages/implementations/video_fushi_page.dart',
   ).readAsStringSync().replaceAll(String.fromCharCode(13), '');
 
-  // [_persistRemotePosition] 函数体切片（到下一个方法 doc 注释为止的窄窗口，避免同形
-  // token 在别处抢匹配）。
-  String persistRemoteSlice() {
-    final int start = pageSrc.indexOf(
-      'Future<void> _persistRemotePosition(String uid',
-    );
-    expect(start, greaterThan(0), reason: '_persistRemotePosition 必须存在');
-    final int end = pageSrc.indexOf('Future<void> _loadSingle', start);
-    expect(end, greaterThan(start));
-    return pageSrc.substring(start, end);
-  }
+  // [_persistRemotePosition] 函数体：按花括号配对取（H2 起参数是那一程的
+  // EpisodeIdentity，签名尾巴不再是固定文本，只锚方法名）。
+  String persistRemoteSlice() =>
+      methodBody(pageSrc, 'Future<void> _persistRemotePosition(');
 
   test('① 书架流媒体书位置写穿 DB：_persistRemotePosition 含 _bookRow 门 + updatePosition', () {
     final String slice = persistRemoteSlice();

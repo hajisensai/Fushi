@@ -34,13 +34,49 @@ void main() {
       : '';
   final Map<String, String> jobs = _parseJobs(workflow);
   final String changesJob = jobs['changes'] ?? '';
-  // 服务端路由的包 / 原生库段由 .github/scripts/server_path_filter.py 从 fushi_server 的
-  // 传递依赖与 native/crates.json 派生（workflow 里拼进 server_only），这里跑同一个脚本。
+  // 服务端路由的 Dart 包段由 .github/scripts/server_path_filter.py 从 fushi_server 的传递依赖
+  // 派生（workflow 里拼进 server_only），这里跑同一个脚本；原生库段由 native_route 推（见下）。
   final String serverDeps = _derivedServerDeps();
-  final Map<String, String> regexSources = _regexDefinitions(
-    changesJob,
-    splices: <String, String>{'server_deps': serverDeps},
-  );
+  final String script = namesScript.existsSync()
+      ? namesScript.readAsStringSync().replaceAll('\r\n', '\n')
+      : '';
+  // names.sh 的输入数组：非 crate 输入写成字面量数组；crate 的输入取自登记表
+  // （`X=($(crate_paths <crate>))` → tool/native_crates.py paths <crate>）。
+  final Map<String, List<String>> arrays = <String, List<String>>{
+    for (final RegExpMatch m in RegExp(
+      r'^([A-Z0-9_]+)=\(([^)$]*)\)$',
+      multiLine: true,
+    ).allMatches(script))
+      m.group(1)!: m.group(2)!.trim().split(RegExp(r'\s+')),
+    for (final RegExpMatch m in RegExp(
+      r'^([A-Z0-9_]+)=\(\$\(crate_paths ([a-z0-9_]+)\)\)$',
+      multiLine: true,
+    ).allMatches(script))
+      m.group(1)!: nativeCrates(_repo, <String>['paths', m.group(2)!]),
+  };
+  // changes job 里现场推出来的原生路由（`native_<x>="$(native_route <目标> <names.sh 平台>)"`）：
+  // 用 CI 调的同一个实现 `tool/native_crates.py route-regex` 算，names.sh 的 `--inputs` 按它
+  // 分支里 tree_hash 的实参回放。
+  final Map<String, (String, String)> derivedRoutes =
+      <String, (String, String)>{
+        for (final RegExpMatch m in RegExp(
+          r'^\s+(native_[a-z]+)="\$\(native_route ([a-z]+) ([a-z]+)\)"$',
+          multiLine: true,
+        ).allMatches(changesJob))
+          m.group(1)!: (m.group(2)!, m.group(3)!),
+      };
+  final Map<String, String> regexSources = <String, String>{
+    ..._regexDefinitions(
+      changesJob,
+      splices: <String, String>{'server_deps': serverDeps},
+    ),
+    for (final MapEntry<String, (String, String)> d in derivedRoutes.entries)
+      d.key: nativeCrates(_repo, <String>[
+        'route-regex',
+        d.value.$1,
+        ..._namesInputs(script, d.value.$2, arrays),
+      ]).single,
+  };
   final Map<String, List<String>> routeVars = _routeDefinitions(changesJob);
   final Map<String, RegExp> routes = <String, RegExp>{
     for (final MapEntry<String, List<String>> r in routeVars.entries)
@@ -66,15 +102,17 @@ void main() {
     expect(workflow, isNotEmpty, reason: workflowFile.absolute.path);
     expect(
       serverDeps,
-      allOf(contains('packages/(fushi_'), contains('|native/(')),
-      reason: '.github/scripts/server_path_filter.py 没跑出服务端依赖段（缺 Python 3.8+？）',
+      allOf(startsWith('packages/(fushi_'), isNot(contains('native/'))),
+      reason:
+          '.github/scripts/server_path_filter.py 没跑出服务端依赖段（缺 Python 3.8+？），'
+          '或又抄了原生库段（原生输入只由 native_route 推）',
     );
     expect(
       changesJob,
       contains(
         r'server_deps="$(python3 .github/scripts/server_path_filter.py .)"',
       ),
-      reason: 'server_only 的包 / 原生库段必须由脚本派生，不手抄',
+      reason: 'server_only 的包段必须由脚本派生，不手抄',
     );
     expect(
       changesJob,
@@ -102,6 +140,78 @@ void main() {
         );
       }
     }
+  });
+
+  test('每条路由都带上现场推出来的原生输入；字面量正则不手抄原生库目录', () {
+    // 路由 -> route-regex 目标与 names.sh 平台（linux-server restore 的是 names.sh linux 分支）。
+    const Map<String, (String, String)> expected = <String, (String, String)>{
+      'windows': ('windows', 'windows'),
+      'macos': ('macos', 'macos'),
+      'ios': ('ios', 'ios'),
+      'server': ('server', 'linux'),
+    };
+    for (final MapEntry<String, (String, String)> e in expected.entries) {
+      final List<String> derived = <String>[
+        for (final String v in routeVars[e.key] ?? <String>[])
+          if (derivedRoutes.containsKey(v)) v,
+      ];
+      expect(
+        derived.map((String v) => derivedRoutes[v]),
+        <(String, String)>[e.value],
+        reason:
+            'route ${e.key} 必须恰好带一个 native_route ${e.value.$1} ${e.value.$2} 推出来的变量',
+      );
+    }
+    // 推导要读的文件都在 changes job 的稀疏检出里，且检出不再只在 PR 上跑（变量每次都要算）。
+    for (final String pattern in <String>[
+      '/.github/actions/native-store-names/',
+      '/tool/native_crates.py',
+      '/native/crates.json',
+      '/native/*/Cargo.toml',
+    ]) {
+      expect(changesJob, contains('            $pattern\n'));
+    }
+    expect(changesJob, contains('sparse-checkout-cone-mode: false'));
+    expect(
+      changesJob,
+      isNot(contains("if: github.event_name == 'pull_request'")),
+      reason: 'native_route 每个事件都要读登记表与 names.sh',
+    );
+    expect(
+      changesJob,
+      contains(
+        r'inputs="$(bash .github/actions/native-store-names/names.sh --inputs "$2")"',
+      ),
+    );
+    expect(
+      changesJob,
+      contains(r'python3 tool/native_crates.py route-regex "$1" $inputs'),
+    );
+
+    // 字面量正则里不许再出现任何原生库输入：登记表各目标的全部输入加 names.sh 各平台的输入。
+    final Set<String> nativeInputs = <String>{
+      for (final (String, String) d in expected.values) ...<String>[
+        ...nativeCrates(_repo, <String>['route-paths', d.$1]),
+        ..._namesInputs(script, d.$2, arrays),
+      ],
+    };
+    expect(nativeInputs, contains('native/fushi_ffi_core'));
+    final List<String> copied = <String>[
+      for (final MapEntry<String, String> r in _regexDefinitions(
+        changesJob,
+      ).entries)
+        for (final String input in nativeInputs)
+          if (RegExp(r.value).hasMatch('$input/x') ||
+              RegExp(r.value).hasMatch(input))
+            '${r.key} 手抄了 $input',
+    ];
+    expect(
+      copied,
+      isEmpty,
+      reason:
+          '原生库输入由 native_route 现场推（登记表 + names.sh），字面量正则里抄一份就会'
+          '和登记表漂移（native/fushi_ffi_core 就是这么漏掉 iOS 的）：\n${copied.join('\n')}',
+    );
   });
 
   test('PR 上每个平台 job 都挂在 changes job 的对应输出上', () {
@@ -214,6 +324,9 @@ void main() {
       'native/fushi_rwkv/src/lib.rs': all,
       'native/fushi_rwkv/build_linux_so.sh': all,
       'packages/fushi_rwkv/lib/src/fushi_rwkv_library.dart': all,
+      // 共用 FFI 核心：不是库，是五个 crate 的 Cargo path 依赖（登记表按 Cargo.toml 推出来）——
+      // 编这些 crate 的平台都要开，iOS 经伞形库同样读它。
+      'native/fushi_ffi_core/src/lib.rs': all,
       // iOS 伞形静态库（fushi_p2p + fushi_fsrs + fushi_compute + fushi_web_core + fushi_rwkv 合一）只有 iOS job 编。
       'native/fushi_ios_umbrella/src/lib.rs': <String>{'ios'},
       // fushidicts 编进三个 app，也随无头服务端包（linux-server 编 .so + 冒烟）。
@@ -377,24 +490,6 @@ void main() {
   });
 
   test('每个平台 job restore 的持久库件，其输入目录（names.sh）都被它的路由覆盖', () {
-    final String script = namesScript.readAsStringSync().replaceAll(
-      '\r\n',
-      '\n',
-    );
-    // 非 crate 输入在 names.sh 里写成字面量数组；crate 的输入取自登记表
-    // （`X=($(crate_paths <crate>))` → tool/native_crates.py paths <crate>）。
-    final Map<String, List<String>> arrays = <String, List<String>>{
-      for (final RegExpMatch m in RegExp(
-        r'^([A-Z0-9_]+)=\(([^)$]*)\)$',
-        multiLine: true,
-      ).allMatches(script))
-        m.group(1)!: m.group(2)!.trim().split(RegExp(r'\s+')),
-      for (final RegExpMatch m in RegExp(
-        r'^([A-Z0-9_]+)=\(\$\(crate_paths ([a-z0-9_]+)\)\)$',
-        multiLine: true,
-      ).allMatches(script))
-        m.group(1)!: nativeCrates(_repo, <String>['paths', m.group(2)!]),
-    };
     expect(arrays.keys, containsAll(<String>['TORRENT', 'P2P', 'ANKI_SYNC']));
     final List<String> offenders = <String>[];
     int checked = 0;
@@ -461,6 +556,14 @@ void main() {
         '.github/workflows/build-multiplatform.yml',
         ...nativeRegistryFiles,
         nativeRegistryCmakeModule,
+        // 现场推出来的原生输入（新 crate / path 依赖不用回来改这份清单）。
+        for (final (String, String) d in derivedRoutes.values) ...<String>[
+          for (final String input in <String>[
+            ...nativeCrates(_repo, <String>['route-paths', d.$1]),
+            ..._namesInputs(script, d.$2, arrays),
+          ])
+            '$input/x.rs',
+        ],
       ])
         if (routed(p).isNotEmpty && !githubPathFilterMatches(filter, p)) p,
     ];
@@ -662,6 +765,40 @@ String _caseArm(String job, String label) {
   if (at == -1) return '';
   final int end = lines.indexWhere((String l) => l.trim() == ';;', at);
   return lines.sublist(at, end == -1 ? lines.length : end).join('\n');
+}
+
+/// `names.sh --inputs <platform>` 打印的路径：该平台分支里每个 `tree_hash "<身份>" <参数>...`
+/// 的参数，`"${X[@]}"` 展开成数组 X（[arrays]），其余照字面。
+List<String> _namesInputs(
+  String script,
+  String platform,
+  Map<String, List<String>> arrays,
+) {
+  final String branch = _caseBranch(script, platform) ?? '';
+  if (branch.isEmpty) {
+    throw StateError('names.sh 没有 $platform 分支');
+  }
+  final List<String> out = <String>[];
+  for (final RegExpMatch call in RegExp(
+    r'\$\(tree_hash "[^"]*"((?: [^)\s]+)+)\)',
+  ).allMatches(branch)) {
+    for (final String token in call.group(1)!.trim().split(' ')) {
+      final RegExpMatch? array = RegExp(
+        r'^"\$\{([A-Z0-9_]+)\[@\]\}"$',
+      ).firstMatch(token);
+      if (array == null) {
+        out.add(token);
+        continue;
+      }
+      final List<String>? items = arrays[array.group(1)!];
+      if (items == null) {
+        throw StateError('names.sh $platform 分支用到未定义的数组 ${array.group(1)}');
+      }
+      out.addAll(items);
+    }
+  }
+  if (out.isEmpty) throw StateError('names.sh $platform 分支没有 tree_hash 调用');
+  return out;
 }
 
 /// `names.sh` 里 `  <platform>)` 到下一个 `;;` 之间的文本。
