@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'declaration_name.dart';
 import 'source_mask.dart';
 
 /// 「从数据根手拼目录」派生点的源码扫描（`storage_area_derivation_guard_test.dart` 与
@@ -139,12 +140,6 @@ const Set<String> _notACallee = <String>{
 };
 final RegExp _bareCall = RegExp(r'^(\w+)\(\)$');
 
-/// 声明头里的声明名：`get x`、`x(`（含 `Foo.named(`）、`x =`、`x =>` 里的 `x`。
-final RegExp _declaredName = RegExp(
-  r'(?:\bget\s+|\bset\s+)?([A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)?)\s*'
-  r'(?:<[^()]*>\s*)?(?:=>|=(?!=)|\(|\{)',
-);
-
 /// 类型体的声明头：`class X`、`mixin X`、`enum X`、`extension type X`、`extension X`。
 final RegExp _typeHeader = RegExp(
   r'\b(?:class|mixin|enum|extension\s+type|extension)\s+([A-Za-z_$][\w$]*)',
@@ -199,7 +194,8 @@ typedef RootDerivationSite = ({
   DerivationSegmentShape shape,
 });
 
-/// 段的形态：登记清单按它（连同所在声明）认派生点，不按段的原文。
+/// 段的形态：登记清单按它（连同所在声明与固定的落点名，见 [derivationSiteKey]）认
+/// 派生点，不按段的原文。
 ///
 /// 只分「名字在代码里是不是定死的」这一层：固定名是一个新的磁盘落点（要登记成区域），
 /// 拼名 / 表达式是运行时才定的名字。段里的变量改名、插值换写法、`p.join` 换成字符串
@@ -219,13 +215,53 @@ enum DerivationSegmentShape {
   final String label;
 }
 
-/// 登记清单认派生点用的键：`<所在声明>（<段形态>）`，如 `AppPaths._resolve（固定名）`。
+/// 登记清单认派生点用的键：`<所在声明>（<段形态>[ <落点名>]）`，如
+/// `AppPaths._resolve（固定名 marker.json）`、`Store.open（拼名 cache_…）`、
+/// `Store.open（表达式）`。
 ///
 /// 所在声明是派生点外层的**成员**（类名.成员名；顶层函数 / 变量只有名字），不细到
 /// 成员里的局部函数 / 闭包：成员内部怎么拆写法都不让条目过期。同一个声明里再多一处
 /// 同形态的派生点照样算新增（按处数比）。
-String derivationSiteKey(RootDerivationSite site) =>
-    '${site.declaration}（${site.shape.label}）';
+///
+/// 固定名的字面值就是落点的身份，不是写法：键里带上它（[_landingName]：去掉引号、
+/// 相邻字面量接起来、只取根下第一级），`p.join(x, 'a')` 与 `'${x}/a'` 键相同，把
+/// `'marker.json'` 换成 `'other.json'`（凭空多出一个没登记的落点）键就变。拼名带上
+/// 第一个插值前的固定前缀（[_composedPrefix]）；表达式只记形态（变量 / 调用改名、
+/// join 换插值都不过期）。
+String derivationSiteKey(RootDerivationSite site) {
+  final String detail = switch (site.shape) {
+    DerivationSegmentShape.fixedName => ' ${_landingName(site.segment)}',
+    DerivationSegmentShape.composedName => switch (_composedPrefix(
+      site.segment,
+    )) {
+      '' => '',
+      final String prefix => ' $prefix…',
+    },
+    DerivationSegmentShape.expression => '',
+  };
+  return '${site.declaration}（${site.shape.label}$detail）';
+}
+
+/// 字面量的引号：开头的 `'` / `r'`、结尾的 `'`、相邻两截之间的 `' '` / `' r'`。
+final RegExp _quotePiece = RegExp(r'''['"]\s*r?['"]|^r?['"]|['"]$''');
+final RegExp _pathSeparators = RegExp(r'[/\\]+');
+final RegExp _leadingQuote = RegExp(r'''^r?['"]''');
+final RegExp _composedStop = RegExp(r'''[$'"]''');
+
+/// 固定名段的规范落点名：去掉引号（相邻几截字面量接起来），只取根下第一级。
+String _landingName(String segment) {
+  final String joined = segment.replaceAll(_quotePiece, '');
+  return joined
+      .split(_pathSeparators)
+      .firstWhere((String part) => part.isNotEmpty, orElse: () => joined);
+}
+
+/// 拼名段里第一个插值 / 拼接之前的固定前缀（去掉开头的引号，分隔符统一成 `/`）。
+String _composedPrefix(String segment) {
+  final String body = segment.replaceFirst(_leadingQuote, '');
+  final int end = body.indexOf(_composedStop);
+  return (end < 0 ? body : body.substring(0, end)).replaceAll(r'\', '/');
+}
 
 /// 每个文件（或每张清单）里各键出现的次数：文件 → 键（[derivationSiteKey]）→ 处数。
 typedef DerivationCounts = Map<String, Map<String, int>>;
@@ -451,7 +487,7 @@ class _Scan {
     final String header = member == null
         ? _headerBefore(offset)
         : _headerBefore(member.start) + _structure[member.start];
-    final String name = _declaredName.firstMatch(header)?.group(1) ?? '(匿名)';
+    final String name = declaredNameIn(header) ?? '(匿名)';
     final List<String> parts = <String>[
       for (final _Scope owner in owners.reversed) _typeName(owner),
       name,

@@ -1123,7 +1123,7 @@ const Map<String, String> processLocalIdGuardCounters = <String, String>{
       'request id pairing replies on one sync connection, in process',
   '../packages/fushi_engine/lib/epub/epub_storage.dart#EpubStorage.nextStagingDirName:_stagingSeq':
       'staging directory name suffix (<milliseconds>-<seq>)',
-  '../packages/fushi_engine/lib/media/torrent/embedded_torrent_worker.dart#EmbeddedTorrentWorker.Future:_nextId':
+  '../packages/fushi_engine/lib/media/torrent/embedded_torrent_worker.dart#EmbeddedTorrentWorker.run:_nextId':
       'request / view id pairing isolate messages, in process',
   '../packages/fushi_engine/lib/media/torrent/embedded_torrent_worker.dart#EmbeddedTorrentWorker._requestShutdown:_nextId':
       'request / view id pairing isolate messages, in process',
@@ -1141,7 +1141,7 @@ const Map<String, String> processLocalIdGuardCounters = <String, String>{
       'request id pairing isolate requests with replies, in process',
   '../packages/fushi_engine/lib/srs/srs_browse.dart#SrsBrowseSession.SrsBrowseSession:_owners':
       'browse session owner key handed to the in-process SRS kernel',
-  '../packages/fushi_engine/lib/sync/aggregate_sync_owner.dart#AggregateSyncOwner.Future:_nextId':
+  '../packages/fushi_engine/lib/sync/aggregate_sync_owner.dart#AggregateSyncOwner.run:_nextId':
       'request id pairing isolate commands with replies, in process',
   '../packages/fushi_engine/lib/sync/local_library_host_service/manga.part.dart#LocalMangaLibraryHost._fetchOnlinePage:_onlinePageStagingSeq':
       'temporary page staging file name suffix',
@@ -1149,7 +1149,7 @@ const Map<String, String> processLocalIdGuardCounters = <String, String>{
       'batch job id for one request to the local TTS worker, paired in process',
   '../packages/fushi_engine/lib/utils/misc/atomic_text_file.dart#temporaryFileForAtomicWrite:_temporarySequence':
       'temporary file name suffix',
-  '../packages/fushi_rwkv/lib/src/rwkv_worker.dart#RwkvWorker.Future:_next':
+  '../packages/fushi_rwkv/lib/src/rwkv_worker.dart#RwkvWorker._call:_next':
       'request id pairing isolate requests with replies, in process',
   'lib/src/ai/agent/remote_ai_agent_session.dart#RemoteAiAgentSession._markUnavailable:_noticeSeq':
       'local notice entry id in this client\'s transcript, never sent to the host',
@@ -1275,15 +1275,16 @@ const Map<String, String> processLocalIdGuardCounters = <String, String>{
       'webview rebuild generation used in a Key',
 };
 
-/// 「字母前缀 + 集合长度」形状的字符串（键：`<文件>#<字面量>`）：它是什么。
+/// 「字母前缀 + 集合长度」形状的字符串（键：`<文件>#<所在声明>(length id)`，同一个声明里
+/// 第 n 处记 `(length id #n)`；不带字面量原文与集合名）：它是什么。
 const Map<String, String> processLocalIdGuardLengthIds = <String, String>{
   // 导出包清单里系列的序号：写进包文件，包内自洽，不是进程内对象的 id。
-  '../packages/fushi_engine/lib/ai/wire/anthropic_wire_adapter.dart#AnthropicWireAdapter.parseToolCalls(calls.length)':
+  '../packages/fushi_engine/lib/ai/wire/anthropic_wire_adapter.dart#AnthropicWireAdapter.parseToolCalls(length id)':
       'fallback tool-call id when the provider omits one: index within one model response, paired only inside that response',
-  '../packages/fushi_engine/lib/ai/wire/gemini_wire_adapter.dart#GeminiWireAdapter.parseToolCalls(calls.length)':
+  '../packages/fushi_engine/lib/ai/wire/gemini_wire_adapter.dart#GeminiWireAdapter.parseToolCalls(length id)':
       'fallback tool-call id when the provider omits one: index within one model response, paired only inside that response',
-  '../packages/fushi_engine/lib/ai/wire/openai_wire_adapter.dart#OpenAiWireAdapter.parseToolCalls(calls.length)':
+  '../packages/fushi_engine/lib/ai/wire/openai_wire_adapter.dart#OpenAiWireAdapter.parseToolCalls(length id)':
       'fallback tool-call id when the provider omits one: index within one model response, paired only inside that response',
-  'lib/src/media/manga/audio/manga_audio_package_export.dart#planMangaAudioPackageExport(series.length)':
+  'lib/src/media/manga/audio/manga_audio_package_export.dart#planMangaAudioPackageExport(length id)':
       'series ordinal inside one exported package manifest',
 };

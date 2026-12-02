@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../helpers/declaration_name.dart';
 import 'process_local_id_guard_registry.dart';
 
 /// 进程内对象对外发的 id 只有一个来源。
@@ -322,8 +323,8 @@ List<_Hit> _flowHits(String file, String source) {
   return hits;
 }
 
-/// 扫描面：「字母前缀 + 集合长度」形状的字符串——按表长 / 下标发号。第 1 组是被量
-/// 长度的集合。长度拿去**比较**的（`'x-${s.length > 8 ? s.substring(0, 8) : s}'`，按长度
+/// 扫描面：「字母前缀 + 集合长度」形状的字符串——按表长 / 下标发号。
+/// 长度拿去**比较**的（`'x-${s.length > 8 ? s.substring(0, 8) : s}'`，按长度
 /// 截断）不是拿长度当号，不算。
 final RegExp _lengthId = RegExp(
   r"'[A-Za-z][\w-]*\$\{[^}']*?([\w?!]+(?:\.[\w?!]+)*)\.length\b"
@@ -333,19 +334,24 @@ final RegExp _lengthId = RegExp(
 List<_Hit> _lengthIdHits(String file, String source) {
   final List<_Hit> hits = <_Hit>[];
   final List<String> lines = _codeLines(source);
+  final Map<String, int> perDeclaration = <String, int>{};
   for (int i = 0; i < lines.length; i++) {
     final String code = lines[i];
     if (code.length > _maxCodeLine) continue;
-    for (final RegExpMatch match in _lengthId.allMatches(code)) {
-      // 登记键按结构认：所在声明 + 被量长度的集合，不按字面量原文——前缀改名、
-      // `+ 1` 换成 `1 +`、换行重排都不让登记过期；挪进别的声明、换一个集合量长度
-      // 才算新的一处。
-      final String collection = match[1]!.replaceAll(RegExp('[?!]'), '');
+    for (final RegExpMatch _ in _lengthId.allMatches(code)) {
+      // 登记键按结构认：所在声明 + 它里面第几处按长度发号，不按字面量原文、也不带
+      // 被量长度的集合名——前缀改名、`+ 1` 换成 `1 +`、换行重排、集合变量改名都不让
+      // 登记过期；挪进别的声明、同一个声明里再多一处才算新的一处。
+      final String declaration = _declarationAt(lines, i);
+      final int ordinal = perDeclaration[declaration] =
+          (perDeclaration[declaration] ?? 0) + 1;
       hits.add(
         _Hit(
           file,
           i + 1,
-          '${_declarationAt(lines, i)}($collection.length)',
+          ordinal == 1
+              ? '$declaration(length id)'
+              : '$declaration(length id #$ordinal)',
           _Kind.lengthId,
           'id-shaped string built from a collection length',
           code.trim(),
@@ -355,12 +361,6 @@ List<_Hit> _lengthIdHits(String file, String source) {
   }
   return hits;
 }
-
-/// 声明头里的声明名：`get x`、`x(`（含 `Foo.named(`）、`x =`、`x =>`、`x {` 里的 `x`。
-final RegExp _declaredName = RegExp(
-  r'(?:\bget\s+|\bset\s+)?([A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)?)\s*'
-  r'(?:<[^()]*>\s*)?(?:=>|=(?!=)|\(|\{)',
-);
 
 /// 第 [index] 行所在的声明：类型里的成员记 `类型名.成员名`，顶层的只有名字。靠
 /// `dart format` 的缩进认层级（与 [_shapeHits] 同一套：顶层 0 列、成员 2 列）。
@@ -378,7 +378,7 @@ String _declarationAt(List<String> lines, int index) {
     if (_classStart.firstMatch(text) case final RegExpMatch type) {
       owner = type[1]!;
     } else {
-      return _declaredName.firstMatch(text)?[1] ?? '(anonymous)';
+      return declaredNameIn(text) ?? '(anonymous)';
     }
     break;
   }
@@ -390,7 +390,7 @@ String _declarationAt(List<String> lines, int index) {
     if (text.startsWith('}') || text.startsWith(')') || text.startsWith('@')) {
       continue;
     }
-    final String? member = _declaredName.firstMatch(text)?[1];
+    final String? member = declaredNameIn(text);
     if (member != null) return '$owner.$member';
   }
   return owner;
@@ -1351,7 +1351,7 @@ void main() {
       expect(lengthIds(r"'x-${s.length == 0 ? 'none' : s}'"), isEmpty);
     });
 
-    test('按集合长度发号的登记键按结构认：所在声明 + 集合，不按字面量原文', () {
+    test('按集合长度发号的登记键按结构认：所在声明 + 第几处，不按字面量原文', () {
       List<String> lengthIds(String code) => <String>[
         for (final _Hit hit in _lengthIdHits('x.dart', code)) hit.name,
       ];
@@ -1364,31 +1364,77 @@ class Wire {
 String ordinal(List<Series> series) => 's${series.length + 1}';
 ''';
       expect(lengthIds(original), <String>[
-        'Wire.toolCallId(calls.length)',
-        'ordinal(series.length)',
+        'Wire.toolCallId(length id)',
+        'ordinal(length id)',
       ]);
-      // 换写法（前缀改名、`+ 1` 挪到前面、加 `?.`）：键不变，登记不过期。
+      // 换写法（前缀改名、`+ 1` 挪到前面、加 `?.`、集合变量改名）：键不变，登记不过期。
       const String rewritten = r'''
 class Wire {
-  String toolCallId(List<Call> calls) {
-    final String id = 'tool_${1 + calls.length}';
+  String toolCallId(List<Call> toolCalls) {
+    final String id = 'tool_${1 + toolCalls.length}';
     return id;
   }
 }
-String ordinal(List<Series>? series) => 'v${series?.length}';
+String ordinal(List<Series>? seriesList) => 'v${seriesList?.length}';
 ''';
       expect(lengthIds(rewritten), <String>[
-        'Wire.toolCallId(calls.length)',
-        'ordinal(series.length)',
+        'Wire.toolCallId(length id)',
+        'ordinal(length id)',
       ]);
-      // 挪进别的成员、换一个集合量长度：新的一处。
+      // 挪进别的成员：新的一处；同一个成员里再多一处：键带序号，同样是新的一处。
       expect(
         lengthIds(r'''
 class Wire {
   String other(List<Call> results) => 'r${results.length}';
+  String toolCallId(List<Call> calls, List<Call> extra) {
+    return 'call_${calls.length}' + 'x${extra.length}';
+  }
 }
 '''),
-        <String>['Wire.other(results.length)'],
+        <String>[
+          'Wire.other(length id)',
+          'Wire.toolCallId(length id)',
+          'Wire.toolCallId(length id #2)',
+        ],
+      );
+    });
+
+    test('声明名按结构认：返回类型与泛型方法自己的类型形参都不是名字', () {
+      expect(declaredNameIn('Future<R> run<R>('), 'run');
+      expect(declaredNameIn('Stream<T> watch<T>() {'), 'watch');
+      expect(declaredNameIn('Map<K, V> f<K, V>('), 'f');
+      expect(declaredNameIn('static Future<void> g() async {'), 'g');
+      expect(
+        declaredNameIn(
+          'Future<Map<String, Object?>> describeMut<T>() async =>',
+        ),
+        'describeMut',
+      );
+      expect(declaredNameIn('Future<int> get count async {'), 'count');
+      expect(declaredNameIn('Stream<int> get ticks async* {'), 'ticks');
+      expect(declaredNameIn('final Map<String, int> _byId = {'), '_byId');
+      expect(declaredNameIn('void Function(int) onTick = (int _) {'), 'onTick');
+      expect(declaredNameIn('Foo.named(this.x)'), 'Foo.named');
+      expect(declaredNameIn("@Deprecated('x') void old() {"), 'old');
+      expect(declaredNameIn('bool operator ==(Object other) =>'), 'operator==');
+      expect(declaredNameIn('return x;'), isNull);
+    });
+
+    test('泛型方法里的计数器按它自己的名字登记，不塌成返回类型名', () {
+      final List<String> names = <String>[
+        for (final _Hit hit in _counterHits('x.dart', r'''
+class Owner {
+  int _nextId = 0;
+  Future<Map<String, Object?>> describeMut<T>() async => {'jobId': 'job_${_nextId++}'};
+}
+'''))
+          hit.key.split('#').last,
+      ];
+      expect(names, isNotEmpty);
+      expect(
+        names.every((String n) => n.startsWith('Owner.describeMut:')),
+        isTrue,
+        reason: '$names',
       );
     });
 

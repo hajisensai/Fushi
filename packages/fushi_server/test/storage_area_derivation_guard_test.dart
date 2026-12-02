@@ -82,12 +82,12 @@ void main() {
 ///   目录走，不在任何根下），名字像根而已。
 const DerivationCounts _knownRootDerivations = <String, Map<String, int>>{
   'lib/src/server_paths.dart': <String, int>{
-    'ServerPaths.documents（固定名）': 1,
-    'ServerPaths.support（固定名）': 1,
-    'ServerPaths.temp（固定名）': 1,
+    'ServerPaths.documents（固定名 documents）': 1,
+    'ServerPaths.support（固定名 support）': 1,
+    'ServerPaths.temp（固定名 tmp）': 1,
   },
   'lib/src/backup/server_backup.dart': <String, int>{
-    'createServerBackup（拼名）': 1,
+    'createServerBackup（拼名 backup-…）': 1,
     'restoreServerBackup（表达式）': 3,
   },
   'lib/src/commands/ocr_commands.dart': <String, int>{

@@ -923,7 +923,7 @@ void main() {
       );
     });
 
-    test('键按所在声明 + 段形态认：改写法不过期，挪地方 / 改成定死的名字才变', () {
+    test('键按所在声明 + 段形态（+ 固定的落点名）认：改写法不过期，挪地方 / 换落点才变', () {
       List<String> keys(String code) => <String>[
         for (final RootDerivationSite s in rootDerivationSitesIn(code))
           derivationSiteKey(s),
@@ -940,8 +940,8 @@ String topLevel(Directory docs) => '${docs.path}/fixed_dir';
 ''';
       expect(keys(original), <String>[
         'Store.open（表达式）',
-        'Store.marker（固定名）',
-        'topLevel（固定名）',
+        'Store.marker（固定名 marker.json）',
+        'topLevel（固定名 fixed_dir）',
       ]);
       // 换写法：局部变量改名、join 换成插值、包一层局部函数——键不变。
       const String rewritten = r'''
@@ -957,8 +957,8 @@ String topLevel(Directory docs) => p.join(docs.path, 'fixed_dir');
 ''';
       expect(keys(rewritten), <String>[
         'Store.open（表达式）',
-        'Store.marker（固定名）',
-        'topLevel（固定名）',
+        'Store.marker（固定名 marker.json）',
+        'topLevel（固定名 fixed_dir）',
       ]);
       // 同一个成员里再多一处：键相同、处数 +1（按处数比，照样算新增）。
       expect(
@@ -981,7 +981,46 @@ class Store {
   }
 }
 '''),
-        <String>['Store.open（固定名）'],
+        <String>['Store.open（固定名 new_fixed_dir）'],
+      );
+      // 固定名换成另一个固定名：凭空多出一个没登记的落点，键要变（不是写法差异）。
+      expect(
+        keys(original.replaceFirst("'marker.json'", "'other.json'")),
+        <String>[
+          'Store.open（表达式）',
+          'Store.marker（固定名 other.json）',
+          'topLevel（固定名 fixed_dir）',
+        ],
+      );
+      // 相邻字面量接起来、带子路径的只取根下第一级：同一个落点同一个键。
+      expect(
+        keys(r'''
+String a(Directory support) => p.join(support.path, 'mark' 'er.json');
+String b(Directory support) => p.join(support.path, 'cache/sub');
+String c(Directory support) => '${support.path}/cache/sub';
+'''),
+        <String>['a（固定名 marker.json）', 'b（固定名 cache）', 'c（固定名 cache）'],
+      );
+      // 拼名带插值前的固定前缀：前缀换了是另一族落点，插值的变量改名不变。
+      expect(
+        keys(r'''
+String a(Directory support, String s) => p.join(support.path, 'cache_$s.db');
+String b(Directory support, String t) => '${support.path}/cache_${t}.db';
+String c(Directory support, String s) => p.join(support.path, 'other_$s.db');
+String e(Directory support, String s) => p.join(support.path, '$s.db');
+'''),
+        <String>['a（拼名 cache_…）', 'b（拼名 cache_…）', 'c（拼名 other_…）', 'e（拼名）'],
+      );
+      // 泛型方法：声明名是方法自己，不是返回类型。
+      expect(
+        keys('''
+class Store {
+  Future<R> run<R>(Directory support) async {
+    p.join(support.path, name);
+  }
+}
+'''),
+        <String>['Store.run（表达式）'],
       );
     });
 
@@ -1146,7 +1185,7 @@ const DerivationCounts _rootLayout = <String, Map<String, int>>{
 const DerivationCounts _pendingLayoutMigration = <String, Map<String, int>>{
   '../packages/fushi_engine/lib/sync/local_audio_library_store.dart':
       <String, int>{
-        'LocalAudioLibraryStore.importPackage（拼名）': 2,
+        'LocalAudioLibraryStore.importPackage（拼名 local_audio_…）': 2,
         'LocalAudioLibraryStore._resolve（表达式）': 1,
       },
   'lib/src/creator/enhancements/audio_recorder_enhancement.dart': <String, int>{
@@ -1167,7 +1206,7 @@ const DerivationCounts _pendingLayoutMigration = <String, Map<String, int>>{
     '_swapInStagedSrsLibrary（拼名）': 1,
   },
   'lib/src/utils/misc/app_icon_preferences.dart': <String, int>{
-    'exportPresetIconToFile（拼名）': 1,
+    'exportPresetIconToFile（拼名 window_icon_…）': 1,
   },
   'lib/src/utils/misc/shortcut_icon_sync.dart': <String, int>{
     'ensureShortcutIcoFile（拼名）': 1,
@@ -1203,7 +1242,7 @@ const DerivationCounts _existingEntries = <String, Map<String, int>>{
 /// 一致（第 2 层的 [_registeredNameBaseline] 记的是同一处）。
 const DerivationCounts _registryOutOfReach = <String, Map<String, int>>{
   '../packages/fushi_audio/lib/src/audiobook/audiobook_storage.dart':
-      <String, int>{'AudiobookStorage._persistRootUnder（固定名）': 1},
+      <String, int>{'AudiobookStorage._persistRootUnder（固定名 audiobooks）': 1},
 };
 
 /// 名字像根、实际是区域内部的目录：`ErrorLogService.appDirectory` 是诊断目录
@@ -1213,7 +1252,7 @@ const DerivationCounts _areaInternals = <String, Map<String, int>>{
     'MangaOcrFilePageCache._fileFor（表达式）': 1,
   },
   'lib/src/diagnostics/previous_exit_log.dart': <String, int>{
-    'PreviousExitLog.collect（固定名）': 1,
+    'PreviousExitLog.collect（固定名 session_marker.json）': 1,
     'PreviousExitLog.collect（拼名）': 2,
   },
 };
@@ -1224,10 +1263,10 @@ const DerivationCounts _areaInternals = <String, Map<String, int>>{
 /// 与导入侧各一处，是同一个约定。
 const DerivationCounts _platformPublicDirectories = <String, Map<String, int>>{
   'lib/src/pages/implementations/migration_import_page.dart': <String, int>{
-    'migrationTransferDir（固定名）': 1,
+    'migrationTransferDir（固定名 Hibiki）': 1,
   },
   'lib/src/pages/implementations/migration_page.dart': <String, int>{
-    '_MigrationPageState._transferDir（固定名）': 1,
+    '_MigrationPageState._transferDir（固定名 Hibiki）': 1,
   },
 };
 
@@ -1239,9 +1278,12 @@ const DerivationCounts _platformPublicDirectories = <String, Map<String, int>>{
 const DerivationCounts _systemTempFixedNames = <String, Map<String, int>>{
   '../packages/fushi_engine/lib/utils/misc/atomic_text_file.dart':
       <String, int>{'_windowsReplaceLockFile（表达式）': 1},
-  'lib/src/lookup/global_lookup_log.dart': <String, int>{'_logPath（固定名）': 1},
+  'lib/src/lookup/global_lookup_log.dart': <String, int>{
+    '_logPath（固定名 hibiki_glookup.log）': 1,
+  },
   'lib/src/mining/galgame_audio_source.dart': <String, int>{
-    'EngineHookGalAudioSource._defaultGalVoiceDumpDirectory（固定名）': 1,
+    'EngineHookGalAudioSource._defaultGalVoiceDumpDirectory（固定名 fushi_gal_voice）':
+        1,
   },
 };
 
@@ -1255,35 +1297,35 @@ const DerivationCounts _temporaryWorkFiles = <String, Map<String, int>>{
   '../packages/fushi_engine/lib/epub/epub_image_index_cache.dart':
       <String, int>{'epubImageIndexCacheFile（拼名）': 1},
   '../packages/fushi_engine/lib/media/audiobook/audiobookshelf/audiobookshelf_subtitle_book.dart':
-      <String, int>{'downloadAudiobookshelfSubtitle（拼名）': 1},
+      <String, int>{'downloadAudiobookshelfSubtitle（拼名 abs_…）': 1},
   '../packages/fushi_engine/lib/media/audiobook/standalone_subtitle_book.dart':
-      <String, int>{'importGeneratedSubtitleBody（拼名）': 1},
+      <String, int>{'importGeneratedSubtitleBody（拼名 cues_to_epub_…）': 1},
   '../packages/fushi_engine/lib/media/metadata/image_download.dart':
-      <String, int>{'downloadImageToTempFile（拼名）': 1},
+      <String, int>{'downloadImageToTempFile（拼名 fushi_scrape_…）': 1},
   '../packages/fushi_engine/lib/media/music/host/music_stream_materializer.dart':
       <String, int>{'MusicStreamMaterializer.materialize（拼名）': 1},
   '../packages/fushi_engine/lib/media/video/subtitle/asr_proofread/subtitle_proofreader.dart':
       <String, int>{'SubtitleProofreader._batch（拼名）': 1},
   '../packages/fushi_engine/lib/media/video/video_subtitle_source.dart':
       <String, int>{
-        '_loadEmbeddedCuesNow（拼名）': 1,
-        'extractEmbeddedSubtitleTrackFile（拼名）': 1,
-        'extractEmbeddedSubtitleTrackFiles（拼名）': 1,
-        '_extractAllEmbeddedSubtitles（拼名）': 1,
+        '_loadEmbeddedCuesNow（拼名 sub_…）': 1,
+        'extractEmbeddedSubtitleTrackFile（拼名 sub_…）': 1,
+        'extractEmbeddedSubtitleTrackFiles（拼名 sub_…）': 1,
+        '_extractAllEmbeddedSubtitles（拼名 sub_…）': 1,
       },
   '../packages/fushi_engine/lib/srs/sync2/srs_location_store.dart':
-      <String, int>{'SrsAssetLocationStore._tmp（拼名）': 1},
+      <String, int>{'SrsAssetLocationStore._tmp（拼名 fushi_srs2_…）': 1},
   'lib/src/anki/ankimobile_repository.dart': <String, int>{
     '_AnkiMobileMediaServer.addFile（拼名）': 1,
   },
   'lib/src/creator/enhancements/local_audio_enhancement.dart': <String, int>{
-    'materializeWordAudioRef（拼名）': 1,
+    'materializeWordAudioRef（拼名 word_audio_remote.…）': 1,
   },
   'lib/src/media/manga/mihon/online_manga_reader_session.dart': <String, int>{
     'OnlineMangaReaderSession.open（表达式）': 1,
   },
   'lib/src/media/music/analysis/music_audio_analysis_service.dart':
-      <String, int>{'MusicAudioAnalysisService._pump（拼名）': 1},
+      <String, int>{'MusicAudioAnalysisService._pump（拼名 mana_…）': 1},
   'lib/src/media/video/remote_video_subtitle_refetch.dart': <String, int>{
     'refetchRemoteVideoSubtitle（表达式）': 1,
   },
@@ -1291,62 +1333,64 @@ const DerivationCounts _temporaryWorkFiles = <String, Map<String, int>>{
     'FfmpegGraphicSubtitleRegionLoader._loadUncached（拼名）': 1,
   },
   'lib/src/media/video/video_thumbnail_preview_controller.dart': <String, int>{
-    'OffscreenVideoFrameGrabber._grabViaFfmpeg（拼名）': 1,
+    'OffscreenVideoFrameGrabber._grabViaFfmpeg（拼名 fushi_thumb_…）': 1,
   },
   'lib/src/mining/galgame_audio_encode.dart': <String, int>{
-    'pcmSliceToAacBytes（拼名）': 1,
-    'transcodeVoiceResourceToMiningAudio（拼名）': 1,
+    'pcmSliceToAacBytes（拼名 gal_pcm_…）': 1,
+    'transcodeVoiceResourceToMiningAudio（拼名 gal_voice_…）': 1,
   },
   'lib/src/mining/immersion_capture_channel.dart': <String, int>{
-    'transcodeClipToCapture（拼名）': 1,
+    'transcodeClipToCapture（拼名 nf_clip_…）': 1,
   },
   'lib/src/mining/immersion_mining_engine.dart': <String, int>{
-    'ImmersionMiningEngine._mineNow（固定名）': 1,
-    'ImmersionMiningEngine._mineNow（拼名）': 1,
-    'ImmersionMiningEngine._resolveAudioPath（固定名）': 2,
-    'ImmersionMiningEngine._resolveAudioPath（拼名）': 1,
-    'ImmersionMiningEngine._resolveFrontCenterAudio（拼名）': 1,
-    'ImmersionMiningEngine._applyAudioGainToLocalClip（拼名）': 1,
+    'ImmersionMiningEngine._mineNow（固定名 immersion_clip）': 1,
+    'ImmersionMiningEngine._mineNow（拼名 immersion_frame.…）': 1,
+    'ImmersionMiningEngine._resolveAudioPath（固定名 immersion_audio_host.aac）': 1,
+    'ImmersionMiningEngine._resolveAudioPath（固定名 immersion_audio_src）': 1,
+    'ImmersionMiningEngine._resolveAudioPath（拼名 immersion_audio.…）': 1,
+    'ImmersionMiningEngine._resolveFrontCenterAudio（拼名 immersion_audio.…）': 1,
+    'ImmersionMiningEngine._applyAudioGainToLocalClip（拼名 immersion_audio_gain.…）':
+        1,
     'ImmersionMiningEngine._writeBytes（拼名）': 1,
   },
   'lib/src/media/video/cover_ui/video_frame_cover_picker.dart': <String, int>{
-    'grabVideoFramePreviewBytes（拼名）': 1,
+    'grabVideoFramePreviewBytes（拼名 preview_…）': 1,
   },
   'lib/src/media/video/subtitle_embedded_fonts.dart': <String, int>{
-    'SubtitleEmbeddedFontLoader._dumpAttachments（拼名）': 1,
+    'SubtitleEmbeddedFontLoader._dumpAttachments（拼名 font_…）': 1,
   },
   'lib/src/sync/external_reader_import/external_reader_import_service.dart':
       <String, int>{'ExternalReaderImportService._importEpub（拼名）': 1},
   '../packages/fushi_engine/lib/asr/cloud_whisper_transcription_service.dart':
       <String, int>{
-        'CloudWhisperRunningTranscription._quietPointIn（固定名）': 1,
+        'CloudWhisperRunningTranscription._quietPointIn（固定名 window.s16le）': 1,
         'CloudWhisperRunningTranscription._transcribeChunk（表达式）': 1,
-        'CloudWhisperRunningTranscription._transcribeChunk（固定名）': 1,
+        'CloudWhisperRunningTranscription._transcribeChunk（固定名 chunk.webm）': 1,
       },
   'lib/src/pages/implementations/video_fushi/subtitle.part.dart': <String, int>{
-    'buildRemoteGraphicSubtitleTimingInput（拼名）': 1,
+    'buildRemoteGraphicSubtitleTimingInput（拼名 fushi_remote_graphic_…）': 1,
   },
   'lib/src/sync/font_sync.dart': <String, int>{
-    'FontSyncService._downloadFont（拼名）': 1,
+    'FontSyncService._downloadFont（拼名 font-sync-…）': 1,
   },
   'lib/src/sync/fushi_remote_lookup_client.dart': <String, int>{
     '_materializePinnedAudio（拼名）': 1,
   },
   'lib/src/sync/sync_compare_dialog.dart': <String, int>{
-    '_downloadLiveAudiobookFor（拼名）': 1,
-    'downloadSyncCompareRemoteOnly（拼名）': 1,
+    '_downloadLiveAudiobookFor（拼名 fushi-compare-audio-…）': 1,
+    'downloadSyncCompareRemoteOnly（拼名 fushi-compare-…）': 1,
   },
   'lib/src/sync/sync_orchestrator.dart': <String, int>{
-    'SyncOrchestrator._tmpFile（拼名）': 1,
-    'SyncOrchestrator.resumableTmpFile（拼名）': 1,
-    'importRemoteBookFolder（拼名）': 1,
-    '_pullRemoteFolderAudiobook（拼名）': 1,
+    'SyncOrchestrator._tmpFile（拼名 fushi_sync_…）': 1,
+    'SyncOrchestrator.resumableTmpFile（拼名 fushi_sync_pull_…）': 1,
+    'importRemoteBookFolder（拼名 fushi_remote_…）': 1,
+    '_pullRemoteFolderAudiobook（拼名 fushi_remote_audio_…）': 1,
   },
   'lib/src/sync/sync_settings_schema/backup.part.dart': <String, int>{
     'runBackupExportFlow（表达式）': 1,
   },
   'lib/src/utils/misc/local_audio_db.dart': <String, int>{
-    'LocalAudioDb.extractBlob（拼名）': 2,
+    'LocalAudioDb.extractBlob（拼名 local_audio_…）': 2,
   },
   'lib/src/utils/misc/word_audio_cache.dart': <String, int>{
     'cacheWordAudioBytes（拼名）': 1,
