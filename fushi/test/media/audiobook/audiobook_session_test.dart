@@ -858,7 +858,8 @@ void main() {
       await pumpEventQueue();
       final RemotePlaybackHost host = r.attached!;
       expect(host.isPlaying(), isFalse);
-      expect(host.filePosition(), (fileIndex: 0, positionMs: 0));
+      expect(host.filePosition().fileIndex, 0);
+      expect(bestKnownMs(host.filePosition()), 0);
       int notified = 0;
       void listener() => notified++;
       host.addListener(listener);
