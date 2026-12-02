@@ -1941,23 +1941,6 @@ class BackupRestoreService {
       throw StateError('No pre-overwrite snapshot in $dbDirectory');
     }
     final String dbPath = AppStorageArea.mainDatabase.pathUnder(dbDirectory);
-    // 内容树 copy-if-absent 落回各自的区域目录（[BackupArchiveTree]），调用方不传内容根。
-    final StorageRootTable treeRoots = backupTreeRoots(dbDirectory);
-    final String? dictionaryResourceDirectory = BackupArchiveTree.dictionaries
-        .directoryIn(treeRoots);
-    final String? booksRootDirectory = BackupArchiveTree.books.directoryIn(
-      treeRoots,
-    );
-    final String? audiobooksRootDirectory = BackupArchiveTree.audiobooks
-        .directoryIn(treeRoots);
-    final String? fontsRootDirectory = BackupArchiveTree.fonts.directoryIn(
-      treeRoots,
-    );
-    final String? videosRootDirectory = BackupArchiveTree.videos.directoryIn(
-      treeRoots,
-    );
-    final String? gameCoversRootDirectory = BackupArchiveTree.gameCovers
-        .directoryIn(treeRoots);
     final String mergeSrcPath = AppStorageArea.mergeSourceDatabase.pathUnder(
       dbDirectory,
     );
@@ -2092,6 +2075,23 @@ class BackupRestoreService {
         ?.map((BackupCategory c) => c.name)
         .toSet();
     final String dbPath = AppStorageArea.mainDatabase.pathUnder(dbDirectory);
+    // 内容树 copy-if-absent 落回各自的区域目录（[BackupArchiveTree]），调用方不传内容根。
+    final StorageRootTable treeRoots = backupTreeRoots(dbDirectory);
+    final String? dictionaryResourceDirectory = BackupArchiveTree.dictionaries
+        .directoryIn(treeRoots);
+    final String? booksRootDirectory = BackupArchiveTree.books.directoryIn(
+      treeRoots,
+    );
+    final String? audiobooksRootDirectory = BackupArchiveTree.audiobooks
+        .directoryIn(treeRoots);
+    final String? fontsRootDirectory = BackupArchiveTree.fonts.directoryIn(
+      treeRoots,
+    );
+    final String? videosRootDirectory = BackupArchiveTree.videos.directoryIn(
+      treeRoots,
+    );
+    final String? gameCoversRootDirectory = BackupArchiveTree.gameCovers
+        .directoryIn(treeRoots);
     final String mergeSrcPath = AppStorageArea.mergeSourceDatabase.pathUnder(
       dbDirectory,
     );
