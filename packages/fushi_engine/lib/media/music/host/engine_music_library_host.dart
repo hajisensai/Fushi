@@ -17,7 +17,6 @@
 library;
 
 import 'dart:io';
-import 'dart:isolate';
 
 import 'package:drift/drift.dart';
 import 'package:fushi_core/fushi_core.dart';
@@ -1144,7 +1143,7 @@ MusicHostTrackOrigin musicHostTrackOrigin(MusicTrackRow t) {
 /// 时没有内嵌封面，只出目录封面。
 Future<Uint8List?> _readEmbeddedCover(String audioPath) async {
   try {
-    return await Isolate.run(() => readMusicEmbeddedCover(audioPath));
+    return await runIsolateWithRoots(() => readMusicEmbeddedCover(audioPath));
   } on Object {
     return null;
   }

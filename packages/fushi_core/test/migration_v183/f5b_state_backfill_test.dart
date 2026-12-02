@@ -261,8 +261,10 @@ void main() {
     expect(local['audio_track_at'], 1764000800000, reason: '戳沿用表里的');
     expect(
       local['secondary_subtitle'],
-      r'D:\FushiData\video_subtitles\v-win-local.sub.ass',
-      reason: '换数据根 / 搬移整理只改了行：取行里的新路径，偏好里的旧路径不胜出',
+      r'fushi-ext:D:\FushiData\video_subtitles\v-win-local.sub.ass',
+      reason:
+          '换数据根 / 搬移整理只改了行：取行里的新路径，偏好里的旧路径不胜出；'
+          '随后 d2/video_playback_settings 段换成库内形态（夹具没登记该根）',
     );
     expect(local['secondary_subtitle_at'], 1764000700000, reason: '戳沿用表里的');
     expect(

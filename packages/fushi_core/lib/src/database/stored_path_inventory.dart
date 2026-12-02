@@ -1247,7 +1247,6 @@ const List<NotStoredPathText> kNotStoredPathTextColumns = <NotStoredPathText>[
     'title',
     'language',
     'subtitle_format',
-    'audio_track_id',
   ], _kPlain),
   NotStoredPathText('video_collection_section_overrides', <String>[
     'book_uid',

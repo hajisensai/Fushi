@@ -1799,7 +1799,7 @@ class BackupRestoreService {
   static Future<_OverwriteSnapshotReachability> _overwriteSnapshotReachability({
     required List<String> extractDirs,
     required List<String> videoPaths,
-  }) => Isolate.run<_OverwriteSnapshotReachability>(
+  }) => runIsolateWithRoots<_OverwriteSnapshotReachability>(
     () => (
       bookFiles: <bool>[
         for (final String dir in extractDirs)

@@ -1,6 +1,5 @@
 import 'dart:convert';
 import 'dart:io';
-import 'dart:isolate';
 
 import 'package:drift/drift.dart';
 import 'package:path/path.dart' as p;
@@ -75,7 +74,7 @@ class EpubImporter {
     // 它的清理也就轮不到：暂存目录必须在这里自己收（BUG-4841）。
     final _ParseResult result;
     try {
-      result = await Isolate.run(
+      result = await runIsolateWithRoots(
         () => _parseInIsolate(_ParseArgs(bytes: bytes, extractDir: tempDir)),
       );
     } catch (_) {
@@ -122,7 +121,7 @@ class EpubImporter {
     // 同 [import]：解析失败时暂存目录在这里收（BUG-4841）。
     final _ParseResult result;
     try {
-      result = await Isolate.run(
+      result = await runIsolateWithRoots(
         () => _parseFromPathInIsolate(
           _ParseArgsFromPath(filePath: filePath, extractDir: tempDir),
         ),
@@ -477,15 +476,17 @@ class EpubImporter {
 
   /// 在 isolate 里重新解析已解压的书目录。单独成一个只收 [extractDir] 的函数，是
   /// 为了让送进 isolate 的闭包只捕获这一个字符串：调用方函数里只要还有别的闭包捕获
-  /// 了库句柄（[registerExtractedBook] 持锁插行的那个），同一函数里的 `Isolate.run`
+  /// 了库句柄（[registerExtractedBook] 持锁插行的那个），同一函数里的 `runIsolateWithRoots`
   /// 闭包就会连带把它带进消息，直接报 unsendable。
   static Future<_ParseResult> _reparseExtracted(String extractDir) =>
-      Isolate.run(() => _reparseExtractedInIsolate(extractDir));
+      runIsolateWithRoots(() => _reparseExtractedInIsolate(extractDir));
 
   /// 只读解析已解压 EPUB 目录的标题（OPF `dc:title`），在 isolate 里跑。孤儿目录
   /// 扫描用它判断「纯数字 / `~n` 后缀」这类可疑目录名是不是真的 bookKey。
   static Future<String> readExtractedTitle(String extractDir) =>
-      Isolate.run(() => EpubParser.parseFromExtracted(extractDir).title);
+      runIsolateWithRoots(
+        () => EpubParser.parseFromExtracted(extractDir).title,
+      );
 
   /// `EpubBooks.tocJson` 的**唯一**序列化口径（每项 `title` / `href`）：导入建行
   /// （[bookRowFor]）与换树回写（就地恢复 / [rebuildExtractedInPlace]）共用。包里
@@ -544,7 +545,7 @@ class EpubImporter {
     // 这里没有库句柄，不触发残留清扫；本进程建的暂存目录清扫认得出、不会碰。
     final String tempDir = await EpubStorage.createStagingDirectory();
     try {
-      final _ParseResult result = await Isolate.run(
+      final _ParseResult result = await runIsolateWithRoots(
         () => _parseFromPathInIsolate(
           _ParseArgsFromPath(filePath: epubFilePath, extractDir: tempDir),
         ),
@@ -615,7 +616,7 @@ class EpubImporter {
           normalizeHref(href.replaceAll('\\', '/')),
       },
     );
-    final _ParseResult result = await Isolate.run(
+    final _ParseResult result = await runIsolateWithRoots(
       () => _reindexExtractedInIsolate(args),
     );
     return (

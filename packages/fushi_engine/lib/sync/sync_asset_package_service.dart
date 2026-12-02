@@ -1,6 +1,5 @@
 import 'dart:convert';
 import 'dart:io';
-import 'dart:isolate';
 
 import 'package:archive/archive_io.dart';
 import 'package:drift/drift.dart';
@@ -1584,7 +1583,7 @@ DateTime? _nullableDate(Map<String, Object?> map, String key) {
 // ── 打包辅助（跑在后台 isolate，纯文件→文件，不依赖 DB / Flutter）─────────
 //
 // OOM 根因修复：旧实现把整个资源文件读进内存、整个 zip 在内存里编解码，且整条
-// 编解码链跑在 UI isolate。这里整体放进 Isolate.run（deflate/inflate 的 CPU 与
+// 编解码链跑在 UI isolate。这里整体放进 runIsolateWithRoots（deflate/inflate 的 CPU 与
 // 磁盘 IO 都离开 UI isolate），不再整 zip 入内存，并按包类型选择压缩策略：
 //
 // - 音频包用 STORE（[storeResources]=true）：走 [addFileStored]——Rust ffcCrc32
@@ -1607,7 +1606,7 @@ Future<void> _zipPackageInIsolate({
   required Map<String, String> archivePathToSource,
   required bool storeResources,
 }) async {
-  await Isolate.run(() async {
+  await runIsolateWithRoots(() async {
     final ZipFileEncoder encoder = ZipFileEncoder();
     encoder.create(outputPath);
     try {
@@ -1644,7 +1643,7 @@ Future<void> _zipPackageInIsolate({
 /// 只读取包内 `manifest.json`（小，进内存）。decodeBuffer 只读中央目录 + 惰性流，
 /// 不解压全部条目，因此很轻。
 Future<String> _readManifestInIsolate(String packagePath) async {
-  return Isolate.run(() {
+  return runIsolateWithRoots(() {
     final InputFileStream input = InputFileStream(packagePath);
     try {
       final Archive archive = ZipDecoder().decodeBuffer(input);
@@ -1667,7 +1666,7 @@ Future<void> _extractResourcesInIsolate({
   required String targetDirPath,
   required String prefix,
 }) async {
-  await Isolate.run(() {
+  await runIsolateWithRoots(() {
     final InputFileStream input = InputFileStream(packagePath);
     try {
       final Archive archive = ZipDecoder().decodeBuffer(input);

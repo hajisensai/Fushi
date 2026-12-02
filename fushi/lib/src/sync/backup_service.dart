@@ -2686,7 +2686,7 @@ class BackupService {
     required Map<String, String> archivePathToSource,
     void Function(int deltaBytes)? onBytes,
   }) async {
-    // 进度回传口：闭包捕获 SendPort（SendPort 可跨 isolate 传递），Isolate.run 的
+    // 进度回传口：闭包捕获 SendPort（SendPort 可跨 isolate 传递），runIsolateWithRoots 的
     // 错误传播与 crash-safety 一字不改。archive 3.6.1 的 addFile 没有 chunk 级
     // 回调，所以粒度只能到「每个文件写完」——对单个超大视频仍会停一段时间。
     ReceivePort? port;
@@ -2714,7 +2714,7 @@ class BackupService {
   /// [_writeBackupZipInIsolate] 的 worker，**必须留在这个独立作用域里**。
   ///
   /// Dart 按**作用域**分配 Context，闭包序列化时整个 Context 一起发往子 isolate。
-  /// 把 `Isolate.run(...)` 内联回调用方，闭包就会连带捕获那里的 `port`
+  /// 把 `runIsolateWithRoots(...)` 内联回调用方，闭包就会连带捕获那里的 `port`
   /// （`_ReceivePortImpl`，native 句柄）和 `onBytes`（一路捕获到 `AppModel` →
   /// `FushiDatabase` → `DynamicLibrary`）—— 两者都不可发送，spawn 当场抛
   /// `Illegal argument in isolate message`，导出备份 100% 失效（BUG-1929）。
@@ -2728,7 +2728,7 @@ class BackupService {
     required Map<String, String> archivePathToSource,
     required SendPort? sendPort,
   }) {
-    return Isolate.run(() async {
+    return runIsolateWithRoots(() async {
       final ZipFileEncoder encoder = ZipFileEncoder();
       encoder.create(outputPath);
       try {

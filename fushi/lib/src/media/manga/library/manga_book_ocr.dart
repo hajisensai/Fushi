@@ -14,7 +14,6 @@ library;
 
 import 'dart:async';
 import 'dart:io';
-import 'dart:isolate';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/media/manga/library/manga_chapter_storage.dart';
@@ -94,7 +93,7 @@ Future<Set<String>> ocrCompletedChapterKeys(
 ) {
   final List<String> keys = chapterKeys.toList(growable: false);
   if (keys.isEmpty) return Future<Set<String>>.value(const <String>{});
-  return Isolate.run(() => _ocrCompletedChapterKeys(bookDir, keys));
+  return runIsolateWithRoots(() => _ocrCompletedChapterKeys(bookDir, keys));
 }
 
 Future<Set<String>> _ocrCompletedChapterKeys(

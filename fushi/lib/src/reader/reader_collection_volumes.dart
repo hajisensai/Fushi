@@ -9,7 +9,6 @@ library;
 import 'dart:async' show unawaited;
 import 'dart:io';
 
-import 'package:flutter/foundation.dart' show compute;
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/epub/epub_book.dart';
 import 'package:fushi_engine/epub/epub_image_index_cache.dart';
@@ -154,10 +153,12 @@ typedef VolumePeekParse = ({
 /// 根 isolate 解析，所以在这里算好再传进去；带回的缓存失败也在这里记日志。
 Future<EpubBook> parseVolumeBookForPeekOffUi(String extractDir) async {
   final File? cacheFile = await epubImageIndexCacheFileFor(extractDir);
-  final VolumePeekParse parsed = await compute(parseVolumeBookForPeek, (
-    extractDir: extractDir,
-    cacheFile: cacheFile?.path,
-  ));
+  final VolumePeekParse parsed = await runIsolateWithRoots(
+    () => parseVolumeBookForPeek((
+      extractDir: extractDir,
+      cacheFile: cacheFile?.path,
+    )),
+  );
   reportEpubImageIndexCacheFailures(
     'parseVolumeBookForPeek',
     parsed.cacheFailures,

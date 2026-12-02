@@ -29,7 +29,6 @@ library;
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -527,7 +526,7 @@ Future<String> _canvasFor({
       cover = null;
     }
   }
-  final Uint8List png = await Isolate.run(
+  final Uint8List png = await runIsolateWithRoots(
     () => renderMusicKaraokeCanvasPng(
       width: size.width,
       height: size.height,

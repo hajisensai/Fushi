@@ -6,7 +6,6 @@ library;
 
 import 'dart:convert';
 import 'dart:io';
-import 'dart:isolate';
 
 import 'package:archive/archive_io.dart';
 import 'package:fushi_engine/media/metadata/credential_redaction.dart';
@@ -309,7 +308,7 @@ before posting it publicly.
     Map<String, String> textFiles,
     List<_NfoFile> nfoFiles,
   ) async {
-    await Isolate.run(() async {
+    await runIsolateWithRoots(() async {
       final ZipFileEncoder encoder = ZipFileEncoder()..create(outputPath);
       try {
         for (final MapEntry<String, String> entry in textFiles.entries) {

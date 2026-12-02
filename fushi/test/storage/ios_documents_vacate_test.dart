@@ -9,6 +9,8 @@ import 'package:fushi/src/media/import/import_inbox.dart';
 import 'package:fushi/src/storage/app_paths.dart';
 import 'package:fushi/src/storage/sandbox_relocation.dart';
 
+import '../helpers/test_storage_roots.dart';
+
 /// 拍板台 nLXhu0d7gV：iOS Documents 改作「文件」App 可见的导入收件箱前，存量书库要先搬出去，
 /// 库里的绝对路径随后由 `SandboxRelocation` 重基——两步合起来就是用户升级那一刻的真实路径。
 void main() {
@@ -340,6 +342,7 @@ void main() {
     });
 
     tearDown(() async {
+      restoreEmptyTestStorageRoots();
       await db.close();
     });
 
@@ -373,6 +376,11 @@ void main() {
           containerName: 'Fushi',
         ),
         isEmpty,
+      );
+      // 宿主开库前按本次启动的位置登记受管根（同 `sandbox_relocation_test`）。
+      registerTestStorageRoots(
+        documents: target.path,
+        support: p.join(sandbox.path, 'C', 'Support'),
       );
       final SandboxRelocationOutcome outcome =
           await SandboxRelocation.reconcile(
@@ -409,6 +417,11 @@ void main() {
           containerName: 'Fushi',
         ),
         isEmpty,
+      );
+      // 宿主开库前按本次启动的位置登记受管根（同 `sandbox_relocation_test`）。
+      registerTestStorageRoots(
+        documents: target.path,
+        support: p.join(sandbox.path, 'C', 'Support'),
       );
       final SandboxRelocationOutcome outcome =
           await SandboxRelocation.reconcile(

@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:isolate';
 
 import 'package:crypto/crypto.dart';
 import 'package:drift/drift.dart' show StringExpressionOperators, Value;
@@ -535,7 +534,7 @@ Uint8List buildLnReaderOnlineEpub(LnReaderOnlineEpubRequest request) {
 /// [LnReaderOnlineLibrary]）带过 isolate 边界。
 Future<Uint8List> buildLnReaderOnlineEpubInBackground(
   LnReaderOnlineEpubRequest request,
-) => Isolate.run<Uint8List>(
+) => runIsolateWithRoots<Uint8List>(
   () => buildLnReaderOnlineEpub(request),
   debugName: 'LnReaderOnlineEpub.build',
 );
@@ -901,10 +900,10 @@ class LnReaderOnlineChapterLoader extends SerialOnlineNovelChapterLoader
 
 /// 后台 isolate 里数解压树第 [index] 章的字数（[EpubBook.chapterCharacterCount]）。
 ///
-/// 顶层函数：方法里的 `Isolate.run` 闭包会和同一方法里引用 `this` 的闭包（事务）
+/// 顶层函数：方法里的 `runIsolateWithRoots` 闭包会和同一方法里引用 `this` 的闭包（事务）
 /// 共享捕获上下文，把持有数据库句柄的加载器带过 isolate 边界、发送失败。
 Future<int> _chapterCharacterCountInBackground(String extractDir, int index) =>
-    Isolate.run(
+    runIsolateWithRoots(
       () => EpubParser.parseFromExtracted(
         extractDir,
       ).chapterCharacterCount(index),

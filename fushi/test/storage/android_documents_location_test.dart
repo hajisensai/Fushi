@@ -11,6 +11,8 @@ import 'package:fushi/src/pages/implementations/android_storage_move_prompt.dart
 import 'package:fushi/src/storage/app_paths.dart';
 import 'package:fushi/src/storage/data_root_migrator.dart';
 
+import '../helpers/test_storage_roots.dart';
+
 /// Android 书库根：一律默认内部（BUG-5492：外部 `Android/data` 书库能被文件管理器 /
 /// 电脑 / 清理工具整树删掉），已在外部的安装沿用锚点并一次性建议移回（数据库始终留在内部）。
 void main() {
@@ -120,11 +122,17 @@ void main() {
     });
 
     tearDown(() {
+      restoreEmptyTestStorageRoots();
       DataRootMigrator.debugForceCopyFallback = false;
       if (tmp.existsSync()) tmp.deleteSync(recursive: true);
     });
 
     Future<void> seedDb(Directory documentsRoot) async {
+      // 按生产宿主登记受管根：迁移前是旧根，迁移提交后按新根再登记（模拟重启）。
+      registerTestStorageRoots(
+        documents: documentsRoot.path,
+        support: support.path,
+      );
       final FushiDatabase db = FushiDatabase.forTestingDirectory(support.path);
       try {
         await db.insertEpubBook(
@@ -219,6 +227,7 @@ void main() {
         isTrue,
         reason: '数据库留在内部',
       );
+      registerTestStorageRoots(documents: newDocs.path, support: support.path);
       expect(await extractDirInDb(), p.join(newDocs.path, 'fushi_books', 'Bk'));
     });
 
@@ -264,6 +273,7 @@ void main() {
       );
       expect(extDocs.existsSync(), isFalse);
       expect(log.existsSync(), isTrue);
+      registerTestStorageRoots(documents: newDocs.path, support: support.path);
       expect(await extractDirInDb(), p.join(newDocs.path, 'fushi_books', 'Bk'));
     });
 

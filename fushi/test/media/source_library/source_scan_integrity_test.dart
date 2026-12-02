@@ -32,6 +32,8 @@ import 'package:fushi_engine/media/video/video_book_repository.dart';
 import 'package:fushi_engine/media/video/video_content_fingerprint.dart';
 import 'package:path/path.dart' as p;
 
+import '../../helpers/test_storage_roots.dart';
+
 import '../../helpers/video_progress_seed.dart';
 
 FushiDatabase _memDb() => FushiDatabase.forTesting(NativeDatabase.memory());
@@ -41,6 +43,7 @@ Future<SourceLibraryRow> _source(
   String root, {
   String kind = 'video',
 }) async {
+  await bindTestDatabaseRoots(db);
   final int id = await db.insertMediaSource(
     MediaSourcesCompanion.insert(
       label: 'Src',

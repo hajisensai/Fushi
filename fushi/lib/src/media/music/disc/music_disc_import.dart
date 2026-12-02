@@ -16,7 +16,6 @@
 library;
 
 import 'dart:io';
-import 'dart:isolate';
 
 import 'package:drift/drift.dart' show Value;
 import 'package:fushi_core/fushi_core.dart';
@@ -274,7 +273,7 @@ List<String> findMusicDiscRoots(String root, {bool recursive = true}) {
 Future<List<String>> findMusicDiscRootsInBackground(
   String root, {
   bool recursive = true,
-}) => Isolate.run(
+}) => runIsolateWithRoots(
   () => findMusicDiscRoots(root, recursive: recursive),
   debugName: 'music-disc-roots',
 );

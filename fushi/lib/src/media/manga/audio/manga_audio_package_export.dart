@@ -12,7 +12,6 @@ library;
 
 import 'dart:convert';
 import 'dart:io';
-import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:fushi_compute/fushi_compute.dart' show ffcSha256File;
@@ -250,7 +249,7 @@ Future<MangaPackageExportVolume> _planVolume(
   final MokuroPayload payload;
   try {
     final String raw = await mangaJson.readAsString();
-    payload = await Isolate.run(() => parseMangaJson(raw));
+    payload = await runIsolateWithRoots(() => parseMangaJson(raw));
   } on Object {
     throw MangaAudioPackageException(
       'unreadable',

@@ -1198,7 +1198,9 @@ void main() {
         'root/$missingTitle/$missingTitle.manga.zip',
       ]);
       expect(
-        await File('${before.extractDir}/pages/1.jpg').readAsBytes(),
+        await File(
+          '${rootRegistry.resolve(before.extractDir!)}/pages/1.jpg',
+        ).readAsBytes(),
         page,
       );
       final EpubBookRow after = (await db.getEpubBook(missingTitle))!;

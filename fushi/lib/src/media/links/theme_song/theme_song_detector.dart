@@ -14,7 +14,6 @@ library;
 
 import 'dart:async';
 import 'dart:io';
-import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:drift/drift.dart' show Value;
@@ -138,7 +137,7 @@ class NativeThemeSongFingerprintEngine implements ThemeSongFingerprintEngine {
   int get version => AudioFingerprinter.instance.version;
 
   @override
-  Future<Uint32List> fingerprintRawPcm(String path) => Isolate.run(
+  Future<Uint32List> fingerprintRawPcm(String path) => runIsolateWithRoots(
     () => AudioFingerprinter.instance.computeRawPcmFile(path),
     debugName: 'theme-song-fingerprint',
   );
@@ -147,7 +146,7 @@ class NativeThemeSongFingerprintEngine implements ThemeSongFingerprintEngine {
   Future<AudioFingerprintMatch?> align(
     Uint32List needle,
     Uint32List haystack,
-  ) => Isolate.run(
+  ) => runIsolateWithRoots(
     () => AudioFingerprinter.instance.align(needle, haystack),
     debugName: 'theme-song-align',
   );

@@ -21,6 +21,8 @@ import 'package:fushi_engine/epub/epub_storage.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 import 'package:path/path.dart' as p;
 
+import '../helpers/test_storage_roots.dart';
+
 /// 统一下载根（BUG-4702）：路径派生、在线漫画跟随下载根、旧位置搬家、改根搬移、
 /// 保留文件后重新入库、备份带走下载根里的漫画。
 void main() {
@@ -391,6 +393,21 @@ void main() {
   });
 
   group('DownloadRootMigrator', () {
+    // 按生产宿主装配：受管根已登记、库定义的根已绑定，当前下载根偏好是旧根；搬成功后
+    // app 再把偏好切到新根（`AppModel.changeDownloadSaveRoot` 的 `_applyDownloadSaveRoot`）。
+    Future<void> useDownloadRoot(String root) =>
+        db.setPref(kDownloadSaveRootPrefKey, PrefCodec.encode(root));
+
+    setUp(() async {
+      registerTestStorageRoots(
+        documents: p.join(temp.path, 'docs'),
+        support: p.join(temp.path, 'support'),
+      );
+      addTearDown(restoreEmptyTestStorageRoots);
+      await bindTestDatabaseRoots(db);
+      await useDownloadRoot(p.join(temp.path, 'old'));
+    });
+
     Future<void> insertBook(String key, String extractDir) => db.insertEpubBook(
       EpubBooksCompanion.insert(
         bookKey: key,
@@ -428,6 +445,7 @@ void main() {
       );
 
       expect(report.succeeded, isTrue, reason: report.detail);
+      await useDownloadRoot(newRoot);
       expect(report.movedDomains, <String>['manga', 'music']);
       expect(
         File(p.join(newRoot, 'manga', 'k1', 'manga.json')).existsSync(),
@@ -470,6 +488,7 @@ void main() {
       ).move(oldRoot: oldRoot, newRoot: newRoot);
 
       expect(report.succeeded, isTrue);
+      await useDownloadRoot(newRoot);
       expect(
         File(p.join(newRoot, 'manga', 'k1', 'a.jpg')).readAsStringSync(),
         'A',

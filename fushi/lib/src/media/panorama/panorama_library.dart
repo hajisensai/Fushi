@@ -16,7 +16,6 @@
 library;
 
 import 'dart:convert';
-import 'dart:isolate';
 
 import 'package:drift/drift.dart';
 import 'package:fushi_core/fushi_core.dart';
@@ -424,7 +423,7 @@ List<String> panoramaSourceKeys(SrsSourceRef? source) {
 /// （[ReaderFushiSource.resolveCoverFilePath]：拼解压目录、大小写不敏感、
 /// `cover.jpg` 等兜底）转成磁盘绝对路径；找不到文件为 null。逐目录列文件，放后台 isolate。
 Future<List<String?>> panoramaResolveBookCovers(List<(String, String?)> books) {
-  return Isolate.run<List<String?>>(
+  return runIsolateWithRoots<List<String?>>(
     () => <String?>[
       for (final (String extractDir, String? coverPath) in books)
         extractDir.isEmpty
@@ -619,7 +618,7 @@ Future<String?> loadPanoramaBookExcerpt({
   // charOffset 是章内绝对字符偏移（-1 = 旧行没有）；normCharOffset 是章内 0–10000 的比例。
   final int charOffset = pos?.charOffset ?? -1;
   final int normOffset = pos?.normCharOffset ?? 0;
-  return Isolate.run<String?>(() {
+  return runIsolateWithRoots<String?>(() {
     final EpubBook book;
     try {
       book = EpubParser.parseFromExtracted(extractDir);

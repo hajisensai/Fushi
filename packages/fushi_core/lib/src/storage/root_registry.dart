@@ -17,6 +17,7 @@
 library;
 
 import 'dart:async';
+import 'dart:isolate';
 
 import 'package:drift/drift.dart' show ResultSetImplementation, TypeConverter;
 import 'package:meta/meta.dart' show visibleForTesting;
@@ -144,6 +145,29 @@ final class RootRegistry {
 
 /// 本 isolate 的根注册表。
 final RootRegistry rootRegistry = RootRegistry._();
+
+/// 在后台 isolate 里跑 [computation]，先把本 isolate 的根登记（宿主受管根 + 库里定义的根）
+/// 原样带过去再跑。
+///
+/// `Isolate.run` / `compute` 起的 isolate 静态字段是全新的，[rootRegistry] 没登记：闭包里
+/// （含它调到的任何函数）一碰路径列的换算就抛 [StateError]。凡是引用 [rootRegistry] 的库，
+/// 后台计算一律经这里，不直接 `Isolate.run` / `compute`（守卫
+/// `isolate_root_registry_guard_test.dart`）。本 isolate 没登记时子 isolate 同样没登记。
+Future<R> runIsolateWithRoots<R>(
+  FutureOr<R> Function() computation, {
+  String? debugName,
+}) {
+  final StorageRootTable? roots = rootRegistry._roots;
+  final DatabaseDefinedRoots databaseRoots = rootRegistry._databaseRoots;
+  return Isolate.run<R>(() {
+    if (roots != null) {
+      rootRegistry
+        ..registerDatabaseRoots(databaseRoots)
+        ..registerRoots(roots);
+    }
+    return computation();
+  }, debugName: debugName);
+}
 
 /// 只用来**起名字**（标题、专辑名从文件名 / 目录名推断）的路径文本：本机解析得了用本机
 /// 路径，否则用逻辑路径里的相对段 / 外部路径 / URI——文件名与上级目录名在两种写法里相同。

@@ -12,7 +12,6 @@ library;
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:drift/drift.dart' show Value;
@@ -122,7 +121,7 @@ MusicAcoustidFingerprinter defaultMusicAcoustidFingerprinter({
           ? durationMs
           : kMusicAcoustidFingerprintLength.inMilliseconds,
     );
-    final String encoded = await Isolate.run(() {
+    final String encoded = await runIsolateWithRoots(() {
       final AudioFingerprinter fp = AudioFingerprinter.instance;
       final Uint32List print = fp.computeRawPcmFile(raw);
       return fp.acoustidEncode(print);

@@ -10,7 +10,6 @@
 library;
 
 import 'dart:io';
-import 'dart:isolate';
 
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_core/fushi_core.dart';
@@ -90,7 +89,7 @@ Future<MangaAudioVolume?> loadMangaAudioVolume(
   final String raw = await json.readAsString();
   final MokuroPayload payload;
   try {
-    payload = await Isolate.run(() => parseMangaJson(raw));
+    payload = await runIsolateWithRoots(() => parseMangaJson(raw));
   } on FormatException {
     return null;
   }

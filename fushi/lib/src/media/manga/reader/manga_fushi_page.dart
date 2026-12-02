@@ -7,7 +7,7 @@ import 'dart:typed_data';
 import 'dart:ui' as ui show Image;
 
 import 'package:drift/drift.dart' show Value;
-import 'package:flutter/foundation.dart' show compute, kDebugMode;
+import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart' hide ModifierKey;
@@ -4051,7 +4051,9 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
             : PanelReadingDirection.ltr,
         prepare: () async {
           final MangaPageBytes page = await session.page(pageIndex);
-          return compute(preprocessPanelPageBytes, page.bytes);
+          return runIsolateWithRoots(
+            () => preprocessPanelPageBytes(page.bytes),
+          );
         },
       );
       if (mounted && generation == _panelGeneration) {

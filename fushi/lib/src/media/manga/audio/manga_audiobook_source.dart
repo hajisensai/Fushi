@@ -11,7 +11,6 @@
 library;
 
 import 'dart:io';
-import 'dart:isolate';
 
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_core/fushi_core.dart';
@@ -99,8 +98,9 @@ bool attachTokenTimingIfAligned(List<AudioCue> stored, List<AudioCue> parsed) {
 Future<MangaAudiobookMatchResult> matchMangaAudiobookInBackground(
   List<MangaAudiobookQueryLine> lines,
   List<MangaAudiobookCue> corpus,
-) =>
-    Isolate.run(() => matchMangaLinesToAudiobook(lines: lines, corpus: corpus));
+) => runIsolateWithRoots(
+  () => matchMangaLinesToAudiobook(lines: lines, corpus: corpus),
+);
 
 /// 按 bookKey 与库里的原始标题给出展示名。
 typedef MangaBookTitleResolver =

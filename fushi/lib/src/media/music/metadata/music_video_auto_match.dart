@@ -16,7 +16,6 @@ library;
 
 import 'dart:async';
 import 'dart:io';
-import 'dart:isolate';
 
 import 'package:flutter/foundation.dart';
 import 'package:fushi/src/media/music/metadata/music_video_service.dart';
@@ -39,7 +38,7 @@ typedef MusicVideoNearbyCollector =
 
 Future<Map<String, MusicVideoNearbyFiles>> _collectInBackground(
   Map<String, List<MusicReleaseVideoCandidate>> dirs,
-) => Isolate.run(
+) => runIsolateWithRoots(
   () => <String, MusicVideoNearbyFiles>{
     for (final MapEntry<String, List<MusicReleaseVideoCandidate>> d
         in dirs.entries)

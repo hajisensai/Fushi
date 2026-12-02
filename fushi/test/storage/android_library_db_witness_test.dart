@@ -9,6 +9,8 @@ import 'package:fushi/src/storage/android_library_db_witness.dart';
 import 'package:fushi/src/storage/android_stray_library_merge.dart';
 import 'package:fushi/src/storage/app_paths.dart';
 
+import '../helpers/test_storage_roots.dart';
+
 /// 拍板台 review-library-anchor-both-roots（承接 BUG-5375 / #4356）：Android 两个书库根
 /// 都有文件时，用主库存量路径作证选根，并把散在落选根里的书并回来。
 void main() {
@@ -211,6 +213,7 @@ void main() {
     });
 
     tearDown(() {
+      restoreEmptyTestStorageRoots();
       if (tmp.existsSync()) tmp.deleteSync(recursive: true);
     });
 
@@ -312,6 +315,11 @@ void main() {
       File(
         p.join(internalRoot.path, 'fushi_books', 'A', 'big.bin.fushi-part'),
       ).writeAsStringSync('half');
+      // 按生产宿主登记受管根：合并在宿主选定书库根（外部）之后跑。
+      registerTestStorageRoots(
+        documents: externalRoot.path,
+        support: support.path,
+      );
       await seed(<String, Directory>{'A': externalRoot, 'New': internalRoot});
 
       final FushiDatabase db = FushiDatabase.forTestingDirectory(support.path);

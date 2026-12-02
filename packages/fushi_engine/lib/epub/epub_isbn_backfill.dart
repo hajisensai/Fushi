@@ -1,5 +1,3 @@
-import 'dart:isolate';
-
 import 'package:fushi_core/fushi_core.dart';
 
 import 'package:fushi_engine/epub/epub_parser.dart';
@@ -28,7 +26,7 @@ Future<int> backfillEpubIsbns(FushiDatabase db) async {
             (bookKey: b.bookKey, extractDir: dir),
       ];
   if (pending.isEmpty) return 0;
-  final List<_IsbnReadResult> results = await Isolate.run(
+  final List<_IsbnReadResult> results = await runIsolateWithRoots(
     () => <_IsbnReadResult>[
       for (final ({String bookKey, String extractDir}) book in pending)
         _readIsbn(book.bookKey, book.extractDir),

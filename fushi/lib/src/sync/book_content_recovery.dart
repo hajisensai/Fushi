@@ -1,6 +1,5 @@
 import 'dart:convert';
 import 'dart:io';
-import 'dart:isolate';
 
 import 'package:fushi/src/media/manga/library/online_manga_library_entry.dart';
 import 'package:fushi/src/sync/sync_resource_locks.dart';
@@ -124,7 +123,7 @@ class BookContentRecovery {
   }
 
   static Future<List<EpubBookRow>> _scanMissing(List<EpubBookRow> books) =>
-      Isolate.run(
+      runIsolateWithRoots(
         () => books.where((EpubBookRow book) {
           if (p.basename(
                 p.dirname(
@@ -147,7 +146,7 @@ class BookContentRecovery {
     EpubBookRow book,
     String packagePath,
     String stagePath,
-  ) => Isolate.run(() => _stage(book, packagePath, stagePath));
+  ) => runIsolateWithRoots(() => _stage(book, packagePath, stagePath));
 
   static bool _isManagedChild(String path, String root) =>
       p.isAbsolute(path) && p.equals(p.dirname(p.normalize(path)), root);

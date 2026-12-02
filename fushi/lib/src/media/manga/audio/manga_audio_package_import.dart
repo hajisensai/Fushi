@@ -18,7 +18,6 @@ library;
 
 import 'dart:convert';
 import 'dart:io';
-import 'dart:isolate';
 
 import 'package:crypto/crypto.dart' show sha1;
 import 'package:fushi_compute/fushi_compute.dart' show ffcSha256File;
@@ -282,7 +281,7 @@ Future<MokuroPayload?> _readPayload(File mangaJson) async {
   if (!await mangaJson.exists()) return null;
   try {
     final String raw = await mangaJson.readAsString();
-    return await Isolate.run(() => parseMangaJson(raw));
+    return await runIsolateWithRoots(() => parseMangaJson(raw));
   } on Object {
     return null;
   }

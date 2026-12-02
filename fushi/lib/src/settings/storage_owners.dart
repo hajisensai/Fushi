@@ -11,7 +11,6 @@ library;
 
 import 'dart:async';
 import 'dart:io';
-import 'dart:isolate';
 
 import 'package:flutter/foundation.dart' show Listenable;
 import 'package:fushi_audio/fushi_audio.dart' show AudiobookStorage;
@@ -170,7 +169,7 @@ String? Function() _reclaimScratchSessionJob(
 /// `fushi_sessions` 的目录），不另外去问 fushi_core 的专属临时根：宿主报告的根是唯一
 /// 判据，换了根（测试注入的根、无头服务端的根）就不会把别处的会话算进来。
 class ScratchSessionsOwner extends StorageAreaOwner with StorageEntryOwner {
-  const ScratchSessionsOwner({this.run = Isolate.run});
+  const ScratchSessionsOwner({this.run = runIsolateWithRoots});
 
   final StorageIsolateRunner run;
 
@@ -787,7 +786,7 @@ class InterconnectSyncDataOwner extends StorageAreaOwner
 
   static Future<InterconnectSyncDataUsage> _measureInIsolate(
     String syncDataDir,
-  ) => Isolate.run(() => measureInterconnectSyncData(syncDataDir));
+  ) => runIsolateWithRoots(() => measureInterconnectSyncData(syncDataDir));
 
   @override
   StorageCategoryId get category => StorageCategoryId.database;
@@ -1054,7 +1053,7 @@ class EpubImageIndexStorageOwner extends StorageAreaOwner
 
   static Future<EpubImageIndexClearResult> _clearInBackground(
     String cacheDir,
-  ) => Isolate.run(() => clearEpubImageIndexCache(Directory(cacheDir)));
+  ) => runIsolateWithRoots(() => clearEpubImageIndexCache(Directory(cacheDir)));
 
   /// 线上 `kind` 名。
   static const String kWireKind = 'epubImageIndex';

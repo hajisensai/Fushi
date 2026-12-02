@@ -33,7 +33,6 @@
 
 import 'dart:convert';
 import 'dart:io';
-import 'dart:isolate';
 
 import 'package:collection/collection.dart' show MapEquality;
 import 'package:drift/drift.dart' show Value;
@@ -1437,7 +1436,7 @@ ScanPlan planScanFromFileList(
 /// gap-scanner-5）。列目录本身仍在调用方 isolate（iOS 安全作用域书签只在授予它的
 /// isolate 里有效，未实测前不搬）。
 ///
-/// 写成独立顶层函数：传给 [Isolate.run] 的闭包只捕获这里的参数，不会把扫描器实例
+/// 写成独立顶层函数：传给 [runIsolateWithRoots] 的闭包只捕获这里的参数，不会把扫描器实例
 /// （数据库、通道）带进消息拷贝。返回过滤后的条目（导入阶段还要按扩展名挑字幕等）与
 /// 归类结果。
 Future<({List<SourceFileEntry> entries, ScanPlan plan})>
@@ -1453,7 +1452,7 @@ classifySourceListingInBackground(
   bool collectPureAudio = false,
   bool includePdf = true,
   String subtitleLanguage = '',
-}) => Isolate.run(() {
+}) => runIsolateWithRoots(() {
   final List<SourceFileEntry> entries = excludeSourceJunkEntries(
     excludeSourceIncomingEntries(
       listed,
@@ -1672,7 +1671,7 @@ class _BookSourceIdentity {
     if (item.isPdf) return fallback;
     if (!isLocal) return null;
     final String path = item.bookPath;
-    final String? title = await Isolate.run(
+    final String? title = await runIsolateWithRoots(
       () => EpubParser.readTitleSync(path),
     );
     return title ?? fallback;

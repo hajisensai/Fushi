@@ -19,6 +19,8 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/source_library/source_entry_store.dart';
 import 'package:path/path.dart' as p;
 
+import '../../helpers/test_storage_roots.dart';
+
 void main() {
   late Directory tmp;
   late FushiDatabase db;
@@ -53,6 +55,7 @@ void main() {
         setup: (dynamic raw) => raw.execute('PRAGMA foreign_keys = ON'),
       ),
     );
+    await bindTestDatabaseRoots(db);
   });
 
   tearDown(() async {

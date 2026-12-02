@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
@@ -495,7 +494,7 @@ Uint8List buildWebNovelEpub(WebNovelEpubRequest request) {
 /// 新建 / 就地重建在 UI isolate 上同步读旧解压树的每一章、再同步打 ZIP，长连载
 /// 追一章界面就停一下）。产物经 `Isolate.exit` 交回，不拷贝。
 Future<Uint8List> buildWebNovelEpubInBackground(WebNovelEpubRequest request) =>
-    Isolate.run<Uint8List>(
+    runIsolateWithRoots<Uint8List>(
       () => buildWebNovelEpub(request),
       debugName: 'web-novel-epub',
     );

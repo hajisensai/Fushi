@@ -222,7 +222,18 @@ void main() {
       );
       expect(
         await _col(db, 'SELECT path_key FROM music_tracks GROUP BY path_key'),
-        <String>[musicTrackPathKey(x.a)],
+        <String>[
+          // v183 起比较键按库内逻辑路径算（BUG-5806）：落在登记来源下的曲目是
+          // `fushi-src://<id>/<rel>`，否则是规范化后的外部路径。
+          musicTrackStoredPathKey(
+            StoredPath.parse(
+              (await _col(
+                db,
+                'SELECT path FROM music_tracks ORDER BY track_uid LIMIT 1',
+              )).single,
+            ),
+          ),
+        ],
       );
     }
 

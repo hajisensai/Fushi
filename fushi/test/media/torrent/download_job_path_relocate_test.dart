@@ -22,6 +22,8 @@ import 'package:fushi_engine/media/video/download/video_download_path_mapping.da
 import 'package:fushi_engine/media/video/video_book_repository.dart';
 import 'package:path/path.dart' as p;
 
+import '../../helpers/test_storage_roots.dart';
+
 /// 只实现改名 / 移动 / 列文件三条路径的后端：恒成功。
 class _OkBackend implements TorrentBackend {
   _OkBackend(this.files);
@@ -299,8 +301,14 @@ void main() {
         ..createSync(recursive: true);
       oldSupport = Directory(p.join(tmp.path, 'support'))
         ..createSync(recursive: true);
+      // 按生产宿主登记受管根：开库写路径时是旧根，迁移后按新根再登记（模拟重启）。
+      registerTestStorageRoots(
+        documents: oldDocs.path,
+        support: oldSupport.path,
+      );
     });
     tearDown(() {
+      restoreEmptyTestStorageRoots();
       if (tmp.existsSync()) tmp.deleteSync(recursive: true);
     });
 
@@ -351,6 +359,7 @@ void main() {
           documentsScopeEntries: AppPaths.fushiOwnedDocumentsEntries,
         );
       }
+      registerTestStorageRoots(documents: newDocs, support: oldSupport.path);
       final FushiDatabase post = FushiDatabase.forTestingDirectory(
         oldSupport.path,
       );
@@ -435,6 +444,7 @@ void main() {
         newSupportRoot: oldSupport.path,
         documentsScopeEntries: AppPaths.fushiOwnedDocumentsEntries,
       );
+      registerTestStorageRoots(documents: newDocs, support: oldSupport.path);
 
       final FushiDatabase post = FushiDatabase.forTestingDirectory(
         oldSupport.path,

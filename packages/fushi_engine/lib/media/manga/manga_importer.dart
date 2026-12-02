@@ -1,6 +1,5 @@
 import 'dart:convert';
 import 'dart:io';
-import 'dart:isolate';
 
 import 'package:drift/drift.dart';
 import 'package:path/path.dart' as p;
@@ -297,7 +296,9 @@ class MangaImporter {
     String relativeUrl,
   ) async {
     final Uint8List bytes = await src.readAsBytes();
-    final Uint8List? png = await Isolate.run(() => encodeImageAsPng(bytes));
+    final Uint8List? png = await runIsolateWithRoots(
+      () => encodeImageAsPng(bytes),
+    );
     if (png == null) {
       throw MangaImportException('Could not decode manga page: $relativeUrl');
     }
