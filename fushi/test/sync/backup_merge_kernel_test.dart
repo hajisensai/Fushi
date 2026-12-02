@@ -15,6 +15,7 @@ import 'package:fushi_engine/sync/sync_manifest_codec.dart'
 import 'package:fushi_engine/sync/tag_sync.dart';
 import 'package:path/path.dart' as p;
 
+import 'helpers/backup_merge_source.dart';
 import 'temp_dir_cleanup.dart';
 
 /// 架构重构 B7：合集 / 标签 / 作品图谱的备份合并走同步内核。
@@ -107,6 +108,7 @@ void main() {
     );
     await BackupMergeEngine(
       BackupMergeTarget(t),
+      source: await mergeSourceOf(t),
       fillMissingOnly: fillMissingOnly,
     ).merge();
     await t.customStatement('DETACH DATABASE mergesrc');

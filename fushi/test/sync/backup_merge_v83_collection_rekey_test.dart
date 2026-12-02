@@ -8,6 +8,7 @@ import 'package:fushi/src/sync/backup_merge_target.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
 
+import 'helpers/backup_merge_source.dart';
 import 'temp_dir_cleanup.dart';
 
 /// v83 备份合并合集换键回归测试（data-layer-stage2-plan.md §4/§6 缺口 2）。
@@ -56,7 +57,10 @@ void main() {
   Future<void> attachAndMerge(FushiDatabase target, String srcDbPath) async {
     final String safe = srcDbPath.replaceAll(r'\', '/').replaceAll("'", "''");
     await target.customStatement("ATTACH DATABASE '$safe' AS mergesrc");
-    await BackupMergeEngine(BackupMergeTarget(target)).merge();
+    await BackupMergeEngine(
+      BackupMergeTarget(target),
+      source: await mergeSourceOf(target),
+    ).merge();
     await target.customStatement('DETACH DATABASE mergesrc');
   }
 

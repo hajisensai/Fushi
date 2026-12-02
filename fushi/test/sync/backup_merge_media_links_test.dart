@@ -7,6 +7,7 @@ import 'package:fushi/src/sync/backup_merge_target.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
 
+import 'helpers/backup_merge_source.dart';
 import 'temp_dir_cleanup.dart';
 
 /// v129 作品图谱的备份合并导入：端点里的合集 id / 游戏 id 是 src 库的本地身份，
@@ -27,7 +28,10 @@ void main() {
   Future<void> attachAndMerge(FushiDatabase target, String srcDbPath) async {
     final String safe = srcDbPath.replaceAll(r'\', '/').replaceAll("'", "''");
     await target.customStatement("ATTACH DATABASE '$safe' AS mergesrc");
-    await BackupMergeEngine(BackupMergeTarget(target)).merge();
+    await BackupMergeEngine(
+      BackupMergeTarget(target),
+      source: await mergeSourceOf(target),
+    ).merge();
     await target.customStatement('DETACH DATABASE mergesrc');
   }
 

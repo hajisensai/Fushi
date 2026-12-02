@@ -1801,43 +1801,51 @@ class BackupRestoreService {
       for (int i = 0; i < books.length; i++) {
         if (!reachable.bookFiles[i]) booksWithoutFiles.add(books[i].bookKey);
       }
+    } on Object {
+      await srcMigrate.close();
+      rethrow;
+    }
+
+    // 迁好的备份库连接一直开到合并结束，包成只读视图交给引擎（[BackupMergeSource]）。
+    try {
+      final File currentDb = File(dbPath);
+      if (currentDb.existsSync()) await currentDb.copy(bakPath);
+      await sidecar.writeAsString(
+        jsonEncode(<String, dynamic>{
+          'mode': 'merge',
+          'mergeSrc': mergeSrcPath,
+        }),
+      );
+
+      final FushiDatabase db = FushiDatabase.open(
+        dbDirectory,
+        access: _backupAccess,
+      );
+      try {
+        final String safeSrc = mergeSrcPath
+            .replaceAll(r'\', '/')
+            .replaceAll("'", "''");
+        await db.customStatement("ATTACH DATABASE '$safeSrc' AS mergesrc");
+        try {
+          await BackupMergeEngine(
+            BackupMergeTarget(db),
+            source: BackupMergeSource(srcMigrate),
+            carriedVideoSourcePaths: reachableVideos,
+            enabledCategoryNames: overwriteSnapshotCategories
+                .map((BackupCategory c) => c.name)
+                .toSet(),
+            fillMissingOnly: true,
+            excludedBookKeys: booksWithoutFiles,
+          ).merge();
+        } finally {
+          await db.customStatement('DETACH DATABASE mergesrc');
+        }
+        await db.customStatement('PRAGMA wal_checkpoint(TRUNCATE)');
+      } finally {
+        await db.close();
+      }
     } finally {
       await srcMigrate.close();
-    }
-    await _safeDelete('$mergeSrcPath-wal');
-    await _safeDelete('$mergeSrcPath-shm');
-
-    final File currentDb = File(dbPath);
-    if (currentDb.existsSync()) await currentDb.copy(bakPath);
-    await sidecar.writeAsString(
-      jsonEncode(<String, dynamic>{'mode': 'merge', 'mergeSrc': mergeSrcPath}),
-    );
-
-    final FushiDatabase db = FushiDatabase.open(
-      dbDirectory,
-      access: _backupAccess,
-    );
-    try {
-      final String safeSrc = mergeSrcPath
-          .replaceAll(r'\', '/')
-          .replaceAll("'", "''");
-      await db.customStatement("ATTACH DATABASE '$safeSrc' AS mergesrc");
-      try {
-        await BackupMergeEngine(
-          BackupMergeTarget(db),
-          carriedVideoSourcePaths: reachableVideos,
-          enabledCategoryNames: overwriteSnapshotCategories
-              .map((BackupCategory c) => c.name)
-              .toSet(),
-          fillMissingOnly: true,
-          excludedBookKeys: booksWithoutFiles,
-        ).merge();
-      } finally {
-        await db.customStatement('DETACH DATABASE mergesrc');
-      }
-      await db.customStatement('PRAGMA wal_checkpoint(TRUNCATE)');
-    } finally {
-      await db.close();
     }
 
     await _safeDelete(mergeSrcPath);
@@ -1954,13 +1962,13 @@ class BackupRestoreService {
         mergeSrcPath,
         access: _backupAccess,
       );
+      // 迁好的连接一直开到主库合并结束，包成只读视图交给引擎（[BackupMergeSource]）。
       try {
         await srcMigrate.customStatement('PRAGMA user_version');
-      } finally {
+      } on Object {
         await srcMigrate.close();
+        rethrow;
       }
-      await _safeDelete('$mergeSrcPath-wal');
-      await _safeDelete('$mergeSrcPath-shm');
 
       // 2b) 复习：解出备份里的复习数据（新形态清单 / 协议 3 `srs.db` / 主库老表里有数据的 profile；都没有 = null，
       //     不打开本机复习库），有才要求本机复习库能接受合并（[_checkSrsLibraryRestorable]）。都在快照 / 改主库之前：
@@ -1986,6 +1994,7 @@ class BackupRestoreService {
           }
         }
       } on Object {
+        await srcMigrate.close();
         await _safeDelete(mergeSrcPath);
         await _safeDelete('$mergeSrcPath-wal');
         await _safeDelete('$mergeSrcPath-shm');
@@ -1994,48 +2003,53 @@ class BackupRestoreService {
 
       List<SrsBackupMergeResult> srsResults = const <SrsBackupMergeResult>[];
       try {
-        // 3) Snapshot the live DB for manual recovery + drop the crash-cleanup
-        //    sidecar BEFORE mutating the live DB.
-        final File currentDb = File(dbPath);
-        if (currentDb.existsSync()) {
-          await currentDb.copy(bakPath);
-        }
-        await sidecar.writeAsString(
-          jsonEncode(<String, dynamic>{
-            'mode': 'merge',
-            'mergeSrc': mergeSrcPath,
-          }),
-        );
-
-        // 4) Open the live DB, ATTACH the backup, run the whole row merge in one
-        //    transaction (rolled back on any failure -> DB unchanged).
-        final FushiDatabase db = FushiDatabase.open(
-          dbDirectory,
-          access: _backupAccess,
-        );
         try {
-          final String safeSrc = mergeSrcPath
-              .replaceAll(r'\', '/')
-              .replaceAll("'", "''");
-          await db.customStatement("ATTACH DATABASE '$safeSrc' AS mergesrc");
-          try {
-            // TODO-1261: only import video rows whose file travelled (or streaming
-            // URLs) so a backup never lands a dead "empty video" shell. The carried
-            // set is the exact video files packed by export (meta.videoFiles keys).
-            await BackupMergeEngine(
-              BackupMergeTarget(db),
-              carriedVideoSourcePaths:
-                  meta?.videoFiles.keys.toSet() ?? const <String>{},
-              enabledCategoryNames: enabledCategoryNames,
-              adoptSourcePreferences: adoptSourcePreferences,
-              mergePortableSettings: mergePortableSettings,
-            ).merge();
-          } finally {
-            await db.customStatement('DETACH DATABASE mergesrc');
+          // 3) Snapshot the live DB for manual recovery + drop the crash-cleanup
+          //    sidecar BEFORE mutating the live DB.
+          final File currentDb = File(dbPath);
+          if (currentDb.existsSync()) {
+            await currentDb.copy(bakPath);
           }
-          await db.customStatement('PRAGMA wal_checkpoint(TRUNCATE)');
+          await sidecar.writeAsString(
+            jsonEncode(<String, dynamic>{
+              'mode': 'merge',
+              'mergeSrc': mergeSrcPath,
+            }),
+          );
+
+          // 4) Open the live DB, ATTACH the backup, run the whole row merge in one
+          //    transaction (rolled back on any failure -> DB unchanged).
+          final FushiDatabase db = FushiDatabase.open(
+            dbDirectory,
+            access: _backupAccess,
+          );
+          try {
+            final String safeSrc = mergeSrcPath
+                .replaceAll(r'\', '/')
+                .replaceAll("'", "''");
+            await db.customStatement("ATTACH DATABASE '$safeSrc' AS mergesrc");
+            try {
+              // TODO-1261: only import video rows whose file travelled (or streaming
+              // URLs) so a backup never lands a dead "empty video" shell. The carried
+              // set is the exact video files packed by export (meta.videoFiles keys).
+              await BackupMergeEngine(
+                BackupMergeTarget(db),
+                source: BackupMergeSource(srcMigrate),
+                carriedVideoSourcePaths:
+                    meta?.videoFiles.keys.toSet() ?? const <String>{},
+                enabledCategoryNames: enabledCategoryNames,
+                adoptSourcePreferences: adoptSourcePreferences,
+                mergePortableSettings: mergePortableSettings,
+              ).merge();
+            } finally {
+              await db.customStatement('DETACH DATABASE mergesrc');
+            }
+            await db.customStatement('PRAGMA wal_checkpoint(TRUNCATE)');
+          } finally {
+            await db.close();
+          }
         } finally {
-          await db.close();
+          await srcMigrate.close();
         }
 
         // 4b) 复习：主库提交之后逐份落进本机新代库（内核命令，各自一个写事务；幂等，中途失败重跑即收敛）。备份不带
@@ -2251,24 +2265,27 @@ class BackupRestoreService {
         tmpSrc,
         access: _backupAccess,
       );
+      // 迁好的连接一直开到预览结束，包成只读视图交给引擎（[BackupMergeSource]）。
       try {
         await srcMigrate.customStatement('PRAGMA user_version');
+        final String safeSrc = tmpSrc
+            .replaceAll(r'\', '/')
+            .replaceAll("'", "''");
+        await liveDb.customStatement(
+          "ATTACH DATABASE '$safeSrc' AS previewsrc",
+        );
+        try {
+          return await BackupMergeEngine(
+            BackupMergeTarget(liveDb),
+            source: BackupMergeSource(srcMigrate),
+            srcAlias: 'previewsrc',
+            carriedVideoSourcePaths: carriedVideoSourcePaths,
+          ).preview();
+        } finally {
+          await liveDb.customStatement('DETACH DATABASE previewsrc');
+        }
       } finally {
         await srcMigrate.close();
-      }
-      await _safeDelete('$tmpSrc-wal');
-      await _safeDelete('$tmpSrc-shm');
-
-      final String safeSrc = tmpSrc.replaceAll(r'\', '/').replaceAll("'", "''");
-      await liveDb.customStatement("ATTACH DATABASE '$safeSrc' AS previewsrc");
-      try {
-        return await BackupMergeEngine(
-          BackupMergeTarget(liveDb),
-          srcAlias: 'previewsrc',
-          carriedVideoSourcePaths: carriedVideoSourcePaths,
-        ).preview();
-      } finally {
-        await liveDb.customStatement('DETACH DATABASE previewsrc');
       }
     } catch (e, st) {
       // Never block the import on a preview failure — fall back to a generic

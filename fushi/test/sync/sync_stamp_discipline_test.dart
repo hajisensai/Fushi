@@ -11,6 +11,7 @@ import 'package:fushi_engine/sync/aggregate_merge_service.dart';
 import 'package:fushi_engine/sync/aggregate_snapshot.dart';
 import 'package:path/path.dart' as p;
 
+import 'helpers/backup_merge_source.dart';
 import 'temp_dir_cleanup.dart';
 
 /// 架构重构 B7 / 第 0 批遗留（§6）：可移植设置合并、学习事实段合并的时间戳裸比较，
@@ -392,6 +393,7 @@ void main() {
       await target.customStatement("ATTACH DATABASE '$safe' AS mergesrc");
       await BackupMergeEngine(
         BackupMergeTarget(target),
+        source: await mergeSourceOf(target),
         mergePortableSettings: true,
       ).merge();
       await target.customStatement('DETACH DATABASE mergesrc');

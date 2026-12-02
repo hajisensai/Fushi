@@ -8,6 +8,7 @@ import 'package:fushi/src/sync/backup_merge_target.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
 
+import 'helpers/backup_merge_source.dart';
 import 'temp_dir_cleanup.dart';
 
 /// BUG-5392（反馈 AXlWkmbUmY / hfLuOcL7n0）：合并导入把 `epub_books` /
@@ -102,7 +103,10 @@ void main() {
   Future<void> attachAndMerge(FushiDatabase target, String srcDbPath) async {
     final String safe = srcDbPath.replaceAll(r'\', '/').replaceAll("'", "''");
     await target.customStatement("ATTACH DATABASE '$safe' AS mergesrc");
-    await BackupMergeEngine(BackupMergeTarget(target)).merge();
+    await BackupMergeEngine(
+      BackupMergeTarget(target),
+      source: await mergeSourceOf(target),
+    ).merge();
     await target.customStatement('DETACH DATABASE mergesrc');
   }
 

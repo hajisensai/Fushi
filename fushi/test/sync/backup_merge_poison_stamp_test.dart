@@ -7,6 +7,7 @@ import 'package:fushi/src/sync/backup_merge_target.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
 
+import 'helpers/backup_merge_source.dart';
 import 'temp_dir_cleanup.dart';
 
 /// BUG-5612：备份合并（merge 模式）的 LWW 比较没有毒戳防护。
@@ -79,6 +80,7 @@ void main() {
     await attach(target, srcDbPath);
     await BackupMergeEngine(
       BackupMergeTarget(target),
+      source: await mergeSourceOf(target),
       fillMissingOnly: fillMissingOnly,
     ).merge();
     await target.customStatement('DETACH DATABASE mergesrc');
@@ -133,9 +135,13 @@ void main() {
     await attach(target, srcDbPath);
     final BackupMergePreview preview = await BackupMergeEngine(
       BackupMergeTarget(target),
+      source: await mergeSourceOf(target),
     ).preview();
     expect(preview.updatedReaderPositions, 0);
-    await BackupMergeEngine(BackupMergeTarget(target)).merge();
+    await BackupMergeEngine(
+      BackupMergeTarget(target),
+      source: await mergeSourceOf(target),
+    ).merge();
     await target.customStatement('DETACH DATABASE mergesrc');
 
     final ReaderPositionRow? pos = await target.getReaderPosition('tgt-uid');
@@ -307,12 +313,14 @@ void main() {
     await attach(target, srcDbPath);
     final BackupMergePreview preview = await BackupMergeEngine(
       BackupMergeTarget(target),
+      source: await mergeSourceOf(target),
       excludedBookKeys: excluded,
     ).preview();
     expect(preview.updatedReaderPositions, 1);
     expect(preview.newEpubBooks, 0);
     await BackupMergeEngine(
       BackupMergeTarget(target),
+      source: await mergeSourceOf(target),
       excludedBookKeys: excluded,
     ).merge();
     await target.customStatement('DETACH DATABASE mergesrc');

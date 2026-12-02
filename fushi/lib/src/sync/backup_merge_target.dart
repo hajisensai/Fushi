@@ -337,35 +337,15 @@ final class BackupMergeTarget {
     'WHERE id = ?',
     <Object?>[createdAt, coverSource, collectionId],
   );
-
-  // ---- 备份库 -------------------------------------------------------------
-
-  /// 本连接上 ATTACH 成 [alias] 的备份库文件，另开一条连接、只给只读视图。
-  Future<BackupMergeSource> openSource(String alias) async {
-    final QueryRow row = await _db
-        .customSelect(
-          'SELECT file FROM pragma_database_list WHERE name = ?',
-          variables: <Variable<Object>>[Variable<String>(alias)],
-        )
-        .getSingle();
-    final String path = row.read<String>('file');
-    if (path.isEmpty) {
-      throw StateError('backup merge source "$alias" is not a file');
-    }
-    return BackupMergeSource._(
-      FushiDatabase.openFile(
-        path,
-        access: const StorageWriteAccess.exempt('待合并的备份库：合并前物化清单，只读不写'),
-        isMainProcess: false,
-      ),
-    );
-  }
 }
 
-/// 待合并备份库的只读视图：合并前在它上面物化清单类种类的清单。开库没有只读模式（打开
-/// 时照常跑 open 钩子——备份在 ATTACH 前已迁到当前 schema，迁移是空操作），这里只给读。
+/// 待合并备份库的只读视图：合并前在它上面物化清单类种类的清单。
+///
+/// 库由恢复流程自己开、自己关：它本来就要先开一次备份库把它迁到当前 schema，同一个
+/// 连接一直开到合并结束、包成这个视图交给引擎，备份库不再为合并另开一次。开库没有只读
+/// 模式，所以只读靠这个类型：视图上只有读。
 final class BackupMergeSource {
-  BackupMergeSource._(this._db);
+  BackupMergeSource(this._db);
 
   final FushiDatabase _db;
 
@@ -381,6 +361,4 @@ final class BackupMergeSource {
       _db.getAllMediaCollections();
 
   Future<GameIdentityIndex> gameIdentityIndex() => GameIdentityIndex.load(_db);
-
-  Future<void> close() => _db.close();
 }

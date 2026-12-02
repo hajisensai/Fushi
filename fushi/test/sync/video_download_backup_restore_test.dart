@@ -10,6 +10,7 @@ import 'package:fushi/src/sync/backup_service.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
 
+import 'helpers/backup_merge_source.dart';
 import 'temp_dir_cleanup.dart';
 
 void main() {
@@ -384,7 +385,10 @@ void main() {
           .replaceAll(r'\', '/')
           .replaceAll("'", "''");
       await target.customStatement("ATTACH DATABASE '$safePath' AS mergesrc");
-      await BackupMergeEngine(BackupMergeTarget(target)).merge();
+      await BackupMergeEngine(
+        BackupMergeTarget(target),
+        source: await mergeSourceOf(target),
+      ).merge();
 
       for (final String table in mergeSkippedDeviceLocalTableNames()) {
         if (!table.startsWith('video_download_')) continue;

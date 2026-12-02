@@ -45,12 +45,6 @@ abstract final class StorageWriteAccessLedger {
       '数据目录搬家：独占已关的库在新位置上改写路径（迁移临时库）',
     ),
     Allowance(
-      'fushi/lib/src/sync/backup_merge_target.dart',
-      exemptOpen,
-      1,
-      _backup,
-    ),
-    Allowance(
       'fushi/lib/src/sync/backup_service.dart',
       exemptOpen,
       10,

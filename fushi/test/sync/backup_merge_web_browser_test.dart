@@ -8,6 +8,7 @@ import 'package:fushi/src/sync/backup_merge_target.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
 
+import 'helpers/backup_merge_source.dart';
 import 'temp_dir_cleanup.dart';
 
 /// v128 内置浏览器历史 / 书签的备份合并导入（真实 ATTACH + [BackupMergeEngine.merge]）：
@@ -35,7 +36,10 @@ void main() {
     final String safe = srcPath.replaceAll(r'\', '/').replaceAll("'", "''");
     await target.customStatement("ATTACH DATABASE '$safe' AS mergesrc");
     try {
-      await BackupMergeEngine(BackupMergeTarget(target)).merge();
+      await BackupMergeEngine(
+        BackupMergeTarget(target),
+        source: await mergeSourceOf(target),
+      ).merge();
     } finally {
       await target.customStatement('DETACH DATABASE mergesrc');
     }

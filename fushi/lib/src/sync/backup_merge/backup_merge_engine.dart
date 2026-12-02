@@ -102,6 +102,7 @@ class BackupMergeEngine {
   /// 门面上的内核落地函数写（架构重构 B7 收口）。
   BackupMergeEngine(
     this._target, {
+    required BackupMergeSource source,
     String srcAlias = 'mergesrc',
     Set<String> carriedVideoSourcePaths = const <String>{},
     Set<String>? enabledCategoryNames,
@@ -109,7 +110,8 @@ class BackupMergeEngine {
     bool mergePortableSettings = false,
     bool fillMissingOnly = false,
     Set<String> excludedBookKeys = const <String>{},
-  }) : _srcAlias = srcAlias,
+  }) : _source = source,
+       _srcAlias = srcAlias,
        _mergePortableSettings = mergePortableSettings,
        _fillMissingOnly = fillMissingOnly,
        _excludedBookKeys = excludedBookKeys,
@@ -118,6 +120,10 @@ class BackupMergeEngine {
        _adoptSourcePreferences = adoptSourcePreferences;
 
   final BackupMergeTarget _target;
+
+  /// 备份库的只读视图（[BackupMergeSource]）：与 [_srcAlias] 是同一份库，由调用方开、
+  /// 迁到当前 schema、在合并结束后关。
+  final BackupMergeSource _source;
   final String _srcAlias;
 
   /// 是否把源库的 `preferences` 整体接管过来（**只有同机换包名的迁移**该开）。
@@ -395,8 +401,8 @@ class BackupMergeEngine {
   /// 在备份库上物化清单类种类的清单（架构重构 B7）：与在线同步读本机清单是同一个
   /// loader（[HostedManifestKind.loadLocal]），只是读的是另一份库。
   ///
-  /// 备份库经门面另开一条连接、只拿只读视图（[BackupMergeTarget.openSource]）。连接在
-  /// 主库事务开始**之前**打开、读完即关：备份库在合并期间不变，物化与落地之间没有竞态。
+  /// 读的是调用方交来的只读视图（[_source]），在主库事务开始**之前**读完：备份库在合并
+  /// 期间不变，物化与落地之间没有竞态。
   ///
   /// 物化的是跨端身份（书 wire 键、合集自然键、游戏跨端身份），所以两库各自的自增
   /// id 不需要映射表。游戏端点（合集成员的裸 `galgames.id`、标签宿主与作品图谱端点的
@@ -405,50 +411,46 @@ class BackupMergeEngine {
   /// `design-b7-backup-game-identity`，2026-12-02 已拍板），一次合并里每一行游戏数据都
   /// 落到同一款本机游戏上。
   Future<_SourceManifests> _materializeSourceManifests() async {
-    final BackupMergeSource view = await _target.openSource(_srcAlias);
-    try {
-      final Map<SyncKindId, CanonicalJsonManifest> manifests =
-          <SyncKindId, CanonicalJsonManifest>{};
-      for (final SyncKind kind in kSyncKinds) {
-        if (backupMergeCoverageOf(kind.id) is! BackupMergeViaKernel) continue;
-        manifests[kind.id] = switch (kind.manifest) {
-          final HostedManifestKind<CanonicalJsonManifest> hosted =>
-            await view.loadManifest(hosted),
-          _ => throw StateError(
-            'backup merge: ${kind.id.name} is declared kernel-merged but has '
-            'no hosted manifest kind',
-          ),
-        };
-      }
-      final CollectionBookIdentityIndex ids = await view
-          .collectionBookIdentityIndex();
-      final Map<(String, String), _CollectionCarry> carry =
-          <(String, String), _CollectionCarry>{};
-      final List<MediaCollectionRow> collections = List<MediaCollectionRow>.of(
-        await view.allMediaCollections(),
-      )..sort((MediaCollectionRow a, MediaCollectionRow b) => a.id - b.id);
-      for (final MediaCollectionRow c in collections) {
-        final String? cover = c.coverSource;
-        final int bar = cover?.indexOf('|') ?? -1;
-        carry.putIfAbsent(
-          (c.name, c.collectionType),
-          () => _CollectionCarry(
-            createdAt: c.createdAt,
-            coverMediaType: bar > 0 ? cover!.substring(0, bar) : null,
-            coverWireKey: bar > 0
-                ? ids.wireKey(
-                    cover!.substring(0, bar),
-                    cover.substring(bar + 1),
-                  )
-                : null,
-            coverVerbatim: bar > 0 ? null : cover,
-          ),
-        );
-      }
-      return _SourceManifests(manifests, carry, await view.gameIdentityIndex());
-    } finally {
-      await view.close();
+    final Map<SyncKindId, CanonicalJsonManifest> manifests =
+        <SyncKindId, CanonicalJsonManifest>{};
+    for (final SyncKind kind in kSyncKinds) {
+      if (backupMergeCoverageOf(kind.id) is! BackupMergeViaKernel) continue;
+      manifests[kind.id] = switch (kind.manifest) {
+        final HostedManifestKind<CanonicalJsonManifest> hosted =>
+          await _source.loadManifest(hosted),
+        _ => throw StateError(
+          'backup merge: ${kind.id.name} is declared kernel-merged but has '
+          'no hosted manifest kind',
+        ),
+      };
     }
+    final CollectionBookIdentityIndex ids = await _source
+        .collectionBookIdentityIndex();
+    final Map<(String, String), _CollectionCarry> carry =
+        <(String, String), _CollectionCarry>{};
+    final List<MediaCollectionRow> collections = List<MediaCollectionRow>.of(
+      await _source.allMediaCollections(),
+    )..sort((MediaCollectionRow a, MediaCollectionRow b) => a.id - b.id);
+    for (final MediaCollectionRow c in collections) {
+      final String? cover = c.coverSource;
+      final int bar = cover?.indexOf('|') ?? -1;
+      carry.putIfAbsent(
+        (c.name, c.collectionType),
+        () => _CollectionCarry(
+          createdAt: c.createdAt,
+          coverMediaType: bar > 0 ? cover!.substring(0, bar) : null,
+          coverWireKey: bar > 0
+              ? ids.wireKey(cover!.substring(0, bar), cover.substring(bar + 1))
+              : null,
+          coverVerbatim: bar > 0 ? null : cover,
+        ),
+      );
+    }
+    return _SourceManifests(
+      manifests,
+      carry,
+      await _source.gameIdentityIndex(),
+    );
   }
 
   /// 清单类种类按登记表顺序落地（合集先于标签 / 作品图谱：后两者的合集宿主要先存在）。
