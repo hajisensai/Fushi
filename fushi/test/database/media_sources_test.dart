@@ -234,13 +234,12 @@ void main() {
       expect(await db.countMediaBySourceId(id, SourceLibraryKind.book), 0);
     });
 
-    test('game sources are counted from the source index, not here', () async {
+    // 第 3 批 E3 起游戏来源的成员也落 source_entries，这里按它的 primary 行计数（不再抛
+    // ArgumentError 让调用方去扫描索引偏好里数）；有成员时的计数见 game_source_scanner_test。
+    test('game sources count primary source_entries (none → 0)', () async {
       final db = await _openDb();
       final id = await db.insertMediaSource(_source());
-      await expectLater(
-        db.countMediaBySourceId(id, SourceLibraryKind.game),
-        throwsArgumentError,
-      );
+      expect(await db.countMediaBySourceId(id, SourceLibraryKind.game), 0);
     });
   });
 }

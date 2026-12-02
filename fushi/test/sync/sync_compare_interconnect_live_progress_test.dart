@@ -683,7 +683,7 @@ void main() {
         bookKey: localKey,
         title: 'BookA',
         epubPath: '',
-        extractDir: rootRegistry.toStored(''),
+        extractDir: null,
         chapterCount: 0,
         chaptersJson: '[]',
         importedAt: 1,

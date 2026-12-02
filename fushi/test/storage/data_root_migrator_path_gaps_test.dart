@@ -11,6 +11,7 @@ import 'package:fushi/src/profile/profile_repository.dart';
 import 'package:fushi/src/storage/app_paths.dart';
 import 'package:fushi/src/storage/data_root_migrator.dart';
 import '../helpers/app_prefs_host_context.dart';
+import '../helpers/test_storage_roots.dart';
 
 /// BUG-1174：数据根迁移的**路径改写**四处存量缺陷的行为守卫。
 ///
@@ -64,6 +65,7 @@ void main() {
   });
 
   tearDown(() {
+    restoreEmptyTestStorageRoots();
     if (tmp.existsSync()) tmp.deleteSync(recursive: true);
   });
 
@@ -71,7 +73,17 @@ void main() {
       p.joinAll(<String>[oldDocs.path, ...segments]);
 
   /// 铺一份「每个漏项各有一条数据」的旧库。返回外部路径常量供断言复用。
-  Future<void> seed(String dbDir) async {
+  ///
+  /// [registerRoots] 为 true（缺省）时按生产宿主的样子登记旧的 documents / support 根，
+  /// 数据根内的值落 `fushi-root://`（迁移不改写、随根表解析）；false 时保持空根表，
+  /// 全部值落 `fushi-ext:`，迁移逐值改写（④ 要验改写本身的事务性）。
+  Future<void> seed(String dbDir, {bool registerRoots = true}) async {
+    if (registerRoots) {
+      registerTestStorageRoots(
+        documents: oldDocs.path,
+        support: oldSupport.path,
+      );
+    }
     for (final String rel in <String>[
       p.join('game_covers', 'g1.jpg'),
       p.join('video_covers', 'v1.jpg'),
@@ -84,7 +96,11 @@ void main() {
         ..createSync(recursive: true)
         ..writeAsStringSync('x');
     }
-    final FushiDatabase db = FushiDatabase.forTestingDirectory(dbDir);
+    // 偏好按 app 的登记表开库写：路径类键与生产一样落库内形态（逻辑路径文本）。
+    final FushiDatabase db = FushiDatabase.forTestingDirectory(
+      dbDir,
+      hostContext: appPrefsTestHostContext(),
+    );
     try {
       await db.upsertGalgame(
         GalgamesCompanion.insert(
@@ -455,6 +471,8 @@ void main() {
       ),
     );
     expect(prefWrites, equals(<String>[newDataRoot]));
+    // 模拟重启后宿主按新位置登记根。
+    registerTestStorageRoots(documents: newDocs.path, support: newSupport.path);
     expectRebasedOnto(await snapshot(newSupport.path), newDocs.path);
   });
 
@@ -463,6 +481,7 @@ void main() {
     // 先造一个 Profile 并快照当前（旧根）prefs —— 这正是用户迁移前的真实状态。
     final FushiDatabase pre = FushiDatabase.forTestingDirectory(
       oldSupport.path,
+      hostContext: appPrefsTestHostContext(),
     );
     late int profileId;
     try {
@@ -495,7 +514,12 @@ void main() {
         reason: 'download_save_root 是设备本地键，按设计不进 Profile 快照',
       );
       expect(
-        jsonDecode(snapshotted['video_remote_subtitle']!)['remote/1#ep0'],
+        jsonDecode(
+          pre.localPrefValue(
+            'video_remote_subtitle',
+            snapshotted['video_remote_subtitle']!,
+          ),
+        )['remote/1#ep0'],
         equals(docs(<String>['video_subtitles', 'ep01.ass'])),
         reason: '前提：快照里确实存着旧根绝对路径',
       );
@@ -519,6 +543,8 @@ void main() {
     );
 
     // 真正走一次 applyProfile（= 用户切 Profile），再看 live prefs 有没有被写回旧根。
+    // 先模拟重启后宿主按新位置登记根。
+    registerTestStorageRoots(documents: newDocs.path, support: newSupport.path);
     final FushiDatabase post = FushiDatabase.forTestingDirectory(
       newSupport.path,
       hostContext: appPrefsTestHostContext(),
@@ -565,14 +591,21 @@ void main() {
       oldDocs.path,
       ...AppPaths.defaultDocumentsChildSegments,
     ]);
-    Future<void> runOnce() =>
-        const DataRootMigrator().rebaseDatabasePathsForTesting(
-          dbDirectory: oldSupport.path,
-          oldDocumentsRoot: oldDocs.path,
-          newDocumentsRoot: newDocs,
-          newSupportRoot: oldSupport.path,
-          documentsScopeEntries: AppPaths.fushiOwnedDocumentsEntries,
-        );
+    // 每遍都按「迁移前」的根表跑改写，跑完按新位置登记根（模拟重启）再快照。
+    Future<void> runOnce() async {
+      registerTestStorageRoots(
+        documents: oldDocs.path,
+        support: oldSupport.path,
+      );
+      await const DataRootMigrator().rebaseDatabasePathsForTesting(
+        dbDirectory: oldSupport.path,
+        oldDocumentsRoot: oldDocs.path,
+        newDocumentsRoot: newDocs,
+        newSupportRoot: oldSupport.path,
+        documentsScopeEntries: AppPaths.fushiOwnedDocumentsEntries,
+      );
+      registerTestStorageRoots(documents: newDocs, support: oldSupport.path);
+    }
 
     await runOnce();
     final Map<String, String?> first = await snapshot(oldSupport.path);
@@ -713,7 +746,8 @@ void main() {
   });
 
   test('④ 改写中途失败：整段回滚，不留半改状态', () async {
-    await seed(oldSupport.path);
+    // 空根表：值全是 `fushi-ext:`，改写真的会逐值改，回滚才有东西可验。
+    await seed(oldSupport.path, registerRoots: false);
     final Map<String, String?> before = await snapshot(oldSupport.path);
     DataRootMigrator.debugFailMidRebase = true;
     try {

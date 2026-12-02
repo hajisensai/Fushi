@@ -96,7 +96,7 @@ Future<EpubBookRow> _seedClientShelfRow(
       bookKey: localKey,
       title: 'Peer volume',
       epubPath: '',
-      extractDir: rootRegistry.toStored(''),
+      extractDir: null,
       chapterCount: 0,
       chaptersJson: '[]',
       importedAt: 1,

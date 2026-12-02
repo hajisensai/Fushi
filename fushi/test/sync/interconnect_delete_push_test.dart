@@ -430,7 +430,7 @@ void main() {
         bookKey: 'bk-rev',
         title: 'Book Rev',
         epubPath: p.join(work.path, 'x.epub'),
-        extractDir: rootRegistry.toStored(''),
+        extractDir: null,
         chapterCount: 1,
         chaptersJson: '["c"]',
         importedAt: 0,

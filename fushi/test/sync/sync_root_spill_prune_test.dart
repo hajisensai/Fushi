@@ -284,7 +284,7 @@ void main() {
           VideoBooksCompanion(
             bookUid: Value('video/playlist/K-ON! 全集列表'),
             title: Value('K-ON!'),
-            videoPath: Value(rootRegistry.toStored('')),
+            videoPath: const Value<StoredPath?>(null),
             currentEpisode: Value(47),
             playlistJson: Value(
               '[{"title":"ep47","path":"/ep47.mp4","positionMs":633174}]',

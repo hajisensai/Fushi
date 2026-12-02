@@ -66,7 +66,7 @@ Future<EpubBookRow> _seedClientShelfRow(FushiDatabase db) async {
       bookKey: localKey,
       title: 'Peer series',
       epubPath: '',
-      extractDir: rootRegistry.toStored(''),
+      extractDir: null,
       chapterCount: 0,
       chaptersJson: '[]',
       importedAt: 1,

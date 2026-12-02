@@ -18,8 +18,9 @@
 ///    什么都不判；
 ///  - 某个顶层受管目录（`fushi_books`、`audiobooks` …）存在却列不出来 → 它下面的条目记作
 ///    「不可读」，不算缺失；顶层目录整个不在（书库根本身可读）才是真缺失。
-///  - 一条路径按库里原样的绝对路径、和把尾段接到本次书库根上的路径各看一次，任一处在就算在
-///    （库里的前缀可能还是旧根，[SandboxRelocation] / 迁移会改写，但不能因此误报）。
+///  - 一条路径按库里记的绝对路径（`fushi-ext:` / v182 裸绝对路径；`fushi-root://` 没有）、和
+///    把尾段接到本次书库根上的路径各看一次，任一处在就算在（库里的前缀可能还是旧根，
+///    [SandboxRelocation] / 迁移会改写，但不能因此误报）。
 ///
 /// 读库与 stat 整段放在后台 isolate（只读另开一条 SQLite 连接，同 [AndroidLibraryDbWitness]），
 /// 不挡冷启动。**只判定、只写现场文件，绝不删除或改动任何数据库行与书库文件。**
@@ -367,7 +368,10 @@ class LibraryContentAudit {
           unreadable.add(bucket);
           continue;
         }
-        if (exists(stored) ||
+        final String? absolute = AndroidLibraryDbWitness.storedAbsolutePath(
+          stored,
+        );
+        if ((absolute != null && exists(absolute)) ||
             exists(p.joinAll(<String>[libraryRoot, ...parts]))) {
           continue;
         }

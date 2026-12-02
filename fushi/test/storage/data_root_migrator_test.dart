@@ -8,6 +8,7 @@ import 'package:path/path.dart' as p;
 
 import 'package:fushi/src/storage/data_root_migrator.dart';
 import '../helpers/app_prefs_host_context.dart';
+import '../helpers/test_storage_roots.dart';
 
 import '../helpers/source_guard.dart';
 
@@ -35,9 +36,12 @@ void main() {
       ..createSync(recursive: true);
     oldDocsPath = oldDocs.path;
     oldSupportPath = oldSupport.path;
+    // 生产宿主开库前按当前根登记：库里的数据根内路径是 fushi-root:// 值（第 3 批 D2）。
+    registerTestStorageRoots(documents: oldDocsPath, support: oldSupportPath);
   });
 
   tearDown(() {
+    restoreEmptyTestStorageRoots();
     if (tmp.existsSync()) tmp.deleteSync(recursive: true);
   });
 
@@ -65,7 +69,10 @@ void main() {
       ..createSync(recursive: true)
       ..writeAsBytesSync(<int>[10, 11, 12]);
 
-    final FushiDatabase db = FushiDatabase.forTestingDirectory(oldSupportPath);
+    final FushiDatabase db = FushiDatabase.forTestingDirectory(
+      oldSupportPath,
+      hostContext: appPrefsTestHostContext(),
+    );
     try {
       await db.insertEpubBook(
         EpubBooksCompanion.insert(
@@ -221,18 +228,31 @@ void main() {
         expect(wroteDataRoot, equals(newDataRoot));
 
         // DB 内绝对路径已 rebase 到新根。
+        // 重启后宿主按新根登记（库里的受管根值随根表解析）。
+        registerTestStorageRoots(
+          documents: newDocs.path,
+          support: newSupport.path,
+        );
         final FushiDatabase db = FushiDatabase.forTestingDirectory(
           newSupport.path,
           hostContext: appPrefsTestHostContext(),
         );
         try {
           final EpubBookRow b = (await db.getAllEpubBooks()).single;
-          expect(b.epubPath, startsWith(newDocs.path));
+          expect(
+            b.epubPath,
+            p.join(oldDocsPath, 'fushi_books', 'Bk', 'original.epub'),
+            reason: 'epub_path 不是路径列（清单 NotStoredPathText），换根不改写',
+          );
           expect(
             rootRegistry.readPathNullable(b.extractDir),
             startsWith(newDocs.path),
           );
-          expect(b.coverPath, startsWith(newDocs.path));
+          expect(
+            b.coverPath,
+            p.join(oldDocsPath, 'fushi_books', 'Bk', 'cover.jpg'),
+            reason: 'epub_books.cover_path 不是路径列（相对 extract_dir 的 href）',
+          );
 
           final AudiobookRow a = (await db.getAllAudiobooks()).single;
           expect(
@@ -575,13 +595,22 @@ void main() {
         );
 
         // DB 内绝对路径仍正确 rebase 到新根（选择性搬移不破坏 rebase）。
+        // 重启后宿主按新根登记（库里的受管根值随根表解析）。
+        registerTestStorageRoots(
+          documents: newDocs.path,
+          support: newSupport.path,
+        );
         final FushiDatabase db = FushiDatabase.forTestingDirectory(
           newSupport.path,
           hostContext: appPrefsTestHostContext(),
         );
         try {
           final EpubBookRow b = (await db.getAllEpubBooks()).single;
-          expect(b.epubPath, startsWith(newDocs.path));
+          expect(
+            b.epubPath,
+            p.join(oldDocsPath, 'fushi_books', 'Bk', 'original.epub'),
+            reason: 'epub_path 不是路径列（清单 NotStoredPathText），换根不改写',
+          );
         } finally {
           await db.close();
         }
@@ -821,13 +850,22 @@ void main() {
       expect(Link(p.join(newDocs.path, 'My Music')).existsSync(), isFalse);
       // pref 已写、DB 绝对路径已 rebase 到新根。
       expect(wrote, equals(newDataRoot));
+      // 重启后宿主按新根登记（库里的受管根值随根表解析）。
+      registerTestStorageRoots(
+        documents: newDocs.path,
+        support: newSupport.path,
+      );
       final FushiDatabase db = FushiDatabase.forTestingDirectory(
         newSupport.path,
         hostContext: appPrefsTestHostContext(),
       );
       try {
         final EpubBookRow b = (await db.getAllEpubBooks()).single;
-        expect(b.epubPath, startsWith(newDocs.path));
+        expect(
+          b.epubPath,
+          p.join(oldDocsPath, 'fushi_books', 'Bk', 'original.epub'),
+          reason: 'epub_path 不是路径列（清单 NotStoredPathText），换根不改写',
+        );
       } finally {
         await db.close();
       }
@@ -890,13 +928,22 @@ void main() {
       expect(userDoc.readAsStringSync(), equals('user data, do not touch'));
       // pref 已写，DB 路径 rebase 到新根。
       expect(wrote, equals(newDataRoot));
+      // 重启后宿主按新根登记（库里的受管根值随根表解析）。
+      registerTestStorageRoots(
+        documents: newDocs.path,
+        support: newSupport.path,
+      );
       final FushiDatabase db = FushiDatabase.forTestingDirectory(
         newSupport.path,
         hostContext: appPrefsTestHostContext(),
       );
       try {
         final EpubBookRow b = (await db.getAllEpubBooks()).single;
-        expect(b.epubPath, startsWith(newDocs.path));
+        expect(
+          b.epubPath,
+          p.join(oldDocsPath, 'fushi_books', 'Bk', 'original.epub'),
+          reason: 'epub_path 不是路径列（清单 NotStoredPathText），换根不改写',
+        );
       } finally {
         await db.close();
       }
@@ -1386,13 +1433,22 @@ void main() {
         expect(oldSupport.existsSync(), isFalse);
         expect(wrote, equals(newDataRoot));
         // DB 内绝对路径已 rebase 到新根。
+        // 重启后宿主按新根登记（库里的受管根值随根表解析）。
+        registerTestStorageRoots(
+          documents: newDocs.path,
+          support: newSupport.path,
+        );
         final FushiDatabase db = FushiDatabase.forTestingDirectory(
           newSupport.path,
           hostContext: appPrefsTestHostContext(),
         );
         try {
           final EpubBookRow b = (await db.getAllEpubBooks()).single;
-          expect(b.epubPath, startsWith(newDocs.path));
+          expect(
+            b.epubPath,
+            p.join(oldDocsPath, 'fushi_books', 'Bk', 'original.epub'),
+            reason: 'epub_path 不是路径列（清单 NotStoredPathText），换根不改写',
+          );
         } finally {
           await db.close();
         }
