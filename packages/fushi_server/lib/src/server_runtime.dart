@@ -63,7 +63,7 @@ class ServerRuntime {
 
   /// 受管文件账本的跟随者 + 唯一回收器（第 3 批 D3，设计 §3.2）：引用数归零的封面 / 书
   /// 目录 / 字幕副本由它删。建好不自动跑：`serve` 起动它常驻；一次性的 `scan` 起动它并在
-  /// 退出前跑完一轮（补登记本轮入库的行、回收待删）。[dispose] 先停它再关库。
+  /// 退出前跑完一轮（排空本轮入库时入队的路径值、回收待删）。[dispose] 先停它再关库。
   final ManagedFileKeeper managedFiles;
 
   /// 数据目录排他锁（见 server_data_lock.dart）；数据库关掉之后才放。

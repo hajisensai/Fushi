@@ -219,7 +219,7 @@ kStoredPathColumns = List<StoredPathColumn>.unmodifiable(<StoredPathColumn>[
   // ── 视频 ──
   // 外挂字幕副本（主 / 副）只在属主删除时释放、改值不释放：播放列表换集每选一集字幕
   // 就拷一份进 `video_subtitles/`，库里只记最后选中的那一份；换回前一集时还要用前一份
-  // （`VideoStorage` 类文档）。跟随者每次登记当时的值，属主删掉时这些副本一并回收。
+  // （`VideoStorage` 类文档）。每次写下的值都在写入事务里入队登记，属主删掉时这些副本一并回收。
   // 播放列表书行（`video/playlist/…`）没有单一主文件：空串 = 没有，各集路径在
   // playlist_json（sync_root_spill_prune_test 里的「与用户 DB 现象一致」）。
   StoredPathColumn(

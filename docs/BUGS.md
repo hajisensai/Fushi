@@ -40,6 +40,8 @@
 
 | BUG | 修复 | 测试 | 标题 |
 |---|:--:|:--:|---|
+| [BUG-5825](bugs/BUG-5825-audiobook-persist-dir-second-deleter.md) | 🚧 | 🚧 | audiobook-persist-dir-second-deleter |
+| [BUG-5824](bugs/BUG-5824-remote-graphic-subtitle-temp-handjoin.md) | 🚧 | 🚧 | remote-graphic-subtitle-temp-handjoin |
 | [BUG-5818](bugs/BUG-5818-storage-usage-ledger-bytes.md) | 🚧 | 🚧 | storage-usage-ledger-bytes |
 | [BUG-5814](bugs/BUG-5814-isolate-root-registry-transitive.md) | 🚧 | ✅ | 后台 isolate 里根注册表没登记：路径列换算在 `Isolate.run` / `compute` 闭包里抛 StateError |
 | [BUG-5812](bugs/BUG-5812-stored-path-string-model-roundtrip.md) | 🚧 | 🚧 | app 领域模型以字符串路径整行写回，本机解析不了的逻辑路径会被抹掉 |
