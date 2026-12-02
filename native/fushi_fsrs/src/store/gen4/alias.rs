@@ -402,6 +402,7 @@ impl EvBuild {
             anki_revlog_id: l.anki_id,
             anchor_at: (l.kind == "importAnchor").then_some(l.at),
             revokes,
+            remap_of: crate::anki_import_rules::remap_origin(&l.extra),
         }
     }
 
@@ -926,6 +927,7 @@ impl Index<'_, '_> {
                     anki_revlog_id: l.anki_id,
                     anchor_at: (l.kind == "importAnchor").then_some(l.at),
                     revokes: revokes.map(Id),
+                    remap_of: crate::anki_import_rules::remap_origin(&l.extra),
                 });
                 Ok(true)
             }
