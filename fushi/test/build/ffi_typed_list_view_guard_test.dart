@@ -3,6 +3,10 @@
 // tests-for-changes: fushi/test/**
 // tests-for-changes: fushi/tool/**
 // tests-for-changes: packages/*/*
+// tests-for-changes: packages/*/lib/**
+// tests-for-changes: packages/*/test/**
+// tests-for-changes: packages/*/bin/**
+// tests-for-changes: packages/*/tool/**
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';

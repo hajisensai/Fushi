@@ -34,10 +34,6 @@ kUnscopedListings = <String, UnscopedListing>{
     reason:
         '被扫文件的 part 所在目录（运行时取），落在本文件声明的 fushi/test/**、packages/*/test/** 之内',
   ),
-  'fushi/test/build/bundled_tracking_plugin_asset_guard_test.dart': (
-    sites: 1,
-    reason: '内置追踪插件目录（运行时从清单取），由本文件声明的 fushi/assets/tracking_plugins/** 覆盖',
-  ),
   'fushi/test/build/entry_point_host_bindings_guard_test.dart': (
     sites: 1,
     reason: _fixture,
@@ -213,7 +209,6 @@ kUnscopedListings = <String, UnscopedListing>{
     sites: 1,
     reason: _fixture,
   ),
-  'fushi/test/sync/app_download_host_test.dart': (sites: 1, reason: _fixture),
   'fushi/test/sync/fushi_library_host_service_audio_test.dart': (
     sites: 1,
     reason: _fixture,
@@ -255,12 +250,30 @@ kUnscopedListings = <String, UnscopedListing>{
     sites: 1,
     reason: _fixture,
   ),
-  'fushi/tool/bump_git_dep.dart': (sites: 1, reason: _toolRuntime),
-  'fushi/tool/native_licenses.dart': (sites: 2, reason: _toolRuntime),
+  'fushi/tool/bump_git_dep.dart': (
+    sites: 1,
+    reason:
+        '行 65 列 `\$root/native` 下的 crate 目录（只取目录）：root 取自 Platform.script，'
+        '已知后缀只有 native 一段，判据不拿一段后缀猜根；这是改写 Cargo.toml 的命令行入口 '
+        'main，测试只 import 它的纯函数、不跑 main',
+  ),
+  'fushi/tool/native_licenses.dart': (
+    sites: 2,
+    reason:
+        '行 586 是 `git ls-files -s -- <单个文件>` 查一个文件的索引模式（判符号链接），'
+        '不列目录，工作目录是该文件最近的 git 检出根（运行时）；行 669 列各依赖包自己的目录找 '
+        'LICENSE 文件，包目录是 cargo / pub 解析出的位置（运行时给）',
+  ),
   'fushi/tool/patched_pub.dart': (sites: 9, reason: _toolRuntime),
   'fushi/tool/sched/sched_daemon.dart': (sites: 2, reason: _toolRuntime),
   'fushi/tool/sched/sched_dist_job.dart': (sites: 2, reason: _toolRuntime),
-  'fushi/tool/sched/sched_launch.dart': (sites: 2, reason: _toolRuntime),
+  'fushi/tool/sched/sched_launch.dart': (
+    sites: 2,
+    reason:
+        '行 404 递归列 `<toolDir>/sched` 算 daemon 的行为哈希：toolDir 是 daemon 启动时由 '
+        'Platform.script 求出的 fushi/tool，追不到（列的就是 fushi/tool/sched，本文件经 import '
+        '闭包已随它变）；行 659 列 daemon 的 kernel 缓存目录清旧产物，是运行时目录',
+  ),
   'fushi/tool/test_flow/dist_snapshot.dart': (sites: 1, reason: _toolRuntime),
   'fushi/tool/test_flow/heavy_analyze_path.dart': (
     sites: 2,
@@ -300,15 +313,17 @@ const Map<String, BroadScope> kBroadScopeGlobs = <String, BroadScope>{
   ),
   'fushi/test/anki/auto_reposition_repository_delegation_test.dart': (
     globs: <String>{'packages/**'},
-    reason: '递归列整个 packages/ 再按文件名筛手写源码：扫描面就是全部包',
+    reason:
+        '后端实现不只在各包的 lib：递归列整个 packages/（跳过生成目录）找全部实现类，包的 test / example 里的实现也查',
   ),
   'fushi/test/anki/delegating_capability_probe_pairing_test.dart': (
     globs: <String>{'packages/**'},
-    reason: '递归列整个 packages/ 再筛源码：扫描面就是全部包',
+    reason:
+        '递归列整个 packages/（跳过生成目录）找全部 DelegatingAnkiRepository 子类，包的 test / example 里的也查',
   ),
   'fushi/test/build/ffi_status_parity_guard_test.dart': (
     globs: <String>{'packages/**'},
-    reason: '递归列整个 packages/ 找 FFI 状态码的 Dart 对应项：扫描面就是全部包',
+    reason: '「Dart 侧没有别的返回码镜像」递归列整个 packages/：镜像类写在包的 test / tool / bin 里同样要红',
   ),
   'fushi/test/build/lib_test_reference_guard_test.dart': (
     globs: <String>{'fushi/**', 'packages/**'},
@@ -322,21 +337,10 @@ const Map<String, BroadScope> kBroadScopeGlobs = <String, BroadScope>{
     globs: <String>{'packages/*/**'},
     reason: '平台通道清单要对齐每个包的全部源码（Dart / Kotlin / Swift / C++），递归扫 packages/*',
   ),
-  'fushi/test/storage/scratch_root_guard_test.dart': (
-    globs: <String>{'packages/**'},
-    reason: '全部产品代码（app lib 与各包）里找临时根的调用点，递归扫整个 packages/',
-  ),
-  'fushi/test/storage/storage_usage_snapshot_guard_test.dart': (
-    globs: <String>{'packages/**'},
-    reason: '递归扫整个 packages/ 找存储占用的取数入口',
-  ),
   'fushi/test/sync/interconnect_file_box_prune_reserved_guard_test.dart': (
     globs: <String>{'packages/**'},
-    reason: '递归扫整个 packages/ 找互联文件箱的清理入口',
-  ),
-  'fushi/test/tools/epub_chapter_parse_entry_guard_test.dart': (
-    globs: <String>{'packages/**'},
-    reason: '递归扫整个 packages/ 找 EPUB 章节解析入口',
+    reason:
+        '同步命名空间可能声明在包的 lib / bin / tool 里：递归列整个 packages/，只跳过 test / build / .dart_tool 与生成文件',
   ),
   'fushi/test/tools/host_native_libs_entry_guard_test.dart': (
     globs: <String>{'**/*.mjs', '**/*.ps1', '**/*.py', '**/*.sh'},
@@ -366,5 +370,17 @@ const Map<String, BroadScope> kBroadScopeGlobs = <String, BroadScope>{
   'fushi/tool/tests_for_changes.dart': (
     globs: <String>{'**'},
     reason: '选测器的判定读整个仓库的目录布局（RepoFs）与 git 清单',
+  ),
+  'fushi/tool/test_flow/pre_push_ci_gates.dart': (
+    globs: <String>{'*'},
+    reason:
+        '_expandGlob 在 CI 步骤的目录里展开命令行的通配；没写 working-directory 的步骤在仓库根'
+        '跑（localDirOfCiStep），这时列的是仓库根自己的文件（只取文件，子目录不影响结果）',
+  ),
+  'tool/bug.dart': (
+    globs: <String>{'fushi/**'},
+    reason:
+        'git 不可用时 walkFallback 从仓库根递归遍历找 BUG 号引用；没给 bugRepoRoot 的测试里'
+        '仓库根就是工作目录 fushi/',
   ),
 };

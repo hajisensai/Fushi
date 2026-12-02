@@ -17,7 +17,7 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
-import '../../tool/test_flow/pre_push_ci_gates.dart' show resolveBash;
+import '../../tool/test_flow/git_bash.dart';
 import '../helpers/workspace_pubspec.dart';
 
 const String _script = 'tool/pub_get_standalone.sh';

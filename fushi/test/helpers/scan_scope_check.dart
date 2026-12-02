@@ -22,18 +22,18 @@ typedef BroadScope = ({Set<String> globs, String reason});
 /// 判定结果。
 typedef ScanScopeReport = ({List<String> problems, int scanned, int scanning});
 
-/// 宽泛声明：带 `**`、而字面段（不含通配的段）一个都没有或只有 `fushi` / `packages` 一段——
-/// 等于「整个仓库 / 整个 app / 全部包里改什么都跑它」（`**`、`**/*.ps1`、`fushi/**`、
-/// `packages/**`、`fushi/*/**`）。
+/// 宽泛声明：一段字面段（不含通配的段）都没有的（`**`、`**/*.ps1`、`*`、`*/*`——仓库根下
+/// 改什么都跑它），或带 `**`、字面段只有 `fushi` / `packages` 一段的（`fushi/**`、
+/// `packages/**`、`fushi/*/**`——整个 app / 全部包里改什么都跑它）。
 bool isBroadScopeGlob(String glob) {
-  if (!glob.contains('**')) return false;
   final List<String> literal = <String>[
     for (final String s in glob.split('/'))
       if (s.isNotEmpty && !_wild(s)) s,
   ];
-  return literal.isEmpty ||
-      (literal.length == 1 &&
-          (literal.single == 'fushi' || literal.single == 'packages'));
+  if (literal.isEmpty) return true;
+  return glob.contains('**') &&
+      literal.length == 1 &&
+      (literal.single == 'fushi' || literal.single == 'packages');
 }
 
 bool _wild(String s) => s.contains('*') || s.contains('?') || s.contains('[');
@@ -60,9 +60,10 @@ String _concrete(String pattern) => pattern
 /// 一处扫描的探针：声明必须命中每一个，才算「覆盖整个根」。
 ///
 /// - 列目录（[DirectoryScan.pattern] 为 null）：根下实际出现的每种扩展名各一个探针，放在
-///   根下一层；递归列的再在深两层各放一个。非递归列目录而根下有子目录的，再加一个子目录里
-///   的探针（子目录的增删改变列出的结果）。
-/// - glob / `ls-files` pathspec：按模式本身造探针，`**` 段取「零层」与「两层」两种。
+///   根下一层；递归列的再在深一层、深两层各放一个。非递归列目录而根下有子目录的，再加一个
+///   子目录里的探针（子目录的增删改变列出的结果）；只取文件的（`.whereType<File>()`）
+///   看不见子目录，不加。
+/// - glob / `ls-files` pathspec：按模式本身造探针，`**` 段取零层、一层、两层三种。
 ///
 /// [filesUnder] 给出根（可含 `*` 段）下的现存文件（仓库根相对，递归）。
 List<String> scanProbes(
@@ -76,11 +77,13 @@ List<String> scanProbes(
     for (final String seg in pattern.split('/')) {
       // git pathspec 的 `*` 也匹配 `/`：带 `*` 的段另取「前面再深两层」。
       final List<String> options = seg == '**'
-          ? <String>['', '__d1__/__d2__']
+          ? <String>['', '__d1__', '__d1__/__d2__']
           : <String>[
               _concrete(seg),
-              if (scan.pathspec && seg.contains('*'))
+              if (scan.pathspec && seg.contains('*')) ...<String>[
+                '__d1__/${_concrete(seg)}',
                 '__d1__/__d2__/${_concrete(seg)}',
+              ],
             ];
       acc = <String>[
         for (final String a in acc)
@@ -108,11 +111,15 @@ List<String> scanProbes(
   // （`packages/*/*` 这样的声明就盖得住，新增一个包会选中它）。
   final bool hasSubdirs =
       !scan.recursive &&
+      !scan.filesOnly &&
       filesUnder(root).any((String f) => !direct.hasMatch(f));
   return <String>[
     for (final String ext in exts.toList()..sort()) ...<String>[
       at('__scope_probe__$ext'),
-      if (scan.recursive) at('__d1__/__d2__/__scope_probe__$ext'),
+      if (scan.recursive) ...<String>[
+        at('__d1__/__scope_probe__$ext'),
+        at('__d1__/__d2__/__scope_probe__$ext'),
+      ],
     ],
     if (hasSubdirs) at('__any__/__scope_probe__'),
   ];
@@ -281,4 +288,50 @@ List<String> Function(String root) gitFilesUnder(String repoRoot) {
         if (re.hasMatch(f)) f,
     ];
   });
+}
+
+/// 从 [tests]（仓库根相对）出发，沿 import / export / part 指令（相对路径与本仓库包的
+/// `package:`，可传递）到得了的本仓库产品代码：`fushi/lib/**` 与 `packages/<包>/lib/**`。
+///
+/// [repoDirectoryScans] 只沿相对指令收程序，`package:` 引进来的代码里的列目录它看不见；
+/// 守卫拿这个集合逐个求一遍，断言里面没有追得到仓库目录的列目录。
+Set<String> packageReachableLibs(
+  Iterable<String> tests,
+  RepoSourceReader read,
+) {
+  final RegExp directive = RegExp(
+    r"""^\s*(?:import|export|part)\s+['"]([^'"]+)['"]""",
+    multiLine: true,
+  );
+  final Set<String> seen = <String>{};
+  final Set<String> libs = <String>{};
+  final List<String> queue = <String>[...tests];
+  while (queue.isNotEmpty) {
+    final String path = queue.removeLast();
+    if (!seen.add(path)) continue;
+    final String? text = read(path);
+    if (text == null) continue;
+    if (path.startsWith('fushi/lib/') ||
+        RegExp(r'^packages/[^/]+/lib/').hasMatch(path)) {
+      libs.add(path);
+    }
+    final int slash = path.lastIndexOf('/');
+    final String dir = slash < 0 ? '' : path.substring(0, slash);
+    for (final RegExpMatch m in directive.allMatches(text)) {
+      final String uri = m.group(1)!;
+      if (uri.startsWith('package:')) {
+        final String rest = uri.substring('package:'.length);
+        final int cut = rest.indexOf('/');
+        if (cut < 0) continue;
+        final String pkg = rest.substring(0, cut);
+        final String file = rest.substring(cut + 1);
+        queue.add(
+          pkg == 'fushi' ? 'fushi/lib/$file' : 'packages/$pkg/lib/$file',
+        );
+      } else if (!uri.contains(':')) {
+        queue.add(joinRepoPath(dir, uri));
+      }
+    }
+  }
+  return libs;
 }

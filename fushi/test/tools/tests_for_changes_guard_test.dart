@@ -33,6 +33,71 @@ import 'package:test/test.dart';
 
 import '../../tool/tests_for_changes.dart';
 
+/// 改成「从声明派生」之前 `docs/agent/fast-workflow.md`「合并后必跑」手抄的 59 条
+/// （`be8d97a2a2`）。派生清单必须是它的超集：哪条掉出去，就是判据把一条真在扫 Dart 源码树
+/// 的守卫漏判了。守卫被删 / 改名时从这里同步删掉。
+const List<String> _handListedMergeBatch = <String>[
+  'fushi/test/build/helper_isolate_lifetime_guard_test.dart',
+  'fushi/test/build/native_library_loader_guard_test.dart',
+  'fushi/test/build/ui_idle_wait_guard_test.dart',
+  'fushi/test/database/package_schema_version_literal_guard_test.dart',
+  'fushi/test/dictionary/parked_realm_host_registration_guard_test.dart',
+  'fushi/test/focus/focus_architecture_static_test.dart',
+  'fushi/test/i18n/i18n_completeness_test.dart',
+  'fushi/test/ios/info_plist_media_permission_guard_test.dart',
+  'fushi/test/lookup/auto_read_surface_coverage_guard_test.dart',
+  'fushi/test/lookup/popup_static_revision_dedup_guard_test.dart',
+  'fushi/test/media/collections/collection_asset_reclaim_test.dart',
+  'fushi/test/media/drag_drop/drag_drop_platform_guard_test.dart',
+  'fushi/test/media/media_cover_write_guard_test.dart',
+  'fushi/test/media/sources/book_history_split_guard_test.dart',
+  'fushi/test/media/video/real_path_directory_picker_test.dart',
+  'fushi/test/models/preference_keys_guard_test.dart',
+  'fushi/test/ops/process_local_id_guard_test.dart',
+  'fushi/test/pages/legacy_video_scrape_surface_guard_test.dart',
+  'fushi/test/pages/library_view_labels_unique_test.dart',
+  'fushi/test/pages/lookup_overlay_dialog_gate_guard_test.dart',
+  'fushi/test/pages/open_in_anki_wiring_static_test.dart',
+  'fushi/test/pages/reader_fushi_page_source_corpus_test.dart',
+  'fushi/test/pages/reader_history_source_corpus_test.dart',
+  'fushi/test/pages/video_fushi_page_source_corpus_test.dart',
+  'fushi/test/settings/m3e_design_system_static_test.dart',
+  'fushi/test/shortcuts/shortcut_channel_wiring_guard_test.dart',
+  'fushi/test/shortcuts/video_pointer_channel_reachability_test.dart',
+  'fushi/test/stats/study_char_caliber_guard_test.dart',
+  'fushi/test/storage/path_rebase_coverage_guard_test.dart',
+  'fushi/test/storage/scratch_root_guard_test.dart',
+  'fushi/test/storage/storage_area_derivation_guard_test.dart',
+  'fushi/test/storage/storage_owner_model_guard_test.dart',
+  'fushi/test/storage/storage_usage_snapshot_guard_test.dart',
+  'fushi/test/sync/desktop_lookup_foreground_guard_static_test.dart',
+  'fushi/test/sync/mime_types_test.dart',
+  'fushi/test/sync/no_hardcoded_google_secret_test.dart',
+  'fushi/test/sync/sync_settings_schema_source_corpus_test.dart',
+  'fushi/test/tools/book_format_discipline_guard_test.dart',
+  'fushi/test/tools/dart_source_no_raw_nul_guard_test.dart',
+  'fushi/test/tools/duplicate_policy_naming_guard_test.dart',
+  'fushi/test/tools/epub_chapter_parse_entry_guard_test.dart',
+  'fushi/test/tools/file_picker_discipline_guard_test.dart',
+  'fushi/test/tools/fushi_rename_guard_test.dart',
+  'fushi/test/tools/image_picker_usage_guard_test.dart',
+  'fushi/test/tools/integration_test_no_tester_tap_guard_test.dart',
+  'fushi/test/tools/itest_focus_navigation_prerequisite_guard_test.dart',
+  'fushi/test/tools/media_kind_persistence_guard_test.dart',
+  'fushi/test/tools/outbound_http_discipline_guard_test.dart',
+  'fushi/test/tools/outbound_user_agent_guard_test.dart',
+  'fushi/test/tools/safe_file_name_guard_test.dart',
+  'fushi/test/tools/source_guard_adoption_test.dart',
+  'fushi/test/tools/statistics_write_convergence_guard_test.dart',
+  'fushi/test/tools/tests_for_changes_guard_test.dart',
+  'fushi/test/torrent/download_http_client_proxy_test.dart',
+  'fushi/test/utils/net/network_image_proxy_guard_test.dart',
+  'fushi/test/utils/share_entry_point_guard_test.dart',
+  'fushi/test/webview/webview_render_process_gone_guard_test.dart',
+  'fushi/test/widgets/horizontal_drag_scroll_guard_test.dart',
+  'fushi/test/widgets/reorderable_scale_safety_guard_test.dart',
+];
+
 void main() {
   final RepoFs fs = RepoFs(locateRepoRoot(Directory.current));
   late final Map<RepoPath, TestTriggerFace> index;
@@ -445,6 +510,35 @@ void main() {
         listed,
         contains('fushi/test/anki/describe_mine_outcome_test.dart'),
       );
+      // 原手抄清单的 59 条一条不少。
+      expect(
+        <String>[
+          for (final String t in _handListedMergeBatch)
+            if (!listed.contains(t)) t,
+        ],
+        isEmpty,
+        reason: '派生清单漏掉了原手抄清单里的守卫',
+      );
+      // 宽到盖住 Dart 树的声明（`**` / `fushi/**` / `packages/**`）也算扫描 Dart 树。
+      for (final String g in <String>[
+        '**',
+        'fushi/**',
+        'packages/**',
+        '**/*.dart',
+        'fushi/lib/src/sync/**',
+        'packages/*/lib/**',
+      ]) {
+        expect(isDartSourceTreeGlob(g), isTrue, reason: g);
+      }
+      for (final String g in <String>[
+        '**/*.ps1',
+        'native/**',
+        'fushi/assets/**',
+        'packages/*/pubspec.yaml',
+        'docs/**',
+      ]) {
+        expect(isDartSourceTreeGlob(g), isFalse, reason: g);
+      }
       expect(
         scopeGuardTests(index, all: true).length,
         greaterThanOrEqualTo(listed.length),

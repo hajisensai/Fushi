@@ -55,6 +55,7 @@ typedef DirectoryScan = ({
   String? pattern,
   bool pathspec,
   String origin,
+  bool filesOnly,
 });
 
 /// 一个测试文件 [testPath]（仓库根相对）连同它经相对 import / export / part（可传递）拉进来
@@ -94,7 +95,21 @@ List<DirectoryScan> repoDirectoryScans(
       queue.add(joinRepoPath(_dirOf(path), uri));
     }
   }
-  return _Resolver(units, isDir).scans();
+  final List<DirectoryScan> scans = _Resolver(units, isDir).scans();
+  // 闭包大到截断：没读进来的文件里的列目录看不见，整体记一处追不到，不当成没有。
+  if (queue.any((String p) => !units.containsKey(p))) {
+    scans.add((
+      file: testPath,
+      line: 0,
+      root: null,
+      recursive: true,
+      pattern: null,
+      pathspec: false,
+      origin: testPath,
+      filesOnly: false,
+    ));
+  }
+  return scans;
 }
 
 /// glob 的通配段。
@@ -196,6 +211,21 @@ class _Resolver {
     return null;
   }
 
+  /// 列目录的结果直接 `.whereType<File>()`：只取文件，子目录的增删看不见。
+  static bool _filesOnly(MethodInvocation call) {
+    final AstNode? p = call.parent;
+    if (p is! MethodInvocation ||
+        !identical(receiverOf(p), call) ||
+        p.methodName.name != 'whereType') {
+      return false;
+    }
+    final List<TypeAnnotation>? ta = p.typeArguments?.arguments.toList();
+    return ta != null &&
+        ta.length == 1 &&
+        ta.single is NamedType &&
+        (ta.single as NamedType).name.lexeme == 'File';
+  }
+
   List<DirectoryScan> scans() {
     final List<DirectoryScan> out = <DirectoryScan>[];
     for (final MapEntry<String, CompilationUnit> e in units.entries) {
@@ -213,9 +243,11 @@ class _Resolver {
             e.key,
             lineOf(call),
             (glob == null ? _eval(r, null, 0) : _eval(glob, null, 0)).toList(),
-            recursive: _recursiveArg(call.argumentList),
+            recursive:
+                _recursiveArg(call.argumentList) || _selfRecursiveWalk(call),
             pattern: glob != null,
             pathspec: false,
+            filesOnly: glob == null && _filesOnly(call),
           ),
         );
       }
@@ -236,6 +268,7 @@ class _Resolver {
     required bool recursive,
     required bool pattern,
     required bool pathspec,
+    bool filesOnly = false,
   }) sync* {
     if (vals.isEmpty) vals = <_Val>[_unknown];
     final Set<String> seen = <String>{};
@@ -247,6 +280,7 @@ class _Resolver {
       pattern: null,
       pathspec: pathspec,
       origin: file,
+      filesOnly: filesOnly,
     );
     for (final _Val v in vals) {
       switch (v) {
@@ -285,6 +319,7 @@ class _Resolver {
             pattern: glob,
             pathspec: pathspec,
             origin: v.origin ?? file,
+            filesOnly: filesOnly,
           );
       }
     }
@@ -408,6 +443,24 @@ class _Resolver {
     return fixed.isEmpty || isDir(fixed);
   }
 
+  /// 列目录所在的函数自己调自己（`void walk(Directory d) { for (… in d.listSync()) walk(…); }`）：
+  /// 手写的递归遍历，按递归列目录算。求值时递归调用点的实参（子项）会撞上环而被截掉，
+  /// 不这样认就只看得见第一层。
+  static bool _selfRecursiveWalk(MethodInvocation call) {
+    for (AstNode? n = call.parent; n != null; n = n.parent) {
+      final String? name = switch (n) {
+        FunctionDeclaration() => n.name.lexeme,
+        MethodDeclaration() => n.name.lexeme,
+        _ => null,
+      };
+      if (name == null) continue;
+      final _CallsByName calls = _CallsByName(name);
+      n.accept(calls);
+      if (calls.found) return true;
+    }
+    return false;
+  }
+
   bool _recursiveArg(ArgumentList args) {
     for (final Argument a in args.arguments) {
       if (a is NamedArgument && a.name.lexeme == 'recursive') {
@@ -494,8 +547,24 @@ class _Resolver {
         }
       case SimpleIdentifier():
         yield* _identifier(x, env, depth);
+      case IndexExpression():
+        // `xs[i]`：集合的任一元素；算不出元素就是追不到。
+        final List<_Src>? els = _elements(x.realTarget, env, depth + 1);
+        if (els == null || els.isEmpty) {
+          yield _unknown;
+        } else {
+          yield* _srcVals(els, depth);
+        }
       default:
         yield _unknown;
+    }
+  }
+
+  /// 只改写字符串形态的透传（`.toString()` / `.trim()` / `.toFilePath()` …）：路径照传；
+  /// 别的类的实例（[_Other]）的字符串形态不是它的哪个字段，一律追不到。
+  Iterable<_Val> _passthrough(Expression target, _Env? env, int depth) sync* {
+    for (final _Val v in _eval(target, env, depth)) {
+      yield v is _Other ? _unknown : v;
     }
   }
 
@@ -637,7 +706,7 @@ class _Resolver {
         (args.arguments.first.argumentExpression as SimpleStringLiteral)
                 .value ==
             r'\') {
-      yield* _eval(target, env, depth);
+      yield* _passthrough(target, env, depth);
       return;
     }
     if (target != null &&
@@ -648,7 +717,7 @@ class _Resolver {
           'toFilePath',
           'toString',
         }.contains(name)) {
-      yield* _eval(target, env, depth);
+      yield* _passthrough(target, env, depth);
       return;
     }
     // 程序里声明的函数 / 方法：带着本调用点的绑定进函数体取 return。
@@ -773,6 +842,18 @@ class _Resolver {
     _Env? env,
     int depth,
   ) sync* {
+    // `x.split(<分隔符>).last`：路径的最后一段。
+    if (name == 'last' &&
+        target is MethodInvocation &&
+        target.methodName.name == 'split' &&
+        target.realTarget != null &&
+        target.argumentList.arguments.length == 1 &&
+        _isSeparator(target.argumentList.arguments.single.argumentExpression)) {
+      for (final _Val v in _eval(target.realTarget!, env, depth)) {
+        yield _basename(v);
+      }
+      return;
+    }
     if (target is SimpleIdentifier) {
       if (target.name == 'Platform' && name == 'pathSeparator') {
         yield const _Path('/');
@@ -805,7 +886,15 @@ class _Resolver {
       }
       final List<Expression> statics = _index.staticFields(target.name, name);
       if (statics.isNotEmpty) {
-        for (final Expression f in statics) {
+        final _VarSources vs = _VarSources.of(
+          statics,
+          _staticWrites(target.name, name),
+        );
+        if (vs.opaque) {
+          yield _unknown;
+          return;
+        }
+        for (final Expression f in vs.values) {
           yield* _eval(f, null, depth);
         }
         return;
@@ -857,12 +946,12 @@ class _Resolver {
       }
     }
     if (found) return;
-    final List<Expression> init = _index.fieldValues(cls, name);
-    if (init.isEmpty) {
+    final _VarSources init = _index.fieldValues(cls, name);
+    if (init.values.isEmpty || init.opaque) {
       yield _unknown;
       return;
     }
-    for (final Expression e in init) {
+    for (final Expression e in init.values) {
       yield* _eval(e, null, depth);
     }
   }
@@ -993,10 +1082,13 @@ class _Resolver {
       return;
     }
     // 局部变量：初值 + 赋值。
-    final List<Expression>? local = _localSources(id, name);
+    final _VarSources? local = _localSources(id, name);
     if (local != null) {
-      if (local.isEmpty) yield _unknown;
-      for (final Expression l in local) {
+      if (local.values.isEmpty || local.opaque) {
+        yield _unknown;
+        return;
+      }
+      for (final Expression l in local.values) {
         yield* _eval(l, env, depth);
       }
       return;
@@ -1004,10 +1096,14 @@ class _Resolver {
     // 所在类的字段：初值、类内赋值、`this.x` 构造形参在构造调用点的实参。
     final ClassDeclaration? cls = id.thisOrAncestorOfType<ClassDeclaration>();
     if (cls != null) {
-      final List<Expression> fields = _index.fieldValues(cls, name);
+      final _VarSources fields = _index.fieldValues(cls, name);
       final List<_Src> ctor = _fieldFormalSources(cls, name);
-      if (fields.isNotEmpty || ctor.isNotEmpty) {
-        for (final Expression f in fields) {
+      if (!fields.isEmpty || ctor.isNotEmpty) {
+        if (fields.opaque) {
+          yield _unknown;
+          return;
+        }
+        for (final Expression f in fields.values) {
           yield* _eval(f, null, depth);
         }
         yield* _srcVals(ctor, depth);
@@ -1015,12 +1111,12 @@ class _Resolver {
       }
     }
     // 顶层常量 / 变量 / getter / 零参函数（本文件与闭包里的文件）。
-    final List<Expression> top = _topLevelSources(id, name);
-    if (top.isEmpty) {
+    final _VarSources top = _topLevelSources(id, name);
+    if (top.values.isEmpty || top.opaque) {
       yield _unknown;
       return;
     }
-    for (final Expression t in top) {
+    for (final Expression t in top.values) {
       yield* _eval(t, null, depth);
     }
   }
@@ -1036,16 +1132,52 @@ class _Resolver {
     }
   }
 
-  List<Expression> _topLevelSources(AstNode at, String name) {
+  /// 顶层 [name] 的初值 / 零参函数的 return，加上程序里任何地方对它的写（没被同名局部
+  /// 变量或形参遮住的赋值、集合增元素）。
+  _VarSources _topLevelSources(AstNode at, String name) {
     final CompilationUnit? own = at.thisOrAncestorOfType<CompilationUnit>();
-    final List<Expression> top = <Expression>[
+    List<Expression> top = <Expression>[
       if (own != null) ..._index.topLevelValues(own, name),
     ];
-    if (top.isNotEmpty) return top;
-    return <Expression>[
-      for (final CompilationUnit u in units.values)
-        if (!identical(u, own)) ..._index.topLevelValues(u, name),
-    ];
+    if (top.isEmpty) {
+      top = <Expression>[
+        for (final CompilationUnit u in units.values)
+          if (!identical(u, own)) ..._index.topLevelValues(u, name),
+      ];
+    }
+    final _Writes w = _topWrites.putIfAbsent(name, () {
+      final _Writes w = _Writes(
+        name,
+        skip: (SimpleIdentifier site) =>
+            _localSources(site, name) != null ||
+            _enclosingParam(site, name) != null,
+      );
+      for (final CompilationUnit u in units.values) {
+        u.accept(w);
+      }
+      return w;
+    });
+    return _VarSources.of(top, w);
+  }
+
+  final Map<String, _Writes> _topWrites = <String, _Writes>{};
+
+  /// 静态字段 `Cls.name` 的写：别处的 `Cls.name = …` / `Cls.name.add(…)`，类体里不带
+  /// 前缀的同名写。
+  _Writes _staticWrites(String className, String name) {
+    final _Writes w = _Writes(name, qualifier: className);
+    for (final CompilationUnit u in units.values) {
+      for (final CompilationUnitMember m in u.declarations) {
+        if (m is ClassDeclaration && m.namePart.typeName.lexeme == className) {
+          final _Writes inner = _Writes(name, fieldsToo: true);
+          m.accept(inner);
+          w.absorb(inner);
+        } else {
+          m.accept(w);
+        }
+      }
+    }
+    return w;
   }
 
   /// 类 [cls] 的 `this.name` 构造形参在各构造调用点的实参（与默认值）。
@@ -1115,6 +1247,39 @@ class _Resolver {
   }
 
   /// 列目录调用得到的子项：`<目录>/*`。
+  /// 路径 [v] 的最后一段（`packages/*` → `*`）；不是具体一段的（空、`.`、`..`）追不到。
+  _Val _basename(_Val v) {
+    if (v is! _Path) return _unknown;
+    final String last = v.text.split('/').last;
+    return last.isEmpty || last == '.' || last == '..'
+        ? _unknown
+        : _Path(last, origin: v.origin);
+  }
+
+  /// `split` 的实参只按路径分隔符切：`'/'`、`r'\'`、`Platform.pathSeparator`、只含 `/` `\`
+  /// 的字符类 `RegExp(r'[/\\]')`。
+  static bool _isSeparator(Expression e) {
+    final Expression x = e.unParenthesized;
+    if (x is SimpleStringLiteral) return x.value == '/' || x.value == r'\';
+    if (x is PrefixedIdentifier) {
+      return x.prefix.name == 'Platform' &&
+          x.identifier.name == 'pathSeparator';
+    }
+    if (x is InstanceCreationExpression || x is MethodInvocation) {
+      final ArgumentList args = x is InstanceCreationExpression
+          ? x.argumentList
+          : (x as MethodInvocation).argumentList;
+      final String type = x is InstanceCreationExpression
+          ? x.constructorName.type.name.lexeme
+          : (x as MethodInvocation).methodName.name;
+      if (type != 'RegExp' || args.arguments.length != 1) return false;
+      final Expression a = args.arguments.single.argumentExpression;
+      return a is SimpleStringLiteral &&
+          RegExp(r'^\[[/\\]+\]$').hasMatch(a.value);
+    }
+    return false;
+  }
+
   _Val _child(_Val v) => switch (v) {
     _Path() => _Path(
       v.text.isEmpty ? '*' : '${v.text}/*',
@@ -1135,7 +1300,15 @@ class _Resolver {
       case AsExpression():
         return _elements(x.expression, env, depth + 1);
       case CascadeExpression():
-        return _elements(receiverOf(x)!, env, depth + 1);
+        // `<T>[…]..add(e)..addAll(xs)`：初值的元素加上级联写进去的。
+        final Expression target = receiverOf(x)!;
+        final List<_Src>? base = _elements(target, env, depth + 1);
+        if (base == null) return null;
+        final _Writes w = _Writes.exact(target);
+        for (final Expression s in x.cascadeSections) {
+          s.accept(w);
+        }
+        return _withWrites(base, w, env, depth);
       case ConditionalExpression():
         final List<_Src>? a = _elements(x.thenExpression, env, depth + 1);
         final List<_Src>? b = _elements(x.elseExpression, env, depth + 1);
@@ -1145,18 +1318,30 @@ class _Resolver {
       case SetOrMapLiteral():
         return _collectionElements(x.elements, env, depth);
       case SimpleIdentifier():
-        final _ParamSite? param = env?.bindings[x.name] == null
+        final List<_Src>? bound = env?.bindings[x.name];
+        final _ParamSite? param = bound == null
             ? _enclosingParam(x, x.name)
             : null;
-        final List<_Src> srcs =
-            env?.bindings[x.name] ??
-            (param != null
-                ? _paramSources(param, depth)
-                : <_Src>[
-                    for (final Expression s in _identifierSources(x))
-                      _ExprSrc(s, null),
-                  ]);
-        if (srcs.isEmpty) return null;
+        // 局部 / 顶层集合变量：初值与赋值之外，作用域里对它的写（`add` / `addAll` /
+        // `insert` / `[i] = e` / 级联）也是元素；复合赋值等算不出的写就是追不到。
+        _VarSources? vars;
+        _Env? varEnv;
+        final List<_Src> srcs;
+        if (bound != null) {
+          srcs = bound;
+        } else if (param != null) {
+          srcs = _paramSources(param, depth);
+        } else {
+          final _VarSources? local = _localSources(x, x.name);
+          // 局部变量与使用点同一帧，沿用当前绑定；顶层的不带绑定。
+          varEnv = local != null ? env : null;
+          vars = local ?? _topLevelSources(x, x.name);
+          if (vars.opaque) return null;
+          srcs = <_Src>[
+            for (final Expression s in vars.values) _ExprSrc(s, varEnv),
+          ];
+        }
+        if (srcs.isEmpty && (vars == null || !vars.mutated)) return null;
         final List<_Src> out = <_Src>[];
         for (final _Src s in srcs) {
           if (s is! _ExprSrc) return null;
@@ -1164,7 +1349,8 @@ class _Resolver {
           if (sub == null) return null;
           out.addAll(sub);
         }
-        return out;
+        final _Writes? writes = vars?.writes;
+        return writes == null ? out : _withWrites(out, writes, varEnv, depth);
       case PrefixedIdentifier(:final SimpleIdentifier identifier)
           when identifier.name == 'values' || identifier.name == 'keys':
         return _mapEntries(x.prefix, identifier.name);
@@ -1274,9 +1460,10 @@ class _Resolver {
   List<_Src>? _mapEntries(Expression mapExpr, String which) {
     Expression m = mapExpr.unParenthesized;
     if (m is SimpleIdentifier) {
-      final List<Expression> srcs = _identifierSources(m);
-      if (srcs.length != 1) return null;
-      m = srcs.single.unParenthesized;
+      final _VarSources srcs =
+          _localSources(m, m.name) ?? _topLevelSources(m, m.name);
+      if (srcs.mutated || srcs.values.length != 1) return null;
+      m = srcs.values.single.unParenthesized;
     }
     if (m is! SetOrMapLiteral) return null;
     return <_Src>[
@@ -1289,7 +1476,7 @@ class _Resolver {
   /// 局部变量 [name] 的初值与赋值：按词法作用域找到使用点之前、包住它的那条声明
   /// （同一函数体里别处同名的变量不算），再加上声明所在块里对它的赋值（`late` 变量在
   /// `setUp` 闭包里赋值也算）。不是局部变量返回 null。
-  List<Expression>? _localSources(AstNode at, String name) {
+  _VarSources? _localSources(AstNode at, String name) {
     for (AstNode n = at; n.parent != null; n = n.parent!) {
       final AstNode parent = n.parent!;
       if (parent is Block) {
@@ -1303,9 +1490,9 @@ class _Resolver {
           }
         }
         if (decl != null) {
-          final _AssignsTo a = _AssignsTo(name);
-          parent.accept(a);
-          return <Expression>[?decl.initializer, ...a.found];
+          final _Writes w = _Writes(name);
+          parent.accept(w);
+          return _VarSources.of(<Expression>[?decl.initializer], w);
         }
       } else if (parent is ForStatement &&
           parent.forLoopParts is ForPartsWithDeclarations) {
@@ -1313,9 +1500,9 @@ class _Resolver {
             parent.forLoopParts as ForPartsWithDeclarations;
         for (final VariableDeclaration v in parts.variables.variables) {
           if (v.name.lexeme == name) {
-            final _AssignsTo a = _AssignsTo(name);
-            parent.accept(a);
-            return <Expression>[?v.initializer, ...a.found];
+            final _Writes w = _Writes(name);
+            parent.accept(w);
+            return _VarSources.of(<Expression>[?v.initializer], w);
           }
         }
       } else if (parent is CompilationUnit || parent is ClassBody) {
@@ -1325,8 +1512,20 @@ class _Resolver {
     return null;
   }
 
-  List<Expression> _identifierSources(SimpleIdentifier x) =>
-      _localSources(x, x.name) ?? _topLevelSources(x, x.name);
+  /// [base] 加上 [w] 写进集合的元素；有算不出的写返回 null（追不到）。
+  List<_Src>? _withWrites(List<_Src> base, _Writes w, _Env? env, int depth) {
+    if (w.opaque) return null;
+    final List<_Src> out = <_Src>[
+      ...base,
+      for (final Expression e in w.elems) _ExprSrc(e, env),
+    ];
+    for (final Expression it in w.iters) {
+      final List<_Src>? sub = _elements(it, env, depth + 1);
+      if (sub == null) return null;
+      out.addAll(sub);
+    }
+    return out;
+  }
 
   List<_Src>? _collectionElements(
     Iterable<CollectionElement> elements,
@@ -1614,9 +1813,9 @@ class _Index {
   }
 
   /// 类 [cls] 里字段 [name] 的初值与类内赋值（`x = …` / `this.x = …`）。
-  List<Expression> fieldValues(ClassDeclaration cls, String name) {
+  _VarSources fieldValues(ClassDeclaration cls, String name) {
     final List<Expression> out = <Expression>[];
-    if (cls.body is! BlockClassBody) return out;
+    if (cls.body is! BlockClassBody) return _VarSources.of(out, null);
     bool isField = false;
     for (final ClassMember c in (cls.body as BlockClassBody).members) {
       if (c is FieldDeclaration) {
@@ -1633,41 +1832,10 @@ class _Index {
         out.addAll(_returnsOf(c.body));
       }
     }
-    if (!isField) return out;
-    final _Assigns a = _Assigns(name, fieldsToo: true);
-    cls.accept(a);
-    out.addAll(a.found);
-    return out;
-  }
-}
-
-class _Assigns extends RecursiveAstVisitor<void> {
-  _Assigns(this.name, {required this.fieldsToo});
-  final String name;
-  final bool fieldsToo;
-  final List<Expression> found = <Expression>[];
-  bool declared = false;
-
-  @override
-  void visitVariableDeclaration(VariableDeclaration node) {
-    if (node.name.lexeme == name) {
-      declared = true;
-      if (node.initializer != null) found.add(node.initializer!);
-    }
-    super.visitVariableDeclaration(node);
-  }
-
-  @override
-  void visitAssignmentExpression(AssignmentExpression node) {
-    final Expression l = node.leftHandSide;
-    final bool hit =
-        (l is SimpleIdentifier && l.name == name) ||
-        (fieldsToo &&
-            l is PropertyAccess &&
-            l.realTarget is ThisExpression &&
-            l.propertyName.name == name);
-    if (hit) found.add(node.rightHandSide);
-    super.visitAssignmentExpression(node);
+    if (!isField) return _VarSources.of(out, null);
+    final _Writes w = _Writes(name, fieldsToo: true);
+    cls.accept(w);
+    return _VarSources.of(out, w);
   }
 }
 
@@ -1692,20 +1860,6 @@ class _TearOffs extends RecursiveAstVisitor<void> {
       if (a is SimpleIdentifier && a.name == name) found.add(node);
     }
     super.visitMethodInvocation(node);
-  }
-}
-
-/// 对局部变量 [name] 的赋值右值。
-class _AssignsTo extends RecursiveAstVisitor<void> {
-  _AssignsTo(this.name);
-  final String name;
-  final List<Expression> found = <Expression>[];
-
-  @override
-  void visitAssignmentExpression(AssignmentExpression node) {
-    final Expression l = node.leftHandSide;
-    if (l is SimpleIdentifier && l.name == name) found.add(node.rightHandSide);
-    super.visitAssignmentExpression(node);
   }
 }
 
@@ -1738,9 +1892,12 @@ class _Decls extends RecursiveAstVisitor<void> {
 
 /// `<x>.listSync(…)` / `<x>.list(…)`。`Directory.list` / `listSync` 只有命名参数
 /// recursive / followLinks；带位置参数或别的命名参数的（`service.list(section: …)`、
-/// `Scaffold.list(child: …)`）不是列目录。
+/// `Scaffold.list(child: …)`）不是列目录。`Directory.list()`（与 `Glob.list()`）返回
+/// `Stream`，结果被直接 `await` 的 `list()` 返回的是 `Future`（`await subscriptions.list()`），
+/// 接收者不是目录。
 bool _isDirectoryListing(MethodInvocation node) {
   final String m = node.methodName.name;
+  if (m == 'list' && node.parent is AwaitExpression) return false;
   return (m == 'listSync' || m == 'list') &&
       node.realTarget != null &&
       node.argumentList.arguments.every(
@@ -1822,4 +1979,168 @@ RepoDirProbe diskDirProbe(String repoRoot) {
       repoPath.isEmpty ? repoRoot : '$repoRoot/$repoPath',
     ).existsSync(),
   );
+}
+
+/// 一个变量的全部来源：初值 / 零参 getter 的 return 与赋值右值（[values]），加上作用域里
+/// 对它的集合写（[writes]，见 [_Writes]）。
+final class _VarSources {
+  _VarSources.of(List<Expression> base, this.writes)
+    : values = <Expression>[...base, ...?writes?.values];
+
+  final List<Expression> values;
+  final _Writes? writes;
+
+  /// 有算不出写了什么的写（复合赋值、`fillRange` …）。
+  bool get opaque => writes?.opaque ?? false;
+
+  /// 集合被增过元素或有算不出的写。
+  bool get mutated {
+    final _Writes? w = writes;
+    return w != null && (w.elems.isNotEmpty || w.iters.isNotEmpty || w.opaque);
+  }
+
+  bool get isEmpty => values.isEmpty && !mutated;
+}
+
+/// 对变量 [name] 的全部写：`=` / `??=` 的右值进 [values]；集合增单个元素（`add` /
+/// `insert` / `[i] = e`，含级联）进 [elems]，整批加入（`addAll` / `insertAll` /
+/// `setAll`）进 [iters]；复合赋值（`+=` 等）、`++` / `--` 与算不出加了什么的集合写
+/// （`fillRange` / `putIfAbsent` …）记 [opaque]，取值方据此判追不到。
+///
+/// [fieldsToo] 让 `this.name` 也算；[qualifier] 只认 `qualifier.name`（静态字段）；
+/// [skip] 判掉被同名局部变量 / 形参遮住的写；[_Writes.exact] 只认与给定接收者同一个
+/// 节点的写（级联段）。
+class _Writes extends RecursiveAstVisitor<void> {
+  _Writes(this.name, {this.fieldsToo = false, this.qualifier, this.skip})
+    : exact = null;
+
+  _Writes.exact(Expression this.exact)
+    : name = '',
+      fieldsToo = false,
+      qualifier = null,
+      skip = null;
+
+  final String name;
+  final bool fieldsToo;
+  final String? qualifier;
+  final Expression? exact;
+  final bool Function(SimpleIdentifier site)? skip;
+  final List<Expression> values = <Expression>[];
+  final List<Expression> elems = <Expression>[];
+  final List<Expression> iters = <Expression>[];
+  bool opaque = false;
+
+  void absorb(_Writes other) {
+    values.addAll(other.values);
+    elems.addAll(other.elems);
+    iters.addAll(other.iters);
+    opaque = opaque || other.opaque;
+  }
+
+  bool _isVar(Expression? e) {
+    if (e == null) return false;
+    final Expression? only = exact;
+    if (only != null) return identical(e, only);
+    final Expression x = e.unParenthesized;
+    final SimpleIdentifier? site = switch (x) {
+      SimpleIdentifier() when qualifier == null && x.name == name => x,
+      PropertyAccess(:final Expression? realTarget)
+          when fieldsToo &&
+              realTarget is ThisExpression &&
+              x.propertyName.name == name =>
+        x.propertyName,
+      PrefixedIdentifier()
+          when qualifier != null &&
+              x.prefix.name == qualifier &&
+              x.identifier.name == name =>
+        x.identifier,
+      _ => null,
+    };
+    return site != null && !(skip?.call(site) ?? false);
+  }
+
+  @override
+  void visitAssignmentExpression(AssignmentExpression node) {
+    final Expression l = node.leftHandSide;
+    final String op = node.operator.lexeme;
+    final bool plain = op == '=' || op == '??=';
+    if (_isVar(l)) {
+      if (plain) {
+        values.add(node.rightHandSide);
+      } else {
+        opaque = true;
+      }
+    } else if (l is IndexExpression && _isVar(l.realTarget)) {
+      if (plain) {
+        elems.add(node.rightHandSide);
+      } else {
+        opaque = true;
+      }
+    }
+    super.visitAssignmentExpression(node);
+  }
+
+  @override
+  void visitPrefixExpression(PrefixExpression node) {
+    final String op = node.operator.lexeme;
+    if ((op == '++' || op == '--') && _isVar(node.operand)) opaque = true;
+    super.visitPrefixExpression(node);
+  }
+
+  @override
+  void visitPostfixExpression(PostfixExpression node) {
+    final String op = node.operator.lexeme;
+    if ((op == '++' || op == '--') && _isVar(node.operand)) opaque = true;
+    super.visitPostfixExpression(node);
+  }
+
+  @override
+  void visitMethodInvocation(MethodInvocation node) {
+    if (_isVar(node.realTarget)) {
+      final List<Expression> a = <Expression>[
+        for (final Argument x in node.argumentList.arguments)
+          x.argumentExpression,
+      ];
+      switch (node.methodName.name) {
+        case 'add' when a.length == 1:
+          elems.add(a[0]);
+        case 'insert' when a.length == 2:
+          elems.add(a[1]);
+        case 'addAll' when a.length == 1:
+          iters.add(a[0]);
+        case 'insertAll' || 'setAll' when a.length == 2:
+          iters.add(a[1]);
+        case 'add' ||
+            'insert' ||
+            'addAll' ||
+            'insertAll' ||
+            'setAll' ||
+            'fillRange' ||
+            'replaceRange' ||
+            'setRange' ||
+            'putIfAbsent' ||
+            'update' ||
+            'updateAll' ||
+            'addEntries':
+          opaque = true;
+      }
+    }
+    super.visitMethodInvocation(node);
+  }
+}
+
+/// 有没有不带接收者（或接收者是 `this`）地调用名为 [name] 的函数。
+class _CallsByName extends RecursiveAstVisitor<void> {
+  _CallsByName(this.name);
+  final String name;
+  bool found = false;
+
+  @override
+  void visitMethodInvocation(MethodInvocation node) {
+    final Expression? t = node.realTarget;
+    if (node.methodName.name == name && (t == null || t is ThisExpression)) {
+      found = true;
+    }
+    super.visitMethodInvocation(node);
+  }
 }

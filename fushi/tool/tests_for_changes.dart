@@ -469,13 +469,39 @@ Map<RepoPath, TestTriggerFace> buildReferenceIndex(RepoFs fs) {
   return index;
 }
 
-/// [glob] 是否落在 Dart 源码树里：`fushi/{lib,test,integration_test}/…` 或
-/// `packages/<包或 *>/{lib,test}/…`（整棵树或其中的子树都算）。测试文件自己声明了这种扫描面
-/// 就是「目录枚举型守卫」：PR 往那棵树里加文件会落进它的扫描面
-/// （`docs/agent/fast-workflow.md`「合并后必跑」）。
-bool isDartSourceTreeGlob(String glob) => RegExp(
+/// Dart 源码树的根：PR 往这些树里加文件，扫描面盖住它的测试就是「目录枚举型守卫」。
+const List<String> _dartSourceTrees = <String>[
+  'fushi/lib',
+  'fushi/test',
+  'fushi/integration_test',
+  'packages/__x__/lib',
+  'packages/__x__/test',
+];
+
+/// 各树里新文件可能落的位置：树根下、一层与两层子目录下的 `.dart`。
+final List<String> _dartTreeProbes = <String>[
+  for (final String t in _dartSourceTrees) ...<String>[
+    '$t/__p__.dart',
+    '$t/__d1__/__p__.dart',
+    '$t/__d1__/__d2__/__p__.dart',
+  ],
+];
+
+/// 写在 Dart 源码树里的扫描面：`fushi/{lib,test,integration_test}/…`、
+/// `packages/<包或 *>/{lib,test}/…`（整棵树或其中的子树）。
+final RegExp _dartSubtreeGlob = RegExp(
   r'^(fushi/(lib|test|integration_test)|packages/[^/]+/(lib|test))/',
-).hasMatch(glob);
+);
+
+/// [glob] 是否盖得住 Dart 源码树里的文件：写在树里的（整棵或子树），或宽到能匹配树里
+/// 新文件的（`**`、`fushi/**`、`packages/**`、`**/*.dart` …，拿探针路径实测）。测试文件
+/// 的有效声明里有这种扫描面就是「目录枚举型守卫」：PR 往那棵树里加文件会落进它的扫描面
+/// （`docs/agent/fast-workflow.md`「合并后必跑」）。
+bool isDartSourceTreeGlob(String glob) {
+  if (_dartSubtreeGlob.hasMatch(glob)) return true;
+  final RegExp re = globToRegExp(glob);
+  return _dartTreeProbes.any(re.hasMatch);
+}
 
 /// `import` / `export` / `part` 指令里的相对 URI（`package:` / `dart:` 不算）。
 final RegExp _relativeDirective = RegExp(

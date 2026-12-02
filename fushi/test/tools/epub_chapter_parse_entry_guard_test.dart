@@ -1,10 +1,10 @@
 // tests-for-changes: fushi/lib/**
-// tests-for-changes: packages/**
 
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 
+import '../helpers/product_source_roots.dart';
 import '../helpers/scan_scale.dart';
 import '../helpers/source_guard.dart';
 
@@ -49,23 +49,17 @@ const Map<String, String> kAllowedRawHtmlParseFiles = <String, String>{
 
 const String _kSelfPath = 'test/tools/epub_chapter_parse_entry_guard_test.dart';
 
-/// 扫描面：app 与全部内部包的 `lib/`。测试目录不扫——测试里直接调裸解析构造
-/// 「未归一化」的对照输入是正当用法（BUG-2017 的行为测试就要这么做）。
-const List<String> _kRoots = <String>['lib', '../packages'];
-
+/// 扫描面：app 与全部内部包的 `lib/`（[productSourceRoots]）。测试目录不扫——测试里直接调
+/// 裸解析构造「未归一化」的对照输入是正当用法（BUG-2017 的行为测试就要这么做）。
 List<File> _scannedDartFiles() {
   final List<File> files = <File>[];
-  for (final String root in _kRoots) {
+  for (final String root in productSourceRoots()) {
     final Directory dir = Directory(root);
     if (!dir.existsSync()) continue;
-    // BUG-2036：`followLinks: false` 是硬要求，不是优化。本守卫的根之一是
-    // `../packages`，而 `packages/flutter_inappwebview_windows/example/windows/
-    // flutter/ephemeral/.plugin_symlinks/flutter_inappwebview_windows` 是
-    // `flutter pub get`（bootstrap 会在该 example 下跑）生成的、**指回包自身**的
-    // 符号链接。跟随它就是无限自指递归，一路把路径拼到 Windows 长度上限后抛
-    // PathNotFoundException——枚举当场崩，下面那些「只留 ../packages/<pkg>/lib/」
-    // 的过滤根本轮不到执行。不跟随不会漏任何真实源文件（各包 lib/ 下没有靠符号
-    // 链接才能到达的 .dart）。
+    // BUG-2036：`followLinks: false` 是硬要求，不是优化。
+    // `packages/flutter_inappwebview_windows/example/windows/flutter/ephemeral/
+    // .plugin_symlinks/flutter_inappwebview_windows` 是 `flutter pub get` 生成的、
+    // **指回包自身**的符号链接；各包 lib/ 下没有靠符号链接才能到达的 .dart，不跟随不漏源文件。
     for (final FileSystemEntity e in dir.listSync(
       recursive: true,
       followLinks: false,
@@ -74,11 +68,6 @@ List<File> _scannedDartFiles() {
       final String rel = e.path.replaceAll(r'\', '/');
       if (rel.endsWith('.g.dart') || rel.endsWith('.freezed.dart')) continue;
       if (rel.endsWith(_kSelfPath)) continue;
-      // 只看包自身的 lib/，不看各包的 test/ 与 example/。
-      if (rel.startsWith('../packages/') &&
-          !RegExp(r'^\.\./packages/[^/]+/lib/').hasMatch(rel)) {
-        continue;
-      }
       files.add(e);
     }
   }

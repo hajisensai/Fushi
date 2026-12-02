@@ -25,6 +25,7 @@
 
 import 'dart:io';
 
+import 'package:analyzer/dart/ast/ast.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../../tool/tests_for_changes.dart';
@@ -297,6 +298,83 @@ final Map<String, _Case> _cases = <String, _Case>{
     roots: <String>['**@$_t'],
     declare: <String>['**'],
   ),
+  '集合 add 进的元素': (
+    files: <String, String>{
+      _t: "import 'dart:io'; void main(){ final out = <Directory>[Directory('lib')]; out.add(Directory('../native/x')); for (final d in out) d.listSync(recursive: true); }",
+    },
+    roots: <String>['fushi/lib@$_t', 'native/x@$_t'],
+    declare: <String>['fushi/lib/**', 'native/x/**'],
+  ),
+  '只靠 add 填的空集合': (
+    files: <String, String>{
+      _t: "import 'dart:io'; void main(){ final out = <Directory>[]; out.add(Directory('../native/x')); for (final d in out) d.listSync(recursive: true); }",
+    },
+    roots: <String>['native/x@$_t'],
+    declare: <String>['native/x/**'],
+  ),
+  'addAll 整批加入': (
+    files: <String, String>{
+      _t: "import 'dart:io'; void main(){ final out = <String>['lib']; out.addAll(<String>['../native/x']); for (final d in out) Directory(d).listSync(recursive: true); }",
+    },
+    roots: <String>['fushi/lib@$_t', 'native/x@$_t'],
+    declare: <String>['fushi/lib/**', 'native/x/**'],
+  ),
+  'insert 插入': (
+    files: <String, String>{
+      _t: "import 'dart:io'; void main(){ final out = <String>['lib']; out.insert(0, '../native/x'); for (final d in out) Directory(d).listSync(recursive: true); }",
+    },
+    roots: <String>['fushi/lib@$_t', 'native/x@$_t'],
+    declare: <String>['fushi/lib/**', 'native/x/**'],
+  ),
+  '下标写入': (
+    files: <String, String>{
+      _t: "import 'dart:io'; void main(){ final out = <String>['lib']; out[0] = '../native/x'; Directory(out[0]).listSync(recursive: true); }",
+    },
+    roots: <String>['fushi/lib@$_t', 'native/x@$_t'],
+    declare: <String>['fushi/lib/**', 'native/x/**'],
+  ),
+  '级联 ..add 进初值': (
+    files: <String, String>{
+      _t: "import 'dart:io'; void main(){ final out = <String>['lib']..add('../native/x'); for (final d in out) Directory(d).listSync(recursive: true); }",
+    },
+    roots: <String>['fushi/lib@$_t', 'native/x@$_t'],
+    declare: <String>['fushi/lib/**', 'native/x/**'],
+  ),
+  '级联写已有变量': (
+    files: <String, String>{
+      _t: "import 'dart:io'; void main(){ final out = <String>['lib']; out..add('../native/x'); for (final d in out) Directory(d).listSync(recursive: true); }",
+    },
+    roots: <String>['fushi/lib@$_t', 'native/x@$_t'],
+    declare: <String>['fushi/lib/**', 'native/x/**'],
+  ),
+  '顶层集合在函数里 add': (
+    files: <String, String>{
+      _t: "import 'dart:io'; final List<String> out = <String>['lib']; void init(){ out.add('../native/x'); } void main(){ init(); for (final d in out) Directory(d).listSync(recursive: true); }",
+    },
+    roots: <String>['fushi/lib@$_t', 'native/x@$_t'],
+    declare: <String>['fushi/lib/**', 'native/x/**'],
+  ),
+  '局部变量先后赋值': (
+    files: <String, String>{
+      _t: "import 'dart:io'; void main(){ var r = 'lib'; r = '../native/x'; Directory(r).listSync(recursive: true); }",
+    },
+    roots: <String>['fushi/lib@$_t', 'native/x@$_t'],
+    declare: <String>['fushi/lib/**', 'native/x/**'],
+  ),
+  '顶层变量在函数里重新赋值': (
+    files: <String, String>{
+      _t: "import 'dart:io'; String root = 'lib'; void main(){ root = '../native/x'; Directory(root).listSync(recursive: true); }",
+    },
+    roots: <String>['fushi/lib@$_t', 'native/x@$_t'],
+    declare: <String>['fushi/lib/**', 'native/x/**'],
+  ),
+  '静态字段在别处赋值': (
+    files: <String, String>{
+      _t: "import 'dart:io'; class R { static String root = 'lib'; } void main(){ R.root = '../native/x'; Directory(R.root).listSync(recursive: true); }",
+    },
+    roots: <String>['fushi/lib@$_t', 'native/x@$_t'],
+    declare: <String>['fushi/lib/**', 'native/x/**'],
+  ),
 };
 
 /// 追不到的写法：每种都必须记成「追不到」，账本为空时判定红。
@@ -313,6 +391,15 @@ _untraceable = <String, Map<String, String>>{
   },
   'git helper 包装（工作目录追不到）': <String, String>{
     _t: "List<String> git(List<String> a) => <String>[]; void main(){ git(<String>['ls-files', '--', 'lib']); }",
+  },
+  '字符串复合赋值': <String, String>{
+    _t: "import 'dart:io'; void main(){ var r = '../native'; r += '/x'; Directory(r).listSync(recursive: true); }",
+  },
+  '集合被算不出的写改过': <String, String>{
+    _t: "import 'dart:io'; void main(){ final out = <String>['lib']; out.fillRange(0, 1, '../native/x'); for (final d in out) Directory(d).listSync(); }",
+  },
+  '别的类实例的 toString': <String, String>{
+    _t: "import 'dart:io'; class S { S(this.p); final String p; } void main(){ Directory(S('lib').toString()).listSync(); }",
   },
   '已知前缀后接追不到的段': <String, String>{
     _t: "import 'dart:io'; void main(String x){ Directory('lib/\$x').listSync(); }",
@@ -380,6 +467,19 @@ void main() {
           _t: "class M { List<int> list({int? section}) => <int>[]; } void main() { M().list(section: 1); M().list(); }",
         }),
         isEmpty,
+      );
+      // 直接 await 的 list() 返回 Future，接收者不是目录（Directory.list 返回 Stream）。
+      expect(
+        _roots(<String, String>{
+          _t: "Future<void> main(dynamic h) async { await h.subscriptions.list(); }",
+        }),
+        isEmpty,
+      );
+      expect(
+        _roots(<String, String>{
+          _t: "import 'dart:io'; Future<void> main() async { await Directory('lib').list().toList(); }",
+        }),
+        <String>['fushi/lib@$_t'],
       );
     });
 
@@ -469,7 +569,10 @@ void main() {
       expect(isBroadScopeGlob('packages/*/lib/**'), isFalse);
       expect(isBroadScopeGlob('fushi/*/**'), isTrue);
       expect(isBroadScopeGlob('**/*.ps1'), isTrue);
-      expect(isBroadScopeGlob('*'), isFalse);
+      expect(isBroadScopeGlob('*'), isTrue);
+      expect(isBroadScopeGlob('*/*'), isTrue);
+      expect(isBroadScopeGlob('fushi/*'), isFalse);
+      expect(isBroadScopeGlob('packages/*/*'), isFalse);
     });
 
     test('未追到的账本：处数变了、条目过期都红', () {
@@ -524,5 +627,31 @@ void main() {
           'develop（2026-12-02 regex_declaration_body_guard_test 就是这样）。声明写在写出根的'
           '那个文件里（helper 里写一行，所有用它的测试都带上）。',
     );
+  });
+
+  test('package: 引进来的本仓库产品代码里没有追得到仓库目录的列目录', () {
+    // 判据只沿相对 import 收程序：测试经 `package:fushi/…`、`package:<包>/…` 引进来的代码里
+    // 要是列了仓库目录（`Directory('lib')` 这种），上面那条看不见。这里把测试可传递引到的
+    // 产品代码逐个求一遍：追得到仓库根的一处都不许有（产品代码列的是运行时目录，追不到根的
+    // 不算）。真出现了，就把那段扫描挪进 test/ 下的 helper（相对 import，判据看得见）。
+    final RepoFs fs = RepoFs(locateRepoRoot(Directory.current));
+    final String root = fs.root.path.replaceAll(r'\', '/');
+    final RepoDirProbe probe = diskDirProbe(root);
+    final RepoSourceReader read = diskReader(root);
+    final Set<String> libs = packageReachableLibs(listAppTestFiles(fs), read);
+    expect(libs.length, greaterThan(3000), reason: '引到的产品代码枚举塌了');
+    final Map<String, CompilationUnit?> parsed = <String, CompilationUnit?>{};
+    final List<String> traced = <String>[
+      for (final String lib in libs.toList()..sort())
+        for (final DirectoryScan s in repoDirectoryScans(
+          lib,
+          read: read,
+          isDir: (String p) =>
+              probe(p) && !p.split('/').any(kNonSourceDirs.contains),
+          parsed: parsed,
+        ))
+          if (s.root != null) '${s.file}:${s.line} 列了 ${s.pattern ?? s.root}',
+    ];
+    expect(traced, isEmpty);
   });
 }
