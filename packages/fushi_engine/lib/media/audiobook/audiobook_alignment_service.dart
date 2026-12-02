@@ -678,10 +678,6 @@ Future<AudiobookAlignmentResult> alignAndPersistAudiobook({
             audioPaths: landedAudio,
           );
           await audiobookRepo.saveCues(bookKey: bookKey, cues: cues);
-          await audiobookRepo.updateHealthOverlay(
-            bookKey: bookKey,
-            health: health,
-          );
         });
       },
     );

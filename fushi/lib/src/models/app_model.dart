@@ -2655,7 +2655,7 @@ class AppModel
       ),
     );
     final UpdateCheckScheduler scheduler = UpdateCheckScheduler(
-      prefs: prefsRepo,
+      db: database,
       // 番剧新集域只看 `video_library_auto_update`，不看提醒开关（见
       // [updateCheckKindGate]）。
       isKindEnabled: updateCheckKindGate(
@@ -8444,12 +8444,6 @@ class AppModel
   Future<void> setVideoDanmakuConfig(DandanplayConfig config) =>
       prefsRepo.setVideoDanmakuConfig(config);
 
-  int? getVideoDanmakuEpisodeId(String bookUid) =>
-      prefsRepo.getVideoDanmakuEpisodeId(bookUid);
-
-  Future<void> setVideoDanmakuEpisodeId(String bookUid, int episodeId) =>
-      prefsRepo.setVideoDanmakuEpisodeId(bookUid, episodeId);
-
   /// 弹幕样式（字号/不透明度/速度/显示区域，TODO-1376）。
   VideoDanmakuStyle get videoDanmakuStyle => prefsRepo.videoDanmakuStyle;
 
@@ -8503,13 +8497,6 @@ class AppModel
 
   Future<void> setVideoRememberOrientation(bool value) =>
       prefsRepo.setVideoRememberOrientation(value);
-
-  /// 某部作品记住的方向（`landscape` / `portrait`，空串 = 没记过）。
-  String videoOrientationForWork(String bookUid) =>
-      prefsRepo.videoOrientationForWork(bookUid);
-
-  Future<void> setVideoOrientationForWork(String bookUid, String value) =>
-      prefsRepo.setVideoOrientationForWork(bookUid, value);
 
   /// YouTube 显式画质目标高度（0=自动；非 0 起播即选 ≤目标 的最高档，可达 1440p/4K）。
   int get youtubeQualityTargetHeight => prefsRepo.youtubeQualityTargetHeight;

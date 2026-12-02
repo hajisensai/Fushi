@@ -8,6 +8,7 @@ import 'package:fushi_core/fushi_core.dart';
 
 import '../../pages/reader_fushi_page_source_corpus.dart';
 import '../../helpers/memory_prefs.dart';
+import '../../../../packages/fushi_core/test/support/audiobook_state_seams.dart';
 
 /// BUG-3430（取代 BUG-2390 的「开书时音频位置为主」，对齐 Hoshi）：普通开书时阅读
 /// 存档是恢复主位置；音频 cue 只在没有阅读存档时定起点，有声书位置改由首次按播放
@@ -50,7 +51,7 @@ void main() {
         bookKey: bookKey,
         audioPaths: <String>[audioFile('row-a.mp3').path],
       );
-      await db.setPrefTyped('audiobook_pos_$bookKey', 4200);
+      await db.seedAudiobookPosition(bookKey, 4200);
       final AudiobookSessionStartRequest? request =
           await AudiobookSessionLauncher(db).resolve(bookKey);
       expect(request, isNotNull);
@@ -73,8 +74,8 @@ void main() {
           ..bookKey = bookKey
           ..audioPaths = <String>[audioFile('paired-b.mp3').path];
         await SrtBookRepository(db).save(book);
-        await db.setPrefTyped('audiobook_pos_${book.uid}', 777);
-        await db.setPrefTyped('audiobook_pos_$bookKey', 999);
+        await db.seedAudiobookPosition(book.uid, 777);
+        await db.seedAudiobookPosition(bookKey, 999);
         final AudiobookSessionStartRequest? request =
             await AudiobookSessionLauncher(db).resolve(bookKey);
         expect(request, isNotNull);
@@ -104,8 +105,8 @@ void main() {
           ..bookKey = bookKey
           ..audioPaths = <String>[audioFile('both-c-srt.mp3').path];
         await SrtBookRepository(db).save(book);
-        await db.setPrefTyped('audiobook_pos_$bookKey', 10);
-        await db.setPrefTyped('audiobook_pos_${book.uid}', 20);
+        await db.seedAudiobookPosition(bookKey, 10);
+        await db.seedAudiobookPosition(book.uid, 20);
         final AudiobookSessionStartRequest? request =
             await AudiobookSessionLauncher(db).resolve(bookKey);
         expect(request, isNotNull);
@@ -257,7 +258,7 @@ void main() {
     test('legacy row without a stamp stays unstamped while the position is '
         'unchanged', () async {
       const String key = 'epub-E';
-      await db.setPrefTyped('audiobook_pos_$key', 4000);
+      await db.seedAudiobookPosition(key, 4000);
       final AudiobookRepository repo = AudiobookRepository(db);
       await repo.updatePositionMs(bookKey: key, positionMs: 4000);
       expect(await repo.readPositionUpdatedAtMs(key), 0);

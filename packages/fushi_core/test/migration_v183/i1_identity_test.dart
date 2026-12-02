@@ -443,6 +443,24 @@ INSERT INTO preferences (key, value, updated_at) VALUES
       ],
     );
 
+    // 状态键先由 i1 段换到正文 bookKey，再由后面的 i2/state 段搬进专用表（设计 §3.8）：
+    // 最终库里看的是表行，偏好表里这些族一行不剩。
+    int? progressOf(String key) => readDatabase(dbPath, (sqlite3.Database db) {
+      final sqlite3.ResultSet rows = db.select(
+        'SELECT position_ms FROM audiobook_progress WHERE progress_key = ?',
+        <Object?>[key],
+      );
+      return rows.isEmpty ? null : rows.single['position_ms'] as int;
+    });
+
+    double? speedOf(String key) => readDatabase(dbPath, (sqlite3.Database db) {
+      final sqlite3.ResultSet rows = db.select(
+        'SELECT speed FROM audiobook_playback_settings WHERE progress_key = ?',
+        <Object?>[key],
+      );
+      return rows.isEmpty ? null : (rows.single['speed'] as num?)?.toDouble();
+    });
+
     Map<String, String> prefsLike(String pattern) => readDatabase(
       dbPath,
       (sqlite3.Database db) => <String, String>{
@@ -457,18 +475,19 @@ INSERT INTO preferences (key, value, updated_at) VALUES
     test('只有配对行：uid 命名空间的 cue 与状态键整体换到正文 bookKey', () {
       expect(cuesOf('P1'), <String>['p1 shell']);
       expect(cuesOf('srtbook_epub_P1'), isEmpty);
-      expect(prefsLike('audiobook_%P1'), <String, String>{
-        'audiobook_pos_P1': 'i:5000',
-        'audiobook_speed_P1': '1.5',
-      });
+      expect(progressOf('P1'), 5000);
+      expect(speedOf('P1'), 1.5);
+      expect(progressOf('srtbook_epub_P1'), isNull);
+      expect(speedOf('srtbook_epub_P1'), isNull);
+      expect(prefsLike('audiobook_%P1'), isEmpty);
     });
 
     test('有带对齐的 audiobooks 行：正文 bookKey 原样，配对行 uid 命名空间删掉', () {
       expect(cuesOf('P2'), <String>['p2 book']);
       expect(cuesOf('srtbook_epub_P2'), isEmpty);
-      expect(prefsLike('audiobook_%P2'), <String, String>{
-        'audiobook_pos_P2': 'i:2',
-      });
+      expect(progressOf('P2'), 2);
+      expect(progressOf('srtbook_epub_P2'), isNull);
+      expect(prefsLike('audiobook_%P2'), isEmpty);
     });
 
     test('audioOnly 脏行：cue 换成配对行的，音频登记换成配对行那组', () {

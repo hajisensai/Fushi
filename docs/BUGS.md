@@ -41,6 +41,9 @@
 | BUG | 修复 | 测试 | 标题 |
 |---|:--:|:--:|---|
 | [BUG-5782](bugs/BUG-5782-b3-i1-audiobook-identity-remaining-dual-lookups.md) | ✅ | ✅ | b3-i1-audiobook-identity-remaining-dual-lookups |
+| [BUG-5793](bugs/BUG-5793-v183-s01-ddl-breaks-minimal-ladder-fixtures.md) | 🚧 | 🚧 | v183-s01-ddl-breaks-minimal-ladder-fixtures |
+| [BUG-5781](bugs/BUG-5781-video-playback-settings-duplicated-in-video-books.md) | ✅ | ✅ | video-playback-settings-duplicated-in-video-books |
+| [BUG-5780](bugs/BUG-5780-f5b-state-tables-lost-cross-device-sync.md) | ✅ | ✅ | f5b-state-tables-lost-cross-device-sync |
 | [BUG-5788](bugs/BUG-5788-e5-enrichment-handlers-stored-path.md) | 🚧 | 🚧 | e5-enrichment-handlers-stored-path |
 | [BUG-5792](bugs/BUG-5792-unbounded-sql-in-lists.md) | 🚧 | 🚧 | unbounded-sql-in-lists |
 | [BUG-5785](bugs/BUG-5785-b3-e3-video-scan-listall.md) | 🚧 | 🚧 | E3 视频扫描仍整表 listAll 两次（同名去重 / 搬家识别、指纹补算），成员表按来源替代不了 |

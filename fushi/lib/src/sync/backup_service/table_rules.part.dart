@@ -470,7 +470,8 @@ const Map<String, BackupTableRule> backupTableRules = <String, BackupTableRule>{
     '无类别：随 audiobooks / srt_books（删除触发器剪无主行）',
   ),
   // I2 有声书逐本播放设置、F5b 视频逐条 / 逐系列播放设置：备份「设置」类别（旧偏好键
-  // 一直随设置类别走）。
+  // 一直随设置类别走）。逐系列设置的键是合集的本机自增 id，「保留本机设置」回灌时按合集
+  // 语义身份改指（restore.part `_snapshotRebinders`）。
   'audiobook_playback_settings': BackupTableRule.follows(<BackupCategory>{
     BackupCategory.settings,
   }),
@@ -507,6 +508,37 @@ const Map<String, BackupTableRule> backupTableRules = <String, BackupTableRule>{
   'lnreader_plugins': BackupTableRule.deviceLocal(),
   'lnreader_stores': BackupTableRule.deviceLocal(),
 };
+
+/// 跟着 [category] 走的表（[backupTableRules] 里 `follows` 且含该类别），按规则表顺序
+/// （同组子表在前）。类别的剥离面、计数面与「保留本机」回灌面都从这里派生，不再各自
+/// 手写表名：新表登记进规则表就自动跟上（以前进度类别的计数只数 `reader_positions` +
+/// `bookmarks`，剥离却另有一份名单，两边一漂移就静默丢数据）。
+List<String> backupTablesFollowing(BackupCategory category) => <String>[
+  for (final MapEntry<String, BackupTableRule> e in backupTableRules.entries)
+    if (e.value.fate == BackupTableFate.followsCategories &&
+        e.value.categories.contains(category))
+      e.key,
+];
+
+/// 覆盖导入时从本机恢复前快照整表回灌的表面（都走
+/// `BackupRestoreService._reapplyTableFromSnapshot`）：设备本地表、「保留本机设置」时回灌
+/// 的设置类别表与配置档案层、词典层、收藏句。这些表若有整数外键指向随包恢复的表（自增
+/// id 已换成备份包里的），原样拷回就撞外键或挂错行，必须登记改指法
+/// （[backupSnapshotRebinderTablesForTesting]）。守卫 `backup_table_rules_guard_test.dart`
+/// 用 `PRAGMA foreign_key_list` 核对两边一致。
+@visibleForTesting
+Set<String> get backupLocalReapplySurfaceForTesting => <String>{
+  ..._deviceLocalTables,
+  ...backupTablesFollowing(BackupCategory.settings),
+  ...BackupRestoreService._settingsLayerTables,
+  ...BackupRestoreService._dictionaryLayerTables,
+  'favorite_sentences',
+};
+
+/// 回灌时按语义身份改指外键的表（`BackupRestoreService._snapshotRebinders`）。
+@visibleForTesting
+Set<String> get backupSnapshotRebinderTablesForTesting =>
+    BackupRestoreService._snapshotRebinders.keys.toSet();
 
 /// 守卫测试用：各段专门剥离逻辑点名的表清单，用来核对与 [backupTableRules]
 /// 不漂移。

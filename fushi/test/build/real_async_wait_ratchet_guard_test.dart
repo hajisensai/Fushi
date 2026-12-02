@@ -24,7 +24,6 @@ const Map<String, int> _allowance = <String, int>{
   'test/media/collections/collection_art_scrape_clear_test.dart': 1,
   'test/media/tracking/plugin/tracking_plugins_ui_test_support.dart': 1,
   'test/media/video/subtitle/video_stream_subtitle_audio_panel_test.dart': 1,
-  'test/pages/anime_download_task_entry_test.dart': 1,
   'test/pages/collection_detail_poster_hero_test.dart': 1,
   'test/pages/home_dashboard_page_test.dart': 5,
   'test/pages/home_video_collection_menu_cover_test.dart': 1,

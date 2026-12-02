@@ -176,8 +176,9 @@ class SrtBookRepository {
       );
     }
 
-    // BUG-1679：换了音频就作废与旧时间轴绑定的播放进度。进度挂在这本书的命名空间
-    // [stateKeyOf] 上（与会话启动器同源）。不归零则恢复 seek 落在新音频的随机处甚至 EOF——「音频不响」/
+    // BUG-1679：换了音频就作废与旧时间轴绑定的播放进度。进度是 `audiobook_progress` 里
+    // 这本书命名空间 [stateKeyOf] 那一行（与会话启动器同源）。不归零则恢复 seek 落在新
+    // 音频的随机处甚至 EOF——「音频不响」/
     // 「乱跳页」。音频集合没变（重复导入同一组）时不动进度；变了但断点所在文件及其
     // 之前的文件都没变（追加章节等）也不动（[audiobookPositionSurvivesAudioChange]，
     // 编码时长与控制器 / [saveCues] 同一条 [audiobookPositionDurationsMs]）。
@@ -589,9 +590,10 @@ class SrtBookRepository {
     return rows.map(AudioCue.fromRow).toList();
   }
 
-  /// 整组替换字幕书 [uid] 的 cue（命名空间 [stateKeyOf]）；进度按真实时间位置换编码
-  /// （BUG-3197，同 [AudiobookRepository.saveCues]；同一事务，BUG-3251）。配对行的 cue
-  /// 就是它那本 EPUB / 漫画有声书的 cue，交给 [AudiobookRepository.saveCues]。
+  /// 整组替换字幕书 [uid] 的 cue（命名空间 [stateKeyOf]）；`audiobook_progress` 里那一行
+  /// 的位置按真实时间位置换编码（BUG-3197，同 [AudiobookRepository.saveCues]；同一事务，
+  /// BUG-3251）。配对行的 cue 就是它那本 EPUB / 漫画有声书的 cue，交给
+  /// [AudiobookRepository.saveCues]。
   Future<void> saveCues({required String uid, required List<AudioCue> cues}) =>
       _db.transaction(() async {
         final String key = await stateKeyOf(uid);

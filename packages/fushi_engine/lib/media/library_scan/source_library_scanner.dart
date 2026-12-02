@@ -43,6 +43,7 @@ import 'package:fushi_audio/fushi_audio_core.dart';
 import 'package:fushi_core/fushi_core.dart';
 
 import 'package:fushi_engine/media/video/video_member_file.dart';
+import 'package:fushi_engine/media/video/video_playback_settings_store.dart';
 import 'package:fushi_engine/media/video/video_sidecar.dart'
     show
         kSubtitleScriptSniffRemoteBytes,
@@ -4177,7 +4178,10 @@ class SourceLibraryScanner {
                 newVideoPath: item.videoPath,
                 candidates: <String?>[
                   moved.coverPath,
-                  moved.secondarySubtitleSource,
+                  // 副字幕源在逐条播放设置里（v183 F5b）。
+                  (await VideoPlaybackSettingsStore(
+                    _db,
+                  ).row(moved.bookUid))?.secondarySubtitle,
                   ...sidecarArtifactPaths,
                 ],
               ),

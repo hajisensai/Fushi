@@ -3,9 +3,6 @@ library;
 
 import 'dart:math' as math;
 
-const String kGalLookupSurfaceProfilePreferencePrefix =
-    'gal_lookup_surface_v1::';
-
 enum GalLookupSurfaceMode {
   auto('auto'),
   nativeOnly('nativeOnly'),
@@ -983,12 +980,13 @@ class GalLookupSurfaceProfileV1 {
   static bool isValidSha256(String value) =>
       RegExp(r'^[0-9a-f]{64}$').hasMatch(normalizeSha256(value));
 
-  static String preferenceKeyForExePath(String exePath) {
+  /// 方案在 `galgame_lookup_surfaces` 表里的键（规范化的 exe 路径）。
+  static String storeKeyForExePath(String exePath) {
     final String normalized = normalizeExePath(exePath);
     if (normalized.isEmpty) {
       throw FormatException('Invalid executable path', exePath);
     }
-    return '$kGalLookupSurfaceProfilePreferencePrefix$normalized';
+    return normalized;
   }
 
   bool get isStructurallyValid =>

@@ -197,7 +197,7 @@ void main() {
         reason: '走主槽会把用户的主字幕顶掉',
       );
       expect(
-        body.contains('videoRemoteSecondarySubtitlePrefKey('),
+        body.contains('_playbackSettings.stampSecondarySubtitle('),
         isTrue,
         reason: '回落选中也要持久化，重进才能恢复',
       );

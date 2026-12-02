@@ -312,19 +312,10 @@ void main() {
       final dbDir = await Directory.systemTemp.createTemp('backup_shape_');
       final onDiskDb = FushiDatabase.forTestingDirectory(dbDir.path);
       const Map<String, String> contentPrefs = <String, String>{
-        'audiobook_pos_The Secret Garden': 'i:123456',
-        'audiobook_pos_at_The Secret Garden': 'i:1700000000000',
-        'audiobook_pos_reader_ttu/hoshi://book/token-ring': 'i:42',
-        'audiobook_pos_Password Recovery 101': 'i:7',
-        'audiobook_speed_The Secret Garden': 'd:1.5',
         'src:reader_fushi:override_title://fushi://book/The Secret Garden':
             's:秘密の花園',
         'src:reader_fushi:override_title://fushi://book/api_key_cookbook':
             's:API キー入門',
-        'video_watch_coverage_video/My Secret Password - S01E01': 's:[[0,417]]',
-        'video_volume_video/Token Ring - S01E01': 'd:80.0',
-        // 还没迁进书签表的遗留书签（打开那本书的书签时才迁）。
-        'bookmarks_The Secret Garden': 's:[{"sectionIndex":1}]',
       };
       // 真凭据（声明成凭据的键族、未登记但名字像凭据的键、开放命名空间里的凭据名）
       // 照旧不出境。
@@ -1154,10 +1145,9 @@ void main() {
           'sync_backend_type',
           'webDav',
         ); // device-local (keep)
-        await curDb.setPrefTyped<int>(
-          'audiobook_pos_99',
-          999,
-        ); // content (drop)
+        await AudiobookStateStore(
+          curDb,
+        ).putPosition('99', positionMs: 999, stampMs: 1); // progress (drop)
         final int localProfileId = await curDb.insertProfile(
           ProfilesCompanion.insert(
             name: 'LocalProfile',
@@ -1213,7 +1203,9 @@ void main() {
         );
         final String backupBookId =
             (await srcDb.getAllEpubBooks()).single.bookKey;
-        await srcDb.setPrefTyped<int>('audiobook_pos_$backupBookId', 4242);
+        await AudiobookStateStore(
+          srcDb,
+        ).putPosition(backupBookId, positionMs: 4242, stampMs: 2);
         final zipDir = await Directory.systemTemp.createTemp('fushi_keep_zip_');
         addTearDown(() => cleanupTempDir(zipDir));
         final zipPath = '${zipDir.path}/b.zip';
@@ -1252,12 +1244,12 @@ void main() {
         expect(bookTitles, contains('BackupBook'));
         expect(bookTitles, isNot(contains('LocalBook')));
 
-        // audiobook position is content → follows the backup, local one dropped:
+        // audiobook position is progress → follows the backup, local one dropped:
         expect(
-          await after.getPrefTyped<int>('audiobook_pos_$backupBookId', 0),
+          (await AudiobookStateStore(after).position(backupBookId)).positionMs,
           4242,
         );
-        expect(await after.getPrefTyped<int>('audiobook_pos_99', 0), 0);
+        expect(await AudiobookStateStore(after).allPositions(), hasLength(1));
 
         // DB is valid + at the current schema after the migrate-then-copy, with
         // no FK violations, and the scratch files are cleaned up:

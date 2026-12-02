@@ -128,9 +128,9 @@ void main() {
       () {
         final String initRemote = region(
           'Future<void> _initRemote() async {',
-          // 终点钉代码（倍速写入 key getter）而不是它上面的注释：BUG-5030 把注释改成
+          // 终点钉代码（倍速读取方法）而不是它上面的注释：BUG-5030 把注释改成
           // 「写入 key」后，钉注释的锚点就失配了。
-          'String get _speedPrefKey',
+          'Future<double> _readPersistedSpeed() async',
         );
         // TODO-653/885：恢复由 _loadRemoteEpisode 定（互联走三方判定 BUG-4436，其余
         // 走 _resolveRemoteInitialPositionMs 的 LWW，见下一条守卫）；首开只带卡片回看的
