@@ -1650,15 +1650,13 @@ Future<void> _extractResourcesInIsolate({
     final InputFileStream input = InputFileStream(packagePath);
     try {
       final Archive archive = ZipDecoder().decodeBuffer(input);
+      final PathContainment target = PathContainment.local(targetDirPath);
       for (final ArchiveFile file in archive.files) {
         if (!file.isFile) continue;
         final String rawName = file.name.replaceAll(r'\', '/');
         final String? relativePath = slashPathUnder(prefix, rawName);
         if (relativePath == null) continue;
-        final String? targetPath = untrustedRelativeTarget(
-          targetDirPath,
-          relativePath,
-        );
+        final String? targetPath = target.untrustedTarget(relativePath);
         if (targetPath == null) {
           throw FormatException('Invalid package path: ${file.name}');
         }

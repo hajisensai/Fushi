@@ -58,17 +58,18 @@ void main() {
     expect(isRootedPath('a/b'), isFalse);
   });
 
-  test('untrustedRelativeTarget：空 / 带根 / `..` 逃逸为 null，根内返回 normalize 路径', () {
-    expect(untrustedRelativeTarget(root, ''), isNull);
-    expect(untrustedRelativeTarget(root, '/etc/passwd'), isNull);
-    expect(untrustedRelativeTarget(root, '../x'), isNull);
-    expect(untrustedRelativeTarget(root, 'a/../../x'), isNull);
-    expect(untrustedRelativeTarget(root, '..'), isNull);
+  test('untrustedTarget：空 / 带根 / `..` 逃逸为 null，根内返回 normalize 路径', () {
+    final PathContainment c = PathContainment.local(root);
+    expect(c.untrustedTarget(''), isNull);
+    expect(c.untrustedTarget('/etc/passwd'), isNull);
+    expect(c.untrustedTarget('../x'), isNull);
+    expect(c.untrustedTarget('a/../../x'), isNull);
+    expect(c.untrustedTarget('..'), isNull);
     expect(
-      untrustedRelativeTarget(root, 'a/./b/../c.txt'),
+      c.untrustedTarget('a/./b/../c.txt'),
       p.normalize(p.join(root, 'a', 'c.txt')),
     );
-    expect(untrustedRelativeTarget(root, '.'), p.normalize(root));
+    expect(c.untrustedTarget('.'), p.normalize(root));
   });
 
   test('slashPathUnder：逐字节、分隔符边界、尾 `/` 一样', () {

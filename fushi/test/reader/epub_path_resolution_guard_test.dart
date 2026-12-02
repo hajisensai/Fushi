@@ -10,7 +10,7 @@ import '../helpers/source_guard.dart';
 /// 下真实路径的越界解析只有一份实现，`EpubExtractRoot.resolve`
 /// （packages/fushi_engine/lib/epub/epub_extract_root.dart）；别的「路径在不在某个根下」
 /// 「不可信相对路径会不会越出去」只有一份实现，`PathContainment` / `hasParentSegment` /
-/// `isRootedPath` / `untrustedRelativeTarget` / `slashPathUnder`
+/// `isRootedPath` / `PathContainment.untrustedTarget` / `slashPathUnder`
 /// （packages/fushi_engine/lib/storage/path_containment.dart）。
 ///
 /// 收编前这条规则手写了 6 处（阅读器资源服务、章节预取、预热配额、图片查看器、合集卷、
@@ -24,7 +24,8 @@ import '../helpers/source_guard.dart';
 /// `matchAsPrefix`、`isWithin` / `relative`、变长前缀截取、`..` 段字面量、动态正则，调用与
 /// tear-off 都算）一律不许出现，**不看值从哪来**；包含判定只能调上面那份单一实现。确实
 /// 要用这些原语做别的事（本地 HTTP 路由、列表下标、文本检索、键前缀、对已知在根下的文件
-/// 取相对键…）的，按「文件 + 声明 + 用到的原语 + 理由」进 [registry]。此前几轮按「哪些值
+/// 取相对键…）的，按「文件 + 声明 + 逐处的原语形状 + 理由」进 [registry]，逐处对账：
+/// 已登记的声明里多写一处同种原语同样判红（[reconcileRegistry]）。此前几轮按「哪些值
 /// 是根」沿数据流认前缀比较，每轮都有新绕法（取反、`.path`、形参、闭包、tear-off…），
 /// 那一套已整体删掉，不留双轨。
 ///
@@ -121,6 +122,7 @@ String? resolveC(String dir, String cand) {
 bool out(String a, String b) => p.split(p.relative(b, from: a)).contains('..');
 ''': <String>{
         'relative',
+        'contains',
         '..',
       },
       '''
@@ -286,6 +288,43 @@ bool d(String s, String sep) => s.contains('..$sep');
 ''': <String>{
         '..',
         'startsWith',
+        'contains',
+      },
+      // 相邻拼接 / 插值串末尾的 `..` 段。
+      r'''
+const String a = '.' '.';
+String b(String sep) => '${sep}..';
+String d(String sep) => 'x' '$sep..';
+''': <String>{
+        '..',
+      },
+      // contains / split / replaceFirst：首实参按语法就是字符串（插值 / 拼接 / 相邻）。
+      r'''
+bool a(String root, String c) => c.contains('$root/');
+bool b(String root, String c) => c.split('$root/').first.isEmpty;
+bool d(String root, String c) => c.contains(root + '/');
+bool e(String root, String c) => c.contains('$root' '/');
+''': <String>{
+        'contains',
+        'split',
+      },
+      // replaceFirst / replaceAll 只有字符串有，实参是标识符也算。
+      r'''
+bool a(String root, String c) => c.replaceFirst(root, '') != c;
+bool b(String root, String c) => c.replaceAll(root, '') != c;
+''': <String>{
+        'replaceFirst',
+        'replaceAll',
+      },
+      // 正则：转义斜杠、分组前缀、命名分组、`RegExp.new` 构造写法。
+      r'''
+bool a(String c) => RegExp(r'^\/data\/').hasMatch(c);
+bool b(String c) => RegExp(r'^(?:/data/)').hasMatch(c);
+bool d(String c) => RegExp(r'^((?<r>/data/))').hasMatch(c);
+bool e(String root, String c) => RegExp.new('^$root').hasMatch(c);
+bool f(String c) => RegExp.new(r'^/data/').hasMatch(c);
+''': <String>{
+        'RegExp',
       },
     };
     for (final MapEntry<String, Set<String>> m in mutants.entries) {
@@ -317,7 +356,15 @@ bool h(String root, String c) =>
 String? i(String dir, String name) => slashPathUnder(dir, name);
 String j(String s) => s.substring(0, 3);
 bool k(String s) => s == '.';
-String? l(String root, String rel) => untrustedRelativeTarget(root, rel);
+String? l(String root, String rel) =>
+    PathContainment.local(root).untrustedTarget(rel);
+bool n(Set<String> set, String x, List<String> ids, int k) =>
+    set.contains(x) || ids.contains('font_1') || set.contains(k.toString());
+bool o(String c, String path) =>
+    c.contains('/') || c.contains('.') || p.split(path).isEmpty;
+List<String> q(String c) => c.split('/') + c.split(r'\');
+bool t(String c) => RegExp(r'^(?:data)').hasMatch(c) || c == '...';
+String u(String c) => c.replaceAll(r'\', '/').replaceFirst('a.b', '');
 void m(String a, String b) {
   final String relative = a;
   print(relative);
@@ -325,6 +372,27 @@ void m(String a, String b) {
 }
 ''';
     expect(pathDiscriminations(inert), isEmpty);
+    // 正则锚点判据单独对照：不锚 / 锚在相对段上的不算。
+    for (final String pattern in <String>[
+      r'^data/',
+      r'^(?:data)/',
+      r'[/\\]+',
+      r'^\.\./',
+      r'/epub/',
+    ]) {
+      expect(isAnchoredAbsolutePattern(pattern), isFalse, reason: pattern);
+    }
+    for (final String pattern in <String>[
+      r'^/data/',
+      r'^\/data\/',
+      r'^(?:/data/)',
+      r'^((?<r>/data/))',
+      r'^\\server',
+      r'^C:',
+      r'^[A-Za-z]:',
+    ]) {
+      expect(isAnchoredAbsolutePattern(pattern), isTrue, reason: pattern);
+    }
   });
 
   test('命中记到最内层具名成员上（登记表的键）', () {
@@ -385,7 +453,7 @@ enum K {
       'final class PathContainment',
       'bool hasParentSegment(String relative)',
       'bool isRootedPath(String path)',
-      'String? untrustedRelativeTarget(String root, String relative)',
+      'String? untrustedTarget(String relative)',
       'String? slashPathUnder(String dir, String path)',
     ]) {
       expect(helper, contains(declaration));
@@ -421,41 +489,77 @@ enum K {
       for (final MapEntry<String, Map<String, _Use>> e in registry.entries)
         key(e.key): e.value,
     };
-    final List<String> offenders = <String>[];
-    // 登记了、但实际没用到的「文件 / 声明 / 原语」：死条目报红。
-    final Set<String> used = <String>{};
-    for (final MapEntry<String, String> e in guarded.entries) {
-      for (final PathDiscrimination hit in pathDiscriminations(e.value)) {
-        final _Use? use = table[e.key]?[hit.declaration];
-        if (use != null && use.ops.contains(hit.op)) {
-          used.add('${e.key} :: ${hit.declaration} :: ${hit.op}');
-        } else {
-          offenders.add('${e.key} :: $hit');
-        }
-      }
-    }
+    final (:List<String> offenders, :List<String> dead) = reconcileRegistry(
+      guarded,
+      table,
+    );
     expect(
       offenders,
       isEmpty,
       reason:
-          '路径包含判定一律调 PathContainment / hasParentSegment / isRootedPath / '
-          'untrustedRelativeTarget / slashPathUnder（书内 href 经 '
-          'EpubExtractRoot.resolve），不在调用点手写 startsWith / indexOf / isWithin / '
+          '路径包含判定一律调 PathContainment（含 untrustedTarget）/ hasParentSegment / '
+          'isRootedPath / slashPathUnder（书内 href 经 EpubExtractRoot.resolve），不在'
+          '调用点手写 startsWith / indexOf / contains / split / replaceFirst / isWithin / '
           'relative / `..` 段 / 动态正则；确实用这些原语做别的事的，按「文件 + 声明 + '
-          '原语 + 理由」进 registry：\n${offenders.join('\n')}',
+          '逐处形状 + 理由」进 registry：\n${offenders.join('\n')}',
     );
-    final Set<String> registered = <String>{
-      for (final MapEntry<String, Map<String, _Use>> f in table.entries)
-        for (final MapEntry<String, _Use> d in f.value.entries)
-          for (final String op in d.value.ops) '${f.key} :: ${d.key} :: $op',
-    };
-    expect(registered.difference(used), isEmpty, reason: '登记表里有没用到的条目（删掉）');
+    expect(dead, isEmpty, reason: '登记表里有没用到的条目（删掉）');
     for (final Map<String, _Use> f in table.values) {
       for (final _Use use in f.values) {
         expect(use.reason, isNotEmpty);
-        expect(use.ops, isNotEmpty);
+        expect(use.shapes, isNotEmpty);
       }
     }
+  });
+
+  test('登记按处对账：已登记声明里多一处同种原语也判红（变异自测）', () {
+    // 复审实测的绕法：在以 startsWith 登记、理由写 _httpRoute 的声明里再手写一处
+    // 包含判定。按「声明 + 原语种类」登记时这处会被已有条目吞掉。
+    const String file =
+        'lib/src/pages/implementations/reader_fushi/webview.part.dart';
+    final String source = File(file).readAsStringSync();
+    final Map<String, Map<String, _Use>> table = <String, Map<String, _Use>>{
+      for (final MapEntry<String, Map<String, _Use>> e in registry.entries)
+        key(e.key): e.value,
+    };
+    expect(
+      reconcileRegistry(<String, String>{file: source}, table).offenders,
+      isEmpty,
+      reason: '对照：原文件对账干净',
+    );
+    final String mutant = insertIntoMember(
+      source,
+      '_readerResourcePayload',
+      'if (!file.startsWith(root)) return null;',
+    );
+    final List<String> offenders = reconcileRegistry(<String, String>{
+      file: mutant,
+    }, table).offenders;
+    expect(offenders, hasLength(1));
+    expect(offenders.single, contains('_ReaderWebView._readerResourcePayload'));
+    expect(offenders.single, contains('startsWith(root)'));
+    // 同形状重复一处也算多出来（登记写几处就只放行几处）。
+    final String twice = insertIntoMember(
+      source,
+      '_readerResourcePayload',
+      "if (url.path.startsWith('/epub/')) return null;",
+    );
+    expect(
+      reconcileRegistry(<String, String>{file: twice}, table).offenders,
+      hasLength(1),
+    );
+    // 少一处：登记成了死条目。
+    final ({List<String> offenders, List<String> dead}) synthetic =
+        reconcileRegistry(
+          <String, String>{'x.dart': "bool a(String u) => u.isEmpty;"},
+          <String, Map<String, _Use>>{
+            'x.dart': <String, _Use>{
+              'a': _Use(<String>["startsWith('/epub/')"], _httpRoute),
+            },
+          },
+        );
+    expect(synthetic.offenders, isEmpty);
+    expect(synthetic.dead, <String>["x.dart :: a :: startsWith('/epub/')"]);
   });
 
   test('缓存键与反查表只收 EpubResolvedPath', () {
@@ -484,13 +588,43 @@ enum K {
   });
 }
 
-/// 一条登记：这个声明里允许出现的路径判别原语与理由（原语集合按实际用到的写，多写的
-/// 原语算死条目）。
+/// 一条登记：这个声明里**逐处**允许出现的路径判别原语（[PathDiscrimination.shape]，
+/// 出现几处写几条，同形状重复出现就重复写）与理由。扫出来的每一处都要消掉一条登记，
+/// 多出来的一处（哪怕和已登记的是同一种原语）判红，消不掉的登记算死条目也判红。
 final class _Use {
-  const _Use(this.ops, this.reason);
+  const _Use(this.shapes, this.reason);
 
-  final Set<String> ops;
+  final List<String> shapes;
   final String reason;
+}
+
+/// 按 [registry]（键已归一的「文件 → 声明 → 登记」）逐处对账 [sources]（文件 → 源码）：
+/// 返回没登记的命中（offenders）与没被用掉的登记（dead）。
+({List<String> offenders, List<String> dead}) reconcileRegistry(
+  Map<String, String> sources,
+  Map<String, Map<String, _Use>> registry,
+) {
+  final Map<String, List<String>> remaining = <String, List<String>>{
+    for (final MapEntry<String, Map<String, _Use>> f in registry.entries)
+      for (final MapEntry<String, _Use> d in f.value.entries)
+        '${f.key} :: ${d.key}': List<String>.of(d.value.shapes),
+  };
+  final List<String> offenders = <String>[];
+  for (final MapEntry<String, String> e in sources.entries) {
+    for (final PathDiscrimination hit in pathDiscriminations(e.value)) {
+      final List<String>? left = remaining['${e.key} :: ${hit.declaration}'];
+      if (left == null || !left.remove(hit.shape)) {
+        offenders.add('${e.key} :: $hit');
+      }
+    }
+  }
+  return (
+    offenders: offenders,
+    dead: <String>[
+      for (final MapEntry<String, List<String>> r in remaining.entries)
+        for (final String shape in r.value) '${r.key} :: $shape',
+    ],
+  );
 }
 
 const String _httpRoute =
@@ -504,274 +638,370 @@ const String _textRegex = '由运行期文本拼的正则（XHTML 片段、注�
 const String _hrefSlash = 'href / 归档条目名去前导或尾随 `/` 的规范化，不判归属';
 const String _truncate = '按下标截断文本 / 文件名（扩展名、句子、长度上限、父目录），不是前缀比较';
 const String _scheme = '路径的 URI scheme 判别（`anime-source://`、`sftp://`），不是目录归属';
+const String _textRewrite = '文本 / 标识符的替换改写（去分隔符、折空白、去标签、换占位符），不是路径';
+const String _setMember = '集合成员查找（`Set` / `List` 的 `contains`，实参恰好是插值串），不是子串判定';
 
 /// 受守卫文件里用路径判别原语做**非包含**用途的声明：文件（相对 fushi/）→ 声明 →
-/// 用到的原语与理由。包含判定不进这张表，一律调 path_containment.dart。
+/// 逐处的原语形状与理由（[_Use]）。包含判定不进这张表，一律调 path_containment.dart。
+/// 形状照抄守卫报红时给出的 `` `shape` ``。
 const Map<String, Map<String, _Use>> registry = <String, Map<String, _Use>>{
   '../packages/fushi_core/lib/src/database/database_content_misc.part.dart':
       <String, _Use>{
-        '_FushiDbContentMisc._isEpisodeKeyOf': _Use(<String>{
-          'substring',
-        }, _truncate),
+        '_FushiDbContentMisc._isEpisodeKeyOf': _Use(<String>[
+          r"substring(0, at)",
+        ], _truncate),
       },
   '../packages/fushi_engine/lib/epub/epub_book.dart': <String, _Use>{
-    'EpubBook.resolveInternalLink': _Use(<String>{'startsWith'}, _httpRoute),
-    'normalizeHref': _Use(<String>{'RegExp'}, _hrefSlash),
+    'EpubBook.resolveInternalLink': _Use(<String>[
+      r"startsWith('/epub/')",
+    ], _httpRoute),
+    'normalizeHref': _Use(<String>[
+      r"replaceFirst(RegExp('^/'))",
+      r"RegExp('^/')",
+    ], _hrefSlash),
+    'normalizeSelfClosingRawTextTags': _Use(<String>[
+      r"contains('/>')",
+    ], _textSearch),
   },
   '../packages/fushi_engine/lib/epub/epub_parser.dart': <String, _Use>{
-    'EpubParser._relHref': _Use(<String>{'relative'}, _relativeKey),
-    'EpubParser._resolveTocHref': _Use(<String>{
-      'RegExp',
-      'relative',
-    }, _relativeKey),
+    'EpubParser._relHref': _Use(<String>[r"relative(absPath)"], _relativeKey),
+    'EpubParser._resolveTocHref': _Use(<String>[
+      r"replaceFirst(RegExp('^/'))",
+      r"RegExp('^/')",
+      r"relative(absPath)",
+    ], _relativeKey),
+  },
+  '../packages/fushi_engine/lib/epub/isbn.dart': <String, _Use>{
+    'normalizeIsbn13': _Use(<String>[
+      r"replaceAll(_separators)",
+      r"replaceFirst(_isbnPrefix)",
+    ], _textRewrite),
   },
   '../packages/fushi_engine/lib/media/library_scan/source_library_scanner.dart':
       <String, _Use>{
-        'SourceLibraryScanner._remoteParentDir': _Use(<String>{
-          'substring',
-        }, _truncate),
-        '_BookSourceIdentity.relOf': _Use(<String>{'relative'}, _relativeKey),
-        '_MangaSourceIdentity.relOf': _Use(<String>{'relative'}, _relativeKey),
+        'SourceLibraryScanner._remoteParentDir': _Use(<String>[
+          r"substring(0, slash)",
+        ], _truncate),
+        '_BookSourceIdentity.relOf': _Use(<String>[
+          r"relative(p.url.normalize(path))",
+        ], _relativeKey),
+        '_MangaSourceIdentity.relOf': _Use(<String>[
+          r"relative(p.url.normalize(path))",
+        ], _relativeKey),
+        'planScanFromFileList': _Use(<String>[
+          r"contains('.$ext')",
+          r"contains('.$ext')",
+        ], _setMember),
       },
   '../packages/fushi_engine/lib/media/manga/manga_archive_importer.dart':
       <String, _Use>{
-        'MangaArchiveImporter._matchArchivePages': _Use(<String>{
-          'RegExp',
-        }, _hrefSlash),
-        'MangaArchiveImporter.looksLikeImageArchive': _Use(<String>{
-          'startsWith',
-        }, _keyPrefix),
+        'MangaArchiveImporter._matchArchivePages': _Use(<String>[
+          r"replaceAll(RegExp(r'^/|/$'))",
+          r"RegExp(r'^/|/$')",
+        ], _hrefSlash),
+        'MangaArchiveImporter.looksLikeImageArchive': _Use(<String>[
+          r"name.startsWith",
+        ], _keyPrefix),
       },
   '../packages/fushi_engine/lib/media/manga/manga_ruby.dart': <String, _Use>{
-    'MangaRubyReadings.apply': _Use(<String>{'RegExp'}, _textRegex),
+    'MangaRubyReadings.apply': _Use(<String>[
+      r"RegExp((_byBase.keys.toList()..sort((String a, String b) => b.length.compareTo(a.length))).map(RegExp.escape).join('|'))",
+    ], _textRegex),
   },
   '../packages/fushi_engine/lib/media/manga/manga_storage.dart': <String, _Use>{
-    'MangaStorage.uniqueDestRel': _Use(<String>{'substring'}, _truncate),
+    'MangaStorage.uniqueDestRel': _Use(<String>[
+      r"substring(0, dot)",
+    ], _truncate),
   },
   '../packages/fushi_engine/lib/media/manga/mokuro_sidecar.dart':
       <String, _Use>{
-        '_pageKey': _Use(<String>{'RegExp'}, _textRegex),
+        '_pageKey': _Use(<String>[
+          r"RegExp(r'(?:page[-_] )?(\d+)(\.[a-z0-9]+)$'.replaceAll(' ', ''))",
+        ], _textRegex),
       },
   '../packages/fushi_engine/lib/media/source_library/book_library_prune.dart':
       <String, _Use>{
-        'bookSourceRelPath': _Use(<String>{'relative'}, _relativeKey),
+        'bookSourceRelPath': _Use(<String>[
+          r"relative(p.normalize(entryPath))",
+        ], _relativeKey),
       },
   '../packages/fushi_engine/lib/sync/fushi_library_host_service.dart':
       <String, _Use>{
-        'PositionPrefKeys.idFromPositionKey': _Use(<String>{
-          'startsWith',
-        }, _keyPrefix),
+        'PositionPrefKeys.idFromPositionKey': _Use(<String>[
+          r"startsWith(atPrefix)",
+          r"startsWith(positionPrefix)",
+        ], _keyPrefix),
       },
   '../packages/fushi_engine/lib/sync/sync_asset_package_service.dart':
       <String, _Use>{
-        'SyncAssetPackageService.exportDictionaryPackage': _Use(<String>{
-          'relative',
-        }, _relativeKey),
+        'SyncAssetPackageService.exportDictionaryPackage': _Use(<String>[
+          r"relative(entity.path)",
+        ], _relativeKey),
       },
   'lib/src/epub/book_css_repository.dart': <String, _Use>{
-    'BookCssRepository._entriesFromCssPaths': _Use(<String>{
-      'relative',
-    }, _relativeKey),
+    'BookCssRepository._entriesFromCssPaths': _Use(<String>[
+      r"relative(path)",
+    ], _relativeKey),
   },
   'lib/src/media/audiobook/audiobook_bridge.dart': <String, _Use>{
-    '_searchIsolate': _Use(<String>{'indexOf'}, _textSearch),
+    '_searchIsolate': _Use(<String>[
+      r"indexOf(needle)",
+      r"replaceAll(collapseWs)",
+      r"replaceAll(collapseWs)",
+      r"indexOf(matchWord.toLowerCase())",
+    ], _textSearch),
   },
   'lib/src/media/audiobook/book_import_dialog.dart': <String, _Use>{
-    '_BookImportDialogState._pickSubtitle': _Use(<String>{
-      'substring',
-    }, _truncate),
+    '_BookImportDialogState._pickSubtitle': _Use(<String>[
+      r"substring(0, dot)",
+    ], _truncate),
   },
   'lib/src/media/audiobook/reader_quick_settings_sheet.dart': <String, _Use>{
-    '_ReaderQuickSettingsSheetState._ensureNavTabController': _Use(<String>{
-      'indexOf',
-    }, _listIndex),
+    '_ReaderQuickSettingsSheetState._ensureNavTabController': _Use(<String>[
+      r"indexOf(_ReaderNavTab.favorites)",
+      r"indexOf(_ReaderNavTab.search)",
+    ], _listIndex),
     '_ReaderQuickSettingsSheetState._ensureSideSheetTabController': _Use(
-      <String>{'indexOf'},
+      <String>[r"indexOf(initial)"],
       _listIndex,
     ),
-    '_ReaderQuickSettingsSheetState._recolorFavorite': _Use(<String>{
-      'indexOf',
-    }, _listIndex),
+    '_ReaderQuickSettingsSheetState._recolorFavorite': _Use(<String>[
+      r"indexOf(fav)",
+    ], _listIndex),
   },
   'lib/src/media/audiobook/tts/studio/tts_series_run.dart': <String, _Use>{
-    'ttsSeriesRunStopsOn': _Use(<String>{'startsWith'}, _keyPrefix),
+    'ttsSeriesRunStopsOn': _Use(<String>[
+      r"startsWith(kTtsSeriesRunAbortPrefix)",
+    ], _keyPrefix),
   },
   'lib/src/media/manga/audio/manga_audio_package_export.dart': <String, _Use>{
-    'planMangaAudioPackageExport': _Use(<String>{'indexOf'}, _listIndex),
+    'planMangaAudioPackageExport': _Use(<String>[
+      r"indexOf(a.bookKey)",
+      r"indexOf(b.bookKey)",
+    ], _listIndex),
   },
   'lib/src/media/manga/audio/manga_audio_package_import.dart': <String, _Use>{
-    '_verifyVolumeFiles': _Use(<String>{'relative'}, _relativeKey),
+    '_verifyVolumeFiles': _Use(<String>[r"relative(e.path)"], _relativeKey),
+    'revertMangaAudioPackageImport': _Use(<String>[
+      r"contains('$k')",
+      r"contains('${add['bookKey']}')",
+      r"contains('$k')",
+    ], _setMember),
   },
   'lib/src/media/manga/audio/manga_audiobook_source.dart': <String, _Use>{
-    'MangaAudiobookSourceService.seriesVolumes': _Use(<String>{
-      'startsWith',
-    }, _keyPrefix),
+    'MangaAudiobookSourceService.seriesVolumes': _Use(<String>[
+      r"startsWith(collectionPrefix)",
+    ], _keyPrefix),
   },
   'lib/src/media/manga/download/manga_download_service.dart': <String, _Use>{
-    'mokuroMoeSeriesNameOf': _Use(<String>{'startsWith'}, _keyPrefix),
+    'mokuroMoeSeriesNameOf': _Use(<String>[
+      r"startsWith(kMokuroMoeBookKeyPrefix)",
+    ], _keyPrefix),
   },
   'lib/src/media/manga/reader/manga_companion_hook.dart': <String, _Use>{
-    '_cap': _Use(<String>{'substring'}, _truncate),
+    '_cap': _Use(<String>[r"substring(0, max)"], _truncate),
   },
   'lib/src/media/manga/reader/manga_control_layout_editor.dart': <String, _Use>{
-    'MangaControlLayoutEditor._showMoveMenu': _Use(<String>{
-      'indexOf',
-    }, _listIndex),
+    'MangaControlLayoutEditor._showMoveMenu': _Use(<String>[
+      r"indexOf(item)",
+    ], _listIndex),
   },
   'lib/src/media/manga/reader/manga_fushi_page.dart': <String, _Use>{
-    'MangaFushiPage.resolveImageUrlToFile': _Use(<String>{
-      'startsWith',
-    }, _httpRoute),
-    '_MangaFushiPageState._interceptRequest': _Use(<String>{
-      'startsWith',
-    }, _httpRoute),
-    '_MangaFushiPageState._setMangaPageAsCover': _Use(<String>{
-      'relative',
-    }, _relativeKey),
+    'MangaFushiPage.resolveImageUrlToFile': _Use(<String>[
+      r"startsWith('/img/')",
+    ], _httpRoute),
+    '_MangaFushiPageState._interceptRequest': _Use(<String>[
+      r"startsWith('/img/')",
+    ], _httpRoute),
+    '_MangaFushiPageState._setMangaPageAsCover': _Use(<String>[
+      r"relative(source.path)",
+    ], _relativeKey),
   },
   'lib/src/media/manga/reader/manga_reader_bookmarks.dart': <String, _Use>{
-    'resolveMangaBookmarkJump': _Use(<String>{'indexOf'}, _listIndex),
+    'resolveMangaBookmarkJump': _Use(<String>[r"indexOf(key)"], _listIndex),
   },
   'lib/src/media/manga/reader/manga_reader_stream_ocr.dart': <String, _Use>{
-    'LocalMangaStreamPageRecognizer.recognize': _Use(<String>{
-      'relative',
-    }, _relativeKey),
+    'LocalMangaStreamPageRecognizer.recognize': _Use(<String>[
+      r"relative(pageFile.path)",
+    ], _relativeKey),
   },
   'lib/src/media/novel/online/lnreader_epub_assembler.dart': <String, _Use>{
-    'LnReaderEpubAssembler.appendChapter': _Use(<String>{
-      'lastIndexOf',
-    }, _textSearch),
-    'LnReaderEpubAssembler.retitleChapter': _Use(<String>{
-      'RegExp',
-    }, _textRegex),
+    'LnReaderEpubAssembler.appendChapter': _Use(<String>[
+      r"lastIndexOf(anchor)",
+    ], _textSearch),
+    'LnReaderEpubAssembler.retitleChapter': _Use(<String>[
+      r'''RegExp(' <li><a href="chapter-$number\\.xhtml">[^<]*</a></li>\n')''',
+      r'''RegExp(' <navPoint id="nav-$number" playOrder="$number">\n' ' <navLabel><text>[^<]*</text></navLabel>\n')''',
+    ], _textRegex),
   },
   'lib/src/media/novel/online/lnreader_missing_images.dart': <String, _Use>{
-    '_markerPattern': _Use(<String>{'RegExp'}, _textRegex),
-    'replaceLnReaderImageWithMissingMarker': _Use(<String>{
-      'RegExp',
-    }, _textRegex),
+    '_markerPattern': _Use(<String>[
+      r'''RegExp('<span $kLnReaderMissingImageAttribute="([^"]*)" ' 'data-fushi-lnreader-missing-url="([^"]*)" ' 'data-fushi-lnreader-missing-alt="([^"]*)" ' 'data-fushi-lnreader-missing-tries="(\\d+)"' '(?: data-fushi-lnreader-missing-referer="([^"]*)")?' '(?: data-fushi-lnreader-missing-plugin="([^"]*)")? hidden="hidden"></span>')''',
+    ], _textRegex),
+    'replaceLnReaderImageWithMissingMarker': _Use(<String>[
+      r'''RegExp('<img\\b[^>]*\\ssrc="$escaped"[^>]*/?>')''',
+    ], _textRegex),
   },
   'lib/src/media/novel/online/online_novel_chapter_loader.dart': <String, _Use>{
-    'onlineNovelChapterIndexForFile': _Use(<String>{'relative'}, _relativeKey),
+    'onlineNovelChapterIndexForFile': _Use(<String>[
+      r"relative(p.normalize(filePath))",
+    ], _relativeKey),
   },
   'lib/src/media/novel/web/web_novel_library.dart': <String, _Use>{
-    'WebNovelChapterLoader._commitChapter': _Use(<String>{
-      'relative',
-    }, _relativeKey),
+    'WebNovelChapterLoader._commitChapter': _Use(<String>[
+      r"relative(file.path)",
+    ], _relativeKey),
+    'WebNovelLibrary.materialize': _Use(<String>[
+      r'''replaceAll('src="$placeholder"')''',
+    ], _textRewrite),
+  },
+  'lib/src/media/panorama/panorama_library.dart': <String, _Use>{
+    'panoramaPlainText': _Use(<String>[
+      r"replaceAll(_htmlTag)",
+      r"replaceAll(_sound)",
+    ], _textRewrite),
   },
   'lib/src/pages/implementations/reader_fushi/chrome.part.dart': <String, _Use>{
-    '_ReaderChrome._readerImageFileForUrl': _Use(<String>{
-      'startsWith',
-    }, _httpRoute),
+    '_ReaderChrome._readerImageFileForUrl': _Use(<String>[
+      r"startsWith('/epub/')",
+    ], _httpRoute),
   },
   'lib/src/pages/implementations/reader_fushi/controller_lookup.part.dart':
       <String, _Use>{
-        'readerControllerCompanionLookup': _Use(<String>{
-          'substring',
-        }, _truncate),
+        'readerControllerCompanionLookup': _Use(<String>[
+          r"substring(0, (sentenceOffset + term.length).clamp(0, sentence.length))",
+        ], _truncate),
       },
   'lib/src/pages/implementations/reader_fushi/lyrics.part.dart': <String, _Use>{
-    '_ReaderLyrics._setLyricsSentenceContextToDraft': _Use(<String>{
-      'indexOf',
-    }, _listIndex),
+    '_ReaderLyrics._setLyricsSentenceContextToDraft': _Use(<String>[
+      r"indexOf(anchor)",
+    ], _listIndex),
   },
   'lib/src/pages/implementations/reader_fushi/webview.part.dart':
       <String, _Use>{
-        '_ReaderWebView._chapterIndexForFilePath': _Use(<String>{
-          'indexOf',
-        }, _listIndex),
-        '_ReaderWebView._readerResourcePayload': _Use(<String>{
-          'startsWith',
-        }, _httpRoute),
+        '_ReaderWebView._chapterIndexForFilePath': _Use(<String>[
+          r"indexOf(filePath)",
+        ], _listIndex),
+        '_ReaderWebView._readerResourcePayload': _Use(<String>[
+          r"startsWith('/fonts/')",
+          r"startsWith('/epub/')",
+        ], _httpRoute),
       },
+  'lib/src/pages/implementations/reader_history/books.part.dart':
+      <String, _Use>{
+        '_ReaderHistoryBooks._combineCreateNew': _Use(<String>[
+          r"contains('srt_${book.uid}')",
+          r"contains('srt_${book.uid}')",
+        ], _setMember),
+      },
+  'lib/src/reader/font_catalog.dart': <String, _Use>{
+    'FontCatalogState.fromLegacy': _Use(<String>[
+      r"contains('font_$nextId')",
+    ], _setMember),
+    'FontCatalogState.withTargetFonts': _Use(<String>[
+      r"contains('font_$nextId')",
+    ], _setMember),
+  },
   'lib/src/reader/font_download_service.dart': <String, _Use>{
-    'FontDownloadService._extractFontsFromArchive': _Use(<String>{
-      'relative',
-    }, _relativeKey),
+    'FontDownloadService._extractFontsFromArchive': _Use(<String>[
+      r"relative(a.path)",
+      r"relative(b.path)",
+    ], _relativeKey),
   },
   'lib/src/reader/image_reveal_key.dart': <String, _Use>{
-    'ImageRevealKey.normalize': _Use(<String>{'indexOf'}, _httpRoute),
+    'ImageRevealKey.normalize': _Use(<String>[
+      r"indexOf(_epubPrefix)",
+    ], _httpRoute),
   },
   'lib/src/reader/lyrics_cue_search.dart': <String, _Use>{
-    '_matchRange': _Use(<String>{'indexOf'}, _textSearch),
+    '_matchRange': _Use(<String>[r"indexOf(needle)"], _textSearch),
   },
   'lib/src/reader/reader_control_layout_editor.dart': <String, _Use>{
-    'ReaderControlLayoutEditor._showMoveMenu': _Use(<String>{
-      'indexOf',
-    }, _listIndex),
+    'ReaderControlLayoutEditor._showMoveMenu': _Use(<String>[
+      r"indexOf(item)",
+    ], _listIndex),
   },
   'lib/src/reader/reader_gallery_page.dart': <String, _Use>{
-    '_ReaderGalleryPageState._ensureCardVisible': _Use(<String>{
-      'indexOf',
-    }, _listIndex),
-    '_ReaderGalleryPageState._openViewer': _Use(<String>{
-      'indexOf',
-    }, _listIndex),
-    '_ReaderGalleryPageState._probeAspects': _Use(<String>{
-      'indexOf',
-    }, _listIndex),
+    '_ReaderGalleryPageState._ensureCardVisible': _Use(<String>[
+      r"indexOf(ref)",
+    ], _listIndex),
+    '_ReaderGalleryPageState._openViewer': _Use(<String>[
+      r"indexOf(ref)",
+    ], _listIndex),
+    '_ReaderGalleryPageState._probeAspects': _Use(<String>[
+      r"indexOf(viewing)",
+    ], _listIndex),
   },
   'lib/src/reader/reader_pagination_scripts.dart': <String, _Use>{
-    'ReaderPaginationScripts.resolveCueNormSpansForTesting': _Use(<String>{
-      'indexOf',
-    }, _textSearch),
+    'ReaderPaginationScripts.resolveCueNormSpansForTesting': _Use(<String>[
+      r"indexOf(needle)",
+    ], _textSearch),
   },
   'lib/src/reader/reader_panel_kit.dart': <String, _Use>{
-    'readerHighlightSpans': _Use(<String>{'substring'}, _truncate),
+    'readerHighlightSpans': _Use(<String>[r"substring(0, s)"], _truncate),
   },
   'lib/src/reader/reader_settings.dart': <String, _Use>{
-    '_ReaderPrefsView.detach': _Use(<String>{'startsWith'}, _keyPrefix),
+    '_ReaderPrefsView.detach': _Use(<String>[
+      r"startsWith(_prefix)",
+    ], _keyPrefix),
   },
   'lib/src/reader/reader_settings_ia.dart': <String, _Use>{
-    'ReaderSettingsSectionSpec.claims': _Use(<String>{
-      'startsWith',
-    }, _keyPrefix),
-    'ReaderSettingsSectionSpec.rankOf': _Use(<String>{'indexOf'}, _listIndex),
+    'ReaderSettingsSectionSpec.claims': _Use(<String>[
+      r"startsWith(prefix)",
+    ], _keyPrefix),
+    'ReaderSettingsSectionSpec.rankOf': _Use(<String>[
+      r"indexOf(itemId)",
+    ], _listIndex),
   },
   'lib/src/storage/data_root_migrator.dart': <String, _Use>{
-    'DataRootMigrator._copyTreeVerified': _Use(<String>{
-      'relative',
-    }, _relativeKey),
-    'DataRootMigrator._existingNameAt': _Use(<String>{
-      'relative',
-    }, _relativeKey),
-    'DataRootMigrator._isPrefsFileName': _Use(<String>{
-      'startsWith',
-    }, _keyPrefix),
-    'DataRootMigrator._preflightCopySource': _Use(<String>{
-      'relative',
-    }, _relativeKey),
+    'DataRootMigrator._copyTreeVerified': _Use(<String>[
+      r"relative(entity.path)",
+    ], _relativeKey),
+    'DataRootMigrator._existingNameAt': _Use(<String>[
+      r"relative(e.path)",
+    ], _relativeKey),
+    'DataRootMigrator._isPrefsFileName': _Use(<String>[
+      r"startsWith(prefix)",
+    ], _keyPrefix),
+    'DataRootMigrator._preflightCopySource': _Use(<String>[
+      r"relative(e.path)",
+    ], _relativeKey),
   },
   'lib/src/sync/backup_service.dart': <String, _Use>{
-    'BackupService._addFileRelativeToRoot': _Use(<String>{
-      'relative',
-    }, _relativeKey),
-    'BackupService._collectDownloadMangaFiles': _Use(<String>{
-      'relative',
-    }, _relativeKey),
-    'BackupService._collectReferencedFontFiles': _Use(<String>{
-      'relative',
-    }, _relativeKey),
-    'BackupService._collectSrsMediaFiles': _Use(<String>{
-      'relative',
-    }, _relativeKey),
-    'BackupService._collectTreeFiles': _Use(<String>{'relative'}, _relativeKey),
+    'BackupService._addFileRelativeToRoot': _Use(<String>[
+      r"relative(filePath)",
+    ], _relativeKey),
+    'BackupService._collectDownloadMangaFiles': _Use(<String>[
+      r"relative(entity.path)",
+    ], _relativeKey),
+    'BackupService._collectReferencedFontFiles': _Use(<String>[
+      r"relative(abs)",
+    ], _relativeKey),
+    'BackupService._collectSrsMediaFiles': _Use(<String>[
+      r"relative(abs)",
+    ], _relativeKey),
+    'BackupService._collectTreeFiles': _Use(<String>[
+      r"relative(entity.path)",
+    ], _relativeKey),
   },
   'lib/src/sync/backup_service/restore.part.dart': <String, _Use>{
-    'BackupRestoreService._overwriteSnapshotVideoReachable': _Use(<String>{
-      'startsWith',
-    }, _scheme),
+    'BackupRestoreService._overwriteSnapshotVideoReachable': _Use(<String>[
+      r"startsWith('$kAnimeSourceVideoPathScheme://')",
+      r"startsWith('$kSourceLibrarySftpScheme://')",
+    ], _scheme),
   },
   'lib/src/sync/book_content_recovery.dart': <String, _Use>{
-    'BookContentRecovery._addMissingFile': _Use(<String>{
-      'relative',
-    }, _relativeKey),
-    'BookContentRecovery._isEntryPoint': _Use(<String>{
-      'relative',
-    }, _relativeKey),
+    'BookContentRecovery._addMissingFile': _Use(<String>[
+      r"relative(file.path)",
+    ], _relativeKey),
+    'BookContentRecovery._isEntryPoint': _Use(<String>[
+      r"relative(file.path)",
+    ], _relativeKey),
   },
   'lib/src/sync/sync_orchestrator.dart': <String, _Use>{
-    '_parseLocalAudioIdentityMarker': _Use(<String>{'substring'}, _truncate),
+    '_parseLocalAudioIdentityMarker': _Use(<String>[
+      r"substring(0, cut)",
+    ], _truncate),
   },
 };
 

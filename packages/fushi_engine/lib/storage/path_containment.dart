@@ -64,6 +64,20 @@ final class PathContainment {
     if (relative == '.') return const <String>[];
     return _context.split(relative);
   }
+
+  /// 不可信的相对路径 [relative]（归档条目名、对端 manifest 的路径）落到根下的目标路径
+  /// （`normalize` 形式，保留大小写）：空、带根、规范化后越出（`..` 起头）、拼完不在根
+  /// 之内（根本身算在内）的一律为 null。备份恢复、同步资产包解包（zip-slip）都经这里；
+  /// 逐条目判时在循环外建一次 [PathContainment]，根只 canonicalize 一次。
+  String? untrustedTarget(String relative) {
+    if (relative.isEmpty || p.posix.isAbsolute(relative)) return null;
+    final String folded = p.posix.normalize(relative);
+    if (folded == _parent || hasParentSegment(folded)) return null;
+    final String target = _context.normalize(
+      _context.join(_rootNormalized, folded),
+    );
+    return containsOrIs(target) ? target : null;
+  }
 }
 
 /// 不可信相对路径 [relative]（归档条目名、对端 manifest 的路径、页图 url、书内 key）
@@ -76,17 +90,6 @@ bool hasParentSegment(String relative) => relative
 /// 一拼接就整段替换掉目标根。
 bool isRootedPath(String path) =>
     path.startsWith('/') || path.startsWith(r'\') || _drive.hasMatch(path);
-
-/// 不可信的相对路径 [relative] 落到本机根 [root] 下的目标路径（`normalize` 形式，保留
-/// 大小写）：空、带根、规范化后越出（`..` 起头）、拼完不在 [root] 之内（根本身算在内）的
-/// 一律为 null。备份恢复、同步资产包解包（zip-slip）都经这里。
-String? untrustedRelativeTarget(String root, String relative) {
-  if (relative.isEmpty || p.posix.isAbsolute(relative)) return null;
-  final String folded = p.posix.normalize(relative);
-  if (folded == _parent || hasParentSegment(folded)) return null;
-  final String target = p.normalize(p.join(root, folded));
-  return PathContainment.local(root).containsOrIs(target) ? target : null;
-}
 
 /// 正斜杠路径 [path] 按分隔符边界落在 [dir] 之下时返回 `dir/` 之后的部分（可能为
 /// 空串），否则 null（[path] 是 [dir] 本身也是 null）。**逐字节**比较：不 normalize、

@@ -2800,9 +2800,11 @@ class BackupRestoreService {
   }) {
     final List<MapEntry<ArchiveFile, String>> reapplyPlan =
         <MapEntry<ArchiveFile, String>>[];
+    final PathContainment target = PathContainment.local(
+      dictionaryResourceDirectory,
+    );
     for (final ArchiveFile file in _dictionaryResourceFiles(archive)) {
-      final String? targetPath = untrustedRelativeTarget(
-        dictionaryResourceDirectory,
+      final String? targetPath = target.untrustedTarget(
         slashPathUnder(
           _dictionaryResourcesPrefix,
           file.name.replaceAll(r'\', '/'),
@@ -2905,6 +2907,7 @@ class BackupRestoreService {
   }) {
     final List<MapEntry<ArchiveFile, String>> plan =
         <MapEntry<ArchiveFile, String>>[];
+    final PathContainment target = PathContainment.local(targetRootPath);
     for (final ArchiveFile file in archive.files) {
       if (!file.isFile) continue;
       final String? relativePath = slashPathUnder(
@@ -2912,10 +2915,7 @@ class BackupRestoreService {
         file.name.replaceAll(r'\', '/'),
       );
       if (relativePath == null) continue;
-      final String? targetPath = untrustedRelativeTarget(
-        targetRootPath,
-        relativePath,
-      );
+      final String? targetPath = target.untrustedTarget(relativePath);
       if (targetPath == null) {
         throw FormatException('Invalid backup content path: ${file.name}');
       }

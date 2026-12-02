@@ -378,6 +378,41 @@ void main() {
         reason: '台账要跟上新根，否则下次启动还会再判一次嵌套',
       );
     });
+
+    test('台账根未规范化（带 `..` / `.` 段）时嵌套照样认得 → 不重基', () async {
+      // 嵌套判据按 normalize 后的路径判：`<旧根>/x/..` 就是旧根，新根落在它里面
+      // 仍是 DataRootMigrator 收进来的形状，逐字节比较会漏判、再前缀一遍。
+      final Directory nested = Directory(p.join(oldRoot.path, 'Hibiki', 'data'))
+        ..createSync(recursive: true);
+      final Directory live = Directory(
+        p.join(nested.path, 'fushi_books', 'book1'),
+      )..createSync(recursive: true);
+      await db.setPref(
+        SandboxRelocation.lastDocumentsRootPrefKey,
+        p.join(oldRoot.path, 'x', '..', '.'),
+      );
+      await db.insertEpubBook(
+        EpubBooksCompanion.insert(
+          bookKey: 'nested2',
+          title: 'nested',
+          epubPath: 'x.epub',
+          extractDir: live.path,
+          chapterCount: 1,
+          chaptersJson: '[]',
+          importedAt: DateTime.now().millisecondsSinceEpoch,
+        ),
+      );
+
+      final SandboxRelocationOutcome outcome =
+          await SandboxRelocation.reconcile(
+            db: db,
+            documentsRoot: nested.path,
+            supportRoot: p.join(sandbox.path, 'BBBB-2222', 'Support'),
+          );
+
+      expect(outcome.rebased, isFalse, reason: '嵌套根不是容器漂移，不该重基');
+      expect((await db.getAllEpubBooks()).single.extractDir, live.path);
+    });
   });
 
   group('反馈 RCv76PPoiJ：台账给的映射也要磁盘作证', () {

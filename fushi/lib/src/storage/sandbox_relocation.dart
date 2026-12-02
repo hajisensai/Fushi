@@ -291,13 +291,15 @@ class SandboxRelocation {
   /// 的前缀判据是大小写敏感的，这里放宽会让「判定没变、改写却匹配不上」两边打架。
   static bool _sameRoot(String a, String b) => _canonRoot(a) == _canonRoot(b);
 
-  /// 两个根是否一个套在另一个里面（任一方向）。用 posix 语义比较：两侧都已经过
-  /// [_canonRoot] 把 `\` 归一成 `/` 并剪掉尾斜杠。
+  /// 两个根是否一个套在另一个里面（任一方向）。两侧先经 [_canonRoot] 把 `\` 归一成
+  /// `/`，再按 posix 语义 `normalize` 后判（`/a/./b`、`/a//b`、`/a/x/../b` 都认作
+  /// `/a/b`），不折叠大小写（与 [_sameRoot] 同理）。
   static bool _isNestedRoot(String a, String b) {
     final String ca = _canonRoot(a);
     final String cb = _canonRoot(b);
     if (ca.isEmpty || cb.isEmpty) return false;
-    return slashPathUnder(ca, cb) != null || slashPathUnder(cb, ca) != null;
+    return PathContainment.lexical(ca, context: p.posix).contains(cb) ||
+        PathContainment.lexical(cb, context: p.posix).contains(ca);
   }
 
   static String _canonRoot(String value) {

@@ -14,7 +14,7 @@
   `fushi/lib/src/media/source_library/source_folder_access.dart:336`、
   `fushi/lib/src/mining/galgame_path_match.dart:49`，以及 `isWithin` 散落的约 50 个文件
   （`grep -rln "isWithin\b" fushi/lib packages/*/lib`）。
-- **[ ] ① 未修复** — 根本方案：全部改调 `PathContainment` / `untrustedRelativeTarget` /
+- **[ ] ① 未修复** — 根本方案：全部改调 `PathContainment`（含 `untrustedTarget`）/
   `slashPathUnder`，再把结构性守卫（`fushi/test/helpers/path_discrimination_scan.dart` 的原语
   判据 + 「文件 + 声明 + 原语 + 理由」登记表）的范围从书解压树扩到 `fushi/lib` 与
   `packages/*/lib` 全部。波及约 50 个文件，属于跨模块改动，需单独一批做。

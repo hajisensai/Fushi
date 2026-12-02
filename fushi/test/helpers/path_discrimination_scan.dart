@@ -7,55 +7,96 @@
 /// 出现在哪个声明里就记到哪个声明上；守卫再按「文件 + 声明」查显式登记表。
 ///
 /// 认的原语（不论接收者、实参从哪来）：
-/// - 字符串前缀 / 定位：`startsWith`、`matchAsPrefix`、`indexOf`、`lastIndexOf`——调用与
-///   tear-off（`cs.any(root.startsWith)`）都算；只有首个实参是**惰性字面量**时豁免：
+/// - 字符串前缀 / 定位 / 切分 / 替换：`startsWith`、`matchAsPrefix`、`indexOf`、
+///   `lastIndexOf`、`split`、`replaceFirst`、`replaceAll`——调用与 tear-off
+///   （`cs.any(root.startsWith)`）都算；只有首个实参是**惰性**时豁免（[_isInertArgument]）：
 ///   不含插值的相对字面量（`'data:'`、`'image/'`）、整数、纯分隔符（`'/'`，判的是「是不是
 ///   绝对路径」）、字面量模式的 `RegExp`。惰性字面量里写不进运行期的根，判不了「在不在
 ///   某个目录下」；以 `/`、`\`、盘符起头的硬编码绝对路径（`'/data/books/'`、`'/epub/'`）
 ///   不豁免。
+/// - `contains`：`Iterable` / `Set` / `Map` 也有同名方法，未解析语法树看不出接收者类型，
+///   所以只在首实参**按语法就是字符串**时才算（[_isStringExpression]：字符串字面量、插值、
+///   相邻拼接、带字符串操作数的 `+` 拼接），同样走 [_isInertArgument] 豁免——
+///   `c.contains('$root/')` 命中，`set.contains(x)`、`c.contains('/')` 不命中。
 /// - 路径包含：`isWithin`、`relative`（path 包与任意 `Context`），调用与 tear-off。
 /// - 变长前缀截取：`substring(0, <非整数字面量>)`（`c.substring(0, r.length) == r`）。
-/// - `..` 段：值是 `..`、以 `../` / `..\` 起头、或 `..` 紧跟插值（`'..${p.separator}'`）
-///   的字符串字面量——`split` 后比 `'..'`、相对化后查前导 `..`、拒 `..` 段的 key 归一，
-///   查的都是「越没越界」。
+/// - `..` 段：字符串字面量（含相邻拼接 `'.' '.'`、插值串）里以分隔符 / 插值 / 串首尾
+///   为界的 `..` 段（`'..'`、`'../'`、`'..${p.separator}'`、`'${sep}..'`）——`split` 后比
+///   `'..'`、相对化后查前导 `..`、拒 `..` 段的 key 归一，查的都是「越没越界」。
 /// - 动态正则：`RegExp(<非字面量模式>)`（`RegExp('^${RegExp.escape(root)}')`），以及
-///   字面量模式锚在绝对路径上的（`RegExp(r'^/epub/')`）。
+///   字面量模式锚在绝对路径上的（`RegExp(r'^/epub/')`、`r'^\/data\/'`、`r'^(?:/data/)'`，
+///   见 [isAnchoredAbsolutePattern]）；`RegExp(…)`、`new RegExp(…)`、`RegExp.new(…)`
+///   同一判据。
 ///
-/// 已知边界（写明，不是漏网）：`contains` 不算——未解析语法树分不出 `String.contains`
-/// 与 `Iterable` / `Set` / `Map` 的 `contains`，且子串出现在任意位置判不出「在根下」；
-/// `split` 出段列表后按列表逐段比前缀不经上述原语时也不算（要比的 `..` 段仍会命中）。
+/// 已知边界（写明，不是漏网）：`contains` 的首实参是裸标识符 / 调用结果
+/// （`c.contains(root)`）时不算——要分清 `String.contains` 与集合的 `contains` 得做带类型
+/// 解析（`AnalysisContextCollection`），守卫扫整个 `fushi/lib` 与 `packages/*/lib`，整库
+/// 解析一遍要几分钟，不适合放进每次都跑的守卫；同一判定换成 `startsWith` / `indexOf` /
+/// `split` / `replaceFirst` 写都会命中。`split` 出段列表后按列表逐段比前缀、不经上述原语
+/// 时也不算（要比的 `..` 段仍会命中）。
 library;
 
 import 'package:analyzer/dart/analysis/utilities.dart';
 import 'package:analyzer/dart/ast/ast.dart';
 import 'package:analyzer/dart/ast/visitor.dart';
 
-/// 一处路径判别原语：所在声明（登记表的键）、原语名与语法节点。
+/// 一处路径判别原语：所在声明（登记表的键）、原语名、源码形状与语法节点。
 final class PathDiscrimination {
-  const PathDiscrimination(this.declaration, this.op, this.node);
+  PathDiscrimination(this.declaration, this.op, this.node)
+    : shape = _shapeOf(op, node);
 
   /// 所在的最内层**具名成员**：顶层函数 / 变量（`foldEpubImageKey`）、类型成员
   /// （`EpubExtractRoot.resolve`、构造函数 `MangaStorage.new`），局部函数与闭包记到
   /// 外层成员上。
   final String declaration;
 
-  /// 原语名：`startsWith` / `matchAsPrefix` / `indexOf` / `lastIndexOf` / `isWithin` /
-  /// `relative` / `substring` / `..` / `RegExp`。
+  /// 原语名：`startsWith` / `matchAsPrefix` / `indexOf` / `lastIndexOf` / `split` /
+  /// `replaceFirst` / `replaceAll` / `contains` / `isWithin` / `relative` / `substring` /
+  /// `..` / `RegExp`。
   final String op;
+
+  /// 这一处的源码形状（登记表按它逐处对账）：调用记「原语 + 判别用的实参源码」
+  /// （`startsWith('/epub/')`、`substring(0, n)`、`RegExp(pattern)`），tear-off 记引用
+  /// 本身（`root.startsWith`），`..` 段记字面量源码；连续空白折成一个空格。
+  final String shape;
 
   final AstNode node;
 
   @override
-  String toString() => '$declaration: $op `${node.toSource()}`';
+  String toString() => '$declaration: $op `$shape` @ `${node.toSource()}`';
 }
 
-/// 字符串前缀 / 定位原语。
+String _shapeOf(String op, AstNode node) {
+  final String raw = switch (node) {
+    MethodInvocation(:final ArgumentList argumentList) when op == 'substring' =>
+      'substring(0, ${_positional(argumentList)[1].toSource()})',
+    MethodInvocation(:final ArgumentList argumentList) =>
+      '$op(${_positional(argumentList).firstOrNull?.toSource() ?? ''})',
+    InstanceCreationExpression(:final ArgumentList argumentList) =>
+      'RegExp(${_positional(argumentList).firstOrNull?.toSource() ?? ''})',
+    SimpleIdentifier(:final AstNode? parent)
+        when parent is PrefixedIdentifier || parent is PropertyAccess =>
+      parent!.toSource(),
+    _ => node.toSource(),
+  };
+  return raw.replaceAll(_whitespace, ' ');
+}
+
+final RegExp _whitespace = RegExp(r'\s+');
+
+/// 字符串前缀 / 定位 / 替换原语：不论实参形状都算（惰性实参除外）。
 const Set<String> prefixOps = <String>{
   'startsWith',
   'matchAsPrefix',
   'indexOf',
   'lastIndexOf',
+  'replaceFirst',
+  'replaceAll',
 };
+
+/// 只在首实参按语法就是字符串时才算的原语：接收者不一定是字符串（`Set.contains`、
+/// path 包的 `p.split(path)`），实参是裸标识符时未解析语法树分不清。
+const Set<String> stringArgumentOps = <String>{'contains', 'split'};
 
 /// 路径包含原语。
 const Set<String> containmentOps = <String>{'isWithin', 'relative'};
@@ -100,6 +141,12 @@ final class _Scan extends RecursiveAstVisitor<void> {
       if (positional.isEmpty || !_isInertArgument(positional.first)) {
         _hit(node, name);
       }
+    } else if (stringArgumentOps.contains(name)) {
+      if (positional.isNotEmpty &&
+          _isStringExpression(positional.first) &&
+          !_isInertArgument(positional.first)) {
+        _hit(node, name);
+      }
     } else if (containmentOps.contains(name)) {
       _hit(node, name);
     } else if (name == 'substring' &&
@@ -108,9 +155,7 @@ final class _Scan extends RecursiveAstVisitor<void> {
         positional[1] is! IntegerLiteral &&
         !_isSuffixStrip(node, positional[1])) {
       _hit(node, name);
-    } else if (name == 'RegExp' &&
-        _isBare(node) &&
-        !_isInertPattern(positional)) {
+    } else if (_isRegExpCall(node) && !_isInertPattern(positional)) {
       _hit(node, 'RegExp');
     }
     super.visitMethodInvocation(node);
@@ -203,27 +248,66 @@ bool _isInertArgument(Expression e) {
   }
   final String? text = _plainString(x);
   if (text != null) {
-    return _isPureSeparator(text) || (!_isAbsolute(text) && !isDotDot(text));
+    return _isPureSeparator(text) ||
+        (!_isAbsolute(text) && !_dotDotSegment.hasMatch(text));
   }
   if (x is InstanceCreationExpression &&
       x.constructorName.type.name.lexeme == 'RegExp') {
     return _isInertPattern(_positional(x.argumentList));
   }
-  if (x is MethodInvocation && x.methodName.name == 'RegExp' && _isBare(x)) {
+  if (x is MethodInvocation && _isRegExpCall(x)) {
     return _isInertPattern(_positional(x.argumentList));
   }
   return false;
+}
+
+/// [e] 按语法就是字符串：字符串字面量（含插值、相邻拼接），或任一操作数是这类表达式
+/// 的 `+` 拼接。
+bool _isStringExpression(Expression e) {
+  final Expression x = e.unParenthesized;
+  if (x is StringLiteral) return true;
+  return x is BinaryExpression &&
+      x.operator.lexeme == '+' &&
+      (_isStringExpression(x.leftOperand) ||
+          _isStringExpression(x.rightOperand));
+}
+
+/// [call] 是 `RegExp(…)` 或 `RegExp.new(…)`（未解析语法树把不带 `new` 的构造调用当成
+/// 方法调用）。
+bool _isRegExpCall(MethodInvocation call) {
+  final Expression? target = call.realTarget;
+  return switch (call.methodName.name) {
+    'RegExp' => target == null,
+    'new' => target is SimpleIdentifier && target.name == 'RegExp',
+    _ => false,
+  };
 }
 
 /// `RegExp(…)` 的模式是字面量、且不锚在绝对路径上。
 bool _isInertPattern(List<Expression> positional) {
   if (positional.isEmpty) return false;
   final String? text = _plainString(positional.first.unParenthesized);
-  return text != null && !_absolutePattern.hasMatch(text);
+  return text != null && !isAnchoredAbsolutePattern(text);
 }
 
-/// 锚在绝对路径上的正则字面量：`^/…`、`^\\…`、`^C:…`（字母盘符或 `[A-Za-z]:`）。
-final RegExp _absolutePattern = RegExp(r'^\^(?:/|\\\\|\[A-Za-z\]:|[A-Za-z]:)');
+/// 正则字面量 [pattern] 锚在绝对路径上：`^` 之后剥掉开头的分组（`(`、`(?:`、
+/// `(?<名>`）、把转义斜杠 `\/` 还原成 `/`，再以 `/`、`\\`、盘符（字母或 `[A-Za-z]`）
+/// 加 `:` 起头。
+bool isAnchoredAbsolutePattern(String pattern) {
+  if (!pattern.startsWith('^')) return false;
+  String rest = pattern.substring(1);
+  for (
+    Match? open = _groupOpen.matchAsPrefix(rest);
+    open != null;
+    open = _groupOpen.matchAsPrefix(rest)
+  ) {
+    rest = rest.substring(open.end);
+  }
+  return _absoluteHead.hasMatch(rest.replaceAll(r'\/', '/'));
+}
+
+final RegExp _groupOpen = RegExp(r'\((?:\?:|\?<[A-Za-z_]\w*>)?');
+final RegExp _absoluteHead = RegExp(r'^(?:/|\\\\|\[A-Za-z\]:|[A-Za-z]:)');
 
 /// 不含插值的字符串字面量（含相邻拼接）的值；别的表达式返回 null。
 String? _plainString(Expression e) {
@@ -247,32 +331,56 @@ bool _isAbsolute(String text) =>
     text.startsWith(r'\') ||
     RegExp(r'^[A-Za-z]:').hasMatch(text);
 
-/// [text] 是 `..` 段：恰好 `..`，或以 `../` / `..\` 起头。
-bool isDotDot(String text) =>
-    text == '..' || text.startsWith('../') || text.startsWith(r'..\');
+/// 插值在 [_flatten] 结果里的占位（当段边界）。
+const String _hole = '\u0000';
 
-/// 字符串字面量里的 `..` 段（见库文档）。
+/// 字符串字面量的值：插值换成 [_hole]，相邻拼接连起来。
+String _flatten(StringLiteral node) => switch (node) {
+  SimpleStringLiteral(:final String value) => value,
+  StringInterpolation(:final NodeList<InterpolationElement> elements) =>
+    elements
+        .map(
+          (InterpolationElement e) =>
+              e is InterpolationString ? e.value : _hole,
+        )
+        .join(),
+  AdjacentStrings(:final NodeList<StringLiteral> strings) =>
+    strings.map(_flatten).join(),
+  _ => '',
+};
+
+/// 以分隔符 / 插值 / 串首尾为界的 `..` 段。
+final RegExp _dotDotSegment = RegExp(
+  '(?:^|[/\\\\$_hole])\\.\\.(?:\$|[/\\\\$_hole])',
+);
+
+/// 字符串字面量里的 `..` 段（见库文档）。相邻拼接整体判一次，组成它的各段不再单独判。
 final class _DotDotScan extends RecursiveAstVisitor<void> {
   _DotDotScan(this.hits);
 
   final List<PathDiscrimination> hits;
 
-  @override
-  void visitSimpleStringLiteral(SimpleStringLiteral node) {
-    if (isDotDot(node.value)) {
+  void _check(StringLiteral node) {
+    if (_dotDotSegment.hasMatch(_flatten(node))) {
       hits.add(PathDiscrimination(declarationOf(node), '..', node));
     }
   }
 
   @override
+  void visitSimpleStringLiteral(SimpleStringLiteral node) {
+    if (node.parent is! AdjacentStrings) _check(node);
+  }
+
+  @override
   void visitStringInterpolation(StringInterpolation node) {
-    final InterpolationElement first = node.elements.first;
-    if (first is InterpolationString &&
-        (isDotDot(first.value) ||
-            (first.value == '..' && node.elements.length > 1))) {
-      hits.add(PathDiscrimination(declarationOf(node), '..', node));
-    }
+    if (node.parent is! AdjacentStrings) _check(node);
     super.visitStringInterpolation(node);
+  }
+
+  @override
+  void visitAdjacentStrings(AdjacentStrings node) {
+    _check(node);
+    super.visitAdjacentStrings(node);
   }
 }
 
@@ -377,5 +485,38 @@ String declarationOf(AstNode node) {
   return member ?? '<unit>';
 }
 
-/// [call] 不写接收者（`RegExp(…)` 不带 `new` 时未解析语法树把它当调用）。
-bool _isBare(MethodInvocation call) => call.realTarget == null;
+/// 变异自测用：把语句 [statement] 插到 [source] 里名为 [member] 的方法 / 函数的块体
+/// 开头（`{` 之后）。找不到带块体的同名成员时抛 [StateError]。
+String insertIntoMember(String source, String member, String statement) {
+  final CompilationUnit unit = parseString(
+    content: source,
+    throwIfDiagnostics: false,
+  ).unit;
+  final _MemberBody finder = _MemberBody(member);
+  unit.accept(finder);
+  final BlockFunctionBody? body = finder.body;
+  if (body == null) throw StateError('no block-bodied member `$member`');
+  final int at = body.block.leftBracket.end;
+  return '${source.substring(0, at)}\n$statement\n${source.substring(at)}';
+}
+
+final class _MemberBody extends RecursiveAstVisitor<void> {
+  _MemberBody(this.name);
+
+  final String name;
+  BlockFunctionBody? body;
+
+  @override
+  void visitMethodDeclaration(MethodDeclaration node) {
+    final FunctionBody b = node.body;
+    if (node.name.lexeme == name && b is BlockFunctionBody) body ??= b;
+    super.visitMethodDeclaration(node);
+  }
+
+  @override
+  void visitFunctionDeclaration(FunctionDeclaration node) {
+    final FunctionBody b = node.functionExpression.body;
+    if (node.name.lexeme == name && b is BlockFunctionBody) body ??= b;
+    super.visitFunctionDeclaration(node);
+  }
+}
