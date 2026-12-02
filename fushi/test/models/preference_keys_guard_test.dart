@@ -7,23 +7,7 @@ import 'package:fushi/src/models/theme_notifier.dart';
 import 'package:fushi/src/prefs/fushi_pref_registry.dart';
 import 'package:fushi/src/profile/work_profile_scope.dart';
 import 'package:fushi_engine/sync/interconnect_service_config.dart';
-import 'package:analyzer/dart/ast/ast.dart'
-    show
-        Argument,
-        BooleanLiteral,
-        DoubleLiteral,
-        Expression,
-        IntegerLiteral,
-        MethodInvocation,
-        NamedArgument,
-        PrefixExpression,
-        PrefixedIdentifier,
-        PropertyAccess,
-        SimpleIdentifier,
-        SimpleStringLiteral;
 
-import '../helpers/dart_decl_ast.dart';
-import '../helpers/pref_entry_points.dart';
 import '../helpers/pref_key_source_scan.dart';
 import '../helpers/source_guard.dart';
 
@@ -327,129 +311,102 @@ class Repo {
     );
   });
 
+  test('扫描器自检：默认值对账按键的来源判（局部变量转一手、成员 / 下标 / this 作键都看得见）', () {
+    const String sample = r'''
+const String kGoodKey = 'w1p_good_key';
+class Repo {
+  static const _aliasKey = kGoodKey;
+  bool constName() => prefOf<bool>(kGoodKey, false);
+  bool constAlias() => prefOf<bool>(_aliasKey, false);
+  bool localConst() {
+    final String k = kGoodKey;
+    return prefOf<bool>(k, false);
+  }
+  bool memberKey(Kind kind) => getPref(kind.prefKey, defaultValue: false);
+  bool localMember(Kind kind) {
+    final String k = kind.prefKey;
+    return getPref(k, defaultValue: false);
+  }
+  bool reassigned() {
+    String k = kGoodKey;
+    k = other;
+    return prefOf<bool>(k, false);
+  }
+  bool thisKey() => prefOf<bool>(this.kind.prefKey, false);
+  bool indexKey(List<String> keys) => prefOf<bool>(keys[0], false);
+  int forwarded(String key) => prefOf<int>(key, 0);
+  int family(String id) => prefOf<int>('video_duration_ms_$id', 0);
+}
+''';
+    final Map<String, String> sources = <String, String>{
+      'lib/sample.dart': maskComments(sample),
+    };
+    final _DefaultBindingScan scan = _scanDefaultBindings(sources);
+    final Map<String, PrefKeyOrigin> origins = <String, PrefKeyOrigin>{
+      for (final _DefaultBindingSite s in scan.sites) s.keyExpression: s.origin,
+    };
+    expect(origins, <String, PrefKeyOrigin>{
+      'kGoodKey': PrefKeyOrigin.constant,
+      '_aliasKey': PrefKeyOrigin.constant,
+      'k': PrefKeyOrigin.opaque, // 后写的同名局部（kind.prefKey / 可重新赋值）覆盖
+      'kind.prefKey': PrefKeyOrigin.dynamicKey,
+      'this.kind.prefKey': PrefKeyOrigin.opaque,
+      'keys[0]': PrefKeyOrigin.opaque,
+      'key': PrefKeyOrigin.parameter,
+      r"'video_duration_ms_$id'": PrefKeyOrigin.dynamicKey,
+    });
+    // 局部变量逐个看：`final k = kGoodKey` 解析成键名，`final k = kind.prefKey` 与
+    // 可重新赋值的 `k` 解析不出。
+    expect(
+      <String>[
+        for (final _DefaultBindingSite s in scan.sites)
+          if (s.keyExpression == 'k') '${s.origin.name}:${s.keys.join(',')}',
+      ],
+      <String>['constant:w1p_good_key', 'dynamicKey:', 'opaque:'],
+    );
+    // 判红：成员作键、局部变量转一手成员、可重新赋值、this、下标、参数转发都红；常量、
+    // 常量别名、局部 final 常量、对到登记键族的动态键不红。
+    expect(
+      scan.unverifiable.map((String s) => s.split('|')[1]).toList(),
+      <String>['kind.prefKey', 'k', 'k', 'this.kind.prefKey', 'keys[0]', 'key'],
+    );
+    // 对到登记键族的动态键按族的默认值对账（`video_duration_ms_*` 登记 int 0）。
+    expect(scan.checkedFamilies, contains('video_duration_ms_*'));
+  });
+
   test('默认值只有一个：调用点写的字面量默认值必须等于登记表里的 defaultValue', () {
     // 读写还没改成 `prefs.get(PrefKey)`（F2）之前，默认值同时写在登记表和调用点两处。
-    // 这条把两处绑死：调用点的字面量默认值与登记的不一致就红，漂不开。
-    final List<File> files = libDartFiles();
-    final Map<String, String> masked = <String, String>{
-      for (final File f in files) f.path: maskComments(f.readAsStringSync()),
-    };
-    final Map<String, Map<String, Set<String>>> constsByFile =
-        <String, Map<String, Set<String>>>{
-          for (final MapEntry<String, String> e in masked.entries)
-            e.key: extractStringConsts(e.value),
-        };
-    final Map<String, Set<String>> globalConsts = <String, Set<String>>{};
-    for (final Map<String, Set<String>> consts in constsByFile.values) {
-      consts.forEach((String name, Set<String> values) {
-        globalConsts.putIfAbsent(name, () => <String>{}).addAll(values);
-      });
-    }
-
-    bool sameDefault(Object? declared, String literal) => switch (declared) {
-      final bool v => literal == '$v',
-      final num v => num.tryParse(literal) == v,
-      final String v =>
-        literal.length >= 2 &&
-            (literal.startsWith("'") || literal.startsWith('"')) &&
-            literal.substring(1, literal.length - 1) == v,
-      _ => false,
-    };
-
-    int checked = 0;
-    final List<String> mismatches = <String>[];
-    final List<String> unverifiable = <String>[];
-    for (final File f in files) {
-      final String source = masked[f.path]!;
-      // 按语法树认读入口（[isPrefReadEntry]：`getPref*` / `prefOf` / `prefOrNull` …）的
-      // `(<键>, defaultValue: <字面量>)`，以及默认值是第二个位置实参的 `prefOf<T>(k, v)` /
-      // `getPrefTyped<T>(k, v)`：键是字符串字面量或常量名（经 resolveNamedPrefKeys 解析），
-      // 默认值是布尔 / 数字 / 字符串字面量。
-      for (final MethodInvocation call in nodesOf<MethodInvocation>(
-        DartSource(source).unit,
-      )) {
-        if (!isPrefReadEntry(call.methodName.name)) continue;
-        final List<Argument> args = call.argumentList.arguments;
-        if (args.length != 2 || args.first is NamedArgument) continue;
-        final Expression keyArg = args.first.argumentExpression;
-        final Expression? defaultArg =
-            namedArgumentOf(call, 'defaultValue') ??
-            switch (args.last) {
-              NamedArgument() => null,
-              final Argument a => a.argumentExpression,
-            };
-        final String? literal = switch (defaultArg) {
-          final Expression e
-              when e is BooleanLiteral ||
-                  e is IntegerLiteral ||
-                  e is DoubleLiteral =>
-            e.toSource(),
-          final PrefixExpression e
-              when e.operator.lexeme == '-' &&
-                  (e.operand is IntegerLiteral || e.operand is DoubleLiteral) =>
-            e.toSource(),
-          SimpleStringLiteral(:final String value) => "'$value'",
-          _ => null,
-        };
-        if (literal == null) continue;
-        final List<String> keys = switch (keyArg) {
-          SimpleStringLiteral(:final String value) => <String>[value],
-          SimpleIdentifier() ||
-          PrefixedIdentifier() ||
-          PropertyAccess() => switch (qualifiedName(keyArg)) {
-            final String expr => resolveNamedPrefKey(
-              expr,
-              fileConsts: constsByFile[f.path]!,
-              globalConsts: globalConsts,
-            ),
-            null => const <String>[],
-          },
-          _ => const <String>[],
-        };
-        // 键是实例字段（`kind.enabledPrefKey` 这类「枚举 / 对象成员作键」）时，上面解析不出
-        // 键名，这条对账就对不上：登记表与调用点各改一边都不会红。这种键要么做成 [PrefKey]
-        // 挂在成员上、读写走 `prefs.get` / `prefs.set`（默认值只在键上一处），要么默认值
-        // 也从同一个成员取（`module.defaultEnabled`）——不许在调用点另写字面量。
-        if (keys.isEmpty &&
-            (keyArg is PrefixedIdentifier || keyArg is PropertyAccess)) {
-          final String? expr = qualifiedName(keyArg);
-          if (expr != null &&
-              RegExp(r'^_?[a-z]').hasMatch(expr) &&
-              !RegExp(r'^_?k[A-Z]').hasMatch(expr.split('.').last)) {
-            unverifiable.add('  $expr, $literal ← ${f.path}');
-          }
-        }
-        for (final String key in keys) {
-          final PrefKey<Object?>? def = kFushiPrefRegistry.keyNamed(key);
-          if (def == null || def.isUntyped || def.defaultValue == null) {
-            continue;
-          }
-          checked++;
-          if (!sameDefault(def.defaultValue, literal)) {
-            mismatches.add(
-              '  $key：登记 ${def.defaultValue}，调用点 $literal ← ${f.path}',
-            );
-          }
-        }
-      }
-    }
+    // 这条把两处绑死：调用点的字面量默认值与登记的不一致就红，漂不开。键按**来源**判
+    // （[resolvePrefKeyArgument]），不按表达式形状：解析不出键名、调用点却写了字面量默认值的
+    // 一律红，存量只许出 [_kUnverifiableDefaultSites]。
+    final _DefaultBindingScan scan = _scanDefaultBindings(<String, String>{
+      for (final File f in libDartFiles(includeKeyRegistry: true))
+        f.path.replaceAll(r'\', '/'): maskComments(f.readAsStringSync()),
+    });
     expect(
-      checked,
+      scan.checked,
       greaterThan(_kDefaultBindingMinChecked),
       reason: '对账面塌了守卫就是假绿',
     );
     expect(
-      mismatches,
+      scan.mismatches,
       isEmpty,
-      reason: '登记表的 defaultValue 与调用点的默认值不一致：\n${mismatches.join('\n')}',
+      reason: '登记表的 defaultValue 与调用点的默认值不一致：\n${scan.mismatches.join('\n')}',
     );
+    final Set<String> found = scan.unverifiable.toSet();
     expect(
-      unverifiable,
+      found.difference(_kUnverifiableDefaultSites).toList()..sort(),
       isEmpty,
       reason:
-          '键是实例成员、调用点却写了字面量默认值（对账解析不了这种键，两处默认值会漂开）；'
-          '把键做成 PrefKey 挂在成员上走 prefs.get，或默认值也从同一成员取：\n'
-          '${unverifiable.join('\n')}',
+          '键解析不出常量键名（实例成员、局部变量转一手成员、下标、参数转发、对不到登记键族的'
+          '动态键……）、调用点却写了字面量默认值：对账核不了这种键，两处默认值会漂开。把键做成 '
+          'PrefKey 挂在成员上走 prefs.get（默认值只在键上一处），或默认值也从同一成员取；'
+          '动态键登记成带类型与默认值的 PrefKeyFamily（BUG-5740）',
+    );
+    expect(
+      _kUnverifiableDefaultSites.difference(found).toList()..sort(),
+      isEmpty,
+      reason: '_kUnverifiableDefaultSites 只减不增：已经能对账 / 已经删掉的调用点从名单里删掉',
     );
   });
 
@@ -601,6 +558,45 @@ const int _kServerSubtitlePrefConstsCeiling = 8;
 /// 迁到 `prefs.get(PrefKey)` 后自然变少，届时跟着调低）。
 const int _kDefaultBindingMinChecked = 90;
 
+/// 默认值对账核不了、却在调用点写了字面量默认值的存量调用点（`<路径>|<键实参原文>`，路径相对
+/// `fushi/`）：带键形参的转发包装（参数作键），与守卫对不到登记键族的动态键（键构造函数经
+/// `PositionPrefKeys` 这类对象拼键、getter 作键）。只减不增——根本解是 F2（读写只收类型化的
+/// `PrefKey` / 带默认值的 `PrefKeyFamily`，包装的形参也只能是 `PrefKey`），见 BUG-5740。
+const Set<String> _kUnverifiableDefaultSites = <String>{
+  '../packages/fushi_core/lib/src/database/database_prefs_media.part.dart|stampKey',
+  '../packages/fushi_core/lib/src/database/database_prefs_media.part.dart|valueKey',
+  '../packages/fushi_engine/lib/media/tracking/media_tracking_service.dart|key',
+  '../packages/fushi_engine/lib/media/video/acquisition/video_acquisition_prefs.dart|key',
+  '../packages/fushi_engine/lib/sync/aggregate_sync_service.dart|_lastPushedHashKey',
+  '../packages/fushi_engine/lib/sync/local_library_host_service/audiobooks.part.dart|audiobookDelayAtPrefKey(identity)',
+  '../packages/fushi_engine/lib/sync/local_library_host_service/audiobooks.part.dart|audiobookDelayPrefKey(identity)',
+  '../packages/fushi_engine/lib/sync/local_library_host_service/audiobooks.part.dart|audiobookPositionAtPrefKey(bookKey)',
+  '../packages/fushi_engine/lib/sync/local_library_host_service/audiobooks.part.dart|audiobookPositionPrefKey(bookKey)',
+  '../packages/fushi_engine/lib/sync/local_library_host_service/videos.part.dart|key',
+  '../packages/fushi_engine/lib/sync/local_library_host_service/videos.part.dart|videoRemoteAudioTrackAtPrefKey(id)',
+  '../packages/fushi_engine/lib/sync/local_library_host_service/videos.part.dart|videoRemoteCompletedAtPrefKey(id)',
+  '../packages/fushi_engine/lib/sync/local_library_host_service/videos.part.dart|videoRemoteCompletedPrefKey(id)',
+  '../packages/fushi_engine/lib/sync/local_library_host_service/videos.part.dart|videoRemoteDelayAtPrefKey(id)',
+  '../packages/fushi_engine/lib/sync/local_library_host_service/videos.part.dart|videoRemoteDelayPrefKey(id)',
+  '../packages/fushi_engine/lib/sync/local_library_host_service/videos.part.dart|videoRemoteSecondaryDelayAtPrefKey(id)',
+  '../packages/fushi_engine/lib/sync/local_library_host_service/videos.part.dart|videoRemoteSecondaryDelayPrefKey(id)',
+  '../packages/fushi_engine/lib/sync/local_library_host_service/videos.part.dart|videoRemoteSecondarySubtitleAtPrefKey(id)',
+  '../packages/fushi_server/lib/src/server_subtitle_providers.dart|key',
+  'lib/src/media/video/online/anime_source_library.dart|key',
+  'lib/src/models/preferences_repository.dart|_floatingBallButtonsKey(scope)',
+  'lib/src/models/preferences_repository.dart|key',
+  'lib/src/models/theme_notifier.dart|key',
+  'lib/src/pages/implementations/video_fushi_page.dart|key',
+  'lib/src/pages/implementations/video_fushi_page.dart|videoRemoteDelayAtPrefKey(uid)',
+  'lib/src/pages/implementations/video_fushi_page.dart|videoRemoteDelayPrefKey(uid)',
+  'lib/src/sync/interconnect_playback_position_sync.dart|audiobookPositionAtPrefKey(key)',
+  'lib/src/sync/interconnect_playback_position_sync.dart|audiobookPositionPrefKey(key)',
+  'lib/src/sync/sync_manager.dart|audiobookPositionAtPrefKey(book.bookKey)',
+  'lib/src/sync/sync_orchestrator/audiobooks.part.dart|audiobookDelayAtPrefKey(identity)',
+  'lib/src/sync/sync_orchestrator/audiobooks.part.dart|audiobookDelayPrefKey(identity)',
+  'lib/src/sync/sync_repository.dart|key',
+};
+
 /// 动态键守卫至少要解析出的模式数（2026-11-28 实测 39，防解析塌掉）。
 const int _kDynamicPrefKeyPatternsFloor = 30;
 
@@ -621,3 +617,125 @@ const Map<String, String> _kEnumeratedDynamicPrefKeys = <String, String>{
 
 /// [_kEnumeratedDynamicPrefKeys] 的条数上限（2026-11-28 现值）。
 const int _kEnumeratedDynamicPrefKeysCeiling = 5;
+
+/// 默认值对账里的一处调用点（[_scanDefaultBindings]）。
+typedef _DefaultBindingSite = ({
+  String path,
+  String keyExpression,
+  PrefKeyOrigin origin,
+  List<String> keys,
+});
+
+/// 默认值对账的结果。
+typedef _DefaultBindingScan = ({
+  /// 全部「读入口 + 字面量默认值」调用点。
+  List<_DefaultBindingSite> sites,
+
+  /// 核到的「登记 × 调用点」对数。
+  int checked,
+
+  /// 核到的动态键族模式（自检用）。
+  Set<String> checkedFamilies,
+
+  /// 登记的默认值与调用点不一致。
+  List<String> mismatches,
+
+  /// 解析不出键名、又对不到登记键族的调用点：`<路径>|<键实参原文>`。
+  List<String> unverifiable,
+});
+
+/// 扫 [sources]（路径 → 去掉注释的源码）里全部「读入口 + 字面量默认值」调用点，按键的来源
+/// （[resolvePrefKeyArgument]）对账：
+///  - 常量键 → 与登记的固定键默认值比；
+///  - 动态键 → [DynamicPrefKeyScanner.readCallPatterns] 对到登记键族，与族的默认值比
+///    （未声明类型的族没有默认值，不比）；一个族都对不到就是解析不出；
+///  - 参数转发、来源不透明 → 解析不出。
+_DefaultBindingScan _scanDefaultBindings(Map<String, String> sources) {
+  final Map<String, Map<String, Set<String>>> constsByFile =
+      <String, Map<String, Set<String>>>{
+        for (final MapEntry<String, String> e in sources.entries)
+          e.key: extractStringConsts(e.value),
+      };
+  final Map<String, Set<String>> globalConsts = <String, Set<String>>{};
+  for (final Map<String, Set<String>> consts in constsByFile.values) {
+    consts.forEach((String name, Set<String> values) {
+      globalConsts.putIfAbsent(name, () => <String>{}).addAll(values);
+    });
+  }
+  final DynamicPrefKeyScanner scanner = DynamicPrefKeyScanner(sources);
+
+  bool sameDefault(Object? declared, String literal) => switch (declared) {
+    final bool v => literal == '$v',
+    final num v => num.tryParse(literal) == v,
+    final String v =>
+      literal.length >= 2 &&
+          (literal.startsWith("'") || literal.startsWith('"')) &&
+          literal.substring(1, literal.length - 1) == v,
+    _ => false,
+  };
+
+  final List<_DefaultBindingSite> sites = <_DefaultBindingSite>[];
+  int checked = 0;
+  final Set<String> checkedFamilies = <String>{};
+  final List<String> mismatches = <String>[];
+  final List<String> unverifiable = <String>[];
+  void compare(PrefKeyDef? def, String what, String literal, String path) {
+    if (def == null || def.isUntyped) return;
+    final Object? declared = switch (def) {
+      final PrefKey<Object?> k => k.defaultValue,
+      final PrefKeyFamily<Object?> f => f.defaultValue,
+      _ => null,
+    };
+    if (declared == null) return;
+    checked++;
+    if (def is PrefKeyFamily<Object?>) checkedFamilies.add(def.pattern);
+    if (!sameDefault(declared, literal)) {
+      mismatches.add('  $what：登记 $declared，调用点 $literal ← $path');
+    }
+  }
+
+  sources.forEach((String path, String source) {
+    final List<PrefDefaultLiteral> calls = prefDefaultLiterals(
+      source,
+      fileConsts: constsByFile[path]!,
+      globalConsts: globalConsts,
+    );
+    if (calls.isEmpty) return;
+    final Map<int, Set<String>> patterns = scanner.readCallPatterns(path);
+    for (final PrefDefaultLiteral call in calls) {
+      sites.add((
+        path: path,
+        keyExpression: call.keyExpression,
+        origin: call.origin,
+        keys: call.keys,
+      ));
+      switch (call.origin) {
+        case PrefKeyOrigin.constant:
+          for (final String key in call.keys) {
+            compare(kFushiPrefRegistry.keyNamed(key), key, call.literal, path);
+          }
+        case PrefKeyOrigin.dynamicKey
+            when patterns[call.callOffset]?.isNotEmpty ?? false:
+          for (final String pattern in patterns[call.callOffset]!) {
+            compare(
+              kFushiPrefRegistry.lookup(pattern.replaceFirst('*', 'x7')),
+              pattern,
+              call.literal,
+              path,
+            );
+          }
+        case PrefKeyOrigin.dynamicKey ||
+            PrefKeyOrigin.parameter ||
+            PrefKeyOrigin.opaque:
+          unverifiable.add('$path|${call.keyExpression}');
+      }
+    }
+  });
+  return (
+    sites: sites,
+    checked: checked,
+    checkedFamilies: checkedFamilies,
+    mismatches: mismatches,
+    unverifiable: unverifiable,
+  );
+}

@@ -14,5 +14,9 @@
   全仓不动点扫描还让 `magpie_per_game_upscaling_test` 超过 30 秒超时。按文本派生分不清「转发」和「加工后转发」，
   只有类型能分清。
 - **[ ] ② 未加自动化测试** — F2 落地时守卫改成「读写入口的键参数类型是 `PrefKey`」（analyzer 规则），那时补测试。
+- **进展（PR #4738 第 9 次复审 nit 后）**：偏好键守卫的默认值对账改成按键的**来源**判（`fushi/test/helpers/pref_key_source_scan.dart`
+  `resolvePrefKeyArgument`：常量 / 常量别名 / 局部 `final` 转一手顺着初值解析，参数转发、实例成员、下标、`this.x`、对不到登记键族的
+  动态键都算解析不出），解析不出又写了字面量默认值的调用点一律红；存量 32 处（带键形参的转发包装 + 经 `PositionPrefKeys` 对象 / getter
+  拼的动态键）收进 `preference_keys_guard_test.dart` 的 `_kUnverifiableDefaultSites`，只减不增，F2 落地时清零。
 - **备注**：在 F2 之前，新增带键形参的包装函数时，调用点改用 `prefOf` / `setPref*` 直接写键（或把包装的形参改成
   已登记的 `PrefKey` 常量），不要新增收裸字符串键的包装。

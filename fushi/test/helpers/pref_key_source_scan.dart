@@ -439,4 +439,312 @@ final class DynamicPrefKeyScanner {
     }
     return found;
   }
+
+  /// [path] 里每个读入口（[isPrefReadEntry]）调用的键能拼出的模式（`前缀*后缀`），按调用的
+  /// 方法名偏移（[PrefDefaultLiteral.callOffset]）索引。默认值对账用它把动态键的调用点对到
+  /// 登记的键族上；解析不出写死部分的调用不在结果里。
+  Map<int, Set<String>> readCallPatterns(String path) {
+    final String? source = _sources[path];
+    if (source == null) return const <int, Set<String>>{};
+    final CompilationUnit unit = _parse(source);
+    _stringLocals = <VariableDeclaration>[
+      for (final VariableDeclarationList list in _all<VariableDeclarationList>(
+        unit,
+      ))
+        if (_isPlainStringType(list.type))
+          for (final VariableDeclaration v in list.variables)
+            if (v.initializer != null) v,
+    ];
+    final Map<int, Set<String>> out = <int, Set<String>>{};
+    for (final MethodInvocation m in _all<MethodInvocation>(unit)) {
+      if (!isPrefReadEntry(m.methodName.name)) continue;
+      final Expression? key = _firstPositional(m);
+      if (key == null) continue;
+      for (final (String head, String tail) in _affixesOf(
+        key,
+        path: path,
+        before: m.methodName.offset,
+        depth: 0,
+      )) {
+        if (head.isEmpty && tail.length < 4) continue;
+        out
+            .putIfAbsent(m.methodName.offset, () => <String>{})
+            .add('$head*$tail');
+      }
+    }
+    return out;
+  }
 }
+
+/// 键实参的来源（[resolvePrefKeyArgument]）。
+enum PrefKeyOrigin {
+  /// 解析成了常量键名（字面量、命名常量、常量别名、局部 `final` / `const` 转一手）。
+  constant,
+
+  /// 外层函数的参数原样转发（包装函数）：键由调用方决定。
+  parameter,
+
+  /// 运行时拼出来的（插值字面量、键构造函数调用 / getter）：要靠
+  /// [DynamicPrefKeyScanner.readCallPatterns] 对到键族上，对不上就是解析不出。
+  dynamicKey,
+
+  /// 来源不透明：实例成员、可重新赋值的局部变量、下标、由它们转一手的局部变量……
+  /// 守卫看不出键是谁。
+  opaque,
+}
+
+/// 读入口（[isPrefReadEntry]）调用点上写死的一处字面量默认值：
+/// `getPref(<键>, defaultValue: <字面量>)`，或默认值是第二个位置实参的
+/// `prefOf<T>(k, v)` / `getPrefTyped<T>(k, v)`。默认值对账（偏好键守卫「默认值只有一个」）用。
+class PrefDefaultLiteral {
+  const PrefDefaultLiteral({
+    required this.callOffset,
+    required this.keyExpression,
+    required this.origin,
+    required this.keys,
+    required this.literal,
+  });
+
+  /// 读入口方法名的偏移（与 [DynamicPrefKeyScanner.readCallPatterns] 的索引同一口径）。
+  final int callOffset;
+
+  /// 键实参的原文。
+  final String keyExpression;
+
+  /// 键实参的来源。
+  final PrefKeyOrigin origin;
+
+  /// [origin] 是 [PrefKeyOrigin.constant] 时解析出的键名，否则为空。
+  final List<String> keys;
+
+  /// 默认值字面量的规范写法（布尔 / 数字原文，字符串一律单引号包起来）。
+  final String literal;
+}
+
+/// [source] 里全部「读入口 + 字面量默认值」调用点。键怎么写都收，连同它的来源
+/// （[PrefKeyOrigin]）一起交给调用方判：按「键从哪来、能不能解析出键名」判，不按键实参的
+/// 表达式形状筛（成员作键、局部变量转一手、方法调用 / 下标取键都在里面）。
+List<PrefDefaultLiteral> prefDefaultLiterals(
+  String source, {
+  required Map<String, Set<String>> fileConsts,
+  required Map<String, Set<String>> globalConsts,
+}) {
+  final CompilationUnit unit = _parse(source);
+  return <PrefDefaultLiteral>[
+    for (final MethodInvocation call in _all<MethodInvocation>(unit))
+      if (isPrefReadEntry(call.methodName.name))
+        if (_defaultLiteralOf(call) case final String literal)
+          if (_firstPositional(call) case final Expression keyArg?)
+            if (resolvePrefKeyArgument(
+                  keyArg,
+                  fileConsts: fileConsts,
+                  globalConsts: globalConsts,
+                )
+                case (:final PrefKeyOrigin origin, :final List<String> keys))
+              PrefDefaultLiteral(
+                callOffset: call.methodName.offset,
+                keyExpression: keyArg.toSource(),
+                origin: origin,
+                keys: keys,
+                literal: literal,
+              ),
+  ];
+}
+
+/// 读调用 [call] 写死的字面量默认值：恰好两个实参、第一个是位置实参（键），默认值是
+/// `defaultValue:` 或第二个位置实参，且是布尔 / 数字（含负号）/ 不带插值的字符串字面量。
+String? _defaultLiteralOf(MethodInvocation call) {
+  final NodeList<Argument> args = call.argumentList.arguments;
+  if (args.length != 2 || args.first is NamedArgument) return null;
+  final Expression? defaultArg = switch (args.last) {
+    final NamedArgument a =>
+      a.name.lexeme == 'defaultValue' ? a.argumentExpression : null,
+    final Argument a => a.argumentExpression,
+  };
+  return switch (defaultArg) {
+    final Expression e
+        when e is BooleanLiteral || e is IntegerLiteral || e is DoubleLiteral =>
+      e.toSource(),
+    final PrefixExpression e
+        when e.operator.lexeme == '-' &&
+            (e.operand is IntegerLiteral || e.operand is DoubleLiteral) =>
+      e.toSource(),
+    SimpleStringLiteral(:final String value) => "'$value'",
+    _ => null,
+  };
+}
+
+/// 偏好读写调用的键实参 [keyArg] 从哪来、解析成哪些键名：
+///  - 不带插值的字符串字面量、命名常量（[resolveNamedPrefKey]；本文件的常量别名
+///    `static const _k = kFoo;` 顺着初值解析；本文件没有同名声明的标识符按全仓唯一取值的
+///    常量解析）→ [PrefKeyOrigin.constant]；
+///  - 局部变量：取调用点之前、作用域内最近一次声明。`final` / `const` 且有初值就顺着初值
+///    解析（`final String k = kFoo; getPref(k, …)` 等于直接写 `kFoo`；
+///    `final String k = kind.prefKey;` 等于直接写 `kind.prefKey`），否则 [PrefKeyOrigin.opaque]；
+///  - 外层函数的参数 → [PrefKeyOrigin.parameter]；
+///  - 插值字面量、调用、解析不成常量的标识符 / 限定名 → [PrefKeyOrigin.dynamicKey]
+///    （由 [DynamicPrefKeyScanner.readCallPatterns] 再判能不能对到键族）；
+///  - 其余（下标、`this.x`、条件表达式……）→ [PrefKeyOrigin.opaque]。
+({PrefKeyOrigin origin, List<String> keys}) resolvePrefKeyArgument(
+  Expression keyArg, {
+  required Map<String, Set<String>> fileConsts,
+  required Map<String, Set<String>> globalConsts,
+}) {
+  const ({PrefKeyOrigin origin, List<String> keys}) opaque = (
+    origin: PrefKeyOrigin.opaque,
+    keys: <String>[],
+  );
+  const ({PrefKeyOrigin origin, List<String> keys}) dynamicKey = (
+    origin: PrefKeyOrigin.dynamicKey,
+    keys: <String>[],
+  );
+  ({PrefKeyOrigin origin, List<String> keys}) constant(List<String> keys) =>
+      (origin: PrefKeyOrigin.constant, keys: keys);
+
+  final CompilationUnit? unit = keyArg.thisOrAncestorOfType<CompilationUnit>();
+  final Set<AstNode> visited = <AstNode>{};
+  ({PrefKeyOrigin origin, List<String> keys}) resolve(Expression e) {
+    if (!visited.add(e)) return opaque;
+    switch (e) {
+      case ParenthesizedExpression(:final Expression expression):
+        return resolve(expression);
+      case SimpleStringLiteral(:final String value):
+        return constant(<String>[value]);
+      case AdjacentStrings(:final String? stringValue):
+        return stringValue != null
+            ? constant(<String>[stringValue])
+            : dynamicKey;
+      case StringInterpolation() || MethodInvocation():
+        return dynamicKey;
+      case SimpleIdentifier(:final String name):
+        final VariableDeclaration? local = _localDeclarationBefore(e, name);
+        if (local != null) {
+          final AstNode? list = local.parent;
+          final Expression? init = local.initializer;
+          return list is VariableDeclarationList &&
+                  (list.isFinal || list.isConst) &&
+                  init != null
+              ? resolve(init)
+              : opaque;
+        }
+        if (_isParameterInScope(e, name)) {
+          return (origin: PrefKeyOrigin.parameter, keys: const <String>[]);
+        }
+        final Set<String>? fileValues = fileConsts[name];
+        if (fileValues != null) return constant(fileValues.toList());
+        // 本文件的常量别名（`static const _keyFoo = kFooPref;`）：顺着初值解析。
+        final List<VariableDeclaration> sameFile = unit == null
+            ? const <VariableDeclaration>[]
+            : <VariableDeclaration>[
+                for (final VariableDeclaration v in _all<VariableDeclaration>(
+                  unit,
+                ))
+                  if (v.name.lexeme == name &&
+                      _scopeOf(v) == null &&
+                      v.parent is VariableDeclarationList)
+                    v,
+              ];
+        if (sameFile.length == 1 &&
+            (sameFile.single.parent! as VariableDeclarationList).isConst &&
+            sameFile.single.initializer != null) {
+          return resolve(sameFile.single.initializer!);
+        }
+        // 本文件里没有任何同名声明（字段 / getter / 方法 / 顶层变量）时，它只能是 import 进来的
+        // 顶层常量：全仓取值唯一就认（`dictStyleRulesPrefKey` 这类不带 k 前缀的常量）。
+        final Set<String>? global = globalConsts[name];
+        if (unit != null &&
+            !_declaresName(unit, name) &&
+            global != null &&
+            global.length == 1) {
+          return constant(<String>[global.single]);
+        }
+        final List<String> named = resolveNamedPrefKey(
+          name,
+          fileConsts: fileConsts,
+          globalConsts: globalConsts,
+        );
+        return named.isNotEmpty ? constant(named) : dynamicKey;
+      case PrefixedIdentifier() || PropertyAccess():
+        final String? expr = qualifiedName(e);
+        if (expr == null || expr.startsWith('this.')) return opaque;
+        final List<String> named = resolveNamedPrefKey(
+          expr,
+          fileConsts: fileConsts,
+          globalConsts: globalConsts,
+        );
+        return named.isNotEmpty ? constant(named) : dynamicKey;
+      default:
+        return opaque;
+    }
+  }
+
+  return resolve(keyArg);
+}
+
+/// 局部声明（函数体里的变量）的作用域节点：最近的块、for 循环或函数体；不是局部声明
+/// （顶层变量、字段）返回 null。
+AstNode? _scopeOf(VariableDeclaration v) {
+  for (AstNode? n = v.parent; n != null; n = n.parent) {
+    if (n is Block || n is ForStatement || n is FunctionBody) return n;
+    if (n is FieldDeclaration || n is TopLevelVariableDeclaration) return null;
+  }
+  return null;
+}
+
+/// 作用域里位于 [use] 之前、名为 [name] 的最近一次局部变量声明：声明的作用域必须包住
+/// [use]（兄弟块 / 内层闭包里的同名声明不算），内层遮蔽外层。
+VariableDeclaration? _localDeclarationBefore(AstNode use, String name) {
+  final FunctionBody? outermost = () {
+    FunctionBody? last;
+    for (AstNode? n = use.parent; n != null; n = n.parent) {
+      if (n is FunctionBody) last = n;
+    }
+    return last;
+  }();
+  if (outermost == null) return null;
+  VariableDeclaration? found;
+  for (final VariableDeclaration v in _all<VariableDeclaration>(outermost)) {
+    if (v.offset >= use.offset) break;
+    if (v.name.lexeme != name) continue;
+    final AstNode? scope = _scopeOf(v);
+    if (scope != null && _contains(scope, use)) found = v;
+  }
+  return found;
+}
+
+bool _contains(AstNode outer, AstNode inner) {
+  for (AstNode? n = inner; n != null; n = n.parent) {
+    if (identical(n, outer)) return true;
+  }
+  return false;
+}
+
+/// [name] 是 [use] 外层某个函数 / 方法 / 构造函数的参数（参数作键：调用方传什么都行）。
+bool _isParameterInScope(AstNode use, String name) {
+  for (AstNode? n = use.parent; n != null; n = n.parent) {
+    final FormalParameterList? params = switch (n) {
+      FunctionExpression(:final FormalParameterList? parameters) => parameters,
+      MethodDeclaration(:final FormalParameterList? parameters) => parameters,
+      ConstructorDeclaration(:final FormalParameterList parameters) =>
+        parameters,
+      _ => null,
+    };
+    if (params != null &&
+        params.parameters.any((FormalParameter p) => p.name?.lexeme == name)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/// [unit] 里有名为 [name] 的声明（顶层 / 成员变量、函数、方法、getter）。
+bool _declaresName(CompilationUnit unit, String name) =>
+    _all<VariableDeclaration>(
+      unit,
+    ).any((VariableDeclaration v) => v.name.lexeme == name) ||
+    _all<FunctionDeclaration>(
+      unit,
+    ).any((FunctionDeclaration f) => f.name.lexeme == name) ||
+    _all<MethodDeclaration>(
+      unit,
+    ).any((MethodDeclaration m) => m.name.lexeme == name);
