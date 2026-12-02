@@ -152,7 +152,8 @@ void main() {
     expect(await db.getEpubBook('keep'), isNotNull);
     expect(
       Directory(rootRegistry.localPathOrEmpty(dropRow.extractDir)).existsSync(),
-      isFalse,
+      isTrue,
+      reason: '解压目录归受管文件账本回收（删行触发器释放引用、回收器删），对账只删行',
     );
     expect(File(p.join(libraryRoot.path, 'keep.epub')).existsSync(), isTrue);
     expect(

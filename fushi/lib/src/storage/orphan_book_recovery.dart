@@ -214,6 +214,11 @@ class OrphanBookRecovery {
     ];
     final Set<String> tombstoned = (await database.getBookTombstoneKeys())
         .toSet();
+    // 删书后解压目录进受管文件账本的回收（第 3 批 D3），回收器删掉之前它还在盘上——
+    // 那是有主的目录，不是孤儿。
+    final Set<ManagedFileKey> reclaiming = await managedKeysAwaitingReclaim(
+      database,
+    );
 
     final List<RecoverableOrphanBook> recoverable = <RecoverableOrphanBook>[];
     final List<UnrecoverableOrphanDirectory> unrecoverable =
@@ -227,6 +232,10 @@ class OrphanBookRecovery {
       if (name.startsWith('.')) continue;
       if (liveKeys.contains(name)) continue;
       if (liveDirs.any((String live) => p.equals(live, dir.path))) continue;
+      if (rootRegistry.toStored(dir.path) case final RootedPath stored
+          when reclaiming.contains(ManagedFileKey(stored.root, stored.rel))) {
+        continue;
+      }
 
       Future<void> reject(OrphanBookIssue issue, {String? detail}) async {
         unrecoverable.add(

@@ -17,6 +17,7 @@ import 'dart:io';
 import 'package:fushi/src/prefs/fushi_pref_registry.dart';
 import 'package:fushi/src/storage/android_stray_library_merge.dart';
 import 'package:fushi/src/storage/app_paths.dart';
+import 'package:fushi/src/storage/app_storage_areas.dart';
 import 'package:fushi/src/storage/download_layout.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/sync/local_audio_library_store.dart'
@@ -71,6 +72,7 @@ abstract final class AppDatabaseHostContexts {
           StorageRootId.androidAltDocuments:
               AndroidStrayLibraryMerge.mergedTopLevelNames,
       },
+      managedAreas: kAppStorageAreas.managedAreas,
     );
   }
 

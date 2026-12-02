@@ -1,10 +1,12 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:archive/archive_io.dart';
 import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/media/torrent/torrent_fast_resume.dart';
 import 'package:fushi_server/src/admin/admin_api.dart';
 import 'package:fushi_server/src/admin/admin_context.dart';
 import 'package:fushi_server/src/backup/server_backup.dart';
@@ -61,8 +63,14 @@ String _manifest({int schema = 1}) => jsonEncode(<String, Object?>{
   'hasConfig': false,
 });
 
-/// 把 [zip] 的 manifest 改成格式 [formatVersion] 另存到 [path]（造「旧版写的包」）。
-File _withFormatVersion(File zip, int formatVersion, String path) {
+/// 把 [zip] 的 manifest 改成格式 [formatVersion] 另存到 [path]（造「旧版写的包」：格式 3 之前的
+/// manifest 没有 `sourceDataDir`）。[config] 给了就换掉包里的配置文件。
+File _withFormatVersion(
+  File zip,
+  int formatVersion,
+  String path, {
+  String? config,
+}) {
   final InputFileStream input = InputFileStream(zip.path);
   final Archive out = Archive();
   try {
@@ -72,8 +80,15 @@ File _withFormatVersion(File zip, int formatVersion, String path) {
         final Map<String, Object?> m =
             jsonDecode(utf8.decode(bytes)) as Map<String, Object?>;
         bytes = utf8.encode(
-          jsonEncode(<String, Object?>{...m, 'formatVersion': formatVersion}),
+          jsonEncode(<String, Object?>{
+            for (final MapEntry<String, Object?> e in m.entries)
+              if (formatVersion >= 3 || e.key != 'sourceDataDir')
+                e.key: e.value,
+            'formatVersion': formatVersion,
+          }),
         );
+      } else if (f.name == 'config/fushi_server.yaml' && config != null) {
+        bytes = utf8.encode(config);
       }
       out.addFile(ArchiveFile(f.name, bytes.length, bytes));
     }
@@ -81,6 +96,23 @@ File _withFormatVersion(File zip, int formatVersion, String path) {
     input.closeSync();
   }
   return File(path)..writeAsBytesSync(ZipEncoder().encode(out)!);
+}
+
+/// libtorrent `write_resume_data_buf` 形态的最小 resume 字典（`save_path` 是绝对路径）。
+Uint8List _resume(String savePath) {
+  final BytesBuilder b = BytesBuilder();
+  void str(List<int> bytes) => b
+    ..add(ascii.encode('${bytes.length}:'))
+    ..add(bytes);
+  b.add(ascii.encode('d'));
+  str(ascii.encode('file-format'));
+  str(ascii.encode('libtorrent resume file'));
+  str(ascii.encode('info-hash'));
+  str(List<int>.generate(20, (int i) => i));
+  str(ascii.encode('save_path'));
+  str(utf8.encode(savePath));
+  b.add(ascii.encode('e'));
+  return b.toBytes();
 }
 
 void main() {
@@ -198,7 +230,7 @@ void main() {
       // documents 根下的状态（v182 时在 support 根里、一直随包）照样带上。
       _write(data('documents/dictionaryResources/JMdict/blobs.bin'), 'dict');
       _write(data('documents/manual_torrents/a.torrent'), 'torrent');
-      _write(data('documents/anime_downloads/resume/h.fastresume'), 'resume');
+      _write(data('documents/anime_downloads/resume/h.resume'), 'resume');
       _write(data('documents/anime_downloads/peer_leases.json'), '[]');
       expect(
         await h.run(module, <String>[
@@ -216,75 +248,158 @@ void main() {
         unorderedEquals(<String>[
           'data/documents/dictionaryResources/JMdict/blobs.bin',
           'data/documents/manual_torrents/a.torrent',
-          'data/documents/anime_downloads/resume/h.fastresume',
+          'data/documents/anime_downloads/resume/h.resume',
           'data/documents/anime_downloads/peer_leases.json',
         ]),
       );
       expect(readServerBackupManifest(out).includesDocuments, isFalse);
     });
 
-    test('还原到另一个 data_dir：落在源数据目录里的来源根跟着换；格式 2 的包先按源布局迁移', () async {
-      final ServerPaths source = ServerPaths(h.dataDir);
-      await source.ensureLayout();
-      final FushiDatabase db = h.openDb();
-      final int inside = await db.insertMediaSource(
-        MediaSourcesCompanion(
-          label: const Value('fushi_server downloads'),
-          mediaKind: const Value('video'),
-          transport: const Value('local'),
-          rootPath: Value(source.downloads.path),
-          recursive: const Value(true),
-          createdAt: Value(DateTime.now().millisecondsSinceEpoch),
-        ),
-      );
-      final int outside = await db.insertMediaSource(
-        MediaSourcesCompanion(
-          label: const Value('nas'),
-          mediaKind: const Value('video'),
-          transport: const Value('local'),
-          rootPath: Value(p.join(h.tmp.path, 'nas')),
-          recursive: const Value(true),
-          createdAt: Value(DateTime.now().millisecondsSinceEpoch),
-        ),
-      );
-      await db.close();
+    test(
+      '还原到另一个 data_dir：落在源数据目录里的来源根与 resume 的 save_path 跟着换；格式 2 的包先按源布局迁移',
+      () async {
+        final ServerPaths source = ServerPaths(h.dataDir);
+        await source.ensureLayout();
+        File(p.join(source.torrentResume.path, 'abc.resume'))
+          ..parent.createSync(recursive: true)
+          ..writeAsBytesSync(_resume(p.join(source.downloads.path, 'anime')));
+        File(
+          p.join(source.torrentResume.path, 'ext.resume'),
+        ).writeAsBytesSync(_resume(p.join(h.tmp.path, 'nas', 'anime')));
+        final FushiDatabase db = h.openDb();
+        final int inside = await db.insertMediaSource(
+          MediaSourcesCompanion(
+            label: const Value('fushi_server downloads'),
+            mediaKind: const Value('video'),
+            transport: const Value('local'),
+            rootPath: Value(source.downloads.path),
+            recursive: const Value(true),
+            createdAt: Value(DateTime.now().millisecondsSinceEpoch),
+          ),
+        );
+        final int outside = await db.insertMediaSource(
+          MediaSourcesCompanion(
+            label: const Value('nas'),
+            mediaKind: const Value('video'),
+            transport: const Value('local'),
+            rootPath: Value(p.join(h.tmp.path, 'nas')),
+            recursive: const Value(true),
+            createdAt: Value(DateTime.now().millisecondsSinceEpoch),
+          ),
+        );
+        await db.close();
+        final File out = File(p.join(h.tmp.path, 'b.zip'));
+        expect(
+          await h.run(module, <String>['backup', 'create', '-o', out.path]),
+          0,
+          reason: h.err.toString(),
+        );
+        expect(readServerBackupManifest(out).formatVersion, 3);
+        expect(readServerBackupManifest(out).sourceDataDir, h.dataDir);
+
+        for (final int formatVersion in <int>[3, 2]) {
+          final File pkg = formatVersion == 3
+              ? out
+              : _withFormatVersion(out, 2, p.join(h.tmp.path, 'v2.zip'));
+          final String target = p.join(h.tmp.path, 'moved-$formatVersion');
+          final List<String> blobSources = <String>[];
+          await restoreServerBackup(
+            backup: pkg,
+            dataDir: target,
+            configFile: null,
+            backupBlobHostContext: (String sourceDataDir) {
+              blobSources.add(sourceDataDir);
+              return DatabaseHostContext.forTests(
+                prefRegistry: kFushiServerPrefRegistry,
+              );
+            },
+          );
+          expect(blobSources, <String>[h.dataDir], reason: '包内配置记的源 data_dir');
+          final FushiDatabase restored = FushiDatabase.forTestingDirectory(
+            p.join(target, 'support'),
+          );
+          final Map<int, String> roots = <int, String>{
+            for (final MediaSourceRow r in await restored.getAllMediaSources())
+              r.id: r.rootPath,
+          };
+          await restored.close();
+          expect(roots[inside], ServerPaths(target).downloads.path);
+          expect(roots[outside], p.join(h.tmp.path, 'nas'));
+          String? savePath(String name) => readFastResumeSavePath(
+            File(
+              p.join(ServerPaths(target).torrentResume.path, name),
+            ).readAsBytesSync(),
+          );
+          expect(
+            savePath('abc.resume'),
+            p.join(ServerPaths(target).downloads.path, 'anime'),
+            reason: '格式 $formatVersion：resume 的 save_path 换到本机',
+          );
+          expect(savePath('ext.resume'), p.join(h.tmp.path, 'nas', 'anime'));
+        }
+      },
+    );
+
+    test('格式 2 的包配置里 data_dir 是相对路径：认不出源路径就拒绝，给出源路径后照常还原', () async {
       final File out = File(p.join(h.tmp.path, 'b.zip'));
       expect(
         await h.run(module, <String>['backup', 'create', '-o', out.path]),
         0,
         reason: h.err.toString(),
       );
-      expect(readServerBackupManifest(out).formatVersion, 3);
+      final File v2 = _withFormatVersion(
+        out,
+        2,
+        p.join(h.tmp.path, 'v2-relative.zip'),
+        config: 'data_dir: "data"\n',
+      );
+      final String target = p.join(h.tmp.path, 'elsewhere');
+      DatabaseHostContext blob(String sourceDataDir) =>
+          DatabaseHostContext.forTests(prefRegistry: kFushiServerPrefRegistry);
 
-      for (final int formatVersion in <int>[3, 2]) {
-        final File pkg = formatVersion == 3
-            ? out
-            : _withFormatVersion(out, 2, p.join(h.tmp.path, 'v2.zip'));
-        final String target = p.join(h.tmp.path, 'moved-$formatVersion');
-        final List<String> blobSources = <String>[];
-        await restoreServerBackup(
-          backup: pkg,
+      await expectLater(
+        restoreServerBackup(
+          backup: v2,
           dataDir: target,
           configFile: null,
-          backupBlobHostContext: (String sourceDataDir) {
-            blobSources.add(sourceDataDir);
-            return DatabaseHostContext.forTests(
-              prefRegistry: kFushiServerPrefRegistry,
-            );
-          },
-        );
-        expect(blobSources, <String>[h.dataDir], reason: '包内配置记的源 data_dir');
-        final FushiDatabase restored = FushiDatabase.forTestingDirectory(
-          p.join(target, 'support'),
-        );
-        final Map<int, String> roots = <int, String>{
-          for (final MediaSourceRow r in await restored.getAllMediaSources())
-            r.id: r.rootPath,
-        };
-        await restored.close();
-        expect(roots[inside], ServerPaths(target).downloads.path);
-        expect(roots[outside], p.join(h.tmp.path, 'nas'));
-      }
+          backupBlobHostContext: blob,
+        ),
+        throwsA(isA<ServerBackupException>()),
+      );
+      expect(Directory(target).existsSync(), isFalse, reason: '拒绝时什么都不动');
+
+      final List<String> sources = <String>[];
+      await restoreServerBackup(
+        backup: v2,
+        dataDir: target,
+        configFile: null,
+        sourceDataDir: h.dataDir,
+        backupBlobHostContext: (String sourceDataDir) {
+          sources.add(sourceDataDir);
+          return blob(sourceDataDir);
+        },
+      );
+      expect(sources, <String>[h.dataDir]);
+    });
+
+    test('格式 3 的 manifest 缺源 data_dir：判坏包', () {
+      final File bad = _craftZip(
+        p.join(h.tmp.path, 'v3-no-source.zip'),
+        <String, String>{
+          'manifest.json': jsonEncode(<String, Object?>{
+            'format': kServerBackupFormat,
+            'formatVersion': 3,
+            'createdAt': DateTime.utc(2026).toIso8601String(),
+            'schemaVersion': 1,
+            'includesDocuments': true,
+            'hasConfig': false,
+          }),
+        },
+      );
+      expect(
+        () => readServerBackupManifest(bad),
+        throwsA(isA<ServerBackupException>()),
+      );
     });
 
     test('没加 --yes 不还原；输出不能放进数据目录', () async {

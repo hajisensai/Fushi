@@ -11,7 +11,7 @@ Fushi 通过「互联」配对后，把这些活丢给它：
 | 截屏识字 | `POST /api/ocr/screen[?region=x,y,w,h]`（能力位 `screenOcrV1`） | body 是一帧截图（JPEG / PNG / WebP），返回逐行文字、行框与逐字框（截图像素坐标）；整帧当文字图走 PP 行检测 + 逐行识别，常驻会话空闲 5 分钟释放。给 Steam Deck 游戏内识字等用，模型同上（`ocr models pull`） |
 | 字幕识别（ASR） | `/api/jobs`（kind=`asr`） | 客户端上传音轨或指定 host 视频，服务端转录成 SRT + token 时间轴 |
 | 代下载 | `/api/downloads` | 内置 libtorrent 引擎或外接 qBittorrent，落 `<data>/documents/anime_downloads/content` 后自动入库。能力位 `kinds` = `video` / `novel` / `manga` / `audiobook`：非视频整包走引擎发现导入执行器按域入库（小说 EPUB / 文本转 EPUB、漫画 cbz/zip 图包、有声书正文+字幕+音频对齐）。**不收游戏**（服务端没有游戏库，投了 400）；小说包里的 **PDF** 不能导入（要 app 的 pdfrx 栅格化），任务以 `unsupportedOnThisHost` 挡下；cbr / cb7 / rar 需要服务端有 7-Zip（`FUSHI_7ZA` 或 PATH 上的 `7z` / `7za`），否则 `archiveToolMissing` |
-| 借出 BT 引擎 | `/api/torrent-engine` | 已配对设备把本机引擎当自己的**下载后端**用（app「下载后端 = 互联设备」）：任务、整理、入库都在对端，这里只跑 BT。只认已配对设备自己的凭据（共享 token 403）；远程只看得见、改得了经本路由加进来的种子（租约存 `<support>/torrent/peer_leases.json`，并进内置引擎的 resume 保留集合，重启不丢）；保存目录 / 移动目标只能落在本机下载根或 `torrent.peer_roots` 之下 |
+| 借出 BT 引擎 | `/api/torrent-engine` | 已配对设备把本机引擎当自己的**下载后端**用（app「下载后端 = 互联设备」）：任务、整理、入库都在对端，这里只跑 BT。只认已配对设备自己的凭据（共享 token 403）；远程只看得见、改得了经本路由加进来的种子（租约存 `<documents>/anime_downloads/peer_leases.json`，并进内置引擎的 resume 保留集合，重启不丢）；保存目录 / 移动目标只能落在本机下载根或 `torrent.peer_roots` 之下 |
 | 内容订阅 | `/api/subscriptions` | 订阅在 host 上创建、由 host 周期检查（用户添加的 BT 站 / Torznab）并投进自己的下载管线；客户端发现页可选「运行在 host」 |
 | 配置文件（Profile）寄存 | `/api/interconnect/profile`（GET / PUT，仅 TLS） | 设备「互联 → 上传配置」把配置方案推到服务端寄存，另一台设备「下载配置」拉走；服务端只寄存不应用。默认关（`profile_transfer`） |
 | 跟随已配对设备登录 Fushi 账户 | `/api/interconnect/leaderboard-link`（POST，仅 TLS） | 标为「我的设备」的已配对设备在本机没有账户时，跟随服务端当前 Profile 的排行榜账户自动登录（服务端代绑对端公钥）。总闸 `leaderboard_link` 默认开，但配对从不自动标「我的设备」，要管理员手动标 |
@@ -295,7 +295,7 @@ fushi_server admin reset-tls           重签 TLS 证书（须先停服；旧版
 fushi_server models status | pull <lang|ocr>   模型状态 / 拉取
 fushi_server transcribe <media> --lang ja [--cpu]   本地跑一次 ASR（调试）
 fushi_server backup create -o <file> [--no-documents]   整机备份（服务停着时；在跑时用 ctl backup create）
-fushi_server backup restore <file> --yes [--no-config]  从备份还原（须先停服）
+fushi_server backup restore <file> --yes [--no-config] [--source-data-dir <dir>]  从备份还原（须先停服）
 ```
 
 所有子命令接受 `--config <path>`（默认当前目录 `fushi_server.yaml`）和 `--verbose`。
@@ -309,17 +309,24 @@ serve 在跑也安全）、复习库 `srs.db` 的一致快照（有才带）、�
 数据照样带上）——还原后库里的条目会指向缺失文件，要重新扫描 / 下载。**备份里有 `admin_token`、
 qBittorrent 密码、AI key 等凭据，要当密钥保管。**
 
-包格式 3（数据库 schema 183 起）：库里的路径是逻辑路径（根 + 相对路径），还原到另一个 `data_dir`
-不用改写任何引用；落在数据目录里的来源根（服务端自己的下载来源）随数据目录换到本机。旧版写的
-格式 2 包照样能还原：按包里配置记的源 `data_dir` 先把库升上来，旧布局的目录在下次启动时搬到新布局。
+包格式 3（数据库 schema 183 起）：库里的文件引用是逻辑路径（根 + 相对路径），还原到另一个 `data_dir`
+不用改写；manifest 记下备份那台机器的绝对 `data_dir`。还原到另一个 `data_dir` 时只改两类仍存绝对路径
+的东西：落在数据目录里的来源根（服务端自己的下载来源），和内置引擎续传文件（`.resume`）里的保存路径——
+都按相对位置换到本机。旧版写的格式 2 包照样能还原：按包里配置记的源 `data_dir` 先把库升上来，旧布局的
+目录在下次启动时搬到新布局；包里没有配置、或配置里的 `data_dir` 是相对路径时认不出源路径，拒绝还原，
+用 `--source-data-dir <备份那台机器上 data_dir 的绝对路径>` 指定（原地还原就填本机的 data_dir）。
 
 **数据目录布局（schema 183 起与桌面 / 移动端 app 相同）**：词典在 `documents/dictionaryResources/`、
 下载在 `documents/anime_downloads/content/`、续传在 `documents/anime_downloads/resume/`、手动 .torrent 在
 `documents/manual_torrents/`、互联身份与 WebDAV 根（`sync-data/`、`sync-tls/`）直接在 `support/` 下、本地
 音频库在 `support/local_audio/`、可重建缓存在 `cache/`。旧版的 `interconnect/`、`support/dictionaries/`、
 `support/manual_torrents/`、`support/torrent/`、`documents/downloads/` 在升级后第一次启动时自动搬过来（同盘改名，
-不复制）；新位置上已有同名的不同文件时拒绝启动并在日志里写明两边路径，手工处理后重启即可。**单独把
-`documents/downloads` 挂成卷的部署要把挂载点改成 `documents/anime_downloads/content`。**
+不复制），内置引擎续传文件里的保存路径同时改到新位置；新位置上已有同名的不同文件时拒绝启动并在日志里写明
+两边路径，手工处理后重启即可。**单独把 `documents/downloads` 挂成卷的部署要把挂载点改成
+`documents/anime_downloads/content`。** **用外接 qBittorrent 的部署**：qBittorrent 自己记着每个种子的
+保存路径，服务端改不了它；`documents/downloads` 里还有文件时升级后的第一次启动会拒绝搬并写明两边路径——
+先在 qBittorrent 里把这些种子「设置保存位置」到 `documents/anime_downloads/content`（连文件一起移），
+再重启。
 
 - 服务停着：`fushi_server backup create -o /backup/fushi.zip`。
 - 服务在跑：`fushi_server ctl backup create [--no-documents]` 在后台生成到 `<data>/backups/`，

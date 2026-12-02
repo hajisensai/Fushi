@@ -22,10 +22,8 @@ import 'dart:io';
 import 'package:crypto/crypto.dart' show sha1;
 import 'package:fushi_compute/fushi_compute.dart' show ffcSha256File;
 import 'package:fushi_core/fushi_core.dart';
-import 'package:fushi_engine/media/collections/collection_asset_reclaim.dart'
-    show deleteMediaCollectionWithAssets;
 import 'package:fushi_engine/media/manga/manga_importer.dart';
-import 'package:fushi_engine/media/manga/manga_storage.dart' show MangaStorage;
+import 'package:fushi_engine/epub/epub_image_index_cache.dart';
 import 'package:fushi_engine/media/manga/mokuro_payload.dart';
 import 'package:fushi_engine/tts/cast/series_cast.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_package.dart';
@@ -678,12 +676,13 @@ Future<void> _importVolume(
   }
 }
 
-/// 回滚 / 撤销时删掉这次新建的书（库行 + 书目录）。
+/// 回滚 / 撤销时删掉这次新建的书（库行 + 派生插图表缓存）。书目录由受管文件账本
+/// 回收：删行触发器释放 `extract_dir` 的引用，唯一回收器 `ManagedFileKeeper` 删。
 Future<void> _deleteCreatedBook(FushiDatabase db, String bookKey) async {
   final EpubBookRow? row = await db.getEpubBook(bookKey);
   if (row == null) return;
   await db.deleteEpubBook(bookKey);
-  await MangaStorage.deleteBookDir(
+  await deleteEpubImageIndexCache(
     rootRegistry.localPathOrEmpty(row.extractDir),
   );
 }
@@ -969,7 +968,7 @@ Future<MangaPackageUndoResult> revertMangaAudioPackageImport(
     final Object? created = s['createdCollection'];
     if (created is num &&
         (await db.getCollectionItems(created.toInt())).isEmpty) {
-      await deleteMediaCollectionWithAssets(db, created.toInt());
+      await db.deleteMediaCollection(created.toInt());
     }
   }
 

@@ -288,7 +288,6 @@ class GalgameRepository extends ChangeNotifier {
     for (final String id in removed) {
       await _db.removeEntryFromAllCollections(MediaKind.game, id);
     }
-    if (removed.isNotEmpty) await _reclaimItemImages();
     await load();
   }
 
@@ -332,14 +331,8 @@ class GalgameRepository extends ChangeNotifier {
   Future<void> remove(String id) async {
     await _db.deleteGalgame(id, sessionTitle: byId(id)?.displayName);
     await _db.removeEntryFromAllCollections(MediaKind.game, id);
-    await _reclaimItemImages();
     await load();
   }
-
-  /// v155：游戏的横版背景 / logo 行已随 [FushiDatabase.deleteGalgame] 同事务删，
-  /// 文件在这里回收（只删不再被任何 item_images 行引用的；失败只记日志）。
-  /// [itemImagesDirectory] 是测试接缝（缺省生产目录）。
-  Future<void> _reclaimItemImages() => _itemStore.reclaimUnreferencedFiles();
 
   /// 只改游玩状态。
   ///

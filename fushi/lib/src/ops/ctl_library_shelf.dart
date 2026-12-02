@@ -5,7 +5,7 @@
 /// 测试直接拿内存库驱动。每个写操作都落到库页按钮背后的同一个方法上：
 ///
 /// - 合集：[FushiDatabase.createMediaCollection] / [FushiDatabase.renameMediaCollection]
-///   / [deleteMediaCollectionWithAssets]（删行并回收合集自有封面）/ [FushiDatabase.addToCollection] /
+///   / [FushiDatabase.deleteMediaCollection]（删行并回收合集自有封面）/ [FushiDatabase.addToCollection] /
 ///   [FushiDatabase.removeFromCollection]（墓碑语义都在这些方法里）；同库页域判据
 ///   [FushiDatabase.getMediaCollectionsForEntryDomain]（加入合集弹窗同一份，BUG-2974）；
 /// - 标签：[FushiDatabase.createTag] / [FushiDatabase.updateTag] /
@@ -22,8 +22,6 @@ import 'package:drift/native.dart' show SqliteException;
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_cli/fushi_cli.dart' show CtlFailure;
 import 'package:fushi_core/fushi_core.dart';
-import 'package:fushi_engine/media/collections/collection_asset_reclaim.dart'
-    show deleteMediaCollectionWithAssets;
 import 'package:fushi_engine/media/video/video_book_repository.dart';
 
 import 'package:fushi/src/media/collections/add_to_collection_dialog.dart'
@@ -401,7 +399,7 @@ class LibraryCtlShelf {
   /// 详情页「删除合集」默认选项一致）。
   Future<Map<String, Object?>> deleteCollection(int id) async {
     final MediaCollectionRow row = await _requireCollection(id);
-    final int deleted = await deleteMediaCollectionWithAssets(_db, id);
+    final int deleted = await _db.deleteMediaCollection(id);
     if (deleted == 0) throw CtlFailure.conflict('合集 id=$id 没删掉');
     return <String, Object?>{'deleted': true, 'id': id, 'name': row.name};
   }

@@ -22,6 +22,7 @@ import 'package:meta/meta.dart' show visibleForTesting;
 import 'package:path/path.dart' as p;
 
 import '../prefs/pref_key.dart';
+import '../storage/managed_area.dart';
 import '../storage/storage_root_id.dart';
 import '../storage/stored_path.dart';
 
@@ -86,11 +87,15 @@ final class V182TopLevelRelocation {
 /// v183 迁移与运行期根注册表用的都是同一张根表，判根口径因此逐字节一致。
 final class StorageRootTable {
   /// [roots] 的值必须是非空绝对路径（构造期只校验非空：平台差异由宿主负责）。
+  ///
+  /// [managedAreas] 是本宿主的受管区域表（受管文件账本 D3 用它判「这个文件是不是自家
+  /// 放进区域里的」）；不登记账本的场合（备份包内库、内存测试库）留空。
   StorageRootTable(
     Map<StorageRootId, String> roots, {
     List<PathPrefixAlias> pathAliases = const <PathPrefixAlias>[],
     Map<StorageRootId, Set<String>> scopes =
         const <StorageRootId, Set<String>>{},
+    ManagedAreaTable? managedAreas,
   }) : _roots = Map<StorageRootId, String>.unmodifiable(roots),
        pathAliases = List<PathPrefixAlias>.unmodifiable(pathAliases),
        _scopes = <StorageRootId, Set<String>>{
@@ -98,7 +103,8 @@ final class StorageRootTable {
            e.key: Set<String>.unmodifiable(<String>{
              for (final String name in e.value) name.toLowerCase(),
            }),
-       } {
+       },
+       managedAreas = managedAreas ?? ManagedAreaTable.none {
     for (final MapEntry<StorageRootId, String> e in _roots.entries) {
       if (e.value.isEmpty) {
         throw ArgumentError.value(roots, 'roots', '${e.key.name} is empty');
@@ -111,9 +117,17 @@ final class StorageRootTable {
 
   final Map<StorageRootId, Set<String>> _scopes;
 
-  /// 同样的别名与作用域、根换成 [roots]（`downloads` 这类由库里偏好决定的根补进来时用）。
+  /// 本宿主的受管区域表（见构造器）。
+  final ManagedAreaTable managedAreas;
+
+  /// 同样的别名、作用域与区域、根换成 [roots]（`downloads` 这类由库里偏好决定的根补进来时用）。
   StorageRootTable withRoots(Map<StorageRootId, String> roots) =>
-      StorageRootTable(roots, pathAliases: pathAliases, scopes: _scopes);
+      StorageRootTable(
+        roots,
+        pathAliases: pathAliases,
+        scopes: _scopes,
+        managedAreas: managedAreas,
+      );
 
   /// [root] 只覆盖的顶层项（小写基名）；null = 整个根。
   ///

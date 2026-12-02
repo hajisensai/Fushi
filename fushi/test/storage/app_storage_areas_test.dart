@@ -2,7 +2,13 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'package:fushi/src/storage/app_paths.dart';
 import 'package:fushi/src/storage/app_storage_areas.dart';
-import 'package:fushi_core/fushi_core.dart' show fushiDatabaseFileName;
+import 'package:fushi_core/fushi_core.dart'
+    show
+        ManagedArea,
+        ManagedAreaTable,
+        StoredPathColumn,
+        fushiDatabaseFileName,
+        kStoredPathColumns;
 import 'package:fushi/src/storage/export_directory.dart'
     show kLegacyExportDirectoryName;
 
@@ -693,6 +699,24 @@ void main() {
             ? StorageRootId.documents
             : anyOf(StorageRootId.support, StorageRootId.platformSupport),
         reason: a.id,
+      );
+    }
+  });
+
+  test('受管文件账本声明的区域都在本宿主的受管区域表里，且不被更深的区域遮住（第 3 批 D3）', () {
+    final ManagedAreaTable table = kAppStorageAreas.managedAreas;
+    final Set<String> declared = <String>{
+      for (final StoredPathColumn column in kStoredPathColumns)
+        ...?column.ledger?.areas,
+    };
+    expect(declared, isNotEmpty);
+    for (final String id in declared) {
+      final ManagedArea? area = table.byId[id];
+      expect(area, isNotNull, reason: '$id 不在受管根上：账本永远登记不到它');
+      expect(
+        table.areaOf(area!.root, '${area.relativePath}/probe.bin')?.id,
+        id,
+        reason: '$id 里的文件被认成了别的区域：账本列只收它声明的区域',
       );
     }
   });

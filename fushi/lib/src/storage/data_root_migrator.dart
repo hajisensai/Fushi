@@ -1140,49 +1140,10 @@ class DataRootMigrator {
   static Future<FastResumeRebase> rebaseEmbeddedTorrentFastResume({
     required String documentsRoot,
     required DocumentsPathRebaser docs,
-  }) async {
-    final Directory dir = Directory(
-      embeddedTorrentFastResumeDirectory(documentsRoot),
-    );
-    if (!dir.existsSync()) return const FastResumeRebase._(<_FastResumeFile>[]);
-    final List<_FastResumeFile> pending = <_FastResumeFile>[];
-    for (final FileSystemEntity entity in dir.listSync(followLinks: false)) {
-      if (entity is! File ||
-          p.extension(entity.path) != kEmbeddedTorrentFastResumeExtension) {
-        continue;
-      }
-      final Uint8List original = entity.readAsBytesSync();
-      final Uint8List? rebased = rebaseFastResumeSavePath(
-        original,
-        docs.rebase,
-      );
-      if (rebased == null) continue;
-      pending.add(_FastResumeFile(entity, original, rebased));
-    }
-    final List<_FastResumeFile> written = <_FastResumeFile>[];
-    try {
-      for (final _FastResumeFile file in pending) {
-        _replaceFileBytes(file.file, file.rebased);
-        written.add(file);
-      }
-    } catch (_) {
-      await FastResumeRebase._(written).revert();
-      rethrow;
-    }
-    return FastResumeRebase._(written);
-  }
-
-  /// 写临时文件再原子替换（同目录 rename），不留半截 resume。
-  static void _replaceFileBytes(File file, Uint8List bytes) {
-    final File temp = File('${file.path}.rebase-tmp');
-    try {
-      temp.writeAsBytesSync(bytes, flush: true);
-      temp.renameSync(file.path);
-    } catch (_) {
-      if (temp.existsSync()) temp.deleteSync();
-      rethrow;
-    }
-  }
+  }) => rebaseFastResumeDirectory(
+    embeddedTorrentFastResumeDirectory(documentsRoot),
+    docs.rebase,
+  );
 }
 
 class _MovePlan {
@@ -1256,35 +1217,6 @@ class _CopyProgress {
   /// 已复制的文件数 / 字节数（迁移结束时写进取证摘要）。
   int get copiedFiles => _copied;
   int get copiedBytes => _bytes;
-}
-
-/// 一次 fast-resume 改写落盘的文件清单（BUG-3541），供后续步骤失败时写回原字节。
-class FastResumeRebase {
-  const FastResumeRebase._(this._files);
-
-  final List<_FastResumeFile> _files;
-
-  /// 本次真正改写了的 resume 文件数。
-  int get rewrittenCount => _files.length;
-
-  /// 把改写过的文件写回原字节（尽力而为：单个文件写不回不影响其它，记日志）。
-  Future<void> revert() async {
-    for (final _FastResumeFile file in _files) {
-      try {
-        DataRootMigrator._replaceFileBytes(file.file, file.original);
-      } catch (e) {
-        debugPrint('DataRootMigrator: fast-resume 回滚失败 ${file.file.path}: $e');
-      }
-    }
-  }
-}
-
-class _FastResumeFile {
-  const _FastResumeFile(this.file, this.original, this.rebased);
-
-  final File file;
-  final Uint8List original;
-  final Uint8List rebased;
 }
 
 /// 内置引擎 fast-resume 文件里绝对 `save_path` 的根搬移改写器（数据根迁移、Android 散书

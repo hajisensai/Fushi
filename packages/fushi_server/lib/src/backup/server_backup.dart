@@ -24,12 +24,19 @@
 /// .torrent、续传目录与租约照样带上：它们 v182 时在 support 根里，一直随包），还原后库里的条目会
 /// 指向缺失的文件，需要重新扫描 / 下载。
 ///
-/// **格式第 3 版**（第 3 批 D2-server）：库里的路径是逻辑路径（`fushi-root://<根>/…` 等），恢复到
-/// 另一个 `data_dir` / 换挂载点不用改写任何引用；数据目录是与 app 相同的布局。读 v2：解包后
-/// 先把包内库按**包里配置记的源 `data_dir`** 上的 v182 布局升到当前 schema
-/// （[serverBackupBlobHostContext]），旧布局的目录在下次启动由宿主步骤 `d2/layout_server` 搬。
-/// 落在源 `data_dir` 里的本地来源根（`media_sources.root_path`，服务端自己的下载来源就是）是根
-/// 的**定义**、存绝对路径，两版都随数据目录换到本机（[_rebaseSourceRoots]）。
+/// **格式第 3 版**（第 3 批 D2-server）：库里的路径是逻辑路径（`fushi-root://<根>/…` 等），库里
+/// 的文件引用恢复到另一个 `data_dir` / 换挂载点不用改写；数据目录是与 app 相同的布局；manifest
+/// 记下备份那台机器解析后的绝对 `data_dir`（`sourceDataDir`）。读 v2：解包后先把包内库按**源
+/// `data_dir`** 上的 v182 布局升到当前 schema（[serverBackupBlobHostContext]），旧布局的目录在
+/// 下次启动由宿主步骤 `d2/layout_server` 搬。v2 的 manifest 没记源 `data_dir`：取包内配置里的
+/// **绝对** `data_dir`；配置缺失或 `data_dir` 是相对路径（相对的是备份那台机器上配置文件所在的
+/// 目录，本机无从得知）时拒绝还原，由管理员用 `sourceDataDir`（CLI `--source-data-dir`）给出，
+/// 不按本机路径去猜（[_resolveSourceDataDir]）。
+///
+/// 源 `data_dir` 与本机不同时，两版都还要改两类存绝对路径的东西：落在源 `data_dir` 里的本地来源根
+/// （`media_sources.root_path`，服务端自己的下载来源就是；根的**定义**、存绝对路径，
+/// [_rebaseSourceRoots]），以及内置引擎 resume 文件里的 `save_path`（libtorrent 原样读回的
+/// 绝对路径，BUG-3541，[_rebaseStagedFastResume]）。
 ///
 /// 还原只在离线时做（拿数据目录锁，serve 在跑就拒绝）：新数据先解到旁边的暂存目录，
 /// 再把现有数据目录的内容整体挪到 `<data_dir>.pre-restore-<时间>/`，最后把暂存内容
@@ -43,6 +50,7 @@ import 'dart:isolate';
 import 'package:archive/archive_io.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/foundation/storage_area.dart';
+import 'package:fushi_engine/media/torrent/torrent_fast_resume.dart';
 import 'package:fushi_engine/utils/archive/native_zip.dart';
 import 'package:fushi_server/src/config/server_config.dart';
 import 'package:fushi_server/src/server_database_host_context.dart';
@@ -50,11 +58,13 @@ import 'package:fushi_server/src/server_paths.dart';
 import 'package:fushi_srs/fushi_srs.dart' show SrsCore;
 import 'package:path/path.dart' as p;
 import 'package:fushi_server/src/server_language.dart';
+import 'package:yaml/yaml.dart';
 
 /// manifest 里的格式标记。
 const String kServerBackupFormat = 'fushi_server_backup';
 
-/// 当前包格式版本（读侧只认 ≤ 它的）。3 = 库里存逻辑路径、数据目录是与 app 相同的布局。
+/// 当前包格式版本（读侧只认 ≤ 它的）。3 = 库里存逻辑路径、数据目录是与 app 相同的布局、manifest
+/// 记源 `data_dir`。
 const int kServerBackupFormatVersion = 3;
 
 /// 库里已是逻辑路径的第一个包格式版本：更早的包解包后要先按源 `data_dir` 迁移（见库文档）。
@@ -126,6 +136,7 @@ class ServerBackupManifest {
     required this.schemaVersion,
     required this.includesDocuments,
     required this.hasConfig,
+    required this.sourceDataDir,
   });
 
   final int formatVersion;
@@ -134,6 +145,9 @@ class ServerBackupManifest {
   final bool includesDocuments;
   final bool hasConfig;
 
+  /// 备份那台机器解析后的绝对 `data_dir`（格式 3 起必有；更早的包为 null）。
+  final String? sourceDataDir;
+
   Map<String, Object?> toJson() => <String, Object?>{
     'format': kServerBackupFormat,
     'formatVersion': formatVersion,
@@ -141,6 +155,7 @@ class ServerBackupManifest {
     'schemaVersion': schemaVersion,
     'includesDocuments': includesDocuments,
     'hasConfig': hasConfig,
+    'sourceDataDir': ?sourceDataDir,
   };
 
   static ServerBackupManifest parse(String raw) {
@@ -160,7 +175,12 @@ class ServerBackupManifest {
     final Object? version = json['formatVersion'];
     final Object? schema = json['schemaVersion'];
     final DateTime? created = DateTime.tryParse('${json['createdAt']}');
-    if (version is! int || schema is! int || created == null) {
+    final Object? source = json['sourceDataDir'];
+    if (version is! int ||
+        schema is! int ||
+        created == null ||
+        (version >= kServerBackupStoredPathFormatVersion &&
+            (source is! String || !_isAbsoluteDataDir(source)))) {
       throw ServerBackupException(
         tr('manifest.json 字段不全', 'manifest.json is missing fields'),
       );
@@ -171,9 +191,14 @@ class ServerBackupManifest {
       schemaVersion: schema,
       includesDocuments: json['includesDocuments'] == true,
       hasConfig: json['hasConfig'] == true,
+      sourceDataDir: source is String ? source : null,
     );
   }
 }
+
+/// [path] 在它自己的路径形态（[dataDirPathContext]）下是不是绝对路径。
+bool _isAbsoluteDataDir(String path) =>
+    dataDirPathContext(path).isAbsolute(path);
 
 /// 本构建的数据库 schema 版本（`FushiDatabase.schemaVersion` 的唯一来源，不必开一个
 /// 探针库去问）。
@@ -232,6 +257,7 @@ Future<File> createServerBackup({
       schemaVersion: db.schemaVersion,
       includesDocuments: includeDocuments,
       hasConfig: hasConfig,
+      sourceDataDir: p.normalize(p.absolute(dataDir)),
     );
     await output.parent.create(recursive: true);
     // 包里有 admin_token、TLS 私钥、配对令牌、排行榜恢复码：先建空文件收紧到属主
@@ -363,6 +389,10 @@ class ServerRestoreResult {
 /// `<config>.pre-restore-<时间>`，新配置的 `data_dir` 改成本机这份（包里那份是
 /// 备份机器上的绝对路径）。
 ///
+/// [sourceDataDir]：备份那台机器上的绝对 `data_dir`，只给 manifest 没记它的旧包（格式 < 3）用，
+/// 且只在包内配置认不出它（缺配置 / `data_dir` 是相对路径）时必填；格式 3 起以 manifest 为准、
+/// 忽略它。见 [_resolveSourceDataDir]。
+///
 /// [backupBlobHostContext] 仅测试：迁移格式 2 的包内库用的开库上下文（参数是源 `data_dir`），
 /// 缺省 [serverBackupBlobHostContext]。第 3 批各段落齐前生产上下文拒绝升级真实旧库，测试借
 /// 它走通迁移成功的分支。
@@ -370,6 +400,7 @@ Future<ServerRestoreResult> restoreServerBackup({
   required File backup,
   required String dataDir,
   required File? configFile,
+  String? sourceDataDir,
   DateTime? now,
   DatabaseHostContext Function(String sourceDataDir)? backupBlobHostContext,
 }) async {
@@ -433,21 +464,29 @@ Future<ServerRestoreResult> restoreServerBackup({
         );
       }
     }
-    // 包内库在换进数据目录之前处理好（失败时什么都没动）：格式 2 的库按源 `data_dir` 的 v182
-    // 布局迁到当前 schema；落在源 `data_dir` 里的来源根换到本机。没有包内配置（或配置坏了、
-    // 只还原数据时也照样读它）就认不出源 `data_dir`，按「原地还原」处理：源 = 本机。
-    final String sourceDataDir =
-        _sourceDataDir(configText, configFile?.parent.path ?? dataDir) ??
-        dataDir;
+    // 包内库与 resume 在换进数据目录之前处理好（失败时什么都没动）：格式 2 的库按源 `data_dir`
+    // 的 v182 布局迁到当前 schema；落在源 `data_dir` 里的来源根与 resume 的 save_path 换到本机。
+    final String source = _resolveSourceDataDir(
+      manifest: manifest,
+      configText: configText,
+      given: sourceDataDir,
+    );
     await _prepareStagedDatabase(
       stagedSupport: p.join(staging.path, 'support'),
       manifest: manifest,
-      sourceDataDir: sourceDataDir,
+      sourceDataDir: source,
       dataDir: dataDir,
       hostContext: (backupBlobHostContext ?? serverBackupBlobHostContext)(
-        sourceDataDir,
+        source,
       ),
     );
+    if (!_samePath(source, dataDir)) {
+      await _rebaseStagedFastResume(
+        staging: staging.path,
+        from: source,
+        to: dataDir,
+      );
+    }
     final List<String> moved = <String>[];
     final List<String> placed = <String>[];
     await data.create(recursive: true);
@@ -497,15 +536,49 @@ Future<ServerRestoreResult> restoreServerBackup({
   }
 }
 
-/// 包内配置记的 `data_dir`（备份那台机器上的；相对路径按 [configDir] 解析，与 `load` 同口径）。
-/// 没有配置或解析不了时为 null。
-String? _sourceDataDir(String? configText, String configDir) {
+/// 备份那台机器上的绝对 `data_dir`：格式 3 起取 manifest 记的；更早的包取包内配置里的**绝对**
+/// `data_dir`，认不出（缺配置、配置坏了、`data_dir` 缺省或是相对路径）时取调用方给的 [given]，
+/// 都没有就拒绝还原。
+///
+/// 相对 `data_dir` 相对的是备份那台机器上配置文件所在的目录，本机无从得知；按本机配置目录去解析
+/// 会在另一台机器上被误判成「原地还原」，包里的绝对路径一条都换不过来，所以不猜。
+String _resolveSourceDataDir({
+  required ServerBackupManifest manifest,
+  required String? configText,
+  required String? given,
+}) {
+  final String? recorded = manifest.sourceDataDir;
+  if (recorded != null) return recorded;
+  final String? fromConfig = _absoluteConfigDataDir(configText);
+  if (fromConfig != null) return fromConfig;
+  if (given != null && _isAbsoluteDataDir(given)) return given;
+  throw ServerBackupException(
+    tr(
+      '格式 v${manifest.formatVersion} 的备份包没有记下源 data_dir（包里没有配置，或配置里的 '
+          'data_dir 是相对路径），认不出包里的绝对路径该从哪里换过来。用 --source-data-dir '
+          '<备份那台机器上 data_dir 的绝对路径> 指定（原地还原就填本机的 data_dir）。',
+      'This format v${manifest.formatVersion} backup does not record its source data_dir '
+          '(the archive has no config, or its data_dir is relative), so the absolute paths '
+          'inside cannot be mapped. Pass --source-data-dir <absolute data_dir on the machine '
+          'that made the backup> (for an in-place restore, the local data_dir).',
+    ),
+  );
+}
+
+/// 包内配置里写的 `data_dir`，是绝对路径时返回规范化后的它；没有配置、配置坏了、缺省或相对路径
+/// 返回 null。
+String? _absoluteConfigDataDir(String? configText) {
   if (configText == null) return null;
+  final Object? doc;
   try {
-    return ServerConfig.parse(configText, configDir: configDir).dataDir;
+    doc = loadYaml(configText);
   } on FormatException {
     return null;
   }
+  if (doc is! Map) return null;
+  final Object? raw = doc['data_dir'];
+  if (raw is! String || !_isAbsoluteDataDir(raw)) return null;
+  return dataDirPathContext(raw).normalize(raw);
 }
 
 /// 打开解在 [stagedSupport] 的包内库：格式早于 [kServerBackupStoredPathFormatVersion] 的由 v183
@@ -539,6 +612,19 @@ Future<void> _prepareStagedDatabase({
 bool _samePath(String a, String b) =>
     dataDirPathContext(a).normalize(a) == dataDirPathContext(b).normalize(b);
 
+/// [path]（源机器上的绝对路径）落在源 `data_dir` [from] 里时，按相对位置换到本机 [to] 下；否则原样
+/// 返回。[from] 可能来自另一种系统，按它自己的路径形态比较、拆分。
+String _rebaseIntoDataDir(
+  String path, {
+  required String from,
+  required String to,
+}) {
+  final p.Context source = dataDirPathContext(from);
+  if (!source.isWithin(from, path) && !source.equals(from, path)) return path;
+  final String relative = source.relative(path, from: from);
+  return p.normalize(p.joinAll(<String>[to, ...source.split(relative)]));
+}
+
 /// 本地来源根（`media_sources.root_path`，根的定义、存绝对路径）落在 [from] 里的，按相对位置换到
 /// [to] 下。来源里的文件存相对来源根的逻辑路径，不用动。
 Future<void> _rebaseSourceRoots(
@@ -546,18 +632,38 @@ Future<void> _rebaseSourceRoots(
   required String from,
   required String to,
 }) async {
-  final p.Context source = dataDirPathContext(from);
   for (final MediaSourceRow row in await db.getAllMediaSources()) {
     if (row.transport != 'local' || row.rootPath.isEmpty) continue;
-    if (!source.isWithin(from, row.rootPath) &&
-        !source.equals(from, row.rootPath)) {
-      continue;
-    }
-    final String relative = source.relative(row.rootPath, from: from);
-    final String rebased = p.joinAll(<String>[to, ...source.split(relative)]);
+    final String rebased = _rebaseIntoDataDir(row.rootPath, from: from, to: to);
+    if (rebased == row.rootPath) continue;
     await db.customStatement(
       'UPDATE media_sources SET root_path = ? WHERE id = ?',
-      <Object?>[p.normalize(rebased), row.id],
+      <Object?>[rebased, row.id],
+    );
+  }
+}
+
+/// 暂存目录 [staging] 里内置引擎 resume 文件的 `save_path` 落在源 `data_dir` [from] 里的，换到本机
+/// [to] 下（与 app 数据根迁移同一个 [rebaseFastResumeDirectory]）。两种布局的 resume 目录都看：
+/// 格式 3 在 `<documents>/anime_downloads/resume`；格式 2 还在 v182 的 `<support>/torrent/resume`，
+/// 换到本机 `data_dir` 后由下次启动的 `d2/layout_server` 连目录带 save_path 搬到新布局。失败时
+/// 暂存目录整个删掉，不用回滚。
+Future<void> _rebaseStagedFastResume({
+  required String staging,
+  required String from,
+  required String to,
+}) async {
+  final ServerPaths staged = ServerPaths(staging);
+  for (final String dir in <String>[
+    staged.torrentResume.path,
+    p.join(
+      staged.area(ServerV182Area.torrent).path,
+      kEmbeddedTorrentFastResumeDirName,
+    ),
+  ]) {
+    await rebaseFastResumeDirectory(
+      dir,
+      (String savePath) => _rebaseIntoDataDir(savePath, from: from, to: to),
     );
   }
 }

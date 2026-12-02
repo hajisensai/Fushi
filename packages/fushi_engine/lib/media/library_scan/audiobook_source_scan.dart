@@ -20,8 +20,8 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
 
 import 'package:fushi_engine/epub/book_title_conflict.dart';
+import 'package:fushi_engine/epub/epub_image_index_cache.dart';
 import 'package:fushi_engine/epub/epub_importer.dart';
-import 'package:fushi_engine/epub/epub_storage.dart';
 import 'package:fushi_engine/foundation/engine_log.dart';
 import 'package:fushi_engine/media/audiobook/audiobook_alignment_service.dart';
 import 'package:fushi_engine/media/audiobook/book_audiobook_pairing.dart'
@@ -432,11 +432,9 @@ Future<void> _rollBackBook(FushiDatabase db, String bookKey) async {
   final EpubBookRow? row = await db.getEpubBook(bookKey);
   await db.deleteEpubBook(bookKey);
   await AudiobookStorage.deletePersistDir(bookKey);
+  // 解压目录由受管文件账本回收（删行触发器释放引用，回收器删）；这里只删派生缓存。
   final String extractDir = rootRegistry.localPathOrEmpty(row?.extractDir);
-  if (extractDir.isNotEmpty &&
-      p.isWithin(await EpubStorage.baseDirectory(), extractDir)) {
-    await EpubStorage.deleteBookDir(extractDir);
-  }
+  if (extractDir.isNotEmpty) await deleteEpubImageIndexCache(extractDir);
 }
 
 /// 有声书来源的对账：书来源同一套 [pruneMissingBookRows]（源 = 书目录 / 散放音频文件），

@@ -8,7 +8,8 @@ import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 
 /// [ItemScrapeStore]：v161 条目刮削资料 / 附加图的唯一写入口——资料整行写 / 合并写、
-/// 附加图原子落盘 + 登记、换图回收旧文件、宿主删除后按「不被任何行引用」回收。
+/// 附加图原子落盘 + 登记。文件回收归受管文件账本（第 3 批 D3）：换图 / 删宿主只动行，
+/// 旧文件由回收器删（见 `managed_file_keeper_test.dart`）。
 void main() {
   late FushiDatabase db;
   late Directory dir;
@@ -93,7 +94,7 @@ void main() {
     expect(decodeItemScrapeTags(row.tagsJson), <String>['a']);
   });
 
-  test('setImageFromFile 落盘到目录内并登记；换扩展名回收旧文件', () async {
+  test('setImageFromFile 落盘到目录内并登记；换扩展名只换登记、旧文件留给账本回收', () async {
     final String first = await store.setImageFromFile(
       book,
       MediaImageKind.backdrop,
@@ -107,7 +108,7 @@ void main() {
       source('b.gif'),
     );
     expect(second, isNot(first));
-    expect(File(first).existsSync(), isFalse, reason: '旧图随换图回收');
+    expect(File(first).existsSync(), isTrue, reason: '写入口不删文件，回收器删');
     expect(
       rootRegistry.resolveNullable(
         (await db.getItemImages(MediaKind.epub, 'uid-1')).single.path,
@@ -139,23 +140,6 @@ void main() {
     expect(row.kind, MediaImageKind.backdrop.dbValue);
     expect(row.sourceUrl, 'https://example.invalid/shot.jpg');
     expect(File(rootRegistry.resolve(row.path)).existsSync(), isTrue);
-  });
-
-  test('删宿主后 reclaimUnreferencedFiles 只删没人引用的文件', () async {
-    final String kept = await store.setImageFromFile(
-      ItemScrapeKey(MediaKind.game, 'keep'),
-      MediaImageKind.backdrop,
-      source('k.gif'),
-    );
-    final String gone = await store.setImageFromFile(
-      book,
-      MediaImageKind.logo,
-      source('l.png'),
-    );
-    await db.deleteItemScrapeDataFor(MediaKind.epub, <String>['uid-1']);
-    expect(await store.reclaimUnreferencedFiles(), 1);
-    expect(File(kept).existsSync(), isTrue);
-    expect(File(gone).existsSync(), isFalse);
   });
 
   test('ItemScrapeKey 拒收 video 与空键', () {

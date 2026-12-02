@@ -262,7 +262,7 @@ void main() {
       );
     });
 
-    test('持久根里的明文 audio_root 目录回收，持久根外与持久根本身不碰', () async {
+    test('持久根里的明文 audio_root 目录归受管文件账本回收（不在这里删），持久根外不碰', () async {
       final Directory plain = Directory(
         p.join(docs.path, 'audiobooks', 'synced-plain'),
       )..createSync(recursive: true);
@@ -273,7 +273,11 @@ void main() {
 
       await repo.deleteAudiobookIdentity(audiobookIdForBook('S'));
 
-      expect(plain.existsSync(), isFalse);
+      expect(
+        plain.existsSync(),
+        isTrue,
+        reason: '删行触发器释放账本引用，由回收器 ManagedFileKeeper 删',
+      );
       expect(outside.existsSync(), isTrue);
       expect(Directory(p.join(docs.path, 'audiobooks')).existsSync(), isTrue);
     });
