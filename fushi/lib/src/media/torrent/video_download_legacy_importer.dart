@@ -7,6 +7,8 @@ import 'package:fushi/src/media/torrent/anime_download_plan.dart';
 import 'package:fushi/src/media/torrent/anime_download_subscription.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
+import 'package:fushi_engine/media/video/download/video_library_presence.dart'
+    show videoEpisodeKey;
 
 /// A backend torrent observed while importing one legacy JSON plan.
 ///
@@ -727,8 +729,7 @@ class VideoDownloadLegacyImporter {
   ) =>
       'legacy-subtitle:${sha256.convert(utf8.encode('$jobId|$index|${subtitle.fileName}|${subtitle.stagedPath}'))}';
 
-  static String _episodeKey(int episode) =>
-      'S01E${episode.toString().padLeft(2, '0')}';
+  static String _episodeKey(int episode) => videoEpisodeKey(1, episode);
 
   static bool _sameBytes(List<int> a, List<int> b) {
     if (a.length != b.length) return false;
