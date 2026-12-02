@@ -43,7 +43,7 @@ window.fushiReader = Object.assign({
   //     iOS 是**不占位**的 overlay 滚动条，本修复在 iOS 上收益为零——不能让一个
   //     零收益的平台替桌面的修复背回归。
   //   · quirks mode：章节文档是**书自己给的** XHTML，Fushi 只做净化并注入 style、
-  //     全程不补 doctype（webview.part.dart:345 _buildSanitizedChapterHtmlBytes），
+  //     全程不补 doctype（webview.part.dart _buildSanitizedChapterHtml），
   //     而下发的 Content-Type 恒为 text/html（同文件:206-210）⇒ 走 HTML5 解析、
   //     由 doctype 定模式。书没写 doctype 就落 quirks，clientHeight 退化成 html
   //     自身 padding box 高度，不再是视口量。

@@ -6,7 +6,7 @@
 //! 见 `fushi/test/reader/reader_resource_sanitizer_native_test.dart` 的摘要用例）。
 //!
 //! ## 整条链一次过界
-//! [sanitize_chapter] 按 `steps` 依次跑（顺序固定，与旧 `_buildSanitizedChapterHtmlBytes` 一致）：
+//! [sanitize_chapter] 按 `steps` 依次跑（顺序固定，与旧 `_buildSanitizedChapterHtml` 一致）：
 //! 1. UTF-8 宽松解码（= Dart `utf8.decode(allowMalformed: true)`，非法序列按
 //!    WHATWG「最大子段」规则各换一个 U+FFFD，开头的一个 BOM 去掉——Dart 解码器就是这样）；
 //! 2. [STEP_XHTML] 自闭合非 void 元素展开成成对标签（BUG-079 / BUG-737）；
@@ -32,6 +32,7 @@
 
 use std::borrow::Cow;
 
+use super::text_map::chapter_text_map;
 use crate::{guard, hand_over_bytes, status};
 
 /// 自闭合非 void 元素展开成成对标签（旧 `sanitizeXhtml`）。
@@ -46,7 +47,11 @@ const ALL_STEPS: u32 = STEP_XHTML | STEP_STRIP_IMAGE_LOADING | STEP_BODY_IMAGES 
 /// 输入是 Dart `String` 编出来的 UTF-8（已解码过的文本，不是磁盘字节）：开头的 U+FEFF 是正文
 /// 的一部分，不当 BOM 去掉。只给单步 String 入口用；生产路径的磁盘字节不置这一位。
 pub const INPUT_IS_TEXT: u32 = 0x100;
-const ALL_FLAGS: u32 = ALL_STEPS | INPUT_IS_TEXT;
+/// 同一次调用里再从**输出的** HTML 生成章节坐标映射表（[super::text_map]），写进
+/// `map_ptr` / `map_len`：映射表与下发给 WebView 的 DOM 同源。输出解析失败（`package:html`
+/// 会抛异常的输入）时映射表为空（`map_len = 0`、`map_ptr` 为空），HTML 照常输出。
+pub const WANT_TEXT_MAP: u32 = 0x200;
+const ALL_FLAGS: u32 = ALL_STEPS | INPUT_IS_TEXT | WANT_TEXT_MAP;
 
 /// head 注入时 `</head>` 出现在 `<head…>` 结束之前：旧实现在这里 `substring` 抛 RangeError，
 /// 调用方（资源拦截）把它当失败处理。原样保留这个失败，不另行「修正」。
@@ -647,11 +652,15 @@ unsafe fn slice_or_empty<'a>(ptr: *const u8, len: usize) -> Option<&'a [u8]> {
     }
 }
 
-/// 章节 HTML 整条链。`steps` 是 `STEP_*`（及 [INPUT_IS_TEXT]）位或；输出由本库分配，调用方用 `ffc_free_bytes` 释放。
+/// 章节 HTML 整条链。`steps` 是 `STEP_*`（及 [INPUT_IS_TEXT] / [WANT_TEXT_MAP]）位或；输出由
+/// 本库分配，调用方用 `ffc_free_bytes` 释放。置 [WANT_TEXT_MAP] 时另把输出 HTML 的坐标映射表
+/// （[super::text_map::TextMap::encode]）写进 `map_ptr` / `map_len`（同样用 `ffc_free_bytes`
+/// 释放；映射表建不出来时写空），不置时这两个指针不读不写、可为空。
 /// 返回 `BAD_INPUT` 表示 `</head>` 出现在 `<head…>` 结束之前（旧实现在此抛 RangeError）。
 ///
 /// # Safety
-/// 各 `(ptr, len)` 在 `len > 0` 时指向可读字节；`out_ptr` / `out_len` 非空可写。
+/// 各 `(ptr, len)` 在 `len > 0` 时指向可读字节；`out_ptr` / `out_len` 非空可写；置
+/// [WANT_TEXT_MAP] 时 `map_ptr` / `map_len` 非空可写。
 #[no_mangle]
 #[allow(clippy::too_many_arguments)]
 pub unsafe extern "C" fn ffc_parse_sanitize_chapter(
@@ -666,9 +675,15 @@ pub unsafe extern "C" fn ffc_parse_sanitize_chapter(
     head_end_len: usize,
     out_ptr: *mut *mut u8,
     out_len: *mut usize,
+    map_ptr: *mut *mut u8,
+    map_len: *mut usize,
 ) -> i32 {
     guard(|| {
-        if out_ptr.is_null() || out_len.is_null() {
+        let want_map = steps & WANT_TEXT_MAP != 0;
+        if out_ptr.is_null()
+            || out_len.is_null()
+            || (want_map && (map_ptr.is_null() || map_len.is_null()))
+        {
             return status::NULL_ARGUMENT;
         }
         let (Some(input), Some(images), Some(head_start), Some(head_end)) = (
@@ -685,6 +700,15 @@ pub unsafe extern "C" fn ffc_parse_sanitize_chapter(
 
         match sanitize_chapter(input, steps, images, head_start, head_end) {
             Ok(bytes) => {
+                if want_map {
+                    match chapter_text_map(&String::from_utf8_lossy(&bytes)) {
+                        Ok(map) => hand_over_bytes(map.encode(), map_ptr, map_len),
+                        Err(_) => {
+                            *map_ptr = std::ptr::null_mut();
+                            *map_len = 0;
+                        }
+                    }
+                }
                 hand_over_bytes(bytes, out_ptr, out_len);
                 status::OK
             }
@@ -862,6 +886,8 @@ mod tests {
                 0,
                 &mut ptr,
                 &mut len,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
             )
         };
         assert_eq!(rc, status::OK);
@@ -880,6 +906,8 @@ mod tests {
                 0,
                 &mut ptr,
                 &mut len,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
             )
         };
         assert_eq!(rc, status::INVALID_ARGUMENT);
@@ -896,6 +924,8 @@ mod tests {
                 0,
                 &mut ptr,
                 &mut len,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
             )
         };
         assert_eq!(rc, status::NULL_ARGUMENT);
@@ -903,5 +933,71 @@ mod tests {
         assert_eq!(rc, status::OK);
         assert_eq!(len, 0);
         unsafe { crate::ffc_free_bytes(ptr, len) };
+    }
+
+    /// 置 WANT_TEXT_MAP 时跑一次清洗链，返回 (HTML, 映射表字节；建不出时为 None)。
+    fn chapter_with_map(
+        input: &[u8],
+        steps: u32,
+        images: &[u8],
+        head_end: &[u8],
+    ) -> (Vec<u8>, Option<Vec<u8>>) {
+        let (mut ptr, mut len) = (std::ptr::null_mut::<u8>(), 0usize);
+        let (mut map_ptr, mut map_len) = (std::ptr::null_mut::<u8>(), 0usize);
+        let rc = unsafe {
+            ffc_parse_sanitize_chapter(
+                input.as_ptr(),
+                input.len(),
+                steps | WANT_TEXT_MAP,
+                images.as_ptr(),
+                images.len(),
+                std::ptr::null(),
+                0,
+                head_end.as_ptr(),
+                head_end.len(),
+                &mut ptr,
+                &mut len,
+                &mut map_ptr,
+                &mut map_len,
+            )
+        };
+        assert_eq!(rc, status::OK);
+        let html = unsafe { std::slice::from_raw_parts(ptr, len) }.to_vec();
+        unsafe { crate::ffc_free_bytes(ptr, len) };
+        let map = if map_len == 0 {
+            None
+        } else {
+            let m = unsafe { std::slice::from_raw_parts(map_ptr, map_len) }.to_vec();
+            unsafe { crate::ffc_free_bytes(map_ptr, map_len) };
+            Some(m)
+        };
+        (html, map)
+    }
+
+    #[test]
+    fn text_map_comes_from_the_served_html() {
+        // 不展开自闭合 `<script/>` 时它吞掉后面整段正文（BUG-079）：映射表必须取清洗后的
+        // HTML，与 WebView 实际拿到的 DOM 同源。
+        let input = "<html><head></head><body><p>猫</p><script/><p>犬</p></body></html>".as_bytes();
+        let (html, map) = chapter_with_map(
+            input,
+            ALL_STEPS,
+            r#"<img loading="lazy" src="a.png" alt="挿絵">"#.as_bytes(),
+            b"<style>p{}</style>",
+        );
+        let served = crate::parse::text_map::chapter_text_map(std::str::from_utf8(&html).unwrap())
+            .unwrap()
+            .encode();
+        assert_eq!(map.as_deref(), Some(served.as_slice()));
+        let tm =
+            crate::parse::text_map::chapter_text_map(std::str::from_utf8(&html).unwrap()).unwrap();
+        assert_eq!(String::from_utf16(&tm.matchable).unwrap(), "猫犬");
+        // 去 loading、插图合并、head 注入都不产生 body 文本：只跑 XHTML 一步得到同一张表
+        // （`ReaderResourceSanitizer.chapterTextMap` 给还没下发的章建表就走这一步）。
+        let (_, text_only) = chapter_with_map(input, STEP_XHTML, b"", b"");
+        assert_eq!(text_only, map);
+        // 不展开时 DOM 不同，映射表也不同。
+        let (_, raw) = chapter_with_map(input, 0, b"", b"");
+        assert_ne!(raw, map);
     }
 }

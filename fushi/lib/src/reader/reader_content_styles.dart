@@ -1080,7 +1080,7 @@ $furiganaCss
    collapses ~one base glyph DOWN the column: 貫(かん)禄(ろく) renders with かん
    between 貫/禄 and ろく floating to the base's right at the wrong height
    (measured dyRatio≈0.95 vs 0 correct). The reader style tag is injected LAST in
-   <head> (webview.part.dart `_buildSanitizedChapterHtmlBytes`), so these
+   <head> (webview.part.dart `_buildSanitizedChapterHtml`), so these
    !important rules win the cascade over the book stylesheet and re-assert the
    correct ruby structure (rt display is owned by _furiganaCss so `hide` mode's
    display:none still wins there). This is engine-agnostic and a no-op for books

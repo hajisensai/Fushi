@@ -186,11 +186,13 @@ Future<void> _pumpBook(
     );
     if (savedPage > 0) {
       // v82：进度键 = epub_books.uid（insertEpubBook 自动生成，取回换算）。
-      await ReaderPositionRepository(db).save(
-        bookUid: (await db.resolveEpubBookUid(bookKey))!,
-        sectionIndex: savedPage,
-        normCharOffset: 0,
-        charOffset: 0,
+      await ReaderProgressStore(db).commit(
+        LocalProgressWrite(
+          bookUid: (await db.resolveEpubBookUid(bookKey))!,
+          sectionIndex: savedPage,
+          normCharOffset: 0,
+          charAnchor: ReaderCharAnchor.exact(0),
+        ),
       );
     }
     await tester.pumpWidget(_harness(appModel, bookKey));

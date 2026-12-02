@@ -98,7 +98,7 @@ Future<double> _cueFontSizePx() async {
 /// 形态：EPUB 有声书导入一定经过 `_matchCuesToTtu`，命中的 cue 带
 /// `s=<章>&ns=<matchable 起>&ne=<matchable 止>`；章号反查（跳章）与学习单位映射
 /// （统计）都只认这种坐标。matchable 文本 = 章纯文本按 [AudioTextNormalizer]
-/// 折叠（与 `ReaderAudioPositionIndex` 同一折叠），句子按序在里面找起点。
+/// 折叠（与 `ChapterTextMap.matchableText` 同一折叠），句子按序在里面找起点。
 Future<List<AudioCue>> _rematchedFixtureCues({
   required String bookKey,
   required String title,
