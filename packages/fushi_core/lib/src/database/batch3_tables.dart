@@ -124,7 +124,7 @@ class ManagedFileRefs extends Table {
 /// 受管文件账本的待分类队列：属主表的 `AFTER INSERT` / `AFTER UPDATE` 触发器在**写属主行
 /// 的同一个事务里**把账本列上指向受管根的新值记进来
 /// （`migrations/v183/managed_file_triggers.dart`），引擎按宿主区域表分类、登记文件与引用
-/// 后删掉（`ManagedFileLedger.drainIntake`）。属主行在分类前就被删掉（导入回滚、导入后
+/// 后删掉（`ManagedFileLedger.drainIntake`）。属主行在分类前就被删掉（导入失败后补偿删行、导入后
 /// 立刻删除、别的进程写库）时，队列里的值照样让文件进账本、因无引用直接转待删，不会漏。
 ///
 /// 设备本地（不进备份 / 同步 / Profile），排空即删。

@@ -11,7 +11,8 @@
 ///   按键集分页把待删从头走到尾（删不掉的行不挡后面的）。每页一个事务、先拿写锁
 ///   （[ManagedFileLedger.lockForReclaim]），在锁内对全部路径列做权威核对（仍被指着就
 ///   复活、不删）、再删文件 / 改名墓碑、删账本行，核对与删除之间别处写不进新引用；
-///   文件在释放之后又被写过（同名覆盖）就推迟；删不掉（被占用 / 权限）保持待删、
+///   文件在释放之后又被写过（同名覆盖、重新导入到同一目录）就作废这条待删（删账本行、
+///   不删文件：盘上已不是被释放的那份）；删不掉（被占用 / 权限）保持待删、
 ///   `attempts + 1`、记原因，**不原地重试**——等下一次有新回收工作的唤醒或下次启动。
 /// - **对账**（低频）：先排空队列，再按全部属主行重建引用（恢复备份后的首轮对账就是它）、
 ///   没引用的行置待删、核对磁盘（置 `missing` / 补 `bytes`）、扫「只放账本文件」的目录
@@ -110,8 +111,8 @@ final class ManagedReclaimReport {
   /// 删失败的。
   int failed = 0;
 
-  /// 释放后又被写过、推迟的。
-  int postponed = 0;
+  /// 释放后又被写过、作废待删（不删文件）的。
+  int superseded = 0;
 }
 
 /// 一次对账的结果。
@@ -290,8 +291,7 @@ final class ManagedFileKeeper {
   }
 
   /// 回收待删（见库文档）：键集分页走一遍释放时刻不晚于本轮开始的全部待删，每个键一轮只
-  /// 看一次（推迟的行 `state_since` 被推到现在、改名的墓碑换了键，都可能在游标后面再出现，
-  /// 用 `seen` 挡掉，免得同一轮里刚推迟就又删）。本会话删失败过的键先跳过；这一轮有新的回收工作时再连同它们一起重试一次（只剩它们时不重试：那是
+  /// 看一次（改名的墓碑换了键，可能在游标后面再出现，用 `seen` 挡掉）。本会话删失败过的键先跳过；这一轮有新的回收工作时再连同它们一起重试一次（只剩它们时不重试：那是
   /// 自己记失败的写唤醒的，原地重试就成了忙等）。
   Future<ManagedReclaimReport> _reclaimUnlocked() async {
     final ManagedReclaimReport report = ManagedReclaimReport();
@@ -407,9 +407,13 @@ final class ManagedFileKeeper {
       }
       final FileStat stat = await FileStat.stat(path);
       if (stat.modified.millisecondsSinceEpoch > row.stateSince) {
-        // 释放之后又被写过（同名覆盖、重新导入到同一目录）：不是被释放的那份内容。
-        await _ledger.postpone(key);
-        report.postponed++;
+        // 释放之后又被写过（同名覆盖、重新导入到同一目录）：盘上已不是被释放的那份内容，
+        // 这条待删作废——删账本行、不删文件。释放时刻不改写（改写成「现在」只挡得住一轮：
+        // 下一轮 mtime 就早于新时刻、照删不误）。新内容的属主行落库时经待分类队列重新
+        // 登记；始终没人认领就是未登记文件：图片区域由对账扫描（过了 [orphanMinAge]）
+        // 兜底，书目录交给孤儿书找回。
+        await _ledger.abandonSuperseded(key);
+        report.superseded++;
         return;
       }
       if (type == FileSystemEntityType.directory) {

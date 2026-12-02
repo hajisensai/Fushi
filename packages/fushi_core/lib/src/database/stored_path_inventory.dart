@@ -122,8 +122,8 @@ const PathValueShape _subtitle = kSubtitleSourceShape;
 const PathValueShape _stringList = kPathListJsonShape;
 
 // ── 受管文件账本（D3）声明用的区域 id（`StorageArea.id`，冻结的落库值）──
-// 区域 id 由引擎 / app 的区域登记表定义；守卫（fushi `managed_file_area_guard_test.dart`、
-// 服务端同名守卫）核对这些 id 在宿主登记表里都存在、且落在受管根上。
+// 区域 id 由引擎 / app 的区域登记表定义；守卫（fushi `test/storage/app_storage_areas_test.dart`、
+// 服务端 `test/storage_area_derivation_guard_test.dart`）核对这些 id 在宿主登记表里都存在、且落在受管根上。
 const Set<String> _kCoverAreas = <String>{'video_covers'};
 const Set<String> _kSubtitleAreas = <String>{'video_subtitles'};
 const Set<String> _kBookAreas = <String>{'epub_books'};
@@ -243,6 +243,9 @@ kStoredPathColumns = List<StoredPathColumn>.unmodifiable(<StoredPathColumn>[
     empty: EmptyStoredPath.toNull,
     ledger: _ledger(ManagedFileOwnerKind.videoBook, _kCoverAreas),
   ),
+  // 未带账本声明（与设计 §3.2「playlist_json 逐成员」有偏差）：选择器副本还有
+  // `deleteVideoBooksAndReclaimAssets` 这个删除者、iOS 副本不在受管根上，半套收进账本会
+  // 多出第二个删除者。整体收编的根本方案在拍板台 `design-b3-d3-playlist-ledger`。
   StoredPathColumn(
     (FushiDatabase db) => db.videoBooks.playlistJson,
     kPlaylistJsonShape,

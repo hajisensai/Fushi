@@ -5,7 +5,7 @@
 /// - 每张属主表一个 `AFTER INSERT`、一个 `AFTER UPDATE OF <账本列, 主键列>` 的**入队**
 ///   触发器：账本列上指向受管根（[kManagedFileRoots]）的新值，在写属主行的**同一个事务**里
 ///   记进待分类队列 `managed_file_intake`。登记因此是属主写入事务的一部分：属主行写下之后
-///   不论走哪条代码路径（仓库方法、裸 SQL、别的进程）、不论随后多快被删掉（导入回滚），
+///   不论走哪条代码路径（仓库方法、裸 SQL、别的进程）、不论随后多快被删掉（导入失败后补偿删行），
 ///   它指过的文件都会进账本，不会因为「还没来得及登记属主就没了」而漏掉。
 /// - 每张属主表一个 `AFTER DELETE`：删掉 `owner_kind = <该属主> AND owner_id =
 ///   <OLD 主键文本>` 的引用。属主删除走哪条代码路径（含外键级联）都不会漏。
@@ -34,7 +34,7 @@ import '../../database.dart';
 import '../../stored_path_inventory.dart';
 
 /// 受管文件的属主种类（封闭集合；`sqlValue` 是 `managed_file_refs.owner_kind` 的落库值，
-/// 冻结）。每一种都至少有一列账本列（守卫 `managed_file_ledger_test.dart`），账本列所在的表
+/// 冻结）。每一种都至少有一列账本列（守卫 `test/migration_v183/d3_managed_files_test.dart`），账本列所在的表
 /// 就是 [ownerTable]。
 enum ManagedFileOwnerKind {
   /// `epub_books`。

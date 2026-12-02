@@ -13,7 +13,7 @@
 /// | 属主新值登记 | 库触发器在写属主行的**同一个事务**里把新值记进待分类队列 `managed_file_intake`；引擎账本跟随者 [drainIntake] 按宿主区域表分类、登记文件与引用 |
 /// | 兜底 | 低频对账 [syncAll]：按全部属主行重建引用（恢复备份后首轮对账就是它） |
 ///
-/// 队列是属主写入事务的一部分，所以属主行写下后哪怕在分类前就被删掉（导入回滚、导入后
+/// 队列是属主写入事务的一部分，所以属主行写下后哪怕在分类前就被删掉（导入失败后补偿删行、导入后
 /// 立刻删除、别的进程写库），它指过的文件也会在分类时进账本——此时已无引用，直接以
 /// `pending_delete` 入账交给回收器，不会漏成磁盘上没人管的文件。
 ///
@@ -544,8 +544,7 @@ final class ManagedFileLedger {
   /// rel_path)` 排序、从 [after] 之后（键集分页游标）取 [limit] 条。
   ///
   /// 回收器一轮从头走到尾，每条待删都会被看到一次：删不掉的行停在原位不挡后面的
-  /// （不是只看头部一页），一轮之内推迟的行（`state_since` 推到现在）越过 [releasedBy]
-  /// 不会在同一轮被再看一次。
+  /// （不是只看头部一页）。
   Future<List<ManagedFileRow>> pendingDeletions({
     required int releasedBy,
     ManagedFileRow? after,
@@ -724,7 +723,9 @@ final class ManagedFileLedger {
   );
 
   /// 回收完成：删掉 [key] 的账本行（仍是待删、仍无引用才删）。
-  Future<void> forgetReclaimed(ManagedFileKey key) => _db.customUpdate(
+  Future<void> forgetReclaimed(ManagedFileKey key) => _forgetPending(key);
+
+  Future<void> _forgetPending(ManagedFileKey key) => _db.customUpdate(
     'DELETE FROM managed_files WHERE root_id = ? AND rel_path = ? '
     "AND state = 'pending_delete' AND NOT EXISTS (SELECT 1 FROM managed_file_refs r "
     'WHERE r.root_id = managed_files.root_id AND r.rel_path = managed_files.rel_path)',
@@ -750,18 +751,13 @@ final class ManagedFileLedger {
         updateKind: UpdateKind.update,
       );
 
-  /// 待删文件在释放之后又被写过（同名覆盖）：不删，把释放时刻推到 [now]，等下一轮核对。
-  Future<void> postpone(ManagedFileKey key) => _db.customUpdate(
-    'UPDATE managed_files SET state_since = ? WHERE root_id = ? AND rel_path = ? '
-    "AND state = 'pending_delete'",
-    variables: <Variable<Object>>[
-      Variable<int>(_now()),
-      Variable<String>(key.root.name),
-      Variable<String>(key.rel),
-    ],
-    updates: <TableInfo<Table, Object?>>{_db.managedFiles},
-    updateKind: UpdateKind.update,
-  );
+  /// 待删文件在释放之后又被写过（同名覆盖、重新导入到同一目录）：盘上已不是被释放的那份
+  /// 内容，这条待删作废——删掉账本行（仍是待删、仍无引用才删），**不删文件**。
+  ///
+  /// 不用「把释放时刻推到现在」表达新内容：那样下一轮回收时 mtime 已早于新时刻，保护
+  /// 只管得住一轮。新内容的属主行落库时经待分类队列重新登记；始终没人认领的按未登记
+  /// 文件处理（对账扫描 / 孤儿书找回）。
+  Future<void> abandonSuperseded(ManagedFileKey key) => _forgetPending(key);
 
   // ── 对账 ─────────────────────────────────────────────────────────────
 

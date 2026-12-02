@@ -1,5 +1,5 @@
 // 受管文件账本的引擎侧（设计 §3.2「回收」）：跟随者排空待分类队列、单一回收器删文件（含
-// 锁内权威核对、同名覆盖推迟、目录墓碑、失败行不饿死后面的待删）、对账（磁盘核对 / 孤儿与
+// 锁内权威核对、同名覆盖作废待删、目录墓碑、失败行不饿死后面的待删）、对账（磁盘核对 / 孤儿与
 // 墓碑扫描）。真实临时目录 + 内存库。
 import 'dart:io';
 
@@ -165,22 +165,39 @@ void main() {
     expect(report.reclaim.reclaimed, 0);
   });
 
-  test('同名覆盖：释放之后又被写过的文件推迟、不删', () async {
+  test('同名覆盖：释放之后又被写过的文件作废待删、不删；再跑回收 / 对账也不删', () async {
     await video('v1', 'fushi-root://support/video_covers/a.jpg');
     final File a = await write(support, 'video_covers/a.jpg');
     await keeper.runPass();
-    clock = DateTime.now().millisecondsSinceEpoch - 60000;
     await db.customStatement(
       "UPDATE video_books SET cover_path = NULL WHERE book_uid = 'v1'",
     );
-    // 触发器记的释放时刻是库里的墙钟；把它拨回去，模拟「释放之后文件又被写过」。
+    // 触发器记的释放时刻是库里的墙钟；把它拨回去，模拟「释放之后文件又被写过」（新属主
+    // 行还没落库）。账本时钟只比文件 mtime 晚一点：上一版把释放时刻推到「现在」，下一轮
+    // mtime 就早于它、照删不误。
+    final int now = DateTime.now().millisecondsSinceEpoch;
     await db.customStatement(
       'UPDATE managed_files SET state_since = ? WHERE rel_path = ?',
-      <Object?>[clock, 'video_covers/a.jpg'],
+      <Object?>[now - 60000, 'video_covers/a.jpg'],
     );
+    await a.setLastModified(DateTime.fromMillisecondsSinceEpoch(now));
+    clock = now + 1000;
     await keeper.runPass();
     expect(a.existsSync(), isTrue);
-    expect(await state('video_covers/a.jpg'), 'pending_delete');
+    expect(await rows(), isEmpty, reason: '待删作废：账本行删掉、文件留着');
+
+    clock += 1000;
+    await keeper.runPass();
+    expect(a.existsSync(), isTrue, reason: '再跑一轮也不删');
+    final ManagedReconcileReport report = await keeper.reconcile();
+    expect(a.existsSync(), isTrue, reason: '对账扫描不把刚写下的未登记文件当孤儿');
+    expect(report.orphans, 0);
+
+    // 新内容的属主行落库：经待分类队列重新登记，live。
+    await video('v2', 'fushi-root://support/video_covers/a.jpg');
+    await keeper.runPass();
+    expect(await state('video_covers/a.jpg'), 'live');
+    expect(a.existsSync(), isTrue);
   });
 
   test('目录：先改名成墓碑再递归删，账本行收掉', () async {
@@ -239,7 +256,7 @@ void main() {
     expect(usage['video_covers']!.measuredBytes, 'video_covers/a.jpg'.length);
   });
 
-  test('属主写下后在跟随者登记前就被删（导入回滚）：目录照样由回收器删掉', () async {
+  test('属主写下后在跟随者登记前就被删（导入失败后补偿删行）：目录照样由回收器删掉', () async {
     final Directory book = Directory(p.join(documents, 'fushi_books', 'bk'));
     await write(documents, 'fushi_books/bk/ch1.xhtml');
     keeper.start();

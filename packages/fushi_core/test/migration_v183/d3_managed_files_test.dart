@@ -417,7 +417,7 @@ void main() {
       expect(await _intake(db), isEmpty);
     });
 
-    test('属主写下后在分类前就被删（导入回滚）：文件照样入账、直接待删', () async {
+    test('属主写下后在分类前就被删（导入失败后补偿删行）：文件照样入账、直接待删', () async {
       await db.customStatement(
         'INSERT INTO epub_books (book_key, title, epub_path, extract_dir, '
         "chapter_count, chapters_json, imported_at) VALUES ('bk', 'bk', "
