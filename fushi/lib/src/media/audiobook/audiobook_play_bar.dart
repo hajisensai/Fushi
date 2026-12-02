@@ -695,7 +695,8 @@ class _AudiobookMiniPlayerState extends State<AudiobookMiniPlayer> {
         _key(forward: !widget.invertSkip);
     final int totalMs = c.totalDuration.inMilliseconds;
     final double fraction = totalMs > 0
-        ? (c.globalPosition.inMilliseconds / totalMs).clamp(0.0, 1.0)
+        // 汇点：播放条进度显示。
+        ? (c.globalPosition.sinkMs / totalMs).clamp(0.0, 1.0)
         : 0.0;
     final String cue = c.currentCue?.text.trim() ?? '';
     final String label = cue.isEmpty ? t.reader_audiobook_now_playing : cue;
@@ -883,7 +884,8 @@ class _AudiobookMiniPlayerState extends State<AudiobookMiniPlayer> {
         _key(forward: !widget.invertSkip);
     final int totalMs = c.totalDuration.inMilliseconds;
     final double fraction = totalMs > 0
-        ? (c.globalPosition.inMilliseconds / totalMs).clamp(0.0, 1.0)
+        // 汇点：播放条进度显示。
+        ? (c.globalPosition.sinkMs / totalMs).clamp(0.0, 1.0)
         : 0.0;
     final String cue = c.currentCue?.text.trim() ?? '';
     final String label = cue.isEmpty ? t.reader_audiobook_now_playing : cue;

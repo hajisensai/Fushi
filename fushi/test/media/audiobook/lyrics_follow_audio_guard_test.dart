@@ -110,13 +110,13 @@ void main() {
     () {
       final String src = readReaderPageSource();
 
-      // ① force-reveal 一次性旗必须**也在歌词分支**消费——否则 snapReaderToAudio
-      //   置的位会泄漏到之后退回正文的 _onCueChanged，凭空多滚。原来只有正文分支调一次
-      //   consumeForceReveal()；歌词分支补上后全语料至少 2 处（非同义反复）。
+      // ① 强制对齐随它发出的那一次通知生效（RevealDecision），不存在可泄漏到之后正文
+      //   路径的一次性旗；歌词分支按这次通知的 ForceReveal 回中。
+      expect(src, isNot(contains('consumeForceReveal()')));
       expect(
-        'consumeForceReveal()'.allMatches(src).length,
-        greaterThanOrEqualTo(2),
-        reason: '歌词分支必须独立消费 force-reveal，防泄漏到正文路径',
+        src,
+        contains('ForceReveal() => true,'),
+        reason: '歌词分支从这次通知的 RevealDecision 读强制对齐',
       );
       // ② snap 那刻 cue 常没变，__lyricsSetCue 的 index===_currentIdx 早退会吞掉回中；
       //   forceReveal 下必须再显式 __lyricsScrollToCue 强制居中（绕过早退）。

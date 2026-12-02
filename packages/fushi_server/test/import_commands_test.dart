@@ -10,6 +10,7 @@ import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 
 import 'command_harness.dart';
+import 'minimal_pdf.dart';
 
 void main() {
   late CommandHarness h;
@@ -280,17 +281,32 @@ void main() {
       expect(item['error'], contains('.bin'));
     });
 
-    test('PDF 在服务端如实挡下（unsupportedOnThisHost），不假装导入', () async {
-      final File pdf = File(p.join(h.tmp.path, 'a.pdf'))
-        ..writeAsStringSync('%PDF-1.4');
+    test(
+      '坏 PDF 在服务端如实报 documentUnreadable（文档打不开），不按 unsupportedOnThisHost 挡',
+      () async {
+        final File pdf = File(p.join(h.tmp.path, 'a.pdf'))
+          ..writeAsStringSync('%PDF-1.4');
+        expect(
+          await h.run(module, <String>['import', 'auto', pdf.path, '--json']),
+          1,
+        );
+        final Map<Object?, Object?> item =
+            (h.json()['items']! as List<Object?>).single!
+                as Map<Object?, Object?>;
+        expect(item['error'], startsWith('documentUnreadable'));
+      },
+    );
+
+    test('真 PDF 在服务端经引擎 PdfImporter 入库（format=pdf）', () async {
+      final File pdf = File(p.join(h.tmp.path, 'scan.pdf'))
+        ..writeAsBytesSync(minimalOnePagePdf());
       expect(
         await h.run(module, <String>['import', 'auto', pdf.path, '--json']),
-        1,
+        0,
       );
-      final Map<Object?, Object?> item =
-          (h.json()['items']! as List<Object?>).single!
-              as Map<Object?, Object?>;
-      expect(item['error'], startsWith('unsupportedOnThisHost'));
+      final List<EpubBookRow> rows = await books();
+      expect(rows, hasLength(1));
+      expect(rows.single.format, BookFormat.pdf.dbValue);
     });
   });
 

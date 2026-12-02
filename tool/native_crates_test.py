@@ -126,7 +126,7 @@ class RealRegistryTest(unittest.TestCase):
         # five crates, was missing from the hand-copied iOS route).
         crates = native_crates.load(ROOT)
         for target in native_crates.ROUTE_TARGETS:
-            listed = native_crates.route_paths(crates, target)
+            listed = native_crates.route_paths(ROOT, crates, target)
             regex = re.compile(native_crates.route_regex(listed))
             built = [
                 c
@@ -135,13 +135,54 @@ class RealRegistryTest(unittest.TestCase):
             ]
             self.assertTrue(built, target)
             for c in built:
-                for path in (*native_crates.source_paths(crates, c), *([c.dart_package] if c.dart_package else [])):
+                for path in (
+                    *native_crates.source_paths(ROOT, crates, c),
+                    *([c.dart_package] if c.dart_package else []),
+                    *native_crates.abi_inputs(ROOT, c),
+                ):
+                    self.assertRegex(path, regex, f"{target}: {c.name} input {path}")
                     self.assertRegex(f"{path}/x", regex, f"{target}: {c.name} input {path}")
-        ios = native_crates.route_paths(crates, "ios")
+        ios = native_crates.route_paths(ROOT, crates, "ios")
+        # Every verify_abi.sh / the umbrella's abi-verify reads the NativeCalls common export names from the
+        # shared FFI view: editing them changes every bound crate's verdict.
+        for target in native_crates.ROUTE_TARGETS:
+            self.assertIn(native_crates.FFI_COMMON_EXPORTS, native_crates.route_paths(ROOT, crates, target), target)
         self.assertIn("native/fushi_ffi_core", ios)
         self.assertIn("native/fushi_ios_umbrella", ios)
         self.assertNotIn("native/fushi_torrent", ios)
-        self.assertNotIn("native/fushi_web_core", native_crates.route_paths(crates, "server"))
+        self.assertNotIn("native/fushi_web_core", native_crates.route_paths(ROOT, crates, "server"))
+
+    def test_abi_inputs_are_what_abi_expected_reads(self) -> None:
+        # abi_inputs is the list CI path gates are held to; it must name every file the expected set is read
+        # from. Mutating the binding package / NativeCalls file / linked_symbols file moves the set, so each one
+        # listed is a real input, and a crate with a set but no inputs would be a gate that never fires.
+        crates = native_crates.load(ROOT)
+        bound = [c for c in crates if c.dart_package and c.abi_symbol]
+        self.assertGreaterEqual(len(bound), 7)
+        for c in bound:
+            inputs = native_crates.abi_inputs(ROOT, c)
+            self.assertIn(f"{c.dart_package}/lib", inputs, c.name)
+            # The common export names enter the set exactly when a spec in the package sets exportsPrefix.
+            uses_common = any(
+                "NativeCalls.commonSymbolsOf" in where
+                for sources in native_crates.abi_expected(ROOT, c).values()
+                for where in sources
+            )
+            self.assertEqual(native_crates.FFI_COMMON_EXPORTS in inputs, uses_common, c.name)
+            # Every input the set is read from is covered by exactly one listed path: linked_symbols lives under
+            # the binding lib/, so listing it again would be a second entry for the same file (review nit #4722).
+            if c.linked_symbols:
+                self.assertTrue(native_crates._under_any(c.linked_symbols, inputs), f"{c.name}: {c.linked_symbols}")
+            for rel in inputs:
+                nested = [q for q in inputs if q != rel and rel.startswith(f"{q}/")]
+                self.assertEqual(nested, [], f"{c.name}: {rel} is already covered by {nested}")
+            for rel in inputs:
+                self.assertTrue((ROOT / rel).exists(), f"{c.name}: {rel}")
+            listed = run([sys.executable, str(TOOL), "abi-inputs", c.name], ROOT).stdout.decode().split()
+            self.assertEqual(listed, inputs, c.name)
+        for c in crates:
+            if not (c.dart_package and c.abi_symbol):
+                self.assertEqual(native_crates.abi_inputs(ROOT, c), [], c.name)
 
     def test_route_regex_matches_only_at_path_boundaries(self) -> None:
         regex = re.compile(native_crates.route_regex(["native/a.b", "tool/x.py"]))
@@ -712,6 +753,26 @@ class RegistryRulesTest(FixtureTest):
         self.write("packages/fushi_a/lib/src/run.dart", f"final run = {self._fn('fa_run')};\n")
         self.write("packages/fushi_a/lib/src/linked.dart", "const k = <String>['up_abi_version', 'up_process'];\n")
         self.write("packages/fushi_a/lib/src/plugin/p.dart", f"final p = {self._fn('fa_run')};\n")
+
+    def test_route_paths_and_source_paths_read_the_given_root(self) -> None:
+        # Review nit #4722: route_paths took abi_inputs from repo_root(), and source_paths took Cargo path deps from
+        # it too (so crate_key / host_stale with another root hashed the real repo's dependency list). Every
+        # input here exists only in the fixture root; reading the real checkout loses them.
+        self._abi_fixture()
+        self.write("native/fushi_a/Cargo.toml", '[dependencies]\nfushi_dep = { path = "../fushi_dep" }\n')
+        self.write("native/fushi_dep/Cargo.toml", '[package]\nname = "fushi_dep"\n')
+        self.write("native/fushi_dep/src/lib.rs", "pub fn d() {}\n")
+        crates = native_crates.load(self.tmp)
+        a = native_crates.by_name(crates, "fushi_a")
+        self.assertIn("native/fushi_dep", native_crates.source_paths(self.tmp, crates, a))
+        self.assertEqual(native_crates.native_path_deps(self.tmp, a), ["native/fushi_dep"])
+        self.assertEqual(
+            native_crates.abi_inputs(self.tmp, a), ["packages/fushi_a/lib", native_crates.FFI_COMMON_EXPORTS]
+        )
+        route = native_crates.route_paths(self.tmp, crates, "windows")
+        for rel in ("native/fushi_dep", "packages/fushi_a", native_crates.FFI_COMMON_EXPORTS):
+            self.assertIn(rel, route)
+        self.assertEqual(self.tool("route-paths", "windows").stdout.decode().split(), route)
 
     def _problems(self) -> str:
         crate = native_crates.by_name(native_crates.load(self.tmp), "fushi_a")

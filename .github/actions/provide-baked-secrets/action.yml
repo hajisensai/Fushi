@@ -74,6 +74,7 @@ runs:
     - name: Provide OpenSubtitles API key stub
       shell: bash
       env:
+        FUSHI_CI_EFFECT: none
         OPENSUBTITLES_API_KEY: ${{ inputs.opensubtitles-api-key }}
       run: |
         dst=fushi/lib/src/media/video/subtitle/opensubtitles_secret.dart
@@ -83,8 +84,10 @@ runs:
     # 空值、不在 analyzer.exclude 里，同 OpenSubtitles 一样只写单引号字面量。
     # 用户在设置里填的 key 优先，内置 key 只是兜底（resolveMusicAcoustidApiKey）。
     - name: Provide AcoustID API key stub
+      if: ${{ success() }}
       shell: bash
       env:
+        FUSHI_CI_EFFECT: none
         ACOUSTID_API_KEY: ${{ inputs.acoustid-api-key }}
       run: |
         dst=fushi/lib/src/media/music/acoustid_secret.dart
@@ -92,8 +95,10 @@ runs:
         python3 "$GITHUB_ACTION_PATH/write_acoustid_key.py" "$dst"
     # 下面几个目标同理：不入库，缺文件时从 .example.dart 复制，有 secret 才写真值。
     - name: Provide gitignored Google OAuth secret stub
+      if: ${{ success() }}
       shell: bash
       env:
+        FUSHI_CI_EFFECT: none
         GOOGLE_OAUTH_CLIENT_SECRET: ${{ inputs.google-oauth-client-secret }}
       run: |
         dst=fushi/lib/src/sync/google_oauth_secret.dart
@@ -107,8 +112,10 @@ runs:
         fi
 
     - name: Provide gitignored dandanplay secret stub
+      if: ${{ success() }}
       shell: bash
       env:
+        FUSHI_CI_EFFECT: none
         DANDANPLAY_APP_ID: ${{ inputs.dandanplay-app-id }}
         DANDANPLAY_APP_SECRET: ${{ inputs.dandanplay-app-secret }}
       run: |
@@ -125,8 +132,10 @@ runs:
     # tmdb_secret.dart 只有内置 key 一个常量（取值规则在入库的 tmdb_default_key.dart）；
     # 缺文件时从模板复制，再只重写 const 那一行。
     - name: Provide gitignored TMDB API key stub
+      if: ${{ success() }}
       shell: bash
       env:
+        FUSHI_CI_EFFECT: none
         TMDB_API_KEY: ${{ inputs.tmdb-api-key }}
       run: |
         dst=fushi/lib/src/media/video/scraper/tmdb_secret.dart

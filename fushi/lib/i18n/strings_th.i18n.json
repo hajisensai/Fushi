@@ -3249,6 +3249,7 @@
   "download_task_import_blocked_audiobook_no_audio": "ไม่พบไฟล์เสียงในการดาวน์โหลดหนังสือเสียง",
   "download_task_import_blocked_audiobook_no_subtitle": "ไม่มีไฟล์คำบรรยายในการดาวน์โหลดหนังสือเสียง จึงจัดแนวเสียงกับข้อความไม่ได้",
   "download_task_import_blocked_audiobook_no_text": "ไม่พบ EPUB หรือข้อความในการดาวน์โหลดหนังสือเสียง",
+  "download_task_import_blocked_document_unreadable": "The file couldn't be opened (damaged, encrypted, or has no pages). Retrying won't help.",
   "download_task_import_blocked_game_no_exe": "ไม่พบไฟล์ปฏิบัติการในการดาวน์โหลดเกม",
   "download_task_import_blocked_host_unsupported": "อุปกรณ์นี้นำเข้าไฟล์ประเภทนี้ไม่ได้ (เช่น PDF หรือเกมบนเซิร์ฟเวอร์แบบไม่มีหน้าจอ) ให้ดาวน์โหลดบนอุปกรณ์ที่รันแอป Fushi แทน",
   "download_task_import_blocked_unknown_type": "จำแนกไฟล์ที่ดาวน์โหลดสำหรับเนื้อหาประเภทนี้ไม่ได้",

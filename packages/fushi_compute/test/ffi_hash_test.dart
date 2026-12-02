@@ -183,7 +183,7 @@ void main() {
       );
       // 另一个 isolate 按地址包住同一面标志：在那边置位，这边的调用就被取消。
       final int address = flag.address;
-      await Isolate.run(() => FfcCancelFlag.attach(address).cancel());
+      await _cancelFromAnotherIsolate(address);
       expect(
         () => ffcSha256FileSync(file.path, cancel: flag),
         throwsA(isA<NativeCallCancelled>()),
@@ -341,3 +341,10 @@ void main() {
     expect(ffcPowCheck(prefix, '0'.codeUnits, 0), isTrue);
   });
 }
+
+/// 在另一个 isolate 里按地址包住标志并置位。单独一个函数：闭包只捕获 [address]。
+/// [FfcCancelFlag] 持有原生指针与绑定（`NativeFn` 的函数闭包捕获 `DynamicLibrary`），不可发送，
+/// 只能按地址交过去（同 fushi_engine `VideoSourceFingerprint._hashWorker`）；写在测试体里的闭包会
+/// 与 `flag` 共用上下文，被 Dart 整个捕获后发送失败。
+Future<void> _cancelFromAnotherIsolate(int address) =>
+    Isolate.run(() => FfcCancelFlag.attach(address).cancel());
