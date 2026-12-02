@@ -226,13 +226,14 @@ final Finder _progress = find.byWidgetPredicate(
 /// least [minRounds] rounds and until no progress indicator is left, then
 /// settles the animations.
 Future<void> settle(WidgetTester tester, {int minRounds = 12}) async {
-  for (int round = 0; round < 200; round++) {
-    await tester.runAsync(
-      () => Future<void>.delayed(const Duration(milliseconds: 5)),
-    );
-    await tester.pump(const Duration(milliseconds: 16));
-    if (round >= minRounds && _progress.evaluate().isEmpty) break;
-  }
+  await pumpRealUntil(
+    tester,
+    () => _progress.evaluate().isEmpty,
+    what: 'tracking plugin progress indicators gone',
+    realStep: const Duration(milliseconds: 5),
+    pumpStep: const Duration(milliseconds: 16),
+    minRounds: minRounds + 1,
+  );
   await tester.pumpAndSettle();
 }
 

@@ -22,8 +22,22 @@ import 'package:flutter_test/flutter_test.dart';
 /// - 其余真实时钟：`test/helpers/real_until.dart` 的 `untilReal` / `untilRealAsync`。
 /// 三者都只在条件成立时返回，墙钟超时只是挂死兜底，到点报出「哪个条件没满足」。
 ///
+/// 同一件事换个写法——条件只剩轮数上限，把「等到了」挪进循环体的 `if (<cond>) break;`：
+///
+/// ```dart
+/// for (int i = 0; i < 20; i++) {
+///   await Future<void>.delayed(const Duration(milliseconds: 5));
+///   if (done()) break;
+/// }
+/// expect(done(), isTrue);
+/// ```
+///
+/// 语义与上面完全相同，一并在列。
+///
 /// 判据按语法树，三条同时成立才算：
-/// 1. `for` 的条件是 `&&` 链、其中一项拿循环变量跟上限比（`i < N`）——轮数封顶；
+/// 1. 轮数封顶：`for` 的条件里有一项拿循环变量跟上限比（`i < N`、`N > i` 等，左右两侧
+///    都认），并且要么条件是 `&&` 链（还带着「没等到」那一项），要么条件只有上限、循环
+///    体里有跳出本循环的 `if (<cond>) break;`；
 /// 2. 循环体里有**真实时钟**等待：`tester.runAsync(...)`、`Future.delayed(...)`、`sleep(...)`，
 ///    或调用了同文件里含这些的函数（`_flush(tester)` 一类本地包装，往里看一层）；
 /// 3. 循环体只是在等：没有交互 / 驱动动作（`tester.tap` / `sendKeyEvent` / `drag` …，或不带
@@ -79,7 +93,7 @@ class _Finder extends RecursiveAstVisitor<void> {
   void visitForStatement(ForStatement node) {
     final ForLoopParts parts = node.forLoopParts;
     if (parts is ForParts &&
-        _isRoundCapped(parts) &&
+        _isRoundCapped(parts, node.body) &&
         _waitsOnRealClock(node.body, waitFunctions) &&
         !_drivesSomething(node.body, waitFunctions)) {
       found.add(node);
@@ -123,8 +137,10 @@ bool _waitsOnRealClock(Statement body, Set<String> waitFunctions) =>
 /// 循环体在驱动被测对象，而不只是在等：
 /// - 有交互动作（`tester.tap` / `sendKeyEvent` …）；
 /// - 有不带 `await` 的调用语句（模拟外部进程的 `proc.progress(...)`）；
-/// - `await` 了等待以外的调用，且结果不是原样 `=` 赋给变量（`changed += await d.sync()`
-///   是一轮同步；`rows = await db.query()` 只是重查状态，仍算在等）。
+/// - `await` 了等待以外的调用、又把结果丢掉（`await d.sync();` 整条语句）或累加进去
+///   （`changed += await d.sync()`），那是一轮同步。结果被拿来用的（`rows = await db.query()`、
+///   `if (await n.getProperty('seeking') == 'no')`、`final s = await _json(...)`）只是重查
+///   状态，仍算在等。
 bool _drivesSomething(Statement body, Set<String> waitFunctions) =>
     _all<MethodInvocation>(
       body,
@@ -147,9 +163,10 @@ bool _drivesSomething(Statement body, Set<String> waitFunctions) =>
         return false;
       }
       final AstNode? parent = a.parent;
-      return !(parent is AssignmentExpression &&
-          parent.operator.lexeme == '=' &&
-          parent.rightHandSide == a);
+      return parent is ExpressionStatement ||
+          (parent is AssignmentExpression &&
+              parent.operator.lexeme != '=' &&
+              parent.rightHandSide == a);
     });
 
 const Set<String> _fakeClockSteps = <String>{
@@ -169,11 +186,10 @@ Iterable<Expression> _andChain(Expression e) sync* {
   }
 }
 
-bool _isRoundCapped(ForParts parts) {
+bool _isRoundCapped(ForParts parts, Statement body) {
   final Expression? condition = parts.condition;
   if (condition == null) return false;
   final List<Expression> terms = _andChain(condition).toList();
-  if (terms.length < 2) return false;
   final Set<String> loopVars = <String>{
     if (parts is ForPartsWithDeclarations)
       for (final VariableDeclaration v in parts.variables.variables)
@@ -188,13 +204,59 @@ bool _isRoundCapped(ForParts parts) {
       ))
         name,
   };
-  return terms.any(
-    (Expression t) =>
-        t is BinaryExpression &&
-        (t.operator.lexeme == '<' || t.operator.lexeme == '<=') &&
-        t.leftOperand is SimpleIdentifier &&
-        loopVars.contains((t.leftOperand as SimpleIdentifier).name),
-  );
+  if (!terms.any((Expression t) => _isLoopCap(t, loopVars))) return false;
+  return terms.length >= 2 || _breaksOnCondition(body);
+}
+
+/// [t] 拿循环变量跟上限比：`i < N` / `i <= N`，或倒过来写的 `N > i` / `N >= i`。
+bool _isLoopCap(Expression t, Set<String> loopVars) {
+  if (t is! BinaryExpression) return false;
+  bool isLoopVar(Expression e) =>
+      e is SimpleIdentifier && loopVars.contains(e.name);
+  return switch (t.operator.lexeme) {
+    '<' || '<=' => isLoopVar(t.leftOperand),
+    '>' || '>=' => isLoopVar(t.rightOperand),
+    _ => false,
+  };
+}
+
+/// 循环体里有跳出**本**循环的 `if (<cond>) break;`（不算嵌套循环 / switch 里的 break，
+/// 也不算带标签跳到外层的 break）。
+bool _breaksOnCondition(Statement body) {
+  final _ConditionalBreakFinder finder = _ConditionalBreakFinder();
+  body.accept(finder);
+  return finder.found;
+}
+
+class _ConditionalBreakFinder extends RecursiveAstVisitor<void> {
+  bool found = false;
+
+  @override
+  void visitIfStatement(IfStatement node) {
+    final Statement then = node.thenStatement;
+    final Statement only = then is Block && then.statements.length == 1
+        ? then.statements.single
+        : then;
+    if (only is BreakStatement && only.label == null) found = true;
+    super.visitIfStatement(node);
+  }
+
+  // 嵌套循环 / switch 里的 break 跳的是它们自己，不往里看。
+  @override
+  void visitForStatement(ForStatement node) {}
+
+  @override
+  void visitWhileStatement(WhileStatement node) {}
+
+  @override
+  void visitDoStatement(DoStatement node) {}
+
+  @override
+  void visitSwitchStatement(SwitchStatement node) {}
+
+  // 闭包里不可能 break 外层循环。
+  @override
+  void visitFunctionExpression(FunctionExpression node) {}
 }
 
 void main() {
@@ -249,8 +311,38 @@ Future<void> f(dynamic tester, bool Function() reached, dynamic proc) async {
     rows = await proc.query();
   }
 }
+Future<void> g(dynamic tester, bool Function() done, List<int> xs) async {
+  for (int i = 0; i < 20; i++) {
+    await Future<void>.delayed(const Duration(milliseconds: 5));
+    if (done()) break;
+  }
+  for (int i = 0; 30 > i; i++) {
+    await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+    await tester.pump();
+    if (done()) {
+      break;
+    }
+  }
+  for (int i = 0; 20 > i && !done(); i++) {
+    await Future<void>.delayed(Duration.zero);
+  }
+  for (int i = 0; i < 20; i++) {
+    await Future<void>.delayed(Duration.zero);
+  }
+  for (int i = 0; i < 20; i++) {
+    await Future<void>.delayed(Duration.zero);
+    for (final int x in xs) {
+      if (x == i) break;
+    }
+  }
+  for (int i = 0; i < 40; i++) {
+    await tester.sendKeyEvent(1);
+    await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+    if (done()) break;
+  }
+}
 ''';
-    expect(roundCappedRealWaits(src), <int>[2, 7, 26, 45]);
+    expect(roundCappedRealWaits(src), <int>[2, 7, 26, 45, 51, 55, 62]);
   });
 
   test('test/ 下没有轮数 / 墙钟预算封顶的真实时钟等待', () {

@@ -121,11 +121,14 @@ void main() {
 
     // 轮询直到终态（runner 是同步完成的，几轮内必到）。
     Map<String, dynamic> status = <String, dynamic>{};
-    for (int i = 0; i < 400; i++) {
-      await Future<void>.delayed(const Duration(milliseconds: 25));
-      status = await _json(await _call(jobs, 'GET', '/api/jobs/$id'));
-      if (status['state'] == 'done') break;
-    }
+    await untilRealAsync(
+      () async {
+        status = await _json(await _call(jobs, 'GET', '/api/jobs/$id'));
+        return status['state'] == 'done';
+      },
+      what: 'host job $id reached done',
+      interval: const Duration(milliseconds: 25),
+    );
     expect(status['state'], 'done');
     // 终态可见 ≠ 已落盘：DELETE 自己会等这笔落盘，这里显式等一次把契约钉住。
     await jobs.whenIdle();
@@ -253,11 +256,14 @@ void main() {
     );
     await _call(jobs, 'POST', '/api/jobs/$id/start');
     Map<String, dynamic> status = <String, dynamic>{};
-    for (int i = 0; i < 400; i++) {
-      await Future<void>.delayed(const Duration(milliseconds: 25));
-      status = await _json(await _call(jobs, 'GET', '/api/jobs/$id'));
-      if (status['state'] == 'error') break;
-    }
+    await untilRealAsync(
+      () async {
+        status = await _json(await _call(jobs, 'GET', '/api/jobs/$id'));
+        return status['state'] == 'error';
+      },
+      what: 'host job $id reached error',
+      interval: const Duration(milliseconds: 25),
+    );
     expect(status['state'], 'error');
     await jobs.whenIdle();
     expect(status['error'], contains('boom'));
@@ -353,11 +359,14 @@ void main() {
       );
       await _call(jobs, 'POST', '/api/jobs/$id/start');
       Map<String, dynamic> status = <String, dynamic>{};
-      for (int i = 0; i < 400; i++) {
-        await Future<void>.delayed(const Duration(milliseconds: 25));
-        status = await _json(await _call(jobs, 'GET', '/api/jobs/$id'));
-        if (status['state'] == 'done') break;
-      }
+      await untilRealAsync(
+        () async {
+          status = await _json(await _call(jobs, 'GET', '/api/jobs/$id'));
+          return status['state'] == 'done';
+        },
+        what: 'host job $id reached done',
+        interval: const Duration(milliseconds: 25),
+      );
       expect(status['state'], 'done');
       await jobs.whenIdle();
 

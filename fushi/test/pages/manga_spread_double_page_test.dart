@@ -22,6 +22,7 @@ import 'package:drift/native.dart';
 import 'package:path/path.dart' as p;
 
 import '../helpers/test_platform_services.dart';
+import '../helpers/real_until.dart';
 
 /// 与 manga_fushi_page_test 同款测试 AppModel（内存库 + 弹窗布局 getter）。
 class _MangaTestAppModel extends AppModel {
@@ -193,16 +194,17 @@ Future<void> _pumpBook(
       );
     }
     await tester.pumpWidget(_harness(appModel, bookKey));
-    for (int i = 0; i < 50; i++) {
-      await Future<void>.delayed(const Duration(milliseconds: 50));
-      await tester.pump();
-      if (find
-          .byKey(const ValueKey<String>('manga_content_ready'))
-          .evaluate()
-          .isNotEmpty) {
-        break;
-      }
-    }
+    await untilRealAsync(
+      () async {
+        await tester.pump();
+        return find
+            .byKey(const ValueKey<String>('manga_content_ready'))
+            .evaluate()
+            .isNotEmpty;
+      },
+      what: 'manga_content_ready shown (book row + manga.json loaded)',
+      interval: const Duration(milliseconds: 50),
+    );
   });
   await tester.pump();
 }

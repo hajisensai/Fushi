@@ -319,19 +319,23 @@ void main() {
     // 跳转落定：不在 seeking、位置连续两次读到同一值且在目标附近。有视频轨时 time-pos
     // 落在显示帧的 pts 上（CD+G 是下一个图形指令包，最多晚 0.1 s），不一定恰好等于目标。
     String? last;
-    for (int i = 0; i < 300; i++) {
-      final String pos = await n.getProperty('time-pos');
-      final double? p = double.tryParse(pos);
-      if (await n.getProperty('seeking') == 'no' &&
-          pos == last &&
-          p != null &&
-          p >= seconds - 0.002 &&
-          p < seconds + 0.2) {
-        break;
-      }
-      last = pos;
-      await Future<void>.delayed(const Duration(milliseconds: 10));
-    }
+    await untilRealAsync(
+      () async {
+        final String pos = await n.getProperty('time-pos');
+        final double? p = double.tryParse(pos);
+        final bool settled =
+            await n.getProperty('seeking') == 'no' &&
+            pos == last &&
+            p != null &&
+            p >= seconds - 0.002 &&
+            p < seconds + 0.2;
+        last = pos;
+        return settled;
+      },
+      what:
+          'seek to $seconds settled (not seeking, time-pos stable near target)',
+      interval: const Duration(milliseconds: 10),
+    );
     final String path = at('$name.png');
     final File f = File(path);
     if (f.existsSync()) f.deleteSync();

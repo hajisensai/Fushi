@@ -332,13 +332,21 @@ void main() {
       token: 'tok',
     );
     expect(startResp.statusCode, 200);
-    for (int i = 0; i < 100; i++) {
-      status = await _json(
-        await _request(server.port, 'GET', '/api/ocr/job/$jobId', token: 'tok'),
-      );
-      if (status['state'] == 'done') break;
-      await Future<void>.delayed(const Duration(milliseconds: 20));
-    }
+    await untilRealAsync(
+      () async {
+        status = await _json(
+          await _request(
+            server.port,
+            'GET',
+            '/api/ocr/job/$jobId',
+            token: 'tok',
+          ),
+        );
+        return status['state'] == 'done';
+      },
+      what: 'OCR job $jobId done',
+      interval: const Duration(milliseconds: 20),
+    );
     expect(status['state'], 'done');
     expect(status['pagesTotal'], 2);
     expect(service.lastVolumeTitle, '卷一');
@@ -664,18 +672,21 @@ void main() {
         token: 'tok',
       );
       Map<String, dynamic> status = const <String, dynamic>{};
-      for (int i = 0; i < 100; i++) {
-        status = await _json(
-          await _request(
-            server.port,
-            'GET',
-            '/api/ocr/job/$jobId2',
-            token: 'tok',
-          ),
-        );
-        if (status['state'] == 'done') break;
-        await Future<void>.delayed(const Duration(milliseconds: 20));
-      }
+      await untilRealAsync(
+        () async {
+          status = await _json(
+            await _request(
+              server.port,
+              'GET',
+              '/api/ocr/job/$jobId2',
+              token: 'tok',
+            ),
+          );
+          return status['state'] == 'done';
+        },
+        what: 'OCR job $jobId2 done',
+        interval: const Duration(milliseconds: 20),
+      );
       expect(status['state'], 'done', reason: '取消后队列必须继续放行新任务');
     },
   );

@@ -32,6 +32,7 @@ import 'package:fushi/src/utils/components/fushi_cover_block.dart'
 
 import '../helpers/shell_layout.dart';
 import '../helpers/shortcut_scope.dart';
+import '../helpers/real_until.dart';
 
 // TODO-768 / BUG-416: long-press on a remote book/video card must open the
 // options dialog (like local cards) instead of downloading (book card) or doing
@@ -153,10 +154,11 @@ void main() {
       await tester.tap(
         find.byKey(const ValueKey<String>('remote_book_card_Remote_Book')),
       );
-      for (int i = 0; i < 30; i++) {
-        await Future<void>.delayed(const Duration(milliseconds: 50));
-        if (client.downloadedTitles.isNotEmpty) break;
-      }
+      await untilReal(
+        () => client.downloadedTitles.isNotEmpty,
+        what: 'remote book downloaded',
+        interval: const Duration(milliseconds: 50),
+      );
     });
     await tester.pump();
 

@@ -23,6 +23,7 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart'
 import 'package:fushi/src/utils/components/settings_shared.dart';
 
 import '../helpers/storage_test_owners.dart';
+import '../helpers/pump_real_until.dart';
 
 void main() {
   late Directory tempRoot;
@@ -184,16 +185,14 @@ void main() {
     // 第二次 listen 的 async* generator 不会启动（插桩实测：listen 已挂上、
     // generator 首行永不执行；同一路径首次扫描正常、runAsync 下完整跑通），
     // 是测试 harness 调度怪癖，产品运行时是真实事件循环不受影响。
-    for (int i = 0; i < 20; i++) {
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 20)),
-      );
-      await tester.pump();
-      if (deleted.isNotEmpty &&
-          find.byType(FushiCircularProgressIndicator).evaluate().isEmpty) {
-        break;
-      }
-    }
+    await pumpRealUntil(
+      tester,
+      () =>
+          deleted.isNotEmpty &&
+          find.byType(FushiCircularProgressIndicator).evaluate().isEmpty,
+      what: 'book deleted and rescan finished',
+      realStep: const Duration(milliseconds: 20),
+    );
 
     expect(deleted, <String>['keyA']);
     // 重扫必须自然结束（进度圈消失）——转不停就是 _scanning 永挂的产品 bug。
@@ -245,16 +244,14 @@ void main() {
     await tester.tap(find.byIcon(FushiIcons.delete).first);
     await tester.pumpAndSettle();
     await tester.tap(find.widgetWithText(FilledButton, t.dialog_delete));
-    for (int i = 0; i < 20; i++) {
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 20)),
-      );
-      await tester.pump();
-      if (deletedSrt.isNotEmpty &&
-          find.byType(FushiCircularProgressIndicator).evaluate().isEmpty) {
-        break;
-      }
-    }
+    await pumpRealUntil(
+      tester,
+      () =>
+          deletedSrt.isNotEmpty &&
+          find.byType(FushiCircularProgressIndicator).evaluate().isEmpty,
+      what: 'srt book deleted and rescan finished',
+      realStep: const Duration(milliseconds: 20),
+    );
 
     expect(deletedSrt, <String>['srt-uid-1']);
     expect(deletedBooks, isEmpty);
@@ -313,16 +310,14 @@ void main() {
       findsOneWidget,
     );
     await tester.tap(find.widgetWithText(FilledButton, t.dialog_delete));
-    for (int i = 0; i < 20; i++) {
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 20)),
-      );
-      await tester.pump();
-      if (deleteCalls > 0 &&
-          find.byType(FushiCircularProgressIndicator).evaluate().isEmpty) {
-        break;
-      }
-    }
+    await pumpRealUntil(
+      tester,
+      () =>
+          deleteCalls > 0 &&
+          find.byType(FushiCircularProgressIndicator).evaluate().isEmpty,
+      what: 'snapshots deleted and rescan finished',
+      realStep: const Duration(milliseconds: 20),
+    );
 
     expect(deleteCalls, 1);
     // 真删了快照、活库一字节没动。
@@ -376,18 +371,16 @@ void main() {
     await tester.tap(find.byTooltip(t.dialog_delete));
     await tester.pumpAndSettle();
     await tester.tap(find.widgetWithText(FilledButton, t.dialog_delete));
-    for (int i = 0; i < 20; i++) {
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 20)),
-      );
-      await tester.pump();
-      if (!File(
+    await pumpRealUntil(
+      tester,
+      () =>
+          !File(
             p.join(support.path, 'fushi.db.corrupt-bak-1.db'),
           ).existsSync() &&
-          find.byType(FushiCircularProgressIndicator).evaluate().isEmpty) {
-        break;
-      }
-    }
+          find.byType(FushiCircularProgressIndicator).evaluate().isEmpty,
+      what: 'deletable snapshot removed and rescan finished',
+      realStep: const Duration(milliseconds: 20),
+    );
 
     // 关键：删得掉的真删了，且页面重扫回到「还剩 1 个」——旧实现在失败分支
     // 直接跳过重扫，数字会停在删除前的 2 个。
@@ -487,16 +480,14 @@ void main() {
     );
     await tester.tap(find.widgetWithText(FilledButton, t.dialog_delete));
     // 重扫走真实事件循环（见上方书籍删除用例的说明）。
-    for (int i = 0; i < 20; i++) {
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 20)),
-      );
-      await tester.pump();
-      if (deleted.isNotEmpty &&
-          find.byType(FushiCircularProgressIndicator).evaluate().isEmpty) {
-        break;
-      }
-    }
+    await pumpRealUntil(
+      tester,
+      () =>
+          deleted.isNotEmpty &&
+          find.byType(FushiCircularProgressIndicator).evaluate().isEmpty,
+      what: 'video episode deleted and rescan finished',
+      realStep: const Duration(milliseconds: 20),
+    );
     expect(deleted, <String>['uid2']);
     expect(File(ep2).existsSync(), isFalse);
   });
@@ -577,16 +568,14 @@ void main() {
     await tester.tap(deleteButton);
     await tester.pumpAndSettle();
     await tester.tap(find.widgetWithText(FilledButton, t.dialog_delete));
-    for (int i = 0; i < 20; i++) {
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 20)),
-      );
-      await tester.pump();
-      if (deleteCalls > 0 &&
-          find.byType(FushiCircularProgressIndicator).evaluate().isEmpty) {
-        break;
-      }
-    }
+    await pumpRealUntil(
+      tester,
+      () =>
+          deleteCalls > 0 &&
+          find.byType(FushiCircularProgressIndicator).evaluate().isEmpty,
+      what: 'Anime4K presets deleted and rescan finished',
+      realStep: const Duration(milliseconds: 20),
+    );
 
     expect(deleteCalls, 1);
     // 删完预设后按钮自行消失（_anime4kBytes 归零）。
@@ -657,16 +646,14 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.widgetWithText(FilledButton, t.dialog_delete));
     // 与书籍删除用例同款重扫驱动（FakeAsync 区里 async* 不启动）。
-    for (int i = 0; i < 20; i++) {
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 20)),
-      );
-      await tester.pump();
-      if (deleted.isNotEmpty &&
-          find.byType(FushiCircularProgressIndicator).evaluate().isEmpty) {
-        break;
-      }
-    }
+    await pumpRealUntil(
+      tester,
+      () =>
+          deleted.isNotEmpty &&
+          find.byType(FushiCircularProgressIndicator).evaluate().isEmpty,
+      what: 'export detail deleted and rescan finished',
+      realStep: const Duration(milliseconds: 20),
+    );
 
     expect(deleted, <List<String>>[
       <String>[export],
@@ -755,16 +742,14 @@ void main() {
     await tester.tap(
       find.widgetWithText(FilledButton, t.storage_clear_cache_confirm),
     );
-    for (int i = 0; i < 20; i++) {
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 20)),
-      );
-      await tester.pump();
-      if (deleted.length == 2 &&
-          find.byType(FushiCircularProgressIndicator).evaluate().isEmpty) {
-        break;
-      }
-    }
+    await pumpRealUntil(
+      tester,
+      () =>
+          deleted.length == 2 &&
+          find.byType(FushiCircularProgressIndicator).evaluate().isEmpty,
+      what: 'both caches cleared and rescan finished',
+      realStep: const Duration(milliseconds: 20),
+    );
 
     expect(
       deleted,
@@ -908,13 +893,12 @@ void main() {
         t.storage_entry_interconnect_legacy_clean_action,
       ),
     );
-    for (int i = 0; i < 20; i++) {
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 20)),
-      );
-      await tester.pump();
-      if (prunedDirs.isNotEmpty && measuredDirs.length > 1) break;
-    }
+    await pumpRealUntil(
+      tester,
+      () => prunedDirs.isNotEmpty && measuredDirs.length > 1,
+      what: 'legacy sync data pruned and rescanned',
+      realStep: const Duration(milliseconds: 20),
+    );
     await tester.pumpAndSettle();
 
     expect(prunedDirs, <String>[syncData]);

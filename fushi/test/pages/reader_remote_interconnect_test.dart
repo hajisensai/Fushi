@@ -35,6 +35,7 @@ import 'package:fushi_dictionary/fushi_dictionary.dart' show JapaneseLanguage;
 
 import '../helpers/test_platform_services.dart';
 import '../helpers/shortcut_scope.dart';
+import '../helpers/real_until.dart';
 
 void main() {
   final TestWidgetsFlutterBinding binding =
@@ -531,13 +532,13 @@ void main() {
       await tester.tap(
         find.byKey(const ValueKey<String>('remote_book_card_Remote_Book')),
       );
-      for (int i = 0; i < 30; i++) {
-        await Future<void>.delayed(const Duration(milliseconds: 50));
-        if (remoteClient.downloadedTitles.isNotEmpty &&
-            importedFiles.isNotEmpty) {
-          break;
-        }
-      }
+      await untilReal(
+        () =>
+            remoteClient.downloadedTitles.isNotEmpty &&
+            importedFiles.isNotEmpty,
+        what: 'remote book downloaded and imported',
+        interval: const Duration(milliseconds: 50),
+      );
     });
     await tester.pump();
 
@@ -568,13 +569,13 @@ void main() {
 
     await tester.runAsync(() async {
       await tester.tap(card);
-      for (int i = 0; i < 30; i++) {
-        await Future<void>.delayed(const Duration(milliseconds: 50));
-        if (remoteClient.downloadedTitles.isNotEmpty &&
-            importedFiles.isNotEmpty) {
-          break;
-        }
-      }
+      await untilReal(
+        () =>
+            remoteClient.downloadedTitles.isNotEmpty &&
+            importedFiles.isNotEmpty,
+        what: 'remote book downloaded and imported',
+        interval: const Duration(milliseconds: 50),
+      );
     });
     await tester.pump();
 
@@ -595,13 +596,13 @@ void main() {
 
     await tester.runAsync(() async {
       await tester.tap(find.byTooltip(t.remote_book_download));
-      for (int i = 0; i < 30; i++) {
-        await Future<void>.delayed(const Duration(milliseconds: 50));
-        if (remoteClient.downloadedTitles.isNotEmpty &&
-            importedFiles.isNotEmpty) {
-          break;
-        }
-      }
+      await untilReal(
+        () =>
+            remoteClient.downloadedTitles.isNotEmpty &&
+            importedFiles.isNotEmpty,
+        what: 'remote book downloaded and imported',
+        interval: const Duration(milliseconds: 50),
+      );
     });
     await tester.pump();
 
@@ -633,10 +634,11 @@ void main() {
 
       await tester.runAsync(() async {
         await tester.tap(find.byTooltip(t.remote_book_download));
-        for (int i = 0; i < 40; i++) {
-          await Future<void>.delayed(const Duration(milliseconds: 50));
-          if (importedAudiobooks.isNotEmpty) break;
-        }
+        await untilReal(
+          () => importedAudiobooks.isNotEmpty,
+          what: 'remote audiobook imported',
+          interval: const Duration(milliseconds: 50),
+        );
       });
       await tester.pump();
 
@@ -678,11 +680,14 @@ void main() {
       );
       // 轮询直到进度回填落库（下载 → 导入 → 拉进度 upsert 是异步链）。
       // v82：reader_positions 的键是导入后书行的稳定 uid，不是 bookKey。
-      for (int i = 0; i < 60; i++) {
-        await Future<void>.delayed(const Duration(milliseconds: 50));
-        final String? uid = await db.resolveEpubBookUid('local-book-key');
-        if (uid != null && await db.getReaderPosition(uid) != null) break;
-      }
+      await untilRealAsync(
+        () async {
+          final String? uid = await db.resolveEpubBookUid('local-book-key');
+          return uid != null && await db.getReaderPosition(uid) != null;
+        },
+        what: 'host reading position backfilled into reader_positions',
+        interval: const Duration(milliseconds: 50),
+      );
     });
     await tester.pump();
 
@@ -734,10 +739,11 @@ void main() {
       await tester.tap(
         find.byKey(const ValueKey<String>('remote_book_card_Remote_Book')),
       );
-      for (int i = 0; i < 60; i++) {
-        await Future<void>.delayed(const Duration(milliseconds: 25));
-        if (fetchedAudiobookKeys.isNotEmpty) break;
-      }
+      await untilReal(
+        () => fetchedAudiobookKeys.isNotEmpty,
+        what: 'audiobook fetch started',
+        interval: const Duration(milliseconds: 25),
+      );
     });
     await tester.pump();
 
@@ -1262,10 +1268,11 @@ void main() {
 
       await tester.runAsync(() async {
         await tester.tap(find.byTooltip(t.remote_book_download));
-        for (int i = 0; i < 30; i++) {
-          await Future<void>.delayed(const Duration(milliseconds: 50));
-          if (importedFiles.isNotEmpty) break;
-        }
+        await untilReal(
+          () => importedFiles.isNotEmpty,
+          what: 'remote book imported',
+          interval: const Duration(milliseconds: 50),
+        );
       });
       await tester.pump();
 
@@ -1379,10 +1386,11 @@ void main() {
 
     await tester.runAsync(() async {
       await tester.tap(action);
-      for (int i = 0; i < 40; i++) {
-        await Future<void>.delayed(const Duration(milliseconds: 50));
-        if (importedAudiobooks.isNotEmpty) break;
-      }
+      await untilReal(
+        () => importedAudiobooks.isNotEmpty,
+        what: 'remote audiobook imported',
+        interval: const Duration(milliseconds: 50),
+      );
     });
     await tester.pump();
 

@@ -4784,15 +4784,18 @@ void _bug950Guard() {
     );
     // 等到那 2 行确实被摄入（自动选线程的判定就在同一轮 poll 里跑完），
     // 再断言「没有选中」——不靠固定睡眠，避免只是没等够就绿。
-    TexthookerTextThread? exactThread;
-    for (int i = 0; i < 200; i++) {
+    TexthookerTextThread? thread77() {
       final Iterable<TexthookerTextThread> found = service.textThreads.where(
         (TexthookerTextThread t) => t.nativeThreadId == 77,
       );
-      exactThread = found.isEmpty ? null : found.first;
-      if ((exactThread?.observedLineCount ?? 0) >= 2) break;
-      await Future<void>.delayed(const Duration(milliseconds: 5));
+      return found.isEmpty ? null : found.first;
     }
+
+    await untilReal(
+      () => (thread77()?.observedLineCount ?? 0) >= 2,
+      what: 'native text thread 77 observed 2 lines',
+    );
+    final TexthookerTextThread? exactThread = thread77();
     expect(exactThread, isNotNull);
     expect(exactThread!.observedLineCount, 2);
     expect(isEngineExactTextThread(exactThread), isTrue);
@@ -5002,12 +5005,13 @@ void _bug950Guard() {
         const ExternalWindowInfo(hwnd: 8, pid: 909, title: 'Unity'),
       );
       // 等到最后一行确实被摄入（自动选线程的判定就在同一轮 poll 里跑完）。
-      for (int i = 0; i < 200; i++) {
-        final Iterable<TexthookerTextThread> preview = service.textThreads
-            .where((TexthookerTextThread t) => t.nativeThreadId == 300);
-        if (preview.isNotEmpty && preview.first.observedLineCount >= 12) break;
-        await Future<void>.delayed(const Duration(milliseconds: 5));
-      }
+      await untilReal(
+        () => service.textThreads.any(
+          (TexthookerTextThread t) =>
+              t.nativeThreadId == 300 && t.observedLineCount >= 12,
+        ),
+        what: 'native text thread 300 observed 12 lines',
+      );
       final TexthookerTextThread preview = service.textThreads.firstWhere(
         (TexthookerTextThread t) => t.nativeThreadId == 300,
       );
