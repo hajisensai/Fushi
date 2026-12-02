@@ -59,7 +59,7 @@ void main() {
       );
       expect(hit, isNotNull);
       expect(hit!.anidbFileId, 200);
-      expect(hit.filePath, '/v/Show.mkv');
+      expect(rootRegistry.readPathNullable(hit.filePath), '/v/Show.mkv');
       expect(hit.missAttempts, 0);
       final AnidbFileIdentityRow? miss = await migrated.anidbFileIdentityByHash(
         ed2k: 'ffffffffffffffffffffffffffffffff',

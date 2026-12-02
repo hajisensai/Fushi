@@ -83,7 +83,10 @@ void main() {
         .get();
     expect(books, hasLength(1), reason: '迁移丢一行就是丢一部片子');
     expect(books.single.title, '某电影');
-    expect(books.single.videoPath, r'D:\media\movie.mkv');
+    expect(
+      rootRegistry.readPathNullable(books.single.videoPath),
+      r'D:\media\movie.mkv',
+    );
 
     final List<VideoFileSpecRow> specs = await migrated
         .select(migrated.videoFileSpecs)
@@ -124,7 +127,7 @@ void main() {
 
     final VideoFileSpecRow row =
         (await migrated.select(migrated.videoFileSpecs).get()).single;
-    expect(row.filePath, r'D:\media\movie.mkv');
+    expect(rootRegistry.readPathNullable(row.filePath), r'D:\media\movie.mkv');
     expect(row.width, 3840);
     expect(row.height, 2160);
     expect(row.colorTransfer, 'smpte2084');

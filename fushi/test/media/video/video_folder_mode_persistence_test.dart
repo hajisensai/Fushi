@@ -45,7 +45,10 @@ void main() {
       final VideoBookRow book = (await db.allVideoBooks()).single;
       expect(book.sourceId, isNull);
       expect(book.videoGroupingMode, 'series');
-      expect(book.videoPath, '/lessons/clip.mp4');
+      expect(
+        rootRegistry.readPathNullable(book.videoPath),
+        '/lessons/clip.mp4',
+      );
     },
   );
   test(

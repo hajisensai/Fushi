@@ -277,7 +277,7 @@ void main() {
         ep2Ja.path,
       );
       final VideoBookRow row = (await db.getVideoBookByBookUid('video/show'))!;
-      expect(row.videoPath, ep1.path);
+      expect(rootRegistry.readPathNullable(row.videoPath), ep1.path);
       expect(row.subtitleSource, isNull, reason: '行上的字幕源属于第 0 集');
       expect(await db.getCuesForBook('video/show'), isEmpty);
       expect(ep2.existsSync(), isTrue);

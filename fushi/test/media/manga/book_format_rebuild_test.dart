@@ -126,7 +126,11 @@ void main() {
     expect(after.chaptersJson, '[]');
     expect(after.coverPath, payload.images.first.url);
     expect(after.mangaReadingMode, isNull, reason: 'null = 跟随页图比例自动判定');
-    expect(after.extractDir, bookDir, reason: '三种格式共用同一个书目录');
+    expect(
+      rootRegistry.readPathNullable(after.extractDir),
+      bookDir,
+      reason: '三种格式共用同一个书目录',
+    );
     expect(after.author, '作者');
   });
 

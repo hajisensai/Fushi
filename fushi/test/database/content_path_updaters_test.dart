@@ -35,7 +35,10 @@ void main() {
 
       final row = await db.getEpubBook('Bk');
       expect(row!.epubPath, '/new/fushi_books/Bk/original.epub');
-      expect(row.extractDir, '/new/fushi_books/Bk');
+      expect(
+        rootRegistry.readPathNullable(row.extractDir),
+        '/new/fushi_books/Bk',
+      );
       expect(row.coverPath, '/new/fushi_books/Bk/cover.jpg');
       expect(row.title, 'Bk', reason: 'non-path columns untouched');
     });
@@ -59,7 +62,11 @@ void main() {
 
       final row = await db.getEpubBook('Bk');
       expect(row!.epubPath, '/new/Bk.epub');
-      expect(row.extractDir, '/old/Bk', reason: 'null → unchanged');
+      expect(
+        rootRegistry.readPathNullable(row.extractDir),
+        '/old/Bk',
+        reason: 'null → unchanged',
+      );
       expect(row.coverPath, '/old/cover.jpg', reason: 'null → unchanged');
     });
   });
@@ -85,9 +92,15 @@ void main() {
       );
 
       final row = await db.getAudiobookByBookKey('Bk');
-      expect(row!.audioRoot, '/new/audiobooks/h');
+      expect(
+        rootRegistry.readPathNullable(row!.audioRoot),
+        '/new/audiobooks/h',
+      );
       expect(row.audioPathsJson, '["/new/audiobooks/h/a.mp3"]');
-      expect(row.alignmentPath, '/new/audiobooks/h/align.srt');
+      expect(
+        rootRegistry.readPathNullable(row.alignmentPath),
+        '/new/audiobooks/h/align.srt',
+      );
       expect(row.alignmentFormat, 'srt', reason: 'non-path column untouched');
     });
   });

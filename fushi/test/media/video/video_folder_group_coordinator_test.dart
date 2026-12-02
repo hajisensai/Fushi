@@ -270,7 +270,7 @@ void main() {
     final VideoBookRow second = (await repository.getByBookUid('show-02'))!;
     expect(first.sourceId, sourceId);
     expect(first.lastPositionMs, 111);
-    expect(first.coverPath, '/covers/e01.jpg');
+    expect(rootRegistry.readPathNullable(first.coverPath), '/covers/e01.jpg');
     expect(first.subtitleSource, '/library/Show S01E01.srt');
     expect(second.sourceId, otherSourceId, reason: '不得抢占其它来源的既有归属');
     expect(second.lastPositionMs, 222);
@@ -648,7 +648,7 @@ void main() {
       for (final MediaCollectionRow c in await db.getAllMediaCollections()) {
         if (c.name == '聖域') {
           expect(c.collectionType, 'collection');
-          expect(c.sourceFolderPath, albumB);
+          expect(rootRegistry.readPathNullable(c.sourceFolderPath), albumB);
         }
       }
       final VideoFolderGroupSummary rescan = await coordinator.groupPaths(

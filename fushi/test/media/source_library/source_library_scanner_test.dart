@@ -770,9 +770,13 @@ void main() {
 
       expect(summary.error, isNull);
       final List<VideoBookRow> videos = await VideoBookRepository(db).listAll();
-      expect(videos.map((VideoBookRow v) => v.videoPath), <String>[
-        p.join(tmp.path, 'Show', 'ep01.mp4'),
-      ], reason: 'no audio file becomes a video row');
+      expect(
+        videos.map(
+          (VideoBookRow v) => rootRegistry.readPathNullable(v.videoPath),
+        ),
+        <String>[p.join(tmp.path, 'Show', 'ep01.mp4')],
+        reason: 'no audio file becomes a video row',
+      );
       // 广播剧目录整棵登记成一个递归音乐来源；与视频同目录的 ep01.flac（外挂音轨）不收。
       expect(registered, <({String rootPath, bool recursive})>[
         (rootPath: p.join(tmp.path, 'Drama CD'), recursive: true),
@@ -812,7 +816,10 @@ void main() {
           sid,
           reason: 'scanned video must be backfilled with its source id',
         );
-        expect(videos.single.videoPath, p.join(tmp.path, 'movie.mp4'));
+        expect(
+          rootRegistry.readPathNullable(videos.single.videoPath),
+          p.join(tmp.path, 'movie.mp4'),
+        );
         expect(videos.single.subtitleSource, p.join(tmp.path, 'movie.srt'));
         // Sidecar srt was parsed into cues.
         final List<AudioCueRow> cues = await db.getCuesForBook(

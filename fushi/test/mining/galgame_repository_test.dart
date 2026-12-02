@@ -205,7 +205,7 @@ void main() {
         expect(repo.byId('g1')!.userRating, 8.5);
 
         await repo.setCoverPath('g1', r'Z:\cover.png');
-        expect(repo.byId('g1')!.coverPath, r'Z:\cover.png');
+        expect(repo.byId('g1'!.coverPath), r'Z:\cover.png');
         await repo.setCoverPath('g1', '');
         expect(repo.byId('g1')!.coverPath, isNull);
 

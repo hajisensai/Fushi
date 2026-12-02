@@ -163,7 +163,9 @@ void main() {
       final List<VideoBookRow> rows = await VideoBookRepository(db).listAll();
       expect(rows, hasLength(3));
       expect(
-        rows.map((VideoBookRow r) => r.coverPath),
+        rows.map(
+          (VideoBookRow r) => rootRegistry.readPathNullable(r.coverPath),
+        ),
         everyElement(isNull),
         reason: '留空封面 = 交给补齐产线的信号',
       );

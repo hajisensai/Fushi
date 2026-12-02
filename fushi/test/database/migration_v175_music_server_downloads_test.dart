@@ -83,7 +83,7 @@ void main() {
     );
     final MusicServerDownloadRow row = (await migrated
         .listMusicServerDownloadsOf(<String>['srv-a']))['srv-a']!;
-    expect(row.filePath, '/music/a.flac');
+    expect(rootRegistry.readPathNullable(row.filePath), '/music/a.flac');
     expect(row.downloadedAt, 9);
     // 已在库：入库时刻不变。
     expect((await migrated.getMusicRemoteTrack('srv-a'))?.libraryAddedAt, 5);
@@ -188,7 +188,7 @@ void main() {
 
       final List<MusicServerDownloadRow> gone = await db
           .deleteMusicServerDownloads(<String>['srv-x']);
-      expect(gone.single.filePath, '/m/x.flac');
+      expect(rootRegistry.readPathNullable(gone.single.filePath), '/m/x.flac');
       expect(
         (await db.listMusicServerDownloadsOf(<String>[
           'srv-x',

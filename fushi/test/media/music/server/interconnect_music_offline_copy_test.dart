@@ -181,7 +181,7 @@ void main() {
     ));
     expect(host.covers.single, contains('/covers/'));
     final MusicServerDownloadRow row = index.rowOf('host-uid')!;
-    expect(row.coverPath, endsWith('cover.jpg'));
+    expect(rootRegistry.readPathNullable(row.coverPath), endsWith('cover.jpg'));
     expect(row.serverKind, MusicServerKind.fushiHost.wire);
     expect(savedLyrics.single.trackUid, 'host-uid');
     expect(savedLyrics.single.lyrics?.offsetMs, 250);

@@ -383,7 +383,10 @@ void main() {
           'video/film',
         );
         expect(row, isNotNull);
-        expect(row!.videoPath, startsWith(dstVideos));
+        expect(
+          rootRegistry.readPathNullable(row!.videoPath),
+          startsWith(dstVideos),
+        );
         expect(
           File(rootRegistry.readPathOrEmpty(row.videoPath)).readAsStringSync(),
           'MP4',

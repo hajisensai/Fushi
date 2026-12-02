@@ -297,7 +297,10 @@ void main() {
       expect(result.missing, <String>['host/t9']);
       final VideoBookRow row = (await db.getVideoBookByBookUid('host/t1'))!;
       expect(row.title, 'Main feature');
-      expect(row.videoPath, p.join(root, 'BDMV', 'PLAYLIST', '00001.mpls'));
+      expect(
+        rootRegistry.readPathNullable(row.videoPath),
+        p.join(root, 'BDMV', 'PLAYLIST', '00001.mpls'),
+      );
       expect(
         discRootForMemberPath(rootRegistry.readPathOrEmpty(row.videoPath)),
         root,

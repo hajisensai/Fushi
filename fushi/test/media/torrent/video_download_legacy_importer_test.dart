@@ -290,12 +290,18 @@ void main() {
     expect(job.backendProfileId, 'default');
     expect(job.fingerprint, 'qb:local-instance');
     expect(job.torrentHash, legacy.id);
-    expect(job.observedSavePath, r'Z:\downloads\Example Show');
+    expect(
+      rootRegistry.readPathNullable(job.observedSavePath),
+      r'Z:\downloads\Example Show',
+    );
 
     final VideoDownloadJobSubtitleRow subtitle =
         (await database.getVideoDownloadJobSubtitles(job.jobId)).single;
     expect(subtitle.status, VideoDownloadJobSubtitleStatus.staged);
-    expect(subtitle.stagedPath, subtitleFile.path);
+    expect(
+      rootRegistry.readPathNullable(subtitle.stagedPath),
+      subtitleFile.path,
+    );
     expect(subtitle.finalPath, isNull);
   });
 

@@ -149,7 +149,7 @@ void main() {
       );
 
       final VideoBookRow row = (await repo.getByBookUid('video/relocated'))!;
-      expect(row.videoPath, '/new/movie.mp4');
+      expect(rootRegistry.readPathNullable(row.videoPath), '/new/movie.mp4');
       expect(row.subtitleSource, '/new/movie.srt');
       expect(row.title, 'Relocated');
       expect(row.lastPositionMs, 1234);
@@ -182,7 +182,7 @@ void main() {
     );
 
     final VideoBookRow row = (await repo.getByBookUid('video/relink'))!;
-    expect(row.videoPath, '/new/real/movie.mp4');
+    expect(rootRegistry.readPathNullable(row.videoPath), '/new/real/movie.mp4');
     expect(row.subtitleSource, '/keep/movie.srt');
     expect(row.audioTrackId, 'aid1');
     expect(row.lastPositionMs, 4321);

@@ -599,7 +599,10 @@ void main() {
       isTrue,
     );
     final AudiobookRow? registered = await db.getAudiobookByBookKey(bookKey);
-    expect(registered!.alignmentPath, dramaFile.absolute.path);
+    expect(
+      rootRegistry.readPathNullable(registered!.alignmentPath),
+      dramaFile.absolute.path,
+    );
     expect((await repo.findByBookKey(bookKey))!.audioPaths, dramaPaths);
     expect(session.stopped, isEmpty);
     expect(

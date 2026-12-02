@@ -166,9 +166,18 @@ void main() {
         expect(await repo.repairMovedPaths(audiobooksRoot: root.path), 1);
 
         final SrtBookRow? row = await db.getSrtBookByUid('srtbook_1');
-        expect(row!.audioRoot, p.join(root.path, 'u1'));
-        expect(row.srtPath, p.join(root.path, 'u1', 'sub.srt'));
-        expect(row.coverPath, p.join(root.path, 'u1', 'cover.jpg'));
+        expect(
+          rootRegistry.readPathNullable(row!.audioRoot),
+          p.join(root.path, 'u1'),
+        );
+        expect(
+          rootRegistry.readPathNullable(row.srtPath),
+          p.join(root.path, 'u1', 'sub.srt'),
+        );
+        expect(
+          rootRegistry.readPathNullable(row.coverPath),
+          p.join(root.path, 'u1', 'cover.jpg'),
+        );
         expect(jsonDecode(row.audioPathsJson!), <String>[
           p.join(root.path, 'u1', '01.mp3'),
           p.join(root.path, 'u1', '02.mp3'),
@@ -229,7 +238,7 @@ void main() {
         expect(jsonDecode(row!.audioPathsJson!), <String>[
           '$old/01.mp3',
         ], reason: '保持原值，让用户手动重定位');
-        expect(row.srtPath, '$old/sub.srt');
+        expect(rootRegistry.readPathNullable(row.srtPath), '$old/sub.srt');
       },
     );
 
@@ -264,7 +273,7 @@ void main() {
         );
         expect(rootResolved, isFalse, reason: '健康库不得解析 documents 根');
         final SrtBookRow? row = await db.getSrtBookByUid('srtbook_1');
-        expect(row!.srtPath, goodSrt);
+        expect(rootRegistry.readPathNullable(row!.srtPath), goodSrt);
         expect(jsonDecode(row.audioPathsJson!), <String>[goodMp3]);
       },
     );
@@ -324,7 +333,7 @@ void main() {
 
         final SrtBookRow? row = await db.getSrtBookByUid('srtbook_1');
         expect(
-          row!.srtPath,
+          rootRegistry.readPathNullable(row!.srtPath),
           p.join(root.path, 'u1', 'sub.srt'),
           reason: '修复必须落库，否则每次列出都要重扫',
         );

@@ -184,7 +184,7 @@ void main() {
       expect(outcome.status, RelocateStatus.success);
       final String renamed = p.join(root, 'Show', 'Show - 01.mkv');
       final VideoBookRow book = await _book(db, 'video/ep01');
-      expect(book.videoPath, renamed);
+      expect(rootRegistry.readPathNullable(book.videoPath), renamed);
       expect(
         book.subtitleSource,
         p.join(root, 'Show', 'ep01.zh.srt'),
@@ -239,7 +239,10 @@ void main() {
       expect(outcome.rowsMigrated, 1, reason: '返回值仍只计库行');
 
       final VideoBookRow book = await _book(db, 'video/ep01');
-      expect(book.videoPath, p.join(moved, 'Show', 'ep01.mkv'));
+      expect(
+        rootRegistry.readPathNullable(book.videoPath),
+        p.join(moved, 'Show', 'ep01.mkv'),
+      );
       expect(
         book.subtitleSource,
         p.join(root, 'Show', 'ep01.zh.srt'),

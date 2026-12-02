@@ -669,11 +669,14 @@ void main() {
       expect(backend.moveStorageCalls, 0);
       final VideoDownloadJobFileRow jobFile =
           (await environment.database.getVideoDownloadJobFiles(jobId)).single;
-      expect(jobFile.finalAbsolutePath, video.path);
+      expect(
+        rootRegistry.readPathNullable(jobFile.finalAbsolutePath),
+        video.path,
+      );
       expect(jobFile.status, VideoDownloadJobFileStatus.imported);
       final VideoBookRow book =
           (await environment.database.allVideoBooks()).single;
-      expect(book.videoPath, video.path);
+      expect(rootRegistry.readPathNullable(book.videoPath), video.path);
       expect(book.sourceId, isNull, reason: '旧任务保持手动导入的无来源语义');
       final File sidecar = File(
         p.join(downloadDirectory.path, 'Show.S01E01.zh.srt'),
@@ -685,8 +688,8 @@ void main() {
             jobId,
           )).single;
       expect(subtitle.status, VideoDownloadJobSubtitleStatus.placed);
-      expect(subtitle.stagedPath, staged.path);
-      expect(subtitle.finalPath, sidecar.path);
+      expect(rootRegistry.readPathNullable(subtitle.stagedPath), staged.path);
+      expect(rootRegistry.readPathNullable(subtitle.finalPath), sidecar.path);
     },
   );
 
@@ -1427,7 +1430,7 @@ void main() {
             jobId,
           )).single;
       expect(subtitle.status, VideoDownloadJobSubtitleStatus.placed);
-      expect(subtitle.finalPath, installed.path);
+      expect(rootRegistry.readPathNullable(subtitle.finalPath), installed.path);
       expect(subtitleProvider.searchCalls, 1);
       expect(subtitleProvider.downloadCalls, 1);
       final List<FileSystemEntity> sidecars = (await season.list().toList())
@@ -1519,7 +1522,10 @@ void main() {
         expect(backend.renameFileCalls, 1);
         final VideoBookRow book = (await environment.database.allVideoBooks())
             .singleWhere((VideoBookRow r) => r.bookUid == 'video/relocate-e02');
-        expect(book.videoPath, p.join(saveRoot, 'Show', 'Show - 02.mkv'));
+        expect(
+          rootRegistry.readPathNullable(book.videoPath),
+          p.join(saveRoot, 'Show', 'Show - 02.mkv'),
+        );
       },
     );
 
@@ -1656,7 +1662,7 @@ void main() {
           )).single;
       expect(subtitle.status, VideoDownloadJobSubtitleStatus.placed);
       final String sidecar = p.join(folder.path, 'Show - 02.ja.srt');
-      expect(subtitle.finalPath, sidecar);
+      expect(rootRegistry.readPathNullable(subtitle.finalPath), sidecar);
       expect(await File(sidecar).readAsBytes(), aligned);
       expect(alignedFor, <String>[video.path]);
       expect(await stagedFile.readAsBytes(), staged, reason: '暂存件不被消费');
@@ -1770,7 +1776,7 @@ void main() {
             jobId,
           )).single;
       expect(subtitle.status, VideoDownloadJobSubtitleStatus.placed);
-      expect(subtitle.finalPath, sidecar.path);
+      expect(rootRegistry.readPathNullable(subtitle.finalPath), sidecar.path);
       expect(await sidecar.readAsBytes(), firstRunAligned);
       expect(alignerCalls, 0, reason: '认领上一轮的产物，不重新对轴');
       final List<String> names = <String>[
@@ -1897,7 +1903,7 @@ void main() {
             jobId,
           )).single;
       expect(subtitle.status, VideoDownloadJobSubtitleStatus.placed);
-      expect(subtitle.finalPath, installed.path);
+      expect(rootRegistry.readPathNullable(subtitle.finalPath), installed.path);
       expect(subtitleProvider.searchCalls, 1);
       expect(subtitleProvider.downloadCalls, 1);
       final List<FileSystemEntity> sidecars = (await season.list().toList())
@@ -2010,7 +2016,7 @@ void main() {
       expect(subtitle.status, VideoDownloadJobSubtitleStatus.placed);
       expect(subtitle.originalFileName, 'Show.S01E02.zh.ass');
       expect(
-        subtitle.finalPath,
+        rootRegistry.readPathNullable(subtitle.finalPath),
         p.join(season.path, 'Show (2026) - S01E02.zh-cn.ass'),
       );
       expect(

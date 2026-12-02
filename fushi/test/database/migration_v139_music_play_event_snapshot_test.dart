@@ -191,7 +191,10 @@ void main() {
       expect(plugin.event.path, 'fushi-music-plugin://demo/123');
       expect(plugin.event.title, '夜に駆ける');
       expect(plugin.event.durationMs, 261000);
-      expect(plugin.event.coverPath, 'https://img.example/cover.jpg');
+      expect(
+        rootRegistry.readPathNullable(plugin.event.coverPath),
+        'https://img.example/cover.jpg',
+      );
 
       expect(plays[2].track?.trackUid, 'local2');
       expect(plays[3].track, isNull);

@@ -155,7 +155,10 @@ void main() {
       isNotNull,
       reason: 'real audiobook (with alignment) must never be deleted',
     );
-    expect(abRow!.alignmentPath, '/abs/persist/A/aligned.srt');
+    expect(
+      rootRegistry.readPathNullable(abRow!.alignmentPath),
+      '/abs/persist/A/aligned.srt',
+    );
   });
 
   test(

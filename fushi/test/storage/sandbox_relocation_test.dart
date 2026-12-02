@@ -163,7 +163,7 @@ void main() {
       expect(outcome.source, SandboxRelocationSource.derivedFromData);
 
       final EpubBookRow row = (await db.getAllEpubBooks()).single;
-      expect(row.extractDir, isNot(staleDir));
+      expect(rootRegistry.readPathNullable(row.extractDir), isNot(staleDir));
       expect(
         Directory(rootRegistry.readPathOrEmpty(row.extractDir)).existsSync(),
         isTrue,
@@ -295,7 +295,7 @@ void main() {
         (EpubBookRow r) => r.bookKey == 'external1',
       );
       expect(
-        kept.extractDir,
+        rootRegistry.readPathNullable(kept.extractDir),
         external.path,
         reason: '数据根之外的路径不在重基作用域内，改它就是数据损坏',
       );
@@ -334,7 +334,7 @@ void main() {
         (EpubBookRow r) => r.bookKey == 'foreign1',
       );
       expect(
-        kept.extractDir,
+        rootRegistry.readPathNullable(kept.extractDir),
         foreign.path,
         reason:
             'MyNasLibrary 不是 Fushi 的顶层项，重基不该碰它 —— '

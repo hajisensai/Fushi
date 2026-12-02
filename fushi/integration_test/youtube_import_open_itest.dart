@@ -102,7 +102,7 @@ void main() {
         final String uid = bookUid! as String;
         final VideoBookRow? row = await repo.getByBookUid(uid);
         expect(row, isNotNull, reason: '流媒体书应已落库');
-        expect(row!.videoPath, _kUrl);
+        expect(rootRegistry.readPathNullable(row!.videoPath), _kUrl);
         debugPrint(
           '[yt-import] imported uid=$uid title="${row.title}" '
           'cover=${row.coverPath}',

@@ -126,7 +126,10 @@ void main() {
       try {
         final book = await dstDb.getEpubBook('Bk');
         expect(book!.epubPath, p.join(dstBooks, 'Bk', 'original.epub'));
-        expect(book.extractDir, p.join(dstBooks, 'Bk'));
+        expect(
+          rootRegistry.readPathNullable(book.extractDir),
+          p.join(dstBooks, 'Bk'),
+        );
         expect(book.coverPath, p.join(dstBooks, 'Bk', 'cover.jpg'));
         expect(
           File(book.epubPath).existsSync(),
@@ -135,8 +138,14 @@ void main() {
         );
 
         final ab = await dstDb.getAudiobookByBookKey('Bk');
-        expect(ab!.audioRoot, p.join(dstAudio, 'h'));
-        expect(ab.alignmentPath, p.join(dstAudio, 'h', 'align.srt'));
+        expect(
+          rootRegistry.readPathNullable(ab!.audioRoot),
+          p.join(dstAudio, 'h'),
+        );
+        expect(
+          rootRegistry.readPathNullable(ab.alignmentPath),
+          p.join(dstAudio, 'h', 'align.srt'),
+        );
         final List<dynamic> audioPaths =
             jsonDecode(ab.audioPathsJson!) as List<dynamic>;
         expect(audioPaths, [p.join(dstAudio, 'h', 'a.mp3')]);

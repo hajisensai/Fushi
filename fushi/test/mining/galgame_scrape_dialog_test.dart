@@ -348,7 +348,7 @@ void main() {
 
     expect(outcome, GalgameCandidateCoverOutcome.noCover);
     expect(http.requests, 0);
-    expect(repo.byId('g1')!.coverPath, oldCover.path);
+    expect(repo.byId('g1'!.coverPath), oldCover.path);
     expect(await repo.sourcesOf('g1'), isEmpty);
   });
 
@@ -385,7 +385,7 @@ void main() {
         );
 
     expect(outcome, GalgameCandidateCoverOutcome.failed);
-    expect(repo.byId('g1')!.coverPath, oldCover.path);
+    expect(repo.byId('g1'!.coverPath), oldCover.path);
     expect(oldCover.readAsBytesSync(), <int>[1, 2, 3]);
     expect(await repo.sourcesOf('g1'), isEmpty);
   });
@@ -428,7 +428,7 @@ void main() {
 
     expect(applied, isTrue);
     expect(await repo.sourcesOf('g1'), hasLength(1));
-    expect(repo.byId('g1')!.coverPath, oldCover.path);
+    expect(repo.byId('g1'!.coverPath), oldCover.path);
     expect(http.requests, 0);
   });
 
@@ -483,7 +483,7 @@ void main() {
       reason: '封面下载失败不得打断刮削流程（元数据已成功）。',
     );
     expect(await applied(), isTrue);
-    expect(repo.byId('g1')!.coverPath, cover.path, reason: '下载失败时旧封面必须原样保留。');
+    expect(repo.byId('g1'!.coverPath), cover.path, reason: '下载失败时旧封面必须原样保留。');
     expect(cover.readAsBytesSync(), <int>[1, 2, 3]);
     await tester.pump(const Duration(seconds: 4)); // 放掉桌面 toast 计时器
   });

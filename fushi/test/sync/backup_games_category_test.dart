@@ -470,7 +470,10 @@ void main() {
     try {
       final List<GalgameRow> games = await cur.getAllGalgames();
       expect(games, hasLength(1));
-      expect(games.single.coverPath, p.join(curCovers, 'G1.png'));
+      expect(
+        rootRegistry.readPathNullable(games.single.coverPath),
+        p.join(curCovers, 'G1.png'),
+      );
       expect(File(p.join(curCovers, 'G1.png')).existsSync(), isTrue);
       expect(await countRows(cur, 'galgame_sessions'), 1);
     } finally {
@@ -621,11 +624,15 @@ void main() {
         'G2',
       }, reason: 'G1 与 T1 同刮削身份 → 去重不插；G2 独有 → 插入');
       final GalgameRow t1 = games.singleWhere((GalgameRow g) => g.id == 'T1');
-      expect(t1.coverPath, p.join(curCovers, 'T1.jpg'), reason: '目标自己的行原样保留');
-      expect(t1.exePath, r'E:\gal\one\one.exe');
+      expect(
+        rootRegistry.readPathNullable(t1.coverPath),
+        p.join(curCovers, 'T1.jpg'),
+        reason: '目标自己的行原样保留',
+      );
+      expect(rootRegistry.readPathNullable(t1.exePath), r'E:\gal\one\one.exe');
       final GalgameRow g2 = games.singleWhere((GalgameRow g) => g.id == 'G2');
       expect(
-        g2.coverPath,
+        rootRegistry.readPathNullable(g2.coverPath),
         p.join(curCovers, 'G2.png'),
         reason: '新插入行的 cover_path 重定位到本机 game_covers',
       );

@@ -104,9 +104,18 @@ void main() {
       try {
         final SrtBookRow? row = await dstDb.getSrtBookByUid('srtbook_1');
         expect(row, isNotNull);
-        expect(row!.audioRoot, p.join(dstAudio, 'u1'));
-        expect(row.srtPath, p.join(dstAudio, 'u1', 'sub.srt'));
-        expect(row.coverPath, p.join(dstAudio, 'u1', 'cover.jpg'));
+        expect(
+          rootRegistry.readPathNullable(row!.audioRoot),
+          p.join(dstAudio, 'u1'),
+        );
+        expect(
+          rootRegistry.readPathNullable(row.srtPath),
+          p.join(dstAudio, 'u1', 'sub.srt'),
+        );
+        expect(
+          rootRegistry.readPathNullable(row.coverPath),
+          p.join(dstAudio, 'u1', 'cover.jpg'),
+        );
         expect(jsonDecode(row.audioPathsJson!), <String>[
           p.join(dstAudio, 'u1', '01.mp3'),
           p.join(dstAudio, 'u1', '02.mp3'),
@@ -144,9 +153,18 @@ void main() {
     final FushiDatabase dstDb = FushiDatabase.forTestingDirectory(dstDbDir);
     try {
       final SrtBookRow? row = await dstDb.getSrtBookByUid('srtbook_1');
-      expect(row!.srtPath, p.join(dstAudio, 'u1', 'sub.srt'));
-      expect(row.audioRoot, p.join(dstAudio, 'u1'));
-      expect(row.coverPath, p.join(dstAudio, 'u1', 'cover.jpg'));
+      expect(
+        rootRegistry.readPathNullable(row!.srtPath),
+        p.join(dstAudio, 'u1', 'sub.srt'),
+      );
+      expect(
+        rootRegistry.readPathNullable(row.audioRoot),
+        p.join(dstAudio, 'u1'),
+      );
+      expect(
+        rootRegistry.readPathNullable(row.coverPath),
+        p.join(dstAudio, 'u1', 'cover.jpg'),
+      );
       expect(jsonDecode(row.audioPathsJson!), <String>[
         p.join(dstAudio, 'u1', '01.mp3'),
         p.join(dstAudio, 'u1', '02.mp3'),
@@ -180,8 +198,14 @@ void main() {
       final SrtBookRow? row = await dstDb.getSrtBookByUid('srtbook_1');
       expect(row, isNotNull, reason: '坏 JSON 不得让整次导入失败');
       expect(row!.audioPathsJson, '{not json at all', reason: '坏值原样保留');
-      expect(row.srtPath, p.join(dstAudio, 'u1', 'sub.srt'));
-      expect(row.coverPath, p.join(dstAudio, 'u1', 'cover.jpg'));
+      expect(
+        rootRegistry.readPathNullable(row.srtPath),
+        p.join(dstAudio, 'u1', 'sub.srt'),
+      );
+      expect(
+        rootRegistry.readPathNullable(row.coverPath),
+        p.join(dstAudio, 'u1', 'cover.jpg'),
+      );
     } finally {
       await dstDb.close();
     }

@@ -165,7 +165,7 @@ void main() {
     final VideoDownloadJobSubtitleRow after = await row('ep3');
     expect(report.installed, 1);
     expect(after.status, VideoDownloadJobSubtitleStatus.placed);
-    expect(after.finalPath, sidecar);
+    expect(rootRegistry.readPathNullable(after.finalPath), sidecar);
     expect(after.language, 'ja');
     expect(after.error, isNull);
   });

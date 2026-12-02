@@ -430,7 +430,7 @@ void main() {
   test('新条目直接落 <下载根>/manga/<bookKey>，带 chapters/ 与占位 manga.json', () async {
     final EpubBookRow row = await service.add(entryFor(chapters: chapters));
     expect(
-      row.extractDir,
+      rootRegistry.readPathNullable(row.extractDir),
       p.join(root.path, 'anime_downloads', 'content', 'manga', row.bookKey),
       reason: '没改过下载目录时落默认下载根 <documents>/anime_downloads/content',
     );
@@ -473,7 +473,7 @@ void main() {
     );
 
     expect(
-      migrated.extractDir,
+      rootRegistry.readPathNullable(migrated.extractDir),
       p.join(root.path, 'anime_downloads', 'content', 'manga', added.bookKey),
     );
     expect(migrated.uid, added.uid, reason: '身份不变，进度零迁移');

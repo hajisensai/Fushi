@@ -259,7 +259,7 @@ void main() {
       expect(row.subtitleId, subtitleId);
       expect(row.status, VideoDownloadJobSubtitleStatus.placed);
       final String sidecar = p.join(tmp.path, 'videos', 'Show - 03.ja.srt');
-      expect(row.finalPath, sidecar);
+      expect(rootRegistry.readPathNullable(row.finalPath), sidecar);
       expect(
         (await db.getVideoBookByBookUid(book.bookUid))!.subtitleSource,
         sidecar,

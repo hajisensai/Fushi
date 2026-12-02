@@ -303,10 +303,13 @@ void main() {
       final Map<String, VideoBookRow> rows = await _rowsByUid(db);
       final VideoBookRow row = rows['video/ep10']!;
       expect(rows.keys.toSet(), <String>{'video/ep10', 'playlist/mix'});
-      expect(row.videoPath, newFile);
+      expect(rootRegistry.readPathNullable(row.videoPath), newFile);
       expect(row.sourceId, sourceB.id, reason: '归属跟着文件走到源 B');
       expect(row.lastPositionMs, 4321);
-      expect(row.coverPath, p.join(newDir, 'ep10-poster.jpg'));
+      expect(
+        rootRegistry.readPathNullable(row.coverPath),
+        p.join(newDir, 'ep10-poster.jpg'),
+      );
       expect(row.subtitleSource, p.join(newDir, 'ep10.srt'));
       final List<Object?> entries =
           jsonDecode(rows['playlist/mix']!.playlistJson!) as List<Object?>;
@@ -572,7 +575,10 @@ void main() {
 
       rows = await _rowsByUid(db);
       expect(rows, hasLength(1));
-      expect(rows.values.single.videoPath, newFile);
+      expect(
+        rootRegistry.readPathNullable(rows.values.single.videoPath),
+        newFile,
+      );
       expect(rows.values.single.lastPositionMs, 9000);
     });
 

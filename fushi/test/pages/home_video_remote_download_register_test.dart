@@ -239,7 +239,7 @@ void main() {
       row.bookUid,
     );
     expect(
-      row.videoPath,
+      rootRegistry.readPathNullable(row.videoPath),
       '${pathProviderDir.path}/${'remote-clip'.hashCode}.mp4',
     );
   });
@@ -271,7 +271,10 @@ void main() {
     final VideoBookRow row =
         await repo.getByBookUid('remote-clip') as VideoBookRow;
     expect(row.title, 'Remote Clip Re-downloaded');
-    expect(row.videoPath, '/dl/remote-clip-2.mp4');
+    expect(
+      rootRegistry.readPathNullable(row.videoPath),
+      '/dl/remote-clip-2.mp4',
+    );
   });
 
   testWidgets('host 有外挂字幕时连带下载并解析成 cue 写入', (WidgetTester tester) async {

@@ -203,7 +203,10 @@ void main() {
     expect(row, isNotNull, reason: '快照按作品编号落 music_metadata_raw_snapshots');
 
     final MusicAlbumRow? album = await db.getMusicAlbum('asmr');
-    expect(album!.coverPath, endsWith('dlsite_$_rj.jpg'));
+    expect(
+      rootRegistry.readPathNullable(album!.coverPath),
+      endsWith('dlsite_$_rj.jpg'),
+    );
     expect(File(rootRegistry.readPath(album.coverPath!)).existsSync(), isTrue);
 
     // 再读缓存不发请求。

@@ -1498,7 +1498,11 @@ void main() {
 
         // 清单条目：相对路径按正斜杠解析、不编码、`..` 仍在来源内。
         expect(
-          videos.map((VideoBookRow v) => v.videoPath).toSet(),
+          videos
+              .map(
+                (VideoBookRow v) => rootRegistry.readPathNullable(v.videoPath),
+              )
+              .toSet(),
           containsAll(<String>['$root/Lists/clip 1.mkv', '$root/50% off.mkv']),
         );
 
@@ -1553,9 +1557,13 @@ void main() {
       });
 
       final List<VideoBookRow> videos = await VideoBookRepository(db).listAll();
-      expect(videos.map((VideoBookRow v) => v.videoPath), <String>[
-        'sftp://nas.local:22/srv/video/Movie.mkv',
-      ], reason: '端口缺省 22；重扫按路径去重，不生成 X (2)');
+      expect(
+        videos.map(
+          (VideoBookRow v) => rootRegistry.readPathNullable(v.videoPath),
+        ),
+        <String>['sftp://nas.local:22/srv/video/Movie.mkv'],
+        reason: '端口缺省 22；重扫按路径去重，不生成 X (2)',
+      );
       expect((await db.getMediaSourceById(sid))!.lastScanError, isNull);
     });
 
@@ -1600,7 +1608,10 @@ void main() {
           db,
         ).listAll()).single;
         const String urlRoot = 'sftp://nas.local:22';
-        expect(movie.videoPath, '$urlRoot/~/Videos/Movie.mkv');
+        expect(
+          rootRegistry.readPathNullable(movie.videoPath),
+          '$urlRoot/~/Videos/Movie.mkv',
+        );
         expect(
           sftpRemotePathOf(
             rootRegistry.readPathOrEmpty(movie.videoPath),

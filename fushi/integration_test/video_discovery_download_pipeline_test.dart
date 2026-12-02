@@ -207,7 +207,10 @@ void registerVideoDiscoveryDownloadPipelineTests() {
         isTrue,
       );
       expect(
-        jobFiles.map((VideoDownloadJobFileRow row) => row.finalAbsolutePath),
+        jobFiles.map(
+          (VideoDownloadJobFileRow row) =>
+              rootRegistry.readPathNullable(row.finalAbsolutePath),
+        ),
         contains(video.path),
       );
       final List<VideoDownloadJobSubtitleRow> subtitles = await database
@@ -221,7 +224,10 @@ void registerVideoDiscoveryDownloadPipelineTests() {
         isTrue,
       );
       expect(
-        subtitles.map((VideoDownloadJobSubtitleRow row) => row.finalPath),
+        subtitles.map(
+          (VideoDownloadJobSubtitleRow row) =>
+              rootRegistry.readPathNullable(row.finalPath),
+        ),
         contains(subtitle.path),
       );
 

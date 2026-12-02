@@ -229,7 +229,11 @@ void main() {
     final VideoBookRow first = (await db.getVideoBookByBookUid(
       'video/00001 (13)',
     ))!;
-    expect(first.videoPath, episodePath(disc1, 1), reason: '同一行，身份不变');
+    expect(
+      rootRegistry.readPathNullable(first.videoPath),
+      episodePath(disc1, 1),
+      reason: '同一行，身份不变',
+    );
     expect(first.title, '魔女の旅々　上巻 - 01');
     expect(first.lastPositionMs, 0);
     expect(first.completedAt, isNotNull);
@@ -366,7 +370,11 @@ void main() {
     final VideoBookRow untouched = (await db.getVideoBookByBookUid(
       'video/00001 (13)',
     ))!;
-    expect(untouched.videoPath, whole, reason: '被删的那张盘一行都不碰');
+    expect(
+      rootRegistry.readPathNullable(untouched.videoPath),
+      whole,
+      reason: '被删的那张盘一行都不碰',
+    );
     expect(
       (await db.allVideoBooks()).where(
         (VideoBookRow row) =>
@@ -408,7 +416,10 @@ void main() {
       for (int i = 1; i <= 6; i++) episodePath(disc1, i),
     ]);
     final VideoBookRow after = (await db.getVideoBookByBookUid(third.bookUid))!;
-    expect(after.videoPath, episodePath(disc1, 3));
+    expect(
+      rootRegistry.readPathNullable(after.videoPath),
+      episodePath(disc1, 3),
+    );
     expect(after.lastPositionMs, 300 * 1000);
     expect(await db.allVideoBooks(), hasLength(7));
   });
@@ -456,7 +467,11 @@ void main() {
     await import(<String>[disc1]);
     final String whole = p.join(disc1, 'BDMV', 'PLAYLIST', '00001.mpls');
     final VideoBookRow reverted = (await db.getVideoBookByBookUid(firstUid))!;
-    expect(reverted.videoPath, whole, reason: '同一行，身份不变');
+    expect(
+      rootRegistry.readPathNullable(reverted.videoPath),
+      whole,
+      reason: '同一行，身份不变',
+    );
     expect(reverted.title, '魔女の旅々　上巻');
     expect(reverted.completedAt, isNull, reason: '第 1 集看完不等于整卷看完');
     // 第 1、2 集共 1442 + 1422 = 2864 秒，断点在第 3 集的第 100 秒。
@@ -464,7 +479,10 @@ void main() {
     expect(reverted.lastPlayedAt, 1794318869583);
 
     final VideoBookRow third = (await db.getVideoBookByBookUid(thirdUid))!;
-    expect(third.videoPath, episodePath(disc1, 3));
+    expect(
+      rootRegistry.readPathNullable(third.videoPath),
+      episodePath(disc1, 3),
+    );
     expect(third.lastPositionMs, 100 * 1000);
     // 6 行分集里 1 行改回整卷、5 行留着，加 1 条特典：一行都没删。
     expect(await db.allVideoBooks(), hasLength(7));

@@ -114,7 +114,7 @@ void main() {
       expect(jsonDecode(abRow!.audioPathsJson!), <String>[
         audio.path,
       ], reason: 'audiobooks 行必须和配对 srt 行一起被修');
-      expect(abRow.alignmentPath, srt.path);
+      expect(rootRegistry.readPathNullable(abRow.alignmentPath), srt.path);
 
       final AudiobookSessionStartRequest? req = await AudiobookSessionLauncher(
         db,

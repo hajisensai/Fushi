@@ -588,7 +588,10 @@ void main() {
     final MusicAlbumRow albumA = snap.albums.firstWhere(
       (MusicAlbumRow a) => a.title == 'Album A',
     );
-    expect(albumA.coverPath, endsWith('cover.png'));
+    expect(
+      rootRegistry.readPathNullable(albumA.coverPath),
+      endsWith('cover.png'),
+    );
     expect(snap.tracksOfAlbum(albumA.albumUid), hasLength(2));
 
     // 第二遍：文件都没动 → 全部走 unchanged，一首都不重解析，也不软删。

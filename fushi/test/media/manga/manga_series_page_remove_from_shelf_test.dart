@@ -373,7 +373,7 @@ void main() {
       final EpubBookRow back = await reshelf.reshelve(scan.recoverable.single);
       expect(back.bookKey, bookKey, reason: 'bookKey 不变');
       expect(back.uid, bookUid, reason: 'uid 不变：卡片来源先按 uid 找书');
-      expect(back.extractDir, extractDir);
+      expect(rootRegistry.readPathNullable(back.extractDir), extractDir);
       expect((await reshelf.scan()).recoverable, isEmpty);
     });
   });

@@ -1080,7 +1080,10 @@ void main() {
     expect(r1, containsPair('durationMs', 2001));
     AudiobookRow? row = await db.getAudiobookByBookKey(bookKey);
     expect(row!.alignmentFormat, kMangaAlignmentFormat);
-    expect(row.alignmentPath, first.absolute.path);
+    expect(
+      rootRegistry.readPathNullable(row.alignmentPath),
+      first.absolute.path,
+    );
     expect(await db.getCuesForBook(bookKey), hasLength(2));
 
     final File second = await writeExternalManifest(
@@ -1113,7 +1116,10 @@ void main() {
 
     expect((await undoSecond()).status, OpUndoStatus.done);
     row = await db.getAudiobookByBookKey(bookKey);
-    expect(row!.alignmentPath, first.absolute.path);
+    expect(
+      rootRegistry.readPathNullable(row!.alignmentPath),
+      first.absolute.path,
+    );
     expect(jsonDecode(row.audioPathsJson!) as List<dynamic>, hasLength(2));
     final List<AudioCueRow> cues = await db.getCuesForBook(bookKey);
     expect(cues.map((AudioCueRow c) => c.cueText), <String>[

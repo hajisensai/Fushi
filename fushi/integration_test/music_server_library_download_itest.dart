@@ -157,7 +157,10 @@ void main() {
     for (final String uid in uids) {
       final MusicServerDownloadRow row = index.rowOf(uid)!;
       expect(File(rootRegistry.readPath(row.filePath)).existsSync(), isTrue);
-      expect(row.filePath, isNot(contains('api_key')));
+      expect(
+        rootRegistry.readPathNullable(row.filePath),
+        isNot(contains('api_key')),
+      );
       // ignore: avoid_print
       print('[itest] downloaded $uid -> ${row.filePath} (${row.sizeBytes} B)');
     }

@@ -296,8 +296,14 @@ void main() {
       unorderedEquals(<String>['auto', 'manual', 'user', 'external-auto']),
     );
     expect(books['auto']!.coverPath, isNull);
-    expect(books['manual']!.coverPath, coverFiles['manual']!.path);
-    expect(books['user']!.coverPath, coverFiles['user']!.path);
+    expect(
+      rootRegistry.readPathNullable(books['manual']!.coverPath),
+      coverFiles['manual']!.path,
+    );
+    expect(
+      rootRegistry.readPathNullable(books['user']!.coverPath),
+      coverFiles['user']!.path,
+    );
     expect(books['external-auto']!.coverPath, externalCover.path);
     for (final VideoBookRow book in books.values) {
       expect(book.lastPositionMs, 4321);
@@ -327,7 +333,10 @@ void main() {
     expect(collection.name, '用户合集');
     expect(collection.collectionType, 'playlist');
     expect(collection.audioTrackId, 'ja');
-    expect(collection.coverPath, modifiedPoster.path);
+    expect(
+      rootRegistry.readPathNullable(collection.coverPath),
+      modifiedPoster.path,
+    );
     expect(
       (await database.getCollectionItems(
         collectionId,
@@ -472,8 +481,14 @@ void main() {
       for (final VideoBookRow row in await database.allVideoBooks())
         row.bookUid: row,
     };
-    expect(books['ep01']!.coverPath, poster.path);
-    expect(books['legacy']!.coverPath, legacyCover.path);
+    expect(
+      rootRegistry.readPathNullable(books['ep01']!.coverPath),
+      poster.path,
+    );
+    expect(
+      rootRegistry.readPathNullable(books['legacy']!.coverPath),
+      legacyCover.path,
+    );
     expect(
       (await CoverMetaStore(coversDirectory).get('legacy'))!.origin,
       CoverOrigin.autoScraped,

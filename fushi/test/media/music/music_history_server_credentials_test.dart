@@ -339,7 +339,7 @@ void main() {
       coverPath: '/covers/a.jpg',
     );
     expect(musicPlayEventSnapshotOf(local).path, '/music/a.flac');
-    expect(musicPlayEventSnapshotOf(local).coverPath, '/covers/a.jpg');
+    expect(musicPlayEventSnapshotOf(local.coverPath), '/covers/a.jpg');
   });
 
   test('写入守门：调用方直接塞带凭据的地址也落不进库', () async {
@@ -472,7 +472,10 @@ void main() {
       'Tr-1',
     );
     expect(rows['weird']!.path, isNull);
-    expect(rows['weird']!.coverPath, 'https://img.example/plain.jpg');
+    expect(
+      rootRegistry.readPathNullable(rows['weird']!.coverPath),
+      'https://img.example/plain.jpg',
+    );
     expect(rows['plg']!.path, 'fushi-music-plugin://demo/1');
 
     // 存量行重播：占位里没服务器身份，按 uid 在当前配置里找回；同 id 的另一台服务器

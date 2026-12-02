@@ -376,14 +376,20 @@ void main() {
       expect(File(newSubtitle()).existsSync(), isTrue);
       expect(File(video).existsSync(), isFalse);
       final VideoBookRow row = await book('video/re');
-      expect(row.videoPath, p.normalize(newVideo()));
+      expect(
+        rootRegistry.readPathNullable(row.videoPath),
+        p.normalize(newVideo()),
+      );
       expect(row.subtitleSource, p.normalize(newSubtitle()));
       expect(row.secondarySubtitleSource, 'embedded:2');
       expect(row.lastPositionMs, 12345);
       final List<VideoFileSpecRow> specs = await db
           .select(db.videoFileSpecs)
           .get();
-      expect(specs.single.filePath, p.normalize(newVideo()));
+      expect(
+        rootRegistry.readPathNullable(specs.single.filePath),
+        p.normalize(newVideo()),
+      );
 
       final VideoFilenameOrganizeResult undo = await service.apply(
         result.undoPlan!,
@@ -462,7 +468,10 @@ void main() {
       final VideoDownloadJobFileRow jobFile =
           (await db.getVideoDownloadJobFiles('job')).single;
       expect(jobFile.currentRelativePath, 'Bocchi/${p.basename(newVideo())}');
-      expect(jobFile.finalAbsolutePath, p.normalize(newVideo()));
+      expect(
+        rootRegistry.readPathNullable(jobFile.finalAbsolutePath),
+        p.normalize(newVideo()),
+      );
 
       await service.apply(result.undoPlan!);
       expect(backend.renameCalls.last, 'abc123#0->Bocchi/${p.basename(video)}');
@@ -934,7 +943,10 @@ void main() {
       expect(Directory(p.join(root, 'dl')).existsSync(), isFalse);
       expect(Directory(root).existsSync(), isTrue, reason: '库根本身绝不删');
       final VideoBookRow row = await book('video/re');
-      expect(row.videoPath, p.normalize(newVideo()));
+      expect(
+        rootRegistry.readPathNullable(row.videoPath),
+        p.normalize(newVideo()),
+      );
       expect(row.subtitleSource, p.normalize(newSubtitle()));
       expect(row.lastPositionMs, 777);
 
@@ -1253,7 +1265,10 @@ void main() {
         p.normalize(newNfo),
       );
       final VideoBookRow row = await book('video/pl');
-      expect(row.videoPath, p.normalize(p.join(season, 'show 01.mkv')));
+      expect(
+        rootRegistry.readPathNullable(row.videoPath),
+        p.normalize(p.join(season, 'show 01.mkv')),
+      );
       final List<Object?> entries =
           jsonDecode(row.playlistJson!) as List<Object?>;
       expect((entries[1]! as Map<String, Object?>)['positionMs'], 22);

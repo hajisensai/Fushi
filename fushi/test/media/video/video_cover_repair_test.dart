@@ -91,10 +91,13 @@ void main() {
     final List<VideoBookRow> rows = await repo.listForShelf();
 
     // 返回行已指向当前根下真实文件。
-    expect(rows.single.coverPath, equals(realCover));
+    expect(
+      rootRegistry.readPathNullable(rows.single.coverPath),
+      equals(realCover),
+    );
     // DB 已被持久回写（再查一次不再是旧路径）。
     final VideoBookRow reread = (await db.allVideoBooks()).single;
-    expect(reread.coverPath, equals(realCover));
+    expect(rootRegistry.readPathNullable(reread.coverPath), equals(realCover));
   });
 
   test('封面文件在当前根也不存在 → 不改写，保持原值（真删除的封面留占位）', () async {
@@ -117,7 +120,10 @@ void main() {
     final List<VideoBookRow> rows = await VideoBookRepository(
       db,
     ).listForShelf();
-    expect(rows.single.coverPath, equals(staleCover));
+    expect(
+      rootRegistry.readPathNullable(rows.single.coverPath),
+      equals(staleCover),
+    );
   });
 
   test('封面文件本就存在于存储路径 → 原样返回，不触发写', () async {
@@ -137,7 +143,7 @@ void main() {
     final List<VideoBookRow> rows = await VideoBookRepository(
       db,
     ).listForShelf();
-    expect(rows.single.coverPath, equals(good));
+    expect(rootRegistry.readPathNullable(rows.single.coverPath), equals(good));
   });
 
   // video-17：目录外的封面（刮削写进 cover_path 的媒体目录 sidecar 海报，常在
@@ -163,7 +169,10 @@ void main() {
       probes,
     );
 
-    expect(rows.single.coverPath, equals(sidecar));
+    expect(
+      rootRegistry.readPathNullable(rows.single.coverPath),
+      equals(sidecar),
+    );
     expect(
       probes.paths,
       isNot(contains(sidecar)),
@@ -192,7 +201,10 @@ void main() {
       db,
     ).listForShelf();
 
-    expect(rows.single.coverPath, equals(sidecar));
+    expect(
+      rootRegistry.readPathNullable(rows.single.coverPath),
+      equals(sidecar),
+    );
     expect((await db.allVideoBooks()).single.coverPath, equals(sidecar));
   });
 

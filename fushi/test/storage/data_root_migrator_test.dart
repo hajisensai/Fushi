@@ -226,21 +226,39 @@ void main() {
         try {
           final EpubBookRow b = (await db.getAllEpubBooks()).single;
           expect(b.epubPath, startsWith(newDocs.path));
-          expect(b.extractDir, startsWith(newDocs.path));
+          expect(
+            rootRegistry.readPathNullable(b.extractDir),
+            startsWith(newDocs.path),
+          );
           expect(b.coverPath, startsWith(newDocs.path));
 
           final AudiobookRow a = (await db.getAllAudiobooks()).single;
-          expect(a.audioRoot, startsWith(newDocs.path));
-          expect(a.alignmentPath, startsWith(newDocs.path));
+          expect(
+            rootRegistry.readPathNullable(a.audioRoot),
+            startsWith(newDocs.path),
+          );
+          expect(
+            rootRegistry.readPathNullable(a.alignmentPath),
+            startsWith(newDocs.path),
+          );
           final List<dynamic> paths =
               jsonDecode(a.audioPathsJson!) as List<dynamic>;
           expect(paths.single as String, startsWith(newDocs.path));
 
           final SrtBookRow s = (await db.getAllSrtBooks()).single;
           expect(s.uid, equals('srtbook_1'));
-          expect(s.audioRoot, startsWith(newDocs.path));
-          expect(s.srtPath, startsWith(newDocs.path));
-          expect(s.coverPath, startsWith(newDocs.path));
+          expect(
+            rootRegistry.readPathNullable(s.audioRoot),
+            startsWith(newDocs.path),
+          );
+          expect(
+            rootRegistry.readPathNullable(s.srtPath),
+            startsWith(newDocs.path),
+          );
+          expect(
+            rootRegistry.readPathNullable(s.coverPath),
+            startsWith(newDocs.path),
+          );
           final List<dynamic> srtAudioPaths =
               jsonDecode(s.audioPathsJson!) as List<dynamic>;
           expect(srtAudioPaths.single as String, startsWith(newDocs.path));
@@ -248,12 +266,18 @@ void main() {
           // TODO-1255：video_books.cover_path 已 rebase 到新根（即便 video_path 是外部
           // 路径未变），且封面文件随迁移搬到新根。videoPath 是外部路径，仍留原位不变。
           final VideoBookRow vb = (await db.allVideoBooks()).single;
-          expect(vb.coverPath, startsWith(newDocs.path));
+          expect(
+            rootRegistry.readPathNullable(vb.coverPath),
+            startsWith(newDocs.path),
+          );
           expect(
             File(rootRegistry.readPath(vb.coverPath!)).existsSync(),
             isTrue,
           );
-          expect(vb.videoPath, equals(p.join('E:', 'anime', 'Bk.mkv')));
+          expect(
+            rootRegistry.readPathNullable(vb.videoPath),
+            equals(p.join('E:', 'anime', 'Bk.mkv')),
+          );
 
           final Map<String, String> prefs = await db.getAllPrefs();
           // local_audio_dbs rebased onto new support root.
@@ -359,20 +383,38 @@ void main() {
       try {
         final EpubBookRow b = (await db.getAllEpubBooks()).single;
         expect(b.epubPath, startsWith(oldDocsPath));
-        expect(b.extractDir, startsWith(oldDocsPath));
+        expect(
+          rootRegistry.readPathNullable(b.extractDir),
+          startsWith(oldDocsPath),
+        );
         expect(b.coverPath, startsWith(oldDocsPath));
 
         final AudiobookRow a = (await db.getAllAudiobooks()).single;
-        expect(a.audioRoot, startsWith(oldDocsPath));
-        expect(a.alignmentPath, startsWith(oldDocsPath));
+        expect(
+          rootRegistry.readPathNullable(a.audioRoot),
+          startsWith(oldDocsPath),
+        );
+        expect(
+          rootRegistry.readPathNullable(a.alignmentPath),
+          startsWith(oldDocsPath),
+        );
         final List<dynamic> audioPaths =
             jsonDecode(a.audioPathsJson!) as List<dynamic>;
         expect(audioPaths.single as String, startsWith(oldDocsPath));
 
         final SrtBookRow s = (await db.getAllSrtBooks()).single;
-        expect(s.audioRoot, startsWith(oldDocsPath));
-        expect(s.srtPath, startsWith(oldDocsPath));
-        expect(s.coverPath, startsWith(oldDocsPath));
+        expect(
+          rootRegistry.readPathNullable(s.audioRoot),
+          startsWith(oldDocsPath),
+        );
+        expect(
+          rootRegistry.readPathNullable(s.srtPath),
+          startsWith(oldDocsPath),
+        );
+        expect(
+          rootRegistry.readPathNullable(s.coverPath),
+          startsWith(oldDocsPath),
+        );
 
         final Map<String, String> prefs = await db.getAllPrefs();
         final List<dynamic> localAudio =
@@ -1237,7 +1279,10 @@ void main() {
       try {
         final EpubBookRow b = (await db.getAllEpubBooks()).single;
         expect(b.epubPath, startsWith(oldDocsPath));
-        expect(b.extractDir, startsWith(oldDocsPath));
+        expect(
+          rootRegistry.readPathNullable(b.extractDir),
+          startsWith(oldDocsPath),
+        );
       } finally {
         await db.close();
       }

@@ -382,7 +382,7 @@ void main() {
         '$season/Show (2026) - S01E01.chs.ass',
       );
       expect(
-        rows[1]!.finalAbsolutePath,
+        rootRegistry.readPathNullable(rows[1]!.finalAbsolutePath),
         p.join(
           env.root.path,
           'Show (2026)',

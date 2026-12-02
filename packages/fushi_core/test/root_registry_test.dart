@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:sqlite3/sqlite3.dart' show Database;
 import 'package:test/test.dart';
 
 /// 第 3 批 D2-core：引擎根注册表——运行期把逻辑路径解析成本机路径的唯一入口。
@@ -185,7 +186,13 @@ void main() {
           StorageRootId.downloads: '/d/dl',
         }),
       );
-      db = FushiDatabase.forTesting(NativeDatabase.memory());
+      // 与生产连接同样开外键：删来源后保留条目靠 FK `ON DELETE SET NULL` 清空 source_id。
+      db = FushiDatabase.forTesting(
+        NativeDatabase.memory(
+          setup: (Database raw) =>
+              raw.execute('PRAGMA foreign_keys = ON'),
+        ),
+      );
       binding = await bindDatabaseDefinedRoots(db);
     });
 
@@ -266,8 +273,9 @@ void main() {
               title: 'A',
               videoPath: episode,
               sourceId: Value<int?>(book),
-              playlistJson: Value<String?>(
-                '[{"path":"fushi-src://$video/a.mkv"},{"path":"https://h/x"}]',
+              // 行值是本机形态（PathValueConverter），库内存成来源形态。
+              playlistJson: const Value<String?>(
+                '[{"path":"/mnt/m/a.mkv"},{"path":"https://h/x"}]',
               ),
             ),
           );
@@ -281,7 +289,19 @@ void main() {
       expect(rootRegistry.resolve(row.videoPath!), '/mnt/m/a.mkv');
       expect(
         row.playlistJson,
+        '[{"path":"/mnt/m/a.mkv"},{"path":"https://h/x"}]',
+      );
+      final String stored =
+          (await db
+                  .customSelect(
+                    "SELECT playlist_json FROM video_books WHERE book_uid = 'v1'",
+                  )
+                  .getSingle())
+              .read<String>('playlist_json');
+      expect(
+        stored,
         '[{"path":"fushi-src://$book/a.mkv"},{"path":"https://h/x"}]',
+        reason: '库内的播放列表路径改挂到剩下的来源',
       );
     });
 

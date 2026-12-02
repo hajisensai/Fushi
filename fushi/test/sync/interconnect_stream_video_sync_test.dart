@@ -237,7 +237,7 @@ void main() {
     final VideoBookRow hosted = (await hostDb.allVideoBooks()).single;
     expect(hosted.bookUid, _streamUid);
     expect(hosted.title, 'Korean Podcast 59');
-    expect(hosted.videoPath, _streamUrl);
+    expect(rootRegistry.readPathNullable(hosted.videoPath), _streamUrl);
     expect(hosted.streamSpecJson, _spec);
     // 同一轮里进度就对上了：host 断点 = 本机的 6:20。
     final RemoteVideoInfo info = (await backend.listRemoteVideos()).single;
@@ -344,7 +344,7 @@ void main() {
     final VideoBookRow pulled = (await local.allVideoBooks()).single;
     expect(pulled.bookUid, _streamUid);
     expect(pulled.title, 'Korean Podcast 59');
-    expect(pulled.videoPath, _streamUrl);
+    expect(rootRegistry.readPathNullable(pulled.videoPath), _streamUrl);
     expect(pulled.streamSpecJson, _spec);
     expect(pulled.importedAt, 2000);
     // 同一轮里 host 的 6:20 就写回了本机行。

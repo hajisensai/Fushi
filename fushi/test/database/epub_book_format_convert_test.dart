@@ -63,7 +63,11 @@ void main() {
     expect(row.mangaReadingMode, isNull, reason: 'null = 跟随按页图比例自动判定');
     // 不该被动到的列。
     expect(row.bookKey, key, reason: '主键不变是整个转化设计的地基');
-    expect(row.extractDir, '/books/$key', reason: '三种格式共用同一个书目录');
+    expect(
+      rootRegistry.readPathNullable(row.extractDir),
+      '/books/$key',
+      reason: '三种格式共用同一个书目录',
+    );
     expect(row.title, key);
     expect(row.author, '作者');
   });

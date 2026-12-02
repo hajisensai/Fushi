@@ -445,12 +445,12 @@ void main() {
     expect(row, isNotNull);
     expect(row!.playStatus, 3);
     expect(row.customDataJson, '{"userRating":8.5}');
-    expect(row.coverPath, '/covers/a.png');
+    expect(rootRegistry.readPathNullable(row.coverPath), '/covers/a.png');
     expect(row.primarySource, 'bgm');
     expect(row.releaseDate, '2020-01-31');
     // 本地字段没被这些定点更新踩坏。
     expect(row.name, 'a');
-    expect(row.exePath, '/games/a/a.exe');
+    expect(rootRegistry.readPathNullable(row.exePath), '/games/a/a.exe');
 
     // 清空自定义数据回落 null（展示回落到刮削值/本地默认名）。
     await db.setGalgameCustomData('a', null);

@@ -197,15 +197,21 @@ void main() {
 
       expect(transferred.single, contains('/Items/trk1/Download'));
       final MusicServerDownloadRow row = index.rowOf(uid)!;
-      expect(row.filePath, endsWith('.flac'));
+      expect(rootRegistry.readPathNullable(row.filePath), endsWith('.flac'));
       expect(File(rootRegistry.readPath(row.filePath)).existsSync(), isTrue);
-      expect(row.coverPath, endsWith('cover.jpg'));
+      expect(
+        rootRegistry.readPathNullable(row.coverPath),
+        endsWith('cover.jpg'),
+      );
       expect(File(rootRegistry.readPath(row.coverPath!)).existsSync(), isTrue);
       expect(row.codec, 'flac');
       expect(row.sourceKey, server.serverId);
       expect(row.itemId, 'trk1');
       // 不存任何带凭据的地址。
-      expect(row.filePath, isNot(contains('api_key')));
+      expect(
+        rootRegistry.readPathNullable(row.filePath),
+        isNot(contains('api_key')),
+      );
       final MusicRemoteTrackRow lib = (await db.getMusicRemoteTrack(uid))!;
       expect(lib.libraryAddedAt, 1000);
       expect(lib.kind, MusicRemoteTrackKind.server.wire);

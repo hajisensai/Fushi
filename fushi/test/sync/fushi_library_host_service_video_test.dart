@@ -1424,7 +1424,7 @@ void main() {
 
       final VideoBookRow row =
           await db.getVideoBookByBookUid('video/withcover') as VideoBookRow;
-      expect(row.coverPath, coverFile.path);
+      expect(rootRegistry.readPathNullable(row.coverPath), coverFile.path);
     });
 
     test('videoExists 拒路径穿越 id', () async {

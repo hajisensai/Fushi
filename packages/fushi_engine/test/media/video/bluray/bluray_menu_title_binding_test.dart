@@ -116,7 +116,10 @@ void main() {
     final BlurayMenuTitleBinding binding =
         (await ensureBlurayMenuTitleInLibrary(db, mpls('00002')))!;
     expect(binding.episodes, isEmpty);
-    expect(binding.row!.videoPath, mpls('00002'));
+    expect(
+      rootRegistry.readPathNullable(binding.row!.videoPath),
+      mpls('00002'),
+    );
     expect(binding.progressAt(5000), isNull);
     expect(binding.anchorAt(5000), isNull);
     expect(binding.playlistMsOf(binding.row!.bookUid, 5000), isNull);

@@ -138,7 +138,10 @@ void main() {
     test('入库落 <用户下载根>/manga/<bookKey> 并写侧车', () async {
       final String root = p.join(temp.path, 'custom-dl');
       final EpubBookRow row = await serviceAt(root).add(entry('/s/1'));
-      expect(row.extractDir, p.join(root, 'manga', row.bookKey));
+      expect(
+        rootRegistry.readPathNullable(row.extractDir),
+        p.join(root, 'manga', row.bookKey),
+      );
       final OnlineMangaShelfSidecar? sidecar =
           await OnlineMangaShelfSidecar.read(
             rootRegistry.readPathOrEmpty(row.extractDir),
@@ -175,7 +178,10 @@ void main() {
       final EpubBookRow moved = await service.ensureBookDirectory(
         (await db.getEpubBook(added.bookKey))!,
       );
-      expect(moved.extractDir, p.join(root, 'manga', added.bookKey));
+      expect(
+        rootRegistry.readPathNullable(moved.extractDir),
+        p.join(root, 'manga', added.bookKey),
+      );
       expect(moved.uid, added.uid);
       expect(Directory(legacy).existsSync(), isFalse);
       expect(
@@ -226,7 +232,10 @@ void main() {
       final EpubBookRow healed = await serviceAt(
         newRoot,
       ).ensureBookDirectory(added);
-      expect(healed.extractDir, p.join(newRoot, 'manga', added.bookKey));
+      expect(
+        rootRegistry.readPathNullable(healed.extractDir),
+        p.join(newRoot, 'manga', added.bookKey),
+      );
       expect(
         (await db.getEpubBook(added.bookKey))!.extractDir,
         healed.extractDir,
