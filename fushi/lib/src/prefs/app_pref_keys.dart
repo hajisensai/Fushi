@@ -21,6 +21,8 @@ import 'package:fushi_engine/profile/profile_document.dart'
     show kObsoleteGalgameUpscalingModePrefKey;
 import 'package:fushi_engine/sync/online_library_sync.dart'
     show OnlineLibraryMailbox;
+import 'package:fushi_engine/updates/update_feed_kind.dart'
+    show UpdateFeedKind, kUpdateSystemNotificationsPref;
 import 'package:fushi/src/media/video/video_online_services_preferences.dart';
 import 'package:fushi/src/media/video/video_screenshot_destination.dart'
     show kVideoScreenshotDirectoryPref;
@@ -52,6 +54,24 @@ const PrefKey<bool> kDesktopCloseToTrayPref = PrefKey<bool>(
 /// app 侧固定键与键族的登记（见文件头）。
 final List<PrefKeyDef> kAppPrefKeyDefs = <PrefKeyDef>[
   kDesktopCloseToTrayPref,
+  // ── 统一更新提醒（v101）：每个域一个「要不要提醒」开关 + 系统通知总开关 ──────────
+  // 默认全 true（装了订阅功能就是想被告知）。域开关关掉 = 该域整批不投递（不进更新页、
+  // 不出红点、不发通知）；总开关只掐系统通知，红点照常。域开关由 [UpdateFeedKind] 穷举
+  // 派生：新加一个域就自动登记，不会再漏进只登记名字的清单。普通设置策略（与登记前未
+  // 声明时的生效策略一致）。
+  for (final UpdateFeedKind kind in UpdateFeedKind.values)
+    PrefKey<bool>(
+      kind.enabledPrefKey,
+      defaultValue: true,
+      policy: PrefPolicy.profile,
+      kind: PrefKind.setting,
+    ),
+  const PrefKey<bool>(
+    kUpdateSystemNotificationsPref,
+    defaultValue: true,
+    policy: PrefPolicy.profile,
+    kind: PrefKind.setting,
+  ),
   // ── 固定键：不随 Profile 的本安装状态、凭据 ──────────────────────────────
   // qBittorrent WebUI 连接配置：{host, port, username, password} JSON，密码明文。
   PrefKey<String>(
