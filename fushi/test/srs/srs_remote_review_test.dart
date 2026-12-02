@@ -58,6 +58,7 @@ import 'srs_test_support.dart';
 import 'support/srs_write_settle.dart';
 import '../helpers/memory_prefs.dart';
 import '../helpers/shortcut_scope.dart';
+import '../helpers/real_until.dart';
 
 const FushiClientUrl _peer = FushiClientUrl(
   url: 'http://host:8765',
@@ -501,10 +502,12 @@ void main() {
       addTearDown(sub.cancel);
       rwkv.now = const SrsRwkvStatus(SrsRwkvPhase.ready);
       // 等到客户端自己问到（墙钟定时器 + 一次真实握手，耗时随机器负载）；等不到由下面的断言报红。
-      final Stopwatch waited = Stopwatch()..start();
-      while (events.isEmpty && waited.elapsed < const Duration(seconds: 30)) {
-        await Future<void>.delayed(const Duration(milliseconds: 50));
-      }
+      await untilReal(
+        () => events.isNotEmpty,
+        what: '客户端问到 RWKV 就绪',
+        timeout: const Duration(seconds: 30),
+        interval: const Duration(milliseconds: 50),
+      );
       expect(events, <SrsRwkvPhase>[SrsRwkvPhase.ready]);
       expect(shadow.ready, isTrue);
       expect(

@@ -324,13 +324,14 @@ void main() {
     // 会完成，只是拿不到足够 wall-clock 片，2s 内没删完 → 后续 existsSync 断言误红。放宽
     // 到 30s 纯属等待上界（isDone 一真即刻退出，通过路径零变慢），不弱化任何断言；若回收
     // 真的永不完成（真 bug）仍会在更宽上界后照样失败。
-    final DateTime deadline = DateTime.now().add(const Duration(seconds: 30));
-    while (!isDone() && DateTime.now().isBefore(deadline)) {
-      await tester.pump(const Duration(milliseconds: 20));
-      await tester.runAsync(() async {
-        await Future<void>.delayed(const Duration(milliseconds: 20));
-      });
-    }
+    await pumpRealUntil(
+      tester,
+      isDone,
+      what: '回收跑完',
+      timeout: const Duration(seconds: 30),
+      realStep: const Duration(milliseconds: 20),
+      pumpStep: const Duration(milliseconds: 20),
+    );
     await tester.pumpAndSettle();
   }
 
@@ -341,15 +342,15 @@ void main() {
   /// 删除真的卡死，照样失败。
   Future<void> finishBatchDelete(WidgetTester tester) async {
     final Finder progress = find.text(t.video_library_delete_progress_title);
-    final DateTime deadline = DateTime.now().add(const Duration(seconds: 30));
     await tester.pump();
-    while (progress.evaluate().isNotEmpty &&
-        DateTime.now().isBefore(deadline)) {
-      await tester.runAsync(() async {
-        await Future<void>.delayed(const Duration(milliseconds: 20));
-      });
-      await tester.pump(const Duration(milliseconds: 20));
-    }
+    await pumpRealUntil(
+      tester,
+      () => progress.evaluate().isEmpty,
+      what: '批量删除进度对话框关掉',
+      timeout: const Duration(seconds: 30),
+      realStep: const Duration(milliseconds: 20),
+      pumpStep: const Duration(milliseconds: 20),
+    );
     await tester.pumpAndSettle();
     expect(progress, findsNothing, reason: '删除结束后进度对话框必须关掉');
   }
@@ -474,14 +475,15 @@ void main() {
     WidgetTester tester,
     bool Function() isDone,
   ) async {
-    final DateTime deadline = DateTime.now().add(const Duration(seconds: 30));
     await tester.pump();
-    while (!isDone() && DateTime.now().isBefore(deadline)) {
-      await tester.runAsync(() async {
-        await Future<void>.delayed(const Duration(milliseconds: 20));
-      });
-      await tester.pump(const Duration(milliseconds: 20));
-    }
+    await pumpRealUntil(
+      tester,
+      isDone,
+      what: '条件成立',
+      timeout: const Duration(seconds: 30),
+      realStep: const Duration(milliseconds: 20),
+      pumpStep: const Duration(milliseconds: 20),
+    );
     await tester.pumpAndSettle();
   }
 

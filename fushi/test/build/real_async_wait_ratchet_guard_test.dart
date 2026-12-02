@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:analyzer/dart/analysis/utilities.dart';
 import 'package:analyzer/dart/ast/ast.dart';
+import 'package:analyzer/dart/ast/token.dart';
 import 'package:analyzer/dart/ast/visitor.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -32,20 +33,31 @@ import 'package:flutter_test/flutter_test.dart';
 /// expect(done(), isTrue);
 /// ```
 ///
-/// 语义与上面完全相同，一并在列。
+/// 语义与上面完全相同，一并在列。`while` / `do` 同理：`while (i < N && !done())`、
+/// `while (!done() && sw.elapsed < const Duration(seconds: 5))`（墙钟预算）、
+/// `while (DateTime.now().isBefore(deadline)) { ...; if (done()) break; }` 都是这一类。
 ///
 /// 判据按语法树，三条同时成立才算：
-/// 1. 轮数封顶：`for` 的条件里有一项拿循环变量跟上限比（`i < N`、`N > i` 等，左右两侧
-///    都认），并且要么条件是 `&&` 链（还带着「没等到」那一项），要么条件只有上限、循环
-///    体里有跳出本循环的 `if (<cond>) break;`；
-/// 2. 循环体里有**真实时钟**等待：`tester.runAsync(...)`、`Future.delayed(...)`、`sleep(...)`，
-///    或调用了同文件里含这些的函数（`_flush(tester)` 一类本地包装，往里看一层）；
+/// 1. 预算封顶：循环条件（`for` / `while` / `do`）里有一项是**预算**——拿计数器（`for` 的
+///    循环变量，或循环体 / 条件里自增自减的变量）跟上限比（`i < N`、`N > i` 等，左右两侧
+///    都认），或拿真实时钟读数比（`sw.elapsed…`、`DateTime.now()`、`.isBefore` /
+///    `.isAfter`）；并且要么条件是 `&&` 链（还带着「没等到」那一项），要么条件只有预算、
+///    循环体里有跳出本循环、以 `break;` 收尾的 `if (<cond>) { ...; break; }`；
+/// 2. 循环体里有**真实时钟**等待：`tester.runAsync(...)`、`Future.delayed(...)`、
+///    `Future(...)`、`pumpEventQueue()`、`sleep(...)`，或调用了同文件里含这些的函数
+///    （`_flush(tester)` 一类本地包装，往里看一层）；
 /// 3. 循环体只是在等：没有交互 / 驱动动作（`tester.tap` / `sendKeyEvent` / `drag` …，或不带
 ///    `await` 的调用语句，如模拟进程的 `proc.progress(...)`）。带动作的是「一步步驱动直到到位」
-///    的步进循环，每轮的结果由动作决定，不是在猜后台多久做完。
+///    的步进循环，每轮的结果由动作决定，不是在猜后台多久做完。调用的正是循环条件 /
+///    跳出条件里那个判定（`done();`）的不算驱动，那只是重查一次状态。
 /// 只 `await tester.pump(...)` 的循环推进的是 fake 时钟，结果确定，不在其列。存量已全部
 /// 改完，不留豁免表。
-const Set<String> _realClockWaits = <String>{'runAsync', 'delayed', 'sleep'};
+const Set<String> _realClockWaits = <String>{
+  'runAsync',
+  'delayed',
+  'sleep',
+  'pumpEventQueue',
+};
 
 const Set<String> _interactions = <String>{
   'tap',
@@ -77,7 +89,7 @@ List<int> roundCappedRealWaits(String source) {
   final _Finder finder = _Finder(waitFunctions);
   unit.accept(finder);
   return <int>[
-    for (final ForStatement s in finder.found)
+    for (final Statement s in finder.found)
       unit.lineInfo.getLocation(s.offset).lineNumber,
   ];
 }
@@ -87,18 +99,50 @@ class _Finder extends RecursiveAstVisitor<void> {
 
   /// 同文件里含真实时钟等待的函数 / 方法名（循环体调它们也算在等真实时钟）。
   final Set<String> waitFunctions;
-  final List<ForStatement> found = <ForStatement>[];
+  final List<Statement> found = <Statement>[];
+
+  void _check(
+    Statement loop,
+    Expression? condition,
+    Set<String> counters,
+    Statement body,
+  ) {
+    if (condition != null &&
+        _isBudgetCapped(condition, counters, body) &&
+        _waitsOnRealClock(body, waitFunctions) &&
+        !_drivesSomething(body, waitFunctions, condition)) {
+      found.add(loop);
+    }
+  }
 
   @override
   void visitForStatement(ForStatement node) {
     final ForLoopParts parts = node.forLoopParts;
-    if (parts is ForParts &&
-        _isRoundCapped(parts, node.body) &&
-        _waitsOnRealClock(node.body, waitFunctions) &&
-        !_drivesSomething(node.body, waitFunctions)) {
-      found.add(node);
+    if (parts is ForParts) {
+      _check(node, parts.condition, <String>{
+        ..._loopVariables(parts),
+        ..._steppedIn(node.body),
+      }, node.body);
     }
     super.visitForStatement(node);
+  }
+
+  @override
+  void visitWhileStatement(WhileStatement node) {
+    _check(node, node.condition, <String>{
+      ..._steppedIn(node.body),
+      ..._steppedIn(node.condition),
+    }, node.body);
+    super.visitWhileStatement(node);
+  }
+
+  @override
+  void visitDoStatement(DoStatement node) {
+    _check(node, node.condition, <String>{
+      ..._steppedIn(node.body),
+      ..._steppedIn(node.condition),
+    }, node.body);
+    super.visitDoStatement(node);
   }
 }
 
@@ -118,13 +162,20 @@ List<T> _all<T extends AstNode>(AstNode scope) {
   return v.found;
 }
 
+/// 真实时钟等待：`runAsync` / `delayed` / `sleep` / `pumpEventQueue` 调用，
+/// `Future<T>.delayed(...)`，以及 `Future(...)` / `Future<T>(...)`（经 `Timer.run` 排到下一
+/// 轮事件循环）。
 bool _hasDirectRealWait(AstNode scope) =>
     _all<MethodInvocation>(scope).any(
-      (MethodInvocation m) => _realClockWaits.contains(m.methodName.name),
+      (MethodInvocation m) =>
+          _realClockWaits.contains(m.methodName.name) ||
+          (m.target == null && m.methodName.name == 'Future'),
     ) ||
     _all<InstanceCreationExpression>(scope).any(
       (InstanceCreationExpression c) =>
-          c.constructorName.name?.name == 'delayed',
+          c.constructorName.name?.name == 'delayed' ||
+          (c.constructorName.name == null &&
+              c.constructorName.type.name.lexeme == 'Future'),
     );
 
 bool _waitsOnRealClock(Statement body, Set<String> waitFunctions) =>
@@ -141,13 +192,44 @@ bool _waitsOnRealClock(Statement body, Set<String> waitFunctions) =>
 ///   （`changed += await d.sync()`），那是一轮同步。结果被拿来用的（`rows = await db.query()`、
 ///   `if (await n.getProperty('seeking') == 'no')`、`final s = await _json(...)`）只是重查
 ///   状态，仍算在等。
-bool _drivesSomething(Statement body, Set<String> waitFunctions) =>
+bool _drivesSomething(
+  Statement body,
+  Set<String> waitFunctions,
+  Expression condition,
+) {
+  final List<IfStatement> exits = _breaksOnCondition(body);
+  final Set<String> judged = <String>{
+    for (final AstNode n in <AstNode>[
+      condition,
+      for (final IfStatement s in exits) s.expression,
+    ])
+      for (final MethodInvocation m in _all<MethodInvocation>(n))
+        m.methodName.name,
+  };
+  // 跳出分支里的语句（`if (done()) { log(); break; }` 的 `log()`）只在收尾跑一次，
+  // 不是每轮的驱动。
+  bool onExitPath(AstNode n) =>
+      exits.any((IfStatement s) => _isWithin(n, s.thenStatement));
+  return _drivesSomethingIn(body, waitFunctions, judged, onExitPath);
+}
+
+bool _drivesSomethingIn(
+  Statement body,
+  Set<String> waitFunctions,
+  Set<String> judgedCalls,
+  bool Function(AstNode) onExitPath,
+) =>
     _all<MethodInvocation>(
       body,
     ).any((MethodInvocation m) => _interactions.contains(m.methodName.name)) ||
     _all<ExpressionStatement>(body).any((ExpressionStatement s) {
+      if (onExitPath(s)) return false;
       final Expression e = s.expression;
-      return e is MethodInvocation || e is FunctionExpressionInvocation;
+      return switch (e) {
+        MethodInvocation() => !judgedCalls.contains(e.methodName.name),
+        FunctionExpressionInvocation() => true,
+        _ => false,
+      };
     }) ||
     _all<AwaitExpression>(body).any((AwaitExpression a) {
       final Expression e = a.expression;
@@ -157,7 +239,7 @@ bool _drivesSomething(Statement body, Set<String> waitFunctions) =>
         _ => null,
       };
       if (name == null ||
-          _realClockWaits.contains(name) ||
+          _hasDirectRealWait(e) ||
           _fakeClockSteps.contains(name) ||
           waitFunctions.contains(name)) {
         return false;
@@ -186,58 +268,109 @@ Iterable<Expression> _andChain(Expression e) sync* {
   }
 }
 
-bool _isRoundCapped(ForParts parts, Statement body) {
-  final Expression? condition = parts.condition;
-  if (condition == null) return false;
+/// `for` 的循环变量（声明的与更新子句里自增自减的）。
+Set<String> _loopVariables(ForParts parts) => <String>{
+  if (parts is ForPartsWithDeclarations)
+    for (final VariableDeclaration v in parts.variables.variables)
+      v.name.lexeme,
+  for (final Expression u in parts.updaters) ?_steppedName(u),
+};
+
+/// [e] 是对一个变量的 `++` / `--` / `+=` / `-=` 时返回变量名。
+String? _steppedName(Expression e) => switch (e) {
+  PostfixExpression(operand: SimpleIdentifier(:final String name)) => name,
+  PrefixExpression(
+    operator: Token(lexeme: '++' || '--'),
+    operand: SimpleIdentifier(:final String name),
+  ) =>
+    name,
+  AssignmentExpression(
+    operator: Token(lexeme: '+=' || '-='),
+    leftHandSide: SimpleIdentifier(:final String name),
+  ) =>
+    name,
+  _ => null,
+};
+
+/// [scope] 里自增自减的变量（计数器）。
+Set<String> _steppedIn(AstNode scope) => <String>{
+  for (final Expression e in _all<Expression>(scope)) ?_steppedName(e),
+};
+
+bool _isBudgetCapped(
+  Expression condition,
+  Set<String> counters,
+  Statement body,
+) {
   final List<Expression> terms = _andChain(condition).toList();
-  final Set<String> loopVars = <String>{
-    if (parts is ForPartsWithDeclarations)
-      for (final VariableDeclaration v in parts.variables.variables)
-        v.name.lexeme,
-    for (final Expression u in parts.updaters)
-      if (u case PostfixExpression(
-        operand: SimpleIdentifier(:final String name),
-      ))
-        name
-      else if (u case PrefixExpression(
-        operand: SimpleIdentifier(:final String name),
-      ))
-        name,
-  };
-  if (!terms.any((Expression t) => _isLoopCap(t, loopVars))) return false;
-  return terms.length >= 2 || _breaksOnCondition(body);
+  if (!terms.any((Expression t) => _isBudget(t, counters))) return false;
+  return terms.length >= 2 || _breaksOnCondition(body).isNotEmpty;
 }
 
-/// [t] 拿循环变量跟上限比：`i < N` / `i <= N`，或倒过来写的 `N > i` / `N >= i`。
-bool _isLoopCap(Expression t, Set<String> loopVars) {
-  if (t is! BinaryExpression) return false;
-  bool isLoopVar(Expression e) =>
-      e is SimpleIdentifier && loopVars.contains(e.name);
-  return switch (t.operator.lexeme) {
-    '<' || '<=' => isLoopVar(t.leftOperand),
-    '>' || '>=' => isLoopVar(t.rightOperand),
+/// [t] 是一项预算：拿计数器跟上限比（`i < N` / `N > i` …），或拿真实时钟读数比 /
+/// 判先后（`sw.elapsed < d`、`sw.elapsedMilliseconds < 5000`、
+/// `DateTime.now().isBefore(deadline)`）。`!` 取反的同样算。
+bool _isBudget(Expression t, Set<String> counters) {
+  final Expression e = t.unParenthesized;
+  bool isCounter(Expression x) =>
+      x.unParenthesized is SimpleIdentifier &&
+      counters.contains((x.unParenthesized as SimpleIdentifier).name);
+  return switch (e) {
+    PrefixExpression(operator: Token(lexeme: '!'), :final Expression operand) =>
+      _isBudget(operand, counters),
+    BinaryExpression(
+      operator: Token(lexeme: '<' || '<=' || '>' || '>='),
+      :final Expression leftOperand,
+      :final Expression rightOperand,
+    ) =>
+      isCounter(leftOperand) ||
+          isCounter(rightOperand) ||
+          _readsClock(leftOperand) ||
+          _readsClock(rightOperand),
+    MethodInvocation(
+      methodName: SimpleIdentifier(name: 'isBefore' || 'isAfter'),
+    ) =>
+      _readsClock(e),
     _ => false,
   };
 }
 
-/// 循环体里有跳出**本**循环的 `if (<cond>) break;`（不算嵌套循环 / switch 里的 break，
-/// 也不算带标签跳到外层的 break）。
-bool _breaksOnCondition(Statement body) {
+/// [e] 里读了真实时钟：`Stopwatch` 的 `elapsed…`，或 `DateTime.now()` / `clock.now()`。
+bool _readsClock(Expression e) =>
+    _all<SimpleIdentifier>(e).any(
+      (SimpleIdentifier i) =>
+          i.name.startsWith('elapsed') && i.parent is! MethodInvocation,
+    ) ||
+    _all<MethodInvocation>(
+      e,
+    ).any((MethodInvocation m) => m.methodName.name == 'now');
+
+/// [node] 在 [scope] 子树里（含 [scope] 自身）。
+bool _isWithin(AstNode node, AstNode scope) {
+  for (AstNode? p = node; p != null; p = p.parent) {
+    if (identical(p, scope)) return true;
+  }
+  return false;
+}
+
+/// 循环体里跳出**本**循环的 `if (<cond>) ... break;`：then 分支是 `break;` 或以 `break;`
+/// 收尾的块（不算嵌套循环 / switch 里的 break，也不算带标签跳到外层的 break）。
+List<IfStatement> _breaksOnCondition(Statement body) {
   final _ConditionalBreakFinder finder = _ConditionalBreakFinder();
   body.accept(finder);
   return finder.found;
 }
 
 class _ConditionalBreakFinder extends RecursiveAstVisitor<void> {
-  bool found = false;
+  final List<IfStatement> found = <IfStatement>[];
 
   @override
   void visitIfStatement(IfStatement node) {
     final Statement then = node.thenStatement;
-    final Statement only = then is Block && then.statements.length == 1
-        ? then.statements.single
+    final Statement? last = then is Block
+        ? (then.statements.isEmpty ? null : then.statements.last)
         : then;
-    if (only is BreakStatement && only.label == null) found = true;
+    if (last is BreakStatement && last.label == null) found.add(node);
     super.visitIfStatement(node);
   }
 
@@ -341,8 +474,59 @@ Future<void> g(dynamic tester, bool Function() done, List<int> xs) async {
     if (done()) break;
   }
 }
+Future<void> h(dynamic tester, bool Function() done) async {
+  int i = 0;
+  while (i < 20 && !done()) { // HIT
+    i++;
+    await Future<void>.delayed(Duration.zero);
+  }
+  final Stopwatch sw = Stopwatch()..start();
+  while (!done() && sw.elapsed < const Duration(seconds: 5)) { // HIT
+    await Future<void>(() {});
+  }
+  final DateTime deadline = DateTime.now().add(const Duration(seconds: 5));
+  while (DateTime.now().isBefore(deadline)) { // HIT
+    await pumpEventQueue();
+    if (done()) {
+      print('done');
+      break;
+    }
+  }
+  do { // HIT
+    await Future<void>.delayed(Duration.zero);
+    done();
+  } while (!done() && sw.elapsedMilliseconds < 5000);
+  for (int i = 0; i < 20 && !done(); i++) { // HIT
+    await Future<void>.delayed(Duration.zero);
+    done();
+  }
+  while (!done()) {
+    if (sw.elapsed > const Duration(seconds: 20)) throw StateError('hang');
+    await Future<void>.delayed(Duration.zero);
+  }
+  while (sw.elapsed < const Duration(seconds: 1)) {
+    await Future<void>.delayed(Duration.zero);
+  }
+  while (!done() && sw.elapsed < const Duration(seconds: 5)) {
+    await Future<void>.delayed(Duration.zero);
+    tester.poke();
+  }
+}
 ''';
-    expect(roundCappedRealWaits(src), <int>[2, 7, 26, 45, 51, 55, 62]);
+    expect(roundCappedRealWaits(src), <int>[
+      2,
+      7,
+      26,
+      45,
+      51,
+      55,
+      62,
+      82,
+      87,
+      91,
+      98,
+      102,
+    ]);
   });
 
   test('test/ 下没有轮数 / 墙钟预算封顶的真实时钟等待', () {

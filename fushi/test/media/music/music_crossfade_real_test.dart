@@ -11,6 +11,7 @@ import 'package:fushi/src/media/music/music_player_engine.dart';
 import 'package:fushi/src/media/music/music_signal_path.dart';
 import 'package:fushi_engine/media/video/ffmpeg_backend.dart';
 import 'package:media_kit/media_kit.dart';
+import '../../helpers/real_until.dart';
 
 /// 交叉淡入对**真 libmpv** 的验证（设计 §7.2；质量门槛见 PR 说明）：
 ///
@@ -889,11 +890,11 @@ void main() {
             _item('b', longB, durationMs: 9000, album: 'y'),
             _item('c', longA, durationMs: 9000, album: 'z'),
           ]);
-          final Stopwatch sw = Stopwatch()..start();
-          while (started.length < 2 &&
-              sw.elapsed < const Duration(seconds: 15)) {
-            await Future<void>.delayed(const Duration(milliseconds: 20));
-          }
+          await untilReal(
+            () => started.length >= 2,
+            what: '淡入开始、第二首起播',
+            interval: const Duration(milliseconds: 20),
+          );
           expect(started, <String>['a', 'b']);
           expect(engine.current?.trackUid, 'b', reason: '淡入开始即算换曲');
           expect(instances.created.length, 2);
@@ -909,11 +910,11 @@ void main() {
             case 'sleep':
               await engine.setStopAfterCurrent(true);
               // 前一首继续淡完；当前曲（b）播完即停，不再预排 c。
-              final Stopwatch end = Stopwatch()..start();
-              while (engine.isPlaying &&
-                  end.elapsed < const Duration(seconds: 15)) {
-                await Future<void>.delayed(const Duration(milliseconds: 50));
-              }
+              await untilReal(
+                () => !engine.isPlaying,
+                what: '当前曲播完即停',
+                interval: const Duration(milliseconds: 50),
+              );
               expect(engine.isPlaying, isFalse);
               expect(started, <String>['a', 'b']);
           }

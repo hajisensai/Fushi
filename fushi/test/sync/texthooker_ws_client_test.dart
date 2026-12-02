@@ -42,11 +42,11 @@ void main() {
     );
     client.start();
 
-    final deadline = DateTime.now().add(const Duration(seconds: 5));
-    while (TexthookerService.instance.lines.length < 2 &&
-        DateTime.now().isBefore(deadline)) {
-      await Future<void>.delayed(const Duration(milliseconds: 50));
-    }
+    await untilReal(
+      () => TexthookerService.instance.lines.length >= 2,
+      what: '两行 WebSocket 文本都到达',
+      interval: const Duration(milliseconds: 50),
+    );
 
     expect(TexthookerService.instance.lines, ['裸テキスト', '包まれた']);
     expect(

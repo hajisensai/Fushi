@@ -284,19 +284,17 @@ void main() {
         // 详情页成员卡包在 IgnorePointer 里，点击由外层格子接管（命中点不在卡本体上，
         // 属预期，故关掉「未命中」告警）。
         await tester.tap(remoteMember, warnIfMissed: false);
-        final Stopwatch watch = Stopwatch()..start();
-        while (watch.elapsed < const Duration(seconds: 15)) {
-          await Future<void>.delayed(const Duration(milliseconds: 10));
-          final InterconnectDownloadTask? task =
-              manager.tasks[InterconnectDownloadManager.bookTaskId(
-                'host-download-key',
-              )];
-          if (task != null &&
-              task.status != InterconnectDownloadStatus.running) {
-            expect(task.status, InterconnectDownloadStatus.failed);
-            break;
-          }
-        }
+        InterconnectDownloadTask? task() =>
+            manager.tasks[InterconnectDownloadManager.bookTaskId(
+              'host-download-key',
+            )];
+        await untilReal(
+          () =>
+              task() != null &&
+              task()!.status != InterconnectDownloadStatus.running,
+          what: '首次下载结束',
+        );
+        expect(task()!.status, InterconnectDownloadStatus.failed);
       });
       await tester.pump();
       final List<EpubBookRow> rows = await db.getAllEpubBooks();
@@ -313,18 +311,16 @@ void main() {
       expect(members.single.entryKey, isNot('Download fixture'));
       await tester.runAsync(() async {
         retryDownload();
-        final Stopwatch watch = Stopwatch()..start();
-        while (watch.elapsed < const Duration(seconds: 15)) {
-          await Future<void>.delayed(const Duration(milliseconds: 10));
-          if (manager
+        await untilReal(
+          () =>
+              manager
                   .tasks[InterconnectDownloadManager.bookTaskId(
                     'host-download-key',
                   )]
                   ?.status ==
-              InterconnectDownloadStatus.completed) {
-            break;
-          }
-        }
+              InterconnectDownloadStatus.completed,
+          what: '重试的下载完成',
+        );
       });
       await tester.pump();
       expect(importedAudiobooks, hasLength(1), reason: '重试必须继续下载有声书');
@@ -773,18 +769,14 @@ void main() {
     ).read(interconnectDownloadManagerProvider);
     await tester.runAsync(() async {
       audiobookDownloadGate!.complete();
-      final Stopwatch watch = Stopwatch()..start();
-      while (watch.elapsed < const Duration(seconds: 15)) {
-        await Future<void>.delayed(const Duration(milliseconds: 10));
+      await untilReal(() {
         final Iterable<InterconnectDownloadTask> tasks = manager.tasks.values;
-        if (tasks.isNotEmpty &&
+        return tasks.isNotEmpty &&
             tasks.every(
               (InterconnectDownloadTask task) =>
                   task.status != InterconnectDownloadStatus.running,
-            )) {
-          break;
-        }
-      }
+            );
+      }, what: '有声书下载全部结束');
     });
     expect(importedAudiobooks, hasLength(1));
     await tester.pump();

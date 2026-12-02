@@ -12,6 +12,7 @@ import 'package:fushi/src/media/manga/mihon/mihon_web_login_page.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart'
     show FushiTextButton;
 import '../../helpers/glass_unwrap.dart';
+import '../../helpers/pump_real_until.dart';
 
 /// BUG-2425：桌面端在真实浏览器里登录源站，把会话交给宿主的 jar。
 void main() {
@@ -106,13 +107,12 @@ void main() {
       return widget is FushiTextButton && widget.onPressed != null;
     }
 
-    final Stopwatch clock = Stopwatch()..start();
-    while (!settled() && clock.elapsed < const Duration(seconds: 10)) {
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 5)),
-      );
-      await tester.pump();
-    }
+    await pumpRealUntil(
+      tester,
+      settled,
+      what: '_finish() 跑完',
+      realStep: const Duration(milliseconds: 5),
+    );
     expect(settled(), isTrue, reason: '_finish() 10 秒还没跑完，不是时序问题了');
     await tester.pumpAndSettle();
   }
@@ -510,14 +510,12 @@ void main() {
       final Finder received = find.text(
         t.mihon_source_login_import_received(count: 2),
       );
-      final Stopwatch clock = Stopwatch()..start();
-      while (received.evaluate().isEmpty &&
-          clock.elapsed < const Duration(seconds: 10)) {
-        await tester.runAsync(
-          () => Future<void>.delayed(const Duration(milliseconds: 5)),
-        );
-        await tester.pump();
-      }
+      await pumpRealUntil(
+        tester,
+        () => received.evaluate().isNotEmpty,
+        what: '导入结果提示出现',
+        realStep: const Duration(milliseconds: 5),
+      );
       expect(received, findsWidgets);
       expect(
         store.cookieHeaderFor(Uri.parse('https://bookwalker.jp/')),
