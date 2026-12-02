@@ -5,7 +5,6 @@ import 'dart:async';
 import 'package:drift/drift.dart' show QueryRow;
 import 'package:drift/native.dart';
 import 'package:fushi_core/fushi_core.dart';
-import 'package:fushi_engine/foundation/engine_host_bindings.dart';
 import 'package:fushi_engine/foundation/engine_log.dart';
 import 'package:fushi_engine/media/library_enrichment/library_enrichment.dart';
 import 'package:test/test.dart';
@@ -55,7 +54,7 @@ final class _ThrowingHandler implements EnrichmentHandler {
   @override
   Future<String?> signatureOf(EnrichmentUnit unit) async {
     final Object? error = signatureError;
-    if (error != null) throw error;
+    if (error != null) Error.throwWithStackTrace(error, StackTrace.current);
     return 'sig';
   }
 
@@ -65,7 +64,7 @@ final class _ThrowingHandler implements EnrichmentHandler {
     DatabaseWorkToken token,
   ) async {
     runs++;
-    throw runError;
+    Error.throwWithStackTrace(runError, StackTrace.current);
   }
 }
 
