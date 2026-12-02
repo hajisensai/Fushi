@@ -418,8 +418,6 @@ jobs:
         uses: ./.github/actions/provide-baked-secrets
         with:
           google-oauth-client-secret: ${{ secrets.GOOGLE_OAUTH_CLIENT_SECRET }}
-          log-upload-endpoint: ${{ secrets.LOG_UPLOAD_ENDPOINT }}
-          log-upload-token: ${{ secrets.LOG_UPLOAD_TOKEN }}
           dandanplay-app-id: ${{ secrets.DANDANPLAY_APP_ID }}
           dandanplay-app-secret: ${{ secrets.DANDANPLAY_APP_SECRET }}
           tmdb-api-key: ${{ secrets.TMDB_API_KEY }}
@@ -1652,8 +1650,6 @@ jobs:
         uses: ./.github/actions/provide-baked-secrets
         with:
           google-oauth-client-secret: ${{ secrets.GOOGLE_OAUTH_CLIENT_SECRET }}
-          log-upload-endpoint: ${{ secrets.LOG_UPLOAD_ENDPOINT }}
-          log-upload-token: ${{ secrets.LOG_UPLOAD_TOKEN }}
           dandanplay-app-id: ${{ secrets.DANDANPLAY_APP_ID }}
           dandanplay-app-secret: ${{ secrets.DANDANPLAY_APP_SECRET }}
           tmdb-api-key: ${{ secrets.TMDB_API_KEY }}
@@ -2876,8 +2872,6 @@ jobs:
         uses: ./.github/actions/provide-baked-secrets
         with:
           google-oauth-client-secret: ${{ secrets.GOOGLE_OAUTH_CLIENT_SECRET }}
-          log-upload-endpoint: ${{ secrets.LOG_UPLOAD_ENDPOINT }}
-          log-upload-token: ${{ secrets.LOG_UPLOAD_TOKEN }}
           dandanplay-app-id: ${{ secrets.DANDANPLAY_APP_ID }}
           dandanplay-app-secret: ${{ secrets.DANDANPLAY_APP_SECRET }}
           tmdb-api-key: ${{ secrets.TMDB_API_KEY }}
@@ -3272,8 +3266,6 @@ jobs:
         uses: ./.github/actions/provide-baked-secrets
         with:
           google-oauth-client-secret: ${{ secrets.GOOGLE_OAUTH_CLIENT_SECRET }}
-          log-upload-endpoint: ${{ secrets.LOG_UPLOAD_ENDPOINT }}
-          log-upload-token: ${{ secrets.LOG_UPLOAD_TOKEN }}
           dandanplay-app-id: ${{ secrets.DANDANPLAY_APP_ID }}
           dandanplay-app-secret: ${{ secrets.DANDANPLAY_APP_SECRET }}
           tmdb-api-key: ${{ secrets.TMDB_API_KEY }}

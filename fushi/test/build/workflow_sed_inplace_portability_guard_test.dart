@@ -24,7 +24,7 @@ void main() {
   ///
   /// 作业头的形状是 2 空格缩进的 `  <id>:`；作业正文一直延伸到下一个作业头或
   /// 文件末尾。这里不引 YAML 解析器——本仓其余 workflow 守卫（例如
-  /// `log_upload_workflow_injection_guard_test.dart`）都是纯文本扫描，保持一致。
+  /// `baked_secret_stub_parity_guard_test.dart`）都是纯文本扫描，保持一致。
   List<MapEntry<String, String>> splitJobs(String source) {
     final List<String> lines = source.split('\n');
     // 注释判定走共享等长掩码（行号/列宽与原文一一对应）；正文仍写入**原文**行，
