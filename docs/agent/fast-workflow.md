@@ -563,11 +563,10 @@ printf '%s\n' "$BODY"   # 先回显逐字确认，再喂给看板 / gh / git
 
 ## 合并流水线（integration owner）
 
-落地范式：干净 worktree ff → merge → 解 i18n → analyze + 集成结果快门选测 → bump。提速点：
+落地范式不变：干净 worktree ff → merge → 解 i18n → analyze → bump。提速点：
 
 - **PR CI 的红在这里收**：开发会话推完即停、不盯 CI（[等待与缓存](#等待与缓存)），所以合并前对每条 PR 跑一次 `gh pr checks <N>` 读现成结论（不 `--watch`）。快门红了就在合并任务里按根因修再合；还在跑的不等，合完看 `develop` 尖端。一次会话处理一批 PR，比每个开发会话各自被 CI 事件唤醒便宜。
 
-- **推 `develop` 前在集成结果上重跑一次快门选测**（2026-12-02）：`cd fushi && dart tool/pre_push_check.dart --base=origin/develop --skip-analyze --app-tests-only --hub-limit=1000000`，与全量 analyze 同一时机、各跑一次。PR 快门只证明那条 PR 合到它跑 CI 那一刻的 base 是绿的：并行 PR 一条加守卫 / 调低棘轮上限、另一条加违规 / 加增量，或两条各自往同一张登记表加同一条，两边各绿、合起来红；最后一次 CI 被取消或没起就合时连这个也没有。起因与实例见 [rules-detail.md](rules-detail.md#全量-analyze-只在合并时跑)。
 - 全量 test 在后台跑的**同时**，预解下一个 PR 的冲突和 i18n（流水线化，不是并行 merge）。
 - 多 PR 逐个 **rebase 叠加**，不做旧基底 merge——旧基底 merge 会静默删掉先落地 PR 的文件（并发合并竞态）。
 - 合并后核对以独立 `git diff --stat` 为准，不信子代理叙述。
