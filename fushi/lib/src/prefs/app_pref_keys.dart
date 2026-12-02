@@ -23,6 +23,8 @@ import 'package:fushi_engine/sync/online_library_sync.dart'
     show OnlineLibraryMailbox;
 import 'package:fushi_engine/updates/update_feed_kind.dart'
     show UpdateFeedKind, kUpdateSystemNotificationsPref;
+import 'package:fushi/src/dictionary/dict_style_rules.dart'
+    show dictStyleRulesPrefKey;
 import 'package:fushi/src/media/video/video_online_services_preferences.dart';
 import 'package:fushi/src/media/video/video_screenshot_destination.dart'
     show kVideoScreenshotDirectoryPref;
@@ -40,6 +42,8 @@ import 'package:fushi/src/models/preferences_repository.dart'
     show PreferencesRepository;
 import 'package:fushi/src/models/theme_notifier.dart'
     show kCustomThemeDefaultSeed;
+import 'package:fushi/src/utils/misc/update_check_cache.dart'
+    show updateCheckCachePrefKey;
 
 /// Windows 上点关闭按钮 / Alt+F4 时把主窗口收进托盘而不是退出（`desktop_tray.dart`）。
 /// 根组件按键订阅它（`prefProvider`）来同步托盘菜单，不靠全局广播。随 Profile、进备份、
@@ -87,6 +91,23 @@ final List<PrefKeyDef> kAppPrefKeyDefs = <PrefKeyDef>[
   kDesktopCloseToTrayPref,
   ...kUpdateFeedEnabledPrefs.values,
   kUpdateSystemNotificationsEnabledPref,
+  // 可视化样式规则表（JSON，键名冻结在 [dictStyleRulesPrefKey]）与 app 自更新检查结果缓存
+  // （JSON，键名冻结在 [updateCheckCachePrefKey]）。两者原先经不带 k 前缀的常量读写，登记
+  // 守卫的旧解析器看不见，一直没登记（PR #4818 键名解析收成一套后扫出）。策略都取登记前
+  // 按名字兜底的生效策略，行为不变：样式规则不命中任何形状规则 → [PrefPolicy.profile]；
+  // 更新缓存命中 `update_` 前缀（不跨设备同步）→ [PrefPolicy.profileUnsynced]。
+  PrefKey<String>(
+    dictStyleRulesPrefKey,
+    defaultValue: '',
+    policy: PrefPolicy.profile,
+    kind: PrefKind.setting,
+  ),
+  PrefKey<String>(
+    updateCheckCachePrefKey,
+    defaultValue: '',
+    policy: PrefPolicy.profileUnsynced,
+    kind: PrefKind.state,
+  ),
   // ── 固定键：不随 Profile 的本安装状态、凭据 ──────────────────────────────
   // qBittorrent WebUI 连接配置：{host, port, username, password} JSON，密码明文。
   PrefKey<String>(

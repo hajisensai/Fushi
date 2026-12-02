@@ -25,7 +25,11 @@ import '../helpers/source_guard.dart';
 ///  - **字面量**：直接取键名；含 `$`（插值动态键）跳过，动态键族在登记表里声明；
 ///  - **命名常量**：解析回它的字符串值再查登记（同文件的 `const`，或全仓唯一取值的
 ///    `kXxx` 常量 / `Type.member` 静态常量）。只扫字面量时，`getPref(_keyFoo)` 这种写法
-///    的新键完全不受管——存量里就这样漏了 60 个键和 1 个键族。
+///    的新键完全不受管——存量里就这样漏了 60 个键和 1 个键族；
+///  - **转一手**：常量别名、局部 `final` / `const` 绑定顺着初值解析（`final k = 'new_pref';
+///    setPref(k, …)` 等于直接写字面量）。
+/// 键名解析只有一套（[resolvePrefKeyArgument]，经 [prefKeyCalls]），登记守卫与默认值对账
+/// 共用：两边对「这个调用点的键是谁」的判断不会分叉。
 /// 按语法树扫（`test/helpers/pref_key_source_scan.dart`），注释不是 AST 节点，注释里的示例键
 /// 不算调用。
 ///
@@ -77,7 +81,14 @@ void f(Prefs p) {
   _prefOf<int>('typed_key_f', 0);
 }
 ''';
-    final List<String> keys = extractPrefKeyLiterals(sample);
+    final List<String> keys = <String>[
+      for (final PrefKeyCall c in prefKeyCalls(
+        maskComments(sample),
+        fileConsts: const <String, Set<String>>{},
+        globalConsts: const <String, Set<String>>{},
+      ))
+        if (c.origin == PrefKeyOrigin.constant) ...c.keys,
+    ];
     expect(
       keys,
       containsAll(<String>[
@@ -117,19 +128,22 @@ class Repo {
 }
 ''';
     final String masked = maskComments(sample);
-    final List<String> keys = resolveNamedPrefKeys(
-      masked,
-      fileConsts: extractStringConsts(masked),
-      globalConsts: <String, Set<String>>{
-        'kElsewhereKey': <String>{'elsewhere_key'},
-        'sharedKey': <String>{'shared_member_key'},
-        // 别的文件里恰好有叫 key / prefix 的常量：调用点的是参数，不能认成它们。
-        'key': <String>{'unrelated_const'},
-        'prefix': <String>{'unrelated_prefix'},
-        'kAmbiguous': <String>{'one', 'two'},
-        '_keyCommented': <String>{'commented_key'},
-      },
-    );
+    final List<String> keys = <String>[
+      for (final PrefKeyCall c in prefKeyCalls(
+        masked,
+        fileConsts: extractStringConsts(masked),
+        globalConsts: <String, Set<String>>{
+          'kElsewhereKey': <String>{'elsewhere_key'},
+          'sharedKey': <String>{'shared_member_key'},
+          // 别的文件里恰好有叫 key / prefix 的常量：调用点的是参数，不能认成它们。
+          'key': <String>{'unrelated_const'},
+          'prefix': <String>{'unrelated_prefix'},
+          'kAmbiguous': <String>{'one', 'two'},
+          '_keyCommented': <String>{'commented_key'},
+        },
+      ))
+        if (c.origin == PrefKeyOrigin.constant) ...c.keys,
+    ];
     expect(keys, <String>[
       'local_const_key',
       'untyped_const_key',
@@ -138,66 +152,61 @@ class Repo {
     ]);
   });
 
-  test('lib 全树：偏好读写入口的字面量键与命名常量键必须有登记', () {
-    final List<File> files = libDartFiles();
-    final Map<String, String> masked = <String, String>{
-      for (final File f in files) f.path: maskComments(f.readAsStringSync()),
+  test('扫描器自检：登记守卫与默认值对账共用一个解析器（局部 final 别名指向未登记字面量都红）', () {
+    const String sample = r'''
+const String kGoodKey = 'w1p_good_key';
+class Repo {
+  void write() {
+    final String k = 'w1p_unregistered_zz_b';
+    setPref(k, 1);
+  }
+  bool read() {
+    final String k = 'w1p_unregistered_zz_a';
+    return getPref(k, defaultValue: false);
+  }
+  bool registered() {
+    final String k = 'jimaku_enabled';
+    return getPref(k, defaultValue: true);
+  }
+  void forwarded(String key) => setPref(key, 1);
+}
+''';
+    final Map<String, String> sources = <String, String>{
+      'lib/sample.dart': maskComments(sample),
     };
-    final Map<String, Map<String, Set<String>>> constsByFile =
-        <String, Map<String, Set<String>>>{
-          for (final MapEntry<String, String> e in masked.entries)
-            e.key: extractStringConsts(e.value),
-        };
-    final Map<String, Set<String>> globalConsts = <String, Set<String>>{};
-    for (final Map<String, Set<String>> consts in constsByFile.values) {
-      consts.forEach((String name, Set<String> values) {
-        globalConsts.putIfAbsent(name, () => <String>{}).addAll(values);
-      });
-    }
-
-    final Map<String, List<String>> literalViolations =
-        <String, List<String>>{};
-    final Map<String, List<String>> namedViolations = <String, List<String>>{};
-    int namedResolved = 0;
-    for (final File f in files) {
-      for (final String key in extractPrefKeyLiterals(f.readAsStringSync())) {
-        if (!isKnownPreferenceKey(key)) {
-          literalViolations.putIfAbsent(key, () => <String>[]).add(f.path);
-        }
-      }
-      for (final String key in resolveNamedPrefKeys(
-        masked[f.path]!,
-        fileConsts: constsByFile[f.path]!,
-        globalConsts: globalConsts,
-      )) {
-        namedResolved++;
-        // 常量也可能是一个键族的前缀（`getPrefsWithPrefix(kFooPrefix)`）：族登记算数。
-        if (!isKnownPreferenceKey(key) &&
-            !kFushiPrefRegistry.families.any(
-              (PrefKeyFamily<Object?> family) =>
-                  family.prefix == key && family.suffix.isEmpty,
-            )) {
-          namedViolations.putIfAbsent(key, () => <String>[]).add(f.path);
-        }
-      }
-    }
-    expect(files.length, greaterThan(100), reason: '扫描面塌了守卫就是假绿');
-    expect(namedResolved, greaterThan(300), reason: '命名常量解析塌了守卫就是假绿');
+    final _KeyRegistrationScan reg = _scanKeyRegistration(sources);
     expect(
-      literalViolations,
-      isEmpty,
-      reason:
-          '发现未登记的偏好键。新键必须登记进偏好键登记表（lib/src/prefs/ 或所属域的 '
-          'PrefKeyDef 清单，声明类型、默认值与各通道策略）。违规：\n'
-          '${describe(literalViolations)}',
+      reg.violations.keys,
+      unorderedEquals(<String>[
+        'w1p_unregistered_zz_a',
+        'w1p_unregistered_zz_b',
+      ]),
+      reason: '局部 final 别名指向未登记字面量，写入口和带默认值的读入口都要红',
     );
+    expect(reg.namedKeys, 3, reason: '三处局部别名都解析成常量键名');
+    // 默认值对账：解析成常量键名、登记表里却查不到的键不静默跳过。
+    expect(_scanDefaultBindings(sources).unregistered, <String>[
+      '  w1p_unregistered_zz_a ← lib/sample.dart',
+    ]);
+  });
+
+  test('lib 全树：偏好读写入口解析出的常量键（字面量、命名常量、转一手）必须有登记', () {
+    final List<File> files = libDartFiles(includeKeyRegistry: true);
+    final _KeyRegistrationScan scan = _scanKeyRegistration(<String, String>{
+      for (final File f in files)
+        f.path.replaceAll(r'\', '/'): maskComments(f.readAsStringSync()),
+    });
+    expect(files.length, greaterThan(100), reason: '扫描面塌了守卫就是假绿');
+    expect(scan.literalKeys, greaterThan(300), reason: '字面量键解析塌了守卫就是假绿');
+    expect(scan.namedKeys, greaterThan(300), reason: '命名常量解析塌了守卫就是假绿');
     expect(
-      namedViolations,
+      scan.violations,
       isEmpty,
       reason:
-          '发现经命名常量读写、却没有登记的偏好键。新键必须登记进偏好键登记表'
-          '（lib/src/prefs/ 或所属域的 PrefKeyDef 清单）。违规：\n'
-          '${describe(namedViolations)}',
+          '发现未登记的偏好键（字面量、命名常量，或经常量别名 / 局部 final 转一手）。新键必须'
+          '登记进偏好键登记表（lib/src/prefs/ 或所属域的 PrefKeyDef 清单，声明类型、默认值与'
+          '各通道策略）。违规：\n'
+          '${describe(scan.violations)}',
     );
   });
 
@@ -506,6 +515,13 @@ class Repo {
       scan.mismatches,
       isEmpty,
       reason: '登记表的 defaultValue 与调用点的默认值不一致：\n${scan.mismatches.join('\n')}',
+    );
+    expect(
+      scan.unregistered,
+      isEmpty,
+      reason:
+          '键解析成了常量键名、调用点写了字面量默认值，登记表里却没有这个键：先登记'
+          '（PrefKey，带类型与默认值）：\n${scan.unregistered.join('\n')}',
     );
     final ({List<String> added, List<String> stale}) diff = _ratchetDiff(
       scan.unverifiable,
@@ -826,13 +842,17 @@ typedef _DefaultBindingScan = ({
   /// 登记的默认值与调用点不一致。
   List<String> mismatches,
 
+  /// 解析成了常量键名、却既不在登记表也不在名字登记表里的键（[_isRegisteredPrefKey]）。
+  List<String> unregistered,
+
   /// 解析不出键名、又对不到登记键族的调用点：`<路径>|<声明路径>|<键实参原文>` → 处数。
   Map<String, int> unverifiable,
 });
 
 /// 扫 [sources]（路径 → 去掉注释的源码）里全部「读入口 + 字面量默认值」调用点，按键的来源
 /// （[resolvePrefKeyArgument]）对账：
-///  - 常量键 → 与登记的固定键默认值比；
+///  - 常量键 → 与它的登记（固定键优先，否则落在的键族）的默认值比；只登记了名字的存量键
+///    （[kKnownPreferenceKeys]）没有登记默认值，不比；哪都没登记的进 `unregistered`；
 ///  - 动态键 → [DynamicPrefKeyScanner.readCallPatterns] 对到登记键族，与族的默认值比
 ///    （未声明类型的族没有默认值，不比）；一个族都对不到就是解析不出；
 ///  - 参数转发、来源不透明 → 解析不出。
@@ -864,6 +884,7 @@ _DefaultBindingScan _scanDefaultBindings(Map<String, String> sources) {
   int checked = 0;
   final Set<String> checkedFamilies = <String>{};
   final List<String> mismatches = <String>[];
+  final List<String> unregistered = <String>[];
   final Map<String, int> unverifiable = <String, int>{};
   void compare(PrefKeyDef? def, String what, String literal, String path) {
     if (def == null || def.isUntyped) return;
@@ -898,7 +919,12 @@ _DefaultBindingScan _scanDefaultBindings(Map<String, String> sources) {
       switch (call.origin) {
         case PrefKeyOrigin.constant:
           for (final String key in call.keys) {
-            compare(kFushiPrefRegistry.keyNamed(key), key, call.literal, path);
+            final PrefKeyDef? def = kFushiPrefRegistry.lookup(key);
+            if (def != null) {
+              compare(def, key, call.literal, path);
+            } else if (!_isRegisteredPrefKey(key)) {
+              unregistered.add('  $key ← $path');
+            }
           }
         case PrefKeyOrigin.dynamicKey
             when patterns[call.callOffset]?.isNotEmpty ?? false:
@@ -926,6 +952,74 @@ _DefaultBindingScan _scanDefaultBindings(Map<String, String> sources) {
     checked: checked,
     checkedFamilies: checkedFamilies,
     mismatches: mismatches,
+    unregistered: unregistered,
     unverifiable: unverifiable,
+  );
+}
+
+/// [key] 有登记：登记表里的固定键或只登记了名字的存量键（[isKnownPreferenceKey]），或恰是某个
+/// 无后缀键族的前缀本身（`getPrefsWithPrefix(kFooPrefix)` 这种按族前缀读的调用）。
+bool _isRegisteredPrefKey(String key) =>
+    isKnownPreferenceKey(key) ||
+    kFushiPrefRegistry.families.any(
+      (PrefKeyFamily<Object?> family) =>
+          family.prefix == key && family.suffix.isEmpty,
+    );
+
+/// 登记守卫的扫描结果（[_scanKeyRegistration]）。
+typedef _KeyRegistrationScan = ({
+  /// 未登记的键 → 出现的文件。
+  Map<String, List<String>> violations,
+
+  /// 查过登记的字面量键实参处数。
+  int literalKeys,
+
+  /// 查过登记的非字面量键实参（命名常量、常量别名、局部绑定转一手）处数。
+  int namedKeys,
+});
+
+/// 扫 [sources]（路径 → 去掉注释的源码）里全部偏好读写入口调用点，键实参按
+/// [resolvePrefKeyArgument] 解析成常量键名的逐个查登记（[_isRegisteredPrefKey]）。
+/// 常量从全部 [sources] 收（含名字登记表 `preference_keys.dart`，那里声明了一批前缀常量），
+/// 调用点不扫名字登记表自己。
+_KeyRegistrationScan _scanKeyRegistration(Map<String, String> sources) {
+  final Map<String, Map<String, Set<String>>> constsByFile =
+      <String, Map<String, Set<String>>>{
+        for (final MapEntry<String, String> e in sources.entries)
+          e.key: extractStringConsts(e.value),
+      };
+  final Map<String, Set<String>> globalConsts = <String, Set<String>>{};
+  for (final Map<String, Set<String>> consts in constsByFile.values) {
+    consts.forEach((String name, Set<String> values) {
+      globalConsts.putIfAbsent(name, () => <String>{}).addAll(values);
+    });
+  }
+  final Map<String, List<String>> violations = <String, List<String>>{};
+  int literalKeys = 0;
+  int namedKeys = 0;
+  sources.forEach((String path, String source) {
+    if (path.endsWith('preference_keys.dart')) return;
+    for (final PrefKeyCall call in prefKeyCalls(
+      source,
+      fileConsts: constsByFile[path]!,
+      globalConsts: globalConsts,
+    )) {
+      if (call.origin != PrefKeyOrigin.constant) continue;
+      if (call.keyIsLiteral) {
+        literalKeys++;
+      } else {
+        namedKeys++;
+      }
+      for (final String key in call.keys) {
+        if (!_isRegisteredPrefKey(key)) {
+          violations.putIfAbsent(key, () => <String>[]).add(path);
+        }
+      }
+    }
+  });
+  return (
+    violations: violations,
+    literalKeys: literalKeys,
+    namedKeys: namedKeys,
   );
 }

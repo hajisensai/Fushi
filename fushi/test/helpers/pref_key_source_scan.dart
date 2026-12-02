@@ -60,15 +60,64 @@ String? qualifiedName(Expression e) => switch (e) {
   _ => null,
 };
 
-/// [source] 里偏好读写入口（[_isPrefAccess]）第一参是字符串字面量的键；插值动态键（含 `$`）跳过。
-/// 注释里的调用不是 AST 节点，自然不算。
-List<String> extractPrefKeyLiterals(String source) => <String>[
-  for (final MethodInvocation m in _all<MethodInvocation>(_parse(source)))
-    if (_isPrefAccess(m.methodName.name))
-      if (_firstPositional(m) case SimpleStringLiteral(
-        :final String value,
-      ) when !value.contains(r'$'))
-        value,
+/// 偏好读写入口（[_isPrefAccess]）的一处调用点，连同键实参的解析结果
+/// （[resolvePrefKeyArgument]）。登记守卫与默认值对账共用这一个解析器：键经局部变量 /
+/// 常量别名转一手，两边看到的是同一个键名。
+class PrefKeyCall {
+  const PrefKeyCall({
+    required this.callOffset,
+    required this.declaration,
+    required this.keyExpression,
+    required this.keyIsLiteral,
+    required this.origin,
+    required this.keys,
+  });
+
+  /// 入口方法名的偏移。
+  final int callOffset;
+
+  /// 调用点所在的声明路径（[enclosingDeclarationPath]）。
+  final String declaration;
+
+  /// 键实参的原文。
+  final String keyExpression;
+
+  /// 键实参本身就是不带插值的字符串字面量（否则是命名常量 / 常量别名 / 局部绑定转一手）。
+  final bool keyIsLiteral;
+
+  /// 键实参的来源。
+  final PrefKeyOrigin origin;
+
+  /// [origin] 是 [PrefKeyOrigin.constant] 时解析出的键名，否则为空。
+  final List<String> keys;
+}
+
+/// [source] 里全部偏好读写入口（[_isPrefAccess]，读写都算）调用点；第一个实参不是位置实参的
+/// 跳过。注释里的调用不是 AST 节点，自然不算。
+List<PrefKeyCall> prefKeyCalls(
+  String source, {
+  required Map<String, Set<String>> fileConsts,
+  required Map<String, Set<String>> globalConsts,
+}) => <PrefKeyCall>[
+  for (final MethodInvocation call in _all<MethodInvocation>(_parse(source)))
+    if (_isPrefAccess(call.methodName.name))
+      if (_firstPositional(call) case final Expression keyArg?)
+        if (resolvePrefKeyArgument(
+              keyArg,
+              fileConsts: fileConsts,
+              globalConsts: globalConsts,
+            )
+            case (:final PrefKeyOrigin origin, :final List<String> keys))
+          PrefKeyCall(
+            callOffset: call.methodName.offset,
+            declaration: enclosingDeclarationPath(call),
+            keyExpression: keyArg.toSource(),
+            keyIsLiteral:
+                keyArg is SimpleStringLiteral ||
+                (keyArg is AdjacentStrings && keyArg.stringValue != null),
+            origin: origin,
+            keys: keys,
+          ),
 ];
 
 /// `const` 字符串声明（类型省略或是 `String`、初值是不带插值 / 转义的单个字面量）：
@@ -104,24 +153,6 @@ bool _isPlainStringType(TypeAnnotation? type, {bool allowOmitted = false}) =>
           type.name.lexeme == 'String' &&
           type.question == null &&
           type.typeArguments == null;
-
-/// 调用点里以命名常量作第一参的键（`getPref(_keyFoo)`、`setPref(Other.key, …)`），解析成
-/// 字符串值（[resolveNamedPrefKey]）。
-List<String> resolveNamedPrefKeys(
-  String source, {
-  required Map<String, Set<String>> fileConsts,
-  required Map<String, Set<String>> globalConsts,
-}) => <String>[
-  for (final MethodInvocation m in _all<MethodInvocation>(_parse(source)))
-    if (_isPrefAccess(m.methodName.name))
-      if (_firstPositional(m) case final Expression arg?)
-        if (qualifiedName(arg) case final String expr)
-          ...resolveNamedPrefKey(
-            expr,
-            fileConsts: fileConsts,
-            globalConsts: globalConsts,
-          ),
-];
 
 final RegExp _constantLikeName = RegExp(r'^_?k[A-Z]\w*$');
 final RegExp _staticMemberExpr = RegExp(r'^_?[A-Z]\w*\.\w+$');
