@@ -270,6 +270,90 @@ String? fold(String path) {
     const String rootReceiverVariablePrefix = '''
 bool a(String x, String other) => p.canonicalize(x).startsWith(other);
 ''';
+    // PR #4786 复审：分隔符一律同一组判据（`separator` / `pathSeparator`，插值与拼接都认）。
+    const String platformSeparatorInterpolated = r'''
+bool a(String bookPath, String c) =>
+    c.startsWith('$bookPath${Platform.pathSeparator}');
+''';
+    const String platformSeparatorConcat = '''
+bool a(String bookPath, String c) =>
+    c.startsWith(bookPath + Platform.pathSeparator);
+''';
+    const String contextSeparatorConcat = '''
+bool a(String bookPath, String c) => c.startsWith(bookPath + ctx.separator);
+''';
+    const String constSeparatorVariable = r'''
+bool a(String bookPath, String c) {
+  const String sep = '/';
+  return c.startsWith('$bookPath$sep');
+}
+''';
+    const String adjacentSeparator = r'''
+bool a(String bookPath, String c) => c.startsWith('$bookPath' '/');
+''';
+    // dart:io 的 `.absolute` getter 与 `p.absolute(...)` 同一条判据。
+    const String absoluteGetter = '''
+bool a(String x, String c) => c.startsWith(Directory(x).absolute.path);
+bool b(Directory d, String c) => c.startsWith(d.absolute.path);
+''';
+    // getter 返回值、`+=` 复合赋值、记录解构都沿值流追到。
+    const String getterFlow = '''
+class A {
+  A(this.d);
+  final String d;
+  String get _canon => p.canonicalize(d);
+  bool inside(String c) => c.startsWith(_canon);
+}
+''';
+    const String compoundAppend = '''
+bool a(String x, String c) {
+  var r = x;
+  r += '/';
+  return c.startsWith(r);
+}
+''';
+    const String recordDestructure = '''
+bool a(String x, String c) {
+  final (ra, _) = (p.canonicalize(x), 0);
+  return c.startsWith(ra);
+}
+''';
+    // 首字母大写前缀下的静态 getter 不是常量。
+    const String staticGetterPrefix = '''
+bool a(String c) => c.startsWith(AppPaths.booksPath + '/');
+''';
+    // 接收者是根、前缀是硬编码的绝对路径：不是查形状，是对根比。
+    const String hardcodedAbsoluteRoot = '''
+bool a(String x) => p.canonicalize(x).startsWith('/data/books/');
+bool b(String x) => p.normalize(x).startsWith(r'C:\\books');
+''';
+    for (final String mutant in <String>[
+      platformSeparatorInterpolated,
+      platformSeparatorConcat,
+      contextSeparatorConcat,
+      constSeparatorVariable,
+      adjacentSeparator,
+      absoluteGetter,
+      getterFlow,
+      compoundAppend,
+      recordDestructure,
+      staticGetterPrefix,
+      hardcodedAbsoluteRoot,
+    ]) {
+      expect(writesContainmentCheck(mutant), isTrue, reason: mutant);
+    }
+    expect(pathPrefixComparisons(absoluteGetter), hasLength(2));
+    expect(pathPrefixComparisons(hardcodedAbsoluteRoot), hasLength(2));
+    // 对照：记录解构里不是根的那一位、常量 + 分隔符、只有分隔符的形状前缀不算。
+    const String nonRootStructured = r'''
+bool a(String x, String n) {
+  final (_, tag) = (p.canonicalize(x), 'images');
+  return n.startsWith('$tag/');
+}
+bool b(String x) => p.normalize(x).startsWith('/');
+bool c(String n) => n.startsWith('${AppPaths.kCovers}/');
+''';
+    expect(writesContainmentCheck(nonRootStructured), isFalse);
     for (final String mutant in <String>[
       concatSlash,
       concatSlashExtract,
@@ -405,19 +489,23 @@ final RegExp _bookTreeIdentifier = RegExp(
 /// [source] 里拿路径做字符串前缀比较的调用（`a.startsWith(b)`、`a.indexOf(b) == 0`）。
 ///
 /// 按 `package:analyzer` 未解析语法树认，接收者经 [receiverOf] 取（级联段不漏）；
-/// 比较两侧的**值**沿数据流往回追（局部变量 / 形参：初值与所在函数体里的全部改写；
-/// 字段 / 顶层变量：初值、全文件的改写与构造初始化列表），不看变量叫什么、是不是同一条
-/// 语句。任一条成立就算：
-/// - 任一侧的值来自「根」：canonicalize / normalize / absolute 的结果，或名字是根的
-///   变量（`…Dir` / `…Root` / `…Base` / `…Norm` / `dir` / `root` / `base`）——经变量、
-///   拼接、插值、`.path` / `.parent`、`Directory(根)`、`join(根, …)`、大小写 / 替换等
-///   变换传下去的值同样算（`final ra = p.canonicalize(a)` 后 `rb.startsWith(ra)`、
-///   `final prefix = '${p.canonicalize(a)}/'` 后 `c.startsWith(prefix)`）；
-/// - 前缀一侧的值里出现分隔符 `separator`；
-/// - 前缀一侧的值里有「非常量的值 + `/` 或 `\`」（`'$bookPath/'`、`root + '/'`）：
-///   在任意值后接分隔符再比前缀，就是在判「是否在这个目录下」，与那个变量叫什么无关。
-///   常量（`k` 开头、全大写、本文件声明为 `const`、`类型.成员`）+ 分隔符是剥常量目录名
-///   前缀，不算。
+/// 比较两侧的**值**沿数据流往回追（局部变量 / 形参：初值、解构对应位置与所在函数体里
+/// 的全部改写，`+=` 连原值一起算；字段 / 顶层变量：初值、getter 的返回值、全文件的
+/// 改写与构造初始化列表），不看变量叫什么、是不是同一条语句。任一条成立就算：
+/// - 任一侧的值来自「根」：canonicalize / normalize / absolute 的结果（`p.absolute(x)`
+///   与 dart:io 的 `.absolute` getter 同一条判据），或名字是根的变量（`…Dir` / `…Root`
+///   / `…Base` / `…Norm` / `dir` / `root` / `base`）——经变量、拼接、插值、`.path` /
+///   `.parent`、`Directory(根)`、`join(根, …)`、大小写 / 替换等变换传下去的值同样算
+///   （`final ra = p.canonicalize(a)` 后 `rb.startsWith(ra)`、
+///   `final prefix = '${p.canonicalize(a)}/'` 后 `c.startsWith(prefix)`）；接收者是根时，
+///   前缀只有是常量、且不是硬编码绝对路径（`'/data/books/'`）才豁免；
+/// - 前缀一侧的值里出现分隔符表达式（`separator` / `pathSeparator`：`p.separator`、
+///   `context.separator`、`Platform.pathSeparator`）；
+/// - 前缀一侧的值里有「非常量的值 + 分隔符」（`'$bookPath/'`、`root + '/'`、
+///   `'$bookPath${Platform.pathSeparator}'`、`bookPath + p.separator`）：在任意值后接
+///   分隔符再比前缀，就是在判「是否在这个目录下」，与那个变量叫什么无关。常量（`k` 开头、
+///   全大写、本文件声明为 `const`、取值全是常量的变量）+ 分隔符是剥常量目录名前缀，
+///   不算；`类型.成员` 只在成员名本身是常量时才算常量（`AppPaths.booksPath` 不算）。
 List<AstNode> pathPrefixComparisons(String source) {
   final CompilationUnit unit = parseString(
     content: source,
@@ -494,8 +582,11 @@ final class _PrefixScan extends RecursiveAstVisitor<void> {
     if (receiver == null || args.isEmpty) return;
     final Expression prefix = args.first.argumentExpression;
     // 接收者是根、前缀却是常量（`p.normalize(k).startsWith('../')`）：查的是这个
-    // 路径自己的形状（key 归一拒 `..` 段、去前导 `/`），不是对某个根比。
-    if ((flow.any(receiver, _isRootish) && !flow.isConstantValue(prefix)) ||
+    // 路径自己的形状（key 归一拒 `..` 段、去前导 `/`），不是对某个根比——除非那个
+    // 常量本身是硬编码的绝对根（`startsWith('/data/books/')`）。
+    if ((flow.any(receiver, _isRootish) &&
+            (!flow.isConstantValue(prefix) ||
+                flow.isAbsoluteRootConstant(prefix))) ||
         flow.any(prefix, _isRootish) ||
         flow.any(prefix, _isSeparator) ||
         flow.any(prefix, flow.isValuePlusSeparator)) {
@@ -504,30 +595,39 @@ final class _PrefixScan extends RecursiveAstVisitor<void> {
   }
 }
 
+/// [e] 本身产出「根」：canonicalize / normalize / absolute 的调用、dart:io 的 `.absolute`
+/// getter（`Directory(x).absolute`，与 `p.absolute(x)` 同一条判据），或名字是根的变量。
 bool _isRootish(Expression e) => switch (e) {
   MethodInvocation(:final SimpleIdentifier methodName) => _pathCalls.contains(
     methodName.name,
   ),
   SimpleIdentifier(:final String name) => _rootName.hasMatch(name),
-  PrefixedIdentifier(:final SimpleIdentifier identifier) => _rootName.hasMatch(
-    identifier.name,
-  ),
-  PropertyAccess(:final SimpleIdentifier propertyName) => _rootName.hasMatch(
-    propertyName.name,
-  ),
+  PrefixedIdentifier(:final SimpleIdentifier identifier) =>
+    identifier.name == 'absolute' || _rootName.hasMatch(identifier.name),
+  PropertyAccess(:final SimpleIdentifier propertyName) =>
+    propertyName.name == 'absolute' || _rootName.hasMatch(propertyName.name),
   _ => false,
 };
 
+/// 路径分隔符的名字：path 包 / `Context` 的 `separator`（`p.separator`、
+/// `context.separator`），dart:io 的 `Platform.pathSeparator`。
+const Set<String> _separatorNames = <String>{'separator', 'pathSeparator'};
+
+/// [e] 本身是分隔符表达式（[_separatorNames]）。
 bool _isSeparator(Expression e) => switch (e) {
-  SimpleIdentifier(:final String name) => name == 'separator',
+  SimpleIdentifier(:final String name) => _separatorNames.contains(name),
   PrefixedIdentifier(:final SimpleIdentifier identifier) =>
-    identifier.name == 'separator',
+    _separatorNames.contains(identifier.name),
   PropertyAccess(:final SimpleIdentifier propertyName) =>
-    propertyName.name == 'separator',
+    _separatorNames.contains(propertyName.name),
   _ => false,
 };
 
 bool _startsWithSlash(String s) => s.startsWith('/') || s.startsWith(r'\');
+
+/// 硬编码的绝对路径（`/data/books/`、`C:\books`）：以分隔符起头且后面跟着目录名，
+/// 或带盘符。只有 `/`、`../` 这类形状前缀不算。
+final RegExp _absoluteRootText = RegExp(r'^(?:[/\\]+[^/\\.]|[A-Za-z]:[/\\])');
 
 /// 一份编译单元里的值流：表达式的值可能来自哪些表达式（沿变量往回追全部来源）。
 final class _ValueFlow {
@@ -572,6 +672,9 @@ final class _ValueFlow {
         );
       case AdjacentStrings(:final NodeList<StringLiteral> strings):
         return strings.any(sub);
+      // 复合赋值（`r += '/'`）作为变量的一个取值：新值由原值与右侧共同构成。
+      case AssignmentExpression():
+        return sub(e.leftHandSide) || sub(e.rightHandSide);
       case MethodInvocation(:final SimpleIdentifier methodName):
         if (_pathPreserving.contains(methodName.name)) {
           return sub(receiverOf(e));
@@ -626,30 +729,97 @@ final class _ValueFlow {
         params.parameters.any((FormalParameter f) => f.name?.lexeme == name);
   }
 
-  /// [e] 是「非常量的值 + `/` 或 `\`」：插值里非常量表达式后紧跟以分隔符起头的
-  /// 字面量片段，或 `值 + '/…'` 的拼接。
+  /// [e] 按拼接顺序摊平的片段：字面量文本（[String]，空串略去）或不再可拆的表达式。
+  /// 插值、相邻字符串、`+` 拼接、`+=` 复合赋值（原值 + 右侧）都摊开。
+  List<Object> _pieces(Expression e) => switch (e) {
+    ParenthesizedExpression(:final Expression expression) => _pieces(
+      expression,
+    ),
+    SimpleStringLiteral(:final String value) => <Object>[
+      if (value.isNotEmpty) value,
+    ],
+    AdjacentStrings(:final NodeList<StringLiteral> strings) => <Object>[
+      for (final StringLiteral s in strings) ..._pieces(s),
+    ],
+    StringInterpolation(:final NodeList<InterpolationElement> elements) =>
+      <Object>[
+        for (final InterpolationElement x in elements)
+          ...switch (x) {
+            InterpolationString(:final String value) => <Object>[
+              if (value.isNotEmpty) value,
+            ],
+            InterpolationExpression(:final Expression expression) => _pieces(
+              expression,
+            ),
+          },
+      ],
+    BinaryExpression() when e.operator.lexeme == '+' => <Object>[
+      ..._pieces(e.leftOperand),
+      ..._pieces(e.rightOperand),
+    ],
+    AssignmentExpression() when e.operator.lexeme == '+=' => <Object>[
+      ..._pieces(e.leftHandSide),
+      ..._pieces(e.rightHandSide),
+    ],
+    _ => <Object>[e],
+  };
+
+  /// [e] 是「非常量的值 + 分隔符」：摊平后（[_pieces]）某个非常量的值后面紧跟着以
+  /// 分隔符起头的片段——字面量 `/` / `\`、分隔符表达式（`p.separator`、
+  /// `Platform.pathSeparator`），或取值以它们起头的变量（`const sep = '/'`）。插值
+  /// （`'$bookPath${Platform.pathSeparator}'`）与拼接（`bookPath + p.separator`、
+  /// `r += '/'`）同一条判据。
   bool isValuePlusSeparator(Expression e) {
-    switch (e) {
-      case StringInterpolation(:final NodeList<InterpolationElement> elements):
-        for (int i = 0; i + 1 < elements.length; i++) {
-          final InterpolationElement a = elements[i];
-          final InterpolationElement b = elements[i + 1];
-          if (a is InterpolationExpression &&
-              !_isConstant(a.expression) &&
-              b is InterpolationString &&
-              _startsWithSlash(b.value)) {
-            return true;
-          }
-        }
-        return false;
-      case BinaryExpression() when e.operator.lexeme == '+':
-        final Expression right = e.rightOperand;
-        return right is SimpleStringLiteral &&
-            _startsWithSlash(right.value) &&
-            !_isConstant(e.leftOperand);
-      default:
-        return false;
+    final List<Object> pieces = _pieces(e);
+    for (int i = 0; i + 1 < pieces.length; i++) {
+      final Object a = pieces[i];
+      if (a is Expression &&
+          !isConstantValue(a) &&
+          _leadsWithSeparator(pieces[i + 1], <AstNode>{})) {
+        return true;
+      }
     }
+    return false;
+  }
+
+  bool _leadsWithSeparator(Object piece, Set<AstNode> seen) {
+    if (piece is String) return _startsWithSlash(piece);
+    final Expression e = piece as Expression;
+    if (!seen.add(e)) return false;
+    if (_isSeparator(e)) return true;
+    final List<Object> pieces = _pieces(e);
+    if (pieces.length != 1 || !identical(pieces.single, e)) {
+      return pieces.isNotEmpty && _leadsWithSeparator(pieces.first, seen);
+    }
+    return e is SimpleIdentifier &&
+        valuesOf(e).any((Expression v) => _leadsWithSeparator(v, seen));
+  }
+
+  /// [e] 是值为硬编码绝对路径的常量（[_absoluteRootText]）。
+  bool isAbsoluteRootConstant(Expression e) {
+    final String? text = _constantText(e, <AstNode>{});
+    return text != null && _absoluteRootText.hasMatch(text);
+  }
+
+  /// [e] 能在本文件里算出来的字符串值（字面量、插值 / 拼接全是可算片段、只有一个
+  /// 取值的变量）；算不出来是 null。
+  String? _constantText(Expression e, Set<AstNode> seen) {
+    if (!seen.add(e)) return null;
+    final List<Object> pieces = _pieces(e);
+    if (pieces.length == 1 && identical(pieces.single, e)) {
+      if (e is! SimpleIdentifier) return null;
+      final List<Expression> values = valuesOf(e);
+      return values.length == 1 ? _constantText(values.single, seen) : null;
+    }
+    final StringBuffer buf = StringBuffer();
+    for (final Object piece in pieces) {
+      final String? text = piece is String
+          ? piece
+          : _constantText(piece as Expression, seen);
+      if (text == null) return null;
+      buf.write(text);
+    }
+    return buf.toString();
   }
 
   /// [e] 的值恒是常量：字面量（插值里也全是常量）、常量名，或全部来源都是常量的变量。
@@ -668,6 +838,9 @@ final class _ValueFlow {
         );
       case Literal():
         return true;
+      case AssignmentExpression():
+        return _constantValue(e.leftHandSide, seen) &&
+            _constantValue(e.rightHandSide, seen);
       case SimpleIdentifier():
         if (_isConstant(e)) return true;
         final List<Expression> values = valuesOf(e);
@@ -678,19 +851,27 @@ final class _ValueFlow {
     }
   }
 
+  /// 名字层面的常量：字面量、`k` 开头 / 全大写的名字、本文件声明为 `const` 的名字。
+  /// `类型.成员` / `前缀.成员` 只看成员名——`AppPaths.booksPath` 这种首字母大写前缀下
+  /// 的静态 getter 不是常量，本文件看不到它的 const 声明就不认。
   bool _isConstant(Expression e) => switch (e) {
     Literal() => true,
     SimpleIdentifier(:final String name) =>
       _constantName.hasMatch(name) || constNames.contains(name),
-    // `类型.成员` / `前缀.常量`：静态常量。
-    PrefixedIdentifier(:final SimpleIdentifier prefix) =>
-      prefix.name.startsWith(RegExp('[A-Z]')) || _isConstant(e.identifier),
+    PrefixedIdentifier(:final SimpleIdentifier identifier) => _isConstant(
+      identifier,
+    ),
     ParenthesizedExpression(:final Expression expression) => _isConstant(
       expression,
     ),
     _ => false,
   };
 }
+
+/// 赋值（`=`）记右侧；复合赋值（`+=`、`??=` …）记整个赋值表达式，新值由原值与右侧
+/// 共同构成（[_ValueFlow] 对它两侧都追）。
+Expression _assignedValue(AssignmentExpression node) =>
+    node.operator.lexeme == '=' ? node.rightHandSide : node;
 
 /// 一层函数体里 [name] 的局部声明与改写。
 final class _LocalScan extends RecursiveAstVisitor<void> {
@@ -723,16 +904,117 @@ final class _LocalScan extends RecursiveAstVisitor<void> {
   }
 
   @override
+  void visitPatternVariableDeclaration(PatternVariableDeclaration node) {
+    _bind(node.pattern, node.expression);
+    super.visitPatternVariableDeclaration(node);
+  }
+
+  @override
+  void visitPatternAssignment(PatternAssignment node) {
+    _bind(node.pattern, node.expression);
+    super.visitPatternAssignment(node);
+  }
+
+  /// 解构（`final (ra, _) = (p.canonicalize(x), 0)`、`(a, b) = …`）：按结构把右侧
+  /// 对应位置的表达式记为 [name] 的取值；右侧不是同形的记录 / 列表字面量时，整个右侧
+  /// 都算它的来源。
+  void _bind(DartPattern pattern, Expression value) {
+    switch (pattern) {
+      case DeclaredVariablePattern() when pattern.name.lexeme == name:
+        values.add(value);
+      case AssignedVariablePattern() when pattern.name.lexeme == name:
+        values.add(value);
+      case ParenthesizedPattern(pattern: final DartPattern inner):
+        _bind(inner, value);
+      case CastPattern(pattern: final DartPattern inner):
+        _bind(inner, value);
+      case NullCheckPattern(pattern: final DartPattern inner):
+        _bind(inner, value);
+      case NullAssertPattern(pattern: final DartPattern inner):
+        _bind(inner, value);
+      case RecordPattern(:final NodeList<PatternField> fields):
+        final Expression v = value.unParenthesized;
+        final List<Expression> positional = <Expression>[
+          if (v is RecordLiteral)
+            for (final RecordLiteralField f in v.fields)
+              if (f is! RecordLiteralNamedField) f.fieldExpression,
+        ];
+        int index = 0;
+        for (final PatternField f in fields) {
+          Expression? matched;
+          if (v is RecordLiteral) {
+            if (f.name == null) {
+              matched = index < positional.length ? positional[index] : null;
+              index++;
+            } else {
+              for (final RecordLiteralField x in v.fields) {
+                if (x is RecordLiteralNamedField &&
+                    x.name.lexeme == f.effectiveName) {
+                  matched = x.fieldExpression;
+                }
+              }
+            }
+          }
+          _bind(f.pattern, matched ?? value);
+        }
+      case ListPattern(:final NodeList<ListPatternElement> elements):
+        final Expression v = value.unParenthesized;
+        final bool sameShape =
+            v is ListLiteral &&
+            v.elements.length == elements.length &&
+            v.elements.every((CollectionElement x) => x is Expression) &&
+            elements.every((ListPatternElement x) => x is DartPattern);
+        for (int i = 0; i < elements.length; i++) {
+          final ListPatternElement el = elements[i];
+          if (el is! DartPattern) continue;
+          _bind(
+            el,
+            sameShape ? (v as ListLiteral).elements[i] as Expression : value,
+          );
+        }
+      case ObjectPattern(:final NodeList<PatternField> fields):
+        for (final PatternField f in fields) {
+          _bind(f.pattern, value);
+        }
+      default:
+        break;
+    }
+  }
+
+  @override
   void visitAssignmentExpression(AssignmentExpression node) {
     final Expression lhs = node.leftHandSide;
     if (lhs is SimpleIdentifier && lhs.name == name) {
-      values.add(node.rightHandSide);
+      values.add(_assignedValue(node));
     }
     super.visitAssignmentExpression(node);
   }
 }
 
-/// 收字段 / 顶层变量的初值与全文件对它们的改写、本文件的 `const` 名字。
+/// 函数体返回的表达式（`=> e`、`return e;`；不进嵌套的函数字面量）。
+List<Expression> _returnedExpressions(FunctionBody body) {
+  if (body is ExpressionFunctionBody) return <Expression>[body.expression];
+  final _ReturnScan scan = _ReturnScan();
+  body.visitChildren(scan);
+  return scan.values;
+}
+
+final class _ReturnScan extends RecursiveAstVisitor<void> {
+  final List<Expression> values = <Expression>[];
+
+  @override
+  void visitReturnStatement(ReturnStatement node) {
+    final Expression? e = node.expression;
+    if (e != null) values.add(e);
+    super.visitReturnStatement(node);
+  }
+
+  @override
+  void visitFunctionExpression(FunctionExpression node) {}
+}
+
+/// 收字段 / 顶层变量的初值、getter 的返回值与全文件对它们的改写、本文件的 `const`
+/// 名字。
 final class _DeclarationIndex extends RecursiveAstVisitor<void> {
   _DeclarationIndex(this.flow);
 
@@ -756,6 +1038,29 @@ final class _DeclarationIndex extends RecursiveAstVisitor<void> {
     super.visitVariableDeclaration(node);
   }
 
+  // getter（`String get _canon => p.canonicalize(d)`）读起来就是字段：返回值算它的取值。
+  @override
+  void visitMethodDeclaration(MethodDeclaration node) {
+    if (node.isGetter) {
+      for (final Expression e in _returnedExpressions(node.body)) {
+        _add(node.name.lexeme, e);
+      }
+    }
+    super.visitMethodDeclaration(node);
+  }
+
+  @override
+  void visitFunctionDeclaration(FunctionDeclaration node) {
+    if (node.isGetter) {
+      for (final Expression e in _returnedExpressions(
+        node.functionExpression.body,
+      )) {
+        _add(node.name.lexeme, e);
+      }
+    }
+    super.visitFunctionDeclaration(node);
+  }
+
   @override
   void visitAssignmentExpression(AssignmentExpression node) {
     final Expression lhs = node.leftHandSide;
@@ -766,7 +1071,7 @@ final class _DeclarationIndex extends RecursiveAstVisitor<void> {
         propertyName.name,
       _ => null,
     };
-    if (name != null) _add(name, node.rightHandSide);
+    if (name != null) _add(name, _assignedValue(node));
     super.visitAssignmentExpression(node);
   }
 

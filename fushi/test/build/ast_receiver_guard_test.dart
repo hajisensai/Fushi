@@ -9,7 +9,8 @@
 // （门控入口 / `fushiMotionEnabled` / `Duration(…)` 的裸调用判据、调用名）与
 // raw_status_branch_scan 里，一并改走 [receiverOf] / [isBareCall]。
 //
-// 判据按语法树：被扫文件（import 了 analyzer 的 AST）里一切 `x.target` / `x?.target`
+// 判据按语法树：被扫文件（[reachesAnalyzer]：按解析出的指令 URI 直接 import / export 了
+// `package:analyzer/…`，或经本地 helper 的 export 链拿到它）里一切 `x.target` / `x?.target`
 // 属性读，以及对 `MethodInvocation` / `PropertyAccess` / `IndexExpression` 的对象模式
 // 解构出 `target` 字段，都算。级联表达式自己的目标也经 [receiverOf] 取，所以不用按
 // 接收者类型（未解析树里拿不到）区分。
@@ -85,8 +86,45 @@ final class _TargetReadScan extends RecursiveAstVisitor<void> {
   }
 }
 
-bool _importsAnalyzerAst(String source) =>
-    source.contains("'package:analyzer/dart/ast/ast.dart'");
+/// [file] 拿得到 analyzer 的 AST 类型：按解析出的指令 URI 判（引号写法无关），直接
+/// import / export 了任一 `package:analyzer/…`，或 import 的本地文件（相对路径）沿
+/// export 链转出了它（helper re-export）。
+bool reachesAnalyzer(File file) => _reachesAnalyzer(file, <String>{}, false);
+
+/// 被 import 的本地文件是否沿 export 链转出 analyzer（按规范路径缓存，helper 只解析一次）。
+final Map<String, bool> _exportsAnalyzer = <String, bool>{};
+
+bool _reachesAnalyzer(File file, Set<String> seen, bool viaExportOnly) {
+  final String key = p.canonicalize(file.path);
+  if (viaExportOnly) {
+    final bool? cached = _exportsAnalyzer[key];
+    if (cached != null) return cached;
+  }
+  if (!seen.add(key) || !file.existsSync()) return false;
+  final bool result = _scanDirectives(file, seen, viaExportOnly);
+  if (viaExportOnly) _exportsAnalyzer[key] = result;
+  return result;
+}
+
+bool _scanDirectives(File file, Set<String> seen, bool viaExportOnly) {
+  final CompilationUnit unit = parseString(
+    content: file.readAsStringSync(),
+    throwIfDiagnostics: false,
+  ).unit;
+  for (final Directive d in unit.directives) {
+    if (d is! NamespaceDirective) continue;
+    // 经别的文件拿到 AST 类型只能靠它 export；它自己 import 的不会传过来。
+    if (viaExportOnly && d is! ExportDirective) continue;
+    final String? uri = d.uri.stringValue;
+    if (uri == null) continue;
+    if (uri.startsWith('package:analyzer/')) return true;
+    if (!uri.contains(':') &&
+        _reachesAnalyzer(File(p.join(p.dirname(file.path), uri)), seen, true)) {
+      return true;
+    }
+  }
+  return false;
+}
 
 void main() {
   test('判定函数认得 .target 的几种读法（变异自测）', () {
@@ -125,6 +163,39 @@ Object c(Object n) => switch (n) {
     );
   });
 
+  test('扫描范围按解析出的 import 认 analyzer（双引号、别的子库、helper 转出都算；变异自测）', () {
+    final Directory tmp = Directory.systemTemp.createTempSync('ast_recv_');
+    addTearDown(() => tmp.deleteSync(recursive: true));
+    File write(String name, String body) =>
+        File(p.join(tmp.path, name))..writeAsStringSync(body);
+    final File doubleQuoted = write(
+      'double_quoted.dart',
+      'import "package:analyzer/dart/ast/ast.dart";\n',
+    );
+    final File otherLibrary = write(
+      'other_library.dart',
+      "import 'package:analyzer/dart/ast/visitor.dart';\n",
+    );
+    write('reexport.dart', "export 'package:analyzer/dart/ast/ast.dart';\n");
+    write('chain.dart', "export 'reexport.dart';\n");
+    final File viaHelper = write('via_helper.dart', "import 'chain.dart';\n");
+    // helper 自己 import（不 export）analyzer：import 它的文件拿不到 AST 类型。
+    write('private_use.dart', "import 'package:analyzer/dart/ast/ast.dart';\n");
+    final File viaPrivate = write(
+      'via_private.dart',
+      "import 'private_use.dart';\n",
+    );
+    final File unrelated = write(
+      'unrelated.dart',
+      "import 'package:flutter_test/flutter_test.dart';\n",
+    );
+    expect(reachesAnalyzer(doubleQuoted), isTrue);
+    expect(reachesAnalyzer(otherLibrary), isTrue);
+    expect(reachesAnalyzer(viaHelper), isTrue);
+    expect(reachesAnalyzer(viaPrivate), isFalse);
+    expect(reachesAnalyzer(unrelated), isFalse);
+  });
+
   test('test/ 下的 AST 守卫不直接读 .target（经 receiverOf / isBareCall）', () {
     final Map<String, List<int>> offenders = <String, List<int>>{};
     int scanned = 0;
@@ -136,10 +207,9 @@ Object c(Object n) => switch (n) {
               .where((File f) => f.path.endsWith('.dart'))) {
         final String rel = p.relative(f.path).replaceAll('\\', '/');
         if (rel == _helperPath) continue;
-        final String source = f.readAsStringSync();
-        if (!_importsAnalyzerAst(source)) continue;
+        if (!reachesAnalyzer(f)) continue;
         scanned++;
-        final List<int> lines = rawTargetReads(source);
+        final List<int> lines = rawTargetReads(f.readAsStringSync());
         if (lines.isNotEmpty) offenders[rel] = lines;
       }
     }
