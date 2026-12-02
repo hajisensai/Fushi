@@ -2,6 +2,7 @@
 // tests-for-changes: fushi/test/**
 // tests-for-changes: packages/*/lib/**
 // tests-for-changes: packages/*/test/**
+// tests-for-changes: packages/*/*
 // 守卫：入库的 .dart 源文件里不得出现**裸 NUL 字节**。
 //
 // 背景（真实事故，本守卫因它而生）：`packages/fushi_core/lib/src/database/database.dart`

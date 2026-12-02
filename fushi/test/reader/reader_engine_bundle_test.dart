@@ -2,6 +2,7 @@
 // tests-for-changes: fushi/test/**
 // tests-for-changes: fushi/test_driver/**
 // tests-for-changes: fushi/tool/**
+// tests-for-changes: fushi/assets/reader_engine/**
 
 import 'dart:io';
 

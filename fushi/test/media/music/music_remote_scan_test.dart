@@ -1,3 +1,4 @@
+// tests-for-changes: native/fushi_music/tests/fixtures/library/**
 // 反馈 QAondMh4M5：SFTP / WebDAV / AList 音乐来源经来源访问层列目录、按区间取字节，
 // 分类 / CUE / 标签 / uid 在 Rust 远程游标里——经真原生库扫 native/fushi_music 的 fixture
 // 曲库（与 Rust golden 同一份样本），远程地址 `https://dav.test/m/…`。

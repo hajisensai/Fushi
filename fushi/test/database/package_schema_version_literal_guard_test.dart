@@ -1,5 +1,7 @@
 // tests-for-changes: fushi/integration_test/**
 // tests-for-changes: fushi/test/**
+// tests-for-changes: packages/*/test/**
+// tests-for-changes: packages/*/*
 
 import 'dart:io';
 

@@ -1,4 +1,4 @@
-// tests-for-changes: fushi/test/**
+// tests-for-changes: **
 // 守卫：`tool/tests_for_changes.dart` 这条**推导规则**本身。
 //
 // ## 它替掉了什么
@@ -418,6 +418,44 @@ void main() {
         greaterThan(50),
         reason: '视频页语料 helper 有上百个调用方，声明经 import 闭包传过去后都该选中',
       );
+    });
+
+    test('glob 的 `**/` 是零层或多层目录', () {
+      final RegExp lock = globToRegExp('**/pubspec.lock');
+      expect(lock.hasMatch('pubspec.lock'), isTrue);
+      expect(lock.hasMatch('packages/x/pubspec.lock'), isTrue);
+      expect(lock.hasMatch('xpubspec.lock'), isFalse);
+      final RegExp tool = globToRegExp('fushi/tool/**/*.dart');
+      expect(tool.hasMatch('fushi/tool/a.dart'), isTrue);
+      expect(tool.hasMatch('fushi/tool/sched/a.dart'), isTrue);
+      expect(
+        globToRegExp('fushi/lib/**').hasMatch('fushi/lib/a/b.dart'),
+        isTrue,
+      );
+    });
+
+    test('--scope-guards 按有效声明派生（含 helper 写死的根），只用 LF 断行', () {
+      final List<RepoPath> listed = scopeGuardTests(index);
+      expect(
+        listed,
+        contains('fushi/test/build/regex_declaration_body_guard_test.dart'),
+      );
+      // 自己不写声明、靠语料 helper 写死 Dart 树根的测试也在清单里。
+      expect(
+        listed,
+        contains('fushi/test/anki/describe_mine_outcome_test.dart'),
+      );
+      expect(
+        scopeGuardTests(index, all: true).length,
+        greaterThanOrEqualTo(listed.length),
+      );
+      // Git Bash 的 `$(…)` 不去 CR：清单里带 CR，每个路径都会拖着它交给 dist_test。
+      final String out = renderPathList(<String>[
+        'test/a_test.dart',
+        'test/b_test.dart',
+      ]);
+      expect(out, 'test/a_test.dart\ntest/b_test.dart\n');
+      expect(out.codeUnits, isNot(contains(13)));
     });
 
     test('路径字面量触发不输出 Dart 源码树的改动（声明的扫描面另算）', () {

@@ -1,4 +1,6 @@
 // tests-for-changes: fushi/test/**
+// tests-for-changes: packages/*/test/**
+// tests-for-changes: packages/*/*
 // Contract of the dist_test batch planner: every suite runs exactly once per
 // required placement, platform gates and capability tags pin suites, and only
 // safe paths go on the wire. See docs/specs/2026-10-24-distributed-unit-tests.md §3.

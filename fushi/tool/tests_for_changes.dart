@@ -1,4 +1,6 @@
-// tests-for-changes: fushi/test/**
+// 选测器自己的判定读整个仓库的目录布局（`RepoFs`）与 git 清单，仓库里改哪里都可能改变它的
+// 输出：import 它的自测随任何改动都跑（kBroadScopeGlobs 登记了理由）。
+// tests-for-changes: **
 // 由改动文件推导「必须加跑哪些测试」。
 //
 // ## 为什么要有这个工具
@@ -372,8 +374,14 @@ RegExp globToRegExp(String glob) {
     final String c = glob[i];
     if (c == '*') {
       if (i + 1 < glob.length && glob[i + 1] == '*') {
-        out.write('.*');
-        i++;
+        // `**/` 是「零层或多层目录」：`**/pubspec.yaml` 也命中根下的 `pubspec.yaml`。
+        if (i + 2 < glob.length && glob[i + 2] == '/') {
+          out.write('(?:.*/)?');
+          i += 2;
+        } else {
+          out.write('.*');
+          i++;
+        }
       } else {
         out.write('[^/]*');
       }
@@ -650,20 +658,13 @@ void main(List<String> args) {
 
   final Map<RepoPath, TestTriggerFace> index = buildReferenceIndex(fs);
 
-  // --scope-guards：「合并后必跑」的目录枚举型守卫清单——测试文件**自己**声明了扫描 Dart
-  // 源码树（[isDartSourceTreeGlob]）的。--scope-guards=all：声明了扫描面的全部测试
-  // （含经相对 import 的 helper 带上的）。扫描面的唯一登记处是各文件里的
-  // `// tests-for-changes:`，清单从它派生，不另抄一份。
   final bool allScoped = args.contains('--scope-guards=all');
   if (allScoped || args.contains('--scope-guards')) {
-    for (final RepoPath t in index.keys.toList()..sort()) {
-      final bool listed = allScoped
-          ? index[t]!.declaredGlobs.isNotEmpty
-          : extractDeclaredTriggerGlobs(
-              File('${fs.root.path}/$t').readAsStringSync(),
-            ).any(isDartSourceTreeGlob);
-      if (listed) print(toFlutterTestArg(t));
-    }
+    stdout.write(
+      renderPathList(
+        scopeGuardTests(index, all: allScoped).map(toFlutterTestArg),
+      ),
+    );
     return;
   }
 
@@ -736,7 +737,27 @@ void main(List<String> args) {
       );
     }
   }
-  for (final RepoPath t in selected) {
-    print(toFlutterTestArg(t));
-  }
+  stdout.write(renderPathList(selected.map(toFlutterTestArg)));
 }
+
+/// 「合并后必跑」的目录枚举型守卫清单（`--scope-guards`）：测试的**有效**声明（自己、part、
+/// 经相对 import / export 拉进来的 helper，与选测器 [buildReferenceIndex] 同一份闭包）里有
+/// 扫描 Dart 源码树的（[isDartSourceTreeGlob]）。[all]（`--scope-guards=all`）：有效声明
+/// 非空的全部测试。扫描面的唯一登记处是各文件里的 `// tests-for-changes:`，清单从它派生，
+/// 不另抄一份。
+List<RepoPath> scopeGuardTests(
+  Map<RepoPath, TestTriggerFace> index, {
+  bool all = false,
+}) => <RepoPath>[
+  for (final RepoPath t in index.keys.toList()..sort())
+    if (all
+        ? index[t]!.declaredGlobs.isNotEmpty
+        : index[t]!.declaredGlobs.any(isDartSourceTreeGlob))
+      t,
+];
+
+/// 清单输出：一行一个路径，只用 LF 断行。Windows 上 `print` 写 CRLF，Git Bash 的
+/// `$(dart tool/tests_for_changes.dart …)` 只按空白切词、不去 CR，每个路径都会拖着 CR
+/// 交给下游（`dist_test.dart` / `flutter test`）。
+String renderPathList(Iterable<String> paths) =>
+    paths.map((String p) => '$p\n').join();

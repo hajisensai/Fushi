@@ -151,19 +151,22 @@ Get-CimInstance Win32_Process |
 
 - **扫描面只登记一处**：扫描写在哪个文件，就在哪个文件里写 `// tests-for-changes: <glob>`（行首、可多行）。写在 helper 里（`test/pages/*_source_corpus.dart`、`test/helpers/native_registry.dart`、`tool/test_flow/ci_workflows.dart` …）的，经相对 import / export / part **可传递**带给每个用它的测试，一行管上百个调用方。
 - **选测器从声明派生**：`tool/tests_for_changes.dart` 的 `buildReferenceIndex` 取测试自己与它相对 import 闭包里的全部声明，声明的 glob 对任何改动都触发（不受 60 个文件预算、不受 `--include-dart` 过滤）；`pre_push_check.dart`（PR CI 的 affected-tests 同一份实现）`--list` 里标 `[scope]`。
-- **漏声明会红**：`test/tools/scan_scope_declaration_guard_test.dart` 按语法树找出每个测试（连同它 import 的 helper）里**静态追得到根**的列目录调用（判据 `test/helpers/scan_scope_scan.dart`：字面量、常量 / 变量初值、for-in 与集合回调的元素、`p.join`、`'$root/fushi/lib'` 这类两段以上的仓库根尾巴、helper 形参追到调用方的实参），要求每个根都被**写出这个根的那个文件自己**的声明覆盖（helper 写死的根由 helper 声明，测试里写的根由测试声明），或在那个文件里 `// tests-for-changes-ignore: <根>` 明说只是 fixture。
-- **判据是下界**：运行时算出来的根（`'${root.path}/lib'`、`Directory('../packages').listSync()` 再拼子目录）追不到，这类守卫自己写声明（`dart_source_no_raw_nul_guard_test.dart`、`preference_keys_guard_test.dart`、`ast_receiver_guard_test.dart`、`powershell_51_compat_guard_test.dart`）。**新写这类守卫时声明是必需项**，与扫描规模哨兵同级。
+- **漏声明会红，判据 fail-closed**：`test/tools/scan_scope_declaration_guard_test.dart` 对每个测试（连同它经相对 import / export / part 拉进来的文件）里每一处 `listSync` / `list` / `Glob(…)` / `git ls-files`（`Process.run('git', ['ls-files', …])` 的 pathspec，或包在 helper 里的）按数据流追根（`test/helpers/scan_scope_scan.dart`：字面量与插值、`path` 包任意别名、`Directory.current` / `Directory('.')`（= `fushi/`）、`.path` / `.absolute` / `.parent`、`Directory.fromUri`、级联、调用点实参（多层转传、命名实参、块体 `return`）、for-in 与集合回调（`roots.map(Directory.new)`、tear-off）、按词法作用域的局部变量与 `late` 赋值、类字段 / `this.x` 构造实参 / 对象字段、类静态常量、`import … as h` 的成员、列目录得到的子目录 `<根>/*` 再列）。三种结论：
+  - **追到仓库目录**：写出根的那个文件自己的声明必须**覆盖整个根**——根下实际出现的每种扩展名、任意深度都命中（探针），glob / pathspec 按模式本身造探针（git pathspec 的 `*` 跨目录）。只声明子树、只声明 `**/*.dart` 而根下还有 `.json` 都红。也可在那个文件里 `// tests-for-changes-ignore: <根>` 明说只是 fixture。
+  - **只追到临时目录来源**（`Directory.systemTemp`、`createTemp*`）：不算扫描。
+  - **追不到**：进 `test/tools/scan_scope_ledger.dart` 的 `kUnscopedListings`（逐文件处数 + 理由，处数精确相等，多了少了、过期条目都红）。
+- **宽泛声明要登记理由**：`**`、`**/*.ps1`、`fushi/**`、`packages/**` 这类（带 `**`、字面段没有或只有 `fushi` / `packages`）让测试随整棵树的任何改动都跑，进同一账本的 `kBroadScopeGlobs`。
 
 ### 合并后必跑的整批：从声明派生
 
-整批 = **测试文件自己**声明了 Dart 源码树（`fushi/{lib,test,integration_test}/…`、`packages/*/{lib,test}/…`，整树或子树）扫描面的测试，由工具从声明派生，不再手抄：
+整批 = **有效声明**（测试自己、它的 part、经相对 import / export 拉进来的 helper——与选测器同一份闭包）里有 Dart 源码树（`fushi/{lib,test,integration_test}/…`、`packages/*/{lib,test}/…`，整树或子树）扫描面的测试，由工具从声明派生，不再手抄（工具只用 LF 断行，Git Bash 的 `$(…)` 展开不带 CR）：
 
 ```bash
 cd fushi && dart tool/dist_test.dart $(dart run tool/tests_for_changes.dart --scope-guards)
 # 两百多个文件超出 flutter.bat 的命令行上限，走调度器的 dist_test（判绿看末行 DIST TEST VERDICT + 退出码）
 ```
 
-2026-12-02 派生出 233 条，原手写表 59 条全部在内。`--scope-guards=all` 列出声明了任意扫描面的全部测试（含经语料 helper 带上声明的调用方，600 多个）。
+2026-12-02 派生出 538 条（含靠语料 helper 写死 Dart 树根的调用方），原手写表 59 条全部在内。`--scope-guards=all` 列出有效声明非空的全部测试。
 
 ### 扫描规模哨兵（TODO-2707 已补完）
 

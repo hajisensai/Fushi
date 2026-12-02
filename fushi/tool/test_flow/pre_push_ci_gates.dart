@@ -1,3 +1,5 @@
+// tests-for-changes: *
+// tests-for-changes: */*
 // The ledger between CI and tool/pre_push_check.dart: every job that runs on
 // each push to a pull request, and for each of its `run:` steps whether a
 // local run reproduces it (and as which pre-push step) or why it cannot.

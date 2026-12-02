@@ -2,6 +2,11 @@
 // tests-for-changes: fushi/tool/**
 // tests-for-changes: native/fushi_fsrs/src/**
 // tests-for-changes: packages/fushi_engine/lib/srs/**
+// tests-for-changes: packages/*/bin/**
+// tests-for-changes: packages/*/lib/**
+// tests-for-changes: packages/*/tool/**
+// tests-for-changes: tool/**
+// tests-for-changes: packages/*/*
 // SRS 事件库归 Rust 的 srs.db（docs/specs/2026-10-23-srs-rust-store.md §1 / §6）：
 //
 // 1. srs_* 表名（代码，不算注释）只许出现在老形态兼容代码里：主库迁移阶梯、一次性搬迁、老形态备份——它们碰的

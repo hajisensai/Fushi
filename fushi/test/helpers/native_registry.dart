@@ -7,6 +7,8 @@
 // tests-for-changes: fushi/windows/**
 // tests-for-changes: packages/fushi_server/docker/**
 // tests-for-changes: packages/fushi_server/tool/**
+// tests-for-changes: native/**
+// tests-for-changes: tool/**
 
 import 'dart:io';
 

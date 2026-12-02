@@ -1,3 +1,6 @@
+// tests-for-changes: **/pubspec.yaml
+// tests-for-changes: **/pubspec.lock
+// tests-for-changes: packages/*/*
 // 守卫：packages/ 下每个包要么参加根 pub workspace 的统一求解，要么登记在
 // tool/pub_get_standalone.sh 里各自求解——没有第三种状态；各自求解的包在每个
 // 「装依赖」的入口都真的被解析。

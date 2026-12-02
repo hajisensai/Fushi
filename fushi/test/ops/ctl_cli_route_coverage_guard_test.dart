@@ -1,3 +1,4 @@
+// tests-for-changes: packages/fushi_cli/lib/src/commands/**
 import 'dart:io';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';

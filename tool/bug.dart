@@ -1,3 +1,6 @@
+// tests-for-changes: docs/bugs/*
+// tests-for-changes: fushi/*
+// tests-for-changes: fushi/*/*
 // Bug 跟踪工具：一 bug 一文件 + 生成式索引。
 //
 // 背景：旧的单文件 `docs/BUGS.md` + 全局递增 BUG-NNN，对并发 agent 有敌意——

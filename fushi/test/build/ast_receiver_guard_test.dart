@@ -18,6 +18,7 @@
 //
 // tests-for-changes: fushi/test/**
 // tests-for-changes: packages/*/test/**
+// tests-for-changes: packages/*/*
 
 import 'dart:io';
 

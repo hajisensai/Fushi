@@ -1,3 +1,5 @@
+// tests-for-changes: **
+// tests-for-changes: fushi/**
 // 守卫：仓库里的脚本不得把一个完整克隆变成浅克隆。
 //
 // 背景（真实事故，2026-11-28）：packages/fushi_lints/tool/ci_gate.sh 为了在 CI 的
