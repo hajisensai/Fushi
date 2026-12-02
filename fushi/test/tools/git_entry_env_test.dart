@@ -472,11 +472,8 @@ void main() {
       ]) {
         expect(problemsOf(src), isNotEmpty, reason: src);
       }
-      // 整个实参就是一个字符串字面量（不起进程的 record）放行。
-      expect(
-        problemsOf("final (String, String) id = ('git', 'Git');"),
-        isEmpty,
-      );
+      // 以 'git' 打头的 record / 元组按 git 的参数表读：内容里没有 config 就放行。
+      expect(problemsOf("describe(('git', 'Git'));"), isEmpty);
       // 参数表字面量的前缀（`const`、`<String>`、Rust 的 `&` / `vec!`）由交给 git
       // 的表与实参判断共用一份：直接调用里这几种表照样按 git 参数读到 config。
       for (final String src in <String>[
@@ -502,7 +499,7 @@ void main() {
         // 表达式在闭括号处结束：Rust 的整段切片、换行后的新语句、尾注释、
         // PowerShell 的重定向与管道。
         'fn main() {\n    Command::new("git").args(&["status"][..]).status();\n}',
-        'cmd = ["git", "status"]\nprint(cmd)',
+        'subprocess.run(\n    ["git", "status"]  # ok\n)\nprint(cmd)',
         "Process.runSync('git', <String>['status']); // ok",
         r"Invoke-Checked git @('-C', $d, 'status') 2>&1 | Out-Null",
       ]) {
@@ -531,6 +528,123 @@ void main() {
           src.indexOf('['),
           reason: src,
         );
+      }
+    });
+
+    test('序列字面量按同一份开括号集合认：Python 元组、Rust vec!(…)、arrayOf("git", …) 与 [ 走同一个读取器', () {
+      // 复审实测的漏网：subprocess 收任意序列，元组字面量交给 git 的整条命令原先
+      // 一个都没读到（COMMANDS 为空、0 problems）。
+      for (final (String src, Map<String, String> want) in <(String, Map<String, String>)>[
+        (
+          'def _zz_tuple(repo_root):\n'
+              "    subprocess.run(('git', '-C', repo_root, 'config', "
+              "'merge.t.driver', 'python tool/t.py %O %A %B'))",
+          <String, String>{'merge.t.driver': 'python tool/t.py %O %A %B'},
+        ),
+        (
+          'def zz(r):\n'
+              '    subprocess.check_call(("git", "config", "alias.x", "!x"), cwd=r)',
+          <String, String>{'alias.x': '!x'},
+        ),
+        (
+          'def zz(r):\n'
+              '    subprocess.run(args=("git", "config", "alias.x", "!x"))',
+          <String, String>{'alias.x': '!x'},
+        ),
+        // 元组交给名字带 git 的包装：调用点照样按参数表读。
+        (
+          'def _run_git(args):\n'
+              '    return subprocess.run(["git"] + list(args))\n\n\n'
+              'def zz():\n'
+              '    _run_git(("config", "alias.x", "!x"))',
+          <String, String>{'alias.x': '!x'},
+        ),
+        // 元组交给直接起 git 的调用的参数表位置。
+        (
+          "void zz() { Process.runSync('git', ('config', 'alias.x', '!x')); }",
+          <String, String>{'alias.x': '!x'},
+        ),
+        (
+          'fn zz() {\n    run("git", vec!("config", "alias.x", "!x"));\n}',
+          <String, String>{'alias.x': '!x'},
+        ),
+        // 序列构造调用：第一个实参是 'git'、后面接字符串字面量。
+        (
+          'tasks.register("zz") {\n'
+              '    doLast { exec(arrayOf("git", "config", "alias.x", "!x")) }\n}',
+          <String, String>{'alias.x': '!x'},
+        ),
+        // 变参的起进程调用整个是一条语句：值当场用掉，照样按参数表读。
+        (
+          'exec {\n    commandLine("git", "config", "alias.x", "!x")\n}',
+          <String, String>{'alias.x': '!x'},
+        ),
+      ]) {
+        expect(problemsOf(src), isEmpty, reason: src);
+        expect(commandsOf(src), want, reason: src);
+      }
+      // 元组之后表达式没结束、元组里有展开：与 `[` 一样按展开判。
+      for (final String src in <String>[
+        'def zz(x):\n    subprocess.run(("git",) + tuple(x))',
+        'def zz(x):\n    subprocess.run(("git", *x))',
+        'def zz(x):\n    subprocess.run(("git", "-C", ".") + x)',
+      ]) {
+        expect(problemsOf(src), isNotEmpty, reason: src);
+      }
+      // 对照：Dart record / 分组括号 / 普通调用不是 git 的参数表。
+      for (final String src in <String>[
+        "describe(('git', 'Git'));",
+        "final int n = (a + b) * c; describe('git');",
+        "Process.runSync('git', <String>['status']);",
+      ]) {
+        expect(problemsOf(src), isEmpty, reason: src);
+        expect(commandsOf(src), isEmpty, reason: src);
+      }
+      // 往回找开括号时，元组的 `(` 与 `[` 同样是参数表的开括号。
+      const String tuple = 'subprocess.run(("git", "-c", "alias.x=!x", "st"))';
+      expect(
+        _gitListOpen(tuple, _nonCodeMask(tuple), tuple.indexOf('"-c"')),
+        tuple.indexOf('(("') + 1,
+      );
+    });
+
+    test('以 git 打头的参数表必须直接写在调用的实参里：绑到变量 / 返回出去一律判红', () {
+      // 复审实测的漏网：表先绑到变量、之后再改写（+=、extend、append、push、
+      // addAll），git 收到的是变量最后的值，扫描只看得到字面量那一刻。
+      for (final String src in <String>[
+        'def zz(r, extra):\n    cmd = ["git", "-C", r]\n    cmd += extra\n'
+            '    subprocess.run(cmd)',
+        'def zz(r, extra):\n    cmd = ["git", "-C", r]\n    cmd.extend(extra)\n'
+            '    subprocess.run(cmd)',
+        'def zz(r):\n    cmd = ["git", "-C", r]\n    cmd.append("config")\n'
+            '    cmd.append("alias.x")\n    cmd.append("!x")\n'
+            '    subprocess.run(cmd)',
+        'function zz(r, extra) {\n  const cmd = ["git", "-C", r];\n'
+            '  cmd.push(...extra);\n  spawnSync(cmd[0], cmd.slice(1));\n}',
+        'void zz(String r, List<String> extra) {\n'
+            "  final List<String> cmd = <String>['git', '-C', r];\n"
+            '  cmd.addAll(extra);\n'
+            '  Process.runSync(cmd.first, cmd.sublist(1));\n}',
+        // 同类：元组 / record 绑到变量、返回出去、放进别的容器、带类型标注。
+        'def zz(extra):\n    cmd = ("git", "status")\n    cmd += extra\n'
+            '    subprocess.run(cmd)',
+        "final (String, String) id = ('git', 'Git');",
+        'def zz():\n    return ["git", "status"]',
+        'def zz():\n    cmds = [["git", "status"], ["git", "log"]]',
+        'def zz():\n    cmd: list[str] = ["git", "status"]',
+        "List<String> zz() => <String>['git', 'status'];",
+        'val cmd = mutableListOf("git", "status")\ncmd += extra',
+      ]) {
+        expect(problemsOf(src), isNotEmpty, reason: src);
+      }
+      // 直接写在调用里的（位置实参、Python 关键字实参、Dart 命名实参）照常读。
+      for (final String src in <String>[
+        'subprocess.run(["git", "status"], cwd=r)',
+        'subprocess.run(args=["git", "status"])',
+        'subprocess.run(\n    # comment\n    ["git", "status"],\n)',
+        "run(command: <String>['git', 'status']);",
+      ]) {
+        expect(problemsOf(src), isEmpty, reason: src);
       }
     });
 
@@ -2759,9 +2873,9 @@ void _scanWrapperCalls(
       // 实参以参数表字面量起头：整个实参值交读取器读，表之后表达式没结束
       // （`[…] + x`、`.concat(x)`）由读取器按展开交 [_judgeOpaque]（[_listTail]），
       // 不是读到闭括号就放行。
-      final Match? list = _listLiteralStart.matchAsPrefix(a.value);
-      if (list != null) {
-        _readGitList(src, a.start + list.end - 1, scan);
+      final int list = _listLiteralOpen(src, a.start);
+      if (list >= 0) {
+        _readGitList(src, list, scan);
         return;
       }
     }
@@ -2929,6 +3043,18 @@ class GitConfigScan {
   /// 已经按 git 参数读过的参数表 / 实参表（开括号偏移，见 [_readGitList]）：
   /// 直接交给 git 的表与绑到包装上的表走同一个读取器，同一张表只读一次。
   final Set<int> _listsRead = <int>{};
+
+  String? _maskSrc;
+  List<bool>? _mask;
+
+  /// [src] 的词法遮罩（[_nonCodeMask]），同一份源码只算一次。
+  List<bool> _maskOf(String src) {
+    if (_mask == null || !identical(_maskSrc, src)) {
+      _maskSrc = src;
+      _mask = _nonCodeMask(src);
+    }
+    return _mask!;
+  }
 }
 
 /// [judgeGitConfigWrites] 的结果。
@@ -3349,17 +3475,196 @@ final RegExp _gitCallBeforeList = RegExp(
   '$_listLiteralLead\$',
 );
 
-/// 参数表字面量在 `[` 之前的部分（可以为空）：Dart 的 `const`、`<String>`（起进程
-/// 的参数表只能是字符串表；别的类型实参不当成参数表，按不透明的表达式判），Rust
-/// 的 `&`、`vec!`。哪些 `[` 是交给 git 的参数表（[_gitCallBeforeList]）、
-/// git 收到的实参是不是参数表字面量（[_listLiteralStart]，直接调用与包装调用点
-/// 都按它判）共用这一份，不各写一套前缀。
+/// 参数表字面量在开括号（`[` / 元组的 `(`）之前的部分（可以为空）：Dart 的
+/// `const`、`<String>`（起进程的参数表只能是字符串表；别的类型实参不当成参数表，
+/// 按不透明的表达式判），Rust 的 `&`、`vec!`。哪些表是交给 git 的参数表
+/// （[_gitCallBeforeList]）、git 收到的实参是不是参数表字面量
+/// （[_listLiteralOpen]，直接调用、包装调用点、Rust `.args(…)` 都按它判）、表是不是
+/// 直接写在调用里（[_directCallArg]）共用这一份，不各写一套前缀。
 const String _listLiteralLead =
     r'(?:(?:const\s*)?(?:<String>\s*)?|&\s*(?:vec!\s*)?|vec!\s*)';
 
-/// 实参从这里起是参数表字面量（匹配到它的 `[` 为止）；表之后表达式没结束的部分
-/// 由 [_readGitList] 按展开判（[_listTail]）。
-final RegExp _listLiteralStart = RegExp('$_listLiteralLead\\[');
+/// 前缀 + 序列字面量的开括号（`[`，或 `(`——是不是元组 / record 由
+/// [_sequenceParen] 判）。只经 [_listLiteralOpen] 用。
+final RegExp _listLiteralStart = RegExp('$_listLiteralLead[\\[(]');
+
+/// 实参从 [at] 起是不是序列字面量（参数表）：是就返回它的开括号偏移（`[`，或
+/// [_sequenceParen] 认的 `(`），否则 -1。表之后表达式没结束的部分由
+/// [_readGitList] 按展开判（[_listTail]）。直接调用的实参、包装调用点的实参、
+/// Rust `.args(…)` 的实参都按它判，「哪些写法是参数表字面量」只有这一份。
+int _listLiteralOpen(String src, int at) {
+  final Match? m = _listLiteralStart.matchAsPrefix(src, at);
+  if (m == null) return -1;
+  final int open = m.end - 1;
+  return src[open] == '[' || _sequenceParen(src, open) ? open : -1;
+}
+
+/// 跟在它后面的 `(` 不是调用的关键字（`return (…)`、`in (…)`、`const (…)`）。
+const Set<String> _parenKeywords = <String>{
+  ..._notFunctionNames,
+  'const', 'and', 'or', 'not', 'lambda', 'case', 'final', 'var', 'let', //
+};
+
+/// [open] 处的 `(` 前面紧挨着被调用的名字 / 表达式：标识符（[_parenKeywords]
+/// 除外）、`)` / `]`（调用结果再调用）、泛型实参的 `>`（`=>` 不算）、`.`（JS
+/// `f?.(`）、宏名 `name!`（Rust 的 `vec!` 是列表，不算）。
+bool _calleeBefore(String src, int open) {
+  final String before = src.substring(open < 80 ? 0 : open - 80, open);
+  final RegExpMatch? m = RegExp(
+    r'(=>|[\w$]+!?|[)\]>.])\s*$',
+  ).firstMatch(before);
+  if (m == null) return false;
+  final String t = m.group(1)!;
+  if (t == '=>' || t == 'vec!') return false;
+  if (RegExp(r'^[\w$]').hasMatch(t)) {
+    return !RegExp(r'^\d').hasMatch(t) && !_parenKeywords.contains(t);
+  }
+  return true;
+}
+
+/// [open] 处的 `(` 往后、配对的闭括号之前有顶层逗号（`(a, b)`、`("git",)`）；
+/// 只有一个表达式的 `(x)` 是分组，不是元组。
+bool _topLevelComma(String src, int open) {
+  int depth = 0;
+  String? quote;
+  for (int i = open; i < src.length; i++) {
+    final String c = src[i];
+    if (quote != null) {
+      if (c == r'\') {
+        i++;
+      } else if (c == quote || c == '\n') {
+        quote = null;
+      }
+      continue;
+    }
+    if (c == "'" || c == '"') {
+      quote = c;
+    } else if ('([{'.contains(c)) {
+      depth++;
+    } else if (')]}'.contains(c)) {
+      depth--;
+      if (depth == 0) return false;
+    } else if (c == ',' && depth == 1) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/// [open] 处的 `(` 括起来的是序列字面量（元素就是 git 收到的参数），不是被调用
+/// 的名字的实参表：前面不是被调用的名字（[_calleeBefore]）、里面有顶层逗号的
+/// 元组 / record（Python `("git", "-C", r)` / `("git",)`、Dart `('git', 'Git')`、
+/// Rust `vec!(…)`；subprocess 收任意序列），或第一个实参是 `'git'`、后面紧跟
+/// 字符串字面量的调用（Kotlin `arrayOf("git", "config", …)`、JS
+/// `Array.of('git', …)`——起进程的调用第二个实参是参数表，不是字符串）。
+/// 参数表字面量的开括号集合就是 `[`、PowerShell `@(`、加上这里认的 `(`，
+/// 交给 git 的表（[_isGitList]）、实参（[_listLiteralOpen]）、往回找开括号
+/// （[_gitListOpen]）都按这一份认。
+bool _sequenceParen(String src, int open) {
+  if (src[open] != '(' || _isPsArray(src, open)) return false;
+  if (_calleeBefore(src, open)) {
+    return RegExp(
+          r'''\s*['"]git(?:\.exe)?['"]\s*,\s*r?['"]''',
+        ).matchAsPrefix(src, open + 1) !=
+        null;
+  }
+  return _topLevelComma(src, open);
+}
+
+/// [open] 处的 `(` 是名字带 git 的变参调用的实参表（不是 PowerShell 数组、不是
+/// 序列字面量）：第一个非字符串实参是仓库 / 目录（[_subcommandIndex] 的 leadArg）。
+bool _callArgsParen(String src, int open) =>
+    src[open] == '(' && !_isPsArray(src, open) && !_sequenceParen(src, open);
+
+/// [at] 之前最内层没闭合的括号偏移（[skipped] 的位置——字符串 / 注释——跳过），
+/// 找不到 -1。
+int _enclosingOpen(String src, bool Function(int) skipped, int at) {
+  int depth = 0;
+  for (int i = at - 1; i >= 0 && at - i < 4000; i--) {
+    if (skipped(i)) continue;
+    final String c = src[i];
+    if (')]}'.contains(c)) depth++;
+    if ('([{'.contains(c)) {
+      if (depth == 0) return i;
+      depth--;
+    }
+  }
+  return -1;
+}
+
+/// [open] 处的序列字面量（`[`、[_sequenceParen] 认的 `(`；`arrayOf("git", …)`
+/// 这种从被调用的名字算起）的值当场就用掉、不会留下来再改：
+/// - 直接是某个调用的实参：前缀（[_listLiteralLead]）之前紧挨着调用的 `(`、实参
+///   之间的 `,`，或命名实参 `名字=` / `名字:`（它前面又是 `(` / `,`），且最内层
+///   没闭合的括号是被调用的名字的实参表（[_calleeBefore]，不是元组 / 列表 / 花括号）；
+/// - 或整个是一条表达式语句（Gradle `commandLine("git", …)` 这种变参调用本身就是
+///   起进程，值不留下来）：前面是语句开头（文件开头、`;` `{` `}`，或换行后上一行
+///   已经结束）。
+///
+/// git 收到的是起进程那一刻的值：字面量直接写在调用里，读到的就是 git 收到的；
+/// 赋给变量（`cmd = ["git", …]`）、返回出去、放进别的容器之后，可以再被
+/// `+=` / `.append` / `.extend` / `.push` / `.addAll` / 重新赋值 / 别名改写，扫描
+/// 只看得到字面量那一刻。所以这种表一律按不透明判，不去追变量的改写。
+///
+/// 表本身写在字符串里（测试夹具、`python -c "…"`）时，按那段文字自己的代码读：
+/// 往回找时不按 [nonCode] 跳过字符串。
+bool _directCallArg(String src, List<bool> nonCode, int open) {
+  final bool inCode = !nonCode[open];
+  bool skipped(int k) => inCode && nonCode[k];
+  int start = open;
+  if (src[open] == '(' && _calleeBefore(src, open)) {
+    int k = open - 1;
+    while (k >= 0 && ' \t'.contains(src[k])) {
+      k--;
+    }
+    while (k >= 0 && RegExp(r'[\w$.!?]').hasMatch(src[k])) {
+      k--;
+    }
+    start = k + 1;
+  } else {
+    final int from = open < 40 ? 0 : open - 40;
+    start =
+        from +
+        RegExp(
+          '(?:$_listLiteralLead)\$',
+        ).firstMatch(src.substring(from, open))!.start;
+  }
+  bool newline = false;
+  int skip(int k) {
+    newline = false;
+    while (k >= 0 && (skipped(k) || ' \t\r\n'.contains(src[k]))) {
+      if (!skipped(k) && src[k] == '\n') newline = true;
+      k--;
+    }
+    return k;
+  }
+
+  int i = skip(start - 1);
+  if (i < 0 || ';{}'.contains(src[i])) return true;
+  if (newline && RegExp(r'''[\w$)\]'"]''').hasMatch(src[i])) {
+    final RegExpMatch? word = RegExp(
+      r'[\w$]+$',
+    ).firstMatch(src.substring(i < 40 ? 0 : i - 39, i + 1));
+    if (word == null || !_parenKeywords.contains(word.group(0))) return true;
+  }
+  if (src[i] == '=' || src[i] == ':') {
+    if (i > 0 && '=<>!:+-*/%&|^~?.'.contains(src[i - 1])) return false;
+    int k = skip(i - 1);
+    if (k < 0 || !RegExp(r'[\w$]').hasMatch(src[k])) return false;
+    while (k >= 0 && RegExp(r'[\w$]').hasMatch(src[k])) {
+      k--;
+    }
+    i = skip(k);
+    if (i < 0) return false;
+  }
+  if (src[i] != '(' && src[i] != ',') return false;
+  final int encl = src[i] == '(' ? i : _enclosingOpen(src, skipped, i);
+  return encl >= 0 &&
+      src[encl] == '(' &&
+      !_isPsArray(src, encl) &&
+      !_sequenceParen(src, encl) &&
+      _calleeBefore(src, encl);
+}
 
 /// PowerShell 把 `@( … )` 数组交给 git 的写法：`git @(`、`& git @(`、
 /// `Invoke-Checked git @(`、`& $gitExe @(`、名字带 Git 的包装函数
@@ -3432,6 +3737,7 @@ int _gitListOpen(String src, List<bool> nonCode, int at) {
       return _psGitBeforeArray.hasMatch(before) ? i : -1;
     }
     if (c == '(' && depth == 0) {
+      if (_sequenceParen(src, i)) return _isGitList(src, i) ? i : -1;
       return _gitVariadicCall(src, i, at) ? i : -1;
     }
     if (c == '(' || c == '{' || c == ';') {
@@ -3449,13 +3755,14 @@ int _gitListOpen(String src, List<bool> nonCode, int at) {
   return open >= 0 && _isGitList(src, open) ? open : -1;
 }
 
-/// [open] 处的 `[` 是不是交给 git 的参数表：表前紧挨着 git 调用
-/// （[_gitCallBeforeList]），或表的第一个元素就是 `'git'`。
+/// [open] 处的序列字面量（`[`，或 [_sequenceParen] 认的 `(`）是不是交给 git 的
+/// 参数表：表前紧挨着 git 调用（[_gitCallBeforeList]），或表的第一个元素就是
+/// `'git'`。
 bool _isGitList(String src, int open) {
   final String before = src.substring(open < 200 ? 0 : open - 200, open);
   return _gitCallBeforeList.hasMatch(before) ||
       RegExp(
-            r'''\s*['"]git(?:\.exe)?['"]\s*[,\]]''',
+            r'''\s*['"]git(?:\.exe)?['"]\s*[,\])]''',
           ).matchAsPrefix(src, open + 1) !=
           null;
 }
@@ -3475,7 +3782,7 @@ bool _isGitList(String src, int open) {
     64,
     newlineSeparates: ps,
   );
-  return (els, _subcommandIndex(src, els, leadArg: src[open] == '(' && !ps));
+  return (els, _subcommandIndex(src, els, leadArg: _callArgsParen(src, open)));
 }
 
 /// git 收到的参数 [els] 里子命令位置的下标（规则见 [_gitSubcommandAt]）。
@@ -3533,7 +3840,16 @@ void _readGitList(String src, int open, GitConfigScan scan) {
     return;
   }
   final bool ps = _isPsArray(src, open);
-  final bool call = src[open] == '(' && !ps;
+  final bool call = _callArgsParen(src, open);
+  if (!ps && !call && !_directCallArg(src, scan._maskOf(src), open)) {
+    scan.problems.add(
+      '交给 git 的参数表没有直接写在调用的实参里（赋给变量 / 返回出去 / 放进别的'
+      '容器），git 收到的是它之后可能被改写（+=、append、extend、push、addAll、'
+      '重新赋值）的值，扫描只看得到字面量那一刻（直接写成起进程调用的实参）：'
+      '${_lineAt(src, open)}',
+    );
+    return;
+  }
   final _Element? tail = call ? null : _listTail(src, close, ps: ps);
   _readGitArgs(
     src,
@@ -3752,14 +4068,6 @@ final RegExp _gitArgsExpression = RegExp(
   r'''(?<!ProcessException)\(\s*(?:['"]git(?:\.exe)?['"]|\w*[gG]it(?:Exe|Executable|Bin)\b)\s*,\s*(\.\.\.|\*)?(?=\S)''',
 );
 
-/// [at] 处起整个实参就是一个字符串字面量（结束引号后面紧跟 `,` / `)`）：
-/// `('git', 'Git')` 这类 record / 元组不起进程。`'…'.split(…)`、`'a' + b` 不算。
-bool _wholeStringArg(String src, int at) {
-  if (!_quotedAt(src, at)) return false;
-  final int end = _lexString(src, src[at] == 'r' ? at + 1 : at, <int>[]);
-  return end >= 0 && RegExp(r'\s*[,)]').matchAsPrefix(src, end) != null;
-}
-
 /// 参数表里在 git 子命令位置之前的展开：`["git", *args]`、`['git', ...rest]`、
 /// `self.git(*args)`、`_git(repo, *args)`（Dart 的 `...` / `...?`、Python 的 `*`）。
 final RegExp _spreadElement = RegExp(
@@ -3788,22 +4096,24 @@ void _scanOpaqueArgSources(String src, GitConfigScan scan) {
   final RegExp ident = RegExp(
     r'(?:list\(|tuple\()?([A-Za-z_]\w*)\)?(?=\s*[,)])',
   );
-  // 实参 X 按整个表达式判，看得出 git 收到什么的只有两种：X 是参数表字面量（交
-  // [_readGitList] 读，表之后没结束的部分按展开判），或没有展开、X 整个就是一个
-  // 字符串字面量（不起进程的 record / 元组）。其余（`'…'.split(…)`、
+  // 实参 X 按整个表达式判，看得出 git 收到什么的只有 X 是参数表字面量
+  // （[_listLiteralOpen]，交 [_readGitList] 读，表之后没结束的部分按展开判）。
+  // `('git', 'Git')`、`arrayOf("git", "status")` 这种 `(` 本身就是序列字面量
+  // （[_sequenceParen]），整个括号按 git 的参数表读。其余（`'…'.split(…)`、
   // `<T>{…}.toList()`、变量、调用）一律交 [_judgeOpaque]。
   for (final RegExpMatch m in _gitArgsExpression.allMatches(src)) {
     final String line = _spanLine(src, m.start, m.end);
     if (line.startsWith('//') || line.startsWith('#')) continue;
-    final Match? list = _listLiteralStart.matchAsPrefix(src, m.end);
-    if (list != null) {
-      _readGitList(src, list.end - 1, scan);
+    if (_sequenceParen(src, m.start)) {
+      _readGitList(src, m.start, scan);
       continue;
     }
-    if (src[m.end] == ')' ||
-        (m.group(1) == null && _wholeStringArg(src, m.end))) {
+    final int list = _listLiteralOpen(src, m.end);
+    if (list >= 0) {
+      _readGitList(src, list, scan);
       continue;
     }
+    if (src[m.end] == ')') continue;
     final String? name = ident.matchAsPrefix(src, m.end)?.group(1);
     _judgeOpaque(src, m.start, line, name, scan);
   }
@@ -3826,9 +4136,7 @@ void _scanOpaqueArgSources(String src, GitConfigScan scan) {
         );
         break;
       }
-      if (RegExp(r'&?\s*(?:vec!\s*)?\[').matchAsPrefix(src, at) != null) {
-        continue;
-      }
+      if (_listLiteralOpen(src, at) >= 0) continue;
       _judgeOpaque(
         src,
         at,
@@ -3850,15 +4158,18 @@ void _scanOpaqueArgSources(String src, GitConfigScan scan) {
   // `<String>[cmd, ...rest]`）：子命令本身看不出来（可能就是 `config`）。按同一条
   // 规则判，放行的记成子命令词转发（[GitForward.word]），调用点上必须传子命令的
   // 字符串字面量。
-  for (final RegExpMatch m in RegExp(r'\[|@\(').allMatches(src)) {
-    final int open = m.end - 1;
-    if (src[open] == '[' ? !_isGitList(src, open) : !_isPsArray(src, open)) {
-      continue;
-    }
-    if (src[open] == '(' &&
-        !_psGitBeforeArray.hasMatch(
-          src.substring(open < 201 ? 0 : open - 201, open - 1),
-        )) {
+  // 开括号集合与 [_sequenceParen] 同一份：`[`、PowerShell `@(`、元组 / record /
+  // 序列构造调用的 `(`。
+  for (final RegExpMatch m in RegExp(r'[\[(]').allMatches(src)) {
+    final int open = m.start;
+    if (nonCode[open]) continue;
+    final bool ps = _isPsArray(src, open);
+    if (ps
+        ? !_psGitBeforeArray.hasMatch(
+            src.substring(open < 201 ? 0 : open - 201, open - 1),
+          )
+        : (src[open] == '(' && !_sequenceParen(src, open)) ||
+              !_isGitList(src, open)) {
       continue;
     }
     final String line = _lineAt(src, open);
@@ -3869,8 +4180,9 @@ void _scanOpaqueArgSources(String src, GitConfigScan scan) {
     }
     // 名字带 git 的函数定义里的 `[`（Dart 可选位置参数组、Python 默认值）不是
     // 交给 git 的参数表。
-    final int paren = src.lastIndexOf('(', open);
-    if (src[open] == '[' && paren >= 0) {
+    // 只看包住这张表、还没闭合的那个 `(`：前面已经闭合的 `def f(…)` 形参表不算。
+    final int paren = _enclosingOpen(src, (int k) => nonCode[k], open);
+    if (src[open] == '[' && paren >= 0 && src[paren] == '(') {
       final RegExpMatch? callee = RegExp(
         r'[\w$]+\s*$',
       ).firstMatch(src.substring(paren < 80 ? 0 : paren - 80, paren));
