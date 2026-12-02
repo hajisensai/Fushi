@@ -598,9 +598,12 @@ void main() {
     );
     // 按语法树取 ReaderTocRow.titleMaxLines 的初值；没声明时 initializer 直接 fail
     // （ReaderTocRow 必须显式声明，否则回退默认 2 行截断长章节名）。
+    final String rowSource = File(
+      'lib/src/reader/reader_navigation_widgets.dart',
+    ).readAsStringSync();
     final int maxLines = int.parse(
-      DartSource.file(
-        'lib/src/reader/reader_navigation_widgets.dart',
+      DartSource(
+        rowSource,
       ).initializer('titleMaxLines', owner: 'ReaderTocRow').toSource(),
     );
     expect(

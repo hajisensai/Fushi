@@ -383,10 +383,10 @@ void main() {
       // ③ 标题行底色看不见：只能是全透明，或沉浸页 macOS 上为抢回平台视图
       // 命中而铺的 1/255 页面底色——不能退回一条实色带。
       // 按语法树取初值（注释掉的同名声明不算），把嵌套三元的每个叶子分支都拿出来。
-      final Expression fill = DartSource(
+      final Expression captionFill = DartSource(
         bar,
       ).initializer('captionFill', owner: '_FushiDesktopTitleBarState');
-      expect(fill, isA<ConditionalExpression>(), reason: '标题行底色应按场景分支');
+      expect(captionFill, isA<ConditionalExpression>(), reason: '标题行底色应按场景分支');
       Iterable<Expression> leaves(Expression e) sync* {
         final Expression inner = e.unParenthesized;
         if (inner is ConditionalExpression) {
@@ -398,7 +398,7 @@ void main() {
       }
 
       final List<String> branches = <String>[
-        for (final Expression leaf in leaves(fill)) leaf.toSource(),
+        for (final Expression leaf in leaves(captionFill)) leaf.toSource(),
       ];
       expect(branches, contains('Colors.transparent'));
       for (final String branch in branches) {

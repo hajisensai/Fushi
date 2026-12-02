@@ -5,6 +5,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_core/fushi_core.dart'
     show DatabaseSnapshotDeletionResult, deleteDatabaseSnapshotFiles;
+import 'package:fushi_engine/storage/storage_usage.dart'
+    show StorageCategoryUsage, StorageOwners, StorageUsageReport;
+import 'package:fushi_engine/storage/storage_usage_snapshot_service.dart'
+    show StorageUsageFreshness;
 import 'package:fushi_engine/sync/interconnect_file_box_prune.dart'
     show InterconnectSyncDataUsage;
 import 'package:path/path.dart' as p;
@@ -60,7 +64,30 @@ void main() {
   /// 红）；`documentsRootIsFushiOwned` 的默认实现读宿主真实的 SharedPreferences。
   /// 临时 docs 根本就归测试所有，按「专属根」统计。
   ///
-  StorageUsageService service() => StorageUsageService(
+  /// 页面每轮扫描都向 service 要一份占用报告（`report`）：数「交回过几份报告」，判删除后
+  /// 的重扫是否已跑完（删过东西只补受影响的区域，不一定再取各个根，数根的调用不准）。
+  int reportsDone = 0;
+
+  /// 等删除触发的重扫跑完：[reportsBefore] 之后 service 又交回过一份报告、进度圈已收起，
+  /// 且 [also]（该用例的删除结果）成立。只看「进度圈收起」不够：重扫开始前进度圈同样是
+  /// 收起的，那样会在重扫还没开始时就判完成。
+  Future<void> untilRescanned(
+    WidgetTester tester,
+    int reportsBefore,
+    bool Function() also, {
+    required String what,
+  }) => pumpRealUntil(
+    tester,
+    () =>
+        also() &&
+        reportsDone > reportsBefore &&
+        find.byType(FushiCircularProgressIndicator).evaluate().isEmpty,
+    what: what,
+    realStep: const Duration(milliseconds: 20),
+  );
+
+  StorageUsageService service() => _ReportCountingService(
+    onReport: () => reportsDone++,
     documentsRoot: () async => docs,
     supportRoot: () async => support,
     cacheRoots: () async => <Directory>[cache],
@@ -185,13 +212,12 @@ void main() {
     // 第二次 listen 的 async* generator 不会启动（插桩实测：listen 已挂上、
     // generator 首行永不执行；同一路径首次扫描正常、runAsync 下完整跑通），
     // 是测试 harness 调度怪癖，产品运行时是真实事件循环不受影响。
-    await pumpRealUntil(
+    final int reports = reportsDone;
+    await untilRescanned(
       tester,
-      () =>
-          deleted.isNotEmpty &&
-          find.byType(FushiCircularProgressIndicator).evaluate().isEmpty,
+      reports,
+      () => deleted.isNotEmpty,
       what: 'book deleted and rescan finished',
-      realStep: const Duration(milliseconds: 20),
     );
 
     expect(deleted, <String>['keyA']);
@@ -244,13 +270,12 @@ void main() {
     await tester.tap(find.byIcon(FushiIcons.delete).first);
     await tester.pumpAndSettle();
     await tester.tap(find.widgetWithText(FilledButton, t.dialog_delete));
-    await pumpRealUntil(
+    final int reports = reportsDone;
+    await untilRescanned(
       tester,
-      () =>
-          deletedSrt.isNotEmpty &&
-          find.byType(FushiCircularProgressIndicator).evaluate().isEmpty,
+      reports,
+      () => deletedSrt.isNotEmpty,
       what: 'srt book deleted and rescan finished',
-      realStep: const Duration(milliseconds: 20),
     );
 
     expect(deletedSrt, <String>['srt-uid-1']);
@@ -310,13 +335,12 @@ void main() {
       findsOneWidget,
     );
     await tester.tap(find.widgetWithText(FilledButton, t.dialog_delete));
-    await pumpRealUntil(
+    final int reports = reportsDone;
+    await untilRescanned(
       tester,
-      () =>
-          deleteCalls > 0 &&
-          find.byType(FushiCircularProgressIndicator).evaluate().isEmpty,
+      reports,
+      () => deleteCalls > 0,
       what: 'snapshots deleted and rescan finished',
-      realStep: const Duration(milliseconds: 20),
     );
 
     expect(deleteCalls, 1);
@@ -371,15 +395,13 @@ void main() {
     await tester.tap(find.byTooltip(t.dialog_delete));
     await tester.pumpAndSettle();
     await tester.tap(find.widgetWithText(FilledButton, t.dialog_delete));
-    await pumpRealUntil(
+    final int reports = reportsDone;
+    await untilRescanned(
       tester,
+      reports,
       () =>
-          !File(
-            p.join(support.path, 'fushi.db.corrupt-bak-1.db'),
-          ).existsSync() &&
-          find.byType(FushiCircularProgressIndicator).evaluate().isEmpty,
+          !File(p.join(support.path, 'fushi.db.corrupt-bak-1.db')).existsSync(),
       what: 'deletable snapshot removed and rescan finished',
-      realStep: const Duration(milliseconds: 20),
     );
 
     // 关键：删得掉的真删了，且页面重扫回到「还剩 1 个」——旧实现在失败分支
@@ -480,13 +502,12 @@ void main() {
     );
     await tester.tap(find.widgetWithText(FilledButton, t.dialog_delete));
     // 重扫走真实事件循环（见上方书籍删除用例的说明）。
-    await pumpRealUntil(
+    final int reports = reportsDone;
+    await untilRescanned(
       tester,
-      () =>
-          deleted.isNotEmpty &&
-          find.byType(FushiCircularProgressIndicator).evaluate().isEmpty,
+      reports,
+      () => deleted.isNotEmpty,
       what: 'video episode deleted and rescan finished',
-      realStep: const Duration(milliseconds: 20),
     );
     expect(deleted, <String>['uid2']);
     expect(File(ep2).existsSync(), isFalse);
@@ -568,13 +589,12 @@ void main() {
     await tester.tap(deleteButton);
     await tester.pumpAndSettle();
     await tester.tap(find.widgetWithText(FilledButton, t.dialog_delete));
-    await pumpRealUntil(
+    final int reports = reportsDone;
+    await untilRescanned(
       tester,
-      () =>
-          deleteCalls > 0 &&
-          find.byType(FushiCircularProgressIndicator).evaluate().isEmpty,
+      reports,
+      () => deleteCalls > 0,
       what: 'Anime4K presets deleted and rescan finished',
-      realStep: const Duration(milliseconds: 20),
     );
 
     expect(deleteCalls, 1);
@@ -646,13 +666,12 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.widgetWithText(FilledButton, t.dialog_delete));
     // 与书籍删除用例同款重扫驱动（FakeAsync 区里 async* 不启动）。
-    await pumpRealUntil(
+    final int reports = reportsDone;
+    await untilRescanned(
       tester,
-      () =>
-          deleted.isNotEmpty &&
-          find.byType(FushiCircularProgressIndicator).evaluate().isEmpty,
+      reports,
+      () => deleted.isNotEmpty,
       what: 'export detail deleted and rescan finished',
-      realStep: const Duration(milliseconds: 20),
     );
 
     expect(deleted, <List<String>>[
@@ -742,13 +761,12 @@ void main() {
     await tester.tap(
       find.widgetWithText(FilledButton, t.storage_clear_cache_confirm),
     );
-    await pumpRealUntil(
+    final int reports = reportsDone;
+    await untilRescanned(
       tester,
-      () =>
-          deleted.length == 2 &&
-          find.byType(FushiCircularProgressIndicator).evaluate().isEmpty,
+      reports,
+      () => deleted.length == 2,
       what: 'both caches cleared and rescan finished',
-      realStep: const Duration(milliseconds: 20),
     );
 
     expect(
@@ -893,11 +911,12 @@ void main() {
         t.storage_entry_interconnect_legacy_clean_action,
       ),
     );
-    await pumpRealUntil(
+    final int reports = reportsDone;
+    await untilRescanned(
       tester,
+      reports,
       () => prunedDirs.isNotEmpty && measuredDirs.length > 1,
       what: 'legacy sync data pruned and rescanned',
-      realStep: const Duration(milliseconds: 20),
     );
     await tester.pumpAndSettle();
 
@@ -1039,3 +1058,34 @@ Finder _rowText(String text) => find.descendant(
   of: find.byType(AdaptiveSettingsRow),
   matching: find.text(text),
 );
+
+/// 每交回一份占用报告就回调一次 [onReport]（页面的扫描以 `report` 完成为结束）。
+class _ReportCountingService extends StorageUsageService {
+  _ReportCountingService({
+    required this.onReport,
+    super.documentsRoot,
+    super.supportRoot,
+    super.cacheRoots,
+    super.documentsRootIsFushiOwned,
+    super.isolateRunner,
+  });
+
+  final void Function() onReport;
+
+  @override
+  Future<StorageUsageReport> report({
+    required StorageOwners owners,
+    StorageUsageFreshness freshness = StorageUsageFreshness.remeasureUntracked,
+    void Function(StorageCategoryUsage category)? onCategory,
+    void Function(Object error)? onEnumerateError,
+  }) async {
+    final StorageUsageReport report = await super.report(
+      owners: owners,
+      freshness: freshness,
+      onCategory: onCategory,
+      onEnumerateError: onEnumerateError,
+    );
+    onReport();
+    return report;
+  }
+}
