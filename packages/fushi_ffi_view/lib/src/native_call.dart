@@ -209,6 +209,10 @@ final class NativeFn<F extends Object> {
   NativeFn(this.symbol, F Function(String symbol) lookup) : fn = lookup(symbol);
 
   /// 后加的、旧原生库可以没有的导出：[library] 没导出 [symbol] 时为 null（不是失败）。
+  ///
+  /// [lookup] 必须在同一个 [library] 上查（`(String s) => library.lookupFunction<C, D>(s)`）：探测和查找问的
+  /// 是同一个库。`lookupFunction` 的类型实参必须是编译期常量，这里没法替调用方构造闭包，所以由
+  /// `tool/native_crates.py check` 核对闭包里的接收者就是第二个实参。
   static NativeFn<F>? optional<F extends Object>(
     String symbol,
     DynamicLibrary library,
@@ -236,7 +240,8 @@ final class NativeFn<F extends Object> {
 /// [failure]（要按失败码分支 / 抛领域异常时），返回句柄的调用交给 [handle]；绑定里不自己拿返回码和
 /// `FfiStatus.ok` / `0` 比较（守卫 `ffi_guard_first_guard_test.dart`），所以每个失败都带着 `<p>_last_error`
 /// 的原因。这些入口只收 [NativeFn]、由它们自己调用 [NativeFn.fn]：失败报告里的调用名就是被调函数的符号名，
-/// 没有另写一份字符串标签的写法（BUG-5776）。
+/// 没有另写一份字符串标签的写法（BUG-5776）。闭包的第一个参数就是 [NativeFn.fn]，闭包必须调用（或转交）它，
+/// 不能写成 `_` 再去调另一个函数：`tool/native_crates.py check` 判红闭包字面量里没用到的第一个参数。
 ///
 /// 「交出字节」：函数签名以 `(…, *mut *mut u8 out_ptr, *mut usize out_len) -> i32` 结尾，成功时 Rust
 /// 分配缓冲区、调用方读完用 `<p>_free_bytes` 还回去。各绑定不再自己 `calloc` 出参、读、释放、再

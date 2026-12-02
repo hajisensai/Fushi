@@ -975,11 +975,15 @@ _EXPORTS_PREFIX = re.compile(r"""\bexportsPrefix\s*:\s*['"]([a-z][a-z0-9]*)['"]"
 _ABI_SYMBOL_SPEC = re.compile(r"""\babiSymbol\s*:\s*'([a-z][a-z0-9]*_[a-z0-9_]+)'""")
 # The pieces of a NativeFn declaration (BUG-5776): `NativeFn` / `NativeFn.optional`, optionally with type
 # arguments, then `(`; its first argument the symbol as a plain single-quoted literal; the lookup closure's
-# parameter; a raw `DynamicLibrary` lookup.
+# parameter; a `DynamicLibrary` lookup member (`.lookup` / `.lookupFunction`, called with or without type
+# arguments, or torn off) and the receiver before it.
 _NATIVE_FN = re.compile(r"\bNativeFn\b")
 _NATIVE_FN_SYMBOL = re.compile(r"""\s*'([a-z][a-z0-9]*_[a-z0-9_]+)'\s*,""")
 _LOOKUP_CLOSURE = re.compile(r"\(\s*(?:String\s+)?([A-Za-z_]\w*)\s*\)\s*=>")
-_RAW_LOOKUP = re.compile(r"\.(?:lookupFunction|lookup)\s*<")
+_RAW_LOOKUP = re.compile(r"\.(?:lookupFunction|lookup)\b")
+_RECEIVER = re.compile(r"([A-Za-z_$][\w$]*)\s*$")
+_RECEIVER_CHAIN = re.compile(r"([A-Za-z_$][\w$]*(?:\s*\.\s*[A-Za-z_$][\w$]*)*)\s*$")
+_OPTIONAL_LIBRARY = re.compile(r"\s*([A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*)\s*,")
 _LOOKUP_ARG = re.compile(r"\s*([A-Za-z_]\w*)\s*[,)]")
 _C_SYMBOL_LITERAL = re.compile(r"""['"]([a-z][a-z0-9]*_[a-z0-9_]+)['"]""")
 
@@ -1056,6 +1060,31 @@ def _close_paren(code: str, i: int) -> int:
     return len(code)
 
 
+def _is_static_type_member(code: str, dot: int) -> bool:
+    """`InternetAddress.lookup` / `io.InternetAddress.lookup`: the member at `dot` is reached from a type.
+
+    A type name is upper case (`Foo`, `_Foo`; `non_constant_identifier_names` keeps variables lower case)
+    and is reached directly or through an import prefix, never through another member (`a.B.lookup`).
+    """
+    def ident_before(end: int) -> Optional[Tuple[str, int]]:
+        """The identifier ending (before blanks) at `end`, and where it starts."""
+        start = max(0, end - 200)
+        m = _RECEIVER.search(code[start:end])
+        return (m.group(1), start + m.start()) if m else None
+
+    def after_dot(at: int) -> bool:
+        return code[:at].rstrip().endswith(".")
+
+    rec = ident_before(dot)
+    name = rec[0].lstrip("_$") if rec else ""
+    if not rec or not name or not name[0].isupper():
+        return False
+    if not after_dot(rec[1]):
+        return True
+    prefix = ident_before(code[: rec[1]].rstrip().rfind("."))
+    return prefix is not None and prefix[0][0].islower() and not after_dot(prefix[1])
+
+
 def native_fn_declarations(code: str) -> Tuple[List[Tuple[str, int]], List[Tuple[int, str]]]:
     """The symbols a (comment-stripped) Dart file declares through `NativeFn`, and its binding problems.
 
@@ -1068,12 +1097,20 @@ def native_fn_declarations(code: str) -> Tuple[List[Tuple[str, int]], List[Tuple
       * a `NativeFn(` whose first argument is not a plain `'<p>_...'` literal (the set could not see it);
       * a `NativeFn(` whose lookup closure takes no single parameter, or a lookup inside it that does not
         resolve that parameter (it would bind another name than the declared symbol);
-      * a `.lookupFunction<` / `.lookup<` outside any `NativeFn(...)`: a raw lookup is a function the
-        set never sees.
+      * a `NativeFn.optional('<p>_...', lib, ...)` whose lookup is not on `lib`: the presence probe and the
+        lookup would ask two different libraries;
+      * a `.lookupFunction(` / `.lookup(` call outside any `NativeFn(...)`, with or without type arguments
+        (`lib.lookup('x')` infers them from the context): a raw lookup is a function the set never sees;
+      * a `.lookup` / `.lookupFunction` that is not called (`final f = lib.lookup;`): a torn-off lookup
+        resolves names the scan cannot follow.
+    A static member of a type (`InternetAddress.lookup`: an upper-case receiver, see _is_static_type_member)
+    is not a `DynamicLibrary` lookup, which has no static one; any other `.lookup` in a binding package is
+    read as one (the binding packages name no other instance `lookup`).
     """
     symbols: List[Tuple[str, int]] = []
     problems: List[Tuple[int, str]] = []
-    spans: List[Tuple[int, int, Optional[str]]] = []
+    # (open paren, close paren, closure parameter, NativeFn.optional's library argument)
+    spans: List[Tuple[int, int, Optional[str], Optional[str]]] = []
 
     def line(at: int) -> int:
         return code.count("\n", 0, at) + 1
@@ -1081,7 +1118,8 @@ def native_fn_declarations(code: str) -> Tuple[List[Tuple[str, int]], List[Tuple
     for m in _NATIVE_FN.finditer(code):
         i = _skip_type_args(code, _skip_ws(code, m.end()))
         j = _skip_ws(code, i)
-        if code.startswith(".optional", j):
+        optional = code.startswith(".optional", j)
+        if optional:
             i = _skip_type_args(code, _skip_ws(code, j + len(".optional")))
             j = _skip_ws(code, i)
         if j >= len(code) or code[j] != "(":
@@ -1091,14 +1129,29 @@ def native_fn_declarations(code: str) -> Tuple[List[Tuple[str, int]], List[Tuple
         sym = _NATIVE_FN_SYMBOL.match(body)
         if not sym:
             problems.append((line(m.start()), "NativeFn's symbol must be a plain '<prefix>_...' string literal"))
-            spans.append((j, end, None))
+            spans.append((j, end, None, None))
             continue
         symbols.append((sym.group(1), line(m.start())))
+        library = _OPTIONAL_LIBRARY.match(body, sym.end()) if optional else None
+        if optional and not library:
+            problems.append(
+                (line(m.start()), f"NativeFn.optional('{sym.group(1)}', ...)'s library must be a plain name "
+                 "(the receiver its lookup closure must use)")
+            )
         param = _LOOKUP_CLOSURE.search(body, sym.end())
         if not param:
             problems.append((line(m.start()), f"NativeFn('{sym.group(1)}', ...) has no `(String s) => ...` lookup closure"))
-        spans.append((j, end, param.group(1) if param else None))
+        spans.append((j, end, param.group(1) if param else None, library.group(1) if library else None))
     for m in _RAW_LOOKUP.finditer(code):
+        if _is_static_type_member(code, m.start()):
+            continue
+        open_paren = _skip_ws(code, _skip_type_args(code, _skip_ws(code, m.end())))
+        if not code.startswith("(", open_paren):
+            problems.append(
+                (line(m.start()), "torn-off DynamicLibrary lookup: call it inside "
+                 "NativeFn('<symbol>', (String s) => lib.lookupFunction<C, D>(s))")
+            )
+            continue
         owner = next((sp for sp in spans if sp[0] < m.start() < sp[1]), None)
         if owner is None:
             problems.append(
@@ -1106,14 +1159,79 @@ def native_fn_declarations(code: str) -> Tuple[List[Tuple[str, int]], List[Tuple
                  "NativeFn('<symbol>', (String s) => lib.lookupFunction<C, D>(s))")
             )
             continue
-        open_paren = _skip_ws(code, _skip_type_args(code, m.end() - 1))
-        arg = _LOOKUP_ARG.match(code, open_paren + 1) if code.startswith("(", open_paren) else None
+        arg = _LOOKUP_ARG.match(code, open_paren + 1)
         if owner[2] is not None and (arg is None or arg.group(1) != owner[2]):
             problems.append(
                 (line(m.start()), f"a lookup inside NativeFn must resolve the closure parameter `{owner[2]}` "
                  "(the declared symbol), not another name")
             )
+        receiver = _RECEIVER_CHAIN.search(code[max(0, m.start() - 200) : m.start()])
+        if owner[3] is not None and (receiver is None or re.sub(r"\s", "", receiver.group(1)) != owner[3]):
+            problems.append(
+                (line(m.start()), f"NativeFn.optional probes `{owner[3]}`, so its lookup must be "
+                 f"`{owner[3]}.lookup...(s)`, not on another library")
+            )
     return symbols, problems
+
+
+# `NativeCalls.check / failure / handle / callBytes / callJson(fn, (f, ...) => ...)`: the call the label covers.
+_NATIVE_CALL = re.compile(r"\.(?:check|failure|handle|callBytes|callJson)\b")
+_CLOSURE_HEAD = re.compile(r"\s*\(([^()]*(?:\([^()]*\)[^()]*)*)\)\s*(=>|\{)")
+
+
+def _top_level_args(code: str, open_paren: int, close_paren: int) -> List[Tuple[int, int]]:
+    """The `(start, end)` spans of the comma-separated arguments between a `(` and its `)`."""
+    spans: List[Tuple[int, int]] = []
+    depth, start, i = 0, open_paren + 1, open_paren + 1
+    while i < close_paren:
+        ch = code[i]
+        if ch in "'\"":
+            j = i + 1
+            while j < close_paren and code[j] != ch:
+                j += 2 if code[j] == "\\" else 1
+            i = j
+        elif ch in "([{":
+            depth += 1
+        elif ch in ")]}":
+            depth -= 1
+        elif ch == "," and depth == 0:
+            spans.append((start, i))
+            start = i + 1
+        i += 1
+    if code[start:close_paren].strip():
+        spans.append((start, close_paren))
+    return spans
+
+
+def native_call_closure_problems(code: str) -> List[Tuple[int, str]]:
+    """`calls.check(_a, (_) => _b.fn(x))`: a NativeCalls closure that does not use the function it is handed.
+
+    NativeCalls labels a failure with the NativeFn it was given and hands that NativeFn's function to the
+    closure (BUG-5776); a closure that ignores it (`_`, or a parameter its body never names) calls something
+    else under that label. Its first parameter must be named and used. A non-literal second argument is a
+    forwarding helper's `invoke` (`calls.callBytes(fn, invoke)`), whose callers write the closure.
+    """
+    problems: List[Tuple[int, str]] = []
+    for m in _NATIVE_CALL.finditer(code):
+        open_paren = _skip_ws(code, _skip_type_args(code, _skip_ws(code, m.end())))
+        if not code.startswith("(", open_paren):
+            continue
+        args = _top_level_args(code, open_paren, _close_paren(code, open_paren))
+        if len(args) < 2:
+            continue
+        head = _CLOSURE_HEAD.match(code, args[1][0], args[1][1])
+        if not head:
+            continue
+        first = head.group(1).split(",")[0].strip()
+        name = first.split()[-1] if first else ""
+        body = code[head.end() : args[1][1]]
+        if not name.strip("_") or not re.search(rf"(?<![\w$.]){re.escape(name)}(?![\w$])", body):
+            problems.append(
+                (code.count("\n", 0, m.start()) + 1,
+                 f"the NativeCalls closure must call the function it is handed (first parameter `{name or '?'}` "
+                 "is unnamed or unused), or the failure is labelled with another NativeFn's symbol")
+            )
+    return problems
 
 
 def native_fn_scan(
@@ -1228,6 +1346,10 @@ def _check_bound_symbols(root: Path, c: Crate) -> List[str]:
     linked = set(linked_symbols(root, c))
     expected, binding_problems = native_fn_scan(root, c)
     problems.extend(binding_problems)
+    lib_dir = root / c.dart_package / "lib"
+    for f in sorted(lib_dir.rglob("*.dart")) if lib_dir.is_dir() else []:
+        for at, problem in native_call_closure_problems(_dart_code(f)):
+            problems.append(f"{c.name}: {f.relative_to(root).as_posix()}:{at}: {problem}")
     for name, sources in sorted(expected.items()):
         if abi_prefix(name) == own and name not in exported:
             problems.append(

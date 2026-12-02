@@ -577,6 +577,21 @@ class RegistryRulesTest(FixtureTest):
         bad = {
             "raw.dart": ("int r(l) => l.lookup<NativeFunction<F>>('fa_run');\n", "raw DynamicLibrary lookup outside NativeFn"),
             "raw2.dart": ("final r = l.lookupFunction<A, B>(name);\n", "raw DynamicLibrary lookup outside NativeFn"),
+            # `lookup`'s type argument is inferred from the context: no `<` after the member.
+            "inferred.dart": (
+                "Pointer<NativeFunction<F>> m(DynamicLibrary l) => l.lookup('fa_bogus');\n",
+                "raw DynamicLibrary lookup outside NativeFn",
+            ),
+            "tearoff.dart": ("final t = l.lookup;\nfinal r = t('fa_bogus');\n", "torn-off DynamicLibrary lookup"),
+            "tearoff2.dart": (
+                "final r = NativeFn('fa_run', (String s) => resolve(l.lookupFunction, s));\n",
+                "torn-off DynamicLibrary lookup",
+            ),
+            "member.dart": ("final r = a.b.Foo.lookup('fa_bogus');\n", "raw DynamicLibrary lookup outside NativeFn"),
+            "optother.dart": (
+                "final r = NativeFn.optional('fa_run', l, (String s) => other.lookupFunction<A, B>(s));\n",
+                "NativeFn.optional probes `l`",
+            ),
             "nonlit.dart": (
                 "const n = 'fa_run';\nfinal r = NativeFn(n, (String s) => l.lookupFunction<A, B>(s));\n",
                 "NativeFn's symbol must be a plain '<prefix>_...' string literal",
@@ -604,10 +619,38 @@ class RegistryRulesTest(FixtureTest):
             "final NativeFn<Pointer<NativeFunction<F>>> free = NativeFn<Pointer<NativeFunction<F>>>(\n"
             "  'fa_run',\n  (String symbol) =>\n      l.lookup<NativeFunction<F>>(symbol),\n);\n"
             "final NativeFn<D>? opt = NativeFn.optional<D>('fa_run', l, (String s) => l.lookupFunction<A, B>(s, isLeaf: true));\n"
-            "NativeFn<D> get x => free as NativeFn<D>;\n",
+            "NativeFn<D> get x => free as NativeFn<D>;\n"
+            # A static member of a type is not a DynamicLibrary lookup (fushi_music resolves hosts this way).
+            "final h = InternetAddress.lookup(host);\nfinal g = r ?? io.InternetAddress.lookup;\n",
         )
         self.assertNotIn("NativeFn", self._problems())
+        self.assertNotIn("DynamicLibrary lookup", self._problems())
         self.assertNotIn("never exports", self._problems())
+
+    def test_native_calls_closure_calls_the_function_it_is_handed(self) -> None:
+        # BUG-5776: NativeCalls labels a failure with the NativeFn it is given and hands that function to the
+        # closure; a closure that ignores it calls another function under that label. The set is complete
+        # either way, so `check` reports it and abi-expected does not.
+        for code in (
+            "final r = calls.check(a, (_) => b.fn(1));\n",
+            "final r = calls.failure<D>(a, (D f) => b.fn(1));\n",
+            "final r = calls.callBytes(a, (f, out, len) {\n  return b.fn(out, len);\n});\n",
+        ):
+            with self.subTest(code):
+                self._abi_fixture()
+                self.write("packages/fushi_a/lib/src/label.dart", code)
+                self.assertIn("packages/fushi_a/lib/src/label.dart:1:", self._problems())
+                self.assertIn("must call the function it is handed", self._problems())
+                self.assertEqual(self.tool("abi-expected", "fushi_a", check=False).returncode, 0)
+        self._abi_fixture()
+        self.write(
+            "packages/fushi_a/lib/src/label.dart",
+            "final r = calls.check(a, (f) => f(1, g(2, 3)));\n"
+            "final s = calls.callJson(a, (F f, Pointer<Pointer<Uint8>> out, Pointer<Size> len) => call(f, out, len));\n"
+            "Uint8List t(NativeFn<F> fn, Invoke invoke) => calls.callBytes(fn, invoke);\n"
+            "void u(int code) => b.check(code);\n",
+        )
+        self.assertNotIn("must call the function", self._problems())
 
     def _abi_fixture(self) -> None:
         """fushi_a: binding package with an `exportsPrefix` spec, one linked-in upstream symbol list."""
