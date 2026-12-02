@@ -21,11 +21,17 @@ dart="$(bash "$root/tool/pub_get_standalone.sh" --print-dart)"
 
 bash "$root/tool/pub_get_standalone.sh" --enforce-lockfile
 
+# 每个包都分析完再判红：set -e 停在第一个红包时，后面的包一条诊断都不出（2026-12：
+# fushi_lints 一红，tool/barrel_imports、tool/symindex 就没被分析到），修一个、推一次、
+# 才看见下一个。
 analyzed=0
+failed=()
 while IFS= read -r pkg; do
   [[ -n "$pkg" ]] || continue
   echo "==> dart analyze --fatal-infos ($pkg)"
-  (cd "$root/$pkg" && "$dart" analyze --fatal-infos)
+  if ! (cd "$root/$pkg" && "$dart" analyze --fatal-infos); then
+    failed+=("$pkg")
+  fi
   analyzed=$((analyzed + 1))
 done < <(bash "$root/tool/pub_get_standalone.sh" --list)
 
@@ -34,3 +40,9 @@ if (( analyzed == 0 )); then
   echo "analyze_standalone: tool/pub_get_standalone.sh --list 一个包都没列出来，去修清单读取" >&2
   exit 1
 fi
+
+if (( ${#failed[@]} > 0 )); then
+  echo "analyze_standalone: ${#failed[@]}/$analyzed 个包有诊断：${failed[*]}" >&2
+  exit 1
+fi
+echo "analyze_standalone: $analyzed 个包全部通过"
