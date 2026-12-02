@@ -36,7 +36,7 @@
 
 <!-- BUGS-INDEX:BEGIN（自动生成，勿手改；改完跑 `dart run tool/bug.dart reindex`）-->
 
-> 共 4969 条。点号进各自文件。
+> 共 4970 条。点号进各自文件。
 
 | BUG | 修复 | 测试 | 标题 |
 |---|:--:|:--:|---|
@@ -90,6 +90,7 @@
 | [BUG-5665](bugs/BUG-5665-native-surface-pointer-focus-handoff-unverified.md) | 🚧 | 🚧 | 原生表面指针手势后的焦点交还仍靠页面逐个 cause 触发，宿主层统一交还未经 Windows 真机核实 |
 | [BUG-5664](bugs/BUG-5664-settings-body-pages-dual-declaration.md) | 🚧 | ✅ | settings-body-pages-dual-declaration |
 | [BUG-5663](bugs/BUG-5663-updates-banner-ignores-reduced-motion.md) | ✅ | ✅ | 系统开了「减弱动态效果」，首页更新横幅等 23 处动画照样播放 |
+| [BUG-5662](bugs/BUG-5662-manga-global-shortcut-shadow-undetected.md) | ✅ | ✅ | 漫画页解析 global 层快捷键，冲突检测却看不见：改键与全局命令撞键时设置页不报冲突 |
 | [BUG-5661](bugs/BUG-5661-reader-guard-legacy-engine-path-alias.md) | ✅ | ✅ | 阅读器源码守卫仍按已搬走的 Dart 路径读引擎 JS |
 | [BUG-5660](bugs/BUG-5660-audiobook-kind-app-surface.md) | 🚧 | 🚧 | audiobook-kind-app-surface |
 | [BUG-5659](bugs/BUG-5659-drag-playlist-ext-duplicate.md) | ✅ | ✅ | drag-playlist-ext-duplicate |

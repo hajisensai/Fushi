@@ -19,6 +19,7 @@ import 'package:fushi/src/shortcuts/input_binding.dart';
 import 'package:fushi/src/shortcuts/shortcut_action.dart';
 import 'package:fushi/src/shortcuts/shortcut_preferences.dart';
 import 'package:fushi/src/shortcuts/shortcut_registry.dart';
+import 'package:fushi/src/shortcuts/shortcut_surface.dart';
 import 'package:fushi/src/utils/misc/toast_severity.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:material_ui/material_ui.dart';
@@ -377,10 +378,12 @@ void main() {
       await repo.refreshFromDb(PrefsSnapshotCause.profileSwitch);
 
       expect(
-        registry.resolveKeyboard(
-          LogicalKeyboardKey.keyG,
-          modifiers: const <ModifierKey>{},
-          scope: ShortcutScope.video,
+        registry.resolve(
+          ShortcutSurface.video,
+          KeyboardShortcutInput(
+            LogicalKeyboardKey.keyG,
+            modifiers: const <ModifierKey>{},
+          ),
         ),
         ShortcutAction.videoTogglePlayPause,
         reason: '切配置后快捷键注册表按新配置重载',

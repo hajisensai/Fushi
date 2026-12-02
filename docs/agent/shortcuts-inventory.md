@@ -207,10 +207,14 @@
 | audiobookPrevSentence | Ctrl+← | — | 上一句 |
 | audiobookSeekToClickedSentence | — | 鼠标中键（位置型，走 onPointerSeek） | 点句跳转并播放（EPUB 书与纯转录合成书一致；左键 / 单击只查词。触屏无中键：长按句子 → 选区操作条「从此句播放」） |
 
-> scope 解析顺序的关键约束（`shortcut_action.dart` coactiveScopes）：reader 页按
-> `[reader, audiobook]` 顺序解析，home 页按 `[home, global]`。同一物理键在共活 scope
-> 里只会触发一个，后面的 scope 会被静默遮蔽——所以默认值刻意给被遮蔽位置留空（注释
-> 已说明，如 audiobookNextSentence 不绑 RB/LB、globalBack 不绑手柄）。
+> 解析优先级的唯一登记处是 `shortcut_surface.dart` 的 `ShortcutSurface.layers`（分派
+> 计划单表）：页面用 `FushiShortcutRegistry.resolve(surface, input)` 解析、谓词查询用
+> `triggers(action, input)`，设置页冲突检测 `findConflict` 读同一张表。reader 页按
+> `[reader, audiobook, universal]` 自解析，home 页按 `[home, universal, global]`；没消费
+> 的键再经查词弹窗手柄覆盖层（弹窗可见时）落到 app 根兜底。同一物理键在一个界面里只
+> 会触发一个，下层动作被遮蔽——默认值刻意给被遮蔽位置留空（如 audiobookNextSentence
+> 不绑 RB/LB），确属设计的遮蔽登记为 `ScopeLayer.intentionalShadows`；用户改出未登记的
+> 遮蔽时设置页报冲突。
 
 ---
 
@@ -315,7 +319,7 @@ readerDismissDict 关栈顶弹窗 / 全局 Navigator pop / 手柄 B）。
 ## 1b. 可配置注册表（滚轮通道，`dictionaryPopup` scope）
 
 > 后加的第四条绑定通道（键盘 / 手柄 / 鼠标按钮 / **滚轮**）。滚轮绑定不经
-> `resolveKeyboard` 或页面派发：弹窗内容是 WebView，滚轮事件先到它的 JS，故
+> `resolve(surface, input)` 或页面派发：弹窗内容是 WebView，滚轮事件先到它的 JS，故
 > `popup_settings_injection` 把绑定序列化成 `window.__fushiEntryWheelBindings` 注入给
 > `popup.js`，命中即调 `fushiFocusDictionaryEntryMove`（TODO-1325 #5 part1 的词条焦点）。
 > 浏览器扩展没有注入通道，吃 popup.js 里的同款默认值。
