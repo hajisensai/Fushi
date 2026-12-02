@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:drift/drift.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:path/path.dart' as p;
 import 'audiobook_health.dart';
 import 'audiobook_identity.dart';
 import 'audiobook_model.dart';
@@ -100,8 +101,7 @@ class AudiobookRepository {
       StandaloneSrtTextBinding() => await SrtBookRepository(
         _db,
       ).cuesFor(record.stateKey),
-      EpubTextBinding() ||
-      MangaTextBinding() => await cuesForBook(record.stateKey),
+      BookTextBinding() => await cuesForBook(record.stateKey),
     };
     if (cues.isEmpty) return null;
     final List<File> files = await resolveAudiobookPlaybackFiles(
@@ -183,7 +183,7 @@ class AudiobookRepository {
       SyncTombstoneKind.audiobook.dbValue,
       bookKey,
     );
-    // 书从对端下载、落地键不同时删除墓碑写的是对端键（见 [deleteAudiobook]），
+    // 书从对端下载、落地键不同时删除墓碑写的是对端键（见 [deleteAudiobookIdentity]），
     // 同一条也要撤销，否则重新配上有声书后那条旧墓碑仍会推给 host。
     final String peerKey = await _db.syncDeletionBookKeyOf(bookKey);
     if (peerKey != bookKey) {
@@ -352,48 +352,133 @@ class AudiobookRepository {
     return (jsonDecode(raw) as List<dynamic>).cast<String>();
   }
 
-  /// [propagateDeletion]（默认 false）：true 时记一条 `audiobook` sync 删除墓碑，供同步
-  /// 发布到远端标记、其他设备逐条确认后也删（对应删除弹窗「同步删除」）。false（含消费
-  /// 远端删除标记路径）只删本机，绝不回写墓碑造成循环。app 层按 DeleteScope 传入。
+  /// 删一本有声书（v183 I1，设计 §3.7：删除路径先换算成 `audiobook_id`）。app 的删除弹窗、
+  /// 消费远端 `audiobook` 墓碑、互联 host 的 DELETE 端点都调这一个实现，同一条墓碑在
+  /// app 与 host 上落成同一个终态。调用方手里是正文 bookKey 的先经
+  /// [audiobookIdForReaderBook]，是 wire 身份的先经 `loadAudiobookIdentityRowsByWireIdentity`。
   ///
-  /// [deleteLocalFiles]（默认 false）：true 时连用户自己登记的原始音频文件一起删
-  /// （[deleteAudiobookLocalFiles]，对应删除弹窗「同时删除本地文件」）。原件位置
-  /// 在行上，必须删行**前**快照。返回逐条删除结果，调用方负责记日志并告诉用户
-  /// 「N 个没删掉」——最常见的失败是这本正在播放、文件句柄被占用。
+  /// 删的是身份名下的**全部**行：正文书绑定删 `audiobooks` 行、名下全部 `srt_books` 行
+  /// （配对行，含旧版误落的多条）与命名空间 `progress_key`（= 正文 bookKey）下的 cue；
+  /// 独立字幕书删它那一行（级联 uid 命名空间的 cue）。最后一行删掉时身份行由触发器删。
+  /// 身份不存在时什么都不做（幂等）。
   ///
-  /// 磁盘操作**全部**排在墓碑之后：DB 行是唯一真相源，删完行这本书对用户就已经
-  /// 消失了；持久目录回收与原件删除都是删完再打扫的尾活，Windows 上会因句柄占用
-  /// 抛 errno 32/145。把墓碑排在尾活后面，一次尾活失败就静默吞掉用户「从所有设备
-  /// 删除」的意图（与 [SrtBookRepository.delete] 同一纪律）。
-  Future<LocalFileDeleteReport> deleteAudiobook(
-    String bookKey, {
+  /// [propagateDeletion]（默认 false）：true 时按绑定写一条 sync 删除墓碑——正文书绑定写
+  /// `audiobook` 种类，键取 [FushiDatabase.syncDeletionBookKeyOf]（从对端下载、落地键不同
+  /// 的书写对端键，BUG-3443 同类）；配对行的跨设备身份也是它，不另写 `srtbook` 墓碑，否则
+  /// 对端弹两条重复确认。独立字幕书只对 [ownsSrtbookTombstone] 的行写 `srtbook`（带生成
+  /// 正文的随正文书的 `book` 墓碑走）。false（含消费远端删除标记的路径）只删本机，绝不
+  /// 回写墓碑造成循环。
+  ///
+  /// [deleteLocalFiles]（默认 false）：true 时连各行显式登记的原始音频一起删
+  /// （[deleteAudiobookLocalFiles]，对应删除弹窗「同时删除本地文件」）。原件位置在行上，
+  /// 删行**前**快照。返回逐条删除结果，调用方负责记日志并告诉用户「N 个没删掉」。
+  ///
+  /// 磁盘操作**全部**排在墓碑之后：DB 行是唯一真相源，删完行这本书对用户就已经消失；
+  /// 持久目录（正文 bookKey 与每个 srt uid 的哈希目录，加上各行 `audio_root` 落在持久根
+  /// 里的明文目录——同步导入落的是明文目录，BUG-1893）与原件删除都是删完再打扫的尾活，
+  /// Windows 上会因句柄占用抛 errno 32/145。把墓碑排在尾活后面，一次尾活失败就静默吞掉
+  /// 用户「从所有设备删除」的意图。
+  Future<LocalFileDeleteReport> deleteAudiobookIdentity(
+    String audiobookId, {
     bool propagateDeletion = false,
     bool deleteLocalFiles = false,
   }) async {
-    final Audiobook? before = deleteLocalFiles
-        ? await findByBookKey(bookKey)
-        : null;
-    // 有声书与书共享 bookKey：书从对端下载、落地键不同时墓碑写对端键（别名表），
-    // 否则推给 host（只按 bookKey 精确匹配）与对端消费都对不上（BUG-3443 同类）。
-    final String syncTombstoneKey = propagateDeletion
-        ? await _db.syncDeletionBookKeyOf(bookKey)
-        : bookKey;
-    // deleteAudiobookByBookKey 内部已先删 audioCues 再删 audiobooks。
-    await _db.deleteAudiobookByBookKey(bookKey);
-    if (propagateDeletion) {
+    final AudiobookIdentityRow? identityRow = await (_db.select(
+      _db.audiobookIdentities,
+    )..where((t) => t.audiobookId.equals(audiobookId))).getSingleOrNull();
+    if (identityRow == null) return const LocalFileDeleteReport();
+    final AudiobookIdentity identity = AudiobookIdentity.fromRow(identityRow);
+    final String? bookKey = identity.bookKey;
+    final AudiobookRow? audiobookRow = bookKey == null
+        ? null
+        : await (_db.select(
+            _db.audiobooks,
+          )..where((t) => t.audiobookId.equals(audiobookId))).getSingleOrNull();
+    final List<SrtBookRow> srtRows = await (_db.select(
+      _db.srtBooks,
+    )..where((t) => t.audiobookId.equals(audiobookId))).get();
+    final (SyncTombstoneKind, String)? tombstone = !propagateDeletion
+        ? null
+        : switch (identity.binding) {
+            BookTextBinding(:final String bookKey) => (
+              SyncTombstoneKind.audiobook,
+              await _db.syncDeletionBookKeyOf(bookKey),
+            ),
+            StandaloneSrtTextBinding(:final String srtUid) =>
+              srtRows.any(ownsSrtbookTombstone)
+                  ? (SyncTombstoneKind.srtbook, srtUid)
+                  : null,
+          };
+
+    final int deleted = await _db.transaction(() async {
+      int rows = 0;
+      for (final SrtBookRow srt in srtRows) {
+        rows += await _db.deleteSrtBookByUid(srt.uid);
+      }
+      // 正文书绑定：cue 在正文 bookKey 命名空间（没有 audiobooks 行、只剩配对行时也在
+      // 那里），一并删；它也清 bookKey 的书架登记。
+      if (bookKey != null) rows += await _db.deleteAudiobookByBookKey(bookKey);
+      return rows;
+    });
+    if (deleted > 0 && tombstone != null) {
       try {
         await _db.writeSyncDeletionTombstone(
-          SyncTombstoneKind.audiobook.dbValue,
-          syncTombstoneKey,
+          tombstone.$1.dbValue,
+          tombstone.$2,
           DateTime.now().millisecondsSinceEpoch,
         );
-      } catch (_) {
+      } on Exception {
         // best-effort：记账失败不影响有声书已删。
       }
     }
-    await AudiobookStorage.deletePersistDir(bookKey);
-    if (before == null) return const LocalFileDeleteReport();
-    return deleteAudiobookLocalFiles(before.audioPaths);
+
+    for (final String key in <String>{
+      ?bookKey,
+      for (final SrtBookRow srt in srtRows) srt.uid,
+    }) {
+      await AudiobookStorage.deletePersistDir(key);
+    }
+    final String persistRoot = p.canonicalize(
+      await AudiobookStorage.audiobooksRootDir(),
+    );
+    for (final String? audioRoot in <String?>[
+      audiobookRow?.audioRoot,
+      for (final SrtBookRow srt in srtRows) srt.audioRoot,
+    ]) {
+      // 只删持久根**里面**的目录：用户「引用导入」的外部目录绝不递归删（TODO-935 ①A），
+      // 持久根本身也不删。
+      if (audioRoot == null ||
+          audioRoot.isEmpty ||
+          !p.isWithin(persistRoot, p.canonicalize(audioRoot))) {
+        continue;
+      }
+      final Directory dir = Directory(audioRoot);
+      if (await dir.exists()) await dir.delete(recursive: true);
+    }
+
+    if (!deleteLocalFiles) return const LocalFileDeleteReport();
+    LocalFileDeleteReport report = const LocalFileDeleteReport();
+    for (final String? audioPathsJson in <String?>[
+      audiobookRow?.audioPathsJson,
+      for (final SrtBookRow srt in srtRows) srt.audioPathsJson,
+    ]) {
+      report = report.merge(
+        await deleteAudiobookLocalFiles(_registeredAudioPaths(audioPathsJson)),
+      );
+    }
+    return report;
+  }
+
+  /// 删原件用的登记清单；坏 JSON 当作**没登记**（与 [SrtBookRepository.delete] 同一纪律：
+  /// 一次解码失败绝不能把删除范围升级成别的什么，见 `audiobook_local_files.dart`）。
+  static List<String>? _registeredAudioPaths(String? raw) {
+    if (raw == null) return null;
+    try {
+      final Object? decoded = jsonDecode(raw);
+      return decoded is List ? decoded.whereType<String>().toList() : null;
+    } on FormatException {
+      return null;
+    }
   }
 
   // ── playback position (preferences) ────────────────────────────

@@ -27,14 +27,11 @@ import 'package:fushi_audio/fushi_audio_core.dart'
     show
         AudioCue,
         AudiobookIdentityRows,
-        AudiobookStorage,
-        EpubTextBinding,
-        MangaTextBinding,
+        AudiobookRepository,
         StandaloneSrtTextBinding,
         loadAllAudiobookIdentityRows,
         loadAudiobookIdentityRowsByWireIdentity,
-        loadAudiobookIdentityRowsForBody,
-        ownsSrtbookTombstone,
+        loadSrtBookRowsForBody,
         readTextWithEncoding;
 import 'package:fushi_engine/media/audiobook/standalone_subtitle_book.dart'
     show srtBookHasGeneratedBody;
@@ -185,7 +182,7 @@ typedef LibraryPdfBookImporter =
 
 /// 对端删书时清掉 DB 行以外的东西（有声书 / 配对字幕书目录、override 书名与封面）。
 typedef LibraryBookDiskCleanup =
-    Future<void> Function(EpubBookRow row, String? pairedSrtUid);
+    Future<void> Function(EpubBookRow row, List<String> srtUids);
 
 /// 推送方随书带来的显示名 → 本机 override（LWW），返回是否采纳。
 typedef LibraryOverrideTitleAdopter =

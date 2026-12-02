@@ -225,64 +225,23 @@ final class LocalAudiobookLibraryHost extends _LibraryHostModule
     });
   }
 
-  /// 从 host 删除 wire 身份为 [identity] 的有声书（身份名下的 Audiobooks / SrtBooks /
-  /// AudioCues 行 + 磁盘音频目录）。[identity] 含路径穿越字符时抛 [ArgumentError]；
-  /// 不存在则静默跳过（幂等）。
+  /// 从 host 删除 wire 身份为 [identity] 的有声书：换算成单一身份后交给
+  /// [AudiobookRepository.deleteAudiobookIdentity]（与 app 的删除弹窗、消费远端墓碑同一
+  /// 实现：身份名下全部行、cue、持久目录，墓碑按绑定写——BUG-2945，其它设备经
+  /// /api/tombstones 跟着删）。[identity] 含路径穿越字符时抛 [ArgumentError]；不存在则
+  /// 静默跳过（幂等）。
   @override
   Future<void> deleteAudiobook(String identity) async {
     _assertSafeName(identity);
     await _runExclusive(() async {
       final AudiobookIdentityRows? rows =
           await loadAudiobookIdentityRowsByWireIdentity(_db, identity);
-      if (rows == null || !rows.exists) return; // 幂等：不存在则静默跳过
-      final String audiobookId = rows.identity.audiobookId;
-      switch (rows.identity.binding) {
-        case EpubTextBinding(:final String bookKey):
-        case MangaTextBinding(:final String bookKey):
-          // 先取 audioRoot，再删 DB 行（磁盘清理在 DB 删除后，同 deleteBook 顺序）。
-          final String? audioRoot = rows.audiobook!.audioRoot;
-          // 同一身份名下的 srt 行（配对行）一起删，cue 由 deleteSrtBookByUid 级联。
-          // 它们的跨设备身份是 bookKey，由下面的 audiobook 墓碑覆盖；不另写 srtbook
-          // 墓碑，否则对端会弹两条重复确认（与 SrtBookRepository.delete 同源）。
-          for (final SrtBookRow srt in await (_db.select(
-            _db.srtBooks,
-          )..where((t) => t.audiobookId.equals(audiobookId))).get()) {
-            await _db.deleteSrtBookByUid(srt.uid);
-          }
-          // 删除 Audiobooks 行（及其 audioCues 级联，via deleteAudiobookByBookKey）。
-          await _db.deleteAudiobookByBookKey(bookKey);
-          // BUG-2945：同步删除墓碑，其它设备经 /api/tombstones 跟着删。
-          await _writeHostSyncTombstone(SyncTombstoneKind.audiobook, bookKey);
-          await _deleteAudioRootIfPersisted(audioRoot);
-        case StandaloneSrtTextBinding():
-          // 独立字幕书：按 uid 删 SrtBooks 行（级联 uid 命名空间的 audioCues）+ 其持久
-          // 音频目录。srtbook 墓碑只对 [ownsSrtbookTombstone] 的行写（有生成正文的由正文书的 book
-          // 墓碑覆盖），与 SrtBookRepository.delete / _collectPresentDeletionKeys 同一
-          // 判据。
-          final SrtBookRow srt = rows.srtBook!;
-          final String? audioRoot = srt.audioRoot;
-          if (await _db.deleteSrtBookByUid(srt.uid) > 0 &&
-              ownsSrtbookTombstone(srt)) {
-            await _writeHostSyncTombstone(SyncTombstoneKind.srtbook, srt.uid);
-          }
-          await _deleteAudioRootIfPersisted(audioRoot);
-      }
+      if (rows == null) return; // 幂等：不存在则静默跳过
+      await AudiobookRepository(_db).deleteAudiobookIdentity(
+        rows.identity.audiobookId,
+        propagateDeletion: true,
+      );
     });
-  }
-
-  /// 删除 [audioRoot] 磁盘目录，但仅当它在 app 内部持久根（<appDoc>/audiobooks）下
-  /// —— 绝不递归删用户「引用导入」的原始外部目录（TODO-935 ①A）。
-  Future<void> _deleteAudioRootIfPersisted(String? audioRoot) async {
-    if (audioRoot == null || audioRoot.isEmpty) return;
-    final String persistRoot = await AudiobookStorage.audiobooksRootDir();
-    final bool referenced = AudiobookStorage.isReferencedPath(
-      filePath: audioRoot,
-      persistRoot: persistRoot,
-    );
-    if (!referenced) {
-      final Directory dir = Directory(audioRoot);
-      if (await dir.exists()) await dir.delete(recursive: true);
-    }
   }
 
   /// 读 host 端有声书 [bookKey] 的播放断点（BUG-471）。真相源是

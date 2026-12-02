@@ -29,6 +29,13 @@
 /// 互联身份一直是 uid（会话启动器 SRT 分支、host 清单都按 uid）。按设计原文会把这类书的
 /// `progress_key` 算成正文 bookKey，旧进度全部对不上，所以以代码现状为准。
 ///
+/// `text_binding` 只分「有正文书」（`book`）与「独立字幕书」（`standalone_srt`），同样只看
+/// 本行的列。正文书是 EPUB 还是漫画不存进身份：那是 `epub_books.format` 的事实，正文书行
+/// 可能比有声书行晚落库（互联 / 资产包先到、合并只勾了有声书类别），之后格式也可能变；
+/// 身份里存一份就要跟着同步，任何一次没跟上，两台设备与升级库就会给出不同的值。需要区分
+/// 的读方在读的时候按正文 bookKey 查 `epub_books`。与设计 §3.7 回填表（`epub` / `manga`
+/// 两值按 `epub_books.format` 派生）的偏离由此而来。
+///
 /// `progress_key`：`bk:` 取 `book_key`，`srt:` 取 uid（与 host 清单 `identity` 同公式）。
 /// 它是 UNIQUE：两本书撞同一个 `progress_key`（某本独立字幕书的 uid 恰好等于另一本书的
 /// bookKey）时，升级与运行期一律写入失败（冲突即失败），不静默丢身份行。
@@ -38,14 +45,11 @@ import 'package:drift/drift.dart';
 
 /// `audiobook_identities.text_binding` 的取值（封闭集合，`sqlValue` 冻结）。
 enum AudiobookTextBindingKind {
-  /// 正文是本机的 EPUB / PDF 书。
-  epub('epub'),
+  /// 正文是本机的书（EPUB / PDF / 漫画，格式看 `epub_books.format`，不存进身份）。
+  book('book'),
 
   /// 独立字幕书（正文由字幕生成或没有正文）。
-  standaloneSrt('standalone_srt'),
-
-  /// 正文是漫画（漫画有声成品）。
-  manga('manga');
+  standaloneSrt('standalone_srt');
 
   const AudiobookTextBindingKind(this.sqlValue);
 
@@ -98,13 +102,6 @@ String srtBooksRowIdSql(String row) =>
     "THEN '$kAudiobookIdBookPrefix' || $row.book_key "
     "ELSE '$kAudiobookIdSrtPrefix' || $row.uid END";
 
-/// 正文书 [bookKeySql] 的绑定种类：`epub_books.format = 'manga'` → manga，否则 epub
-/// （正文行还没落库时也按 epub）。
-String _bookBindingSql(String bookKeySql) =>
-    "CASE WHEN (SELECT eb.format FROM epub_books eb WHERE eb.book_key = $bookKeySql) "
-    "= 'manga' THEN '${AudiobookTextBindingKind.manga.sqlValue}' "
-    "ELSE '${AudiobookTextBindingKind.epub.sqlValue}' END";
-
 const String _identityColumns =
     'audiobook_id, text_binding, book_key, srt_uid, progress_key, created_at';
 
@@ -125,7 +122,7 @@ String insertIdentityForAudiobooksRowSql({
   String orderBy = '',
 }) =>
     'INSERT INTO audiobook_identities ($_identityColumns) SELECT '
-    '${audiobooksRowIdSql(row)}, ${_bookBindingSql('$row.book_key')}, '
+    "${audiobooksRowIdSql(row)}, '${AudiobookTextBindingKind.book.sqlValue}', "
     '$row.book_key, NULL, $row.book_key, $createdAtSql'
     '${_identityInsertTail(from, orderBy)}';
 
@@ -140,7 +137,7 @@ String insertIdentityForSrtBooksRowSql({
   final String paired = _srtRowIsPairedSql(row);
   return 'INSERT INTO audiobook_identities ($_identityColumns) SELECT '
       '${srtBooksRowIdSql(row)}, '
-      'CASE WHEN $paired THEN ${_bookBindingSql('$row.book_key')} '
+      "CASE WHEN $paired THEN '${AudiobookTextBindingKind.book.sqlValue}' "
       "ELSE '${AudiobookTextBindingKind.standaloneSrt.sqlValue}' END, "
       'CASE WHEN $paired THEN $row.book_key ELSE NULL END, '
       'CASE WHEN $paired THEN NULL ELSE $row.uid END, '

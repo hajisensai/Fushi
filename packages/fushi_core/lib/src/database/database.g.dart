@@ -93067,10 +93067,10 @@ class AudiobookIdentityRow extends DataClass
   /// 稳定 id（派生规则见设计 §3.7）。
   final String audiobookId;
 
-  /// `epub` / `standalone_srt` / `manga`。
+  /// `book`（有正文书，EPUB / 漫画看 `epub_books.format`）/ `standalone_srt`。
   final String textBinding;
 
-  /// `epub` / `manga` 绑定的正文书。
+  /// `book` 绑定的正文书。
   final String? bookKey;
 
   /// `standalone_srt` 的 `srt_books.uid`。

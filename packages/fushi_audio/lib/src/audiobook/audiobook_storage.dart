@@ -740,6 +740,17 @@ abstract final class AudiobookStorage {
     return false;
   }
 
+  /// 删书时回收这本书的有声书持久目录：正文 [bookKey] 的与它名下每个 srt 行 uid 的
+  /// （[srtUids] 取 `loadSrtBookRowsForBody`）。app 删书与互联 host 删书共用这一处。
+  static Future<void> deleteBookAudioPersistDirs(
+    String bookKey,
+    Iterable<String> srtUids,
+  ) async {
+    for (final String key in <String>{bookKey, ...srtUids}) {
+      await deletePersistDir(key);
+    }
+  }
+
   static Future<void> deletePersistDir(String bookUid) async {
     final Directory docs = await _documentsRoot();
     final Directory dir = Directory(persistDirPathUnder(docs.path, bookUid));

@@ -48,8 +48,7 @@ class AudiobookSessionLauncher {
         record,
         statsMediaKey: bookKey,
       ),
-      EpubTextBinding() ||
-      MangaTextBinding() => _resolveBookBound(record, statsMediaKey: bookKey),
+      BookTextBinding() => _resolveBookBound(record, statsMediaKey: bookKey),
     };
   }
 

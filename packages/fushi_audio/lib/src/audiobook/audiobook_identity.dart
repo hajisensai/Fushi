@@ -21,29 +21,21 @@ final class AudiobookPlaybackMaterial {
   final List<File> audioFiles;
 }
 
-/// 有声书正文绑定（v183 I1，设计 §3.7）：一本有声书的正文是什么、cue / 进度挂在哪个
-/// 命名空间。由 `audiobook_identities.text_binding` 解析，是「这本有声书是 EPUB 配音、
-/// 漫画配音还是独立字幕书」的唯一判据——不再看「有没有 audiobooks 行」「book_key 空不空」
-/// 「uid 长什么样」。
+/// 有声书正文绑定（v183 I1，设计 §3.7）：一本有声书有没有正文书、cue / 进度挂在哪个
+/// 命名空间。由 `audiobook_identities.text_binding` 解析，是「这本有声书是正文书的配音还是
+/// 独立字幕书」的唯一判据——不再看「有没有 audiobooks 行」「book_key 空不空」「uid 长
+/// 什么样」。正文书是 EPUB 还是漫画不在身份里（看 `epub_books.format`，见
+/// `i1_audiobook_identity_sql.dart` 库文档）。
 sealed class AudiobookTextBinding {
   const AudiobookTextBinding();
 }
 
-/// 正文是本机的 EPUB / PDF 书 [bookKey]；cue 与进度挂在 [bookKey] 上。
-final class EpubTextBinding extends AudiobookTextBinding {
+/// 正文是本机的书 [bookKey]（EPUB / PDF / 漫画）；cue 与进度挂在 [bookKey] 上。
+final class BookTextBinding extends AudiobookTextBinding {
   /// 见字段。
-  const EpubTextBinding(this.bookKey);
+  const BookTextBinding(this.bookKey);
 
   /// 正文书。
-  final String bookKey;
-}
-
-/// 正文是漫画 [bookKey]（漫画有声成品）；cue 与进度挂在 [bookKey] 上。
-final class MangaTextBinding extends AudiobookTextBinding {
-  /// 见字段。
-  const MangaTextBinding(this.bookKey);
-
-  /// 正文漫画。
   final String bookKey;
 }
 
@@ -70,8 +62,7 @@ final class AudiobookIdentity {
     final AudiobookTextBinding binding = switch (AudiobookTextBindingKind.parse(
       row.textBinding,
     )) {
-      AudiobookTextBindingKind.epub => EpubTextBinding(row.bookKey!),
-      AudiobookTextBindingKind.manga => MangaTextBinding(row.bookKey!),
+      AudiobookTextBindingKind.book => BookTextBinding(row.bookKey!),
       AudiobookTextBindingKind.standaloneSrt => StandaloneSrtTextBinding(
         row.srtUid!,
       ),
@@ -94,8 +85,7 @@ final class AudiobookIdentity {
 
   /// 有正文书时的正文 bookKey；独立字幕书为 null。
   String? get bookKey => switch (binding) {
-    EpubTextBinding(:final String bookKey) => bookKey,
-    MangaTextBinding(:final String bookKey) => bookKey,
+    BookTextBinding(:final String bookKey) => bookKey,
     StandaloneSrtTextBinding() => null,
   };
 }
@@ -175,7 +165,7 @@ final class AudiobookIdentityRows {
   /// 字幕书要有 `srt_books` 行。
   bool get exists => switch (identity.binding) {
     StandaloneSrtTextBinding() => srtBook != null,
-    EpubTextBinding() || MangaTextBinding() => audiobook != null,
+    BookTextBinding() => audiobook != null,
   };
 }
 
@@ -201,7 +191,7 @@ Future<AudiobookIdentityRows?> _rowsFor(
   final String id = identity.audiobookId;
   final AudiobookRow? abRow = switch (identity.binding) {
     StandaloneSrtTextBinding() => null,
-    EpubTextBinding() || MangaTextBinding() => await (db.select(
+    BookTextBinding() => await (db.select(
       db.audiobooks,
     )..where((t) => t.audiobookId.equals(id))).getSingleOrNull(),
   };
@@ -324,6 +314,34 @@ Future<List<AudiobookIdentityRows>> loadAudiobookIdentityRowsForBody(
     for (final AudiobookIdentityRow row in identities)
       (await _rowsFor(db, row))!,
   ];
+}
+
+/// 正文书 [bookKey] 名下全部有声书身份（[loadAudiobookIdentityRowsForBody]）的**全部**
+/// `srt_books` 行——那里每个身份只挑一行，删书要清的是每一行（持久目录按 uid、原件按行
+/// 登记）。顺序：按身份的顺序，每个身份挑出的那行在前，其余按导入时刻。app 删书与互联
+/// host 删书共用。
+Future<List<SrtBookRow>> loadSrtBookRowsForBody(
+  FushiDatabase db,
+  String bookKey,
+) async {
+  final List<SrtBookRow> out = <SrtBookRow>[];
+  for (final AudiobookIdentityRows rows
+      in await loadAudiobookIdentityRowsForBody(db, bookKey)) {
+    final String id = rows.identity.audiobookId;
+    final SrtBookRow? picked = rows.srtBook;
+    if (picked != null) out.add(picked);
+    out.addAll(
+      (await (db.select(db.srtBooks)
+                ..where((t) => t.audiobookId.equals(id))
+                ..orderBy(<OrderClauseGenerator<$SrtBooksTable>>[
+                  (t) => OrderingTerm.asc(t.importedAt),
+                  (t) => OrderingTerm.asc(t.id),
+                ]))
+              .get())
+          .where((SrtBookRow r) => r.uid != picked?.uid),
+    );
+  }
+  return out;
 }
 
 /// 字幕书卡 / 互联 / 导出拿到的是 `srt_books.uid`：换算成它所属的身份与名下的行。查无时

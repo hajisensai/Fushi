@@ -28,7 +28,7 @@ final class LocalBookLibraryHost extends _LibraryHostModule
   final LibraryOverrideTitleAdopter _adoptOverrideTitle;
 
   /// 书籍磁盘清理（槽位没接时只执行 DB 删除，跳过 AudiobookStorage / SrtBook 清理）。
-  /// 删行成功后才调；`pairedSrtUid` 是删行前取到的配对字幕书 uid（没有为 null）。
+  /// 删行成功后才调；`srtUids` 是删行前取到的这本书名下全部字幕书行的 uid。
   /// app 传 `ReaderFushiSource.cleanupBookFilesForHostDelete`。
   final HostSlot<LibraryBookDiskCleanup> _bookDiskCleanup;
   LibraryBookDiskCleanup? get _cleanupBookOnDisk =>
@@ -430,14 +430,18 @@ final class LocalBookLibraryHost extends _LibraryHostModule
       final EpubBookRow? row = _findBookByTitleOrKey(rows, title);
       if (row == null) return; // 幂等：不存在则静默跳过
 
-      // 配对字幕书的 uid 住在即将被级联删掉的 srt_books 行上：删行前先取，DB 行外
-      // 的清理（[_cleanupBookOnDisk]）放到删行**成功之后**——先删有声书持久目录 /
-      // override 封面、再删行失败，书留着而它的有声书副本已经没了。
-      // 按单一身份取这本书名下的字幕书行（v183 I1），与 app 侧删书同一入口。
-      final String? pairedSrtUid = (await loadAudiobookIdentityRowsForBody(
-        _db,
-        row.bookKey,
-      )).map((AudiobookIdentityRows r) => r.srtBook?.uid).nonNulls.firstOrNull;
+      // 字幕书的 uid 住在即将被级联删掉的 srt_books 行上：删行前先取，DB 行外的清理
+      // （[_cleanupBookOnDisk]）放到删行**成功之后**——先删有声书持久目录 / override
+      // 封面、再删行失败，书留着而它的有声书副本已经没了。按单一身份取这本书名下的
+      // **全部**字幕书行（v183 I1；配对行与生成正文的独立字幕书可能同时在），与 app 侧
+      // 删书同一入口。
+      final List<String> srtUids = <String>[
+        for (final SrtBookRow srt in await loadSrtBookRowsForBody(
+          _db,
+          row.bookKey,
+        ))
+          srt.uid,
+      ];
 
       // DB 事务：删除 EpubBooks 行及其所有关联行（readerPositions / bookmarks /
       // srtBooks / audioCues / audiobooks）。见 HBK-AUDIT-041。
@@ -446,7 +450,7 @@ final class LocalBookLibraryHost extends _LibraryHostModule
         row.bookKey,
         tombstone: true,
       );
-      if (deleted > 0) await _cleanupBookOnDisk?.call(row, pairedSrtUid);
+      if (deleted > 0) await _cleanupBookOnDisk?.call(row, srtUids);
       // BUG-2945：再记同步删除墓碑。上面的 tombstone 只防旧备份复活，其它设备
       // 拉 /api/tombstones 读的是 sync_deletion_tombstones——host 不写，「从所有
       // 设备删除」就只删掉了发起端与 host 两份。

@@ -510,7 +510,7 @@ class SrtBookRepository {
   /// 发布到远端标记、其他设备逐条确认后也删（对应删除弹窗「从所有设备删除」）。false
   /// （含消费远端删除标记的路径）只删本机，绝不回写墓碑造成传播循环。app 层按
   /// `DeleteScope` 传入——用 bool 而非 DeleteScope 是为了不让本包反向依赖 app 层，
-  /// 与同包 [AudiobookRepository.deleteAudiobook] 同一范式。
+  /// 与同包 [AudiobookRepository.deleteAudiobookIdentity] 同一范式。
   ///
   /// 墓碑只对 [ownsSrtbookTombstone] 的行写（独立字幕书、且没有正文书）：这类纯字幕书
   /// 无 EpubBooks 行，跨设备身份就是 uid。有正文书的（配对行、BUG-4197 带生成正文的独立

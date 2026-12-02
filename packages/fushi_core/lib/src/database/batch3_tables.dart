@@ -256,10 +256,10 @@ class AudiobookIdentities extends Table {
   /// 稳定 id（派生规则见设计 §3.7）。
   TextColumn get audiobookId => text()();
 
-  /// `epub` / `standalone_srt` / `manga`。
+  /// `book`（有正文书，EPUB / 漫画看 `epub_books.format`）/ `standalone_srt`。
   TextColumn get textBinding => text()();
 
-  /// `epub` / `manga` 绑定的正文书。
+  /// `book` 绑定的正文书。
   TextColumn get bookKey => text().nullable()();
 
   /// `standalone_srt` 的 `srt_books.uid`。

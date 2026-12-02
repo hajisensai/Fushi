@@ -67,7 +67,7 @@ void main() {
       expect(rows, <Map<String, Object?>>[
         <String, Object?>{
           'audiobook_id': 'bk:b-audio-epub',
-          'text_binding': 'epub',
+          'text_binding': 'book',
           'book_key': 'b-audio-epub',
           'srt_uid': null,
           'progress_key': 'b-audio-epub',
@@ -76,7 +76,7 @@ void main() {
         },
         <String, Object?>{
           'audiobook_id': 'bk:m-audio-manga',
-          'text_binding': 'manga',
+          'text_binding': 'book',
           'book_key': 'm-audio-manga',
           'srt_uid': null,
           'progress_key': 'm-audio-manga',
@@ -196,17 +196,35 @@ void main() {
       expect(row.bookKey, isNull);
     });
 
-    test('正文书是漫画 → manga 绑定', () async {
-      await db.customStatement(
+    test('正文书的格式不进身份：漫画有声书先于 / 后于正文行落库，绑定都是 book', () async {
+      Future<void> insertManga(String key) => db.customStatement(
         "INSERT INTO epub_books (book_key, title, epub_path, extract_dir, "
         "chapter_count, chapters_json, imported_at, format) VALUES "
-        "('M', 'M', '/m', '/m', 0, '[]', 1, 'manga')",
+        "('$key', '$key', '/m', '/m', 0, '[]', 1, 'manga')",
       );
-      await db.ensureAudiobookRow('M');
-      final AudiobookIdentityRow row = await (db.select(
-        db.audiobookIdentities,
-      )).getSingle();
-      expect(row.textBinding, AudiobookTextBindingKind.manga.sqlValue);
+      // 正文先到（本机导入）。
+      await insertManga('M1');
+      await db.ensureAudiobookRow('M1');
+      // 有声书先到（互联 / 资产包先落、合并只勾了有声书类别），正文后到。
+      await db.ensureAudiobookRow('M2');
+      await insertSrt('srtbook_epub_M2', bookKey: 'M2');
+      await insertManga('M2');
+      final List<AudiobookIdentityRow> rows =
+          await (db.select(db.audiobookIdentities)
+                ..orderBy(<OrderClauseGenerator<$AudiobookIdentitiesTable>>[
+                  (t) => OrderingTerm.asc(t.audiobookId),
+                ]))
+              .get();
+      expect(
+        <String, String>{
+          for (final AudiobookIdentityRow r in rows)
+            r.audiobookId: r.textBinding,
+        },
+        <String, String>{
+          'bk:M1': AudiobookTextBindingKind.book.sqlValue,
+          'bk:M2': AudiobookTextBindingKind.book.sqlValue,
+        },
+      );
     });
 
     test('最后一个引用行删掉才删身份行', () async {

@@ -168,8 +168,7 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
           switch (record?.identity.binding) {
             null => ProfileMediaKind.epub,
             StandaloneSrtTextBinding() => ProfileMediaKind.srtbook,
-            EpubTextBinding() ||
-            MangaTextBinding() => ProfileMediaKind.audiobook,
+            BookTextBinding() => ProfileMediaKind.audiobook,
           };
 
       // 反馈 kEFPY4cuKZ：作品级配置只在这本书的会话里生效（会话覆盖层），不切 App 的

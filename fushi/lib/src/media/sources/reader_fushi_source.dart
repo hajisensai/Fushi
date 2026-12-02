@@ -1085,9 +1085,11 @@ class ReaderFushiSource extends ReaderMediaSource {
       final List<AudiobookSessionRecord> attached = await AudiobookRepository(
         db,
       ).recordsForBody(bookKey);
+      // 名下**全部**字幕书行（每个身份挑出的那行在前）：持久目录按 uid、原件按行登记，
+      // 一行都不能漏；与互联 host 删书同一入口。
       final List<SrtBook> srtBooks = <SrtBook>[
-        for (final AudiobookSessionRecord r in attached)
-          if (r.srtBook != null) r.srtBook!,
+        for (final SrtBookRow row in await loadSrtBookRowsForBody(db, bookKey))
+          SrtBookRepository.rowToModel(row),
       ];
       final Audiobook? audiobookBefore = deleteLocalFiles
           ? attached
@@ -1213,10 +1215,9 @@ class ReaderFushiSource extends ReaderMediaSource {
       try {
         // On-disk cleanups (not covered by the DB transaction). The audiobook
         // persist dir is keyed by the book's own key now (no legacy uid).
-        await AudiobookStorage.deletePersistDir(bookKey);
-        for (final SrtBook book in srtBooks) {
-          await AudiobookStorage.deletePersistDir(book.uid);
-        }
+        await AudiobookStorage.deleteBookAudioPersistDirs(bookKey, <String>[
+          for (final SrtBook book in srtBooks) book.uid,
+        ]);
         // Locate the extracted dir by the stored extract_dir column (the on-disk
         // folder name may still be the legacy int id; the column is the truth).
         if (bookRow != null && !keepFiles) {
@@ -1348,7 +1349,7 @@ class ReaderFushiSource extends ReaderMediaSource {
   ///
   /// host 服务在删行**成功之后**才调（与 [deleteBook] 同序：DB 行是唯一真相源，删行
   /// 失败时书还在，它的有声书副本与封面不能先没了）；配对字幕书的 uid 住在已被级联
-  /// 删掉的 srt_books 行上，由 host 服务删行前取好经 [pairedSrtUid] 传进来。与
+  /// 删掉的 srt_books 行上，由 host 服务删行前取好经 [srtUids] 传进来。与
   /// [deleteBook] 的尾活同一纪律：磁盘目录被占用等失败只记日志；封面清理独立于前面
   /// 的失败。行已删，这本书的条目附加图（横版背景 / logo）行也随事务删了，文件在
   /// 这里按「不再被引用」回收（host 删书一次一本，与单删同样当场回收）。
@@ -1356,13 +1357,10 @@ class ReaderFushiSource extends ReaderMediaSource {
     required FushiDatabase db,
     required AppModel appModel,
     required EpubBookRow row,
-    required String? pairedSrtUid,
+    required List<String> srtUids,
   }) async {
     try {
-      await AudiobookStorage.deletePersistDir(row.bookKey);
-      if (pairedSrtUid != null) {
-        await AudiobookStorage.deletePersistDir(pairedSrtUid);
-      }
+      await AudiobookStorage.deleteBookAudioPersistDirs(row.bookKey, srtUids);
     } catch (e, stack) {
       ErrorLogService.instance.log(
         'ReaderFushiSource.hostDeleteBook.cleanup',
