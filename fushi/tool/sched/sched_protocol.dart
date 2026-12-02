@@ -156,8 +156,8 @@ const int kSchedProtocol = 1;
 /// 23 (21 and 22 went to unmerged branches): feasibility by what a job is measured to need (sched_model.dart
 /// schedBookMbOn): unmeasured, a job books the kind's ceiling held to the
 /// node's budget and may try the node alone, so only a measurement past the
-/// budget -- the p90 of its peaks, or one batch ended at the node's ceiling
-/// -- keeps it off (generation 20 judged unmeasured analyzes and builds by
+/// budget -- p95 + 10% of its peaks, or one batch ended at the node's
+/// ceiling -- keeps it off (generation 20 judged unmeasured analyzes and builds by
 /// the 16 GB ceiling and so could never place or measure them remotely);
 /// this machine likewise, a client saying whether its booking is a
 /// measurement (`bookMeasured` / `localBookMeasured`). Memory is measured
@@ -173,6 +173,11 @@ const int kSchedProtocol = 1;
 /// as the machine's shared daemon; any other checkout gets a private one
 /// (sched_launch.dart schedScope), so an unmerged branch never takes the
 /// shared daemon over and branches no longer race for generation numbers.
+/// Also from 23: a memory key not measured on a node books its prior there,
+/// the first enclosing key measured (schedMemKeyChain: a part of a split
+/// analyze, its package, the kind); measured keys book p95 + 10% like this
+/// machine (heavy_history heavyBookFromPeaks); a key ended at the kind's
+/// ceiling is held to the node's whole limit next time (schedRemoteCapMb).
 const int kSchedGeneration = 23;
 
 /// Every message type and the fields it may carry (besides `t`). Encoders

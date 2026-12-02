@@ -36,10 +36,12 @@
 
 <!-- BUGS-INDEX:BEGIN（自动生成，勿手改；改完跑 `dart run tool/bug.dart reindex`）-->
 
-> 共 4971 条。点号进各自文件。
+> 共 4973 条。点号进各自文件。
 
 | BUG | 修复 | 测试 | 标题 |
 |---|:--:|:--:|---|
+| [BUG-5791](bugs/BUG-5791-remote-analyze-red-verdict-lost.md) | ✅ | ✅ | 远端跑的 analyze 有 issue 时，结论行「N issues found.」传不回来 |
+| [BUG-5787](bugs/BUG-5787-analyze-split-part-many-roots.md) | ✅ | ✅ | 拆分 analyze 的一份带几十条路径：每条路径各编一遍 fushi_lints 插件、各开一个分析驱动，空等二十多分钟后撞 16 GB 上限 |
 | [BUG-5777](bugs/BUG-5777-analyze-junction-stale-lint-plugin.md) | ✅ | ✅ | 经 analyze junction 跑的 analyze 可能用别的提交编出的 fushi_lints 插件，lint 结论错 |
 | [BUG-5769](bugs/BUG-5769-wight-mac-worker-low-disk.md) | 🚧 | 🚧 | wight-mac dist worker 空闲磁盘不足，节点长期不健康 |
 | [BUG-5765](bugs/BUG-5765-lints-dynamic-calls-invisible.md) | 🚧 | 🚧 | lints-dynamic-calls-invisible |

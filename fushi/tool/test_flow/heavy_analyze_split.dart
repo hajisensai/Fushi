@@ -1,31 +1,44 @@
 // A whole-app `flutter analyze` as several analyzes of parts of the app,
 // whose verdicts are one again (heavy.dart).
 //
-// Why: the analysis server of one analyze of all of fushi/ takes about
-// 14 GB on Linux (self-linux measured 14080 MB, p90; more than 16 GB once),
-// so only this machine could take it while the 13-16 GB workers sat idle
-// (2026-12-02: queued 72 min). An analyze over some directories of the
-// package takes what the libraries reachable from them take: test/tools
-// measured 1.4 GB on self-linux. So the app is analyzed in parts that each
-// fit a worker, side by side on different machines.
+// Why: one analyze of all of fushi/ runs 6-11 min on one machine; its
+// top-level directories analyzed side by side on several machines finish
+// sooner. What a part takes in memory is what the libraries reachable from
+// its files take -- a part with lib/main.dart in it is about the whole run
+// -- so each part books by what runs of it measured (heavy_history.dart
+// heavyLocalBook, sched_model.dart schedBookMbOn) and goes only where that
+// fits (sched_policy.dart _memoryLimitBar).
 //
-// What a part sees (flutter_tools analyze_once.dart, dart/analysis.dart):
-// `flutter analyze <paths>` opens one analysis server whose workspace
-// folders are those paths; the analysis context is still fushi/'s (its
-// pubspec, package config and analysis_options.yaml -- lints, excludes and
-// the fushi_lints plugin), and every library a part's files import is read
-// and resolved for them, but only the files under the paths are analyzed
-// and reported. Every diagnostic of the analyzer, of the lints and of
-// fushi_lints is a function of one file and what it imports (unused_element
-// and friends look inside one library, whose part files live next to it),
-// so analyzing each file in some part reports what the whole run reports
-// for it. The parts therefore only have to cover every analyzed file of
-// fushi/ exactly as the whole run sees them: [heavyAnalyzeParts] takes
-// fushi/'s own entries (lib/src/<dir>, lib's top files, test/<dir>, the other
-// top-level directories) from the checkout, so a new directory is analyzed
-// without anyone listing it. The equality with one whole run on the same
-// tree is what docs/agent/heavy-lease.md "全量 analyze 拆分" records as
-// checked (or still to check).
+// One analysis root per part, never a list of paths (BUG-5787). In the
+// analysis server every path `flutter analyze <paths>` names is a context
+// root of its own: its own analysis driver, which resolves everything the
+// root's files import again, and its own fushi_lints plugin -- generated
+// and AOT-compiled for that root (analysis_server plugin_watcher.dart
+// _addPlugins names the plugin package after the context root's path,
+// about 40 s each, one after another) and run in an isolate of its own.
+// 2026-12-02 a part of 56 paths (lib/ without media and pages) compiled
+// the plugin 43 times over 24 min and then ran past the 16 GB ceiling; one
+// of 67 test/ directories had compiled 29 times after 25 min. One root per
+// part: one driver, one plugin build, one plugin isolate, like the whole
+// run. So a part is one top-level directory of the package, whole:
+// directories below it are not split off, because lib/ and test/ hold
+// files of their own (lib/main.dart, test/flutter_test_config.dart) that
+// only the directory itself can cover as one root.
+//
+// What a part sees (flutter_tools analyze_once.dart): the analysis context
+// is fushi/'s (its pubspec, package config and analysis_options.yaml --
+// lints, excludes and the fushi_lints plugin), every library a part's
+// files import is read and resolved for them, but only the files under its
+// directory are analyzed and reported. Every diagnostic of the analyzer,
+// of the lints and of fushi_lints is a function of one file and what it
+// imports (unused_element and friends look inside one library, whose part
+// files live next to it), so analyzing each file in some part reports what
+// the whole run reports for it. The parts therefore only have to cover
+// every analyzed file of fushi/ exactly as the whole run sees them:
+// [heavyAnalyzeParts] reads fushi/'s top-level directories from the
+// checkout, so a new one is analyzed without anyone listing it. The
+// equality with one whole run on the same tree is what
+// docs/agent/heavy-lease.md "全量 analyze 拆分" records as checked.
 //
 // The verdict: the issue lines of every part, merged without duplicates and
 // sorted as flutter analyze sorts them (file, line, column, severity,
@@ -39,33 +52,6 @@
 // an analyze with a part missing says nothing about that part.
 
 import 'dart:io';
-
-/// How the parts of a whole-app analyze are grouped (paths relative to
-/// fushi/), each meant to fit a 13 GB worker: the largest subtrees of lib/
-/// and test/ stand alone (lib/src/media alone measured 11692 MB on this
-/// machine, whose whole run took 15644 MB; test/tools 1371 MB on
-/// self-linux). An entry not named here goes to [kHeavyAnalyzeRestPart].
-/// The table only says what goes together; what exists is read from the
-/// checkout ([heavyAnalyzeParts]). The scheduler's records of the parts'
-/// peaks (tasks.jsonl, kind analyze) say when a group must split further.
-const Map<String, String> kHeavyAnalyzePartOf = <String, String>{
-  'lib/src/media': 'lib-media',
-  'lib/src/pages': 'lib-pages',
-  'test/media': 'test-media',
-  'test/pages': 'test-pages',
-  'test/sync': 'test-sync',
-  'test/reader': 'test-reader',
-  'integration_test': 'integration',
-  'tool': 'tool',
-  'test/tools': 'tool',
-  'hook': 'tool',
-  'test_driver': 'tool',
-};
-
-/// Where an entry of fushi/ goes that [kHeavyAnalyzePartOf] does not name:
-/// the rest of lib/ with lib/ itself, the rest of test/ with test/ itself.
-String kHeavyAnalyzeRestPart(String entry) =>
-    entry == 'test' || entry.startsWith('test/') ? 'test-rest' : 'lib-rest';
 
 /// The environment variable a part's heavy run gets its part's name in
 /// (heavy.dart: its label, so --status tells the parts apart).
@@ -106,69 +92,26 @@ Set<String> heavyAnalyzeExcludedDirs(String appDir) {
   return out;
 }
 
-/// The parts of a whole-app analyze of the app at [appDir] (fushi/): part
-/// name -> paths relative to [appDir], every one existing. Directories
-/// that hold Dart files are split as [kHeavyAnalyzePartOf] says: lib/src
-/// and test by their subdirectories, the rest of fushi/ by its top-level
-/// directories; lib/ and test/ themselves stand for their remaining files
-/// only through their subdirectories and top files. Null when [appDir] has
-/// no lib/ (not the app).
-Map<String, List<String>>? heavyAnalyzeParts(String appDir) {
-  final Directory app = Directory(appDir);
+/// The parts of a whole-app analyze of the app at [appDir] (fushi/): its
+/// top-level directories that hold Dart files and that its
+/// analysis_options.yaml does not exclude as a whole, each one part, by
+/// name, sorted. One directory per part, never several paths (see the head
+/// of this file). Null when [appDir] has no lib/ (not the app) or holds
+/// Dart files of its own at the top, which only one root of all of it can
+/// cover: it is analyzed whole.
+List<String>? heavyAnalyzeParts(String appDir) {
   if (!Directory('$appDir/lib').existsSync()) return null;
   final Set<String> excluded = heavyAnalyzeExcludedDirs(appDir);
-  final Map<String, List<String>> parts = <String, List<String>>{};
-  void add(String entry) {
-    final String part =
-        kHeavyAnalyzePartOf[entry] ?? kHeavyAnalyzeRestPart(entry);
-    (parts[part] ??= <String>[]).add(entry);
-  }
-
-  // A directory whose subdirectories are parts of their own: its
-  // subdirectories and its own top files.
-  void splitDir(String rel) {
-    final List<FileSystemEntity> kids = Directory('$appDir/$rel').listSync()
-      ..sort(
-        (FileSystemEntity a, FileSystemEntity b) => a.path.compareTo(b.path),
-      );
-    for (final FileSystemEntity e in kids) {
-      final String name = e.uri.pathSegments.lastWhere(
-        (String s) => s.isNotEmpty,
-      );
-      if (name.startsWith('.')) continue;
-      final String child = '$rel/$name';
-      if (e is Directory) {
-        if (rel == 'lib' && name == 'src') {
-          splitDir(child);
-        } else if (_holdsDart(e)) {
-          add(child);
-        }
-      } else if (e is File && name.endsWith('.dart')) {
-        add(child);
-      }
-    }
-  }
-
-  final List<FileSystemEntity> top = app.listSync()
-    ..sort(
-      (FileSystemEntity a, FileSystemEntity b) => a.path.compareTo(b.path),
-    );
-  for (final FileSystemEntity e in top) {
+  final List<String> parts = <String>[];
+  for (final FileSystemEntity e in Directory(appDir).listSync()) {
     final String name = e.uri.pathSegments.lastWhere(
       (String s) => s.isNotEmpty,
     );
     if (name.startsWith('.') || excluded.contains(name)) continue;
-    if (e is Directory) {
-      if (name == 'lib' || name == 'test') {
-        splitDir(name);
-      } else if (_holdsDart(e)) {
-        add(name);
-      }
-    } else if (e is File && name.endsWith('.dart')) {
-      add(name);
-    }
+    if (e is File && name.endsWith('.dart')) return null;
+    if (e is Directory && _holdsDart(e)) parts.add(name);
   }
-  return parts;
+  return parts..sort();
 }
 
 bool _holdsDart(Directory d) {

@@ -10,7 +10,7 @@
 // state; the policy turns it into [SchedPlacement]s; `--replay` builds worlds
 // from history and runs the same policy.
 
-import '../test_flow/dist_plan.dart' show DistPlatform;
+import '../test_flow/dist_plan.dart' show DistPlatform, distAnalyzeScopeParent;
 import '../test_flow/heavy_budget.dart'
     show HeavyBudgetShare, defaultHeavyBudgetMb, kHeavyBudgetShare;
 import '../test_flow/heavy_worktree_key.dart';
@@ -174,28 +174,53 @@ class SchedUnit {
 String schedMemKey(SchedJobKind kind, String? scope) =>
     scope == null ? kind.name : '${kind.name}:$scope';
 
+/// The memory keys a job of [kind] and [scope] books by, its own first and
+/// then each enclosing one ([schedMemKey]; dist_plan.dart
+/// distAnalyzeScopeParent): a part of a split analyze, then its whole
+/// package, then the kind. A key not measured on a node books the first
+/// measured one after it there, its prior ([schedBookMbOn]).
+List<String> schedMemKeyChain(SchedJobKind kind, String? scope) => <String>[
+  for (String? s = scope; s != null; s = distAnalyzeScopeParent(s))
+    schedMemKey(kind, s),
+  kind.name,
+];
+
+/// The first of [keys] ([schedMemKeyChain]) that [measuredMb] holds a
+/// measurement for: the job's own, else its prior; null when none.
+int? schedMeasuredOrPrior(Map<String, int> measuredMb, List<String> keys) {
+  for (final String k in keys) {
+    final int? mb = measuredMb[k];
+    if (mb != null) return mb;
+  }
+  return null;
+}
+
 /// What one batch of a job books on [node]: what it was measured to need
-/// there, else an estimate held to the node's budget.
+/// there, else its prior held to the node's budget.
 ///
 /// Measured: this machine -- the client's booking [memMb] when it is a
 /// measurement of runs here ([memMeasured], heavy_history
-/// heavyMeasuredBookMb); another machine -- what batches of the job's
-/// memory [key] measured there ([SchedNode.measuredMb]: p90 of the peaks
-/// its worker reported, or more once one was ended past the node's limit).
-/// A measurement past the node's budget means the job cannot run there
-/// (sched_policy.dart _memoryLimitBar).
+/// heavyMeasuredBookMb / heavyPastCapMb); another machine -- what batches of
+/// the job's own memory key, the first of [keys] ([schedMemKeyChain]),
+/// measured there ([SchedNode.measuredMb]: p95 + 10% of the peaks its
+/// worker reported, heavy_history heavyBookFromPeaks, or more once one was
+/// ended past the node's ceiling). A measurement past the node's budget
+/// means the job cannot run there (sched_policy.dart _memoryLimitBar).
 ///
-/// Not measured: this machine -- the client's booking; another machine --
-/// the kind's ceiling [capMb] (the client's number says nothing about
-/// another OS: 2026-12-02 a full analyze booked at the Windows desktop's
-/// 8 GB was OOM-killed on self-linux in 36 of 64 runs); either at most the
+/// Not measured, the prior: this machine -- the client's booking (its own
+/// prior: the enclosing scope's measurement here, else the kind's fixed
+/// booking); another machine -- what the first enclosing key measured there
+/// (a part of a split analyze: the whole package's runs), else the kind's
+/// ceiling [capMb] (the client's number says nothing about another OS:
+/// 2026-12-02 a full analyze booked at the Windows desktop's 8 GB was
+/// OOM-killed on self-linux in 36 of 64 runs). A prior is held to the
 /// node's budget, so an unmeasured job can always try a node: it then runs
 /// there alone, under a ceiling of that budget (schedRemoteCapMb; this
 /// machine: its Job), and what it peaks at is its measurement from then on.
 /// 2026-12-02: booked at the 16 GB ceiling, a build that only the 12-13 GB
 /// workers could take could never run anywhere and so was never measured.
 int schedBookMbOn(
-  String key, {
+  List<String> keys, {
   required int memMb,
   required bool memMeasured,
   required int capMb,
@@ -203,11 +228,13 @@ int schedBookMbOn(
 }) {
   final int? measured = node.local
       ? (memMeasured ? memMb : null)
-      : node.measuredMb[key];
+      : node.measuredMb[keys.first];
   if (measured != null) return measured;
-  final int estimate = node.local ? memMb : capMb;
+  final int prior = node.local
+      ? memMb
+      : schedMeasuredOrPrior(node.measuredMb, keys.skip(1).toList()) ?? capMb;
   final int? budget = node.memBudgetMb;
-  return budget != null && budget < estimate ? budget : estimate;
+  return budget != null && budget < prior ? budget : prior;
 }
 
 /// The ceiling a remote worker holds one batch to (DIST_MEM_CAP_MB,
@@ -218,13 +245,24 @@ int schedBookMbOn(
 /// limit there from then on) instead of taken by the kernel's OOM killer
 /// with whatever else runs there. [memTotalMb] null (RAM unknown): [capMb].
 /// [share]: the node's `memBudgetShare` (DistWorkerConfig.memBudgetShare).
+///
+/// [pastCapMb]: the most a batch of the job's memory key reached when it
+/// was ended at its ceiling there (sched_daemon _pastCap). At or past the
+/// kind's ceiling the key needs more than the kind is given, so a batch is
+/// held to the node's whole limit instead -- it finishes and its peak is a
+/// measurement -- rather than being ended at the same ceiling run after
+/// run (2026-12-02: a part of a split analyze met the 16 GB ceiling; a
+/// node with more to give would have ended it there forever). Past the
+/// limit itself the key cannot run there at all (_memoryLimitBar).
 int schedRemoteCapMb(
   int capMb,
   int? memTotalMb, {
   HeavyBudgetShare share = kHeavyBudgetShare,
+  int? pastCapMb,
 }) {
   if (memTotalMb == null) return capMb;
   final int limit = defaultHeavyBudgetMb(memTotalMb, share: share);
+  if (pastCapMb != null && pastCapMb >= capMb) return limit;
   return capMb < limit ? capMb : limit;
 }
 
@@ -324,9 +362,13 @@ class SchedJob {
   /// The key its memory is measured and booked under ([schedMemKey]).
   String get memKey => schedMemKey(kind, memScope);
 
+  /// [memKey], then the keys it books by while not measured
+  /// ([schedMemKeyChain]).
+  List<String> get memKeys => schedMemKeyChain(kind, memScope);
+
   /// What one batch of this job books on [node] ([schedBookMbOn]).
   int memMbOn(SchedNode node) => schedBookMbOn(
-    memKey,
+    memKeys,
     memMb: memMb,
     memMeasured: memMeasured,
     capMb: capMb,

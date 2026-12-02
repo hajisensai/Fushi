@@ -29,7 +29,12 @@ import 'dart:convert';
 import 'dart:io';
 
 import '../test_flow/heavy_budget.dart' show kLightSlotBase;
-import '../test_flow/heavy_history.dart' show heavyPercentile;
+import '../test_flow/heavy_history.dart'
+    show
+        heavyBookFromPeaks,
+        heavyPercentile,
+        kHeavyMeasuredMaxSamples,
+        kHeavyMeasuredMinSamples;
 
 /// What became of one task (one batch / lease on one node slot).
 enum SchedTaskOutcome {
@@ -195,27 +200,23 @@ class SchedTaskRecord {
   );
 }
 
-/// How many measured batches of a kind a node needs before it books by them
-/// ([schedMeasuredBookMb]); fewer book the kind's ceiling.
-const int kSchedMeasuredMinSamples = 5;
+/// How many measured batches of a memory key a node needs before it books
+/// by them ([schedMeasuredBookMb]); fewer book the key's prior. The same
+/// number as this machine's (heavy_history kHeavyMeasuredMinSamples).
+const int kSchedMeasuredMinSamples = kHeavyMeasuredMinSamples;
 
-/// The most recent peaks per node and kind that count.
-const int kSchedMeasuredMaxSamples = 200;
+/// The most recent peaks per node and key that count.
+const int kSchedMeasuredMaxSamples = kHeavyMeasuredMaxSamples;
 
 /// How far back the daemon reads peaks from the journal at start.
 const Duration kSchedMeasuredWindow = Duration(days: 14);
 
-/// What one batch books by the [peaks] measured for its node and kind
-/// (oldest first): the p90 of the last [kSchedMeasuredMaxSamples], rounded up
-/// to 256 MB; null with fewer than [kSchedMeasuredMinSamples].
-int? schedMeasuredBookMb(List<int> peaks) {
-  if (peaks.length < kSchedMeasuredMinSamples) return null;
-  final int from = peaks.length > kSchedMeasuredMaxSamples
-      ? peaks.length - kSchedMeasuredMaxSamples
-      : 0;
-  final int p90 = heavyPercentile(peaks.sublist(from), 0.9);
-  return (p90 / 256).ceil() * 256;
-}
+/// What one batch books by the [peaks] measured for its node and memory key
+/// (oldest first): p95 + 10% of the newest, rounded up to 256 MB, null with
+/// too few -- the one rule for a measured booking, this machine's included
+/// (heavy_history heavyBookFromPeaks). 2026-12-02: the p90 it was booked a
+/// tail the batches reached one run in ten.
+int? schedMeasuredBookMb(List<int> peaks) => heavyBookFromPeaks(peaks);
 
 /// The tasks of [journal] that ended at or after [since]; unreadable lines
 /// are skipped, a missing journal is none.

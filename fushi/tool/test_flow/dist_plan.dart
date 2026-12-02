@@ -1128,6 +1128,17 @@ String distAnalyzeScope(String dir, List<String> paths) {
   return '$dir:${h.toRadixString(16).padLeft(8, '0')}';
 }
 
+/// The scope that encloses [scope] ([distAnalyzeScope]): for the analyze of
+/// some paths of a package, the whole package's; null for a whole package
+/// (its parent is the kind itself). What a scope never measured books by
+/// first (sched_model.dart schedMemKeyChain; heavy.dart): 2026-12-02 the
+/// parts of a split analyze booked a fixed 8 GB and took 11-16 GB, while
+/// the whole package's runs had been measured all along.
+String? distAnalyzeScopeParent(String scope) {
+  final RegExpMatch? m = RegExp(r'^(.+):[0-9a-f]{8}$').firstMatch(scope);
+  return m?.group(1);
+}
+
 class DistAnalyze {
   const DistAnalyze({
     required this.tool,

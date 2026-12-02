@@ -46,37 +46,28 @@ linter:
     });
     tearDown(() => app.deleteSync(recursive: true));
 
-    test('cover every Dart file the whole run analyzes, each once, a new '
-        'directory included without listing it', () {
-      final Map<String, List<String>> parts = heavyAnalyzeParts(app.path)!;
-      final List<String> all = <String>[
-        for (final List<String> p in parts.values) ...p,
-      ];
-      expect(all.toSet().length, all.length, reason: 'no path twice');
+    test('one part per top-level directory that holds Dart, never a list '
+        'of paths: each path is a context root with its own driver and '
+        'plugin build (BUG-5787); a new directory comes without listing', () {
       expect(
-        all.toSet(),
-        <String>{
-          'lib/main.dart',
-          'lib/src/media',
-          'lib/src/pages',
-          'lib/src/models',
-          'lib/src/brand_new',
-          'test/media',
-          'test/tools',
-          'test/new_area',
-          'test/top_test.dart',
-          'integration_test',
-          'tool',
-          'hook',
-        },
+        heavyAnalyzeParts(app.path),
+        <String>['hook', 'integration_test', 'lib', 'test', 'tool'],
         reason:
-            'excluded build output / platform runners / hidden directories '
-            'and directories without Dart are left out',
+            'excluded build output / platform runners / hidden '
+            'directories and directories without Dart are left out',
       );
-      expect(parts['lib-media'], <String>['lib/src/media']);
-      expect(parts['lib-rest'], containsAll(<String>['lib/src/brand_new']));
-      expect(parts['test-rest'], containsAll(<String>['test/new_area']));
-      expect(parts['tool'], containsAll(<String>['tool', 'test/tools']));
+    });
+
+    test('Dart files at the top of the package: only one root of all of it '
+        'covers them, so it is analyzed whole', () {
+      File('${app.path}/loose.dart').createSync();
+      expect(heavyAnalyzeParts(app.path), isNull);
+    });
+
+    test('this app: its parts are single directories', () {
+      final List<String> parts = heavyAnalyzeParts(Directory.current.path)!;
+      expect(parts, containsAll(<String>['lib', 'test', 'tool']));
+      expect(parts.where((String p) => p.contains('/')), isEmpty);
     });
 
     test('the directories excluded as a whole come from the package\'s '

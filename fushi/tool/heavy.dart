@@ -211,26 +211,22 @@ Future<void> main(List<String> args) async {
     heavyStateDir(),
     since: DateTime.now().subtract(kHeavyMeasuredWindow),
   );
-  final int? measuredMb = capOverride != null
-      ? null
-      : heavyMeasuredBookMb(
+  final HeavyLocalBook book = capOverride != null
+      ? (bookMb: capOverride, capMb: capOverride, measured: false, why: null)
+      : heavyLocalBook(
           recent,
           kind: classified.kind.name,
           scope: memScope,
           staticMb: staticMb,
-          capMb: classified.capMb,
+          kindCapMb: classified.capMb,
+          limitMb: heavyBudgetMb(readMemorySnapshot()),
           now: DateTime.now(),
         );
-  if (measuredMb != null && measuredMb != staticMb) {
-    stderr.writeln(
-      'heavy: books $measuredMb MB instead of $staticMb MB: what runs of '
-      'this kind peaked at here (p95 + 10%, heavy.dart --stats)',
-    );
-  }
+  if (book.why case final String why) stderr.writeln('heavy: $why');
   final HeavyNeed need = HeavyNeed(
     kind: classified.kind,
-    capMb: capOverride ?? classified.capMb,
-    bookMb: capOverride ?? measuredMb ?? testPlan?.bookMb ?? classified.bookMb,
+    capMb: book.capMb,
+    bookMb: book.bookMb,
     worktreeExclusive: classified.worktreeExclusive,
     light: classified.light,
   );
@@ -276,7 +272,7 @@ Future<void> main(List<String> args) async {
     staticMb: staticMb,
     capOverride: capOverride,
     need: need,
-    bookMeasured: capOverride == null && measuredMb != null,
+    bookMeasured: book.measured,
     memScope: memScope,
     waitMax: waitMax > 0 ? Duration(minutes: waitMax) : null,
     maxMinutes: maxMinutes,
@@ -291,7 +287,7 @@ Future<void> main(List<String> args) async {
   // ended, closing that Job ends every part with it, instead of leaving
   // them queued and booked as orphans.
   final HeavyOffload? offload = run._offloadPlan();
-  final Map<String, List<String>>? parts = run._analyzeParts(offload);
+  final List<String>? parts = run._analyzeParts(offload);
   if (parts != null) {
     run.job = joinHeavyJob(null, log: (String l) => stderr.writeln(l));
     exit(await run._splitAnalyze(parts));
@@ -444,7 +440,7 @@ class _Heavy {
   /// one: [offload] an analyze of fushi/ itself with no paths, by flutter,
   /// and FUSHI_HEAVY_ANALYZE_SPLIT not `off`. A run that stays here
   /// (no other machine, --here) is not split: this machine takes the whole.
-  Map<String, List<String>>? _analyzeParts(HeavyOffload? offload) {
+  List<String>? _analyzeParts(HeavyOffload? offload) {
     if (offload is! HeavyOffloadAnalyze) return null;
     final DistAnalyze a = offload.analyze;
     if (a.tool != 'flutter' ||
@@ -453,30 +449,28 @@ class _Heavy {
         Platform.environment['FUSHI_HEAVY_ANALYZE_SPLIT'] == 'off') {
       return null;
     }
-    final Map<String, List<String>>? parts = heavyAnalyzeParts(
-      '$_repoRoot/fushi',
-    );
+    final List<String>? parts = heavyAnalyzeParts('$_repoRoot/fushi');
     return parts == null || parts.length < 2 ? null : parts;
   }
 
   /// Runs [parts] side by side, each as `heavy.dart <own options> --
-  /// <this command> <its paths>` from here (a heavy run of its own: queued,
+  /// <this command> <its directory>` from here (a heavy run of its own: queued,
   /// placed on any machine it fits, cached, recorded), and prints the one
   /// verdict flutter analyze would have printed (mergeHeavyAnalyze). What
   /// the parts say meanwhile goes to stderr, each line led by its part.
-  Future<int> _splitAnalyze(Map<String, List<String>> parts) async {
+  Future<int> _splitAnalyze(List<String> parts) async {
     stderr.writeln(
       'heavy: this whole-app analyze goes out as ${parts.length} parts, side '
       'by side (test_flow/heavy_analyze_split.dart; '
       'FUSHI_HEAVY_ANALYZE_SPLIT=off runs it whole): '
-      '${parts.keys.join(', ')}',
+      '${parts.join(', ')}',
     );
     final Stopwatch sw = Stopwatch()..start();
     final String script = Platform.script.toFilePath();
-    Future<HeavyAnalyzePartResult> one(String part, List<String> paths) async {
+    Future<HeavyAnalyzePartResult> one(String part) async {
       final Process p = await Process.start(
         Platform.resolvedExecutable,
-        <String>[script, ...own, '--', ...sdkCommand, ...paths],
+        <String>[script, ...own, '--', ...sdkCommand, part],
         environment: <String, String>{
           'FUSHI_HEAVY_ANALYZE_SPLIT': 'off',
           kHeavyAnalyzePartEnv: part,
@@ -504,8 +498,7 @@ class _Heavy {
 
     final List<HeavyAnalyzePartResult> results = await Future.wait(
       <Future<HeavyAnalyzePartResult>>[
-        for (final MapEntry<String, List<String>> e in parts.entries)
-          one(e.key, e.value),
+        for (final String part in parts) one(part),
       ],
     );
     sw.stop();
@@ -560,6 +553,7 @@ class _Heavy {
             ? staticMb
             : null,
         peakMb: peakMb,
+        capMb: need.capMb,
         cwd: checkout,
         scope: memScope,
       ),

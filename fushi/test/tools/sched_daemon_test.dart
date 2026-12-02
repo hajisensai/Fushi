@@ -872,7 +872,7 @@ void main() {
         schedRemoteCapMb(1000, 16384),
         reason: 'the ceiling a worker holds the batch to',
       );
-      expect(r1Node().measuredMb['test'], 3584);
+      expect(r1Node().measuredMb['test'], 3840, reason: 'p95 + 10%');
       final List<Map<String, Object?>> journal = <Map<String, Object?>>[
         for (final String l in File(
           '${tmp.path}/sched/tasks.jsonl',
@@ -887,7 +887,7 @@ void main() {
       // Its remotes come from the config a client's hello names.
       final SchedClient c2 = await connect();
       await _until(() => d2.debugWorld().nodes.last.healthy);
-      expect(d2.debugWorld().nodes.last.measuredMb['test'], 3584);
+      expect(d2.debugWorld().nodes.last.measuredMb['test'], 3840);
 
       // Over its ceiling: not a verdict, and not there again.
       final List<SchedJobEvent> ev = collect(

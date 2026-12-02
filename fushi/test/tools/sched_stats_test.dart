@@ -352,22 +352,23 @@ void main() {
     });
   });
 
-  test('a node books a kind by the p90 of its measured peaks, rounded up to '
-      '256 MB, once it has enough of them', () {
+  test('a node books a memory key by p95 + 10% of its measured peaks, '
+      'rounded up to 256 MB, once it has enough of them -- the same rule as '
+      'this machine\'s', () {
     expect(
       schedMeasuredBookMb(<int>[
         for (int i = 1; i < kSchedMeasuredMinSamples; i++) 1000,
       ]),
       isNull,
     );
-    expect(schedMeasuredBookMb(<int>[3000, 3100, 3200, 3300, 3400]), 3584);
+    expect(schedMeasuredBookMb(<int>[3000, 3100, 3200, 3300, 3400]), 3840);
     // Only the most recent kSchedMeasuredMaxSamples count.
     expect(
       schedMeasuredBookMb(<int>[
         for (int i = 0; i < kSchedMeasuredMaxSamples; i++) 20000,
         for (int i = 0; i < kSchedMeasuredMaxSamples; i++) 5000,
       ]),
-      5120,
+      5632,
     );
     final SchedTaskRecord? r = SchedTaskRecord.fromJson(<String, Object?>{
       'node': 'self-linux',

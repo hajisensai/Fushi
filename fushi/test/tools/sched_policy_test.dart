@@ -9,7 +9,8 @@ import 'package:test/test.dart';
 
 import '../../tool/sched/sched_model.dart';
 import '../../tool/sched/sched_policy.dart';
-import '../../tool/test_flow/dist_plan.dart' show DistPlatform;
+import '../../tool/test_flow/dist_plan.dart'
+    show DistPlatform, distAnalyzeScopeParent;
 import '../../tool/test_flow/heavy_budget.dart'
     show defaultHeavyBudgetMb, kLightSlotBase;
 
@@ -745,6 +746,78 @@ void main() {
         'L',
         reason: 'RAM unknown: no limit known, slots only',
       );
+    });
+
+    test('a memory key never measured on a node books its prior there: '
+        'the first enclosing key measured there, held to the budget, never '
+        'a bar (a part of a split analyze -> its package -> the kind)', () {
+      expect(schedMemKeyChain(SchedJobKind.analyze, 'fushi:0123abcd'), <String>[
+        'analyze:fushi:0123abcd',
+        'analyze:fushi',
+        'analyze',
+      ]);
+      expect(schedMemKeyChain(SchedJobKind.test, null), <String>['test']);
+      expect(
+        distAnalyzeScopeParent('D:/wt/fushi'),
+        isNull,
+        reason: 'a drive letter is not a hash',
+      );
+      SchedJob part() => _job(
+        'P',
+        kind: SchedJobKind.analyze,
+        pending: <SchedUnit>[_u(1, 1000)],
+        remoteAllowed: true,
+        memMb: 16384,
+        capMb: 16384,
+        memScope: 'fushi:0123abcd',
+      );
+      SchedNode node(Map<String, int> measured, {int budget = 15872}) =>
+          _remote('L', memBudgetMb: budget, measuredMb: measured);
+      expect(part().memMbOn(node(<String, int>{'analyze:fushi': 9000})), 9000);
+      expect(
+        part().memMbOn(node(<String, int>{'analyze': 8000})),
+        8000,
+        reason: 'the kind when the package is not measured either',
+      );
+      expect(
+        part().memMbOn(
+          node(<String, int>{
+            'analyze:fushi': 9000,
+            'analyze:fushi:0123abcd': 5000,
+          }),
+        ),
+        5000,
+        reason: 'its own measurement first',
+      );
+      expect(
+        part().memMbOn(node(<String, int>{'analyze:fushi': 17000})),
+        15872,
+        reason: 'a prior is held to the budget',
+      );
+      expect(
+        schedFeasibleNodes(part(), <SchedNode>[
+          node(<String, int>{'analyze:fushi': 17000}),
+        ]),
+        <String>{'L'},
+        reason:
+            'a prior past the budget does not bar the node: the part '
+            'itself may be far smaller',
+      );
+      expect(part().memMbOn(node(const <String, int>{})), 15872);
+    });
+
+    test('a key ended at the kind\'s ceiling on a node is held to the node\'s '
+        'whole limit next time, not to that ceiling again', () {
+      expect(schedRemoteCapMb(16384, 65536), 16384);
+      expect(schedRemoteCapMb(16384, 65536, pastCapMb: 16384), 49152);
+      expect(
+        schedRemoteCapMb(16384, 65536, pastCapMb: 9000),
+        16384,
+        reason:
+            'ended below the kind\'s ceiling: the node\'s own limit was '
+            'what ended it',
+      );
+      expect(schedRemoteCapMb(16384, 19925, pastCapMb: 16384), 14848);
     });
 
     test('this machine: a booking that is an estimate past the budget runs '

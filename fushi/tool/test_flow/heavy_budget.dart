@@ -140,10 +140,13 @@ int? testConcurrencyOf(List<String> argv) {
 // higher --cap-mb went up to 8.7 GB (p50 7.4). The ceiling is now 16 GB
 // (owner's call, "32 GB machine, give it at least 16 GB") and it books 8 GB,
 // ~p90: booking 4.5 GB had let the budget promise memory analyze then used.
+// 2026-12-02 the fixed 8 GB went: whole-app runs peaked at 11-17 GB, and the
+// parts of a split analyze booked it while taking 7-16 GB. An analyze books
+// what runs of its scope measured, else the enclosing scope's measurement,
+// else this ceiling (heavy_history.dart heavyLocalBook).
 const HeavyNeed _analyze = HeavyNeed(
   kind: HeavyKind.analyze,
   capMb: 16384,
-  bookMb: 8192,
   worktreeExclusive: false,
   light: true,
 );

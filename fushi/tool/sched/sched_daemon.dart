@@ -58,7 +58,7 @@ import '../test_flow/dist_plan.dart'
 import '../test_flow/bounded_log.dart';
 import '../test_flow/heavy_budget.dart';
 import '../test_flow/heavy_history.dart'
-    show heavyTypicalRuns, kHeavyTypicalWindow, readHeavyHistory;
+    show heavyPadMb, heavyTypicalRuns, kHeavyTypicalWindow, readHeavyHistory;
 import '../test_flow/heavy_job.dart'
     show heavyBudgetMb, heavySlotCount, readMemorySnapshot;
 import 'sched_exes.dart';
@@ -238,6 +238,10 @@ class _Job {
   };
 
   String get memKey => schedMemKey(kind, memScope);
+
+  /// [memKey], then the keys it books by while not measured on a node
+  /// (sched_model.dart schedMemKeyChain).
+  List<String> get memKeys => schedMemKeyChain(kind, memScope);
   final String? flutterVersion;
   final String? prepareKey;
   final Set<String>? nodes;
@@ -748,8 +752,11 @@ class SchedDaemon {
   }
 
   /// What a batch under each memory key needs on [node] by what was
-  /// measured there: the p90 of its peaks (enough of them), and at least
-  /// what one reached when it was ended at the node's ceiling.
+  /// measured there: p95 + 10% of its peaks (enough of them,
+  /// schedMeasuredBookMb), and at least what one reached when it was ended
+  /// at the node's ceiling plus a tenth (heavyPadMb: the same margin as a
+  /// measurement; that batch's next try is held to the node's whole limit,
+  /// schedRemoteCapMb, so past the limit it is not placed there again).
   Map<String, int> _measuredOn(String node) {
     final Map<String, int> out = <String, int>{
       for (final MapEntry<String, List<int>> e
@@ -758,7 +765,8 @@ class SchedDaemon {
     };
     for (final MapEntry<String, int> e
         in (_pastCap[node] ?? const <String, int>{}).entries) {
-      if (e.value > (out[e.key] ?? 0)) out[e.key] = e.value;
+      final int past = heavyPadMb(e.value);
+      if (past > (out[e.key] ?? 0)) out[e.key] = past;
     }
     return out;
   }
@@ -2319,6 +2327,12 @@ class SchedDaemon {
       SchedAnalyzeWork(:final List<String> paths) => paths,
       SchedBuildWork() => const <String>[],
     };
+    final int remoteCapMb = schedRemoteCapMb(
+      j.localCapMb,
+      n.memTotalMb,
+      share: n.remote.memBudgetShare,
+      pastCapMb: _pastCap[n.name]?[j.memKey],
+    );
     final SchedRemoteResult r;
     try {
       r = await n.remote.run(
@@ -2327,15 +2341,11 @@ class SchedDaemon {
         args,
         timeout: remoteTimeout(j.kind, work, _weight(j, t.units), n.name),
         memory: SchedRemoteMemory(
-          capMb: schedRemoteCapMb(
-            j.localCapMb,
-            n.memTotalMb,
-            share: n.remote.memBudgetShare,
-          ),
+          capMb: remoteCapMb,
           needMb: schedRemoteNeedMb(
-            measuredMb: _measuredOn(n.name)[j.memKey],
+            measuredMb: schedMeasuredOrPrior(_measuredOn(n.name), j.memKeys),
             memMb: j.memMb,
-            capMb: j.localCapMb,
+            capMb: remoteCapMb,
           ),
           floorMb: schedRemoteReserveMb(n.memTotalMb),
         ),
