@@ -4,8 +4,11 @@
 /// [kI2RetiredPrefixes]）。本段在一个事务里：
 ///
 /// 1. 位置 `audiobook_pos_` / 戳 `audiobook_pos_at_` → `audiobook_progress`；
-/// 2. 调轴与戳、倍速、音量、正文跟随、插图停留 → `audiobook_playback_settings`；正文
-///    跟随以偏好值为准，偏好缺失时取 `audiobooks.follow_audio` 列；
+/// 2. 调轴与戳、倍速、音量、正文跟随、插图停留 → `audiobook_playback_settings`。正文
+///    跟随只认偏好：v182 读口 `readFollowAudio` 是 `getPrefTyped('audiobook_follow_<k>',
+///    true)`，从不读 `audiobooks.follow_audio` 列（该列只在 2026-04 Isar 时期写过一次、
+///    次日即废弃，v182 里唯一的写者是跨设备导入照抄对端的陈旧值），所以列是死数据，
+///    不回填；偏好缺失即 NULL，读出来是缺省 true，与 v182 一致；
 /// 3. 健康度覆盖 `audiobook_health_overlay_`（一份对齐健康度 JSON，不是开关）并回
 ///    `audiobooks` 行的 health 四列——v182 读口 `resolveHealth` 本来就是「有覆盖用覆盖」，
 ///    并回去后用户看到的健康度一字不差；没有 `audiobooks` 行的覆盖 v182 也从不读，删掉；
@@ -14,15 +17,15 @@
 ///
 /// 解码与 v182 的读口逐一对齐：整数键按 `getPrefTyped<int>` 的口径（带 `i:` 标签或裸
 /// 整数），倍速 / 音量严格按 v182 的 `double.tryParse(raw)`（v182 写的是裸 `toString()`；
-/// 带 `d:` 等标签的值 v182 读不出、回落 1.0，这里同样不收），布尔按 `b:` 标签或裸
-/// `true` / `false`，健康度覆盖按 `_parseHealthOverlay`（字段类型不符时 v182 的 `as` 抛异常、
+/// 带 `d:` 等标签的值 v182 读不出、回落 1.0，这里同样不收），布尔直接用 v182 同一个
+/// `PrefCodec.decode<bool>`（见 [_decodeBool]），健康度覆盖按 `_parseHealthOverlay`（字段类型不符时 v182 的 `as` 抛异常、
 /// 整份覆盖作废，这里同样整份丢弃）。v182 读不出值（回落到缺省）的行这里同样不搬、计数
 /// 进 `detail_json` 的 `decodeFailed`。
 ///
 /// 段的输出只由库内容决定（不读墙钟），重入判据「崩溃重跑与一次跑完逐字节相同」才成立。
 ///
 /// 段与 `i1/identity` 在数据上互不依赖（两张表按 progress key 键控，不经
-/// `audiobook_identities`），只差「删 `follow_audio` 列前先读它」。
+/// `audiobook_identities`，也不读 `follow_audio` 列）。
 library;
 
 import 'dart:convert';
@@ -133,22 +136,6 @@ Future<void> runI2State(V183SegmentContext ctx) async {
     }
   }
 
-  // 正文跟随：偏好缺失时取 `audiobooks.follow_audio` 列（列不为 NULL 的行）。
-  int followFromColumn = 0;
-  final List<QueryRow> followRows = await db
-      .customSelect(
-        'SELECT book_key AS k, follow_audio AS f FROM audiobooks '
-        'WHERE follow_audio IS NOT NULL',
-      )
-      .get();
-  for (final QueryRow row in followRows) {
-    final String bookKey = row.read<String>('k');
-    final _I2Bucket b = buckets.putIfAbsent(bookKey, _I2Bucket.new);
-    if (b.followAudio != null) continue;
-    b.followAudio = row.read<int>('f') != 0;
-    followFromColumn++;
-  }
-
   int progressRows = 0;
   int settingsRows = 0;
   int healthMerged = 0;
@@ -231,6 +218,7 @@ Future<void> runI2State(V183SegmentContext ctx) async {
     profileDeleted++;
   }
 
+  // v182 从不读这一列（见库注释），不回填，直接删。
   await db.customStatement('ALTER TABLE audiobooks DROP COLUMN follow_audio');
 
   ctx.detail
@@ -238,7 +226,6 @@ Future<void> runI2State(V183SegmentContext ctx) async {
     ..['decodeFailed'] = decodeFailed
     ..['progressRows'] = progressRows
     ..['settingsRows'] = settingsRows
-    ..['followFromColumn'] = followFromColumn
     ..['healthMerged'] = healthMerged
     ..['healthOrphaned'] = healthOrphaned
     ..['profileSettingsDeleted'] = profileDeleted;
@@ -261,10 +248,15 @@ int? _decodeInt(String raw) {
 /// 回落 1.0，这里同样当读不出。
 double? _decodeDouble(String raw) => double.tryParse(raw);
 
-/// `getPrefTyped<bool>` 的口径：`b:` 标签，或裸 `true` / `false`。
+/// v182 读口 `getPrefTyped('audiobook_follow_<k>', true)` 就是
+/// `PrefCodec.decode<bool>(raw, true)`，这里用同一个函数，逐字节同口径：`b:` 标签、
+/// 不带标签的裸值（`raw == 'true'`，其余一律 false）都读得出；带别的标签（`i:1`、
+/// `z:` 等）时 v182 回落缺省——用两个相反的缺省各解一次，结果不同即「回落了缺省」，
+/// 当读不出返回 null（不搬，读出来仍是缺省 true）。
 bool? _decodeBool(String raw) {
-  final Object? v = PrefCodec.decodeUntyped(raw);
-  return v is bool ? v : null;
+  final bool whenTrue = PrefCodec.decode<bool>(raw, true);
+  final bool whenFalse = PrefCodec.decode<bool>(raw, false);
+  return whenTrue == whenFalse ? whenTrue : null;
 }
 
 /// v182 `AudiobookRepository._parseHealthOverlay` 能读出的覆盖：一份 JSON 对象，且

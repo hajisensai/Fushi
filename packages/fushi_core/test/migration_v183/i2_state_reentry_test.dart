@@ -72,7 +72,7 @@ final class _CrashInI2 implements MigrationFaultInjector {
 }
 
 /// fixture 之外补几行 v182 真实写法（与 `i2_state_test.dart` 同），让段在每个故障点都有
-/// 新表行、健康度并回、Profile 快照残留与 `follow_audio` 列取值要回滚 / 不重做。
+/// 新表行、健康度并回、Profile 快照残留要回滚 / 不重做，`follow_audio` 列上的死数据不得被回填。
 void _seedV182AudiobookState(Directory dbDir) {
   final sqlite3.Database raw = sqlite3.sqlite3.open(
     p.join(dbDir.path, fushiDatabaseFileName),

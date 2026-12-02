@@ -69,7 +69,8 @@ class SearchHistoryItems extends Table {
 
 // ── audiobooks ──────────────────────────────────────────────────────
 /// v183（I2）删了 `follow_audio` 列：正文跟随是逐本播放设置，唯一真相在
-/// `audiobook_playback_settings.follow_audio`（`i2/state` 段读完旧列后删除）。
+/// `audiobook_playback_settings.follow_audio`。旧列 v182 从不读（只认偏好），
+/// `i2/state` 不回填、直接删。
 @DataClassName('AudiobookRow')
 @TableIndex.sql(
   'CREATE UNIQUE INDEX idx_audiobooks_audiobook_id ON audiobooks (audiobook_id) '

@@ -14,7 +14,8 @@ import 'support/fixture_db.dart';
 ///
 /// 输入是入库冻结的 v182 发版 fixture，再补几行 fixture 没覆盖到的 v182 真实写法：
 /// 倍速 / 音量是裸 `toString()`（v182 `updateSpeed` / `updateVolume` 的写法）、健康度覆盖
-/// 是 JSON、旧 Profile 快照里的残留、只在 `follow_audio` 列上有值的书。
+/// 是 JSON、旧 Profile 快照里的残留、只在 `follow_audio` 列上有值的书（v182 从不读该列，
+/// 不得回填）、正文跟随偏好的裸值与非布尔标签（v182 `PrefCodec.decode<bool>` 口径）。
 void main() {
   late Directory tmp;
   late String dbPath;
@@ -30,6 +31,8 @@ INSERT INTO preferences ("key", value, updated_at) VALUES
   ('audiobook_speed_raw-book', '1.5', 1764000500000),
   ('audiobook_volume_raw-book', '0.6', 1764000510000),
   ('audiobook_follow_raw-book', 'b:false', 1764000505000),
+  ('audiobook_follow_bare-book', 'yes', 1764000506000),
+  ('audiobook_follow_int-book', 'i:0', 1764000507000),
   ('audiobook_health_overlay_m-audio-manga',
    '{"kind":"ok","pct":99,"reason":"rerun","at":1764000400000}', 1764000400000),
   ('audiobook_health_overlay_ghost', '{"kind":"bad"}', 1764000400000),
@@ -96,11 +99,13 @@ INSERT INTO profile_settings (id, profile_id, category, "key", value) VALUES
           ))
             r['progress_key']! as String: r,
         };
-    expect(byKey.keys.toSet(), <String>{
-      'b-audio-epub',
-      'm-audio-manga',
-      'raw-book',
-    }, reason: 'srt-solo 只有一条读不出的倍速（s:fast），没有可搬的设置');
+    expect(
+      byKey.keys.toSet(),
+      <String>{'b-audio-epub', 'bare-book', 'm-audio-manga', 'raw-book'},
+      reason:
+          'srt-solo 只有一条读不出的倍速（s:fast）、int-book 只有一条 v182 '
+          '读不出的跟随（i:0），都没有可搬的设置',
+    );
 
     expect(
       byKey['b-audio-epub'],
@@ -140,8 +145,17 @@ INSERT INTO profile_settings (id, profile_id, category, "key", value) VALUES
     expect(byKey['m-audio-manga']!['image_pause_sec'], 4);
     expect(
       byKey['m-audio-manga']!['follow_audio'],
+      isNull,
+      reason:
+          'v182 readFollowAudio 只看偏好、缺省 true，从不读 follow_audio 列；'
+          '列上的 0 是死数据，回填会把用户看到的「开」改成「关」',
+    );
+    expect(
+      byKey['bare-book']!['follow_audio'],
       0,
-      reason: '没有正文跟随偏好时取 follow_audio 列',
+      reason:
+          'v182 PrefCodec.decode<bool> 对不带标签的裸值取 raw == "true"，'
+          'yes 读成 false',
     );
   });
 
@@ -223,11 +237,10 @@ INSERT INTO profile_settings (id, profile_id, category, "key", value) VALUES
     expect(row['kind'], 'db');
     final Object? detail = jsonDecode(row['detail_json']! as String);
     expect(detail, <String, Object?>{
-      'prefsMoved': 21,
-      'decodeFailed': 6,
+      'prefsMoved': 23,
+      'decodeFailed': 7,
       'progressRows': 3,
-      'settingsRows': 3,
-      'followFromColumn': 1,
+      'settingsRows': 4,
       'healthMerged': 2,
       'healthOrphaned': 1,
       'profileSettingsDeleted': 1,
@@ -253,5 +266,12 @@ INSERT INTO profile_settings (id, profile_id, category, "key", value) VALUES
     expect(prefs.volume, 0.6);
     expect(prefs.followAudio, isFalse);
     expect((await store.playbackPrefs('srt-solo')).speed, 1.0);
+    expect(
+      (await store.playbackPrefs('m-audio-manga')).followAudio,
+      isTrue,
+      reason: 'v182 对这本书显示「开」（无偏好、缺省 true），升级后不变',
+    );
+    expect((await store.playbackPrefs('int-book')).followAudio, isTrue);
+    expect((await store.playbackPrefs('bare-book')).followAudio, isFalse);
   });
 }
