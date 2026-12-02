@@ -1,5 +1,7 @@
 import 'package:drift/drift.dart';
 
+import '../storage/stored_path.dart';
+
 // ── 音乐模块（schema v130，docs/specs/2026-10-23-music-module-design.md §10）──
 //
 // 曲库目录由 Rust 胖核心 `native/fushi_music` 扫描产出、Dart 落 Drift（同步 / 备份 /
@@ -24,7 +26,7 @@ class MusicTracks extends Table {
   IntColumn get sourceId => integer().nullable()();
 
   /// 音频文件绝对路径（CUE 虚拟曲目指向整轨文件）。
-  TextColumn get path => text()();
+  TextColumn get path => text().map(const StoredPathConverter())();
 
   /// [path] 的比较键（schema v145，`musicTrackPathKey`）：同一个文件不管拼成哪种写法
   /// （分隔符混用、Windows 大小写）都是同一个键。扫描落库按它认出「库里已有的同一首」
@@ -142,7 +144,8 @@ class MusicAlbums extends Table {
   /// 封面本地文件路径：同目录 `cover.*` / `folder.*`，或从曲目内嵌封面抽出的缓存。
   /// 设计稿写的是 `cover_image_id → media_images`；那张表的 CHECK 只允许合集 / 视频
   /// 两种归属，接音乐要重建表，P0 先用路径列。
-  TextColumn get coverPath => text().nullable()();
+  TextColumn get coverPath =>
+      text().nullable().map(const StoredPathConverter())();
 
   /// 封面取自哪首曲目的内嵌图（[coverPath] 是抽出的缓存时）；NULL = 目录图或没有。
   TextColumn get coverTrackUid => text().nullable()();
@@ -245,7 +248,7 @@ class MusicVideos extends Table {
 @DataClassName('MusicDiscSourceRow')
 class MusicDiscSources extends Table {
   TextColumn get discUid => text()();
-  TextColumn get path => text()();
+  TextColumn get path => text().map(const StoredPathConverter())();
 
   /// `dvd` | `bluray` | `cdda` | `cdg`。
   TextColumn get kind => text()();
@@ -382,10 +385,11 @@ class MusicServerDownloads extends Table {
   TextColumn get serverKind => text().nullable()();
 
   /// 离线副本的绝对路径（本机）。
-  TextColumn get filePath => text()();
+  TextColumn get filePath => text().map(const StoredPathConverter())();
 
   /// 同目录里下好的专辑封面（本机绝对路径）；没有为 NULL。
-  TextColumn get coverPath => text().nullable()();
+  TextColumn get coverPath =>
+      text().nullable().map(const StoredPathConverter())();
 
   /// 文件大小（字节）。
   IntColumn get sizeBytes => integer().nullable()();
@@ -530,7 +534,7 @@ class MusicPlayEvents extends Table {
   // 存量行全部 NULL = 没有快照（只能靠 join 曲库）。
 
   /// 播放路径（本地文件绝对路径 / `fushi-music-plugin://<插件>/<曲目>` / 服务器流地址）。
-  TextColumn get path => text().nullable()();
+  TextColumn get path => text().nullable().map(const StoredPathConverter())();
 
   /// CUE 虚拟曲目在整轨里的起止（毫秒，偏移量）。
   IntColumn get cueStartMs => integer().nullable()();
@@ -542,7 +546,8 @@ class MusicPlayEvents extends Table {
   IntColumn get durationMs => integer().nullable()();
 
   /// 封面：在线 http(s) 地址或本地文件路径（同 `MusicPlayItem.coverPath`）。
-  TextColumn get coverPath => text().nullable()();
+  TextColumn get coverPath =>
+      text().nullable().map(const StoredPathConverter())();
 
   // ── 播放来源（自 v139 起）：这次播放所在的队列是从哪张专辑 / 哪个歌单点开的 ──
 
@@ -555,5 +560,6 @@ class MusicPlayEvents extends Table {
   TextColumn get sourceTitle => text().nullable()();
 
   /// 来源封面（http(s) 地址或本地文件路径）。
-  TextColumn get sourceCover => text().nullable()();
+  TextColumn get sourceCover =>
+      text().nullable().map(const StoredPathConverter())();
 }

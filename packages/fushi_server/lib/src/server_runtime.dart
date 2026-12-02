@@ -10,7 +10,6 @@ import 'dart:io';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/foundation/engine_host_bindings.dart';
 import 'package:fushi_engine/foundation/engine_log.dart';
-import 'package:fushi_engine/foundation/root_registry.dart';
 import 'package:fushi_engine/media/torrent/bt_site_legacy_migration.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
 import 'package:fushi_engine/utils/net/app_proxy.dart';
@@ -231,8 +230,8 @@ Future<int> _withInstalledRuntime(
   // v183 宿主文件步骤：开库（升级）之后、任何服务读写文件之前（设计 §2.5）。
   await runServerHostSteps(db);
   // `fushi-src://<来源>/<rel>` 按来源表解析，跟着来源表变化（第 3 批 D2）。
-  final StreamSubscription<List<MediaSourceRow>> sourceRoots =
-      await bindMediaSourceRoots(db);
+  final StreamSubscription<DatabaseDefinedRoots> sourceRoots =
+      await bindDatabaseDefinedRoots(db);
   final ServerPrefs prefs = await ServerPrefs.open(db);
   await settleServerLegacyBuiltinBtSites(db, prefs);
   final ServerIdentity identity = await ServerIdentity.loadOrCreate(prefs);

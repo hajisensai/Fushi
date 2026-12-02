@@ -12,6 +12,7 @@
 library;
 
 import 'package:fushi_core/src/database/pref_codec.dart';
+import 'package:fushi_core/src/storage/stored_path_shape.dart';
 
 /// 键的类别：用户选的设置，还是 app 自己写的状态（进度、标记、缓存、基线、迁移结论）。
 ///
@@ -351,13 +352,18 @@ final class PrefUntypedCodec implements PrefValueCodec<Object?> {
 
 /// 一条登记：一个固定键 [PrefKey] 或一个动态键族 [PrefKeyFamily]。
 sealed class PrefKeyDef {
-  const PrefKeyDef({required this.policy, required this.kind});
+  const PrefKeyDef({required this.policy, required this.kind, this.pathShape});
 
   /// 各通道策略。
   final PrefPolicy policy;
 
   /// 设置还是状态。
   final PrefKind kind;
+
+  /// 值里承载文件引用时，路径在值里的位置（第 3 批 D2，设计 §3.1）：库里存逻辑路径
+  /// （`StoredPath` 文本），v183 `d2/preferences` / `d2/profile_settings` 按它改写存量，
+  /// 偏好仓库在读写边界按它换算。null = 值里没有文件引用。
+  final PathValueShape? pathShape;
 
   /// [key] 是否属于这条登记。
   bool matches(String key);
@@ -377,6 +383,7 @@ final class PrefKey<T> extends PrefKeyDef {
     required this.defaultValue,
     required super.policy,
     required super.kind,
+    super.pathShape,
     PrefValueCodec<T>? codec,
   }) : _codec = codec;
 
@@ -828,6 +835,13 @@ final class PrefKeyRegistry {
   /// 全部键族（按具体程度降序，同具体度按模式字典序）。
   List<PrefKeyFamily<Object?>> get families =>
       List<PrefKeyFamily<Object?>>.unmodifiable(_families);
+
+  /// [key] 的值里路径的位置（[PrefKeyDef.pathShape]）；不是路径类键时 null。
+  PathValueShape? pathShapeOf(String key) => lookup(key)?.pathShape;
+
+  /// 声明了 [PrefKeyDef.pathShape] 的固定键（v183 `d2/preferences` 按它逐键改写）。
+  Iterable<PrefKey<Object?>> get pathKeys =>
+      _keys.values.where((PrefKey<Object?> k) => k.pathShape != null);
 
   /// [key] 的登记：固定键优先，否则最具体的键族；未登记返回 null。
   PrefKeyDef? lookup(String key) {

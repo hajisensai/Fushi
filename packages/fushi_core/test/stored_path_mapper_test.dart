@@ -156,11 +156,16 @@ void main() {
 
     test('Android：/data/data/<pkg> 与 /data/user/0/<pkg> 互为别名', () {
       final StoredPathMapper android = StoredPathMapper(
-        roots: StorageRootTable(<StorageRootId, String>{
-          StorageRootId.support: '/data/user/0/app.fushi.reader/files',
-        }),
-        legacyHints: const LegacyRootHints(
-          androidPackageName: 'app.fushi.reader',
+        roots: StorageRootTable(
+          <StorageRootId, String>{
+            StorageRootId.support: '/data/user/0/app.fushi.reader/files',
+          },
+          pathAliases: const <PathPrefixAlias>[
+            PathPrefixAlias(
+              '/data/data/app.fushi.reader',
+              '/data/user/0/app.fushi.reader',
+            ),
+          ],
         ),
       );
       expect(

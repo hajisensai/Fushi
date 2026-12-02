@@ -38,7 +38,39 @@ mixin _FushiDbPrefsMedia
   PrefsCore get prefsCore => _prefsCore ??= PrefsCore(
     _DatabasePrefsBacking(this),
     versionKey: FushiDatabase.prefsVersionKey,
+    liveValue: _livePathPref,
   );
+
+  /// 声明了 `PrefKey.pathShape` 的键（第 3 批 D2）：值在库里存逻辑路径文本。
+  late final Map<String, PathValueShape> _pathPrefShapes =
+      <String, PathValueShape>{
+        for (final PrefKey<Object?> key in prefRegistry.pathKeys)
+          key.name: key.pathShape!,
+      };
+
+  /// 读边界：路径类键的库内值换成本机路径（[resolvePrefPathValue]）。
+  String _livePathPref(String key, String raw) {
+    final PathValueShape? shape = _pathPrefShapes[key];
+    return shape == null ? raw : resolvePrefPathValue(shape, raw);
+  }
+
+  /// 写边界：路径类键的值换成逻辑路径文本再落库（[storePrefPathValue]）。所有偏好写入口
+  /// 都经它，绝对路径写不进这些键。
+  String _storedPathPref(String key, String raw) {
+    final PathValueShape? shape = _pathPrefShapes[key];
+    return shape == null ? raw : storePrefPathValue(shape, raw);
+  }
+
+  Map<String, String> _storedPathPrefs(Map<String, String> entries) {
+    if (_pathPrefShapes.isEmpty ||
+        !entries.keys.any(_pathPrefShapes.containsKey)) {
+      return entries;
+    }
+    return <String, String>{
+      for (final MapEntry<String, String> e in entries.entries)
+        e.key: _storedPathPref(e.key, e.value),
+    };
+  }
 
   /// 事务帧的 zone key：**每条连接一个**。别的连接的事务 zone 里调本连接的写入口时，本连接
   /// 看不到那一帧，自己开最外层帧、提交后报告给自己的缓存。
@@ -359,10 +391,11 @@ mixin _FushiDbPrefsMedia
       _setPrefs(<String, String>{key: value}, null);
 
   Future<void> _setPrefs(
-    Map<String, String> entries,
+    Map<String, String> rawEntries,
     PrefWriteTicket? ticket,
   ) async {
-    if (entries.isEmpty) return;
+    if (rawEntries.isEmpty) return;
+    final Map<String, String> entries = _storedPathPrefs(rawEntries);
     // BUG-906 (A): the business write and the version bump MUST land in one
     // transaction. Previously these were two independent awaits, so two
     // concurrent setPref calls could interleave between the insert and the
@@ -431,6 +464,7 @@ mixin _FushiDbPrefsMedia
     required String expectedValue,
     required String newValue,
   }) async {
+    final String storedValue = _storedPathPref(key, newValue);
     return transaction(() async {
       final int updated =
           await (update(preferences)..where(
@@ -438,17 +472,17 @@ mixin _FushiDbPrefsMedia
               ))
               .write(
                 PreferencesCompanion(
-                  value: Value<String>(newValue),
+                  value: Value<String>(storedValue),
                   // BUG-1502: same rule as [setPref] — a write that changes the
                   // value advances the LWW stamp; a same-value write keeps it.
-                  updatedAt: newValue == expectedValue
+                  updatedAt: storedValue == expectedValue
                       ? const Value<int>.absent()
                       : Value<int>(DateTime.now().millisecondsSinceEpoch),
                 ),
               );
       if (updated != 1) return false;
       if (_signalsOtherProcesses(<String>[key])) await _bumpPrefsVersion();
-      _recordPrefWrite(<String, String?>{key: newValue});
+      _recordPrefWrite(<String, String?>{key: storedValue});
       return true;
     });
   }
@@ -466,7 +500,8 @@ mixin _FushiDbPrefsMedia
   /// looking at anything, and the existence check is the primary-key conflict
   /// itself. The prefs-version bump rides the same transaction only when a row
   /// actually landed, so other processes reload exactly when something changed.
-  Future<bool> insertPrefIfAbsent(String key, String value) async {
+  Future<bool> insertPrefIfAbsent(String key, String rawValue) async {
+    final String value = _storedPathPref(key, rawValue);
     return transaction(() async {
       final int inserted = await customUpdate(
         'INSERT OR IGNORE INTO preferences (key, value, updated_at) '

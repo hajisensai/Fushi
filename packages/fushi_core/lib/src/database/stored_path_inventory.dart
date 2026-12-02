@@ -1,61 +1,110 @@
-/// 库里承载**文件引用**的列的清单——v183 `d2/*` 改写与运行期列类型的唯一来源（第 3 批
+/// 库里每一列文本的路径声明——v183 `d2/*` 改写与运行期列类型的唯一来源（第 3 批
 /// D2-core，设计 `docs/specs/2026-12-01-batch3-single-migration.md` §3.1「清单」）。
 ///
 /// 取代 app 层 `path_rebase_coverage.dart` 的字符串表名声明（那份只服务数据根迁移的
-/// rebaser，随 D2-app 删除）：这里按生成的 `GeneratedColumn` 键控（列改名 / 删列编译不过），
-/// 服务端也用得到。
+/// rebaser，随 D2-app 删除）：路径列按生成的 `GeneratedColumn` 键控（列改名 / 删列编译
+/// 不过），服务端也用得到。
 ///
-/// 每项给出值的形态 [StoredPathShape]：
+/// **每一列文本**都必须在这里有一条声明（结构守卫 `stored_path_inventory_guard_test.dart`
+/// 遍历 `allTables` 的全部文本列，不按列名筛）：
 ///
-/// - [StoredPathShape.bare] / [StoredPathShape.bareOrEmpty]：整个值是一条路径。列的
-///   Dart 类型是 `StoredPath`（`StoredPathConverter` / `OptionalStoredPathConverter`），
-///   绝对路径字符串在类型上写不进去。
-/// - 其余形态：值是带路径的编码 / JSON，路径元素是 `StoredPath` 文本形态，由各自的编解码器
-///   读写（列类型仍是文本）。
-///
-/// 不在清单里的文本列不承载文件引用：根定义（`media_sources.root_path`）、按路径算的
-/// 比较键（`music_tracks.path_key`、游戏 `exe_key`）、历史快照、相对 href / 成员引用等。
+/// - [kStoredPathColumns]：承载文件引用的列，带值的形态（[PathValueShape]）与空串的处置
+///   （[EmptyStoredPath]）。整值是路径的列（[StoredPathColumn.typed]）的 Dart 类型是
+///   `StoredPath`（`StoredPathConverter` / `OptionalStoredPathConverter`），绝对路径字符串
+///   在类型上写不进去；编码 / JSON 列的路径元素是 `StoredPath` 文本，由形态在读写边界换算。
+/// - [kNotStoredPathTextColumns]：不承载文件引用的文本列，各写理由（根定义、相对路径、
+///   身份键、历史快照、URL、名称 / 枚举 / 正文……）。
 library;
 
 import 'package:drift/drift.dart';
 
+import '../storage/stored_path.dart';
+import '../storage/stored_path_shape.dart';
 import 'database.dart';
 
-/// 路径值的形态。
-enum StoredPathShape {
-  /// 整个值是一条路径；NULL = 没有（只在可空列上）。
-  bare,
+/// 路径列上空串（`''`）怎么处置。
+enum EmptyStoredPath {
+  /// 可空列：空串与 NULL 在这些列上都是「没有」，v183 改成 NULL（逻辑路径没有空串形态）。
+  toNull,
 
-  /// 整个值是一条路径；**空串**表示「没有」（NOT NULL 列上沿用至今的空串哨兵，例如
-  /// `audiobooks.alignment_path` 在对齐写入前、`galgames.workdir` 用 exe 所在目录）。
-  bareOrEmpty,
+  /// NOT NULL 列上沿用至今的空串哨兵 = 「没有」（`OptionalStoredPathConverter`：读出 null）。
+  sentinel,
 
-  /// 字幕来源四态编码：`off:`、`embedded:<n>` 两个哨兵原样，其余是一条路径。
-  subtitleSource,
+  /// NOT NULL 列上的空串行没有意义（缓存 / 索引行指不到任何文件）：v183 删掉这些行。
+  deleteRow,
 
-  /// JSON 字符串数组，每个元素是一条路径。
-  jsonStringList,
+  /// NOT NULL 列上不该出现空串（内容行的主路径）：出现即拒绝升级（v183 段抛
+  /// `V183VerificationError`），段事务回滚、`user_version` 不前移。
+  reject,
 
-  /// 视频播放列表 JSON：对象数组，每项的 `path` 是一条路径。
-  playlistJson,
+  /// 编码 / JSON 列：空串归各自的读者（「没有」），不动。
+  keep,
 }
 
 /// 一列路径列。
 final class StoredPathColumn {
   /// 见字段。
-  const StoredPathColumn(this.of, this.shape, {this.uniqueKey = false});
+  const StoredPathColumn(
+    this.of,
+    this.shape, {
+    required this.empty,
+    this.uniqueKey = false,
+    this.rowFilter,
+  });
 
   /// 从库实例取这一列（按生成的列键控）。
   final GeneratedColumn<Object> Function(FushiDatabase db) of;
 
-  /// 值的形态。
-  final StoredPathShape shape;
+  /// 值里路径的位置。
+  final PathValueShape shape;
+
+  /// 空串的处置。
+  final EmptyStoredPath empty;
 
   /// 这一列在唯一约束 / 主键里（按路径键控的缓存表）。改写后两种旧写法可能归一成同一个
   /// 逻辑路径（`/private/var` 与 `/var`、Android 两种包路径），v183 改写用
   /// `UPDATE OR REPLACE`：缓存行撞了让一条留下，不让整段因为缓存键冲突回滚。
   final bool uniqueKey;
+
+  /// 只有满足这个 SQL 条件（同一行上）的值是路径（`music_videos.ref` 只在
+  /// `kind = 'local'` 时是本机路径，其余是视频 id / 盘 uid）。给了条件的列不是
+  /// [typed]：读写端按同一条件判定后经 `StoredPath` 换算。
+  final String? rowFilter;
+
+  /// 整列都是一条路径：Dart 类型是 `StoredPath`（[EmptyStoredPath.sentinel] 用
+  /// `OptionalStoredPathConverter`，其余用 `StoredPathConverter`）。
+  bool get typed => shape is BarePathShape && rowFilter == null;
 }
+
+/// 一组不承载文件引用的文本列（SQL 名）。
+final class NotStoredPathText {
+  /// 见字段。
+  const NotStoredPathText(this.table, this.columns, this.reason);
+
+  /// 表名（SQL）。
+  final String table;
+
+  /// 列名（SQL）。
+  final List<String> columns;
+
+  /// 为什么不是文件引用（必填：豁免一列必须给得出理由）。
+  final String reason;
+}
+
+const PathValueShape _bare = BarePathShape();
+const PathValueShape _subtitle = SubtitleSourceShape();
+const PathValueShape _stringList = JsonPathShape(JsonListOf(JsonPathString()));
+
+/// `video_books.playlist_json`：对象数组，每项的 `path` 是一条路径。
+const PathValueShape kPlaylistJsonShape = JsonPathShape(
+  JsonListOf(JsonField('path', JsonPathString())),
+);
+
+/// `media_open_history.snapshot_json`：`MediaItem` 快照，`imageUrl` 是 http(s) 地址或本地
+/// 封面的 `file://` URI。
+const PathValueShape kMediaSnapshotJsonShape = JsonPathShape(
+  JsonField('imageUrl', JsonFileUri()),
+);
 
 /// 全部路径列（按表定义文件出现顺序）。
 final List<StoredPathColumn> kStoredPathColumns =
@@ -63,280 +112,1414 @@ final List<StoredPathColumn> kStoredPathColumns =
       // ── 有声书 / 字幕书 ──
       StoredPathColumn(
         (FushiDatabase db) => db.audiobooks.audioRoot,
-        StoredPathShape.bare,
+        _bare,
+        empty: EmptyStoredPath.toNull,
       ),
       StoredPathColumn(
         (FushiDatabase db) => db.audiobooks.audioPathsJson,
-        StoredPathShape.jsonStringList,
+        _stringList,
+        empty: EmptyStoredPath.keep,
       ),
       StoredPathColumn(
         (FushiDatabase db) => db.audiobooks.alignmentPath,
-        StoredPathShape.bareOrEmpty,
+        _bare,
+        empty: EmptyStoredPath.sentinel,
       ),
       StoredPathColumn(
         (FushiDatabase db) => db.srtBooks.audioRoot,
-        StoredPathShape.bare,
+        _bare,
+        empty: EmptyStoredPath.toNull,
       ),
       StoredPathColumn(
         (FushiDatabase db) => db.srtBooks.audioPathsJson,
-        StoredPathShape.jsonStringList,
+        _stringList,
+        empty: EmptyStoredPath.keep,
       ),
       StoredPathColumn(
         (FushiDatabase db) => db.srtBooks.srtPath,
-        StoredPathShape.bareOrEmpty,
+        _bare,
+        empty: EmptyStoredPath.sentinel,
       ),
       StoredPathColumn(
         (FushiDatabase db) => db.srtBooks.coverPath,
-        StoredPathShape.bare,
+        _bare,
+        empty: EmptyStoredPath.toNull,
       ),
-      // ── EPUB ──
+      // I1 段把它们写成逻辑路径文本；这里再按清单过一遍（已是逻辑路径的值原样），任何
+      // 一条路线漏换算都不会留下绝对路径。
+      StoredPathColumn(
+        (FushiDatabase db) => db.srtBooks.audioMissingDismissedPathsJson,
+        _stringList,
+        empty: EmptyStoredPath.keep,
+      ),
+      StoredPathColumn(
+        (FushiDatabase db) => db.srtBooks.detachedAudioPathsJson,
+        _stringList,
+        empty: EmptyStoredPath.keep,
+      ),
+      // ── EPUB / 漫画 ──
+      // 在线漫画的书行没有本地正文：空串 = 没有（online_manga_library_service）。
       StoredPathColumn(
         (FushiDatabase db) => db.epubBooks.extractDir,
-        StoredPathShape.bare,
+        _bare,
+        empty: EmptyStoredPath.sentinel,
       ),
       // ── 视频 ──
       StoredPathColumn(
         (FushiDatabase db) => db.videoBooks.videoPath,
-        StoredPathShape.bare,
+        _bare,
+        empty: EmptyStoredPath.reject,
       ),
       StoredPathColumn(
         (FushiDatabase db) => db.videoBooks.subtitleSource,
-        StoredPathShape.subtitleSource,
+        _subtitle,
+        empty: EmptyStoredPath.keep,
       ),
       StoredPathColumn(
         (FushiDatabase db) => db.videoBooks.secondarySubtitleSource,
-        StoredPathShape.subtitleSource,
+        _subtitle,
+        empty: EmptyStoredPath.keep,
       ),
       StoredPathColumn(
         (FushiDatabase db) => db.videoBooks.coverPath,
-        StoredPathShape.bare,
+        _bare,
+        empty: EmptyStoredPath.toNull,
       ),
       StoredPathColumn(
         (FushiDatabase db) => db.videoBooks.playlistJson,
-        StoredPathShape.playlistJson,
+        kPlaylistJsonShape,
+        empty: EmptyStoredPath.keep,
+      ),
+      StoredPathColumn(
+        (FushiDatabase db) => db.videoPlaybackSettings.secondarySubtitle,
+        _subtitle,
+        empty: EmptyStoredPath.keep,
       ),
       // ── 合集 / 刮削图 ──
       StoredPathColumn(
         (FushiDatabase db) => db.mediaCollections.sourceFolderPath,
-        StoredPathShape.bare,
+        _bare,
+        empty: EmptyStoredPath.toNull,
       ),
       StoredPathColumn(
         (FushiDatabase db) => db.mediaCollections.coverPath,
-        StoredPathShape.bare,
+        _bare,
+        empty: EmptyStoredPath.toNull,
       ),
       StoredPathColumn(
         (FushiDatabase db) => db.collectionScrapeMeta.backdropPath,
-        StoredPathShape.bare,
+        _bare,
+        empty: EmptyStoredPath.toNull,
       ),
       StoredPathColumn(
         (FushiDatabase db) => db.collectionRelations.coverPath,
-        StoredPathShape.bare,
+        _bare,
+        empty: EmptyStoredPath.toNull,
       ),
       StoredPathColumn(
         (FushiDatabase db) => db.mediaImages.path,
-        StoredPathShape.bare,
+        _bare,
+        empty: EmptyStoredPath.deleteRow,
       ),
       StoredPathColumn(
         (FushiDatabase db) => db.itemImages.path,
-        StoredPathShape.bare,
+        _bare,
+        empty: EmptyStoredPath.deleteRow,
       ),
       // ── 视频元数据 ──
       StoredPathColumn(
         (FushiDatabase db) => db.videoMetadataPeople.profilePath,
-        StoredPathShape.bare,
+        _bare,
+        empty: EmptyStoredPath.toNull,
       ),
       StoredPathColumn(
         (FushiDatabase db) => db.videoMetadataCharacters.imagePath,
-        StoredPathShape.bare,
+        _bare,
+        empty: EmptyStoredPath.toNull,
       ),
       StoredPathColumn(
         (FushiDatabase db) => db.videoMetadataImages.localPath,
-        StoredPathShape.bare,
+        _bare,
+        empty: EmptyStoredPath.toNull,
       ),
       StoredPathColumn(
         (FushiDatabase db) => db.videoMetadataExtras.thumbnailPath,
-        StoredPathShape.bare,
+        _bare,
+        empty: EmptyStoredPath.toNull,
       ),
       StoredPathColumn(
         (FushiDatabase db) => db.videoSidecarArtifacts.path,
-        StoredPathShape.bare,
+        _bare,
+        empty: EmptyStoredPath.deleteRow,
         uniqueKey: true,
       ),
       // ── 下载 ──
       StoredPathColumn(
         (FushiDatabase db) => db.videoDownloadJobs.observedSavePath,
-        StoredPathShape.bare,
+        _bare,
+        empty: EmptyStoredPath.toNull,
       ),
       StoredPathColumn(
         (FushiDatabase db) => db.videoDownloadJobFiles.finalAbsolutePath,
-        StoredPathShape.bare,
+        _bare,
+        empty: EmptyStoredPath.toNull,
       ),
       StoredPathColumn(
         (FushiDatabase db) => db.videoDownloadJobSubtitles.stagedPath,
-        StoredPathShape.bare,
+        _bare,
+        empty: EmptyStoredPath.toNull,
       ),
       StoredPathColumn(
         (FushiDatabase db) => db.videoDownloadJobSubtitles.finalPath,
-        StoredPathShape.bare,
+        _bare,
+        empty: EmptyStoredPath.toNull,
       ),
       StoredPathColumn(
         (FushiDatabase db) => db.webBrowserDownloads.savedPath,
-        StoredPathShape.bare,
+        _bare,
+        empty: EmptyStoredPath.toNull,
       ),
       // ── 游戏 ──
       StoredPathColumn(
         (FushiDatabase db) => db.galgames.exePath,
-        StoredPathShape.bare,
+        _bare,
+        empty: EmptyStoredPath.reject,
       ),
+      // 空串 = 用 exe 所在目录。
       StoredPathColumn(
         (FushiDatabase db) => db.galgames.workdir,
-        StoredPathShape.bareOrEmpty,
+        _bare,
+        empty: EmptyStoredPath.sentinel,
       ),
       StoredPathColumn(
         (FushiDatabase db) => db.galgames.coverPath,
-        StoredPathShape.bare,
+        _bare,
+        empty: EmptyStoredPath.toNull,
       ),
       // ── 按路径键控的视频缓存 ──
       StoredPathColumn(
         (FushiDatabase db) => db.videoFileSpecs.filePath,
-        StoredPathShape.bare,
+        _bare,
+        empty: EmptyStoredPath.deleteRow,
         uniqueKey: true,
       ),
       StoredPathColumn(
         (FushiDatabase db) => db.anidbFileIdentities.filePath,
-        StoredPathShape.bare,
+        _bare,
+        empty: EmptyStoredPath.toNull,
+      ),
+      // ── 最近打开 ──
+      StoredPathColumn(
+        (FushiDatabase db) => db.mediaOpenHistory.snapshotJson,
+        kMediaSnapshotJsonShape,
+        empty: EmptyStoredPath.keep,
       ),
       // ── 音乐 ──
       StoredPathColumn(
         (FushiDatabase db) => db.musicTracks.path,
-        StoredPathShape.bare,
+        _bare,
+        empty: EmptyStoredPath.reject,
       ),
       StoredPathColumn(
         (FushiDatabase db) => db.musicAlbums.coverPath,
-        StoredPathShape.bare,
+        _bare,
+        empty: EmptyStoredPath.toNull,
+      ),
+      StoredPathColumn(
+        (FushiDatabase db) => db.musicVideos.ref,
+        _bare,
+        empty: EmptyStoredPath.keep,
+        uniqueKey: true,
+        rowFilter: "kind = 'local'",
       ),
       StoredPathColumn(
         (FushiDatabase db) => db.musicDiscSources.path,
-        StoredPathShape.bare,
+        _bare,
+        empty: EmptyStoredPath.deleteRow,
       ),
       StoredPathColumn(
         (FushiDatabase db) => db.musicServerDownloads.filePath,
-        StoredPathShape.bare,
+        _bare,
+        empty: EmptyStoredPath.deleteRow,
       ),
       StoredPathColumn(
         (FushiDatabase db) => db.musicServerDownloads.coverPath,
-        StoredPathShape.bare,
+        _bare,
+        empty: EmptyStoredPath.toNull,
+      ),
+      // 最近播放的快照：插件曲目 / 服务器曲目只能靠它重播，本地曲目被删 / 重扫换 uid 后
+      // 靠它兜底——是要重开的引用，不是纯历史。插件 URI、流地址原样（`UriPath`）。
+      StoredPathColumn(
+        (FushiDatabase db) => db.musicPlayEvents.path,
+        _bare,
+        empty: EmptyStoredPath.toNull,
+      ),
+      StoredPathColumn(
+        (FushiDatabase db) => db.musicPlayEvents.coverPath,
+        _bare,
+        empty: EmptyStoredPath.toNull,
+      ),
+      StoredPathColumn(
+        (FushiDatabase db) => db.musicPlayEvents.sourceCover,
+        _bare,
+        empty: EmptyStoredPath.toNull,
       ),
       StoredPathColumn(
         (FushiDatabase db) => db.musicVideoPrints.path,
-        StoredPathShape.bare,
+        _bare,
+        empty: EmptyStoredPath.deleteRow,
         uniqueKey: true,
       ),
       StoredPathColumn(
         (FushiDatabase db) => db.musicVideoMatchChecks.videoPath,
-        StoredPathShape.bare,
+        _bare,
+        empty: EmptyStoredPath.deleteRow,
         uniqueKey: true,
       ),
     ]);
 
-/// 名字像路径、但**不**承载文件引用的文本列（结构守卫要求每个路径形列要么在
-/// [kStoredPathColumns]，要么在这里写明理由）。
-final class NotStoredPathColumn {
-  /// 见字段。
-  const NotStoredPathColumn(this.of, this.reason);
+const String _kPlain = '标识 / 键、名称、枚举、正文、URL、远端 id 或元数据文本，不指向本机文件。';
 
-  /// 从库实例取这一列。
-  final GeneratedColumn<Object> Function(FushiDatabase db) of;
-
-  /// 为什么不是文件引用（必填：豁免一列必须给得出理由）。
-  final String reason;
-}
-
-/// 路径形但不是文件引用的列（见 [NotStoredPathColumn]）。
-final List<NotStoredPathColumn> kNotStoredPathColumns =
-    List<NotStoredPathColumn>.unmodifiable(<NotStoredPathColumn>[
-      NotStoredPathColumn(
-        (FushiDatabase db) => db.srtBooks.audioMissingDismissedPathsJson,
-        '元素已是 StoredPath 文本形态（I1 段写入时换算），读写由 I1 的编解码器负责。',
-      ),
-      NotStoredPathColumn(
-        (FushiDatabase db) => db.srtBooks.detachedAudioPathsJson,
-        '同上（I1）。',
-      ),
-      NotStoredPathColumn(
-        (FushiDatabase db) => db.epubBooks.coverPath,
-        '相对 extract_dir 的 href / PDF 的 cover.png / 漫画的相对路径。',
-      ),
-      NotStoredPathColumn(
-        (FushiDatabase db) => db.epubBooks.epubPath,
-        '多语义：裸 basename / document.pdf / manga.json / 来源库扫描时的外部原件路径；'
-        '来源库成员关系归 E3 的 source_entries。',
-      ),
-      NotStoredPathColumn(
-        (FushiDatabase db) => db.mediaSources.rootPath,
-        '来源根的定义本身（fushi-src://<id>/ 的根），不是引用。',
-      ),
-      NotStoredPathColumn(
-        (FushiDatabase db) => db.musicAutoSourceDismissals.rootPath,
-        '被用户拒绝的自动来源根（与 media_sources.root_path 同语义的根定义）。',
-      ),
-      NotStoredPathColumn(
-        (FushiDatabase db) => db.bookCustomCss.relativePath,
-        '相对 extract_dir 的相对路径。',
-      ),
-      NotStoredPathColumn(
-        (FushiDatabase db) => db.videoDownloadJobs.targetRelativeRoot,
-        '相对下载根的目标子目录。',
-      ),
-      NotStoredPathColumn(
-        (FushiDatabase db) => db.videoDownloadJobFiles.originalRelativePath,
-        '种子 / 任务内的相对路径。',
-      ),
-      NotStoredPathColumn(
-        (FushiDatabase db) => db.videoDownloadJobFiles.currentRelativePath,
-        '种子 / 任务内的相对路径。',
-      ),
-      NotStoredPathColumn(
-        (FushiDatabase db) => db.videoDownloadJobFiles.targetRelativePath,
-        '相对下载根的目标相对路径。',
-      ),
-      NotStoredPathColumn(
-        (FushiDatabase db) => db.mangaExtensions.apkPath,
-        '相对 Mihon 扩展根的相对路径。',
-      ),
-      NotStoredPathColumn(
-        (FushiDatabase db) => db.managedFiles.relPath,
-        '根下相对路径，根由同行 root_id 给出（D3）。',
-      ),
-      NotStoredPathColumn(
-        (FushiDatabase db) => db.managedFileRefs.relPath,
-        '根下相对路径，根由同行 root_id 给出（D3）。',
-      ),
-      NotStoredPathColumn(
-        (FushiDatabase db) => db.sourceEntries.relPath,
-        '来源根下相对路径，来源由同行 source_id 给出（E3）。',
-      ),
-      NotStoredPathColumn(
-        (FushiDatabase db) => db.musicPlayEvents.path,
-        '播放事件快照（历史记录）：当时播放的本地路径 / 插件 URI / 流地址，不供重开。',
-      ),
-      NotStoredPathColumn(
-        (FushiDatabase db) => db.musicPlayEvents.coverPath,
-        '同上（历史快照）。',
-      ),
-    ]);
-
-/// 结构守卫用的「路径形」列名判据（SQL 名）：`path` / `dir` / `root` 结尾，或
-/// `*_path(s)_json`。宁可多要求几条声明，也不放过一个真路径列。
-final RegExp kPathShapedColumnName = RegExp(
-  r'(^|_)(path|dir|root)$|_paths?_json$',
-);
-
-/// [rows] 里本地来源的 `id → root_path`：`fushi-src://<id>/<rel>` 的根。v183 `d2/*` 段与
-/// 运行期根注册表共用这一份口径；网络来源（`transport != 'local'`）的根不是本机路径。
-Map<int, String> localMediaSourceRoots(Iterable<MediaSourceRow> rows) =>
-    <int, String>{
-      for (final MediaSourceRow row in rows)
-        if (row.transport == 'local' && row.rootPath.isNotEmpty)
-          row.id: row.rootPath,
-    };
+/// 不承载文件引用的文本列（按表名排序；结构守卫要求全部文本列都在这里或
+/// [kStoredPathColumns] 里，且这里列出的列都真实存在）。
+const List<NotStoredPathText> kNotStoredPathTextColumns = <NotStoredPathText>[
+  NotStoredPathText('activity_events', <String>[
+    'event_type',
+    'media_type',
+    'title',
+    'media_key',
+    'date_key',
+  ], _kPlain),
+  NotStoredPathText('adaptation_progress_anchors', <String>[
+    'source_kind',
+    'source_key',
+    'adaptation_kind',
+    'adaptation_key',
+    'source_unit',
+  ], _kPlain),
+  NotStoredPathText('ai_agent_actions', <String>[
+    'undo_payload_json',
+  ], '撤销载荷：操作目录的类型化参数（书 / 视频 uid 等），不带文件路径。'),
+  NotStoredPathText('ai_agent_actions', <String>[
+    'session_id',
+    'op_id',
+    'args_json',
+    'risk',
+    'confirmation',
+    'result_code',
+    'before_text',
+    'after_text',
+    'undo_status',
+  ], _kPlain),
+  NotStoredPathText('ai_agent_sessions', <String>[
+    'id',
+    'title',
+    'scene',
+    'payload_json',
+    'profile_uid',
+    'origin_peer_id',
+  ], _kPlain),
+  NotStoredPathText('airing_calendar_cache', <String>[
+    'signature',
+    'episodes_json',
+  ], _kPlain),
+  NotStoredPathText('anidb_file_identities', <String>[
+    'ed2k',
+    'episode_number',
+    'romaji_title',
+    'kanji_title',
+    'english_title',
+    'episode_title',
+    'episode_romaji_title',
+    'episode_kanji_title',
+    'other_episodes',
+    'anime_type',
+  ], _kPlain),
+  NotStoredPathText('anki_mappings', <String>[
+    'label',
+    'model',
+    'export_field_keys_json',
+    'creator_field_keys_json',
+    'creator_collapsed_field_keys_json',
+    'tags_json',
+    'enhancements_json',
+    'actions_json',
+  ], _kPlain),
+  NotStoredPathText('audio_cues', <String>[
+    'book_key',
+    'chapter_href',
+    'text_fragment_id',
+    'cue_text',
+    'token_timing_json',
+  ], _kPlain),
+  NotStoredPathText('audiobook_identities', <String>[
+    'audiobook_id',
+    'text_binding',
+    'book_key',
+    'srt_uid',
+    'progress_key',
+  ], _kPlain),
+  NotStoredPathText('audiobook_playback_settings', <String>[
+    'progress_key',
+  ], _kPlain),
+  NotStoredPathText('audiobook_progress', <String>['progress_key'], _kPlain),
+  NotStoredPathText('audiobooks', <String>[
+    'book_key',
+    'alignment_format',
+    'health_kind_raw',
+    'health_reason',
+    'audiobook_id',
+  ], _kPlain),
+  NotStoredPathText('book_custom_css', <String>[
+    'relative_path',
+  ], '相对 extract_dir 的相对路径。'),
+  NotStoredPathText('book_custom_css', <String>[
+    'book_uid',
+    'content',
+  ], _kPlain),
+  NotStoredPathText('book_profiles', <String>['book_key'], _kPlain),
+  NotStoredPathText('book_tag_membership_tombstones', <String>[
+    'item_key',
+    'media_type',
+    'tag_name',
+  ], _kPlain),
+  NotStoredPathText('book_tags', <String>['name'], _kPlain),
+  NotStoredPathText('book_tombstones', <String>['book_key'], _kPlain),
+  NotStoredPathText('bookmarks', <String>[
+    'book_uid',
+    'label',
+    'book_title',
+    'chapter_key',
+  ], _kPlain),
+  NotStoredPathText('clipboard_history', <String>['content'], _kPlain),
+  NotStoredPathText('collection_book_aliases', <String>[
+    'local_uid',
+    'remote_key',
+  ], _kPlain),
+  NotStoredPathText('collection_member_tombstones', <String>[
+    'collection_name',
+    'collection_type',
+    'media_type',
+    'entry_key',
+    'organize_key',
+  ], _kPlain),
+  NotStoredPathText('collection_relations', <String>[
+    'book_uid',
+    'relation_type',
+    'target_book_uid',
+    'source',
+    'subject_id',
+    'title',
+    'cover_url',
+  ], _kPlain),
+  NotStoredPathText('collection_scrape_meta', <String>[
+    'source',
+    'subject_id',
+    'title',
+    'original_title',
+    'summary',
+    'air_date',
+    'tags_json',
+    'infobox_json',
+    'detail_url',
+  ], _kPlain),
+  NotStoredPathText('dictionary_history', <String>['result_json'], _kPlain),
+  NotStoredPathText('dictionary_metadata', <String>[
+    'name',
+    'format_key',
+    'type',
+    'metadata_json',
+    'hidden_languages_json',
+    'collapsed_languages_json',
+    'expanded_languages_json',
+    'language_override',
+    'display_name',
+  ], _kPlain),
+  NotStoredPathText('epub_books', <String>[
+    'cover_path',
+  ], '相对 extract_dir 的 href / PDF 的 cover.png / 漫画的相对路径（随 extract_dir 解析）。'),
+  NotStoredPathText(
+    'epub_books',
+    <String>['epub_path'],
+    '多语义：裸 basename / document.pdf / manga.json / 来源扫描时的原件路径；来源成员关系归 E3 的 source_entries，打开书只认 extract_dir。',
+  ),
+  NotStoredPathText('epub_books', <String>[
+    'book_key',
+    'uid',
+    'title',
+    'author',
+    'chapters_json',
+    'toc_json',
+    'source_metadata',
+    'language',
+    'format',
+    'manga_reading_mode',
+    'isbn',
+  ], _kPlain),
+  NotStoredPathText('epub_spread_cache', <String>[
+    'book_id',
+    'matches_json',
+  ], _kPlain),
+  NotStoredPathText('favorite_sentences', <String>[
+    'origin_locator',
+  ], '远端条目的重开规格（与 stream_spec_json 同形，URL），不是本机文件。'),
+  NotStoredPathText('favorite_sentences', <String>[
+    'id',
+    'sentence',
+    'book_title',
+    'chapter_label',
+    'book_key',
+    'color',
+    'source',
+    'date_key',
+    'expression',
+    'reading',
+    'origin_source_id',
+  ], _kPlain),
+  NotStoredPathText('favorite_words', <String>[
+    'expression',
+    'reading',
+    'glossary',
+    'source_type',
+    'book_key',
+    'title',
+    'date_key',
+    'sentence',
+  ], _kPlain),
+  NotStoredPathText('fushi_paired_peers', <String>[
+    'peer_id',
+    'device_name',
+    'token',
+    'last_seen_ip',
+  ], _kPlain),
+  NotStoredPathText('galgame_capture_memories', <String>[
+    'exe_key',
+    'memory_json',
+  ], _kPlain),
+  NotStoredPathText('galgame_lookup_surfaces', <String>[
+    'profile_json',
+  ], '含 exePath 的副本，只作 exe 身份（与 exe_key 同源）比对；启动游戏只认 galgames.exe_path。'),
+  NotStoredPathText('galgame_lookup_surfaces', <String>['exe_key'], _kPlain),
+  NotStoredPathText('galgame_sessions', <String>[
+    'game_id',
+    'date_key',
+    'game_title',
+  ], _kPlain),
+  NotStoredPathText('galgame_sources', <String>[
+    'game_id',
+    'source',
+    'external_id',
+    'data_json',
+  ], _kPlain),
+  NotStoredPathText('galgames', <String>[
+    'id',
+    'name',
+    'language',
+    'launch_args',
+    'upscaling_mode',
+    'japanese_locale_mode',
+    'primary_source',
+    'release_date',
+    'custom_data_json',
+  ], _kPlain),
+  NotStoredPathText('game_voice_casts', <String>[
+    'game_id',
+    'vndb_id',
+    'cast_json',
+  ], _kPlain),
+  NotStoredPathText('item_images', <String>[
+    'media_type',
+    'entry_key',
+    'kind',
+    'source_url',
+  ], _kPlain),
+  NotStoredPathText('item_scrape_meta', <String>[
+    'media_type',
+    'entry_key',
+    'source',
+    'subject_id',
+    'title',
+    'original_title',
+    'summary',
+    'air_date',
+    'tags_json',
+    'detail_url',
+    'locked_fields',
+  ], _kPlain),
+  NotStoredPathText('language_profiles', <String>['language_tag'], _kPlain),
+  NotStoredPathText('library_enrichment_jobs', <String>[
+    'unit_type',
+    'unit_uid',
+    'job_kind',
+    'state',
+    'input_signature',
+    'last_error',
+    'claimed_by',
+  ], _kPlain),
+  NotStoredPathText('library_organize_changes', <String>[
+    'payload_json',
+  ], '整理动作的历史快照（只读回顾，不供重开）。'),
+  NotStoredPathText('library_organize_changes', <String>[
+    'kind',
+    'collection_name',
+    'collection_type',
+    'organize_key',
+    'source',
+    'confidence',
+  ], _kPlain),
+  NotStoredPathText('library_organize_runs', <String>[
+    'domain',
+    'trigger',
+    'status',
+    'provider_name',
+    'model',
+    'error',
+  ], _kPlain),
+  NotStoredPathText('lnreader_plugin_storage', <String>[
+    'plugin_id',
+    'storage_key',
+    'value_json',
+  ], _kPlain),
+  NotStoredPathText('lnreader_plugins', <String>[
+    'plugin_id',
+    'name',
+    'site',
+    'lang',
+    'version',
+    'url',
+    'icon_url',
+    'store_url',
+  ], _kPlain),
+  NotStoredPathText('lnreader_stores', <String>['index_url', 'name'], _kPlain),
+  NotStoredPathText('lookup_mining_counters', <String>[
+    'book_key',
+    'title',
+    'source_type',
+    'date_key',
+  ], _kPlain),
+  NotStoredPathText('managed_file_refs', <String>[
+    'rel_path',
+  ], '根下相对路径，根由同行 root_id 给出（D3）。'),
+  NotStoredPathText('managed_file_refs', <String>[
+    'root_id',
+    'owner_kind',
+    'owner_id',
+  ], _kPlain),
+  NotStoredPathText('managed_files', <String>[
+    'rel_path',
+  ], '根下相对路径，根由同行 root_id 给出（D3）。'),
+  NotStoredPathText('managed_files', <String>[
+    'root_id',
+    'area_id',
+    'state',
+    'last_error',
+  ], _kPlain),
+  NotStoredPathText('manga_chapter_states', <String>[
+    'book_uid',
+    'chapter_key',
+  ], _kPlain),
+  NotStoredPathText('manga_download_jobs', <String>[
+    'job_id',
+    'kind',
+    'book_key',
+    'chapter_key',
+    'runtime',
+    'title',
+    'chapter_title',
+    'status',
+    'last_error',
+  ], _kPlain),
+  NotStoredPathText('manga_extension_stores', <String>[
+    'index_url',
+    'name',
+    'badge_label',
+    'signing_key',
+    'contact_json',
+    'format',
+    'extension_list_url',
+    'etag',
+    'last_modified',
+    'last_error',
+    'media_kind',
+  ], _kPlain),
+  NotStoredPathText('manga_extensions', <String>[
+    'apk_path',
+  ], '相对 Mihon 扩展根的相对路径。'),
+  NotStoredPathText('manga_extensions', <String>[
+    'package_name',
+    'store_url',
+    'name',
+    'version_name',
+    'lib_version',
+    'language',
+    'apk_sha256',
+    'signer_sha256',
+    'media_kind',
+  ], _kPlain),
+  NotStoredPathText('manga_online_sources', <String>[
+    'extension_package',
+    'source_id',
+    'name',
+    'language',
+    'base_url',
+    'media_kind',
+  ], _kPlain),
+  NotStoredPathText('manga_reader_overrides', <String>[
+    'book_uid',
+    'overrides_json',
+  ], _kPlain),
+  NotStoredPathText('manga_source_preferences', <String>[
+    'extension_package',
+    'source_id',
+    'preference_key',
+    'preference_type',
+    'value_json',
+  ], _kPlain),
+  NotStoredPathText('manga_trusted_signers', <String>[
+    'fingerprint',
+    'label',
+    'origin',
+  ], _kPlain),
+  NotStoredPathText('media_collection_items', <String>[
+    'media_type',
+    'entry_key',
+  ], _kPlain),
+  NotStoredPathText('media_collections', <String>[
+    'cover_source',
+  ], '封面来源种类（枚举）。'),
+  NotStoredPathText('media_collections', <String>[
+    'name',
+    'collection_type',
+    'audio_track_id',
+    'subtitle_language',
+    'subtitle_release_group',
+    'origin',
+    'organize_key',
+    'organize_aliases',
+  ], _kPlain),
+  NotStoredPathText('media_images', <String>[
+    'book_uid',
+    'kind',
+    'source_url',
+  ], _kPlain),
+  NotStoredPathText('media_link_ai_verdicts', <String>[
+    'a_kind',
+    'a_key',
+    'b_kind',
+    'b_key',
+    'fingerprint',
+    'relation',
+    'reason',
+  ], _kPlain),
+  NotStoredPathText('media_links', <String>[
+    'from_kind',
+    'from_key',
+    'relation',
+    'to_kind',
+    'to_key',
+    'role',
+    'episode_range',
+    'source',
+    'confirmed_by',
+    'reason',
+  ], _kPlain),
+  NotStoredPathText('media_lock_credentials', <String>[
+    'credential_key',
+    'verifier',
+  ], _kPlain),
+  NotStoredPathText('media_locked_flags', <String>[
+    'media_kind',
+    'entry_key',
+  ], _kPlain),
+  NotStoredPathText('media_nsfw_flags', <String>[
+    'media_kind',
+    'entry_key',
+  ], _kPlain),
+  NotStoredPathText('media_open_history', <String>[
+    'media_type',
+    'media_source',
+    'media_id',
+  ], _kPlain),
+  NotStoredPathText('media_play_coverage', <String>[
+    'media_type',
+    'media_uid',
+    'coverage_json',
+  ], _kPlain),
+  NotStoredPathText('media_privacy_flags', <String>[
+    'media_kind',
+    'entry_key',
+  ], _kPlain),
+  NotStoredPathText('media_sources', <String>[
+    'root_path',
+  ], '来源根的定义本身（fushi-src://<id>/ 的根），不是引用；经 DatabaseDefinedRoots 登记。'),
+  NotStoredPathText('media_sources', <String>[
+    'config_json',
+  ], '网络连接参数 / iOS 安全作用域书签，不是文件引用。'),
+  NotStoredPathText('media_sources', <String>[
+    'label',
+    'media_kind',
+    'transport',
+    'last_scan_error',
+    'video_grouping_mode',
+  ], _kPlain),
+  NotStoredPathText('media_tracking_activity', <String>[
+    'provider',
+    'media_type',
+    'media_key',
+    'media_title',
+    'kind',
+    'progress_mode',
+    'error',
+  ], _kPlain),
+  NotStoredPathText('media_tracking_ignored', <String>[
+    'media_type',
+    'media_key',
+    'media_title',
+    'kind',
+  ], _kPlain),
+  NotStoredPathText('media_tracking_mappings', <String>[
+    'provider',
+    'media_type',
+    'media_key',
+    'media_title',
+    'kind',
+    'subject_name',
+    'progress_mode',
+    'link_source',
+  ], _kPlain),
+  NotStoredPathText('media_tracking_outbox', <String>['last_error'], _kPlain),
+  NotStoredPathText('media_tracking_remote_episodes', <String>[
+    'media_key',
+    'group_key',
+    'series_title',
+    'title',
+    'server_name',
+  ], _kPlain),
+  NotStoredPathText('media_tracking_suggestions', <String>[
+    'provider',
+    'media_type',
+    'media_key',
+    'subject_name',
+    'subject_kind',
+    'details_json',
+  ], _kPlain),
+  NotStoredPathText('media_type_profiles', <String>['media_type'], _kPlain),
+  NotStoredPathText('mined_sentences', <String>[
+    'expression',
+    'reading',
+    'glossary',
+    'sentence',
+    'source',
+    'document_title',
+    'chapter_label',
+    'book_key',
+    'date_key',
+  ], _kPlain),
+  NotStoredPathText('mining_statistics', <String>[
+    'source_type',
+    'date_key',
+  ], _kPlain),
+  NotStoredPathText('music_albums', <String>[
+    'album_uid',
+    'title',
+    'title_sort',
+    'album_artist_credit',
+    'mb_release_id',
+    'mb_release_group_id',
+    'catalog_no',
+    'release_date',
+    'cover_track_uid',
+    'disc_uid',
+  ], _kPlain),
+  NotStoredPathText('music_artists', <String>[
+    'artist_uid',
+    'name',
+    'sort_name',
+    'mb_artist_id',
+    'kind',
+  ], _kPlain),
+  NotStoredPathText('music_auto_source_dismissals', <String>[
+    'root_path',
+  ], '被用户拒绝的自动来源根（与 media_sources.root_path 同语义的根定义）。'),
+  NotStoredPathText('music_disc_sources', <String>[
+    'disc_uid',
+    'kind',
+    'volume_id',
+    'title_map_json',
+  ], _kPlain),
+  NotStoredPathText('music_locked_fields', <String>[
+    'entity_kind',
+    'entity_uid',
+    'field',
+  ], _kPlain),
+  NotStoredPathText('music_lyrics', <String>[
+    'track_uid',
+    'source',
+    'format',
+    'timing_quality',
+  ], _kPlain),
+  NotStoredPathText('music_metadata_raw_snapshots', <String>[
+    'provider',
+    'snapshot_kind',
+    'external_id',
+    'raw_json',
+  ], _kPlain),
+  NotStoredPathText('music_play_events', <String>[
+    'track_uid',
+    'title',
+    'artist',
+    'album',
+    'album_uid',
+    'source_kind',
+    'source_id',
+    'source_title',
+  ], _kPlain),
+  NotStoredPathText('music_playlist_entries', <String>[
+    'playlist_uid',
+    'track_uid',
+  ], _kPlain),
+  NotStoredPathText('music_playlists', <String>[
+    'playlist_uid',
+    'name',
+    'rules_json',
+  ], _kPlain),
+  NotStoredPathText('music_remote_tracks', <String>[
+    'cover_ref',
+  ], '服务器 / 插件侧的封面引用（不是本机路径）。'),
+  NotStoredPathText('music_remote_tracks', <String>[
+    'track_uid',
+    'kind',
+    'source_key',
+    'item_id',
+    'title',
+    'artist',
+    'album',
+    'cover_url',
+    'album_id',
+    'artist_refs',
+  ], _kPlain),
+  NotStoredPathText('music_resume_points', <String>['track_uid'], _kPlain),
+  NotStoredPathText('music_scrape_meta', <String>[
+    'track_uid',
+    'status',
+    'method',
+    'mb_recording_id',
+    'mb_release_id',
+    'mb_release_group_id',
+    'mb_work_id',
+    'mb_artist_id',
+    'acoustid',
+    'title',
+    'artist_credit',
+    'album_title',
+    'album_artist_credit',
+    'release_date',
+    'catalog_no',
+    'original_recording_id',
+    'original_title',
+    'original_artist_credit',
+    'original_release_date',
+    'versions_json',
+    'music_videos_json',
+    'cover_url',
+    'vgmdb_json',
+    'candidates_json',
+    'warnings',
+  ], _kPlain),
+  NotStoredPathText('music_server_downloads', <String>[
+    'track_uid',
+    'source_key',
+    'item_id',
+    'server_kind',
+    'codec',
+  ], _kPlain),
+  NotStoredPathText('music_server_pending_actions', <String>[
+    'dedupe_key',
+    'action',
+    'server_kind',
+    'server_id',
+    'item_id',
+    'track_uid',
+  ], _kPlain),
+  NotStoredPathText('music_server_track_states', <String>[
+    'track_uid',
+    'server_kind',
+    'server_id',
+    'item_id',
+  ], _kPlain),
+  NotStoredPathText('music_track_credits', <String>[
+    'track_uid',
+    'artist_uid',
+    'role',
+    'credit_name',
+  ], _kPlain),
+  NotStoredPathText('music_track_uid_aliases', <String>[
+    'alias_uid',
+    'track_uid',
+  ], _kPlain),
+  NotStoredPathText('music_tracks', <String>[
+    'path_key',
+  ], '由解析后的绝对路径算出的比较键（不是引用；运行期从 resolve 后的路径重算，与现状同值）。'),
+  NotStoredPathText('music_tracks', <String>[
+    'track_uid',
+    'codec',
+    'title',
+    'title_sort',
+    'artist_credit',
+    'album_uid',
+    'scan_album_uid',
+    'genre',
+    'mb_recording_id',
+    'mb_work_id',
+    'acoustid',
+  ], _kPlain),
+  NotStoredPathText('music_video_match_checks', <String>['track_uid'], _kPlain),
+  NotStoredPathText('music_videos', <String>['track_uid', 'kind'], _kPlain),
+  NotStoredPathText('pending_mine_queue', <String>[
+    'id',
+    'expression',
+    'reading',
+    'status',
+    'last_error',
+    'origin_device_id',
+  ], _kPlain),
+  NotStoredPathText('person_identity_bridges', <String>[
+    'subject',
+    'object',
+    'source',
+  ], _kPlain),
+  NotStoredPathText('preferences', <String>[
+    'value',
+  ], '偏好值：路径类键的值形态登记在 PrefKey.pathShape 上，由 d2/preferences 段改写、仓库边界换算。'),
+  NotStoredPathText('preferences', <String>['key'], _kPlain),
+  NotStoredPathText('profile_settings', <String>[
+    'value',
+  ], 'Profile 快照里的偏好值：同 preferences.value，由 d2/profile_settings 段改写。'),
+  NotStoredPathText('profile_settings', <String>['category', 'key'], _kPlain),
+  NotStoredPathText('profiles', <String>['name', 'uid'], _kPlain),
+  NotStoredPathText('reader_positions', <String>['book_uid'], _kPlain),
+  NotStoredPathText('reading_hourly_logs', <String>[
+    'date_key',
+    'format',
+  ], _kPlain),
+  NotStoredPathText('reading_statistics', <String>[
+    'title',
+    'date_key',
+  ], _kPlain),
+  NotStoredPathText('remote_audio_bindings', <String>[
+    'srt_book_uid',
+    'provider',
+    'server_config_id',
+    'item_id',
+    'episode_id',
+    'tracks_json',
+    'subtitle_origin',
+  ], _kPlain),
+  NotStoredPathText('remote_dictionary_metadata', <String>[
+    'host_id',
+    'name',
+    'type',
+    'format_key',
+    'revision',
+    'display_name',
+    'source_language',
+    'local_display_name',
+  ], _kPlain),
+  NotStoredPathText('revealed_images', <String>[
+    'book_uid',
+    'image_key',
+  ], _kPlain),
+  NotStoredPathText('schema_migration_segments', <String>[
+    'detail_json',
+  ], '迁移诊断计数（只写不读）。'),
+  NotStoredPathText('schema_migration_segments', <String>[
+    'segment_id',
+    'kind',
+  ], _kPlain),
+  NotStoredPathText('search_history_items', <String>[
+    'history_key',
+    'search_term',
+    'unique_key',
+  ], _kPlain),
+  NotStoredPathText('series', <String>['cover_source'], '封面来源种类（枚举，预留）。'),
+  NotStoredPathText('series', <String>['name'], _kPlain),
+  NotStoredPathText('shelf_entries', <String>[
+    'media_type',
+    'entry_key',
+  ], _kPlain),
+  NotStoredPathText('source_entries', <String>[
+    'rel_path',
+  ], '来源根下相对路径，来源由同行 source_id 给出（E3）。'),
+  NotStoredPathText('source_entries', <String>[
+    'entry_role',
+    'media_type',
+    'media_uid',
+    'unit_signature',
+    'content_fp',
+    'state',
+  ], _kPlain),
+  NotStoredPathText('srt_books', <String>[
+    'uid',
+    'title',
+    'author',
+    'book_key',
+    'language',
+    'audiobook_id',
+  ], _kPlain),
+  NotStoredPathText('statistics_tombstones', <String>[
+    'title',
+    'source_type',
+  ], _kPlain),
+  NotStoredPathText('study_segment_tombstones', <String>[
+    'media_kind',
+    'media_key',
+  ], _kPlain),
+  NotStoredPathText('study_segments', <String>[
+    'uid',
+    'device_id',
+    'media_kind',
+    'media_key',
+    'format',
+    'title',
+    'date_key',
+  ], _kPlain),
+  NotStoredPathText('sync_baselines', <String>[
+    'asset_key',
+    'dimension',
+  ], _kPlain),
+  NotStoredPathText('sync_deletion_tombstones', <String>[
+    'media_type',
+    'item_key',
+    'cloud_folder_name',
+  ], _kPlain),
+  NotStoredPathText('tag_assignments', <String>[
+    'media_kind',
+    'entry_key',
+  ], _kPlain),
+  NotStoredPathText('tts_resume_points', <String>['audio_key'], '音频缓存键（不是路径）。'),
+  NotStoredPathText('tts_resume_points', <String>['book_key'], _kPlain),
+  NotStoredPathText('update_feed_checks', <String>['feed_kind'], _kPlain),
+  NotStoredPathText('update_feed_entries', <String>[
+    'entry_id',
+    'kind',
+    'target_key',
+    'title',
+    'subtitle',
+    'detail_json',
+  ], _kPlain),
+  NotStoredPathText('video_books', <String>[
+    'stream_spec_json',
+  ], '流媒体重开规格（URL / header），本地视频恒 NULL。'),
+  NotStoredPathText('video_books', <String>[
+    'video_grouping_mode',
+    'book_uid',
+    'title',
+    'language',
+    'subtitle_format',
+    'audio_track_id',
+  ], _kPlain),
+  NotStoredPathText('video_collection_section_overrides', <String>[
+    'book_uid',
+    'section_key',
+  ], _kPlain),
+  NotStoredPathText('video_content_fingerprints', <String>[
+    'book_uid',
+    'fingerprint',
+  ], _kPlain),
+  NotStoredPathText('video_download_job_files', <String>[
+    'original_relative_path',
+  ], '种子 / 任务内的相对路径。'),
+  NotStoredPathText('video_download_job_files', <String>[
+    'current_relative_path',
+  ], '种子 / 任务内的相对路径。'),
+  NotStoredPathText('video_download_job_files', <String>[
+    'target_relative_path',
+  ], '相对下载根的目标相对路径。'),
+  NotStoredPathText('video_download_job_files', <String>[
+    'job_id',
+    'kind',
+    'status',
+    'error',
+  ], _kPlain),
+  NotStoredPathText('video_download_job_subtitles', <String>[
+    'original_file_name',
+  ], '文件名（不含目录）。'),
+  NotStoredPathText('video_download_job_subtitles', <String>[
+    'subtitle_id',
+    'job_id',
+    'provider',
+    'selected_subtitle_id',
+    'language',
+    'status',
+    'error',
+  ], _kPlain),
+  NotStoredPathText('video_download_jobs', <String>[
+    'target_relative_root',
+  ], '相对下载根的目标子目录。'),
+  NotStoredPathText('video_download_jobs', <String>[
+    'job_id',
+    'resource_provider',
+    'selected_resource_id',
+    'magnet_uri',
+    'resource_title',
+    'torrent_hash',
+    'metadata_provider',
+    'external_id',
+    'media_kind',
+    'discovery_category',
+    'title',
+    'cover_url',
+    'identity_json',
+    'backend_kind',
+    'backend_task_id',
+    'backend_profile_id',
+    'fingerprint',
+    'category',
+    'organization_policy',
+    'subtitle_policy',
+    'lifecycle',
+    'stage',
+    'claimed_by',
+    'last_error',
+  ], _kPlain),
+  NotStoredPathText('video_download_subscription_items', <String>[
+    'subscription_id',
+    'logical_item_key',
+    'resource_provider',
+    'selected_resource_id',
+    'torrent_hash',
+    'title',
+    'job_id',
+    'status',
+    'error',
+  ], _kPlain),
+  NotStoredPathText('video_download_subscriptions', <String>[
+    'subscription_id',
+    'resource_provider',
+    'metadata_provider',
+    'external_id',
+    'media_kind',
+    'discovery_category',
+    'title',
+    'cover_url',
+    'identity_json',
+    'search_query',
+    'filter_json',
+    'mode',
+    'backend_kind',
+    'backend_profile_id',
+    'fingerprint',
+    'category',
+    'organization_policy',
+    'subtitle_policy',
+    'claimed_by',
+    'last_error',
+  ], _kPlain),
+  NotStoredPathText('video_episode_binding_overrides', <String>[
+    'book_uid',
+  ], _kPlain),
+  NotStoredPathText('video_file_specs', <String>[
+    'video_codec',
+    'pixel_format',
+    'color_primaries',
+    'color_transfer',
+    'color_space',
+    'audio_tracks_json',
+    'subtitle_tracks_json',
+  ], _kPlain),
+  NotStoredPathText('video_hourly_logs', <String>['date_key'], _kPlain),
+  NotStoredPathText('video_metadata_characters', <String>[
+    'character_key',
+    'name',
+    'original_name',
+    'description',
+    'image_url',
+  ], _kPlain),
+  NotStoredPathText('video_metadata_credits', <String>[
+    'person_key',
+    'character_key',
+    'credit_kind',
+    'role_name',
+    'department',
+    'job',
+    'language',
+    'provider_credit_id',
+  ], _kPlain),
+  NotStoredPathText('video_metadata_episodes', <String>[
+    'book_uid',
+    'title',
+    'overview',
+    'air_date',
+    'anidb_episode_number',
+    'anidb_match_rating',
+  ], _kPlain),
+  NotStoredPathText('video_metadata_extras', <String>[
+    'extra_key',
+    'book_uid',
+    'kind',
+    'source_kind',
+    'title',
+    'provider',
+    'provider_video_id',
+    'site',
+    'remote_url',
+    'thumbnail_url',
+    'language',
+    'published_at',
+  ], _kPlain),
+  NotStoredPathText('video_metadata_images', <String>[
+    'person_key',
+    'character_key',
+    'provider',
+    'kind',
+    'language',
+    'remote_url',
+    'sha256',
+  ], _kPlain),
+  NotStoredPathText('video_metadata_people', <String>[
+    'person_key',
+    'name',
+    'original_name',
+    'biography',
+    'birthday',
+    'deathday',
+    'place_of_birth',
+    'profile_url',
+  ], _kPlain),
+  NotStoredPathText('video_metadata_provider_identities', <String>[
+    'identity_key',
+    'person_key',
+    'character_key',
+    'provider',
+    'external_id',
+    'external_url',
+  ], _kPlain),
+  NotStoredPathText('video_metadata_raw_snapshots', <String>[
+    'identity_key',
+    'snapshot_kind',
+    'locale',
+    'etag',
+    'raw_json',
+  ], _kPlain),
+  NotStoredPathText('video_metadata_seasons', <String>[
+    'title',
+    'overview',
+    'premiere_date',
+    'end_date',
+  ], _kPlain),
+  NotStoredPathText('video_metadata_terms', <String>[
+    'term_key',
+    'kind',
+    'name',
+    'normalized_name',
+  ], _kPlain),
+  NotStoredPathText('video_metadata_work_terms', <String>['term_key'], _kPlain),
+  NotStoredPathText('video_metadata_works', <String>[
+    'book_uid',
+    'media_type',
+    'title',
+    'original_title',
+    'overview',
+    'tagline',
+    'premiere_date',
+    'end_date',
+    'content_rating',
+    'status',
+    'original_language',
+    'homepage',
+    'episode_group_id',
+    'locked_fields',
+  ], _kPlain),
+  NotStoredPathText('video_playback_settings', <String>[
+    'video_uid',
+    'audio_track_id',
+    'orientation',
+  ], _kPlain),
+  NotStoredPathText('video_progress', <String>['video_uid'], _kPlain),
+  NotStoredPathText('video_scrape_meta', <String>[
+    'book_uid',
+    'source',
+    'subject_id',
+    'title',
+    'original_title',
+    'summary',
+    'air_date',
+    'tags_json',
+    'infobox_json',
+    'detail_url',
+  ], _kPlain),
+  NotStoredPathText('video_sidecar_artifacts', <String>[
+    'artifact_kind',
+    'sha256',
+    'generator_version',
+    'write_policy',
+  ], _kPlain),
+  NotStoredPathText('video_source_scrape_runs', <String>[
+    'scope',
+    'status',
+    'provider',
+    'phase',
+    'current_work_title',
+    'summary_json',
+    'last_error',
+  ], _kPlain),
+  NotStoredPathText('video_source_scrape_settings', <String>[
+    'provider_override',
+    'metadata_locale',
+    'nfo_policy',
+    'image_policy',
+  ], _kPlain),
+  NotStoredPathText('video_subtitle_glossaries', <String>[
+    'work_key',
+    'glossary_json',
+    'source_fingerprint',
+  ], _kPlain),
+  NotStoredPathText('video_subtitle_text_overrides', <String>[
+    'video_key',
+    'source_key',
+    'original_text',
+    'edited_text',
+  ], _kPlain),
+  NotStoredPathText('video_theme_song_spans', <String>[
+    'book_uid',
+    'track_uid',
+  ], _kPlain),
+  NotStoredPathText('video_watch_statistics', <String>[
+    'title',
+    'book_uid',
+    'date_key',
+  ], _kPlain),
+  NotStoredPathText('web_browser_bookmarks', <String>[
+    'uid',
+    'title',
+    'url',
+  ], _kPlain),
+  NotStoredPathText('web_browser_closed_tabs', <String>[
+    'url',
+    'title',
+  ], _kPlain),
+  NotStoredPathText('web_browser_downloads', <String>[
+    'file_name',
+  ], '文件名（不含目录）。'),
+  NotStoredPathText('web_browser_downloads', <String>[
+    'url',
+    'mime_type',
+    'state',
+  ], _kPlain),
+  NotStoredPathText('web_browser_history', <String>['url', 'title'], _kPlain),
+  NotStoredPathText('web_browser_session_tabs', <String>[
+    'tab_id',
+    'url',
+    'title',
+  ], _kPlain),
+  NotStoredPathText('web_mine_queue', <String>[
+    'book_uid',
+    'video_key',
+    'href',
+    'sentence',
+    'cue_sentence',
+    'fields_json',
+    'status',
+    'error',
+  ], _kPlain),
+];

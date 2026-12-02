@@ -11,9 +11,10 @@
 /// 2. URI 形态（`<scheme>://`）→ [UriPath] 原样。
 /// 3. 规范化（分隔符统一、去 `.` / `..`、iOS 去 `/private` 前缀；Windows 形路径大小写不
 ///    敏感）后按**最长前缀**匹配根表与来源根（来源根比受管根长时来源根优先）。
+///    同一处的别名写法（Android `/data/data/<pkg>` = `/data/user/0/<pkg>`）先按根表的
+///    [StorageRootTable.pathAliases] 归一——它是宿主事实，迁移与运行期都认。
 /// 4. 没匹配上时按 [LegacyRootHints] 认旧容器：iOS 应用容器不论 UUID（升级本身就会换
-///    UUID）、Android `/data/user/0/<pkg>` 与 `/data/data/<pkg>` 互为别名、显式登记的
-///    旧根。
+///    UUID）、显式登记的旧根。
 /// 5. 仍不匹配 → [ExternalPath]（`fushi-ext:<原值>`，无损）。
 ///
 /// 纯 Dart、不碰文件系统（只做字符串换算），app 与无头服务端共用。
@@ -98,11 +99,15 @@ final class StoredPathMapper {
     final List<_Anchor> anchors = <_Anchor>[
       for (final MapEntry<StorageRootId, String> e in roots.roots.entries)
         _Anchor.root(e.key, _canon(e.value)),
+      // 来源根是库里的数据（用户填的），不保证合规：调用方经 `databaseDefinedRootsFrom` 只交
+      // 能规范化的绝对根；这里再跳过一次，坏的一条不能让整个换算器（与整次升级）失败。
       for (final MapEntry<int, String> e in _sources.entries)
-        if (e.value.isNotEmpty && e.key > 0)
-          _Anchor.source(e.key, _canon(e.value)),
+        if (e.key > 0)
+          if (_tryCanon(e.value) case final _Canon canon)
+            _Anchor.source(e.key, canon),
       for (final LegacyRootAlias alias in legacyHints.aliases)
-        if (alias.path.isNotEmpty) _Anchor.root(alias.root, _canon(alias.path)),
+        if (_tryCanon(alias.path) case final _Canon canon)
+          _Anchor.root(alias.root, canon),
     ];
     // 最长前缀优先；等长时受管根先于来源根、来源按 id（确定性）。
     anchors.sort((_Anchor a, _Anchor b) {
@@ -273,11 +278,11 @@ final class StoredPathMapper {
     // iOS：`/private/var/...` 与 `/var/...` 是同一处（`/var` 是指向 `/private/var` 的链接）。
     if (text.startsWith('/private/var/'))
       text = text.substring('/private'.length);
-    final String? pkg = _legacyHints.androidPackageName;
-    if (pkg != null && pkg.isNotEmpty) {
-      final String alias = '/data/data/$pkg';
-      if (text == alias || text.startsWith('$alias/')) {
-        text = '/data/user/0/$pkg${text.substring(alias.length)}';
+    for (final PathPrefixAlias alias in _roots.pathAliases) {
+      final String from = alias.alias;
+      if (text == from || text.startsWith('$from/')) {
+        text = '${alias.canonical}${text.substring(from.length)}';
+        break;
       }
     }
     return _Canon(text, windows: false);

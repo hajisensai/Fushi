@@ -52,7 +52,15 @@ enum StorageRootId {
   /// D2，设计 §3.1）：落在落选根里的散书在逻辑路径里有可表达的形态
   /// （`fushi-root://androidAltDocuments/<rel>`），散书合并 = 搬文件 + 只把这批行的根改成
   /// [StorageRootId.documents]。只有 Android app、且确有落选根时才登记；不挂任何区域。
-  androidAltDocuments(migratesWithDataRoot: false, wholeRootIsCache: false);
+  androidAltDocuments(migratesWithDataRoot: false, wholeRootIsCache: false),
+
+  /// 下载根（第 3 批 D2，设计 §3.1）：用户在设置里选的下载目录（偏好
+  /// `download_save_root`，它自己存成逻辑路径），没选时是宿主给的默认下载目录（app：
+  /// `<documents>/anime_downloads/content`）。下载产物存 `fushi-root://downloads/<rel>`，
+  /// 换下载根 = 搬文件、库不动。它的定义在库里，所以不经 `AppPaths.rootDirectory` /
+  /// `EnginePaths.rootDirectory` 解析，只经根注册表（fushi_core `buildStoredPathMapper`）；
+  /// 不挂任何区域。
+  downloads(migratesWithDataRoot: false, wholeRootIsCache: false);
 
   const StorageRootId({
     required this.migratesWithDataRoot,

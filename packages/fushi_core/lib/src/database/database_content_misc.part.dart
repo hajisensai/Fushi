@@ -318,7 +318,7 @@ mixin _FushiDbContentMisc
             format: row.read(epubBooks.format)!,
             importedAt: row.read(epubBooks.importedAt)!,
             localAddedAt: row.read(epubBooks.localAddedAt),
-            extractDir: row.read(epubBooks.extractDir)!,
+            extractDir: row.readWithConverter(epubBooks.extractDir),
             completedAt: row.read(epubBooks.completedAt),
           ),
         )
@@ -365,7 +365,9 @@ mixin _FushiDbContentMisc
             title: row.read<String>('title'),
             author: row.read<String?>('author'),
             coverPath: row.read<String?>('cover_path'),
-            extractDir: row.read<String>('extract_dir'),
+            extractDir: const OptionalStoredPathConverter().fromSql(
+              row.read<String>('extract_dir'),
+            ),
             chapterCount: row.read<int>('chapter_count'),
             format: row.read<String>('format'),
             sourceMetadata: row.read<String?>('source_metadata'),
@@ -426,9 +428,9 @@ mixin _FushiDbContentMisc
   )..where((t) => t.bookKey.equals(bookKey))).getSingleOrNull();
 
   /// 按 extractDir 反查书（CSS 编辑器只有 extractDir，需拿 bookKey 记 book_custom_css）。
-  Future<EpubBookRow?> getEpubBookByExtractDir(String extractDir) =>
+  Future<EpubBookRow?> getEpubBookByExtractDir(StoredPath extractDir) =>
       (select(epubBooks)
-            ..where((t) => t.extractDir.equals(extractDir))
+            ..where((t) => t.extractDir.equalsValue(extractDir))
             ..limit(1))
           .getSingleOrNull();
 
@@ -462,7 +464,7 @@ mixin _FushiDbContentMisc
   /// v115：还没有 ISBN 的 EPUB（`format='epub'` 且 `isbn IS NULL`）的
   /// `(bookKey, extractDir)`，供引擎侧 `backfillEpubIsbns` 只读 OPF 回填。PDF /
   /// 漫画不在内：前者没有 OPF，后者的解压树是页图 + manga.json。
-  Future<List<({String bookKey, String extractDir})>>
+  Future<List<({String bookKey, StoredPath? extractDir})>>
   getEpubBooksMissingIsbn() async {
     final JoinedSelectStatement<HasResultSet, dynamic> query =
         selectOnly(epubBooks)
@@ -475,11 +477,11 @@ mixin _FushiDbContentMisc
                 epubBooks.format.equals(BookFormat.epub.dbValue),
           );
     final List<TypedResult> rows = await query.get();
-    return <({String bookKey, String extractDir})>[
+    return <({String bookKey, StoredPath? extractDir})>[
       for (final TypedResult row in rows)
         (
           bookKey: row.read(epubBooks.bookKey)!,
-          extractDir: row.read(epubBooks.extractDir)!,
+          extractDir: row.readWithConverter(epubBooks.extractDir),
         ),
     ];
   }
@@ -495,7 +497,7 @@ mixin _FushiDbContentMisc
   /// `(bookKey, extractDir)`，供引擎侧 `backfillEpubSeries` 只读 OPF 回填系列声明
   /// （n4KC1azJvw）。导入时已写过系列描述符（含「没有声明」标记）或带别的描述符
   /// （在线 / 网页小说）的书不在内。
-  Future<List<({String bookKey, String extractDir})>>
+  Future<List<({String bookKey, StoredPath? extractDir})>>
   getEpubBooksMissingSourceMetadata() async {
     final JoinedSelectStatement<HasResultSet, dynamic> query =
         selectOnly(epubBooks)
@@ -508,11 +510,11 @@ mixin _FushiDbContentMisc
                 epubBooks.format.equals(BookFormat.epub.dbValue),
           );
     final List<TypedResult> rows = await query.get();
-    return <({String bookKey, String extractDir})>[
+    return <({String bookKey, StoredPath? extractDir})>[
       for (final TypedResult row in rows)
         (
           bookKey: row.read(epubBooks.bookKey)!,
-          extractDir: row.read(epubBooks.extractDir)!,
+          extractDir: row.readWithConverter(epubBooks.extractDir),
         ),
     ];
   }
@@ -1813,7 +1815,7 @@ mixin _FushiDbContentMisc
   Future<void> updateEpubBookContentPaths(
     String bookKey, {
     String? epubPath,
-    String? extractDir,
+    StoredPath? extractDir,
     String? coverPath,
   }) => (update(epubBooks)..where((t) => t.bookKey.equals(bookKey))).write(
     EpubBooksCompanion(
@@ -1828,9 +1830,9 @@ mixin _FushiDbContentMisc
   /// callers that rebase it always pass a value.
   Future<void> updateAudiobookPaths(
     String bookKey, {
-    String? audioRoot,
+    StoredPath? audioRoot,
     String? audioPathsJson,
-    String? alignmentPath,
+    StoredPath? alignmentPath,
   }) => (update(audiobooks)..where((t) => t.bookKey.equals(bookKey))).write(
     AudiobooksCompanion(
       audioRoot: audioRoot == null ? const Value.absent() : Value(audioRoot),
@@ -1851,10 +1853,10 @@ mixin _FushiDbContentMisc
   /// 哨兵且可重复，拿它做 WHERE 会一次改写全部独立字幕书。
   Future<void> updateSrtBookPaths(
     String uid, {
-    String? audioRoot,
+    StoredPath? audioRoot,
     String? audioPathsJson,
-    String? srtPath,
-    String? coverPath,
+    StoredPath? srtPath,
+    StoredPath? coverPath,
   }) => (update(srtBooks)..where((t) => t.uid.equals(uid))).write(
     SrtBooksCompanion(
       audioRoot: audioRoot == null ? const Value.absent() : Value(audioRoot),

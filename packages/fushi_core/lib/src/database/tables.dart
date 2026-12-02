@@ -1,5 +1,7 @@
 import 'package:drift/drift.dart';
 
+import '../storage/stored_path.dart';
+
 // ── media_open_history（v80：取代 jidoujisho 血统的 media_items） ────
 /// 「最近打开流」：一行 = 一个媒体条目最近一次被打开的事实。旧 media_items 把
 /// 身份（uniqueKey/mediaIdentifier 双轨）、展示快照（title/author/**base64 图片
@@ -76,10 +78,12 @@ class SearchHistoryItems extends Table {
 class Audiobooks extends Table {
   IntColumn get id => integer().autoIncrement()();
   TextColumn get bookKey => text().unique()();
-  TextColumn get audioRoot => text().nullable()();
+  TextColumn get audioRoot =>
+      text().nullable().map(const StoredPathConverter())();
   TextColumn get audioPathsJson => text().nullable()();
   TextColumn get alignmentFormat => text()();
-  TextColumn get alignmentPath => text()();
+  TextColumn get alignmentPath =>
+      text().map(const OptionalStoredPathConverter())();
   TextColumn get healthKindRaw => text().nullable()();
   IntColumn get matchRatePct => integer().nullable()();
   DateTimeColumn get healthMeasuredAt => dateTime().nullable()();
@@ -118,10 +122,12 @@ class SrtBooks extends Table {
   TextColumn get uid => text().unique()();
   TextColumn get title => text()();
   TextColumn get author => text().nullable()();
-  TextColumn get audioRoot => text().nullable()();
+  TextColumn get audioRoot =>
+      text().nullable().map(const StoredPathConverter())();
   TextColumn get audioPathsJson => text().nullable()();
-  TextColumn get srtPath => text()();
-  TextColumn get coverPath => text().nullable()();
+  TextColumn get srtPath => text().map(const OptionalStoredPathConverter())();
+  TextColumn get coverPath =>
+      text().nullable().map(const StoredPathConverter())();
 
   /// 原始入库时刻（毫秒，跨设备保留、展示与排序用；同步资产包导入时沿用包内值）。
   IntColumn get importedAt => integer()();
@@ -696,7 +702,8 @@ class EpubBooks extends Table {
   TextColumn get author => text().nullable()();
   TextColumn get coverPath => text().nullable()();
   TextColumn get epubPath => text()();
-  TextColumn get extractDir => text()();
+  TextColumn get extractDir =>
+      text().map(const OptionalStoredPathConverter())();
   IntColumn get chapterCount => integer()();
   TextColumn get chaptersJson => text()();
   TextColumn get tocJson => text().nullable()();
@@ -912,7 +919,7 @@ class VideoBooks extends Table {
   // is its book_uid so it stays stable across devices/reimports.
   TextColumn get bookUid => text()();
   TextColumn get title => text()();
-  TextColumn get videoPath => text()();
+  TextColumn get videoPath => text().map(const StoredPathConverter())();
 
   /// v88：视频的内容语言（BCP-47），决定字幕用哪条字体链。
   ///
@@ -930,7 +937,8 @@ class VideoBooks extends Table {
   TextColumn get secondarySubtitleSource => text().nullable()();
   TextColumn get subtitleFormat => text().nullable()();
   IntColumn get embeddedSubtitleTrack => integer().nullable()();
-  TextColumn get coverPath => text().nullable()();
+  TextColumn get coverPath =>
+      text().nullable().map(const StoredPathConverter())();
   IntColumn get lastPositionMs => integer().withDefault(const Constant(0))();
 
   /// 最近一次播放的毫秒时刻（schema v85，BUG-1542）；null = 从未播放 / v85 前旧行
@@ -1382,7 +1390,8 @@ class MediaCollections extends Table {
 
   /// 目录自动合集的本机目录身份（schema v98）；NULL 表示非目录自动合集。
   /// 与来源根一样属于用户外部路径，不跨端同步，不据合集名称推断归属。
-  TextColumn get sourceFolderPath => text().nullable()();
+  TextColumn get sourceFolderPath =>
+      text().nullable().map(const StoredPathConverter())();
 
   /// 合集名（必填）。
   TextColumn get name => text()();
@@ -1412,7 +1421,8 @@ class MediaCollections extends Table {
   ///
   /// 机器本地绝对路径：随数据根迁移改写（`data_root_migrator.dart`，与
   /// [VideoBooks].coverPath / [Galgames].coverPath 同型），且**不跨端同步**。
-  TextColumn get coverPath => text().nullable()();
+  TextColumn get coverPath =>
+      text().nullable().map(const StoredPathConverter())();
 
   /// 合集卡自身在库网格中的排序权重（与散条目同层混排，语义同旧 [Series.sortOrder]）。
   IntColumn get sortOrder => integer().withDefault(const Constant(0))();
@@ -1851,7 +1861,8 @@ class CollectionScrapeMeta extends Table {
   ///
   /// NULL = 该源没有横版图（Bangumi 只提供竖版海报，永远为 NULL）。此时 hero 回落
   /// 到海报 + `LandscapeCoverImage` 的模糊垫底——那不是补丁，是 Bangumi 源的常态路径。
-  TextColumn get backdropPath => text().nullable()();
+  TextColumn get backdropPath =>
+      text().nullable().map(const StoredPathConverter())();
 
   /// 条目详情页 URL，供「查看条目」跳转。
   TextColumn get detailUrl => text().nullable()();
@@ -2006,7 +2017,8 @@ class CollectionRelations extends Table {
   TextColumn get coverUrl => text().nullable()();
 
   /// 目标封面本地路径（抓取层下载落地后回填）。
-  TextColumn get coverPath => text().nullable()();
+  TextColumn get coverPath =>
+      text().nullable().map(const StoredPathConverter())();
 
   /// 起点合集 / 单视频恰好一个；已绑定目标合集 / 单视频至多一个。
   @override
@@ -2068,7 +2080,7 @@ class MediaImages extends Table {
 
   /// 本地文件绝对路径（合集图落 `video_covers/collections/`，视频图落
   /// `video_covers/images/`——两个子目录都在 gcOrphanCovers 扫描面外）。
-  TextColumn get path => text()();
+  TextColumn get path => text().map(const StoredPathConverter())();
 
   /// 来源远程 URL（重下/诊断用；手动设置的图为 null）。
   TextColumn get sourceUrl => text().nullable()();
@@ -2185,7 +2197,7 @@ class ItemImages extends Table {
   IntColumn get position => integer().withDefault(const Constant(0))();
 
   /// 本地文件绝对路径。
-  TextColumn get path => text()();
+  TextColumn get path => text().map(const StoredPathConverter())();
 
   /// 来源远程 URL（重下 / 诊断用；本地文件写入为 null）。
   TextColumn get sourceUrl => text().nullable()();
@@ -2380,7 +2392,8 @@ class VideoMetadataPeople extends Table {
   IntColumn get gender => integer().nullable()();
   TextColumn get placeOfBirth => text().nullable()();
   TextColumn get profileUrl => text().nullable()();
-  TextColumn get profilePath => text().nullable()();
+  TextColumn get profilePath =>
+      text().nullable().map(const StoredPathConverter())();
   IntColumn get updatedAt => integer()();
 
   @override
@@ -2398,7 +2411,8 @@ class VideoMetadataCharacters extends Table {
   TextColumn get originalName => text().nullable()();
   TextColumn get description => text().nullable()();
   TextColumn get imageUrl => text().nullable()();
-  TextColumn get imagePath => text().nullable()();
+  TextColumn get imagePath =>
+      text().nullable().map(const StoredPathConverter())();
   IntColumn get updatedAt => integer()();
 
   @override
@@ -2610,7 +2624,8 @@ class VideoMetadataImages extends Table {
   IntColumn get position => integer().withDefault(const Constant(0))();
   TextColumn get language => text().nullable()();
   TextColumn get remoteUrl => text()();
-  TextColumn get localPath => text().nullable()();
+  TextColumn get localPath =>
+      text().nullable().map(const StoredPathConverter())();
   IntColumn get width => integer().nullable()();
   IntColumn get height => integer().nullable()();
   RealColumn get rating => real().nullable()();
@@ -2662,7 +2677,8 @@ class VideoMetadataExtras extends Table {
   TextColumn get site => text().nullable()();
   TextColumn get remoteUrl => text().nullable()();
   TextColumn get thumbnailUrl => text().nullable()();
-  TextColumn get thumbnailPath => text().nullable()();
+  TextColumn get thumbnailPath =>
+      text().nullable().map(const StoredPathConverter())();
   IntColumn get durationMs => integer().nullable()();
   BoolColumn get official => boolean().withDefault(const Constant(false))();
   TextColumn get language => text().nullable()();
@@ -2775,7 +2791,7 @@ class VideoSidecarArtifacts extends Table {
   TextColumn get artifactKind => text()(); // nfo / poster / backdrop / ...
 
   /// 规范绝对路径；同一个物理 sidecar 只保留一条所有权记录。
-  TextColumn get path => text().unique()();
+  TextColumn get path => text().unique().map(const StoredPathConverter())();
   TextColumn get sha256 => text()();
   IntColumn get fileSize => integer().nullable()();
   TextColumn get generatorVersion => text()();
@@ -3044,7 +3060,8 @@ class VideoDownloadJobs extends Table {
       text().withDefault(const Constant('bestEffort'))();
 
   /// 下载后端观察到的保存根与最终应落到 source library 下的相对根。
-  TextColumn get observedSavePath => text().nullable()();
+  TextColumn get observedSavePath =>
+      text().nullable().map(const StoredPathConverter())();
   TextColumn get targetRelativeRoot => text().nullable()();
 
   TextColumn get lifecycle =>
@@ -3111,7 +3128,8 @@ class VideoDownloadJobFiles extends Table {
   TextColumn get originalRelativePath => text()();
   TextColumn get currentRelativePath => text()();
   TextColumn get targetRelativePath => text().nullable()();
-  TextColumn get finalAbsolutePath => text().nullable()();
+  TextColumn get finalAbsolutePath =>
+      text().nullable().map(const StoredPathConverter())();
   TextColumn get kind => text().withDefault(const Constant('other'))();
   IntColumn get season => integer().nullable()();
   IntColumn get episode => integer().nullable()();
@@ -3171,8 +3189,10 @@ class VideoDownloadJobSubtitles extends Table {
   IntColumn get season => integer().nullable()();
   IntColumn get episode => integer().nullable()();
   TextColumn get originalFileName => text().nullable()();
-  TextColumn get stagedPath => text().nullable()();
-  TextColumn get finalPath => text().nullable()();
+  TextColumn get stagedPath =>
+      text().nullable().map(const StoredPathConverter())();
+  TextColumn get finalPath =>
+      text().nullable().map(const StoredPathConverter())();
   TextColumn get status => text().withDefault(
     const Constant(VideoDownloadJobSubtitleStatus.pending),
   )();
@@ -3341,7 +3361,7 @@ class Galgames extends Table {
   TextColumn get name => text()();
 
   /// 游戏可执行文件绝对路径（hook 注入目标）。
-  TextColumn get exePath => text()();
+  TextColumn get exePath => text().map(const StoredPathConverter())();
 
   /// v88：游戏文本的内容语言（BCP-47），决定 hook 文本浮窗与查词卡用哪条字体链。
   ///
@@ -3350,7 +3370,7 @@ class Galgames extends Table {
   TextColumn get language => text().nullable()();
 
   /// 工作目录（默认 exe 所在目录）。也是游玩计时判定「候选进程组」的范围依据。
-  TextColumn get workdir => text()();
+  TextColumn get workdir => text().map(const OptionalStoredPathConverter())();
 
   /// v56：启动游戏时追加给 exe 的命令行参数，存**用户原样输入的一整行**
   /// （如 `-windowed --save="D:\My Saves"`），空串 = 不带任何参数。
@@ -3384,7 +3404,8 @@ class Galgames extends Table {
   TextColumn get japaneseLocaleMode => text().withDefault(const Constant(''))();
 
   /// 本地封面绝对路径；null = 用默认手柄图标。
-  TextColumn get coverPath => text().nullable()();
+  TextColumn get coverPath =>
+      text().nullable().map(const StoredPathConverter())();
 
   /// 添加毫秒戳。
   IntColumn get addedAt => integer()();
@@ -3806,7 +3827,7 @@ class MangaChapterStates extends Table {
 class VideoFileSpecs extends Table {
   /// 视频文件绝对路径 = 身份。与 `VideoBooks.videoPath` 同语义（数据根内副本 / 用户
   /// 原位外部文件两态；流 URL 不入本表——探的是本地文件）。
-  TextColumn get filePath => text()();
+  TextColumn get filePath => text().map(const StoredPathConverter())();
 
   /// 探测当时的文件大小（字节）。失效判据之一。
   IntColumn get fileSizeBytes => integer()();
@@ -4043,7 +4064,8 @@ class AnidbFileIdentities extends Table {
   TextColumn get episodeTitle => text().withDefault(const Constant(''))();
   TextColumn get episodeRomajiTitle => text().withDefault(const Constant(''))();
   TextColumn get episodeKanjiTitle => text().withDefault(const Constant(''))();
-  TextColumn get filePath => text().nullable()();
+  TextColumn get filePath =>
+      text().nullable().map(const StoredPathConverter())();
   IntColumn get fileModifiedAt => integer().nullable()();
 
   /// v108：AniDB FILE 回 320「未收录」的连续复查次数，对齐 Shoko
@@ -4502,7 +4524,8 @@ class WebBrowserDownloads extends Table {
   TextColumn get state => text()();
 
   /// 下载落盘的本机绝对路径；完成前为 NULL。
-  TextColumn get savedPath => text().nullable()();
+  TextColumn get savedPath =>
+      text().nullable().map(const StoredPathConverter())();
   IntColumn get startedAt => integer()();
 }
 

@@ -132,11 +132,16 @@ void main() {
 
   test('唯一键缓存列：两种旧写法归一成同一逻辑路径时留一行，不让段失败', () async {
     final DatabaseHostContext android = DatabaseHostContext.forTests(
-      resolveRoots: () async => StorageRootTable(<StorageRootId, String>{
-        StorageRootId.support: '/data/user/0/app.fushi.reader/files',
-      }),
-      legacyHints: const LegacyRootHints(
-        androidPackageName: 'app.fushi.reader',
+      resolveRoots: () async => StorageRootTable(
+        <StorageRootId, String>{
+          StorageRootId.support: '/data/user/0/app.fushi.reader/files',
+        },
+        pathAliases: const <PathPrefixAlias>[
+          PathPrefixAlias(
+            '/data/data/app.fushi.reader',
+            '/data/user/0/app.fushi.reader',
+          ),
+        ],
       ),
     );
     for (final String path in <String>[

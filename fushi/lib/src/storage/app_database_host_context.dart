@@ -3,8 +3,8 @@
 /// 各拼一份。
 ///
 /// 根表惰性解析（只有改写路径的 v183 段才调 [AppDatabaseHostContexts.liveRoots]），普通
-/// 开库不碰 `path_provider`。旧根提示按平台认旧容器（iOS 换容器 UUID、Android
-/// `/data/user/0/<包名>` 与 `/data/data/<包名>` 互为别名，D2-core）；沙盒重定位台账里的
+/// 开库不碰 `path_provider`。根表带同一处的别名写法（Android `/data/user/0/<包名>` 与
+/// `/data/data/<包名>`）；旧根提示按平台认旧容器（iOS 换容器 UUID，D2-core）；沙盒重定位台账里的
 /// 旧根由 D2-app 接进 [AppDatabaseHostContexts.legacyHints]；备份包的源设备根由
 /// `BackupMeta.sourceRoots`（backup_service.dart）给。
 ///
@@ -16,8 +16,8 @@ import 'dart:io';
 
 import 'package:fushi/src/prefs/fushi_pref_registry.dart';
 import 'package:fushi/src/storage/app_paths.dart';
+import 'package:fushi/src/storage/download_layout.dart';
 import 'package:fushi_core/fushi_core.dart';
-import 'package:fushi_engine/foundation/root_registry.dart';
 
 /// 把本设备当前的根表登记进引擎的根注册表（运行期解析逻辑路径用，第 3 批 D2）。
 /// 启动解析完数据根后调；数据根迁移换根后再调一次。
@@ -39,6 +39,10 @@ const List<StorageRootId> _kAppRoots = <StorageRootId>[
 abstract final class AppDatabaseHostContexts {
   /// 本设备当前的根表（`AppPaths` 解析后）。每次现解析：数据根迁移会换根。Android 上
   /// 启动期判出落选书库根时，它登记为 [StorageRootId.androidAltDocuments]。
+  ///
+  /// `downloads` 这里给的是**默认**下载根；用户在设置里选了下载目录时，库里的
+  /// `download_save_root` 偏好覆盖它（fushi_core `buildStoredPathMapper`，迁移与运行期
+  /// 同一个拼法）。
   static Future<StorageRootTable> liveRoots() async {
     final Directory? strayLibraryRoot = AppPaths.androidStrayLibraryRoot;
     return StorageRootTable(<StorageRootId, String>{
@@ -46,8 +50,19 @@ abstract final class AppDatabaseHostContexts {
         root: (await AppPaths.rootDirectory(root)).path,
       if (strayLibraryRoot != null)
         StorageRootId.androidAltDocuments: strayLibraryRoot.path,
-    });
+      StorageRootId.downloads: await DownloadRoot.defaultRoot(),
+    }, pathAliases: pathAliases);
   }
+
+  /// 本设备上同一处的别名写法：Android 内部存储 `/data/data/<包名>` 与
+  /// `/data/user/0/<包名>` 是同一个目录（宿主事实，迁移与运行期都认）。
+  static final List<PathPrefixAlias> pathAliases = <PathPrefixAlias>[
+    if (Platform.isAndroid)
+      const PathPrefixAlias(
+        '/data/data/$kAndroidApplicationId',
+        '/data/user/0/$kAndroidApplicationId',
+      ),
+  ];
 
   /// 开本设备的库（主进程 / `:popup` / SRS 写入宿主 / 数据根迁移 / 导出副本）。
   static final DatabaseHostContext live = DatabaseHostContext(
@@ -75,10 +90,9 @@ abstract final class AppDatabaseHostContexts {
       );
 
   /// 本设备认旧容器的提示（设计 §3.1 改写规则第 4 步）：iOS 升级本身就会换容器 UUID，
-  /// 不认就把整库路径落成 `fushi-ext:`；Android 内部存储有两种等价写法。
+  /// 不认就把整库路径落成 `fushi-ext:`。
   static final LegacyRootHints legacyHints = LegacyRootHints(
     matchIosContainers: Platform.isIOS,
-    androidPackageName: Platform.isAndroid ? kAndroidApplicationId : null,
   );
 
   /// Android `applicationId`（`android/app/build.gradle`）：内部存储路径

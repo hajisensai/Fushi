@@ -1632,17 +1632,15 @@ class $AudiobooksTable extends Audiobooks
     requiredDuringInsert: true,
     defaultConstraints: GeneratedColumn.constraintIsAlways('UNIQUE'),
   );
-  static const VerificationMeta _audioRootMeta = const VerificationMeta(
-    'audioRoot',
-  );
   @override
-  late final GeneratedColumn<String> audioRoot = GeneratedColumn<String>(
-    'audio_root',
-    aliasedName,
-    true,
-    type: DriftSqlType.string,
-    requiredDuringInsert: false,
-  );
+  late final GeneratedColumnWithTypeConverter<StoredPath?, String> audioRoot =
+      GeneratedColumn<String>(
+        'audio_root',
+        aliasedName,
+        true,
+        type: DriftSqlType.string,
+        requiredDuringInsert: false,
+      ).withConverter<StoredPath?>($AudiobooksTable.$converteraudioRootn);
   static const VerificationMeta _audioPathsJsonMeta = const VerificationMeta(
     'audioPathsJson',
   );
@@ -1665,17 +1663,15 @@ class $AudiobooksTable extends Audiobooks
     type: DriftSqlType.string,
     requiredDuringInsert: true,
   );
-  static const VerificationMeta _alignmentPathMeta = const VerificationMeta(
-    'alignmentPath',
-  );
   @override
-  late final GeneratedColumn<String> alignmentPath = GeneratedColumn<String>(
+  late final GeneratedColumnWithTypeConverter<StoredPath?, String>
+  alignmentPath = GeneratedColumn<String>(
     'alignment_path',
     aliasedName,
     false,
     type: DriftSqlType.string,
     requiredDuringInsert: true,
-  );
+  ).withConverter<StoredPath?>($AudiobooksTable.$converteralignmentPath);
   static const VerificationMeta _healthKindRawMeta = const VerificationMeta(
     'healthKindRaw',
   );
@@ -1785,12 +1781,6 @@ class $AudiobooksTable extends Audiobooks
     } else if (isInserting) {
       context.missing(_bookKeyMeta);
     }
-    if (data.containsKey('audio_root')) {
-      context.handle(
-        _audioRootMeta,
-        audioRoot.isAcceptableOrUnknown(data['audio_root']!, _audioRootMeta),
-      );
-    }
     if (data.containsKey('audio_paths_json')) {
       context.handle(
         _audioPathsJsonMeta,
@@ -1810,17 +1800,6 @@ class $AudiobooksTable extends Audiobooks
       );
     } else if (isInserting) {
       context.missing(_alignmentFormatMeta);
-    }
-    if (data.containsKey('alignment_path')) {
-      context.handle(
-        _alignmentPathMeta,
-        alignmentPath.isAcceptableOrUnknown(
-          data['alignment_path']!,
-          _alignmentPathMeta,
-        ),
-      );
-    } else if (isInserting) {
-      context.missing(_alignmentPathMeta);
     }
     if (data.containsKey('health_kind_raw')) {
       context.handle(
@@ -1893,9 +1872,11 @@ class $AudiobooksTable extends Audiobooks
         DriftSqlType.string,
         data['${effectivePrefix}book_key'],
       )!,
-      audioRoot: attachedDatabase.typeMapping.read(
-        DriftSqlType.string,
-        data['${effectivePrefix}audio_root'],
+      audioRoot: $AudiobooksTable.$converteraudioRootn.fromSql(
+        attachedDatabase.typeMapping.read(
+          DriftSqlType.string,
+          data['${effectivePrefix}audio_root'],
+        ),
       ),
       audioPathsJson: attachedDatabase.typeMapping.read(
         DriftSqlType.string,
@@ -1905,10 +1886,12 @@ class $AudiobooksTable extends Audiobooks
         DriftSqlType.string,
         data['${effectivePrefix}alignment_format'],
       )!,
-      alignmentPath: attachedDatabase.typeMapping.read(
-        DriftSqlType.string,
-        data['${effectivePrefix}alignment_path'],
-      )!,
+      alignmentPath: $AudiobooksTable.$converteralignmentPath.fromSql(
+        attachedDatabase.typeMapping.read(
+          DriftSqlType.string,
+          data['${effectivePrefix}alignment_path'],
+        )!,
+      ),
       healthKindRaw: attachedDatabase.typeMapping.read(
         DriftSqlType.string,
         data['${effectivePrefix}health_kind_raw'],
@@ -1940,15 +1923,22 @@ class $AudiobooksTable extends Audiobooks
   $AudiobooksTable createAlias(String alias) {
     return $AudiobooksTable(attachedDatabase, alias);
   }
+
+  static TypeConverter<StoredPath, String> $converteraudioRoot =
+      const StoredPathConverter();
+  static TypeConverter<StoredPath?, String?> $converteraudioRootn =
+      NullAwareTypeConverter.wrap($converteraudioRoot);
+  static TypeConverter<StoredPath?, String> $converteralignmentPath =
+      const OptionalStoredPathConverter();
 }
 
 class AudiobookRow extends DataClass implements Insertable<AudiobookRow> {
   final int id;
   final String bookKey;
-  final String? audioRoot;
+  final StoredPath? audioRoot;
   final String? audioPathsJson;
   final String alignmentFormat;
-  final String alignmentPath;
+  final StoredPath? alignmentPath;
   final String? healthKindRaw;
   final int? matchRatePct;
   final DateTime? healthMeasuredAt;
@@ -1964,7 +1954,7 @@ class AudiobookRow extends DataClass implements Insertable<AudiobookRow> {
     this.audioRoot,
     this.audioPathsJson,
     required this.alignmentFormat,
-    required this.alignmentPath,
+    this.alignmentPath,
     this.healthKindRaw,
     this.matchRatePct,
     this.healthMeasuredAt,
@@ -1978,13 +1968,19 @@ class AudiobookRow extends DataClass implements Insertable<AudiobookRow> {
     map['id'] = Variable<int>(id);
     map['book_key'] = Variable<String>(bookKey);
     if (!nullToAbsent || audioRoot != null) {
-      map['audio_root'] = Variable<String>(audioRoot);
+      map['audio_root'] = Variable<String>(
+        $AudiobooksTable.$converteraudioRootn.toSql(audioRoot),
+      );
     }
     if (!nullToAbsent || audioPathsJson != null) {
       map['audio_paths_json'] = Variable<String>(audioPathsJson);
     }
     map['alignment_format'] = Variable<String>(alignmentFormat);
-    map['alignment_path'] = Variable<String>(alignmentPath);
+    if (!nullToAbsent || alignmentPath != null) {
+      map['alignment_path'] = Variable<String>(
+        $AudiobooksTable.$converteralignmentPath.toSql(alignmentPath),
+      );
+    }
     if (!nullToAbsent || healthKindRaw != null) {
       map['health_kind_raw'] = Variable<String>(healthKindRaw);
     }
@@ -2015,7 +2011,9 @@ class AudiobookRow extends DataClass implements Insertable<AudiobookRow> {
           ? const Value.absent()
           : Value(audioPathsJson),
       alignmentFormat: Value(alignmentFormat),
-      alignmentPath: Value(alignmentPath),
+      alignmentPath: alignmentPath == null && nullToAbsent
+          ? const Value.absent()
+          : Value(alignmentPath),
       healthKindRaw: healthKindRaw == null && nullToAbsent
           ? const Value.absent()
           : Value(healthKindRaw),
@@ -2043,10 +2041,10 @@ class AudiobookRow extends DataClass implements Insertable<AudiobookRow> {
     return AudiobookRow(
       id: serializer.fromJson<int>(json['id']),
       bookKey: serializer.fromJson<String>(json['bookKey']),
-      audioRoot: serializer.fromJson<String?>(json['audioRoot']),
+      audioRoot: serializer.fromJson<StoredPath?>(json['audioRoot']),
       audioPathsJson: serializer.fromJson<String?>(json['audioPathsJson']),
       alignmentFormat: serializer.fromJson<String>(json['alignmentFormat']),
-      alignmentPath: serializer.fromJson<String>(json['alignmentPath']),
+      alignmentPath: serializer.fromJson<StoredPath?>(json['alignmentPath']),
       healthKindRaw: serializer.fromJson<String?>(json['healthKindRaw']),
       matchRatePct: serializer.fromJson<int?>(json['matchRatePct']),
       healthMeasuredAt: serializer.fromJson<DateTime?>(
@@ -2063,10 +2061,10 @@ class AudiobookRow extends DataClass implements Insertable<AudiobookRow> {
     return <String, dynamic>{
       'id': serializer.toJson<int>(id),
       'bookKey': serializer.toJson<String>(bookKey),
-      'audioRoot': serializer.toJson<String?>(audioRoot),
+      'audioRoot': serializer.toJson<StoredPath?>(audioRoot),
       'audioPathsJson': serializer.toJson<String?>(audioPathsJson),
       'alignmentFormat': serializer.toJson<String>(alignmentFormat),
-      'alignmentPath': serializer.toJson<String>(alignmentPath),
+      'alignmentPath': serializer.toJson<StoredPath?>(alignmentPath),
       'healthKindRaw': serializer.toJson<String?>(healthKindRaw),
       'matchRatePct': serializer.toJson<int?>(matchRatePct),
       'healthMeasuredAt': serializer.toJson<DateTime?>(healthMeasuredAt),
@@ -2079,10 +2077,10 @@ class AudiobookRow extends DataClass implements Insertable<AudiobookRow> {
   AudiobookRow copyWith({
     int? id,
     String? bookKey,
-    Value<String?> audioRoot = const Value.absent(),
+    Value<StoredPath?> audioRoot = const Value.absent(),
     Value<String?> audioPathsJson = const Value.absent(),
     String? alignmentFormat,
-    String? alignmentPath,
+    Value<StoredPath?> alignmentPath = const Value.absent(),
     Value<String?> healthKindRaw = const Value.absent(),
     Value<int?> matchRatePct = const Value.absent(),
     Value<DateTime?> healthMeasuredAt = const Value.absent(),
@@ -2097,7 +2095,9 @@ class AudiobookRow extends DataClass implements Insertable<AudiobookRow> {
         ? audioPathsJson.value
         : this.audioPathsJson,
     alignmentFormat: alignmentFormat ?? this.alignmentFormat,
-    alignmentPath: alignmentPath ?? this.alignmentPath,
+    alignmentPath: alignmentPath.present
+        ? alignmentPath.value
+        : this.alignmentPath,
     healthKindRaw: healthKindRaw.present
         ? healthKindRaw.value
         : this.healthKindRaw,
@@ -2199,10 +2199,10 @@ class AudiobookRow extends DataClass implements Insertable<AudiobookRow> {
 class AudiobooksCompanion extends UpdateCompanion<AudiobookRow> {
   final Value<int> id;
   final Value<String> bookKey;
-  final Value<String?> audioRoot;
+  final Value<StoredPath?> audioRoot;
   final Value<String?> audioPathsJson;
   final Value<String> alignmentFormat;
-  final Value<String> alignmentPath;
+  final Value<StoredPath?> alignmentPath;
   final Value<String?> healthKindRaw;
   final Value<int?> matchRatePct;
   final Value<DateTime?> healthMeasuredAt;
@@ -2229,7 +2229,7 @@ class AudiobooksCompanion extends UpdateCompanion<AudiobookRow> {
     this.audioRoot = const Value.absent(),
     this.audioPathsJson = const Value.absent(),
     required String alignmentFormat,
-    required String alignmentPath,
+    required StoredPath? alignmentPath,
     this.healthKindRaw = const Value.absent(),
     this.matchRatePct = const Value.absent(),
     this.healthMeasuredAt = const Value.absent(),
@@ -2272,10 +2272,10 @@ class AudiobooksCompanion extends UpdateCompanion<AudiobookRow> {
   AudiobooksCompanion copyWith({
     Value<int>? id,
     Value<String>? bookKey,
-    Value<String?>? audioRoot,
+    Value<StoredPath?>? audioRoot,
     Value<String?>? audioPathsJson,
     Value<String>? alignmentFormat,
-    Value<String>? alignmentPath,
+    Value<StoredPath?>? alignmentPath,
     Value<String?>? healthKindRaw,
     Value<int?>? matchRatePct,
     Value<DateTime?>? healthMeasuredAt,
@@ -2309,7 +2309,9 @@ class AudiobooksCompanion extends UpdateCompanion<AudiobookRow> {
       map['book_key'] = Variable<String>(bookKey.value);
     }
     if (audioRoot.present) {
-      map['audio_root'] = Variable<String>(audioRoot.value);
+      map['audio_root'] = Variable<String>(
+        $AudiobooksTable.$converteraudioRootn.toSql(audioRoot.value),
+      );
     }
     if (audioPathsJson.present) {
       map['audio_paths_json'] = Variable<String>(audioPathsJson.value);
@@ -2318,7 +2320,9 @@ class AudiobooksCompanion extends UpdateCompanion<AudiobookRow> {
       map['alignment_format'] = Variable<String>(alignmentFormat.value);
     }
     if (alignmentPath.present) {
-      map['alignment_path'] = Variable<String>(alignmentPath.value);
+      map['alignment_path'] = Variable<String>(
+        $AudiobooksTable.$converteralignmentPath.toSql(alignmentPath.value),
+      );
     }
     if (healthKindRaw.present) {
       map['health_kind_raw'] = Variable<String>(healthKindRaw.value);
@@ -3036,17 +3040,15 @@ class $SrtBooksTable extends SrtBooks
     type: DriftSqlType.string,
     requiredDuringInsert: false,
   );
-  static const VerificationMeta _audioRootMeta = const VerificationMeta(
-    'audioRoot',
-  );
   @override
-  late final GeneratedColumn<String> audioRoot = GeneratedColumn<String>(
-    'audio_root',
-    aliasedName,
-    true,
-    type: DriftSqlType.string,
-    requiredDuringInsert: false,
-  );
+  late final GeneratedColumnWithTypeConverter<StoredPath?, String> audioRoot =
+      GeneratedColumn<String>(
+        'audio_root',
+        aliasedName,
+        true,
+        type: DriftSqlType.string,
+        requiredDuringInsert: false,
+      ).withConverter<StoredPath?>($SrtBooksTable.$converteraudioRootn);
   static const VerificationMeta _audioPathsJsonMeta = const VerificationMeta(
     'audioPathsJson',
   );
@@ -3058,28 +3060,24 @@ class $SrtBooksTable extends SrtBooks
     type: DriftSqlType.string,
     requiredDuringInsert: false,
   );
-  static const VerificationMeta _srtPathMeta = const VerificationMeta(
-    'srtPath',
-  );
   @override
-  late final GeneratedColumn<String> srtPath = GeneratedColumn<String>(
-    'srt_path',
-    aliasedName,
-    false,
-    type: DriftSqlType.string,
-    requiredDuringInsert: true,
-  );
-  static const VerificationMeta _coverPathMeta = const VerificationMeta(
-    'coverPath',
-  );
+  late final GeneratedColumnWithTypeConverter<StoredPath?, String> srtPath =
+      GeneratedColumn<String>(
+        'srt_path',
+        aliasedName,
+        false,
+        type: DriftSqlType.string,
+        requiredDuringInsert: true,
+      ).withConverter<StoredPath?>($SrtBooksTable.$convertersrtPath);
   @override
-  late final GeneratedColumn<String> coverPath = GeneratedColumn<String>(
-    'cover_path',
-    aliasedName,
-    true,
-    type: DriftSqlType.string,
-    requiredDuringInsert: false,
-  );
+  late final GeneratedColumnWithTypeConverter<StoredPath?, String> coverPath =
+      GeneratedColumn<String>(
+        'cover_path',
+        aliasedName,
+        true,
+        type: DriftSqlType.string,
+        requiredDuringInsert: false,
+      ).withConverter<StoredPath?>($SrtBooksTable.$convertercoverPathn);
   static const VerificationMeta _importedAtMeta = const VerificationMeta(
     'importedAt',
   );
@@ -3214,12 +3212,6 @@ class $SrtBooksTable extends SrtBooks
         author.isAcceptableOrUnknown(data['author']!, _authorMeta),
       );
     }
-    if (data.containsKey('audio_root')) {
-      context.handle(
-        _audioRootMeta,
-        audioRoot.isAcceptableOrUnknown(data['audio_root']!, _audioRootMeta),
-      );
-    }
     if (data.containsKey('audio_paths_json')) {
       context.handle(
         _audioPathsJsonMeta,
@@ -3227,20 +3219,6 @@ class $SrtBooksTable extends SrtBooks
           data['audio_paths_json']!,
           _audioPathsJsonMeta,
         ),
-      );
-    }
-    if (data.containsKey('srt_path')) {
-      context.handle(
-        _srtPathMeta,
-        srtPath.isAcceptableOrUnknown(data['srt_path']!, _srtPathMeta),
-      );
-    } else if (isInserting) {
-      context.missing(_srtPathMeta);
-    }
-    if (data.containsKey('cover_path')) {
-      context.handle(
-        _coverPathMeta,
-        coverPath.isAcceptableOrUnknown(data['cover_path']!, _coverPathMeta),
       );
     }
     if (data.containsKey('imported_at')) {
@@ -3324,21 +3302,27 @@ class $SrtBooksTable extends SrtBooks
         DriftSqlType.string,
         data['${effectivePrefix}author'],
       ),
-      audioRoot: attachedDatabase.typeMapping.read(
-        DriftSqlType.string,
-        data['${effectivePrefix}audio_root'],
+      audioRoot: $SrtBooksTable.$converteraudioRootn.fromSql(
+        attachedDatabase.typeMapping.read(
+          DriftSqlType.string,
+          data['${effectivePrefix}audio_root'],
+        ),
       ),
       audioPathsJson: attachedDatabase.typeMapping.read(
         DriftSqlType.string,
         data['${effectivePrefix}audio_paths_json'],
       ),
-      srtPath: attachedDatabase.typeMapping.read(
-        DriftSqlType.string,
-        data['${effectivePrefix}srt_path'],
-      )!,
-      coverPath: attachedDatabase.typeMapping.read(
-        DriftSqlType.string,
-        data['${effectivePrefix}cover_path'],
+      srtPath: $SrtBooksTable.$convertersrtPath.fromSql(
+        attachedDatabase.typeMapping.read(
+          DriftSqlType.string,
+          data['${effectivePrefix}srt_path'],
+        )!,
+      ),
+      coverPath: $SrtBooksTable.$convertercoverPathn.fromSql(
+        attachedDatabase.typeMapping.read(
+          DriftSqlType.string,
+          data['${effectivePrefix}cover_path'],
+        ),
       ),
       importedAt: attachedDatabase.typeMapping.read(
         DriftSqlType.int,
@@ -3375,6 +3359,17 @@ class $SrtBooksTable extends SrtBooks
   $SrtBooksTable createAlias(String alias) {
     return $SrtBooksTable(attachedDatabase, alias);
   }
+
+  static TypeConverter<StoredPath, String> $converteraudioRoot =
+      const StoredPathConverter();
+  static TypeConverter<StoredPath?, String?> $converteraudioRootn =
+      NullAwareTypeConverter.wrap($converteraudioRoot);
+  static TypeConverter<StoredPath?, String> $convertersrtPath =
+      const OptionalStoredPathConverter();
+  static TypeConverter<StoredPath, String> $convertercoverPath =
+      const StoredPathConverter();
+  static TypeConverter<StoredPath?, String?> $convertercoverPathn =
+      NullAwareTypeConverter.wrap($convertercoverPath);
 }
 
 class SrtBookRow extends DataClass implements Insertable<SrtBookRow> {
@@ -3382,10 +3377,10 @@ class SrtBookRow extends DataClass implements Insertable<SrtBookRow> {
   final String uid;
   final String title;
   final String? author;
-  final String? audioRoot;
+  final StoredPath? audioRoot;
   final String? audioPathsJson;
-  final String srtPath;
-  final String? coverPath;
+  final StoredPath? srtPath;
+  final StoredPath? coverPath;
 
   /// 原始入库时刻（毫秒，跨设备保留、展示与排序用；同步资产包导入时沿用包内值）。
   final int importedAt;
@@ -3419,7 +3414,7 @@ class SrtBookRow extends DataClass implements Insertable<SrtBookRow> {
     this.author,
     this.audioRoot,
     this.audioPathsJson,
-    required this.srtPath,
+    this.srtPath,
     this.coverPath,
     required this.importedAt,
     this.localAddedAt,
@@ -3439,14 +3434,22 @@ class SrtBookRow extends DataClass implements Insertable<SrtBookRow> {
       map['author'] = Variable<String>(author);
     }
     if (!nullToAbsent || audioRoot != null) {
-      map['audio_root'] = Variable<String>(audioRoot);
+      map['audio_root'] = Variable<String>(
+        $SrtBooksTable.$converteraudioRootn.toSql(audioRoot),
+      );
     }
     if (!nullToAbsent || audioPathsJson != null) {
       map['audio_paths_json'] = Variable<String>(audioPathsJson);
     }
-    map['srt_path'] = Variable<String>(srtPath);
+    if (!nullToAbsent || srtPath != null) {
+      map['srt_path'] = Variable<String>(
+        $SrtBooksTable.$convertersrtPath.toSql(srtPath),
+      );
+    }
     if (!nullToAbsent || coverPath != null) {
-      map['cover_path'] = Variable<String>(coverPath);
+      map['cover_path'] = Variable<String>(
+        $SrtBooksTable.$convertercoverPathn.toSql(coverPath),
+      );
     }
     map['imported_at'] = Variable<int>(importedAt);
     if (!nullToAbsent || localAddedAt != null) {
@@ -3484,7 +3487,9 @@ class SrtBookRow extends DataClass implements Insertable<SrtBookRow> {
       audioPathsJson: audioPathsJson == null && nullToAbsent
           ? const Value.absent()
           : Value(audioPathsJson),
-      srtPath: Value(srtPath),
+      srtPath: srtPath == null && nullToAbsent
+          ? const Value.absent()
+          : Value(srtPath),
       coverPath: coverPath == null && nullToAbsent
           ? const Value.absent()
           : Value(coverPath),
@@ -3517,10 +3522,10 @@ class SrtBookRow extends DataClass implements Insertable<SrtBookRow> {
       uid: serializer.fromJson<String>(json['uid']),
       title: serializer.fromJson<String>(json['title']),
       author: serializer.fromJson<String?>(json['author']),
-      audioRoot: serializer.fromJson<String?>(json['audioRoot']),
+      audioRoot: serializer.fromJson<StoredPath?>(json['audioRoot']),
       audioPathsJson: serializer.fromJson<String?>(json['audioPathsJson']),
-      srtPath: serializer.fromJson<String>(json['srtPath']),
-      coverPath: serializer.fromJson<String?>(json['coverPath']),
+      srtPath: serializer.fromJson<StoredPath?>(json['srtPath']),
+      coverPath: serializer.fromJson<StoredPath?>(json['coverPath']),
       importedAt: serializer.fromJson<int>(json['importedAt']),
       localAddedAt: serializer.fromJson<int?>(json['localAddedAt']),
       bookKey: serializer.fromJson<String>(json['bookKey']),
@@ -3542,10 +3547,10 @@ class SrtBookRow extends DataClass implements Insertable<SrtBookRow> {
       'uid': serializer.toJson<String>(uid),
       'title': serializer.toJson<String>(title),
       'author': serializer.toJson<String?>(author),
-      'audioRoot': serializer.toJson<String?>(audioRoot),
+      'audioRoot': serializer.toJson<StoredPath?>(audioRoot),
       'audioPathsJson': serializer.toJson<String?>(audioPathsJson),
-      'srtPath': serializer.toJson<String>(srtPath),
-      'coverPath': serializer.toJson<String?>(coverPath),
+      'srtPath': serializer.toJson<StoredPath?>(srtPath),
+      'coverPath': serializer.toJson<StoredPath?>(coverPath),
       'importedAt': serializer.toJson<int>(importedAt),
       'localAddedAt': serializer.toJson<int?>(localAddedAt),
       'bookKey': serializer.toJson<String>(bookKey),
@@ -3565,10 +3570,10 @@ class SrtBookRow extends DataClass implements Insertable<SrtBookRow> {
     String? uid,
     String? title,
     Value<String?> author = const Value.absent(),
-    Value<String?> audioRoot = const Value.absent(),
+    Value<StoredPath?> audioRoot = const Value.absent(),
     Value<String?> audioPathsJson = const Value.absent(),
-    String? srtPath,
-    Value<String?> coverPath = const Value.absent(),
+    Value<StoredPath?> srtPath = const Value.absent(),
+    Value<StoredPath?> coverPath = const Value.absent(),
     int? importedAt,
     Value<int?> localAddedAt = const Value.absent(),
     String? bookKey,
@@ -3585,7 +3590,7 @@ class SrtBookRow extends DataClass implements Insertable<SrtBookRow> {
     audioPathsJson: audioPathsJson.present
         ? audioPathsJson.value
         : this.audioPathsJson,
-    srtPath: srtPath ?? this.srtPath,
+    srtPath: srtPath.present ? srtPath.value : this.srtPath,
     coverPath: coverPath.present ? coverPath.value : this.coverPath,
     importedAt: importedAt ?? this.importedAt,
     localAddedAt: localAddedAt.present ? localAddedAt.value : this.localAddedAt,
@@ -3701,10 +3706,10 @@ class SrtBooksCompanion extends UpdateCompanion<SrtBookRow> {
   final Value<String> uid;
   final Value<String> title;
   final Value<String?> author;
-  final Value<String?> audioRoot;
+  final Value<StoredPath?> audioRoot;
   final Value<String?> audioPathsJson;
-  final Value<String> srtPath;
-  final Value<String?> coverPath;
+  final Value<StoredPath?> srtPath;
+  final Value<StoredPath?> coverPath;
   final Value<int> importedAt;
   final Value<int?> localAddedAt;
   final Value<String> bookKey;
@@ -3736,7 +3741,7 @@ class SrtBooksCompanion extends UpdateCompanion<SrtBookRow> {
     this.author = const Value.absent(),
     this.audioRoot = const Value.absent(),
     this.audioPathsJson = const Value.absent(),
-    required String srtPath,
+    required StoredPath? srtPath,
     this.coverPath = const Value.absent(),
     required int importedAt,
     this.localAddedAt = const Value.absent(),
@@ -3792,10 +3797,10 @@ class SrtBooksCompanion extends UpdateCompanion<SrtBookRow> {
     Value<String>? uid,
     Value<String>? title,
     Value<String?>? author,
-    Value<String?>? audioRoot,
+    Value<StoredPath?>? audioRoot,
     Value<String?>? audioPathsJson,
-    Value<String>? srtPath,
-    Value<String?>? coverPath,
+    Value<StoredPath?>? srtPath,
+    Value<StoredPath?>? coverPath,
     Value<int>? importedAt,
     Value<int?>? localAddedAt,
     Value<String>? bookKey,
@@ -3841,16 +3846,22 @@ class SrtBooksCompanion extends UpdateCompanion<SrtBookRow> {
       map['author'] = Variable<String>(author.value);
     }
     if (audioRoot.present) {
-      map['audio_root'] = Variable<String>(audioRoot.value);
+      map['audio_root'] = Variable<String>(
+        $SrtBooksTable.$converteraudioRootn.toSql(audioRoot.value),
+      );
     }
     if (audioPathsJson.present) {
       map['audio_paths_json'] = Variable<String>(audioPathsJson.value);
     }
     if (srtPath.present) {
-      map['srt_path'] = Variable<String>(srtPath.value);
+      map['srt_path'] = Variable<String>(
+        $SrtBooksTable.$convertersrtPath.toSql(srtPath.value),
+      );
     }
     if (coverPath.present) {
-      map['cover_path'] = Variable<String>(coverPath.value);
+      map['cover_path'] = Variable<String>(
+        $SrtBooksTable.$convertercoverPathn.toSql(coverPath.value),
+      );
     }
     if (importedAt.present) {
       map['imported_at'] = Variable<int>(importedAt.value);
@@ -8934,17 +8945,15 @@ class $EpubBooksTable extends EpubBooks
     type: DriftSqlType.string,
     requiredDuringInsert: true,
   );
-  static const VerificationMeta _extractDirMeta = const VerificationMeta(
-    'extractDir',
-  );
   @override
-  late final GeneratedColumn<String> extractDir = GeneratedColumn<String>(
-    'extract_dir',
-    aliasedName,
-    false,
-    type: DriftSqlType.string,
-    requiredDuringInsert: true,
-  );
+  late final GeneratedColumnWithTypeConverter<StoredPath?, String> extractDir =
+      GeneratedColumn<String>(
+        'extract_dir',
+        aliasedName,
+        false,
+        type: DriftSqlType.string,
+        requiredDuringInsert: true,
+      ).withConverter<StoredPath?>($EpubBooksTable.$converterextractDir);
   static const VerificationMeta _chapterCountMeta = const VerificationMeta(
     'chapterCount',
   );
@@ -9153,14 +9162,6 @@ class $EpubBooksTable extends EpubBooks
     } else if (isInserting) {
       context.missing(_epubPathMeta);
     }
-    if (data.containsKey('extract_dir')) {
-      context.handle(
-        _extractDirMeta,
-        extractDir.isAcceptableOrUnknown(data['extract_dir']!, _extractDirMeta),
-      );
-    } else if (isInserting) {
-      context.missing(_extractDirMeta);
-    }
     if (data.containsKey('chapter_count')) {
       context.handle(
         _chapterCountMeta,
@@ -9290,10 +9291,12 @@ class $EpubBooksTable extends EpubBooks
         DriftSqlType.string,
         data['${effectivePrefix}epub_path'],
       )!,
-      extractDir: attachedDatabase.typeMapping.read(
-        DriftSqlType.string,
-        data['${effectivePrefix}extract_dir'],
-      )!,
+      extractDir: $EpubBooksTable.$converterextractDir.fromSql(
+        attachedDatabase.typeMapping.read(
+          DriftSqlType.string,
+          data['${effectivePrefix}extract_dir'],
+        )!,
+      ),
       chapterCount: attachedDatabase.typeMapping.read(
         DriftSqlType.int,
         data['${effectivePrefix}chapter_count'],
@@ -9349,6 +9352,9 @@ class $EpubBooksTable extends EpubBooks
   $EpubBooksTable createAlias(String alias) {
     return $EpubBooksTable(attachedDatabase, alias);
   }
+
+  static TypeConverter<StoredPath?, String> $converterextractDir =
+      const OptionalStoredPathConverter();
 }
 
 class EpubBookRow extends DataClass implements Insertable<EpubBookRow> {
@@ -9369,7 +9375,7 @@ class EpubBookRow extends DataClass implements Insertable<EpubBookRow> {
   final String? author;
   final String? coverPath;
   final String epubPath;
-  final String extractDir;
+  final StoredPath? extractDir;
   final int chapterCount;
   final String chaptersJson;
   final String? tocJson;
@@ -9438,7 +9444,7 @@ class EpubBookRow extends DataClass implements Insertable<EpubBookRow> {
     this.author,
     this.coverPath,
     required this.epubPath,
-    required this.extractDir,
+    this.extractDir,
     required this.chapterCount,
     required this.chaptersJson,
     this.tocJson,
@@ -9465,7 +9471,11 @@ class EpubBookRow extends DataClass implements Insertable<EpubBookRow> {
       map['cover_path'] = Variable<String>(coverPath);
     }
     map['epub_path'] = Variable<String>(epubPath);
-    map['extract_dir'] = Variable<String>(extractDir);
+    if (!nullToAbsent || extractDir != null) {
+      map['extract_dir'] = Variable<String>(
+        $EpubBooksTable.$converterextractDir.toSql(extractDir),
+      );
+    }
     map['chapter_count'] = Variable<int>(chapterCount);
     map['chapters_json'] = Variable<String>(chaptersJson);
     if (!nullToAbsent || tocJson != null) {
@@ -9509,7 +9519,9 @@ class EpubBookRow extends DataClass implements Insertable<EpubBookRow> {
           ? const Value.absent()
           : Value(coverPath),
       epubPath: Value(epubPath),
-      extractDir: Value(extractDir),
+      extractDir: extractDir == null && nullToAbsent
+          ? const Value.absent()
+          : Value(extractDir),
       chapterCount: Value(chapterCount),
       chaptersJson: Value(chaptersJson),
       tocJson: tocJson == null && nullToAbsent
@@ -9551,7 +9563,7 @@ class EpubBookRow extends DataClass implements Insertable<EpubBookRow> {
       author: serializer.fromJson<String?>(json['author']),
       coverPath: serializer.fromJson<String?>(json['coverPath']),
       epubPath: serializer.fromJson<String>(json['epubPath']),
-      extractDir: serializer.fromJson<String>(json['extractDir']),
+      extractDir: serializer.fromJson<StoredPath?>(json['extractDir']),
       chapterCount: serializer.fromJson<int>(json['chapterCount']),
       chaptersJson: serializer.fromJson<String>(json['chaptersJson']),
       tocJson: serializer.fromJson<String?>(json['tocJson']),
@@ -9576,7 +9588,7 @@ class EpubBookRow extends DataClass implements Insertable<EpubBookRow> {
       'author': serializer.toJson<String?>(author),
       'coverPath': serializer.toJson<String?>(coverPath),
       'epubPath': serializer.toJson<String>(epubPath),
-      'extractDir': serializer.toJson<String>(extractDir),
+      'extractDir': serializer.toJson<StoredPath?>(extractDir),
       'chapterCount': serializer.toJson<int>(chapterCount),
       'chaptersJson': serializer.toJson<String>(chaptersJson),
       'tocJson': serializer.toJson<String?>(tocJson),
@@ -9599,7 +9611,7 @@ class EpubBookRow extends DataClass implements Insertable<EpubBookRow> {
     Value<String?> author = const Value.absent(),
     Value<String?> coverPath = const Value.absent(),
     String? epubPath,
-    String? extractDir,
+    Value<StoredPath?> extractDir = const Value.absent(),
     int? chapterCount,
     String? chaptersJson,
     Value<String?> tocJson = const Value.absent(),
@@ -9619,7 +9631,7 @@ class EpubBookRow extends DataClass implements Insertable<EpubBookRow> {
     author: author.present ? author.value : this.author,
     coverPath: coverPath.present ? coverPath.value : this.coverPath,
     epubPath: epubPath ?? this.epubPath,
-    extractDir: extractDir ?? this.extractDir,
+    extractDir: extractDir.present ? extractDir.value : this.extractDir,
     chapterCount: chapterCount ?? this.chapterCount,
     chaptersJson: chaptersJson ?? this.chaptersJson,
     tocJson: tocJson.present ? tocJson.value : this.tocJson,
@@ -9757,7 +9769,7 @@ class EpubBooksCompanion extends UpdateCompanion<EpubBookRow> {
   final Value<String?> author;
   final Value<String?> coverPath;
   final Value<String> epubPath;
-  final Value<String> extractDir;
+  final Value<StoredPath?> extractDir;
   final Value<int> chapterCount;
   final Value<String> chaptersJson;
   final Value<String?> tocJson;
@@ -9800,7 +9812,7 @@ class EpubBooksCompanion extends UpdateCompanion<EpubBookRow> {
     this.author = const Value.absent(),
     this.coverPath = const Value.absent(),
     required String epubPath,
-    required String extractDir,
+    required StoredPath? extractDir,
     required int chapterCount,
     required String chaptersJson,
     this.tocJson = const Value.absent(),
@@ -9874,7 +9886,7 @@ class EpubBooksCompanion extends UpdateCompanion<EpubBookRow> {
     Value<String?>? author,
     Value<String?>? coverPath,
     Value<String>? epubPath,
-    Value<String>? extractDir,
+    Value<StoredPath?>? extractDir,
     Value<int>? chapterCount,
     Value<String>? chaptersJson,
     Value<String?>? tocJson,
@@ -9935,7 +9947,9 @@ class EpubBooksCompanion extends UpdateCompanion<EpubBookRow> {
       map['epub_path'] = Variable<String>(epubPath.value);
     }
     if (extractDir.present) {
-      map['extract_dir'] = Variable<String>(extractDir.value);
+      map['extract_dir'] = Variable<String>(
+        $EpubBooksTable.$converterextractDir.toSql(extractDir.value),
+      );
     }
     if (chapterCount.present) {
       map['chapter_count'] = Variable<int>(chapterCount.value);
@@ -12357,17 +12371,15 @@ class $VideoBooksTable extends VideoBooks
     type: DriftSqlType.string,
     requiredDuringInsert: true,
   );
-  static const VerificationMeta _videoPathMeta = const VerificationMeta(
-    'videoPath',
-  );
   @override
-  late final GeneratedColumn<String> videoPath = GeneratedColumn<String>(
-    'video_path',
-    aliasedName,
-    false,
-    type: DriftSqlType.string,
-    requiredDuringInsert: true,
-  );
+  late final GeneratedColumnWithTypeConverter<StoredPath, String> videoPath =
+      GeneratedColumn<String>(
+        'video_path',
+        aliasedName,
+        false,
+        type: DriftSqlType.string,
+        requiredDuringInsert: true,
+      ).withConverter<StoredPath>($VideoBooksTable.$convertervideoPath);
   static const VerificationMeta _languageMeta = const VerificationMeta(
     'language',
   );
@@ -12422,17 +12434,15 @@ class $VideoBooksTable extends VideoBooks
     type: DriftSqlType.int,
     requiredDuringInsert: false,
   );
-  static const VerificationMeta _coverPathMeta = const VerificationMeta(
-    'coverPath',
-  );
   @override
-  late final GeneratedColumn<String> coverPath = GeneratedColumn<String>(
-    'cover_path',
-    aliasedName,
-    true,
-    type: DriftSqlType.string,
-    requiredDuringInsert: false,
-  );
+  late final GeneratedColumnWithTypeConverter<StoredPath?, String> coverPath =
+      GeneratedColumn<String>(
+        'cover_path',
+        aliasedName,
+        true,
+        type: DriftSqlType.string,
+        requiredDuringInsert: false,
+      ).withConverter<StoredPath?>($VideoBooksTable.$convertercoverPathn);
   static const VerificationMeta _lastPositionMsMeta = const VerificationMeta(
     'lastPositionMs',
   );
@@ -12633,14 +12643,6 @@ class $VideoBooksTable extends VideoBooks
     } else if (isInserting) {
       context.missing(_titleMeta);
     }
-    if (data.containsKey('video_path')) {
-      context.handle(
-        _videoPathMeta,
-        videoPath.isAcceptableOrUnknown(data['video_path']!, _videoPathMeta),
-      );
-    } else if (isInserting) {
-      context.missing(_videoPathMeta);
-    }
     if (data.containsKey('language')) {
       context.handle(
         _languageMeta,
@@ -12681,12 +12683,6 @@ class $VideoBooksTable extends VideoBooks
           data['embedded_subtitle_track']!,
           _embeddedSubtitleTrackMeta,
         ),
-      );
-    }
-    if (data.containsKey('cover_path')) {
-      context.handle(
-        _coverPathMeta,
-        coverPath.isAcceptableOrUnknown(data['cover_path']!, _coverPathMeta),
       );
     }
     if (data.containsKey('last_position_ms')) {
@@ -12809,10 +12805,12 @@ class $VideoBooksTable extends VideoBooks
         DriftSqlType.string,
         data['${effectivePrefix}title'],
       )!,
-      videoPath: attachedDatabase.typeMapping.read(
-        DriftSqlType.string,
-        data['${effectivePrefix}video_path'],
-      )!,
+      videoPath: $VideoBooksTable.$convertervideoPath.fromSql(
+        attachedDatabase.typeMapping.read(
+          DriftSqlType.string,
+          data['${effectivePrefix}video_path'],
+        )!,
+      ),
       language: attachedDatabase.typeMapping.read(
         DriftSqlType.string,
         data['${effectivePrefix}language'],
@@ -12833,9 +12831,11 @@ class $VideoBooksTable extends VideoBooks
         DriftSqlType.int,
         data['${effectivePrefix}embedded_subtitle_track'],
       ),
-      coverPath: attachedDatabase.typeMapping.read(
-        DriftSqlType.string,
-        data['${effectivePrefix}cover_path'],
+      coverPath: $VideoBooksTable.$convertercoverPathn.fromSql(
+        attachedDatabase.typeMapping.read(
+          DriftSqlType.string,
+          data['${effectivePrefix}cover_path'],
+        ),
       ),
       lastPositionMs: attachedDatabase.typeMapping.read(
         DriftSqlType.int,
@@ -12892,6 +12892,13 @@ class $VideoBooksTable extends VideoBooks
   $VideoBooksTable createAlias(String alias) {
     return $VideoBooksTable(attachedDatabase, alias);
   }
+
+  static TypeConverter<StoredPath, String> $convertervideoPath =
+      const StoredPathConverter();
+  static TypeConverter<StoredPath, String> $convertercoverPath =
+      const StoredPathConverter();
+  static TypeConverter<StoredPath?, String?> $convertercoverPathn =
+      NullAwareTypeConverter.wrap($convertercoverPath);
 }
 
 class VideoBookRow extends DataClass implements Insertable<VideoBookRow> {
@@ -12900,7 +12907,7 @@ class VideoBookRow extends DataClass implements Insertable<VideoBookRow> {
   final String? videoGroupingMode;
   final String bookUid;
   final String title;
-  final String videoPath;
+  final StoredPath videoPath;
 
   /// v88：视频的内容语言（BCP-47），决定字幕用哪条字体链。
   ///
@@ -12917,7 +12924,7 @@ class VideoBookRow extends DataClass implements Insertable<VideoBookRow> {
   final String? secondarySubtitleSource;
   final String? subtitleFormat;
   final int? embeddedSubtitleTrack;
-  final String? coverPath;
+  final StoredPath? coverPath;
   final int lastPositionMs;
 
   /// 最近一次播放的毫秒时刻（schema v85，BUG-1542）；null = 从未播放 / v85 前旧行
@@ -13014,7 +13021,11 @@ class VideoBookRow extends DataClass implements Insertable<VideoBookRow> {
     }
     map['book_uid'] = Variable<String>(bookUid);
     map['title'] = Variable<String>(title);
-    map['video_path'] = Variable<String>(videoPath);
+    {
+      map['video_path'] = Variable<String>(
+        $VideoBooksTable.$convertervideoPath.toSql(videoPath),
+      );
+    }
     if (!nullToAbsent || language != null) {
       map['language'] = Variable<String>(language);
     }
@@ -13033,7 +13044,9 @@ class VideoBookRow extends DataClass implements Insertable<VideoBookRow> {
       map['embedded_subtitle_track'] = Variable<int>(embeddedSubtitleTrack);
     }
     if (!nullToAbsent || coverPath != null) {
-      map['cover_path'] = Variable<String>(coverPath);
+      map['cover_path'] = Variable<String>(
+        $VideoBooksTable.$convertercoverPathn.toSql(coverPath),
+      );
     }
     map['last_position_ms'] = Variable<int>(lastPositionMs);
     if (!nullToAbsent || lastPlayedAt != null) {
@@ -13138,7 +13151,7 @@ class VideoBookRow extends DataClass implements Insertable<VideoBookRow> {
       ),
       bookUid: serializer.fromJson<String>(json['bookUid']),
       title: serializer.fromJson<String>(json['title']),
-      videoPath: serializer.fromJson<String>(json['videoPath']),
+      videoPath: serializer.fromJson<StoredPath>(json['videoPath']),
       language: serializer.fromJson<String?>(json['language']),
       subtitleSource: serializer.fromJson<String?>(json['subtitleSource']),
       secondarySubtitleSource: serializer.fromJson<String?>(
@@ -13148,7 +13161,7 @@ class VideoBookRow extends DataClass implements Insertable<VideoBookRow> {
       embeddedSubtitleTrack: serializer.fromJson<int?>(
         json['embeddedSubtitleTrack'],
       ),
-      coverPath: serializer.fromJson<String?>(json['coverPath']),
+      coverPath: serializer.fromJson<StoredPath?>(json['coverPath']),
       lastPositionMs: serializer.fromJson<int>(json['lastPositionMs']),
       lastPlayedAt: serializer.fromJson<int?>(json['lastPlayedAt']),
       importedAt: serializer.fromJson<int?>(json['importedAt']),
@@ -13170,7 +13183,7 @@ class VideoBookRow extends DataClass implements Insertable<VideoBookRow> {
       'videoGroupingMode': serializer.toJson<String?>(videoGroupingMode),
       'bookUid': serializer.toJson<String>(bookUid),
       'title': serializer.toJson<String>(title),
-      'videoPath': serializer.toJson<String>(videoPath),
+      'videoPath': serializer.toJson<StoredPath>(videoPath),
       'language': serializer.toJson<String?>(language),
       'subtitleSource': serializer.toJson<String?>(subtitleSource),
       'secondarySubtitleSource': serializer.toJson<String?>(
@@ -13178,7 +13191,7 @@ class VideoBookRow extends DataClass implements Insertable<VideoBookRow> {
       ),
       'subtitleFormat': serializer.toJson<String?>(subtitleFormat),
       'embeddedSubtitleTrack': serializer.toJson<int?>(embeddedSubtitleTrack),
-      'coverPath': serializer.toJson<String?>(coverPath),
+      'coverPath': serializer.toJson<StoredPath?>(coverPath),
       'lastPositionMs': serializer.toJson<int>(lastPositionMs),
       'lastPlayedAt': serializer.toJson<int?>(lastPlayedAt),
       'importedAt': serializer.toJson<int?>(importedAt),
@@ -13198,13 +13211,13 @@ class VideoBookRow extends DataClass implements Insertable<VideoBookRow> {
     Value<String?> videoGroupingMode = const Value.absent(),
     String? bookUid,
     String? title,
-    String? videoPath,
+    StoredPath? videoPath,
     Value<String?> language = const Value.absent(),
     Value<String?> subtitleSource = const Value.absent(),
     Value<String?> secondarySubtitleSource = const Value.absent(),
     Value<String?> subtitleFormat = const Value.absent(),
     Value<int?> embeddedSubtitleTrack = const Value.absent(),
-    Value<String?> coverPath = const Value.absent(),
+    Value<StoredPath?> coverPath = const Value.absent(),
     int? lastPositionMs,
     Value<int?> lastPlayedAt = const Value.absent(),
     Value<int?> importedAt = const Value.absent(),
@@ -13398,13 +13411,13 @@ class VideoBooksCompanion extends UpdateCompanion<VideoBookRow> {
   final Value<String?> videoGroupingMode;
   final Value<String> bookUid;
   final Value<String> title;
-  final Value<String> videoPath;
+  final Value<StoredPath> videoPath;
   final Value<String?> language;
   final Value<String?> subtitleSource;
   final Value<String?> secondarySubtitleSource;
   final Value<String?> subtitleFormat;
   final Value<int?> embeddedSubtitleTrack;
-  final Value<String?> coverPath;
+  final Value<StoredPath?> coverPath;
   final Value<int> lastPositionMs;
   final Value<int?> lastPlayedAt;
   final Value<int?> importedAt;
@@ -13447,7 +13460,7 @@ class VideoBooksCompanion extends UpdateCompanion<VideoBookRow> {
     this.videoGroupingMode = const Value.absent(),
     required String bookUid,
     required String title,
-    required String videoPath,
+    required StoredPath videoPath,
     this.language = const Value.absent(),
     this.subtitleSource = const Value.absent(),
     this.secondarySubtitleSource = const Value.absent(),
@@ -13528,13 +13541,13 @@ class VideoBooksCompanion extends UpdateCompanion<VideoBookRow> {
     Value<String?>? videoGroupingMode,
     Value<String>? bookUid,
     Value<String>? title,
-    Value<String>? videoPath,
+    Value<StoredPath>? videoPath,
     Value<String?>? language,
     Value<String?>? subtitleSource,
     Value<String?>? secondarySubtitleSource,
     Value<String?>? subtitleFormat,
     Value<int?>? embeddedSubtitleTrack,
-    Value<String?>? coverPath,
+    Value<StoredPath?>? coverPath,
     Value<int>? lastPositionMs,
     Value<int?>? lastPlayedAt,
     Value<int?>? importedAt,
@@ -13591,7 +13604,9 @@ class VideoBooksCompanion extends UpdateCompanion<VideoBookRow> {
       map['title'] = Variable<String>(title.value);
     }
     if (videoPath.present) {
-      map['video_path'] = Variable<String>(videoPath.value);
+      map['video_path'] = Variable<String>(
+        $VideoBooksTable.$convertervideoPath.toSql(videoPath.value),
+      );
     }
     if (language.present) {
       map['language'] = Variable<String>(language.value);
@@ -13613,7 +13628,9 @@ class VideoBooksCompanion extends UpdateCompanion<VideoBookRow> {
       );
     }
     if (coverPath.present) {
-      map['cover_path'] = Variable<String>(coverPath.value);
+      map['cover_path'] = Variable<String>(
+        $VideoBooksTable.$convertercoverPathn.toSql(coverPath.value),
+      );
     }
     if (lastPositionMs.present) {
       map['last_position_ms'] = Variable<int>(lastPositionMs.value);
@@ -18613,17 +18630,18 @@ class $MediaCollectionsTable extends MediaCollections
       'PRIMARY KEY AUTOINCREMENT',
     ),
   );
-  static const VerificationMeta _sourceFolderPathMeta = const VerificationMeta(
-    'sourceFolderPath',
-  );
   @override
-  late final GeneratedColumn<String> sourceFolderPath = GeneratedColumn<String>(
-    'source_folder_path',
-    aliasedName,
-    true,
-    type: DriftSqlType.string,
-    requiredDuringInsert: false,
-  );
+  late final GeneratedColumnWithTypeConverter<StoredPath?, String>
+  sourceFolderPath =
+      GeneratedColumn<String>(
+        'source_folder_path',
+        aliasedName,
+        true,
+        type: DriftSqlType.string,
+        requiredDuringInsert: false,
+      ).withConverter<StoredPath?>(
+        $MediaCollectionsTable.$convertersourceFolderPathn,
+      );
   static const VerificationMeta _nameMeta = const VerificationMeta('name');
   @override
   late final GeneratedColumn<String> name = GeneratedColumn<String>(
@@ -18656,17 +18674,15 @@ class $MediaCollectionsTable extends MediaCollections
     type: DriftSqlType.string,
     requiredDuringInsert: false,
   );
-  static const VerificationMeta _coverPathMeta = const VerificationMeta(
-    'coverPath',
-  );
   @override
-  late final GeneratedColumn<String> coverPath = GeneratedColumn<String>(
-    'cover_path',
-    aliasedName,
-    true,
-    type: DriftSqlType.string,
-    requiredDuringInsert: false,
-  );
+  late final GeneratedColumnWithTypeConverter<StoredPath?, String> coverPath =
+      GeneratedColumn<String>(
+        'cover_path',
+        aliasedName,
+        true,
+        type: DriftSqlType.string,
+        requiredDuringInsert: false,
+      ).withConverter<StoredPath?>($MediaCollectionsTable.$convertercoverPathn);
   static const VerificationMeta _sortOrderMeta = const VerificationMeta(
     'sortOrder',
   );
@@ -18837,15 +18853,6 @@ class $MediaCollectionsTable extends MediaCollections
     if (data.containsKey('id')) {
       context.handle(_idMeta, id.isAcceptableOrUnknown(data['id']!, _idMeta));
     }
-    if (data.containsKey('source_folder_path')) {
-      context.handle(
-        _sourceFolderPathMeta,
-        sourceFolderPath.isAcceptableOrUnknown(
-          data['source_folder_path']!,
-          _sourceFolderPathMeta,
-        ),
-      );
-    }
     if (data.containsKey('name')) {
       context.handle(
         _nameMeta,
@@ -18870,12 +18877,6 @@ class $MediaCollectionsTable extends MediaCollections
           data['cover_source']!,
           _coverSourceMeta,
         ),
-      );
-    }
-    if (data.containsKey('cover_path')) {
-      context.handle(
-        _coverPathMeta,
-        coverPath.isAcceptableOrUnknown(data['cover_path']!, _coverPathMeta),
       );
     }
     if (data.containsKey('sort_order')) {
@@ -18989,10 +18990,13 @@ class $MediaCollectionsTable extends MediaCollections
         DriftSqlType.int,
         data['${effectivePrefix}id'],
       )!,
-      sourceFolderPath: attachedDatabase.typeMapping.read(
-        DriftSqlType.string,
-        data['${effectivePrefix}source_folder_path'],
-      ),
+      sourceFolderPath: $MediaCollectionsTable.$convertersourceFolderPathn
+          .fromSql(
+            attachedDatabase.typeMapping.read(
+              DriftSqlType.string,
+              data['${effectivePrefix}source_folder_path'],
+            ),
+          ),
       name: attachedDatabase.typeMapping.read(
         DriftSqlType.string,
         data['${effectivePrefix}name'],
@@ -19005,9 +19009,11 @@ class $MediaCollectionsTable extends MediaCollections
         DriftSqlType.string,
         data['${effectivePrefix}cover_source'],
       ),
-      coverPath: attachedDatabase.typeMapping.read(
-        DriftSqlType.string,
-        data['${effectivePrefix}cover_path'],
+      coverPath: $MediaCollectionsTable.$convertercoverPathn.fromSql(
+        attachedDatabase.typeMapping.read(
+          DriftSqlType.string,
+          data['${effectivePrefix}cover_path'],
+        ),
       ),
       sortOrder: attachedDatabase.typeMapping.read(
         DriftSqlType.int,
@@ -19064,6 +19070,15 @@ class $MediaCollectionsTable extends MediaCollections
   $MediaCollectionsTable createAlias(String alias) {
     return $MediaCollectionsTable(attachedDatabase, alias);
   }
+
+  static TypeConverter<StoredPath, String> $convertersourceFolderPath =
+      const StoredPathConverter();
+  static TypeConverter<StoredPath?, String?> $convertersourceFolderPathn =
+      NullAwareTypeConverter.wrap($convertersourceFolderPath);
+  static TypeConverter<StoredPath, String> $convertercoverPath =
+      const StoredPathConverter();
+  static TypeConverter<StoredPath?, String?> $convertercoverPathn =
+      NullAwareTypeConverter.wrap($convertercoverPath);
 }
 
 class MediaCollectionRow extends DataClass
@@ -19072,7 +19087,7 @@ class MediaCollectionRow extends DataClass
 
   /// 目录自动合集的本机目录身份（schema v98）；NULL 表示非目录自动合集。
   /// 与来源根一样属于用户外部路径，不跨端同步，不据合集名称推断归属。
-  final String? sourceFolderPath;
+  final StoredPath? sourceFolderPath;
 
   /// 合集名（必填）。
   final String name;
@@ -19101,7 +19116,7 @@ class MediaCollectionRow extends DataClass
   ///
   /// 机器本地绝对路径：随数据根迁移改写（`data_root_migrator.dart`，与
   /// [VideoBooks].coverPath / [Galgames].coverPath 同型），且**不跨端同步**。
-  final String? coverPath;
+  final StoredPath? coverPath;
 
   /// 合集卡自身在库网格中的排序权重（与散条目同层混排，语义同旧 [Series.sortOrder]）。
   final int sortOrder;
@@ -19204,7 +19219,11 @@ class MediaCollectionRow extends DataClass
     final map = <String, Expression>{};
     map['id'] = Variable<int>(id);
     if (!nullToAbsent || sourceFolderPath != null) {
-      map['source_folder_path'] = Variable<String>(sourceFolderPath);
+      map['source_folder_path'] = Variable<String>(
+        $MediaCollectionsTable.$convertersourceFolderPathn.toSql(
+          sourceFolderPath,
+        ),
+      );
     }
     map['name'] = Variable<String>(name);
     map['collection_type'] = Variable<String>(collectionType);
@@ -19212,7 +19231,9 @@ class MediaCollectionRow extends DataClass
       map['cover_source'] = Variable<String>(coverSource);
     }
     if (!nullToAbsent || coverPath != null) {
-      map['cover_path'] = Variable<String>(coverPath);
+      map['cover_path'] = Variable<String>(
+        $MediaCollectionsTable.$convertercoverPathn.toSql(coverPath),
+      );
     }
     map['sort_order'] = Variable<int>(sortOrder);
     map['created_at'] = Variable<int>(createdAt);
@@ -19295,11 +19316,13 @@ class MediaCollectionRow extends DataClass
     serializer ??= driftRuntimeOptions.defaultSerializer;
     return MediaCollectionRow(
       id: serializer.fromJson<int>(json['id']),
-      sourceFolderPath: serializer.fromJson<String?>(json['sourceFolderPath']),
+      sourceFolderPath: serializer.fromJson<StoredPath?>(
+        json['sourceFolderPath'],
+      ),
       name: serializer.fromJson<String>(json['name']),
       collectionType: serializer.fromJson<String>(json['collectionType']),
       coverSource: serializer.fromJson<String?>(json['coverSource']),
-      coverPath: serializer.fromJson<String?>(json['coverPath']),
+      coverPath: serializer.fromJson<StoredPath?>(json['coverPath']),
       sortOrder: serializer.fromJson<int>(json['sortOrder']),
       createdAt: serializer.fromJson<int>(json['createdAt']),
       orderUpdatedAt: serializer.fromJson<int>(json['orderUpdatedAt']),
@@ -19323,11 +19346,11 @@ class MediaCollectionRow extends DataClass
     serializer ??= driftRuntimeOptions.defaultSerializer;
     return <String, dynamic>{
       'id': serializer.toJson<int>(id),
-      'sourceFolderPath': serializer.toJson<String?>(sourceFolderPath),
+      'sourceFolderPath': serializer.toJson<StoredPath?>(sourceFolderPath),
       'name': serializer.toJson<String>(name),
       'collectionType': serializer.toJson<String>(collectionType),
       'coverSource': serializer.toJson<String?>(coverSource),
-      'coverPath': serializer.toJson<String?>(coverPath),
+      'coverPath': serializer.toJson<StoredPath?>(coverPath),
       'sortOrder': serializer.toJson<int>(sortOrder),
       'createdAt': serializer.toJson<int>(createdAt),
       'orderUpdatedAt': serializer.toJson<int>(orderUpdatedAt),
@@ -19347,11 +19370,11 @@ class MediaCollectionRow extends DataClass
 
   MediaCollectionRow copyWith({
     int? id,
-    Value<String?> sourceFolderPath = const Value.absent(),
+    Value<StoredPath?> sourceFolderPath = const Value.absent(),
     String? name,
     String? collectionType,
     Value<String?> coverSource = const Value.absent(),
-    Value<String?> coverPath = const Value.absent(),
+    Value<StoredPath?> coverPath = const Value.absent(),
     int? sortOrder,
     int? createdAt,
     int? orderUpdatedAt,
@@ -19511,11 +19534,11 @@ class MediaCollectionRow extends DataClass
 
 class MediaCollectionsCompanion extends UpdateCompanion<MediaCollectionRow> {
   final Value<int> id;
-  final Value<String?> sourceFolderPath;
+  final Value<StoredPath?> sourceFolderPath;
   final Value<String> name;
   final Value<String> collectionType;
   final Value<String?> coverSource;
-  final Value<String?> coverPath;
+  final Value<StoredPath?> coverPath;
   final Value<int> sortOrder;
   final Value<int> createdAt;
   final Value<int> orderUpdatedAt;
@@ -19615,11 +19638,11 @@ class MediaCollectionsCompanion extends UpdateCompanion<MediaCollectionRow> {
 
   MediaCollectionsCompanion copyWith({
     Value<int>? id,
-    Value<String?>? sourceFolderPath,
+    Value<StoredPath?>? sourceFolderPath,
     Value<String>? name,
     Value<String>? collectionType,
     Value<String?>? coverSource,
-    Value<String?>? coverPath,
+    Value<StoredPath?>? coverPath,
     Value<int>? sortOrder,
     Value<int>? createdAt,
     Value<int>? orderUpdatedAt,
@@ -19663,7 +19686,11 @@ class MediaCollectionsCompanion extends UpdateCompanion<MediaCollectionRow> {
       map['id'] = Variable<int>(id.value);
     }
     if (sourceFolderPath.present) {
-      map['source_folder_path'] = Variable<String>(sourceFolderPath.value);
+      map['source_folder_path'] = Variable<String>(
+        $MediaCollectionsTable.$convertersourceFolderPathn.toSql(
+          sourceFolderPath.value,
+        ),
+      );
     }
     if (name.present) {
       map['name'] = Variable<String>(name.value);
@@ -19675,7 +19702,9 @@ class MediaCollectionsCompanion extends UpdateCompanion<MediaCollectionRow> {
       map['cover_source'] = Variable<String>(coverSource.value);
     }
     if (coverPath.present) {
-      map['cover_path'] = Variable<String>(coverPath.value);
+      map['cover_path'] = Variable<String>(
+        $MediaCollectionsTable.$convertercoverPathn.toSql(coverPath.value),
+      );
     }
     if (sortOrder.present) {
       map['sort_order'] = Variable<int>(sortOrder.value);
@@ -26023,17 +26052,18 @@ class $CollectionScrapeMetaTable extends CollectionScrapeMeta
     type: DriftSqlType.string,
     requiredDuringInsert: false,
   );
-  static const VerificationMeta _backdropPathMeta = const VerificationMeta(
-    'backdropPath',
-  );
   @override
-  late final GeneratedColumn<String> backdropPath = GeneratedColumn<String>(
-    'backdrop_path',
-    aliasedName,
-    true,
-    type: DriftSqlType.string,
-    requiredDuringInsert: false,
-  );
+  late final GeneratedColumnWithTypeConverter<StoredPath?, String>
+  backdropPath =
+      GeneratedColumn<String>(
+        'backdrop_path',
+        aliasedName,
+        true,
+        type: DriftSqlType.string,
+        requiredDuringInsert: false,
+      ).withConverter<StoredPath?>(
+        $CollectionScrapeMetaTable.$converterbackdropPathn,
+      );
   static const VerificationMeta _detailUrlMeta = const VerificationMeta(
     'detailUrl',
   );
@@ -26179,15 +26209,6 @@ class $CollectionScrapeMetaTable extends CollectionScrapeMeta
         ),
       );
     }
-    if (data.containsKey('backdrop_path')) {
-      context.handle(
-        _backdropPathMeta,
-        backdropPath.isAcceptableOrUnknown(
-          data['backdrop_path']!,
-          _backdropPathMeta,
-        ),
-      );
-    }
     if (data.containsKey('detail_url')) {
       context.handle(
         _detailUrlMeta,
@@ -26262,9 +26283,11 @@ class $CollectionScrapeMetaTable extends CollectionScrapeMeta
         DriftSqlType.string,
         data['${effectivePrefix}infobox_json'],
       ),
-      backdropPath: attachedDatabase.typeMapping.read(
-        DriftSqlType.string,
-        data['${effectivePrefix}backdrop_path'],
+      backdropPath: $CollectionScrapeMetaTable.$converterbackdropPathn.fromSql(
+        attachedDatabase.typeMapping.read(
+          DriftSqlType.string,
+          data['${effectivePrefix}backdrop_path'],
+        ),
       ),
       detailUrl: attachedDatabase.typeMapping.read(
         DriftSqlType.string,
@@ -26281,6 +26304,11 @@ class $CollectionScrapeMetaTable extends CollectionScrapeMeta
   $CollectionScrapeMetaTable createAlias(String alias) {
     return $CollectionScrapeMetaTable(attachedDatabase, alias);
   }
+
+  static TypeConverter<StoredPath, String> $converterbackdropPath =
+      const StoredPathConverter();
+  static TypeConverter<StoredPath?, String?> $converterbackdropPathn =
+      NullAwareTypeConverter.wrap($converterbackdropPath);
 }
 
 class CollectionScrapeMetaRow extends DataClass
@@ -26331,7 +26359,7 @@ class CollectionScrapeMetaRow extends DataClass
   ///
   /// NULL = 该源没有横版图（Bangumi 只提供竖版海报，永远为 NULL）。此时 hero 回落
   /// 到海报 + `LandscapeCoverImage` 的模糊垫底——那不是补丁，是 Bangumi 源的常态路径。
-  final String? backdropPath;
+  final StoredPath? backdropPath;
 
   /// 条目详情页 URL，供「查看条目」跳转。
   final String? detailUrl;
@@ -26387,7 +26415,9 @@ class CollectionScrapeMetaRow extends DataClass
       map['infobox_json'] = Variable<String>(infoboxJson);
     }
     if (!nullToAbsent || backdropPath != null) {
-      map['backdrop_path'] = Variable<String>(backdropPath);
+      map['backdrop_path'] = Variable<String>(
+        $CollectionScrapeMetaTable.$converterbackdropPathn.toSql(backdropPath),
+      );
     }
     if (!nullToAbsent || detailUrl != null) {
       map['detail_url'] = Variable<String>(detailUrl);
@@ -26454,7 +26484,7 @@ class CollectionScrapeMetaRow extends DataClass
       episodeCount: serializer.fromJson<int?>(json['episodeCount']),
       tagsJson: serializer.fromJson<String?>(json['tagsJson']),
       infoboxJson: serializer.fromJson<String?>(json['infoboxJson']),
-      backdropPath: serializer.fromJson<String?>(json['backdropPath']),
+      backdropPath: serializer.fromJson<StoredPath?>(json['backdropPath']),
       detailUrl: serializer.fromJson<String?>(json['detailUrl']),
       scrapedAt: serializer.fromJson<DateTime>(json['scrapedAt']),
     );
@@ -26475,7 +26505,7 @@ class CollectionScrapeMetaRow extends DataClass
       'episodeCount': serializer.toJson<int?>(episodeCount),
       'tagsJson': serializer.toJson<String?>(tagsJson),
       'infoboxJson': serializer.toJson<String?>(infoboxJson),
-      'backdropPath': serializer.toJson<String?>(backdropPath),
+      'backdropPath': serializer.toJson<StoredPath?>(backdropPath),
       'detailUrl': serializer.toJson<String?>(detailUrl),
       'scrapedAt': serializer.toJson<DateTime>(scrapedAt),
     };
@@ -26494,7 +26524,7 @@ class CollectionScrapeMetaRow extends DataClass
     Value<int?> episodeCount = const Value.absent(),
     Value<String?> tagsJson = const Value.absent(),
     Value<String?> infoboxJson = const Value.absent(),
-    Value<String?> backdropPath = const Value.absent(),
+    Value<StoredPath?> backdropPath = const Value.absent(),
     Value<String?> detailUrl = const Value.absent(),
     DateTime? scrapedAt,
   }) => CollectionScrapeMetaRow(
@@ -26625,7 +26655,7 @@ class CollectionScrapeMetaCompanion
   final Value<int?> episodeCount;
   final Value<String?> tagsJson;
   final Value<String?> infoboxJson;
-  final Value<String?> backdropPath;
+  final Value<StoredPath?> backdropPath;
   final Value<String?> detailUrl;
   final Value<DateTime> scrapedAt;
   const CollectionScrapeMetaCompanion({
@@ -26714,7 +26744,7 @@ class CollectionScrapeMetaCompanion
     Value<int?>? episodeCount,
     Value<String?>? tagsJson,
     Value<String?>? infoboxJson,
-    Value<String?>? backdropPath,
+    Value<StoredPath?>? backdropPath,
     Value<String?>? detailUrl,
     Value<DateTime>? scrapedAt,
   }) {
@@ -26777,7 +26807,11 @@ class CollectionScrapeMetaCompanion
       map['infobox_json'] = Variable<String>(infoboxJson.value);
     }
     if (backdropPath.present) {
-      map['backdrop_path'] = Variable<String>(backdropPath.value);
+      map['backdrop_path'] = Variable<String>(
+        $CollectionScrapeMetaTable.$converterbackdropPathn.toSql(
+          backdropPath.value,
+        ),
+      );
     }
     if (detailUrl.present) {
       map['detail_url'] = Variable<String>(detailUrl.value);
@@ -30730,17 +30764,15 @@ class $GalgamesTable extends Galgames
     type: DriftSqlType.string,
     requiredDuringInsert: true,
   );
-  static const VerificationMeta _exePathMeta = const VerificationMeta(
-    'exePath',
-  );
   @override
-  late final GeneratedColumn<String> exePath = GeneratedColumn<String>(
-    'exe_path',
-    aliasedName,
-    false,
-    type: DriftSqlType.string,
-    requiredDuringInsert: true,
-  );
+  late final GeneratedColumnWithTypeConverter<StoredPath, String> exePath =
+      GeneratedColumn<String>(
+        'exe_path',
+        aliasedName,
+        false,
+        type: DriftSqlType.string,
+        requiredDuringInsert: true,
+      ).withConverter<StoredPath>($GalgamesTable.$converterexePath);
   static const VerificationMeta _languageMeta = const VerificationMeta(
     'language',
   );
@@ -30752,17 +30784,15 @@ class $GalgamesTable extends Galgames
     type: DriftSqlType.string,
     requiredDuringInsert: false,
   );
-  static const VerificationMeta _workdirMeta = const VerificationMeta(
-    'workdir',
-  );
   @override
-  late final GeneratedColumn<String> workdir = GeneratedColumn<String>(
-    'workdir',
-    aliasedName,
-    false,
-    type: DriftSqlType.string,
-    requiredDuringInsert: true,
-  );
+  late final GeneratedColumnWithTypeConverter<StoredPath?, String> workdir =
+      GeneratedColumn<String>(
+        'workdir',
+        aliasedName,
+        false,
+        type: DriftSqlType.string,
+        requiredDuringInsert: true,
+      ).withConverter<StoredPath?>($GalgamesTable.$converterworkdir);
   static const VerificationMeta _launchArgsMeta = const VerificationMeta(
     'launchArgs',
   );
@@ -30799,17 +30829,15 @@ class $GalgamesTable extends Galgames
         requiredDuringInsert: false,
         defaultValue: const Constant(''),
       );
-  static const VerificationMeta _coverPathMeta = const VerificationMeta(
-    'coverPath',
-  );
   @override
-  late final GeneratedColumn<String> coverPath = GeneratedColumn<String>(
-    'cover_path',
-    aliasedName,
-    true,
-    type: DriftSqlType.string,
-    requiredDuringInsert: false,
-  );
+  late final GeneratedColumnWithTypeConverter<StoredPath?, String> coverPath =
+      GeneratedColumn<String>(
+        'cover_path',
+        aliasedName,
+        true,
+        type: DriftSqlType.string,
+        requiredDuringInsert: false,
+      ).withConverter<StoredPath?>($GalgamesTable.$convertercoverPathn);
   static const VerificationMeta _addedAtMeta = const VerificationMeta(
     'addedAt',
   );
@@ -30933,27 +30961,11 @@ class $GalgamesTable extends Galgames
     } else if (isInserting) {
       context.missing(_nameMeta);
     }
-    if (data.containsKey('exe_path')) {
-      context.handle(
-        _exePathMeta,
-        exePath.isAcceptableOrUnknown(data['exe_path']!, _exePathMeta),
-      );
-    } else if (isInserting) {
-      context.missing(_exePathMeta);
-    }
     if (data.containsKey('language')) {
       context.handle(
         _languageMeta,
         language.isAcceptableOrUnknown(data['language']!, _languageMeta),
       );
-    }
-    if (data.containsKey('workdir')) {
-      context.handle(
-        _workdirMeta,
-        workdir.isAcceptableOrUnknown(data['workdir']!, _workdirMeta),
-      );
-    } else if (isInserting) {
-      context.missing(_workdirMeta);
     }
     if (data.containsKey('launch_args')) {
       context.handle(
@@ -30977,12 +30989,6 @@ class $GalgamesTable extends Galgames
           data['japanese_locale_mode']!,
           _japaneseLocaleModeMeta,
         ),
-      );
-    }
-    if (data.containsKey('cover_path')) {
-      context.handle(
-        _coverPathMeta,
-        coverPath.isAcceptableOrUnknown(data['cover_path']!, _coverPathMeta),
       );
     }
     if (data.containsKey('added_at')) {
@@ -31058,18 +31064,22 @@ class $GalgamesTable extends Galgames
         DriftSqlType.string,
         data['${effectivePrefix}name'],
       )!,
-      exePath: attachedDatabase.typeMapping.read(
-        DriftSqlType.string,
-        data['${effectivePrefix}exe_path'],
-      )!,
+      exePath: $GalgamesTable.$converterexePath.fromSql(
+        attachedDatabase.typeMapping.read(
+          DriftSqlType.string,
+          data['${effectivePrefix}exe_path'],
+        )!,
+      ),
       language: attachedDatabase.typeMapping.read(
         DriftSqlType.string,
         data['${effectivePrefix}language'],
       ),
-      workdir: attachedDatabase.typeMapping.read(
-        DriftSqlType.string,
-        data['${effectivePrefix}workdir'],
-      )!,
+      workdir: $GalgamesTable.$converterworkdir.fromSql(
+        attachedDatabase.typeMapping.read(
+          DriftSqlType.string,
+          data['${effectivePrefix}workdir'],
+        )!,
+      ),
       launchArgs: attachedDatabase.typeMapping.read(
         DriftSqlType.string,
         data['${effectivePrefix}launch_args'],
@@ -31082,9 +31092,11 @@ class $GalgamesTable extends Galgames
         DriftSqlType.string,
         data['${effectivePrefix}japanese_locale_mode'],
       )!,
-      coverPath: attachedDatabase.typeMapping.read(
-        DriftSqlType.string,
-        data['${effectivePrefix}cover_path'],
+      coverPath: $GalgamesTable.$convertercoverPathn.fromSql(
+        attachedDatabase.typeMapping.read(
+          DriftSqlType.string,
+          data['${effectivePrefix}cover_path'],
+        ),
       ),
       addedAt: attachedDatabase.typeMapping.read(
         DriftSqlType.int,
@@ -31121,6 +31133,15 @@ class $GalgamesTable extends Galgames
   $GalgamesTable createAlias(String alias) {
     return $GalgamesTable(attachedDatabase, alias);
   }
+
+  static TypeConverter<StoredPath, String> $converterexePath =
+      const StoredPathConverter();
+  static TypeConverter<StoredPath?, String> $converterworkdir =
+      const OptionalStoredPathConverter();
+  static TypeConverter<StoredPath, String> $convertercoverPath =
+      const StoredPathConverter();
+  static TypeConverter<StoredPath?, String?> $convertercoverPathn =
+      NullAwareTypeConverter.wrap($convertercoverPath);
 }
 
 class GalgameRow extends DataClass implements Insertable<GalgameRow> {
@@ -31132,7 +31153,7 @@ class GalgameRow extends DataClass implements Insertable<GalgameRow> {
   final String name;
 
   /// 游戏可执行文件绝对路径（hook 注入目标）。
-  final String exePath;
+  final StoredPath exePath;
 
   /// v88：游戏文本的内容语言（BCP-47），决定 hook 文本浮窗与查词卡用哪条字体链。
   ///
@@ -31141,7 +31162,7 @@ class GalgameRow extends DataClass implements Insertable<GalgameRow> {
   final String? language;
 
   /// 工作目录（默认 exe 所在目录）。也是游玩计时判定「候选进程组」的范围依据。
-  final String workdir;
+  final StoredPath? workdir;
 
   /// v56：启动游戏时追加给 exe 的命令行参数，存**用户原样输入的一整行**
   /// （如 `-windowed --save="D:\My Saves"`），空串 = 不带任何参数。
@@ -31175,7 +31196,7 @@ class GalgameRow extends DataClass implements Insertable<GalgameRow> {
   final String japaneseLocaleMode;
 
   /// 本地封面绝对路径；null = 用默认手柄图标。
-  final String? coverPath;
+  final StoredPath? coverPath;
 
   /// 添加毫秒戳。
   final int addedAt;
@@ -31211,7 +31232,7 @@ class GalgameRow extends DataClass implements Insertable<GalgameRow> {
     required this.name,
     required this.exePath,
     this.language,
-    required this.workdir,
+    this.workdir,
     required this.launchArgs,
     required this.upscalingMode,
     required this.japaneseLocaleMode,
@@ -31229,16 +31250,26 @@ class GalgameRow extends DataClass implements Insertable<GalgameRow> {
     final map = <String, Expression>{};
     map['id'] = Variable<String>(id);
     map['name'] = Variable<String>(name);
-    map['exe_path'] = Variable<String>(exePath);
+    {
+      map['exe_path'] = Variable<String>(
+        $GalgamesTable.$converterexePath.toSql(exePath),
+      );
+    }
     if (!nullToAbsent || language != null) {
       map['language'] = Variable<String>(language);
     }
-    map['workdir'] = Variable<String>(workdir);
+    if (!nullToAbsent || workdir != null) {
+      map['workdir'] = Variable<String>(
+        $GalgamesTable.$converterworkdir.toSql(workdir),
+      );
+    }
     map['launch_args'] = Variable<String>(launchArgs);
     map['upscaling_mode'] = Variable<String>(upscalingMode);
     map['japanese_locale_mode'] = Variable<String>(japaneseLocaleMode);
     if (!nullToAbsent || coverPath != null) {
-      map['cover_path'] = Variable<String>(coverPath);
+      map['cover_path'] = Variable<String>(
+        $GalgamesTable.$convertercoverPathn.toSql(coverPath),
+      );
     }
     map['added_at'] = Variable<int>(addedAt);
     map['play_status'] = Variable<int>(playStatus);
@@ -31266,7 +31297,9 @@ class GalgameRow extends DataClass implements Insertable<GalgameRow> {
       language: language == null && nullToAbsent
           ? const Value.absent()
           : Value(language),
-      workdir: Value(workdir),
+      workdir: workdir == null && nullToAbsent
+          ? const Value.absent()
+          : Value(workdir),
       launchArgs: Value(launchArgs),
       upscalingMode: Value(upscalingMode),
       japaneseLocaleMode: Value(japaneseLocaleMode),
@@ -31299,15 +31332,15 @@ class GalgameRow extends DataClass implements Insertable<GalgameRow> {
     return GalgameRow(
       id: serializer.fromJson<String>(json['id']),
       name: serializer.fromJson<String>(json['name']),
-      exePath: serializer.fromJson<String>(json['exePath']),
+      exePath: serializer.fromJson<StoredPath>(json['exePath']),
       language: serializer.fromJson<String?>(json['language']),
-      workdir: serializer.fromJson<String>(json['workdir']),
+      workdir: serializer.fromJson<StoredPath?>(json['workdir']),
       launchArgs: serializer.fromJson<String>(json['launchArgs']),
       upscalingMode: serializer.fromJson<String>(json['upscalingMode']),
       japaneseLocaleMode: serializer.fromJson<String>(
         json['japaneseLocaleMode'],
       ),
-      coverPath: serializer.fromJson<String?>(json['coverPath']),
+      coverPath: serializer.fromJson<StoredPath?>(json['coverPath']),
       addedAt: serializer.fromJson<int>(json['addedAt']),
       playStatus: serializer.fromJson<int>(json['playStatus']),
       primarySource: serializer.fromJson<String?>(json['primarySource']),
@@ -31323,13 +31356,13 @@ class GalgameRow extends DataClass implements Insertable<GalgameRow> {
     return <String, dynamic>{
       'id': serializer.toJson<String>(id),
       'name': serializer.toJson<String>(name),
-      'exePath': serializer.toJson<String>(exePath),
+      'exePath': serializer.toJson<StoredPath>(exePath),
       'language': serializer.toJson<String?>(language),
-      'workdir': serializer.toJson<String>(workdir),
+      'workdir': serializer.toJson<StoredPath?>(workdir),
       'launchArgs': serializer.toJson<String>(launchArgs),
       'upscalingMode': serializer.toJson<String>(upscalingMode),
       'japaneseLocaleMode': serializer.toJson<String>(japaneseLocaleMode),
-      'coverPath': serializer.toJson<String?>(coverPath),
+      'coverPath': serializer.toJson<StoredPath?>(coverPath),
       'addedAt': serializer.toJson<int>(addedAt),
       'playStatus': serializer.toJson<int>(playStatus),
       'primarySource': serializer.toJson<String?>(primarySource),
@@ -31343,13 +31376,13 @@ class GalgameRow extends DataClass implements Insertable<GalgameRow> {
   GalgameRow copyWith({
     String? id,
     String? name,
-    String? exePath,
+    StoredPath? exePath,
     Value<String?> language = const Value.absent(),
-    String? workdir,
+    Value<StoredPath?> workdir = const Value.absent(),
     String? launchArgs,
     String? upscalingMode,
     String? japaneseLocaleMode,
-    Value<String?> coverPath = const Value.absent(),
+    Value<StoredPath?> coverPath = const Value.absent(),
     int? addedAt,
     int? playStatus,
     Value<String?> primarySource = const Value.absent(),
@@ -31362,7 +31395,7 @@ class GalgameRow extends DataClass implements Insertable<GalgameRow> {
     name: name ?? this.name,
     exePath: exePath ?? this.exePath,
     language: language.present ? language.value : this.language,
-    workdir: workdir ?? this.workdir,
+    workdir: workdir.present ? workdir.value : this.workdir,
     launchArgs: launchArgs ?? this.launchArgs,
     upscalingMode: upscalingMode ?? this.upscalingMode,
     japaneseLocaleMode: japaneseLocaleMode ?? this.japaneseLocaleMode,
@@ -31483,13 +31516,13 @@ class GalgameRow extends DataClass implements Insertable<GalgameRow> {
 class GalgamesCompanion extends UpdateCompanion<GalgameRow> {
   final Value<String> id;
   final Value<String> name;
-  final Value<String> exePath;
+  final Value<StoredPath> exePath;
   final Value<String?> language;
-  final Value<String> workdir;
+  final Value<StoredPath?> workdir;
   final Value<String> launchArgs;
   final Value<String> upscalingMode;
   final Value<String> japaneseLocaleMode;
-  final Value<String?> coverPath;
+  final Value<StoredPath?> coverPath;
   final Value<int> addedAt;
   final Value<int> playStatus;
   final Value<String?> primarySource;
@@ -31520,9 +31553,9 @@ class GalgamesCompanion extends UpdateCompanion<GalgameRow> {
   GalgamesCompanion.insert({
     required String id,
     required String name,
-    required String exePath,
+    required StoredPath exePath,
     this.language = const Value.absent(),
-    required String workdir,
+    required StoredPath? workdir,
     this.launchArgs = const Value.absent(),
     this.upscalingMode = const Value.absent(),
     this.japaneseLocaleMode = const Value.absent(),
@@ -31584,13 +31617,13 @@ class GalgamesCompanion extends UpdateCompanion<GalgameRow> {
   GalgamesCompanion copyWith({
     Value<String>? id,
     Value<String>? name,
-    Value<String>? exePath,
+    Value<StoredPath>? exePath,
     Value<String?>? language,
-    Value<String>? workdir,
+    Value<StoredPath?>? workdir,
     Value<String>? launchArgs,
     Value<String>? upscalingMode,
     Value<String>? japaneseLocaleMode,
-    Value<String?>? coverPath,
+    Value<StoredPath?>? coverPath,
     Value<int>? addedAt,
     Value<int>? playStatus,
     Value<String?>? primarySource,
@@ -31631,13 +31664,17 @@ class GalgamesCompanion extends UpdateCompanion<GalgameRow> {
       map['name'] = Variable<String>(name.value);
     }
     if (exePath.present) {
-      map['exe_path'] = Variable<String>(exePath.value);
+      map['exe_path'] = Variable<String>(
+        $GalgamesTable.$converterexePath.toSql(exePath.value),
+      );
     }
     if (language.present) {
       map['language'] = Variable<String>(language.value);
     }
     if (workdir.present) {
-      map['workdir'] = Variable<String>(workdir.value);
+      map['workdir'] = Variable<String>(
+        $GalgamesTable.$converterworkdir.toSql(workdir.value),
+      );
     }
     if (launchArgs.present) {
       map['launch_args'] = Variable<String>(launchArgs.value);
@@ -31649,7 +31686,9 @@ class GalgamesCompanion extends UpdateCompanion<GalgameRow> {
       map['japanese_locale_mode'] = Variable<String>(japaneseLocaleMode.value);
     }
     if (coverPath.present) {
-      map['cover_path'] = Variable<String>(coverPath.value);
+      map['cover_path'] = Variable<String>(
+        $GalgamesTable.$convertercoverPathn.toSql(coverPath.value),
+      );
     }
     if (addedAt.present) {
       map['added_at'] = Variable<int>(addedAt.value);
@@ -35845,17 +35884,17 @@ class $CollectionRelationsTable extends CollectionRelations
     type: DriftSqlType.string,
     requiredDuringInsert: false,
   );
-  static const VerificationMeta _coverPathMeta = const VerificationMeta(
-    'coverPath',
-  );
   @override
-  late final GeneratedColumn<String> coverPath = GeneratedColumn<String>(
-    'cover_path',
-    aliasedName,
-    true,
-    type: DriftSqlType.string,
-    requiredDuringInsert: false,
-  );
+  late final GeneratedColumnWithTypeConverter<StoredPath?, String> coverPath =
+      GeneratedColumn<String>(
+        'cover_path',
+        aliasedName,
+        true,
+        type: DriftSqlType.string,
+        requiredDuringInsert: false,
+      ).withConverter<StoredPath?>(
+        $CollectionRelationsTable.$convertercoverPathn,
+      );
   @override
   List<GeneratedColumn> get $columns => [
     id,
@@ -35966,12 +36005,6 @@ class $CollectionRelationsTable extends CollectionRelations
         coverUrl.isAcceptableOrUnknown(data['cover_url']!, _coverUrlMeta),
       );
     }
-    if (data.containsKey('cover_path')) {
-      context.handle(
-        _coverPathMeta,
-        coverPath.isAcceptableOrUnknown(data['cover_path']!, _coverPathMeta),
-      );
-    }
     return context;
   }
 
@@ -36030,9 +36063,11 @@ class $CollectionRelationsTable extends CollectionRelations
         DriftSqlType.string,
         data['${effectivePrefix}cover_url'],
       ),
-      coverPath: attachedDatabase.typeMapping.read(
-        DriftSqlType.string,
-        data['${effectivePrefix}cover_path'],
+      coverPath: $CollectionRelationsTable.$convertercoverPathn.fromSql(
+        attachedDatabase.typeMapping.read(
+          DriftSqlType.string,
+          data['${effectivePrefix}cover_path'],
+        ),
       ),
     );
   }
@@ -36041,6 +36076,11 @@ class $CollectionRelationsTable extends CollectionRelations
   $CollectionRelationsTable createAlias(String alias) {
     return $CollectionRelationsTable(attachedDatabase, alias);
   }
+
+  static TypeConverter<StoredPath, String> $convertercoverPath =
+      const StoredPathConverter();
+  static TypeConverter<StoredPath?, String?> $convertercoverPathn =
+      NullAwareTypeConverter.wrap($convertercoverPath);
 }
 
 class CollectionRelationRow extends DataClass
@@ -36083,7 +36123,7 @@ class CollectionRelationRow extends DataClass
   final String? coverUrl;
 
   /// 目标封面本地路径（抓取层下载落地后回填）。
-  final String? coverPath;
+  final StoredPath? coverPath;
   const CollectionRelationRow({
     required this.id,
     this.collectionId,
@@ -36123,7 +36163,9 @@ class CollectionRelationRow extends DataClass
       map['cover_url'] = Variable<String>(coverUrl);
     }
     if (!nullToAbsent || coverPath != null) {
-      map['cover_path'] = Variable<String>(coverPath);
+      map['cover_path'] = Variable<String>(
+        $CollectionRelationsTable.$convertercoverPathn.toSql(coverPath),
+      );
     }
     return map;
   }
@@ -36174,7 +36216,7 @@ class CollectionRelationRow extends DataClass
       subjectId: serializer.fromJson<String>(json['subjectId']),
       title: serializer.fromJson<String>(json['title']),
       coverUrl: serializer.fromJson<String?>(json['coverUrl']),
-      coverPath: serializer.fromJson<String?>(json['coverPath']),
+      coverPath: serializer.fromJson<StoredPath?>(json['coverPath']),
     );
   }
   @override
@@ -36192,7 +36234,7 @@ class CollectionRelationRow extends DataClass
       'subjectId': serializer.toJson<String>(subjectId),
       'title': serializer.toJson<String>(title),
       'coverUrl': serializer.toJson<String?>(coverUrl),
-      'coverPath': serializer.toJson<String?>(coverPath),
+      'coverPath': serializer.toJson<StoredPath?>(coverPath),
     };
   }
 
@@ -36208,7 +36250,7 @@ class CollectionRelationRow extends DataClass
     String? subjectId,
     String? title,
     Value<String?> coverUrl = const Value.absent(),
-    Value<String?> coverPath = const Value.absent(),
+    Value<StoredPath?> coverPath = const Value.absent(),
   }) => CollectionRelationRow(
     id: id ?? this.id,
     collectionId: collectionId.present ? collectionId.value : this.collectionId,
@@ -36317,7 +36359,7 @@ class CollectionRelationsCompanion
   final Value<String> subjectId;
   final Value<String> title;
   final Value<String?> coverUrl;
-  final Value<String?> coverPath;
+  final Value<StoredPath?> coverPath;
   const CollectionRelationsCompanion({
     this.id = const Value.absent(),
     this.collectionId = const Value.absent(),
@@ -36392,7 +36434,7 @@ class CollectionRelationsCompanion
     Value<String>? subjectId,
     Value<String>? title,
     Value<String?>? coverUrl,
-    Value<String?>? coverPath,
+    Value<StoredPath?>? coverPath,
   }) {
     return CollectionRelationsCompanion(
       id: id ?? this.id,
@@ -36447,7 +36489,9 @@ class CollectionRelationsCompanion
       map['cover_url'] = Variable<String>(coverUrl.value);
     }
     if (coverPath.present) {
-      map['cover_path'] = Variable<String>(coverPath.value);
+      map['cover_path'] = Variable<String>(
+        $CollectionRelationsTable.$convertercoverPathn.toSql(coverPath.value),
+      );
     }
     return map;
   }
@@ -36540,15 +36584,15 @@ class $MediaImagesTable extends MediaImages
     requiredDuringInsert: false,
     defaultValue: const Constant(0),
   );
-  static const VerificationMeta _pathMeta = const VerificationMeta('path');
   @override
-  late final GeneratedColumn<String> path = GeneratedColumn<String>(
-    'path',
-    aliasedName,
-    false,
-    type: DriftSqlType.string,
-    requiredDuringInsert: true,
-  );
+  late final GeneratedColumnWithTypeConverter<StoredPath, String> path =
+      GeneratedColumn<String>(
+        'path',
+        aliasedName,
+        false,
+        type: DriftSqlType.string,
+        requiredDuringInsert: true,
+      ).withConverter<StoredPath>($MediaImagesTable.$converterpath);
   static const VerificationMeta _sourceUrlMeta = const VerificationMeta(
     'sourceUrl',
   );
@@ -36614,14 +36658,6 @@ class $MediaImagesTable extends MediaImages
         position.isAcceptableOrUnknown(data['position']!, _positionMeta),
       );
     }
-    if (data.containsKey('path')) {
-      context.handle(
-        _pathMeta,
-        path.isAcceptableOrUnknown(data['path']!, _pathMeta),
-      );
-    } else if (isInserting) {
-      context.missing(_pathMeta);
-    }
     if (data.containsKey('source_url')) {
       context.handle(
         _sourceUrlMeta,
@@ -36662,10 +36698,12 @@ class $MediaImagesTable extends MediaImages
         DriftSqlType.int,
         data['${effectivePrefix}position'],
       )!,
-      path: attachedDatabase.typeMapping.read(
-        DriftSqlType.string,
-        data['${effectivePrefix}path'],
-      )!,
+      path: $MediaImagesTable.$converterpath.fromSql(
+        attachedDatabase.typeMapping.read(
+          DriftSqlType.string,
+          data['${effectivePrefix}path'],
+        )!,
+      ),
       sourceUrl: attachedDatabase.typeMapping.read(
         DriftSqlType.string,
         data['${effectivePrefix}source_url'],
@@ -36677,6 +36715,9 @@ class $MediaImagesTable extends MediaImages
   $MediaImagesTable createAlias(String alias) {
     return $MediaImagesTable(attachedDatabase, alias);
   }
+
+  static TypeConverter<StoredPath, String> $converterpath =
+      const StoredPathConverter();
 }
 
 class MediaImageRow extends DataClass implements Insertable<MediaImageRow> {
@@ -36696,7 +36737,7 @@ class MediaImageRow extends DataClass implements Insertable<MediaImageRow> {
 
   /// 本地文件绝对路径（合集图落 `video_covers/collections/`，视频图落
   /// `video_covers/images/`——两个子目录都在 gcOrphanCovers 扫描面外）。
-  final String path;
+  final StoredPath path;
 
   /// 来源远程 URL（重下/诊断用；手动设置的图为 null）。
   final String? sourceUrl;
@@ -36721,7 +36762,11 @@ class MediaImageRow extends DataClass implements Insertable<MediaImageRow> {
     }
     map['kind'] = Variable<String>(kind);
     map['position'] = Variable<int>(position);
-    map['path'] = Variable<String>(path);
+    {
+      map['path'] = Variable<String>(
+        $MediaImagesTable.$converterpath.toSql(path),
+      );
+    }
     if (!nullToAbsent || sourceUrl != null) {
       map['source_url'] = Variable<String>(sourceUrl);
     }
@@ -36757,7 +36802,7 @@ class MediaImageRow extends DataClass implements Insertable<MediaImageRow> {
       bookUid: serializer.fromJson<String?>(json['bookUid']),
       kind: serializer.fromJson<String>(json['kind']),
       position: serializer.fromJson<int>(json['position']),
-      path: serializer.fromJson<String>(json['path']),
+      path: serializer.fromJson<StoredPath>(json['path']),
       sourceUrl: serializer.fromJson<String?>(json['sourceUrl']),
     );
   }
@@ -36770,7 +36815,7 @@ class MediaImageRow extends DataClass implements Insertable<MediaImageRow> {
       'bookUid': serializer.toJson<String?>(bookUid),
       'kind': serializer.toJson<String>(kind),
       'position': serializer.toJson<int>(position),
-      'path': serializer.toJson<String>(path),
+      'path': serializer.toJson<StoredPath>(path),
       'sourceUrl': serializer.toJson<String?>(sourceUrl),
     };
   }
@@ -36781,7 +36826,7 @@ class MediaImageRow extends DataClass implements Insertable<MediaImageRow> {
     Value<String?> bookUid = const Value.absent(),
     String? kind,
     int? position,
-    String? path,
+    StoredPath? path,
     Value<String?> sourceUrl = const Value.absent(),
   }) => MediaImageRow(
     id: id ?? this.id,
@@ -36842,7 +36887,7 @@ class MediaImagesCompanion extends UpdateCompanion<MediaImageRow> {
   final Value<String?> bookUid;
   final Value<String> kind;
   final Value<int> position;
-  final Value<String> path;
+  final Value<StoredPath> path;
   final Value<String?> sourceUrl;
   const MediaImagesCompanion({
     this.id = const Value.absent(),
@@ -36859,7 +36904,7 @@ class MediaImagesCompanion extends UpdateCompanion<MediaImageRow> {
     this.bookUid = const Value.absent(),
     required String kind,
     this.position = const Value.absent(),
-    required String path,
+    required StoredPath path,
     this.sourceUrl = const Value.absent(),
   }) : kind = Value(kind),
        path = Value(path);
@@ -36889,7 +36934,7 @@ class MediaImagesCompanion extends UpdateCompanion<MediaImageRow> {
     Value<String?>? bookUid,
     Value<String>? kind,
     Value<int>? position,
-    Value<String>? path,
+    Value<StoredPath>? path,
     Value<String?>? sourceUrl,
   }) {
     return MediaImagesCompanion(
@@ -36922,7 +36967,9 @@ class MediaImagesCompanion extends UpdateCompanion<MediaImageRow> {
       map['position'] = Variable<int>(position.value);
     }
     if (path.present) {
-      map['path'] = Variable<String>(path.value);
+      map['path'] = Variable<String>(
+        $MediaImagesTable.$converterpath.toSql(path.value),
+      );
     }
     if (sourceUrl.present) {
       map['source_url'] = Variable<String>(sourceUrl.value);
@@ -37852,15 +37899,15 @@ class $ItemImagesTable extends ItemImages
     requiredDuringInsert: false,
     defaultValue: const Constant(0),
   );
-  static const VerificationMeta _pathMeta = const VerificationMeta('path');
   @override
-  late final GeneratedColumn<String> path = GeneratedColumn<String>(
-    'path',
-    aliasedName,
-    false,
-    type: DriftSqlType.string,
-    requiredDuringInsert: true,
-  );
+  late final GeneratedColumnWithTypeConverter<StoredPath, String> path =
+      GeneratedColumn<String>(
+        'path',
+        aliasedName,
+        false,
+        type: DriftSqlType.string,
+        requiredDuringInsert: true,
+      ).withConverter<StoredPath>($ItemImagesTable.$converterpath);
   static const VerificationMeta _sourceUrlMeta = const VerificationMeta(
     'sourceUrl',
   );
@@ -37923,14 +37970,6 @@ class $ItemImagesTable extends ItemImages
         position.isAcceptableOrUnknown(data['position']!, _positionMeta),
       );
     }
-    if (data.containsKey('path')) {
-      context.handle(
-        _pathMeta,
-        path.isAcceptableOrUnknown(data['path']!, _pathMeta),
-      );
-    } else if (isInserting) {
-      context.missing(_pathMeta);
-    }
     if (data.containsKey('source_url')) {
       context.handle(
         _sourceUrlMeta,
@@ -37962,10 +38001,12 @@ class $ItemImagesTable extends ItemImages
         DriftSqlType.int,
         data['${effectivePrefix}position'],
       )!,
-      path: attachedDatabase.typeMapping.read(
-        DriftSqlType.string,
-        data['${effectivePrefix}path'],
-      )!,
+      path: $ItemImagesTable.$converterpath.fromSql(
+        attachedDatabase.typeMapping.read(
+          DriftSqlType.string,
+          data['${effectivePrefix}path'],
+        )!,
+      ),
       sourceUrl: attachedDatabase.typeMapping.read(
         DriftSqlType.string,
         data['${effectivePrefix}source_url'],
@@ -37977,6 +38018,9 @@ class $ItemImagesTable extends ItemImages
   $ItemImagesTable createAlias(String alias) {
     return $ItemImagesTable(attachedDatabase, alias);
   }
+
+  static TypeConverter<StoredPath, String> $converterpath =
+      const StoredPathConverter();
 }
 
 class ItemImageRow extends DataClass implements Insertable<ItemImageRow> {
@@ -37993,7 +38037,7 @@ class ItemImageRow extends DataClass implements Insertable<ItemImageRow> {
   final int position;
 
   /// 本地文件绝对路径。
-  final String path;
+  final StoredPath path;
 
   /// 来源远程 URL（重下 / 诊断用；本地文件写入为 null）。
   final String? sourceUrl;
@@ -38012,7 +38056,11 @@ class ItemImageRow extends DataClass implements Insertable<ItemImageRow> {
     map['entry_key'] = Variable<String>(entryKey);
     map['kind'] = Variable<String>(kind);
     map['position'] = Variable<int>(position);
-    map['path'] = Variable<String>(path);
+    {
+      map['path'] = Variable<String>(
+        $ItemImagesTable.$converterpath.toSql(path),
+      );
+    }
     if (!nullToAbsent || sourceUrl != null) {
       map['source_url'] = Variable<String>(sourceUrl);
     }
@@ -38042,7 +38090,7 @@ class ItemImageRow extends DataClass implements Insertable<ItemImageRow> {
       entryKey: serializer.fromJson<String>(json['entryKey']),
       kind: serializer.fromJson<String>(json['kind']),
       position: serializer.fromJson<int>(json['position']),
-      path: serializer.fromJson<String>(json['path']),
+      path: serializer.fromJson<StoredPath>(json['path']),
       sourceUrl: serializer.fromJson<String?>(json['sourceUrl']),
     );
   }
@@ -38054,7 +38102,7 @@ class ItemImageRow extends DataClass implements Insertable<ItemImageRow> {
       'entryKey': serializer.toJson<String>(entryKey),
       'kind': serializer.toJson<String>(kind),
       'position': serializer.toJson<int>(position),
-      'path': serializer.toJson<String>(path),
+      'path': serializer.toJson<StoredPath>(path),
       'sourceUrl': serializer.toJson<String?>(sourceUrl),
     };
   }
@@ -38064,7 +38112,7 @@ class ItemImageRow extends DataClass implements Insertable<ItemImageRow> {
     String? entryKey,
     String? kind,
     int? position,
-    String? path,
+    StoredPath? path,
     Value<String?> sourceUrl = const Value.absent(),
   }) => ItemImageRow(
     mediaType: mediaType ?? this.mediaType,
@@ -38118,7 +38166,7 @@ class ItemImagesCompanion extends UpdateCompanion<ItemImageRow> {
   final Value<String> entryKey;
   final Value<String> kind;
   final Value<int> position;
-  final Value<String> path;
+  final Value<StoredPath> path;
   final Value<String?> sourceUrl;
   final Value<int> rowid;
   const ItemImagesCompanion({
@@ -38135,7 +38183,7 @@ class ItemImagesCompanion extends UpdateCompanion<ItemImageRow> {
     required String entryKey,
     required String kind,
     this.position = const Value.absent(),
-    required String path,
+    required StoredPath path,
     this.sourceUrl = const Value.absent(),
     this.rowid = const Value.absent(),
   }) : mediaType = Value(mediaType),
@@ -38167,7 +38215,7 @@ class ItemImagesCompanion extends UpdateCompanion<ItemImageRow> {
     Value<String>? entryKey,
     Value<String>? kind,
     Value<int>? position,
-    Value<String>? path,
+    Value<StoredPath>? path,
     Value<String?>? sourceUrl,
     Value<int>? rowid,
   }) {
@@ -38198,7 +38246,9 @@ class ItemImagesCompanion extends UpdateCompanion<ItemImageRow> {
       map['position'] = Variable<int>(position.value);
     }
     if (path.present) {
-      map['path'] = Variable<String>(path.value);
+      map['path'] = Variable<String>(
+        $ItemImagesTable.$converterpath.toSql(path.value),
+      );
     }
     if (sourceUrl.present) {
       map['source_url'] = Variable<String>(sourceUrl.value);
@@ -41171,17 +41221,17 @@ class $VideoMetadataPeopleTable extends VideoMetadataPeople
     type: DriftSqlType.string,
     requiredDuringInsert: false,
   );
-  static const VerificationMeta _profilePathMeta = const VerificationMeta(
-    'profilePath',
-  );
   @override
-  late final GeneratedColumn<String> profilePath = GeneratedColumn<String>(
-    'profile_path',
-    aliasedName,
-    true,
-    type: DriftSqlType.string,
-    requiredDuringInsert: false,
-  );
+  late final GeneratedColumnWithTypeConverter<StoredPath?, String> profilePath =
+      GeneratedColumn<String>(
+        'profile_path',
+        aliasedName,
+        true,
+        type: DriftSqlType.string,
+        requiredDuringInsert: false,
+      ).withConverter<StoredPath?>(
+        $VideoMetadataPeopleTable.$converterprofilePathn,
+      );
   static const VerificationMeta _updatedAtMeta = const VerificationMeta(
     'updatedAt',
   );
@@ -41283,15 +41333,6 @@ class $VideoMetadataPeopleTable extends VideoMetadataPeople
         profileUrl.isAcceptableOrUnknown(data['profile_url']!, _profileUrlMeta),
       );
     }
-    if (data.containsKey('profile_path')) {
-      context.handle(
-        _profilePathMeta,
-        profilePath.isAcceptableOrUnknown(
-          data['profile_path']!,
-          _profilePathMeta,
-        ),
-      );
-    }
     if (data.containsKey('updated_at')) {
       context.handle(
         _updatedAtMeta,
@@ -41345,9 +41386,11 @@ class $VideoMetadataPeopleTable extends VideoMetadataPeople
         DriftSqlType.string,
         data['${effectivePrefix}profile_url'],
       ),
-      profilePath: attachedDatabase.typeMapping.read(
-        DriftSqlType.string,
-        data['${effectivePrefix}profile_path'],
+      profilePath: $VideoMetadataPeopleTable.$converterprofilePathn.fromSql(
+        attachedDatabase.typeMapping.read(
+          DriftSqlType.string,
+          data['${effectivePrefix}profile_path'],
+        ),
       ),
       updatedAt: attachedDatabase.typeMapping.read(
         DriftSqlType.int,
@@ -41360,6 +41403,11 @@ class $VideoMetadataPeopleTable extends VideoMetadataPeople
   $VideoMetadataPeopleTable createAlias(String alias) {
     return $VideoMetadataPeopleTable(attachedDatabase, alias);
   }
+
+  static TypeConverter<StoredPath, String> $converterprofilePath =
+      const StoredPathConverter();
+  static TypeConverter<StoredPath?, String?> $converterprofilePathn =
+      NullAwareTypeConverter.wrap($converterprofilePath);
 }
 
 class VideoMetadataPersonRow extends DataClass
@@ -41373,7 +41421,7 @@ class VideoMetadataPersonRow extends DataClass
   final int? gender;
   final String? placeOfBirth;
   final String? profileUrl;
-  final String? profilePath;
+  final StoredPath? profilePath;
   final int updatedAt;
   const VideoMetadataPersonRow({
     required this.personKey,
@@ -41415,7 +41463,9 @@ class VideoMetadataPersonRow extends DataClass
       map['profile_url'] = Variable<String>(profileUrl);
     }
     if (!nullToAbsent || profilePath != null) {
-      map['profile_path'] = Variable<String>(profilePath);
+      map['profile_path'] = Variable<String>(
+        $VideoMetadataPeopleTable.$converterprofilePathn.toSql(profilePath),
+      );
     }
     map['updated_at'] = Variable<int>(updatedAt);
     return map;
@@ -41468,7 +41518,7 @@ class VideoMetadataPersonRow extends DataClass
       gender: serializer.fromJson<int?>(json['gender']),
       placeOfBirth: serializer.fromJson<String?>(json['placeOfBirth']),
       profileUrl: serializer.fromJson<String?>(json['profileUrl']),
-      profilePath: serializer.fromJson<String?>(json['profilePath']),
+      profilePath: serializer.fromJson<StoredPath?>(json['profilePath']),
       updatedAt: serializer.fromJson<int>(json['updatedAt']),
     );
   }
@@ -41485,7 +41535,7 @@ class VideoMetadataPersonRow extends DataClass
       'gender': serializer.toJson<int?>(gender),
       'placeOfBirth': serializer.toJson<String?>(placeOfBirth),
       'profileUrl': serializer.toJson<String?>(profileUrl),
-      'profilePath': serializer.toJson<String?>(profilePath),
+      'profilePath': serializer.toJson<StoredPath?>(profilePath),
       'updatedAt': serializer.toJson<int>(updatedAt),
     };
   }
@@ -41500,7 +41550,7 @@ class VideoMetadataPersonRow extends DataClass
     Value<int?> gender = const Value.absent(),
     Value<String?> placeOfBirth = const Value.absent(),
     Value<String?> profileUrl = const Value.absent(),
-    Value<String?> profilePath = const Value.absent(),
+    Value<StoredPath?> profilePath = const Value.absent(),
     int? updatedAt,
   }) => VideoMetadataPersonRow(
     personKey: personKey ?? this.personKey,
@@ -41599,7 +41649,7 @@ class VideoMetadataPeopleCompanion
   final Value<int?> gender;
   final Value<String?> placeOfBirth;
   final Value<String?> profileUrl;
-  final Value<String?> profilePath;
+  final Value<StoredPath?> profilePath;
   final Value<int> updatedAt;
   final Value<int> rowid;
   const VideoMetadataPeopleCompanion({
@@ -41672,7 +41722,7 @@ class VideoMetadataPeopleCompanion
     Value<int?>? gender,
     Value<String?>? placeOfBirth,
     Value<String?>? profileUrl,
-    Value<String?>? profilePath,
+    Value<StoredPath?>? profilePath,
     Value<int>? updatedAt,
     Value<int>? rowid,
   }) {
@@ -41723,7 +41773,11 @@ class VideoMetadataPeopleCompanion
       map['profile_url'] = Variable<String>(profileUrl.value);
     }
     if (profilePath.present) {
-      map['profile_path'] = Variable<String>(profilePath.value);
+      map['profile_path'] = Variable<String>(
+        $VideoMetadataPeopleTable.$converterprofilePathn.toSql(
+          profilePath.value,
+        ),
+      );
     }
     if (updatedAt.present) {
       map['updated_at'] = Variable<int>(updatedAt.value);
@@ -41813,17 +41867,17 @@ class $VideoMetadataCharactersTable extends VideoMetadataCharacters
     type: DriftSqlType.string,
     requiredDuringInsert: false,
   );
-  static const VerificationMeta _imagePathMeta = const VerificationMeta(
-    'imagePath',
-  );
   @override
-  late final GeneratedColumn<String> imagePath = GeneratedColumn<String>(
-    'image_path',
-    aliasedName,
-    true,
-    type: DriftSqlType.string,
-    requiredDuringInsert: false,
-  );
+  late final GeneratedColumnWithTypeConverter<StoredPath?, String> imagePath =
+      GeneratedColumn<String>(
+        'image_path',
+        aliasedName,
+        true,
+        type: DriftSqlType.string,
+        requiredDuringInsert: false,
+      ).withConverter<StoredPath?>(
+        $VideoMetadataCharactersTable.$converterimagePathn,
+      );
   static const VerificationMeta _updatedAtMeta = const VerificationMeta(
     'updatedAt',
   );
@@ -41900,12 +41954,6 @@ class $VideoMetadataCharactersTable extends VideoMetadataCharacters
         imageUrl.isAcceptableOrUnknown(data['image_url']!, _imageUrlMeta),
       );
     }
-    if (data.containsKey('image_path')) {
-      context.handle(
-        _imagePathMeta,
-        imagePath.isAcceptableOrUnknown(data['image_path']!, _imagePathMeta),
-      );
-    }
     if (data.containsKey('updated_at')) {
       context.handle(
         _updatedAtMeta,
@@ -41946,9 +41994,11 @@ class $VideoMetadataCharactersTable extends VideoMetadataCharacters
         DriftSqlType.string,
         data['${effectivePrefix}image_url'],
       ),
-      imagePath: attachedDatabase.typeMapping.read(
-        DriftSqlType.string,
-        data['${effectivePrefix}image_path'],
+      imagePath: $VideoMetadataCharactersTable.$converterimagePathn.fromSql(
+        attachedDatabase.typeMapping.read(
+          DriftSqlType.string,
+          data['${effectivePrefix}image_path'],
+        ),
       ),
       updatedAt: attachedDatabase.typeMapping.read(
         DriftSqlType.int,
@@ -41961,6 +42011,11 @@ class $VideoMetadataCharactersTable extends VideoMetadataCharacters
   $VideoMetadataCharactersTable createAlias(String alias) {
     return $VideoMetadataCharactersTable(attachedDatabase, alias);
   }
+
+  static TypeConverter<StoredPath, String> $converterimagePath =
+      const StoredPathConverter();
+  static TypeConverter<StoredPath?, String?> $converterimagePathn =
+      NullAwareTypeConverter.wrap($converterimagePath);
 }
 
 class VideoMetadataCharacterRow extends DataClass
@@ -41974,7 +42029,7 @@ class VideoMetadataCharacterRow extends DataClass
   final String? originalName;
   final String? description;
   final String? imageUrl;
-  final String? imagePath;
+  final StoredPath? imagePath;
   final int updatedAt;
   const VideoMetadataCharacterRow({
     required this.characterKey,
@@ -42000,7 +42055,9 @@ class VideoMetadataCharacterRow extends DataClass
       map['image_url'] = Variable<String>(imageUrl);
     }
     if (!nullToAbsent || imagePath != null) {
-      map['image_path'] = Variable<String>(imagePath);
+      map['image_path'] = Variable<String>(
+        $VideoMetadataCharactersTable.$converterimagePathn.toSql(imagePath),
+      );
     }
     map['updated_at'] = Variable<int>(updatedAt);
     return map;
@@ -42037,7 +42094,7 @@ class VideoMetadataCharacterRow extends DataClass
       originalName: serializer.fromJson<String?>(json['originalName']),
       description: serializer.fromJson<String?>(json['description']),
       imageUrl: serializer.fromJson<String?>(json['imageUrl']),
-      imagePath: serializer.fromJson<String?>(json['imagePath']),
+      imagePath: serializer.fromJson<StoredPath?>(json['imagePath']),
       updatedAt: serializer.fromJson<int>(json['updatedAt']),
     );
   }
@@ -42050,7 +42107,7 @@ class VideoMetadataCharacterRow extends DataClass
       'originalName': serializer.toJson<String?>(originalName),
       'description': serializer.toJson<String?>(description),
       'imageUrl': serializer.toJson<String?>(imageUrl),
-      'imagePath': serializer.toJson<String?>(imagePath),
+      'imagePath': serializer.toJson<StoredPath?>(imagePath),
       'updatedAt': serializer.toJson<int>(updatedAt),
     };
   }
@@ -42061,7 +42118,7 @@ class VideoMetadataCharacterRow extends DataClass
     Value<String?> originalName = const Value.absent(),
     Value<String?> description = const Value.absent(),
     Value<String?> imageUrl = const Value.absent(),
-    Value<String?> imagePath = const Value.absent(),
+    Value<StoredPath?> imagePath = const Value.absent(),
     int? updatedAt,
   }) => VideoMetadataCharacterRow(
     characterKey: characterKey ?? this.characterKey,
@@ -42136,7 +42193,7 @@ class VideoMetadataCharactersCompanion
   final Value<String?> originalName;
   final Value<String?> description;
   final Value<String?> imageUrl;
-  final Value<String?> imagePath;
+  final Value<StoredPath?> imagePath;
   final Value<int> updatedAt;
   final Value<int> rowid;
   const VideoMetadataCharactersCompanion({
@@ -42189,7 +42246,7 @@ class VideoMetadataCharactersCompanion
     Value<String?>? originalName,
     Value<String?>? description,
     Value<String?>? imageUrl,
-    Value<String?>? imagePath,
+    Value<StoredPath?>? imagePath,
     Value<int>? updatedAt,
     Value<int>? rowid,
   }) {
@@ -42224,7 +42281,11 @@ class VideoMetadataCharactersCompanion
       map['image_url'] = Variable<String>(imageUrl.value);
     }
     if (imagePath.present) {
-      map['image_path'] = Variable<String>(imagePath.value);
+      map['image_path'] = Variable<String>(
+        $VideoMetadataCharactersTable.$converterimagePathn.toSql(
+          imagePath.value,
+        ),
+      );
     }
     if (updatedAt.present) {
       map['updated_at'] = Variable<int>(updatedAt.value);
@@ -45022,17 +45083,17 @@ class $VideoMetadataImagesTable extends VideoMetadataImages
     type: DriftSqlType.string,
     requiredDuringInsert: true,
   );
-  static const VerificationMeta _localPathMeta = const VerificationMeta(
-    'localPath',
-  );
   @override
-  late final GeneratedColumn<String> localPath = GeneratedColumn<String>(
-    'local_path',
-    aliasedName,
-    true,
-    type: DriftSqlType.string,
-    requiredDuringInsert: false,
-  );
+  late final GeneratedColumnWithTypeConverter<StoredPath?, String> localPath =
+      GeneratedColumn<String>(
+        'local_path',
+        aliasedName,
+        true,
+        type: DriftSqlType.string,
+        requiredDuringInsert: false,
+      ).withConverter<StoredPath?>(
+        $VideoMetadataImagesTable.$converterlocalPathn,
+      );
   static const VerificationMeta _widthMeta = const VerificationMeta('width');
   @override
   late final GeneratedColumn<int> width = GeneratedColumn<int>(
@@ -45196,12 +45257,6 @@ class $VideoMetadataImagesTable extends VideoMetadataImages
     } else if (isInserting) {
       context.missing(_remoteUrlMeta);
     }
-    if (data.containsKey('local_path')) {
-      context.handle(
-        _localPathMeta,
-        localPath.isAcceptableOrUnknown(data['local_path']!, _localPathMeta),
-      );
-    }
     if (data.containsKey('width')) {
       context.handle(
         _widthMeta,
@@ -45301,9 +45356,11 @@ class $VideoMetadataImagesTable extends VideoMetadataImages
         DriftSqlType.string,
         data['${effectivePrefix}remote_url'],
       )!,
-      localPath: attachedDatabase.typeMapping.read(
-        DriftSqlType.string,
-        data['${effectivePrefix}local_path'],
+      localPath: $VideoMetadataImagesTable.$converterlocalPathn.fromSql(
+        attachedDatabase.typeMapping.read(
+          DriftSqlType.string,
+          data['${effectivePrefix}local_path'],
+        ),
       ),
       width: attachedDatabase.typeMapping.read(
         DriftSqlType.int,
@@ -45336,6 +45393,11 @@ class $VideoMetadataImagesTable extends VideoMetadataImages
   $VideoMetadataImagesTable createAlias(String alias) {
     return $VideoMetadataImagesTable(attachedDatabase, alias);
   }
+
+  static TypeConverter<StoredPath, String> $converterlocalPath =
+      const StoredPathConverter();
+  static TypeConverter<StoredPath?, String?> $converterlocalPathn =
+      NullAwareTypeConverter.wrap($converterlocalPath);
 }
 
 class VideoMetadataImageRow extends DataClass
@@ -45353,7 +45415,7 @@ class VideoMetadataImageRow extends DataClass
   final int position;
   final String? language;
   final String remoteUrl;
-  final String? localPath;
+  final StoredPath? localPath;
   final int? width;
   final int? height;
   final double? rating;
@@ -45407,7 +45469,9 @@ class VideoMetadataImageRow extends DataClass
     }
     map['remote_url'] = Variable<String>(remoteUrl);
     if (!nullToAbsent || localPath != null) {
-      map['local_path'] = Variable<String>(localPath);
+      map['local_path'] = Variable<String>(
+        $VideoMetadataImagesTable.$converterlocalPathn.toSql(localPath),
+      );
     }
     if (!nullToAbsent || width != null) {
       map['width'] = Variable<int>(width);
@@ -45492,7 +45556,7 @@ class VideoMetadataImageRow extends DataClass
       position: serializer.fromJson<int>(json['position']),
       language: serializer.fromJson<String?>(json['language']),
       remoteUrl: serializer.fromJson<String>(json['remoteUrl']),
-      localPath: serializer.fromJson<String?>(json['localPath']),
+      localPath: serializer.fromJson<StoredPath?>(json['localPath']),
       width: serializer.fromJson<int?>(json['width']),
       height: serializer.fromJson<int?>(json['height']),
       rating: serializer.fromJson<double?>(json['rating']),
@@ -45516,7 +45580,7 @@ class VideoMetadataImageRow extends DataClass
       'position': serializer.toJson<int>(position),
       'language': serializer.toJson<String?>(language),
       'remoteUrl': serializer.toJson<String>(remoteUrl),
-      'localPath': serializer.toJson<String?>(localPath),
+      'localPath': serializer.toJson<StoredPath?>(localPath),
       'width': serializer.toJson<int?>(width),
       'height': serializer.toJson<int?>(height),
       'rating': serializer.toJson<double?>(rating),
@@ -45538,7 +45602,7 @@ class VideoMetadataImageRow extends DataClass
     int? position,
     Value<String?> language = const Value.absent(),
     String? remoteUrl,
-    Value<String?> localPath = const Value.absent(),
+    Value<StoredPath?> localPath = const Value.absent(),
     Value<int?> width = const Value.absent(),
     Value<int?> height = const Value.absent(),
     Value<double?> rating = const Value.absent(),
@@ -45673,7 +45737,7 @@ class VideoMetadataImagesCompanion
   final Value<int> position;
   final Value<String?> language;
   final Value<String> remoteUrl;
-  final Value<String?> localPath;
+  final Value<StoredPath?> localPath;
   final Value<int?> width;
   final Value<int?> height;
   final Value<double?> rating;
@@ -45777,7 +45841,7 @@ class VideoMetadataImagesCompanion
     Value<int>? position,
     Value<String?>? language,
     Value<String>? remoteUrl,
-    Value<String?>? localPath,
+    Value<StoredPath?>? localPath,
     Value<int?>? width,
     Value<int?>? height,
     Value<double?>? rating,
@@ -45844,7 +45908,9 @@ class VideoMetadataImagesCompanion
       map['remote_url'] = Variable<String>(remoteUrl.value);
     }
     if (localPath.present) {
-      map['local_path'] = Variable<String>(localPath.value);
+      map['local_path'] = Variable<String>(
+        $VideoMetadataImagesTable.$converterlocalPathn.toSql(localPath.value),
+      );
     }
     if (width.present) {
       map['width'] = Variable<int>(width.value);
@@ -46018,17 +46084,18 @@ class $VideoMetadataExtrasTable extends VideoMetadataExtras
     type: DriftSqlType.string,
     requiredDuringInsert: false,
   );
-  static const VerificationMeta _thumbnailPathMeta = const VerificationMeta(
-    'thumbnailPath',
-  );
   @override
-  late final GeneratedColumn<String> thumbnailPath = GeneratedColumn<String>(
-    'thumbnail_path',
-    aliasedName,
-    true,
-    type: DriftSqlType.string,
-    requiredDuringInsert: false,
-  );
+  late final GeneratedColumnWithTypeConverter<StoredPath?, String>
+  thumbnailPath =
+      GeneratedColumn<String>(
+        'thumbnail_path',
+        aliasedName,
+        true,
+        type: DriftSqlType.string,
+        requiredDuringInsert: false,
+      ).withConverter<StoredPath?>(
+        $VideoMetadataExtrasTable.$converterthumbnailPathn,
+      );
   static const VerificationMeta _durationMsMeta = const VerificationMeta(
     'durationMs',
   );
@@ -46215,15 +46282,6 @@ class $VideoMetadataExtrasTable extends VideoMetadataExtras
         ),
       );
     }
-    if (data.containsKey('thumbnail_path')) {
-      context.handle(
-        _thumbnailPathMeta,
-        thumbnailPath.isAcceptableOrUnknown(
-          data['thumbnail_path']!,
-          _thumbnailPathMeta,
-        ),
-      );
-    }
     if (data.containsKey('duration_ms')) {
       context.handle(
         _durationMsMeta,
@@ -46318,9 +46376,11 @@ class $VideoMetadataExtrasTable extends VideoMetadataExtras
         DriftSqlType.string,
         data['${effectivePrefix}thumbnail_url'],
       ),
-      thumbnailPath: attachedDatabase.typeMapping.read(
-        DriftSqlType.string,
-        data['${effectivePrefix}thumbnail_path'],
+      thumbnailPath: $VideoMetadataExtrasTable.$converterthumbnailPathn.fromSql(
+        attachedDatabase.typeMapping.read(
+          DriftSqlType.string,
+          data['${effectivePrefix}thumbnail_path'],
+        ),
       ),
       durationMs: attachedDatabase.typeMapping.read(
         DriftSqlType.int,
@@ -46353,6 +46413,11 @@ class $VideoMetadataExtrasTable extends VideoMetadataExtras
   $VideoMetadataExtrasTable createAlias(String alias) {
     return $VideoMetadataExtrasTable(attachedDatabase, alias);
   }
+
+  static TypeConverter<StoredPath, String> $converterthumbnailPath =
+      const StoredPathConverter();
+  static TypeConverter<StoredPath?, String?> $converterthumbnailPathn =
+      NullAwareTypeConverter.wrap($converterthumbnailPath);
 }
 
 class VideoMetadataExtraRow extends DataClass
@@ -46371,7 +46436,7 @@ class VideoMetadataExtraRow extends DataClass
   final String? site;
   final String? remoteUrl;
   final String? thumbnailUrl;
-  final String? thumbnailPath;
+  final StoredPath? thumbnailPath;
   final int? durationMs;
   final bool official;
   final String? language;
@@ -46425,7 +46490,9 @@ class VideoMetadataExtraRow extends DataClass
       map['thumbnail_url'] = Variable<String>(thumbnailUrl);
     }
     if (!nullToAbsent || thumbnailPath != null) {
-      map['thumbnail_path'] = Variable<String>(thumbnailPath);
+      map['thumbnail_path'] = Variable<String>(
+        $VideoMetadataExtrasTable.$converterthumbnailPathn.toSql(thumbnailPath),
+      );
     }
     if (!nullToAbsent || durationMs != null) {
       map['duration_ms'] = Variable<int>(durationMs);
@@ -46500,7 +46567,7 @@ class VideoMetadataExtraRow extends DataClass
       site: serializer.fromJson<String?>(json['site']),
       remoteUrl: serializer.fromJson<String?>(json['remoteUrl']),
       thumbnailUrl: serializer.fromJson<String?>(json['thumbnailUrl']),
-      thumbnailPath: serializer.fromJson<String?>(json['thumbnailPath']),
+      thumbnailPath: serializer.fromJson<StoredPath?>(json['thumbnailPath']),
       durationMs: serializer.fromJson<int?>(json['durationMs']),
       official: serializer.fromJson<bool>(json['official']),
       language: serializer.fromJson<String?>(json['language']),
@@ -46524,7 +46591,7 @@ class VideoMetadataExtraRow extends DataClass
       'site': serializer.toJson<String?>(site),
       'remoteUrl': serializer.toJson<String?>(remoteUrl),
       'thumbnailUrl': serializer.toJson<String?>(thumbnailUrl),
-      'thumbnailPath': serializer.toJson<String?>(thumbnailPath),
+      'thumbnailPath': serializer.toJson<StoredPath?>(thumbnailPath),
       'durationMs': serializer.toJson<int?>(durationMs),
       'official': serializer.toJson<bool>(official),
       'language': serializer.toJson<String?>(language),
@@ -46546,7 +46613,7 @@ class VideoMetadataExtraRow extends DataClass
     Value<String?> site = const Value.absent(),
     Value<String?> remoteUrl = const Value.absent(),
     Value<String?> thumbnailUrl = const Value.absent(),
-    Value<String?> thumbnailPath = const Value.absent(),
+    Value<StoredPath?> thumbnailPath = const Value.absent(),
     Value<int?> durationMs = const Value.absent(),
     bool? official,
     Value<String?> language = const Value.absent(),
@@ -46695,7 +46762,7 @@ class VideoMetadataExtrasCompanion
   final Value<String?> site;
   final Value<String?> remoteUrl;
   final Value<String?> thumbnailUrl;
-  final Value<String?> thumbnailPath;
+  final Value<StoredPath?> thumbnailPath;
   final Value<int?> durationMs;
   final Value<bool> official;
   final Value<String?> language;
@@ -46806,7 +46873,7 @@ class VideoMetadataExtrasCompanion
     Value<String?>? site,
     Value<String?>? remoteUrl,
     Value<String?>? thumbnailUrl,
-    Value<String?>? thumbnailPath,
+    Value<StoredPath?>? thumbnailPath,
     Value<int?>? durationMs,
     Value<bool>? official,
     Value<String?>? language,
@@ -46875,7 +46942,11 @@ class VideoMetadataExtrasCompanion
       map['thumbnail_url'] = Variable<String>(thumbnailUrl.value);
     }
     if (thumbnailPath.present) {
-      map['thumbnail_path'] = Variable<String>(thumbnailPath.value);
+      map['thumbnail_path'] = Variable<String>(
+        $VideoMetadataExtrasTable.$converterthumbnailPathn.toSql(
+          thumbnailPath.value,
+        ),
+      );
     }
     if (durationMs.present) {
       map['duration_ms'] = Variable<int>(durationMs.value);
@@ -48764,16 +48835,16 @@ class $VideoSidecarArtifactsTable extends VideoSidecarArtifacts
     type: DriftSqlType.string,
     requiredDuringInsert: true,
   );
-  static const VerificationMeta _pathMeta = const VerificationMeta('path');
   @override
-  late final GeneratedColumn<String> path = GeneratedColumn<String>(
-    'path',
-    aliasedName,
-    false,
-    type: DriftSqlType.string,
-    requiredDuringInsert: true,
-    defaultConstraints: GeneratedColumn.constraintIsAlways('UNIQUE'),
-  );
+  late final GeneratedColumnWithTypeConverter<StoredPath, String> path =
+      GeneratedColumn<String>(
+        'path',
+        aliasedName,
+        false,
+        type: DriftSqlType.string,
+        requiredDuringInsert: true,
+        defaultConstraints: GeneratedColumn.constraintIsAlways('UNIQUE'),
+      ).withConverter<StoredPath>($VideoSidecarArtifactsTable.$converterpath);
   static const VerificationMeta _sha256Meta = const VerificationMeta('sha256');
   @override
   late final GeneratedColumn<String> sha256 = GeneratedColumn<String>(
@@ -48911,14 +48982,6 @@ class $VideoSidecarArtifactsTable extends VideoSidecarArtifacts
     } else if (isInserting) {
       context.missing(_artifactKindMeta);
     }
-    if (data.containsKey('path')) {
-      context.handle(
-        _pathMeta,
-        path.isAcceptableOrUnknown(data['path']!, _pathMeta),
-      );
-    } else if (isInserting) {
-      context.missing(_pathMeta);
-    }
     if (data.containsKey('sha256')) {
       context.handle(
         _sha256Meta,
@@ -49011,10 +49074,12 @@ class $VideoSidecarArtifactsTable extends VideoSidecarArtifacts
         DriftSqlType.string,
         data['${effectivePrefix}artifact_kind'],
       )!,
-      path: attachedDatabase.typeMapping.read(
-        DriftSqlType.string,
-        data['${effectivePrefix}path'],
-      )!,
+      path: $VideoSidecarArtifactsTable.$converterpath.fromSql(
+        attachedDatabase.typeMapping.read(
+          DriftSqlType.string,
+          data['${effectivePrefix}path'],
+        )!,
+      ),
       sha256: attachedDatabase.typeMapping.read(
         DriftSqlType.string,
         data['${effectivePrefix}sha256'],
@@ -49046,6 +49111,9 @@ class $VideoSidecarArtifactsTable extends VideoSidecarArtifacts
   $VideoSidecarArtifactsTable createAlias(String alias) {
     return $VideoSidecarArtifactsTable(attachedDatabase, alias);
   }
+
+  static TypeConverter<StoredPath, String> $converterpath =
+      const StoredPathConverter();
 }
 
 class VideoSidecarArtifactRow extends DataClass
@@ -49061,7 +49129,7 @@ class VideoSidecarArtifactRow extends DataClass
   final String artifactKind;
 
   /// 规范绝对路径；同一个物理 sidecar 只保留一条所有权记录。
-  final String path;
+  final StoredPath path;
   final String sha256;
   final int? fileSize;
   final String generatorVersion;
@@ -49104,7 +49172,11 @@ class VideoSidecarArtifactRow extends DataClass
       map['episode_id'] = Variable<int>(episodeId);
     }
     map['artifact_kind'] = Variable<String>(artifactKind);
-    map['path'] = Variable<String>(path);
+    {
+      map['path'] = Variable<String>(
+        $VideoSidecarArtifactsTable.$converterpath.toSql(path),
+      );
+    }
     map['sha256'] = Variable<String>(sha256);
     if (!nullToAbsent || fileSize != null) {
       map['file_size'] = Variable<int>(fileSize);
@@ -49160,7 +49232,7 @@ class VideoSidecarArtifactRow extends DataClass
       seasonId: serializer.fromJson<int?>(json['seasonId']),
       episodeId: serializer.fromJson<int?>(json['episodeId']),
       artifactKind: serializer.fromJson<String>(json['artifactKind']),
-      path: serializer.fromJson<String>(json['path']),
+      path: serializer.fromJson<StoredPath>(json['path']),
       sha256: serializer.fromJson<String>(json['sha256']),
       fileSize: serializer.fromJson<int?>(json['fileSize']),
       generatorVersion: serializer.fromJson<String>(json['generatorVersion']),
@@ -49180,7 +49252,7 @@ class VideoSidecarArtifactRow extends DataClass
       'seasonId': serializer.toJson<int?>(seasonId),
       'episodeId': serializer.toJson<int?>(episodeId),
       'artifactKind': serializer.toJson<String>(artifactKind),
-      'path': serializer.toJson<String>(path),
+      'path': serializer.toJson<StoredPath>(path),
       'sha256': serializer.toJson<String>(sha256),
       'fileSize': serializer.toJson<int?>(fileSize),
       'generatorVersion': serializer.toJson<String>(generatorVersion),
@@ -49198,7 +49270,7 @@ class VideoSidecarArtifactRow extends DataClass
     Value<int?> seasonId = const Value.absent(),
     Value<int?> episodeId = const Value.absent(),
     String? artifactKind,
-    String? path,
+    StoredPath? path,
     String? sha256,
     Value<int?> fileSize = const Value.absent(),
     String? generatorVersion,
@@ -49315,7 +49387,7 @@ class VideoSidecarArtifactsCompanion
   final Value<int?> seasonId;
   final Value<int?> episodeId;
   final Value<String> artifactKind;
-  final Value<String> path;
+  final Value<StoredPath> path;
   final Value<String> sha256;
   final Value<int?> fileSize;
   final Value<String> generatorVersion;
@@ -49346,7 +49418,7 @@ class VideoSidecarArtifactsCompanion
     this.seasonId = const Value.absent(),
     this.episodeId = const Value.absent(),
     required String artifactKind,
-    required String path,
+    required StoredPath path,
     required String sha256,
     this.fileSize = const Value.absent(),
     required String generatorVersion,
@@ -49402,7 +49474,7 @@ class VideoSidecarArtifactsCompanion
     Value<int?>? seasonId,
     Value<int?>? episodeId,
     Value<String>? artifactKind,
-    Value<String>? path,
+    Value<StoredPath>? path,
     Value<String>? sha256,
     Value<int?>? fileSize,
     Value<String>? generatorVersion,
@@ -49453,7 +49525,9 @@ class VideoSidecarArtifactsCompanion
       map['artifact_kind'] = Variable<String>(artifactKind.value);
     }
     if (path.present) {
-      map['path'] = Variable<String>(path.value);
+      map['path'] = Variable<String>(
+        $VideoSidecarArtifactsTable.$converterpath.toSql(path.value),
+      );
     }
     if (sha256.present) {
       map['sha256'] = Variable<String>(sha256.value);
@@ -49769,17 +49843,18 @@ class $VideoDownloadJobsTable extends VideoDownloadJobs
     requiredDuringInsert: false,
     defaultValue: const Constant('bestEffort'),
   );
-  static const VerificationMeta _observedSavePathMeta = const VerificationMeta(
-    'observedSavePath',
-  );
   @override
-  late final GeneratedColumn<String> observedSavePath = GeneratedColumn<String>(
-    'observed_save_path',
-    aliasedName,
-    true,
-    type: DriftSqlType.string,
-    requiredDuringInsert: false,
-  );
+  late final GeneratedColumnWithTypeConverter<StoredPath?, String>
+  observedSavePath =
+      GeneratedColumn<String>(
+        'observed_save_path',
+        aliasedName,
+        true,
+        type: DriftSqlType.string,
+        requiredDuringInsert: false,
+      ).withConverter<StoredPath?>(
+        $VideoDownloadJobsTable.$converterobservedSavePathn,
+      );
   static const VerificationMeta _targetRelativeRootMeta =
       const VerificationMeta('targetRelativeRoot');
   @override
@@ -50195,15 +50270,6 @@ class $VideoDownloadJobsTable extends VideoDownloadJobs
         ),
       );
     }
-    if (data.containsKey('observed_save_path')) {
-      context.handle(
-        _observedSavePathMeta,
-        observedSavePath.isAcceptableOrUnknown(
-          data['observed_save_path']!,
-          _observedSavePathMeta,
-        ),
-      );
-    }
     if (data.containsKey('target_relative_root')) {
       context.handle(
         _targetRelativeRootMeta,
@@ -50418,10 +50484,13 @@ class $VideoDownloadJobsTable extends VideoDownloadJobs
         DriftSqlType.string,
         data['${effectivePrefix}subtitle_policy'],
       )!,
-      observedSavePath: attachedDatabase.typeMapping.read(
-        DriftSqlType.string,
-        data['${effectivePrefix}observed_save_path'],
-      ),
+      observedSavePath: $VideoDownloadJobsTable.$converterobservedSavePathn
+          .fromSql(
+            attachedDatabase.typeMapping.read(
+              DriftSqlType.string,
+              data['${effectivePrefix}observed_save_path'],
+            ),
+          ),
       targetRelativeRoot: attachedDatabase.typeMapping.read(
         DriftSqlType.string,
         data['${effectivePrefix}target_relative_root'],
@@ -50485,6 +50554,11 @@ class $VideoDownloadJobsTable extends VideoDownloadJobs
   $VideoDownloadJobsTable createAlias(String alias) {
     return $VideoDownloadJobsTable(attachedDatabase, alias);
   }
+
+  static TypeConverter<StoredPath, String> $converterobservedSavePath =
+      const StoredPathConverter();
+  static TypeConverter<StoredPath?, String?> $converterobservedSavePathn =
+      NullAwareTypeConverter.wrap($converterobservedSavePath);
 }
 
 class VideoDownloadJobRow extends DataClass
@@ -50534,7 +50608,7 @@ class VideoDownloadJobRow extends DataClass
   final String subtitlePolicy;
 
   /// 下载后端观察到的保存根与最终应落到 source library 下的相对根。
-  final String? observedSavePath;
+  final StoredPath? observedSavePath;
   final String? targetRelativeRoot;
   final String lifecycle;
   final String stage;
@@ -50650,7 +50724,11 @@ class VideoDownloadJobRow extends DataClass
     map['organization_policy'] = Variable<String>(organizationPolicy);
     map['subtitle_policy'] = Variable<String>(subtitlePolicy);
     if (!nullToAbsent || observedSavePath != null) {
-      map['observed_save_path'] = Variable<String>(observedSavePath);
+      map['observed_save_path'] = Variable<String>(
+        $VideoDownloadJobsTable.$converterobservedSavePathn.toSql(
+          observedSavePath,
+        ),
+      );
     }
     if (!nullToAbsent || targetRelativeRoot != null) {
       map['target_relative_root'] = Variable<String>(targetRelativeRoot);
@@ -50803,7 +50881,9 @@ class VideoDownloadJobRow extends DataClass
         json['organizationPolicy'],
       ),
       subtitlePolicy: serializer.fromJson<String>(json['subtitlePolicy']),
-      observedSavePath: serializer.fromJson<String?>(json['observedSavePath']),
+      observedSavePath: serializer.fromJson<StoredPath?>(
+        json['observedSavePath'],
+      ),
       targetRelativeRoot: serializer.fromJson<String?>(
         json['targetRelativeRoot'],
       ),
@@ -50850,7 +50930,7 @@ class VideoDownloadJobRow extends DataClass
       'collectionId': serializer.toJson<int?>(collectionId),
       'organizationPolicy': serializer.toJson<String>(organizationPolicy),
       'subtitlePolicy': serializer.toJson<String>(subtitlePolicy),
-      'observedSavePath': serializer.toJson<String?>(observedSavePath),
+      'observedSavePath': serializer.toJson<StoredPath?>(observedSavePath),
       'targetRelativeRoot': serializer.toJson<String?>(targetRelativeRoot),
       'lifecycle': serializer.toJson<String>(lifecycle),
       'stage': serializer.toJson<String>(stage),
@@ -50893,7 +50973,7 @@ class VideoDownloadJobRow extends DataClass
     Value<int?> collectionId = const Value.absent(),
     String? organizationPolicy,
     String? subtitlePolicy,
-    Value<String?> observedSavePath = const Value.absent(),
+    Value<StoredPath?> observedSavePath = const Value.absent(),
     Value<String?> targetRelativeRoot = const Value.absent(),
     String? lifecycle,
     String? stage,
@@ -51219,7 +51299,7 @@ class VideoDownloadJobsCompanion extends UpdateCompanion<VideoDownloadJobRow> {
   final Value<int?> collectionId;
   final Value<String> organizationPolicy;
   final Value<String> subtitlePolicy;
-  final Value<String?> observedSavePath;
+  final Value<StoredPath?> observedSavePath;
   final Value<String?> targetRelativeRoot;
   final Value<String> lifecycle;
   final Value<String> stage;
@@ -51440,7 +51520,7 @@ class VideoDownloadJobsCompanion extends UpdateCompanion<VideoDownloadJobRow> {
     Value<int?>? collectionId,
     Value<String>? organizationPolicy,
     Value<String>? subtitlePolicy,
-    Value<String?>? observedSavePath,
+    Value<StoredPath?>? observedSavePath,
     Value<String?>? targetRelativeRoot,
     Value<String>? lifecycle,
     Value<String>? stage,
@@ -51577,7 +51657,11 @@ class VideoDownloadJobsCompanion extends UpdateCompanion<VideoDownloadJobRow> {
       map['subtitle_policy'] = Variable<String>(subtitlePolicy.value);
     }
     if (observedSavePath.present) {
-      map['observed_save_path'] = Variable<String>(observedSavePath.value);
+      map['observed_save_path'] = Variable<String>(
+        $VideoDownloadJobsTable.$converterobservedSavePathn.toSql(
+          observedSavePath.value,
+        ),
+      );
     }
     if (targetRelativeRoot.present) {
       map['target_relative_root'] = Variable<String>(targetRelativeRoot.value);
@@ -51750,17 +51834,17 @@ class $VideoDownloadJobFilesTable extends VideoDownloadJobFiles
         type: DriftSqlType.string,
         requiredDuringInsert: false,
       );
-  static const VerificationMeta _finalAbsolutePathMeta = const VerificationMeta(
-    'finalAbsolutePath',
-  );
   @override
-  late final GeneratedColumn<String> finalAbsolutePath =
+  late final GeneratedColumnWithTypeConverter<StoredPath?, String>
+  finalAbsolutePath =
       GeneratedColumn<String>(
         'final_absolute_path',
         aliasedName,
         true,
         type: DriftSqlType.string,
         requiredDuringInsert: false,
+      ).withConverter<StoredPath?>(
+        $VideoDownloadJobFilesTable.$converterfinalAbsolutePathn,
       );
   static const VerificationMeta _kindMeta = const VerificationMeta('kind');
   @override
@@ -51941,15 +52025,6 @@ class $VideoDownloadJobFilesTable extends VideoDownloadJobFiles
         ),
       );
     }
-    if (data.containsKey('final_absolute_path')) {
-      context.handle(
-        _finalAbsolutePathMeta,
-        finalAbsolutePath.isAcceptableOrUnknown(
-          data['final_absolute_path']!,
-          _finalAbsolutePathMeta,
-        ),
-      );
-    }
     if (data.containsKey('kind')) {
       context.handle(
         _kindMeta,
@@ -52049,10 +52124,14 @@ class $VideoDownloadJobFilesTable extends VideoDownloadJobFiles
         DriftSqlType.string,
         data['${effectivePrefix}target_relative_path'],
       ),
-      finalAbsolutePath: attachedDatabase.typeMapping.read(
-        DriftSqlType.string,
-        data['${effectivePrefix}final_absolute_path'],
-      ),
+      finalAbsolutePath: $VideoDownloadJobFilesTable
+          .$converterfinalAbsolutePathn
+          .fromSql(
+            attachedDatabase.typeMapping.read(
+              DriftSqlType.string,
+              data['${effectivePrefix}final_absolute_path'],
+            ),
+          ),
       kind: attachedDatabase.typeMapping.read(
         DriftSqlType.string,
         data['${effectivePrefix}kind'],
@@ -52096,6 +52175,11 @@ class $VideoDownloadJobFilesTable extends VideoDownloadJobFiles
   $VideoDownloadJobFilesTable createAlias(String alias) {
     return $VideoDownloadJobFilesTable(attachedDatabase, alias);
   }
+
+  static TypeConverter<StoredPath, String> $converterfinalAbsolutePath =
+      const StoredPathConverter();
+  static TypeConverter<StoredPath?, String?> $converterfinalAbsolutePathn =
+      NullAwareTypeConverter.wrap($converterfinalAbsolutePath);
 }
 
 class VideoDownloadJobFileRow extends DataClass
@@ -52106,7 +52190,7 @@ class VideoDownloadJobFileRow extends DataClass
   final String originalRelativePath;
   final String currentRelativePath;
   final String? targetRelativePath;
-  final String? finalAbsolutePath;
+  final StoredPath? finalAbsolutePath;
   final String kind;
   final int? season;
   final int? episode;
@@ -52148,7 +52232,11 @@ class VideoDownloadJobFileRow extends DataClass
       map['target_relative_path'] = Variable<String>(targetRelativePath);
     }
     if (!nullToAbsent || finalAbsolutePath != null) {
-      map['final_absolute_path'] = Variable<String>(finalAbsolutePath);
+      map['final_absolute_path'] = Variable<String>(
+        $VideoDownloadJobFilesTable.$converterfinalAbsolutePathn.toSql(
+          finalAbsolutePath,
+        ),
+      );
     }
     map['kind'] = Variable<String>(kind);
     if (!nullToAbsent || season != null) {
@@ -52223,7 +52311,7 @@ class VideoDownloadJobFileRow extends DataClass
       targetRelativePath: serializer.fromJson<String?>(
         json['targetRelativePath'],
       ),
-      finalAbsolutePath: serializer.fromJson<String?>(
+      finalAbsolutePath: serializer.fromJson<StoredPath?>(
         json['finalAbsolutePath'],
       ),
       kind: serializer.fromJson<String>(json['kind']),
@@ -52247,7 +52335,7 @@ class VideoDownloadJobFileRow extends DataClass
       'originalRelativePath': serializer.toJson<String>(originalRelativePath),
       'currentRelativePath': serializer.toJson<String>(currentRelativePath),
       'targetRelativePath': serializer.toJson<String?>(targetRelativePath),
-      'finalAbsolutePath': serializer.toJson<String?>(finalAbsolutePath),
+      'finalAbsolutePath': serializer.toJson<StoredPath?>(finalAbsolutePath),
       'kind': serializer.toJson<String>(kind),
       'season': serializer.toJson<int?>(season),
       'episode': serializer.toJson<int?>(episode),
@@ -52267,7 +52355,7 @@ class VideoDownloadJobFileRow extends DataClass
     String? originalRelativePath,
     String? currentRelativePath,
     Value<String?> targetRelativePath = const Value.absent(),
-    Value<String?> finalAbsolutePath = const Value.absent(),
+    Value<StoredPath?> finalAbsolutePath = const Value.absent(),
     String? kind,
     Value<int?> season = const Value.absent(),
     Value<int?> episode = const Value.absent(),
@@ -52406,7 +52494,7 @@ class VideoDownloadJobFilesCompanion
   final Value<String> originalRelativePath;
   final Value<String> currentRelativePath;
   final Value<String?> targetRelativePath;
-  final Value<String?> finalAbsolutePath;
+  final Value<StoredPath?> finalAbsolutePath;
   final Value<String> kind;
   final Value<int?> season;
   final Value<int?> episode;
@@ -52504,7 +52592,7 @@ class VideoDownloadJobFilesCompanion
     Value<String>? originalRelativePath,
     Value<String>? currentRelativePath,
     Value<String?>? targetRelativePath,
-    Value<String?>? finalAbsolutePath,
+    Value<StoredPath?>? finalAbsolutePath,
     Value<String>? kind,
     Value<int?>? season,
     Value<int?>? episode,
@@ -52561,7 +52649,11 @@ class VideoDownloadJobFilesCompanion
       map['target_relative_path'] = Variable<String>(targetRelativePath.value);
     }
     if (finalAbsolutePath.present) {
-      map['final_absolute_path'] = Variable<String>(finalAbsolutePath.value);
+      map['final_absolute_path'] = Variable<String>(
+        $VideoDownloadJobFilesTable.$converterfinalAbsolutePathn.toSql(
+          finalAbsolutePath.value,
+        ),
+      );
     }
     if (kind.present) {
       map['kind'] = Variable<String>(kind.value);
@@ -52728,28 +52820,28 @@ class $VideoDownloadJobSubtitlesTable extends VideoDownloadJobSubtitles
     type: DriftSqlType.string,
     requiredDuringInsert: false,
   );
-  static const VerificationMeta _stagedPathMeta = const VerificationMeta(
-    'stagedPath',
-  );
   @override
-  late final GeneratedColumn<String> stagedPath = GeneratedColumn<String>(
-    'staged_path',
-    aliasedName,
-    true,
-    type: DriftSqlType.string,
-    requiredDuringInsert: false,
-  );
-  static const VerificationMeta _finalPathMeta = const VerificationMeta(
-    'finalPath',
-  );
+  late final GeneratedColumnWithTypeConverter<StoredPath?, String> stagedPath =
+      GeneratedColumn<String>(
+        'staged_path',
+        aliasedName,
+        true,
+        type: DriftSqlType.string,
+        requiredDuringInsert: false,
+      ).withConverter<StoredPath?>(
+        $VideoDownloadJobSubtitlesTable.$converterstagedPathn,
+      );
   @override
-  late final GeneratedColumn<String> finalPath = GeneratedColumn<String>(
-    'final_path',
-    aliasedName,
-    true,
-    type: DriftSqlType.string,
-    requiredDuringInsert: false,
-  );
+  late final GeneratedColumnWithTypeConverter<StoredPath?, String> finalPath =
+      GeneratedColumn<String>(
+        'final_path',
+        aliasedName,
+        true,
+        type: DriftSqlType.string,
+        requiredDuringInsert: false,
+      ).withConverter<StoredPath?>(
+        $VideoDownloadJobSubtitlesTable.$converterfinalPathn,
+      );
   static const VerificationMeta _statusMeta = const VerificationMeta('status');
   @override
   late final GeneratedColumn<String> status = GeneratedColumn<String>(
@@ -52887,18 +52979,6 @@ class $VideoDownloadJobSubtitlesTable extends VideoDownloadJobSubtitles
         ),
       );
     }
-    if (data.containsKey('staged_path')) {
-      context.handle(
-        _stagedPathMeta,
-        stagedPath.isAcceptableOrUnknown(data['staged_path']!, _stagedPathMeta),
-      );
-    }
-    if (data.containsKey('final_path')) {
-      context.handle(
-        _finalPathMeta,
-        finalPath.isAcceptableOrUnknown(data['final_path']!, _finalPathMeta),
-      );
-    }
     if (data.containsKey('status')) {
       context.handle(
         _statusMeta,
@@ -52975,13 +53055,17 @@ class $VideoDownloadJobSubtitlesTable extends VideoDownloadJobSubtitles
         DriftSqlType.string,
         data['${effectivePrefix}original_file_name'],
       ),
-      stagedPath: attachedDatabase.typeMapping.read(
-        DriftSqlType.string,
-        data['${effectivePrefix}staged_path'],
+      stagedPath: $VideoDownloadJobSubtitlesTable.$converterstagedPathn.fromSql(
+        attachedDatabase.typeMapping.read(
+          DriftSqlType.string,
+          data['${effectivePrefix}staged_path'],
+        ),
       ),
-      finalPath: attachedDatabase.typeMapping.read(
-        DriftSqlType.string,
-        data['${effectivePrefix}final_path'],
+      finalPath: $VideoDownloadJobSubtitlesTable.$converterfinalPathn.fromSql(
+        attachedDatabase.typeMapping.read(
+          DriftSqlType.string,
+          data['${effectivePrefix}final_path'],
+        ),
       ),
       status: attachedDatabase.typeMapping.read(
         DriftSqlType.string,
@@ -53006,6 +53090,15 @@ class $VideoDownloadJobSubtitlesTable extends VideoDownloadJobSubtitles
   $VideoDownloadJobSubtitlesTable createAlias(String alias) {
     return $VideoDownloadJobSubtitlesTable(attachedDatabase, alias);
   }
+
+  static TypeConverter<StoredPath, String> $converterstagedPath =
+      const StoredPathConverter();
+  static TypeConverter<StoredPath?, String?> $converterstagedPathn =
+      NullAwareTypeConverter.wrap($converterstagedPath);
+  static TypeConverter<StoredPath, String> $converterfinalPath =
+      const StoredPathConverter();
+  static TypeConverter<StoredPath?, String?> $converterfinalPathn =
+      NullAwareTypeConverter.wrap($converterfinalPath);
 }
 
 class VideoDownloadJobSubtitleRow extends DataClass
@@ -53019,8 +53112,8 @@ class VideoDownloadJobSubtitleRow extends DataClass
   final int? season;
   final int? episode;
   final String? originalFileName;
-  final String? stagedPath;
-  final String? finalPath;
+  final StoredPath? stagedPath;
+  final StoredPath? finalPath;
   final String status;
   final String? error;
   final int createdAt;
@@ -53067,10 +53160,14 @@ class VideoDownloadJobSubtitleRow extends DataClass
       map['original_file_name'] = Variable<String>(originalFileName);
     }
     if (!nullToAbsent || stagedPath != null) {
-      map['staged_path'] = Variable<String>(stagedPath);
+      map['staged_path'] = Variable<String>(
+        $VideoDownloadJobSubtitlesTable.$converterstagedPathn.toSql(stagedPath),
+      );
     }
     if (!nullToAbsent || finalPath != null) {
-      map['final_path'] = Variable<String>(finalPath);
+      map['final_path'] = Variable<String>(
+        $VideoDownloadJobSubtitlesTable.$converterfinalPathn.toSql(finalPath),
+      );
     }
     map['status'] = Variable<String>(status);
     if (!nullToAbsent || error != null) {
@@ -53136,8 +53233,8 @@ class VideoDownloadJobSubtitleRow extends DataClass
       season: serializer.fromJson<int?>(json['season']),
       episode: serializer.fromJson<int?>(json['episode']),
       originalFileName: serializer.fromJson<String?>(json['originalFileName']),
-      stagedPath: serializer.fromJson<String?>(json['stagedPath']),
-      finalPath: serializer.fromJson<String?>(json['finalPath']),
+      stagedPath: serializer.fromJson<StoredPath?>(json['stagedPath']),
+      finalPath: serializer.fromJson<StoredPath?>(json['finalPath']),
       status: serializer.fromJson<String>(json['status']),
       error: serializer.fromJson<String?>(json['error']),
       createdAt: serializer.fromJson<int>(json['createdAt']),
@@ -53157,8 +53254,8 @@ class VideoDownloadJobSubtitleRow extends DataClass
       'season': serializer.toJson<int?>(season),
       'episode': serializer.toJson<int?>(episode),
       'originalFileName': serializer.toJson<String?>(originalFileName),
-      'stagedPath': serializer.toJson<String?>(stagedPath),
-      'finalPath': serializer.toJson<String?>(finalPath),
+      'stagedPath': serializer.toJson<StoredPath?>(stagedPath),
+      'finalPath': serializer.toJson<StoredPath?>(finalPath),
       'status': serializer.toJson<String>(status),
       'error': serializer.toJson<String?>(error),
       'createdAt': serializer.toJson<int>(createdAt),
@@ -53176,8 +53273,8 @@ class VideoDownloadJobSubtitleRow extends DataClass
     Value<int?> season = const Value.absent(),
     Value<int?> episode = const Value.absent(),
     Value<String?> originalFileName = const Value.absent(),
-    Value<String?> stagedPath = const Value.absent(),
-    Value<String?> finalPath = const Value.absent(),
+    Value<StoredPath?> stagedPath = const Value.absent(),
+    Value<StoredPath?> finalPath = const Value.absent(),
     String? status,
     Value<String?> error = const Value.absent(),
     int? createdAt,
@@ -53305,8 +53402,8 @@ class VideoDownloadJobSubtitlesCompanion
   final Value<int?> season;
   final Value<int?> episode;
   final Value<String?> originalFileName;
-  final Value<String?> stagedPath;
-  final Value<String?> finalPath;
+  final Value<StoredPath?> stagedPath;
+  final Value<StoredPath?> finalPath;
   final Value<String> status;
   final Value<String?> error;
   final Value<int> createdAt;
@@ -53401,8 +53498,8 @@ class VideoDownloadJobSubtitlesCompanion
     Value<int?>? season,
     Value<int?>? episode,
     Value<String?>? originalFileName,
-    Value<String?>? stagedPath,
-    Value<String?>? finalPath,
+    Value<StoredPath?>? stagedPath,
+    Value<StoredPath?>? finalPath,
     Value<String>? status,
     Value<String?>? error,
     Value<int>? createdAt,
@@ -53460,10 +53557,18 @@ class VideoDownloadJobSubtitlesCompanion
       map['original_file_name'] = Variable<String>(originalFileName.value);
     }
     if (stagedPath.present) {
-      map['staged_path'] = Variable<String>(stagedPath.value);
+      map['staged_path'] = Variable<String>(
+        $VideoDownloadJobSubtitlesTable.$converterstagedPathn.toSql(
+          stagedPath.value,
+        ),
+      );
     }
     if (finalPath.present) {
-      map['final_path'] = Variable<String>(finalPath.value);
+      map['final_path'] = Variable<String>(
+        $VideoDownloadJobSubtitlesTable.$converterfinalPathn.toSql(
+          finalPath.value,
+        ),
+      );
     }
     if (status.present) {
       map['status'] = Variable<String>(status.value);
@@ -58862,17 +58967,15 @@ class $VideoFileSpecsTable extends VideoFileSpecs
   final GeneratedDatabase attachedDatabase;
   final String? _alias;
   $VideoFileSpecsTable(this.attachedDatabase, [this._alias]);
-  static const VerificationMeta _filePathMeta = const VerificationMeta(
-    'filePath',
-  );
   @override
-  late final GeneratedColumn<String> filePath = GeneratedColumn<String>(
-    'file_path',
-    aliasedName,
-    false,
-    type: DriftSqlType.string,
-    requiredDuringInsert: true,
-  );
+  late final GeneratedColumnWithTypeConverter<StoredPath, String> filePath =
+      GeneratedColumn<String>(
+        'file_path',
+        aliasedName,
+        false,
+        type: DriftSqlType.string,
+        requiredDuringInsert: true,
+      ).withConverter<StoredPath>($VideoFileSpecsTable.$converterfilePath);
   static const VerificationMeta _fileSizeBytesMeta = const VerificationMeta(
     'fileSizeBytes',
   );
@@ -59103,14 +59206,6 @@ class $VideoFileSpecsTable extends VideoFileSpecs
   }) {
     final context = VerificationContext();
     final data = instance.toColumns(true);
-    if (data.containsKey('file_path')) {
-      context.handle(
-        _filePathMeta,
-        filePath.isAcceptableOrUnknown(data['file_path']!, _filePathMeta),
-      );
-    } else if (isInserting) {
-      context.missing(_filePathMeta);
-    }
     if (data.containsKey('file_size_bytes')) {
       context.handle(
         _fileSizeBytesMeta,
@@ -59269,10 +59364,12 @@ class $VideoFileSpecsTable extends VideoFileSpecs
   VideoFileSpecRow map(Map<String, dynamic> data, {String? tablePrefix}) {
     final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
     return VideoFileSpecRow(
-      filePath: attachedDatabase.typeMapping.read(
-        DriftSqlType.string,
-        data['${effectivePrefix}file_path'],
-      )!,
+      filePath: $VideoFileSpecsTable.$converterfilePath.fromSql(
+        attachedDatabase.typeMapping.read(
+          DriftSqlType.string,
+          data['${effectivePrefix}file_path'],
+        )!,
+      ),
       fileSizeBytes: attachedDatabase.typeMapping.read(
         DriftSqlType.int,
         data['${effectivePrefix}file_size_bytes'],
@@ -59352,13 +59449,16 @@ class $VideoFileSpecsTable extends VideoFileSpecs
   $VideoFileSpecsTable createAlias(String alias) {
     return $VideoFileSpecsTable(attachedDatabase, alias);
   }
+
+  static TypeConverter<StoredPath, String> $converterfilePath =
+      const StoredPathConverter();
 }
 
 class VideoFileSpecRow extends DataClass
     implements Insertable<VideoFileSpecRow> {
   /// 视频文件绝对路径 = 身份。与 `VideoBooks.videoPath` 同语义（数据根内副本 / 用户
   /// 原位外部文件两态；流 URL 不入本表——探的是本地文件）。
-  final String filePath;
+  final StoredPath filePath;
 
   /// 探测当时的文件大小（字节）。失效判据之一。
   final int fileSizeBytes;
@@ -59431,7 +59531,11 @@ class VideoFileSpecRow extends DataClass
   @override
   Map<String, Expression> toColumns(bool nullToAbsent) {
     final map = <String, Expression>{};
-    map['file_path'] = Variable<String>(filePath);
+    {
+      map['file_path'] = Variable<String>(
+        $VideoFileSpecsTable.$converterfilePath.toSql(filePath),
+      );
+    }
     map['file_size_bytes'] = Variable<int>(fileSizeBytes);
     map['file_modified_at'] = Variable<int>(fileModifiedAt);
     map['probed_at'] = Variable<int>(probedAt);
@@ -59531,7 +59635,7 @@ class VideoFileSpecRow extends DataClass
   }) {
     serializer ??= driftRuntimeOptions.defaultSerializer;
     return VideoFileSpecRow(
-      filePath: serializer.fromJson<String>(json['filePath']),
+      filePath: serializer.fromJson<StoredPath>(json['filePath']),
       fileSizeBytes: serializer.fromJson<int>(json['fileSizeBytes']),
       fileModifiedAt: serializer.fromJson<int>(json['fileModifiedAt']),
       probedAt: serializer.fromJson<int>(json['probedAt']),
@@ -59558,7 +59662,7 @@ class VideoFileSpecRow extends DataClass
   Map<String, dynamic> toJson({ValueSerializer? serializer}) {
     serializer ??= driftRuntimeOptions.defaultSerializer;
     return <String, dynamic>{
-      'filePath': serializer.toJson<String>(filePath),
+      'filePath': serializer.toJson<StoredPath>(filePath),
       'fileSizeBytes': serializer.toJson<int>(fileSizeBytes),
       'fileModifiedAt': serializer.toJson<int>(fileModifiedAt),
       'probedAt': serializer.toJson<int>(probedAt),
@@ -59581,7 +59685,7 @@ class VideoFileSpecRow extends DataClass
   }
 
   VideoFileSpecRow copyWith({
-    String? filePath,
+    StoredPath? filePath,
     int? fileSizeBytes,
     int? fileModifiedAt,
     int? probedAt,
@@ -59755,7 +59859,7 @@ class VideoFileSpecRow extends DataClass
 }
 
 class VideoFileSpecsCompanion extends UpdateCompanion<VideoFileSpecRow> {
-  final Value<String> filePath;
+  final Value<StoredPath> filePath;
   final Value<int> fileSizeBytes;
   final Value<int> fileModifiedAt;
   final Value<int> probedAt;
@@ -59798,7 +59902,7 @@ class VideoFileSpecsCompanion extends UpdateCompanion<VideoFileSpecRow> {
     this.rowid = const Value.absent(),
   });
   VideoFileSpecsCompanion.insert({
-    required String filePath,
+    required StoredPath filePath,
     required int fileSizeBytes,
     required int fileModifiedAt,
     required int probedAt,
@@ -59871,7 +59975,7 @@ class VideoFileSpecsCompanion extends UpdateCompanion<VideoFileSpecRow> {
   }
 
   VideoFileSpecsCompanion copyWith({
-    Value<String>? filePath,
+    Value<StoredPath>? filePath,
     Value<int>? fileSizeBytes,
     Value<int>? fileModifiedAt,
     Value<int>? probedAt,
@@ -59920,7 +60024,9 @@ class VideoFileSpecsCompanion extends UpdateCompanion<VideoFileSpecRow> {
   Map<String, Expression> toColumns(bool nullToAbsent) {
     final map = <String, Expression>{};
     if (filePath.present) {
-      map['file_path'] = Variable<String>(filePath.value);
+      map['file_path'] = Variable<String>(
+        $VideoFileSpecsTable.$converterfilePath.toSql(filePath.value),
+      );
     }
     if (fileSizeBytes.present) {
       map['file_size_bytes'] = Variable<int>(fileSizeBytes.value);
@@ -61624,17 +61730,17 @@ class $AnidbFileIdentitiesTable extends AnidbFileIdentities
         requiredDuringInsert: false,
         defaultValue: const Constant(''),
       );
-  static const VerificationMeta _filePathMeta = const VerificationMeta(
-    'filePath',
-  );
   @override
-  late final GeneratedColumn<String> filePath = GeneratedColumn<String>(
-    'file_path',
-    aliasedName,
-    true,
-    type: DriftSqlType.string,
-    requiredDuringInsert: false,
-  );
+  late final GeneratedColumnWithTypeConverter<StoredPath?, String> filePath =
+      GeneratedColumn<String>(
+        'file_path',
+        aliasedName,
+        true,
+        type: DriftSqlType.string,
+        requiredDuringInsert: false,
+      ).withConverter<StoredPath?>(
+        $AnidbFileIdentitiesTable.$converterfilePathn,
+      );
   static const VerificationMeta _fileModifiedAtMeta = const VerificationMeta(
     'fileModifiedAt',
   );
@@ -61882,12 +61988,6 @@ class $AnidbFileIdentitiesTable extends AnidbFileIdentities
         ),
       );
     }
-    if (data.containsKey('file_path')) {
-      context.handle(
-        _filePathMeta,
-        filePath.isAcceptableOrUnknown(data['file_path']!, _filePathMeta),
-      );
-    }
     if (data.containsKey('file_modified_at')) {
       context.handle(
         _fileModifiedAtMeta,
@@ -62018,9 +62118,11 @@ class $AnidbFileIdentitiesTable extends AnidbFileIdentities
         DriftSqlType.string,
         data['${effectivePrefix}episode_kanji_title'],
       )!,
-      filePath: attachedDatabase.typeMapping.read(
-        DriftSqlType.string,
-        data['${effectivePrefix}file_path'],
+      filePath: $AnidbFileIdentitiesTable.$converterfilePathn.fromSql(
+        attachedDatabase.typeMapping.read(
+          DriftSqlType.string,
+          data['${effectivePrefix}file_path'],
+        ),
       ),
       fileModifiedAt: attachedDatabase.typeMapping.read(
         DriftSqlType.int,
@@ -62065,6 +62167,11 @@ class $AnidbFileIdentitiesTable extends AnidbFileIdentities
   $AnidbFileIdentitiesTable createAlias(String alias) {
     return $AnidbFileIdentitiesTable(attachedDatabase, alias);
   }
+
+  static TypeConverter<StoredPath, String> $converterfilePath =
+      const StoredPathConverter();
+  static TypeConverter<StoredPath?, String?> $converterfilePathn =
+      NullAwareTypeConverter.wrap($converterfilePath);
 }
 
 class AnidbFileIdentityRow extends DataClass
@@ -62081,7 +62188,7 @@ class AnidbFileIdentityRow extends DataClass
   final String episodeTitle;
   final String episodeRomajiTitle;
   final String episodeKanjiTitle;
-  final String? filePath;
+  final StoredPath? filePath;
   final int? fileModifiedAt;
 
   /// v108：AniDB FILE 回 320「未收录」的连续复查次数，对齐 Shoko
@@ -62155,7 +62262,9 @@ class AnidbFileIdentityRow extends DataClass
     map['episode_romaji_title'] = Variable<String>(episodeRomajiTitle);
     map['episode_kanji_title'] = Variable<String>(episodeKanjiTitle);
     if (!nullToAbsent || filePath != null) {
-      map['file_path'] = Variable<String>(filePath);
+      map['file_path'] = Variable<String>(
+        $AnidbFileIdentitiesTable.$converterfilePathn.toSql(filePath),
+      );
     }
     if (!nullToAbsent || fileModifiedAt != null) {
       map['file_modified_at'] = Variable<int>(fileModifiedAt);
@@ -62232,7 +62341,7 @@ class AnidbFileIdentityRow extends DataClass
         json['episodeRomajiTitle'],
       ),
       episodeKanjiTitle: serializer.fromJson<String>(json['episodeKanjiTitle']),
-      filePath: serializer.fromJson<String?>(json['filePath']),
+      filePath: serializer.fromJson<StoredPath?>(json['filePath']),
       fileModifiedAt: serializer.fromJson<int?>(json['fileModifiedAt']),
       missAttempts: serializer.fromJson<int>(json['missAttempts']),
       episodeAiredAt: serializer.fromJson<int?>(json['episodeAiredAt']),
@@ -62260,7 +62369,7 @@ class AnidbFileIdentityRow extends DataClass
       'episodeTitle': serializer.toJson<String>(episodeTitle),
       'episodeRomajiTitle': serializer.toJson<String>(episodeRomajiTitle),
       'episodeKanjiTitle': serializer.toJson<String>(episodeKanjiTitle),
-      'filePath': serializer.toJson<String?>(filePath),
+      'filePath': serializer.toJson<StoredPath?>(filePath),
       'fileModifiedAt': serializer.toJson<int?>(fileModifiedAt),
       'missAttempts': serializer.toJson<int>(missAttempts),
       'episodeAiredAt': serializer.toJson<int?>(episodeAiredAt),
@@ -62286,7 +62395,7 @@ class AnidbFileIdentityRow extends DataClass
     String? episodeTitle,
     String? episodeRomajiTitle,
     String? episodeKanjiTitle,
-    Value<String?> filePath = const Value.absent(),
+    Value<StoredPath?> filePath = const Value.absent(),
     Value<int?> fileModifiedAt = const Value.absent(),
     int? missAttempts,
     Value<int?> episodeAiredAt = const Value.absent(),
@@ -62481,7 +62590,7 @@ class AnidbFileIdentitiesCompanion
   final Value<String> episodeTitle;
   final Value<String> episodeRomajiTitle;
   final Value<String> episodeKanjiTitle;
-  final Value<String?> filePath;
+  final Value<StoredPath?> filePath;
   final Value<int?> fileModifiedAt;
   final Value<int> missAttempts;
   final Value<int?> episodeAiredAt;
@@ -62611,7 +62720,7 @@ class AnidbFileIdentitiesCompanion
     Value<String>? episodeTitle,
     Value<String>? episodeRomajiTitle,
     Value<String>? episodeKanjiTitle,
-    Value<String?>? filePath,
+    Value<StoredPath?>? filePath,
     Value<int?>? fileModifiedAt,
     Value<int>? missAttempts,
     Value<int?>? episodeAiredAt,
@@ -62690,7 +62799,9 @@ class AnidbFileIdentitiesCompanion
       map['episode_kanji_title'] = Variable<String>(episodeKanjiTitle.value);
     }
     if (filePath.present) {
-      map['file_path'] = Variable<String>(filePath.value);
+      map['file_path'] = Variable<String>(
+        $AnidbFileIdentitiesTable.$converterfilePathn.toSql(filePath.value),
+      );
     }
     if (fileModifiedAt.present) {
       map['file_modified_at'] = Variable<int>(fileModifiedAt.value);
@@ -69102,17 +69213,17 @@ class $WebBrowserDownloadsTable extends WebBrowserDownloads
     type: DriftSqlType.string,
     requiredDuringInsert: true,
   );
-  static const VerificationMeta _savedPathMeta = const VerificationMeta(
-    'savedPath',
-  );
   @override
-  late final GeneratedColumn<String> savedPath = GeneratedColumn<String>(
-    'saved_path',
-    aliasedName,
-    true,
-    type: DriftSqlType.string,
-    requiredDuringInsert: false,
-  );
+  late final GeneratedColumnWithTypeConverter<StoredPath?, String> savedPath =
+      GeneratedColumn<String>(
+        'saved_path',
+        aliasedName,
+        true,
+        type: DriftSqlType.string,
+        requiredDuringInsert: false,
+      ).withConverter<StoredPath?>(
+        $WebBrowserDownloadsTable.$convertersavedPathn,
+      );
   static const VerificationMeta _startedAtMeta = const VerificationMeta(
     'startedAt',
   );
@@ -69196,12 +69307,6 @@ class $WebBrowserDownloadsTable extends WebBrowserDownloads
     } else if (isInserting) {
       context.missing(_stateMeta);
     }
-    if (data.containsKey('saved_path')) {
-      context.handle(
-        _savedPathMeta,
-        savedPath.isAcceptableOrUnknown(data['saved_path']!, _savedPathMeta),
-      );
-    }
     if (data.containsKey('started_at')) {
       context.handle(
         _startedAtMeta,
@@ -69247,9 +69352,11 @@ class $WebBrowserDownloadsTable extends WebBrowserDownloads
         DriftSqlType.string,
         data['${effectivePrefix}state'],
       )!,
-      savedPath: attachedDatabase.typeMapping.read(
-        DriftSqlType.string,
-        data['${effectivePrefix}saved_path'],
+      savedPath: $WebBrowserDownloadsTable.$convertersavedPathn.fromSql(
+        attachedDatabase.typeMapping.read(
+          DriftSqlType.string,
+          data['${effectivePrefix}saved_path'],
+        ),
       ),
       startedAt: attachedDatabase.typeMapping.read(
         DriftSqlType.int,
@@ -69262,6 +69369,11 @@ class $WebBrowserDownloadsTable extends WebBrowserDownloads
   $WebBrowserDownloadsTable createAlias(String alias) {
     return $WebBrowserDownloadsTable(attachedDatabase, alias);
   }
+
+  static TypeConverter<StoredPath, String> $convertersavedPath =
+      const StoredPathConverter();
+  static TypeConverter<StoredPath?, String?> $convertersavedPathn =
+      NullAwareTypeConverter.wrap($convertersavedPath);
 }
 
 class WebBrowserDownloadRow extends DataClass
@@ -69277,7 +69389,7 @@ class WebBrowserDownloadRow extends DataClass
   final String state;
 
   /// 下载落盘的本机绝对路径；完成前为 NULL。
-  final String? savedPath;
+  final StoredPath? savedPath;
   final int startedAt;
   const WebBrowserDownloadRow({
     required this.id,
@@ -69305,7 +69417,9 @@ class WebBrowserDownloadRow extends DataClass
     map['received_bytes'] = Variable<int>(receivedBytes);
     map['state'] = Variable<String>(state);
     if (!nullToAbsent || savedPath != null) {
-      map['saved_path'] = Variable<String>(savedPath);
+      map['saved_path'] = Variable<String>(
+        $WebBrowserDownloadsTable.$convertersavedPathn.toSql(savedPath),
+      );
     }
     map['started_at'] = Variable<int>(startedAt);
     return map;
@@ -69344,7 +69458,7 @@ class WebBrowserDownloadRow extends DataClass
       totalBytes: serializer.fromJson<int?>(json['totalBytes']),
       receivedBytes: serializer.fromJson<int>(json['receivedBytes']),
       state: serializer.fromJson<String>(json['state']),
-      savedPath: serializer.fromJson<String?>(json['savedPath']),
+      savedPath: serializer.fromJson<StoredPath?>(json['savedPath']),
       startedAt: serializer.fromJson<int>(json['startedAt']),
     );
   }
@@ -69359,7 +69473,7 @@ class WebBrowserDownloadRow extends DataClass
       'totalBytes': serializer.toJson<int?>(totalBytes),
       'receivedBytes': serializer.toJson<int>(receivedBytes),
       'state': serializer.toJson<String>(state),
-      'savedPath': serializer.toJson<String?>(savedPath),
+      'savedPath': serializer.toJson<StoredPath?>(savedPath),
       'startedAt': serializer.toJson<int>(startedAt),
     };
   }
@@ -69372,7 +69486,7 @@ class WebBrowserDownloadRow extends DataClass
     Value<int?> totalBytes = const Value.absent(),
     int? receivedBytes,
     String? state,
-    Value<String?> savedPath = const Value.absent(),
+    Value<StoredPath?> savedPath = const Value.absent(),
     int? startedAt,
   }) => WebBrowserDownloadRow(
     id: id ?? this.id,
@@ -69455,7 +69569,7 @@ class WebBrowserDownloadsCompanion
   final Value<int?> totalBytes;
   final Value<int> receivedBytes;
   final Value<String> state;
-  final Value<String?> savedPath;
+  final Value<StoredPath?> savedPath;
   final Value<int> startedAt;
   const WebBrowserDownloadsCompanion({
     this.id = const Value.absent(),
@@ -69514,7 +69628,7 @@ class WebBrowserDownloadsCompanion
     Value<int?>? totalBytes,
     Value<int>? receivedBytes,
     Value<String>? state,
-    Value<String?>? savedPath,
+    Value<StoredPath?>? savedPath,
     Value<int>? startedAt,
   }) {
     return WebBrowserDownloadsCompanion(
@@ -69555,7 +69669,9 @@ class WebBrowserDownloadsCompanion
       map['state'] = Variable<String>(state.value);
     }
     if (savedPath.present) {
-      map['saved_path'] = Variable<String>(savedPath.value);
+      map['saved_path'] = Variable<String>(
+        $WebBrowserDownloadsTable.$convertersavedPathn.toSql(savedPath.value),
+      );
     }
     if (startedAt.present) {
       map['started_at'] = Variable<int>(startedAt.value);
@@ -70499,15 +70615,15 @@ class $MusicTracksTable extends MusicTracks
     type: DriftSqlType.int,
     requiredDuringInsert: false,
   );
-  static const VerificationMeta _pathMeta = const VerificationMeta('path');
   @override
-  late final GeneratedColumn<String> path = GeneratedColumn<String>(
-    'path',
-    aliasedName,
-    false,
-    type: DriftSqlType.string,
-    requiredDuringInsert: true,
-  );
+  late final GeneratedColumnWithTypeConverter<StoredPath, String> path =
+      GeneratedColumn<String>(
+        'path',
+        aliasedName,
+        false,
+        type: DriftSqlType.string,
+        requiredDuringInsert: true,
+      ).withConverter<StoredPath>($MusicTracksTable.$converterpath);
   static const VerificationMeta _pathKeyMeta = const VerificationMeta(
     'pathKey',
   );
@@ -70934,14 +71050,6 @@ class $MusicTracksTable extends MusicTracks
         sourceId.isAcceptableOrUnknown(data['source_id']!, _sourceIdMeta),
       );
     }
-    if (data.containsKey('path')) {
-      context.handle(
-        _pathMeta,
-        path.isAcceptableOrUnknown(data['path']!, _pathMeta),
-      );
-    } else if (isInserting) {
-      context.missing(_pathMeta);
-    }
     if (data.containsKey('path_key')) {
       context.handle(
         _pathKeyMeta,
@@ -71198,10 +71306,12 @@ class $MusicTracksTable extends MusicTracks
         DriftSqlType.int,
         data['${effectivePrefix}source_id'],
       ),
-      path: attachedDatabase.typeMapping.read(
-        DriftSqlType.string,
-        data['${effectivePrefix}path'],
-      )!,
+      path: $MusicTracksTable.$converterpath.fromSql(
+        attachedDatabase.typeMapping.read(
+          DriftSqlType.string,
+          data['${effectivePrefix}path'],
+        )!,
+      ),
       pathKey: attachedDatabase.typeMapping.read(
         DriftSqlType.string,
         data['${effectivePrefix}path_key'],
@@ -71341,6 +71451,9 @@ class $MusicTracksTable extends MusicTracks
   $MusicTracksTable createAlias(String alias) {
     return $MusicTracksTable(attachedDatabase, alias);
   }
+
+  static TypeConverter<StoredPath, String> $converterpath =
+      const StoredPathConverter();
 }
 
 class MusicTrackRow extends DataClass implements Insertable<MusicTrackRow> {
@@ -71350,7 +71463,7 @@ class MusicTrackRow extends DataClass implements Insertable<MusicTrackRow> {
   final int? sourceId;
 
   /// 音频文件绝对路径（CUE 虚拟曲目指向整轨文件）。
-  final String path;
+  final StoredPath path;
 
   /// [path] 的比较键（schema v145，`musicTrackPathKey`）：同一个文件不管拼成哪种写法
   /// （分隔符混用、Windows 大小写）都是同一个键。扫描落库按它认出「库里已有的同一首」
@@ -71471,7 +71584,11 @@ class MusicTrackRow extends DataClass implements Insertable<MusicTrackRow> {
     if (!nullToAbsent || sourceId != null) {
       map['source_id'] = Variable<int>(sourceId);
     }
-    map['path'] = Variable<String>(path);
+    {
+      map['path'] = Variable<String>(
+        $MusicTracksTable.$converterpath.toSql(path),
+      );
+    }
     if (!nullToAbsent || pathKey != null) {
       map['path_key'] = Variable<String>(pathKey);
     }
@@ -71665,7 +71782,7 @@ class MusicTrackRow extends DataClass implements Insertable<MusicTrackRow> {
     return MusicTrackRow(
       trackUid: serializer.fromJson<String>(json['trackUid']),
       sourceId: serializer.fromJson<int?>(json['sourceId']),
-      path: serializer.fromJson<String>(json['path']),
+      path: serializer.fromJson<StoredPath>(json['path']),
       pathKey: serializer.fromJson<String?>(json['pathKey']),
       cueStartMs: serializer.fromJson<int?>(json['cueStartMs']),
       cueEndMs: serializer.fromJson<int?>(json['cueEndMs']),
@@ -71707,7 +71824,7 @@ class MusicTrackRow extends DataClass implements Insertable<MusicTrackRow> {
     return <String, dynamic>{
       'trackUid': serializer.toJson<String>(trackUid),
       'sourceId': serializer.toJson<int?>(sourceId),
-      'path': serializer.toJson<String>(path),
+      'path': serializer.toJson<StoredPath>(path),
       'pathKey': serializer.toJson<String?>(pathKey),
       'cueStartMs': serializer.toJson<int?>(cueStartMs),
       'cueEndMs': serializer.toJson<int?>(cueEndMs),
@@ -71747,7 +71864,7 @@ class MusicTrackRow extends DataClass implements Insertable<MusicTrackRow> {
   MusicTrackRow copyWith({
     String? trackUid,
     Value<int?> sourceId = const Value.absent(),
-    String? path,
+    StoredPath? path,
     Value<String?> pathKey = const Value.absent(),
     Value<int?> cueStartMs = const Value.absent(),
     Value<int?> cueEndMs = const Value.absent(),
@@ -72019,7 +72136,7 @@ class MusicTrackRow extends DataClass implements Insertable<MusicTrackRow> {
 class MusicTracksCompanion extends UpdateCompanion<MusicTrackRow> {
   final Value<String> trackUid;
   final Value<int?> sourceId;
-  final Value<String> path;
+  final Value<StoredPath> path;
   final Value<String?> pathKey;
   final Value<int?> cueStartMs;
   final Value<int?> cueEndMs;
@@ -72096,7 +72213,7 @@ class MusicTracksCompanion extends UpdateCompanion<MusicTrackRow> {
   MusicTracksCompanion.insert({
     required String trackUid,
     this.sourceId = const Value.absent(),
-    required String path,
+    required StoredPath path,
     this.pathKey = const Value.absent(),
     this.cueStartMs = const Value.absent(),
     this.cueEndMs = const Value.absent(),
@@ -72220,7 +72337,7 @@ class MusicTracksCompanion extends UpdateCompanion<MusicTrackRow> {
   MusicTracksCompanion copyWith({
     Value<String>? trackUid,
     Value<int?>? sourceId,
-    Value<String>? path,
+    Value<StoredPath>? path,
     Value<String?>? pathKey,
     Value<int?>? cueStartMs,
     Value<int?>? cueEndMs,
@@ -72307,7 +72424,9 @@ class MusicTracksCompanion extends UpdateCompanion<MusicTrackRow> {
       map['source_id'] = Variable<int>(sourceId.value);
     }
     if (path.present) {
-      map['path'] = Variable<String>(path.value);
+      map['path'] = Variable<String>(
+        $MusicTracksTable.$converterpath.toSql(path.value),
+      );
     }
     if (pathKey.present) {
       map['path_key'] = Variable<String>(pathKey.value);
@@ -72823,17 +72942,15 @@ class $MusicAlbumsTable extends MusicAlbums
     type: DriftSqlType.string,
     requiredDuringInsert: false,
   );
-  static const VerificationMeta _coverPathMeta = const VerificationMeta(
-    'coverPath',
-  );
   @override
-  late final GeneratedColumn<String> coverPath = GeneratedColumn<String>(
-    'cover_path',
-    aliasedName,
-    true,
-    type: DriftSqlType.string,
-    requiredDuringInsert: false,
-  );
+  late final GeneratedColumnWithTypeConverter<StoredPath?, String> coverPath =
+      GeneratedColumn<String>(
+        'cover_path',
+        aliasedName,
+        true,
+        type: DriftSqlType.string,
+        requiredDuringInsert: false,
+      ).withConverter<StoredPath?>($MusicAlbumsTable.$convertercoverPathn);
   static const VerificationMeta _coverTrackUidMeta = const VerificationMeta(
     'coverTrackUid',
   );
@@ -72982,12 +73099,6 @@ class $MusicAlbumsTable extends MusicAlbums
         ),
       );
     }
-    if (data.containsKey('cover_path')) {
-      context.handle(
-        _coverPathMeta,
-        coverPath.isAcceptableOrUnknown(data['cover_path']!, _coverPathMeta),
-      );
-    }
     if (data.containsKey('cover_track_uid')) {
       context.handle(
         _coverTrackUidMeta,
@@ -73066,9 +73177,11 @@ class $MusicAlbumsTable extends MusicAlbums
         DriftSqlType.string,
         data['${effectivePrefix}release_date'],
       ),
-      coverPath: attachedDatabase.typeMapping.read(
-        DriftSqlType.string,
-        data['${effectivePrefix}cover_path'],
+      coverPath: $MusicAlbumsTable.$convertercoverPathn.fromSql(
+        attachedDatabase.typeMapping.read(
+          DriftSqlType.string,
+          data['${effectivePrefix}cover_path'],
+        ),
       ),
       coverTrackUid: attachedDatabase.typeMapping.read(
         DriftSqlType.string,
@@ -73097,6 +73210,11 @@ class $MusicAlbumsTable extends MusicAlbums
   $MusicAlbumsTable createAlias(String alias) {
     return $MusicAlbumsTable(attachedDatabase, alias);
   }
+
+  static TypeConverter<StoredPath, String> $convertercoverPath =
+      const StoredPathConverter();
+  static TypeConverter<StoredPath?, String?> $convertercoverPathn =
+      NullAwareTypeConverter.wrap($convertercoverPath);
 }
 
 class MusicAlbumRow extends DataClass implements Insertable<MusicAlbumRow> {
@@ -73114,7 +73232,7 @@ class MusicAlbumRow extends DataClass implements Insertable<MusicAlbumRow> {
   /// 封面本地文件路径：同目录 `cover.*` / `folder.*`，或从曲目内嵌封面抽出的缓存。
   /// 设计稿写的是 `cover_image_id → media_images`；那张表的 CHECK 只允许合集 / 视频
   /// 两种归属，接音乐要重建表，P0 先用路径列。
-  final String? coverPath;
+  final StoredPath? coverPath;
 
   /// 封面取自哪首曲目的内嵌图（[coverPath] 是抽出的缓存时）；NULL = 目录图或没有。
   final String? coverTrackUid;
@@ -73165,7 +73283,9 @@ class MusicAlbumRow extends DataClass implements Insertable<MusicAlbumRow> {
       map['release_date'] = Variable<String>(releaseDate);
     }
     if (!nullToAbsent || coverPath != null) {
-      map['cover_path'] = Variable<String>(coverPath);
+      map['cover_path'] = Variable<String>(
+        $MusicAlbumsTable.$convertercoverPathn.toSql(coverPath),
+      );
     }
     if (!nullToAbsent || coverTrackUid != null) {
       map['cover_track_uid'] = Variable<String>(coverTrackUid);
@@ -73236,7 +73356,7 @@ class MusicAlbumRow extends DataClass implements Insertable<MusicAlbumRow> {
       mbReleaseGroupId: serializer.fromJson<String?>(json['mbReleaseGroupId']),
       catalogNo: serializer.fromJson<String?>(json['catalogNo']),
       releaseDate: serializer.fromJson<String?>(json['releaseDate']),
-      coverPath: serializer.fromJson<String?>(json['coverPath']),
+      coverPath: serializer.fromJson<StoredPath?>(json['coverPath']),
       coverTrackUid: serializer.fromJson<String?>(json['coverTrackUid']),
       totalDiscs: serializer.fromJson<int?>(json['totalDiscs']),
       discUid: serializer.fromJson<String?>(json['discUid']),
@@ -73256,7 +73376,7 @@ class MusicAlbumRow extends DataClass implements Insertable<MusicAlbumRow> {
       'mbReleaseGroupId': serializer.toJson<String?>(mbReleaseGroupId),
       'catalogNo': serializer.toJson<String?>(catalogNo),
       'releaseDate': serializer.toJson<String?>(releaseDate),
-      'coverPath': serializer.toJson<String?>(coverPath),
+      'coverPath': serializer.toJson<StoredPath?>(coverPath),
       'coverTrackUid': serializer.toJson<String?>(coverTrackUid),
       'totalDiscs': serializer.toJson<int?>(totalDiscs),
       'discUid': serializer.toJson<String?>(discUid),
@@ -73274,7 +73394,7 @@ class MusicAlbumRow extends DataClass implements Insertable<MusicAlbumRow> {
     Value<String?> mbReleaseGroupId = const Value.absent(),
     Value<String?> catalogNo = const Value.absent(),
     Value<String?> releaseDate = const Value.absent(),
-    Value<String?> coverPath = const Value.absent(),
+    Value<StoredPath?> coverPath = const Value.absent(),
     Value<String?> coverTrackUid = const Value.absent(),
     Value<int?> totalDiscs = const Value.absent(),
     Value<String?> discUid = const Value.absent(),
@@ -73400,7 +73520,7 @@ class MusicAlbumsCompanion extends UpdateCompanion<MusicAlbumRow> {
   final Value<String?> mbReleaseGroupId;
   final Value<String?> catalogNo;
   final Value<String?> releaseDate;
-  final Value<String?> coverPath;
+  final Value<StoredPath?> coverPath;
   final Value<String?> coverTrackUid;
   final Value<int?> totalDiscs;
   final Value<String?> discUid;
@@ -73489,7 +73609,7 @@ class MusicAlbumsCompanion extends UpdateCompanion<MusicAlbumRow> {
     Value<String?>? mbReleaseGroupId,
     Value<String?>? catalogNo,
     Value<String?>? releaseDate,
-    Value<String?>? coverPath,
+    Value<StoredPath?>? coverPath,
     Value<String?>? coverTrackUid,
     Value<int?>? totalDiscs,
     Value<String?>? discUid,
@@ -73544,7 +73664,9 @@ class MusicAlbumsCompanion extends UpdateCompanion<MusicAlbumRow> {
       map['release_date'] = Variable<String>(releaseDate.value);
     }
     if (coverPath.present) {
-      map['cover_path'] = Variable<String>(coverPath.value);
+      map['cover_path'] = Variable<String>(
+        $MusicAlbumsTable.$convertercoverPathn.toSql(coverPath.value),
+      );
     }
     if (coverTrackUid.present) {
       map['cover_track_uid'] = Variable<String>(coverTrackUid.value);
@@ -75544,15 +75666,15 @@ class $MusicDiscSourcesTable extends MusicDiscSources
     type: DriftSqlType.string,
     requiredDuringInsert: true,
   );
-  static const VerificationMeta _pathMeta = const VerificationMeta('path');
   @override
-  late final GeneratedColumn<String> path = GeneratedColumn<String>(
-    'path',
-    aliasedName,
-    false,
-    type: DriftSqlType.string,
-    requiredDuringInsert: true,
-  );
+  late final GeneratedColumnWithTypeConverter<StoredPath, String> path =
+      GeneratedColumn<String>(
+        'path',
+        aliasedName,
+        false,
+        type: DriftSqlType.string,
+        requiredDuringInsert: true,
+      ).withConverter<StoredPath>($MusicDiscSourcesTable.$converterpath);
   static const VerificationMeta _kindMeta = const VerificationMeta('kind');
   @override
   late final GeneratedColumn<String> kind = GeneratedColumn<String>(
@@ -75640,14 +75762,6 @@ class $MusicDiscSourcesTable extends MusicDiscSources
     } else if (isInserting) {
       context.missing(_discUidMeta);
     }
-    if (data.containsKey('path')) {
-      context.handle(
-        _pathMeta,
-        path.isAcceptableOrUnknown(data['path']!, _pathMeta),
-      );
-    } else if (isInserting) {
-      context.missing(_pathMeta);
-    }
     if (data.containsKey('kind')) {
       context.handle(
         _kindMeta,
@@ -75698,10 +75812,12 @@ class $MusicDiscSourcesTable extends MusicDiscSources
         DriftSqlType.string,
         data['${effectivePrefix}disc_uid'],
       )!,
-      path: attachedDatabase.typeMapping.read(
-        DriftSqlType.string,
-        data['${effectivePrefix}path'],
-      )!,
+      path: $MusicDiscSourcesTable.$converterpath.fromSql(
+        attachedDatabase.typeMapping.read(
+          DriftSqlType.string,
+          data['${effectivePrefix}path'],
+        )!,
+      ),
       kind: attachedDatabase.typeMapping.read(
         DriftSqlType.string,
         data['${effectivePrefix}kind'],
@@ -75729,12 +75845,15 @@ class $MusicDiscSourcesTable extends MusicDiscSources
   $MusicDiscSourcesTable createAlias(String alias) {
     return $MusicDiscSourcesTable(attachedDatabase, alias);
   }
+
+  static TypeConverter<StoredPath, String> $converterpath =
+      const StoredPathConverter();
 }
 
 class MusicDiscSourceRow extends DataClass
     implements Insertable<MusicDiscSourceRow> {
   final String discUid;
-  final String path;
+  final StoredPath path;
 
   /// `dvd` | `bluray` | `cdda` | `cdg`。
   final String kind;
@@ -75757,7 +75876,11 @@ class MusicDiscSourceRow extends DataClass
   Map<String, Expression> toColumns(bool nullToAbsent) {
     final map = <String, Expression>{};
     map['disc_uid'] = Variable<String>(discUid);
-    map['path'] = Variable<String>(path);
+    {
+      map['path'] = Variable<String>(
+        $MusicDiscSourcesTable.$converterpath.toSql(path),
+      );
+    }
     map['kind'] = Variable<String>(kind);
     if (!nullToAbsent || volumeId != null) {
       map['volume_id'] = Variable<String>(volumeId);
@@ -75793,7 +75916,7 @@ class MusicDiscSourceRow extends DataClass
     serializer ??= driftRuntimeOptions.defaultSerializer;
     return MusicDiscSourceRow(
       discUid: serializer.fromJson<String>(json['discUid']),
-      path: serializer.fromJson<String>(json['path']),
+      path: serializer.fromJson<StoredPath>(json['path']),
       kind: serializer.fromJson<String>(json['kind']),
       volumeId: serializer.fromJson<String?>(json['volumeId']),
       hasMenu: serializer.fromJson<bool>(json['hasMenu']),
@@ -75806,7 +75929,7 @@ class MusicDiscSourceRow extends DataClass
     serializer ??= driftRuntimeOptions.defaultSerializer;
     return <String, dynamic>{
       'discUid': serializer.toJson<String>(discUid),
-      'path': serializer.toJson<String>(path),
+      'path': serializer.toJson<StoredPath>(path),
       'kind': serializer.toJson<String>(kind),
       'volumeId': serializer.toJson<String?>(volumeId),
       'hasMenu': serializer.toJson<bool>(hasMenu),
@@ -75817,7 +75940,7 @@ class MusicDiscSourceRow extends DataClass
 
   MusicDiscSourceRow copyWith({
     String? discUid,
-    String? path,
+    StoredPath? path,
     String? kind,
     Value<String?> volumeId = const Value.absent(),
     bool? hasMenu,
@@ -75885,7 +76008,7 @@ class MusicDiscSourceRow extends DataClass
 
 class MusicDiscSourcesCompanion extends UpdateCompanion<MusicDiscSourceRow> {
   final Value<String> discUid;
-  final Value<String> path;
+  final Value<StoredPath> path;
   final Value<String> kind;
   final Value<String?> volumeId;
   final Value<bool> hasMenu;
@@ -75904,7 +76027,7 @@ class MusicDiscSourcesCompanion extends UpdateCompanion<MusicDiscSourceRow> {
   });
   MusicDiscSourcesCompanion.insert({
     required String discUid,
-    required String path,
+    required StoredPath path,
     required String kind,
     this.volumeId = const Value.absent(),
     this.hasMenu = const Value.absent(),
@@ -75939,7 +76062,7 @@ class MusicDiscSourcesCompanion extends UpdateCompanion<MusicDiscSourceRow> {
 
   MusicDiscSourcesCompanion copyWith({
     Value<String>? discUid,
-    Value<String>? path,
+    Value<StoredPath>? path,
     Value<String>? kind,
     Value<String?>? volumeId,
     Value<bool>? hasMenu,
@@ -75966,7 +76089,9 @@ class MusicDiscSourcesCompanion extends UpdateCompanion<MusicDiscSourceRow> {
       map['disc_uid'] = Variable<String>(discUid.value);
     }
     if (path.present) {
-      map['path'] = Variable<String>(path.value);
+      map['path'] = Variable<String>(
+        $MusicDiscSourcesTable.$converterpath.toSql(path.value),
+      );
     }
     if (kind.present) {
       map['kind'] = Variable<String>(kind.value);
@@ -77728,28 +77853,28 @@ class $MusicServerDownloadsTable extends MusicServerDownloads
     type: DriftSqlType.string,
     requiredDuringInsert: false,
   );
-  static const VerificationMeta _filePathMeta = const VerificationMeta(
-    'filePath',
-  );
   @override
-  late final GeneratedColumn<String> filePath = GeneratedColumn<String>(
-    'file_path',
-    aliasedName,
-    false,
-    type: DriftSqlType.string,
-    requiredDuringInsert: true,
-  );
-  static const VerificationMeta _coverPathMeta = const VerificationMeta(
-    'coverPath',
-  );
+  late final GeneratedColumnWithTypeConverter<StoredPath, String> filePath =
+      GeneratedColumn<String>(
+        'file_path',
+        aliasedName,
+        false,
+        type: DriftSqlType.string,
+        requiredDuringInsert: true,
+      ).withConverter<StoredPath>(
+        $MusicServerDownloadsTable.$converterfilePath,
+      );
   @override
-  late final GeneratedColumn<String> coverPath = GeneratedColumn<String>(
-    'cover_path',
-    aliasedName,
-    true,
-    type: DriftSqlType.string,
-    requiredDuringInsert: false,
-  );
+  late final GeneratedColumnWithTypeConverter<StoredPath?, String> coverPath =
+      GeneratedColumn<String>(
+        'cover_path',
+        aliasedName,
+        true,
+        type: DriftSqlType.string,
+        requiredDuringInsert: false,
+      ).withConverter<StoredPath?>(
+        $MusicServerDownloadsTable.$convertercoverPathn,
+      );
   static const VerificationMeta _sizeBytesMeta = const VerificationMeta(
     'sizeBytes',
   );
@@ -77835,20 +77960,6 @@ class $MusicServerDownloadsTable extends MusicServerDownloads
         serverKind.isAcceptableOrUnknown(data['server_kind']!, _serverKindMeta),
       );
     }
-    if (data.containsKey('file_path')) {
-      context.handle(
-        _filePathMeta,
-        filePath.isAcceptableOrUnknown(data['file_path']!, _filePathMeta),
-      );
-    } else if (isInserting) {
-      context.missing(_filePathMeta);
-    }
-    if (data.containsKey('cover_path')) {
-      context.handle(
-        _coverPathMeta,
-        coverPath.isAcceptableOrUnknown(data['cover_path']!, _coverPathMeta),
-      );
-    }
     if (data.containsKey('size_bytes')) {
       context.handle(
         _sizeBytesMeta,
@@ -77897,13 +78008,17 @@ class $MusicServerDownloadsTable extends MusicServerDownloads
         DriftSqlType.string,
         data['${effectivePrefix}server_kind'],
       ),
-      filePath: attachedDatabase.typeMapping.read(
-        DriftSqlType.string,
-        data['${effectivePrefix}file_path'],
-      )!,
-      coverPath: attachedDatabase.typeMapping.read(
-        DriftSqlType.string,
-        data['${effectivePrefix}cover_path'],
+      filePath: $MusicServerDownloadsTable.$converterfilePath.fromSql(
+        attachedDatabase.typeMapping.read(
+          DriftSqlType.string,
+          data['${effectivePrefix}file_path'],
+        )!,
+      ),
+      coverPath: $MusicServerDownloadsTable.$convertercoverPathn.fromSql(
+        attachedDatabase.typeMapping.read(
+          DriftSqlType.string,
+          data['${effectivePrefix}cover_path'],
+        ),
       ),
       sizeBytes: attachedDatabase.typeMapping.read(
         DriftSqlType.int,
@@ -77924,6 +78039,13 @@ class $MusicServerDownloadsTable extends MusicServerDownloads
   $MusicServerDownloadsTable createAlias(String alias) {
     return $MusicServerDownloadsTable(attachedDatabase, alias);
   }
+
+  static TypeConverter<StoredPath, String> $converterfilePath =
+      const StoredPathConverter();
+  static TypeConverter<StoredPath, String> $convertercoverPath =
+      const StoredPathConverter();
+  static TypeConverter<StoredPath?, String?> $convertercoverPathn =
+      NullAwareTypeConverter.wrap($convertercoverPath);
 }
 
 class MusicServerDownloadRow extends DataClass
@@ -77943,10 +78065,10 @@ class MusicServerDownloadRow extends DataClass
   final String? serverKind;
 
   /// 离线副本的绝对路径（本机）。
-  final String filePath;
+  final StoredPath filePath;
 
   /// 同目录里下好的专辑封面（本机绝对路径）；没有为 NULL。
-  final String? coverPath;
+  final StoredPath? coverPath;
 
   /// 文件大小（字节）。
   final int? sizeBytes;
@@ -77976,9 +78098,15 @@ class MusicServerDownloadRow extends DataClass
     if (!nullToAbsent || serverKind != null) {
       map['server_kind'] = Variable<String>(serverKind);
     }
-    map['file_path'] = Variable<String>(filePath);
+    {
+      map['file_path'] = Variable<String>(
+        $MusicServerDownloadsTable.$converterfilePath.toSql(filePath),
+      );
+    }
     if (!nullToAbsent || coverPath != null) {
-      map['cover_path'] = Variable<String>(coverPath);
+      map['cover_path'] = Variable<String>(
+        $MusicServerDownloadsTable.$convertercoverPathn.toSql(coverPath),
+      );
     }
     if (!nullToAbsent || sizeBytes != null) {
       map['size_bytes'] = Variable<int>(sizeBytes);
@@ -78022,8 +78150,8 @@ class MusicServerDownloadRow extends DataClass
       sourceKey: serializer.fromJson<String>(json['sourceKey']),
       itemId: serializer.fromJson<String>(json['itemId']),
       serverKind: serializer.fromJson<String?>(json['serverKind']),
-      filePath: serializer.fromJson<String>(json['filePath']),
-      coverPath: serializer.fromJson<String?>(json['coverPath']),
+      filePath: serializer.fromJson<StoredPath>(json['filePath']),
+      coverPath: serializer.fromJson<StoredPath?>(json['coverPath']),
       sizeBytes: serializer.fromJson<int?>(json['sizeBytes']),
       codec: serializer.fromJson<String?>(json['codec']),
       downloadedAt: serializer.fromJson<int>(json['downloadedAt']),
@@ -78037,8 +78165,8 @@ class MusicServerDownloadRow extends DataClass
       'sourceKey': serializer.toJson<String>(sourceKey),
       'itemId': serializer.toJson<String>(itemId),
       'serverKind': serializer.toJson<String?>(serverKind),
-      'filePath': serializer.toJson<String>(filePath),
-      'coverPath': serializer.toJson<String?>(coverPath),
+      'filePath': serializer.toJson<StoredPath>(filePath),
+      'coverPath': serializer.toJson<StoredPath?>(coverPath),
       'sizeBytes': serializer.toJson<int?>(sizeBytes),
       'codec': serializer.toJson<String?>(codec),
       'downloadedAt': serializer.toJson<int>(downloadedAt),
@@ -78050,8 +78178,8 @@ class MusicServerDownloadRow extends DataClass
     String? sourceKey,
     String? itemId,
     Value<String?> serverKind = const Value.absent(),
-    String? filePath,
-    Value<String?> coverPath = const Value.absent(),
+    StoredPath? filePath,
+    Value<StoredPath?> coverPath = const Value.absent(),
     Value<int?> sizeBytes = const Value.absent(),
     Value<String?> codec = const Value.absent(),
     int? downloadedAt,
@@ -78133,8 +78261,8 @@ class MusicServerDownloadsCompanion
   final Value<String> sourceKey;
   final Value<String> itemId;
   final Value<String?> serverKind;
-  final Value<String> filePath;
-  final Value<String?> coverPath;
+  final Value<StoredPath> filePath;
+  final Value<StoredPath?> coverPath;
   final Value<int?> sizeBytes;
   final Value<String?> codec;
   final Value<int> downloadedAt;
@@ -78156,7 +78284,7 @@ class MusicServerDownloadsCompanion
     required String sourceKey,
     required String itemId,
     this.serverKind = const Value.absent(),
-    required String filePath,
+    required StoredPath filePath,
     this.coverPath = const Value.absent(),
     this.sizeBytes = const Value.absent(),
     this.codec = const Value.absent(),
@@ -78198,8 +78326,8 @@ class MusicServerDownloadsCompanion
     Value<String>? sourceKey,
     Value<String>? itemId,
     Value<String?>? serverKind,
-    Value<String>? filePath,
-    Value<String?>? coverPath,
+    Value<StoredPath>? filePath,
+    Value<StoredPath?>? coverPath,
     Value<int?>? sizeBytes,
     Value<String?>? codec,
     Value<int>? downloadedAt,
@@ -78235,10 +78363,14 @@ class MusicServerDownloadsCompanion
       map['server_kind'] = Variable<String>(serverKind.value);
     }
     if (filePath.present) {
-      map['file_path'] = Variable<String>(filePath.value);
+      map['file_path'] = Variable<String>(
+        $MusicServerDownloadsTable.$converterfilePath.toSql(filePath.value),
+      );
     }
     if (coverPath.present) {
-      map['cover_path'] = Variable<String>(coverPath.value);
+      map['cover_path'] = Variable<String>(
+        $MusicServerDownloadsTable.$convertercoverPathn.toSql(coverPath.value),
+      );
     }
     if (sizeBytes.present) {
       map['size_bytes'] = Variable<int>(sizeBytes.value);
@@ -79713,15 +79845,15 @@ class $MusicPlayEventsTable extends MusicPlayEvents
     ),
     defaultValue: const Constant(false),
   );
-  static const VerificationMeta _pathMeta = const VerificationMeta('path');
   @override
-  late final GeneratedColumn<String> path = GeneratedColumn<String>(
-    'path',
-    aliasedName,
-    true,
-    type: DriftSqlType.string,
-    requiredDuringInsert: false,
-  );
+  late final GeneratedColumnWithTypeConverter<StoredPath?, String> path =
+      GeneratedColumn<String>(
+        'path',
+        aliasedName,
+        true,
+        type: DriftSqlType.string,
+        requiredDuringInsert: false,
+      ).withConverter<StoredPath?>($MusicPlayEventsTable.$converterpathn);
   static const VerificationMeta _cueStartMsMeta = const VerificationMeta(
     'cueStartMs',
   );
@@ -79793,17 +79925,15 @@ class $MusicPlayEventsTable extends MusicPlayEvents
     type: DriftSqlType.int,
     requiredDuringInsert: false,
   );
-  static const VerificationMeta _coverPathMeta = const VerificationMeta(
-    'coverPath',
-  );
   @override
-  late final GeneratedColumn<String> coverPath = GeneratedColumn<String>(
-    'cover_path',
-    aliasedName,
-    true,
-    type: DriftSqlType.string,
-    requiredDuringInsert: false,
-  );
+  late final GeneratedColumnWithTypeConverter<StoredPath?, String> coverPath =
+      GeneratedColumn<String>(
+        'cover_path',
+        aliasedName,
+        true,
+        type: DriftSqlType.string,
+        requiredDuringInsert: false,
+      ).withConverter<StoredPath?>($MusicPlayEventsTable.$convertercoverPathn);
   static const VerificationMeta _sourceKindMeta = const VerificationMeta(
     'sourceKind',
   );
@@ -79837,17 +79967,17 @@ class $MusicPlayEventsTable extends MusicPlayEvents
     type: DriftSqlType.string,
     requiredDuringInsert: false,
   );
-  static const VerificationMeta _sourceCoverMeta = const VerificationMeta(
-    'sourceCover',
-  );
   @override
-  late final GeneratedColumn<String> sourceCover = GeneratedColumn<String>(
-    'source_cover',
-    aliasedName,
-    true,
-    type: DriftSqlType.string,
-    requiredDuringInsert: false,
-  );
+  late final GeneratedColumnWithTypeConverter<StoredPath?, String> sourceCover =
+      GeneratedColumn<String>(
+        'source_cover',
+        aliasedName,
+        true,
+        type: DriftSqlType.string,
+        requiredDuringInsert: false,
+      ).withConverter<StoredPath?>(
+        $MusicPlayEventsTable.$convertersourceCovern,
+      );
   @override
   List<GeneratedColumn> get $columns => [
     id,
@@ -79912,12 +80042,6 @@ class $MusicPlayEventsTable extends MusicPlayEvents
         completed.isAcceptableOrUnknown(data['completed']!, _completedMeta),
       );
     }
-    if (data.containsKey('path')) {
-      context.handle(
-        _pathMeta,
-        path.isAcceptableOrUnknown(data['path']!, _pathMeta),
-      );
-    }
     if (data.containsKey('cue_start_ms')) {
       context.handle(
         _cueStartMsMeta,
@@ -79963,12 +80087,6 @@ class $MusicPlayEventsTable extends MusicPlayEvents
         durationMs.isAcceptableOrUnknown(data['duration_ms']!, _durationMsMeta),
       );
     }
-    if (data.containsKey('cover_path')) {
-      context.handle(
-        _coverPathMeta,
-        coverPath.isAcceptableOrUnknown(data['cover_path']!, _coverPathMeta),
-      );
-    }
     if (data.containsKey('source_kind')) {
       context.handle(
         _sourceKindMeta,
@@ -79987,15 +80105,6 @@ class $MusicPlayEventsTable extends MusicPlayEvents
         sourceTitle.isAcceptableOrUnknown(
           data['source_title']!,
           _sourceTitleMeta,
-        ),
-      );
-    }
-    if (data.containsKey('source_cover')) {
-      context.handle(
-        _sourceCoverMeta,
-        sourceCover.isAcceptableOrUnknown(
-          data['source_cover']!,
-          _sourceCoverMeta,
         ),
       );
     }
@@ -80028,9 +80137,11 @@ class $MusicPlayEventsTable extends MusicPlayEvents
         DriftSqlType.bool,
         data['${effectivePrefix}completed'],
       )!,
-      path: attachedDatabase.typeMapping.read(
-        DriftSqlType.string,
-        data['${effectivePrefix}path'],
+      path: $MusicPlayEventsTable.$converterpathn.fromSql(
+        attachedDatabase.typeMapping.read(
+          DriftSqlType.string,
+          data['${effectivePrefix}path'],
+        ),
       ),
       cueStartMs: attachedDatabase.typeMapping.read(
         DriftSqlType.int,
@@ -80060,9 +80171,11 @@ class $MusicPlayEventsTable extends MusicPlayEvents
         DriftSqlType.int,
         data['${effectivePrefix}duration_ms'],
       ),
-      coverPath: attachedDatabase.typeMapping.read(
-        DriftSqlType.string,
-        data['${effectivePrefix}cover_path'],
+      coverPath: $MusicPlayEventsTable.$convertercoverPathn.fromSql(
+        attachedDatabase.typeMapping.read(
+          DriftSqlType.string,
+          data['${effectivePrefix}cover_path'],
+        ),
       ),
       sourceKind: attachedDatabase.typeMapping.read(
         DriftSqlType.string,
@@ -80076,9 +80189,11 @@ class $MusicPlayEventsTable extends MusicPlayEvents
         DriftSqlType.string,
         data['${effectivePrefix}source_title'],
       ),
-      sourceCover: attachedDatabase.typeMapping.read(
-        DriftSqlType.string,
-        data['${effectivePrefix}source_cover'],
+      sourceCover: $MusicPlayEventsTable.$convertersourceCovern.fromSql(
+        attachedDatabase.typeMapping.read(
+          DriftSqlType.string,
+          data['${effectivePrefix}source_cover'],
+        ),
       ),
     );
   }
@@ -80087,6 +80202,19 @@ class $MusicPlayEventsTable extends MusicPlayEvents
   $MusicPlayEventsTable createAlias(String alias) {
     return $MusicPlayEventsTable(attachedDatabase, alias);
   }
+
+  static TypeConverter<StoredPath, String> $converterpath =
+      const StoredPathConverter();
+  static TypeConverter<StoredPath?, String?> $converterpathn =
+      NullAwareTypeConverter.wrap($converterpath);
+  static TypeConverter<StoredPath, String> $convertercoverPath =
+      const StoredPathConverter();
+  static TypeConverter<StoredPath?, String?> $convertercoverPathn =
+      NullAwareTypeConverter.wrap($convertercoverPath);
+  static TypeConverter<StoredPath, String> $convertersourceCover =
+      const StoredPathConverter();
+  static TypeConverter<StoredPath?, String?> $convertersourceCovern =
+      NullAwareTypeConverter.wrap($convertersourceCover);
 }
 
 class MusicPlayEventRow extends DataClass
@@ -80100,7 +80228,7 @@ class MusicPlayEventRow extends DataClass
   final bool completed;
 
   /// 播放路径（本地文件绝对路径 / `fushi-music-plugin://<插件>/<曲目>` / 服务器流地址）。
-  final String? path;
+  final StoredPath? path;
 
   /// CUE 虚拟曲目在整轨里的起止（毫秒，偏移量）。
   final int? cueStartMs;
@@ -80112,7 +80240,7 @@ class MusicPlayEventRow extends DataClass
   final int? durationMs;
 
   /// 封面：在线 http(s) 地址或本地文件路径（同 `MusicPlayItem.coverPath`）。
-  final String? coverPath;
+  final StoredPath? coverPath;
 
   /// 来源种类 wire 值（`album` / `playlist` / `plugin_album` / `plugin_playlist` /
   /// `server_album` / `server_playlist` / `artist` / `other`）；NULL = 不知道。
@@ -80123,7 +80251,7 @@ class MusicPlayEventRow extends DataClass
   final String? sourceTitle;
 
   /// 来源封面（http(s) 地址或本地文件路径）。
-  final String? sourceCover;
+  final StoredPath? sourceCover;
   const MusicPlayEventRow({
     required this.id,
     required this.trackUid,
@@ -80153,7 +80281,9 @@ class MusicPlayEventRow extends DataClass
     map['listened_ms'] = Variable<int>(listenedMs);
     map['completed'] = Variable<bool>(completed);
     if (!nullToAbsent || path != null) {
-      map['path'] = Variable<String>(path);
+      map['path'] = Variable<String>(
+        $MusicPlayEventsTable.$converterpathn.toSql(path),
+      );
     }
     if (!nullToAbsent || cueStartMs != null) {
       map['cue_start_ms'] = Variable<int>(cueStartMs);
@@ -80177,7 +80307,9 @@ class MusicPlayEventRow extends DataClass
       map['duration_ms'] = Variable<int>(durationMs);
     }
     if (!nullToAbsent || coverPath != null) {
-      map['cover_path'] = Variable<String>(coverPath);
+      map['cover_path'] = Variable<String>(
+        $MusicPlayEventsTable.$convertercoverPathn.toSql(coverPath),
+      );
     }
     if (!nullToAbsent || sourceKind != null) {
       map['source_kind'] = Variable<String>(sourceKind);
@@ -80189,7 +80321,9 @@ class MusicPlayEventRow extends DataClass
       map['source_title'] = Variable<String>(sourceTitle);
     }
     if (!nullToAbsent || sourceCover != null) {
-      map['source_cover'] = Variable<String>(sourceCover);
+      map['source_cover'] = Variable<String>(
+        $MusicPlayEventsTable.$convertersourceCovern.toSql(sourceCover),
+      );
     }
     return map;
   }
@@ -80252,7 +80386,7 @@ class MusicPlayEventRow extends DataClass
       startedAt: serializer.fromJson<int>(json['startedAt']),
       listenedMs: serializer.fromJson<int>(json['listenedMs']),
       completed: serializer.fromJson<bool>(json['completed']),
-      path: serializer.fromJson<String?>(json['path']),
+      path: serializer.fromJson<StoredPath?>(json['path']),
       cueStartMs: serializer.fromJson<int?>(json['cueStartMs']),
       cueEndMs: serializer.fromJson<int?>(json['cueEndMs']),
       title: serializer.fromJson<String?>(json['title']),
@@ -80260,11 +80394,11 @@ class MusicPlayEventRow extends DataClass
       album: serializer.fromJson<String?>(json['album']),
       albumUid: serializer.fromJson<String?>(json['albumUid']),
       durationMs: serializer.fromJson<int?>(json['durationMs']),
-      coverPath: serializer.fromJson<String?>(json['coverPath']),
+      coverPath: serializer.fromJson<StoredPath?>(json['coverPath']),
       sourceKind: serializer.fromJson<String?>(json['sourceKind']),
       sourceId: serializer.fromJson<String?>(json['sourceId']),
       sourceTitle: serializer.fromJson<String?>(json['sourceTitle']),
-      sourceCover: serializer.fromJson<String?>(json['sourceCover']),
+      sourceCover: serializer.fromJson<StoredPath?>(json['sourceCover']),
     );
   }
   @override
@@ -80276,7 +80410,7 @@ class MusicPlayEventRow extends DataClass
       'startedAt': serializer.toJson<int>(startedAt),
       'listenedMs': serializer.toJson<int>(listenedMs),
       'completed': serializer.toJson<bool>(completed),
-      'path': serializer.toJson<String?>(path),
+      'path': serializer.toJson<StoredPath?>(path),
       'cueStartMs': serializer.toJson<int?>(cueStartMs),
       'cueEndMs': serializer.toJson<int?>(cueEndMs),
       'title': serializer.toJson<String?>(title),
@@ -80284,11 +80418,11 @@ class MusicPlayEventRow extends DataClass
       'album': serializer.toJson<String?>(album),
       'albumUid': serializer.toJson<String?>(albumUid),
       'durationMs': serializer.toJson<int?>(durationMs),
-      'coverPath': serializer.toJson<String?>(coverPath),
+      'coverPath': serializer.toJson<StoredPath?>(coverPath),
       'sourceKind': serializer.toJson<String?>(sourceKind),
       'sourceId': serializer.toJson<String?>(sourceId),
       'sourceTitle': serializer.toJson<String?>(sourceTitle),
-      'sourceCover': serializer.toJson<String?>(sourceCover),
+      'sourceCover': serializer.toJson<StoredPath?>(sourceCover),
     };
   }
 
@@ -80298,7 +80432,7 @@ class MusicPlayEventRow extends DataClass
     int? startedAt,
     int? listenedMs,
     bool? completed,
-    Value<String?> path = const Value.absent(),
+    Value<StoredPath?> path = const Value.absent(),
     Value<int?> cueStartMs = const Value.absent(),
     Value<int?> cueEndMs = const Value.absent(),
     Value<String?> title = const Value.absent(),
@@ -80306,11 +80440,11 @@ class MusicPlayEventRow extends DataClass
     Value<String?> album = const Value.absent(),
     Value<String?> albumUid = const Value.absent(),
     Value<int?> durationMs = const Value.absent(),
-    Value<String?> coverPath = const Value.absent(),
+    Value<StoredPath?> coverPath = const Value.absent(),
     Value<String?> sourceKind = const Value.absent(),
     Value<String?> sourceId = const Value.absent(),
     Value<String?> sourceTitle = const Value.absent(),
-    Value<String?> sourceCover = const Value.absent(),
+    Value<StoredPath?> sourceCover = const Value.absent(),
   }) => MusicPlayEventRow(
     id: id ?? this.id,
     trackUid: trackUid ?? this.trackUid,
@@ -80442,7 +80576,7 @@ class MusicPlayEventsCompanion extends UpdateCompanion<MusicPlayEventRow> {
   final Value<int> startedAt;
   final Value<int> listenedMs;
   final Value<bool> completed;
-  final Value<String?> path;
+  final Value<StoredPath?> path;
   final Value<int?> cueStartMs;
   final Value<int?> cueEndMs;
   final Value<String?> title;
@@ -80450,11 +80584,11 @@ class MusicPlayEventsCompanion extends UpdateCompanion<MusicPlayEventRow> {
   final Value<String?> album;
   final Value<String?> albumUid;
   final Value<int?> durationMs;
-  final Value<String?> coverPath;
+  final Value<StoredPath?> coverPath;
   final Value<String?> sourceKind;
   final Value<String?> sourceId;
   final Value<String?> sourceTitle;
-  final Value<String?> sourceCover;
+  final Value<StoredPath?> sourceCover;
   const MusicPlayEventsCompanion({
     this.id = const Value.absent(),
     this.trackUid = const Value.absent(),
@@ -80544,7 +80678,7 @@ class MusicPlayEventsCompanion extends UpdateCompanion<MusicPlayEventRow> {
     Value<int>? startedAt,
     Value<int>? listenedMs,
     Value<bool>? completed,
-    Value<String?>? path,
+    Value<StoredPath?>? path,
     Value<int?>? cueStartMs,
     Value<int?>? cueEndMs,
     Value<String?>? title,
@@ -80552,11 +80686,11 @@ class MusicPlayEventsCompanion extends UpdateCompanion<MusicPlayEventRow> {
     Value<String?>? album,
     Value<String?>? albumUid,
     Value<int?>? durationMs,
-    Value<String?>? coverPath,
+    Value<StoredPath?>? coverPath,
     Value<String?>? sourceKind,
     Value<String?>? sourceId,
     Value<String?>? sourceTitle,
-    Value<String?>? sourceCover,
+    Value<StoredPath?>? sourceCover,
   }) {
     return MusicPlayEventsCompanion(
       id: id ?? this.id,
@@ -80599,7 +80733,9 @@ class MusicPlayEventsCompanion extends UpdateCompanion<MusicPlayEventRow> {
       map['completed'] = Variable<bool>(completed.value);
     }
     if (path.present) {
-      map['path'] = Variable<String>(path.value);
+      map['path'] = Variable<String>(
+        $MusicPlayEventsTable.$converterpathn.toSql(path.value),
+      );
     }
     if (cueStartMs.present) {
       map['cue_start_ms'] = Variable<int>(cueStartMs.value);
@@ -80623,7 +80759,9 @@ class MusicPlayEventsCompanion extends UpdateCompanion<MusicPlayEventRow> {
       map['duration_ms'] = Variable<int>(durationMs.value);
     }
     if (coverPath.present) {
-      map['cover_path'] = Variable<String>(coverPath.value);
+      map['cover_path'] = Variable<String>(
+        $MusicPlayEventsTable.$convertercoverPathn.toSql(coverPath.value),
+      );
     }
     if (sourceKind.present) {
       map['source_kind'] = Variable<String>(sourceKind.value);
@@ -80635,7 +80773,9 @@ class MusicPlayEventsCompanion extends UpdateCompanion<MusicPlayEventRow> {
       map['source_title'] = Variable<String>(sourceTitle.value);
     }
     if (sourceCover.present) {
-      map['source_cover'] = Variable<String>(sourceCover.value);
+      map['source_cover'] = Variable<String>(
+        $MusicPlayEventsTable.$convertersourceCovern.toSql(sourceCover.value),
+      );
     }
     return map;
   }
@@ -82071,15 +82211,15 @@ class $MusicVideoPrintsTable extends MusicVideoPrints
   final GeneratedDatabase attachedDatabase;
   final String? _alias;
   $MusicVideoPrintsTable(this.attachedDatabase, [this._alias]);
-  static const VerificationMeta _pathMeta = const VerificationMeta('path');
   @override
-  late final GeneratedColumn<String> path = GeneratedColumn<String>(
-    'path',
-    aliasedName,
-    false,
-    type: DriftSqlType.string,
-    requiredDuringInsert: true,
-  );
+  late final GeneratedColumnWithTypeConverter<StoredPath, String> path =
+      GeneratedColumn<String>(
+        'path',
+        aliasedName,
+        false,
+        type: DriftSqlType.string,
+        requiredDuringInsert: true,
+      ).withConverter<StoredPath>($MusicVideoPrintsTable.$converterpath);
   static const VerificationMeta _fileSizeBytesMeta = const VerificationMeta(
     'fileSizeBytes',
   );
@@ -82142,14 +82282,6 @@ class $MusicVideoPrintsTable extends MusicVideoPrints
   }) {
     final context = VerificationContext();
     final data = instance.toColumns(true);
-    if (data.containsKey('path')) {
-      context.handle(
-        _pathMeta,
-        path.isAcceptableOrUnknown(data['path']!, _pathMeta),
-      );
-    } else if (isInserting) {
-      context.missing(_pathMeta);
-    }
     if (data.containsKey('file_size_bytes')) {
       context.handle(
         _fileSizeBytesMeta,
@@ -82197,10 +82329,12 @@ class $MusicVideoPrintsTable extends MusicVideoPrints
   MusicVideoPrintRow map(Map<String, dynamic> data, {String? tablePrefix}) {
     final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
     return MusicVideoPrintRow(
-      path: attachedDatabase.typeMapping.read(
-        DriftSqlType.string,
-        data['${effectivePrefix}path'],
-      )!,
+      path: $MusicVideoPrintsTable.$converterpath.fromSql(
+        attachedDatabase.typeMapping.read(
+          DriftSqlType.string,
+          data['${effectivePrefix}path'],
+        )!,
+      ),
       fileSizeBytes: attachedDatabase.typeMapping.read(
         DriftSqlType.int,
         data['${effectivePrefix}file_size_bytes'],
@@ -82224,12 +82358,15 @@ class $MusicVideoPrintsTable extends MusicVideoPrints
   $MusicVideoPrintsTable createAlias(String alias) {
     return $MusicVideoPrintsTable(attachedDatabase, alias);
   }
+
+  static TypeConverter<StoredPath, String> $converterpath =
+      const StoredPathConverter();
 }
 
 class MusicVideoPrintRow extends DataClass
     implements Insertable<MusicVideoPrintRow> {
   /// 视频文件的本机绝对路径。
-  final String path;
+  final StoredPath path;
 
   /// 算声纹当时的文件大小（字节），失效判据。
   final int fileSizeBytes;
@@ -82252,7 +82389,11 @@ class MusicVideoPrintRow extends DataClass
   @override
   Map<String, Expression> toColumns(bool nullToAbsent) {
     final map = <String, Expression>{};
-    map['path'] = Variable<String>(path);
+    {
+      map['path'] = Variable<String>(
+        $MusicVideoPrintsTable.$converterpath.toSql(path),
+      );
+    }
     map['file_size_bytes'] = Variable<int>(fileSizeBytes);
     map['file_modified_at'] = Variable<int>(fileModifiedAt);
     map['print'] = Variable<Uint8List>(print);
@@ -82276,7 +82417,7 @@ class MusicVideoPrintRow extends DataClass
   }) {
     serializer ??= driftRuntimeOptions.defaultSerializer;
     return MusicVideoPrintRow(
-      path: serializer.fromJson<String>(json['path']),
+      path: serializer.fromJson<StoredPath>(json['path']),
       fileSizeBytes: serializer.fromJson<int>(json['fileSizeBytes']),
       fileModifiedAt: serializer.fromJson<int>(json['fileModifiedAt']),
       print: serializer.fromJson<Uint8List>(json['print']),
@@ -82287,7 +82428,7 @@ class MusicVideoPrintRow extends DataClass
   Map<String, dynamic> toJson({ValueSerializer? serializer}) {
     serializer ??= driftRuntimeOptions.defaultSerializer;
     return <String, dynamic>{
-      'path': serializer.toJson<String>(path),
+      'path': serializer.toJson<StoredPath>(path),
       'fileSizeBytes': serializer.toJson<int>(fileSizeBytes),
       'fileModifiedAt': serializer.toJson<int>(fileModifiedAt),
       'print': serializer.toJson<Uint8List>(print),
@@ -82296,7 +82437,7 @@ class MusicVideoPrintRow extends DataClass
   }
 
   MusicVideoPrintRow copyWith({
-    String? path,
+    StoredPath? path,
     int? fileSizeBytes,
     int? fileModifiedAt,
     Uint8List? print,
@@ -82356,7 +82497,7 @@ class MusicVideoPrintRow extends DataClass
 }
 
 class MusicVideoPrintsCompanion extends UpdateCompanion<MusicVideoPrintRow> {
-  final Value<String> path;
+  final Value<StoredPath> path;
   final Value<int> fileSizeBytes;
   final Value<int> fileModifiedAt;
   final Value<Uint8List> print;
@@ -82371,7 +82512,7 @@ class MusicVideoPrintsCompanion extends UpdateCompanion<MusicVideoPrintRow> {
     this.rowid = const Value.absent(),
   });
   MusicVideoPrintsCompanion.insert({
-    required String path,
+    required StoredPath path,
     required int fileSizeBytes,
     required int fileModifiedAt,
     required Uint8List print,
@@ -82401,7 +82542,7 @@ class MusicVideoPrintsCompanion extends UpdateCompanion<MusicVideoPrintRow> {
   }
 
   MusicVideoPrintsCompanion copyWith({
-    Value<String>? path,
+    Value<StoredPath>? path,
     Value<int>? fileSizeBytes,
     Value<int>? fileModifiedAt,
     Value<Uint8List>? print,
@@ -82422,7 +82563,9 @@ class MusicVideoPrintsCompanion extends UpdateCompanion<MusicVideoPrintRow> {
   Map<String, Expression> toColumns(bool nullToAbsent) {
     final map = <String, Expression>{};
     if (path.present) {
-      map['path'] = Variable<String>(path.value);
+      map['path'] = Variable<String>(
+        $MusicVideoPrintsTable.$converterpath.toSql(path.value),
+      );
     }
     if (fileSizeBytes.present) {
       map['file_size_bytes'] = Variable<int>(fileSizeBytes.value);
@@ -82473,17 +82616,17 @@ class $MusicVideoMatchChecksTable extends MusicVideoMatchChecks
     type: DriftSqlType.string,
     requiredDuringInsert: true,
   );
-  static const VerificationMeta _videoPathMeta = const VerificationMeta(
-    'videoPath',
-  );
   @override
-  late final GeneratedColumn<String> videoPath = GeneratedColumn<String>(
-    'video_path',
-    aliasedName,
-    false,
-    type: DriftSqlType.string,
-    requiredDuringInsert: true,
-  );
+  late final GeneratedColumnWithTypeConverter<StoredPath, String> videoPath =
+      GeneratedColumn<String>(
+        'video_path',
+        aliasedName,
+        false,
+        type: DriftSqlType.string,
+        requiredDuringInsert: true,
+      ).withConverter<StoredPath>(
+        $MusicVideoMatchChecksTable.$convertervideoPath,
+      );
   static const VerificationMeta _fileSizeBytesMeta = const VerificationMeta(
     'fileSizeBytes',
   );
@@ -82545,14 +82688,6 @@ class $MusicVideoMatchChecksTable extends MusicVideoMatchChecks
     } else if (isInserting) {
       context.missing(_trackUidMeta);
     }
-    if (data.containsKey('video_path')) {
-      context.handle(
-        _videoPathMeta,
-        videoPath.isAcceptableOrUnknown(data['video_path']!, _videoPathMeta),
-      );
-    } else if (isInserting) {
-      context.missing(_videoPathMeta);
-    }
     if (data.containsKey('file_size_bytes')) {
       context.handle(
         _fileSizeBytesMeta,
@@ -82599,10 +82734,12 @@ class $MusicVideoMatchChecksTable extends MusicVideoMatchChecks
         DriftSqlType.string,
         data['${effectivePrefix}track_uid'],
       )!,
-      videoPath: attachedDatabase.typeMapping.read(
-        DriftSqlType.string,
-        data['${effectivePrefix}video_path'],
-      )!,
+      videoPath: $MusicVideoMatchChecksTable.$convertervideoPath.fromSql(
+        attachedDatabase.typeMapping.read(
+          DriftSqlType.string,
+          data['${effectivePrefix}video_path'],
+        )!,
+      ),
       fileSizeBytes: attachedDatabase.typeMapping.read(
         DriftSqlType.int,
         data['${effectivePrefix}file_size_bytes'],
@@ -82622,6 +82759,9 @@ class $MusicVideoMatchChecksTable extends MusicVideoMatchChecks
   $MusicVideoMatchChecksTable createAlias(String alias) {
     return $MusicVideoMatchChecksTable(attachedDatabase, alias);
   }
+
+  static TypeConverter<StoredPath, String> $convertervideoPath =
+      const StoredPathConverter();
 }
 
 class MusicVideoMatchCheckRow extends DataClass
@@ -82630,7 +82770,7 @@ class MusicVideoMatchCheckRow extends DataClass
   final String trackUid;
 
   /// 对过的视频文件本机路径。
-  final String videoPath;
+  final StoredPath videoPath;
 
   /// 对齐当时视频文件的大小（字节）：文件换了就要重对。
   final int fileSizeBytes;
@@ -82651,7 +82791,11 @@ class MusicVideoMatchCheckRow extends DataClass
   Map<String, Expression> toColumns(bool nullToAbsent) {
     final map = <String, Expression>{};
     map['track_uid'] = Variable<String>(trackUid);
-    map['video_path'] = Variable<String>(videoPath);
+    {
+      map['video_path'] = Variable<String>(
+        $MusicVideoMatchChecksTable.$convertervideoPath.toSql(videoPath),
+      );
+    }
     map['file_size_bytes'] = Variable<int>(fileSizeBytes);
     map['file_modified_at'] = Variable<int>(fileModifiedAt);
     map['checked_at'] = Variable<int>(checkedAt);
@@ -82675,7 +82819,7 @@ class MusicVideoMatchCheckRow extends DataClass
     serializer ??= driftRuntimeOptions.defaultSerializer;
     return MusicVideoMatchCheckRow(
       trackUid: serializer.fromJson<String>(json['trackUid']),
-      videoPath: serializer.fromJson<String>(json['videoPath']),
+      videoPath: serializer.fromJson<StoredPath>(json['videoPath']),
       fileSizeBytes: serializer.fromJson<int>(json['fileSizeBytes']),
       fileModifiedAt: serializer.fromJson<int>(json['fileModifiedAt']),
       checkedAt: serializer.fromJson<int>(json['checkedAt']),
@@ -82686,7 +82830,7 @@ class MusicVideoMatchCheckRow extends DataClass
     serializer ??= driftRuntimeOptions.defaultSerializer;
     return <String, dynamic>{
       'trackUid': serializer.toJson<String>(trackUid),
-      'videoPath': serializer.toJson<String>(videoPath),
+      'videoPath': serializer.toJson<StoredPath>(videoPath),
       'fileSizeBytes': serializer.toJson<int>(fileSizeBytes),
       'fileModifiedAt': serializer.toJson<int>(fileModifiedAt),
       'checkedAt': serializer.toJson<int>(checkedAt),
@@ -82695,7 +82839,7 @@ class MusicVideoMatchCheckRow extends DataClass
 
   MusicVideoMatchCheckRow copyWith({
     String? trackUid,
-    String? videoPath,
+    StoredPath? videoPath,
     int? fileSizeBytes,
     int? fileModifiedAt,
     int? checkedAt,
@@ -82756,7 +82900,7 @@ class MusicVideoMatchCheckRow extends DataClass
 class MusicVideoMatchChecksCompanion
     extends UpdateCompanion<MusicVideoMatchCheckRow> {
   final Value<String> trackUid;
-  final Value<String> videoPath;
+  final Value<StoredPath> videoPath;
   final Value<int> fileSizeBytes;
   final Value<int> fileModifiedAt;
   final Value<int> checkedAt;
@@ -82771,7 +82915,7 @@ class MusicVideoMatchChecksCompanion
   });
   MusicVideoMatchChecksCompanion.insert({
     required String trackUid,
-    required String videoPath,
+    required StoredPath videoPath,
     required int fileSizeBytes,
     required int fileModifiedAt,
     required int checkedAt,
@@ -82801,7 +82945,7 @@ class MusicVideoMatchChecksCompanion
 
   MusicVideoMatchChecksCompanion copyWith({
     Value<String>? trackUid,
-    Value<String>? videoPath,
+    Value<StoredPath>? videoPath,
     Value<int>? fileSizeBytes,
     Value<int>? fileModifiedAt,
     Value<int>? checkedAt,
@@ -82824,7 +82968,9 @@ class MusicVideoMatchChecksCompanion
       map['track_uid'] = Variable<String>(trackUid.value);
     }
     if (videoPath.present) {
-      map['video_path'] = Variable<String>(videoPath.value);
+      map['video_path'] = Variable<String>(
+        $MusicVideoMatchChecksTable.$convertervideoPath.toSql(videoPath.value),
+      );
     }
     if (fileSizeBytes.present) {
       map['file_size_bytes'] = Variable<int>(fileSizeBytes.value);
@@ -100900,10 +101046,10 @@ typedef $$AudiobooksTableCreateCompanionBuilder =
     AudiobooksCompanion Function({
       Value<int> id,
       required String bookKey,
-      Value<String?> audioRoot,
+      Value<StoredPath?> audioRoot,
       Value<String?> audioPathsJson,
       required String alignmentFormat,
-      required String alignmentPath,
+      required StoredPath? alignmentPath,
       Value<String?> healthKindRaw,
       Value<int?> matchRatePct,
       Value<DateTime?> healthMeasuredAt,
@@ -100915,10 +101061,10 @@ typedef $$AudiobooksTableUpdateCompanionBuilder =
     AudiobooksCompanion Function({
       Value<int> id,
       Value<String> bookKey,
-      Value<String?> audioRoot,
+      Value<StoredPath?> audioRoot,
       Value<String?> audioPathsJson,
       Value<String> alignmentFormat,
-      Value<String> alignmentPath,
+      Value<StoredPath?> alignmentPath,
       Value<String?> healthKindRaw,
       Value<int?> matchRatePct,
       Value<DateTime?> healthMeasuredAt,
@@ -100946,9 +101092,10 @@ class $$AudiobooksTableFilterComposer
     builder: (column) => ColumnFilters(column),
   );
 
-  ColumnFilters<String> get audioRoot => $composableBuilder(
+  ColumnWithTypeConverterFilters<StoredPath?, StoredPath, String>
+  get audioRoot => $composableBuilder(
     column: $table.audioRoot,
-    builder: (column) => ColumnFilters(column),
+    builder: (column) => ColumnWithTypeConverterFilters(column),
   );
 
   ColumnFilters<String> get audioPathsJson => $composableBuilder(
@@ -100961,9 +101108,10 @@ class $$AudiobooksTableFilterComposer
     builder: (column) => ColumnFilters(column),
   );
 
-  ColumnFilters<String> get alignmentPath => $composableBuilder(
+  ColumnWithTypeConverterFilters<StoredPath?, StoredPath, String>
+  get alignmentPath => $composableBuilder(
     column: $table.alignmentPath,
-    builder: (column) => ColumnFilters(column),
+    builder: (column) => ColumnWithTypeConverterFilters(column),
   );
 
   ColumnFilters<String> get healthKindRaw => $composableBuilder(
@@ -101082,7 +101230,7 @@ class $$AudiobooksTableAnnotationComposer
   GeneratedColumn<String> get bookKey =>
       $composableBuilder(column: $table.bookKey, builder: (column) => column);
 
-  GeneratedColumn<String> get audioRoot =>
+  GeneratedColumnWithTypeConverter<StoredPath?, String> get audioRoot =>
       $composableBuilder(column: $table.audioRoot, builder: (column) => column);
 
   GeneratedColumn<String> get audioPathsJson => $composableBuilder(
@@ -101095,10 +101243,11 @@ class $$AudiobooksTableAnnotationComposer
     builder: (column) => column,
   );
 
-  GeneratedColumn<String> get alignmentPath => $composableBuilder(
-    column: $table.alignmentPath,
-    builder: (column) => column,
-  );
+  GeneratedColumnWithTypeConverter<StoredPath?, String> get alignmentPath =>
+      $composableBuilder(
+        column: $table.alignmentPath,
+        builder: (column) => column,
+      );
 
   GeneratedColumn<String> get healthKindRaw => $composableBuilder(
     column: $table.healthKindRaw,
@@ -101164,10 +101313,10 @@ class $$AudiobooksTableTableManager
               ({
                 Value<int> id = const Value.absent(),
                 Value<String> bookKey = const Value.absent(),
-                Value<String?> audioRoot = const Value.absent(),
+                Value<StoredPath?> audioRoot = const Value.absent(),
                 Value<String?> audioPathsJson = const Value.absent(),
                 Value<String> alignmentFormat = const Value.absent(),
-                Value<String> alignmentPath = const Value.absent(),
+                Value<StoredPath?> alignmentPath = const Value.absent(),
                 Value<String?> healthKindRaw = const Value.absent(),
                 Value<int?> matchRatePct = const Value.absent(),
                 Value<DateTime?> healthMeasuredAt = const Value.absent(),
@@ -101192,10 +101341,10 @@ class $$AudiobooksTableTableManager
               ({
                 Value<int> id = const Value.absent(),
                 required String bookKey,
-                Value<String?> audioRoot = const Value.absent(),
+                Value<StoredPath?> audioRoot = const Value.absent(),
                 Value<String?> audioPathsJson = const Value.absent(),
                 required String alignmentFormat,
-                required String alignmentPath,
+                required StoredPath? alignmentPath,
                 Value<String?> healthKindRaw = const Value.absent(),
                 Value<int?> matchRatePct = const Value.absent(),
                 Value<DateTime?> healthMeasuredAt = const Value.absent(),
@@ -101546,10 +101695,10 @@ typedef $$SrtBooksTableCreateCompanionBuilder =
       required String uid,
       required String title,
       Value<String?> author,
-      Value<String?> audioRoot,
+      Value<StoredPath?> audioRoot,
       Value<String?> audioPathsJson,
-      required String srtPath,
-      Value<String?> coverPath,
+      required StoredPath? srtPath,
+      Value<StoredPath?> coverPath,
       required int importedAt,
       Value<int?> localAddedAt,
       Value<String> bookKey,
@@ -101564,10 +101713,10 @@ typedef $$SrtBooksTableUpdateCompanionBuilder =
       Value<String> uid,
       Value<String> title,
       Value<String?> author,
-      Value<String?> audioRoot,
+      Value<StoredPath?> audioRoot,
       Value<String?> audioPathsJson,
-      Value<String> srtPath,
-      Value<String?> coverPath,
+      Value<StoredPath?> srtPath,
+      Value<StoredPath?> coverPath,
       Value<int> importedAt,
       Value<int?> localAddedAt,
       Value<String> bookKey,
@@ -101606,9 +101755,10 @@ class $$SrtBooksTableFilterComposer
     builder: (column) => ColumnFilters(column),
   );
 
-  ColumnFilters<String> get audioRoot => $composableBuilder(
+  ColumnWithTypeConverterFilters<StoredPath?, StoredPath, String>
+  get audioRoot => $composableBuilder(
     column: $table.audioRoot,
-    builder: (column) => ColumnFilters(column),
+    builder: (column) => ColumnWithTypeConverterFilters(column),
   );
 
   ColumnFilters<String> get audioPathsJson => $composableBuilder(
@@ -101616,14 +101766,16 @@ class $$SrtBooksTableFilterComposer
     builder: (column) => ColumnFilters(column),
   );
 
-  ColumnFilters<String> get srtPath => $composableBuilder(
-    column: $table.srtPath,
-    builder: (column) => ColumnFilters(column),
-  );
+  ColumnWithTypeConverterFilters<StoredPath?, StoredPath, String> get srtPath =>
+      $composableBuilder(
+        column: $table.srtPath,
+        builder: (column) => ColumnWithTypeConverterFilters(column),
+      );
 
-  ColumnFilters<String> get coverPath => $composableBuilder(
+  ColumnWithTypeConverterFilters<StoredPath?, StoredPath, String>
+  get coverPath => $composableBuilder(
     column: $table.coverPath,
-    builder: (column) => ColumnFilters(column),
+    builder: (column) => ColumnWithTypeConverterFilters(column),
   );
 
   ColumnFilters<int> get importedAt => $composableBuilder(
@@ -101770,7 +101922,7 @@ class $$SrtBooksTableAnnotationComposer
   GeneratedColumn<String> get author =>
       $composableBuilder(column: $table.author, builder: (column) => column);
 
-  GeneratedColumn<String> get audioRoot =>
+  GeneratedColumnWithTypeConverter<StoredPath?, String> get audioRoot =>
       $composableBuilder(column: $table.audioRoot, builder: (column) => column);
 
   GeneratedColumn<String> get audioPathsJson => $composableBuilder(
@@ -101778,10 +101930,10 @@ class $$SrtBooksTableAnnotationComposer
     builder: (column) => column,
   );
 
-  GeneratedColumn<String> get srtPath =>
+  GeneratedColumnWithTypeConverter<StoredPath?, String> get srtPath =>
       $composableBuilder(column: $table.srtPath, builder: (column) => column);
 
-  GeneratedColumn<String> get coverPath =>
+  GeneratedColumnWithTypeConverter<StoredPath?, String> get coverPath =>
       $composableBuilder(column: $table.coverPath, builder: (column) => column);
 
   GeneratedColumn<int> get importedAt => $composableBuilder(
@@ -101852,10 +102004,10 @@ class $$SrtBooksTableTableManager
                 Value<String> uid = const Value.absent(),
                 Value<String> title = const Value.absent(),
                 Value<String?> author = const Value.absent(),
-                Value<String?> audioRoot = const Value.absent(),
+                Value<StoredPath?> audioRoot = const Value.absent(),
                 Value<String?> audioPathsJson = const Value.absent(),
-                Value<String> srtPath = const Value.absent(),
-                Value<String?> coverPath = const Value.absent(),
+                Value<StoredPath?> srtPath = const Value.absent(),
+                Value<StoredPath?> coverPath = const Value.absent(),
                 Value<int> importedAt = const Value.absent(),
                 Value<int?> localAddedAt = const Value.absent(),
                 Value<String> bookKey = const Value.absent(),
@@ -101887,10 +102039,10 @@ class $$SrtBooksTableTableManager
                 required String uid,
                 required String title,
                 Value<String?> author = const Value.absent(),
-                Value<String?> audioRoot = const Value.absent(),
+                Value<StoredPath?> audioRoot = const Value.absent(),
                 Value<String?> audioPathsJson = const Value.absent(),
-                required String srtPath,
-                Value<String?> coverPath = const Value.absent(),
+                required StoredPath? srtPath,
+                Value<StoredPath?> coverPath = const Value.absent(),
                 required int importedAt,
                 Value<int?> localAddedAt = const Value.absent(),
                 Value<String> bookKey = const Value.absent(),
@@ -105433,7 +105585,7 @@ typedef $$EpubBooksTableCreateCompanionBuilder =
       Value<String?> author,
       Value<String?> coverPath,
       required String epubPath,
-      required String extractDir,
+      required StoredPath? extractDir,
       required int chapterCount,
       required String chaptersJson,
       Value<String?> tocJson,
@@ -105456,7 +105608,7 @@ typedef $$EpubBooksTableUpdateCompanionBuilder =
       Value<String?> author,
       Value<String?> coverPath,
       Value<String> epubPath,
-      Value<String> extractDir,
+      Value<StoredPath?> extractDir,
       Value<int> chapterCount,
       Value<String> chaptersJson,
       Value<String?> tocJson,
@@ -105533,9 +105685,10 @@ class $$EpubBooksTableFilterComposer
     builder: (column) => ColumnFilters(column),
   );
 
-  ColumnFilters<String> get extractDir => $composableBuilder(
+  ColumnWithTypeConverterFilters<StoredPath?, StoredPath, String>
+  get extractDir => $composableBuilder(
     column: $table.extractDir,
-    builder: (column) => ColumnFilters(column),
+    builder: (column) => ColumnWithTypeConverterFilters(column),
   );
 
   ColumnFilters<int> get chapterCount => $composableBuilder(
@@ -105767,10 +105920,11 @@ class $$EpubBooksTableAnnotationComposer
   GeneratedColumn<String> get epubPath =>
       $composableBuilder(column: $table.epubPath, builder: (column) => column);
 
-  GeneratedColumn<String> get extractDir => $composableBuilder(
-    column: $table.extractDir,
-    builder: (column) => column,
-  );
+  GeneratedColumnWithTypeConverter<StoredPath?, String> get extractDir =>
+      $composableBuilder(
+        column: $table.extractDir,
+        builder: (column) => column,
+      );
 
   GeneratedColumn<int> get chapterCount => $composableBuilder(
     column: $table.chapterCount,
@@ -105877,7 +106031,7 @@ class $$EpubBooksTableTableManager
                 Value<String?> author = const Value.absent(),
                 Value<String?> coverPath = const Value.absent(),
                 Value<String> epubPath = const Value.absent(),
-                Value<String> extractDir = const Value.absent(),
+                Value<StoredPath?> extractDir = const Value.absent(),
                 Value<int> chapterCount = const Value.absent(),
                 Value<String> chaptersJson = const Value.absent(),
                 Value<String?> tocJson = const Value.absent(),
@@ -105921,7 +106075,7 @@ class $$EpubBooksTableTableManager
                 Value<String?> author = const Value.absent(),
                 Value<String?> coverPath = const Value.absent(),
                 required String epubPath,
-                required String extractDir,
+                required StoredPath? extractDir,
                 required int chapterCount,
                 required String chaptersJson,
                 Value<String?> tocJson = const Value.absent(),
@@ -108538,13 +108692,13 @@ typedef $$VideoBooksTableCreateCompanionBuilder =
       Value<String?> videoGroupingMode,
       required String bookUid,
       required String title,
-      required String videoPath,
+      required StoredPath videoPath,
       Value<String?> language,
       Value<String?> subtitleSource,
       Value<String?> secondarySubtitleSource,
       Value<String?> subtitleFormat,
       Value<int?> embeddedSubtitleTrack,
-      Value<String?> coverPath,
+      Value<StoredPath?> coverPath,
       Value<int> lastPositionMs,
       Value<int?> lastPlayedAt,
       Value<int?> importedAt,
@@ -108564,13 +108718,13 @@ typedef $$VideoBooksTableUpdateCompanionBuilder =
       Value<String?> videoGroupingMode,
       Value<String> bookUid,
       Value<String> title,
-      Value<String> videoPath,
+      Value<StoredPath> videoPath,
       Value<String?> language,
       Value<String?> subtitleSource,
       Value<String?> secondarySubtitleSource,
       Value<String?> subtitleFormat,
       Value<int?> embeddedSubtitleTrack,
-      Value<String?> coverPath,
+      Value<StoredPath?> coverPath,
       Value<int> lastPositionMs,
       Value<int?> lastPlayedAt,
       Value<int?> importedAt,
@@ -108812,9 +108966,10 @@ class $$VideoBooksTableFilterComposer
     builder: (column) => ColumnFilters(column),
   );
 
-  ColumnFilters<String> get videoPath => $composableBuilder(
+  ColumnWithTypeConverterFilters<StoredPath, StoredPath, String>
+  get videoPath => $composableBuilder(
     column: $table.videoPath,
-    builder: (column) => ColumnFilters(column),
+    builder: (column) => ColumnWithTypeConverterFilters(column),
   );
 
   ColumnFilters<String> get language => $composableBuilder(
@@ -108842,9 +108997,10 @@ class $$VideoBooksTableFilterComposer
     builder: (column) => ColumnFilters(column),
   );
 
-  ColumnFilters<String> get coverPath => $composableBuilder(
+  ColumnWithTypeConverterFilters<StoredPath?, StoredPath, String>
+  get coverPath => $composableBuilder(
     column: $table.coverPath,
-    builder: (column) => ColumnFilters(column),
+    builder: (column) => ColumnWithTypeConverterFilters(column),
   );
 
   ColumnFilters<int> get lastPositionMs => $composableBuilder(
@@ -109268,7 +109424,7 @@ class $$VideoBooksTableAnnotationComposer
   GeneratedColumn<String> get title =>
       $composableBuilder(column: $table.title, builder: (column) => column);
 
-  GeneratedColumn<String> get videoPath =>
+  GeneratedColumnWithTypeConverter<StoredPath, String> get videoPath =>
       $composableBuilder(column: $table.videoPath, builder: (column) => column);
 
   GeneratedColumn<String> get language =>
@@ -109294,7 +109450,7 @@ class $$VideoBooksTableAnnotationComposer
     builder: (column) => column,
   );
 
-  GeneratedColumn<String> get coverPath =>
+  GeneratedColumnWithTypeConverter<StoredPath?, String> get coverPath =>
       $composableBuilder(column: $table.coverPath, builder: (column) => column);
 
   GeneratedColumn<int> get lastPositionMs => $composableBuilder(
@@ -109600,13 +109756,13 @@ class $$VideoBooksTableTableManager
                 Value<String?> videoGroupingMode = const Value.absent(),
                 Value<String> bookUid = const Value.absent(),
                 Value<String> title = const Value.absent(),
-                Value<String> videoPath = const Value.absent(),
+                Value<StoredPath> videoPath = const Value.absent(),
                 Value<String?> language = const Value.absent(),
                 Value<String?> subtitleSource = const Value.absent(),
                 Value<String?> secondarySubtitleSource = const Value.absent(),
                 Value<String?> subtitleFormat = const Value.absent(),
                 Value<int?> embeddedSubtitleTrack = const Value.absent(),
-                Value<String?> coverPath = const Value.absent(),
+                Value<StoredPath?> coverPath = const Value.absent(),
                 Value<int> lastPositionMs = const Value.absent(),
                 Value<int?> lastPlayedAt = const Value.absent(),
                 Value<int?> importedAt = const Value.absent(),
@@ -109650,13 +109806,13 @@ class $$VideoBooksTableTableManager
                 Value<String?> videoGroupingMode = const Value.absent(),
                 required String bookUid,
                 required String title,
-                required String videoPath,
+                required StoredPath videoPath,
                 Value<String?> language = const Value.absent(),
                 Value<String?> subtitleSource = const Value.absent(),
                 Value<String?> secondarySubtitleSource = const Value.absent(),
                 Value<String?> subtitleFormat = const Value.absent(),
                 Value<int?> embeddedSubtitleTrack = const Value.absent(),
-                Value<String?> coverPath = const Value.absent(),
+                Value<StoredPath?> coverPath = const Value.absent(),
                 Value<int> lastPositionMs = const Value.absent(),
                 Value<int?> lastPlayedAt = const Value.absent(),
                 Value<int?> importedAt = const Value.absent(),
@@ -112755,11 +112911,11 @@ typedef $$ShelfEntriesTableProcessedTableManager =
 typedef $$MediaCollectionsTableCreateCompanionBuilder =
     MediaCollectionsCompanion Function({
       Value<int> id,
-      Value<String?> sourceFolderPath,
+      Value<StoredPath?> sourceFolderPath,
       required String name,
       Value<String> collectionType,
       Value<String?> coverSource,
-      Value<String?> coverPath,
+      Value<StoredPath?> coverPath,
       Value<int> sortOrder,
       required int createdAt,
       Value<int> orderUpdatedAt,
@@ -112776,11 +112932,11 @@ typedef $$MediaCollectionsTableCreateCompanionBuilder =
 typedef $$MediaCollectionsTableUpdateCompanionBuilder =
     MediaCollectionsCompanion Function({
       Value<int> id,
-      Value<String?> sourceFolderPath,
+      Value<StoredPath?> sourceFolderPath,
       Value<String> name,
       Value<String> collectionType,
       Value<String?> coverSource,
-      Value<String?> coverPath,
+      Value<StoredPath?> coverPath,
       Value<int> sortOrder,
       Value<int> createdAt,
       Value<int> orderUpdatedAt,
@@ -112992,9 +113148,10 @@ class $$MediaCollectionsTableFilterComposer
     builder: (column) => ColumnFilters(column),
   );
 
-  ColumnFilters<String> get sourceFolderPath => $composableBuilder(
+  ColumnWithTypeConverterFilters<StoredPath?, StoredPath, String>
+  get sourceFolderPath => $composableBuilder(
     column: $table.sourceFolderPath,
-    builder: (column) => ColumnFilters(column),
+    builder: (column) => ColumnWithTypeConverterFilters(column),
   );
 
   ColumnFilters<String> get name => $composableBuilder(
@@ -113012,9 +113169,10 @@ class $$MediaCollectionsTableFilterComposer
     builder: (column) => ColumnFilters(column),
   );
 
-  ColumnFilters<String> get coverPath => $composableBuilder(
+  ColumnWithTypeConverterFilters<StoredPath?, StoredPath, String>
+  get coverPath => $composableBuilder(
     column: $table.coverPath,
-    builder: (column) => ColumnFilters(column),
+    builder: (column) => ColumnWithTypeConverterFilters(column),
   );
 
   ColumnFilters<int> get sortOrder => $composableBuilder(
@@ -113371,10 +113529,11 @@ class $$MediaCollectionsTableAnnotationComposer
   GeneratedColumn<int> get id =>
       $composableBuilder(column: $table.id, builder: (column) => column);
 
-  GeneratedColumn<String> get sourceFolderPath => $composableBuilder(
-    column: $table.sourceFolderPath,
-    builder: (column) => column,
-  );
+  GeneratedColumnWithTypeConverter<StoredPath?, String> get sourceFolderPath =>
+      $composableBuilder(
+        column: $table.sourceFolderPath,
+        builder: (column) => column,
+      );
 
   GeneratedColumn<String> get name =>
       $composableBuilder(column: $table.name, builder: (column) => column);
@@ -113389,7 +113548,7 @@ class $$MediaCollectionsTableAnnotationComposer
     builder: (column) => column,
   );
 
-  GeneratedColumn<String> get coverPath =>
+  GeneratedColumnWithTypeConverter<StoredPath?, String> get coverPath =>
       $composableBuilder(column: $table.coverPath, builder: (column) => column);
 
   GeneratedColumn<int> get sortOrder =>
@@ -113671,11 +113830,11 @@ class $$MediaCollectionsTableTableManager
           updateCompanionCallback:
               ({
                 Value<int> id = const Value.absent(),
-                Value<String?> sourceFolderPath = const Value.absent(),
+                Value<StoredPath?> sourceFolderPath = const Value.absent(),
                 Value<String> name = const Value.absent(),
                 Value<String> collectionType = const Value.absent(),
                 Value<String?> coverSource = const Value.absent(),
-                Value<String?> coverPath = const Value.absent(),
+                Value<StoredPath?> coverPath = const Value.absent(),
                 Value<int> sortOrder = const Value.absent(),
                 Value<int> createdAt = const Value.absent(),
                 Value<int> orderUpdatedAt = const Value.absent(),
@@ -113711,11 +113870,11 @@ class $$MediaCollectionsTableTableManager
           createCompanionCallback:
               ({
                 Value<int> id = const Value.absent(),
-                Value<String?> sourceFolderPath = const Value.absent(),
+                Value<StoredPath?> sourceFolderPath = const Value.absent(),
                 required String name,
                 Value<String> collectionType = const Value.absent(),
                 Value<String?> coverSource = const Value.absent(),
-                Value<String?> coverPath = const Value.absent(),
+                Value<StoredPath?> coverPath = const Value.absent(),
                 Value<int> sortOrder = const Value.absent(),
                 required int createdAt,
                 Value<int> orderUpdatedAt = const Value.absent(),
@@ -117576,7 +117735,7 @@ typedef $$CollectionScrapeMetaTableCreateCompanionBuilder =
       Value<int?> episodeCount,
       Value<String?> tagsJson,
       Value<String?> infoboxJson,
-      Value<String?> backdropPath,
+      Value<StoredPath?> backdropPath,
       Value<String?> detailUrl,
       required DateTime scrapedAt,
     });
@@ -117594,7 +117753,7 @@ typedef $$CollectionScrapeMetaTableUpdateCompanionBuilder =
       Value<int?> episodeCount,
       Value<String?> tagsJson,
       Value<String?> infoboxJson,
-      Value<String?> backdropPath,
+      Value<StoredPath?> backdropPath,
       Value<String?> detailUrl,
       Value<DateTime> scrapedAt,
     });
@@ -117696,9 +117855,10 @@ class $$CollectionScrapeMetaTableFilterComposer
     builder: (column) => ColumnFilters(column),
   );
 
-  ColumnFilters<String> get backdropPath => $composableBuilder(
+  ColumnWithTypeConverterFilters<StoredPath?, StoredPath, String>
+  get backdropPath => $composableBuilder(
     column: $table.backdropPath,
-    builder: (column) => ColumnFilters(column),
+    builder: (column) => ColumnWithTypeConverterFilters(column),
   );
 
   ColumnFilters<String> get detailUrl => $composableBuilder(
@@ -117888,10 +118048,11 @@ class $$CollectionScrapeMetaTableAnnotationComposer
     builder: (column) => column,
   );
 
-  GeneratedColumn<String> get backdropPath => $composableBuilder(
-    column: $table.backdropPath,
-    builder: (column) => column,
-  );
+  GeneratedColumnWithTypeConverter<StoredPath?, String> get backdropPath =>
+      $composableBuilder(
+        column: $table.backdropPath,
+        builder: (column) => column,
+      );
 
   GeneratedColumn<String> get detailUrl =>
       $composableBuilder(column: $table.detailUrl, builder: (column) => column);
@@ -117971,7 +118132,7 @@ class $$CollectionScrapeMetaTableTableManager
                 Value<int?> episodeCount = const Value.absent(),
                 Value<String?> tagsJson = const Value.absent(),
                 Value<String?> infoboxJson = const Value.absent(),
-                Value<String?> backdropPath = const Value.absent(),
+                Value<StoredPath?> backdropPath = const Value.absent(),
                 Value<String?> detailUrl = const Value.absent(),
                 Value<DateTime> scrapedAt = const Value.absent(),
               }) => CollectionScrapeMetaCompanion(
@@ -118005,7 +118166,7 @@ class $$CollectionScrapeMetaTableTableManager
                 Value<int?> episodeCount = const Value.absent(),
                 Value<String?> tagsJson = const Value.absent(),
                 Value<String?> infoboxJson = const Value.absent(),
-                Value<String?> backdropPath = const Value.absent(),
+                Value<StoredPath?> backdropPath = const Value.absent(),
                 Value<String?> detailUrl = const Value.absent(),
                 required DateTime scrapedAt,
               }) => CollectionScrapeMetaCompanion.insert(
@@ -120276,13 +120437,13 @@ typedef $$GalgamesTableCreateCompanionBuilder =
     GalgamesCompanion Function({
       required String id,
       required String name,
-      required String exePath,
+      required StoredPath exePath,
       Value<String?> language,
-      required String workdir,
+      required StoredPath? workdir,
       Value<String> launchArgs,
       Value<String> upscalingMode,
       Value<String> japaneseLocaleMode,
-      Value<String?> coverPath,
+      Value<StoredPath?> coverPath,
       required int addedAt,
       Value<int> playStatus,
       Value<String?> primarySource,
@@ -120296,13 +120457,13 @@ typedef $$GalgamesTableUpdateCompanionBuilder =
     GalgamesCompanion Function({
       Value<String> id,
       Value<String> name,
-      Value<String> exePath,
+      Value<StoredPath> exePath,
       Value<String?> language,
-      Value<String> workdir,
+      Value<StoredPath?> workdir,
       Value<String> launchArgs,
       Value<String> upscalingMode,
       Value<String> japaneseLocaleMode,
-      Value<String?> coverPath,
+      Value<StoredPath?> coverPath,
       Value<int> addedAt,
       Value<int> playStatus,
       Value<String?> primarySource,
@@ -120355,20 +120516,22 @@ class $$GalgamesTableFilterComposer
     builder: (column) => ColumnFilters(column),
   );
 
-  ColumnFilters<String> get exePath => $composableBuilder(
-    column: $table.exePath,
-    builder: (column) => ColumnFilters(column),
-  );
+  ColumnWithTypeConverterFilters<StoredPath, StoredPath, String> get exePath =>
+      $composableBuilder(
+        column: $table.exePath,
+        builder: (column) => ColumnWithTypeConverterFilters(column),
+      );
 
   ColumnFilters<String> get language => $composableBuilder(
     column: $table.language,
     builder: (column) => ColumnFilters(column),
   );
 
-  ColumnFilters<String> get workdir => $composableBuilder(
-    column: $table.workdir,
-    builder: (column) => ColumnFilters(column),
-  );
+  ColumnWithTypeConverterFilters<StoredPath?, StoredPath, String> get workdir =>
+      $composableBuilder(
+        column: $table.workdir,
+        builder: (column) => ColumnWithTypeConverterFilters(column),
+      );
 
   ColumnFilters<String> get launchArgs => $composableBuilder(
     column: $table.launchArgs,
@@ -120385,9 +120548,10 @@ class $$GalgamesTableFilterComposer
     builder: (column) => ColumnFilters(column),
   );
 
-  ColumnFilters<String> get coverPath => $composableBuilder(
+  ColumnWithTypeConverterFilters<StoredPath?, StoredPath, String>
+  get coverPath => $composableBuilder(
     column: $table.coverPath,
-    builder: (column) => ColumnFilters(column),
+    builder: (column) => ColumnWithTypeConverterFilters(column),
   );
 
   ColumnFilters<int> get addedAt => $composableBuilder(
@@ -120556,13 +120720,13 @@ class $$GalgamesTableAnnotationComposer
   GeneratedColumn<String> get name =>
       $composableBuilder(column: $table.name, builder: (column) => column);
 
-  GeneratedColumn<String> get exePath =>
+  GeneratedColumnWithTypeConverter<StoredPath, String> get exePath =>
       $composableBuilder(column: $table.exePath, builder: (column) => column);
 
   GeneratedColumn<String> get language =>
       $composableBuilder(column: $table.language, builder: (column) => column);
 
-  GeneratedColumn<String> get workdir =>
+  GeneratedColumnWithTypeConverter<StoredPath?, String> get workdir =>
       $composableBuilder(column: $table.workdir, builder: (column) => column);
 
   GeneratedColumn<String> get launchArgs => $composableBuilder(
@@ -120580,7 +120744,7 @@ class $$GalgamesTableAnnotationComposer
     builder: (column) => column,
   );
 
-  GeneratedColumn<String> get coverPath =>
+  GeneratedColumnWithTypeConverter<StoredPath?, String> get coverPath =>
       $composableBuilder(column: $table.coverPath, builder: (column) => column);
 
   GeneratedColumn<int> get addedAt =>
@@ -120670,13 +120834,13 @@ class $$GalgamesTableTableManager
               ({
                 Value<String> id = const Value.absent(),
                 Value<String> name = const Value.absent(),
-                Value<String> exePath = const Value.absent(),
+                Value<StoredPath> exePath = const Value.absent(),
                 Value<String?> language = const Value.absent(),
-                Value<String> workdir = const Value.absent(),
+                Value<StoredPath?> workdir = const Value.absent(),
                 Value<String> launchArgs = const Value.absent(),
                 Value<String> upscalingMode = const Value.absent(),
                 Value<String> japaneseLocaleMode = const Value.absent(),
-                Value<String?> coverPath = const Value.absent(),
+                Value<StoredPath?> coverPath = const Value.absent(),
                 Value<int> addedAt = const Value.absent(),
                 Value<int> playStatus = const Value.absent(),
                 Value<String?> primarySource = const Value.absent(),
@@ -120708,13 +120872,13 @@ class $$GalgamesTableTableManager
               ({
                 required String id,
                 required String name,
-                required String exePath,
+                required StoredPath exePath,
                 Value<String?> language = const Value.absent(),
-                required String workdir,
+                required StoredPath? workdir,
                 Value<String> launchArgs = const Value.absent(),
                 Value<String> upscalingMode = const Value.absent(),
                 Value<String> japaneseLocaleMode = const Value.absent(),
-                Value<String?> coverPath = const Value.absent(),
+                Value<StoredPath?> coverPath = const Value.absent(),
                 required int addedAt,
                 Value<int> playStatus = const Value.absent(),
                 Value<String?> primarySource = const Value.absent(),
@@ -122972,7 +123136,7 @@ typedef $$CollectionRelationsTableCreateCompanionBuilder =
       required String subjectId,
       required String title,
       Value<String?> coverUrl,
-      Value<String?> coverPath,
+      Value<StoredPath?> coverPath,
     });
 typedef $$CollectionRelationsTableUpdateCompanionBuilder =
     CollectionRelationsCompanion Function({
@@ -122987,7 +123151,7 @@ typedef $$CollectionRelationsTableUpdateCompanionBuilder =
       Value<String> subjectId,
       Value<String> title,
       Value<String?> coverUrl,
-      Value<String?> coverPath,
+      Value<StoredPath?> coverPath,
     });
 
 final class $$CollectionRelationsTableReferences
@@ -123122,9 +123286,10 @@ class $$CollectionRelationsTableFilterComposer
     builder: (column) => ColumnFilters(column),
   );
 
-  ColumnFilters<String> get coverPath => $composableBuilder(
+  ColumnWithTypeConverterFilters<StoredPath?, StoredPath, String>
+  get coverPath => $composableBuilder(
     column: $table.coverPath,
-    builder: (column) => ColumnFilters(column),
+    builder: (column) => ColumnWithTypeConverterFilters(column),
   );
 
   $$MediaCollectionsTableFilterComposer get collectionId {
@@ -123394,7 +123559,7 @@ class $$CollectionRelationsTableAnnotationComposer
   GeneratedColumn<String> get coverUrl =>
       $composableBuilder(column: $table.coverUrl, builder: (column) => column);
 
-  GeneratedColumn<String> get coverPath =>
+  GeneratedColumnWithTypeConverter<StoredPath?, String> get coverPath =>
       $composableBuilder(column: $table.coverPath, builder: (column) => column);
 
   $$MediaCollectionsTableAnnotationComposer get collectionId {
@@ -123542,7 +123707,7 @@ class $$CollectionRelationsTableTableManager
                 Value<String> subjectId = const Value.absent(),
                 Value<String> title = const Value.absent(),
                 Value<String?> coverUrl = const Value.absent(),
-                Value<String?> coverPath = const Value.absent(),
+                Value<StoredPath?> coverPath = const Value.absent(),
               }) => CollectionRelationsCompanion(
                 id: id,
                 collectionId: collectionId,
@@ -123570,7 +123735,7 @@ class $$CollectionRelationsTableTableManager
                 required String subjectId,
                 required String title,
                 Value<String?> coverUrl = const Value.absent(),
-                Value<String?> coverPath = const Value.absent(),
+                Value<StoredPath?> coverPath = const Value.absent(),
               }) => CollectionRelationsCompanion.insert(
                 id: id,
                 collectionId: collectionId,
@@ -123717,7 +123882,7 @@ typedef $$MediaImagesTableCreateCompanionBuilder =
       Value<String?> bookUid,
       required String kind,
       Value<int> position,
-      required String path,
+      required StoredPath path,
       Value<String?> sourceUrl,
     });
 typedef $$MediaImagesTableUpdateCompanionBuilder =
@@ -123727,7 +123892,7 @@ typedef $$MediaImagesTableUpdateCompanionBuilder =
       Value<String?> bookUid,
       Value<String> kind,
       Value<int> position,
-      Value<String> path,
+      Value<StoredPath> path,
       Value<String?> sourceUrl,
     });
 
@@ -123795,10 +123960,11 @@ class $$MediaImagesTableFilterComposer
     builder: (column) => ColumnFilters(column),
   );
 
-  ColumnFilters<String> get path => $composableBuilder(
-    column: $table.path,
-    builder: (column) => ColumnFilters(column),
-  );
+  ColumnWithTypeConverterFilters<StoredPath, StoredPath, String> get path =>
+      $composableBuilder(
+        column: $table.path,
+        builder: (column) => ColumnWithTypeConverterFilters(column),
+      );
 
   ColumnFilters<String> get sourceUrl => $composableBuilder(
     column: $table.sourceUrl,
@@ -123951,7 +124117,7 @@ class $$MediaImagesTableAnnotationComposer
   GeneratedColumn<int> get position =>
       $composableBuilder(column: $table.position, builder: (column) => column);
 
-  GeneratedColumn<String> get path =>
+  GeneratedColumnWithTypeConverter<StoredPath, String> get path =>
       $composableBuilder(column: $table.path, builder: (column) => column);
 
   GeneratedColumn<String> get sourceUrl =>
@@ -124037,7 +124203,7 @@ class $$MediaImagesTableTableManager
                 Value<String?> bookUid = const Value.absent(),
                 Value<String> kind = const Value.absent(),
                 Value<int> position = const Value.absent(),
-                Value<String> path = const Value.absent(),
+                Value<StoredPath> path = const Value.absent(),
                 Value<String?> sourceUrl = const Value.absent(),
               }) => MediaImagesCompanion(
                 id: id,
@@ -124055,7 +124221,7 @@ class $$MediaImagesTableTableManager
                 Value<String?> bookUid = const Value.absent(),
                 required String kind,
                 Value<int> position = const Value.absent(),
-                required String path,
+                required StoredPath path,
                 Value<String?> sourceUrl = const Value.absent(),
               }) => MediaImagesCompanion.insert(
                 id: id,
@@ -124539,7 +124705,7 @@ typedef $$ItemImagesTableCreateCompanionBuilder =
       required String entryKey,
       required String kind,
       Value<int> position,
-      required String path,
+      required StoredPath path,
       Value<String?> sourceUrl,
       Value<int> rowid,
     });
@@ -124549,7 +124715,7 @@ typedef $$ItemImagesTableUpdateCompanionBuilder =
       Value<String> entryKey,
       Value<String> kind,
       Value<int> position,
-      Value<String> path,
+      Value<StoredPath> path,
       Value<String?> sourceUrl,
       Value<int> rowid,
     });
@@ -124583,10 +124749,11 @@ class $$ItemImagesTableFilterComposer
     builder: (column) => ColumnFilters(column),
   );
 
-  ColumnFilters<String> get path => $composableBuilder(
-    column: $table.path,
-    builder: (column) => ColumnFilters(column),
-  );
+  ColumnWithTypeConverterFilters<StoredPath, StoredPath, String> get path =>
+      $composableBuilder(
+        column: $table.path,
+        builder: (column) => ColumnWithTypeConverterFilters(column),
+      );
 
   ColumnFilters<String> get sourceUrl => $composableBuilder(
     column: $table.sourceUrl,
@@ -124655,7 +124822,7 @@ class $$ItemImagesTableAnnotationComposer
   GeneratedColumn<int> get position =>
       $composableBuilder(column: $table.position, builder: (column) => column);
 
-  GeneratedColumn<String> get path =>
+  GeneratedColumnWithTypeConverter<StoredPath, String> get path =>
       $composableBuilder(column: $table.path, builder: (column) => column);
 
   GeneratedColumn<String> get sourceUrl =>
@@ -124697,7 +124864,7 @@ class $$ItemImagesTableTableManager
                 Value<String> entryKey = const Value.absent(),
                 Value<String> kind = const Value.absent(),
                 Value<int> position = const Value.absent(),
-                Value<String> path = const Value.absent(),
+                Value<StoredPath> path = const Value.absent(),
                 Value<String?> sourceUrl = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
               }) => ItemImagesCompanion(
@@ -124715,7 +124882,7 @@ class $$ItemImagesTableTableManager
                 required String entryKey,
                 required String kind,
                 Value<int> position = const Value.absent(),
-                required String path,
+                required StoredPath path,
                 Value<String?> sourceUrl = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
               }) => ItemImagesCompanion.insert(
@@ -128294,7 +128461,7 @@ typedef $$VideoMetadataPeopleTableCreateCompanionBuilder =
       Value<int?> gender,
       Value<String?> placeOfBirth,
       Value<String?> profileUrl,
-      Value<String?> profilePath,
+      Value<StoredPath?> profilePath,
       required int updatedAt,
       Value<int> rowid,
     });
@@ -128309,7 +128476,7 @@ typedef $$VideoMetadataPeopleTableUpdateCompanionBuilder =
       Value<int?> gender,
       Value<String?> placeOfBirth,
       Value<String?> profileUrl,
-      Value<String?> profilePath,
+      Value<StoredPath?> profilePath,
       Value<int> updatedAt,
       Value<int> rowid,
     });
@@ -128477,9 +128644,10 @@ class $$VideoMetadataPeopleTableFilterComposer
     builder: (column) => ColumnFilters(column),
   );
 
-  ColumnFilters<String> get profilePath => $composableBuilder(
+  ColumnWithTypeConverterFilters<StoredPath?, StoredPath, String>
+  get profilePath => $composableBuilder(
     column: $table.profilePath,
-    builder: (column) => ColumnFilters(column),
+    builder: (column) => ColumnWithTypeConverterFilters(column),
   );
 
   ColumnFilters<int> get updatedAt => $composableBuilder(
@@ -128674,10 +128842,11 @@ class $$VideoMetadataPeopleTableAnnotationComposer
     builder: (column) => column,
   );
 
-  GeneratedColumn<String> get profilePath => $composableBuilder(
-    column: $table.profilePath,
-    builder: (column) => column,
-  );
+  GeneratedColumnWithTypeConverter<StoredPath?, String> get profilePath =>
+      $composableBuilder(
+        column: $table.profilePath,
+        builder: (column) => column,
+      );
 
   GeneratedColumn<int> get updatedAt =>
       $composableBuilder(column: $table.updatedAt, builder: (column) => column);
@@ -128813,7 +128982,7 @@ class $$VideoMetadataPeopleTableTableManager
                 Value<int?> gender = const Value.absent(),
                 Value<String?> placeOfBirth = const Value.absent(),
                 Value<String?> profileUrl = const Value.absent(),
-                Value<String?> profilePath = const Value.absent(),
+                Value<StoredPath?> profilePath = const Value.absent(),
                 Value<int> updatedAt = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
               }) => VideoMetadataPeopleCompanion(
@@ -128841,7 +129010,7 @@ class $$VideoMetadataPeopleTableTableManager
                 Value<int?> gender = const Value.absent(),
                 Value<String?> placeOfBirth = const Value.absent(),
                 Value<String?> profileUrl = const Value.absent(),
-                Value<String?> profilePath = const Value.absent(),
+                Value<StoredPath?> profilePath = const Value.absent(),
                 required int updatedAt,
                 Value<int> rowid = const Value.absent(),
               }) => VideoMetadataPeopleCompanion.insert(
@@ -128979,7 +129148,7 @@ typedef $$VideoMetadataCharactersTableCreateCompanionBuilder =
       Value<String?> originalName,
       Value<String?> description,
       Value<String?> imageUrl,
-      Value<String?> imagePath,
+      Value<StoredPath?> imagePath,
       required int updatedAt,
       Value<int> rowid,
     });
@@ -128990,7 +129159,7 @@ typedef $$VideoMetadataCharactersTableUpdateCompanionBuilder =
       Value<String?> originalName,
       Value<String?> description,
       Value<String?> imageUrl,
-      Value<String?> imagePath,
+      Value<StoredPath?> imagePath,
       Value<int> updatedAt,
       Value<int> rowid,
     });
@@ -129138,9 +129307,10 @@ class $$VideoMetadataCharactersTableFilterComposer
     builder: (column) => ColumnFilters(column),
   );
 
-  ColumnFilters<String> get imagePath => $composableBuilder(
+  ColumnWithTypeConverterFilters<StoredPath?, StoredPath, String>
+  get imagePath => $composableBuilder(
     column: $table.imagePath,
-    builder: (column) => ColumnFilters(column),
+    builder: (column) => ColumnWithTypeConverterFilters(column),
   );
 
   ColumnFilters<int> get updatedAt => $composableBuilder(
@@ -129303,7 +129473,7 @@ class $$VideoMetadataCharactersTableAnnotationComposer
   GeneratedColumn<String> get imageUrl =>
       $composableBuilder(column: $table.imageUrl, builder: (column) => column);
 
-  GeneratedColumn<String> get imagePath =>
+  GeneratedColumnWithTypeConverter<StoredPath?, String> get imagePath =>
       $composableBuilder(column: $table.imagePath, builder: (column) => column);
 
   GeneratedColumn<int> get updatedAt =>
@@ -129439,7 +129609,7 @@ class $$VideoMetadataCharactersTableTableManager
                 Value<String?> originalName = const Value.absent(),
                 Value<String?> description = const Value.absent(),
                 Value<String?> imageUrl = const Value.absent(),
-                Value<String?> imagePath = const Value.absent(),
+                Value<StoredPath?> imagePath = const Value.absent(),
                 Value<int> updatedAt = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
               }) => VideoMetadataCharactersCompanion(
@@ -129459,7 +129629,7 @@ class $$VideoMetadataCharactersTableTableManager
                 Value<String?> originalName = const Value.absent(),
                 Value<String?> description = const Value.absent(),
                 Value<String?> imageUrl = const Value.absent(),
-                Value<String?> imagePath = const Value.absent(),
+                Value<StoredPath?> imagePath = const Value.absent(),
                 required int updatedAt,
                 Value<int> rowid = const Value.absent(),
               }) => VideoMetadataCharactersCompanion.insert(
@@ -132576,7 +132746,7 @@ typedef $$VideoMetadataImagesTableCreateCompanionBuilder =
       Value<int> position,
       Value<String?> language,
       required String remoteUrl,
-      Value<String?> localPath,
+      Value<StoredPath?> localPath,
       Value<int?> width,
       Value<int?> height,
       Value<double?> rating,
@@ -132597,7 +132767,7 @@ typedef $$VideoMetadataImagesTableUpdateCompanionBuilder =
       Value<int> position,
       Value<String?> language,
       Value<String> remoteUrl,
-      Value<String?> localPath,
+      Value<StoredPath?> localPath,
       Value<int?> width,
       Value<int?> height,
       Value<double?> rating,
@@ -132754,9 +132924,10 @@ class $$VideoMetadataImagesTableFilterComposer
     builder: (column) => ColumnFilters(column),
   );
 
-  ColumnFilters<String> get localPath => $composableBuilder(
+  ColumnWithTypeConverterFilters<StoredPath?, StoredPath, String>
+  get localPath => $composableBuilder(
     column: $table.localPath,
-    builder: (column) => ColumnFilters(column),
+    builder: (column) => ColumnWithTypeConverterFilters(column),
   );
 
   ColumnFilters<int> get width => $composableBuilder(
@@ -133128,7 +133299,7 @@ class $$VideoMetadataImagesTableAnnotationComposer
   GeneratedColumn<String> get remoteUrl =>
       $composableBuilder(column: $table.remoteUrl, builder: (column) => column);
 
-  GeneratedColumn<String> get localPath =>
+  GeneratedColumnWithTypeConverter<StoredPath?, String> get localPath =>
       $composableBuilder(column: $table.localPath, builder: (column) => column);
 
   GeneratedColumn<int> get width =>
@@ -133323,7 +133494,7 @@ class $$VideoMetadataImagesTableTableManager
                 Value<int> position = const Value.absent(),
                 Value<String?> language = const Value.absent(),
                 Value<String> remoteUrl = const Value.absent(),
-                Value<String?> localPath = const Value.absent(),
+                Value<StoredPath?> localPath = const Value.absent(),
                 Value<int?> width = const Value.absent(),
                 Value<int?> height = const Value.absent(),
                 Value<double?> rating = const Value.absent(),
@@ -133363,7 +133534,7 @@ class $$VideoMetadataImagesTableTableManager
                 Value<int> position = const Value.absent(),
                 Value<String?> language = const Value.absent(),
                 required String remoteUrl,
-                Value<String?> localPath = const Value.absent(),
+                Value<StoredPath?> localPath = const Value.absent(),
                 Value<int?> width = const Value.absent(),
                 Value<int?> height = const Value.absent(),
                 Value<double?> rating = const Value.absent(),
@@ -133545,7 +133716,7 @@ typedef $$VideoMetadataExtrasTableCreateCompanionBuilder =
       Value<String?> site,
       Value<String?> remoteUrl,
       Value<String?> thumbnailUrl,
-      Value<String?> thumbnailPath,
+      Value<StoredPath?> thumbnailPath,
       Value<int?> durationMs,
       Value<bool> official,
       Value<String?> language,
@@ -133567,7 +133738,7 @@ typedef $$VideoMetadataExtrasTableUpdateCompanionBuilder =
       Value<String?> site,
       Value<String?> remoteUrl,
       Value<String?> thumbnailUrl,
-      Value<String?> thumbnailPath,
+      Value<StoredPath?> thumbnailPath,
       Value<int?> durationMs,
       Value<bool> official,
       Value<String?> language,
@@ -133680,9 +133851,10 @@ class $$VideoMetadataExtrasTableFilterComposer
     builder: (column) => ColumnFilters(column),
   );
 
-  ColumnFilters<String> get thumbnailPath => $composableBuilder(
+  ColumnWithTypeConverterFilters<StoredPath?, StoredPath, String>
+  get thumbnailPath => $composableBuilder(
     column: $table.thumbnailPath,
-    builder: (column) => ColumnFilters(column),
+    builder: (column) => ColumnWithTypeConverterFilters(column),
   );
 
   ColumnFilters<int> get durationMs => $composableBuilder(
@@ -133940,10 +134112,11 @@ class $$VideoMetadataExtrasTableAnnotationComposer
     builder: (column) => column,
   );
 
-  GeneratedColumn<String> get thumbnailPath => $composableBuilder(
-    column: $table.thumbnailPath,
-    builder: (column) => column,
-  );
+  GeneratedColumnWithTypeConverter<StoredPath?, String> get thumbnailPath =>
+      $composableBuilder(
+        column: $table.thumbnailPath,
+        builder: (column) => column,
+      );
 
   GeneratedColumn<int> get durationMs => $composableBuilder(
     column: $table.durationMs,
@@ -134062,7 +134235,7 @@ class $$VideoMetadataExtrasTableTableManager
                 Value<String?> site = const Value.absent(),
                 Value<String?> remoteUrl = const Value.absent(),
                 Value<String?> thumbnailUrl = const Value.absent(),
-                Value<String?> thumbnailPath = const Value.absent(),
+                Value<StoredPath?> thumbnailPath = const Value.absent(),
                 Value<int?> durationMs = const Value.absent(),
                 Value<bool> official = const Value.absent(),
                 Value<String?> language = const Value.absent(),
@@ -134104,7 +134277,7 @@ class $$VideoMetadataExtrasTableTableManager
                 Value<String?> site = const Value.absent(),
                 Value<String?> remoteUrl = const Value.absent(),
                 Value<String?> thumbnailUrl = const Value.absent(),
-                Value<String?> thumbnailPath = const Value.absent(),
+                Value<StoredPath?> thumbnailPath = const Value.absent(),
                 Value<int?> durationMs = const Value.absent(),
                 Value<bool> official = const Value.absent(),
                 Value<String?> language = const Value.absent(),
@@ -135396,7 +135569,7 @@ typedef $$VideoSidecarArtifactsTableCreateCompanionBuilder =
       Value<int?> seasonId,
       Value<int?> episodeId,
       required String artifactKind,
-      required String path,
+      required StoredPath path,
       required String sha256,
       Value<int?> fileSize,
       required String generatorVersion,
@@ -135413,7 +135586,7 @@ typedef $$VideoSidecarArtifactsTableUpdateCompanionBuilder =
       Value<int?> seasonId,
       Value<int?> episodeId,
       Value<String> artifactKind,
-      Value<String> path,
+      Value<StoredPath> path,
       Value<String> sha256,
       Value<int?> fileSize,
       Value<String> generatorVersion,
@@ -135549,10 +135722,11 @@ class $$VideoSidecarArtifactsTableFilterComposer
     builder: (column) => ColumnFilters(column),
   );
 
-  ColumnFilters<String> get path => $composableBuilder(
-    column: $table.path,
-    builder: (column) => ColumnFilters(column),
-  );
+  ColumnWithTypeConverterFilters<StoredPath, StoredPath, String> get path =>
+      $composableBuilder(
+        column: $table.path,
+        builder: (column) => ColumnWithTypeConverterFilters(column),
+      );
 
   ColumnFilters<String> get sha256 => $composableBuilder(
     column: $table.sha256,
@@ -135892,7 +136066,7 @@ class $$VideoSidecarArtifactsTableAnnotationComposer
     builder: (column) => column,
   );
 
-  GeneratedColumn<String> get path =>
+  GeneratedColumnWithTypeConverter<StoredPath, String> get path =>
       $composableBuilder(column: $table.path, builder: (column) => column);
 
   GeneratedColumn<String> get sha256 =>
@@ -136089,7 +136263,7 @@ class $$VideoSidecarArtifactsTableTableManager
                 Value<int?> seasonId = const Value.absent(),
                 Value<int?> episodeId = const Value.absent(),
                 Value<String> artifactKind = const Value.absent(),
-                Value<String> path = const Value.absent(),
+                Value<StoredPath> path = const Value.absent(),
                 Value<String> sha256 = const Value.absent(),
                 Value<int?> fileSize = const Value.absent(),
                 Value<String> generatorVersion = const Value.absent(),
@@ -136121,7 +136295,7 @@ class $$VideoSidecarArtifactsTableTableManager
                 Value<int?> seasonId = const Value.absent(),
                 Value<int?> episodeId = const Value.absent(),
                 required String artifactKind,
-                required String path,
+                required StoredPath path,
                 required String sha256,
                 Value<int?> fileSize = const Value.absent(),
                 required String generatorVersion,
@@ -136312,7 +136486,7 @@ typedef $$VideoDownloadJobsTableCreateCompanionBuilder =
       Value<int?> collectionId,
       Value<String> organizationPolicy,
       Value<String> subtitlePolicy,
-      Value<String?> observedSavePath,
+      Value<StoredPath?> observedSavePath,
       Value<String?> targetRelativeRoot,
       Value<String> lifecycle,
       Value<String> stage,
@@ -136355,7 +136529,7 @@ typedef $$VideoDownloadJobsTableUpdateCompanionBuilder =
       Value<int?> collectionId,
       Value<String> organizationPolicy,
       Value<String> subtitlePolicy,
-      Value<String?> observedSavePath,
+      Value<StoredPath?> observedSavePath,
       Value<String?> targetRelativeRoot,
       Value<String> lifecycle,
       Value<String> stage,
@@ -136621,9 +136795,10 @@ class $$VideoDownloadJobsTableFilterComposer
     builder: (column) => ColumnFilters(column),
   );
 
-  ColumnFilters<String> get observedSavePath => $composableBuilder(
+  ColumnWithTypeConverterFilters<StoredPath?, StoredPath, String>
+  get observedSavePath => $composableBuilder(
     column: $table.observedSavePath,
-    builder: (column) => ColumnFilters(column),
+    builder: (column) => ColumnWithTypeConverterFilters(column),
   );
 
   ColumnFilters<String> get targetRelativeRoot => $composableBuilder(
@@ -137169,10 +137344,11 @@ class $$VideoDownloadJobsTableAnnotationComposer
     builder: (column) => column,
   );
 
-  GeneratedColumn<String> get observedSavePath => $composableBuilder(
-    column: $table.observedSavePath,
-    builder: (column) => column,
-  );
+  GeneratedColumnWithTypeConverter<StoredPath?, String> get observedSavePath =>
+      $composableBuilder(
+        column: $table.observedSavePath,
+        builder: (column) => column,
+      );
 
   GeneratedColumn<String> get targetRelativeRoot => $composableBuilder(
     column: $table.targetRelativeRoot,
@@ -137422,7 +137598,7 @@ class $$VideoDownloadJobsTableTableManager
                 Value<int?> collectionId = const Value.absent(),
                 Value<String> organizationPolicy = const Value.absent(),
                 Value<String> subtitlePolicy = const Value.absent(),
-                Value<String?> observedSavePath = const Value.absent(),
+                Value<StoredPath?> observedSavePath = const Value.absent(),
                 Value<String?> targetRelativeRoot = const Value.absent(),
                 Value<String> lifecycle = const Value.absent(),
                 Value<String> stage = const Value.absent(),
@@ -137506,7 +137682,7 @@ class $$VideoDownloadJobsTableTableManager
                 Value<int?> collectionId = const Value.absent(),
                 Value<String> organizationPolicy = const Value.absent(),
                 Value<String> subtitlePolicy = const Value.absent(),
-                Value<String?> observedSavePath = const Value.absent(),
+                Value<StoredPath?> observedSavePath = const Value.absent(),
                 Value<String?> targetRelativeRoot = const Value.absent(),
                 Value<String> lifecycle = const Value.absent(),
                 Value<String> stage = const Value.absent(),
@@ -137739,7 +137915,7 @@ typedef $$VideoDownloadJobFilesTableCreateCompanionBuilder =
       required String originalRelativePath,
       required String currentRelativePath,
       Value<String?> targetRelativePath,
-      Value<String?> finalAbsolutePath,
+      Value<StoredPath?> finalAbsolutePath,
       Value<String> kind,
       Value<int?> season,
       Value<int?> episode,
@@ -137758,7 +137934,7 @@ typedef $$VideoDownloadJobFilesTableUpdateCompanionBuilder =
       Value<String> originalRelativePath,
       Value<String> currentRelativePath,
       Value<String?> targetRelativePath,
-      Value<String?> finalAbsolutePath,
+      Value<StoredPath?> finalAbsolutePath,
       Value<String> kind,
       Value<int?> season,
       Value<int?> episode,
@@ -137864,9 +138040,10 @@ class $$VideoDownloadJobFilesTableFilterComposer
     builder: (column) => ColumnFilters(column),
   );
 
-  ColumnFilters<String> get finalAbsolutePath => $composableBuilder(
+  ColumnWithTypeConverterFilters<StoredPath?, StoredPath, String>
+  get finalAbsolutePath => $composableBuilder(
     column: $table.finalAbsolutePath,
-    builder: (column) => ColumnFilters(column),
+    builder: (column) => ColumnWithTypeConverterFilters(column),
   );
 
   ColumnFilters<String> get kind => $composableBuilder(
@@ -138105,10 +138282,11 @@ class $$VideoDownloadJobFilesTableAnnotationComposer
     builder: (column) => column,
   );
 
-  GeneratedColumn<String> get finalAbsolutePath => $composableBuilder(
-    column: $table.finalAbsolutePath,
-    builder: (column) => column,
-  );
+  GeneratedColumnWithTypeConverter<StoredPath?, String> get finalAbsolutePath =>
+      $composableBuilder(
+        column: $table.finalAbsolutePath,
+        builder: (column) => column,
+      );
 
   GeneratedColumn<String> get kind =>
       $composableBuilder(column: $table.kind, builder: (column) => column);
@@ -138237,7 +138415,7 @@ class $$VideoDownloadJobFilesTableTableManager
                 Value<String> originalRelativePath = const Value.absent(),
                 Value<String> currentRelativePath = const Value.absent(),
                 Value<String?> targetRelativePath = const Value.absent(),
-                Value<String?> finalAbsolutePath = const Value.absent(),
+                Value<StoredPath?> finalAbsolutePath = const Value.absent(),
                 Value<String> kind = const Value.absent(),
                 Value<int?> season = const Value.absent(),
                 Value<int?> episode = const Value.absent(),
@@ -138273,7 +138451,7 @@ class $$VideoDownloadJobFilesTableTableManager
                 required String originalRelativePath,
                 required String currentRelativePath,
                 Value<String?> targetRelativePath = const Value.absent(),
-                Value<String?> finalAbsolutePath = const Value.absent(),
+                Value<StoredPath?> finalAbsolutePath = const Value.absent(),
                 Value<String> kind = const Value.absent(),
                 Value<int?> season = const Value.absent(),
                 Value<int?> episode = const Value.absent(),
@@ -138408,8 +138586,8 @@ typedef $$VideoDownloadJobSubtitlesTableCreateCompanionBuilder =
       Value<int?> season,
       Value<int?> episode,
       Value<String?> originalFileName,
-      Value<String?> stagedPath,
-      Value<String?> finalPath,
+      Value<StoredPath?> stagedPath,
+      Value<StoredPath?> finalPath,
       Value<String> status,
       Value<String?> error,
       required int createdAt,
@@ -138427,8 +138605,8 @@ typedef $$VideoDownloadJobSubtitlesTableUpdateCompanionBuilder =
       Value<int?> season,
       Value<int?> episode,
       Value<String?> originalFileName,
-      Value<String?> stagedPath,
-      Value<String?> finalPath,
+      Value<StoredPath?> stagedPath,
+      Value<StoredPath?> finalPath,
       Value<String> status,
       Value<String?> error,
       Value<int> createdAt,
@@ -138533,14 +138711,16 @@ class $$VideoDownloadJobSubtitlesTableFilterComposer
     builder: (column) => ColumnFilters(column),
   );
 
-  ColumnFilters<String> get stagedPath => $composableBuilder(
+  ColumnWithTypeConverterFilters<StoredPath?, StoredPath, String>
+  get stagedPath => $composableBuilder(
     column: $table.stagedPath,
-    builder: (column) => ColumnFilters(column),
+    builder: (column) => ColumnWithTypeConverterFilters(column),
   );
 
-  ColumnFilters<String> get finalPath => $composableBuilder(
+  ColumnWithTypeConverterFilters<StoredPath?, StoredPath, String>
+  get finalPath => $composableBuilder(
     column: $table.finalPath,
-    builder: (column) => ColumnFilters(column),
+    builder: (column) => ColumnWithTypeConverterFilters(column),
   );
 
   ColumnFilters<String> get status => $composableBuilder(
@@ -138769,12 +138949,13 @@ class $$VideoDownloadJobSubtitlesTableAnnotationComposer
     builder: (column) => column,
   );
 
-  GeneratedColumn<String> get stagedPath => $composableBuilder(
-    column: $table.stagedPath,
-    builder: (column) => column,
-  );
+  GeneratedColumnWithTypeConverter<StoredPath?, String> get stagedPath =>
+      $composableBuilder(
+        column: $table.stagedPath,
+        builder: (column) => column,
+      );
 
-  GeneratedColumn<String> get finalPath =>
+  GeneratedColumnWithTypeConverter<StoredPath?, String> get finalPath =>
       $composableBuilder(column: $table.finalPath, builder: (column) => column);
 
   GeneratedColumn<String> get status =>
@@ -138889,8 +139070,8 @@ class $$VideoDownloadJobSubtitlesTableTableManager
                 Value<int?> season = const Value.absent(),
                 Value<int?> episode = const Value.absent(),
                 Value<String?> originalFileName = const Value.absent(),
-                Value<String?> stagedPath = const Value.absent(),
-                Value<String?> finalPath = const Value.absent(),
+                Value<StoredPath?> stagedPath = const Value.absent(),
+                Value<StoredPath?> finalPath = const Value.absent(),
                 Value<String> status = const Value.absent(),
                 Value<String?> error = const Value.absent(),
                 Value<int> createdAt = const Value.absent(),
@@ -138925,8 +139106,8 @@ class $$VideoDownloadJobSubtitlesTableTableManager
                 Value<int?> season = const Value.absent(),
                 Value<int?> episode = const Value.absent(),
                 Value<String?> originalFileName = const Value.absent(),
-                Value<String?> stagedPath = const Value.absent(),
-                Value<String?> finalPath = const Value.absent(),
+                Value<StoredPath?> stagedPath = const Value.absent(),
+                Value<StoredPath?> finalPath = const Value.absent(),
                 Value<String> status = const Value.absent(),
                 Value<String?> error = const Value.absent(),
                 required int createdAt,
@@ -142079,7 +142260,7 @@ typedef $$WebMineQueueTableProcessedTableManager =
     >;
 typedef $$VideoFileSpecsTableCreateCompanionBuilder =
     VideoFileSpecsCompanion Function({
-      required String filePath,
+      required StoredPath filePath,
       required int fileSizeBytes,
       required int fileModifiedAt,
       required int probedAt,
@@ -142102,7 +142283,7 @@ typedef $$VideoFileSpecsTableCreateCompanionBuilder =
     });
 typedef $$VideoFileSpecsTableUpdateCompanionBuilder =
     VideoFileSpecsCompanion Function({
-      Value<String> filePath,
+      Value<StoredPath> filePath,
       Value<int> fileSizeBytes,
       Value<int> fileModifiedAt,
       Value<int> probedAt,
@@ -142133,10 +142314,11 @@ class $$VideoFileSpecsTableFilterComposer
     super.$addJoinBuilderToRootComposer,
     super.$removeJoinBuilderFromRootComposer,
   });
-  ColumnFilters<String> get filePath => $composableBuilder(
-    column: $table.filePath,
-    builder: (column) => ColumnFilters(column),
-  );
+  ColumnWithTypeConverterFilters<StoredPath, StoredPath, String> get filePath =>
+      $composableBuilder(
+        column: $table.filePath,
+        builder: (column) => ColumnWithTypeConverterFilters(column),
+      );
 
   ColumnFilters<int> get fileSizeBytes => $composableBuilder(
     column: $table.fileSizeBytes,
@@ -142343,7 +142525,7 @@ class $$VideoFileSpecsTableAnnotationComposer
     super.$addJoinBuilderToRootComposer,
     super.$removeJoinBuilderFromRootComposer,
   });
-  GeneratedColumn<String> get filePath =>
+  GeneratedColumnWithTypeConverter<StoredPath, String> get filePath =>
       $composableBuilder(column: $table.filePath, builder: (column) => column);
 
   GeneratedColumn<int> get fileSizeBytes => $composableBuilder(
@@ -142466,7 +142648,7 @@ class $$VideoFileSpecsTableTableManager
               $$VideoFileSpecsTableAnnotationComposer($db: db, $table: table),
           updateCompanionCallback:
               ({
-                Value<String> filePath = const Value.absent(),
+                Value<StoredPath> filePath = const Value.absent(),
                 Value<int> fileSizeBytes = const Value.absent(),
                 Value<int> fileModifiedAt = const Value.absent(),
                 Value<int> probedAt = const Value.absent(),
@@ -142510,7 +142692,7 @@ class $$VideoFileSpecsTableTableManager
               ),
           createCompanionCallback:
               ({
-                required String filePath,
+                required StoredPath filePath,
                 required int fileSizeBytes,
                 required int fileModifiedAt,
                 required int probedAt,
@@ -143297,7 +143479,7 @@ typedef $$AnidbFileIdentitiesTableCreateCompanionBuilder =
       Value<String> episodeTitle,
       Value<String> episodeRomajiTitle,
       Value<String> episodeKanjiTitle,
-      Value<String?> filePath,
+      Value<StoredPath?> filePath,
       Value<int?> fileModifiedAt,
       Value<int> missAttempts,
       Value<int?> episodeAiredAt,
@@ -143323,7 +143505,7 @@ typedef $$AnidbFileIdentitiesTableUpdateCompanionBuilder =
       Value<String> episodeTitle,
       Value<String> episodeRomajiTitle,
       Value<String> episodeKanjiTitle,
-      Value<String?> filePath,
+      Value<StoredPath?> filePath,
       Value<int?> fileModifiedAt,
       Value<int> missAttempts,
       Value<int?> episodeAiredAt,
@@ -143405,9 +143587,10 @@ class $$AnidbFileIdentitiesTableFilterComposer
     builder: (column) => ColumnFilters(column),
   );
 
-  ColumnFilters<String> get filePath => $composableBuilder(
+  ColumnWithTypeConverterFilters<StoredPath?, StoredPath, String>
+  get filePath => $composableBuilder(
     column: $table.filePath,
-    builder: (column) => ColumnFilters(column),
+    builder: (column) => ColumnWithTypeConverterFilters(column),
   );
 
   ColumnFilters<int> get fileModifiedAt => $composableBuilder(
@@ -143641,7 +143824,7 @@ class $$AnidbFileIdentitiesTableAnnotationComposer
     builder: (column) => column,
   );
 
-  GeneratedColumn<String> get filePath =>
+  GeneratedColumnWithTypeConverter<StoredPath?, String> get filePath =>
       $composableBuilder(column: $table.filePath, builder: (column) => column);
 
   GeneratedColumn<int> get fileModifiedAt => $composableBuilder(
@@ -143739,7 +143922,7 @@ class $$AnidbFileIdentitiesTableTableManager
                 Value<String> episodeTitle = const Value.absent(),
                 Value<String> episodeRomajiTitle = const Value.absent(),
                 Value<String> episodeKanjiTitle = const Value.absent(),
-                Value<String?> filePath = const Value.absent(),
+                Value<StoredPath?> filePath = const Value.absent(),
                 Value<int?> fileModifiedAt = const Value.absent(),
                 Value<int> missAttempts = const Value.absent(),
                 Value<int?> episodeAiredAt = const Value.absent(),
@@ -143789,7 +143972,7 @@ class $$AnidbFileIdentitiesTableTableManager
                 Value<String> episodeTitle = const Value.absent(),
                 Value<String> episodeRomajiTitle = const Value.absent(),
                 Value<String> episodeKanjiTitle = const Value.absent(),
-                Value<String?> filePath = const Value.absent(),
+                Value<StoredPath?> filePath = const Value.absent(),
                 Value<int?> fileModifiedAt = const Value.absent(),
                 Value<int> missAttempts = const Value.absent(),
                 Value<int?> episodeAiredAt = const Value.absent(),
@@ -147846,7 +148029,7 @@ typedef $$WebBrowserDownloadsTableCreateCompanionBuilder =
       Value<int?> totalBytes,
       Value<int> receivedBytes,
       required String state,
-      Value<String?> savedPath,
+      Value<StoredPath?> savedPath,
       required int startedAt,
     });
 typedef $$WebBrowserDownloadsTableUpdateCompanionBuilder =
@@ -147858,7 +148041,7 @@ typedef $$WebBrowserDownloadsTableUpdateCompanionBuilder =
       Value<int?> totalBytes,
       Value<int> receivedBytes,
       Value<String> state,
-      Value<String?> savedPath,
+      Value<StoredPath?> savedPath,
       Value<int> startedAt,
     });
 
@@ -147906,9 +148089,10 @@ class $$WebBrowserDownloadsTableFilterComposer
     builder: (column) => ColumnFilters(column),
   );
 
-  ColumnFilters<String> get savedPath => $composableBuilder(
+  ColumnWithTypeConverterFilters<StoredPath?, StoredPath, String>
+  get savedPath => $composableBuilder(
     column: $table.savedPath,
-    builder: (column) => ColumnFilters(column),
+    builder: (column) => ColumnWithTypeConverterFilters(column),
   );
 
   ColumnFilters<int> get startedAt => $composableBuilder(
@@ -148006,7 +148190,7 @@ class $$WebBrowserDownloadsTableAnnotationComposer
   GeneratedColumn<String> get state =>
       $composableBuilder(column: $table.state, builder: (column) => column);
 
-  GeneratedColumn<String> get savedPath =>
+  GeneratedColumnWithTypeConverter<StoredPath?, String> get savedPath =>
       $composableBuilder(column: $table.savedPath, builder: (column) => column);
 
   GeneratedColumn<int> get startedAt =>
@@ -148063,7 +148247,7 @@ class $$WebBrowserDownloadsTableTableManager
                 Value<int?> totalBytes = const Value.absent(),
                 Value<int> receivedBytes = const Value.absent(),
                 Value<String> state = const Value.absent(),
-                Value<String?> savedPath = const Value.absent(),
+                Value<StoredPath?> savedPath = const Value.absent(),
                 Value<int> startedAt = const Value.absent(),
               }) => WebBrowserDownloadsCompanion(
                 id: id,
@@ -148085,7 +148269,7 @@ class $$WebBrowserDownloadsTableTableManager
                 Value<int?> totalBytes = const Value.absent(),
                 Value<int> receivedBytes = const Value.absent(),
                 required String state,
-                Value<String?> savedPath = const Value.absent(),
+                Value<StoredPath?> savedPath = const Value.absent(),
                 required int startedAt,
               }) => WebBrowserDownloadsCompanion.insert(
                 id: id,
@@ -148529,7 +148713,7 @@ typedef $$MusicTracksTableCreateCompanionBuilder =
     MusicTracksCompanion Function({
       required String trackUid,
       Value<int?> sourceId,
-      required String path,
+      required StoredPath path,
       Value<String?> pathKey,
       Value<int?> cueStartMs,
       Value<int?> cueEndMs,
@@ -148569,7 +148753,7 @@ typedef $$MusicTracksTableUpdateCompanionBuilder =
     MusicTracksCompanion Function({
       Value<String> trackUid,
       Value<int?> sourceId,
-      Value<String> path,
+      Value<StoredPath> path,
       Value<String?> pathKey,
       Value<int?> cueStartMs,
       Value<int?> cueEndMs,
@@ -148625,10 +148809,11 @@ class $$MusicTracksTableFilterComposer
     builder: (column) => ColumnFilters(column),
   );
 
-  ColumnFilters<String> get path => $composableBuilder(
-    column: $table.path,
-    builder: (column) => ColumnFilters(column),
-  );
+  ColumnWithTypeConverterFilters<StoredPath, StoredPath, String> get path =>
+      $composableBuilder(
+        column: $table.path,
+        builder: (column) => ColumnWithTypeConverterFilters(column),
+      );
 
   ColumnFilters<String> get pathKey => $composableBuilder(
     column: $table.pathKey,
@@ -149001,7 +149186,7 @@ class $$MusicTracksTableAnnotationComposer
   GeneratedColumn<int> get sourceId =>
       $composableBuilder(column: $table.sourceId, builder: (column) => column);
 
-  GeneratedColumn<String> get path =>
+  GeneratedColumnWithTypeConverter<StoredPath, String> get path =>
       $composableBuilder(column: $table.path, builder: (column) => column);
 
   GeneratedColumn<String> get pathKey =>
@@ -149165,7 +149350,7 @@ class $$MusicTracksTableTableManager
               ({
                 Value<String> trackUid = const Value.absent(),
                 Value<int?> sourceId = const Value.absent(),
-                Value<String> path = const Value.absent(),
+                Value<StoredPath> path = const Value.absent(),
                 Value<String?> pathKey = const Value.absent(),
                 Value<int?> cueStartMs = const Value.absent(),
                 Value<int?> cueEndMs = const Value.absent(),
@@ -149243,7 +149428,7 @@ class $$MusicTracksTableTableManager
               ({
                 required String trackUid,
                 Value<int?> sourceId = const Value.absent(),
-                required String path,
+                required StoredPath path,
                 Value<String?> pathKey = const Value.absent(),
                 Value<int?> cueStartMs = const Value.absent(),
                 Value<int?> cueEndMs = const Value.absent(),
@@ -149530,7 +149715,7 @@ typedef $$MusicAlbumsTableCreateCompanionBuilder =
       Value<String?> mbReleaseGroupId,
       Value<String?> catalogNo,
       Value<String?> releaseDate,
-      Value<String?> coverPath,
+      Value<StoredPath?> coverPath,
       Value<String?> coverTrackUid,
       Value<int?> totalDiscs,
       Value<String?> discUid,
@@ -149548,7 +149733,7 @@ typedef $$MusicAlbumsTableUpdateCompanionBuilder =
       Value<String?> mbReleaseGroupId,
       Value<String?> catalogNo,
       Value<String?> releaseDate,
-      Value<String?> coverPath,
+      Value<StoredPath?> coverPath,
       Value<String?> coverTrackUid,
       Value<int?> totalDiscs,
       Value<String?> discUid,
@@ -149606,9 +149791,10 @@ class $$MusicAlbumsTableFilterComposer
     builder: (column) => ColumnFilters(column),
   );
 
-  ColumnFilters<String> get coverPath => $composableBuilder(
+  ColumnWithTypeConverterFilters<StoredPath?, StoredPath, String>
+  get coverPath => $composableBuilder(
     column: $table.coverPath,
-    builder: (column) => ColumnFilters(column),
+    builder: (column) => ColumnWithTypeConverterFilters(column),
   );
 
   ColumnFilters<String> get coverTrackUid => $composableBuilder(
@@ -149758,7 +149944,7 @@ class $$MusicAlbumsTableAnnotationComposer
     builder: (column) => column,
   );
 
-  GeneratedColumn<String> get coverPath =>
+  GeneratedColumnWithTypeConverter<StoredPath?, String> get coverPath =>
       $composableBuilder(column: $table.coverPath, builder: (column) => column);
 
   GeneratedColumn<String> get coverTrackUid => $composableBuilder(
@@ -149820,7 +150006,7 @@ class $$MusicAlbumsTableTableManager
                 Value<String?> mbReleaseGroupId = const Value.absent(),
                 Value<String?> catalogNo = const Value.absent(),
                 Value<String?> releaseDate = const Value.absent(),
-                Value<String?> coverPath = const Value.absent(),
+                Value<StoredPath?> coverPath = const Value.absent(),
                 Value<String?> coverTrackUid = const Value.absent(),
                 Value<int?> totalDiscs = const Value.absent(),
                 Value<String?> discUid = const Value.absent(),
@@ -149854,7 +150040,7 @@ class $$MusicAlbumsTableTableManager
                 Value<String?> mbReleaseGroupId = const Value.absent(),
                 Value<String?> catalogNo = const Value.absent(),
                 Value<String?> releaseDate = const Value.absent(),
-                Value<String?> coverPath = const Value.absent(),
+                Value<StoredPath?> coverPath = const Value.absent(),
                 Value<String?> coverTrackUid = const Value.absent(),
                 Value<int?> totalDiscs = const Value.absent(),
                 Value<String?> discUid = const Value.absent(),
@@ -150900,7 +151086,7 @@ typedef $$MusicVideosTableProcessedTableManager =
 typedef $$MusicDiscSourcesTableCreateCompanionBuilder =
     MusicDiscSourcesCompanion Function({
       required String discUid,
-      required String path,
+      required StoredPath path,
       required String kind,
       Value<String?> volumeId,
       Value<bool> hasMenu,
@@ -150911,7 +151097,7 @@ typedef $$MusicDiscSourcesTableCreateCompanionBuilder =
 typedef $$MusicDiscSourcesTableUpdateCompanionBuilder =
     MusicDiscSourcesCompanion Function({
       Value<String> discUid,
-      Value<String> path,
+      Value<StoredPath> path,
       Value<String> kind,
       Value<String?> volumeId,
       Value<bool> hasMenu,
@@ -150934,10 +151120,11 @@ class $$MusicDiscSourcesTableFilterComposer
     builder: (column) => ColumnFilters(column),
   );
 
-  ColumnFilters<String> get path => $composableBuilder(
-    column: $table.path,
-    builder: (column) => ColumnFilters(column),
-  );
+  ColumnWithTypeConverterFilters<StoredPath, StoredPath, String> get path =>
+      $composableBuilder(
+        column: $table.path,
+        builder: (column) => ColumnWithTypeConverterFilters(column),
+      );
 
   ColumnFilters<String> get kind => $composableBuilder(
     column: $table.kind,
@@ -151022,7 +151209,7 @@ class $$MusicDiscSourcesTableAnnotationComposer
   GeneratedColumn<String> get discUid =>
       $composableBuilder(column: $table.discUid, builder: (column) => column);
 
-  GeneratedColumn<String> get path =>
+  GeneratedColumnWithTypeConverter<StoredPath, String> get path =>
       $composableBuilder(column: $table.path, builder: (column) => column);
 
   GeneratedColumn<String> get kind =>
@@ -151081,7 +151268,7 @@ class $$MusicDiscSourcesTableTableManager
           updateCompanionCallback:
               ({
                 Value<String> discUid = const Value.absent(),
-                Value<String> path = const Value.absent(),
+                Value<StoredPath> path = const Value.absent(),
                 Value<String> kind = const Value.absent(),
                 Value<String?> volumeId = const Value.absent(),
                 Value<bool> hasMenu = const Value.absent(),
@@ -151101,7 +151288,7 @@ class $$MusicDiscSourcesTableTableManager
           createCompanionCallback:
               ({
                 required String discUid,
-                required String path,
+                required StoredPath path,
                 required String kind,
                 Value<String?> volumeId = const Value.absent(),
                 Value<bool> hasMenu = const Value.absent(),
@@ -152246,8 +152433,8 @@ typedef $$MusicServerDownloadsTableCreateCompanionBuilder =
       required String sourceKey,
       required String itemId,
       Value<String?> serverKind,
-      required String filePath,
-      Value<String?> coverPath,
+      required StoredPath filePath,
+      Value<StoredPath?> coverPath,
       Value<int?> sizeBytes,
       Value<String?> codec,
       required int downloadedAt,
@@ -152259,8 +152446,8 @@ typedef $$MusicServerDownloadsTableUpdateCompanionBuilder =
       Value<String> sourceKey,
       Value<String> itemId,
       Value<String?> serverKind,
-      Value<String> filePath,
-      Value<String?> coverPath,
+      Value<StoredPath> filePath,
+      Value<StoredPath?> coverPath,
       Value<int?> sizeBytes,
       Value<String?> codec,
       Value<int> downloadedAt,
@@ -152296,14 +152483,16 @@ class $$MusicServerDownloadsTableFilterComposer
     builder: (column) => ColumnFilters(column),
   );
 
-  ColumnFilters<String> get filePath => $composableBuilder(
-    column: $table.filePath,
-    builder: (column) => ColumnFilters(column),
-  );
+  ColumnWithTypeConverterFilters<StoredPath, StoredPath, String> get filePath =>
+      $composableBuilder(
+        column: $table.filePath,
+        builder: (column) => ColumnWithTypeConverterFilters(column),
+      );
 
-  ColumnFilters<String> get coverPath => $composableBuilder(
+  ColumnWithTypeConverterFilters<StoredPath?, StoredPath, String>
+  get coverPath => $composableBuilder(
     column: $table.coverPath,
-    builder: (column) => ColumnFilters(column),
+    builder: (column) => ColumnWithTypeConverterFilters(column),
   );
 
   ColumnFilters<int> get sizeBytes => $composableBuilder(
@@ -152400,10 +152589,10 @@ class $$MusicServerDownloadsTableAnnotationComposer
     builder: (column) => column,
   );
 
-  GeneratedColumn<String> get filePath =>
+  GeneratedColumnWithTypeConverter<StoredPath, String> get filePath =>
       $composableBuilder(column: $table.filePath, builder: (column) => column);
 
-  GeneratedColumn<String> get coverPath =>
+  GeneratedColumnWithTypeConverter<StoredPath?, String> get coverPath =>
       $composableBuilder(column: $table.coverPath, builder: (column) => column);
 
   GeneratedColumn<int> get sizeBytes =>
@@ -152465,8 +152654,8 @@ class $$MusicServerDownloadsTableTableManager
                 Value<String> sourceKey = const Value.absent(),
                 Value<String> itemId = const Value.absent(),
                 Value<String?> serverKind = const Value.absent(),
-                Value<String> filePath = const Value.absent(),
-                Value<String?> coverPath = const Value.absent(),
+                Value<StoredPath> filePath = const Value.absent(),
+                Value<StoredPath?> coverPath = const Value.absent(),
                 Value<int?> sizeBytes = const Value.absent(),
                 Value<String?> codec = const Value.absent(),
                 Value<int> downloadedAt = const Value.absent(),
@@ -152489,8 +152678,8 @@ class $$MusicServerDownloadsTableTableManager
                 required String sourceKey,
                 required String itemId,
                 Value<String?> serverKind = const Value.absent(),
-                required String filePath,
-                Value<String?> coverPath = const Value.absent(),
+                required StoredPath filePath,
+                Value<StoredPath?> coverPath = const Value.absent(),
                 Value<int?> sizeBytes = const Value.absent(),
                 Value<String?> codec = const Value.absent(),
                 required int downloadedAt,
@@ -153204,7 +153393,7 @@ typedef $$MusicPlayEventsTableCreateCompanionBuilder =
       required int startedAt,
       Value<int> listenedMs,
       Value<bool> completed,
-      Value<String?> path,
+      Value<StoredPath?> path,
       Value<int?> cueStartMs,
       Value<int?> cueEndMs,
       Value<String?> title,
@@ -153212,11 +153401,11 @@ typedef $$MusicPlayEventsTableCreateCompanionBuilder =
       Value<String?> album,
       Value<String?> albumUid,
       Value<int?> durationMs,
-      Value<String?> coverPath,
+      Value<StoredPath?> coverPath,
       Value<String?> sourceKind,
       Value<String?> sourceId,
       Value<String?> sourceTitle,
-      Value<String?> sourceCover,
+      Value<StoredPath?> sourceCover,
     });
 typedef $$MusicPlayEventsTableUpdateCompanionBuilder =
     MusicPlayEventsCompanion Function({
@@ -153225,7 +153414,7 @@ typedef $$MusicPlayEventsTableUpdateCompanionBuilder =
       Value<int> startedAt,
       Value<int> listenedMs,
       Value<bool> completed,
-      Value<String?> path,
+      Value<StoredPath?> path,
       Value<int?> cueStartMs,
       Value<int?> cueEndMs,
       Value<String?> title,
@@ -153233,11 +153422,11 @@ typedef $$MusicPlayEventsTableUpdateCompanionBuilder =
       Value<String?> album,
       Value<String?> albumUid,
       Value<int?> durationMs,
-      Value<String?> coverPath,
+      Value<StoredPath?> coverPath,
       Value<String?> sourceKind,
       Value<String?> sourceId,
       Value<String?> sourceTitle,
-      Value<String?> sourceCover,
+      Value<StoredPath?> sourceCover,
     });
 
 class $$MusicPlayEventsTableFilterComposer
@@ -153274,10 +153463,11 @@ class $$MusicPlayEventsTableFilterComposer
     builder: (column) => ColumnFilters(column),
   );
 
-  ColumnFilters<String> get path => $composableBuilder(
-    column: $table.path,
-    builder: (column) => ColumnFilters(column),
-  );
+  ColumnWithTypeConverterFilters<StoredPath?, StoredPath, String> get path =>
+      $composableBuilder(
+        column: $table.path,
+        builder: (column) => ColumnWithTypeConverterFilters(column),
+      );
 
   ColumnFilters<int> get cueStartMs => $composableBuilder(
     column: $table.cueStartMs,
@@ -153314,9 +153504,10 @@ class $$MusicPlayEventsTableFilterComposer
     builder: (column) => ColumnFilters(column),
   );
 
-  ColumnFilters<String> get coverPath => $composableBuilder(
+  ColumnWithTypeConverterFilters<StoredPath?, StoredPath, String>
+  get coverPath => $composableBuilder(
     column: $table.coverPath,
-    builder: (column) => ColumnFilters(column),
+    builder: (column) => ColumnWithTypeConverterFilters(column),
   );
 
   ColumnFilters<String> get sourceKind => $composableBuilder(
@@ -153334,9 +153525,10 @@ class $$MusicPlayEventsTableFilterComposer
     builder: (column) => ColumnFilters(column),
   );
 
-  ColumnFilters<String> get sourceCover => $composableBuilder(
+  ColumnWithTypeConverterFilters<StoredPath?, StoredPath, String>
+  get sourceCover => $composableBuilder(
     column: $table.sourceCover,
-    builder: (column) => ColumnFilters(column),
+    builder: (column) => ColumnWithTypeConverterFilters(column),
   );
 }
 
@@ -153466,7 +153658,7 @@ class $$MusicPlayEventsTableAnnotationComposer
   GeneratedColumn<bool> get completed =>
       $composableBuilder(column: $table.completed, builder: (column) => column);
 
-  GeneratedColumn<String> get path =>
+  GeneratedColumnWithTypeConverter<StoredPath?, String> get path =>
       $composableBuilder(column: $table.path, builder: (column) => column);
 
   GeneratedColumn<int> get cueStartMs => $composableBuilder(
@@ -153494,7 +153686,7 @@ class $$MusicPlayEventsTableAnnotationComposer
     builder: (column) => column,
   );
 
-  GeneratedColumn<String> get coverPath =>
+  GeneratedColumnWithTypeConverter<StoredPath?, String> get coverPath =>
       $composableBuilder(column: $table.coverPath, builder: (column) => column);
 
   GeneratedColumn<String> get sourceKind => $composableBuilder(
@@ -153510,10 +153702,11 @@ class $$MusicPlayEventsTableAnnotationComposer
     builder: (column) => column,
   );
 
-  GeneratedColumn<String> get sourceCover => $composableBuilder(
-    column: $table.sourceCover,
-    builder: (column) => column,
-  );
+  GeneratedColumnWithTypeConverter<StoredPath?, String> get sourceCover =>
+      $composableBuilder(
+        column: $table.sourceCover,
+        builder: (column) => column,
+      );
 }
 
 class $$MusicPlayEventsTableTableManager
@@ -153558,7 +153751,7 @@ class $$MusicPlayEventsTableTableManager
                 Value<int> startedAt = const Value.absent(),
                 Value<int> listenedMs = const Value.absent(),
                 Value<bool> completed = const Value.absent(),
-                Value<String?> path = const Value.absent(),
+                Value<StoredPath?> path = const Value.absent(),
                 Value<int?> cueStartMs = const Value.absent(),
                 Value<int?> cueEndMs = const Value.absent(),
                 Value<String?> title = const Value.absent(),
@@ -153566,11 +153759,11 @@ class $$MusicPlayEventsTableTableManager
                 Value<String?> album = const Value.absent(),
                 Value<String?> albumUid = const Value.absent(),
                 Value<int?> durationMs = const Value.absent(),
-                Value<String?> coverPath = const Value.absent(),
+                Value<StoredPath?> coverPath = const Value.absent(),
                 Value<String?> sourceKind = const Value.absent(),
                 Value<String?> sourceId = const Value.absent(),
                 Value<String?> sourceTitle = const Value.absent(),
-                Value<String?> sourceCover = const Value.absent(),
+                Value<StoredPath?> sourceCover = const Value.absent(),
               }) => MusicPlayEventsCompanion(
                 id: id,
                 trackUid: trackUid,
@@ -153598,7 +153791,7 @@ class $$MusicPlayEventsTableTableManager
                 required int startedAt,
                 Value<int> listenedMs = const Value.absent(),
                 Value<bool> completed = const Value.absent(),
-                Value<String?> path = const Value.absent(),
+                Value<StoredPath?> path = const Value.absent(),
                 Value<int?> cueStartMs = const Value.absent(),
                 Value<int?> cueEndMs = const Value.absent(),
                 Value<String?> title = const Value.absent(),
@@ -153606,11 +153799,11 @@ class $$MusicPlayEventsTableTableManager
                 Value<String?> album = const Value.absent(),
                 Value<String?> albumUid = const Value.absent(),
                 Value<int?> durationMs = const Value.absent(),
-                Value<String?> coverPath = const Value.absent(),
+                Value<StoredPath?> coverPath = const Value.absent(),
                 Value<String?> sourceKind = const Value.absent(),
                 Value<String?> sourceId = const Value.absent(),
                 Value<String?> sourceTitle = const Value.absent(),
-                Value<String?> sourceCover = const Value.absent(),
+                Value<StoredPath?> sourceCover = const Value.absent(),
               }) => MusicPlayEventsCompanion.insert(
                 id: id,
                 trackUid: trackUid,
@@ -154410,7 +154603,7 @@ typedef $$VideoContentFingerprintsTableProcessedTableManager =
     >;
 typedef $$MusicVideoPrintsTableCreateCompanionBuilder =
     MusicVideoPrintsCompanion Function({
-      required String path,
+      required StoredPath path,
       required int fileSizeBytes,
       required int fileModifiedAt,
       required Uint8List print,
@@ -154419,7 +154612,7 @@ typedef $$MusicVideoPrintsTableCreateCompanionBuilder =
     });
 typedef $$MusicVideoPrintsTableUpdateCompanionBuilder =
     MusicVideoPrintsCompanion Function({
-      Value<String> path,
+      Value<StoredPath> path,
       Value<int> fileSizeBytes,
       Value<int> fileModifiedAt,
       Value<Uint8List> print,
@@ -154436,10 +154629,11 @@ class $$MusicVideoPrintsTableFilterComposer
     super.$addJoinBuilderToRootComposer,
     super.$removeJoinBuilderFromRootComposer,
   });
-  ColumnFilters<String> get path => $composableBuilder(
-    column: $table.path,
-    builder: (column) => ColumnFilters(column),
-  );
+  ColumnWithTypeConverterFilters<StoredPath, StoredPath, String> get path =>
+      $composableBuilder(
+        column: $table.path,
+        builder: (column) => ColumnWithTypeConverterFilters(column),
+      );
 
   ColumnFilters<int> get fileSizeBytes => $composableBuilder(
     column: $table.fileSizeBytes,
@@ -154506,7 +154700,7 @@ class $$MusicVideoPrintsTableAnnotationComposer
     super.$addJoinBuilderToRootComposer,
     super.$removeJoinBuilderFromRootComposer,
   });
-  GeneratedColumn<String> get path =>
+  GeneratedColumnWithTypeConverter<StoredPath, String> get path =>
       $composableBuilder(column: $table.path, builder: (column) => column);
 
   GeneratedColumn<int> get fileSizeBytes => $composableBuilder(
@@ -154565,7 +154759,7 @@ class $$MusicVideoPrintsTableTableManager
               $$MusicVideoPrintsTableAnnotationComposer($db: db, $table: table),
           updateCompanionCallback:
               ({
-                Value<String> path = const Value.absent(),
+                Value<StoredPath> path = const Value.absent(),
                 Value<int> fileSizeBytes = const Value.absent(),
                 Value<int> fileModifiedAt = const Value.absent(),
                 Value<Uint8List> print = const Value.absent(),
@@ -154581,7 +154775,7 @@ class $$MusicVideoPrintsTableTableManager
               ),
           createCompanionCallback:
               ({
-                required String path,
+                required StoredPath path,
                 required int fileSizeBytes,
                 required int fileModifiedAt,
                 required Uint8List print,
@@ -154627,7 +154821,7 @@ typedef $$MusicVideoPrintsTableProcessedTableManager =
 typedef $$MusicVideoMatchChecksTableCreateCompanionBuilder =
     MusicVideoMatchChecksCompanion Function({
       required String trackUid,
-      required String videoPath,
+      required StoredPath videoPath,
       required int fileSizeBytes,
       required int fileModifiedAt,
       required int checkedAt,
@@ -154636,7 +154830,7 @@ typedef $$MusicVideoMatchChecksTableCreateCompanionBuilder =
 typedef $$MusicVideoMatchChecksTableUpdateCompanionBuilder =
     MusicVideoMatchChecksCompanion Function({
       Value<String> trackUid,
-      Value<String> videoPath,
+      Value<StoredPath> videoPath,
       Value<int> fileSizeBytes,
       Value<int> fileModifiedAt,
       Value<int> checkedAt,
@@ -154657,9 +154851,10 @@ class $$MusicVideoMatchChecksTableFilterComposer
     builder: (column) => ColumnFilters(column),
   );
 
-  ColumnFilters<String> get videoPath => $composableBuilder(
+  ColumnWithTypeConverterFilters<StoredPath, StoredPath, String>
+  get videoPath => $composableBuilder(
     column: $table.videoPath,
-    builder: (column) => ColumnFilters(column),
+    builder: (column) => ColumnWithTypeConverterFilters(column),
   );
 
   ColumnFilters<int> get fileSizeBytes => $composableBuilder(
@@ -154725,7 +154920,7 @@ class $$MusicVideoMatchChecksTableAnnotationComposer
   GeneratedColumn<String> get trackUid =>
       $composableBuilder(column: $table.trackUid, builder: (column) => column);
 
-  GeneratedColumn<String> get videoPath =>
+  GeneratedColumnWithTypeConverter<StoredPath, String> get videoPath =>
       $composableBuilder(column: $table.videoPath, builder: (column) => column);
 
   GeneratedColumn<int> get fileSizeBytes => $composableBuilder(
@@ -154789,7 +154984,7 @@ class $$MusicVideoMatchChecksTableTableManager
           updateCompanionCallback:
               ({
                 Value<String> trackUid = const Value.absent(),
-                Value<String> videoPath = const Value.absent(),
+                Value<StoredPath> videoPath = const Value.absent(),
                 Value<int> fileSizeBytes = const Value.absent(),
                 Value<int> fileModifiedAt = const Value.absent(),
                 Value<int> checkedAt = const Value.absent(),
@@ -154805,7 +155000,7 @@ class $$MusicVideoMatchChecksTableTableManager
           createCompanionCallback:
               ({
                 required String trackUid,
-                required String videoPath,
+                required StoredPath videoPath,
                 required int fileSizeBytes,
                 required int fileModifiedAt,
                 required int checkedAt,

@@ -47,13 +47,25 @@ sealed class StoredPath {
   /// `fushi-ext:`。
   static const String externalPrefix = 'fushi-ext:';
 
-  /// 所有 Fushi 自有形态共用的前缀；v183 改写段按它识别「已改写」的值（重入）。
-  static const String fushiPrefix = 'fushi-';
+  /// 三种 Fushi 自有形态的前缀（[rootPrefix] / [sourcePrefix] / [externalPrefix]）；v183
+  /// 改写段按它们识别「已改写」的值（重入）。
+  ///
+  /// 只认这三个**完整**前缀，不按 `fushi-` 泛认：app 自己还有 `fushi-cue://`（CUE 虚拟
+  /// 曲目）、`fushi-interconnect://`、`fushi-music-plugin://` 等 URI，它们是 [UriPath]，
+  /// 原样保留。
+  static const List<String> fushiPrefixes = <String>[
+    rootPrefix,
+    sourcePrefix,
+    externalPrefix,
+  ];
 
   static final RegExp _uriShape = RegExp(r'^[a-z][a-z0-9+.-]*://');
 
-  /// [stored] 是不是 Fushi 自有形态（以 [fushiPrefix] 开头）。
-  static bool isFushiForm(String stored) => stored.startsWith(fushiPrefix);
+  /// [stored] 是不是 Fushi 自有形态（以 [fushiPrefixes] 之一开头）。
+  static bool isFushiForm(String stored) =>
+      stored.startsWith(rootPrefix) ||
+      stored.startsWith(sourcePrefix) ||
+      stored.startsWith(externalPrefix);
 
   /// [value] 是不是 [UriPath] 的形状（`<scheme>://` 且不是 Fushi 自有形态）。
   static bool looksLikeUri(String value) =>

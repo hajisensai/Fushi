@@ -207,7 +207,6 @@ import 'package:fushi/src/storage/android_stray_library_merge.dart';
 import 'package:fushi/src/storage/library_content_audit.dart';
 import 'package:fushi/src/storage/library_sentinel.dart';
 import 'package:fushi/src/storage/app_database_host_context.dart';
-import 'package:fushi_engine/foundation/root_registry.dart';
 import 'package:fushi/src/storage/app_host_steps.dart';
 import 'package:fushi/src/storage/app_paths.dart';
 import 'package:fushi/src/storage/books_directory.dart';
@@ -1990,12 +1989,13 @@ class AppModel
       );
     }
     _ownDatabaseCloseQuiescers(session);
-    // 第 3 批 D2：`fushi-src://<来源>/<rel>` 按这一代库的来源表解析。
-    final StreamSubscription<List<MediaSourceRow>> sourceRoots =
-        await bindMediaSourceRoots(database);
+    // 第 3 批 D2：`fushi-src://<来源>/<rel>` 与 `fushi-root://downloads/<rel>` 按这一代库
+    // 的来源表与下载根偏好解析。
+    final StreamSubscription<DatabaseDefinedRoots> databaseRoots =
+        await bindDatabaseDefinedRoots(database);
     session.onClosing(
-      () => unawaited(sourceRoots.cancel()),
-      label: 'mediaSourceRoots',
+      () => unawaited(databaseRoots.cancel()),
+      label: 'databaseDefinedRoots',
     );
     return session;
   }
