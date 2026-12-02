@@ -116,7 +116,7 @@ const Set<String> _thirdPartyOrSystem = <String>{
   'fushi/lib/src/shortcuts/platform_modifier_state.dart',
   'fushi/lib/src/sync/desktop_foreground_guard.dart',
   'fushi/lib/src/utils/misc/child_process_containment.dart',
-  'fushi/lib/src/utils/misc/platform_updater.dart',
+  'fushi/lib/src/utils/misc/updaters/windows_updater.dart',
   'packages/fushi_anki/lib/src/ankiconnect/anki_desktop_foreground.dart',
   'packages/fushi_core/lib/src/utils/process_directory_lock.dart',
   'packages/fushi_core/lib/src/utils/process_start_stamp.dart',
