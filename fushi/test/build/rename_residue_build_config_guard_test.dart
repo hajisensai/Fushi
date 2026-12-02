@@ -2,6 +2,8 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../helpers/dart_decl_ast.dart';
+
 // ---------------------------------------------------------------------------
 // Fushi 改名收尾守卫（构建/打包/运维**脚本与配置**面）。
 //
@@ -345,10 +347,11 @@ void main() {
     RegExp(r'^\s*applicationId\s+"([^"]+)"', multiLine: true),
     'applicationId',
   );
-  final String repoSlug = _requiredMatch(
-    File('lib/src/utils/misc/update_checker_release.dart'),
-    RegExp(r"kGitHubRepo\s*=\s*'([^']+)'"),
-    'kGitHubRepo',
+  // Dart 真相源按语法树取常量初值（注释掉的诱饵声明不算）。
+  final String repoSlug = stringValue(
+    DartSource.file(
+      'lib/src/utils/misc/update_checker_release.dart',
+    ).initializer('kGitHubRepo'),
   );
   final String repoOwner = repoSlug.split('/').first;
   final String repoName = repoSlug.split('/').last;

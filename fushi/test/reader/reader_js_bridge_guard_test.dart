@@ -1,9 +1,11 @@
 import 'dart:io';
 
+import 'package:analyzer/dart/ast/ast.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/reader/reader_injection_batch.dart';
 import 'package:fushi/src/reader/reader_js_event.dart';
 
+import '../helpers/dart_decl_ast.dart';
 import '../helpers/source_mask.dart';
 
 /// 阅读器 WebView ↔ Dart 桥协议只有一处声明、一个发送口、一个落地点（G3）：
@@ -112,12 +114,17 @@ void main() {
         r"fushiBridge\.emit\(\s*'(\w+)'",
       ).allMatches(source))
         m.group(1)!,
-      // 阅读器的键桥（webViewKeyBridgeScript(handlerName: …, viaEventBridge: true)）。
-      for (final RegExpMatch m in RegExp(
-        r"handlerName:\s*'(\w+)'(?:(?!handlerName:)[\s\S]){0,300}?"
-        r'viaEventBridge:\s*true',
-      ).allMatches(source))
-        m.group(1)!,
+      // 阅读器的键桥（webViewKeyBridgeScript(handlerName: …, viaEventBridge: true)）：按语法
+      // 树取调用的命名实参（注释掉的调用不是 AST 节点；插值里的调用照样是节点）。
+      for (final File file in readerDart)
+        for (final Expression call in callsNamed(
+          DartSource.file(file.path).unit,
+          'webViewKeyBridgeScript',
+        ))
+          if (namedArgumentOf(call, 'viaEventBridge') case BooleanLiteral(
+            value: true,
+          ))
+            stringValue(namedArgumentOf(call, 'handlerName')!),
       // 装章注入批的失败回报（reader_injection_batch.dart 经常量拼进脚本）。
       if (RegExp(
         r"""fushiBridge\.emit\('\s*"'\$kReaderInjectionSegmentFailedHandler'""",

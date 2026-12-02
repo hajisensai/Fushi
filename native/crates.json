@@ -240,7 +240,8 @@
       "platforms": {
         "windows": { "artifact": "fushidicts_ffi.dll", "required": "always", "bundled_by": "fushi/windows/CMakeLists.txt (add_subdirectory)" },
         "linux": { "artifact": "libfushidicts_ffi.so", "required": "always", "bundled_by": "fushi/linux/CMakeLists.txt (add_subdirectory)" },
-        "macos": { "artifact": "libfushidicts_ffi.dylib", "required": "always", "bundled_by": "fushi/macos/Runner.xcodeproj (Build FushiDicts FFI phase: CMake from source)" }
+        "macos": { "artifact": "libfushidicts_ffi.dylib", "required": "always", "bundled_by": "fushi/macos/Runner.xcodeproj (Build FushiDicts FFI phase: CMake from source)" },
+        "ios": { "required": "always", "bundled_by": "fushi/ios/Runner.xcodeproj (Build FushiDicts FFI phase: static archive, CMake from source by fushi/ios/build_fushidicts_ffi.sh)" }
       }
     },
     {

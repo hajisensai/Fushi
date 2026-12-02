@@ -34,6 +34,7 @@ import 'package:fushi_engine/leaderboard/leaderboard_sync.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import '../helpers/glass_unwrap.dart';
+import '../helpers/pump_real_until.dart';
 
 const String _selfId = 'SelfAccount001';
 const String _otherId = 'OtherAccount01';
@@ -351,12 +352,14 @@ void main() {
     int maxRounds = 300,
   }) async {
     // 至少转满原先的 10 轮（让后续的尾活照旧有机会跑），再按条件续转。
-    for (int i = 0; i < maxRounds && (i < 10 || !done()); i++) {
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 10)),
-      );
-      await tester.pump(const Duration(milliseconds: 20));
-    }
+    await pumpRealUntil(
+      tester,
+      done,
+      what: 'done()',
+      realStep: const Duration(milliseconds: 10),
+      pumpStep: const Duration(milliseconds: 20),
+      minRounds: 10,
+    );
     // [done] 可能是在上一帧画完之后的微任务里才成立的（如 `notifyListeners` 落在
     // pump 收尾的 flushMicrotasks 里）：再出一帧，让已标脏的界面按最新状态重建。
     await tester.pump();

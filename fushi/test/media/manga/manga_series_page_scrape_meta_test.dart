@@ -21,6 +21,7 @@ import 'package:path/path.dart' as p;
 
 import '../../helpers/test_platform_services.dart';
 import '../../helpers/memory_prefs.dart';
+import '../../helpers/real_until.dart';
 
 /// 本地漫画作品页显示刮削资料（2026-11-16 所有者「详情页元数据呢，有元数据的都
 /// 要有详情页」）：单本刮削资料（或所属合集的作品资料）→ 海报 hero 换横版背景、
@@ -185,10 +186,14 @@ Widget _harness(_Fixture f, {List<Uri>? opened}) {
 
 Future<void> _settle(WidgetTester tester, bool Function() until) async {
   await tester.runAsync(() async {
-    for (int i = 0; i < 60 && !until(); i++) {
-      await Future<void>.delayed(const Duration(milliseconds: 50));
-      await tester.pump();
-    }
+    await untilRealAsync(
+      () async {
+        await tester.pump();
+        return until();
+      },
+      what: 'until()',
+      interval: const Duration(milliseconds: 50),
+    );
   });
   await tester.pump(const Duration(seconds: 1));
 }

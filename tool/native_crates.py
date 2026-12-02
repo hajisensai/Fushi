@@ -85,6 +85,16 @@ Commands (cwd anywhere inside the repo):
       native_libs.ps1, which writes it with its own atomic rename (Win32 POSIX-semantics rename).
   stamp-write <library> [<tree>]
       writes the stamp (temp file + os.replace), or deletes it without <tree>. For native_libs.sh.
+  route-paths <windows|macos|ios|server> [<path>...]
+  route-regex <windows|macos|ios|server> [<path>...]
+      the committed native inputs a build-multiplatform.yml platform job reads (its PR path gate,
+      fushi/test/build/multiplatform_pr_gating_guard_test.dart): `paths <crate>` plus the crate's Dart
+      binding package for every crate the target builds -- windows / macos / ios: the platform has an
+      entry or a build script (the iOS umbrella's paths carry every member's); server: `server` crates
+      -- plus the extra <path>s (the caller passes `names.sh --inputs <platform>`, the persisted
+      artifacts' inputs). route-regex prints them as one ERE / Dart RegExp, `^(<path>|...)(/|$)`.
+      A new crate, path dependency (fushi_ffi_core) or external source reaches the gate by itself;
+      nobody copies native directory names into the workflow.
   tree-key <path>...
       sha256 over `git ls-tree -r --full-tree HEAD -- <path>...` minus Markdown blobs. Fails when a
       path matches nothing (a renamed directory must not turn a key into a constant).
@@ -386,6 +396,37 @@ def source_paths(crates: Sequence[Crate], crate: Crate) -> List[str]:
         if p not in unique:
             unique.append(p)
     return unique
+
+
+ROUTE_TARGETS = ("windows", "macos", "ios", "server")
+
+
+def route_paths(crates: Sequence[Crate], target: str, extra: Sequence[str] = ()) -> List[str]:
+    """Committed native inputs the build-multiplatform.yml job of <target> reads (see `route-paths`)."""
+    if target not in ROUTE_TARGETS:
+        raise RegistryError(f"route target must be one of {ROUTE_TARGETS}, got {target!r}")
+    out: List[str] = []
+    for c in crates:
+        builds = c.server if target == "server" else (target in c.platforms or target in c.build)
+        if not builds:
+            continue
+        for path in (*source_paths(crates, c), *([c.dart_package] if c.dart_package else [])):
+            if path not in out:
+                out.append(path)
+    for path in extra:
+        path = path.strip().rstrip("/")
+        if path and path not in out:
+            out.append(path)
+    # A path under another listed path adds nothing (fushi_music's native/fushi_compute/src/legacy_text.rs).
+    return sorted(p for p in out if not any(p.startswith(f"{q}/") for q in out))
+
+
+def route_regex(paths: Sequence[str]) -> str:
+    """One ERE (also a Dart RegExp) matching every repo path at or under one of <paths>."""
+    if not paths:
+        raise RegistryError("route-regex: no paths (a gate that matches nothing is a silent hole)")
+    escaped = [re.sub(r"([.^$*+?()\[\]{}|\\])", r"\\\1", p) for p in paths]
+    return "^(" + "|".join(escaped) + ")(/|$)"
 
 
 def _git(root: Path, *args: str) -> bytes:
@@ -1609,6 +1650,16 @@ def main(argv: Sequence[str]) -> int:
         for c in select(crates, platform=args[0], bundled_by=HOST_PREBUILT_OWNER):
             entry = c.platforms[args[0]]
             print(f"{c.name}\t{entry.artifact}\t{entry.required}\t{c.build[args[0]]}")
+        return 0
+    if cmd in ("route-paths", "route-regex"):
+        if not args:
+            raise RegistryError(f"usage: {cmd} <{'|'.join(ROUTE_TARGETS)}> [<path>...]")
+        paths = route_paths(crates, args[0], args[1:])
+        if cmd == "route-regex":
+            print(route_regex(paths))
+        else:
+            for path in paths:
+                print(path)
         return 0
     if cmd == "ios-checks":
         for c in select(crates, ios_umbrella=True):

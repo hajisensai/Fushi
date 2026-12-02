@@ -18,6 +18,7 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:just_audio/just_audio.dart'
     show AudioSource, StreamAudioResponse, StreamAudioSource;
 import 'package:just_audio_platform_interface/just_audio_platform_interface.dart';
+import '../../helpers/real_until.dart';
 
 /// TODO-291 阶段2 行为守卫：[AudiobookSession] 是进程级常驻控制器持有者。
 /// 钉住：
@@ -781,9 +782,10 @@ void main() {
       bookKey: 'a',
       cues: <AudioCue>[fileCue(0, 0, 12000), fileCue(1, 1, 25000)],
     );
-    for (int i = 0; i < 50 && c.globalPosition.inMilliseconds != 15000; i++) {
-      await Future<void>.delayed(const Duration(milliseconds: 10));
-    }
+    await untilReal(
+      () => c.globalPosition.inMilliseconds == 15000,
+      what: 'c.globalPosition.inMilliseconds == 15000',
+    );
     expect(
       c.globalPosition.inMilliseconds,
       12000 + 3000,

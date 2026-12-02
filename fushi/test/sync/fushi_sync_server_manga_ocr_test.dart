@@ -29,6 +29,7 @@ import 'package:fushi_engine/ocr/ocr_types.dart' show OcrBlock, OcrPageResult;
 import 'package:fushi_engine/sync/fushi_manga_ocr_host.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
 import '../support/app_host_test_assembly.dart';
+import '../helpers/real_until.dart';
 
 /// Fake host OCR 服务：按上传目录枚举页图，写 `manga_ocr_out/manga.json`。
 /// [gate] 非 null 时在 finished 前等待（测串行队列/取消）。
@@ -203,9 +204,7 @@ class _ScriptedOcrService implements MangaOcrService {
 }
 
 Future<void> _waitState(MangaOcrHostJob job, MangaOcrHostJobState state) async {
-  for (int i = 0; i < 200 && job.state != state; i++) {
-    await Future<void>.delayed(const Duration(milliseconds: 10));
-  }
+  await untilReal(() => job.state == state, what: 'job.state == state');
   expect(job.state, state);
 }
 
@@ -333,13 +332,21 @@ void main() {
       token: 'tok',
     );
     expect(startResp.statusCode, 200);
-    for (int i = 0; i < 100; i++) {
-      status = await _json(
-        await _request(server.port, 'GET', '/api/ocr/job/$jobId', token: 'tok'),
-      );
-      if (status['state'] == 'done') break;
-      await Future<void>.delayed(const Duration(milliseconds: 20));
-    }
+    await untilRealAsync(
+      () async {
+        status = await _json(
+          await _request(
+            server.port,
+            'GET',
+            '/api/ocr/job/$jobId',
+            token: 'tok',
+          ),
+        );
+        return status['state'] == 'done';
+      },
+      what: 'OCR job $jobId done',
+      interval: const Duration(milliseconds: 20),
+    );
     expect(status['state'], 'done');
     expect(status['pagesTotal'], 2);
     expect(service.lastVolumeTitle, '卷一');
@@ -552,9 +559,10 @@ void main() {
     // 放行第一个 → 第二个自动开跑并完成。
     service.gate!.complete();
     service.gate = null;
-    for (int i = 0; i < 100 && second.state != MangaOcrHostJobState.done; i++) {
-      await Future<void>.delayed(const Duration(milliseconds: 20));
-    }
+    await untilReal(
+      () => second.state == MangaOcrHostJobState.done,
+      what: 'second.state == MangaOcrHostJobState.done',
+    );
     expect(first.state, MangaOcrHostJobState.done);
     expect(second.state, MangaOcrHostJobState.done);
     expect(service.started, 2);
@@ -664,18 +672,21 @@ void main() {
         token: 'tok',
       );
       Map<String, dynamic> status = const <String, dynamic>{};
-      for (int i = 0; i < 100; i++) {
-        status = await _json(
-          await _request(
-            server.port,
-            'GET',
-            '/api/ocr/job/$jobId2',
-            token: 'tok',
-          ),
-        );
-        if (status['state'] == 'done') break;
-        await Future<void>.delayed(const Duration(milliseconds: 20));
-      }
+      await untilRealAsync(
+        () async {
+          status = await _json(
+            await _request(
+              server.port,
+              'GET',
+              '/api/ocr/job/$jobId2',
+              token: 'tok',
+            ),
+          );
+          return status['state'] == 'done';
+        },
+        what: 'OCR job $jobId2 done',
+        interval: const Duration(milliseconds: 20),
+      );
       expect(status['state'], 'done', reason: '取消后队列必须继续放行新任务');
     },
   );

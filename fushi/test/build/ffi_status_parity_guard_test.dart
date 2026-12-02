@@ -3,6 +3,10 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 
+import 'package:analyzer/dart/ast/ast.dart'
+    show FieldDeclaration, VariableDeclaration;
+
+import '../helpers/dart_decl_ast.dart';
 import '../helpers/source_mask.dart';
 
 /// 守卫：原生返回码全库只有一套。
@@ -112,7 +116,19 @@ void main() {
     'fushi/lib/src/models/preferences_repository.dart:floatingLyricColorFollowTheme':
         '偏好取值：跟随主题',
   };
-  final RegExp dartConst = RegExp(r'static const int (\w+) = (-?\d+);');
+
+  /// [source] 里全部 `static const int name = <整数>;` 字段（按语法树取：注释掉的诱饵
+  /// 不算，初值必须就是一个整数字面量）。
+  Map<String, int> dartStaticInts(String source) => <String, int>{
+    for (final FieldDeclaration f in nodesOf<FieldDeclaration>(
+      DartSource(source).unit,
+    ))
+      if (f.isStatic && f.fields.isConst && f.fields.type?.toSource() == 'int')
+        for (final VariableDeclaration v in f.fields.variables)
+          if (int.tryParse(v.initializer?.toSource().replaceAll(' ', '') ?? '')
+              case final int value)
+            v.name.lexeme: value,
+  };
 
   String camel(String screaming) {
     final List<String> parts = screaming.toLowerCase().split('_');
@@ -147,10 +163,7 @@ void main() {
       m[1]!.toLowerCase(): (int.parse(m[2]!), int.parse(m[3]!)),
   };
   final Map<String, int> dart = <String, int>{
-    for (final RegExpMatch m in dartConst.allMatches(
-      read('packages/fushi_ffi_view/lib/src/native_call.dart'),
-    ))
-      m[1]!: int.parse(m[2]!),
+    ...dartStaticInts(read('packages/fushi_ffi_view/lib/src/native_call.dart')),
   };
 
   test('公共段：Rust 与 Dart FfiStatus 逐项一致', () {

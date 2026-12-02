@@ -107,6 +107,19 @@ void main() {
       expect(stepOf('rust-format.yml/format', 'Check rustfmt').condition, null);
     });
 
+    test('本守卫所在的那步不因前面的主机库构建红而被跳过', () {
+      // PR #4776：guards job 的主机库构建红了，后面的守卫步骤整步跳过，它往 main.yml
+      // 新加、没登记进账本的步骤一次都没被本守卫查到，随合并进了 develop。守卫步骤
+      // 必须在前面有步骤失败时照跑（`!cancelled()`），只认 pub get / i18n 准备好了没有。
+      final String? condition = stepOf(
+        'ci-config-gate.yml/guards',
+        'Run workflow / release-script guard tests',
+      ).condition;
+      expect(condition, isNotNull);
+      expect(condition, contains('!cancelled()'));
+      expect(condition, isNot(contains('success()')));
+    });
+
     test('env / defaults 的作用域：workflow < job < 步骤，后者覆盖前者', () {
       final CiWorkflow w = parseCiWorkflow('x.yml', '''
 name: x
@@ -465,6 +478,9 @@ jobs:
         ciCommandsOf(LocalGate.leaderboardWorkerTests, workflows),
         <String>['npm ci --no-audit --no-fund --ignore-scripts', 'npm test'],
       );
+      expect(ciCommandsOf(LocalGate.extensionMirror, workflows), <String>[
+        'node tools/browser-extension/scripts/sync-mirrors.mjs --check',
+      ]);
     });
 
     test('命令行 → 本机 argv：通配按步骤目录展开，变量只从步骤的 env 取，shell 结构不硬跑', () {
@@ -713,6 +729,19 @@ jobs:
       expect(tooling, contains(LocalGate.rustFormat));
       expect(tooling, contains(LocalGate.ciConfigGuardTests));
       expect(tooling, contains(LocalGate.claudeHookTests));
+
+      // 只改扩展真源 / 只改随包镜像：镜像一致性检查都到期（PR #4776 的尖端只改了镜像，
+      // 检查挂在被跳过的 build job 里没跑；main.yml 以前也不认 tools/**）。
+      for (final String extension in <String>[
+        'tools/browser-extension/subtitle-panel.js',
+        'fushi/assets/browser_extension/subtitle-panel.js',
+      ]) {
+        expect(
+          due(<String>[extension]),
+          contains(LocalGate.extensionMirror),
+          reason: '$extension 改了，镜像检查却不到期',
+        );
+      }
 
       // 只改文档：只剩没有路径过滤的门。
       expect(due(<String>['docs/agent/build.md']), <LocalGate>{

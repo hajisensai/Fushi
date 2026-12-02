@@ -7,6 +7,7 @@ import 'package:fushi/src/media/audiobook/audiobook_controller.dart';
 import 'package:fushi/src/media/audiobook/lookup_resume_hold.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:just_audio_platform_interface/just_audio_platform_interface.dart';
+import '../../helpers/real_until.dart';
 
 /// 查词暂停 → 关弹窗恢复 → 起播 → 用户暂停：阅读器 `_lookupResumeInFlight`
 /// （喂 `playbackHeldForLookup`）的撤销时机，跑在真 [AudiobookPlayerController] +
@@ -58,9 +59,7 @@ void main() {
   }
 
   Future<void> settleUntil(bool Function() done) async {
-    for (int i = 0; i < 200 && !done(); i++) {
-      await Future<void>.delayed(Duration.zero);
-    }
+    await untilReal(done, what: 'done()');
   }
 
   test(

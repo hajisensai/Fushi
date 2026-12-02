@@ -18,6 +18,10 @@
 import 'dart:io';
 
 import 'package:test/test.dart';
+import 'package:analyzer/dart/ast/ast.dart'
+    show Expression, SimpleStringLiteral;
+
+import '../helpers/dart_decl_ast.dart';
 
 /// 仓库根（本测试从 `fushi/` 下跑）。
 Directory get _repoRoot => Directory.current.path.endsWith('fushi')
@@ -198,14 +202,19 @@ void main() {
       expect(out.existsSync(), isTrue, reason: '给了 key 却没写出文件');
 
       final String dart = out.readAsStringSync();
-      final RegExpMatch? m = RegExp(
-        'const String ${writer.constName} = \'((?:[^\'\\\\]|\\\\.)*)\';',
-      ).firstMatch(dart);
-      expect(m, isNotNull, reason: '没产出单引号的 ${writer.constName} 字面量：\n$dart');
-      final String decoded = m!
-          .group(1)!
-          .replaceAllMapped(RegExp(r'\\(.)'), (Match e) => e.group(1)!);
-      expect(decoded, key, reason: '转义后解不回原 key：${m.group(1)}');
+      // 按语法树取常量初值：必须是单引号、非 raw 的普通字符串字面量，且解析器解出的
+      // 值（转义已还原）就是原 key。
+      final Expression init = DartSource(dart).initializer(writer.constName);
+      expect(
+        init is SimpleStringLiteral && init.isSingleQuoted && !init.isRaw,
+        isTrue,
+        reason: '没产出单引号的 ${writer.constName} 字面量：\n$dart',
+      );
+      expect(
+        (init as SimpleStringLiteral).value,
+        key,
+        reason: '转义后解不回原 key：${init.literal.lexeme}',
+      );
 
       // 没给 key：脚本照常退出 0、不动入库占位（不创建文件）。
       final File untouched = File('${tmp.path}/untouched.dart');

@@ -17,6 +17,7 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:material_ui/material_ui.dart';
 import '../helpers/shortcut_scope.dart';
+import '../helpers/pump_real_until.dart';
 
 class _FakeKavita {
   /// chapterId -> pagesRead
@@ -144,12 +145,13 @@ void main() {
   /// 交替让出真实时间并推进帧，直到 [done]，再多泵几轮把收尾微任务冲干净（书服务的
   /// 串行锁是进程级静态链，留尾巴会让下一个用例的写入排在它后面）。
   Future<void> settleUntil(WidgetTester tester, bool Function() done) async {
-    for (int i = 0; i < 200 && !done(); i++) {
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 5)),
-      );
-      await tester.pump(const Duration(milliseconds: 50));
-    }
+    await pumpRealUntil(
+      tester,
+      done,
+      what: 'done()',
+      realStep: const Duration(milliseconds: 5),
+      pumpStep: const Duration(milliseconds: 50),
+    );
     expect(done(), isTrue, reason: 'condition never became true');
     for (int i = 0; i < 5; i++) {
       await tester.runAsync(

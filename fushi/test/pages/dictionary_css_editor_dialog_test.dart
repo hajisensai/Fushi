@@ -28,6 +28,7 @@ import '../helpers/fake_anki_repository.dart';
 import '../helpers/test_platform_services.dart';
 import '../helpers/glass_unwrap.dart';
 import '../helpers/memory_prefs.dart';
+import '../helpers/real_until.dart';
 
 final Provider<ProfileDraftCoordinator> _testProfileDraftCoordinatorProvider =
     Provider<ProfileDraftCoordinator>((ref) => ProfileDraftCoordinator());
@@ -801,14 +802,10 @@ void main() {
     final Object initialDraftScope = draftCoordinator.draftScope;
     container.read(profileViewModelProvider);
     await tester.runAsync(() async {
-      for (
-        int attempt = 0;
-        attempt < 100 &&
-            container.read(profileViewModelProvider).activeProfileId < 0;
-        attempt++
-      ) {
-        await Future<void>.delayed(const Duration(milliseconds: 10));
-      }
+      await untilReal(
+        () => !(container.read(profileViewModelProvider).activeProfileId < 0),
+        what: '!(container.read(profileViewModelProvider).activeProfileId < 0)',
+      );
     });
     await tester.pump();
     expect(
