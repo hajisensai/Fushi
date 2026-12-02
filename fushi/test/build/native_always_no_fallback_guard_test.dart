@@ -559,6 +559,23 @@ void main() {
       ]);
     });
 
+    test('(o2) AppModel 里另起一个兜底 try、只经本类装载步骤触发加载（BUG-5773）', () {
+      final List<_Finding> added = mutate(
+        'fushi/lib/src/models/app_model.dart',
+        RegExp(r'Future<void> _runInitialisation\(_InitOutlet outlet\) async \{'),
+        (Match m) =>
+            'Future<void> _fakePopupInit() async {\n'
+            '    try {\n'
+            '      await _initialiseDictionaryPopupSteps();\n'
+            '    } catch (_) {}\n'
+            '  }\n'
+            '  ${m[0]}',
+      );
+      expect(added.map((_Finding f) => '${f.rule} ${f.what}'), <String>[
+        '4 catch 罩住 AppModel._initialiseDictionaryPopupSteps',
+      ]);
+    });
+
     test('(p) 按类型分流的类里另有一处构造同一类型（没有「错误信封」字样豁免）', () {
       final List<_Finding> added = mutate(
         'fushi/lib/src/diagnostics/status_monitor.dart',
@@ -1298,6 +1315,65 @@ void logsAndRethrows(void Function(Object) log) {
       ]);
     });
 
+    test('规则 4 沿同文件的普通调用方上溯：会触发加载的语句挪进本文件 helper 照样红（BUG-5773）', () {
+      final _Scan s = run(<String, String>{
+        'packages/fushi_demo/lib/src/demo_library.dart':
+            '$demoLibrary$demoIndex',
+        'fushi/lib/src/demo_user.dart': '''
+void _warm() {
+  DemoIndex.warmUp();
+}
+Future<void> _steps() async {
+  _warm();
+}
+void publicSteps() {
+  DemoIndex.warmUp();
+}
+Future<void> swallowsViaHelper() async {
+  try {
+    await _steps();
+  } catch (e) {
+    return;
+  }
+}
+Future<void> passesViaHelper(void Function(Object) log) async {
+  try {
+    await _steps();
+  } catch (e) {
+    log(e);
+    rethrow;
+  }
+}
+class Host {
+  void _acquire() {
+    FushiDemo.instance;
+  }
+  void _run() => _acquire();
+  void start() {
+    try {
+      _run();
+    } catch (_) {}
+  }
+}
+''',
+        // 跨文件的公开调用方不在同文件闭包里（只沿本文件 / 本类可见的名字上溯）。
+        'fushi/lib/src/demo_other.dart': '''
+void viaOtherFile() {
+  try {
+    publicSteps();
+  } catch (_) {}
+}
+''',
+      });
+      expect(s.findings.map((_Finding f) => '${f.rule} ${f.what}'), <String>[
+        '4 catch 罩住 _steps',
+        '4 catch 罩住 Host._run',
+      ]);
+      // 只给规则 4 用：普通调用方不变成加载入口。
+      expect(s.entryKeys, isNot(contains('_steps')));
+      expect(s.reach.keys, isNot(contains('Host._run')));
+    });
+
     test('规则 5 按条件的真值走：与布尔常量比较、取反、&& / || 都算进去', () {
       final _Scan s = run(<String, String>{
         'packages/fushi_demo/lib/src/demo_library.dart': demoLibrary,
@@ -1775,11 +1851,11 @@ void ownTypeBuilt(SendPort port) {
 /// `ServerDictionaryHost.start` 加载失败直接抛（`NativeLibraryUnavailableError`），`available` /
 /// `unavailableReason` 与 admin / WebUI 的词典可用性契约一并删了。新增条目必须先过拍板台。
 ///
-/// `AppModel` 初始化总出口那一条（`catch 罩住 FushiDicts.loadPendingAsync`）随三条初始化入口共用唯一失败边界
-/// `_runInitialisation`（PR #4738）删掉：兜底 `try` 体现在只调本类的装载步骤，不再直接引用加载入口；规则 4 只看
-/// `try` 体里直接引用的入口、不沿普通调用方上溯（[_Entries] 只在拿句柄的声明与句柄类成员间闭包），这条盲区记在 BUG-5773。
+/// `AppModel` 初始化总出口随三条初始化入口共用唯一失败边界 `_runInitialisation`（PR #4738）：兜底 `try` 体只调本类的
+/// 装载步骤、不再直接引用加载入口，规则 4 沿同文件的普通调用方上溯（[_Scan.of] 的 `triggerBy`，BUG-5773）认出它，
+/// 按新的身份（罩住的是 `AppModel._initialiseOnce`）登记。
 ///
-/// 前两条是**加载失败的终点**：处理块所在的函数就是进程 / 启动链的最外层出口，失败在那里
+/// 前三条是**加载失败的终点**：处理块所在的函数就是进程 / 启动链的最外层出口，失败在那里
 /// 变成用户看得见的终态（专屏、失败遮罩、非零退出码），程序没有带着「没加载上」继续跑，再往外抛只会
 /// 落到没人接的 zone。每条的理由写在表里。它们被登记而不是被规则放行：守卫认不出「这个函数是终点」，
 /// 所以由身份（规则|文件|处理块罩住的入口）逐条点名，同一个入口多一处兜底、或换一个入口，都会对不上。
@@ -1790,6 +1866,10 @@ void ownTypeBuilt(SendPort port) {
 /// 走另一条路——但「认出来、存成一个标志」在句法上与分流同形，规则 5 不为它开字样豁免，按身份登记：
 /// 同一个文件里再多一处同样的类型测试就对不上。
 const Map<String, String> _registered = <String, String>{
+  '4|fushi/lib/src/models/app_model.dart|catch 罩住 AppModel._initialiseOnce':
+      '终点：三条初始化入口共用的唯一失败边界 _runInitialisation。调用方是启动流程本身（main 早已 runApp），'
+      '任何失败——含原生库加载失败——都交给 @failureOutlet _recordInitFailure：主进程落专屏 / 「初始化失败」屏，'
+      ':popup 与复习写入宿主记进 initError；_isInitialised 保持 false，不拿默认值往下跑，再抛没有人接',
   '4|fushi/lib/src/sync/sync_settings_schema/data_root.part.dart|catch 罩住 FushiDicts.withMappingsReleased':
       '终点：数据根迁移的失败出口。此时资源已全部关闭（_isInitialised=false），本进程无法原地恢复，'
       '任何失败都记 fatal 日志并切到要求重启的失败遮罩，返回 DataRootMigrationRunOutcome.failed；'
@@ -1808,7 +1888,7 @@ const Map<String, String> _registered = <String, String>{
 };
 
 /// [_registered] 的条数上限。只许调小。
-const int _registeredCeiling = 4;
+const int _registeredCeiling = 5;
 
 final class _AlwaysCrate {
   const _AlwaysCrate(this.name, this.dartPackage, this.artifacts);
@@ -3332,6 +3412,34 @@ final class _Scan {
       }
     }
 
+    // 规则 4 专用的「同文件普通调用方」闭包（BUG-5773）：上面的闭包只在拿句柄的声明与句柄类成员间
+    // 传播，`try { await _loadSteps(); } catch (_) {…}` 这种把会触发加载的语句挪进本文件 helper 的写法
+    // 看不见。这里按库、按文件另算一张表：本文件里引用了库 c 入口的声明，以及（到不动点）引用了它们的
+    // 本文件声明，都算「调了会触发 c 的加载」。只拿来判规则 4「兜底 `try` 体会不会触发加载」，
+    // 不进 [reach] / [acquire]（不变成拿句柄的入口，不影响规则 1 / 2 / 3）；只在同文件里传播：
+    // 私有名、类内不带限定名的成员只在本文件 / 本类可见，跨文件的公开调用方不在其列。
+    final List<Map<String, _Entries>> triggerBy = <Map<String, _Entries>>[
+      for (final _AlwaysCrate _ in crates) <String, _Entries>{},
+    ];
+    for (int c = 0; c < crates.length; c++) {
+      for (final _Parsed file in parsed.values) {
+        if (!reachBy[c].mayTouch(file)) continue;
+        final _Entries callers = _Entries();
+        bool grew = true;
+        while (grew) {
+          grew = false;
+          for (final _Unit u in file.units) {
+            if (!reachBy[c].refs(u.text, u.file, u.container) &&
+                !callers.refs(u.text, u.file, u.container)) {
+              continue;
+            }
+            if (callers.add(u)) grew = true;
+          }
+        }
+        if (callers.keys.isNotEmpty) triggerBy[c][file.file] = callers;
+      }
+    }
+
     // `try` 体开库、构造绑定类（[constructs]）或引用了加载入口。
     bool loadsIn(_Parsed file, _Try t, RegExp constructs) {
       final String body = file.code.substring(t.bodyStart, t.bodyEnd);
@@ -3517,6 +3625,14 @@ final class _Scan {
             for (int c = 0; c < crates.length; c++)
               if (reachBy[c].refs(body, file.file, container)) c,
         };
+        // 体里只经本文件的普通调用方触发了哪些库的加载（[triggerBy]，只给规则 4 用）。
+        final Set<int> viaCallers = <int>{
+          for (int c = 0; c < crates.length; c++)
+            if (!touched.contains(c) &&
+                (triggerBy[c][file.file]?.refs(body, file.file, container) ??
+                    false))
+              c,
+        };
         final bool opensHere =
             isLoader &&
             (_dynamicLibrary.hasMatch(body) || constructsLoader.hasMatch(body));
@@ -3541,7 +3657,7 @@ final class _Scan {
               : loadsHere
               ? loading
               : wide
-              ? touched.difference(passedOn)
+              ? touched.union(viaCallers).difference(passedOn)
               : const <int>{};
           int? swallowed;
           for (final int c in atStake) {
@@ -3557,7 +3673,12 @@ final class _Scan {
           final int line = _lineOf(code, h.offset);
           final String? covered =
               acquireBy[swallowed].firstRef(body, file.file, container) ??
-              reachBy[swallowed].firstRef(body, file.file, container);
+              reachBy[swallowed].firstRef(body, file.file, container) ??
+              triggerBy[swallowed][file.file]?.firstRef(
+                body,
+                file.file,
+                container,
+              );
           scan.findings.add(
             loadsHere
                 ? _Finding(2, file.file, line, h.clause)

@@ -353,6 +353,46 @@ void main() {
     }
   });
 
+  test('跨文件的「调了就抛」helper 与本文件声明在同一个不动点里收敛（PR #4738 第六次复审）', () {
+    const String crossFile = "Never throwX(int s) => throw StateError('x');";
+    // 跨文件 helper 之间互相转调：整张声明表上求不动点，不按文件各求一次。
+    expect(
+      neverReturningFunctions(<String>[
+        crossFile,
+        'void relay(int s) {\n  throwX(s);\n}',
+        'void relay2(int s) => relay(s);',
+      ]),
+      containsAll(<String>['throwX', 'relay', 'relay2']),
+    );
+    final Set<String> helpers = <String>{'throwX'};
+    // 本文件的私有函数只转调跨文件 helper：判码后调它必须报。
+    expect(
+      rawStatusThrowLines(
+        'void _raise(int s) {\n  throwX(s);\n}\n'
+        'void f(int s) {\n  if (s == FfiStatus.ioError) _raise(s);\n}',
+        neverHelpers: helpers,
+      ),
+      <int>[5],
+    );
+    expect(
+      rawStatusThrowLines(
+        'void _a(int s) => throwX(s);\nvoid _b(int s) {\n  _a(s);\n}\n'
+        'void f(int s) {\n  if (s == FfiStatus.ioError) _b(s);\n}',
+        neverHelpers: helpers,
+      ),
+      <int>[6],
+    );
+    // 有正常返回路径的转手不算。
+    expect(
+      rawStatusThrowLines(
+        'void _maybe(int s) {\n  if (s > 0) throwX(s);\n}\n'
+        'void f(int s) {\n  if (s == FfiStatus.ioError) _maybe(s);\n}',
+        neverHelpers: helpers,
+      ),
+      isEmpty,
+    );
+  });
+
   test('dartStatements：按 ; { } 切、折叠空白、行号指回起始行、注释不进语料', () {
     final List<SourceStatement> statements = dartStatements(
       "a();\n// x;\nif (b !=\n    c) {\n  d('; {'); /* e; */\n}",
@@ -418,15 +458,17 @@ void main() {
       }
     }
 
-    // 跨文件的「返回 Never 的 helper」：先把各绑定包里声明的收齐（判码后调它等于就地 throw）。
-    for (final String root in bindingRoots) {
-      final Directory dir = Directory(p.join(repo, root));
-      for (final File f in dir.listSync(recursive: true).whereType<File>()) {
-        if (f.path.endsWith('.dart')) {
-          neverHelpers.addAll(neverReturningFunctions(f.readAsStringSync()));
-        }
-      }
-    }
+    // 跨文件的「调了就抛」的 helper：各绑定包全部文件的声明合成一张表、求一个不动点（判码后调它
+    // 等于就地 throw；跨文件互相转调的同样收进来）。
+    neverHelpers.addAll(
+      neverReturningFunctions(<String>[
+        for (final String root in bindingRoots)
+          for (final File f in Directory(
+            p.join(repo, root),
+          ).listSync(recursive: true).whereType<File>())
+            if (f.path.endsWith('.dart')) f.readAsStringSync(),
+      ]),
+    );
     expect(
       neverHelpers,
       isNot(contains('throwFfcStatus')),

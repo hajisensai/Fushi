@@ -24,8 +24,9 @@
 /// 「调了就抛」的函数、实参里不带 [NativeCallException] 对象（`if (s != FfiStatus.ok)
 /// throwStatus(op, s)`：抛被藏进 helper，与就地 `throw` 是同一回事。「调了就抛」按被调函数的体
 /// 派生（[_neverNames]：返回 `Never`、`=> throw …`、没有 `return` 且每条路径都以 throw 结束的
-/// 块体，`void` / 省略返回类型的都算）；同文件里声明的自动认，跨文件的由调用方经 `neverHelpers`
-/// 传进来，同一个判据），就是按原始返回码分流后抛：原因没人读、
+/// 块体，`void` / 省略返回类型的都算）；跨文件的由调用方经 `neverHelpers` 传进来（
+/// [neverReturningFunctions] 在全部绑定文件的声明表上求同一个不动点），并作本文件不动点的初值：
+/// 本文件里只转调跨文件 helper 的私有函数同样认得出），就是按原始返回码分流后抛：原因没人读、
 /// 丢了，失败定性也绕开了 `NativeCalls.classify`。要按失败码分流，先
 /// `calls.failure(op, status)`，按 `failed.status` 分支，异常里带上 `failed.error`。
 /// 「`badInput` 当作没有：先 `return null`，再 `calls.check`」这种写法不在其列。
@@ -47,8 +48,8 @@ import 'package:analyzer/dart/ast/visitor.dart';
 
 /// [source] 里按原始返回码分流后抛的原始码引用所在行（1 起算），升序去重。
 ///
-/// [neverHelpers]：别的文件里声明、返回 `Never` 的函数名（[neverReturningFunctions] 收集）；本文件
-/// 里声明的自动算上。
+/// [neverHelpers]：别的文件里声明的「调了就抛」的函数名（[neverReturningFunctions] 收集）。它们是
+/// 本文件不动点的初值：本文件里转调它们的函数同样按「调了就抛」算。
 List<int> rawStatusThrowLines(
   String source, {
   Set<String> neverHelpers = const <String>{},
@@ -57,10 +58,10 @@ List<int> rawStatusThrowLines(
     content: source,
     throwIfDiagnostics: false,
   ).unit;
-  final _Failures failures = _Failures.of(unit, <String>{
-    ...neverHelpers,
-    ..._neverNames(unit),
-  });
+  final _Failures failures = _Failures.of(
+    unit,
+    _neverNames(<CompilationUnit>[unit], seed: neverHelpers),
+  );
   final Set<String> codeConstants = _codeConstants(unit, failures);
   final Set<int> lines = <int>{};
   for (final AstNode scope in _scopes(unit)) {
@@ -75,9 +76,15 @@ List<int> rawStatusThrowLines(
   return lines.toList()..sort();
 }
 
-/// [source] 里声明的「调了就抛」的函数 / 方法名（顶层与类型成员，判据见 [_neverNames]）。
-Set<String> neverReturningFunctions(String source) =>
-    _neverNames(parseString(content: source, throwIfDiagnostics: false).unit);
+/// [sources] 里声明的「调了就抛」的函数 / 方法名（顶层与类型成员，判据见 [_neverNames]）。
+///
+/// 全部源码的声明收成一张表、在整张表上求一个不动点，不按文件各求一次：一个文件里的 helper
+/// 转调另一个文件里的 helper，同样收得进来。
+Set<String> neverReturningFunctions(Iterable<String> sources) =>
+    _neverNames(<CompilationUnit>[
+      for (final String source in sources)
+        parseString(content: source, throwIfDiagnostics: false).unit,
+    ]);
 
 /// 「调了就抛」的函数 / 方法：**按体派生**，不只认字面写成 `Never` 的返回类型。满足任一条：
 /// - 返回类型写成 `Never`；
@@ -86,18 +93,27 @@ Set<String> neverReturningFunctions(String source) =>
 ///   （[_blockAlwaysThrows]：某条语句一定抛；`if` 两支都一定抛）。
 ///
 /// 调用一个已认出的这类函数与就地 throw 同等（`void _raise(int s) { _fail(s); }`），按不动点收齐。
-/// 跨文件 `neverHelpers` 的收集（[neverReturningFunctions]）用同一个判据。
-Set<String> _neverNames(CompilationUnit unit) {
+/// [units] 的声明合成一张表求不动点；[seed] 是已知的「调了就抛」的名字（别处收来的），作初值参与
+/// 同一个收敛循环，结果含 [seed]。
+Set<String> _neverNames(
+  Iterable<CompilationUnit> units, {
+  Set<String> seed = const <String>{},
+}) {
   bool isNever(TypeAnnotation? t) => t is NamedType && t.name.lexeme == 'Never';
   final List<(String, TypeAnnotation?, FunctionBody)> declarations =
       <(String, TypeAnnotation?, FunctionBody)>[
-        for (final AstNode scope in _scopes(unit))
-          if (scope is FunctionDeclaration)
-            (scope.name.lexeme, scope.returnType, scope.functionExpression.body)
-          else if (scope is MethodDeclaration)
-            (scope.name.lexeme, scope.returnType, scope.body),
+        for (final CompilationUnit unit in units)
+          for (final AstNode scope in _scopes(unit))
+            if (scope is FunctionDeclaration)
+              (
+                scope.name.lexeme,
+                scope.returnType,
+                scope.functionExpression.body,
+              )
+            else if (scope is MethodDeclaration)
+              (scope.name.lexeme, scope.returnType, scope.body),
       ];
-  final Set<String> out = <String>{};
+  final Set<String> out = <String>{...seed};
   while (true) {
     final Set<String> next = <String>{
       for (final (String name, TypeAnnotation? type, FunctionBody body)
