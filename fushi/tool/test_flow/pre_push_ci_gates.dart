@@ -45,6 +45,10 @@ enum LocalGate {
   /// services/leaderboard `npm test`.
   leaderboardWorkerTests,
 
+  /// `node tools/browser-extension/scripts/sync-mirrors.mjs --check`: the
+  /// extension source and its bundled asset mirror are byte-identical.
+  extensionMirror,
+
   /// The affected app tests (enumeration guards, path-literal guards, direct
   /// importers, changed test files): pre_push_check's own selection.
   appTests,
@@ -231,9 +235,6 @@ kPrGateSteps = <String, Map<String, GateCoverage>>{
     'Run JS behavior tests (jsdom)': GateCoverage.local(
       LocalGate.jsBehaviorTests,
     ),
-    'Run browser-extension JS behavior tests': GateCoverage.local(
-      LocalGate.extensionJsTests,
-    ),
     'Decide whether the Android release verify build is needed': _setup,
     'Android JVM unit tests (:app:testDebugUnitTest)': GateCoverage.ciOnly(
       _androidToolchain,
@@ -248,6 +249,14 @@ kPrGateSteps = <String, Map<String, GateCoverage>>{
         GateCoverage.ciOnly(_androidToolchain),
     'Check dependency health': GateCoverage.ciOnly(
       'informational (`flutter pub outdated || true`): it cannot fail the job',
+    ),
+  },
+  'main.yml/browser-extension': <String, GateCoverage>{
+    'Check browser-extension asset mirror is in sync': GateCoverage.local(
+      LocalGate.extensionMirror,
+    ),
+    'Run browser-extension JS behavior tests': GateCoverage.local(
+      LocalGate.extensionJsTests,
     ),
   },
   'main.yml/affected-tests': <String, GateCoverage>{

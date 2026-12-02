@@ -465,6 +465,9 @@ jobs:
         ciCommandsOf(LocalGate.leaderboardWorkerTests, workflows),
         <String>['npm ci --no-audit --no-fund --ignore-scripts', 'npm test'],
       );
+      expect(ciCommandsOf(LocalGate.extensionMirror, workflows), <String>[
+        'node tools/browser-extension/scripts/sync-mirrors.mjs --check',
+      ]);
     });
 
     test('命令行 → 本机 argv：通配按步骤目录展开，变量只从步骤的 env 取，shell 结构不硬跑', () {
@@ -713,6 +716,19 @@ jobs:
       expect(tooling, contains(LocalGate.rustFormat));
       expect(tooling, contains(LocalGate.ciConfigGuardTests));
       expect(tooling, contains(LocalGate.claudeHookTests));
+
+      // 只改扩展真源 / 只改随包镜像：镜像一致性检查都到期（PR #4776 的尖端只改了镜像，
+      // 检查挂在被跳过的 build job 里没跑；main.yml 以前也不认 tools/**）。
+      for (final String extension in <String>[
+        'tools/browser-extension/subtitle-panel.js',
+        'fushi/assets/browser_extension/subtitle-panel.js',
+      ]) {
+        expect(
+          due(<String>[extension]),
+          contains(LocalGate.extensionMirror),
+          reason: '$extension 改了，镜像检查却不到期',
+        );
+      }
 
       // 只改文档：只剩没有路径过滤的门。
       expect(due(<String>['docs/agent/build.md']), <LocalGate>{
