@@ -52,7 +52,6 @@ void main() {
       db: src,
       dbDirectory: dbDir,
       appVersion: '2.0.0',
-      booksRootDirectory: books,
     ).createBackup(zip);
     await src.close();
     return zip;

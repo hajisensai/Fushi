@@ -114,20 +114,7 @@ class _MigrationPageState extends State<MigrationPage> {
       final BackupService service = BackupService(
         db: appModel.database,
         dbDirectory: appModel.databaseDirectory.path,
-        dictionaryResourceDirectory: appModel.dictionaryResourceDirectory.path,
         appVersion: appModel.packageInfo.version,
-        booksRootDirectory: EngineStorageArea.epubBooks.pathUnder(
-          appModel.appDirectory.path,
-        ),
-        audiobooksRootDirectory: EngineStorageArea.audiobooks.pathUnder(
-          appModel.appDirectory.path,
-        ),
-        fontsRootDirectory: AppStorageArea.customFonts.pathUnder(
-          appModel.appDirectory.path,
-        ),
-        gameCoversRootDirectory: AppStorageArea.gameCovers.pathUnder(
-          appModel.appDirectory.path,
-        ),
         srsStorage: appModel.srsStorageForBackup,
       );
       final MigrationExporter exporter = MigrationExporter(

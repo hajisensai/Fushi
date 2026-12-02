@@ -35,6 +35,7 @@ import 'package:sqlite3/sqlite3.dart' as sqlite;
 import 'package:fushi_engine/media/video/anime_source_video_path.dart';
 import 'package:fushi/src/storage/app_database_host_context.dart';
 import 'package:fushi/src/storage/app_storage_areas.dart';
+import 'package:fushi_engine/foundation/storage_area.dart';
 import 'package:fushi/src/storage/download_layout.dart';
 
 part 'backup_service/blob_paths.part.dart';
@@ -562,12 +563,85 @@ class BackupContentSummary {
 /// `hibiki.db`）经 [_findDbEntry] 做 legacy 回退（Never break userspace）。
 const String _dbName = fushiDatabaseFileName;
 const String _metaName = 'backup_meta.json';
-const String _dictionaryResourcesPrefix = 'dictionaryResources';
+
+/// 按树打包的类目：包内前缀 ↔ 存储区域的**单一映射**（第 3 批设计 §4.1「类目 ↔
+/// `StorageArea` 的对应从 D1 登记表派生，不再手写」）。
+///
+/// 包内前缀就是区域的 `relativePath`（读旧包时再认区域的 `legacyNames`，如书库的
+/// `hoshi_books`）；导出从区域目录打包、覆盖恢复 / 合并落回同一个区域目录
+/// （[directoryIn]，根表见 [backupTreeRoots]）。库里指向这些文件的值是
+/// `fushi-root://<区域的根>/<区域的 relativePath>/…`，内容落回这里，值原样就能解析——
+/// 调用方不再各自传内容根，没有「传错根、库里的值悬空」这条路。前缀是持久化名（冻结），
+/// `backup_tree_import_targets_test.dart` 钉住它们与区域的对应。
+enum BackupArchiveTree {
+  /// 词典资源（`<documents>/dictionaryResources/<词典名>/…`）。
+  dictionaries(BackupCategory.dictionary),
+
+  /// 书库（`<documents>/fushi_books/…`）。
+  books(BackupCategory.books),
+
+  /// 有声书音频（`<documents>/audiobooks/…`）。
+  audiobooks(BackupCategory.audiobooks),
+
+  /// 自定义字体（`<documents>/custom_fonts/…`）。
+  fonts(BackupCategory.fonts),
+
+  /// 随包视频的恢复落点（`<documents>/videos/…`；导出侧按 [BackupMeta.externalFiles] 逐个打包）。
+  videos(BackupCategory.videos),
+
+  /// 游戏封面（`<documents>/game_covers/<galgames.id>.<ext>`）。
+  gameCovers(BackupCategory.games),
+
+  /// 复习媒体（`<support>/srs_media/<profileUid>/<sha1>.<ext>`）。
+  srsMedia(BackupCategory.srs);
+
+  const BackupArchiveTree(this.category);
+
+  /// 这棵树归哪个备份类目（勾选 / 剥离按它）。
+  final BackupCategory category;
+
+  /// 这棵树在 D1 登记表里的区域。
+  StorageArea get area => switch (this) {
+    dictionaries => kAppHostAreas[HostSubsystemArea.dictionaryResources],
+    books => EngineStorageArea.epubBooks,
+    audiobooks => EngineStorageArea.audiobooks,
+    fonts => AppStorageArea.customFonts,
+    videos => AppStorageArea.restoredVideos,
+    gameCovers => AppStorageArea.gameCovers,
+    srsMedia => EngineStorageArea.srsMedia,
+  };
+
+  /// 包内前缀（= 区域的 `relativePath`）。
+  String get prefix => area.relativePath;
+
+  /// 读旧包时也认的前缀（= 区域的 `legacyNames`）。
+  List<String> get legacyPrefixes => area.legacyNames;
+
+  /// 这棵树在 [roots] 上的目录；[roots] 没有区域所在的根时 null（这棵树在本宿主不存在，
+  /// 不打包也不恢复）。
+  String? directoryIn(StorageRootTable roots) {
+    final String? root = roots.pathOf(area.root);
+    return root == null ? null : area.pathUnder(root);
+  }
+}
+
+/// 备份 / 恢复这一次操作的根表：本宿主登记的受管根（[RootRegistry.hostRoots]），`support`
+/// 换成这次操作的库目录 [dbDirectory]——主库是 `support` 根下的区域
+/// （[AppStorageArea.mainDatabase]），操作的库目录就是它的 `support` 根。
+StorageRootTable backupTreeRoots(String dbDirectory) {
+  final StorageRootTable host = rootRegistry.hostRoots;
+  return host.withRoots(<StorageRootId, String>{
+    ...host.roots,
+    StorageRootId.support: dbDirectory,
+  });
+}
+
+final String _dictionaryResourcesPrefix = BackupArchiveTree.dictionaries.prefix;
 
 /// 书树条目在归档里的前缀。写侧一律用它；读侧经 [archiveBooksPrefix] 对旧
 /// Hibiki 归档（前缀 `hoshi_books`）做 legacy 回退（Never break userspace，
 /// 同 [_dbName] 的 `_findDbEntry` 先例）。
-const String _booksPrefix = 'fushi_books';
+final String _booksPrefix = BackupArchiveTree.books.prefix;
 
 /// 在线漫画书目录的归档前缀：`download_manga/<bookKey>/<书目录内相对路径>`。
 ///
@@ -577,21 +651,20 @@ const String _booksPrefix = 'fushi_books';
 /// 无关。归档前缀是持久化名，冻结。
 const String _downloadMangaPrefix = 'download_manga';
 
-/// 旧 Hibiki 时代备份/迁移归档的书树前缀（W2-7 读侧回退输入；旧字面量只
-/// 允许活在读旧归档的回退里）。
-const String _legacyBooksPrefix = 'hoshi_books';
-const String _audiobooksPrefix = 'audiobooks';
-const String _fontsPrefix = 'custom_fonts';
-const String _videosPrefix = 'videos';
+/// 旧 Hibiki 时代备份/迁移归档的书树前缀（W2-7 读侧回退输入；= 书库区域的旧名）。
+final String _legacyBooksPrefix = BackupArchiveTree.books.legacyPrefixes.single;
+final String _audiobooksPrefix = BackupArchiveTree.audiobooks.prefix;
+final String _fontsPrefix = BackupArchiveTree.fonts.prefix;
+final String _videosPrefix = BackupArchiveTree.videos.prefix;
 const String _localAudioPrefix = 'localAudio';
 
 /// Game cover files (`<documents>/game_covers/<galgames.id>.<ext>`) in the
 /// archive. Same name as the on-disk directory so the tree restores 1:1.
-const String _gameCoversPrefix = 'game_covers';
+final String _gameCoversPrefix = BackupArchiveTree.gameCovers.prefix;
 
 /// 复习媒体（`<support>/srs_media/<profileUid>/<sha1>.<ext>`）在归档里的前缀。
 /// 与磁盘目录同名（[SrsMediaStore.mediaRootFor]），各 profile 子目录原样往返。
-const String _srsMediaPrefix = 'srs_media';
+final String _srsMediaPrefix = BackupArchiveTree.srsMedia.prefix;
 
 /// 协议 3 时代备份（2026-10-23 起、这一版之前）的 SRS 库快照条目名（与磁盘上的 `srs.db` 同名）：只读，这一版
 /// 不再写它（新形态见 [kSrsBackupManifestEntry]）。更老的备份 SRS 表在 `fushi.db` 条目里（见 backup_srs_tables.dart）。
@@ -1252,53 +1325,69 @@ class _DictionaryPackPlan {
 }
 
 class BackupService {
+  /// 按树打包的内容（词典、书、有声书、字体、游戏封面、复习媒体）都从 [dbDirectory] 与本宿主
+  /// 登记的受管根派生（[backupTreeRoots] → [BackupArchiveTree.directoryIn]），调用方不传内容根。
   BackupService({
     required FushiDatabase db,
     required String dbDirectory,
     required String appVersion,
-    String? dictionaryResourceDirectory,
-    String? booksRootDirectory,
-    String? audiobooksRootDirectory,
-    String? fontsRootDirectory,
-    String? gameCoversRootDirectory,
     Future<SrsStorage?> Function()? srsStorage,
+  }) : this._(
+         db: db,
+         dbDirectory: dbDirectory,
+         appVersion: appVersion,
+         srsStorage: srsStorage,
+         treeRoots: backupTreeRoots(dbDirectory),
+       );
+
+  BackupService._({
+    required FushiDatabase db,
+    required String dbDirectory,
+    required String appVersion,
+    required Future<SrsStorage?> Function()? srsStorage,
+    required StorageRootTable treeRoots,
   }) : _db = db,
        _dbDirectory = dbDirectory,
        _srsStorage = srsStorage,
-       _dictionaryResourceDirectory = dictionaryResourceDirectory,
-       _booksRootDirectory = booksRootDirectory,
-       _audiobooksRootDirectory = audiobooksRootDirectory,
-       _fontsRootDirectory = fontsRootDirectory,
-       _gameCoversRootDirectory = gameCoversRootDirectory,
+       _dictionaryResourceDirectory = BackupArchiveTree.dictionaries
+           .directoryIn(treeRoots),
+       _booksRootDirectory = BackupArchiveTree.books.directoryIn(treeRoots),
+       _audiobooksRootDirectory = BackupArchiveTree.audiobooks.directoryIn(
+         treeRoots,
+       ),
+       _fontsRootDirectory = BackupArchiveTree.fonts.directoryIn(treeRoots),
+       _gameCoversRootDirectory = BackupArchiveTree.gameCovers.directoryIn(
+         treeRoots,
+       ),
+       _srsMediaDirectory = BackupArchiveTree.srsMedia.directoryIn(treeRoots)!,
        _appVersion = appVersion;
 
   final FushiDatabase _db;
   final String _dbDirectory;
-  final String? _dictionaryResourceDirectory;
 
   /// 本机 SRS 存储（`srs.db`）；null 或返回 null = 本机没有可读的 srs.db（复习从没用过 /
   /// 非主进程）。SRS 仍在主库老表里（还没搬迁）时由主库副本按老形态带走。
   final Future<SrsStorage?> Function()? _srsStorage;
 
-  /// Root of the extracted-books tree (`<appDoc>/hoshi_books`). When provided,
-  /// the full book content (epub + extracted html/images/fonts + covers) is
-  /// packed into the backup; null keeps the legacy db-only export.
+  /// 词典资源根（`<documents>/dictionaryResources`）；宿主没有该根时 null（不打包）。
+  final String? _dictionaryResourceDirectory;
+
+  /// 书库根（`<documents>/fushi_books`）：书的全部内容（epub、解出的 html / 图 / 字体、
+  /// 封面）随它打包；宿主没有该根时 null。
   final String? _booksRootDirectory;
 
-  /// Root of the audiobook-audio tree (`<appDoc>/audiobooks`). When provided,
-  /// audio files are packed into the backup.
+  /// 有声书音频根（`<documents>/audiobooks`）。
   final String? _audiobooksRootDirectory;
 
-  /// Root of the custom-font tree (`<appDoc>/custom_fonts`). When provided, the
-  /// imported font files are packed into the backup so they travel with the
-  /// font config (BUG-183: otherwise the config points at files that never
-  /// crossed over).
+  /// 自定义字体根（`<documents>/custom_fonts`）：导入的字体文件随字体配置一起走
+  /// （BUG-183：否则配置指着从没过来的文件）。
   final String? _fontsRootDirectory;
 
-  /// Root of the game-cover tree (`<documents>/game_covers`). When provided,
-  /// the cover files are packed into the backup alongside the `galgames` rows
-  /// whose `cover_path` points at them; null packs the rows without covers.
+  /// 游戏封面根（`<documents>/game_covers`）：封面文件随 `galgames` 行一起打包。
   final String? _gameCoversRootDirectory;
+
+  /// 复习媒体根（`<support>/srs_media`；support 是 [_dbDirectory]，见 [backupTreeRoots]）。
+  final String _srsMediaDirectory;
 
   final String _appVersion;
 
@@ -1525,11 +1614,10 @@ class BackupService {
           ),
       ];
 
-  /// 复习媒体根（`<support>/srs_media`）。支持目录即 [_dbDirectory]（活库所在目录，
-  /// 与 `AppPaths.supportRootDirectory` 同一个根），规则与
-  /// [SrsMediaStore.directoryFor] 共用 [SrsMediaStore.mediaRootFor]。
-  Directory get _srsMediaRoot =>
-      SrsMediaStore.mediaRootFor(Directory(_dbDirectory));
+  /// 复习媒体根（`<support>/srs_media`，[BackupArchiveTree.srsMedia]）。支持目录即
+  /// [_dbDirectory]（活库所在目录，[backupTreeRoots]），与 [SrsMediaStore.mediaRootFor]
+  /// 同一个位置。
+  Directory get _srsMediaRoot => Directory(_srsMediaDirectory);
 
   /// `srs_media/` 下要打包的文件（绝对路径），跳过写入中途的临时文件。
   Future<List<String>> _srsMediaFiles() async {

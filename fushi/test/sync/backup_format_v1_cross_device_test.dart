@@ -156,7 +156,6 @@ void main() {
     await BackupRestoreService.mergeRestoreBackup(
       dbDirectory: dstSupport,
       zipPath: zip,
-      videosRootDirectory: dstVideos,
     );
 
     expect(File(landedEpisode()).readAsStringSync(), 'EPISODE-2');
@@ -221,7 +220,6 @@ void main() {
     await BackupRestoreService.restoreBackup(
       dbDirectory: dstSupport,
       zipPath: zip,
-      videosRootDirectory: dstVideos,
     );
 
     expect(

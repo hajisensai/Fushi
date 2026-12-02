@@ -1205,14 +1205,18 @@ void main() {
   test(
     'content tree restore is copy-if-absent (never overwrites existing)',
     () async {
+      addTearDown(restoreEmptyTestStorageRoots);
       final curDir = await _tempDir('mg_cur_');
       addTearDown(() => cleanupTempDir(curDir));
       final cur = FushiDatabase.forTestingDirectory(curDir.path);
       await cur.close();
 
-      // This device's books tree: one existing file with LOCAL content.
-      final booksRoot = await _tempDir('mg_books_');
-      addTearDown(() => cleanupTempDir(booksRoot));
+      // This device's books tree (<documents>/fushi_books, derived from the
+      // storage area): one existing file with LOCAL content.
+      final curDocs = await _tempDir('mg_books_');
+      addTearDown(() => cleanupTempDir(curDocs));
+      final booksRoot = Directory(p.join(curDocs.path, 'fushi_books'))
+        ..createSync();
       final existing = File(p.join(booksRoot.path, 'shared.txt'));
       await existing.writeAsString('LOCAL');
 
@@ -1220,8 +1224,11 @@ void main() {
       final srcDir = await _tempDir('mg_src_');
       addTearDown(() => cleanupTempDir(srcDir));
       final src = FushiDatabase.forTestingDirectory(srcDir.path);
-      final srcBooks = await _tempDir('mg_srcbooks_');
-      addTearDown(() => cleanupTempDir(srcBooks));
+      final srcDocs = await _tempDir('mg_srcbooks_');
+      addTearDown(() => cleanupTempDir(srcDocs));
+      final srcBooks = Directory(p.join(srcDocs.path, 'fushi_books'))
+        ..createSync();
+      registerTestStorageRoots(documents: srcDocs.path, support: srcDir.path);
       await File(p.join(srcBooks.path, 'shared.txt')).writeAsString('BACKUP');
       await File(p.join(srcBooks.path, 'new.txt')).writeAsString('NEW');
       final zipDir = await _tempDir('mg_zip_');
@@ -1231,17 +1238,17 @@ void main() {
         db: src,
         dbDirectory: srcDir.path,
         appVersion: '2.0.0',
-        booksRootDirectory: srcBooks.path,
       ).createBackup(zip);
       await src.close();
 
+      registerTestStorageRoots(documents: curDocs.path, support: curDir.path);
       await BackupRestoreService.mergeRestoreBackup(
         dbDirectory: curDir.path,
         zipPath: zip,
-        booksRootDirectory: booksRoot.path,
       );
 
       // Existing file untouched; new file added.
+
       expect(await existing.readAsString(), 'LOCAL');
       expect(
         await File(p.join(booksRoot.path, 'new.txt')).readAsString(),
@@ -1854,7 +1861,6 @@ void main() {
       db: src,
       dbDirectory: srcDir.path,
       appVersion: '2.0.0',
-      booksRootDirectory: srcBooks,
     ).createBackup(zip);
     await src.close();
 
@@ -1871,7 +1877,6 @@ void main() {
     await BackupRestoreService.mergeRestoreBackup(
       dbDirectory: curDir.path,
       zipPath: zip,
-      booksRootDirectory: dstBooks,
     );
 
     final after = FushiDatabase.forTestingDirectory(curDir.path);

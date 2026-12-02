@@ -10,6 +10,7 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
 
 import 'temp_dir_cleanup.dart';
+import '../helpers/test_storage_roots.dart';
 
 /// TODO-1358: the export/import dialogs describe "what is inside" a backup and
 /// the overwrite import lets the user skip restoring individual sidecar file
@@ -148,6 +149,7 @@ void main() {
       dst = await Directory.systemTemp.createTemp('bk_impcat_dst_');
     });
     tearDown(() async {
+      restoreEmptyTestStorageRoots();
       for (final Directory d in <Directory>[src, dst]) {
         if (d.existsSync()) await cleanupTempDir(d);
       }
@@ -167,6 +169,7 @@ void main() {
         final String audio = p.join(src.path, 'audiobooks');
         final String videos = p.join(src.path, 'ext_videos');
         Directory(dbDir).createSync(recursive: true);
+        registerTestStorageRoots(documents: src.path, support: dbDir);
         await writeFile(p.join(books, 'Bk', 'original.epub'), 'EPUB');
         await writeFile(p.join(audio, 'h', 'a.mp3'), 'MP3');
         await writeFile(p.join(videos, 'Film.mp4'), 'MP4');
@@ -207,8 +210,6 @@ void main() {
           db: db,
           dbDirectory: dbDir,
           appVersion: '1.0.0',
-          booksRootDirectory: books,
-          audiobooksRootDirectory: audio,
         );
         final String zip = p.join(src.path, 'all.zip');
         await service.createBackup(zip); // null categories = everything
@@ -219,14 +220,12 @@ void main() {
         final String dstAudio = p.join(dst.path, 'audiobooks');
         final String dstVideos = p.join(dst.path, 'videos');
         Directory(dstDbDir).createSync(recursive: true);
+        registerTestStorageRoots(documents: dst.path, support: dstDbDir);
 
         await BackupRestoreService.restoreBackup(
           dbDirectory: dstDbDir,
           zipPath: zip,
           categories: <BackupCategory>{BackupCategory.books},
-          booksRootDirectory: dstBooks,
-          audiobooksRootDirectory: dstAudio,
-          videosRootDirectory: dstVideos,
         );
 
         expect(

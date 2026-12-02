@@ -85,11 +85,24 @@ void main() {
       }
       await sanitizeRecommendedPackDatabase(db);
 
+      // 备份按存储区域登记表派生内容树的目录（`BackupArchiveTree`），不收调用方传的
+      // 目录：词典资源目录是 `<documents>/dictionaryResources`，按它登记 documents 根。
+      if (p.basename(dictDirectory) != BackupArchiveTree.dictionaries.prefix) {
+        throw StateError(
+          '$_kDictDirEnv 必须是 app 的词典资源目录 '
+          '<documents>/${BackupArchiveTree.dictionaries.prefix}：$dictDirectory',
+        );
+      }
+      rootRegistry.registerRoots(
+        StorageRootTable(<StorageRootId, String>{
+          StorageRootId.documents: p.dirname(dictDirectory),
+          StorageRootId.support: dbDirectory,
+        }),
+      );
       final BackupService service = BackupService(
         db: db,
         dbDirectory: dbDirectory,
         appVersion: appVersion,
-        dictionaryResourceDirectory: dictDirectory,
       );
 
       final Stopwatch sw = Stopwatch()..start();

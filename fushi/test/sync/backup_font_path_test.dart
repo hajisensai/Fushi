@@ -212,7 +212,6 @@ void main() {
         db: srcDb,
         dbDirectory: srcDir.path,
         appVersion: '1.0.0',
-        fontsRootDirectory: srcFontsDir.path,
       );
       final BackupMeta meta = await service.createBackup(zipPath);
       await srcDb.close();
@@ -240,7 +239,6 @@ void main() {
       await BackupRestoreService.restoreBackup(
         dbDirectory: dstDir.path,
         zipPath: zipPath,
-        fontsRootDirectory: dstFontsDir.path,
       );
 
       expect(
@@ -404,7 +402,6 @@ void main() {
       await BackupRestoreService.restoreBackup(
         dbDirectory: dstDir.path,
         zipPath: zipPath,
-        fontsRootDirectory: dstFontsDir.path,
       );
       expect(File('${dstDir.path}/fushi.db').existsSync(), isTrue);
     });

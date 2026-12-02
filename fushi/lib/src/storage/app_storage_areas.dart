@@ -1578,8 +1578,9 @@ final HostStorageLayout kAppHostAreas = HostStorageLayout(
 
 /// 备份恢复整树覆盖导入的目标区域（`BackupRestoreService.restoreBackup` 把归档里的
 /// 对应目录树换进去）。每个目标旁边会出现 [TreeImportStaging] 的两个同级暂存目录，
-/// 登记表从这张表派生它们（[TreeImportStagingArea]）；`backup_tree_import_targets_test.dart`
-/// 钉住生产调用点传给恢复的根都在这张表里。
+/// 登记表从这张表派生它们（[TreeImportStagingArea]）。恢复的落点由备份的
+/// `BackupArchiveTree` 从区域派生（不收调用方传的根）；`backup_tree_import_targets_test.dart`
+/// 钉住这张表与它的整树替换目标一致。
 const List<StorageArea> kTreeImportTargetAreas = <StorageArea>[
   EngineStorageArea.epubBooks,
   EngineStorageArea.audiobooks,

@@ -87,8 +87,6 @@ void main() {
       db: srcDb,
       dbDirectory: srcDbDir,
       appVersion: '2.0.0',
-      booksRootDirectory: srcBooks,
-      audiobooksRootDirectory: srcAudio,
     ).createBackup(zipPath);
     await srcDb.close();
     expect(meta.audiobooksRoot, isNull, reason: '格式 2 的清单不记内容根');
@@ -114,8 +112,6 @@ void main() {
       await BackupRestoreService.mergeRestoreBackup(
         dbDirectory: dstDbDir,
         zipPath: zipPath,
-        booksRootDirectory: dstBooks,
-        audiobooksRootDirectory: dstAudio,
       );
 
       final FushiDatabase dstDb = FushiDatabase.forTestingDirectory(dstDbDir);
@@ -164,8 +160,6 @@ void main() {
     await BackupRestoreService.restoreBackup(
       dbDirectory: dstDbDir,
       zipPath: zipPath,
-      booksRootDirectory: p.join(dst.path, 'fushi_books'),
-      audiobooksRootDirectory: dstAudio,
     );
 
     final FushiDatabase dstDb = FushiDatabase.forTestingDirectory(dstDbDir);
@@ -207,8 +201,6 @@ void main() {
     await BackupRestoreService.mergeRestoreBackup(
       dbDirectory: dstDbDir,
       zipPath: zipPath,
-      booksRootDirectory: p.join(dst.path, 'fushi_books'),
-      audiobooksRootDirectory: dstAudio,
     );
 
     final FushiDatabase dstDb = FushiDatabase.forTestingDirectory(dstDbDir);

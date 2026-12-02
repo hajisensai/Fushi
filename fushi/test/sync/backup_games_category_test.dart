@@ -186,12 +186,7 @@ void main() {
 
   BackupService serviceFor(
     ({FushiDatabase db, String dbDir, String coversRoot}) s,
-  ) => BackupService(
-    db: s.db,
-    dbDirectory: s.dbDir,
-    appVersion: '1.0.0',
-    gameCoversRootDirectory: s.coversRoot,
-  );
+  ) => BackupService(db: s.db, dbDirectory: s.dbDir, appVersion: '1.0.0');
 
   Set<BackupCategory> allExcept(BackupCategory c) =>
       BackupCategory.values.toSet()..remove(c);
@@ -481,7 +476,6 @@ void main() {
     await BackupRestoreService.restoreBackup(
       dbDirectory: curDbDir,
       zipPath: zip,
-      gameCoversRootDirectory: curCovers,
     );
     final FushiDatabase cur = FushiDatabase.forTestingDirectory(curDbDir);
     try {
@@ -512,7 +506,6 @@ void main() {
       dbDirectory: curDbDir,
       zipPath: zip,
       categories: allExcept(BackupCategory.games),
-      gameCoversRootDirectory: curCovers,
     );
     final FushiDatabase cur = FushiDatabase.forTestingDirectory(curDbDir);
     try {
@@ -553,7 +546,6 @@ void main() {
       await BackupRestoreService.restoreBackup(
         dbDirectory: curDbDir,
         zipPath: legacyZip,
-        gameCoversRootDirectory: p.join(dst.path, 'documents', 'game_covers'),
       );
       final FushiDatabase cur = FushiDatabase.forTestingDirectory(curDbDir);
       try {
@@ -633,7 +625,6 @@ void main() {
     await BackupRestoreService.mergeRestoreBackup(
       dbDirectory: curDbDir,
       zipPath: zip,
-      gameCoversRootDirectory: curCovers,
     );
 
     final FushiDatabase cur = FushiDatabase.forTestingDirectory(curDbDir);
@@ -748,7 +739,6 @@ void main() {
     await BackupRestoreService.mergeRestoreBackup(
       dbDirectory: curDbDir,
       zipPath: zip,
-      gameCoversRootDirectory: curCovers,
     );
     final FushiDatabase again = FushiDatabase.forTestingDirectory(curDbDir);
     try {
@@ -780,7 +770,6 @@ void main() {
       dbDirectory: curDbDir,
       zipPath: zip,
       categories: allExcept(BackupCategory.games),
-      gameCoversRootDirectory: p.join(dst.path, 'documents', 'game_covers'),
     );
     final FushiDatabase cur = FushiDatabase.forTestingDirectory(curDbDir);
     try {

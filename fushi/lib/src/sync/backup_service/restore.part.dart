@@ -1050,15 +1050,27 @@ class BackupRestoreService {
     required String zipPath,
     bool importSettings = true,
     Set<BackupCategory>? categories,
-    String? dictionaryResourceDirectory,
-    String? booksRootDirectory,
-    String? audiobooksRootDirectory,
-    String? fontsRootDirectory,
-    String? videosRootDirectory,
-    String? gameCoversRootDirectory,
     void Function(double progress)? onProgress,
   }) async {
     final dbPath = AppStorageArea.mainDatabase.pathUnder(dbDirectory);
+    // 按树打包的内容落回各自的区域目录（[BackupArchiveTree]，第 3 批设计 §4.1）：库里
+    // 指向它们的是逻辑路径，落点就是值解析到的地方，调用方不传内容根。
+    final StorageRootTable treeRoots = backupTreeRoots(dbDirectory);
+    final String? dictionaryResourceDirectory = BackupArchiveTree.dictionaries
+        .directoryIn(treeRoots);
+    final String? booksRootDirectory = BackupArchiveTree.books.directoryIn(
+      treeRoots,
+    );
+    final String? audiobooksRootDirectory = BackupArchiveTree.audiobooks
+        .directoryIn(treeRoots);
+    final String? fontsRootDirectory = BackupArchiveTree.fonts.directoryIn(
+      treeRoots,
+    );
+    final String? videosRootDirectory = BackupArchiveTree.videos.directoryIn(
+      treeRoots,
+    );
+    final String? gameCoversRootDirectory = BackupArchiveTree.gameCovers
+        .directoryIn(treeRoots);
     // Stream the central directory instead of buffering the whole (GB-scale)
     // archive in memory. Each entry's bytes are read lazily on `.content`; the
     // stream stays open until every read completes (closed in `finally`).
@@ -1193,7 +1205,7 @@ class BackupRestoreService {
         // 读得到。
         final bool wantsSrs = wants(BackupCategory.srs);
         final String? effSrsMediaRoot = wantsSrs
-            ? SrsMediaStore.mediaRootFor(Directory(dbDirectory)).path
+            ? BackupArchiveTree.srsMedia.directoryIn(treeRoots)
             : null;
 
         final sidecar = File(
@@ -1343,7 +1355,7 @@ class BackupRestoreService {
         //     either (fast rename-swap), so a failure during the GB-scale write
         //     phase swaps nothing and leaves both existing trees intact — a user's
         //     whole library must never be half-destroyed. Only runs when the
-        //     caller supplies the roots AND the backup carries that tree.
+        //     host has that root AND the backup carries that tree.
         final List<String> toCommit = <String>[];
         try {
           if (booksRootDirectory != null &&
@@ -1929,6 +1941,23 @@ class BackupRestoreService {
       throw StateError('No pre-overwrite snapshot in $dbDirectory');
     }
     final String dbPath = AppStorageArea.mainDatabase.pathUnder(dbDirectory);
+    // 内容树 copy-if-absent 落回各自的区域目录（[BackupArchiveTree]），调用方不传内容根。
+    final StorageRootTable treeRoots = backupTreeRoots(dbDirectory);
+    final String? dictionaryResourceDirectory = BackupArchiveTree.dictionaries
+        .directoryIn(treeRoots);
+    final String? booksRootDirectory = BackupArchiveTree.books.directoryIn(
+      treeRoots,
+    );
+    final String? audiobooksRootDirectory = BackupArchiveTree.audiobooks
+        .directoryIn(treeRoots);
+    final String? fontsRootDirectory = BackupArchiveTree.fonts.directoryIn(
+      treeRoots,
+    );
+    final String? videosRootDirectory = BackupArchiveTree.videos.directoryIn(
+      treeRoots,
+    );
+    final String? gameCoversRootDirectory = BackupArchiveTree.gameCovers
+        .directoryIn(treeRoots);
     final String mergeSrcPath = AppStorageArea.mergeSourceDatabase.pathUnder(
       dbDirectory,
     );
@@ -2047,12 +2076,6 @@ class BackupRestoreService {
     required String dbDirectory,
     required String zipPath,
     Set<BackupCategory>? categories,
-    String? dictionaryResourceDirectory,
-    String? booksRootDirectory,
-    String? audiobooksRootDirectory,
-    String? fontsRootDirectory,
-    String? videosRootDirectory,
-    String? gameCoversRootDirectory,
     void Function(double progress)? onProgress,
     bool adoptSourcePreferences = false,
     bool mergePortableSettings = false,
@@ -2320,7 +2343,7 @@ class BackupRestoreService {
           zipPath,
           archive,
           _srsMediaPrefix,
-          SrsMediaStore.mediaRootFor(Directory(dbDirectory)).path,
+          BackupArchiveTree.srsMedia.directoryIn(treeRoots)!,
           onBytes: reportBytes,
         );
       }

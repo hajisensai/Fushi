@@ -27,6 +27,7 @@ void main() {
     dst = await Directory.systemTemp.createTemp('bk_cat_dst_');
   });
   tearDown(() async {
+    restoreEmptyTestStorageRoots();
     for (final d in [src, dst]) {
       try {
         if (d.existsSync()) await cleanupTempDir(d);
@@ -55,6 +56,7 @@ void main() {
     final String dict = p.join(src.path, 'dictionaryResources');
     final String videos = p.join(src.path, 'external_videos');
     Directory(dbDir).createSync(recursive: true);
+    registerTestStorageRoots(documents: src.path, support: dbDir);
 
     await writeFile(p.join(books, 'Bk', 'original.epub'), 'EPUB');
     await writeFile(p.join(audio, 'h', 'a.mp3'), 'MP3');
@@ -127,10 +129,6 @@ void main() {
       db: db,
       dbDirectory: dbDir,
       appVersion: '1.0.0',
-      dictionaryResourceDirectory: dict,
-      booksRootDirectory: books,
-      audiobooksRootDirectory: audio,
-      fontsRootDirectory: fonts,
     );
     return (service: service, db: db, dictRoot: dict);
   }
@@ -373,11 +371,11 @@ void main() {
       final String dstDbDir = p.join(dst.path, 'db');
       final String dstVideos = p.join(dst.path, 'videos');
       Directory(dstDbDir).createSync(recursive: true);
+      registerTestStorageRoots(documents: dst.path, support: dstDbDir);
 
       await BackupRestoreService.restoreBackup(
         dbDirectory: dstDbDir,
         zipPath: zip,
-        videosRootDirectory: dstVideos,
       );
 
       final FushiDatabase restored = FushiDatabase.forTestingDirectory(
@@ -421,13 +419,12 @@ void main() {
     final String dstBooks = p.join(dst.path, 'fushi_books');
     final String dstAudio = p.join(dst.path, 'audiobooks');
     Directory(dstDbDir).createSync(recursive: true);
+    registerTestStorageRoots(documents: dst.path, support: dstDbDir);
     await writeFile(p.join(dstAudio, 'keep', 'kept.mp3'), 'KEEP');
 
     await BackupRestoreService.restoreBackup(
       dbDirectory: dstDbDir,
       zipPath: zip,
-      booksRootDirectory: dstBooks,
-      audiobooksRootDirectory: dstAudio,
     );
 
     expect(
@@ -656,6 +653,7 @@ void main() {
       final String dstDbDir = p.join(dst.path, 'db');
       final String dstBooks = p.join(dst.path, 'fushi_books');
       Directory(dstDbDir).createSync(recursive: true);
+      registerTestStorageRoots(documents: dst.path, support: dstDbDir);
       await writeFile(p.join(dstDbDir, 'local_audio_999.db'), 'KEEPLA');
 
       // Seed the device pref BEFORE the import overwrites the DB. The overwrite
@@ -664,7 +662,6 @@ void main() {
       await BackupRestoreService.restoreBackup(
         dbDirectory: dstDbDir,
         zipPath: zip,
-        booksRootDirectory: dstBooks,
       );
 
       expect(
@@ -738,6 +735,7 @@ void main() {
     final String dbDir = p.join(src.path, 'db');
     final String books = p.join(src.path, 'fushi_books');
     Directory(dbDir).createSync(recursive: true);
+    registerTestStorageRoots(documents: src.path, support: dbDir);
     await writeFile(p.join(books, 'Keep', 'k.epub'), 'KEEP');
     await writeFile(p.join(books, 'Keep', 'text', 'c1.html'), 'HK');
     await writeFile(p.join(books, 'Drop', 'd.epub'), 'DROP');
@@ -770,7 +768,6 @@ void main() {
       db: db,
       dbDirectory: dbDir,
       appVersion: '1.0.0',
-      booksRootDirectory: books,
     );
     final String zip = p.join(src.path, 'onebook.zip');
     final BackupMeta meta = await service.createBackup(

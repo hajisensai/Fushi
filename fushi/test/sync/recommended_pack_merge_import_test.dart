@@ -49,7 +49,12 @@ void main() {
   /// 造一份推荐包形状的备份 zip：一本词典 + 一个本地发音库及其注册项。
   Future<String> buildPackZip() async {
     final String srcDbDir = p.join(root.path, 'pack_src', 'support');
-    final String srcDictDir = p.join(root.path, 'pack_src', 'dict');
+    final String srcDictDir = p.join(
+      root.path,
+      'pack_src',
+      'documents',
+      'dictionaryResources',
+    );
     Directory(srcDbDir).createSync(recursive: true);
     Directory(p.join(srcDictDir, 'JMdict')).createSync(recursive: true);
     File(
@@ -85,7 +90,6 @@ void main() {
     await BackupService(
       db: src,
       dbDirectory: srcDbDir,
-      dictionaryResourceDirectory: srcDictDir,
       appVersion: '2.0.0',
     ).createBackup(zip);
     await src.close();
@@ -107,7 +111,12 @@ void main() {
 
     // ── 用户设备：一本小说 + 阅读进度 + 自己的音频来源（含一个本地发音库）。
     final String curDbDir = p.join(root.path, 'device', 'support');
-    final String curDictDir = p.join(root.path, 'device', 'dict');
+    final String curDictDir = p.join(
+      root.path,
+      'device',
+      'documents',
+      'dictionaryResources',
+    );
     Directory(curDbDir).createSync(recursive: true);
     Directory(curDictDir).createSync(recursive: true);
     final String ownLadb = p.join(curDbDir, 'local_audio_999.db');
@@ -158,7 +167,6 @@ void main() {
       dbDirectory: curDbDir,
       zipPath: zip,
       categories: backupImportPresetCategories(packDefault, summary),
-      dictionaryResourceDirectory: curDictDir,
     );
 
     final FushiDatabase cur = FushiDatabase.forTestingDirectory(
@@ -227,7 +235,6 @@ void main() {
       dbDirectory: curDbDir,
       zipPath: zip,
       categories: backupImportPresetCategories(packDefault, summary),
-      dictionaryResourceDirectory: curDictDir,
     );
     final FushiDatabase again = FushiDatabase.forTestingDirectory(
       curDbDir,

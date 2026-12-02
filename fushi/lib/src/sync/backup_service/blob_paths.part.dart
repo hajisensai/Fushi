@@ -240,7 +240,7 @@ Future<void> _relocatePackedPaths({
 }
 
 /// 随包散文件能落的包内前缀（[_relocatePackedPaths] 的 `targets` 键）。
-const Set<String> _packedFilePrefixes = <String>{
+final Set<String> _packedFilePrefixes = <String>{
   _videosPrefix,
   _downloadMangaPrefix,
 };

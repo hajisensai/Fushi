@@ -139,25 +139,12 @@ void _runDetached(String label, Future<Object?> Function() body) {
 
 // ── 备份 ─────────────────────────────────────────────────────────────
 
-/// 与设置页「导出备份」同一份构造（`backup.part.dart` 的 `_export`）：数据根下的
-/// 书 / 有声书 / 字体 / 游戏封面树一起打包。
+/// 与设置页「导出备份」同一份构造（`backup.part.dart` 的 `_export`）：按树打包的内容
+/// （词典、书、有声书、字体、游戏封面……）由 [BackupArchiveTree] 从存储区域登记表派生。
 BackupService _backupServiceFor(AppModel appModel) => BackupService(
   db: appModel.database,
   dbDirectory: appModel.databaseDirectory.path,
-  dictionaryResourceDirectory: appModel.dictionaryResourceDirectory.path,
   appVersion: appModel.packageInfo.version,
-  booksRootDirectory: EngineStorageArea.epubBooks.pathUnder(
-    appModel.appDirectory.path,
-  ),
-  audiobooksRootDirectory: EngineStorageArea.audiobooks.pathUnder(
-    appModel.appDirectory.path,
-  ),
-  fontsRootDirectory: AppStorageArea.customFonts.pathUnder(
-    appModel.appDirectory.path,
-  ),
-  gameCoversRootDirectory: AppStorageArea.gameCovers.pathUnder(
-    appModel.appDirectory.path,
-  ),
   srsStorage: appModel.srsStorageForBackup,
 );
 

@@ -92,8 +92,6 @@ void main() {
         db: srcDb,
         dbDirectory: srcDbDir,
         appVersion: '1.0.0',
-        booksRootDirectory: srcBooks,
-        audiobooksRootDirectory: srcAudio,
       );
       final String zipPath = p.join(src.path, 'backup.zip');
       final meta = await service.createBackup(zipPath);
@@ -121,8 +119,6 @@ void main() {
       await BackupRestoreService.restoreBackup(
         dbDirectory: dstDbDir,
         zipPath: zipPath,
-        booksRootDirectory: dstBooks,
-        audiobooksRootDirectory: dstAudio,
       );
 
       // Files landed under the destination roots.
@@ -172,6 +168,7 @@ void main() {
     // A db-only backup (no roots) must NOT wipe the destination's books tree.
     final String srcDbDir = p.join(src.path, 'db');
     Directory(srcDbDir).createSync(recursive: true);
+    registerTestStorageRoots(documents: src.path, support: srcDbDir);
     final srcDb = FushiDatabase.forTestingDirectory(srcDbDir);
     final zipPath = p.join(src.path, 'dbonly.zip');
     await BackupService(
@@ -184,12 +181,12 @@ void main() {
     final String dstDbDir = p.join(dst.path, 'db');
     final String dstBooks = p.join(dst.path, 'fushi_books');
     Directory(dstDbDir).createSync(recursive: true);
+    registerTestStorageRoots(documents: dst.path, support: dstDbDir);
     await writeFile(p.join(dstBooks, 'Existing', 'keep.epub'), 'KEEP');
 
     await BackupRestoreService.restoreBackup(
       dbDirectory: dstDbDir,
       zipPath: zipPath,
-      booksRootDirectory: dstBooks,
     );
 
     expect(
@@ -205,6 +202,7 @@ void main() {
     final String srcDbDir = p.join(src.path, 'db');
     final String srcBooks = p.join(src.path, 'fushi_books');
     Directory(srcDbDir).createSync(recursive: true);
+    registerTestStorageRoots(documents: src.path, support: srcDbDir);
     await writeFile(p.join(srcBooks, 'Bk', 'original.epub'), 'EPUB');
     final srcDb = FushiDatabase.forTestingDirectory(srcDbDir);
     await srcDb.insertEpubBook(
@@ -223,7 +221,6 @@ void main() {
       db: srcDb,
       dbDirectory: srcDbDir,
       appVersion: '1.0.0',
-      booksRootDirectory: srcBooks,
     ).createBackup(zipPath);
     await srcDb.close();
 
@@ -231,6 +228,7 @@ void main() {
     final String dstDbDir = p.join(dst.path, 'db');
     final String dstBooks = p.join(dst.path, 'fushi_books');
     Directory(dstDbDir).createSync(recursive: true);
+    registerTestStorageRoots(documents: dst.path, support: dstDbDir);
     await writeFile(
       '$dstBooks.import-old${Platform.pathSeparator}junk.txt',
       'x',
@@ -243,7 +241,6 @@ void main() {
     await BackupRestoreService.restoreBackup(
       dbDirectory: dstDbDir,
       zipPath: zipPath,
-      booksRootDirectory: dstBooks,
     );
 
     // Book restored; both stale leftover dirs are gone.

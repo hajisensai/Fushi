@@ -8,6 +8,7 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/video/progress/video_progress_store.dart';
 import 'package:path/path.dart' as p;
 
+import '../helpers/test_storage_roots.dart';
 import 'temp_dir_cleanup.dart';
 
 /// 第 3 批 H1：视频进度在 `video_progress`，视频库经视图 `video_book_entries` 读。
@@ -25,6 +26,7 @@ void main() {
     dst = await Directory.systemTemp.createTemp('bk_vp_dst_');
   });
   tearDown(() async {
+    restoreEmptyTestStorageRoots();
     for (final Directory d in <Directory>[src, dst]) {
       try {
         if (d.existsSync()) await cleanupTempDir(d);
@@ -69,10 +71,11 @@ void main() {
   Future<FushiDatabase> restore(String zip) async {
     final String dstDbDir = p.join(dst.path, 'db');
     Directory(dstDbDir).createSync(recursive: true);
+    // 随包视频落到本机 <documents>/videos（备份按存储区域派生落点）。
+    registerTestStorageRoots(documents: dst.path, support: dstDbDir);
     await BackupRestoreService.restoreBackup(
       dbDirectory: dstDbDir,
       zipPath: zip,
-      videosRootDirectory: p.join(dst.path, 'videos'),
     );
     final FushiDatabase restored = FushiDatabase.forTestingDirectory(dstDbDir);
     addTearDown(restored.close);
