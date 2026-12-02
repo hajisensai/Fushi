@@ -23,6 +23,12 @@ const String srsForeignLogKey = 'foreignLog';
 /// 每次收尾都退回别名表整表重算，带学习进度的导入随库大小变成 O(N²)（BUG-5768）。
 const String srsRemapOfKey = 'remapOf';
 
+/// 已删除 Anki 卡的来源卡 id 的键：来源包里卡已删、revlog 还在的复习挂在 `SrsIds.deletedAnkiCard(默认牌组, 来源卡 id)` 上
+/// （`srs_apkg_import.dart` `_importDeletedCardChunk`，BUG-4657），日志 JSON 顶层带 `ankiDeletedCard: <来源卡 id>`。新代内核
+/// 的别名层按它验算这张卡（native/fushi_fsrs/src/anki_import_rules.rs `ANKI_DELETED_CARD_KEY`、`gen4_ids/alias.rs`
+/// `deleted_cards`）；不带的话验不上，那一段导入的每次收尾都退回别名表整表重算（BUG-5768 同类）。
+const String srsAnkiDeletedCardKey = 'ankiDeletedCard';
+
 /// 导入锚点的 HLC：(T, **1**, "anki")。
 ///
 /// 第六轮审查第 5 条（锚点同刻）：锚点时刻 T 就是来源最后一条排程相关 revlog 的时刻，两者物理时间相同、

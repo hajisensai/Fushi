@@ -203,6 +203,29 @@ void main() {
       <int>[3, 3, 1],
     );
 
+    // 删卡复习的日志带着来源卡 id（BUG-5768 同类）：内核别名层按 deletedAnkiCard(默认牌组, 来源卡 id) 验这张卡，
+    // 那一段导入不再每次收尾都整表重算。活卡的日志不带。
+    final Map<String, Set<Object?>> origins = <String, Set<Object?>>{};
+    for (final SrsEvent e in await s.exportAll()) {
+      if (e case SrsLogEvent(:final SrsReviewLog log)) {
+        (origins[log.cardId] ??= <Object?>{}).add(
+          log.extra[srsAnkiDeletedCardKey],
+        );
+      }
+    }
+    expect(origins[deletedCard], <Object?>{kDeletedCid});
+    expect(origins[noteLessCard], <Object?>{kNoteLessCid});
+    expect(
+      origins.entries
+          .where(
+            (MapEntry<String, Set<Object?>> e) =>
+                e.key != deletedCard && e.key != noteLessCard,
+          )
+          .expand((MapEntry<String, Set<Object?>> e) => e.value)
+          .toSet(),
+      <Object?>{null},
+    );
+
     // 日历：删卡那几天都有复习计数，总数 = 全部复习。
     final SrsStatsReport withDel = await report(s);
     final SrsStatsReport without = await report(base);
