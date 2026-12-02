@@ -340,13 +340,11 @@ SettingsDestination buildSystemDestination() {
                 title: title,
                 subtitle: hint,
                 icon: icon,
-                value: (SettingsContext settingsContext) => settingsContext
-                    .appModel
-                    .prefsRepo
-                    .prefOf<bool>(kind.enabledPrefKey, true),
+                value: (SettingsContext settingsContext) =>
+                    settingsContext.appModel.prefsRepo.get(kind.enabledPref),
                 onChanged: (SettingsContext settingsContext, bool value) async {
-                  await settingsContext.appModel.prefsRepo.setPref(
-                    kind.enabledPrefKey,
+                  await settingsContext.appModel.prefsRepo.set(
+                    kind.enabledPref,
                     value,
                   );
                   settingsContext.refresh();

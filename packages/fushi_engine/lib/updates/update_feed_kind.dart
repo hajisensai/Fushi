@@ -4,42 +4,97 @@
 /// 事件的身份怎么拼」。四个投递方各自 import 它，身份格式因此只有一份定义。
 library;
 
+import 'package:fushi_core/fushi_core.dart' show PrefKey, PrefKind, PrefPolicy;
+
 /// 更新提醒的域。值域**独立于**其它媒体枚举（`MediaKind` 等）：这里分的是
 /// 「提醒的来源」而不是「媒体种类」——扩展更新和 app 更新根本不是媒体，硬塞
 /// 进 `MediaKind` 只会让那个枚举多两个没人用的成员。跨域换算不存在，也不需要。
 enum UpdateFeedKind {
   /// 订阅的番剧下载到新集。
-  videoEpisode('videoEpisode', 'updates_notify_video_episode'),
+  videoEpisode(
+    'videoEpisode',
+    PrefKey<bool>(
+      'updates_notify_video_episode',
+      defaultValue: true,
+      policy: PrefPolicy.profile,
+      kind: PrefKind.setting,
+    ),
+  ),
 
   /// 在线漫画（Mihon / Aidoku 源）出新章。
-  mangaChapter('mangaChapter', 'updates_notify_manga_chapter'),
+  mangaChapter(
+    'mangaChapter',
+    PrefKey<bool>(
+      'updates_notify_manga_chapter',
+      defaultValue: true,
+      policy: PrefPolicy.profile,
+      kind: PrefKind.setting,
+    ),
+  ),
 
   /// 已装漫画扩展有新版本。
-  mangaExtension('mangaExtension', 'updates_notify_manga_extension'),
+  mangaExtension(
+    'mangaExtension',
+    PrefKey<bool>(
+      'updates_notify_manga_extension',
+      defaultValue: true,
+      policy: PrefPolicy.profile,
+      kind: PrefKind.setting,
+    ),
+  ),
 
   /// Fushi 自身有新发布版本。
-  appRelease('appRelease', 'updates_notify_app_release'),
+  appRelease(
+    'appRelease',
+    PrefKey<bool>(
+      'updates_notify_app_release',
+      defaultValue: true,
+      policy: PrefPolicy.profile,
+      kind: PrefKind.setting,
+    ),
+  ),
 
   /// 已装视频（Aniyomi）扩展有新版本。与 [mangaExtension] 分开成域：两个生态的
   /// 扩展页、开关与「要不要提醒」各自独立，混成一个域就没法只关其中一边。
   ///
   /// **追加在末尾**：`updateNotificationId` 的分组 id 用 `index` 占高位，插在
   /// 中间会让既有域的分组通知 id 跨版本漂移，撤不掉上个进程发的那条。
-  animeExtension('animeExtension', 'updates_notify_anime_extension'),
+  animeExtension(
+    'animeExtension',
+    PrefKey<bool>(
+      'updates_notify_anime_extension',
+      defaultValue: true,
+      policy: PrefPolicy.profile,
+      kind: PrefKind.setting,
+    ),
+  ),
 
   /// 已装小说（LNReader）插件有新版本。同样**追加在末尾**（理由见
   /// [animeExtension]）；与漫画 / 视频扩展各自成域，开关独立。
-  novelExtension('novelExtension', 'updates_notify_novel_extension');
+  novelExtension(
+    'novelExtension',
+    PrefKey<bool>(
+      'updates_notify_novel_extension',
+      defaultValue: true,
+      policy: PrefPolicy.profile,
+      kind: PrefKind.setting,
+    ),
+  );
 
-  const UpdateFeedKind(this.dbValue, this.enabledPrefKey);
+  const UpdateFeedKind(this.dbValue, this.enabledPref);
 
   /// 落 `update_feed_entries.kind` 的字面量。与枚举名同形，但**显式写死**：
   /// 枚举名是可重构的代码符号，列值是已落地的数据，两者不该被同一次改名连坐。
   final String dbValue;
 
-  /// 每个域一个「要不要提醒」的开关，落 `preferences`（键名冻结）。写成构造参数而不是
-  /// 计算型 getter：键的值域由枚举常量闭合，`fushi_raw_pref_access` 按常量值判它受限。
-  final String enabledPrefKey;
+  /// 每个域一个「要不要提醒」的开关，落 `preferences`（键名冻结）。默认全开——装了订阅
+  /// 功能就是想被告知，默认关等于功能不存在。
+  ///
+  /// 类型化键本身就挂在域上：键名、默认值、策略只在这里写一次，登记表
+  /// （app `kAppPrefKeyDefs`）按 [UpdateFeedKind.values] 收它，读写一律
+  /// `prefs.get(kind.enabledPref)` / `prefs.set(...)`，调用点不再另写默认值。
+  /// 写成构造参数而不是计算型 getter：键的值域由枚举常量闭合。
+  final PrefKey<bool> enabledPref;
 
   /// 未登记的 [dbValue] 返回 null（旧版本写下的、本版本已删的域，读回来不该崩）。
   static UpdateFeedKind? fromDbValue(String value) {
@@ -50,8 +105,14 @@ enum UpdateFeedKind {
   }
 }
 
-/// 系统通知总开关（关掉后仍照常投递、照常出红点，只是不弹系统通知）。
-const String kUpdateSystemNotificationsPref = 'updates_system_notifications';
+/// 系统通知总开关（关掉后仍照常投递、照常出红点，只是不弹系统通知）。默认开；
+/// 与域开关同样由登记表收、经 `prefs.get` / `prefs.set` 读写，默认值只在这里一处。
+const PrefKey<bool> kUpdateSystemNotificationsPref = PrefKey<bool>(
+  'updates_system_notifications',
+  defaultValue: true,
+  policy: PrefPolicy.profile,
+  kind: PrefKind.setting,
+);
 
 /// 已读条目的保留时长：超过这么久的**已读**条目会被清掉（未读的永不清，见
 /// `pruneSeenUpdateFeedEntries`）。

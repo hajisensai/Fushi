@@ -360,13 +360,13 @@ const Map<String, String> kCoveredElsewhere = <String, String>{
       'test/updates/update_feed_service_test.dart（关掉的域整批丢弃）',
   'system/Notify about manga extension updates':
       'test/updates/update_feed_service_test.dart（关掉的域整批丢弃）',
-  // 视频扩展域与上面四个域同一条机制：开关经 UpdateFeedKind.enabledPrefKey 落
+  // 视频扩展域与上面四个域同一条机制：开关经 UpdateFeedKind.enabledPref 落
   // prefsRepo，publishBatch 按 kind 整批丢弃，与具体域无关；该域的投递归属另由
   // mihon_extension_update_probe_test「视频扩展域：投递落 animeExtension」咬住。
   'system/Notify about video extension updates':
       'test/updates/update_feed_service_test.dart（关掉的域整批丢弃） + '
       'test/updates/mihon_extension_update_probe_test.dart（视频扩展域投递落 animeExtension）',
-  // 小说插件扩展域：同一条机制（开关经 enabledPrefKey 落 prefsRepo）；投递归属由
+  // 小说插件扩展域：同一条机制（开关经 enabledPref 落 prefsRepo）；投递归属由
   // mihon_extension_update_probe_test「小说插件域：投递落 novelExtension」咬住。
   'system/Notify about novel plugin updates':
       'test/updates/update_feed_service_test.dart（关掉的域整批丢弃） + '

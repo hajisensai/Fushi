@@ -86,18 +86,17 @@ class UpdateFeedService implements UpdateFeedPublisher {
 
   /// 这个域要不要提醒。默认全开——用户装了订阅功能就是想被告知，默认关等于功能
   /// 不存在。
-  bool isKindEnabled(UpdateFeedKind kind) =>
-      _prefs.prefOf<bool>(kind.enabledPrefKey, true);
+  bool isKindEnabled(UpdateFeedKind kind) => _prefs.get(kind.enabledPref);
 
   Future<void> setKindEnabled(UpdateFeedKind kind, bool enabled) =>
-      _prefs.setPref(kind.enabledPrefKey, enabled);
+      _prefs.set(kind.enabledPref, enabled);
 
   /// 系统通知总开关（用户偏好）。默认开；关掉后仍照常投递、照常出红点。
   ///
   /// 只是偏好的一半：真能不能发还要系统点头（[systemNotificationsGranted]）。
   /// 设置页显示 [systemNotificationsActive]，发通知也以它为准。
   bool get systemNotificationsEnabled =>
-      _prefs.prefOf<bool>(kUpdateSystemNotificationsPref, true);
+      _prefs.get(kUpdateSystemNotificationsPref);
 
   /// 系统当前允不允许发（最近一次查询的结果；没查过按不允许）。
   bool get systemNotificationsGranted => _permissionGranted ?? false;
@@ -109,7 +108,7 @@ class UpdateFeedService implements UpdateFeedPublisher {
 
   /// 用户关掉「系统通知」。不碰系统权限（撤回权限只能在系统设置里做）。
   Future<void> disableSystemNotifications() async {
-    await _prefs.setPref(kUpdateSystemNotificationsPref, false);
+    await _prefs.set(kUpdateSystemNotificationsPref, false);
   }
 
   /// 用户打开「系统通知」——**这是唯一会弹系统权限对话框的地方**。偏好先写开，
@@ -117,7 +116,7 @@ class UpdateFeedService implements UpdateFeedPublisher {
   /// 开关显示为关，下次再打开就再申请一次（系统「不再询问」之后申请立即返回
   /// 拒绝，用户得去系统设置授权）。返回申请后的最终状态。
   Future<bool> enableSystemNotifications() async {
-    await _prefs.setPref(kUpdateSystemNotificationsPref, true);
+    await _prefs.set(kUpdateSystemNotificationsPref, true);
     _notifierReady ??= await _notifier.ensureReady();
     if (_notifierReady != true) return _permissionGranted = false;
     return _permissionGranted = await _notifier.requestPermission();

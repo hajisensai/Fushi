@@ -358,6 +358,7 @@ class Repo {
 
     int checked = 0;
     final List<String> mismatches = <String>[];
+    final List<String> unverifiable = <String>[];
     for (final File f in files) {
       final String source = masked[f.path]!;
       // 按语法树认读入口（[isPrefReadEntry]：`getPref*` / `prefOf` / `prefOrNull` …）的
@@ -405,6 +406,19 @@ class Repo {
           },
           _ => const <String>[],
         };
+        // 键是实例字段（`kind.enabledPrefKey` 这类「枚举 / 对象成员作键」）时，上面解析不出
+        // 键名，这条对账就对不上：登记表与调用点各改一边都不会红。这种键要么做成 [PrefKey]
+        // 挂在成员上、读写走 `prefs.get` / `prefs.set`（默认值只在键上一处），要么默认值
+        // 也从同一个成员取（`module.defaultEnabled`）——不许在调用点另写字面量。
+        if (keys.isEmpty &&
+            (keyArg is PrefixedIdentifier || keyArg is PropertyAccess)) {
+          final String? expr = qualifiedName(keyArg);
+          if (expr != null &&
+              RegExp(r'^_?[a-z]').hasMatch(expr) &&
+              !RegExp(r'^_?k[A-Z]').hasMatch(expr.split('.').last)) {
+            unverifiable.add('  $expr, $literal ← ${f.path}');
+          }
+        }
         for (final String key in keys) {
           final PrefKey<Object?>? def = kFushiPrefRegistry.keyNamed(key);
           if (def == null || def.isUntyped || def.defaultValue == null) {
@@ -428,6 +442,14 @@ class Repo {
       mismatches,
       isEmpty,
       reason: '登记表的 defaultValue 与调用点的默认值不一致：\n${mismatches.join('\n')}',
+    );
+    expect(
+      unverifiable,
+      isEmpty,
+      reason:
+          '键是实例成员、调用点却写了字面量默认值（对账解析不了这种键，两处默认值会漂开）；'
+          '把键做成 PrefKey 挂在成员上走 prefs.get，或默认值也从同一成员取：\n'
+          '${unverifiable.join('\n')}',
     );
   });
 
