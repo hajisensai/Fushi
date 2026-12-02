@@ -331,6 +331,16 @@ T? partialRethrowFirst<T>(T Function() body) {
   }
 }
 
+class ShapeError extends Error {}
+
+T shapeGuard<T>(T Function() body) {
+  try {
+    return body();
+  } on TypeError {
+    throw Exception('shape');
+  }
+}
+
 final List<Object? Function()> _queue = <Object? Function()>[];
 
 void later(Object? Function() body) {
@@ -359,7 +369,11 @@ Object? boundary(List<dynamic> items) {
     final int? m = rethrowCatch(() => items[9] as int);
     final int? n = throwSameCatch(() => items[10] as int);
     final int? o = partialRethrowFirst(() => items[11] as int);
-    return '\$a\$b\$d\$f\$g\$h\$i\$j\$k\$l\$m\$n\$o';
+    final dynamic dyn = items;
+    final int p = shapeGuard(() => dyn as int);
+    final int q = shapeGuard(() => throw ShapeError());
+    final Object? r = shapeGuard(() => items[12]);
+    return '\$a\$b\$d\$f\$g\$h\$i\$j\$k\$l\$m\$n\$o\$p\$q\$r';
   } on Exception {
     return null;
   }
@@ -385,6 +399,11 @@ Object? boundary(List<dynamic> items) {
               t.lintAt(src, 'items[10]'),
               t.lintAt(src, 'items[11] as int'),
               t.lintAt(src, 'items[11]'),
+              // 被调方只接一部分 Error（parseUntrusted 那样按类型接住再翻译）：失败类型全被接住的
+              // 形状来源（`dyn as int` 的 TypeError）不计；没接住的（下标的 RangeError）、显式抛的
+              // 别的 Error 照计。
+              t.lintAt(src, 'throw ShapeError()'),
+              t.lintAt(src, 'items[12]'),
             ]);
           },
       'syncCallbackRegistry_keyedByDeclaringLibrary':

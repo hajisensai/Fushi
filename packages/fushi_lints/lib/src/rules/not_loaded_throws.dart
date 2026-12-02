@@ -950,6 +950,13 @@ bool syncCallbackCallee(Element? callee) {
 bool syncCallbackArgument(
   Expression arg,
   Element? Function(AstNode call) calleeOf,
+) => _syncCallbackCoverage(arg, calleeOf) != null;
+
+/// [arg] 作为同步回调执行时，被调方在调用点外面接住了哪些失败类型（[_shapeFailureTypes] 里的
+/// 名字；空集 = 一个都没接住）；不是同步回调（或被调方把一切 Error 都接住了）为 null。
+Set<String>? _syncCallbackCoverage(
+  Expression arg,
+  Element? Function(AstNode call) calleeOf,
 ) {
   AstNode? p = arg.parent;
   String? named;
@@ -957,17 +964,17 @@ bool syncCallbackArgument(
     named = p.name.lexeme;
     p = p.parent;
   }
-  if (p is! ArgumentList) return false;
+  if (p is! ArgumentList) return null;
   final AstNode? call = p.parent;
   if (call is! MethodInvocation && call is! InstanceCreationExpression) {
-    return false;
+    return null;
   }
   final Element? callee = calleeOf(call!);
-  if (syncCallbackCallee(callee)) return true;
-  if (callee is! ExecutableElement) return false;
+  if (syncCallbackCallee(callee)) return const <String>{};
+  if (callee is! ExecutableElement) return null;
   final ExecutableElement base = callee.baseElement;
   final String? name = _parameterOf(base, p, arg, named)?.name;
-  return name != null && _invokesParameterSync(base, name);
+  return name == null ? null : _invokesParameterSync(base, name);
 }
 
 /// 实参 [arg]（在 [args] 里，具名时名为 [named]）落到 [callee] 的哪个形参。
@@ -996,34 +1003,45 @@ FormalParameterElement? _parameterOf(
   return index < positional.length ? positional[index] : null;
 }
 
-/// 被调方 → 形参名 → 体里是否同步调用它（按元素缓存：同一个被调方只解析一次）。
-final Expando<Map<String, bool>> _syncInvokedParameters =
-    Expando<Map<String, bool>>('sync invoked parameters');
+/// 被调方 → 形参名 → [_invokesParameterSync] 的结果（按元素缓存：同一个被调方只解析一次）。
+final Expando<Map<String, ({Set<String>? covered})>> _syncInvokedParameters =
+    Expando<Map<String, ({Set<String>? covered})>>('sync invoked parameters');
 
 /// [callee] 的体是不是在调用处同步调用形参 [name]（BUG-5748）：体是同步的（不是 async /
 /// 生成器），体里直接调用这个形参（`f(x)` / `f.call(x)`），调用点不在嵌套闭包 / 局部函数里，
-/// 也不在**接得住来源抛出的 Error** 的 `try` 体里（[_tryContainsErrors]：被调方自己接住的
-/// 失败不浮到调用处，`parseUntrusted` / `parseContract` 就这样把解码回调的取值失败翻成
-/// `FormatException` / `InvariantError`；只接 `Exception` 子类型的、接住后 `rethrow` /
-/// 抛回同一个失败的不算接住），形参也没被同名局部遮蔽。`dart:*` 只认登记表（SDK 的体是 external / patch，不按体派生）。
-bool _invokesParameterSync(ExecutableElement callee, String name) {
-  final Map<String, bool> known = _syncInvokedParameters[callee] ??=
-      <String, bool>{};
-  return known[name] ??= _scanInvokesParameter(callee, name);
+/// 形参也没被同名局部遮蔽。`dart:*` 只认登记表（SDK 的体是 external / patch，不按体派生）。
+///
+/// 调用点在被调方的 `try` 体里时，按 catch 子句判被调方接住了哪些失败（[_caughtByTry]）：
+/// * 接得住一切 Error（裸 `catch` / `on Object` / `on Error`，且不原样带出去）：失败不浮到调用处，
+///   不算同步回调（返回 null）；
+/// * 只接住一部分（`parseUntrusted` / `parseContract` 接 `TypeError` / `NoSuchMethodError` /
+///   `RangeError` 再翻成 `FormatException` / `InvariantError`）：照样并入调用处，返回接住的失败
+///   类型，形状来源里失败类型全被接住的那些不计（[coveredByCallee]），别的（显式 `throw
+///   StateError`、`.first` 的 `StateError`、派生出的失败）照计；
+/// * 只接 `Exception` 族、接住后 `rethrow` / `throw e` / `Error.throwWithStackTrace(e, …)`：
+///   一个都没接住（空集）。
+///
+/// 有几处调用点时取各处接住的交集（哪一处没接住，失败就从哪一处浮出来）。
+Set<String>? _invokesParameterSync(ExecutableElement callee, String name) {
+  final Map<String, ({Set<String>? covered})> known =
+      _syncInvokedParameters[callee] ??= <String, ({Set<String>? covered})>{};
+  return (known[name] ??= (
+    covered: _scanInvokesParameter(callee, name),
+  )).covered;
 }
 
 /// 被调方所在库的解析结果（每个库只解析一次）。
 final Expando<SomeParsedLibraryResult> _parsedLibraries =
     Expando<SomeParsedLibraryResult>('parsed callee libraries');
 
-bool _scanInvokesParameter(ExecutableElement callee, String name) {
-  if (callee.isAbstract || callee.isExternal) return false;
+Set<String>? _scanInvokesParameter(ExecutableElement callee, String name) {
+  if (callee.isAbstract || callee.isExternal) return null;
   final LibraryElement? library = callee.library;
-  if (library == null || library.uri.isScheme('dart')) return false;
+  if (library == null || library.uri.isScheme('dart')) return null;
   final SomeParsedLibraryResult result = _parsedLibraries[library] ??= library
       .session
       .getParsedLibraryByElement(library);
-  if (result is! ParsedLibraryResult) return false;
+  if (result is! ParsedLibraryResult) return null;
   final AstNode? node = result
       .getFragmentDeclaration(callee.firstFragment)
       ?.node;
@@ -1033,19 +1051,30 @@ bool _scanInvokesParameter(ExecutableElement callee, String name) {
     ConstructorDeclaration() => node.body,
     _ => null,
   };
-  if (body == null || body.isAsynchronous || body.isGenerator) return false;
+  if (body == null || body.isAsynchronous || body.isGenerator) return null;
   final _ParameterInvocations scan = _ParameterInvocations(name);
   body.accept(scan);
-  return scan.invoked && !scan.shadowed;
+  if (scan.shadowed) return null;
+  Set<String>? covered;
+  for (final Set<String> at in scan.invocations) {
+    covered = covered == null ? at : covered.intersection(at);
+  }
+  if (covered == null || covered.contains(_allErrors)) return null;
+  return covered;
 }
 
-/// 在一个同步体里找对形参 [name] 的直接调用（见 [_invokesParameterSync]）。
+/// 「接得住一切 Error」的记号（[_caughtByTry]）。
+const String _allErrors = '*';
+
+/// 在一个同步体里找对形参 [name] 的直接调用（见 [_invokesParameterSync]），每处记下包住它的
+/// `try` 接得住的失败类型（[_caughtByTry] 的并集）。
 class _ParameterInvocations extends CodeVisitor {
   _ParameterInvocations(this.name);
 
   final String name;
-  bool invoked = false;
+  final List<Set<String>> invocations = <Set<String>>[];
   bool shadowed = false;
+  Set<String> _caught = const <String>{};
 
   bool _isParam(Expression? e) => e is SimpleIdentifier && e.name == name;
 
@@ -1057,7 +1086,10 @@ class _ParameterInvocations extends CodeVisitor {
 
   @override
   void visitTryStatement(TryStatement node) {
-    if (!_tryContainsErrors(node)) node.body.accept(this);
+    final Set<String> outer = _caught;
+    _caught = <String>{...outer, ..._caughtByTry(node)};
+    node.body.accept(this);
+    _caught = outer;
     for (final CatchClause c in node.catchClauses) {
       c.accept(this);
     }
@@ -1066,16 +1098,16 @@ class _ParameterInvocations extends CodeVisitor {
 
   @override
   void visitMethodInvocation(MethodInvocation node) {
-    if (node.target == null && node.methodName.name == name) invoked = true;
-    if (node.methodName.name == 'call' && _isParam(node.target)) {
-      invoked = true;
+    if (node.target == null && node.methodName.name == name ||
+        node.methodName.name == 'call' && _isParam(node.target)) {
+      invocations.add(_caught);
     }
     super.visitMethodInvocation(node);
   }
 
   @override
   void visitFunctionExpressionInvocation(FunctionExpressionInvocation node) {
-    if (_isParam(node.function.unParenthesized)) invoked = true;
+    if (_isParam(node.function.unParenthesized)) invocations.add(_caught);
     super.visitFunctionExpressionInvocation(node);
   }
 
@@ -1098,41 +1130,60 @@ class _ParameterInvocations extends CodeVisitor {
   }
 }
 
-/// 被调方的 `try` [node] 是不是把体里抛出的来源失败（各种 `Error`）接住、不再带到调用处。
-///
-/// 被调方的体只有解析结果（没有解析出的类型），catch 的类型按写出的名字判：
-/// * 接得住一切 Error 的子句：裸 `catch`、`on Object` / `on dynamic` / `on Error`；
-/// * 只接 `Exception` 族的子句（名字以 `Exception` 结尾）：接不住任何 Error；
-/// * 别的（`on TypeError`、`on FooError`、认不出的名字）：只接得住一部分 Error。
-///
-/// Dart 按源码顺序取第一个类型覆盖失败的子句，所以：走到第一个「接得住一切」的子句之前，
-/// 凡是可能接住 Error 的子句若会把失败原样带出去（[_rethrowsCaught]），这类失败就会浮到调用处；
-/// 那个「接得住一切」的子句自己也不能原样带出去。没有这样的子句（只接 Exception / 只接一部分
-/// Error）同样接不住全部来源。
-bool _tryContainsErrors(TryStatement node) {
-  for (final CatchClause c in node.catchClauses) {
-    final _ErrorCoverage coverage = _errorCoverageOf(c);
-    if (coverage == _ErrorCoverage.none) continue;
-    if (_rethrowsCaught(c)) return false;
-    if (coverage == _ErrorCoverage.all) return true;
-  }
-  return false;
-}
+/// 形状来源可能抛的 `Error` 类型 → 它们在 `dart:core` 里的超类型（catch 写成这些名字也接得住）。
+const Map<String, Set<String>> _errorSupertypes = <String, Set<String>>{
+  'TypeError': <String>{},
+  'NoSuchMethodError': <String>{},
+  'RangeError': <String>{'ArgumentError'},
+  'StateError': <String>{},
+};
 
-enum _ErrorCoverage { none, some, all }
+/// 被调方的 `try` [node] 接住了哪些失败类型：含 [_allErrors] = 接得住一切 Error；否则是
+/// [_errorSupertypes] 里被接住的名字。
+///
+/// 被调方的体只有解析结果（没有解析出的类型），catch 的类型按写出的名字判：裸 `catch`、
+/// `on Object` / `on dynamic` / `on Error` 接得住一切；`on TypeError` 这类接得住同名与子类型
+/// （`on ArgumentError` 接得住 `RangeError`）。Dart 按源码顺序取第一个类型覆盖失败的子句：
+/// 那个子句若把失败原样带出去（[_rethrowsCaught]），这种失败就浮到调用处，不算接住。
+Set<String> _caughtByTry(TryStatement node) {
+  bool covers(CatchClause c, String? error) {
+    final TypeAnnotation? type = c.exceptionType;
+    if (type == null) return true;
+    if (type is! NamedType || type.importPrefix != null) return false;
+    final String n = type.name.lexeme;
+    if (n == 'Object' || n == 'dynamic' || n == 'Error') return true;
+    return error != null &&
+        (n == error || _errorSupertypes[error]!.contains(n));
+  }
 
-_ErrorCoverage _errorCoverageOf(CatchClause clause) {
-  final TypeAnnotation? type = clause.exceptionType;
-  if (type == null) return _ErrorCoverage.all;
-  if (type is! NamedType || type.importPrefix != null) {
-    return _ErrorCoverage.some;
+  bool caught(String error) {
+    for (final CatchClause c in node.catchClauses) {
+      if (!covers(c, error)) continue;
+      return !_rethrowsCaught(c);
+    }
+    return false;
   }
-  final String name = type.name.lexeme;
-  if (name == 'Object' || name == 'dynamic' || name == 'Error') {
-    return _ErrorCoverage.all;
+
+  // 接得住一切：第一个接一切 Error 的子句不原样带出去，且它前面可能接住某种 Error 的子句（名字
+  // 不是 `…Exception` 的）也都不原样带出去。
+  bool caughtAll() {
+    for (final CatchClause c in node.catchClauses) {
+      if (covers(c, null)) return !_rethrowsCaught(c);
+      final TypeAnnotation? type = c.exceptionType;
+      final bool exceptionOnly =
+          type is NamedType &&
+          type.importPrefix == null &&
+          type.name.lexeme.endsWith('Exception');
+      if (!exceptionOnly && _rethrowsCaught(c)) return false;
+    }
+    return false;
   }
-  if (name.endsWith('Exception')) return _ErrorCoverage.none;
-  return _ErrorCoverage.some;
+
+  if (caughtAll()) return const <String>{_allErrors};
+  return <String>{
+    for (final String error in _errorSupertypes.keys)
+      if (caught(error)) error,
+  };
 }
 
 /// catch 子句会不会把接住的失败原样带出去：体里（不跨闭包 / 局部函数）有 `rethrow`、
@@ -1192,11 +1243,43 @@ class _RethrowScan extends CodeVisitor {
 /// 在调用处同步执行的闭包体：访问 / 抛出点并入外层体（[NotLoadedThrows.sitesOf] 下探时
 /// 登记），往外走找 `try`、支配性校验、局部变量的写都穿过它。异步 / 生成器闭包不算（失败
 /// 进 Future / 流，不在调用处抛）。
-final Expando<bool> _inlineClosureBodies = Expando<bool>('inline closure');
+///
+/// 值是被调方在调用点外面接住的失败类型（[_syncCallbackCoverage]），[coveredByCallee] 按它
+/// 判形状来源是不是已被接住。
+final Expando<Set<String>> _inlineClosureBodies = Expando<Set<String>>(
+  'inline closure',
+);
 
 /// [node] 是不是一段并入外层体的同步回调闭包体（见 [_inlineClosureBodies]）。
 bool isInlineClosureBody(AstNode node) =>
-    node is FunctionBody && (_inlineClosureBodies[node] ?? false);
+    node is FunctionBody && _inlineClosureBodies[node] != null;
+
+/// 形状来源 [node] 失败时抛的 `Error` 类型（[_errorSupertypes] 里的名字）：`as` 与 `!` 是
+/// `TypeError`；`.first` / `.last` / `.single` 是 `StateError`（接收方是 `dynamic` 时还可能
+/// `NoSuchMethodError`）；定位访问与别的调用按 `RangeError` / `TypeError` / `NoSuchMethodError`
+/// 都可能算（接收方可能是 `dynamic`）。
+Set<String> _shapeFailureTypes(AstNode node) => switch (node) {
+  AsExpression() => const <String>{'TypeError'},
+  PostfixExpression() => const <String>{'TypeError'},
+  PropertyAccess() ||
+  PrefixedIdentifier() => const <String>{'StateError', 'NoSuchMethodError'},
+  _ => const <String>{'RangeError', 'TypeError', 'NoSuchMethodError'},
+};
+
+/// 形状来源 [node] 在并入的同步回调闭包里、且它可能抛的失败类型全被被调方接住了（例如
+/// `parseUntrusted('…', doc, (j) => j! as Map)` 的强转：`parseUntrusted` 接 `TypeError` 翻成
+/// `FormatException`）。往外走经过的每一层并入闭包，各自被调方的 `try` 都包着它，接住的类型取并集。
+bool coveredByCallee(AstNode node) {
+  final Set<String> failures = _shapeFailureTypes(node);
+  final Set<String> caught = <String>{};
+  for (AstNode? p = node.parent; p != null; p = p.parent) {
+    if (p is! FunctionBody) continue;
+    final Set<String>? covered = _inlineClosureBodies[p];
+    if (covered == null) break;
+    caught.addAll(covered);
+  }
+  return caught.containsAll(failures);
+}
 
 /// [closure] 若是同步回调（[syncCallbackArgument]、体不是 async / 生成器）就登记并返回 true。
 bool _enterInlineClosure(
@@ -1205,8 +1288,9 @@ bool _enterInlineClosure(
 ) {
   final FunctionBody body = closure.body;
   if (body.isAsynchronous || body.isGenerator) return false;
-  if (!syncCallbackArgument(closure, calleeOf)) return false;
-  _inlineClosureBodies[body] = true;
+  final Set<String>? covered = _syncCallbackCoverage(closure, calleeOf);
+  if (covered == null) return false;
+  _inlineClosureBodies[body] = covered;
   return true;
 }
 
@@ -2297,7 +2381,8 @@ class _ResolvedSites extends CodeVisitor {
   void visitAsExpression(AsExpression node) {
     if (isUntypedOperand(node.expression.staticType) &&
         _narrows(node.type.type) &&
-        !_typeChecked(node, const ResolvedLocalFacts())) {
+        !_typeChecked(node, const ResolvedLocalFacts()) &&
+        !coveredByCallee(node)) {
       sites.add(ThrowSite(node, null, direct: DerivedFailure.runtime));
     }
     super.visitAsExpression(node);
@@ -2305,11 +2390,12 @@ class _ResolvedSites extends CodeVisitor {
 
   void _shape(AstNode node) {
     if (isUntrustedShapeOp(
-      node,
-      typeOf: (Expression e) => e.staticType,
-      locals: const ResolvedLocalFacts(),
-      sdkMember: resolvedSdkMember,
-    )) {
+          node,
+          typeOf: (Expression e) => e.staticType,
+          locals: const ResolvedLocalFacts(),
+          sdkMember: resolvedSdkMember,
+        ) &&
+        !coveredByCallee(node)) {
       sites.add(ThrowSite(node, null, direct: DerivedFailure.runtime));
     }
   }
@@ -2979,7 +3065,8 @@ class _ParsedSites extends CodeVisitor {
     final DartType? type = language.typeOf(operand, scope);
     if ((isUntypedOperand(type) ||
             (type == null && operand is IndexExpression)) &&
-        !_typeChecked(node, _locals)) {
+        !_typeChecked(node, _locals) &&
+        !coveredByCallee(node)) {
       sites.add(ThrowSite(node, null, direct: DerivedFailure.runtime));
     }
     super.visitAsExpression(node);
@@ -2987,18 +3074,19 @@ class _ParsedSites extends CodeVisitor {
 
   void _shape(AstNode node) {
     if (isUntrustedShapeOp(
-      node,
-      typeOf: (Expression e) => language.typeOf(e, scope),
-      locals: _locals,
-      // 解析树里查得到、落在本仓库的同名方法按体派生，不当 SDK 查找；查不到的按名字认。
-      sdkMember: (MethodInvocation call) {
-        final Object? invoked = language._invoked(call, scope, <AstNode>{});
-        return invoked is! _Local &&
-            !(invoked is Element &&
-                invoked.library != null &&
-                isRepoSource(invoked.library!));
-      },
-    )) {
+          node,
+          typeOf: (Expression e) => language.typeOf(e, scope),
+          locals: _locals,
+          // 解析树里查得到、落在本仓库的同名方法按体派生，不当 SDK 查找；查不到的按名字认。
+          sdkMember: (MethodInvocation call) {
+            final Object? invoked = language._invoked(call, scope, <AstNode>{});
+            return invoked is! _Local &&
+                !(invoked is Element &&
+                    invoked.library != null &&
+                    isRepoSource(invoked.library!));
+          },
+        ) &&
+        !coveredByCallee(node)) {
       sites.add(ThrowSite(node, null, direct: DerivedFailure.runtime));
     }
   }
