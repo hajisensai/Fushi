@@ -10,7 +10,7 @@
 /// （`register_sync_kernel.dart`），不再另写一套 decide / push / align。
 library;
 
-import 'package:fushi_engine/sync/register/register_stamp.dart';
+import 'package:fushi_core/fushi_core.dart';
 
 /// 进度类三方同步的结论（BUG-2506）。四个结论对所有寄存器种类含义相同。
 ///

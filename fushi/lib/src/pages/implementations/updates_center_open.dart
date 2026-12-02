@@ -7,16 +7,15 @@
 /// 走应用内检查 + 下载安装。这里没有 `launchUrl`——「更新」不该把人送出 app。
 library;
 
-import 'package:fushi_engine/updates/release_model.dart';
 import 'dart:async' show unawaited;
 import 'dart:io' show Platform;
 
+import 'package:fushi_engine/updates/release_model.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart' show ProviderScope;
 import 'package:fushi_core/fushi_core.dart'
     show FushiDatabase, UpdateFeedEntryRow;
 import 'package:fushi_engine/media/video/video_book_repository.dart';
-
 import 'package:fushi/src/media/manga/library/manga_series_page.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_extensions_page.dart';
 import 'package:fushi/src/media/online/host/online_source_kind.dart';

@@ -9,10 +9,10 @@ import 'package:fushi_engine/media/music/server/music_server.dart';
 import 'package:fushi_music/fushi_music.dart'
     show MusicPluginManifest, MusicPluginSearchType;
 import 'package:material_ui/material_ui.dart';
+import 'package:fushi/src/platform/platform_providers.dart';
 
 import '../../helpers/shortcut_scope.dart';
 import '../../helpers/memory_prefs.dart';
-import 'package:fushi/src/platform/platform_providers.dart';
 import '../../helpers/test_platform_services.dart';
 
 /// 统一搜索接入服务器来源（Jellyfin / OpenSubsonic / Apple Music catalog）：来源 chip 有

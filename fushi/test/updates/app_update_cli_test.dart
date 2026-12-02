@@ -1,7 +1,7 @@
-import 'package:fushi_engine/updates/release_model.dart';
 import 'dart:async';
 import 'dart:io';
 
+import 'package:fushi_engine/updates/release_model.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/settings/settings_cli_tasks.dart';

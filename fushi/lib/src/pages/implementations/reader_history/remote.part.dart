@@ -1284,13 +1284,17 @@ extension _ReaderHistoryRemote on _ReaderFushiHistoryPageState {
         localBookKey,
       );
       if (remote.updatedAtMs > 0 && localUid != null) {
-        await appModel.database.upsertReaderPosition(
-          ReaderPositionsCompanion(
-            bookUid: Value(localUid),
-            sectionIndex: Value(remote.sectionIndex),
-            normCharOffset: Value(remote.normCharOffset),
-            charOffset: Value(remote.charOffset),
-            updatedAt: Value(remote.updatedAtMs),
+        // 一次性回填，没有基线可比：host 的进度严格新于本地（或本地没有行）才落。
+        await ReaderProgressStore(appModel.database).commit(
+          AdoptedProgressWrite(
+            bookUid: localUid,
+            sectionIndex: remote.sectionIndex,
+            normCharOffset: remote.normCharOffset,
+            charAnchor: remote.charOffset >= 0
+                ? ReaderCharAnchor.exact(remote.charOffset)
+                : ReaderCharAnchor.none,
+            sourceStamp: remote.updatedAtMs,
+            guard: const SourceNewer(),
           ),
         );
       }

@@ -4,7 +4,6 @@ import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-
 import 'package:fushi/src/media/video/video_player_controller.dart';
 import 'package:fushi/src/media/video/video_subtitle_jump_panel.dart';
 import 'package:fushi/src/shortcuts/platform_modifier_state.dart';
@@ -12,8 +11,9 @@ import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/components/copy_feedback.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
 import 'package:fushi_audio/fushi_audio.dart';
-import '../../helpers/glass_unwrap.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
+
+import '../../helpers/glass_unwrap.dart';
 import '../../helpers/shortcut_scope.dart';
 
 AudioCue _cue(int i, int s, int e, String text) => AudioCue()

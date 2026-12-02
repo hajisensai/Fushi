@@ -1,10 +1,10 @@
-import 'package:fushi_core/sha256_digest.dart';
 import 'dart:async';
-import 'package:fushi_engine/media/video/host_episode_index.dart';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:fushi_core/sha256_digest.dart';
+import 'package:fushi_engine/media/video/host_episode_index.dart';
 import 'package:flutter/foundation.dart';
 import 'package:fushi_engine/media/video/dandanplay_file_key.dart'
     show DandanplayFileKey;
@@ -29,7 +29,7 @@ import 'package:fushi_engine/sync/manga_chapter_progress_sync.dart';
 import 'package:fushi_engine/sync/video_metadata_manifest.dart';
 import 'package:fushi_engine/sync/deletion_propagation.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
-import 'package:fushi_engine/sync/register/register_stamp.dart';
+import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/sync/register/register_sync_kernel.dart'
     show LivePushStatus;
 import 'package:fushi_engine/media/video/bluray/bluray_angle.dart'
