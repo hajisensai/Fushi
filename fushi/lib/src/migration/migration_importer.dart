@@ -174,6 +174,10 @@ class MigrationImporter {
   /// 而合并的输入是迁到当前 schema 之后的副本——迁移会删行、搬表（v183 把漫画的
   /// `reader_positions` 行搬进 `manga_chapter_states`、从 `profile_settings` 退役状态键族），
   /// 旧 schema 的行数当下限会把无损迁移判成「行数不足」，且重传多少次都一样。
+  ///
+  /// 边界：这道核对只证明 **ATTACH 合并阶段**没丢行（合并源 → 活库）。迁移本身误删 / 搬丢的
+  /// 行在合并源里就已经没了，这里查不出来；迁移的正确性由 v183 各段自己的不变量与
+  /// 收口校验（`fushi_core` 的 `migrations/v183/z99_verify.dart`）负责，不靠本校验兜底。
   static Map<String, int> aggregateExpectedCounts(
     Iterable<Map<String, int>> mergeSourceCounts,
   ) {

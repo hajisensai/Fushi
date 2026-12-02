@@ -69,10 +69,16 @@ class MigrationManifest {
 
   /// 计划 P1-2 点名的行数核对表（SQL 表名）。导出方 schema 缺某表时跳过该表
   /// （老版本升级路径），导入侧只比对双方都有的键。
+  ///
+  /// 只增不减：旧包的清单缺新加的表不受影响（[diffTableCounts] 只比双方都有的键），
+  /// 导入侧的下限按迁移后的合并源现数。进度落在哪张表，哪张表就得在这里——
+  /// `manga_chapter_states` 自 v183 起承载全部漫画进度（L1 把本地卷的书级
+  /// `reader_positions` 行搬成 `fushi:volume` 章状态），不核对它，合并丢了漫画进度也判通过。
   static const List<String> countedTables = <String>[
     'epub_books',
     'video_books',
     'reader_positions',
+    'manga_chapter_states',
     'bookmarks',
     'reading_statistics',
     'reading_hourly_logs',

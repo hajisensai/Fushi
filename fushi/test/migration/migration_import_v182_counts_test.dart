@@ -43,6 +43,24 @@ String _materializeV182(Directory dir) {
   return path;
 }
 
+/// [dbPath] 里本地卷章状态（`fushi:volume`）的行数。
+int _countLocalVolumeStates(String dbPath) {
+  final sqlite.Database db = sqlite.sqlite3.open(
+    dbPath,
+    mode: sqlite.OpenMode.readOnly,
+  );
+  try {
+    return db.select(
+          'SELECT COUNT(*) AS c FROM manga_chapter_states '
+          'WHERE chapter_key = ?',
+          <Object?>[kLocalVolumeChapterKey],
+        ).first['c']
+        as int;
+  } finally {
+    db.close();
+  }
+}
+
 /// 把 [dbPath] 连同备份清单打成批次归档 [zipPath]。
 ///
 /// 清单的 `videoFiles` 列出 fixture 里每个视频的路径：导出方打包了视频文件时合并才导入
@@ -87,7 +105,8 @@ Future<void> _zipBatch({
 /// 第 3 批各段落齐之前，生产开库上下文（`mergeRestoreBackup` 开包内库用的 backupBlob）对
 /// 真实旧库抛 `Batch3IncompleteError`。所以交给 `mergeRestoreBackup` 的包内库先用测试开库
 /// 上下文（未落地的段按空操作）迁到当前 schema，等同于它第 2 步产出的合并源；清单仍按
-/// v182 原样的那份归档算（老包导出时就是这么记的）。
+/// v182 原样的那份归档算（老包导出时就是这么记的）。PendingSegment 清空后去掉预迁那一步，
+/// 直接拿 v182 原包走 `mergeRestoreBackup`（BUG-5795）。
 void main() {
   late Directory tmp;
 
@@ -160,24 +179,74 @@ void main() {
     await live.close();
 
     final List<Map<String, int>> mergeSourceCounts = <Map<String, int>>[];
+    final List<int> sourceVolumeStates = <int>[];
     await BackupRestoreService.mergeRestoreBackup(
       dbDirectory: dbDir.path,
       zipPath: zipPath,
       adoptSourcePreferences: true,
       srsConfirmed: true,
-      onSourceMigrated: (String migratedSourceDbPath) => mergeSourceCounts.add(
-        MigrationImporter.countMergeSource(migratedSourceDbPath),
-      ),
+      onSourceMigrated: (String migratedSourceDbPath) {
+        mergeSourceCounts.add(
+          MigrationImporter.countMergeSource(migratedSourceDbPath),
+        );
+        sourceVolumeStates.add(_countLocalVolumeStates(migratedSourceDbPath));
+      },
     );
     expect(mergeSourceCounts, hasLength(1), reason: '每批合并源恰好数一次');
+
+    // 本地卷进度自 v183 落在 manga_chapter_states（`fushi:volume`）：合并源的计数必须
+    // 覆盖 v182 原有的章状态 + L1 从 reader_positions 搬过来的本地卷行，否则合并丢了
+    // 这些进度也判通过（复审：countedTables 曾不含这张表）。
+    final int movedVolumeStates = sourceVolumeStates.single;
+    expect(
+      movedVolumeStates,
+      greaterThan(0),
+      reason: 'v182 fixture 应带本地卷的书级进度（L1 搬成 fushi:volume 章状态）',
+    );
+    final int? v182ChapterStates = manifest.tableCounts['manga_chapter_states'];
+    expect(
+      v182ChapterStates,
+      isNotNull,
+      reason: 'v182 已有 manga_chapter_states',
+    );
+    final Map<String, int> expected = MigrationImporter.aggregateExpectedCounts(
+      mergeSourceCounts,
+    );
+    expect(
+      expected['manga_chapter_states'],
+      greaterThanOrEqualTo(v182ChapterStates! + movedVolumeStates),
+    );
 
     final String livePath = p.join(dbDir.path, fushiDatabaseFileName);
     expect(
       MigrationImporter.verifyImportedCounts(
         dbPath: livePath,
-        expected: MigrationImporter.aggregateExpectedCounts(mergeSourceCounts),
+        expected: expected,
       ),
       isEmpty,
+    );
+    expect(
+      _countLocalVolumeStates(livePath),
+      movedVolumeStates,
+      reason: '搬过来的本地卷进度合并进活库，一行不少',
+    );
+    // 这道核对真的覆盖到本地卷进度：活库少一行本地卷章状态就判红。
+    final sqlite.Database drop = sqlite.sqlite3.open(livePath);
+    try {
+      drop.execute(
+        'DELETE FROM manga_chapter_states WHERE rowid = '
+        '(SELECT rowid FROM manga_chapter_states WHERE chapter_key = ? LIMIT 1)',
+        <Object?>[kLocalVolumeChapterKey],
+      );
+    } finally {
+      drop.close();
+    }
+    expect(
+      MigrationImporter.verifyImportedCounts(
+        dbPath: livePath,
+        expected: expected,
+      ),
+      contains(startsWith('表 manga_chapter_states 行数不足')),
     );
 
     // 夹具确实覆盖了「迁移删行」：清单（v182 口径）的 reader_positions 多于迁移后的合并源，
