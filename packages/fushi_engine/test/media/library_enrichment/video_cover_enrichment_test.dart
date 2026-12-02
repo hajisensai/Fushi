@@ -9,6 +9,9 @@ import 'package:fushi_engine/foundation/engine_host_bindings.dart';
 import 'package:fushi_engine/foundation/engine_paths.dart';
 import 'package:fushi_engine/media/library_enrichment/library_enrichment.dart';
 import 'package:fushi_engine/media/video/metadata/video_scrape_operation_gate.dart';
+import 'package:fushi_engine/media/video/scraper/cover_meta_store.dart';
+import 'package:fushi_engine/media/video/scraper/scraper_types.dart'
+    show CoverMeta, CoverOrigin;
 import 'package:fushi_engine/media/video/video_book_repository.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
@@ -63,6 +66,16 @@ void main() {
       row.data,
   ];
 
+  Future<List<Map<String, Object?>>> jobRows() async => <Map<String, Object?>>[
+    for (final QueryRow row
+        in await db
+            .customSelect(
+              'SELECT * FROM library_enrichment_jobs ORDER BY job_id',
+            )
+            .get())
+      row.data,
+  ];
+
   File videoFile(String name, {String content = 'video-bytes'}) {
     final File f = File(p.join(tmp.path, name))..writeAsStringSync(content);
     return f;
@@ -92,6 +105,7 @@ void main() {
   tearDown(() async {
     await worker.stop();
     await db.close();
+    CoverMetaStore.debugResetForTesting();
     enginePaths = const UninstalledEnginePaths();
     tmp.deleteSync(recursive: true);
   });
@@ -151,7 +165,7 @@ void main() {
     final FileStat stat = ep.statSync();
     expect(
       rows.single['input_signature'],
-      '${stat.size}:${stat.modified.millisecondsSinceEpoch}',
+      '${stat.size}:${stat.modified.millisecondsSinceEpoch}|none',
     );
 
     await worker.drain();
@@ -176,7 +190,7 @@ void main() {
     expect((await jobs()).single['last_error'], 'file-missing');
     expect(
       (await jobs()).single['input_signature'],
-      kVideoFileMissingSignature,
+      '$kVideoFileMissingSignature|none',
     );
 
     File(path).writeAsStringSync('back');
@@ -193,7 +207,7 @@ void main() {
     await worker.drain();
     extractor.succeed = true;
     expect(
-      await worker.retryFailed(
+      await LibraryEnrichmentQueue(db).retryFailed(
         unitType: EnrichmentUnitType.video,
         kind: EnrichmentJobKind.cover,
       ),
@@ -245,18 +259,91 @@ void main() {
     expect(await jobs(), isEmpty);
   });
 
-  test('封面目录里的封面文件没了：书架列出时发现并入列重抽', () async {
-    final File ep = videoFile('lost.mkv');
-    final String lostCover = p.join(coversDir.path, 'lost.jpg');
-    await insertVideo('lost', ep.path, cover: lostCover);
+  test('起动对账：指针非空而文件不在的行（封面目录内外）入列重抽；同名文件在目录里的不算缺', () async {
+    final File lostEp = videoFile('lost.mkv');
+    final File legacyEp = videoFile('legacy.mkv');
+    final File healEp = videoFile('heal.mkv');
+    final File fineEp = videoFile('fine.mkv');
+    final File fineCover = File(p.join(tmp.path, 'poster.jpg'))
+      ..writeAsBytesSync(<int>[7]);
+    File(p.join(coversDir.path, 'heal.jpg')).writeAsBytesSync(<int>[5]);
+    // 封面目录内、文件没了。
+    await insertVideo(
+      'lost',
+      lostEp.path,
+      cover: p.join(coversDir.path, 'lost.jpg'),
+    );
+    // 数据根迁移遗留的旧绝对路径（目录外、没有 meta 记录）。
+    await insertVideo(
+      'legacy',
+      legacyEp.path,
+      cover: p.join(tmp.path, 'old_root', 'video_covers', 'legacy.jpg'),
+    );
+    // 指针过期但封面目录里有同名文件：书架自愈，不重抽。
+    await insertVideo(
+      'heal',
+      healEp.path,
+      cover: p.join(tmp.path, 'old_root', 'video_covers', 'heal.jpg'),
+    );
+    // 目录外的封面还在。
+    await insertVideo('fine', fineEp.path, cover: fineCover.path);
+
     worker.start();
     await worker.drain();
-    expect(extractor.calls, isEmpty, reason: '指针非空：对账不看文件');
+    expect(extractor.calls.map(((String, bool) c) => c.$1).toSet(), <String>{
+      lostEp.path,
+      legacyEp.path,
+    });
+    expect(await coverOf('lost'), p.join(coversDir.path, 'lost.jpg'));
+    expect(await coverOf('legacy'), p.join(coversDir.path, 'legacy.jpg'));
+    expect(await coverOf('fine'), fineCover.path);
+    expect(await jobs(), isEmpty);
+  });
 
+  test('起动之后封面文件被删：书架列出时只发信号，worker 对账入列重抽', () async {
+    final File ep = videoFile('gone_cover.mkv');
+    final File cover = File(p.join(coversDir.path, 'gone_cover.jpg'))
+      ..writeAsBytesSync(<int>[1]);
+    await insertVideo('gone_cover', ep.path, cover: cover.path);
+    worker.start();
+    await worker.drain();
+    expect(extractor.calls, isEmpty);
+
+    cover.deleteSync();
+    final Future<EnrichmentCompletion> done = worker.completions.first;
+    await VideoBookRepository(db).listForShelf();
+    expect(await jobs(), isEmpty, reason: '书架读路径不写作业表');
+    await done.timeout(const Duration(seconds: 20));
+    expect(extractor.calls, <(String, bool)>[(ep.path, true)]);
+    expect(cover.existsSync(), isTrue);
+  });
+
+  test('封面来源受保护：记成终态 failed（签名带来源），再列书架不重复入列；来源变了再试', () async {
+    final File ep = videoFile('manual.mkv');
+    final String manualCover = p.join(coversDir.path, 'manual.jpg');
+    await insertVideo('manual', ep.path, cover: manualCover);
+    final CoverMetaStore store = CoverMetaStore(coversDir);
+    await store.set('manual', const CoverMeta(origin: CoverOrigin.manual));
+    worker.start();
+    await worker.drain();
+    expect(extractor.calls, isEmpty);
+    final Map<String, Object?> failed = (await jobs()).single;
+    expect(failed['state'], 'failed');
+    expect(failed['last_error'], 'protected-origin');
+    expect(failed['input_signature'], endsWith('|manual'));
+
+    final List<Map<String, Object?>> before = await jobRows();
     await VideoBookRepository(db).listForShelf();
     await worker.drain();
+    expect(extractor.calls, isEmpty);
+    expect(await jobRows(), before, reason: '终态 failed 挡住重复入列，作业行一个字节没动');
+
+    // 用户清掉手选封面的来源记录：签名变了，下一次对账（drain 显式要一次）复查放回
+    // pending，这回准入放行。
+    await store.remove('manual');
+    await worker.drain();
     expect(extractor.calls, <(String, bool)>[(ep.path, true)]);
-    expect(File(lostCover).existsSync(), isTrue);
+    expect(await jobs(), isEmpty);
   });
 
   test('封面增强不做同步文件 IO（app 上跑在 UI isolate，视频常在网络盘）', () {

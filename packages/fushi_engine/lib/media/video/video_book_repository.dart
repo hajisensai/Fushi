@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:drift/drift.dart'
@@ -13,8 +14,6 @@ import 'package:fushi_engine/media/video/video_content_fingerprint.dart'
 import 'package:fushi_engine/media/video/external_video.dart'
     show normalizeVideoPath;
 import 'package:fushi_engine/media/video/m3u8_playlist.dart' show PlaylistEntry;
-import 'package:fushi_engine/media/library_enrichment/enrichment_job.dart';
-import 'package:fushi_engine/media/library_enrichment/library_enrichment_queue.dart';
 import 'package:fushi_engine/media/video/metadata/video_scrape_operation_gate.dart';
 import 'package:fushi_engine/media/video/scraper/collection_member_policy.dart'
     show multiMemberCollectionIdByVideoUid;
@@ -719,9 +718,9 @@ class VideoBookRepository {
         // 目录内的封面：在集合里就是存在；不在集合里时 candidate 就是它自己
         // （或同一文件的另一种写法），candidateExists 必为 false。
         if (!candidateExists) {
-          // 封面在封面目录下、文件却没了（目录被清、被手动删）：交给入库后增强队列
-          // 重抽一帧（`VideoCoverEnrichment`）。目录外的封面（刮削写进来的 sidecar
-          // 海报）不在这里判，归刮削管。
+          // 封面在封面目录下、文件却没了（目录被清、被手动删）：报给入库后增强
+          // （[VideoShelfCoverSignals]）。目录外的封面这里不逐行 stat（见上），由封面
+          // 增强起动时的整库对账兜住。
           if (snapshot.contains(cover) == false) lostCovers.add(row.bookUid);
           out.add(row);
           continue;
@@ -759,13 +758,14 @@ class VideoBookRepository {
           repaired ? row.copyWith(coverPath: Value<String?>(candidate)) : row,
         );
       } else {
+        // 只有「没有目录快照」这一支走得到这里：原路径不在、封面目录里也没有同名文件。
+        lostCovers.add(row.bookUid);
         out.add(row);
       }
     }
+    // 读路径不写作业表：只发信号，入列与准入由封面增强的 worker 对账时判。
     if (lostCovers.isNotEmpty) {
-      await LibraryEnrichmentQueue(_db).enqueueAll(<EnrichmentUnit>[
-        for (final String uid in lostCovers) EnrichmentUnit.video(uid),
-      ], EnrichmentJobKind.cover);
+      VideoShelfCoverSignals._report(_db, lostCovers.toSet());
     }
     return out;
   }
@@ -2174,6 +2174,29 @@ class VideoPathIndex {
   /// 空路径不匹配任何行。
   VideoBookRow? find(String videoPath) =>
       videoPath.isEmpty ? null : _byPath[normalizeVideoPath(videoPath)];
+}
+
+/// 书架列出时看到的「封面指针还在、文件却没了」的行（进程内信号）。
+///
+/// [VideoBookRepository.listForShelf] 是读路径，不写库：它只把看到的不可用封面报到这里，
+/// 入库后增强的封面 handler（`VideoCoverEnrichment`）订阅后在 worker 里对账——确认文件
+/// 确实不在、还没有作业的才入列，自动抽帧准入（用户手选 / 刮削来源受保护）在作业里判，
+/// 拒绝记成终态 `failed`，不会每次列书架重新入列。
+final class VideoShelfCoverSignals {
+  VideoShelfCoverSignals._();
+
+  static final StreamController<(FushiDatabase, Set<String>)> _unusable =
+      StreamController<(FushiDatabase, Set<String>)>.broadcast();
+
+  static void _report(FushiDatabase db, Set<String> bookUids) {
+    if (_unusable.hasListener) _unusable.add((db, bookUids));
+  }
+
+  /// [db] 上书架报来的不可用封面（每次一批 `book_uid`）。
+  static Stream<Set<String>> unusableCovers(FushiDatabase db) => _unusable
+      .stream
+      .where(((FushiDatabase, Set<String>) e) => identical(e.$1, db))
+      .map(((FushiDatabase, Set<String>) e) => e.$2);
 }
 
 /// [VideoStorage.coversDir] 的一次性快照：目录下的文件名集合。
