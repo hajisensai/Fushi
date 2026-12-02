@@ -1,17 +1,14 @@
 import 'dart:convert';
-import 'package:fushi_engine/media/video/host_episode_index.dart';
 import 'dart:io';
 
+import 'package:fushi_engine/media/video/host_episode_index.dart';
 import 'package:crypto/crypto.dart';
 import 'package:fushi_audio/fushi_audio.dart' show AudioCue;
 import 'package:fushi_cli/fushi_cli.dart' show isHttpUrl;
-
 import 'package:fushi/src/media/source_library/stream_auth_scope.dart';
 import 'package:fushi/src/media/video/stream_url_resolver.dart';
 import 'package:fushi/src/media/video/youtube_range_relay.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
-export 'package:fushi_engine/media/video/stream_video_spec.dart'
-    show StreamVideoSpec, mergeStreamSpecStorageJson;
 import 'package:fushi/src/sync/remote_video_client.dart';
 import 'package:fushi_engine/media/video/youtube_source_resolver.dart'
     show
@@ -26,6 +23,9 @@ import 'package:fushi_engine/media/video/youtube_source_resolver.dart'
 import 'package:http/http.dart' as http;
 import 'package:fushi_engine/utils/net/app_http.dart';
 import 'package:fushi_engine/utils/net/deadline_get.dart';
+
+export 'package:fushi_engine/media/video/stream_video_spec.dart'
+    show StreamVideoSpec, mergeStreamSpecStorageJson;
 
 /// 纯函数：判断 [url] 是否是可直接交给播放器的网络流 URL（TODO-850 阶段①）。
 ///

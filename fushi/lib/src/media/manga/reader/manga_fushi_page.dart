@@ -1069,8 +1069,8 @@ class MangaFushiPage extends BaseSourcePage {
   /// 返回值会流出本次读取——`_updateCurrentPageImagePath` 把它存进
   /// `_currentPageImagePath`，制卡时经 `ensureMangaCoverPng` 直接当作 Anki 封面
   /// 源路径，媒体名因此被小写化；在大小写敏感平台上更是 `existsSync` 直接为 false
-  /// （页图 404、制卡无封面）。与 `EpubParser._resolveWithinExtract`（BUG-1218）
-  /// 及 `_safeArchivePath`（TODO-739）同款做法。
+  /// （页图 404、制卡无封面）。与 EPUB 侧的 `EpubExtractRoot.resolve`（BUG-1218 /
+  /// TODO-739）同款做法。
   ///
   /// 注意比 EPUB 侧多一个 `p.absolute`：本函数的契约是返回**绝对**路径，而
   /// `p.normalize` 与 `canonicalize` 不同、**不会**绝对化。
@@ -3597,12 +3597,8 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
       decodedRelative,
     );
     if (filePath == null) {
-      // 区分穿越（403）与缺文件（404）：规范化 join 后越界即穿越企图。
-      final String canonicalRoot = p.canonicalize(imagesDir);
-      final String candidate = p.canonicalize(
-        p.join(canonicalRoot, decodedRelative),
-      );
-      if (!p.isWithin(canonicalRoot, candidate)) {
+      // 区分穿越（403）与缺文件（404）：与上面同一条穿越守卫，越界即穿越企图。
+      if (MangaStorage.pageFileCandidate(imagesDir, decodedRelative) == null) {
         return _forbidden('path traversal blocked: $decodedRelative');
       }
       return _notFound('resource not found: $decodedRelative');
@@ -5045,6 +5041,11 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
     unawaited(_syncAutoScrollPause());
     _focusOwnership.reclaim(FocusReclaimCause.popupRendered);
   }
+
+  /// 查词会按住朗读 / 漫画有声（[_MangaReadAloudSupport.lookupOpened]）：制卡后
+  /// 「关闭弹窗、不续播」先撤掉那份标记，随后 [onAllPopupsDismissed] 就不恢复播放。
+  @override
+  void dropLookupPauseMark() => _readAloud.dropLookupPauseMark();
 
   /// 整条查词弹窗栈关闭：键盘所有权无条件回到正文，否则用户被困死（收不到任何键）。
   /// BUG-2554：同时清掉覆盖层里的被查词高亮（fire-and-forget，半销毁 WebView 上

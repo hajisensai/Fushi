@@ -125,14 +125,10 @@ void main() {
       final String kindUi = _read(
         'lib/src/media/source_library/source_kind_ui.dart',
       );
-      const String kindUiAnchor = 'SourceKindUi? sourceKindUiOf(';
-      final int kindUiStart = kindUi.indexOf(kindUiAnchor);
-      expect(
-        kindUiStart,
-        isNonNegative,
-        reason:
-            'source_kind_ui.dart 里找不到 `$kindUiAnchor`：种类 → UI 登记函数'
-            '改名或改签名后，本守卫要跟着改锚点',
+      // 种类 → UI 登记函数改名或改签名后，anchorIndex 会点名丢失的锚点 fail。
+      final int kindUiStart = anchorIndex(
+        kindUi,
+        'SourceKindUi? sourceKindUiOf(',
       );
       const List<String> arms = <String>[
         'SourceLibraryKind.book =>',

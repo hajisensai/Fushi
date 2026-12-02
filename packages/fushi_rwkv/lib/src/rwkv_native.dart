@@ -4,10 +4,10 @@ import 'dart:typed_data';
 
 import 'package:ffi/ffi.dart';
 import 'package:fushi_ffi_view/fushi_ffi_view.dart';
+import 'package:fushi_ffi_view/native_call.dart' show FfiStatus;
 
 import 'fushi_rwkv_library.dart';
 import 'rwkv_rows.dart';
-import 'package:fushi_ffi_view/native_call.dart' show FfiStatus;
 
 /// 哪个网络（`frwkv_model_kind`）。
 enum RwkvModelKind {

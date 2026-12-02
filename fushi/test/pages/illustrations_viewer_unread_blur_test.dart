@@ -6,11 +6,12 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/pages/implementations/illustrations_viewer_page.dart';
-import '../helpers/shortcut_scope.dart';
 import 'package:fushi_audio/fushi_audio.dart' show ReaderPositionRepository;
 import 'package:fushi_core/fushi_core.dart' show FushiDatabase;
 import 'package:fushi_engine/epub/epub_book.dart' show EpubImageRef;
 import 'package:image/image.dart' as img;
+
+import '../helpers/shortcut_scope.dart';
 
 /// 书架端「查看插图」= 阅读器内的同一份插图册（BUG-2589）。这里验的是书架端
 /// 特有的装载与接线：真实解压目录 + 真实 Drift 库，「还没读到的插图先遮罩」

@@ -31,6 +31,35 @@ void main() {
     expectWorkerScriptSourcesRecognised();
   });
 
+  test('installWorkerScript 也跟直接执行（bash x.sh）的同伴，不只跟 source', () {
+    // 执行点大多带 `[ -f … ]` 保护：夹具少装一个不会报错，只会悄悄跳过那段逻辑。
+    // 钉住几处真实的执行关系，夹具退回「只跟 source」就红。
+    String companionsOf(String name) => workerScriptCompanions(
+      File('$distWorkerScriptsDir/$name').readAsStringSync(),
+    ).toSet().join(' ');
+    expect(companionsOf('worker_slot.sh'), contains('worker_kill.sh'));
+    for (final String executed in <String>[
+      'worker_kill.sh',
+      'worker_prepare.sh',
+      'worker_run.sh',
+      'worker_analyze.sh',
+      'worker_build.sh',
+    ]) {
+      expect(companionsOf('worker_shim.sh'), contains(executed));
+    }
+    expect(
+      companionsOf('worker_prepare.sh'),
+      allOf(contains('worker_watch.sh'), contains('worker_cache.sh')),
+    );
+    final Directory co = Directory.systemTemp.createTempSync('dist_install_');
+    addTearDown(() => co.deleteSync(recursive: true));
+    final String dir = installWorkerScript('worker_slot.sh', co);
+    // slot 执行 kill，kill 再 source proc：一路装齐。
+    for (final String f in <String>['worker_kill.sh', 'worker_proc.sh']) {
+      expect(File('$dir/$f').existsSync(), isTrue, reason: '少装了 $f');
+    }
+  });
+
   late Directory home;
   late String bash;
 

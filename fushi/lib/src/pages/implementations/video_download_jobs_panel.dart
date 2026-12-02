@@ -1,13 +1,13 @@
 export 'package:fushi_engine/sync/downloads/host_download_host.dart'
     show videoDownloadJobCanResume, videoDownloadJobCanSetPriority;
 
+import 'dart:async';
+
 import 'package:fushi/src/media/downloads/download_batch.dart';
 import 'package:fushi/src/media/downloads/download_source_method.dart';
 import 'package:fushi/src/media/downloads/download_task_entry.dart';
 import 'package:fushi/src/media/downloads/download_task_card.dart';
 import 'package:fushi/src/media/downloads/download_task_browser.dart';
-import 'dart:async';
-
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/media/downloads/download_task_delete_confirm.dart';
 import 'package:flutter/services.dart';
@@ -18,7 +18,6 @@ import 'package:fushi_core/fushi_core.dart'
         VideoDownloadJobLifecycle,
         VideoDownloadJobRow,
         VideoDownloadJobStage;
-
 import 'package:fushi/src/media/discovery/discovery_labels.dart';
 import 'package:fushi_engine/sync/downloads/host_download_host.dart'
     show videoDownloadJobCanResume, videoDownloadJobCanSetPriority;
