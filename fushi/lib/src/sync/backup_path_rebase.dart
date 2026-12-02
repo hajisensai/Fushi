@@ -2,7 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:fushi/src/models/audio_source_config.dart';
-import 'package:path/path.dart' as p;
+import 'package:fushi/src/storage/v182_local_audio_copies.dart';
 
 // 备份导入 / 数据目录迁移共用的路径改写原语（纯函数，不依赖 BackupService 本体）：
 // 存储层的 DataRootMigrator 与同步层的 BackupService 都经这里改写落库路径。
@@ -139,24 +139,31 @@ String joinPrefTag(String tag, String body) =>
     tag.isEmpty ? body : '$tag:$body';
 
 /// Re-homes every internal local-audio copy path (`local_audio_<ts>.db`) inside
-/// a stored `local_audio_dbs` pref value onto [newRoot] by FILENAME (see
-/// [_rehomeLocalAudioCopy]), preserving the PrefCodec tag.
+/// a stored `local_audio_dbs` pref value onto this device's local-audio
+/// library directory under the support directory [newRoot] by FILENAME,
+/// preserving the PrefCodec tag. The rule is the single v182 → v183 conversion
+/// ([V182LocalAudioCopies], shared with the `d2/layout_app` host step and the
+/// v182 Profile-document ingress), so a v182 package merged in after the step
+/// finished never points back at the v182 support-root location.
 ///
-/// Import used to rebase by source-root prefix (TODO-941) but (a) that never ran
-/// in production: the pref is PrefCodec-tagged and the old code json-decoded the
-/// whole tagged string, always throwing -> verbatim no-op (the TODO-1171 root
-/// cause), and (b) a bare-db import carries no source root. Filename re-homing is
-/// root-independent and idempotent; each `path` points at a `local_audio_*.db`
-/// under the source device's support dir, which the backup drops flat under this
-/// device's support dir with the SAME name. External references (BUG-483, name
-/// mismatch) keep their path. A malformed value is returned verbatim so a corrupt
-/// pref never aborts import/migration.
+/// Filename re-homing is root-independent and idempotent: each `path` points at
+/// a `local_audio_*.db` under the source device's support dir, which the restore
+/// extracts into this device's library directory with the SAME name. External
+/// references (BUG-483, name mismatch; BUG-3269, a real file in place) keep
+/// their path. A malformed value is returned verbatim so a corrupt pref never
+/// aborts import/migration.
 String normalizeLocalAudioDbsJson(String stored, String newRoot) {
+  final String Function(String path) rehome = V182LocalAudioCopies.scan(
+    Directory(newRoot),
+  ).relocateLocalPath;
   final ({String tag, String body}) split = splitPrefTag(stored);
-  return joinPrefTag(split.tag, _rehomeLocalAudioBody(split.body, newRoot));
+  return joinPrefTag(split.tag, _rehomeLocalAudioBody(split.body, rehome));
 }
 
-String _rehomeLocalAudioBody(String jsonBody, String newRoot) {
+String _rehomeLocalAudioBody(
+  String jsonBody,
+  String Function(String path) rehome,
+) {
   try {
     final dynamic decoded = jsonDecode(jsonBody);
     if (decoded is! List) return jsonBody;
@@ -166,7 +173,7 @@ String _rehomeLocalAudioBody(String jsonBody, String newRoot) {
       if (path is! String) return e;
       return <String, dynamic>{
         ...Map<String, dynamic>.from(e),
-        'path': _rehomeLocalAudioCopy(path, newRoot),
+        'path': rehome(path),
       };
     }).toList();
     return jsonEncode(out);
@@ -182,11 +189,17 @@ String _rehomeLocalAudioBody(String jsonBody, String newRoot) {
 /// by path) survives import — re-homing only one side would split them and
 /// silently drop the typed local source (TODO-1171).
 String normalizeAudioSourceConfigsJson(String stored, String newRoot) {
+  final String Function(String path) rehome = V182LocalAudioCopies.scan(
+    Directory(newRoot),
+  ).relocateLocalPath;
   final ({String tag, String body}) split = splitPrefTag(stored);
-  return joinPrefTag(split.tag, _rehomeAudioConfigsBody(split.body, newRoot));
+  return joinPrefTag(split.tag, _rehomeAudioConfigsBody(split.body, rehome));
 }
 
-String _rehomeAudioConfigsBody(String jsonBody, String newRoot) {
+String _rehomeAudioConfigsBody(
+  String jsonBody,
+  String Function(String path) rehome,
+) {
   try {
     final dynamic decoded = jsonDecode(jsonBody);
     if (decoded is! List) return jsonBody;
@@ -197,25 +210,11 @@ String _rehomeAudioConfigsBody(String jsonBody, String newRoot) {
       if (path is! String) return e;
       return <String, dynamic>{
         ...Map<String, dynamic>.from(e),
-        'path': _rehomeLocalAudioCopy(path, newRoot),
+        'path': rehome(path),
       };
     }).toList();
     return jsonEncode(out);
   } catch (_) {
     return jsonBody; // never throw on a corrupt pref value
   }
-}
-
-/// v182 备份包的本地发音库内部副本（`local_audio_<数字>.db`）按文件名重挂到 [dir]：备份把
-/// 它们平铺在源设备的 support 下，导入时同名放进本机 [dir]。只服务旧包导入（第 3 批
-/// D2-backup 删除这条路径时一并删）；运行期的登记已经是逻辑路径，不再按文件名倒推。
-String _rehomeLocalAudioCopy(String storedPath, String dir) {
-  final int cut = storedPath.lastIndexOf('/') > storedPath.lastIndexOf(r'\')
-      ? storedPath.lastIndexOf('/')
-      : storedPath.lastIndexOf(r'\');
-  final String name = cut < 0 ? storedPath : storedPath.substring(cut + 1);
-  if (!RegExp(r'^local_audio_\d+\.db$').hasMatch(name)) return storedPath;
-  final String rehomed = p.join(dir, name);
-  if (File(rehomed).existsSync()) return rehomed;
-  return File(storedPath).existsSync() ? storedPath : rehomed;
 }

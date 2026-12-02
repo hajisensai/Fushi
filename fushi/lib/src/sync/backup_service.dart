@@ -13,7 +13,11 @@ import 'package:fushi_engine/media/video/strm_file.dart'
     show isNetworkOnlyVideoPath, kSourceLibrarySftpScheme;
 import 'package:fushi/src/models/local_audio_manager.dart';
 import 'package:fushi_engine/sync/local_audio_library_store.dart'
-    show LocalAudioLibraryStore, kLocalAudioDbsPrefKey;
+    show
+        LocalAudioLibraryStore,
+        kLocalAudioCopyDbName,
+        kLocalAudioCopyFileName,
+        kLocalAudioDbsPrefKey;
 import 'package:fushi/src/prefs/fushi_pref_registry.dart';
 import 'package:fushi/src/prefs/pref_path_shapes.dart';
 import 'package:fushi/src/sync/backup_merge_engine.dart';
@@ -516,14 +520,13 @@ bool _isSrsMediaTempFile(String path) => path.endsWith('.tmp');
 const String _localAudioDbsPrefKey = LocalAudioLibraryStore.entriesPrefKey;
 const String _audioSourceConfigsPrefKey = 'audio_source_configs';
 
-/// Matches a packed local-audio database file (and its `-wal`/`-shm`
-/// siblings). Only these are packed from the support directory so the export
-/// never sweeps in `fushi.db` or other unrelated support files.
-final RegExp _localAudioFileName = RegExp(r'^local_audio_\d+\.db(-wal|-shm)?$');
-
-/// Matches ONLY a packed local-audio database file (not its `-wal`/`-shm`
-/// siblings), for counting distinct local-audio databases in a summary.
-final RegExp _localAudioDbOnly = RegExp(r'^local_audio_\d+\.db$');
+/// 本地发音库副本（文件名 [kLocalAudioCopyFileName]，引擎的唯一声明；计数只认库文件本身
+/// [kLocalAudioCopyDbName]）的目录（[EngineStorageArea.localAudioLibraries]）在支持目录 [supportDirectory]
+/// 下的位置：打包、预览计数、恢复落点都只从这个区域派生（`local_audio_copy_dir_guard_test`
+/// 守着，不许拿 support 根拼）。
+Directory _localAudioLibraryDirectory(String supportDirectory) => Directory(
+  EngineStorageArea.localAudioLibraries.pathUnder(supportDirectory),
+);
 
 /// Persisted preference key (ReaderSettings prefix included) whose JSON
 /// value is the canonical catalog `{version, fonts:[{id, name, path}]}`.
@@ -1463,11 +1466,11 @@ class BackupService {
   }
 
   Future<int> _countLocalAudioDbs() async {
-    final Directory root = Directory(_dbDirectory);
+    final Directory root = _localAudioLibraryDirectory(_dbDirectory);
     if (!await root.exists()) return 0;
     int n = 0;
     await for (final FileSystemEntity e in root.list()) {
-      if (e is File && _localAudioDbOnly.hasMatch(p.basename(e.path))) n++;
+      if (e is File && kLocalAudioCopyDbName.hasMatch(p.basename(e.path))) n++;
     }
     return n;
   }
@@ -2602,17 +2605,17 @@ class BackupService {
   }
 
   /// Adds every local-audio pronunciation database file (`local_audio_*.db`
-  /// plus its `-wal`/`-shm` siblings) from the support/database directory to
-  /// [into], keyed by its zip path (`localAudio/<filename>`). Only files
-  /// matching [_localAudioFileName] are packed, so `fushi.db`, sidecars and
-  /// every other support file stay out of the backup (TODO-941).
+  /// plus its `-wal`/`-shm` siblings) from the local-audio library directory
+  /// ([_localAudioLibraryDirectory]) to [into], keyed by its zip path
+  /// (`localAudio/<filename>`). Only files matching [kLocalAudioCopyFileName] are
+  /// packed (TODO-941).
   Future<void> _collectLocalAudioFiles(Map<String, String> into) async {
-    final Directory root = Directory(_dbDirectory);
+    final Directory root = _localAudioLibraryDirectory(_dbDirectory);
     if (!await root.exists()) return;
     await for (final FileSystemEntity entity in root.list()) {
       if (entity is! File) continue;
       final String name = p.basename(entity.path);
-      if (!_localAudioFileName.hasMatch(name)) continue;
+      if (!kLocalAudioCopyFileName.hasMatch(name)) continue;
       into[p.posix.join(_localAudioPrefix, name)] = entity.path;
     }
   }

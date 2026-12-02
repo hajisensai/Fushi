@@ -1071,9 +1071,6 @@ const DerivationCounts _rootLayout = <String, Map<String, int>>{
 ///   （制卡录音的工作目录，第一段是字段的 key）。
 /// - `database_check_action.dart`：`<support>/<主库名>.check-bak-<毫秒戳>.db`（数据库检查
 ///   修复前的备份快照，存储页的「数据库备份快照」所有者按名字形状认领）。
-/// - `backup_service/restore.part.dart` 的 `name`：备份包里的本地音频库解回
-///   `<support>/local_audio_<时间戳>.db`（同上面那个家族；名字来自归档条目，先过
-///   `_localAudioFileName` 的形状校验）。
 /// - `backup_service/srs_restore.part.dart`：覆盖还原把本机复习库改名成回退副本
 ///   `<support>/srs4.db.pre-restore-<时间>[-序号]`（存储页的「数据库备份快照」所有者按
 ///   名字形状认领）。
@@ -1086,7 +1083,6 @@ const DerivationCounts _pendingLayoutMigration = <String, Map<String, int>>{
   'lib/src/settings/database_check_action.dart': <String, int>{
     r'databaseCheckBackupFileName(DateTime.now().millisecondsSinceEpoch)': 1,
   },
-  'lib/src/sync/backup_service/restore.part.dart': <String, int>{r'name': 1},
   'lib/src/sync/backup_service/srs_restore.part.dart': <String, int>{
     r'rollbackName': 1,
     r"'$rollbackName-$i'": 1,

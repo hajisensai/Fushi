@@ -19,6 +19,8 @@ import 'package:fushi/src/storage/android_stray_library_merge.dart';
 import 'package:fushi/src/storage/app_paths.dart';
 import 'package:fushi/src/storage/download_layout.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/sync/local_audio_library_store.dart'
+    show kV182LocalAudioCopyRelocation;
 
 /// 把本设备当前的根表登记进引擎的根注册表（运行期解析逻辑路径用，第 3 批 D2）。
 /// 启动解析完数据根后调；数据根迁移换根后再调一次。
@@ -82,11 +84,18 @@ abstract final class AppDatabaseHostContexts {
       ),
   ];
 
+  /// v183 宿主步骤 `d2/layout_app` 搬走的 v182 顶层文件（本地发音库副本，与服务端同一份
+  /// 声明）：本机库、本机库副本与备份包内库的 `d2/*` 段都把指向它们的值直接换成库目录里的
+  /// 逻辑路径。
+  static final List<V182TopLevelRelocation> v182Relocations =
+      <V182TopLevelRelocation>[kV182LocalAudioCopyRelocation];
+
   /// 开本设备的库（主进程 / `:popup` / SRS 写入宿主 / 数据根迁移 / 导出副本）。
   static final DatabaseHostContext live = DatabaseHostContext(
     resolveRoots: liveRoots,
     prefRegistry: kFushiPrefRegistry,
     legacyHints: legacyHints,
+    v182Relocations: v182Relocations,
   );
 
   /// 开本设备库的**临时副本**（覆盖前快照、合并预览）：根是本设备的，但副本不做升级前
@@ -96,6 +105,7 @@ abstract final class AppDatabaseHostContexts {
         resolveRoots: liveRoots,
         prefRegistry: kFushiPrefRegistry,
         legacyHints: legacyHints,
+        v182Relocations: v182Relocations,
       );
 
   /// 备份包内库：[sourceRoots] 是包里记录的源设备根（`BackupMeta.sourceRoots`；没有
@@ -105,6 +115,7 @@ abstract final class AppDatabaseHostContexts {
         resolveRoots: () async => sourceRoots,
         prefRegistry: kFushiPrefRegistry,
         legacyHints: backupBlobLegacyHints,
+        v182Relocations: v182Relocations,
       );
 
   /// 备份包内库认旧容器的提示：包可能来自任何平台的设备，**不论本机是什么平台**都按 iOS

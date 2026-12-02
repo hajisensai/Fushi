@@ -7,10 +7,13 @@ import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/sync/backup_service.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/foundation/storage_area.dart'
+    show EngineStorageArea, StorageAreaPath;
 import 'package:path/path.dart' as p;
 
 import 'sync_settings_schema_source_corpus.dart';
 import '../helpers/app_prefs_host_context.dart';
+import '../helpers/test_storage_roots.dart';
 import 'temp_dir_cleanup.dart';
 
 /// TODO-106/TODO-249: the export dialog lets the user pick which sidecar trees
@@ -532,14 +535,18 @@ void main() {
     );
   });
 
-  test('selecting localAudio packs the local_audio_*.db files (not fushi.db) '
+  test('selecting localAudio packs the library copies (not fushi.db) '
       'and import restores them + rebases the local_audio_dbs pref', () async {
     final String dbDir = p.join(src.path, 'db');
     Directory(dbDir).createSync(recursive: true);
-    // Two local-audio DBs + a wal sidecar living flat next to fushi.db.
-    await writeFile(p.join(dbDir, 'local_audio_111.db'), 'LA1');
-    await writeFile(p.join(dbDir, 'local_audio_111.db-wal'), 'LA1WAL');
-    await writeFile(p.join(dbDir, 'local_audio_222.db'), 'LA2');
+    // v183 布局（`d2/layout_app` 跑完之后）：两份副本 + 一个 wal 旁文件在库目录
+    // `<support>/local_audio/` 里（EngineStorageArea.localAudioLibraries）。
+    final String libDir = EngineStorageArea.localAudioLibraries.pathUnder(
+      dbDir,
+    );
+    await writeFile(p.join(libDir, 'local_audio_111.db'), 'LA1');
+    await writeFile(p.join(libDir, 'local_audio_111.db-wal'), 'LA1WAL');
+    await writeFile(p.join(libDir, 'local_audio_222.db'), 'LA2');
     // An unrelated support file that must NOT be swept into the backup.
     await writeFile(p.join(dbDir, 'unrelated.db'), 'NOPE');
 
@@ -548,12 +555,12 @@ void main() {
       'local_audio_dbs',
       jsonEncode(<Map<String, Object?>>[
         <String, Object?>{
-          'path': p.join(dbDir, 'local_audio_111.db'),
+          'path': p.join(libDir, 'local_audio_111.db'),
           'displayName': 'Forvo',
           'enabled': true,
         },
         <String, Object?>{
-          'path': p.join(dbDir, 'local_audio_222.db'),
+          'path': p.join(libDir, 'local_audio_222.db'),
           'displayName': 'NHK',
           'enabled': true,
         },
@@ -564,6 +571,11 @@ void main() {
       db: db,
       dbDirectory: dbDir,
       appVersion: '1.0.0',
+    );
+    // 预览计数按库目录数（只数库文件本身，不数 -wal）。
+    expect(
+      (await service.summarizeLiveContent()).counts[BackupCategory.localAudio],
+      2,
     );
     final String zip = p.join(src.path, 'la.zip');
     final BackupMeta meta = await service.createBackup(
@@ -589,22 +601,33 @@ void main() {
     expect(meta.localAudioRoot, dbDir);
 
     // Restore into a fresh device with a DIFFERENT support dir → the pref must
-    // be rebased and the files must land flat alongside the new fushi.db.
+    // be rebased and the files must land straight in the library directory
+    // (no flat copies left for the next start's layout step to tidy up).
     final String dstDbDir = p.join(dst.path, 'db');
+    final String dstLibDir = EngineStorageArea.localAudioLibraries.pathUnder(
+      dstDbDir,
+    );
     Directory(dstDbDir).createSync(recursive: true);
+    // 按生产装配：本机的 support 根就是恢复目标的数据库目录。
+    registerTestStorageRoots(
+      documents: p.join(dst.path, 'docs'),
+      support: dstDbDir,
+    );
+    addTearDown(restoreEmptyTestStorageRoots);
     await BackupRestoreService.restoreBackup(
       dbDirectory: dstDbDir,
       zipPath: zip,
     );
 
     expect(
-      File(p.join(dstDbDir, 'local_audio_111.db')).readAsStringSync(),
+      File(p.join(dstLibDir, 'local_audio_111.db')).readAsStringSync(),
       'LA1',
     );
     expect(
-      File(p.join(dstDbDir, 'local_audio_222.db')).readAsStringSync(),
+      File(p.join(dstLibDir, 'local_audio_222.db')).readAsStringSync(),
       'LA2',
     );
+    expect(File(p.join(dstDbDir, 'local_audio_111.db')).existsSync(), isFalse);
 
     final FushiDatabase restored = FushiDatabase.forTestingDirectory(
       dstDbDir,
@@ -620,9 +643,9 @@ void main() {
       for (final dynamic e in dbs) {
         final String path = (e as Map<String, dynamic>)['path'] as String;
         expect(
-          path,
-          startsWith(dstDbDir),
-          reason: 'pref path rebased onto this device support dir',
+          p.dirname(path),
+          dstLibDir,
+          reason: 'pref path rebased onto this device library dir',
         );
         expect(File(path).existsSync(), isTrue);
       }
@@ -646,7 +669,10 @@ void main() {
       final String dstDbDir = p.join(dst.path, 'db');
       final String dstBooks = p.join(dst.path, 'fushi_books');
       Directory(dstDbDir).createSync(recursive: true);
-      await writeFile(p.join(dstDbDir, 'local_audio_999.db'), 'KEEPLA');
+      final String dstLibDir = EngineStorageArea.localAudioLibraries.pathUnder(
+        dstDbDir,
+      );
+      await writeFile(p.join(dstLibDir, 'local_audio_999.db'), 'KEEPLA');
 
       // Seed the device pref BEFORE the import overwrites the DB. The overwrite
       // import keeps the backup's preferences, so this exercises only the FILE
@@ -658,7 +684,7 @@ void main() {
       );
 
       expect(
-        File(p.join(dstDbDir, 'local_audio_999.db')).existsSync(),
+        File(p.join(dstLibDir, 'local_audio_999.db')).existsSync(),
         isTrue,
         reason: 'localAudio absent from backup → existing DB file untouched',
       );

@@ -12,6 +12,8 @@ import 'package:fushi_engine/media/video/strm_file.dart'
         kNetworkStreamSchemes,
         kSourceLibrarySftpScheme;
 import 'package:fushi_engine/sync/aggregate_merge_service.dart';
+import 'package:fushi_engine/sync/local_audio_library_store.dart'
+    show kLocalAudioCopyDbName;
 import 'package:fushi_engine/sync/fushi_library_host_service.dart'
     show capFutureSyncStampSql, trustedStoredSyncStampSql;
 import 'package:fushi/src/models/preference_keys.dart'
@@ -2681,13 +2683,12 @@ class BackupMergeEngine {
     }
   }
 
-  /// Internal local-audio copies are named `local_audio_<digits>.db` and land
-  /// flat in the support dir with the SAME name on every device, so the
-  /// filename is their identity across machines (timestamp + pid naming makes
-  /// two different files with one name practically impossible).
-  static final RegExp _internalLocalAudioName = RegExp(
-    r'^local_audio_\d+\.db$',
-  );
+  /// Internal local-audio copies are named `local_audio_<digits>.db`
+  /// ([kLocalAudioCopyDbName]) and land in the library directory with the SAME
+  /// name on every device, so the filename is their identity across machines
+  /// (timestamp + pid naming makes two different files with one name
+  /// practically impossible).
+  static final RegExp _internalLocalAudioName = kLocalAudioCopyDbName;
 
   /// Identity of a local-audio registry entry's [path]: the filename for an
   /// internal copy (paths differ per device, the name does not), the full path

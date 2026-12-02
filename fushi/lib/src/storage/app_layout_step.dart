@@ -7,13 +7,14 @@
 /// | `<平台 support>/window_icon_custom.png`（用户自选的窗口图标） | `<平台 support>/window_icons/custom.png`（`AppStorageArea.windowIcons`） |
 /// | `<平台 support>/window_icon_<预设>.png`（预设图标的导出副本，可重建） | 删除（下次套用时导出到 `window_icons/`） |
 ///
-/// 库里要跟着改的值（[apply]，与账本同一个事务；`preferences` 与 `profile_settings` 两张表）：
-/// 偏好 `local_audio_dbs` / `audio_source_configs` / `local_audio_db_path` 里的内部副本改成
-/// `fushi-root://support/local_audio/<文件名>`。哪些条目是内部副本按 v182 的语义认（v182 的
-/// `LocalAudioManager.resolveInternalPath`：文件名形如 `local_audio_<n>.db` 的条目，本机库
-/// 目录里有这份副本就指它；没有而记的路径在本机就是真文件，那是引用模式，原样；两处都没有
-/// 也指库目录——v182 那时也是这样报「缺失」的）。这是 v182 → v183 这一跳把「按文件名倒推」
-/// 换成逻辑路径的唯一一次换算，运行期不再倒推。
+/// 库里的值：support 顶层副本的引用在 v183 `d2/*` 库段里就已换成
+/// `fushi-root://support/local_audio/<文件名>`（开库上下文的 `v182Relocations`，引擎
+/// `kV182LocalAudioCopyRelocation`）。[apply]（与账本同一个事务；`preferences` 与
+/// `profile_settings` 两张表）补的是别处记的同名副本：偏好 `local_audio_dbs` /
+/// `audio_source_configs` / `local_audio_db_path`（[kLocalAudioPathPrefKeys]）按 v182 的语义
+/// 认（[V182LocalAudioCopies]：本机有这份副本就指库目录里的它；没有而记的路径在本机就是真文件，
+/// 那是引用模式，原样；两处都没有也指库目录）。旧版备份包、旧版 Profile 文档入站走同一份
+/// 换算，所以步骤完成后再进来的 v182 形态值也不会指到旧落点。运行期不再按文件名倒推。
 ///
 /// 自定义窗口图标的路径不再持久化（固定落点由登记区域派生），v182 存它的 SharedPreferences
 /// 键 `app_icon_custom_path` 在 [finish] 里删掉。
@@ -24,16 +25,19 @@
 /// 磁盘现状搬（每个文件一次改名，已搬的源不在了就跳过）。[apply] 提交后、[finish] 之前崩溃：
 /// 库已指新位置、文件还在旧处，下次启动执行器对已完成的步骤再调一次 [finish] 接着搬；宿主
 /// 步骤在任何媒体服务之前跑，这个窗口里没有读者。[finish] 每次启动都跑，所以它只看磁盘：
-/// 之后再出现在 support 顶层的内部副本（旧格式备份平铺还原的）同样收进库目录。
+/// 之后再出现在 support 顶层的内部副本同样收进库目录（备份恢复直接解进库目录，不再平铺）。
 library;
 
 import 'dart:io';
 
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/foundation/host_steps.dart';
+import 'package:fushi_engine/sync/local_audio_library_store.dart'
+    show kLocalAudioCopyFileName;
 import 'package:path/path.dart' as p;
 
 import 'package:fushi/src/storage/app_storage_areas.dart';
+import 'package:fushi/src/storage/v182_local_audio_copies.dart';
 import 'package:fushi/src/utils/misc/app_icon_preferences.dart'
     show customWindowIconFileName;
 
@@ -52,24 +56,11 @@ final class AppLayoutConflictException implements Exception {
       'different files: ${conflicts.join('; ')}';
 }
 
-/// v182 本地发音库内部副本（及 SQLite 旁文件）的文件名。
-final RegExp _localAudioFile = RegExp(r'^local_audio_\d+\.db(-wal|-shm)?$');
-
-/// v182 本地发音库内部副本（库文件本身）的文件名。
-final RegExp _localAudioDb = RegExp(r'^local_audio_\d+\.db$');
-
 /// v182 窗口图标（自选与预设导出）的文件名。
 final RegExp _windowIconFile = RegExp(r'^window_icon_.+\.png$');
 
 /// v182 自选窗口图标的文件名。
 const String _legacyCustomWindowIcon = 'window_icon_custom.png';
-
-/// 偏好里记本地发音库路径的键。
-const Set<String> _localAudioPrefKeys = <String>{
-  'local_audio_dbs',
-  'audio_source_configs',
-  'local_audio_db_path',
-};
 
 /// 一次改名。
 typedef _Move = ({File source, File target});
@@ -98,15 +89,6 @@ final class AppLayoutStep extends FileHostStep {
     EngineStorageArea.localAudioLibraries.pathUnder(supportDirectory.path),
   );
 
-  /// 本机现有的内部副本文件名（support 顶层与库目录里的，[apply] 期间不变）。
-  late final Set<String> _copiesOnThisDevice = <String>{
-    for (final File file in <File>[
-      ..._topLevelFiles(supportDirectory),
-      ..._topLevelFiles(_localAudioLibrary),
-    ])
-      if (_localAudioDb.hasMatch(p.basename(file.path))) p.basename(file.path),
-  };
-
   Directory get _windowIcons => Directory(
     AppStorageArea.windowIcons.pathUnder(platformSupportDirectory.path),
   );
@@ -115,7 +97,7 @@ final class AppLayoutStep extends FileHostStep {
   /// `d2/layout_server` 认本地发音库副本的办法相同：列根的顶层再挑名字，不拼旧路径）。
   List<_Move> _pendingMoves() => <_Move>[
     for (final File file in _topLevelFiles(supportDirectory))
-      if (_localAudioFile.hasMatch(p.basename(file.path)))
+      if (kLocalAudioCopyFileName.hasMatch(p.basename(file.path)))
         (
           source: file,
           target: File(p.join(_localAudioLibrary.path, p.basename(file.path))),
@@ -149,10 +131,11 @@ final class AppLayoutStep extends FileHostStep {
       for (final MapEntry<String, PathValueShape> e in pathPrefShapesOf(
         db.prefRegistry,
       ).entries)
-        if (_localAudioPrefKeys.contains(e.key)) e.key: e.value,
+        if (kLocalAudioPathPrefKeys.contains(e.key)) e.key: e.value,
     };
+    // 本机现有的副本（support 顶层与库目录里的）在 [apply] 期间不变，扫一次。
     final PathElementMapper elements = MappingStoredPathElements(
-      _movedLocalAudioPath,
+      V182LocalAudioCopies.scan(supportDirectory).relocate,
     );
     int rewritten = 0;
     for (final PathPrefTable table in PathPrefTable.values) {
@@ -175,34 +158,6 @@ final class AppLayoutStep extends FileHostStep {
         'to': _windowIcons.path,
       },
     };
-  }
-
-  /// v182 语义的内部副本 → 库目录下的逻辑路径（见库文档）；别的原样。
-  StoredPath _movedLocalAudioPath(StoredPath stored) {
-    final String name = switch (stored) {
-      RootedPath(:final String rel) => rel.split('/').last,
-      ExternalPath(:final String absolute) => _basenameAnySeparator(absolute),
-      SourcePath() || UriPath() => '',
-    };
-    if (!_localAudioDb.hasMatch(name)) return stored;
-    const EngineStorageArea area = EngineStorageArea.localAudioLibraries;
-    final StoredPath moved = StoredPath.inRoot(
-      area.root,
-      '${area.relativePath}/$name',
-    );
-    if (stored == moved) return stored;
-    if (_copiesOnThisDevice.contains(name)) return moved;
-    // 本机没有这份副本：记的路径在本机是真文件就是引用模式（BUG-3269），原样。
-    final String? local = rootRegistry.tryResolve(stored);
-    if (local != null && File(local).existsSync()) return stored;
-    return moved;
-  }
-
-  static String _basenameAnySeparator(String path) {
-    final int cut = path.lastIndexOf('/') > path.lastIndexOf(r'\')
-        ? path.lastIndexOf('/')
-        : path.lastIndexOf(r'\');
-    return cut < 0 ? path : path.substring(cut + 1);
   }
 
   @override

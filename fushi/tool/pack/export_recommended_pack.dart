@@ -12,7 +12,7 @@
 // 通过环境变量注入路径，未设 [_kDbCopyDirEnv] 时整体 skip（不打扰 CI / 全量测试）：
 //
 //   FUSHI_PACK_DB_COPY_DIR  主库**副本**所在目录（FushiDatabase 在这里开库）
-//   FUSHI_PACK_DB_DIRECTORY 真实 support 目录（读 local_audio_*.db + 写进 meta
+//   FUSHI_PACK_DB_DIRECTORY 真实 support 目录（读 local_audio/ 下的副本 + 写进 meta
 //                           的 localAudioRoot；导入侧靠它重定基址，必须是真值）
 //   FUSHI_PACK_DICT_DIR     dictionaryResources 目录
 //   FUSHI_PACK_OUTPUT       输出 zip 路径

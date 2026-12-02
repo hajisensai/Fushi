@@ -101,7 +101,7 @@ class BackupRestoreService {
       }
       if (name.startsWith('$_localAudioPrefix/')) {
         final String base = name.substring(_localAudioPrefix.length + 1);
-        if (_localAudioDbOnly.hasMatch(base)) localAudioDbs++;
+        if (kLocalAudioCopyDbName.hasMatch(base)) localAudioDbs++;
         continue;
       }
       if (name.startsWith('$_gameCoversPrefix/')) {
@@ -1395,9 +1395,9 @@ class BackupRestoreService {
         await _commitPreparedTree(root);
       }
 
-      // 2c) Restore local-audio databases into the support directory. These are
-      //     individual files sharing the directory with fushi.db, so they are
-      //     extracted file-by-file (never the destructive tree swap). When the
+      // 2c) Restore local-audio databases into the local-audio library
+      //     directory (`<support>/local_audio/`, where the registry points).
+      //     They are extracted file-by-file (never the destructive tree swap). When the
       //     backup carries no localAudio/ prefix the existing local-audio DBs
       //     are left untouched (same preserve-on-absent contract as the trees).
       if (wants(BackupCategory.localAudio)) {
@@ -2267,8 +2267,8 @@ class BackupRestoreService {
           onBytes: reportBytes,
         );
       }
-      // Local-audio DBs are copy-if-absent into the support directory (never
-      // overwrite the device's own local_audio_*.db files).
+      // Local-audio DBs are copy-if-absent into the local-audio library
+      // directory (never overwrite the device's own local_audio_*.db files).
       if (wants(BackupCategory.localAudio)) {
         await _reapplyLocalAudioFiles(
           zipPath,
@@ -3015,11 +3015,14 @@ class BackupRestoreService {
     });
   }
 
-  /// Extracts the packed local-audio databases (`localAudio/<file>`) into the
-  /// support directory [dbDirectory]. Unlike the content TREES these are
-  /// individual files SHARING the directory with `fushi.db`, so they are
-  /// written file-by-file rather than via the destructive tree swap. Only file
-  /// names matching [_localAudioFileName] are accepted (defense in depth: an
+  /// Extracts the packed local-audio databases (`localAudio/<file>`) straight
+  /// into the local-audio library directory under the support directory
+  /// [dbDirectory] ([_localAudioLibraryDirectory] —
+  /// `EngineStorageArea.localAudioLibraries`, where the registry's logical
+  /// paths point; v182 packages carry the same flat `localAudio/` layout).
+  /// They are written file-by-file rather than via the destructive tree swap
+  /// (the directory may also hold copies this backup does not carry). Only file
+  /// names matching [kLocalAudioCopyFileName] are accepted (defense in depth: an
   /// archive entry naming `fushi.db` under `localAudio/` is rejected).
   ///
   /// When the backup carries no `localAudio/` entries this is a no-op, so an
@@ -3035,7 +3038,7 @@ class BackupRestoreService {
     bool overwrite = true,
     void Function(int deltaBytes)? onBytes,
   }) async {
-    final Directory targetRoot = Directory(dbDirectory);
+    final Directory targetRoot = _localAudioLibraryDirectory(dbDirectory);
     final List<MapEntry<String, String>> plan = <MapEntry<String, String>>[];
     for (final ArchiveFile file in archive.files) {
       if (!file.isFile) continue;
@@ -3043,17 +3046,18 @@ class BackupRestoreService {
       if (!rawName.startsWith('$_localAudioPrefix/')) continue;
       final String name = rawName.substring(_localAudioPrefix.length + 1);
       // Reject nested paths / traversal / non-local-audio names: these files
-      // must land flat in the support dir and never escape it or clobber
-      // fushi.db.
+      // must land flat in the library directory and never escape it.
       if (name.isEmpty ||
           name.contains('/') ||
-          !_localAudioFileName.hasMatch(name)) {
+          !kLocalAudioCopyFileName.hasMatch(name)) {
         throw FormatException('Invalid local audio backup path: ${file.name}');
       }
       final File dest = File(p.join(targetRoot.path, name));
       if (!overwrite && await dest.exists()) continue; // copy-if-absent (merge)
       plan.add(MapEntry<String, String>(file.name, dest.path));
     }
+    if (plan.isEmpty) return;
+    await targetRoot.create(recursive: true);
     await _extractEntriesStreaming(
       zipPath: zipPath,
       entries: plan,

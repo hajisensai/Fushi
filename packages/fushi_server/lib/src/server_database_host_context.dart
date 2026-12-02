@@ -5,7 +5,7 @@ library;
 
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/sync/local_audio_library_store.dart'
-    show kLocalAudioDbsPrefKey;
+    show kLocalAudioDbsPrefKey, kV182LocalAudioCopyRelocation;
 import 'package:fushi_server/src/server_paths.dart';
 
 /// 服务端的偏好键登记表：服务端自己存的路径类键（本地音频库清单——与 app 同一份声明），
@@ -41,6 +41,7 @@ DatabaseHostContext serverDatabaseHostContext(ServerPaths paths) =>
       resolveRoots: () async => serverV182MigrationRoots(paths.dataDir),
       prefRegistry: kFushiServerPrefRegistry,
       legacyHints: LegacyRootHints.none,
+      v182Relocations: <V182TopLevelRelocation>[kV182LocalAudioCopyRelocation],
     );
 
 /// 还原格式 2 的服务端备份时打开包内库的上下文：根是包里配置记的**源** `data_dir` 上的
@@ -51,4 +52,5 @@ DatabaseHostContext serverBackupBlobHostContext(String sourceDataDir) =>
       resolveRoots: () async => serverV182MigrationRoots(sourceDataDir),
       prefRegistry: kFushiServerPrefRegistry,
       legacyHints: LegacyRootHints.none,
+      v182Relocations: <V182TopLevelRelocation>[kV182LocalAudioCopyRelocation],
     );

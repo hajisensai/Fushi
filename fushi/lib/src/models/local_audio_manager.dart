@@ -7,6 +7,8 @@ import 'package:path/path.dart' as path;
 
 import 'package:fushi_engine/models/local_audio_content_id.dart';
 import 'package:fushi_engine/models/local_audio_source_pref.dart';
+import 'package:fushi_engine/sync/local_audio_library_store.dart'
+    show kLocalAudioCopyDbName;
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/storage/app_storage_areas.dart';
 import 'package:fushi/src/utils/misc/local_audio_db.dart';
@@ -102,10 +104,9 @@ class LocalAudioManager {
   }
 
   /// 内部副本命名（[importFile] 生成、[pruneOrphans] 回收的形状）：
-  /// `local_audio_<数字标识>.db`（兼容旧时间戳；新文件附加进程 ID）。
-  static final RegExp _internalCopyNamePattern = RegExp(
-    r'^local_audio_\d+\.db$',
-  );
+  /// `local_audio_<数字标识>.db`（兼容旧时间戳；新文件附加进程 ID），引擎的唯一声明
+  /// [kLocalAudioCopyDbName]。
+  static final RegExp _internalCopyNamePattern = kLocalAudioCopyDbName;
 
   /// 把一个库 entry 转成喂 native 的配置：sourceOrder 只含**启用**的子来源，
   /// 按存储顺序（=优先级）。空 sources → 空 order → native 退回全启用自然序。

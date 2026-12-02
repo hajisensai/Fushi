@@ -537,6 +537,87 @@ void main() {
       );
     });
 
+    test('开库上下文带 v182 顶层副本重定位：support 顶层的本地发音库副本落到库目录，'
+        '别处同名的、外部的不动', () async {
+      // app / 服务端的开库上下文都带这条（引擎 `kV182LocalAudioCopyRelocation`）；核心不认
+      // 发音库，这里按同一形状自己造一条。
+      final V182TopLevelRelocation relocation = V182TopLevelRelocation(
+        root: StorageRootId.support,
+        names: RegExp(r'^local_audio_\d+\.db(-wal|-shm)?$'),
+        directory: 'local_audio',
+      );
+      final String dbPath = await _upgradeFixture(
+        tmp,
+        FixtureDevice.windows,
+        relocations: <V182TopLevelRelocation>[relocation],
+      );
+      final Map<String, String> v = _readValues(dbPath, <String, String>{
+        'pref.local_audio_dbs':
+            "SELECT value FROM preferences WHERE key = 'local_audio_dbs'",
+        'pref.audio_source_configs':
+            "SELECT value FROM preferences WHERE "
+            "key = 'audio_source_configs'",
+        'pref.local_audio_db_path':
+            "SELECT value FROM preferences WHERE "
+            "key = 'local_audio_db_path'",
+        'epub.extract':
+            "SELECT extract_dir FROM epub_books WHERE book_key = "
+            "'b-win-epub'",
+      });
+      expect(
+        _prefBody(
+          v['pref.local_audio_dbs']!,
+        ).map((Object? e) => (e! as Map<String, Object?>)['path']),
+        <String>[
+          'fushi-root://support/local_audio/local_audio_1700000000000.db',
+          r'fushi-ext:F:\Audio\nhk.db',
+        ],
+      );
+      expect(
+        _prefBody(
+          v['pref.audio_source_configs']!,
+        ).map((Object? e) => (e! as Map<String, Object?>)['path']),
+        <String?>[
+          'fushi-root://support/local_audio/local_audio_1700000000000.db',
+          null,
+        ],
+      );
+      expect(
+        v['pref.local_audio_db_path'],
+        's:fushi-root://support/local_audio/local_audio_1600000000000.db',
+      );
+      expect(
+        v['epub.extract'],
+        'fushi-root://documents/books/b-win-epub/extracted',
+        reason: '名字不匹配的值不受重定位影响',
+      );
+    });
+
+    test('V182TopLevelRelocation 只认同根、顶层、名字匹配的值', () {
+      final V182TopLevelRelocation relocation = V182TopLevelRelocation(
+        root: StorageRootId.support,
+        names: RegExp(r'^local_audio_\d+\.db$'),
+        directory: 'local_audio',
+      );
+      expect(
+        relocation.relocate(
+          StoredPath.inRoot(StorageRootId.support, 'local_audio_1.db'),
+        ),
+        StoredPath.inRoot(
+          StorageRootId.support,
+          'local_audio/local_audio_1.db',
+        ),
+      );
+      for (final StoredPath untouched in <StoredPath>[
+        StoredPath.inRoot(StorageRootId.support, 'x/local_audio_1.db'),
+        StoredPath.inRoot(StorageRootId.documents, 'local_audio_1.db'),
+        StoredPath.inRoot(StorageRootId.support, 'fushi.db'),
+        StoredPath.external(r'D:\x\local_audio_1.db'),
+      ]) {
+        expect(relocation.relocate(untouched), untouched);
+      }
+    });
+
     test('Android：两种包路径别名归一、content:// 原样', () async {
       final String dbPath = await _upgradeFixture(tmp, FixtureDevice.android);
       final Map<String, String> v = _readValues(dbPath, <String, String>{
@@ -795,6 +876,7 @@ final PrefKeyRegistry _pathPrefRegistry = PrefKeyRegistry(<PrefKeyDef>[
 DatabaseHostContext _hostFor(
   FixtureDevice device, {
   MigrationFaultInjector? faults,
+  List<V182TopLevelRelocation> relocations = const <V182TopLevelRelocation>[],
 }) {
   final StorageRootTable roots = StorageRootTable(
     <StorageRootId, String>{
@@ -817,6 +899,7 @@ DatabaseHostContext _hostFor(
       matchIosContainers: device == FixtureDevice.ios,
     ),
     faults: faults,
+    v182Relocations: relocations,
   );
 }
 
@@ -825,10 +908,11 @@ Future<void> _openWith(
   Directory dir,
   FixtureDevice device, {
   MigrationFaultInjector? faults,
+  List<V182TopLevelRelocation> relocations = const <V182TopLevelRelocation>[],
 }) async {
   final FushiDatabase db = FushiDatabase.forTestingDirectory(
     dir.path,
-    hostContext: _hostFor(device, faults: faults),
+    hostContext: _hostFor(device, faults: faults, relocations: relocations),
   );
   try {
     await db.customSelect('SELECT 1').get();
@@ -838,11 +922,15 @@ Future<void> _openWith(
 }
 
 /// 还原 v182 fixture 并按 [device] 升级，返回库文件路径。
-Future<String> _upgradeFixture(Directory tmp, FixtureDevice device) async {
+Future<String> _upgradeFixture(
+  Directory tmp,
+  FixtureDevice device, {
+  List<V182TopLevelRelocation> relocations = const <V182TopLevelRelocation>[],
+}) async {
   final Directory dir = Directory(p.join(tmp.path, device.name))
     ..createSync(recursive: true);
   final String dbPath = materializeFixture(ReleaseFixture.v182, dir);
-  await _openWith(dir, device);
+  await _openWith(dir, device, relocations: relocations);
   return dbPath;
 }
 

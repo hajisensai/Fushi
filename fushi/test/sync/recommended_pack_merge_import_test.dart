@@ -11,6 +11,7 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
 
 import 'temp_dir_cleanup.dart';
+import '../helpers/test_storage_roots.dart';
 
 /// BUG-4698：导入推荐包后用户的漫画 / 小说全没了。
 ///
@@ -37,8 +38,14 @@ void main() {
     File(
       p.join(srcDictDir, 'JMdict', 'index.json'),
     ).writeAsStringSync('{"title":"JMdict"}');
-    final String srcLadb = p.join(srcDbDir, 'local_audio_123.db');
-    File(srcLadb).writeAsStringSync('PACK_AUDIO');
+    final String srcLadb = p.join(
+      srcDbDir,
+      'local_audio',
+      'local_audio_123.db',
+    );
+    File(srcLadb)
+      ..parent.createSync(recursive: true)
+      ..writeAsStringSync('PACK_AUDIO');
     final String srcLadbJson = srcLadb.replaceAll(r'\', r'\\');
 
     final FushiDatabase src = FushiDatabase.forTestingDirectory(srcDbDir);
@@ -88,8 +95,14 @@ void main() {
     final String curDictDir = p.join(root.path, 'device', 'dict');
     Directory(curDbDir).createSync(recursive: true);
     Directory(curDictDir).createSync(recursive: true);
-    final String ownLadb = p.join(curDbDir, 'local_audio_999.db');
-    File(ownLadb).writeAsStringSync('OWN_AUDIO');
+    final String ownLadb = p.join(
+      curDbDir,
+      'local_audio',
+      'local_audio_999.db',
+    );
+    File(ownLadb)
+      ..parent.createSync(recursive: true)
+      ..writeAsStringSync('OWN_AUDIO');
     final String ownLadbJson = ownLadb.replaceAll(r'\', r'\\');
     final FushiDatabase seed = FushiDatabase.forTestingDirectory(curDbDir);
     await seed.insertEpubBook(
@@ -126,6 +139,12 @@ void main() {
     );
     await seed.close();
 
+    // 按生产装配：本机 support 根就是合并目标的数据库目录（重挂按根注册表解析）。
+    registerTestStorageRoots(
+      documents: p.join(root.path, 'device', 'docs'),
+      support: curDbDir,
+    );
+    addTearDown(restoreEmptyTestStorageRoots);
     final BackupContentSummary summary =
         await BackupRestoreService.summarizeBackupFile(zip);
     await BackupRestoreService.mergeRestoreBackup(
@@ -168,7 +187,9 @@ void main() {
     // 发音库：文件拷进来，且两份注册项都在本机原有条目之后追加了它；本机自己的
     // 条目（含远程来源与本机发音库）一个不少、文件不被覆盖。
     expect(
-      File(p.join(curDbDir, 'local_audio_123.db')).readAsStringSync(),
+      File(
+        p.join(curDbDir, 'local_audio', 'local_audio_123.db'),
+      ).readAsStringSync(),
       'PACK_AUDIO',
     );
     expect(File(ownLadb).readAsStringSync(), 'OWN_AUDIO');

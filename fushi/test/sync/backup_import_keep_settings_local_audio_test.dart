@@ -10,6 +10,7 @@ import 'package:path/path.dart' as p;
 
 import 'temp_dir_cleanup.dart';
 import '../helpers/app_prefs_host_context.dart';
+import '../helpers/test_storage_roots.dart';
 
 /// BUG-780: a "keep this device's settings" (importSettings=false) OVERWRITE
 /// import — the DEFAULT for the overwrite mode in the UI — used to run
@@ -58,8 +59,14 @@ void main() {
       final String srcDbDir = p.join(src.path, 'db');
       Directory(srcDbDir).createSync(recursive: true);
       // Internal-copy name so import re-homes it by filename onto this device.
-      final String laPath = p.join(srcDbDir, 'local_audio_777.db');
-      await File(laPath).writeAsString('FORVO-DB-BYTES');
+      final String laPath = p.join(
+        srcDbDir,
+        'local_audio',
+        'local_audio_777.db',
+      );
+      await (File(
+        laPath,
+      )..parent.createSync(recursive: true)).writeAsString('FORVO-DB-BYTES');
 
       final FushiDatabase srcDb = FushiDatabase.forTestingDirectory(srcDbDir);
       await srcDb.setPref('test_pure_setting', 'backup-value'); // must NOT win
@@ -102,6 +109,12 @@ void main() {
       await srcDb.close();
 
       // ── Overwrite import KEEPING this device's settings (DB already closed). ──
+      // 按生产装配：本机 support 根就是恢复目标的数据库目录（重挂按根注册表解析）。
+      registerTestStorageRoots(
+        documents: p.join(dst.path, 'docs'),
+        support: dstDbDir,
+      );
+      addTearDown(restoreEmptyTestStorageRoots);
       await BackupRestoreService.restoreBackup(
         dbDirectory: dstDbDir,
         zipPath: zipPath,
@@ -144,7 +157,14 @@ void main() {
       expect((dbs.single as Map)['displayName'], '声優');
       // And the .db FILE crossed over + the stored path was re-homed onto this device.
       final String homedPath = (dbs.single as Map)['path'] as String;
-      expect(homedPath, startsWith(dstDbDir));
+      expect(
+        p.equals(
+          homedPath,
+          p.join(dstDbDir, 'local_audio', 'local_audio_777.db'),
+        ),
+        isTrue,
+        reason: homedPath,
+      );
       expect(File(homedPath).existsSync(), isTrue);
     },
   );

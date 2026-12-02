@@ -23,6 +23,59 @@ import 'package:path/path.dart' as p;
 
 import '../prefs/pref_key.dart';
 import '../storage/storage_root_id.dart';
+import '../storage/stored_path.dart';
+
+/// v183 宿主布局步骤把 v182 散在某个根**顶层**、文件名匹配 [names] 的文件收进同一个根下的
+/// 目录 [directory]（设计 §2.5 H1 `d2/layout_app` / H2 `d2/layout_server`：本地发音库副本
+/// `<support>/local_audio_<n>.db` → `<support>/local_audio/`）。
+///
+/// v182 形态的值第一次换成逻辑路径的地方——v183 `d2/*` 库段（本机主库、备份包内库都走它）
+/// 与旧版 Profile 文档入站——都经 [relocate] 直接指到新落点：库里的值从不出现旧落点，宿主
+/// 步骤什么时候搬文件（首次启动，或之后每次启动收拾平铺还原进来的旧副本）都不用再回头改库。
+/// 声明只在一处（两个宿主共用引擎里的同一份），由开库上下文带进 v183
+/// （[DatabaseHostContext.v182Relocations]）。
+final class V182TopLevelRelocation {
+  /// 见各字段。
+  V182TopLevelRelocation({
+    required this.root,
+    required this.names,
+    required this.directory,
+  }) {
+    if (directory.isEmpty || directory.startsWith('/')) {
+      throw ArgumentError.value(directory, 'directory', 'relative path');
+    }
+  }
+
+  /// 文件所在的根。
+  final StorageRootId root;
+
+  /// v182 落点的文件名（整名匹配）。
+  final RegExp names;
+
+  /// 收进去的目录（[root] 下的相对路径，`/` 分隔）。
+  final String directory;
+
+  /// [path] 若是 [root] 顶层、名字匹配 [names] 的文件，返回它在 [directory] 里的逻辑路径；
+  /// 否则原样。
+  StoredPath relocate(StoredPath path) => switch (path) {
+    RootedPath(root: final StorageRootId at, :final String rel)
+        when at == root && !rel.contains('/') && names.hasMatch(rel) =>
+      StoredPath.inRoot(root, '$directory/$rel'),
+    _ => path,
+  };
+
+  /// [relocations] 依次套用（各管各的根与名字）。
+  static StoredPath relocateAll(
+    List<V182TopLevelRelocation> relocations,
+    StoredPath path,
+  ) {
+    StoredPath out = path;
+    for (final V182TopLevelRelocation r in relocations) {
+      out = r.relocate(out);
+    }
+    return out;
+  }
+}
 
 /// 本次开库用来判「绝对路径属于哪个根」的根表：根 id → 该宿主上的绝对路径。
 ///
@@ -229,6 +282,7 @@ final class DatabaseHostContext {
     required this.resolveRoots,
     required this.prefRegistry,
     required this.legacyHints,
+    required this.v182Relocations,
   }) : faults = null,
        snapshotBeforeV183 = true,
        allowPendingV183Segments = false;
@@ -240,6 +294,7 @@ final class DatabaseHostContext {
     required this.resolveRoots,
     required this.prefRegistry,
     required this.legacyHints,
+    required this.v182Relocations,
   }) : faults = null,
        snapshotBeforeV183 = false,
        allowPendingV183Segments = false;
@@ -255,6 +310,7 @@ final class DatabaseHostContext {
     StorageRootResolver? resolveRoots,
     PrefKeyRegistry? prefRegistry,
     this.legacyHints = LegacyRootHints.none,
+    this.v182Relocations = const <V182TopLevelRelocation>[],
     this.faults,
     this.snapshotBeforeV183 = false,
     this.allowPendingV183Segments = true,
@@ -269,6 +325,10 @@ final class DatabaseHostContext {
 
   /// 旧容器 / 旧根提示。
   final LegacyRootHints legacyHints;
+
+  /// v183 宿主布局步骤要搬走的 v182 顶层文件：`d2/*` 段把指向它们的值直接换成新落点
+  /// （[V182TopLevelRelocation]）。生产构造器必填——漏了，旧落点的值进库后就再没人换。
+  final List<V182TopLevelRelocation> v182Relocations;
 
   /// 仅测试：故障注入。
   final MigrationFaultInjector? faults;
