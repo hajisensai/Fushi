@@ -38,6 +38,7 @@
 /// 与设计系统无关的纯 Dart 层（引擎包，不依赖 Flutter）。
 library;
 
+import 'package:fushi_core/fushi_core.dart' show InvariantError;
 import 'package:fushi_engine/media/torrent/anime_download_config.dart';
 import 'package:fushi_engine/media/torrent/embedded_torrent_host.dart';
 import 'package:fushi_engine/media/torrent/embedded_torrent_host_client.dart';
@@ -226,8 +227,7 @@ final class UnsupportedRemoteTorrentBackendSource
   TorrentBackend open(
     QbConnectionConfig config,
     TrackerSubscriptionService trackers,
-  ) =>
-      throw UnsupportedError('this host cannot borrow a remote torrent engine');
+  ) => throw InvariantError('this host cannot borrow a remote torrent engine');
 }
 
 /// 唯一的后端构造工厂：三种后端都挂同一份 tracker 订阅。
