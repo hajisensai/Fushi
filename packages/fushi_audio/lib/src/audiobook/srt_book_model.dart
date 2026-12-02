@@ -39,4 +39,17 @@ class SrtBook {
   /// null = 未指定 → 跟全局默认内容语言。standalone 书开场时读它决定正文字体链
   /// （配对书的正文由 EpubBooks 行承载，语言记在那边）。
   String? language;
+
+  /// 有声书单一身份（`audiobook_identities.audiobook_id`，v183 I1）：配对行是
+  /// `bk:<bookKey>`，独立字幕书是 `srt:<uid>`。由库触发器在建行时写定，模型只读；
+  /// 还没落库的新对象为空串。
+  String audiobookId = '';
+
+  /// 用户对**这一组**音频路径关掉了「音频缺失」提示（`srt_books.
+  /// audio_missing_dismissed_paths_json`）；null = 没关过。路径换了提示重新出现。
+  List<String>? audioMissingDismissedPaths;
+
+  /// 转成纯字幕书时暂存的原音频路径（`srt_books.detached_audio_paths_json`）；
+  /// null = 没有暂存。
+  List<String>? detachedAudioPaths;
 }

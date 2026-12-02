@@ -192,11 +192,24 @@ void main() {
           r'gal_capture_memory::d:\games\yurialice\yurialice.exe',
           r'gal_capture_memory::d:\games\no extension here',
           r'gal_lookup_surface_v1::c:\games\atri\atri.exe',
-          'srt_book_audio_missing_dismissed_book-1',
-          'srt_book_detached_audio_paths_book-1',
         ]) {
           final PrefPolicy p = kFushiPrefRegistry.policyOf(key);
           expect(p, PrefPolicy.profileUnsynced, reason: key);
+          expect(PortableSettingsPolicy.isPortable(key), isFalse, reason: key);
+        }
+      });
+
+      test('v183 I1 退役的 srt_book_* 两族：按设备本地登记、不出境', () {
+        for (final String key in <String>[
+          'srt_book_audio_missing_dismissed_book-1',
+          'srt_book_detached_audio_paths_book-1',
+        ]) {
+          expect(isV183RetiredPrefKey(key), isTrue, reason: key);
+          expect(
+            kFushiPrefRegistry.policyOf(key),
+            PrefPolicy.local,
+            reason: key,
+          );
           expect(PortableSettingsPolicy.isPortable(key), isFalse, reason: key);
         }
       });

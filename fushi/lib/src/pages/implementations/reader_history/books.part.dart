@@ -625,10 +625,8 @@ extension _ReaderHistoryBooks on _ReaderFushiHistoryPageState {
       _srtMissingAudio.hasMissingAudio(book);
 
   /// 反馈 IHgBrvHizT：断链书卡的处置（不再提示 / 转纯字幕书）与各自撤销的唯一入口。
-  SrtBookMissingAudio get _srtMissingAudio => SrtBookMissingAudio(
-    prefs: appModel.prefsRepo,
-    repository: SrtBookRepository(appModel.database),
-  );
+  SrtBookMissingAudio get _srtMissingAudio =>
+      SrtBookMissingAudio(repository: SrtBookRepository(appModel.database));
 
   /// 反馈 IHgBrvHizT：书架卡菜单里处理「音频文件丢失」的几项。
   ///

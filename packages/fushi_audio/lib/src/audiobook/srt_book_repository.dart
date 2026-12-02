@@ -561,6 +561,59 @@ class SrtBookRepository {
     return affected > 0;
   }
 
+  /// 记下「对 [paths] 这一组音频路径不再提示缺失」；[paths] 为 null 是撤销（恢复提示）。
+  /// 行不存在返回 false。
+  Future<bool> setAudioMissingDismissed(String uid, List<String>? paths) async {
+    final int affected = await _db.patchSrtBook(
+      uid,
+      SrtBooksCompanion(
+        audioMissingDismissedPathsJson: Value<String?>(
+          paths == null ? null : jsonEncode(paths),
+        ),
+      ),
+    );
+    return affected > 0;
+  }
+
+  /// 转成纯字幕书：把行上的文件列表音频挪进 `detached_audio_paths_json` 暂存并清空
+  /// `audio_paths_json`，同一条 UPDATE 完成（不会出现「清了音频、暂存没写上」的半截）。
+  /// 返回暂存下来的路径；行不存在或没有文件列表音频时返回 null，一行不写。
+  Future<List<String>?> detachAudio(String uid) => _db.transaction(() async {
+    final SrtBookRow? row = await _db.getSrtBookByUid(uid);
+    if (row == null) return null;
+    final List<String> paths = _decodePaths(row.audioPathsJson);
+    if (paths.isEmpty) return null;
+    await _db.patchSrtBook(
+      uid,
+      SrtBooksCompanion(
+        audioPathsJson: const Value<String?>(null),
+        detachedAudioPathsJson: Value<String?>(jsonEncode(paths)),
+      ),
+    );
+    return paths;
+  });
+
+  /// 撤销 [detachAudio]：暂存的路径写回文件列表音频（清目录模式），清暂存。行不存在、
+  /// 没有暂存、或行上已经又有了音频（重新导入 / 重新定位）时返回 null，一行不写。
+  Future<List<String>?> restoreDetachedAudio(String uid) =>
+      _db.transaction(() async {
+        final SrtBookRow? row = await _db.getSrtBookByUid(uid);
+        if (row == null) return null;
+        if (_decodePaths(row.audioPathsJson).isNotEmpty) return null;
+        if (row.audioRoot != null && row.audioRoot!.isNotEmpty) return null;
+        final List<String> paths = _decodePaths(row.detachedAudioPathsJson);
+        if (paths.isEmpty) return null;
+        await _db.patchSrtBook(
+          uid,
+          SrtBooksCompanion(
+            audioPathsJson: Value<String?>(jsonEncode(paths)),
+            audioRoot: const Value<String?>(null),
+            detachedAudioPathsJson: const Value<String?>(null),
+          ),
+        );
+        return paths;
+      });
+
   /// 书架「重新定位文件」的唯一写入口：把一条字幕书登记的音频文件**原样换到新位置**
   /// （同一批文件被用户挪走 / 换了盘符），不是换音频。
   ///
@@ -793,6 +846,11 @@ class SrtBookRepository {
     book.importedAt = r.importedAt;
     book.bookKey = r.bookKey;
     book.language = r.language;
+    book.audiobookId = r.audiobookId;
+    book.audioMissingDismissedPaths = _decodeAudioPaths(
+      r.audioMissingDismissedPathsJson,
+    );
+    book.detachedAudioPaths = _decodeAudioPaths(r.detachedAudioPathsJson);
     return book;
   }
 }

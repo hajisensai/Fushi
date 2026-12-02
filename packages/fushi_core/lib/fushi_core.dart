@@ -9,6 +9,13 @@ export 'src/database/collection_book_identity.dart';
 export 'src/database/database.dart';
 export 'src/database/database_background_work.dart';
 export 'src/database/database_host_context.dart';
+export 'src/database/migrations/v183/i1_audiobook_identity_sql.dart'
+    show
+        AudiobookTextBindingKind,
+        audiobookIdForBook,
+        audiobookIdForStandaloneSrt,
+        kAudiobookIdBookPrefix,
+        kAudiobookIdSrtPrefix;
 export 'src/database/migrations/v183/ledger.dart';
 export 'src/database/migrations/v183/managed_file_triggers.dart'
     show ManagedFileOwnerKind, kManagedFileReleaseTriggerName;

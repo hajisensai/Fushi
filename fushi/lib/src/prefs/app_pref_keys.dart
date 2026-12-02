@@ -740,22 +740,6 @@ final List<PrefKeyDef> kAppPrefKeyDefs = <PrefKeyDef>[
     policy: PrefPolicy.profile,
     kind: PrefKind.state,
   ),
-  // JSON（本机音频路径列表）：`srt_book_audio_missing_dismissed_<uid>` /
-  // `srt_book_detached_audio_paths_<uid>`（srt_book_missing_audio.dart）。值是这台设备的
-  // 文件路径，整族不作为设置跨设备同步——以前由族名里的 `dismissed` / `paths` 命中不可
-  // 移植形状得出同一结论。
-  PrefKeyFamily<String>(
-    prefix: 'srt_book_audio_missing_dismissed_',
-    defaultValue: '',
-    policy: PrefPolicy.profileUnsynced,
-    kind: PrefKind.state,
-  ),
-  PrefKeyFamily<String>(
-    prefix: 'srt_book_detached_audio_paths_',
-    defaultValue: '',
-    policy: PrefPolicy.profileUnsynced,
-    kind: PrefKind.state,
-  ),
   PrefKeyFamily.untyped(
     prefix: 'video_remote_position_',
     policy: PrefPolicy.profile,

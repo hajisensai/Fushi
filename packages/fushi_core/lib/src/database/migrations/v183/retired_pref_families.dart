@@ -16,9 +16,29 @@ library;
 
 import '../../../prefs/pref_key.dart';
 
+/// I1（`i1/identity`）搬走的键族前缀：「对这组路径不再提示音频缺失」→
+/// `srt_books.audio_missing_dismissed_paths_json`。
+const String kSrtBookAudioMissingDismissedPrefix =
+    'srt_book_audio_missing_dismissed_';
+
+/// I1（`i1/identity`）搬走的键族前缀：转成纯字幕书时暂存的原音频路径 →
+/// `srt_books.detached_audio_paths_json`。
+const String kSrtBookDetachedAudioPathsPrefix =
+    'srt_book_detached_audio_paths_';
+
 /// 已退役的偏好键族（见库文档）。P0 落地时为空，各项 PR 追加。
 final List<PrefKeyFamily<Object?>> kV183RetiredPrefKeyFamilies =
-    List<PrefKeyFamily<Object?>>.unmodifiable(<PrefKeyFamily<Object?>>[]);
+    List<PrefKeyFamily<Object?>>.unmodifiable(<PrefKeyFamily<Object?>>[
+      // I1：srt_book_* 两族进 srt_books 两列（设计 §3.7）。
+      PrefKeyFamily.retired(
+        prefix: kSrtBookAudioMissingDismissedPrefix,
+        movedTo: 'srt_books.audio_missing_dismissed_paths_json',
+      ),
+      PrefKeyFamily.retired(
+        prefix: kSrtBookDetachedAudioPathsPrefix,
+        movedTo: 'srt_books.detached_audio_paths_json',
+      ),
+    ]);
 
 /// [key] 属于哪个退役键族；不属于任何一族时 null。[families] 只给测试注入，默认
 /// [kV183RetiredPrefKeyFamilies]（唯一来源）。

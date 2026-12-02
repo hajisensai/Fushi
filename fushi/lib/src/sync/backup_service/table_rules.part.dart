@@ -463,10 +463,11 @@ const Map<String, BackupTableRule> backupTableRules = <String, BackupTableRule>{
   'tts_resume_points': BackupTableRule.follows(<BackupCategory>{
     BackupCategory.progress,
   }),
-  // I1 有声书身份（§3.7）：与 srt_books 一样恒随包（无主身份行由 I1 在
-  // _retainAudiobooks 里随 audiobooks / srt_books 一起剪）。
+  // I1 有声书身份（§3.7）：与 srt_books 一样恒随包。无主身份行不靠裁剪代码：
+  // audiobooks / srt_books 的删除触发器在最后一个引用行删掉时同步删身份行，
+  // _retainAudiobooks 剪掉的书连身份一起消失。
   'audiobook_identities': BackupTableRule.rowLevel(
-    '无类别：随 audiobooks / srt_books（I1 _retainAudiobooks 剪无主行）',
+    '无类别：随 audiobooks / srt_books（删除触发器剪无主行）',
   ),
   // I2 有声书逐本播放设置、F5b 视频逐条 / 逐系列播放设置：备份「设置」类别（旧偏好键
   // 一直随设置类别走）。
