@@ -85,4 +85,21 @@ void wire() {
     expect(hasAssignment(after.single, 'pending', 'false'), isTrue);
     expect(countExpressions(dart.unit, '_note()'), 2);
   });
+
+  test('级联段不是调用级联目标：`b..add(1)` 不算调用 b、`B..named(3)` 不算具名构造', () {
+    final DartSource cascade = DartSource('''
+void f() {
+  b..add(1);
+  b(2);
+  x.b(4);
+  B.named(3);
+  B..named(5);
+}
+''');
+    List<String> calls(String name) => <String>[
+      for (final Expression e in callsNamed(cascade.unit, name)) e.toSource(),
+    ];
+    expect(calls('b'), <String>['b(2)', 'x.b(4)']);
+    expect(calls('B'), <String>['B.named(3)']);
+  });
 }
