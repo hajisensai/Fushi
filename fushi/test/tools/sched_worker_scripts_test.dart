@@ -172,13 +172,10 @@ void main() {
       File(
         '$dir/worker_slot.sh',
       ).writeAsStringSync(slotExtra, mode: FileMode.append);
-      for (final List<String> args in <List<String>>[
-        <String>['init', '-q', '-b', kWorkerScriptsBranch],
-        <String>['config', 'uploadpack.allowFilter', 'true'],
-        <String>['config', 'uploadpack.allowAnySHA1InWant', 'true'],
-        <String>['add', '-A'],
-        <String>['commit', '-q', '-m', 'x'],
-      ]) {
+      // Each git command is a literal at its call: git_entry_env_test reads
+      // what git is given (the keys `config` writes) where it is called, and
+      // a list held in a loop variable is invisible to it.
+      void gitInRepo(List<String> args) {
         final ProcessResult r = Process.runSync('git', <String>[
           '-c',
           'core.autocrlf=false',
@@ -190,6 +187,12 @@ void main() {
         ], workingDirectory: repo);
         expect(r.exitCode, 0, reason: '${r.stderr}');
       }
+
+      gitInRepo(<String>['init', '-q', '-b', kWorkerScriptsBranch]);
+      gitInRepo(<String>['config', 'uploadpack.allowFilter', 'true']);
+      gitInRepo(<String>['config', 'uploadpack.allowAnySHA1InWant', 'true']);
+      gitInRepo(<String>['add', '-A']);
+      gitInRepo(<String>['commit', '-q', '-m', 'x']);
       return dir;
     }
 

@@ -425,6 +425,150 @@ void main() {
       }
     });
 
+    test('参数表之后表达式没结束（+、.concat、..addAll）按展开判，不读到闭括号就放行', () {
+      const String cfg = "'config', 'alias.x', '!dart x'";
+      // 复审实测的漏网：放行只看实参以参数表起头，表后面接的 `+ a` / `.concat(a)`
+      // 没人读。包装调用点与直接交给 git 的表走同一个读取器，都必须红。
+      for (final String src in <String>[
+        // Python 包装的 `+`。
+        'def _run_git(args, repo_root):\n'
+            '    return subprocess.run(["git"] + args, cwd=repo_root)\n\n\n'
+            'def _zz_setup(repo_root):\n'
+            '    a = ["config", "alias.x", "!dart x"]\n'
+            '    _run_git(["-C", repo_root] + a, repo_root)',
+        // Dart 包装的 `+`。
+        'Future<ProcessResult> gitAt(List<String> args) =>\n'
+            "    Process.run('git', args);\n"
+            'void zz() {\n  final List<String> a = <String>[$cfg];\n'
+            "  gitAt(<String>['-C', '.'] + a);\n}",
+        // JS 包装的 `.concat(`。
+        "function runGit(args) { return spawnSync('git', args); }\n"
+            'function zz() {\n  const extra = [$cfg];\n'
+            "  return runGit(['-C', '.'].concat(extra));\n}",
+        // Dart 直接调用的 `+`。
+        'void zz(String root) {\n  final List<String> extra = <String>[$cfg];\n'
+            "  Process.runSync('git', <String>['-C', root] + extra);\n}",
+        // 同类：级联 `..addAll`、换行后的 `+`、表达式整段不是参数表、
+        // PowerShell `@(…)` 后面同一行的更多参数、名字带 git 的包装里接的不是
+        // 自己的形参。
+        'void zz(String root) {\n  final List<String> extra = <String>[$cfg];\n'
+            "  Process.runSync('git', <String>['-C', root]..addAll(extra));\n}",
+        'def zz(a):\n    subprocess.run(\n        ["git", "-C", "."]\n'
+            '        + a\n    )',
+        "void zz(List<String> a) { Process.runSync('git', a + <String>[]); }",
+        "void zz() { Process.runSync('git', pick(<String>[$cfg])); }",
+        r"Invoke-Checked git @('-C', $d) config alias.x '!dart x'",
+        'def _git(repo, args):\n'
+            '    extra = ["config", "alias.x", "!dart x"]\n'
+            '    return subprocess.run(["git", "-C", repo] + extra)',
+      ]) {
+        expect(problemsOf(src), isNotEmpty, reason: src);
+      }
+      // 名字带 git 的包装把自己的形参接在表后面，等同于展开转发：放行，调用点
+      // 照样按参数表读到 config。
+      const String wrap =
+          'def _git(repo, args):\n'
+          '    return subprocess.run(["git", "-C", repo] + args)\n\n\n'
+          'def gitDart(args):\n'
+          "    return _git('.', ['-c', 'core.autocrlf=false'] + list(args))\n\n\n";
+      expect(problemsOf(wrap), isEmpty);
+      expect(
+        commandsOf('${wrap}gitDart(["config", "alias.y", "!dart y"])'),
+        <String, String>{'alias.y': '!dart y'},
+      );
+      for (final String src in <String>[
+        // 表达式在闭括号处结束：Rust 的整段切片、换行后的新语句、尾注释、
+        // PowerShell 的重定向与管道。
+        'fn main() {\n    Command::new("git").args(&["status"][..]).status();\n}',
+        'cmd = ["git", "status"]\nprint(cmd)',
+        "Process.runSync('git', <String>['status']); // ok",
+        r"Invoke-Checked git @('-C', $d, 'status') 2>&1 | Out-Null",
+      ]) {
+        expect(problemsOf(src), isEmpty, reason: src);
+      }
+      expect(
+        commandsOf(
+          'fn main() {\n    Command::new("git")\n'
+          '        .args(&["config", "alias.x", "!dart x"][..])\n'
+          '        .status();\n}',
+        ),
+        <String, String>{'alias.x': '!dart x'},
+      );
+      // 往回找参数表的开括号时，字符串按同一个词法遮罩整段跳过：转义引号、另一种
+      // 引号里的同种引号都不会让它配错位置、越过真正的 `[`。
+      for (final String src in <String>[
+        r"Process.runSync('git', <String>['-C', 'it\'s', '-c', 'alias.x=!dart x', 'st']);",
+        "Process.runSync('git', <String>['-C', \"it's\", '-c', 'alias.x=!dart x', 'st']);",
+      ]) {
+        expect(commandsOf(src), <String, String>{
+          'alias.x': '!dart x',
+        }, reason: src);
+        // 直接钉住往回找到的开括号：旧的逐字配引号在转义引号上配错，返回 -1。
+        expect(
+          _gitListOpen(src, _nonCodeMask(src), src.indexOf("'-c'")),
+          src.indexOf('['),
+          reason: src,
+        );
+      }
+    });
+
+    test('配置键按 git 的切法认：子节来自插值照样按节名 + 键名判，配置文件指向空设备不算换配置', () {
+      // develop 合入后的真实写法（sched / dist 的测试夹具与 worker 起 git 的环境）。
+      for (final String src in <String>[
+        "final Map<String, String> env = <String, String>{\n"
+            "  'GIT_CONFIG_COUNT': '1',\n"
+            "  'GIT_CONFIG_KEY_0': 'url.\${server.urlOf('evil')}.insteadOf',\n"
+            "  'GIT_CONFIG_VALUE_0': server.urlOf('official'),\n};",
+        "const Map<String, String> env = <String, String>{\n"
+            "  'GIT_CONFIG_NOSYSTEM': '1',\n  'GIT_CONFIG_GLOBAL': '/dev/null',\n};",
+        'env -i GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null git status',
+        "Process.runSync('git', <String>[\n  '-c',\n"
+            "  'user.name=\${name}',\n  'status',\n]);",
+        // 关掉传输 / 清空凭据助手是无害的。
+        'git -c protocol.allow=never -c protocol.https.allow=always '
+            '-c credential.helper= fetch',
+      ]) {
+        expect(problemsOf(src), isEmpty, reason: src);
+      }
+      // 子节来自插值、键名照样是命令：按 `节.*.键` 当命令判。
+      expect(
+        commandsOf(
+          "final Map<String, String> env = <String, String>{\n"
+          "  'GIT_CONFIG_KEY_0': 'merge.\${name}.driver',\n"
+          "  'GIT_CONFIG_VALUE_0': 'dart x',\n};",
+        ),
+        <String, String>{'merge.*.driver': 'dart x'},
+      );
+      expect(
+        commandsOf(
+          "Process.runSync('git', <String>['config', 'alias.\$n', '!dart x']);",
+        ),
+        isEmpty,
+        reason: '只有一个点：节名之后就是键名，键名来自插值，认不出',
+      );
+      // 只在关掉 / 清空时无害的键，打开 / 设成别的照样当命令。
+      for (final String src in <String>[
+        'git -c protocol.allow=always fetch',
+        'git -c protocol.ext.allow=always fetch',
+        "git -c 'credential.helper=!dart x' fetch",
+      ]) {
+        expect(commandsOf(src), isNotEmpty, reason: src);
+      }
+      for (final String src in <String>[
+        // 节名 / 键名来自插值、整个键来自变量、配置文件换成别的文件。
+        "final Map<String, String> env = <String, String>{\n"
+            "  'GIT_CONFIG_KEY_0': '\${k}.x.driver',\n};",
+        "final Map<String, String> env = <String, String>{\n"
+            "  'GIT_CONFIG_KEY_0': 'alias.\${f('x')}',\n};",
+        "Process.runSync('git', <String>['config', 'alias.\$n', '!dart x']);",
+        'GIT_CONFIG_GLOBAL=/tmp/x.gitconfig git status',
+        "const Map<String, String> env = <String, String>{\n"
+            "  'GIT_CONFIG_GLOBAL': 'tool/fushi.gitconfig',\n};",
+      ]) {
+        expect(problemsOf(src), isNotEmpty, reason: src);
+      }
+    });
+
     test('包装调用点按形参表绑定实参：可选位置参数、默认值、关键字传参照样追到', () {
       // 复审实测的漏网（m1 / m2 / m3）与它们的同类：外层名字不带 git 的转发，经
       // 可选位置参数 / 默认值 / 关键字传参调用 git 包装，必须红。
@@ -2590,6 +2734,9 @@ void _scanWrapperCalls(
       }
       if (word != null) return;
     } else if (!f.word && a.splat == 0) {
+      // 实参以参数表字面量起头：整个实参值交读取器读，表之后表达式没结束
+      // （`[…] + x`、`.concat(x)`）由读取器按展开交 [_judgeOpaque]（[_listTail]），
+      // 不是读到闭括号就放行。
       final RegExpMatch? list = RegExp(
         r'^(?:const\s*|&\s*|vec!\s*|&\s*vec!\s*)?(?:<String>\s*)?\[',
       ).firstMatch(a.value);
@@ -2686,11 +2833,27 @@ final RegExp _inertKey = RegExp(
   r'^(?:user\.(?:name|email)|commit\.gpgsign|safe\.directory'
   r'|core\.(?:autocrlf|symlinks|trustctime|longpaths|quotepath|protectntfs)'
   r'|http\.(?:lowspeedlimit|lowspeedtime)|receive\.autogc'
-  r'|protocol\.file\.allow|fetch\.negotiationalgorithm'
+  // 单个传输的开关（always / never / user）；`ext` 传输会执行命令，开它不算无害
+  // （只认关掉，见 [_inertOnlyAs]）。
+  r'|protocol\.(?!ext\.)[\w+-]+\.allow|fetch\.negotiationalgorithm'
   r'|uploadpack\.(?:allowreachablesha1inwant|allowanysha1inwant|allowfilter)'
-  r'|merge\.\S+\.name)$',
+  r'|merge\.\S+\.name'
+  // URL 改写：值是另一个 URL，git 只拿它去连。能执行命令的 `ext::` 传输要另开
+  // `protocol.ext.allow`（不在这里，照样当命令判）。
+  r'|url\.\S+\.(?:insteadof|pushinsteadof))$',
   caseSensitive: false,
 );
+
+/// 只在取某个值时才无害的键（键名小写 → 值必须整串符合的形状，值要是字面量）：
+/// 关掉 / 清空是无害的，打开 / 设成别的就可能让 git 执行东西，照样当命令判。
+///  - `protocol.allow` 是没单独设开关的传输的默认策略，`always` 会连 `ext`（执行
+///    命令的传输）一起打开；`protocol.ext.allow` 同理。只认 `never`。
+///  - `credential.helper` 的值是要执行的助手；空值清空助手列表，什么也不执行。
+final Map<String, RegExp> _inertOnlyAs = <String, RegExp>{
+  'protocol.allow': RegExp(r'^never$'),
+  'protocol.ext.allow': RegExp(r'^never$'),
+  'credential.helper': RegExp(r'^$'),
+};
 
 /// 引入别的配置文件的键：被引入的文件里能定义驱动 / 别名，扫描看不到。
 final RegExp _includeKey = RegExp(
@@ -2700,6 +2863,22 @@ final RegExp _includeKey = RegExp(
 
 /// 长得像 git 配置键（`节.键`、`节.子节.键`）。
 final RegExp _gitKeyShape = RegExp(r'^[A-Za-z][\w-]*\.\S+$');
+
+/// 键的原文 [text] → 按它判白名单 / 命令的键名；认不出返回 null。字面量就是它
+/// 本身（要长得像键，[_gitKeyShape]）。不是字面量时只认子节来自变量 / 插值、节名
+/// 与键名都是字面量的写法（`url.${u}.insteadOf`）：git 按第一个点与最后一个点切
+/// 出节名与键名，子节只是名字，键的语义由节名 + 键名定，记成 `节.*.键`
+/// （`url.*.insteadOf`）照常判——`merge.*.driver` 照样当命令。节名或键名来自变量
+/// 的看不出是什么键，返回 null。
+String? _configKeyName(String text, {required bool literal}) {
+  if (literal && !RegExp(r'[$`{}()@]').hasMatch(text)) {
+    return _gitKeyShape.hasMatch(text) ? text : null;
+  }
+  final RegExpMatch? m = RegExp(
+    r'^([A-Za-z][\w-]*)\.(.+)\.([A-Za-z][\w-]*)$',
+  ).firstMatch(text);
+  return m == null ? null : '${m.group(1)}.*.${m.group(3)}';
+}
 
 /// 一处 git 配置写入（持久 `git config`、单次 `git -c` 或环境注入）。
 class GitConfigWrite {
@@ -2758,6 +2937,8 @@ GitConfigVerdict judgeGitConfigWrites(
     if (_includeKey.hasMatch(w.key)) {
       v.problems.add('${w.key} 引入别的配置文件，里面能定义驱动 / 别名而扫描看不到：${w.line}');
     } else if (_inertKey.hasMatch(w.key) ||
+        (w.value != null &&
+            (_inertOnlyAs[w.key.toLowerCase()]?.hasMatch(w.value!) ?? false)) ||
         (reviewed[w.key.toLowerCase()]?.hasMatch(w.rawValue ?? '') ?? false)) {
       continue;
     } else if (w.value == null) {
@@ -2912,8 +3093,13 @@ void _addInline(
   required GitConfigScan scan,
 }) {
   final int eq = text.indexOf('=');
-  final String key = eq < 0 ? text : text.substring(0, eq);
-  if (!_gitKeyShape.hasMatch(key) || RegExp(r'[$`{}()@]').hasMatch(key)) {
+  // [literal] 说的是整个 `键=值`：值里有插值时键照样可以是字面量；没有 `=` 时
+  // 整段都是键，按它判。
+  final String? key = _configKeyName(
+    eq < 0 ? text : text.substring(0, eq),
+    literal: literal || eq >= 0,
+  );
+  if (key == null) {
     scan.problems.add('认不出 git -c 的键名：$line');
     return;
   }
@@ -3150,8 +3336,8 @@ final RegExp _psGitBeforeArray = RegExp(
 /// [at] 处的元素是不是 git 命令行里子命令或全局选项的位置：所在参数表交给
 /// git（表前紧挨着 git 调用，或表的第一个元素就是 `'git'`），且它前面只有 git
 /// 的全局选项（`git ls-files -c` 的 `-c` 是子命令选项，不算）。
-bool _atGitTopLevel(String src, int at) {
-  final int open = _gitListOpen(src, at);
+bool _atGitTopLevel(String src, List<bool> nonCode, int at) {
+  final int open = _gitListOpen(src, nonCode, at);
   if (open < 0) return false;
   final (List<_Element> els, int sub) = _gitSubcommandAt(src, open);
   final int i = els.indexWhere((_Element e) => e.start >= at);
@@ -3194,21 +3380,17 @@ bool _gitVariadicCall(String src, int open, int at) {
 
 /// [at] 所在参数表的开括号偏移（Dart / JS / Python / Rust 的 `[`、PowerShell
 /// `@(` 的 `(`、名字带 git 的变参调用的 `(`）；表不是交给 git 的就返回 -1。
-int _gitListOpen(String src, int at) {
+///
+/// 往回找时字符串与注释按 [_nonCodeMask] 的词法遮罩 [nonCode] 整段跳过（转义
+/// 引号、另一种引号里的同种引号都由它处理），不另配一套引号；插值 `${…}` 是代码，
+/// 它的花括号按嵌套配（`}` 进一层、`{` 出一层），不会停在 `${` 上。
+int _gitListOpen(String src, List<bool> nonCode, int at) {
   int depth = 0;
   int open = -1;
   for (int i = at - 1; i >= 0 && at - i < 2000; i--) {
+    if (nonCode[i]) continue;
     final String c = src[i];
-    if (c == "'" || c == '"') {
-      // 往回整段跳过同一行里的字符串字面量：插值 `'--git-dir=${d}'` 里的括号
-      // 不是参数表的括号（否则停在 `${` 上，后面的展开 / config 没人读）。
-      final int q = src.lastIndexOf(c, i - 1);
-      if (q >= 0 && !src.substring(q, i).contains('\n')) {
-        i = q;
-        continue;
-      }
-    }
-    if (c == ']' || c == ')') depth++;
+    if (c == ']' || c == ')' || c == '}') depth++;
     if (c == '(' && depth == 0 && i > 0 && src[i - 1] == '@') {
       final String before = src.substring(i < 201 ? 0 : i - 201, i - 1);
       return _psGitBeforeArray.hasMatch(before) ? i : -1;
@@ -3237,7 +3419,7 @@ bool _isGitList(String src, int open) {
   final String before = src.substring(open < 200 ? 0 : open - 200, open);
   return _gitCallBeforeList.hasMatch(before) ||
       RegExp(
-            r'''\s*['"]git(?:\.exe)?['"]\s*,''',
+            r'''\s*['"]git(?:\.exe)?['"]\s*[,\]]''',
           ).matchAsPrefix(src, open + 1) !=
           null;
 }
@@ -3302,23 +3484,107 @@ int _subcommandIndex(
 /// [_scanOpaqueArgSources] 找到的）与绑到包装被转发形参上的表
 /// （[_scanWrapperCalls]）都只经这里读，判据只有一套；同一张表只读一次。
 /// 表没有闭合（读不出元素）判红。
+///
+/// git 收到的是整个表达式，不只是这张表：表的闭括号之后表达式还没结束（`+ x`、
+/// `.concat(x)`、`..addAll(x)`、PowerShell `@(…)` 后面同一行的更多参数，见
+/// [_listTail]），后面那段按展开处理——接在表的元素之后，交 [_judgeOpaque] 判
+/// （`+ args` 这类转发的是自己的形参、所在函数名字带 git 才放行，别的一律红）。
 void _readGitList(String src, int open, GitConfigScan scan) {
   if (!scan._listsRead.add(open)) return;
-  if (!_closes(src, open)) {
+  final int close = _closeOf(src, open);
+  if (close < 0) {
     scan.problems.add('参数表没有闭合，读不出 git 收到什么：${_lineAt(src, open)}');
     return;
   }
   final bool ps = _isPsArray(src, open);
+  final bool call = src[open] == '(' && !ps;
+  final _Element? tail = call ? null : _listTail(src, close, ps: ps);
   _readGitArgs(
     src,
-    _elementsFrom(src, open + 1, 64, newlineSeparates: ps),
+    <_Element>[
+      ..._elementsFrom(src, open + 1, 64, newlineSeparates: ps),
+      if (tail != null) tail,
+    ],
     scan,
-    leadArg: src[open] == '(' && !ps,
+    leadArg: call,
   );
 }
 
-/// [open] 处的 `(` / `[` 有配对的闭括号（各种括号按嵌套配，引号里的不算）。
-bool _closes(String src, int open) {
+/// [close] 处闭合的参数表（`[…]` 或 PowerShell 的 `@(…)`）之后，git 收到的表达式
+/// 还没结束时，把后面那段当成一个展开元素返回（文本 `*名字`，认得出转发的是哪个
+/// 变量时带名字，否则只有 `*`）；表达式到此为止返回 null。
+///
+/// 结束：后面紧跟 `,` `)` `]` `}` `;`、文件末尾，或换行后是新语句（标识符 / 引号
+/// 起头，且不是 Python 续写表达式的关键字）；注释跳过。确实不改内容的写法显式列
+/// 出（[_noOpListSuffix]），照样算结束。其余一律算没结束（fail-closed）。认得出
+/// 名字的只有整段就是 `+ x`（含 `+ list(x)` / `+ tuple(x)`）、`.concat(x)`、
+/// `..addAll(x)`。PowerShell 是命令模式：`@(…)` 后面同一行除了重定向、管道、
+/// `;`、闭括号与注释，都是交给 git 的更多参数。
+_Element? _listTail(String src, int close, {required bool ps}) {
+  int at = close + 1;
+  if (ps) {
+    final RegExp end = RegExp(
+      r'[ \t]*(?:[1-6*]?>>?(?:&[1-6]|[ \t]*[^\s|;)}#]+)[ \t]*)*'
+      r'(?:$|\r?\n|[|;)}#])',
+      multiLine: true,
+    );
+    if (end.matchAsPrefix(src, at) != null) return null;
+    while (at < src.length && ' \t'.contains(src[at])) {
+      at++;
+    }
+    return _Element('*', literal: false, start: at);
+  }
+  while (true) {
+    final Match? m = _noOpListSuffix.matchAsPrefix(src, at);
+    if (m == null) break;
+    at = m.end;
+  }
+  if (_expressionEndsAt(src, at)) return null;
+  while (at < src.length && ' \t\r\n'.contains(src[at])) {
+    at++;
+  }
+  final Match? fwd = RegExp(
+    r'(?:\+\s*(?:(?:list|tuple)\(\s*([A-Za-z_]\w*)\s*\)|([A-Za-z_]\w*))'
+    r'|\.concat\(\s*([A-Za-z_]\w*)\s*\)|\.\.addAll\(\s*([A-Za-z_]\w*)\s*\))',
+  ).matchAsPrefix(src, at);
+  final String? name = fwd != null && _expressionEndsAt(src, fwd.end)
+      ? fwd.group(1) ?? fwd.group(2) ?? fwd.group(3) ?? fwd.group(4)
+      : null;
+  return _Element('*${name ?? ''}', literal: false, start: at);
+}
+
+/// 参数表闭括号之后确实不改变内容、照样算表达式结束的写法：Rust 的整段切片
+/// `&[…][..]`。新的写法要放行就显式加在这里。
+final RegExp _noOpListSuffix = RegExp(r'\[\s*\.\.\s*\]');
+
+/// [i] 处起（跳过空白与注释）这个表达式已经结束（规则见 [_listTail]）。
+bool _expressionEndsAt(String src, int i) {
+  bool newline = false;
+  while (i < src.length) {
+    final String c = src[i];
+    if (' \t\r\n'.contains(c)) {
+      if (c == '\n') newline = true;
+      i++;
+      continue;
+    }
+    if (src.startsWith('//', i) ||
+        (c == '#' && (i == 0 || ' \t\n'.contains(src[i - 1])))) {
+      final int nl = src.indexOf('\n', i);
+      i = nl < 0 ? src.length : nl;
+      continue;
+    }
+    break;
+  }
+  if (i >= src.length || ',)]};'.contains(src[i])) return true;
+  return newline &&
+      (RegExp(r'[\w$@]').hasMatch(src[i]) || "'\"".contains(src[i])) &&
+      RegExp(r'(?:if|else|for|and|or|in|not|is)\b').matchAsPrefix(src, i) ==
+          null;
+}
+
+/// [open] 处的 `(` / `[` 配对的闭括号偏移（各种括号按嵌套配，引号里的不算），
+/// 配不上返回 -1。
+int _closeOf(String src, int open) {
   int depth = 0;
   String? quote;
   for (int i = open; i < src.length; i++) {
@@ -3337,10 +3603,10 @@ bool _closes(String src, int open) {
       depth++;
     } else if (')]}'.contains(c)) {
       depth--;
-      if (depth == 0) return true;
+      if (depth == 0) return i;
     }
   }
-  return false;
+  return -1;
 }
 
 /// 读包装调用 `(` 在 [open] 的实参表里、从 [from] 起的位置实参：变参包装把
@@ -3428,23 +3694,27 @@ String _lineAt(String src, int at) {
 /// 别的程序（ffmpeg 的 `-c copy`、fushi_server 的 `-c <配置文件>`）或落在子命令
 /// 之后（`git ls-files -c`）都不算。
 void _scanArgLists(String src, GitConfigScan scan) {
+  final List<bool> nonCode = _nonCodeMask(src);
   // PowerShell 的 `@( … )` 数组元素也可以换行分隔（不写逗号）。
   for (final RegExpMatch m in RegExp(
     r'''(['"])(config|-c|--config-env)\1(?=[ \t]*(?:,|\r?\n))''',
   ).allMatches(src)) {
     final String line = _lineAt(src, m.start);
-    if (line.startsWith('//') || !_atGitTopLevel(src, m.start)) continue;
-    _readGitList(src, _gitListOpen(src, m.start), scan);
+    if (line.startsWith('//') || !_atGitTopLevel(src, nonCode, m.start)) {
+      continue;
+    }
+    _readGitList(src, _gitListOpen(src, nonCode, m.start), scan);
   }
 }
 
-/// git 的整份参数表来自变量：`Process.runSync('git', args)`、
-/// `spawnSync('git', args)`、`runProcess(gitExe, args)`、Python 的
-/// `["git"] + args` / `["git", "-C", d] + args`。`ProcessException('git', args, …)`
-/// 只是报错对象，不起进程。
+/// git 的整份参数表来自参数表字面量以外的表达式：`Process.runSync('git', args)`、
+/// `spawnSync('git', args)`、`runProcess(gitExe, args)`、`('git', a + b)`、
+/// `('git', f(x))`。`ProcessException('git', args, …)` 只是报错对象，不起进程。
+/// 参数表字面量（`[…]`、`<String>[…]`、`const […]`、`&[…]`、`vec![…]`）不在这里：
+/// 它由 [_readGitList] 读，表之后表达式没结束（`["git"] + args`、
+/// `<String>['-C', d] + extra`）也由它按展开判（[_listTail]）。
 final RegExp _gitArgsFromVariable = RegExp(
-  r'''(?<!ProcessException)\(\s*(?:['"]git(?:\.exe)?['"]|\w*[gG]it(?:Exe|Executable|Bin)\b)\s*,\s*(?:\.\.\.|\*)?(?=[A-Za-z_][\w.]*\s*[,)])'''
-  r'''|\[\s*['"]git(?:\.exe)?['"][^\[\]\n]*\]\s*\+\s*(?=\S)''',
+  r'''(?<!ProcessException)\(\s*(?:['"]git(?:\.exe)?['"]|\w*[gG]it(?:Exe|Executable|Bin)\b)\s*,\s*(?:\.\.\.|\*)?(?!\s|const\b|&|vec!|<\w+>|\[|r?['"]|\))(?=\S)''',
 );
 
 /// 参数表里在 git 子命令位置之前的展开：`["git", *args]`、`['git', ...rest]`、
@@ -3469,7 +3739,12 @@ String _spanLine(String src, int from, int to) {
 /// 按 [_judgeOpaque] 判：只有名字带 git 的函数把自己的形参原样转给 git 才放行
 /// （它的调用点照常按参数表扫），不逐文件登记。
 void _scanOpaqueArgSources(String src, GitConfigScan scan) {
-  final RegExp ident = RegExp(r'(?:list\(|tuple\()?([A-Za-z_]\w*)');
+  final List<bool> nonCode = _nonCodeMask(src);
+  // 整个实参就是一个名字（`args`、`list(args)`）才认得出转发的是哪个变量；
+  // `a + b`、`f(x)`、`self.args` 认不出，按不透明的内容判。
+  final RegExp ident = RegExp(
+    r'(?:list\(|tuple\()?([A-Za-z_]\w*)\)?(?=\s*[,)])',
+  );
   for (final RegExpMatch m in _gitArgsFromVariable.allMatches(src)) {
     final String line = _spanLine(src, m.start, m.end);
     if (line.startsWith('//') || line.startsWith('#')) continue;
@@ -3510,8 +3785,10 @@ void _scanOpaqueArgSources(String src, GitConfigScan scan) {
   for (final RegExpMatch m in _spreadElement.allMatches(src)) {
     final String line = _lineAt(src, m.start);
     if (line.startsWith('//') || line.startsWith('#')) continue;
-    if (_insideQuotes(src, m.start) || !_atGitTopLevel(src, m.start)) continue;
-    _readGitList(src, _gitListOpen(src, m.start), scan);
+    if (_insideQuotes(src, m.start) || !_atGitTopLevel(src, nonCode, m.start)) {
+      continue;
+    }
+    _readGitList(src, _gitListOpen(src, nonCode, m.start), scan);
   }
   // 子命令位置上是变量（`['git', sub, '-z', *args]` 的 `sub`、
   // `<String>[cmd, ...rest]`）：子命令本身看不出来（可能就是 `config`）。按同一条
@@ -3570,17 +3847,17 @@ void _scanConfigElements(
     write = false;
   }
   if (!write) return;
-  if (j >= els.length ||
-      !els[j].literal ||
-      !_gitKeyShape.hasMatch(els[j].text)) {
+  final String? key = j < els.length
+      ? _configKeyName(els[j].text, literal: els[j].literal)
+      : null;
+  if (key == null) {
     scan.problems.add('认不出 git config 的键名：$line');
     return;
   }
-  final _Element key = els[j];
   final bool hasValue = j + 1 < els.length;
   scan.writes.add(
     GitConfigWrite(
-      key.text,
+      key,
       hasValue && els[j + 1].literal ? els[j + 1].text : null,
       line,
       rawValue: hasValue ? els[j + 1].text : null,
@@ -3588,17 +3865,21 @@ void _scanConfigElements(
   );
 }
 
-/// 读赋值右边的一个值：带引号就到配对引号，否则到空白 / 分隔符。
+/// 读赋值右边的一个值：带引号就按 [_lexString]（与 [_nonCodeMask] 同一个词法）
+/// 读到配对引号——插值 `'url.${f('x')}.y'` 里的引号不是字符串的结尾；否则到空白
+/// / 分隔符。引号里带 `$` / 反引号的不算字面量（Dart / JS 的插值；shell 单引号
+/// 里的 `$` 也一并当不透明，宁可红）。
 _Element _assignedValue(String src, int at) {
   if (at >= src.length) return const _Element('', literal: false);
   final String c = src[at];
   if (c == "'" || c == '"') {
-    final int end = src.indexOf(c, at + 1);
-    final String text = src.substring(at + 1, end < 0 ? src.length : end);
-    return _Element(
-      text,
-      literal: end >= 0 && (c == "'" || !RegExp(r'[$`]').hasMatch(text)),
-    );
+    final int end = _lexString(src, at, <int>[]);
+    if (end < 0) {
+      return _Element(src.substring(at + 1), literal: false);
+    }
+    final int q = src.startsWith(c * 3, at) ? 3 : 1;
+    final String text = src.substring(at + q, end - q);
+    return _Element(text, literal: !RegExp(r'[$`]').hasMatch(text));
   }
   final Match? m = RegExp(r'''[^\s,;)}'"]*''').matchAsPrefix(src, at);
   final String text = m?.group(0) ?? '';
@@ -3667,13 +3948,20 @@ void _scanEnvInjection(String src, GitConfigScan scan) {
           v,
         ));
       default:
+        // 配置文件指向空设备：git 一份配置都不读，什么也定义不了。
+        if (m.group(1) != 'PARAMETERS' &&
+            v.literal &&
+            RegExp(r'^(?:/dev/null|NUL)$').hasMatch(v.text)) {
+          continue;
+        }
         scan.problems.add(
           'GIT_CONFIG_${m.group(1)} 换掉 / 塞进整份 git 配置，扫描看不到里面定义了什么：$line',
         );
     }
   }
-  for (final (String n, int at, _Element key, String line) in keys) {
-    if (!key.literal || !_gitKeyShape.hasMatch(key.text)) {
+  for (final (String n, int at, _Element raw, String line) in keys) {
+    final String? key = _configKeyName(raw.text, literal: raw.literal);
+    if (key == null) {
       scan.problems.add('认不出 GIT_CONFIG_KEY_$n 的键名：$line');
       continue;
     }
@@ -3683,7 +3971,7 @@ void _scanEnvInjection(String src, GitConfigScan scan) {
         .firstOrNull;
     scan.writes.add(
       GitConfigWrite(
-        key.text,
+        key,
         v != null && v.$2.literal ? v.$2.text : null,
         line,
         rawValue: v?.$2.text,
@@ -3755,7 +4043,28 @@ final RegExp _gitDirFileLine = RegExp(
 /// 行原文 → 理由）。`--git-dir` / `--git-common-dir` 取目录再拼 `hooks` /
 /// `config` 是本仓真实在用的写法，判据按机制，个别核过的放这里。
 const Map<String, Map<String, String>> _reviewedGitDirLines =
-    <String, Map<String, String>>{};
+    <String, Map<String, String>>{
+      // 测试夹具里一段 workflow YAML 的注释，说的是 checkout 不把 token 持久化进
+      // git 配置文件；不是路径。
+      // 键与行原文逐字相同；`.git` 与 `/config` 拆成两段相邻字面量，免得本文件
+      // 这几行自己被同一条规则扫到。
+      'fushi/test/tools/ci_independent_checks_guard_test.dart':
+          <String, String>{
+            r"'        # 本 job 的 token 能写：不把它留在 .git"
+                    r"/config（规则 4，checkout 持久化）。\n'":
+                'YAML 夹具里的注释文字',
+          },
+      // 守卫报给人看的说明文字，提到 checkout 会把 token 留在 git 配置文件里；
+      // 本文件只读 workflow，不碰任何 git 目录。
+      'fushi/tool/test_flow/ci_step_independence.dart': <String, String>{
+        "'只用 token 拉代码；持久化进 .git"
+                "/config 的凭据按「checkout 持久化」另算',":
+            '报错说明文字',
+        "'token 留在 .git"
+                "/config）';":
+            '报错说明文字',
+      },
+    };
 
 /// 直接碰 git 钩子目录或 git 配置文件的地方（绕过 `git config` 与 install.sh）：
 ///  - 同一文件里既取了 git 目录（[_gitDirAccess]），又出现 `hooks` 路径段
