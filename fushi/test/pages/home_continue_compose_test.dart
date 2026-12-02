@@ -99,7 +99,6 @@ HomeContinueInputs _inputs({
     memberSortIndex: const <String, int>{},
   ),
   videoWatchAtByUid: watchAt,
-  videoDurationMsOf: (_) => null,
   localMediaServerItemKeyOf: (_) => null,
   games: games,
   remote: remote,

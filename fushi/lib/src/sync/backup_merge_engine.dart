@@ -287,7 +287,12 @@ class BackupMergeEngine {
       // always merge the grouping itself; orphan members are kept and folded in
       // the UI. Self-guards against missing src tables (pre-migration backups).
       await _mergeMediaCollections();
-      if (_wants('progress')) await _mergeReaderPositions();
+      if (_wants('progress')) {
+        await _mergeReaderPositions();
+        // 排在 [_insertMissingVideoBooks] 之后：新插入的视频行由触发器建了零值进度
+        // 行，这里按戳盖上备份里的断点 / 看完标记。
+        await _mergeVideoProgress();
+      }
       // v105：Profile 先于统计并入——段 / 游玩会话按 Profile **名字**落到本机
       // 同名 Profile，src 独有的 Profile 得先按名建出来，统计才有归属可落。
       await _mergeProfilesAndChildren();
@@ -932,9 +937,11 @@ class BackupMergeEngine {
   /// carried.
   /// A local-file video whose file never travelled is skipped so it never lands
   /// as a dead "empty video" shell that can't play (TODO-1261). `video_books`
-  /// has no autoincrement id (PK is `book_uid`), so every column travels —
+  /// has no autoincrement id (PK is `book_uid`), so its columns travel as-is —
   /// except `source_id`, an integer FK into the device-local `media_sources`,
   /// which is remapped by source identity ([_buildSourceIdMap], BUG-5392).
+  /// The playback progress is NOT on this row (第 3 批 H1：`video_progress`）：
+  /// it merges under the progress category in [_mergeVideoProgress].
   Future<void> _insertMissingVideoBooks() async {
     await _assertIntegerForeignKeysRemapped(
       'video_books',
@@ -1384,6 +1391,111 @@ class BackupMergeEngine {
       'WHERE EXISTS (SELECT 1 FROM $_srcAlias.reader_positions AS s '
       'WHERE $_srcBookUidRekey = reader_positions.book_uid '
       'AND ${_srcStampNewer('s.updated_at', 'reader_positions.updated_at')})',
+    );
+  }
+
+  /// 视频进度（第 3 批 H1，`video_progress`）按 `(video_uid, episode_index)` 合并。
+  ///
+  /// 断点按 `position_at`、看完标记按 `completed_stamp_at` 各自 LWW，与
+  /// `VideoProgressStore.mergePosition` / `mergeCompleted` 同一口径：严格较新者胜；
+  /// 断点平局取较大位置（戳不动）。比较用 [_srcStampNewer] 的可信戳，落地戳截到
+  /// [_landedStamp]。播放时刻（`played_at`）随断点走：src 断点胜出就连同它的播放时刻
+  /// 一起落（截到同一未来余量），平局不动——与 `VideoProgressStore.mergeFrom` 同口径，
+  /// 合集续播锚点不会因合并错位（BUG-1542）。片长是文件事实，本机未知时补上。
+  ///
+  /// 只并「能落到本机的」进度：src 里有视频行的 uid（本地视频）要本机也有这行视频
+  /// （[_insertMissingVideoBooks] 没落下来的视频不留孤儿进度）；src 里没有视频行的
+  /// uid 是远端条目，照并。
+  ///
+  /// [_fillMissingOnly]：只补缺——本机没有的行插入，本机「空白」的行（触发器建的
+  /// 零值行：无断点、无播放时刻、无看完标记、两个戳都是 0）按 src 整行补上，其余既有行
+  /// 不动。
+  Future<void> _mergeVideoProgress() async {
+    const String match =
+        's.video_uid = video_progress.video_uid '
+        'AND s.episode_index = video_progress.episode_index';
+    final String eligible =
+        '(NOT EXISTS (SELECT 1 FROM $_srcAlias.video_books AS sb '
+        'WHERE sb.book_uid = s.video_uid) '
+        'OR EXISTS (SELECT 1 FROM video_books AS tb '
+        'WHERE tb.book_uid = s.video_uid))';
+    String fromSrc(String expr) =>
+        '(SELECT $expr FROM $_srcAlias.video_progress AS s WHERE $match)';
+    final String landedPositionAt = _landedStamp('s.position_at');
+    final String landedCompletedStamp = _landedStamp('s.completed_stamp_at');
+    final String landedPlayedAt = _landedStamp('s.played_at');
+
+    await _db.customStatement(
+      'INSERT INTO video_progress (video_uid, episode_index, position_ms, '
+      'position_at, played_at, duration_ms, completed_at, completed_stamp_at) '
+      'SELECT s.video_uid, s.episode_index, s.position_ms, $landedPositionAt, '
+      '$landedPlayedAt, s.duration_ms, s.completed_at, $landedCompletedStamp '
+      'FROM $_srcAlias.video_progress AS s '
+      'WHERE NOT EXISTS (SELECT 1 FROM video_progress AS t '
+      'WHERE t.video_uid = s.video_uid AND t.episode_index = s.episode_index) '
+      'AND $eligible',
+    );
+
+    if (_fillMissingOnly) {
+      await _db.customStatement(
+        'UPDATE video_progress SET '
+        'position_ms = ${fromSrc('s.position_ms')}, '
+        'position_at = ${fromSrc(landedPositionAt)}, '
+        'played_at = ${fromSrc(landedPlayedAt)}, '
+        'duration_ms = COALESCE(duration_ms, ${fromSrc('s.duration_ms')}), '
+        'completed_at = ${fromSrc('s.completed_at')}, '
+        'completed_stamp_at = ${fromSrc(landedCompletedStamp)} '
+        'WHERE position_ms = 0 AND position_at = 0 AND played_at IS NULL '
+        'AND completed_at IS NULL AND completed_stamp_at = 0 '
+        'AND EXISTS (SELECT 1 FROM $_srcAlias.video_progress AS s '
+        'WHERE $match AND $eligible)',
+      );
+      return;
+    }
+
+    // 断点：src 严格较新 → 位置、戳与播放时刻一起落。
+    await _db.customStatement(
+      'UPDATE video_progress SET '
+      'position_ms = ${fromSrc('s.position_ms')}, '
+      'position_at = ${fromSrc(landedPositionAt)}, '
+      'played_at = ${fromSrc(landedPlayedAt)} '
+      'WHERE EXISTS (SELECT 1 FROM $_srcAlias.video_progress AS s '
+      'WHERE $match AND $eligible '
+      'AND ${_srcStampNewer('s.position_at', 'video_progress.position_at')})',
+    );
+    // 断点平局：取较大位置，戳不动（newestVideoPosition 的平局规则）。
+    final String trustedSrcAt = trustedStoredSyncStampSql(
+      's.position_at',
+      nowMs: _nowMs,
+    );
+    final String trustedTargetAt = trustedStoredSyncStampSql(
+      'video_progress.position_at',
+      nowMs: _nowMs,
+    );
+    await _db.customStatement(
+      'UPDATE video_progress SET position_ms = ${fromSrc('s.position_ms')} '
+      'WHERE EXISTS (SELECT 1 FROM $_srcAlias.video_progress AS s '
+      'WHERE $match AND $eligible AND $trustedSrcAt = $trustedTargetAt '
+      'AND s.position_ms > video_progress.position_ms)',
+    );
+    // 看完标记（含显式取消）：src 的标记戳严格较新 → 看完时刻与戳一起落。
+    final String completedNewer = _srcStampNewer(
+      's.completed_stamp_at',
+      'video_progress.completed_stamp_at',
+    );
+    await _db.customStatement(
+      'UPDATE video_progress SET '
+      'completed_at = ${fromSrc('s.completed_at')}, '
+      'completed_stamp_at = ${fromSrc(landedCompletedStamp)} '
+      'WHERE EXISTS (SELECT 1 FROM $_srcAlias.video_progress AS s '
+      'WHERE $match AND $eligible AND $completedNewer)',
+    );
+    // 片长：文件事实，本机未知时补上。
+    await _db.customStatement(
+      'UPDATE video_progress SET duration_ms = ${fromSrc('s.duration_ms')} '
+      'WHERE duration_ms IS NULL '
+      'AND EXISTS (SELECT 1 FROM $_srcAlias.video_progress AS s '
+      'WHERE $match AND $eligible AND s.duration_ms IS NOT NULL)',
     );
   }
 

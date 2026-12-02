@@ -23,6 +23,8 @@ import 'helpers/observe_capture.dart' show observeScreenshotDir;
 import 'support/test_app_launcher.dart';
 import 'test_helpers.dart';
 
+import '../test/helpers/video_progress_seed.dart';
+
 /// Real disc VM + native overlay + production video page, never mocked mpv.
 /// Run through tool/run_windows_itest.ps1 with these -DartDefine values:
 /// FUSHI_BLURAY_MENU_ROOT: playable disc root (containing BDMV).
@@ -112,9 +114,9 @@ void main() {
           bookUid: Value(uid),
           title: const Value('BD menu integration fixture'),
           videoPath: Value(entryPath),
-          lastPositionMs: const Value(resumeSentinel),
         ),
       );
+      await seedVideoProgress(db, uid, positionMs: resumeSentinel);
       if (verifyTracks) {
         expect(
           entry,

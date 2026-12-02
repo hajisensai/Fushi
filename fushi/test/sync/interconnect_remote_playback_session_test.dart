@@ -25,6 +25,8 @@ import 'package:path/path.dart' as p;
 import '../helpers/interconnect_legacy_host_scope.dart';
 import '../support/app_host_test_assembly.dart';
 
+import '../helpers/video_progress_fields.dart';
+
 FushiDatabase _memDb() =>
     FushiDatabase.forTesting(DatabaseConnection(NativeDatabase.memory()));
 
@@ -144,8 +146,8 @@ void main() {
       );
 
   Future<void> setLocal(String uid, int pos, int at) async {
-    await clientDb.setPrefTyped<int>(videoRemotePositionPrefKey(uid), pos);
-    await clientDb.setPrefTyped<int>(videoRemotePositionAtPrefKey(uid), at);
+    await setTestVideoPositionMs(clientDb, uid, pos);
+    await setTestVideoPositionAt(clientDb, uid, at);
   }
 
   Future<PlaybackPosition> local(String uid) => videoSync().localPosition(uid);
@@ -299,25 +301,13 @@ void main() {
         );
     await host.putVideoPosition(_videoUid, 10000, now - 120000);
     await hookSync.recordBaseline(_videoUid, 10000);
-    await hookDb.setPrefTyped<int>(
-      videoRemotePositionPrefKey(_videoUid),
-      10000,
-    );
-    await hookDb.setPrefTyped<int>(
-      videoRemotePositionAtPrefKey(_videoUid),
-      now - 5000,
-    );
+    await setTestVideoPositionMs(hookDb, _videoUid, 10000);
+    await setTestVideoPositionAt(hookDb, _videoUid, now - 5000);
     await host.putVideoPosition(_videoUid, 30000, now - 60000);
     // 本机播放器恰在落地前写进 50000（比较后写入的那一刻）。
     hookDb.beforeCas = () async {
-      await hookDb.setPrefTyped<int>(
-        videoRemotePositionPrefKey(_videoUid),
-        50000,
-      );
-      await hookDb.setPrefTyped<int>(
-        videoRemotePositionAtPrefKey(_videoUid),
-        now,
-      );
+      await setTestVideoPositionMs(hookDb, _videoUid, 50000);
+      await setTestVideoPositionAt(hookDb, _videoUid, now);
     };
     final InterconnectRemotePlaybackSession hookSession =
         InterconnectRemotePlaybackSession(db: hookDb, backend: backend);
@@ -451,6 +441,10 @@ void main() {
 }
 
 /// 在「比较后写入」之前插一段写入的数据库（模拟本机播放器恰在落地前写断点）。
+///
+/// 第 3 批 H1 起视频的比较后写入是 `VideoProgressStore.putPositionIfStampUnchanged`：
+/// 一个事务里重读戳、比较、写入。判定（读本机 / host / 基线）不开事务，所以判定之后
+/// 第一次开的事务就是这次比较后写入；钩子插在这个事务里、比较之前执行。
 class _CasHookDb extends FushiDatabase {
   _CasHookDb() : super.forTesting(DatabaseConnection(NativeDatabase.memory()));
 
@@ -458,19 +452,19 @@ class _CasHookDb extends FushiDatabase {
   int casCalls = 0;
 
   @override
-  Future<bool> runIfIntPrefUnchanged({
-    required String stampKey,
-    required int expectedStamp,
-    required Future<void> Function() write,
-  }) async {
-    casCalls++;
+  Future<T> transaction<T>(
+    Future<T> Function() action, {
+    bool requireNew = false,
+  }) {
     final Future<void> Function()? hook = beforeCas;
+    if (hook == null) {
+      return super.transaction<T>(action, requireNew: requireNew);
+    }
     beforeCas = null;
-    if (hook != null) await hook();
-    return super.runIfIntPrefUnchanged(
-      stampKey: stampKey,
-      expectedStamp: expectedStamp,
-      write: write,
-    );
+    casCalls++;
+    return super.transaction<T>(() async {
+      await hook();
+      return action();
+    }, requireNew: requireNew);
   }
 }

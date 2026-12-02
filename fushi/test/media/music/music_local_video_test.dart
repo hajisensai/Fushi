@@ -187,7 +187,7 @@ void main() {
       expect(await ensureMusicVideoInVideoLibrary(db, path), uid);
       expect(await tagsOf(uid), isEmpty);
       expect(
-        (await db.select(db.videoBooks).get()).length,
+        (await db.select(db.videoBookEntries).get()).length,
         1,
         reason: '同一个文件只有一行',
       );
@@ -205,7 +205,7 @@ void main() {
       final String uid = await ensureMusicVideoInVideoLibrary(db, path);
       expect(uid, 'video/Song MV.mkv');
       expect(await tagsOf(uid), isEmpty);
-      expect((await db.select(db.videoBooks).get()).length, 1);
+      expect((await db.select(db.videoBookEntries).get()).length, 1);
     });
   });
 }

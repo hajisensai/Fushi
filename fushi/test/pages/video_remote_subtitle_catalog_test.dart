@@ -256,7 +256,7 @@ void main() {
     ).readAsStringSync();
 
     String loadRemoteEpisodeBody() {
-      final int start = page.indexOf('Future<void> _loadRemoteEpisode(');
+      final int start = page.indexOf('Future<void> _loadRemoteStream(');
       expect(start, greaterThanOrEqualTo(0));
       final int end = page.indexOf('_separatedAudio.runLoad', start);
       expect(end, greaterThan(start));
@@ -265,12 +265,22 @@ void main() {
 
     test('换集 / 重进从持久化重建本机档列表，不再清空了事；后端默认槽先清空', () {
       final String body = loadRemoteEpisodeBody();
-      expect(body, contains('_remoteSubtitlePath = null;'));
+      // 后端默认槽随新一程的本集状态（VideoEpisodeState）从空起，不再手写清空：换集
+      // 由 [_openRemoteEpisode] 开新一程再交给 [_loadRemoteStream]。
+      final int openAt = page.indexOf('Future<void> _openRemoteEpisode(');
+      expect(openAt, greaterThanOrEqualTo(0));
+      final int openEnd = page.indexOf('await _loadRemoteStream(', openAt);
+      expect(openEnd, greaterThan(openAt));
+      expect(
+        page.substring(openAt, openEnd),
+        contains('_episodeSlot.open(identity, exit: exit);'),
+      );
+      expect(body.contains('remoteSubtitlePath = null;'), isFalse);
       final String compact = body.replaceAll(RegExp(r'\s+'), '');
       const String restore =
-          'finalList<SubtitleSource>restoredLocalSubtitles=await_restoreRemoteLocalSubtitleFiles(index);';
-      const String staleGate = 'if(seq!=_episodeLoadSeq||!mounted)return;';
-      const String assign = '_importedSubtitleSources=restoredLocalSubtitles;';
+          'finalList<SubtitleSource>restoredLocalSubtitles=await_restoreRemoteLocalSubtitleFiles(identity.progressKey);';
+      const String staleGate = 'if(!seq.isCurrent||!mounted)return;';
+      const String assign = '.importedSubtitleSources=restoredLocalSubtitles;';
       final int restoreAt = compact.indexOf(restore);
       expect(restoreAt, greaterThanOrEqualTo(0), reason: '按本集持久化重建');
       // 作废门必须夹在 await 与落列表之间：快速连切时较早那集的 `File.exists` 可能晚回，
@@ -279,24 +289,24 @@ void main() {
       expect(gateAt, greaterThan(restoreAt));
       expect(compact.indexOf(assign, gateAt), greaterThan(gateAt));
       expect(
-        compact.contains('_importedSubtitleSources=await'),
+        compact.contains('.importedSubtitleSources=await'),
         isFalse,
         reason: '不得在集序号校验之前直接落列表',
       );
       expect(
-        body.contains('_importedSubtitleSources = const <SubtitleSource>[];'),
+        body.contains('.importedSubtitleSources = const <SubtitleSource>[];'),
         isFalse,
       );
     });
 
     test('重放上次选的本机档不写进后端默认槽（不再变成删不掉的「服务端字幕」行）', () {
       final String body = loadRemoteEpisodeBody();
-      expect(body.contains('_remoteSubtitlePath = persistedSub;'), isFalse);
+      expect(body.contains('remoteSubtitlePath = persistedSub;'), isFalse);
       // 唯一保留的写入点是后端默认字幕下载分支。
       expect(
-        '_remoteSubtitlePath = '.allMatches(body).length,
-        2,
-        reason: '一处起播清空 + 一处后端默认字幕下载',
+        'remoteSubtitlePath = '.allMatches(body).length,
+        1,
+        reason: '只有后端默认字幕下载这一处写入',
       );
       expect(body, contains('t.video_subtitle_restore_failed('));
     });

@@ -60,6 +60,7 @@ export 'src/database/sync_tombstone_kind.dart';
 export 'src/database/srs_rows.dart';
 export 'src/database/tables.dart';
 export 'src/database/tag_host_kind.dart';
+export 'src/database/video_book_entries_view.dart';
 export 'src/prefs/load_state.dart';
 export 'src/prefs/pref_key.dart';
 export 'src/prefs/prefs_core.dart';

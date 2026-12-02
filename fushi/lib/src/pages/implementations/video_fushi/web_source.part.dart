@@ -442,6 +442,7 @@ extension _VideoWebSource on _VideoFushiPageState {
       onPageLookup: _onWebPageLookup,
       hoverLookupModifier: () => ReaderFushiSource.instance.hoverLookupModifier,
       onSeekDone: (WebVideoSeekDone done) => _webPlatform?.applySeekDone(done),
+      onDocumentReady: () => _webPlatform?.applyDocumentReplaced(),
       onCommandFailed: (String command, String _) =>
           _webPlatform?.applyCommandFailed(command),
       onTrackFailed: _onWebTrackFailed,
@@ -499,7 +500,7 @@ extension _VideoWebSource on _VideoFushiPageState {
     }
     controller.setDelayMs(_delayMs);
     controller.setSecondaryDelayMs(_secondaryDelayMs);
-    controller.onPositionWrite = _persistWebPosition;
+    controller.onPositionWrite = _recordWebProgress;
     _titleNotifier.value = row.title;
     session.mainFrameUrl.addListener(_onWebNav);
     _rebuild(() {
@@ -555,12 +556,15 @@ extension _VideoWebSource on _VideoFushiPageState {
     }
   }
 
-  /// 进度写库：与本地书同一条 [_persistPosition]（lastPositionMs + 远端进度镜像 + 片长），
-  /// 但播放头不足 [kWebVideoMinPersistPositionMs] 不算「看过」（站点自己从片头起播 /
-  /// 片头广告，不能把已有进度抹成 0）。
-  Future<void> _persistWebPosition(String uid, int posMs) async {
-    if (posMs < kWebVideoMinPersistPositionMs) return;
-    await _persistPosition(uid, posMs);
+  /// 进度写库：与本地书同一个写入口 [_recordProgress]（断点 + 片长），按远端流的门槛
+  /// 记（[VideoProgressSource.remotePlayback]）：播放头近起点不算「看过」（站点自己从
+  /// 片头起播 / 片头广告，不能把已有进度抹成 0）。
+  Future<void> _recordWebProgress(String uid, int posMs) async {
+    await _recordProgress(
+      VideoProgressKey(uid),
+      posMs,
+      source: VideoProgressSource.remotePlayback,
+    );
   }
 
   /// 页面快照 → 播放器状态；换集 / 有无视频的切换驱动选轨、输入归属与布局。
@@ -720,6 +724,13 @@ extension _VideoWebSource on _VideoFushiPageState {
       return;
     }
     final VideoBookRow bound = row;
+    // 站内换到了另一集（落到另一本书上）：新一程，上一集还在途的任务（含各类任务票）
+    // 作废。网页档的断点由站点状态回调按书落（[_recordWebProgress]），旧一程没有要
+    // 另落的。
+    _episodeSlot.open(
+      _localEpisodeIdentity(bound.bookUid),
+      exit: const VideoEpisodeExit.discard(),
+    );
     _rebuild(() {
       _webEpisodeBookUid = bound.bookUid;
       _webBoundEpisodeUrl = url;

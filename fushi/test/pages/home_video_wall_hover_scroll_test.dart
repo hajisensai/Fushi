@@ -25,6 +25,8 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../helpers/fake_anki_repository.dart';
 import '../helpers/test_platform_services.dart';
 
+import '../helpers/video_progress_seed.dart';
+
 /// BUG-2124：视频墙格用鼠标滚轮滚动时，[FushiHoverLift] 的悬停放大残留在**已经
 /// 滚走的那张卡**上（用户原话「另一个地方的卡片呈现被鼠标选中的样式」）。
 ///
@@ -118,9 +120,9 @@ void main() {
           bookUid: Value<String>('video/w$i'),
           title: Value<String>('Wall Show $i'),
           videoPath: Value<String>('/abs/wall_$i.mp4'),
-          lastPositionMs: const Value<int>(60000),
         ),
       );
+      await seedVideoProgress(db, 'video/w$i', positionMs: 60000);
     }
   }
 

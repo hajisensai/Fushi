@@ -6,8 +6,10 @@ import 'package:test/test.dart';
 import 'package:fushi_engine/media/tracking/media_tracking_repository.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/privacy/media_privacy.dart';
-import 'package:fushi/src/media/video/video_duration_pref.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
+
+import '../../helpers/video_progress_seed.dart';
+import '../../helpers/video_progress_fields.dart';
 
 void main() {
   late FushiDatabase db;
@@ -27,9 +29,9 @@ void main() {
         bookUid: 'old-video',
         title: '以前看过的番剧',
         videoPath: 'C:/video/old.mkv',
-        completedAt: Value<DateTime?>(completedAt),
       ),
     );
+    await seedVideoProgress(db, 'old-video', completedAt: completedAt);
 
     List<MediaTrackingUnlinkedItem> unlinked = await repository
         .listUnlinkedHistory();
@@ -713,14 +715,18 @@ void main() {
           bookUid: uid,
           title: uid,
           videoPath: 'C:/Anime/$uid.mkv',
-          lastPositionMs: Value<int>(positionMs),
-          lastPlayedAt: Value<int?>(lastPlayedAt),
-          completedAt: Value<DateTime?>(completedAt),
         ),
       );
+      await seedVideoProgress(
+        db,
+        uid,
+        positionMs: positionMs,
+        playedAt: lastPlayedAt,
+        completedAt: completedAt,
+      );
       if (durationMs != null) {
-        // The same write the player does (PreferencesRepository encoding).
-        await prefs.setPref(videoDurationPrefKey(uid), durationMs);
+        // The duration the player records next to the position.
+        await setTestVideoDurationMs(db, uid, durationMs);
       }
     }
 

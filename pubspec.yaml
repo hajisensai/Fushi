@@ -201,6 +201,8 @@ dependency_overrides:
     path: .dart_tool/fushi_patched/gamepads_linux
   image_picker_android:
     path: .dart_tool/fushi_patched/image_picker_android
+  just_audio_media_kit:
+    path: .dart_tool/fushi_patched/just_audio_media_kit
   media_kit:
     path: .dart_tool/fushi_patched/media_kit
   package_info_plus:

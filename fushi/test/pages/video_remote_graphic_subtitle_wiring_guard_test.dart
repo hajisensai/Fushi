@@ -16,7 +16,7 @@ void main() {
     final String body = methodBody(src, 'bool _remoteGraphicTrackSelectable(');
     expect(body.contains('!track.isText'), isTrue);
     expect(body.contains('!track.isExternalFile'), isTrue);
-    expect(body.contains('_remoteStreamIsOriginalContainer'), isTrue);
+    expect(body.contains('.remoteStreamIsOriginalContainer'), isTrue);
   });
 
   test('选图形轨：交 libmpv 自绘并带上远端整轨来源，选中即持久化', () {
@@ -41,7 +41,7 @@ void main() {
       'Future<void> _applyRemoteEmbeddedSubtitle(',
     );
     expect(apply.contains('_showRemoteGraphicTrackViaPlayer('), isTrue);
-    final String restore = methodBody(src, 'Future<void> _loadRemoteEpisode(');
+    final String restore = methodBody(src, 'Future<void> _loadRemoteStream(');
     expect(restore.contains('_showRemoteGraphicTrackViaPlayer('), isTrue);
     expect(restore.contains('!track.isText'), isTrue);
   });

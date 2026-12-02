@@ -285,40 +285,6 @@ void main() {
       );
       expect((await db.getReaderPosition(book.uid))!.sectionIndex, 5);
     });
-
-    test('偏好时间戳 CAS：一致才执行写入，不一致不执行', () async {
-      final String stamp = videoRemotePositionAtPrefKey('x');
-      bool wrote = false;
-      Future<void> write() async {
-        wrote = true;
-        await db.setPrefTyped<int>(videoRemotePositionPrefKey('x'), 42);
-      }
-
-      await db.setPrefTyped<int>(stamp, 700);
-      expect(
-        await db.runIfIntPrefUnchanged(
-          stampKey: stamp,
-          expectedStamp: 600,
-          write: write,
-        ),
-        isFalse,
-      );
-      expect(wrote, isFalse);
-      expect(await db.getPrefTyped<int>(videoRemotePositionPrefKey('x'), 0), 0);
-
-      expect(
-        await db.runIfIntPrefUnchanged(
-          stampKey: stamp,
-          expectedStamp: 700,
-          write: write,
-        ),
-        isTrue,
-      );
-      expect(
-        await db.getPrefTyped<int>(videoRemotePositionPrefKey('x'), 0),
-        42,
-      );
-    });
   });
 
   group('云导入（SyncManager）', () {

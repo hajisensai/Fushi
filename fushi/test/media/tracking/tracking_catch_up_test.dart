@@ -1,4 +1,3 @@
-import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
@@ -6,6 +5,8 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/tracking/media_tracking_repository.dart';
 import 'package:fushi_engine/media/tracking/media_tracking_service.dart';
 import 'package:fushi_engine/media/tracking/tracking_provider.dart';
+
+import '../../helpers/video_progress_seed.dart';
 
 final class _Session implements TrackingProviderSession {
   @override
@@ -81,18 +82,22 @@ void main() {
   String watermarkKey() =>
       TrackingProviderPrefKeys.forProvider(site.id).videoWatermark;
 
-  Future<void> seedVideo(String uid, {int? watchedAtMs}) => db.upsertVideoBook(
-    VideoBooksCompanion.insert(
-      bookUid: uid,
-      title: uid,
-      videoPath: '/anime/$uid.mkv',
-      completedAt: Value<DateTime?>(
-        watchedAtMs == null
-            ? null
-            : DateTime.fromMillisecondsSinceEpoch(watchedAtMs),
+  Future<void> seedVideo(String uid, {int? watchedAtMs}) async {
+    await db.upsertVideoBook(
+      VideoBooksCompanion.insert(
+        bookUid: uid,
+        title: uid,
+        videoPath: '/anime/$uid.mkv',
       ),
-    ),
-  );
+    );
+    await seedVideoProgress(
+      db,
+      uid,
+      completedAt: watchedAtMs == null
+          ? null
+          : DateTime.fromMillisecondsSinceEpoch(watchedAtMs),
+    );
+  }
 
   Future<int> link(String uid, {int subjectId = 7}) => repository.saveMapping(
     mediaType: TrackingMediaType.video,

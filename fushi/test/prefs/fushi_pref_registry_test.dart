@@ -131,34 +131,16 @@ void main() {
             PrefPolicy.content,
             reason: rename,
           );
-          for (final String key in <String>[
-            rename,
-            'video_remote_position_$id',
-            'video_remote_position_at_$id',
-            'video_duration_ms_$id',
-          ]) {
-            expect(
-              kFushiPrefRegistry.has(key, PrefTrait.notBackedUp),
-              isFalse,
-              reason: '$key 应进备份',
-            );
-            expect(
-              PrefRedactionPolicy.isDeviceLocalOrCredential(key),
-              isFalse,
-              reason: '$key 不该打码',
-            );
-          }
-        }
-      });
-
-      test('随 Profile 可同步的内容键族：名字里带 Windows / server / path 的那一条照样同步', () {
-        for (final String id in ids) {
-          for (final String key in <String>[
-            'video_remote_position_$id',
-            'video_duration_ms_$id',
-          ]) {
-            expect(PortableSettingsPolicy.isPortable(key), isTrue, reason: key);
-          }
+          expect(
+            kFushiPrefRegistry.has(rename, PrefTrait.notBackedUp),
+            isFalse,
+            reason: '$rename 应进备份',
+          );
+          expect(
+            PrefRedactionPolicy.isDeviceLocalOrCredential(rename),
+            isFalse,
+            reason: '$rename 不该打码',
+          );
         }
       });
 

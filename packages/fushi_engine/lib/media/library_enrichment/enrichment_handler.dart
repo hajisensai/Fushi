@@ -4,8 +4,8 @@ library;
 
 import 'package:fushi_core/fushi_core.dart';
 
-import 'enrichment_job.dart';
-import 'library_enrichment_queue.dart';
+import 'package:fushi_engine/media/library_enrichment/enrichment_job.dart';
+import 'package:fushi_engine/media/library_enrichment/library_enrichment_queue.dart';
 
 /// 一次作业的结局。
 sealed class EnrichmentOutcome {

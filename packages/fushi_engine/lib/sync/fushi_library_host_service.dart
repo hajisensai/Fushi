@@ -7,6 +7,7 @@ import 'package:fushi_engine/media/manga/manga_chapter_storage.dart'
 import 'package:fushi_engine/media/collections/collection_season_groups.dart'
     show collectionGroupKeyForFilename, isValidCollectionSectionKey;
 import 'package:fushi_engine/media/video/bluray/bluray_remote_title.dart';
+import 'package:fushi_engine/media/video/host_episode_index.dart';
 import 'package:fushi_engine/media/video/dandanplay_file_key.dart'
     show DandanplayFileKey;
 import 'package:fushi_engine/models/local_audio_content_id.dart';
@@ -21,9 +22,13 @@ import 'package:fushi_engine/media/video/metadata/video_metadata_models.dart'
     show VideoMetadataWork;
 import 'package:fushi_engine/media/video/metadata/video_metadata_provider.dart'
     show VideoMetadataLookup;
+import 'package:fushi_engine/sync/position_lww.dart';
 import 'package:fushi_engine/sync/video_metadata_manifest.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
+
+// 位置 LWW 的唯一定义在 position_lww.dart；host 端点与各调用方照旧经本库取用。
+export 'package:fushi_engine/sync/position_lww.dart' show resolvePositionLww;
 
 // ── 术语约定（命名统一轮审计词表）────────────────────────────────────────────
 //
@@ -1984,106 +1989,16 @@ Map<String, RemoteBookInfo> remoteAudiobookOnlyCandidates({
 
 // ── 视频 ──────────────────────────────────────────────────────────────────────
 
-/// 播放断点 prefs 键「三件套」生成器：位置键、时间戳键、位置键→id 逆解析。
-///
-/// 视频（`video_remote_position_*` 等）的断点键结构——`<prefix><id>` 位置键（毫秒）、
-/// `<prefix>at_<id>` 时间戳键（epoch 毫秒）、以及从位置键反解 id（**必须排除更长前缀的
-/// 时间戳键**，否则会把 `<prefix>at_<id>` 误当成以 `at_` 开头的 id）。**键字符串逐字节
-/// 不变**，由 `position_pref_keys_guard_test.dart` 守卫锁死。（有声书的同构键族 v183 起
-/// 已搬进 `audiobook_progress` / `audiobook_playback_settings`，见 `AudiobookStateStore`。）
-class PositionPrefKeys {
-  const PositionPrefKeys(this.positionPrefix);
-
-  /// 位置键前缀（如 `video_remote_position_`）。
-  final String positionPrefix;
-
-  /// 时间戳键前缀：`<positionPrefix>at_`。
-  String get atPrefix => '${positionPrefix}at_';
-
-  /// [id] 的位置键（值 = 断点毫秒）。
-  String positionKey(String id) => '$positionPrefix$id';
-
-  /// [id] 的「最后更新时间」键（值 = epoch 毫秒；LWW 冲突解决用，见
-  /// [resolvePositionLww]）。
-  String atKey(String id) => '$atPrefix$id';
-
-  /// [positionKey] 的逆：从位置键反解 id；时间戳键（更长前缀 [atPrefix]）、
-  /// 非本键空间、空 id 一律返回 null。
-  String? idFromPositionKey(String key) {
-    if (key.startsWith(atPrefix)) return null;
-    if (!key.startsWith(positionPrefix)) return null;
-    final String id = key.substring(positionPrefix.length);
-    return id.isEmpty ? null : id;
-  }
-}
-
-/// 视频远端断点三件套（TODO-559/653）。前缀冻结：`video_remote_position_`。
-const PositionPrefKeys videoRemotePositionPrefKeys = PositionPrefKeys(
-  'video_remote_position_',
-);
-
-/// 视频远端断点位置 prefs key（TODO-559/653）——单一真相源，host service 与
-/// video_fushi_page `_remotePositionPrefKey` 共用同一公式。
-///
-/// 在线远端视频在 client/host 本地都按稳定 bookUid（= `RemoteVideoInfo.id`）落
-/// Drift `preferences` 表。host 自己播放该视频时也用同一 key，故 host 上的这条 prefs
-/// 即跨设备进度的真相源。
-String videoRemotePositionPrefKey(String bookUid) =>
-    videoRemotePositionPrefKeys.positionKey(bookUid);
-
-/// [videoRemotePositionPrefKey] 对应的「最后更新时间」prefs key（epoch 毫秒）。
-/// 冲突解决「取较新时间戳」需要它（见 [resolvePositionLww]）。
-String videoRemotePositionAtPrefKey(String bookUid) =>
-    videoRemotePositionPrefKeys.atKey(bookUid);
-
-/// 远端**播放列表按集**断点位置 prefs key（TODO-885）——单一真相源，host service 与
-/// video_fushi_page 共用同一公式。
-///
-/// 设计：[episodeIndex] == 0 时回退到整书 [videoRemotePositionPrefKey]（与单视频 /
-/// 旧 TODO-559 prefs 完全同键，无迁移、向后兼容）；index>0 才用带 `#ep<index>` 后缀的
-/// 按集键，各集进度互不干扰。client 恢复某集、host 反查某集进度都用它。
-String videoRemotePositionEpisodePrefKey(String bookUid, int episodeIndex) =>
-    episodeIndex <= 0
-    ? videoRemotePositionPrefKey(bookUid)
-    : 'video_remote_position_$bookUid#ep$episodeIndex';
-
-/// [videoRemotePositionEpisodePrefKey] 对应的「最后更新时间」prefs key（epoch 毫秒）。
-String videoRemotePositionEpisodeAtPrefKey(String bookUid, int episodeIndex) =>
-    episodeIndex <= 0
-    ? videoRemotePositionAtPrefKey(bookUid)
-    : 'video_remote_position_at_$bookUid#ep$episodeIndex';
-
-/// [videoRemotePositionPrefKey] 的逆：从位置 prefs key 反解出 bookUid，非该 key 返回
-/// null。用于全量同步枚举「本地看过的流式视频 uid」（无 VideoBooks 行也有此 prefs，
-/// TODO-816 断点①）。时间戳键的排除见 [PositionPrefKeys.idFromPositionKey]。
-String? videoUidFromRemotePositionPrefKey(String key) =>
-    videoRemotePositionPrefKeys.idFromPositionKey(key);
-
 /// 字幕调轴统一 clamp 界（±10 分钟，毫秒）。页面滑条 / host 端 PUT 收口共用，
 /// 防越界值经互联写进 DB/prefs。
 const int kVideoSubtitleDelayLimitMs = 600000;
-
-/// 视频「看完标记」跨设备三件套（手动标记已看 / 未看）。值 = 看完时刻 epoch
-/// 毫秒；0 = 未看完（带戳 0 = 显式取消过已看）。行上的真相是
-/// `VideoBooks.completedAt`，这对键只是它的 LWW 镜像：写入点（
-/// `VideoBookRepository.setWatched` / `clearWatchProgress` / 撤销）与行同一事务盖戳，
-/// 互联按「严格较新者胜」两端收敛，标记不会被一次同步回退。
-const PositionPrefKeys videoRemoteCompletedPrefKeys = PositionPrefKeys(
-  'video_remote_completed_',
-);
-
-String videoRemoteCompletedPrefKey(String bookUid) =>
-    videoRemoteCompletedPrefKeys.positionKey(bookUid);
-
-String videoRemoteCompletedAtPrefKey(String bookUid) =>
-    videoRemoteCompletedPrefKeys.atKey(bookUid);
 
 /// 每视频「播放偏好」带戳状态（播放偏好同步泛化批）——互联同步的统一载体。
 ///
 /// 设计准则（用户拍板：**不应该让同步这件事变得困难**）：每个偏好 = (值, 时间戳)
 /// 一对，合并 = 逐字段「严格较新时间戳者胜」（[merge]）；两端存储 = 同一
-/// `video_playback_settings` 行上的（值, 戳）列对（看完标记暂在 `video_remote_completed_`
-/// 键对）；wire = 单一 `/playback` 端点 + 清单内联。新增一个偏好字段只需：表上加一对
+/// `video_playback_settings` 行上的（值, 戳）列对（看完标记在 `video_progress` 的
+/// `completed_at` / `completed_stamp_at`）；wire = 单一 `/playback` 端点 + 清单内联。新增一个偏好字段只需：表上加一对
 /// 列 + 本类加一对字段 + 写入点盖戳——不再每个偏好开一条通道。
 ///
 /// 值语义：`null` 值 + `at>0` = 「已显式清除」（如副字幕调轴回跟随），与「从未
@@ -2119,7 +2034,8 @@ class VideoPlaybackSyncState {
   final int secondaryDelayAt;
 
   /// 看完标记（epoch 毫秒；null = 未看完；带戳 null = 显式取消过已看）与它的
-  /// 标记时刻。值镜像 `VideoBooks.completedAt`，见 [videoRemoteCompletedPrefKeys]。
+  /// 标记时刻。真相在 `video_progress`（`completed_at` / `completed_stamp_at`，
+  /// 引擎 `VideoProgressStore`）。
   final int? completedAt;
   final int completedMarkedAt;
 
@@ -2249,43 +2165,6 @@ class VideoPlaybackSyncState {
 }) => bUpdatedAtMs > aUpdatedAtMs
     ? (delayMs: bDelayMs, updatedAtMs: bUpdatedAtMs)
     : (delayMs: aDelayMs, updatedAtMs: aUpdatedAtMs);
-
-/// 播放位置跨设备冲突解决——「取较新时间戳」last-write-wins（LWW）。
-///
-/// 视频（TODO-653）与有声书（BUG-471）共用同一实现：历史上
-/// `resolveVideoPositionSync` 与 `resolveAudiobookPositionSync` 除注释外逐字节
-/// 相同，命名统一轮合并为本函数。纯函数。
-///
-/// host 收到 client 上报时用它决定是否覆盖已存进度，client 恢复 / 全量 sweep 时
-/// 用它在 host 真相与本地 prefs 之间选较新者。旧数据无独立时间戳记 0，被任何带
-/// 时间戳的对端进度盖过（向后兼容降级）。
-///
-/// [localPositionMs]/[localUpdatedAtMs] 一侧；[remotePositionMs]/[remoteUpdatedAtMs]
-/// 另一侧。返回胜出的 (位置, 更新时间)。两侧时间戳均为 0（都无记录）时返回较大位置
-/// （看/听得更远者胜），保留该时间戳。
-///
-/// 关系脚注（本轮未并入，合并需单独评审）：书籍进度 [resolveBookProgressSync] 是
-/// 同范式的双维（sectionIndex + normCharOffset）变体；云通道
-/// `SyncManager._determineSyncDirection` 是同范式的方向枚举变体（返回同步方向而非
-/// 胜者值，且带存储网格量化 tie-break）。
-({int positionMs, int updatedAtMs}) resolvePositionLww({
-  required int localPositionMs,
-  required int localUpdatedAtMs,
-  required int remotePositionMs,
-  required int remoteUpdatedAtMs,
-}) {
-  if (remoteUpdatedAtMs > localUpdatedAtMs) {
-    return (positionMs: remotePositionMs, updatedAtMs: remoteUpdatedAtMs);
-  }
-  if (localUpdatedAtMs > remoteUpdatedAtMs) {
-    return (positionMs: localPositionMs, updatedAtMs: localUpdatedAtMs);
-  }
-  // 时间戳相等（含都为 0）：取较大位置（看/听得更远者胜），保留该时间戳。
-  final int winnerPos = localPositionMs >= remotePositionMs
-      ? localPositionMs
-      : remotePositionMs;
-  return (positionMs: winnerPos, updatedAtMs: localUpdatedAtMs);
-}
 
 /// 旧名兼容：视频进度 LWW 已并入 [resolvePositionLww]。
 @Deprecated(
@@ -2884,20 +2763,20 @@ List<RemoteVideoSidecarSubtitle> _jsonSidecarSubtitles(Object? value) =>
 class RemoteVideoEpisode {
   const RemoteVideoEpisode({required this.index, required this.title});
 
-  /// 该集在 `VideoBooks.playlistJson` 数组里的下标（= client 请求时传的 episodeIndex）。
-  final int index;
+  /// 该集在 `VideoBooks.playlistJson` 数组里的下标（= client 请求时传的 host 集序号）。
+  final HostEpisodeIndex index;
 
   /// 集标题（来自 m3u8 `#EXTINF` 解析，或回退文件名）。
   final String title;
 
   Map<String, Object?> toJson() => <String, Object?>{
-    'index': index,
+    'index': index.value,
     'title': title,
   };
 
   static RemoteVideoEpisode fromJson(Map<String, Object?> json) =>
       RemoteVideoEpisode(
-        index: _jsonInt(json['index']) ?? 0,
+        index: HostEpisodeIndex(_jsonInt(json['index']) ?? 0),
         title: json['title']?.toString() ?? '',
       );
 }
@@ -2943,7 +2822,7 @@ class RemoteVideoInfo {
     this.completedAt,
     this.completedMarkedAtMs = 0,
     this.episodes = const <RemoteVideoEpisode>[],
-    this.currentEpisode = 0,
+    this.currentEpisode = HostEpisodeIndex.single,
     this.tags = const <String>[],
     this.tagsAddedAt = const <String, int>{},
     this.tagTombstones = const <String, int>{},
@@ -3032,8 +2911,8 @@ class RemoteVideoInfo {
   /// 远端播放列表的剧集（TODO-885）。空 = 单视频（向后兼容）；length>1 = 多集播放列表。
   final List<RemoteVideoEpisode> episodes;
 
-  /// 默认起播集下标（= host 端 `VideoBooks.currentEpisode`）。单视频恒 0。
-  final int currentEpisode;
+  /// 默认起播集（= host 端 `VideoBooks.currentEpisode`，host 集序号）。单视频恒 0。
+  final HostEpisodeIndex currentEpisode;
 
   /// 该视频在 host 端的标签名列表（TODO-1165）。标签每设备本地，只传名；
   /// client 下载后 getOrCreateTagByName + addTagToVideoBook 重建映射。
@@ -3066,9 +2945,8 @@ class RemoteVideoInfo {
   /// host 端记录的该视频上次播放断点（毫秒，TODO-653 跨设备视频进度同步）。
   ///
   /// 视频远端是 host/client 模型——client 不存视频、只从 host 流式播放——故进度的
-  /// 唯一真相源是 host，落 host 自己的 `video_remote_position_<bookUid>` prefs（与
-  /// host 本地播放该视频时同一键空间，见 video_fushi_page `_remotePositionPrefKey`）。
-  /// 0 表示无记录（从头）。
+  /// 唯一真相源是 host，落 host 自己的 `video_progress`（`VideoProgressStore`，与
+  /// host 本地播放该视频时同一行）。0 表示无记录（从头）。
   final int positionMs;
 
   /// [positionMs] 的最后更新时间（epoch 毫秒）。跨设备冲突解决用「取较新时间戳」
@@ -3213,7 +3091,8 @@ class RemoteVideoInfo {
       'episodes': <Map<String, Object?>>[
         for (final RemoteVideoEpisode ep in episodes) ep.toJson(),
       ],
-      if (currentEpisode > 0) 'currentEpisode': currentEpisode,
+      if (currentEpisode.isPlaylistEpisode)
+        'currentEpisode': currentEpisode.value,
     },
     if (tags.isNotEmpty) 'tags': tags,
     if (tagsAddedAt.isNotEmpty) 'tagsAddedAt': tagsAddedAt,
@@ -3325,7 +3204,7 @@ class RemoteVideoInfo {
       completedMarkedAtMs: _jsonInt(json['completedMarkedAtMs']) ?? 0,
       importedAt: _jsonInt(json['importedAt']),
       episodes: _jsonVideoEpisodes(json['episodes']),
-      currentEpisode: _jsonInt(json['currentEpisode']) ?? 0,
+      currentEpisode: HostEpisodeIndex(_jsonInt(json['currentEpisode']) ?? 0),
       tags: _jsonStringList(json['tags']),
       tagsAddedAt: _jsonNameIntMap(json['tagsAddedAt']),
       tagTombstones: _jsonNameIntMap(json['tagTombstones']),

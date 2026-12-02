@@ -29,6 +29,10 @@ import '../helpers/interconnect_legacy_host_scope.dart';
 import '../support/app_host_test_assembly.dart';
 import '../../../packages/fushi_core/test/support/audiobook_state_seams.dart';
 
+import '../helpers/video_progress_seed.dart';
+import 'package:fushi_engine/media/video/progress/video_progress_store.dart';
+import '../helpers/video_progress_fields.dart';
+
 /// 记下 client DB 上执行的每条语句（`S|I|U|D|C|B <sql>`）。
 class _CountingInterceptor extends QueryInterceptor {
   bool recording = false;
@@ -244,8 +248,8 @@ void main() {
           videoPath: f.path,
         ),
       );
-      await hostDb.setPrefTyped<int>(videoRemotePositionPrefKey(uid), 60000);
-      await hostDb.setPrefTyped<int>(videoRemotePositionAtPrefKey(uid), 8000);
+      await setTestVideoPositionMs(hostDb, uid, 60000);
+      await setTestVideoPositionAt(hostDb, uid, 8000);
       await hostDb.patchVideoPlaybackSettings(
         uid,
         VideoPlaybackSettingsCompanion(delayMs: Value(120)),
@@ -260,13 +264,13 @@ void main() {
             bookUid: uid,
             title: 'Video $i',
             videoPath: '/nonexistent/$uid.mp4',
-            lastPositionMs: const Value(60000),
           ),
         );
+        await seedVideoProgress(localDb, uid, positionMs: 60000);
       } else {
-        await localDb.setPrefTyped<int>(videoRemotePositionPrefKey(uid), 60000);
+        await setTestVideoPositionMs(localDb, uid, 60000);
       }
-      await localDb.setPrefTyped<int>(videoRemotePositionAtPrefKey(uid), 8000);
+      await setTestVideoPositionAt(localDb, uid, 8000);
       await localDb.patchVideoPlaybackSettings(
         uid,
         VideoPlaybackSettingsCompanion(delayMs: Value(120)),
@@ -328,10 +332,11 @@ void main() {
               '20 个视频的稳态 SQL 条数应与 4 个时相同：\n'
               '${counter.statements.join('\n')}',
         );
-        // 视频行 + 偏好快照 + 基线 / 待确认基线 + 播放设置表（F5b，带戳四字段），各一条。
+        // 视频行 + 进度表（第 3 批 H1）+ 偏好快照 + 基线 / 待确认基线 + 播放设置表（F5b，
+        // 带戳四字段），各一条。
         expect(
           smallRound,
-          lessThanOrEqualTo(5),
+          lessThanOrEqualTo(6),
           reason: counter.statements.join('\n'),
         );
       },
@@ -345,34 +350,20 @@ void main() {
         await videoRound();
 
         // vid-0：只有本端动了 → 推给 host。
-        await localDb.updateVideoBookPosition('vid-0', 90000, playedAt: 9000);
-        await localDb.setPrefTyped<int>(
-          videoRemotePositionAtPrefKey('vid-0'),
-          9000,
-        );
+        await VideoProgressStore.of(
+          localDb,
+        ).putPosition(VideoProgressKey('vid-0'), positionMs: 90000, at: 9000);
+        await setTestVideoPositionAt(localDb, 'vid-0', 9000);
         // vid-1：只有 host 动了 → 落回本端（流式，落 prefs）。
-        await hostDb.setPrefTyped<int>(
-          videoRemotePositionPrefKey('vid-1'),
-          30000,
-        );
-        await hostDb.setPrefTyped<int>(
-          videoRemotePositionAtPrefKey('vid-1'),
-          9500,
-        );
+        await setTestVideoPositionMs(hostDb, 'vid-1', 30000);
+        await setTestVideoPositionAt(hostDb, 'vid-1', 9500);
         // vid-2：两端各自动了 → 冲突，谁都不覆盖。
-        await localDb.updateVideoBookPosition('vid-2', 70000, playedAt: 9000);
-        await localDb.setPrefTyped<int>(
-          videoRemotePositionAtPrefKey('vid-2'),
-          9000,
-        );
-        await hostDb.setPrefTyped<int>(
-          videoRemotePositionPrefKey('vid-2'),
-          10000,
-        );
-        await hostDb.setPrefTyped<int>(
-          videoRemotePositionAtPrefKey('vid-2'),
-          9100,
-        );
+        await VideoProgressStore.of(
+          localDb,
+        ).putPosition(VideoProgressKey('vid-2'), positionMs: 70000, at: 9000);
+        await setTestVideoPositionAt(localDb, 'vid-2', 9000);
+        await setTestVideoPositionMs(hostDb, 'vid-2', 10000);
+        await setTestVideoPositionAt(hostDb, 'vid-2', 9100);
         // vid-3：host 调轴更新 → 写回本端。
         await hostDb.patchVideoPlaybackSettings(
           'vid-3',
@@ -385,20 +376,8 @@ void main() {
 
         final SyncRunReport report = await videoRound();
 
-        expect(
-          await hostDb.getPrefTyped<int>(
-            videoRemotePositionPrefKey('vid-0'),
-            0,
-          ),
-          90000,
-        );
-        expect(
-          await localDb.getPrefTyped<int>(
-            videoRemotePositionPrefKey('vid-1'),
-            0,
-          ),
-          30000,
-        );
+        expect(await testVideoPositionMs(hostDb, 'vid-0'), 90000);
+        expect(await testVideoPositionMs(localDb, 'vid-1'), 30000);
         expect(report.conflicts, hasLength(1));
         expect(report.conflicts.single.assetKey, 'vid-2');
         expect(
@@ -409,13 +388,7 @@ void main() {
           (await localDb.getVideoBookByBookUid('vid-2'))!.lastPositionMs,
           70000,
         );
-        expect(
-          await hostDb.getPrefTyped<int>(
-            videoRemotePositionPrefKey('vid-2'),
-            0,
-          ),
-          10000,
-        );
+        expect(await testVideoPositionMs(hostDb, 'vid-2'), 10000);
         expect(
           ((await localDb.getVideoPlaybackSettings('vid-3'))?.delayMs ?? 0),
           -450,

@@ -316,7 +316,7 @@ void main() {
     /// + `fushi/lib/src/pages/implementations/reader_fushi/*.part.dart`）：
     ///
     ///  1. 拖进度条 → `AudiobookPlayerController.seekMs`（audiobook_controller.dart:1060）
-    ///     → `_clearExplicitSeekSuppression()` → `_player.seek(...)` → `notifyListeners()`。
+    ///     → `_seekTo(...)`（SeekTracker 登记 + `_player.seek(...)`）→ `notifyListeners()`。
     ///     **seekMs 全程不调 `onExplicitCueJump`**——那是 `skipToCue` 漏斗独有的
     ///     （audiobook_controller.dart:1134），所以拖进度条**不会**触发
     ///     `_handleExplicitCueJump`（reader_fushi/audiobook.part.dart:858）的

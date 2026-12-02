@@ -26,6 +26,8 @@ import '../helpers/test_platform_services.dart';
 import '../helpers/shell_layout.dart';
 import '../helpers/video_header_more.dart';
 
+import '../helpers/video_progress_seed.dart';
+
 /// BUG-3235：视频库首屏「一块块加载」（用户实报：点开视频库，里面的视频是一块块
 /// 出来的）。
 ///
@@ -325,9 +327,9 @@ void main() {
         title: const Value<String>('在看'),
         videoPath: const Value<String>('/abs/video/watching.mp4'),
         importedAt: Value<int>(DateTime(2026, 1, 4).millisecondsSinceEpoch),
-        lastPositionMs: const Value<int>(60000),
       ),
     );
+    await seedVideoProgress(db, 'video/watching', positionMs: 60000);
     await db.upsertVideoBook(
       VideoBooksCompanion(
         bookUid: const Value<String>('video/fresh'),

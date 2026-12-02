@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:fushi_engine/media/video/host_episode_index.dart';
 import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -11,6 +12,8 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/video/video_book_repository.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 import 'package:path/path.dart' as p;
+
+import '../../helpers/video_progress_seed.dart';
 
 /// 假服务端：按「默认字幕 / 内封轨流号」回不同的字幕正文，[subtitleBody] 可在测试中
 /// 途改（模拟服务端换了字幕）。其余 [RemoteVideoClient] 能力本测试不涉及。
@@ -24,7 +27,7 @@ class _FakeSubtitleServer implements RemoteVideoClient {
     String id,
     File dest, {
     int? embeddedStreamIndex,
-    int episodeIndex = 0,
+    HostEpisodeIndex episodeIndex = HostEpisodeIndex.single,
     void Function(double progress)? onProgress,
   }) async {
     requestedStreams.add(embeddedStreamIndex);
@@ -94,9 +97,9 @@ void main() {
         bookUid: const Value(uid),
         title: const Value('ep01'),
         videoPath: Value(p.join(tmp.path, 'ep01.mp4')),
-        lastPositionMs: const Value(720000),
       ),
     );
+    await seedVideoProgress(db, uid, positionMs: 720000);
     final Directory src = Directory(p.join(tmp.path, 'first'))
       ..createSync(recursive: true);
     final File v1 = File(p.join(src.path, '$uid.srt'))

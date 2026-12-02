@@ -79,7 +79,7 @@ void main() {
     );
 
     final List<VideoBookRow> books = await migrated
-        .select(migrated.videoBooks)
+        .select(migrated.videoBookEntries)
         .get();
     expect(books, hasLength(1), reason: '迁移丢一行就是丢一部片子');
     expect(books.single.title, '某电影');
@@ -160,7 +160,7 @@ void main() {
       dbPath,
       isMainProcess: false,
     );
-    expect(await second.select(second.videoBooks).get(), hasLength(1));
+    expect(await second.select(second.videoBookEntries).get(), hasLength(1));
     expect(await second.select(second.videoFileSpecs).get(), isEmpty);
     await second.close();
   });

@@ -65,11 +65,11 @@ void main() {
       );
       addTearDown(upgraded.close);
       expect(
-        (await upgraded.select(upgraded.videoBooks).getSingle()).title,
+        (await upgraded.select(upgraded.videoBookEntries).getSingle()).title,
         'Lesson',
       );
       expect(
-        (await upgraded.select(upgraded.videoBooks).getSingle())
+        (await upgraded.select(upgraded.videoBookEntries).getSingle())
             .videoGroupingMode,
         isNull,
       );
@@ -77,7 +77,7 @@ void main() {
           .update(upgraded.videoBooks)
           .write(const VideoBooksCompanion(videoGroupingMode: Value('folder')));
       expect(
-        (await upgraded.select(upgraded.videoBooks).getSingle())
+        (await upgraded.select(upgraded.videoBookEntries).getSingle())
             .videoGroupingMode,
         'folder',
       );

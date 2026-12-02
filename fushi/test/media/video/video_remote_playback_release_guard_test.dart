@@ -11,8 +11,10 @@ import '../../helpers/source_guard.dart';
 ///   重看——此时释放流票会让之后的 Range / 分段请求 403 / 410（评审 correctness-1）。
 /// - 退出 / 换集 / 换档 / 换线路重载之前**同步**释放（不 await），且在新流取流之前，
 ///   否则互联 backend 按视频 id 摘会话会摘掉新会话；释放不阻塞换档（compat-2）。
-/// - 两个「落库 + 报停止」helper 保持先落库、后报停止：Jellyfin / Plex 的最后一次
-///   Progress 不能排在 Stopped 之后（correctness-2）。
+/// - 一程收尾（[VideoEpisodeSession.close]）先落库、后报停止：Jellyfin / Plex 的最后
+///   一次 Progress 不能排在 Stopped 之后（correctness-2）。这条次序与「换集 / 重载先
+///   同步释放」都是会话契约，由 `video_episode_session_test.dart` 行为测试钉住；这里
+///   只核页面的各条路都经过会话契约、没有绕开它自己拼次序。
 /// - 外链跳转只在确定关页后才释放：之前任一处取消导航，本页留下且流仍可用
 ///   （correctness-3）。
 void main() {
@@ -52,46 +54,51 @@ void main() {
     final String entry = body(episode, 'void _handlePlaybackCompleted(');
     expect(entry, contains('_finishPlaybackCompleted('));
     final String finish = body(episode, 'void _finishPlaybackCompleted(');
-    expect(finish, contains('_reportRemotePlaybackStopped('));
+    expect(finish, contains('session.reportRemoteStopped('));
     for (final String b in <String>[entry, finish]) {
+      expect(b, isNot(contains('releaseRemote(')));
       expect(b, isNot(contains('_releaseRemotePlayback(')));
       expect(b, isNot(contains('releaseRemoteVideoPlayback(')));
     }
   });
 
-  // 换档 / 换线路 / 断流换线路走 [_reloadRemoteEpisodeInSession] →
-  // `reloadRemoteEpisodeInSession`（释放 → 停止上报 → 取流的次序与会话复核由
-  // remote_session_reload_test.dart 行为测试覆盖，HBK-AUDIT-005）；这里核换集与
-  // 页面 helper 本身。
-  for (final (String name, String source, String signature)
+  // 换集经 [VideoEpisodeSlot.open]（旧一程收尾：同步释放 → 落库 → 报停止），同一集
+  // 重载经 [VideoEpisodeSlot.reload]（同步释放 → 报停止 → 复核仍是当前）——两者都排在
+  // 新一程取流之前。
+  for (final (String name, String signature, String contract)
       in <(String, String, String)>[
-        ('换集', episode, 'Future<void> _switchEpisode('),
-        ('同会话重载', page, 'Future<bool> _reloadRemoteEpisodeInSession('),
+        ('换集', 'Future<void> _openRemoteEpisode(', '_episodeSlot.open('),
+        ('同一集重载', 'Future<bool> _reloadRemoteEpisode(', '_episodeSlot.reload('),
       ]) {
-    test('$name：在停止上报与重新取流之前释放旧流', () {
-      final String b = body(source, signature);
-      final int release = b.indexOf('_releaseRemotePlayback(');
-      final int load = b.indexOf('_loadRemoteEpisode(');
-      expect(release, isNot(-1), reason: '$name 必须释放旧流');
+    test('$name：经会话契约收尾旧一程，排在重新取流之前', () {
+      final String b = body(page, signature);
+      final int closed = b.indexOf(contract);
+      final int load = b.indexOf('_loadRemoteStream(');
+      expect(closed, isNot(-1), reason: '$name 必须经 $contract');
       expect(load, isNot(-1));
-      expect(release, lessThan(load));
-      final int stop = b.indexOf('_reportRemotePlaybackStopped(');
-      if (stop != -1) {
-        expect(release, lessThan(stop), reason: '不能排在会 await 的停止上报之后');
-      }
+      expect(closed, lessThan(load));
+      expect(b, isNot(contains('_releaseRemotePlayback(')));
+      expect(b, isNot(contains('_reportRemotePlaybackStopped(')));
     });
   }
 
-  test('退出页面在 pop 之前同步释放', () {
+  test('换集入口不自己拼收尾：旧一程的身份与位置交给 _remoteEpisodeExit', () {
+    final String b = body(episode, 'Future<void> _switchEpisode(');
+    expect(b, contains('_remoteEpisodeExit()'));
+    expect(b, isNot(contains('_releaseRemotePlayback(')));
+    expect(b, isNot(contains('_reportRemotePlaybackStopped(')));
+  });
+
+  test('退出页面在 pop 之前经一程收尾同步释放', () {
     final String b = body(page, 'void _exitVideoPage(');
-    final int release = b.indexOf('_releaseRemotePlayback(');
-    expect(release, isNot(-1));
-    expect(release, lessThan(b.indexOf('exitAfterPersist(')));
+    final int close = b.indexOf('_episodeSlot.current.close(');
+    expect(close, isNot(-1));
+    expect(close, lessThan(b.indexOf('exitAfterPersist(')));
   });
 
   test('外链跳转在确定关页之后才释放', () {
     final String b = body(page, 'Future<bool> _closeForExternalNavigation(');
-    final int release = b.indexOf('_releaseRemotePlayback(');
+    final int release = b.indexOf('session.releaseRemote()');
     expect(release, isNot(-1), reason: '外链跳转关页也要释放');
     expect(
       b.lastIndexOf('if (!route.isCurrent) return false;'),
@@ -101,24 +108,12 @@ void main() {
     expect(release, lessThan(b.indexOf('navigator.pop();')));
   });
 
-  for (final (String name, String persistAwait) in <(String, String)>[
-    (
-      'Future<void> _flushPositionAndReportRemotePlaybackStopped(',
-      'await controller?.flushPosition();',
-    ),
-    (
-      'Future<void> _persistRemotePositionAndReportPlaybackStopped(',
-      'await _persistRemotePosition(uid, positionMs);',
-    ),
-  ]) {
-    test('$name 先落库（含最后一次进度上报）、后报停止', () {
-      final String b = body(page, name);
-      final int stop = b.indexOf('_reportRemotePlaybackStopped(');
-      final int persist = b.indexOf(persistAwait);
-      expect(stop, isNot(-1), reason: '必须报远端停止');
-      expect(persist, isNot(-1), reason: '必须落库');
-      expect(persist, lessThan(stop), reason: 'Progress 不能排在 Stopped 之后');
-      expect(b, isNot(contains('_releaseRemotePlayback(')));
-    });
-  }
+  test('外链跳转：先落库、后报停止（同一程）', () {
+    final String b = body(page, 'Future<bool> _closeForExternalNavigation(');
+    final int persist = b.indexOf('flushPosition()');
+    final int stop = b.indexOf('session.reportRemoteStopped(');
+    expect(persist, isNot(-1));
+    expect(stop, isNot(-1));
+    expect(persist, lessThan(stop), reason: 'Progress 不能排在 Stopped 之后');
+  });
 }

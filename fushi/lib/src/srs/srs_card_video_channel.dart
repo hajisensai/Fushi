@@ -18,6 +18,7 @@ import 'dart:async';
 
 import 'package:flutter/scheduler.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:fushi/src/media/playback/starts_playback.dart';
 
 import 'package:fushi/src/srs/srs_fushi_card_fields.dart' show srsIsVideoName;
 
@@ -30,6 +31,7 @@ abstract class SrsCardVideoHandle {
   ///
   /// 与 `SrsCardAudioOutput.playToEnd` 同一契约：实现必须在**返回 Future 之前**
   /// 同步登记这次播放，之后的 [stop] 必须能取消它（包括播放器还没打开好的情况）。
+  @startsPlayback
   Future<bool> playFromStart();
 
   /// 停下（暂停）正在播的片段，并让未完成的 [playFromStart] 以 false 结束。

@@ -451,6 +451,9 @@ const Map<String, BackupTableRule> backupTableRules = <String, BackupTableRule>{
   // E5 增强作业（§3.4）：单元身份属于本机书库，恢复后由扫描重新入列。
   'library_enrichment_jobs': BackupTableRule.alwaysStripped(),
   // H1 视频进度（§3.6）、I2 有声书位置（§3.8）、F5b TTS 朗读断点：备份「进度」类别。
+  // video_progress 另随 video_books 行级裁剪：_retainVideos 剪掉的视频连带剪它的进度行
+  // （本地视频的进度行键就是 book_uid）。视图 video_book_entries 对它左连接，整表清空
+  // 只让视频按「没看过」投影，视频行照常可见。
   // tts_resume_ 旧键族归「设置」类别只是没登记时的默认策略；它是续读位置，与有声书
   // 位置同类（集成方代拍，见 #4752 正文「F5b 备份去向」、拍板台
   // design-b3-f5b-backup-sync）。

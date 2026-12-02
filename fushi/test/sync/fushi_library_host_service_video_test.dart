@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
+import 'package:fushi_engine/media/video/host_episode_index.dart';
 import 'package:test/test.dart';
 import 'package:fushi_engine/media/video/ffmpeg_backend.dart';
 import 'package:fushi_engine/sync/local_library_host_service.dart';
@@ -10,6 +11,10 @@ import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
 import '../support/app_host_test_assembly.dart';
+
+import '../helpers/video_progress_seed.dart';
+import 'package:fushi_engine/media/video/progress/video_progress_store.dart';
+import '../helpers/video_progress_fields.dart';
 
 /// 最小 LocalLibraryHostService 实例（不需要词典/书籍功能）。
 LocalLibraryHostService _makeService({
@@ -531,10 +536,12 @@ void main() {
           bookUid: 'video/s1',
           title: 'S1',
           videoPath: '/tmp/s1.mp4',
-          completedAt: Value<DateTime?>(
-            DateTime.fromMillisecondsSinceEpoch(1700000000000),
-          ),
         ),
+      );
+      await seedVideoProgress(
+        db,
+        'video/s1',
+        completedAt: DateTime.fromMillisecondsSinceEpoch(1700000000000),
       );
       await db.patchVideoPlaybackSettings(
         'video/s1',
@@ -699,11 +706,11 @@ void main() {
       const RemoteVideoInfo info = RemoteVideoInfo(
         id: 'video/s',
         title: 'S',
-        currentEpisode: 2,
+        currentEpisode: HostEpisodeIndex(2),
         episodes: <RemoteVideoEpisode>[
-          RemoteVideoEpisode(index: 0, title: 'A'),
-          RemoteVideoEpisode(index: 1, title: 'B'),
-          RemoteVideoEpisode(index: 2, title: 'C'),
+          RemoteVideoEpisode(index: HostEpisodeIndex.single, title: 'A'),
+          RemoteVideoEpisode(index: HostEpisodeIndex(1), title: 'B'),
+          RemoteVideoEpisode(index: HostEpisodeIndex(2), title: 'C'),
         ],
       );
       final Map<String, Object?> json = info.toJson();
@@ -720,7 +727,7 @@ void main() {
         id: 'video/one',
         title: 'One',
         episodes: <RemoteVideoEpisode>[
-          RemoteVideoEpisode(index: 0, title: 'A'),
+          RemoteVideoEpisode(index: HostEpisodeIndex.single, title: 'A'),
         ],
       );
       expect(info.toJson().containsKey('episodes'), isFalse);
@@ -828,14 +835,8 @@ void main() {
 
     test('per-episode progress prefs keys are isolated by episode', () async {
       await seedSeries();
-      await db.setPrefTyped<int>(
-        videoRemotePositionEpisodePrefKey('video/series2', 1),
-        50000,
-      );
-      await db.setPrefTyped<int>(
-        videoRemotePositionEpisodeAtPrefKey('video/series2', 1),
-        9000,
-      );
+      await setTestVideoPositionMs(db, 'video/series2', 50000, episode: 1);
+      await setTestVideoPositionAt(db, 'video/series2', 9000, episode: 1);
       final LocalLibraryHostService svc = _makeService(db: db, tmp: tmp);
 
       final ({int positionMs, int updatedAtMs}) ep1 = await svc
@@ -1157,9 +1158,9 @@ void main() {
           bookUid: 'video/local',
           title: 'Local',
           videoPath: '/tmp/local.mp4',
-          lastPositionMs: const Value(360000),
         ),
       );
+      await seedVideoProgress(db, 'video/local', positionMs: 360000);
       final LocalLibraryHostService svc = _makeService(db: db, tmp: tmp);
 
       final ({int positionMs, int updatedAtMs}) progress = await svc
@@ -1173,25 +1174,26 @@ void main() {
       expect(progress.updatedAtMs, 0);
     });
 
-    test('BUG-996: lastPositionMs 回退用 importedAt 作下界时间戳', () async {
-      // host 本机播放只写 lastPositionMs（无 remote_position prefs），但行有 importedAt。
+    test('v183：时刻未知的断点戳为 0，不拿 importedAt 作下界戳', () async {
+      // 第 3 批 H1：断点只有 `video_progress` 一份，播放写入一律盖戳；戳 0 只出现在迁移
+      // 时 `last_played_at` 为空的存量断点上。BUG-996 要的「client 没有有效断点时 host
+      // 能续上」由 LWW 的平局规则（取较大位置）给出，不再借 importedAt 冒充时刻。
       const int importedMs = 1700000000000;
       await db.upsertVideoBook(
         VideoBooksCompanion.insert(
           bookUid: 'video/legacy',
           title: 'Legacy',
           videoPath: '/tmp/legacy.mp4',
-          lastPositionMs: const Value(900746),
           importedAt: const Value(importedMs),
         ),
       );
+      await seedVideoProgress(db, 'video/legacy', positionMs: 900746);
       final LocalLibraryHostService svc = _makeService(db: db, tmp: tmp);
 
       final ({int positionMs, int updatedAtMs}) progress = await svc
           .getVideoPosition('video/legacy');
       expect(progress.positionMs, 900746);
-      // BUG-996：不再恒 0——用 importedAt 作下界戳，host 真进度不被无效本地断点吃掉。
-      expect(progress.updatedAtMs, importedMs);
+      expect(progress.updatedAtMs, 0);
     });
 
     test('prefs progress wins over lastPositionMs', () async {
@@ -1200,17 +1202,11 @@ void main() {
           bookUid: 'video/both',
           title: 'Both',
           videoPath: '/tmp/both.mp4',
-          lastPositionMs: const Value(100000),
         ),
       );
-      await db.setPrefTyped<int>(
-        videoRemotePositionPrefKey('video/both'),
-        800000,
-      );
-      await db.setPrefTyped<int>(
-        videoRemotePositionAtPrefKey('video/both'),
-        7000,
-      );
+      await seedVideoProgress(db, 'video/both', positionMs: 100000);
+      await setTestVideoPositionMs(db, 'video/both', 800000);
+      await setTestVideoPositionAt(db, 'video/both', 7000);
       final LocalLibraryHostService svc = _makeService(db: db, tmp: tmp);
 
       final ({int positionMs, int updatedAtMs}) progress = await svc
@@ -1264,10 +1260,10 @@ void main() {
     test('host 本机行进度较旧时被对端推进（用户场景：手机看完后续集数）', () async {
       await seedRow('video/ep15');
       // host 本机曾播过一点（行级进度 + 本机时刻）。
-      await db.updateVideoBookPosition(
-        'video/ep15',
-        300000,
-        playedAt: importedMs + 1000,
+      await VideoProgressStore.of(db).putPosition(
+        VideoProgressKey('video/ep15'),
+        positionMs: 300000,
+        at: importedMs + 1000,
       );
       final LocalLibraryHostService svc = _makeService(db: db, tmp: tmp);
 

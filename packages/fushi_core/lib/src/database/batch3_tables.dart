@@ -230,8 +230,14 @@ class VideoProgressRecords extends Table {
   /// 断点（毫秒）。
   IntColumn get positionMs => integer().withDefault(const Constant(0))();
 
-  /// 断点的 LWW 戳（毫秒）；0 = 时刻未知。
+  /// 断点的 LWW 戳（毫秒）；0 = 时刻未知。只管「两份断点谁新」：标记已看 / 清除进度 /
+  /// 互联抬戳都会动它，它不是观看时刻（[playedAt]）。
   IntColumn get positionAt => integer().withDefault(const Constant(0))();
+
+  /// 这一集最近一次被播放的时刻（毫秒）；NULL = 没有观看痕迹。本机播放 = 当时；对端 /
+  /// 媒体服务器 / 导入落地的断点 = 它留下时的那个时刻。标记已看 / 未看、互联抬戳不动它
+  /// （v182 `video_books.last_played_at` 的语义，合集续播锚点，BUG-1542）；清除进度清掉。
+  IntColumn get playedAt => integer().nullable()();
 
   /// 片长（毫秒）；未知为 NULL。
   IntColumn get durationMs => integer().nullable()();

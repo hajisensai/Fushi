@@ -20,6 +20,8 @@ import 'package:fushi_core/fushi_core.dart'
 import 'package:fushi_engine/sync/fushi_library_host_service.dart'
     show RemoteVideoInfo;
 
+import '../../helpers/video_progress_seed.dart';
+
 /// BUG-5330：侧栏视频速览说「还没有可继续的」，同屏视频首页首屏却有
 /// 「☁ 下一集 · 第 1 集」（目标集只在互联 host 上）。两处现在都走
 /// [selectVideoContinueCandidates]，速览编排走 [planVideoNavPeek]。
@@ -77,7 +79,6 @@ VideoContinueInputs _inputs({
   sortIndexByUid: sortIndexByUid,
   watchAtByUid: const <String, DateTime>{},
   legacyWatchAtByTitle: const <String, DateTime>{},
-  durationMsOf: (String _) => null,
   excludedUids: excludedUids,
 );
 
@@ -282,10 +283,9 @@ void main() {
           bookUid: Value<String>(uid),
           title: Value<String>(uid),
           videoPath: Value<String>('/videos/$uid.mkv'),
-          lastPositionMs: const Value<int>(1000),
-          lastPlayedAt: const Value<int?>(5000),
         ),
       );
+      await seedVideoProgress(db, uid, positionMs: 1000, playedAt: 5000);
       await db.addToCollection(id, MediaKind.video, uid);
       return id;
     }
@@ -316,9 +316,7 @@ void main() {
         db,
         listBooks: db.allVideoBooks,
       );
-      final VideoContinueInputs inputs = library.inputs(
-        durationMsOf: (String _) => null,
-      );
+      final VideoContinueInputs inputs = library.inputs();
       final List<VideoContinueCandidate> candidates =
           selectVideoContinueCandidates(
             local: library.books,

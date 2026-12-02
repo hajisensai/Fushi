@@ -4,7 +4,7 @@
 //   解析器换直链；本地路径 / 空文件 / 未知协议给类型化失败；
 // - 读 `.strm` 的认证头只用于 `.strm` 本身，不外溢到目标地址（由调用方按目标
 //   地址重新解析，见 video_fushi_page 的 STRM 分支）；
-// - shouldPersistStreamPosition：只有直播频道（IPTV 频道行）无时长时不写断点；
+// - streamProgressSource：只有直播频道（IPTV 频道行）无时长时不写断点；
 // - Apple 上拒绝 rtsps / rtmps / rtmpe；`.strm` 读取边读边计数。
 import 'dart:io';
 
@@ -25,6 +25,8 @@ import 'package:fushi_engine/sync/fushi_library_host_service.dart'
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:path/path.dart' as p;
+
+import 'package:fushi_engine/media/video/progress/video_progress_store.dart';
 
 class _PrefixResolver implements StreamUrlResolver {
   final List<String> seen = <String>[];
@@ -175,28 +177,31 @@ void main() {
     expect(launch.info.id, strmRow.bookUid);
   });
 
-  test('shouldPersistStreamPosition：只对直播频道看时长，其它远端照常写', () {
-    // 直播频道（IPTV 频道行）：时长未知 / 0 不写断点。
+  test('streamProgressSource：只有无时长的直播频道按直播记（一律不记），其它远端照常', () {
     expect(
-      shouldPersistStreamPosition(isLiveChannel: true, durationMs: null),
-      isFalse,
+      streamProgressSource(isLiveChannel: true, durationMs: null),
+      VideoProgressSource.liveChannel,
     );
     expect(
-      shouldPersistStreamPosition(isLiveChannel: true, durationMs: 0),
-      isFalse,
+      streamProgressSource(isLiveChannel: true, durationMs: 0),
+      VideoProgressSource.liveChannel,
     );
     expect(
-      shouldPersistStreamPosition(isLiveChannel: true, durationMs: 1),
-      isTrue,
+      streamProgressSource(isLiveChannel: true, durationMs: 1),
+      VideoProgressSource.remotePlayback,
     );
     // 互联转码 / Jellyfin 渐进式这类点播 mpv 暂时报不出时长：断点照写。
     expect(
-      shouldPersistStreamPosition(isLiveChannel: false, durationMs: null),
-      isTrue,
+      streamProgressSource(isLiveChannel: false, durationMs: null),
+      VideoProgressSource.remotePlayback,
     );
     expect(
-      shouldPersistStreamPosition(isLiveChannel: false, durationMs: 0),
-      isTrue,
+      streamProgressSource(isLiveChannel: false, durationMs: 0),
+      VideoProgressSource.remotePlayback,
+    );
+    expect(
+      ProgressPolicy.of(VideoProgressSource.liveChannel).accepts(999999),
+      isFalse,
     );
     // 「直播频道」按条目来源（频道行 uid 命名空间）判定，不看地址形状。
     expect(

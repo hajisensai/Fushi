@@ -16,13 +16,14 @@ import 'package:fushi/src/sync/sync_compare_dialog.dart' show SyncChoice;
 import 'package:fushi/src/sync/sync_orchestrator.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi_core/fushi_core.dart';
-import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
 import 'package:fushi_engine/sync/local_library_host_service.dart';
 import 'package:path/path.dart' as p;
 
 import '../helpers/interconnect_legacy_host_scope.dart';
 import '../support/app_host_test_assembly.dart';
+
+import '../helpers/video_progress_fields.dart';
 
 FushiDatabase _memDb() =>
     FushiDatabase.forTesting(DatabaseConnection(NativeDatabase.memory()));
@@ -84,8 +85,8 @@ void main() {
     });
 
     Future<void> setLocal(int pos, int at) async {
-      await clientDb.setPrefTyped<int>(videoRemotePositionPrefKey(uid), pos);
-      await clientDb.setPrefTyped<int>(videoRemotePositionAtPrefKey(uid), at);
+      await setTestVideoPositionMs(clientDb, uid, pos);
+      await setTestVideoPositionAt(clientDb, uid, at);
     }
 
     /// 基线 1000、host 3000、本机 2000：两端都偏离基线 → 冲突视图。
@@ -148,7 +149,7 @@ void main() {
 
       expect(applied, 0);
       expect(
-        await clientDb.getPrefTyped<int>(videoRemotePositionPrefKey(uid), 0),
+        await testVideoPositionMs(clientDb, uid),
         2000,
         reason: '用户没见过的对端值不落到本机',
       );

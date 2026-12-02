@@ -215,17 +215,28 @@ void main() {
         reason: '复用 triggerImagePause 同一 Timer 字段，不新造定时器语义',
       );
       expect(
-        containsCodeLine(body, '_player.pause()'),
+        containsCodeLine(
+          body,
+          '_mainHolds.acquire(PlaybackHoldReason.illustrationStay)',
+        ),
         isTrue,
-        reason: '主动暂停：复用与 triggerImagePause 同一暂停原语',
+        reason:
+            '主动暂停：与 triggerImagePause 同一个按住原因（H6 PlaybackHoldSet），'
+            '不自己记「是不是我停的」',
       );
       // 恢复播放必须经 _activateMainPlayer 这条**唯一激活通道**（内部串行
       // _playActivationTail + 检查 _stopRequested），不得裸调 _player.play()——
       // 裸调会绕过停止 fence，在停留窗口内被 stopPlayback 撞上就「停了又响」。
       expect(
-        containsCodeLine(body, '_activateMainPlayer()'),
+        containsCodeLine(body, '_endIllustrationStay()'),
         isTrue,
-        reason: '停留结束的恢复播放必须走 _activateMainPlayer 激活通道',
+        reason: '停留结束放开按住，续不续由 hold set 判',
+      );
+      final String resume = methodBody(src, 'void resume()');
+      expect(
+        containsCodeLine(resume, 'unawaited(_c._activateMainPlayer())'),
+        isTrue,
+        reason: 'hold set 的续播出口必须走 _activateMainPlayer 激活通道',
       );
       expect(
         containsCodeLine(body, '_player.play()'),

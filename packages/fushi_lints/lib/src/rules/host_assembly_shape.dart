@@ -1,12 +1,12 @@
 import 'package:analyzer/analysis_rule/rule_context.dart';
 import 'package:analyzer/dart/ast/ast.dart';
-import 'package:analyzer/dart/ast/visitor.dart';
 import 'package:analyzer/dart/constant/value.dart';
 import 'package:analyzer/dart/element/element.dart';
 import 'package:analyzer/dart/element/nullability_suffix.dart';
 import 'package:analyzer/dart/element/type.dart';
 import 'package:analyzer/error/error.dart';
 
+import '../code_visitor.dart';
 import '../ledger/host_assembly_shape.dart';
 import '../ratchet.dart';
 
@@ -99,7 +99,7 @@ class HostAssemblyShape extends RatchetedRule {
       type.nullabilitySuffix == NullabilitySuffix.question;
 }
 
-class _Collector extends RecursiveAstVisitor<void> {
+class _Collector extends CodeVisitor {
   final List<RuleSite> sites = <RuleSite>[];
 
   void _site(AstNode node, String kind, String detail) =>

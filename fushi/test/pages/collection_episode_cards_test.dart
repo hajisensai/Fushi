@@ -12,6 +12,8 @@ import 'package:fushi_core/fushi_core.dart';
 import '../helpers/memory_prefs.dart';
 import '../helpers/shortcut_scope.dart';
 
+import 'package:fushi_engine/media/video/progress/video_progress_store.dart';
+
 /// 每条用例一份「初始化完成后」的宿主资源（`setUp` 里开）：页面只在初始化完成后
 /// 可达，测试按生产同一组接线显式接上（[wireMemoryHost]）。
 late MemoryHost _testHost;
@@ -367,9 +369,16 @@ void main() {
   testWidgets('集卡右键菜单「清除观看进度」只对有痕迹的集出现，点了真清行', (WidgetTester tester) async {
     useSurface(tester, const Size(1280, 1600));
     // e1 看完；e2 误点开看了两秒退出（用户实报形状）。
-    await db.updateVideoBookPosition('video/e1', 1400000, playedAt: 1000);
-    await db.markVideoCompleted('video/e1', DateTime(2026, 1, 1));
-    await db.updateVideoBookPosition('video/e2', 2000, playedAt: 2000);
+    await VideoProgressStore.of(
+      db,
+    ).putPosition(VideoProgressKey('video/e1'), positionMs: 1400000, at: 1000);
+    await VideoProgressStore.of(db).markCompleted(
+      'video/e1',
+      at: (DateTime(2026, 1, 1)).millisecondsSinceEpoch,
+    );
+    await VideoProgressStore.of(
+      db,
+    ).putPosition(VideoProgressKey('video/e2'), positionMs: 2000, at: 2000);
     await tester.pumpWidget(memoryHostScope(_testHost, buildApp()));
     await tester.pumpAndSettle();
 

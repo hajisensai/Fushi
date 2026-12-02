@@ -27,6 +27,8 @@ import 'helpers/observe_capture.dart';
 import 'support/test_app_launcher.dart';
 import 'test_helpers.dart';
 
+import '../test/helpers/video_progress_seed.dart';
+
 const String _bookUid = 'video/itest-card-source-return';
 const int _savedPositionMs = 30000;
 const int _clipStartMs = 5000;
@@ -137,9 +139,9 @@ void main() {
           bookUid: const Value(_bookUid),
           title: const Value('Source return video fixture'),
           videoPath: Value(video.absolute.path),
-          lastPositionMs: const Value(_savedPositionMs),
         ),
       );
+      await seedVideoProgress(db, _bookUid, positionMs: _savedPositionMs);
       final VideoBookRow before = (await videos.getByBookUid(_bookUid))!;
       final int statsBefore = await _count(db, 'study_segments');
       final int historyBefore = await _count(db, 'media_open_history');
