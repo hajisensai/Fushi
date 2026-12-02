@@ -239,9 +239,8 @@ List<T> nodesOf<T extends AstNode>(AstNode scope) {
 }
 
 /// 代码比较的规范形：去掉全部空白与紧贴右括号的尾逗号。
-String normalizeCode(String code) => code
-    .replaceAll(RegExp(r'\s+'), '')
-    .replaceAll(RegExp(r',(?=[)\]}])'), '');
+String normalizeCode(String code) =>
+    code.replaceAll(RegExp(r'\s+'), '').replaceAll(RegExp(r',(?=[)\]}])'), '');
 
 /// [a] 与 [b] 规范化（[normalizeCode]）后相等。
 bool sameCode(String a, String b) => normalizeCode(a) == normalizeCode(b);
