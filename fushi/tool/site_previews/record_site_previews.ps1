@@ -1,4 +1,4 @@
-# 重拍官网 fushi.moe 首页的「App 全貌」截图与四段「实机录屏」。
+﻿# 重拍官网 fushi.moe 首页的「App 全貌」截图与四段「实机录屏」。
 #
 # 每个版本 UI 变了就重跑一次（在 fushi/ 下）：
 #   pwsh -File tool/site_previews/record_site_previews.ps1 -Site D:\path\to\fushi.moe

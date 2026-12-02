@@ -395,13 +395,9 @@ class _Collect extends CodeVisitor {
 
   void _body(Element? element, FunctionBody body) {
     if (element == null) return;
-    final List<Expression> out = flow.returns[element.baseElement] ??=
-        <Expression>[];
-    if (body is ExpressionFunctionBody) {
-      out.add(body.expression);
-    } else if (body is BlockFunctionBody) {
-      body.block.accept(_Returns(out));
-    }
+    (flow.returns[element.baseElement] ??= <Expression>[]).addAll(
+      returnedExpressions(body),
+    );
   }
 
   void _callable(Element? element, FormalParameterList? params) {
@@ -709,6 +705,18 @@ class _Collect extends CodeVisitor {
 }
 
 /// 一个函数体自己的 `return` 表达式（不进嵌套函数）。
+/// [body] 返回的表达式：表达式体本身，或块体里的每条 `return <e>;`（不进嵌套的
+/// 函数字面量）。
+List<Expression> returnedExpressions(FunctionBody body) {
+  final List<Expression> out = <Expression>[];
+  if (body is ExpressionFunctionBody) {
+    out.add(body.expression);
+  } else if (body is BlockFunctionBody) {
+    body.block.accept(_Returns(out));
+  }
+  return out;
+}
+
 class _Returns extends CodeVisitor {
   _Returns(this.out);
 

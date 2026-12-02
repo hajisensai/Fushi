@@ -399,12 +399,32 @@ final List<Reviewed> reviewedLines = <Reviewed>[
     },
   ),
   ...reviewedIn(
+    'fushi/tool/dist_test/worker_shim.sh',
+    ReviewedKind.newDirectory,
+    r'worker 自动更新：git clone 进 $repo（:764，"$tmp/repo"），$tmp 只在 :751 赋值一次、取自 mktemp -d、'
+        'trap 退出即删；只取 develop 尖端的几份 worker 文件，不碰开发者的克隆',
+    <String, int>{
+      r'sgit clone --quiet --bare -¦-depth 1 --filter=blob:none --single-branch \':
+          1,
+    },
+  ),
+  ...reviewedIn(
     'fushi/tool/patched_pub.dart',
     ReviewedKind.ownRepository,
     'gitTree() 取补丁包上游提交：先 `git init --bare` 一个工具自建的临时仓库（OwnedTemp，'
         '<store>/.tmp/<包>-git-<pid>-<时间>），这一行的 fetch 带 --git-dir 指向它，只取那一个提交，'
         '用完整个目录删掉；不碰开发者的 .git',
     <String, int>{r"'-¦-depth',": 1},
+  ),
+  ...reviewedIn(
+    'fushi/tool/sched/sched_worker_scripts.dart',
+    ReviewedKind.newDirectory,
+    r'schedFetchOfficialScriptsVersion：git clone 进 repo（:224，${tmp.path}/repo），tmp 是 :222 '
+        'createTempSync 新建、finally 删掉的目录；clone 与这个参数同在这一行（dart format off）',
+    <String, int>{
+      r"'clone', '--quiet', '--bare', '-¦-depth', '1', '--filter=blob:none',":
+          1,
+    },
   ),
   ...reviewedIn(
     'native/fushi_anki_sync/build.ps1',

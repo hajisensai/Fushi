@@ -3,6 +3,8 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../../tool/test_flow/ci_workflows.dart';
+
 void main() {
   String readRepositoryWorkflow(String relativePath) {
     final File file = File('../.github/workflows/$relativePath');
@@ -198,9 +200,16 @@ void main() {
       workflow,
       'Verify debug-channel APK is arm64-only',
     );
+    // 看 if 的「选择」部分：`!cancelled()` / `steps.<id>.outcome == 'success'` 只是 job 内的
+    // 先后依赖（tool/test_flow/ci_step_independence.dart），不改变它在哪个通道上跑。
     expect(
-      debugAbiGate,
-      contains("if: steps.channel.outputs.build_debug_channel_apk == 'true'"),
+      ciConditionSelection(
+        RegExp(
+          r'^\s+if:\s*(.+)$',
+          multiLine: true,
+        ).firstMatch(debugAbiGate)?.group(1),
+      ),
+      "steps.channel.outputs.build_debug_channel_apk == 'true'",
     );
     expect(debugAbiGate, contains('"\$abis" != "arm64-v8a"'));
     expect(

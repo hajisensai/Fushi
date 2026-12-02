@@ -276,11 +276,21 @@ void main() {
     );
     expect(
       RegExp(
-        r'pdfTextSections:\s*const HostProvided<PdfTextSectionsLoader>\(\s*'
-        r'loadPdfTextSections\b',
+        r'pdfium:\s*const HostProvided<PdfiumInitializer>\(\s*'
+        r'PdfEngine\.ensureInitialized\b',
       ).hasMatch(bindings),
       isTrue,
-      reason: 'app 宿主必须注入 PDF 文本层读取器，否则 PDF 有声书全部未匹配',
+      reason: 'app 宿主必须提供 PDFium 初始化，否则引擎的 PDF 文本层读不出、PDF 有声书全部未匹配',
+    );
+    final String sections = maskComments(
+      File(
+        '../packages/fushi_engine/lib/media/audiobook/book_text_sections.dart',
+      ).readAsStringSync(),
+    );
+    expect(
+      sections.contains('loadPdfTextSections'),
+      isTrue,
+      reason: 'PDF 书的正文分节由引擎自己的 PDF 文本层读取，不再经宿主钩子',
     );
   });
 }

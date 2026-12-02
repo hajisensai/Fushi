@@ -290,7 +290,7 @@ Android 同一决策——**vcpkg manifest 静态链**：
    发布用 `ubuntu-22.04` runner（glibc 2.35）。
 2. **随包**：CI（`build-multiplatform.yml` linux job、`release-server.yml`）把它放进
    服务端 bundle 的 `lib/`，服务端按 `<exe>/../lib/libfushi_torrent_ffi.so` 定位
-   （`packages/fushi_server/lib/src/native_libs.dart`），`torrent.engine: auto` 即
+   （`NativeLibraryLoader.locateBundled`，`packages/fushi_ffi_view/lib/src/native_library.dart`），`torrent.engine: auto` 即
    内置。Linux **桌面版 Fushi**：`fushi/linux/CMakeLists.txt` copy-if-present 同一份
    `.so` 进 `bundle/lib/`，`EmbeddedTorrentEngine` 在 Linux 先按 `<exe>/lib/` 绝对路径
    加载；缺了回退外接 qBittorrent。只覆盖本机构建——CI / 发布不构建 Linux app

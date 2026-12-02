@@ -5,8 +5,8 @@
 /// `anki_deck_reposition_runner.dart`。
 library;
 
+import 'package:fushi_compute/fushi_compute.dart' show katakanaToHiragana;
 import 'package:fushi_anki/fushi_anki.dart';
-import 'package:fushi_core/fushi_core.dart' show katakanaToHiragana;
 import 'package:fushi_dictionary/fushi_dictionary.dart';
 
 /// 查引擎：一个表达式 → 引擎返回的全部词条（各自带全部已装载词典的词频）。

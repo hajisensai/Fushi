@@ -89,7 +89,7 @@ void main() {
 
       await h.controller.skipToCue(target, callerPositionsReader: true);
       await pumpEventQueue();
-      expect(h.controller.crossChapterHeldForCallerSeekForTesting, isFalse);
+      expect(h.controller.coordinator.crossChapterHeldForCallerSeek, isFalse);
       expect(h.controller.currentCue, same(target));
       expect(h.crossRequests, isEmpty);
     });
@@ -113,7 +113,7 @@ void main() {
       await h.controller.skipToCue(h.cue(file: 1, startMs: 1000));
       await pumpEventQueue();
       expect(
-        h.controller.chapterTransitionHeldForTesting,
+        h.controller.coordinator.crossChapterPending,
         isTrue,
         reason: '守卫属于在飞的那次导航，跳句不得替它释放',
       );
@@ -122,7 +122,7 @@ void main() {
         currentReaderSection: 9,
         success: true,
       );
-      expect(h.controller.chapterTransitionHeldForTesting, isFalse);
+      expect(h.controller.coordinator.crossChapterPending, isFalse);
       expect(h.crossRequests, isEmpty);
     });
 
@@ -134,7 +134,7 @@ void main() {
       // 守卫期间（导航去 9）用户跳回第 5 章的句子（暂停态）。
       await h.controller.skipToCue(h.cue(file: 0, startMs: 1000));
       await pumpEventQueue();
-      expect(h.controller.chapterTransitionHeldForTesting, isTrue);
+      expect(h.controller.coordinator.crossChapterPending, isTrue);
       expect(h.crossRequests, isEmpty, reason: '导航还没落地，不得并发第二次跨章');
 
       h.controller.notifySectionRestoreCompleted(
@@ -158,7 +158,9 @@ void main() {
       ]) {
         final String body = methodBody(src, signature);
         expect(
-          containsCodeLine(body, '_chapterTransition = false;'),
+          body.contains('cancelChapterTransition()') ||
+              body.contains('abortChapterTransition()') ||
+              body.contains('notifySectionRestoreCompleted('),
           isFalse,
           reason: '$signature 不得释放 reader 侧导航持有的跨章守卫',
         );

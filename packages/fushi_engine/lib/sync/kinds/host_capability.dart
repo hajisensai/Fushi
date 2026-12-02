@@ -91,7 +91,7 @@ enum HostCapability {
 /// 同步维度在 host 上走不通（端点 404 / 能力位不是 true）时，靠它区分两种情形：
 /// - [undeclared]：host 根本不认识这一位（或连 `/api/capabilities` 都没有）——它的
 ///   Fushi 比这个能力旧，升级对端就能用；
-/// - [declaredOff]：host 认识这一位但说不支持（例如无头服务端没有 PDF 引擎）——升级
+/// - [declaredOff]：host 认识这一位但说不支持（例如它的装配里没有 PDF 导入模块）——升级
 ///   解决不了，是那台设备的能力边界。
 enum HostCapabilityState { supported, declaredOff, undeclared }
 

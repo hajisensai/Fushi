@@ -1874,7 +1874,8 @@ class _OnlineCtl {
     'bookKey': session.book?.bookKey,
     'title': session.book?.title,
     'playing': controller.isPlaying,
-    'positionMs': controller.globalPosition.inMilliseconds,
+    // 汇点：互联播放快照（wire）。
+    'positionMs': controller.globalPosition.sinkMs,
     'durationMs': controller.totalDuration.inMilliseconds,
     'speed': controller.speed,
     'cue': controller.currentCue?.text,
@@ -1951,7 +1952,8 @@ class _OnlineCtl {
     }
     final AudiobookPlayerController controller = _requirePlayer();
     final int targetMs = relative
-        ? controller.globalPosition.inMilliseconds + deltaMs
+        // 汇点：远程相对跳转的基准（发给播放器的 seek 命令）。
+        ? controller.globalPosition.sinkMs + deltaMs
         : deltaMs;
     final int total = controller.totalDuration.inMilliseconds;
     // 有声书面板整书进度条同一入口（跨文件拆分在控制器里做）。

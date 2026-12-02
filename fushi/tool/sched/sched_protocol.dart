@@ -197,7 +197,11 @@ const int kSchedProtocol = 1;
 /// auto-update is on; only to a node it holds no slot of and runs nothing
 /// on, and develop is read only while some node is a shim worker.
 ///
-/// 25: a trusted worker runs develop's worker files, installed by the
+/// 25: a prepare's errno 448 on a path under .dart_tool/fushi_patched is
+/// that snapshot's failure (a pre-BUG-5805 patched_pub.dart made junctions
+/// there), no longer a machine failure that takes the node out for hours.
+///
+/// 26: a trusted worker runs develop's worker files, installed by the
 /// daemon under their version (sched_remote_ssh.dart
 /// schedTrustedInstallScript), a shim worker its installed copies; never a
 /// snapshot's own. A node whose worker_prepare.sh lacks something
@@ -207,8 +211,11 @@ const int kSchedProtocol = 1;
 /// rest of the node, never a "cannot"; a suite no node can ever run ends
 /// at once (`DIST TEST VERDICT: NOT RUN`, exit 72), one no node was
 /// available for during kSchedStalledFor ends with exit 75 (`unplaceable`
-/// carries `stalled`).
-const int kSchedGeneration = 25;
+/// carries `stalled`). A trusted take pins its worker-files version in
+/// the slot's lock and an install keeps every pinned version; a machine
+/// whose steps cannot start (no perl) says so in its log and --status, and
+/// its remotes are not reported unreachable.
+const int kSchedGeneration = 26;
 
 /// How long a `placeable` question waits for remote nodes not yet probed
 /// (a daemon just started) before it is answered with what is known.

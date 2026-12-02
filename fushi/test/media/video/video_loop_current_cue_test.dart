@@ -4,6 +4,7 @@
 // 同款 preRoll 落点）；显式 seek（±秒 / 拖进度条 / 跳句）撤武装，不会把人拽回原句；
 // 回绕之后滞后的旧位置 tick 不连发；暂停中不回绕；一次性「播完就停」优先；关掉即恢复
 // 正常往下播。UI 层：常驻标记随开关显隐、点它关闭；页面接线源码守卫。
+import '../../helpers/best_known_position.dart';
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -61,7 +62,7 @@ void main() {
       c.debugUpdateCueForPosition(3100); // 越过句尾进入首尾相接的 cue2
       expect(gen0.isLatestOf(c), isFalse, reason: '回绕一次');
       gen0 = c.latestSeekIssue;
-      expect(c.resumePositionMs, _cue1Landing);
+      expect(bestKnownMs(c.resumePositionMs), _cue1Landing);
 
       // 滞后的旧位置 tick（seek 还没落地）不连发回绕。
       c.debugUpdateCueForPosition(3200);
