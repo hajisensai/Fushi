@@ -38,6 +38,8 @@ import 'package:fushi/src/models/preference_keys.dart'
         kVideoOrientationPrefKeyPrefix;
 import 'package:fushi/src/models/preferences_repository.dart'
     show PreferencesRepository;
+import 'package:fushi/src/models/theme_notifier.dart'
+    show kCustomThemeDefaultSeed;
 
 /// Windows 上点关闭按钮 / Alt+F4 时把主窗口收进托盘而不是退出（`desktop_tray.dart`）。
 /// 根组件按键订阅它（`prefProvider`）来同步托盘菜单，不靠全局广播。随 Profile、进备份、
@@ -825,5 +827,75 @@ final List<PrefKeyDef> kAppPrefKeyDefs = <PrefKeyDef>[
     suffix: kTrackingSeriesMergeDeclinedPrefSuffix,
     policy: PrefPolicy.local,
     kind: PrefKind.state,
+  ),
+  // ── 旧的单份自定义主题（TODO-930 前的 11 个平铺键）─────────────────────────
+  // 现在只读：首次读时迁成 `custom_themes` 列表里的一条，之后不再写（theme_notifier.dart
+  // 「Custom theme prefs」）。随 Profile、可同步，与登记前按缺省策略生效的一致。颜色键
+  // 0 = 没设（`_colorPref`）。
+  PrefKey<int>(
+    'custom_theme_seed',
+    defaultValue: kCustomThemeDefaultSeed,
+    policy: PrefPolicy.profile,
+    kind: PrefKind.setting,
+  ),
+  PrefKey<bool>(
+    'custom_theme_dark',
+    defaultValue: false,
+    policy: PrefPolicy.profile,
+    kind: PrefKind.setting,
+  ),
+  PrefKey<int>(
+    'custom_theme_font_color',
+    defaultValue: 0,
+    policy: PrefPolicy.profile,
+    kind: PrefKind.setting,
+  ),
+  PrefKey<int>(
+    'custom_theme_bg_color',
+    defaultValue: 0,
+    policy: PrefPolicy.profile,
+    kind: PrefKind.setting,
+  ),
+  PrefKey<int>(
+    'custom_theme_selection_color',
+    defaultValue: 0,
+    policy: PrefPolicy.profile,
+    kind: PrefKind.setting,
+  ),
+  PrefKey<int>(
+    'custom_theme_primary_color',
+    defaultValue: 0,
+    policy: PrefPolicy.profile,
+    kind: PrefKind.setting,
+  ),
+  PrefKey<int>(
+    'custom_theme_secondary_color',
+    defaultValue: 0,
+    policy: PrefPolicy.profile,
+    kind: PrefKind.setting,
+  ),
+  PrefKey<int>(
+    'custom_theme_tertiary_color',
+    defaultValue: 0,
+    policy: PrefPolicy.profile,
+    kind: PrefKind.setting,
+  ),
+  PrefKey<int>(
+    'custom_theme_container_color',
+    defaultValue: 0,
+    policy: PrefPolicy.profile,
+    kind: PrefKind.setting,
+  ),
+  PrefKey<int>(
+    'custom_theme_sentence_audio_color',
+    defaultValue: 0,
+    policy: PrefPolicy.profile,
+    kind: PrefKind.setting,
+  ),
+  PrefKey<int>(
+    'custom_theme_link_color',
+    defaultValue: 0,
+    policy: PrefPolicy.profile,
+    kind: PrefKind.setting,
   ),
 ];

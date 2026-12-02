@@ -642,8 +642,8 @@ void main() {
     });
     expect(fixed.get(_size), 12);
     expect(fixed.isReadOnly, isTrue);
-    expect(() => fixed.set(_size, 1), throwsUnsupportedError);
-    expect(() => fixed.load(), throwsUnsupportedError);
+    expect(() => fixed.set(_size, 1), throwsA(isA<InvariantError>()));
+    expect(() => fixed.load(), throwsA(isA<InvariantError>()));
   });
 
   group('连接上的唯一实例', () {

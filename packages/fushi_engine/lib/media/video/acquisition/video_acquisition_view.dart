@@ -13,6 +13,7 @@
 /// 标签这类字面量事实（压制组 · 分辨率 · 片源 · 体积）在投影时拼好。
 library;
 
+import 'package:fushi_core/fushi_core.dart' show parseUntrusted;
 import 'package:fushi_engine/media/discovery/discovery_format.dart';
 import 'package:fushi_engine/media/video/acquisition/video_acquisition_models.dart';
 import 'package:fushi_engine/media/video/acquisition/video_acquisition_reducer.dart'
@@ -154,8 +155,16 @@ class VideoAcquisitionView {
     'failureHint': failureHint.name,
   };
 
-  /// 容忍新版 host：认不出的发言种类 / 槽位整条跳过，不让整页解析失败。
-  factory VideoAcquisitionView.fromJson(Map<String, Object?> json) {
+  /// 容忍新版 host：认不出的发言种类 / 槽位整条跳过，不让整页解析失败。视图是经互联过线的
+  /// 外部数据：已知字段形状不符整份经 [parseUntrusted] 抛 [FormatException]。
+  factory VideoAcquisitionView.fromJson(Map<String, Object?> json) =>
+      parseUntrusted(
+        'video acquisition view',
+        json,
+        (Object? _) => _decode(json),
+      );
+
+  static VideoAcquisitionView _decode(Map<String, Object?> json) {
     final VideoAcquisitionQuestion? question = _questionFromJson(
       json['question'],
     );

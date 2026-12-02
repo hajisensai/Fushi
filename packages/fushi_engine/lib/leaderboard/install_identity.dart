@@ -32,6 +32,7 @@ import 'dart:typed_data';
 import 'package:crypto/crypto.dart' as crypto;
 import 'package:fushi_compute/fushi_compute.dart';
 
+import 'package:fushi_core/fushi_core.dart' show ContractError;
 import 'package:fushi_engine/leaderboard/leaderboard_identity.dart';
 import 'package:fushi_engine/leaderboard/leaderboard_signing.dart';
 
@@ -107,7 +108,7 @@ Uint8List installSeedFrom(String material) =>
 /// **纯函数**：32 字节 seed → P-256 私钥标量（大端 32 字节），d = (seed mod (n−1)) + 1。
 Uint8List installPrivateKeyFromSeed(Uint8List seed) {
   if (seed.length != 32) {
-    throw ArgumentError.value(seed.length, 'seed', 'must be 32 bytes');
+    throw ContractError.value(seed.length, 'seed', 'must be 32 bytes');
   }
   final BigInt d = (_bytesToBigInt(seed) % (_n - BigInt.one)) + BigInt.one;
   return _bigIntTo32(d);

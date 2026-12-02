@@ -174,9 +174,12 @@ class MusicTagFieldsIo {
     try {
       pathPtr.asTypedListOutOfLine(p.length).setAll(0, p);
       kvPtr.asTypedListOutOfLine(kv.length).setAll(0, kv);
+      // 字段值来自用户编辑（运行期数据）：数字字段非法 / 键不认识（invalidArgument）是输入被拒收，
+      // 文件不动，不是绑定契约被破坏。
       final NativeCallException? failed = _lib.calls.failure(
         _write,
         (f) => f(pathPtr, p.length, kvPtr, kv.length),
+        inputStatuses: const <int>{FfiStatus.invalidArgument},
       );
       if (failed != null) {
         throw MusicTagWriteException(path, failed.status, failed.error);

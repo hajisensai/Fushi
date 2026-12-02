@@ -19,7 +19,6 @@ import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/pages/implementations/music/music_server_pages.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/music/server/music_server.dart';
-import 'package:fushi_platform/fushi_channels.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 
@@ -59,18 +58,7 @@ Future<void> _settle(WidgetTester tester) async {
 }
 
 void main() {
-  setUp(() {
-    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-        .setMockStreamHandler(
-          FushiChannels.appleMusicEvents,
-          MockStreamHandler.inline(
-            onListen: (Object? _, MockStreamHandlerEventSink __) {},
-          ),
-        );
-  });
   tearDown(() {
-    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-        .setMockStreamHandler(FushiChannels.appleMusicEvents, null);
     musicServerLocalCopyLookup = null;
   });
 

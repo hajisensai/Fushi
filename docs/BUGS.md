@@ -37,10 +37,12 @@
 
 <!-- BUGS-INDEX:BEGIN（自动生成，勿手改；改完跑 `dart run tool/bug.dart reindex`）-->
 
-> 共 5014 条。点号进各自文件。
+> 共 5022 条。点号进各自文件。
 
 | BUG | 修复 | 测试 | 标题 |
 |---|:--:|:--:|---|
+| [BUG-5800](bugs/BUG-5800-app-icon-custom-support-notify-during-build.md) | 🚧 | 🚧 | app-icon-custom-support-notify-during-build |
+| [BUG-5799](bugs/BUG-5799-nativefn-lookup-closure-unsendable.md) | 🚧 | 🚧 | nativefn-lookup-closure-unsendable |
 | [BUG-5798](bugs/BUG-5798-wait-constant-predicate.md) | ✅ | ✅ | 测试等待交给恒值判据：() => false 必然超时、() => true 退回按轮数猜 |
 | [BUG-5797](bugs/BUG-5797-mac-worker-peak-underreported.md) | ✅ | ✅ | 远端 worker 的内存峰值在 macOS 上缺报 / 严重少报，短作业报出几 MB 的假峰值 |
 | [BUG-5796](bugs/BUG-5796-heavy-cache-green-on-changed-tree.md) | ✅ | ✅ | heavy 的绿结果缓存会把运行中被改 / 被删的树记成绿 |
@@ -53,6 +55,7 @@
 | [BUG-5776](bugs/BUG-5776-ffi-error-label-detached-from-lookup.md) | ✅ | ✅ | FFI 报错标签与实际调用的绑定函数分开写，能错配成另一个真实符号 |
 | [BUG-5775](bugs/BUG-5775-home-video-uid-refresh-tests-red.md) | 🚧 | 🚧 | home-video-uid-refresh-tests-red |
 | [BUG-5774](bugs/BUG-5774-ffi-label-not-exported-native-jobs-red.md) | ✅ | ✅ | FFI 报错标签与期望符号集脱节，develop 上全线原生作业变红 |
+| [BUG-5773](bugs/BUG-5773-rule4-catch-via-helper.md) | ✅ | ✅ | native_always 守卫规则 4 看不见经本仓库函数转一手罩住加载入口的兜底 catch |
 | [BUG-5772](bugs/BUG-5772-host-test-libs-hash-labels-not-real-exports.md) | 🚧 | 🚧 | host-test-libs：fushi_compute 校验把哈希绑定的报错标签当成缺失导出（ffc_hash_file / ffc_hash_update） |
 | [BUG-5771](bugs/BUG-5771-path-containment-duplicated-outside-book-guard.md) | 🚧 | 🚧 | 守卫范围外仍有多份手写路径包含判定（_isInside / _within / isWithinOrEqual…） |
 | [BUG-5769](bugs/BUG-5769-wight-mac-worker-low-disk.md) | 🚧 | 🚧 | wight-mac dist worker 空闲磁盘不足，节点长期不健康 |
@@ -70,13 +73,16 @@
 | [BUG-5756](bugs/BUG-5756-pdf-companion-lookup-no-pause.md) | 🚧 | 🚧 | PDF 阅读器有声书伴读不接「查词时暂停」 |
 | [BUG-5755](bugs/BUG-5755-remote-disc-playback-prefs.md) | ✅ | ✅ | 远端光盘起播不读按条目记的音量 / 倍速；各起播入口各抄一段页面偏好读取、各漏一块 |
 | [BUG-5754](bugs/BUG-5754-app-icon-custom-support-notifies-during-build.md) | 🚧 | 🚧 | app-icon-custom-support-notifies-during-build |
+| [BUG-5751](bugs/BUG-5751-heavy-analyze-junction-stale-lint-plugin.md) | 🚧 | 🚧 | 本机 analyze 用的 lint 插件 AOT 不随 `packages/fushi_lints` 源码内容重编（经槽位 junction 时还会用到别的 checkout 编的） |
 | [BUG-5750](bugs/BUG-5750-reader-body-walkers-bypass-non-body-rule.md) | ✅ | ✅ | 阅读器正文里还有几条文本遍历绕开「哪些文本算正文」的唯一判据：有声书句子标注把 <style> 包进 span、VN 屏内搜索高亮拼进注音 |
+| [BUG-5748](bugs/BUG-5748-boundary-repo-callback-closures.md) | ✅ | ✅ | 边界规则不派生交给本仓库函数、在调用处同步执行的闭包 |
 | [BUG-5746](bugs/BUG-5746-sched-remote-no-measured-peaks.md) | ✅ | ✅ | 远端批次不回报内存峰值、无上限：analyze 在 16 GB Linux 上被 OOM 杀而非按实测记账 |
 | [BUG-5745](bugs/BUG-5745-windows-ssh-untrusted-junction.md) | ✅ | ✅ | wight-win 准备 pub get 报不受信任的装入点（errno 448），节点被反复派活 |
 | [BUG-5744](bugs/BUG-5744-worker-orphan-test-process.md) | ✅ | ✅ | dist worker 作业子进程不在自己的进程组：结束/取消后留下父进程为 init 的 flutter_tester |
 | [BUG-5743](bugs/BUG-5743-server-peer-lease-backend-flip.md) | 🚧 | 🚧 | 服务端借给已配对设备的引擎按启动时落点取后端：auto 落点在重启间翻转后，旧租约所在后端上的远程任务够不着 |
 | [BUG-5742](bugs/BUG-5742-reader-coordinates-shift-where-body-has-script-or-style-text.md) | ✅ | ✅ | 「从不渲染的元素（script / style 等）不算正文」收成唯一判据：body 里带这类文字的章节，存量坐标一次性偏移 |
 | [BUG-5741](bugs/BUG-5741-sched-remote-no-memory-budget.md) | ✅ | ✅ | dist 远端节点无内存预算：self-linux 上全量 flutter analyze 被 OOM killer 杀（exit 247） |
+| [BUG-5740](bugs/BUG-5740-pref-key-forwarder-scan-gap.md) | 🚧 | 🚧 | 偏好键守卫看不见带键形参的转发包装与 containsKey 的字面量键 |
 | [BUG-5739](bugs/BUG-5739-reader-dom-coordinates-shift-where-rtc-has-direct-text.md) | 🚧 | 🚧 | 「rtc 不算正文」是一次性口径变更：含 rtc 直接文字的章节里，存量 DOM 坐标会偏移 |
 | [BUG-5738](bugs/BUG-5738-galgame-session-duration-cross-reset-split.md) | 🚧 | 🚧 | 跨重置整点的一局游玩时长整局落在结束日、字数按段分两天 |
 | [BUG-5737](bugs/BUG-5737-sched-legacy-analyze-compat.md) | 🚧 | ✅ | 调度器代数 11 analyze 旧格式兼容层（SchedAnalyzeWork.legacy）待清理 |
@@ -93,6 +99,8 @@
 | [BUG-5716](bugs/BUG-5716-audiobook-delay-poison-stamp.md) | ✅ | 🚧 | 有声书调轴延迟在线同步的推/拉判定裸比较时间戳，毒戳会每轮推送 |
 | [BUG-5715](bugs/BUG-5715-sync-empty-collection-pruned.md) | ✅ | ✅ | 合集同步内核表达不了空合集：新建未放内容的合集不会同步到对端 |
 | [BUG-5714](bugs/BUG-5714-cross-host-download-job-ops-triplicated.md) | ✅ | ✅ | 下载任务 / 宿主任务能力在 app ctl、服务端 admin、互联 host 各写一份 |
+| [BUG-5711](bugs/BUG-5711-boundary-runtime-error-stock.md) | 🚧 | 🚧 | fushi_boundary_failures_are_exceptions 账本存量待逐批清零（457 → 0，待全量重盘确认） |
+| [BUG-5710](bugs/BUG-5710-implicit-downcast-invisible-to-boundary-guard.md) | 🚧 | 🚧 | 收窄边界守卫看不见没写 as 的隐式下转型（需 strict-casts） |
 | [BUG-5709](bugs/BUG-5709-motion-style-objects-ungated.md) | 🚧 | 🚧 | 样式对象（AnimationStyle / ButtonStyle）携带的动画时长没有统一门控，减弱动态效果下菜单 / 弹层 / 按钮状态补间照样播放 |
 | [BUG-5708](bugs/BUG-5708-srt-path-heal-only-on-shelf.md) | 🚧 | 🚧 | srt-path-heal-only-on-shelf |
 | [BUG-5707](bugs/BUG-5707-remote-music-scan-refetch-unchanged-cue.md) | 🚧 | 🚧 | remote-music-scan-refetch-unchanged-cue |

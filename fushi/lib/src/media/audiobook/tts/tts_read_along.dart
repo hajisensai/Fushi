@@ -74,6 +74,16 @@ enum TtsStartProblem {
   castVoiceUnavailable,
 }
 
+/// 有声书会话没建起来（会话控制器没给出控制器）：运行期失败，不是用户能在设置里改的
+/// [TtsStartProblem]，调用方按一般启动失败处理。
+final class TtsSessionNotStartedException implements Exception {
+  const TtsSessionNotStartedException();
+
+  @override
+  String toString() =>
+      'TtsSessionNotStartedException: audiobook session did not start';
+}
+
 class TtsStartException implements Exception {
   const TtsStartException(this.problem);
   final TtsStartProblem problem;
@@ -382,7 +392,7 @@ class TtsReadAlong extends ChangeNotifier {
     );
     if (controller == null) {
       await readAlong._release();
-      throw StateError('audiobook session did not start');
+      throw const TtsSessionNotStartedException();
     }
     readAlong._attach(controller);
     scheduler.setCursor(start.index);

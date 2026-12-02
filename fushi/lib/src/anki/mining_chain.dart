@@ -17,6 +17,7 @@
 library;
 
 import 'package:fushi_anki/fushi_anki.dart' show BaseAnkiRepository;
+import 'package:fushi_core/fushi_core.dart' show ContractError, InvariantError;
 import 'package:fushi_engine/mining/mining_destination.dart';
 import 'package:meta/meta.dart' show visibleForTesting;
 
@@ -185,7 +186,8 @@ BaseAnkiRepository assembleMiningChain(
   MiningChainLayer? previous;
   for (final MiningChainLayer layer in layers) {
     if (previous != null && layer.index <= previous.index) {
-      throw ArgumentError.value(
+      // 层序由 [miningChainLayers] 派生；传进乱序的是调用方违约。
+      throw ContractError.value(
         layers,
         'layers',
         'must follow the MiningChainLayer order',
@@ -241,7 +243,7 @@ final class PairedHostBaseDeps {
 }
 
 /// [buildMiningChain] 各层 / 底座的依赖。某条链的形状用不到的给 null；形状要了却没给是装配错误
-/// （[StateError]）。
+/// （[InvariantError]）。
 final class MiningLayerDeps {
   const MiningLayerDeps({
     this.autoRepositionScheduler,
@@ -285,8 +287,10 @@ BaseAnkiRepository buildMiningChain({
   );
 }
 
+/// 某角色的链要的依赖没交进来：是装配处（[MiningLayerDeps] 的构造方）漏接线，不是运行期状态，
+/// 按不变式被破坏抛 [InvariantError]（编程错误穿过 `on Exception` 边界进未处理异常报告）。
 T _require<T extends Object>(T? dep, String name, MiningChainRole role) =>
-    dep ?? (throw StateError('$role chain needs $name deps'));
+    dep ?? (throw InvariantError('$role chain needs $name deps'));
 
 RemoteMiningAnkiRepository _pairedHostBase(
   BaseAnkiRepository local,

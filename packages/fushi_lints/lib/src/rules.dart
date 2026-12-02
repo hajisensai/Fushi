@@ -1,5 +1,6 @@
 import 'ratchet.dart';
 import 'rules/backup_merge_database_handle.dart';
+import 'rules/boundary_failures_are_exceptions.dart';
 import 'rules/episode_session_threading.dart';
 import 'rules/host_assembly_shape.dart';
 import 'rules/import_section_order.dart';
@@ -27,6 +28,7 @@ import 'rules/video_rows_via_intake.dart';
 /// 插件注册的全部规则。新增一条代码不变式 = 在这里加一个规则类 + 它的单测。
 List<RatchetedRule> fushiRules() => <RatchetedRule>[
   BackupMergeDatabaseHandleRule(),
+  BoundaryFailuresAreExceptions(),
   HostAssemblyShape(),
   MangaChapterNavigationBoundaryRule(),
   NoLegacyDesignImport(),

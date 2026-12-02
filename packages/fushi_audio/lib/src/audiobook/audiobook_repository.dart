@@ -549,7 +549,13 @@ class AudiobookRepository {
     ab.bookKey = r.bookKey;
     ab.audioRoot = r.audioRoot;
     ab.audioPaths = r.audioPathsJson != null
-        ? (jsonDecode(r.audioPathsJson!) as List).cast<String>()
+        ? parseUntrusted(
+            'audio paths',
+            jsonDecode(r.audioPathsJson!),
+            (Object? j) => <String>[
+              for (final Object? p in j! as List) p! as String,
+            ],
+          )
         : null;
     ab.alignmentFormat = r.alignmentFormat;
     ab.alignmentPath = r.alignmentPath;

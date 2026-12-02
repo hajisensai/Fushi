@@ -155,6 +155,9 @@ MosaicEncodedImage? mosaicEncodedImage(
           : img.encodeJpg(out, quality: jpegQuality.clamp(1, 100)),
       isPng: png,
     );
+  } on NativeLibraryUnavailableError {
+    // fushi_compute 是硬依赖：加载不了是部署缺陷，不并进「这张图打不了码 → null」。
+    rethrow;
   } catch (_) {
     return null;
   }

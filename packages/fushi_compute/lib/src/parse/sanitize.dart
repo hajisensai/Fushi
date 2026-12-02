@@ -139,7 +139,7 @@ final class ReaderSanitizeNative implements Finalizable {
 
   /// 章节 HTML 链：按 [steps]（`step*` 位或，可另或上 [inputIsText]）依次处理 [input]。
   /// [images] / [headStart] / [headEnd] 是已编码的 UTF-8 串。`</head>` 早于 `<head…>` 结束时
-  /// 抛 [RangeError]。四段输入一次拷进同一块暂存区再过界。
+  /// 抛 [FormatException]。四段输入一次拷进同一块暂存区再过界。
   ///
   /// [withTextMap] 为 true 时同一次调用里再从输出 HTML 建 [ChapterTextMap]（输出解析不了——
   /// `package:html` 会抛异常的输入——时为 null）；为 false 时 `textMap` 恒为 null。
@@ -183,10 +183,10 @@ final class ReaderSanitizeNative implements Finalizable {
       ),
     );
     if (failed != null) {
-      // 原生侧返回 `badInput`：`</head>` 出现在 `<head…>` 结束之前。旧 Dart 实现在这里的
-      // `substring` 抛 [RangeError]，保持同一失败形态（带上原生给的原因）。
-      if (failed.status == FfiStatus.badInput) {
-        throw RangeError(
+      // 原生侧返回 `badInput`：`</head>` 出现在 `<head…>` 结束之前。章节 HTML 来自书文件（运行期
+      // 数据），按输入被拒收抛 [FormatException]（带上原生给的原因）。
+      if (failed is NativeInputRejected) {
+        throw FormatException(
           failed.explain('</head> precedes the end of the <head> open tag'),
         );
       }

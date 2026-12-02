@@ -23,6 +23,7 @@ import 'package:analyzer/dart/ast/ast.dart'
         SimpleStringLiteral;
 
 import '../helpers/dart_decl_ast.dart';
+import '../helpers/pref_entry_points.dart';
 import '../helpers/pref_key_source_scan.dart';
 import '../helpers/source_guard.dart';
 
@@ -35,7 +36,8 @@ import '../helpers/source_guard.dart';
 ///  - [kKnownPreferenceKeys]：只登记了名字、还没迁进登记表的存量键（默认策略）。它只许变少：
 ///    迁一个删一个，与登记表不相交，条数有上限（下面的棘轮）。
 ///
-/// 扫描面（窄而准）：`getPref*/setPref*` 的第一参——
+/// 扫描面（窄而准）：偏好读写入口（`getPref*` / `setPref*` / 类型化读取 `prefOf` / `prefOrNull`，
+/// 唯一清单在 `test/helpers/pref_entry_points.dart`）的第一参——
 ///  - **字面量**：直接取键名；含 `$`（插值动态键）跳过，动态键族在登记表里声明；
 ///  - **命名常量**：解析回它的字符串值再查登记（同文件的 `const`，或全仓唯一取值的
 ///    `kXxx` 常量 / `Type.member` 静态常量）。只扫字面量时，`getPref(_keyFoo)` 这种写法
@@ -86,12 +88,22 @@ void f(Prefs p) {
   // p.getPref('commented_out_key');
   /* p.setPref('block_commented_key', 0); */
   p.getPref('dyn_\$suffix');
+  p.prefOf<bool>('typed_key_d', false);
+  p.prefOrNull<String>("typed_key_e");
+  _prefOf<int>('typed_key_f', 0);
 }
 ''';
     final List<String> keys = extractPrefKeyLiterals(sample);
     expect(
       keys,
-      containsAll(<String>['real_key_a', 'real_key_b', 'real_key_c']),
+      containsAll(<String>[
+        'real_key_a',
+        'real_key_b',
+        'real_key_c',
+        'typed_key_d',
+        'typed_key_e',
+        'typed_key_f',
+      ]),
     );
     expect(keys, isNot(contains('commented_out_key')), reason: '行注释里的键不算调用');
     expect(keys, isNot(contains('block_commented_key')), reason: '块注释里的键不算调用');
@@ -142,7 +154,7 @@ class Repo {
     ]);
   });
 
-  test('lib 全树：getPref*/setPref* 的字面量键与命名常量键必须有登记', () {
+  test('lib 全树：偏好读写入口的字面量键与命名常量键必须有登记', () {
     final List<File> files = libDartFiles();
     final Map<String, String> masked = <String, String>{
       for (final File f in files) f.path: maskComments(f.readAsStringSync()),
@@ -220,6 +232,7 @@ class Repo {
     await db.getPref('inline_$id');
     await db.setPref(fooKey(id), '1');
     await db.getPrefTyped<int>(fooEpisodeKey(id, 2), 0);
+    db.prefOf<bool>('typed_dyn_$id', false);
     await db.getPrefsByPrefix(journalPrefix(id));
     await db.deletePref(_key(id));
     final String posKey = '$kFooPrefix$id';
@@ -247,6 +260,7 @@ class Repo {
       'foo_pos_*~',
       'legacy_marks_*',
       '*_tail_suffix',
+      'typed_dyn_*',
       'semi_*_tail',
       'loc_*_x',
       'brace_*_suffix',
@@ -344,18 +358,26 @@ class Repo {
 
     int checked = 0;
     final List<String> mismatches = <String>[];
+    final List<String> unverifiable = <String>[];
     for (final File f in files) {
       final String source = masked[f.path]!;
-      // 按语法树认 `getPref…(<键>, defaultValue: <字面量>)`：键是字符串字面量或
-      // 常量名（经 resolveNamedPrefKeys 解析），默认值是布尔 / 数字 / 字符串字面量。
+      // 按语法树认读入口（[isPrefReadEntry]：`getPref*` / `prefOf` / `prefOrNull` …）的
+      // `(<键>, defaultValue: <字面量>)`，以及默认值是第二个位置实参的 `prefOf<T>(k, v)` /
+      // `getPrefTyped<T>(k, v)`：键是字符串字面量或常量名（经 resolveNamedPrefKeys 解析），
+      // 默认值是布尔 / 数字 / 字符串字面量。
       for (final MethodInvocation call in nodesOf<MethodInvocation>(
         DartSource(source).unit,
       )) {
-        if (!call.methodName.name.startsWith('getPref')) continue;
+        if (!isPrefReadEntry(call.methodName.name)) continue;
         final List<Argument> args = call.argumentList.arguments;
         if (args.length != 2 || args.first is NamedArgument) continue;
         final Expression keyArg = args.first.argumentExpression;
-        final Expression? defaultArg = namedArgumentOf(call, 'defaultValue');
+        final Expression? defaultArg =
+            namedArgumentOf(call, 'defaultValue') ??
+            switch (args.last) {
+              NamedArgument() => null,
+              final Argument a => a.argumentExpression,
+            };
         final String? literal = switch (defaultArg) {
           final Expression e
               when e is BooleanLiteral ||
@@ -384,6 +406,19 @@ class Repo {
           },
           _ => const <String>[],
         };
+        // 键是实例字段（`kind.enabledPrefKey` 这类「枚举 / 对象成员作键」）时，上面解析不出
+        // 键名，这条对账就对不上：登记表与调用点各改一边都不会红。这种键要么做成 [PrefKey]
+        // 挂在成员上、读写走 `prefs.get` / `prefs.set`（默认值只在键上一处），要么默认值
+        // 也从同一个成员取（`module.defaultEnabled`）——不许在调用点另写字面量。
+        if (keys.isEmpty &&
+            (keyArg is PrefixedIdentifier || keyArg is PropertyAccess)) {
+          final String? expr = qualifiedName(keyArg);
+          if (expr != null &&
+              RegExp(r'^_?[a-z]').hasMatch(expr) &&
+              !RegExp(r'^_?k[A-Z]').hasMatch(expr.split('.').last)) {
+            unverifiable.add('  $expr, $literal ← ${f.path}');
+          }
+        }
         for (final String key in keys) {
           final PrefKey<Object?>? def = kFushiPrefRegistry.keyNamed(key);
           if (def == null || def.isUntyped || def.defaultValue == null) {
@@ -407,6 +442,14 @@ class Repo {
       mismatches,
       isEmpty,
       reason: '登记表的 defaultValue 与调用点的默认值不一致：\n${mismatches.join('\n')}',
+    );
+    expect(
+      unverifiable,
+      isEmpty,
+      reason:
+          '键是实例成员、调用点却写了字面量默认值（对账解析不了这种键，两处默认值会漂开）；'
+          '把键做成 PrefKey 挂在成员上走 prefs.get，或默认值也从同一成员取：\n'
+          '${unverifiable.join('\n')}',
     );
   });
 
