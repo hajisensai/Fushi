@@ -46,6 +46,17 @@ mixin _FushiDbPrefsMedia
   PrefsCore fixedPrefsCore(Map<String, String> values) =>
       PrefsCore.fixed(values, liveValue: _livePathPref);
 
+  /// 一条偏好原值的读出换算（库内形态 → 本机形态）：路径类键换成本机路径，其余原样。与
+  /// [prefsCore] 同一个换算；给手里拿着库内文本（[getAllPrefs]、`profile_settings` 快照
+  /// 行）又要按本机路径改写的代码用（数据根迁移、备份恢复的路径改写）。
+  String localPrefValue(String key, String stored) =>
+      _livePathPref(key, stored);
+
+  /// [localPrefValue] 的逆（本机形态 → 库内形态）：写进不经偏好写入口的库内文本前用
+  /// （`profile_settings` 快照行的裸 SQL 写回）。偏好写入口（[setPref] 系）自己会换算。
+  String storedPrefValue(String key, String local) =>
+      _storedPathPref(key, local);
+
   /// 声明了 `PrefKey.pathShape` 的键（第 3 批 D2）：值在库里存逻辑路径文本。
   late final Map<String, PathValueShape> _pathPrefShapes =
       <String, PathValueShape>{

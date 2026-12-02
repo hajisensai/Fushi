@@ -296,8 +296,9 @@ Future<void> _rebaseFontPaths({
     hostContext: AppDatabaseHostContexts.live,
   );
   try {
-    final Map<String, String> prefs = await db.getAllPrefs();
-    final String? catalog = prefs[_fontCatalogPrefKey];
+    // 低层读口交库内形态；字体路径按本机形态改写，写回经 setPref（写入口换回库内形态）。
+    final PrefsCore prefs = db.fixedPrefsCore(await db.getAllPrefs());
+    final String? catalog = prefs.rawOf(_fontCatalogPrefKey);
     if (catalog != null) {
       final String rebasedCatalog = rebaseFontCatalogJson(
         catalog,
@@ -309,7 +310,7 @@ Future<void> _rebaseFontPaths({
       }
     }
     for (final String key in _legacyFontPrefKeys) {
-      final String? raw = prefs[key];
+      final String? raw = prefs.rawOf(key);
       if (raw == null) continue;
       final String rebased = rebaseFontListJson(raw, oldFonts, newFontsRoot);
       if (rebased != raw) await db.setPref(key, rebased);
@@ -347,7 +348,8 @@ Future<void> _rebaseLocalAudioPaths({
     hostContext: AppDatabaseHostContexts.live,
   );
   try {
-    final Map<String, String> prefs = await db.getAllPrefs();
+    // 低层读口交库内形态；发音库路径按本机形态改写（同上）。
+    final PrefsCore prefs = db.fixedPrefsCore(await db.getAllPrefs());
     await _normalizePrefInPlace(
       db,
       prefs,
@@ -360,23 +362,23 @@ Future<void> _rebaseLocalAudioPaths({
       _audioSourceConfigsPrefKey,
       (String body) => normalizeAudioSourceConfigsJson(body, newLocalAudioRoot),
     );
-    _warnLoopbackAudioSources(prefs[_audioSourceConfigsPrefKey]);
+    _warnLoopbackAudioSources(prefs.rawOf(_audioSourceConfigsPrefKey));
     await db.customStatement('PRAGMA wal_checkpoint(TRUNCATE)');
   } finally {
     await db.close();
   }
 }
 
-/// Reads [key] from [prefs], runs the tag-aware [transform] on its stored
-/// value, and writes it back when it changed. No-op when the key is absent or
-/// the value is unchanged.
+/// Reads [key] from [prefs] (local form), runs the tag-aware [transform] on
+/// its value, and writes it back when it changed. No-op when the key is absent
+/// or the value is unchanged.
 Future<void> _normalizePrefInPlace(
   FushiDatabase db,
-  Map<String, String> prefs,
+  PrefsCore prefs,
   String key,
   String Function(String storedValue) transform,
 ) async {
-  final String? raw = prefs[key];
+  final String? raw = prefs.rawOf(key);
   if (raw == null) return;
   final String next = transform(raw);
   if (next == raw) return;

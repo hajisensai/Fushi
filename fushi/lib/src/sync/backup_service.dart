@@ -1302,7 +1302,7 @@ class BackupService {
   /// the packed content match the custom-fonts page instead of the raw file
   /// total (root fix for "2 fonts shown as 7"). System fonts, whose catalog
   /// entries point outside custom_fonts/, are excluded because no file travels.
-  /// Returned paths keep their original (as-stored) form, deduped by their
+  /// Returned paths are local (resolved from the stored form), deduped by their
   /// forward-slash-normalized value.
   Future<List<String>> _referencedFontFiles() async {
     final String? root = _fontsRootDirectory;
@@ -1316,8 +1316,10 @@ class BackupService {
       _fontCatalogPrefKey,
       ..._legacyFontPrefKeys,
     ]) {
-      final String? json = await _db.getPref(key);
-      if (json == null || json.isEmpty) continue;
+      // 低层读口交库内形态（字体路径是逻辑路径文本）；按本机文件判断前换成本机形态。
+      final String? stored = await _db.getPref(key);
+      if (stored == null || stored.isEmpty) continue;
+      final String json = _db.localPrefValue(key, stored);
       for (final String path in _fontPathsFromPrefJson(json)) {
         if (path.isEmpty) continue;
         if (!_isUnderRoot(path, rootNorm)) continue;

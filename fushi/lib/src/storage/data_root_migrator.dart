@@ -1769,6 +1769,10 @@ class DataRootMigrator {
 
   /// preferences：按 [kPathRebasePrefs] 声明逐 key 改写（字体目录 / 本地发音库 /
   /// 游戏库 legacy JSON / 远端字幕 map / 下载根与历史）。
+  ///
+  /// 低层读口交库内形态（路径类键是逻辑路径文本），改写函数只认本机路径：先经
+  /// [FushiDatabase.localPrefValue] 换成本机形态再改写，写回经 [FushiDatabase.setPref]
+  /// （写入口自己换回库内形态）。
   static Future<void> _rebasePreferences(
     FushiDatabase db,
     DocumentsPathRebaser docs,
@@ -1777,15 +1781,16 @@ class DataRootMigrator {
     final Map<String, String> prefs = await db.getAllPrefs();
     for (final PathRebasePref spec in kPathRebasePrefs) {
       if (!spec.mustRebase) continue;
-      final String? raw = prefs[spec.key];
-      if (raw == null) continue;
+      final String? stored = prefs[spec.key];
+      if (stored == null) continue;
+      final String local = db.localPrefValue(spec.key, stored);
       final String rebased = rebaseMigratedPrefValue(
         spec.key,
-        raw,
+        local,
         documents: docs,
         newSupportRoot: newSupportRoot,
       );
-      if (rebased != raw) await db.setPref(spec.key, rebased);
+      if (rebased != local) await db.setPref(spec.key, rebased);
     }
   }
 
@@ -1811,17 +1816,18 @@ class DataRootMigrator {
         .get();
     for (final QueryRow row in rows) {
       final String key = row.read<String>('key');
-      final String value = row.read<String>('value');
+      // 快照行是库内形态（与 preferences 同一编码）：换成本机形态改写、再换回去裸写。
+      final String local = db.localPrefValue(key, row.read<String>('value'));
       final String rebased = rebaseMigratedPrefValue(
         key,
-        value,
+        local,
         documents: docs,
         newSupportRoot: newSupportRoot,
       );
-      if (rebased == value) continue;
+      if (rebased == local) continue;
       await db.customStatement(
         'UPDATE profile_settings SET value = ? WHERE id = ?',
-        <Object?>[rebased, row.read<int>('id')],
+        <Object?>[db.storedPrefValue(key, rebased), row.read<int>('id')],
       );
     }
   }
