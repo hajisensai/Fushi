@@ -10,6 +10,8 @@ import 'package:fushi/src/media/media_search_text.dart';
 import 'package:fushi/src/media/playback/playback_hold_set.dart';
 import 'package:fushi/src/sync/video_remote_cover.dart';
 import 'package:fushi_audio/fushi_audio.dart';
+import 'package:fushi_cli/fushi_cli.dart'
+    show ProcessLocalId, ProcessLocalTable;
 import 'package:fushi_core/fushi_core.dart' show FushiDatabase;
 import 'package:fushi_engine/sync/video_remote_service.dart';
 import 'package:fushi_engine/sync/video_remote_session_core.dart';
@@ -491,7 +493,18 @@ final class VideoRemoteHost implements VideoRemoteService {
   Map<String, Object?> _lastState = <String, Object?>{};
   DateTime? _lastPublish;
   _RemoteLookup? _lookup;
-  final Map<String, _RemoteMineTask> _tasks = <String, _RemoteMineTask>{};
+
+  /// 查词上下文 id 的发号口（手机按 contextId 继续 / 结束这次查词）：带本进程纪元，
+  /// 重启后手机手里的旧 contextId 撞不上新进程里同号的查词。只留最近一条，查词本身的
+  /// 存亡仍由 [_lookup] 管。
+  final ProcessLocalTable<_RemoteLookup> _lookupIds =
+      ProcessLocalTable<_RemoteLookup>('lookup', capacity: 1);
+
+  /// 已受理的制卡任务。任务 id 发给手机、手机按它轮询 `mineStatus`：id 必须带本进程
+  /// 纪元（[ProcessLocalTable]），app 重启后手机手里的旧 id 查不到（404），不会撞上
+  /// 新进程里恰好同号的另一张卡。最多留 128 条，满了淘汰最早受理的。
+  final ProcessLocalTable<_RemoteMineTask> _tasks =
+      ProcessLocalTable<_RemoteMineTask>('mine', capacity: 128);
   Future<void> _mutationTail = Future<void>.value();
 
   /// Players still open, oldest first; the last one is [_binding]. A page
@@ -745,7 +758,8 @@ final class VideoRemoteHost implements VideoRemoteService {
       return _episodeCover(body);
     }
     if (operation == 'mineStatus') {
-      _RemoteMineTask? task = _tasks[body['taskId']];
+      final Object? taskId = body['taskId'];
+      _RemoteMineTask? task = taskId is String ? _tasks[taskId] : null;
       if (task == null && body['requestId'] is String) {
         for (final _RemoteMineTask candidate in _tasks.values) {
           if (candidate.peerId == peerId &&
@@ -938,18 +952,15 @@ final class VideoRemoteHost implements VideoRemoteService {
       )) {
         throw const VideoRemoteException(429, 'mining_busy');
       }
-      if (_tasks.length >= 128) {
-        _tasks.remove(_tasks.keys.first);
-      }
       // The original peer/request can query this task after the draft closes.
-      final String id = 'mine_${++_serial}';
-      final _RemoteMineTask task = _RemoteMineTask(
-        id,
-        peerId,
-        body['requestId'] as String,
-        fingerprint,
+      final _RemoteMineTask task = _tasks.add(
+        (ProcessLocalId id) => _RemoteMineTask(
+          id.value,
+          peerId,
+          body['requestId'] as String,
+          fingerprint,
+        ),
       );
-      _tasks[id] = task;
       final VideoRemotePlaybackBinding binding = lookup.binding;
       // Frozen now: later context edits must not change an accepted card.
       final VideoRemoteMineSelection selection = _selection(lookup);
@@ -1173,17 +1184,19 @@ final class VideoRemoteHost implements VideoRemoteService {
         }
       }
       final int control = _controlRevision(binding.state());
-      final _RemoteLookup lookup = _RemoteLookup(
-        'lookup_${++_serial}',
-        peerId,
-        body['sessionId'] as String,
-        body['subtitleVersion'] as int,
-        binding,
-        cue,
-        control,
-        handedOver != null
-            ? handedOver.pausedAtMs
-            : (before['positionMs'] as num?)?.toInt(),
+      final _RemoteLookup lookup = _lookupIds.add(
+        (ProcessLocalId id) => _RemoteLookup(
+          id.value,
+          peerId,
+          body['sessionId'] as String,
+          body['subtitleVersion'] as int,
+          binding,
+          cue,
+          control,
+          handedOver != null
+              ? handedOver.pausedAtMs
+              : (before['positionMs'] as num?)?.toInt(),
+        ),
       );
       try {
         await _core.assertOwner(peerId);

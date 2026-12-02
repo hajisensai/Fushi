@@ -42,14 +42,16 @@ import 'process_local_id_guard_registry.dart';
 /// 来源；登记是棘轮，不再命中的条目会红。
 ///
 /// **扫描面按可达性定**，不看文件里有没有提到这些类型：操作层（app
-/// `lib/src/ops`、服务端 `lib/src/admin`）的文件，加上它们 import 的文件，再沿
-/// `export` / `part` 展开——也就是操作层路由 / 回包能叫出名字的全部声明所在的文件。
-/// 登记表搬出操作层、改回字符串 id、不再提到这些类型，都还在面内。选它而不是全仓
-/// 扫：全仓有三千多张按字符串键的成员表（界面状态、绘制缓存……），绝大多数从操作
-/// 层根本够不着，逐张登记来源只会把登记表变成没人看的噪音；可达性之外的文件发不出
-/// 经操作层出进程的 id。面外（如实写明）：操作层没有 import、只经另一个对象的返回值
-/// 间接拿到的登记表——它的 id 要进回包，路由代码里得出现它的类型或字段，届时文件
-/// 就进了面；纯靠类型推断一路传出来的写法这里看不到。
+/// `lib/src/ops`、服务端 `lib/src/admin`）的文件，加上它们沿 `import` / `export` /
+/// `part` **传递**可达的全部仓内文件（`lib/` 与 `packages/*/lib/`，[_surface]）。
+/// 登记表搬出操作层、改回字符串 id、不再提到这些类型，或者发号的代码拆进操作层只
+/// 间接依赖的文件（例：AI wire adapter 里的 `call_${calls.length}`，操作层经 AI 会话
+/// 才用到它），都还在面内。
+///
+/// 只认操作层**直接** import 的旧扫描面漏的就是最后一种：代码往下拆一层就看不见。
+/// 传递闭包实测几乎覆盖全仓（操作层经 `AppModel` 能走到绝大多数文件），这是如实的
+/// 可达性，不是放大——id 经任何一跳出进程都算。面外只剩没有任何操作层文件能 import
+/// 到的文件（[_surface] 的单测钉着），以及 `dart:` / 第三方包。
 ///
 /// 词法判不了的部分：操作层里 id 只放在局部变量、对象存进 `List` 且字段不叫
 /// `id` / `…Id`、号又不是靠自增 / 自加 / 集合长度算出来的写法。
@@ -126,28 +128,23 @@ String? _resolve(String from, String uri) {
 
 bool _isOpsLayer(String path) => _opsRoots.any(path.startsWith);
 
-/// 扫描面：操作层文件 + 它们 import 的文件，再沿 export / part 展开。
+/// 扫描面：操作层文件，加上沿 import / export / part 传递可达的全部仓内文件
+/// （[sources] 只含 `lib/` 与 `packages/*/lib/`，`dart:` 与第三方包解析不到、不进面）。
 Set<String> _surface(Map<String, String> sources) {
-  Iterable<String> targets(String path, {required bool imports}) sync* {
-    for (final RegExpMatch m in _directive.allMatches(sources[path]!)) {
-      if (!imports && m[1] == 'import') continue;
-      final String? target = _resolve(path, m[2]!);
-      if (target != null && sources.containsKey(target)) yield target;
-    }
-  }
-
   final Set<String> surface = <String>{};
   final List<String> pending = <String>[];
   for (final String path in sources.keys.where(_isOpsLayer)) {
-    surface.add(path);
-    for (final String target in targets(path, imports: true)) {
-      if (surface.add(target)) pending.add(target);
-    }
+    if (surface.add(path)) pending.add(path);
   }
   while (pending.isNotEmpty) {
     final String path = pending.removeLast();
-    for (final String target in targets(path, imports: false)) {
-      if (surface.add(target)) pending.add(target);
+    for (final RegExpMatch m in _directive.allMatches(sources[path]!)) {
+      final String? target = _resolve(path, m[2]!);
+      if (target != null &&
+          sources.containsKey(target) &&
+          surface.add(target)) {
+        pending.add(target);
+      }
     }
   }
   return surface;
@@ -158,7 +155,15 @@ Set<String> _surface(Map<String, String> sources) {
 enum _Kind { idField, table, counter, lengthId }
 
 class _Hit {
-  const _Hit(this.file, this.line, this.name, this.kind, this.rule, this.text);
+  const _Hit(
+    this.file,
+    this.line,
+    this.name,
+    this.kind,
+    this.rule,
+    this.text, {
+    this.site,
+  });
 
   final String file;
   final int line;
@@ -167,10 +172,14 @@ class _Hit {
   final String rule;
   final String text;
 
-  String get key => '$file#$name';
+  /// 计数器命中所在的声明（[_declarationAt]）：计数器按「声明 + 计数器名」登记，同一个
+  /// 计数器在别的声明里再被拿去拼串 / 当 id 是新的一处，不被已有登记顺带放行。
+  final String? site;
+
+  String get key => site == null ? '$file#$name' : '$file#$site:$name';
 
   @override
-  String toString() => '$file:$line [$rule] $name  ← $text';
+  String toString() => '$file:$line [$rule] ${key.split('#').last}  ← $text';
 }
 
 Map<String, String> _registry(_Kind kind) => switch (kind) {
@@ -235,7 +244,17 @@ List<_Hit> _counterHits(String file, String source) {
             ? 'increment used as a value'
             : null;
         if (rule != null) {
-          hits.add(_Hit(file, i + 1, name, _Kind.counter, rule, code.trim()));
+          hits.add(
+            _Hit(
+              file,
+              i + 1,
+              name,
+              _Kind.counter,
+              rule,
+              code.trim(),
+              site: _declarationAt(lines, i),
+            ),
+          );
         }
       }
     }
@@ -248,6 +267,7 @@ List<_Hit> _counterHits(String file, String source) {
           _Kind.counter,
           'private counter (self-add)',
           code.trim(),
+          site: _declarationAt(lines, i),
         ),
       );
     }
@@ -294,6 +314,7 @@ List<_Hit> _flowHits(String file, String source) {
           _Kind.counter,
           text ? 'counter interpolated into a string' : 'counter used as an id',
           code.trim(),
+          site: _declarationAt(lines, i),
         ),
       );
     }
@@ -301,9 +322,12 @@ List<_Hit> _flowHits(String file, String source) {
   return hits;
 }
 
-/// 扫描面：「字母前缀 + 集合长度」形状的字符串——按表长 / 下标发号。
+/// 扫描面：「字母前缀 + 集合长度」形状的字符串——按表长 / 下标发号。第 1 组是被量
+/// 长度的集合。长度拿去**比较**的（`'x-${s.length > 8 ? s.substring(0, 8) : s}'`，按长度
+/// 截断）不是拿长度当号，不算。
 final RegExp _lengthId = RegExp(
-  r"'[A-Za-z][\w-]*\$\{[^}']*\.length\b[^}']*\}'",
+  r"'[A-Za-z][\w-]*\$\{[^}']*?([\w?!]+(?:\.[\w?!]+)*)\.length\b"
+  r"(?!\s*(?:[<>]=?|[!=]=))[^}']*\}'",
 );
 
 List<_Hit> _lengthIdHits(String file, String source) {
@@ -313,11 +337,15 @@ List<_Hit> _lengthIdHits(String file, String source) {
     final String code = lines[i];
     if (code.length > _maxCodeLine) continue;
     for (final RegExpMatch match in _lengthId.allMatches(code)) {
+      // 登记键按结构认：所在声明 + 被量长度的集合，不按字面量原文——前缀改名、
+      // `+ 1` 换成 `1 +`、换行重排都不让登记过期；挪进别的声明、换一个集合量长度
+      // 才算新的一处。
+      final String collection = match[1]!.replaceAll(RegExp('[?!]'), '');
       hits.add(
         _Hit(
           file,
           i + 1,
-          match[0]!,
+          '${_declarationAt(lines, i)}($collection.length)',
           _Kind.lengthId,
           'id-shaped string built from a collection length',
           code.trim(),
@@ -326,6 +354,46 @@ List<_Hit> _lengthIdHits(String file, String source) {
     }
   }
   return hits;
+}
+
+/// 声明头里的声明名：`get x`、`x(`（含 `Foo.named(`）、`x =`、`x =>`、`x {` 里的 `x`。
+final RegExp _declaredName = RegExp(
+  r'(?:\bget\s+|\bset\s+)?([A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)?)\s*'
+  r'(?:<[^()]*>\s*)?(?:=>|=(?!=)|\(|\{)',
+);
+
+/// 第 [index] 行所在的声明：类型里的成员记 `类型名.成员名`，顶层的只有名字。靠
+/// `dart format` 的缩进认层级（与 [_shapeHits] 同一套：顶层 0 列、成员 2 列）。
+String _declarationAt(List<String> lines, int index) {
+  String? owner;
+  int ownerLine = -1;
+  for (int i = index; i >= 0; i--) {
+    final String code = lines[i];
+    final String text = code.trim();
+    if (text.isEmpty || code.startsWith(' ')) continue;
+    if (text.startsWith('}') || text.startsWith(')') || text.startsWith('@')) {
+      continue;
+    }
+    ownerLine = i;
+    if (_classStart.firstMatch(text) case final RegExpMatch type) {
+      owner = type[1]!;
+    } else {
+      return _declaredName.firstMatch(text)?[1] ?? '(anonymous)';
+    }
+    break;
+  }
+  if (owner == null) return '(anonymous)';
+  for (int i = index; i > ownerLine; i--) {
+    final String code = lines[i];
+    final String text = code.trim();
+    if (text.isEmpty || code.length - code.trimLeft().length != 2) continue;
+    if (text.startsWith('}') || text.startsWith(')') || text.startsWith('@')) {
+      continue;
+    }
+    final String? member = _declaredName.firstMatch(text)?[1];
+    if (member != null) return '$owner.$member';
+  }
+  return owner;
 }
 
 // ── 3. 承载形态 ──────────────────────────────────────────────────────────
@@ -1273,6 +1341,55 @@ void main() {
       );
       expect(lengthIds(r"log('${rows.length} rows');"), isEmpty);
       expect(lengthIds(r"final String s = '共 ${rows.length} 条';"), isEmpty);
+      // 长度拿去比较（按长度截断）不是拿长度当号。
+      expect(
+        lengthIds(
+          r"return 'orphan-${uid.length > 8 ? uid.substring(0, 8) : uid}';",
+        ),
+        isEmpty,
+      );
+      expect(lengthIds(r"'x-${s.length == 0 ? 'none' : s}'"), isEmpty);
+    });
+
+    test('按集合长度发号的登记键按结构认：所在声明 + 集合，不按字面量原文', () {
+      List<String> lengthIds(String code) => <String>[
+        for (final _Hit hit in _lengthIdHits('x.dart', code)) hit.name,
+      ];
+      const String original = r'''
+class Wire {
+  String toolCallId(List<Call> calls) {
+    return 'call_${calls.length}';
+  }
+}
+String ordinal(List<Series> series) => 's${series.length + 1}';
+''';
+      expect(lengthIds(original), <String>[
+        'Wire.toolCallId(calls.length)',
+        'ordinal(series.length)',
+      ]);
+      // 换写法（前缀改名、`+ 1` 挪到前面、加 `?.`）：键不变，登记不过期。
+      const String rewritten = r'''
+class Wire {
+  String toolCallId(List<Call> calls) {
+    final String id = 'tool_${1 + calls.length}';
+    return id;
+  }
+}
+String ordinal(List<Series>? series) => 'v${series?.length}';
+''';
+      expect(lengthIds(rewritten), <String>[
+        'Wire.toolCallId(calls.length)',
+        'ordinal(series.length)',
+      ]);
+      // 挪进别的成员、换一个集合量长度：新的一处。
+      expect(
+        lengthIds(r'''
+class Wire {
+  String other(List<Call> results) => 'r${results.length}';
+}
+'''),
+        <String>['Wire.other(results.length)'],
+      );
     });
 
     test('承载形态（操作层）：id 字段与表，不管号怎么算出来', () {
@@ -1485,7 +1602,7 @@ class ResultStash {
   });
 
   group('扫描面按可达性定', () {
-    test('操作层 import 得到的文件都在面内；沿 export / part 展开', () {
+    test('操作层传递可达的文件都在面内（import / export / part）', () {
       final Set<String> surface = _surface(sources);
       expect(
         sources.keys.where(_isOpsLayer).length,
@@ -1505,9 +1622,19 @@ class ResultStash {
         ]),
       );
       expect(surface.length, lessThan(sources.length), reason: '面不是全仓');
+      // 操作层只间接依赖的文件（经 AI 会话才用到的 wire adapter）：旧的「只认直接
+      // import」扫描面漏的正是这一类。
+      expect(
+        surface,
+        containsAll(<String>[
+          '../packages/fushi_engine/lib/ai/wire/anthropic_wire_adapter.dart',
+          '../packages/fushi_engine/lib/ai/wire/gemini_wire_adapter.dart',
+          '../packages/fushi_engine/lib/ai/wire/openai_wire_adapter.dart',
+        ]),
+      );
     });
 
-    test('新文件被操作层 import 就进面；没人 import 的不在面内（如实）', () {
+    test('新文件被操作层传递 import 到就进面；没人 import 的不在面内（如实）', () {
       const String route = 'lib/src/ops/ctl_zzz_routes.dart';
       const String registry = 'lib/src/media/foo/foo_tasks.dart';
       final Map<String, String> orphan = <String, String>{
@@ -1527,6 +1654,15 @@ class ResultStash {
         route: "import '../media/foo/foo.dart';\n",
       };
       expect(_surface(barrel), contains(registry));
+      // 隔两跳 import（操作层 → 中间层 → 登记表）的也在面内：代码往下拆一层不该
+      // 让它从扫描面里消失。
+      final Map<String, String> indirect = <String, String>{
+        ...orphan,
+        'lib/src/media/foo/foo_service.dart':
+            "import 'foo_tasks.dart';\nclass FooService {}\n",
+        route: "import 'package:fushi/src/media/foo/foo_service.dart';\n",
+      };
+      expect(_surface(indirect), contains(registry));
     });
   });
 
