@@ -577,7 +577,7 @@ void main() {
             '    """Runs git status (see git(1)); git is the wrapper.\n\n'
             '    run = git\n    """\n'
             '    git("status")  # git(x) here\n',
-        '${gitAt}// final run = gitAt;\n'
+        '$gitAt// final run = gitAt;\n'
             "void main() {\n  const String s = '''\nfinal run = gitAt;\n''';\n"
             "  print('\${Process.runSync('git', <String>['status']).stdout}"
             " gitAt');\n"
