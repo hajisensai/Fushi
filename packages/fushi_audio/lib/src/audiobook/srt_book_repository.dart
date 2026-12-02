@@ -86,7 +86,7 @@ class SrtBookRepository {
   Future<List<SrtBook>> listAll() async {
     await repairMovedPaths();
     final rows = await _db.getAllSrtBooks();
-    return rows.map(_rowToModel).toList();
+    return rows.map(rowToModel).toList();
   }
 
   /// BUG-1575 第二步：自愈已经落在用户库里的坏路径。
@@ -278,13 +278,13 @@ class SrtBookRepository {
   Future<SrtBook?> findByUid(String uid) async {
     final row = await _db.getSrtBookByUid(uid);
     if (row == null) return null;
-    return _rowToModel(row);
+    return rowToModel(row);
   }
 
   Future<SrtBook?> findByBookKey(String bookKey) async {
     final row = await _db.getSrtBookByBookKey(bookKey);
     if (row == null) return null;
-    return _rowToModel(row);
+    return rowToModel(row);
   }
 
   /// TODO-1032：把一组用户选定的音频文件**复制导入**到 [uid] 的持久目录，并改写
@@ -831,7 +831,8 @@ class SrtBookRepository {
         );
       });
 
-  static SrtBook _rowToModel(SrtBookRow r) {
+  /// 行 → 模型的唯一映射（[AudiobookRepository.resolveSession] 也用它）。
+  static SrtBook rowToModel(SrtBookRow r) {
     final book = SrtBook();
     book.id = r.id;
     book.uid = r.uid;

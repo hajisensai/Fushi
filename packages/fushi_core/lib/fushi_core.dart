@@ -15,7 +15,8 @@ export 'src/database/migrations/v183/i1_audiobook_identity_sql.dart'
         audiobookIdForBook,
         audiobookIdForStandaloneSrt,
         kAudiobookIdBookPrefix,
-        kAudiobookIdSrtPrefix;
+        kAudiobookIdSrtPrefix,
+        kEpubBackedSrtUidPrefix;
 export 'src/database/migrations/v183/ledger.dart';
 export 'src/database/migrations/v183/managed_file_triggers.dart'
     show ManagedFileOwnerKind, kManagedFileReleaseTriggerName;

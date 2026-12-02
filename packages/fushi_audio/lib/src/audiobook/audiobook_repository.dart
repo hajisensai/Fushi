@@ -3,10 +3,12 @@ import 'dart:convert';
 import 'package:drift/drift.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'audiobook_health.dart';
+import 'audiobook_identity.dart';
 import 'audiobook_model.dart';
 import 'audiobook_local_files.dart';
 import 'audiobook_position_rebase.dart';
 import 'audiobook_storage.dart';
+import 'srt_book_repository.dart';
 
 class AudiobookRepository {
   const AudiobookRepository(this._db);
@@ -24,6 +26,22 @@ class AudiobookRepository {
     if (row == null) return null;
     return _rowToAudiobook(row);
   }
+
+  /// 有声书的唯一读口（v183 I1，设计 §3.7）：按单一身份取正文绑定与它名下的
+  /// `audiobooks` / `srt_books` 行。会话来源怎么选、cue 与进度挂在哪个命名空间，一律由
+  /// [AudiobookSessionRecord.identity] 的绑定决定，不再按「先查哪张表、查不到再退另一张」
+  /// 现场推断。
+  Future<AudiobookSessionRecord?> resolveSession(String audiobookId) =>
+      resolveAudiobookSession(
+        _db,
+        audiobookId,
+        audiobookFromRow: _rowToAudiobook,
+        srtBookFromRow: SrtBookRepository.rowToModel,
+      );
+
+  /// 正文书 [bookKey]（阅读器 / 书架拿到的那个）对应的有声书身份；没有有声书时 null。
+  Future<String?> audiobookIdForReaderBook(String bookKey) =>
+      audiobookIdForReaderBookKey(_db, bookKey);
 
   Future<Map<String, Audiobook>> buildBookKeyMap() async {
     final rows = await _db.getAllAudiobooks();

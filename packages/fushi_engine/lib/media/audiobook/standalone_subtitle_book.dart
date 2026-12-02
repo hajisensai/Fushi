@@ -259,21 +259,6 @@ Future<void> rollbackStandaloneSubtitleBook({
 bool srtBookHasGeneratedBody({required String uid, required String bookKey}) =>
     bookKey.isNotEmpty && uid != epubBackedSrtBookUid(bookKey);
 
-/// 独立字幕书（身份 = uid）：没有 Audiobooks 行的字幕书。正文要么由 cue 生成
-/// （bookKey 指向那本生成的 EPUB），要么没有（cue 为空的旧书，bookKey 为空）。
-///
-/// [audiobookKeys] 是本库全部 `Audiobooks.bookKey`。EPUB 有声书的配对行即使
-/// Audiobooks 行丢了也不算：它的正文是用户的书，不是字幕书。
-bool isStandaloneSubtitleBook({
-  required String uid,
-  required String bookKey,
-  required Set<String> audiobookKeys,
-}) {
-  if (bookKey.isEmpty) return true;
-  if (uid == epubBackedSrtBookUid(bookKey)) return false;
-  return !audiobookKeys.contains(bookKey);
-}
-
 /// 用 [cues] 生成独立字幕书的正文 EPUB 并入库，返回正文的 bookKey。
 ///
 /// 本机导入（[importStandaloneSubtitleBook]）与互联收包（对端发来的独立字幕书包

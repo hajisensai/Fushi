@@ -20,6 +20,7 @@ export 'src/parsers/subtitle_markup.dart';
 
 // Audiobook core
 export 'src/audiobook/audiobook_model.dart';
+export 'src/audiobook/audiobook_identity.dart';
 export 'src/audiobook/audiobook_health.dart';
 export 'src/audiobook/audiobook_repository.dart';
 export 'src/audiobook/audiobook_storage.dart';

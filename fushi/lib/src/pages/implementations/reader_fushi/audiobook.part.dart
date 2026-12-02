@@ -163,13 +163,19 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
       if (mediaTypeOverride != null) {
         mediaType = mediaTypeOverride;
       } else {
-        mediaType = ProfileMediaKind.epub;
-        final abRow = await db.getAudiobookByBookKey(bookKey);
-        if (abRow != null) {
-          mediaType = ProfileMediaKind.audiobook;
-        } else if (srtRow != null) {
-          mediaType = ProfileMediaKind.srtbook;
-        }
+        // 有声书种类按单一身份的正文绑定判（v183 I1），不按「哪张表有行」。
+        final AudiobookRepository audiobooks = AudiobookRepository(db);
+        final String? audiobookId = await audiobooks.audiobookIdForReaderBook(
+          bookKey,
+        );
+        final AudiobookSessionRecord? record = audiobookId == null
+            ? null
+            : await audiobooks.resolveSession(audiobookId);
+        mediaType = switch (record?.identity.binding) {
+          null => ProfileMediaKind.epub,
+          StandaloneSrtTextBinding() => ProfileMediaKind.srtbook,
+          EpubTextBinding() || MangaTextBinding() => ProfileMediaKind.audiobook,
+        };
       }
 
       // 反馈 kEFPY4cuKZ：作品级配置只在这本书的会话里生效（会话覆盖层），不切 App 的

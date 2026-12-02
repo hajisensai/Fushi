@@ -474,13 +474,10 @@ void main() {
         (await svc.listAudiobooks()).map((RemoteAudiobookInfo a) => a.uid),
         isNot(contains(epubBackedSrtBookUid(bookKey))),
       );
+      // 配对形态的 uid 落在正文书的身份上（v183 I1），不是独立字幕书。
       expect(
-        isStandaloneSubtitleBook(
-          uid: epubBackedSrtBookUid(bookKey),
-          bookKey: bookKey,
-          audiobookKeys: const <String>{},
-        ),
-        isFalse,
+        (await db.getSrtBookByUid(epubBackedSrtBookUid(bookKey)))!.audiobookId,
+        'bk:$bookKey',
       );
       expect(
         srtBookHasGeneratedBody(
