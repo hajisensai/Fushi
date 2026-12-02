@@ -274,9 +274,12 @@ Future<void> runF5bState(V183SegmentContext ctx) async {
       <Map<String, _Valued<_TtsPoint>>>[];
   final List<_AiringRow?> airingBySource = <_AiringRow?>[];
   final List<Map<String, int>> updatesBySource = <Map<String, int>>[];
-  final List<Map<String, String>> spreadBySource = <Map<String, String>>[];
-  final List<Map<String, String>> captureBySource = <Map<String, String>>[];
-  final List<Map<String, String>> surfaceBySource = <Map<String, String>>[];
+  final List<Map<String, _Valued<String>>> spreadBySource =
+      <Map<String, _Valued<String>>>[];
+  final List<Map<String, _Valued<String>>> captureBySource =
+      <Map<String, _Valued<String>>>[];
+  final List<Map<String, _Valued<String>>> surfaceBySource =
+      <Map<String, _Valued<String>>>[];
   final List<Map<String, List<_LegacyBookmark>>> bookmarksBySource =
       <Map<String, List<_LegacyBookmark>>>[];
 
@@ -294,7 +297,17 @@ Future<void> runF5bState(V183SegmentContext ctx) async {
     bookmarksBySource.add(parsed.bookmarks);
   }
 
-  final int nowMs = DateTime.now().millisecondsSinceEpoch;
+  // 新表的行级时刻（`updated_at` / `analyzed_at`）一律取自旧数据：带字段戳的表取各字段戳
+  // 的最大值，整行一个值的表取旧键的 `preferences.updated_at`（快照来的记 0）。不拿迁移
+  // 时刻冒充修改时刻：v183 的段要逐字节确定（重入、并发升级与一次跑完的整库导出相同，
+  // 只有账本的 `completed_at` 是诊断用的易变列）。
+  int latest(Iterable<int?> stamps) {
+    int out = 0;
+    for (final int? at in stamps) {
+      if (at != null && at > out) out = at;
+    }
+    return out;
+  }
 
   // ── video_playback_settings ──
   final Set<String> videoUids = <String>{
@@ -354,7 +367,16 @@ Future<void> runF5bState(V183SegmentContext ctx) async {
             orientationAt: Value<int>(orientation?.at ?? 0),
             danmakuEpisodeId: Value<int?>(danmaku?.value),
             danmakuEpisodeAt: Value<int>(danmaku?.at ?? 0),
-            updatedAt: nowMs,
+            updatedAt: latest(<int?>[
+              delay?.at,
+              audio?.at,
+              secondary?.at,
+              secondaryDelay?.at,
+              volume?.at,
+              speed?.at,
+              orientation?.at,
+              danmaku?.at,
+            ]),
           ),
           mode: InsertMode.insertOrReplace,
         );
@@ -387,7 +409,7 @@ Future<void> runF5bState(V183SegmentContext ctx) async {
             volumeAt: Value<int>(volume?.at ?? 0),
             speed: Value<double?>(speed?.value),
             speedAt: Value<int>(speed?.at ?? 0),
-            updatedAt: nowMs,
+            updatedAt: latest(<int?>[volume?.at, speed?.at]),
           ),
           mode: InsertMode.insertOrReplace,
         );
@@ -469,40 +491,46 @@ Future<void> runF5bState(V183SegmentContext ctx) async {
         );
     counters.move('update_feed_checks');
   }
-  for (final MapEntry<String, String> e in firstWins(spreadBySource).entries) {
+  for (final MapEntry<String, _Valued<String>> e in firstWins(
+    spreadBySource,
+  ).entries) {
     await db
         .into(db.epubSpreadCache)
         .insert(
           EpubSpreadCacheCompanion.insert(
             bookId: e.key,
-            matchesJson: e.value,
-            analyzedAt: nowMs,
+            matchesJson: e.value.value,
+            analyzedAt: e.value.at,
           ),
           mode: InsertMode.insertOrReplace,
         );
     counters.move('epub_spread_cache');
   }
-  for (final MapEntry<String, String> e in firstWins(captureBySource).entries) {
+  for (final MapEntry<String, _Valued<String>> e in firstWins(
+    captureBySource,
+  ).entries) {
     await db
         .into(db.galgameCaptureMemories)
         .insert(
           GalgameCaptureMemoriesCompanion.insert(
             exeKey: e.key,
-            memoryJson: e.value,
-            updatedAt: nowMs,
+            memoryJson: e.value.value,
+            updatedAt: e.value.at,
           ),
           mode: InsertMode.insertOrReplace,
         );
     counters.move('galgame_capture_memories');
   }
-  for (final MapEntry<String, String> e in firstWins(surfaceBySource).entries) {
+  for (final MapEntry<String, _Valued<String>> e in firstWins(
+    surfaceBySource,
+  ).entries) {
     await db
         .into(db.galgameLookupSurfaces)
         .insert(
           GalgameLookupSurfacesCompanion.insert(
             exeKey: e.key,
-            profileJson: e.value,
-            updatedAt: nowMs,
+            profileJson: e.value.value,
+            updatedAt: e.value.at,
           ),
           mode: InsertMode.insertOrReplace,
         );
@@ -512,7 +540,7 @@ Future<void> runF5bState(V183SegmentContext ctx) async {
 
   // ── video_books 的四列并进 video_playback_settings，然后删列（§10.1 第 6 条口径：
   // 不留第二份真相）──
-  ctx.detail['video_books_merged'] = await _mergeVideoBookColumns(db, nowMs);
+  ctx.detail['video_books_merged'] = await _mergeVideoBookColumns(db);
   ctx.checkpoint('video-books-merged');
 
   ctx.checkpoint('before-delete-keys');
@@ -645,7 +673,7 @@ const Map<String, String> _kF5bSeriesColumnOf = <String, String>{
 /// 取行值且与偏好不同时，说明行在偏好之后被本机改写过，戳照样保留（不清零，也不拿迁移
 /// 时刻冒充修改时刻），设置同步按字段 LWW 与对端比较时不会因为迁移凭空变新或变旧。
 /// 主字幕调轴的行列缺省 0，并进表时 0 记为 NULL（读口 `?? 0`，同义）。
-Future<int> _mergeVideoBookColumns(FushiDatabase db, int nowMs) async {
+Future<int> _mergeVideoBookColumns(FushiDatabase db) async {
   final Set<String> columns = <String>{
     for (final QueryRow row
         in await db
@@ -677,24 +705,22 @@ Future<int> _mergeVideoBookColumns(FushiDatabase db, int nowMs) async {
         'THEN $value ELSE ${fromRow(column)} END';
   }
 
-  // 已有表行：逐字段取 v182 对外生效的值（见上），戳列不动。
+  // 已有表行：逐字段取 v182 对外生效的值（见上），戳列与 `updated_at`（= 各字段戳的最大
+  // 值）都不动——戳没变，行级时刻也不变，不拿迁移时刻冒充修改时刻。
   final int updated = await db.customUpdate(
     'UPDATE video_playback_settings SET '
-    '${<String>[for (final (String col, String value, String at) in present) assignment(col, value, at)].join(', ')}, '
-    'updated_at = ? '
+    '${<String>[for (final (String col, String value, String at) in present) assignment(col, value, at)].join(', ')} '
     'WHERE video_uid IN (SELECT book_uid FROM video_books)',
-    variables: <Variable<Object>>[Variable<int>(nowMs)],
   );
-  // 还没有表行、但行上设过值的视频：建行（戳全 0）。
+  // 还没有表行、但行上设过值的视频：建行（戳全 0，行级时刻同样记 0）。
   final int inserted = await db.customUpdate(
     'INSERT INTO video_playback_settings (video_uid, '
     '${<String>[for (final (_, String value, _) in present) value].join(', ')}, updated_at) '
     'SELECT v.book_uid, '
-    '${<String>[for (final (String col, _, _) in present) rowValue(col)].join(', ')}, ? '
+    '${<String>[for (final (String col, _, _) in present) rowValue(col)].join(', ')}, 0 '
     'FROM video_books v WHERE v.book_uid NOT IN '
     '(SELECT video_uid FROM video_playback_settings) AND ('
     '${<String>[for (final (String col, _, _) in present) '${rowValue(col)} IS NOT NULL'].join(' OR ')})',
-    variables: <Variable<Object>>[Variable<int>(nowMs)],
   );
   for (final (String col, _, _) in present) {
     await db.customStatement('ALTER TABLE video_books DROP COLUMN $col');
@@ -782,9 +808,9 @@ final class _Parsed {
   final Map<String, _Valued<_TtsPoint>> tts = <String, _Valued<_TtsPoint>>{};
   _AiringRow? airing;
   final Map<String, int> updates = <String, int>{};
-  final Map<String, String> spread = <String, String>{};
-  final Map<String, String> capture = <String, String>{};
-  final Map<String, String> surface = <String, String>{};
+  final Map<String, _Valued<String>> spread = <String, _Valued<String>>{};
+  final Map<String, _Valued<String>> capture = <String, _Valued<String>>{};
+  final Map<String, _Valued<String>> surface = <String, _Valued<String>>{};
 
   /// 旧 bookKey → 那本书的遗留书签。
   final Map<String, List<_LegacyBookmark>> bookmarks =
@@ -1072,7 +1098,7 @@ _Parsed _parseSource(
         counters.drop('spread_match:');
         return;
       }
-      out.spread[bookId] = jsonEncode(m);
+      out.spread[bookId] = (value: jsonEncode(m), at: source.stampOf(key));
     } else if (key.startsWith('gal_capture_memory::') ||
         key.startsWith('gal_lookup_surface_v1::')) {
       final bool isCapture = key.startsWith('gal_capture_memory::');
@@ -1085,7 +1111,10 @@ _Parsed _parseSource(
         counters.drop(prefix);
         return;
       }
-      (isCapture ? out.capture : out.surface)[exeKey] = jsonEncode(m);
+      (isCapture ? out.capture : out.surface)[exeKey] = (
+        value: jsonEncode(m),
+        at: source.stampOf(key),
+      );
     } else if (key.startsWith(kLegacyBookmarksPrefKeyPrefix)) {
       final String bookKey = key.substring(
         kLegacyBookmarksPrefKeyPrefix.length,

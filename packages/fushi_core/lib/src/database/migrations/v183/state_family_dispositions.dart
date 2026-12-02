@@ -83,18 +83,6 @@ const Map<String, StatePrefFamilyDisposition> kV183StatePrefFamilyDispositions =
         StatePrefFamilyFate.movedByOtherStream,
         'I1：并进 srt_books.detached_audio_paths_json。',
       ),
-      'audiobook_pos_': StatePrefFamilyDisposition(
-        StatePrefFamilyFate.movedByOtherStream,
-        'I2：有声书进度进 audiobook_progress。',
-      ),
-      'audiobook_pos_at_': StatePrefFamilyDisposition(
-        StatePrefFamilyFate.movedByOtherStream,
-        'I2：audiobook_pos_ 的 LWW 戳孪生键。',
-      ),
-      'audiobook_health_overlay_': StatePrefFamilyDisposition(
-        StatePrefFamilyFate.movedByOtherStream,
-        'I2：对齐健康度浮层隐藏标记进 audiobook_playback_settings.health_overlay_hidden。',
-      ),
 
       // ── 留在偏好表 ──
       '*/last_picked_file': StatePrefFamilyDisposition(
