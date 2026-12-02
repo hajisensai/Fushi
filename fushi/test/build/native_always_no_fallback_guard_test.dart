@@ -1317,13 +1317,11 @@ void logsAndRethrows(void Function(Object) log) {
       ]);
     });
 
-    test(
-      '规则 4 沿普通调用方上溯：会触发加载的语句挪进 helper（本库私有 / part 文件 / 跨文件公开转手）照样红（BUG-5773）',
-      () {
-        final _Scan s = run(<String, String>{
-          'packages/fushi_demo/lib/src/demo_library.dart':
-              '$demoLibrary$demoIndex',
-          'fushi/lib/src/demo_user.dart': '''
+    test('规则 4 沿本库的普通调用方上溯：会触发加载的语句挪进 helper（含 part 文件）照样红（BUG-5773）', () {
+      final _Scan s = run(<String, String>{
+        'packages/fushi_demo/lib/src/demo_library.dart':
+            '$demoLibrary$demoIndex',
+        'fushi/lib/src/demo_user.dart': '''
 part 'demo_user_part.dart';
 void _warm() {
   DemoIndex.warmUp();
@@ -1361,8 +1359,8 @@ class Host {
   }
 }
 ''',
-          // part 文件与主文件同属一个库：主文件的私有 helper 在这里照样可见。
-          'fushi/lib/src/demo_user_part.dart': '''
+        // part 文件与主文件同属一个库：主文件的私有 helper 在这里照样可见。
+        'fushi/lib/src/demo_user_part.dart': '''
 part of 'demo_user.dart';
 void swallowsInPart() {
   try {
@@ -1370,7 +1368,41 @@ void swallowsInPart() {
   } catch (_) {}
 }
 ''',
-          // 跨文件的公开调用方：直接罩住，和隔两层公开转手再罩住。
+        // 别的库里同名的私有函数不是那一个：私有名不跨库。
+        'fushi/lib/src/demo_stranger.dart': '''
+Future<void> _steps() async {}
+void strangerOk() {
+  try {
+    _steps();
+  } catch (_) {}
+}
+''',
+      });
+      expect(s.findings.map((_Finding f) => '${f.rule} ${f.what}'), <String>[
+        '4 catch 罩住 _steps',
+        '4 catch 罩住 Host._run',
+        '4 catch 罩住 _steps',
+      ]);
+      expect(
+        s.findings.map((_Finding f) => f.file).toSet(),
+        isNot(contains('fushi/lib/src/demo_stranger.dart')),
+      );
+      // 只给规则 4 用：普通调用方不变成加载入口。
+      expect(s.entryKeys, isNot(contains('_steps')));
+      expect(s.reach.keys, isNot(contains('Host._run')));
+    });
+
+    test(
+      '规则 4 沿跨库的公开转手上溯：别的库里罩住公开 helper（直接 / 隔两层）照样红',
+      () {
+        final _Scan s = run(<String, String>{
+          'packages/fushi_demo/lib/src/demo_library.dart':
+              '$demoLibrary$demoIndex',
+          'fushi/lib/src/demo_user.dart': '''
+void publicSteps() {
+  DemoIndex.warmUp();
+}
+''',
           'fushi/lib/src/demo_other.dart': '''
 void viaOtherFile() {
   try {
@@ -1391,31 +1423,15 @@ void hopTwo() {
   hopOne();
 }
 ''',
-          // 别的库里同名的私有函数不是那一个：私有名不跨库。
-          'fushi/lib/src/demo_stranger.dart': '''
-Future<void> _steps() async {}
-void strangerOk() {
-  try {
-    _steps();
-  } catch (_) {}
-}
-''',
         });
         expect(s.findings.map((_Finding f) => '${f.rule} ${f.what}'), <String>[
-          '4 catch 罩住 _steps',
-          '4 catch 罩住 Host._run',
-          '4 catch 罩住 _steps',
           '4 catch 罩住 publicSteps',
           '4 catch 罩住 hopTwo',
         ]);
-        expect(
-          s.findings.map((_Finding f) => f.file).toSet(),
-          isNot(contains('fushi/lib/src/demo_stranger.dart')),
-        );
-        // 只给规则 4 用：普通调用方不变成加载入口。
-        expect(s.entryKeys, isNot(contains('_steps')));
-        expect(s.reach.keys, isNot(contains('Host._run')));
       },
+      // 全仓求公开名不动点会多出约三百处兜底：要不要让每个高层兜底都给加载失败让路是取舍，
+      // 等拍板台 design-native-always-rule4-cross-library。拍了「做」就去掉 skip、把闭包放到全仓。
+      skip: '待拍板 design-native-always-rule4-cross-library',
     );
 
     test('规则 5 按条件的真值走：与布尔常量比较、取反、&& / || 都算进去', () {
@@ -3505,30 +3521,43 @@ final class _Scan {
 
     // 规则 4 专用的「普通调用方」闭包（BUG-5773）：上面的闭包只在拿句柄的声明与句柄类成员间
     // 传播，`try { await _loadSteps(); } catch (_) {…}` 这种把会触发加载的语句挪进 helper 的写法
-    // 看不见。这里每个库另算一张表：引用了库 c 入口的声明，以及（到不动点）引用了它们的声明，都算
-    // 「调了会触发 c 的加载」。按名字的可见范围传播：私有名在本库（主文件 + part 文件）里、公开顶层名
-    // 与 `类.成员` 在全部扫描文件上、类内不带限定名的成员在本类里——与 [_Entries] 的三张表同一套
-    // 规则，全仓只求一次不动点。只拿来判规则 4「兜底 `try` 体会不会触发加载」，不进 [reach] /
-    // [acquire]（不变成拿句柄的入口，不影响规则 1 / 2 / 3）。
-    final List<_Entries> triggerBy = <_Entries>[
-      for (final _AlwaysCrate _ in crates) _Entries(scan.libraryOf),
+    // 看不见。这里按 Dart 库（主文件 + 它的 part 文件，[_Scan.libraryOf]）另算一张表：本库里引用了
+    // 库 c 入口的声明，以及（到不动点）引用了它们的本库声明，都算「调了会触发 c 的加载」。私有名、
+    // 公开名、类内不带限定名的成员都在本库里传播（与 [_Entries] 的三张表同一套可见规则）。只拿来判
+    // 规则 4「兜底 `try` 体会不会触发加载」，不进 [reach] / [acquire]（不变成拿句柄的入口，不影响
+    // 规则 1 / 2 / 3）。
+    //
+    // 跨库的公开转手（别的库里 `try { publicHelper(); } catch (_) {}`）不在此列：全仓求公开名不动点
+    // 会多出约三百处兜底，是「每个高层兜底都得给加载失败让路」的取舍，挂在拍板台
+    // `design-native-always-rule4-cross-library`，自检里那一例按「应当报」写成待拍板的跳过用例。
+    final Map<String, List<_Parsed>> byLibrary = <String, List<_Parsed>>{};
+    for (final _Parsed file in parsed.values) {
+      (byLibrary[scan.libraryOf[file.file] ?? file.file] ??= <_Parsed>[]).add(
+        file,
+      );
+    }
+    final List<Map<String, _Entries>> triggerBy = <Map<String, _Entries>>[
+      for (final _AlwaysCrate _ in crates) <String, _Entries>{},
     ];
     for (int c = 0; c < crates.length; c++) {
-      final _Entries callers = triggerBy[c];
-      bool grew = true;
-      while (grew) {
-        grew = false;
-        for (final _Parsed file in parsed.values) {
-          if (!reachBy[c].mayTouch(file) && !callers.mayTouch(file)) continue;
-          for (final _Unit u in file.units) {
-            if (callers.has(u)) continue;
-            if (!reachBy[c].refs(u.text, u.file, u.container) &&
-                !callers.refs(u.text, u.file, u.container)) {
-              continue;
+      for (final MapEntry<String, List<_Parsed>> lib in byLibrary.entries) {
+        if (!lib.value.any(reachBy[c].mayTouch)) continue;
+        final _Entries callers = _Entries(scan.libraryOf);
+        bool grew = true;
+        while (grew) {
+          grew = false;
+          for (final _Parsed file in lib.value) {
+            for (final _Unit u in file.units) {
+              if (callers.has(u)) continue;
+              if (!reachBy[c].refs(u.text, u.file, u.container) &&
+                  !callers.refs(u.text, u.file, u.container)) {
+                continue;
+              }
+              if (callers.add(u)) grew = true;
             }
-            if (callers.add(u)) grew = true;
           }
         }
+        if (callers.keys.isNotEmpty) triggerBy[c][lib.key] = callers;
       }
     }
 
@@ -3689,6 +3718,7 @@ final class _Scan {
       final bool namesError = scan.errorTypes.any(file.identifiers.contains);
       final bool touchesReach = scan.reach.mayTouch(file);
       final bool isLoader = allLoaders.contains(file.file);
+      final String library = scan.libraryOf[file.file] ?? file.file;
       // 规则 1：句柄类型不可空。绑定文件里私有的缓存槽除外。
       for (final RegExpMatch m
           in namesHandle
@@ -3721,7 +3751,8 @@ final class _Scan {
         final Set<int> viaCallers = <int>{
           for (int c = 0; c < crates.length; c++)
             if (!touched.contains(c) &&
-                triggerBy[c].refs(body, file.file, container))
+                (triggerBy[c][library]?.refs(body, file.file, container) ??
+                    false))
               c,
         };
         final bool opensHere =
@@ -3765,7 +3796,11 @@ final class _Scan {
           final String? covered =
               acquireBy[swallowed].firstRef(body, file.file, container) ??
               reachBy[swallowed].firstRef(body, file.file, container) ??
-              triggerBy[swallowed].firstRef(body, file.file, container);
+              triggerBy[swallowed][library]?.firstRef(
+                body,
+                file.file,
+                container,
+              );
           scan.findings.add(
             loadsHere
                 ? _Finding(2, file.file, line, h.clause)

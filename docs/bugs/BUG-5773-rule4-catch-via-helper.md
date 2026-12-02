@@ -20,8 +20,17 @@
     同步服务器启动、打码、AniDB 标题库缓存读取 / 下载、复习 profile 关联的两处收拾）。一律在兜底子句前点名
     `on NativeLibraryUnavailableError { rethrow; }`（同步服务器那处先收干净已绑的资源再转抛），与仓库里
     `manga_upscale_controller` / `interconnect_p2p` 的既有写法同形。
-- **[x] ② 已加自动化测试** — `native_always_no_fallback_guard_test.dart`：合成源码自检「规则 4 沿同文件的普通调用方
-  上溯」（经本文件私有 helper、类内两层转手都红；rethrow 的不红；跨文件公开调用方不算；普通调用方不变成加载入口），
+- **[x] ② 已加自动化测试** — `native_always_no_fallback_guard_test.dart`：合成源码自检「规则 4 沿本库的普通调用方
+  上溯」（经本库私有 helper、part 文件、类内两层转手都红；rethrow 的不红；别的库同名私有函数不算；普通调用方不变成
+  加载入口；跨库公开转手是待拍板的 skip 用例），
   真实源码变异 (o2)：在 `AppModel` 里另起一个只调 `_initialiseDictionaryPopupSteps` 的兜底 `try`，必须新增
   `4 catch 罩住 AppModel._initialiseDictionaryPopupSteps`。
+- **[x] 闭包粒度改按库（PR #4738 第七次返工）** — 上面的「同文件」与 Dart 语义不符：私有名按库可见，`part` 文件与主文件
+  同属一个库，part 文件里 `try { _steps(); } catch (_) {}` 罩住主文件私有 helper 原先不报。现在 `_Parsed.parts` 认
+  `part '…';`，`_Scan.libraryOf` 把 part 文件映射到主文件，`_Entries` 的私有表按库键（`reach` / `acquire` 同样受益），
+  `triggerBy` 按库求不动点（私有名、公开名、类内成员都在本库里传播）。全仓重盘零新增。自检加「part 文件罩住主文件私有
+  helper → 报」「别的库同名私有函数 → 不报」。
+  跨库的公开转手（别的库里罩住公开 helper）试过全仓求公开名不动点，多出 308 处高层兜底（含按名字撞车的噪声），是取舍
+  不是盲修，挂拍板台 `design-native-always-rule4-cross-library`（建议以后）；自检里那一例写成「应当报」的 skip 用例，
+  没有用「不报」断言把盲区固化。
 - **备注**：PR #4738 先删了失效的登记并把上限 5 → 4（守卫看不见这条终点），本轮修掉盲区后按身份重新登记、上限回到 5。
