@@ -200,8 +200,6 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
   // 只经传递 import 可达的（扫描面从「操作层直接 import」扩成传递闭包后补登）。
   'lib/src/anki/ankimobile_repository.dart#_AnkiMobileMediaServer._files':
       'served media path of the local AnkiMobile media server',
-  'lib/src/asr_host/shared_model_downloads.dart#SharedModelDownloads._flights':
-      'model pack id from the pack catalog',
   'lib/src/diagnostics/native_attribution_probe.dart#_lastThreads':
       'OS thread id',
   'lib/src/diagnostics/thread_cpu_sampler.dart#_windowsNames': 'OS thread id',
@@ -257,8 +255,6 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
       'cover url / source key',
   'lib/src/media/manga/mihon/online_manga_reader_session.dart#OnlineMangaReaderSession._cached':
       'page index of the chapter',
-  'lib/src/media/manga/ocr/google_lens_ocr_service.dart#GoogleLensPageCache._memory':
-      'page image cache key',
   'lib/src/media/manga/ocr/google_lens_protocol.dart#_ProtobufMessage._fields':
       'protobuf field number',
   'lib/src/media/manga/ocr/manga_ai_ocr_stream.dart#MangaAiOcrJobFollower._pageFiles':
@@ -768,6 +764,15 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
       'browser tab id (time-based)',
 
   // ── 操作层 import 得到的文件（包） ──
+  // 程序内的常量查找表：键是 wire 名 / 字段名，表在加载时就定下，进程里不发号。
+  '../packages/fushi_anki/lib/src/anki_models.dart#AnkiHandlebar._byWire':
+      'static lookup table keyed by the handlebar wire name',
+  '../packages/fushi_anki/lib/src/fushi_field_role.dart#FushiFieldRole._byExactName':
+      'static lookup table keyed by the note field name',
+  '../packages/fushi_anki/lib/src/fushi_field_role.dart#_roleByNormalizedOwnName':
+      'static lookup table keyed by the normalized note field name',
+  '../packages/fushi_anki/lib/src/lapis_preset.dart#_lapisRoleByNormalizedName':
+      'static lookup table keyed by the normalized Lapis field name',
   '../packages/fushi_anki/lib/src/ankiconnect/ankiconnect_repository.dart#_MediaUploadCoordinator._states':
       'media file name',
   '../packages/fushi_anki/lib/src/fushi_card_blocks.dart#_layoutMemo':
@@ -1128,33 +1133,23 @@ const Map<String, String> processLocalIdGuardCounters = <String, String>{
       'request id pairing replies on one sync connection, in process',
   '../packages/fushi_engine/lib/epub/epub_storage.dart#EpubStorage.nextStagingDirName:_stagingSeq(interpolated)':
       'staging directory name suffix (<milliseconds>-<seq>)',
-  '../packages/fushi_engine/lib/media/torrent/embedded_torrent_worker.dart#EmbeddedTorrentWorker.run:_nextId(id)':
-      'request / view id pairing isolate messages, in process',
-  '../packages/fushi_engine/lib/media/torrent/embedded_torrent_worker.dart#EmbeddedTorrentWorker._requestShutdown:_nextId(id)':
-      'request / view id pairing isolate messages, in process',
   '../packages/fushi_engine/lib/media/video/metadata/anidb_udp_file_client.dart#AnidbUdpFileClient._request:_tag(interpolated)':
       'AniDB UDP request tag pairing replies within one UDP session',
   '../packages/fushi_engine/lib/media/video/scraper/cover_meta_store.dart#CoverMetaStore._persist:_tempSerial(interpolated)':
       'temporary file name suffix',
   '../packages/fushi_engine/lib/ocr/manga_ai_ocr_refiner.dart#MangaAiOcrCache.storeAll:_mangaAiOcrCacheTempSequence(interpolated)':
       'temporary file name suffix',
-  '../packages/fushi_engine/lib/ocr/manga_ocr_service_impl.dart#_IsolatePageSession.ocrPage:_nextId(id)':
-      'request id pairing isolate requests with replies, in process',
-  '../packages/fushi_engine/lib/ocr/manga_ocr_service_impl.dart#_IsolatePageSession.ocrPagePixels:_nextId(id)':
-      'request id pairing isolate requests with replies, in process',
-  '../packages/fushi_engine/lib/ocr/manga_ocr_service_impl.dart#_IsolatePageSession.recognizeTextImage:_nextId(id)':
-      'request id pairing isolate requests with replies, in process',
   '../packages/fushi_engine/lib/srs/srs_browse.dart#SrsBrowseSession.SrsBrowseSession:_owners(interpolated)':
       'browse session owner key handed to the in-process SRS kernel',
-  '../packages/fushi_engine/lib/sync/aggregate_sync_owner.dart#AggregateSyncOwner.run:_nextId(id)':
-      'request id pairing isolate commands with replies, in process',
   '../packages/fushi_engine/lib/sync/local_library_host_service/manga.part.dart#LocalMangaLibraryHost._fetchOnlinePage:_onlinePageStagingSeq(interpolated)':
       'temporary page staging file name suffix',
   '../packages/fushi_engine/lib/tts/local/irodori_voice_pack_provider.dart#_IrodoriVoicePackProvider.synthesizeDirected:_seq(interpolated)':
       'batch job id for one request to the local TTS worker, paired in process',
   '../packages/fushi_engine/lib/utils/misc/atomic_text_file.dart#temporaryFileForAtomicWrite:_temporarySequence(interpolated)':
       'temporary file name suffix',
-  '../packages/fushi_rwkv/lib/src/rwkv_worker.dart#RwkvWorker._call:_next(id)':
+  // 跨 isolate 请求 / 回信的唯一实现（BUG-5640）：各 worker 的请求配对号都由它发，号只在
+  // 同一进程的两个 isolate 之间配对回信。
+  '../packages/fushi_isolate_reply/lib/fushi_isolate_reply.dart#PendingIsolateReplies.open:_next(id)':
       'request id pairing isolate requests with replies, in process',
   'lib/src/ai/agent/remote_ai_agent_session.dart#RemoteAiAgentSession._markUnavailable:_noticeSeq(interpolated)':
       'local notice entry id in this client\'s transcript, never sent to the host',
@@ -1276,8 +1271,6 @@ const Map<String, String> processLocalIdGuardCounters = <String, String>{
       'remote session id is <microseconds>_<seq>: time-based',
   'lib/src/sync/video_remote_host.dart#VideoRemoteHost._snapshot:_subtitleVersion(id)':
       'subtitle list version within one remote session (session id is time-based)',
-  'lib/src/utils/animated_avif_image.dart#_AvifWorker._request:_nextRequest(id)':
-      'decode request id pairing isolate replies, in process',
   'lib/src/utils/misc/windows_speech_worker.dart#WindowsSpeechWorker.request:_nextId(id)':
       'request id pairing replies from the speech worker process of this run',
   'lib/src/web_browser/features/extension_host/web_browser_extension_host_feature.dart#WebBrowserExtensionHostFeature.request:_requestSeq(interpolated)':
