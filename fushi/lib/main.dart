@@ -9,6 +9,7 @@ import 'package:fushi/src/ai/agent/ai_agent_entry.dart'
 import 'package:fushi/src/ai/mcp/ai_mcp_ui.dart' show buildAiMcpHttpEndpoint;
 import 'package:fushi/src/platform/desktop/windows_owned_file_picker.dart';
 import 'package:fushi/src/media/video/windows_hwdec_capability.dart';
+import 'package:fushi/src/media/video/subtitle/opensubtitles_app_key.dart';
 import 'package:fushi/src/utils/adaptive/legacy_design_compat.dart';
 import 'package:fushi/src/asr_host/asr_host.dart';
 import 'package:fushi/src/asr_host/gpu_acceleration.dart';
@@ -403,6 +404,8 @@ Future<void> _restoreWindowsWindowIcon(AppIconSelection selection) async {
 /// to act on once the app has finished initialising.
 void main([List<String> args = const <String>[]]) {
   StartupTimeline.begin();
+  // 引擎不持有烘进包的密钥：OpenSubtitles 应用 key 由 app 在一切客户端构造之前交过去。
+  installBakedOpenSubtitlesKey();
   // 启动期限：到点主窗还没显示，把已走到的启动阶段落盘（卡在哪个 await，见该文件注释）。
   armStartupStallDeadline();
   // 有声漫画工作台挂到环外入口（书卡菜单 / 侧栏速览经入口打开，见入口文件注释）。

@@ -40,7 +40,6 @@ const Map<String, ExcludeProof> allowedScopeExcludes = <String, ExcludeProof>{
   '**.freezed.dart': ExcludeProof.generated,
   '**/generated_plugin_registrant.dart': ExcludeProof.generated,
   '**/google_oauth_secret.dart': ExcludeProof.constantsOnly,
-  '**/log_upload_secret.dart': ExcludeProof.constantsOnly,
 };
 
 /// [content] 过不了 [proof] 时返回原因，过了返回 null。

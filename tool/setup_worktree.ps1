@@ -6,19 +6,20 @@
   本仓库强制在独立 git worktree 里改代码。两类东西不会随 worktree 自动到位，
   历史上靠 agent 手动 cp / 手动配置，反复出错：
 
-    1) 本地真值密钥 —— google_oauth_secret.dart / log_upload_secret.dart 已入库
-       (占位/空默认值，fresh worktree 能编译、能跑 flutter test)，但本机的真值用
-       `git update-index --skip-worktree` 隐藏在主 checkout 里。skip-worktree 是
-       每个 worktree 各自 index 的标志，不会传播 —— 新 worktree 只拿到占位值，
-       要在 worktree 里真机验证 Google Drive 登录 / 日志上传就缺真值。
+    1) 本地真值密钥 —— 烘进包里的密钥（google_oauth_secret.dart / opensubtitles_secret.dart
+       等，fushi/lib 下所有 `*_secret.dart`）是被 .gitignore 忽略、从不入库的文件，
+       入库的只有同目录的 `*_secret.example.dart`（全空默认值）。新 worktree 里没有
+       它们：fushi/tool/gen_i18n.dart 会从模板生成空值版（够编译、够 flutter test），
+       要在 worktree 里真机验证 Google Drive 登录 / 日志上传就得从主 checkout 拿真值。
 
     2) 依赖解析 —— .dart_tool 每个 worktree 独立，不跑 pub get / bootstrap，
        flutter test 直接跑不起来。
 
   本脚本：
-    - 从主 checkout 把所有 skip-worktree 的本地真值文件搬进当前 worktree，
-      并在当前 worktree 续上 skip-worktree(不显示 dirty、绝不会被误提交)。
-      密钥清单是动态读取的(零硬编码)，以后新增此类本地真值文件自动覆盖。
+    - 从主 checkout 把本地真值文件(每个入库模板 `*_secret.example.dart` 对应的
+      `*_secret.dart`)拷进当前 worktree 的同一路径。清单按模板动态读取(零硬编码)。
+      目标路径必须是被忽略、未被跟踪的——否则拒绝拷贝(老分支上它还是跟踪文件，
+      拷进去就是一次待提交的泄露)。不碰 index，不设 skip-worktree。
     - 调 tool/bootstrap.ps1 完成 pub get + 打补丁(可用 -SkipBootstrap 跳过)。
 
   网络：bootstrap 是在本脚本同一个 PowerShell 进程里跑的，代理只能靠环境变量继承。
@@ -69,50 +70,43 @@ $mainWt = ($mainLine.Line -replace '^worktree ', '').Trim()
 $hereN = ($here -replace '\\', '/')
 $mainN = ($mainWt -replace '\\', '/')
 
-# --- 搬运本地真值密钥 + 续 skip-worktree ----------------------------------
+# --- 搬运本地真值密钥（被忽略、从不入库的 *_secret.dart） ---------------------
+# 旧做法是「入库占位 + skip-worktree 藏真值」：那个标志只在本 worktree 的 index 里，
+# 任何并发的 index 写入(本脚本在后台跑、前台同时 git merge)都会把它冲掉，冲掉后真值
+# 就是普通的本地修改，`git add -u` 照提——2026-12-01 合并 #4668 就这样把日志上传 token
+# 提交进了 develop(docs/bugs/BUG-5786-secret-files-tracked.md)。现在真值只放在被忽略的路径：git 根本
+# 看不见它，没有任何 index 操作能把它带进提交。
 if ($hereN -ieq $mainN) {
     Write-Host "当前就是主 checkout ($here)，无需搬运密钥。" -ForegroundColor Yellow
 }
 else {
-    # 主 checkout 里所有 skip-worktree(大写 S，含同时 assume-unchanged 的 s)文件。
-    $secretFiles = & git -C $mainWt ls-files -v |
-        Where-Object { $_ -match '^[Ss] ' } |
-        ForEach-Object { ($_ -replace '^[Ss] ', '').Trim() }
-
-    if (-not $secretFiles) {
-        Write-Host "主 checkout 没有 skip-worktree 的本地真值文件，跳过密钥搬运。" -ForegroundColor Yellow
-        Write-Host "(说明本机还没填真值，占位/空值已够编译与测试。)" -ForegroundColor DarkGray
-    }
-    else {
-        foreach ($f in $secretFiles) {
-            $src = Join-Path $mainWt $f
-            $dst = Join-Path $here $f
-
-            if (-not (Test-Path $src)) {
-                Write-Host "  跳过(主 checkout 无此文件): $f" -ForegroundColor DarkYellow
-                continue
-            }
-            # 目标必须已被 track(worktree checkout 出来的占位版)才能设 skip-worktree。
-            # 用 `ls-files -- <path>`(未 track 时输出空、退出码 0)而非
-            # `--error-unmatch`：后者未命中会写 stderr，PS 5.1 把原生命令的 stderr
-            # 包成 NativeCommandError 而中断整个脚本 —— 主 checkout 与 worktree 分处
-            # 目录改名前后的分支时(hibiki/ vs fushi/)必然逐个未命中，脚本会死在
-            # 第一个密钥文件上，连后面的 bootstrap 都不跑。
-            $tracked = & git -C $here ls-files -- $f
-            if (-not $tracked) {
-                Write-Host "  跳过(worktree 未 track 此文件): $f" -ForegroundColor DarkYellow
-                continue
-            }
-            # 先设 skip-worktree，git 从此不看工作区内容；再覆盖真值。
-            & git -C $here update-index --skip-worktree $f | Out-Null
-
-            $dstDir = Split-Path -Parent $dst
-            if (-not (Test-Path $dstDir)) {
-                New-Item -ItemType Directory -Force -Path $dstDir | Out-Null
-            }
-            Copy-Item -Force -Path $src -Destination $dst
-            Write-Host "  OK 真值已搬运 + skip-worktree: $f" -ForegroundColor Green
+    # 模板是入库文件，按本 worktree 检出的版本读清单。pathspec 里的 * 跨目录匹配。
+    $templates = & git -C $here ls-files -- 'fushi/lib/*_secret.example.dart'
+    foreach ($tpl in $templates) {
+        $f = $tpl -replace '_secret\.example\.dart$', '_secret.dart'
+        $src = Join-Path $mainWt $f
+        $dst = Join-Path $here $f
+        if (-not (Test-Path -LiteralPath $src)) {
+            Write-Host "  跳过(主 checkout 无此文件，gen_i18n 会从模板生成空值): $f" -ForegroundColor DarkGray
+            continue
         }
+        # 只往「被忽略且未跟踪」的路径里放真值。`ls-files -- <path>` 未跟踪时输出空、
+        # 退出码 0(不用 --error-unmatch：未命中写 stderr，PS 5.1 会当成中断)。
+        $tracked = & git -C $here ls-files -- $f
+        if ($tracked) {
+            Write-Host "  拒绝(本 worktree 里 $f 是跟踪文件，拷入真值就会被提交；这是迁移前的旧分支)" -ForegroundColor Red
+            continue
+        }
+        & git -C $here check-ignore -q --no-index -- $f
+        if ($LASTEXITCODE -ne 0) {
+            throw "$f 没有被 .gitignore 忽略，拒绝放入真值。检查 .gitignore 的 /fushi/lib/**/*_secret.dart 规则。"
+        }
+        $dstDir = Split-Path -Parent $dst
+        if (-not (Test-Path $dstDir)) {
+            New-Item -ItemType Directory -Force -Path $dstDir | Out-Null
+        }
+        Copy-Item -Force -LiteralPath $src -Destination $dst
+        Write-Host "  OK 真值已拷入(被忽略、不入库): $f" -ForegroundColor Green
     }
 }
 

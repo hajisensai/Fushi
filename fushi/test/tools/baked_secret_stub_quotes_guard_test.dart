@@ -6,11 +6,11 @@
 //
 //     const String kBuiltinOpenSubtitlesApiKey = "<key>";
 //
-// google_oauth_secret.dart / log_upload_secret.dart 这么写没事，**只因为**它们
-// 在 fushi/analysis_options.yaml 的 analyzer.exclude 里。opensubtitles_default_key.dart
+// google_oauth_secret.dart 这么写没事，**只因为**它在
+// fushi/analysis_options.yaml 的 analyzer.exclude 里。opensubtitles_secret.dart
 // 不在 exclude 里，于是双引号触发 prefer_single_quotes（info），而 CI 的
 // analyze 门把 info 也当失败 → 每个带该 secret 的 run 必红。本地
-// `flutter analyze` 看到的是**入库的单引号占位**，所以本地永远绿、只有 CI 红。
+// `flutter analyze` 看到的是**模板生成的单引号空值**，所以本地永远绿、只有 CI 红。
 //
 // 这条守卫钉死那个不变式：composite action 每个写 Dart 文件的步骤，其目标要么
 // 在 analyzer.exclude 名单里，要么不得产生双引号字面量。
@@ -81,14 +81,13 @@ void main() {
     expect(_analysisOptions.existsSync(), isTrue);
   });
 
-  test('exclude 名单解析出了 google_oauth / log_upload（解析器自身没坏）', () {
+  test('exclude 名单解析出了 google_oauth（解析器自身没坏）', () {
     final Set<String> excluded = _excludedBasenames();
     expect(
       excluded,
       contains('google_oauth_secret.dart'),
       reason: '解析 analyzer.exclude 失败，后面的断言会变成恒真',
     );
-    expect(excluded, contains('log_upload_secret.dart'));
   });
 
   test('写入不在 analyzer.exclude 里的 Dart 文件时，不得产生双引号字面量', () {

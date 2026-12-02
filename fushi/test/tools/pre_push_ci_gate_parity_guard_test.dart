@@ -718,6 +718,7 @@ jobs:
       expect(due(<String>['docs/agent/build.md']), <LocalGate>{
         LocalGate.oldHistoryGuard,
         LocalGate.shallowFetchGuard,
+        LocalGate.trackedSecretsGuard,
       });
     });
 

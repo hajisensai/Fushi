@@ -6,8 +6,8 @@ import 'package:flutter/services.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:fushi/src/utils/misc/fushi_share.dart';
 import 'package:fushi/src/utils/misc/log_exporter.dart';
-import 'package:fushi/src/utils/misc/log_upload_config.dart';
-import 'package:fushi/src/utils/misc/log_uploader.dart';
+import 'package:fushi/src/pages/implementations/feedback/feedback_common.dart'
+    show openFeedbackWithLogs;
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
@@ -73,13 +73,11 @@ class _DebugLogPageState extends State<DebugLogPage> {
             FushiShare.shareFiles([xFile], subject: t.debug_log_share_subject);
           },
         ),
-        if (showUploadLogAction)
-          FushiIconButton(
-            icon: FushiIcons.cloudUpload,
-            tooltip: t.log_upload_action,
-            onTap: () =>
-                uploadLogToServer(context: context, log: _log, kind: 'debug'),
-          ),
+        FushiIconButton(
+          icon: FushiIcons.forum,
+          tooltip: t.log_send_with_feedback,
+          onTap: () => openFeedbackWithLogs(context),
+        ),
         if (showSaveLogAction)
           FushiIconButton(
             icon: FushiIcons.save,

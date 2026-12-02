@@ -41,6 +41,7 @@ enum GateRun {
 GateLane laneOf(LocalGate gate) => switch (gate) {
   LocalGate.oldHistoryGuard ||
   LocalGate.shallowFetchGuard ||
+  LocalGate.trackedSecretsGuard ||
   LocalGate.rustFormat ||
   LocalGate.dartFormat ||
   LocalGate.claudeHookTests ||
@@ -63,6 +64,7 @@ GateLane laneOf(LocalGate gate) => switch (gate) {
 GateRun runOf(LocalGate gate) => switch (gate) {
   LocalGate.oldHistoryGuard ||
   LocalGate.shallowFetchGuard ||
+  LocalGate.trackedSecretsGuard ||
   LocalGate.rustFormat ||
   LocalGate.dartFormat ||
   LocalGate.claudeHookTests ||
@@ -91,6 +93,7 @@ bool loadsHostNativeLibs(LocalGate gate) => switch (gate) {
   LocalGate.goldenTests => true,
   LocalGate.oldHistoryGuard ||
   LocalGate.shallowFetchGuard ||
+  LocalGate.trackedSecretsGuard ||
   LocalGate.rustFormat ||
   LocalGate.dartFormat ||
   LocalGate.claudeHookTests ||
@@ -159,6 +162,7 @@ Set<LocalGate> scheduledGates(
     if (switch (gate) {
       LocalGate.oldHistoryGuard ||
       LocalGate.shallowFetchGuard ||
+      LocalGate.trackedSecretsGuard ||
       LocalGate.rustFormat ||
       LocalGate.dartFormat ||
       LocalGate.claudeHookTests ||
