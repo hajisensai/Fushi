@@ -53,35 +53,62 @@
 > 共 4906 条。点号进各自文件。
 > 共 4941 条。点号进各自文件。
 > 共 4907 条。点号进各自文件。
+> 共 4983 条。点号进各自文件。
 
 | BUG | 修复 | 测试 | 标题 |
 |---|:--:|:--:|---|
+| [BUG-5765](bugs/BUG-5765-lints-dynamic-calls-invisible.md) | 🚧 | 🚧 | lints-dynamic-calls-invisible |
+| [BUG-5763](bugs/BUG-5763-heavy-dart-test-server-local-pub-flutter-sdk.md) | 🚧 | 🚧 | heavy-dart-test-server-local-pub-flutter-sdk |
+| [BUG-5761](bugs/BUG-5761-bug-index-concurrent-reindex-windows.md) | 🚧 | 🚧 | 并行 bug.dart new 在 Windows 上偶发读不到 docs/BUGS.md（writeIndex 与另一进程的改名覆盖交错） |
+| [BUG-5757](bugs/BUG-5757-ffi-verify-abi-error-label-literals.md) | 🚧 | 🚧 | fushi_compute verify_abi.sh 把 NativeCalls 错误标签字面量当成要导出的符号，host-test-libs / server 恒红 |
+| [BUG-5756](bugs/BUG-5756-pdf-companion-lookup-no-pause.md) | 🚧 | 🚧 | PDF 阅读器有声书伴读不接「查词时暂停」 |
+| [BUG-5754](bugs/BUG-5754-app-icon-custom-support-notifies-during-build.md) | 🚧 | 🚧 | app-icon-custom-support-notifies-during-build |
+| [BUG-5750](bugs/BUG-5750-reader-body-walkers-bypass-non-body-rule.md) | ✅ | ✅ | 阅读器正文里还有几条文本遍历绕开「哪些文本算正文」的唯一判据：有声书句子标注把 <style> 包进 span、VN 屏内搜索高亮拼进注音 |
 | [BUG-5746](bugs/BUG-5746-sched-remote-no-measured-peaks.md) | ✅ | ✅ | 远端批次不回报内存峰值、无上限：analyze 在 16 GB Linux 上被 OOM 杀而非按实测记账 |
 | [BUG-5745](bugs/BUG-5745-windows-ssh-untrusted-junction.md) | ✅ | ✅ | wight-win 准备 pub get 报不受信任的装入点（errno 448），节点被反复派活 |
 | [BUG-5744](bugs/BUG-5744-worker-orphan-test-process.md) | ✅ | ✅ | dist worker 作业子进程不在自己的进程组：结束/取消后留下父进程为 init 的 flutter_tester |
+| [BUG-5743](bugs/BUG-5743-server-peer-lease-backend-flip.md) | 🚧 | 🚧 | 服务端借给已配对设备的引擎按启动时落点取后端：auto 落点在重启间翻转后，旧租约所在后端上的远程任务够不着 |
+| [BUG-5742](bugs/BUG-5742-reader-coordinates-shift-where-body-has-script-or-style-text.md) | ✅ | ✅ | 「从不渲染的元素（script / style 等）不算正文」收成唯一判据：body 里带这类文字的章节，存量坐标一次性偏移 |
 | [BUG-5741](bugs/BUG-5741-sched-remote-no-memory-budget.md) | ✅ | ✅ | dist 远端节点无内存预算：self-linux 上全量 flutter analyze 被 OOM killer 杀（exit 247） |
+| [BUG-5739](bugs/BUG-5739-reader-dom-coordinates-shift-where-rtc-has-direct-text.md) | 🚧 | 🚧 | 「rtc 不算正文」是一次性口径变更：含 rtc 直接文字的章节里，存量 DOM 坐标会偏移 |
+| [BUG-5738](bugs/BUG-5738-galgame-session-duration-cross-reset-split.md) | 🚧 | 🚧 | 跨重置整点的一局游玩时长整局落在结束日、字数按段分两天 |
 | [BUG-5737](bugs/BUG-5737-sched-legacy-analyze-compat.md) | 🚧 | ✅ | 调度器代数 11 analyze 旧格式兼容层（SchedAnalyzeWork.legacy）待清理 |
+| [BUG-5736](bugs/BUG-5736-chapter-char-count-caliber-differs-from-text-map.md) | 🚧 | 🚧 | 章字数 / 目录锚点（章节纯文本口径）与映射表学习单位在跨节点拉丁词处不同 |
+| [BUG-5735](bugs/BUG-5735-reader-progress-landing-broadcast-before-outer-commit.md) | 🚧 | 🚧 | 进度仓的落地广播在调用方的外层事务提交前就发出 |
+| [BUG-5733](bugs/BUG-5733-reader-coordinate-types-stop-at-module-boundaries.md) | 🚧 | 🚧 | 阅读器坐标类型止于页面边界：fragment、选区、歌词位置仍是裸 int |
+| [BUG-5731](bugs/BUG-5731-download-identity-vs-ready-rule.md) | ✅ | ✅ | app 新任务落点身份按精确后端算、就绪判据按投递规则算：选内置但运行库缺失且配了 qB 时两者不一致 |
 | [BUG-5729](bugs/BUG-5729-manga-continue-reading-unawaited-chapter-error.md) | ✅ | ✅ | 漫画阅读器 fire-and-forget 的选章 / 换章入口漏接错误，章被移出章表时冒未处理异步错误 |
+| [BUG-5725](bugs/BUG-5725-source-review-mining-draft-device-undetermined.md) | 🚧 | 🚧 | source-review-mining-draft-device-undetermined |
 | [BUG-5724](bugs/BUG-5724-typed-throw-receivers-missed.md) | ✅ | ✅ | 抛出点改成类型化异常后，靠 on StateError 接它的接收方静默漏接 |
-| [BUG-5714](bugs/BUG-5714-cross-host-download-job-ops-triplicated.md) | 🚧 | 🚧 | 下载任务 / 宿主任务能力在 app ctl、服务端 admin、互联 host 各写一份 |
-| [BUG-5681](bugs/BUG-5681-ffi-core-adoption-remaining.md) | 🚧 | 🚧 | ffi-core-adoption-remaining |
-| [BUG-5680](bugs/BUG-5680-fsrs-store-error-kind-at-origin.md) | 🚧 | 🚧 | fsrs-store-error-kind-at-origin |
+| [BUG-5723](bugs/BUG-5723-manga-chapter-probe-marks-mihon-in-use.md) | ✅ | ✅ | manga-chapter-probe-marks-mihon-in-use |
+| [BUG-5714](bugs/BUG-5714-cross-host-download-job-ops-triplicated.md) | ✅ | ✅ | 下载任务 / 宿主任务能力在 app ctl、服务端 admin、互联 host 各写一份 |
+| [BUG-5709](bugs/BUG-5709-motion-style-objects-ungated.md) | 🚧 | 🚧 | 样式对象（AnimationStyle / ButtonStyle）携带的动画时长没有统一门控，减弱动态效果下菜单 / 弹层 / 按钮状态补间照样播放 |
 | [BUG-5708](bugs/BUG-5708-srt-path-heal-only-on-shelf.md) | 🚧 | 🚧 | srt-path-heal-only-on-shelf |
 | [BUG-5707](bugs/BUG-5707-remote-music-scan-refetch-unchanged-cue.md) | 🚧 | 🚧 | remote-music-scan-refetch-unchanged-cue |
-| [BUG-5705](bugs/BUG-5705-srt-listall-read-path-writes.md) | ✅ | ✅ | srt-listall-read-path-writes |
+| [BUG-5705](bugs/BUG-5705-srt-listall-read-path-writes.md) | 🚧 | 🚧 | srt-listall-read-path-writes |
 | [BUG-5704](bugs/BUG-5704-server-video-library-maintenance-missing.md) | 🚧 | 🚧 | server-video-library-maintenance-missing |
 | [BUG-5703](bugs/BUG-5703-video-library-maintenance-ui-isolate.md) | 🚧 | 🚧 | video-library-maintenance-ui-isolate |
 | [BUG-5702](bugs/BUG-5702-video-remote-positions-prefix-scan.md) | 🚧 | 🚧 | video-remote-positions-prefix-scan |
 | [BUG-5701](bugs/BUG-5701-video-library-page-derived-map-subscriptions.md) | 🚧 | 🚧 | video-library-page-derived-map-subscriptions |
+| [BUG-5700](bugs/BUG-5700-galgame-session-datekey-ignores-reset-hour.md) | ✅ | ✅ | galgame-session-datekey-ignores-reset-hour |
+| [BUG-5699](bugs/BUG-5699-galgame-home-kpi-counts-hidden-games.md) | ✅ | ✅ | galgame-home-kpi-counts-hidden-games |
 | [BUG-5698](bugs/BUG-5698-cloud-tags-legacy-carriers.md) | 🚧 | 🚧 | 云通道标签三份载体双写双读，旧载体待退役 |
 | [BUG-5697](bugs/BUG-5697-sync-kind-register-shape-column.md) | 🚧 | 🚧 | 同步种类描述表没有标注进度类种类的寄存器形态 |
-| [BUG-5692](bugs/BUG-5692-torrent-retention-per-tick-full-rederive.md) | 🚧 | 🚧 | torrent-retention-per-tick-full-rederive |
+| [BUG-5696](bugs/BUG-5696-model-downloads-outside-model-asset-manager.md) | 🚧 | ✅ | model-downloads-outside-model-asset-manager |
+| [BUG-5695](bugs/BUG-5695-popup-host-os-focus-not-reclaimed.md) | 🚧 | 🚧 | 非持焦的查词弹窗宿主页关掉弹窗后，OS 键盘焦点可能留在已隐藏的 WebView |
+| [BUG-5694](bugs/BUG-5694-online-source-layer-ops-twin-branches.md) | 🚧 | 🚧 | online-source-layer-ops-twin-branches |
+| [BUG-5692](bugs/BUG-5692-torrent-retention-per-tick-full-rederive.md) | ✅ | ✅ | torrent-retention-per-tick-full-rederive |
+| [BUG-5691](bugs/BUG-5691-video-recency-profile-bypass.md) | ✅ | ✅ | video-recency-profile-bypass |
 | [BUG-5690](bugs/BUG-5690-host-manifest-object-path-dual-track.md) | 🚧 | 🚧 | host-manifest-object-path-dual-track |
 | [BUG-5689](bugs/BUG-5689-subtitle-slot-controller-pairs.md) | 🚧 | 🚧 | 字幕主/副两槽的挂载链按「槽 × 后端」成对复制（SubtitleSlotController 未落地） |
 | [BUG-5688](bugs/BUG-5688-migration-tests-partial-fixture-guards.md) | 🚧 | 🚧 | 迁移测试手搭局部表，生产迁移台阶反过来为夹具写存在性守卫（v182 的 9 个 _tableExists） |
 | [BUG-5687](bugs/BUG-5687-fushi-db-read-pool-unmeasured.md) | 🚧 | 🚧 | fushi.db 只有一条连接，长读（统计聚合、库管家扫描）与 UI 短读、写事务同一条队列排队；读池接不接待实测 |
 | [BUG-5685](bugs/BUG-5685-previous-exit-log-platform-split.md) | 🚧 | 🚧 | previous-exit-log-platform-split |
 | [BUG-5684](bugs/BUG-5684-ai-protocol-cli-literal-copies.md) | 🚧 | 🚧 | ai-protocol-cli-literal-copies |
+| [BUG-5683](bugs/BUG-5683-server-model-downloads-not-on-model-asset-manager.md) | 🚧 | 🚧 | server-model-downloads-not-on-model-asset-manager |
+| [BUG-5682](bugs/BUG-5682-tts-local-installers-not-on-model-asset-manager.md) | 🚧 | 🚧 | tts-local-installers-not-on-model-asset-manager |
+| [BUG-5681](bugs/BUG-5681-ffi-core-adoption-remaining.md) | 🚧 | 🚧 | ffi-core-adoption-remaining |
+| [BUG-5680](bugs/BUG-5680-fsrs-store-error-kind-at-origin.md) | 🚧 | 🚧 | fsrs-store-error-kind-at-origin |
 | [BUG-5679](bugs/BUG-5679-online-source-session-detail-chapters.md) | 🚧 | 🚧 | OnlineSourceSession 未收编详情 / 章节取数与错误归一（ops getWork/addWork/downloadWork 仍按 kind switch，错误仍由各调用方各自归一） |
 | [BUG-5678](bugs/BUG-5678-web-browser-page-shell-split.md) | 🚧 | 🚧 | fushi_web_browser_page.dart 3000 行外壳未拆分，actionsChanged / 地址栏焦点仍整壳重建 |
 | [BUG-5677](bugs/BUG-5677-mihon-sidecar-per-extension-unload.md) | 🚧 | 🚧 | Mihon 侧车卸载单个扩展仍要整体重启侧车（架构 M3 sidecar-session-state 第②步未做） |
@@ -89,14 +116,18 @@
 | [BUG-5675](bugs/BUG-5675-torrent-detail-dialog-own-poll.md) | 🚧 | 🚧 | torrent-detail-dialog-own-poll |
 | [BUG-5674](bugs/BUG-5674-sha256-hex-validators-scattered.md) | ✅ | ✅ | sha256-hex-validators-scattered |
 | [BUG-5673](bugs/BUG-5673-update-race-not-in-engine-ledger.md) | ✅ | ✅ | update-race-not-in-engine-ledger |
+| [BUG-5666](bugs/BUG-5666-mining-cardsink-split.md) | 🚧 | 🚧 | mining-cardsink-split |
+| [BUG-5665](bugs/BUG-5665-native-surface-pointer-focus-handoff-unverified.md) | 🚧 | 🚧 | 原生表面指针手势后的焦点交还仍靠页面逐个 cause 触发，宿主层统一交还未经 Windows 真机核实 |
 | [BUG-5664](bugs/BUG-5664-settings-body-pages-dual-declaration.md) | 🚧 | ✅ | settings-body-pages-dual-declaration |
+| [BUG-5663](bugs/BUG-5663-updates-banner-ignores-reduced-motion.md) | ✅ | ✅ | 系统开了「减弱动态效果」，首页更新横幅等 23 处动画照样播放 |
+| [BUG-5662](bugs/BUG-5662-manga-global-shortcut-shadow-undetected.md) | ✅ | ✅ | 漫画页解析 global 层快捷键，冲突检测却看不见：改键与全局命令撞键时设置页不报冲突 |
 | [BUG-5661](bugs/BUG-5661-reader-guard-legacy-engine-path-alias.md) | ✅ | ✅ | 阅读器源码守卫仍按已搬走的 Dart 路径读引擎 JS |
 | [BUG-5660](bugs/BUG-5660-audiobook-kind-app-surface.md) | 🚧 | 🚧 | audiobook-kind-app-surface |
 | [BUG-5659](bugs/BUG-5659-drag-playlist-ext-duplicate.md) | ✅ | ✅ | drag-playlist-ext-duplicate |
 | [BUG-5658](bugs/BUG-5658-prune-fallback-enumeration-fork.md) | ✅ | ✅ | prune-fallback-enumeration-fork |
 | [BUG-5657](bugs/BUG-5657-narrowed-boundary-runtime-errors.md) | 🚧 | 🚧 | 收窄成 on Exception 的错误边界下游仍有以 Error 抛出的运行期失败 |
 | [BUG-5656](bugs/BUG-5656-reader-restore-watchdog-fallback.md) | 🚧 | 🚧 | 恢复看门狗 8s 仍是 JS 永不回报时的兜底，缺「引擎活着却不回执」的根因信号 |
-| [BUG-5655](bugs/BUG-5655-reader-position-db-writers-not-unified.md) | 🚧 | 🚧 | reader_positions 的 DB 层写者（同步 / 互联 / Kavita / 重置 / 导入）各写各的，没有单一进度仓 |
+| [BUG-5655](bugs/BUG-5655-reader-position-db-writers-not-unified.md) | ✅ | ✅ | reader_positions 的 DB 层写者（同步 / 互联 / Kavita / 重置 / 导入）各写各的，没有单一进度仓 |
 | [BUG-5654](bugs/BUG-5654-reader-settle-window-needs-reanchor-seq.md) | 🚧 | 🚧 | 阅读器 settle 时间窗仍是 250ms 时钟判据，待 G3 信封带 reanchorSeq 后改为序号判据 |
 | [BUG-5653](bugs/BUG-5653-video-move-identity-only-in-app-scanner.md) | ✅ | ✅ | 视频搬家身份只在 app 来源扫描一个入口上认，其余入库路径照样另建 X 2 |
 | [BUG-5651](bugs/BUG-5651-atomic-write-rename-denied-by-metadata-probe.md) | ✅ | ✅ | Windows 上原子写的替换撞上目标的元数据探测（existsSync / stat）以「拒绝访问」失败 |
@@ -110,7 +141,6 @@
 | [BUG-5637](bugs/BUG-5637-dictrepo-ready-load-state.md) | ✅ | ✅ | 词典仓库「就绪了没有」是没标记的第二个装载状态来源，读成值给默认值 |
 | [BUG-5635](bugs/BUG-5635-mobile-native-prebuilt-staleness.md) | 🚧 | 🚧 | mobile-native-prebuilt-staleness |
 | [BUG-5634](bugs/BUG-5634-server-data-lock-file-unlink.md) | 🚧 | 🚧 | fushi_server 数据目录锁绑在锁文件上：POSIX 下锁文件被删后第二个进程能同时打开同一个数据库 |
-| [BUG-5629](bugs/BUG-5629-music-plugin-ops-listed-without-runtime.md) | ✅ | ✅ | 音乐插件操作在无插件运行时的构建上进了 AI 可用操作清单 |
 | [BUG-5632](bugs/BUG-5632-galhook-prefs-before-start.md) | 🚧 | 🚧 | galgame 台词浮窗控制器未启动时偏好读写退回默认值 / 静默丢弃 |
 | [BUG-5631](bugs/BUG-5631-wavy-seekbar-landing-guess.md) | 🚧 | 🚧 | 共用进度条 FushiWavySeekBar 松手后按位置差 / 时间寿命猜 seek 落地 |
 | [BUG-5630](bugs/BUG-5630-audiobook-seek-tracker-migration.md) | ✅ | ✅ | 有声书显式 seek 仍按位置猜落地，未收编进 SeekTracker |

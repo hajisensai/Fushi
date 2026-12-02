@@ -432,6 +432,13 @@ jobs:
       working-directory: tools/browser-extension
       run: node --test *.test.js
 
+    # 扩展真源 tools/browser-extension 与随包镜像 fushi/assets/browser_extension 必须字节一致。
+    # Dart 侧字节守卫按文件读、不在 import 图里，PR 快门的「直接受影响的测试」选不中它们，
+    # 改了真源忘跑 sync-mirrors 的提交只会在合并后的全量里红（PR #4724 的 2678fc6926 即此类）。
+    # 这一步每个 PR 都跑、零依赖、毫秒级，漂移当场红。
+    - name: Check browser-extension asset mirror is in sync
+      run: node tools/browser-extension/scripts/sync-mirrors.mjs --check
+
     # The release build (minify/R8/proguard + C++23 native) is the variant that
     # ships; without a keystore it was never exercised on PRs, so R8/keep-rule
     # regressions stayed invisible until a tagged release (HBK-AUDIT-026).
@@ -820,6 +827,14 @@ jobs:
       uses: ./.github/actions/host-test-libs
       with:
         from-artifact: host-test-libs-linux-x64
+
+    # pre_push_check 从仓库根跑 `dart run packages/fushi_lints/tool/gate.dart --list-mounts`
+    # 列单独分析的包：fushi_lints 不在根 workspace 里（原因见 tool/pub_get_standalone.sh），
+    # 上面 fushi/ 下的 pub get 解析不到它，不先解析就 `Couldn't resolve the package
+    # 'fushi_lints'`，一条受影响测试都不跑。
+    - name: Resolve the standalone packages
+      shell: bash
+      run: bash tool/pub_get_standalone.sh --enforce-lockfile
 
     # 改动清单取 PR 自己的 diff（与 plan 同一个接口），不取 merge commit 对 base 的 diff：
     # 后者在 base 前进后会把别人的合并算成「我的改动」。

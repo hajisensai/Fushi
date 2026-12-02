@@ -8,6 +8,8 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../helpers/dist_worker_scripts.dart';
+
 const String _shim = 'tool/dist_test/worker_shim.sh';
 const String _runA = '20261025-120000-aaaa';
 const String _runB = '20261025-120001-bbbb';
@@ -24,6 +26,40 @@ String _bash() {
 }
 
 void main() {
+  test('installWorkerScript 认得 worker 脚本里每一处引入（自检）', () {
+    // 引入写法认不全，夹具就会少装同伴、脚本在假 checkout 里跑到一半才报找不到。
+    expectWorkerScriptSourcesRecognised();
+  });
+
+  test('installWorkerScript 也跟直接执行（bash x.sh）的同伴，不只跟 source', () {
+    // 执行点大多带 `[ -f … ]` 保护：夹具少装一个不会报错，只会悄悄跳过那段逻辑。
+    // 钉住几处真实的执行关系，夹具退回「只跟 source」就红。
+    String companionsOf(String name) => workerScriptCompanions(
+      File('$distWorkerScriptsDir/$name').readAsStringSync(),
+    ).toSet().join(' ');
+    expect(companionsOf('worker_slot.sh'), contains('worker_kill.sh'));
+    for (final String executed in <String>[
+      'worker_kill.sh',
+      'worker_prepare.sh',
+      'worker_run.sh',
+      'worker_analyze.sh',
+      'worker_build.sh',
+    ]) {
+      expect(companionsOf('worker_shim.sh'), contains(executed));
+    }
+    expect(
+      companionsOf('worker_prepare.sh'),
+      allOf(contains('worker_watch.sh'), contains('worker_cache.sh')),
+    );
+    final Directory co = Directory.systemTemp.createTempSync('dist_install_');
+    addTearDown(() => co.deleteSync(recursive: true));
+    final String dir = installWorkerScript('worker_slot.sh', co);
+    // slot 执行 kill，kill 再 source proc：一路装齐。
+    for (final String f in <String>['worker_kill.sh', 'worker_proc.sh']) {
+      expect(File('$dir/$f').existsSync(), isTrue, reason: '少装了 $f');
+    }
+  });
+
   late Directory home;
   late String bash;
 
@@ -415,12 +451,9 @@ void main() {
       // flutter test leaves ~1 GB flutter_tools.* per run and suites leak
       // temp dirs; on a worker account's system TMPDIR that reached 30 GB.
       final Directory co = Directory('${home.path}/co');
-      Directory('${co.path}/fushi/tool/dist_test').createSync(recursive: true);
+      installWorkerScript('worker_run.sh', co);
       Directory('${co.path}/fushi/test').createSync(recursive: true);
       File('${co.path}/fushi/test/a_test.dart').writeAsStringSync('');
-      File(
-        'tool/dist_test/worker_run.sh',
-      ).copySync('${co.path}/fushi/tool/dist_test/worker_run.sh');
       final Directory state = Directory('${co.path}/.git/fushi-dist')
         ..createSync(recursive: true);
       // Left by a batch killed before its cleanup ran.
@@ -471,14 +504,9 @@ void main() {
       // The flutter tool merging coverage handles TERM only minutes later; a
       // timed-out batch must not run on at the owner's expense.
       final Directory co = Directory('${home.path}/co');
-      Directory('${co.path}/fushi/tool/dist_test').createSync(recursive: true);
+      installWorkerScript('worker_kill.sh', co);
       final Directory state = Directory('${co.path}/.git/fushi-dist')
         ..createSync(recursive: true);
-      for (final String f in <String>['worker_kill.sh', 'worker_proc.sh']) {
-        File(
-          'tool/dist_test/$f',
-        ).copySync('${co.path}/fushi/tool/dist_test/$f');
-      }
       // Like worker_run.sh: the holder record (itself and its child), a
       // TERM trap that clears it; the test tree under it ignores TERM (and
       // so does its child).

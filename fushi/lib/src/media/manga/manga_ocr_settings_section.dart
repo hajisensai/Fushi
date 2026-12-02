@@ -33,6 +33,8 @@ import 'package:fushi_engine/ocr/manga_ai_ocr_refiner.dart';
 import 'package:fushi_engine/ocr/manga_ocr_custom_model.dart';
 import 'package:fushi_engine/ocr/manga_ocr_model_manifest.dart';
 import 'package:fushi_engine/ocr/manga_ocr_local_model.dart';
+import 'package:fushi_engine/model_assets/model_asset_manager.dart'
+    show ModelAssetProgress;
 import 'package:fushi_engine/ocr/manga_ocr_service.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/components/fushi_inline_notice.dart';
@@ -223,10 +225,9 @@ class _MangaOcrSettingsSectionState
 
   bool get _downloading => _downloads.isActive(_localModel);
 
-  MangaOcrModelDownloadProgress? get _progress =>
-      _downloads.progressOf(_localModel);
+  ModelAssetProgress? get _progress => _downloads.progressOf(_localModel);
 
-  String? get _downloadingFile => _progress?.currentFile;
+  String? get _downloadingFile => _progress?.currentItem;
 
   bool _deleting = false;
 

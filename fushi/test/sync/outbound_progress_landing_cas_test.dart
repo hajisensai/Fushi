@@ -11,6 +11,7 @@ import 'package:fushi/src/sync/sync_backend.dart';
 import 'package:fushi/src/sync/sync_file_ref.dart';
 import 'package:fushi/src/sync/sync_manager.dart';
 import 'package:fushi/src/sync/sync_state_apply_lock.dart';
+import 'package:fushi_audio/fushi_audio_core.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 import 'package:fushi_engine/sync/local_library_host_service.dart';
@@ -224,7 +225,7 @@ void main() {
   final int now = DateTime.now().millisecondsSinceEpoch;
   final int phoneAt = now - 60000;
 
-  group('仓储层 CAS 原语', () {
+  group('进度仓的比较后写入（DecidedAgainst）', () {
     late FushiDatabase db;
     late EpubBookRow book;
 
@@ -234,55 +235,39 @@ void main() {
     });
     tearDown(() => db.close());
 
-    ReaderPositionsCompanion pos(int page, int at) => ReaderPositionsCompanion(
-      bookUid: Value(book.uid),
-      sectionIndex: Value(page),
-      normCharOffset: const Value(0),
-      updatedAt: Value(at),
-    );
+    Future<bool> landIfUnchanged(
+      int page,
+      int at, {
+      required int expectedUpdatedAt,
+    }) async => (await ReaderProgressStore(db).commit(
+      AdoptedProgressWrite(
+        bookUid: book.uid,
+        sectionIndex: page,
+        normCharOffset: 0,
+        charAnchor: ReaderCharAnchor.none,
+        sourceStamp: at,
+        guard: DecidedAgainst(expectedUpdatedAt),
+      ),
+    )).written;
 
     test('时间戳仍等于期望值才写', () async {
       await _setLocal(db, book, 10, 1000);
-      expect(
-        await db.upsertReaderPositionIfUnchanged(
-          pos(20, 2000),
-          expectedUpdatedAt: 1000,
-        ),
-        isTrue,
-      );
+      expect(await landIfUnchanged(20, 2000, expectedUpdatedAt: 1000), isTrue);
       expect((await db.getReaderPosition(book.uid))!.sectionIndex, 20);
     });
 
     test('时间戳已被改写则放弃，行保持原样', () async {
       await _setLocal(db, book, 10, 1500);
-      expect(
-        await db.upsertReaderPositionIfUnchanged(
-          pos(20, 2000),
-          expectedUpdatedAt: 1000,
-        ),
-        isFalse,
-      );
+      expect(await landIfUnchanged(20, 2000, expectedUpdatedAt: 1000), isFalse);
       final ReaderPositionRow row = (await db.getReaderPosition(book.uid))!;
       expect(row.sectionIndex, 10);
       expect(row.updatedAt, 1500);
     });
 
     test('无行按 0 比较：期望 0 可插入，期望非 0 不插入', () async {
-      expect(
-        await db.upsertReaderPositionIfUnchanged(
-          pos(5, 2000),
-          expectedUpdatedAt: 1000,
-        ),
-        isFalse,
-      );
+      expect(await landIfUnchanged(5, 2000, expectedUpdatedAt: 1000), isFalse);
       expect(await db.getReaderPosition(book.uid), isNull);
-      expect(
-        await db.upsertReaderPositionIfUnchanged(
-          pos(5, 2000),
-          expectedUpdatedAt: 0,
-        ),
-        isTrue,
-      );
+      expect(await landIfUnchanged(5, 2000, expectedUpdatedAt: 0), isTrue);
       expect((await db.getReaderPosition(book.uid))!.sectionIndex, 5);
     });
 

@@ -8,6 +8,7 @@ import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi_engine/media/torrent/anime_download_config.dart';
 import 'package:fushi_engine/media/torrent/torrent_network_diagnosis.dart';
 import 'package:fushi/src/media/torrent/anime_download_plan.dart';
+import 'package:fushi_engine/media/torrent/routed_torrent_backend.dart';
 import 'package:fushi_engine/media/torrent/torrent_backend.dart';
 import 'package:fushi_engine/media/torrent/torrent_task_display.dart';
 import 'package:fushi_engine/media/video/download/video_download_pipeline_service.dart';
@@ -36,7 +37,12 @@ import 'package:fushi/src/utils/misc/fushi_byte_format.dart';
 /// 空白。文件列表是 [TorrentBackend] 基础能力，不受降级
 /// 影响；文件优先级下拉只在详情能力可用时出现。
 ///
-/// 轮询：对话框自持一个后端实例（qb = 独立 http 客户端；内置 = 常驻
+/// 能力位与会话读数（详情能力、DHT / 会话统计、本机会话诊断横幅）问的是**这颗
+/// 种子所在的那台**后端（[RoutedTorrentBackend.backendFor]），不是新任务落点那一台：
+/// `auto` 落点翻转后，落点是内置引擎、种子在 qB 上时，qB 任务不套内置引擎的能力位
+/// 与会话诊断，也不为读能力位去拉起内置会话。
+///
+/// 轮询：对话框自持一份后端视图（qb = 独立 http 客户端；内置 = 常驻
 /// session 的短命视图，close 不连累会话），每 2s 刷当前 tab 需要的数据，
 /// 切 tab 立即补一轮 —— 不给不可见的 tab 白拉数据。
 class TorrentTaskDetailDialog extends ConsumerStatefulWidget {
@@ -100,13 +106,19 @@ class _TorrentTaskDetailDialogState
   static const Duration _pollInterval = Duration(seconds: 2);
 
   late final TabController _tabController;
+
+  /// 这颗种子所在那台后端的连接（注入的后端原样用）；数据、能力位、会话读数都问它。
   TorrentBackend? _backend;
 
-  /// 详情能力：类型探测 + 运行时能力位（见类 doc）。
-  bool _detailCapable = false;
+  /// 本状态自建的后端视图（dispose 时 close，[_backend] 归它所有）；注入后端时为 null
+  /// （注入的后端由调用方 close）。
+  RoutedTorrentBackend? _routed;
 
-  /// 后端是否归本状态所有（注入的测试后端不 close）。
-  bool _ownsBackend = true;
+  /// 正在定这颗种子所在的那台（定出来之前各 tab 转圈，不报「后端不可用」）。
+  bool _resolvingBackend = false;
+
+  /// 详情能力：种子所在那台后端的运行时能力位（见类 doc）。
+  bool _detailCapable = false;
   Timer? _timer;
   bool _snapshotRefreshing = false;
   bool _snapshotRefreshPending = false;
@@ -151,27 +163,50 @@ class _TorrentTaskDetailDialogState
     final TorrentBackend? override = widget.backendOverride;
     if (override != null) {
       _backend = override;
-      _ownsBackend = false;
       _detailCapable = override.capabilities.has(TorrentEngineFeature.detail);
     } else if (widget.resolveBackendFromAppModel) {
       final AppModel appModel = ref.read(appProvider);
       if (torrentBackendReady(appModel)) {
-        final TorrentBackend backend = appModel.createTorrentBackend(
+        final RoutedTorrentBackend routed = appModel.createTorrentBackend(
           effectiveTorrentConfig(appModel.qbConnectionConfig),
         );
-        _backend = backend;
-        _detailCapable = backend.capabilities.has(TorrentEngineFeature.detail);
+        _routed = routed;
+        _resolvingBackend = true;
+        unawaited(_resolveBackend(routed));
       }
     }
     unawaited(_refresh());
     _timer = Timer.periodic(_pollInterval, (_) => unawaited(_refresh()));
   }
 
+  /// 定出这颗种子所在的那台（不认识时按落点答），之后数据、能力位、会话读数都问它。
+  Future<void> _resolveBackend(RoutedTorrentBackend routed) async {
+    TorrentBackend? owner;
+    try {
+      owner = await routed.backendFor(widget.torrentId);
+    } on Object catch (error, stack) {
+      // 定不出来就按「后端不可用」显示（与快照失败同一口径），不留在转圈。
+      ErrorLogService.instance.log(
+        'TorrentTaskDetailDialog.resolveBackend',
+        error,
+        stack,
+      );
+    }
+    if (!mounted) return;
+    setState(() {
+      _resolvingBackend = false;
+      _backend = owner;
+      _detailCapable =
+          owner?.capabilities.has(TorrentEngineFeature.detail) ?? false;
+    });
+    unawaited(_refresh());
+  }
+
   @override
   void dispose() {
     _timer?.cancel();
     _tabController.dispose();
-    if (_ownsBackend) _backend?.close();
+    _routed?.close();
     super.dispose();
   }
 
@@ -442,6 +477,7 @@ class _TorrentTaskDetailDialogState
     String? absentMessage,
   }) {
     if (_backend == null) {
+      if (_resolvingBackend) return const FushiLoadingView();
       return _buildEmptyNote(theme, _backendUnavailableMessage);
     }
     if (!state.attempted) {
@@ -698,7 +734,8 @@ class _TorrentTaskDetailDialogState
         widget.networkIssue;
     return <Widget>[
       // BUG-2950：诊断是本机内置引擎会话级的结论，qBittorrent / 借来的远端引擎
-      // 任务不套用。判据是后端宣告的能力（包装层原样转发），不认具体类型。
+      // 任务不套用。判据是种子所在那台后端宣告的能力（包装层原样转发），不认具体
+      // 类型，也不认新任务落点那一台。
       if (networkIssue != null &&
           (_backend?.capabilities.has(
                 TorrentEngineFeature.localSessionDiagnostics,

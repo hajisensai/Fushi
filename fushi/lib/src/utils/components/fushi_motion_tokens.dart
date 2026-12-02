@@ -214,12 +214,13 @@ abstract final class FushiSprings {
 /// _controller.fushiSpringTo(1, m.spatialFast);
 /// ```
 ///
-/// 构造与两套未降级预设都是库私有：lib 里拿到的每个实例都出自 [of]（已按
+/// 构造与两套未降级预设都是库私有，类是 `final`（别的库既不能 extends 也不能
+/// implements 出一个绕过 [of] 的实例）：lib 里拿到的每个实例都出自 [of]（已按
 /// `fushiMotionEnabled` 降级），所以声明类型是 [FushiMotionScheme] 的值本身就是
 /// 门控过的时长来源（动画时长门控守卫 `motion_type_token_guard_test.dart` 按类型
 /// 信任它）。
 @immutable
-class FushiMotionScheme {
+final class FushiMotionScheme {
   const FushiMotionScheme._({
     required this.spatialFast,
     required this.spatialDefault,

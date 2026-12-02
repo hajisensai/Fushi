@@ -7,7 +7,6 @@ import 'package:fushi/src/sync/interconnect_playback_position_sync.dart';
 import 'package:fushi/src/sync/interconnect_sync_backend.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
-import 'package:fushi_engine/sync/register/register_stamp.dart';
 import '../helpers/interconnect_legacy_host_scope.dart';
 
 /// 互联书籍进度没接未来时间戳防护：host 上一条超限毒戳（时钟走快的设备写下的）

@@ -13,8 +13,8 @@ const String kLyricsKeyBridgeSpaceToken = ' ';
 /// `_focusNode` 仍是唯一键盘入口，但 WebView 抢走 OS 焦点后按键只到歌词 DOM：这些动作
 /// 的键必须经桥回 Dart，否则 Space 播放 / 暂停、Esc 关查词弹窗 / 退出歌词全部失灵。
 ///
-/// 顺序决定反解析的 scope 次序（[spreadKeyBridgeScopes] 从本表导出）：reader →
-/// audiobook → universal，与 `_handleKeyEvent` 的「页面专属键优先、返回上一级兜底」同构。
+/// 回传的 token 按阅读器分派计划（[ShortcutSurface.reader]：reader → audiobook →
+/// universal）解析，与 `_handleKeyEvent` 同一张表。
 const List<ShortcutAction> kLyricsBridgedActions = <ShortcutAction>[
   ShortcutAction.readerDismissDict,
   ShortcutAction.audiobookPlayPause,
@@ -664,7 +664,7 @@ extension _ReaderLyrics on _ReaderFushiPageState {
   ///   （音频 UTF-16 坐标不能直接当学习单位用，BUG-2333）；
   /// - 独立 SRT 书 / SMIL：章号取 [_srtCueChapterMap] 分桶（与恢复路径同口径）或
   ///   cue 自带 `chapterHref`，区间按句文本在该章**唯一**命中取
-  ///   （[ReaderAudioPositionIndex.studyRangeForUniqueText]，多处命中不猜）。
+  ///   （[ChapterTextMap.studySpanOfUniqueText]，多处命中不猜）。
   /// 两条都解不出 → null（不计）。
   ({int chapter, int offset, int length})? _studyUnitForLyricsCue(
     AudioCue cue,
@@ -673,13 +673,11 @@ extension _ReaderLyrics on _ReaderFushiPageState {
       cue.textFragmentId,
     );
     if (frag != null) {
-      final ({int offset, int length})? range = _studyRangeForAudioFragment(
-        frag,
-      );
+      final StudySpan? range = _studyRangeForAudioFragment(frag);
       if (range == null || range.length <= 0) return null;
       return (
         chapter: frag.sectionIndex,
-        offset: range.offset,
+        offset: range.offset.value,
         length: range.length,
       );
     }
@@ -688,11 +686,11 @@ extension _ReaderLyrics on _ReaderFushiPageState {
     int chapter = _srtCueChapterMap?[cue.sentenceIndex] ?? -1;
     if (chapter < 0) chapter = _chapterIndexForCue(cue);
     if (chapter < 0 || chapter >= book.chapters.length) return null;
-    final ({int offset, int length})? range = _audioPositionIndexFor(
+    final StudySpan? range = _chapterTextMapFor(
       chapter,
-    ).studyRangeForUniqueText(cue.text);
+    )?.studySpanOfUniqueText(AudioTextNormalizer.normalize(cue.text));
     if (range == null || range.length <= 0) return null;
-    return (chapter: chapter, offset: range.offset, length: range.length);
+    return (chapter: chapter, offset: range.offset.value, length: range.length);
   }
 
   /// 歌词模式下用户在歌词文档上的输入（手动翻看歌词）：喂时钟的空闲门，与正文滚动
@@ -1453,13 +1451,11 @@ extension _ReaderLyrics on _ReaderFushiPageState {
     final int generation = ++_lyricsIllustrationGeneration;
     _endLyricsIllustrationStay();
     _lyricsIllustrations = null;
-    final EpubBook? book = _book;
-    final String? extractDir = _extractDir;
-    if (book == null || extractDir == null) return;
-    final List<EpubImageRef> refs = await _loadBookImagesOffUiIsolate(
-      book,
-      extractDir,
-    );
+    final OpenedEpubBook? opened = _openedBook;
+    if (opened == null) return;
+    final EpubBook book = opened.book;
+    final String extractDir = opened.root.directory;
+    final List<EpubImageRef> refs = await opened.images();
     if (!mounted ||
         !_lyricsMode ||
         generation != _lyricsIllustrationGeneration) {
@@ -1532,9 +1528,9 @@ extension _ReaderLyrics on _ReaderFushiPageState {
       cue.textFragmentId,
     );
     if (frag != null && frag.sectionIndex >= 0) {
-      final int? offset = _studyRangeForAudioFragment(frag)?.offset;
+      final StudyOffset? offset = _studyRangeForAudioFragment(frag)?.offset;
       if (offset == null) return null;
-      return LyricsBookPosition(frag.sectionIndex, offset);
+      return LyricsBookPosition(frag.sectionIndex, offset.value);
     }
     final int chapter = _chapterIndexForCue(cue);
     return chapter >= 0 ? LyricsBookPosition(chapter, 0) : null;
@@ -1829,7 +1825,7 @@ extension _ReaderLyrics on _ReaderFushiPageState {
     if (!isWindowsPlatform) return keyed;
     return ContextMenuTrigger(
       onInvoke: (Offset position) => _showReaderTextContextMenu(position),
-      ladder: kReaderMouseLadder,
+      surface: ShortcutSurface.reader,
       child: keyed,
     );
   }
@@ -2031,7 +2027,7 @@ extension _ReaderLyrics on _ReaderFushiPageState {
       // 歌词文档键桥落地点（NmpRV-amTY / PHs18V7U3K）：token 由 [lyricsKeyBridgeTokens]
       // 按注册表当前绑定导出，这里只做反解析——裸 Space 走与正文 onSpaceKey 同一个
       // [_resolveWebViewSpaceAction]，其余走与 spread 桥同一个
-      // [resolveSpreadKeyBridgeAction]（scope 次序由动作集导出）。执行后收回焦点。
+      // [resolveSpreadKeyBridgeAction]（阅读器分派计划）。执行后收回焦点。
       case LyricsKey():
         if (!_lyricsMode) return null;
         final ({bool space, InputBinding? binding})? parsed =
@@ -2042,7 +2038,6 @@ extension _ReaderLyrics on _ReaderFushiPageState {
             : resolveSpreadKeyBridgeAction(
                 appModel.shortcutRegistry,
                 parsed.binding!,
-                actions: kLyricsBridgedActions,
               );
         if (action != null) _executeShortcutAction(action);
         _focusOwnership.reclaim(FocusReclaimCause.gesture);
@@ -2135,6 +2130,7 @@ extension _ReaderLyrics on _ReaderFushiPageState {
       case ReaderSelectionDragStarted() ||
           ReaderSelectionCleared() ||
           ReaderInjectionSegmentFailed() ||
+          ReaderTextMapMismatch() ||
           ReaderRestoreComplete() ||
           ReaderRestoreFailed() ||
           ReaderSeamlessChapterActivated() ||
@@ -2204,7 +2200,7 @@ extension _ReaderLyrics on _ReaderFushiPageState {
     final ShortcutAction? action = resolveMouseBindingActionForButton(
       registry: registry,
       button: button,
-      ladder: kReaderMouseLadder,
+      surface: ShortcutSurface.reader,
     );
     if (action == null) return;
     _executeShortcutAction(action);

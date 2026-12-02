@@ -5,10 +5,6 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_cache_manager/flutter_cache_manager.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-
-import 'helpers/fake_audiobook_duration_probe.dart';
-import 'helpers/fake_inappwebview_platform.dart';
-import 'helpers/fake_video_specs_probe.dart';
 import 'package:fushi/src/engine_bindings.dart';
 import 'package:fushi/src/reader/reader_engine_bundle.dart';
 import 'package:fushi_engine/media/video/library/cover_backfill_ledger.dart'
@@ -29,6 +25,10 @@ import 'package:fushi/src/media/video/video_continue_watching.dart'
 import 'package:fushi_engine/media/video/media_path_probe.dart'
     show debugOverrideMediaPathExists;
 import 'package:fushi_engine/stats/stat_facts.dart' show debugStatFactsInline;
+
+import 'helpers/fake_audiobook_duration_probe.dart';
+import 'helpers/fake_inappwebview_platform.dart';
+import 'helpers/fake_video_specs_probe.dart';
 
 /// Suite-wide setup for all tests under `test/`.
 ///

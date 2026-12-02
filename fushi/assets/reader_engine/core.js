@@ -237,8 +237,73 @@ R.textSemantics = (function() {
     countRawChars: function(text) {
       return Array.from(text || '').length;
     },
+    // 正文文本节点序列的判据：ruby 注释（`rt` / `rp` / `rtc`）与不渲染的 `script` / `style`
+    // 里的文字不是正文。JS 侧只在 selection.js 写一次（选区 / 可匹配偏移
+    // `documentMatchableOffset` 也用它，且 selection 先于 core 装、歌词等表面只装 selection），
+    // 这里转交；Rust 侧对应 `is_non_body_text`（章节纯文本、章节坐标映射表、全书搜索文本
+    // 共用）。两边差一个标签，映射表就与 DOM 失步——R.reconcileTextMap 会报出来，共享夹具
+    // 测试在 CI 里就红。
+    isNonBodyText: function(node) {
+      return window.fushiSelection.isNonBodyText(node);
+    },
+    // 只回答「是不是 ruby 注释」（ruby 语义用），不是正文判据。
+    isFurigana: function(node) {
+      return window.fushiSelection.isFurigana(node);
+    },
   });
 })();
+
+/**
+ * 正文文本节点的遍历器：跳过非正文子树（判据 [R.textSemantics.isNonBodyText]）。分页 / 连续
+ * 的 `createWalker` 与装章时的映射表对账（[R.countDocumentText]）共用这一个，不各写过滤；
+ * 实现只在 selection.js 的 `fushiSelection.bodyTextWalker`。
+ */
+R.bodyTextWalker = function(root) {
+  return window.fushiSelection.bodyTextWalker(root);
+};
+
+/** 一段文本在映射表两个口径上的计数（学习单位、可匹配码元），各条正文遍历共用。 */
+R.textMapTally = function() {
+  var T = R.textSemantics;
+  return {
+    studyUnits: 0,
+    matchableLength: 0,
+    add: function(text) {
+      this.studyUnits += T.countChars(text);
+      this.matchableLength += T.normalizeText(text).length;
+    }
+  };
+};
+
+/** 当前 document 正文（[R.bodyTextWalker] 序列）的映射表计数。 */
+R.countDocumentText = function() {
+  var tally = R.textMapTally();
+  if (!document.body) return tally;
+  var walker = R.bodyTextWalker(document.body);
+  var node;
+  while ((node = walker.nextNode())) tally.add(node.textContent);
+  return tally;
+};
+
+/**
+ * 章节坐标映射表对账（G4）。Dart 下发的 `C.textMap` 是 Rust 清洗链在产出本文档 HTML 的
+ * 同一次调用里算出的总数（`ChapterTextMap`：学习单位数、可匹配码元数）。引擎里每一条
+ * 自建的正文遍历都要在建好时把自己数出的总数报进来（[traversal] 标明是哪一条）：
+ * - `'document'`：install 在任何 mode 改动 DOM 之前（VN 搬节点、无缝跨章挂邻章都在 shell
+ *   安装之后）按 [R.bodyTextWalker] 数一遍；分页 / 连续的坐标都出自这条序列。
+ * - `'vn-source'`：VN 把章节源节点搬进 sourceRoot 后按自己的 walkTextNodes 建
+ *   contentStream，VN 的进度 / cue / 收藏坐标都出自它。
+ * 任何一条与映射表不一致都说明它与映射表失步（解析差异、注入改了正文、某条遍历的
+ * 「哪些文本算正文」判据漂了），经它换算的坐标都会错，发 `onTextMapMismatch` 让它看得见。
+ * `C.textMap` 为 null（这份文档没有映射表）时不对账。
+ */
+R.reconcileTextMap = function(C, traversal, counted) {
+  var expected = C.textMap;
+  if (!expected) return;
+  if (counted.studyUnits === expected.studyUnits && counted.matchableLength === expected.matchableLength) return;
+  window.fushiBridge.emit('onTextMapMismatch',
+    expected.studyUnits, counted.studyUnits, expected.matchableLength, counted.matchableLength, traversal);
+};
 
 /**
  * 初次恢复回执协议 + 分段计时：三种 mode 都经它拿到同一份实现（分页 / 连续经
@@ -484,8 +549,7 @@ R.sharedMethods = function(C) {
     return { w: Math.max(1, Math.floor(w * ratio)), h: Math.max(1, cs.h) };
   },
   isFurigana: function(node) {
-    var el = node.nodeType === Node.TEXT_NODE ? node.parentElement : node;
-    return !!(el && el.closest('rt, rp'));
+    return R.textSemantics.isFurigana(node);
   },
   normalizeText: function(text) {
     return R.textSemantics.normalizeText(text);
@@ -702,10 +766,7 @@ R.sharedMethods = function(C) {
     return this._alignLateAnchorProgress(p);
   },
   createWalker: function(rootNode) {
-    var root = rootNode || document.body;
-    return document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
-      acceptNode: (n) => this.isFurigana(n) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT
-    });
+    return R.bodyTextWalker(rootNode || document.body);
   },
   getRect: function(target) {
     var rect = target.getClientRects()[0];

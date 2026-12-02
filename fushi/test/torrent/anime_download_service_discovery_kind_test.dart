@@ -16,6 +16,7 @@ import 'package:fushi/src/media/torrent/anime_download_plan.dart';
 import 'package:fushi/src/media/torrent/anime_download_service.dart';
 import 'package:fushi_engine/media/torrent/qb_torrent_backend.dart';
 import 'package:fushi_engine/media/torrent/qbittorrent_client.dart';
+import 'package:fushi_engine/media/torrent/routed_torrent_backend.dart';
 import 'package:fushi_engine/media/torrent/torrent_backend.dart';
 
 const String _kHash = 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb';
@@ -49,13 +50,16 @@ class _FakeQb {
     return http.Response('not found', 404);
   });
 
-  TorrentBackend newBackend(QbConnectionConfig config) {
-    return QbTorrentBackend(
-      QBittorrentClient(
-        baseUrl: config.baseUrl,
-        username: config.username,
-        password: config.password,
-        client: mock,
+  RoutedTorrentBackend newBackend(QbConnectionConfig config) {
+    return RoutedTorrentBackend.single(
+      QbConnectionConfig.backendQbittorrent,
+      QbTorrentBackend(
+        QBittorrentClient(
+          baseUrl: config.baseUrl,
+          username: config.username,
+          password: config.password,
+          client: mock,
+        ),
       ),
     );
   }

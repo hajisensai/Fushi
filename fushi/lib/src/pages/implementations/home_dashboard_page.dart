@@ -1,12 +1,13 @@
 import 'dart:io';
 import 'dart:math' as math;
+import 'dart:async';
+
 import 'package:fushi/src/models/home_data_changes.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart'
     show FushiShellHeaderActions;
 import 'package:fushi/src/utils/components/fushi_continue_hero.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
-import 'dart:async';
 import 'package:drift/drift.dart' show ResultSetImplementation;
 import 'package:fushi_engine/media/video/library/video_library_projection.dart';
 import 'package:fushi_engine/sync/remote_collection_adoption_service.dart';
@@ -66,7 +67,6 @@ import 'package:fushi_engine/media/video/m3u8_playlist.dart';
 import 'package:fushi_engine/media/video/video_book_repository.dart';
 import 'package:fushi/src/pages/base_module_tab_page.dart';
 import 'package:fushi/src/pages/implementations/dashboard_continue_logic.dart';
-export 'package:fushi/src/pages/implementations/dashboard_continue_logic.dart';
 import 'package:fushi/src/pages/implementations/home_continue_compose.dart';
 import 'package:fushi/src/pages/implementations/home_dashboard_widgets.dart';
 import 'package:fushi/src/pages/implementations/home_dashboard_derived.dart';
@@ -233,6 +233,8 @@ import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/pages/implementations/feedback/feedback_common.dart';
 import 'package:fushi/src/utils/components/apple/apple_radii.dart';
+
+export 'package:fushi/src/pages/implementations/dashboard_continue_logic.dart';
 
 part 'home_dashboard_widget_cells.part.dart';
 
@@ -1477,7 +1479,7 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
     };
 
     // 每个视频的最近观看时刻（首页速览用同一份派生）。
-    final Map<String, int> watchAt = homeContinueVideoWatchAtByUid(watch);
+    final Map<String, int> watchAt = statRecencyOf(watch).byKey;
 
     final MediaTrackingHomeSnapshot tracking = await trackingF;
 
@@ -4774,13 +4776,9 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
   /// 复习日表（统计日 → 复习数）：只在有复习目标且走内置 SRS 时读（与复习首页共用
   /// 一份统计）；null = 复习数不可得（复习目标不出现）。
   Map<String, int>? _studyGoalReviews(WidgetGoalsInput input) {
-    final AppModel appModel = ref.read(appProvider);
     final bool wantsReviews =
         input.goals.any((StudyGoal g) => g.metric == StudyGoalId.reviews) &&
-        studyGoalsUseBuiltInSrs(
-          appModel.prefsRepo,
-          miningToReview: ref.watch(srsMiningToReviewProvider),
-        );
+        ref.watch(miningDestinationProvider).reviewsInFushi;
     if (!wantsReviews) return null;
     final SrsHomeStats? stats = ref.watch(srsHomeStatsProvider).value;
     return stats == null

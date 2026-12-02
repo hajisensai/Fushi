@@ -1218,9 +1218,7 @@ extension _VideoWebSource on _VideoFushiPageState {
               title: meta.displayTitleFor(e.id),
               displayTitle: e.title.isEmpty ? null : e.title,
               // 剧集面板按标题解析季 / 集号（collectionGroupKeyForFilename）：给它标准形状。
-              path:
-                  'S${e.seasonSeq.toString().padLeft(2, '0')}'
-                  'E${e.seq.toString().padLeft(2, '0')}',
+              path: videoEpisodeToken(e.seasonSeq, e.seq),
               coverUrl: e.stillUrl.isEmpty ? null : e.stillUrl,
               coverCacheKey: e.stillUrl.isEmpty ? null : 'netflix:${e.id}',
             ),
@@ -1779,7 +1777,7 @@ extension _VideoWebSource on _VideoFushiPageState {
     final ShortcutAction? action = resolveDictionaryPopupInputToken(
       registry: appModel.shortcutRegistry,
       token: token,
-      scope: ShortcutScope.video,
+      surface: ShortcutSurface.video,
     );
     if (action == null) return;
     // 网页档里 Esc 归站点自己（关站内弹窗 / 菜单），不当成「退一级」。

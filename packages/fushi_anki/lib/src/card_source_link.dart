@@ -1,6 +1,7 @@
-import 'package:fushi_core/sha256_digest.dart';
 import 'dart:convert';
 import 'dart:math';
+
+import 'package:fushi_core/sha256_digest.dart';
 
 /// Source identities are library UIDs, never device-local filenames. Book and
 /// manga UIDs are machine-local (`book_<time>` minted at import), so those
@@ -428,15 +429,59 @@ class CardSourceLink {
   }
 }
 
+/// Where the repository that returned an [AnkiSourceNote] read it. The handle
+/// carries it so a later prepare / patch goes exactly where that read went,
+/// instead of asking per-source state on the repository instance (which another
+/// read of the same source, or a rebuilt repository, could have changed).
+///
+/// Process-local: never encoded on the wire nor saved in drafts. A note decoded
+/// from either has no location, and the repository resolves it explicitly.
+abstract class AnkiSourceNoteLocation {
+  const AnkiSourceNoteLocation();
+
+  /// The paired device that served the note (a safe display URL), or null when
+  /// the note lives on this device. Source review drafts persist it so a resumed
+  /// draft returns to the same device.
+  String? get peerUrl => null;
+
+  /// Verified pairing identity of [peerUrl]; null when the note lives on this
+  /// device.
+  String? get peerIdentity => null;
+}
+
+/// Read from this device's own Anki backend (AnkiConnect / AnkiDroid).
+class LocalAnkiSourceNoteLocation extends AnkiSourceNoteLocation {
+  const LocalAnkiSourceNoteLocation();
+}
+
 /// Immutable original fields, bound to an unambiguous source marker.
 class AnkiSourceNote {
   AnkiSourceNote({
     required this.sourceId,
     required this.noteId,
     required Map<String, String> fields,
+    this.location,
   }) : fields = Map<String, String>.unmodifiable(fields);
 
   final String sourceId;
   final int noteId;
   final Map<String, String> fields;
+
+  /// Where this snapshot was read; null when it was decoded from the wire or a
+  /// draft (see [AnkiSourceNoteLocation]).
+  final AnkiSourceNoteLocation? location;
+
+  /// See [AnkiSourceNoteLocation.peerUrl]; null also when [location] is unknown.
+  String? get peerUrl => location?.peerUrl;
+
+  /// See [AnkiSourceNoteLocation.peerIdentity].
+  String? get peerIdentity => location?.peerIdentity;
+
+  /// The same snapshot (identity and comparison base) located at [location].
+  AnkiSourceNote locatedAt(AnkiSourceNoteLocation location) => AnkiSourceNote(
+    sourceId: sourceId,
+    noteId: noteId,
+    fields: fields,
+    location: location,
+  );
 }

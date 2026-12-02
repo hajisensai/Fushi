@@ -65,7 +65,7 @@ void main() {
     expect(
       code,
       contains(
-        "reportMangaChapterNavigationFailure(\n"
+        'reportMangaChapterNavigationFailure(\n'
         "        'openChapter[\${error.reason.name}]',",
       ),
       reason: 'openChapter 的 OnlineMangaUnavailable 分支必须经失败呈现记日志（带 reason 分流）',

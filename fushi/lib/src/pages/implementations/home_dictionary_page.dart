@@ -15,6 +15,7 @@ import 'package:fushi/src/media/media_type.dart';
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 import 'package:fushi/src/media/types/dictionary_media_type.dart';
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/lookup/lookup_match_measure.dart'
     show lookupHighlightCharCount;
 import 'package:fushi/src/pages/base_tab_page.dart';
@@ -43,6 +44,7 @@ import 'package:fushi/src/pages/implementations/shared_lookup_popup_host.dart';
 import 'package:fushi/src/shortcuts/gamepad_service.dart';
 import 'package:fushi/src/shortcuts/input_binding.dart';
 import 'package:fushi/src/shortcuts/shortcut_action.dart';
+import 'package:fushi/src/shortcuts/shortcut_surface.dart';
 import 'package:fushi/src/sync/desktop_lookup_service.dart';
 import 'package:fushi/src/sync/manual_sync_ui.dart';
 import 'package:fushi/src/utils/misc/lookup_dismiss_barrier.dart';
@@ -187,6 +189,14 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
     implements HomeDictionarySearchDebug {
   @override
   AppModel get mixinAppModel => appModel;
+
+  /// 首页查词不属于任何功能模块：停靠与制卡后行为都听查词那一行。
+  @override
+  ModuleId? get lookupHostModule => null;
+
+  /// 首页查词没有自己的播放，查词不按住任何东西，没有暂停标记可撤。
+  @override
+  void dropLookupPauseMark() {}
 
   @override
   ThemeData get mixinTheme => theme;
@@ -634,7 +644,7 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
   //     子树上，比 HomePage / app 根的 globalBack 更近，先到先认领；
   //   · 弹窗持焦（用户点过结果卡片，焦点在根 Overlay 的 WebView 子树里，按键**永远
   //     到不了**本页与 HomePage 的 Focus，BUG-1347）：既有的弹窗输入桥
-  //     [dictionaryPopupInputScope] → [onDictionaryPopupInputToken]。
+  //     [dictionaryPopupInputSurface] → [onDictionaryPopupInputToken]。
   // 两边都解析注册表里的 [ShortcutAction.globalBack]，不硬编码 Esc——改键跟着走。
   // 落地在本页而不是 HomePage：tab 承载与独立路由承载（查词模块关掉时）都是同一个
   // HomeDictionaryPage，放这里两种承载天然一致。
@@ -654,13 +664,16 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
     // TODO-847 同款：IME 组字时 logicalKey 被改写成 process，传 physicalKey 让注册
     // 表走物理键回退；搜索框正在组字（focusedEditableText != null）时传 null 关闭回
     // 退——那一下 Esc 是在取消组字，不是要收窗。
-    final ShortcutAction? action = appModel.shortcutRegistry.resolveKeyboard(
-      event.logicalKey,
-      modifiers: activeModifierKeys(),
-      scope: ShortcutScope.universal,
-      physicalKey: focusedEditableText() == null ? event.physicalKey : null,
-    );
-    if (action != ShortcutAction.globalBack) return KeyEventResult.ignored;
+    if (!appModel.shortcutRegistry.triggers(
+      ShortcutAction.globalBack,
+      KeyboardShortcutInput(
+        event.logicalKey,
+        modifiers: activeModifierKeys(),
+        physicalKey: focusedEditableText() == null ? event.physicalKey : null,
+      ),
+    )) {
+      return KeyEventResult.ignored;
+    }
     unawaited(_minimizeWindowFromLookupPage());
     return KeyEventResult.handled;
   }
@@ -668,8 +681,8 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
   /// 弹窗持焦时把「返回上一级」交回本页（偏好关着时不装桥：空表 = 弹窗那边什么都
   /// 不拦，Esc 照旧沿根 Overlay 冒到 app 根，行为与改动前逐字相同）。
   @override
-  ShortcutScope? get dictionaryPopupInputScope =>
-      _escapeMinimizesWindow ? ShortcutScope.home : null;
+  ShortcutSurface? get dictionaryPopupInputSurface =>
+      _escapeMinimizesWindow ? ShortcutSurface.home : null;
 
   @override
   Set<ShortcutAction> get dictionaryPopupForwardedActions =>
@@ -679,11 +692,11 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
 
   @override
   bool onDictionaryPopupInputToken(String token) {
-    // home scope 未命中时函数内部回落 universal（「返回上一级」就在那里）。
+    // 首页分派计划含 universal 层（「返回上一级」就在那里）。
     final ShortcutAction? action = resolveDictionaryPopupInputToken(
       registry: appModel.shortcutRegistry,
       token: token,
-      scope: ShortcutScope.home,
+      surface: ShortcutSurface.home,
     );
     if (action != ShortcutAction.globalBack) return false;
     if (!_escapeMinimizesWindow) return false;

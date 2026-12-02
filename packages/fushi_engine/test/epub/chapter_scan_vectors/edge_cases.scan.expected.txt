@@ -9,13 +9,13 @@ ch3 plain=11edaa130ee77312/36 count=2 rubyText=true rubies=da39a3ee5e6b4b0d/0 bl
   anchors=
 ch4 plain=4f98320be4b1fde0/43 count=18 rubyText=true rubies=da39a3ee5e6b4b0d/0 blockEnds=08b6d093217b813e/2 scene= imageOnly=false refs=
   anchors=
-ch5 plain=9109e76c5ae052bd/53 count=13 rubyText=true rubies=da39a3ee5e6b4b0d/0 blockEnds=98fbc42faedc0249/1 scene= imageOnly=false refs=
+ch5 plain=35f496a304d89080/2 count=2 rubyText=true rubies=da39a3ee5e6b4b0d/0 blockEnds=da4b9237bacccdf1/1 scene= imageOnly=false refs=
   anchors=
 ch6 plain=58d61c510179858e/5 count=3 rubyText=true rubies=da39a3ee5e6b4b0d/0 blockEnds=da39a3ee5e6b4b0d/0 scene= imageOnly=true refs=../image/p001.jpg|../image/p002.jpg
   anchors=
 ch7 plain=3fbcfbb9d90aeeb4/5 count=5 rubyText=true rubies=da39a3ee5e6b4b0d/0 blockEnds=3ecc5e014dd87224/2 scene= imageOnly=true refs=outside.png|a.png|../img/s1.png|x.png
   anchors=
-ch8 plain=46c954e3c339e00e/9 count=9 rubyText=true rubies=da39a3ee5e6b4b0d/0 blockEnds=e8f0bd346fb99d77/2 scene= imageOnly=false refs=
+ch8 plain=fb5b775c2d04fbd7/2 count=2 rubyText=true rubies=da39a3ee5e6b4b0d/0 blockEnds=da4b9237bacccdf1/1 scene= imageOnly=false refs=
   anchors=
 ch9 plain=7c1c2d647cd69b9c/8 count=8 rubyText=true rubies=da39a3ee5e6b4b0d/0 blockEnds=da39a3ee5e6b4b0d/0 scene= imageOnly=false refs=
   anchors=
@@ -43,7 +43,7 @@ ch20 plain=e0690f73d01e53c3/6 count=3 rubyText=true rubies=da39a3ee5e6b4b0d/0 bl
   anchors=
 ch21 plain=da39a3ee5e6b4b0d/0 count=0 rubyText=true rubies=da39a3ee5e6b4b0d/0 blockEnds=da39a3ee5e6b4b0d/0 scene= imageOnly=false refs=
   anchors=
-ch22 plain=bc11acf86f06fd35/60 count=24 rubyText=true rubies=da39a3ee5e6b4b0d/0 blockEnds=da39a3ee5e6b4b0d/0 scene= imageOnly=false refs=
+ch22 plain=38b8cc9201ff1ec8/50 count=21 rubyText=true rubies=da39a3ee5e6b4b0d/0 blockEnds=da39a3ee5e6b4b0d/0 scene= imageOnly=false refs=
   anchors=
 ch23 plain=7d99578d75ee30f8/7 count=7 rubyText=true rubies=da39a3ee5e6b4b0d/0 blockEnds=902ba3cda1883801/1 scene= imageOnly=false refs=
   anchors=
@@ -51,7 +51,7 @@ ch24 plain=7d3c35c29be1de8b/2 count=2 rubyText=true rubies=da39a3ee5e6b4b0d/0 bl
   anchors=
 ch25 plain=46f8f7efe4e24610/18 count=11 rubyText=true rubies=daed5f56bd89e904/2 blockEnds=bd307a3ec329e10a/1 scene= imageOnly=false refs=
   anchors=
-ch26 plain=06250b99a91fab80/42 count=10 rubyText=true rubies=da39a3ee5e6b4b0d/0 blockEnds=da4b9237bacccdf1/1 scene= imageOnly=false refs=fo.png|svgstyle.png
+ch26 plain=ce97895fd6921322/4 count=4 rubyText=true rubies=da39a3ee5e6b4b0d/0 blockEnds=da4b9237bacccdf1/1 scene= imageOnly=true refs=fo.png|svgstyle.png
   anchors=
 ch27 plain=4b844374f5612e83/21 count=17 rubyText=true rubies=da39a3ee5e6b4b0d/0 blockEnds=133fc8617d816c3d/4 scene= imageOnly=false refs=sp ace.png
   anchors=
@@ -65,7 +65,7 @@ ch31 plain=aadcc856e4b19db6/7 count=7 rubyText=true rubies=da39a3ee5e6b4b0d/0 bl
   anchors=
 ch32 plain=17acf9470b7fc33b/3 count=3 rubyText=true rubies=da39a3ee5e6b4b0d/0 blockEnds=da39a3ee5e6b4b0d/0 scene= imageOnly=false refs=
   anchors=
-ch33 plain=4ee267ed9572aaf5/25 count=13 rubyText=true rubies=da39a3ee5e6b4b0d/0 blockEnds=902ba3cda1883801/1 scene= imageOnly=false refs=
+ch33 plain=35f496a304d89080/2 count=2 rubyText=true rubies=da39a3ee5e6b4b0d/0 blockEnds=da39a3ee5e6b4b0d/0 scene= imageOnly=false refs=
   anchors=
 ch34 plain=59995af540120349/7 count=7 rubyText=true rubies=da39a3ee5e6b4b0d/0 blockEnds=da39a3ee5e6b4b0d/0 scene= imageOnly=false refs=
   anchors=
@@ -87,8 +87,8 @@ ch42 plain=0698feb4609f0a6a/10 count=10 rubyText=true rubies=da39a3ee5e6b4b0d/0 
   anchors=
 ch43 plain=5af3a4db12523a24/24 count=23 rubyText=true rubies=da39a3ee5e6b4b0d/0 blockEnds=17ba0791499db908/1 scene= imageOnly=false refs=
   anchors=
-ch44 plain=39bf2fd689321d98/7 count=7 rubyText=true rubies=da39a3ee5e6b4b0d/0 blockEnds=da4b9237bacccdf1/1 scene= imageOnly=false refs=
-  anchors=fo=1
+ch44 plain=e8e29349426f40ef/6 count=6 rubyText=true rubies=da39a3ee5e6b4b0d/0 blockEnds=356a192b7913b04c/1 scene= imageOnly=false refs=
+  anchors=fo=0
 ch45 plain=12f9e6fa7ffc88cf/8 count=6 rubyText=true rubies=da39a3ee5e6b4b0d/0 blockEnds=f441a7fb12eb66d3/2 scene= imageOnly=false refs=
   anchors=
 ch46 plain=34e14ccf48b0a941/8 count=8 rubyText=true rubies=da39a3ee5e6b4b0d/0 blockEnds=da39a3ee5e6b4b0d/0 scene= imageOnly=false refs=
@@ -103,19 +103,19 @@ ch50 plain=b021d52a6267de47/19 count=14 rubyText=true rubies=da39a3ee5e6b4b0d/0 
   anchors=
 ch51 plain=fd20702c73d1ea92/2 count=2 rubyText=true rubies=da39a3ee5e6b4b0d/0 blockEnds=da4b9237bacccdf1/1 scene= imageOnly=true refs=UP.PNG|svgimg.png
   anchors=
-ch52 plain=1099accd3cdc5f54/30 count=6 rubyText=true rubies=da39a3ee5e6b4b0d/0 blockEnds=da39a3ee5e6b4b0d/0 scene= imageOnly=false refs=head2.png
+ch52 plain=a1a8cfd1dec34c0f/1 count=1 rubyText=true rubies=da39a3ee5e6b4b0d/0 blockEnds=da39a3ee5e6b4b0d/0 scene= imageOnly=true refs=head2.png
   anchors=
 ch53 plain=93a053739fc50d90/11 count=6 rubyText=true rubies=da39a3ee5e6b4b0d/0 blockEnds=17ba0791499db908/1 scene= imageOnly=false refs=
   anchors=
 ch54 plain=cff6d291e1b8f803/4 count=2 rubyText=true rubies=da39a3ee5e6b4b0d/0 blockEnds=b18615a006620a92/2 scene= imageOnly=false refs=
   anchors=
-ch55 plain=226bff8845278d90/2 count=2 rubyText=true rubies=da39a3ee5e6b4b0d/0 blockEnds=2219fecb861ae82b/2 scene= imageOnly=false refs=
+ch55 plain=0e0faa1d83320b87/1 count=1 rubyText=true rubies=da39a3ee5e6b4b0d/0 blockEnds=356a192b7913b04c/1 scene= imageOnly=false refs=
   anchors=
-ch56 plain=066bc1774e1144bb/2 count=1 rubyText=true rubies=da39a3ee5e6b4b0d/0 blockEnds=da39a3ee5e6b4b0d/0 scene= imageOnly=false refs=
+ch56 plain=11f6ad8ec52a2984/1 count=1 rubyText=true rubies=da39a3ee5e6b4b0d/0 blockEnds=da39a3ee5e6b4b0d/0 scene= imageOnly=false refs=
   anchors=
-ch57 plain=86f7e437faa5a7fc/1 count=1 rubyText=true rubies=da39a3ee5e6b4b0d/0 blockEnds=da39a3ee5e6b4b0d/0 scene= imageOnly=false refs=
+ch57 plain=da39a3ee5e6b4b0d/0 count=0 rubyText=true rubies=da39a3ee5e6b4b0d/0 blockEnds=da39a3ee5e6b4b0d/0 scene= imageOnly=false refs=
   anchors=
-ch58 plain=5f435eb30281de82/4 count=1 rubyText=true rubies=da39a3ee5e6b4b0d/0 blockEnds=da39a3ee5e6b4b0d/0 scene= imageOnly=false refs=
+ch58 plain=da39a3ee5e6b4b0d/0 count=0 rubyText=true rubies=da39a3ee5e6b4b0d/0 blockEnds=da39a3ee5e6b4b0d/0 scene= imageOnly=false refs=
   anchors=
 ch59 plain=c1d7ccbf2614a043/4 count=4 rubyText=true rubies=dda29ec53506d5f9/1 blockEnds=da39a3ee5e6b4b0d/0 scene= imageOnly=false refs=
   anchors=
@@ -143,9 +143,9 @@ ch70 plain=da23614e02469a0d/2 count=1 rubyText=true rubies=da39a3ee5e6b4b0d/0 bl
   anchors=
 ch71 plain=da39a3ee5e6b4b0d/0 count=0 rubyText=true rubies=da39a3ee5e6b4b0d/0 blockEnds=da39a3ee5e6b4b0d/0 scene= imageOnly=false refs=
   anchors=
-ch72 plain=5f8459982f9f619f/2 count=1 rubyText=true rubies=da39a3ee5e6b4b0d/0 blockEnds=da4b9237bacccdf1/1 scene= imageOnly=false refs=
+ch72 plain=95cb0bfd2977c761/1 count=1 rubyText=true rubies=da39a3ee5e6b4b0d/0 blockEnds=356a192b7913b04c/1 scene= imageOnly=false refs=
   anchors=
-ch73 plain=267cd8ac7cd7140e/6 count=1 rubyText=true rubies=da39a3ee5e6b4b0d/0 blockEnds=22cf745663fc286f/2 scene= imageOnly=false refs=
+ch73 plain=9c4f39bea5bcd129/5 count=1 rubyText=true rubies=da39a3ee5e6b4b0d/0 blockEnds=299fb75279434d46/2 scene= imageOnly=false refs=
   anchors=
 ch74 plain=8695664b4dd050f4/4 count=1 rubyText=true rubies=da39a3ee5e6b4b0d/0 blockEnds=f10e95f0fbaf716f/2 scene= imageOnly=false refs=
   anchors=
@@ -183,7 +183,7 @@ ch90 plain=f3edde780bce60b9/3 count=1 rubyText=true rubies=da39a3ee5e6b4b0d/0 bl
   anchors=
 ch91 plain=da39a3ee5e6b4b0d/0 count=0 rubyText=true rubies=da39a3ee5e6b4b0d/0 blockEnds=da39a3ee5e6b4b0d/0 scene= imageOnly=false refs=
   anchors=
-ch92 plain=c7fff82d4ff23862/2 count=1 rubyText=true rubies=da39a3ee5e6b4b0d/0 blockEnds=da39a3ee5e6b4b0d/0 scene= imageOnly=false refs=
+ch92 plain=da39a3ee5e6b4b0d/0 count=0 rubyText=true rubies=da39a3ee5e6b4b0d/0 blockEnds=da39a3ee5e6b4b0d/0 scene= imageOnly=false refs=
   anchors=
 ch93 plain=11f6ad8ec52a2984/1 count=1 rubyText=true rubies=da39a3ee5e6b4b0d/0 blockEnds=da39a3ee5e6b4b0d/0 scene= imageOnly=false refs=
   anchors=
@@ -203,7 +203,7 @@ ch100 plain=da39a3ee5e6b4b0d/0 count=0 rubyText=true rubies=da39a3ee5e6b4b0d/0 b
   anchors=
 ch101 plain=ace334b9042881b3/32 count=6 rubyText=true rubies=da39a3ee5e6b4b0d/0 blockEnds=da39a3ee5e6b4b0d/0 scene= imageOnly=false refs=
   anchors=
-ch102 plain=fe41b0971c1bbb7c/32 count=12 rubyText=true rubies=da39a3ee5e6b4b0d/0 blockEnds=da39a3ee5e6b4b0d/0 scene= imageOnly=false refs=
+ch102 plain=3e7fc6061ed13d58/16 count=6 rubyText=true rubies=da39a3ee5e6b4b0d/0 blockEnds=da39a3ee5e6b4b0d/0 scene= imageOnly=false refs=
   anchors=
 ch103 plain=da39a3ee5e6b4b0d/0 count=0 rubyText=true rubies=da39a3ee5e6b4b0d/0 blockEnds=da39a3ee5e6b4b0d/0 scene= imageOnly=false refs=
   anchors=
@@ -331,7 +331,7 @@ ch164 plain=fbf5f2a2875b3bb6/4 count=1 rubyText=true rubies=da39a3ee5e6b4b0d/0 b
   anchors=
 ch165 plain=11f6ad8ec52a2984/1 count=1 rubyText=true rubies=da39a3ee5e6b4b0d/0 blockEnds=356a192b7913b04c/1 scene= imageOnly=false refs=
   anchors=
-ch166 plain=3c363836cf4e1666/1 count=1 rubyText=true rubies=da39a3ee5e6b4b0d/0 blockEnds=da39a3ee5e6b4b0d/0 scene= imageOnly=false refs=
+ch166 plain=da39a3ee5e6b4b0d/0 count=0 rubyText=true rubies=da39a3ee5e6b4b0d/0 blockEnds=da39a3ee5e6b4b0d/0 scene= imageOnly=false refs=
   anchors=
 ch167 plain=da39a3ee5e6b4b0d/0 count=0 rubyText=true rubies=da39a3ee5e6b4b0d/0 blockEnds=da39a3ee5e6b4b0d/0 scene= imageOnly=false refs=
   anchors=
@@ -479,7 +479,7 @@ img 17 8 OEBPS/text/fig.png k=OEBPS/text/fig.png off=10 norm=9091 lead= line=fal
 img 24 9 OEBPS/text/c.png k=OEBPS/text/c.png off=2 norm=10000 lead= line=true
 img 24 10 OEBPS/text/d.png k=OEBPS/text/d.png off=2 norm=10000 lead= line=true
 img 24 11 OEBPS/text/e.png k=OEBPS/text/e.png off=2 norm=10000 lead= line=true
-img 26 12 OEBPS/text/fo.png k=OEBPS/text/fo.png off=2 norm=2000 lead= line=true
+img 26 12 OEBPS/text/fo.png k=OEBPS/text/fo.png off=2 norm=5000 lead= line=true
 img 27 13 OEBPS/text/q.png k=OEBPS/text/q.png off=0 norm=0 lead= line=true
 img 27 14 OEBPS/text/sp ace.png k=OEBPS/text/sp ace.png off=13 norm=7647 lead= line=true
 img 51 15 OEBPS/text/UP.PNG k=OEBPS/text/UP.PNG off=2 norm=10000 lead= line=true

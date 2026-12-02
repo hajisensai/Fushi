@@ -248,6 +248,7 @@ import 'package:fushi/src/floating_ball/floating_ball_scene.dart';
 import 'package:fushi_engine/media/video/download/video_download_pipeline_service.dart';
 import 'package:fushi_engine/media/video/external_video.dart';
 import 'package:fushi_engine/srs/srs_op_ledger.dart';
+import 'package:fushi_engine/stats/stat_facts.dart' show StatFactsService;
 import 'package:fushi/src/platform/desktop/linux_external_open_channel.dart';
 import 'package:fushi_engine/media/video/video_book_repository.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_webview.dart';
@@ -1677,6 +1678,14 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
             ),
           ),
     );
+  }
+
+  /// 系统要内存时放掉统计事实面缓存（可随时重算的派生，见
+  /// [StatFactsService.maxEntries] 的常驻上限）。
+  @override
+  void didHaveMemoryPressure() {
+    final AppModel app = ref.read(appProvider);
+    if (app.isInitialised) StatFactsService.of(app.database).releaseCached();
   }
 
   @override

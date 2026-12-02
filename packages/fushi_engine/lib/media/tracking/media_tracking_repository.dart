@@ -918,14 +918,8 @@ class MediaTrackingRepository {
       for (final EpubBookRow book in books)
         if (book.uid.isNotEmpty) book.uid,
     }.toList();
-    final Map<String, ReaderPositionRow> positions =
-        <String, ReaderPositionRow>{
-          for (final List<String> chunk in _chunks(uids))
-            for (final ReaderPositionRow row in await (_db.select(
-              _db.readerPositions,
-            )..where((t) => t.bookUid.isIn(chunk))).get())
-              row.bookUid: row,
-        };
+    final Map<String, ReaderPositionRow> positions = await _db
+        .getReaderPositionsFor(uids);
     final Map<String, ({bool started, bool finished, int evidenceAt})> out =
         <String, ({bool started, bool finished, int evidenceAt})>{};
     for (final EpubBookRow book in books) {

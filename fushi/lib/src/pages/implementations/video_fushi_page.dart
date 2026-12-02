@@ -1,8 +1,12 @@
+import 'dart:async';
+import 'dart:convert' show jsonEncode, utf8;
+import 'dart:io';
+import 'dart:math' as math;
+
 import 'package:fushi/src/media/playback/starts_playback.dart';
 import 'package:fushi/src/utils/components/fushi_typography.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
-import 'dart:async';
 import 'package:fushi_engine/media/video/video_member_file.dart';
 import 'package:fushi_engine/media/video/disc/disc_angle.dart'
     show discAngleBaseMemberPath;
@@ -31,10 +35,6 @@ import 'package:fushi/src/media/video/video_specs_display.dart'
     show formatBitrate;
 import 'package:fushi/src/media/video/bluray_java_runtime.dart';
 import 'package:fushi_engine/media/video/bluray/bluray_menu_info.dart';
-import 'dart:convert' show jsonEncode, utf8;
-import 'dart:io';
-import 'dart:math' as math;
-
 import 'package:file_picker/file_picker.dart';
 import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoIcons;
 import 'package:flutter/foundation.dart' show ValueListenable, listEquals;
@@ -56,7 +56,6 @@ import 'package:fushi/src/utils/misc/collection_exporter.dart';
 import 'package:fushi/src/utils/own_route_exit.dart';
 import 'package:fushi/src/utils/misc/fushi_share.dart';
 import 'package:window_manager/window_manager.dart';
-
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/anki/anki_view_model.dart';
 import 'package:fushi/src/anki/mined_card_undo.dart';
@@ -68,7 +67,6 @@ import 'package:fushi/src/mining/mining_playback_volume_gain.dart'
     show videoMiningClipGainDb;
 import 'package:fushi/src/mining/mining_image_mode_target.dart'
     show probeSynchronizedClipSupport;
-import 'package:fushi/src/platform/platform_providers.dart';
 import 'package:fushi/src/storage/app_paths.dart';
 import 'package:fushi/src/storage/app_storage_areas.dart';
 import 'package:fushi/src/media/audiobook/mining_audio_clip.dart'
@@ -81,7 +79,6 @@ import 'package:fushi_engine/media/tracking/remote_anime_link.dart'
     show RemoteAnimeEpisode;
 import 'package:fushi/src/pages/implementations/fushi_web_browser_page.dart'
     show fushiWebBrowserRoute;
-
 import 'package:fushi/src/web_adblock/web_adblock_service.dart'
     show WebAdblockService, webAdblockServiceProvider;
 import 'package:fushi/src/pages/implementations/video_loading_overlay.dart';
@@ -407,6 +404,8 @@ import 'package:fushi/src/media/video/video_danmaku_overlay.dart';
 import 'package:fushi/src/media/video/video_backing_render_size.dart';
 import 'package:fushi/src/media/video/video_danmaku_source.dart';
 import 'package:fushi_engine/media/video/video_filename_parser.dart';
+import 'package:fushi_engine/media/video/video_library_naming.dart'
+    show videoEpisodeToken;
 import 'package:fushi/src/media/video/video_immersive_control_layout.dart';
 import 'package:fushi/src/media/video/video_immersive_mode.dart';
 import 'package:fushi/src/media/video/video_playlist_order.dart';
@@ -440,7 +439,7 @@ import 'package:fushi/src/shortcuts/gamepad_service.dart'
         GamepadButtonReleaseIntent,
         GamepadLongPressIntent,
         focusedEditableText,
-        tryDictionaryPopupGamepadButton;
+        resolveSurfaceGamepadButton;
 import 'package:fushi/src/shortcuts/input_binding.dart'
     show
         GamepadButton,
@@ -458,6 +457,7 @@ import 'package:fushi/src/shortcuts/window_fullscreen_hosts.dart'
     show WindowFullscreenHost, WindowFullscreenHostPageRoute;
 import 'package:fushi/src/shortcuts/shortcut_action.dart'
     show ShortcutAction, ShortcutScope;
+import 'package:fushi/src/shortcuts/shortcut_surface.dart';
 import 'package:fushi/src/shortcuts/shortcut_labels.dart'
     show ShortcutActionLabel;
 import 'package:fushi/src/media/video/video_foreground_layers.dart'
@@ -551,7 +551,6 @@ import 'package:fushi/src/pages/implementations/manual_download_task_dialog.dart
 import 'package:fushi/src/models/content_font_chain.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/profile/profile_view_model.dart';
-import 'package:fushi/src/profile/work_profile_anki_settings_store.dart';
 import 'package:fushi/src/profile/work_profile_scope.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_controller.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_input_bridge.dart';
@@ -1437,11 +1436,20 @@ class _VideoOsdMessage {
     this.progress,
     this.prominent = false,
     this.severity = ToastSeverity.neutral,
+    this.backgroundColor,
+    this.textColor,
   });
 
   final String message;
   final IconData? icon;
   final double? progress;
+
+  /// 调用点自带的配色（全局短提示交给本页时带来的，如标签 chip 透传自身颜色）：
+  /// 照它画、不配语义图标，与底部 toast 同一约定。
+  final Color? backgroundColor;
+  final Color? textColor;
+
+  bool get hasCustomColors => backgroundColor != null || textColor != null;
 
   /// 语义配色。左上角 OSD 此前**没有任何颜色参数**（70 处调用全恒灰），成功与失败
   /// 长得一模一样——包括视频页制卡：`describeMineOutcome` 早就算出了状态，却只被
@@ -1689,7 +1697,10 @@ const Duration _kDesktopVideoControlsFade = Duration(milliseconds: 150);
 const Duration _kMobileVideoControlsFade = Duration(milliseconds: 300);
 
 class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
-    with DictionaryPageMixin, WidgetsBindingObserver
+    with
+        DictionaryPageMixin,
+        WidgetsBindingObserver,
+        MineNoticeHostState<VideoFushiPage>
     implements VideoFushiTestHooks, DictionaryCaretHost {
   // 控制条尺寸基线（界面缩放 ×1.0 时的值）。视频页整页被
   // [FushiAppUiScaleNeutralizer] 中和回 scale=1.0（保证 WebView 查词坐标一致），
@@ -2787,6 +2798,27 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   /// [FushiMineNoticeStack]，处理中原地变成结果、连续几张叠起来。只经
   /// [_showMineOsd] 写入。
   final MineNoticeController _mineNotices = MineNoticeController();
+
+  /// 全局发出的提示（制卡链的自动重排失败、后台制卡结果……，它们不知道视频页在前台）由本页
+  /// 接管、落左上角 OSD（BUG-931）。前台判据（本页是当前最顶层路由；查词弹窗在本页自己的
+  /// 嵌套 navigator 里，不算盖住）在 [MineNoticeHostState] 里。
+  @override
+  void showHostedMineNotice(MineNotice notice) => _showMineOsd(
+    notice.message,
+    notice.status,
+    term: notice.term,
+    reading: notice.reading,
+    detail: notice.detail,
+    fallbackAction: notice.action,
+  );
+
+  @override
+  void showHostedNotice(HostedNotice notice) => _showOsd(
+    notice.message,
+    severity: notice.severity,
+    backgroundColor: notice.backgroundColor,
+    textColor: notice.textColor,
+  );
 
   /// 「识别一次当前画面」请求序号（反馈 X3ozgOAx8v）：[_ocrCurrentFrame] 每次 +1，
   /// 暂停 OCR 覆盖层看到变化就手动识别当前暂停帧（见
@@ -10100,7 +10132,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   /// 这三条通道一条都收不到。于是「视频里关不掉词典」在浮层持焦时原样复发（BUG-924
   /// 只修好了 Flutter 持焦的那一半）。让浮层自己把这些输入交回来。
   @override
-  ShortcutScope? get dictionaryPopupInputScope => ShortcutScope.video;
+  ShortcutSurface? get dictionaryPopupInputSurface => ShortcutSurface.video;
 
   // 视频页读 popupMineEntry 的键盘绑定派发制卡（video_player_shortcuts.dart）。
   @override
@@ -10143,11 +10175,11 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   /// 故不走基类默认的 `clearDictionaryResult()`，改用与守卫完全同一个执行体。
   @override
   bool onDictionaryPopupInputToken(String token) {
-    // scope 未命中时函数内部回落 universal（「返回上一级」），与页面派发同口径。
+    // 按视频页分派计划解析（含「返回上一级」），与页面派发同一张表。
     final ShortcutAction? action = resolveDictionaryPopupInputToken(
       registry: appModel.shortcutRegistry,
       token: token,
-      scope: ShortcutScope.video,
+      surface: ShortcutSurface.video,
     );
     if (action == null) return false;
     // videoEnterCaret：选词光标激活期不再「任一键先关浮层」（那会把正在手柄导航
@@ -10456,7 +10488,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   /// TODO-1342：把一次手柄按键解析成视频动作并执行。桌面（GameInput/GameController
   /// 轮询）经外层 [Actions] 的 [GamepadButtonIntent] 派发到这里；Android/原生按键经
   /// [_handleVideoGamepadNativeKey] 走同一入口。仅解析 [ShortcutScope.video]
-  /// 一个作用域——video 是独立 co-active 组，绝不与阅读器/主页的手柄导航冲突。命中
+  /// 一个作用域——video 是独立界面，绝不与阅读器/主页的手柄导航冲突。命中
   /// 返回 true（消费该键、抑制 [GamepadService] 的 A=激活 / B=全局返回 / dpad=移焦
   /// 兜底）；未绑定返回 false，交回 [GamepadService] 的通用兜底（焦点移动等）。
   /// 执行体与键盘快捷键共用 [_buildVideoShortcutActions]，行为完全一致。
@@ -10481,28 +10513,20 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     if (_videoNavigablePanelOpen && isVideoPanelFocusNavButton(button)) {
       return false;
     }
-    final ShortcutAction? action =
-        appModel.shortcutRegistry.resolveGamepad(
+    // 视频页分派计划（ShortcutSurface.video）：查词弹窗可见时弹窗覆盖层排最前
+    // （dpad 上下 / X / Y 的词条导航 / 制卡 / 发音压过音量 / 上下条字幕，命中就在
+    // 弹窗上执行完）；然后 video 专属键，未命中才落到「返回上一级」（universal，
+    // 默认手柄 B）——B 的逐级退出（原 videoEscape）现在就走这条。B 不在
+    // dictionaryPopup 绑定里，逐级退出关浮层的行为不变。
+    final ({ShortcutAction action, bool ranOnPopup})? hit =
+        resolveSurfaceGamepadButton(
+          appModel.shortcutRegistry,
+          ShortcutSurface.video,
           button,
-          scope: ShortcutScope.video,
-        ) ??
-        // 兜底「返回上一级」（universal，默认手柄 B）。video 专属键先解析，未命中才
-        // 落到它——B 的逐级退出（原 videoEscape）现在就走这条。
-        appModel.shortcutRegistry.resolveGamepad(
-          button,
-          scope: ShortcutScope.universal,
         );
-    if (action == null) return false;
-    // 手柄重设计 P2：浮层可见时先给浮层自己的 dictionaryPopup 绑定一次消费机会，再落到
-    // 下面的「已绑键 = 关浮层」。少了这一步，dpad 上下 / X / Y 在 video scope 全都
-    // 有绑定（音量 / 上下条字幕），于是 P2 的词条导航 / 制卡 / 发音四个默认绑定在
-    // 视频页**结构性不可达**——GamepadService 的弹窗兜底排在页面 Actions 之后，
-    // 这里已经 return true 了，永远轮不到。设置里能配、按了没反应正是要禁的形态。
-    // B 不在 dictionaryPopup 绑定里，逐级退出关浮层的行为不变。
-    if (_hasVisiblePopup &&
-        tryDictionaryPopupGamepadButton(appModel.shortcutRegistry, button)) {
-      return true;
-    }
+    if (hit == null) return false;
+    if (hit.ranOnPopup) return true;
+    final ShortcutAction action = hit.action;
     // BUG-924：词典浮层可见时，任一已绑手柄键先关顶层浮层并消费（对齐阅读器 + 键盘通道），
     // 而非穿透控制后台视频。放在解析出 action 之后——未绑定的键仍交回 GamepadService 兜底
     // （焦点移动等），不误吞导航。
@@ -10626,28 +10650,6 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     }
   }
 
-  /// 视频页鼠标通道的解析阶梯：**只有本页自己的 scope**。
-  ///
-  /// 与键盘的分层逐字一致：键盘在页内只解析 video（+ universal 兜底），没接就返回
-  /// ignored 冒泡到 [wrapWithGlobalNavigation]，由那一层解析 universal / global 并
-  /// 执行。鼠标没有冒泡，所以那一层改由 app 根的 `onPointerDown` 兜底
-  /// （[MouseBindingDispatch] 负责两层互斥），**执行体仍然只有最外层那一份**——
-  /// 每页各自复刻一遍 global 的执行体才是真正的重复。
-  /// BUG-2031：阶梯必须与本页**键盘阶梯逐字相同**。第一版只放了本页 scope，于是
-  /// `globalBack`（universal）在页内解析不到，只能落到 app 根那份平铺的
-  /// `Navigator.maybePop()`——而键盘 / 手柄的 `globalBack` 走的是本页的**逐级退出**
-  /// （先关面板 / 退全屏，最后才退页）。同一个动作两条通道两种行为，正是要禁的形态。
-  static const List<ShortcutScope> kVideoMouseLadder = <ShortcutScope>[
-    ShortcutScope.video,
-    ShortcutScope.universal,
-    // global 是 reader / manga / home 三条阶梯早就有的尾段，video 此前是唯一缺口。
-    // 补上它才能让 [ShortcutAction.globalContextMenu]（住在 global）在视频页解析得到
-    // ——否则视频画面上的右键菜单会整个消失。对既有动作零影响：视频页的执行体表
-    // （videoActionCallbacks）里没有任何 global 动作，解析到也返回 false 不认领，
-    // app 根的兜底照常有机会派发同一次按下。
-    ShortcutScope.global,
-  ];
-
   /// 视频页的**鼠标绑定通道**（BUG-1995）：页面根 [Listener] 的 `onPointerDown` 入口。
   ///
   /// 与键盘 / 手柄两条通道同构：按下当场问注册表要动作（press-time 解析，不冻结表），
@@ -10667,13 +10669,14 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   /// 「浮层可见时按侧键关词典」由**另一条**路承担：浮层是原生 WebView，指针落在它上面
   /// 时由 [DictionaryPopupLayer] 自己的 Listener 折出 token 回传
   /// （[dictionaryPopupForwardedActions] → [onDictionaryPopupInputToken]）。那条路读的是
-  /// `bindingsFor` / `resolveMouse`，与本入口共用同一份绑定，但不经过这里。
+  /// `bindingsFor` / `resolve(surface, MouseShortcutInput)`，与本入口共用同一份绑定，
+  /// 但不经过这里。
   void _handleVideoPointerDown(PointerDownEvent event) {
     if (_discLearningBlocked) return;
     final ShortcutAction? action = resolveMouseBindingAction(
       registry: appModel.shortcutRegistry,
       buttons: event.buttons,
-      ladder: kVideoMouseLadder,
+      surface: ShortcutSurface.video,
     );
     if (action == null) return;
     dispatchClaimedMouseAction(

@@ -14,6 +14,7 @@ import 'package:fushi/src/pages/implementations/music/music_shortcuts.dart';
 import 'package:fushi/src/shortcuts/input_binding.dart';
 import 'package:fushi/src/shortcuts/shortcut_action.dart';
 import 'package:fushi/src/shortcuts/shortcut_registry.dart';
+import 'package:fushi/src/shortcuts/shortcut_surface.dart';
 
 void main() {
   for (final TargetPlatform platform in <TargetPlatform>[
@@ -31,10 +32,9 @@ void main() {
           LogicalKeyboardKey.keyK,
         ]) {
           expect(
-            registry.resolveKeyboard(
-              key,
-              modifiers: const <ModifierKey>{},
-              scope: ShortcutScope.music,
+            registry.resolve(
+              ShortcutSurface.musicLibrary,
+              KeyboardShortcutInput(key, modifiers: const <ModifierKey>{}),
             ),
             ShortcutAction.musicTogglePlayPause,
             reason: '$key',
@@ -45,31 +45,33 @@ void main() {
       // 拍板台 vo1KPp0_Rh：全屏播放页 / 歌词页裸 ←/→ ±5 秒；曲库页裸方向键留给网格移焦。
       test('播放页裸 ←/→ = ±5 秒，曲库页裸方向键不被播放控制夺走', () {
         ShortcutAction? resolve(
-          MusicShortcutSurface surface,
+          ShortcutSurface surface,
           LogicalKeyboardKey key, [
           Set<ModifierKey> modifiers = const <ModifierKey>{},
         ]) =>
             resolveMusicShortcut(registry, surface, key, modifiers: modifiers);
 
         expect(
-          resolve(MusicShortcutSurface.player, LogicalKeyboardKey.arrowRight),
+          resolve(ShortcutSurface.musicPlayer, LogicalKeyboardKey.arrowRight),
           ShortcutAction.musicPlayerSeekForward,
         );
         expect(
-          resolve(MusicShortcutSurface.player, LogicalKeyboardKey.arrowLeft),
+          resolve(ShortcutSurface.musicPlayer, LogicalKeyboardKey.arrowLeft),
           ShortcutAction.musicPlayerSeekBackward,
         );
         expect(
-          resolve(MusicShortcutSurface.library, LogicalKeyboardKey.arrowRight),
+          resolve(ShortcutSurface.musicLibrary, LogicalKeyboardKey.arrowRight),
           isNull,
         );
         expect(
-          resolve(MusicShortcutSurface.library, LogicalKeyboardKey.arrowLeft),
+          resolve(ShortcutSurface.musicLibrary, LogicalKeyboardKey.arrowLeft),
           isNull,
         );
         // 两处都认的 music 组照旧：Shift+←/→ ±5 秒、空格播放暂停。
-        for (final MusicShortcutSurface surface
-            in MusicShortcutSurface.values) {
+        for (final ShortcutSurface surface in <ShortcutSurface>[
+          ShortcutSurface.musicLibrary,
+          ShortcutSurface.musicPlayer,
+        ]) {
           expect(
             resolve(surface, LogicalKeyboardKey.arrowRight, const <ModifierKey>{
               ModifierKey.shift,
@@ -117,25 +119,17 @@ void main() {
     expect(isMusicLyricsSeekPointer(registry, kSecondaryMouseButton), isTrue);
   });
 
-  test('musicPlayer 与 music 同一 co-active 组，只开键盘、跟音乐模块显隐', () {
-    expect(ShortcutScope.musicPlayer.coactiveScopes, <ShortcutScope>[
-      ShortcutScope.musicPlayer,
-      ShortcutScope.music,
-    ]);
-    expect(
-      ShortcutScope.music.coactiveScopes,
-      ShortcutScope.musicPlayer.coactiveScopes,
-    );
+  test('播放页界面先解析 musicPlayer 再落回 music，只开键盘、跟音乐模块显隐', () {
     expect(ShortcutScope.musicPlayer.channels, <ShortcutChannel>{
       ShortcutChannel.keyboard,
     });
     expect(moduleOfShortcutScope(ShortcutScope.musicPlayer), ModuleId.music);
     // 播放页的 scope 组先解析自己、再落回 music。
-    expect(MusicShortcutSurface.player.scopes, <ShortcutScope>[
+    expect(ShortcutSurface.musicPlayer.resolvedScopes, <ShortcutScope>[
       ShortcutScope.musicPlayer,
       ShortcutScope.music,
     ]);
-    expect(MusicShortcutSurface.library.scopes, <ShortcutScope>[
+    expect(ShortcutSurface.musicLibrary.resolvedScopes, <ShortcutScope>[
       ShortcutScope.music,
     ]);
   });
@@ -154,7 +148,7 @@ void main() {
     expect(
       resolveMusicShortcut(
         registry,
-        MusicShortcutSurface.player,
+        ShortcutSurface.musicPlayer,
         LogicalKeyboardKey.keyL,
         modifiers: const <ModifierKey>{},
       ),
@@ -163,7 +157,7 @@ void main() {
     expect(
       resolveMusicShortcut(
         registry,
-        MusicShortcutSurface.player,
+        ShortcutSurface.musicPlayer,
         LogicalKeyboardKey.arrowRight,
         modifiers: const <ModifierKey>{},
       ),
@@ -172,7 +166,7 @@ void main() {
     expect(
       resolveMusicShortcut(
         registry,
-        MusicShortcutSurface.library,
+        ShortcutSurface.musicLibrary,
         LogicalKeyboardKey.keyL,
         modifiers: const <ModifierKey>{},
       ),
@@ -224,7 +218,7 @@ void main() {
             timeStamp: Duration.zero,
           ),
           registry: registry,
-          surface: MusicShortcutSurface.player,
+          surface: ShortcutSurface.musicPlayer,
           modifiers: const <ModifierKey>{},
         ),
         expected,
@@ -244,7 +238,7 @@ void main() {
               deviceType: device,
             ),
             registry: registry,
-            surface: MusicShortcutSurface.player,
+            surface: ShortcutSurface.musicPlayer,
             modifiers: const <ModifierKey>{},
           ),
           isNull,
@@ -270,7 +264,7 @@ void main() {
         ),
         registry: registry,
         engine: engine,
-        surface: MusicShortcutSurface.player,
+        surface: ShortcutSurface.musicPlayer,
         editableFocused: () => true,
       ),
       KeyEventResult.ignored,

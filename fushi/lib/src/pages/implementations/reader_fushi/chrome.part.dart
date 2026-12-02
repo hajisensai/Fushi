@@ -168,21 +168,17 @@ extension _ReaderChrome on _ReaderFushiPageState {
 
   File? _readerImageFileForUrl(String imgUrl) {
     final Uri? uri = Uri.tryParse(imgUrl);
-    if (uri == null || _extractDir == null) return null;
+    final EpubExtractRoot? root = _extractRoot;
+    if (uri == null || root == null) return null;
     if (uri.host != ReaderFushiSource.kHost) return null;
     if (!uri.path.startsWith('/epub/')) return null;
     final String epubPath = Uri.decodeComponent(
       uri.path.substring('/epub/'.length),
     );
-    // BUG-1218：真实路径保留大小写（越界判据仍走 canonicalize），否则大小写敏感
-    // 平台上图片查看器/分享取不到 EPUB 内插图。
-    final String joined = p.join(_extractDir!, epubPath);
-    if (!p.isWithin(p.canonicalize(_extractDir!), p.canonicalize(joined))) {
-      return null;
-    }
-    final String filePath = p.normalize(joined);
-    final File file = File(filePath);
-    if (!file.existsSync()) return null;
+    // BUG-1218：与资源服务同一个越界解析器（真实路径保留大小写），否则大小写敏感
+    // 平台上图片查看器 / 分享取不到 EPUB 内插图。
+    final File? file = root.resolve(epubPath)?.file;
+    if (file == null || !file.existsSync()) return null;
     return file;
   }
 
@@ -765,7 +761,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
         ? cueForPointerPayload(data.audioCuePayload!, allCues)
         : null;
     cue ??= data.matchableOffset != null
-        ? _findCueForOffset(data.matchableOffset!)
+        ? _findCueForOffset(MatchableOffset(data.matchableOffset!))
         : null;
     if (cue == null && _srtBookUid != null) {
       cue = _findCueForSentence(data.sentence);
@@ -1061,7 +1057,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
                       ),
                     )
                   : null,
-              ladder: kReaderMouseLadder,
+              surface: ShortcutSurface.reader,
               // 缩放查看本体与书架端插图册同一份（illustration_zoom_viewer.dart）。
               // 长按（移动端）= 全局图片动作面板；兄弟卷插图也有文件，同样可存。
               child: IllustrationZoomViewer(
@@ -1122,14 +1118,12 @@ extension _ReaderChrome on _ReaderFushiPageState {
   }
 
   Future<void> _openGallery() async {
-    final EpubBook? book = _book;
-    if (book == null) return;
+    final OpenedEpubBook? opened = _openedBook;
+    if (opened == null) return;
+    final EpubBook book = opened.book;
     await _clearReaderAppSelection();
     if (!mounted) return;
-    final List<EpubImageRef> images = await _loadBookImagesOffUiIsolate(
-      book,
-      _extractDir,
-    );
+    final List<EpubImageRef> images = await opened.images();
     if (!mounted || !identical(_book, book)) return;
     final int currentChapter = _currentChapter;
     final List<TtuTocEntry> toc = _buildTtuToc();
@@ -3115,15 +3109,15 @@ extension _ReaderChrome on _ReaderFushiPageState {
   /// 开书后装载同合集卷上下文；当前书的已解析结构 seed 进缓存（不重复解析）。
   Future<void> _loadVolumeContext(FushiDatabase db) async {
     final String? uid = _bookUid;
-    final EpubBook? book = _book;
-    if (uid == null || book == null) return;
+    final OpenedEpubBook? opened = _openedBook;
+    if (uid == null || opened == null) return;
     try {
       final ReaderVolumeContext? ctx = await loadReaderVolumeContext(
         db,
         bookUid: uid,
       );
       if (!mounted || ctx == null) return;
-      _volumeBooks.seed(ctx.current, book);
+      _volumeBooks.seed(ctx.current, opened);
       _volumeContext = ctx;
     } catch (e, stack) {
       ErrorLogService.instance.log('ReaderFushi.loadVolumeContext', e, stack);
@@ -3134,8 +3128,11 @@ extension _ReaderChrome on _ReaderFushiPageState {
   Future<List<TtuTocEntry>> _volumeTocOf(int volume) async {
     final ReaderVolume v = _volumeContext!.volumes[volume];
     if (!v.canPeek) return const <TtuTocEntry>[];
-    final EpubBook book = await _volumeBooks.bookFor(v);
-    return buildTtuTocForBook(book, autoLabel: (int n) => t.auto_chapter(n: n));
+    final OpenedEpubBook opened = await _volumeBooks.bookFor(v);
+    return buildTtuTocForBook(
+      opened.book,
+      autoLabel: (int n) => t.auto_chapter(n: n),
+    );
   }
 
   ReaderTocVolumeSwitch? _tocVolumeSwitch() {
@@ -3164,9 +3161,9 @@ extension _ReaderChrome on _ReaderFushiPageState {
             fileForRef: _noVolumeImage,
           );
         }
-        final EpubBook book = await _volumeBooks.bookFor(v);
+        final OpenedEpubBook opened = await _volumeBooks.bookFor(v);
         return ReaderGalleryVolumeImages(
-          images: book.images,
+          images: await opened.images(),
           fileForRef: (EpubImageRef ref) => volumeImageFile(v, ref),
         );
       },

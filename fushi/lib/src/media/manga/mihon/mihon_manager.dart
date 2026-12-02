@@ -17,8 +17,13 @@ import 'package:fushi/src/media/manga/mihon/mihon_extension_updates.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_models.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_runtime.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_runtime_factory.dart';
+import 'package:fushi/src/media/online/host/online_host_leftovers.dart';
+import 'package:fushi/src/media/online/host/online_source_host.dart';
 import 'package:fushi/src/media/online/host/online_source_session.dart';
 import 'package:fushi/src/startup/exit_flush_registry.dart';
+import 'package:fushi/src/utils/misc/error_log_service.dart';
+import 'package:fushi_engine/updates/update_feed_kind.dart';
+import 'package:fushi_engine/utils/net/extension_store_url.dart';
 
 part 'mihon_source_session.dart';
 
@@ -29,7 +34,18 @@ part 'mihon_source_session.dart';
 /// `mihon_default_store_seeded` / `mihon_default_anime_store_seeded`；那些行是
 /// 普通仓库记录，升级后原样保留（已装扩展照常检查更新），用户可以自己删。两个
 /// 偏好键只是历史残留，不再读写（持久化名冻结，不做清理迁移）。
-class MihonManager extends ChangeNotifier {
+class MihonManager extends ChangeNotifier
+    with
+        VerifiedInstallProposalScope<
+          MihonAvailableExtension,
+          MihonInstallProposal
+        >
+    implements
+        VerifiedInstallSourceHost<
+          MihonAvailableExtension,
+          MangaExtensionRow,
+          MihonInstallProposal
+        > {
   MihonManager({
     required this.database,
     required this.rootDirectory,
@@ -106,7 +122,9 @@ class MihonManager extends ChangeNotifier {
   List<MangaExtensionRow> installed = const <MangaExtensionRow>[];
   List<MangaOnlineSourceRow> sources = const <MangaOnlineSourceRow>[];
   List<MihonAvailableExtension> available = const <MihonAvailableExtension>[];
+  @override
   bool loading = false;
+  @override
   String? error;
   bool _disposed = false;
   Future<void>? _initialising;
@@ -117,19 +135,158 @@ class MihonManager extends ChangeNotifier {
   final Set<String> _extensionActionPackages = <String>{};
   String? _activePreviewPackage;
 
-  bool isExtensionActionBusy(String packageName) =>
-      _extensionActionPackages.contains(packageName);
+  /// 以预览形式落过地、用户看完决定装、但还没结清的提案（[endPreview] keep）。
+  ///
+  /// 预览在 Android 上已经把扩展放进私有目录（[beginPreview]），这份文件没有 DB
+  /// 行，只有提案知道它。所以预览的收尾跟着提案走，不在 keep 那一刻结束：预览
+  /// 槽位（[_activePreviewPackage]）与崩溃恢复标记一直留到提案结清——commit 成功
+  /// 才清标记；commit 失败或被丢弃（签名确认框点取消、作用域收尾）按放弃预览删干净
+  /// （[_settleKeptPreview]）。以前 keep 当场清标记、丢弃只删 tmp，私有目录里就
+  /// 留下一个下次启动也认不出来的孤儿扩展。
+  final Set<MihonInstallProposal> _keptPreviews =
+      Set<MihonInstallProposal>.identity();
 
-  /// Claims a package for the complete user-facing preview/install flow.
-  /// This survives page rebuilds and navigation while a dialog is open.
+  @override
+  bool isExtensionBusy(String id) => _extensionActionPackages.contains(id);
+
+  /// 已装扩展 / 源 / 仓库已从库里读出来（[ensureLocalReady] 的读库那一步）。
+  bool _localStateReady = false;
+
+  @override
+  bool get isLocalReady => _localStateReady;
+
+  // ── 宿主契约视图（OnlineSourceHost）────────────────────────────────────
+
+  @override
+  UpdateFeedKind get updateFeedKind => switch (kind) {
+    MihonMediaKind.manga => UpdateFeedKind.mangaExtension,
+    MihonMediaKind.anime => UpdateFeedKind.animeExtension,
+  };
+
+  /// 状态在 Drift 里：读失败由数据库打开流程统一处理，这里没有「读坏了」态。
+  @override
+  Object? get loadError => null;
+
+  late final HostViewCache<MangaExtensionStoreRow, ExtensionStoreEntry>
+  _storeView = HostViewCache<MangaExtensionStoreRow, ExtensionStoreEntry>(
+    (List<MangaExtensionStoreRow> rows) => <ExtensionStoreEntry>[
+      for (final MangaExtensionStoreRow row in rows)
+        ExtensionStoreEntry(
+          indexUrl: row.indexUrl,
+          name: row.name,
+          lastError: row.lastError,
+          enabled: row.enabled,
+          lastSyncAt: row.lastSyncAt,
+        ),
+    ],
+  );
+
+  late final HostViewCache<
+    MihonAvailableExtension,
+    ExtensionCatalogEntry<MihonAvailableExtension>
+  >
+  _catalogView =
+      HostViewCache<
+        MihonAvailableExtension,
+        ExtensionCatalogEntry<MihonAvailableExtension>
+      >(
+        (List<MihonAvailableExtension> items) =>
+            <ExtensionCatalogEntry<MihonAvailableExtension>>[
+              for (final MihonAvailableExtension item in items)
+                mihonCatalogEntry(item),
+            ],
+      );
+
+  late final HostViewCache<
+    MangaExtensionRow,
+    InstalledExtensionEntry<MangaExtensionRow>
+  >
+  _installedView =
+      HostViewCache<
+        MangaExtensionRow,
+        InstalledExtensionEntry<MangaExtensionRow>
+      >(
+        (List<MangaExtensionRow> rows) =>
+            <InstalledExtensionEntry<MangaExtensionRow>>[
+              for (final MangaExtensionRow row in rows)
+                InstalledExtensionEntry<MangaExtensionRow>(
+                  raw: row,
+                  id: row.packageName,
+                  name: row.name,
+                  language: row.language,
+                  version: row.versionName,
+                  enabled: row.enabled,
+                  storeUrl: row.storeUrl,
+                  libVersion: row.libVersion,
+                  searchTerms: <String>[row.name, row.packageName],
+                ),
+            ],
+      );
+
+  @override
+  List<ExtensionStoreEntry> get extensionStores => _storeView.of(stores);
+
+  @override
+  List<ExtensionCatalogEntry<MihonAvailableExtension>> get extensionCatalog =>
+      _catalogView.of(available);
+
+  @override
+  List<InstalledExtensionEntry<MangaExtensionRow>> get installedExtensions =>
+      _installedView.of(installed);
+
+  /// 同一包多仓库取版本最高的那条（判据见 [mihonExtensionUpdates]）。
+  @override
+  List<ExtensionCatalogEntry<MihonAvailableExtension>> get extensionUpdates =>
+      <ExtensionCatalogEntry<MihonAvailableExtension>>[
+        for (final MihonExtensionUpdate update in mihonExtensionUpdates(
+          available: available,
+          installed: installed,
+        ))
+          mihonCatalogEntry(update.available),
+      ];
+
+  @override
+  ExtensionCatalogEntry<MihonAvailableExtension>? installCandidate(String id) {
+    // 同包多仓库时取 versionCode 最高的那条（与「有更新」角标同一口径）；同分取
+    // 先出现的。
+    ExtensionCatalogEntry<MihonAvailableExtension>? best;
+    for (final ExtensionCatalogEntry<MihonAvailableExtension> entry
+        in extensionCatalog) {
+      if (entry.id != id) continue;
+      if (best == null ||
+          entry.raw.extensionVersionCode > best.raw.extensionVersionCode) {
+        best = entry;
+      }
+    }
+    return best;
+  }
+
+  /// 占住一个扩展（安装 / 预览 / 卸载共用这一把）。占用在宿主的入口里原子地拿
+  /// （[prepareStoreInstall]、[prepareLocalInstall]、[uninstallExtension]、
+  /// [installMany]），调用方不另外占用；跨页面重建与导航都保留（签名确认框、
+  /// 试用预览期间一直占着）。测试用它摆出「正被占着」。
+  @visibleForTesting
   bool tryBeginExtensionAction(String packageName) {
     if (!_extensionActionPackages.add(packageName)) return false;
     _notify();
     return true;
   }
 
+  @visibleForTesting
   void endExtensionAction(String packageName) {
     if (_extensionActionPackages.remove(packageName)) _notify();
+  }
+
+  /// 单条安装提案 → 它占着的包名。提案由 [prepareStoreInstall] /
+  /// [prepareLocalInstall] 产出时占住，[commitInstall] / [discardProposal] /
+  /// [endPreview]（放弃）释放。批量安装 [installMany] 自己占、自己放，它的提案
+  /// 不进这里。
+  final Map<MihonInstallProposal, String> _proposalClaims =
+      Map<MihonInstallProposal, String>.identity();
+
+  void _releaseProposal(MihonInstallProposal proposal) {
+    final String? packageName = _proposalClaims.remove(proposal);
+    if (packageName != null) endExtensionAction(packageName);
   }
 
   /// Desktop window close ends in a process-level fast exit, so ordinary
@@ -147,6 +304,7 @@ class MihonManager extends ChangeNotifier {
   ///
   /// 失败不缓存：本地 IO / DB 出错后下一次调用重跑，而不是整个进程里永远拿到
   /// 同一个失败的 Future。
+  @override
   Future<void> initialise() {
     final Future<void>? current = _initialising;
     if (current != null) return current;
@@ -162,6 +320,7 @@ class MihonManager extends ChangeNotifier {
   /// 本地就绪段：建目录、读库（[stores] / [installed] / [sources]）；整个进程的
   /// 第一次尝试还会回收上次进程没走完的预览与暂存 APK。不发任何网络请求。
   /// 失败同样不缓存，但重跑只重做建目录 + 读库（见 [_prepareLocal]）。
+  @override
   Future<void> ensureLocalReady() {
     final Future<void>? current = _localReady;
     if (current != null) return current;
@@ -187,6 +346,7 @@ class MihonManager extends ChangeNotifier {
     ).create(recursive: true);
     await Directory(p.join(rootDirectory.path, 'tmp')).create(recursive: true);
     await reload();
+    _localStateReady = true;
     if (!firstAttempt) return;
     // 必须在 reload 之后：判断孤儿要拿 installed 跟标记里的包名比对。
     await _recoverAbandonedPreview();
@@ -224,6 +384,7 @@ class MihonManager extends ChangeNotifier {
     _notify();
   }
 
+  @override
   Future<void> addStore(String url, {bool allowInsecure = false}) async {
     await _guarded(() async {
       final MihonStoreFetchResult fetched = await _storeClient.fetchStore(
@@ -260,6 +421,7 @@ class MihonManager extends ChangeNotifier {
     });
   }
 
+  @override
   Future<void> refreshStores() async {
     await _guarded(_refreshStores);
   }
@@ -277,7 +439,7 @@ class MihonManager extends ChangeNotifier {
           )
           .toList(growable: false);
       try {
-        final bool insecure = Uri.parse(row.indexUrl).scheme == 'http';
+        final bool insecure = isInsecureExtensionStoreUrl(row.indexUrl);
         // Current JSON/protobuf repositories embed the complete catalogue in
         // the index response. After a process restart that catalogue is not in
         // memory, so a conditional 304 would leave the page permanently empty.
@@ -304,7 +466,7 @@ class MihonManager extends ChangeNotifier {
         // 却不删种子行，于是主键不同的两行指向同一仓库，之后每次刷新各拉一遍，
         // 扩展列表整份翻倍。解析后的身份已有自己的**启用**行：这行只是别名，删掉
         // 即可，目录由那一行自己拉；否则把这一行原子地迁到解析后的地址（同
-        // [editStoreUrl]）——包括解析后那行被停用的情况：用户在翻倍期间很可能停用了
+        // [editStore]）——包括解析后那行被停用的情况：用户在翻倍期间很可能停用了
         // 其中一行来去重，若停的恰是 repo.json 那行，只删别名会让整个默认仓库从列表
         // 消失；迁移则用本行（启用中）的启用位与排序覆盖它。
         final bool aliased = store.indexUrl != row.indexUrl;
@@ -386,7 +548,8 @@ class MihonManager extends ChangeNotifier {
   ///
   /// 顺序上**先把新地址完整拉通再动数据库**：拉不通就抛异常，旧行原封不动。
   /// 反过来先删再拉，一旦新地址有问题，用户会同时失去旧仓库和新仓库。
-  Future<void> editStoreUrl(
+  @override
+  Future<void> editStore(
     String oldIndexUrl,
     String newIndexUrl, {
     bool allowInsecure = false,
@@ -455,6 +618,7 @@ class MihonManager extends ChangeNotifier {
     });
   }
 
+  @override
   Future<void> removeStore(String indexUrl) async {
     await database.deleteMangaExtensionStore(indexUrl);
     available = available
@@ -463,7 +627,34 @@ class MihonManager extends ChangeNotifier {
     await reload();
   }
 
+  /// 下载并校验一条仓库扩展，产出安装提案（占用见 [VerifiedInstallSourceHost]）：
+  /// 入口同步段里原子地占住包名，被占时抛 [ExtensionBusyException]、什么都不下；
+  /// 准备失败当场释放，成功则一直占到 [commitInstall] / [discardProposal]。
+  /// 生产代码经 [withStoreInstallProposal] 拿提案（作用域保证结清）。
+  @override
+  @visibleForTesting
   Future<MihonInstallProposal> prepareStoreInstall(
+    MihonAvailableExtension extension,
+  ) async {
+    final String packageName = extension.packageName;
+    if (!tryBeginExtensionAction(packageName)) {
+      throw ExtensionBusyException(packageName);
+    }
+    try {
+      final MihonInstallProposal proposal = await stageStoreInstall(extension);
+      _proposalClaims[proposal] = packageName;
+      return proposal;
+    } catch (_) {
+      endExtensionAction(packageName);
+      rethrow;
+    }
+  }
+
+  /// [prepareStoreInstall] 占住包名之后的实际工作：重解析索引、下载、校验。不碰
+  /// 占用，只给 [prepareStoreInstall] 调（测试替身覆写它来卡住「准备中」）。
+  @protected
+  @visibleForOverriding
+  Future<MihonInstallProposal> stageStoreInstall(
     MihonAvailableExtension extension,
   ) async {
     final MangaExtensionStoreRow? store = stores
@@ -482,7 +673,7 @@ class MihonManager extends ChangeNotifier {
     // `_validatedUri` 的 HTTPS 策略自我否决掉：一个 https 仓库可以在索引里塞一条
     // http 直链，用户看不到任何提示就被中间人换掉安装包。仓库地址在 addStore 时
     // 已经过 `_confirmInsecureUrl` 明示同意，继承它才是正确的信任传递。
-    final bool insecure = Uri.parse(store.indexUrl).scheme == 'http';
+    final bool insecure = isInsecureExtensionStoreUrl(store.indexUrl);
     final MihonAvailableExtension target = await _resolveInstallTarget(
       store,
       extension,
@@ -574,6 +765,19 @@ class MihonManager extends ChangeNotifier {
     return target;
   }
 
+  /// 本地 APK 的提案作用域，语义同 [withStoreInstallProposal]（结束时没结清的
+  /// 提案一律丢弃）。
+  Future<R> withLocalInstallProposal<R>(
+    String apkPath,
+    Future<R> Function(MihonInstallProposal proposal) body,
+  ) => settleInstallProposal(
+    prepareLocalInstall(apkPath),
+    body,
+    discardProposal,
+  );
+
+  /// 校验本地 APK，产出提案并占住包名。生产代码经 [withLocalInstallProposal]。
+  @visibleForTesting
   Future<MihonInstallProposal> prepareLocalInstall(String apkPath) async {
     final File file = File(apkPath);
     final int length = await file.length();
@@ -583,7 +787,18 @@ class MihonManager extends ChangeNotifier {
         'Extension APK exceeds the 100 MiB limit',
       );
     }
-    return _prepareInstallBytes(await file.readAsBytes());
+    final MihonInstallProposal proposal = await _prepareInstallBytes(
+      await file.readAsBytes(),
+    );
+    // 本地包的包名要拆开才知道，占用在校验完拿（与 [prepareStoreInstall] 同一
+    // 语义：占到 commit / discard）。被占着时把刚落地的文件删掉再抛。
+    final String packageName = proposal.inspection.packageName;
+    if (!tryBeginExtensionAction(packageName)) {
+      await _deleteStagedApk(proposal);
+      throw ExtensionBusyException(packageName);
+    }
+    _proposalClaims[proposal] = packageName;
+    return proposal;
   }
 
   Future<MihonInstallProposal> _prepareInstallBytes(
@@ -683,15 +898,57 @@ class MihonManager extends ChangeNotifier {
         signerTrusted: trusted,
       );
     } catch (_) {
-      if (await temp.exists()) await temp.delete();
+      await deleteHostLeftover(temp, context: 'MihonManager.stagedApk');
       rethrow;
     }
   }
 
+  /// 落地安装提案，无论成败都结清它：释放提案占着的扩展；失败时提案作废（要
+  /// 重试得重新拿提案），`tmp/` 里的暂存包当场删（桌面端已搬进扩展目录又回滚的，
+  /// 暂存包已经不在了）。先删再放占用：放了之后同一份字节的新提案会落在同一个
+  /// 暂存路径上。
+  @override
   Future<void> commitInstall(
     MihonInstallProposal proposal, {
     required bool trustSigner,
     bool invalidateRuntime = true,
+  }) async {
+    // 「装上了没有」以落库事实为准：扩展行与源列表的事务一提交就算装上，之后的
+    // 运行时失效 / reload 抛了（换库 / 关库，BUG-5449）也不能按放弃预览去卸私有
+    // 目录里那份——那会留下一条库里有、文件却没了的扩展。与启动时
+    // [_recoverAbandonedPreview] 按「库里有没有这一行」判是同一个判据。
+    bool persisted = false;
+    try {
+      await _commitInstall(
+        proposal,
+        trustSigner: trustSigner,
+        invalidateRuntime: invalidateRuntime,
+        onPersisted: () => persisted = true,
+      );
+    } catch (_) {
+      await _deleteStagedApk(proposal);
+      rethrow;
+    } finally {
+      await _settleKeptPreview(proposal, installed: persisted);
+      _releaseProposal(proposal);
+    }
+  }
+
+  /// 删掉提案暂存在 `tmp/` 的包。删不掉只是留个残骸（最大 100 MiB），
+  /// [_clearStagedApks] 下次启动会清；不让它盖住调用方手上的真正错误。
+  Future<void> _deleteStagedApk(MihonInstallProposal proposal) =>
+      deleteHostLeftover(
+        File(proposal.tempPath),
+        context: 'MihonManager.stagedApk',
+      );
+
+  /// [onPersisted] 在扩展行与源列表的事务提交后立刻调用：从这一刻起扩展算装上，
+  /// 之后的失效 / reload 失败不改变这个事实（见 [commitInstall]）。
+  Future<void> _commitInstall(
+    MihonInstallProposal proposal, {
+    required bool trustSigner,
+    required bool invalidateRuntime,
+    required void Function() onPersisted,
   }) async {
     final String signer = _normalizeFingerprint(
       proposal.inspection.signerSha256,
@@ -789,23 +1046,45 @@ class MihonManager extends ChangeNotifier {
             ),
           );
         });
-        if (await backup.exists()) await backup.delete();
-        if (await File(proposal.tempPath).exists()) {
-          await File(proposal.tempPath).delete();
-        }
       } catch (_) {
         if (desktop) {
-          if (await target.exists()) await target.delete();
-          if (await backup.exists()) await backup.rename(target.path);
+          // 回滚失败只记日志：抛出去会盖住调用方要看的真正错误（rethrow 那个）。
+          try {
+            if (await target.exists()) await target.delete();
+            if (await backup.exists()) await backup.rename(target.path);
+          } on FileSystemException catch (error, stack) {
+            ErrorLogService.instance.log(
+              'MihonManager.rollbackApk($packageName)',
+              error,
+              stack,
+            );
+          }
         }
         rethrow;
       }
+      // 事务已提交，扩展算装上了。之后的收尾（删旧版备份、暂存包）失败不能再走
+      // 上面的文件回滚——那会把库里已是新版的扩展的 APK 换回旧版；也不能抛——
+      // 那会跳过下面的运行时失效与 reload（sidecar 继续跑旧代码、installed 还是
+      // 旧列表），调用方还收到一个「安装失败」，可库里已是新版。所以只尽力删。
+      onPersisted();
+      await deleteHostLeftover(backup, context: 'MihonManager.previousApk');
+      await _deleteStagedApk(proposal);
       // 批量安装把整批的失效攒到最后一次（[installMany]）：桌面端每次失效都要
       // 重启 Java sidecar，逐个装等于重启 N 次。
       if (invalidateRuntime) await runtime.invalidateExtension(packageName);
       await reload();
     });
   }
+
+  @override
+  Future<ExtensionBulkReport> installUpdates({
+    Set<String>? only,
+    bool Function()? isCancelled,
+  }) => installMany(
+    extensionUpdateTargets(this, only),
+    upgrade: true,
+    isCancelled: isCancelled,
+  );
 
   /// 批量安装一批可安装扩展。
   ///
@@ -832,15 +1111,20 @@ class MihonManager extends ChangeNotifier {
   /// [mihonBulkDownloadConcurrency]）：一键更新几十个扩展时，逐个下载让总耗时
   /// 等于 N 次往返之和，老机器 + 慢网络上就是「卡在 1/52」。下载并发、安装串行，
   /// 进度仍按请求顺序逐条报；取消后不再开新下载，也不再安装已下载的条目。
-  Future<MihonBulkInstallReport> installMany(
+  ///
+  /// [trustSigner] 省略时取 `!upgrade`：批量装新扩展的确认框就是对新签名的
+  /// 信任；升级从不顺手信任换了的签名（落 `SIGNER_NOT_TRUSTED`）。
+  @override
+  Future<ExtensionBulkReport> installMany(
     List<MihonAvailableExtension> targets, {
-    required bool trustSigner,
+    bool? trustSigner,
     bool upgrade = false,
     void Function(int done, int total, MihonAvailableExtension current)?
     onProgress,
     bool Function()? isCancelled,
     int downloadConcurrency = mihonBulkDownloadConcurrency,
   }) async {
+    final bool trustNewSigners = trustSigner ?? !upgrade;
     final int width = downloadConcurrency < 1 ? 1 : downloadConcurrency;
     final List<String> installedPackages = <String>[];
     final List<String> skippedPackages = <String>[];
@@ -882,7 +1166,7 @@ class MihonManager extends ChangeNotifier {
           }
           continue;
         }
-        final bool insecure = Uri.parse(store.indexUrl).scheme == 'http';
+        final bool insecure = isInsecureExtensionStoreUrl(store.indexUrl);
         List<MihonAvailableExtension> catalogue;
         try {
           catalogue = await _resolveStoreCatalogue(
@@ -945,7 +1229,6 @@ class MihonManager extends ChangeNotifier {
             // finally 放互斥。
             final _BulkDownload download = await pending;
             window.removeFirst();
-            MihonInstallProposal? proposal;
             try {
               // 补窗放在 try 里：这格已移出窗口，外层 finally 不再管它；fill 里
               // 的回调（cancelled / shouldSkip）若同步抛错，也得由下面的 finally
@@ -959,14 +1242,14 @@ class MihonManager extends ChangeNotifier {
                   download.stackTrace!,
                 );
               }
-              proposal = await _prepareInstallBytes(
+              final MihonInstallProposal proposal = await _prepareInstallBytes(
                 bytes,
                 expected: resolved,
                 expectedSigningKey: store.signingKey,
               );
               await commitInstall(
                 proposal,
-                trustSigner: trustSigner,
+                trustSigner: trustNewSigners,
                 invalidateRuntime: false,
               );
               installedPackages.add(target.packageName);
@@ -976,15 +1259,9 @@ class MihonManager extends ChangeNotifier {
               if (exception is MihonRuntimeException) {
                 failureCodes[target.packageName] = exception.code;
               }
-              // 失败的提案连着一份 tmp/*.apk.part，当场删掉而不是等下次启动兜底：
-              // 一百条里失败十条就是十份最大 100 MiB 的残骸。
-              if (proposal != null) {
-                try {
-                  await discardProposal(proposal);
-                } catch (_) {
-                  // 删不掉只是留个残骸，[_clearStagedApks] 下次启动会清。
-                }
-              }
+              // 失败的提案连着的 tmp/*.apk.part 已当场删掉（准备失败由
+              // [_prepareInstallBytes] 删，落地失败由 [commitInstall] 删）：一百条
+              // 里失败十条不留十份最大 100 MiB 的残骸。
             } finally {
               endExtensionAction(target.packageName);
             }
@@ -1012,7 +1289,7 @@ class MihonManager extends ChangeNotifier {
       error = null;
       _notify();
     }
-    return MihonBulkInstallReport(
+    return ExtensionBulkReport(
       installed: List<String>.unmodifiable(installedPackages),
       skipped: List<String>.unmodifiable(skippedPackages),
       failed: Map<String, String>.unmodifiable(failedPackages),
@@ -1050,9 +1327,77 @@ class MihonManager extends ChangeNotifier {
   /// [prepareStoreInstall] / [prepareLocalInstall] 成功后 APK 已经落在 `tmp/`，
   /// 用户在签名确认框点取消时那份文件就没人认领了（最大 100 MiB）。
   /// [_clearStagedApks] 会在下次启动兜底，但当场删掉才是对的。
+  ///
+  /// 同时释放提案占着的扩展（删文件失败也放）。只对还没结清的提案（还占着包名
+  /// 的）生效；已经 commit / 丢弃 / 放弃预览过的提案上是空操作——作用域结束时
+  /// 统一调它，不能误删同一份字节之后新提案落在同一路径上的暂存包。以预览形式
+  /// 落过地的提案（[endPreview] keep）同时按放弃预览收尾（见 [_keptPreviews]）。
+  @override
   Future<void> discardProposal(MihonInstallProposal proposal) async {
-    final File temp = File(proposal.tempPath);
-    if (await temp.exists()) await temp.delete();
+    if (!_proposalClaims.containsKey(proposal)) return;
+    try {
+      await _deleteStagedApk(proposal);
+    } finally {
+      await _settleKeptPreview(proposal, installed: false);
+      _releaseProposal(proposal);
+    }
+  }
+
+  /// 结清一个以预览形式落过地的提案（不是的话空操作）：[installed] 为 true 时
+  /// 扩展已正式落库，只清崩溃恢复标记；否则按放弃预览删干净（运行时失效、Android
+  /// 卸掉私有目录里的那份、删暂存包、清标记）。两种都放开预览槽位。不抛：收不
+  /// 干净不盖住调用方手上的结果 / 错误，标记还在时下次启动的
+  /// [_recoverAbandonedPreview] 兜底。
+  Future<void> _settleKeptPreview(
+    MihonInstallProposal proposal, {
+    required bool installed,
+  }) async {
+    if (!_keptPreviews.remove(proposal)) return;
+    final String packageName = proposal.inspection.packageName;
+    try {
+      if (installed) {
+        await _clearPreviewMarker();
+      } else {
+        await _discardPreview(packageName, tempPath: proposal.tempPath);
+      }
+    } on Object catch (error, stack) {
+      // 见上；收不干净（卸载 / 删暂存包失败）线上要看得到。
+      ErrorLogService.instance.log(
+        'MihonManager.settleKeptPreview($packageName, installed: $installed)',
+        error,
+        stack,
+      );
+    } finally {
+      if (_activePreviewPackage == packageName) _activePreviewPackage = null;
+    }
+  }
+
+  /// 预览作用域：对提案开试用预览（[beginPreview]），交给 [decide] 让用户看完
+  /// 决定装不装，按结果 [endPreview]（装 = keep，落地的文件留给 commit 复用，
+  /// 预览的收尾随提案结清；不装 = 删干净、提案作废）；[decide] 抛出时一律按放弃
+  /// 收尾。返回用户是否决定安装。
+  ///
+  /// 「开了预览就必须收尾」不靠调用方自觉：收尾漏了，预览槽位与暂存包就一直留着。
+  /// keep 之后没走到 commit（签名确认框点取消、commit 失败）的，由提案作用域的
+  /// [discardProposal] / [commitInstall] 按放弃预览收尾（见 [_keptPreviews]）。
+  Future<bool> previewInstallProposal(
+    MihonInstallProposal proposal,
+    Future<bool> Function(MihonPreviewSession session) decide,
+  ) async {
+    final MihonPreviewSession session = await beginPreview(proposal);
+    final bool install;
+    try {
+      install = await decide(session);
+    } catch (_) {
+      try {
+        await endPreview(session, keep: false);
+      } on Object {
+        // 清理失败不盖住原始错误；残留由下次启动的预览孤儿恢复清理。
+      }
+      rethrow;
+    }
+    await endPreview(session, keep: install);
+    return install;
   }
 
   /// 开一次「装之前先看看这个源有什么漫画」的试用预览。
@@ -1074,6 +1419,7 @@ class MihonManager extends ChangeNotifier {
   /// 只对**未安装**的扩展开放：Android 的 native install 会覆盖 `exts/` 里同包名
   /// 的文件，对已装扩展做预览等于拿未经确认的版本顶掉用户正在用的那份。已装的
   /// 扩展本来就能从「浏览」进去看，不需要预览。
+  @visibleForTesting
   Future<MihonPreviewSession> beginPreview(
     MihonInstallProposal proposal,
   ) async {
@@ -1132,23 +1478,29 @@ class MihonManager extends ChangeNotifier {
   ///
   /// [keep] 为 true 表示用户看完决定装：落地的文件留给 [commitInstall] 复用
   /// （Android 上它已经在 `exts/` 里，桌面上 temp 文件还等着被 rename 过去），
-  /// 这里只清运行时的已加载缓存，让安装后重新加载到同一份文件。
-  /// 为 false 则把预览留下的一切删干净。
+  /// 这里只清运行时的已加载缓存，让安装后重新加载到同一份文件。预览本身没有在
+  /// 这里结束：槽位与崩溃恢复标记跟着提案留到结清（见 [_keptPreviews]）。
+  /// 为 false（或提案已经结清，没有 commit 可等）则把预览留下的一切删干净。
+  @visibleForTesting
   Future<void> endPreview(
     MihonPreviewSession session, {
     required bool keep,
   }) async {
-    final String packageName = session.proposal.inspection.packageName;
+    final MihonInstallProposal proposal = session.proposal;
+    final String packageName = proposal.inspection.packageName;
+    if (keep && _proposalClaims.containsKey(proposal)) {
+      // 先登记再失效：失效抛了，提案作用域的丢弃照样按放弃预览收尾。
+      _keptPreviews.add(proposal);
+      await runtime.invalidateExtension(packageName);
+      return;
+    }
     try {
-      if (keep) {
-        await runtime.invalidateExtension(packageName);
-        await _clearPreviewMarker();
-        return;
-      }
       await _guarded(
-        () => _discardPreview(packageName, tempPath: session.proposal.tempPath),
+        () => _discardPreview(packageName, tempPath: proposal.tempPath),
       );
     } finally {
+      // 放弃 = 提案作废（文件已删），释放它占着的扩展与预览槽位。
+      _releaseProposal(proposal);
       if (_activePreviewPackage == packageName) {
         _activePreviewPackage = null;
       }
@@ -1222,9 +1574,26 @@ class MihonManager extends ChangeNotifier {
     }
   }
 
+  @override
   Future<void> uninstallExtension(
     MangaExtensionRow extension, {
     bool clearData = false,
+  }) async {
+    // 占用在这里原子地拿（与安装 / 预览同一把 [tryBeginExtensionAction]），不交给
+    // 调用方「先查 isExtensionBusy 再卸」：两步之间的 await 会让安装插进来。
+    if (!tryBeginExtensionAction(extension.packageName)) {
+      throw ExtensionBusyException(extension.packageName);
+    }
+    try {
+      await _uninstallExtension(extension, clearData: clearData);
+    } finally {
+      endExtensionAction(extension.packageName);
+    }
+  }
+
+  Future<void> _uninstallExtension(
+    MangaExtensionRow extension, {
+    required bool clearData,
   }) async {
     await _guarded(() async {
       await runtime.uninstallPrivateExtension(extension.packageName);
@@ -1249,6 +1618,7 @@ class MihonManager extends ChangeNotifier {
     });
   }
 
+  @override
   Future<void> setExtensionEnabled(
     MangaExtensionRow extension,
     bool enabled,
@@ -1616,7 +1986,7 @@ class MihonManager extends ChangeNotifier {
 }
 
 @immutable
-class MihonInstallProposal {
+class MihonInstallProposal implements VerifiedInstallProposal {
   const MihonInstallProposal({
     required this.tempPath,
     required this.apkSha256,
@@ -1631,7 +2001,17 @@ class MihonInstallProposal {
   final MihonExtensionInspection inspection;
   final MihonAvailableExtension? expected;
   final MangaExtensionRow? current;
+  @override
   final bool signerTrusted;
+
+  @override
+  String get extensionName => inspection.name;
+
+  @override
+  String get version => inspection.versionName;
+
+  @override
+  String get signerSha256 => inspection.signerSha256;
 }
 
 /// 一次进行中的扩展试用预览。
@@ -1675,34 +2055,6 @@ class MihonSourceContext {
   final MihonExtensionRef extension;
   final MihonSource source;
   final List<MihonPreference> preferences;
-}
-
-/// [MihonManager.installMany] 的结果。三档互斥，加起来等于请求安装的条数
-/// （被取消时会少——取消点之后的那些一条都没试过，不该算进任何一档）。
-@immutable
-class MihonBulkInstallReport {
-  const MihonBulkInstallReport({
-    required this.installed,
-    required this.skipped,
-    required this.failed,
-    this.failureCodes = const <String, String>{},
-  });
-
-  /// 这一轮真正装上的包名。
-  final List<String> installed;
-
-  /// 跳过的包名：已经装过，或正被另一条流程装着。
-  final List<String> skipped;
-
-  /// 包名 → 失败原因。逐条独立，不影响同批其它扩展。
-  final Map<String, String> failed;
-
-  /// 包名 → 失败的 [MihonRuntimeException.code]（只有运行时异常有码；网络错误等
-  /// 不在这里）。给后台自动更新判「换了签名」这类需要用户亲自处理的失败，不靠
-  /// 解析 [failed] 里的人读文本。
-  final Map<String, String> failureCodes;
-
-  int get attempted => installed.length + skipped.length + failed.length;
 }
 
 /// [MihonManager.installMany] 同时在下的 APK 条数上限。
@@ -1778,3 +2130,30 @@ List<MangaOnlineSourceRow> sortMangaSourcesByDownloads(
   });
   return ordered;
 }
+
+/// Mihon 目录条目的宿主契约视图（扩展页 / 探针 / ops 共用一份映射）。
+ExtensionCatalogEntry<MihonAvailableExtension> mihonCatalogEntry(
+  MihonAvailableExtension item,
+) => ExtensionCatalogEntry<MihonAvailableExtension>(
+  raw: item,
+  id: item.packageName,
+  name: item.name,
+  language: item.language,
+  version: item.versionName,
+  versionKey: '${item.extensionVersionCode}',
+  versionCode: item.extensionVersionCode,
+  storeUrl: item.storeUrl,
+  iconUrl: item.iconUrl,
+  nsfw: item.contentWarning > 0,
+  downloadCount: item.downloadCount,
+  libVersion: item.libVersion,
+  // 只放条目自身的标识（BUG-1441）：名字、包名、它提供的源名与站点。
+  searchTerms: <String>[
+    item.name,
+    item.packageName,
+    for (final MihonAvailableSource source in item.sources) ...<String>[
+      source.name,
+      source.baseUrl,
+    ],
+  ],
+);

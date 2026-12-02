@@ -16,10 +16,10 @@ import 'package:fushi/src/shortcuts/input_binding.dart';
 import 'package:fushi/src/shortcuts/shortcut_action.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_platform/fushi_channels.dart';
-
-import '../helpers/test_platform_services.dart';
 import 'package:fushi/src/models/theme_notifier.dart';
 import 'package:material_ui/material_ui.dart';
+
+import '../helpers/test_platform_services.dart';
 import '../helpers/memory_prefs.dart';
 
 /// 拍板台 pr3605：app 外热键单独一个总开关（`app_external_hotkeys_enabled`），

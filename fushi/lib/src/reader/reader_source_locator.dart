@@ -1,7 +1,8 @@
+import 'package:fushi_compute/fushi_compute.dart' show ChapterTextMap;
 import 'package:fushi_engine/epub/epub_book.dart';
-import 'package:fushi_engine/stats/study_char_count.dart';
 import 'package:fushi_anki/fushi_anki.dart';
-import 'package:html/dom.dart' as dom;
+
+import 'package:fushi/src/reader/reader_resource_sanitizer.dart';
 
 /// 小说卡片来源（[CardSourceLink.charOffset] / [CardSourceLink.charLength]）与制卡
 /// 历史（`mined_sentences.norm_char_offset/length`）记的章内范围：**学习单位口径**
@@ -27,10 +28,12 @@ import 'package:html/dom.dart' as dom;
   return null;
 }
 
-/// Reject stale source coordinates before the ordinary bookmark fallback runs.
-/// Count each DOM text node separately, as the reader's nodeStartOffsets and
-/// getNormalizedOffset do; plain-text length and cached book statistics use
-/// different coordinates (especially around ruby and inline Latin text).
+/// 存的来源区间在本章里还在不在（不在就抛 [FormatException]，调用方退到普通书签）。
+///
+/// 章内学习单位总数取本章的 [ChapterTextMap]（与阅读器下发的 DOM 同一条清洗链、同一个
+/// 文本节点序列建，逐节点断词，跳过 ruby 注释）——与 `nodeStartOffsets` /
+/// `getNormalizedOffset` 同一口径，不再另走一遍 DOM 自己数。章节纯文本长度、缓存的学习
+/// 字数是别的口径（ruby 附近、跨节点的拉丁词尤其不同），不能拿来校验。
 void validateReaderSourceLocator(EpubBook book, CardSourceLink link) {
   final int? chapter = link.chapterIndex;
   if (link.kind != CardSourceKind.book ||
@@ -39,10 +42,13 @@ void validateReaderSourceLocator(EpubBook book, CardSourceLink link) {
       chapter >= book.chapters.length) {
     throw const FormatException('Source chapter no longer exists');
   }
-  final dom.Element? body = EpubBook.parseChapterHtml(
+  final ChapterTextMap? map = ReaderResourceSanitizer.chapterTextMap(
     book.chapters[chapter].html,
-  ).body;
-  final int total = body == null ? 0 : _sourceNodeUnits(body);
+  );
+  if (map == null) {
+    throw const FormatException('Source chapter cannot be parsed');
+  }
+  final int total = map.studyUnitCount;
   final int? start = link.charOffset;
   final int length = link.charLength ?? 0;
   if (start == null ||
@@ -52,17 +58,4 @@ void validateReaderSourceLocator(EpubBook book, CardSourceLink link) {
       length > total - start) {
     throw const FormatException('Source character range no longer exists');
   }
-}
-
-int _sourceNodeUnits(dom.Node node) {
-  if (node is dom.Text) return countStudyChars(node.data);
-  if (node is dom.Element &&
-      (node.localName == 'rt' || node.localName == 'rp')) {
-    return 0;
-  }
-  int total = 0;
-  for (final dom.Node child in node.nodes) {
-    total += _sourceNodeUnits(child);
-  }
-  return total;
 }

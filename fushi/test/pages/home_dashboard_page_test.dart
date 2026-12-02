@@ -23,6 +23,7 @@ import 'package:fushi/src/media/media_cover_source.dart'
     show mediaCoverFallbackIcon;
 import 'package:fushi/src/anki/anki_view_model.dart';
 import 'package:fushi_engine/media/video/video_book_repository.dart';
+import 'package:fushi_engine/mining/mining_destination.dart';
 import 'package:fushi_engine/srs/srs_mining_target.dart';
 import 'package:fushi_engine/stats/study_goal_language.dart'
     show StudyGoalUnitChoice;
@@ -77,13 +78,13 @@ import 'package:flutter/rendering.dart'
 import 'package:fushi_engine/utils/misc/fushi_time_format.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-
-import '../helpers/fake_anki_repository.dart';
-import '../helpers/test_platform_services.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/sync/sync_activity.dart' show SyncActivityKind;
 import 'package:fushi/src/sync/sync_task_board.dart'
     show SyncTaskHandle, beginSyncTask, resetSyncTasksForTest;
+
+import '../helpers/fake_anki_repository.dart';
+import '../helpers/test_platform_services.dart';
 
 /// 首页仪表盘布局回归：**宽屏（PC/横屏）曾因把 stretch/Expanded 的 Row 直接放进纵向
 /// ListView（高度无界）而在 layout 阶段抛「BoxConstraints forces an infinite height」，
@@ -316,7 +317,6 @@ void main() {
       eventType: kActivityRead,
       mediaType: kActivityMediaBook,
       title: '活动书名',
-      dateKey: todayKey,
       timestampMs: now.millisecondsSinceEpoch,
       durationMs: 600000,
       charsDelta: 800,
@@ -2501,13 +2501,10 @@ void main() {
     );
     if (playedAt != null) {
       await db.insertGalgameSession(
-        GalgameSessionsCompanion(
-          gameId: Value(id),
-          startMs: Value(playedAt.millisecondsSinceEpoch - 60000),
-          endMs: Value(playedAt.millisecondsSinceEpoch),
-          durationSeconds: const Value(60),
-          dateKey: Value(FushiTimeFormat.dayKey(playedAt)),
-        ),
+        gameId: id,
+        startMs: playedAt.millisecondsSinceEpoch - 60000,
+        endMs: playedAt.millisecondsSinceEpoch,
+        durationSeconds: 60,
       );
     }
   }
@@ -3920,19 +3917,45 @@ void main() {
 
   test('复习目标隐藏原因：复习模块关着优先，其次卡发往 Anki', () {
     expect(
-      studyGoalReviewsHiddenFor(srsModuleEnabled: false, miningToAnki: false),
+      studyGoalReviewsHiddenFor(
+        srsModuleEnabled: false,
+        destination: const ReviewDestination(),
+      ),
       StudyGoalReviewsHidden.srsModuleOff,
     );
     expect(
-      studyGoalReviewsHiddenFor(srsModuleEnabled: false, miningToAnki: true),
+      studyGoalReviewsHiddenFor(
+        srsModuleEnabled: false,
+        destination: const AnkiDestination(),
+      ),
       StudyGoalReviewsHidden.srsModuleOff,
     );
     expect(
-      studyGoalReviewsHiddenFor(srsModuleEnabled: true, miningToAnki: true),
+      studyGoalReviewsHiddenFor(
+        srsModuleEnabled: true,
+        destination: const AnkiDestination(),
+      ),
       StudyGoalReviewsHidden.cardsGoToAnki,
     );
     expect(
-      studyGoalReviewsHiddenFor(srsModuleEnabled: true, miningToAnki: false),
+      studyGoalReviewsHiddenFor(
+        srsModuleEnabled: true,
+        destination: const ReviewDestination(),
+      ),
+      isNull,
+    );
+    expect(
+      studyGoalReviewsHiddenFor(
+        srsModuleEnabled: true,
+        destination: const PairedHostDestination(reviewsInFushi: false),
+      ),
+      StudyGoalReviewsHidden.cardsGoToAnki,
+    );
+    expect(
+      studyGoalReviewsHiddenFor(
+        srsModuleEnabled: true,
+        destination: const PairedHostDestination(reviewsInFushi: true),
+      ),
       isNull,
     );
   });

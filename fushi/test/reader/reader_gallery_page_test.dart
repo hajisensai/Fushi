@@ -8,8 +8,9 @@ import 'package:fushi_engine/epub/epub_book.dart'
     show EpubImageRef, kEpubCoverChapterIndex;
 import 'package:fushi/src/reader/reader_gallery_page.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
-import '../helpers/shortcut_scope.dart';
 import 'package:image/image.dart' as img;
+
+import '../helpers/shortcut_scope.dart';
 
 /// n 张图，每章两张：img0/img1 → 第 1 章，img2/img3 → 第 2 章……
 List<EpubImageRef> _images(int n) => <EpubImageRef>[

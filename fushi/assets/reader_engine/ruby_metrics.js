@@ -65,17 +65,15 @@
     return r.width > 0 && r.height > 0 ? r : null;
   }
   function probeRuby() {
-    var list = document.body ? document.body.getElementsByTagName('ruby') : [];
+    var list = window.fushiSelection.rubiesIn(document.body);
     for (var i = 0; i < list.length && i < 50; i++) {
       var ruby = list[i];
-      var rt = ruby.querySelector('rt');
+      var rt = window.fushiSelection.rubyTextOf(ruby);
       // 基字文本可能包在 <rb> 或有声书跟随高亮的 wrapper 里（BUG-2806：wrapper 落在 ruby
-      // 内部），所以按文档序找第一个不在 rt / rp 里的非空文本节点。
+      // 内部），所以按文档序找第一个正文（不在 isNonBodyText 子树里）的非空文本节点。
       var base = null;
-      var walker = document.createTreeWalker(ruby, NodeFilter.SHOW_TEXT);
+      var walker = window.fushiSelection.bodyTextWalker(ruby);
       for (var t = walker.nextNode(); t; t = walker.nextNode()) {
-        var owner = t.parentNode;
-        if (owner && owner.closest && owner.closest('rt, rp')) continue;
         if (t.nodeValue.trim()) { base = t; break; }
       }
       if (!rt || !base) continue;
@@ -129,7 +127,7 @@
       return;
     }
     // 标记在：body 里一颗 ruby 都没有就不碰布局（pending 期间每次节点增删都会走到这里）。
-    if (!document.body.getElementsByTagName('ruby').length) return;
+    if (!window.fushiSelection.rubiesIn(document.body).length) return;
     var p = probeRuby();
     if (!p) return;
     var br = p.baseRect;

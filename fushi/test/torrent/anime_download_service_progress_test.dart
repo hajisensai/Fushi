@@ -6,6 +6,7 @@ import 'package:path/path.dart' as p;
 import 'package:fushi_engine/media/torrent/anime_download_config.dart';
 import 'package:fushi/src/media/torrent/anime_download_plan.dart';
 import 'package:fushi/src/media/torrent/anime_download_service.dart';
+import 'package:fushi_engine/media/torrent/routed_torrent_backend.dart';
 import 'package:fushi_engine/media/torrent/torrent_backend.dart';
 
 const String _kHash = 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb';
@@ -109,7 +110,8 @@ void main() {
       configProvider: () => _kConfig,
       importer: (AnimeDownloadPlan plan, List<String> videos) async =>
           const AnimeDownloadImportOutcome(collectionId: 1),
-      backendFactory: (QbConnectionConfig config) => backend,
+      backendFactory: (QbConnectionConfig config) =>
+          RoutedTorrentBackend.single(config.backend, backend),
     );
     await store.save(
       AnimeDownloadPlan(
@@ -286,7 +288,8 @@ void main() {
       store: store,
       configProvider: () => null,
       importer: (AnimeDownloadPlan plan, List<String> videos) async => null,
-      backendFactory: (QbConnectionConfig config) => backend,
+      backendFactory: (QbConnectionConfig config) =>
+          RoutedTorrentBackend.single(config.backend, backend),
     );
     await unconfigured.tick();
     expect(unconfigured.downloadProgress.value, isEmpty);
