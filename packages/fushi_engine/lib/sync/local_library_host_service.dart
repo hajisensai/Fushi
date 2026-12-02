@@ -26,7 +26,19 @@ import 'package:fushi_engine/media/video/video_sidecar.dart'
 import 'package:fushi_engine/media/video/subtitle/video_subtitle_language_resolver.dart'
     show VideoSubtitleLanguageEvidence;
 import 'package:fushi_audio/fushi_audio_core.dart'
-    show AudioCue, AudiobookStorage, readTextWithEncoding;
+    show
+        AdoptedProgressWrite,
+        AudioCue,
+        AudiobookStorage,
+        DecidedAgainst,
+        ReaderCharAnchor,
+        ReaderPosition,
+        ReaderProgressAligned,
+        ReaderProgressKept,
+        ReaderProgressOutcome,
+        ReaderProgressStore,
+        ReaderProgressWritten,
+        readTextWithEncoding;
 import 'package:fushi_engine/media/audiobook/standalone_subtitle_book.dart'
     show isStandaloneSubtitleBook, srtBookHasGeneratedBody;
 import 'package:fushi_engine/media/media_pref_keys.dart';
@@ -67,7 +79,6 @@ import 'package:fushi_engine/media/video/metadata/video_source_work_planner.dart
 import 'package:fushi_engine/media/source_library/source_library_row.dart'
     show SourceLibraryRow;
 import 'package:fushi_engine/sync/library_host_modules.dart';
-import 'package:fushi_engine/sync/register/register_stamp.dart';
 import 'package:fushi_engine/sync/video_metadata_manifest.dart';
 import 'package:fushi_engine/sync/video_metadata_work_target.dart';
 import 'package:fushi_engine/media/video/scraper/cover_meta_store.dart';
@@ -139,6 +150,7 @@ import 'package:fushi_engine/media/manga/manga_chapter_storage.dart'
         readMangaChapterSourcePages,
         MangaChapterSourcePage;
 import 'package:fushi_engine/media/manga/manga_storage.dart' show MangaStorage;
+import 'package:fushi_engine/storage/path_containment.dart';
 import 'package:fushi_engine/media/manga/mokuro_payload.dart'
     show MokuroImage, MokuroPayload;
 
@@ -162,7 +174,7 @@ void _assertSafeName(String name) {
   if (name.isEmpty ||
       name.contains('/') ||
       name.contains('\\') ||
-      name.contains('..')) {
+      hasParentSegment(name)) {
     throw ArgumentError.value(name, 'name', 'unsafe dictionary name');
   }
 }

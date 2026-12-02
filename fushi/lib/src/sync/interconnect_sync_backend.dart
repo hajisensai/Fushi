@@ -29,7 +29,7 @@ import 'package:fushi_engine/sync/manga_chapter_progress_sync.dart';
 import 'package:fushi_engine/sync/video_metadata_manifest.dart';
 import 'package:fushi_engine/sync/deletion_propagation.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
-import 'package:fushi_engine/sync/register/register_stamp.dart';
+import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/sync/register/register_sync_kernel.dart'
     show LivePushStatus;
 import 'package:fushi_engine/media/video/bluray/bluray_angle.dart'

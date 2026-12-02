@@ -17,6 +17,7 @@ import 'package:fushi/src/reader/reader_page_spread.dart';
 import 'package:fushi/src/reader/reader_tap_zones.dart';
 import 'package:fushi/src/reader/reader_chrome_floating.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
+import 'package:fushi_engine/storage/path_containment.dart';
 import 'package:path/path.dart' as p;
 import 'package:fushi_engine/epub/reader_resource_host.dart' as engine_host;
 import 'package:fushi/src/reader/reader_view_mode.dart';
@@ -1535,15 +1536,12 @@ class ReaderCustomFontCss {
     Iterable<String> allowedRoots = const <String>[],
   }) {
     final String canonicalPath = p.canonicalize(fontPath);
-    final List<String> roots = allowedRoots
+    final List<PathContainment> roots = allowedRoots
         .where((String root) => root.isNotEmpty)
-        .map(p.canonicalize)
+        .map(PathContainment.local)
         .toList();
     if (roots.isNotEmpty &&
-        !roots.any(
-          (String root) =>
-              canonicalPath == root || p.isWithin(root, canonicalPath),
-        )) {
+        !roots.any((PathContainment root) => root.containsOrIs(fontPath))) {
       return null;
     }
     return canonicalPath;

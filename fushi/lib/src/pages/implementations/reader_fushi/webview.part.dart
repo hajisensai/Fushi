@@ -16,7 +16,7 @@ part of '../reader_fushi_page.dart';
 ///       （裸名可解析）。
 /// 样式/主题域（`_buildStyleTag` / `_computeStyleTag` / `_applyStylesLive` 等）被
 /// chrome / lyrics / navigation part 广泛引用，属另一域，留在主壳；本 part 通过共享
-/// 私有作用域调用它们（如 `_buildSanitizedChapterHtmlBytes` 调 `_buildStyleTag`）。
+/// 私有作用域调用它们（如 `_buildSanitizedChapterHtml` 调 `_buildStyleTag`）。
 class _ReaderResourceResponse {
   const _ReaderResourceResponse({
     required this.contentType,
@@ -254,7 +254,7 @@ extension _ReaderWebView on _ReaderFushiPageState {
     // 不会把占位页的缓存当正文发出去。字体分支没有缓存，照常读字节。
     final bool servesStyledHtml = isHtmlDocument && _settings != null;
     final Uint8List? cachedBytes = servesStyledHtml
-        ? _cachedChapterHtml(resolved)
+        ? _cachedChapterHtml(resolved)?.bytes
         : (mime == 'text/css' ? _sanitizedCssCache[resolved] : null);
     if (cachedBytes != null) {
       return _ReaderResourceResponse(
@@ -302,7 +302,7 @@ extension _ReaderWebView on _ReaderFushiPageState {
       // disk read. Here is the cold miss: sanitize + inject once and cache. The
       // cache is dropped on every style change (_invalidateStyleCache), so a
       // cached entry always carries the current styleTag.
-      data = _buildAndCacheChapterHtml(resolved, data);
+      data = _buildAndCacheChapterHtml(resolved, data).bytes;
     }
 
     // TODO-1074 (root cause B): images are immutable on disk and carry no live
@@ -421,7 +421,7 @@ extension _ReaderWebView on _ReaderFushiPageState {
     final EpubBook? book = _book;
     if (book == null || index >= book.chapters.length) return false;
     _sanitizedHtmlCache.removeWhere(
-      (EpubResolvedPath path, Uint8List _) => inChapter(path.path),
+      (EpubResolvedPath path, SanitizedChapterHtml _) => inChapter(path.path),
     );
     book.chapters[index].discardCachedHtml();
     return true;
@@ -472,8 +472,8 @@ extension _ReaderWebView on _ReaderFushiPageState {
   // BUG-270 (TODO-296 B): the LRU hit path for the sanitized + style-injected
   // chapter bytes of [filePath]. Looked up *before* any disk read (novel-17d);
   // a hit is moved to most-recently-used.
-  Uint8List? _cachedChapterHtml(EpubResolvedPath filePath) {
-    final Uint8List? cached = _sanitizedHtmlCache.remove(filePath);
+  SanitizedChapterHtml? _cachedChapterHtml(EpubResolvedPath filePath) {
+    final SanitizedChapterHtml? cached = _sanitizedHtmlCache.remove(filePath);
     if (cached != null) {
       _sanitizedHtmlCache[filePath] = cached; // bump to MRU
     }
@@ -483,11 +483,11 @@ extension _ReaderWebView on _ReaderFushiPageState {
   // BUG-270: the cold-miss path — [rawData] is the on-disk bytes the resource
   // branch read after [_cachedChapterHtml] missed; sanitize + inject once and
   // cache the result.
-  Uint8List _buildAndCacheChapterHtml(
+  SanitizedChapterHtml _buildAndCacheChapterHtml(
     EpubResolvedPath filePath,
     Uint8List rawData,
   ) {
-    final Uint8List built = _buildSanitizedChapterHtmlBytes(
+    final SanitizedChapterHtml built = _buildSanitizedChapterHtml(
       rawData,
       chapterIndex: _chapterIndexForFilePath(filePath),
     );
@@ -523,9 +523,12 @@ extension _ReaderWebView on _ReaderFushiPageState {
   // BUG-270: insert into the LRU, evicting the least-recently-used entry when
   // over the size limit. LinkedHashMap preserves insertion order; the oldest key
   // is removed first.
-  void _putChapterHtml(EpubResolvedPath filePath, Uint8List bytes) {
+  void _putChapterHtml(
+    EpubResolvedPath filePath,
+    SanitizedChapterHtml chapter,
+  ) {
     _sanitizedHtmlCache.remove(filePath);
-    _sanitizedHtmlCache[filePath] = bytes;
+    _sanitizedHtmlCache[filePath] = chapter;
     while (_sanitizedHtmlCache.length >
         _ReaderFushiPageState._kChapterHtmlCacheLimit) {
       _sanitizedHtmlCache.remove(_sanitizedHtmlCache.keys.first);
@@ -539,14 +542,15 @@ extension _ReaderWebView on _ReaderFushiPageState {
   // (UTF-8/BOM tolerant, HBK-AUDIT-118) -> normalize self-closing non-void
   // elements (BUG-079 / BUG-737) -> strip body <img> loading attrs (BUG-3533)
   // -> prepend merged leading illustrations -> inject the FOUC cloak + reader styleTag -> the
-  // final UTF-8 bytes served to the WebView.
-  Uint8List _buildSanitizedChapterHtmlBytes(
+  // final UTF-8 bytes served to the WebView, plus the chapter's coordinate map
+  // ([ChapterTextMap]) built from those very bytes in the same call.
+  SanitizedChapterHtml _buildSanitizedChapterHtml(
     Uint8List rawData, {
     int chapterIndex = -1,
   }) {
     const String hideUntilReady =
         '<style id="fushi-cloak">body{visibility:hidden!important}</style>';
-    return ReaderResourceSanitizer.buildChapterHtmlBytes(
+    return ReaderResourceSanitizer.buildChapterHtml(
       rawData,
       // 正文插图一律按浏览器默认（eager）加载（连原书自带的 loading="lazy" 也去掉，
       // BUG-3533）：分页 / 连续 / VN 的章节几何都要靠每张图的真实尺寸撑开，未加载的懒图
@@ -589,7 +593,7 @@ extension _ReaderWebView on _ReaderFushiPageState {
   // directory still points at the right files (the served text chapter's baseURI
   // would otherwise mis-resolve them); already-absolute (data:/scheme) refs pass
   // through untouched. The insertion itself happens in the native chain
-  // (ReaderResourceSanitizer.buildChapterHtmlBytes, unit-tested). Empty unless
+  // (ReaderResourceSanitizer.buildChapterHtml, unit-tested). Empty unless
   // merge is on and the chapter absorbs images.
   String _mergedChapterImagesHtml(int chapterIndex) {
     if (chapterIndex < 0) return '';
@@ -688,7 +692,7 @@ extension _ReaderWebView on _ReaderFushiPageState {
                   .contains(kLnReaderPendingChapterAttribute)) {
             return;
           }
-          final Uint8List built = _buildSanitizedChapterHtmlBytes(
+          final SanitizedChapterHtml built = _buildSanitizedChapterHtml(
             raw,
             chapterIndex: index,
           );
@@ -892,6 +896,22 @@ extension _ReaderWebView on _ReaderFushiPageState {
       seamlessChapters: seamless.active,
       seamlessChapterIndex: seamless.index,
       seamlessChapterOrder: seamless.order,
+      textMapTotals: _servedTextMapTotals(),
+    );
+  }
+
+  /// 当前文档（[_currentChapter] 的章节文件，经资源分支下发时已连同映射表进
+  /// [_sanitizedHtmlCache]）的映射表总数，交引擎 install 时对账。只认**实际下发**的那份
+  /// 条目：不在缓存里就不对账，不拿原始章节 HTML 现算（对账要比的是下发给 WebView 的 DOM）。
+  ({int studyUnits, int matchableLength})? _servedTextMapTotals() {
+    final EpubResolvedPath? path = _chapterFilePath(_currentChapter);
+    final ChapterTextMap? map = path == null
+        ? null
+        : _sanitizedHtmlCache[path]?.textMap;
+    if (map == null) return null;
+    return (
+      studyUnits: map.studyUnitCount,
+      matchableLength: map.matchableLength,
     );
   }
 
@@ -1360,7 +1380,7 @@ extension _ReaderWebView on _ReaderFushiPageState {
     return ContextMenuTrigger(
       // 右键菜单改由绑定表决定唤出键（默认仍是右键）；右键被别的动作占用时自动让位。
       onInvoke: (Offset position) => _showReaderTextContextMenu(position),
-      ladder: kReaderMouseLadder,
+      surface: ShortcutSurface.reader,
       child: keyed,
     );
   }
@@ -1651,6 +1671,17 @@ extension _ReaderWebView on _ReaderFushiPageState {
       case ReaderSelectionMenu():
         return _handleSelectionMenu(event.selection);
 
+      case ReaderTextMapMismatch():
+        // 映射表与运行时 DOM 失步：有声书 / 收藏 / 统计的坐标换算会一起错。
+        ErrorLogService.instance.log(
+          'ReaderFushi.textMap',
+          'chapter $_currentChapter (${event.traversal}): study '
+              '${event.expectedStudyUnits} vs ${event.actualStudyUnits}, '
+              'matchable ${event.expectedMatchableLength} vs '
+              '${event.actualMatchableLength}',
+        );
+        return null;
+
       // 装章 / 无缝换章那一次注入里某段脚本抛错（[ReaderInjectionBatch]）。其余段照常
       // 执行，这里只负责不吞。
       case ReaderInjectionSegmentFailed():
@@ -1785,10 +1816,10 @@ extension _ReaderWebView on _ReaderFushiPageState {
       // BUG-1426：spread 独立文档的键桥落地点。JS 侧的表由 [spreadKeyBridgeTokens] 按
       // 注册表当前绑定导出（裸 Space 除外，那条归 onSpaceKey 桥），所以这里只做
       // 「token → 动作」的反解析，解析走的是与 Flutter 焦点路径**同一个**
-      // resolveKeyboard——改键对两条路一起生效。收尾 reclaim（BUG-136 同款）。
+      // resolve——改键对两条路一起生效。收尾 reclaim（BUG-136 同款）。
       //
       // BUG-1442：反解析的 scope **不在这里硬编码**，而是由
-      // [resolveSpreadKeyBridgeAction] 从 [kSpreadBridgedActions] 自身导出并逐个试。
+      // [resolveSpreadKeyBridgeAction] 走阅读器分派计划（[ShortcutSurface.reader]）。
       case ReaderSpreadKey():
         if (_lyricsMode) return null;
         final InputBinding? binding = InputBinding.deserialize(event.token);
@@ -2145,7 +2176,7 @@ extension _ReaderWebView on _ReaderFushiPageState {
     final ShortcutAction? action = resolveMouseBindingActionForButton(
       registry: registry,
       button: button,
-      ladder: kReaderMouseLadder,
+      surface: ShortcutSurface.reader,
     );
     if (action == null) return;
     _executeShortcutAction(action);

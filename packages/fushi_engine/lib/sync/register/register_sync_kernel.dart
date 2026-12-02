@@ -22,7 +22,6 @@ library;
 
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/sync/register/register_semantics.dart';
-import 'package:fushi_engine/sync/register/register_stamp.dart';
 import 'package:meta/meta.dart';
 
 /// 一次带前置条件的远端写入的结局（BUG-4431）。

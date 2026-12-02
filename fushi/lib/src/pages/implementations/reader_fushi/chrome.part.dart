@@ -761,7 +761,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
         ? cueForPointerPayload(data.audioCuePayload!, allCues)
         : null;
     cue ??= data.matchableOffset != null
-        ? _findCueForOffset(data.matchableOffset!)
+        ? _findCueForOffset(MatchableOffset(data.matchableOffset!))
         : null;
     if (cue == null && _srtBookUid != null) {
       cue = _findCueForSentence(data.sentence);
@@ -1057,7 +1057,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
                       ),
                     )
                   : null,
-              ladder: kReaderMouseLadder,
+              surface: ShortcutSurface.reader,
               // 缩放查看本体与书架端插图册同一份（illustration_zoom_viewer.dart）。
               // 长按（移动端）= 全局图片动作面板；兄弟卷插图也有文件，同样可存。
               child: IllustrationZoomViewer(

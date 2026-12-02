@@ -17,6 +17,7 @@ import 'package:fushi_engine/epub/book_original_layout.dart';
 import 'package:fushi_engine/epub/epub_extract_root.dart';
 import 'package:fushi_engine/epub/epub_series.dart';
 import 'package:fushi_engine/epub/reader_resource_host.dart';
+import 'package:fushi_engine/storage/path_containment.dart';
 
 class EpubBook {
   EpubBook({
@@ -175,9 +176,9 @@ class EpubBook {
     );
   }
 
-  // 剥离规则与 JS isFurigana()（reader_pagination_scripts.dart）一致：两侧都丢
-  // <rt>/<rp>/<rtc> 内容、保留 ruby 基底。实现（HTML5 树构建 + 文本遍历）在 Rust：
-  // native/fushi_compute/src/parse/epub.rs。
+  // 剥离规则与阅读器 JS 的 isNonBodyText（fushi/assets/reader_engine/selection.js）一致：
+  // 两侧都丢 <rt>/<rp>/<rtc> 与 <script>/<style> 的内容、保留 ruby 基底。实现（HTML5 树
+  // 构建 + 文本遍历）在 Rust：native/fushi_compute/src/parse/epub.rs 的 is_non_body_text。
   /// Plain text of chapter at [index], with ruby annotations stripped.
   /// Used by EpubSrtMatcher and sasayaki rematch for audiobook alignment.
   String chapterPlainText(int index) {
@@ -185,8 +186,8 @@ class EpubBook {
     return _scanChapter(index, EpubScanRequest.text).text!;
   }
 
-  /// 全书搜索的坐标系文本：body 内文本节点按文档序直接拼接，只跳过 `rt` / `rp`
-  /// 子树、**不折叠空白**——与阅读器 JS `scrollToSearchMatch()` 的 TreeWalker 同一
+  /// 全书搜索的坐标系文本：body 内文本节点按文档序直接拼接，跳过 ruby 注释
+  /// `rt` / `rp` / `rtc` 与 `script` / `style` 子树（与 [chapterPlainText] 同一判据）、**不折叠空白**——与阅读器 JS `scrollToSearchMatch()` 的 TreeWalker 同一
   /// 坐标，命中偏移才能直接交给 WebView 定位。与 [chapterPlainText] 不是同一份文本。
   String chapterSearchText(int index) {
     if (index < 0 || index >= chapters.length) return '';
@@ -731,7 +732,7 @@ String? foldEpubImageKey(String path) {
   while (s.startsWith('/')) {
     s = s.substring(1);
   }
-  if (s.isEmpty || s == '.' || s == '..' || s.startsWith('../')) return null;
+  if (s.isEmpty || s == '.' || hasParentSegment(s)) return null;
   return s;
 }
 

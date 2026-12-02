@@ -28,6 +28,7 @@ import 'package:fushi_engine/tts/manga_audio/manga_audio_validate.dart'
     show mangaPayloadOcrSignature;
 import 'package:fushi_engine/utils/misc/safe_file_name.dart'
     show safeWindowsFileName;
+import 'package:fushi_engine/storage/path_containment.dart';
 import 'package:path/path.dart' as p;
 
 import 'package:fushi/src/media/audiobook/tts/cast/series_cast_resolver.dart';
@@ -444,13 +445,14 @@ Future<MangaAudioPackagePart?> _planPart({
       voices.add(voice);
     }
     final String abs = p.normalize(p.join(root, line.file));
-    if (!p.isWithin(root, abs)) {
+    final List<String>? segments = PathContainment.local(root).segmentsOf(abs);
+    if (segments == null || segments.isEmpty) {
       throw MangaAudioPackageException(
         'unsafe_path',
         '「$title」的成品清单引用了清单目录以外的音频：${line.file}',
       );
     }
-    final String rel = p.posix.joinAll(p.split(p.relative(abs, from: root)));
+    final String rel = p.posix.joinAll(segments);
     if (!await File(abs).exists()) {
       missing.add(abs);
       continue;

@@ -19,8 +19,8 @@ import 'package:fushi/src/leaderboard/leaderboard_service.dart'
     show kLeaderboardDefaultBaseUrl;
 import 'package:fushi/src/updates/local_update_notifier.dart'
     show kUpdateNotificationChannelId;
-import 'package:fushi/src/utils/misc/channel_constants.dart';
 import 'package:fushi_engine/feedback/feedback_models.dart';
+import 'package:fushi_platform/fushi_channels.dart';
 
 import '../helpers/source_guard.dart' show maskComments;
 
@@ -160,14 +160,8 @@ void main() {
       'app.fushi.reader/feedback_reply_work',
     );
     expect(
-      _read(
-        'android/app/src/main/java/app/fushi/reader/constants/ChannelNames.java',
-      ),
-      contains('FEEDBACK_REPLY_WORK = PREFIX + "/feedback_reply_work"'),
-    );
-    expect(
       _read('android/app/src/main/java/app/fushi/reader/MainActivity.java'),
-      contains('FeedbackReplyWorkChannel.registerWith('),
+      contains('FeedbackReplyWorkChannel.handler('),
     );
     // 原生 Worker 本身不碰 Flutter 引擎（这正是本次修复的全部意义）。判代码不判注释：
     // 类注释里正是在解释「旧实现用 FlutterEngine(applicationContext) 起后台引擎」。

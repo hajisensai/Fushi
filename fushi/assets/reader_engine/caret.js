@@ -99,7 +99,9 @@ window.fushiCaret = {
     if (window.fushiSelection && typeof window.fushiSelection.createWalker === 'function') {
       return window.fushiSelection.createWalker(document.body); // rejects furigana
     }
-    return document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT, null);
+    // 词典弹窗文档（ReaderCaretScripts 也注入那里）没有 fushiSelection，弹窗正文没有「非正文」可分。
+    return document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT,
+      null /* reader-walker-exempt: dictionary popup document, no fushiSelection */);
   },
   _charRect: function(node, offset) {
     var len = this._charLen(node.textContent, offset);

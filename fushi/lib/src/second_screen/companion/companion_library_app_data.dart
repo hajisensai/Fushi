@@ -71,7 +71,7 @@ import 'package:fushi/src/utils/misc/dashboard_server_continue_feed.dart'
 import 'package:fushi/src/utils/net/app_http_image.dart'
     show AppImageCacheManager;
 import 'package:fushi_audio/fushi_audio.dart'
-    show ReaderPosition, ReaderPositionRepository, SrtBook;
+    show ReaderPosition, ReaderProgressStore, SrtBook;
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart' show JapaneseLanguage;
 import 'package:fushi_engine/media/video/library/video_library_projection.dart';
@@ -80,7 +80,8 @@ import 'package:fushi_engine/media/audiobook/audiobookshelf/audiobookshelf_model
 import 'package:fushi_engine/media/video/m3u8_playlist.dart'
     show playlistEpisodeCount;
 import 'package:fushi_engine/media/video/video_book_repository.dart';
-import 'package:fushi_engine/stats/stat_facts.dart' show loadStatFacts;
+import 'package:fushi_engine/stats/stat_facts.dart'
+    show loadStatFacts, loadStatRecency;
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 
@@ -342,9 +343,11 @@ class AppCompanionLibraryData implements CompanionLibraryData {
       _db,
       books: books,
     );
-    final Map<String, int> watchedAt = await _db.getLatestStudyEndAtByMedia(
+    // 最近观看：共享事实面上的唯一投影（与视频页 / 首页同一份口径）。
+    final Map<String, int> watchedAt = (await loadStatRecency(
+      _db,
       kActivityMediaVideo,
-    );
+    )).byKey;
     final Map<String, VideoFileSpecRow> specs = await _db.videoFileSpecsByPath(
       <String>[for (final VideoBookRow v in books) v.videoPath],
     );
@@ -938,7 +941,7 @@ class AppCompanionLibraryData implements CompanionLibraryData {
         : OnlineMangaLibraryEntry.tryParse(row.sourceMetadata);
     final ReaderPosition? position = row == null || row.uid.isEmpty
         ? null
-        : await ReaderPositionRepository(_db).findByBookUid(row.uid);
+        : await ReaderProgressStore(_db).findByBookUid(row.uid);
     final List<CompanionEntrySource> entries;
     final CompanionEntriesKind? entriesKind;
     if (online != null) {

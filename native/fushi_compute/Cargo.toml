@@ -97,3 +97,6 @@ strip = false
 [dev-dependencies]
 # 单元测试用假的 `Dart_PostCObject`（dart_port::testing）。
 fushi_ffi_core = { path = "../fushi_ffi_core", features = ["testing"] }
+# parse::epub 测试按 JSON 读共享夹具 test/js/fixtures/chapter_text_map_cases.json（只在测试里用，
+# 不进产物）。MIT OR Apache-2.0。
+serde_json = "1"

@@ -9,12 +9,9 @@ import 'dart:io';
 
 import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
-import 'package:flutter/services.dart' show EventChannel;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/media/music/apple_music/apple_music_native_bridge.dart'
-    show kAppleMusicNativeEventChannel;
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/pages/implementations/music/music_track_list.dart'
@@ -22,6 +19,7 @@ import 'package:fushi/src/pages/implementations/music/music_track_list.dart'
 import 'package:fushi/src/utils/components/fushi_masthead_scaffold.dart'
     show FushiMastheadHeader;
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_platform/fushi_channels.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../helpers/test_platform_services.dart';
@@ -52,7 +50,7 @@ void main() {
   setUp(() {
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockStreamHandler(
-          const EventChannel(kAppleMusicNativeEventChannel),
+          FushiChannels.appleMusicEvents,
           MockStreamHandler.inline(
             onListen: (Object? _, MockStreamHandlerEventSink __) {},
           ),
@@ -60,10 +58,7 @@ void main() {
   });
   tearDown(() {
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-        .setMockStreamHandler(
-          const EventChannel(kAppleMusicNativeEventChannel),
-          null,
-        );
+        .setMockStreamHandler(FushiChannels.appleMusicEvents, null);
   });
 
   testWidgets('已移除的曲目：提示与第一行曲目都排在页头下沿之下', (WidgetTester tester) async {

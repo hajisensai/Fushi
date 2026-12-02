@@ -56,7 +56,7 @@ import 'package:fushi/src/media/video/video_exit_flush.dart';
 ///
 /// 与 EPUB 的 [ReaderFushiPage] 平行：那边是 WebView + JS 选区 + 章内字符偏移，这边是
 /// pdfrx（PDFium）+ 字符级 `charRects` + **页码**。两者最终汇到同一批共享设施：
-/// [BaseSourcePageState.searchDictionaryResult]（查词弹窗/朗读）、[ReaderPositionRepository]
+/// [BaseSourcePageState.searchDictionaryResult]（查词弹窗/朗读）、[ReaderProgressStore]
 /// （阅读位置）、[StudyClock]（时长统计）、[AnkiMiningContext]（制卡）。
 ///
 /// PDF 绝对路径由 `EpubBooks` 行经 `bookMainFilePath` 还原（唯一真相源，不自拼）。
@@ -116,6 +116,10 @@ class _ReaderPdfPageState extends BaseSourcePageState<ReaderPdfPage>
   /// 书行缺失或旧行无 uid——相关读写跳过，不拿 bookKey 兜底写孤儿行。
   String? _bookUid;
   int _restorePageIndex = 0;
+
+  /// 本页在进度仓里的写口（[_bookUid] 解析出来后开）。位置只经它落库；别的写者
+  /// （互联 / 云同步）落进来时按同一条裁决决定要不要跟过去（[_onExternalLanding]）。
+  ReaderProgressSession? _progressSession;
 
   /// 当前页（0-based）。pdfrx 的 `pageNumber` 是 1-based，落库统一 0-based
   /// （与 `ReaderPositions.sectionIndex` 的 EPUB 章 index 口径一致）。
@@ -223,6 +227,7 @@ class _ReaderPdfPageState extends BaseSourcePageState<ReaderPdfPage>
     readerSessionRemotes.unregister(_sessionRemote);
     WidgetsBinding.instance.removeObserver(this);
     _saveDebounce?.cancel();
+    unawaited(_progressSession?.close());
     // 有声书：解绑本页回调（会话可能比本页活得久，后台续播）；没开「退出后续播」
     // 时一并停掉。正常退出已在 onSourcePagePop 停过，这里是硬拆栈的兜底，二次 stop
     // 对已清空的会话是 no-op。
@@ -291,9 +296,20 @@ class _ReaderPdfPageState extends BaseSourcePageState<ReaderPdfPage>
     _bookUid = row.uid.isEmpty ? null : row.uid;
 
     // 读回已保存页码（sectionIndex = 0-based 页）。越界守卫按总页数。
-    final ReaderPosition? saved = _bookUid == null
+    final String? bookUid = _bookUid;
+    final ReaderProgressStore store = ReaderProgressStore(db);
+    final ReaderPosition? saved = bookUid == null
         ? null
-        : await ReaderPositionRepository(db).findByBookUid(_bookUid!);
+        : await store.findByBookUid(bookUid);
+    if (bookUid != null) {
+      unawaited(_progressSession?.close());
+      _progressSession = store.openSession(
+        bookUid,
+        opened: saved,
+        anchorOf: (ReaderPosition _) => _pageAnchor,
+        onExternalLanding: _onExternalLanding,
+      );
+    }
     if (saved != null &&
         saved.sectionIndex >= 0 &&
         saved.sectionIndex < row.chapterCount) {
@@ -360,21 +376,46 @@ class _ReaderPdfPageState extends BaseSourcePageState<ReaderPdfPage>
   /// Tracking was told this session that the PDF was finished.
   bool _trackingReportedEnd = false;
 
+  /// 别的写者落到本书的位置：按进度仓的同一条裁决，本页没翻过（还停在会话最后看见
+  /// 的那一页）就跟过去；翻过就保持，下一次落库按同一规则胜出。
+  void _onExternalLanding(ReaderPosition landed) {
+    final ReaderProgressSession? session = _progressSession;
+    if (session == null || !mounted) return;
+    final ReaderSessionVerdict verdict = session.reconcile(
+      landed,
+      sectionIndex: _currentPageIndex,
+      normCharOffset: 0,
+      charAnchor: _pageAnchor,
+    );
+    if (verdict != ReaderSessionVerdict.keepCurrent) return;
+    final int pageCount = _bookRow?.chapterCount ?? 0;
+    if (landed.sectionIndex < 0 || landed.sectionIndex >= pageCount) return;
+    session.follow(landed);
+    _lastSavedPageIndex = landed.sectionIndex;
+    if (_pdfController.isReady) {
+      unawaited(_pdfController.goToPage(pageNumber: landed.sectionIndex + 1));
+    } else {
+      _restorePageIndex = landed.sectionIndex;
+      _currentPageIndex = landed.sectionIndex;
+    }
+  }
+
+  /// PDF 无章内字符偏移：精确锚恒 0。库里任何一行（别的写者写的无锚行也一样）在 PDF
+  /// 的坐标里都是这个锚（会话的 anchorOf），落库与外部落地的裁决用同一个完整位置。
+  static const ReaderCharAnchor _pageAnchor = ReaderCharAnchor.exact(0);
+
   Future<void> _persistPosition(int pageIndex) async {
     _lastSavedPageIndex = pageIndex;
     final FushiDatabase db = appModel.database;
     // v82：uid 缺失时只跳过位置写入（不拿 bookKey 兜底造孤儿行）；下方「已读完」
     // 标记走 bookKey 键的 epub_books 表，照常执行。
-    final String? bookUid = _bookUid;
-    if (bookUid != null) {
+    final ReaderProgressSession? session = _progressSession;
+    if (session != null) {
       try {
-        await ReaderPositionRepository(db).save(
-          bookUid: bookUid,
+        await session.commit(
           sectionIndex: pageIndex,
           normCharOffset: 0,
-          // PDF 无章内字符偏移。**必须显式传值**（传 null 会掉进 EPUB 专用的
-          // 「跨 section 精确锚失效」启发式）。
-          charOffset: 0,
+          charAnchor: _pageAnchor,
         );
       } catch (e, stack) {
         ErrorLogService.instance.log(

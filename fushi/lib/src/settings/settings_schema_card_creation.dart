@@ -13,12 +13,11 @@ import 'package:fushi/src/settings/settings_schema_models.dart'
     show buildMiningTtsFallbackSection;
 import 'package:fushi/src/sync/sync_settings_schema.dart'
     show buildMineToServerItems;
-import 'package:fushi/src/models/module_id.dart';
-import 'package:fushi_engine/srs/srs_mining_target.dart';
 import 'package:fushi/src/srs/srs_providers.dart'
-    show srsMiningToReviewProvider;
+    show miningDestinationProvider;
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/platform/host_platform.dart';
+import 'package:fushi_engine/mining/mining_destination.dart';
 
 SettingsDestination buildCardCreationDestination() {
   return SettingsDestination(
@@ -589,12 +588,17 @@ SettingsDestination _buildAnkiPanel(AnkiSettingsPanel panel, String title) {
 }
 
 /// 制卡此刻发往 Fushi 复习：只作用于 Anki 发送链路的项不显示、不进搜索索引。
-/// 与正文 [AnkiSettingsBody] 的 [srsMiningToReviewProvider] 同一判据，但直接读
-/// [SettingsContext.appModel]（宿主 watch 着它，目标一改就重建；搜索索引在没有
-/// 平台服务装配的宿主里也能求值）。
+/// 与正文 [AnkiSettingsBody] 的 [miningDestinationProvider] 同一来源
+/// （[AppModel.miningDestination]），但直接读 [SettingsContext.appModel]（宿主 watch 着它，
+/// 目标一改就重建；搜索索引在没有平台服务装配的宿主里也能求值）。
 bool _toReview(SettingsContext c) =>
-    c.appModel.moduleVisibility.isEnabled(ModuleId.srs) &&
-    c.appModel.srsMiningTarget == SrsMiningTarget.srs;
+    cardCreationHidesAnkiOnlyItems(c.appModel.miningDestination);
+
+/// 设置 › 制卡里只作用于 Anki 发送链路的项是否隐藏：只在卡真落进**本机**复习时
+/// （[MiningDestination.landsInLocalReview]）。转发给已配对设备时本机 Anki 仍是开关关闭后的
+/// 落点、也是配置类方法的委派对象，Anki 专属项照常显示。
+bool cardCreationHidesAnkiOnlyItems(MiningDestination destination) =>
+    destination.landsInLocalReview;
 
 /// 只作用于 Anki 的项：目标为 Fushi 复习时隐藏，否则再看 [inner]（默认恒可见）。
 SettingsVisibility _ankiOnly([SettingsVisibility? inner]) =>

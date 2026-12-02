@@ -64,7 +64,7 @@ AdvancedMiningDeckSection buildSrsAdvancedMiningDeckSection(
 
 /// 开窗函数用：按当前挖词目标组装卡组分区。
 ///
-/// * 目标是 Fushi 复习（[srsMiningToReviewProvider]）：列复习牌组，「同时设为默认卡组」
+/// * 卡落进本机 Fushi 复习（[miningDestinationProvider]）：列复习牌组，「同时设为默认卡组」
 ///   写复习的挖词牌组（[AppModel.setSrsMiningDeckId]，与设置页同一条持久化路径）。
 /// * 否则读当前 Anki 设置。「同时设为默认卡组」走 [AnkiViewModel.selectDeck]（与设置页
 ///   同一条持久化路径，id + 名字一起写）。
@@ -73,7 +73,7 @@ AdvancedMiningDeckSection buildSrsAdvancedMiningDeckSection(
 Future<AdvancedMiningDeckSection> loadAdvancedMiningDeckSection(
   WidgetRef ref,
 ) async {
-  if (ref.read(srsMiningToReviewProvider)) {
+  if (ref.read(miningDestinationProvider).landsInLocalReview) {
     final SrsMiningChoices? choices = await ref.read(
       srsMiningChoicesProvider.future,
     );

@@ -828,6 +828,14 @@ jobs:
       with:
         from-artifact: host-test-libs-linux-x64
 
+    # pre_push_check 从仓库根跑 `dart run packages/fushi_lints/tool/gate.dart --list-mounts`
+    # 列单独分析的包：fushi_lints 不在根 workspace 里（原因见 tool/pub_get_standalone.sh），
+    # 上面 fushi/ 下的 pub get 解析不到它，不先解析就 `Couldn't resolve the package
+    # 'fushi_lints'`，一条受影响测试都不跑。
+    - name: Resolve the standalone packages
+      shell: bash
+      run: bash tool/pub_get_standalone.sh --enforce-lockfile
+
     # 改动清单取 PR 自己的 diff（与 plan 同一个接口），不取 merge commit 对 base 的 diff：
     # 后者在 base 前进后会把别人的合并算成「我的改动」。
     - name: Run affected tests (guards + direct importers of the changed files)
