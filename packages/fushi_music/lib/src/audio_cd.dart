@@ -208,12 +208,18 @@ AudioCdInfo decodeAudioCdInfo(Uint8List bytes) {
 class AudioCdReader {
   AudioCdReader._(FushiMusic lib) : _lib = lib {
     try {
-      _list = lib.library.lookupFunction<_ListDrivesC, _ListDrivesDart>(
+      _list = NativeFn(
         'ffm_cd_list_drives',
+        (String s) =>
+            lib.library.lookupFunction<_ListDrivesC, _ListDrivesDart>(s),
       );
-      _read = lib.library.lookupFunction<_ReadC, _ReadDart>('ffm_cd_read');
-      _fromRaw = lib.library.lookupFunction<_FromRawC, _FromRawDart>(
+      _read = NativeFn(
+        'ffm_cd_read',
+        (String s) => lib.library.lookupFunction<_ReadC, _ReadDart>(s),
+      );
+      _fromRaw = NativeFn(
         'ffm_cd_info_from_raw',
+        (String s) => lib.library.lookupFunction<_FromRawC, _FromRawDart>(s),
       );
     } on ArgumentError catch (e) {
       throw lib.missingSymbols('audio CD', e);
@@ -221,9 +227,9 @@ class AudioCdReader {
   }
 
   final FushiMusic _lib;
-  late final _ListDrivesDart _list;
-  late final _ReadDart _read;
-  late final _FromRawDart _fromRaw;
+  late final NativeFn<_ListDrivesDart> _list;
+  late final NativeFn<_ReadDart> _read;
+  late final NativeFn<_FromRawDart> _fromRaw;
 
   static AudioCdReader? _instance;
 
@@ -248,7 +254,7 @@ class AudioCdReader {
     final Pointer<Pointer<Uint8>> outPtr = calloc<Pointer<Uint8>>();
     final Pointer<Size> outLen = calloc<Size>();
     try {
-      _lib.calls.check('ffm_cd_list_drives', _list(outPtr, outLen));
+      _lib.calls.check(_list, (f) => f(outPtr, outLen));
       final Uint8List bytes = _take(outPtr, outLen);
       final ByteData v = ByteData.sublistView(bytes);
       int at = 0;
@@ -277,8 +283,8 @@ class AudioCdReader {
     try {
       input.asTypedListOutOfLine(path.length).setAll(0, path);
       final NativeCallException? failed = _lib.calls.failure(
-        'ffm_cd_read',
-        _read(input, path.length, outPtr, outLen),
+        _read,
+        (f) => f(input, path.length, outPtr, outLen),
       );
       if (failed != null) {
         throw AudioCdReadException(device, failed.status, failed.error);
@@ -303,8 +309,8 @@ class AudioCdReader {
       a.asTypedListOutOfLine(toc.length).setAll(0, toc);
       b.asTypedListOutOfLine(text.length).setAll(0, text);
       final NativeCallException? failed = _lib.calls.failure(
-        'ffm_cd_info_from_raw',
-        _fromRaw(a, toc.length, b, text.length, outPtr, outLen),
+        _fromRaw,
+        (f) => f(a, toc.length, b, text.length, outPtr, outLen),
       );
       if (failed != null) throw FormatException('not a valid CD TOC: $failed');
       return decodeAudioCdInfo(_take(outPtr, outLen));

@@ -8,7 +8,7 @@ export 'package:fushi_ffi_view/native_library.dart'
 
 /// 全库同一套返回码与报错约定（packages/fushi_ffi_view）。
 export 'package:fushi_ffi_view/native_call.dart'
-    show FfiStatus, NativeCallException, NativeCalls, NativeError;
+    show FfiStatus, NativeCallException, NativeCalls, NativeError, NativeFn;
 
 /// 环境变量：显式指定原生库绝对路径（测试 / harness / 手工部署）。
 const String kFushiComputeLibEnv = 'FUSHI_COMPUTE_LIB';

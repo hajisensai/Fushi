@@ -291,7 +291,7 @@ abstract final class WebArticleExtractor {
         ffi.Pointer<ffi.Uint8> u,
         int ul,
         ffi.Pointer<ffi.Size> out,
-      ) => l.bindings.fwc_article_extract(h, hl, u, ul, out),
+      ) => l.bindings.fwc_article_extract.fn(h, hl, u, ul, out),
     );
     final ({Map<String, Object?> header, String body}) parts = _splitFrame(
       frame,
@@ -308,7 +308,7 @@ abstract final class WebArticleExtractor {
       u.asTypedListOutOfLine(encoded.length).setAll(0, encoded);
       final Uint8List? bytes = lib.takeBytes(
         (ffi.Pointer<ffi.Size> out) =>
-            lib.bindings.fwc_article_work_key(u, encoded.length, out),
+            lib.bindings.fwc_article_work_key.fn(u, encoded.length, out),
       );
       return bytes == null ? null : utf8.decode(bytes);
     } finally {
@@ -396,8 +396,10 @@ class WebNovelSession implements ffi.Finalizable {
     );
     try {
       p.asTypedListOutOfLine(bytes.length).setAll(0, bytes);
-      final ffi.Pointer<FwcNovelSession> handle = lib.bindings
-          .fwc_novel_session_open(p, bytes.length);
+      final ffi.Pointer<FwcNovelSession> handle = lib
+          .bindings
+          .fwc_novel_session_open
+          .fn(p, bytes.length);
       if (handle == ffi.nullptr) {
         throw FormatException(lib.lastError() ?? 'bad web novel snapshot');
       }
@@ -414,7 +416,7 @@ class WebNovelSession implements ffi.Finalizable {
       _finalizers.putIfAbsent(
         lib,
         () => ffi.NativeFinalizer(
-          lib.bindings.fwc_novel_session_close_ptr.cast(),
+          lib.bindings.fwc_novel_session_close_ptr.fn.cast(),
         ),
       );
 
@@ -449,7 +451,7 @@ class WebNovelSession implements ffi.Finalizable {
           ffi.Pointer<ffi.Uint8> u,
           int ul,
           ffi.Pointer<ffi.Size> out,
-        ) => l.bindings.fwc_novel_session_ingest(
+        ) => l.bindings.fwc_novel_session_ingest.fn(
           ffi.Pointer<FwcNovelSession>.fromAddress(session),
           h,
           hl,
@@ -483,7 +485,7 @@ class WebNovelSession implements ffi.Finalizable {
   WebNovelSnapshot snapshot() {
     final Uint8List? bytes = _library.takeBytes(
       (ffi.Pointer<ffi.Size> out) =>
-          _library.bindings.fwc_novel_session_snapshot(_live, out),
+          _library.bindings.fwc_novel_session_snapshot.fn(_live, out),
     );
     if (bytes == null) {
       throw StateError(_library.lastError() ?? 'snapshot failed');
@@ -501,7 +503,7 @@ class WebNovelSession implements ffi.Finalizable {
   void _release() {
     if (_handle == ffi.nullptr) return;
     _finalizerFor(_library).detach(this);
-    _library.bindings.fwc_novel_session_close(_handle);
+    _library.bindings.fwc_novel_session_close.fn(_handle);
     _handle = ffi.nullptr;
   }
 }
