@@ -98,6 +98,26 @@ class SchedPeakStore {
     }
   }
 
+  /// Replaces the file with [content] at once (readers see the old file or
+  /// the new one, never half of it): written next to it, then renamed over
+  /// it. A rename that fails (Windows: a reader holds the file open) takes
+  /// its temporary file with it before the failure goes on -- one left
+  /// behind per failed attempt piled up in the heavy directory.
+  void _replace(String content) {
+    final File tmp = File('${file.path}.$pid.tmp');
+    try {
+      tmp.writeAsStringSync(content, flush: true);
+      tmp.renameSync(file.path);
+    } on FileSystemException {
+      try {
+        tmp.deleteSync();
+      } on FileSystemException {
+        // Never written, or already gone.
+      }
+      rethrow;
+    }
+  }
+
   /// Starts the file from the journals of the daemons of this machine when
   /// there is none yet: [journals] (every <stateDir>/tasks.jsonl), the
   /// measured remote batches of [window] in them, oldest first. Once: a
@@ -129,9 +149,7 @@ class SchedPeakStore {
             ),
           );
         }
-        final File tmp = File('${file.path}.$pid.tmp')
-          ..writeAsStringSync(b.toString(), flush: true);
-        tmp.renameSync(file.path);
+        _replace(b.toString());
       });
     } on FileSystemException {
       // Without the file every daemon books by priors until it has one.
@@ -150,12 +168,7 @@ class SchedPeakStore {
         if (file.lengthSync() <= kSchedPeaksMaxBytes) return;
         final String all = file.readAsStringSync();
         final int cut = all.indexOf('\n', all.length ~/ 2);
-        final File tmp = File('${file.path}.$pid.tmp')
-          ..writeAsStringSync(
-            cut < 0 ? '' : all.substring(cut + 1),
-            flush: true,
-          );
-        tmp.renameSync(file.path);
+        _replace(cut < 0 ? '' : all.substring(cut + 1));
       });
     } on FileSystemException {
       // A measurement lost is a prior kept longer.
@@ -176,12 +189,18 @@ class SchedPeakStore {
       modified: st.modified,
     );
     if (_seen == now) return null;
-    final List<String> lines;
+    final String text;
     try {
-      lines = file.readAsLinesSync();
+      text = file.readAsStringSync();
     } on FileSystemException {
       return null;
     }
+    // Readers take no lock: an append in progress can show as a last line
+    // without its newline. Only lines that end are read; the size the rest
+    // of it adds makes the next call read the file again, line and all.
+    final List<String> lines = const LineSplitter().convert(
+      text.substring(0, text.lastIndexOf('\n') + 1),
+    );
     _seen = now;
     final int from = DateTime.now().subtract(window).microsecondsSinceEpoch;
     final List<SchedPeak> out = <SchedPeak>[];

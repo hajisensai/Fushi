@@ -1,0 +1,416 @@
+// The processes a tool starts for one step (a scheduler batch on this
+// machine, a heavy run's command, a native library preparation), each tied
+// to everything it starts in turn, so that nothing it leaves behind outlives
+// it -- also when it ends by itself:
+//
+//   * Windows: each in a Job Object of its own (heavy_job.dart HeavyStepJob:
+//     kill-on-close; with the step's memory ceiling when it has one).
+//   * POSIX (macOS, Linux): each in a process group of its own, started
+//     through perl (`setpgrp(0, 0)`, then exec of the command: the group's id
+//     is the process's pid). Ending one sends the whole group SIGTERM, gives
+//     it [kStepTermGrace], then SIGKILL.
+//
+// Why: a `flutter test` started with a plain Process.start on macOS exits
+// before its flutter_tester children at times; those were adopted by init and
+// stayed for good (2026-12-02, about ten of 0.6-1.2 GB each on self-mac).
+// Killing "the tree" only reached what was still a descendant at that
+// moment, and nothing was collected after a normal end at all.
+//
+// perl rather than setsid(1): macOS has no setsid command, and perl is part
+// of every macOS and mainstream Linux install. Where perl is missing a POSIX
+// step does not start (ProcessException, [stepProcessesUnavailable] says
+// why): never silently without a group.
+//
+// A process in a group of its own no longer gets the terminal's Ctrl-C (that
+// goes to the foreground group, this tool's): while any group lives, SIGINT /
+// SIGTERM / SIGHUP to this tool end every group first and then the tool
+// (exit 128 + the signal), as the terminal's signal used to end them.
+// Tools that exit() on their own while steps run call
+// [endEveryStepProcessNow] first. The groups ignore SIGTTOU / SIGTTIN, so a
+// command that sets terminal modes from what is now a background group is
+// not stopped for it.
+import 'dart:async';
+import 'dart:io';
+
+import 'heavy_job.dart' show HeavyStepJob;
+import 'suite_load_stall.dart' show killProcessTree;
+
+/// How long a POSIX group gets between SIGTERM and SIGKILL.
+const Duration kStepTermGrace = Duration(seconds: 5);
+
+const Duration _kStepPoll = Duration(milliseconds: 100);
+
+/// What perl runs: a group of its own, terminal stops ignored, then the
+/// command ($ARGV[0] the file, the rest its argv). A command that cannot be
+/// executed exits 127, as a shell's does.
+const String _kPerlGroup =
+    r"$SIG{TTOU} = 'IGNORE'; $SIG{TTIN} = 'IGNORE'; "
+    r'setpgrp(0, 0) or die "fushi step: setpgrp: $!\n"; '
+    r'my $file = shift @ARGV; '
+    r'exec {$file} @ARGV; '
+    r'print STDERR "fushi step: cannot run $file: $!\n"; exit 127;';
+
+/// Why this machine cannot start step processes, or null when it can
+/// (POSIX: perl not found on PATH).
+String? stepProcessesUnavailable() {
+  if (Platform.isWindows) return null;
+  if (_posixPerl != null) return null;
+  return 'process groups for heavy steps need perl on PATH (none found in '
+      '${Platform.environment['PATH']}); install perl';
+}
+
+/// perl, looked up once on this tool's PATH.
+final String? _posixPerl = Platform.isWindows
+    ? null
+    : _resolvePosix('perl', null, Platform.environment) ??
+          (File('/usr/bin/perl').existsSync() ? '/usr/bin/perl' : null);
+
+/// [exe] as execvp would find it with [environment]'s PATH, or null.
+String? _resolvePosix(
+  String exe,
+  String? workingDirectory,
+  Map<String, String> environment,
+) {
+  bool runnable(String path) {
+    final FileStat st = FileStat.statSync(path);
+    return st.type == FileSystemEntityType.file && st.mode & 0x49 != 0;
+  }
+
+  if (exe.contains('/')) {
+    final String path = exe.startsWith('/')
+        ? exe
+        : '${workingDirectory ?? Directory.current.path}/$exe';
+    return runnable(path) ? path : null;
+  }
+  for (final String dir in (environment['PATH'] ?? '/usr/bin:/bin').split(
+    ':',
+  )) {
+    final String base = dir.isEmpty
+        ? (workingDirectory ?? Directory.current.path)
+        : dir;
+    final String path = '$base/$exe';
+    if (runnable(path)) return path;
+  }
+  return null;
+}
+
+/// Ends every step process of this tool still running, at once and
+/// synchronously (POSIX: SIGTERM, the grace, SIGKILL): for a tool about to
+/// exit() while steps run.
+void endEveryStepProcessNow() {
+  for (final _Unit u in <_Unit>[..._live]) {
+    u.endNow();
+  }
+}
+
+final Set<_Unit> _live = <_Unit>{};
+List<StreamSubscription<ProcessSignal>>? _signalWatch;
+
+void _track(_Unit u) {
+  _live.add(u);
+  if (Platform.isWindows || _signalWatch != null) return;
+  _signalWatch = <StreamSubscription<ProcessSignal>>[
+    for (final ProcessSignal s in <ProcessSignal>[
+      ProcessSignal.sigint,
+      ProcessSignal.sigterm,
+      ProcessSignal.sighup,
+    ])
+      s.watch().listen((ProcessSignal got) {
+        endEveryStepProcessNow();
+        exit(128 + got.signalNumber);
+      }),
+  ];
+}
+
+void _untrack(_Unit u) {
+  _live.remove(u);
+  if (_live.isNotEmpty) return;
+  final List<StreamSubscription<ProcessSignal>>? w = _signalWatch;
+  _signalWatch = null;
+  if (w != null) {
+    for (final StreamSubscription<ProcessSignal> s in w) {
+      unawaited(s.cancel());
+    }
+  }
+}
+
+/// The processes of one step. Every [start] puts its process (and all it
+/// starts) in a unit of its own -- a Job Object on Windows, a process group
+/// on POSIX -- which [end] ends whole: after a timeout, a cancel, and after
+/// the process exited by itself (what it left behind).
+class StepProcesses {
+  /// [capMb]: the memory ceiling of each process's tree (Windows; null:
+  /// none, and none under CI / FUSHI_HEAVY=off either).
+  StepProcesses({this.capMb});
+
+  final int? capMb;
+
+  final Map<int, _Unit> _units = <int, _Unit>{};
+  Duration? _retiredCpu;
+  int? _retiredPeak;
+  bool _closed = false;
+
+  /// Starts [executable] in a unit of its own. [shellOnWindows]: through
+  /// cmd.exe on Windows (flutter.bat); POSIX starts the file itself. Throws
+  /// [ProcessException] when it cannot start (POSIX: also without perl).
+  Future<Process> start(
+    String executable,
+    List<String> arguments, {
+    String? workingDirectory,
+    Map<String, String>? environment,
+    bool includeParentEnvironment = true,
+    bool shellOnWindows = false,
+    ProcessStartMode mode = ProcessStartMode.normal,
+  }) async {
+    if (_closed) throw StateError('StepProcesses used after close()');
+    final _Unit u = Platform.isWindows
+        ? await _WindowsUnit.start(
+            capMb,
+            executable,
+            arguments,
+            workingDirectory: workingDirectory,
+            environment: environment,
+            includeParentEnvironment: includeParentEnvironment,
+            shell: shellOnWindows,
+            mode: mode,
+          )
+        : await _PosixUnit.start(
+            executable,
+            arguments,
+            workingDirectory: workingDirectory,
+            environment: environment,
+            includeParentEnvironment: includeParentEnvironment,
+            mode: mode,
+          );
+    _units[u.process.pid] = u;
+    _track(u);
+    return u.process;
+  }
+
+  /// Ends [process] with everything it started that still runs; after it
+  /// exited by itself, what it left behind. Completes once they are gone
+  /// (POSIX: SIGTERM, [kStepTermGrace], SIGKILL). Safe to call again.
+  Future<void> end(Process process) async {
+    final _Unit? u = _units[process.pid];
+    if (u == null || u.process != process) return;
+    await u.end();
+    if (_units[process.pid] != u) return;
+    _units.remove(process.pid);
+    final Duration? cpu = u.cpuTime();
+    if (cpu != null) _retiredCpu = (_retiredCpu ?? Duration.zero) + cpu;
+    final int? peak = u.peakMb();
+    if (peak != null && (_retiredPeak == null || peak > _retiredPeak!)) {
+      _retiredPeak = peak;
+    }
+    u.release();
+    _untrack(u);
+  }
+
+  /// Ends every process of the step ([end]).
+  Future<void> endAll() => Future.wait(<Future<void>>[
+    for (final _Unit u in <_Unit>[..._units.values]) end(u.process),
+  ]);
+
+  /// Ends every process and releases the units; [start] refuses after it.
+  Future<void> close() async {
+    _closed = true;
+    await endAll();
+  }
+
+  /// Reads the CPU time (user + kernel) the step's processes and all they
+  /// started used so far, those that ended included; null where the OS
+  /// does not keep it for a tree (POSIX).
+  Duration? Function()? get cpuTime => Platform.isWindows ? _cpuTime : null;
+
+  Duration? _cpuTime() {
+    Duration? sum = _retiredCpu;
+    for (final _Unit u in _units.values) {
+      final Duration? c = u.cpuTime();
+      if (c != null) sum = (sum ?? Duration.zero) + c;
+    }
+    return sum;
+  }
+
+  /// The highest committed memory one process tree of the step reached, in
+  /// MB; null where the OS does not say (POSIX).
+  int? peakMb() {
+    int? peak = _retiredPeak;
+    for (final _Unit u in _units.values) {
+      final int? p = u.peakMb();
+      if (p != null && (peak == null || p > peak)) peak = p;
+    }
+    return peak;
+  }
+}
+
+abstract class _Unit {
+  _Unit(this.process) {
+    unawaited(process.exitCode.then((_) => exited = true));
+  }
+
+  final Process process;
+  bool exited = false;
+  Future<void>? _ending;
+
+  Future<void> end() => _ending ??= endOnce();
+
+  Future<void> endOnce();
+
+  void endNow();
+
+  Duration? cpuTime() => null;
+
+  int? peakMb() => null;
+
+  void release() {}
+}
+
+class _WindowsUnit extends _Unit {
+  _WindowsUnit(super.process, this.job);
+
+  final HeavyStepJob? job;
+
+  static Future<_WindowsUnit> start(
+    int? capMb,
+    String executable,
+    List<String> arguments, {
+    required String? workingDirectory,
+    required Map<String, String>? environment,
+    required bool includeParentEnvironment,
+    required bool shell,
+    required ProcessStartMode mode,
+  }) async {
+    final HeavyStepJob? job =
+        (capMb != null ? HeavyStepJob.open(capMb) : null) ??
+        HeavyStepJob.openUncapped();
+    final Process p;
+    try {
+      p = await Process.start(
+        executable,
+        arguments,
+        workingDirectory: workingDirectory,
+        environment: environment,
+        includeParentEnvironment: includeParentEnvironment,
+        runInShell: shell,
+        mode: mode,
+      );
+    } catch (_) {
+      job?.close();
+      rethrow;
+    }
+    job?.adopt(p.pid);
+    return _WindowsUnit(p, job);
+  }
+
+  @override
+  Future<void> endOnce() async => endNow();
+
+  @override
+  void endNow() {
+    // taskkill /T also reaches a child that started before the adoption
+    // (heavy_job.dart HeavyStepJob.adopt); the job reaches the orphans.
+    if (!exited) killProcessTree(process.pid);
+    job?.terminate();
+  }
+
+  @override
+  Duration? cpuTime() => job?.cpuTime();
+
+  @override
+  int? peakMb() => job?.peakMb();
+
+  @override
+  void release() => job?.close();
+}
+
+class _PosixUnit extends _Unit {
+  _PosixUnit(super.process);
+
+  static Future<_PosixUnit> start(
+    String executable,
+    List<String> arguments, {
+    required String? workingDirectory,
+    required Map<String, String>? environment,
+    required bool includeParentEnvironment,
+    required ProcessStartMode mode,
+  }) async {
+    final String? perl = _posixPerl;
+    if (perl == null) {
+      throw ProcessException(
+        executable,
+        arguments,
+        stepProcessesUnavailable()!,
+        2,
+      );
+    }
+    final String? file = _resolvePosix(
+      executable,
+      workingDirectory,
+      includeParentEnvironment
+          ? <String, String>{...Platform.environment, ...?environment}
+          : environment ?? const <String, String>{},
+    );
+    if (file == null) {
+      throw ProcessException(
+        executable,
+        arguments,
+        'No such file or directory',
+        2,
+      );
+    }
+    return _PosixUnit(
+      await Process.start(
+        perl,
+        <String>['-e', _kPerlGroup, '--', file, executable, ...arguments],
+        workingDirectory: workingDirectory,
+        environment: environment,
+        includeParentEnvironment: includeParentEnvironment,
+        mode: mode,
+      ),
+    );
+  }
+
+  /// The group's id: perl made the process its group's leader.
+  int get pgid => process.pid;
+
+  /// Sends [s] to the group, and to the process itself while it has not
+  /// exited (until perl's setpgrp the group does not exist yet); whether
+  /// anything got it.
+  bool _signal(ProcessSignal s) {
+    final bool group = Process.killPid(-pgid, s);
+    final bool leader = !exited && process.kill(s);
+    return group || leader;
+  }
+
+  @override
+  Future<void> endOnce() async {
+    if (!_signal(ProcessSignal.sigterm)) return;
+    // Stopped members act on SIGTERM only once continued; SIGCONT doubles
+    // as the "anyone left?" probe.
+    final Stopwatch sw = Stopwatch()..start();
+    while (_signal(ProcessSignal.sigcont)) {
+      if (sw.elapsed >= kStepTermGrace) {
+        _signal(ProcessSignal.sigkill);
+        break;
+      }
+      await Future<void>.delayed(_kStepPoll);
+    }
+    // SIGKILL is not ignorable: wait for the members to be reaped.
+    for (int i = 0; i < 50 && _signal(ProcessSignal.sigcont); i++) {
+      await Future<void>.delayed(_kStepPoll);
+    }
+  }
+
+  @override
+  void endNow() {
+    if (!_signal(ProcessSignal.sigterm)) return;
+    final Stopwatch sw = Stopwatch()..start();
+    while (_signal(ProcessSignal.sigcont)) {
+      if (sw.elapsed >= kStepTermGrace) {
+        _signal(ProcessSignal.sigkill);
+        return;
+      }
+      sleep(_kStepPoll);
+    }
+  }
+}

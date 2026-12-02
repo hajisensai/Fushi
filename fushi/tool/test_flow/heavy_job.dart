@@ -819,8 +819,8 @@ class HeavyStepJob {
 
   int _handle;
 
-  /// The step's memory ceiling in MB.
-  final int capMb;
+  /// The step's memory ceiling in MB; null for [openUncapped].
+  final int? capMb;
 
   /// A job with a [capMb] ceiling and kill-on-close, empty until [adopt].
   /// Null wherever [joinHeavyJob] gives none (non-Windows, CI,
@@ -830,12 +830,26 @@ class HeavyStepJob {
     if (!Platform.isWindows || sizeOf<IntPtr>() != 8) return null;
     final String? skip = heavyLeaseSkipReason(Platform.environment);
     if (skip == 'CI' || skip == 'FUSHI_HEAVY=off') return null;
+    return _create(capMb);
+  }
+
+  /// A kill-on-close job without a ceiling: no throttling, only the end of
+  /// what the step leaves behind, so also under CI / FUSHI_HEAVY=off
+  /// (test_flow/step_processes.dart). Null off Windows x64 or when the OS
+  /// refuses.
+  static HeavyStepJob? openUncapped() {
+    if (!Platform.isWindows || sizeOf<IntPtr>() != 8) return null;
+    return _create(null);
+  }
+
+  static HeavyStepJob? _create(int? capMb) {
     final int job = _createJob(nullptr, nullptr);
     if (job == 0) return null;
     final Pointer<Uint8> info = calloc<Uint8>(_kExtendedLimitSize);
     try {
-      info.cast<Uint32>()[16 ~/ 4] = _kLimitKillOnJobClose | _kLimitJobMemory;
-      info.cast<Uint64>()[120 ~/ 8] = capMb * 1024 * 1024;
+      info.cast<Uint32>()[16 ~/ 4] =
+          _kLimitKillOnJobClose | (capMb != null ? _kLimitJobMemory : 0);
+      if (capMb != null) info.cast<Uint64>()[120 ~/ 8] = capMb * 1024 * 1024;
       if (_setJob(
             job,
             _kExtendedLimitInformation,
@@ -917,6 +931,13 @@ class HeavyStepJob {
     } finally {
       calloc.free(info);
     }
+  }
+
+  /// Ends every process still in the job; the job stays open (and can
+  /// [adopt] again).
+  void terminate() {
+    if (_handle == 0) return;
+    _terminateJob(_handle, 1);
   }
 
   /// Ends every process still in the job and closes it; safe to call twice.
