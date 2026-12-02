@@ -3,6 +3,8 @@ import 'dart:io';
 import 'package:drift/drift.dart' hide isNotNull, isNull;
 import 'package:drift/native.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_core/src/database/migrations/v183/i1_audiobook_identity_sql.dart'
+    show audiobookIdentityTriggers;
 import 'package:fushi_core/src/database/migrations/v183/z99_verify.dart'
     show verifyV183RetiredPrefsGone;
 import 'package:path/path.dart' as p;
@@ -217,6 +219,8 @@ void main() {
       for (final ManagedFileOwnerKind kind in ManagedFileOwnerKind.values)
         kind.triggerName,
       kManagedFileReleaseTriggerName,
+      for (final Trigger trigger in audiobookIdentityTriggers())
+        trigger.triggerName,
     });
   });
 
