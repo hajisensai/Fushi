@@ -106,7 +106,9 @@ import 'sched/sched_local_task.dart';
 import 'sched/sched_model.dart' show SchedJobKind, kSchedLocalNode;
 import 'sched/sched_stats.dart';
 import 'test_flow/bounded_log.dart';
+import 'test_flow/dist_plan.dart' show DistAnalyze, kDistAppPackage;
 import 'test_flow/heavy_analyze_path.dart';
+import 'test_flow/heavy_analyze_split.dart';
 import 'test_flow/heavy_android_key.dart';
 import 'test_flow/heavy_budget.dart';
 import 'test_flow/heavy_exit_codes.dart';
@@ -242,14 +244,6 @@ Future<void> main(List<String> args) async {
     }
   }
 
-  // Joined before anything starts: the run here, and the scheduler job's
-  // local batches, live in this Job (below-normal priority, memory ceiling,
-  // whatever is left killed when this process ends).
-  final HeavyJob? job = joinHeavyJob(
-    need.capMb,
-    log: (String l) => stderr.writeln(l),
-  );
-
   final _Heavy run = _Heavy(
     total: total,
     caller: caller,
@@ -266,10 +260,20 @@ Future<void> main(List<String> args) async {
     maxMinutes: maxMinutes,
     label: label,
     cacheKey: cacheKey,
-    job: job,
     typical: heavyTypicalRuns(recent),
   );
-  exit(await run.run());
+  // A whole-app analyze goes out as its parts, each a heavy run of its own
+  // (test_flow/heavy_analyze_split.dart): this process only waits for them,
+  // so it joins no Job -- the parts' own runs here do, each under its own
+  // ceiling, not all under this one's.
+  final HeavyOffload? offload = run._offloadPlan();
+  final Map<String, List<String>>? parts = run._analyzeParts(offload);
+  if (parts != null) exit(await run._splitAnalyze(parts));
+  // Joined before anything starts: the run here, and the scheduler job's
+  // local batches, live in this Job (below-normal priority, memory ceiling,
+  // whatever is left killed when this process ends).
+  run.job = joinHeavyJob(need.capMb, log: (String l) => stderr.writeln(l));
+  exit(await run.run(offload));
 }
 
 /// One heavy.dart run.
@@ -290,7 +294,6 @@ class _Heavy {
     required this.maxMinutes,
     required this.label,
     required this.cacheKey,
-    required this.job,
     required this.typical,
   }) : runKey = heavyRunKey(
          cwd: Directory.current.absolute.path,
@@ -316,7 +319,10 @@ class _Heavy {
   final int maxMinutes;
   final String label;
   final String? cacheKey;
-  final HeavyJob? job;
+
+  /// This process's Job Object, joined once it is known the run is not
+  /// split into parts (main).
+  HeavyJob? job;
   final Map<String, Duration> typical;
 
   /// The same command from the same directory is one run: submitted again
@@ -325,8 +331,7 @@ class _Heavy {
 
   String get _cwd => Directory.current.absolute.path;
 
-  Future<int> run() async {
-    final HeavyOffload? offload = _offloadPlan();
+  Future<int> run(HeavyOffload? offload) async {
     final SchedEntry entry;
     try {
       entry = await SchedEntry.open(
@@ -394,6 +399,95 @@ class _Heavy {
 
   String get _repoRoot =>
       Directory(checkout!).absolute.path.replaceAll(r'\', '/');
+
+  /// The parts a whole-app `flutter analyze` goes out as
+  /// (test_flow/heavy_analyze_split.dart), or null when this run is not
+  /// one: [offload] an analyze of fushi/ itself with no paths, by flutter,
+  /// and FUSHI_HEAVY_ANALYZE_SPLIT not `off`. A run that stays here
+  /// (no other machine, --here) is not split: this machine takes the whole.
+  Map<String, List<String>>? _analyzeParts(HeavyOffload? offload) {
+    if (offload is! HeavyOffloadAnalyze) return null;
+    final DistAnalyze a = offload.analyze;
+    if (a.tool != 'flutter' ||
+        a.dir != kDistAppPackage ||
+        a.paths.isNotEmpty ||
+        Platform.environment['FUSHI_HEAVY_ANALYZE_SPLIT'] == 'off') {
+      return null;
+    }
+    final Map<String, List<String>>? parts = heavyAnalyzeParts(
+      '$_repoRoot/fushi',
+    );
+    return parts == null || parts.length < 2 ? null : parts;
+  }
+
+  /// Runs [parts] side by side, each as `heavy.dart <own options> --
+  /// <this command> <its paths>` from here (a heavy run of its own: queued,
+  /// placed on any machine it fits, cached, recorded), and prints the one
+  /// verdict flutter analyze would have printed (mergeHeavyAnalyze). What
+  /// the parts say meanwhile goes to stderr, each line led by its part.
+  Future<int> _splitAnalyze(Map<String, List<String>> parts) async {
+    stderr.writeln(
+      'heavy: this whole-app analyze goes out as ${parts.length} parts, side '
+      'by side (test_flow/heavy_analyze_split.dart; '
+      'FUSHI_HEAVY_ANALYZE_SPLIT=off runs it whole): '
+      '${parts.keys.join(', ')}',
+    );
+    final Stopwatch sw = Stopwatch()..start();
+    final String script = Platform.script.toFilePath();
+    Future<HeavyAnalyzePartResult> one(String part, List<String> paths) async {
+      final Process p = await Process.start(
+        Platform.resolvedExecutable,
+        <String>[script, ...own, '--', ...sdkCommand, ...paths],
+        environment: <String, String>{'FUSHI_HEAVY_ANALYZE_SPLIT': 'off'},
+      );
+      final List<String> lines = <String>[];
+      void take(String l) {
+        lines.add(l);
+        if (HeavyAnalyzeIssue.parse(l) == null) stderr.writeln('[$part] $l');
+      }
+
+      final Future<void> o = p.stdout
+          .transform(utf8.decoder)
+          .transform(const LineSplitter())
+          .forEach(take);
+      final Future<void> e = p.stderr
+          .transform(utf8.decoder)
+          .transform(const LineSplitter())
+          .forEach(take);
+      final int code = await p.exitCode;
+      await Future.wait(<Future<void>>[o, e]);
+      stderr.writeln('[$part] exit $code');
+      return (part: part, exitCode: code, lines: lines);
+    }
+
+    final List<HeavyAnalyzePartResult> results = await Future.wait(
+      <Future<HeavyAnalyzePartResult>>[
+        for (final MapEntry<String, List<String>> e in parts.entries)
+          one(e.key, e.value),
+      ],
+    );
+    sw.stop();
+    final HeavyAnalyzeVerdict v = mergeHeavyAnalyze(results);
+    final List<String> out = v.render(
+      windows: Platform.isWindows,
+      seconds: (sw.elapsedMilliseconds / 1000).toStringAsFixed(1),
+    );
+    out.forEach(stdout.writeln);
+    final ({String part, int exitCode})? missing = v.missing;
+    if (missing != null) {
+      stderr.writeln(
+        'heavy: part ${missing.part} came to no verdict (exit '
+        '${missing.exitCode}): the analyze is not complete',
+      );
+    }
+    _remember(
+      HeavyRanWhere.elsewhere,
+      v.exitCode,
+      ran: sw.elapsed,
+      tail: out.last,
+    );
+    return v.exitCode;
+  }
 
   Duration? get _maxRun =>
       maxMinutes > 0 ? Duration(minutes: maxMinutes) : null;

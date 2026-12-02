@@ -98,6 +98,15 @@
   | 127 | 命令起不来 / 找不到 | `heavy: cannot start ...` |
   | 130 | 作业被 Ctrl-C | `heavy: interrupted; ending <命令>` |
 
+### 全量 analyze 拆分（2026-12-02）
+
+- **为什么**：一次整个 `fushi/` 的 `flutter analyze` 的 analysis server 在 Linux 上实测 14080 MB（p90，有一次超过 16 GB），本机 Windows 实测 15644 MB；13～16 GB 的 worker 按预算放不下，只能排给本机（2026-12-02 排队 72 分钟）。只分析部分目录时 server 只为这些文件及其传递 import 的库解析，实测 `lib/src/media` 单独 11692 MB（本机）、`test/tools` 单独 1371 MB（self-linux）。
+- **怎么拆**：在 `fushi/` 下、不带路径的 `flutter analyze`（经 heavy、可外包时）由 heavy 拆成若干份并行提交（`fushi/tool/test_flow/heavy_analyze_split.dart`）：`heavyAnalyzeParts` 从 checkout 读 `lib/src/<目录>`、`lib/` 顶层文件、`test/<目录>`、`test/` 顶层文件和其它顶层目录（跳过 `build` 与平台 runner 目录、隐藏目录、不含 Dart 的目录），按 `kHeavyAnalyzePartOf` 分组，没列名的进 `lib-rest` / `test-rest`——新目录不用登记就会被分析。每份是一条独立的 heavy 运行 `heavy.dart <原选项> -- flutter analyze --no-pub <这份的路径>`（环境变量 `FUSHI_HEAVY_ANALYZE_SPLIT=off` 防止再拆），各自排队、各自按可行性挑节点、各自进绿结果缓存。
+- **语义**：每份仍在 `fushi/` 的分析上下文里（同一 pubspec、package config、`analysis_options.yaml`，含 lints、excludes 与 `fushi_lints` 插件），只报告路径下的文件；所有诊断都只取决于一个文件及其 import，所以各份覆盖全部被分析文件时，并集等于整次运行。
+- **合并**：所有份的 issue 行去重，按 flutter analyze 的顺序（文件、行、列、严重度、消息）排序，按本机分隔符输出，末行 `N issues found. (ran in Xs)` / `No issues found! (ran in Xs)`；任一份退 1 即退 1（info 也算，flutter analyze 默认规则）。有一份没得出结论（退出码不是 0 / 1，如排队放弃 75）时整次退那份的码，末行写 `Analyze incomplete: part <名> came to no verdict (exit N); …`，不说「No issues found」。整次的结论同样按「工作树内容 + 原命令」记入绿结果缓存。
+- **不拆**：带路径的、`dart analyze` 的、`--here` / 不可外包 / 没有 worker 配置的、`FUSHI_HEAVY_ANALYZE_SPLIT=off` 的——这些由一台机器整跑。
+- **等价性核对**：参照提交 30c5e924ba 的整次运行（本机，`flutter analyze --no-pub`）退 1、1 条 issue（`test/media/manga/online_manga_chapter_switch_guard_test.dart:68:9 prefer_single_quotes`，`fushi_lints` 规则在整次运行里照常生效）。拆分运行的并集比对待在空闲时补跑（见 PR 说明）。
+
 ## 6. 绿结果缓存
 
 - **做法（2026-11-22）**：test / analyze 退出码 0 后记在 `<状态目录>/results/<key>.json`，key = 工作树内容（临时 index 拷贝 `git add -A` + `git write-tree` 的 tree 对象，含未跟踪文件、遵守 `.gitignore`，不碰真 index）+ 解析后的命令（含 SDK 路径）+ 相对 checkout 的运行目录 + 会改变结论的项目变量（`FUSHI_*` / `SRS_*`，不含 `FUSHI_HEAVY*` / `FUSHI_DIST_*` / `FUSHI_BUG_*`）。同内容同命令（**任何 worktree**）再跑直接打印 `CACHED PASS` 和上次的末尾输出行（输出走管道时才抓得到），退出码 0，不连调度器。命中记一行到 `<状态目录>/cache_hits.jsonl`（`savedS`）。作业形式（外包）的绿结果同样记。实现 `heavy_result_cache.dart`。
