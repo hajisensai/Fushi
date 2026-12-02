@@ -520,7 +520,9 @@ class LibrarySubtitleFill {
           outcome = await _one(item, options, identities, cancel);
         } on SubtitlePipelineCancelled {
           outcome = _outcome(item, SubtitleFillAction.cancelled);
-        } on Object catch (error) {
+        } on NativeLibraryUnavailableError {
+          rethrow;
+        } catch (error) {
           outcome = _outcome(
             item,
             SubtitleFillAction.failed,

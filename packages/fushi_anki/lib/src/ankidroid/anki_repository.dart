@@ -4,7 +4,8 @@ import 'dart:io';
 import 'package:collection/collection.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
-import 'package:fushi_core/fushi_core.dart' show scratchRootDirectory;
+import 'package:fushi_core/fushi_core.dart'
+    show NativeLibraryUnavailableError, scratchRootDirectory;
 import 'package:fushi_platform/fushi_channels.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -218,6 +219,8 @@ class AnkiRepository extends BaseAnkiRepository {
         rawPayloadJson: rawPayloadJson,
         context: context,
       );
+    } on NativeLibraryUnavailableError {
+      rethrow;
     } catch (e, stack) {
       // 带上错误码：_ensurePermission 抛的 PlatformException 正是从这里冒出去的，
       // 不分类就等于把刚收口的英文原文原样糊回 UI。
@@ -436,25 +439,30 @@ class AnkiRepository extends BaseAnkiRepository {
     required AnkiMiningContext context,
     bool keepEmpty = false,
   }) async {
-    final List<Future<dynamic>> mediaFutures = <Future<dynamic>>[
-      context.coverPath != null
-          ? _addCoverImage(context.coverPath!)
-          : Future<String?>.value(null),
-      context.sentenceAudioPath != null && !context.synchronizedVideo
-          ? _addSentenceAudio(context.sentenceAudioPath!)
-          : Future<String?>.value(null),
-      payload.audio.isNotEmpty
-          ? _addRemoteAudio(payload.audio)
-          : Future<AudioFetchOutcome>.value(const AudioFetchOutcome.none()),
-      buildDictionaryMediaTags(payload.dictionaryMedia, _addDictionaryMedia),
-    ];
-    final List<dynamic> mediaResults = await Future.wait(mediaFutures);
-    final String? coverRef = mediaResults[0] as String?;
-    final String? sentenceAudioRef = mediaResults[1] as String?;
-    final AudioFetchOutcome remoteAudio = mediaResults[2] as AudioFetchOutcome;
+    final Future<String?> coverFuture = context.coverPath != null
+        ? _addCoverImage(context.coverPath!)
+        : Future<String?>.value(null);
+    final Future<String?> sentenceAudioFuture =
+        context.sentenceAudioPath != null && !context.synchronizedVideo
+        ? _addSentenceAudio(context.sentenceAudioPath!)
+        : Future<String?>.value(null);
+    final Future<AudioFetchOutcome> remoteAudioFuture = payload.audio.isNotEmpty
+        ? _addRemoteAudio(payload.audio)
+        : Future<AudioFetchOutcome>.value(const AudioFetchOutcome.none());
+    final Future<Map<String, String>> dictionaryMediaFuture =
+        buildDictionaryMediaTags(payload.dictionaryMedia, _addDictionaryMedia);
+    // 四路并发：Future.wait 接住每一路（不留没人接的失败），有失败就抛第一路的；都成了再逐路取值。
+    await Future.wait<Object?>(<Future<Object?>>[
+      coverFuture,
+      sentenceAudioFuture,
+      remoteAudioFuture,
+      dictionaryMediaFuture,
+    ]);
+    final String? coverRef = await coverFuture;
+    final String? sentenceAudioRef = await sentenceAudioFuture;
+    final AudioFetchOutcome remoteAudio = await remoteAudioFuture;
     final String? rawAudio = remoteAudio.ref;
-    final Map<String, String> dictionaryMediaTags =
-        mediaResults[3] as Map<String, String>;
+    final Map<String, String> dictionaryMediaTags = await dictionaryMediaFuture;
 
     return renderMediaPayload(
       settings: settings,
@@ -590,6 +598,8 @@ class AnkiRepository extends BaseAnkiRepository {
           stackTrace: stack,
         );
       }
+    } on NativeLibraryUnavailableError {
+      rethrow;
     } catch (e, stack) {
       // 带上错误码：_ensurePermission 抛的 PlatformException 正是从这里冒出去的，
       // 不分类就等于把刚收口的英文原文原样糊回 UI。
@@ -1111,6 +1121,8 @@ class AnkiRepository extends BaseAnkiRepository {
       return ref != null
           ? AudioFetchOutcome.stored(ref)
           : const AudioFetchOutcome.none();
+    } on NativeLibraryUnavailableError {
+      rethrow;
     } catch (e, stack) {
       // TODO-779: a thrown exception (DNS/connection/timeout) is also a visible
       // audio failure — the card is still created, surface the reason.

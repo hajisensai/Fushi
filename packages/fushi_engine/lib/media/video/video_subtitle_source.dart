@@ -1384,7 +1384,7 @@ Future<SubtitleCueLoadResult> _readAndParse(
       bookUid: bookUid,
       includeDrawings: true,
     );
-  } catch (e, stack) {
+  } on Exception catch (e, stack) {
     fushiDebugPrint('[subtitle] parse failed: ${file.path}: $e\n$stack');
     return const SubtitleCueLoadResult.failed(
       SubtitleCueLoadFailure.parseFailed,

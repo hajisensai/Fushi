@@ -1016,6 +1016,20 @@ void main() {
       }
     });
 
+    test('(z) PDF 阅读器渲染当前页的兜底改回裸 catch：跨包追到 app 调用方，红（BUG-5813）', () {
+      // renderPdfPage（fushi_engine 公开出口）会把编码库加载失败原样上抛；app 里的调用方
+      // 只许接 [Exception]，裸 catch 会把它变成「这页没图」。
+      final List<_Finding> added = mutate(
+        'fushi/lib/src/pages/implementations/reader_pdf_page.dart',
+        '} on Exception catch (e, stack) {\n'
+            "      ErrorLogService.instance.log('ReaderPdfPage.renderPage'",
+        (Match m) => m[0]!.replaceFirst('on Exception catch', 'catch'),
+      );
+      expect(added.map((_Finding f) => '${f.rule} ${f.what}'), <String>[
+        '4 catch 罩住 renderPdfPage',
+      ], reason: added.join('\n'));
+    });
+
     test('(v) RWKV 起内核失败改回「转交后带值返回」/ 音乐插件改回「rethrow 进 unawaited 之外的吞法」', () {
       // 状态事件通道之后只许 `return null;`（「这次没有内核」），带别的值就是降级。
       final List<_Finding> rwkv = mutate(
@@ -2015,6 +2029,8 @@ Future<int> namedLoadError() => Future<int>(() => FushiDemo.instance.call())
     .onError<FushiDemoUnavailableError>((e, st) => 0);
 Future<int> unseenTearOff() =>
     Future<int>(() => FushiDemo.instance.call()).catchError(_quietly);
+Future<void> typedThen() => Future<int>(() => FushiDemo.instance.call())
+    .then<void>((_) {}, onError: (Object e) {});
 ''',
       });
       expect(s.findings.map((_Finding f) => '${f.rule} ${f.what}'), <String>[
@@ -2028,6 +2044,7 @@ Future<int> unseenTearOff() =>
         '4 .handleError 罩住 FushiDemo.instance',
         '3 .onError',
         '4 .catchError 罩住 FushiDemo.instance',
+        '4 .then(onError:) 罩住 FushiDemo.instance',
       ]);
     });
 
@@ -2052,6 +2069,8 @@ Future<void> toCompleterInBody(Completer<int> done) =>
     );
 Future<int> unrelatedType() => Future<int>(() => FushiDemo.instance.call())
     .onError<TimeoutException>((e, st) => 0);
+Future<int> businessOnly() => Future<int>(() => FushiDemo.instance.call())
+    .onError<Exception>((e, st) => 0);
 Future<int> noEntry(Future<int> f) => f.catchError((Object e) => 0);
 void callback(void Function(Object) onError) {
   onError(1);
@@ -2308,9 +2327,105 @@ void hopTwo() {
           '4 catch 罩住 hopTwo',
         ]);
       },
-      // 全仓求公开名不动点会多出约三百处兜底：要不要让每个高层兜底都给加载失败让路是取舍，
-      // 等拍板台 design-native-always-rule4-cross-library。拍了「做」就去掉 skip、把闭包放到全仓。
+      // app 库之间按名字求公开名不动点会多出约三百处兜底：要不要让每个高层兜底都给加载失败让路是
+      // 取舍，等拍板台 design-native-always-rule4-cross-library。包（`packages/*/lib/`）的公开出口
+      // 已按 import 跨库追（BUG-5813，见上一例）；拍了「做」就去掉 skip、把闭包放到 app 库之间。
       skip: '待拍板 design-native-always-rule4-cross-library',
+    );
+
+    test(
+      '规则 4 沿 import 追包的公开出口：直接导入 / 经 export / 导入前缀 / 静态方法 / 包间链都红（BUG-5813）',
+      () {
+        final _Scan s = run(<String, String>{
+          'packages/fushi_demo/lib/src/demo_library.dart':
+              '$demoLibrary$demoIndex',
+          // 包里的出口自己只接业务异常：加载失败原样放出去，本身不红。
+          'packages/fushi_kit/lib/src/kit.dart': '''
+import 'package:fushi_demo/src/demo_library.dart';
+int renderKit() {
+  try {
+    return FushiDemo.instance.call();
+  } on Exception {
+    return 0;
+  }
+}
+class Kit {
+  static void warm() => DemoIndex.warmUp();
+  void instanceWarm() => DemoIndex.warmUp();
+}
+void _privateKit() => DemoIndex.warmUp();
+''',
+          'packages/fushi_kit/lib/kit.dart': '''
+export 'src/kit.dart' show renderKit, Kit;
+''',
+          // 别的包里转手一次：它也成了出口，app 照样追得到。
+          'packages/fushi_relay/lib/relay.dart': '''
+import 'package:fushi_kit/kit.dart';
+int relay() => renderKit();
+''',
+          'fushi/lib/src/demo_app.dart': '''
+import 'package:fushi_kit/kit.dart';
+import 'package:fushi_kit/kit.dart' as kit;
+import 'package:fushi_relay/relay.dart';
+void direct() {
+  try {
+    renderKit();
+  } catch (_) {}
+}
+void prefixed() {
+  try {
+    kit.renderKit();
+  } catch (_) {}
+}
+void staticExit() {
+  try {
+    Kit.warm();
+  } on Object {}
+}
+void chained() {
+  try {
+    relay();
+  } catch (_) {}
+}
+void business() {
+  try {
+    renderKit();
+  } on Exception catch (_) {}
+}
+''',
+          // 导入时 hide 掉了出口、自己声明同名函数：不是那一个。
+          'fushi/lib/src/demo_hidden.dart': '''
+import 'package:fushi_kit/kit.dart' hide renderKit;
+int renderKit() => 1;
+void hiddenOk() {
+  try {
+    renderKit();
+  } catch (_) {}
+}
+''',
+          // 没导入出口所在的包：同名函数不是那一个。
+          'fushi/lib/src/demo_stranger.dart': '''
+int renderKit() => 1;
+void strangerOk() {
+  try {
+    renderKit();
+  } catch (_) {}
+}
+''',
+        });
+        expect(
+          s.findings.map((_Finding f) => '${f.file} ${f.rule} ${f.what}'),
+          unorderedEquals(<String>[
+            'fushi/lib/src/demo_app.dart 4 catch 罩住 renderKit',
+            'fushi/lib/src/demo_app.dart 4 catch 罩住 renderKit',
+            'fushi/lib/src/demo_app.dart 4 on Object 罩住 Kit.warm',
+            'fushi/lib/src/demo_app.dart 4 catch 罩住 relay',
+          ]),
+          reason: s.findings.join('\n'),
+        );
+        // 只给规则 4 用：出口不变成加载入口。
+        expect(s.entryKeys, isNot(contains('renderKit')));
+      },
     );
 
     test('规则 5 按条件的真值走：与布尔常量比较、取反、&& / || 都算进去', () {
@@ -3746,6 +3861,18 @@ final class _Parsed {
     for (final Directive d in ast.directives)
       if (d is PartDirective)
         if (d.uri.stringValue case final String uri) _resolveDartUri(file, uri),
+  ];
+
+  /// 本文件的 `import`（语法树的 `ImportDirective`；`dart:` 不在内）。
+  late final List<_Namespace> imports = <_Namespace>[
+    for (final Directive d in ast.directives)
+      if (d is ImportDirective) ?_namespaceOf(file, d, d.prefix?.name),
+  ];
+
+  /// 本文件的 `export`（语法树的 `ExportDirective`；`dart:` 不在内）。
+  late final List<_Namespace> exports = <_Namespace>[
+    for (final Directive d in ast.directives)
+      if (d is ExportDirective) ?_namespaceOf(file, d, null),
   ];
 
   /// 语法树里全部 [T] 节点（源码顺序），按类型缓存。
@@ -5335,9 +5462,13 @@ RegExp _anyOf(Iterable<String> names) => names.isEmpty
 /// 私有名按**库**可见：`part` 文件与主文件同属一个库，[_libraryOf] 把 part 文件映射到主文件，
 /// 私有表按库键（不在表里的文件自成一库）。
 final class _Entries {
-  _Entries(this._libraryOf);
+  _Entries(this._libraryOf, {this.prefixes = const <String>{}});
 
   final Map<String, String> _libraryOf;
+
+  /// 引用方所在库的导入前缀（`import '…' as eng;`）：`eng.renderPdfPage(` 里的公开顶层名照样算
+  /// 引用（前面的 `.` 是前缀的，不是成员访问）。只给按库算的表用（[_Scan.of] 的 `triggerBy`）。
+  final Set<String> prefixes;
   final Map<String, Set<String>> _members = <String, Set<String>>{};
   final Map<String, Set<String>> _privates = <String, Set<String>>{};
 
@@ -5468,8 +5599,22 @@ final class _Entries {
       final bool public = _publics.contains(id);
       final bool member = own != null && id != 'new' && own.contains(id);
       if (!private && !public && !member) continue;
-      if (const <String>{'.', '?.', '..', '?..'}.contains(t.previous?.lexeme)) {
-        continue;
+      final Token? before = t.previous;
+      if (const <String>{'.', '?.', '..', '?..'}.contains(before?.lexeme)) {
+        // `前缀.名字`：导入前缀本身不能再是别人的成员。
+        final Token? owner = before?.previous;
+        final bool viaPrefix =
+            public &&
+            before?.lexeme == '.' &&
+            owner != null &&
+            prefixes.contains(owner.lexeme) &&
+            !const <String>{
+              '.',
+              '?.',
+              '..',
+              '?..',
+            }.contains(owner.previous?.lexeme);
+        if (!viaPrefix) continue;
       }
       if (!called(t)) continue;
       if (private || t.next?.lexeme != ':') {
@@ -5480,6 +5625,63 @@ final class _Entries {
 }
 
 final RegExp _identifier = RegExp(r'[A-Za-z_]\w*');
+
+/// 一条 `import` / `export`：指向的文件（仓库相对路径）、`show` 名单（没写为 null）、`hide` 名单、
+/// 导入前缀。
+typedef _Namespace = ({
+  String file,
+  Set<String>? show,
+  Set<String> hide,
+  String? prefix,
+});
+
+/// [d] 解析成 [_Namespace]；`dart:` 等扫描面外的返回 null。条件导入只看默认的那个 uri。
+_Namespace? _namespaceOf(String from, NamespaceDirective d, String? prefix) {
+  final String? uri = d.uri.stringValue;
+  if (uri == null || uri.startsWith('dart:')) return null;
+  Set<String>? show;
+  final Set<String> hide = <String>{};
+  for (final Combinator c in d.combinators) {
+    switch (c) {
+      case ShowCombinator(:final NodeList<SimpleIdentifier> shownNames):
+        final Set<String> names = <String>{
+          for (final SimpleIdentifier n in shownNames) n.name,
+        };
+        show = show == null ? names : show.intersection(names);
+      case HideCombinator(:final NodeList<SimpleIdentifier> hiddenNames):
+        hide.addAll(<String>[
+          for (final SimpleIdentifier n in hiddenNames) n.name,
+        ]);
+    }
+  }
+  return (
+    file: _resolveDartUri(from, uri),
+    show: show,
+    hide: hide,
+    prefix: prefix,
+  );
+}
+
+/// [name]（顶层名；静态方法按所在类名）过得了 [ns] 的 `show` / `hide`。
+bool _passes(_Namespace ns, String name) =>
+    (ns.show == null || ns.show!.contains(name)) && !ns.hide.contains(name);
+
+/// [file] 在某个包的 `lib/` 里（`packages/<包>/lib/…`）：包对外的出口所在。
+bool _isPackageLib(String file) =>
+    file.startsWith('packages/') && file.contains('/lib/');
+
+/// [u] 是对外的公开出口：公开的顶层函数，或公开类的公开静态方法（按 `类.成员` 调用，名字静态
+/// 可解析）。实例方法、字段不算（接收者的类型看不见）。
+bool _isPublicExit(_Parsed file, _Unit u) {
+  if (u.isField || u.name.startsWith('_')) return false;
+  final String? container = u.container;
+  if (container == null) return true;
+  return !container.startsWith('_') &&
+      switch (file.declarationOf(u)) {
+        MethodDeclaration(:final bool isStatic) => isStatic,
+        _ => false,
+      };
+}
 
 /// 把 [from]（仓库相对路径）里写的 [uri] 解析成仓库相对路径：相对路径按 [from] 的目录，
 /// `package:fushi/…` → `fushi/lib/…`，`package:<包>/…` → `packages/<包>/lib/…`。
@@ -5770,43 +5972,138 @@ final class _Scan {
     // 规则 4「兜底 `try` 体会不会触发加载」，不进 [reach] / [acquire]（不变成拿句柄的入口，不影响
     // 规则 1 / 2 / 3）。
     //
-    // 跨库的公开转手（别的库里 `try { publicHelper(); } catch (_) {}`）不在此列：全仓求公开名不动点
-    // 会多出约三百处兜底，是「每个高层兜底都得给加载失败让路」的取舍，挂在拍板台
-    // `design-native-always-rule4-cross-library`，自检里那一例按「应当报」写成待拍板的跳过用例。
+    // 跨库：包（`packages/*/lib/`）里公开的顶层函数 / 公开类的静态方法，在它自己的库里已经会触发
+    // 库 c 的加载（上面的闭包）——`renderPdfPage` 经 `_encodeInBackground` 用编码库
+    // `fushi_compute`，它自己的兜底只接 `Exception`、把加载失败原样放出去（BUG-5813）。别的库里
+    // **import 了它**（直接导入它所在文件，或经 `export` 转出它的文件；`show` / `hide` 与导入前缀
+    // 照算）的调用方再包一层兜底，同样吞掉那次加载失败：把调用方看得见的出口并进调用方所在库的
+    // 上溯起点，在那个库里照常求不动点，与本库算出的调用方合在同一张表里。调用方自己若也是包里的
+    // 公开出口，再往它的导入方传，直到出口不再增加（`fushi_srs` → `fushi_server` → app 这种链也
+    // 追得到）。可见性按 import 解析，不按名字撞；app（`fushi/lib/`）库之间的公开转手仍不在此列，
+    // 挂在拍板台 `design-native-always-rule4-cross-library`。
     final Map<String, List<_Parsed>> byLibrary = <String, List<_Parsed>>{};
     for (final _Parsed file in parsed.values) {
       (byLibrary[scan.libraryOf[file.file] ?? file.file] ??= <_Parsed>[]).add(
         file,
       );
     }
+    Set<String> prefixesOf(List<_Parsed> files) => <String>{
+      for (final _Parsed f in files)
+        for (final _Namespace ns in f.imports) ?ns.prefix,
+    };
     final List<Map<String, _Entries>> triggerBy = <Map<String, _Entries>>[
       for (final _AlwaysCrate _ in crates) <String, _Entries>{},
     ];
+    // 每个库里真正「调了会触发库 c 的加载」的本库声明（[triggerBy] 的表按名字记，出口要按声明认）。
+    final List<Map<String, Set<_Unit>>> ownTriggers = <Map<String, Set<_Unit>>>[
+      for (final _AlwaysCrate _ in crates) <String, Set<_Unit>>{},
+    ];
+    // 在库 [library] 里从 [callers] 出发求不动点，新认出的本库声明记进 [ownTriggers]。
+    void grow(int c, String library, _Entries callers) {
+      final Set<_Unit> own = ownTriggers[c][library] ??= <_Unit>{};
+      bool grew = true;
+      while (grew) {
+        grew = false;
+        for (final _Parsed file in byLibrary[library]!) {
+          for (final _Unit u in file.units) {
+            if (own.contains(u)) continue;
+            if (!reachBy[c].refs(file, u.start, u.end, u.container) &&
+                !callers.refs(
+                  file,
+                  u.start,
+                  u.end,
+                  u.container,
+                  callsOnly: true,
+                )) {
+              continue;
+            }
+            own.add(u);
+            callers.add(u);
+            grew = true;
+          }
+        }
+      }
+    }
+
     for (int c = 0; c < crates.length; c++) {
       for (final MapEntry<String, List<_Parsed>> lib in byLibrary.entries) {
         if (!lib.value.any(reachBy[c].mayTouch)) continue;
-        final _Entries callers = _Entries(scan.libraryOf);
-        bool grew = true;
-        while (grew) {
-          grew = false;
-          for (final _Parsed file in lib.value) {
-            for (final _Unit u in file.units) {
-              if (callers.has(u)) continue;
-              if (!reachBy[c].refs(file, u.start, u.end, u.container) &&
-                  !callers.refs(
-                    file,
-                    u.start,
-                    u.end,
-                    u.container,
-                    callsOnly: true,
-                  )) {
-                continue;
-              }
-              if (callers.add(u)) grew = true;
+        final _Entries callers = _Entries(
+          scan.libraryOf,
+          prefixes: prefixesOf(lib.value),
+        );
+        grow(c, lib.key, callers);
+        if (callers.keys.isNotEmpty) triggerBy[c][lib.key] = callers;
+      }
+    }
+    // 包里文件 → 它声明的、会触发库 c 加载的公开出口。
+    Map<String, List<_Unit>> exitsOf(int c) => <String, List<_Unit>>{
+      for (final MapEntry<String, Set<_Unit>> lib in ownTriggers[c].entries)
+        for (final _Unit u in lib.value)
+          if (_isPackageLib(u.file) && _isPublicExit(parsed[u.file]!, u))
+            u.file: <_Unit>[],
+    };
+    for (int c = 0; c < crates.length; c++) {
+      // 已经并进各库上溯起点的出口（按声明），避免重复传播。
+      final Map<String, Set<_Unit>> seeded = <String, Set<_Unit>>{};
+      bool spread = true;
+      while (spread) {
+        spread = false;
+        final Map<String, List<_Unit>> exits = exitsOf(c);
+        for (final MapEntry<String, Set<_Unit>> lib in ownTriggers[c].entries) {
+          for (final _Unit u in lib.value) {
+            if (exits.containsKey(u.file) &&
+                _isPublicExit(parsed[u.file]!, u)) {
+              exits[u.file]!.add(u);
             }
           }
         }
-        if (callers.keys.isNotEmpty) triggerBy[c][lib.key] = callers;
+        if (exits.isEmpty) break;
+        // [ns] 看得见的出口：它指向的文件里的，加上那个文件经 `export` 转出的（逐层套 show / hide）。
+        void visibleThrough(
+          _Namespace ns,
+          List<_Namespace> chain,
+          Set<String> visited,
+          List<_Unit> out,
+        ) {
+          if (!visited.add(ns.file)) return;
+          final List<_Namespace> filters = <_Namespace>[...chain, ns];
+          for (final _Unit u in exits[ns.file] ?? const <_Unit>[]) {
+            final String name = u.container ?? u.name;
+            if (filters.every((_Namespace f) => _passes(f, name))) out.add(u);
+          }
+          for (final _Namespace e
+              in parsed[ns.file]?.exports ?? <_Namespace>[]) {
+            visibleThrough(e, filters, visited, out);
+          }
+        }
+
+        for (final MapEntry<String, List<_Parsed>> lib in byLibrary.entries) {
+          final Set<String> inLibrary = <String>{
+            for (final _Parsed f in lib.value) f.file,
+          };
+          final List<_Unit> visible = <_Unit>[];
+          for (final _Parsed f in lib.value) {
+            for (final _Namespace ns in f.imports) {
+              if (inLibrary.contains(ns.file)) continue;
+              visibleThrough(ns, const <_Namespace>[], <String>{}, visible);
+            }
+          }
+          final Set<_Unit> done = seeded[lib.key] ??= <_Unit>{};
+          final List<_Unit> fresh = <_Unit>[
+            for (final _Unit u in visible)
+              if (!inLibrary.contains(u.file) && done.add(u)) u,
+          ];
+          if (fresh.isEmpty) continue;
+          final _Entries callers = triggerBy[c][lib.key] ??= _Entries(
+            scan.libraryOf,
+            prefixes: prefixesOf(lib.value),
+          );
+          fresh.forEach(callers.add);
+          final int before = ownTriggers[c][lib.key]?.length ?? 0;
+          grow(c, lib.key, callers);
+          if ((ownTriggers[c][lib.key]?.length ?? 0) > before) spread = true;
+        }
       }
     }
 

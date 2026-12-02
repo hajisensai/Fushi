@@ -2756,7 +2756,9 @@ class VideoDownloadPipelineService implements VideoDownloadTaskSnapshotSource {
       }
     } on VideoDownloadPipelineActionRequired catch (error) {
       await _markNeedsAttention(job, _safeError(error.message));
-    } on Object catch (error) {
+    } on NativeLibraryUnavailableError {
+      rethrow;
+    } catch (error) {
       _ensureLeaseHeld();
       final bool retryable =
           error is! ExternalProviderFailure || error.retryable;
@@ -4750,7 +4752,9 @@ class VideoDownloadPipelineService implements VideoDownloadTaskSnapshotSource {
         anyInstalled = true;
       } on VideoDownloadPipelineActionRequired {
         rethrow;
-      } on Object catch (error) {
+      } on NativeLibraryUnavailableError {
+        rethrow;
+      } catch (error) {
         await _recordUnavailableSubtitle(
           job,
           file,

@@ -12,6 +12,7 @@ import 'package:meta/meta.dart' show nonVirtual;
 import 'package:path/path.dart' as p;
 import 'package:sqlite3/common.dart' show CommonDatabase;
 import 'package:sqlite3/sqlite3.dart' as sqlite3;
+import 'package:fushi_failures/fushi_failures.dart' show ContractError;
 
 import '../utils/fushi_debug_print.dart';
 import '../utils/owned_isolate.dart';
@@ -1060,7 +1061,7 @@ void _requireOneVideoMetadataOwner({
     characterKey,
   ].where((Object? value) => value != null).length;
   if (count != 1) {
-    throw ArgumentError('exactly one video metadata owner is required');
+    throw ContractError('exactly one video metadata owner is required');
   }
 }
 

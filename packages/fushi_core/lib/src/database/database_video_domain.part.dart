@@ -2639,7 +2639,7 @@ mixin _FushiDbVideoDomain
     VideoDownloadJobSubtitlesCompanion subtitle,
   ) async {
     if (!subtitle.subtitleId.present) {
-      throw ArgumentError('download job subtitle requires subtitleId');
+      throw ContractError('download job subtitle requires subtitleId');
     }
     await into(videoDownloadJobSubtitles).insert(
       subtitle,

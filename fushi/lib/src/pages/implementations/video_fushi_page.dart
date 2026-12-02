@@ -5854,7 +5854,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
                 restoredPrimarySource = startupSub;
                 subtitleResolved = true;
               }
-            } catch (e) {
+            } on Exception catch (e) {
               debugPrint(
                 '[VideoFushiPage] host sidecar subtitle replay failed: $e',
               );
@@ -5963,7 +5963,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
                 playerRenderedTrack = track.copyWith(url: subtitle.path);
                 subtitleResolved = true;
               }
-            } catch (e) {
+            } on Exception catch (e) {
               debugPrint(
                 '[VideoFushiPage] embedded subtitle replay failed: $e',
               );
@@ -6031,7 +6031,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
           cues = await _loadExternalSubtitleCues(subtitle.path, info.id);
           externalSub = subtitle.path;
           seq.state.remoteSubtitlePath = subtitle.path;
-        } catch (e) {
+        } on Exception catch (e) {
           debugPrint(
             '[VideoFushiPage] remote default subtitle download failed '
             '(video continues without subtitles): $e',
@@ -7185,7 +7185,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
       );
       if (cues.isEmpty) return null;
       return (path: sidecarPath, cues: cues);
-    } catch (e) {
+    } on Exception catch (e) {
       debugPrint('[VideoFushiPage] sidecar parse failed: $e');
       return null;
     }
@@ -7233,7 +7233,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
         content: text,
         bookUid: bookUid,
       );
-    } catch (e) {
+    } on Exception catch (e) {
       debugPrint('[VideoFushiPage] external subtitle parse failed: $e');
       return const <AudioCue>[];
     }
@@ -8334,7 +8334,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   }) async {
     final EpisodeIdentity identity = session.identity;
     if (client is! RemoteVideoSidecarSubtitleFetch) {
-      throw StateError('remote client cannot fetch host sidecar subtitles');
+      throw ContractError('remote client cannot fetch host sidecar subtitles');
     }
     final String? cached =
         session.state.remoteSidecarSubtitlePaths[sidecar.fileName];
@@ -8393,7 +8393,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
         return;
       }
       _rebuild(() => seq.state.remoteSubtitlePath = subtitle.path);
-    } catch (e) {
+    } on Exception catch (e) {
       debugPrint('[VideoFushiPage] remote default subtitle listing failed: $e');
     }
   }

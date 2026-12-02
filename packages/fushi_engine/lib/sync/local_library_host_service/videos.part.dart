@@ -1652,7 +1652,7 @@ final class LocalVideoLibraryHost extends _LibraryHostModule
         format: ext,
         bookUid: id,
       );
-    } catch (_) {
+    } on Exception {
       // best-effort：解析失败不挡字幕文件落位。
     }
     await _db.updateVideoBookPrimarySubtitle(

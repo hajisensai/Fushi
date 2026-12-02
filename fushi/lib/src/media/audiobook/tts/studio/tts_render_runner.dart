@@ -956,7 +956,7 @@ class AppTtsRenderRunner implements TtsRenderRunner {
         await service.discard(<String>[audioPath], language);
       } on TtsRenderCancelled {
         rethrow;
-      } catch (e, stack) {
+      } on Exception catch (e, stack) {
         ErrorLogService.instance.log(
           'TtsRender.verify(${job.bookKey}#${chapter.section})',
           e,

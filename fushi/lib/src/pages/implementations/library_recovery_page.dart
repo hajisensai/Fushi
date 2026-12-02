@@ -121,7 +121,7 @@ class _LibraryRecoveryPageState extends State<LibraryRecoveryPage> {
         _scan = scan;
         _loading = false;
       });
-    } catch (e, st) {
+    } on Exception catch (e, st) {
       ErrorLogService.instance.log('LibraryRecoveryPage.load', e, st);
       if (!mounted) return;
       setState(() {

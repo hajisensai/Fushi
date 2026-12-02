@@ -130,6 +130,8 @@ Future<AudiobookSourceTally> importAudiobookSource({
           }
         } on DatabaseWorkCancelledException {
           rethrow;
+        } on NativeLibraryUnavailableError {
+          rethrow;
         } catch (err, stack) {
           tally._fail(folder.path, err, stack);
         }
@@ -163,7 +165,7 @@ Future<AudiobookSourceTally> importAudiobookSource({
         tally.added++;
       } on DatabaseWorkCancelledException {
         rethrow;
-      } catch (err, stack) {
+      } on Exception catch (err, stack) {
         tally._fail(folder.path, err, stack);
       }
     }

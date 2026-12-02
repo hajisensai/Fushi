@@ -469,7 +469,11 @@ class SyncRepository implements InterconnectPairingSource {
   Future<Map<String, String>> getFolderCache(SyncChannelScope scope) async {
     final String? raw = await _db.getPref(scope.key(_keyFolderCache));
     if (raw == null) return {};
-    return Map<String, String>.from(jsonDecode(raw) as Map<String, dynamic>);
+    return parseUntrusted<Object?, Map<String, String>>(
+      'sync folder cache',
+      jsonDecode(raw),
+      (Object? json) => Map<String, String>.from(json! as Map<String, dynamic>),
+    );
   }
 
   Future<void> setFolderCache(

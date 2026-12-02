@@ -876,7 +876,9 @@ class _Session {
             scope: scope,
             limit: limit,
           );
-    } on Object catch (e) {
+    } on NativeLibraryUnavailableError {
+      rethrow;
+    } catch (e) {
       return fail(e);
     }
     if (io.json) {
