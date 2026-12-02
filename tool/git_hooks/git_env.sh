@@ -20,7 +20,11 @@
 # git -- frameworkVersion "2.9.1" (our old tag), frameworkRevision = our
 # commit, repositoryUrl = our remote. Every worktree on the machine then
 # refuses that shared SDK (tool/bootstrap.ps1, setup_worktree.ps1). BUG-5537
-# (merge driver), BUG-5749 (post-checkout / post-merge hook).
+# (merge driver), BUG-5749 (post-checkout / post-merge hook). The SDK patch
+# ci/patches/flutter-sdk/<version>/0004-launcher-drop-caller-git-env.patch
+# makes a patched SDK's launchers immune themselves (BUG-5789); this file
+# still keeps git's variables away from every Dart these scripts start (an
+# unpatched SDK, the Dart tools themselves).
 #
 # The rule for these scripts, pinned by
 # fushi/test/tools/git_entry_env_test.dart: resolve what needs the repository
