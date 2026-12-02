@@ -172,7 +172,6 @@ void main() {
       detector: _EmptyDetector(),
       recognizer: _NeverRecognizer(),
     ).processBook(
-      bookId: 'follow',
       pageCount: 6,
       loadPage: (int pageIndex) async {
         loaded.add(pageIndex);

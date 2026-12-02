@@ -40,6 +40,8 @@ import 'package:fushi/src/media/manga/manga_ocr_settings_section.dart';
 import 'package:fushi/src/utils/cover_image.dart';
 import 'package:fushi/src/utils/misc/screen_wakelock.dart';
 import 'package:fushi/src/media/manga/ocr/manga_ocr_job_registry.dart';
+import 'package:fushi_engine/ocr/manga_ocr_selected_service.dart'
+    show resolveMangaOcrEngineSignature;
 import 'package:fushi_engine/ocr/manga_ocr_service.dart';
 import 'package:fushi_engine/ocr/manga_ocr_folder_job.dart'
     show isMangaOcrRelayoutCandidate, isMangaOcrRelayoutPending;
@@ -83,6 +85,7 @@ import 'package:fushi/src/pdf/pdf_importer.dart';
 import 'package:fushi_engine/media/manga/panel_detection.dart';
 import 'package:fushi/src/media/manga/ocr/manga_ocr_cache_recovery.dart';
 import 'package:fushi/src/media/manga/ocr/manga_ocr_engine.dart';
+import 'package:fushi/src/media/manga/ocr/manga_ocr_run_error_text.dart';
 import 'package:fushi/src/media/manga/ocr/google_lens_disclosure.dart';
 import 'package:fushi/src/media/manga/manga_ocr_wizard_engines.dart';
 import 'package:fushi/src/pages/implementations/ai_settings_route.dart';
@@ -3321,13 +3324,13 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
   /// 能排出一次用户没要求的整卷重认。
   Future<bool> _localEngineCanRelayout(String directory) async {
     try {
-      final MangaOcrService local = ref.read(mangaOcrServiceProvider);
-      if (local is! MangaOcrPageService) return false;
-      final String cacheDir = await (local as MangaOcrPageService)
-          .resolvePageCacheDirPath(imageDirPath: directory);
+      final String? signature = await resolveMangaOcrEngineSignature(
+        ref.read(mangaOcrServiceProvider),
+      );
+      if (signature == null) return false;
       return isMangaOcrRelayoutPending(
         _payload?.ocr,
-        localEngineSignature: p.basename(cacheDir),
+        localEngineSignature: signature,
       );
     } on Exception catch (error, stack) {
       ErrorLogService.instance.log(
@@ -3345,19 +3348,14 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
     MokuroPayload loadedPayload,
   ) async {
     try {
-      final MangaOcrService localService = ref.read(mangaOcrServiceProvider);
-      final String? localCachePath = localService is MangaOcrPageService
-          ? await (localService as MangaOcrPageService).resolvePageCacheDirPath(
-              imageDirPath: managedDirectory,
-            )
-          : null;
+      final String? localSignature = await resolveMangaOcrEngineSignature(
+        ref.read(mangaOcrServiceProvider),
+      );
       final MangaOcrCacheRecovery recovery = await recoverCachedMangaOcr(
         managedDirectory: managedDirectory,
         basePayload: loadedPayload,
         mangaJsonPath: mangaJsonPath,
-        localEngineSignature: localCachePath == null
-            ? null
-            : p.basename(localCachePath),
+        localEngineSignature: localSignature,
       );
       final MokuroPayload? current = _payload;
       if (!mounted ||
@@ -5792,7 +5790,7 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
     _streamOcrFailureNotified = true;
     if (_showSystemOcrSetupFor(engine, error)) return;
     FushiToast.show(
-      msg: '${t.manga_ocr_wizard_failed}: $error',
+      msg: '${t.manga_ocr_wizard_failed}: ${mangaOcrRunErrorMessage(error)}',
       severity: ToastSeverity.error,
     );
   }
@@ -5854,7 +5852,9 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
             setState(() => _wholeVolumeOcrRunning = false);
             if (_showSystemOcrSetupFor(running.job.engine, error)) return;
             FushiToast.show(
-              msg: '${t.manga_ocr_wizard_failed}: $error',
+              msg:
+                  '${t.manga_ocr_wizard_failed}: '
+                  '${mangaOcrRunErrorMessage(error)}',
               severity: ToastSeverity.error,
             );
           },
