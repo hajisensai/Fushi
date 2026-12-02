@@ -191,6 +191,11 @@ void main() {
       'native/fushi_compute/build_linux_so.sh': all,
       'packages/fushi_compute/lib/src/fushi_compute_library.dart': all,
       'packages/fushi_compute/lib/src/hash/ffc_hash.dart': all,
+      // compute / rwkv / music / corpus 共同的 Cargo path 依赖（ffi_exports!），以及 verify_abi.sh
+      // 拼公共导出名（<p>_free_bytes / _free_string / _last_error）所读的 NativeCalls。
+      'native/fushi_ffi_core/src/lib.rs': all,
+      'native/fushi_ffi_core/ffi_common_symbols.sh': all,
+      'packages/fushi_ffi_view/lib/src/native_call.dart': all,
       // RWKV-Instant 排程推理（硬依赖，AGPL）：同 fushi_compute，三个 app 随包 + 服务端随包；
       // verify_abi.sh 递归读 packages/fushi_rwkv/lib 下的 Dart 绑定。
       'native/fushi_rwkv/src/lib.rs': all,

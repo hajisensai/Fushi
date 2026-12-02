@@ -34,6 +34,8 @@ on:
     branches: ['main', 'develop']
     paths:
       - 'native/fushi_rwkv/**'
+      # Cargo path 依赖（native_crates.py paths fushi_rwkv）。
+      - 'native/fushi_ffi_core/**'
       # verify_abi.sh 的期望符号集也取自 Dart 绑定的 lookup 名：绑定新增符号要重新核对 .so。
       - 'packages/fushi_rwkv/**'
       # 门自己改了也要跑一遍。
