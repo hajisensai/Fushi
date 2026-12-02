@@ -2029,27 +2029,31 @@ jobs:
         chmod +x ci/apply-patches.sh
         bash ci/apply-patches.sh
     - name: Flutter pub get
+      id: pubget
       working-directory: fushi
       run: flutter pub get
 
     # fushi/lib/i18n/strings.g.dart is not tracked: generate it (needs the pub get above).
     - name: Generate i18n
+      id: i18n
       uses: ./.github/actions/gen-i18n
 
     # 主机测试库（登记表 host_test_lib）由 host-test-libs job 编好，这里只下载；action 读登记表把
     # <CRATE>_LIB（带 ID 审计的那份库另有 <CRATE>_ID_AUDIT=1）导出给后面的步骤，缺任何一个库就在这里失败。
     - name: Fetch the host test libraries (native/crates.json)
+      id: hostlibs
       uses: ./.github/actions/host-test-libs
       with:
         from-artifact: host-test-libs-linux-x64
 
     # build/shaderbundles/*.shaderbundle is hook output listed in pubspec assets; analyze runs no hook.
     - name: Generate Flutter GPU shader bundles
+      id: shaders
       if: matrix.part == 'checks'
       uses: ./.github/actions/gen-shader-bundles
 
     - name: Run dart analyze
-      if: matrix.part == 'checks'
+      if: ${{ !cancelled() && matrix.part == 'checks' && steps.i18n.outcome == 'success' && steps.shaders.outcome == 'success' }}
       working-directory: fushi
       run: flutter analyze
 
@@ -2058,7 +2062,7 @@ jobs:
     # 注释 / analysis_options 绕过账本、规则的放行面相对这次 push 之前（before）
     # 只减不增。说明见 packages/fushi_lints/CLAUDE.md。
     - name: fushi_lints gate (plugin-loaded sentinel + allowance ratchet)
-      if: matrix.part == 'checks' && github.event_name == 'push'
+      if: ${{ !cancelled() && matrix.part == 'checks' && github.event_name == 'push' && steps.i18n.outcome == 'success' && steps.shaders.outcome == 'success' }}
       shell: bash
       env:
         BASE_SHA: ${{ github.event.before }}
@@ -2089,7 +2093,7 @@ jobs:
         retention-days: 7
 
     - name: Run unit tests (main app, file shard ${{ matrix.part }}/4)
-      if: matrix.part != 'checks'
+      if: ${{ !cancelled() && matrix.part != 'checks' && steps.i18n.outcome == 'success' && steps.hostlibs.outcome == 'success' }}
       working-directory: fushi
       # faster-testing 的三个参数与原因见 main.yml 同名步骤。
       run: dart run tool/flutter_test_failures.dart --file-shard=${{ matrix.part }}/4 --exclude-tags golden --experimental-faster-testing --concurrency=1 --max-suites-per-run=400
@@ -2108,17 +2112,18 @@ jobs:
     # 只读 native-rwkv-gate 写的同一个缓存条目（key 是五个钉死的 SHA-256，与 fetch_model.sh
     # 一致），未命中时 fetch_model.sh 按钉死 URL 下载并校验（~13 MB）。
     - name: Restore RWKV weights cache
-      if: matrix.part == 'checks'
+      if: ${{ !cancelled() && matrix.part == 'checks' }}
       uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
       with:
         path: native/fushi_rwkv/model
         key: fushi-rwkv-model-749ad1ad18d5b6ef8c4185802fa0c1e4a14e67cd7874f3efeaae355fffb1b9ec-87bce8dbb48a11dd599646547d241b39b6c881a8f7702aacd6284f6a9d1ecc54-d54978f43e1f89c75ef0f72dd438789d378ffddd96667eef0908c86a7813830e-24b39f61129bd9eb45156f45a32e749e1a0cf8d75e9271c2ed7038f9d6265771-19711eb2c0c4a4de84f36d66c3a829e748548be4e7b35dc8604e3ea795b7af3b
     - name: Fetch RWKV weights (pinned URL, SHA-256 checked)
-      if: matrix.part == 'checks'
+      id: rwkv
+      if: ${{ !cancelled() && matrix.part == 'checks' }}
       run: bash native/fushi_rwkv/fetch_model.sh
 
     - name: Run package tests
-      if: matrix.part == 'checks'
+      if: ${{ !cancelled() && matrix.part == 'checks' && steps.pubget.outcome == 'success' && steps.hostlibs.outcome == 'success' && steps.rwkv.outcome == 'success' }}
       run: |
         # 扫描面按磁盘枚举，不写死包清单：这里是 packages/*/test 的**唯一** runner，
         # 上一版把五个包名写成字面量，于是任何新加的自有包连同它的测试在 CI 里

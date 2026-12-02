@@ -86,6 +86,7 @@ jobs:
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
       - name: Set up Rust (fushi_web_core)
+        id: rust
         uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
         with:
           toolchain: '1.95.0'
@@ -95,6 +96,7 @@ jobs:
           workspaces: native/fushi_web_core -> target
           key: fushi-web-core-tests
       - name: cargo test --release (fushi_web_core, incl. comic ad-page regression vectors)
+        if: ${{ !cancelled() && steps.rust.outcome == 'success' }}
         shell: bash
         working-directory: native/fushi_web_core
         run: |
@@ -103,6 +105,7 @@ jobs:
       # iOS 伞形库把本 crate 作为 rlib 依赖编进一个 staticlib：改了本 crate 的公开项 / 依赖，
       # 伞形库在宿主上 cargo check 一遍（真正的 iOS 链接与 fwc_* 符号核对在出 iOS 包的 job 里）。
       - name: cargo check (iOS umbrella, host)
+        if: ${{ !cancelled() && steps.rust.outcome == 'success' }}
         shell: bash
         working-directory: native/fushi_ios_umbrella
         run: |

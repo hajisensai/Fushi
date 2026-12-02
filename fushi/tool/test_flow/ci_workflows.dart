@@ -13,21 +13,32 @@
 // indentation, and the guard test fails loudly when one stops parsing.
 import 'dart:io';
 
-/// One `run:` step of a job.
+/// One step of a job: a `run:` step ([isRun]) or a `uses:` step.
 class CiStep {
   const CiStep(
     this.name,
     this.script, {
+    this.id,
+    this.uses,
     this.workingDirectory,
     this.shell,
     this.condition,
+    this.continueOnError = false,
     this.env = const <String, String>{},
   });
 
-  /// The step's `name:`, or `run: <first line>` for an unnamed one.
+  /// The step's `name:`, or `run: <first line>` / `uses: <action>` for an
+  /// unnamed one.
   final String name;
 
-  /// The script's lines (comments and blank lines left out).
+  /// The step's `id:`; null when it has none.
+  final String? id;
+
+  /// The action of a `uses:` step; null for a `run:` step.
+  final String? uses;
+
+  /// The script's lines (comments and blank lines left out); empty for a
+  /// `uses:` step.
   final List<String> script;
 
   /// Where the script runs, relative to the repository root: the step's
@@ -39,12 +50,24 @@ class CiStep {
   /// the runner's own default.
   final String? shell;
 
-  /// The step's `if:`; null when it always runs.
+  /// The step's `if:` as written; null when it has none.
   final String? condition;
+
+  /// `continue-on-error: true`: its failure does not fail the job.
+  final bool continueOnError;
 
   /// The environment the script sees on top of the runner's: the
   /// workflow's, the job's and the step's `env:`, the later one winning.
   final Map<String, String> env;
+
+  bool get isRun => uses == null;
+
+  /// The part of [condition] that selects whether the step applies at all
+  /// (the event, the plan, the matrix), without the conjuncts that only
+  /// order it after other steps of its job (`!cancelled()`, `always()`,
+  /// `steps.<id>.outcome == 'success'`): those say nothing about a local
+  /// run of the step's own command. Null when nothing is left.
+  String? get selection => ciConditionSelection(condition);
 
   /// The commands of a script that is nothing but commands: its lines
   /// without the shell options line (`set -euo pipefail`).
@@ -54,9 +77,57 @@ class CiStep {
   ];
 }
 
+/// The top-level `&&` operands of a step condition, its `${{ }}` wrapper
+/// removed (parentheses and quoted strings are not split).
+List<String> ciConditionConjuncts(String condition) {
+  String c = condition.trim();
+  if (c.startsWith(r'${{') && c.endsWith('}}')) {
+    c = c.substring(3, c.length - 2).trim();
+  }
+  final List<String> out = <String>[];
+  int depth = 0;
+  bool quoted = false;
+  int start = 0;
+  for (int i = 0; i < c.length; i++) {
+    final String ch = c[i];
+    if (ch == "'") quoted = !quoted;
+    if (quoted) continue;
+    if (ch == '(') depth++;
+    if (ch == ')') depth--;
+    if (depth == 0 && c.startsWith('&&', i)) {
+      out.add(c.substring(start, i).trim());
+      start = i + 2;
+      i++;
+    }
+  }
+  out.add(c.substring(start).trim());
+  return <String>[
+    for (final String part in out)
+      if (part.isNotEmpty) part,
+  ];
+}
+
+/// A conjunct that only orders a step after others of its job: it runs
+/// after an earlier failure (`!cancelled()`, `always()`) and only once the
+/// steps it needs succeeded.
+final RegExp kCiRunOrderConjunct = RegExp(
+  r"^(!cancelled\(\)|always\(\)|steps\.[A-Za-z0-9_-]+\.(outcome|conclusion) == 'success')$",
+);
+
+/// [condition] without its run-order conjuncts ([kCiRunOrderConjunct]);
+/// null when nothing is left.
+String? ciConditionSelection(String? condition) {
+  if (condition == null) return null;
+  final List<String> rest = <String>[
+    for (final String part in ciConditionConjuncts(condition))
+      if (!kCiRunOrderConjunct.hasMatch(part)) part,
+  ];
+  return rest.isEmpty ? null : rest.join(' && ');
+}
+
 /// One job of a workflow.
 class CiJob {
-  const CiJob(this.id, this.steps, {this.runsOn});
+  const CiJob(this.id, this.sequence, {this.runsOn});
 
   final String id;
 
@@ -64,9 +135,15 @@ class CiJob {
   /// null for a job that calls another workflow.
   final String? runsOn;
 
+  /// All its steps in order, `uses:` steps included.
+  final List<CiStep> sequence;
+
   /// Its `run:` steps in order (`uses:` steps set things up and check
   /// nothing by themselves).
-  final List<CiStep> steps;
+  List<CiStep> get steps => <CiStep>[
+    for (final CiStep s in sequence)
+      if (s.isRun) s,
+  ];
 }
 
 /// One workflow file.
@@ -176,6 +253,12 @@ int _indent(String line) => line.length - line.trimLeft().length;
 
 bool _blank(String line) =>
     line.trim().isEmpty || line.trimLeft().startsWith('#');
+
+/// A scalar with a trailing ` # comment` removed, unquoted.
+String _value(String value) {
+  final int comment = value.indexOf(' #');
+  return _unquote(comment < 0 ? value : value.substring(0, comment));
+}
 
 String _unquote(String value) {
   final String v = value.trim();
@@ -380,16 +463,24 @@ List<CiStep> _steps(List<String> job, _RunScope scope) {
       ..._block(body, i),
     ];
     String? name;
+    String? id;
+    String? uses;
     List<String>? script;
     String? condition;
     String? shell;
     String? workingDirectory;
+    bool continueOnError = false;
     Map<String, String> env = const <String, String>{};
     for (int j = 0; j < step.length; j++) {
       if (_indent(step[j]) != dash + 2) continue;
       final String key = step[j].trim();
       if (key.startsWith('name:')) name = _unquote(key.substring(5));
+      if (key.startsWith('id:')) id = _unquote(key.substring(3));
+      if (key.startsWith('uses:')) uses = _value(key.substring(5));
       if (key.startsWith('if:')) condition = _unquote(key.substring(3));
+      if (key.startsWith('continue-on-error:')) {
+        continueOnError = _unquote(key.substring(18)) == 'true';
+      }
       if (key.startsWith('shell:')) shell = _unquote(key.substring(6));
       if (key.startsWith('working-directory:')) {
         workingDirectory = _unquote(key.substring(18));
@@ -402,21 +493,26 @@ List<CiStep> _steps(List<String> job, _RunScope scope) {
             : <String>[inline];
       }
     }
-    if (script != null) {
-      final _RunScope own = scope.over(
-        _RunScope(env: env, shell: shell, workingDirectory: workingDirectory),
-      );
-      out.add(
-        CiStep(
-          name ?? 'run: ${script.firstOrNull ?? ''}',
-          script,
-          workingDirectory: own.workingDirectory,
-          shell: own.shell,
-          condition: condition,
-          env: own.env,
-        ),
-      );
-    }
+    if (script == null && uses == null) continue;
+    final _RunScope own = scope.over(
+      _RunScope(env: env, shell: shell, workingDirectory: workingDirectory),
+    );
+    out.add(
+      CiStep(
+        name ??
+            (script != null
+                ? 'run: ${script.firstOrNull ?? ''}'
+                : 'uses: $uses'),
+        script ?? const <String>[],
+        id: id,
+        uses: script == null ? uses : null,
+        workingDirectory: own.workingDirectory,
+        shell: own.shell,
+        condition: condition,
+        continueOnError: continueOnError,
+        env: own.env,
+      ),
+    );
   }
   return out;
 }

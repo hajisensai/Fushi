@@ -684,6 +684,10 @@ Linux 静态 torrent bridge。规则：
 - 回放最近 80 个已合并 PR：72 个会触发主门，其中 50 个走快门、22 个走全量。
 - 守卫：`fushi/test/build/pr_tiered_gate_guard_test.dart`（两层互斥、判不出来一律全量、全量 pattern 是 R8 门的超集、合并后的全量兜底还在）。
 
+## 一个检查红了不吞别的检查（2026-12-02）
+
+步骤不写 `if:` 是隐式 `success()`：前面任何一步红就跳过。PR #4776 的 `ci-config-gate.yml` guards job 里主机库构建先红，后面的 workflow 守卫被整步跳过，没登记进 pre-push 账本的新步骤带着红 CI 合进了 develop。所以**跑两个及以上检查（测试 / analyze / 守卫 / verify / smoke）的 job，每个检查步骤都写 `if: ${{ !cancelled() && steps.<它真正要的步骤>.outcome == 'success' && <原来的选择条件> }}`**，被检查依赖、又排在别的检查后面的准备 / 构建步骤同样写 `!cancelled() && …`；job 的最终红绿不变（任一步红 job 仍红）。条件写成单行、包 `${{ }}`。`!cancelled()` / `steps.<id>.outcome == 'success'` 只管 job 内先后，不算「选择条件」：pre-push 本机门照样能重现这种步骤的命令（`CiStep.selection`）。发布 / 部署 job（`release.yml` build、`release-desktop.yml`、`release-server.yml`、`native-cache-warm.yml` 等，`kCiPipelineJobs`）检查后面就是发布本身，豁免；PR 门不许豁免。判定器与规则 `fushi/tool/test_flow/ci_step_independence.dart`（`dart tool/test_flow/ci_step_independence.dart` 秒级列违规），守卫 `fushi/test/tools/ci_independent_checks_guard_test.dart`。
+
 ## PR 平台 job 的路径门（2026-09-30）
 
 `build-multiplatform.yml` 在 `pull_request` 上先跑一个几秒的 `changes` job：拿 PR merge commit

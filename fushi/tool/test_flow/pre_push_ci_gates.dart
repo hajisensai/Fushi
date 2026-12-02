@@ -546,16 +546,21 @@ Set<String> ciComputedEnvOf(CiStep step) => <String>{
 /// Why a local run cannot reproduce [step] by running its command lines;
 /// null when it can. [provided] names the CI-computed variables the gate
 /// supplies itself (the merge base for the pull request's base SHA).
-/// [conditionIsLocalSelection]: the step's `if:` only reads CI's plan and the
-/// local run decides the same thing by its own selection
-/// ([GateCoverage.provisionsPackageTests]).
+/// [conditionIsLocalSelection]: the step's `if:` ([CiStep.selection]) only
+/// reads CI's plan and the local run decides the same thing by its own
+/// selection ([GateCoverage.provisionsPackageTests]).
 String? ciStepNotReproducible(
   CiStep step, {
   Set<String> provided = const <String>{},
   bool conditionIsLocalSelection = false,
 }) {
-  if (step.condition != null && !conditionIsLocalSelection) {
-    return 'it runs under `if: ${step.condition}`, which only CI evaluates';
+  // Only the selecting part of the `if:` matters: `!cancelled()` /
+  // `steps.<id>.outcome == 'success'` order the step within its CI job
+  // (tool/test_flow/ci_step_independence.dart), which a local run of its
+  // command does not have.
+  final String? selection = step.selection;
+  if (selection != null && !conditionIsLocalSelection) {
+    return 'it runs under `if: $selection`, which only CI evaluates';
   }
   if (step.shell != null && !kReproducibleShells.contains(step.shell)) {
     return 'its shell is `${step.shell}`';

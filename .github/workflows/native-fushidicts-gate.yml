@@ -90,12 +90,15 @@ jobs:
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
       - name: Install Linux build deps
+        id: deps
         run: |
           sudo apt-get update
           sudo apt-get install -y \
             ninja-build cmake \
             gcc-14 g++-14 libstdc++-14-dev
       - name: Verify Linux C++23 compiler
+        id: cxx
+        if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
         shell: bash
         run: |
           set -euo pipefail
@@ -119,6 +122,7 @@ jobs:
       # the pure-memory zip64/word-scan/text-processor guards). Self-contained
       # in-memory zip fixtures, no emulator/external assets.
       - name: Run fushidicts native tests (ctest)
+        if: ${{ !cancelled() && steps.cxx.outcome == 'success' }}
         shell: bash
         run: |
           set -euo pipefail

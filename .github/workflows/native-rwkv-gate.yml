@@ -107,6 +107,7 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
       # 工具链钉法与 native-compute-gate.yml 一致（Rust 1.95.0、cargo-ndk 4.1.2）。
       - name: Set up Rust (fushi_rwkv, Android + iOS targets)
+        id: rust
         uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
         with:
           toolchain: '1.95.0'
@@ -121,11 +122,13 @@ jobs:
         with:
           tool: cargo-ndk@4.1.2
       - name: Build fushi_rwkv Android .so (arm64-v8a, armeabi-v7a, x86_64)
+        id: so_build
         shell: bash
         run: |
           set -euo pipefail
           bash native/fushi_rwkv/build_android_so.sh "$ANDROID_NDK_LATEST_HOME" arm64-v8a armeabi-v7a x86_64
       - name: Verify .so architecture and exported C ABI surface
+        if: ${{ !cancelled() && steps.so_build.outcome == 'success' }}
         shell: bash
         run: |
           set -euo pipefail
@@ -143,6 +146,7 @@ jobs:
             bash native/fushi_rwkv/verify_abi.sh "$so" "$nm_bin"
           done
       - name: cargo check aarch64-apple-ios (no linking)
+        if: ${{ !cancelled() && steps.rust.outcome == 'success' }}
         shell: bash
         working-directory: native/fushi_rwkv
         run: |
