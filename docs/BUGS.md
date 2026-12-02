@@ -40,7 +40,7 @@
 
 | BUG | 修复 | 测试 | 标题 |
 |---|:--:|:--:|---|
-| [BUG-5773](bugs/BUG-5773-rule4-catch-via-helper.md) | 🚧 | 🚧 | native_always 守卫规则 4 看不见经本仓库函数转一手罩住加载入口的兜底 catch |
+| [BUG-5773](bugs/BUG-5773-rule4-catch-via-helper.md) | ✅ | ✅ | native_always 守卫规则 4 看不见经本仓库函数转一手罩住加载入口的兜底 catch |
 | [BUG-5765](bugs/BUG-5765-lints-dynamic-calls-invisible.md) | 🚧 | 🚧 | lints-dynamic-calls-invisible |
 | [BUG-5763](bugs/BUG-5763-heavy-dart-test-server-local-pub-flutter-sdk.md) | 🚧 | 🚧 | heavy-dart-test-server-local-pub-flutter-sdk |
 | [BUG-5761](bugs/BUG-5761-bug-index-concurrent-reindex-windows.md) | 🚧 | 🚧 | 并行 bug.dart new 在 Windows 上偶发读不到 docs/BUGS.md（writeIndex 与另一进程的改名覆盖交错） |
