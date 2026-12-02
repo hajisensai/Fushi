@@ -523,7 +523,11 @@ Future<void> _main(_Boot boot) async {
       config.asTypedListOutOfLine(length).setAll(0, boot.config);
       sched = bindings.create(config, length);
       if (sched == nullptr) {
-        throw RwkvNativeException(-1, bindings.error('frwkv_sched_new failed'));
+        // frwkv_sched_new 只回空指针、不带返回码（BUG-5681）；它的失败来自 config 字节不合布局。
+        throw RwkvNativeException(
+          FfiStatus.badInput,
+          bindings.error('frwkv_sched_new failed'),
+        );
       }
     } finally {
       malloc.free(config);
@@ -552,7 +556,11 @@ Future<void> _main(_Boot boot) async {
         IsolateReply.sendError(
           boot.reply,
           _kFailure,
-          RwkvNativeException(-4, bindings.error('frwkv_sched_step failed')),
+          // frwkv_sched_step 只回空指针、不带返回码（BUG-5681）：与 develop 合并前的语义一致按 panic 报。
+          RwkvNativeException(
+            FfiStatus.panic,
+            bindings.error('frwkv_sched_step failed'),
+          ),
           StackTrace.current,
         );
         break;
