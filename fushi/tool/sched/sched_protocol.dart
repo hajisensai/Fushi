@@ -196,7 +196,15 @@ const int kSchedProtocol = 1;
 /// shows each shim worker's version, whether it is behind and whether
 /// auto-update is on; only to a node it holds no slot of and runs nothing
 /// on, and develop is read only while some node is a shim worker.
-const int kSchedGeneration = 24;
+///
+/// 25: a trusted worker runs develop's worker files, installed by the
+/// daemon under their version (sched_remote_ssh.dart
+/// schedTrustedInstallScript), a shim worker its installed copies; never a
+/// snapshot's own. A node whose worker_prepare.sh lacks something
+/// (`prepare_missing`) or that has no worker files yet gets no work; a
+/// batch a node turned down for memory is not sent to it again, and a job
+/// no node can run ends at once (`DIST TEST VERDICT: NOT RUN`, exit 72).
+const int kSchedGeneration = 25;
 
 /// How long a `placeable` question waits for remote nodes not yet probed
 /// (a daemon just started) before it is answered with what is known.
