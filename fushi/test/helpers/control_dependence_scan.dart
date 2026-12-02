@@ -23,6 +23,8 @@ import 'package:analyzer/dart/ast/ast.dart';
 import 'package:analyzer/dart/ast/token.dart';
 import 'package:analyzer/dart/ast/visitor.dart';
 
+import 'ast_receiver.dart';
+
 /// 一条控制依赖的种类。
 enum ControlDependenceKind {
   /// `if (c) <这里>`（含 `if (x case P)`）：[ControlDependence.condition] 是 `c`。
@@ -248,7 +250,8 @@ ControlDependence? _dependenceAt(AstNode parent, AstNode child) {
           ? dep(ControlDependenceKind.nullAware)
           : null;
     case MethodInvocation():
-      return !identical(child, parent.target) && _selectorNullShorts(parent)
+      return !identical(child, receiverOf(parent)) &&
+              _selectorNullShorts(parent)
           ? dep(ControlDependenceKind.nullAware)
           : null;
     case IndexExpression():
@@ -264,7 +267,7 @@ ControlDependence? _dependenceAt(AstNode parent, AstNode child) {
     case PropertyAccess():
       return null; // 唯一的子表达式是 target，照常先求值。
     case CascadeExpression():
-      return parent.isNullAware && !identical(child, parent.target)
+      return parent.isNullAware && !identical(child, receiverOf(parent))
           ? dep(ControlDependenceKind.nullAware)
           : null;
     case SpreadElement():
@@ -352,13 +355,17 @@ ControlDependence? _dependenceAt(AstNode parent, AstNode child) {
 
 /// 选择子 [e]（方法调用 / 属性访问 / 下标）本身是 `?.` / `?[`，或它的接收者链上
 /// 有一环是（空安全短路沿整条选择子链传到 [e]）。
+///
+/// 级联段的 `isNullAware` 报的是外层级联的 `?..`，那一层由 [CascadeExpression] 的分支
+/// 记，这里不再记一次（否则 `x?..f(<这里>)` 记两条 nullAware）；级联段的链上一环是
+/// null（[chainReceiverOf]：级联截断选择子链）。
 bool _selectorNullShorts(Expression e) => switch (e) {
-  MethodInvocation(:final bool isNullAware, :final Expression? target) =>
-    isNullAware || _chainNullShorts(target),
-  PropertyAccess(:final bool isNullAware, :final Expression? target) =>
-    isNullAware || _chainNullShorts(target),
-  IndexExpression(:final bool isNullAware, :final Expression? target) =>
-    isNullAware || _chainNullShorts(target),
+  MethodInvocation(:final bool isNullAware, :final bool isCascaded) ||
+  PropertyAccess(:final bool isNullAware, :final bool isCascaded) ||
+  IndexExpression(
+    :final bool isNullAware,
+    :final bool isCascaded,
+  ) => (isNullAware && !isCascaded) || _chainNullShorts(chainReceiverOf(e)),
   _ => false,
 };
 

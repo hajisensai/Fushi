@@ -755,7 +755,10 @@ class WidgetSnapshotSource {
   void _afterPublish(Map<String, Object?> snapshot) {
     final Object? block = snapshot['downloads'];
     if (block is Map<String, Object?> &&
-        ((block['running'] as int?) ?? 0) > 0) {
+        switch (block['running']) {
+          final int running => running > 0,
+          _ => false,
+        }) {
       _scheduleDownloadsTick();
     }
   }

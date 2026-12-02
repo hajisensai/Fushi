@@ -15,6 +15,7 @@
 /// （失败 / 重复 / 音频缺失）经 [SrsBackgroundMineReporter] 交给装配处提示。
 library;
 
+import 'package:fushi_engine/srs/srs_unavailable.dart';
 import 'dart:async';
 import 'dart:convert';
 
@@ -211,11 +212,11 @@ class SrsMiningAnkiRepository extends DelegatingAnkiRepository {
 
   static const String _unavailable = 'Fushi review is not available.';
 
-  /// 一定要写 / 读复习的操作用：复习不可用抛 [StateError]；库在换代途中原样抛那个代际异常
+  /// 一定要写 / 读复习的操作用：复习不可用抛 [SrsUnavailableException]（运行期状态，不是编程错误）；库在换代途中原样抛那个代际异常
   /// （[isSrsGenerationBlocked]），调用方看得到真正的原因。
   Future<SrsMiner> _requireMiner() async {
     final SrsMiner? miner = await _miner();
-    if (miner == null) throw StateError(_unavailable);
+    if (miner == null) throw const SrsUnavailableException(_unavailable);
     return miner;
   }
 

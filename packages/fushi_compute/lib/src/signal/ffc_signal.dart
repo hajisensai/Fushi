@@ -145,25 +145,10 @@ final class _SignalBindings {
   }
 }
 
-/// 失败时抛带 `ffc_last_error` 原因的异常：参数非法是 [ArgumentError]，其余是 [NativeCallException]。
-void _check<F extends Object>(NativeFn<F> fn, int Function(F f) invoke) {
-  final NativeCallException? failed = FushiCompute.require().calls.failure(
-    fn,
-    invoke,
-  );
-  if (failed != null) _throwFailure(failed);
-}
-
-/// [_check] 的抛出半边：已经拿到 [failed]（调用点先按自己的失败码分流过）时直接用它，不再读第二次
-/// `ffc_last_error`（读一次就取走）。
-Never _throwFailure(NativeCallException failed) {
-  if (failed.status == FfiStatus.invalidArgument) {
-    throw ArgumentError(
-      'fushi_compute ${failed.operation}: ${failed.error ?? 'invalid argument'}',
-    );
-  }
-  throw failed;
-}
+/// 失败时抛 [NativeCalls.classify] 定性后的失败（带 `ffc_last_error` 原因）：参数非法是调用方违约
+/// （`ContractError`，是 [ArgumentError]），其余是 [NativeCallException]。
+void _check<F extends Object>(NativeFn<F> fn, int Function(F f) invoke) =>
+    FushiCompute.require().calls.check(fn, invoke);
 
 /// 把 [values] 拷进 [arena] 分配的原生 f64 数组（空列表也给一个非空指针）。
 Pointer<Double> _doublesIn(Arena arena, List<double> values) {
@@ -227,32 +212,28 @@ Float64List ffcPcmRmsDb(
     final Pointer<Uint8> input = arena<Uint8>(pcm.isEmpty ? 1 : pcm.length);
     if (pcm.isNotEmpty) input.asTypedListOutOfLine(pcm.length).setAll(0, pcm);
     final Pointer<Size> need = arena<Size>();
-    NativeCallException? call(Pointer<Double> out, int cap) =>
-        FushiCompute.require().calls.failure(
-          b.pcmRms,
-          (f) => f(
-            input,
-            pcm.length,
-            sampleRate,
-            channels,
-            bitsPerSample,
-            isFloat ? 1 : 0,
-            windowMs,
-            silenceDb,
-            out,
-            cap,
-            need,
-          ),
-        );
-    final NativeCallException? first = call(nullptr, 0);
-    if (first == null || first.status != FfiStatus.bufferTooSmall) {
-      if (first != null) _throwFailure(first);
-      if (need.value == 0) return Float64List(0);
-    }
+    int call(_PcmRmsDart f, Pointer<Double> out, int cap) => f(
+      input,
+      pcm.length,
+      sampleRate,
+      channels,
+      bitsPerSample,
+      isFloat ? 1 : 0,
+      windowMs,
+      silenceDb,
+      out,
+      cap,
+      need,
+    );
+    // 先以零容量问长度：容量不够（bufferTooSmall）是协议应答，[NativeCalls.checkFits] 交回 false。
+    final bool fits = FushiCompute.require().calls.checkFits(
+      b.pcmRms,
+      (f) => call(f, nullptr, 0),
+    );
+    if (fits && need.value == 0) return Float64List(0);
     final int count = need.value;
     final Pointer<Double> out = arena<Double>(count);
-    final NativeCallException? second = call(out, count);
-    if (second != null) _throwFailure(second);
+    _check(b.pcmRms, (f) => call(f, out, count));
     return Float64List.fromList(out.asTypedListOutOfLine(count));
   }, malloc); // 输入整段拷进来就覆盖，不需要 calloc 先清零（10 s 立体声 float32 = 3.8 MB）。
 }
@@ -289,7 +270,7 @@ Float64List ffcParseRmsLog(
           failed.explain('ffmpeg RMS log is not valid UTF-8'),
         );
       }
-      _throwFailure(failed);
+      throw failed;
     }
     final int bytes = outLen.value;
     if (bytes == 0) return Float64List(0);

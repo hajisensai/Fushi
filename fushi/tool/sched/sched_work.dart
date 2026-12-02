@@ -4,7 +4,12 @@
 // client <-> daemon connection).
 
 import '../test_flow/dist_plan.dart'
-    show DistAnalyze, DistBuild, DistToolchain, kDistAppPackage;
+    show
+        DistAnalyze,
+        DistBuild,
+        DistToolchain,
+        distAnalyzeScope,
+        kDistAppPackage;
 
 /// The snapshot a job's remote batches run: dist_snapshot.dart
 /// createDistSnapshot (HEAD + uncommitted changes, secrets as in HEAD),
@@ -50,6 +55,7 @@ sealed class SchedWork {
       concurrency: j['concurrency'] as int?,
       coverage: j['coverage'] == true,
       itest: j['itest'] == true,
+      memScope: j['memScope'] as String?,
     ),
     'analyze' => SchedAnalyzeWork.fromJson(j),
     'build' => SchedBuildWork(
@@ -70,6 +76,7 @@ class SchedTestWork extends SchedWork {
     this.concurrency,
     this.coverage = false,
     this.itest = false,
+    this.memScope,
   });
 
   /// Relative to the checkout root: `fushi` or `packages/<name>`
@@ -85,9 +92,15 @@ class SchedTestWork extends SchedWork {
   final bool coverage;
   final bool itest;
 
+  /// The shape its batches' memory is measured and booked under
+  /// (heavy_budget.dart testMemScope); null: the kind as a whole (a client
+  /// before generation 23).
+  final String? memScope;
+
   @override
   Map<String, Object?> toJson() => <String, Object?>{
     'type': 'test',
+    if (memScope != null) 'memScope': memScope,
     'package': package,
     'flutterArgs': flutterArgs,
     'concurrency': concurrency,
@@ -158,6 +171,10 @@ class SchedAnalyzeWork extends SchedWork {
 
   DistAnalyze get analyze =>
       DistAnalyze(tool: tool, dir: dir, options: options, paths: paths);
+
+  /// What its memory is measured and booked under (dist_plan.dart
+  /// distAnalyzeScope).
+  String get memScope => distAnalyzeScope(dir, paths);
 
   /// The command as it runs, and where (logs).
   String get label => '${analyze.command.join(' ')} (in $dir/)';

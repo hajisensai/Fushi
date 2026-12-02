@@ -953,18 +953,6 @@ const Set<String> kKnownPreferenceKeys = <String>{
   'tts_pronunciation_rules',
   // double：TTS 朗读倍速（播放器本地倍速，服务端恒 1.0）。
   'tts_read_aloud_speed',
-  // bool ×6（v101 统一更新提醒）：各域一个「要不要提醒」开关 + 系统通知总
-  // 开关。默认全 true（装了订阅功能就是想被告知）。域开关关掉 = 该域整批不投递
-  // （不进更新页、不出红点、不发通知）；总开关只掐系统通知，红点照常。
-  // 调用点走 `UpdateFeedKind.enabledPrefKey` / [kUpdateSystemNotificationsPref]
-  // 常量，不是裸字面量——守卫扫不到，但纪律要求登记。
-  'updates_notify_anime_extension',
-  'updates_notify_app_release',
-  'updates_notify_manga_chapter',
-  'updates_notify_manga_extension',
-  'updates_notify_novel_extension',
-  'updates_notify_video_episode',
-  'updates_system_notifications',
   // String（`VideoSeriesFilter.name`，默认 `standalone`）：「全部视频」系列归属
   // 筛选的上次选择（BUG-2835，用户拍板默认只看散片、并记住选择）。
   'video_all_series_filter',

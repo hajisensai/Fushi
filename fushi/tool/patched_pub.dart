@@ -137,6 +137,7 @@ class PatchedPubEnv {
     required this.hostedUrl,
     this.log = _stdoutLog,
     this.httpStall = const Duration(seconds: 60),
+    this.linkTraversable = _traversable,
   }) {
     if (_isWithin(pubCache, store) || _samePath(pubCache, store)) {
       throw PatchedPubException(
@@ -168,6 +169,10 @@ class PatchedPubEnv {
   /// A download with no progress for this long fails (instead of hanging
   /// while it holds its temp build and the store's shared lock).
   final Duration httpStall;
+
+  /// Whether this process may go through the link at a path ([ensureLink]);
+  /// tests stand in for a Windows session that may not (BUG-5745).
+  final bool Function(String path) linkTraversable;
 }
 
 void _stdoutLog(String line) => stdout.writeln(line);
@@ -623,7 +628,12 @@ Future<void> _linkAllLocked(
   for (final PatchTarget t in targets) {
     final Directory entry = await ensureStoreEntry(env, t);
     wanted.add(t.link);
-    ensureLink('${linkDir.path}/${t.link}', entry.path, env.log);
+    ensureLink(
+      '${linkDir.path}/${t.link}',
+      entry.path,
+      env.log,
+      traversable: env.linkTraversable,
+    );
   }
   // Links of packages this checkout no longer patches.
   for (final FileSystemEntity e in linkDir.listSync(followLinks: false)) {
@@ -638,29 +648,81 @@ Future<void> _linkAllLocked(
   );
 }
 
-/// [path] -> [target]; replaces a link to anything else, and one this
-/// process may not go through ([_traversable]).
-void ensureLink(String path, String target, void Function(String) log) {
+/// Makes [path] the store entry [target]: a link to it, or -- in a session
+/// that may not go through a junction it made itself -- a copy of it.
+///
+/// Windows (RedirectionGuard) refuses to let a process go through a junction
+/// that a less trusted context made, and in some sessions (an OpenSSH logon
+/// of a standard account on wight-win, 2026-12-02) even one this very
+/// process just made: `pub get` then fails with errno 448 on every prepare
+/// (BUG-5745). A directory symlink needs a privilege such an account does
+/// not have, so in that session the entry is copied instead: an entry is
+/// immutable and carries its key in [kEntryManifest], so a copy with that
+/// manifest IS the entry, reused as is while the key stays and replaced
+/// when it changes. The copy is built under a temp name, manifest last, and
+/// renamed into place: it exists only complete.
+///
+/// A link to anything else, one this process may not go through, or a copy
+/// of another key is replaced.
+void ensureLink(
+  String path,
+  String target,
+  void Function(String) log, {
+  bool Function(String path) traversable = _traversable,
+}) {
   final Link link = Link(path);
+  final String key = target.replaceAll(r'\', '/').split('/').last;
   if (FileSystemEntity.isLinkSync(path)) {
-    if (_samePath(link.targetSync(), target) && _traversable(path)) return;
+    if (_samePath(link.targetSync(), target) && traversable(path)) return;
     _removeLinkOrDir(path);
+  } else if (FileSystemEntity.isDirectorySync(path) &&
+      entryComplete(Directory(path), key)) {
+    return;
   } else if (FileSystemEntity.typeSync(path, followLinks: false) !=
       FileSystemEntityType.notFound) {
     _removeLinkOrDir(path);
   }
   // On Windows a directory link is created as a junction: no privilege needed.
   link.createSync(Platform.isWindows ? target.replaceAll('/', r'\') : target);
-  log('patched_pub: $kLinkDir/${_baseName(link)} -> $target');
-  if (!_traversable(path)) {
-    throw FileSystemException(
-      'Windows refuses to traverse the junction this process just made '
-      '(ERROR_UNTRUSTED_MOUNT_POINT, errno = 448: the path contains an '
-      'untrusted mount point): patched packages cannot be linked in this '
-      'session. See docs/bugs/BUG-5745-windows-ssh-untrusted-junction.md',
-      path,
-    );
+  if (traversable(path)) {
+    log('patched_pub: $kLinkDir/${_baseName(link)} -> $target');
+    return;
   }
+  link.deleteSync();
+  _copyEntry(Directory(target), path);
+  log(
+    'patched_pub: $kLinkDir/${_baseName(link)} = a copy of $target (this '
+    'session may not go through a junction it made: errno 448, BUG-5745)',
+  );
+}
+
+/// Copies store entry [entry] to [path] (absent): every file under a temp
+/// name next to it, [kEntryManifest] last, then one rename.
+void _copyEntry(Directory entry, String path) {
+  final Directory tmp = Directory('$path.copy-$pid');
+  if (tmp.existsSync()) deleteTree(tmp);
+  tmp.createSync(recursive: true);
+  final String from = entry.path;
+  File? manifest;
+  for (final FileSystemEntity e in entry.listSync(recursive: true)) {
+    final String rel = e.path.substring(from.length + 1);
+    if (e is Directory) {
+      Directory('${tmp.path}/$rel').createSync(recursive: true);
+    } else if (e is File) {
+      if (rel == kEntryManifest) {
+        manifest = e;
+        continue;
+      }
+      File('${tmp.path}/$rel').parent.createSync(recursive: true);
+      e.copySync('${tmp.path}/$rel');
+    }
+  }
+  if (manifest == null) {
+    deleteTree(tmp);
+    throw FileSystemException('store entry has no $kEntryManifest', from);
+  }
+  manifest.copySync('${tmp.path}/$kEntryManifest');
+  tmp.renameSync(path);
 }
 
 /// Windows' ERROR_UNTRUSTED_MOUNT_POINT.
@@ -700,6 +762,13 @@ List<String> checkLinks(PatchedPubEnv env) {
   for (final PatchTarget t in readTargets(env.repoRoot)) {
     final String path = '${env.repoRoot}/$kLinkDir/${t.link}';
     final String want = '${env.store}/${storeKey(t)}';
+    if (!FileSystemEntity.isLinkSync(path) &&
+        FileSystemEntity.isDirectorySync(path) &&
+        entryComplete(Directory(path), storeKey(t))) {
+      // A copy of the entry (a session that may not use junctions,
+      // [ensureLink]).
+      continue;
+    }
     if (!FileSystemEntity.isLinkSync(path)) {
       problems.add('$kLinkDir/${t.link} is missing (want $want)');
     } else if (!_samePath(Link(path).targetSync(), want)) {

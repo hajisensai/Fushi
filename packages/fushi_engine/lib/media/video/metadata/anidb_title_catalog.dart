@@ -24,7 +24,8 @@ import 'package:fushi_compute/fushi_compute.dart'
         AniDbCatalogBuilderNative,
         AniDbCatalogNative,
         AniDbCatalogNativeError,
-        AniDbNativeSearchHit;
+        AniDbNativeSearchHit,
+        NativeLibraryUnavailableError;
 import 'package:fushi_engine/media/video/metadata/anidb_text.dart';
 import 'package:fushi_engine/media/video/scraper/title_normalizer.dart';
 import 'package:fushi_engine/utils/net/app_http.dart';
@@ -244,6 +245,9 @@ class AniDbTitleCatalog {
           parsed: parsed,
           nextRefreshAt: modifiedAt.add(cacheTtl),
         );
+      } on NativeLibraryUnavailableError {
+        // fushi_compute 是硬依赖：加载不了是部署缺陷，不当成「缓存坏了」去重下载。
+        rethrow;
       } on Object {
         // A fresh but corrupt cache is not useful. Download a fully validated
         // replacement before changing the live file.
@@ -290,6 +294,9 @@ class AniDbTitleCatalog {
         parsed: downloaded.parsed,
         nextRefreshAt: now.add(cacheTtl),
       );
+    } on NativeLibraryUnavailableError {
+      // 同上：加载失败不当成「这次下载失败」退回旧快照。
+      rethrow;
     } catch (error) {
       downloadError = error;
     }

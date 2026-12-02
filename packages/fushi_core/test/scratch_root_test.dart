@@ -91,7 +91,7 @@ void main() {
     test('三个都没有就抛：不退回 /tmp 下别人可以抢建的固定名', () {
       expect(
         () => linuxScratchRootPath(const <String, String>{'HOME': ''}),
-        throwsStateError,
+        throwsA(isA<FileSystemException>()),
       );
     });
   });

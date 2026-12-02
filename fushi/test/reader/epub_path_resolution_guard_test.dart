@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 
+import '../helpers/field_declaration_scan.dart';
 import '../helpers/path_discrimination_scan.dart';
 import '../helpers/source_guard.dart';
 
@@ -566,21 +567,14 @@ enum K {
     final String page = File(
       'lib/src/pages/implementations/reader_fushi_page.dart',
     ).readAsStringSync();
-    expect(
-      page,
-      contains('Map<EpubResolvedPath, Uint8List> _sanitizedCssCache'),
-    );
-    expect(
-      page,
-      // 值是随 HTML 一起建的坐标映射表（SanitizedChapterHtml），声明较长会被
-      // dart format 折行，按空白不敏感匹配。
-      matches(
-        RegExp(
-          r'LinkedHashMap<EpubResolvedPath, SanitizedChapterHtml>\s+'
-          r'_sanitizedHtmlCache\b',
-        ),
-      ),
-    );
+    // 按语法树取字段的声明类型（field_declaration_scan）：dart format 折行、
+    // 注释、别处同名的类型串都不影响判据。
+    expect(declaredFieldTypes(page, '_sanitizedCssCache'), <String>[
+      'Map<EpubResolvedPath, Uint8List>',
+    ]);
+    expect(declaredFieldTypes(page, '_sanitizedHtmlCache'), <String>[
+      'LinkedHashMap<EpubResolvedPath, SanitizedChapterHtml>',
+    ]);
     final String index = File(
       'lib/src/reader/reader_chapter_path_index.dart',
     ).readAsStringSync();

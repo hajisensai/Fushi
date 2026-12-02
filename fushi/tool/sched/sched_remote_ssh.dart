@@ -55,6 +55,7 @@ import '../test_flow/dist_plan.dart'
         kDistItestCapability,
         kDistPackageOption,
         kDistToolchainMissing;
+import '../test_flow/heavy_budget.dart' show HeavyBudgetShare;
 import 'sched_exes.dart';
 import 'sched_proc.dart' show collectDistProcess, distKillStepTree;
 import 'sched_remote.dart';
@@ -92,6 +93,7 @@ import 'sched_worker_config.dart'
         shimCheckoutName,
         shimRequest;
 import 'sched_work.dart';
+import 'sched_worker_scripts.dart' show SchedWorkerScripts;
 
 /// Starts a process (Process.start); tests hand in a fake transport.
 typedef SchedProcessStart =
@@ -107,6 +109,10 @@ typedef SchedProcessKill = Future<void> Function(Process process);
 
 /// The most a probe may take (connection included).
 const Duration kSchedProbeCeiling = Duration(seconds: 20);
+
+/// A worker's `update` (a shallow fetch of develop's trees and a few files,
+/// worker_shim.sh do_update) gets this long.
+const Duration kSchedScriptsUpdateCeiling = Duration(minutes: 5);
 
 /// The most a probe that also asks for the host executables may take (it
 /// starts a headless Chrome, given 20 s by worker_slot.sh).
@@ -274,6 +280,9 @@ class SshSchedRemote implements SchedRemote {
   int get slots => config.slots;
 
   @override
+  HeavyBudgetShare get memBudgetShare => config.memBudgetShare;
+
+  @override
   int? get concurrency => config.concurrency;
 
   @override
@@ -311,12 +320,6 @@ class SshSchedRemote implements SchedRemote {
   );
 
   bool get _shim => config.kind == DistWorkerKind.sshShim;
-
-  @override
-  bool get checksMemory =>
-      !_shim &&
-      (config.platform == DistPlatform.linux ||
-          config.platform == DistPlatform.macos);
 
   _Slot _slot(int slot) {
     if (slot < 0 || slot >= _slots.length) {
@@ -467,7 +470,7 @@ class SshSchedRemote implements SchedRemote {
         why: 'probe exit ${r.exitCode}: ${_tail('${r.stderr}')}',
       );
     }
-    return schedProbeOf(parseDistHello('${r.stdout}'));
+    return schedProbeOf(parseDistHello('${r.stdout}'), shim: _shim);
   }
 
   // ---------------------------------------------------------------- ready
@@ -931,7 +934,10 @@ class SshSchedRemote implements SchedRemote {
     final Stopwatch quiet = Stopwatch()..start();
     final StringBuffer errors = StringBuffer();
     int? peakMb;
+    String? peakNone;
     ({int capMb, int seenMb})? overCap;
+    int? oomKills;
+    int? killedExit;
     DistMemShort? memShort;
     final Future<void> out = p.stdout
         .transform(decoder)
@@ -959,7 +965,10 @@ class SshSchedRemote implements SchedRemote {
           final DistWorkerMemory? said = distWorkerMemoryLine(line);
           if (said != null) {
             peakMb = said.peakMb ?? peakMb;
+            peakNone = said.peakNone ?? peakNone;
             overCap = said.overCap ?? overCap;
+            oomKills = said.oomKills ?? oomKills;
+            killedExit = said.killedExit ?? killedExit;
             memShort = said.memShort ?? memShort;
             log(line);
             return;
@@ -1042,7 +1051,10 @@ class SshSchedRemote implements SchedRemote {
       exitCode: code,
       ran: watch.elapsed,
       peakMb: peakMb,
+      peakNone: peakMb == null ? peakNone : null,
       overCap: overCap,
+      oomKills: oomKills,
+      killedExit: killedExit,
     );
   }
 
@@ -1198,6 +1210,24 @@ class SshSchedRemote implements SchedRemote {
   }
 
   @override
+  Future<String> updateScripts() async {
+    if (!_shim) return 'not a shim worker (the daemon sends it its scripts)';
+    try {
+      final ({ProcessResult result, bool stalled, bool overran}) done =
+          await _ssh('update', ceiling: kSchedScriptsUpdateCeiling);
+      final ProcessResult r = done.result;
+      if (done.overran) {
+        return 'no answer within ${kSchedScriptsUpdateCeiling.inMinutes} min';
+      }
+      return r.exitCode == 0
+          ? _tail('${r.stdout}')
+          : 'exit ${r.exitCode}: ${_tail('${r.stderr}')}';
+    } on Object catch (e) {
+      return '$e';
+    }
+  }
+
+  @override
   Future<void> release(int slot) {
     final _Slot s = _slot(slot);
     return _serial(s, () async {
@@ -1284,7 +1314,9 @@ bool schedSshUnreachable(String stderr) {
 }
 
 /// A probe from worker_shim.sh `hello` lines (or the trusted equivalent).
-SchedProbe schedProbeOf(Map<String, String> hello) {
+/// [shim]: a shim worker's, which says what scripts it has installed
+/// ([SchedProbe.scripts]).
+SchedProbe schedProbeOf(Map<String, String> hello, {bool shim = false}) {
   final String flutter = hello['flutter'] ?? '';
   return SchedProbe(
     reachable: true,
@@ -1299,5 +1331,6 @@ SchedProbe schedProbeOf(Map<String, String> hello) {
       _ => null,
     },
     executables: schedExesOf(hello['exes']),
+    scripts: shim ? SchedWorkerScripts.fromHello(hello) : null,
   );
 }

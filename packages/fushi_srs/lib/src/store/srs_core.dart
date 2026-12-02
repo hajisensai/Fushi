@@ -12,6 +12,7 @@ import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:ffi/ffi.dart';
+import 'package:fushi_failures/fushi_failures.dart';
 import 'package:fushi_ffi_view/fushi_ffi_view.dart';
 import 'package:fushi_ffi_view/native_library.dart';
 import 'package:meta/meta.dart' show visibleForTesting;
@@ -331,16 +332,23 @@ final class SrsStoreNotMigrated extends SrsStoreOpenBlocked {
     final int at = message.indexOf('{');
     if (at < 0) return null;
     try {
-      final Object? j = jsonDecode(message.substring(at));
-      if (j is! Map) return null;
-      final SrsGenState? s = SrsGenState.tryParse(j['state']);
-      return s == null
-          ? null
-          : SrsStoreNotMigrated(
-              message,
-              s,
-              failure: SrsGen4MigrationFailure.tryParse(j['failure']),
-            );
+      // 错误文本是内核拼的，但到这里已经是一段字符串：整段 JSON 经 parseUntrusted 解，形状不符与
+      // JSON 语法错同样当「读不出来」，照一般错误报。
+      return parseUntrusted(
+        'srs open_error state',
+        jsonDecode(message.substring(at)),
+        (Object? j) {
+          if (j is! Map) return null;
+          final SrsGenState? s = SrsGenState.tryParse(j['state']);
+          return s == null
+              ? null
+              : SrsStoreNotMigrated(
+                  message,
+                  s,
+                  failure: SrsGen4MigrationFailure.tryParse(j['failure']),
+                );
+        },
+      );
     } on FormatException {
       return null;
     }
@@ -1415,7 +1423,7 @@ const String kSrsCoreClosed = 'srs store is closed';
 SrsRefreshKeys srsRefreshKeysOf(Map<String, Object?> reply) {
   String key(String k) => switch (reply[k]) {
     final String v => v,
-    _ => throw StateError(
+    _ => throw InvariantError(
       'srs: `refresh_keys` reply lacks `$k` (the native core and Dart do not '
       'match): $reply',
     ),
@@ -1451,7 +1459,14 @@ final class SrsSync2Result {
   final Object? json;
   final List<(String, Uint8List)> files;
 
-  Map<String, Object?> get map => (json! as Map).cast<String, Object?>();
+  /// 回包的对象形态。内核每条命令的回包按协议是一个 JSON 对象（native/fushi_fsrs/src/store/ffi.rs）；不是对象说明
+  /// 两侧代码不一致，是编程错误（[InvariantError]），不是运行期状态。
+  Map<String, Object?> get map => switch (json) {
+    final Map<Object?, Object?> m => m.cast<String, Object?>(),
+    _ => throw InvariantError(
+      'sync2 reply is not a JSON object (${json.runtimeType})',
+    ),
+  };
 
   /// `u32 json_len + JSON`，再 `u32 n` 与 n 组分帧的 `(路径, 字节)`（小端）。各文件是 [b] 上的视图（不逐个复制；
   /// 审查 S-9），[b] 由调用方交出、之后不再改。

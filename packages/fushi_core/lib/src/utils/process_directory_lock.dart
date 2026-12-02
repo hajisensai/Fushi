@@ -34,6 +34,7 @@ import 'dart:io';
 import 'dart:math';
 
 import 'package:ffi/ffi.dart';
+import 'package:fushi_failures/fushi_failures.dart';
 import 'package:path/path.dart' as p;
 
 /// 认领中的临时名的后缀：`<名字>.<随机>.claim`。
@@ -69,7 +70,8 @@ final class ProcessDirectoryLock {
   void deleteAndRelease() {
     final int? handle = _handle;
     if (handle == null) {
-      throw StateError('lock on $_path is not held');
+      // 放过的锁再删是持有方的生命周期误用（本进程的代码写错了），不是运行期状态。
+      throw InvariantError('lock on $_path is not held');
     }
     try {
       if (Platform.isWindows) {

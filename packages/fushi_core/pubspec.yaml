@@ -13,6 +13,9 @@ environment:
 # 不要再加 sqlite3_flutter_libs——它只配 sqlite3 2.x，在 3.x 下只会往包里多塞一份
 # 没人用的 SQLite（macOS/iOS 上主程序启动即加载它）。
 dependencies:
+  # 失败分类的声明类型（原生库加载失败基类型、InvariantError / ContractError，BUG-5657）。
+  fushi_failures:
+    path: ../fushi_failures
   drift: ">=2.33.0 <2.34.0"
   sqlite3: ">=3.4.0 <4.0.0"
   path: ^1.8.2
@@ -24,6 +27,9 @@ dependencies:
   # text/jp_codepoint_fold.dart（零依赖叶子，fushi_srs 等不带数据库的包也从那里取）。
   fushi_compute:
     path: ../fushi_compute
+  # `@nonVirtual`：FushiDatabase.transaction 不许子类覆写（进度仓的落库闭包只交给 drift 事务，
+  # BUG-5655 复审）。
+  meta: ^1.9.0
 
 dev_dependencies:
   test: ^1.24.0

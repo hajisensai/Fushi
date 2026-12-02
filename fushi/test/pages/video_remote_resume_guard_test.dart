@@ -71,9 +71,10 @@ void main() {
         addTearDown(repo2.dispose);
 
         // _readPersistedRemotePosition：恢复到上次位置，而不是 0。
-        final int restored =
-            repo2.getPref(remotePositionPrefKey(bookUid), defaultValue: 0)
-                as int;
+        final int restored = repo2.prefOf<int>(
+          remotePositionPrefKey(bookUid),
+          0,
+        );
         expect(
           restored,
           73210,

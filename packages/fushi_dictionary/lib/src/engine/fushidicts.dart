@@ -190,9 +190,11 @@ class FushiDicts {
     // 现在返回 nullptr 而不再 terminate。nullptr 是个**非 null 的 Pointer 对象**，
     // `_handle!` 拦不住它；放行下去每个导出都无条件解引用 handle → SIGSEGV，而
     // ffi_guard 接不住信号。在入口判掉，把不可诊断的段错误换成可诊断的异常。
+    // 原生库是硬依赖：库在、引擎却起不来，与加载失败同属部署 / 原生侧缺陷，不当业务失败吞掉重试。
     if (handle == nullptr) {
-      throw StateError(
-        'fushidicts_create returned nullptr (native engine unavailable)',
+      throw NativeLibraryUnavailableError(
+        kFushiDictsSpec.name,
+        'fushidicts_create returned nullptr',
       );
     }
     _handle = handle;
@@ -883,12 +885,14 @@ class FushiDicts {
   ///   [FushiRedirectFlagReport.deferred]（下次调用再补）；
   /// * 开始前目录已不存在（刚被删）的跳过。
   ///
-  /// 随包原生库没有这个导出时抛 [UnsupportedError]。
+  /// 随包原生库没有这个导出时抛 [NativeLibraryUnavailableError]。
   static Future<FushiRedirectFlagReport> ensureRedirectFlags(
     List<String> termDictDirs,
   ) async {
     if (lookupEnsureRedirectFlag() == null) {
-      throw UnsupportedError(
+      // 随包的库与 Dart 绑定版本不符：部署坏了（原生库是硬依赖）。
+      throw NativeLibraryUnavailableError(
+        kFushiDictsSpec.name,
         'fushidicts_ensure_redirect_flag is not available in this build',
       );
     }
@@ -942,7 +946,7 @@ class FushiDicts {
   /// 目录照样占位，所以 `done / total` 单调、最后一本落在 total），`total` 恒为
   /// `dictDirs.length`。
   ///
-  /// 随包原生库没有这个导出时抛 [UnsupportedError]。
+  /// 随包原生库没有这个导出时抛 [NativeLibraryUnavailableError]。
   static Future<FushiDictUpgradeReport> upgradeDictionaryFormats(
     List<String> dictDirs, {
     FushiDictUpgradeProgress? onProgress,
@@ -961,7 +965,7 @@ class FushiDicts {
   /// [upgradeDictionaryFormats]（拍板台 pr3554：升级会整本改写用户词典目录，先提示）。
   ///
   /// 串行化、作用域 deferred、进度回调口径与 [upgradeDictionaryFormats] 完全相同。
-  /// 随包原生库没有这个导出时抛 [UnsupportedError]。
+  /// 随包原生库没有这个导出时抛 [NativeLibraryUnavailableError]。
   static Future<FushiDictUpgradeReport> tidyDictionaryFormats(
     List<String> dictDirs, {
     FushiDictUpgradeProgress? onProgress,

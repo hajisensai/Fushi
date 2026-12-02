@@ -577,13 +577,14 @@ class SrsRwkvService implements SrsRwkvScheduling, SrsRwkvStatusSource {
       case RwkvSchedWire.fxBackend:
         await _backendCall(r, w);
       default:
-        throw StateError('unknown RWKV kernel effect $kind');
+        throw InvariantError('unknown RWKV kernel effect $kind');
     }
     return null;
   }
 
   _Call _callOf(int op) =>
-      _calls[op] ?? (throw StateError('RWKV kernel asked about command $op'));
+      _calls[op] ??
+      (throw InvariantError('RWKV kernel asked about command $op'));
 
   /// 取消一个下载并记账，直到它真正停下（[SrsRwkvModels.download] 的 cancel future 等连接断开、收尾结束）。
   /// 停的过程中冒出的意外错误进诊断日志（没有人在 await 这一步，不能让它落到 zone）。
@@ -880,7 +881,7 @@ class SrsRwkvService implements SrsRwkvScheduling, SrsRwkvStatusSource {
     final int id = r.u32();
     final int call = r.u8();
     final SrsRwkvBackend backend =
-        _backends[id] ?? (throw StateError('RWKV backend $id is not open'));
+        _backends[id] ?? (throw InvariantError('RWKV backend $id is not open'));
     RwkvRows rows() => RwkvRows.fromBytes(r.bytes());
     Int64List words(Uint8List bytes) {
       final ByteData d = ByteData.sublistView(bytes);
@@ -930,7 +931,7 @@ class SrsRwkvService implements SrsRwkvScheduling, SrsRwkvStatusSource {
         _backends.remove(id);
         await backend.close();
       default:
-        throw StateError('unknown RWKV backend call $call');
+        throw InvariantError('unknown RWKV backend call $call');
     }
   }
 

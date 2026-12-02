@@ -264,6 +264,10 @@ class LibraryCorpusService {
         final int opened = await _openInBackground(dir);
         _address = opened;
         return opened;
+      } on NativeLibraryUnavailableError {
+        // fushi_corpus 是硬依赖：加载不了是部署缺陷，不并进「语料库这次打不开 → null」。
+        _opening = null;
+        rethrow;
       } on Object catch (error, stack) {
         _opening = null;
         ErrorLogService.instance.log('corpus.open', error, stack);
@@ -341,6 +345,9 @@ class LibraryCorpusService {
         for (final CorpusGroup g in r.groups)
           if (g.kind == kind) ...g.items,
       ];
+    } on NativeLibraryUnavailableError {
+      // 同上：加载失败不并进「没有命中 → 空列表」。
+      rethrow;
     } on Object catch (error, stack) {
       ErrorLogService.instance.log('corpus.searchText', error, stack);
       return const <CorpusHit>[];
@@ -371,6 +378,9 @@ class LibraryCorpusService {
     if (!_started) return null;
     try {
       return await _withIndex(_statsOp);
+    } on NativeLibraryUnavailableError {
+      // 同上：加载失败不并进「没有统计 → null」。
+      rethrow;
     } on Object catch (error, stack) {
       ErrorLogService.instance.log('corpus.stats', error, stack);
       return null;

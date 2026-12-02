@@ -250,7 +250,7 @@ class HeadlessHost {
   late final _ServerP2pHostPort _p2pPort = _ServerP2pHostPort(
     InterconnectP2pRuntime(
       loadSecret: () async =>
-          prefs.getPref(kInterconnectP2pSecretPref) as String?,
+          prefs.prefOrNull<String>(kInterconnectP2pSecretPref),
       saveSecret: (String secret) =>
           prefs.setPref(kInterconnectP2pSecretPref, secret),
       // 实时读：换中继时运行时关掉旧端点，下一次 ensure 按新值重建。

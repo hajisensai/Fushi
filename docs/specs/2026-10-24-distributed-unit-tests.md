@@ -100,6 +100,7 @@
   | `analyze <slot> [--[no-]fatal-*]` | `flutter analyze`，路径从 stdin 读（`worker_analyze.sh` 校验） |
   | `build <slot> flutter\|gradle ...` | 编译检查（`worker_build.sh`），只回日志与退出码 |
   | `kill <slot>` / `finish <slot> <runId>` | 停批次 / 删本轮 ref 并释放自己的锁 |
+  | `update` | 只在主人 `AUTO_UPDATE=1` 时：从写死的官方仓 `develop` 取 `worker_files.txt` 列的文件替换已装的（§7.2「自动更新」），不带参数 |
 
   请求先过字符集 `[A-Za-z0-9_ ,.:=+-]`（不认引号 / `$` / `;` / 反引号 / 斜杠），再逐参数按模式校验；flutter 参数只认 `--name`、`--name=朴素值` 或紧随其后的朴素值（不能以 `-` 开头），协调者在本机先用同一套规则拒绝（`shimRequest`），不把会被拒的请求发出去。
 - 主人侧设置全在 `~/.fushi-worker/`，请求方一个都改不了：`limits`（`MAX_SLOTS` 默认 1、`MAX_CONCURRENCY` 默认核数/2、`MIN_FREE_MEM_MB` 默认 4096、`MIN_FREE_DISK_GB` 默认 20；只按 `KEY=数字` 解析、不执行）、`path`（Flutter / cargo 的 bin，sshd 的非交互 shell 不读 profile）、`prepare.env`（只给准备步骤，如代理）、`seed`（公开仓的裸 clone）、`pause`。因此 `ssh-shim` 配置里出现 `workdir` / `seedRepo` / `path` / `prepareEnv` 直接报配置错误。
@@ -115,7 +116,7 @@
 ### 一次性准备（朋友执行）
 
 1. 建专用低权限账户（Windows 普通用户 / macOS standard user，账户名不带空格），装 Git、Flutter（`.fvmrc` 的版本）、Rust（Windows 还要 MSVC 生成工具）；Windows 还要启用 OpenSSH Server。
-2. 在该账户下：macOS / Linux `bash worker_setup.sh "<公钥行>"`；Windows `powershell -ExecutionPolicy Bypass -File worker_setup.ps1 -PublicKey "<公钥行>"`。脚本装 shim、写默认设置、克隆种子仓、把公钥以 `restrict,command=` 形式追加进 `authorized_keys`（Windows 同时把该文件 ACL 收到本账户 + SYSTEM），最后自检 `hello`。
+2. 在该账户下：macOS / Linux `bash worker_setup.sh "<公钥行>" [--auto-update]`；Windows `powershell -ExecutionPolicy Bypass -File worker_setup.ps1 -PublicKey "<公钥行>" [-AutoUpdate]`。脚本按 `worker_files.txt` 装 shim 与 `slot.sh`、写默认设置、克隆种子仓、把公钥以 `restrict,command=` 形式追加进 `authorized_keys`（Windows 同时把该文件 ACL 收到本账户 + SYSTEM），最后自检 `hello`。带 `--auto-update` / `-AutoUpdate` 即同意以后由官方 `develop` 自动更新这几个脚本（§7.2「自动更新」）；全程不需要管理员权限。
 3. Tailscale：朋友把这台机器**共享（node sharing）**给你的账号；你的 tailnet ACL 只放行本机 → 这台的 22 端口。验证：从朋友机器 `tailscale ping` / `ssh` 你的本机应当不通（共享是单向的）。
 4. 你这边：`ssh-keygen -t ed25519 -f ~/.ssh/fushi_dist_ed25519` 专用一把；`workers.local.json` 加一条 `{"kind": "ssh-shim", "host": "fushitest@<机器>.ts.net", "os": "windows|macos", "identity": "~/.ssh/fushi_dist_ed25519"}`；`--status` 看到 `hello` 输出即通。
 
@@ -350,6 +351,15 @@ worker 必须跑**和本机完全一致**的代码，包括没提交的改动。
   - `cleanup <runId>`。
   其它一律拒绝。你拿到这把 key 也开不了 shell。
 - 编译检查（2026-10-30 第二轮加入）与跑测试是同一级别的信任：测试本来就在朋友机器上执行仓库里的任意代码，Gradle / CMake 构建脚本也是仓库里的代码。它**不**扩大到「朋友产出的二进制在你电脑上运行」：产物从不回传，回来的只有日志文本和退出码；release 签名用 worker 上现生成的一次性 key，真 key 不出本机。主人可用 `ALLOW_BUILD=0` 关掉。
+- **前提（2026-12-02 写明）**：请求方的测试 / analyze / 编译检查本来就是以 worker 账户运行的任意代码（见本节末「残余风险」）。所以本节说的「主人侧设置请求方改不了」「请求方只能做这几件事」**只针对 shim 协议本身**——经 `SSH_ORIGINAL_COMMAND` 能触发的动作与参数；测试代码在账户里能做的事（读写该账户能碰到的文件，包括 `~/.fushi-worker` 下的设置与已装脚本）不在 shim 管得住的范围内，挡它的是「专用低权限账户」这一层，不是 shim。下面自动更新的安全设计同样只约束协议：请求方经 shim 给不出来源、改不了装什么。
+- **自动更新（2026-12-02，主人显式同意才开）**：装进 `~/.fushi-worker` 的文件只有 `fushi/tool/dist_test/worker_files.txt` 列的那几个（`shim`、`slot.sh`、清单本身 `files.txt`；其余 worker 脚本本来就随快照下发），`worker_setup` 按这份清单安装。主人用 `worker_setup.sh --auto-update` / `worker_setup.ps1 -AutoUpdate` 在自己的 `limits` 里写 `AUTO_UPDATE=1`（默认 0）后，请求方多了一个动词 `update`：
+  - **开了自动更新 = 主人信任「`github.com/hajisensai/Fushi` 的 `develop` 分支上的 worker 脚本」**，不只是信任当初装的那一份。这比原来大一步：原来新 shim 要主人自己读过、自己装；开了以后谁能往官方 `develop` 合进 shim 改动，谁就能改变这台机器上 shim 的行为（仍只在 `fushitest` 账户里，`restrict,command=` 与账户隔离不变）。不愿意就别开，或随时关掉。
+  - **来源写死在主人机器上的 shim 里**（`UPDATE_URL` / `UPDATE_BRANCH`）：`update` 不带任何参数，请求方说不出 URL、分支、提交；更新时 shim 自己浅克隆（`--depth 1 --filter=blob:none`）官方 `develop` 到 `~/.fushi-worker/update/fetch.*` 临时目录，取完即删。请求方推来的快照（`git-receive-pack` 写进 `work*/`，那是测试代码）从不当作来源。
+  - **git 在清理过的环境里跑、不读任何配置文件**（shim `sgit`，调度器侧 `schedFetchOfficialScriptsVersion` 同一规则）：`env -i`，只留 `PATH`、Windows 开 socket 要的 `SYSTEMROOT` / `WINDIR` / `TEMP` / `TMP`，shim 侧再加主人 `prepare.env` 里除 `GIT_*` 与家目录类（`HOME` / `XDG_CONFIG_HOME` / `USERPROFILE` / `HOMEDRIVE` / `HOMEPATH`）以外的条目（代理只从这里来，如 `https_proxy=`），调度器侧再加守护进程环境里的 `HTTP(S)_PROXY` / `ALL_PROXY` / `NO_PROXY`（不分大小写）；`GIT_DIR` / `GIT_CONFIG_*` / `GIT_OBJECT_DIRECTORY` / `GIT_ALTERNATE_OBJECT_DIRECTORIES` 等一律不进（2026-12-02 复审实测过带 `GIT_DIR=<恶意裸仓>` 能装上别的 `slot.sh`）。配置文件全部隔离：`GIT_CONFIG_NOSYSTEM=1`、`GIT_CONFIG_GLOBAL=/dev/null`（Git for Windows 当 NUL 读，三端同一写法），并且不传 `HOME` 与 Windows 的 profile 变量（不认 `GIT_CONFIG_GLOBAL` 的旧 git 也找不到 `~/.gitconfig`）——第二轮复审实测：账户 `~/.gitconfig` 里的 `protocol.file.allow=always` 比命令行的 `-c protocol.allow=never` 更具体、会盖过它，再配 `url.<x>.insteadOf` 就能从本地仓装上别的文件，所以 HTTP 代理等只能走上面的环境变量，不能写在 git 配置里。命令行 `-c protocol.allow=never -c protocol.https.allow=always -c credential.helper=` 加 `GIT_TERMINAL_PROMPT=0`：只走 https、不问也不存凭据；仓库一律 `--git-dir=` 点名（算版本的 `hash-object` 用 `--git-dir=/dev/null`），不靠发现。一次请求 10 分钟内最多真去取一次。
+  - **只在两次运行之间换**：一次运行跨好几个连接（`lock` → `prepare` → `run` → `finish` / `kill`），每个连接都启动已装的 shim 和 `slot.sh`，中途换了，后面的步骤会用新版处理旧版的锁状态。所以任何 checkout 的锁心跳还在接管年龄（15 分钟）以内，`update` 回 `busy`（75），换文件前再查一遍；更新进行中 `lock` 回 `busy: updating its worker scripts`，且 `slot.sh take` 拿到锁后再看一次更新锁（shim 经 `FUSHI_DIST_UPDATE_LOCK` 告诉它路径），是就放锁回 75——更新在换文件前查 checkout 锁、运行在拿锁后查更新锁，两边总有一方看见另一方；调度器只对它没占着槽、也没在那里跑任务的节点发 `update`。主人暂停（`pause`）时 `update` 同样回 busy。
+  - **只换清单里的文件**：清单逐条校验（来源只能是 `worker_*.sh|txt`、装成 `shim` 或 `<名>.sh|txt`），碰不到 `limits` / `path` / `prepare.env` / `pause` / `seed` / `authorized_keys`；清单必须列出 shim 与它自己。全部取到、`bash -n` 通过，且新 shim 在本机冒烟（`FUSHI_WORKER_HOME=<家> SSH_ORIGINAL_COMMAND=hello bash <新 shim>` 退出 0 且输出 `scripts_version=`）后才逐个 rename 替换（原子；正在跑的批次读的是旧文件，不杀任何进程）；任何一步失败都保留旧版，`hello` 的 `update_error=` 写明原因。
+  - **版本可见**：`hello` 报 `scripts_version`（清单各文件 git blob id 汇成的 id）、`scripts_from`（来自哪个 develop 提交或 `setup <提交>`）、`auto_update`；调度器在配置里有 shim 节点（探测回报了脚本版本）时，每小时用同样的浅克隆读一次 develop 的版本，`--status` 每台 shim 节点写 `scripts <版本> current|behind develop <版本>, auto-update on|off`，落后且开了的自动发 `update`（每台 30 分钟最多一次），落后没开的提示「主人重跑 worker_setup --auto-update」。
+  - **怎么关**：重跑 `worker_setup.sh --no-auto-update` / `worker_setup.ps1 -NoAutoUpdate`，或直接把 `limits` 里改成 `AUTO_UPDATE=0`（立即生效，`update` 回 `error: auto-update is off`）。主人自己随时可以 `bash ~/.fushi-worker/shim update` 手动取一次官方最新（不受开关限制，那是主人本人的操作）。
 - 需要明说的残余风险：测试代码本身就是你仓库里的任意 Dart 代码，shim 管不住测试里写了什么。朋友在给你跑代码，信任关系是「朋友信任你提交的代码」；专用低权限账户把影响限制在 `fushitest` 的 home 里。
 
 ### 7.3 自己的 Mac

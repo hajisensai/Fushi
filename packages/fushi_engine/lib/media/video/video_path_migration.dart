@@ -151,17 +151,18 @@ String? remapPlaylistJson(String? playlistJson, MovedMediaFiles moved) {
   bool changed = false;
   final List<Object?> next = <Object?>[];
   for (final Object? entry in decoded) {
-    final Object? path = entry is Map<String, Object?> ? entry['path'] : null;
+    if (entry is! Map<String, Object?>) {
+      next.add(entry);
+      continue;
+    }
+    final Object? path = entry['path'];
     final String? newPath = path is String ? moved.newPathFor(path) : null;
     if (newPath == null) {
       next.add(entry);
       continue;
     }
     changed = true;
-    next.add(<String, Object?>{
-      ...entry! as Map<String, Object?>,
-      'path': newPath,
-    });
+    next.add(<String, Object?>{...entry, 'path': newPath});
   }
   return changed ? jsonEncode(next) : null;
 }

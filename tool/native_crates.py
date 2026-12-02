@@ -193,7 +193,7 @@ ID_AUDIT_FEATURE = "id_audit"
 CRATE_KEYS = frozenset(
     {
         "name", "language", "dart_package", "abi_symbol", "host_test_lib", "test_features", "id_audit",
-        "aggregate", "server", "external_sources", "key_extra_inputs", "toolchain_file", "build", "platforms",
+        "aggregate", "server", "server_helper", "external_sources", "key_extra_inputs", "toolchain_file", "build", "platforms",
         "env_prefix", "linked_symbols",
     }
 )
@@ -235,6 +235,9 @@ class Crate:
     toolchain_file: Optional[str]
     build: Dict[str, str]
     platforms: Dict[str, PlatformEntry] = field(default_factory=dict)
+    # Registry `server_helper`: a helper executable (not a library) the headless fushi_server bundle
+    # ships next to its executable (bundle/bin), built by its own build.linux script.
+    server_helper: bool = False
     # Registry `env_prefix`: only for a library whose variables predate the registry and are read
     # outside the repo (fushidicts: the documented FUSHI_DICTS_LIB of the headless server).
     env_prefix_override: Optional[str] = None
@@ -338,6 +341,7 @@ def load(root: Optional[Path] = None) -> List[Crate]:
                 id_audit=bool(raw.get("id_audit", False)),
                 aggregate=raw.get("aggregate"),
                 server=bool(raw.get("server", False)),
+                server_helper=bool(raw.get("server_helper", False)),
                 external_sources=tuple(raw.get("external_sources", [])),
                 key_extra_inputs=tuple(raw.get("key_extra_inputs", [])),
                 toolchain_file=raw.get("toolchain_file"),
@@ -795,6 +799,39 @@ def select(
     return out
 
 
+SERVER_BUNDLE_WORKFLOW = ".github/workflows/build-multiplatform.yml"
+SERVER_BUNDLE_BIN = "build/fushi_server_linux/bundle/bin"
+_SERVER_HELPER_INSTALL = re.compile(
+    r"native/([A-Za-z0-9_]+)/\S+[^\n]*--install-dir\s+[\"']?" + re.escape(SERVER_BUNDLE_BIN) + r"\b"
+)
+
+
+def _check_server_helpers(root: Path, crates: Sequence[Crate]) -> List[str]:
+    """The crates the server bundle job installs into bundle/bin must be exactly the server_helper ones.
+
+    `server_helper` feeds the server PR path filter; the bundle step that actually builds the helpers is a
+    hand-written workflow line. Reconcile the two so a new helper cannot ship without its path filter (or
+    be flagged without being built).
+    """
+    path = root / SERVER_BUNDLE_WORKFLOW
+    if not path.is_file():
+        return [f"{SERVER_BUNDLE_WORKFLOW} does not exist (server_helper reconciliation reads it)"]
+    installed = set(_SERVER_HELPER_INSTALL.findall(_read(path)))
+    flagged = {c.dir.split("/", 1)[-1] for c in crates if c.server_helper}
+    problems: List[str] = []
+    for name in sorted(installed - flagged):
+        problems.append(
+            f"native/{name} is installed into {SERVER_BUNDLE_BIN} by {SERVER_BUNDLE_WORKFLOW} "
+            "but is not server_helper=true in native/crates.json (the server path filter would miss it)"
+        )
+    for name in sorted(flagged - installed):
+        problems.append(
+            f"native/{name} is server_helper=true but {SERVER_BUNDLE_WORKFLOW} never installs it into "
+            f"{SERVER_BUNDLE_BIN}"
+        )
+    return problems
+
+
 def check(root: Path, crates: Sequence[Crate]) -> List[str]:
     problems: List[str] = []
     names = {c.name for c in crates}
@@ -860,6 +897,12 @@ def check(root: Path, crates: Sequence[Crate]) -> List[str]:
                     f"references {c.dir} (it compiles the library from source inside the gradle build)"
                 )
         problems.extend(_check_build_contract(root, c))
+        if c.server and c.server_helper:
+            problems.append(f"{c.name}: server (bundled library) and server_helper (bundled executable) are exclusive")
+        if c.server_helper and "linux" not in c.build:
+            problems.append(f"{c.name}: server_helper=true needs build.linux (the server bundle ships it)")
+    problems.extend(_check_server_helpers(root, crates))
+    for c in crates:
         if c.server:
             linux = c.platforms.get("linux")
             if linux is None or not linux.artifact or "linux" not in c.build:

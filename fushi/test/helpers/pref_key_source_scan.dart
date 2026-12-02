@@ -1,5 +1,6 @@
 /// 偏好键守卫（`test/models/preference_keys_guard_test.dart`）的源码扫描：按**语法树**从
-/// lib 下的 Dart 源码里取 `getPref*` / `setPref*` 调用点的键、`const` 字符串常量、动态键的
+/// lib 下的 Dart 源码里取偏好读写入口（`getPref*` / `setPref*` / `prefOf` / `prefOrNull` …，
+/// 唯一清单在 `pref_entry_points.dart`）调用点的键、`const` 字符串常量、动态键的
 /// 写死前后缀。
 ///
 /// 纯 Dart，不 import flutter_test。原先这里是一组正则（`String x = ([^;]+);`、
@@ -11,6 +12,9 @@ library;
 import 'package:analyzer/dart/analysis/utilities.dart';
 import 'package:analyzer/dart/ast/ast.dart';
 import 'package:analyzer/dart/ast/visitor.dart';
+
+import 'ast_receiver.dart';
+import 'pref_entry_points.dart';
 
 CompilationUnit _parse(String source) =>
     parseString(content: source, throwIfDiagnostics: false).unit;
@@ -31,9 +35,9 @@ List<T> _all<T extends AstNode>(AstNode scope) {
   return v.found;
 }
 
-/// 读写偏好的调用名（`getPref` / `setPrefTyped` / `getPreference` / `_setPrefBool` …）。
-bool _isPrefAccess(String name) =>
-    name.contains('getPref') || name.contains('setPref');
+/// 读写偏好、第一参是键的调用名（`getPref` / `setPrefTyped` / `prefOf` / `getPreference` /
+/// `_setPrefBool` …），清单见 [isPrefKeyedEntry]。
+bool _isPrefAccess(String name) => isPrefKeyedEntry(name);
 
 /// 第一个位置实参（第一个实参是命名实参时为 null）。
 Expression? _firstPositional(MethodInvocation m) {
@@ -48,7 +52,7 @@ String? qualifiedName(Expression e) => switch (e) {
   PrefixedIdentifier() => e.toSource(),
   ThisExpression() => 'this',
   PropertyAccess(
-    :final Expression? target,
+    realTarget: final Expression? target,
     :final SimpleIdentifier propertyName,
   )
       when target != null && qualifiedName(target) != null =>
@@ -56,7 +60,7 @@ String? qualifiedName(Expression e) => switch (e) {
   _ => null,
 };
 
-/// [source] 里 `getPref*` / `setPref*` 第一参是字符串字面量的键；插值动态键（含 `$`）跳过。
+/// [source] 里偏好读写入口（[_isPrefAccess]）第一参是字符串字面量的键；插值动态键（含 `$`）跳过。
 /// 注释里的调用不是 AST 节点，自然不算。
 List<String> extractPrefKeyLiterals(String source) => <String>[
   for (final MethodInvocation m in _all<MethodInvocation>(_parse(source)))
@@ -181,8 +185,8 @@ Expression? _stringBuilderBody(AstNode f) {
 ///  - 局部变量：本文件里调用点之前最近的一次 `String x = …` 声明的初值。
 /// 解析不出任何写死部分的（参数原样转发、字段、`'${base}__$id'`）不产出模式。
 ///
-/// 只看库层的读写入口（`getPref*` / `setPref*` / `deletePref*` / `removePref*` /
-/// `watchPref*`）。来源自己的短键（`getPreference(key: …)`）落在开放命名空间 `src:` 里，
+/// 只看库层的读写入口（`getPref*` / `setPref*` / `prefOf` / `prefOrNull` / `deletePref*` /
+/// `removePref*` / `watchPref*`，清单见 [isPrefLibraryEntry]）。来源自己的短键（`getPreference(key: …)`）落在开放命名空间 `src:` 里，
 /// 那里的成员按设计仍由名字形状兜底管着，不在这条守卫的范围内。
 final class DynamicPrefKeyScanner {
   DynamicPrefKeyScanner(Map<String, String> sources) {
@@ -230,11 +234,6 @@ final class DynamicPrefKeyScanner {
   /// [patterns] 正在扫的文件里的 `String x = …` 声明（源码顺序）。
   List<VariableDeclaration> _stringLocals = const <VariableDeclaration>[];
 
-  /// 库层读写入口的调用名。
-  static final RegExp _entryName = RegExp(
-    r'^(?:get|set|delete|remove|watch)Pref(?!erence)',
-  );
-
   /// 嵌套解析的深度上限（键构造函数套键构造函数）。
   static const int _maxDepth = 4;
 
@@ -251,7 +250,7 @@ final class DynamicPrefKeyScanner {
               if (v.initializer != null) v,
       ];
       for (final MethodInvocation m in _all<MethodInvocation>(unit)) {
-        if (!_entryName.hasMatch(m.methodName.name)) continue;
+        if (!isPrefLibraryEntry(m.methodName.name)) continue;
         final NodeList<Argument> args = m.argumentList.arguments;
         if (args.isEmpty) continue;
         for (final (String head, String tail) in _affixesOf(
@@ -327,7 +326,7 @@ final class DynamicPrefKeyScanner {
 
     final (String, bool)? named = switch (expression) {
       MethodInvocation(
-        :final Expression? target,
+        realTarget: final Expression? target,
         :final SimpleIdentifier methodName,
         typeArguments: null,
       ) =>

@@ -1,8 +1,10 @@
 import 'dart:collection';
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 
+import '../helpers/field_declaration_scan.dart';
 import '../helpers/source_guard.dart';
 import 'reader_fushi_page_source_corpus.dart';
 
@@ -29,12 +31,17 @@ void main() {
     });
 
     test('HTML 缓存是有界 LRU（LinkedHashMap + 容量上限）', () {
+      // 按语法树取字段 `_sanitizedHtmlCache` 的声明类型：字段名与类型都是节点，
+      // dart format 折行不影响，别处同名的类型串（局部变量、注释）不能顶替。
       expect(
-        containsCodeLine(
-          src,
-          'LinkedHashMap<EpubResolvedPath, SanitizedChapterHtml>',
-        ),
-        isTrue,
+        <String?>[
+          for (final String file in readerFushiPageFiles())
+            ...declaredFieldTypes(
+              File(file).readAsStringSync(),
+              '_sanitizedHtmlCache',
+            ),
+        ],
+        <String>['LinkedHashMap<EpubResolvedPath, SanitizedChapterHtml>'],
         reason: '跨章 HTML 缓存必须用 LinkedHashMap 维护 LRU 顺序',
       );
       expect(

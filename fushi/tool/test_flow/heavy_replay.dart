@@ -198,7 +198,8 @@ List<int> heavyReplayMeasuredBooks(List<HeavyHistoryEntry> entries) => <int>[
         : heavyMeasuredBookMb(
                 entries,
                 kind: e.kind,
-                staticMb: e.bookingClassMb!,
+                scope: e.scope,
+                staticMb: heavyClassStaticMb(e.kind, e.bookingClassMb),
                 capMb: _capOf(e.kind),
                 now: e.at.subtract(e.ran + e.queued),
               ) ??

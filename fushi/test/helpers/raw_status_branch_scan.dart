@@ -20,10 +20,20 @@
 /// 异常）就停：再往后的代码只在成功时走得到。
 ///
 /// 区域里有一处 `throw`、抛的东西里不带 [NativeCallException] 对象（`throw failed`、
-/// `throw X(failed.error)`、`throw X(e.explain(…))` 带着 `<p>_last_error` 的原因），就是
-/// 按原始返回码分流后抛：原因没人读、丢了。要按失败码分流，先
+/// `throw X(failed.error)`、`throw X(e.explain(…))` 带着 `<p>_last_error` 的原因），或者调了一个
+/// 「调了就抛」的函数、实参里不带 [NativeCallException] 对象（`if (s != FfiStatus.ok)
+/// throwStatus(op, s)`：抛被藏进 helper，与就地 `throw` 是同一回事。「调了就抛」按被调函数的体
+/// 派生（[_neverNames]：返回 `Never`、`=> throw …`、没有 `return` 且每条路径都以 throw 结束的
+/// 块体，`void` / 省略返回类型的都算）；跨文件的由调用方经 `neverHelpers` 传进来（
+/// [neverReturningFunctions] 在全部绑定文件的声明表上求同一个不动点），并作本文件不动点的初值：
+/// 本文件里只转调跨文件 helper 的私有函数同样认得出），就是按原始返回码分流后抛：原因没人读、
+/// 丢了，失败定性也绕开了 `NativeCalls.classify`。要按失败码分流，先
 /// `calls.failure(fn, (f) => f(…))`，按 `failed.status` 分支，异常里带上 `failed.error`。
 /// 「`badInput` 当作没有：先 `return null`，再 `calls.check`」这种写法不在其列。
+///
+/// 交给 `NativeCalls` 的「按输入拒收」声明（`calls.failure(fn, (f) => f(…), inputStatuses: {FfiStatus.x})`
+/// 等调用的 `inputStatuses:` 实参）不是原始码引用：码交进去由 `NativeCalls.classify` 定性，不是
+/// 绑定自己分流。
 ///
 /// 出自 [NativeCallException] 的值（豁免）：类型写成 `NativeCallException` /
 /// `NativeCallException?` 的变量、形参、模式变量，由 `….failure(` 赋值的变量，
@@ -39,12 +49,21 @@ import 'package:analyzer/dart/ast/visitor.dart';
 import 'ast_receiver.dart';
 
 /// [source] 里按原始返回码分流后抛的原始码引用所在行（1 起算），升序去重。
-List<int> rawStatusThrowLines(String source) {
+///
+/// [neverHelpers]：别的文件里声明的「调了就抛」的函数名（[neverReturningFunctions] 收集）。它们是
+/// 本文件不动点的初值：本文件里转调它们的函数同样按「调了就抛」算。
+List<int> rawStatusThrowLines(
+  String source, {
+  Set<String> neverHelpers = const <String>{},
+}) {
   final CompilationUnit unit = parseString(
     content: source,
     throwIfDiagnostics: false,
   ).unit;
-  final _Failures failures = _Failures.of(unit);
+  final _Failures failures = _Failures.of(
+    unit,
+    _neverNames(<CompilationUnit>[unit], seed: neverHelpers),
+  );
   final Set<String> codeConstants = _codeConstants(unit, failures);
   final Set<int> lines = <int>{};
   for (final AstNode scope in _scopes(unit)) {
@@ -57,6 +76,110 @@ List<int> rawStatusThrowLines(String source) {
     }
   }
   return lines.toList()..sort();
+}
+
+/// [sources] 里声明的「调了就抛」的函数 / 方法名（顶层与类型成员，判据见 [_neverNames]）。
+///
+/// 全部源码的声明收成一张表、在整张表上求一个不动点，不按文件各求一次：一个文件里的 helper
+/// 转调另一个文件里的 helper，同样收得进来。
+Set<String> neverReturningFunctions(Iterable<String> sources) =>
+    _neverNames(<CompilationUnit>[
+      for (final String source in sources)
+        parseString(content: source, throwIfDiagnostics: false).unit,
+    ]);
+
+/// 「调了就抛」的函数 / 方法：**按体派生**，不只认字面写成 `Never` 的返回类型。满足任一条：
+/// - 返回类型写成 `Never`；
+/// - 体是 `=> throw …`（不写返回类型、写成 `void` 都算）；
+/// - 同步块体里没有 `return`（不跨闭包 / 局部函数），且块的每条路径都以 throw 结束
+///   （[_blockAlwaysThrows]：某条语句一定抛；`if` 两支都一定抛）。
+///
+/// 调用一个已认出的这类函数与就地 throw 同等（`void _raise(int s) { _fail(s); }`），按不动点收齐。
+/// [units] 的声明合成一张表求不动点；[seed] 是已知的「调了就抛」的名字（别处收来的），作初值参与
+/// 同一个收敛循环，结果含 [seed]。
+Set<String> _neverNames(
+  Iterable<CompilationUnit> units, {
+  Set<String> seed = const <String>{},
+}) {
+  bool isNever(TypeAnnotation? t) => t is NamedType && t.name.lexeme == 'Never';
+  final List<(String, TypeAnnotation?, FunctionBody)> declarations =
+      <(String, TypeAnnotation?, FunctionBody)>[
+        for (final CompilationUnit unit in units)
+          for (final AstNode scope in _scopes(unit))
+            if (scope is FunctionDeclaration)
+              (
+                scope.name.lexeme,
+                scope.returnType,
+                scope.functionExpression.body,
+              )
+            else if (scope is MethodDeclaration)
+              (scope.name.lexeme, scope.returnType, scope.body),
+      ];
+  final Set<String> out = <String>{...seed};
+  while (true) {
+    final Set<String> next = <String>{
+      for (final (String name, TypeAnnotation? type, FunctionBody body)
+          in declarations)
+        if (!out.contains(name) &&
+            (isNever(type) || _bodyAlwaysThrows(body, out)))
+          name,
+    };
+    if (next.isEmpty) return out;
+    out.addAll(next);
+  }
+}
+
+/// 同步函数体 [body] 的每条路径都以 throw（或调用 [throwing] 里的函数）结束。
+bool _bodyAlwaysThrows(FunctionBody body, Set<String> throwing) {
+  if (body.isAsynchronous || body.isGenerator) return false;
+  if (body is ExpressionFunctionBody) {
+    return _isThrowExpression(body.expression, throwing);
+  }
+  if (body is! BlockFunctionBody) return false;
+  final _ReturnFinder returns = _ReturnFinder();
+  body.block.accept(returns);
+  return !returns.found && _blockAlwaysThrows(body.block, throwing);
+}
+
+bool _isThrowExpression(Expression e, Set<String> throwing) {
+  final Expression x = e.unParenthesized;
+  return x is ThrowExpression ||
+      x is RethrowExpression ||
+      (x is MethodInvocation && throwing.contains(x.methodName.name));
+}
+
+bool _blockAlwaysThrows(Statement s, Set<String> throwing) => switch (s) {
+  ExpressionStatement(:final Expression expression) => _isThrowExpression(
+    expression,
+    throwing,
+  ),
+  Block(:final NodeList<Statement> statements) => statements.any(
+    (Statement t) => _blockAlwaysThrows(t, throwing),
+  ),
+  IfStatement(
+    :final Statement thenStatement,
+    :final Statement? elseStatement,
+  ) =>
+    elseStatement != null &&
+        _blockAlwaysThrows(thenStatement, throwing) &&
+        _blockAlwaysThrows(elseStatement, throwing),
+  _ => false,
+};
+
+/// 体里（不跨闭包 / 局部函数）有没有 `return`。
+class _ReturnFinder extends RecursiveAstVisitor<void> {
+  bool found = false;
+
+  @override
+  void visitReturnStatement(ReturnStatement node) {
+    found = true;
+  }
+
+  @override
+  void visitFunctionExpression(FunctionExpression node) {}
+
+  @override
+  void visitFunctionDeclarationStatement(FunctionDeclarationStatement node) {}
 }
 
 /// 作用单元：顶层声明，类型声明（class / mixin / enum / extension / extension
@@ -164,17 +287,19 @@ class _HandOffFinder extends RecursiveAstVisitor<void> {
   }
 }
 
-/// [node] 里有一处 throw，抛的东西里不带 NativeCallException 对象。
+/// [node] 里有一处 throw（或对返回 `Never` 的函数的调用），抛的东西 / 实参里不带
+/// NativeCallException 对象。
 bool _hasBareThrow(AstNode node, _Failures failures) {
-  final _ThrowFinder f = _ThrowFinder(failures.objects);
+  final _ThrowFinder f = _ThrowFinder(failures.objects, failures.neverHelpers);
   node.accept(f);
   return f.found;
 }
 
 class _ThrowFinder extends RecursiveAstVisitor<void> {
-  _ThrowFinder(this.reasons);
+  _ThrowFinder(this.reasons, this.neverHelpers);
 
   final Set<String> reasons;
+  final Set<String> neverHelpers;
   bool found = false;
 
   @override
@@ -184,14 +309,24 @@ class _ThrowFinder extends RecursiveAstVisitor<void> {
     if (!f.found) found = true;
     super.visitThrowExpression(node);
   }
+
+  @override
+  void visitMethodInvocation(MethodInvocation node) {
+    if (neverHelpers.contains(node.methodName.name)) {
+      final _NameFinder f = _NameFinder(reasons);
+      node.argumentList.accept(f);
+      if (!f.found) found = true;
+    }
+    super.visitMethodInvocation(node);
+  }
 }
 
 /// 出自 [NativeCallException] 的名字：[objects] 是异常对象本身（抛它带着原因），
 /// [derived] 另含由它们（或其 `.status`）赋值的别名（拿来比较不算原始码）。
 final class _Failures {
-  _Failures(this.objects, this.derived);
+  _Failures(this.objects, this.derived, this.neverHelpers);
 
-  factory _Failures.of(CompilationUnit unit) {
+  factory _Failures.of(CompilationUnit unit, Set<String> neverHelpers) {
     final _FailureCollector c = _FailureCollector();
     unit.accept(c);
     final Set<String> objects = c.objects;
@@ -205,11 +340,14 @@ final class _Failures {
       if (next.isEmpty) break;
       derived.addAll(next);
     }
-    return _Failures(objects, derived);
+    return _Failures(objects, derived, neverHelpers);
   }
 
   final Set<String> objects;
   final Set<String> derived;
+
+  /// 返回 `Never` 的函数名：调用它等于就地 `throw`。
+  final Set<String> neverHelpers;
 
   bool isDerived(Expression e) => _isDerived(e, derived);
 }
@@ -340,8 +478,14 @@ class _ScopeScan extends RecursiveAstVisitor<void> {
     super.visitSimpleIdentifier(node);
   }
 
-  /// 这一处是拿出自 NativeCallException 的值比较 / 匹配。
+  /// 这一处是拿出自 NativeCallException 的值比较 / 匹配，或是交给 `NativeCalls` 的
+  /// `inputStatuses:` 声明。
   bool _exempt(Expression ref) {
+    for (AstNode? n = ref.parent; n != null && n is! Statement; n = n.parent) {
+      if (n is NamedArgument && n.name.lexeme == 'inputStatuses') {
+        return true;
+      }
+    }
     final AstNode? parent = ref.parent;
     if (parent is BinaryExpression &&
         (parent.operator.type.isRelationalOperator ||

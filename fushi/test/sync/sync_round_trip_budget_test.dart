@@ -31,7 +31,7 @@ import 'sync_orchestrator_test.dart' show FakeSyncBackend;
 // 计数即基准：断言写的是修后的预算，注释里给出修前的值。
 
 /// 计数的内存数据库：数清同步基线写入与「整表读统计」的次数。
-class _CountingDb extends FushiDatabase {
+final class _CountingDb extends FushiDatabase {
   _CountingDb() : super.forTesting(NativeDatabase.memory());
 
   int baselineWrites = 0;

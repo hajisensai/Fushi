@@ -28,7 +28,7 @@ class _CountingRepository extends VideoBookRepository {
 }
 
 /// 数全表附加图读取次数的 DB。
-class _CountingDatabase extends FushiDatabase {
+final class _CountingDatabase extends FushiDatabase {
   _CountingDatabase() : super.forTesting(NativeDatabase.memory());
 
   int allMediaImagesCalls = 0;

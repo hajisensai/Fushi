@@ -45,6 +45,11 @@ fi
 git config receive.autogc false
 phase "git gc --auto" 600 1800
 git gc --auto --quiet || echo "warning: git gc --auto failed (exit $?)" >&2
+# Flutter's per-configuration build caches, which `git clean` keeps and
+# Flutter only adds to: the most recent few stay (worker_cache.sh
+# flutter-caches; 2026-12-02 they had grown to 13 GB on one checkout).
+phase "flutter caches" 300 900
+bash fushi/tool/dist_test/worker_cache.sh flutter-caches fushi
 
 # Patched pub packages + Flutter SDK patches, every prepare and before pub
 # get. The root pubspec overrides the patched packages with paths under

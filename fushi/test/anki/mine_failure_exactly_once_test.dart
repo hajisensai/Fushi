@@ -11,16 +11,11 @@ import 'package:fushi/src/lookup/overlay_bridge_handlers.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_controller.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_layer.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_webview.dart';
-import 'package:fushi/src/platform/desktop/desktop_clipboard_service.dart';
-import 'package:fushi/src/platform/desktop/desktop_device_info_service.dart';
-import 'package:fushi/src/platform/desktop/desktop_directory_service.dart';
-import 'package:fushi/src/platform/desktop/desktop_lifecycle_service.dart';
-import 'package:fushi/src/platform/desktop/desktop_permission_service.dart';
-import 'package:fushi/src/platform/platform_services.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
 import 'package:fushi_anki/fushi_anki.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
 
+import '../helpers/fake_platform_services.dart';
 import '../helpers/test_platform_services.dart';
 import '../helpers/memory_prefs.dart';
 
@@ -218,16 +213,8 @@ class _FailingAnkiRepo extends BaseAnkiRepository {
   Future<bool> createDeck(String name) async => false;
 }
 
-AppModel _desktopModel() => AppModel(
-  PlatformServices(
-    directory: DesktopDirectoryService(),
-    lifecycle: DesktopLifecycleService(),
-    clipboard: DesktopClipboardService(),
-    permission: DesktopPermissionService(),
-    deviceInfo: DesktopDeviceInfoService(),
-    createAnkiRepository: _FailingAnkiRepo.new,
-  ),
-);
+AppModel _desktopModel() =>
+    AppModel(fakePlatformServices(ankiRepositoryFactory: _FailingAnkiRepo.new));
 
 /// 把一条 popup.js 的 overlay 桥消息喂给生产 handler，等它经 resolveBridge 回包。
 Future<Map<String, Object?>> _overlayRoundTrip(

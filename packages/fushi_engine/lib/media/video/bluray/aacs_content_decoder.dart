@@ -221,12 +221,12 @@ final class AacsContentDecoder {
       zeroFilled = zeroFilled && zero;
     }
     throw AacsUnitDecryptException(
-      failure: result.status == FfiStatus.computeAacsNoMatchingKey
+      failure: result.outcome == AacsUnitOutcome.noMatchingKey
           ? AacsUnitFailure.keyMismatchOrCorrupt
           : AacsUnitFailure.corruptData,
       unitOffset: streamOffset + start,
       streamName: streamName,
-      markedUnencrypted: result.status == FfiStatus.computeAacsClearUnitInvalid,
+      markedUnencrypted: result.outcome == AacsUnitOutcome.clearUnitInvalid,
       zeroFilled: zeroFilled,
       zeroSector: zeroSector,
       nativeFailure: result.failure,
