@@ -1,7 +1,7 @@
 // 仓库 BUG → 反馈同步（迁移 0028；src/feedback_repo_bugs.js + tool/bug_feedback_sync.mjs）。
 // 端到端：CI 脚本 runSync 的 fetch 直接接到真 Worker（真 SQLite 跑真迁移），验证幂等、修复结案、
 // 回归重开、删除结案、撞号跳过与回填下限。
-import { mkdtempSync, rmSync, writeFileSync, unlinkSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync, unlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -63,6 +63,17 @@ describe('parseBugFile（与 tool/bug.dart statusIcons 同口径）', () => {
     expect(parseBugFile('BUG-2.md', '没有标题\n')).toBeNull();
     const p = parseBugFile('BUG-007-x.md', '## BUG-007 · 标题\r\n- **[ ] ① 未修复** —\r\n');
     expect(p).toMatchObject({ number: 7, title: '标题', state: 'open' });
+  });
+
+  // 与 tool/bug.dart statusIcons 的对齐不靠注释：两边各跑同一份样本（Dart 侧
+  // fushi/test/tools/bug_status_parity_test.dart），结论都必须等于样本的 fix。
+  it('与 statusIcons 共用的口径样本（tool/bug_status_samples.json）', () => {
+    const { samples } = JSON.parse(readFileSync(new URL('../../../tool/bug_status_samples.json', import.meta.url), 'utf8'));
+    expect(samples.length).toBeGreaterThan(0);
+    const fixOf = (state) => ({ fixed: 'done', open: 'open', dropped: 'open', record: 'record' })[state];
+    for (const s of samples) {
+      expect({ name: s.name, fix: fixOf(parseBugFile('BUG-1-x.md', s.text)?.state) }).toEqual({ name: s.name, fix: s.fix });
+    }
   });
 
   it('超长标题 / 正文截到服务端上限内，hash 只随内容变', () => {

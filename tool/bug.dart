@@ -314,7 +314,9 @@ String padNum(int n) => n.toString().padLeft(3, '0');
 /// 既无 ① 也无 ② → 视为「未复现/仅记录」，两列都用 —。
 /// 一条 BUG 可以分几行记 ①（如「已修部分」「余项」）：**只要还有一行 `[ ] ①` 就不算修完**，
 /// 免得一行 `[x] ①` 把没修的余项一起标成已修复、从待办与应用内反馈里消失（BUG-5768 曾如此）。
-/// 与 `tool/bug_feedback_sync.mjs` 的 `parseBugFile` 同一口径。
+/// 与 `tool/bug_feedback_sync.mjs` 的 `parseBugFile` 同一口径；两边各跑同一份样本
+/// `tool/bug_status_samples.json`（`fushi/test/tools/bug_status_parity_test.dart` 与
+/// leaderboard 的 `feedback_repo_bugs.test.js`），改口径先改样本。
 (String, String) statusIcons(String body) {
   final hasFixMark = body.contains('① ') || body.contains('①未');
   final hasTestMark = body.contains('② ') || body.contains('②未');
