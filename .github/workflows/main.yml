@@ -33,6 +33,14 @@ on:
       # （ffmpeg_kit_next_flutter / flutter_inappwebview_android / media_kit_* /
       # flutter_onnxruntime …），改它们直接改变 Android 构建产物，以前却不触发本门。
       - 'third_party/**'
+      # tools/：浏览器扩展真源（随包镜像、上面的 browser-extension job、fushi/test 里一批
+      # 按路径读扩展源码的守卫）、Decky 插件、音乐 / 追踪插件 SDK 都被本门读到。以前不在
+      # 清单里，只改扩展真源的 PR 一个门都不触发。不拆成只认 tools/browser-extension/** 的
+      # 轻量 workflow：tools/ 下其余每个子目录 / 脚本也都有 fushi/test 守卫按路径读
+      # （music_plugin_sdk_sync_guard / tracking_plugin_sdk_sync_guard /
+      # linux_gamescope_overlay_guard_static 读 decky-fushi-lens / magpie_bundled_install /
+      # native_license_registry_guard 读 build_magpie_slim.ps1、bundle_7za.ps1），拆了它们就漏跑。
+      - 'tools/**'
       - 'tool/vendored_binaries.json'
       - 'tool/vendored_binaries.py'
       - '.github/actions/fetch-vendored-binaries/**'
@@ -185,6 +193,36 @@ jobs:
         upload-artifact: host-test-libs-linux-x64
         rust-cache: 'true'
 
+  # 浏览器扩展的零依赖检查：只要 Node，不等 plan / host-test-libs。
+  #
+  # 以前这两步挂在 build job 末尾，build `needs: [plan, host-test-libs]`：PR #4776 的尖端
+  # fa13195965 只改了镜像 fushi/assets/browser_extension/subtitle-panel.js（真源没改），
+  # 那次 run 的 host-test-libs 因无关原因红，build 整个 skipped，镜像检查一步都没跑，
+  # 漂移随批量合并进了 develop，到合并后的全量才由 Dart 字节守卫报红。毫秒级、零依赖的
+  # 检查不许排在几十分钟、会被别的失败跳过的 job 后面：单独成 job，每个 PR 都当场出结论。
+  browser-extension:
+    runs-on: ubuntu-latest
+    # 实测两步合计 < 1 分钟（171 个 node:test 用例 + 镜像字节比对），上限只兜卡死。
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+    - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+
+    # 扩展真源 tools/browser-extension 与随包镜像 fushi/assets/browser_extension 必须字节
+    # 一致（vendor/ 四件套与上游 fushi/assets/popup 也比）。Dart 侧字节守卫按文件读、不在
+    # import 图里，PR 快门的「直接受影响的测试」选不中它们。改扩展只改真源，再跑
+    # `node tools/browser-extension/scripts/sync-mirrors.mjs` 同步，镜像不手改。
+    - name: Check browser-extension asset mirror is in sync
+      run: node tools/browser-extension/scripts/sync-mirrors.mjs --check
+
+    # 浏览器扩展的 JS 行为测试（node:test + vm，零依赖，真加载 content.js / popup.js
+    # 跑断言）：「隐藏字幕不得用 display:none」「IME 组字中不得制卡」这类真行为守卫。
+    # test/js 那步的 `node --test` 只跑那个目录下的 .test.mjs，这些 *.test.js 要在这里跑。
+    - name: Run browser-extension JS behavior tests
+      working-directory: tools/browser-extension
+      run: node --test *.test.js
+
   build:
     needs: [plan, host-test-libs]
     runs-on: ubuntu-latest
@@ -257,8 +295,6 @@ jobs:
       uses: ./.github/actions/provide-baked-secrets
       with:
         google-oauth-client-secret: ${{ secrets.GOOGLE_OAUTH_CLIENT_SECRET }}
-        log-upload-endpoint: ${{ secrets.LOG_UPLOAD_ENDPOINT }}
-        log-upload-token: ${{ secrets.LOG_UPLOAD_TOKEN }}
         dandanplay-app-id: ${{ secrets.DANDANPLAY_APP_ID }}
         dandanplay-app-secret: ${{ secrets.DANDANPLAY_APP_SECRET }}
         tmdb-api-key: ${{ secrets.TMDB_API_KEY }}
@@ -421,23 +457,6 @@ jobs:
       run: |
         npm install
         npm test
-
-    # 浏览器扩展的 JS 行为测试（node:test + vm，零依赖，真加载 content.js / popup.js
-    # 跑断言）。这些测试一直存在但**从来没有人执行过**：上面那步的 working-directory 是
-    # test/js，`node --test` 只会跑那个目录下的 .test.mjs，tools/browser-extension/*.test.js
-    # 全部落在门外。于是「隐藏字幕不得用 display:none」「IME 组字中不得制卡」这类真行为
-    # 守卫写了也白写，改坏了 CI 照样绿。接进来时本地实测 171 个用例全绿，故不会把既有
-    # PR 的 CI 变红。
-    - name: Run browser-extension JS behavior tests
-      working-directory: tools/browser-extension
-      run: node --test *.test.js
-
-    # 扩展真源 tools/browser-extension 与随包镜像 fushi/assets/browser_extension 必须字节一致。
-    # Dart 侧字节守卫按文件读、不在 import 图里，PR 快门的「直接受影响的测试」选不中它们，
-    # 改了真源忘跑 sync-mirrors 的提交只会在合并后的全量里红（PR #4724 的 2678fc6926 即此类）。
-    # 这一步每个 PR 都跑、零依赖、毫秒级，漂移当场红。
-    - name: Check browser-extension asset mirror is in sync
-      run: node tools/browser-extension/scripts/sync-mirrors.mjs --check
 
     # The release build (minify/R8/proguard + C++23 native) is the variant that
     # ships; without a keystore it was never exercised on PRs, so R8/keep-rule
@@ -624,8 +643,6 @@ jobs:
       uses: ./.github/actions/provide-baked-secrets
       with:
         google-oauth-client-secret: ${{ secrets.GOOGLE_OAUTH_CLIENT_SECRET }}
-        log-upload-endpoint: ${{ secrets.LOG_UPLOAD_ENDPOINT }}
-        log-upload-token: ${{ secrets.LOG_UPLOAD_TOKEN }}
         dandanplay-app-id: ${{ secrets.DANDANPLAY_APP_ID }}
         dandanplay-app-secret: ${{ secrets.DANDANPLAY_APP_SECRET }}
         tmdb-api-key: ${{ secrets.TMDB_API_KEY }}
@@ -802,8 +819,6 @@ jobs:
       uses: ./.github/actions/provide-baked-secrets
       with:
         google-oauth-client-secret: ${{ secrets.GOOGLE_OAUTH_CLIENT_SECRET }}
-        log-upload-endpoint: ${{ secrets.LOG_UPLOAD_ENDPOINT }}
-        log-upload-token: ${{ secrets.LOG_UPLOAD_TOKEN }}
         dandanplay-app-id: ${{ secrets.DANDANPLAY_APP_ID }}
         dandanplay-app-secret: ${{ secrets.DANDANPLAY_APP_SECRET }}
         tmdb-api-key: ${{ secrets.TMDB_API_KEY }}
@@ -827,6 +842,14 @@ jobs:
       uses: ./.github/actions/host-test-libs
       with:
         from-artifact: host-test-libs-linux-x64
+
+    # pre_push_check 从仓库根跑 `dart run packages/fushi_lints/tool/gate.dart --list-mounts`
+    # 列单独分析的包：fushi_lints 不在根 workspace 里（原因见 tool/pub_get_standalone.sh），
+    # 上面 fushi/ 下的 pub get 解析不到它，不先解析就 `Couldn't resolve the package
+    # 'fushi_lints'`，一条受影响测试都不跑。
+    - name: Resolve the standalone packages
+      shell: bash
+      run: bash tool/pub_get_standalone.sh --enforce-lockfile
 
     # 改动清单取 PR 自己的 diff（与 plan 同一个接口），不取 merge commit 对 base 的 diff：
     # 后者在 base 前进后会把别人的合并算成「我的改动」。

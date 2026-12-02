@@ -2,6 +2,8 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../helpers/dart_decl_ast.dart';
+
 /// 追踪插件开发包 `tools/tracking-plugin-sdk/` 必须与宿主同规则：词汇清单、requestsPerMinute
 /// 上下限、siteId 规则与 `manifest.rs` 一致；沙箱（前奏、上限、运行器）只从音乐开发包引用、不另存
 /// 副本（那份由 music_plugin_sdk_sync_guard_test.dart 钉住宿主）。宿主改了而开发包没跟上，
@@ -55,16 +57,16 @@ void main() {
     final RegExpMatch? kit = RegExp(
       r'searchItems: (\d+),',
     ).firstMatch(read('$sdk/lib/validate.mjs'));
-    final RegExpMatch? host = RegExp(r'const int _maxSearchResults = (\d+);')
-        .firstMatch(
-          read('lib/src/media/tracking/plugin/plugin_tracking_provider.dart'),
-        );
+    // The host side is Dart: read the initializer off the syntax tree, so a
+    // commented-out decoy declaration cannot match.
+    final String host = DartSource.file(
+      'lib/src/media/tracking/plugin/plugin_tracking_provider.dart',
+    ).initializer('_maxSearchResults').toSource();
     expect(kit, isNotNull);
-    expect(host, isNotNull);
-    expect(kit!.group(1), host!.group(1));
+    expect(kit!.group(1), host);
     // Raised from 10 so the Bangumi auto-matching scores as many candidates
     // as the built-in provider (spec 2026-11-11 §6).
-    expect(host.group(1), '20');
+    expect(host, '20');
     for (final String doc in <String>[
       '$sdk/GUIDE.md',
       '$sdk/fushi-tracking-plugin.d.ts',

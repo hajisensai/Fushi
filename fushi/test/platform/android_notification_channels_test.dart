@@ -107,18 +107,10 @@ void main() {
       );
     });
 
-    test('Java 通道名与 Dart 一致，且主引擎注册了 handler', () {
-      expect(
-        _read('$_javaRoot/constants/ChannelNames.java'),
-        contains('NOTIFICATION_CHANNELS = PREFIX + "/notification_channels"'),
-      );
-      expect(
-        _read('lib/src/utils/misc/channel_constants.dart'),
-        contains(r"'$_prefix/notification_channels'"),
-      );
+    test('主引擎注册了 handler', () {
       expect(
         _read('$_javaRoot/MainActivity.java'),
-        contains('NotificationChannelNames.registerWith(flutterEngine'),
+        contains('NotificationChannelNames.handler('),
       );
     });
   });

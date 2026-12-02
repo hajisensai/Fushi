@@ -1104,6 +1104,36 @@ bool isSafeDistAnalyzeRepoPath(String path) =>
 /// one this machine would have given.
 const List<String> kDistAnalyzeTools = <String>['flutter', 'dart'];
 
+/// The memory scope of an analyze in [dir] of [paths] (checkout-relative):
+/// [dir] for the whole package, else [dir] and a hash of the sorted paths.
+/// What an analyze takes is what the libraries its files reach take, so an
+/// analyze of a few directories is measured apart from the whole package
+/// (2026-12-02: 1.4 GB against 14 GB on self-linux) and each set of paths
+/// apart from another (sched_model.dart schedMemKey; heavy_history.dart
+/// HeavyHistoryEntry.scope). The tool does not count: flutter and dart
+/// analyze run the same analysis server.
+String distAnalyzeScope(String dir, List<String> paths) {
+  if (paths.isEmpty) return dir;
+  // FNV-1a, 32 bits: stable across runs and machines, short in a log line.
+  int h = 0x811c9dc5;
+  final List<String> sorted = List<String>.of(paths)..sort();
+  for (final int b in utf8.encode(sorted.join('\n'))) {
+    h = ((h ^ b) * 0x01000193) & 0xffffffff;
+  }
+  return '$dir:${h.toRadixString(16).padLeft(8, '0')}';
+}
+
+/// The scope that encloses [scope] ([distAnalyzeScope]): for the analyze of
+/// some paths of a package, the whole package's; null for a whole package
+/// (its parent is the kind itself). What a scope never measured books by
+/// first (sched_model.dart schedMemKeyChain; heavy.dart): 2026-12-02 the
+/// parts of a split analyze booked a fixed 8 GB and took 11-16 GB, while
+/// the whole package's runs had been measured all along.
+String? distAnalyzeScopeParent(String scope) {
+  final RegExpMatch? m = RegExp(r'^(.+):[0-9a-f]{8}$').firstMatch(scope);
+  return m?.group(1);
+}
+
 /// An analyze job: `[tool] analyze [options] [paths]` run from [dir], the
 /// same command as typed there. One analyzer run however many packages the
 /// paths touch (in the workspace each package is its own analysis context
@@ -1130,6 +1160,10 @@ class DistAnalyze {
   /// Relative to the checkout root ([isSafeDistAnalyzeRepoPath]); empty:
   /// [dir] itself, as a bare `analyze` there.
   final List<String> paths;
+
+  /// What its memory is measured and booked under, apart from other
+  /// analyzes ([distAnalyzeScope]).
+  String get memScope => distAnalyzeScope(dir, paths);
 
   /// [paths] as they are passed to the analyzer in [dir]
   /// ([distAnalyzeRelative]; worker_analyze.sh turns them the same way).

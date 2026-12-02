@@ -23,6 +23,7 @@ import 'package:fushi/src/models/home_tab.dart';
 import 'package:fushi/src/ops/ctl_online_routes.dart';
 import 'package:fushi/src/ops/ctl_online_support.dart';
 import 'package:fushi/src/ops/op_context.dart';
+import '../helpers/real_until.dart';
 
 /// 路由表构建期不碰 ref；任何访问都说明构建期越界读了 app 状态。
 class _NoRef implements WidgetRef {
@@ -284,9 +285,10 @@ void main() {
     );
 
     Future<void> settle(CtlOnlineTask task) async {
-      for (int i = 0; i < 50 && task.status == 'running'; i++) {
-        await Future<void>.delayed(Duration.zero);
-      }
+      await untilReal(
+        () => task.status != 'running',
+        what: "task.status != 'running'",
+      );
     }
 
     test('完成：进度、入库 key、书架刷新', () async {

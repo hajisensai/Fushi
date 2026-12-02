@@ -80,7 +80,7 @@ Dart 侧 `SrsSearchCorpus.prepare` 把编码分给多个 isolate（每个 isolat
 
 Dart 侧：`FushiFsrs`（`fushi_fsrs_library.dart`，定位 + ABI 核对；加载不了——缺库、ABI 不符——抛
 `NativeLibraryUnavailableError`，没有「返回 null」的出口）、
-`FushiFsrsBindings`（lookup 名写成字符串字面量，`verify_abi.sh` 从这里抓期望符号集）、
+`FushiFsrsBindings`（lookup 名写成字符串字面量，`verify_abi.sh` 把产物导出表交给 `tool/native_crates.py abi-verify fushi_fsrs` 求差，期望集从 `lib/` 派生）、
 `FfiFsrsEngine implements FsrsEngine`（JSON 往返，错误转 `SrsFsrsException`）、
 `NativeSrsOptimizerControl`（calloc 的 int32 取消标志 + int64[2] 进度，地址可跨 isolate 传，
 另一端 `fromAddress` 包装）、`FfiFsrsEngine.zstdDecompress`。

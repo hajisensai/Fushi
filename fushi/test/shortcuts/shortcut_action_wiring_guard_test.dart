@@ -97,7 +97,7 @@ void main() {
       // 与 libraryGridZoomIn 同类，挂在首页键事件节点之下、先于 home 页派发。
       'lib/src/pages/implementations/music/apple/apple_music_recommend_layout.part.dart',
       // app 内浏览器（webBrowser scope）：页面键事件节点
-      // `resolveKeyboard(event, scope: ShortcutScope.webBrowser)` 后按动作派发
+      // 按浏览器页分派计划（`ShortcutSurface.webBrowser`）解析后按动作派发
       // （新建 / 关闭标签页、地址栏、页内查找、缩放…），未命中再兜底 universal。
       'lib/src/pages/implementations/fushi_web_browser_page.dart',
       // 音乐（ShortcutScope.music）的执行体：曲库页 / 歌词页 → dispatchMusicShortcut。
@@ -106,7 +106,7 @@ void main() {
       // _handleGamepadButton → _executeShortcut。
       'lib/src/pages/implementations/srs/srs_review_page.dart',
       // 手柄查词模式（ShortcutScope.controllerLookup）的执行体：模式激活时
-      // `resolveGamepad(scope: controllerLookup)` → `_runAction`。
+      // 按 `ShortcutSurface.controllerLookup` 解析 → `_runAction`。
       'lib/src/second_screen/input/controller_lookup_mode.dart',
     ];
 

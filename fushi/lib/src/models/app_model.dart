@@ -8,6 +8,7 @@ import 'package:fushi_engine/updates/release_model.dart';
 // audio_service moved to AudioController
 // external_app_launcher moved to AnkiIntegration
 import 'package:flutter/foundation.dart';
+import 'package:fushi_platform/fushi_channels.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:fushi/src/anki/mined_card_tap_policy.dart';
@@ -198,6 +199,8 @@ import 'package:fushi/src/srs/srs_card_appearance.dart';
 import 'package:fushi/src/srs/srs_generation_kind.dart';
 import 'package:fushi/src/srs/srs_mining.dart';
 import 'package:fushi_engine/srs/srs_mining_target.dart';
+import 'package:fushi_engine/mining/mining_destination.dart';
+import 'package:fushi/src/anki/mining_chain.dart';
 import 'package:fushi/src/srs/srs_profile_stores.dart';
 import 'package:fushi/src/srs/srs_storage_host.dart';
 import 'package:fushi/src/srs/srs_write_relay.dart';
@@ -221,7 +224,6 @@ import 'package:fushi/src/storage/storage_usage_service.dart'
 import 'package:fushi/src/startup/database_session.dart';
 import 'package:fushi/src/startup/exit_flush_registry.dart';
 import 'package:fushi/src/startup/startup_timeline.dart';
-import 'package:fushi/src/utils/misc/channel_constants.dart';
 import 'package:fushi/src/utils/misc/error_details_dialog.dart';
 import 'package:fushi/src/utils/misc/lookup_input_limits.dart';
 import 'package:fushi/src/utils/net/app_network_bindings.dart';
@@ -291,6 +293,8 @@ import 'package:fushi/src/media/manga/library/online_manga_library_entry.dart';
 import 'package:fushi/src/media/novel/online/lnreader_cloudflare.dart';
 import 'package:fushi/src/media/novel/online/lnreader_fetch_bridge.dart';
 import 'package:fushi/src/media/novel/online/lnreader_manager.dart';
+import 'package:fushi/src/media/online/host/online_host_usage.dart';
+import 'package:fushi/src/media/online/host/online_source_host.dart';
 import 'package:fushi/src/media/novel/online/lnreader_runtime.dart';
 import 'package:fushi/src/media/manga/manga_reader_preferences.dart';
 import 'package:fushi/src/media/manga/interconnect/interconnect_manga_source.dart';
@@ -315,7 +319,6 @@ import 'package:fushi/src/media/manga/ocr/google_lens_disclosure.dart'
     show GoogleLensDisclosureScene, hasGoogleLensDisclosure;
 import 'package:fushi/src/media/manga/reader/manga_reader_stream_ocr.dart'
     show MangaStreamOcrSetup, prepareMangaStreamOcr;
-import 'package:fushi/src/media/manga/mihon/mihon_extension_store_client.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_manager.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_models.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_runtime.dart';
@@ -2492,7 +2495,9 @@ class AppModel
   static String _openActionLabel(UpdateFeedKind kind) => switch (kind) {
     UpdateFeedKind.videoEpisode => t.updates_notification_open_video_episode,
     UpdateFeedKind.mangaChapter => t.updates_notification_open_manga_chapter,
-    UpdateFeedKind.mangaExtension || UpdateFeedKind.animeExtension =>
+    UpdateFeedKind.mangaExtension ||
+    UpdateFeedKind.animeExtension ||
+    UpdateFeedKind.novelExtension =>
       t.updates_notification_open_manga_extension,
     UpdateFeedKind.appRelease => t.updates_notification_open_app_release,
   };
@@ -2554,7 +2559,7 @@ class AppModel
   /// 中心即可（见 home_page 的 onUpdateAvailable），再排一个定时器只会重复请求。
   ///
   /// 扩展两个 probe（漫画 / 视频）在「后台自动更新扩展」开着时，没建 manager 也会
-  /// 为已装扩展建一个（见 [_mihonManagerForAutoUpdate]）；其余情况与下面同理。
+  /// 为已装扩展建一个（见 [_shouldCreateMihonForUpdateCheck]）；其余情况与下面同理。
   ///
   /// 漫画两个 probe 都**不主动拉起 Mihon runtime**：`mihonManager` 是懒建的，为了
   /// 后台检查而在启动时拉起一个 sidecar 进程，对没用过在线漫画的用户是纯亏。没起
@@ -2587,37 +2592,34 @@ class AppModel
           database: database,
           feed: feed,
           loadMediaServers: SyncRepository(database).getMediaServers,
-          // 不为后台检查拉起 Mihon 宿主（与漫画探针同理）；平台 / 合规门外
-          // 恒为 null。
+          // 不为后台检查拉起 Mihon 宿主（与漫画探针同理）、也不标在用；平台 /
+          // 合规门外恒为 null。
           animeManager: OnlineSourceKind.anime.isAvailable
-              ? _animeMihonManager
+              ? _animeMihonManagerSlot.peekUnmarked
               : null,
         ),
         UpdateFeedKind.mangaChapter: () async {
-          if (_mihonManager == null) return;
+          // 只用已建的那份、不标在用：经 [onlineMangaLibraryService] 会走用户侧
+          // 入口 [mihonManager]，后台追更就把 Mihon 运行时判成「在用」，扩展
+          // 自动更新被它自己的探针推迟（扩展探针在启动时为自动更新建过宿主时）。
+          final MihonManager? manager = _mihonManagerSlot.peekUnmarked;
+          if (manager == null) return;
           await runOnlineMangaUpdateProbe(
             database: database,
-            serviceFor: onlineMangaLibraryService,
+            serviceFor: (OnlineMangaRuntimeKind runtime) =>
+                _onlineMangaLibraryServiceOn(runtime, mihon: () => manager),
           );
         },
-        UpdateFeedKind.mangaExtension: () => _runMihonExtensionProbe(
-          feed,
-          UpdateFeedKind.mangaExtension,
-          MihonMediaKind.manga,
-        ),
-        UpdateFeedKind.animeExtension: () => _runMihonExtensionProbe(
-          feed,
-          UpdateFeedKind.animeExtension,
-          MihonMediaKind.anime,
-        ),
+        // 扩展域按宿主登记表派生（[_extensionHostsForUpdateCheck]）：新宿主
+        // 登记一行就有更新提醒与后台自动更新。
+        for (final MapEntry<UpdateFeedKind, OnlineHostRegistration> host
+            in _extensionHostsForUpdateCheck.entries)
+          host.key: () => _runExtensionProbe(feed, host.value),
       }),
-      // 自动更新开着时：扩展两个域在启动这一轮无视 24 小时间隔照查——自动安装
+      // 自动更新开着时：各扩展域在启动这一轮无视 24 小时间隔照查——自动安装
       // 只在「刚启动、还没碰过在线源」时做，被推迟的更新要在下次启动兑现。
       dueOnStart: mihonExtensionAutoUpdate
-          ? const <UpdateFeedKind>{
-              UpdateFeedKind.mangaExtension,
-              UpdateFeedKind.animeExtension,
-            }
+          ? _extensionHostsForUpdateCheck.keys.toSet()
           : const <UpdateFeedKind>{},
     );
     _updateCheckScheduler = scheduler;
@@ -8912,36 +8914,37 @@ class AppModel
   ///
   /// manager 握着这一代的连接（三张扩展表的读写全走它）：随这一代销毁，下一代按新连接
   /// 懒建；共用的运行时（[_sharedMihonRuntime]）是进程级的，不跟着换。
-  late final OwnedSlot<MihonManager> _mihonManagerSlot =
-      OwnedSlot<MihonManager>(
-        'mihonManager',
-        (MihonManager manager) => manager.dispose(),
+  ///
+  /// 槽位只在字段初始化里构造（守卫 online_source_host_guard_test 判）：不留可调用
+  /// 的槽位工厂，否则任何成员都能经工厂现建一个槽位再 obtain，多建一份宿主。
+  late final OnlineHostSlot<MihonManager> _mihonManagerSlot =
+      OnlineHostSlot<MihonManager>(
+        label: 'mihonManager',
+        runtime: OnlineHostRuntime.mihon,
+        usage: _onlineHostUsage,
+        scope: () => _ownerScope,
+        create: () => _createMihonManager(MihonMediaKind.manga),
+        close: (MihonManager manager) => manager.dispose(),
       );
-  MihonManager? get _mihonManager => _mihonManagerSlot.valueOrNull;
-  MihonManager get mihonManager {
-    _onlineSourcesTouched = true;
-    return _mihonManagerOf(MihonMediaKind.manga);
-  }
 
-  /// [kind] 这个生态的 manager：没有就在当前这一代上建一个并登记。
-  MihonManager _mihonManagerOf(MihonMediaKind kind) => switch (kind) {
-    MihonMediaKind.manga => _mihonManagerSlot,
-    MihonMediaKind.anime => _animeMihonManagerSlot,
-  }.obtain(_ownerScope, () => _createMihonManager(kind));
+  /// 用户侧取漫画扩展宿主（取即标 Mihon 运行时在用，见 [OnlineHostSlot.obtain]）。
+  MihonManager get mihonManager => _mihonManagerSlot.obtain();
 
   /// 视频（Aniyomi）扩展的 manager：与 [mihonManager] 共用同一个运行时，只是
   /// 三张扩展表按 `media_kind` 分片、默认仓库不同、根目录不同（`mihon_anime/`，
   /// 扩展 APK / 暂存 / 封面缓存各自独立，删一边的缓存不波及另一边）。
-  late final OwnedSlot<MihonManager> _animeMihonManagerSlot =
-      OwnedSlot<MihonManager>(
-        'animeMihonManager',
-        (MihonManager manager) => manager.dispose(),
+  late final OnlineHostSlot<MihonManager> _animeMihonManagerSlot =
+      OnlineHostSlot<MihonManager>(
+        label: 'animeMihonManager',
+        runtime: OnlineHostRuntime.mihon,
+        usage: _onlineHostUsage,
+        scope: () => _ownerScope,
+        create: () => _createMihonManager(MihonMediaKind.anime),
+        close: (MihonManager manager) => manager.dispose(),
       );
-  MihonManager? get _animeMihonManager => _animeMihonManagerSlot.valueOrNull;
-  MihonManager get animeMihonManager {
-    _onlineSourcesTouched = true;
-    return _mihonManagerOf(MihonMediaKind.anime);
-  }
+
+  /// 用户侧取视频扩展宿主（取即标 Mihon 运行时在用）。
+  MihonManager get animeMihonManager => _animeMihonManagerSlot.obtain();
 
   /// 视频收藏「跳回原处」解析器（`resolveFavoriteVideoOrigin`）的真实来源：收藏夹 /
   /// 首页「收藏句子」与手机遥控跳收藏（原生 / 网页播放页）共用这一处装配。在线源的
@@ -8960,16 +8963,13 @@ class AppModel
     cache: cache,
   );
 
-  /// 本进程里有没有任何调用方取过 [mihonManager] / [animeMihonManager]。
+  /// 扩展后台自动更新的「在用」判据，按宿主运行时登记（见 [OnlineHostUsage]）。
   ///
-  /// 这是扩展后台自动更新的「空闲」判据。两个公开 getter 只在在线源相关的地方被
-  /// 取：漫画 / 视频在线源页、扩展页、在线漫画阅读与章节下载
-  /// （[onlineMangaLibraryService]）、在线视频播放、全局搜索、桌面 ctl 在线路由。
-  /// 运行时没有「此刻正有会话在用」的信号，装完要让运行时失效（桌面 = 重启
-  /// sidecar）——于是取最保守的判据：**一旦碰过就算在用**，本进程不再自动装，
-  /// 推迟到下次启动。自动更新自己建 manager 走 [_mihonManagerForAutoUpdate]，
-  /// 不经公开 getter，不会把自己判成「在用」。
-  bool _onlineSourcesTouched = false;
+  /// 宿主都装在 [OnlineHostSlot] 里：用户侧只有 [OnlineHostSlot.obtain]（公开
+  /// getter [mihonManager] / [animeMihonManager] / [lnReaderManager]，取即标在用）；
+  /// 后台检查的取法由槽位自己产出（[_extensionHostsForUpdateCheck]），AppModel 里
+  /// 没有「返回宿主但不标在用」的成员。
+  final OnlineHostUsage _onlineHostUsage = OnlineHostUsage();
 
   /// 「后台自动更新扩展」开关（漫画与视频扩展共用，默认关）。
   bool get mihonExtensionAutoUpdate =>
@@ -8979,67 +8979,82 @@ class AppModel
   Future<void> setMihonExtensionAutoUpdate(bool value) =>
       prefsRepo.setPref(kMihonExtensionAutoUpdatePref, value);
 
-  /// 后台扩展检查要用的 manager：已建就用；没建时只有自动更新开着、平台与合规
-  /// 门都过、且库里确有这个生态的已装扩展，才为它建一个（建 manager 不起
-  /// sidecar，sidecar 要等真去装时才起）。其余情况返回 null，这一轮跳过——与
-  /// 自动更新关着时「没用过在线源就不查」的既有行为一致。
-  Future<MihonManager?> _mihonManagerForAutoUpdate(MihonMediaKind kind) async {
-    final MihonManager? existing = switch (kind) {
-      MihonMediaKind.manga => _mihonManager,
-      MihonMediaKind.anime => _animeMihonManager,
-    };
-    if (existing != null) return existing;
+  /// 没建 Mihon 宿主时，这一轮值不值得为后台扩展检查建一个：只有自动更新开着、
+  /// 平台与合规门都过、且库里确有这个生态的已装扩展（建 manager 不起 sidecar，
+  /// sidecar 要等真去装时才起）。否则这一轮跳过——与自动更新关着时「没用过在线源
+  /// 就不查」的既有行为一致。
+  Future<bool> _shouldCreateMihonForUpdateCheck(MihonMediaKind kind) async {
     if (!mihonExtensionAutoUpdate ||
         !OnlineSourceKind.ofMihon(kind).isAvailable) {
-      return null;
+      return false;
     }
     final List<MangaExtensionRow> installed = await database.getMangaExtensions(
       mediaKind: kind.dbValue,
     );
-    if (installed.isEmpty) return null;
-    final MihonManager manager = _mihonManagerOf(kind);
-    // 构造时已经起了 initialise（读库 + 拉索引）；等它完成再比版本，否则
-    // installed 还是空表。
-    await manager.initialise();
-    return manager;
+    return installed.isNotEmpty;
   }
 
-  /// 一个扩展域的后台检查（漫画 / 视频同构）。
-  Future<void> _runMihonExtensionProbe(
+  /// 为后台检查新建的 Mihon 宿主：构造时已经起了 initialise（读库 + 拉索引），
+  /// 等它完成再比版本，否则 installed 还是空表。
+  static Future<bool> _prepareMihonForUpdateCheck(MihonManager manager) async {
+    await manager.initialise();
+    return true;
+  }
+
+  /// 扩展宿主登记表：更新域 → 后台检查怎么拿宿主 + 宿主跑在哪个运行时上
+  /// （「在用」判据按运行时取）。新增一个在线源宿主只在这里登记一行；每行由
+  /// 宿主槽位产出（[OnlineHostSlot.updateCheckRegistration]），取宿主的路径是
+  /// 槽位私有的，这里只给「没建时要不要为后台检查建」的条件。
+  Map<UpdateFeedKind, OnlineHostRegistration>
+  get _extensionHostsForUpdateCheck => <UpdateFeedKind, OnlineHostRegistration>{
+    UpdateFeedKind.mangaExtension: _mihonManagerSlot.updateCheckRegistration(
+      shouldCreate: () =>
+          _shouldCreateMihonForUpdateCheck(MihonMediaKind.manga),
+      prepareCreated: _prepareMihonForUpdateCheck,
+    ),
+    UpdateFeedKind.animeExtension: _animeMihonManagerSlot
+        .updateCheckRegistration(
+          shouldCreate: () =>
+              _shouldCreateMihonForUpdateCheck(MihonMediaKind.anime),
+          prepareCreated: _prepareMihonForUpdateCheck,
+        ),
+    // 小说插件：与 Mihon 同一口径（建 manager 不起插件运行时），建好后确有已装
+    // 插件才查。
+    UpdateFeedKind.novelExtension: _lnReaderManagerSlot.updateCheckRegistration(
+      shouldCreate: () async =>
+          mihonExtensionAutoUpdate && OnlineSourceKind.novel.isAvailable,
+      prepareCreated: (LnReaderManager manager) async {
+        await manager.initialise();
+        return manager.installed.isNotEmpty;
+      },
+    ),
+  };
+
+  /// 一个扩展域的后台检查（三个扩展域同构，走宿主契约）。
+  Future<void> _runExtensionProbe(
     UpdateFeedService feed,
-    UpdateFeedKind kind,
-    MihonMediaKind mediaKind,
+    OnlineHostRegistration registration,
   ) async {
-    final MihonManager? manager = await _mihonManagerForAutoUpdate(mediaKind);
-    if (manager == null) return;
-    await runMihonExtensionUpdateProbe(
+    final OnlineSourceHost<Object?, Object?>? host = await registration
+        .obtainForUpdateCheck();
+    if (host == null) return;
+    await runExtensionUpdateProbe(
       feed: feed,
-      kind: kind,
-      refreshStores: manager.refreshStores,
-      available: () => manager.available,
-      installed: () => manager.installed,
+      host: host,
       autoUpdate: mihonExtensionAutoUpdate
-          ? MihonExtensionAutoUpdater(
-              isIdle: () => !_onlineSourcesTouched,
-              install:
-                  (
-                    List<MihonAvailableExtension> targets,
-                    bool Function() isCancelled,
-                  ) {
-                    // 探针登记成库的后台工作（[_probesAsDatabaseWork]）：换库 / 关库时
-                    // 和「用户开始用在线源」一样在下一条之前停下，不让关库等整批
-                    // APK 下载安装跑完（BUG-5449）。
-                    final DatabaseWorkToken? work = DatabaseWorkToken.current;
-                    return manager.installMany(
-                      targets,
-                      upgrade: true,
-                      // 签名变了的在 SIGNATURE_CHANGED 门就进 failed；这里再保证
-                      // 后台绝不替用户信任任何新签名。
-                      trustSigner: false,
-                      isCancelled: () =>
-                          isCancelled() || (work?.isCancelled ?? false),
-                    );
-                  },
+          ? ExtensionAutoUpdater(
+              isIdle: registration.isIdle,
+              install: (Set<String> ids, bool Function() isCancelled) {
+                // 探针登记成库的后台工作（[_probesAsDatabaseWork]）：换库 / 关库时
+                // 和「用户开始用在线源」一样在下一条之前停下，不让关库等整批
+                // 下载安装跑完（BUG-5449）。Mihon 升级从不替用户信任新签名。
+                final DatabaseWorkToken? work = DatabaseWorkToken.current;
+                return host.installUpdates(
+                  only: ids,
+                  isCancelled: () =>
+                      isCancelled() || (work?.isCancelled ?? false),
+                );
+              },
             )
           : null,
     );
@@ -9103,13 +9118,18 @@ class AppModel
   /// 小说在线源（LNReader 插件）管理器。按首次访问懒建，只有进入书的「导入」
   /// 视图在线源三段才会碰；插件运行时（headless WebView）更要等第一次真正调用
   /// 插件才起。平台门在 [OnlineSourceKind.novel.isAvailable]，没过门的平台别来取。
-  late final OwnedSlot<LnReaderManager> _lnReaderManagerSlot =
-      OwnedSlot<LnReaderManager>(
-        'lnReaderManager',
-        (LnReaderManager manager) => manager.dispose(),
+  late final OnlineHostSlot<LnReaderManager> _lnReaderManagerSlot =
+      OnlineHostSlot<LnReaderManager>(
+        label: 'lnReaderManager',
+        runtime: OnlineHostRuntime.lnReader,
+        usage: _onlineHostUsage,
+        scope: () => _processLifetime,
+        create: _createLnReaderManager,
+        close: (LnReaderManager manager) => manager.dispose(),
       );
-  LnReaderManager get lnReaderManager =>
-      _lnReaderManagerSlot.obtain(_processLifetime, _createLnReaderManager);
+
+  /// 用户侧取小说插件宿主（取即标 LNReader 运行时在用）。
+  LnReaderManager get lnReaderManager => _lnReaderManagerSlot.obtain();
 
   LnReaderManager _createLnReaderManager() {
     late final LnReaderManager manager;
@@ -9141,6 +9161,17 @@ class AppModel
     return manager;
   }
 
+  /// 在 [manager] 上的 Mihon 书架服务。用户侧经 [onlineMangaLibraryService] 取
+  /// （取宿主即标在用）；后台追更探针传已建的那份（不标在用）。
+  OnlineMangaLibraryService _mihonLibraryService(MihonManager manager) =>
+      OnlineMangaLibraryService(
+        database: manager.database,
+        rootDirectory: manager.rootDirectory,
+        adapter: MihonLibraryAdapter(manager),
+        updateFeed: updateFeedService,
+        autoDownload: _enqueueSubscribedMangaChapters,
+      );
+
   /// 按 runtime 分派在线漫画书架服务。
   ///
   /// 书架条目和作品页手上只有 `bookKey` + 描述符里的 runtime，不知道该找哪个
@@ -9152,17 +9183,18 @@ class AppModel
   /// 把「打开这本书」变成崩溃。
   OnlineMangaLibraryService onlineMangaLibraryService(
     OnlineMangaRuntimeKind runtime,
-  ) {
+  ) => _onlineMangaLibraryServiceOn(runtime, mihon: () => mihonManager);
+
+  /// [onlineMangaLibraryService] 的分派本体，Mihon 宿主由调用方给：用户侧给
+  /// [mihonManager]（取即标在用），后台追更探针给已建的那份（不标在用）。
+  /// [mihon] 只在 Mihon 分支里调，其余运行时不碰它。
+  OnlineMangaLibraryService _onlineMangaLibraryServiceOn(
+    OnlineMangaRuntimeKind runtime, {
+    required MihonManager Function() mihon,
+  }) {
     switch (runtime) {
       case OnlineMangaRuntimeKind.mihon:
-        final MihonManager manager = mihonManager;
-        return OnlineMangaLibraryService(
-          database: manager.database,
-          rootDirectory: manager.rootDirectory,
-          adapter: MihonLibraryAdapter(manager),
-          updateFeed: updateFeedService,
-          autoDownload: _enqueueSubscribedMangaChapters,
-        );
+        return _mihonLibraryService(mihon());
       case OnlineMangaRuntimeKind.aidoku:
         return OnlineMangaLibraryService(
           database: database,
@@ -14138,6 +14170,37 @@ class AppModel
     );
   }
 
+  /// 本机制卡此刻落到哪里（[resolveMiningDestination] 的唯一 app 侧装配：模块开关 + 叠作品
+  /// 会话的挖词目标 + 「制卡到已配对设备」）。装饰链、设置显隐、小组件、首页目标、弹窗标记
+  /// 都只读它（经 `miningDestinationProvider`），不再各自拼 `srsMiningTarget == srs`。
+  MiningDestination get miningDestination => resolveMiningDestination(
+    MiningInputs(
+      srsModuleEnabled: moduleVisibility.isEnabled(ModuleId.srs),
+      target: srsMiningTarget,
+      forwardToPairedHost: mineToServerEnabled,
+    ),
+  );
+
+  /// 替别的设备 / 浏览器扩展 / 游戏串流接收端制卡时的落点：挖词目标读激活配置的值（不叠本机
+  /// 作品会话），主机自己就是落卡端、不再转发。
+  MiningDestination get hostMiningDestination => resolveMiningDestination(
+    MiningInputs(
+      srsModuleEnabled: moduleVisibility.isEnabled(ModuleId.srs),
+      target: hostSrsMiningTarget,
+      forwardToPairedHost: false,
+    ),
+  );
+
+  /// 按 [view] 那份配置替浏览器扩展制卡时的落点（挖词目标读 [view]，模块开关是整台设备的）。
+  MiningDestination hostMiningDestinationForView(ProfileSettingsView view) =>
+      resolveMiningDestination(
+        MiningInputs(
+          srsModuleEnabled: moduleVisibility.isEnabled(ModuleId.srs),
+          target: SrsMiningTarget.fromWire(view.prefs.srsMiningTarget),
+          forwardToPairedHost: false,
+        ),
+      );
+
   // 挖词目标 = Fushi 复习时的「后台制卡」（透传 prefsRepo）：装饰链每次制卡现读它。
   bool get srsMiningBackground => prefsRepo.srsMiningBackground;
   Future<void> setSrsMiningBackground(bool value) =>
@@ -14589,13 +14652,13 @@ class AppModel
     await setStudyGoals(next);
   }
 
-  /// 复习目标为什么在首页上不出现（与 `srsMiningToReviewProvider` 同一判据：复习模块
-  /// 开着、挖词目标是 Fushi 复习时才有复习数）。
+  /// 复习目标为什么在首页上不出现（判据是 [miningDestination] 的
+  /// [MiningDestination.reviewsInFushi]：复习模块开着、复习在 Fushi 复习里时才有复习数）。
   @override
   StudyGoalReviewsHidden? get studyGoalReviewsHidden =>
       studyGoalReviewsHiddenFor(
         srsModuleEnabled: moduleVisibility.isEnabled(ModuleId.srs),
-        miningToAnki: srsMiningTarget != SrsMiningTarget.srs,
+        destination: miningDestination,
       );
 
   /// 首页「今日」格主目标（记录 id）与左右滑范围。
@@ -15711,34 +15774,38 @@ class AppModel
   /// Fushi 复习（且复习模块开着，模块开关是整台设备的）时，与 `hostMiningAnkiRepositoryProvider`
   /// 同形地包一层 [SrsMiningAnkiRepository]：制卡 / 查重 / 同词反查 / 在复习里打开都走**那份
   /// 配置**的复习副本（[extensionSrsMinerForView]），不碰 App 激活配置的复习、也不改发 Anki。
-  BaseAnkiRepository hostMiningRepositoryForView(ProfileSettingsView view) {
-    if (!moduleVisibility.isEnabled(ModuleId.srs) ||
-        SrsMiningTarget.fromWire(view.prefs.srsMiningTarget) !=
-            SrsMiningTarget.srs) {
-      return platformServices.createAnkiRepository(
-        settingsStore: view.ankiSettingsStore,
-      );
-    }
-    return _reviewMiningRepositoryForView(view);
-  }
+  BaseAnkiRepository hostMiningRepositoryForView(ProfileSettingsView view) =>
+      _hostMiningChainForView(view, hostMiningDestinationForView(view));
 
   /// 不论 [view] 自己的挖词目标，落进它那份配置复习副本的仓库（Anki 设置同样读 [view]）。
   BaseAnkiRepository _reviewMiningRepositoryForView(ProfileSettingsView view) =>
-      SrsMiningAnkiRepository(
-        inner: platformServices.createAnkiRepository(
-          settingsStore: view.ankiSettingsStore,
-        ),
+      _hostMiningChainForView(view, const ReviewDestination());
+
+  /// 按 [view] 替对端制卡的链（[MiningChainRole.host]，与 `hostMiningAnkiRepositoryProvider`
+  /// 同一个 [buildMiningChain]）：Anki 设置读 [view]，复习层落 [view] 那份配置的复习副本。
+  BaseAnkiRepository _hostMiningChainForView(
+    ProfileSettingsView view,
+    MiningDestination destination,
+  ) => buildMiningChain(
+    destination: destination,
+    role: MiningChainRole.host,
+    localBackend: platformServices.createAnkiRepository(
+      settingsStore: view.ankiSettingsStore,
+    ),
+    deps: MiningLayerDeps(
+      review: ReviewLayerDeps(
         miner: () => extensionSrsMinerForView(view),
         openNote: (String noteId) => extensionSrsOpenNote(view, noteId),
-      );
+        writer: srsNoteWriter,
+      ),
+    ),
+  );
 
   /// 互联主机的「保存到」（§4.8）：手机挑本机的 Anki 牌组 / 各配置的复习与牌组。见
   /// [HostRemoteMiningTargets]。
   late final HostRemoteMiningTargets hostRemoteMiningTargets =
       HostRemoteMiningTargets(
-        defaultKind: () =>
-            moduleVisibility.isEnabled(ModuleId.srs) &&
-                hostSrsMiningTarget == SrsMiningTarget.srs
+        defaultKind: () => hostMiningDestination.landsInLocalReview
             ? kRemoteMiningKindReview
             : kRemoteMiningKindAnki,
         defaultRepository: () => hostMiningAnkiRepository,
@@ -15786,11 +15853,18 @@ class AppModel
   ) async {
     if (srsProfileStoresReader == null) return null;
     if (profileUid == await database.resolveActiveProfileUid()) {
-      return SrsMiningAnkiRepository(
-        inner: platformServices.createAnkiRepository(),
-        miner: () => _hostReviewMiningMiner(profileUid),
-        openNote: (String noteId) async =>
-            await SrsAppHost.current?.openNote(noteId) ?? false,
+      return buildMiningChain(
+        destination: const ReviewDestination(),
+        role: MiningChainRole.host,
+        localBackend: platformServices.createAnkiRepository(),
+        deps: MiningLayerDeps(
+          review: ReviewLayerDeps(
+            miner: () => _hostReviewMiningMiner(profileUid),
+            openNote: (String noteId) async =>
+                await SrsAppHost.current?.openNote(noteId) ?? false,
+            writer: srsNoteWriter,
+          ),
+        ),
       );
     }
     final ProfileSettingsView? view = await _hostProfileViewForUid(profileUid);
@@ -15893,8 +15967,9 @@ class AppModel
   }
 
   /// 读 `ankiRepositoryProvider` 的委托（待发队列 / 自动重排 / 转发互联主机都在那条
-  /// 装饰器链里）。AppModel 不在 Riverpod 图里，由 main.dart 在根容器建好后注入。
-  BaseAnkiRepository Function()? ankiRepositoryReader;
+  /// 装饰器链里）。AppModel 不在 Riverpod 图里，由 main.dart 在根容器建好后注入；没注入就访问
+  /// 是装配错误（`LateInitializationError`），不退回裸后端——退回会静默绕过制卡目标。
+  late final BaseAnkiRepository Function() ankiRepositoryReader;
 
   /// **本机用户**在 app 外的制卡入口（Windows 查词浮窗 / gal 浮窗 / Android 原生悬浮窗）
   /// 用的仓库——必须与 app 内入口是同一条装饰器链，否则 Anki 没开时卡直接丢、
@@ -15902,18 +15977,15 @@ class AppModel
   ///
   /// 替**别的设备**制卡的入口（互联主机收转发、浏览器扩展、游戏串流）不走这里：
   /// 对端有自己的待发队列，主机侧再排一次会让「送没送到」变得不确定。
-  /// 未注入（测试、弹窗 / 悬浮词典引擎）时退回裸后端，与注入前行为一致。
-  BaseAnkiRepository get miningAnkiRepository =>
-      ankiRepositoryReader?.call() ?? platformServices.createAnkiRepository();
+  BaseAnkiRepository get miningAnkiRepository => ankiRepositoryReader();
 
-  /// 读 `hostMiningAnkiRepositoryProvider` 的委托，由 main.dart 注入。
-  BaseAnkiRepository Function()? hostMiningRepositoryReader;
+  /// 读 `hostMiningAnkiRepositoryProvider` 的委托，由 main.dart 注入（同上，未注入即装配错误）。
+  late final BaseAnkiRepository Function() hostMiningRepositoryReader;
 
   /// 替**别的设备**制卡的入口（互联主机收转发、浏览器扩展）用的仓库：裸本机后端，
-  /// 但遵守本机挖词目标（目标是 Fushi 复习时落复习）。未注入时退回裸后端。
+  /// 但遵守本机挖词目标（目标是 Fushi 复习时落复习）。
   BaseAnkiRepository get hostMiningAnkiRepository =>
-      hostMiningRepositoryReader?.call() ??
-      platformServices.createAnkiRepository();
+      hostMiningRepositoryReader();
 
   // BUG-726：内置扩展指纹缓存（refreshBrowserExtensionCopy 启动时填充）。
   String? _browserExtensionBuild;
@@ -16629,12 +16701,16 @@ class AppModel
   int get mangaCoverCacheMaxAgeDays => prefsRepo.mangaCoverCacheMaxAgeDays;
   Future<void> setMangaCoverCacheMaxAgeDays(int value) async {
     await prefsRepo.setMangaCoverCacheMaxAgeDays(value);
-    _mihonManager?.coverCache.maxAge = Duration(
-      days: prefsRepo.mangaCoverCacheMaxAgeDays,
-    );
-    _animeMihonManager?.coverCache.maxAge = Duration(
-      days: prefsRepo.mangaCoverCacheMaxAgeDays,
-    );
+    // 只改已建的实例、不建不标在用（改偏好不算在用在线源）。
+    for (final OnlineHostSlot<MihonManager> slot
+        in <OnlineHostSlot<MihonManager>>[
+          _mihonManagerSlot,
+          _animeMihonManagerSlot,
+        ]) {
+      slot.peekUnmarked?.coverCache.maxAge = Duration(
+        days: prefsRepo.mangaCoverCacheMaxAgeDays,
+      );
+    }
   }
 
   int get mangaZoomSensitivity => prefsRepo.mangaZoomSensitivity;
@@ -17066,11 +17142,16 @@ class _AppModelRemoteLookupService
 
   @override
   Future<Map<String, String>> prepareForwardedSourceNote(
-    ForwardedMinePayload payload,
-  ) => _withForwardedMiningContext<Map<String, String>>(
+    ForwardedMinePayload payload, {
+    required AnkiSourceNote original,
+  }) => _withForwardedMiningContext<Map<String, String>>(
     payload,
     (BaseAnkiRepository repo, String raw, AnkiMiningContext context) =>
-        repo.prepareSourceNoteFields(rawPayloadJson: raw, context: context),
+        repo.prepareSourceNoteFields(
+          original: original,
+          rawPayloadJson: raw,
+          context: context,
+        ),
   );
 
   /// 互联「制卡到服务端」：客户端已把未渲染的 rawPayloadJson + context 文本 + 全部本地

@@ -16,6 +16,7 @@ import 'package:fushi_engine/media/audiobook/subtitle_rematch_policy.dart';
 import 'package:fushi_engine/media/import/epub_backed_srt_book.dart';
 import 'package:fushi_engine/media/video/subtitle/srt_writer.dart';
 import 'package:fushi_engine/foundation/engine_log.dart';
+import 'package:fushi_engine/storage/path_containment.dart';
 import 'package:meta/meta.dart';
 
 /// 非 UI 进度回调（替代对话框的 reportProgress）。[fraction] 0..1，[message]
@@ -726,7 +727,7 @@ Future<void> deletePersistedSubtitleCopy({
 }) async {
   if (oldPath.isEmpty || p.equals(oldPath, keepPath)) return;
   try {
-    if (!p.isWithin(p.canonicalize(persistDir.path), p.canonicalize(oldPath))) {
+    if (!PathContainment.local(persistDir.path).contains(oldPath)) {
       return;
     }
     final File old = File(oldPath);

@@ -144,6 +144,9 @@ void main() {
       expect(spec.id, startsWith('server.'), reason: spec.id);
       expect(ids.add(spec.id), isTrue, reason: '端点 id 重复：${spec.id}');
       expect(spec.summary.trim(), isNotEmpty, reason: spec.id);
+      // 登记入口（bindRoute / bindRaw）都已跑过同一道约束；这里对登记后的全表再过一遍，
+      // 参数正式名 + 旧名撞名的声明进不了路由表。
+      expect(() => validateOpSpec(spec), returnsNormally, reason: spec.id);
       if (!spec.exposeToAgent) {
         expect(
           () => spec.bind(handler: (OpArgs args) async => null),

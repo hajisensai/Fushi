@@ -31,6 +31,7 @@ import 'package:path/path.dart' as p;
 
 import '../helpers/fake_anki_repository.dart';
 import '../helpers/test_platform_services.dart';
+import '../helpers/pump_real_until.dart';
 
 class _TestAppModel extends AppModel {
   _TestAppModel(PlatformServices platformServices, this._db)
@@ -173,12 +174,13 @@ void main() {
       );
       final VideoFushiTestHooks hooks =
           tester.state(find.byType(VideoFushiPage)) as VideoFushiTestHooks;
-      for (int round = 0; round < 30 && !hooks.debugLoadFailed; round++) {
-        await tester.runAsync(() async {
-          await Future<void>.delayed(const Duration(milliseconds: 50));
-        });
-        await tester.pump(const Duration(milliseconds: 20));
-      }
+      await pumpRealUntil(
+        tester,
+        () => hooks.debugLoadFailed,
+        what: 'hooks.debugLoadFailed',
+        realStep: const Duration(milliseconds: 50),
+        pumpStep: const Duration(milliseconds: 20),
+      );
       expect(hooks.debugLoadFailed, isTrue, reason: '载入应已越过读偏好阶段');
       final double speed = hooks.debugPlaybackSpeed;
       if (setTo != null) {

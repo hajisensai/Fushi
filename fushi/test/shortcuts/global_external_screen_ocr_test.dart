@@ -7,6 +7,7 @@ import 'package:fushi/src/shortcuts/input_binding.dart';
 import 'package:fushi/src/shortcuts/shortcut_action.dart';
 import 'package:fushi/src/shortcuts/shortcut_defaults.dart';
 import 'package:fushi/src/shortcuts/shortcut_registry.dart';
+import 'package:fushi/src/shortcuts/shortcut_surface.dart';
 
 /// 反馈 vTpcneuvAm：「截屏识字」的全局快捷键
 /// （[ShortcutAction.globalExternalScreenOcr]）。执行体与桌面应用外悬浮球的「截屏
@@ -73,10 +74,9 @@ void main() {
           .first;
       for (final ShortcutScope scope in ShortcutScope.values) {
         expect(
-          registry.hasKeyboardConflict(
-            scope,
+          registry.findConflict(
+            ShortcutAction.globalExternalScreenOcr,
             binding,
-            exclude: ShortcutAction.globalExternalScreenOcr,
           ),
           isNull,
           reason: '$platform / $scope 的默认绑定撞上了截屏识字热键',

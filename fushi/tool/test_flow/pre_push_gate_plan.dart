@@ -41,12 +41,14 @@ enum GateRun {
 GateLane laneOf(LocalGate gate) => switch (gate) {
   LocalGate.oldHistoryGuard ||
   LocalGate.shallowFetchGuard ||
+  LocalGate.trackedSecretsGuard ||
   LocalGate.rustFormat ||
   LocalGate.dartFormat ||
   LocalGate.claudeHookTests ||
   LocalGate.releasePolicy ||
   LocalGate.toolPythonTests ||
-  LocalGate.leaderboardWorkerTests => GateLane.cheap,
+  LocalGate.leaderboardWorkerTests ||
+  LocalGate.extensionMirror => GateLane.cheap,
   LocalGate.appTests ||
   LocalGate.ciConfigGuardTests ||
   LocalGate.packageTests ||
@@ -63,12 +65,14 @@ GateLane laneOf(LocalGate gate) => switch (gate) {
 GateRun runOf(LocalGate gate) => switch (gate) {
   LocalGate.oldHistoryGuard ||
   LocalGate.shallowFetchGuard ||
+  LocalGate.trackedSecretsGuard ||
   LocalGate.rustFormat ||
   LocalGate.dartFormat ||
   LocalGate.claudeHookTests ||
   LocalGate.releasePolicy ||
   LocalGate.toolPythonTests ||
   LocalGate.leaderboardWorkerTests ||
+  LocalGate.extensionMirror ||
   LocalGate.nativeQuickRustTests ||
   LocalGate.jsBehaviorTests ||
   LocalGate.extensionJsTests ||
@@ -91,12 +95,14 @@ bool loadsHostNativeLibs(LocalGate gate) => switch (gate) {
   LocalGate.goldenTests => true,
   LocalGate.oldHistoryGuard ||
   LocalGate.shallowFetchGuard ||
+  LocalGate.trackedSecretsGuard ||
   LocalGate.rustFormat ||
   LocalGate.dartFormat ||
   LocalGate.claudeHookTests ||
   LocalGate.releasePolicy ||
   LocalGate.toolPythonTests ||
   LocalGate.leaderboardWorkerTests ||
+  LocalGate.extensionMirror ||
   LocalGate.nativeQuickRustTests ||
   LocalGate.jsBehaviorTests ||
   LocalGate.extensionJsTests ||
@@ -110,6 +116,9 @@ bool loadsHostNativeLibs(LocalGate gate) => switch (gate) {
 Set<String> providedEnvOf(LocalGate gate) => switch (gate) {
   // The pull request's base commit: locally the merge base.
   LocalGate.fushiLintsGate => const <String>{'BASE_SHA'},
+  // secret_guard.sh ci "$BASE_SHA": every commit since the merge base, so a
+  // value committed and deleted again on the branch is caught before the push.
+  LocalGate.trackedSecretsGuard => const <String>{'BASE_SHA'},
   _ => const <String>{},
 };
 
@@ -159,12 +168,14 @@ Set<LocalGate> scheduledGates(
     if (switch (gate) {
       LocalGate.oldHistoryGuard ||
       LocalGate.shallowFetchGuard ||
+      LocalGate.trackedSecretsGuard ||
       LocalGate.rustFormat ||
       LocalGate.dartFormat ||
       LocalGate.claudeHookTests ||
       LocalGate.releasePolicy ||
       LocalGate.toolPythonTests ||
       LocalGate.leaderboardWorkerTests ||
+      LocalGate.extensionMirror ||
       LocalGate.goldenTests ||
       LocalGate.nativeQuickRustTests => due.contains(gate),
       LocalGate.appTests => own.appTests,

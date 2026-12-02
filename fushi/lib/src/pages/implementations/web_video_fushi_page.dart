@@ -117,6 +117,7 @@ import 'package:fushi_engine/sync/video_remote_service.dart';
 import 'package:path/path.dart' as p;
 import 'package:fushi/src/shortcuts/input_binding.dart';
 import 'package:fushi/src/shortcuts/shortcut_action.dart';
+import 'package:fushi/src/shortcuts/shortcut_surface.dart';
 import 'package:fushi/src/shortcuts/window_fullscreen_hosts.dart'
     show WindowFullscreenHost;
 import 'package:fushi_engine/sync/fushi_library_host_service.dart'
@@ -633,7 +634,7 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
   ModuleId? get lookupHostModule => ModuleId.video;
 
   @override
-  ShortcutScope? get dictionaryPopupInputScope => ShortcutScope.video;
+  ShortcutSurface? get dictionaryPopupInputSurface => ShortcutSurface.video;
 
   @override
   Set<ShortcutAction> get dictionaryPopupForwardedActions => <ShortcutAction>{
@@ -646,7 +647,7 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
     final ShortcutAction? action = resolveDictionaryPopupInputToken(
       registry: _appModel.shortcutRegistry,
       token: token,
-      scope: ShortcutScope.video,
+      surface: ShortcutSurface.video,
     );
     if (action == null) return false;
     _popNestedPopupAt(_popup.lastVisibleIndex);
@@ -1032,7 +1033,7 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
     final ShortcutAction? action = resolveDictionaryPopupInputToken(
       registry: _appModel.shortcutRegistry,
       token: token,
-      scope: ShortcutScope.video,
+      surface: ShortcutSurface.video,
     );
     if (action == null) return;
     if (_popup.hasVisiblePopup) {

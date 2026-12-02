@@ -84,7 +84,7 @@ Future<CompanionDailySummary> collectCompanionDailySummary(Ref ref) async {
   final StatFacts facts = await loadStatFacts(db, activityLimit: 0);
 
   CompanionSrsDue? srsDue;
-  if (ref.read(srsMiningToReviewProvider)) {
+  if (ref.read(miningDestinationProvider).reviewsInFushi) {
     final SrsDeckListData? decks = await readCompanionProviderFuture(
       ref,
       srsDeckListProvider.future,

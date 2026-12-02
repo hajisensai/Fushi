@@ -32,14 +32,12 @@ void main() {
   const Map<String, String> bakedSecrets = <String, String>{
     'Provide gitignored Google OAuth secret stub':
         'fushi/lib/src/sync/google_oauth_secret.dart',
-    'Provide gitignored log upload secret stub':
-        'fushi/lib/src/utils/misc/log_upload_secret.dart',
     'Provide gitignored dandanplay secret stub':
         'fushi/lib/src/media/video/dandanplay_secret.dart',
     'Provide gitignored TMDB API key stub':
-        'fushi/lib/src/media/video/scraper/tmdb_default_key.dart',
+        'fushi/lib/src/media/video/scraper/tmdb_secret.dart',
     'Provide OpenSubtitles API key stub':
-        'packages/fushi_engine/lib/media/video/subtitle/opensubtitles_default_key.dart',
+        'fushi/lib/src/media/video/subtitle/opensubtitles_secret.dart',
     'Provide AcoustID API key stub':
         'fushi/lib/src/media/music/acoustid_secret.dart',
   };
@@ -88,8 +86,6 @@ void main() {
     // 输入名 -> 调用方必须传的 secret。写死值会让 secret 轮换失效且泄漏进仓库。
     const Map<String, String> wiring = <String, String>{
       'google-oauth-client-secret': 'GOOGLE_OAUTH_CLIENT_SECRET',
-      'log-upload-endpoint': 'LOG_UPLOAD_ENDPOINT',
-      'log-upload-token': 'LOG_UPLOAD_TOKEN',
       'dandanplay-app-id': 'DANDANPLAY_APP_ID',
       'dandanplay-app-secret': 'DANDANPLAY_APP_SECRET',
       'tmdb-api-key': 'TMDB_API_KEY',

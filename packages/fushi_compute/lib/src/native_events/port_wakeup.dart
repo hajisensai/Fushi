@@ -1,6 +1,7 @@
 import 'dart:ffi';
 
-import 'package:fushi_ffi_view/native_call.dart' show PortWakeupNative;
+import 'package:fushi_ffi_view/native_call.dart'
+    show NativeFn, PortWakeupNative;
 
 import '../fushi_compute_library.dart';
 
@@ -15,9 +16,10 @@ Pointer<NativeFunction<PortWakeupNative>> fushiComputePortWakeup([
 ]) {
   final FushiCompute library = lib ?? FushiCompute.require();
   try {
-    return library.library.lookup<NativeFunction<PortWakeupNative>>(
+    return NativeFn(
       'ffc_port_wakeup',
-    );
+      (String s) => library.library.lookup<NativeFunction<PortWakeupNative>>(s),
+    ).fn;
   } on ArgumentError catch (e) {
     throw library.missingSymbols('dart_port', e.message ?? e);
   }

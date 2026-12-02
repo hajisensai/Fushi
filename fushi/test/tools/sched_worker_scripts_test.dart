@@ -127,7 +127,7 @@ void main() {
       '$body worker_x.sh\n',
       '${body}worker_x.sh x.sh y\n',
       '${body}worker_x.sh limits\n',
-      '${body}#worker_x.sh x.sh\n',
+      '$body#worker_x.sh x.sh\n',
       '${body}worker_x.sh ../x.sh\n',
     ]) {
       final String shim = await shimVersion(manifest);

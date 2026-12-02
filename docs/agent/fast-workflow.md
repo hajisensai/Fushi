@@ -94,7 +94,7 @@ S/A 级同理裁剪：S 级连 worktree bootstrap 都可 `-SkipBootstrap` 到底
 
 出处：② PR#716 实测（7 路并发 / 27 个 dart+flutter_tester 进程；分片对账 325 + 2602 = 2927 ≈ 2923 完成 + 4 个没装载上）；③ PR#728 实测。
 
-**2026-10-01 起这三类与下面的僵尸变体都有结构性规避**——前提是运行经过本机调度器（`dart tool/heavy.dart -- <命令>`；`pre_push_check` / `flutter_test_failures` 本身就是调度器客户端，见根 `CLAUDE.md`「本机重活一律经 heavy.dart」与 [heavy-lease.md](heavy-lease.md)）：本机上写 `build/` 的运行在同一 worktree 里互斥（heavy 直跑的 test / build、作业放到本机的批次、`pre_push_check` / `flutter_test_failures` 都算；①③不再在同一 checkout 里重叠）、全机并发由槽位与 5/8 内存预算封顶（②的 7 路并发不会再出现）、Job Object 关闭时连带杀掉残留 `flutter_tester`（僵尸变体）。**所以裸跑撞上这些形态，第一反应是改成经 heavy.dart 重跑，而不是去分型**；经过调度器仍红，才按下表分型。`dart tool/heavy.dart --status` 能直接看到本机此刻在跑什么、谁在排队。
+**2026-10-01 起这三类与下面的僵尸变体都有结构性规避**——前提是运行经过本机调度器（`dart tool/heavy.dart -- <命令>`；`pre_push_check` / `flutter_test_failures` 本身就是调度器客户端，见根 `CLAUDE.md`「本机重活一律经 heavy.dart」与 [heavy-lease.md](heavy-lease.md)）：本机上写 `build/` 的运行在同一 worktree 里互斥（heavy 直跑的 test / build、作业放到本机的批次、`pre_push_check` / `flutter_test_failures` 都算；①③不再在同一 checkout 里重叠）、全机并发由槽位与 3/4 内存预算封顶（②的 7 路并发不会再出现）、Job Object 关闭时连带杀掉残留 `flutter_tester`（僵尸变体）。**所以裸跑撞上这些形态，第一反应是改成经 heavy.dart 重跑，而不是去分型**；经过调度器仍红，才按下表分型。`dart tool/heavy.dart --status` 能直接看到本机此刻在跑什么、谁在排队。
 
 **形态 ① 有一个很具体、且不需要别人并发就能自己撞上的变体：僵尸 `flutter_tester` 锁住自己 worktree 的 `sqlite3.dll`。** 症状是
 
@@ -210,6 +210,8 @@ Get-CimInstance Win32_Process |
 | `test/utils/net/network_image_proxy_guard_test.dart` | `lib` 全树 | 远端图片必须走 `AppHttpImage`/`AppCachedHttpImage`，裸 provider 会绕过全应用代理装配（自带 `expectScanScale` 哨兵） |
 | `test/build/ui_idle_wait_guard_test.dart` | `lib` + `../packages/*/lib`（循环动画那条只扫 `lib`） | 禁调裸 `WidgetsFlutterBinding.ensureInitialized()`（所有入口用带 `FramePacedTaskScheduler` 的 binding，裸 binding 碰上常驻动画零延迟空转饿死 Windows 输入）；每个 `.repeat(` 循环动画必须表态：常驻装饰走 ambient ticker，其余写明跟着什么停（BUG-4387 / BUG-4725 / BUG-4893，两处 `expectScanScale`） |
 | `test/build/helper_isolate_lifetime_guard_test.dart` | `lib` + `../packages/*/lib` | 辅助 isolate 默认用 `spawnOwnedIsolate` 起（随所有者退出），裸 `Isolate.spawn` 只留给登记过的按任务起、任务结束自己退出的文件：常驻池与归对象 close 的 isolate 在所有者先走时漏整个 isolate 组（2026-11-30，`dart test` 单进程下 fushi_engine 全包 12 GB 封顶崩溃） |
+| `test/build/native_library_loader_guard_test.dart` | `lib` + `../packages/*/{lib,bin}`（按 AST 认 `DynamicLibrary.open/process`） | 第一方原生库只经唯一加载器 `NativeLibraryLoader` 开；字面量只许开操作系统库，算出来的路径 / `process()` 的文件登记且不写第一方产物名（2026-12-02 补入：改 `updaters/` 的 PR 选不中它，红进了 develop） |
+| `test/ops/process_local_id_guard_test.dart` | `lib` + `../packages/*/lib` | 进程内发的对外 id 只经 `ProcessLocalTable` / `ProcessLocalId`，其余命中逐条登记来源（2026-12-02 补入：改引擎 EPUB 的 PR 选不中它，红进了 develop） |
 
 一条命令跑完，**当前基线 362 tests**（2026-09-03 反向枚举复核后实测，51 条 ~62 秒；上一基线 256 / 37 条）——比争论「这条该不该跑」便宜得多，所以**不要挑，整批跑**：
 
@@ -276,7 +278,11 @@ cd fushi && dart run tool/flutter_test_failures.dart --no-pub \
   test/tools/statistics_write_convergence_guard_test.dart \
   test/tools/tests_for_changes_guard_test.dart \
   test/torrent/download_http_client_proxy_test.dart \
-  test/utils/net/network_image_proxy_guard_test.dart
+  test/utils/net/network_image_proxy_guard_test.dart \
+  test/build/ui_idle_wait_guard_test.dart \
+  test/build/helper_isolate_lifetime_guard_test.dart \
+  test/build/native_library_loader_guard_test.dart \
+  test/ops/process_local_id_guard_test.dart
 ```
 
 ### 清单会过期——怎么重新推导

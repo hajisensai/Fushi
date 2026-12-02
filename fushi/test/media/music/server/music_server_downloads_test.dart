@@ -131,11 +131,15 @@ void main() {
     final List<String> measured = <String>[];
 
     // 等索引 / 下载中心发出变化信号再判，不按墙钟预算轮询（满载时 1 秒预算会伪红）。
-    Future<void> settle(bool Function() done, {Listenable? also}) =>
-        untilListenable(
-          Listenable.merge(<Listenable?>[index, downloads, also]),
-          done,
-        );
+    Future<void> settle(
+      bool Function() done, {
+      required String what,
+      Listenable? also,
+    }) => untilListenable(
+      Listenable.merge(<Listenable?>[index, downloads, also]),
+      done,
+      what: what,
+    );
 
     setUp(() async {
       root = await Directory.systemTemp.createTemp('musdl');
@@ -195,7 +199,7 @@ void main() {
         await service.download(server, track, album: album),
         MusicServerDownloadStart.started,
       );
-      await settle(() => index.isDownloaded(uid));
+      await settle(() => index.isDownloaded(uid), what: '$uid 下载完成');
 
       expect(transferred.single, contains('/Items/trk1/Download'));
       final MusicServerDownloadRow row = index.rowOf(uid)!;
@@ -287,7 +291,7 @@ void main() {
       );
       final String uid = musicServerTrackUid(rich.serverId, track.id);
       await withLyrics.download(rich, track, album: album);
-      await settle(() => index.isDownloaded(uid));
+      await settle(() => index.isDownloaded(uid), what: '$uid 下载完成');
 
       expect(saved, <String>['$uid 歌詞']);
       final MusicServerDownloadRow row = index.rowOf(uid)!;
@@ -331,11 +335,11 @@ void main() {
     test('删除副本：行与文件都没了，之后串流；曲目仍在曲库', () async {
       final String uid = musicServerTrackUid(server.serverId, track.id);
       await service.download(server, track, album: album);
-      await settle(() => index.isDownloaded(uid));
+      await settle(() => index.isDownloaded(uid), what: '$uid 下载完成');
       final MusicServerDownloadRow row = index.rowOf(uid)!;
 
       expect(await service.removeDownloads(<String>[uid]), 1);
-      await settle(() => !index.isDownloaded(uid));
+      await settle(() => !index.isDownloaded(uid), what: '$uid 移出下载索引');
       expect(File(row.filePath).existsSync(), isFalse);
       // 专辑目录只剩封面 → 连封面与空目录一起删。
       expect(Directory(p.dirname(row.filePath)).existsSync(), isFalse);
@@ -351,21 +355,21 @@ void main() {
     test('移出曲库后：不在曲库的副本连文件一起删（下载 ⊂ 音乐库）', () async {
       final String uid = musicServerTrackUid(server.serverId, track.id);
       await service.download(server, track, album: album);
-      await settle(() => index.isDownloaded(uid));
+      await settle(() => index.isDownloaded(uid), what: '$uid 下载完成');
       final String path = index.rowOf(uid)!.filePath;
 
       await db.removeMusicRemoteTracksFromLibrary(<String>[uid], at: 2000);
       // 撤销窗口内：副本还在。
       expect(index.isDownloaded(uid), isTrue);
       expect(await index.dropDownloadsOutsideLibrary(<String>[uid]), 1);
-      await settle(() => !index.isDownloaded(uid));
+      await settle(() => !index.isDownloaded(uid), what: '$uid 移出下载索引');
       expect(File(path).existsSync(), isFalse);
     });
 
     test('接上库（启动）：不在曲库的副本放回曲库，文件不删（副本是设备本地的事实）', () async {
       final String uid = musicServerTrackUid(server.serverId, track.id);
       await service.download(server, track, album: album);
-      await settle(() => index.isDownloaded(uid));
+      await settle(() => index.isDownloaded(uid), what: '$uid 下载完成');
       final String path = index.rowOf(uid)!.filePath;
       // 例如合并进来的较新一行清了入库时刻，或撤销窗口里进程被杀。
       await db.removeMusicRemoteTracksFromLibrary(<String>[uid], at: 2000);
@@ -373,7 +377,11 @@ void main() {
       final MusicServerDownloadIndex fresh = MusicServerDownloadIndex();
       addTearDown(fresh.dispose);
       fresh.attach(db);
-      await settle(() => fresh.isDownloaded(uid), also: fresh);
+      await settle(
+        () => fresh.isDownloaded(uid),
+        what: '重建的索引 attach 后放回 $uid',
+        also: fresh,
+      );
       expect(await fresh.reconcileIntoLibrary(), 0, reason: 'attach 时已放回');
       expect(File(path).existsSync(), isTrue);
       expect((await db.getMusicRemoteTrack(uid))!.libraryAddedAt, 1000);
@@ -420,6 +428,7 @@ void main() {
       await removal;
       await settle(
         () => !downloads.tasks.containsKey(musicServerDownloadTaskId(uid)),
+        what: '下载中心移除 $uid 的任务',
       );
 
       expect(await db.listMusicServerDownloadsOf(<String>[uid]), isEmpty);
@@ -479,6 +488,7 @@ void main() {
       await service.download(server, track, album: album);
       await settle(
         () => index.isDownloaded(musicServerTrackUid(server.serverId, 'trk1')),
+        what: 'trk1 下载完成',
       );
       final MusicServerDownloadBatchResult r = await service.downloadAll(
         server,
@@ -492,6 +502,7 @@ void main() {
       expect(r.failed, 0);
       await settle(
         () => index.isDownloaded(musicServerTrackUid(server.serverId, 'trk2')),
+        what: 'trk2 下载完成',
       );
       expect(
         downloads

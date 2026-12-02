@@ -17,11 +17,11 @@ import 'package:path/path.dart' as p;
 
 import 'package:fushi_engine/ocr/manga_ocr_folder_job.dart'
     show
-        MangaOcrFilePageCache,
         MangaOcrPageFile,
         enumerateMangaPages,
         kMangaOcrOutDirName,
         kMangaOcrOutputFileName;
+import 'package:fushi_engine/ocr/manga_ocr_page_cache_store.dart';
 import 'package:fushi_engine/ocr/manga_ocr_service.dart';
 import 'package:fushi_engine/ocr/ocr_types.dart' show OcrBlock, OcrPageResult;
 import 'package:fushi_engine/sync/fushi_manga_ocr_host.dart';
@@ -29,6 +29,7 @@ import 'package:fushi_engine/sync/fushi_sync_server.dart';
 import 'package:fushi/src/sync/interconnect_manga_ocr_client.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import '../support/app_host_test_assembly.dart';
+import '../helpers/real_until.dart';
 
 /// 在真 http client 前面注入故障的包装：[onSend] 返回非 null 就用它代替真实交换，
 /// 返回 null 则转发给真 client。另记录每一次 DELETE 的路径。
@@ -209,18 +210,15 @@ class _PageCacheOcrService implements MangaOcrService {
     )..createSync(recursive: true);
     final MangaOcrFilePageCache cache = MangaOcrFilePageCache(
       cacheDir: Directory(p.join(outDir.path, '_pages')),
-      pageNames: <String>[
-        for (final MangaOcrPageFile page in pages) page.relativeUrl,
-      ],
-      pageFiles: <File>[for (final MangaOcrPageFile page in pages) page.file],
+      pages: pages,
     );
     for (int i = 0; i < pages.length; i++) {
-      if (await cache.read('vol', i) != null) {
+      if (await cache.read(i) != null) {
         cacheHits += 1;
       } else {
         recognized += 1;
         await cache.write(
-          'vol',
+          i,
           OcrPageResult(
             pageIndex: i,
             imageWidth: 10,
@@ -685,9 +683,10 @@ void main() {
     expect(manager.jobCount, 1);
     await sub.cancel();
     // 取消后 host 侧任务被 DELETE（页边界停 + 出表）。轮询等 best-effort 清理。
-    for (int i = 0; i < 100 && manager.jobCount > 0; i++) {
-      await Future<void>.delayed(const Duration(milliseconds: 20));
-    }
+    await untilReal(
+      () => !(manager.jobCount > 0),
+      what: '!(manager.jobCount > 0)',
+    );
     expect(manager.jobCount, 0);
     expect(service.cancelled, isTrue);
     // 本地不落 manga.json（任务没跑完）。
@@ -718,9 +717,10 @@ void main() {
 
     /// host 侧清理走真 socket，给它有限的时间落地。
     Future<void> expectHostJobsGone() async {
-      for (int i = 0; i < 150 && manager.jobCount > 0; i++) {
-        await Future<void>.delayed(const Duration(milliseconds: 20));
-      }
+      await untilReal(
+        () => !(manager.jobCount > 0),
+        what: '!(manager.jobCount > 0)',
+      );
       expect(manager.jobCount, 0, reason: 'host 任务应被 client DELETE');
     }
 
@@ -879,9 +879,7 @@ void main() {
   // probe / run 各一条通道，工厂建出的明文 client 归那一次、用完必关。
   group('shared host channel lifecycle', () {
     Future<void> eventually(bool Function() condition, String reason) async {
-      for (int i = 0; i < 500 && !condition(); i++) {
-        await Future<void>.delayed(const Duration(milliseconds: 10));
-      }
+      await untilReal(condition, what: 'condition()');
       expect(condition(), isTrue, reason: reason);
     }
 

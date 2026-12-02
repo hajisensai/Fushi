@@ -1,4 +1,5 @@
 import 'ratchet.dart';
+import 'rules/backup_merge_database_handle.dart';
 import 'rules/episode_session_threading.dart';
 import 'rules/host_assembly_shape.dart';
 import 'rules/import_section_order.dart';
@@ -16,6 +17,7 @@ import 'rules/raw_pref_access.dart';
 import 'rules/reader_position_single_writer.dart';
 import 'rules/remote_json_parse.dart';
 import 'rules/seek_landing_guess.dart';
+import 'rules/stat_fact_reads_via_service.dart';
 import 'rules/storage_write_access.dart';
 import 'rules/sync_stage_error_boundary.dart';
 import 'rules/tree_bytes_via_storage_walk.dart';
@@ -23,6 +25,7 @@ import 'rules/video_rows_via_intake.dart';
 
 /// 插件注册的全部规则。新增一条代码不变式 = 在这里加一个规则类 + 它的单测。
 List<RatchetedRule> fushiRules() => <RatchetedRule>[
+  BackupMergeDatabaseHandleRule(),
   HostAssemblyShape(),
   MangaChapterNavigationBoundaryRule(),
   NoLegacyDesignImport(),
@@ -33,6 +36,7 @@ List<RatchetedRule> fushiRules() => <RatchetedRule>[
   ProcessEntryClaimsScratchSession(),
   PureDartPackageImports(),
   RemoteJsonParseRule(),
+  StatFactReadsViaService(),
   SyncStageErrorBoundaryRule(),
   PlaybackPlaySitesRule(),
   EpisodeSessionThreadingRule(),

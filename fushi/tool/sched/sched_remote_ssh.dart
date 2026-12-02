@@ -55,6 +55,7 @@ import '../test_flow/dist_plan.dart'
         kDistItestCapability,
         kDistPackageOption,
         kDistToolchainMissing;
+import '../test_flow/heavy_budget.dart' show HeavyBudgetShare;
 import 'sched_exes.dart';
 import 'sched_proc.dart' show collectDistProcess, distKillStepTree;
 import 'sched_remote.dart';
@@ -279,6 +280,9 @@ class SshSchedRemote implements SchedRemote {
   int get slots => config.slots;
 
   @override
+  HeavyBudgetShare get memBudgetShare => config.memBudgetShare;
+
+  @override
   int? get concurrency => config.concurrency;
 
   @override
@@ -316,12 +320,6 @@ class SshSchedRemote implements SchedRemote {
   );
 
   bool get _shim => config.kind == DistWorkerKind.sshShim;
-
-  @override
-  bool get checksMemory =>
-      !_shim &&
-      (config.platform == DistPlatform.linux ||
-          config.platform == DistPlatform.macos);
 
   _Slot _slot(int slot) {
     if (slot < 0 || slot >= _slots.length) {
@@ -936,7 +934,10 @@ class SshSchedRemote implements SchedRemote {
     final Stopwatch quiet = Stopwatch()..start();
     final StringBuffer errors = StringBuffer();
     int? peakMb;
+    String? peakNone;
     ({int capMb, int seenMb})? overCap;
+    int? oomKills;
+    int? killedExit;
     DistMemShort? memShort;
     final Future<void> out = p.stdout
         .transform(decoder)
@@ -964,7 +965,10 @@ class SshSchedRemote implements SchedRemote {
           final DistWorkerMemory? said = distWorkerMemoryLine(line);
           if (said != null) {
             peakMb = said.peakMb ?? peakMb;
+            peakNone = said.peakNone ?? peakNone;
             overCap = said.overCap ?? overCap;
+            oomKills = said.oomKills ?? oomKills;
+            killedExit = said.killedExit ?? killedExit;
             memShort = said.memShort ?? memShort;
             log(line);
             return;
@@ -1047,7 +1051,10 @@ class SshSchedRemote implements SchedRemote {
       exitCode: code,
       ran: watch.elapsed,
       peakMb: peakMb,
+      peakNone: peakMb == null ? peakNone : null,
       overCap: overCap,
+      oomKills: oomKills,
+      killedExit: killedExit,
     );
   }
 

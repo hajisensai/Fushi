@@ -12,6 +12,7 @@ import 'package:analyzer/dart/element/element.dart';
 import 'package:analyzer/dart/element/type.dart';
 
 import '../code_visitor.dart';
+import '../syntactic_receiver.dart';
 
 /// 求值时代替运行期值的占位记号（源码里的 SQL 不会含 NUL）。
 const String sqlRuntimeValue = '\u0000';
@@ -201,7 +202,10 @@ final class SqlTables {
 /// 文本，报错信息、日志、注释式散文里的 `from preferences` 不是。
 ///
 /// 执行原语按已解析元素认：声明在 drift / sqlite3 里、名字是执行 SQL 文本的那几个方法
-/// （[_executors]）的第一个位置实参。值的流动按本库（含全部 part）的数据流：
+/// （[_executors]）的第一个位置实参；备份合并门面（[_facadeExecutors]：app 的
+/// `BackupMergeTarget.write` / `select`，原样转交 drift）收 SQL 文本的那个 `String` 位置
+/// 实参——门面在另一个库，值流追不进去，所以门面本身按执行原语认，引擎里交给它的 SQL
+/// 照样被按表名查原始 SQL 的规则看见。值的流动按本库（含全部 part）的数据流：
 /// 括号 / 条件式分支 / `??` / `as` 原样传；变量的初始化式与赋值右边 → 读这个变量的地方；
 /// 函数 / 方法的返回值 → 调用它的地方；本库函数的实参 → 对应形参被读的地方；集合字面量
 /// 的元素 → 集合，集合被 `for-in` 遍历 → 循环变量。字符串插值 / `+` 拼进更长的串不算流动
@@ -221,6 +225,15 @@ final class SqlSinks {
   };
 
   static const Set<String> _sqlPackages = <String>{'drift', 'sqlite3'};
+
+  /// 备份合并门面上收原始 SQL 的方法：库 URI → 方法名。
+  static const Map<String, Set<String>> _facadeExecutors =
+      <String, Set<String>>{
+        'package:fushi/src/sync/backup_merge_target.dart': <String>{
+          'write',
+          'select',
+        },
+      };
 
   late final Map<Element, List<SimpleIdentifier>> _reads = _index();
   final Map<Element, bool> _memo = <Element, bool>{};
@@ -251,7 +264,7 @@ final class SqlSinks {
       // 流到结果里。按已解析元素认：dart:core 的 `String` / `Iterable` 上返回 `String` 的
       // 实例方法。
       if (p is MethodInvocation &&
-          identical(p.target, child) &&
+          identical(syntacticReceiver(p), child) &&
           _isTextTransform(p.methodName.element)) {
         child = p;
         p = p.parent;
@@ -284,6 +297,10 @@ final class SqlSinks {
     if (call is MethodInvocation &&
         identical(list.arguments.firstOrNull, arg) &&
         _isExecutor(call.methodName.element)) {
+      return true;
+    }
+    if (call is MethodInvocation &&
+        _isFacadeSqlArgument(call.methodName.element, arg, list)) {
       return true;
     }
     // 本库函数 / 方法 / 构造函数的形参：看它被读的地方（按位置 / 名字对到被调声明的形参）。
@@ -338,6 +355,31 @@ final class SqlSinks {
     return uri.isScheme('package') &&
         uri.pathSegments.isNotEmpty &&
         _sqlPackages.contains(uri.pathSegments.first);
+  }
+
+  /// [arg] 是备份合并门面执行方法（[_facadeExecutors]）的 SQL 实参：被调方第一个类型是
+  /// `String` 的位置形参。
+  static bool _isFacadeSqlArgument(
+    Element? element,
+    Argument arg,
+    ArgumentList list,
+  ) {
+    if (element is! MethodElement || arg is NamedArgument) return false;
+    final Set<String>? names = _facadeExecutors[element.library.uri.toString()];
+    if (names == null || !names.contains(element.name)) return false;
+    final List<FormalParameterElement> positional = <FormalParameterElement>[
+      for (final FormalParameterElement f in element.formalParameters)
+        if (f.isPositional) f,
+    ];
+    final int sqlIndex = positional.indexWhere(
+      (FormalParameterElement f) =>
+          f.type is InterfaceType && (f.type as InterfaceType).isDartCoreString,
+    );
+    final int index = list.arguments
+        .where((Argument a) => a is! NamedArgument)
+        .toList()
+        .indexOf(arg);
+    return sqlIndex >= 0 && index == sqlIndex;
   }
 
   /// [element]（变量 / 形参 / 函数）的值被读（调用）的地方有没有一处流到执行原语。

@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/models/home_tab.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/anki/anki_view_model.dart';
@@ -23,6 +24,7 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../helpers/fake_anki_repository.dart';
+import '../helpers/shell_tab.dart';
 import '../helpers/test_platform_services.dart';
 
 /// BUG-2124：视频墙格用鼠标滚轮滚动时，[FushiHoverLift] 的悬停放大残留在**已经
@@ -35,6 +37,8 @@ import '../helpers/test_platform_services.dart';
 /// 判据必须读**渲染矩阵**而不是 `AnimatedScale.scale`：后者是动画目标值，1 帧就
 /// 归位，正是它把这个 bug 藏了整整 8 帧（先写的目标值版用例全绿，是空壳）。
 void main() {
+  setUp(() => showShellTabForTest(HomeTab.video));
+
   final TestWidgetsFlutterBinding binding =
       TestWidgetsFlutterBinding.ensureInitialized();
 

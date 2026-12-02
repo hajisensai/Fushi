@@ -13,15 +13,16 @@ import 'package:fushi/src/feedback/feedback_service.dart';
 import 'package:fushi/src/leaderboard/leaderboard_service.dart';
 import 'package:fushi/src/pages/implementations/feedback/feedback_compose_page.dart';
 import 'package:fushi/src/pages/implementations/feedback/feedback_compose_prefill.dart';
-import 'package:fushi/src/utils/misc/channel_constants.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_toggles.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/feedback/feedback_models.dart';
+import 'package:fushi_platform/fushi_channels.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:image/image.dart' as img;
 import 'package:material_ui/material_ui.dart';
+import '../helpers/pump_real_until.dart';
 
 void main() {
   late Directory root;
@@ -86,12 +87,14 @@ void main() {
 
   /// 真实 IO（草稿读写、图片压缩 isolate）要在真实 zone 里走完。
   Future<void> settle(WidgetTester tester, bool Function() done) async {
-    for (int i = 0; i < 300 && (i < 5 || !done()); i++) {
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 10)),
-      );
-      await tester.pump(const Duration(milliseconds: 20));
-    }
+    await pumpRealUntil(
+      tester,
+      done,
+      what: 'done()',
+      realStep: const Duration(milliseconds: 10),
+      pumpStep: const Duration(milliseconds: 20),
+      minRounds: 5,
+    );
   }
 
   /// 等页面已排进草稿存储串行队列的读写全部走完（调用前那次落盘必须已经发起）。

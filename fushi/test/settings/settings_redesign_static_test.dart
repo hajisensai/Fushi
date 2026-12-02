@@ -252,7 +252,7 @@ void main() {
     expect(containsIdentifierCall(source, 'CupertinoAlertDialog'), isFalse);
     // 裸子串 'AlertDialog(' 有两个毛病：① 它同时被上面两个更长的名字包含，把两条
     // 断言变成冗余；② 它匹配不到 `AlertDialog.adaptive(`（本仓真实在用的写法，
-    // 见 media_sources_view.dart / log_uploader.dart），旧工厂以命名构造器形式
+    // 见 media_sources_view.dart），旧工厂以命名构造器形式
     // 复活就完全绕过。带标识符边界 + 吃命名构造器的匹配同时解决两点。
     expect(
       containsIdentifierCall(source, 'AlertDialog'),

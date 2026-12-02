@@ -37,7 +37,7 @@ typedef _FoldUtf16Dart =
 final class AudioTextFoldNative implements Finalizable {
   AudioTextFoldNative._(this._foldUtf16);
 
-  final _FoldUtf16Dart _foldUtf16;
+  final NativeFn<_FoldUtf16Dart> _foldUtf16;
 
   /// 固定槽：outLen（size_t）。
   final NativeScratch _slots = NativeScratch.fixed(8);
@@ -60,12 +60,13 @@ final class AudioTextFoldNative implements Finalizable {
 
   static AudioTextFoldNative _load() {
     final FushiCompute compute = FushiCompute.require();
-    // lookup 名写成字符串字面量：verify_abi.sh 从绑定源码抓期望符号集。
+    // 符号经 NativeFn 声明（名字写成字面量）：`tool/native_crates.py` 从这些声明派生产物必须导出的符号集。
     try {
       return AudioTextFoldNative._(
-        compute.library.lookupFunction<_FoldUtf16C, _FoldUtf16Dart>(
+        NativeFn(
           'ffc_parse_fold_audio_utf16',
-          isLeaf: true,
+          (String s) => compute.library
+              .lookupFunction<_FoldUtf16C, _FoldUtf16Dart>(s, isLeaf: true),
         ),
       );
     } on ArgumentError catch (e) {
@@ -93,15 +94,18 @@ final class AudioTextFoldNative implements Finalizable {
   int _run(String text, {required bool withStarts}) {
     final int length = text.length;
     _copyIn(text);
-    final int status = _foldUtf16(
-      _input,
-      length,
-      _output,
-      withStarts ? _starts : nullptr,
-      _capacity,
-      _outLen,
+
+    FushiCompute.require().calls.check(
+      _foldUtf16,
+      (f) => f(
+        _input,
+        length,
+        _output,
+        withStarts ? _starts : nullptr,
+        _capacity,
+        _outLen,
+      ),
     );
-    FushiCompute.require().calls.check('ffc_parse_fold_audio_utf16', status);
     return _outLen.value;
   }
 
@@ -151,15 +155,11 @@ final class AudioTextFoldNative implements Finalizable {
       }
       cursor += piece.length;
     }
-    final int status = _foldUtf16(
-      _input,
-      length,
-      _output,
-      _starts,
-      _capacity,
-      _outLen,
+
+    FushiCompute.require().calls.check(
+      _foldUtf16,
+      (f) => f(_input, length, _output, _starts, _capacity, _outLen),
     );
-    FushiCompute.require().calls.check('ffc_parse_fold_audio_utf16', status);
     final int n = _outLen.value;
     final Uint32List starts = _starts.asTypedListOutOfLine(n);
     // 输出 starts 单调不减：第 k 段的输出起点 = 第一个 starts ≥ 段输入起点的下标。

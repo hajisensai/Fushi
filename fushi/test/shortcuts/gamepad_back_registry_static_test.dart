@@ -29,8 +29,7 @@ void main() {
         r'case GamepadButton\.b:\s*\n\s*navigatorKey\.currentState\?\.maybePop\(\);',
       ).hasMatch(src),
       isFalse,
-      reason:
-          '裸 case b maybePop 仍在 —— B 应经 registry.resolveGamepad(globalBack)',
+      reason: '裸 case b maybePop 仍在 —— B 应经注册表分派计划解析成 globalBack',
     );
     expect(src.contains('dispatchNativeGamepadButtonIntent'), isTrue);
     // B 不再被 dispatchNativeGamepadButtonIntent 特殊 ignore。

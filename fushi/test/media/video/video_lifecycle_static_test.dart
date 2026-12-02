@@ -2,7 +2,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 
-import '../../helpers/source_guard.dart';
+import '../../helpers/dart_decl_ast.dart';
 
 /// 源码守卫：视频退出 flush 的「时序不变式」——无法用纯单测覆盖（需真实 libmpv
 /// player），故在源码层钉死结构：
@@ -17,12 +17,7 @@ void main() {
     final String src = read('lib/src/media/video/video_player_controller.dart');
 
     test('dispose force-saves the position before disposing the player', () {
-      final RegExpMatch? body = RegExp(
-        r'void dispose\(\) \{(.*?)\n  \}',
-        dotAll: true,
-      ).firstMatch(src);
-      expect(body, isNotNull, reason: '找不到 dispose 方法体');
-      final String b = body!.group(1)!;
+      final String b = DartSource(src).bodyCode('dispose');
       final int saveAt = b.indexOf('_forceSavePositionSync()');
       // PR #1542 起 dispose 先把 Player 拷进局部 `disposing` 再 `.dispose()`（释放
       // Future 留给下一个控制器等待），锚点跟着走。
@@ -40,13 +35,9 @@ void main() {
     });
 
     test('a public flushPosition() awaits the persistence write', () {
-      final RegExpMatch? body = RegExp(
-        r'Future<void> flushPosition\(\) async \{(.*?)\n  \}',
-        dotAll: true,
-      ).firstMatch(src);
-      expect(body, isNotNull, reason: '找不到 flushPosition 方法体');
+      final String body = DartSource(src).bodyCode('flushPosition');
       expect(
-        body!.group(1),
+        body,
         contains('await onPositionWrite?.call('),
         reason: 'flushPosition 必须 await 到真正落库（durability）',
       );
@@ -182,13 +173,12 @@ void main() {
 
     test('pop handler delegates to _handleBackOrExit (PopScope/Esc 共用汇聚点)', () {
       // PopScope 与 Escape 快捷键共用 _handleBackOrExit，保证两条退出路径一致。
-      final RegExpMatch? body = RegExp(
-        r'onPopInvokedWithResult: \(bool didPop, Object\? _\) async \{(.*?)\n      \},',
-        dotAll: true,
-      ).firstMatch(page);
-      expect(body, isNotNull, reason: '找不到 onPopInvokedWithResult 异步处理体');
+      final DartSource dart = DartSource(page);
+      final String body = dart.code(
+        dart.namedArgument('onPopInvokedWithResult'),
+      );
       expect(
-        body!.group(1),
+        body,
         contains('_handleBackOrExit()'),
         reason: 'onPop 必须委托给退出汇聚点 _handleBackOrExit',
       );
@@ -201,23 +191,14 @@ void main() {
         // 连接被毒化时四条退出通道一起失灵。新契约：经 exitAfterPersist 同步发起
         // 落库、无条件 pop，方法体里不得再有任何 await。退出动作抽成了 _exitVideoPage
         // （网页档离开观看页回浏览器也走它），_handleBackOrExit 关完前台层后委托给它。
-        final RegExpMatch? back = RegExp(
-          r'Future<void> _handleBackOrExit\(\) async \{(.*?)\n  \}',
-          dotAll: true,
-        ).firstMatch(page);
-        expect(back, isNotNull, reason: '找不到 _handleBackOrExit 方法体');
+        final String back = DartSource(page).bodyCode('_handleBackOrExit');
         expect(
-          back!.group(1),
+          back,
           contains('_exitVideoPage();'),
           reason: '_handleBackOrExit 必须委托给退出动作 _exitVideoPage',
         );
-        expect(back.group(1), isNot(contains('await ')));
-        final RegExpMatch? body = RegExp(
-          r'void _exitVideoPage\(\) \{(.*?)\n  \}',
-          dotAll: true,
-        ).firstMatch(page);
-        expect(body, isNotNull, reason: '找不到 _exitVideoPage 方法体');
-        final String b = body!.group(1)!;
+        expect(back, isNot(contains('await ')));
+        final String b = DartSource(page).bodyCode('_exitVideoPage');
         expect(
           b,
           contains('exitAfterPersist('),
@@ -249,13 +230,11 @@ void main() {
     test(
       'background lifecycle flushes the playback position (hard-kill cover)',
       () {
-        final RegExpMatch? body = RegExp(
-          r'void didChangeAppLifecycleState\(AppLifecycleState state\) \{(.*?)\n  \}',
-          dotAll: true,
-        ).firstMatch(page);
-        expect(body, isNotNull, reason: '找不到 didChangeAppLifecycleState 方法体');
+        final String body = DartSource(
+          page,
+        ).bodyCode('didChangeAppLifecycleState');
         expect(
-          body!.group(1),
+          body,
           contains('_controller?.flushPosition()'),
           reason: '退到后台时必须 flush 播放位置（dispose 在硬杀时不跑）',
         );
@@ -571,13 +550,9 @@ void main() {
     test(
       'initState locks the orientation policy on entering the video page',
       () {
-        final RegExpMatch? body = RegExp(
-          r'void initState\(\) \{(.*?)\n  \}',
-          dotAll: true,
-        ).firstMatch(page);
-        expect(body, isNotNull, reason: 'initState method body not found');
+        final String body = DartSource(page).bodyCode('initState');
         expect(
-          body!.group(1),
+          body,
           contains('_applyVideoOrientationLock()'),
           reason: 'initState must lock the orientation on entering the page',
         );
@@ -591,16 +566,9 @@ void main() {
     test(
       'the lock method is mobile-gated and uses the single orientation policy',
       () {
-        final RegExpMatch? body = RegExp(
-          r'Future<void> _applyVideoOrientationLock\(\) async \{(.*?)\n  \}',
-          dotAll: true,
-        ).firstMatch(page);
-        expect(
-          body,
-          isNotNull,
-          reason: '_applyVideoOrientationLock method body not found',
-        );
-        final String b = body!.group(1)!;
+        final String b = DartSource(
+          page,
+        ).bodyCode('_applyVideoOrientationLock');
         expect(
           b,
           contains('if (!isMobilePlatform) return;'),
@@ -625,12 +593,7 @@ void main() {
     );
 
     test('initState claims display ownership before the three (BUG-2105)', () {
-      final RegExpMatch? body = RegExp(
-        r'void initState\(\) \{(.*?)\n  \}',
-        dotAll: true,
-      ).firstMatch(maskComments(page));
-      expect(body, isNotNull, reason: 'initState method body not found');
-      final String b = body!.group(1)!;
+      final String b = DartSource(page).bodyCode('initState');
       final int claim = b.indexOf('VideoDisplayClaim.claim(this)');
       expect(
         claim,
@@ -656,12 +619,7 @@ void main() {
     });
 
     test('dispose restores nothing unconditionally (BUG-2105)', () {
-      final RegExpMatch? body = RegExp(
-        r'void dispose\(\) \{(.*?)\n  \}',
-        dotAll: true,
-      ).firstMatch(maskComments(page));
-      expect(body, isNotNull, reason: 'dispose method body not found');
-      final String b = body!.group(1)!;
+      final String b = DartSource(page).bodyCode('dispose');
       expect(
         b,
         contains('_releaseVideoDisplayClaim()'),
@@ -685,16 +643,7 @@ void main() {
     test(
       '_releaseVideoDisplayClaim restores only for the last owner (BUG-2105)',
       () {
-        final RegExpMatch? body = RegExp(
-          r'void _releaseVideoDisplayClaim\(\) \{(.*?)\n  \}',
-          dotAll: true,
-        ).firstMatch(maskComments(page));
-        expect(
-          body,
-          isNotNull,
-          reason: '_releaseVideoDisplayClaim method body not found',
-        );
-        final String b = body!.group(1)!;
+        final String b = DartSource(page).bodyCode('_releaseVideoDisplayClaim');
         final int gate = b.indexOf(
           'if (!VideoDisplayClaim.release(this)) return;',
         );
@@ -720,16 +669,7 @@ void main() {
     );
 
     test('the restore method is mobile-gated and re-allows portrait', () {
-      final RegExpMatch? body = RegExp(
-        r'Future<void> _restoreOrientationOnExit\(\) async \{(.*?)\n  \}',
-        dotAll: true,
-      ).firstMatch(page);
-      expect(
-        body,
-        isNotNull,
-        reason: '_restoreOrientationOnExit method body not found',
-      );
-      final String b = body!.group(1)!;
+      final String b = DartSource(page).bodyCode('_restoreOrientationOnExit');
       expect(
         b,
         contains('if (!isMobilePlatform) return;'),
