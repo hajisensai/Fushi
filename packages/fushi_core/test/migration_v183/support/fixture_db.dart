@@ -109,7 +109,9 @@ String materializeFixture(ReleaseFixture fixture, Directory dir) {
 }
 
 /// 用**当前代码**按生产路径（按目录开库、后台 isolate 连接）打开 [dir] 里的库：新库走
-/// `onCreate`，旧库走迁移；开好即关。
+/// `onCreate`，旧库走迁移；开好即关。开库上下文用测试缺省
+/// （`DatabaseHostContext.forTests`）：第 3 批段陆续落地期间未实现的 v183 段按空操作跳过，
+/// 夹具照样迁到当前版本；升级门本身的拒绝由 v183 框架测试按生产开关单独验。
 ///
 /// 抛出的异常就是生产开库调用方拿到的那个，**不在这里拆包**：迁移钩子里抛的异常经后台
 /// isolate 连接绕回来时被 drift 包成 `DriftRemoteException`，把开库拒绝类异常还原成原类型
@@ -120,7 +122,7 @@ Future<void> openWithCurrentCode(
   Directory dir, {
   bool isMainProcess = true,
 }) async {
-  final FushiDatabase db = FushiDatabase(
+  final FushiDatabase db = FushiDatabase.forTestingDirectory(
     dir.path,
     isMainProcess: isMainProcess,
   );
