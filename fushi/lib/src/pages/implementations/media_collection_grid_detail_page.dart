@@ -2443,7 +2443,7 @@ class _MemberListRow extends StatelessWidget {
     final CollectionMemberInfo? info = entry.info;
     final double? progress = info == null
         ? null
-        : (info.completed ? 1.0 : info.progress);
+        : (info.isFinished ? 1.0 : info.progress);
     final String? status = !showStatus || info == null
         ? null
         : switch (info.readStatus) {
