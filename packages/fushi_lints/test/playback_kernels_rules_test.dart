@@ -1487,6 +1487,68 @@ class Coordinator {
             t.lintAt(src, '(_tracker.inFlightTargetMs ?? 0)'),
           ]);
         },
+    // 复审变异（PR #4733 第二轮）：目标经本库私有 getter / 方法的返回值、num 的
+    // `compareTo`、pattern 解构（`if-case` / 解构声明）流过来再和位置比，与直接读
+    // 带标记的字段同一条判据；只拿来报位置、和实时位置比的照样不报。返回值混进了
+    // 实时位置的 getter（`target ?? live`，「最佳已知位置」）是位置不是目标，不报。
+    'seekTarget_viaReturnsComparePatterns_reported': (_SeekTest t) async {
+      const String src = '''
+import 'package:fushi_core/src/utils/seek_target.dart';
+
+final class AudioSeekInFlight {
+  const AudioSeekInFlight(this.fileIndex, this.positionMs);
+  @seekTarget
+  final int fileIndex;
+  @seekTarget
+  final int positionMs;
+}
+abstract interface class Facts {
+  AudioSeekInFlight? get seekInFlight;
+  int get positionMs;
+}
+class Coordinator {
+  Coordinator(this._facts);
+  final Facts _facts;
+  int? get _targetA => _facts.seekInFlight?.positionMs;
+  int _targetB() => _facts.seekInFlight!.positionMs;
+  int get _live => _facts.positionMs;
+  bool a(int posMs) => posMs < (_targetA ?? 0) - 300;
+  bool b(int posMs) => posMs >= _targetB() - 300;
+  bool c(int posMs) => posMs.compareTo(_facts.seekInFlight!.positionMs) < 0;
+  bool d(int posMs) {
+    if (_facts.seekInFlight case AudioSeekInFlight(:final int positionMs)) {
+      return posMs < positionMs - 300;
+    }
+    return false;
+  }
+  bool e(int posMs) {
+    final AudioSeekInFlight(:positionMs) = _facts.seekInFlight!;
+    return posMs >= positionMs;
+  }
+  int report() => _targetA ?? _live;
+  bool base(int posMs) => posMs < report() - 300;
+  bool live(int posMs) => posMs.compareTo(_live) < 0 || posMs < _live - 300;
+}
+''';
+      final String path = t.writePackageFile(
+        'lib/src/media/audiobook/y.dart',
+        src,
+      );
+      await t.assertDiagnosticsInFile(path, <ExpectedDiagnostic>[
+        t.lintAt(src, '(_targetA ?? 0)'),
+        t.lintAt(src, '_targetB() - 300', length: '_targetB()'.length),
+        t.lintAt(
+          src,
+          '_facts.seekInFlight!.positionMs) < 0',
+          length: '_facts.seekInFlight!.positionMs'.length,
+        ),
+        t.lintAt(src, 'positionMs - 300', length: 'positionMs'.length),
+        t.lint(
+          src.indexOf('posMs >= positionMs;') + 'posMs >= '.length,
+          'positionMs'.length,
+        ),
+      ]);
+    },
     'fieldCountdown_reported_localCursor_clean': (_SeekTest t) async {
       const String src = '''
 class Guess {

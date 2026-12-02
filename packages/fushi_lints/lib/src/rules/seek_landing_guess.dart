@@ -49,10 +49,13 @@ import '../ratchet.dart';
 ///   `Future.delayed` 在回调里、或 `await Future.delayed(常量)` 之后在同一块里改写
 ///   跨帧存活的数（int / double / `Duration` / `DateTime`）；
 /// - [SeekLandingGuess.trackerTargetArithmetic]：拿在途 seek 的目标做算术 / 比较
-///   （含 `==` / `!=`；目标只用来发 seek 与显示，落没落地问 tracker）。「目标」按
-///   类型标记认：带 fushi_core `@seekTarget` 的字段 / getter（`SeekRequest.targetMs`、
-///   `SeekTracker.inFlightTargetMs`、有声书 `AudioSeekInFlight.fileIndex` /
-///   `positionMs`），值经局部变量 / 私有形参流过来的同样认——不靠「这个读是字段还是
+///   （含 `==` / `!=` 与 num 的 `compareTo`；目标只用来发 seek 与显示，落没落地问
+///   tracker）。「目标」按类型标记认：带 fushi_core `@seekTarget` 的字段 / getter
+///   （`SeekRequest.targetMs`、`SeekTracker.inFlightTargetMs`、有声书
+///   `AudioSeekInFlight.fileIndex` / `positionMs`），值经局部变量 / 私有形参、pattern
+///   解构（`case AudioSeekInFlight(:final positionMs)`）、返回的就是目标的本库函数 /
+///   getter 流过来的同样认（[_ValueSources.readsSeekTarget]；返回值混进实时位置的
+///   `inFlightTargetMs ?? positionMs` 是「最佳已知位置」，不算目标）——不靠「这个读是字段还是
 ///   getter」去猜它是不是记下的目标（端口 getter 投影出的目标照样是目标）；
 /// - [SeekLandingGuess.eventFabrication]：构造 `SeekBackendEvent`——只有后端能宣布
 ///   收场；
@@ -149,7 +152,25 @@ class SeekLandingGuessRule extends RatchetedRule {
       element.library.uri.path.endsWith(_trackerLibrary);
 }
 
+/// 值来源对「是不是在途 seek 目标」的贡献（[_ValueSources.readsSeekTarget]）。
+enum _TargetKind {
+  /// 读的是目标（带 `@seekTarget`，或返回目标的本库可调用体）。
+  target,
+
+  /// null / 常量哨兵：不改变一个返回值「就是目标」的性质。
+  sentinel,
+
+  /// 别的量（实时位置、形参……）。
+  other,
+}
+
 bool _isInt(Expression e) => e.staticType?.isDartCoreInt ?? false;
+
+bool _isNum(Expression e) {
+  final DartType? type = e.staticType;
+  return type != null &&
+      (type.isDartCoreInt || type.isDartCoreDouble || type.isDartCoreNum);
+}
 
 /// 编译期常量的数值部分（int 字面量、const 变量 / 字段、`const Duration(...)`、取负）。
 /// [nonTrivial] 时排除字面量 0 / 1 与 `Duration.zero`（`length - 1`、`> 0`、
@@ -323,14 +344,89 @@ class _ValueSources {
   /// 与 [of] 相同，但沿用调用方的「已展开局部变量」集合：跨层递归（经接收者、
   /// 经函数返回值）共用一份，`node = node.next` 这类自引用不会转圈。
   List<Expression> _of(Expression e, Set<Element> seen) => <Expression>[
-    for (final FlowSource source in _flow.sources(
-      e,
-      stored: StoredExpansion.selfWrites,
-      transparent: _comparedParts,
-      seen: seen,
-    ))
-      source.at,
+    for (final FlowSource source in _sourcesOf(e, seen)) source.at,
   ];
+
+  /// [e] 的值来源连同出处（pattern 解构出来的值，出处里带着取的是哪个成员）。
+  List<FlowSource> _sourcesOf(Expression e, Set<Element> seen) => _flow.sources(
+    e,
+    stored: StoredExpansion.selfWrites,
+    transparent: _comparedParts,
+    seen: seen,
+  );
+
+  /// [e] 的某个值来源是在途 seek 的目标（带 `@seekTarget` 的声明）：
+  /// - 读带标记的字段 / getter（`_facts.seekInFlight!.positionMs`、`r.targetMs`）；
+  /// - pattern 从对象上取带标记的成员（`case AudioSeekInFlight(:final positionMs)`、
+  ///   `final AudioSeekInFlight(:positionMs) = ...`），按 [PatternFieldOrigin.member] 认；
+  /// - 调用 / 读取本库里声明的、**返回的就是目标**的函数 / 方法 / getter
+  ///   （`int? get _targetMs => _facts.seekInFlight?.positionMs`），与 [readsClock]
+  ///   同一套沿返回值展开，判据见 [_returnsSeekTarget]。
+  ///
+  /// 按标记认，不按类名 / 字段名，也不管它是经字段、端口 getter、记录投影还是
+  /// 解构出来的——目标换个载体还是目标。
+  bool readsSeekTarget(Expression e) => _sourcesOf(
+    e,
+    <Element>{},
+  ).any((FlowSource s) => _targetKind(s) == _TargetKind.target);
+
+  /// 一个值来源对「是不是目标」的贡献。
+  _TargetKind _targetKind(FlowSource s) {
+    final FlowOrigin origin = s.origin;
+    if (origin is PatternFieldOrigin && _isSeekTargetElement(origin.member)) {
+      return _TargetKind.target;
+    }
+    final Expression x = unwrapValue(s.at);
+    if (x is NullLiteral || _isConstant(x)) return _TargetKind.sentinel;
+    final Element? element = switch (x) {
+      PrefixedIdentifier() => x.identifier.element,
+      PropertyAccess() => x.propertyName.element,
+      SimpleIdentifier() => x.element,
+      MethodInvocation() => x.methodName.element,
+      _ => null,
+    };
+    return _isSeekTargetElement(element)
+        ? _TargetKind.target
+        : _TargetKind.other;
+  }
+
+  /// [element] 带 `@seekTarget`，或是本库里 [_returnsSeekTarget] 的可调用体。
+  bool _isSeekTargetElement(Element? element) {
+    if (element == null) return false;
+    if (SeekLandingGuessRule.isSeekTarget(element)) return true;
+    final Element base = element.baseElement;
+    final bool? known = _returnsTarget[base];
+    if (known != null) return known;
+    final List<Expression>? body = _flow.returns[base];
+    if (body == null) return false;
+    // 递归中（互相调用）先按「不是」记，不会转圈。
+    _returnsTarget[base] = false;
+    return _returnsTarget[base] = _returnsSeekTarget(body);
+  }
+
+  final Map<Element, bool> _returnsTarget = <Element, bool>{};
+
+  /// 本库可调用体的返回值**就是**目标：每个返回值的每个来源要么是目标，要么是
+  /// null / 常量哨兵（`seekInFlight?.positionMs`、`?? -1`），且至少有一个是目标。
+  /// 混进了实时位置的（`inFlightTargetMs ?? positionMs`、
+  /// `seekInFlight?.positionMs ?? _facts.positionMs`）是「最佳已知位置」——显示、
+  /// 相对 seek 的基准、A-B 端点都按它算，它是位置不是目标，不算。
+  bool _returnsSeekTarget(List<Expression> body) {
+    bool any = false;
+    for (final Expression r in body) {
+      for (final FlowSource s in _sourcesOf(r, <Element>{})) {
+        switch (_targetKind(s)) {
+          case _TargetKind.target:
+            any = true;
+          case _TargetKind.sentinel:
+            break;
+          case _TargetKind.other:
+            return false;
+        }
+      }
+    }
+    return any;
+  }
 
   /// 值就是其中某个参与比较的量的调用：`dart:math` 的 `max` / `min` 换成参数，
   /// `num.clamp` 换成接收者。
@@ -509,19 +605,21 @@ class _Collector extends CodeVisitor {
         node.leftOperand,
         node.rightOperand,
       ]) {
-        if (_sources.any(side, _isSeekTargetRead)) {
-          sites.add(
-            RuleSite(
-              side,
-              SeekLandingGuess.trackerTargetArithmetic,
-              'a seek target is for issuing the seek, not for judging whether '
-              'it landed.',
-            ),
-          );
-        }
+        if (_sources.readsSeekTarget(side)) _targetArithmetic(side);
       }
     }
     super.visitBinaryExpression(node);
+  }
+
+  void _targetArithmetic(Expression side) {
+    sites.add(
+      RuleSite(
+        side,
+        SeekLandingGuess.trackerTargetArithmetic,
+        'a seek target is for issuing the seek, not for judging whether '
+        'it landed.',
+      ),
+    );
   }
 
   void _relational(BinaryExpression node) {
@@ -682,21 +780,6 @@ class _Collector extends CodeVisitor {
     return false;
   }
 
-  /// [source]（[_ValueSources] 展开后的一个值来源）读的是带 `@seekTarget` 的声明：
-  /// 在途 seek 的目标（`SeekRequest.targetMs`、`SeekTracker.inFlightTargetMs`、
-  /// `AudioSeekInFlight.fileIndex` / `positionMs`……）。按标记认，不按类名 / 字段名，
-  /// 也不管它是经字段、端口 getter 还是记录投影出来的——目标换个载体还是目标。
-  static bool _isSeekTargetRead(Expression source) {
-    final Expression x = unwrapValue(source);
-    final Element? element = switch (x) {
-      PrefixedIdentifier() => x.identifier.element,
-      PropertyAccess() => x.propertyName.element,
-      SimpleIdentifier() => x.element,
-      _ => null,
-    };
-    return SeekLandingGuessRule.isSeekTarget(element);
-  }
-
   void _deadline(AstNode node) {
     sites.add(
       RuleSite(
@@ -715,6 +798,20 @@ class _Collector extends CodeVisitor {
       final Expression? target = node.target;
       if (target != null && _sources.any(target, _isDifference)) {
         _distance(node);
+      }
+    }
+    // `posMs.compareTo(target) < 0`：num 的 `compareTo` 就是关系比较，一边是在途目标的，
+    // 与关系运算同一条判据。
+    final Expression? receiver = node.target;
+    if (name == 'compareTo' &&
+        receiver != null &&
+        _isNum(receiver) &&
+        node.argumentList.arguments.length == 1) {
+      for (final Expression side in <Expression>[
+        receiver,
+        node.argumentList.arguments.single.argumentExpression,
+      ]) {
+        if (_sources.readsSeekTarget(side)) _targetArithmetic(side);
       }
     }
     // `DateTime.now().isAfter(_deadline)`：DateTime 的比较方法，一边是截止时刻、另一边
