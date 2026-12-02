@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 
+import '../helpers/dart_resolved_tree.dart';
 import '../helpers/dart_source_regex_scan.dart';
 import 'regex_dart_source_capture_ledger.dart';
 
@@ -72,7 +73,7 @@ const Set<String> _self = <String>{
 };
 
 void main() {
-  test('判据自检：认用途不认写法', () {
+  test('判据自检：认用途不认写法', () async {
     const String src = r"""
 import 'dart:io';
 String _read(String rel) => File(rel).readAsStringSync();
@@ -135,7 +136,10 @@ void css2() {
   CssOnly..of(File('lib/z.dart').readAsStringSync());
 }
 """;
-    final List<RegexCapture> hits = dartSourceRegexCaptures(src);
+    final List<RegexCapture> hits = await dartSourceRegexCapturesIn(
+      <String, String>{'test/scanned_test.dart': src},
+      'test/scanned_test.dart',
+    );
     expect(
       <String>[
         for (final RegexCapture c in hits)
@@ -174,7 +178,7 @@ void css2() {
     );
   });
 
-  test('判据自检：跨文件追 import 进来的语料 helper / static 成员 / tear-off / 级联', () {
+  test('判据自检：跨文件追 import 进来的语料 helper / static 成员 / tear-off / 级联', () async {
     // 被扫文件相对 import 的 helper 一并解析：零参语料 helper 读的是 `.dart`（经
     // StringBuffer 拼接、export 转出、顶层变量）就判 Dart；读 CSS 的、只拼字面量的生成
     // 函数追进去看不到 `.dart` 路径就不算。
@@ -237,10 +241,9 @@ void more() {
   }
 }
 """;
-    final List<RegexCapture> hits = dartSourceRegexCaptures(
-      src,
-      path: 'test/x/main_test.dart',
-      readFile: (String path) => files[path],
+    final List<RegexCapture> hits = await dartSourceRegexCapturesIn(
+      <String, String>{...files, 'test/x/main_test.dart': src},
+      'test/x/main_test.dart',
     );
     expect(
       <String>[
@@ -267,14 +270,16 @@ void more() {
     );
   });
 
-  test('判据自检：pattern 追不到按可能有组、集合按元素取；程序里的实例方法 / extension getter 当函数追', () {
-    // pattern 一侧：只有字面量 / `RegExp.escape` / 整数字面量算「不含组」，别的追不到的
-    // 片段与整个正则对象追不到同一口径（算有组）；集合按元素取（for-in、`m['k']`、
-    // `.entries` 的 `.value`、`forEach` 的键、`join`），正则对象的 `.pattern` 取它的 pattern。
-    // 文本一侧：import 进来的类的实例方法按接收者的类解析、字段绑到那一处构造的实参；
-    // extension getter 的 `this` 绑到接收者。
-    const Map<String, String> files = <String, String>{
-      'test/helpers/h.dart': r"""
+  test(
+    '判据自检：pattern 追不到按可能有组、集合按元素取；程序里的实例方法 / extension getter 当函数追',
+    () async {
+      // pattern 一侧：只有字面量 / `RegExp.escape` / 整数字面量算「不含组」，别的追不到的
+      // 片段与整个正则对象追不到同一口径（算有组）；集合按元素取（for-in、`m['k']`、
+      // `.entries` 的 `.value`、`forEach` 的键、`join`），正则对象的 `.pattern` 取它的 pattern。
+      // 文本一侧：import 进来的类的实例方法按接收者的类解析、字段绑到那一处构造的实参；
+      // extension getter 的 `this` 绑到接收者。
+      const Map<String, String> files = <String, String>{
+        'test/helpers/h.dart': r"""
 import 'dart:io';
 class DartDir {
   DartDir(this.root);
@@ -296,8 +301,8 @@ extension SourceText on String {
   String get fileText => File(this).readAsStringSync();
 }
 """,
-    };
-    const String src = r"""
+      };
+      const String src = r"""
 import 'dart:io';
 import '../helpers/h.dart';
 void main() {
@@ -336,42 +341,42 @@ void main() {
   RegExp(r'final l = ([^;]+);').firstMatch('assets/a.css'.fileText);
 }
 """;
-    final List<RegexCapture> hits = dartSourceRegexCaptures(
-      src,
-      path: 'test/x/m_test.dart',
-      readFile: (String path) => files[path],
-    );
-    expect(
-      <String>[
-        for (final RegexCapture c in hits)
-          '${c.line}${c.valueCapture ? ' value' : ''}',
-      ],
-      <String>[
-        // for-in：循环变量取集合变量 / 内联集合字面量的元素（第 13 行元素没有组：不算）。
-        '7 value',
-        '10',
-        // `m['k']!` 与 `.entries` 的 `.value`。
-        '16 value',
-        '18 value',
-        // 已知字符串上的 `replaceAll` 照算一遍。
-        '20 value',
-        // 正则对象的 `.pattern`。
-        '22 value',
-        // 第 25 行 `forEach` 的 pattern 是键（值里的括号不算）、第 27 行 `join` 的元素、
-        // 第 28 行 `RegExp.escape`：都没有组，不算。外部函数返回的 pattern 追不到：算。
-        '29',
-        // 程序里的实例方法：按接收者的类解析（第 31 行 `CssDir` 读 CSS：不算）。
-        '30 value',
-        '32 value',
-        // 字段绑到那一处构造（第 34 行那一处传的是 CSS：不算）。
-        '33 value',
-        // extension getter 的 `this` 绑到接收者（第 36 行接收者是 CSS：不算）。
-        '35 value',
-      ],
-    );
-  });
+      final List<RegexCapture> hits = await dartSourceRegexCapturesIn(
+        <String, String>{...files, 'test/x/m_test.dart': src},
+        'test/x/m_test.dart',
+      );
+      expect(
+        <String>[
+          for (final RegexCapture c in hits)
+            '${c.line}${c.valueCapture ? ' value' : ''}',
+        ],
+        <String>[
+          // for-in：循环变量取集合变量 / 内联集合字面量的元素（第 13 行元素没有组：不算）。
+          '7 value',
+          '10',
+          // `m['k']!` 与 `.entries` 的 `.value`。
+          '16 value',
+          '18 value',
+          // 已知字符串上的 `replaceAll` 照算一遍。
+          '20 value',
+          // 正则对象的 `.pattern`。
+          '22 value',
+          // 第 25 行 `forEach` 的 pattern 是键（值里的括号不算）、第 27 行 `join` 的元素、
+          // 第 28 行 `RegExp.escape`：都没有组，不算。外部函数返回的 pattern 追不到：算。
+          '29',
+          // 程序里的实例方法：按接收者的类解析（第 31 行 `CssDir` 读 CSS：不算）。
+          '30 value',
+          '32 value',
+          // 字段绑到那一处构造（第 34 行那一处传的是 CSS：不算）。
+          '33 value',
+          // extension getter 的 `this` 绑到接收者（第 36 行接收者是 CSS：不算）。
+          '35 value',
+        ],
+      );
+    },
+  );
 
-  test('判据自检：被扫文件的公开入口到 import 它的文件里找调用点', () {
+  test('判据自检：被扫文件的公开入口到 import 它的文件里找调用点', () async {
     // 被扫的是 helper 本身：入口形参逐个绑定到 corpus 里各调用点的实参。只认 import 了它
     // （含经 export 转出）的文件里、按那个文件的作用域确实解析到它的调用；同名的本地函数、
     // 带前缀导入的另一个文件的同名函数、没 import 它只在注释里提到它的文件，都不算。
@@ -425,11 +430,9 @@ void main() {
 }
 """,
     };
-    final List<RegexCapture> hits = dartSourceRegexCaptures(
-      helper,
-      path: 'test/helpers/yaml_scan.dart',
-      readFile: (String path) => files[path],
-      corpus: files.keys,
+    final List<RegexCapture> hits = await dartSourceRegexCapturesIn(
+      <String, String>{...files, 'test/helpers/yaml_scan.dart': helper},
+      'test/helpers/yaml_scan.dart',
     );
     expect(
       <String>[
@@ -449,7 +452,7 @@ void main() {
     );
   });
 
-  test('判据自检：外部调用点判不了来源的一律算 Dart（fail-closed）', () {
+  test('判据自检：外部调用点判不了来源的一律算 Dart（fail-closed）', () async {
     // 被扫 helper 的入口 `f` 在 a_test 只被喂了 YAML；每个场景再加一个文件，判不了来源
     // 或确实喂 Dart 的都要让它算上。
     const String helper =
@@ -459,22 +462,18 @@ import 'dart:io';
 import '../helpers/h.dart';
 void main() { f(File('.github/workflows/x.yml').readAsStringSync()); }
 """;
-    int hits(Map<String, String> more, {String source = helper}) {
-      final Map<String, String> files = <String, String>{
-        'test/a/a_test.dart': yml,
-        ...more,
-      };
-      return dartSourceRegexCaptures(
-        source,
-        path: 'test/helpers/h.dart',
-        readFile: (String path) => files[path],
-        corpus: <String>['test/helpers/h.dart', ...files.keys],
-      ).length;
-    }
+    Future<int> hits(
+      Map<String, String> more, {
+      String source = helper,
+    }) async => (await dartSourceRegexCapturesIn(<String, String>{
+      'test/helpers/h.dart': source,
+      'test/a/a_test.dart': yml,
+      ...more,
+    }, 'test/helpers/h.dart')).length;
 
-    expect(hits(const <String, String>{}), 0, reason: '只喂 YAML');
+    expect(await hits(const <String, String>{}), 0, reason: '只喂 YAML');
     expect(
-      hits(const <String, String>{
+      await hits(const <String, String>{
         'test/b/b_test.dart': r"""
 import 'dart:io';
 import '../helpers/h.dart';
@@ -485,7 +484,7 @@ void main() { [File('lib/a.dart').readAsStringSync()].map(f).toList(); }
       reason: 'tear-off：实参追不到',
     );
     expect(
-      hits(const <String, String>{
+      await hits(const <String, String>{
         'test/b/b_test.dart': r"""
 import 'dart:io';
 import '../helpers/h.dart';
@@ -496,7 +495,7 @@ void main() { final List<String> Function(String) g = f; g(File('lib/a.dart').re
       reason: '函数值：实参追不到',
     );
     expect(
-      hits(const <String, String>{
+      await hits(const <String, String>{
         'test/helpers/h2.dart': r"""
 import 'dart:io';
 import 'h.dart';
@@ -512,7 +511,7 @@ void main() { g('lib/a.dart'); }
       reason: '包装层 helper 自己的调用点喂 YAML，外部调用方另有',
     );
     expect(
-      hits(const <String, String>{
+      await hits(const <String, String>{
         'test/b/b_test.dart': r"""
 import 'dart:io';
 import '../helpers/h.dart';
@@ -524,7 +523,7 @@ void main() { f(File('lib/a.dart').readAsStringSync()); }
       reason: '类体外的裸调用不会被同名实例方法遮蔽',
     );
     expect(
-      hits(const <String, String>{
+      await hits(const <String, String>{
         'test/b/b_test.dart': r"""
 import '../helpers/h.dart';
 part 'b_part.dart';
@@ -539,7 +538,7 @@ void x() { f(File('lib/a.dart').readAsStringSync()); }
       reason: '导入方的 part 文件里的调用点',
     );
     expect(
-      hits(const <String, String>{
+      await hits(const <String, String>{
         'test/b/b_test.dart': r"""
 import '../helpers/h.dart';
 void main() { final List<String> Function(String) h = (String s) => <String>[]; h('x'); }
@@ -568,7 +567,7 @@ class Y {
           '}',
     ]) {
       expect(
-        hits(<String, String>{
+        await hits(<String, String>{
           'test/b/b_test.dart':
               "import 'dart:io';\nimport '../helpers/h.dart';\n$wrapper\n",
         }),
@@ -577,7 +576,7 @@ class Y {
       );
     }
     expect(
-      hits(const <String, String>{
+      await hits(const <String, String>{
         'test/helpers/h2.dart': r"""
 import 'dart:io';
 import 'h.dart';
@@ -594,7 +593,7 @@ void main() { g(<String>['lib/a.dart']); }
       reason: '私有包装经公开入口 tear-off 出去：链沿 tear-off 外传到包装层入口',
     );
     expect(
-      hits(const <String, String>{
+      await hits(const <String, String>{
         'test/helpers/h2.dart': r"""
 import 'dart:io';
 import 'h.dart';
@@ -614,7 +613,7 @@ void main() { W('lib/a.dart').run(); }
       reason: '包装层类：字段经构造器形参取值，外部构造调用方追不到',
     );
     expect(
-      hits(const <String, String>{
+      await hits(const <String, String>{
         'test/b/b_test.dart': r"""
 import 'dart:io';
 import '../helpers/h.dart';
@@ -635,7 +634,7 @@ class S {
 }
 """;
     expect(
-      hits(const <String, String>{
+      await hits(const <String, String>{
         'test/b/b_test.dart': r"""
 import 'dart:io';
 import '../helpers/h.dart';
@@ -646,7 +645,7 @@ void main() { S().k(File('ci.yml').readAsStringSync()); }
       reason: '公开类的实例方法：接收者追到构造的外部调用点逐个绑定（喂 YAML）',
     );
     expect(
-      hits(const <String, String>{
+      await hits(const <String, String>{
         'test/b/b_test.dart': r"""
 import 'dart:io';
 import '../helpers/h.dart';
@@ -657,7 +656,7 @@ void main() { S().k(File('lib/a.dart').readAsStringSync()); }
       reason: '公开类的实例方法：外部调用点喂 Dart',
     );
     expect(
-      hits(const <String, String>{
+      await hits(const <String, String>{
         'test/b/b_test.dart': r"""
 import 'dart:io';
 import '../helpers/h.dart';
@@ -669,33 +668,139 @@ void run(dynamic s) { s.k(File('ci.yml').readAsStringSync()); }
     );
   });
 
-  test('test/ 下不拿正则从 Dart 源码原文抠值；其余正则捕获只减不增', () {
+  test('判据自检：入口的全部引用按元素逐个归类（不变量）', () async {
+    // 被扫 helper 的入口 `f` / `S.k` 在 a_test 只被喂了 YAML；b_test 换着花样引用它。全部引用
+    // 都归得了类时按各调用点的实参判，有一处归不了类就按来源未知（算 Dart）。
+    const String helper =
+        "List<String> f(String t) => <String>[for (final RegExpMatch m in RegExp(r'(\\w+):').allMatches(t)) m[1]!];\n";
+    const String instance =
+        "class S {\n  List<String> k(String t) => <String>[for (final RegExpMatch m in RegExp(r'(\\w+):').allMatches(t)) m[1]!];\n}\n";
+    Future<int> hits(
+      String b, {
+      String h2 = '',
+      String source = helper,
+      String call = 'f',
+    }) async => (await dartSourceRegexCapturesIn(<String, String>{
+      'test/helpers/h.dart': source,
+      'test/helpers/h2.dart': "import 'h.dart';\n$h2",
+      'test/a/a_test.dart':
+          "import 'dart:io';\nimport '../helpers/h.dart';\n"
+          "void main() { $call(File('.github/workflows/x.yml').readAsStringSync()); }\n",
+      'test/b/b_test.dart':
+          "import 'dart:io';\nimport '../helpers/h.dart';\n"
+          "import '../helpers/h2.dart';\n$b\n",
+    }, 'test/helpers/h.dart')).length;
+
+    const String runner = '''
+class Runner {
+  Runner(this.cb);
+  final List<String> Function(String) cb;
+  List<String> ci() => cb('.github/workflows/y.yml');
+  List<String> Function(String) get fn => cb;
+}
+''';
+    const String maker = '''
+List<String> Function(String) make() => (String t) => f(t);
+''';
+    const String forward = '''
+class B {
+  B(this.t);
+  final String t;
+  List<String> g() => f(t);
+}
+class C extends B {
+  C(super.t);
+}
+''';
+    expect(await hits('void x() {}', h2: runner), 0, reason: '只喂 YAML');
+    expect(
+      await hits(
+        "void x() { Runner(f).fn(File('lib/a.dart').readAsStringSync()); }",
+        h2: runner,
+      ),
+      1,
+      reason: '存函数值的字段经 getter 交出去：按 getter 的读取去向归类，这里当场喂了 Dart',
+    );
+    expect(
+      await hits(
+        "void x() { make()(File('lib/a.dart').readAsStringSync()); }",
+        h2: maker,
+      ),
+      1,
+      reason: 'return 出去的闭包：追函数的调用结果，被当场喂了 Dart',
+    );
+    expect(
+      await hits("void x() { make()('.github/workflows/z.yml'); }", h2: maker),
+      0,
+      reason: 'return 出去的闭包只被喂了 YAML',
+    );
+    expect(
+      await hits(
+        "void x() { C(File('lib/a.dart').readAsStringSync()).g(); }",
+        h2: forward,
+      ),
+      1,
+      reason: '子类构造器经隐式 super(…) 转发 super.t：来源取子类构造调用点的实参',
+    );
+    expect(
+      await hits("void x() { C('.github/workflows/z.yml').g(); }", h2: forward),
+      0,
+      reason: '转发的实参只有 YAML',
+    );
+    expect(
+      await hits(
+        "class T extends S {}\nvoid x() { T().k(File('lib/a.dart').readAsStringSync()); }",
+        source: instance,
+        call: 'S().k',
+      ),
+      1,
+      reason: '子类接收者解析到父类的方法',
+    );
+    expect(
+      await hits(
+        "void x() { <String>[File('lib/a.dart').readAsStringSync()].map(S().k).toList(); }",
+        source: instance,
+        call: 'S().k',
+      ),
+      1,
+      reason: '实例方法 tear-off 按闭包算，形参来自接收者',
+    );
+    expect(
+      await hits(
+        "void x(dynamic s) { s.k('a'); }",
+        source: instance,
+        call: 'S().k',
+      ),
+      1,
+      reason: 'dynamic 接收者按名字可能调到：归不了类',
+    );
+    expect(
+      await hits(
+        'void x(dynamic s) { s.k(); }',
+        source: instance,
+        call: 'S().k',
+      ),
+      0,
+      reason: 'dynamic 调用的实参个数对不上，运行时进不了 k',
+    );
+  });
+
+  test('test/ 下不拿正则从 Dart 源码原文抠值；其余正则捕获只减不增', () async {
     final Map<String, List<RegexCapture>> found =
         <String, List<RegexCapture>>{};
-    // 调用方可能在任何能相对 import test/helpers 的根里（集成测试、tool/ 脚本）。
-    final List<String> corpus = <String>[
-      for (final String root in <String>['test', 'integration_test', 'tool'])
-        if (Directory(root).existsSync())
-          for (final FileSystemEntity e in Directory(
-            root,
-          ).listSync(recursive: true))
-            if (e is File && e.path.endsWith('.dart'))
-              e.path.replaceAll(r'\', '/'),
-    ];
-    // 反方向找调用点时各文件要反复读：同一次扫描里按路径缓存。
-    final Map<String, String?> texts = <String, String?>{};
-    String? read(String path) => texts.putIfAbsent(path, () {
-      final File f = File(path);
-      return f.existsSync() ? f.readAsStringSync() : null;
-    });
-    for (final String path in corpus) {
+    // 调用方可能在任何能相对 import test/helpers 的根里（集成测试、tool/ 脚本）：三个根
+    // 组成一棵按需解析的树，入口的引用按元素身份在整棵树里找。
+    final ResolvedDartTree tree = ResolvedDartTree.open(
+      root: Directory.current.path,
+      paths: ResolvedDartTree.dartFilesUnder(Directory.current.path, <String>[
+        'test',
+        'integration_test',
+        'tool',
+      ]),
+    );
+    for (final String path in tree.paths) {
       if (!path.startsWith('test/') || _self.contains(path)) continue;
-      final List<RegexCapture> hits = dartSourceRegexCaptures(
-        read(path)!,
-        path: path,
-        readFile: read,
-        corpus: corpus,
-      );
+      final List<RegexCapture> hits = await dartSourceRegexCaptures(tree, path);
       if (hits.isNotEmpty) found[path] = hits;
     }
     bool exempt(String path, RegexCapture c) => c.patterns.any(
@@ -741,5 +846,6 @@ void run(dynamic s) { s.k(File('ci.yml').readAsStringSync()); }
       }
     }
     expect(problems, isEmpty, reason: problems.join('\n'));
-  });
+    // 首次解析要把 package:fushi 的 lib/ 建成元素模型，冷启动约 40 秒。
+  }, timeout: const Timeout(Duration(minutes: 10)));
 }
