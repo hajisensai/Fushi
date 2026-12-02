@@ -2,8 +2,6 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:bonsoir/bonsoir.dart' show BonsoirBroadcast, BonsoirService;
-import 'package:fushi_failures/fushi_failures.dart'
-    show NativeLibraryUnavailableError;
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/platform/desktop/desktop_device_info_service.dart';
 import 'package:fushi_engine/sync/fushi_manga_ocr_host.dart';

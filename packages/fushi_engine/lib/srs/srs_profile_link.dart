@@ -43,7 +43,11 @@ import 'dart:io';
 
 import 'package:drift/drift.dart' show QueryRow, Variable;
 import 'package:fushi_core/fushi_core.dart'
-    show FushiDatabase, InvariantError, scratchSessionDirectory;
+    show
+        FushiDatabase,
+        InvariantError,
+        NativeLibraryUnavailableError,
+        scratchSessionDirectory;
 import 'package:fushi_engine/srs/srs_collection_binding.dart';
 import 'package:fushi_engine/srs/srs_db_store.dart';
 import 'package:fushi_engine/srs/srs_profile_data.dart'
@@ -61,8 +65,6 @@ import 'package:fushi_engine/srs/sync2/srs_location_store.dart'
         srsLocationDirOf;
 import 'package:fushi_engine/srs/sync2/srs_sync2_round.dart' show kSrs4Root;
 import 'package:fushi_engine/sync/sync_asset_store.dart';
-import 'package:fushi_ffi_view/native_library.dart'
-    show NativeLibraryUnavailableError;
 import 'package:fushi_srs/fushi_srs.dart' show SrsKernelIds, SrsKernelOp;
 
 /// srs.db `srs_meta`：本设备改用别的 uid 之前用过的同步 v2 设备身份（JSON 数组）。换 uid 后本机在新集合里是新的

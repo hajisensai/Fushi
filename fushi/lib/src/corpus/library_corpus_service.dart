@@ -9,8 +9,6 @@ import 'package:flutter/foundation.dart' show debugPrint, visibleForTesting;
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_corpus/fushi_corpus.dart';
 import 'package:fushi_dictionary/fushi_dictionary_core.dart' show FushiDicts;
-import 'package:fushi_failures/fushi_failures.dart'
-    show NativeLibraryUnavailableError;
 import 'package:fushi_music/fushi_music.dart'
     show FushiLyrics, LyricTimeline, decodeLyricTimeline;
 

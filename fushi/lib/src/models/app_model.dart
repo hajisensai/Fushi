@@ -130,8 +130,6 @@ import 'package:fushi/src/creator/fields/tags_field.dart';
 import 'package:fushi/src/creator/fields/term_field.dart';
 import 'package:fushi/src/creator/quick_action.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
-import 'package:fushi_failures/fushi_failures.dart'
-    show NativeLibraryUnavailableError;
 import 'package:fushi_engine/models/content_language.dart'
     show resolveContentLanguage;
 import 'package:fushi/src/media/media_item.dart';
