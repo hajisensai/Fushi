@@ -89,6 +89,10 @@ jobs:
       # 符号索引（tool/symindex）：改动文件判定 / 自动降级 / Rust hover 解析。
       - name: Symbol index unit tests
         run: python3 tool/symindex/symdb_test.py
+      # 无头服务端 job 的 Dart 包路径过滤（build-multiplatform.yml 的 changes job）：按行解析 pubspec 的
+      # dependencies 段，段边界 / 注释 / dev_dependencies 不漏不多。
+      - name: Server path filter unit tests
+        run: python3 .github/scripts/server_path_filter_test.py
       # 下面的磁盘枚举按「引用了 .github / tool 文件」整文件收测试，其中有十几个会 import
       # package:fushi、pump 真页面（如 test/reader/continuous_*_test.dart 构建设置 schema）。
       # app 代码对主机测试库（登记表 native/crates.json 的 host_test_lib）是硬依赖，与 main.yml unit-tests

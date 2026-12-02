@@ -42,7 +42,8 @@ enum LocalGate {
   /// tool/check_release_policy.ps1.
   releasePolicy,
 
-  /// The `python3 tool/..._test.py` unit tests of ci-config-gate.
+  /// The `python3 …_test.py` unit tests of ci-config-gate (`tool/` and
+  /// `.github/scripts/`).
   toolPythonTests,
 
   /// services/leaderboard `npm test`.
@@ -167,6 +168,9 @@ kPrGateSteps = <String, Map<String, GateCoverage>>{
       LocalGate.toolPythonTests,
     ),
     'Symbol index unit tests': GateCoverage.local(LocalGate.toolPythonTests),
+    'Server path filter unit tests': GateCoverage.local(
+      LocalGate.toolPythonTests,
+    ),
     'Flutter pub get': _setup,
     'Patched pub packages + Flutter SDK patches (before pub get)': _setup,
     'Run workflow / release-script guard tests': GateCoverage.local(
