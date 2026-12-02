@@ -36,12 +36,14 @@
 
 <!-- BUGS-INDEX:BEGIN（自动生成，勿手改；改完跑 `dart run tool/bug.dart reindex`）-->
 
-> 共 4989 条。点号进各自文件。
+> 共 4991 条。点号进各自文件。
 
 | BUG | 修复 | 测试 | 标题 |
 |---|:--:|:--:|---|
 | [BUG-5776](bugs/BUG-5776-ffi-error-label-detached-from-lookup.md) | 🚧 | 🚧 | FFI 报错标签与实际调用的绑定函数分开写，能错配成另一个真实符号 |
 | [BUG-5774](bugs/BUG-5774-ffi-label-not-exported-native-jobs-red.md) | ✅ | ✅ | FFI 报错标签与期望符号集脱节，develop 上全线原生作业变红 |
+| [BUG-5772](bugs/BUG-5772-host-test-libs-hash-labels-not-real-exports.md) | 🚧 | 🚧 | host-test-libs：fushi_compute 校验把哈希绑定的报错标签当成缺失导出（ffc_hash_file / ffc_hash_update） |
+| [BUG-5771](bugs/BUG-5771-path-containment-duplicated-outside-book-guard.md) | 🚧 | 🚧 | 守卫范围外仍有多份手写路径包含判定（_isInside / _within / isWithinOrEqual…） |
 | [BUG-5765](bugs/BUG-5765-lints-dynamic-calls-invisible.md) | 🚧 | 🚧 | lints-dynamic-calls-invisible |
 | [BUG-5763](bugs/BUG-5763-heavy-dart-test-server-local-pub-flutter-sdk.md) | 🚧 | 🚧 | heavy-dart-test-server-local-pub-flutter-sdk |
 | [BUG-5761](bugs/BUG-5761-bug-index-concurrent-reindex-windows.md) | 🚧 | 🚧 | 并行 bug.dart new 在 Windows 上偶发读不到 docs/BUGS.md（writeIndex 与另一进程的改名覆盖交错） |

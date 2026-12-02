@@ -22,6 +22,7 @@ import 'package:fushi_engine/media/discovery/import/discovery_archive_extractor.
 import 'package:fushi_engine/media/manga/manga_importer.dart';
 import 'package:fushi_engine/media/manga/manga_storage.dart';
 import 'package:fushi_engine/media/manga/mokuro_payload.dart';
+import 'package:fushi_engine/storage/path_containment.dart';
 import 'package:fushi_engine/utils/archive/archive_unpacker.dart';
 import 'package:fushi_engine/utils/archive/native_zip.dart'
     show ZipExtractionCap, ZipExtractionLimitException;
@@ -1127,9 +1128,7 @@ abstract final class MangaArchiveImporter {
 
   /// `img_path` 是否含 `..` 段（与 [MangaStorage.sanitizeRelSegments] 同判据，
   /// 拆段规则与 [MangaImporter.mokuroPageFile] 保持一致）。
-  static bool _hasTraversalSegment(String rawUrl) => rawUrl
-      .split(RegExp(r'[\\/]+'))
-      .any((String segment) => segment.trim() == '..');
+  static bool _hasTraversalSegment(String rawUrl) => hasParentSegment(rawUrl);
 
   static String _normalizeArchiveName(String raw) {
     String normalized = normalizeMangaUrl(raw).replaceAll(RegExp(r'^\./+'), '');
@@ -1577,11 +1576,9 @@ abstract final class MangaArchiveImporter {
 
   static void _validateEntry(ArchiveFile entry) {
     final String normalized = entry.name.replaceAll('\\', '/');
-    final List<String> segments = normalized.split('/');
     if (entry.isSymbolicLink ||
-        normalized.startsWith('/') ||
-        RegExp(r'^[A-Za-z]:').hasMatch(normalized) ||
-        segments.any((String part) => part == '..')) {
+        isRootedPath(normalized) ||
+        hasParentSegment(normalized)) {
       throw MangaImportException('Unsafe manga archive entry: ${entry.name}');
     }
   }
