@@ -1139,26 +1139,62 @@ mod tests {
         assert_eq!(&out[..5], &[1, 0, 1, 0, u16::from(b'x')]);
     }
 
+    /// 跨语言共享章节坐标夹具（JS 引擎 install 对账、Dart 映射表测试、这里的两条 Rust 测试读
+    /// 同一份）的唯一 Rust 读法：按 JSON 解析，每例恰好 `body` / `matchableLength` / `name` /
+    /// `studyUnits` 四个字段、类型正确、`name` 不重复，用例数与夹具原文里的 `"name":` 条目数
+    /// 精确相等（cases 之外再藏一组、或某例被解析丢掉都会红，不静默跳过）。
+    struct FixtureCase {
+        body: String,
+        study_units: u32,
+        matchable_length: usize,
+    }
+
+    fn shared_fixture_cases() -> Vec<FixtureCase> {
+        let raw = include_str!("../../../../test/js/fixtures/chapter_text_map_cases.json");
+        let fixture: serde_json::Value = serde_json::from_str(raw).expect("fixture is JSON");
+        let entries = fixture["cases"]
+            .as_array()
+            .expect("fixture.cases is an array");
+        let mut cases = Vec::new();
+        let mut names = std::collections::BTreeSet::new();
+        for entry in entries {
+            let obj = entry.as_object().expect("case is an object");
+            let mut keys: Vec<&str> = obj.keys().map(String::as_str).collect();
+            keys.sort_unstable();
+            assert_eq!(
+                keys,
+                ["body", "matchableLength", "name", "studyUnits"],
+                "{entry}"
+            );
+            let name = obj["name"].as_str().expect("name is a string");
+            assert!(names.insert(name.to_string()), "duplicate case {name}");
+            cases.push(FixtureCase {
+                body: obj["body"].as_str().expect("body is a string").to_string(),
+                study_units: u32::try_from(obj["studyUnits"].as_u64().expect("studyUnits"))
+                    .unwrap(),
+                matchable_length: usize::try_from(
+                    obj["matchableLength"].as_u64().expect("matchableLength"),
+                )
+                .unwrap(),
+            });
+        }
+        assert_eq!(cases.len(), raw.matches("\"name\":").count());
+        assert!(!cases.is_empty());
+        cases
+    }
+
     /// 有声书匹配器在章节纯文本（[plain_text]，即 `EpubSection.text`）上归一化出 fragment 的
     /// `normCharStart/End`，章节坐标映射表在 [reader_text_nodes] 序列上归一化：两边的可匹配
     /// 文本必须逐码元相同，否则 `studySpanOfMatchable` 换出来的学习单位区间整体错位。用例取
-    /// 跨语言共享夹具（JS 引擎对账、Dart 映射表测试读同一份；夹具里的 body 不含 `"` / `\`，
-    /// 按行取值即可），外加几种只影响纯文本排版的写法。
+    /// 跨语言共享夹具（[shared_fixture_cases]），外加几种只影响纯文本排版的写法。
     #[test]
     fn plain_text_and_text_map_agree_on_matchable_text() {
-        let fixture = include_str!("../../../../test/js/fixtures/chapter_text_map_cases.json");
-        let mut bodies: Vec<String> = fixture
-            .lines()
-            .filter_map(|l| l.trim().strip_prefix(r#""body": ""#))
-            .map(|b| b.trim_end_matches(',').trim_end_matches('"').to_string())
-            .collect();
-        assert!(bodies.len() >= 8, "fixture bodies: {}", bodies.len());
-        for b in &bodies {
-            assert!(!b.contains('\\') && !b.contains('"'), "{b}");
-        }
+        let mut bodies: Vec<String> = shared_fixture_cases().into_iter().map(|c| c.body).collect();
         bodies.extend(
             [
-                "<p>a</p>\n<hr/>\n<p>b</p>",
+                "<p>a</p>
+<hr/>
+<p>b</p>",
                 "<div><p>  前  </p><ruby>東<rp>（</rp><rt>とう</rt><rp>）</rp></ruby></div>",
                 "<p><ruby>漢<rtc>注<rt>ちゅう</rt></rtc><rt>かん</rt></ruby>字</p>",
             ]
@@ -1185,40 +1221,13 @@ mod tests {
     /// 一个标签时两条路一起变、它照样绿；这里拿夹具的期望值钉住每个标签。
     #[test]
     fn text_map_totals_match_shared_fixture() {
-        let raw = include_str!("../../../../test/js/fixtures/chapter_text_map_cases.json");
-        let fixture: serde_json::Value = serde_json::from_str(raw).expect("fixture is JSON");
-        let entries = fixture["cases"]
-            .as_array()
-            .expect("fixture.cases is an array");
-        // 每例恰好这四个字段：多一个 / 少一个 / 类型不对都红，不静默跳过。
-        let mut cases: Vec<(String, u32, usize)> = Vec::new();
-        let mut names = std::collections::BTreeSet::new();
-        for entry in entries {
-            let obj = entry.as_object().expect("case is an object");
-            let mut keys: Vec<&str> = obj.keys().map(String::as_str).collect();
-            keys.sort_unstable();
-            assert_eq!(
-                keys,
-                ["body", "matchableLength", "name", "studyUnits"],
-                "{entry}"
-            );
-            let name = obj["name"].as_str().expect("name is a string");
-            assert!(names.insert(name.to_string()), "duplicate case {name}");
-            cases.push((
-                obj["body"].as_str().expect("body is a string").to_string(),
-                u32::try_from(obj["studyUnits"].as_u64().expect("studyUnits")).unwrap(),
-                usize::try_from(obj["matchableLength"].as_u64().expect("matchableLength")).unwrap(),
-            ));
-        }
-        // 用例数与夹具原文里的用例条目数精确相等（cases 之外再藏一组、或某例被解析丢掉都会红）。
-        assert_eq!(cases.len(), raw.matches("\"name\":").count());
-        assert!(!cases.is_empty());
-        for (body, study_units, matchable_length) in &cases {
+        for case in shared_fixture_cases() {
+            let body = &case.body;
             let html = format!("<!DOCTYPE html><html><head></head><body>{body}</body></html>");
             let map = super::super::text_map::chapter_text_map(&html).unwrap();
             assert_eq!(
                 (map.study_total, map.matchable.len()),
-                (*study_units, *matchable_length),
+                (case.study_units, case.matchable_length),
                 "{body}"
             );
         }
