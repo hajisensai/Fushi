@@ -13,6 +13,7 @@ import 'package:fushi/src/settings/settings_destination_id.dart';
 import 'package:fushi/src/settings/settings_schema.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../helpers/settings_destination_body_scan.dart';
 import '../helpers/source_guard.dart';
 import '../helpers/test_platform_services.dart';
 
@@ -30,7 +31,9 @@ import '../helpers/test_platform_services.dart';
 ///   页与条目数；`settings_flow_ops.dart` 登记表的每个拥有者与它的条目 id；流程
 ///   入口里带值读写（`cliValue`）的条目。
 /// - 结构：lib/ 下全部 `CtlBodyPage(` 构造点；全部以 `SettingsDestination(` 实参
-///   身份出现的 `body:` / `bodySearchEntries:`（覆盖 schema 树之外独立推入的页）。
+///   或 `.copyWith(` 实参身份出现的 `body:` / `bodySearchEntries:`（覆盖 schema 树之外
+///   独立推入的页与给现成 destination 换正文的写法），按语法树认调用
+///   （settings_destination_body_scan.dart）；类自己体内转交已有字段的副本构造不算。
 ///
 /// 剩余迁移登记在 BUG-5664。
 void main() {
@@ -184,26 +187,62 @@ void main() {
     );
   });
 
+  group('结构判据自检（settings_destination_body_scan）', () {
+    int bodies(String src) => settingsDestinationBodyArgCount(src, 'body');
+    test('直接构造、const、命名构造器、copyWith 换正文都数', () {
+      expect(
+        bodies('final d = SettingsDestination(id: x, body: (c) => w);'),
+        1,
+      );
+      expect(bodies('const d = SettingsDestination(id: x, body: f);'), 1);
+      expect(bodies('final d = SettingsDestination.page(id: x, body: f);'), 1);
+      expect(bodies('final d = base.copyWith(body: (c) => w);'), 1);
+      expect(
+        settingsDestinationBodyArgCount(
+          'final d = SettingsDestination(bodySearchEntries: e, body: f);',
+          'bodySearchEntries',
+        ),
+        1,
+      );
+    });
+    test('类自己体内转交已有字段的副本构造不数；注释、字符串、别的调用不数', () {
+      expect(
+        bodies('''
+class SettingsDestination {
+  SettingsDestination copyWith({Object? body}) =>
+      SettingsDestination(id: id, body: body ?? this.body);
+}
+'''),
+        0,
+      );
+      expect(
+        bodies('// SettingsDestination(body: f)\nfinal s = "body: f";'),
+        0,
+      );
+      expect(bodies('final p = Page(body: f);'), 0);
+    });
+    test('别的类体内构造 SettingsDestination 照数（豁免只认类名本身）', () {
+      expect(
+        bodies('''
+class Other {
+  SettingsDestination make() => SettingsDestination(id: id, body: f);
+}
+'''),
+        1,
+      );
+    });
+  });
+
   test(
     'SettingsDestination 的 body / bodySearchEntries 实参只减不增（含 schema 外独立页）',
     () {
       Map<String, int> count(String label) {
         final Map<String, int> actual = <String, int>{};
-        final RegExp pattern = RegExp(
-          r'(?<![A-Za-z0-9_$.])' + RegExp.escape(label) + r'\s*:',
-        );
         for (final File f in dartFiles('lib')) {
-          final String structural = maskCommentsAndStrings(
+          final int n = settingsDestinationBodyArgCount(
             f.readAsStringSync(),
+            label,
           );
-          int n = 0;
-          for (final RegExpMatch m in pattern.allMatches(structural)) {
-            final String? callee = _calleeAt(structural, m.start);
-            if (callee == 'SettingsDestination' ||
-                (callee?.startsWith('SettingsDestination.') ?? false)) {
-              n++;
-            }
-          }
           if (n > 0) actual[rel(f).replaceFirst('lib/src/', '')] = n;
         }
         return actual;
@@ -237,51 +276,6 @@ void main() {
     };
     expect(actual, _handBuiltSettingsSections, reason: _shrinkHint);
   });
-}
-
-/// [structural]（已掩码注释与字符串）里下标 [index] 处于哪个调用的实参表：
-/// 返回被调名（含命名构造器 / 点链）；不在任何调用的实参里返回 null。
-String? _calleeAt(String structural, int index) {
-  int depth = 0;
-  int open = -1;
-  for (int i = index - 1; i >= 0; i--) {
-    final String c = structural[i];
-    if (c == ')') depth++;
-    if (c == '(') {
-      if (depth == 0) {
-        open = i;
-        break;
-      }
-      depth--;
-    }
-  }
-  if (open < 0) return null;
-  int end = open;
-  while (end > 0 && structural[end - 1].trim().isEmpty) {
-    end--;
-  }
-  if (end > 0 && structural[end - 1] == '>') {
-    int generic = 0;
-    while (end > 0) {
-      final String c = structural[end - 1];
-      if (c == '>') generic++;
-      if (c == '<') {
-        generic--;
-        if (generic == 0) {
-          end--;
-          break;
-        }
-      }
-      end--;
-    }
-  }
-  int start = end;
-  while (start > 0 &&
-      (sourceIdentifierChar.hasMatch(structural[start - 1]) ||
-          structural[start - 1] == '.')) {
-    start--;
-  }
-  return start < end ? structural.substring(start, end) : null;
 }
 
 const String _shrinkHint =
