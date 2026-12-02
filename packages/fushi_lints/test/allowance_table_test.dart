@@ -8,6 +8,7 @@ import 'package:fushi_lints/src/ratchet.dart';
 import 'package:fushi_lints/src/rules.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
+import 'package:yaml/yaml.dart';
 
 /// 真实仓库上的静态校验。同一批检查也在 `tool/gate.dart` 里跑（CI 每条 PR 都跑，
 /// 不看 packages/ 有没有改动）；这里是给改规则的人一个随包测试就能看到的入口。
@@ -76,7 +77,8 @@ void main() {
 
   // `@seekTarget` 声明在 fushi_core：依赖它的包都看得到在途目标、都可能写出目标投影，
   // 投影检查（fushi_seek_target_projection）的作用域必须盖住它们——跟着标记走，不跟着
-  // 某条规则的播放路径作用域走。新包依赖了 fushi_core 却没挂插件，这里红。
+  // 某条规则的播放路径作用域走。新包依赖闭包里有了 fushi_core（直接，或经 fushi_audio
+  // 一类工作区包间接）却没挂插件，这里红。
   test('依赖 fushi_core 的包都在 fushi_seek_target_projection 的作用域里', () {
     final List<String> dependents = <String>[
       for (final String dir in <String>[
@@ -88,15 +90,7 @@ void main() {
       ])
         if (dir != 'packages/fushi_core' &&
             dir != 'packages/fushi_lints' &&
-            _dependsOnFushiCore(
-              File(
-                p.joinAll(<String>[
-                  repoRoot.path,
-                  ...dir.split('/'),
-                  'pubspec.yaml',
-                ]),
-              ),
-            ))
+            _seesFushiCore(repoRoot, dir))
           dir,
     ];
     expect(dependents, containsAll(<String>['fushi', 'packages/fushi_audio']));
@@ -108,10 +102,34 @@ void main() {
   });
 }
 
-/// [pubspec] 在 dependencies / dev_dependencies 里声明了 fushi_core。
-bool _dependsOnFushiCore(File pubspec) =>
-    pubspec.existsSync() &&
-    RegExp(
-      r'^\s+fushi_core\s*:',
-      multiLine: true,
-    ).hasMatch(pubspec.readAsStringSync());
+/// [repoRoot] 下的目录 [dir]（`fushi` 或 `packages/<名字>`）的依赖闭包里有
+/// fushi_core：自己的 dependencies / dev_dependencies 直接声明了它，或经工作区包
+/// （`packages/<名字>`）的 dependencies 间接依赖它——只经 fushi_audio 看到
+/// `AudioSeekInFlight` 的包也算。
+bool _seesFushiCore(Directory repoRoot, String dir) {
+  Set<String> depsOf(String dir, {required bool withDev}) {
+    final File pubspec = File(
+      p.joinAll(<String>[repoRoot.path, ...dir.split('/'), 'pubspec.yaml']),
+    );
+    if (!pubspec.existsSync()) return const <String>{};
+    final Object? doc = loadYaml(pubspec.readAsStringSync());
+    if (doc is! YamlMap) return const <String>{};
+    return <String>{
+      for (final String section in <String>[
+        'dependencies',
+        if (withDev) 'dev_dependencies',
+      ])
+        if (doc[section] case final YamlMap deps)
+          for (final Object? name in deps.keys) '$name',
+    };
+  }
+
+  final Set<String> visited = <String>{};
+  bool reaches(Set<String> deps) => deps.any(
+    (String name) =>
+        name == 'fushi_core' ||
+        (visited.add(name) &&
+            reaches(depsOf('packages/$name', withDev: false))),
+  );
+  return reaches(depsOf(dir, withDev: true));
+}

@@ -1636,6 +1636,47 @@ class C {
         t.lintAt(src, '_target() - 300', length: '_target()'.length),
       ]);
     },
+    // 复审第十一轮：目标换型（`toDouble()`）、包进 Duration（构造 / `inMilliseconds`）
+    // 再比，与直接比同一判定；标了 `@seekTarget` 的闭包工厂，直接调用（`mk(s)()`）或经
+    // 局部变量转一手（`final g = mk(s); g()`）再比，同样按目标查。
+    'seekTarget_conversions_and_closureFactory_reported': (_SeekTest t) async {
+      t.patchSdkForDuration();
+      const String src = '''
+import 'package:fushi_core/src/utils/seek_target.dart';
+
+final class S {
+  const S(this.positionMs);
+  @seekTarget
+  final int positionMs;
+}
+@seekTarget
+int Function() mk(S s) => () => s.positionMs;
+bool a(S s, int posMs) => posMs < s.positionMs.toDouble() - 300;
+bool b(S s, Duration pos) =>
+    pos < Duration(milliseconds: s.positionMs) - const Duration(seconds: 1);
+bool c(S s, int posMs) =>
+    posMs < Duration(milliseconds: s.positionMs).inMilliseconds - 300;
+bool d(S s, int posMs) {
+  final int Function() g = mk(s);
+  return posMs < mk(s)() - 300 || posMs < g() - 300;
+}
+''';
+      final String path = t.writePackageFile(
+        'lib/src/media/audiobook/w.dart',
+        src,
+      );
+      await t.assertDiagnosticsInFile(path, <ExpectedDiagnostic>[
+        t.lintAt(src, 's.positionMs.toDouble()'),
+        t.lintAt(
+          src,
+          'Duration(milliseconds: s.positionMs) -',
+          length: 'Duration(milliseconds: s.positionMs)'.length,
+        ),
+        t.lintAt(src, 'Duration(milliseconds: s.positionMs).inMilliseconds'),
+        t.lintAt(src, 'mk(s)() - 300', length: 'mk(s)()'.length),
+        t.lintAt(src, 'g() - 300', length: 'g()'.length),
+      ]);
+    },
     'fieldCountdown_reported_localCursor_clean': (_SeekTest t) async {
       const String src = '''
 class Guess {
@@ -2192,7 +2233,9 @@ int? targetOf(SeekRequest? r) => r?.targetMs;
       // 复审第九轮的原样探针：作用域外文件里的扩展 getter / 顶层函数、标错成
       // `@bestKnownPosition` 的纯目标（含在目标上做算术）、存进字段 / 局部变量的闭包都报；
       // 标了 `@seekTarget` 的、有实时位置兜底的 `@bestKnownPosition`（`??` 与块体多 return）、
-      // 直接当实参传走的闭包不报。
+      // 直接当实参传走的闭包不报。复审第十一轮：`?? -1` / `?? 0` 的常量哨兵不算兜底，
+      // 标成 `@bestKnownPosition` 照样报标错；返回闭包的工厂（箭头体 / 块体）未标记报，
+      // 标了 `@seekTarget` 或有实时位置兜底的 `@bestKnownPosition` 工厂不报。
       'projection_inOutOfScopeAudioFile_reported':
           (_ProjectionAudioTest t) async {
             const String src = '''
@@ -2234,6 +2277,20 @@ class Probe {
   }
   Iterable<int> mapIt(List<AudioSeekInFlight> xs) =>
       xs.map((AudioSeekInFlight s) => s.positionMs);
+  @bestKnownPosition
+  int get sentinelNeg => _seek?.positionMs ?? -1;
+  @bestKnownPosition
+  int get sentinelZero => _seek?.positionMs ?? 0;
+  int Function() factory() => () => _seek!.positionMs;
+  int Function() factoryBlock() {
+    return () {
+      return _seek!.positionMs;
+    };
+  }
+  @seekTarget
+  int Function() markedFactory() => () => _seek!.positionMs;
+  @bestKnownPosition
+  int Function() bestFactory() => () => _seek?.positionMs ?? _live;
 }
 ''';
             final String path = t.writePackageFile(
@@ -2241,6 +2298,12 @@ class Probe {
               src,
             );
             const String closureBody = '=> _seek!.positionMs';
+            ExpectedDiagnostic block(String start) {
+              final int at = src.indexOf('{', src.indexOf(start));
+              final int end = src.indexOf('\n  }\n', at) + '\n  }'.length;
+              return t.lint(at, end - at);
+            }
+
             await t.assertDiagnosticsInFile(path, <ExpectedDiagnostic>[
               t.lintAt(src, '=> positionMs;'),
               t.lintAt(src, '=> s.positionMs;'),
@@ -2248,6 +2311,10 @@ class Probe {
               t.lintAt(src, '=> _seek!.positionMs + 0;'),
               t.lintAt(src, closureBody, occurrence: 2),
               t.lintAt(src, closureBody, occurrence: 4),
+              t.lintAt(src, '=> _seek?.positionMs ?? -1;'),
+              t.lintAt(src, '=> _seek?.positionMs ?? 0;'),
+              t.lintAt(src, '=> () => _seek!.positionMs;'),
+              block('factoryBlock()'),
             ]);
           },
     },

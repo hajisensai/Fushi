@@ -704,7 +704,6 @@ class _Collect extends CodeVisitor {
   }
 }
 
-/// 一个函数体自己的 `return` 表达式（不进嵌套函数）。
 /// 可调用体 [body] 的返回表达式：箭头体，或本层 `return`（不进嵌套函数）。
 /// [LibraryValueFlow.returns] 与规则检查闭包体共用这一份。
 List<Expression> returnExpressions(FunctionBody body) {
@@ -717,6 +716,7 @@ List<Expression> returnExpressions(FunctionBody body) {
   return out;
 }
 
+/// 一个函数体自己的 `return` 表达式（不进嵌套函数）。
 class _Returns extends CodeVisitor {
   _Returns(this.out);
 

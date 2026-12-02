@@ -172,6 +172,29 @@ abstract class FushiRuleTest extends AnalysisRuleTest {
     );
   }
 
+  /// 测试 SDK 的 `Duration` 只有构造与 `compareTo`：照真实 SDK 补上加减、关系运算与
+  /// `inMicroseconds` / `inMilliseconds` / `inSeconds` 读数。调用时机同
+  /// [patchSdkForAsyncAndJson]。
+  void patchSdkForDuration() {
+    _patchSdkUnit('core/core.dart', (String s) {
+      const String anchor = '  int compareTo(Duration other) => 0;\n';
+      return _replaceOnce(
+        s,
+        anchor,
+        '$anchor'
+        '  Duration operator +(Duration other) => this;\n'
+        '  Duration operator -(Duration other) => this;\n'
+        '  bool operator <(Duration other) => false;\n'
+        '  bool operator >(Duration other) => false;\n'
+        '  bool operator <=(Duration other) => false;\n'
+        '  bool operator >=(Duration other) => false;\n'
+        '  int get inMicroseconds => 0;\n'
+        '  int get inMilliseconds => 0;\n'
+        '  int get inSeconds => 0;\n',
+      );
+    });
+  }
+
   static String _replaceOnce(String source, String anchor, String with_) {
     if (!source.contains(anchor)) {
       throw StateError('test SDK changed, anchor not found: $anchor');

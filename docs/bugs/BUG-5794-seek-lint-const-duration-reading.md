@@ -1,0 +1,6 @@
+## BUG-5794 · fushi_seek_landing_guess 不把常量 Duration 的读数认作常量
+- **报告**：2026-12-02（PR #4733 第十一轮复审的连带发现：规则的值来源穿透 Duration 读数时实测暴露）
+- **真实性**：✅ 真 bug（lint 判据的写法依赖）。`packages/fushi_lints/lib/src/rules/seek_landing_guess.dart` 的 `_isConstant`（编译期常量判定）只认字面量、const 变量 / 字段、const 构造与取负，不认「常量 Duration 的读数」`kSettle.inMilliseconds`；`_ValueSources._comparedParts` 为不让 const 接收者被展开，也对它停住。于是 `fieldTickCounter`（跨帧 int 往上数又和非零常量比）这类「和常量比」的判据里，`_playedMs >= 30000` 报、`_playedMs >= kWebVideoHostingProbeSettle.inMilliseconds` 不报——同一个值，判定取决于写法。
+- **[ ] ① 未修复** — 根本方案：`_isConstant` 认「编译期常量 Duration 的 `inMicroseconds` / `inMilliseconds` / `inSeconds` 读数」（接收者经 `_isConstant` 判定），并让 `_comparedParts` 的 Duration 读数穿透与之一致（常量接收者的读数本身就是常量）。阻塞：这一改立刻认出 `fushi/lib/src/media/video/web_video_hosting_default.dart:243` 的 `_playedMs += pos - last`（播放方式探针累计实测播放时长、到 `kWebVideoHostingProbeSettle` 才下结论）为 `fieldTickCounter`，而该 kind 的豁免总额受 `tool/gate.dart` 棘轮约束只减不增，不能补账。需要先定：「累计后端回报的位置差（实测进度）」算不算「按拍数猜寿命」——若不算，`fieldTickCounter` 应只认常量步长 / 读时钟的步长（同时守住 `+= now - last` 一类累计经过时间的写法）；若算，探针改成不靠累加器的判定。定了再一次做完。
+- **[ ] ② 未加自动化测试** — 修时在 `packages/fushi_lints/test/playback_kernels_rules_test.dart` 补 `_playedMs >= kSettle.inMilliseconds` 与字面量写法同判的用例，并重跑 `dart run packages/fushi_lints/tool/count_sites.dart fushi_seek_landing_guess` 确认 diffs=0。
+- **备注**：PR #4733 引入 Duration 读数穿透时按「常量接收者不展开」收住，未扩大判定面；本条是此前就有的缺口。
