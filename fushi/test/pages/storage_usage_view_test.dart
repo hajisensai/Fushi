@@ -5,10 +5,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_core/fushi_core.dart'
     show DatabaseSnapshotDeletionResult, deleteDatabaseSnapshotFiles;
-import 'package:fushi_engine/storage/storage_usage.dart'
-    show StorageCategoryUsage, StorageOwners, StorageUsageReport;
-import 'package:fushi_engine/storage/storage_usage_snapshot_service.dart'
-    show StorageUsageFreshness;
 import 'package:fushi_engine/sync/interconnect_file_box_prune.dart'
     show InterconnectSyncDataUsage;
 import 'package:path/path.dart' as p;
