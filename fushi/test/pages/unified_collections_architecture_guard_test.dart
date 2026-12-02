@@ -70,8 +70,9 @@ void main() {
       reason: '主库合并必须落地清单类种类（合集在其中），否则备份恢复后分组全丢',
     );
     // 合集与在线同步走同一个内核（架构重构 B7）：按自然键（名 + 类型）对齐的清单「只并集」
-    // 合并，经同一个应用器落地——不按自增 id 直搬、不另写 SQL（后者由 fushi_lints 规则
-    // fushi_backup_merge_kernel_tables 守）。成员按复合主键去重由
+    // 合并，经同一个应用器落地——不按自增 id 直搬、不另写 SQL（结构保证：引擎只拿门面
+    // BackupMergeTarget，写不到合集表；fushi_lints 规则 fushi_backup_merge_database_handle
+    // 守引擎里没有数据库句柄）。成员按复合主键去重由
     // test/sync/backup_merge_kernel_test.dart 的对拍用例钉住，pinned 取或（一侧 pinned、
     // 另一侧没有的同一成员，两个方向）由同文件的「pinned 取或经应用器落地」钉住。
     expect(
@@ -84,7 +85,7 @@ void main() {
     final String collections = bodyOf('Future<void> _applyCollections(');
     expect(
       collections.contains('CollectionSyncEngine.mergeUnionOnly(') &&
-          collections.contains('await applyCollectionLocalChanges('),
+          collections.contains('await _target.applyCollectionChanges('),
       isTrue,
       reason: '合集必须经同步内核的只并集合并与应用器落地',
     );

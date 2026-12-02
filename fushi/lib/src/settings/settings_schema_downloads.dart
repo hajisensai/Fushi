@@ -1,4 +1,3 @@
-import 'package:fushi_core/fushi_core.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi_engine/media/torrent/anime_download_config.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
@@ -50,7 +49,6 @@ SettingsDestination _torrentPage(
 
 /// Common download controls stay visible; detailed backend configuration has
 /// one reusable page, shared with the download center's settings component.
-@writesSyncKernelTable
 SettingsDestination buildDownloadsDestination() => SettingsDestination(
   id: SettingsDestinationId.downloads,
   visible: (SettingsContext context) => isSettingsDestinationVisible(

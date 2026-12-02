@@ -10,7 +10,6 @@ import 'package:fushi/src/models/module_registry.dart';
 import 'package:fushi/src/models/store_compliance.dart';
 import 'package:fushi/src/pages/implementations/ai_media_acquisition_page.dart';
 import 'package:fushi/src/pages/implementations/browse_online_sources_view.dart';
-import 'package:fushi_core/fushi_core.dart';
 
 /// 发现页搜索行的「AI 下载」入口（小说 / 漫画 / 游戏；视频域是首页注入的
 /// 「AI 下视频」）。「浏览 › 发现」与各库页的「发现」子标签共用这一处。
@@ -21,7 +20,6 @@ import 'package:fushi_core/fushi_core.dart';
 ///
 /// [onlineDomain] 非空时，在线来源是否参与搜索与「来源」页签同一门
 /// （[visibleOnlineSourceKinds]），在点击那一刻求值。
-@writesSyncKernelTable
 ValueChanged<String>? discoveryAiAcquireAction({
   required BuildContext context,
   required AppModel Function() readAppModel,

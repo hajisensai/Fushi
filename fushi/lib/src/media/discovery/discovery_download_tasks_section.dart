@@ -1,4 +1,3 @@
-import 'package:fushi_core/fushi_core.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -63,7 +62,6 @@ class DiscoveryDownloadTasksSection extends ConsumerWidget {
   final Future<bool> Function(Uri url)? challengeOpener;
 
   @override
-  @writesSyncKernelTable
   Widget build(BuildContext context, WidgetRef ref) {
     final DiscoveryDownloadQueue? queue =
         queueOverride ?? appQueue(ref.read(appProvider));
@@ -386,7 +384,6 @@ class DiscoveryDownloadTasksSection extends ConsumerWidget {
   /// 生产队列。与漫画目录区同一道门：BrowsePage 会在数据库打开前被轻量
   /// widget 测试 / AppModel 桩渲染，空的可选任务区不该在这个窗口里去拉组装点。
   /// app 持有的直链队列；库没就绪时为 null。
-  @writesSyncKernelTable
   static DiscoveryDownloadQueue? appQueue(AppModel appModel) {
     return appModel.isDatabaseReady ? appModel.discoveryDownloadQueue : null;
   }

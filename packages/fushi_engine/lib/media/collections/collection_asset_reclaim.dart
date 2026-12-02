@@ -67,7 +67,6 @@ Future<List<String>> collectionOwnedImagePaths(
 /// 原有的 `removed > 0` 判据零变化。
 ///
 /// [collectionCoversDirectory] 仅供测试注入；生产走 [VideoStorage] 的真实目录。
-@writesSyncKernelTable
 Future<int> deleteMediaCollectionWithAssets(
   FushiDatabase db,
   int collectionId, {
@@ -106,7 +105,6 @@ Future<int> deleteMediaCollectionWithAssets(
 /// 附加图行删掉（重刮即回填）。合并 / 用户删除走 [deleteMediaCollectionWithAssets]
 /// 时这些文件已被回收，移空自删则不回收、文件还在——还原时按文件在不在取舍，不另记
 /// 是哪条删除路径。
-@writesSyncKernelTable
 Future<void> dropMissingCollectionAssetRefs(
   FushiDatabase db,
   int collectionId,
@@ -151,7 +149,6 @@ Future<void> dropMissingCollectionAssetRefs(
 /// 一张文件已经不在的图直到重启（BUG-1118 同型）。
 ///
 /// 无自有封面时是彻底的空操作（零 IO、零写库）。
-@writesSyncKernelTable
 Future<void> clearCollectionOwnCover(
   FushiDatabase db,
   int collectionId, {

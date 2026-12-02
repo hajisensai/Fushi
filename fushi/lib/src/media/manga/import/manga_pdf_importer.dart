@@ -23,7 +23,6 @@ import 'package:fushi/src/utils/misc/error_log_service.dart';
 /// 失败即回滚：PDF 那一步自带回滚，但它成功、转化那一步失败时，书架上会凭空多出
 /// 一本「PDF 书」而调用方却收到了一个异常——用户看到的是「导入失败」加一本没要过的
 /// 书。这一段本来就是本函数在这一次操作里创建的东西，删干净才是诚实的结局。
-@writesSyncKernelTable
 Future<String> importMangaFromPdf({
   required FushiDatabase db,
   required String pdfPath,
@@ -62,7 +61,6 @@ Future<String> importMangaFromPdf({
 }
 
 /// 删掉本次操作刚建出来的书：行 + 书目录。回滚自身失败只记日志，不掩盖原始异常。
-@writesSyncKernelTable
 Future<void> _rollbackBook(FushiDatabase db, String bookKey) async {
   String? bookDir;
   try {

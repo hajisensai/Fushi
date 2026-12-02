@@ -1,7 +1,6 @@
 import 'dart:async' show unawaited;
 
-import 'package:fushi_core/fushi_core.dart'
-    show SourceLibraryKind, writesSyncKernelTable;
+import 'package:fushi_core/fushi_core.dart' show SourceLibraryKind;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fushi_audio/fushi_audio.dart';
@@ -86,7 +85,6 @@ class _BookImportPageState extends ConsumerState<BookImportPage> {
 
   /// 「导入文件夹」：二选一（设为常驻来源 / 仅导入这一次），对话框与分发在
   /// [MediaSourcesViewState.importFolder]。
-  @writesSyncKernelTable
   Future<void> _importFolder() async {
     await _viewKey.currentState?.importFolder();
     _invalidateBookProviders();
@@ -94,7 +92,6 @@ class _BookImportPageState extends ConsumerState<BookImportPage> {
 
   /// 「从『文件』App 导入」：收 `我的 iPhone › Fushi › 书子目录` 里的文件（重入保护在
   /// [MediaSourcesViewState.importFromInbox] 入口）。
-  @writesSyncKernelTable
   Future<void> _importFromInbox() async {
     await _viewKey.currentState?.importFromInbox();
     _invalidateBookProviders();
@@ -120,13 +117,11 @@ class _BookImportPageState extends ConsumerState<BookImportPage> {
   }
 
   /// 「网络共享」：直接打开网络来源表单（不再先过「本地 / 网络」二选一）。
-  @writesSyncKernelTable
   Future<void> _addNetworkSource() async {
     await _viewKey.currentState?.addNetworkSource();
   }
 
   /// 整页落点：与书架同一份分发（IM2），导入视图没有书卡可命中。
-  @writesSyncKernelTable
   Future<void> _handleDrop(List<String> paths, Offset globalPosition) =>
       routeReaderShelfDrop(
         context: context,
@@ -138,7 +133,6 @@ class _BookImportPageState extends ConsumerState<BookImportPage> {
         debugLabel: 'import-book',
       );
 
-  @writesSyncKernelTable
   ImportSurfaceSpec _buildSpec() {
     return ImportSurfaceSpec(
       id: 'book',
@@ -243,7 +237,6 @@ class _BookImportPageState extends ConsumerState<BookImportPage> {
   }
 
   @override
-  @writesSyncKernelTable
   Widget build(BuildContext context) {
     final ImportSurfaceSpec spec = _buildSpec();
     return DesktopContentLayout(

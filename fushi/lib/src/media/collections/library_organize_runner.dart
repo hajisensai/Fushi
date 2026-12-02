@@ -101,7 +101,6 @@ Future<bool> ensureLibraryOrganizeConsent(
 
 /// 手动「AI 整理」（库页顶栏 / 多选）。[onlyEntryKeys]（成员行键）给「整理所选」用。
 /// [onChanged]：落了改动后通知页面刷新。
-@writesSyncKernelTable
 Future<void> runLibraryOrganizeInteractive({
   required BuildContext context,
   required AppModel appModel,
@@ -164,7 +163,6 @@ Future<void> runLibraryOrganizeInteractive({
   await _showResult(context, appModel, result, onChanged);
 }
 
-@writesSyncKernelTable
 Future<void> _showResult(
   BuildContext context,
   AppModel appModel,
@@ -268,7 +266,6 @@ final Set<CollectionShelfDomain> _autoInFlight = <CollectionShelfDomain>{};
 /// AI 库管家自动路径开着（`library_curate_auto`，默认关，用户自己打开后）时改由它
 /// 接管：去抖后跑一趟库管家（第一阶段就是这个整理，四个域一起），旧的自动整理不再
 /// 单独跑，两套自动任务不会对同一批新条目重复花钱。
-@writesSyncKernelTable
 void scheduleAutomaticLibraryOrganize(CollectionShelfDomain domain) {
   if (libraryCurateAutoOwnsTriggers()) {
     scheduleAutomaticLibraryCurate();
@@ -295,7 +292,6 @@ bool _autoEnabled(LibraryOrganizeAutoHost? host) =>
 /// 跑一次自动整理（去抖到点后由 [scheduleAutomaticLibraryOrganize] 调；测试直接调）。
 /// 门同上；没有新条目、同域已有一轮在跑时什么都不做。返回这次的结论（没跑为 null）。
 @visibleForTesting
-@writesSyncKernelTable
 Future<LibraryOrganizeResult?> runAutomaticLibraryOrganize(
   CollectionShelfDomain domain,
 ) async {

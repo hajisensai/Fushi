@@ -98,7 +98,6 @@ Future<VideoLibraryPresence?> resolveAiAcquisitionPresence(
 /// AI 下视频一次「下载」提交的批量入队：串行、首条真正失败直接抛（后端 / 落地
 /// 问题对整批成立）、后续失败只记数并落诊断日志。同一颗种子已有任务管着时管线给
 /// [VideoDownloadAlreadyQueued]，这里按「已在队列」计数而不是失败（BUG-4270）。
-@writesSyncKernelTable
 Future<VideoAcquisitionDownloadSubmission> enqueueVideoAcquisitionPicks({
   required VideoDownloadPipelineService pipeline,
   required VideoMediaReference media,
@@ -157,7 +156,6 @@ Future<VideoAcquisitionDownloadSubmission> enqueueVideoAcquisitionPicks({
 /// [videoDownloadSeriesKey] 算好）；[backendTarget] 在提交那一刻现取（后端可用性
 /// 延后到提交时判）；[checkSubscriptionsNow] 建订阅后立即检查一次（没装订阅服务
 /// 时传 null）。
-@writesSyncKernelTable
 VideoAcquisitionService createHostVideoAcquisitionService({
   required FushiDatabase database,
   required AiSettingsSource aiSettings,

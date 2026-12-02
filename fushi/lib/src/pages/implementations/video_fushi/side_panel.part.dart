@@ -148,7 +148,6 @@ extension _VideoSidePanel on _VideoFushiPageState {
     }
   }
 
-  @writesSyncKernelTable
   Widget _buildVideoSidePanelChild(
     _VideoSidePanelKind kind,
     VideoPlayerController controller,
@@ -181,7 +180,6 @@ extension _VideoSidePanel on _VideoFushiPageState {
     }
   }
 
-  @writesSyncKernelTable
   Widget _buildVideoSidePanelOverlay(VideoPlayerController controller) {
     return Positioned.fill(
       child: ValueListenableBuilder<_VideoSidePanelState?>(
@@ -279,7 +277,6 @@ extension _VideoSidePanel on _VideoFushiPageState {
   ///
   /// 切换条成员共用同一个外壳实例：互换时外壳不重新进场，只有内容交叉淡入
   /// （与阅读器侧板原地换内容同款）。
-  @writesSyncKernelTable
   Widget _buildVideoSidePanelContent(
     _VideoSidePanelState panelState,
     VideoPlayerController controller,

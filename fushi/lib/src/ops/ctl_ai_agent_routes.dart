@@ -26,7 +26,6 @@ import 'package:fushi/src/ops/op_context.dart';
 /// `answer` 带可选 `entryId`（取自 `GET sessions/:id` 的 `pending.entryId`）：只答
 /// 那一张卡片，卡片已不在待答时回 409，不落到下一张卡片上（BUG-4458）。不带时
 /// 照旧答当前那张。
-@writesSyncKernelTable
 List<CtlRoute> buildAiAgentCtlRoutes(OpContext context) =>
     buildAiAgentCtlRoutesFor(
       newController: () => AiAgentController.headless(context),
@@ -35,7 +34,6 @@ List<CtlRoute> buildAiAgentCtlRoutes(OpContext context) =>
 
 /// [buildAiAgentCtlRoutes] 的本体：[newController] 开一场不挂界面的会话，
 /// [database] 是操作记录所在的库（测试注入内存库与 stub 模型的控制器）。
-@writesSyncKernelTable
 List<CtlRoute> buildAiAgentCtlRoutesFor({
   required AiAgentController Function() newController,
   required FushiDatabase Function() database,

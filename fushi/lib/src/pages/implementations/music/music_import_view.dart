@@ -13,8 +13,7 @@ library;
 import 'dart:async' show unawaited;
 
 import 'package:material_ui/material_ui.dart';
-import 'package:fushi_core/fushi_core.dart'
-    show SourceLibraryKind, writesSyncKernelTable;
+import 'package:fushi_core/fushi_core.dart' show SourceLibraryKind;
 import 'package:fushi_engine/media/media_extensions.dart'
     show kAudioExtensions, kVideoExtensions;
 
@@ -199,7 +198,6 @@ class MusicImportView extends StatelessWidget {
   }
 
   @override
-  @writesSyncKernelTable
   Widget build(BuildContext context) {
     final ImportSurfaceSpec spec = musicImportSurfaceSpec(
       onAddFolder: onAddFolder,

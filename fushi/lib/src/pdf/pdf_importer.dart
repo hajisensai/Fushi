@@ -51,7 +51,6 @@ class PdfImporter {
   ///
   /// [title] 由导入对话框传入（用户可编辑的标题输入框值）——PDF 元数据里的标题不可靠，
   /// 以用户输入为准，与文本转 EPUB 的口径一致。
-  @writesSyncKernelTable
   static Future<String> importFromPath({
     required FushiDatabase db,
     required String filePath,
@@ -109,7 +108,6 @@ class PdfImporter {
   ///
   /// 公开只为测试（PDF 栅格化要 pdfium，单测里起不来）。
   @visibleForTesting
-  @writesSyncKernelTable
   static Future<String> persistRendered({
     required FushiDatabase db,
     required String filePath,
@@ -380,7 +378,6 @@ class PdfImporter {
   /// 重新登记成书（BUG-4701）。[bookKey] 由调用方给定（= 目录名），不重新派生。
   /// 页数重新从 PDF 读；封面沿用目录里已有的 `cover.png`，没有就不补渲染（书架
   /// 回落占位图，与导入时封面渲染失败同态）。
-  @writesSyncKernelTable
   static Future<String> registerExistingBookDir({
     required FushiDatabase db,
     required String bookKey,

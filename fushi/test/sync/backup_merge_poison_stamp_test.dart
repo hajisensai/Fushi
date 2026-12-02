@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:drift/drift.dart' hide isNull, isNotNull;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/sync/backup_merge/backup_merge_engine.dart';
+import 'package:fushi/src/sync/backup_merge_target.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
 
@@ -76,7 +77,10 @@ void main() {
     bool fillMissingOnly = false,
   }) async {
     await attach(target, srcDbPath);
-    await BackupMergeEngine(target, fillMissingOnly: fillMissingOnly).merge();
+    await BackupMergeEngine(
+      BackupMergeTarget(target),
+      fillMissingOnly: fillMissingOnly,
+    ).merge();
     await target.customStatement('DETACH DATABASE mergesrc');
   }
 
@@ -128,10 +132,10 @@ void main() {
 
     await attach(target, srcDbPath);
     final BackupMergePreview preview = await BackupMergeEngine(
-      target,
+      BackupMergeTarget(target),
     ).preview();
     expect(preview.updatedReaderPositions, 0);
-    await BackupMergeEngine(target).merge();
+    await BackupMergeEngine(BackupMergeTarget(target)).merge();
     await target.customStatement('DETACH DATABASE mergesrc');
 
     final ReaderPositionRow? pos = await target.getReaderPosition('tgt-uid');
@@ -302,12 +306,15 @@ void main() {
 
     await attach(target, srcDbPath);
     final BackupMergePreview preview = await BackupMergeEngine(
-      target,
+      BackupMergeTarget(target),
       excludedBookKeys: excluded,
     ).preview();
     expect(preview.updatedReaderPositions, 1);
     expect(preview.newEpubBooks, 0);
-    await BackupMergeEngine(target, excludedBookKeys: excluded).merge();
+    await BackupMergeEngine(
+      BackupMergeTarget(target),
+      excludedBookKeys: excluded,
+    ).merge();
     await target.customStatement('DETACH DATABASE mergesrc');
 
     expect((await target.getReaderPosition('tgt-keep'))!.sectionIndex, 4);

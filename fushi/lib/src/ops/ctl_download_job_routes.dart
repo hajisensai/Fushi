@@ -17,7 +17,6 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:fushi_cli/fushi_cli.dart';
-import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/discovery/discovery_download_queue.dart';
 import 'package:fushi_engine/media/discovery/discovery_models.dart';
 import 'package:fushi_engine/media/torrent/torrent_metainfo.dart';
@@ -99,7 +98,6 @@ class _LocalDownloadFacade implements DownloadOpFacade {
   Future<Map<String, Object?>> capability() => _pipeline.capability();
 
   @override
-  @writesSyncKernelTable
   Future<List<Map<String, Object?>>> listJobs() async => <Map<String, Object?>>[
     ...await _pipeline.listJobs(),
     // 直链队列（下载页「直链下载」分区）的任务并进同一张表，id 带 `direct:` 前缀。
@@ -107,7 +105,6 @@ class _LocalDownloadFacade implements DownloadOpFacade {
   ];
 
   @override
-  @writesSyncKernelTable
   Future<Map<String, Object?>> getJob(String id) =>
       _isDirect(id) ? _direct.getJob(id) : _pipeline.getJob(id);
 
@@ -120,7 +117,6 @@ class _LocalDownloadFacade implements DownloadOpFacade {
       _isDirect(id) ? _direct.subtitles(id) : _pipeline.subtitles(id);
 
   @override
-  @writesSyncKernelTable
   Future<Map<String, Object?>> add(Map<String, Object?> values) async {
     final String target = '${values[DownloadOps.target.name]}';
     final CtlDownloadTargetKind kind = classifyDownloadTarget(target);
@@ -172,12 +168,10 @@ class _LocalDownloadFacade implements DownloadOpFacade {
   }
 
   @override
-  @writesSyncKernelTable
   Future<void> cancel(String id) =>
       _isDirect(id) ? _direct.cancel(id) : _pipeline.cancel(id);
 
   @override
-  @writesSyncKernelTable
   Future<void> retry(String id) =>
       _isDirect(id) ? _direct.retry(id) : _pipeline.retry(id);
 
@@ -193,19 +187,16 @@ class _LocalDownloadFacade implements DownloadOpFacade {
 
   /// 与下载页任务面板「删除」同一路径：本机缺省保留已下载文件（BUG-3437）。
   @override
-  @writesSyncKernelTable
   Future<DownloadDeleteOutcome> delete(String id, {bool? deleteFiles}) =>
       _isDirect(id)
       ? _direct.delete(id, deleteFiles: deleteFiles)
       : _pipeline.delete(id, deleteFiles: deleteFiles ?? false);
 
   @override
-  @writesSyncKernelTable
   Future<void> reopen(String id) =>
       _isDirect(id) ? _direct.reopen(id) : _pipeline.reopen(id);
 
   @override
-  @writesSyncKernelTable
   Future<void> discard(String id) =>
       _isDirect(id) ? _direct.discard(id) : _pipeline.discard(id);
 
@@ -234,10 +225,8 @@ class _DirectDownloadFacade implements DownloadOpFacade {
   /// 所以**进入处理器那一刻**一定有库。处理器之后每个 `await` 之间库仍可能被关
   /// （与原先在这里判库的写法同样存在检查与使用之间的时间差）；要根治须由操作
   /// 分发层在处理器执行期间持有这一代库会话的租约，统一解决，不在单个处理器里各判。
-  @writesSyncKernelTable
   DiscoveryDownloadQueue get _queue => _appModel.discoveryDownloadQueue;
 
-  @writesSyncKernelTable
   DiscoveryDownloadTask _task(String id) {
     final String taskId = parseDirectDownloadTaskId(id) ?? id;
     final DiscoveryDownloadTask? task = _queue.taskById(taskId);
@@ -249,13 +238,11 @@ class _DirectDownloadFacade implements DownloadOpFacade {
   Future<Map<String, Object?>> capability() async => const <String, Object?>{};
 
   @override
-  @writesSyncKernelTable
   Future<List<Map<String, Object?>>> listJobs() async => <Map<String, Object?>>[
     ..._queue.tasks.map(directDownloadTaskToWire),
   ];
 
   @override
-  @writesSyncKernelTable
   Future<Map<String, Object?>> getJob(String id) async =>
       directDownloadTaskToWire(_task(id));
 
@@ -268,7 +255,6 @@ class _DirectDownloadFacade implements DownloadOpFacade {
       throw const CtlFailure.badRequest('直链任务没有字幕');
 
   @override
-  @writesSyncKernelTable
   Future<Map<String, Object?>> add(Map<String, Object?> values) async {
     final String target = '${values[DownloadOps.target.name]}';
     final List<String> torrentOnly = <String>[
@@ -328,11 +314,9 @@ class _DirectDownloadFacade implements DownloadOpFacade {
 
   /// 与下载页直链行「取消」同一入口：`.part` 保留，重试即续传。
   @override
-  @writesSyncKernelTable
   Future<void> cancel(String id) async => _queue.cancel(_task(id));
 
   @override
-  @writesSyncKernelTable
   Future<void> retry(String id) async {
     final DiscoveryDownloadTask task = _task(id);
     if (task.status != DiscoveryDownloadStatus.failed &&
@@ -353,7 +337,6 @@ class _DirectDownloadFacade implements DownloadOpFacade {
   /// 与下载页直链行「删除任务」同一入口（[DiscoveryDownloadQueue.remove]）：只摘行，
   /// `.part` 与已入库文件都不动——那边没有「连文件一起删」的语义。
   @override
-  @writesSyncKernelTable
   Future<DownloadDeleteOutcome> delete(String id, {bool? deleteFiles}) async {
     if (deleteFiles ?? false) {
       throw const CtlFailure.badRequest('直链任务只移除队列行，不支持 --delete-files');
@@ -364,12 +347,10 @@ class _DirectDownloadFacade implements DownloadOpFacade {
 
   /// 撤销「取消」：直链没有暂停态，重试即续传。
   @override
-  @writesSyncKernelTable
   Future<void> reopen(String id) async => _queue.retry(_task(id));
 
   /// 撤销「新建」：摘掉队列行（执行中的先掐断连接，[DiscoveryDownloadQueue.remove]）。
   @override
-  @writesSyncKernelTable
   Future<void> discard(String id) async => _queue.remove(_task(id));
 
   @override

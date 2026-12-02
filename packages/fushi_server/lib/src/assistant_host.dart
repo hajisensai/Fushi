@@ -100,7 +100,6 @@ ServerDiscoveryPorts productionServerDiscovery({
 
 /// 装配服务端的 [HostAssistantProvider]。[config] 按闭包现取（WebUI 改了 AI 配置
 /// 立即生效）；[downloads] 的管线 / 来源每次开会话时现问（后端没起来时报 not_ready）。
-@writesSyncKernelTable
 VideoAcquisitionAssistantHost createServerAssistantHost({
   required ServerConfig Function() config,
   required ServerPrefs prefs,
@@ -116,7 +115,6 @@ VideoAcquisitionAssistantHost createServerAssistantHost({
 );
 
 /// 同 [createServerAssistantHost]，下载面与发现可注入（测试用）。
-@writesSyncKernelTable
 VideoAcquisitionAssistantHost createServerAssistantHostWith({
   required ServerConfig Function() config,
   required PrefStore prefs,

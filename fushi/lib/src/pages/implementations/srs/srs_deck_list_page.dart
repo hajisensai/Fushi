@@ -19,7 +19,6 @@ import 'package:flutter/foundation.dart'
     show ValueListenable, visibleForTesting;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
-import 'package:fushi_core/fushi_core.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart' show DateFormat, NumberFormat;
@@ -245,7 +244,6 @@ class _SrsDeckListPageState extends ConsumerState<SrsDeckListPage> {
   }
 
   @override
-  @writesSyncKernelTable
   void initState() {
     super.initState();
     _hasPaired = _paired.hosts.isNotEmpty;
@@ -270,7 +268,6 @@ class _SrsDeckListPageState extends ConsumerState<SrsDeckListPage> {
   /// 就解析好。确认框挂在根导航上，用户点「开始」时首页这一页可能已经卸载（切了 tab / 换了页），以前在 await
   /// 之后才 `ref.read`，页面已卸载就抛「No ProviderScope」，用户刚确认的首次同步不跑（反馈 nxR7tmcOjw）。
   /// 页面卸载得比确认框弹出还早（框根本没弹）时撤回「本次启动已问过」，下次进复习页再问。
-  @writesSyncKernelTable
   Future<bool> _confirmFirstSync({required bool sync}) async {
     final AppModel app = ref.read(appProvider);
     if (app.srsSync2MergeConfirmed) return true;
@@ -590,7 +587,6 @@ class _SrsDeckListPageState extends ConsumerState<SrsDeckListPage> {
     }
   }
 
-  @writesSyncKernelTable
   Future<void> _syncNow() async {
     // 「立即同步」顺手重新找一遍已配对设备、刷新它们的牌组计数。
     srsRunLogged('SrsPairedHosts.probe', _paired.probe);
@@ -682,7 +678,6 @@ class _SrsDeckListPageState extends ConsumerState<SrsDeckListPage> {
 
   /// 低优先级动作（MD3 顶栏的 [FushiFloatingTopBar.overflow]：宽度够平铺、不够收进「⋯」；
   /// Apple 导航栏由 [FushiPageHeader] 自己收）。
-  @writesSyncKernelTable
   List<FushiToolbarItem> _secondaryItems() => <FushiToolbarItem>[
     FushiToolbarItem(
       key: const ValueKey<String>('srs_sync_now'),
@@ -777,7 +772,6 @@ class _SrsDeckListPageState extends ConsumerState<SrsDeckListPage> {
   }
 
   @override
-  @writesSyncKernelTable
   Widget build(BuildContext context) {
     ref.listen<AsyncValue<SrsDeckListData?>>(
       srsDeckListProvider,
@@ -907,7 +901,6 @@ class _SrsDeckListPageState extends ConsumerState<SrsDeckListPage> {
     ),
   ];
 
-  @writesSyncKernelTable
   Widget _buildTopBar(
     BuildContext context,
     int conflicts, {
@@ -953,7 +946,6 @@ class _SrsDeckListPageState extends ConsumerState<SrsDeckListPage> {
   /// 「⋯」）；主按钮 =「开始复习」，与今日计划条的按钮同一口径（第一个还有活的
   /// 顶层牌组，[SrsDeckListData.firstRootWithWork]），今天没活时不出。进了牌组
   /// 详情（手机）/ 被单独推出来时前导是返回键。
-  @writesSyncKernelTable
   Widget _buildMasthead(
     BuildContext context,
     int conflicts,
@@ -998,7 +990,6 @@ class _SrsDeckListPageState extends ConsumerState<SrsDeckListPage> {
     );
   }
 
-  @writesSyncKernelTable
   List<Widget> _buildAppleActions(int conflicts) => <Widget>[
     for (final FushiToolbarItem item in <FushiToolbarItem>[
       ..._primaryItems(conflicts),

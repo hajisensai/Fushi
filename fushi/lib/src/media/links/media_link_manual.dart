@@ -36,7 +36,6 @@ typedef ManualMediaLinkWrite = ({MediaLinkId id, MediaLinkRow? previous});
 /// - [MediaLinkRelation.sameWork]：无方向。
 ///
 /// 续作 / 外传是系列关系，不并作品（关系网的「系列」栏）。
-@writesSyncKernelTable
 Future<ManualMediaLinkWrite> writeManualMediaLink(
   FushiDatabase db, {
   required MediaLinkEndpoint self,

@@ -54,7 +54,6 @@ VideoSourceScrapeGlobalConfig videoDiscoveryScrapeConfig(
 /// 组装一个本机执行的 [VideoAcquisitionService]。[locale] 是**说话那个人**的界面
 /// 语言（本机 = 本机语言；互联代办 = 手机的语言），AI 解析提示词按它写。端口装配
 /// 与无头服务端共用引擎的 [createHostVideoAcquisitionService]，这里只接本机偏好。
-@writesSyncKernelTable
 VideoAcquisitionService createAppVideoAcquisitionService({
   required AppModel appModel,
   required Future<ProviderBatchResult<VideoDiscoveryPage>> Function(
@@ -99,7 +98,6 @@ VideoAcquisitionService createAppVideoAcquisitionService({
 
 /// 互联 host 的 AI 助手：能力判断与首页入口同一组门（iOS 合规 / 浏览模块 / AI 指派 /
 /// 下载就绪 / 受管来源），缺什么回稳定短码；每场会话自建一份发现服务，会话结束即关。
-@writesSyncKernelTable
 VideoAcquisitionAssistantHost createVideoAcquisitionAssistantHost(
   AppModel appModel,
 ) => VideoAcquisitionAssistantHost(

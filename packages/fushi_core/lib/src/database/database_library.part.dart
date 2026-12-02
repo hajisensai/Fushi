@@ -158,7 +158,6 @@ mixin _FushiDbLibrary on _$FushiDatabase, _FushiDbTagsSync, _FushiDbMediaLinks {
   ///   该来源（必须是另一个视频来源，否则抛 [ArgumentError]，什么都不删）；
   /// - 否则 [disableVideoDownloadSubscriptions] 为 true 时停用这些订阅（FK 随后把
   ///   目标清空），免得它们每轮检查都报「目标来源不可用」。
-  @writesSyncKernelTable
   Future<int> deleteMediaSource(
     int id, {
     int? migrateVideoDownloadsTo,
@@ -852,7 +851,6 @@ mixin _FushiDbLibrary on _$FushiDatabase, _FushiDbTagsSync, _FushiDbMediaLinks {
 
   /// 绑定/清除合集的 AniList 系列 id（schema v45，字幕批量下载用）。[anilistId] 为 null
   /// 时清除绑定（回退合集名现解析）。
-  @writesSyncKernelTable
   Future<void> setMediaCollectionAnilistId(int id, int? anilistId) =>
       (update(mediaCollections)..where((t) => t.id.equals(id))).write(
         MediaCollectionsCompanion(anilistId: Value<int?>(anilistId)),
@@ -860,7 +858,6 @@ mixin _FushiDbLibrary on _$FushiDatabase, _FushiDbTagsSync, _FushiDbMediaLinks {
 
   /// 更新系列（合集）级音轨偏好（schema v52，恢复同系列音轨记忆）。[audioTrackId]
   /// 为 null 时清除（加载回退各集 per-book / libmpv 默认）。
-  @writesSyncKernelTable
   Future<void> updateMediaCollectionAudioTrackId(
     int id,
     String? audioTrackId,
@@ -870,7 +867,6 @@ mixin _FushiDbLibrary on _$FushiDatabase, _FushiDbTagsSync, _FushiDbMediaLinks {
 
   /// 更新系列（合集）级字幕调轴（音画延迟毫秒，schema v52，恢复同系列调轴记忆）。
   /// [delayMs] 为 null 时清除（加载回退各集 per-book / 0）。
-  @writesSyncKernelTable
   Future<void> updateMediaCollectionSubtitleDelayMs(int id, int? delayMs) =>
       (update(mediaCollections)..where((t) => t.id.equals(id))).write(
         MediaCollectionsCompanion(subtitleDelayMs: Value<int?>(delayMs)),
@@ -879,7 +875,6 @@ mixin _FushiDbLibrary on _$FushiDatabase, _FushiDbTagsSync, _FushiDbMediaLinks {
   /// 更新系列（合集）级**副字幕**独立调轴（毫秒，schema v86，TODO-2837，同系列
   /// 副轨调轴记忆）。[delayMs] 为 null 时清除（加载回退各集 per-book；两层都
   /// null = 副字幕跟随主字幕调轴）。
-  @writesSyncKernelTable
   Future<void> updateMediaCollectionSecondarySubtitleDelayMs(
     int id,
     int? delayMs,
@@ -890,7 +885,6 @@ mixin _FushiDbLibrary on _$FushiDatabase, _FushiDbTagsSync, _FushiDbMediaLinks {
   /// 更新系列（合集）级默认字幕语言代码（`ja` / `en` …，schema v91）。
   /// [language] 为 null 时清除（加载回退视频内容语言链 `resolveContentLanguage`，
   /// 绝不是 ja）。
-  @writesSyncKernelTable
   Future<void> updateMediaCollectionSubtitleLanguage(
     int id,
     String? language,
@@ -900,7 +894,6 @@ mixin _FushiDbLibrary on _$FushiDatabase, _FushiDbTagsSync, _FushiDbMediaLinks {
 
   /// 更新系列（合集）级偏好的字幕版本组键（`subtitle_version_groups.dart` 的
   /// 分组键，schema v89）。[releaseGroup] 为 null 时清除（加载走默认选轨）。
-  @writesSyncKernelTable
   Future<void> updateMediaCollectionSubtitleReleaseGroup(
     int id,
     String? releaseGroup,
@@ -919,7 +912,6 @@ mixin _FushiDbLibrary on _$FushiDatabase, _FushiDbTagsSync, _FushiDbMediaLinks {
   ///
   /// [createdAt]：建行时刻（毫秒）；null = 现在。同步落地「用户建的空合集」时传清单里的
   /// 建行时刻（BUG-5715），各端同一个值。
-  @writesSyncKernelTable
   Future<int> createMediaCollection(
     String name, {
     String collectionType = 'collection',
@@ -955,7 +947,6 @@ mixin _FushiDbLibrary on _$FushiDatabase, _FushiDbTagsSync, _FushiDbMediaLinks {
   /// 走类型化 update：drift 只在真改到行时才发 media_collections 变更通知；
   /// `customUpdate(updates: …)` 不论改没改都通知，已是 `user` 的合集每次加成员 /
   /// 手动排序都会白白排一轮合集同步。
-  @writesSyncKernelTable
   Future<void> _claimCollectionForUser(int id) =>
       (update(mediaCollections)..where(
             (t) =>
@@ -972,7 +963,6 @@ mixin _FushiDbLibrary on _$FushiDatabase, _FushiDbTagsSync, _FushiDbMediaLinks {
           );
 
   /// 写整理身份（同步应用端 / 整理器专用）：来源、分组键、别名原样落库。
-  @writesSyncKernelTable
   Future<void> setMediaCollectionOrganizeState(
     int id, {
     required CollectionOrigin origin,
@@ -989,7 +979,6 @@ mixin _FushiDbLibrary on _$FushiDatabase, _FushiDbTagsSync, _FushiDbMediaLinks {
   /// 合并时让目标合集吸收 [source] 的分组身份（spec §8.3）：源的键与别名并进目标
   /// 别名；目标还没有键时取两者里的规范键。必须在删源合集**之前**调——删除墓碑上
   /// 的键落在某个活合集的别名里，才不会被读成「用户拒绝」。
-  @writesSyncKernelTable
   Future<void> absorbOrganizeIdentity({
     required int targetId,
     required MediaCollectionRow source,
@@ -1037,7 +1026,6 @@ mixin _FushiDbLibrary on _$FushiDatabase, _FushiDbTagsSync, _FushiDbMediaLinks {
   /// 故改名事务 = 改 name + 旧 (oldName,type) 清墓碑后写哨兵（同 deleteMediaCollection，
   /// 让对端删掉旧名副本）+ 清新 (name,type) 哨兵墓碑（同 createMediaCollection，
   /// 让新名不被自己旧删除墓碑秒杀）。改成同名(no-op)或目标 id 不存在时不动墓碑。
-  @writesSyncKernelTable
   Future<void> renameMediaCollection(
     int id,
     String name, {
@@ -1114,14 +1102,12 @@ mixin _FushiDbLibrary on _$FushiDatabase, _FushiDbTagsSync, _FushiDbMediaLinks {
   });
 
   /// 改合集卡排序权重（拖拽重排后逐行回写）。
-  @writesSyncKernelTable
   Future<void> updateMediaCollectionSortOrder(int id, int sortOrder) =>
       (update(mediaCollections)..where((t) => t.id.equals(id))).write(
         MediaCollectionsCompanion(sortOrder: Value(sortOrder)),
       );
 
   /// 设/清自定义封面成员（null = 回到自动推导）。
-  @writesSyncKernelTable
   Future<void> updateMediaCollectionCover(int id, String? coverSource) =>
       (update(mediaCollections)..where((t) => t.id.equals(id))).write(
         MediaCollectionsCompanion(coverSource: Value(coverSource)),
@@ -1132,7 +1118,6 @@ mixin _FushiDbLibrary on _$FushiDatabase, _FushiDbTagsSync, _FushiDbMediaLinks {
   /// 与 [updateMediaCollectionCover] 是两回事：那个记「借哪个成员的封面」，这个记
   /// 合集自己那张图的绝对路径。null = 清掉、回落成员借用链。
   /// **只写 media_collections 一行**——不碰任何 [VideoBooks] 成员（BUG-1211）。
-  @writesSyncKernelTable
   Future<void> updateMediaCollectionCoverPath(int id, String? coverPath) =>
       (update(mediaCollections)..where((t) => t.id.equals(id))).write(
         MediaCollectionsCompanion(coverPath: Value(coverPath)),
@@ -1145,7 +1130,6 @@ mixin _FushiDbLibrary on _$FushiDatabase, _FushiDbTagsSync, _FushiDbMediaLinks {
   /// Bangumi 推送里静默变回公开，或者在库里突然露出来——其中 AniDB 拆分是刮削后台
   /// 自动做的，用户根本没表达过「公开」。取消只认用户在作品自己的隐私分级上改回去。
   /// 合集本身两样都没有时什么都不做；成员已有的不重写（不推进时钟）。
-  @writesSyncKernelTable
   Future<void> _carryCollectionPrivacyToMembers(
     int collectionId,
     Iterable<({String mediaType, String entryKey})> leaving,
@@ -1197,7 +1181,6 @@ mixin _FushiDbLibrary on _$FushiDatabase, _FushiDbTagsSync, _FushiDbMediaLinks {
   /// [userIntent]（默认 true）：用户删的整理器合集，删除哨兵记下它的分组键集合（主键 +
   /// 吸收过的别名）= 用户拒绝了这个分组，任何设备上的 AI 都不再建。自动路径（刮削拆分、
   /// 导入清理…）删合集不是用户表态，传 false 只写普通删除墓碑、不记键。
-  @writesSyncKernelTable
   Future<int> deleteMediaCollection(
     int id, {
     int? deletedAt,
@@ -1581,7 +1564,6 @@ mixin _FushiDbLibrary on _$FushiDatabase, _FushiDbTagsSync, _FushiDbMediaLinks {
   }
 
   /// 持久化合集专用书键映射。首次有效绑定是 canonical，不抢占其它存量书。
-  @writesSyncKernelTable
   Future<void> setCollectionBookAlias(
     String localUid,
     String remoteKey,
@@ -1619,7 +1601,6 @@ mixin _FushiDbLibrary on _$FushiDatabase, _FushiDbTagsSync, _FushiDbMediaLinks {
 
   /// 单本 EPUB 入库或建立别名后，把合集成员表与自定义封面来源中同一本书的 wire 透传键
   /// 升格成本机 `uid`；若同一合集已同时存在 `uid` 行则合并 `pinnedByUser` 并删冗余行。
-  @writesSyncKernelTable
   Future<int> _promoteEpubCollectionPassthroughInTx({
     required String uid,
     required Iterable<String> wireKeys,
@@ -1686,7 +1667,6 @@ mixin _FushiDbLibrary on _$FushiDatabase, _FushiDbTagsSync, _FushiDbMediaLinks {
   /// 在同一个合集内把若干指向 [targetUid] 的 EPUB 透传成员行合并到 `targetUid`：
   /// 目标不存在时继承最早透传行的 `sortIndex`，目标已存在时仅按或提升 `pinnedByUser`，
   /// 最后删掉冗余旧键行。
-  @writesSyncKernelTable
   Future<void> _mergeEpubCollectionPassthroughGroupInTx({
     required int collectionId,
     required String targetUid,
@@ -1752,7 +1732,6 @@ mixin _FushiDbLibrary on _$FushiDatabase, _FushiDbTagsSync, _FushiDbMediaLinks {
   /// 的滞留 EPUB 透传键（`book_key` / 别名 `remote_key` / 在线漫画远端键）升格为
   /// `uid` 并去重（`cover_source` 同理）。稳态时先做只读 SQL 检查，无滞留行直接返回
   /// `0`（不开写事务、不发 `tableUpdates`）。
-  @writesSyncKernelTable
   Future<int> reconcileEpubCollectionMemberKeys() async {
     final ({
       Map<({int collectionId, String targetUid}), List<MediaCollectionItemRow>>
@@ -2047,7 +2026,6 @@ mixin _FushiDbLibrary on _$FushiDatabase, _FushiDbTagsSync, _FushiDbMediaLinks {
   /// 记录认出，DAO 不解析整理记录的载荷）。AI 的移出不是用户否决，用户亲手再加入
   /// 这部作品就清掉它留下的成员墓碑、让集回到合集里。只清 `deletedAt <=` 上界的：
   /// 用户之后（加回又）亲手移出写下的新墓碑更晚，照常拦（BUG-5016 / BUG-5518）。
-  @writesSyncKernelTable
   Future<int?> adoptRemoteCollectionMember({
     required String name,
     required String collectionType,
@@ -2085,7 +2063,6 @@ mixin _FushiDbLibrary on _$FushiDatabase, _FushiDbTagsSync, _FushiDbMediaLinks {
   ///
   /// 返回真的改了库的条数（0 = 本轮无任何写入，调用方不必重载合集映射）。被墓碑
   /// 挡下的条目会进事务重新裁决（规则只有一份，差分不复刻墓碑判据），但不计数。
-  @writesSyncKernelTable
   Future<int> adoptRemoteCollectionMembers(
     Iterable<RemoteCollectionMemberAdoption> requests,
   ) async {
@@ -2163,7 +2140,6 @@ mixin _FushiDbLibrary on _$FushiDatabase, _FushiDbTagsSync, _FushiDbMediaLinks {
   ///
   /// `collectionId` 是单条入口的返回值；`wrote` = 本条真的改了库（清了合集删除
   /// 墓碑、建了合集、插了成员行或删了占位行），批量入口据此告诉调用方要不要重载。
-  @writesSyncKernelTable
   Future<({int? collectionId, bool wrote})>
   _adoptRemoteCollectionMemberInTransaction(
     RemoteCollectionMemberAdoption request,
@@ -2309,7 +2285,6 @@ mixin _FushiDbLibrary on _$FushiDatabase, _FushiDbTagsSync, _FushiDbMediaLinks {
   ///
   /// [userIntent]（默认 true）：用户加成员即接手整理器管着的合集（v124
   /// [_claimCollectionForUser]）。规则归组、AI 整理、同步、扫描等自动路径传 false。
-  @writesSyncKernelTable
   Future<void> addToCollection(
     int collectionId,
     MediaKind mediaType,
@@ -2331,7 +2306,6 @@ mixin _FushiDbLibrary on _$FushiDatabase, _FushiDbTagsSync, _FushiDbMediaLinks {
   /// 新插入的行为 0，已是 1 的行不改回 0。整理撤销「移出」传 `userIntent: false,
   /// pinnedByUser: true`（用户否决了这次移出，但不接手合集所有权）；合并 / 收敛把
   /// 成员搬家时传源行的值。
-  @writesSyncKernelTable
   Future<void> addToCollectionRaw(
     int collectionId,
     String mediaType,
@@ -2471,7 +2445,6 @@ mixin _FushiDbLibrary on _$FushiDatabase, _FushiDbTagsSync, _FushiDbMediaLinks {
   /// 一条集合查询选出全部缺口（稳态返回空集，可放在 `BookSeriesGrouper.groupAll`
   /// 这种热路径上），只对真缺的合集写。[srtUid] 给定时只处理这一本（导入 / 制作
   /// 落库后调用，须在 `srt_books` 行写好 `book_key` 之后）。返回实际补过行的合集 id。
-  @writesSyncKernelTable
   Future<List<int>> inheritPairedSrtCollections({
     String? srtUid,
   }) => transaction(() async {
@@ -2723,7 +2696,6 @@ mixin _FushiDbLibrary on _$FushiDatabase, _FushiDbTagsSync, _FushiDbMediaLinks {
   ///
   /// P5：本机已知种类的类型化入口；按成员**行值**移出（可能未知种类）走
   /// [removeFromCollectionRaw]。
-  @writesSyncKernelTable
   Future<void> removeFromCollection(
     int collectionId,
     MediaKind mediaType,
@@ -2744,7 +2716,6 @@ mixin _FushiDbLibrary on _$FushiDatabase, _FushiDbTagsSync, _FushiDbMediaLinks {
   /// `docs/specs/2026-10-20-ai-library-organize-design.md` §5.1）。移空自删沿用
   /// [removeFromCollectionRaw] 的语义（合集清单里 0 成员的活合集会被各端同步删掉，
   /// 本机单独保留空壳也留不住）。
-  @writesSyncKernelTable
   Future<CollectionAutoRemoveResult> removeFromCollectionAutomatically(
     int collectionId,
     String mediaType,
@@ -2771,7 +2742,6 @@ mixin _FushiDbLibrary on _$FushiDatabase, _FushiDbTagsSync, _FushiDbMediaLinks {
 
   /// [removeFromCollection] 的裸串版：详情页按现有成员行移出时，行值可能是对端
   /// 未来新增的未知种类——必须能原样移出，tryParse 丢弃会让该成员永远移不掉。
-  @writesSyncKernelTable
   Future<void> removeFromCollectionRaw(
     int collectionId,
     String mediaType,
@@ -2830,7 +2800,6 @@ mixin _FushiDbLibrary on _$FushiDatabase, _FushiDbTagsSync, _FushiDbMediaLinks {
   ///
   /// 顺带自愈：任何一次重排都把全表写成致密序，历史遗留的碰撞 sortIndex 就此消除。
   /// 合并规则（含并发移出/重复键的容错）见 [mergeCollectionOrder]。
-  @writesSyncKernelTable
   Future<void> reorderCollectionItems(
     int collectionId,
     List<CollectionMemberKey> ordered,
@@ -2841,14 +2810,12 @@ mixin _FushiDbLibrary on _$FushiDatabase, _FushiDbTagsSync, _FushiDbMediaLinks {
   /// 与 [reorderCollectionItems] 拥有相同的子集合并与致密 sortIndex 不变量，唯一
   /// 差别是不更新 `orderUpdatedAt`。来源扫描、迁移等确定性整理应走这里；交互式拖拽
   /// 仍必须走 [reorderCollectionItems]，让跨端 LWW 能识别真正的用户意图。
-  @writesSyncKernelTable
   Future<void> reorderCollectionItemsAutomatically(
     int collectionId,
     List<CollectionMemberKey> ordered,
   ) =>
       _reorderCollectionItems(collectionId, ordered, bumpOrderUpdatedAt: false);
 
-  @writesSyncKernelTable
   Future<void> _reorderCollectionItems(
     int collectionId,
     List<CollectionMemberKey> ordered, {
@@ -2885,7 +2852,6 @@ mixin _FushiDbLibrary on _$FushiDatabase, _FushiDbTagsSync, _FushiDbMediaLinks {
   /// 把 [order]（须是该合集**全表**成员的新顺序）落成致密 `sortIndex = 0..n-1`。
   /// 合集成员序的唯一写入口：手动 / 自动重排与配对有声书继承合集
   /// （[inheritPairedSrtCollections]）共用，不变量只在这一处。调用方负责事务。
-  @writesSyncKernelTable
   Future<void> _writeDenseCollectionOrder(
     int collectionId,
     List<CollectionMemberKey> order,
@@ -2906,7 +2872,6 @@ mixin _FushiDbLibrary on _$FushiDatabase, _FushiDbTagsSync, _FushiDbMediaLinks {
 
   /// 删条目时清其全部合集引用（逻辑外键无 DB cascade，删书路径主动调用）；被清空的
   /// 合集随之删除。
-  @writesSyncKernelTable
   Future<void> removeEntryFromAllCollections(
     MediaKind mediaType,
     String entryKey,
@@ -2915,7 +2880,6 @@ mixin _FushiDbLibrary on _$FushiDatabase, _FushiDbTagsSync, _FushiDbMediaLinks {
   /// [removeEntryFromAllCollections] 的批量版（BUG-2754：批量删视频一次清完，
   /// 不再每条一个事务）。语义逐条等价：先删这些条目的全部成员行，再把因此变空
   /// 的合集连同其标签映射删掉。`IN (...)` 按块走，避开 999 绑定变量上限。
-  @writesSyncKernelTable
   Future<void> removeEntriesFromAllCollections(
     MediaKind mediaType,
     Iterable<String> entryKeys,
@@ -3012,7 +2976,6 @@ mixin _FushiDbLibrary on _$FushiDatabase, _FushiDbTagsSync, _FushiDbMediaLinks {
   /// 删掉该自然键的**合集级**删除墓碑（空哨兵行）＝撤销「用户删了这个合集」。
   /// 只供用户显式重建 / 显式加入的入口用（[createMediaCollection]、
   /// [adoptRemoteCollectionMember] 的 `userIntent`）；成员墓碑不动。
-  @writesSyncKernelTable
   Future<int> _clearCollectionDeletionTombstone(
     String name,
     String collectionType,
@@ -3027,7 +2990,6 @@ mixin _FushiDbLibrary on _$FushiDatabase, _FushiDbTagsSync, _FushiDbMediaLinks {
           .go();
 
   /// upsert 一条墓碑（重复移出刷新 deletedAt，单行 LWW）。
-  @writesSyncKernelTable
   Future<void> upsertCollectionMemberTombstone({
     required String collectionName,
     required String collectionType,
@@ -3052,7 +3014,6 @@ mixin _FushiDbLibrary on _$FushiDatabase, _FushiDbTagsSync, _FushiDbMediaLinks {
   );
 
   /// 删一条成员墓碑（重新加入清墓碑；不存在 no-op）。
-  @writesSyncKernelTable
   Future<void> deleteCollectionMemberTombstone({
     required String collectionName,
     required String collectionType,
@@ -3070,7 +3031,6 @@ mixin _FushiDbLibrary on _$FushiDatabase, _FushiDbTagsSync, _FushiDbMediaLinks {
 
   /// 同步应用端专用：把某合集自然键下的全部墓碑行整体替换成 [rows]（本地墓碑
   /// 镜像合并后清单；是否含合集级哨兵行由 rows 决定）。事务内先删后插，幂等。
-  @writesSyncKernelTable
   Future<void> replaceCollectionTombstonesFor(
     String collectionName,
     String collectionType,
@@ -3089,7 +3049,6 @@ mixin _FushiDbLibrary on _$FushiDatabase, _FushiDbTagsSync, _FushiDbMediaLinks {
 
   /// 同步应用端专用：orderUpdatedAt 镜像成清单里的值（不是 now——同步应用不是
   /// 人为改序，写 now 会让两端时间戳互相追赶、掩盖真正的手动序 LWW）。
-  @writesSyncKernelTable
   Future<void> setCollectionOrderUpdatedAt(int id, int orderUpdatedAtMs) =>
       (update(mediaCollections)..where((t) => t.id.equals(id))).write(
         MediaCollectionsCompanion(orderUpdatedAt: Value(orderUpdatedAtMs)),
@@ -3100,7 +3059,6 @@ mixin _FushiDbLibrary on _$FushiDatabase, _FushiDbTagsSync, _FushiDbMediaLinks {
   ///
   /// [pinnedByUser]（v159）与本机已有值取或：清单说了 1 就升到 1，清单没说（0 /
   /// 旧对端缺字段）不把本机的 1 改回 0。
-  @writesSyncKernelTable
   Future<void> upsertCollectionItemAt(
     int collectionId,
     String mediaType,
@@ -3125,7 +3083,6 @@ mixin _FushiDbLibrary on _$FushiDatabase, _FushiDbTagsSync, _FushiDbMediaLinks {
 
   /// 同步应用端专用：删一条成员行（不写墓碑、不触发移空自删——空壳收尾由同步
   /// 应用端按合并后清单统一决定）。
-  @writesSyncKernelTable
   Future<void> deleteCollectionItemRaw(
     int collectionId,
     String mediaType,
@@ -3142,7 +3099,6 @@ mixin _FushiDbLibrary on _$FushiDatabase, _FushiDbTagsSync, _FushiDbMediaLinks {
   /// 同步应用端专用：原样删除合集行 + 其全部成员引用行，**不写任何墓碑**——
   /// 墓碑状态由同步应用端按合并后清单镜像（对比用户路径
   /// [deleteMediaCollection] 会写 now 时间戳的合集级墓碑）。
-  @writesSyncKernelTable
   Future<void> deleteMediaCollectionRaw(int id) => transaction(() async {
     await _carryCollectionPrivacyToMembers(
       id,
@@ -3167,7 +3123,6 @@ mixin _FushiDbLibrary on _$FushiDatabase, _FushiDbTagsSync, _FushiDbMediaLinks {
   /// 该合集的连接本来就不发出、对端发来也跳过（`media_link_sync.dart`）；同名合集
   /// 以后再出现，对端的连接会照常同步回来。整理器撤销要还原的连接由
   /// [FushiDatabase.captureMediaCollectionSnapshot] 在删之前记下。返回删掉的合集行数。
-  @writesSyncKernelTable
   Future<int> _dropMediaCollectionRow(int id) async {
     final String key = collectionTagEntryKey(id);
     await deleteTagAssignmentsForHost(TagHostKind.collection, key);
@@ -3267,7 +3222,6 @@ mixin _FushiDbLibrary on _$FushiDatabase, _FushiDbTagsSync, _FushiDbMediaLinks {
   /// actually removed (0 when [uid] matched no row) so batch deletion can count
   /// only genuine deletions instead of optimistically assuming success
   /// (BUG-439).
-  @writesSyncKernelTable
   Future<int> deleteSrtBookByUid(String uid) => transaction(() async {
     await (delete(audioCues)..where((t) => t.bookKey.equals(uid))).go();
     // TODO-616：同事务清 shelf_entry（mediaType='srt'、entryKey=uid）。

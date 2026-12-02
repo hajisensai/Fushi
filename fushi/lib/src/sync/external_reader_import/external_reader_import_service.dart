@@ -133,7 +133,6 @@ class ExternalReaderImportService {
 
   /// 逐本顺序导入（EPUB 解析会把整本读进内存，并发只会叠加峰值）。
   /// [isCancelled] 在书与书之间检查；已导入的不回滚。
-  @writesSyncKernelTable
   Future<ExternalReaderImportReport> run(
     ExternalReaderBackup backup, {
     ExternalReaderImportProgress? onProgress,
@@ -191,7 +190,6 @@ class ExternalReaderImportService {
     return report;
   }
 
-  @writesSyncKernelTable
   Future<void> _importOne({
     required ExternalReaderBackup backup,
     required ExternalReaderBook book,
@@ -254,7 +252,6 @@ class ExternalReaderImportService {
     return null;
   }
 
-  @writesSyncKernelTable
   Future<String?> _importEpub({
     required ExternalReaderBackup backup,
     required ExternalReaderBook book,

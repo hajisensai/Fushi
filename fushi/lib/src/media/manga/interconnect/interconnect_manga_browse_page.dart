@@ -1,6 +1,5 @@
 import 'dart:async';
 
-import 'package:fushi_core/fushi_core.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_feedback.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
@@ -61,7 +60,6 @@ class _InterconnectMangaBrowsePageState
   Object? _error;
 
   @override
-  @writesSyncKernelTable
   void initState() {
     super.initState();
     unawaited(_load());
@@ -74,7 +72,6 @@ class _InterconnectMangaBrowsePageState
     super.dispose();
   }
 
-  @writesSyncKernelTable
   Future<void> _load() async {
     setState(() {
       _loading = true;
@@ -140,7 +137,6 @@ class _InterconnectMangaBrowsePageState
   }
 
   @override
-  @writesSyncKernelTable
   Widget build(BuildContext context) => FushiPageScaffold(
     title: t.audio_source_fushi_interconnect,
     automaticallyImplyLeading: false,
@@ -169,7 +165,6 @@ class _InterconnectMangaBrowsePageState
     body: _buildResults(),
   );
 
-  @writesSyncKernelTable
   Widget _buildResults() {
     // 页头浮在正文上（FushiPageScaffold 默认 extendBodyBehindHeader）：不滚动的
     // 加载 / 错误 / 空态整体让开页头，网格把让位加进顶部内边距。

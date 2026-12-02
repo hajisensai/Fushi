@@ -97,7 +97,6 @@ class AudiobookCommands extends CliModule {
   String get usage => kAudiobookUsage;
 
   @override
-  @writesSyncKernelTable
   Future<int> run(String name, ArgResults command, CliContext ctx) async {
     final ArgResults? leaf = command.command;
     if (leaf == null) {

@@ -8,7 +8,7 @@
   - 视频元数据作品：`packages/fushi_engine/lib/sync/video_metadata_work_target.dart:150`；
   - 在线源条目 / 流媒体视频的「删除 vs 加入」：`fushi/lib/src/sync/online_library_items.dart:249`、`fushi/lib/src/sync/sync_orchestrator/stream_videos.part.dart:186`；
   - 外部阅读器导入：`fushi/lib/src/sync/external_reader_import/external_reader_import_service.dart:332` / `:412`、`hoshi_stat_segments.dart:166`（单向导入，影响较小，一起收）。
-  （「备份合并引擎不碰内核表」原是 `fushi/test/sync/backup_merge_kernel_test.dart` 里读源码文本的守卫，挡不住 `+` 拼接、插值表名、别名变量；B7 第 2 次返修已换成 fushi_lints 规则 `fushi_backup_merge_kernel_tables`（`packages/fushi_lints/lib/src/rules/backup_merge_kernel_tables.dart`：字符串常量求值后查表名、按静态类型认 drift 表对象 / Companion 与 `FushiDatabase` 接收者），引擎挪进 `fushi/lib/src/sync/backup_merge/` 作为规则作用域。本条不再管它。）
+  （「备份合并引擎不碰内核表」原是 `fushi/test/sync/backup_merge_kernel_test.dart` 里读源码文本的守卫，挡不住 `+` 拼接、插值表名、别名变量；B7 第 2 次返修换成 fushi_lints 规则按写法追，2026-12-02 收口时改成结构：引擎只拿门面 `fushi/lib/src/sync/backup_merge_target.dart`（`BackupMergeTarget` / `BackupMergeSource`），内核表只经门面上的落地函数写，规则 `fushi_backup_merge_database_handle` 只守引擎里没有数据库句柄。本条不再管它。）
 - **[ ] ① 未修复** — **拍板（用户授权集成方 2026-12-02 代拍）：选 (a)**，在紧随 PR #4747 的独立 PR 里做完并关闭本条（实例横跨 fushi_engine / fushi_core / fushi 三个包约 20 处 wire / DB 边界，单独一批做、单独验证）。原两个候选：(a) 把同步戳做成值类型（`extension type SyncStamp(int)`，只暴露 `compareTo` / `newerThan`（内部走 `compareSyncStamps`）与 `landed()`，不暴露 `>` / `>=`），wire / DB 编解码处转换，裸比较写不出来；(b) fushi_lints 加规则：作用域 `packages/fushi_engine/lib/sync/`、`packages/fushi_core/lib/src/database/`、`fushi/lib/src/sync/`，两侧都是 `int` 且至少一侧是 `*At` 字段 / 变量的关系比较报红，存量按文件登记账本后逐个迁走。
 - **[ ] ② 未加自动化测试** — 随①：每个迁走的实例补「对端毒戳 / 本机已存毒戳」两例（参照 `fushi/test/sync/manifest_primitive_poison_stamp_test.dart`）。
 - **备注**：B7 已修的实例见 PR #4747；本条只管剩下的与机制。

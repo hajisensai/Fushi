@@ -49,7 +49,6 @@ import 'package:fushi/src/utils/components/shelf_card_widgets.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
 import 'package:fushi/src/utils/misc/show_app_dialog.dart';
 import 'package:fushi_audio/fushi_audio.dart';
-import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/audiobook/audiobookshelf/audiobookshelf_api.dart';
 import 'package:fushi_engine/media/audiobook/audiobookshelf/audiobookshelf_models.dart';
 import 'package:fushi_engine/media/audiobook/audiobookshelf/audiobookshelf_subtitle_match.dart'
@@ -130,7 +129,6 @@ class _AudiobookshelfItemPageState
   }
 
   /// 单集菜单（长按 / 右键）：标记已听完 / 未听完，或「这一集及更早的」一起标。
-  @writesSyncKernelTable
   Future<void> _showEpisodeMenu(
     List<AudiobookshelfEpisode> episodes,
     int index,
@@ -203,7 +201,6 @@ class _AudiobookshelfItemPageState
   /// `userConfiguredServersAvailable` 而不是下载中心的 `downloads` 门（2026-10-27 用户
   /// 拍板 iOS 也保留；iOS 上 ABS 源照常登记进发现源注册表，队列解析得到它）。
   /// 令牌在队列真正开跑时才取（见 [AudiobookshelfDiscoverySource]）。
-  @writesSyncKernelTable
   Future<void> _download({AudiobookshelfEpisode? episode}) async {
     showDownloadStartNotices(
       await startDiscoveryItemDownload(
@@ -238,7 +235,6 @@ class _AudiobookshelfItemPageState
   /// 下载的行内状态（排队 / 下载中 / 完成 / 失败 + 重试）：下载页的任务列表在 iOS
   /// 上不存在（浏览模块不装配），所以进度必须就地可见；其它平台同样显示。
   /// 直接监听同一条 `discoveryDownloadQueue`，不另存状态。
-  @writesSyncKernelTable
   Widget _downloadStatus(
     AudiobookshelfEpisode? episode, {
     required WidgetBuilder idle,
@@ -267,7 +263,6 @@ class _AudiobookshelfItemPageState
   );
 
   /// 流式播放 [episode]（null = 有声书条目本身）。
-  @writesSyncKernelTable
   Future<void> _stream(
     AudiobookshelfItemDetail detail, {
     AudiobookshelfEpisode? episode,
@@ -331,7 +326,6 @@ class _AudiobookshelfItemPageState
     }
   }
 
-  @writesSyncKernelTable
   Future<SrtBook?> _create(
     AudiobookshelfStreamService service,
     AudiobookshelfItemDetail detail,
@@ -387,7 +381,6 @@ class _AudiobookshelfItemPageState
   );
 
   @override
-  @writesSyncKernelTable
   Widget build(BuildContext context) {
     if (shellRedesignActive(context)) {
       // 重设计外壳：海报面板版式（与漫画 / 视频作品详情同一套，见
@@ -414,7 +407,6 @@ class _AudiobookshelfItemPageState
     );
   }
 
-  @writesSyncKernelTable
   Widget _buildBody(BuildContext context) {
     final double top = MediaQuery.paddingOf(context).top;
     return FutureBuilder<AudiobookshelfItemDetail>(
@@ -454,7 +446,6 @@ class _AudiobookshelfItemPageState
     );
   }
 
-  @writesSyncKernelTable
   Widget _content(
     BuildContext context,
     AudiobookshelfItemDetail detail,
@@ -601,7 +592,6 @@ class _AudiobookshelfItemPageState
   }
 
   /// 播客单集列表（两种版式共用）。
-  @writesSyncKernelTable
   Widget _episodeSliver(
     BuildContext context,
     AudiobookshelfItemDetail detail,
@@ -652,7 +642,6 @@ class _AudiobookshelfItemPageState
   /// 封面 / 作者 / 旁白 / 系列 / 收听进度，同一组「流式播放 / 下载 / 标记已听完」），
   /// 只换视觉。Audiobookshelf 没有横版背景图，背景带拿封面重模糊垫底。播客与没有
   /// 音频的条目没有条目级动作（单集在下面的列表里），主按钮位留空。
-  @writesSyncKernelTable
   Widget _posterHero(
     AudiobookshelfItemDetail detail, {
     required bool hasAudio,

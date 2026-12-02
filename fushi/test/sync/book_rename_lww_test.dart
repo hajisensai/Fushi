@@ -6,6 +6,7 @@ import 'package:fushi/src/media/media_source.dart';
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 import 'package:fushi_engine/sync/local_library_host_service.dart';
 import 'package:fushi/src/sync/backup_merge/backup_merge_engine.dart';
+import 'package:fushi/src/sync/backup_merge_target.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 import 'package:fushi/src/sync/interconnect_sync_backend.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
@@ -339,7 +340,7 @@ void main() {
         .join(srcDir.path, 'fushi.db')
         .replaceAll(r'\', '/');
     await target.customStatement("ATTACH DATABASE '$srcDbPath' AS mergesrc");
-    await BackupMergeEngine(target).merge();
+    await BackupMergeEngine(BackupMergeTarget(target)).merge();
     await target.customStatement('DETACH DATABASE mergesrc');
 
     final Map<String, String> prefs = await target.getAllPrefs();

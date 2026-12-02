@@ -1,4 +1,3 @@
-import 'package:fushi_core/fushi_core.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fushi/src/models/module_registry.dart';
@@ -35,7 +34,6 @@ class MangaOcrSettingsPage extends ConsumerWidget {
   }
 
   @override
-  @writesSyncKernelTable
   Widget build(BuildContext context, WidgetRef ref) {
     final AppModel appModel = ref.watch(appProvider);
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);

@@ -502,7 +502,6 @@ class _MediaCollectionGridDetailPageState
   /// 「存为手动顺序」（原一键整理，排序交互重设计层次 B2）：把当前视图排序写穿
   /// sortIndex（`reorderCollectionItems`），库页合集行同源立即同序。阅读时间排序
   /// 没有对应的一键整理比较器，按页内视图序落盘。
-  @writesSyncKernelTable
   Future<void> _saveViewOrder(List<CollectionMemberEntry> arranged) async {
     // 用 switch 表达式在声明处取值，不在 switch 语句里给推迟赋值的 final 赋值再让
     // setState 闭包捕获（Dart 3.14.0 AOT 对该形状有 dart-lang/sdk#64917 崩溃，
@@ -536,7 +535,6 @@ class _MediaCollectionGridDetailPageState
 
   /// 「AI 排序」：卷号判不出的卷（汉字卷号 / 上下卷 / 外传）交 AI 定位后整表落盘；
   /// 落了盘即切到手动序展示（偏好已由 [runDetailAiSort] 写成 manual）。
-  @writesSyncKernelTable
   Future<void> _sortWithAi(AiSettingsSource settings) async {
     final bool persisted = await runDetailAiSort(
       settings: settings,
@@ -547,7 +545,6 @@ class _MediaCollectionGridDetailPageState
     await _reload();
   }
 
-  @writesSyncKernelTable
   Future<void> _delete() async {
     // 仅当调用方注入了删本体回调、且合集当前有成员时，才给用户「连同书一起删」
     // 勾选行；否则退回纯解链删除。确认框统一走 [confirmDetailCollectionDelete]。
@@ -581,7 +578,6 @@ class _MediaCollectionGridDetailPageState
     Navigator.of(context).maybePop();
   }
 
-  @writesSyncKernelTable
   Future<void> _removeMember(MediaCollectionItemRow row) async {
     // 按成员行值移出（行值可能是对端未知种类）→ raw 版，保证移得掉。
     await widget.database.removeFromCollectionRaw(
@@ -610,7 +606,6 @@ class _MediaCollectionGridDetailPageState
   /// 阅读时间排序下与 [_rows] 的手动序不同）。先在显示序上应用 removeAt/insert，
   /// 再用共享的 [mergeCollectionOrder] **保序合并**回 [_rows] 全表：可见槽按新
   /// 显示序依次填入、孤儿行（当前不可见）留在原下标；随后切到手动序展示。
-  @writesSyncKernelTable
   Future<void> _onReorder(
     List<CollectionMemberEntry> arranged,
     int from,
@@ -650,7 +645,6 @@ class _MediaCollectionGridDetailPageState
   /// 派发期间 [activeContextMenuAnchor] 非空）在指针处弹右键菜单，长按 / ⋯ /
   /// 键盘手柄弹抽屉或对话框。调用方的共享菜单（[MediaCollectionGridDetailPage.onShowMemberMenu]）
   /// 必须在第一个 await 之前弹出，才读得到锚点。
-  @writesSyncKernelTable
   Future<void> _showMemberMenu(
     MediaCollectionItemRow row,
     Offset globalPosition,
@@ -759,7 +753,6 @@ class _MediaCollectionGridDetailPageState
     _selected.clear();
   });
 
-  @writesSyncKernelTable
   Future<void> _batchRemove() async {
     final List<MediaCollectionItemRow> rows = _selectedRows;
     if (rows.isEmpty || !await confirmDetailRemoveMember() || !mounted) return;
@@ -814,7 +807,6 @@ class _MediaCollectionGridDetailPageState
     );
   }
 
-  @writesSyncKernelTable
   Future<void> _batchMove() async {
     final List<MediaCollectionItemRow> rows = _selectedRows;
     if (rows.isEmpty) return;
@@ -860,7 +852,6 @@ class _MediaCollectionGridDetailPageState
   final FushiHeaderOverflowFit _appBarActionsFit = FushiHeaderOverflowFit();
 
   /// [availableWidth] 是这条 AppBar 实际拿到的约束宽（由 [LayoutBuilder] 下发）。
-  @writesSyncKernelTable
   PreferredSizeWidget _buildAppBar(
     double availableWidth,
     List<CollectionMemberEntry> arranged,
@@ -930,7 +921,6 @@ class _MediaCollectionGridDetailPageState
       false;
 
   @override
-  @writesSyncKernelTable
   Widget build(BuildContext context) {
     final Map<String, Widget> cards = <String, Widget>{};
     final List<CollectionMemberEntry> entries = <CollectionMemberEntry>[];
@@ -1073,7 +1063,6 @@ class _MediaCollectionGridDetailPageState
 
   /// 重设计外壳页头右侧的合集管理动作（与原 AppBar 同一组、同一 tooltip 与回调）：
   /// 裸图标，不装胶囊底。「编辑标签」只在 hero 一处（见 [_buildAppBar]）。
-  @writesSyncKernelTable
   List<Widget> _headerActions(List<CollectionMemberEntry> arranged) {
     return <Widget>[
       FushiIconButton(
@@ -1181,7 +1170,6 @@ class _MediaCollectionGridDetailPageState
     return cover == null ? null : fushiCoverImageOf(cover);
   }
 
-  @writesSyncKernelTable
   Widget _buildScroll(
     List<CollectionMemberEntry> entries,
     List<CollectionMemberEntry> arranged,
@@ -1710,7 +1698,6 @@ class _MediaCollectionGridDetailPageState
   /// [_MemberGridTile]（轻点打开 / 长按菜单 / 右键 / 多选勾选），卡片包
   /// [FushiCoverBlockScope] 由调用方的成员卡自己换成色块视觉；桌面直拖重排经
   /// [LibraryDragReorderScope]，与库页色块布局同一套。
-  @writesSyncKernelTable
   Widget _buildBlockGrid({
     required double hPad,
     required double bleed,
@@ -1754,7 +1741,6 @@ class _MediaCollectionGridDetailPageState
   }
 
   /// 普通封面网格成员墙（封面网格布局，或窄屏分段的下段）。
-  @writesSyncKernelTable
   Widget _buildPlainGrid({
     required double hPad,
     required List<CollectionMemberEntry> arranged,
@@ -1817,7 +1803,6 @@ class _MediaCollectionGridDetailPageState
   }
 
   /// 成员区工具条：搜索 · 筛选 · 排序 · 网格 / 列表 · 多选。
-  @writesSyncKernelTable
   Widget _buildToolbar(
     List<CollectionMemberEntry> arranged,
     List<CollectionMemberEntry> entries,
@@ -1895,7 +1880,6 @@ class _MediaCollectionGridDetailPageState
     );
   }
 
-  @writesSyncKernelTable
   Widget _buildSortMenu(List<CollectionMemberEntry> arranged) {
     String label(CollectionMemberSort s) => switch (s) {
       CollectionMemberSort.manual => t.collection_detail_sort_manual,
@@ -2029,7 +2013,6 @@ class _MediaCollectionGridDetailPageState
   /// 多选底部浮动操作栏（M3E floating toolbar；spring 从底部进出）。Apple 走
   /// iOS 编辑态的玻璃底栏 [BatchActionBar]（「已选 n 项」+ 全选 / 反选 + 动作
   /// 字形），退出编辑仍由工具栏的选择开关 / 返回键负责。
-  @writesSyncKernelTable
   Widget _buildSelectionBar(List<CollectionMemberEntry> arranged) {
     if (isGlassDesign(context)) return _buildAppleSelectionBar(arranged);
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
@@ -2140,7 +2123,6 @@ class _MediaCollectionGridDetailPageState
 
   /// Apple 多选底栏：[BatchActionBar] 玻璃胶囊；全选 / 反选以当前筛选后可见的
   /// [arranged] 为域（被筛掉的成员不受影响），动作与 M3E 工具栏同 key 同语义。
-  @writesSyncKernelTable
   Widget _buildAppleSelectionBar(List<CollectionMemberEntry> arranged) {
     final bool hasSelection = _selected.isNotEmpty;
     return Positioned(

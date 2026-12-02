@@ -80,7 +80,6 @@ class AudiobookSourceTally {
 ///
 /// [files] 是本轮列目录（已滤掉系统 / 垃圾条目）得到的文件路径；[onBegin] 在划完书、
 /// 导入开始前调一次（总数 = 划出的书数），[onItem] 在每本开始前调。
-@writesSyncKernelTable
 Future<AudiobookSourceTally> importAudiobookSource({
   required FushiDatabase db,
   required SourceLibraryRow source,
@@ -182,7 +181,6 @@ Future<AudiobookSourceTally> importAudiobookSource({
 }
 
 /// 导入一本有声书，返回正文 bookKey；没导入（只有音频 / 同名书已在库）返回 null 并记数。
-@writesSyncKernelTable
 Future<String?> _importAudiobookFolder(
   FushiDatabase db,
   AudiobookFolder folder,
@@ -293,7 +291,6 @@ Future<String?> _importAudiobookFolder(
 /// 目录里的字幕被删掉时保留库里那份已导入的副本、只跟音频——删字幕不该把一本能读
 /// 的书变哑。目录换了形态（独立字幕书的目录里新放了 EPUB）不转换：只按新清单更新
 /// 音频 / 字幕，EPUB 忽略。
-@writesSyncKernelTable
 Future<bool> _refreshAudiobookFolder(
   FushiDatabase db,
   String rootPath,
@@ -406,7 +403,6 @@ Future<bool> _sameFileBytes(String source, String copy) async {
   return true;
 }
 
-@writesSyncKernelTable
 Future<void> _rollBackBook(FushiDatabase db, String bookKey) async {
   final EpubBookRow? row = await db.getEpubBook(bookKey);
   await db.deleteEpubBook(bookKey);
@@ -422,7 +418,6 @@ Future<void> _rollBackBook(FushiDatabase db, String bookKey) async {
 /// 引用导入，留在来源根原处，不碰）。扫描对账与「移除并清理」共用。
 ///
 /// [foundRelPaths] 由调用方按与扫描同一份列目录 + [planAudiobookFolders] 给出。
-@writesSyncKernelTable
 Future<LibraryPruneReport> pruneAudiobookSourceRows({
   required FushiDatabase db,
   required int sourceId,

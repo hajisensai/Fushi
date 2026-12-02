@@ -60,7 +60,6 @@ typedef CollectionAddNotifier = void Function(String message);
 ///
 /// 故本函数**永不抛出**：任何失败都归到 [CollectionAddOutcome.failed] 并给出
 /// 明确提示。调用方只需按返回值决定要不要刷新 + 报成功。
-@writesSyncKernelTable
 Future<CollectionAddOutcome> addMediaRefToCollection({
   required FushiDatabase database,
   required int collectionId,

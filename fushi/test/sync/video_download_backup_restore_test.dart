@@ -5,6 +5,7 @@ import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/sync/backup_merge/backup_merge_engine.dart';
+import 'package:fushi/src/sync/backup_merge_target.dart';
 import 'package:fushi/src/sync/backup_service.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
@@ -383,7 +384,7 @@ void main() {
           .replaceAll(r'\', '/')
           .replaceAll("'", "''");
       await target.customStatement("ATTACH DATABASE '$safePath' AS mergesrc");
-      await BackupMergeEngine(target).merge();
+      await BackupMergeEngine(BackupMergeTarget(target)).merge();
 
       for (final String table in mergeSkippedDeviceLocalTableNames()) {
         if (!table.startsWith('video_download_')) continue;

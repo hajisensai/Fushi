@@ -12,30 +12,25 @@ class _MangaCompanionReader implements MangaCompanionReader {
   MangaCompanionReadState? readState() => _state._companionReadState();
 
   @override
-  @writesSyncKernelTable
   void previousPage() => _state._executeReaderInputAction(
     MangaReaderInputAction.previous,
     source: _MangaReaderInputSource.remote,
   );
 
   @override
-  @writesSyncKernelTable
   void nextPage() => _state._executeReaderInputAction(
     MangaReaderInputAction.next,
     source: _MangaReaderInputSource.remote,
   );
 
   @override
-  @writesSyncKernelTable
   void previousChapter() =>
       unawaited(_state._goToAdjacentChapter(forward: false));
 
   @override
-  @writesSyncKernelTable
   void nextChapter() => unawaited(_state._goToAdjacentChapter(forward: true));
 
   @override
-  @writesSyncKernelTable
   void goToChapter(int index) => unawaited(_state._companionGoToChapter(index));
 
   @override
@@ -155,14 +150,12 @@ extension _MangaCompanion on _MangaFushiPageState {
   }
 
   /// 伴屏点章（fire-and-forget）：一次导航边界（[guardMangaChapterNavigation]）。
-  @writesSyncKernelTable
   Future<void> _companionGoToChapter(int index) => guardMangaChapterNavigation(
     'companionGoToChapter',
     () => _companionGoToChapterUnguarded(index),
     mounted: () => mounted,
   );
 
-  @writesSyncKernelTable
   Future<void> _companionGoToChapterUnguarded(int index) async {
     final OnlineMangaLibraryEntry? entry = _shelfEntry;
     if (!mounted ||

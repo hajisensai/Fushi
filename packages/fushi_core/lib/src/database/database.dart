@@ -40,7 +40,6 @@ import 'pref_codec.dart';
 import 'sql_functions.dart';
 import 'sqlite_busy_timeout.dart';
 import 'source_library_kind.dart';
-import 'sync_kernel_write.dart';
 import 'sync_stamp.dart';
 import 'sync_tombstone_kind.dart';
 import 'tables.dart';
@@ -1469,7 +1468,6 @@ class FushiDatabase extends _$FushiDatabase
   /// `collection_member_tombstones.published_at`、`bookmarks.char_offset` /
   /// `chapter_key`、内置浏览器五张表。两条并行迁移史争用 v125–v131，onUpgrade
   /// 对 `from < 132` 的库一律调它（见 onUpgrade 里该段的说明）。
-  @writesSyncKernelTable
   Future<void> _ensureV125ToV128Artifacts(Migrator m) async {
     {
       // v125（SRS 写入路径读放大）：idx_srs_field_edits_profile_register（同步冲突角标的
@@ -1569,7 +1567,6 @@ class FushiDatabase extends _$FushiDatabase
   /// v97：把 v52 / v57 / v87 / v88 四级台阶里「加列 / 改列名」的幂等语句重放一次，
   /// 补齐漂移库（版本号先于这些台阶被写高的库）。每条都先查 `_columnExists`，
   /// 正常库全部 no-op。语句与原台阶逐字相同，避免两处定义出现分叉。
-  @writesSyncKernelTable
   Future<void> _replayColumnStepsForDriftedSchema(Migrator m) async {
     // v52：合集级音轨 / 调轴记忆。
     if (await _tableExists('media_collections')) {
@@ -1645,7 +1642,6 @@ class FushiDatabase extends _$FushiDatabase
   }
 
   @override
-  @writesSyncKernelTable
   MigrationStrategy get migration => MigrationStrategy(
     onUpgrade: (m, from, to) async {
       if (from > to) {

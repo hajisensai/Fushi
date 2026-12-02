@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:drift/drift.dart' hide isNull, isNotNull;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/sync/backup_merge/backup_merge_engine.dart';
+import 'package:fushi/src/sync/backup_merge_target.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/sync/collection_manifest.dart';
 import 'package:fushi_engine/sync/collection_sync_engine.dart';
@@ -104,7 +105,10 @@ void main() {
     await t.customStatement(
       "ATTACH DATABASE '${src.replaceAll(r'\', '/')}' AS mergesrc",
     );
-    await BackupMergeEngine(t, fillMissingOnly: fillMissingOnly).merge();
+    await BackupMergeEngine(
+      BackupMergeTarget(t),
+      fillMissingOnly: fillMissingOnly,
+    ).merge();
     await t.customStatement('DETACH DATABASE mergesrc');
   }
 

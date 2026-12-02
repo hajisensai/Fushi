@@ -22,7 +22,6 @@ extension _SyncOrchestratorStreamVideos on SyncOrchestrator {
   /// （两端行已对齐）这里不再碰 DB，视频进度 sweep 的 SQL 条数保持常数。
   ///
   /// 整段错误进 [report] 不中断 sweep；失败时返回 [hostList]，进度照旧按它同步。
-  @writesSyncKernelTable
   Future<({List<RemoteVideoInfo> hostList, bool pulled})>
   _reconcileStreamVideosLive(
     SyncRunReport report,
@@ -156,7 +155,6 @@ extension _SyncOrchestratorStreamVideos on SyncOrchestrator {
 
   /// 把 host 新有、本机没有的流媒体书落到本机（见扩展注释的基线语义）。[since] 是
   /// 本机拉取基线（sweep 开头的偏好快照里读的）。返回是否落了新行。
-  @writesSyncKernelTable
   Future<bool> _pullStreamVideosLive(
     SyncRunReport report,
     List<RemoteVideoInfo> hostList,

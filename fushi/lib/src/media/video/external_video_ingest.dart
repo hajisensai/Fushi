@@ -12,7 +12,7 @@ library;
 import 'package:drift/drift.dart' show Value;
 import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:fushi_core/fushi_core.dart'
-    show VideoBookRow, VideoBooksCompanion, writesSyncKernelTable;
+    show VideoBookRow, VideoBooksCompanion;
 import 'package:fushi_engine/media/video/external_video.dart';
 import 'package:fushi_engine/media/video/metadata/video_scrape_operation_gate.dart';
 import 'package:fushi_engine/media/video/scraper/cover_meta_store.dart';
@@ -51,7 +51,6 @@ Future<T> runExternalVideoCoverMutation<T>(
 /// 按路径建 / 取一条视频库行（入库单一入口的本地文件准入）：同一物理文件已在库（任何
 /// bookUid 身份）时复用它，认得出搬了家的库内行时改指它；否则用 [externalVideoBookUid]
 /// （全路径 sha1，幂等）新建，仅新建时抽一次自动封面。落库失败抛出，由调用方提示。
-@writesSyncKernelTable
 Future<ExternalVideoUpsert> upsertExternalVideoBook(
   VideoBookRepository repo,
   String videoPath,

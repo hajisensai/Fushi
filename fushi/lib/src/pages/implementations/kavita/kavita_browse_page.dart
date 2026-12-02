@@ -4,7 +4,6 @@ import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart' show SynchronousFuture;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:fushi_core/fushi_core.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'package:fushi/src/focus/fushi_focus_controller.dart';
@@ -379,7 +378,6 @@ class _KavitaSeriesGridPageState extends ConsumerState<KavitaSeriesGridPage> {
     },
   );
 
-  @writesSyncKernelTable
   void _openSeries(KavitaSeries series) {
     final AppModel appModel = ref.read(appProvider);
     final OnlineMangaLibraryService service = appModel
@@ -403,7 +401,6 @@ class _KavitaSeriesGridPageState extends ConsumerState<KavitaSeriesGridPage> {
   }
 
   @override
-  @writesSyncKernelTable
   Widget build(BuildContext context) => FushiPageScaffold(
     masthead: true,
     title: widget.library.name,
@@ -432,7 +429,6 @@ class _KavitaSeriesGridPageState extends ConsumerState<KavitaSeriesGridPage> {
     body: _buildResults(),
   );
 
-  @writesSyncKernelTable
   Widget _buildResults() {
     if (_items.isEmpty && (_loading || (_hasMore && _error == null))) {
       return SafeArea(

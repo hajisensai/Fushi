@@ -120,7 +120,6 @@ class _MediaLinkEditorDialogState extends State<MediaLinkEditorDialog> {
     super.dispose();
   }
 
-  @writesSyncKernelTable
   Future<void> _pick(MediaLinkEntry target) async {
     if (_saving || !_relationUsable) return;
     setState(() => _saving = true);
@@ -143,7 +142,6 @@ class _MediaLinkEditorDialogState extends State<MediaLinkEditorDialog> {
   );
 
   @override
-  @writesSyncKernelTable
   Widget build(BuildContext context) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
     return FushiDialogFrame(

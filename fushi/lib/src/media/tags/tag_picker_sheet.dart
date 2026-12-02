@@ -133,11 +133,9 @@ class _TagHost {
     return tagsForMediaRef(db, media!);
   }
 
-  @writesSyncKernelTable
   Future<void> add(FushiDatabase db, int tagId) =>
       addTagToHost(db, tagId, media: media, collectionId: collectionId);
 
-  @writesSyncKernelTable
   Future<void> remove(FushiDatabase db, int tagId) =>
       removeTagFromHost(db, tagId, media: media, collectionId: collectionId);
 
@@ -164,7 +162,6 @@ Future<List<BookTagRow>> tagsForMediaRef(FushiDatabase db, MediaRef media) {
 
 /// 给一个宿主（[media] 或 [collectionId] 二选一）挂标签：按 [MediaKind] 穷尽分派到
 /// 各域的 typed 方法（墓碑 / 同步时钟语义留在各自方法里）。
-@writesSyncKernelTable
 Future<void> addTagToHost(
   FushiDatabase db,
   int tagId, {
@@ -187,7 +184,6 @@ Future<void> addTagToHost(
 }
 
 /// [addTagToHost] 的反操作。
-@writesSyncKernelTable
 Future<void> removeTagFromHost(
   FushiDatabase db,
   int tagId, {
@@ -366,7 +362,6 @@ class TagPickerPanelState extends ConsumerState<TagPickerPanel> {
     return _intents[tagId] ?? _initialState(tagId);
   }
 
-  @writesSyncKernelTable
   Future<void> _toggle(BookTagRow tag) async {
     if (_hosts.isEmpty) return;
     if (_single) {
@@ -406,7 +401,6 @@ class TagPickerPanelState extends ConsumerState<TagPickerPanel> {
     TagPickerPanel.lastChanged = true;
   }
 
-  @writesSyncKernelTable
   Future<void> _apply() async {
     if (_applying) return;
     setState(() => _applying = true);
@@ -448,7 +442,6 @@ class TagPickerPanelState extends ConsumerState<TagPickerPanel> {
   }
 
   /// 新建标签（[name] 非空 = 搜索框一键新建；否则弹 [TagEditDialog] 选色）。
-  @writesSyncKernelTable
   Future<void> _create({String? name}) async {
     final List<BookTagRow> all = _allTags ?? const <BookTagRow>[];
     final int color = kTagPresetColors[all.length % kTagPresetColors.length];
@@ -513,7 +506,6 @@ class TagPickerPanelState extends ConsumerState<TagPickerPanel> {
   }
 
   @override
-  @writesSyncKernelTable
   Widget build(BuildContext context) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
     final List<BookTagRow>? all = _allTags;
@@ -723,7 +715,6 @@ class TagPickerPanelState extends ConsumerState<TagPickerPanel> {
     );
   }
 
-  @writesSyncKernelTable
   Future<void> _deselect(BookTagRow tag) async {
     if (_single) {
       if (_selected.contains(tag.id)) await _toggle(tag);

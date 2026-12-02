@@ -30,7 +30,6 @@ bool webComicReaderActionAvailable() =>
 ///
 /// 同一作品（站点规则推得出作品身份）在库里已有时，新章并进已有章节表
 /// （[mergeWebComicChapters]），阅读器里就能在打开过的章节之间连读。
-@writesSyncKernelTable
 Future<void> openWebComicScanInReader({
   required BuildContext context,
   required WidgetRef ref,

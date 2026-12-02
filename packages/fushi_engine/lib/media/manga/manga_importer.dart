@@ -138,7 +138,6 @@ class MangaImporter {
   /// [MangaArchiveImporter.importArchive] 传 OPF 系列描述符（`encodeEpubSeriesMetadata`）：
   /// 页图拷出来后原 EPUB 不在书目录里，存量回填读不到 OPF，导入这一刻是唯一能留下
   /// 系列声明的时机（iycDWb7ys6：分卷名里没有系列线索时靠它归合集）。
-  @writesSyncKernelTable
   static Future<String> importFromImageFolder({
     required FushiDatabase db,
     required String imageDirPath,
@@ -467,7 +466,6 @@ class MangaImporter {
   /// 一致）：有 [DuplicatePolicy.ask] 回调则询问用户加后缀/取消，无回调自动加后缀。
   /// [onProgress] 在每复制完一页图片后回报 `(done, total)`。校验失败（非法文件夹 / 路径穿越
   /// / 缺图）抛 [MangaImportException]；用户取消同名弹窗抛 [DuplicateImportCancelledException]。
-  @writesSyncKernelTable
   static Future<String> importFromMokuroPath({
     required FushiDatabase db,
     required String mokuroPath,
@@ -505,7 +503,6 @@ class MangaImporter {
   ///
   /// [mokuroPath] 只用来定位页图根（所在目录 + 卷名 = 去扩展名的文件名）与回退标题，
   /// 文件本身不必存在。顶层不是对象时 `root` 为空，标题退化文件名。
-  @writesSyncKernelTable
   static Future<String> importMokuroDocument({
     required FushiDatabase db,
     required MokuroDocument document,
@@ -585,7 +582,6 @@ class MangaImporter {
   ///
   /// 校验失败（缺文件 / 无页 / 缺图 / 路径穿越）抛 [MangaImportException]；同名卷冲突与
   /// 用户取消语义与 [importFromMokuroPath] 完全一致。
-  @writesSyncKernelTable
   static Future<String> importFromMangaJson({
     required FushiDatabase db,
     required String mangaJsonPath,
@@ -646,7 +642,6 @@ class MangaImporter {
   ///    紧接着插行。
   ///
   /// 回滚只删两样：自己的暂存目录、自己刚落位而行没插成的目录。
-  @writesSyncKernelTable
   static Future<String> _copyAndInsert({
     required FushiDatabase db,
     required Directory srcDir,
@@ -902,7 +897,6 @@ class MangaImporter {
   /// 给定（= 目录名），不重新派生。页数 = `manga.json` 的页数，封面 = 第一页（与
   /// [copyMangaArtifacts] 返回的 coverRel 同一规则）。`manga.json` 缺失 / 无页抛
   /// [MangaImportException]。
-  @writesSyncKernelTable
   static Future<String> registerExistingBookDir({
     required FushiDatabase db,
     required String bookKey,

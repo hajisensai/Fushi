@@ -520,7 +520,6 @@ class _MediaCollectionDetailPageState extends State<MediaCollectionDetailPage>
   VoidCallback get detailOnChanged => widget.onChanged;
 
   @override
-  @writesSyncKernelTable
   void initState() {
     super.initState();
     _name = widget.collection.name;
@@ -531,7 +530,6 @@ class _MediaCollectionDetailPageState extends State<MediaCollectionDetailPage>
   MediaVisibility? _lockVisibility;
 
   @override
-  @writesSyncKernelTable
   void didChangeDependencies() {
     super.didChangeDependencies();
     final MediaVisibility lockVisibility = MediaVisibility.of(context);
@@ -559,7 +557,6 @@ class _MediaCollectionDetailPageState extends State<MediaCollectionDetailPage>
     super.dispose();
   }
 
-  @writesSyncKernelTable
   Future<void> _reload() async {
     // 封面来源表是磁盘文件，只决定「手动封面 / 剧照」谁在前，不挡成员列表加载：
     // 与本次重载并行读，落定后单独重建（见 [_refreshCoverMeta]）。
@@ -1015,7 +1012,6 @@ class _MediaCollectionDetailPageState extends State<MediaCollectionDetailPage>
 
   /// 后台兜底索引 [sourceIds] 里本会话还没索引过的来源：等路由转场结束再做（不和
   /// 转场动画抢主 isolate），建出规范作品行后重载一次。
-  @writesSyncKernelTable
   void _scheduleSourceIndexing(Set<int> sourceIds) {
     final Set<int> done = _sourcesIndexedThisSession[widget.database] ??=
         <int>{};
@@ -1423,7 +1419,6 @@ class _MediaCollectionDetailPageState extends State<MediaCollectionDetailPage>
   /// 同时含非 video 成员，所以这里传的是**子集**——这是 `reorderCollectionItems` 的合法
   /// 用法：不可见成员留在原槽位、全表写成致密序，由 DAO 保证（BUG-1194 的不变量归属在
   /// DAO，不是各调用方自觉；页面不再自己做保序合并）。
-  @writesSyncKernelTable
   Future<void> _persistOrder() async {
     await widget.database.reorderCollectionItems(
       widget.collection.id,
@@ -1444,7 +1439,6 @@ class _MediaCollectionDetailPageState extends State<MediaCollectionDetailPage>
   /// 分季 tab 下拖的是**本季**列表：下标是节内的，先在节内 move，再把各节按
   /// **落盘序**（[_slots] 里各组首次出现的顺序，不是 tab 的展示序）拼回全序，
   /// 避免拖一集顺带把整表按 tab 序重写。
-  @writesSyncKernelTable
   Future<void> _onReorder(int oldIndex, int newIndex) async {
     if (oldIndex == newIndex) return;
     final List<CollectionEpisodeSlot> section = List<CollectionEpisodeSlot>.of(
@@ -1481,7 +1475,6 @@ class _MediaCollectionDetailPageState extends State<MediaCollectionDetailPage>
 
   /// 一键整理（覆盖 95% 场景）：按 [compare] 重排全表并落盘。乱序的手攒播放列表
   /// 一键回名称序 / 加入时序。
-  @writesSyncKernelTable
   Future<void> _applyOneKeySort(
     int Function(CollectionEpisodeSlot a, CollectionEpisodeSlot b) compare,
   ) async {
@@ -1505,7 +1498,6 @@ class _MediaCollectionDetailPageState extends State<MediaCollectionDetailPage>
   /// AppBar「设置封面」：选图 → 落 `video_covers/collections/<id>.jpg` → 写
   /// `media_collections.cover_path`。与库页合集右键同一条
   /// [MediaCoverService.applyCollectionCover]，不另开落盘路径。
-  @writesSyncKernelTable
   Future<void> _setCover() async {
     final File? picked = await MediaCoverService.pickCoverImage();
     if (picked == null) return;
@@ -1513,14 +1505,12 @@ class _MediaCollectionDetailPageState extends State<MediaCollectionDetailPage>
   }
 
   /// AppBar「在线搜索封面」：回调给出临时文件后与本地选图走同一条落盘。
-  @writesSyncKernelTable
   Future<void> _setCoverOnline() async {
     final File? picked = await widget.onPickOnlineCover?.call(_collection.name);
     if (picked == null || !mounted) return;
     await _applyCoverFile(picked);
   }
 
-  @writesSyncKernelTable
   Future<void> _applyCoverFile(File picked) async {
     try {
       await MediaCoverService.applyCollectionCover(
@@ -1548,7 +1538,6 @@ class _MediaCollectionDetailPageState extends State<MediaCollectionDetailPage>
 
   /// AppBar「恢复默认封面」：清 `coverPath` + 回收那张图（与删合集共用同一套误删
   /// 护栏，见 [clearCollectionOwnCover]），封面回落成员借用链 / canonical 海报。
-  @writesSyncKernelTable
   Future<void> _resetCover() async {
     await clearCollectionOwnCover(widget.database, widget.collection.id);
     if (!mounted) return;
@@ -1556,7 +1545,6 @@ class _MediaCollectionDetailPageState extends State<MediaCollectionDetailPage>
     widget.onChanged();
   }
 
-  @writesSyncKernelTable
   Future<void> _sortBySeason() async {
     if (_slots.isEmpty) return;
     final CollectionSeasonRegroup<CollectionEpisodeSlot> regroup =
@@ -1585,7 +1573,6 @@ class _MediaCollectionDetailPageState extends State<MediaCollectionDetailPage>
   /// 顺带修掉本页原先「按名称」缺平局兜底的问题：`List.sort` 不是稳定排序，同名
   /// 条目（同一集的两个来源 / 都还没刮到标题）此前每次整理都可能换个顺序，而顺序
   /// 是要落盘的，看起来就像列表自己在动。
-  @writesSyncKernelTable
   Widget _buildSortMenu() {
     CollectionSortMeta metaOf(CollectionEpisodeSlot slot) => (
       title: slot.title,
@@ -1610,7 +1597,6 @@ class _MediaCollectionDetailPageState extends State<MediaCollectionDetailPage>
 
   /// 「AI 排序」：SP / OVA / 特别篇等没有集号的成员交 AI 定位后整表落盘，再重取
   /// 成员槽（顺序真相在 sortIndex，不在页内另排一份）。
-  @writesSyncKernelTable
   Future<void> _sortWithAi(AiSettingsSource settings) async {
     final bool persisted = await runDetailAiSort(
       settings: settings,
@@ -1653,7 +1639,6 @@ class _MediaCollectionDetailPageState extends State<MediaCollectionDetailPage>
   /// 「整季生成日语字幕」：取合集全部视频成员（已有 `.ja.srt` 的由管线跳过），一部
   /// 作品一张专名表，面板里显示每集进度与跳过原因。编排在 [AppVideoSubtitleService]
   /// （与视频页单集、桌面 CLI 同一个服务）。
-  @writesSyncKernelTable
   Future<void> _generateSeasonJaSubtitles() async {
     final AppModel appModel = ProviderScope.containerOf(
       context,
@@ -1719,7 +1704,6 @@ class _MediaCollectionDetailPageState extends State<MediaCollectionDetailPage>
   /// 「按刮削重命名各集」（TODO-2491）：dryRun 拿旧名→新名对照表 → 勾选确认
   /// 弹窗 → 对勾选子集逐条写穿 `video_books.title`（与库页手动重命名同一落库
   /// 口）。空对照直接提示无可改（未刮集级资料 / 名字已一致）。
-  @writesSyncKernelTable
   Future<void> _renameEpisodesFromScrape() async {
     final List<EpisodeRenameProposal> proposals =
         await renameCollectionEpisodes(
@@ -1830,7 +1814,6 @@ class _MediaCollectionDetailPageState extends State<MediaCollectionDetailPage>
   ///
   /// 只收视频文件：文件夹 / 播放列表 / 种子在首页各有去处，合集页里没有「归入
   /// 本合集」的明确语义，给可见提示而不是静默。
-  @writesSyncKernelTable
   Future<void> _handleCollectionFileDrop(
     List<String> paths,
     Offset globalPosition,
@@ -2005,7 +1988,6 @@ class _MediaCollectionDetailPageState extends State<MediaCollectionDetailPage>
   /// 逐集「移出合集」（整理排序页删除后本页是视频侧唯一移出入口）：确认 →
   /// [FushiDatabase.removeFromCollection]（空合集自动删）→ 重载；合集被清空则
   /// 退回上层。条目本身绝不删除。
-  @writesSyncKernelTable
   Future<void> _removeEpisode(CollectionEpisodeSlot slot) async {
     if (!await confirmDetailRemoveMember()) return;
     if (!mounted) return;
@@ -2044,7 +2026,6 @@ class _MediaCollectionDetailPageState extends State<MediaCollectionDetailPage>
   /// 在；成员本就允许多归属，拆分只是**新增**每季的归属映射，不动原映射。删除
   /// 原合集在事务外走 deleteMediaCollectionWithAssets（含文件 IO，语义与
   /// 「删除合集」菜单一致：只解链 + 回收合集自有封面，绝不删条目）。
-  @writesSyncKernelTable
   Future<void> _splitBySeason() async {
     if (!_hasSeasonTabs) return;
     final List<CollectionSeasonSection<CollectionEpisodeSlot>> sections =
@@ -2141,7 +2122,6 @@ class _MediaCollectionDetailPageState extends State<MediaCollectionDetailPage>
     await _reload();
   }
 
-  @writesSyncKernelTable
   Future<void> _delete() async {
     // 仅当调用方注入了删本体回调、且合集当前有成员时，才给用户「连同视频一起删」
     // 勾选行；否则退回纯解链删除（老行为，零变化）。确认框统一走 PR-0 的
@@ -2340,7 +2320,6 @@ class _MediaCollectionDetailPageState extends State<MediaCollectionDetailPage>
   ///
   /// 刮削资料缺失时逐项跳过（不占位、不显示「未知」）：未刮过的合集看到的就是
   /// 标题 + 进度 + 播放（Never break userspace）。
-  @writesSyncKernelTable
   Widget _buildHero() {
     final CollectionEpisodeSlot episode = _slots[_continueIndex];
     final ScrapeMetadata? meta = _scrapeMeta;
@@ -2410,7 +2389,6 @@ class _MediaCollectionDetailPageState extends State<MediaCollectionDetailPage>
 
   /// 主按钮旁的 tonal 次按钮：都是本页已有的能力（标签编辑 / 补齐缺集），不新造
   /// 数据逻辑。
-  @writesSyncKernelTable
   List<Widget> _heroSecondaryActions() {
     return <Widget>[
       if (_slots.isNotEmpty) ..._discSecondaryActions(_slots[_continueIndex]),
@@ -2465,7 +2443,6 @@ class _MediaCollectionDetailPageState extends State<MediaCollectionDetailPage>
 
   /// 移出这些作品的入库行；已下载到本机的集不动。合集被删空就退出详情页。
   /// 失败也重读：批删可能删掉了一部分。
-  @writesSyncKernelTable
   Future<void> _removeMediaServerWorks() async {
     if (_libraryRemoveBusy) return;
     // 删行不可撤销（观看进度 / 字幕 / 标签随行消失），先确认。
@@ -2844,7 +2821,6 @@ class _MediaCollectionDetailPageState extends State<MediaCollectionDetailPage>
     }
   }
 
-  @writesSyncKernelTable
   Widget _buildEpisodeSection(FushiDesignTokens tokens) {
     // 重设计外壳：区块间距收到常规档——上方只隔 hero 一个卡片间距、下方不另垫
     // （下一个区块标题自带上间距），多选入口并进标题行，标题与剧照格之间只隔
@@ -2926,7 +2902,6 @@ class _MediaCollectionDetailPageState extends State<MediaCollectionDetailPage>
   /// 排序模式后按住即拖——BUG-778 缩放安全一族）。
   /// 分季时只列本季（[_visibleMembers]），拖拽是节内重排，由 [_onReorder] 拼回
   /// 全序落盘。
-  @writesSyncKernelTable
   Widget _buildEpisodeGrid() {
     final List<CollectionEpisodeSlot> visible = _visibleSlots;
     // 区间选 / 全选按可见顺序（本季）；顺序变了锚点作废，底栏计数补一帧。
@@ -3186,7 +3161,6 @@ class _MediaCollectionDetailPageState extends State<MediaCollectionDetailPage>
   /// （锚点由 [FushiReorderableGrid] 在同步派发期间经 `activeContextMenuAnchor`
   /// 给出），触摸长按弹抽屉 / 对话框。此前一律 `showFushiMenu` 小菜单，右键与长按
   /// 长得一样。菜单必须在第一个 await 之前弹出，才读得到锚点。
-  @writesSyncKernelTable
   Future<void> _showEpisodeMenu(
     CollectionEpisodeSlot episode,
     Offset globalPosition,
@@ -3442,7 +3416,6 @@ class _MediaCollectionDetailPageState extends State<MediaCollectionDetailPage>
   /// 条目，顺带回写服务器）写库并盖同步戳；纯远端集与本地集在当前来源上的镜像经
   /// 来源的「已播放」协议标到服务器（同一条目只发一次）。之后重读本页与库页；
   /// 服务器失败只提示条数，并如实区分「本地已更新」与「什么都没改」。
-  @writesSyncKernelTable
   Future<void> _markEpisodes(
     List<CollectionEpisodeSlot> episodes, {
     required bool watched,
@@ -3517,7 +3490,6 @@ class _MediaCollectionDetailPageState extends State<MediaCollectionDetailPage>
     ),
   );
 
-  @writesSyncKernelTable
   Future<void> _markSelected({required bool watched}) async {
     final Set<String> keys = _selection.looseKeys;
     final List<CollectionEpisodeSlot> targets = <CollectionEpisodeSlot>[
@@ -3529,7 +3501,6 @@ class _MediaCollectionDetailPageState extends State<MediaCollectionDetailPage>
   }
 
   /// 多选底栏「移到分栏…」：选中的本地集一次钉到同一栏。
-  @writesSyncKernelTable
   Future<void> _moveSelectedToSection() async {
     final Set<String> keys = _selection.looseKeys;
     final List<CollectionEpisodeSlot> targets = <CollectionEpisodeSlot>[
@@ -3543,7 +3514,6 @@ class _MediaCollectionDetailPageState extends State<MediaCollectionDetailPage>
 
   /// 「移到分栏…」：把 [episodes]（本地集）钉到某一季 / PV·特典，或改回自动；改了就
   /// 重载（分节与季 tab 跟着新分栏走）。单集时框里预选它当前的手动分栏。
-  @writesSyncKernelTable
   Future<bool> _moveToSection(List<CollectionEpisodeSlot> episodes) async {
     final List<String> uids = <String>[
       for (final CollectionEpisodeSlot slot in episodes)
@@ -3566,7 +3536,6 @@ class _MediaCollectionDetailPageState extends State<MediaCollectionDetailPage>
   /// 多选态底栏：已选数 + 全选本季 + 标记已看 / 未看 + 取消。走共享底部动作条
   /// （MD3 贴底 surfaceContainer 条 / Apple 悬浮玻璃面）；按钮放进可换行的 Wrap，
   /// 窄屏放不下一行时折到下一行。
-  @writesSyncKernelTable
   Widget? _buildSelectionBar() {
     if (!_selecting) return null;
     return FushiBottomActionBar(
@@ -3669,7 +3638,6 @@ class _MediaCollectionDetailPageState extends State<MediaCollectionDetailPage>
 
   /// 手动指定这个文件对应的季集（Shoko UserVerified）：写覆盖表并立刻改绑分集行，
   /// 重载后集卡的集名 / AniDB 角标跟着新行走。
-  @writesSyncKernelTable
   Future<void> _pinEpisodeBinding(CollectionEpisodeSlot episode) async {
     final VideoBookRow? local = episode.local;
     final VideoMetadataWorkRow? work = _canonicalWork;
@@ -3688,7 +3656,6 @@ class _MediaCollectionDetailPageState extends State<MediaCollectionDetailPage>
   /// 清除某一集的观看进度（行级四列 + 互联 LWW 镜像键，见
   /// [VideoBookRepository.clearWatchProgress]），然后重查成员槽：集卡「已看到」
   /// 徽标 / 完成勾、头部「继续看」目标都从成员进度现场推导，重载即刷新。
-  @writesSyncKernelTable
   Future<void> _clearEpisodeWatchProgress(CollectionEpisodeSlot episode) async {
     final VideoBookRow? local = episode.local;
     if (local == null) return;
@@ -3754,7 +3721,6 @@ class _MediaCollectionDetailPageState extends State<MediaCollectionDetailPage>
     );
   }
 
-  @writesSyncKernelTable
   Future<void> _handleManageAction(_CollectionManageAction action) async {
     switch (action) {
       case _CollectionManageAction.setCover:
@@ -3837,7 +3803,6 @@ class _MediaCollectionDetailPageState extends State<MediaCollectionDetailPage>
 
   /// 手填作品资料（BUG-5082）：刮削全失败、还没有作品行时也能填——写到刮削
   /// 日后会写的同一行上（[videoWorkManualTargetForCollection]），改过的字段上锁。
-  @writesSyncKernelTable
   Future<void> _editMetadata() async {
     final VideoWorkManualTarget? target =
         await videoWorkManualTargetForCollection(
@@ -3863,7 +3828,6 @@ class _MediaCollectionDetailPageState extends State<MediaCollectionDetailPage>
 
   /// 字段锁：勾中的字段下次刮削保留当前值。作品行还没刮出来时菜单项本身就是灰的
   /// （见 [_buildAppBar]），所以这里只需处理「点开后行没了」的竞态。
-  @writesSyncKernelTable
   Future<void> _editLockedFields() async {
     final VideoMetadataWorkRow? work = _canonicalWork;
     if (work == null) return;
@@ -3877,7 +3841,6 @@ class _MediaCollectionDetailPageState extends State<MediaCollectionDetailPage>
     await _reload();
   }
 
-  @writesSyncKernelTable
   PreferredSizeWidget _buildAppBar() {
     return FushiAppBar(
       title: Text(
@@ -3893,7 +3856,6 @@ class _MediaCollectionDetailPageState extends State<MediaCollectionDetailPage>
 
   /// 页头右侧动作：原版式排在 [FushiAppBar] 上，重设计外壳排在
   /// [MediaPosterDetailChrome] 的裸图标页头上（同一组按钮与 key）。
-  @writesSyncKernelTable
   List<Widget> _appBarActions() {
     return <Widget>[
       // 宽屏才有两种版式可切（窄屏本来就是海报横幅）。重设计外壳下只有海报面板
@@ -3925,7 +3887,6 @@ class _MediaCollectionDetailPageState extends State<MediaCollectionDetailPage>
   }
 
   /// 合集管理动作（优先级 = 顺序，最后一个最低，放不下先收进「⋯」）。
-  @writesSyncKernelTable
   List<FushiAdaptiveAction> _manageActions() {
     FushiAdaptiveAction action(
       _CollectionManageAction a,
@@ -4082,7 +4043,6 @@ class _MediaCollectionDetailPageState extends State<MediaCollectionDetailPage>
   /// hero 以下的区块（两种版式共用同一份）：选集 / 人物 / 附件 / 相关作品 / 同一
   /// 作品 / 作品资料。[workDetails] = false：作品资料已挪进海报面板 hero 的附栏
   /// （[_buildPosterAside]），这里不再重复。
-  @writesSyncKernelTable
   List<Widget> _detailSlivers(
     FushiDesignTokens tokens, {
     bool workDetails = true,
@@ -4161,7 +4121,6 @@ class _MediaCollectionDetailPageState extends State<MediaCollectionDetailPage>
   /// 海报面板 hero（重设计外壳）：数据与 [_buildHero] 同源（同一套背景 / 封面 /
   /// logo / 续播集 / 主操作），只换视觉（[VideoPosterDetailHero]：横版截帧封面
   /// 不进竖版海报位）。
-  @writesSyncKernelTable
   Widget _buildPosterHero() {
     final CollectionEpisodeSlot episode = _slots[_continueIndex];
     final ScrapeMetadata? meta = _scrapeMeta;
@@ -4370,7 +4329,6 @@ class _MediaCollectionDetailPageState extends State<MediaCollectionDetailPage>
   }
 
   @override
-  @writesSyncKernelTable
   Widget build(BuildContext context) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
     final bool redesign = shellRedesignActive(context);

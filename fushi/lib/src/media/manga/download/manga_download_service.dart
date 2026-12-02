@@ -521,7 +521,6 @@ class MangaDownloadService {
   Future<void> get whenIdle => _idle?.future ?? Future<void>.value();
 
   /// 启动：把上次进程死亡留下的 `running` 复位并开始消费队列。幂等。
-  @writesSyncKernelTable
   Future<void> start() async {
     if (_started || _disposed) return;
     _started = true;
@@ -584,7 +583,6 @@ class MangaDownloadService {
   ///
   /// 返回 true = 验证通过并已重新排队；false = 这一行没有可解的挑战，或用户关掉
   /// 了验证页。验证本身的失败照抛给按钮展示。同站并发的验证共享同一次。
-  @writesSyncKernelTable
   Future<bool> verifyCloudflare(String jobId) {
     final MangaDownloadCloudflareChallenge? record = _cloudflare[jobId];
     if (record == null) return Future<bool>.value(false);
@@ -601,7 +599,6 @@ class MangaDownloadService {
     });
   }
 
-  @writesSyncKernelTable
   Future<bool> _solveCloudflareAndRetry(
     MangaDownloadCloudflareChallenge record,
   ) async {
@@ -762,7 +759,6 @@ class MangaDownloadService {
   /// `queued`**同一行**重跑（done 的卷重下会被下载器的 `DuplicatePolicy.skip()`
   /// 判成已在库，视作成功但无新行）。返回 `(row, added)`：added = 这次是否真的
   /// 新排了任务（目录页据此计数 toast）。
-  @writesSyncKernelTable
   Future<({MangaDownloadJobRow row, bool added})> enqueueMokuroVolume({
     required String seriesName,
     required String volumeName,
@@ -809,7 +805,6 @@ class MangaDownloadService {
   }
 
   /// 批量入队若干卷（保持传入顺序）。返回真正新排的卷数。
-  @writesSyncKernelTable
   Future<int> enqueueMokuroVolumes({
     required String seriesName,
     required Iterable<String> volumeNames,
@@ -828,7 +823,6 @@ class MangaDownloadService {
   /// 幂等：已 `done` 且目录判据为真 → 原样返回不重下；`queued` / `running` →
   /// 原样返回；`failed` / `cancelled` / 已 done 但目录被删 → 重置成 `queued`。
   /// 条目必须已在书架（`bookKey` 由条目身份推导，与作品页入库用的同一条）。
-  @writesSyncKernelTable
   Future<MangaDownloadJobRow> enqueueChapter({
     required OnlineMangaLibraryEntry entry,
     required OnlineMangaChapter chapter,
@@ -890,7 +884,6 @@ class MangaDownloadService {
   /// 批量入队（按给定顺序）。返回这一批各章对应的任务（与 [chapters] 同序；已在
   /// 队列里 / 已下完的章返回它现有的那条，见 [enqueueChapter]）——调用方要认
   /// 「这一批」只能靠它，队列里同一本书可以有别的批次的任务。
-  @writesSyncKernelTable
   Future<List<MangaDownloadJobRow>> enqueueChapters({
     required OnlineMangaLibraryEntry entry,
     required Iterable<OnlineMangaChapter> chapters,
@@ -968,14 +961,11 @@ class MangaDownloadService {
 
   /// 恢复 `paused` 的任务：改回 `queued`（保留原 `created_at`，排回原来的位置），
   /// worker 从磁盘现状续跑。
-  @writesSyncKernelTable
   Future<void> resume(String jobId) => _resumeWhere(jobId: jobId);
 
   /// 恢复一本书（[bookKey] 为 null = 全部）所有暂停的任务。
-  @writesSyncKernelTable
   Future<void> resumeAll({String? bookKey}) => _resumeWhere(bookKey: bookKey);
 
-  @writesSyncKernelTable
   Future<void> _resumeWhere({String? jobId, String? bookKey}) async {
     if (jobId != null) _pauseRequested.remove(jobId);
     final int changed = await _database.transitionMangaDownloadJobs(
@@ -1001,7 +991,6 @@ class MangaDownloadService {
   }
 
   /// 重试 `failed` / `cancelled` 的任务。
-  @writesSyncKernelTable
   Future<void> retry(String jobId) async {
     final MangaDownloadJobRow? row = await _database.getMangaDownloadJob(jobId);
     if (row == null) return;
@@ -1051,7 +1040,6 @@ class MangaDownloadService {
 
   // ── worker ─────────────────────────────────────────────────────────
 
-  @writesSyncKernelTable
   void _kick() {
     if (!_started || _disposed) return;
     if (_draining) {
@@ -1063,7 +1051,6 @@ class MangaDownloadService {
     unawaited(_drain());
   }
 
-  @writesSyncKernelTable
   Future<void> _drain() async {
     try {
       while (!_disposed) {
@@ -1133,7 +1120,6 @@ class MangaDownloadService {
     unawaited(_keepAlive.stop());
   }
 
-  @writesSyncKernelTable
   Future<void> _run(MangaDownloadJobRow job, _ActiveJob active) async {
     final _CancelToken token = active.token;
     int attempt = job.attemptCount;
@@ -1543,7 +1529,6 @@ class MangaDownloadService {
   /// （它在下个 chunk 处抛 [MokuroMoeDownloadCancelled]，`.part` 保留续传），再
   /// 由 token 区分是用户取消还是服务停止。流没走到 done 就正常结束按取消处理
   /// （与旧队列语义一致）。
-  @writesSyncKernelTable
   Future<void> _downloadMokuroVolume(
     MangaDownloadJobRow job,
     _ActiveJob active,

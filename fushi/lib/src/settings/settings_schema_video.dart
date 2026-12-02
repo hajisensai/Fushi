@@ -1,7 +1,6 @@
 import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
-import 'package:fushi_core/fushi_core.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 import 'package:flutter/services.dart';
@@ -64,7 +63,6 @@ import 'package:fushi/src/media/video/metadata/video_metadata_provider_label.dar
 /// 经页面回调实时应用）。双路写穿细节见 video_settings_actions.dart。
 /// 仅播放中有意义的控制器绑定行集中在末尾的 host 门控 section（全局设置页恒隐藏，
 /// 不设 searchTitle——全局搜索命中它们只会是死胡同）。
-@writesSyncKernelTable
 SettingsDestination buildVideoDestination() {
   return SettingsDestination(
     id: SettingsDestinationId.video,
@@ -2231,7 +2229,6 @@ SettingsDestination buildVideoPictureDestination() {
 
 /// 「视频 › 字幕」子页：外观、位置、轨道选择、听力练习、硬字幕、获取与对齐。
 /// 外观分区顶部是实时预览，所以位置等几何项单列一组、不和样式挤在一起。
-@writesSyncKernelTable
 SettingsDestination buildVideoSubtitleDestination() {
   return SettingsDestination(
     id: SettingsDestinationId.video,
@@ -3365,7 +3362,6 @@ String videoScrapeIdentifierWordsSubtitle(SettingsContext settingsContext) {
 /// 识别词表的无界面写入（控制通道 `config run video.library.metadata_identifier_words
 /// --value …`）：与编辑对话框同一个写入口；对话框里只是展示的非法行，这里直接
 /// 拒绝（CLI 看不到实时校验，静默写进一行无效规则只会让用户以为生效了）。
-@writesSyncKernelTable
 Future<Object?> commitVideoScrapeIdentifierWords(
   SettingsContext settingsContext,
   Map<String, String> args,
@@ -3385,7 +3381,6 @@ Future<Object?> commitVideoScrapeIdentifierWords(
 
 /// 识别词表的唯一写入口（对话框与控制通道共用）：词表里的换行与缩进是语义的
 /// 一部分，不能走默认的 trim。
-@writesSyncKernelTable
 Future<void> _writeVideoScrapeIdentifierWords(
   SettingsContext settingsContext,
   String text,
@@ -3397,7 +3392,6 @@ Future<void> _writeVideoScrapeIdentifierWords(
 );
 
 /// 识别词编辑对话框：多行词表 + 实时非法行提示。取消不写任何偏好。
-@writesSyncKernelTable
 Future<void> showVideoScrapeIdentifierWordsDialog(
   SettingsContext settingsContext,
 ) async {

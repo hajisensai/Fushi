@@ -1677,12 +1677,10 @@ class _ServerModeWidgetState extends State<_ServerModeWidget> {
   // The FushiSyncServer + LAN broadcast are owned app-wide by
   // appModel.syncServerController now, NOT by this page (BUG-085). This widget
   // is a thin view that drives start/stop and reflects its running state.
-  @writesSyncKernelTable
   FushiSyncServerController get _serverController =>
       widget.settingsContext.appModel.syncServerController;
 
   @override
-  @writesSyncKernelTable
   void initState() {
     super.initState();
     _portController = TextEditingController(text: '$_port');
@@ -1697,7 +1695,6 @@ class _ServerModeWidgetState extends State<_ServerModeWidget> {
   }
 
   @override
-  @writesSyncKernelTable
   void dispose() {
     _serverController.removeListener(_onServerChanged);
     _syncSettings(
@@ -1712,7 +1709,6 @@ class _ServerModeWidgetState extends State<_ServerModeWidget> {
   }
 
   /// P2P 开关 / 中继保存之后：隧道没挂上就把原因报出来（与启动失败同一条提示通道）。
-  @writesSyncKernelTable
   void _reportP2pFailure() {
     final String? error = _serverController.p2pLastError;
     if (error != null && mounted) {
@@ -1724,7 +1720,6 @@ class _ServerModeWidgetState extends State<_ServerModeWidget> {
     if (mounted) setState(() {});
   }
 
-  @writesSyncKernelTable
   void _onServerChanged() {
     if (!mounted) return;
     setState(() {});
@@ -1734,7 +1729,6 @@ class _ServerModeWidgetState extends State<_ServerModeWidget> {
     unawaited(_reloadPairedPeers());
   }
 
-  @writesSyncKernelTable
   Future<void> _loadSettings() async {
     final repo = SyncRepository(widget.settingsContext.appModel.database);
     final enabled = await repo.isServerEnabled();
@@ -1839,7 +1833,6 @@ class _ServerModeWidgetState extends State<_ServerModeWidget> {
     }
   }
 
-  @writesSyncKernelTable
   Future<void> _regenerateToken() async {
     final newToken = FushiSyncServer.generateToken();
     final repo = SyncRepository(widget.settingsContext.appModel.database);
@@ -1856,7 +1849,6 @@ class _ServerModeWidgetState extends State<_ServerModeWidget> {
   /// TODO-961: 切换互联加密（HTTPS/TLS）。持久化后若 host 正在运行则重启使新
   /// scheme 立即生效（含 mDNS TXT tls 标志随广播更新）；scheme 变了已配对设备的
   /// 存量 URL/指纹不再匹配，提示需重新配对。
-  @writesSyncKernelTable
   Future<void> _setTlsEnabled(bool v) async {
     setState(() => _tlsEnabled = v);
     await SyncRepository(
@@ -1877,7 +1869,6 @@ class _ServerModeWidgetState extends State<_ServerModeWidget> {
   }
 
   /// TODO-961 M1b: 重新拉取已配对设备列表（吊销 / 页面重进后刷新）。
-  @writesSyncKernelTable
   Future<void> _reloadPairedPeers() async {
     final List<FushiPairedPeerRow> peers = await _serverController
         .pairedPeers();
@@ -1894,7 +1885,6 @@ class _ServerModeWidgetState extends State<_ServerModeWidget> {
   }
 
   /// 标记 / 取消「我的设备」：只有被标记的已配对设备能跟随本机 Fushi 账户自动登录。
-  @writesSyncKernelTable
   Future<void> _toggleOwnerDevice(FushiPairedPeerRow peer) async {
     await _serverController.setOwnerDevicePeer(
       peer.peerId,
@@ -1905,7 +1895,6 @@ class _ServerModeWidgetState extends State<_ServerModeWidget> {
 
   /// TODO-961 M1b: 移除一台已配对设备——删其 per-peer token 行，该设备下次请求即被
   /// 401 拒绝（吊销即时生效，controller 内部会清 server token 缓存）。
-  @writesSyncKernelTable
   Future<void> _revokePeer(FushiPairedPeerRow peer) async {
     final bool removed = await _serverController.revokePeer(peer.peerId);
     await _reloadPairedPeers();
@@ -1915,7 +1904,6 @@ class _ServerModeWidgetState extends State<_ServerModeWidget> {
   }
 
   @override
-  @writesSyncKernelTable
   Widget build(BuildContext context) {
     if (!_loaded) return const SizedBox.shrink();
     final bool running = _serverController.isRunning;
@@ -2121,7 +2109,6 @@ class _ServerModeWidgetState extends State<_ServerModeWidget> {
     );
   }
 
-  @writesSyncKernelTable
   Widget _pairedPeerRow(
     BuildContext context,
     int index,
@@ -2217,7 +2204,6 @@ class _LanDiscoveryWidgetState extends State<_LanDiscoveryWidget>
   String? _pairingUrl;
 
   @override
-  @writesSyncKernelTable
   void initState() {
     super.initState();
     // Rebuild when the server-enabled flag flips so device taps re-gate.
@@ -2231,7 +2217,6 @@ class _LanDiscoveryWidgetState extends State<_LanDiscoveryWidget>
     if (mounted) setState(() {});
   }
 
-  @writesSyncKernelTable
   Future<void> _init() async {
     try {
       final String deviceId = await SyncRepository(
@@ -2258,7 +2243,6 @@ class _LanDiscoveryWidgetState extends State<_LanDiscoveryWidget>
   }
 
   @override
-  @writesSyncKernelTable
   void dispose() {
     _syncSettings(
       widget.settingsContext,

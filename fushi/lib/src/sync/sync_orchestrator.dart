@@ -1157,7 +1157,6 @@ class SyncOrchestrator {
   /// books/audiobooks stay remote until the user explicitly downloads them.
   /// Existing local books still go through [SyncManager], so progress,
   /// statistics, and audiobook-position conflicts remain visible.
-  @writesSyncKernelTable
   Future<SyncRunReport> run() async {
     final SyncRunReport report = SyncRunReport(onError: onError);
     final SyncStageRunner runner = SyncStageRunner._(
@@ -1206,7 +1205,6 @@ class SyncOrchestrator {
   /// 调用方（[SyncStageFailurePolicy.propagate]）——显式动作的失败就是这次动作的结果。
   ///
   /// **不写** lastSyncMs 冷却戳：那是完整 sweep 的语义（TODO-1332）。
-  @writesSyncKernelTable
   Future<void> runKinds(
     SyncRunReport report,
     Set<SyncKindId> kinds, {
@@ -1238,7 +1236,6 @@ class SyncOrchestrator {
   /// 与 [run] 的合集段完全同路（同一个清单内核，`manifest_sync.part.dart`）；阶段失败
   /// 记进 [SyncRunReport.errors]、其余阶段照跑。**不写** lastSyncMs 冷却戳——那是完整
   /// sweep 的语义（TODO-1332），轻量路径不得压制下一次 app-open 全量同步。
-  @writesSyncKernelTable
   Future<SyncRunReport> runCollectionsOnly() async {
     final SyncRunReport report = SyncRunReport(onError: onError);
     await SyncStageRunner._(
@@ -1269,7 +1266,6 @@ class SyncOrchestrator {
   /// 云路径的 `ensureNamespace` 依赖同步根已解析（与 [run] 开头一致），故先
   /// [SyncRemote.findOrCreateRootFolder]；互联 live 路径直打对端端点不需要根，
   /// 也就不为它多跑一次网络往返。
-  @writesSyncKernelTable
   Future<SyncRunReport> runAssetTransferOnly({
     required SyncAssetKind kind,
     required SyncAssetDirection direction,
@@ -1969,7 +1965,6 @@ class SyncOrchestrator {
   /// `syncContent` setting is "upload book files", not "pull remote-only
   /// books". Remote folders still need a `.epub` content asset; folders
   /// without one are skipped.
-  @writesSyncKernelTable
   Future<void> importRemoteBooks(String root, SyncRunReport report) async {
     final List<SyncFileRef> remoteFolders = await _fileStore.listBooks(root);
     final Set<String> localKeys = <String>{
@@ -2106,7 +2101,6 @@ class SyncOrchestrator {
 
   /// Union-syncs dictionaries. 互联（InterconnectSyncBackend）→ 直读对端实时库（无暂存）；
   /// 云后端 → 走现有 __dictionaries__ 暂存路径（不变）。无旧设备故无能力探测。
-  @writesSyncKernelTable
   Future<void> syncDictionaries(
     SyncRunReport report, {
     required SyncAssetDirection direction,
@@ -2118,7 +2112,6 @@ class SyncOrchestrator {
 
   /// 本地音频源数据库的通道分派（与 [syncDictionaries] 同形）：互联走 live 端点，
   /// 云后端走 `__local_audio__` 暂存命名空间。
-  @writesSyncKernelTable
   Future<void> syncLocalAudioSources(
     SyncRunReport report, {
     required SyncAssetDirection direction,
@@ -2502,7 +2495,6 @@ class SyncOrchestrator {
 /// 旧版同名 `.epub`，见下方内容嗅探分流）。返回 true=导入成功；false=该文件夹没有
 /// 内容资产（发送方关了内容同步，跳过）。
 /// 传输/导入失败时抛出，交调用方决定如何提示。临时文件用后即删。
-@writesSyncKernelTable
 Future<bool> importRemoteBookFolder({
   required FushiDatabase db,
   required SyncRemote backend,
@@ -2592,7 +2584,6 @@ Future<bool> importRemoteBookFolder({
 /// 下载并用本地刚导入 EPUB 的 [bookKey] 作 `bookKeyOverride` 解包落盘（修复云后端有声书
 /// 「只上传拿不回」缺口）。无音频资产是常态（普通书）——静默返回。best-effort：下载/
 /// 解包失败仅吞掉（EPUB 已成功导入，不因音频回退整本失败）。
-@writesSyncKernelTable
 Future<void> _pullRemoteFolderAudiobook({
   required FushiDatabase db,
   required SyncRemote backend,
@@ -2642,7 +2633,6 @@ Future<void> _pullRemoteFolderAudiobook({
 /// 已列出的目录项。缺 sidecar（旧端未写）安全降级为不动本地。v2 sidecar 带 tagsAddedAt +
 /// tagTombstones → 按名 max(add) vs max(removed) 裁决（删除/改名传播、防复活）；v1 旧
 /// sidecar 只有 tags 名单 → 合成 addedAt=1，退化为「只增且尊重本地移除墓碑」（向后兼容）。
-@writesSyncKernelTable
 Future<void> _applyRemoteBookFolderTags(
   FushiDatabase db,
   SyncRemote backend,

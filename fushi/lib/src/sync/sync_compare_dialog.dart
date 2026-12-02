@@ -1063,7 +1063,6 @@ class SyncCompareApplyResult {
 ///
 /// [onProgress]：`(总进度 0..1 或 null, 当前书标签或 null = 不变)`。
 /// [decisions]：跨通道裁决簿（见 [SyncCompareDialog.decisions]），null = 不记。
-@writesSyncKernelTable
 Future<SyncCompareApplyResult> applySyncCompareChoices({
   required FushiDatabase db,
   required SyncRemote backend,
@@ -1456,7 +1455,6 @@ void _requireSeenHost(InterconnectHostPin? bound, InterconnectHostPin? seen) {
 /// [SyncAssetPackageService.importAudioDatabasePackage] 用本地 [localBookKey] 作
 /// `bookKeyOverride` 解包落盘。[audioDatabaseRoot] 为 null（调用方未注入根目录）
 /// 时跳过有声书补下，只保留 EPUB（旧行为）。
-@writesSyncKernelTable
 Future<void> _downloadLiveAudiobookFor(
   FushiDatabase db,
   InterconnectSyncBackend backend,
@@ -1515,7 +1513,6 @@ Future<void> _downloadLiveAudiobookFor(
 /// 下载并导入一本远端独有的书（同对话框行内「下载」；互联 live 书连带补下有声书）。
 /// 返回是否导入了；本机已有同名书时抛 [DuplicateImportCancelledException]。
 /// 调用方负责持有同步互斥锁（[runExclusiveWithSync]）。
-@writesSyncKernelTable
 Future<bool> downloadSyncCompareRemoteOnly({
   required FushiDatabase db,
   required SyncRemote backend,
@@ -1695,7 +1692,6 @@ class _SyncCompareDialogState extends State<SyncCompareDialog> {
       _entries?.where((SyncCompareEntry e) => e.hasConflict).length ?? 0;
 
   @override
-  @writesSyncKernelTable
   void initState() {
     super.initState();
     _load();
@@ -1704,7 +1700,6 @@ class _SyncCompareDialogState extends State<SyncCompareDialog> {
   /// 解析下载用临时目录：优先注入值，否则专属临时根。
   Directory _resolveTempDir() => widget.tempDir ?? scratchSessionDirectory();
 
-  @writesSyncKernelTable
   Future<void> _load() async {
     try {
       // Fetch the remote listing under the sync mutex: this re-lists the remote
@@ -1757,7 +1752,6 @@ class _SyncCompareDialogState extends State<SyncCompareDialog> {
     return e.bookKey != null;
   }
 
-  @writesSyncKernelTable
   Future<void> _applyChoices() async {
     if (_entries == null) return;
     final entries = _entriesInPlay;
@@ -1825,7 +1819,6 @@ class _SyncCompareDialogState extends State<SyncCompareDialog> {
     }
   }
 
-  @writesSyncKernelTable
   Future<void> _downloadRemoteOnlyFromRow(SyncCompareEntry entry) async {
     if (_applying) return;
     setState(() {
@@ -1976,7 +1969,6 @@ class _SyncCompareDialogState extends State<SyncCompareDialog> {
   }
 
   @override
-  @writesSyncKernelTable
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final tokens = FushiDesignTokens.of(context);
@@ -2370,7 +2362,6 @@ class _SyncCompareDialogState extends State<SyncCompareDialog> {
     };
   }
 
-  @writesSyncKernelTable
   Widget _buildEntry(
     SyncCompareEntry entry,
     ThemeData theme, {
@@ -2521,7 +2512,6 @@ class _SyncCompareDialogState extends State<SyncCompareDialog> {
     );
   }
 
-  @writesSyncKernelTable
   Widget _downloadRow(SyncCompareEntry entry, ThemeData theme) {
     return Align(
       alignment: AlignmentDirectional.centerStart,

@@ -7,7 +7,6 @@ import 'package:fushi/src/settings/settings_context.dart';
 import 'package:fushi/src/settings/settings_schema.dart';
 import 'package:fushi/src/settings/settings_search.dart';
 import 'package:fushi/src/settings/settings_search_sheet.dart';
-import 'package:fushi_core/fushi_core.dart';
 
 /// 「设置 › 模型 › LLM」提供商列表的落点 id（没指派提供商时引导到这里）。
 const String kAiAgentProviderSettingsItem = 'ai.providers';
@@ -16,7 +15,6 @@ const String kAiAgentProviderSettingsItem = 'ai.providers';
 ///
 /// `ui.ask_choice` 是 agent loop 的元工具，不在这里；这里是需要 app 界面的
 /// 导航类操作。
-@writesSyncKernelTable
 List<FushiOp> buildAiAgentInProcessOps(OpContext context) => <FushiOp>[
   FushiOp(
     id: 'nav.open',
@@ -44,7 +42,6 @@ List<FushiOp> buildAiAgentInProcessOps(OpContext context) => <FushiOp>[
 
 /// 打开设置并滚到 / 高亮 [itemId] 所在行（与设置搜索点结果同一条路径）。
 /// 当前平台 / 状态下不可见返回 false。
-@writesSyncKernelTable
 Future<bool> openAiAgentSettingsRow(OpContext context, String itemId) async {
   final NavigatorState? navigator = context.navigator;
   final BuildContext? buildContext = navigator?.context;

@@ -27,7 +27,6 @@ import 'package:fushi/src/updates/app_update_cli.dart'
 import 'package:fushi/src/utils/misc/app_icon_apply.dart';
 import 'package:fushi/src/utils/misc/app_icon_preferences.dart';
 import 'package:fushi/src/utils/misc/platform_updater.dart';
-import 'package:fushi_core/fushi_core.dart';
 
 /// 几个设置行打开的对话框 / 内嵌视图里的操作在控制通道上的入口（登记在
 /// `settings_flow_ops.dart`，挂在打开它们的那一行之下）。每组的业务与对话框
@@ -76,7 +75,6 @@ List<SettingsItem> appUpdateFlowOps() {
 
 /// `sync.compare`：「同步差异对比」对话框的「应用」按钮（实现见
 /// `sync_compare_cli.dart`）。
-@writesSyncKernelTable
 List<SettingsItem> syncCompareFlowOps() => <SettingsItem>[
   SettingsActionItem(
     id: 'sync.compare_apply',

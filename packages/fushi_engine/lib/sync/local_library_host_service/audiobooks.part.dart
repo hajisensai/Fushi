@@ -270,7 +270,6 @@ final class LocalAudiobookLibraryHost extends _LibraryHostModule
 
   /// 把有声书包文件导入 host（解包写 DB + 音频文件）。
   @override
-  @writesSyncKernelTable
   Future<void> importAudiobook(
     File packageFile, {
     String? bookKeyOverride,
@@ -289,7 +288,6 @@ final class LocalAudiobookLibraryHost extends _LibraryHostModule
   /// + 磁盘音频目录）。[bookKey] 含路径穿越字符时抛 [ArgumentError]；
   /// 不存在则静默跳过（幂等）。
   @override
-  @writesSyncKernelTable
   Future<void> deleteAudiobook(String bookKey) async {
     _assertSafeName(bookKey);
     await _runExclusive(() async {

@@ -71,7 +71,6 @@ import 'package:fushi/src/utils/misc/show_app_dialog.dart';
 ///
 /// [onDetail] 由调用方给：首页的「详情」走从原位放大（[pushGalgameDetailFromOrigin]），
 /// 菜单只负责关掉自己再转交。
-@writesSyncKernelTable
 Future<void> showGalgameItemMenu({
   required BuildContext context,
   required WidgetRef ref,
@@ -92,7 +91,6 @@ Future<void> showGalgameItemMenu({
 /// 用调用方已构造好的 [actions] 弹菜单：[context] 只用来定位 / 弹出菜单路由
 /// （卡片自己的 context，库页的「排序」入口挂在卡片祖先上），各动作的对话框用
 /// [GalgameItemActions.context]。
-@writesSyncKernelTable
 Future<void> showGalgameItemActionsMenu({
   required BuildContext context,
   required GalgameItemActions actions,
@@ -242,7 +240,6 @@ Future<void> openGalgameEditTab(BuildContext context, String gameId) =>
 /// 刮削源分级，编辑页同一字段）与通用 `media_nsfw_flags` 表（合集继承 / 互联同步
 /// 过来的标记）。开关显示二者之一为真；拨动写「成人向」覆盖（[GalgameRepository.setNsfw]），
 /// 关掉时顺带清掉表里自己那行，免得关了封面还模糊。合集继承来的拨不掉。
-@writesSyncKernelTable
 MediaNsfwBinding galgameNsfwBinding({
   required GalgameRepository repo,
   required FushiDatabase db,
@@ -488,7 +485,6 @@ class GalgameItemActions {
   AppModel get _appModel => ref.read(appProvider);
   GalgameRepository get _repo => _appModel.galgameRepo;
 
-  @writesSyncKernelTable
   void dispatch(GalgameItemAction action) {
     if (action == GalgameItemAction.detail) {
       onDetail();
@@ -497,7 +493,6 @@ class GalgameItemActions {
     unawaited(_perform(action));
   }
 
-  @writesSyncKernelTable
   Future<void> _perform(GalgameItemAction action) async {
     switch (action) {
       case GalgameItemAction.detail:
@@ -693,7 +688,6 @@ class GalgameItemActions {
     await _repo.setCoverPath(game.id, coverPath);
   }
 
-  @writesSyncKernelTable
   Future<void> _addToCollection() async {
     await showAddToCollectionDialog(
       context: context,
@@ -772,7 +766,6 @@ class GalgameItemActions {
 
   /// 从库移除（不删磁盘文件）；勾了「同时删除统计数据」先清统计再删行
   /// （统计删除 best-effort：失败只记日志，不拦移除）。
-  @writesSyncKernelTable
   Future<void> _remove() async {
     final FushiDestructiveConfirmResult? result =
         await showAppDialog<FushiDestructiveConfirmResult>(

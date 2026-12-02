@@ -104,6 +104,11 @@ sealed class HostedManifestKind<M extends CanonicalJsonManifest>
   /// 本机此刻的清单（host GET 与 client 推送用同一份）。
   Future<M> loadLocal(FushiDatabase db);
 
+  /// 本种类的落地函数写的表（SQL 名）——同步内核的表。全仓只在这里写一次：备份合并的
+  /// 门面（app 的 `BackupMergeTarget`）可直写的表与它们不相交（测试守），这些表只经落地
+  /// 函数写。
+  Set<String> get landingTables;
+
   /// 并集种类：client 并入 host 那份后，本机清单 [local] 还有没有 host [host] 没有的知识。
   bool hostNeedsPush(M host, M local);
 }
@@ -171,7 +176,17 @@ final class TagsManifestKind extends LwwManifestKind<TagManifest> {
   Future<TagManifest> loadLocal(FushiDatabase db) => loadLocalTagManifest(db);
 
   @override
-  @writesSyncKernelTable
+  Set<String> get landingTables => const <String>{
+    'book_tags',
+    'tag_assignments',
+    'book_tag_membership_tombstones',
+    'media_privacy_flags',
+    'media_nsfw_flags',
+    'media_locked_flags',
+    'media_lock_credentials',
+  };
+
+  @override
   Future<int> apply(FushiDatabase db, TagManifest remote) =>
       applyTagManifest(db, remote);
 
@@ -204,7 +219,9 @@ final class MediaLinksManifestKind extends LwwManifestKind<MediaLinkManifest> {
       loadLocalMediaLinkManifest(db);
 
   @override
-  @writesSyncKernelTable
+  Set<String> get landingTables => const <String>{'media_links'};
+
+  @override
   Future<int> apply(FushiDatabase db, MediaLinkManifest remote) =>
       applyMediaLinkManifest(db, remote);
 
@@ -240,6 +257,13 @@ final class CollectionsManifestKind
   @override
   Future<CollectionManifest> loadLocal(FushiDatabase db) =>
       loadLocalCollectionManifest(db);
+
+  @override
+  Set<String> get landingTables => const <String>{
+    'media_collections',
+    'media_collection_items',
+    'collection_member_tombstones',
+  };
 
   /// 合并结果与 host 那份字节不同才推（确定性排序：内容相等 ⇒ 字节相等）。
   @override

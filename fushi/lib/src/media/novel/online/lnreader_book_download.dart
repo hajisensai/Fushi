@@ -49,7 +49,6 @@ typedef LnReaderDownloadProgress = void Function(int done, int total);
 /// 插图单张失败只缺那一张图（正文完整优先）：正文里留缺图占位（带引用页与插件
 /// id），阅读器打开时提示并补取（`LnReaderDownloadedBookImages`）。
 class LnReaderBookDownload {
-  @writesSyncKernelTable
   LnReaderBookDownload({
     required this.manager,
     required this.database,
@@ -83,7 +82,6 @@ class LnReaderBookDownload {
   })
   _importEpub;
 
-  @writesSyncKernelTable
   static Future<String> _defaultImport({
     required FushiDatabase db,
     required Uint8List bytes,

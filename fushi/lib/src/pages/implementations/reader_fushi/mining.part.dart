@@ -721,7 +721,6 @@ extension _ReaderMining on _ReaderFushiPageState {
   /// `evaluateJavascript`；[commit] 在那次注入落地、代次核对通过之后调用。
   ///
   /// 要查库的部分（按章 cue）在这里先查完，注入与提交之间不再有异步空档。
-  @writesSyncKernelTable
   Future<({String script, void Function() commit})?>
   _prepareAudiobookBridge() async {
     final AudiobookPlayerController? controller = _audiobookController;

@@ -156,7 +156,6 @@ mergeIncomingCollectionsCommand(int lastSyncedAtMs) =>
 
 /// 合集 POST 锁内第一步（后台所有者里）：透传成员行升格为本地书 uid
 /// （[FushiDatabase.reconcileEpubCollectionMemberKeys]，纯 DB，先全表读计划）。
-@writesSyncKernelTable
 AggregateOwnerCommand<void> reconcileCollectionMemberKeysCommand() =>
     (AggregateOwnerContext context) async {
       await context.db.reconcileEpubCollectionMemberKeys();

@@ -263,8 +263,7 @@ import 'package:fushi_core/fushi_core.dart'
         fushiTestRootPath,
         kLegacySchemaBridgeAppVersion,
         kLegacySchemaBridgeReleaseUrl,
-        VideoBookRow,
-        writesSyncKernelTable;
+        VideoBookRow;
 import 'package:fushi/src/media/media_item.dart';
 import 'package:path/path.dart' as p;
 import 'package:url_launcher/url_launcher.dart' show LaunchMode, launchUrl;
@@ -345,7 +344,6 @@ SystemUiOverlayStyle fushiSystemOverlayStyle(Brightness brightness) {
 }
 
 @pragma('vm:entry-point')
-@writesSyncKernelTable
 void popupMain() {
   popup_entrypoint.popupMain();
 }
@@ -354,7 +352,6 @@ void popupMain() {
 /// companion or the game stream's lookup panel. Engines resolve entry points
 /// in the root library, so it is forwarded from here like [popupMain].
 @pragma('vm:entry-point')
-@writesSyncKernelTable
 void secondScreenMain() {
   second_screen_entrypoint.secondScreenMain();
 }
@@ -362,7 +359,6 @@ void secondScreenMain() {
 /// Android 主进程里主界面不在时、替辅助进程（`:popup` / 第二块屏）执行复习写入的无界面引擎（BUG-5542，原生
 /// `SrsWriteRelay` 拉起）。同上，入口要在根库里。
 @pragma('vm:entry-point')
-@writesSyncKernelTable
 void srsWriteHostMain() {
   srs_write_host_entrypoint.srsWriteHostMain();
 }
@@ -405,7 +401,6 @@ Future<void> _restoreWindowsWindowIcon(AppIconSelection selection) async {
 /// opening a video with Fushi (file association / drag-onto-exe / CLI) lands the
 /// video path here. We stash the first supported video path for the widget tree
 /// to act on once the app has finished initialising.
-@writesSyncKernelTable
 void main([List<String> args = const <String>[]]) {
   StartupTimeline.begin();
   // 启动期限：到点主窗还没显示，把已走到的启动阶段落盘（卡在哪个 await，见该文件注释）。
@@ -1398,7 +1393,6 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
   }
 
   @override
-  @writesSyncKernelTable
   void initState() {
     super.initState();
 
@@ -1687,7 +1681,6 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
   }
 
   @override
-  @writesSyncKernelTable
   void didChangeAppLifecycleState(AppLifecycleState state) {
     // 小组件快照：进后台前补发一次最新数字（读完一本书 / 刷完卡回桌面就是最常见的
     // 时刻），回前台再对一次（跨日 / 外部同步）。必须排在 Android 早返回之前。
@@ -1738,7 +1731,6 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
   /// 正常情况下这个方法不返回：链尾的 `exitApp()` 就把进程终止了。真返回时
   /// （exitApp 未能杀掉进程，或 flush 已由另一条路径跑过）答 [AppExitResponse.exit]
   /// 放行系统的终止流程——退出请求绝不能被我们卡住变成「⌘Q 关不掉」。
-  @writesSyncKernelTable
   Future<AppExitResponse> _handleExitRequested() async {
     await _flushAndExitForWindowClose();
     return AppExitResponse.exit;
@@ -1748,7 +1740,6 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
   /// 退出期先切断 Bonsoir 事件源（TODO-036 防崩），flush 数据后 exit(0) 快杀，
   /// 不再同步拆引擎（TODO-086）。详见 [_flushAndExitForWindowClose]。
   @override
-  @writesSyncKernelTable
   void onWindowClose() async {
     await _flushAndExitForWindowClose();
   }
@@ -1788,7 +1779,6 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
   ///
   /// 不再调用 windowManager 的 destroy：exit(0) 是原子终止，没有「messenger 已拆但
   /// 进程仍在派发事件」的中间窗口，TODO-036 的崩溃前提随之消失。
-  @writesSyncKernelTable
   Future<void> _flushAndExitForWindowClose() async {
     if (_shutdownStarted) return;
     _shutdownStarted = true;
@@ -1935,7 +1925,6 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
   /// 仅作非 Android 的 `detached` 生命周期兜底。Android view 脱离不代表引擎退出。桌面
   /// 点 X 走 [_flushAndExitForWindowClose]（flush + closeDB + exit(0)），不再到这里。
   /// 超时上限收紧到 1.5s（TODO-086）：原生 stop 不归时放行，避免拖住退出。
-  @writesSyncKernelTable
   Future<void> _flushAndCloseForLifecycleDetach() async {
     if (_shutdownStarted) return;
     _shutdownStarted = true;
@@ -1966,7 +1955,6 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
   }
 
   @override
-  @writesSyncKernelTable
   void dispose() {
     crashReportStartupPrompt.removeListener(_onCrashReportStartupPrompt);
     _sourceUrlSubscription?.cancel();
@@ -2071,7 +2059,6 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
 
   /// 托盘菜单动作。要露出主窗口的项，原生侧已经在菜单返回的同一调用栈里把窗口
   /// 带回前台了，这里只管落地。
-  @writesSyncKernelTable
   Future<void> _runTrayEntry(DesktopTrayEntry entry) async {
     if (!mounted) return;
     final AppModel appModel = ref.read(appProvider);
@@ -2463,7 +2450,6 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
   /// 若 app 尚未初始化完成（首实例还在 LoadingPage），无法立刻 push 播放页：把路径
   /// 暂存到 [_pendingExternalVideoPath] 并复位 [_externalVideoHandled]，由 [build]
   /// 在 `isInitialised` 后的一次性 post-frame 分支接手——与首启路径汇聚到同一出口。
-  @writesSyncKernelTable
   Future<dynamic> _handleExternalVideoChannel(MethodCall call) async {
     if (call.method != 'openExternalVideo') return null;
     final Object? raw = call.arguments;
@@ -2524,7 +2510,6 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
 
   /// 外部交来的书 / 漫画路径（桌面单实例转交、Android「用其他应用打开」）的统一入口：
   /// app 还没就绪就交还首启路径（[build] 完成后一次性接手），否则直接 [_openExternalBook]。
-  @writesSyncKernelTable
   Future<void> _routeExternalBook(String bookPath) async {
     if (!appModel.isInitialised || appModel.navigatorKey.currentState == null) {
       // 首启只有一个待打开槽位（与桌面 argv 同一约定）：就绪前又来一本，后到的覆盖
@@ -2555,7 +2540,6 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
   /// 文件被**复制**进书库（与导入对话框一致），不像外部视频那样引用原路径——阅读器
   /// 读的是解压后的书目录。同一路径导入进行中再被打开（用户以为没反应又双击一次）
   /// 直接忽略，不并发导入同一个文件。
-  @writesSyncKernelTable
   Future<void> _openExternalBook(String bookPath) async {
     try {
       if (appModel.navigatorKey.currentState == null) return;
@@ -2575,7 +2559,6 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
   /// 正在外部打开（导入中）的书路径（[p.canonicalize] 后）。
   final Set<String> _externalBooksOpening = <String>{};
 
-  @writesSyncKernelTable
   Future<void> _importAndOpenExternalBook(String bookPath) async {
     // 大的 EPUB / CBZ 解包要几秒，界面上什么都不变会让人以为没打开、再双击一次。
     FushiToast.show(
@@ -2655,7 +2638,6 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
   ///
   /// 在 initState 就开（不等初始化完成）：CLI 拉起 app 后靠它判断「进程已起、还在
   /// 初始化」，`status` 回 `initialised:false`，open / lookup 回 409 让 CLI 继续等。
-  @writesSyncKernelTable
   Future<void> _startCtlServer() async {
     final CtlServer? server = await startDesktopCtlServer(
       DesktopCtlHost(
@@ -2688,7 +2670,6 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
   ///
   /// 不 await 落地：视频分支会 await 播放页 push，那要等用户关掉播放页才返回，
   /// CLI 不该挂到那时候。
-  @writesSyncKernelTable
   Future<CtlOpenResult> _handleCtlOpen(String target) async {
     final CtlOpenResult verdict = classifyCtlOpenTarget(
       target,
@@ -2738,7 +2719,6 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
   ///
   /// 字幕无需在此预解析：[VideoFushiPage] 加载时若 [VideoBookRow.subtitleSource]
   /// 为空会自动探测同名 sidecar 字幕（见 `findSidecarSubtitle`）。
-  @writesSyncKernelTable
   Future<void> _openExternalVideo(String videoPath) async {
     final NavigatorState? navigator = appModel.navigatorKey.currentState;
     if (navigator == null) return;
@@ -2761,7 +2741,6 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
   /// 外部视频入库（不打开）：模块门 → 存在性 → 按路径去重建/取 VideoBook。
   /// 失败（模块关 / 文件不存在 / 入库异常）已给 toast 并返回 null。
   /// [_openExternalVideo] 与 `fushi_cli library import` 共用这一个入口。
-  @writesSyncKernelTable
   Future<String?> _ingestExternalVideo(String videoPath) async {
     // ⓪ 模块门：视频模块关掉时「看不见也到不了」——文件关联 / 命令行 argv /
     // 单实例转发 / 拖拽四条外部路径都汇到这里，是唯一能读到偏好的落地点（冷启动
@@ -3013,7 +2992,6 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
   }
 
   @override
-  @writesSyncKernelTable
   Widget build(BuildContext context) {
     // 根组件只在它真正画出来的状态变了时重建（主题 / 语言 / 字体 / 界面缩放……），
     // 不跟 AppModel 的每一次通知走。
@@ -3875,7 +3853,6 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
   /// 根组件的壳层副作用：排队的链接落地、小组件快照、长按图标菜单、托盘菜单。由
   /// [initState] 里对 [rootShellInputsProvider] 的订阅触发（根组件进入正常界面那一刻、
   /// 以及此后输入每变一次），各自幂等 / 按签名去重。
-  @writesSyncKernelTable
   void _syncShellIntegrations() {
     final AppModel appModel = ref.read(appProvider);
     // 「关闭到托盘」按键订阅：偏好装载后才订（根组件进入正常界面这一刻起），装载前

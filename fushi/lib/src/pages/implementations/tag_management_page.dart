@@ -103,7 +103,6 @@ class _TagManagementPageState extends ConsumerState<TagManagementPage> {
 
   FushiDatabase get _db => ref.read(appProvider).database;
 
-  @writesSyncKernelTable
   Future<void> _createTag() async {
     final result = await _showTagEditDialog(
       title: t.tag_new,
@@ -126,7 +125,6 @@ class _TagManagementPageState extends ConsumerState<TagManagementPage> {
     await _reload();
   }
 
-  @writesSyncKernelTable
   Future<void> _editTag(BookTagRow tag) async {
     final result = await _showTagEditDialog(
       title: tag.name,
@@ -164,7 +162,6 @@ class _TagManagementPageState extends ConsumerState<TagManagementPage> {
   /// 仓库既有卡片长按菜单范式（showMenu + Overlay.globalToLocal 换算）。桌面端鼠标
   /// 既无 swipe 又无 gamepad，删除此前无入口——本菜单补齐，同时保留 tap→编辑、
   /// swipe→删除、gamepad X→删除。
-  @writesSyncKernelTable
   Future<void> _showTagMenu(BookTagRow tag, Offset globalPosition) async {
     final RenderObject? overlay = Overlay.of(
       context,
@@ -216,7 +213,6 @@ class _TagManagementPageState extends ConsumerState<TagManagementPage> {
 
   /// 合并：选目标标签 → 确认 → 把 [source] 在五种宿主下的全部映射加到目标上，
   /// 再删除 [source]（不改数据层：逐条走各域 typed add，合集走 addTagToCollection）。
-  @writesSyncKernelTable
   Future<void> _mergeTag(BookTagRow source) async {
     final List<BookTagRow> others = _tags
         .where((BookTagRow tag) => tag.id != source.id)
@@ -257,7 +253,6 @@ class _TagManagementPageState extends ConsumerState<TagManagementPage> {
     );
   }
 
-  @writesSyncKernelTable
   Future<void> _deleteTag(BookTagRow tag) async {
     final confirmed = await showAppDialog<bool>(
       context: context,
@@ -275,7 +270,6 @@ class _TagManagementPageState extends ConsumerState<TagManagementPage> {
   }
 
   /// 拖动把手重排：先改内存序（立即可见），再落库 sortOrder（失败有提示并重载）。
-  @writesSyncKernelTable
   Future<void> _onReorder(int oldIndex, int newIndex) async {
     if (oldIndex == newIndex) return;
     final List<BookTagRow> next = List<BookTagRow>.of(_tags);
@@ -309,7 +303,6 @@ class _TagManagementPageState extends ConsumerState<TagManagementPage> {
   }
 
   @override
-  @writesSyncKernelTable
   Widget build(BuildContext context) {
     final ThemeData theme = Theme.of(context);
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
@@ -677,7 +670,6 @@ class _MergeTargetSheet extends StatelessWidget {
 /// 把 [sourceId] 标签合并进 [targetId]：五种宿主（epub / srt / video / game /
 /// collection）下凡挂了源标签的，都改挂目标标签（已挂的幂等），最后删除源标签。
 /// 走各域 typed 方法（墓碑 / 同步时钟语义留在各自方法里），不改数据层。
-@writesSyncKernelTable
 Future<void> mergeTagInto(
   FushiDatabase db, {
   required int sourceId,

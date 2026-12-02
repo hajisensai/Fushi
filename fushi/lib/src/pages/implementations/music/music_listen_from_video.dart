@@ -104,7 +104,6 @@ bool musicListenAvailableFor(Iterable<String> videoPaths) =>
     musicListenablePaths(videoPaths).isNotEmpty;
 
 /// 音乐模块没开时提示一键开启；用户拒绝回 false。
-@writesSyncKernelTable
 Future<bool> _ensureMusicModule(BuildContext context, AppModel appModel) async {
   if (appModel.moduleEnabled(ModuleId.music)) return true;
   final bool ok = await showFushiConfirmDialog(
@@ -162,7 +161,6 @@ Future<MusicListenTarget?> _pickTarget(
 
 /// 确保 [paths] 都在曲库里（缺的经 [MusicAudioIntake.importMusicFiles] 收进来），返回
 /// 按 [paths] 顺序的曲目。一条都没收进来且有入库错误时抛 [StateError]（带第一条错误）。
-@writesSyncKernelTable
 Future<List<MusicTrackRow>> _ensureInMusicLibrary(
   FushiDatabase db,
   List<String> paths,
@@ -184,7 +182,6 @@ Future<List<MusicTrackRow>> _ensureInMusicLibrary(
 /// 视频库「加入收听」的完整流程：（音乐模块没开时先提示开启）→ 选放到哪儿 → 收进
 /// 曲库 → 交给音乐播放器 / 加进歌单。[videoPaths] 按用户看到的顺序（加歌单、加队列时
 /// 照这个顺序排）。
-@writesSyncKernelTable
 Future<void> musicListenToVideos(
   BuildContext context, {
   required AppModel appModel,

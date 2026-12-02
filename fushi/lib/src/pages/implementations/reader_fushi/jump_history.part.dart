@@ -191,15 +191,12 @@ extension _ReaderJumpBack on _ReaderFushiPageState {
     );
   }
 
-  @writesSyncKernelTable
   Future<void> _jumpHistoryBack() => _walkJumpHistory(-1);
 
-  @writesSyncKernelTable
   Future<void> _jumpHistoryForward() => _walkJumpHistory(1);
 
   /// 走 [steps] 步：负 = 返回 |steps| 步，正 = 前进 [steps] 步（面板里点某一条；
   /// 顶栏 ↶ / ↷ 是 ±1）。落点按它自己的 [ReaderJumpKind] 恢复。
-  @writesSyncKernelTable
   Future<void> _walkJumpHistory(int steps) => _jumpWalker.walk(
     _jumpHistory,
     steps,
@@ -211,7 +208,6 @@ extension _ReaderJumpBack on _ReaderFushiPageState {
     restore: _restoreJumpPoint,
   );
 
-  @writesSyncKernelTable
   Future<void> _restoreJumpPoint(ReaderJumpPoint point) async {
     final AudiobookPlayerController? ctrl = _audiobookController;
     final int? audioMs = point.audioGlobalMs;
@@ -327,7 +323,6 @@ extension _ReaderJumpBack on _ReaderFushiPageState {
   }
 
   /// 打开「跳转记录」面板：点哪条走到哪条（复用返回 / 前进的落地逻辑），页头清除。
-  @writesSyncKernelTable
   Future<void> _openJumpHistoryPanel() async {
     if (!mounted || _jumpHistory.isEmpty) return;
     await showJumpHistoryPanel<ReaderJumpPoint>(
@@ -342,7 +337,6 @@ extension _ReaderJumpBack on _ReaderFushiPageState {
 
   /// 顶栏最前面的 ↶ / ↷（悬浮顶栏 / 歌词覆盖层共用）。没跳转过、设置关掉、自动
   /// 隐藏到时返回空表。
-  @writesSyncKernelTable
   List<FushiToolbarItem> _jumpHistoryToolbarItems() {
     if (!_hasEverLoaded) return const <FushiToolbarItem>[];
     if (!jumpHistoryToolbarVisible(
@@ -365,7 +359,6 @@ extension _ReaderJumpBack on _ReaderFushiPageState {
 
   /// 桌面经典顶栏（[ReaderDesktopHeader]）用的同一组按钮：恒钉住（窄窗也不收进
   /// ⋮，收进去就没有长按了）。
-  @writesSyncKernelTable
   List<ReaderHeaderAction> _jumpHistoryHeaderActions() => <ReaderHeaderAction>[
     for (final FushiToolbarItem item in _jumpHistoryToolbarItems())
       ReaderHeaderAction(

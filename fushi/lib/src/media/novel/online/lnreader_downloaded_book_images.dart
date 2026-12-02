@@ -151,7 +151,6 @@ class LnReaderDownloadedBookImages implements OnlineNovelMissingImagesRetrier {
 /// [onlineSourcesAvailable] 没过（iOS 合规门 / 无 headless WebView 的平台）时
 /// null：书会随备份恢复到这些平台，开书不得因此拉起在线小说宿主联网；占位不可见，
 /// 书照常读，只是不提示、不补。[manager] 是惰性的（同在线书）。
-@writesSyncKernelTable
 LnReaderDownloadedBookImages? lnReaderDownloadedBookImagesFor({
   required EpubBookRow? row,
   required String extractDir,

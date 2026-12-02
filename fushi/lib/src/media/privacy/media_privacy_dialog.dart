@@ -119,7 +119,6 @@ Future<MediaPrivacyState> loadMediaPrivacyState(
 
 /// 把作品自己的分级改成 [target]：只写变了的那张表（不推进没变的时钟）。上锁只写
 /// 上锁标记（读取侧上锁蕴含私密）；从上锁降到私密时补上私密标记。
-@writesSyncKernelTable
 Future<void> writeMediaPrivacyLevel(
   FushiDatabase db,
   TagHostKind kind,
@@ -149,7 +148,6 @@ class MediaNsfwBinding {
   const MediaNsfwBinding({required this.load, required this.write});
 
   /// 作品自己的通用 NSFW 标记 + 合集继承。
-  @writesSyncKernelTable
   factory MediaNsfwBinding.table(
     FushiDatabase db,
     TagHostKind kind,
@@ -212,7 +210,6 @@ class MediaPrivacyDialog extends StatefulWidget {
 }
 
 class _MediaPrivacyDialogState extends State<MediaPrivacyDialog> {
-  @writesSyncKernelTable
   late final MediaNsfwBinding _nsfwBinding =
       widget.nsfw ??
       MediaNsfwBinding.table(widget.db, widget.kind, widget.entryKey);
@@ -227,13 +224,11 @@ class _MediaPrivacyDialogState extends State<MediaPrivacyDialog> {
   bool _writing = false;
 
   @override
-  @writesSyncKernelTable
   void initState() {
     super.initState();
     unawaited(_load());
   }
 
-  @writesSyncKernelTable
   Future<void> _load() async {
     final MediaPrivacyState state;
     final ({bool own, List<MediaCollectionRow> collections}) nsfw;
@@ -255,13 +250,11 @@ class _MediaPrivacyDialogState extends State<MediaPrivacyDialog> {
     });
   }
 
-  @writesSyncKernelTable
   void _retryLoad() {
     setState(() => _loadError = null);
     unawaited(_load());
   }
 
-  @writesSyncKernelTable
   Future<void> _setLevel(MediaPrivacyLevel target) async {
     final MediaPrivacyState? state = _state;
     if (state == null || target == state.own) return;
@@ -305,7 +298,6 @@ class _MediaPrivacyDialogState extends State<MediaPrivacyDialog> {
     await _load();
   }
 
-  @writesSyncKernelTable
   Future<void> _setNsfw(bool value) async {
     setState(() => _writing = true);
     try {
@@ -388,7 +380,6 @@ class _MediaPrivacyDialogState extends State<MediaPrivacyDialog> {
       );
 
   @override
-  @writesSyncKernelTable
   Widget build(BuildContext context) {
     final MediaPrivacyState? state = _state;
     final ({bool own, List<MediaCollectionRow> collections})? nsfw = _nsfw;

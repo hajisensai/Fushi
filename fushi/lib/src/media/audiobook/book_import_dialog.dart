@@ -281,7 +281,6 @@ class _BookImportDialogState extends State<BookImportDialog>
   }
 
   @override
-  @writesSyncKernelTable
   Widget build(BuildContext context) {
     return buildImportPopGuard(
       child: FushiFileDropTarget(
@@ -314,7 +313,6 @@ class _BookImportDialogState extends State<BookImportDialog>
   ///
   /// 本框只导一本书、要定书名与字幕 / 音频，一包多本放不进这些字段；而一包书逐本弹框
   /// 又正是汇总要消灭的体验，所以整包转交，不在本框里排队。
-  @writesSyncKernelTable
   Future<bool> _handoffIfBookArchives(
     List<String> paths,
     int generation,
@@ -361,7 +359,6 @@ class _BookImportDialogState extends State<BookImportDialog>
 
   /// 收下一个选 / 拖进来的主文件之前的两道闸门（一包书 / 漫画）。返回 `true` = 已被
   /// 别的流程接手，书籍侧不要再收下它。
-  @writesSyncKernelTable
   Future<bool> _handoffIfNotSingleBook(String path, int generation) async {
     if (_bookArchiveProbeFirst(path) &&
         await _handoffIfBookArchives(<String>[path], generation)) {
@@ -487,7 +484,6 @@ class _BookImportDialogState extends State<BookImportDialog>
 
   /// 拖文件进本对话框 → 分类 → 按字段覆盖（仅填命中类，不清用户已选）。
   /// 纯解析交给 [resolveBookDialogDrop]；此处只 setState + sidecar/封面副作用。
-  @writesSyncKernelTable
   Future<void> _handleDialogDrop(List<String> paths, Offset _) async {
     if (importing) return;
     // 拖进来的是装着一批书的压缩包（.7z / 一包 EPUB 的 zip / 分卷第一卷……）→ 整包转交
@@ -540,7 +536,6 @@ class _BookImportDialogState extends State<BookImportDialog>
     }
   }
 
-  @writesSyncKernelTable
   Widget _buildForm() {
     int step = 0;
     // 自上而下（2026-11 导入对话框统一）：
@@ -659,7 +654,6 @@ class _BookImportDialogState extends State<BookImportDialog>
 
   /// ① 书籍文件主色块：未选时标题是动作、副行是格式行；已选时标题是文件名
   /// （可清除）。
-  @writesSyncKernelTable
   Widget _epubRow() {
     final String? path = _epubPath;
     return ImportPickBlock(
@@ -933,7 +927,6 @@ class _BookImportDialogState extends State<BookImportDialog>
     ...TextToEpub.supportedExtensions,
   ];
 
-  @writesSyncKernelTable
   Future<void> _pickEpub({bool anyFile = false}) async {
     if (_pickerActive) return;
     _pickerActive = true;
@@ -1274,7 +1267,6 @@ class _BookImportDialogState extends State<BookImportDialog>
     return keep == true ? DuplicateChoice.suffix : DuplicateChoice.cancel;
   }
 
-  @writesSyncKernelTable
   Future<void> _doImport() async {
     // 重入闸：按键已按 [_classifyingCount] / importing 禁用，这里再守一次（键盘默认
     // 动作、递归重入都经此处）。
@@ -1386,7 +1378,6 @@ class _BookImportDialogState extends State<BookImportDialog>
     );
   }
 
-  @writesSyncKernelTable
   Future<void> _importSubtitleBook({
     required String title,
     required String? author,
@@ -1437,7 +1428,6 @@ class _BookImportDialogState extends State<BookImportDialog>
     );
   }
 
-  @writesSyncKernelTable
   Future<void> _importEpubOnly({required String title}) async {
     final File file = File(_epubPath!);
 
@@ -1507,7 +1497,6 @@ class _BookImportDialogState extends State<BookImportDialog>
     }
   }
 
-  @writesSyncKernelTable
   Future<String?> _importEpubWithAlignment({required String title}) async {
     final File epubFile = File(_epubPath!);
 

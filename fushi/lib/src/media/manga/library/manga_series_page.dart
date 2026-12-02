@@ -267,7 +267,6 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage> {
   String? _jobsWatchBookKey;
   final MangaChapterDownloadVerdicts _downloadVerdicts =
       MangaChapterDownloadVerdicts();
-  @writesSyncKernelTable
   late final CoalescedRefresh _downloadRefresh = CoalescedRefresh(
     _refreshDownloadStateOnce,
   );
@@ -347,7 +346,6 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage> {
   }
 
   /// 书架半边，按需解析。解析不到就一直是 null，页面照常展示。
-  @writesSyncKernelTable
   OnlineMangaLibraryService? _shelfServiceFor(OnlineMangaLibraryEntry entry) {
     final OnlineMangaLibraryService? existing = _service;
     if (existing != null) return existing;
@@ -393,7 +391,6 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage> {
   }
 
   @override
-  @writesSyncKernelTable
   void initState() {
     super.initState();
     _newestFirst = _appModelOrNull?.mangaChapterListNewestFirst ?? true;
@@ -554,7 +551,6 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage> {
   ///
   /// 串行合并（[CoalescedRefresh]）：任务表的每个信号、用户动作都会请求，在跑的
   /// 那一轮结束后最多再补一轮。[invalidate] 的章 / [full] 全量下一轮必重判磁盘。
-  @writesSyncKernelTable
   Future<void> _refreshDownloadState({
     Iterable<String> invalidate = const <String>[],
     bool full = false,
@@ -564,7 +560,6 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage> {
     return _downloadRefresh.request();
   }
 
-  @writesSyncKernelTable
   Future<void> _refreshDownloadStateOnce() async {
     if (!mounted) return;
     final EpubBookRow? row = _row;
@@ -628,7 +623,6 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage> {
     setState(() => _ocrDone = done);
   }
 
-  @writesSyncKernelTable
   Future<void> _enqueueChapter(OnlineMangaChapter chapter) async {
     final OnlineMangaLibraryEntry? entry = _entry;
     final AppModel? appModel = _appModelOrNull;
@@ -652,7 +646,6 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage> {
     await _refreshDownloadState();
   }
 
-  @writesSyncKernelTable
   Future<void> _retryChapterDownload(OnlineMangaChapter chapter) async {
     final MangaDownloadJobRow? job = _jobs[chapter.key];
     final AppModel? appModel = _appModelOrNull;
@@ -663,7 +656,6 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage> {
 
   /// 单章的暂停 / 继续 / 取消（行尾菜单）：都委托任务表服务，状态位随
   /// `watchJobs` 刷新。
-  @writesSyncKernelTable
   Future<void> _chapterJobAction(
     OnlineMangaChapter chapter,
     Future<void> Function(MangaDownloadService downloads, String jobId) action,
@@ -676,7 +668,6 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage> {
   }
 
   /// 本作下载队列横幅的整批动作（暂停全部 / 继续全部），范围限定这本书。
-  @writesSyncKernelTable
   Future<void> _bookJobsAction(
     Future<void> Function(MangaDownloadService downloads, String bookKey)
     action,
@@ -689,7 +680,6 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage> {
   }
 
   /// 取消本作全部未结束的下载（排队 / 下载中 / 暂停）：半成品会删，先确认。
-  @writesSyncKernelTable
   Future<void> _cancelAllDownloads() async {
     final int count = _jobs.values
         .where(
@@ -732,7 +722,6 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage> {
   }
 
   /// 本作有未结束的下载任务时的队列横幅；没有返回 null。
-  @writesSyncKernelTable
   Widget? _buildDownloadBanner() {
     if (_bookKey == null) return null;
     final Iterable<MangaDownloadJobRow> jobs = _jobs.values;
@@ -780,7 +769,6 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage> {
   ///
   /// 2026-10 体验优化：原先菜单一点即删整章页图（重下要再跑一遍网络 + OCR），
   /// 先确认（写明章名），删完给 Toast。
-  @writesSyncKernelTable
   Future<void> _deleteChapterDownload(OnlineMangaChapter chapter) async {
     final EpubBookRow? row = _row;
     if (row == null) return;
@@ -818,7 +806,6 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage> {
   /// 「下载全部」：未下载且没有排队 / 执行中任务的章按章序（旧 → 新）入队。
   /// 已下载、已在队列里的不重复入队；一章都没有可下的就说清楚。暂停的章会被
   /// 重新排队（用户点「下载全部」就是要它们下）。
-  @writesSyncKernelTable
   Future<void> _downloadAll() async {
     final OnlineMangaLibraryEntry? entry = _entry;
     if (entry == null) return;
@@ -830,7 +817,6 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage> {
 
   /// 多选「下载所选」：与「下载全部」同一套跳过规则，只作用于所选章（旧 → 新）。
   /// 一章都没有可下的就留在多选态并提示。
-  @writesSyncKernelTable
   Future<void> _downloadSelected() async {
     final List<OnlineMangaChapter> targets = _selectedChapters.reversed.toList(
       growable: false,
@@ -845,7 +831,6 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage> {
 
   /// 按给定顺序把 [candidates] 里可下的章入队：已下载、已在飞（排队 / 下载中）
   /// 的跳过，锁定章跳过并报数。返回是否真的排了至少一章。
-  @writesSyncKernelTable
   Future<bool> _enqueueChapterBatch(
     Iterable<OnlineMangaChapter> candidates, {
     required String noneMessage,
@@ -1236,7 +1221,6 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage> {
     }
   }
 
-  @writesSyncKernelTable
   Future<void> _load() async {
     try {
       switch (widget.target) {
@@ -1258,7 +1242,6 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage> {
     }
   }
 
-  @writesSyncKernelTable
   Future<void> _loadFromShelf(String bookKey) async {
     final EpubBookRow? row = await _appModel.database.getEpubBook(bookKey);
     if (row == null) {
@@ -1308,7 +1291,6 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage> {
     return ReaderProgressStore(_appModel.database).findByBookUid(row.uid);
   }
 
-  @writesSyncKernelTable
   Future<void> _loadFromSource(
     OnlineMangaRuntimeAdapter adapter,
     OnlineMangaLibraryService? service,
@@ -1481,7 +1463,6 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage> {
     }
   }
 
-  @writesSyncKernelTable
   Future<void> _addToLibrary() async {
     final OnlineMangaLibraryService? service = _service;
     final OnlineMangaLibraryEntry? entry = _entry;
@@ -1515,7 +1496,6 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage> {
   ///
   /// 删完页面**不关**、退回「未入库」态：条目本身（作品 + 章节列表）还在手上，
   /// 用户可以立刻重新加入或换源；关页面反而把他丢回不知道哪一层的列表。
-  @writesSyncKernelTable
   Future<void> _removeFromLibrary() async {
     final EpubBookRow? row = _row;
     final OnlineMangaLibraryEntry? entry = _entry;
@@ -1612,7 +1592,6 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage> {
   /// 点章节：开读——已下载从磁盘读，未下载在线直读（2026-09-26 用户撤回设计稿
   /// 2026-09-12 §1.1「先下载再读」；下载入口不变，走章节行溢出菜单 / 下载全部）。
   /// 未入库的先入库——进度、已读标记、下载任务都按 bookKey 记，没有行就无处可落。
-  @writesSyncKernelTable
   Future<void> _openChapterAt(int index) async {
     final OnlineMangaLibraryService? service = _service;
     OnlineMangaLibraryEntry? entry = _entry;
@@ -1686,7 +1665,6 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage> {
     }
   }
 
-  @writesSyncKernelTable
   Future<void> _openLocalBook() async {
     final String? bookKey = _bookKey;
     if (bookKey == null) return;
@@ -1741,7 +1719,6 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage> {
     );
   }
 
-  @writesSyncKernelTable
   Future<void> _reloadAfterReading() async {
     final String? bookKey = _bookKey;
     if (bookKey == null || !mounted) return;
@@ -1932,7 +1909,6 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage> {
 
   /// 点一行：多选态 = 切换（Shift = 区间扩选）；桌面 Ctrl / ⌘ / Shift 点击 =
   /// 直接进多选；否则开读。
-  @writesSyncKernelTable
   void _onChapterTap(BuildContext context, OnlineMangaChapter chapter) {
     if (_selecting) {
       setState(
@@ -1992,7 +1968,6 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage> {
   /// 多选态底栏：已选数 + 全选 / 下载 / 识别 / 标已读 / 标未读 / 退出。底部动作条纯
   /// 图标（文字进 tooltip 与无障碍名称），走共享 [FushiBottomActionBar]（MD3
   /// 贴底 surfaceContainer 条 / Apple 悬浮玻璃面）；进出带尺寸 + 淡入动效。
-  @writesSyncKernelTable
   Widget _buildSelectionBar(BuildContext context) {
     final bool empty = _selection.isEmpty;
     final Widget bar = FushiBottomActionBar(
@@ -2104,7 +2079,6 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage> {
   /// 可见），在网站打开 / 刷新 / 自动下载 / OCR 进「⋯」。各动作的 ValueKey 原样
   /// 带到新组件上。
   @override
-  @writesSyncKernelTable
   Widget build(BuildContext context) {
     final String title = _displayTitle;
     // 正文铺到悬浮页头底下（脚手架默认 extendBodyBehindHeader）：封面模糊背景
@@ -2158,7 +2132,6 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage> {
   bool get _hasNothingToShow =>
       _row == null && (_entry?.chapters.isEmpty ?? true);
 
-  @writesSyncKernelTable
   Widget _buildBody(BuildContext context) {
     if (_loading) return const MediaDetailSkeleton();
     final Object? fatal = _fatalError;
@@ -2208,7 +2181,6 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage> {
   }
 
   /// hero 以下的区块（两种版式共用）：识别横幅 + 章节列表 / 本地卷信息 + 同一作品。
-  @writesSyncKernelTable
   List<Widget> _bodySlivers(BuildContext context) {
     final double page = FushiDesignTokens.of(context).spacing.page;
     final Widget? ocrBanner = _buildOcrBanner(context);
@@ -2333,7 +2305,6 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage> {
   /// 章节区（sliver）：刷新中顶一条波浪进度（原 AppBar 刷新钮的转圈挪进了「⋯」菜单，
   /// 进行中的反馈落在被刷新的列表上）+ 共享的 [MangaChapterList]（懒建 sliver 形态，
   /// 见 [MangaChapterList.sliver]）。
-  @writesSyncKernelTable
   Widget _buildChapterList(BuildContext context) {
     // 区间选 / 全选按可见顺序（排序 + 只看未读之后）；顺序变了锚点作废，底栏
     // 计数补一帧（与合集详情页同一做法）。
@@ -2533,7 +2504,6 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage> {
 
   /// 读库本身失败（条目被删 / 数据库异常）：错误占位 + 重试（重新走一遍
   /// [_load]，不是只刷新源）。
-  @writesSyncKernelTable
   Widget _buildFatalError(BuildContext context, Object error) =>
       SingleChildScrollView(
         child: FushiPlaceholderMessage(
@@ -2551,7 +2521,6 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage> {
         ),
       );
 
-  @writesSyncKernelTable
   void _retryLoad() {
     setState(() {
       _fatalError = null;
@@ -2675,7 +2644,6 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage> {
   /// chip / 主操作 / 次按钮 / 「⋯」/ 刷新失败提示条），只换视觉。漫画没有横版
   /// 背景图，顶部背景带拿封面重模糊垫底；类型标签并进信息胶囊。按钮组与简介沿用
   /// 原 key（`online_work_actions` / `online_work_more` / `online_work_description`）。
-  @writesSyncKernelTable
   Widget _buildPosterHeader(BuildContext context) {
     final OnlineMangaSeries? series = _entry?.series;
     final OnlineMangaUnavailable? refreshError = _refreshError;
@@ -2715,7 +2683,6 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage> {
     );
   }
 
-  @writesSyncKernelTable
   Widget _buildHeader(BuildContext context) {
     final OnlineMangaSeries? series = _entry?.series;
     final OnlineMangaUnavailable? refreshError = _refreshError;
@@ -2842,7 +2809,6 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage> {
 
   /// 主按钮：本地卷「继续阅读」；在线作品「继续阅读 · 第 N 话」（未入库点了会
   /// 先入库再读，见 [_openChapterAt]）。
-  @writesSyncKernelTable
   Widget _buildPrimaryAction() {
     if (_isLocal) {
       return MediaDetailPrimaryButton(
@@ -2898,7 +2864,6 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage> {
 
   /// 右下角「继续 / 开始阅读」悬浮按钮：与 hero 主按钮同一个目标章。没有可读的章
   /// 时不出现。
-  @writesSyncKernelTable
   Widget? _buildResumeFab() {
     if (_isLocal) {
       return MediaDetailResumeFab(
@@ -2927,7 +2892,6 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage> {
 
   /// 次按钮（tonal）：加入 ↔ 移出书架（同一位置，在库时 selected）、下载全部；
   /// 订阅（书签）与登录是图标钮。本地卷只有「OCR 设置」。
-  @writesSyncKernelTable
   List<Widget> _buildSecondaryActions() {
     // 本地卷的次操作全是图标钮，并进「⋯」那一排（[_buildMoreItems]）：主按钮后
     // 同一行同尺寸平铺，放不下才收起。

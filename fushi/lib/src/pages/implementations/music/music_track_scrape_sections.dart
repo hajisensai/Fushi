@@ -611,7 +611,6 @@ class _MusicTrackVideosSectionState extends State<MusicTrackVideosSection> {
       _run(() => widget.database.deleteMusicVideo(row.id));
 
   @override
-  @writesSyncKernelTable
   Widget build(BuildContext context) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
     return FutureBuilder<List<MusicVideoRow>>(

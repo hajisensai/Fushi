@@ -3,7 +3,6 @@ import 'dart:io';
 
 import 'package:fushi_audio/fushi_audio.dart'
     show FavoriteSentence, FavoriteSentenceRepository, SentenceSourceKind;
-import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/audiobook/audiobook_transcribe_import_queue.dart';
 
 import 'package:fushi/i18n/strings.g.dart';
@@ -59,7 +58,6 @@ class HomeWidgetLiveActivities {
 
   /// 先**等**原生把上次进程留下的活动全部收掉，再开始订阅：否则冷启动时会话恢复起的新活动
   /// 可能被迟到的「全部结束」一起收掉。
-  @writesSyncKernelTable
   Future<void> start() async {
     await channel.endAllActivities();
     if (_disposed) return;

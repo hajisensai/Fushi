@@ -26,7 +26,6 @@ bool _onDisc(String videoPath, String normalizedRoot) {
 /// 盘上的标题 / 特典 [playlistPath] 在库里的那一行；没有就按扫描导入的规则建。
 /// 单条入口（原盘菜单进入某条标题时用），批量与规则见
 /// [ensureBlurayDiscTitlesInLibrary]。不是盘内 MPLS 路径时返回 null。
-@writesSyncKernelTable
 Future<VideoBookRow?> ensureBlurayTitleInLibrary(
   FushiDatabase db,
   String playlistPath, {
@@ -140,7 +139,6 @@ class BlurayMenuTitleBinding {
 /// 被扫描按集切开的播放列表（[BlurayTitle.sourcePlaylistId] 指向它）不建整条播放
 /// 列表的行，改为确保各集都在库里（与扫描同一套规则），返回各集在这条播放列表上
 /// 的区间；其余播放列表走 [ensureBlurayDiscTitlesInLibrary] 的单条规则。
-@writesSyncKernelTable
 Future<BlurayMenuTitleBinding?> ensureBlurayMenuTitleInLibrary(
   FushiDatabase db,
   String playlistPath, {
@@ -213,7 +211,6 @@ Future<BlurayMenuTitleBinding?> ensureBlurayMenuTitleInLibrary(
 /// 一张盘只读一次、一个事务、全库只列一次（PR #2058 审查：旧实现按特典逐条调用，
 /// 每条都重读整盘 MPLS、在事务里全表 `listAll`、再逐成员查库判合集归属）。调用方
 /// 手里已有读好的 [disc]（扫描器）就传进来，省掉这次读盘。
-@writesSyncKernelTable
 Future<List<VideoBookRow>> ensureBlurayDiscTitlesInLibrary(
   FushiDatabase db, {
   required String discRoot,
@@ -431,7 +428,6 @@ Future<List<BlurayExtraDeletionTombstone>> planBlurayExtraDeletionTombstones(
 
 /// 把 [planBlurayExtraDeletionTombstones] 算出的墓碑落库；[deletedUids] 之外的
 /// （没删成的行）不记。
-@writesSyncKernelTable
 Future<void> writeBlurayExtraDeletionTombstones(
   FushiDatabase db,
   List<BlurayExtraDeletionTombstone> tombstones, {

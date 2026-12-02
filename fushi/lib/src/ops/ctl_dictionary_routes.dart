@@ -6,7 +6,7 @@ import 'package:flutter/foundation.dart';
 import 'package:fushi_anki/fushi_anki.dart';
 import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_core/fushi_core.dart'
-    show PendingMineRow, PendingMineStatus, writesSyncKernelTable;
+    show PendingMineRow, PendingMineStatus;
 import 'package:fushi_dictionary/fushi_dictionary.dart';
 import 'package:fushi_engine/anki_sync/anki_sync_session.dart';
 import 'package:fushi_engine/sync/fushi_remote_lookup_service.dart';
@@ -33,7 +33,6 @@ import 'package:fushi/src/utils/misc/error_log_service.dart';
 ///
 /// 「查词」本身不受 [ModuleId.lookup] 门控：那个模块只关查词页入口，不关查词能力
 /// （见 `module_id.dart`）。
-@writesSyncKernelTable
 List<CtlRoute> buildDictionaryCtlRoutes(OpContext context) {
   final _CtlDictionaryUpdateJobs jobs = _CtlDictionaryUpdateJobs();
   AppModel app() => context.appModel;

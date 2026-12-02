@@ -34,7 +34,6 @@ class _ReaderPageSessionRemote implements ReaderSessionRemote {
   }
 
   @override
-  @writesSyncKernelTable
   Future<void> turnPage({required bool forward}) async {
     if (_book == null) return;
     await _state._paginate(
@@ -45,7 +44,6 @@ class _ReaderPageSessionRemote implements ReaderSessionRemote {
   }
 
   @override
-  @writesSyncKernelTable
   Future<bool> goToChapter(int chapterIndex, {double progress = 0}) async {
     final EpubBook? book = _book;
     if (book == null ||
@@ -61,7 +59,6 @@ class _ReaderPageSessionRemote implements ReaderSessionRemote {
   }
 
   @override
-  @writesSyncKernelTable
   Future<bool> goToBookPercent(double percent) async {
     if (_book == null) return false;
     final int? total = _state._progressTotalChars;

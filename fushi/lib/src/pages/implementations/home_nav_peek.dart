@@ -109,8 +109,7 @@ import 'package:fushi_core/fushi_core.dart'
         VideoMetadataWorkRow,
         VideoDownloadJobRow,
         VideoFileSpecRow,
-        kActivityMediaVideo,
-        writesSyncKernelTable;
+        kActivityMediaVideo;
 import 'package:fushi_engine/srs/srs_db_store.dart' show SrsDeckSummary;
 import 'package:fushi_dictionary/fushi_dictionary.dart'
     show Dictionary, DictionarySearchResult, JapaneseLanguage;
@@ -182,7 +181,6 @@ RoundedPolygon homeNavRailShapeFor(HomeTab tab) => switch (tab) {
 /// 区同一份 [selectMediaItemContinueCandidates]（合集 Next-Up、散书只收在读）；视频按最后播放时刻；
 /// 游戏按最后游玩时刻、没有完成度。打开方式也与首页同：书 / 漫画进阅读器、
 /// 视频进播放页、游戏切到游戏库（首页同样不直接启动游戏）。
-@writesSyncKernelTable
 AdaptiveNavPeek homeNavPeekFor(
   HomeTab tab, {
   required WidgetRef ref,
@@ -1002,7 +1000,6 @@ Future<AdaptiveNavPeekData> _loadSrsDecks({
   );
 }
 
-@writesSyncKernelTable
 Future<AdaptiveNavPeekData> _loadDownloads({
   required WidgetRef ref,
   required AppModel appModel,
@@ -1021,7 +1018,6 @@ Future<AdaptiveNavPeekData> _loadDownloads({
 ///   最近一次的结果（[DownloadTaskShare]；下载页还没打开过时这两部分为空）。
 ///
 /// 条目只用于展示字段：速览不调 builder、不挂动作。
-@writesSyncKernelTable
 Future<List<DownloadTaskEntry>> loadDownloadTaskSnapshot({
   required AppModel appModel,
   required WidgetRef ref,
@@ -1913,7 +1909,6 @@ Future<AdaptiveNavPeekData> _loadWeb({
 
 /// 设置：最近打开的一级分类（设备本地记录）；还没打开过时列前几个分类。点了
 /// 切到设置并打开该分类。
-@writesSyncKernelTable
 Future<AdaptiveNavPeekData> _loadSettings({
   required WidgetRef ref,
   required AppModel appModel,

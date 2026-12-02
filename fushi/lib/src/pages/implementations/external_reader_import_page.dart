@@ -2,7 +2,6 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
-import 'package:fushi_core/fushi_core.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fushi/src/models/app_model.dart';
@@ -62,7 +61,6 @@ const String kExternalReaderImportTaskKind = 'external-reader-import';
 /// 同一组服务调用（[ExternalReaderImportService.run]）。进度与取消同导入页：逐本
 /// 报进度，取消在书与书之间生效（已导入的不回滚，当前这本会导完）；结果（含取消时
 /// 已完成的部分）在任务的 result 里，`fushi_cli task get <id> --wait` 查看。
-@writesSyncKernelTable
 Future<Map<String, Object?>> runExternalReaderImportFromCli(
   SettingsContext settingsContext,
   String path, {
@@ -217,7 +215,6 @@ class _ExternalReaderImportPageState
     }
   }
 
-  @writesSyncKernelTable
   Future<void> _runImport() async {
     final ExternalReaderBackup? backup = _backup;
     if (backup == null || _running) return;
@@ -282,7 +279,6 @@ class _ExternalReaderImportPageState
   }
 
   @override
-  @writesSyncKernelTable
   Widget build(BuildContext context) {
     final ThemeData theme = Theme.of(context);
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
@@ -372,7 +368,6 @@ class _ExternalReaderImportPageState
     );
   }
 
-  @writesSyncKernelTable
   Widget _buildPreview(ThemeData theme, ExternalReaderImportPreview preview) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
     final FushiTypography type = context.fushiType;

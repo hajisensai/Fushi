@@ -564,7 +564,6 @@ bool _hasUserFileSelection(Iterable<VideoDownloadJobFileRow> rows) => rows.any(
 /// [pathMappings] 是该任务所属后端配置档（`job.backendProfileId`）的显式路径
 /// 映射（见 [videoDownloadPathMappingsForProfile]）；空 = 只在下载器与本机同视角
 /// 时解释 `observedSavePath`。
-@writesSyncKernelTable
 Future<void> deletePersistedVideoDownloadJob({
   required FushiDatabase database,
   required VideoDownloadJobRow job,
@@ -782,7 +781,6 @@ Future<void> prepareVideoDownloadJobsForLocalDelete({
 /// 同方向的第二个洞。归属判据只看这个任务自己记过什么，不问磁盘。
 ///
 /// 全程 best-effort：任务对账失败只记 ErrorLog，视频与文件早已删掉，不回滚。
-@writesSyncKernelTable
 Future<void> reconcileVideoDownloadJobsAfterLocalDelete({
   required FushiDatabase database,
   required Set<String> deletedPaths,
@@ -1366,7 +1364,6 @@ class VideoDownloadPipelineService implements VideoDownloadTaskSnapshotSource {
   VideoDownloadLeaseGuard? _activeLease;
   String? _activeJobId;
 
-  @writesSyncKernelTable
   Future<String> enqueue(VideoDownloadEnqueueRequest request) async {
     final MediaSourceRow? source = await database.getMediaSourceById(
       request.targetSourceId,
@@ -1479,7 +1476,6 @@ class VideoDownloadPipelineService implements VideoDownloadTaskSnapshotSource {
   /// 操作）。视频任务走完整 organize/subtitle/import 流程；[DiscoveryMediaKind]
   /// 任务下载后整包交给 [discoveryImporter] 按域入库。没有发现身份，故完成后
   /// 不进 scrape 阶段。
-  @writesSyncKernelTable
   Future<String> enqueueManual(
     VideoDownloadManualEnqueueRequest request,
   ) async {
@@ -1728,7 +1724,6 @@ class VideoDownloadPipelineService implements VideoDownloadTaskSnapshotSource {
   /// 把用户在独立字幕搜索中选中的候选附加到仍在执行的任务。这里只持久化来源
   /// 身份，不保存 OpenSubtitles 临时 URL；真正到 subtitle 阶段会重新搜索同一
   /// provider/remote id，再下载并原子安装。
-  @writesSyncKernelTable
   Future<String> attachSubtitleSelection({
     required String jobId,
     required VideoSubtitleCandidate candidate,
@@ -1800,7 +1795,6 @@ class VideoDownloadPipelineService implements VideoDownloadTaskSnapshotSource {
   ///
   /// 写完立刻 [wake]：优先级只在「下一次取任务」时才起作用，不唤醒的话用户会看到
   /// 调了没反应，直到下一个轮询周期——那和没生效在观感上没区别。
-  @writesSyncKernelTable
   Future<void> setJobPriority(String jobId, int priority) async {
     await database.setVideoDownloadJobPriority(
       jobId: jobId,
@@ -1810,7 +1804,6 @@ class VideoDownloadPipelineService implements VideoDownloadTaskSnapshotSource {
     wake();
   }
 
-  @writesSyncKernelTable
   Future<void> retryJob(String jobId) async {
     final VideoDownloadJobRow? job = await database.getVideoDownloadJob(jobId);
     if (job == null) {
@@ -1877,7 +1870,6 @@ class VideoDownloadPipelineService implements VideoDownloadTaskSnapshotSource {
   /// in qBittorrent) is rewound to the enqueue stage so the original selected
   /// resource is recreated on the **same** validated backend instance; the
   /// backend identity check still refuses to act on a different downloader.
-  @writesSyncKernelTable
   Future<void> resumeJob(String jobId) async {
     await _resumeJob(jobId, _BackendTorrentLookup(_snapshotHub));
     wake();
@@ -1887,7 +1879,6 @@ class VideoDownloadPipelineService implements VideoDownloadTaskSnapshotSource {
   /// [resumeJob] 时每条都要把整个后端的种子列一遍，N 条 × M 颗）。单条失败不
   /// 中断整批；返回失败的 jobId → 错误（成功的不在表里）。整批结束才唤醒一次
   /// 调度（逐条唤醒会让 drain 与批内后续恢复交错，各自再列一遍后端）。
-  @writesSyncKernelTable
   Future<Map<String, Object>> resumeJobs(Iterable<String> jobIds) async {
     final List<String> ids = jobIds.toList(growable: false);
     final Map<String, Object> failures = await _runJobBatch(ids, _resumeJob);
@@ -2376,7 +2367,6 @@ class VideoDownloadPipelineService implements VideoDownloadTaskSnapshotSource {
   /// 时删除已下载文件」要的就是整份数据（默认 true）；库侧「我删了这一集的本地
   /// 文件」对账过来时必须传 false，否则删一集会把磁盘上还好好的其它集一起带走。
   /// [deleteFiles] 为 false 时本参数无意义（种子只摘不删数据）。
-  @writesSyncKernelTable
   Future<void> deleteJob(
     String jobId, {
     required bool deleteFiles,
@@ -2614,7 +2604,6 @@ class VideoDownloadPipelineService implements VideoDownloadTaskSnapshotSource {
   @override
   void refreshTaskSnapshots() => _snapshotHub.invalidateAll();
 
-  @writesSyncKernelTable
   void start() {
     if (_disposed || _timer != null) return;
     wake();
@@ -2637,7 +2626,6 @@ class VideoDownloadPipelineService implements VideoDownloadTaskSnapshotSource {
 
   bool _companionRepairStarted = false;
 
-  @writesSyncKernelTable
   void wake() {
     if (_disposed || _running) return;
     _running = true;
@@ -2688,7 +2676,6 @@ class VideoDownloadPipelineService implements VideoDownloadTaskSnapshotSource {
     _snapshotHub.dispose();
   }
 
-  @writesSyncKernelTable
   Future<void> _drain() async {
     _drainRoundStartedAt = _now();
     for (int processed = 0; processed < 8 && !_disposed; processed++) {
@@ -2703,7 +2690,6 @@ class VideoDownloadPipelineService implements VideoDownloadTaskSnapshotSource {
     }
   }
 
-  @writesSyncKernelTable
   Future<void> _process(VideoDownloadJobRow job) async {
     final VideoDownloadLeaseGuard lease = VideoDownloadLeaseGuard(
       leaseDuration: leaseDuration,
@@ -2729,7 +2715,6 @@ class VideoDownloadPipelineService implements VideoDownloadTaskSnapshotSource {
     }
   }
 
-  @writesSyncKernelTable
   Future<void> _processWithLease(VideoDownloadJobRow job) async {
     try {
       switch (job.stage) {
@@ -5212,7 +5197,6 @@ class VideoDownloadPipelineService implements VideoDownloadTaskSnapshotSource {
     return target;
   }
 
-  @writesSyncKernelTable
   Future<void> _importMedia(VideoDownloadJobRow job) async {
     _ensureLeaseHeld();
     final DiscoveryMediaKind? discoveryKind = discoveryKindOfOrganizationPolicy(
@@ -5425,7 +5409,6 @@ class VideoDownloadPipelineService implements VideoDownloadTaskSnapshotSource {
   /// 一张盘一个盘合集、一条入选标题一行（蓝光成员是 `.mpls`，DVD 是虚拟 title）。
   /// 下载就是入库的明确意图，用户删过同名合集也重建（`restoreDissolvedGroups`）。
   /// BD 镜像 / 读不出标题的盘不入库，记进 [_DiscImportOutcome.unreadable]。
-  @writesSyncKernelTable
   Future<_DiscImportOutcome> _importDiscs(
     List<VideoDownloadJobDisc> discs,
     MediaSourceRow? source,
@@ -5463,7 +5446,6 @@ class VideoDownloadPipelineService implements VideoDownloadTaskSnapshotSource {
   /// 重命名」同口径），**不进**任务作品的合集，也不挂任务身份——它们的规范身份
   /// 留给媒体库的自动识别 / 人工确认，任务的刮削只认任务合集。行状态由调用方
   /// 与本作分集一起标 imported。
-  @writesSyncKernelTable
   Future<void> _importSiblingWorks(
     List<VideoDownloadJobFileRow> siblings,
     MediaSourceRow? source,
@@ -5660,7 +5642,6 @@ class VideoDownloadPipelineService implements VideoDownloadTaskSnapshotSource {
     );
   }
 
-  @writesSyncKernelTable
   Future<void> _scrapeMedia(VideoDownloadJobRow job) async {
     _ensureLeaseHeld();
     final MediaSourceRow source = await _managedSource(job);

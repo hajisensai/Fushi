@@ -1,4 +1,3 @@
-import 'package:fushi_core/fushi_core.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi_engine/media/torrent/bt_site_config.dart';
 import 'package:fushi_engine/media/torrent/torznab_client.dart';
@@ -54,7 +53,6 @@ import 'package:fushi_engine/media/video/jimaku_client.dart'
 /// 核心集成）。持久化键一个不动——只是编辑面搬家，零数据迁移。
 ///
 /// 原分区各留一条 [buildOpenServicesItem] 跳转行，用户在字幕/下载语境里仍一步可达。
-@writesSyncKernelTable
 SettingsDestination buildServicesDestination() {
   return SettingsDestination(
     id: SettingsDestinationId.services,
@@ -587,7 +585,6 @@ SettingsDestination buildServicesDestination() {
 /// 它决定的是视频字幕的行为而不是哪个账号，所以由「视频 › 字幕」放置；定义留在
 /// 本文件以沿用 Jimaku 语言表。因为离开了在线服务分类，分类级的模块门控要在
 /// 这里补上，保证「在线服务」模块关掉时它仍不出现。
-@writesSyncKernelTable
 SettingsItem buildSubtitleSearchLanguageItem() {
   return SettingsSegmentedItem<String>(
     id: 'services.subtitle_default_language',
@@ -627,7 +624,6 @@ SettingsItem buildSubtitleSearchLanguageItem() {
 ///
 /// 分组顺序**保持原样**、不把已配置的组挪到前面：位置稳定才有肌肉记忆、顶部
 /// 分区跳转条与焦点遍历顺序也不随配置变化跳动；状态已由摘要在收起时报出。
-@writesSyncKernelTable
 String? _servicesSectionSummary(String sectionId, SettingsContext context) {
   final SettingsSection section = buildServicesDestination().sections
       .firstWhere((SettingsSection s) => s.id == sectionId);
@@ -689,7 +685,6 @@ SettingsNavigationItem _servicePage({
 /// 迁走的条目不在原地留副本——那正是 BUG-1712 双挂载的老路；留一条跳转让原语境
 /// 里的用户一步到达。推整页详情路由而非切主从选中态：主从壳没有对外的选分区
 /// API，而 pushed 详情页在宽/窄两种布局下都成立（搜索结果在窄屏也是这样跳的）。
-@writesSyncKernelTable
 SettingsNavigationItem buildOpenServicesItem(String id) {
   return SettingsNavigationItem(
     id: id,

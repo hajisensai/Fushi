@@ -1162,7 +1162,6 @@ Future<CollectionManifest> loadLocalCollectionManifest(FushiDatabase db) async {
 /// [publishedAtMs]（缺省当前墙钟）。不抄合并结果里的发布戳：那是**别的通道**（云文件 /
 /// 对端 host）的首发时刻，早于它进本库的时刻；本机的互联 client 若基线落在两者之间，
 /// 拿早的那个会把没见过的墓碑判成旧闻、成员复活（BUG-3743 后续）。
-@writesSyncKernelTable
 Future<int> applyCollectionLocalChanges(
   FushiDatabase db,
   CollectionLocalChanges changes, {
@@ -1398,7 +1397,6 @@ String _tombRowKey(
 /// 晚于基线才是「新闻」，下一轮同步才会把删除推给对端；早于或同毫秒时墓碑被判成
 /// 旧闻、对端的活副本「重建胜」，败方复活又被并掉，两端永远来回。调用方须持与落盘
 /// 同一把同步状态锁。
-@writesSyncKernelTable
 Future<int> convergeCollectionsAfterSync(
   FushiDatabase db, {
   required int baselineMs,

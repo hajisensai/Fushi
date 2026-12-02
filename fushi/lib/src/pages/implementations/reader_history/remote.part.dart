@@ -37,7 +37,6 @@ extension _ReaderHistoryRemote on _ReaderFushiHistoryPageState {
       appModelNoUpdate.prefsRepo.showRemoteEntries &&
       _moduleVisibility.isEnabled(ModuleId.sync);
 
-  @writesSyncKernelTable
   Future<_RemoteBookState?> _loadRemoteBooks({
     bool forceRefresh = false,
   }) async {
@@ -219,7 +218,6 @@ extension _ReaderHistoryRemote on _ReaderFushiHistoryPageState {
   /// 所以不会变成一轮网络往返（BUG-1180）。要**强制**穿透缓存只有一个入口：
   /// 用户显式下拉刷新（[_pullToRefreshBooks]）。切回 tab 的对账不走这里，见
   /// [_reconcileRemoteBooksOnActivation]。
-  @writesSyncKernelTable
   void _refreshRemoteBooks() {
     _rebuild(() {
       _remoteBooksFuture = _loadRemoteBooks();
@@ -232,7 +230,6 @@ extension _ReaderHistoryRemote on _ReaderFushiHistoryPageState {
   /// 一遍，future 完成（TTL 内是下一帧）再整页重建一遍，书架网格连同全部卡片每次
   /// 切回都白建两轮（实测两帧 33 + 24 ms）。绝大多数切回远端态一字未变，于是先在
   /// 后台算完、与屏上那份比内容（[_remoteBookStateSignature]），相同就什么都不动。
-  @writesSyncKernelTable
   Future<void> _reconcileRemoteBooksOnActivation() async {
     final Future<_RemoteBookState?>? shownFuture = _remoteBooksFuture;
     // 首次取数还没发起（书列表未就绪）：交给 build 里那条 `??=`。
@@ -264,7 +261,6 @@ extension _ReaderHistoryRemote on _ReaderFushiHistoryPageState {
   /// [_loadRemoteBooks] 内部吞异常返回 failed 态，await 不会抛，指示器必定收起；
   /// 失败态在 await 后消费成一条可见 SnackBar（BUG-1693 批审计 P1——此前
   /// `failed:true` 置了没人读，显式下拉失败与成功在 UI 上一模一样）。
-  @writesSyncKernelTable
   Future<void> _pullToRefreshBooks() async {
     // 同步模块关掉时只摘掉「同步」这一段（门在 [runPullToRefreshSync] 里），下拉手势
     // 本身保留（后半段重读本地列表照跑）——下拉刷新本地书架与同步无关，一起关掉是误伤。
@@ -307,7 +303,6 @@ extension _ReaderHistoryRemote on _ReaderFushiHistoryPageState {
   /// [focusIdPrefix]：合集详情页渲染路径传 'collection-detail-' 隔离焦点 id 命名
   /// 空间（BUG-1009——详情页 push 在书架之上，两条路由同时存活，同名 focusId 会被
   /// 焦点注册表按 id 覆盖）；书架路径恒空串（id 不变）。
-  @writesSyncKernelTable
   Widget _buildRemoteBookCard(
     RemoteBookInfo book, {
     bool selectable = true,
@@ -368,7 +363,6 @@ extension _ReaderHistoryRemote on _ReaderFushiHistoryPageState {
   /// BUG-3337：勾中的**合集**也参与——下它格子里画着的云端成员
   /// （[_remoteMembersByCollection]），即「合集一键全部下载」。散卡与合集成员按
   /// 下载身份去重，同一本不会排两次。
-  @writesSyncKernelTable
   Future<void> _batchDownloadSelectedRemote() async {
     final Set<String> keys = _selectedRemoteKeys;
     final List<_ShelfBookSlot> collectionMembers =
@@ -525,7 +519,6 @@ extension _ReaderHistoryRemote on _ReaderFushiHistoryPageState {
   ///
   /// [removeFromCollection] 非空 = 合集详情页成员语境，菜单补「移出合集」
   /// （BUG-2969：合集内外同一个菜单，见 [_showCollectionMemberMenu]）。
-  @writesSyncKernelTable
   void _showRemoteBookDialog(
     RemoteBookInfo book, {
     VoidCallback? removeFromCollection,
@@ -715,7 +708,6 @@ extension _ReaderHistoryRemote on _ReaderFushiHistoryPageState {
   /// 身份键统一用 [RemoteBookInfo.downloadId]（= `bookKey ?? title`），与下载 / 有声书
   /// 删除同键（BUG-414 定下的纪律）。host 端 `_findBookByTitleOrKey` 两种键都能命中，
   /// 故对老 host 也安全；此前这里单独传 `book.title` 属遗漏。
-  @writesSyncKernelTable
   Future<void> _confirmDeleteRemoteBook(
     RemoteBookInfo book,
     InterconnectSyncBackend backend,
@@ -773,7 +765,6 @@ extension _ReaderHistoryRemote on _ReaderFushiHistoryPageState {
   /// 从云盘备份删除远端书（[CloudRemoteBookClient.deleteRemoteBook]：先发布删除墓碑、
   /// 再删书文件夹），删完强制刷新远端列表。二次确认写明是哪个云盘上的哪本书，以及
   /// 其它设备下次同步会确认是否一并删除。失败如实提示，不假装删成功。
-  @writesSyncKernelTable
   Future<void> _confirmDeleteCloudRemoteBook(
     RemoteBookInfo book,
     CloudRemoteBookClient client,
@@ -864,7 +855,6 @@ extension _ReaderHistoryRemote on _ReaderFushiHistoryPageState {
   /// 视频侧范式的书侧补齐）：下载/导入全程与本页生命周期无关，切 tab / 退页后
   /// 照样推进到底；失败态存在管理器里，由占位卡副行上的「下载失败」
   /// （[_remoteBookTaskBadge]）恒定可见，不再只靠会被 `!mounted` 吃掉的 SnackBar。
-  @writesSyncKernelTable
   Future<void> _downloadRemoteBook(RemoteBookInfo book) async {
     final RemoteBookClient? client = _remoteBookClient;
     // #3: 服务不可达 / 未鉴权时给明确提示，不再静默 return（用户点了像没反应）。
@@ -951,7 +941,6 @@ extension _ReaderHistoryRemote on _ReaderFushiHistoryPageState {
   ///
   /// 只有互联对端能端章节（云盘后端的清单不会带 hasMangaChapters），非互联 client
   /// 走不可达提示而不是静默。
-  @writesSyncKernelTable
   Future<void> _adoptRemoteChapteredManga(
     RemoteBookInfo book,
     RemoteBookClient client,
@@ -1008,7 +997,6 @@ extension _ReaderHistoryRemote on _ReaderFushiHistoryPageState {
   /// 进度 → 按需接有声书包。DB 写入经 [appModel]（dispose 后回落缓存实例，见
   /// base_page.dart），与页面生命周期无关。阶段 / 进度 / 落地的本地书键都直报
   /// [manager]（null 只出现在测试直调），书架页从任务上读，不另存页面态。
-  @writesSyncKernelTable
   Future<void> _runRemoteBookDownload(
     RemoteBookInfo book,
     RemoteBookClient client,
@@ -1205,7 +1193,6 @@ extension _ReaderHistoryRemote on _ReaderFushiHistoryPageState {
   /// 只按本地现状重新去重）。那一轮远端清单回来后去重已是权威结果，记号随即摘掉
   /// ——本地书之后被删，占位卡照常回来。任务在 app 级管理器里跑、页面可能已卸载：
   /// 未挂载时什么都不做（重建的页面实例首帧就会按 DB 现状重新取数）。
-  @writesSyncKernelTable
   void _onRemoteBookLanded(String downloadId) {
     if (!mounted) return;
     // 交接顺序：先重载折叠映射（新书的 uid / 入库时刻 / 合集归属），**映射到位
@@ -1351,7 +1338,6 @@ extension _ReaderHistoryRemote on _ReaderFushiHistoryPageState {
   ///
   /// 失败处理：有声书下载/导入失败抛出 [_RemoteAudiobookException]，由调用方
   /// 转成可见错误提示（不静默吞）；EPUB 已成功入库，故不回滚 EPUB。
-  @writesSyncKernelTable
   Future<void> _downloadRemoteAudiobook(
     RemoteBookInfo book,
     RemoteBookClient client,
@@ -1463,7 +1449,6 @@ extension _ReaderHistoryRemote on _ReaderFushiHistoryPageState {
   /// 同为 [InterconnectDownloadManager.bookTaskId]——同一本书的整书任务与补音频任务
   /// 互斥，不会并跑两条），拉包 + 解包复用 [_downloadRemoteAudiobook]，随后与整书
   /// 下载同样回填 host 端听书断点（[_downloadRemoteBookProgress] 的有声书段）。
-  @writesSyncKernelTable
   Future<void> _downloadRemoteAudiobookOnly(
     RemoteBookInfo book,
     String localBookKey,
@@ -1587,7 +1572,6 @@ extension _ReaderHistoryRemote on _ReaderFushiHistoryPageState {
   /// 断点**：这是「本机已经在听的书换一份字幕」，本机的阅读进度 / 听书断点 / 统计
   /// 都是用户在本机的真实状态，导入只换字幕侧的列与 cue（见
   /// [SyncAssetPackageService.importAudioSubtitlePackage]）。
-  @writesSyncKernelTable
   Future<void> _refetchRemoteAudiobook(
     RemoteBookInfo book,
     String localBookKey, {
@@ -1810,7 +1794,6 @@ extension _ReaderHistoryRemote on _ReaderFushiHistoryPageState {
   /// 走 [_downloadRemoteSrtAudiobook]（拉包 → importAudioDatabasePackage 纯 SRT 分支
   /// → 落 SrtBooks 行），完成后原地变本地 SRT 卡（重拉远端列表按 uid dedup 隐藏占位）。
   /// [focusIdPrefix]：同 [_buildRemoteBookCard]，合集详情页传前缀隔离焦点 id。
-  @writesSyncKernelTable
   Widget _buildRemoteSrtCard(
     RemoteAudiobookInfo book, {
     bool selectable = true,
@@ -1859,7 +1842,6 @@ extension _ReaderHistoryRemote on _ReaderFushiHistoryPageState {
   /// SRT 不接删除，真实能力边界」——那条描述偏保守：`DELETE /api/library/audiobooks/
   /// <identity>` 的 host 端 identity 解析同时查 `Audiobooks(bookKey)` 与 `SrtBooks(uid)`，
   /// 传 uid 本就能命中，缺的只是这个 UI 入口。
-  @writesSyncKernelTable
   void _showRemoteSrtDialog(
     RemoteAudiobookInfo book, {
     VoidCallback? removeFromCollection,
@@ -1910,7 +1892,6 @@ extension _ReaderHistoryRemote on _ReaderFushiHistoryPageState {
 
   /// 删除互联对端 host 上的纯 SRT 有声书（身份键 = uid），删完强制刷新远端列表。
   /// 反馈与 [_confirmDeleteRemoteBook] 同款：失败必给可见提示，不静默。
-  @writesSyncKernelTable
   Future<void> _confirmDeleteRemoteSrt(
     RemoteAudiobookInfo book,
     InterconnectSyncBackend backend,
@@ -1974,7 +1955,6 @@ extension _ReaderHistoryRemote on _ReaderFushiHistoryPageState {
   /// 远端删除后的列表重取：**必须** forceRefresh 穿透 [RemoteLibraryCache] 的 TTL。
   /// 非强制的 [_refreshRemoteBooks] 会命中缓存，让刚删掉的条目在 TTL 内继续显示成
   /// 幽灵卡片（远端书删除的既有毛病）。
-  @writesSyncKernelTable
   void _forceRefreshRemoteBooks() {
     // 强刷 = 该来源整库可能已变（删远端书等）：全域失效（不止 books——
     // activity 槽不失效的话，首页时间轴 TTL 内继续显示已删条目的活动）。
@@ -1990,7 +1970,6 @@ extension _ReaderHistoryRemote on _ReaderFushiHistoryPageState {
   /// 只互联后端可达（云盘无 live 有声书 API）。完成后刷新书架（占位卡按 uid dedup 隐藏）。
   /// 任务挂 app 级 [InterconnectDownloadManager]（BUG-1561 书侧补齐）：离页后
   /// 照样推进，失败态由占位卡副行「下载失败」恒定可见。
-  @writesSyncKernelTable
   Future<void> _downloadRemoteSrtAudiobook(RemoteAudiobookInfo book) async {
     final RemoteBookClient? client = _remoteBookClient;
     final InterconnectSyncBackend? liveHost = interconnectHostOf(client);
@@ -2057,7 +2036,6 @@ extension _ReaderHistoryRemote on _ReaderFushiHistoryPageState {
   /// [target] → `importAudioDatabasePackage` 纯 SRT 分支落库 → 删临时包。首次下载与
   /// 详情里的「重新下载有声书」共用；[fresh] 让 host 作废 15 分钟导出缓存
   /// （host 刚重新转录时，不带它拿回来的还是改之前打的包）。
-  @writesSyncKernelTable
   Future<void> _runRemoteSrtAudiobookDownload(
     RemoteAudiobookInfo book,
     InterconnectSyncBackend client,
@@ -2108,7 +2086,6 @@ extension _ReaderHistoryRemote on _ReaderFushiHistoryPageState {
   /// [_refetchRemoteAudiobook] 同一套语义：**不回填 host 的听书断点**，本机进度 /
   /// 断点 / 调轴都保留；失败按 [AudiobookSubtitleRefreshFailure] 给对应提示。
   /// 任务挂 app 级 [InterconnectDownloadManager] 的纯 SRT 槽（与首次下载互斥）。
-  @writesSyncKernelTable
   Future<void> _refetchRemoteSrtAudiobook(
     RemoteAudiobookInfo book, {
     required bool subtitlesOnly,
@@ -2272,7 +2249,6 @@ extension _ReaderHistoryRemote on _ReaderFushiHistoryPageState {
   /// （= `sanitizeTtuFilename` 后的存储标题，可能因同名冲突重命名而与远端书名派生
   /// key 不同）。注入的测试 importer 不返回 key 时返回 null（音频接线据此降级跳过
   /// override 绑定）。
-  @writesSyncKernelTable
   Future<String?> _importRemoteBookFile(File file, {String? title}) async {
     final Future<String?> Function(File file)? injected =
         _pageWidget.remoteBookImporter;

@@ -24,7 +24,6 @@ import 'package:fushi/src/pdf/pdf_importer.dart';
 /// [title] = 远端 raw 书名：漫画 / PDF 的身份键 bookKey 由它派生（不能用本地临时
 /// 文件名——那是净化过的 ASCII 键，用它当标题会漂键）；null 时退回文件名去扩展名。
 /// [epubFileName] 交 EPUB 导入器当原始文件名（EPUB 的标题取自书内元数据）。
-@writesSyncKernelTable
 Future<String> importSyncedBookFile({
   required FushiDatabase db,
   required File file,

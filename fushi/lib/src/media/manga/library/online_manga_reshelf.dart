@@ -141,7 +141,6 @@ class OnlineMangaReshelf {
   }
 
   /// 把 [item] 建回书架，返回新行。已在库（并发重复点）原样返回现有行。
-  @writesSyncKernelTable
   Future<EpubBookRow> reshelve(RecoverableOnlineManga item) async {
     final EpubBookRow? existing = await database.getEpubBook(item.bookKey);
     if (existing != null) return existing;

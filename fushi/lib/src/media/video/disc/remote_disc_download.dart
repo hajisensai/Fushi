@@ -21,7 +21,6 @@ import 'package:fushi/src/sync/remote_disc_share.dart';
 /// [remoteById] 是当前远端清单（取标题 / 合集归属 / 看完标记）；不在清单里的标题
 /// 用成员文件名做标题，仍然认领（它确实在这张盘上）。成员路径在本机不存在（清单与
 /// 落地不一致）的标题跳过并返回在 `missing` 里，不建一条打不开的行。
-@writesSyncKernelTable
 Future<({List<String> registered, List<String> missing})>
 registerDownloadedRemoteDisc({
   required VideoBookRepository repo,

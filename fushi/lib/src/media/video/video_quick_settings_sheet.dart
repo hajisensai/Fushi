@@ -1,4 +1,3 @@
-import 'package:fushi_core/fushi_core.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -231,7 +230,6 @@ class _VideoQuickSettingsSheetState extends State<VideoQuickSettingsSheet>
   }
 
   @override
-  @writesSyncKernelTable
   Widget build(BuildContext context) {
     final ThemeData theme = Theme.of(context);
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
@@ -317,7 +315,6 @@ class _VideoQuickSettingsSheetState extends State<VideoQuickSettingsSheet>
   /// 一个分类页：独立滚动视图 + 页顶说明 + 投影出的设置项。切分类后内容错峰
   /// 进场（[FushiEntranceScope]；首次打开由面板外壳的滑入承担动效，墨水屏 /
   /// 减弱动态效果下瞬时出现）。
-  @writesSyncKernelTable
   Widget _buildCategoryPage(String id, bool compact, double horizontal) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
     // 每页按分类 id KeyedSubtree：页面之间不复用 Element，避免上一页同位置
@@ -445,7 +442,6 @@ class _VideoQuickSettingsSheetState extends State<VideoQuickSettingsSheet>
   /// 某分类的详情内容（不含返回页头）：把分类 id 映射到 [VideoGroup]，经
   /// [buildVideoGroupDestination] 投影 schema、共享渲染器渲染（与阅读器面板的
   /// `_buildReaderGroupContent` 同款）。
-  @writesSyncKernelTable
   Widget _subPageContent(String page) {
     final VideoGroup? group = _groupFor(page);
     if (group == null) return const SizedBox.shrink();
@@ -477,7 +473,6 @@ class _VideoQuickSettingsSheetState extends State<VideoQuickSettingsSheet>
   ///   而不是一个叫「画面」的页；「画面」页只留解码 / 画质 / HDR / 几何 / 色彩 /
   ///   高级。
   /// - 「字幕」页的「字幕外观」小节顶上插一块实时样式预览。
-  @writesSyncKernelTable
   SettingsDestination _panelDestination(
     SettingsContext settingsContext,
     VideoGroup group,

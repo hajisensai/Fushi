@@ -1,5 +1,4 @@
 import 'dart:async' show unawaited;
-import 'package:fushi_core/fushi_core.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi_engine/media/discovery/discovery_models.dart';
 import 'package:fushi_engine/media/torrent/anime_download_config.dart';
@@ -190,7 +189,6 @@ Future<GenericPushOutcome> pushGenericMagnet({
 /// 把已经解析出单文件选择的 `.torrent` 放进 schema-v78 durable 管线。
 /// CoreAudio/TMW 不能走旧 [pushGenericMagnet]，因为后者只保存 infoHash，会丢掉
 /// “只下载这一卷”的选择意图。
-@writesSyncKernelTable
 Future<GenericPushOutcome> enqueueSelectedDiscoveryTorrent({
   required BuildContext context,
   required AppModel appModel,
@@ -290,7 +288,6 @@ String discoveryTorrentResolveFailureMessage(Object error) {
 /// 桌面控制通道把同一份原因回给 CLI。
 ///
 /// [context] 用于上传同意框等交互；调用方负责「解析中」这类页内状态。
-@writesSyncKernelTable
 Future<DownloadStartResult> startDiscoveryItemDownload({
   required BuildContext context,
   required AppModel appModel,

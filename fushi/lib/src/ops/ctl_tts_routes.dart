@@ -39,12 +39,10 @@ import 'package:fushi/src/ops/op_context.dart';
 export 'package:fushi/src/ops/ctl_tts_support.dart'
     show kTtsMangaCtlRoot, kTtsVoicesCtlPath;
 
-@writesSyncKernelTable
 List<CtlRoute> buildTtsCtlRoutes(OpContext context) =>
     buildTtsCtlRoutesFor(ttsCtlDeps(context));
 
 /// 路由表：依赖按 [deps] 注入，测试不必起真的任务表 / 队列 / 合成。
-@writesSyncKernelTable
 List<CtlRoute> buildTtsCtlRoutesFor(TtsCtlDeps deps) {
   final _TtsHandlers h = _TtsHandlers(deps);
   final OpGates gates = deps.gates;

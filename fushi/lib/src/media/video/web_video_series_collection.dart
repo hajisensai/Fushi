@@ -52,7 +52,6 @@ List<WebVideoSeriesMember> webVideoSeriesMembers(NetflixTitleMetadata meta) =>
 /// 墓碑挡下（用户删过合集 / 移出过这些集）返回 null。
 ///
 /// 同一部剧之前散着的集（本修复前看过的）也在这里一并收编：metadata 一到就按全集 id 查库。
-@writesSyncKernelTable
 Future<int?> linkWebVideoSeriesEpisodes(
   FushiDatabase db,
   NetflixTitleMetadata meta,

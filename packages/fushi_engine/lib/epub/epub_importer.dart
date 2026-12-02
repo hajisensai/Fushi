@@ -63,7 +63,6 @@ class EpubImporter {
   /// Extracts the EPUB to disk, parses metadata, and inserts into EpubBooks.
   /// Returns the bookKey (the primary key = sanitized title) on success, or
   /// throws on failure (with cleanup).
-  @writesSyncKernelTable
   static Future<String> import({
     required FushiDatabase db,
     required Uint8List bytes,
@@ -96,7 +95,6 @@ class EpubImporter {
   ///
   /// Preferred over [import] — the file is read inside the isolate,
   /// avoiding a large byte-array copy across the isolate boundary.
-  @writesSyncKernelTable
   static Future<String> importFromFile({
     required FushiDatabase db,
     required String filePath,
@@ -112,7 +110,6 @@ class EpubImporter {
 
   /// Import an EPUB by file path — reads inside the isolate to reduce
   /// peak memory on the main isolate.
-  @writesSyncKernelTable
   static Future<String> importFromPath({
     required FushiDatabase db,
     required String filePath,
@@ -153,7 +150,6 @@ class EpubImporter {
   /// is known (parsing needs the on-disk extraction); once the unique stored
   /// title is resolved we move it to `bookDirectory(bookKey)` so the on-disk
   /// folder name matches the primary key for freshly-imported books.
-  @writesSyncKernelTable
   static Future<String> _persistParsed({
     required FushiDatabase db,
     required _ParseResult result,
@@ -451,7 +447,6 @@ class EpubImporter {
   /// 卡片背面的来源链接按 uid → bookKey 回退找书，键不变才能重新连上。解析与字数
   /// 统计复用导入的 isolate 内核，不另写一套。不写「added」活动事件（不是新导入）。
   /// 返回插入的 bookKey；同键已有行时由 `insertEpubBook` 的主键约束失败抛出。
-  @writesSyncKernelTable
   static Future<String> registerExtractedBook({
     required FushiDatabase db,
     required String bookKey,

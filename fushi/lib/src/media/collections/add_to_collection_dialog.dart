@@ -46,7 +46,6 @@ Map<int, int> countVisibleCollectionMembers(
 /// 有声书的伴生行、别的库页的条目都会留下画不出来的行；按原始行数计数，弹窗
 /// 写「10 项」、点进合集只有 6 本（BUG-3361）。null = 按原始行数（调用方没有
 /// 可见性判据时的旧行为）。
-@writesSyncKernelTable
 Future<bool> showAddToCollectionDialog({
   required BuildContext context,
   required FushiDatabase database,
@@ -124,7 +123,6 @@ Future<bool> showAddToCollectionDialog({
 /// 合集详情页「移到其他合集」：给一批成员挑目标合集（同库域，BUG-2974 同口径：
 /// 按 [domainKind] / [domainEntryKey] 这个代表成员的媒体库取候选），可新建。
 /// [currentCollectionId] 显示为已在（不可选）。返回目标合集 id；取消 null。
-@writesSyncKernelTable
 Future<int?> pickTargetCollectionForMembers({
   required BuildContext context,
   required FushiDatabase database,

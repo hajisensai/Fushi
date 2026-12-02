@@ -1,7 +1,6 @@
 import 'dart:async';
 
 import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoIcons;
-import 'package:fushi_core/fushi_core.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/dictionary/dictionary_file_health.dart';
 import 'package:fushi/src/utils/adaptive/fushi_page_backdrop.dart';
@@ -827,7 +826,6 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
   /// 只挂在历史列表 / 空态上，**不挂查询结果屏**：那一屏的下拉早已被「清空查询」占用
   /// （[_clearSearchFromResultPull]，手势的真实来源是结果 WebView 内的 JS），再叠一层
   /// 刷新就是两个手势抢同一个下拉。
-  @writesSyncKernelTable
   Future<void> _pullToRefreshDictionary() async {
     // 同步模块门在 [runPullToRefreshSync] 里：模块关掉时只剩重读本地列表。
     await runPullToRefreshSync(context: context, appModel: appModel);
@@ -871,7 +869,6 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
       (_searchRegionFocused || _hasActiveQuery);
 
   @override
-  @writesSyncKernelTable
   Widget build(BuildContext context) {
     // BUG-3685：探针挂在本页路由里，路由被压住 / 回到栈顶时刷新根 Overlay 浮层。
     return LookupOwnerRouteProbe(
@@ -899,7 +896,6 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
     });
   }
 
-  @writesSyncKernelTable
   Widget _buildPage(BuildContext context) {
     // 所在保活 tab 藏着时不参与系统返回：看不见的页面不能吃掉用户的返回键，也
     // 不能在背后清自己的查询（HBK-AUDIT-017，与 [SectionPopScope] 同一判据）。
@@ -962,7 +958,6 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
   }
 
   /// 正文区：宽屏主从、窄屏单栏（搜索区 + 同步进度 + 历史 / 结果）。
-  @writesSyncKernelTable
   Widget _buildContentLayout() {
     return LayoutBuilder(
       builder: (BuildContext context, BoxConstraints box) {
@@ -1006,7 +1001,6 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
 
   /// 宽屏主从：左栏 = 搜索区 + 查词历史，右栏 = 结果卡。两栏同时在场，查过的词
   /// 随手点回右栏，不必先清空搜索框退回历史屏（窄屏单栏仍是「历史 ⇄ 结果」切换）。
-  @writesSyncKernelTable
   Widget _buildWideLayout(double width) {
     return Row(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1284,7 +1278,6 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
     );
   }
 
-  @writesSyncKernelTable
   Widget _buildBody() {
     if (_hasActiveQuery) {
       // 查询结果屏不包 RefreshIndicator：那儿的下拉是「清空查询」

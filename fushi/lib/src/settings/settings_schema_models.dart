@@ -1,4 +1,3 @@
-import 'package:fushi_core/fushi_core.dart';
 import 'package:material_ui/material_ui.dart' show BuildContext;
 
 import 'package:fushi/src/asr_host/asr_host.dart';
@@ -34,7 +33,6 @@ import 'package:fushi/i18n/strings.g.dart';
 /// 搜索锚点 id 一律沿用。
 ///
 /// **必须零参、返回纯字面量树**（schema 按 locale 缓存，见 `settings_schema.dart`）。
-@writesSyncKernelTable
 SettingsDestination buildModelsDestination() {
   return SettingsDestination(
     id: SettingsDestinationId.models,

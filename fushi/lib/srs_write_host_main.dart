@@ -11,7 +11,6 @@ import 'package:fushi/src/srs/srs_providers.dart' show srsProfileStoresProvider;
 import 'package:fushi/src/srs/srs_write_relay.dart';
 import 'package:fushi/src/srs/srs_write_relay_channel.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
-import 'package:fushi_core/fushi_core.dart';
 
 /// Android 主进程里的无界面复习写入执行引擎（BUG-5542，拍板 D10「弹窗里的制卡转交主进程」）。
 ///
@@ -20,7 +19,6 @@ import 'package:fushi_core/fushi_core.dart';
 /// `SrsWriteRelay` 起本引擎：按 Primary 打开复习库、执行请求，空闲一阵或主界面的引擎要开主库（`claimPrimary`）时
 /// 收到 `release`——做完手上的请求、关库，由原生销毁。同一进程里同一时刻只有一个 Primary。
 @pragma('vm:entry-point')
-@writesSyncKernelTable
 void srsWriteHostMain() {
   runZonedGuarded<Future<void>>(
     () async {

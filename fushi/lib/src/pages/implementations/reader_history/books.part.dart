@@ -81,7 +81,6 @@ extension _ReaderHistoryBooks on _ReaderFushiHistoryPageState {
   /// 动作，让键盘/手柄用户（聚焦长按 A 弹此对话框，不经网格指针菜单）也能移出。
   /// [focusIdPrefix]：详情页渲染路径传 'collection-detail-' 隔离焦点 id 命名空间
   /// （BUG-1009，见 [_buildCollectionMemberCard]）；书架路径恒空串（id 不变）。
-  @writesSyncKernelTable
   Widget _buildSrtCard(
     SrtBook book, {
     String? epubCoverUri,
@@ -303,7 +302,6 @@ extension _ReaderHistoryBooks on _ReaderFushiHistoryPageState {
 
   /// 点 / Enter / 手柄 A 激活 SRT 卡：刮削过（[_itemScrapeKeyForSrt] 非 null）先进
   /// 元数据详情页，没刮削的照旧直接开书（同 [_activateEpubCard]）。
-  @writesSyncKernelTable
   Future<void> _activateSrtCard(SrtBook book) async {
     if (_itemScrapeKeyForSrt(book) != null) {
       await _pushSrtDetail(book);
@@ -329,7 +327,6 @@ extension _ReaderHistoryBooks on _ReaderFushiHistoryPageState {
     );
   }
 
-  @writesSyncKernelTable
   List<DialogAction> _srtExtraActions(
     BuildContext dialogContext,
     SrtBook book, {
@@ -578,7 +575,6 @@ extension _ReaderHistoryBooks on _ReaderFushiHistoryPageState {
   /// 单卡「加入合集」（SRT/有声书卡菜单入口）：弹共享的合集选择弹窗（新建合集
   /// 默认名 = 该书标题剥卷号，与批量档1同款推导）；加入成功后按
   /// [_combineAddToExisting] 同款刷新（重取分组映射 + 重绘）。
-  @writesSyncKernelTable
   Future<void> _addSrtToCollection(SrtBook book) async {
     final bool added = await showAddToCollectionDialog(
       context: context,
@@ -596,7 +592,6 @@ extension _ReaderHistoryBooks on _ReaderFushiHistoryPageState {
     _rebuild(() {});
   }
 
-  @writesSyncKernelTable
   Future<void> _showSrtBookDialog(
     SrtBook book, {
     VoidCallback? removeFromCollection,
@@ -640,7 +635,6 @@ extension _ReaderHistoryBooks on _ReaderFushiHistoryPageState {
   /// - 断链且未关提示 → 「不再提示音频丢失」（保留路径）；已关 → 「恢复音频丢失提示」。
   /// - 断链且不是 EPUB 有声书配对行 → 「转成纯字幕书」（原路径暂存）；
   ///   已转、行上没有音频且有暂存 → 「恢复音频」。
-  @writesSyncKernelTable
   List<DialogAction> _srtMissingAudioActions(
     BuildContext dialogContext,
     SrtBook book,
@@ -696,7 +690,6 @@ extension _ReaderHistoryBooks on _ReaderFushiHistoryPageState {
 
   /// 收起卡菜单 → 执行 [action] → 刷新书架；[action] 返回 true 且 [doneMessage]
   /// 非空时弹成功提示。
-  @writesSyncKernelTable
   Future<void> _runSrtMissingAudioAction(
     BuildContext dialogContext,
     Future<bool> Function() action,
@@ -715,7 +708,6 @@ extension _ReaderHistoryBooks on _ReaderFushiHistoryPageState {
   /// 重新定位断链音频：让用户重选文件 → 经 [SrtBookRepository.relocateAudioPaths]
   /// 落库（EPUB 有声书配对行连同 `audiobooks` 行同一事务改写，进度不动）。
   /// 复用与导入一致的「引用原路径」语义（重选的桌面真实路径直接存）。
-  @writesSyncKernelTable
   Future<void> _relocateSrtBookAudio(SrtBook book) async {
     final List<String> picked = await _pickSrtAudioFiles();
     if (picked.isEmpty || !mounted) return;
@@ -819,7 +811,6 @@ extension _ReaderHistoryBooks on _ReaderFushiHistoryPageState {
   }
 
   /// 多选态的批量动作（底部批量操作栏与右键批量菜单同一份，#4b）。
-  @writesSyncKernelTable
   List<BatchAction> _batchActions() {
     // 块2/3/4：计数与按钮可用态涵盖散卡选中集 + 合集选中集。
     // BUG-2458：散卡选中集里混着远端占位键——「已选 N」计全部，但组合 / 打标签 /
@@ -903,7 +894,6 @@ extension _ReaderHistoryBooks on _ReaderFushiHistoryPageState {
   }
 
   /// 多选态下右键 / 长按卡片：批量菜单（与底部批量操作栏同一份动作）。
-  @writesSyncKernelTable
   void _showBatchMenu() {
     unawaited(
       showBatchItemActions(
@@ -914,7 +904,6 @@ extension _ReaderHistoryBooks on _ReaderFushiHistoryPageState {
     );
   }
 
-  @writesSyncKernelTable
   Widget _buildBatchActionBar() {
     return BatchActionBar(
       selectedCount: _selectedKeys.length + _selectedCollectionIds.length,
@@ -958,7 +947,6 @@ extension _ReaderHistoryBooks on _ReaderFushiHistoryPageState {
   /// 批量「重置阅读状态」：与单卡同一确认框、同一落地函数 [resetBookReadingState]。
   /// 目标在弹窗前定死（与 [_batchDeleteConfirm] 同纪律）；纯字幕书（bookKey 空）没有
   /// 进度 / 读完真值载体，跳过且不计数。
-  @writesSyncKernelTable
   Future<void> _batchResetReadingState() async {
     if (!await _pruneStaleSelection() || !mounted) return;
     final Set<String> targetKeys = _selectedLocalKeys;
@@ -1031,7 +1019,6 @@ extension _ReaderHistoryBooks on _ReaderFushiHistoryPageState {
   /// - 选中合集 → 解散（[FushiDatabase.deleteMediaCollection]：只解除分组，不删媒体本体）；
   /// - 选中散卡 → 删媒体本体（EPUB/SRT，现状语义）；
   /// - 混选 → 确认框文案写明「删 N 个媒体、解散 M 个合集」。
-  @writesSyncKernelTable
   Future<void> _batchDeleteConfirm() async {
     // 先剔幽灵键再取数：确认框里的 N / M 必须是真会被删的条数。
     if (!await _pruneStaleSelection() || !mounted) return;
@@ -1147,7 +1134,6 @@ extension _ReaderHistoryBooks on _ReaderFushiHistoryPageState {
 
   /// [_batchDeleteConfirm] 确认后的执行体（2026-10 体验优化拆出，外层负责忙碌态）。
   /// 每处理完一个目标（合集或散卡）把 [progress] +1。
-  @writesSyncKernelTable
   Future<void> _runBatchDelete({
     required Set<String> targetKeys,
     required Set<int> targetCollectionIds,
@@ -1459,7 +1445,6 @@ extension _ReaderHistoryBooks on _ReaderFushiHistoryPageState {
       : ref.entryKey;
 
   /// 多选「AI 整理所选」：选中的散卡（成员行键，epub 换成 uid）+ 选中合集的成员。
-  @writesSyncKernelTable
   Future<void> _batchAiOrganize() async {
     if (!await _pruneStaleSelection() || !mounted) return;
     final FushiDatabase db = appModel.database;
@@ -1487,7 +1472,6 @@ extension _ReaderHistoryBooks on _ReaderFushiHistoryPageState {
   /// - 仅散卡 → 命名弹窗新建合集（[_combineCreateNew]）；
   /// - 恰 1 合集 + 若干散卡 → 散卡并入该合集（[_combineAddToExisting]，不弹命名）；
   /// - ≥2 合集（可带散卡）→ 合并成一个（[_combineMergeCollections]，默认名=成员最多合集名）。
-  @writesSyncKernelTable
   Future<void> _batchCombineIntoSeries() async {
     // 幽灵键会让 addToCollection 撞外键且无人 catch（用户只看到「点了没反应」）。
     if (!await _pruneStaleSelection() || !mounted) return;
@@ -1538,7 +1522,6 @@ extension _ReaderHistoryBooks on _ReaderFushiHistoryPageState {
   }
 
   /// 档1：仅散卡 → 命名弹窗新建合集，逐条 addToCollection。
-  @writesSyncKernelTable
   Future<void> _combineCreateNew(List<ShelfEntryRef> refs) async {
     // TODO-1125 B：预填合集默认名——收集选中条目标题（epub 用 mediaIdentifier、srt 用
     // 'srt_<uid>' 与选择键同编码匹配），经 deriveSeriesDefaultName 剥卷号取公共前缀；
@@ -1592,7 +1575,6 @@ extension _ReaderHistoryBooks on _ReaderFushiHistoryPageState {
   }
 
   /// 档2：恰 1 合集 + 若干散卡 → 散卡并入该合集（不弹命名）。
-  @writesSyncKernelTable
   Future<void> _combineAddToExisting(
     int collectionId,
     List<ShelfEntryRef> refs,
@@ -1618,7 +1600,6 @@ extension _ReaderHistoryBooks on _ReaderFushiHistoryPageState {
   /// 档3：≥2 合集（可带散卡）→ 合并成一个。目标 = 成员最多合集（其名作默认名，
   /// 确认框可改名）；目标吸收其余合集成员（addToCollection）+ 散卡加入，其余合集
   /// deleteMediaCollection 解散（只解除分组，不删媒体本体）。
-  @writesSyncKernelTable
   Future<void> _combineMergeCollections(
     List<int> collectionIds,
     List<ShelfEntryRef> refs,
@@ -1669,7 +1650,6 @@ extension _ReaderHistoryBooks on _ReaderFushiHistoryPageState {
     FushiToast.show(msg: t.collection_merged, severity: ToastSeverity.success);
   }
 
-  @writesSyncKernelTable
   Future<void> _confirmDeleteSrtBook(SrtBook book) async {
     final bool hasLocalFiles =
         await resolveAudiobookHasLocalFiles(book.audioPaths) ||
@@ -1790,7 +1770,6 @@ extension _ReaderHistoryBooks on _ReaderFushiHistoryPageState {
     _rebuild(() {});
   }
 
-  @writesSyncKernelTable
   Future<void> _confirmDeleteEpub(MediaItem item, String bookKey) async {
     Navigator.pop(context);
     final bool hasLocalFiles = await ReaderFushiSource.instance.hasLocalFiles(
@@ -1885,7 +1864,6 @@ extension _ReaderHistoryBooks on _ReaderFushiHistoryPageState {
   /// 一次会话 / 全清学习记录，默认都不动），确认后经 [resetBookReadingState] 落库
   /// （位置写回开头而不是删行——删行会被同步通道从对端灌回，见该函数文件头），
   /// 再让书列表 / 最近阅读时刻 / 读完集合三份缓存一起失效。
-  @writesSyncKernelTable
   Future<void> _resetBookReadingState(
     MediaItem item,
     String bookKey, {
@@ -1928,7 +1906,6 @@ extension _ReaderHistoryBooks on _ReaderFushiHistoryPageState {
   }
 
   /// 重置阅读状态之后：书列表（进度）、最近阅读时刻、读完集合与书架映射一起重取。
-  @writesSyncKernelTable
   void _afterReadingStateReset() {
     ref.invalidate(fushiBooksProvider(JapaneseLanguage.instance));
     ref.invalidate(bookLastReadAtProvider);
@@ -1982,7 +1959,6 @@ extension _ReaderHistoryBooks on _ReaderFushiHistoryPageState {
   ///
   /// 判据用「该 bookKey 是否有 `audiobooks` 行」而不是 uid 形态：它正是 resolve 的
   /// 判据本身，与播放侧逐字同源，不会因为 uid 命名将来变形而悄悄漂开。
-  @writesSyncKernelTable
   Future<void> _openSrtBookReimport(SrtBook book) async {
     final String bookKey = book.bookKey;
     final AudiobookRow? audiobookRow = bookKey.isEmpty
@@ -2017,7 +1993,6 @@ extension _ReaderHistoryBooks on _ReaderFushiHistoryPageState {
   /// 预填这本书现有的音频与字幕（都在 App 私有目录里，用户在选择器里找不到），
   /// 用户只选 EPUB，走书籍导入对话框唯一的对齐导入路径。新书自带音频 / 字幕的
   /// 副本，所以导入成功后原字幕书成了重复条目——交给标准删除确认让用户决定。
-  @writesSyncKernelTable
   Future<void> _attachEpubToSrtBook(SrtBook book) async {
     final SrtBookEpubAttachPrefill prefill =
         await resolveSrtBookEpubAttachPrefill(book);
@@ -2060,7 +2035,6 @@ extension _ReaderHistoryBooks on _ReaderFushiHistoryPageState {
     return paths;
   }
 
-  @writesSyncKernelTable
   Future<void> _openAudiobookImport(MediaItem item, String bookKey) async {
     Navigator.pop(context);
     await _openAudiobookImportForKey(bookKey);
@@ -2082,7 +2056,6 @@ extension _ReaderHistoryBooks on _ReaderFushiHistoryPageState {
 
   /// 打开 [AudiobookImportDialog] 本体（调用方负责先收起自己的菜单）。
   /// 卡菜单入口与字幕书「重新导入」的分流入口共用，避免第二处手抄 extractDir 查询。
-  @writesSyncKernelTable
   Future<void> _openAudiobookImportForKey(String bookKey) async {
     final EpubBookRow? row = await appModel.database.getEpubBook(bookKey);
     if (!mounted) return;
@@ -2105,7 +2078,6 @@ extension _ReaderHistoryBooks on _ReaderFushiHistoryPageState {
   /// [globalPosition] 为 [FushiFileDropTarget] 透出的 Flutter global/view 坐标，
   /// 可直接与卡片登记表（同坐标系屏幕矩形）命中测试。分发本体在
   /// [routeReaderShelfDrop]，与书 / 漫画「导入」视图的整页落点共用（IM2）。
-  @writesSyncKernelTable
   Future<void> _handleShelfDrop(List<String> paths, Offset globalPosition) =>
       routeReaderShelfDrop(
         context: context,

@@ -14,12 +14,7 @@ import 'dart:math' as math;
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fushi_core/fushi_core.dart'
-    show
-        MusicAlbumRow,
-        MusicArtistRow,
-        MusicPlaylistRow,
-        MusicTrackRow,
-        writesSyncKernelTable;
+    show MusicAlbumRow, MusicArtistRow, MusicPlaylistRow, MusicTrackRow;
 import 'package:fushi_music/fushi_music.dart'
     show
         MusicPluginAlbum,
@@ -411,7 +406,6 @@ class _SongTile extends ConsumerWidget {
   final String? sourceLabel;
 
   @override
-  @writesSyncKernelTable
   Widget build(BuildContext context, WidgetRef ref) {
     final Object track = song.track;
     final String id;

@@ -19,7 +19,6 @@ import 'package:fushi/src/settings/settings_kit.dart'
     show SettingsResetSpec, settingsResetSpecFor;
 import 'package:fushi/src/settings/settings_schema.dart';
 import 'package:fushi/src/utils/fushi_localisations.dart';
-import 'package:fushi_core/fushi_core.dart';
 
 /// 设置索引：把整棵设置 schema（含子页与控制通道逃生口页面）展平成「键 → 条目」，
 /// 并提供读值（[settingsIndexEntryJson]）与写值（[applySettingsIndexValue]）。
@@ -74,11 +73,9 @@ class SettingsIndexVirtual {
 }
 
 /// [key] 写入时会联动改掉的设置项（见 [SettingsIndexVirtual.linkedKeys]）。
-@writesSyncKernelTable
 List<String> settingsIndexLinkedKeys(String key) =>
     settingsIndexVirtuals[key]?.linkedKeys ?? const <String>[];
 
-@writesSyncKernelTable
 final Map<String, SettingsIndexVirtual> settingsIndexVirtuals =
     <String, SettingsIndexVirtual>{
       // buildDesignSystemSelector（settings_actions.dart）：只开放设置页列出的三档，
@@ -323,7 +320,6 @@ const int _kSubPageMaxDepth = 3;
 ///
 /// [destinations] / [bodyPages] 默认是完整 schema 与全部逃生口页面（测试可注入
 /// 片段）。
-@writesSyncKernelTable
 Map<String, SettingsIndexEntry> buildSettingsIndex(
   SettingsContext context, {
   List<SettingsDestination>? destinations,
@@ -473,7 +469,6 @@ Map<String, SettingsIndexEntry> buildSettingsIndex(
 }
 
 /// 读当前值（原始值 + 人读展示）。机密项只给打码后的展示，不给原始值。
-@writesSyncKernelTable
 Map<String, Object?> settingsIndexEntryJson(
   SettingsIndexEntry entry,
   SettingsContext context,
@@ -666,7 +661,6 @@ SettingsIndexEntry requireSettingsIndexEntry(
 /// - 带凭据服务的地址（[ctlCredentialEndpoints]）：改了就把已存凭据发去新地址；
 /// - 机密项本身（spec §10：AI 不读写凭据）。
 /// 用户自己（设置页、`fushi_cli`、撤销）不受影响。
-@writesSyncKernelTable
 bool isModelWritableSetting(
   String key,
   SettingsItem? item, {

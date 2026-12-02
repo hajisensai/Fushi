@@ -49,7 +49,6 @@ void markOneShotSourceDone(int sourceId) =>
 /// 到来的扫描排在后面，拿到锁时发现行已不在（[SourceLibraryScanner.scan] 会复核）。
 /// 以前靠调用方传 `keep` 排除「自己正在扫的那条」：首页首帧的清扫不在任何来源锁里，
 /// 又与扫描入口共用每库一次的结果，那条 `keep` 管不到首帧之后才发起的重扫。
-@writesSyncKernelTable
 Future<int> sweepStaleOneShotSources(
   FushiDatabase db, {
   Future<void> Function(int sourceId)? releaseAccess,
@@ -83,7 +82,6 @@ final Expando<Future<void>> _leftoverSweeps = Expando<Future<void>>();
 /// 清扫失败（库正忙）不能连累调用它的那次扫描，所以错误在这里报进
 /// 错误日志、不向上抛；下一次进程启动再试。谁先调都一样：正在被扫的来源由扫描锁
 /// 排除（[sweepStaleOneShotSources]），不依赖调用方是谁。
-@writesSyncKernelTable
 Future<void> sweepSourceScanLeftoversOnce(
   FushiDatabase db, {
   Future<void> Function(int sourceId)? releaseAccess,

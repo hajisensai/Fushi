@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:io';
 
-import 'package:fushi_core/fushi_core.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/pages/implementations/changelog_page.dart';
@@ -1058,7 +1057,6 @@ SettingsItem buildOnboardingWizardItem() {
 /// 「通用 › 性能与上手」的推荐包下载行。所在分区必须订阅
 /// `recommendedPackDownloadController.stage`（[SettingsSection.liveListenable]），
 /// 本行才能随下载阶段实时显隐。
-@writesSyncKernelTable
 SettingsItem buildRecommendedPackDownloadItem() {
   // 推荐包下载的常驻可见入口（BUG-2097）。下载归 [AppModel] 上的
   // controller 所有，关掉向导也照跑——那就必须有一个不依赖向导的地方
@@ -1237,7 +1235,6 @@ Widget _buildTmdbAttributionRow(SettingsContext settingsContext) {
   );
 }
 
-@writesSyncKernelTable
 Widget _buildRecommendedPackDownloadRow(SettingsContext settingsContext) {
   final AppModel appModel = settingsContext.appModel;
   return RecommendedPackDownloadRow(

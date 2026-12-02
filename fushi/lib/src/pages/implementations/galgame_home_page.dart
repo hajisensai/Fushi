@@ -191,7 +191,6 @@ class _GalgameHomePageState extends ConsumerState<GalgameHomePage> {
     if (mounted) setState(() {});
   }
 
-  @writesSyncKernelTable
   void _onSyncChanged() {
     final FushiGameStreamHost? host =
         _appModel.syncServerController.activeGameStreamHost;
@@ -258,7 +257,6 @@ class _GalgameHomePageState extends ConsumerState<GalgameHomePage> {
       : _games;
 
   @override
-  @writesSyncKernelTable
   void initState() {
     super.initState();
     _repo.addListener(_onRepoChanged);
@@ -273,7 +271,6 @@ class _GalgameHomePageState extends ConsumerState<GalgameHomePage> {
   }
 
   @override
-  @writesSyncKernelTable
   void dispose() {
     _repo.removeListener(_onRepoChanged);
     gameSectionNotifier.removeListener(_onSectionChanged);
@@ -518,7 +515,6 @@ class _GalgameHomePageState extends ConsumerState<GalgameHomePage> {
     }
   }
 
-  @writesSyncKernelTable
   Future<void> _toggleGameStream() async {
     if (!Platform.isWindows || _gameStreamBusy) return;
     final FushiSyncServerController sync = _appModel.syncServerController;
@@ -607,7 +603,6 @@ class _GalgameHomePageState extends ConsumerState<GalgameHomePage> {
   }
 
   /// 长按 / 右键：与游戏库同一份上下文菜单，「详情」项走原位放大。
-  @writesSyncKernelTable
   Future<void> _showItemMenu(GalgameEntry game, GalgameBlockOrigin origin) =>
       showGalgameItemMenu(
         context: context,
@@ -619,7 +614,6 @@ class _GalgameHomePageState extends ConsumerState<GalgameHomePage> {
 
   /// Apple 版面的长按 / 右键 / 「⋯」：与游戏库同一份上下文菜单，「详情」项走
   /// 推入（带发起处封面的 Hero tag）。
-  @writesSyncKernelTable
   Future<void> _showAppleItemMenu(GalgameEntry game, {String? coverHeroTag}) =>
       showGalgameItemMenu(
         context: context,
@@ -710,7 +704,6 @@ class _GalgameHomePageState extends ConsumerState<GalgameHomePage> {
   }
 
   /// Apple 版面的动作：全部是本 State 的同一份实现。
-  @writesSyncKernelTable
   GalgameHomeActions get _appleActions => GalgameHomeActions(
     launch: (GalgameEntry g) => unawaited(_launchGame(g)),
     openDetail: (GalgameEntry g, {String? coverHeroTag}) =>
@@ -742,7 +735,6 @@ class _GalgameHomePageState extends ConsumerState<GalgameHomePage> {
   }
 
   @override
-  @writesSyncKernelTable
   Widget build(BuildContext context) {
     // Apple 档只有一种版面（拍板点 2）；墨水屏仍走经典版式。
     final bool apple = isGlassDesign(context) && !isEinkTheme(context);
@@ -1062,7 +1054,6 @@ class _GalgameHomePageState extends ConsumerState<GalgameHomePage> {
 
   /// 拼贴版正文：页头副行 → 拼贴网格（首块 / 统计 / 继续 / 随机 / 时间线）→
   /// 时间线块下的完整历史（按日分组、日期头钉住）。整页错峰进场，首块先到。
-  @writesSyncKernelTable
   Widget _buildCollageBody(BuildContext context) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
     final double page = tokens.spacing.page;
@@ -1234,7 +1225,6 @@ class _GalgameHomePageState extends ConsumerState<GalgameHomePage> {
 
   /// 首块：点按 = 启动；长按 / 右键 = 上下文菜单；「详情」从原位放大；本机有
   /// Hook 会话时多一个「捕获工作台 ›」（与 `_CaptureStatusStrip` 同一条切子区路径）。
-  @writesSyncKernelTable
   Widget _collageHero(GalgameEntry game, {required bool running}) {
     final bool sessionActive = _session?.state.isActive ?? false;
     return GalgameHomeHeroBlock(
@@ -1253,7 +1243,6 @@ class _GalgameHomePageState extends ConsumerState<GalgameHomePage> {
   }
 
   /// 继续区普通块：眉标「品牌 · 多久前」；点按启动，长按 / 右键菜单。
-  @writesSyncKernelTable
   Widget _collageContinueBlock(GalgameEntry game) {
     return GalgameHomeGameBlock(
       key: ValueKey<String>('games_home_continue_${game.id}'),

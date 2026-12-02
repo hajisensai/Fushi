@@ -2,7 +2,6 @@ import 'dart:async';
 
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:fushi_core/fushi_core.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'package:fushi/i18n/strings.g.dart';
@@ -45,7 +44,6 @@ class WebNovelFeature extends WebBrowserFeature {
   void onTabClosed(WebBrowserTab tab) => _extracting.remove(tab.id);
 
   @override
-  @writesSyncKernelTable
   List<WebBrowserAction> actions(BuildContext context, WebBrowserTab tab) {
     if (!_novelAvailable) return const <WebBrowserAction>[];
     // 视频观看页（YouTube 等）没有小说正文可提取：不出「阅读（小说）」。
@@ -63,7 +61,6 @@ class WebNovelFeature extends WebBrowserFeature {
     ];
   }
 
-  @writesSyncKernelTable
   Future<void> _read(BuildContext context, WebBrowserTab tab) async {
     final InAppWebViewController? controller = tab.controller;
     final Uri? url = tab.url;

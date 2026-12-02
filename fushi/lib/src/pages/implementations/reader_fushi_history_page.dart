@@ -383,7 +383,6 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
 
   /// Dual-screen companion (Library tab, Main mode): see
   /// `reader_history/companion.part.dart`.
-  @writesSyncKernelTable
   late final LibraryCompanionHook _companion = _createShelfCompanion();
 
   /// The card whose long-press menu is open (companion highlight).
@@ -713,7 +712,6 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
     );
   }
 
-  @writesSyncKernelTable
   void _refreshSrtBooks() {
     ref.invalidate(srtBooksProvider);
     _batchAudiobookInfoFuture = null;
@@ -841,7 +839,6 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
   };
 
   @override
-  @writesSyncKernelTable
   void initState() {
     super.initState();
     // 后台同步（关书后 / 启动）把合集成员落库后，只会 refreshTab() 通知本 tab；但
@@ -914,7 +911,6 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
   ///
   /// 翻转时只触发一次重建，真正的重新取数交给 build 里那段门控比对（单一路径，避免
   /// 这里和 build 各自重取一遍）。
-  @writesSyncKernelTable
   void _onPrefsChangedForRemoteGate() {
     if (!mounted) return;
     // 「仅从本机移除」清单变了（隐藏 / 撤销 / 找回列表里恢复）：重取远端列表。
@@ -940,14 +936,12 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
 
   /// 回前台只在书架真的在屏上时对账：书架 tab 被选中、且上面没压着别的路由
   /// （阅读器开着回前台时不去动服务器进度——那本书归阅读器管）。
-  @writesSyncKernelTable
   void _onResumeForKavita() {
     if (!mounted || homeShellTabNotifier.value != HomeTab.books) return;
     if (!(ModalRoute.of(context)?.isCurrent ?? true)) return;
     _reconcileKavitaProgress();
   }
 
-  @writesSyncKernelTable
   void _reconcileKavitaProgress() {
     if (!mounted) return;
     final AppModel model = appModelNoUpdate;
@@ -976,7 +970,6 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
   /// 书架与漫画书架是同一个 State 类的两个实例、都订阅这一个信号。此前两个实例
   /// 判的都是 `== HomeTab.books`：切到书 tab 时藏着的漫画书架跟着整页重建，而切到
   /// 漫画 tab 时漫画书架反而不对账（BUG-4847）。
-  @writesSyncKernelTable
   void _onShellTabActivated() {
     if (!mounted) return;
     final HomeTab active = homeShellTabNotifier.value;
@@ -1023,7 +1016,6 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
   /// tabRefreshNotifier 回调：重载书架合集折叠映射。后台合集同步（仅
   /// collectionsUpdated>0）现也触发 refreshTab（[AppModel.refreshAfterSyncRun]），
   /// 落到这里重载 _shelfMapsFuture，让新同步进来的合集成员立即成组。
-  @writesSyncKernelTable
   void _reloadShelfMapsOnTabRefresh() {
     if (!mounted) return;
     // 同步拉回对端更远的阅读进度（localBookProgressPulled>0 同样走 refreshTab）
@@ -1051,7 +1043,6 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
   /// BUG-1699：合集表写入回调——重载书架折叠映射（只动 _shelfMapsFuture，不
   /// invalidate 书列表 provider：合集归属变化不改变书行本身）。书 / 有声书集合
   /// 变化（BUG-4521）也走这里：重载时先跑分卷归组。
-  @writesSyncKernelTable
   void _onCollectionTablesChanged(void _) {
     _collectionsReloadDebounce?.cancel();
     _collectionsReloadDebounce = Timer(const Duration(milliseconds: 300), () {
@@ -1077,7 +1068,6 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
   }
 
   @override
-  @writesSyncKernelTable
   void didChangeDependencies() {
     super.didChangeDependencies();
     _companion.attach(
@@ -1087,7 +1077,6 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
   }
 
   @override
-  @writesSyncKernelTable
   void dispose() {
     _pendingIdentityRefresh.dispose();
     _companion.dispose();
@@ -1127,7 +1116,6 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
   }
 
   @override
-  @writesSyncKernelTable
   Widget build(BuildContext context) {
     // 「已落地、任务未完」的本地书：只在有书落地 / 任务结束时变（签名按值比较），
     // 进度回报不触发本页重建——进度由各卡遮罩自己的 Consumer 订阅。
@@ -1434,7 +1422,6 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
   /// [part]：工具行行尾的「管理标签 / 批量选择 / 排序」（[FushiTagFilterBarPart.actions]，
   /// 窄屏用 44 触控尺寸；管理标签常驻，key `library_tag_settings`）或工具行下方的
   /// 标签 chip 段（无标签时零高度）。
-  @writesSyncKernelTable
   Widget _buildTagBar(
     List<BookTagRow> allTags, {
     FushiTagFilterBarPart part = FushiTagFilterBarPart.tags,
@@ -1491,7 +1478,6 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
   }
 
   /// 「AI 整理」整个书架 / 漫画库。
-  @writesSyncKernelTable
   Future<void> _aiOrganizeShelf({Set<String>? onlyEntryKeys}) =>
       runLibraryOrganizeInteractive(
         context: context,
@@ -1510,7 +1496,6 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
   /// 「排序与筛选」菜单的常驻锚点（[FushiPageHeader.menuAnchor]，铺满页头
   /// 动作组）：页头里的排序按钮可能被收进「⋯」，菜单挂在这里才总能打开；弹出
   /// 位置跟着触发控件（按钮或 ⋯，BUG-4715）。
-  @writesSyncKernelTable
   Widget _buildSortMenuAnchor(List<BookTagRow> allTags) {
     return FushiTagFilterBar(
       tags: allTags,
@@ -1678,7 +1663,6 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
       ),
   ];
 
-  @writesSyncKernelTable
   Widget _buildPageHeader(List<BookTagRow> allTags) {
     final Widget sortMenuAnchor = _buildSortMenuAnchor(allTags);
     final List<Widget> actions = <Widget>[
@@ -1802,7 +1786,6 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
 
   /// 一次性预取书架排序/分组所需映射：合集字典、折叠归属、组内 sortIndex、
   /// epub 导入时间，外加偏好里的排序方式。
-  @writesSyncKernelTable
   Future<void> _loadShelfMaps() async {
     _sortMode = ShelfSortMode.fromName(appModel.prefsRepo.shelfSortModeName);
     _manualRanks = decodeShelfManualOrder(
@@ -2104,7 +2087,6 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
     ref.read(selectedTagIdsProvider.notifier).state = current;
   }
 
-  @writesSyncKernelTable
   Future<void> _reorderTags(int oldIndex, int newIndex) async {
     final tags = ref.read(allTagsProvider).valueOrNull;
     if (tags == null) return;
@@ -2148,7 +2130,6 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
     }
   }
 
-  @writesSyncKernelTable
   Future<void> _addTagToBook(String bookKey, BookTagRow tag) async {
     final existing = ref.read(bookTagMapProvider).valueOrNull;
     await _addTagToMedia(
@@ -2164,7 +2145,6 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
     );
   }
 
-  @writesSyncKernelTable
   Future<void> _addTagToSrtBook(String srtUid, BookTagRow tag) async {
     final existing = ref.read(srtBookTagMapProvider).valueOrNull;
     await _addTagToMedia(
@@ -2187,7 +2167,6 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
   ///
   /// 查重 + 落库 + 失败提示同样收口在 [addTagToTarget]——与 [_addTagToMedia] 的差别
   /// 只剩「已存在」文案，不是另一套流程。
-  @writesSyncKernelTable
   Future<void> _addTagToCollection(int collectionId, BookTagRow tag) async {
     final FushiDatabase db = ref.read(appProvider).database;
     final TagAddOutcome outcome = await addTagToTarget(
@@ -2215,7 +2194,6 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
   /// 「查成员 → 幂等提示 → 落库 → 失败提示」收口在 [addMediaRefToCollection]
   /// （书架 / 视频库 / 游戏库同一份，且永不抛出——它挂在 `void` 回调上）；
   /// 真写进去了才按 [_addEpubToCollection] 同款刷新（重取分组映射 + 重绘）。
-  @writesSyncKernelTable
   Future<void> _addMediaToCollection(
     int collectionId,
     MediaRef mediaRef,
@@ -2246,7 +2224,6 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
   List<BookTagRow> _bookTags(String bookKey) =>
       _tagsFromMap(ref.watch(bookTagMapProvider).valueOrNull, bookKey);
 
-  @writesSyncKernelTable
   Widget buildBody(
     List<MediaItem> books, [
     AsyncSnapshot<_RemoteBookState?>? remoteSnapshot,
@@ -2362,7 +2339,6 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
     return srt != null && heroKey != null && srt.bookKey == heroKey;
   }
 
-  @writesSyncKernelTable
   Widget _buildShelfOverviewSection(
     ({MediaItem hero, List<MediaItem> others}) pick,
     BoxConstraints constraints,
@@ -2389,7 +2365,6 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
   /// （2026-11-01 用户选定设计稿「5 · 封面取色卡」）。最近读的那本排第一张
   /// （光面书皮封面、书名、进度「已读 x%」，整卡点按开书），其余在读的书按最近
   /// 阅读同款同大并列，卡宽卡在书架网格列上。
-  @writesSyncKernelTable
   Widget _buildContinueReadingHero(
     MediaItem hero,
     FushiDesignTokens tokens,
@@ -2599,7 +2574,6 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
     );
   }
 
-  @writesSyncKernelTable
   Widget _buildBodyWithSrtBooks(
     List<MediaItem> books,
     List<SrtBook> allSrtBooks,
@@ -3042,7 +3016,6 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
   ///
   /// 排序模式（[_reordering]）下换成 [FushiReorderableGrid]：同列数、同格子比例，
   /// 卡片包 [IgnorePointer]（手势归网格），[unitKeys] 是各格的单元 tieKey。
-  @writesSyncKernelTable
   List<Widget> _buildShelfGroupSlivers(
     List<CollectionGroup<_ShelfBookSlot>> groups,
     Map<String, String> epubCoverUrisByBookKey,
@@ -3166,7 +3139,6 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
   }
 
   /// 色块库墙（拼贴 / 规整色块）的 sliver。
-  @writesSyncKernelTable
   List<Widget> _buildShelfBlockSlivers(
     List<CollectionGroup<_ShelfBookSlot>> groups,
     Map<String, String> epubCoverUrisByBookKey,
@@ -3219,7 +3191,6 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
   }
 
   /// 普通封面网格库墙的 sliver。
-  @writesSyncKernelTable
   List<Widget> _buildShelfGridSlivers(
     List<CollectionGroup<_ShelfBookSlot>> groups,
     Map<String, String> epubCoverUrisByBookKey, {
@@ -3272,7 +3243,6 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
   /// 统一合集 Phase 4：渲染一个书架 group——散书（collection==null，单成员）回退到原有
   /// 卡片渲染（与历史逐像素一致）；合集 group 渲染 [SeriesShelfCard]（扇形封面 + 副行）。
   /// 合集 group 走 [_buildShelfCollectionCard] 格子。
-  @writesSyncKernelTable
   Widget _buildShelfGroupCard(
     CollectionGroup<_ShelfBookSlot> group,
     Map<String, String> epubCoverUrisByBookKey, {
@@ -3319,7 +3289,6 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
 
   /// 书卡右上角的「另有：漫画 · 动画」角标（AI 库管家 spec §4.3），数据取进程级
   /// 作品图缓存，不逐卡查库。没有 bookKey（异常行）原样返回。
-  @writesSyncKernelTable
   Widget _withWorkKindsBadge(Widget card, {required String? bookKey}) {
     if (bookKey == null || bookKey.isEmpty) return card;
     return WorkKindsBadgeOverlay.entry(
@@ -3332,7 +3301,6 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
   }
 
   /// 「同一作品」弹窗（书没有详情页，区块装进弹窗）：书卡菜单与卡片角标共用。
-  @writesSyncKernelTable
   void _showWorkLinks(MediaLinkEndpoint self) {
     unawaited(
       showMediaLinksDialog(
@@ -3425,7 +3393,6 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
   /// - 长按 / 右键 = 合集上下文菜单（[_showCollectionContextMenu]，与行头同一个）；
   /// - 拖标签到卡 = 给合集打标签；拖书卡到卡 = 加入该合集；
   /// - focusId 沿用 `reader-shelf-collection-<id>`（手柄 / 键盘映射不变）。
-  @writesSyncKernelTable
   Widget _buildShelfCollectionCard(
     CollectionGroup<_ShelfBookSlot> group,
     Map<String, String> epubCoverUrisByBookKey, {
@@ -3508,7 +3475,6 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
   /// 同一套——点击 / Enter = [onOpen]（多选态 = 整选合集）、长按 / 手柄长按 A /
   /// 右键 = 合集菜单（多选态压制）、focusId 沿用 `reader-shelf-collection-<id>`；
   /// 封面是成员扇形（最多 3 本），副行 / 进度 / 标签与网格卡同源。
-  @writesSyncKernelTable
   Widget _shelfCollectionBlockCard(
     CollectionGroup<_ShelfBookSlot> group,
     MediaCollectionRow collection,
@@ -3869,7 +3835,6 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
     return null;
   }
 
-  @writesSyncKernelTable
   Future<void> _showCollectionContextMenu(MediaCollectionRow collection) async {
     // 右键锚点只在同步派发期间可读：先取下来，下面 await 取封面后仍弹在指针处。
     final Offset? anchor = activeContextMenuAnchor;
@@ -3905,7 +3870,6 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
 
   /// 「管理合集」页：本库页域（书架 / 漫画库）的全部合集，行动作复用本页的
   /// 合集详情与合集菜单。
-  @writesSyncKernelTable
   void _openCollectionManagement() {
     Navigator.push<void>(
       context,
@@ -3933,7 +3897,6 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
   /// H8）：请求属于本实例（书架 / 漫画库按 [_mangaOnly] 分）且书列表已到时接单，
   /// 用与书架合集卡同一个出口 [_openCollectionDetail] 打开。tab 懒构建时请求先于
   /// 本页存在，由书列表首次到达时补一次（见 [_buildBodyWithSrtBooks]）。
-  @writesSyncKernelTable
   void _onCollectionOpenRequested() {
     if (!mounted || !_shelfBooksReady) return;
     final int? collectionId = takeShelfCollectionOpenRequest(manga: _mangaOnly);
@@ -3941,7 +3904,6 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
     unawaited(_openRequestedCollection(collectionId));
   }
 
-  @writesSyncKernelTable
   Future<void> _openRequestedCollection(int collectionId) async {
     final MediaCollectionRow? collection = await appModelNoUpdate.database
         .getMediaCollectionById(collectionId);
@@ -3950,7 +3912,6 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
   }
 
   /// 统一合集 Phase 4：打开合集详情页（成员网格 / 重命名 / 删除 / 移出）。写库后重载。
-  @writesSyncKernelTable
   void _openCollectionDetail(MediaCollectionRow collection) {
     Navigator.push<void>(
       context,
@@ -4082,7 +4043,6 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
   /// 合集详情页多选「标记读完 / 未读」：epub 成员（uid → bookKey）与配对了书的字幕书
   /// 写 `EpubBooks.completedAt`（与卡菜单「标记为已读完」同一真值）；纯字幕书没有
   /// 读完载体，跳过。写完先同步刷内存读完集，详情页随即重建就能读到。
-  @writesSyncKernelTable
   Future<void> _setCollectionMembersCompleted(
     List<MediaCollectionItemRow> members,
     bool completed,
@@ -4132,7 +4092,6 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
   /// 故 [deleteLocalFiles] 恒 false；[deleteStatistics] 来自「同时删除统计数据」勾选，
   /// 书成员经 deleteBook 落地。混入的视频成员照旧只删 DB 行 + app 副本、保留原始
   /// 文件与统计——这里的勾选副标题只承诺删书的统计。
-  @writesSyncKernelTable
   Future<void> _deleteCollectionMembersMedia(
     List<MediaCollectionItemRow> members,
     bool deleteLocalFiles,
@@ -4159,7 +4118,6 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
     }
   }
 
-  @writesSyncKernelTable
   Future<void> _deleteCollectionMembersMediaLoop(
     List<MediaCollectionItemRow> members,
     bool deleteStatistics, {
@@ -4326,7 +4284,6 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
   bool _isCollectionMemberVisible(String mediaType, String entryKey) =>
       _resolveCollectionMember(mediaType, entryKey) != null;
 
-  @writesSyncKernelTable
   Widget? _buildCollectionMemberCard(
     String mediaType,
     String entryKey, {
@@ -4373,7 +4330,6 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
   /// 合集详情页「打开成员」（点卡片 / 菜单「打开」）：卡片自身手势被 IgnorePointer
   /// 屏蔽（见 [MediaCollectionGridDetailPage]），故打开统一经此回调走与书架卡片
   /// onTap 相同的路径——epub 经 openMedia，srt 经 _openSrtBook。
-  @writesSyncKernelTable
   void _openCollectionMember(String mediaType, String entryKey) {
     final MediaKind? kind = MediaKind.tryParse(mediaType);
     if (kind == MediaKind.srt) {
@@ -4571,7 +4527,6 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
   }
 
   @override
-  @writesSyncKernelTable
   Widget buildMediaItem(MediaItem item) =>
       _buildEpubBookCard(item, selectable: true);
 
@@ -4581,7 +4536,6 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
   /// 「移出合集」动作，让键盘/手柄用户（聚焦长按 A 弹此对话框，不经网格指针菜单）也能移出。
   /// [focusIdPrefix]：详情页渲染路径传 'collection-detail-' 隔离焦点 id 命名空间
   /// （BUG-1009，见 [_buildCollectionMemberCard]）；书架路径恒空串（id 不变）。
-  @writesSyncKernelTable
   Widget _buildEpubBookCard(
     MediaItem item, {
     bool selectable = true,
@@ -4631,7 +4585,6 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
   /// 非 null）先进元数据详情页（主按钮再开书）；没刮削的书照旧直接开书；漫画一律
   /// 先进作品页（作品页自己显示刮削资料）。「继续阅读」行 / 伴屏「继续」仍直接开书
   /// （[_openEpubCard]）。
-  @writesSyncKernelTable
   Future<void> _activateEpubCard(MediaItem item) async {
     if (!_isMangaItem(item) &&
         _itemScrapeKeyForEpub(_parseBookKey(item.mediaIdentifier)) != null) {
@@ -4643,7 +4596,6 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
 
   /// Activating an EPUB / PDF / manga card's reader path (the detail page's
   /// primary button, the companion's Continue; manga opens its series page).
-  @writesSyncKernelTable
   Future<void> _openEpubCard(MediaItem item) async {
     final String? bookKey = _parseBookKey(item.mediaIdentifier);
     // 漫画先进作品页，不直接开书。
@@ -4673,7 +4625,6 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
   ///
   /// [fromSeriesPage] = 从漫画作品页的「管理本卷」打开（作品页已在栈上）：隐藏
   /// 「打开作品页」，否则会在作品页上再叠一层同一个作品页。
-  @writesSyncKernelTable
   Future<void> _showEpubItemMenu(
     MediaItem item, {
     VoidCallback? removeFromCollection,
@@ -4729,7 +4680,6 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
   /// 漫画作品页的目标。作品页「管理本卷」开的就是本页的 [_showEpubItemMenu]——
   /// 同一份动作、同一套刷新纪律。本页已销毁（作品页还开着时切走了书架）就什么都
   /// 不做，作品页照常收尾。
-  @writesSyncKernelTable
   ShelfMangaSeriesTarget _mangaSeriesTarget(String bookKey, MediaItem item) =>
       ShelfMangaSeriesTarget(
         bookKey,
@@ -4752,7 +4702,6 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
   /// 远端占位的 [_showRemoteBookDialog] / [_showRemoteSrtDialog]），只多一条「移出
   /// 合集」。此前详情页自绘「打开 / 移出」两项菜单，合集内既选不了标签、也和外面
   /// 对不上。成员解析与 [_buildCollectionMemberCard] 同口径（uid / bookKey 双判据）。
-  @writesSyncKernelTable
   Future<void> _showCollectionMemberMenu(
     String mediaType,
     String entryKey, {
@@ -4799,7 +4748,6 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
   }
 
   @override
-  @writesSyncKernelTable
   List<DialogAction> extraActions(MediaItem item) {
     return _epubExtraActions(item);
   }
@@ -4824,7 +4772,6 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
   /// EPUB 书卡长按菜单动作真身。[inCollectionDetail] = 合集详情页成员卡语境
   /// （菜单已注入「移出合集」）——该语境下隐藏「加入合集」，同一条目在详情页
   /// 语境下再加合集没有意义。
-  @writesSyncKernelTable
   List<DialogAction> _epubExtraActions(
     MediaItem item, {
     bool inCollectionDetail = false,
@@ -5162,7 +5109,6 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
     _rebuild(() {});
   }
 
-  @writesSyncKernelTable
   Future<void> _scrapeEpubCover(MediaItem item) async {
     Navigator.pop(context);
     await _scrapeBookItem(item);
@@ -5181,7 +5127,6 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
 
   /// 提醒条「去确认」：本书架媒体的待确认清单（BUG-5283）。手动搜索 = 书卡同一个
   /// 「在线刮削」弹窗；让 AI 重试 = 库管家对这一条重跑书刮削阶段。
-  @writesSyncKernelTable
   Future<void> _openPendingIdentity() => showPendingIdentityDialog(
     context: context,
     kind: _pendingIdentityKind,
@@ -5206,7 +5151,6 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
 
   /// 待确认条目的「手动搜索」：开书卡同一个刮削弹窗。系列单元一次处理一卷（第一本
   /// 还缺资料的）；写回后清单重读，还缺资料的卷仍留在这一条里。
-  @writesSyncKernelTable
   Future<String?> _identifyPendingBook(PendingIdentityEntry entry) async {
     if (entry.memberKeys.isEmpty) return t.identity_pending_item_missing;
     final String bookKey = entry.memberKeys.first;
@@ -5229,7 +5173,6 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
 
   /// 「在线刮削封面」流程本体（书卡菜单与详情页的「刮削资料 / 重新刮削」共用）：
   /// 选条目 → 门面写封面 + 资料 + 背景 → 刷新书架映射。不碰导航栈。
-  @writesSyncKernelTable
   Future<void> _scrapeBookItem(MediaItem item) async {
     final BookCoverScrapeSelection? scraped =
         await showBookCoverScrapeDialogForItem(
@@ -5271,14 +5214,12 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
   /// EPUB / 漫画 / PDF 单本的元数据详情页（书卡菜单「详情」）。主按钮 = 点书卡
   /// （[_openEpubCard]，漫画先进作品页）；刮削 = 书卡菜单同一个流程。书架侧状态
   /// 每次按 mediaIdentifier 从当前可见列表现取，读完 / 改名回来即时反映。
-  @writesSyncKernelTable
   Future<void> _openEpubDetail(MediaItem item) async {
     Navigator.pop(context);
     await _pushEpubDetail(item);
   }
 
   /// 推 EPUB / 漫画 / PDF 单本的详情页（书卡菜单「详情」与点刮削过的书卡共用）。
-  @writesSyncKernelTable
   Future<void> _pushEpubDetail(MediaItem item) async {
     MediaItem current() {
       for (final MediaItem it in _visibleEpubBooks) {
@@ -5320,14 +5261,12 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
 
   /// 字幕书 / 有声书单本的详情页（SRT 卡菜单「详情」）：刮削数据先认自己的
   /// `(srt, uid)`，没有再退到配对 EPUB（与书架色块 [_itemScrapeKeyForSrt] 同口径）。
-  @writesSyncKernelTable
   Future<void> _openSrtDetail(BuildContext dialogContext, SrtBook book) async {
     Navigator.pop(dialogContext);
     await _pushSrtDetail(book);
   }
 
   /// 推字幕书 / 有声书单本的详情页（SRT 卡菜单「详情」与点刮削过的 SRT 卡共用）。
-  @writesSyncKernelTable
   Future<void> _pushSrtDetail(SrtBook book) async {
     SrtBook current() {
       for (final SrtBook b in _visibleSrtBooks) {
@@ -5374,7 +5313,6 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
     );
   }
 
-  @writesSyncKernelTable
   Future<void> _pushBookDetail({
     required BookDetailSnapshot Function() snapshot,
     required Future<ItemScrapeDetail> Function() loadDetail,
@@ -5414,7 +5352,6 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
   /// 单卡「加入合集」（EPUB 卡菜单入口）：先收起长按菜单，再弹共享的合集选择
   /// 弹窗（新建合集默认名 = 该书标题剥卷号，与批量档1同款推导）；加入成功后按
   /// [_combineAddToExisting] 同款刷新（重取分组映射 + 重绘）。
-  @writesSyncKernelTable
   Future<void> _addEpubToCollection(MediaItem item, String bookKey) async {
     Navigator.pop(context);
     // v83：成员表 epub entryKey = uid。卡菜单手里只有 MediaItem 的 bookKey，落库
@@ -5445,7 +5382,6 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
   /// 置当前时间。切换后重取完成集合并重绘，概览统计与卡片视觉下一帧即同步。
   /// [bookKey] 为空（无 EPUB 正文的纯字幕书）时静默忽略——该书无进度维度、也无
   /// 完成真值载体，与 [_openSrtBook] 的 `srt_epub_not_ready` 门控一致。
-  @writesSyncKernelTable
   Future<void> _toggleBookCompleted(String bookKey) async {
     Navigator.pop(context);
     if (bookKey.isEmpty) return;

@@ -7,11 +7,7 @@ import 'package:fushi/src/storage/app_storage_areas.dart' show AppStorageArea;
 import 'package:fushi_anki/fushi_anki.dart';
 import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_core/fushi_core.dart'
-    show
-        ProfileMediaKind,
-        GalgameSessionRow,
-        GalgameSourceRow,
-        writesSyncKernelTable;
+    show ProfileMediaKind, GalgameSessionRow, GalgameSourceRow;
 import 'package:fushi_dictionary/fushi_dictionary.dart'
     show DictionarySearchResult;
 import 'package:fushi_engine/foundation/engine_paths.dart' show appScratchPath;
@@ -784,7 +780,6 @@ class _AppGameCtlHost implements GameCtlHost {
   }
 
   @override
-  @writesSyncKernelTable
   Future<String?> removeGame(
     String gameId, {
     required bool deleteStatistics,

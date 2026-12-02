@@ -2,7 +2,6 @@ import 'dart:async';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart'
     show ProviderContainer, ProviderScope;
-import 'package:fushi_core/fushi_core.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/utils/components/shelf_cover_material.dart';
 import 'package:fushi/src/focus/fushi_focus_controller.dart';
@@ -372,7 +371,6 @@ class _MediaServerDetailViewState extends State<MediaServerDetailView>
         _episodes.any((MediaServerItem e) => !status.online.contains(e.id));
   }
 
-  @writesSyncKernelTable
   Future<void> _addToLibrary() async {
     final MediaServerVideoLibrary? library = widget.session.library;
     if (library == null || _libraryBusy) return;
@@ -393,7 +391,6 @@ class _MediaServerDetailViewState extends State<MediaServerDetailView>
   }
 
   /// 「移出媒体库」：删本作品的流媒体行；已下载到本机的集是普通本地视频，不动。
-  @writesSyncKernelTable
   Future<void> _removeFromLibrary() async {
     final MediaServerVideoLibrary? library = widget.session.library;
     if (library == null || _libraryBusy) return;
@@ -725,7 +722,6 @@ class _MediaServerDetailViewState extends State<MediaServerDetailView>
   }
 
   @override
-  @writesSyncKernelTable
   Widget build(BuildContext context) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
     final bool canPlay = !_isSeries || _episodes.isNotEmpty;
@@ -896,7 +892,6 @@ class _MediaServerDetailViewState extends State<MediaServerDetailView>
 
   /// 海报面板 hero（重设计外壳）：数据与原 [CollectionDetailHero] 同源（背景图 /
   /// 封面 / logo / 信息胶囊 / 续播行 / 主次按钮与 key），只换视觉。
-  @writesSyncKernelTable
   Widget _buildPosterHero({
     required ImageProvider? cover,
     required ImageProvider? backdrop,
@@ -987,7 +982,6 @@ class _MediaServerDetailViewState extends State<MediaServerDetailView>
 
   /// hero 次按钮「加入 / 移出媒体库」：只有会话接了本地库才出（见
   /// [MediaServerSession.library]）。剧在集清单回来前「加入」禁用（与「播放」同门）。
-  @writesSyncKernelTable
   List<Widget> _buildLibraryActions() {
     if (widget.session.library == null) return const <Widget>[];
     final bool ready = !_isSeries || _episodes.isNotEmpty;

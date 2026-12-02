@@ -142,7 +142,6 @@ class ServerVideoScrape {
   /// 只认待确认清单里的作品（[workKey] 是清单的 `id`，即 `stableKey`）：AI 识别就是
   /// 为「自动刮削没认出来」准备的；已识别的作品要换身份走 identify。
   /// 不在清单里抛 [StateError]。
-  @writesSyncKernelTable
   Future<SourceScrapeReport> identifyPendingWithAi(String workKey) async {
     final VideoPendingScrapeWork? entry = (await _sweep.pendingWorks())
         .where((VideoPendingScrapeWork e) => e.work.stableKey == workKey)

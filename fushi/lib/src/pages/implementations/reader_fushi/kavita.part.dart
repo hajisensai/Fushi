@@ -5,7 +5,6 @@ part of '../reader_fushi_page.dart';
 extension _ReaderKavitaExtension on _ReaderFushiPageState {
   /// 为 Kavita 绑定书建同步会话（打开时拉取 + 决策）。非 Kavita 书直接返回。
   /// 任何失败只记日志，绝不影响开书。
-  @writesSyncKernelTable
   Future<void> _attachKavitaSync(FushiDatabase db, EpubBookRow row) async {
     if (!isKavitaBookMetadata(row.sourceMetadata)) return;
     // 登记「这本书正开在阅读器里」：后台进度对账跳过它，系列页关书后等它的最后

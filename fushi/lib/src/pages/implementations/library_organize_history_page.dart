@@ -144,7 +144,6 @@ class _LibraryOrganizeHistoryPageState
   }
 
   @override
-  @writesSyncKernelTable
   Widget build(BuildContext context) {
     return FushiPageScaffold(
       title: t.library_organize_history_title,
@@ -159,7 +158,6 @@ class _LibraryOrganizeHistoryPageState
   }
 
   /// [context] 必须在 [FushiPageScaffold] 正文子树之内（见 build 里的 Builder）。
-  @writesSyncKernelTable
   Widget _buildList(BuildContext context) {
     const EdgeInsets groupPadding = EdgeInsets.symmetric(horizontal: 16);
     int order = 0;
@@ -236,7 +234,6 @@ class _LibraryOrganizeHistoryPageState
     );
   }
 
-  @writesSyncKernelTable
   Widget _runHeader(_RunView run) {
     final DateTime at = DateTime.fromMillisecondsSinceEpoch(run.run.startedAt);
     final CollectionShelfDomain? domain = CollectionShelfDomain.values
@@ -292,7 +289,6 @@ class _LibraryOrganizeHistoryPageState
     );
   }
 
-  @writesSyncKernelTable
   Widget _changeTile(LibraryOrganizeChangeRow c) {
     final Map<String, Object?> payload = _payload(c.payloadJson);
     final String title = libraryOrganizeChangeTitle(c, payload);
@@ -340,7 +336,6 @@ class _LibraryOrganizeHistoryPageState
   /// 待确认建议的确认卡（AI 库管家设计稿 §8）：动用户自己合集的合并 / 改名 / 移出
   /// 成员不直接生效，等用户在这里同意（以用户身份执行，可撤销）、这次不（本机暂缓）
   /// 或永远不（钉住相关成员，各设备都不再提）。用户 2026-11-24 拍板。
-  @writesSyncKernelTable
   Widget _proposalCard(LibraryOrganizeProposalView p) {
     final ThemeData theme = Theme.of(context);
     final String? reason = p.reason?.trim();
@@ -475,7 +470,6 @@ class _LibraryOrganizeHistoryPageState
     );
   }
 
-  @writesSyncKernelTable
   Future<void> _resolveProposal(
     LibraryOrganizeProposalView p,
     OrganizeProposalDecision decision,
@@ -516,7 +510,6 @@ class _LibraryOrganizeHistoryPageState
     }
   });
 
-  @writesSyncKernelTable
   Future<void> _undoProposal(int id) => _guard(() async {
     final bool undone = await undoLibraryOrganizeProposal(widget.db, id);
     if (!undone && mounted) {

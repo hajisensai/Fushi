@@ -30,7 +30,6 @@ extension _ReaderCaret on _ReaderFushiPageState {
   /// 这里保留同名转发，避免改动本 part 里十余处调用点。
   Set<ModifierKey> _activeModifiers() => activeModifierKeys();
 
-  @writesSyncKernelTable
   KeyEventResult _handleKeyEvent(FocusNode node, KeyEvent event) {
     // BUG-2508（对齐视频页 BUG-880）：Shift 按下瞬间在最后指针位置直接查词，根治
     // 「光标停在词上不动、按 Shift 却不出词」——两条悬停腿都只在指针移动时派发。
@@ -376,7 +375,6 @@ extension _ReaderCaret on _ReaderFushiPageState {
   /// long-presses (the desktop poller sends the long press as its own intent,
   /// [_handleGamepadLongPress]). With no caret A is not consumed here and
   /// resolves like any other button.
-  @writesSyncKernelTable
   KeyEventResult? _handleGamepadAKeyEvent(KeyEvent event) {
     if (event.logicalKey != LogicalKeyboardKey.gameButtonA) return null;
     // Only a press that went down here is finished here (timer running / long
@@ -467,7 +465,6 @@ extension _ReaderCaret on _ReaderFushiPageState {
   /// input behaves identically to Android's native gameButton key events.
   /// Returns true when consumed; false lets the GamepadService apply its
   /// directional-focus / activate / global-back fallback.
-  @writesSyncKernelTable
   bool _handleGamepadButton(GamepadButton button) {
     // Popup header toolbar (sibling of the popup content). Down → content caret;
     // B → dismiss the popup. Left/Right/A fall through (return false) so the
@@ -560,7 +557,6 @@ extension _ReaderCaret on _ReaderFushiPageState {
         KeyEventResult.handled;
   }
 
-  @writesSyncKernelTable
   bool _handleGamepadLongPress(GamepadButton button) {
     if (!_focusNavEnabled || button != GamepadButton.a || !_caretActive) {
       return false;
@@ -603,7 +599,6 @@ extension _ReaderCaret on _ReaderFushiPageState {
   /// **位置型动作在这里被有意跳过**：「seek 到点击句」要知道点在哪一句上，只有页内
   /// JS 拿得到坐标，故它恒由 `onPointerSeek` 承担（判据 [isSeekToClickedSentenceButton]
   /// 两侧共用，不会各判各的）。
-  @writesSyncKernelTable
   void _handleReaderPointerDown(PointerDownEvent event) {
     // BUG-2031 审查②：两条腿的互斥必须是**构造性**的，不能只门控一侧。
     //
@@ -645,7 +640,6 @@ extension _ReaderCaret on _ReaderFushiPageState {
   /// 页内鼠标桥按住连发（[webViewMouseHoldRepeatScript]）的一跳：正文与歌词模式两份
   /// 文档共用。与 [_handleReaderPointerDown] 的 `onHeldRepeat` 同一份白名单
   /// （[mouseBindingRepeatsWhileHeld]）、同一个执行体；返回 false 让页内停掉连发。
-  @writesSyncKernelTable
   bool _handleReaderWebViewMouseHoldRepeat(int button) {
     if (!mounted || button <= 0) return false;
     // 宿主拥有指针的平台上连发由页面根 [Listener] 那条腿负责，这里再跳一次就是双倍。
@@ -672,7 +666,6 @@ extension _ReaderCaret on _ReaderFushiPageState {
     if (isDictionaryShown) clearDictionaryResult();
   }
 
-  @writesSyncKernelTable
   KeyEventResult _executeShortcutAction(
     ShortcutAction action, {
     LogicalKeyboardKey? keyboardTriggerKey,
@@ -910,7 +903,6 @@ extension _ReaderCaret on _ReaderFushiPageState {
   }
 
   /// Fully leave cursor mode — hide the ring on whichever surface holds it.
-  @writesSyncKernelTable
   void _exitCaret() {
     final bool leftLyrics = _caretSurface == CaretSurface.lyrics;
     switch (_caretSurface) {
@@ -976,7 +968,6 @@ extension _ReaderCaret on _ReaderFushiPageState {
     }
   }
 
-  @writesSyncKernelTable
   Future<void> _runCaretAction(CaretAction action) async {
     // Leaving is always allowed, even mid-operation — it must never be dropped
     // by the in-flight guard, or the user could get stuck unable to back out.
@@ -1040,7 +1031,6 @@ extension _ReaderCaret on _ReaderFushiPageState {
   /// to the reader ([onAllPopupsDismissed]) — the same hooks that fire on a swipe
   /// dismissal, so every back path is handled in one place. On the reader it
   /// dismisses a touch-opened popup or, with none, leaves cursor mode.
-  @writesSyncKernelTable
   Future<void> _caretDismissOrExit() async {
     if (_caretSurface == CaretSurface.popup) {
       _caretDismissTopPopup();
@@ -1088,7 +1078,6 @@ extension _ReaderCaret on _ReaderFushiPageState {
   /// page-edge ('pageForward'/'pageBackward') asks Dart to turn the page (which
   /// re-anchors the cursor). The popup has no fushiReader, so its cursor scrolls
   /// internally and only ever returns 'moved'/'blocked'.
-  @writesSyncKernelTable
   Future<void> _caretMove(String physicalDir) async {
     if (_caretSurface == CaretSurface.popup) {
       final String status =
@@ -1132,7 +1121,6 @@ extension _ReaderCaret on _ReaderFushiPageState {
   /// 'pageForward'/'pageBackward' turns the page (re-anchoring the cursor), the
   /// same edge handling as a line move in [_caretMove]. Shares the [_caretBusy]
   /// guard so a mashed shoulder cannot race an in-flight move.
-  @writesSyncKernelTable
   Future<void> _caretScrollPage(bool forward) async {
     if (_caretBusy) return;
     _caretBusy = true;

@@ -223,7 +223,6 @@ extension _VideoQuality on _VideoFushiPageState {
   /// 本集分离音轨已被拒（[SeparatedAudioLoadGuard.separatedAudioRefused]）时不再切：
   /// 各档都要挂同一条被拒的 audio-only 流，切过去只会再无声一次、再回退一次。画质菜单
   /// 此时已禁用这些档并说明原因，这里兜住快捷键等其它入口。
-  @writesSyncKernelTable
   Future<void> _switchYoutubeVariant(int index) async {
     if (index >= _episode.youtubeVariants.length) return;
     if (index == _episode.selectedYoutubeVariantIndex) {
@@ -302,7 +301,6 @@ extension _VideoQuality on _VideoFushiPageState {
 
   /// 控制器报「本次 load 的外挂分离音轨打不开」（反馈 s3sOy3sD1J）。有载入在途时只等它
   /// 收尾（在途的那程会在结束后调 [_recoverFromExternalAudioFailure]），否则立即处理。
-  @writesSyncKernelTable
   void _handleExternalAudioTrackFailed() {
     if (_separatedAudio.loadInFlight) return;
     unawaited(_recoverFromExternalAudioFailure());
@@ -317,7 +315,6 @@ extension _VideoQuality on _VideoFushiPageState {
   /// 只在控制器确实记了本次 load 的音轨失败时动作，并记下本集分离音轨已被拒（画质菜单
   /// 据此禁用分离档）；换成 muxed 后那程 load 不挂外挂音轨，失败标记随之复位，不会循环
   /// 回退。回退重载期间换集 / 页面销毁则静默作废（[SeparatedAudioLoadGuard.recover]）。
-  @writesSyncKernelTable
   Future<void> _recoverFromExternalAudioFailure() async {
     final VideoPlayerController? controller = _controller;
     if (controller == null) return;
@@ -379,7 +376,6 @@ extension _VideoQuality on _VideoFushiPageState {
   ///
   /// 只在用户选「自动」时跑：显式选了某一档就是选定了，自动改掉它会让设置看起来
   /// 自己会动。
-  @writesSyncKernelTable
   void _restartAdaptiveQuality() {
     _stopAdaptiveQuality();
     final InterconnectSyncBackend? client = _adaptiveQualityClient;
@@ -410,7 +406,6 @@ extension _VideoQuality on _VideoFushiPageState {
   }
 
   /// 一拍采样：把播放器的缓冲状态喂给决策器，它说换就换。
-  @writesSyncKernelTable
   void _tickAdaptiveQuality() {
     if (!mounted || _adaptiveQualitySwitching) return;
     final InterconnectSyncBackend? client = _adaptiveQualityClient;
@@ -456,7 +451,6 @@ extension _VideoQuality on _VideoFushiPageState {
   ///
   /// 重取流的流程与用户手动换档同一条（停旧会话 → 重新协商 → 回到原位置），差别只在
   /// 不写偏好、OSD 文案说明是自动调整的。
-  @writesSyncKernelTable
   Future<void> _applyAdaptiveQuality(
     InterconnectSyncBackend client,
     AdaptiveQualityDecision decision,
@@ -538,7 +532,6 @@ extension _VideoQuality on _VideoFushiPageState {
       ? appModel.prefsRepo.setInterconnectQualityPresetIndex(index)
       : appModel.prefsRepo.setMediaServerQualityPresetIndex(index);
 
-  @writesSyncKernelTable
   Future<void> _switchMediaServerQuality(int index) async {
     final RemoteVideoQualityLimit? server = _mediaServerQuality;
     if (server == null || index >= server.qualityPresets.length) return;
@@ -600,7 +593,6 @@ extension _VideoQuality on _VideoFushiPageState {
   /// 切到视频源扩展的第 [index] 条线路：选择记进 client（钉到当前集），再按当前集
   /// 重新取流起播、回到当前位置——与媒体服务器换档同一条路（[_loadRemoteEpisode]
   /// 会重新读 client 的防盗链头，这条线路的头随之下发）。同条早退；重载后弹 OSD。
-  @writesSyncKernelTable
   Future<void> _switchStreamVariant(int index) async {
     final RemoteVideoStreamVariants? client = _streamVariantsClient;
     if (client == null) return;
@@ -625,7 +617,6 @@ extension _VideoQuality on _VideoFushiPageState {
 
   /// 切到第 [index] 档画质（-1=自动/master ABR）：换 variant URL 重载，保持当前播放位置
   /// 与现有字幕 cue。同档早退；重载后弹 OSD。
-  @writesSyncKernelTable
   Future<void> _switchHlsVariant(int index) async {
     final String? master = _episode.hlsMasterUri;
     if (master == null) return;
@@ -675,7 +666,6 @@ extension _VideoQuality on _VideoFushiPageState {
 
   /// 多条可播候选（扩展线路 / 媒体服务器版本）各一行，正在播的打勾；点了按
   /// [_switchStreamVariant] 换候选并回到当前位置重新起播。
-  @writesSyncKernelTable
   List<Widget> _buildStreamVariantTiles(
     Color? selectedFg,
     List<RemoteVideoStreamVariant> variants,
@@ -700,7 +690,6 @@ extension _VideoQuality on _VideoFushiPageState {
 
   /// 画质侧栏面板：「自动」+ 各档 variant（高到低），当前档打勾。YouTube 流优先显其懒解析
   /// 的各档（解析中显 spinner）；否则显 HLS 档；空态显示标题占位。
-  @writesSyncKernelTable
   Widget _buildQualitySidePanel(VideoPlayerController controller) {
     // 配色读侧栏表面**内部**的主题（M3E = 面板中性深色主题；Apple / 墨水屏 =
     // 页面主题，与以前一致），而不是页面 context 的主题。
@@ -710,7 +699,6 @@ extension _VideoQuality on _VideoFushiPageState {
     );
   }
 
-  @writesSyncKernelTable
   Widget _buildQualitySidePanelBody(
     BuildContext panelContext,
     VideoPlayerController controller,
@@ -902,7 +890,6 @@ extension _VideoQuality on _VideoFushiPageState {
     );
   }
 
-  @writesSyncKernelTable
   Widget _buildQualityTile(
     Color? selectedFg, {
     required IconData icon,
@@ -921,7 +908,6 @@ extension _VideoQuality on _VideoFushiPageState {
     );
   }
 
-  @writesSyncKernelTable
   Widget _buildMediaServerQualityTile(
     Color? selectedFg, {
     required IconData icon,
@@ -943,7 +929,6 @@ extension _VideoQuality on _VideoFushiPageState {
     );
   }
 
-  @writesSyncKernelTable
   Widget _buildYoutubeQualityTile(
     Color? selectedFg, {
     required IconData icon,

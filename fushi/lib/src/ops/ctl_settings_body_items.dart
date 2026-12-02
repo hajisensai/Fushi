@@ -5,7 +5,6 @@ import 'package:fushi/src/ops/ctl_settings_body_music_effects.dart';
 import 'package:fushi/src/ops/ctl_settings_body_video_providers.dart';
 import 'package:fushi/src/settings/settings_context.dart';
 import 'package:fushi/src/settings/settings_destination.dart';
-import 'package:fushi_core/fushi_core.dart';
 
 /// **待迁移的旧形态，只减不增**（架构重构 O3，BUG-5664；棘轮
 /// `test/settings/settings_single_declaration_ratchet_test.dart`）。
@@ -35,7 +34,6 @@ class CtlBodyPage {
 
 /// 全部逃生口页面的控制通道条目。每个页面一个 `ctl_settings_body_<页>.dart`，
 /// 在这里汇总一行。
-@writesSyncKernelTable
 List<CtlBodyPage> buildCtlBodyPages() => <CtlBodyPage>[
   ...buildCtlAnkiBodyPages(),
   ...buildCtlAnkiSyncBodyPages(),

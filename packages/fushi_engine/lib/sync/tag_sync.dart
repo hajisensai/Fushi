@@ -450,7 +450,6 @@ Future<TagManifest> loadLocalTagManifest(FushiDatabase db) async {
 ///
 /// 跨设备时间戳纪律（BUG-3367）由各落地原语持有（[FushiDatabase.mergeRemoteTagClocks]
 /// 等）：[nowMs] 是它们共用的「现在」，缺省取当前时刻。
-@writesSyncKernelTable
 Future<int> applyTagManifest(
   FushiDatabase db,
   TagManifest remote, {

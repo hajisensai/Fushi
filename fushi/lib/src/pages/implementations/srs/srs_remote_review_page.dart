@@ -12,7 +12,6 @@ export 'package:fushi/src/pages/implementations/srs/srs_load_error.dart'
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fushi_engine/srs/srs_remote_store.dart'
     show SrsRemoteServedProfile;
-import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_srs/fushi_srs.dart' show FsrsEngine;
 import 'package:material_ui/material_ui.dart';
 
@@ -190,7 +189,6 @@ class SrsRemoteCollectionScope extends StatelessWidget {
   final Widget child;
 
   @override
-  @writesSyncKernelTable
   Widget build(BuildContext context) => ProviderScope(
     overrides: <Override>[
       // 会话的库换成主机的；作用域里没有本机库（读 srsStoreProvider 得 null）。

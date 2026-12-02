@@ -3,7 +3,6 @@ import 'dart:io';
 
 import 'package:fushi/src/migration/migration_manifest.dart';
 import 'package:fushi/src/sync/backup_service.dart';
-import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
 
 /// 迁移批次（改名迁移计划 P1-1）。顺序即导出顺序：DB/设置最小批先行，
@@ -169,7 +168,6 @@ class MigrationExporter {
 
   /// 导出单批：写归档 → 生成清单 → 记断点。已完成的批直接跳过（幂等），
   /// 返回 null 表示本批此前已完成且文件仍在。
-  @writesSyncKernelTable
   Future<MigrationBatchResult?> exportBatch(MigrationBatch batch) async {
     _transferDir.createSync(recursive: true);
     final MigrationExportState state = MigrationExportState.read(_transferDir);

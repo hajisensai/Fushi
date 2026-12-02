@@ -40,7 +40,6 @@ extension _ReaderSeamlessChapters on _ReaderFushiPageState {
     );
   }
 
-  @writesSyncKernelTable
   Future<void> _onSeamlessChapterActivated({
     required int to,
     required int from,

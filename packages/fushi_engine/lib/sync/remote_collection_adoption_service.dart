@@ -17,7 +17,6 @@ class RemoteCollectionAdoptionService {
   /// [userIntent]：用户亲手加入 / 下载这部作品时传 true，撤销此前对该合集的
   /// 删除、以及本机 AI 整理对这一集的自动移出（见
   /// [FushiDatabase.adoptRemoteCollectionMember]）；被动刷新保持 false。
-  @writesSyncKernelTable
   Future<void> adoptVideo(RemoteVideoInfo video, {bool userIntent = false}) =>
       adoptVideos(<RemoteVideoInfo>[video], userIntent: userIntent);
 
@@ -31,7 +30,6 @@ class RemoteCollectionAdoptionService {
   /// 用户亲手加入（`userIntent: true`）：要撤销合集删除与本机 AI 整理的移出，按集
   /// 走 [adoptMembership]，整理记录只读一次（[OrganizerRemovals.load]，BUG-5518）；
   /// 返回参与收养的集数（调用方都会重载，不据此判断有没有变化）。
-  @writesSyncKernelTable
   Future<int> adoptVideos(
     Iterable<RemoteVideoInfo> videos, {
     bool userIntent = false,
@@ -78,7 +76,6 @@ class RemoteCollectionAdoptionService {
 
   /// 目录刷新：整份远端清单一次收养。身份索引只装载一次（全表读
   /// `epub_books` + alias），不按本数重复物化——dashboard 启动路径也走这里。
-  @writesSyncKernelTable
   Future<void> adoptBooks(Iterable<RemoteBookInfo> books) async {
     CollectionBookIdentityIndex? identities;
     for (final RemoteBookInfo book in books) {
@@ -91,7 +88,6 @@ class RemoteCollectionAdoptionService {
   /// [localBook] 必须是 importer/add 实际返回或按返回键重新读取的入库行。
   /// 目录刷新未提供时按 [identities]（未给则现装）从数据库解析，因而也能修复
   /// 历史已下载但无合集的孤儿。
-  @writesSyncKernelTable
   Future<void> adoptBook(
     RemoteBookInfo book, {
     EpubBookRow? localBook,
@@ -157,7 +153,6 @@ class RemoteCollectionAdoptionService {
   ///
   /// [organizerRemovals]：[userIntent] 时用来认出本机 AI 整理的移出；批量收养由
   /// 调用方预先读一次传进来，不给就在这里现读（只读这一个合集）。
-  @writesSyncKernelTable
   Future<void> adoptMembership({
     required RemoteCollectionMembership? membership,
     required MediaKind mediaType,

@@ -25,8 +25,7 @@ import 'package:fushi_core/fushi_core.dart'
         FushiDatabase,
         LocalFileDeleteReport,
         VideoBookRow,
-        VideoStatisticsIdentity,
-        writesSyncKernelTable;
+        VideoStatisticsIdentity;
 import 'package:fushi_engine/media/video/download/video_download_pipeline_service.dart'
     show
         VideoDownloadPipelineService,
@@ -85,7 +84,6 @@ typedef VideoLibraryDeleteProgress = ({
 ///
 /// [removeFromCollections] 见 [VideoBookRepository.deleteVideoBooks]：只有「删掉从
 /// 配对设备下载来的本机副本」传 false（那一集仍在对端，合集成员留着退回远端集）。
-@writesSyncKernelTable
 Future<VideoLibraryDeleteResult> deleteVideoBooksWithDecision({
   required VideoBookRepository repo,
   required FushiDatabase database,

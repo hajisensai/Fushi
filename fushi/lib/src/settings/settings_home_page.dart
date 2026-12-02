@@ -1,6 +1,5 @@
 import 'dart:async';
 
-import 'package:fushi_core/fushi_core.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/pages/base_page.dart';
 import 'package:fushi/src/second_screen/companion/companion_context.dart'
@@ -166,7 +165,6 @@ class _SettingsHomePageState extends BasePageState<SettingsHomePage>
   }
 
   @override
-  @writesSyncKernelTable
   Widget build(BuildContext context) {
     final SettingsContext settingsContext = createSettingsContext(
       appModel: appModel,

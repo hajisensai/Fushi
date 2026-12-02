@@ -255,7 +255,6 @@ class _VideoImportPageState extends ConsumerState<VideoImportPage> {
 
   /// 「导入文件夹」：二选一（设为常驻来源 / 仅导入这一次），对话框、分发与
   /// 音频 CD 识别都在 [MediaSourcesViewState.importFolder]。
-  @writesSyncKernelTable
   Future<void> _importFolder() async {
     await _viewKey.currentState?.importFolder();
     if (mounted) widget.onLibraryChanged?.call();
@@ -263,7 +262,6 @@ class _VideoImportPageState extends ConsumerState<VideoImportPage> {
 
   /// 「从『文件』App 导入」：收 `我的 iPhone › Fushi › 视频子目录` 里的文件（重入保护在
   /// [MediaSourcesViewState.importFromInbox] 入口）。
-  @writesSyncKernelTable
   Future<void> _importFromInbox() async {
     await _viewKey.currentState?.importFromInbox();
     if (mounted) widget.onLibraryChanged?.call();
@@ -280,7 +278,6 @@ class _VideoImportPageState extends ConsumerState<VideoImportPage> {
   }
 
   /// 「网络共享」：直接打开网络来源表单（传输集按域收窄）。
-  @writesSyncKernelTable
   Future<void> _addNetworkSource() async {
     await _viewKey.currentState?.addNetworkSource();
   }
@@ -315,7 +312,6 @@ class _VideoImportPageState extends ConsumerState<VideoImportPage> {
   }
 
   @override
-  @writesSyncKernelTable
   Widget build(BuildContext context) {
     final bool busy = _busy;
     final ImportSurfaceSpec spec = buildVideoImportSpec(

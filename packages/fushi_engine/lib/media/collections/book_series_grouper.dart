@@ -43,7 +43,6 @@ class BookSeriesGrouper {
 
   final FushiDatabase _database;
 
-  @writesSyncKernelTable
   Future<BookSeriesGroupSummary> groupAll() async {
     final List<int> created = <int>[];
     final List<int> updated = <int>[];
@@ -291,7 +290,6 @@ class BookSeriesGrouper {
 
   /// 归一个系列；有成员落进合集返回合集 id，否则 null。[seriesItems] 只含能映射到
   /// 本机分卷的成员行（见 [groupAll]）。
-  @writesSyncKernelTable
   Future<int?> _groupSeries(
     List<_Volume> volumes,
     List<MediaCollectionItemRow> seriesItems,
@@ -374,7 +372,6 @@ class BookSeriesGrouper {
   /// 可读名已被别的 playlist 占用或被用户删过（合集级墓碑）时不改。改名走
   /// [FushiDatabase.renameMediaCollection]（`userIntent: false`，不把来源转成
   /// `user`），与手动改名同样维护跨端合集同步墓碑。
-  @writesSyncKernelTable
   Future<bool> _healSlugName(
     MediaCollectionRow collection,
     List<MediaCollectionItemRow> items,
@@ -452,7 +449,6 @@ class BookSeriesGrouper {
   /// 乱序显示）；顺序已对时不写库。返回是否重排了。合集同步合并时走同一判据
   /// （`loadBookSeriesRuleOrder`），本地与共享清单不会各持一序来回翻。
   /// [collectionItems] 是本合集的成员行（[groupAll] 预先分好桶）。
-  @writesSyncKernelTable
   Future<bool> _healSeriesOrder(
     MediaCollectionRow collection,
     List<MediaCollectionItemRow> collectionItems,
@@ -482,7 +478,6 @@ class BookSeriesGrouper {
   /// 位置里按卷号（无卷号当第 0 卷）→ natural 书名排，同卷的 EPUB 与 SRT 相邻；
   /// 其余成员（番外 / 别的系列 / 别的种类 / 解析不出的）原位不动——与卷序自愈
   /// [BookSeriesOrder.orderOf] 同一条槽位规则（[_orderSeriesInPlace]）。
-  @writesSyncKernelTable
   Future<void> _sortMembers(int collectionId, String groupKey) async {
     final Map<String, _Volume> byMember = <String, _Volume>{
       for (final _Volume v in await _loadVolumes())

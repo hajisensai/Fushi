@@ -229,7 +229,6 @@ class PlayInFushiFeature extends WebBrowserFeature {
       : const <UserScript>[];
 
   @override
-  @writesSyncKernelTable
   void onWebViewCreated(WebBrowserTab tab, InAppWebViewController controller) {
     controller.addJavaScriptHandler(
       handlerName: kWebBrowserWatchHandoffHandler,
@@ -246,7 +245,6 @@ class PlayInFushiFeature extends WebBrowserFeature {
   /// 不再前往该地址；false = 交不了（无痕 / 没有播放页 / 不是需要播放页的地址），脚本放行。
   /// [committed]：观看页文档已提交（整页直接进来，见 [kWebBrowserWatchHandoffFromDocument]），
   /// 交接后退回上一页，与 [onUrlChanged] 补交同一语义。
-  @writesSyncKernelTable
   bool _handoffBeforeCommit(
     WebBrowserTab tab,
     InAppWebViewController controller,
@@ -276,7 +274,6 @@ class PlayInFushiFeature extends WebBrowserFeature {
 
   /// 自动交接落地：YouTube 观看页走 [_play]（每集落库的流媒体书），其它（Netflix）走播放器层
   /// [_openPage]。两条路径都先 `WebVideoBrowserReturn.take()` 清掉上一次的回程槽。
-  @writesSyncKernelTable
   Future<void> _handOff(
     BuildContext context,
     WebBrowserTab tab,
@@ -304,7 +301,6 @@ class PlayInFushiFeature extends WebBrowserFeature {
   }
 
   @override
-  @writesSyncKernelTable
   void onUrlChanged(
     BuildContext context,
     WebBrowserTab tab,
@@ -353,7 +349,6 @@ class PlayInFushiFeature extends WebBrowserFeature {
   String get id => 'play_in_fushi';
 
   @override
-  @writesSyncKernelTable
   List<WebBrowserAction> actions(BuildContext context, WebBrowserTab tab) {
     _contexts[tab.id] = context;
     final String? videoId = youtubeWatchVideoIdOf(tab.url);
@@ -448,7 +443,6 @@ class PlayInFushiFeature extends WebBrowserFeature {
   /// [playlistId]：观看页地址里的 `list`（从 YouTube 播放列表里点开的视频）——播放器的选集
   /// 面板列出整份播放列表，换集 / 连播在列表里走（拍板台 zGXhhMAglH）。无痕标签页不落书，
   /// 也就没有「每集一本书」的选集，只播这一条。
-  @writesSyncKernelTable
   Future<void> _play(
     BuildContext context,
     WebBrowserTab tab,

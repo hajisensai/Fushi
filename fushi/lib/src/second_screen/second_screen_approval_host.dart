@@ -6,7 +6,6 @@ import 'package:fushi/src/second_screen/companion/companion_main_services.dart';
 import 'package:fushi/src/second_screen/second_screen_controller.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_overlays.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
-import 'package:fushi_core/fushi_core.dart';
 import 'package:material_ui/material_ui.dart';
 
 /// App-root host that owns the second-screen controller's and the companion
@@ -40,7 +39,6 @@ class _SecondScreenApprovalHostState
   late final CompanionBridge _bridge;
 
   @override
-  @writesSyncKernelTable
   void initState() {
     super.initState();
     _bridge = ref.read(companionBridgeProvider)..bindOpenLink(widget.openLink);

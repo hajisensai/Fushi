@@ -4,6 +4,7 @@ import 'package:drift/drift.dart' hide isNull, isNotNull;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/sync/backup_merge/backup_merge_engine.dart';
+import 'package:fushi/src/sync/backup_merge_target.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
 
@@ -55,7 +56,7 @@ void main() {
   Future<void> attachAndMerge(FushiDatabase target, String srcDbPath) async {
     final String safe = srcDbPath.replaceAll(r'\', '/').replaceAll("'", "''");
     await target.customStatement("ATTACH DATABASE '$safe' AS mergesrc");
-    await BackupMergeEngine(target).merge();
+    await BackupMergeEngine(BackupMergeTarget(target)).merge();
     await target.customStatement('DETACH DATABASE mergesrc');
   }
 

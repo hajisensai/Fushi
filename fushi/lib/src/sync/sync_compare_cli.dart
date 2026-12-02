@@ -21,8 +21,7 @@ import 'package:fushi/src/sync/sync_auto_trigger.dart'
 import 'package:fushi/src/sync/sync_backend.dart';
 import 'package:fushi/src/sync/sync_file_ref.dart' show SyncDirection;
 import 'package:fushi/src/sync/sync_repository.dart';
-import 'package:fushi_core/fushi_core.dart'
-    show scratchSessionDirectory, writesSyncKernelTable;
+import 'package:fushi_core/fushi_core.dart' show scratchSessionDirectory;
 import 'package:fushi_engine/epub/book_title_conflict.dart';
 
 /// 条目 id（见库注释）。
@@ -202,7 +201,6 @@ SyncCompareCliPlan resolveSyncCompareCliPlan(
 }
 
 /// `sync compare-apply`：重新拉差异，按 [resolveSyncCompareCliPlan] 的计划应用。
-@writesSyncKernelTable
 Future<Map<String, Object?>> applySyncCompareForCli(
   AppModel appModel, {
   String? keep,

@@ -296,7 +296,6 @@ extension _VideoWebSource on _VideoFushiPageState {
   /// 档位 = [VideoFushiPage.webHosting] ?? 偏好与默认规则（[resolveWebVideoHostingFromPrefs]：
   /// 手动选择 > 按站点实测 > DRM 且能高于 1080p 的预判 > 制卡优先）。拿不到底层合成（引擎不支持 /
   /// 申请失败）时「画质优先」播不了，落到「制卡优先」。
-  @writesSyncKernelTable
   Future<void> _openWebSource(VideoBookRow row) async {
     final bool underlay = await underlayCompositionSupported();
     if (!context.mounted) return;
@@ -402,7 +401,6 @@ extension _VideoWebSource on _VideoFushiPageState {
   /// 收藏 / 查词浮层预热）。跳过的是只对 libmpv 或本地文件成立的那些：缩略图预览、内嵌字幕
   /// 预热、字体抽取、音轨恢复、弹幕。会话准备好之前是普通加载态；之后视频区最底层就是站点
   /// 页面（登录页在有视频之前就要能用）。
-  @writesSyncKernelTable
   Future<void> _initWebSource(VideoBookRow row) async {
     _setLoadingPhase(_VideoLoadPhase.connecting);
     _delayMs = row.delayMs;
@@ -564,7 +562,6 @@ extension _VideoWebSource on _VideoFushiPageState {
   }
 
   /// 页面快照 → 播放器状态；换集 / 有无视频的切换驱动选轨、输入归属与布局。
-  @writesSyncKernelTable
   void _onWebState(WebVideoPlaybackState state) {
     final WebVideoSession? session = _webSession;
     if (!mounted || session == null) return;
@@ -670,7 +667,6 @@ extension _VideoWebSource on _VideoFushiPageState {
   /// 某一集 / 站内下一集）就把这一集落成书（[ensureWebVideoEpisodeBook]，已有则复用）、
   /// 本页身份原子地换过去——进度、观看统计、收藏、制卡队列、字幕 cue 的 bookKey 都跟着走
   /// （与原盘选片 `_bindDiscPlaylist` 同一套换身份）。
-  @writesSyncKernelTable
   Future<void> _bindWebEpisode(WebVideoPlaybackState state) async {
     final VideoPlayerController? controller = _controller;
     final WebVideoSession? session = _webSession;
@@ -769,7 +765,6 @@ extension _VideoWebSource on _VideoFushiPageState {
   /// 把库里这部剧已落书的各集收进它的 playlist 合集（GBDddvjDsj / BUG-4024：继续观看 /
   /// 视频库按剧归组、续播带系列上下文）。metadata 到达（顺带收编本修复前散着的集）与新一集
   /// 落书两处触发，幂等。
-  @writesSyncKernelTable
   Future<void> _linkWebSeries(NetflixTitleMetadata meta) async {
     try {
       await linkWebVideoSeriesEpisodes(appModel.database, meta);
@@ -1157,7 +1152,6 @@ extension _VideoWebSource on _VideoFushiPageState {
     );
   }
 
-  @writesSyncKernelTable
   void _onWebNetflixMetadata(String movieId, String? text, String error) {
     // 回执来自页面（不可信）：只认本页确实发出过、还没回的那个 id，且原文里真有这一集
     // ——否则页面可以随手投一份伪造的剧集 / 剧照 / 片头标记给任意 id。
@@ -1315,7 +1309,6 @@ extension _VideoWebSource on _VideoFushiPageState {
   /// 字幕、对照表、跳转、拆分）+ 导入字幕文件 + 关闭 + 每条轨（站点轨、下载 / 导入 / 拆分出的
   /// 本机轨、这一集生成的字幕）+ 副字幕区。导入本地字幕只需解析成 cue、登记成一条轨
   /// （[_importWebSubtitleFile]），不需要本地媒体；自动获取 / 转录 / 对轴这些行才要，网页档不列。
-  @writesSyncKernelTable
   Widget _buildWebSubtitleTrackRows(BuildContext context) {
     final List<WebVideoTrack> tracks = _currentWebTracks();
     final List<WebVideoSiteTrack> siteTracks = _unloadedWebSiteTracks();
@@ -1570,7 +1563,6 @@ extension _VideoWebSource on _VideoFushiPageState {
 
   /// 「生成字幕」（工作台里那一行按钮）：先把整集音频拉到本机（进度对话框，可取消），再打开
   /// 与本机视频同一个管线面板；任务结束后把产物作为一条轨选中。
-  @writesSyncKernelTable
   Future<void> _openWebSubtitlePipeline(
     VideoPlayerController controller,
   ) async {
@@ -1611,7 +1603,6 @@ extension _VideoWebSource on _VideoFushiPageState {
   /// 工作台内嵌的网页档生成面板：先拉整集音频（[VideoStreamSubtitleAudioPanel]，有进度、可
   /// 取消、拿不到媒体时说明原因；已拉好 / 正在拉时直接接上），拉好后原地换成本机管线面板。
   /// 换了集 / 播放器重建之后不再开拉、不再出面板。
-  @writesSyncKernelTable
   WidgetBuilder? _webSubtitleStudioPanel(VideoPlayerController controller) {
     final WebVideoSubtitleEpisode? id = _webWholeAudioIdentity();
     if (id == null) return null;
@@ -1781,7 +1772,6 @@ extension _VideoWebSource on _VideoFushiPageState {
   }
 
   /// WebView2 持焦（登录页里点过）时截获的视频快捷键：走与键盘同一张动作表。
-  @writesSyncKernelTable
   void _onWebKeyToken(String token) {
     if (!mounted) return;
     final ShortcutAction? action = resolveDictionaryPopupInputToken(
@@ -1831,7 +1821,6 @@ extension _VideoWebSource on _VideoFushiPageState {
   /// media_kit 全屏路由，但站点画面是 WebView2 子窗口、跟不进新路由（会被路由盖成黑屏）。网页档
   /// 的全屏就是窗口全屏——把认领来的原生全屏原样收作 [_webWindowFullscreen]，不再压路由，按钮、
   /// Esc 与退页都按网页档的全屏收口。
-  @writesSyncKernelTable
   void _adoptHandedOverFullscreenForWeb() {
     _initialFullscreen.settle();
     if (!_ownsHandedOverNativeFullscreen) return;

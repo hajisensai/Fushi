@@ -15,8 +15,7 @@ import 'package:fushi_core/fushi_core.dart'
     show
         FushiDatabase,
         VideoDownloadSubscriptionRow,
-        VideoDownloadSubscriptionsCompanion,
-        writesSyncKernelTable;
+        VideoDownloadSubscriptionsCompanion;
 import 'package:fushi_engine/media/torrent/nyaa_resource_provider.dart';
 import 'package:fushi_engine/media/torrent/video_resource_provider.dart';
 import 'package:fushi_engine/media/video/discovery/video_discovery_provider.dart';
@@ -44,7 +43,6 @@ String videoResourceSubscriptionSearchQuery(VideoMediaReference reference) {
 /// 原为 `home_page.dart` 资源搜索页 `onSubmit` 内联的
 /// `VideoDownloadEnqueueRequest` 构造，抽出供发现页与后续 AI 下载流程共用。
 /// [target] 由调用方在提交那一刻取（后端可用性延后到提交时判，PR #1021）。
-@writesSyncKernelTable
 Future<String> enqueueLocalVideoDownload({
   required VideoDownloadPipelineService pipeline,
   String? coverUrl,

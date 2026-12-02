@@ -35,7 +35,6 @@ mixin _FushiDbTagsSync on _$FushiDatabase, _FushiDbInfra {
   }
 
   /// upsert 一条映射并写 [addedAt]（无则插入，有则刷新 addedAt——LWW add 时钟）。
-  @writesSyncKernelTable
   Future<void> _upsertAssignmentWithTime(
     TagHostKind kind,
     String entryKey,
@@ -60,7 +59,6 @@ mixin _FushiDbTagsSync on _$FushiDatabase, _FushiDbInfra {
     );
   }
 
-  @writesSyncKernelTable
   Future<void> _deleteAssignment(
     TagHostKind kind,
     String entryKey,
@@ -98,7 +96,6 @@ mixin _FushiDbTagsSync on _$FushiDatabase, _FushiDbInfra {
 
   /// 宿主删除路径的映射清理（v77 起五表 cascade 由显式清理取代——逻辑外键，
   /// 同 ShelfEntries 惯例）。
-  @writesSyncKernelTable
   Future<void> deleteTagAssignmentsForHost(TagHostKind kind, String entryKey) =>
       (delete(tagAssignments)..where(
             (t) =>
@@ -121,7 +118,6 @@ mixin _FushiDbTagsSync on _$FushiDatabase, _FushiDbInfra {
   Future<List<BookTagRow>> getTagsForBook(String bookKey) =>
       _tagsForHost(TagHostKind.epub, bookKey);
 
-  @writesSyncKernelTable
   Future<int> createTag(String name, int colorValue) async {
     final maxQuery = selectOnly(bookTags)
       ..addColumns([bookTags.sortOrder.max()]);
@@ -143,7 +139,6 @@ mixin _FushiDbTagsSync on _$FushiDatabase, _FushiDbInfra {
   /// 同步/下载重建标签映射只能按 name 传递、落地端按名归一。命中已存在同名标签
   /// 返回其 id（幂等，绝不建重复行——[BookTags].name 有 UNIQUE 约束）；否则以默认
   /// 颜色新建并返回新 id。与 [BackupMergeEngine] 的 name-based UNION 合并同语义。
-  @writesSyncKernelTable
   Future<int> getOrCreateTagByName(String name) async {
     // 先纯读：命中既有同名标签直接返回，不发任何写语句。drift 的 insert（含
     // INSERT OR IGNORE 撞唯一约束整条无操作时）一律发 book_tags 表变更通知，合集
@@ -184,7 +179,6 @@ mixin _FushiDbTagsSync on _$FushiDatabase, _FushiDbInfra {
   /// 以当下时刻加入新名」：给每条映射写旧名墓碑、把 addedAt 刷成 now。否则对端
   /// 仍挂着旧名的宿主会在下一轮互联标签同步里把旧名原样推回来（改名被撤销）。
   /// 颜色不是跨端身份，只改本行。
-  @writesSyncKernelTable
   Future<void> updateTag(int id, {String? name, int? colorValue}) =>
       transaction(() async {
         final String? oldName = await _tagNameById(id);
@@ -215,7 +209,6 @@ mixin _FushiDbTagsSync on _$FushiDatabase, _FushiDbInfra {
   ///
   /// 删之前给每条映射写移除墓碑：删标签在同步语义上就是「从所有宿主移除它」，
   /// 不写墓碑的话对端下一轮互联标签同步会按名把它整组推回来。
-  @writesSyncKernelTable
   Future<int> deleteTag(int id) => transaction(() async {
     final String? name = await _tagNameById(id);
     if (name != null) {
@@ -246,7 +239,6 @@ mixin _FushiDbTagsSync on _$FushiDatabase, _FushiDbInfra {
 
   /// 本机用户给宿主加标签：写 add 时钟（now）并清同名墓碑。五种宿主共用，
   /// 让本地操作进入互联标签同步的同一 LWW 时钟。
-  @writesSyncKernelTable
   Future<void> _addTagClocked(
     TagHostKind kind,
     String entryKey,
@@ -261,7 +253,6 @@ mixin _FushiDbTagsSync on _$FushiDatabase, _FushiDbInfra {
   }
 
   /// 本机用户从宿主移除标签：删映射并写移除墓碑（now），防对端并集复活。
-  @writesSyncKernelTable
   Future<void> _removeTagClocked(
     TagHostKind kind,
     String entryKey,
@@ -279,13 +270,11 @@ mixin _FushiDbTagsSync on _$FushiDatabase, _FushiDbInfra {
     }
   }
 
-  @writesSyncKernelTable
   Future<void> setTagsForBook(String bookKey, Set<int> tagIds) =>
       _setTagsWithTombstones(TagHostKind.epub, bookKey, tagIds);
 
   /// 带墓碑的整组替换内核（五种宿主共用）。墓碑域由 [tagTombstoneDomainOf] 从
   /// kind 推导——手工传配对双参能配错且编译不拦（review5-9）。
-  @writesSyncKernelTable
   Future<void> _setTagsWithTombstones(
     TagHostKind kind,
     String entryKey,
@@ -320,18 +309,15 @@ mixin _FushiDbTagsSync on _$FushiDatabase, _FushiDbInfra {
     }
   });
 
-  @writesSyncKernelTable
   Future<void> addTagToBook(String bookKey, int tagId) =>
       _addTagClocked(TagHostKind.epub, bookKey, tagId);
 
-  @writesSyncKernelTable
   Future<void> removeTagFromBook(String bookKey, int tagId) =>
       _removeTagClocked(TagHostKind.epub, bookKey, tagId);
 
   Future<Set<String>> getBookKeysForAllTags(Set<int> tagIds) =>
       _entryKeysForAllTags(TagHostKind.epub, tagIds);
 
-  @writesSyncKernelTable
   Future<void> reorderTags(List<int> orderedTagIds) => transaction(() async {
     for (int i = 0; i < orderedTagIds.length; i++) {
       await (update(bookTags)..where((t) => t.id.equals(orderedTagIds[i])))
@@ -363,11 +349,9 @@ mixin _FushiDbTagsSync on _$FushiDatabase, _FushiDbInfra {
   Future<List<BookTagRow>> getTagsForSrtBook(String srtUid) =>
       _tagsForHost(TagHostKind.srt, srtUid);
 
-  @writesSyncKernelTable
   Future<void> addTagToSrtBook(String srtUid, int tagId) =>
       _addTagClocked(TagHostKind.srt, srtUid, tagId);
 
-  @writesSyncKernelTable
   Future<void> removeTagFromSrtBook(String srtUid, int tagId) =>
       _removeTagClocked(TagHostKind.srt, srtUid, tagId);
 
@@ -379,11 +363,9 @@ mixin _FushiDbTagsSync on _$FushiDatabase, _FushiDbInfra {
   Future<List<BookTagRow>> getTagsForVideoBook(String videoBookUid) =>
       _tagsForHost(TagHostKind.video, videoBookUid);
 
-  @writesSyncKernelTable
   Future<void> addTagToVideoBook(String videoBookUid, int tagId) =>
       _addTagClocked(TagHostKind.video, videoBookUid, tagId);
 
-  @writesSyncKernelTable
   Future<void> removeTagFromVideoBook(String videoBookUid, int tagId) =>
       _removeTagClocked(TagHostKind.video, videoBookUid, tagId);
 
@@ -426,7 +408,6 @@ mixin _FushiDbTagsSync on _$FushiDatabase, _FushiDbInfra {
   }
 
   /// 给合集加标签（幂等；清同名移除墓碑）。
-  @writesSyncKernelTable
   Future<void> addTagToCollection(int collectionId, int tagId) =>
       _addTagClocked(
         TagHostKind.collection,
@@ -435,7 +416,6 @@ mixin _FushiDbTagsSync on _$FushiDatabase, _FushiDbInfra {
       );
 
   /// 从合集移除标签（写移除墓碑，经互联标签同步传播到对端）。
-  @writesSyncKernelTable
   Future<void> removeTagFromCollection(int collectionId, int tagId) =>
       _removeTagClocked(
         TagHostKind.collection,
@@ -446,7 +426,6 @@ mixin _FushiDbTagsSync on _$FushiDatabase, _FushiDbInfra {
   /// 合集清单（`CollectionManifestEntry.tagNames`）带来的标签名弱并入：清单只有
   /// 名字没有时钟，按 addedAt=1（最古 add）合并——本机移除过（有墓碑）的名字不
   /// 复活，真实时钟到了（互联标签同步）自然压过它。返回是否改了库。
-  @writesSyncKernelTable
   Future<bool> mergeRemoteCollectionTagNames(
     int collectionId,
     Iterable<String> names,
@@ -477,15 +456,12 @@ mixin _FushiDbTagsSync on _$FushiDatabase, _FushiDbInfra {
   Future<List<BookTagRow>> getTagsForGame(String gameId) =>
       _tagsForHost(TagHostKind.game, gameId);
 
-  @writesSyncKernelTable
   Future<void> addTagToGame(String gameId, int tagId) =>
       _addTagClocked(TagHostKind.game, gameId, tagId);
 
-  @writesSyncKernelTable
   Future<void> removeTagFromGame(String gameId, int tagId) =>
       _removeTagClocked(TagHostKind.game, gameId, tagId);
 
-  @writesSyncKernelTable
   Future<void> setTagsForGame(String gameId, Set<int> tagIds) =>
       transaction(() async {
         final existing =
@@ -509,7 +485,6 @@ mixin _FushiDbTagsSync on _$FushiDatabase, _FushiDbInfra {
   Future<Set<String>> getGameIdsForAllTags(Set<int> tagIds) =>
       _entryKeysForAllTags(TagHostKind.game, tagIds);
 
-  @writesSyncKernelTable
   Future<void> setTagsForVideoBook(String videoBookUid, Set<int> tagIds) =>
       _setTagsWithTombstones(TagHostKind.video, videoBookUid, tagIds);
 
@@ -636,7 +611,6 @@ mixin _FushiDbTagsSync on _$FushiDatabase, _FushiDbInfra {
     return out;
   }
 
-  @writesSyncKernelTable
   Future<void> _upsertTagTombstone(
     String itemKey,
     String domain,
@@ -651,7 +625,6 @@ mixin _FushiDbTagsSync on _$FushiDatabase, _FushiDbInfra {
     ),
   );
 
-  @writesSyncKernelTable
   Future<void> _clearTagTombstone(
     String itemKey,
     String domain,
@@ -676,7 +649,6 @@ mixin _FushiDbTagsSync on _$FushiDatabase, _FushiDbInfra {
   /// 的颜色不动——颜色没有时钟，不跨端覆盖）。
   ///
   /// 毒戳纪律在内核里（[_mergeTagClocks]）：[nowMs] 缺省取当前时刻。
-  @writesSyncKernelTable
   Future<bool> mergeRemoteTagClocks(
     TagHostKind kind,
     String entryKey, {
@@ -731,7 +703,6 @@ mixin _FushiDbTagsSync on _$FushiDatabase, _FushiDbInfra {
   });
 
   /// LWW-element-set：把远端标签快照合并进书 [bookKey] 本地状态。
-  @writesSyncKernelTable
   Future<void> mergeRemoteBookTags(
     String bookKey, {
     required Map<String, int> remoteAddedAt,
@@ -744,7 +715,6 @@ mixin _FushiDbTagsSync on _$FushiDatabase, _FushiDbInfra {
   );
 
   /// LWW-element-set：把远端标签快照合并进视频 [videoBookUid] 本地状态。
-  @writesSyncKernelTable
   Future<void> mergeRemoteVideoTags(
     String videoBookUid, {
     required Map<String, int> remoteAddedAt,
@@ -761,7 +731,6 @@ mixin _FushiDbTagsSync on _$FushiDatabase, _FushiDbInfra {
   /// 把宿主设为 / 取消私密：只推进对应那只时钟（[at] 缺省取当前时刻），另一只保留
   /// （已存毒戳按 [trustedStoredSyncStamp] 落成 0），互联合并才能按 LWW 裁决并发的
   /// 设 / 取消。
-  @writesSyncKernelTable
   Future<void> setMediaPrivate(
     TagHostKind kind,
     String entryKey,
@@ -834,7 +803,6 @@ mixin _FushiDbTagsSync on _$FushiDatabase, _FushiDbInfra {
   /// 把对端私密时钟并入宿主（逐戳取大，毒戳纪律见 [mergePrivacyClocks]；[nowMs] 缺省取
   /// 当前时刻）。**只在合并结果与本机不同时写库**，返回
   /// 是否改了：理由同 [mergeRemoteTagClocks]（表变更观察者会被无变化的写自激）。
-  @writesSyncKernelTable
   Future<bool> mergeRemotePrivacyClock(
     TagHostKind kind,
     String entryKey,
@@ -864,7 +832,6 @@ mixin _FushiDbTagsSync on _$FushiDatabase, _FushiDbInfra {
   /// 把宿主标为 / 取消 NSFW：只推进对应那只时钟（[at] 缺省取当前时刻），另一只
   /// 保留（已存毒戳落成 0，同 [setMediaPrivate]），互联合并才能按 LWW 裁决并发的
   /// 设 / 取消。
-  @writesSyncKernelTable
   Future<void> setMediaNsfw(
     TagHostKind kind,
     String entryKey,
@@ -899,7 +866,6 @@ mixin _FushiDbTagsSync on _$FushiDatabase, _FushiDbInfra {
   /// DLsite 资料都会让合集观察者白跑一轮同步。这道预读只用来跳过注定无操作的
   /// 写——时钟只进不退（没有把戳写回 null 的路径），读到「已决定」之后不会再变回
   /// 「未决定」；读到未决定时仍走上面那条原子 upsert，竞态保护不变。
-  @writesSyncKernelTable
   Future<void> markMediaNsfwIfUndecided(
     TagHostKind kind,
     String entryKey, {
@@ -966,7 +932,6 @@ mixin _FushiDbTagsSync on _$FushiDatabase, _FushiDbInfra {
 
   /// 把对端 NSFW 时钟并入宿主（逐戳取大）。只在合并结果与本机不同时写库，返回
   /// 是否改了（理由同 [mergeRemotePrivacyClock]）。
-  @writesSyncKernelTable
   Future<bool> mergeRemoteNsfwClock(
     TagHostKind kind,
     String entryKey,
@@ -996,7 +961,6 @@ mixin _FushiDbTagsSync on _$FushiDatabase, _FushiDbInfra {
   /// 把宿主上锁 / 解除上锁：只推进对应那只时钟（[at] 缺省取当前时刻），另一只
   /// 保留（已存毒戳落成 0，同 [setMediaPrivate]），互联合并才能按 LWW 裁决并发的
   /// 上锁 / 解除。
-  @writesSyncKernelTable
   Future<void> setMediaLocked(
     TagHostKind kind,
     String entryKey,
@@ -1066,7 +1030,6 @@ mixin _FushiDbTagsSync on _$FushiDatabase, _FushiDbInfra {
 
   /// 把对端上锁时钟并入宿主（逐戳取大）。只在合并结果与本机不同时写库，返回
   /// 是否改了（理由同 [mergeRemotePrivacyClock]）。
-  @writesSyncKernelTable
   Future<bool> mergeRemoteLockClock(
     TagHostKind kind,
     String entryKey,
@@ -1107,7 +1070,6 @@ mixin _FushiDbTagsSync on _$FushiDatabase, _FushiDbInfra {
 
   /// 设置 / 修改（[verifier] 非空）或删除（null）口令。[at] 缺省取当前时刻；
   /// 不早于本机已有记录（时钟回拨时也要让本次写入胜出）。
-  @writesSyncKernelTable
   Future<void> setMediaLockCredential(String? verifier, {int? at}) =>
       transaction(() async {
         final MediaLockCredential? current = await mediaLockCredential();
@@ -1132,7 +1094,6 @@ mixin _FushiDbTagsSync on _$FushiDatabase, _FushiDbInfra {
   ///
   /// 毒戳纪律见 [mergeLockCredentials]：时钟走快的设备设下的口令不会永远替换本机口令，
   /// 本机已存的毒戳口令也会被下一次正常的修改盖掉。[nowMs] 缺省取当前时刻。
-  @writesSyncKernelTable
   Future<bool> mergeRemoteLockCredential(
     MediaLockCredential remote, {
     int? nowMs,

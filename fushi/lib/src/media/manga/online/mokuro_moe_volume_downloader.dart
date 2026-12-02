@@ -207,7 +207,6 @@ class MokuroMoeVolumeDownloader {
 
   /// 跑完一卷全流程。事件流以 done 事件正常结束；取消以
   /// [MokuroMoeDownloadCancelled] 错误结束；其余失败以原始异常结束。
-  @writesSyncKernelTable
   Stream<MokuroMoeVolumeDownloadEvent> run({
     required FushiDatabase db,
     required String seriesName,
@@ -232,7 +231,6 @@ class MokuroMoeVolumeDownloader {
     return controller.stream;
   }
 
-  @writesSyncKernelTable
   Future<void> _run(
     StreamController<MokuroMoeVolumeDownloadEvent> controller, {
     required FushiDatabase db,

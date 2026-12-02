@@ -63,7 +63,6 @@ class _MokuroMoeCatalogDialogState extends State<MokuroMoeCatalogDialog> {
   void _close() => Navigator.pop(context);
 
   @override
-  @writesSyncKernelTable
   Widget build(BuildContext context) {
     // 外框走统一 ImportDialogFrame（审计 §1-K：与书/有声书/视频导入同一 chrome）；
     // 标题与动作按钮由 View 的快照驱动（阶段/选卷变化时刷新），内容体挂在
@@ -116,7 +115,6 @@ class _MokuroMoeCatalogDialogState extends State<MokuroMoeCatalogDialog> {
     );
   }
 
-  @writesSyncKernelTable
   List<Widget> _buildActions(
     BuildContext context,
     MokuroMoeCatalogSnapshot snapshot,

@@ -10,7 +10,6 @@ import 'package:fushi/src/settings/settings_context.dart';
 import 'package:fushi/src/settings/settings_destination.dart';
 import 'package:fushi/src/settings/settings_destination_id.dart';
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/torrent/bt_site_config.dart';
 import 'package:fushi_engine/media/torrent/bt_site_parser_rule.dart';
 import 'package:fushi_engine/media/torrent/bt_site_probe.dart';
@@ -32,7 +31,6 @@ import 'package:fushi_engine/media/video/subtitle/open_subtitles_client.dart';
 ///
 /// id 统一 `<页面原前缀>.cli.<名>`：页面的 `services.*` / `downloads.*` 是设置搜索
 /// 的 reveal 目标，不能重复。
-@writesSyncKernelTable
 List<CtlBodyPage> buildCtlVideoProvidersBodyPages() => <CtlBodyPage>[
   _jimakuPage(),
   _openSubtitlesPage(),
@@ -60,7 +58,6 @@ String _servicesCrumb(String leaf) =>
 
 // ── 字幕来源 ──────────────────────────────────────────────────────────────────
 
-@writesSyncKernelTable
 CtlBodyPage _jimakuPage() => CtlBodyPage(
   breadcrumb: _servicesCrumb('Jimaku'),
   visible: _servicesVisible,
@@ -84,7 +81,6 @@ CtlBodyPage _jimakuPage() => CtlBodyPage(
   ],
 );
 
-@writesSyncKernelTable
 CtlBodyPage _subdlPage() => CtlBodyPage(
   breadcrumb: _servicesCrumb('SubDL'),
   visible: _servicesVisible,
@@ -134,7 +130,6 @@ _OsFields _osFields(SettingsContext c) {
 }
 
 /// 改 OpenSubtitles 的一个字段：整份过页面同一份校验，不合法不写。
-@writesSyncKernelTable
 Future<void> _writeOpenSubtitles(
   SettingsContext c,
   _OsFields Function(_OsFields f) mutate,
@@ -160,7 +155,6 @@ Future<void> _writeOpenSubtitles(
   await _store(c).saveOpenSubtitlesConfig(config);
 }
 
-@writesSyncKernelTable
 CtlBodyPage _openSubtitlesPage() => CtlBodyPage(
   breadcrumb: _servicesCrumb(t.video_opensubtitles_settings_title),
   visible: _servicesVisible,
@@ -431,7 +425,6 @@ const List<SettingsCliParam> _btSiteFields = <SettingsCliParam>[
   ),
 ];
 
-@writesSyncKernelTable
 CtlBodyPage _btSitesPage() => CtlBodyPage(
   breadcrumb: _servicesCrumb(t.bt_site_section_title),
   visible: _resourcesVisible,
@@ -643,7 +636,6 @@ const List<SettingsCliParam> _torznabFields = <SettingsCliParam>[
   ),
 ];
 
-@writesSyncKernelTable
 CtlBodyPage _torznabPage() => CtlBodyPage(
   breadcrumb: _servicesCrumb(t.video_torznab_settings_title),
   visible: _resourcesVisible,

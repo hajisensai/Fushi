@@ -446,7 +446,6 @@ class _MediaLinksSectionState extends State<MediaLinksSection> {
     );
   }
 
-  @writesSyncKernelTable
   Future<void> _showCardMenu(
     List<MediaLinkView> direct,
     Offset globalPosition,
@@ -485,7 +484,6 @@ class _MediaLinksSectionState extends State<MediaLinksSection> {
 
   /// 卡片角上的一键「移除 AI 关联」：一点就把这张卡上的 AI 连接全写成否决墓碑，
   /// 所以提示条必须带撤销（反馈 bkrkQrYhnX，[removeMediaLinksWithUndo]）。
-  @writesSyncKernelTable
   Future<void> _removeAiLinks(List<MediaLinkView> ai) =>
       removeMediaLinksWithUndo(context, widget.database, <MediaLinkId>[
         for (final MediaLinkView v in ai) v.id,
@@ -523,7 +521,6 @@ class _MediaLinksSectionState extends State<MediaLinksSection> {
   }
 
   /// AI 来源标识 + 一键移除（压在封面角上；只出现在 AI 直接生效的直接连接上）。
-  @writesSyncKernelTable
   Widget _aiOverlay(BuildContext context, List<MediaLinkView> ai) {
     final ColorScheme scheme = Theme.of(context).colorScheme;
     return Stack(
@@ -567,7 +564,6 @@ class _MediaLinksSectionState extends State<MediaLinksSection> {
     );
   }
 
-  @writesSyncKernelTable
   Widget _buildCard(
     BuildContext context,
     WorkCardSpec spec,
@@ -664,7 +660,6 @@ class _MediaLinksSectionState extends State<MediaLinksSection> {
     );
   }
 
-  @writesSyncKernelTable
   Widget _buildSuggestion(BuildContext context, MediaLinkView view) {
     final ThemeData theme = Theme.of(context);
     final MediaLinkEntry other = view.other;
@@ -789,7 +784,6 @@ class _MediaLinksSectionState extends State<MediaLinksSection> {
   }
 
   /// 作品行的一项：分组首卡上方是组名，其余卡上方留同高空白（卡片顶端对齐）。
-  @writesSyncKernelTable
   Widget _buildRowItem(
     BuildContext context,
     _RowItem item,
@@ -839,7 +833,6 @@ class _MediaLinksSectionState extends State<MediaLinksSection> {
   ];
 
   @override
-  @writesSyncKernelTable
   Widget build(BuildContext context) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
     final ThemeData theme = Theme.of(context);

@@ -815,7 +815,6 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
     with MediaVisibilityDependent<HomeDashboardPage> {
   /// 上锁口径变了：远端「继续」按新口径重算（本地卡片在 build 里现算）。
   @override
-  @writesSyncKernelTable
   void onMediaVisibilityChanged() {
     _appliedRemoteBooks = null;
     _appliedRemoteVideos = null;
@@ -1099,7 +1098,6 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
   }
 
   @override
-  @writesSyncKernelTable
   void initState() {
     super.initState();
     homeWidgetEditRequested.addListener(_onWidgetEditRequested);
@@ -1158,7 +1156,6 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
 
   /// prefsRepo 变更回调：只关心「显示远端条目」门控是否翻转，其余偏好变动一概
   /// 忽略——prefsRepo 的通知很频繁，不能每次都重跑远端取数。
-  @writesSyncKernelTable
   void _onPrefsChangedForRemoteGate() {
     if (!mounted) return;
     final AppModel appModel = ref.read(appProvider);
@@ -1187,7 +1184,6 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
   HomeTab get shellTab => HomeTab.home;
 
   @override
-  @writesSyncKernelTable
   void onTabActivated() {
     // 服务器侧的进度在别处（播放页 / 其它设备）会变，切回首页时重拉——经
     // [ServerContinueFeed] 节流，短时间内来回切 tab 不重发请求。
@@ -1201,7 +1197,6 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
   /// 首页回到用户眼前（盖在上面的播放页 / 阅读器 / 详情页弹走，或切回首页 tab）：
   /// 补做不在眼前期间推迟的重载。
   @override
-  @writesSyncKernelTable
   void onShownToUserAgain() {
     _flushDeferredReload();
   }
@@ -1223,7 +1218,6 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
 
   /// 首页回到用户眼前时补做被推迟的重载；没有推迟的、或仍不在眼前就什么都不做。
   /// 返回是否发起了重载。
-  @writesSyncKernelTable
   bool _flushDeferredReload() {
     if (!_reloadDeferredWhileHidden || !isShownToUser) return false;
     _reloadDeferredWhileHidden = false;
@@ -1243,21 +1237,18 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
 
   AppLifecycleListener? _kavitaLifecycle;
 
-  @writesSyncKernelTable
   void _onTabForKavita() {
     if (_isVisibleTab) _reconcileKavitaProgress();
   }
 
   /// 回前台只在首页真的在屏上时对账：首页 tab 被选中、且上面没压着别的路由
   /// （阅读器 / 详情页开着回前台时不去动服务器进度——那本书归阅读器管）。
-  @writesSyncKernelTable
   void _onResumeForKavita() {
     if (!mounted || !_isVisibleTab) return;
     if (!(ModalRoute.of(context)?.isCurrent ?? true)) return;
     _reconcileKavitaProgress();
   }
 
-  @writesSyncKernelTable
   void _reconcileKavitaProgress() {
     if (!mounted) return;
     final AppModel model = ref.read(appProvider);
@@ -1276,7 +1267,6 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
   }
 
   /// 表变更后防抖重载（多次连续写只重查一次，避免频繁 setState）。
-  @writesSyncKernelTable
   void _scheduleReload() {
     _reloadDebounce?.cancel();
     _reloadDebounce = Timer(const Duration(milliseconds: 400), () {
@@ -1289,7 +1279,6 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
     });
   }
 
-  @writesSyncKernelTable
   void _scheduleActiveProfileCheck() {
     _profileCheckDebounce?.cancel();
     _profileCheckDebounce = Timer(
@@ -1299,7 +1288,6 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
   }
 
   /// 激活 Profile 与最近一次载入针对的不同 → 整页重载（看不见时照常推迟到切回）。
-  @writesSyncKernelTable
   Future<void> _checkActiveProfile() async {
     if (!mounted) return;
     final int active;
@@ -1313,7 +1301,6 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
     _scheduleReload();
   }
 
-  @writesSyncKernelTable
   void _reloadNow() {
     // 「继续」的书侧数据来自缓存 provider（书列表/最近阅读时刻均派生自
     // reader_positions），它们此前只在关书/导入时失效——互联/云同步把更远的
@@ -1328,7 +1315,6 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
   }
 
   @override
-  @writesSyncKernelTable
   void dispose() {
     _reloadDebounce?.cancel();
     _kavitaLifecycle?.dispose();
@@ -1355,7 +1341,6 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
   /// 整段包 try/catch fail-open：任一 DB 读抛异常也不会让整页卡在 loading 或抛未捕获
   /// 异常（各区块对空数据都有降级），并补 [ErrorLogService] 使「首页空」这类问题线上
   /// 可诊断（对照 reader/video 侧统计 flush 的同款 fail-open）。
-  @writesSyncKernelTable
   Future<void> _loadDashboardData() async {
     final int generation = ++_loadGeneration;
     try {
@@ -1372,7 +1357,6 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
   }
 
   /// 到下一个本地午夜整页重拉（每次加载重新排一次；页面已卸载则不动）。
-  @writesSyncKernelTable
   void _armMidnightReload(DateTime now) {
     _midnightReload?.cancel();
     _midnightReload = Timer(StatWindow.untilNextStatDayBoundary(now), () {
@@ -1380,7 +1364,6 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
     });
   }
 
-  @writesSyncKernelTable
   Future<void> _loadDashboardDataUnsafe(int generation) async {
     final AppModel appModel = ref.read(appProvider);
     final FushiDatabase db = appModel.database;
@@ -1576,7 +1559,6 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
   /// 上一轮已经混排上屏的同一批对象（TTL 内缓存命中）就到此为止，不再重算
   /// 补位卡、也不 setState 整页重建。本地聚合重载之后的那次补位
   /// 不传：本地数据变了，补位要按新的本地集合重算。
-  @writesSyncKernelTable
   Future<void> _loadRemoteDashboardData({bool skipIfUnchanged = false}) async {
     final AppModel appModel = ref.read(appProvider);
     // 「显示远端条目」门控前移到取数之前（BUG-1182 视频页同款）：此前本页只判

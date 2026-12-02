@@ -101,7 +101,6 @@ class LibraryOrganizeService {
 
   AiProviderConfig? get provider => resolveLibraryOrganizeAiProvider(settings);
 
-  @writesSyncKernelTable
   Future<LibraryOrganizeResult> run(
     CollectionShelfDomain domain, {
     required OrganizeTrigger trigger,

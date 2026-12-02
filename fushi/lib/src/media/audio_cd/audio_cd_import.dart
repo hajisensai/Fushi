@@ -38,7 +38,6 @@ import 'package:path/path.dart' as p;
 ///
 /// [onScanning] 原样交给 [importLocalFolderOnceAt]：抓轨对话框出栈后的那次扫描与来源页
 /// 「仅此一次」导入是同一条管线，调用方据此点亮同一套忙态与重入保护。
-@writesSyncKernelTable
 Future<bool> importAudioCdIfPresent(
   BuildContext context, {
   required FushiDatabase db,
@@ -83,7 +82,6 @@ Future<bool> importAudioCdIfPresent(
 
 /// 抓好的目录按「仅此一次」导入音乐库（[importAudioCdIfPresent] 与控制通道
 /// `music audio-cd` 共用）。一张盘就是一张专辑：抓轨目录只有这一层，不递归。
-@writesSyncKernelTable
 Future<SourceScanSummary?> importRippedAudioCd({
   required FushiDatabase db,
   required String directory,

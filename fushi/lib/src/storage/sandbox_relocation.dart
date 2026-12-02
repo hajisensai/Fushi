@@ -70,7 +70,6 @@ class SandboxRelocation {
   ///
   /// 返回本次实际发生了什么，供调用方写日志/取证；不抛异常由调用方决定，这里
   /// 只负责把 [onError] 喂饱。
-  @writesSyncKernelTable
   static Future<SandboxRelocationOutcome> reconcile({
     required FushiDatabase db,
     required String documentsRoot,

@@ -75,7 +75,6 @@ extension _ReaderHistoryCardWidgets on _ReaderFushiHistoryPageState {
     return ShelfCoverPlaceholder(icon: icon);
   }
 
-  @writesSyncKernelTable
   Widget _bookCardShell({
     required VoidCallback onTap,
     required VoidCallback onLongPress,

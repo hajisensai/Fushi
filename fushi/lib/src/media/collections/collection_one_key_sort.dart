@@ -133,7 +133,6 @@ const String kCollectionDetailManualSortValue = 'manual';
 
 /// 从库页合集右键菜单触发的一键整理：取成员 → [sortedCollectionRows] →
 /// 一次落盘 sortIndex。成员少于 2 个时无序可整，直接返回（不空写库）。
-@writesSyncKernelTable
 Future<void> applyCollectionOneKeySort({
   required FushiDatabase db,
   required int collectionId,

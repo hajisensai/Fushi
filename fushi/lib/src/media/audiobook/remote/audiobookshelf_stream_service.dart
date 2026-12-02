@@ -134,7 +134,6 @@ class AudiobookshelfStreamService {
 
   /// 新建一本流式字幕书。书名：书取条目标题；播客单集取「节目 – 单集」，既好认也不
   /// 会和同节目别的单集撞名（正文 EPUB 按书名去重）。
-  @writesSyncKernelTable
   Future<SrtBook> create({
     required AudiobookshelfItem item,
     required AudiobookshelfItemDetail detail,

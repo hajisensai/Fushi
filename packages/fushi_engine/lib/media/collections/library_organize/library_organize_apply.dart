@@ -12,7 +12,6 @@ import 'package:fushi_engine/media/collections/library_organize/library_organize
 /// 全部走自动路径（`userIntent: false`）：整理器改自己的合集不算用户接手；往用户合集
 /// 里加散条目也不改它的来源。目标合集里用户移出过的成员一律跳过（加成员会清墓碑，
 /// 等于替用户撤销移出）。返回动过的合集 id（交给 AI 排序自动路径）。
-@writesSyncKernelTable
 Future<Set<int>> applyOrganizeActions(
   FushiDatabase db, {
   required int runId,
@@ -410,7 +409,6 @@ Future<Map<String, Object?>?> _identityIfEmptied(
 ///   （[FushiDatabase.restoreMediaCollectionSnapshot]；同名合集已在就挂回它身上），
 ///   新插回的合集再清掉指向已不存在文件的封面 / 附加图（合并时已回收的资产）；
 /// - 没有快照（旧记录）→ 同名合集还在就用它，否则 [recreate] 按名字新建。
-@writesSyncKernelTable
 Future<int> _reviveCollection(
   FushiDatabase db, {
   required Object? identity,
@@ -448,7 +446,6 @@ bool _anyPlaceable(Set<String> tombstoned, List<OrganizeEntry> entries) {
   return false;
 }
 
-@writesSyncKernelTable
 Future<List<OrganizeMemberRow>> _addRows(
   FushiDatabase db,
   MediaCollectionRow c,
@@ -526,7 +523,6 @@ Future<void> _record(
 ///   所有权）；之后又被改过名 / 删掉的跳过。
 /// 待确认建议（[kLibraryOrganizeProposalKind]）不是改动，不参与撤销。
 /// 找不到目标（已被删 / 改名）的那一处跳过，不报错。返回实际撤销的处数。
-@writesSyncKernelTable
 Future<int> undoLibraryOrganizeChanges(
   FushiDatabase db,
   Iterable<int> changeIds,
@@ -669,7 +665,6 @@ Future<int> undoLibraryOrganizeChanges(
 
 /// 按合并快照（[_mergeSnapshot]）撤销一次合并：败方重建成**用户的**合集、成员从
 /// 胜方 [c] 移回（胜方原有的不动），胜方也转成用户的并还回吸收的分组键。
-@writesSyncKernelTable
 Future<void> _undoMergeSnapshot(
   FushiDatabase db,
   MediaCollectionRow c,
@@ -747,7 +742,6 @@ Future<void> _undoMergeSnapshot(
 
 /// 撤销移出 / 挪走：成员放回 [collectionId] 并钉住（用户否决了这次移出，但不接手
 /// 合集所有权）。只钉这次被移出的那几行，合集里其它成员的 pinned 不动。
-@writesSyncKernelTable
 Future<void> _restorePinned(
   FushiDatabase db,
   int collectionId,
@@ -852,7 +846,6 @@ class OrganizerRemovals {
 }
 
 /// 撤销一次整理里还没撤销的全部改动（待确认建议不算改动，不动）。
-@writesSyncKernelTable
 Future<int> undoLibraryOrganizeRun(FushiDatabase db, int runId) async {
   final List<LibraryOrganizeChangeRow> rows = await (db.select(
     db.libraryOrganizeChanges,
@@ -1343,7 +1336,6 @@ Future<void> _writeProposalPayload(
 
 /// 把合集 [collectionId] 里此刻在的 [keys] 成员钉住（`pinned_by_user`，随合集清单
 /// 同步、各端取或）。不在的跳过（不会把它加回来）。
-@writesSyncKernelTable
 Future<void> _pinPresentMembers(
   FushiDatabase db,
   int collectionId,
@@ -1373,7 +1365,6 @@ Future<void> _pinPresentMembers(
 /// - [OrganizeProposalDecision.rejectForever]：「永远不」，记为拒绝；removeMembers 把
 ///   这些成员钉住、merge 把败方此刻的成员全钉住（`pinned_by_user`：「用户否决过移出」
 ///   正是它的语义，随同步各端一致，任何设备的整理器 / 导入器 / 收敛都不再提）。
-@writesSyncKernelTable
 Future<OrganizeProposalState?> resolveLibraryOrganizeProposal(
   FushiDatabase db,
   int proposalId, {
@@ -1408,7 +1399,6 @@ Future<OrganizeProposalState?> resolveLibraryOrganizeProposal(
   return next;
 }
 
-@writesSyncKernelTable
 Future<void> _pinRejected(
   FushiDatabase db,
   LibraryOrganizeProposalView view,
@@ -1443,7 +1433,6 @@ Future<void> _pinRejected(
   }
 }
 
-@writesSyncKernelTable
 Future<({OrganizeProposalState state, Map<String, Object?>? applied})>
 _acceptProposal(FushiDatabase db, LibraryOrganizeProposalView view) async {
   const ({OrganizeProposalState state, Map<String, Object?>? applied}) stale = (
@@ -1547,7 +1536,6 @@ _acceptProposal(FushiDatabase db, LibraryOrganizeProposalView view) async {
 /// 「这次不」（deferred）的建议也能撤：取消暂缓。
 /// 撤成后建议回到 pending（重新出现在待确认列表）。建议不存在 / 不是 accepted 或
 /// deferred / 没有可撤的快照 / 目标已不在时返回 false，状态不变。
-@writesSyncKernelTable
 Future<bool> undoLibraryOrganizeProposal(
   FushiDatabase db,
   int proposalId,
@@ -1608,7 +1596,6 @@ Future<bool> undoLibraryOrganizeProposal(
   return true;
 }
 
-@writesSyncKernelTable
 Future<bool> _undoRemoveMembers(
   FushiDatabase db,
   LibraryOrganizeProposalView view,

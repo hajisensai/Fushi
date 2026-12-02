@@ -19,7 +19,6 @@ import 'package:fushi/src/sync/sync_message_dialog.dart';
 import 'package:fushi/src/sync/sync_orchestrator.dart';
 import 'package:fushi/src/sync/sync_progress.dart';
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi_core/fushi_core.dart';
 
 /// 手动同步完成后的 SnackBar 摘要（消费 [SyncRunReport]）。纯函数，便于单测边界：
 /// 全 0 → "无新增"；多类型 → ` · ` 拼接；有失败 → 追加失败计数后缀。
@@ -278,7 +277,6 @@ String syncOutcomeLine(SyncRunOutcome o) {
 ///
 /// [conflictDecider]：非交互裁决器（CLI / AI，见 `sync_conflict_decider.dart`）。给了就
 /// 不弹冲突窗，逐通道交给它按策略落地；null = 照旧弹窗让用户选。
-@writesSyncKernelTable
 Future<ManualSyncOutcome> runManualSyncWithFeedback({
   required BuildContext context,
   required AppModel appModel,
@@ -321,7 +319,6 @@ Future<ManualSyncOutcome> runManualSyncWithFeedback({
 /// 照常刷新本地列表）。模块开时等价于关掉 notConfigured / busy 两种提示的
 /// [runManualSyncWithFeedback]：绝大多数用户没配云同步，每次下拉都弹「同步不可用」
 /// 纯属噪音；已有同步在飞时用户下拉，数据照样会更新，不必打断。冲突 / 错误提示照给。
-@writesSyncKernelTable
 Future<ManualSyncOutcome> runPullToRefreshSync({
   required BuildContext context,
   required AppModel appModel,
@@ -337,7 +334,6 @@ Future<ManualSyncOutcome> runPullToRefreshSync({
 /// 与 [runManualSyncWithFeedback] 共用同一个反馈外壳 —— 它跑的是
 /// [runManualAssetTransfer]（只一类资产、一个方向），其余（busy guard、三种 outcome
 /// 的提示、逐通道冲突呈现、鉴权失效登出）逐字相同，不该有第二份实现。
-@writesSyncKernelTable
 Future<ManualSyncOutcome> runAssetTransferWithFeedback({
   required BuildContext context,
   required AppModel appModel,

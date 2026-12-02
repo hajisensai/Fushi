@@ -391,7 +391,6 @@ Future<void> discardVideoWorkClaimBackups(
 ///
 /// 写入在一个事务里完成，sidecar 文件操作带回滚日志：任何一步失败，库与文件都回到
 /// 撤销前（要么全恢复，要么报失败且状态不变）。
-@writesSyncKernelTable
 Future<VideoWorkClaimRevertResult> revertVideoWorkClaim(
   FushiDatabase db,
   VideoWorkClaimSnapshot snapshot, {
@@ -598,7 +597,6 @@ Future<VideoWorkClaimRevertResult> revertVideoWorkClaim(
   return const VideoWorkClaimRevertResult(VideoWorkClaimRevertStatus.restored);
 }
 
-@writesSyncKernelTable
 Future<void> _restoreDatabase(
   FushiDatabase db,
   VideoWorkClaimSnapshot snapshot, {
@@ -1215,7 +1213,7 @@ Future<List<VideoClaimSqlRow>> _selectWhere(
 
 Future<void> _delete(
   FushiDatabase db,
-  @writtenTableName String table,
+  String table,
   String column,
   List<Object> values,
 ) async {
@@ -1231,11 +1229,7 @@ Future<void> _delete(
   }
 }
 
-Future<void> _insert(
-  FushiDatabase db,
-  @writtenTableName String table,
-  VideoClaimSqlRow row,
-) {
+Future<void> _insert(FushiDatabase db, String table, VideoClaimSqlRow row) {
   final List<String> columns = row.keys.toList();
   return db.customStatement(
     'INSERT INTO $table (${columns.map((String c) => '"$c"').join(', ')}) '
@@ -1246,7 +1240,7 @@ Future<void> _insert(
 
 Future<void> _update(
   FushiDatabase db,
-  @writtenTableName String table,
+  String table,
   String keyColumn,
   VideoClaimSqlRow row,
 ) {

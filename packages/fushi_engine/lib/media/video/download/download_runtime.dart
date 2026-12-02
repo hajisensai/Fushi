@@ -134,7 +134,6 @@ final class DownloadRuntime {
   DownloadRuntime._(this.pipeline, this.subscriptions, this._retentionWatch);
 
   /// 按 [assembly] 建好管线与订阅并起跑。
-  @writesSyncKernelTable
   factory DownloadRuntime.start(DownloadRuntimeAssembly assembly) {
     final PrefStore prefs = assembly.prefs;
     final VideoDownloadPipelineService pipeline = VideoDownloadPipelineService(

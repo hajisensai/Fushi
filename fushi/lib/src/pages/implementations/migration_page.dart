@@ -1,7 +1,6 @@
 import 'dart:io';
 
 import 'package:external_path/external_path.dart';
-import 'package:fushi_core/fushi_core.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/migration/migration_exporter.dart';
@@ -95,7 +94,6 @@ class _MigrationPageState extends State<MigrationPage> {
     return Directory(p.join(documents, 'Hibiki', 'migration'));
   }
 
-  @writesSyncKernelTable
   Future<void> _run({required bool fresh}) async {
     if (_running) return;
     setState(() {
@@ -169,7 +167,6 @@ class _MigrationPageState extends State<MigrationPage> {
   }
 
   @override
-  @writesSyncKernelTable
   Widget build(BuildContext context) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
     final ColorScheme colors = Theme.of(context).colorScheme;

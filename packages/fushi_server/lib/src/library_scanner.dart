@@ -215,7 +215,6 @@ class LibraryScanner {
     transcribeAudiobook: null,
   );
 
-  @writesSyncKernelTable
   Future<ScanSummary> scanAll(List<LibraryRootConfig> roots) async {
     final ScanSummary summary = ScanSummary();
     final int scanStartedAt = DateTime.now().millisecondsSinceEpoch;
@@ -255,7 +254,6 @@ class LibraryScanner {
   /// 移除库根前的 force 对账（admin「移除并清理」）：与扫描同一份枚举判据（引擎
   /// [SourceLibraryScanner.purgeMissing]）。该根从没被扫描过（没有来源行）时书 / 漫画 /
   /// 有声书没有可清理的条目。
-  @writesSyncKernelTable
   Future<LibraryPruneReport> purgeRoot(LibraryRootConfig root) async {
     final SourceLibraryKind kind = root.kind;
     if (!kind.isHostedOn(LibraryHost.server)) {
@@ -387,7 +385,6 @@ class LibraryScanner {
     }
   }
 
-  @writesSyncKernelTable
   Future<void> _organizeNewEntries(
     ScanSummary summary,
     int scanStartedAt,

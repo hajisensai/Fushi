@@ -3,7 +3,7 @@ import 'dart:convert';
 import 'package:drift/drift.dart' show Value;
 import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_core/fushi_core.dart'
-    show AiAgentActionsCompanion, FushiDatabase, writesSyncKernelTable;
+    show AiAgentActionsCompanion, FushiDatabase;
 
 import 'package:fushi/src/ai/agent/ai_agent_toolbox.dart'
     show redactAiAgentArgs;
@@ -45,7 +45,6 @@ import 'package:fushi/src/ops/op_describe_kit.dart';
 /// （[CtlRoute.bindAvailability]）。不能等「第一次有人访问 /api/admin/ops*」——那样
 /// HTTP 直连一条带可用性的旧路由有没有门取决于调用顺序。描述与路由的构造都只收
 /// 闭包，不读 AppModel 的状态。
-@writesSyncKernelTable
 List<CtlRoute> buildOpRoutes(OpContext context) {
   final List<CtlRoute> domain = buildDomainOpRoutes(context);
   final OpInvoker invoker = OpInvoker(buildAppOpCatalog(context, domain));
@@ -86,7 +85,6 @@ Future<int> recordCliOpUndo(
 );
 
 /// 进程内调用器（五个平台的 AI 助手用）：同一批路由 + 只在进程内有的操作 [extra]。
-@writesSyncKernelTable
 OpInvoker buildInProcessOpInvoker(
   OpContext context, {
   Iterable<FushiOp> extra = const <FushiOp>[],
@@ -106,7 +104,6 @@ OpInvoker buildInProcessOpInvoker(
 /// 已迁到 [OpSpec] 的域给的是 [FushiOp]（声明 + 实现），路由由它派生（[FushiOp.route]），
 /// 目录组装时直接从路由上取操作；还在旧路径上的域给手写 [CtlRoute]。位置保持原顺序
 /// （路由按顺序匹配）。
-@writesSyncKernelTable
 List<CtlRoute> buildDomainOpRoutes(OpContext context) {
   final OpDescribeKit kit = OpDescribeKit(context);
   final List<CtlRoute> routes = <CtlRoute>[

@@ -355,7 +355,6 @@ class LibraryCtlShelf {
 
   /// 新建合集。同名同类型的合集已存在时 [FushiDatabase.createMediaCollection] 复用
   /// 它（自然键唯一），这里如实报 `existed: true`。
-  @writesSyncKernelTable
   Future<Map<String, Object?>> createCollection(
     String name, {
     String type = 'collection',
@@ -381,7 +380,6 @@ class LibraryCtlShelf {
     };
   }
 
-  @writesSyncKernelTable
   Future<Map<String, Object?>> renameCollection(int id, String name) async {
     final String trimmed = name.trim();
     if (trimmed.isEmpty) throw const CtlFailure.badRequest('合集名不能为空');
@@ -400,7 +398,6 @@ class LibraryCtlShelf {
 
   /// 删合集：只删合集与成员引用（连同合集自有封面文件），绝不删条目本身（与合集
   /// 详情页「删除合集」默认选项一致）。
-  @writesSyncKernelTable
   Future<Map<String, Object?>> deleteCollection(int id) async {
     final MediaCollectionRow row = await _requireCollection(id);
     final int deleted = await deleteMediaCollectionWithAssets(_db, id);
@@ -410,7 +407,6 @@ class LibraryCtlShelf {
 
   /// 加成员。逐个返回结局：`added` / `already` / 失败原因。合集里已有成员时，新成员
   /// 必须与它们同一库页域（书 / 漫画 / 视频 / 游戏不混装，BUG-2974）。
-  @writesSyncKernelTable
   Future<Map<String, Object?>> addMembers(
     int id,
     List<LibraryCtlKey> keys,
@@ -454,7 +450,6 @@ class LibraryCtlShelf {
   }
 
   /// 移出成员（移空后合集自动删除——[FushiDatabase.removeFromCollection] 的既有语义）。
-  @writesSyncKernelTable
   Future<Map<String, Object?>> removeMembers(
     int id,
     List<LibraryCtlKey> keys,
@@ -522,7 +517,6 @@ class LibraryCtlShelf {
   }
 
   /// 新建标签；颜色缺省按标签选择器「新建」同一规则轮换预设色。
-  @writesSyncKernelTable
   Future<Map<String, Object?>> createTag(String name, {int? color}) async {
     final String trimmed = name.trim();
     if (trimmed.isEmpty) throw const CtlFailure.badRequest('标签名不能为空');
@@ -542,7 +536,6 @@ class LibraryCtlShelf {
   }
 
   /// 改名 / 改色（改名的跨端墓碑语义在 [FushiDatabase.updateTag] 里）。
-  @writesSyncKernelTable
   Future<Map<String, Object?>> updateTag(
     int id, {
     String? name,
@@ -566,7 +559,6 @@ class LibraryCtlShelf {
     return _tagJson(await _requireTag(id));
   }
 
-  @writesSyncKernelTable
   Future<Map<String, Object?>> deleteTag(int id) async {
     final BookTagRow tag = await _requireTag(id);
     await _db.deleteTag(id);
@@ -587,7 +579,6 @@ class LibraryCtlShelf {
 
   /// 给条目（[key]）或合集（[collectionId]）打标签。[create] 为真时不存在的标签名
   /// 先新建（标签选择器搜索框「新建“xxx”」同一语义）。
-  @writesSyncKernelTable
   Future<Map<String, Object?>> addTags(
     List<String> tags, {
     LibraryCtlKey? key,
@@ -629,7 +620,6 @@ class LibraryCtlShelf {
   }
 
   /// 摘标签（写移除墓碑的语义在各域方法里）。
-  @writesSyncKernelTable
   Future<Map<String, Object?>> removeTags(
     List<String> tags, {
     LibraryCtlKey? key,

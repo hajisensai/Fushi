@@ -412,7 +412,6 @@ class _MusicAlbumPageState extends ConsumerState<MusicAlbumPage> {
   }
 
   @override
-  @writesSyncKernelTable
   Widget build(BuildContext context) => MusicViewStyleBuilder(
     kind: MusicViewKind.tracks,
     fallback: MusicViewStyle.list,
@@ -420,7 +419,6 @@ class _MusicAlbumPageState extends ConsumerState<MusicAlbumPage> {
   );
 
   /// [style]：各碟曲目排成单列曲目行（原有）或多列封面色块。
-  @writesSyncKernelTable
   Widget _buildPage(BuildContext context, MusicViewStyle style) {
     final String? embeddedCoverPath = widget.embeddedCoverPath;
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
@@ -809,7 +807,6 @@ class _AlbumDiscListState extends ConsumerState<_AlbumDiscList> {
   }
 
   @override
-  @writesSyncKernelTable
   Widget build(BuildContext context) {
     final MusicPlayerEngine engine = ref.read(appProvider).musicSession.engine;
     final MusicResumeMode mode = watchMusicResumeMode(ref);

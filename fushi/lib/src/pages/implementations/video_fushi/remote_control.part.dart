@@ -28,7 +28,6 @@ extension _VideoRemoteControl on _VideoFushiPageState {
   /// 本地 / 远端 / 网页档三种片源共用这一个绑定：按片源分流的只有字幕轨、在线字幕下载
   /// 与制卡（网页档没有本地媒体，字幕按「站点视频 → 轨」管，见 [_VideoWebSource]），其余
   /// 都走 controller 与页面原有入口。
-  @writesSyncKernelTable
   void _registerVideoRemote(VideoPlayerController controller) {
     final bool web = controller.isWebBackend;
     final VideoRemotePlaybackBinding binding = VideoRemotePlaybackBinding(
@@ -201,7 +200,6 @@ extension _VideoRemoteControl on _VideoFushiPageState {
   /// 手机选集：与剧集列表点选同一入口（[_switchEpisode]，listSelect）。不等它
   /// 完成——本地换集是 pushReplacement 到新页，其 Future 要等新页退出才 settle，
   /// 等它会把遥控宿主的串行队列一直卡住；新集的会话经新页登记推给手机。
-  @writesSyncKernelTable
   Future<void> _switchRemoteControlledEpisode(int index) async {
     if (!mounted) throw const VideoRemoteException(409, 'no_video');
     unawaited(
@@ -631,7 +629,6 @@ extension _VideoRemoteControl on _VideoFushiPageState {
     };
   }
 
-  @writesSyncKernelTable
   Future<void> _openRemoteVideoFavorite(FavoriteSentence favorite) async {
     final String? uid = favorite.bookKey;
     if (uid == null || uid.isEmpty) {

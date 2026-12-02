@@ -3,7 +3,6 @@ import 'dart:io';
 import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_engine/media/video/metadata/video_source_scrape_task.dart'
     show VideoSourceScrapeConfirmation, VideoSourceScrapeTaskController;
-import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/video/metadata/video_work_claim_snapshot.dart';
 import 'package:fushi_cli/subtitle_track_ref.dart'
     show SubtitleTrackOff, SubtitleTrackRef;
@@ -31,7 +30,6 @@ import 'package:fushi/src/ops/op_descriptions_library.dart'
 ///   执行前抓作品单元的整块快照（[captureVideoWorkClaimSnapshot]，清单见该文件头），
 ///   撤销时恢复到认领前，认领前没有身份的作品回到待确认队列；认领后身份 / 资料 /
 ///   标题 / 封面 / sidecar 被手动改过报 superseded。跳过（skip）什么也不写，撤销即完成。
-@writesSyncKernelTable
 List<OpDescription> describeVideoOps(OpDescribeKit kit) {
   return <OpDescription>[
     ..._describeScrapeOps(kit),
@@ -72,7 +70,6 @@ const OpParam _waitParam = OpParam.boolean(
 // 刮削
 // ─────────────────────────────────────────────────────────────────────────
 
-@writesSyncKernelTable
 List<OpDescription> _describeScrapeOps(OpDescribeKit kit) => <OpDescription>[
   OpDescription(
     id: 'video.work.list',
@@ -332,7 +329,6 @@ Directory _claimBackupDirectory(OpDescribeKit kit) => Directory(
 /// 撤销时按 [claimedOf] 给出的认领身份判 superseded 后整块恢复。
 /// [confirmationIdOf]：抓快照那一刻的待确认项 id；与路由实际回答的那一项（结果里的
 /// `id`）不符时快照不是这次回答的作品，撤销报失败、不动库。
-@writesSyncKernelTable
 OpUndo _claimUndo(
   OpDescribeKit kit, {
   bool Function(CtlCall call)? skip,

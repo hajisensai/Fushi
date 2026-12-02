@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:io';
 
-import 'package:fushi_core/fushi_core.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fushi/src/storage/app_paths.dart';
@@ -235,7 +234,6 @@ class _AnkiSettingsBodyState extends ConsumerState<AnkiSettingsBody> {
   }
 
   @override
-  @writesSyncKernelTable
   Widget build(BuildContext context) {
     final uiState = ref.watch(ankiViewModelProvider);
     final vm = ref.read(ankiViewModelProvider.notifier);
@@ -339,7 +337,6 @@ class _AnkiSettingsBodyState extends ConsumerState<AnkiSettingsBody> {
 
   /// 挖词目标分段条（Fushi 复习 / Anki）。复习模块关着时选「Fushi 复习」先确认一次：
   /// 开模块 + 改目标（[_enableFushiReview]）；取消则仍是 Anki。
-  @writesSyncKernelTable
   Widget _buildMiningTargetRow({
     required bool srsEnabled,
     required bool toReview,
@@ -371,7 +368,6 @@ class _AnkiSettingsBodyState extends ConsumerState<AnkiSettingsBody> {
     );
   }
 
-  @writesSyncKernelTable
   Future<void> _enableFushiReview() async {
     final bool ok = await showFushiConfirmDialog(
       context: context,

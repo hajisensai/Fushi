@@ -61,7 +61,6 @@ class _MangaDownloadTasksSectionState
   StreamSubscription<void>? _reshelfWatch;
 
   @override
-  @writesSyncKernelTable
   void initState() {
     super.initState();
     final MangaDownloadTaskSources sources =
@@ -128,7 +127,6 @@ class _MangaDownloadTasksSectionState
   }
 
   @override
-  @writesSyncKernelTable
   Widget build(BuildContext context) {
     final MangaDownloadService? downloads = _downloads;
     final OnlineMangaReshelf? reshelf = _reshelf;
@@ -171,7 +169,6 @@ class MangaDownloadTaskSources {
   const MangaDownloadTaskSources({this.downloads, this.reshelf});
 
   /// 没注入时的唯一来源：app 持有的服务（库没就绪 = 两项都没有）。
-  @writesSyncKernelTable
   factory MangaDownloadTaskSources.ofApp(AppModel appModel) {
     if (!appModel.isDatabaseReady) return const MangaDownloadTaskSources();
     return MangaDownloadTaskSources(
@@ -212,7 +209,6 @@ DownloadTaskWorkIdentity _mangaWorkIdentity(String bookKey) =>
 /// 页外（侧栏下载速览）用的漫画任务快照：任务表现读一次（与本段同一份映射
 /// [mangaDownloadTaskEntry]）；「可重新入库」不扫盘，取本段最近一次扫出、经
 /// [DownloadTaskShare] 递出来的那份。
-@writesSyncKernelTable
 Future<List<DownloadTaskEntry>> mangaDownloadTaskSnapshot(
   MangaDownloadTaskSources sources,
 ) async {
@@ -231,7 +227,6 @@ Future<List<DownloadTaskEntry>> mangaDownloadTaskSnapshot(
 ///
 /// 与有声书任务的「补对齐文件」同一类入口：卡片主操作就是「重新入库」（bookKey / uid
 /// 原样还原，旧卡片的来源随之重新连上），菜单里另有「删除已下载文件」（确认后删目录）。
-@writesSyncKernelTable
 DownloadTaskEntry recoverableMangaTaskEntry(
   RecoverableOnlineManga item,
   OnlineMangaReshelf reshelf,
@@ -324,7 +319,6 @@ DownloadTaskEntry recoverableMangaTaskEntry(
 /// `mokuro:<系列>`（表里的 bookKey 本来就是这个形状）；动作：排队 / 下载中可
 /// 暂停、暂停可恢复（半成品留着续跑）、未结束可取消、failed / cancelled 可重试
 /// （同一行复位，BUG-1433）、已结束可清除。
-@writesSyncKernelTable
 DownloadTaskEntry mangaDownloadTaskEntry(
   MangaDownloadJobRow job,
   MangaDownloadService downloads,
@@ -457,7 +451,6 @@ DownloadTaskEntry mangaDownloadTaskEntry(
 
 /// 下载中心任务行的「验证」：弹验证页，通过后这一行与同站其它 Cloudflare 失败
 /// 行重新排队；验证失败给 toast（关掉验证页不算失败），行保持 failed。
-@writesSyncKernelTable
 Future<void> verifyMangaDownloadCloudflare(
   MangaDownloadService downloads,
   String jobId,
@@ -477,7 +470,6 @@ Future<void> verifyMangaDownloadCloudflare(
 /// 卡片行尾主操作（issue #2720）：排队 / 下载中 → 取消，暂停 → 恢复，失败 /
 /// 已取消 → 重试，完成 → 无（暂停在溢出菜单与详情行）。与视频任务卡同一个折叠态主操作位——之前取消只藏在展开详情里，
 /// 折叠的卡片上看不到，用户以为漫画下载没法取消。
-@writesSyncKernelTable
 DownloadTaskQuickAction? _mangaQuickAction(
   MangaDownloadJobRow job,
   MangaDownloadService downloads,
@@ -583,7 +575,6 @@ class _MangaDownloadTaskRow extends StatelessWidget {
   );
 
   @override
-  @writesSyncKernelTable
   Widget build(BuildContext context) {
     final ThemeData theme = Theme.of(context);
     final ColorScheme scheme = theme.colorScheme;

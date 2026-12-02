@@ -1,7 +1,6 @@
 import 'dart:async';
 
 import 'package:cupertino_ui/cupertino_ui.dart';
-import 'package:fushi_core/fushi_core.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_colorpicker/flutter_colorpicker.dart';
@@ -688,7 +687,6 @@ class _ReaderQuickSettingsSheetState extends State<ReaderQuickSettingsSheet>
   }
 
   @override
-  @writesSyncKernelTable
   Widget build(BuildContext context) {
     final ThemeData theme = Theme.of(context);
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
@@ -1226,7 +1224,6 @@ class _ReaderQuickSettingsSheetState extends State<ReaderQuickSettingsSheet>
   /// 滚动位置；页内常用小节展开置顶、高级小节默认折叠（[kReaderSettingsSections]）。
   /// 有声书的传输（播放 / 上下句 / 章节）在它自己的面板
   /// （[ReaderQuickSettingsPresentation.audiobookPanel]），播放设置在本面板「有声书」页。
-  @writesSyncKernelTable
   Widget _buildAppearanceSideSheet(BuildContext context, ThemeData theme) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
     final List<ReaderSettingsTab> tabs = _settingsTabs;
@@ -1295,7 +1292,6 @@ class _ReaderQuickSettingsSheetState extends State<ReaderQuickSettingsSheet>
   /// 一个设置标签页的内容：面板自绘块（预览 / 主题 / 歌词专属控件）+ 该页的
   /// schema 小节（[buildReaderSettingsSections]）。各块错峰进场
   /// （[FushiEntranceScope]，墨水屏 / 减弱动态效果下瞬时出现）。
-  @writesSyncKernelTable
   Widget _buildSettingsTabContent(BuildContext context, ReaderSettingsTab tab) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
     final List<Widget> blocks = switch (tab) {
@@ -1332,7 +1328,6 @@ class _ReaderQuickSettingsSheetState extends State<ReaderQuickSettingsSheet>
   }
 
   /// 某标签页的 schema 小节（常用展开 / 高级折叠），按设计系统选渲染器。
-  @writesSyncKernelTable
   Widget _buildReaderTabSchema(ReaderSettingsTab tab) {
     final SettingsContext settingsContext = _settingsContext();
     return _buildSettingsDestinationContent(
@@ -1565,7 +1560,6 @@ class _ReaderQuickSettingsSheetState extends State<ReaderQuickSettingsSheet>
     );
   }
 
-  @writesSyncKernelTable
   Widget _buildSubPage(BuildContext context, ThemeData theme) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
     final String page = _subPage!;
@@ -1584,7 +1578,6 @@ class _ReaderQuickSettingsSheetState extends State<ReaderQuickSettingsSheet>
   }
 
   /// 某分类的详情内容（不含返回页头）。窄窗 push 子页与宽窗右 pane 共用。
-  @writesSyncKernelTable
   Widget _subPageContent(String page) {
     switch (page) {
       case 'layout':
@@ -1646,7 +1639,6 @@ class _ReaderQuickSettingsSheetState extends State<ReaderQuickSettingsSheet>
     return createSettingsContext(appModel: widget.appModel, ref: widget.ref);
   }
 
-  @writesSyncKernelTable
   Widget _buildReaderGroupContent(ReaderGroup group, String title) {
     final SettingsContext settingsContext = _settingsContext();
     return _buildSettingsDestinationContent(
@@ -1749,7 +1741,6 @@ class _ReaderQuickSettingsSheetState extends State<ReaderQuickSettingsSheet>
   /// 「布局与显示」子页详情：主题选择器（TODO-802 并入）→ layout schema 行 →
   /// 可选「编辑书籍 CSS」行。窄窗 push 子页与宽窗右 pane 共用（经
   /// [_subPageContent] 的 'layout' 分支）。
-  @writesSyncKernelTable
   Widget _buildLayoutDetail() {
     final Widget layoutContent = _buildReaderGroupContent(
       ReaderGroup.layout,

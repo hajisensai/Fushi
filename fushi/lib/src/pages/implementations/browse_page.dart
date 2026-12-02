@@ -78,7 +78,7 @@ import 'package:fushi/src/utils/misc/show_app_dialog.dart';
 import 'package:fushi/src/settings/settings_detail_page.dart';
 import 'package:fushi/src/settings/settings_schema_services.dart';
 import 'package:fushi_core/fushi_core.dart'
-    show VideoDownloadJobFileRow, VideoDownloadJobRow, writesSyncKernelTable;
+    show VideoDownloadJobFileRow, VideoDownloadJobRow;
 import 'package:fushi/src/pages/implementations/library_layout/apple/apple_library_layout.dart'
     show appleSidebarHostsLibrarySections;
 import 'package:fushi/src/pages/implementations/library_layout/apple/apple_library_title_menu.dart';
@@ -635,7 +635,6 @@ class _BrowsePageState extends ConsumerState<BrowsePage>
   /// 去处：「设置 › 在线服务」。这两域的来源是内置发现源（启停在「发现来源」）
   /// 与用户自配的 OPDS / BT 站 / Audiobookshelf，全在这一分类里——不是「在线源」
   /// 页签里的 LNReader / Mihon 扩展。「在线服务」模块关掉时为 null。
-  @writesSyncKernelTable
   VoidCallback? _discoverySourcesAction() => discoveryManageSourcesAction(
     context: context,
     appModel: ref.read(appProvider),
@@ -662,7 +661,6 @@ class _BrowsePageState extends ConsumerState<BrowsePage>
     };
   }
 
-  @writesSyncKernelTable
   Widget _buildResourceDomain(_DownloadsResourceDomain domain) =>
       switch (domain) {
         _DownloadsResourceDomain.books => MediaDiscoveryPage(
@@ -689,7 +687,6 @@ class _BrowsePageState extends ConsumerState<BrowsePage>
   /// 「AI 下载」入口（小说 / 漫画 / 游戏发现页；视频域是首页注入的「AI 下视频」）。
   ///
   /// 门与点击行为在 [discoveryAiAcquireAction]（库页「发现」子标签共用）。
-  @writesSyncKernelTable
   ValueChanged<String>? _aiAcquireAction(_DownloadsResourceDomain domain) {
     final (AiMediaAcquisitionDomain, OnlineSourceKind?)? target =
         switch (domain) {
@@ -723,7 +720,6 @@ class _BrowsePageState extends ConsumerState<BrowsePage>
   /// 自己的生产发现页。四个固定目的地直接可见，避免无标签的表单型下拉框
   /// 单独悬在搜索区上方。域页可横滑切换，首次访问后保持挂载，来回切换不丢
   /// 搜索词、结果和滚动位置。
-  @writesSyncKernelTable
   Widget _buildResourceHub() {
     // 模块门控：四个域分属 books / manga / games / video，关掉的模块不出段，
     // 它的发现页也一并不建（隐藏域不该继续挂在树上跑网络）。
@@ -764,7 +760,6 @@ class _BrowsePageState extends ConsumerState<BrowsePage>
   }
 
   /// 发现一个内容域的页面：各域发现页的动作登记进本页顶栏动作槽（[_actionsSlot]）。
-  @writesSyncKernelTable
   Widget _buildResourceDomainPage(_DownloadsResourceDomain domain) =>
       FushiShellTitleScope(
         title: FushiShellTitleScope.maybeTitleOf(context) ?? '',
@@ -958,7 +953,6 @@ class _BrowsePageState extends ConsumerState<BrowsePage>
   }
 
   /// 「下载」页签：任务 / 订阅两段（可横滑切换）。
-  @writesSyncKernelTable
   Widget _buildDownloadsTab() {
     return _BrowseSwipeSections<BrowseDownloadsSection>(
       pickerKey: const ValueKey<String>('browse-downloads-section-picker'),
@@ -989,7 +983,6 @@ class _BrowsePageState extends ConsumerState<BrowsePage>
     );
   }
 
-  @writesSyncKernelTable
   Widget _buildTasks() {
     // 有声书「转录后入库」任务包在最外层：它的条目经闭包并进下面统一列表的
     // additionalTasks，与各下载来源并列排序/筛选。
@@ -1038,7 +1031,6 @@ class _BrowsePageState extends ConsumerState<BrowsePage>
   }
 
   /// 统一任务列表：持久视频任务 + 各来源段交来的条目（[additionalTasks]）。
-  @writesSyncKernelTable
   Widget _buildTaskList(
     BuildContext context,
     List<DownloadTaskEntry> additionalTasks,
@@ -1150,7 +1142,6 @@ class _BrowsePageState extends ConsumerState<BrowsePage>
   }
 
   @override
-  @writesSyncKernelTable
   Widget build(BuildContext context) {
     final List<BrowseTab> tabs = _visibleTabs(ref.watch(appProvider));
     // 初始页签：跳转请求 / initialTab 播种进 [_selectedTab]，此刻不可见就落第一个
@@ -1517,7 +1508,6 @@ class BrowseDownloadSettingsPage extends ConsumerWidget {
   const BrowseDownloadSettingsPage({super.key});
 
   @override
-  @writesSyncKernelTable
   Widget build(BuildContext context, WidgetRef ref) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
     final bool servicesEnabled = ref

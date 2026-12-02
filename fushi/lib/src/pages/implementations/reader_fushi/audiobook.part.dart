@@ -200,7 +200,6 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
     }
   }
 
-  @writesSyncKernelTable
   void _setupVolumeKeyHandlers() {
     final ReaderFushiSource src = ReaderFushiSource.instance;
     VolumeKeyChannel.instance.setHandlers(
@@ -214,7 +213,6 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
     );
   }
 
-  @writesSyncKernelTable
   void _onVolumeKey({required bool isUp}) {
     final ReaderFushiSource src = ReaderFushiSource.instance;
     // 音量键翻页/句子导航共用固定节流（原可调「翻页速度」已移除，TODO-737）。
@@ -260,7 +258,6 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
   ///
   /// [forceReload] = true 时（导入新音频后重解析）先 stop 旧会话，逼 session 重新 load
   /// 新音频；首次开书 = false，优先复用既有后台会话。
-  @writesSyncKernelTable
   Future<void> _resolveAudioSlot({bool forceReload = false}) async {
     // 「听书」模块关闭：本函数是 reader 侧**唯一**会 initialiseAudioHandler +
     // 起/接管 [AudiobookSession]（媒体通知 + 后台播放）的地方，在这里早退即满足
@@ -364,7 +361,6 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
   }
 
   /// 复用 session 已持有的控制器：装 reader WebView 侧回调 + 监听 cue（经 session 转发）。
-  @writesSyncKernelTable
   Future<void> _attachExistingSession(AudiobookSession session) async {
     final AudiobookPlayerController? controller = session.controller;
     if (controller == null) return;
@@ -772,7 +768,6 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
     return _chapterIndexForText(cue.text);
   }
 
-  @writesSyncKernelTable
   void _onCueChanged() {
     if (!mounted || _controller == null) return;
     final AudiobookPlayerController? controller = _audiobookController;
@@ -928,7 +923,6 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
     }
   }
 
-  @writesSyncKernelTable
   Future<void> _handleCueCrossChapter(int newSection) async {
     // 歌词模式下正文面脱开，控制器不会发跨章；这里兜住进歌词那一刻在途的那一次
     // （回调已排队）——正文不换章，放掉守卫。
@@ -1036,7 +1030,6 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
   /// 返回值：序列最后一次停留是否落在 [targetSection] 自己的宿主页上（被吸收单图片章
   /// 场景，TODO-1128：停留 + 揭遮罩已经在目标章顶部做过）。调用方据此决定落地后是否
   /// 还要把章首插图当作「音频刚跨过的图」再处理一次。
-  @writesSyncKernelTable
   Future<bool> _pauseThroughImageOnlyChapters(int targetSection) async {
     final AudiobookPlayerController? controller = _audiobookController;
     if (controller == null || _book == null || _imageChapterPauseInFlight) {
@@ -1095,7 +1088,6 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
     return pausedOnTarget;
   }
 
-  @writesSyncKernelTable
   Future<void> _handleBoundarySkip(int delta) async {
     final AudiobookPlayerController? controller = _audiobookController;
     if (controller == null) return;
@@ -2308,7 +2300,6 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
   bool get _hasActiveAudiobook =>
       _audiobookController != null && _audiobookController!.chapterCueCount > 0;
 
-  @writesSyncKernelTable
   Future<void> _openAudioImportDialog() async {
     // 兜底早退：四个入口（底栏耳机键 / 快速设置面板 / 桌面顶栏 / 快捷键 B）在
     // 「听书」关闭时都已不渲染，这里只挡住将来新接的调用方，不是用户可达路径，
@@ -2348,7 +2339,6 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
   ///
   /// 旧实现只能换音频（`ReaderSrtAudioPickerDialog`），字幕书的字幕在首次导入后
   /// 无处可换——用户报的「有声书没办法重新导入 / 导不了字幕文件」即此。
-  @writesSyncKernelTable
   Future<void> _openSrtBookReimport() async {
     final SrtBookRepository repo = SrtBookRepository(appModel.database);
     final SrtBook? book = await repo.findByUid(_srtBookUid!);

@@ -121,7 +121,6 @@ LibraryCurateLinkWrite? libraryCurateLinkWriteFromJson(Object? raw) {
 
 /// 撤销一批回执（倒序）：生效的退回写入前的行（之前没有 = 删行），建议删掉。用户
 /// 之后确认 / 否决过的两者都拒绝（算已被处理，保留现值）。返回撤掉的条数。
-@writesSyncKernelTable
 Future<int> revertLibraryCurateLinkWrites(
   FushiDatabase db,
   List<LibraryCurateLinkWrite> writes,
@@ -183,7 +182,6 @@ class LibraryCurateLinkResult {
 }
 
 /// 对 [endpoints] 逐个推断并落库（spec §5.2 门槛 + §5.4 分量兜底）。
-@writesSyncKernelTable
 Future<LibraryCurateLinkResult> runLibraryCurateLinkInference({
   required FushiDatabase db,
   required List<MediaLinkEndpoint> endpoints,
@@ -253,7 +251,6 @@ Future<LibraryCurateLinkResult> runLibraryCurateLinkInference({
 }
 
 /// 全库音乐关系批量推断（[runMusicMediaLinkBatchInference]）的结论 + 回执。
-@writesSyncKernelTable
 Future<LibraryCurateLinkResult> runLibraryCurateMusicInference({
   required FushiDatabase db,
   required MediaLinkInferenceTrigger trigger,

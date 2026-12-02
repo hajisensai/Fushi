@@ -39,7 +39,6 @@ class _DownloadLocationSectionState
   }
 
   /// 还有在往可搬目录里写的下载任务时的原因（null = 可以搬）。
-  @writesSyncKernelTable
   Future<String?> _busyReason() async {
     final AppModel app = ref.read(appProvider);
     final List<MangaDownloadJobRow> jobs = await app.mangaDownloadService
@@ -59,7 +58,6 @@ class _DownloadLocationSectionState
     return mangaBusy || musicBusy ? t.download_location_move_failed_busy : null;
   }
 
-  @writesSyncKernelTable
   Future<void> _change({required bool reset}) async {
     if (_busy) return;
     final AppModel app = ref.read(appProvider);
@@ -196,7 +194,6 @@ class _DownloadLocationSectionState
   }
 
   @override
-  @writesSyncKernelTable
   Widget build(BuildContext context) {
     final AppModel app = ref.watch(appProvider);
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);

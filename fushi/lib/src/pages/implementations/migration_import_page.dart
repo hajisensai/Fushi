@@ -35,8 +35,7 @@ import 'package:fushi_core/fushi_core.dart'
         kLegacySchemaBridgeReleaseUrl,
         kMinSupportedSchemaVersion,
         PrefCodec,
-        UnsupportedLegacySchemaException,
-        writesSyncKernelTable;
+        UnsupportedLegacySchemaException;
 import 'package:path/path.dart' as p;
 import 'package:url_launcher/url_launcher.dart' show LaunchMode, launchUrl;
 
@@ -194,7 +193,6 @@ class _MigrationImportPageState extends State<MigrationImportPage>
     MigrationBatch.localAudio => t.backup_category_local_audio,
   };
 
-  @writesSyncKernelTable
   Future<void> _runImport() async {
     if (_running) return;
     final MigrationScanResult? scan = _scan;
@@ -398,7 +396,6 @@ class _MigrationImportPageState extends State<MigrationImportPage>
   }
 
   @override
-  @writesSyncKernelTable
   Widget build(BuildContext context) {
     final MigrationScanResult? scan = _scan;
     final bool legacyBlocked =

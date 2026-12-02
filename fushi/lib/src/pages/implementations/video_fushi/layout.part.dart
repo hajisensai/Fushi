@@ -74,7 +74,6 @@ extension _VideoLayout on _VideoFushiPageState {
   /// 视频本体：media_kit [Video] + 可点字幕 overlay。查词浮层栈不在这里渲染——它走
   /// 根 Overlay（[_syncPopupOverlay] / [_buildPopupOverlay]），以便全屏时浮在全屏
   /// 路由之上。每次 build 在 post-frame 同步根 Overlay 与当前栈。
-  @writesSyncKernelTable
   Widget _buildVideoBody(
     VideoPlayerController controller,
     VideoController videoController,
@@ -194,7 +193,6 @@ extension _VideoLayout on _VideoFushiPageState {
   /// media_kit `controls` builder：默认桌面控制条 + 可点字幕 [VideoSubtitleOverlay]
   /// 叠加。返回的 widget 同时用于普通与全屏路由（media_kit 复用同一 builder），
   /// 故全屏时字幕一并显示。
-  @writesSyncKernelTable
   Widget _buildVideoControls(
     VideoState state,
     VideoPlayerController controller,
@@ -333,7 +331,6 @@ extension _VideoLayout on _VideoFushiPageState {
     );
   }
 
-  @writesSyncKernelTable
   ({
     MaterialVideoControlsThemeData mobile,
     MaterialDesktopVideoControlsThemeData desktop,
@@ -392,7 +389,6 @@ extension _VideoLayout on _VideoFushiPageState {
 
   /// [_buildVideoControls] 的实体（gate 之内）：拖放目标 + controls + 字幕 overlay
   /// + OSD。
-  @writesSyncKernelTable
   Widget _buildVideoControlsInner(
     VideoState state,
     VideoPlayerController controller,
@@ -1023,7 +1019,6 @@ extension _VideoLayout on _VideoFushiPageState {
   /// ——用户嫌它名不副实（选「Top bar (左/右)」却落在顶栏下方）。改为把这两槽的按钮注入
   /// 固定顶栏行本身（[_topBarSlotGroup] → [_desktopControlsTheme] / [_mobileControlsTheme]
   /// 的 `topButtonBar`），此处只剩屏幕左 / 右两条浮条。
-  @writesSyncKernelTable
   Widget _buildVideoSideActionRail(VideoPlayerController controller) {
     Widget right() => _buildVideoSideRailFor(
       controller,
@@ -1120,7 +1115,6 @@ extension _VideoLayout on _VideoFushiPageState {
   /// [_videoControlIconSize]（base × [_videoUiScale]），背景 / 图标走
   /// [_videoChromeColorScheme]（与侧边锁按钮 [_buildLockToggleButton] 同源），让左 / 右
   /// 浮动 rail 与底栏 / 顶栏 / 侧边锁按钮在缩放与配色上完全统一。
-  @writesSyncKernelTable
   Widget _buildVideoSideRailFor(
     VideoPlayerController controller,
     VideoControlSlot slot,
@@ -1283,7 +1277,6 @@ extension _VideoLayout on _VideoFushiPageState {
   /// 两处同时挂同一个 GlobalKey 会让框架把 element 在两个宿主间抢来抢去——全屏后
   /// 窗口与全屏两边都没有 `Video`，整屏只剩路由底色（BUG：一全屏就白屏）。全屏路由
   /// 只在桌面出现、不会切竖屏学习版式，用不着跨版式保留身份，传 null。
-  @writesSyncKernelTable
   Widget _videoWithSubtitlePanel(
     VideoPlayerController controller,
     Widget surface, {
@@ -1446,7 +1439,6 @@ extension _VideoLayout on _VideoFushiPageState {
   /// 对齐到此刻 + 自动对轴 + 完成。字幕区域（画面底部）完全不遮，调一下立刻看到
   /// 效果；「完成」退出。非模式态零尺寸。布局（缩放层必须在对齐外面，否则浮条被
   /// 撑成盖住画面的大板）见 [VideoTopFloatBarLayer]。
-  @writesSyncKernelTable
   Widget _buildSubtitleDelayBar() {
     if (!_subtitleDelayBarActive) return const SizedBox.shrink();
     return VideoTopFloatBarLayer(

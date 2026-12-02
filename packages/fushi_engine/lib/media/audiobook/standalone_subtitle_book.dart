@@ -63,7 +63,6 @@ typedef StandaloneSubtitleBookProgress =
 /// 字幕解析出 0 条 cue 时与对话框历史行为一致：不生成正文，仍落一条只有字幕
 /// 与音频的书（`bookKey` 为空串）。需要「0 条即失败」语义的调用方（转录产物）
 /// 自己在调用前判。
-@writesSyncKernelTable
 Future<SrtBook> importStandaloneSubtitleBook({
   required FushiDatabase db,
   required SrtBookRepository repo,
@@ -212,7 +211,6 @@ Future<SrtBook> importStandaloneSubtitleBook({
 /// [persistDir]。每步各自记日志、不打断后续步骤，原始错误由调用方照常抛出（回滚
 /// 失败不能盖掉导入失败的真实原因）。建书成功后外层再失败（如远端绑定写不进去）
 /// 也走这里，保证同一种回滚只有一份实现。
-@writesSyncKernelTable
 Future<void> rollbackStandaloneSubtitleBook({
   required FushiDatabase db,
   required SrtBookRepository repo,
@@ -282,7 +280,6 @@ bool isStandaloneSubtitleBook({
 /// 不带正文，收端按同一份 cue 再生成）共用这一份。阅读器按**文本相等**把 cue 配回
 /// 正文，所以正文只能由与库里 cue 相同的那组 cue 生成。[onConverted] 在 EPUB 文件
 /// 写好、开始入库前回调一次（进度用）。
-@writesSyncKernelTable
 Future<String> importGeneratedSubtitleBody({
   required FushiDatabase db,
   required String uid,

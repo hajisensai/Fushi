@@ -9,7 +9,6 @@ import 'package:fushi/src/utils/misc/fushi_toast.dart';
 import 'package:fushi_core/fushi_core.dart';
 
 /// 写作品自己的 NSFW 标记并给结果提示。失败时提示后重新抛出，调用方把状态拨回去。
-@writesSyncKernelTable
 Future<void> writeMediaNsfw(
   FushiDatabase db,
   TagHostKind kind,

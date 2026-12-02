@@ -351,7 +351,6 @@ class _MangaOcrWizardDialogState extends ConsumerState<MangaOcrWizardDialog> {
     return t.isEmpty ? null : t;
   }
 
-  @writesSyncKernelTable
   Future<void> _run() async {
     if (!_canRun) return;
     if (_engine == MangaOcrEngineId.googleLens) {
@@ -416,7 +415,6 @@ class _MangaOcrWizardDialogState extends ConsumerState<MangaOcrWizardDialog> {
     }
   }
 
-  @writesSyncKernelTable
   Future<String> _ensureReadableImport() async {
     final String? existing = _managedImageDir;
     if (existing != null) return existing;
@@ -438,7 +436,6 @@ class _MangaOcrWizardDialogState extends ConsumerState<MangaOcrWizardDialog> {
     return row.extractDir;
   }
 
-  @writesSyncKernelTable
   Future<void> _importWithoutOcr() async {
     if (_folderStatus != MangaOcrFolderStatus.valid) return;
     final NavigatorState navigator = Navigator.of(context);
@@ -455,7 +452,6 @@ class _MangaOcrWizardDialogState extends ConsumerState<MangaOcrWizardDialog> {
     }
   }
 
-  @writesSyncKernelTable
   void _runSystem(String dir) {
     _runSub = _engines.systemOcrRunner!
         .ocrFolder(
@@ -479,7 +475,6 @@ class _MangaOcrWizardDialogState extends ConsumerState<MangaOcrWizardDialog> {
         }, onError: (Object error) => _onOcrError(error));
   }
 
-  @writesSyncKernelTable
   void _runLens(String dir) {
     _runSub = _engines.lensRunner!
         .ocrFolder(
@@ -503,7 +498,6 @@ class _MangaOcrWizardDialogState extends ConsumerState<MangaOcrWizardDialog> {
         }, onError: (Object error) => _onOcrError(error));
   }
 
-  @writesSyncKernelTable
   void _runBuiltin(String dir) {
     _runSub = _engines.service
         .ocrFolder(
@@ -525,7 +519,6 @@ class _MangaOcrWizardDialogState extends ConsumerState<MangaOcrWizardDialog> {
         }, onError: (Object e) => _onOcrError(e));
   }
 
-  @writesSyncKernelTable
   void _runExternal(String dir) {
     _runSub = _engines.externalRunner!.run(dir).listen((MokuroRunEvent event) {
       if (!mounted) return;
@@ -546,7 +539,6 @@ class _MangaOcrWizardDialogState extends ConsumerState<MangaOcrWizardDialog> {
   /// 漫画 P3：已配对主机代跑。上传/远端两阶段进度分别展示；完成事件携带的
   /// manga.json 已由 client 写到 `<所选文件夹>/manga_ocr_out/manga.json`，与内置
   /// 引擎产物同布局，落库走同一条 `importFromMangaJson` 路径。
-  @writesSyncKernelTable
   void _runRemote(String dir) {
     final MangaOcrRemoteTarget? target = _remoteTarget;
     if (target == null) {
@@ -613,7 +605,6 @@ class _MangaOcrWizardDialogState extends ConsumerState<MangaOcrWizardDialog> {
     return '$e';
   }
 
-  @writesSyncKernelTable
   Future<void> _onOcrFinished(String path, {required bool external}) async {
     // 从 onData 回调里 cancel 自身订阅：不 await（await 会在部分实现下卡住微任务，
     // 拖住后续落库），流本就在收尾，fire-and-forget 即可。
@@ -688,7 +679,6 @@ class _MangaOcrWizardDialogState extends ConsumerState<MangaOcrWizardDialog> {
   /// 默认落库：内置/远程产物是 `manga.json`（[MangaImporter.importFromMangaJson]，
   /// 页 `url` 相对所选图片文件夹而非 `manga_ocr_out/`，须显式传 imageRootPath），
   /// 外部产物是 `.mokuro`（[MangaImporter.importFromMokuroPath]）。
-  @writesSyncKernelTable
   Future<String> _defaultImport({
     required String path,
     required bool external,
@@ -746,7 +736,6 @@ class _MangaOcrWizardDialogState extends ConsumerState<MangaOcrWizardDialog> {
   }
 
   @override
-  @writesSyncKernelTable
   Widget build(BuildContext context) {
     final ThemeData theme = Theme.of(context);
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
@@ -1086,7 +1075,6 @@ class _MangaOcrWizardDialogState extends ConsumerState<MangaOcrWizardDialog> {
     await _refreshEngines();
   }
 
-  @writesSyncKernelTable
   List<Widget> _buildActions(bool busy) {
     if (_stage == _WizardStage.running) {
       return <Widget>[

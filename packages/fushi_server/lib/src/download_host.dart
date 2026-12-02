@@ -415,7 +415,6 @@ class ServerDownloadHost with PipelineHostDownloadJobs {
     );
   }
 
-  @writesSyncKernelTable
   Future<void> start() async {
     if (_pipeline != null) return;
     _resolvedBackend = _resolveEngine();
@@ -464,7 +463,6 @@ class ServerDownloadHost with PipelineHostDownloadJobs {
     }
   }
 
-  @writesSyncKernelTable
   void _startPipeline(VideoResourceRegistry registry) {
     _registry = registry;
     _runtime = DownloadRuntime.start(downloadRuntimeAssembly(registry));
@@ -473,7 +471,6 @@ class ServerDownloadHost with PipelineHostDownloadJobs {
 
   /// 交给引擎下载运行时的装配（与 app 同一个 [DownloadRuntimeAssembly]）。服务端没有的
   /// 能力逐项写明原因，`docs/agent/server-parity-gaps.md` 的下载运行时钩子表由它生成。
-  @writesSyncKernelTable
   DownloadRuntimeAssembly downloadRuntimeAssembly(
     VideoResourceRegistry registry,
   ) => DownloadRuntimeAssembly(
@@ -562,7 +559,6 @@ class ServerDownloadHost with PipelineHostDownloadJobs {
   /// 5 秒交出租约（任务按落库阶段由新管线续上），旧 registry 的 HTTP client 要等旧管线
   /// **真正停下**才关——在飞的 `resolveSelection` 仍拿着它，提前关会让那一步平白失败。
   /// 多次保存串行执行。
-  @writesSyncKernelTable
   Future<void> reloadResourceIndexers() {
     final Future<void> next = _reloadOps.then((_) => _reloadResourceIndexers());
     _reloadOps = next.then<void>(
@@ -573,7 +569,6 @@ class ServerDownloadHost with PipelineHostDownloadJobs {
     return next;
   }
 
-  @writesSyncKernelTable
   Future<void> _reloadResourceIndexers() async {
     final VideoResourceRegistry? oldRegistry = _registry;
     final DownloadRuntime? old = _runtime;
@@ -846,7 +841,6 @@ class ServerDownloadHost with PipelineHostDownloadJobs {
   VideoDownloadPipelineService? get jobsPipeline => _pipeline;
 
   @override
-  @writesSyncKernelTable
   Future<String> add(HostDownloadAddRequest request) async {
     // 能力位 `kinds` 之外的域（游戏，或不认识的值）：客户端照规矩不会投，投了按 400 拒。
     // 判据与能力位同一个集合，两边不会各说各话。
@@ -884,7 +878,6 @@ class ServerDownloadHost with PipelineHostDownloadJobs {
   }
 
   @override
-  @writesSyncKernelTable
   Future<bool> deleteJob(String jobId, {bool? deleteFiles}) async {
     // [deleteFiles] 是对端的显式选择（BUG-3437），按字面执行；缺省（旧客户端 /
     // admin WebUI 不带参数）保持历史行为：整台机器为对端服务，连下载数据一起删。

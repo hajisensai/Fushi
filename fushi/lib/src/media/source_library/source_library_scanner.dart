@@ -119,7 +119,6 @@ class AppLibraryScanHost implements LibraryScanHost {
   late final SourceTransportPort transport = AppSourceTransport(_db);
 
   @override
-  @writesSyncKernelTable
   Future<void> beforeScan() =>
       sweepSourceScanLeftoversOnce(_db, releaseAccess: _folderAccess.release);
 
@@ -154,14 +153,12 @@ class AppLibraryScanHost implements LibraryScanHost {
   );
 
   @override
-  @writesSyncKernelTable
   Future<void> Function(int collectionId, String discRootPath)
   get applyDiscArtwork =>
       (int collectionId, String discRootPath) =>
           applyBlurayDiscCollectionArtwork(_db, collectionId, discRootPath);
 
   @override
-  @writesSyncKernelTable
   void onVideoGrouped(List<int> collectionIds) {
     // 归组按季 → 集排完后，没有集号的 SP / OVA / 特别篇交 AI 定位（只在指派了提供商、
     // 用户没手动排过时才发请求）；后台跑，不阻塞扫描。
@@ -393,7 +390,6 @@ class _AppPdfImport implements PdfImportPort {
   const _AppPdfImport();
 
   @override
-  @writesSyncKernelTable
   Future<String> importBook({
     required FushiDatabase db,
     required String filePath,
@@ -420,7 +416,6 @@ class _AppPdfImport implements PdfImportPort {
   );
 
   @override
-  @writesSyncKernelTable
   Future<String> importManga({
     required FushiDatabase db,
     required String pdfPath,
@@ -445,7 +440,6 @@ class _AppPureAudioHandoff implements PureAudioHandoffPort {
   final MusicAudioIntake _intake;
 
   @override
-  @writesSyncKernelTable
   Future<List<String>> adoptLocal({
     required SourceLibraryRow owner,
     required bool reconcile,
@@ -463,7 +457,6 @@ class _AppPureAudioHandoff implements PureAudioHandoffPort {
   )).errors;
 
   @override
-  @writesSyncKernelTable
   Future<List<String>> adoptRemote({
     required SourceLibraryRow videoSource,
     required String scanRoot,

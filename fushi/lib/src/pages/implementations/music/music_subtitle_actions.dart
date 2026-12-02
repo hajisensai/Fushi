@@ -17,7 +17,6 @@ library;
 import 'dart:async';
 import 'dart:io';
 
-import 'package:fushi_core/fushi_core.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi_engine/media/music/server/music_server.dart'
     show MusicServerBrowser, MusicServerTrack;
@@ -94,7 +93,6 @@ bool musicSubtitleGenerationAvailableForAny(Iterable<String> trackPaths) =>
     trackPaths.any(isMusicTrackLocallyTranscribable);
 
 /// 解析目标并打开生成面板。批量目标里全部曲目都已有生成字幕时只提示一句。
-@writesSyncKernelTable
 Future<void> openMusicSubtitleGenerateSheet({
   required BuildContext context,
   required AppModel appModel,
@@ -134,7 +132,6 @@ Future<void> openMusicSubtitleGenerateSheet({
 /// 再按那份副本打开生成面板。取不到（插件报错 / 只给试听 / 解码失败）时提示原因。
 ///
 /// [stager] 仅供测试注入；缺省副本放 `<数据根>/asr_jobs/music_subtitles/plugin_audio`。
-@writesSyncKernelTable
 Future<void> openMusicPluginSubtitleGenerateSheet({
   required BuildContext context,
   required AppModel appModel,
@@ -167,7 +164,6 @@ Future<void> openMusicPluginSubtitleGenerateSheet({
 /// 已有生成字幕的先滤掉、不下载，全都有了只提示一句。
 ///
 /// [title] / [key] 是面板标题与任务键；[servers] / [stager] 仅供测试注入。
-@writesSyncKernelTable
 Future<void> openMusicServerSubtitleGenerateSheet({
   required BuildContext context,
   required AppModel appModel,
@@ -221,7 +217,6 @@ Future<void> openMusicServerSubtitleGenerateSheet({
 }
 
 /// 服务器页曲目菜单里的「生成日语字幕」（Jellyfin / Subsonic，本机有转录能力时才有）。
-@writesSyncKernelTable
 List<MusicMenuAction> musicServerSubtitleMenuActions(
   AppModel app,
   MusicServerBrowser browser,
@@ -263,7 +258,6 @@ Future<MusicPluginAsrAudioStager> _defaultAsrStager() async =>
 /// 不在曲库表里的曲目（插件 / 服务器）共用的取音频 → 开面板：一个可取消的进度对话框里
 /// 逐首 [stage]（多首时进度按总量折算、消息写第几首），任何一首取不到就提示原因并停下
 /// （已取到的副本留着，下次直接用、不重下）。
-@writesSyncKernelTable
 Future<void> _stageAndOpenRemote({
   required BuildContext context,
   required AppModel appModel,

@@ -1320,7 +1320,6 @@ class _TtsStudioPageState extends State<TtsStudioPage> {
   }
 
   @override
-  @writesSyncKernelTable
   Widget build(BuildContext context) {
     return SettingsKitScaffold(
       title: t.audiobook_studio_title,
@@ -1373,7 +1372,6 @@ class _TtsStudioPageState extends State<TtsStudioPage> {
 
   /// 选中步骤的内容：一个独立滚动的 [CustomScrollView]，长列表（章节 / 角色 /
   /// 问题句）都是懒构建的 sliver。
-  @writesSyncKernelTable
   Widget _stepBody(BuildContext context, TtsRenderJob? job) {
     return LayoutBuilder(
       builder: (BuildContext context, BoxConstraints constraints) {
@@ -1724,7 +1722,6 @@ class _TtsStudioPageState extends State<TtsStudioPage> {
 
   // ② 角色与配音：标注控制 + 旁白 / 不明 / 待复核入口 + 角色表。
 
-  @writesSyncKernelTable
   List<Widget> _castSlivers(BuildContext context, {required bool table}) {
     final TtsBookPlan? plan = _plan;
     // 计划还没好 / 失败 / 空书：与章节步骤同一套占位。

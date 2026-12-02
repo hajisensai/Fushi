@@ -1084,7 +1084,6 @@ class ReaderFushiSource extends ReaderMediaSource {
   /// 漫画（`source_metadata` 是在线描述符的行）生效——书目录先归位到下载根
   /// `<下载根>/manga/<bookKey>`、写好书架侧车，再只删库行、不删目录；之后可在下载
   /// 页「重新入库」原样（bookKey / uid 不变）建回书架。其它书忽略此参数。
-  @writesSyncKernelTable
   Future<DeleteBookResult> deleteBook({
     required FushiDatabase db,
     required String bookKey,
@@ -1424,7 +1423,6 @@ class ReaderFushiSource extends ReaderMediaSource {
   /// * `bookKey` 为空（纯字幕书）→ `SrtBookRepository.delete`（standalone 行按
   ///   [scope] 写 `srtbook` 墓碑）。纯字幕书不删统计：它的统计只能按 title 定位，会
   ///   连坐同名 EPUB（[deleteStatistics] 对它无效）。
-  @writesSyncKernelTable
   Future<DeleteBookResult> deleteSrtShelfBook({
     required FushiDatabase db,
     required SrtBook book,

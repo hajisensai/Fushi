@@ -219,7 +219,6 @@ final class SyncStageRunner {
   ///   列举、书阶段之前的墓碑预读）的阶段失败只是这一轮没有那份产物，消费方照各自的退路
   ///   跑——这条区别从阶段声明的数据流里读，不由阶段体自己接异常来表达；
   /// - 其余按 [failurePolicy]，并把阶段结局记成 [SyncStageOutcome.aborted]。
-  @writesSyncKernelTable
   Future<void> execute(SyncPlan plan) async {
     for (final SyncPlannedStage planned in plan.stages) {
       final SyncStageId id = planned.stage;
@@ -275,7 +274,6 @@ extension _SyncOrchestratorStages on SyncOrchestrator {
   };
 
   /// 每个 [SyncStageId] 的实现（穷尽 `switch`：登记表加一个阶段，这里不给实现就编不过）。
-  @writesSyncKernelTable
   _SyncStageSpec _stageSpec(SyncStageId id) => switch (id) {
     SyncStageId.remoteRoot => _SyncStageSpec(
       label: 'resolve sync root',

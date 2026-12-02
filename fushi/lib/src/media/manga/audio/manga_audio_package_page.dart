@@ -563,7 +563,6 @@ class _MangaAudioPackageImportPageState
     }
   }
 
-  @writesSyncKernelTable
   Future<void> _import() async {
     final MangaPackageImportPlan? plan = _plan;
     if (plan == null) return;
@@ -690,7 +689,6 @@ class _MangaAudioPackageImportPageState
   }
 
   @override
-  @writesSyncKernelTable
   Widget build(BuildContext context) {
     const String k = MangaAudioPackageImportPage.keyPrefix;
     final MangaPackageImportPlan? plan = _plan;

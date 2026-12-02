@@ -39,7 +39,6 @@ extension _VideoAudioTrack on _VideoFushiPageState {
   }
 
   /// 选中某音轨：切轨 + 持久化 id（换集复用）+ SnackBar。
-  @writesSyncKernelTable
   Future<void> _selectAudioTrack(
     VideoPlayerController controller,
     AudioTrack track,
@@ -125,7 +124,6 @@ extension _VideoAudioTrack on _VideoFushiPageState {
   /// secondaryContainer 圆角色块 + onSecondaryContainer 前景；Apple 照旧强调色）。轨列表
   /// 读 controller 的 audioTracks、选中态 [_currentAudioTrackId]，点某轨走既有
   /// [_selectAudioTrack]（切轨 + 持久化 + OSD）。空列表显示占位。
-  @writesSyncKernelTable
   Widget _buildAudioTrackSettingsSection(VideoPlayerController controller) {
     return Builder(
       builder: (BuildContext context) {

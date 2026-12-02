@@ -156,7 +156,6 @@ class _VideoCompanionPageAdapter implements VideoCompanionPage {
   }
 
   @override
-  @writesSyncKernelTable
   Future<void> selectAudioTrack(String id) =>
       _remoteAction('selectAudio', () => _remote.selectAudioTrack(id));
 

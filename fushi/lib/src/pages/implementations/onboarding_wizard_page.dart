@@ -3,7 +3,6 @@ import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart' show defaultTargetPlatform;
-import 'package:fushi_core/fushi_core.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart' show ByteData, rootBundle;
 import 'package:fushi/src/pages/base_page.dart';
@@ -499,7 +498,6 @@ class _OnboardingWizardPageState extends BasePageState<OnboardingWizardPage>
   ///
   /// 平台上不提供勾选的模块**不写**，保留用户意愿：它的方格根本没渲染，
   /// `_selected` 里恒为未勾选，照写会被误当成「用户把它关了」。
-  @writesSyncKernelTable
   Future<void> _applyModuleSelection() async {
     for (final ModuleId module in ModuleId.values) {
       if (!_moduleAvailable(module)) continue;
@@ -527,7 +525,6 @@ class _OnboardingWizardPageState extends BasePageState<OnboardingWizardPage>
     }
   }
 
-  @writesSyncKernelTable
   void _goNext() => unawaited(_goNextAsync());
 
   /// BUG-2380：离开 Anki 那一步之前先判一次「这套配置真能制出卡吗」，判不过就地
@@ -537,7 +534,6 @@ class _OnboardingWizardPageState extends BasePageState<OnboardingWizardPage>
   /// 弹窗不拦路：用户选「保持当前设置」照样进下一步（引导本来就可跳过，这里不该
   /// 变成硬门）。但建成了的话 `_steps` 会因为 Anki 变 ready 而多出一步，所以 await
   /// 之后必须重新取一次序列，不能沿用进函数时那份。
-  @writesSyncKernelTable
   Future<void> _goNextAsync() async {
     if (_revealMoreOfStep()) return;
     if (_steps[_stepIndex] == OnboardingStepId.anki) {
@@ -658,14 +654,12 @@ class _OnboardingWizardPageState extends BasePageState<OnboardingWizardPage>
   /// 「复习方式」点选：立即写偏好（模块开关 + 挖词目标），步骤序列随之重算（选 Fushi
   /// 复习时 Anki 配置 / 第一张 Anki 卡两步出列，复习介绍入列）。本步之后的步骤此刻
   /// 尚未进入，不会越界。
-  @writesSyncKernelTable
   void _selectReviewMethod(OnboardingReviewMethod method) {
     if (_reviewMethod == method) return;
     setState(() => _reviewMethod = method);
     unawaited(_applyReviewMethod(method));
   }
 
-  @writesSyncKernelTable
   Future<void> _applyReviewMethod(OnboardingReviewMethod method) =>
       applyOnboardingReviewMethod(
         method,
@@ -786,7 +780,6 @@ class _OnboardingWizardPageState extends BasePageState<OnboardingWizardPage>
 
   /// Download completion uses the controller's common notification. Importing an
   /// existing archive is an explicit action and must not replay a download toast.
-  @writesSyncKernelTable
   Future<void> _downloadPackAndImport() async {
     if (_packPickError != null) setState(() => _packPickError = null);
     if (_packController.hasPendingImport) {
@@ -811,7 +804,6 @@ class _OnboardingWizardPageState extends BasePageState<OnboardingWizardPage>
   ///   * 返回 null = 用户取消 → 静默（取消不是失败）；
   ///   * [PickedFileWithoutPathException] = 平台交回条目却没给路径 → **可见失败**（BUG-446）；
   ///   * 其它异常 → 可见失败 + 诊断日志。
-  @writesSyncKernelTable
   Future<void> _pickPackFileAndImport() async {
     if (_packPicking || _packController.isDownloading) return;
     setState(() {
@@ -848,7 +840,6 @@ class _OnboardingWizardPageState extends BasePageState<OnboardingWizardPage>
 
   /// Only successful imports enable the follow-up, including user-picked packs.
   /// Downloaded archives additionally enter the controller's cleanup lifecycle.
-  @writesSyncKernelTable
   Future<void> _importPackFile(
     String path, {
     required bool deleteAfterImport,
@@ -1260,7 +1251,6 @@ class _OnboardingWizardPageState extends BasePageState<OnboardingWizardPage>
   // ── build ─────────────────────────────────────────────────────────
 
   @override
-  @writesSyncKernelTable
   Widget build(BuildContext context) {
     final List<OnboardingStepId> steps = _steps;
     final OnboardingStepId step = steps[_stepIndex];
@@ -1375,7 +1365,6 @@ class _OnboardingWizardPageState extends BasePageState<OnboardingWizardPage>
     );
   }
 
-  @writesSyncKernelTable
   Widget _buildStep(OnboardingStepId step) {
     switch (step) {
       case OnboardingStepId.welcome:
@@ -1715,7 +1704,6 @@ class _OnboardingWizardPageState extends BasePageState<OnboardingWizardPage>
     );
   }
 
-  @writesSyncKernelTable
   Widget _buildWelcomeStep() {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
     final SettingsContext settingsContext = createSettingsContext(
@@ -1833,7 +1821,6 @@ class _OnboardingWizardPageState extends BasePageState<OnboardingWizardPage>
 
   /// 推荐包步骤的动作表。只有第一条是主线，其余四条都是「不想下整包」或「学别的
   /// 语言」时的替代路径——它们由 [OnboardingActionList] 收进「其他方式」。
-  @writesSyncKernelTable
   List<OnboardingAction> _packActions(bool hasDownloaded) {
     // 盘上躺着半截包时这条主动作是「继续下载」而不是「下载 (9.5 GB)」（BUG-2165）：
     // 旧文案把续传说成从头下，用户会以为前面下的那 3 GB 白费了。
@@ -1895,7 +1882,6 @@ class _OnboardingWizardPageState extends BasePageState<OnboardingWizardPage>
     ];
   }
 
-  @writesSyncKernelTable
   Widget _buildPackStep() {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
     // 整步都跟着 controller 走：下载不再属于本页，走开一步再回来（甚至关掉向导

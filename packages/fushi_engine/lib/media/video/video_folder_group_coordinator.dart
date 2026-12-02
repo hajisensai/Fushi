@@ -45,7 +45,6 @@ class VideoFolderGroupCoordinator {
   ///   那道门），按规则把散开的成员重新归组；新建合集经 `createMediaCollection`
   ///   清掉同名墓碑、成员经 `addToCollection` 清成员墓碑。只给用户显式的「恢复
   ///   自动分组」用（BUG-3654），普通重扫一律 false。
-  @writesSyncKernelTable
   Future<VideoFolderGroupSummary> groupPaths({
     required List<String> videoPaths,
     List<String> createdVideoPaths = const <String>[],
@@ -367,7 +366,6 @@ class VideoFolderGroupCoordinator {
   /// 目录模式与音频专辑共用：合集身份是 `sourceFolderPath`（目录键），重名时追加
   /// 上一级目录名；用户删过的合集（墓碑）与移出的成员不由重扫复活；只补成员、
   /// 不移除本轮缺席的旧成员。
-  @writesSyncKernelTable
   Future<void> _groupIntoFolderCollections({
     required ({
       Map<String, List<VideoBookRow>> members,

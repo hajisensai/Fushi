@@ -135,7 +135,6 @@ class LibraryCtlImporter {
 
   /// 逐个路径导入。`--kind audiobook` 时全部路径（目录递归展开）合起来是**一本**
   /// 有声书的素材（正文 + 字幕 + 音频）。
-  @writesSyncKernelTable
   Future<List<LibraryCtlImportResult>> importAll(
     List<String> paths, {
     LibraryCtlKind? kind,
@@ -197,7 +196,6 @@ class LibraryCtlImporter {
     );
   }
 
-  @writesSyncKernelTable
   Future<LibraryCtlImportResult> _importOne(
     String path,
     LibraryCtlKind? kind,
@@ -274,7 +272,6 @@ class LibraryCtlImporter {
   /// [explicitBook]：调用方显式 `--kind book`。漫画判据会误判插图小说 / 绘本，
   /// 用户既然点名要书，书籍管线吃得下的载体（[canImportMangaCarrierAsBook]）就按书
   /// 导，与书籍导入框的「仍按书籍导入」同义；没指定种类时仍按判定转漫画。
-  @writesSyncKernelTable
   Future<LibraryCtlImportResult> _importBookLike(
     String path, {
     bool explicitBook = false,
@@ -330,7 +327,6 @@ class LibraryCtlImporter {
   }
 
   /// 书籍侧三种载体（导入对话框 `_importEpubOnly` 同一分派）。
-  @writesSyncKernelTable
   Future<LibraryCtlImportResult> _importBookCarrier(
     String path,
     ImportCarrier carrier,
@@ -392,7 +388,6 @@ class LibraryCtlImporter {
   );
 
   /// 漫画四种载体（+ `--kind manga` 时 PDF 转漫画），走 [MangaModule] 门面。
-  @writesSyncKernelTable
   Future<LibraryCtlImportResult> _importMangaCarrier(
     String path,
     ImportCarrier carrier, {
@@ -496,7 +491,6 @@ class LibraryCtlImporter {
     );
   }
 
-  @writesSyncKernelTable
   Future<LibraryCtlImportResult> _addSource(
     String path,
     LibraryCtlKind kind,
@@ -604,7 +598,6 @@ class LibraryCtlImporter {
   /// 有声书：全部路径（目录递归展开）= 一本书的素材，按发现页同一分类挑正文 /
   /// 字幕 / 音频，再走同一条对齐入库管线。正文同名已在库时不自动附着音频（有损
   /// 操作，交互入口是有声书导入对话框）。
-  @writesSyncKernelTable
   Future<LibraryCtlImportResult> _importAudiobook(List<String> paths) async {
     final String label = paths.join(' ');
     final LibraryCtlImportResult? gated = _moduleGate(
@@ -731,7 +724,6 @@ class LibraryCtlImporter {
   /// 与发现页自动入库同一分类、同一组引擎导入器：有正文走对齐，只有字幕 + 音频
   /// 成独立字幕书。只有音频（[TranscribeAudiobookPlan]）不在这里同步转录——那要几个
   /// 小时，由 [_queueTranscription] 排进后台转录队列。
-  @writesSyncKernelTable
   Future<String?> Function()? _audiobookRunner(DiscoveryImportPlan plan) =>
       switch (plan) {
         AlignAudiobookPlan() => () => importDiscoveryAudiobook(

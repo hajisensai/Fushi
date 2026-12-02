@@ -106,7 +106,6 @@ List<VideoBookRow> selectStaleVideoRows({
 /// - 库根在但一个视频文件都枚举不到 → 拒绝（空挂载点）；
 /// - 失效行所在子树疑似脱挂（[isPathInDetachedSubtree]）→ 该行不判失效；
 /// - 失效占比越过 [threshold] → 拒绝。
-@writesSyncKernelTable
 Future<LibraryPruneReport> pruneMissingVideoRows({
   required VideoBookRepository repository,
   required Directory root,

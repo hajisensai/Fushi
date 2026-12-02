@@ -28,7 +28,6 @@ import 'package:fushi_engine/media/video/download/video_download_pipeline_servic
 ///   记进「不再登记」清单，之后再扫 owner 视频来源不会把它加回来。
 /// - 游戏来源（反馈 9Rm_8JEkGM）：游戏留在库里（与书 / 视频来源移除后条目保留同口径），
 ///   只清掉它的来源扫描索引（[clearGameSourceIndex]）。
-@writesSyncKernelTable
 Future<void> removeSourceLibrary({
   required FushiDatabase database,
   required PreferencesRepository prefs,
@@ -77,7 +76,6 @@ Future<void> removeSourceLibrary({
 /// 仍被别的本地音乐来源覆盖的改挂过去，其余软删；再删来源行。不写「不再登记」清单
 /// （这是自动撤销，不是用户的选择）。[alsoRemoving] 是同一次操作里也要删掉的来源（曲目
 /// 不能改挂到它们）。
-@writesSyncKernelTable
 Future<void> retireMusicSources({
   required FushiDatabase database,
   required Set<int> sourceIds,

@@ -74,7 +74,6 @@ class AdminDictionaryImport {
   /// 原始词典包的原生导入器；null = 真原生库（`FushiDicts.importDictionary`）。测试注入。
   final DictArchiveImporter? _importer;
 
-  @writesSyncKernelTable
   Future<AdminDictionaryImportOutcome> run(shelf.Request request) async {
     final String fileName = _fileNameOf(request);
     final String ext = p.extension(fileName).toLowerCase();
@@ -316,7 +315,6 @@ class AdminDictionaryImport {
   }
 
   /// app 导出的 `.fushidict`：与互联推送同一条路径（库锁 + 释放映射 + 重载引擎）。
-  @writesSyncKernelTable
   Future<AdminDictionaryImportOutcome> _importPackage(
     File package,
     String name,

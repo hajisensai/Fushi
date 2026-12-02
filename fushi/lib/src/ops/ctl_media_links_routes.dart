@@ -30,7 +30,6 @@ import 'package:fushi/src/ops/op_context.dart';
 /// 端点写成 `<种类>:<本地键>`（种类是 `MediaLinkKind.dbValue`：`book` /
 /// `video_collection` / `video_episode` / `game` / `music_album` / `music_track` /
 /// `audiobook`），人物写成人物节点（`ref:<域>:<键>`，见 `people ls`）。
-@writesSyncKernelTable
 List<CtlRoute> buildMediaLinksCtlRoutes(OpContext context) {
   AppModel app() => context.appModel;
   FushiDatabase db() => app().database;

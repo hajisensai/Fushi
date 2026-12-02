@@ -68,14 +68,11 @@ extension _MangaJumpBack on _MangaFushiPageState {
     }
   }
 
-  @writesSyncKernelTable
   Future<void> _mangaJumpHistoryBack() => _walkMangaJumpHistory(-1);
 
-  @writesSyncKernelTable
   Future<void> _mangaJumpHistoryForward() => _walkMangaJumpHistory(1);
 
   /// 走 [steps] 步：负 = 返回 N 步，正 = 前进 N 步（面板里点某一行同此）。
-  @writesSyncKernelTable
   Future<void> _walkMangaJumpHistory(int steps) async {
     if (steps == 0 || _jumpHistoryRestoring || _switchingChapter) return;
     final MangaJumpPoint? here = _currentMangaJumpPoint();
@@ -94,7 +91,6 @@ extension _MangaJumpBack on _MangaFushiPageState {
   }
 
   /// 跳回历史里的一个落点（可能跨章）：一次导航边界（[guardMangaChapterNavigation]）。
-  @writesSyncKernelTable
   Future<void> _restoreMangaJumpPoint(MangaJumpPoint point) =>
       guardMangaChapterNavigation(
         'restoreJumpPoint',
@@ -102,7 +98,6 @@ extension _MangaJumpBack on _MangaFushiPageState {
         mounted: () => mounted,
       );
 
-  @writesSyncKernelTable
   Future<void> _restoreMangaJumpPointUnguarded(MangaJumpPoint point) async {
     final String? chapterKey = point.chapterKey;
     if (chapterKey != null && chapterKey != _shelfChapterKey) {
@@ -147,7 +142,6 @@ extension _MangaJumpBack on _MangaFushiPageState {
   );
 
   /// 打开「跳转记录」面板：各行与当前位置都是 `第 N 话 · 页码`。
-  @writesSyncKernelTable
   Future<void> _showMangaJumpHistoryPanel() async {
     if (!mounted) return;
     final MangaJumpPoint? here = _currentMangaJumpPoint();
@@ -166,7 +160,6 @@ extension _MangaJumpBack on _MangaFushiPageState {
 
   /// 顶栏动作胶囊最前面的返回 / 前进图标；设置关了、没历史、过了自动隐藏时限、
   /// 正文没就绪时为空。
-  @writesSyncKernelTable
   List<FushiToolbarItem> _mangaJumpToolbarItems() {
     if (!_chromeActionsEnabled ||
         !jumpHistoryToolbarVisible(
@@ -188,7 +181,6 @@ extension _MangaJumpBack on _MangaFushiPageState {
   }
 
   /// 「⋯」里的「跳转记录」入口：有历史时才有（顶栏图标关掉 / 自动隐藏后仍能开面板）。
-  @writesSyncKernelTable
   MangaChromeAction? _mangaJumpHistoryMenuAction() {
     if (!_chromeActionsEnabled || _jumpHistory.isEmpty) return null;
     final FushiToolbarItem item = jumpHistoryPanelMenuItem(

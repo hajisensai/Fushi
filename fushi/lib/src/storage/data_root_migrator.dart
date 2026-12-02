@@ -317,7 +317,6 @@ class DataRootMigrator {
   /// `fushi.db` 上把所有绝对路径列从旧根 rebase 到新根（含 prefs 里的字体 / 本地音频
   /// 库 JSON）；⑤ 写 data_root pref；⑥ pref 已写成功后尽力删除旧根。pref 写入前任一
   /// 步失败抛 [DataRootMigrationException]，旧根原样保留、新根半成品清理、不写 pref。
-  @writesSyncKernelTable
   Future<(Directory documents, Directory support)> migrate(
     DataRootMigrationRequest req,
   ) async {
@@ -1213,7 +1212,6 @@ class DataRootMigrator {
   ///
   /// `MediaSources.rootPath` / `Galgames.exePath` 等**外部**路径不改写（理由逐列写在
   /// [kPathRebaseColumns] 里）。
-  @writesSyncKernelTable
   Future<void> _rebaseDatabasePaths({
     required String dbDirectory,
     required String oldDocumentsRoot,
@@ -1260,7 +1258,6 @@ class DataRootMigrator {
   /// 第三个调用者——改下载根时搬已下载内容（`download_root_migrator.dart`）——发生在
   /// app 运行中，偏好仓库握着内存副本，直接改库会被下一次写偏好覆盖回去；那条路径
   /// 搬的是下载域子目录，偏好里也没有指向它们的路径。
-  @writesSyncKernelTable
   static Future<void> rebaseOpenDatabasePaths({
     required FushiDatabase db,
     required DocumentsPathRebaser docs,
@@ -1511,7 +1508,6 @@ class DataRootMigrator {
   /// BUG-1211 合集自有封面，与 video_books.cover_path / galgames.cover_path 同型 ——
   /// 不改写 = 换过封面的合集在换数据根后全部退回「借成员封面」，用户看到封面自己变了。
   /// cover_source 是成员引用不是路径，绝不改写。
-  @writesSyncKernelTable
   static Future<void> _rebaseMediaCollections(
     FushiDatabase db,
     DocumentsPathRebaser docs,
@@ -1878,7 +1874,6 @@ class DataRootMigrator {
   /// 仅供单测（BUG-1174 ③）：直接驱动 DB 路径改写，用来验证**幂等性**（同一改写连跑
   /// 两次，第二次必须是 no-op）。生产走 [migrate]，不经此入口。
   @visibleForTesting
-  @writesSyncKernelTable
   Future<void> rebaseDatabasePathsForTesting({
     required String dbDirectory,
     required String oldDocumentsRoot,

@@ -1781,7 +1781,6 @@ mixin _FushiDbVideoDomain
   /// 封面文件的磁盘所有权只能由 app 层在事务前校验。调用方把已经证明是 Fushi
   /// 生成物的「当前路径」传进来，本方法只在路径仍与快照一致时原子清引用；其间
   /// 用户若换过封面，条件更新不会覆盖新选择。
-  @writesSyncKernelTable
   Future<void> clearAllVideoScrapeRecords({
     Map<String, String> clearBookCoverPaths = const <String, String>{},
     Map<int, String> clearCollectionCoverPaths = const <int, String>{},
@@ -3631,7 +3630,6 @@ mixin _FushiDbVideoDomain
   ///
   /// 单条删是 [deleteVideoBooks] 的一元特例（不动合集成员——合集引用由调用方
   /// 决定是否清，保持本方法一贯语义）。
-  @writesSyncKernelTable
   Future<void> deleteVideoBook(String bookUid) =>
       deleteVideoBooks(<String>[bookUid], removeFromCollections: false);
 
@@ -3651,7 +3649,6 @@ mixin _FushiDbVideoDomain
   ///
   /// 所有 `IN (...)` 按 [_kVideoDeleteChunkSize] 分块，避开旧 SQLite 的 999 绑定
   /// 变量上限（全选几千条是真实场景）。
-  @writesSyncKernelTable
   Future<List<VideoBookRow>> deleteVideoBooks(
     Iterable<String> bookUids, {
     bool removeFromCollections = true,

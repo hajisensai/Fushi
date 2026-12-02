@@ -71,7 +71,6 @@ String? blurayDiscRootForStreamFilePath(String path) {
 }
 
 /// 把库里的蓝光流文件行换成盘合集。见库注释。
-@writesSyncKernelTable
 Future<LegacyDiscStreamMigrationReport> migrateLegacyDiscStreamRows(
   FushiDatabase db,
 ) async {

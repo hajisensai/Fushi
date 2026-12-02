@@ -45,7 +45,6 @@ import 'package:fushi/src/pages/implementations/music/music_disc_actions.dart'
 ///
 /// CLI 侧是 `fushi_cli music import / disc-* / plugin-* / lyrics-export / audio-cd*`
 /// （`packages/fushi_cli/lib/src/commands/music_import_commands.dart`）。
-@writesSyncKernelTable
 List<CtlRoute> buildMusicImportCtlRoutes(
   OpContext context,
 ) => buildMusicImportCtlRoutesFor(
@@ -103,7 +102,6 @@ Future<String?> _ripToDocuments(
   return result?.directory;
 }
 
-@writesSyncKernelTable
 Future<int> _importRipped(FushiDatabase db, String directory) async {
   final SourceScanSummary? summary = await importRippedAudioCd(
     db: db,

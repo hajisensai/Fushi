@@ -456,7 +456,6 @@ Map<String, List<String>> get backupNamedTableListsForTesting =>
 /// 最后 VACUUM + checkpoint，删掉的原文不留在空闲页 / WAL。
 ///
 /// 表名逐个取自 [backupTableRules]，其中有同步内核的表，所以带内核写标注。
-@writesSyncKernelTable
 Future<void> _stripTablesOfExcludedCategories(
   String dbDirectory,
   Set<BackupCategory> included,

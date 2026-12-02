@@ -175,7 +175,6 @@ mixin _FushiDbCollectionIdentity
   /// 子行插入用 `INSERT OR IGNORE`（还在的行不动），插入前逐个外键核对父行：父行已
   /// 不在的子行（例如它引用的人物条目已被清掉）跳过，不硬塞违反外键的行。列按当前
   /// 表结构取交集（快照之后升级过 schema 也能还原）。成员不在这里还原。
-  @writesSyncKernelTable
   Future<int?> restoreMediaCollectionSnapshot(Map<String, Object?> snapshot) =>
       transaction(() async {
         if (snapshot['v'] != kMediaCollectionSnapshotVersion) return null;
@@ -229,7 +228,6 @@ mixin _FushiDbCollectionIdentity
 
   // 快照里的级联 / 改指行按表名（`t`）写回：合集的子表里有内核表（成员、标签挂载、
   // 作品图谱……），表名运行时才定。
-  @writesSyncKernelTable
   Future<void> _restoreSnapshotDependents(
     Map<String, Object?> snapshot, {
     required int origId,
@@ -290,7 +288,7 @@ mixin _FushiDbCollectionIdentity
 
   /// 外键检查过才插：[table] 的每条外键，值非 null 时父行必须在。返回是否插了。
   Future<bool> _insertSnapshotRowIfParentsPresent(
-    @writtenTableName String table,
+    String table,
     Map<String, Object?> values,
   ) async {
     final Set<String> columns = await _tableColumns(table);
@@ -311,7 +309,7 @@ mixin _FushiDbCollectionIdentity
 
   /// `INSERT OR IGNORE` 一行（列取 [values] 与当前表结构的交集），返回 rowid。
   Future<int> _insertSnapshotRow(
-    @writtenTableName String table,
+    String table,
     Map<String, Object?> values,
   ) async {
     final Set<String> columns = await _tableColumns(table);

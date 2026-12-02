@@ -27,7 +27,6 @@ part of '../video_fushi_page.dart';
 /// [VideoControlsThemePair] wiring, the per-kind builders, the slot/chip
 /// renderers and every collaborator above stay in the main shell.
 extension _VideoControlsTheme on _VideoFushiPageState {
-  @writesSyncKernelTable
   MaterialDesktopVideoControlsThemeData _desktopControlsTheme(
     VideoPlayerController controller,
     VideoControlLayout layout,
@@ -361,7 +360,6 @@ extension _VideoControlsTheme on _VideoFushiPageState {
   ///
   /// 手机控制条：顶栏直接暴露截图、字幕、音轨、设置等常用入口，不再依赖右上角「⋮」
   /// 小目标；底栏窄屏时隐藏 10 秒跳转，宽屏/横屏/平板仍保留。
-  @writesSyncKernelTable
   MaterialVideoControlsThemeData _mobileControlsTheme(
     VideoPlayerController controller,
     VideoControlLayout layout,

@@ -76,7 +76,6 @@ extension _AppleBrowseLayout on _BrowsePageState {
     }
   }
 
-  @writesSyncKernelTable
   Widget _buildApple(List<BrowseTab> tabs, TabController controller) {
     final bool mac = fushiAppleUsesMacMetrics(context);
     final AppleSidebarLibraryHost? host = AppleSidebarLibraryScope.maybeOf(
@@ -328,7 +327,6 @@ extension _AppleBrowseLayout on _BrowsePageState {
   }
 
   /// 一个一级页签的正文：二级页面（iOS 档横滑 / macOS 档交叉淡入）。
-  @writesSyncKernelTable
   Widget _appleTabBody(BrowseTab tab) {
     final AppModel appModel = ref.watch(appProvider);
     return switch (tab) {

@@ -58,7 +58,6 @@ export 'package:fushi/src/ops/settings_index.dart'
 ///   `saveShortcutRegistry`，与快捷键设置页同一条写穿路径）；
 /// - `/api/admin/ai/*`、`/api/admin/models/*`、`/api/admin/voices/*`：见
 ///   `ctl_settings_ai_routes.dart` / `ctl_settings_model_routes.dart`。
-@writesSyncKernelTable
 List<CtlRoute> buildSettingsCtlRoutes(OpContext context) => <CtlRoute>[
   CtlRoute.get(
     '/api/admin/settings',
@@ -183,7 +182,6 @@ List<CtlRoute> buildSettingsCtlRoutes(OpContext context) => <CtlRoute>[
 SettingsContext _settingsContext(OpContext context) =>
     settingsIndexContext(context.appModel, context.ref);
 
-@writesSyncKernelTable
 Future<Object?> _listSettings(OpContext context, CtlCall call) async {
   final SettingsContext settings = _settingsContext(context);
   final String query = call.optString('search') ?? '';
@@ -207,7 +205,6 @@ Future<Object?> _listSettings(OpContext context, CtlCall call) async {
   return <String, Object?>{'settings': rows, 'count': rows.length};
 }
 
-@writesSyncKernelTable
 Future<Object?> _getSetting(OpContext context, CtlCall call) async {
   final SettingsContext settings = _settingsContext(context);
   final SettingsIndexEntry entry = requireSettingsIndexEntry(
@@ -223,7 +220,6 @@ Future<Object?> _getSetting(OpContext context, CtlCall call) async {
 /// - 值设置项（`settings.set`）：key 在 [CtlCredentialEndpoints.valueKeys]；
 /// - 记录列表修改 / 动作：给了 [CtlCredentialEndpoints.listFields] /
 ///   [CtlCredentialEndpoints.actionParams] 里的字段（`args` 对象里或铺在 body 顶层）。
-@writesSyncKernelTable
 void refuseModelCredentialEndpointWrite(
   CtlCall call, {
   required CtlCredentialEndpointWrite kind,
@@ -257,7 +253,6 @@ void refuseModelCredentialEndpointWrite(
 /// [refuseModelCredentialEndpointWrite] 守的是哪种写入。
 enum CtlCredentialEndpointWrite { value, listItem, action }
 
-@writesSyncKernelTable
 Future<Object?> _setSetting(OpContext context, CtlCall call) async {
   refuseModelCredentialEndpointWrite(
     call,
@@ -355,7 +350,6 @@ Map<String, String> _cliArgs(
 }
 
 /// `config items <key> ...`：取声明了 [SettingsCustomItem.cliList] 的条目。
-@writesSyncKernelTable
 ({SettingsContext settings, SettingsIndexEntry entry, SettingsCliList list})
 _requireListEntry(OpContext context, CtlCall call) {
   final SettingsContext settings = _settingsContext(context);
@@ -376,7 +370,6 @@ _requireListEntry(OpContext context, CtlCall call) {
   return (settings: settings, entry: entry, list: list);
 }
 
-@writesSyncKernelTable
 Future<Object?> _listSettingItems(OpContext context, CtlCall call) async {
   final ({
     SettingsContext settings,
@@ -395,7 +388,6 @@ Future<Object?> _listSettingItems(OpContext context, CtlCall call) async {
   };
 }
 
-@writesSyncKernelTable
 Future<Object?> _addSettingItem(OpContext context, CtlCall call) async {
   final ({
     SettingsContext settings,
@@ -419,7 +411,6 @@ Future<Object?> _addSettingItem(OpContext context, CtlCall call) async {
   };
 }
 
-@writesSyncKernelTable
 Future<Object?> _updateSettingItem(OpContext context, CtlCall call) async {
   refuseModelCredentialEndpointWrite(
     call,
@@ -454,7 +445,6 @@ Future<Object?> _updateSettingItem(OpContext context, CtlCall call) async {
   };
 }
 
-@writesSyncKernelTable
 Future<Object?> _removeSettingItem(OpContext context, CtlCall call) async {
   if (call.optBool('confirm') != true) {
     throw const CtlFailure.badRequest('删除记录需要 confirm=true');
@@ -498,7 +488,6 @@ Future<Map<String, Object?>> _requireListItem(
 
 /// 恢复默认：与设置详情页「恢复本页默认」逐项同一个 [settingsResetSpecFor]
 /// （开关 / 滑条 / 步进 / 分段 / 声明了 [SettingsCustomReset] 的自绘行）。
-@writesSyncKernelTable
 Future<Object?> _resetSetting(OpContext context, CtlCall call) async {
   final SettingsContext settings = _settingsContext(context);
   final SettingsIndexEntry entry = requireSettingsIndexEntry(
@@ -530,7 +519,6 @@ Future<Object?> _resetSetting(OpContext context, CtlCall call) async {
 /// 无交互的直接调 onTap；带对话框 / 选择器的走参数化入口，值由 CLI 参数给出、
 /// 确认由 confirm=true 给出，**不在主窗口上弹任何对话框**；只是打开界面的
 /// 动作返回 422 并指向对应命令。
-@writesSyncKernelTable
 Future<Object?> _runSetting(OpContext context, CtlCall call) async {
   refuseModelCredentialEndpointWrite(
     call,
@@ -620,7 +608,6 @@ Future<Object?> _listModules(OpContext context) async {
   };
 }
 
-@writesSyncKernelTable
 Future<Object?> _setModule(OpContext context, CtlCall call) async {
   final String raw = call.params['id']!;
   final ModuleId? module = parseCtlModuleId(raw);

@@ -78,7 +78,6 @@ class _MangaSourcesPageState extends ConsumerState<MangaSourcesPage> {
   }
 
   /// 「导入文件夹」：二选一（设为常驻来源 / 仅导入这一次）。
-  @writesSyncKernelTable
   Future<void> _importFolder() async {
     await _localSourcesKey.currentState?.importFolder();
     _invalidateBookProviders();
@@ -86,14 +85,12 @@ class _MangaSourcesPageState extends ConsumerState<MangaSourcesPage> {
 
   /// 「从『文件』App 导入」：收 `我的 iPhone › Fushi › 漫画子目录` 里的文件（重入保护在
   /// [MediaSourcesViewState.importFromInbox] 入口）。
-  @writesSyncKernelTable
   Future<void> _importFromInbox() async {
     await _localSourcesKey.currentState?.importFromInbox();
     _invalidateBookProviders();
   }
 
   /// 「网络共享」：直接打开网络来源表单。
-  @writesSyncKernelTable
   Future<void> _addNetworkSource() async {
     await _localSourcesKey.currentState?.addNetworkSource();
   }
@@ -112,7 +109,6 @@ class _MangaSourcesPageState extends ConsumerState<MangaSourcesPage> {
   }
 
   /// 整页落点：与漫画库同一份分发（IM2），导入视图没有卡片可命中。
-  @writesSyncKernelTable
   Future<void> _handleDrop(List<String> paths, Offset globalPosition) =>
       routeReaderShelfDrop(
         context: context,
@@ -124,7 +120,6 @@ class _MangaSourcesPageState extends ConsumerState<MangaSourcesPage> {
         debugLabel: 'import-manga',
       );
 
-  @writesSyncKernelTable
   ImportSurfaceSpec _buildSpec() {
     return ImportSurfaceSpec(
       id: 'manga',
@@ -209,7 +204,6 @@ class _MangaSourcesPageState extends ConsumerState<MangaSourcesPage> {
   }
 
   @override
-  @writesSyncKernelTable
   Widget build(BuildContext context) {
     final ImportSurfaceSpec spec = _buildSpec();
     return DesktopContentLayout(

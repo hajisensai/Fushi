@@ -71,8 +71,7 @@ import 'package:fushi/src/reader/reader_floating_ball.dart';
 import 'package:fushi/src/sync/desktop_lookup_service.dart';
 import 'package:fushi/src/sync/manual_sync_ui.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
-import 'package:fushi_core/fushi_core.dart'
-    show ProfileRow, writesSyncKernelTable;
+import 'package:fushi_core/fushi_core.dart' show ProfileRow;
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/content_language_picker.dart'
@@ -492,7 +491,6 @@ class _AppFloatingBallHostState extends ConsumerState<AppFloatingBallHost>
   }
 
   @override
-  @writesSyncKernelTable
   void initState() {
     super.initState();
     _current = this;
@@ -968,12 +966,10 @@ class _AppFloatingBallHostState extends ConsumerState<AppFloatingBallHost>
 
   /// 桌面系统球上点了某个动作（原生只画与报事件，动作都在这里执行）。[anchor] 是
   /// 球在屏幕上的矩形（物理像素、左上原点），查词卡锚在球旁边。
-  @writesSyncKernelTable
   void _onDesktopSystemBallAction(String id, Rect? anchor) {
     unawaited(_runDesktopSystemBallAction(id, anchor));
   }
 
-  @writesSyncKernelTable
   Future<void> _runDesktopSystemBallAction(String id, Rect? anchor) async {
     final DesktopSystemBallActionTarget target = desktopSystemBallActionTarget;
     switch (id) {
@@ -1554,7 +1550,6 @@ class _AppFloatingBallHostState extends ConsumerState<AppFloatingBallHost>
   }
 
   /// 系统球「立即同步」：app 就绪后跑一轮同步（同步要用已初始化的数据库与通道）。
-  @writesSyncKernelTable
   void _flushSync() {
     if (!pendingSync.value) return;
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -1565,7 +1560,6 @@ class _AppFloatingBallHostState extends ConsumerState<AppFloatingBallHost>
   }
 
   /// 系统球「AI」：app 就绪后打开 AI 浮层（操作目录要用已初始化的 AppModel）。
-  @writesSyncKernelTable
   void _flushOpenAi() {
     if (!pendingOpenAi.value) return;
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -1649,7 +1643,6 @@ class _AppFloatingBallHostState extends ConsumerState<AppFloatingBallHost>
 
   /// 立即同步：与设置页「立即同步」同一个入口，重入（已有同步在跑）、三种结果的
   /// 提示、逐通道冲突裁决、鉴权失效登出全由它处理。
-  @writesSyncKernelTable
   Future<void> _manualSync() async {
     final BuildContext? ctx = _navigatorContext;
     if (ctx == null) return;
@@ -1774,7 +1767,6 @@ class _AppFloatingBallHostState extends ConsumerState<AppFloatingBallHost>
 
   /// AI：在当前页上方弹 AI 浮层，带上场景给的上下文（spec §6.4）。没指派提供商时
   /// [openAiAgent] 只引导去设置、不发请求。
-  @writesSyncKernelTable
   Future<void> _openAi(FloatingBallSceneSnapshot? scene) async {
     final BuildContext? ctx = _navigatorContext;
     if (ctx == null) return;
@@ -1935,7 +1927,6 @@ class _AppFloatingBallHostState extends ConsumerState<AppFloatingBallHost>
     },
   );
 
-  @writesSyncKernelTable
   ReaderHeaderAction _globalAction(FloatingBallGlobalAction action) =>
       switch (action) {
         FloatingBallGlobalAction.lookup => ReaderHeaderAction(
@@ -1998,7 +1989,6 @@ class _AppFloatingBallHostState extends ConsumerState<AppFloatingBallHost>
 
   /// 勾选的按钮 id → 此刻能显示的动作：全局按钮看平台能力，专属按钮看页面此刻
   /// 有没有提供（例如漫画的整卷 OCR 只在满足条件时提供）。
-  @writesSyncKernelTable
   ReaderHeaderAction? _resolveButton(
     String id,
     FloatingBallSceneSnapshot scene,
@@ -2013,7 +2003,6 @@ class _AppFloatingBallHostState extends ConsumerState<AppFloatingBallHost>
   }
 
   @override
-  @writesSyncKernelTable
   Widget build(BuildContext context) {
     // 挂在根组件的正常界面里（初始化完成后才建），偏好已装载。
     final AppModel appModel = ref.watch(appProvider);

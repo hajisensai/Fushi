@@ -2,13 +2,11 @@ import 'package:fushi_cli/fushi_cli.dart';
 
 import 'package:fushi/src/ops/op_describe_kit.dart';
 import 'package:fushi/src/ops/settings_index.dart' show settingsIndexLinkedKeys;
-import 'package:fushi_core/fushi_core.dart';
 
 /// 设置域的操作描述（spec §4.3）：设置不逐项写操作，走 schema 的四个通用操作
 /// 加模块开关。值的读写都是 `ctl_settings_routes.dart` 里同一组闭包（与在设置页
 /// 拨开关等价）；机密项沿用 `isCtlSecretSetting`——读回脱敏、AI 写不进去
 /// （路由要求机密值只能经 stdin / 环境变量，模型给的值一律按命令行值拒绝）。
-@writesSyncKernelTable
 List<OpDescription> describeSettingsOps(OpDescribeKit kit) => <OpDescription>[
   const OpDescription(
     id: 'settings.search',

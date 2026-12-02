@@ -7,8 +7,7 @@ import 'package:fushi_core/fushi_core.dart'
     show
         kLegacySchemaBridgeAppVersion,
         kLegacySchemaBridgeReleaseUrl,
-        kMinSupportedSchemaVersion,
-        writesSyncKernelTable;
+        kMinSupportedSchemaVersion;
 
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/onboarding/recommended_pack_download_controller.dart';
@@ -25,7 +24,6 @@ import 'package:fushi/src/sync/sync_settings_schema.dart'
 /// （下载 / 续传 / 取消 / 放弃半截）与 [importDownloadedRecommendedPack]（备份导入
 /// 编排）；本文件只做门控 + 参数解析 + 出参。CLI 命令见
 /// `packages/fushi_cli/lib/src/commands/dictionary_commands.dart` 的 `dict pack-*`。
-@writesSyncKernelTable
 List<CtlRoute> buildDictionaryPackCtlRoutes(OpContext context) {
   RecommendedPackDownloadController controller() =>
       context.appModel.recommendedPackDownloadController;

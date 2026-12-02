@@ -58,7 +58,6 @@ Future<List<String>> loadCollectionOwnCoverCandidates(
 /// artifacts` 登记且 sha256 一致）时写——用户手选 / 导入海报 / 改过的图结构性
 /// 不被覆盖。合集登记了原盘竖版盘面图时刮削海报排在它后面，不占自有层（原先占着
 /// 的刮削图也退出）。调用方须已持有封面写互斥（`VideoCoverMutationGate`）。
-@writesSyncKernelTable
 Future<void> applyScrapedCollectionCover(
   FushiDatabase db,
   int collectionId,
@@ -84,7 +83,6 @@ Future<void> applyScrapedCollectionCover(
 /// 图一概不动。与 [applyScrapedCollectionCover] 是同一条规则的两个入口——先刮削
 /// 后扫描走这里、先扫描后刮削走那里，终态相同。调用方须已持有封面写互斥。返回
 /// 是否清了。
-@writesSyncKernelTable
 Future<bool> yieldGeneratedCollectionCoverToDiscCover(
   FushiDatabase db,
   int collectionId, {

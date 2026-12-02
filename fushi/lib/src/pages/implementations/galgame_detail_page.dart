@@ -284,7 +284,6 @@ class _GalgameDetailPageState extends ConsumerState<GalgameDetailPage>
   /// 「加入合集」：mediaType=[MediaKind.game]、entryKey=`galgames.id`（本机局域
   /// 身份），与库页卡片菜单同一 DAO 路径；成员数与游戏库同一可见判据
   /// （[isGameCollectionMemberVisible]，BUG-3361 跨域补漏）。
-  @writesSyncKernelTable
   Future<void> _addToCollection(GalgameEntry game) async {
     await showAddToCollectionDialog(
       context: context,
@@ -302,7 +301,6 @@ class _GalgameDetailPageState extends ConsumerState<GalgameDetailPage>
   }
 
   @override
-  @writesSyncKernelTable
   Widget build(BuildContext context) {
     final GalgameEntry? game = _game;
     final bool redesign = shellRedesignActive(context);
@@ -379,7 +377,6 @@ class _GalgameDetailPageState extends ConsumerState<GalgameDetailPage>
   /// 刷新分组。两种版式（浮动顶栏 / 海报面板裸图标页头）共用。
   ///
   /// 页头动作用 [FushiIconButton]：放不下时才收得进「⋯」（BUG-5471）。
-  @writesSyncKernelTable
   Widget _addToCollectionAction(GalgameEntry game) => FushiIconButton(
     key: const ValueKey<String>('galgame_detail_add_to_collection'),
     tooltip: t.add_to_collection,
@@ -408,7 +405,6 @@ class _GalgameDetailPageState extends ConsumerState<GalgameDetailPage>
   /// 游玩 / 发行日 / 评分进信息胶囊；「启动游戏」是主按钮（滚出视口后右下角
   /// 悬浮按钮接上）。页签与三个 tab 的内容接在 hero 下面、同一条滚动里（不再是
   /// 定高 TabBarView：tab 内容跟 hero 一起滚）。
-  @writesSyncKernelTable
   Widget _buildPosterPage(BuildContext context, GalgameEntry game) {
     final ImageProvider? cover = _coverImage(game);
     final VoidCallback? onLaunch = widget.onLaunch;
@@ -446,7 +442,6 @@ class _GalgameDetailPageState extends ConsumerState<GalgameDetailPage>
 
   /// 海报面板 hero：数据与 [_buildHero] 同源（同一个封面 / 开发商 / 状态 / 评分 /
   /// 主按钮 / 「⋯」），只换视觉；标题与开发商仍可选择复制、沿用原 key。
-  @writesSyncKernelTable
   Widget _buildPosterHero(
     BuildContext context,
     GalgameEntry game,
@@ -522,7 +517,6 @@ class _GalgameDetailPageState extends ConsumerState<GalgameDetailPage>
 
   /// hero 下面的页签 + 当前 tab 内容（海报面板版式）。内容不懒建（与原 tab 里
   /// 的 ListView 一样每段都是整块 widget），切 tab 时整段错峰重新入场。
-  @writesSyncKernelTable
   List<Widget> _buildPosterTabSlivers(BuildContext context, GalgameEntry game) {
     final double page = FushiDesignTokens.of(context).spacing.page;
     return <Widget>[
@@ -597,7 +591,6 @@ class _GalgameDetailPageState extends ConsumerState<GalgameDetailPage>
   /// 次按钮「管理标签」+ 更多）与两行简介占满整宽。单列时自己画模糊 key art
   /// 背景（MD3 再叠一层 primaryContainer 色晕，墨水屏不画）；两栏左栏里背景由
   /// [MediaDetailLayout] 铺在整页后面。
-  @writesSyncKernelTable
   Widget _buildHero(BuildContext context, GalgameEntry game) {
     final String? summary = _displaySummary(game.metadata.summary);
     final Widget content = Padding(
@@ -755,7 +748,6 @@ class _GalgameDetailPageState extends ConsumerState<GalgameDetailPage>
   /// Hero 按钮组（共享 [MediaDetailActionBar]）：主按钮「启动游戏」（有
   /// [GalgameDetailPage.onLaunch] 时，否则「管理标签」顶上）+ 次按钮「管理标签」+
   /// 更多（刮削元数据 / 编辑 / 加入合集，放得下就平铺）。
-  @writesSyncKernelTable
   Widget _heroActions(BuildContext context, GalgameEntry game) {
     return MediaDetailActionBar(
       primary: _primaryAction(game),
@@ -793,7 +785,6 @@ class _GalgameDetailPageState extends ConsumerState<GalgameDetailPage>
   ];
 
   /// 「⋯」：刮削元数据 / 编辑 / 加入合集。
-  @writesSyncKernelTable
   Widget _moreButton(GalgameEntry game) {
     return MediaDetailMoreButton(
       buttonKey: const ValueKey<String>('galgame_detail_more'),
@@ -1469,7 +1460,6 @@ class _GalgameDetailPageState extends ConsumerState<GalgameDetailPage>
   /// 简介 tab：简介正文卡 + 别名 / 全部标题 / 我的评价卡 + 资料卡（数据来源 /
   /// 开发商 / 发行日 / 添加时间 / 通关时长 / 排行 / 用户标签）+ 元数据标签卡。资料与
   /// 标签原先常驻在头部，Hero 收窄后移到这里（功能不变）。
-  @writesSyncKernelTable
   Widget _buildSummaryTab(BuildContext context, GalgameEntry game) {
     final List<Widget> sections = _summarySections(context, game);
     return FushiEntranceScope(
@@ -1487,7 +1477,6 @@ class _GalgameDetailPageState extends ConsumerState<GalgameDetailPage>
   }
 
   /// 简介 tab 的分段（两种版式共用）。
-  @writesSyncKernelTable
   List<Widget> _summarySections(BuildContext context, GalgameEntry game) {
     final ThemeData theme = Theme.of(context);
     final GalgameMetadataDraft meta = game.metadata;

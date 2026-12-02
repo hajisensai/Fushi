@@ -51,7 +51,6 @@ import 'package:fushi_core/fushi_core.dart';
 /// [anchor]：右键按下处的全局坐标。调用方若在弹出前要 await（取成员 / 封面），
 /// 必须在入口第一个 await 之前读 `activeContextMenuAnchor` 传进来，否则右键会
 /// 退化成长按的抽屉 / 对话框（同步调用时可省，[showMediaItemActions] 自己读）。
-@writesSyncKernelTable
 Future<void> showCollectionContextDialog({
   required BuildContext context,
   Offset? anchor,
@@ -283,7 +282,6 @@ Future<void> showCollectionContextDialog({
 /// 重命名合集：命名弹窗 → [FushiDatabase.renameMediaCollection]。与
 /// `CollectionDetailShared.renameDetailCollection` 同语义（那边还要同步页题，
 /// 库页语境由 [onChanged] 整页重载覆盖）。
-@writesSyncKernelTable
 Future<void> _renameCollection({
   required BuildContext context,
   required FushiDatabase db,
@@ -316,7 +314,6 @@ Future<void> _editCollectionTags({
 
 /// 一键整理：按名称 / 按导入时间重排全表并落盘 sortIndex（共享
 /// [applyCollectionOneKeySort]），完成后 [onChanged] 让库页合集行立即同序。
-@writesSyncKernelTable
 Future<void> _sortCollection({
   required FushiDatabase db,
   required MediaCollectionRow collection,
@@ -336,7 +333,6 @@ Future<void> _sortCollection({
 /// 就连原始文件一起删）→ [deleteMediaCollectionWithAssets] 解散容器
 /// （清引用行 + 写合集级墓碑 + 回收合集自有封面）。与两个合集详情页的 `_delete`
 /// 同一顺序、同一入口（BUG-1319：回收必须挂在删除动作上，不能各入口各写一遍）。
-@writesSyncKernelTable
 Future<void> _deleteCollection({
   required BuildContext context,
   required FushiDatabase db,

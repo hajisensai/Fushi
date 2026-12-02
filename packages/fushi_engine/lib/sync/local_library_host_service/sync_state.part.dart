@@ -125,7 +125,6 @@ final class LocalLibrarySyncStateHost extends _LibraryHostModule
   /// 本机出站同步的合集落库交错（BUG-2717：不再等 host 自己的整轮同步）。重放同一
   /// 清单幂等（应用端按目标态调和）。
   @override
-  @writesSyncKernelTable
   Future<CollectionManifest> mergeCollectionManifest(
     CollectionManifest incoming,
   ) => _mergeCollectionsLocked((int baseline) async {
@@ -147,7 +146,6 @@ final class LocalLibrarySyncStateHost extends _LibraryHostModule
   /// [reconcile] / [needsConvergence] 让报文体路径把「全表读」的两步放进后台所有者：
   /// 缺省在本 isolate 做（对象接口）。[needsConvergence] 说 false 时跳过整理器合集
   /// 收敛（没有可并的、也没有提议，收敛本身就是 no-op）。
-  @writesSyncKernelTable
   Future<T> _mergeCollectionsLocked<T>(
     Future<({List<CollectionManifestEntry> changes, T merged})> Function(
       int baseline,
@@ -246,7 +244,6 @@ final class LocalLibrarySyncStateHost extends _LibraryHostModule
   /// 解码在锁外（不拉长锁的持有时间），合并 / 落库在锁内；JSON 编解码与清单组装
   /// 都在后台所有者里，本 isolate 只落合集变更集（见 [_mergeCollectionsLocked]）。
   @override
-  @writesSyncKernelTable
   Future<HostManifestMergeResult> mergeManifestBody(
     HostedManifestKind<CanonicalJsonManifest> kind,
     Uint8List body, {

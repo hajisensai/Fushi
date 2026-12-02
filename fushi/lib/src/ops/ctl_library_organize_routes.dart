@@ -18,7 +18,6 @@ import 'package:fushi/i18n/strings.g.dart';
 /// 同意过时要求请求带 `yes: true`（CLI 的 `--yes`），带了就记为同意。
 const String kLibraryOrganizeCtlRoot = '/api/admin/library/organize';
 
-@writesSyncKernelTable
 List<CtlRoute> buildLibraryOrganizeCtlRoutes(OpContext context) =>
     buildLibraryOrganizeCtlRoutesFor(
       database: () => context.appModel.database,
@@ -28,7 +27,6 @@ List<CtlRoute> buildLibraryOrganizeCtlRoutes(OpContext context) =>
     );
 
 /// 路由表本体：依赖按回调注入，测试不必起 [OpContext]。
-@writesSyncKernelTable
 List<CtlRoute> buildLibraryOrganizeCtlRoutesFor({
   required FushiDatabase Function() database,
   required PreferencesRepository Function() prefs,
@@ -228,7 +226,6 @@ CtlCall _checkProposalId(CtlCall call) {
   return call;
 }
 
-@writesSyncKernelTable
 Future<Map<String, Object?>> _resolveProposal(
   CtlCall call,
   FushiDatabase Function() database,

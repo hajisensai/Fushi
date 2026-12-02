@@ -626,7 +626,6 @@ class _SubtitleCollectionPanelState extends State<SubtitleCollectionPanel> {
   }
 
   @override
-  @writesSyncKernelTable
   void initState() {
     super.initState();
     _rebuildSeasonSections();
@@ -656,7 +655,6 @@ class _SubtitleCollectionPanelState extends State<SubtitleCollectionPanel> {
   /// 用户没改过查询词时把它换成日文原名；合集绑了 AniList 就按它搜，没绑而刮削
   /// 身份里有 anilist id 就按后者搜。读库失败或压根没刮过一律**降级为旧路径**
   /// （裸显示名 + 合集 anilistId），绝不因此挡住首搜。
-  @writesSyncKernelTable
   Future<void> _loadCanonicalIdentity() async {
     try {
       final VideoMetadataWorkRow? work = await widget.database
@@ -981,7 +979,6 @@ class _SubtitleCollectionPanelState extends State<SubtitleCollectionPanel> {
   ///
   /// **这条路径从不写库**——它同时服务自动首搜（[_loadCanonicalIdentity]）和
   /// 「查找字幕」按钮，两者都只是「按这个词找找看」，不是「这个合集就是这部作品」。
-  @writesSyncKernelTable
   Future<void> _resolveSeries() async {
     final String apiKey = _apiKeyCtrl.text.trim();
     final String query = _queryCtrl.text.trim();
@@ -1074,7 +1071,6 @@ class _SubtitleCollectionPanelState extends State<SubtitleCollectionPanel> {
   /// 分季合集切到另一节：清掉上一季的来源 / 系列 / 行状态（它们只对上一季的集号
   /// 有意义），丢弃在途的搜索结果，再按新季重新解析（或复用同查询词的 AniList 候选）
   /// 并搜来源。批量下载途中不切。
-  @writesSyncKernelTable
   Future<void> _selectSeason(String groupKey) async {
     if (_running || groupKey == _seasonKey) return;
     final int generation = ++_generation;
@@ -1140,7 +1136,6 @@ class _SubtitleCollectionPanelState extends State<SubtitleCollectionPanel> {
   /// 改写合集身份：下次开面板走 `seedId` 分支再也不重搜，合集详情页的下载对话框
   /// 也跟着按它去找番剧种子（`media_collection_detail_page.dart` TODO-2485）。
   /// 所以这一半在类型上就够不着写库那一半，不靠调用方记得传对一个 bool。
-  @writesSyncKernelTable
   Future<void> _applySeries(AniListMedia media, {int? generation}) async {
     final int requestGeneration = generation ?? ++_generation;
     setState(() => _selectedSeriesId = media.id);
@@ -1154,7 +1149,6 @@ class _SubtitleCollectionPanelState extends State<SubtitleCollectionPanel> {
   ///
   /// 多季合集不写：用户点的只是**选中这一季**的条目，写进合集列等于把整张多季合集
   /// 绑到这一季上（下次打开、番剧下载都按它走）。
-  @writesSyncKernelTable
   Future<void> _selectSeries(AniListMedia media) async {
     final int requestGeneration = ++_generation;
     setState(() => _selectedSeriesId = media.id);
@@ -1183,7 +1177,6 @@ class _SubtitleCollectionPanelState extends State<SubtitleCollectionPanel> {
 
   /// 经 registry 一次列出全部候选（不带 episode：要看到「字幕侧到底有哪些集号」才能
   /// 判集号冲突，BUG-1695），按来源分组。
-  @writesSyncKernelTable
   Future<void> _searchSources({
     required int? anilistId,
     int? generation,
@@ -1308,7 +1301,6 @@ class _SubtitleCollectionPanelState extends State<SubtitleCollectionPanel> {
   }
 
   /// 选语言：更新筛选 + 写合集列（本合集的决定）+ 系列 prefs 记忆（老路径兼容）。
-  @writesSyncKernelTable
   Future<void> _selectLanguage(String? lang) async {
     setState(() {
       _language = lang;
@@ -1325,7 +1317,6 @@ class _SubtitleCollectionPanelState extends State<SubtitleCollectionPanel> {
 
   /// 聚合列表里点一行：选中 [source]，[versionKey] 为 null = 「自动」（整季一致
   /// 自动挑），否则点名该版本。单季合集把版本写合集列（下次打开仍是它）。
-  @writesSyncKernelTable
   Future<void> _selectVersion(
     SubtitleCollectionSource source,
     String? versionKey,
@@ -1660,7 +1651,6 @@ class _SubtitleCollectionPanelState extends State<SubtitleCollectionPanel> {
   /// 空列表**不整块隐藏**：合集没绑 AniList id 时首搜根本不发（见 [initState]），
   /// 用户面对的就是一排 `Icons.remove` 占位 + 灰掉的「下载全部」+ 零解释，无从知道
   /// 还要先点「查找字幕」。三种空态各说一句话。
-  @writesSyncKernelTable
   Widget _buildVersionPicker(ThemeData theme) {
     if (_sources.isEmpty) {
       final String message = _searching || _resolving
@@ -1701,7 +1691,6 @@ class _SubtitleCollectionPanelState extends State<SubtitleCollectionPanel> {
   }
 
   /// 一个来源的分组：来源标题 + 「自动」行 + 版本行（超过上限时可展开）。
-  @writesSyncKernelTable
   List<Widget> _buildSourceVersions(
     ThemeData theme,
     SubtitleCollectionSource source,
@@ -1817,7 +1806,6 @@ class _SubtitleCollectionPanelState extends State<SubtitleCollectionPanel> {
   /// （`… 2nd Season`）。原先画成定宽 chip、单行省略号，几季显示成同一串
   /// （BUG-4743）；chip 本身也装不下长标题——MD3 `RawChip` 与 Apple 胶囊都把
   /// label 钉成单行。所以与下方「字幕版本」同构，用分组列表行承载。
-  @writesSyncKernelTable
   Widget _buildSeriesMatches(ThemeData theme) {
     final int count = _seriesMatches.length;
     return Padding(
@@ -1879,7 +1867,6 @@ class _SubtitleCollectionPanelState extends State<SubtitleCollectionPanel> {
   }
 
   /// 合集级配置：默认语言（写列 + prefs）。版本在上方聚合列表里直接选。
-  @writesSyncKernelTable
   Widget _buildCollectionSettings(ThemeData theme) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1920,7 +1907,6 @@ class _SubtitleCollectionPanelState extends State<SubtitleCollectionPanel> {
   }
 
   /// 多季合集切季条：逐季单选，选哪一季就只检索并批量配那一季的成员。
-  @writesSyncKernelTable
   Widget _buildSeasonPicker() {
     return Padding(
       padding: const EdgeInsets.only(bottom: 8),
@@ -1963,7 +1949,6 @@ class _SubtitleCollectionPanelState extends State<SubtitleCollectionPanel> {
   }
 
   @override
-  @writesSyncKernelTable
   Widget build(BuildContext context) {
     final ThemeData theme = Theme.of(context);
     final bool canDownload =

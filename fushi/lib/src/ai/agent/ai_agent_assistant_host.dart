@@ -33,7 +33,6 @@ export 'package:fushi/src/ai/agent/ai_agent_session_archive.dart'
     show kAiAgentRemoteScene;
 
 /// 互联 host 的全部助手会话：AI 下视频 + AI 助手并存（`/api/assistant`）。
-@writesSyncKernelTable
 HostAssistantProvider createAppAssistantHost(AppModel appModel) =>
     CompositeHostAssistantProvider(<String, HostAssistantProvider>{
       // 第一个放 AI 下视频：老客户端只认顶层 reason，它取第一个 feature 的。

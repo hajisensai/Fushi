@@ -374,7 +374,6 @@ Future<List<MediaLinkCandidate>> collectMediaLinkCandidates({
 /// 跑一轮以 [self] 为中心的推断（用户手动触发：[MediaLinkInferenceTrigger.manual]
 /// 门槛），返回新写入的连接数（直接生效 + 建议）。AI 已指派（且 AI 模块开着）时
 /// 候选先经 AI 裁决；AI 失败提示用户并退回只跑确定性规则。
-@writesSyncKernelTable
 Future<int> runMediaLinkInference({
   required FushiDatabase db,
   required MediaLinkEndpoint self,
@@ -426,7 +425,6 @@ Future<int> runMediaLinkInference({
 /// 直接生效，标题 + 关键词写建议或经 AI 裁决）。只读本机数据，不联网；[judge] 为
 /// null 时不发任何 AI 请求。AI 失败照常抛给调用方。返回逐条写入清单，
 /// [revertMusicLinkBatch] 整批撤销。
-@writesSyncKernelTable
 Future<MusicLinkBatchResult> runMusicMediaLinkBatchInference({
   required FushiDatabase db,
   MediaLinkInferenceTrigger trigger = MediaLinkInferenceTrigger.automatic,
@@ -447,7 +445,6 @@ Future<MusicLinkBatchResult> runMusicMediaLinkBatchInference({
 
 /// 详情页「查找相关作品」按钮的回调（[MediaLinksSection.onInfer]）。音乐端点只用
 /// 本机刮削数据与声纹缓存（不查 MAL / Wikidata）。
-@writesSyncKernelTable
 Future<int> Function()? mediaLinkInferCallback({
   required WidgetRef ref,
   required MediaLinkEndpoint self,

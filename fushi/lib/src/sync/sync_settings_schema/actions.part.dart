@@ -100,7 +100,6 @@ class _AssetTransferMenuRow extends StatelessWidget {
   /// （BUG-2494）。
   final SyncAssetChannelScope scope;
 
-  @writesSyncKernelTable
   Future<void> _run(BuildContext context, SyncAssetDirection direction) {
     return runAssetTransferWithFeedback(
       context: context,
@@ -111,7 +110,6 @@ class _AssetTransferMenuRow extends StatelessWidget {
     );
   }
 
-  @writesSyncKernelTable
   Widget _menu(BuildContext context) {
     return FushiOverflowMenu<SyncAssetDirection>(
       tooltip: t.sync_asset_transfer_menu,
@@ -134,7 +132,6 @@ class _AssetTransferMenuRow extends StatelessWidget {
   }
 
   @override
-  @writesSyncKernelTable
   Widget build(BuildContext context) {
     // BUG-2645：只有**本行这类资产、这类通道**的传输在跑时才显示进度。以前看的是
     // 全局 syncInProgress，任何同步（全量 sweep / 单本 / 合集）都会让「词典」行转圈
@@ -233,7 +230,6 @@ class _SyncNowWidgetState extends State<_SyncNowWidget> {
   /// 设置页「立即同步」——只是 [runManualSyncWithFeedback] 的壳。重入 guard、三种
   /// outcome 的提示、逐通道冲突呈现、鉴权失效登出全在那个共享入口里，与媒体页下拉
   /// 同步同一份实现。设置页是显式动作，三种结果都要给用户回音（全 announce 默认 true）。
-  @writesSyncKernelTable
   Future<void> _syncNow() async {
     await runManualSyncWithFeedback(
       context: context,
@@ -244,7 +240,6 @@ class _SyncNowWidgetState extends State<_SyncNowWidget> {
   }
 
   @override
-  @writesSyncKernelTable
   Widget build(BuildContext context) {
     // Driven by the app-wide notifiers, NOT a local flag: the bar must show for
     // ANY in-flight sweep — including a background/app-open auto-sync the user
@@ -274,7 +269,6 @@ class _SyncNowWidgetState extends State<_SyncNowWidget> {
   /// 单本 / 合集轻量同步的结局来填会答非所问（用户点的是全量，看到的却是某本书的
   /// 结果）。进行中的第 1、2 段不做这个过滤 —— 那两段回答的是「现在有没有东西在跑」，
   /// 任何同步都算数（BUG-101 的教训）。
-  @writesSyncKernelTable
   Widget _buildRow(bool syncing, SyncProgress? p) {
     return ValueListenableBuilder<SyncActivity?>(
       valueListenable: syncActivity,

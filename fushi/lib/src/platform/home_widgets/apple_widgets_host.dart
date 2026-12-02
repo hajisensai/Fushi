@@ -6,7 +6,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/platform/home_widgets/home_widget_channel.dart';
 import 'package:fushi/src/platform/home_widgets/home_widget_live_activities.dart';
-import 'package:fushi_core/fushi_core.dart';
 
 /// iOS / macOS 的 Live Activity（灵动岛 + 锁屏）/ macOS 菜单栏播放条，以及小组件 /
 /// 控制中心按钮回调的宿主，挂在 app 根上；其余平台原样透传 [child]。
@@ -37,7 +36,6 @@ class _AppleWidgetsHostState extends ConsumerState<AppleWidgetsHost>
   }
 
   @override
-  @writesSyncKernelTable
   Widget build(BuildContext context) {
     if (HomeWidgetChannel.supported) {
       final bool ready = ref.watch(
@@ -51,7 +49,6 @@ class _AppleWidgetsHostState extends ConsumerState<AppleWidgetsHost>
     return widget.child;
   }
 
-  @writesSyncKernelTable
   void _start() {
     final AppModel app = ref.read(appProvider);
     WidgetsBinding.instance.addObserver(this);

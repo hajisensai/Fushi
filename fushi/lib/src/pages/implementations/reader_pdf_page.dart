@@ -212,7 +212,6 @@ class _ReaderPdfPageState extends BaseSourcePageState<ReaderPdfPage>
   static const int _kLookupWindow = 30;
 
   @override
-  @writesSyncKernelTable
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
@@ -1364,7 +1363,6 @@ class _ReaderPdfPageState extends BaseSourcePageState<ReaderPdfPage>
   // ── UI ────────────────────────────────────────────────────────────────
 
   @override
-  @writesSyncKernelTable
   Widget build(BuildContext context) {
     final String title = widget.item?.title ?? _bookRow?.title ?? '';
     return PopScope(

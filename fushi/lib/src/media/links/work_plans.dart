@@ -21,7 +21,6 @@ String workMediaGroupLabel(WorkMediaGroup group) => switch (group) {
 
 /// 确认一组建议（区块的建议卡与关系网的建议边共用；关系网一条折叠边可能对应
 /// 几条落库连接）。
-@writesSyncKernelTable
 Future<void> confirmMediaLinks(
   FushiDatabase db,
   Iterable<MediaLinkId> ids,
@@ -36,7 +35,6 @@ Future<void> confirmMediaLinks(
 /// 返回这次移除的撤销凭据（[MediaLinkRemovalUndo.revert]）：误点「移除 AI 关联」/
 /// 「移除关联」/「不相关」后能原样恢复（反馈 bkrkQrYhnX：否决墓碑会让推断永不再
 /// 提议这一对，没有撤销就只能手动重连）。
-@writesSyncKernelTable
 Future<MediaLinkRemovalUndo> rejectMediaLinks(
   FushiDatabase db,
   Iterable<MediaLinkId> ids,
@@ -85,7 +83,6 @@ final class MediaLinkRemovalUndo {
 
   /// 把改动的行恢复成移除前的样子（[FushiDatabase.restoreMediaLinkSnapshot]：之后
   /// 又被改过的行不覆盖）。返回恢复了几行。
-  @writesSyncKernelTable
   Future<int> revert(FushiDatabase db) async {
     int restored = 0;
     for (final MediaLinkRemovalChange c in changes) {

@@ -333,7 +333,6 @@ class VideoLibraryIntake {
   final VideoContentProbe contentProbe;
 
   /// 本机文件入库。
-  @writesSyncKernelTable
   Future<List<VideoAdmissionOutcome>> admitLocalFiles(
     List<LocalVideoFileAdmission> items, {
     int? sourceId,
@@ -351,7 +350,6 @@ class VideoLibraryIntake {
   );
 
   /// 原盘标题入库。
-  @writesSyncKernelTable
   Future<List<VideoAdmissionOutcome>> admitDiscTitles(
     List<DiscTitleAdmission> items, {
     int? sourceId,
@@ -367,7 +365,6 @@ class VideoLibraryIntake {
   );
 
   /// 远端引用入库。
-  @writesSyncKernelTable
   Future<List<VideoAdmissionOutcome>> admitRemoteReferences(
     List<RemoteVideoReferenceAdmission> items, {
     int? sourceId,
@@ -397,7 +394,6 @@ class VideoLibraryIntake {
   ///
   /// [SplitPlaylistImportResult.createdEpisodeUids] 是「本次真新建」的唯一判据
   /// （BUG-1417：调用方不得拿路径自己重扫去猜）。
-  @writesSyncKernelTable
   Future<SplitPlaylistImportResult> admitSplitPlaylist({
     required String collectionName,
     required List<PlaylistEntry> entries,
@@ -452,7 +448,6 @@ class VideoLibraryIntake {
   /// 匹配：同一集换目录基身份不变 → 不增删。清单有、成员没有的基身份 → 经入口准入（同
   /// 路径已在库就复用）再加进合集；成员有、清单已删的 → 只解绑，不删视频本体。先加后删，
   /// 合集绝不瞬时空掉被「移空自删」误删。返回 (新增, 移除) 计数。
-  @writesSyncKernelTable
   Future<({int added, int removed})> reconcileSplitPlaylist({
     required int collectionId,
     required List<PlaylistEntry> entries,
@@ -542,7 +537,6 @@ class VideoLibraryIntake {
 
   // ── 身份解析 + 落库 ──────────────────────────────────────────────────
 
-  @writesSyncKernelTable
   Future<List<VideoAdmissionOutcome>> _admit(
     List<VideoAdmission> items, {
     required int? sourceId,
@@ -1008,7 +1002,6 @@ class VideoLibraryIntake {
 
   /// 一批里认出的搬家一次迁全部按路径关联的列，再把改指 / 归属错位的行归到本源；
   /// 无归属的复用行按 [VideoSourceClaim] 认领；并掉修复前建出的重复行。
-  @writesSyncKernelTable
   Future<void> _applyMovesAndOwnership(_Snapshot s, int? sourceId) async {
     await s.settleReowns(_db);
     if (s.movedUids.isNotEmpty) {
@@ -1030,7 +1023,6 @@ class VideoLibraryIntake {
   /// BUG-2979：把「文件搬走后旧行没认出、又以 `X (2)` 建出的新行」归并成一行：在世的
   /// [liveUid] 留下，[stale] 上的用户状态搬过去后删掉 [stale]——观看进度取较晚播放的
   /// 一份、看完取两者之一、标签与合集归属并入。学习统计按 bookUid 记账，留在旧键上不迁。
-  @writesSyncKernelTable
   Future<void> _mergeMovedDuplicate({
     required VideoBookRow stale,
     required String liveUid,

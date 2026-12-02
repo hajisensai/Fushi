@@ -1,5 +1,4 @@
 import 'package:fushi_cli/fushi_cli.dart';
-import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/tts/render/tts_render_queue.dart';
 
 import 'package:fushi/src/media/manga/audio/manga_audio_library.dart'
@@ -38,7 +37,6 @@ import 'package:fushi/src/ops/op_describe_kit.dart';
 /// - 导入有声漫画包：执行前确认；撤销按导入时写的撤销日志删掉新建的卷与成品、放回
 ///   被替换的演出稿 / 成品目录 / 登记、系列档案放回导入前（之后又被改过的不覆盖，
 ///   报 partial / superseded）。
-@writesSyncKernelTable
 List<OpDescription> describeTtsOps(OpDescribeKit kit) {
   final TtsCtlDeps deps = ttsCtlDeps(kit.context);
   const String item = '$kTtsMangaCtlRoot/:key';
@@ -669,7 +667,6 @@ List<OpDescription> describeTtsOps(OpDescribeKit kit) {
 }
 
 /// 有声漫画导出包（`.fushi-manga-audio`）：导出、导入、任务查询 / 取消。
-@writesSyncKernelTable
 List<OpDescription> _describePackageOps(OpDescribeKit kit, TtsCtlDeps deps) {
   const String root = kTtsMangaPackageCtlRoot;
   Future<OpTaskStatus> packageStatus(String taskId) async {

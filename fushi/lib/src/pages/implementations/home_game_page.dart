@@ -9,8 +9,7 @@ import 'package:fushi/src/pages/implementations/browse_page.dart'
     show BrowseNavigationRequest, BrowseTab, externalBrowseRequest;
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
-import 'package:fushi_core/fushi_core.dart'
-    show SourceLibraryKind, writesSyncKernelTable;
+import 'package:fushi_core/fushi_core.dart' show SourceLibraryKind;
 import 'package:fushi_engine/media/discovery/discovery_models.dart';
 import 'package:fushi/src/ai/ai_media_acquisition_assistant.dart'
     show AiMediaAcquisitionDomain;
@@ -245,7 +244,6 @@ class _HomeGamePageState extends State<HomeGamePage> {
   );
 
   @override
-  @writesSyncKernelTable
   Widget build(BuildContext context) {
     final GameMonitorBuilder monitorBuilder =
         widget.monitorBuilder ??
@@ -452,7 +450,6 @@ class _HomeGamePageState extends State<HomeGamePage> {
 
   /// 游戏「发现」视图：与「浏览 › 发现 › 游戏」同一个生产发现页，页头主位放本模块
   /// 的分段页签。
-  @writesSyncKernelTable
   Widget _buildDiscover() {
     final Widget navigation = GameSectionTabs(
       selected: GameSection.discover,
@@ -494,7 +491,6 @@ class _HomeGamePageState extends State<HomeGamePage> {
   /// 所以引导首块只说 .exe、格式只有 EXE；「扫描文件夹」只在方式块与添加来源里。
   /// 整页落点由 [ImportPageLayout] 按 spec.onDrop 装（此前另写的拖放卡与虚线
   /// 画笔删掉，IM11），外层仍是本页 IndexedStack 的 `DropSurfaceScope` 门。
-  @writesSyncKernelTable
   Widget _buildImport(BuildContext context) {
     // IndexedStack 急切构建全部子区，本视图在无 ProviderScope 的 widget 测试里
     // 也会被 build——容器只在点按 / 落下时解析，构建期零 provider 依赖。

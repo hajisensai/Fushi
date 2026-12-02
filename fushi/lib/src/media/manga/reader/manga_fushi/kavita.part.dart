@@ -11,7 +11,6 @@ extension _MangaKavitaSyncExtension on _MangaFushiPageState {
   /// 返回打开时采用了服务器进度的页（0 起；未采用 / 非 Kavita 为 null）：调用方
   /// 必须以它为起始页——只靠 `resolveMangaChapterResumePoint` 读回章进度会被「读完
   /// 过的章从头看」吞掉刚采用的页。
-  @writesSyncKernelTable
   Future<int?> _attachKavitaMangaSync(
     EpubBookRow row,
     OnlineMangaLibraryEntry entry,
@@ -70,7 +69,6 @@ extension _MangaKavitaSyncExtension on _MangaFushiPageState {
   /// 装好、仍是这一章、用户还停在落点（同一个跨页单元）时同意，并跳到 [page]（服务器
   /// 那边读完的章不跳，与开章时「采用了读完的页就按续读点落页」一致）；否则拒绝，
   /// 本章维持离线放行。
-  @writesSyncKernelTable
   bool _acceptKavitaLateAdopt(
     KavitaMangaSyncSession session,
     MokuroPayload? payloadAtOpen,

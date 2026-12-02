@@ -1,4 +1,3 @@
-import 'package:fushi_core/fushi_core.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/media/video/dandanplay_client.dart';
 import 'package:fushi/src/media/video/scraper/tmdb_default_key.dart';
@@ -257,7 +256,6 @@ class OnlineServicesOnboardingPage extends StatelessWidget {
   const OnlineServicesOnboardingPage({super.key});
 
   @override
-  @writesSyncKernelTable
   Widget build(BuildContext context) => FushiPageScaffold(
     title: t.settings_destination_services,
     // Builder：正文要在页头脚手架之内取 MediaQuery 顶部让位（状态栏 + 浮动

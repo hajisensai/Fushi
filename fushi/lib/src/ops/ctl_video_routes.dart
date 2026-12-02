@@ -7,8 +7,7 @@ import 'package:fushi_core/fushi_core.dart'
         FushiDatabase,
         MediaSourceRow,
         VideoMetadataWorkRow,
-        VideoSourceScrapeRunRow,
-        writesSyncKernelTable;
+        VideoSourceScrapeRunRow;
 import 'package:fushi/src/media/source_library/source_kind_ui.dart'
     show sourceKindUiOfDbValue;
 import 'package:fushi_engine/media/external_provider.dart'
@@ -76,7 +75,6 @@ import 'package:fushi/src/ops/op_context.dart';
 /// * 发现（`/video/discovery`）——视频发现页「搜作品 → 搜资源 → 入队下载」那条
 ///   确定性路径（[VideoDiscoveryService] → [VideoResourceRegistry] →
 ///   [enqueueLocalVideoDownload]），不经 AI。
-@writesSyncKernelTable
 List<CtlRoute> buildVideoCtlRoutes(OpContext context) {
   final _VideoCtl ctl = _VideoCtl(context);
   final OpGates gates = context.gates;
@@ -860,7 +858,6 @@ class _VideoCtl {
   /// `video get <resourceId>`：资源搜索页「下载」提交同一个
   /// [enqueueLocalVideoDownload]（后端目标在提交那一刻取，PR #1021），返回任务 id，
   /// 之后用 `dl get <jobId>` 查进度。
-  @writesSyncKernelTable
   Future<Object?> acquire(CtlCall call) async {
     final String id = call.requireString('id');
     final _ResourceEntry? entry = _discoveredResources[id];

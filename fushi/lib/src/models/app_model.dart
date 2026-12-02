@@ -1133,7 +1133,6 @@ class AppModel
   /// schema builders (e.g. the sync/backup destination) that read [database]
   /// without running the full [initialise] path.
   @visibleForTesting
-  @writesSyncKernelTable
   void wireDatabaseForTesting(
     FushiDatabase db, {
     DictionaryRepository? dictionaryRepository,
@@ -1255,7 +1254,6 @@ class AppModel
   /// 不再绑在设置页 widget 上——否则切出「同步与备份」页就把服务端关了（BUG-085）。
   /// 启动时若用户启用了 host 则自动开，仅在用户关闭开关或退出 app 时停。配对批准
   /// 弹窗经全局 [navigatorKey]，故在任意界面都能弹。
-  @writesSyncKernelTable
   late final FushiSyncServerController
   syncServerController = FushiSyncServerController(
     navigatorKey: navigatorKey,
@@ -1663,7 +1661,6 @@ class AppModel
   /// 同步报告产出后的统一 UI 回调（onReport）：并列触发**冲突弹窗**与**删除传播确认
   /// 弹窗**。两者独立（无冲突时仍可能有删除候选，反之亦然），故不能嵌套在
   /// [presentAutoConflicts] 的 early-return 之内。签名与 [SyncReportCallback] 一致。
-  @writesSyncKernelTable
   void presentSyncPrompts(SyncRunReport report, SyncRemote backend) {
     presentAutoConflicts(report, backend);
     presentDeletionCandidates(report, backend);
@@ -1672,7 +1669,6 @@ class AppModel
   /// 同步消费到「远端已删 ∧ 本地在库」候选后，弹逐条确认框让用户选是否本地也删。
   /// fire-and-forget（present 是 barrier 对话框，不阻塞）；解析 itemKey→展示标题后交
   /// [DeletionPromptPrompter]。删除应用与基线推进在 prompter 内完成。
-  @writesSyncKernelTable
   void presentDeletionCandidates(SyncRunReport report, SyncRemote backend) {
     if (report.deletionCandidates.isEmpty) return;
     _presentDeletionCandidatesAsync(report).catchError((
@@ -1683,7 +1679,6 @@ class AppModel
     });
   }
 
-  @writesSyncKernelTable
   Future<void> _presentDeletionCandidatesAsync(SyncRunReport report) async {
     final List<DeletionCandidateView> views = await _resolveDeletionViews(
       report.deletionCandidates,
@@ -1770,7 +1765,6 @@ class AppModel
 
   /// 应用用户确认的删除：逐条按 mediaType 删本地（[DeleteScope.keepLocalOnly] /
   /// propagateDeletion:false——绝不回写墓碑造成传播循环）。删完刷新书架/视频列表。
-  @writesSyncKernelTable
   Future<void> _applyConfirmedDeletions(
     List<DeletionPropagationCandidate> confirmed,
   ) async {
@@ -1867,7 +1861,6 @@ class AppModel
   /// Refresh app-owned caches and visible home tabs after a sync run imports
   /// content into this device. Without this, pulled books/dictionaries/audio can
   /// be in Drift/on disk but stay invisible until a later rebuild or restart.
-  @writesSyncKernelTable
   Future<void> refreshAfterSyncRun(SyncRunReport report) async {
     if (!report.needsLocalLibraryRefresh) return;
 
@@ -1990,7 +1983,6 @@ class AppModel
   ///
   /// [srs] 非 null 时同时建本代的 SRS 存储持有者（见 [_openSrsStorageHost]）：它先于
   /// 「关库前要等的写手」登记，于是在它们（SRS 同步等）收尾之后才关。
-  @writesSyncKernelTable
   Future<DatabaseSession> _openDatabaseSession(
     FushiDatabase database, {
     required String label,
@@ -2014,7 +2006,6 @@ class AppModel
   /// 本代的词典仓库在这里随会话一起建（[dictionaryRepository] 是测试 seam 注入的替身）：
   /// 「会话开着」与「有词典仓库」是同一个状态，没有「库开了、仓库还没建」的窗口
   /// （BUG-5637）。仓库自己的数据由各初始化路径装载（装载前读抛）。
-  @writesSyncKernelTable
   DatabaseSession _beginDatabaseSession(
     FushiDatabase database,
     String label, {
@@ -2333,7 +2324,6 @@ class AppModel
   /// 只装执行转交写入要的几样——数据目录、主库（不接手主进程的恢复职责）、复习库（Primary：此刻进程里唯一的写者，
   /// 主界面的引擎开库之前会先让本引擎交出，见 [closeForSrsWriteHost]）、偏好。不装词典 / 主题 / 媒体源：载荷里的媒体
   /// 已由辅助进程冻结成字节。
-  @writesSyncKernelTable
   Future<void> initialiseForSrsWriteHost() async {
     if (_isInitialised) return;
     try {
@@ -2569,7 +2559,6 @@ class AppModel
   /// 漫画两个 probe 都**不主动拉起 Mihon runtime**：`mihonManager` 是懒建的，为了
   /// 后台检查而在启动时拉起一个 sidecar 进程，对没用过在线漫画的用户是纯亏。没起
   /// 来就这一轮跳过，等用户用过一次之后的检查自然会覆盖。
-  @writesSyncKernelTable
   void startUpdateChecks() {
     if (_updateCheckScheduler != null) return;
     final UpdateFeedService feed = updateFeedService;
@@ -3963,7 +3952,6 @@ class AppModel
   DataRootUnavailableException? _dataRootUnavailable;
 
   /// Clears the error state and re-runs [initialise].
-  @writesSyncKernelTable
   Future<void> retryInitialise() async {
     // BUG-815: if an init started by main() is still IN FLIGHT — a slow cold
     // start that merely tripped the 20s loading watchdog, NOT a hang — do NOT
@@ -4023,7 +4011,6 @@ class AppModel
   /// [AppPaths.forceDefaultRootForSession] 让本次进程用 `path_provider` 默认根打开
   /// （配置根不动、原盘数据一字节不动），再走常规 [retryInitialise]。仅本次有效：下次
   /// 启动重新探测配置根，盘醒了自动用回真实数据。绝不自动调用——只由用户显式点击触发。
-  @writesSyncKernelTable
   Future<void> retryInitialiseWithDefaultRoot() async {
     AppPaths.forceDefaultRootForSession = true;
     await retryInitialise();
@@ -4952,7 +4939,6 @@ class AppModel
 
   /// 见 [migrateAudioOnlyVideoBooksToMusic]。失败（原生库缺失、视频库正在清理刮削
   /// 资料）只记错误日志：数据原样保留，下次启动按同一判据重来。
-  @writesSyncKernelTable
   Future<void> _migrateLegacyDiscStreamRows() async {
     try {
       final LegacyDiscStreamMigrationReport report =
@@ -4974,7 +4960,6 @@ class AppModel
     }
   }
 
-  @writesSyncKernelTable
   Future<void> _migrateAudioOnlyVideosToMusic() async {
     try {
       final VideoAudioMigrationReport report =
@@ -5845,7 +5830,6 @@ class AppModel
   /// 管理页不给这两个动作）。导入后走与同步一样的 [refreshAfterSyncRun]。
   ///
   /// 服务握着这一代的连接：随这一代丢弃（关库途中同样返回 null，不再新建）。
-  @writesSyncKernelTable
   DictionaryTransferService? get dictionaryTransferService =>
       !isDatabaseReady || _remoteDictionaryCatalog == null
       ? null
@@ -6237,7 +6221,6 @@ class AppModel
   /// catches internally and never rethrows, so this future always resolves
   /// normally) — the guard clears, so a genuine retry-after-error still starts a
   /// fresh attempt.
-  @writesSyncKernelTable
   Future<void> initialise() {
     final Future<void>? existing = _initInFlight;
     if (existing != null) return existing;
@@ -6250,7 +6233,6 @@ class AppModel
 
   /// One-shot initialisation body. Never call directly — always go through
   /// [initialise] so the in-flight guard holds.
-  @writesSyncKernelTable
   Future<void> _initialiseOnce() async {
     try {
       debugPrint('[Fushi] init: PackageInfo + DeviceInfo');
@@ -7194,7 +7176,6 @@ class AppModel
     }
   }
 
-  @writesSyncKernelTable
   Future<void> initialiseForDictionaryPopup() async {
     if (_isInitialised) {
       debugPrint(
@@ -8143,7 +8124,6 @@ class AppModel
   /// rebuilds the Activity/scene — no mutex race). The data-root migration
   /// path still restarts on every platform via its own call site
   /// (`data_root.part.dart`), and is intentionally unaffected by this method.
-  @writesSyncKernelTable
   Future<void> setAppLocale(String localeTag) async {
     await _setPref('app_locale', localeTag);
     LocaleSettings.setLocaleRaw(localeTag);
@@ -8643,7 +8623,6 @@ class AppModel
   /// 值没变直接返回：字幕搜索 / 合集面板在「输入框与面板打开时的 key 不同」时每次
   /// 搜索都会调到这里（面板的初始 key 不随保存刷新），按原值重建一遍下载管线运行时
   /// 与查字幕 registry 纯属浪费（BUG-4973）。
-  @writesSyncKernelTable
   Future<void> setJimakuApiKey(String key) async {
     if (key == prefsRepo.jimakuApiKey) return;
     await prefsRepo.setJimakuApiKey(key);
@@ -8654,7 +8633,6 @@ class AppModel
   /// [PreferencesRepository.jimakuEnabled]），与 key 组成双门控。
   bool get jimakuEnabled => prefsRepo.jimakuEnabled;
 
-  @writesSyncKernelTable
   Future<void> setJimakuEnabled(bool value) async {
     await prefsRepo.setJimakuEnabled(value);
     await reloadVideoDownloadPipelineRuntime();
@@ -8678,7 +8656,6 @@ class AppModel
   @override
   String get defaultContentLanguage => prefsRepo.defaultContentLanguage;
 
-  @writesSyncKernelTable
   Future<void> setJimakuDefaultLanguage(String langCode) async {
     await prefsRepo.setJimakuDefaultLanguage(langCode);
     await reloadVideoDownloadPipelineRuntime();
@@ -8709,7 +8686,6 @@ class AppModel
 
   /// 与 [setJimakuEnabled] 同范式：落 pref 后重建下载流水线运行时（字幕 registry
   /// 按开关注册 provider），不重启即生效。
-  @writesSyncKernelTable
   Future<void> setVideoSubtitleAjattEnabled(bool enabled) async {
     await prefsRepo.setVideoSubtitleAjattEnabled(enabled);
     await reloadVideoDownloadPipelineRuntime();
@@ -8726,7 +8702,6 @@ class AppModel
   String get videoSubtitleSubdlApiKey => prefsRepo.videoSubtitleSubdlApiKey;
 
   /// 与 [setJimakuApiKey] 同范式：落 pref 后重建下载流水线运行时。
-  @writesSyncKernelTable
   Future<void> setVideoSubtitleSubdlApiKey(String key) async {
     await prefsRepo.setVideoSubtitleSubdlApiKey(key);
     await reloadVideoDownloadPipelineRuntime();
@@ -8735,7 +8710,6 @@ class AppModel
   /// SubDL 开关，见 [PreferencesRepository.videoSubtitleSubdlEnabled]。
   bool get videoSubtitleSubdlEnabled => prefsRepo.videoSubtitleSubdlEnabled;
 
-  @writesSyncKernelTable
   Future<void> setVideoSubtitleSubdlEnabled(bool enabled) async {
     await prefsRepo.setVideoSubtitleSubdlEnabled(enabled);
     await reloadVideoDownloadPipelineRuntime();
@@ -8826,7 +8800,6 @@ class AppModel
         'mangaDownloadService',
         (MangaDownloadService service) => service.dispose(),
       );
-  @writesSyncKernelTable
   MangaDownloadService get mangaDownloadService =>
       _mangaDownloadServiceSlot.obtain(
         _ownerScope,
@@ -8854,7 +8827,6 @@ class AppModel
   );
 
   /// 启动章节下载 worker：复位上次进程死亡留下的 `running` 行并开始消费。幂等。
-  @writesSyncKernelTable
   Future<void> startMangaDownloads() => mangaDownloadService.start();
 
   /// `auto_ocr` 的完成钩子：解析引擎并经注册表排整卷 OCR。
@@ -9178,7 +9150,6 @@ class AppModel
   /// 服务旧版本留下的书架条目（[LegacyAidokuLibraryAdapter] 一律回报不可用）；
   /// 在没有 Mihon 宿主的 iOS 上去取 mihonManager 会直接抛 `UnsupportedError`，
   /// 把「打开这本书」变成崩溃。
-  @writesSyncKernelTable
   OnlineMangaLibraryService onlineMangaLibraryService(
     OnlineMangaRuntimeKind runtime,
   ) {
@@ -9235,7 +9206,6 @@ class AppModel
   /// 订阅自动下载的生产入队口（[OnlineMangaLibraryService.autoDownload]）：
   /// 五个运行时的书架服务共用，不管新章是后台探针还是作品页刷出来的都走这里。
   /// `auto_ocr` 取作品页 chip 的持久值。
-  @writesSyncKernelTable
   Future<void> _enqueueSubscribedMangaChapters(
     OnlineMangaLibraryEntry entry,
     List<OnlineMangaChapter> chapters,
@@ -9863,7 +9833,6 @@ class AppModel
   /// 并改写书库路径，**搬成功才切根**；搬失败旧根原样生效、返回原因（不静默）。
   /// torrent 与发现页下载从不搬（见 [kMigratableDownloadDomains]）。[busyReason] 由
   /// 调用方给出（还有在写这些目录的下载任务时非空），非空则拒绝搬移。
-  @writesSyncKernelTable
   Future<({DownloadSaveRootIssue? issue, DownloadRootMoveReport? move})>
   changeDownloadSaveRoot(
     String newRoot, {
@@ -9946,7 +9915,6 @@ class AppModel
   /// 并发调用共享同一个在飞 future（init 与模块开关可能撞在一起），完成后清空，
   /// 下次调用由 [startAnimeDownloadService] 自身的幂等判断兜住。失败只记日志、
   /// 不抛：调用方都是 fire-and-forget，或（下载后端引导）随后按就绪判据重读状态。
-  @writesSyncKernelTable
   Future<void> ensureAnimeDownloadServiceRunning() {
     // 在飞的启动只对它所属的那一代算数：上一代一开始关闭，它的启动就停在当时那个 await 上
     // （[DatabaseSession.whileOpen]），不能让新一代的调用搭它的车。
@@ -9995,7 +9963,6 @@ class AppModel
 
   /// 启动番剧下载完成监听。幂等（重复调用不重建）；失败由调用方记日志，不破坏 init。
   /// 生产代码不要直接调：走 [ensureAnimeDownloadServiceRunning]（模块门 + 并发去重）。
-  @writesSyncKernelTable
   Future<void> startAnimeDownloadService() async {
     if (_animeDownloadService != null) return;
     // 整个启动只认它开始时的这一代：连接只取 `session.database`，偏好仓库只用这里取的
@@ -10144,7 +10111,6 @@ class AppModel
 
   /// [session] 这一代要下载流水线运行时：先把意图登记在这一代上（见
   /// [_videoDownloadPipelineLaunchSlot]），再经它的队列起第一套。
-  @writesSyncKernelTable
   Future<void> _launchVideoDownloadPipeline(
     DatabaseSession session,
     PreferencesRepository prefs,
@@ -10156,7 +10122,6 @@ class AppModel
 
   /// 把这一代标成「要下载流水线运行时」并起第一套，不跑下载中心启动的其余步骤。
   @visibleForTesting
-  @writesSyncKernelTable
   Future<void> launchVideoDownloadPipelineForTesting() =>
       _launchVideoDownloadPipeline(_requireSession(), prefsRepo);
 
@@ -10401,7 +10366,6 @@ class AppModel
   /// 两段：先异步准备不握连接的来源 client（[prepareVideoDownloadProviders]），再在
   /// [OwnedSlot.obtain] 的工厂里**同步**构造握连接的全部对象——登记被拒（准备途中这一代
   /// 开始关闭）时工厂不会执行，准备好的 client 当场关掉，什么都不留。
-  @writesSyncKernelTable
   Future<void> _startVideoDownloadPipelineRuntime(
     _VideoDownloadPipelineLaunch launch,
   ) async {
@@ -10498,7 +10462,6 @@ class AppModel
   /// 构造 [session] 这一代的整套下载流水线运行时。**同步**，只在
   /// [_videoDownloadPipelineRuntimeSlot] 的 `obtain` 工厂里调用；连接只取
   /// `session.database`、偏好只用 [prefs]。中途抛错时已建好的部分逆序收掉，不留半套。
-  @writesSyncKernelTable
   VideoDownloadPipelineRuntime _buildVideoDownloadPipelineRuntime(
     DatabaseSession session,
     PreferencesRepository prefs,
@@ -10525,7 +10488,6 @@ class AppModel
 
   /// [_buildVideoDownloadPipelineRuntime] 的构造本体；每建好一个要收尾的对象就把它的收尾
   /// 记进 [undo]。
-  @writesSyncKernelTable
   VideoDownloadPipelineRuntime _assembleVideoDownloadPipelineRuntime(
     DatabaseSession session,
     FushiDatabase db,
@@ -10757,7 +10719,6 @@ class AppModel
   /// 重建排在这一代的队列里（[SessionLane]）：并发的两次设置变更先后各重建一次，后一次
   /// 一定用上最新配置，不会各建一套。这一代在重建途中开始关闭时，重建停在当时那个 await
   /// 上，不会在正在关的连接上再建一套。
-  @writesSyncKernelTable
   Future<void> reloadVideoDownloadPipelineRuntime() async {
     // 查字幕（工作台 / 扩展桥）那套按需建的 registry 必须先作废，且**在 wanted
     // 门闩之前**：关掉下载模块的用户永远不满足门闩，但他改 Jimaku key /
@@ -10856,7 +10817,6 @@ class AppModel
   ///
   /// 后端坐标 ↔ 本机坐标走**种子所在那台**后端配置档的下载路径映射（BUG-3539，
   /// [_downloadPathMappingsForBackend]），与下载流水线是同一份契约。
-  @writesSyncKernelTable
   DownloadRelocateService get downloadRelocateService =>
       DownloadRelocateService(
         backendFactory: () => _torrentBackends.routed(
@@ -11043,7 +11003,6 @@ class AppModel
   /// [DiscoveryImportExecutor]（分类 → 解压 → 复用各域既有导入原语）。
   /// 返回入库结果（条目数 / 移交转录）；分类不出/解压失败抛 [DiscoveryImportBlockedException]，
   /// service 侧收进 failReason 展示。
-  @writesSyncKernelTable
   Future<DiscoveryImportOutcome?> _importDiscoveryDownload(
     AnimeDownloadPlan plan,
     List<String> absolutePaths,
@@ -11059,7 +11018,6 @@ class AppModel
 
   /// 发现页自动导入执行器（懒建；域导入器全接生产原语）。
   /// 域导入器握着这一代的连接与游戏库仓储：随这一代丢弃。
-  @writesSyncKernelTable
   DiscoveryImportExecutor get discoveryImportExecutor =>
       _discoveryImportExecutorSlot.obtain(
         _ownerScope,
@@ -11083,7 +11041,6 @@ class AppModel
 
   /// 有声书「转录后入库」队列（懒建，app 生命周期常驻；落盘在数据库目录旁，
   /// 重启后未完成的任务从断点续跑）。
-  @writesSyncKernelTable
   AudiobookTranscribeImportQueue get audiobookTranscribeImportQueue =>
       _audiobookTranscribeImportQueueSlot.obtain(
         _ownerScope,
@@ -11127,7 +11084,6 @@ class AppModel
       );
 
   /// 导入执行器的 `transcribeAudiobook` 端口：素材库 → 转录队列 → 挡下。
-  @writesSyncKernelTable
   Future<DiscoveryImportOutcome> _transcribeDiscoveryAudiobook(
     TranscribeAudiobookPlan plan,
   ) {
@@ -11172,7 +11128,6 @@ class AppModel
     );
   }
 
-  @writesSyncKernelTable
   Future<void> _onDownloadOnlyCompleted(
     DiscoveryMediaKind kind,
     List<String> paths,
@@ -11464,7 +11419,6 @@ class AppModel
   /// 增删改 / 启停 / 重新检测 BT 站后的统一写回口：落偏好 → 重建下载流水线
   /// 运行时（资源 provider 是构造期快照）→ 重建发现源注册表 → 唤醒因「没有
   /// 可用 BT 站」暂停的订阅（新站点下一次检查立刻接上，不等节流间隔）。
-  @writesSyncKernelTable
   Future<void> setBtSites(Iterable<BtSiteConfig> sites) async {
     await prefsRepo.setBtSites(sites);
     await reloadVideoDownloadPipelineRuntime();
@@ -11590,7 +11544,6 @@ class AppModel
 
   /// 发现页直链下载队列（懒建，app 生命周期常驻——关闭发现页不中断下载，
   /// 语义同 [mangaDownloadService]）。
-  @writesSyncKernelTable
   DiscoveryDownloadQueue get discoveryDownloadQueue {
     final ResourceScope scope = _ownerScope;
     final DiscoveryDownloadQueue queue = _discoveryDownloadQueueSlot.obtain(
@@ -11605,7 +11558,6 @@ class AppModel
     return queue;
   }
 
-  @writesSyncKernelTable
   DiscoveryDownloadQueue _buildDiscoveryDownloadQueue() =>
       DiscoveryDownloadQueue(
         resolvePayload: (DiscoveryResourceItem item) {
@@ -11752,7 +11704,6 @@ class AppModel
 
   /// 下载完成的书籍（epub）入库回调：逐个走 [EpubImporter] 进阅读库
   /// （DuplicatePolicy.skip()，重复导入不报错），返回成功入库的书本数。单本失败跳过。
-  @writesSyncKernelTable
   Future<int?> _importDownloadedBooks(
     AnimeDownloadPlan plan,
     List<String> bookAbsolutePaths,
@@ -13418,7 +13369,6 @@ class AppModel
   /// 为 null（[folderImportTranscribeEnabled]；扫描器把这类书计入「缺字幕」）。
   /// 来源级条件（本地、非 iOS 书签）由扫描器按来源判断
   /// （[folderImportSourceCanTranscribe]）。
-  @writesSyncKernelTable
   BookAudiobookTranscribePort? get folderImportTranscribePort {
     if (!folderImportTranscribeEnabled(
       asrSupported: isAsrSupported,
@@ -13832,7 +13782,6 @@ class AppModel
   /// 之前只画加载态）。以前装载前按出厂默认 fail-open，那是拿默认值冒充用户意愿。
   bool moduleEnabled(ModuleId module) => prefsRepo.moduleEnabled(module);
 
-  @writesSyncKernelTable
   Future<void> setModuleEnabled(ModuleId module, bool value) async {
     await prefsRepo.setModuleEnabled(module, value);
     // SRS 的「今天」与统计页共用日界 stats_day_reset_hour（设计铁律 G）。SRS 默认凌晨 4 点（与 Anki 一致），
@@ -13873,7 +13822,6 @@ class AppModel
   ///
   /// 互联 host 服务器不在此列：它是让别的设备连本机的常驻服务，启停有端口与发现
   /// 广播的副作用，仍按「下次启动不再拉起」处理。
-  @writesSyncKernelTable
   void _applySyncModuleGate() {
     final bool open = moduleVisibility.isEnabled(ModuleId.sync);
     syncModuleGate.setOpen(open);
@@ -14035,7 +13983,6 @@ class AppModel
   }
 
   @override
-  @writesSyncKernelTable
   void dispose() {
     // 当前这一代的绑库资源（仓库、观察者、后台写手、单例 attach）统一由 session 逆序收尾；
     // dispose 是同步的，只能投递出去。这里不是关连接（与改造前一致）：连接、它名下的后台
@@ -15006,7 +14953,6 @@ class AppModel
   List<GalgameEntry> get galgames => galgameRepo.games;
 
   /// 整表覆写游戏库（保持旧签名：调用方组装整列表后写入；缺失的 id 视为删除）。
-  @writesSyncKernelTable
   Future<void> setGalgames(List<GalgameEntry> games) =>
       galgameRepo.setGames(games);
 
@@ -15432,7 +15378,6 @@ class AppModel
   /// Windows 主机：把游戏库挂到互联串流服务上，已配对的接收端才能「从库里启动并串流」。
   /// 是否真的允许远程启动由 [PreferencesRepository.gameStreamRemoteLaunchEnabled]
   /// 每次请求实时判定（默认关）。
-  @writesSyncKernelTable
   void _configureGameStreamLibrary() {
     if (!Platform.isWindows) return;
     final FushiGameStreamLibraryHost library = FushiGameStreamLibraryHost(

@@ -1,7 +1,6 @@
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/onboarding/recommended_pack_download_controller.dart';
 import 'package:fushi/src/onboarding/recommended_pack_tutorial_state.dart';
-import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi/src/sync/sync_settings_schema.dart'
     show BackupImportMode, BackupImportPreset, runBackupImportFlowForFile;
 
@@ -30,7 +29,6 @@ const BackupImportMode kRecommendedPackImportMode = BackupImportMode.merge;
 ///
 /// [onImportSucceeded] 仅在恢复成功后、重启前回调（语义同
 /// [runBackupImportFlowForFile]）。
-@writesSyncKernelTable
 Future<void> importRecommendedPackFile(
   AppModel appModel, {
   required String filePath,
@@ -55,7 +53,6 @@ Future<void> importRecommendedPackFile(
 ///
 /// [preset] 缺省 null（弹确认框、预选合并）；控制通道传它显式选的模式。
 /// 成功后的待办教程与残包清理回调不变。
-@writesSyncKernelTable
 Future<void> importDownloadedRecommendedPack(
   AppModel appModel, {
   BackupImportPreset? preset,

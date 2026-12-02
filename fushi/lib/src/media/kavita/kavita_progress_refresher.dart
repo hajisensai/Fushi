@@ -50,7 +50,6 @@ class KavitaProgressRefresher {
 
   /// 对账一次，返回被采用服务器进度的书数（0 = 无变化 / 被节流 / 失败）。
   /// [force] 绕过节流（测试 / 手动刷新）。
-  @writesSyncKernelTable
   Future<int> refresh({
     required FushiDatabase db,
     required List<KavitaServerConfig> servers,
@@ -123,7 +122,6 @@ class KavitaProgressRefresher {
     return out.length > maxBooks ? out.sublist(0, maxBooks) : out;
   }
 
-  @writesSyncKernelTable
   Future<bool> _reconcile(
     FushiDatabase db,
     EpubBookRow row,

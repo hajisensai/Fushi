@@ -1,4 +1,3 @@
-import 'package:fushi_core/fushi_core.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'package:fushi/src/models/module_registry.dart';
@@ -24,7 +23,6 @@ import 'package:fushi/i18n/strings.g.dart';
 /// gating。模型管理子页复用 [MangaOcrSettingsSection]，
 /// 服务从 [mangaOcrServiceProvider] 取（本文件是 UI 侧少数几个直接经 provider
 /// 触达 `MangaOcrServiceImpl` 的接线点之一——见 provider 注释）。
-@writesSyncKernelTable
 SettingsSection buildMangaOcrSection() {
   return SettingsSection(
     id: 'manga.section.ocr',
@@ -46,7 +44,6 @@ SettingsSection buildMangaOcrSection() {
 /// OCR 设置子页（引擎 / 本机模型 / Lens 语言 / LLM 纠错 / 并发），漫画与视频图形
 /// 字幕共用。[owner] 是挂它的父分类（子页共用父分类 id，见
 /// [SettingsNavigationItem.child]）。
-@writesSyncKernelTable
 SettingsDestination buildOcrSettingsPage(SettingsDestinationId owner) {
   return SettingsDestination(
     id: owner,

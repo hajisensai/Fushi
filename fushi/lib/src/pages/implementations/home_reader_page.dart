@@ -4,7 +4,6 @@ import 'package:fushi/src/media/media_type.dart';
 import 'package:fushi/src/media/types/reader_media_type.dart';
 import 'package:fushi/src/pages/base_tab_page.dart';
 import 'package:fushi/src/pages/implementations/reader_fushi_history_page.dart';
-import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/discovery/discovery_models.dart';
 import 'package:fushi/src/ai/ai_media_acquisition_assistant.dart'
     show AiMediaAcquisitionDomain;
@@ -52,7 +51,6 @@ class _HomeReaderPageState extends BaseTabPageState<HomeReaderPage> {
   /// 发现源，「发现」只在用户配了 OPDS / AList / Audiobookshelf 服务器时出现
   /// （[userServerDiscoverViewAvailable]，2026-10-27 用户拍板）。
   @override
-  @writesSyncKernelTable
   Widget build(BuildContext context) {
     final bool online = OnlineSourceKind.novel.isDomainAvailable;
     final bool mediaServers = ref.watch(

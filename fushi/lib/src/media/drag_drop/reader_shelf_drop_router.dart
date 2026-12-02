@@ -38,7 +38,6 @@ import 'package:fushi/src/utils/misc/show_app_dialog.dart';
 /// 没有书卡，传 null（音频 / 字幕单独拖入时给「拖到某本书上」的提示）。
 /// [onLibraryChanged] 在书 / 漫画落库后调用（宿主自己失效书架 provider）；
 /// [onAudiobookAttached] 在往书卡上挂完有声书后调用。
-@writesSyncKernelTable
 Future<void> routeReaderShelfDrop({
   required BuildContext context,
   required AppModel appModel,
@@ -300,7 +299,6 @@ class _ReaderShelfDropActions {
 
   /// 拖入装着一批书的压缩包 → 解包整批导入（[showBookArchiveImportDialog]），一份汇总；
   /// 解开是页图的包交漫画导入。
-  @writesSyncKernelTable
   Future<void> openBookArchiveImport(List<String> paths) async {
     final bool imported = await showBookArchiveImportDialog(
       context: context,

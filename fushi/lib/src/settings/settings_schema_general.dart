@@ -18,9 +18,7 @@ import 'package:fushi/src/settings/settings_schema_study_goals.dart'
     show buildStudyGoalsNavigationItem;
 import 'package:fushi/src/settings/settings_schema_system.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
-import 'package:fushi_core/fushi_core.dart';
 
-@writesSyncKernelTable
 SettingsDestination buildGeneralDestination() {
   return SettingsDestination(
     id: SettingsDestinationId.general,

@@ -84,7 +84,6 @@ typedef _LoadedChapterLookup =
 /// 「下一章」占位页，阅读器读到它时由 [WebNovelChapterLoader] 现取，取回后它在
 /// spine 末尾接着挂下一个占位（阅读器会话内续拉，novel-d6）。
 class WebNovelLibrary {
-  @writesSyncKernelTable
   WebNovelLibrary({
     required this.database,
     WebNovelImageFetch? fetchImage,
@@ -119,7 +118,6 @@ class WebNovelLibrary {
   })
   _rebuildInPlace;
 
-  @writesSyncKernelTable
   static Future<String> _defaultImport({
     required FushiDatabase db,
     required Uint8List bytes,
@@ -613,7 +611,6 @@ class WebNovelChapterRejected implements Exception {
 /// 合规门关（iOS）时一律 null：快照会随备份恢复过去，开书不得因此联网取页。
 /// [pendingText] / [nextChapterTitle] 与开书补占位（[prepareWebNovelBookForReading]）
 /// 用同一套文案：取回末尾一章后在 spine 末尾续挂的新占位页用它们。
-@writesSyncKernelTable
 WebNovelChapterLoader? webNovelChapterLoaderFor({
   required EpubBookRow? row,
   required String extractDir,
@@ -1035,7 +1032,6 @@ typedef _PackagePatch = ({
 
 /// 开书前的准备（阅读器调用）：网页小说书补末尾「下一章」占位。失败只记日志、
 /// 不挡开书。返回更新后的书行（没改返回原行）。
-@writesSyncKernelTable
 Future<EpubBookRow?> prepareWebNovelBookForReading({
   required FushiDatabase database,
   required EpubBookRow? row,

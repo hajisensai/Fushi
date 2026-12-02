@@ -56,7 +56,6 @@ extension _ReaderChrome on _ReaderFushiPageState {
   /// `_replayingPageTurns` 防重入：本方法在 await 期间可能被另一个 content-ready
   /// 完成点再次调用（spreadReady / 兜底超时与 onRestoreComplete 并非互斥），两个
   /// 循环同时消费同一个队列会让意图乱序落到不同章上。
-  @writesSyncKernelTable
   Future<void> _replayPendingPageTurn() async {
     if (_replayingPageTurns) return;
     _replayingPageTurns = true;
@@ -71,7 +70,6 @@ extension _ReaderChrome on _ReaderFushiPageState {
     }
   }
 
-  @writesSyncKernelTable
   Future<void> _paginate(
     ReaderNavigationDirection direction, {
     int throttleMs = 0,
@@ -147,7 +145,6 @@ extension _ReaderChrome on _ReaderFushiPageState {
 
   /// 分页模式的一步翻页（闸门已过）：JS paginate + 进度刷新 + caret 重锚，翻不动
   /// 就跨章。卷页的提交 / 回落也只走这里。
-  @writesSyncKernelTable
   Future<void> _paginateStep(ReaderNavigationDirection direction) async {
     final InAppWebViewController? controller = _controller;
     if (controller == null) return;
@@ -1120,7 +1117,6 @@ extension _ReaderChrome on _ReaderFushiPageState {
     );
   }
 
-  @writesSyncKernelTable
   Future<void> _openGallery() async {
     final OpenedEpubBook? opened = _openedBook;
     if (opened == null) return;
@@ -1470,7 +1466,6 @@ extension _ReaderChrome on _ReaderFushiPageState {
   /// `innerHeight`。命中翻页区就翻页、夺回焦点并返回 true；未命中（模板关闭 / 点在中间 /
   /// 坐标缺失）返回 false，调用方照旧走工具栏分支。三种 view mode 共用 [_paginate]，含义见
   /// reader_tap_zones.dart；歌词覆盖层有自己的桥，不经这里。
-  @writesSyncKernelTable
   bool _turnPageByTapZone({
     required double? x,
     required double? y,
@@ -1503,7 +1498,6 @@ extension _ReaderChrome on _ReaderFushiPageState {
   /// 正文「空白单击」的唯一语义：JS 选词判空白回传的 `onTapEmpty`，以及「单击查词」
   /// 关闭时落到正文上的 `onTap`（GitHub #3088：关掉单击查词后点正文就是点空白，不能被
   /// 吞掉）。坐标与视口尺寸缺省 ⇒ 不参与点击翻页区域模板（标题行单击）。
-  @writesSyncKernelTable
   void _handleReaderBlankTap({
     double? x,
     double? y,
@@ -1547,7 +1541,6 @@ extension _ReaderChrome on _ReaderFushiPageState {
     _focusOwnership.reclaim(FocusReclaimCause.gesture);
   }
 
-  @writesSyncKernelTable
   void _handleVnBlankTap() {
     if (_lyricsMode) return;
     // 与 onTapEmpty 同语义：有可见查词弹窗时，本次点击只清弹窗栈（BUG-072 续播 /
@@ -1761,7 +1754,6 @@ extension _ReaderChrome on _ReaderFushiPageState {
   // now always false, which the `gesture` branch of [_canOwnReaderFocus] relies
   // on. The audiobook bar passes a ValueKey so element identity survives the
   // play-bar ↔ settings-bar swap; the settings bar passes none (as before).
-  @writesSyncKernelTable
   Widget _wrapBottomChromeBar({Key? key, required Widget bar}) {
     return Positioned(
       key: key,
@@ -1811,7 +1803,6 @@ extension _ReaderChrome on _ReaderFushiPageState {
     );
   }
 
-  @writesSyncKernelTable
   Widget _buildBottomChrome() {
     // 底栏可见性只取决于用户意图（_showChrome）和「首次冷加载是否完成」
     // （_hasEverLoaded，只置 true、从不复位），不再耦合每次切章都会翻转的
@@ -1882,7 +1873,6 @@ extension _ReaderChrome on _ReaderFushiPageState {
 
   /// 「更多」溢出菜单里的动作（布局的 overflow 槽，减去被提到常驻位的模式键）。
   /// 两种顶栏都只从这里取，不各自拼接。
-  @writesSyncKernelTable
   List<ReaderHeaderAction> _overflowControlActions() => <ReaderHeaderAction>[
     for (final ReaderControlItem item in _renderableControlsIn(
       ReaderControlSlot.overflow,
@@ -1915,7 +1905,6 @@ extension _ReaderChrome on _ReaderFushiPageState {
   );
 
   /// 把一串按钮按 [_readerControlGroup] 切成相邻同组的若干组。
-  @writesSyncKernelTable
   List<List<FushiToolbarItem>> _groupedToolbarItems(
     Iterable<ReaderControlItem> items,
   ) {
@@ -2017,7 +2006,6 @@ extension _ReaderChrome on _ReaderFushiPageState {
 
   /// 一颗按钮的动作描述（图标按运行态、文案带快捷键、pinned 决定窄窗是否折进 ⋮）。
   /// 布局只决定它在哪个槽；这里是「按下去干什么」的唯一真相源。
-  @writesSyncKernelTable
   ReaderHeaderAction _readerControlAction(ReaderControlItem item) {
     final bool lyrics = _lyricsMode;
     switch (item) {
@@ -2270,7 +2258,6 @@ extension _ReaderChrome on _ReaderFushiPageState {
     _rebuild(() {});
   }
 
-  @writesSyncKernelTable
   List<ReaderHeaderAction> _readerControlActionsIn(ReaderControlSlot slot) =>
       <ReaderHeaderAction>[
         for (final ReaderControlItem item in _renderableControlsIn(slot))
@@ -2290,7 +2277,6 @@ extension _ReaderChrome on _ReaderFushiPageState {
 
   /// 底栏三槽（左 / 中 / 右）排成一行：`[左…] Spacer [中…] Spacer [右…]`；
   /// 中槽为空时只剩左右两端。
-  @writesSyncKernelTable
   List<Widget> _bottomSlotButtons() {
     final List<ReaderHeaderAction> left = _readerControlActionsIn(
       ReaderControlSlot.bottomLeft,
@@ -2310,7 +2296,6 @@ extension _ReaderChrome on _ReaderFushiPageState {
     ];
   }
 
-  @writesSyncKernelTable
   Widget _buildAudiobookBar() {
     final AudiobookPlayerController ctrl = _audiobookController!;
     return ListenableBuilder(
@@ -2344,7 +2329,6 @@ extension _ReaderChrome on _ReaderFushiPageState {
     );
   }
 
-  @writesSyncKernelTable
   Widget? _buildAudiobookBarTrailing() {
     // 2026-10 体验优化：播放条自带 上一句 / 播放暂停 / 下一句 / 跟随 四颗键，
     // 底栏槽位里同语义的传输键再并进来就是同一行两份（窄屏还会挤爆）。这里滤掉
@@ -2416,7 +2400,6 @@ extension _ReaderChrome on _ReaderFushiPageState {
     };
   }
 
-  @writesSyncKernelTable
   Widget _buildReaderFloatingBallScene() {
     return FloatingBallScene(
       scope: FloatingBallScope.reader,
@@ -2529,7 +2512,6 @@ extension _ReaderChrome on _ReaderFushiPageState {
   /// 底栏（无有声书播放条时）：只在用户把按钮拖进底栏槽位后才出现，内容全部
   /// 来自 [ReaderControlLayout]（默认布局底栏为空，职能都在顶部工具栏）。
   /// 「反转底栏」（reverseReaderBottomBar）仍是整体镜像。
-  @writesSyncKernelTable
   Widget _buildSettingsBar() {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
     final bool reversed = appModel.reverseReaderBottomBar;
@@ -2561,7 +2543,6 @@ extension _ReaderChrome on _ReaderFushiPageState {
     return _book!.chapterIndexForHref(href);
   }
 
-  @writesSyncKernelTable
   Future<void> _showAppearanceSheet({
     String? initialSubPage,
     String? initialSettingsTab,
@@ -2597,7 +2578,6 @@ extension _ReaderChrome on _ReaderFushiPageState {
   /// 「进度跳转」键 → 「按字数跳转」所在的搜索页）。只作用于本次会话里**第一次**
   /// 构建的导航内容——用户随后在面板间切走再切回导航时按普通导航打开。面板已开着
   /// 时只切种类，不改已建好的导航内容。
-  @writesSyncKernelTable
   Future<void> _openReaderPanel(
     String kind, {
     String? initialSettingsTab,
@@ -2758,7 +2738,6 @@ extension _ReaderChrome on _ReaderFushiPageState {
   ///
   /// [navLanding] 在构建导航内容时问一次「这次直达哪一页」（一次性，见
   /// [_openReaderPanel] 的 navLanding）。
-  @writesSyncKernelTable
   Widget _buildReaderPanelContent(
     String kind, {
     required List<FavoriteSentence> favorites,
@@ -2870,7 +2849,6 @@ extension _ReaderChrome on _ReaderFushiPageState {
 
   /// 组装书内快捷设置面板（居中对话框 / 移动端 sheet / 桌面端右侧抽屉共用同一份
   /// 回调接线，只有 [presentation] 不同）。
-  @writesSyncKernelTable
   Widget _buildQuickSettingsSheet({
     required List<FavoriteSentence> favorites,
     required FavoriteSentenceRepository favRepo,
@@ -3082,7 +3060,6 @@ extension _ReaderChrome on _ReaderFushiPageState {
   /// 歌词模式导航侧板「搜索」页的接线：被搜的是歌词层同一来源的 cue（整书 cue；
   /// 没有整书 cue 的书用当前章 cue，与 [LyricsCueWindow.select] 同一取舍）。cue
   /// 文本只在第一次搜索时抽出一次，搜索本身在后台 isolate 跑。
-  @writesSyncKernelTable
   ReaderLyricsCueSearch? _lyricsCueSearch() {
     final AudiobookPlayerController? controller = _audiobookController;
     if (controller == null) return null;
@@ -3118,7 +3095,6 @@ extension _ReaderChrome on _ReaderFushiPageState {
   /// playCueAndContinue]，暂停态也跳并开播），再强制把歌词层滚到这一句居中——
   /// 「跟随音频」关着时 cue 推进不滚，不强制就停在原处；目标在已载窗口外时
   /// [_syncLyricsOverlayCue] 会以它为中心重开窗口。
-  @writesSyncKernelTable
   Future<void> _jumpToLyricsCue(AudioCue cue) async {
     final AudiobookPlayerController? controller = _audiobookController;
     if (controller == null || !_lyricsMode) return;
@@ -3159,7 +3135,6 @@ extension _ReaderChrome on _ReaderFushiPageState {
     );
   }
 
-  @writesSyncKernelTable
   ReaderTocVolumeSwitch? _tocVolumeSwitch() {
     final ReaderVolumeContext? ctx = _volumeContext;
     if (ctx == null) return null;
@@ -3172,7 +3147,6 @@ extension _ReaderChrome on _ReaderFushiPageState {
     );
   }
 
-  @writesSyncKernelTable
   ReaderGalleryVolumeSwitch? _galleryVolumeSwitch(BuildContext routeContext) {
     final ReaderVolumeContext? ctx = _volumeContext;
     if (ctx == null) return null;
@@ -3219,7 +3193,6 @@ extension _ReaderChrome on _ReaderFushiPageState {
   /// [chapterIndex] null = 按该卷保存位置打开；非 null = 落到该章章首（Bookmark
   /// 无章内锚，跨卷只能到章首）。调用方须先 pop 自己的面板 / 画廊路由，让阅读器
   /// 路由回到栈顶。与返回键共用 [_popInProgress] 单飞门（只上不下：跑完本页就没了）。
-  @writesSyncKernelTable
   Future<void> _switchToVolume(int volume, {int? chapterIndex}) async {
     final ReaderVolumeContext? ctx = _volumeContext;
     if (ctx == null || volume == ctx.currentIndex || !mounted) return;
@@ -3371,7 +3344,6 @@ extension _ReaderChrome on _ReaderFushiPageState {
     );
   }
 
-  @writesSyncKernelTable
   Future<void> _reloadWithCurrentSettings() async {
     if (_controller == null) return;
     _sanitizedCssCache.clear();
@@ -3476,7 +3448,6 @@ extension _ReaderChrome on _ReaderFushiPageState {
     );
   }
 
-  @writesSyncKernelTable
   Widget _buildDesktopHeader() {
     if (_floatingToolbars) return _buildFloatingHeader();
     if (!_desktopChromeEnabled || !_bottomBarShouldPaint) {
@@ -3529,7 +3500,6 @@ extension _ReaderChrome on _ReaderFushiPageState {
   /// 纯指针面：整块 ExcludeFocus，不进焦点遍历池（TODO-700 不变式，快捷键 /
   /// 手柄照旧经注册表直达各动作）。BUG-1692：排在 WebView 之后绘制，自带
   /// RepaintBoundary。
-  @writesSyncKernelTable
   Widget _buildFloatingHeader() {
     if (!_desktopChromeEnabled || !_hasEverLoaded) {
       return const SizedBox.shrink();
@@ -3595,7 +3565,6 @@ extension _ReaderChrome on _ReaderFushiPageState {
   /// 坐在状态行带之上（状态行照常贴屏底，不并进胶囊），左右与底部留
   /// [kReaderFloatingBarMargin]。歌词覆盖层在场时不画（它自带全套播放控件）。
   /// 纯指针面（ExcludeFocus，TODO-700 不变式）；BUG-1692 自带 RepaintBoundary。
-  @writesSyncKernelTable
   Widget _buildFloatingBottomChrome() {
     if (!_hasEverLoaded) return const SizedBox.shrink();
     final AudiobookPlayerController? ctrl = _audiobookController;
@@ -3697,7 +3666,6 @@ extension _ReaderChrome on _ReaderFushiPageState {
   /// 正文不算阅读）。侧栏不遮正文、正文照常可读，故**不停表**——样稿要的就是一块
   /// 实时走的秒表加一颗暂停键（[_toggleStudyClockManualPause]，与状态行计时块
   /// 同一入口）。
-  @writesSyncKernelTable
   void _openReadingStatistics() {
     unawaited(_openReaderPanel(_kReaderPanelStatistics));
   }
@@ -3756,7 +3724,6 @@ extension _ReaderChrome on _ReaderFushiPageState {
 
   /// 有声书面板「对齐文件」：打开导入对话框并预填当前音频（对话框内可选文件 /
   /// 转录），关掉后按导入后的同一条路重载音频槽。
-  @writesSyncKernelTable
   Future<void> _openAlignmentImportDialog({
     String? initialAlignmentPath,
   }) async {
@@ -3791,7 +3758,6 @@ extension _ReaderChrome on _ReaderFushiPageState {
 
   /// 有声书面板「转录生成字幕」：对当前音频跑设备端 ASR，产物 SRT 作为对齐文件
   /// 预填进导入对话框由用户确认导入（与导入对话框里的转录入口同一条链路）。
-  @writesSyncKernelTable
   Future<void> _transcribeFromAudiobookPanel() async {
     final List<String>? audio = _audiobookController?.audiobook?.audioPaths;
     if (audio == null || audio.isEmpty) {
@@ -3857,7 +3823,6 @@ extension _ReaderChrome on _ReaderFushiPageState {
   ///
   /// 点状态行 = 点顶部进度 pill 的同义动作（悬浮态唤出 / 收起，挤压态切底栏）。
   /// 纯指针面，不进焦点遍历池（TODO-700 不变式）。
-  @writesSyncKernelTable
   Widget _buildStatusFooter() {
     // 读数并进底栏那块遮罩时由 [_wrapBottomChromeBar] 画（底部只有一块面、一行
     // 居中读数），这里不再单独铺一层，否则同一串读数上下两份。
@@ -3877,7 +3842,6 @@ extension _ReaderChrome on _ReaderFushiPageState {
   /// 读数行本体。屏底独立成行（[_buildStatusFooter]）与并进底栏遮罩最底部
   /// （[_wrapBottomChromeBar]，[_statusFooterInBottomBar]）两处共用同一份，
   /// 差别只有贴右 / 居中。
-  @writesSyncKernelTable
   Widget _buildStatusFooterRow({required bool centered}) => ReaderStatusFooter(
     key: const ValueKey<String>('fushi_status_footer'),
     bottomInset: _stableBottomInset,
@@ -3976,7 +3940,6 @@ extension _ReaderChrome on _ReaderFushiPageState {
       _progress.chapterCurrent(_readingChapter);
 
   /// 播放条右端的状态文字（与状态行同一套文案 / 同一读口），只在桌面端播放条可见时用。
-  @writesSyncKernelTable
   Widget _buildBarStatusText() => ReaderStatusInline(
     sessionTotals: _readingSessionTotals,
     currentChars: _progressCurrentChars,
@@ -4444,7 +4407,6 @@ extension _ReaderChrome on _ReaderFushiPageState {
 
   /// 导航抽屉「书内搜索」命中后的跳转（从 [_buildQuickSettingsSheet] 的内联闭包抽出；
   /// 歌词模式下不接线——歌词页里没有正文命中的落点，见 BUG-2596）。
-  @writesSyncKernelTable
   Future<void> _jumpToSearchResult(
     BookSearchResult result,
     String query,
@@ -4497,7 +4459,6 @@ extension _ReaderChrome on _ReaderFushiPageState {
 
   /// TODO-1308 问题②（BUG-696 根因①）：书内收藏面板跳转的唯一真实路径——quick
   /// settings sheet 的 onJumpToFavorite 与 debugJumpToFavorite 测试钩子都走这里。
-  @writesSyncKernelTable
   Future<void> _jumpToFavoriteSentence(FavoriteSentence fav) async {
     if (fav.sectionIndex == null) return;
     await _recordTextJumpDeparture(source: JumpSource.favorite);
@@ -4759,7 +4720,6 @@ extension _ReaderChrome on _ReaderFushiPageState {
   /// [_jumpToFavoriteSentence] 同一套前置：同章不经 `_beginNavigation`，跳走前那页在
   /// 这里 `leave()` 结算（BUG-2225）。歌词模式把音频定位到书签所在句，找不到句子时
   /// 退到该章首句（与跳章同一条路）。
-  @writesSyncKernelTable
   Future<void> _jumpToBookmark(Bookmark bookmark) async {
     final EpubBook? book = _book;
     if (book == null) return;

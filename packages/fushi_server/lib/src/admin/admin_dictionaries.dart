@@ -82,7 +82,6 @@ class AdminDictionaries {
   );
 
   /// 把词典端点登记进 admin 路由表。
-  @writesSyncKernelTable
   void register(AdminRouteTable t) {
     const AdminBody none = AdminBody.none;
     const AdminBody object = AdminBody.object;
@@ -166,7 +165,6 @@ class AdminDictionaries {
   /// `.fushidict` 不带词条数，两个 count 为 null；`dictionary` 是 [dictionaryEntry]）。
   /// 拒收：400 空文件 / 认不出的包，409 互联主机没在运行（引擎随它起停），413 超上传配额，415 扩展名
   /// 不收，422 原生导入器报错。
-  @writesSyncKernelTable
   Future<CtlReply> _import(shelf.Request request) async {
     final AdminDictionaryImportOutcome r;
     try {
@@ -328,7 +326,6 @@ class AdminDictionaries {
     return _json(await status());
   }
 
-  @writesSyncKernelTable
   Future<CtlReply> _delete(String name) async {
     if (await _row(name) == null) {
       return _err(404, 'no dictionary named "$name"');

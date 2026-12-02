@@ -203,7 +203,6 @@ class VideoScrapeCleanupService {
   static _RenameExclusiveDart? _renameExclusive;
 
   /// [mode] 默认连同生成文件一起删（此前唯一的行为）；只清记录时磁盘零改动。
-  @writesSyncKernelTable
   Future<VideoScrapeCleanupResult> clearAll({
     VideoScrapeCleanupMode mode =
         VideoScrapeCleanupMode.recordsAndGeneratedFiles,
@@ -235,7 +234,6 @@ class VideoScrapeCleanupService {
     }
   }
 
-  @writesSyncKernelTable
   Future<_VideoScrapeCleanupTransactionResult> _clearAllExclusive(
     VideoScrapeCleanupMode mode,
   ) async {

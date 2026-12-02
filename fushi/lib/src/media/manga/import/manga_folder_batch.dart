@@ -166,7 +166,6 @@ class MangaBatchImportReport {
 /// 重复策略固定 [DuplicatePolicy.skip]：批量路径不该弹 20 次询问框（术语表里
 /// 批量后台就是 skip），已在库的卷跳过并计数，重跑同一个文件夹因此是幂等的。
 ///
-@writesSyncKernelTable
 Future<MangaBatchImportReport> importMangaBatchFolder({
   required FushiDatabase db,
   required String path,
@@ -191,7 +190,6 @@ Future<MangaBatchImportReport> importMangaBatchFolder({
 /// 目录 = 展开成其中每一卷。
 ///
 /// 载体判定见 [_resolveBatchCarrier]：`.epub` 不预定性，交给导入阶段自己判。
-@writesSyncKernelTable
 Future<MangaBatchImportReport> importMangaBatchPaths({
   required FushiDatabase db,
   required List<String> paths,
@@ -242,7 +240,6 @@ Future<MangaBatchImportReport> importMangaBatchPaths({
 /// 视图、操作目录（`ctl_library_import`）进来的批量，书架页不一定在，本机作为互联
 /// host / 合集云同步源时对端拿到的归属也来自这里。归组幂等，已在合集里的卷、用户
 /// 删过 / 移出过的不动；规则判不出卷号的再交自动 AI 排序（与书架页同一个门）。
-@writesSyncKernelTable
 Future<void> _groupImportedSeries(FushiDatabase db) async {
   final BookSeriesGroupSummary grouped = await BookSeriesGrouper(db).groupAll();
   scheduleAutomaticCollectionAiOrder(
@@ -254,7 +251,6 @@ Future<void> _groupImportedSeries(FushiDatabase db) async {
   );
 }
 
-@writesSyncKernelTable
 Future<MangaBatchVolumeResult> _importOneVolume({
   required FushiDatabase db,
   required String volumePath,

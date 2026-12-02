@@ -65,7 +65,6 @@ CtlFailure ttsMangaPackageFailure(MangaAudioPackageException e) {
   return CtlFailure(status, 'manga_package_${e.code}', '${e.message}$details');
 }
 
-@writesSyncKernelTable
 List<CtlRoute> buildTtsPackageCtlRoutes(TtsCtlDeps deps) {
   final _PackageHandlers h = _PackageHandlers(deps);
   final OpGate manga = ttsMangaGate(deps);
@@ -267,7 +266,6 @@ class _PackageHandlers {
 
   /// 导入：`file` 包的绝对路径；`dryRun` 只出计划；`asNew` 冲突卷作为新卷导入；
   /// `confirm` 同意替换本机已有的演出稿 / 成品；`wait` 等导入结束。
-  @writesSyncKernelTable
   Future<Object?> importPackage(CtlCall call) async {
     final String file = _absolutePath(call, 'file');
     final bool dryRun = call.optBool('dryRun') ?? false;

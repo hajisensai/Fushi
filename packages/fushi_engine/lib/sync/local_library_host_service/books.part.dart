@@ -53,7 +53,6 @@ final class LocalBookLibraryHost extends _LibraryHostModule
   /// [RemoteBookInfo.hasContent] 为 true 当且仅当该书存在可导出的 EPUB 根目录；
   /// PDF 书的原件在盘上时标 [RemoteBookInfo.hasPdfContent]（反馈 Jq1_ujHa4t）。
   @override
-  @writesSyncKernelTable
   Future<List<RemoteBookInfo>> listBooks() async {
     // BUG-3441：分卷按系列归组以前只在书架页打开时跑——host 没开过书架（或是无头
     // 服务端）时清单里 3、4 卷的 collection 恒为 null，client 收不到归属、只能摆散卡，
@@ -420,7 +419,6 @@ final class LocalBookLibraryHost extends _LibraryHostModule
   /// 从 host 书库删除书名为 [title] 的书（DB 行 + 磁盘目录）。
   /// [title] 含路径穿越字符时抛 [ArgumentError]。
   @override
-  @writesSyncKernelTable
   Future<void> deleteBook(String title) async {
     _assertSafeName(title);
     await _runExclusive(() async {

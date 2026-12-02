@@ -398,7 +398,6 @@ class HeadlessHost {
   final StreamController<PendingPairing?> pairingEvents =
       StreamController<PendingPairing?>.broadcast();
 
-  @writesSyncKernelTable
   Future<void> start() async {
     if (_server != null) return;
     await paths.ensureLayout();
@@ -1073,7 +1072,6 @@ class HeadlessHost {
   );
 
   /// 互联推送与 WebUI 共用的那一个库服务实例：删词典等改动都经它的库锁与引擎重载。
-  @writesSyncKernelTable
   late final LocalLibraryHostService libraryService = buildLibraryService();
 
   /// 在库互斥锁里跑 [body]，与互联推送的导入 / 删除串行（WebUI 改词典用）。
@@ -1082,7 +1080,6 @@ class HeadlessHost {
 
   /// 互联 host 的库服务装配（[start] 用；测试也直接拿它挂到自建的 TLS
   /// [FushiSyncServer] 上驱动端点，免得起整套下载 / ASR / 局域网广播）。
-  @writesSyncKernelTable
   LocalLibraryHostService buildLibraryService() => LocalLibraryHostService(
     database: () => db,
     dictionaryResourceRoot: paths.dictionaryResources,

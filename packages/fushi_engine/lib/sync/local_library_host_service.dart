@@ -565,7 +565,6 @@ final class LocalLibraryHostService implements FushiLibraryHostService {
       dictionaries.deleteDictionary(name);
 
   @override
-  @writesSyncKernelTable
   Future<List<RemoteBookInfo>> listBooks() => books.listBooks();
 
   @override
@@ -583,7 +582,6 @@ final class LocalLibraryHostService implements FushiLibraryHostService {
   );
 
   @override
-  @writesSyncKernelTable
   Future<void> deleteBook(String title) => books.deleteBook(title);
 
   @override
@@ -624,12 +622,10 @@ final class LocalLibraryHostService implements FushiLibraryHostService {
       audiobooks.audiobookExists(bookKey);
 
   @override
-  @writesSyncKernelTable
   Future<void> importAudiobook(File packageFile, {String? bookKeyOverride}) =>
       audiobooks.importAudiobook(packageFile, bookKeyOverride: bookKeyOverride);
 
   @override
-  @writesSyncKernelTable
   Future<void> deleteAudiobook(String bookKey) =>
       audiobooks.deleteAudiobook(bookKey);
 
@@ -653,7 +649,6 @@ final class LocalLibraryHostService implements FushiLibraryHostService {
       videos.videoExists(id, episodeIndex: episodeIndex);
 
   @override
-  @writesSyncKernelTable
   Future<void> importVideo(
     File videoFile, {
     required String id,
@@ -747,7 +742,6 @@ final class LocalLibraryHostService implements FushiLibraryHostService {
       syncState.getCollectionManifest();
 
   @override
-  @writesSyncKernelTable
   Future<CollectionManifest> mergeCollectionManifest(
     CollectionManifest incoming,
   ) => syncState.mergeCollectionManifest(incoming);

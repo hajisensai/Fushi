@@ -789,7 +789,6 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage> {
     ),
   );
 
-  @writesSyncKernelTable
   Future<void> _addFolder() async {
     final String? path = await pickRealDirectoryPath(
       context: context,
@@ -821,7 +820,6 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage> {
   /// 「从本地添加 › 音频文件…」：指名的几个音频 / MV 交给音乐库（已被音乐来源覆盖的
   /// 重扫那个来源，其余「仅此一次」导入）。收的格式与音乐来源扫描一致：纯音频 + 视频
   /// 容器（MV，拍板台 left3568）。
-  @writesSyncKernelTable
   Future<void> _addAudioFiles() async {
     final List<String> paths = await pickRealFilePaths(
       context: context,
@@ -843,7 +841,6 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage> {
   }
 
   /// 曲目文件交给音乐库并报结果（选文件与拖放共用）。
-  @writesSyncKernelTable
   Future<void> _importMusicFiles(List<String> paths) async {
     final MusicAudioIntakeResult result = await MusicAudioIntake(
       _app.database,
@@ -861,7 +858,6 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage> {
   /// 拖进音乐页（曲库各分区与导入视图同一个处理，拍板台 left3568）：目录登记成音乐来源
   /// 并扫描，曲目文件（纯音频 + MV 视频容器）导入曲库，其余给「本页收什么」的提示
   /// （[planMusicDrop]）。扫描进行中不再叠一轮。
-  @writesSyncKernelTable
   Future<void> _handleMusicDrop(List<String> paths, Offset _) async {
     if (_scanning) {
       FushiToast.show(msg: t.music_drop_busy, severity: ToastSeverity.info);
@@ -921,7 +917,6 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage> {
 
   /// 顶栏动作：搜索 · 视图平铺，来源与重扫在本页自己的「⋯」里；整组放不下时
   /// 再由 [FushiShellHeaderActions] 从尾部往前收。
-  @writesSyncKernelTable
   void _claimHeaderActions() {
     final bool idle = !_scanning;
     // 当前分区的「色块 / 列表」切换键（推荐 / 作品 / 墨水屏没有）。
@@ -1012,7 +1007,6 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage> {
   }
 
   /// 「导入」视图：方式块动作就是原导入菜单那批函数（扫描中标记 / 重读都在这里）。
-  @writesSyncKernelTable
   Widget _buildImportView() => MusicImportView(
     key: const ValueKey<String>('music-import-view'),
     sourcesKey: _sourcesKey,
@@ -1153,7 +1147,6 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage> {
     );
   }
 
-  @writesSyncKernelTable
   Future<void> _rescan() async {
     setState(() => _scanning = true);
     try {
@@ -1273,7 +1266,6 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage> {
   }
 
   @override
-  @writesSyncKernelTable
   Widget build(BuildContext context) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
     final MusicLibrarySnapshot? snap = _snapshot;

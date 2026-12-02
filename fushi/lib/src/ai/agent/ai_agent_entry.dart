@@ -14,7 +14,6 @@ import 'package:fushi/src/floating_ball/floating_ball_scene.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/module_registry.dart' show isAiModuleEnabled;
 import 'package:fushi/src/pages/implementations/ai_agent_page.dart';
-import 'package:fushi_core/fushi_core.dart';
 import 'package:material_ui/material_ui.dart';
 
 /// 全局快捷键「呼出 AI 助手」的执行面（`main.dart` 装配进
@@ -25,7 +24,6 @@ import 'package:material_ui/material_ui.dart';
 /// - 浮层 / 整页已经开着 → true 但不再开第二层（焦点在输入框里按 Ctrl+J 也会冒泡
 ///   到 app 根）；
 /// - 导航还没起来 → false。
-@writesSyncKernelTable
 bool openAiAgentFromShortcut(AppModel appModel) {
   if (!isAiModuleEnabled(appModel.moduleVisibility)) return false;
   if (AiAgentConversation.openCount > 0) return true;

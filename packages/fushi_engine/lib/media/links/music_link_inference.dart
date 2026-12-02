@@ -509,7 +509,6 @@ class MusicLinkBatchResult {
 /// 全库批量推断音乐关系并落库（§5.2 门槛，经 [applyMediaLinkCandidates]）：声纹命中
 /// 直接生效，标题 + 关键词按 [trigger] 与 AI 结论生效 / 建议 / 丢弃。用户确认过的、
 /// 否决过（墓碑）的一对不碰。返回逐条写入清单，[revertMusicLinkBatch] 整批撤销。
-@writesSyncKernelTable
 Future<MusicLinkBatchResult> inferMusicMediaLinks({
   required FushiDatabase db,
   required MusicLinkLibrary music,
@@ -546,7 +545,6 @@ Future<MusicLinkBatchResult> inferMusicMediaLinks({
 /// 整批撤销 [inferMusicMediaLinks] 的写入：生效的退回写入前的行
 /// （`revertAiMediaLink`），建议直接删（`discardMediaLinkSuggestion`）。之后已被
 /// 用户确认 / 否决的不覆盖。返回实际撤回的条数。
-@writesSyncKernelTable
 Future<int> revertMusicLinkBatch(
   FushiDatabase db,
   MusicLinkBatchResult batch,

@@ -140,7 +140,6 @@ class AppTtsRenderRunner implements TtsRenderRunner {
   final AudioProductionHost appModel;
 
   @override
-  @writesSyncKernelTable
   Future<({bool verified, List<TtsRenderFlag> flags})> run(
     TtsRenderJob job, {
     required TtsRenderProgress onProgress,
@@ -251,7 +250,6 @@ class AppTtsRenderRunner implements TtsRenderRunner {
 
   /// 引擎实例建好之后的整段流程（调用方兜底释放 [providers]；合成一结束这里就先
   /// 释放）。
-  @writesSyncKernelTable
   Future<({bool verified, List<TtsRenderFlag> flags})> _runWithProviders({
     required TtsRenderJob job,
     required ({EpubBookRow row, EpubBook book}) loaded,
@@ -1013,7 +1011,6 @@ class AppTtsRenderRunner implements TtsRenderRunner {
     return done.srtPath;
   }
 
-  @writesSyncKernelTable
   Future<void> _import({
     required TtsRenderJob job,
     required List<TtsRenderChapter> chapters,

@@ -968,7 +968,6 @@ mixin _FushiDbStatistics
   /// 该游戏全部 Profile 的会话行（`game_title`），游戏行没了统计页仍有名字可显示。
   /// [sessionTitle] 是调用方握着的当前显示名（含用户改名 / 刮削名覆盖层）；为空
   /// 时回落 `galgames.name`（exe 推导的本地默认名）。
-  @writesSyncKernelTable
   Future<int> deleteGalgame(String id, {String? sessionTitle}) =>
       transaction(() async {
         final String? fallback = (sessionTitle == null || sessionTitle.isEmpty)

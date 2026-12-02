@@ -1,6 +1,5 @@
 import 'package:fushi/src/ops/op_gates.dart';
 import 'package:fushi_cli/fushi_cli.dart';
-import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart' show JapaneseLanguage;
 import 'package:fushi_engine/media/video/video_book_repository.dart';
 import 'package:fushi_engine/media/video/youtube_source_resolver.dart';
@@ -30,7 +29,6 @@ import 'package:fushi/src/ops/op_describe_kit.dart';
 ///
 /// CLI 侧是 `fushi_cli url probe / import`
 /// （`packages/fushi_cli/lib/src/commands/url_import_commands.dart`）。
-@writesSyncKernelTable
 List<FushiOp> buildUrlImportOps(OpDescribeKit kit) => buildUrlImportOpsFor(
   kit: kit,
   importer: () => StreamVideoUrlImporter(
@@ -66,7 +64,6 @@ class UrlImportYoutubeProbe {
 /// 参数（必填、http(s)、类型、未知参数）在进实现之前由 [OpArgs.parse] 按
 /// [UrlImportOps] 的声明校验完，这里不再手写——参数错误的 400 先于下面的模块门 /
 /// 只读门。[kit] 只给撤销用（删条目还在旧路径的 library 域上）。
-@writesSyncKernelTable
 List<FushiOp> buildUrlImportOpsFor({
   required OpDescribeKit kit,
   required StreamVideoUrlImporter Function() importer,

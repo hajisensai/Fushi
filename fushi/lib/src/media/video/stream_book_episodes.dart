@@ -168,7 +168,6 @@ String? _scrapedEpisodeName(VideoScrapeMetaRow? meta, String? workTitle) {
 
 /// 把 [episode] 落成书（已有就原样用）并返回它的 bookUid；落不了（不是可落书的网页地址、
 /// 写库失败）返回 null。YouTube 新落的书顺带补真名 / 封面（尽力而为，不挡换集）。
-@writesSyncKernelTable
 Future<String?> ensureStreamBookEpisode(
   VideoBookRepository repo,
   StreamBookEpisode episode,

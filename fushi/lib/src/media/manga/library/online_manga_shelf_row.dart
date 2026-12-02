@@ -73,7 +73,6 @@ String onlineMangaChaptersJson(List<OnlineMangaChapter> chapters) =>
 ///
 /// [uid] 空串 = 新生成（重新入库时侧车里有就原样还原，卡片来源靠它重新连上）；
 /// [sourceMetadata] null = `entry.encode()`（重新入库传侧车里的原文）。
-@writesSyncKernelTable
 Future<EpubBookRow> insertOnlineMangaShelfRow(
   FushiDatabase database, {
   required OnlineMangaLibraryEntry entry,
@@ -130,7 +129,6 @@ Future<void> clearOnlineMangaPeerDeletionTombstone(
 }
 
 /// 互联漫画：按描述符里带的远端合集成员关系，把本机行认领进对应合集。
-@writesSyncKernelTable
 Future<void> adoptOnlineMangaRemoteCollection(
   FushiDatabase database,
   OnlineMangaLibraryEntry entry,

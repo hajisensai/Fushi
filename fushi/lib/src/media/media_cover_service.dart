@@ -162,7 +162,6 @@ class MediaCoverService {
   /// + [VideoCoverMutationGate]（封面写互斥），与
   /// `video_source_scrape_coordinator` 写同一路径时不打架。
   /// [collectionCoversDirectory] 是测试接缝。
-  @writesSyncKernelTable
   static Future<String> applyCollectionCover({
     required FushiDatabase database,
     required int collectionId,

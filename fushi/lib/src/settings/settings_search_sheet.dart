@@ -1,4 +1,3 @@
-import 'package:fushi_core/fushi_core.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/pages/base_page.dart';
@@ -131,7 +130,6 @@ class _SettingsSearchPageState extends BasePageState<SettingsSearchPage>
   }
 
   @override
-  @writesSyncKernelTable
   Widget build(BuildContext context) {
     final SettingsContext settingsContext = createSettingsContext(
       appModel: appModel,

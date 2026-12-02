@@ -929,7 +929,6 @@ class _AppleMusicSongRow extends ConsumerWidget {
   final bool separator;
 
   @override
-  @writesSyncKernelTable
   Widget build(BuildContext context, WidgetRef ref) {
     final MusicPluginTrack track = tracks[index];
     final MusicItemMenu? menu = musicPluginTrackMenu(
@@ -1435,7 +1434,6 @@ class _AppleMusicSectionTracksPage extends ConsumerWidget {
   final MusicPluginHomeSection section;
 
   @override
-  @writesSyncKernelTable
   Widget build(BuildContext context, WidgetRef ref) {
     final List<Object> items = section.items
         .whereType<MusicPluginTrack>()

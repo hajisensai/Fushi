@@ -108,7 +108,6 @@ class DownloadRootMigrator {
   }
 
   /// 把 [oldRoot] 下的各个域搬到 [newRoot]。[busyReason] 非空就拒绝（不动任何东西）。
-  @writesSyncKernelTable
   Future<DownloadRootMoveReport> move({
     required String oldRoot,
     required String newRoot,

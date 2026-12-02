@@ -29,7 +29,6 @@ const int _kAppleSrsHeatmapWeeksNarrow = 16;
 const double _kAppleSrsCardMinWidth = 300;
 
 extension _AppleSrsHome on _SrsDeckListPageState {
-  @writesSyncKernelTable
   Widget _buildAppleHome(
     BuildContext context,
     AsyncValue<SrsDeckListData?> data,
@@ -88,7 +87,6 @@ extension _AppleSrsHome on _SrsDeckListPageState {
   /// 页头平铺动作（拍板点 2）：有冲突时「同步冲突」带红点提到栏上（优先级最高，最后才收），
   /// ＋ 添加笔记、🔍 浏览，最后是恒在的分节「⋯」。iOS 档最多平铺 3 颗由收纳判据
   /// （[fushiHeaderMinCollapsed]）负责。
-  @writesSyncKernelTable
   List<Widget> _appleBarActions(int conflicts) => <Widget>[
     if (conflicts > 0)
       FushiIconButton(
@@ -121,7 +119,6 @@ extension _AppleSrsHome on _SrsDeckListPageState {
   ];
 
   /// 「⋯」三节：牌组 / 同步 / 数据。
-  @writesSyncKernelTable
   List<FushiHeaderMoreEntry> _appleMoreEntries(int conflicts) {
     final String decks = t.srs_home_decks_header;
     final String sync = t.srs_home_menu_sync;
@@ -187,7 +184,6 @@ extension _AppleSrsHome on _SrsDeckListPageState {
     ];
   }
 
-  @writesSyncKernelTable
   Widget _appleMasthead(
     BuildContext context,
     int conflicts,

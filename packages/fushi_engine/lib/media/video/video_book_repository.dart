@@ -224,7 +224,6 @@ class VideoBookRepository {
   /// 按标签名重建视频书标签映射（TODO-1165 跨设备下载后恢复标签）。标签是每设备
   /// 本地数据，只能按名传递：逐名 [FushiDatabase.getOrCreateTagByName] 归一到本机
   /// tag id，再 [FushiDatabase.addTagToVideoBook]（insertOrIgnore 幂等）。只增不删。
-  @writesSyncKernelTable
   Future<void> applyTagNamesToVideoBook(
     String bookUid,
     List<String> tagNames,
@@ -238,7 +237,6 @@ class VideoBookRepository {
 
   /// tags 稳健档 LWW：把远端标签快照（名→加入戳 + 移除墓碑）合并进视频 [bookUid]。
   /// 删除/改名跨端传播、防复活（见 [FushiDatabase.mergeRemoteVideoTags]）。
-  @writesSyncKernelTable
   Future<void> mergeRemoteVideoTags(
     String bookUid, {
     required Map<String, int> remoteAddedAt,
@@ -252,7 +250,6 @@ class VideoBookRepository {
   /// Deterministically repairs the episode order of a collection populated by
   /// independent automatic download jobs. Manual playlist imports deliberately
   /// keep their authored order; only the download pipeline calls this method.
-  @writesSyncKernelTable
   Future<void> reorderDownloadedCollectionEpisodes(int collectionId) async {
     final List<MediaCollectionItemRow> items = await _db.getCollectionItems(
       collectionId,
@@ -392,7 +389,6 @@ class VideoBookRepository {
 
   /// 统一合集：写合集**自有**封面绝对路径（`MediaCollections.coverPath`）。
   /// 作品级竖版海报的唯一归宿（用户 2026-08-02）。
-  @writesSyncKernelTable
   Future<void> updateMediaCollectionCoverPath(int id, String? coverPath) =>
       VideoCoverMutationGate.runExclusive(
         () => _db.updateMediaCollectionCoverPath(id, coverPath),
@@ -569,7 +565,6 @@ class VideoBookRepository {
   /// - 该种子任务行的 `observed_save_path`（后端坐标）：移动后换成新保存位置；
   /// - 改名文件的 `current_relative_path`：换成新的种子内相对路径。
   /// 后两者不跟，任务删除 / 打开位置会把新相对路径拼回旧目录，指向不存在的文件。
-  @writesSyncKernelTable
   Future<int> applyDownloadRelocation(DownloadRelocation relocation) {
     final int? renamedIndex = relocation.renamedFileIndex;
     final String? renamedPath = relocation.renamedRelativePath?.trim();
@@ -618,7 +613,6 @@ class VideoBookRepository {
   /// [torrentRenames] 是下载后端里同步改名的文件：按 (种子, 文件下标) 改任务文件
   /// 行的 `current_relative_path`；[relocatedInfoHash] + [newBackendSavePath] 是
   /// 整个种子换了保存位置（后端坐标），改任务行的 `observed_save_path`。
-  @writesSyncKernelTable
   Future<int> applyMediaFileMoves({
     required MovedMediaFiles moved,
     Iterable<TorrentFileRenameRecord> torrentRenames =
@@ -949,7 +943,6 @@ class VideoBookRepository {
   ///
   /// 互联 LWW 盖戳（播放偏好同步泛化批）：与 [updateCollectionSubtitleDelayMs]
   /// 同纪律，把值 + now 镜像进每个视频成员的 `video_remote_audio_track_` 键对。
-  @writesSyncKernelTable
   Future<void> updateCollectionAudioTrackId(
     int collectionId,
     String? audioTrackId,
@@ -991,7 +984,6 @@ class VideoBookRepository {
   /// 的系列级调轴（col 无戳恒 0）对那台设备永远传不出去。null（清除）只清系列级
   /// 列、不动 prefs（清除语义 = 回退 per-book，成员 prefs 里的历史带戳值仍是
   /// 「最后一次实际调轴」的事实）。
-  @writesSyncKernelTable
   Future<void> updateCollectionSubtitleDelayMs(
     int collectionId,
     int? delayMs,
@@ -1019,7 +1011,6 @@ class VideoBookRepository {
   ///
   /// 互联 LWW 盖戳（播放偏好同步泛化批）：非 null 值镜像进全体视频成员键对；
   /// null（清除回跟随）同样是带戳写（值空 + at=now），清除也跨设备收敛。
-  @writesSyncKernelTable
   Future<void> updateCollectionSecondarySubtitleDelayMs(
     int collectionId,
     int? delayMs,
@@ -1070,7 +1061,6 @@ class VideoBookRepository {
   /// 删，不全库 sweep，BUG-276）。
   /// [scope]：[DeleteScope.syncEverywhere] 记一条 sync 删除墓碑供同步传播；
   /// [DeleteScope.keepLocalOnly]（默认，含消费远端删除标记路径）只删本机不回写墓碑。
-  @writesSyncKernelTable
   Future<void> deleteVideoBook(
     String bookUid, {
     DeleteScope scope = DeleteScope.keepLocalOnly,
@@ -1090,7 +1080,6 @@ class VideoBookRepository {
   /// [removeFromCollections] = false 只给「删掉从配对设备下载来的本机副本」用：
   /// 那一集仍在对端、合集成员行的 entryKey 就是对端 id，成员行留着，合集详情页
   /// 下次解析时它退回成远端集（可再流播 / 再下载），合集也不会因此被清空自删。
-  @writesSyncKernelTable
   Future<List<VideoBookRow>> deleteVideoBooks(
     Iterable<String> bookUids, {
     DeleteScope scope = DeleteScope.keepLocalOnly,
@@ -1131,7 +1120,6 @@ class VideoBookRepository {
   /// The DB row is read first so cleanup can use the deleted row's `coverPath`,
   /// `subtitleSource`, and `videoPath` after the row is gone. File cleanup and
   /// DB compaction are best-effort and run outside the delete transaction.
-  @writesSyncKernelTable
   Future<bool> deleteVideoBookAndReclaimAssets(
     String bookUid, {
     DeleteScope scope = DeleteScope.keepLocalOnly,
@@ -1174,7 +1162,6 @@ class VideoBookRepository {
   ///
   /// [keepLocalFiles]：调用方确认已转交给别的库的原始文件，与幸存行引用的文件同等
   /// 进删除护栏（含 iOS 选择器副本的强制回收）。
-  @writesSyncKernelTable
   Future<int> deleteVideoBooksAndReclaimAssets(
     Iterable<String> bookUids, {
     DeleteScope scope = DeleteScope.keepLocalOnly,
@@ -1206,7 +1193,6 @@ class VideoBookRepository {
     ).whenComplete(lease.release);
   }
 
-  @writesSyncKernelTable
   Future<int> _deleteVideoBooksAndReclaimAssetsUnlocked(
     Iterable<String> bookUids, {
     required DeleteScope scope,

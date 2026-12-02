@@ -262,7 +262,6 @@ class _MangaImportDialogState extends State<MangaImportDialog>
   }
 
   @override
-  @writesSyncKernelTable
   Widget build(BuildContext context) {
     // 导入进行中禁止返回键 / 点遮罩 / Esc 关闭（HBK-AUDIT-037，见 buildImportPopGuard）。
     return buildImportPopGuard(
@@ -638,7 +637,6 @@ class _MangaImportDialogState extends State<MangaImportDialog>
   ///
   /// 一卷都没进来时**抛异常**而不是返回「成功 0 卷」：那种情况下这次导入就是失败，
   /// 必须走 [runImport] 的错误路径（红 toast + 不关框），否则用户会以为导好了。
-  @writesSyncKernelTable
   Future<String> _importBatchFolder(String path) async => _summarizeBatch(
     await MangaModule.importBatchFolder(
       db: widget.db,
@@ -649,7 +647,6 @@ class _MangaImportDialogState extends State<MangaImportDialog>
 
   /// 多选 / 拖入的一组卷：逐卷导入后报汇总并关框；一卷都没进来走失败路径。
   /// 重复固定跳过（批量不逐卷弹询问框），故不需要 [_askOnDuplicate]。
-  @writesSyncKernelTable
   Future<void> _doImportSelectionBatch(List<String> paths) async {
     await runImport(
       logTag: 'MangaImportDialog.importBatch',
@@ -719,7 +716,6 @@ class _MangaImportDialogState extends State<MangaImportDialog>
     );
   }
 
-  @writesSyncKernelTable
   Future<void> _doImport() async {
     if (_batchPaths.isNotEmpty) {
       await _doImportSelectionBatch(_batchPaths);

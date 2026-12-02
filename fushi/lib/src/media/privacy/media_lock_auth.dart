@@ -99,7 +99,6 @@ final class DbMediaLockCredentialStore implements MediaLockCredentialStore {
       (await db.mediaLockCredential())?.verifier;
 
   @override
-  @writesSyncKernelTable
   Future<void> writeVerifier(String? verifier) =>
       db.setMediaLockCredential(verifier);
 }

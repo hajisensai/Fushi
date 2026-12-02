@@ -139,7 +139,6 @@ class _Unit {
 /// [dryRun] 只算建议序、不落盘（CLI `--dry-run`）。
 ///
 /// AI 失败一律返回 [CollectionAiOrderStatus.failed]，不抛；数据库异常照常抛。
-@writesSyncKernelTable
 Future<CollectionAiOrderOutcome> runCollectionAiOrder({
   required FushiDatabase db,
   required int collectionId,
@@ -270,7 +269,6 @@ Future<CollectionAiOrderOutcome> runCollectionAiOrder({
   );
 }
 
-@writesSyncKernelTable
 Future<CollectionAiOrderOutcome> _finish({
   required FushiDatabase db,
   required int collectionId,
@@ -495,7 +493,6 @@ final Set<int> _automaticInFlight = <int>{};
 /// 门（任一不满足即不发请求）：已装配指派来源、`AiFeature.collectionOrder` 解析得到
 /// 提供商、合集有规则判不出的成员、`orderUpdatedAt == 0`。逐个合集顺序跑、共用一个
 /// 客户端（提供商限流按家排队）。失败只记诊断日志，规则序原样保留。
-@writesSyncKernelTable
 void scheduleAutomaticCollectionAiOrder({
   required FushiDatabase db,
   required Iterable<int> collectionIds,
@@ -512,7 +509,6 @@ void scheduleAutomaticCollectionAiOrder({
   unawaited(_runAutomaticBatch(db, source, ids));
 }
 
-@writesSyncKernelTable
 Future<void> _runAutomaticBatch(
   FushiDatabase db,
   AiSettingsSource settings,

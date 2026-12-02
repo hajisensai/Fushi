@@ -198,7 +198,6 @@ String lnReaderOnlineImagePrefix(String chapterPath) {
 
 /// 在线书的建立与章节列表同步。
 class LnReaderOnlineLibrary {
-  @writesSyncKernelTable
   LnReaderOnlineLibrary({
     required this.manager,
     required this.database,
@@ -234,7 +233,6 @@ class LnReaderOnlineLibrary {
   })
   _rebuildInPlace;
 
-  @writesSyncKernelTable
   static Future<String> _defaultImport({
     required FushiDatabase db,
     required Uint8List bytes,
@@ -605,7 +603,6 @@ class LnReaderOnlinePluginMissing implements Exception {
 /// [onlineSourcesAvailable] 没过（iOS 合规门 / 无 headless WebView 的平台）时一律
 /// null：描述符会随备份恢复到这些平台，开书不得因此拉起在线小说宿主联网，书退化
 /// 成普通书（没取过的章停在占位页）。
-@writesSyncKernelTable
 LnReaderOnlineChapterLoader? lnReaderOnlineChapterLoaderFor({
   required EpubBookRow? row,
   required String extractDir,

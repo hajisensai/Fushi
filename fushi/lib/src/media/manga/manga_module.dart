@@ -26,7 +26,6 @@ abstract final class MangaModule {
   static bool canImportPath(String path) =>
       mangaImportCanImport(<String>[path]);
 
-  @writesSyncKernelTable
   static Future<String> importMokuro({
     required FushiDatabase db,
     required String path,
@@ -72,7 +71,6 @@ abstract final class MangaModule {
 
   /// 一个装着整卷载体文件的目录 → 逐卷导入（BUG-1649）。一卷失败不中断整批，
   /// 每卷结局在返回的报告里，由调用方一次性汇报。
-  @writesSyncKernelTable
   static Future<MangaBatchImportReport> importBatchFolder({
     required FushiDatabase db,
     required String path,
@@ -84,7 +82,6 @@ abstract final class MangaModule {
   );
 
   /// 一组同时选中 / 拖入的漫画载体逐卷导入（见 [importMangaBatchPaths]）。
-  @writesSyncKernelTable
   static Future<MangaBatchImportReport> importBatchPaths({
     required FushiDatabase db,
     required List<String> paths,
@@ -97,7 +94,6 @@ abstract final class MangaModule {
 
   /// 整目录页图导入（拖入一个漫画文件夹的落地路径）。OCR blocks 留空，之后可由
   /// 任一整卷引擎补齐——故 OCR 失败绝不会导致这本书消失。
-  @writesSyncKernelTable
   static Future<String> importImageFolder({
     required FushiDatabase db,
     required String path,
@@ -114,7 +110,6 @@ abstract final class MangaModule {
 
   /// 一份 PDF 直接进漫画库（按 PDF 导入 + 转成漫画，见 [importMangaFromPdf]）。
   /// [onProgress] 的 `(done, total)` 单位是**页**。
-  @writesSyncKernelTable
   static Future<String> importPdfAsManga({
     required FushiDatabase db,
     required String path,
@@ -132,7 +127,6 @@ abstract final class MangaModule {
     sourceId: sourceId,
   );
 
-  @writesSyncKernelTable
   static Future<String> importArchive({
     required FushiDatabase db,
     required String path,

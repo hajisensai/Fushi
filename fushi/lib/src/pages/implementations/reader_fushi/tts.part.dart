@@ -22,7 +22,6 @@ extension _ReaderTtsExtension on _ReaderFushiPageState {
       _ttsServices.voiceForMedia(await _ttsMediaVoiceScope());
 
   /// 没挂有声书时听书入口（顶栏按钮 / 快捷键 B / 底栏）弹的选择。
-  @writesSyncKernelTable
   Future<void> _openListenEntry() async {
     if (!_moduleVisibility.isEnabled(ModuleId.listening)) return;
     final TtsServices tts = _ttsServices;
@@ -90,7 +89,6 @@ extension _ReaderTtsExtension on _ReaderFushiPageState {
   }
 
   /// 「制作有声书」工作台。期间有本书的任务做完入库，回来时挂上新有声书。
-  @writesSyncKernelTable
   Future<void> _openTtsStudio() async {
     final TtsRenderQueue queue = ttsRenderQueueFor(appModel);
     final TtsRenderJob? before = queue.latestFor(widget.bookKey);
@@ -123,7 +121,6 @@ extension _ReaderTtsExtension on _ReaderFushiPageState {
 
   /// 朗读声音设置页。朗读进行中时，回来后把本书该用的声音应用到正在进行的
   /// 朗读（在设置页里换了声音 / 改了参数，回来就生效，不必停掉重开）。
-  @writesSyncKernelTable
   Future<void> _openTtsVoiceSettings() async {
     await _withStudyClockPaused(
       () => openTtsVoiceSettingsPage(context, _ttsServices),
@@ -136,7 +133,6 @@ extension _ReaderTtsExtension on _ReaderFushiPageState {
   /// （有系列记到「系列 + 本书语言」）并热切换；「使用默认声音」清掉本书的声音；
   /// 「朗读声音」项进设置页。与其它音频模态一样经共享边界：先收起本页选区 /
   /// 操作条、暂停学习时钟，再弹对话框。
-  @writesSyncKernelTable
   Future<void> _openTtsVoiceQuickSwitch() async {
     final TtsServices tts = _ttsServices;
     final TtsMediaVoiceScope scope = await _ttsMediaVoiceScope();
@@ -174,7 +170,6 @@ extension _ReaderTtsExtension on _ReaderFushiPageState {
   /// 把本书该用的声音（本书 → 系列 + 语言 → 全局使用中）应用到正在进行的朗读：
   /// 能热切换就从当前句句首换声音续播；现有分句放不下新引擎的长度上限时，用新
   /// 声音从当前句重起朗读会话。
-  @writesSyncKernelTable
   Future<void> _applyMediaTtsVoiceToReading() async {
     final TtsReadAlong? readAlong = _ttsReadAlong;
     if (readAlong == null) return;
@@ -233,7 +228,6 @@ extension _ReaderTtsExtension on _ReaderFushiPageState {
 
   /// 起朗读会话：从阅读器当前位置，或（[resume]）上次朗读的断点，或（[at]）
   /// 指定的一句。[autoplay] 为假时只定位不播放。
-  @writesSyncKernelTable
   Future<void> _startTtsReading({
     required bool resume,
     TtsStartPoint? at,
@@ -335,7 +329,6 @@ extension _ReaderTtsExtension on _ReaderFushiPageState {
   }
 
   /// 把朗读会话接到本页：与 [_attachExistingSession] 同一套回调，cue 来自会话内存。
-  @writesSyncKernelTable
   Future<void> _attachTtsSession(
     AudiobookSession session,
     TtsReadAlong readAlong,

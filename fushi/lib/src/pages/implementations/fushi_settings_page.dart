@@ -1,4 +1,3 @@
-import 'package:fushi_core/fushi_core.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/pages/base_page.dart';
 import 'package:fushi/src/settings/settings_context.dart';
@@ -33,7 +32,6 @@ class _FushiSettingsDialogPageState extends BasePageState
   }
 
   @override
-  @writesSyncKernelTable
   Widget build(BuildContext context) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
 
@@ -70,7 +68,6 @@ class _FushiSettingsDialogPageState extends BasePageState
     );
   }
 
-  @writesSyncKernelTable
   Widget _buildContent() {
     final SettingsContext settingsContext = createSettingsContext(
       appModel: appModel,
