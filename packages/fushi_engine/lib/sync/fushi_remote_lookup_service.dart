@@ -3,8 +3,11 @@ import 'dart:typed_data';
 import 'package:fushi_anki/fushi_anki_core.dart';
 import 'package:fushi_dictionary/fushi_dictionary_core.dart';
 
+import 'package:fushi_engine/dictionary/word_audio_request.dart';
 import 'package:fushi_engine/sync/forwarded_mine_payload.dart';
 import 'package:fushi_engine/sync/immersion_mine_payload.dart';
+
+export 'package:fushi_engine/dictionary/word_audio_request.dart';
 
 abstract class FushiRemoteLookupService {
   Future<DictionarySearchResult?> searchDictionary({
@@ -13,10 +16,8 @@ abstract class FushiRemoteLookupService {
     required int maximumTerms,
   });
 
-  Future<RemoteAudioLookup?> lookupAudio({
-    required String expression,
-    required String reading,
-  });
+  /// [request]：整个词条上下文原样转交（BUG-5749），TTS 兜底要用里面的词典名。
+  Future<RemoteAudioLookup?> lookupAudio(WordAudioRequest request);
 }
 
 /// 「选择音频源」菜单（弹窗 ♪ 长按 / 右键）的可选能力：列出每个启用源各自解析
@@ -24,10 +25,7 @@ abstract class FushiRemoteLookupService {
 /// 的 service 由 `/api/lookup/audio/list` 回落成「只有默认源」的单项列表，旧实现
 /// 与测试替身不必改动。
 abstract class FushiRemoteAudioListService {
-  Future<List<RemoteAudioChoice>> listAudio({
-    required String expression,
-    required String reading,
-  });
+  Future<List<RemoteAudioChoice>> listAudio(WordAudioRequest request);
 }
 
 /// [FushiRemoteAudioListService.listAudio] 的一项：源显示名、源内变体名（可空）、

@@ -12,6 +12,7 @@
 
 import 'package:fushi/src/lookup/captured_context_sentences.dart';
 import 'package:fushi/src/lookup/global_lookup_stack.dart';
+import 'package:fushi_engine/dictionary/word_audio_request.dart';
 
 /// 覆盖窗卡片上被点「高级制卡」的那个词条的身份。
 ///
@@ -22,6 +23,7 @@ class AdvancedMiningHandoff {
     required this.expression,
     required this.reading,
     required this.matched,
+    required this.wordAudio,
   });
 
   /// 词条表记（popup.js 词条的 `expression`）。
@@ -33,8 +35,13 @@ class AdvancedMiningHandoff {
   /// 查询串里命中这个词条的那一段（对话框标题与句子高亮用）。
   final String matched;
 
+  /// 对话框单词音频分区的请求（popup.js `wordAudioRequestOf(entry)`，BUG-5749）：随转交
+  /// 一起交给主窗，主窗的对话框按它列音源、做 TTS 兜底（含词条的词典）。两边是同一个
+  /// app、同一套词典，词典名在主窗同样有效。
+  final WordAudioRequest wordAudio;
+
   /// 解析 popup.js `callHandler('openAdvancedMining', {entryIndex, matched,
-  /// expression, reading})` 的参数（宿主收到的是 `args` 列表，首项是那个对象）。
+  /// expression, reading, wordAudio})` 的参数（宿主收到的是 `args` 列表，首项是那个对象）。
   /// 没有表记的不算有效转交（主窗无从定位词条），返回 null。
   static AdvancedMiningHandoff? fromBridgeArgs(Object? args) {
     final Object? first = args is List && args.isNotEmpty ? args.first : null;
@@ -50,6 +57,7 @@ class AdvancedMiningHandoff {
       expression: expression,
       reading: field('reading').trim(),
       matched: field('matched'),
+      wordAudio: WordAudioRequest.fromJson(first['wordAudio']),
     );
   }
 
@@ -58,15 +66,16 @@ class AdvancedMiningHandoff {
       other is AdvancedMiningHandoff &&
       other.expression == expression &&
       other.reading == reading &&
-      other.matched == matched;
+      other.matched == matched &&
+      other.wordAudio == wordAudio;
 
   @override
-  int get hashCode => Object.hash(expression, reading, matched);
+  int get hashCode => Object.hash(expression, reading, matched, wordAudio);
 
   @override
   String toString() =>
       'AdvancedMiningHandoff(expression: $expression, reading: $reading, '
-      'matched: $matched)';
+      'matched: $matched, wordAudio: $wordAudio)';
 }
 
 /// 覆盖窗把哪段文本、哪份上下文交给主窗查词页。

@@ -46,10 +46,8 @@ class _LegacyPopupLookup
   }
 
   @override
-  Future<RemoteAudioLookup?> lookupAudio({
-    required String expression,
-    required String reading,
-  }) async => null;
+  Future<RemoteAudioLookup?> lookupAudio(WordAudioRequest request) async =>
+      null;
 }
 
 /// 只实现旧完整查词接口（没有 popup 快路径）、但认识 ruby 的 service。
@@ -103,10 +101,8 @@ class _RubyOnlyLookup
   }
 
   @override
-  Future<RemoteAudioLookup?> lookupAudio({
-    required String expression,
-    required String reading,
-  }) async => null;
+  Future<RemoteAudioLookup?> lookupAudio(WordAudioRequest request) async =>
+      null;
 }
 
 const List<Map<String, Object>> _wireRuby = <Map<String, Object>>[

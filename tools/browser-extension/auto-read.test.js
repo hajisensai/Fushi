@@ -14,6 +14,15 @@ const path = require('node:path');
 const vm = require('node:vm');
 
 const AUTO_READ = fs.readFileSync(path.join(__dirname, 'auto-read.js'), 'utf8');
+// 请求构造点在 popup.js（wordAudioRequestOf，BUG-5749）；三个表面都先加载 popup.js 再加载
+// auto-read.js。这里切出那一个函数原样装进沙箱，测的就是真构造点。
+const POPUP = fs.readFileSync(path.join(__dirname, 'vendor', 'popup.js'), 'utf8');
+const REQUEST_OF = (() => {
+  const start = POPUP.indexOf('function wordAudioRequestOf(');
+  const end = POPUP.indexOf('\n}\n', start);
+  assert.ok(start >= 0 && end > start, 'popup.js 里找不到 wordAudioRequestOf');
+  return POPUP.slice(start, end + 2) + '\nwindow.fushiWordAudioRequestOf = wordAudioRequestOf;\n';
+})();
 
 const flush = async () => { for (let i = 0; i < 6; i++) await new Promise((r) => setImmediate(r)); };
 
@@ -39,6 +48,7 @@ function load() {
   };
   sandbox.window.window = sandbox.window;
   vm.createContext(sandbox);
+  vm.runInContext(REQUEST_OF, sandbox, { filename: 'popup.js#wordAudioRequestOf' });
   vm.runInContext(AUTO_READ, sandbox, { filename: 'auto-read.js' });
   return {
     window: sandbox.window,
@@ -95,6 +105,18 @@ test('没有词条 / 首条没有词形：不发起', async () => {
   assert.strictEqual(h.read([], { enabled: true, audioSources: ['x'] }), false);
   assert.strictEqual(h.read([{ expression: '  ' }], { enabled: true, audioSources: ['x'] }), false);
   assert.strictEqual(h.resolved.length, 0);
+});
+
+test('请求带上首条词的词典（首个未隐藏释义）与命中原文：TTS 兜底按词典语言念（BUG-5749）', async () => {
+  const h = load();
+  h.window.hiddenDictionaryNames = ['隐藏的'];
+  h.read([{
+    expression: '搶', reading: 'qiǎng', matched: '搶',
+    glossaries: [{ dictionary: '隐藏的' }, { dictionary: '萌典' }],
+  }], { enabled: true, audioSources: ['x'] });
+  assert.strictEqual(h.resolved.length, 1);
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(h.resolved[0])),
+    { expression: '搶', reading: 'qiǎng', matched: '搶', dictionary: '萌典' });
 });
 
 test('读音缺失时回落到词形本身（不能拿空 reading 去解析）', async () => {

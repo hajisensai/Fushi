@@ -764,10 +764,8 @@ class ServerRemoteLookupService
   );
 
   @override
-  Future<RemoteAudioLookup?> lookupAudio({
-    required String expression,
-    required String reading,
-  }) async => null;
+  Future<RemoteAudioLookup?> lookupAudio(WordAudioRequest request) async =>
+      null;
 }
 
 /// 查词历史（浏览器扩展 / 对端 `record: true`）落服务端 DB：与 app 同两张表——

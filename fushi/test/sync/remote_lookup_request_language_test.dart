@@ -45,10 +45,8 @@ class _LegacyLookup implements FushiRemoteLookupService {
   }
 
   @override
-  Future<RemoteAudioLookup?> lookupAudio({
-    required String expression,
-    required String reading,
-  }) async => null;
+  Future<RemoteAudioLookup?> lookupAudio(WordAudioRequest request) async =>
+      null;
 }
 
 /// 旧接口 + popup 快路径，但不认识语言。

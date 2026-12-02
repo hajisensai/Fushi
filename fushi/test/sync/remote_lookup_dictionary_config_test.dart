@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi_engine/dictionary/word_audio_request.dart';
 import 'package:fushi/src/sync/interconnect_peer_addresses.dart';
 import 'package:fushi/src/sync/fushi_remote_lookup_client.dart';
 import 'package:fushi/src/sync/interconnect_host_fanout.dart';
@@ -283,7 +284,9 @@ void main() {
     );
     expect(sent, isEmpty);
     replies['off'] = <String, Object?>{'type': 'audioResult'};
-    await lookup.lookupAudioUrl(expression: '猫', reading: 'ねこ');
+    await lookup.lookupAudioUrl(
+      WordAudioRequest(expression: '猫', reading: 'ねこ'),
+    );
     expect(sent.map((s) => s.host), <String>['off']);
   });
 }

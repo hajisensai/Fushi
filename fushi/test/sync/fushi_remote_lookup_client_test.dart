@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:drift/drift.dart' hide isNotNull, isNull;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi_engine/dictionary/word_audio_request.dart';
 import 'package:fushi/src/sync/fushi_remote_lookup_client.dart';
 import 'package:fushi/src/sync/sync_backend.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
@@ -170,8 +171,7 @@ void main() {
       );
 
       final String? url = await client.lookupAudioUrl(
-        expression: '猫',
-        reading: 'ねこ',
+        WordAudioRequest(expression: '猫', reading: 'ねこ'),
       );
 
       expect(requestedHosts, <String>['old', 'new']);
@@ -231,8 +231,7 @@ void main() {
     );
 
     final String? ref = await client.lookupAudioUrl(
-      expression: '猫',
-      reading: 'ねこ',
+      WordAudioRequest(expression: '猫', reading: 'ねこ'),
     );
 
     expect(ref, isNotNull);
@@ -287,7 +286,7 @@ void main() {
       );
 
       await expectLater(
-        client.lookupAudioUrl(expression: '猫', reading: 'ねこ'),
+        client.lookupAudioUrl(WordAudioRequest(expression: '猫', reading: 'ねこ')),
         throwsA(isA<RemoteLookupUnreachableError>()),
       );
     },
@@ -321,7 +320,12 @@ void main() {
       }),
     );
 
-    expect(await client.lookupAudioUrl(expression: '猫', reading: 'ねこ'), isNull);
+    expect(
+      await client.lookupAudioUrl(
+        WordAudioRequest(expression: '猫', reading: 'ねこ'),
+      ),
+      isNull,
+    );
   });
 
   test(
@@ -389,8 +393,7 @@ void main() {
       );
 
       final String? materialized = await client.lookupAudioUrl(
-        expression: marker,
-        reading: '',
+        WordAudioRequest(expression: marker, reading: ''),
       );
       expect(materialized, isNotNull);
       expect(File(materialized!).parent.path, cache.path);
@@ -474,8 +477,7 @@ void main() {
     );
 
     final String? url = await client.lookupAudioUrl(
-      expression: '猫',
-      reading: 'ねこ',
+      WordAudioRequest(expression: '猫', reading: 'ねこ'),
     );
 
     expect(url, isNull, reason: '传输慢 = 这次没拿到音频，不是设备死了');
@@ -529,7 +531,7 @@ void main() {
       );
 
       await expectLater(
-        client.lookupAudioUrl(expression: '猫', reading: 'ねこ'),
+        client.lookupAudioUrl(WordAudioRequest(expression: '猫', reading: 'ねこ')),
         throwsA(isA<RemoteLookupUnreachableError>()),
       );
     },
@@ -582,8 +584,7 @@ void main() {
     );
 
     final String? url = await client.lookupAudioUrl(
-      expression: '猫',
-      reading: 'ねこ',
+      WordAudioRequest(expression: '猫', reading: 'ねこ'),
     );
 
     expect(assetFollowRedirects, <bool>[false], reason: '资产 GET 必须显式关闭重定向跟随');
@@ -631,7 +632,9 @@ void main() {
       );
 
       expect(
-        await client.lookupAudioUrl(expression: '猫', reading: 'ねこ'),
+        await client.lookupAudioUrl(
+          WordAudioRequest(expression: '猫', reading: 'ねこ'),
+        ),
         isNull,
         reason: 'the opaque asset URL must stay on the authenticated peer',
       );
@@ -683,7 +686,9 @@ void main() {
         );
 
         expect(
-          await client.lookupAudioUrl(expression: '猫', reading: 'ねこ'),
+          await client.lookupAudioUrl(
+            WordAudioRequest(expression: '猫', reading: 'ねこ'),
+          ),
           isNull,
           reason:
               'a fingerprint-pinned peer must not downgrade or switch the '
@@ -818,8 +823,7 @@ void main() {
     );
 
     final String? url = await client.lookupAudioUrl(
-      expression: '猫',
-      reading: 'ねこ',
+      WordAudioRequest(expression: '猫', reading: 'ねこ'),
     );
 
     expect(url, 'http://plain:38765/api/lookup/audio/file?id=abc');
@@ -859,7 +863,9 @@ void main() {
         );
 
         await expectLater(
-          client.lookupAudioUrl(expression: '猫', reading: 'ねこ'),
+          client.lookupAudioUrl(
+            WordAudioRequest(expression: '猫', reading: 'ねこ'),
+          ),
           throwsA(isA<RemoteLookupUnreachableError>()),
         );
         // 两个候选都真被尝试过，一个响应都没拿到。
@@ -889,8 +895,7 @@ void main() {
       );
 
       final String? url = await client.lookupAudioUrl(
-        expression: '猫',
-        reading: 'ねこ',
+        WordAudioRequest(expression: '猫', reading: 'ねこ'),
       );
 
       // 拿到过 HTTP 响应 = 设备可达，绝不能抛 unreachable。
@@ -924,8 +929,7 @@ void main() {
         );
 
         final String? url = await client.lookupAudioUrl(
-          expression: '猫',
-          reading: 'ねこ',
+          WordAudioRequest(expression: '猫', reading: 'ねこ'),
         );
 
         expect(url, isNull);
@@ -949,8 +953,7 @@ void main() {
         );
 
         final String? url = await client.lookupAudioUrl(
-          expression: '猫',
-          reading: 'ねこ',
+          WordAudioRequest(expression: '猫', reading: 'ねこ'),
         );
 
         // 未配对不是「设备不可达」：按无结果处理，不得触发上层冷却。

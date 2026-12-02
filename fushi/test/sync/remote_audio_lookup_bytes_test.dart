@@ -155,7 +155,7 @@ void main() {
         'lib/src/models/app_model.dart',
       ).readAsStringSync();
       // 定位 lookupAudio 覆盖实现，断言它经 resolveLookupAudioUrl（全源）解析。
-      final int idx = src.indexOf('Future<RemoteAudioLookup?> lookupAudio({');
+      final int idx = src.indexOf('Future<RemoteAudioLookup?> lookupAudio(');
       expect(idx, greaterThanOrEqualTo(0), reason: '未找到 lookupAudio 实现');
       final String body = src.substring(idx, idx + 800);
       expect(

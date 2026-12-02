@@ -34,6 +34,7 @@ import 'package:fushi/src/pages/implementations/dictionary_popup_resource_source
 import 'package:fushi/src/pages/implementations/dictionary_popup_webview.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
+import 'package:fushi_engine/dictionary/word_audio_request.dart';
 import 'package:fushi_engine/sync/game_stream/game_stream_protocol.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_controls.dart';
 import 'package:fushi/src/utils/components/fushi_toolbar.dart';
@@ -697,11 +698,8 @@ class _GameStreamPageState extends State<GameStreamPage>
           encodeGameStreamCompanionMedia(
             await resources?.mediaFile(dictionary, path),
           ),
-        GameStreamCompanionAudioRequest(
-          :final String expression,
-          :final String reading,
-        ) =>
-          await resources?.wordAudioRef(expression, reading),
+        GameStreamCompanionAudioRequest(:final WordAudioRequest request) =>
+          await resources?.wordAudioRef(request),
       };
     } catch (error, stack) {
       // The panel still gets an answer (missing media, no audio, a failed

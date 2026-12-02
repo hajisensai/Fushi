@@ -99,10 +99,8 @@ class _LegacyLookup
   }
 
   @override
-  Future<RemoteAudioLookup?> lookupAudio({
-    required String expression,
-    required String reading,
-  }) async => null;
+  Future<RemoteAudioLookup?> lookupAudio(WordAudioRequest request) async =>
+      null;
 }
 
 /// 认识词典选择的 service：记下收到的选择与其余参数。
@@ -520,8 +518,6 @@ class _FilteredOnlyLookup
   }) async => null;
 
   @override
-  Future<RemoteAudioLookup?> lookupAudio({
-    required String expression,
-    required String reading,
-  }) async => null;
+  Future<RemoteAudioLookup?> lookupAudio(WordAudioRequest request) async =>
+      null;
 }

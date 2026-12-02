@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'package:drift/drift.dart' show DatabaseConnection;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi_engine/dictionary/word_audio_request.dart';
 import 'package:fushi/src/models/game_stream_button_profile.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_resource_source.dart';
@@ -178,12 +179,28 @@ void main() {
           _roundTrip(
                 const GameStreamCompanionAudioRequest(
                   id: 4,
-                  expression: '猫',
-                  reading: 'ねこ',
+                  request: WordAudioRequest(
+                    expression: '猫',
+                    reading: 'ねこ',
+                    matched: '猫',
+                    dictionaryName: 'D',
+                  ),
                 ),
               )
               as GameStreamCompanionAudioRequest;
-      expect((audio.id, audio.expression, audio.reading), (4, '猫', 'ねこ'));
+      // 整个词条上下文过链路不丢字段（BUG-5749）。
+      expect(
+        (audio.id, audio.request),
+        (
+          4,
+          const WordAudioRequest(
+            expression: '猫',
+            reading: 'ねこ',
+            matched: '猫',
+            dictionaryName: 'D',
+          ),
+        ),
+      );
     });
 
     test('a request without its id is rejected', () {
@@ -310,7 +327,12 @@ void main() {
       final DictionaryPopupMedia? media = await resources.mediaFile('D', 'p');
       expect(media?.bytes, <int>[1, 2, 3]);
       expect(media?.contentType, 'image/png');
-      expect(await resources.wordAudioRef('猫', 'ねこ'), 'https://host/a.mp3');
+      expect(
+        await resources.wordAudioRef(
+          WordAudioRequest(expression: '猫', reading: 'ねこ'),
+        ),
+        'https://host/a.mp3',
+      );
     });
 
     test('missing media encodes to null and back', () {

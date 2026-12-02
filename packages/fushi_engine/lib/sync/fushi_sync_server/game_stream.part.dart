@@ -66,19 +66,14 @@ extension _FushiSyncServerGameStream on FushiSyncServer {
             audio.startsWith('http://') ||
             audio.startsWith('data:audio/'));
     if (audio.isEmpty || usable) return request.change(body: raw);
-    final String expression = fields['expression']?.toString() ?? '';
-    final String reading = fields['reading']?.toString() ?? '';
+    final WordAudioRequest wordAudio = WordAudioRequest.fromJson(fields);
     String? resolved;
     try {
       if (tokenId != null) {
-        resolved = await _lookupRoutes.resolveMineWordAudio(
-          tokenId,
-          expression: expression,
-          reading: reading,
-        );
-      } else if (expression.trim().isNotEmpty) {
+        resolved = await _lookupRoutes.resolveMineWordAudio(tokenId, wordAudio);
+      } else if (!wordAudio.isEmpty) {
         final RemoteAudioLookup? found = await _remoteLookupService
-            ?.lookupAudio(expression: expression, reading: reading);
+            ?.lookupAudio(wordAudio);
         if (found != null) resolved = remoteAudioLookupToDataUri(found);
       }
     } catch (error, stack) {

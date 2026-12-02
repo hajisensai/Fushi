@@ -14,6 +14,7 @@ import 'package:fushi_engine/storage/storage_tree_walk.dart'
 import 'package:fushi_engine/sync/fushi_remote_lookup_service.dart'
     show
         RemoteLookupDictionaryConfig,
+        WordAudioRequest,
         kRemoteLookupChineseScriptVariantsField,
         kRemoteLookupDictionariesField,
         kRemoteLookupDictionaryConfigAppliedField,
@@ -315,13 +316,13 @@ class FushiRemoteLookupClient {
   /// - 返回 null：可达但无音频（含 404/405/非 2xx/正常空结果），或根本未配对；
   /// - 抛 [RemoteLookupUnreachableError]：所有已启用候选全部传输层失败
   ///   （连接拒绝/超时/DNS）——「配对设备死了」，供上层计入失败冷却。
-  Future<String?> lookupAudioUrl({
-    required String expression,
-    required String reading,
-  }) async {
+  ///
+  /// [request] 整个上送（BUG-5749）：词条来自对端时，词典名是对端的词典，对端的 TTS
+  /// 兜底据此选语言。
+  Future<String?> lookupAudioUrl(WordAudioRequest request) async {
     final InterconnectPostOutcome outcome = await _postLookup(
       path: '/api/lookup/audio',
-      body: <String, dynamic>{'expression': expression, 'reading': reading},
+      body: request.toJson(),
       dictionaryLookup: false,
     );
     if (outcome.allUnreachable) {

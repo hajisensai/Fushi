@@ -25,10 +25,7 @@ class _FakeAudioLookupService implements FushiRemoteLookupService {
   int lookupCount = 0;
 
   @override
-  Future<RemoteAudioLookup?> lookupAudio({
-    required String expression,
-    required String reading,
-  }) async {
+  Future<RemoteAudioLookup?> lookupAudio(WordAudioRequest request) async {
     lookupCount += 1;
     return RemoteAudioLookup(bytes: _bytes, contentType: 'audio/mpeg');
   }

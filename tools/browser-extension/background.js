@@ -1779,25 +1779,26 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
         // BUG-726：先回结果再检查自更新（reload 杀 SW，绝不能挡在 sendResponse 前面）。
         maybeSelfReload(data);
       } else if (msg.type === 'lookupAudio') {
-        // 单词音频：POST /api/lookup/audio {expression,reading}（Basic auth）→ server 用
-        // 与 app 同一 lookupAudio（本地音频库）解析出音频字节，回 {url,contentType}，url 是
+        // 单词音频：POST /api/lookup/audio，请求体 = popup.js 的 wordAudioRequestOf(entry)
+        // （msg.request，原样转发，BUG-5749；app 侧由 WordAudioRequest.fromJson 解析）→ server 用
+        // 与 app 同一 lookupAudio 解析出音频字节，回 {url,contentType}，url 是
         // 免鉴权短命 /api/lookup/audio/file?id=。content-script 的 HTML5 Audio 直接播该 url。
         const r = await fushiRequest(({ base, token, profileId }) => fetch(base + '/api/lookup/audio', {
           method: 'POST',
           headers: profileHeaders({ 'Content-Type': 'application/json', Authorization: authHeader(token) }, profileId),
-          body: JSON.stringify({ expression: msg.expression || '', reading: msg.reading || '' }),
+          body: JSON.stringify(msg.request || {}),
         }));
         if (!r.ok) { sendResponse({ ok: false, status: r.status, url: null }); return; }
         const data = await r.json();
         sendResponse({ ok: !!(data && data.url), url: (data && data.url) || null, contentType: (data && data.contentType) || null });
       } else if (msg.type === 'lookupAudioList') {
-        // 「选择音频源」菜单：POST /api/lookup/audio/list {expression,reading}（Basic auth）→
+        // 「选择音频源」菜单：POST /api/lookup/audio/list，请求体同上（msg.request 原样转发）→
         // {audioSources:[{name, variant, url}]}，url 同为免鉴权短命 /api/lookup/audio/file?id=。
         // 旧 app 无该端点 → !r.ok → 空列表（popup.js 按「暂无发音」处理）。
         const r = await fushiRequest(({ base, token, profileId }) => fetch(base + '/api/lookup/audio/list', {
           method: 'POST',
           headers: profileHeaders({ 'Content-Type': 'application/json', Authorization: authHeader(token) }, profileId),
-          body: JSON.stringify({ expression: msg.expression || '', reading: msg.reading || '' }),
+          body: JSON.stringify(msg.request || {}),
         }));
         if (!r.ok) { sendResponse({ ok: false, status: r.status, audioSources: [] }); return; }
         const data = await r.json();

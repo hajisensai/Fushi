@@ -415,10 +415,7 @@ class _StubLookup implements FushiRemoteLookupService {
   final Uint8List? _bytes;
 
   @override
-  Future<RemoteAudioLookup?> lookupAudio({
-    required String expression,
-    required String reading,
-  }) async {
+  Future<RemoteAudioLookup?> lookupAudio(WordAudioRequest request) async {
     final Uint8List? b = _bytes;
     return b == null
         ? null

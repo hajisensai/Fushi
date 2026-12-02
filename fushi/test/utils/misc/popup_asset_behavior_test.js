@@ -1572,7 +1572,8 @@ async function testMiningResolvesFreshAudioEvenWhenCacheHoldsSameWord() {
   };
 
   // 1) Play the word — this resolves+caches the playback URL (token #1).
-  const playedUrl = await context.resolveCachedAudioUrl('猫', 'ねこ', 0);
+  const playedUrl = await context.resolveCachedAudioUrl(
+    context.wordAudioRequestOf({ expression: '猫', reading: 'ねこ' }), 0);
   assert.equal(playedUrl, 'audio://猫?token=1',
     'playback resolves and caches the first token-signed URL');
   assert.equal(resolved.length, 1, 'playback issued exactly one resolve');
@@ -1591,6 +1592,8 @@ async function testMiningResolvesFreshAudioEvenWhenCacheHoldsSameWord() {
 // 反馈 WJFhjUGaTn：词头带替换写法（`quite a/the something`）时 TTS 兜底要念查词命中的
 // 原文，所以 ♪ 单击、「选择音频源」菜单与制卡取音频三条路都要把 matched 交给宿主；
 // 同一下标同一词头换了命中原文时不能复用播放缓存（TTS 念的字不同）。
+// BUG-5749：三条路的请求都由 wordAudioRequestOf(entry) 构造，词条的词典一并上送（系统
+// 语音按它的语言念）；换了词典同样不能复用播放缓存。
 async function testWordAudioBridgesCarryMatchedSource() {
   const context = loadPopup();
   const resolved = [];
@@ -1630,36 +1633,49 @@ async function testWordAudioBridgesCarryMatchedSource() {
   };
 
   const headword = 'quite a/the something';
-  const first = await context.resolveCachedAudioUrl(headword, headword, 0, 'quite some');
+  const entry = context.window.lookupEntries[0];
+  const request = context.wordAudioRequestOf(entry);
+  const first = await context.resolveCachedAudioUrl(request, 0);
   assert.equal(resolved.length, 1);
   assert.equal(resolved[0].expression, headword);
   assert.equal(resolved[0].reading, headword);
   assert.equal(resolved[0].matched, 'quite some',
     'the play path must hand the matched source text to the host');
+  assert.equal(resolved[0].dictionary, 'dict',
+    'the play path must hand the entry dictionary to the host (BUG-5749)');
   assert.equal(first, 'audio://quite some#1');
 
   assert.equal(
-    await context.resolveCachedAudioUrl(headword, headword, 0, 'quite some'),
+    await context.resolveCachedAudioUrl(context.wordAudioRequestOf(entry), 0),
     first,
-    'same headword + same matched source reuses the playback cache');
+    'same entry context reuses the playback cache');
   assert.equal(resolved.length, 1);
 
-  await context.resolveCachedAudioUrl(headword, headword, 0, 'quite the');
+  await context.resolveCachedAudioUrl(
+    context.wordAudioRequestOf({ ...entry, matched: 'quite the' }), 0);
   assert.equal(resolved.length, 2,
     'a different matched source at the same index must resolve again');
   assert.equal(resolved[1].matched, 'quite the');
 
-  await context.fetchAudioSourceChoices(headword, headword, 'quite some');
+  await context.resolveCachedAudioUrl(context.wordAudioRequestOf({
+    ...entry, glossaries: [{ ...entry.glossaries[0], dictionary: 'other' }],
+  }), 0);
+  assert.equal(resolved.length, 3,
+    'a different entry dictionary at the same index must resolve again');
+
+  await context.fetchAudioSourceChoices(request);
   assert.equal(listed.length, 1);
   assert.equal(listed[0].matched, 'quite some',
     'the audio-source menu must hand the matched source text to the host');
+  assert.equal(listed[0].dictionary, 'dict');
 
   await context.mineEntry(headword, '', [], [], [], 'quite some', 0, '');
-  assert.equal(resolved.length, 3, 'mining does a fresh resolve');
-  assert.equal(resolved[2].matched, 'quite some',
+  assert.equal(resolved.length, 4, 'mining does a fresh resolve');
+  assert.equal(resolved[3].matched, 'quite some',
     'the mining audio resolve must hand the matched source text to the host');
+  assert.equal(resolved[3].dictionary, 'dict');
   assert.equal(mined.length, 1);
-  assert.equal(mined[0].audio, 'audio://quite some#3');
+  assert.equal(mined[0].audio, 'audio://quite some#4');
 }
 
 // ── TODO-084/087: mine button state is DETECTED AT LOOKUP TIME ─────────────
@@ -3268,10 +3284,10 @@ async function testMouseLongPressIgnoredOnUnminedButton() {
 async function testMouseLongPressOnAudioButtonOpensSourceMenu() {
   const context = loadPopup();
   const opened = [];
-  context.openAudioSourceMenu = (button, expression, reading, options) => {
-    opened.push({ expression, focusFirst: options.focusFirst });
+  context.openAudioSourceMenu = (button, request, options) => {
+    opened.push({ expression: request.expression, focusFirst: options.focusFirst });
   };
-  const button = context.createAudioButton('刀', '刀', 0);
+  const button = context.createAudioButton({ expression: '刀', reading: '刀' }, 0);
 
   button.dispatchEvent(pointerEvent('pointerdown'));
   fireLongPressTimer(context);
@@ -4679,7 +4695,7 @@ async function testAdjustContextButtonSnapshotsSelectionForConfirm() {
 }
 
 // 「高级制卡」入口：app 内由 window.advancedMiningEnabled 门控（所有表面，不再只限句子草稿
-// 表面），点它把 {entryIndex, matched, expression} **对象**（BUG-1326：不 stringify）交给
+// 表面），点它把 {entryIndex, matched, expression, reading, wordAudio} **对象**（BUG-1326：不 stringify）交给
 // openAdvancedMining；entryIndex 是点的那个词条的 DOM 序。浏览器扩展没有这个宿主，仍走
 // 它自己的 openSentenceContextModal；制卡模块关掉（「+」不渲染）时入口也不渲染。
 async function testAdvancedMiningButtonOpensHostDialog() {
@@ -4703,7 +4719,11 @@ async function testAdvancedMiningButtonOpensHostDialog() {
   assert.equal(typeof opened[0][1], 'object', 'payload is an object, never a JSON string');
   assert.deepEqual(
     JSON.parse(JSON.stringify(opened[0][1])),
-    { entryIndex: 1, matched: '事典', expression: '事典', reading: '事典' });
+    {
+      entryIndex: 1, matched: '事典', expression: '事典', reading: '事典',
+      // 对话框单词音频分区的请求：同一个 wordAudioRequestOf 构造（BUG-5749）。
+      wordAudio: { expression: '事典', reading: '事典', matched: '事典', dictionary: '' },
+    });
   assert.equal(calls.some(([name]) => name === 'openSentenceContextModal'), false,
     'the in-app surface has a single entry point');
 }

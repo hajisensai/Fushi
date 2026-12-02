@@ -395,14 +395,15 @@ Map<String, String> applyConfirmMineChoices(
 ///   [DictionaryPopupWebViewState.mineEntryByIndex] 按它精确回点同一颗「+」。
 /// * [matched]：查到的词在句中的表现形（对话框里当前句高亮用）。
 /// * [expression]：词条原形（对话框标题行用；老 popup.js 不传时为空串）。
-/// * [reading]：词条读音（单词音频分区按 expression + reading 列音源，与 ♪ 同一口径；
-///   老 popup.js 不传时为空串，宿主退回用 expression）。
+/// * [wordAudio]：单词音频分区的请求——popup.js 用 `wordAudioRequestOf(entry)` 构造、
+///   宿主用 [WordAudioRequest.fromJson] 解析（BUG-5749），与 ♪ 同一组音源、同一个 TTS
+///   兜底口径（含词条的词典）。
 typedef OpenAdvancedMiningCallback =
     Future<void> Function(
       int entryIndex,
       String matched,
       String expression,
-      String reading,
+      WordAudioRequest wordAudio,
     );
 
 /// 查词弹窗 / 结果区 WebView 里「选中了一段文本要查」的回调。
@@ -1784,40 +1785,31 @@ JSON.stringify((function(){
 
   /// 「选择音频源」的候选 `[{name, variant, url}]`：弹窗 ♪ 菜单（`listWordAudioSources`
   /// 桥）与「高级制卡」的单词音频分区共用这一处，两边列出来的永远是同一份。
-  /// [matched] 是查词命中原文，只影响 TTS 兜底念的字（`wordAudioTtsText`）。
+  /// [request] 是整个词条上下文（BUG-5749），TTS 兜底按它念。
   Future<List<Map<String, String>>> listWordAudioChoices(
-    String expression,
-    String reading, {
-    String matched = '',
-  }) async {
+    WordAudioRequest request,
+  ) async {
     if (widget.resourceSource != null) {
       // 别的设备的结果：「选择音频源」只剩那台设备给的默认一条。
-      final String? url = await _resolveWordAudio(expression, reading);
+      final String? url = await _resolveWordAudio(request);
       return <Map<String, String>>[
         if (url != null && url.isNotEmpty)
           <String, String>{'name': '', 'variant': '', 'url': url},
       ];
     }
-    return listWordAudioWebViewChoices(
-      ref.read(appProvider),
-      expression,
-      reading,
-      matched: matched,
-    );
+    return listWordAudioWebViewChoices(ref.read(appProvider), request);
   }
 
   /// 只重新解析第 [sourceIndex] 个音频源（「高级制卡」确认时刷新互联源的短时令牌）。
   /// 别的设备的结果没有可刷新的源，回空列表（调用方退回打开时那条）。
   Future<List<Map<String, String>>> listWordAudioChoicesForSource(
-    String expression,
-    String reading,
+    WordAudioRequest request,
     int sourceIndex,
   ) async {
     if (widget.resourceSource != null) return const <Map<String, String>>[];
     return listWordAudioWebViewChoicesForSource(
       ref.read(appProvider),
-      expression,
-      reading,
+      request,
       sourceIndex,
     );
   }
@@ -2100,24 +2092,15 @@ JSON.stringify((function(){
   String _dictionaryMediaForLocalMining(Map<String, String> fields) =>
       widget.resourceSource == null ? (fields['dictionaryMedia'] ?? '') : '';
 
-  Future<String?> _resolveWordAudio(
-    String expression,
-    String reading, {
-    String matched = '',
-  }) async {
+  Future<String?> _resolveWordAudio(WordAudioRequest request) async {
+    if (request.isEmpty) return null;
     final DictionaryPopupResourceSource? resources = widget.resourceSource;
     if (resources == null) {
-      return resolveWordAudioWebViewUrl(
-        ref.read(appProvider),
-        expression,
-        reading,
-        matched: matched,
-      );
+      return resolveWordAudioWebViewUrl(ref.read(appProvider), request);
     }
-    // 结果来自别的设备：♪ 也问那台设备（本机音频源未必有、也不是同一份配置）。
-    return audioRefToWebViewUrl(
-      await resources.wordAudioRef(expression, reading),
-    );
+    // 结果来自别的设备：♪ 也问那台设备（本机音频源未必有、也不是同一份配置），
+    // 整个词条上下文一起上送。
+    return audioRefToWebViewUrl(await resources.wordAudioRef(request));
   }
 
   /// BUG-1093：等待 JS 真实播放结果的 pending 表。`evaluateJavascript` 不会 await
@@ -3915,7 +3898,7 @@ JSON.stringify((function(){
 
         // 「高级制卡」：popup 点某词条的「高级制卡」→ 宿主弹 app 原生顶层对话框
         // （BUG-763/766：不画在弹窗 WebView 内，那受弹窗尺寸/半透明限制）。
-        // args[0] = {entryIndex, matched, expression, reading}。
+        // args[0] = {entryIndex, matched, expression, reading, wordAudio}。
         controller.addJavaScriptHandler(
           handlerName: 'openAdvancedMining',
           callback: (args) async {
@@ -3927,23 +3910,19 @@ JSON.stringify((function(){
                 final OpenAdvancedMiningCallback? open =
                     widget.onOpenAdvancedMining;
                 if (open == null) return null;
-                int entryIndex = 0;
-                String matched = '';
-                String expression = '';
-                String reading = '';
                 // BUG-1326：popup.js 传对象；也兼容 JSON 字符串（老的扩展 vendor 副本
                 // 曾经 stringify 过），否则 entryIndex 静默退化成 0 → 确认制卡永远点
                 // 第一个词条。
                 final Map<dynamic, dynamic>? data = decodeBridgeMap(
                   args.isEmpty ? null : args[0],
                 );
-                if (data != null) {
-                  entryIndex = (data['entryIndex'] as num?)?.toInt() ?? 0;
-                  matched = data['matched']?.toString() ?? '';
-                  expression = data['expression']?.toString() ?? '';
-                  reading = data['reading']?.toString() ?? '';
-                }
-                await open(entryIndex, matched, expression, reading);
+                await open(
+                  (data?['entryIndex'] as num?)?.toInt() ?? 0,
+                  data?['matched']?.toString() ?? '',
+                  data?['expression']?.toString() ?? '',
+                  // popup.js 的 wordAudioRequestOf(entry)（BUG-5749）。
+                  WordAudioRequest.fromJson(data?['wordAudio']),
+                );
                 return null;
               },
             );
@@ -4066,16 +4045,10 @@ JSON.stringify((function(){
               'DictPopupWebview.queryLocalAudio',
               null,
               ErrorLogService.instance,
-              () async {
-                if (args.isEmpty || args[0] is! Map) return null;
-                final data = args[0] as Map;
-                final expression = data['expression']?.toString() ?? '';
-                final reading = data['reading']?.toString() ?? '';
-                // 查词命中原文（反馈 WJFhjUGaTn）：词头带替换写法时 TTS 兜底念它。
-                final matched = data['matched']?.toString() ?? '';
-                if (expression.isEmpty) return null;
-                return _resolveWordAudio(expression, reading, matched: matched);
-              },
+              () async => _resolveWordAudio(
+                // popup.js 的 wordAudioRequestOf(entry)（BUG-5749）。
+                WordAudioRequest.fromJson(args.isEmpty ? null : args[0]),
+              ),
             );
           },
         );
@@ -4087,16 +4060,10 @@ JSON.stringify((function(){
               'DictPopupWebview.resolveWordAudio',
               null,
               ErrorLogService.instance,
-              () async {
-                if (args.isEmpty || args[0] is! Map) return null;
-                final data = args[0] as Map;
-                final expression = data['expression']?.toString() ?? '';
-                final reading = data['reading']?.toString() ?? '';
-                // 查词命中原文（反馈 WJFhjUGaTn）：词头带替换写法时 TTS 兜底念它。
-                final matched = data['matched']?.toString() ?? '';
-                if (expression.isEmpty) return null;
-                return _resolveWordAudio(expression, reading, matched: matched);
-              },
+              () async => _resolveWordAudio(
+                // popup.js 的 wordAudioRequestOf(entry)（BUG-5749）。
+                WordAudioRequest.fromJson(args.isEmpty ? null : args[0]),
+              ),
             );
           },
         );
@@ -4111,19 +4078,11 @@ JSON.stringify((function(){
               const <Map<String, String>>[],
               ErrorLogService.instance,
               () async {
-                if (args.isEmpty || args[0] is! Map) {
-                  return const <Map<String, String>>[];
-                }
-                final data = args[0] as Map;
-                final expression = data['expression']?.toString() ?? '';
-                final reading = data['reading']?.toString() ?? '';
-                final matched = data['matched']?.toString() ?? '';
-                if (expression.isEmpty) return const <Map<String, String>>[];
-                return listWordAudioChoices(
-                  expression,
-                  reading,
-                  matched: matched,
+                final WordAudioRequest request = WordAudioRequest.fromJson(
+                  args.isEmpty ? null : args[0],
                 );
+                if (request.isEmpty) return const <Map<String, String>>[];
+                return listWordAudioChoices(request);
               },
             );
           },

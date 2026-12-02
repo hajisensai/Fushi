@@ -19,10 +19,8 @@ class _NoLookup implements FushiRemoteLookupService {
   }) async => null;
 
   @override
-  Future<RemoteAudioLookup?> lookupAudio({
-    required String expression,
-    required String reading,
-  }) async => null;
+  Future<RemoteAudioLookup?> lookupAudio(WordAudioRequest request) async =>
+      null;
 }
 
 /// 本机一个非回环 IPv4：连它时服务端看到的来源就是该地址（不是 127.0.0.1），

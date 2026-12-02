@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi_engine/dictionary/word_audio_request.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/models/game_stream_button_profile.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_resource_source.dart';
@@ -388,8 +389,7 @@ void main() {
     await h.fromCompanion(
       const GameStreamCompanionAudioRequest(
         id: 42,
-        expression: '猫',
-        reading: 'ねこ',
+        request: WordAudioRequest(expression: '猫', reading: 'ねこ'),
       ),
     );
     final Map<int, Object?> replies = <int, Object?>{
