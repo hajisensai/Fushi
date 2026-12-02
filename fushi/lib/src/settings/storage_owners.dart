@@ -794,7 +794,7 @@ class InterconnectSyncDataOwner extends StorageAreaOwner
 
   @override
   Future<List<StorageClaim>> enumerate(StorageScanContext context) async {
-    final StorageArea area = EngineStorageArea.interconnectSyncData;
+    const StorageArea area = EngineStorageArea.interconnectSyncData;
     final String syncDataDir = area.pathUnder(context.support.path);
     final bool exists = (await context.childrenOf(
       context.support.path,
