@@ -8,6 +8,9 @@
 # 而构建与只跑 Linux .so 的 CI 全绿。
 # 期望集**递归**取自 packages/fushi_compute/lib/ 下所有 .dart 里的 'ffc_xxx' 字面量
 # （各域绑定分文件放在 lib/src/<域>/ 下），所以新增域符号自动跟上，不用手改清单。
+# 因此绑定里每个 'ffc_*' 字面量（含 NativeCalls.check / failure 的报错标签）都必须是真导出名；源码那一半
+# 由 `python tool/native_crates.py check`（每个 PR 的 guards）先核对：字面量 ⊆ 本 crate 的
+# #[no_mangle] extern "C" fn 与 ffi_exports! 条目，不用等构建出产物才红（2026-12-02 'ffc_hash_update' 一例）。
 #
 # 用法: verify_abi.sh <ELF .so | Mach-O dylib / 可执行文件 / ar 静态库> [nm-binary]
 #   nm-binary 缺省 `nm`；Android 交叉产物用 NDK 的 llvm-nm 更稳。

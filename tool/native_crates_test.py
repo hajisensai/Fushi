@@ -517,6 +517,43 @@ class RegistryRulesTest(FixtureTest):
         self.write("packages/fushi_a/lib/a.dart", "String n(bool w) => w ? 'fushi_a.dll' : 'libfushi_a.so';\n")
         self.assertNotIn("never names", problems())
 
+    def test_every_symbol_the_binding_names_is_exported_by_the_source(self) -> None:
+        # verify_abi.sh takes every '<prefix>_*' literal under <dart_package>/lib as a symbol the artifact must
+        # export; a call label that names no function ('ffc_hash_update', 2026-12-02) turned every artifact
+        # check red. check catches it from source, before anything is built.
+        self.registry["crates"][0]["dart_package"] = "packages/fushi_a"
+        self.registry["crates"][0]["abi_symbol"] = "fa_abi_version"
+        self.write_registry()
+        self.write("packages/fushi_a/pubspec.yaml", "name: fushi_a\n")
+        self.write(
+            "native/fushi_a/src/lib.rs",
+            "fushi_ffi_core::ffi_exports! {\n    abi_version: fa_abi_version = 1;\n    free_bytes: fa_free_bytes;\n"
+            "    free_string: fa_free_string;\n    last_error: fa_last_error;\n    kinds: status::kind_of;\n}\n"
+            "#[no_mangle]\npub unsafe extern \"C\" fn fa_hash_update(x: i32) -> i32 { x }\n"
+            "#[unsafe(no_mangle)]\n#[allow(clippy::x)]\npub extern \"C\" fn fa_hash_new() -> i32 { 0 }\n"
+            "extern \"C\" fn fa_callback(x: i32) -> i32 { x }\n",
+        )
+
+        def problems() -> str:
+            crate = native_crates.by_name(native_crates.load(self.tmp), "fushi_a")
+            return "\n".join(native_crates._check_build_contract(self.tmp, crate))
+
+        self.write(
+            "packages/fushi_a/lib/a.dart",
+            "// 'fa_only_in_a_comment'\nconst s = <String>['fa_abi_version', \"fa_free_bytes\", 'fa_last_error',\n"
+            "  'fa_hash_update', 'fa_hash_new', 'fa_status_kind'];\n",
+        )
+        self.assertNotIn("fa_hash_update", problems())
+        self.assertNotIn("fa_hash_new", problems())
+        self.assertNotIn("fa_abi_version", problems())
+        self.assertNotIn("fa_only_in_a_comment", problems())
+        # A made-up label, and a callback that is not #[no_mangle], are not exports.
+        self.assertIn(
+            "fushi_a: packages/fushi_a/lib/a.dart names 'fa_status_kind', which native/fushi_a never exports", problems()
+        )
+        self.write("packages/fushi_a/lib/b.dart", "void f(c) => c.check('fa_callback', 0);\n")
+        self.assertIn("names 'fa_callback', which native/fushi_a never exports", problems())
+
     def test_feature_without_an_artifact_check_fails_check(self) -> None:
         self.write("native/fushi_b/Cargo.toml", '[package]\nname = "fushi_b"\n\n[features]\nraw_sql = []\nid_audit = []\n')
         crate = native_crates.by_name(native_crates.load(self.tmp), "fushi_b")

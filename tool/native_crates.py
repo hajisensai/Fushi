@@ -839,6 +839,79 @@ def _cargo_features(root: Path, crate: Crate) -> List[str]:
     return re.findall(r"^([A-Za-z0-9_-]+)\s*=", match.group(1), re.M) if match else []
 
 
+# A C export in Rust source: `#[no_mangle]` / `#[unsafe(no_mangle)]` (other attributes may follow) on an
+# `extern "C" fn`. A plain `extern "C" fn` without it is a callback, not a symbol the library exports.
+_RUST_NO_MANGLE_FN = re.compile(
+    r'#\[\s*(?:unsafe\s*\(\s*)?no_mangle\s*\)?\s*\](?:\s*#\[[^\]]*\])*\s*'
+    r'(?:pub(?:\([^)]*\))?\s+)?(?:unsafe\s+)?extern\s+"C"\s+fn\s+([A-Za-z_][A-Za-z0-9_]*)'
+)
+# `fushi_ffi_core::ffi_exports! { abi_version: ffc_abi_version = ...; free_bytes: ffc_free_bytes; ... }`:
+# every entry whose value is a bare identifier is an exported function the macro defines (`kinds:` names a
+# Rust path, `a::b`, and is not an export).
+_FFI_EXPORTS_BLOCK = re.compile(r"ffi_exports!\s*\{(.*?)\}", re.S)
+_FFI_EXPORTS_ENTRY = re.compile(r"\b[a-z_]+\s*:\s*([A-Za-z_][A-Za-z0-9_]*)\s*[=;]")
+
+
+def rust_exports(root: Path, c: Crate) -> Dict[str, str]:
+    """C symbols the crate's own source exports -> the file (repo-relative) that declares it.
+
+    Covers the crate's `src/` and its `external_sources` (`.rs` only). Symbols a dependency crate links in
+    (fushi_compute's `fcp_*` from the upstream fushi_asr_cue_post) are not here: they are not in this repo
+    and do not use the crate's own prefix.
+    """
+    files = sorted((root / c.dir / "src").rglob("*.rs")) if (root / c.dir / "src").is_dir() else []
+    files += [root / rel for rel in c.external_sources if rel.endswith(".rs") and (root / rel).is_file()]
+    found: Dict[str, str] = {}
+    for f in files:
+        code = _read(f)
+        names = _RUST_NO_MANGLE_FN.findall(code)
+        for block in _FFI_EXPORTS_BLOCK.findall(code):
+            names += _FFI_EXPORTS_ENTRY.findall(block)
+        for name in names:
+            found.setdefault(name, f.relative_to(root).as_posix())
+    return found
+
+
+def bound_symbols(root: Path, c: Crate) -> Dict[str, List[str]]:
+    """`'<prefix>_*'` string literals in the crate's Dart binding package -> the files that name them.
+
+    `<prefix>` is the abi_symbol's (`ffc_abi_version` -> `ffc_`). This is the set each crate's verify_abi.sh
+    takes as "symbols the artifact must export" (it greps the same literals under `<dart_package>/lib`), so
+    every one of them has to be a real export -- a call label passed to `NativeCalls.check` / `failure`
+    included (`'ffc_hash_update'` named no function and turned every artifact check red, 2026-12-02).
+    Comment-only lines do not count.
+    """
+    if not c.dart_package or not c.abi_symbol or "_" not in c.abi_symbol:
+        return {}
+    prefix = c.abi_symbol.split("_", 1)[0] + "_"
+    literal = re.compile(r"""['"](""" + re.escape(prefix) + r"""[a-z0-9_]+)['"]""")
+    lib = root / c.dart_package / "lib"
+    found: Dict[str, List[str]] = {}
+    for f in sorted(lib.rglob("*.dart")) if lib.is_dir() else []:
+        for name in literal.findall(_dart_code(f)):
+            rel = f.relative_to(root).as_posix()
+            if rel not in found.setdefault(name, []):
+                found[name].append(rel)
+    return found
+
+
+def _check_bound_symbols(root: Path, c: Crate) -> List[str]:
+    """Every symbol the Dart binding names is exported by the crate's source.
+
+    verify_abi.sh checks the same set against a built artifact, but only in the jobs that build one (native
+    gates, platform builds); this is the source-level half, in every PR's guards: a binding that names a
+    function the Rust side never exported (renamed, dropped, or a made-up error label) fails here first.
+    """
+    exported = rust_exports(root, c)
+    return [
+        f"{c.name}: {', '.join(files)} names '{name}', which {c.dir} never exports "
+        f"(no #[no_mangle] extern \"C\" fn / ffi_exports! entry); verify_abi.sh would fail every artifact. "
+        "A NativeCalls label must be the real exported name."
+        for name, files in sorted(bound_symbols(root, c).items())
+        if name not in exported
+    ]
+
+
 def _check_build_contract(root: Path, c: Crate) -> List[str]:
     """The registry fields a consumer acts on must be honoured by the crate's own scripts.
 
@@ -919,6 +992,7 @@ def _check_build_contract(root: Path, c: Crate) -> List[str]:
             problems.append(
                 f"{c.name}: {c.dir}/verify_abi.sh must derive its expected symbols from {c.dart_package}/lib, not a hand-kept list"
             )
+        problems.extend(_check_bound_symbols(root, c))
     android = c.build.get("android")
     if android and android.endswith(".sh") and not (root / c.dir / (android[:-3] + ".ps1")).is_file():
         problems.append(f"{c.name}.build.android: {c.dir}/{android[:-3]}.ps1 (the Windows-host twin) does not exist")
