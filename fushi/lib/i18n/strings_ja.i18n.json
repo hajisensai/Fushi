@@ -3092,6 +3092,7 @@
   "download_location_move_action": "移動",
   "download_location_move_done": "ダウンロード済みのコンテンツを移動しました",
   "download_location_move_failed_busy": "ダウンロードがまだ実行中です。完了を待つかキャンセルしてから、もう一度お試しください。",
+  "download_location_move_failed_commit": "Saving the new download folder failed, nothing was changed: $reason",
   "download_location_move_failed_copy": "コピーに失敗しました。何も変更されていません：$reason",
   "download_location_move_failed_nested": "新しいフォルダーと以前のダウンロードフォルダーが入れ子になっています。",
   "download_location_move_leftovers": "移動しましたが、一部の古いフォルダーを削除できませんでした：$paths",

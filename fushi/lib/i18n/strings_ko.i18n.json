@@ -3092,6 +3092,7 @@
   "download_location_move_action": "이동",
   "download_location_move_done": "다운로드한 콘텐츠를 이동했습니다",
   "download_location_move_failed_busy": "다운로드가 아직 진행 중입니다. 완료될 때까지 기다리거나 취소한 다음 다시 시도하세요.",
+  "download_location_move_failed_commit": "Saving the new download folder failed, nothing was changed: $reason",
   "download_location_move_failed_copy": "복사 실패, 변경 사항 없음: $reason",
   "download_location_move_failed_nested": "새 폴더와 이전 다운로드 폴더가 서로 포함 관계에 있습니다.",
   "download_location_move_leftovers": "이동했지만 일부 이전 폴더를 삭제할 수 없습니다: $paths",

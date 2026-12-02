@@ -3092,6 +3092,7 @@
   "download_location_move_action": "Mover",
   "download_location_move_done": "Conteúdo baixado movido",
   "download_location_move_failed_busy": "Ainda há downloads em andamento. Espere que terminem ou cancele-os e tente novamente.",
+  "download_location_move_failed_commit": "Saving the new download folder failed, nothing was changed: $reason",
   "download_location_move_failed_copy": "A cópia falhou, nada foi alterado: $reason",
   "download_location_move_failed_nested": "A nova pasta e a antiga pasta de download estão uma dentro da outra.",
   "download_location_move_leftovers": "Movido, mas algumas pastas antigas não puderam ser excluídas: $paths",

@@ -3092,6 +3092,7 @@
   "download_location_move_action": "搬过去",
   "download_location_move_done": "已搬移下载内容",
   "download_location_move_failed_busy": "还有下载任务在进行，请等它们结束或取消后再试。",
+  "download_location_move_failed_commit": "保存新下载目录失败，未做任何改动：$reason",
   "download_location_move_failed_copy": "复制失败，未做任何改动：$reason",
   "download_location_move_failed_nested": "新目录与旧下载目录互相嵌套。",
   "download_location_move_leftovers": "已搬移，但有旧文件夹没能删掉：$paths",

@@ -9799,9 +9799,10 @@ class AppModel
 
   /// 设置页的改下载根入口：[newRoot] 空串 = 恢复默认根。
   ///
-  /// [moveContent]=true 时先把旧根里可搬的域（[kMigratableDownloadDomains]）搬到新根
-  /// （库不动，切根后按新根解析），**搬成功才切根**；搬失败旧根原样生效、返回原因（不
-  /// 静默）。不搬时这些域留在旧根，库里归下载根的行先改成原处的外部路径再切根。
+  /// [moveContent]=true 时先把旧根里可搬的域（[kMigratableDownloadDomains]）落到新根，
+  /// 落好后由迁移器在删旧目录**之前**提交新下载根（[_commitDownloadSaveRoot]，库里的行不动，
+  /// 提交后按新根解析）；落文件或提交失败旧根原样生效、返回原因（不静默）。不搬时这些域
+  /// 留在旧根，库里归下载根的行与新下载根在一个事务里提交（行按旧位置重新判根）。
   /// torrent 与发现页下载从不搬（见 [kMigratableDownloadDomains]）。[busyReason] 由
   /// 调用方给出（还有在写这些目录的下载任务时非空），非空则拒绝搬移。
   Future<({DownloadSaveRootIssue? issue, DownloadRootMoveReport? move})>
@@ -9815,57 +9816,80 @@ class AppModel
       final DownloadSaveRootIssue? issue = await checkDownloadSaveRoot(trimmed);
       if (issue != null) return (issue: issue, move: null);
     }
-    DownloadRootMoveReport? report;
-    if (moveContent) {
-      final String oldRoot = await _effectiveDownloadSaveRoot();
-      final String newActive = trimmed.isEmpty
-          ? await _resolveDownloadDefaultSaveRoot()
-          : trimmed;
-      report = await _downloadRootMigrator().move(
-        oldRoot: oldRoot,
-        newRoot: newActive,
-        busyReason: busyReason,
-      );
-      if (!report.succeeded) return (issue: null, move: report);
+    if (!moveContent) {
+      await _applyDownloadSaveRoot(trimmed, contentMoved: false);
+      OnlineMangaReshelf.notifyChanged();
+      return (issue: null, move: null);
     }
-    await _applyDownloadSaveRoot(trimmed, contentMoved: moveContent);
+    final String previousActive = _activeDownloadSaveRootForHistory;
+    final String oldRoot = await _effectiveDownloadSaveRoot();
+    final String newActive = trimmed.isEmpty
+        ? await _resolveDownloadDefaultSaveRoot()
+        : trimmed;
+    final DownloadRootMoveReport report = await _downloadRootMigrator().move(
+      oldRoot: oldRoot,
+      newRoot: newActive,
+      busyReason: busyReason,
+      commitRoot: () => _commitDownloadSaveRoot(
+        trimmed,
+        previousActive: previousActive,
+        detachRows: false,
+      ),
+    );
+    if (!report.succeeded) return (issue: null, move: report);
+    _activateDownloadSaveRoot(trimmed, previousActive: previousActive);
     OnlineMangaReshelf.notifyChanged();
     return (issue: null, move: report);
   }
 
+  /// 换根前的活动根（进历史根列表）。
+  String get _activeDownloadSaveRootForHistory =>
+      _embeddedTorrentSaveRoots?.active ?? prefsRepo.downloadSaveRoot.trim();
+
   /// 落盘 + 就地换活动根。[newRoot] 空串 = 恢复默认根。
   ///
-  /// [contentMoved]=false：旧下载根里可搬域的产物留在原处，库里归下载根的行先改成原处的
-  /// 外部路径（[DownloadRootMigrator.detach]），再切根——否则它们会跟着下载根解析到新根下
-  /// 不存在的位置。
+  /// [contentMoved]=false：旧下载根里可搬域的产物留在原处，库里归下载根的行与新根在同一个
+  /// 事务里提交（[DownloadRootMigrator.detach] 按旧位置重新判根）——否则它们会跟着下载根
+  /// 解析到新根下不存在的位置。
   Future<void> _applyDownloadSaveRoot(
     String newRoot, {
     required bool contentMoved,
   }) async {
-    if (!contentMoved) {
-      // 库里的行此刻解析到的下载根（根注册表按库里的下载根偏好登记），不是下载服务的
-      // 活动根：配置目录不可用时服务退回默认根，库里的行仍归配置的那个根。
-      final String? rowsRoot = rootRegistry.tryResolve(
-        RootedPath(StorageRootId.downloads, ''),
-      );
-      final String newEffective = newRoot.trim().isEmpty
-          ? await _resolveDownloadDefaultSaveRoot()
-          : newRoot.trim();
-      if (rowsRoot != null && !path.equals(rowsRoot, newEffective)) {
-        await _downloadRootMigrator().detach(oldRoot: rowsRoot);
-      }
+    final String previousActive = _activeDownloadSaveRootForHistory;
+    await _commitDownloadSaveRoot(
+      newRoot,
+      previousActive: previousActive,
+      detachRows: !contentMoved,
+    );
+    _activateDownloadSaveRoot(newRoot, previousActive: previousActive);
+  }
+
+  /// 提交新下载根（一个库事务）：[detachRows] 时先把归旧下载根的行改判根，再写根与历史根
+  /// 偏好。下载根就是库里的偏好，行与根一起提交或一起回滚。
+  Future<void> _commitDownloadSaveRoot(
+    String newRoot, {
+    required String previousActive,
+    required bool detachRows,
+  }) => database.transaction(() async {
+    if (detachRows) {
+      await _downloadRootMigrator().detach(newRootPref: newRoot);
     }
-    final String previousActive =
-        _embeddedTorrentSaveRoots?.active ?? prefsRepo.downloadSaveRoot.trim();
-    await prefsRepo.setDownloadSaveRoot(newRoot);
-    if (previousActive.isNotEmpty) {
-      await prefsRepo.setDownloadSaveRootHistory(
-        encodeSaveRootHistory(<String>[
-          previousActive,
-          ...decodeSaveRootHistory(prefsRepo.downloadSaveRootHistory),
-        ]),
-      );
-    }
+    final List<String> history = decodeSaveRootHistory(
+      prefsRepo.downloadSaveRootHistory,
+    );
+    await prefsRepo.setDownloadSaveRootWithHistory(
+      root: newRoot,
+      history: previousActive.isEmpty
+          ? prefsRepo.downloadSaveRootHistory
+          : encodeSaveRootHistory(<String>[previousActive, ...history]),
+    );
+  });
+
+  /// 新下载根已提交后，就地换活动根（内存状态与下载会话，不碰库）。
+  void _activateDownloadSaveRoot(
+    String newRoot, {
+    required String previousActive,
+  }) {
     final String active = newRoot.trim().isEmpty
         ? downloadDefaultSaveRoot
         : newRoot.trim();

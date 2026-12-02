@@ -3092,6 +3092,7 @@
   "download_location_move_action": "ย้าย",
   "download_location_move_done": "ย้ายเนื้อหาที่ดาวน์โหลดแล้ว",
   "download_location_move_failed_busy": "ยังมีการดาวน์โหลดทำงานอยู่ รอให้เสร็จหรือยกเลิก แล้วลองอีกครั้ง",
+  "download_location_move_failed_commit": "Saving the new download folder failed, nothing was changed: $reason",
   "download_location_move_failed_copy": "คัดลอกล้มเหลว ไม่มีการเปลี่ยนแปลง: $reason",
   "download_location_move_failed_nested": "โฟลเดอร์ใหม่และโฟลเดอร์ดาวน์โหลดเดิมซ้อนกันอยู่",
   "download_location_move_leftovers": "ย้ายแล้ว แต่ลบโฟลเดอร์เก่าบางโฟลเดอร์ไม่ได้: $paths",
