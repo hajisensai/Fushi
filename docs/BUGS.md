@@ -41,9 +41,9 @@
 
 | BUG | 修复 | 测试 | 标题 |
 |---|:--:|:--:|---|
-| [BUG-5752](bugs/BUG-5752-apkg-media-hash-ui-isolate.md) | 🚧 | 🚧 | Anki import inflates and SHA-1 hashes every media file on the UI isolate |
-| [BUG-5751](bugs/BUG-5751-apkg-import-progress-weights.md) | 🚧 | 🚧 | Anki import progress bar uses fixed 5/45/50 shares, crawls after 50% on note-heavy packages |
-| [BUG-5750](bugs/BUG-5750-apkg-fushi-ext-whole-heap.md) | 🚧 | 🚧 | Anki import decodes the whole fushi-ext into the UI isolate heap even when scheduling is off |
+| [BUG-5752](bugs/BUG-5752-apkg-media-hash-ui-isolate.md) | ✅ | ✅ | Anki import inflates and SHA-1 hashes every media file on the UI isolate |
+| [BUG-5751](bugs/BUG-5751-apkg-import-progress-weights.md) | ✅ | ✅ | Anki import progress bar uses fixed 5/45/50 shares, crawls after 50% on note-heavy packages |
+| [BUG-5750](bugs/BUG-5750-apkg-fushi-ext-whole-heap.md) | ✅ | ✅ | Anki import decodes the whole fushi-ext into the UI isolate heap even when scheduling is off |
 | [BUG-5746](bugs/BUG-5746-sched-remote-no-measured-peaks.md) | ✅ | ✅ | 远端批次不回报内存峰值、无上限：analyze 在 16 GB Linux 上被 OOM 杀而非按实测记账 |
 | [BUG-5745](bugs/BUG-5745-windows-ssh-untrusted-junction.md) | ✅ | ✅ | wight-win 准备 pub get 报不受信任的装入点（errno 448），节点被反复派活 |
 | [BUG-5744](bugs/BUG-5744-worker-orphan-test-process.md) | ✅ | ✅ | dist worker 作业子进程不在自己的进程组：结束/取消后留下父进程为 init 的 flutter_tester |
