@@ -32,7 +32,7 @@ void main() {
     final EnrichmentJob job = (await queue.jobFor(a, EnrichmentJobKind.cover))!;
     expect(job.state, EnrichmentJobState.pending);
     expect(job.inputSignature, 's1', reason: '还在等的作业补上入列方给的签名');
-    expect(await queue.outstandingCount(), 1);
+    expect(await queue.pendingCount(), 1);
   });
 
   test('认领按入列顺序、只认 handled 的种类；做完删行', () async {

@@ -238,14 +238,14 @@ final class LibraryEnrichmentQueue {
     return row == null ? null : EnrichmentJob.fromRow(row);
   }
 
-  /// 还没做完（`pending` / `running`）的作业条数，可按 [handled] 收窄。
-  Future<int> outstandingCount({
+  /// 等着被认领（`pending`）的作业条数，可按 [handled] 收窄。不数 `running`：那是已被
+  /// 某个 worker 认领的，等它的人自己认领不到。
+  Future<int> pendingCount({
     Set<(EnrichmentUnitType, EnrichmentJobKind)>? handled,
   }) async {
-    Expression<bool> filter = _jobs.state.isIn(<String>[
+    Expression<bool> filter = _jobs.state.equals(
       EnrichmentJobState.pending.dbValue,
-      EnrichmentJobState.running.dbValue,
-    ]);
+    );
     if (handled != null) {
       Expression<bool> accepted = const Constant<bool>(false);
       for (final (EnrichmentUnitType type, EnrichmentJobKind kind) in handled) {

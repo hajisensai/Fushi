@@ -59,9 +59,6 @@ final class LibraryEnrichmentWorker {
   /// 本 worker 的标识。
   final String workerId;
 
-  /// 本 worker 用的队列读写口（宿主的「重新获取」入口经它放回失败作业）。
-  LibraryEnrichmentQueue get queue => _queue;
-
   final StreamController<EnrichmentCompletion> _completions =
       StreamController<EnrichmentCompletion>.broadcast(sync: true);
 
@@ -127,19 +124,13 @@ final class LibraryEnrichmentWorker {
     if (!_completions.isClosed) await _completions.close();
   }
 
-  /// 用户显式「重新获取」：把 `failed` 放回 `pending`（可按单元类型 / 种类收窄），worker 随
-  /// 作业表写入醒来。返回放回的条数。
-  Future<int> retryFailed({
-    EnrichmentUnitType? unitType,
-    EnrichmentJobKind? kind,
-  }) => _db.runBackgroundWork<int>(
-    'libraryEnrichment.retryFailed',
-    (_) => _queue.retryFailed(unitType: unitType, kind: kind),
-  );
-
-  /// 先让各 handler 再对账一次，再等到本 worker 能做的作业都做完（或都被挡住 / worker 已停）。
+  /// 先让各 handler 再对账一次，再等到本 worker 能认领的作业都做完（或都被挡住 / worker 已停）。
   /// 一次性命令（服务端 `scan`）退出前用它把本轮入列的增强做完——对账是显式要的，不等
   /// 库写入通知异步送达。
+  ///
+  /// 终止条件只数本 worker 此刻还能认领的 `pending`（[LibraryEnrichmentQueue.pendingCount]）：
+  /// `running` 要么是本 worker 正在做的那一条（循环空闲时不可能有），要么是别的进程的认领，
+  /// 数进去只会让 drain 空转等一条自己永远认领不到的作业。
   Future<void> drain() async {
     if (!_started) return;
     _planRequested.addAll(_handlers.values);
@@ -152,11 +143,11 @@ final class LibraryEnrichmentWorker {
       }
       final Set<(EnrichmentUnitType, EnrichmentJobKind)> active = _activeKeys();
       if (active.isEmpty) return;
-      final int outstanding = await _db.runBackgroundWork<int>(
+      final int claimable = await _db.runBackgroundWork<int>(
         'libraryEnrichment.drain',
-        (_) => _queue.outstandingCount(handled: active),
+        (_) => _queue.pendingCount(handled: active),
       );
-      if (outstanding == 0 && _planRequested.isEmpty) return;
+      if (claimable == 0 && _planRequested.isEmpty) return;
       _wake();
     }
   }
@@ -208,6 +199,15 @@ final class LibraryEnrichmentWorker {
     } on DatabaseWorkCancelledException {
       // 关库 / 换库：本代的 worker 到此为止（下一代由宿主重建）。
       _stopped = true;
+    } catch (error, stack) {
+      // 走到这里的只有两类：handler 的编程错误（[_processOne] 已先把那条作业落成 `failed`），
+      // 或作业表本身写不进去（结局落不了库，见 [_settle]）。两者都不是「这一条作业」的
+      // 问题，接着认领只会每条都撞一次：上报成致命错误、本代 worker 停下（[drain] 随之
+      // 返回）；没落成终态的认领留在 `running`，下次起动复位。循环的 future 不带错误
+      // 结束，没有无人接的异步错误。
+      engineLog.logFatal('LibraryEnrichmentWorker($workerId)', error, stack);
+      _stopped = true;
+      unawaited(stop());
     }
   }
 
@@ -248,6 +248,11 @@ final class LibraryEnrichmentWorker {
   }
 
   /// 认领并做一条作业；没有可做的返回 false。
+  ///
+  /// 作业的结局在这里一处闭合：认领之后，除取消（关库，留 `running` 待下次起动复位）外，
+  /// handler 的任何抛出都先把这一行落成 `failed`（[_runClaimed]），再把编程错误上抛给
+  /// [_run]；结局写库失败时尽力放回 `pending` 再上抛（[_settle]）。不会有一条作业停在
+  /// `running` 而本 worker 还在跑。
   Future<bool> _processOne() {
     final Set<(EnrichmentUnitType, EnrichmentJobKind)> active = _activeKeys();
     if (active.isEmpty) return Future<bool>.value(false);
@@ -257,18 +262,67 @@ final class LibraryEnrichmentWorker {
       final EnrichmentJob? job = await _queue.claimNext(workerId, active);
       if (job == null) return false;
       final EnrichmentHandler handler = _handlers[(job.unit.type, job.kind)]!;
-      EnrichmentOutcome outcome;
+      final _ClaimedRun run = await _runClaimed(handler, job, token);
+      await _settle(handler, job, run.outcome);
+      final (Object, StackTrace)? fault = run.fault;
+      if (fault != null) Error.throwWithStackTrace(fault.$1, fault.$2);
+      if (run.outcome is! EnrichmentBlocked && !_completions.isClosed) {
+        _completions.add(EnrichmentCompletion(job, run.outcome));
+      }
+      return true;
+    });
+  }
+
+  /// 跑 handler；抛出一律折成 [EnrichmentOutcome.failed]（取消除外）。编程错误（非
+  /// [Exception]）另记在 [_ClaimedRun.fault]，等这一行落成终态后再上抛。
+  Future<_ClaimedRun> _runClaimed(
+    EnrichmentHandler handler,
+    EnrichmentJob job,
+    DatabaseWorkToken token,
+  ) async {
+    try {
+      return _ClaimedRun(await handler.run(job, token));
+    } on DatabaseWorkCancelledException {
+      rethrow;
+    } catch (error, stack) {
+      (Object, StackTrace)? fault = error is Exception ? null : (error, stack);
+      if (fault == null) {
+        engineLog.log('LibraryEnrichmentWorker.run($job)', error, stack);
+      }
+      // 失败记账用的签名。读签名本身也碰库 / 文件（库忙、盘掉线时同样会抛）：拿不到就
+      // 记 null——[_recheckFailed] 下一次拿到签名时与 null 不同，作业自动回到 `pending`
+      // 再试一次；那次 handler 若照样失败，就带着真签名停在 `failed`。
+      String? signature;
       try {
-        outcome = await handler.run(job, token);
+        signature = await handler.signatureOf(job.unit);
       } on DatabaseWorkCancelledException {
         rethrow;
-      } on Exception catch (error, stack) {
-        engineLog.log('LibraryEnrichmentWorker.run($job)', error, stack);
-        outcome = EnrichmentOutcome.failed(
-          '$error',
-          signature: await handler.signatureOf(job.unit),
-        );
+      } catch (signatureError, signatureStack) {
+        if (signatureError is Exception) {
+          engineLog.log(
+            'LibraryEnrichmentWorker.signatureOf($job)',
+            signatureError,
+            signatureStack,
+          );
+        } else {
+          fault ??= (signatureError, signatureStack);
+        }
       }
+      return _ClaimedRun(
+        EnrichmentOutcome.failed('$error', signature: signature),
+        fault: fault,
+      );
+    }
+  }
+
+  /// 把结局写进作业表。写不进去（作业表本身坏了）时尽力把这条认领放回 `pending`，
+  /// 然后把原错误上抛给 [_run]（本代 worker 停下）。
+  Future<void> _settle(
+    EnrichmentHandler handler,
+    EnrichmentJob job,
+    EnrichmentOutcome outcome,
+  ) async {
+    try {
       switch (outcome) {
         case EnrichmentDone():
           await _queue.complete(job);
@@ -277,12 +331,30 @@ final class LibraryEnrichmentWorker {
         case EnrichmentBlocked():
           _parked.add(handler);
           await _queue.release(job);
-          return true;
       }
-      if (!_completions.isClosed) {
-        _completions.add(EnrichmentCompletion(job, outcome));
+    } on DatabaseWorkCancelledException {
+      rethrow;
+    } catch (error) {
+      try {
+        await _queue.release(job);
+      } on DatabaseWorkCancelledException {
+        rethrow;
+      } catch (releaseError, releaseStack) {
+        engineLog.log(
+          'LibraryEnrichmentWorker.release($job)',
+          releaseError,
+          releaseStack,
+        );
       }
-      return true;
-    });
+      rethrow;
+    }
   }
+}
+
+/// 一次认领的执行结果：结局，以及（handler 抛了编程错误时）要在落库后上抛的错误。
+final class _ClaimedRun {
+  const _ClaimedRun(this.outcome, {this.fault});
+
+  final EnrichmentOutcome outcome;
+  final (Object, StackTrace)? fault;
 }

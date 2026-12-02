@@ -73,6 +73,7 @@ abstract class EnrichmentHandler {
   Future<String?> signatureOf(EnrichmentUnit unit);
 
   /// 做一条作业。在已登记的库后台工作里调用（[token] 是它的令牌，长操作中途查取消）。
-  /// 只抛编程错误；运行期失败一律返回 [EnrichmentOutcome.failed]。
+  /// 预期内的失败返回 [EnrichmentOutcome.failed]（带签名）；漏出来的 [Exception]（库忙、
+  /// IO 出错）由 worker 折成 `failed`，编程错误由 worker 先把作业落成 `failed` 再上抛。
   Future<EnrichmentOutcome> run(EnrichmentJob job, DatabaseWorkToken token);
 }
