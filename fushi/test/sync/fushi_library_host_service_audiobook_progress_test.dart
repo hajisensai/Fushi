@@ -228,7 +228,7 @@ void main() {
       final LocalLibraryHostService svc = _svc(db);
 
       expect(await svc.audiobookExists(pairedUid), isFalse);
-      final LivePositionWriteOutcome put = await svc
+      final LivePositionWriteOutcome put = await svc.livePositions
           .putAudiobookPositionChecked(pairedUid, 9000, 1000);
       expect(put.result, LiveWriteResult.missing);
       expect(
@@ -245,7 +245,7 @@ void main() {
       '对任意身份，exists 为 false 时 PUT 一律 missing；为 true 时写进身份的 progress_key',
       () async {
         await seedPairedOnly();
-        await _seedHostAudiobook(db, 'book/live');
+        await _seedHostAudiobook(db, 'book-live');
         await db.upsertSrtBook(
           SrtBooksCompanion.insert(
             uid: 'srt-standalone',
@@ -259,12 +259,12 @@ void main() {
         for (final String identity in <String>[
           pairedUid,
           bookKey,
-          'book/live',
+          'book-live',
           'srt-standalone',
           'nowhere',
         ]) {
           final bool exists = await svc.audiobookExists(identity);
-          final LivePositionWriteOutcome put = await svc
+          final LivePositionWriteOutcome put = await svc.livePositions
               .putAudiobookPositionChecked(identity, 7000, 2000);
           expect(
             put.result == LiveWriteResult.missing,
