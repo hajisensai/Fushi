@@ -1232,9 +1232,6 @@ const DerivationCounts _existingEntries = <String, Map<String, int>>{
   'lib/src/storage/app_paths.dart': <String, int>{
     'AppPaths.migrateLegacyMetricKitDirectory（表达式）': 1,
   },
-  'lib/src/sync/backup_service/restore.part.dart': <String, int>{
-    'BackupRestoreService._buildTreeReapplyPlan（表达式）': 1,
-  },
 };
 
 /// 登记表够不着的包：fushi_audio 在 fushi_engine 之下，引用不到区域；它的 persist 目录
