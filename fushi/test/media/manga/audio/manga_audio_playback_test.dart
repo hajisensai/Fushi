@@ -24,6 +24,7 @@ import 'package:fushi/src/media/manga/audio/manga_audio_session.dart';
 import 'package:fushi/src/media/manga/audio/manga_audio_silence.dart';
 import 'package:fushi/src/media/manga/reader/manga_read_aloud_controller.dart';
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
+import 'package:fushi/src/media/video/seek_tracker.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_render.dart';
@@ -91,8 +92,15 @@ class _Player extends ChangeNotifier implements MangaAudioPlayerPort {
     notifyListeners();
   }
 
+  /// 跳转在途记账归播放器自己，与生产端（有声书控制器）同一个 [SeekTracker]。
+  late final SeekTracker _seekTracker = SeekTracker(
+    livePositionMs: () => LivePositionMs(pos),
+  );
+
   @override
-  int get positionMs => pos;
+  BestKnownPositionMs get positionMs => _seekTracker.bestKnownPosition()!;
+  @override
+  bool get seekInFlight => _seekTracker.inFlight != null;
   @override
   bool get isPlaying => playing;
   @override
@@ -116,10 +124,17 @@ class _Player extends ChangeNotifier implements MangaAudioPlayerPort {
 
   @override
   Future<void> seekMs(int ms) async {
-    seeks.add(ms);
+    final SeekRequest request = _seekTracker.begin(
+      kind: SeekKind.plain,
+      targetMs: ms,
+      fromMs: pos,
+    );
     final Completer<void>? gate = seekGate;
-    if (gate != null) await gate.future;
-    pos = ms;
+    await _seekTracker.awaitCommand(request, () async {
+      seeks.add(ms);
+      if (gate != null) await gate.future;
+      pos = ms;
+    });
     notifyListeners();
   }
 
@@ -532,6 +547,8 @@ void main() {
       driver.setReaderVisible(false);
       expect(driver.mode, MangaPlaybackMode.listenOnly);
       expect(player.seeks, <int>[plan.lineStartMs(2)]);
+      // 跳过页时间的跳转也由播放器记在途：落地前的位置流不再触发显示 / 跳过。
+      await Future<void>.delayed(Duration.zero);
 
       // 阅读器离开（会话后台继续播）同样是纯听。
       driver.setReaderVisible(true);
@@ -539,6 +556,7 @@ void main() {
       player.seeks.clear();
       player.at(plan.pageStartMs(3) + 10);
       expect(player.seeks, <int>[plan.lineStartMs(3)]);
+      await Future<void>.delayed(Duration.zero);
       // 暂停中不跳（恢复播放时再跳）。
       player.playing = false;
       player.seeks.clear();

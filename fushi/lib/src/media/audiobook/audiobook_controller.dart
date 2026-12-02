@@ -646,6 +646,11 @@ class AudiobookPlayerController extends ChangeNotifier {
   /// 读、按文件登记在 `fushi_seek_target_unwrap` 的账上。
   BestKnownPositionMs get currentFilePosition => _effectiveFilePosition;
 
+  /// 有 seek 在途（已发出、平台还没说落地或失败，[_seekTracker] 说了算）。在途期间
+  /// [globalPosition] 等读口报的是目标，播放器自己还在报旧位置；要等落地才动作的
+  /// 消费者（漫画有声驱动的显示 / 翻页 / 纯听跳过）读它，不另建 tracker 重复追踪。
+  bool get seekInFlight => _seekTracker.inFlight != null;
+
   /// cue 时间域的此刻位置（音频文件下标 + 文件内毫秒，已扣音画延迟 [delayMs]），与
   /// [AudioCue.startMs] / [AudioCue.endMs] 同一量纲——按位置查句用的就是它。换了时基，
   /// 仍是最佳已知位置。
