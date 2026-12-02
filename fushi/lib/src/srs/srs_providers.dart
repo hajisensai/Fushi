@@ -15,6 +15,7 @@
 ///   （[_srsMemoByContent]），评分只落日志，不重扫它们。
 library;
 
+import 'package:fushi_engine/srs/srs_unavailable.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -55,7 +56,6 @@ import 'package:fushi/src/storage/app_storage_areas.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi_engine/srs/srs_op_ledger.dart';
-import 'package:fushi_engine/srs/srs_unavailable.dart';
 
 export 'package:fushi_engine/srs/srs_unavailable.dart';
 

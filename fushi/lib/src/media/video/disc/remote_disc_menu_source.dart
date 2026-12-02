@@ -75,9 +75,7 @@ class RemoteDiscMenuSource {
       return _dvdHostTitleFor(root, parts);
     }
     if (parts.length != root.length + 3) return null;
-    for (int i = 0; i < root.length; i++) {
-      if (parts[i] != root[i]) return null;
-    }
+    if (!_hasPrefix(parts, root)) return null;
     final List<String> rel = parts.sublist(root.length);
     if (rel[0].toUpperCase() != 'BDMV' ||
         rel[1].toUpperCase() != 'PLAYLIST' ||
@@ -112,12 +110,19 @@ class RemoteDiscMenuSource {
     return null;
   }
 
+  /// [parts] 以 [root] 的各段开头（逐段并排比，不按下标取）。
+  static bool _hasPrefix(List<String> parts, List<String> root) {
+    final Iterator<String> seg = parts.iterator;
+    for (final String r in root) {
+      if (!seg.moveNext() || seg.current != r) return false;
+    }
+    return true;
+  }
+
   /// [hostTitleFor] 的 DVD 分支：[parts] 是 `<身份根>/VIDEO_TS/TITLE_nn.dvdtitle`。
   RemoteDiscHostTitle? _dvdHostTitleFor(List<String> root, List<String> parts) {
     if (parts.length != root.length + 2) return null;
-    for (int i = 0; i < root.length; i++) {
-      if (parts[i] != root[i]) return null;
-    }
+    if (!_hasPrefix(parts, root)) return null;
     final List<String> rel = parts.sublist(root.length);
     if (rel[0].toUpperCase() != 'VIDEO_TS') return null;
     final String memberPath = rel.join('/');

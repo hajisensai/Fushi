@@ -4,9 +4,11 @@
 library;
 
 import 'dart:ffi';
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:ffi/ffi.dart';
+import 'package:fushi_failures/fushi_failures.dart';
 import 'package:fushi_ffi_view/native_call.dart';
 import 'package:fushi_ffi_view/native_library.dart';
 import 'package:test/test.dart';
@@ -85,10 +87,13 @@ void main() {
 
       fake.pendingError =
           '{"kind":"invalid_argument","message":"bad size","status":-2}';
+      // inputStatuses 原样交给 classify：这个调用的 invalidArgument 是输入被拒，不是契约违反。
       final NativeCallException failed = fake.calls.failure(
         fn,
         (_Op f) => f(FfiStatus.invalidArgument),
+        inputStatuses: const <int>{FfiStatus.invalidArgument},
       )!;
+      expect(failed, isA<NativeInputRejected>());
       expect(failed.operation, 'fdemo_op');
       expect(failed.status, FfiStatus.invalidArgument);
       expect(failed.error?.message, 'bad size');
@@ -120,24 +125,32 @@ void main() {
             (_) =>
                 () => nullptr,
           );
-      fake.pendingError = '{"kind":"io","message":"gone","status":-3}';
+      fake.pendingError = '{"kind":"io","message":"gone","status":-5}';
       expect(
-        () => fake.calls.handle(open, (Pointer<Void> Function() f) => f()),
+        () => fake.calls.handle(
+          open,
+          (Pointer<Void> Function() f) => f(),
+          path: '/tmp/x',
+        ),
         throwsA(
-          isA<NativeCallException>()
+          isA<NativeIoFailure>()
               .having(
                 (NativeCallException e) => e.operation,
                 'operation',
                 'fdemo_open',
               )
-              .having((NativeCallException e) => e.status, 'status', -3),
+              .having(
+                (NativeCallException e) => e.status,
+                'status',
+                FfiStatus.ioError,
+              ),
         ),
       );
       expect(
         () => fake.calls.handle(open, (Pointer<Void> Function() f) => f()),
         throwsA(
-          isA<StateError>().having(
-            (StateError e) => e.message,
+          isA<InvariantError>().having(
+            (InvariantError e) => '${e.message}',
             'message',
             startsWith('fdemo_open returned a null handle'),
           ),
@@ -239,6 +252,101 @@ void main() {
       e.toString(),
       'NativeCallException(ffc_hash_ed2k_new): native panic: panic: panic: boom',
     );
+  });
+
+  group('classify: one failure type per return code, in every library', () {
+    const NativeError reason = NativeError(
+      kind: 'x',
+      message: 'why',
+      status: -3,
+    );
+
+    test('success is not a failure', () {
+      expect(NativeCalls.classify('op', FfiStatus.ok, null), isNull);
+      expect(NativeCalls.classify('op', 7, null), isNull);
+    });
+
+    test('badInput is a runtime input rejection (FormatException)', () {
+      final NativeCallException? f = NativeCalls.classify(
+        'op',
+        FfiStatus.badInput,
+        reason,
+      );
+      expect(f, isA<NativeInputRejected>());
+      expect(f, isA<FormatException>());
+      expect((f! as FormatException).message, 'op rejected its input: x: why');
+      expect(f.status, FfiStatus.badInput);
+    });
+
+    test(
+      'inputStatuses turns a code into an input rejection for this call',
+      () {
+        final NativeCallException? f = NativeCalls.classify(
+          'op',
+          FfiStatus.invalidArgument,
+          null,
+          inputStatuses: const <int>{FfiStatus.invalidArgument},
+        );
+        expect(f, isA<NativeInputRejected>());
+        expect(f!.status, FfiStatus.invalidArgument);
+      },
+    );
+
+    test('ioError is a FileSystemException carrying the path', () {
+      final NativeCallException? f = NativeCalls.classify(
+        'op',
+        FfiStatus.ioError,
+        null,
+        path: '/a/b',
+      );
+      expect(f, isA<NativeIoFailure>());
+      expect((f! as FileSystemException).path, '/a/b');
+    });
+
+    test('cancelled has exactly one type', () {
+      expect(
+        NativeCalls.classify('op', FfiStatus.cancelled, null),
+        isA<NativeCallCancelled>(),
+      );
+    });
+
+    test('crate-specific codes are domain failures for the binding', () {
+      final NativeCallException? f = NativeCalls.classify(
+        'op',
+        FfiStatus.computeArchiveWrongPassword,
+        null,
+      );
+      expect(f.runtimeType, NativeCallException);
+      expect(f!.status, FfiStatus.computeArchiveWrongPassword);
+    });
+
+    test('contract violations are thrown as ContractError', () {
+      for (final int status in <int>[
+        FfiStatus.nullArgument,
+        FfiStatus.invalidArgument,
+        FfiStatus.bufferTooSmall,
+      ]) {
+        expect(
+          () => NativeCalls.classify('op', status, reason),
+          throwsA(
+            isA<ContractError>().having(
+              (ContractError e) => '${e.message}',
+              'message',
+              contains('why'),
+            ),
+          ),
+        );
+      }
+    });
+
+    test('panic and undefined generic codes are thrown as InvariantError', () {
+      for (final int status in <int>[FfiStatus.panic, -7, -150]) {
+        expect(
+          () => NativeCalls.classify('op', status, null),
+          throwsA(isA<InvariantError>()),
+        );
+      }
+    });
   });
 
   test('explain keeps the native reason when mapping to a domain error', () {

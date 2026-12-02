@@ -9,10 +9,10 @@
 // （install.js）也不许再读 C.viewMode。
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { dartStringLiterals } from "./dart_string_literals.mjs";
+import { DartLibraryIndex, MAX_VARIANTS, WINDOW, dartStringExpressions, dartStringLiterals } from "./dart_string_literals.mjs";
 import {
   DART_FIXTURE,
   ENGINE_DIR,
@@ -263,7 +263,7 @@ test("the non-body text rule is written once in JS (selection.js)", () => {
 
 // 注入阅读器正文文档的脚本不止引擎文件：Dart 里还内嵌着不少（有声书句子标注、收藏高亮桥、
 // 阅读页 evaluateJavascript 的片段……）。它们与引擎文件同受下面的约束（非正文判据只写一次、
-// TreeWalker 委托唯一判据、ruby 不自判），判据作用在**字符串字面量的值**上（见
+// TreeWalker 委托唯一判据、ruby 不自判），判据作用在**字符串表达式折叠后的值**上（见
 // dart_string_literals.mjs：注入 WebView 的就是这段文本），不在 Dart 源码里找特征。
 //
 // 默认拒绝：fushi/lib 下每个 Dart 文件都查，只有写明「只注入别的文档」的文件豁免
@@ -297,11 +297,46 @@ function dartFilesUnder(dir, rel = "") {
   return out;
 }
 
-/** fushi/lib 下每个 Dart 文件：`[路径, 字符串字面量的值]`（相邻字面量已拼接）。 */
-function libDartLiterals() {
-  return dartFilesUnder(FUSHI_LIB)
-    .sort()
-    .map((path) => [path, dartStringLiterals(readFileSync(join(FUSHI_LIB, path), "utf8"))]);
+/**
+ * 仓库里别的 Dart 包（`packages/*`、`third_party/*` 里带 pubspec 与 lib/ 的）：`{ 包名: lib 目录 }`。
+ * fushi 的注入脚本可能插值引用它们的 const（`package:fushi_core/…`），名字索引要能追过去。
+ */
+function repoPackageLibs() {
+  const out = {};
+  for (const group of ["packages", "third_party"]) {
+    const root = fileURLToPath(new URL(`../../${group}/`, import.meta.url));
+    if (!existsSync(root)) continue;
+    for (const dir of readdirSync(root)) {
+      const pubspec = join(root, dir, "pubspec.yaml");
+      const lib = join(root, dir, "lib");
+      if (!existsSync(pubspec) || !existsSync(lib)) continue;
+      const name = /^name:\s*(\S+)/m.exec(readFileSync(pubspec, "utf8"))?.[1];
+      if (name !== undefined && name !== "fushi") out[name] = lib;
+    }
+  }
+  return out;
+}
+
+/**
+ * fushi/lib 下每个 Dart 文件：`[路径, 字符串表达式的值]`（相邻字面量、插值、`+` 拼接、`join`、
+ * 字符串方法、`StringBuffer` 已按常量折叠，名字按 import / export / part 追到定义——包括仓库里
+ * 别的包，见 dart_string_literals.mjs）。值位置上折叠不了的表达式 `[路径, 原文]` 收进 [unfoldable]。
+ */
+function libDartLiterals(unfoldable = []) {
+  const files = dartFilesUnder(FUSHI_LIB).sort();
+  const others = repoPackageLibs();
+  const otherFiles = Object.entries(others).flatMap(([name, lib]) => dartFilesUnder(lib).map((p) => `@${name}/${p}`));
+  const read = (path) => {
+    if (!path.startsWith("@")) return readFileSync(join(FUSHI_LIB, path), "utf8");
+    const slash = path.indexOf("/");
+    return readFileSync(join(others[path.slice(1, slash)], path.slice(slash + 1)), "utf8");
+  };
+  const index = new DartLibraryIndex([...files, ...otherFiles], read, "fushi");
+  return files.map((path) => {
+    const { literals, unfoldable: open } = index.expressionsOf(path);
+    for (const text of open) unfoldable.push([path, text]);
+    return [path, literals];
+  });
 }
 
 /** 受正文约束的 Dart 文件（没写明只注入别的文档的一律算），每段字面量单独一项。 */
@@ -327,10 +362,24 @@ function treeWalkerCalls(source) {
   return calls;
 }
 
+/**
+ * JS 里相邻字符串字面量的 `+` 拼接按值折叠（`'r' + 't'` → `'rt'`），判据看的是拼出来的值：
+ * 不折叠的话把标签名拆成两段就绕过了按字面量判的规则。
+ */
+function foldJsStringConcat(source) {
+  const pair = /(['"])((?:\\.|(?!\1)[^\\\n])*)\1\s*\+\s*(['"])((?:\\.|(?!\3)[^\\\n])*)\3/g;
+  let out = source;
+  for (let prev = null; prev !== out; ) {
+    prev = out;
+    out = out.replace(pair, (_, q, a, _q2, b) => `${q}${a}${b}${q}`);
+  }
+  return out;
+}
+
 /** 一段注入脚本违反正文约束的地方（非正文判据自写、walker 不委托、ruby 自判），没有时空数组。 */
 function readerBodyViolations(source) {
   const out = [];
-  const rule = source.match(OWN_NON_BODY_RULE);
+  const rule = foldJsStringConcat(source).match(OWN_NON_BODY_RULE);
   if (rule) out.push(`non-body rule: ${rule[0]}`);
   for (const args of treeWalkerCalls(source)) {
     if (/\bisNonBodyText\b|\bisUnrendered\b/.test(args)) continue;
@@ -340,6 +389,17 @@ function readerBodyViolations(source) {
   const ruby = ownRubyTagHit(source);
   if (ruby !== null) out.push(`own ruby tag: ${ruby}`);
   return out;
+}
+
+/** 可缺元素的个数：组合数（2 的这么多次方）超出候选预算 MAX_VARIANTS。 */
+const BEYOND_BUDGET = Math.ceil(Math.log2(MAX_VARIANTS)) + 1;
+
+/**
+ * `n` 个各自可缺的集合元素 `if (f0) '<pad>z0', …`（每个都让候选数翻倍）。`pad` 拉长元素：元素比
+ * 覆盖集的窗口（WINDOW）长时，一个窗口最多跨两个元素，超出预算也收得下覆盖集。
+ */
+function optionalTail(n, pad = "") {
+  return Array.from({ length: n }, (_, i) => `if (f${i}) '${pad}z${i}'`).join(", ");
 }
 
 test("Dart string literals are read back as the runtime text that gets injected", () => {
@@ -353,18 +413,127 @@ test("Dart string literals are read back as the runtime text that gets injected"
     // 三引号可跨行、可含单个同种引号。
     ["const k = '''a\n'b'\nc''';", ["a\n'b'\nc"]],
     ['const k = """x "y" z""";', ['x "y" z']],
-    // 插值换占位符，插值表达式里的字面量另算一段。
+    // 运行期值的插值换占位符，插值表达式里的字面量另算一段。
     ["final k = 'a${m['k']}b$c d';", ["k", "a_b_ d"]],
+    // 常量折叠：插值里的字符串表达式、追得到定义的名字（同文件 / 类成员）、`+` 拼接都代入值。
+    ["final k = \"n.closest('${'RT'}')\";", ["RT", "n.closest('RT')"]],
+    ["const s = 'rt'; final k = \"n.closest('$s')\";", ["rt", "n.closest('rt')"]],
+    ["class S { static const rt = 'r' + 't'; } final k = \"n.closest('${S.rt}')\";", ["rt", "n.closest('rt')"]],
+    // 条件表达式 / `??` 的各分支都是候选值；getter、函数返回值、已知列表的下标都追得到。
+    ["final k = \"n.closest('${c ? 'rt' : 'rp'}')\";", ["rt", "rp", "n.closest('rt')", "n.closest('rp')"]],
+    ["final k = 'a${x ?? 'b'}';", ["b", "a_", "ab"]],
+    ["String get g => 'rt'; final k = 'a${g}';", ["rt", "art"]],
+    ["String f(int i) => 'rt'; final k = 'a${f(1)}';", ["rt", "art"]],
+    ["const t = ['rt']; final k = 'a${t[0]}';", ["rt", "art"]],
+    // join、字符串方法、同一个 StringBuffer 的几次 write 按值拼起来。
+    ["final k = ['a', 'b'].join('-');", ["a-b", "a", "b", "-"]],
+    ["final k = 'aXXc'.replaceAll('XX', 'b');", ["aXXc", "abc", "XX", "b"]],
+    ["void f() { final b = StringBuffer()..write('a')..writeln('b'); b.write('c'); }", ["a", "b", "c", "ab\nc"]],
+    [`final k = "n.matches('rt" + ", rp')";`, ["n.matches('rt, rp')"]],
+    // 复审（PR #4796 第三轮）：StringBuffer 构造器的初始内容是第一段；writeAll 已知列表名；常量名
+    // 作接收者的字符串方法；switch 表达式的各分支；toString / substring / 取元素 / map 取值按值折叠；
+    // 认不出的成员（扩展方法）取「接收者或运行期值」两种候选。
+    ["void f() { final b = StringBuffer('a')..write('b'); b.write('c'); }", ["a", "b", "c", "abc"]],
+    ["const p = ['a', 'b']; void f() { final b = StringBuffer(); b.writeAll(p, '-'); }", ["a", "b", "-", "a-b"]],
+    ["const t = 'aXXc'; final k = t.replaceAll('XX', 'b');", ["aXXc", "abc", "XX", "b"]],
+    ["final k = 'a${switch (c) { 1 => 'b', _ => 'c' }}';", ["b", "c", "b", "c", "ab", "ac"]],
+    ["final k = 'a${'bcd'.substring(0, 2)}${'x'.toString()}';", ["bcd", "bc", "x", "x", "abcx"]],
+    ["const m = <String, String>{'k': 'v'}; final k = 'a${m['k']}';", ["k", "v", "k", "av"]],
+    ["final k = 'a${['b'].first}';", ["b", "ab"]],
+    ["final k = 'a${'b'.nullIfEmpty}';", ["b", "b", "_", "ab", "a_"]],
+    // 复审（PR #4796 第四轮）：展开按顺序插入元素；集合 if 没有 else 时可以缺这个元素。
+    ["const p = ['a', 'b']; final k = ['x', ...p].join('-');", ["a", "b", "x-a-b", "x", "-"]],
+    ["final k = ['a', if (c) 'b', 'c'].join();", ["abc", "ac", "a", "b", "c"]],
     // 注释里的引号不开字面量；块注释可嵌套。
     ["// it's\n/* a /* 'b' */ c' */ final k = 'x';", ["x"]],
   ];
   for (const [src, want] of cases) assert.deepEqual(dartStringLiterals(src), want, src);
   assert.throws(() => dartStringLiterals("final k = 'open;"), /unterminated/);
+  // 折叠不了的拼接（运行期值、调用、成员访问、`+=`、追不到定义的名字）单列出来，守卫在作用域内判红。
+  assert.deepEqual(
+    dartStringExpressions("final a = 'x' + f(); final b = o.p + 'y'; var c = 'a'; c += 'b'; final d = 'm' + kNope;")
+      .unfoldable,
+    ["'x' + f()", "o.p + 'y'", "c += 'b'", "'m' + kNope"],
+  );
+  assert.deepEqual(dartStringExpressions("const k = 'a'; final x = [if (c) 'b' + k];").unfoldable, []);
+  // 插值、分支、`join`、`write` 与 `+` 同一条判据：值位置上的字面量 / 可追名字折叠不了就判红；
+  // 不在值位置的字面量（下标键、任意调用的实参）与运行期值是数据。
+  const red = (src) => dartStringExpressions(src).unfoldable.length > 0;
+  const bad = "final kBad = 'r' + f();\n";
+  for (const src of [
+    `${bad}final k = '\${c ? kBad : 'rp'}';`,
+    `${bad}final k = '$kBad';`,
+    `${bad}final k = '\${kBad ?? ''}';`,
+    "String sel() => 'r' + f(); final k = '${sel()}';",
+    "final List<String> t = ['r' + f()]; final k = '${t[0]}';",
+    "final k = ['a', 'r' + f()].join();",
+    "void g() { final b = StringBuffer(); b.write('r' + f()); }",
+    "void g() { final b = StringBuffer('r' + f()); }",
+    `${bad}void g() { final b = StringBuffer(); b.writeAll([kBad]); }`,
+    `${bad}final k = '\${switch (c) { true => kBad, _ => 'rp' }}';`,
+    `${bad}final k = kBad.replaceAll('a', 'b');`,
+    `${bad}const m = {'k': kBad}; final k = '\${m['k']}';`,
+  ]) {
+    assert.ok(red(src), src);
+  }
+  // 候选超出预算、覆盖集也放不下（互不相同的短串：每个都是一个独有的窗口）时判红，不截断成前
+  // MAX_VARIANTS 个候选（BUG-5783）。
+  const arms = Array.from({ length: MAX_VARIANTS + 1 }, (_, i) => `${i} => 'v${i}'`).join(", ");
+  const overflow = dartStringExpressions(`final k = 'a\${switch (c) { ${arms} }}';`);
+  assert.deepEqual(overflow.unfoldable, [`'a\${switch (c) { ${arms} }}'`, `switch (c) { ${arms} }`]);
+  assert.ok(!overflow.literals.some((v) => v.startsWith("av")));
+  // 预算内的同一种写法照常折叠、不判红。
+  assert.ok(!red("final k = 'a${switch (c) { 0 => 'v0', 1 => 'v1' }}';"));
+  // 可缺的短元素一个挨一个、组合数超出预算：一个窗口里就有好几处取舍，覆盖集也放不下——判红。
+  // 元素拉长到窗口以外时同样的组合数收得下覆盖集（见守卫变异表的 absentBeyondBudget）。
+  assert.ok(red(`final k = ["if (n.closest('r", if (c) 'x', "t')) return;", ${optionalTail(BEYOND_BUDGET)}].join();`));
+  for (const src of [
+    "final k = 'a${m['k']}b';",
+    "final k = 'a${t('x')}b';",
+    "final k = 'a${c ? x : 'y'}b';",
+    "final k = [a, b].join(', ');",
+    "void g() { final b = StringBuffer(); b.write(x); }",
+    "final double w = left + width;",
+    "final int n = 'abc'.length + 1;",
+    "void f(int c) { switch (c) { case 1: print('a'); } }",
+    "final k = 'a${'b'.nullIfEmpty}';",
+  ]) {
+    assert.ok(!red(src), src);
+  }
+});
+
+test("names in Dart string expressions are traced through parts, imports and exports", () => {
+  const sources = {
+    "a/sel.dart": "export 'more.dart';\nconst String kRt = 'rt';\nclass Sel { static const String rp = 'rp'; }",
+    "a/more.dart": "const String kRuby = 'ru' 'by';",
+    "b/host.dart": "import '../a/sel.dart';\nimport 'package:fushi/a/sel.dart' as s;\npart 'host_part.dart';",
+    "b/host_part.dart":
+      "part of 'host.dart';\nfinal String q = \"n.closest('$kRt, ${Sel.rp}, ${s.kRuby}')\" + kRt;",
+  };
+  const index = new DartLibraryIndex(Object.keys(sources), (path) => sources[path], "fushi");
+  const { literals, unfoldable } = index.expressionsOf("b/host_part.dart");
+  assert.ok(literals.includes("n.closest('rt, rp, ruby')rt"), JSON.stringify(literals));
+  assert.deepEqual(unfoldable, []);
+  // 别的包（`@<包名>/<lib 相对路径>`）的 const 经 `package:<包名>/…` 追得过去。
+  const cross = {
+    "host.dart": "import 'package:fushi_core/sel.dart';\nfinal String q = \"n.closest('$kCoreRt')\";",
+    "@fushi_core/sel.dart": "export 'src/inner.dart';",
+    "@fushi_core/src/inner.dart": "const String kCoreRt = 'rt';",
+  };
+  const crossIndex = new DartLibraryIndex(Object.keys(cross), (path) => cross[path], "fushi");
+  assert.ok(crossIndex.expressionsOf("host.dart").literals.includes("n.closest('rt')"));
 });
 
 test("every Dart script injected into the reader body obeys the reader-body rules", () => {
   // 词法对整个 fushi/lib 都要读得通（字面量不收尾就抛），不然后面的判据看的是错切的文本。
-  const entries = libDartLiterals();
+  const unfoldable = [];
+  const entries = libDartLiterals(unfoldable);
+  // 折叠不了的字符串拼接在作用域内直接判红：拼出来的值看不见，判据就落空（要拼运行期值写插值，
+  // 插值里的运行期值按数据处理）。只注入别的文档的文件不在作用域内。
+  assert.deepEqual(
+    unfoldable.filter(([path]) => !(path in OTHER_DOCUMENT_DART)).map(([path, text]) => `${path}: ${text}`),
+    [],
+  );
   const scripts = readerBodyDartScripts(entries);
   const violations = scripts.flatMap(([path, js]) =>
     readerBodyViolations(js).map((v) => `${path}: ${v}`),
@@ -399,6 +568,56 @@ test("the reader-body Dart guard judges the injected text, not a list of DOM spe
     interpolated: `final String k = "if (\${node}.closest('rt')) return;";`,
     walker: `const String k = "var w = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);";`,
     nonBodyList: `const String k = "if (n.closest('script, style')) return;";`,
+    // 复审变异：Dart 常量插值、Dart `+` 拼接、插值里的字面量、JS 内 `+` 拼接。
+    constInterpolated: `const String kRubySel = 'rt';\nfinal String k = "if (n.closest('$kRubySel')) return;";`,
+    dartPlus: `const String k = "if (n.matches('rt" + ", rp')) return;";`,
+    interpolatedLiteral: `final String k = "if (n.closest('\${'RT'}')) return;";`,
+    jsPlus: `const String k = "if (n.closest('r' + 't')) return;";`,
+    // 复审变异（PR #4796）：插值里的条件 / `??` 分支、getter、函数、已知列表下标；`+` 拼接里
+    // 带括号的条件；StringBuffer 级联与逐句 write、`join`、`replaceAll` 拼出来的注入脚本。
+    interpolatedTernary: `final String k = "if (n.closest('\${c ? 'rt' : 'rp'}')) return;";`,
+    interpolatedTernaryName: `const String kRt = 'rt';\nfinal String k = "if (n.closest('\${c ? kRt : ''}')) return;";`,
+    interpolatedIfNull: `final String k = "if (n.closest('\${kQ ?? 'rt'}')) return;";`,
+    interpolatedGetter: `class G { static String get rt => 'rt'; }\nfinal String k = "if (n.closest('\${G.rt}')) return;";`,
+    interpolatedFunction: `String rtSel() => 'rt';\nfinal String k = "if (n.closest('\${rtSel()}')) return;";`,
+    interpolatedListIndex: `const List<String> kTags = <String>['rt', 'rp'];\nfinal String k = "if (n.closest('\${kTags[0]}')) return;";`,
+    plusTernary: `final String k = "if (n.closest('" + (c ? 'rt' : 'rp') + "')) return;";`,
+    bufferCascade: `String f() => (StringBuffer()..write("if (n.closest('")..write('rt')..write("')) return;")).toString();`,
+    bufferStatements: `String f() {\n  final b = StringBuffer();\n  b.write("if (n.closest('");\n  b.write('rt');\n  b.write("')) return;");\n  return b.toString();\n}`,
+    listJoin: `final String k = ["if (n.closest('", 'rt', "')) return;"].join();`,
+    replaceAll: `final String k = "if (n.closest('XX')) return;".replaceAll('XX', 'rt');`,
+    // 复审变异（PR #4796 第三轮）：带初始内容的 StringBuffer 构造器（逐句 / 级联 write）、writeAll
+    // 已知列表名、常量名作接收者的 replaceAll、switch 表达式分支，以及 toString / substring / 取元素 /
+    // map 取值 / 扩展方法把字面量换了个写法。
+    bufferCtorStatements: `String f() {\n  final StringBuffer b = StringBuffer("if (n.closest('");\n  b.write('rt');\n  b.write("')) return;");\n  return b.toString();\n}`,
+    bufferCtorCascade: `String f() => (StringBuffer("if (n.closest('")..write('rt')..write("')) return;")).toString();`,
+    writeAllNamedList: `const List<String> kParts = <String>["if (n.closest('", 'rt', "')) return;"];\nString f() {\n  final b = StringBuffer();\n  b.writeAll(kParts);\n  return b.toString();\n}`,
+    constReceiverReplaceAll: `const String kTpl = "if (n.closest('XX')) return;";\nfinal String k = kTpl.replaceAll('XX', 'rt');`,
+    interpolatedSwitch: `final String k = "if (n.closest('\${switch (c) { true => 'rt', false => 'rp' }}')) return;";`,
+    interpolatedToString: `final String k = "if (n.closest('\${'rt'.toString()}')) return;";`,
+    interpolatedSubstring: `final String k = "if (n.closest('\${'rtx'.substring(0, 2)}')) return;";`,
+    interpolatedListFirst: `final String k = "if (n.closest('\${['rt'].first}')) return;";`,
+    interpolatedMapValue: `const Map<String, String> kMap = <String, String>{'a': 'rt'};\nfinal String k = "if (n.closest('\${kMap['a']}')) return;";`,
+    interpolatedExtension: `final String k = "if (n.closest('\${'rt'.nullIfEmpty}')) return;";`,
+    // 复审变异（PR #4796 第四轮）：集合展开按顺序原样插入元素，集合 if / for 可以一个元素都不出——
+    // 序列语义不塌成「所有元素取并集」的一个元素。
+    spreadNamedJoin: `const List<String> kParts = <String>["if (n.closest('", 'rt', "')) return;"];\nfinal String k = [...kParts].join();`,
+    spreadNamedWriteAll: `const List<String> kParts = <String>["if (n.closest('", 'rt', "')) return;"];\nString f() {\n  final b = StringBuffer();\n  b.writeAll([...kParts]);\n  return b.toString();\n}`,
+    spreadInDefinition: `const List<String> _kHead = <String>["if (n.closest('", 'rt'];\nconst List<String> kParts = <String>[..._kHead, "')) return;"];\nfinal String k = kParts.join();`,
+    spreadListLiteral: `final String k = [...["if (n.closest('", 'rt'], "')) return;"].join();`,
+    collectionIfAbsent: `final String k = ["if (n.closest('", 'r', if (c) 'x', 't', "')) return;"].join();`,
+    nullAwareSpreadEmpty: `final String k = ["if (n.closest('", 'r', ...?extra, 't', "')) return;"].join();`,
+    collectionForZero: `final String k = ["if (n.closest('r", for (final x in xs) 'x', "t')) return;"].join();`,
+    // 复审变异（PR #4796 第五轮）：候选数一多，旧实现按迭代顺序截断——被截掉的正是「前面的 if 取
+    // else / 缺席」的组合。截断改成覆盖集（超出预算也不丢窗口），取元素直接按元素取并集。
+    ifElseThenIfsJoin: `final String k = ["if (n.closest('", if (c) 'x' else 'rt', "')) return;", ${optionalTail(5)}].join();`,
+    ifElseThenIfsPick: `const List<String> kL = <String>[if (c) 'x' else 'rt', ${optionalTail(5)}];\nfinal String k = "if (n.closest('\${kL[0]}')) return;";`,
+    // 取元素只看各元素自己的槽位：排列组合多到拼接都收不下覆盖集，取出的元素照样看得见。
+    ifElseThenDenseIfsPick: `const List<String> kL = <String>[if (c) 'x' else 'rt', ${optionalTail(BEYOND_BUDGET)}];\nfinal String k = "if (n.closest('\${kL[0]}')) return;";`,
+    absentThenRuntimeSpreads: `final String k = ["if (n.closest('r", if (c) 'x', "t')) return;", ...?e0, ...?e1, ...?e2, ...?e3, ...?e4].join();`,
+    collectionForThrice: `final String k = ["if (n.closest('r", for (final x in xs) 'x', "t')) return;", for (final a in as) 'a', for (final b in bs) 'b', for (final d in ds) 'd'].join();`,
+    // 组合数超出预算（MAX_VARIANTS）也看得见：覆盖集保留每个跨拼接缝的窗口。
+    absentBeyondBudget: `final String k = ["if (n.closest('r", if (c) 'x', "t')) return;", ${optionalTail(BEYOND_BUDGET, "-".repeat(WINDOW))}].join();`,
   };
   const missed = Object.entries(caught).filter(
     ([, src]) => readerBodyDartScripts([[path, dartStringLiterals(src)]]).every(([, js]) => readerBodyViolations(js).length === 0),
@@ -453,7 +672,7 @@ function stripComments(source) {
 
 /** 源码里第一处按标签名自判 ruby 的片段，没有时 null。 */
 function ownRubyTagHit(source) {
-  const code = stripComments(source);
+  const code = foldJsStringConcat(stripComments(source));
   for (const rule of ownRubyTagRules) {
     const hit = code.match(rule);
     if (hit) return hit[0];

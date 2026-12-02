@@ -37,6 +37,8 @@ library;
 
 import 'dart:async';
 
+import 'package:fushi_core/fushi_core.dart' show InvariantError;
+
 import 'package:fushi_engine/media/video/host_episode_index.dart';
 import 'package:fushi_engine/media/video/m3u8_playlist.dart' show HlsVariant;
 import 'package:fushi_engine/media/video/video_subtitle_source.dart'
@@ -255,7 +257,9 @@ final class VideoEpisodeSession {
     required RemoteVideoClient client,
   }) {
     if (_remote != null) {
-      throw StateError('VideoEpisodeSession already opened a remote stream');
+      throw InvariantError(
+        'VideoEpisodeSession already opened a remote stream',
+      );
     }
     return _remote = RemotePlaybackInstance._(this, info, client);
   }

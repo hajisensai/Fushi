@@ -4,6 +4,25 @@ import 'package:fushi_engine/media/torrent/anime_download_config.dart';
 import 'package:fushi_engine/media/video/download/video_download_backend_identity.dart';
 
 void main() {
+  test(
+    'empty qBittorrent address is a configuration state (Exception), not an Error',
+    () {
+      // BUG-5711：没填地址是用户配置的运行期状态；以 ArgumentError 抛会穿过下载页的
+      // on Exception 边界变成未处理异常。
+      expect(
+        () => buildVideoDownloadBackendIdentity(
+          config: const QbConnectionConfig(
+            backend: QbConnectionConfig.backendQbittorrent,
+            baseUrl: '  ',
+          ),
+          resolvedBackend: QbConnectionConfig.backendQbittorrent,
+          embeddedInstallationId: 'installation-1',
+        ),
+        throwsA(isA<VideoDownloadBackendUnavailable>()),
+      );
+    },
+  );
+
   test('missing embedded runtime is rejected before a job is persisted', () {
     expect(
       () => throwNoVideoDownloadPlacement(

@@ -6,6 +6,7 @@ import 'package:test/test.dart';
 
 import 'package:fushi/src/storage/app_storage_areas.dart';
 
+import '../helpers/ast_receiver.dart';
 import '../helpers/dart_decl_ast.dart' show nodesOf;
 import '../helpers/source_mask.dart';
 
@@ -36,8 +37,8 @@ void main() {
   String? areaAccessOf(Expression e) =>
       e is MethodInvocation &&
           e.methodName.name == 'pathUnder' &&
-          areasByAccess.containsKey(e.target?.toSource())
-      ? e.target!.toSource()
+          areasByAccess.containsKey(receiverOf(e)?.toSource())
+      ? receiverOf(e)!.toSource()
       : null;
 
   /// [variable] 在 [unit] 里绑定的区域访问（声明初值或赋值右侧是

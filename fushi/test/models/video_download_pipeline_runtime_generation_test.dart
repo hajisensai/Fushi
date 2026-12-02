@@ -33,7 +33,7 @@ import 'package:fushi_engine/media/video/subtitle/video_subtitle_provider.dart';
 
 import '../helpers/test_platform_services.dart';
 
-class _CountingDatabase extends FushiDatabase {
+final class _CountingDatabase extends FushiDatabase {
   _CountingDatabase(QueryExecutor executor) : super.forTesting(executor);
 
   int closeCalls = 0;

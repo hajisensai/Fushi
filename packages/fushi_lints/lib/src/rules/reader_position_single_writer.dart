@@ -66,14 +66,23 @@ import 'sql_text.dart';
 /// **信任边界**：进度仓文件本身是受审的唯一写者，lint 不验证它内部的行为——正如裁决
 /// 规则写得对不对由进度仓的行为测试守，不由 lint 守。写口执行期间读进度仓自己的状态
 /// （一个长驻写口被同文件里不打注解的方法喂数据）属于进度仓内部行为，不在本规则里；
-/// 进度仓的公开写口集合由注解 + 本规则 + 评审守。lint 同样管不到跨库调用的函数体与数据库
-/// 本身当信道。登记在 BUG-5655。
+/// 进度仓的公开写口集合由注解 + 本规则 + 评审守。lint 同样管不到跨库调用的函数体。登记在
+/// BUG-5655。
+///
+/// **事务 action 的运行期截获**：本规则按静态 callee 信任 `transaction`，运行期分派由类型
+/// 结构和进度仓自己堵：`FushiDatabase` 是 `base class`（库外 `implements` 编译不过），它的
+/// `transaction` 是 `@nonVirtual`（库外子类覆写它截留 action 是分析错误）；进度仓交出去的
+/// action 带一次性票据（只能跑一次、事务调用返回后作废，重放抛
+/// `ReaderProgressActionReplayed`，`reader_progress_store_test.dart` 守）。剩下的是库外
+/// 子类压掉 `@nonVirtual` 后在事务外**只跑一次** action：写入照常裁决、照常广播，丢的
+/// 只是原子性；`FushiDatabase` 改 `final` 才能编译期堵死，见 BUG-5778。
 ///
 /// **dynamic 调用**：判据按解析出的元素认，`dynamic` 接收者上的成员访问没有元素。进度仓
 /// 文件里一律不许 dynamic 成员访问（[ReaderPositionWriters.unmarkedKind]：
 /// `(this as dynamic)._commit(w)` 在同库里运行期能解析到私有落库内核）；进度仓外故意
-/// 转成 `dynamic` 再调写口 / 写入 API 不进账，这是所有按元素判的 ratchet 规则共有的盲区，
-/// 按类的解（全仓启用 `avoid_dynamic_calls` 并 ratchet 存量）登记在 BUG-5765。
+/// 转成 `dynamic` 再调写口 / 写入 API 本规则看不见——这是所有按元素判的规则共有的盲区，
+/// 由 `fushi_no_dynamic_calls`（`avoid_dynamic_calls` 的棘轮版，全部挂载包的 lib/，
+/// 存量登记在账、新增一律报）按类堵住（BUG-5765）。
 ///
 /// 放行只在账本：进度仓写口里的写入与表不报；每个向进度仓提交的地方各一行额度；页面的位置
 /// 所有者额度 1；手写 SQL 只有备份导出时清空副本里的进度（不是本库的进度写者）。额度按

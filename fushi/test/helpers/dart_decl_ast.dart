@@ -25,6 +25,7 @@ import 'package:analyzer/dart/ast/token.dart';
 import 'package:analyzer/dart/ast/visitor.dart';
 import 'package:flutter_test/flutter_test.dart' show fail;
 
+import 'ast_receiver.dart';
 import 'source_mask.dart';
 
 /// 一份或一组（主壳 + `part`）解析好的 Dart 源码；每个文件**各自**解析成一个
@@ -373,19 +374,21 @@ List<Expression> namedArgumentNodes(AstNode scope, String label) =>
 
 /// [scope] 子树里名为 [name] 的调用：`name(...)`、`x.name(...)`、`Name(...)`、
 /// `Name.ctor(...)`、`const Name(...)`，源码顺序（未解析 AST 里不带 `new` / `const` 的
-/// `Name.ctor(...)` 是 target 为 `Name` 的方法调用，一并认）。
+/// `Name.ctor(...)` 是 target 为 `Name` 的方法调用，一并认）。级联段 `name..f(...)` 是对
+/// `name` 求值后调 `f`，不是调用 `name`：取选择子链上一环（[chainReceiverOf]，级联段为
+/// null），不取级联目标。
 List<Expression> callsNamed(AstNode scope, String name) => <Expression>[
   for (final Expression e in nodesOf<Expression>(scope))
     if (_isCallTo(e, name)) e,
 ];
 
 bool _isCallTo(Expression e, String name) => switch (e) {
-  MethodInvocation(
-    :final SimpleIdentifier methodName,
-    :final Expression? target,
-  ) =>
+  MethodInvocation(:final SimpleIdentifier methodName) =>
     methodName.name == name ||
-        target is SimpleIdentifier && target.name == name,
+        switch (chainReceiverOf(e)) {
+          SimpleIdentifier(name: final String target) => target == name,
+          _ => false,
+        },
   InstanceCreationExpression(:final ConstructorName constructorName) =>
     constructorName.type.name.lexeme == name,
   _ => false,

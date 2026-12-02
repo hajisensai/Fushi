@@ -31,8 +31,10 @@ abstract final class GlobalLookupChannel {
   static String _routeFamily(GlobalLookupRoute route) =>
       '${route.source}:${route.routeEpoch}';
 
-  static GlobalLookupRoute get currentRoute =>
-      Zone.current[_routeZoneKey] as GlobalLookupRoute? ?? _defaultRoute;
+  static GlobalLookupRoute get currentRoute {
+    final Object? route = Zone.current[_routeZoneKey];
+    return route is GlobalLookupRoute ? route : _defaultRoute;
+  }
 
   static OverlayWindowChannel get _impl {
     final route = currentRoute;

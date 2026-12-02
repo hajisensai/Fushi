@@ -76,8 +76,10 @@ class PrefsSectionTabOrderStore implements SectionTabOrderStore {
 
   @override
   List<String> read(String orderKey) => parseSectionTabOrder(
-    _prefs.getPref('$kSectionTabOrderPrefKeyPrefix$orderKey', defaultValue: '')
-        as String?,
+    _prefs.prefOrNull<String>(
+      '$kSectionTabOrderPrefKeyPrefix$orderKey',
+      defaultValue: '',
+    ),
   );
 
   @override

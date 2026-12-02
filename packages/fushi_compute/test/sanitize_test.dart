@@ -19,6 +19,7 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:fushi_compute/fushi_compute.dart';
+import 'package:fushi_failures/fushi_failures.dart' show ContractError;
 import 'package:test/test.dart';
 
 const String kHeadStart =
@@ -342,7 +343,7 @@ void _addOutput(Fnv fnv, Uint8List Function() run) {
   try {
     fnv.add(run());
     fnv.mark(0x00);
-  } on RangeError {
+  } on FormatException {
     fnv.mark(0x01);
   }
 }
@@ -463,10 +464,10 @@ void main() {
     );
   });
 
-  test('</head> before the <head> open tag ends throws RangeError', () {
+  test('</head> before the <head> open tag ends throws FormatException', () {
     expect(
       () => _chain(utf8.encode('<head </head>'), 8, ''),
-      throwsA(isA<RangeError>()),
+      throwsFormatException,
     );
   });
 
@@ -474,13 +475,7 @@ void main() {
     // 绑定只经 NativeCalls 判成败：非 badInput 的失败原样抛 NativeCallException（带失败码）。
     expect(
       () => _native.chapterHtml(Uint8List(0), steps: 0x10),
-      throwsA(
-        isA<NativeCallException>().having(
-          (NativeCallException e) => e.status,
-          'status',
-          FfiStatus.invalidArgument,
-        ),
-      ),
+      throwsA(isA<ContractError>()),
     );
   });
 

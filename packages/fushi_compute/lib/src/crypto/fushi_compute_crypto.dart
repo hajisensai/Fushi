@@ -6,6 +6,7 @@ import 'dart:typed_data';
 import 'package:ffi/ffi.dart';
 import 'package:fushi_compute/src/fushi_compute_library.dart';
 import 'package:fushi_compute/src/native_scratch.dart';
+import 'package:fushi_failures/fushi_failures.dart';
 import 'package:fushi_ffi_view/fushi_ffi_view.dart';
 
 typedef _CbcEncryptC =
@@ -215,21 +216,23 @@ final class FushiComputeCrypto implements Finalizable {
 
   /// AES-CBC + PKCS7 解密 [data]（key 16 / 24 / 32 字节，[iv] 16 字节）。
   ///
-  /// 异常形态与原 pointycastle `PaddedBlockCipherImpl` 一致：长度不是块长整数倍、
-  /// key / IV 长度非法、填充非法都抛 [ArgumentError]。
+  /// 密文、key、IV 都来自源站（HLS 分片与它的 key URI、漫画源的密文），是运行期数据：
+  /// 长度不是块长整数倍、key / IV 长度非法、填充非法都抛 [FormatException]（消息与原
+  /// pointycastle `PaddedBlockCipherImpl` 的一致），由下载 / 源的错误边界按「这一片解不了」
+  /// 处理。
   Uint8List aesCbcPkcs7Decrypt(Uint8List data, Uint8List key, Uint8List iv) {
     if (key.length != 16 && key.length != 24 && key.length != 32) {
-      throw ArgumentError('Key length not 128/192/256 bits.');
+      throw const FormatException('Key length not 128/192/256 bits.');
     }
     if (iv.length != 16) {
-      throw ArgumentError(
+      throw const FormatException(
         'Initialization vector must be the same length as block size',
       );
     }
-    // 空输入：pointycastle 在这里抛的是 RangeError（它自己的越界 bug），这里统一成
-    // ArgumentError；两者对调用方都是「这个分片解不了」。
+    // 空输入：pointycastle 在这里抛的是 RangeError（它自己的越界 bug），这里与长度不整的
+    // 情形一样；两者对调用方都是「这个分片解不了」。
     if (data.isEmpty || data.length % 16 != 0) {
-      throw ArgumentError(
+      throw const FormatException(
         "Input data length must be a multiple of cipher's block size",
       );
     }
@@ -248,9 +251,9 @@ final class FushiComputeCrypto implements Finalizable {
       _keyBuf.asTypedListOutOfLine(32).fillRange(0, 32, 0);
     }
     if (failed != null) {
-      if (failed.status == FfiStatus.badInput) {
-        // 与 pointycastle 逐字一致（crypto_vectors.json 钉住），不拼原生原因。
-        throw ArgumentError('Invalid or corrupted pad block');
+      if (failed is NativeInputRejected) {
+        // 消息与 pointycastle 逐字一致（crypto_vectors.json 钉住），不拼原生原因。
+        throw const FormatException('Invalid or corrupted pad block');
       }
       throw failed;
     }
@@ -316,45 +319,27 @@ final class FushiComputeCrypto implements Finalizable {
       buf.asTypedListOutOfLine(src.length + dst.length)
         ..setAll(0, src)
         ..setAll(src.length, dst);
-      final NativeCallException? failed = _calls.failure(
+      // 读写失败是 [NativeIoFailure]（`FileSystemException`，带两端路径与原生原因）。
+      _calls.check(
         fn,
         (f) => f(buf, src.length, buf + src.length, dst.length),
+        path: '$source -> $destination',
       );
-      if (failed == null) return;
-      if (failed.status == FfiStatus.ioError) {
-        final NativeError? error = failed.error;
-        throw FileSystemException(
-          error == null
-              ? 'sync $op failed'
-              : 'sync $op failed: ${error.message}',
-          '$source -> $destination',
-        );
-      }
-      throw failed;
     } finally {
       malloc.free(buf);
     }
   }
 
   /// P-256 公钥：32 字节大端私钥标量 → 65 字节未压缩点 `04‖x‖y`。
-  /// 长度不对或标量不在 [1, n-1] 抛 [ArgumentError]。
+  /// 长度不对或标量不在 [1, n-1] 是调用方违约（私钥字节由 LeaderboardIdentity 先验过），
+  /// 抛 [ContractError]。
   Uint8List p256PublicKey(Uint8List privateKey) {
     _loadScalar(privateKey);
-    final NativeCallException? failed;
     try {
-      failed = _calls.failure(_p256PublicKey, (f) => f(_scalarBuf, _pointBuf));
+      // invalidArgument = 标量不在 [1, n-1]：调用方违约，[NativeCalls.check] 抛 ContractError。
+      _calls.check(_p256PublicKey, (f) => f(_scalarBuf, _pointBuf));
     } finally {
       _scalarBuf.asTypedListOutOfLine(32).fillRange(0, 32, 0);
-    }
-    if (failed != null) {
-      if (failed.status == FfiStatus.invalidArgument) {
-        throw ArgumentError.value(
-          privateKey,
-          'privateKey',
-          failed.explain('scalar out of range'),
-        );
-      }
-      throw failed;
     }
     return Uint8List.fromList(_pointBuf.asTypedListOutOfLine(65));
   }
@@ -366,24 +351,14 @@ final class FushiComputeCrypto implements Finalizable {
     final Pointer<Uint8> msg = _scratchFor(message.length);
     if (message.isNotEmpty)
       msg.asTypedListOutOfLine(message.length).setAll(0, message);
-    final NativeCallException? failed;
     try {
-      failed = _calls.failure(
+      // invalidArgument = 标量不在 [1, n-1]：调用方违约，[NativeCalls.check] 抛 ContractError。
+      _calls.check(
         _p256Sign,
         (f) => f(_scalarBuf, msg, message.length, _sigBuf),
       );
     } finally {
       _scalarBuf.asTypedListOutOfLine(32).fillRange(0, 32, 0);
-    }
-    if (failed != null) {
-      if (failed.status == FfiStatus.invalidArgument) {
-        throw ArgumentError.value(
-          privateKey,
-          'privateKey',
-          failed.explain('scalar out of range'),
-        );
-      }
-      throw failed;
     }
     return Uint8List.fromList(_sigBuf.asTypedListOutOfLine(64));
   }
@@ -415,7 +390,7 @@ final class FushiComputeCrypto implements Finalizable {
 
   void _loadScalar(Uint8List privateKey) {
     if (privateKey.length != 32) {
-      throw ArgumentError.value(
+      throw ContractError.value(
         privateKey.length,
         'privateKey',
         'must be 32 bytes',
@@ -452,20 +427,45 @@ final class FushiComputeCrypto implements Finalizable {
   }
 }
 
+/// 一批 AACS 单元解到哪儿停下（[AacsNativeDecoder.decryptUnits] 的结局）。域码只在本库里认，
+/// 调用方按这个枚举分支，不碰原生返回码。
+enum AacsUnitOutcome {
+  /// 全部解完。
+  ok,
+
+  /// 未加密单元的 TS 同步字节不对（`FfiStatus.computeAacsClearUnitInvalid`）：数据损坏或不是
+  /// M2TS，与密钥无关。
+  clearUnitInvalid,
+
+  /// 密钥不符、不支持的保护，或首个加密单元就坏了（`FfiStatus.computeAacsNoMatchingKey`）。
+  noMatchingKey,
+
+  /// 数据损坏、不是密钥问题（`FfiStatus.computeAacsUnitCorrupt`）。
+  unitCorrupt;
+
+  /// 「这个单元没解开」的域失败 → 结局；不是这三种域失败时为 null（调用方原样抛）。
+  static AacsUnitOutcome? ofFailure(NativeCallException failed) =>
+      switch (failed.status) {
+        FfiStatus.computeAacsClearUnitInvalid => clearUnitInvalid,
+        FfiStatus.computeAacsNoMatchingKey => noMatchingKey,
+        FfiStatus.computeAacsUnitCorrupt => unitCorrupt,
+        _ => null,
+      };
+}
+
 /// [AacsNativeDecoder.decryptUnits] 的结果。
 final class AacsUnitsResult {
-  const AacsUnitsResult(this.unitsDone, [this.failure]);
+  const AacsUnitsResult(this.outcome, this.unitsDone, [this.failure]);
+
+  final AacsUnitOutcome outcome;
 
   /// 成功解完的单元数；失败时等于失败单元的下标（该单元及其后保持原样）。
   final int unitsDone;
 
-  /// 某个单元没解开（`FfiStatus.computeAacs*`，带 `ffc_last_error` 的原因）；全部解完时为 null。
+  /// 某个单元没解开时的原生失败（带 `ffc_last_error` 的原因，日志 / 诊断用）；全部解完时为 null。
   final NativeCallException? failure;
 
-  /// [FfiStatus.ok] 或 `FfiStatus.computeAacs*` 的错误码。
-  int get status => failure?.status ?? FfiStatus.ok;
-
-  bool get ok => failure == null;
+  bool get ok => outcome == AacsUnitOutcome.ok;
 }
 
 /// 原生侧持有 unit key 与「上次命中的 key」的 AACS 解码器。随 Dart 对象回收释放。
@@ -483,13 +483,6 @@ final class AacsNativeDecoder implements Finalizable {
   /// 单元长度。
   static const int unitLength = 6144;
 
-  /// 「这个单元没解开」的业务失败码（经 [AacsUnitsResult] 交回）；其余失败码直接抛。
-  static const Set<int> _unitFailures = <int>{
-    FfiStatus.computeAacsClearUnitInvalid,
-    FfiStatus.computeAacsNoMatchingKey,
-    FfiStatus.computeAacsUnitCorrupt,
-  };
-
   /// 原地解 [units]（长度须为 6144 的正整数倍），一次 FFI 调用处理全部单元。
   AacsUnitsResult decryptUnits(Uint8List units) {
     if (units.isEmpty || units.length % unitLength != 0) {
@@ -503,10 +496,13 @@ final class AacsNativeDecoder implements Finalizable {
       _crypto._aacsDecrypt,
       (f) => f(_handle, buf, units.length, doneOut),
     );
-    if (failed != null && !_unitFailures.contains(failed.status)) throw failed;
+    // 「这个单元没解开」的三种域失败经 [AacsUnitsResult] 交回；其余失败直接抛。
+    final AacsUnitOutcome outcome = failed == null
+        ? AacsUnitOutcome.ok
+        : AacsUnitOutcome.ofFailure(failed) ?? (throw failed);
     final int done = doneOut.value;
     // 只拷回成功的单元：失败单元及其后保持调用方原样。
     if (done > 0) units.setRange(0, done * unitLength, view);
-    return AacsUnitsResult(done, failed);
+    return AacsUnitsResult(outcome, done, failed);
   }
 }

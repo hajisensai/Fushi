@@ -4,6 +4,7 @@ import 'dart:ffi';
 import 'dart:typed_data';
 
 import 'package:ffi/ffi.dart';
+import 'package:fushi_failures/fushi_failures.dart';
 import 'package:fushi_ffi_view/fushi_ffi_view.dart';
 import 'package:fushi_ffi_view/native_call.dart'
     show NativeFn, NativeEventPort, PostCObjectNative;
@@ -386,7 +387,8 @@ class FushiComputeUpscale {
         FfcUpscaleSubmitResult.alreadyCached => FfcUpscaleSubmit.alreadyCached,
         FfcUpscaleSubmitResult.inProgress => FfcUpscaleSubmit.inProgress,
         FfcUpscaleSubmitResult.settled => FfcUpscaleSubmit.settled,
-        _ => throw StateError('ffc_upscale_submit: unknown result $result'),
+        // 非负返回值只有这四种（native/fushi_compute/src/upscale.rs）：别的值是两侧代码不一致。
+        _ => throw InvariantError('ffc_upscale_submit: unknown result $result'),
       };
     } finally {
       malloc.free(dataPtr);
@@ -414,7 +416,7 @@ class FushiComputeUpscale {
       2 => FfcUpscaleKeyState.pending,
       3 => FfcUpscaleKeyState.skipped,
       4 => FfcUpscaleKeyState.failed,
-      _ => throw StateError('ffc_upscale_query: unknown key state $state'),
+      _ => throw InvariantError('ffc_upscale_query: unknown key state $state'),
     };
   }
 

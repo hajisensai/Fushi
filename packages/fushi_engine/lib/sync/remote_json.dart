@@ -1,8 +1,11 @@
+import 'package:fushi_core/fushi_core.dart' show parseUntrusted;
+
 /// 远端 JSON 文档的**唯一取值入口**。
 ///
 /// 远端（互联 host、云盘 / WebDAV 上别的设备写的文件）回来的 JSON 是不可信输入：版本
 /// 偏差、反代回的错误页、别的设备写坏的文件都可能让它形状不对。那不是本机的程序
-/// 错误——取值失败一律定型成 [FormatException]（带 [context]），由同步错误边界按「这个
+/// 错误——取值失败一律定型成 [FormatException]（带 [context]；定型由全仓唯一的形状边界
+/// `parseUntrusted`（fushi_failures）做，本函数是它在同步域的入口），由同步错误边界按「这个
 /// 维度 / 这一条失败」处理，其余照常；绝不能以 `TypeError` / `NoSuchMethodError`
 /// （`Error`，错误边界把它当程序 bug 原样抛）冲出整轮同步。
 ///
@@ -23,19 +26,7 @@ T parseRemoteJson<T>(
   String context,
   Object? document,
   T Function(Object? json) parse,
-) {
-  try {
-    return parse(document);
-    // 这里接的正是「不可信远端数据形状不符」这一类，不是程序错误：[parse] 里只有
-    // 对远端文档的取值。
-    // ignore: avoid_catching_errors
-  } on TypeError catch (e) {
-    throw FormatException('$context: unexpected JSON shape ($e)');
-    // ignore: avoid_catching_errors
-  } on NoSuchMethodError catch (e) {
-    throw FormatException('$context: unexpected JSON shape ($e)');
-  }
-}
+) => parseUntrusted<T>(context, document, parse);
 
 /// 标记：这个声明会在别的库的解析回调里收到原始 JSON，fushi_lints
 /// `fushi_remote_json_parse` 在声明处把它当解析回调查（见 [parseRemoteJson]）。

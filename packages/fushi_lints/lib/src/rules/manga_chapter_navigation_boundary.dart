@@ -182,14 +182,6 @@ class _Collector extends CodeVisitor {
     return id;
   }
 
-  static AstNode? _skipParens(Expression value) {
-    AstNode? p = value.parent;
-    while (p is ParenthesizedExpression) {
-      p = p.parent;
-    }
-    return p;
-  }
-
   /// 直接消费这个值的节点：越过括号与条件表达式的分支（`await (c ? a : b)` 里 `a`、`b` 都直接在
   /// `await` 下；条件本身不是分支）。
   static AstNode? _consumer(Expression value) {

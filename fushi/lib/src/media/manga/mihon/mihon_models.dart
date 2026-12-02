@@ -198,7 +198,7 @@ class MihonManga implements MihonCatalogueEntry {
     author: json['author']?.toString(),
     description: json['description']?.toString(),
     genre: json['genre']?.toString(),
-    status: (json['status'] as num?)?.toInt() ?? 0,
+    status: _intOf(json['status']) ?? 0,
     initialized: json['initialized'] == true,
   );
 
@@ -280,8 +280,8 @@ class MihonChapter {
   factory MihonChapter.fromJson(Map<String, Object?> json) => MihonChapter(
     url: json['url']?.toString() ?? '',
     name: json['name']?.toString() ?? '',
-    uploadedAt: (json['date_upload'] as num?)?.toInt() ?? 0,
-    number: (json['chapter_number'] as num?)?.toDouble() ?? 0,
+    uploadedAt: _intOf(json['date_upload']) ?? 0,
+    number: _doubleOf(json['chapter_number']) ?? 0,
     scanlator: json['scanlator']?.toString(),
   );
 
@@ -311,7 +311,7 @@ class MihonPage {
   });
 
   factory MihonPage.fromJson(Map<String, Object?> json) => MihonPage(
-    index: (json['index'] as num?)?.toInt() ?? 0,
+    index: _intOf(json['index']) ?? 0,
     url: json['url']?.toString() ?? '',
     imageUrl: json['imageUrl']?.toString(),
     sourceImageUrl: json['sourceImageUrl']?.toString(),
@@ -401,7 +401,7 @@ class MihonFilter {
         ],
       if (kind == MihonFilterKind.sort)
         'stateSort': <String, Object?>{
-          'index': (sortState?['index'] as num?)?.toInt() ?? 0,
+          'index': _intOf(sortState?['index']) ?? 0,
           'ascending': sortState?['ascending'] != false,
         },
       if (children.isNotEmpty)
@@ -610,7 +610,7 @@ class MihonAnime implements MihonCatalogueEntry {
     author: json['author']?.toString(),
     description: json['description']?.toString(),
     genre: json['genre']?.toString(),
-    status: (json['status'] as num?)?.toInt() ?? 0,
+    status: _intOf(json['status']) ?? 0,
     initialized: json['initialized'] == true,
   );
 
@@ -686,8 +686,8 @@ class MihonEpisode {
   factory MihonEpisode.fromJson(Map<String, Object?> json) => MihonEpisode(
     url: json['url']?.toString() ?? '',
     name: json['name']?.toString() ?? '',
-    uploadedAt: (json['date_upload'] as num?)?.toInt() ?? 0,
-    number: (json['episode_number'] as num?)?.toDouble() ?? 0,
+    uploadedAt: _intOf(json['date_upload']) ?? 0,
+    number: _doubleOf(json['episode_number']) ?? 0,
     scanlator: json['scanlator']?.toString(),
   );
 
@@ -756,8 +756,8 @@ class MihonVideo {
       videoUrl: videoUrl == null || videoUrl.isEmpty || videoUrl == 'null'
           ? null
           : videoUrl,
-      resolution: (json['resolution'] as num?)?.toInt(),
-      bitrate: (json['bitrate'] as num?)?.toInt(),
+      resolution: _intOf(json['resolution']),
+      bitrate: _intOf(json['bitrate']),
       preferred: json['preferred'] == true,
       headers: (json['headers'] as Map<Object?, Object?>? ?? const {}).map(
         (Object? key, Object? value) =>
@@ -831,3 +831,12 @@ class MihonVideo {
     return match == null ? null : int.tryParse(match.group(1)!);
   }
 }
+
+/// 扩展 / 源回包里的数字字段：值由第三方 Mihon 扩展自己填（`status` / `date_upload` /
+/// `chapter_number` 等在 Mihon 的 SManga / SChapter 里本就是可选、各扩展填法不一），桥只是
+/// 原样转交，不是我们的 wire 契约。真正可选的第三方字段：按型取，缺失或形状不符为 null，
+/// 调用方按 Mihon 的缺省值（0 / -1）落。
+int? _intOf(Object? v) => v is num ? v.toInt() : null;
+
+/// 同 [_intOf]，取浮点。
+double? _doubleOf(Object? v) => v is num ? v.toDouble() : null;

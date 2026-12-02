@@ -1,3 +1,4 @@
+import 'package:fushi_core/fushi_core.dart' show parseUntrusted;
 import 'package:fushi_dictionary/fushi_dictionary.dart' show FushiRubySpan;
 
 class ReaderSelectionData {
@@ -28,36 +29,42 @@ class ReaderSelectionData {
     this.rubySnapTap,
   });
 
+  /// 阅读器 WebView 回报的选区（不可信数据）：形状不符抛 [FormatException]（[parseUntrusted]），由调用方的
+  /// 错误边界按「这次选区坏了」处理。
   factory ReaderSelectionData.fromJson(Map<String, dynamic> json) {
-    return ReaderSelectionData(
-      text: json['text'] as String? ?? '',
-      sentence: json['sentence'] as String? ?? '',
-      rect: _readRect(json['rect']),
-      glyphRect: _readRect(json['glyphRect']),
-      handlesRect: _readHandlesRect(json['handlesRect']),
-      handlesBoxes: _readHandlesBoxes(json['handlesBoxes']),
-      normalizedOffset: (json['normalizedOffset'] as num?)?.toInt(),
-      normalizedLength: (json['normalizedLength'] as num?)?.toInt(),
-      sentenceOffset: (json['sentenceOffset'] as num?)?.toInt() ?? 0,
-      sentenceNormalizedOffset: (json['sentenceNormalizedOffset'] as num?)
-          ?.toInt(),
-      sentenceNormalizedLength: (json['sentenceNormalizedLength'] as num?)
-          ?.toInt(),
-      matchableOffset: (json['matchableOffset'] as num?)?.toInt(),
-      matchableLength: (json['matchableLength'] as num?)?.toInt(),
-      sentenceMatchableOffset: (json['sentenceMatchableOffset'] as num?)
-          ?.toInt(),
-      sentenceMatchableLength: (json['sentenceMatchableLength'] as num?)
-          ?.toInt(),
-      verticalWriting: json['verticalWriting'] as bool? ?? false,
-      mangaPageIndex: (json['mangaPageIndex'] as num?)?.toInt(),
-      mangaSentenceGroup: (json['mangaSentenceGroup'] as num?)?.toInt(),
-      audioCuePayload: json['audioCuePayload'] as String?,
-      fromHover: json['fromHover'] as bool? ?? false,
-      carriesLyricsCueContext: json.containsKey('lyricsCueContext'),
-      lyricsCueContext: _readStringKeyedMap(json['lyricsCueContext']),
-      rubySpans: FushiRubySpan.listFromWire(json['rubyReadings']),
-      rubySnapTap: RubySnapTap.fromWire(json['rubySnap']),
+    return parseUntrusted(
+      'reader selection',
+      json,
+      (_) => ReaderSelectionData(
+        text: json['text'] as String? ?? '',
+        sentence: json['sentence'] as String? ?? '',
+        rect: _readRect(json['rect']),
+        glyphRect: _readRect(json['glyphRect']),
+        handlesRect: _readHandlesRect(json['handlesRect']),
+        handlesBoxes: _readHandlesBoxes(json['handlesBoxes']),
+        normalizedOffset: (json['normalizedOffset'] as num?)?.toInt(),
+        normalizedLength: (json['normalizedLength'] as num?)?.toInt(),
+        sentenceOffset: (json['sentenceOffset'] as num?)?.toInt() ?? 0,
+        sentenceNormalizedOffset: (json['sentenceNormalizedOffset'] as num?)
+            ?.toInt(),
+        sentenceNormalizedLength: (json['sentenceNormalizedLength'] as num?)
+            ?.toInt(),
+        matchableOffset: (json['matchableOffset'] as num?)?.toInt(),
+        matchableLength: (json['matchableLength'] as num?)?.toInt(),
+        sentenceMatchableOffset: (json['sentenceMatchableOffset'] as num?)
+            ?.toInt(),
+        sentenceMatchableLength: (json['sentenceMatchableLength'] as num?)
+            ?.toInt(),
+        verticalWriting: json['verticalWriting'] as bool? ?? false,
+        mangaPageIndex: (json['mangaPageIndex'] as num?)?.toInt(),
+        mangaSentenceGroup: (json['mangaSentenceGroup'] as num?)?.toInt(),
+        audioCuePayload: json['audioCuePayload'] as String?,
+        fromHover: json['fromHover'] as bool? ?? false,
+        carriesLyricsCueContext: json.containsKey('lyricsCueContext'),
+        lyricsCueContext: _readStringKeyedMap(json['lyricsCueContext']),
+        rubySpans: FushiRubySpan.listFromWire(json['rubyReadings']),
+        rubySnapTap: RubySnapTap.fromWire(json['rubySnap']),
+      ),
     );
   }
 
