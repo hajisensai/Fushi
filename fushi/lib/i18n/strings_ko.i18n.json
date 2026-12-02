@@ -3618,6 +3618,7 @@
   "feedback_video_unsupported": "이 파일은 지원되는 비디오(MP4 / WebM / MOV)가 아니며 변환할 수 없습니다.",
   "field_fallback_used": "$field 필드가 $secondField을(를) 대체 검색어로 사용했습니다.",
   "file_count": "$count개 파일",
+  "file_picker_copy_in_progress": "Preparing the selected file…",
   "floating_ball_action_ai": "AI",
   "floating_ball_action_camera_ocr": "사진으로 검색",
   "floating_ball_action_clipboard": "클립보드 검색",

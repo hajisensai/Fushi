@@ -9,6 +9,7 @@ import 'package:fushi/src/ai/agent/ai_agent_entry.dart'
     show openAiAgentFromShortcut;
 import 'package:fushi/src/ai/mcp/ai_mcp_ui.dart' show buildAiMcpHttpEndpoint;
 import 'package:fushi/src/platform/desktop/windows_owned_file_picker.dart';
+import 'package:fushi/src/platform/mobile/file_picker_copy_notice.dart';
 import 'package:fushi/src/media/video/windows_hwdec_capability.dart';
 import 'package:fushi/src/media/video/subtitle/opensubtitles_app_key.dart';
 import 'package:fushi/src/utils/adaptive/legacy_design_compat.dart';
@@ -508,6 +509,8 @@ void main([List<String> args = const <String>[]]) {
       // BUG-3286：Windows 系统文件对话框以主窗为 owner，视频全屏（TOPMOST）时不被压住。
       StartupTimeline.mark('gpu-runtime');
       installWindowsOwnedFilePicker();
+      // BUG-5815：安卓 / iOS 选择器把选中文件复制进缓存期间弹「正在准备所选文件…」。
+      installFilePickerCopyNotice();
       // BUG-3315：按 DXGI 显卡身份判定 NVDEC 能否硬解 H.264 High 10，确认支持才在
       // auto-safe 候选表末尾加 nvdec-copy（resolvePlatformHwdec 同步读这份装配值）。
       installWindowsHwdecCapability();
