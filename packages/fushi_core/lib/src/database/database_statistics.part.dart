@@ -165,6 +165,27 @@ mixin _FushiDbStatistics
     readingStatistics,
   )..where(($ReadingStatisticsTable t) => t.title.equals(title))).get();
 
+  /// 每个统计书名（行的 `title`）最新的 `lastStatisticModified`，一条分组查询读齐。
+  ///
+  /// 云同步给没有书级进度的书（章节式漫画）做「本书有没有变」的本地戳：它们只交换
+  /// 阅读统计，统计文件名里的时间戳就是同一口径（各行 `lastStatisticModified` 取大）。
+  Future<Map<String, int>> getReadingStatisticsLatestModifiedByTitle() async {
+    final Expression<int> latest = readingStatistics.lastStatisticModified
+        .max();
+    final List<TypedResult> rows =
+        await (selectOnly(readingStatistics)
+              ..addColumns(<Expression<Object>>[
+                readingStatistics.title,
+                latest,
+              ])
+              ..groupBy(<Expression<Object>>[readingStatistics.title]))
+            .get();
+    return <String, int>{
+      for (final TypedResult row in rows)
+        row.read(readingStatistics.title)!: row.read(latest) ?? 0,
+    };
+  }
+
   // ── reading hourly logs ─────────────────────────────────────────
   /// 云聚合同步专用：把旧端（不带 format 的 wire 快照）贡献的、无法归因到任何
   /// 写入面的逐时差额累加进 `''`（未区分）桶。普通写入面一律走带 [BookFormat]

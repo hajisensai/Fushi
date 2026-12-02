@@ -8,7 +8,8 @@
 // 书名就关框——用户日志里没有、界面上也没有原因。
 //
 // v183（设计 §3.9 L1）起章节式在线漫画没有书级进度（进度只在各章上，云盘的书级进度文件
-// 装不下「哪一章」），云通道对它不收不发；失败可见性改用本地卷（有书级进度）钉。
+// 装不下「哪一章」），云通道对它的书级进度不收不发，阅读统计照常交换（方向按统计自己的
+// 时刻定）；失败可见性改用本地卷（有书级进度）钉。
 import 'dart:convert';
 import 'dart:io';
 
@@ -25,6 +26,7 @@ import 'package:fushi/src/sync/sync_file_ref.dart';
 import 'package:fushi/src/sync/sync_manager.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/sync/ttu_filename.dart';
 import 'package:fushi_engine/sync/ttu_models.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -187,6 +189,84 @@ class _CloudBackend implements SyncBackend {
   );
 }
 
+/// 章节式漫画的统计交换用：书文件夹里只有一份统计文件（可无），记下读 / 写。
+class _StatsBackend extends _CloudBackend {
+  _StatsBackend(this.remoteStats);
+
+  /// 远端统计文件内容；空 = 远端没有统计文件。
+  final List<TtuStatistics> remoteStats;
+  int statsReads = 0;
+  List<TtuStatistics>? uploadedStats;
+
+  @override
+  Future<SyncFileTrio> listSyncFiles(String folderId) async =>
+      remoteStats.isEmpty
+      ? const SyncFileTrio()
+      : SyncFileTrio(
+          statistics: SyncFileRef(
+            id: 'stats1',
+            name: statisticsFileName(remoteStats),
+          ),
+        );
+
+  @override
+  Future<List<TtuStatistics>> getStatsFile(String fileId) async {
+    statsReads++;
+    return remoteStats;
+  }
+
+  @override
+  Future<void> updateStatsFile({
+    required String folderId,
+    required String? fileId,
+    required List<TtuStatistics> stats,
+  }) async => uploadedStats = stats;
+}
+
+TtuStatistics _stat(String dateKey, int chars, int modified) => TtuStatistics(
+  title: _title,
+  dateKey: dateKey,
+  charactersRead: chars,
+  readingTimeSec: chars / 10,
+  minReadingSpeed: 0,
+  altMinReadingSpeed: 0,
+  lastReadingSpeed: 0,
+  maxReadingSpeed: 0,
+  lastStatisticModified: modified,
+);
+
+Future<void> _setLocalStat(FushiDatabase db, TtuStatistics stat) =>
+    db.setReadingStatistic(
+      ReadingStatisticsCompanion(
+        title: Value<String>(stat.title),
+        dateKey: Value<String>(stat.dateKey),
+        charactersRead: Value<int>(stat.charactersRead),
+        readingTimeMs: Value<int>((stat.readingTimeSec * 1000).round()),
+        lastStatisticModified: Value<int>(stat.lastStatisticModified),
+      ),
+    );
+
+Future<Map<String, int>> _localCharsByDay(FushiDatabase db) async =>
+    <String, int>{
+      for (final ReadingStatisticRow row
+          in await db.getReadingStatisticsForTitle(_title))
+        row.dateKey: row.charactersRead,
+    };
+
+Future<SyncBookResult> _syncStats(
+  FushiDatabase db,
+  SyncBackend backend,
+  EpubBookRow book, {
+  StatisticsSyncMode mode = StatisticsSyncMode.merge,
+  SyncDirection? direction,
+}) => SyncManager(db: db, backend: backend).syncBook(
+  book: book,
+  direction: direction,
+  syncStats: true,
+  statsSyncMode: mode,
+  syncAudioBook: false,
+);
+
 /// 对比弹窗用：远端没有这本书（「No data」），进度上传被拒。
 class _FailingUploadCompareBackend extends FakeCompareBackend {
   _FailingUploadCompareBackend() : super(<String, RemoteBookFixture>{});
@@ -270,6 +350,140 @@ void main() {
       4,
     );
     expect(await db.getBookPosition(book.uid), isNull);
+  });
+
+  group('章节式在线漫画：阅读统计照常交换（不借书级进度的方向）', () {
+    test('merge：两端各有对方没有的日子 → 一轮并成并集，两端都补齐', () async {
+      final FushiDatabase db = _memDb();
+      addTearDown(db.close);
+      final EpubBookRow book = await _insertOnlineManga(db);
+      await _setLocalStat(db, _stat('2026-11-02', 300, 3000));
+      final _StatsBackend backend = _StatsBackend(<TtuStatistics>[
+        _stat('2026-11-01', 100, 2000),
+      ]);
+
+      final SyncBookResult result = await _syncStats(db, backend, book);
+
+      expect(result.error, isNull);
+      expect(result.direction, SyncResult.exported);
+      expect(await _localCharsByDay(db), <String, int>{
+        '2026-11-01': 100,
+        '2026-11-02': 300,
+      });
+      expect(
+        <String>{
+          for (final TtuStatistics s in backend.uploadedStats!) s.dateKey,
+        },
+        <String>{'2026-11-01', '2026-11-02'},
+      );
+      expect(backend.exported, isNull, reason: '书级进度仍不发');
+      expect(await db.getBookPosition(book.uid), isNull);
+    });
+
+    test('merge：远端较新且本地是它的子集 → 只落库、不上传', () async {
+      final FushiDatabase db = _memDb();
+      addTearDown(db.close);
+      final EpubBookRow book = await _insertOnlineManga(db);
+      await _setLocalStat(db, _stat('2026-11-01', 100, 2000));
+      final _StatsBackend backend = _StatsBackend(<TtuStatistics>[
+        _stat('2026-11-01', 100, 2000),
+        _stat('2026-11-02', 300, 3000),
+      ]);
+
+      final SyncBookResult result = await _syncStats(db, backend, book);
+
+      expect(result.direction, SyncResult.imported);
+      expect(backend.uploadedStats, isNull);
+      expect(await _localCharsByDay(db), <String, int>{
+        '2026-11-01': 100,
+        '2026-11-02': 300,
+      });
+    });
+
+    test('两端统计时刻相同 → 判一致，不读远端文件', () async {
+      final FushiDatabase db = _memDb();
+      addTearDown(db.close);
+      final EpubBookRow book = await _insertOnlineManga(db);
+      await _setLocalStat(db, _stat('2026-11-01', 100, 2000));
+      final _StatsBackend backend = _StatsBackend(<TtuStatistics>[
+        _stat('2026-11-01', 100, 2000),
+      ]);
+
+      final SyncBookResult result = await _syncStats(db, backend, book);
+
+      expect(result.direction, SyncResult.synced);
+      expect(backend.statsReads, 0);
+      expect(backend.uploadedStats, isNull);
+    });
+
+    test('replace：时刻较新的一端整份为准', () async {
+      final FushiDatabase db = _memDb();
+      addTearDown(db.close);
+      final EpubBookRow book = await _insertOnlineManga(db);
+      await _setLocalStat(db, _stat('2026-11-01', 100, 2000));
+      final _StatsBackend newerRemote = _StatsBackend(<TtuStatistics>[
+        _stat('2026-11-01', 250, 4000),
+      ]);
+
+      final SyncBookResult imported = await _syncStats(
+        db,
+        newerRemote,
+        book,
+        mode: StatisticsSyncMode.replace,
+      );
+      expect(imported.direction, SyncResult.imported);
+      expect(newerRemote.uploadedStats, isNull);
+      expect(await _localCharsByDay(db), <String, int>{'2026-11-01': 250});
+
+      await _setLocalStat(db, _stat('2026-11-01', 400, 9000));
+      final _StatsBackend olderRemote = _StatsBackend(<TtuStatistics>[
+        _stat('2026-11-01', 999, 5000),
+      ]);
+      final SyncBookResult exported = await _syncStats(
+        db,
+        olderRemote,
+        book,
+        mode: StatisticsSyncMode.replace,
+      );
+      expect(exported.direction, SyncResult.exported);
+      expect(olderRemote.uploadedStats!.single.charactersRead, 400);
+      expect(await _localCharsByDay(db), <String, int>{'2026-11-01': 400});
+    });
+
+    test('手动「用远端」只落库、不上传', () async {
+      final FushiDatabase db = _memDb();
+      addTearDown(db.close);
+      final EpubBookRow book = await _insertOnlineManga(db);
+      await _setLocalStat(db, _stat('2026-11-02', 300, 3000));
+      final _StatsBackend backend = _StatsBackend(<TtuStatistics>[
+        _stat('2026-11-01', 100, 2000),
+      ]);
+
+      final SyncBookResult imported = await _syncStats(
+        db,
+        backend,
+        book,
+        direction: SyncDirection.importFromTtu,
+      );
+      expect(imported.direction, SyncResult.imported);
+      expect(backend.uploadedStats, isNull);
+      expect(await _localCharsByDay(db), <String, int>{
+        '2026-11-01': 100,
+        '2026-11-02': 300,
+      });
+    });
+
+    test('变更门的本地戳：统计行按书名取最新修改时刻', () async {
+      final FushiDatabase db = _memDb();
+      addTearDown(db.close);
+      await _setLocalStat(db, _stat('2026-11-01', 100, 2000));
+      await _setLocalStat(db, _stat('2026-11-02', 300, 3000));
+
+      expect(
+        await db.getReadingStatisticsLatestModifiedByTitle(),
+        <String, int>{_title: 3000},
+      );
+    });
   });
 
   test('本地漫画卷：用本地导出页码，用远端时页码原样落地', () async {
