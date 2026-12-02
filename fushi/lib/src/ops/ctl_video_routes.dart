@@ -8,6 +8,8 @@ import 'package:fushi_core/fushi_core.dart'
         MediaSourceRow,
         VideoMetadataWorkRow,
         VideoSourceScrapeRunRow;
+import 'package:fushi/src/media/source_library/source_kind_ui.dart'
+    show sourceKindUiOfDbValue;
 import 'package:fushi_engine/media/external_provider.dart'
     show ExternalProviderFailure, ProviderBatchResult;
 import 'package:fushi_engine/media/source_library/source_library_row.dart';
@@ -487,7 +489,8 @@ class _VideoCtl {
       case CtlVideoSourceTarget(:final int sourceId):
         final SourceLibraryRow? source = await _db.getMediaSourceById(sourceId);
         if (source == null) throw CtlFailure.notFound('没有这个来源：$sourceId');
-        if (source.mediaKind != 'video' || source.transport != 'local') {
+        if (sourceKindUiOfDbValue(source.mediaKind)?.videoScrape != true ||
+            source.transport != 'local') {
           throw CtlFailure.rejected('来源 $sourceId 不是本机视频来源');
         }
         final bool allowOverwrite = call.optBool('allowOverwrite') == true;

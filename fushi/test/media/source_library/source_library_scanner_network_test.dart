@@ -301,9 +301,11 @@ void main() {
     await SourceLibraryScanner(db, transcribeAudiobook: null).scan(source);
 
     final SourceLibraryRow after = (await db.getMediaSourceById(sid))!;
+    // 开扫前被拒是运行期状态：抛 [SourceScanRejectedException]，由 `on Exception` 边界记账；
+    // 不能是 Error（那会穿出扫描边界，而不是记成 lastScanError）。
     expect(
       after.lastScanError,
-      isNotNull,
+      startsWith('SourceScanRejectedException:'),
       reason: 'network video sources are unsupported and must record an error',
     );
     expect(
