@@ -9,6 +9,7 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
 
 import 'temp_dir_cleanup.dart';
+import '../helpers/app_prefs_host_context.dart';
 
 /// TODO-1171: after importing a backup on another machine, single-word local
 /// audio silently stopped playing because the stored source paths kept the
@@ -156,15 +157,22 @@ void main() {
 
       final FushiDatabase restored = FushiDatabase.forTestingDirectory(
         dstDbDir,
+        hostContext: appPrefsTestHostContext(),
       );
       try {
-        final Map<String, String> prefs = await restored.getAllPrefs();
-        expect(prefs['local_audio_dbs']!, startsWith('s:'));
-        expect(prefs['audio_source_configs']!, startsWith('j:'));
+        // 低层读口交库内形态；读回的库用 app 偏好登记表开、经同一个读出换算按本机路径断言。
+        final PrefsCore prefs = restored.fixedPrefsCore(
+          await restored.getAllPrefs(),
+        );
+        expect(prefs.rawOf('local_audio_dbs')!, startsWith('s:'));
+        expect(prefs.rawOf('audio_source_configs')!, startsWith('j:'));
 
         final List<dynamic> dbs =
             jsonDecode(
-                  PrefCodec.decode<String>(prefs['local_audio_dbs']!, '[]'),
+                  PrefCodec.decode<String>(
+                    prefs.rawOf('local_audio_dbs')!,
+                    '[]',
+                  ),
                 )
                 as List<dynamic>;
         final String dbsPath = (dbs.single as Map)['path'] as String;
@@ -172,7 +180,7 @@ void main() {
         expect(File(dbsPath).existsSync(), isTrue);
 
         final List<dynamic> cfgs =
-            jsonDecode(prefs['audio_source_configs']!.substring(2))
+            jsonDecode(prefs.rawOf('audio_source_configs')!.substring(2))
                 as List<dynamic>;
         final Map<String, dynamic> local = cfgs
             .cast<Map<String, dynamic>>()

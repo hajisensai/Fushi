@@ -9,6 +9,7 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
 
 import 'temp_dir_cleanup.dart';
+import '../helpers/app_prefs_host_context.dart';
 
 /// BUG-780: a "keep this device's settings" (importSettings=false) OVERWRITE
 /// import — the DEFAULT for the overwrite mode in the UI — used to run
@@ -107,12 +108,16 @@ void main() {
         importSettings: false,
       );
 
-      final FushiDatabase after = FushiDatabase.forTestingDirectory(dstDbDir);
+      final FushiDatabase after = FushiDatabase.forTestingDirectory(
+        dstDbDir,
+        hostContext: appPrefsTestHostContext(),
+      );
       addTearDown(after.close);
-      final Map<String, String> prefs = await after.getAllPrefs();
+      // 低层读口交库内形态；读回的库用 app 偏好登记表开、经同一个读出换算按本机路径断言。
+      final PrefsCore prefs = after.fixedPrefsCore(await after.getAllPrefs());
 
       // Pure setting KEPT from THIS device (backup's value rejected).
-      expect(prefs['test_pure_setting'], 'device-value');
+      expect(prefs.rawOf('test_pure_setting'), 'device-value');
 
       // Device-local sync config KEPT.
       expect(
@@ -127,7 +132,9 @@ void main() {
       // THE FIX: the audio-source registry FOLLOWS the backup — the imported
       // registration survived instead of being wiped by this device's empty one.
       final List<dynamic> dbs =
-          jsonDecode(PrefCodec.decode<String>(prefs['local_audio_dbs']!, '[]'))
+          jsonDecode(
+                PrefCodec.decode<String>(prefs.rawOf('local_audio_dbs')!, '[]'),
+              )
               as List<dynamic>;
       expect(
         dbs,
