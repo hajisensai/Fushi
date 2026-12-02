@@ -37,10 +37,11 @@
 
 <!-- BUGS-INDEX:BEGIN（自动生成，勿手改；改完跑 `dart run tool/bug.dart reindex`）-->
 
-> 共 5047 条。点号进各自文件。
+> 共 5048 条。点号进各自文件。
 
 | BUG | 修复 | 测试 | 标题 |
 |---|:--:|:--:|---|
+| [BUG-5815](bugs/BUG-5815-git-list-default-param-and-list-program-launch.md) | 🚧 | 🚧 | git 登记面守卫：形参默认值里以 git 打头的表、程序取自列表变量的起进程，两处仍看不见 |
 | [BUG-5813](bugs/BUG-5813-native-always-rule4-cross-package-exits.md) | 🚧 | 🚧 | native-always-rule4-cross-package-exits |
 | [BUG-5811](bugs/BUG-5811-develop-regex-capture-ledger-bypassed.md) | 🚧 | 🚧 | develop-regex-capture-ledger-bypassed |
 | [BUG-5810](bugs/BUG-5810-native-always-guard-regex-captures-over-ledger.md) | ✅ | ✅ | native-always-guard-regex-captures-over-ledger |
