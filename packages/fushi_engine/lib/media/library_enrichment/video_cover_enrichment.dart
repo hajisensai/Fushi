@@ -43,7 +43,7 @@ typedef VideoCoverEnrichmentExtractor =
 typedef VideoCoversDirectory = Future<Directory> Function();
 
 /// 签名里「文件不在」的值。
-const String kVideoCoverMissingSignature = 'missing';
+const String kVideoFileMissingSignature = 'missing';
 
 /// 见库文档。
 final class VideoCoverEnrichment implements EnrichmentHandler {
@@ -160,10 +160,10 @@ final class VideoCoverEnrichment implements EnrichmentHandler {
     // 期间都占着进程级封面写锁（VideoCoverMutationGate），白等一个必然失败的抽帧会把同期
     // 的删除、手选封面、刮削一起堵在后面。判据必须在进闸门之前。
     final String signature = await videoFileSignature(path);
-    if (signature == kVideoCoverMissingSignature) {
+    if (signature == kVideoFileMissingSignature) {
       return const EnrichmentOutcome.failed(
         'file-missing',
-        signature: kVideoCoverMissingSignature,
+        signature: kVideoFileMissingSignature,
       );
     }
     token.throwIfCancelled();
@@ -238,16 +238,16 @@ final class VideoCoverEnrichment implements EnrichmentHandler {
   }
 }
 
-/// 视频文件的签名「字节数:修改时刻毫秒」；文件不在返回 [kVideoCoverMissingSignature]。
+/// 视频文件的签名「字节数:修改时刻毫秒」；文件不在返回 [kVideoFileMissingSignature]。
 /// 读不了（权限、盘掉线中途）也按不在算：之后文件可读了签名自然变化。
 Future<String> videoFileSignature(String path) async {
   try {
     final FileStat stat = await File(path).stat();
     if (stat.type != FileSystemEntityType.file) {
-      return kVideoCoverMissingSignature;
+      return kVideoFileMissingSignature;
     }
     return '${stat.size}:${stat.modified.millisecondsSinceEpoch}';
   } on FileSystemException {
-    return kVideoCoverMissingSignature;
+    return kVideoFileMissingSignature;
   }
 }

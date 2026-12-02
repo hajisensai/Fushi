@@ -1,4 +1,3 @@
-import 'dart:developer' as developer;
 import 'dart:io';
 
 import 'package:drift/drift.dart'
@@ -10,7 +9,7 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/collections/collection_section_loader.dart';
 import 'package:fushi_engine/media/video/download/downloaded_collection_order.dart';
 import 'package:fushi_engine/media/video/video_content_fingerprint.dart'
-    show backfillVideoContentFingerprints, VideoContentFullHashUpgrader;
+    show VideoContentFullHashUpgrader;
 import 'package:fushi_engine/media/video/external_video.dart'
     show normalizeVideoPath;
 import 'package:fushi_engine/media/video/m3u8_playlist.dart' show PlaylistEntry;
@@ -154,28 +153,6 @@ class VideoBookRepository {
   /// 本仓库读写的库实例。后台写手经它登记后台工作
   /// （[FushiDatabase.runBackgroundWork]，换库的生命周期边界）。
   FushiDatabase get database => _db;
-
-  /// 本进程里那一次存量内容指纹补算（见 [backfillContentFingerprintsOncePerProcess]）。
-  static Future<int>? _contentFingerprintBackfill;
-
-  /// 给还没有内容指纹的本地视频补算一次（v165 搬家识别，见
-  /// `video_content_fingerprint.dart`）。指纹必须在文件搬走**之前**算好，所以视频书架
-  /// 一打开就在后台补：升级后的存量行、手动导入的行都靠它。每行只读 128 KiB；进程内
-  /// 只跑一次，之后新入库 / 搬家改指的行由来源扫描当场记、原地换文件由扫描复查。
-  /// 采样指纹补齐后接着请求后台整文件哈希升级（[requestContentFullHashUpgrade]）。
-  /// 返回写入的行数；出错记日志并按 0 算（只是增强证据，不影响书架）。
-  Future<int> backfillContentFingerprintsOncePerProcess() =>
-      _contentFingerprintBackfill ??= backfillVideoContentFingerprints(_db)
-          .catchError((Object e, StackTrace stack) {
-            developer.log(
-              'video content fingerprint backfill failed',
-              name: 'VideoBookRepository',
-              error: e,
-              stackTrace: stack,
-            );
-            return 0;
-          })
-          .whenComplete(requestContentFullHashUpgrade);
 
   /// 请求后台把采样指纹（`osh:`）升级成整文件 SHA-256（拍板台
   /// hbk-audit-004-video-move-full-hash，见 [VideoContentFullHashUpgrader]）：搬家只认

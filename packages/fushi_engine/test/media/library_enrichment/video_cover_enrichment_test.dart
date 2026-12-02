@@ -170,7 +170,7 @@ void main() {
     expect((await jobs()).single['last_error'], 'file-missing');
     expect(
       (await jobs()).single['input_signature'],
-      kVideoCoverMissingSignature,
+      kVideoFileMissingSignature,
     );
 
     File(path).writeAsStringSync('back');

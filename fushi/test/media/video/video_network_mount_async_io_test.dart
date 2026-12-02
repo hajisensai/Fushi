@@ -16,7 +16,7 @@ import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_engine/media/library_enrichment/video_cover_enrichment.dart'
-    show kVideoCoverMissingSignature, videoFileSignature;
+    show kVideoFileMissingSignature, videoFileSignature;
 import 'package:fushi_engine/media/video/subtitle/video_subtitle_backfill.dart';
 import 'package:fushi/src/media/video/video_danmaku_model.dart';
 import 'package:fushi/src/media/video/video_danmaku_source.dart';
@@ -215,7 +215,7 @@ void main() {
           mount,
           () => videoFileSignature(video),
         );
-        expect(signature, isNot(kVideoCoverMissingSignature));
+        expect(signature, isNot(kVideoFileMissingSignature));
       });
       expect(mount.syncCalls, isEmpty);
       expect(
