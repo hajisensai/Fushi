@@ -20,8 +20,8 @@ import 'package:sqlite3/sqlite3.dart' as sqlite;
 /// - 归档级 `size` + `sha256`（防中转目录截断/损坏/被第三方改动）——不做逐
 ///   entry 哈希：archive 3.x 逐 entry 取 content 需整块载入内存，书籍/有声书
 ///   批次可达 GB 级；整档哈希对传输完整性的防护等价。
-/// - DB 批次另带 [tableCounts]（对计划列出的 14 张表逐表 COUNT），导入合并后
-///   语义校验行数。
+/// - DB 批次另带 [tableCounts]（对计划列出的 14 张表逐表 COUNT，导出方 schema 口径）；
+///   导入合并后的行数校验按迁到当前 schema 的合并源现数（见 [tableCounts]）。
 class MigrationManifest {
   const MigrationManifest({
     required this.version,
@@ -59,7 +59,10 @@ class MigrationManifest {
   /// 归档整文件 SHA-256（十六进制小写）。
   final String archiveSha256;
 
-  /// DB 内受核对表的行数（仅含 DB 的批次非空）。
+  /// DB 内受核对表的行数（仅含 DB 的批次非空），按**导出方 schema**（[sourceSchemaVersion]）数。
+  ///
+  /// 只是导出方的记录，导入侧不拿它当合并后的下限：合并输入是迁到当前 schema 的副本，
+  /// 迁移会删行、搬表，下限按那份副本现数（`MigrationImporter.aggregateExpectedCounts`）。
   final Map<String, int> tableCounts;
 
   static const int currentVersion = 1;

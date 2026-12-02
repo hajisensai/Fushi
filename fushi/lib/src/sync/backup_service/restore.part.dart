@@ -1870,6 +1870,11 @@ class BackupRestoreService {
   /// 复习（G11-4）：主库合并提交之后，把备份的复习数据逐份落进本机新代库（[mergeSrsIntoLocal]）。并入另一个复习库、
   /// 记下新的旧 profile 标识 / 设备公钥要用户确认：[srsConfirmed] 为假时这样的那一份不落、本机不动，回包里记成
   /// [SrsBackupMergeAction.declined]。本机复习库状态不对时在动任何文件之前抛 [SrsRestoreBlockedException]。
+  ///
+  /// [onSourceMigrated]：包内库已迁到**当前** schema、还没 ATTACH 合并时，以那份副本的路径同步回调一次（回调返回后
+  /// 副本才被合并、最后删掉，回调里只许只读）。合并的输入是这份副本而不是包里原样的库：迁移会删行、搬表（如 v183
+  /// 把漫画的 `reader_positions` 行搬进章状态），按导出时 schema 数出来的行数不能当合并后的下限，要核对「合并有没有
+  /// 丢行」的调用方（同机换包名迁移）从这里数。
   static Future<List<SrsBackupMergeResult>> mergeRestoreBackup({
     required String dbDirectory,
     required String zipPath,
@@ -1884,6 +1889,7 @@ class BackupRestoreService {
     bool adoptSourcePreferences = false,
     bool mergePortableSettings = false,
     bool srsConfirmed = false,
+    void Function(String migratedSourceDbPath)? onSourceMigrated,
   }) async {
     // Per-category merge selection (import dialog, merge mode). null = merge
     // every category (legacy full merge). Gates BOTH the DB row merge (via the
@@ -1976,6 +1982,7 @@ class BackupRestoreService {
       //     失败时删掉刚解出的临时备份主库，本机什么都没动。
       final _SrsRestoreUnits? srsUnits;
       try {
+        onSourceMigrated?.call(mergeSrcPath);
         srsUnits = mayCarrySrs
             ? await _prepareSrsRestoreUnits(
                 zipPath: zipPath,
