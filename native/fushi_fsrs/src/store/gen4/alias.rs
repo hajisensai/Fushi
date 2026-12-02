@@ -67,8 +67,10 @@
 //! 与整表重算本身对它的处理（记冲突、按验不上算）一样不追求。逐条维护 == 整表重算由 `parity.rs` 的到达方式重排
 //! 与本文件的性质测试对所有场景钉住。
 //!
-//! 新卡的提示笔记从哪来：日志带的 `note`；日志没带（只有卡片修改——导入时卡片修改与它的笔记常分在两次收尾里，
-//! 日常改一张从没出现过的卡的牌组 / 暂停 / 新卡位置也是这样）就取缓存层 `cards` 行的 `note_id`（[Index::card_parent_hint]）。
+//! 新卡的提示笔记从哪来：日志带的 `note`、卡片修改的调用方声明的笔记（[Index::alias_card_hint]，导入时 Dart 给每张
+//! 新卡都带上）；都没带（日常改一张从没出现过的卡的牌组 / 暂停 / 新卡位置）就取缓存层 `cards` 行的 `note_id`
+//! （[Index::card_parent_hint]），缓存层也没有（笔记是同一条写命令里前面才建的、缓存层还攒着没刷）就把等缓存层重算的
+//! 笔记都当提示（[Index::pending_cache_notes]）。
 //! 提示笔记连同它在表里的整个别名类并进 P。提示只往 P 里添证据，a–d 不变：提示错了、旧了、缺了（没配置缓存、卡 ID
 //! 不是规范形）都只是证不出、退回整表重算，所以别名表不依赖缓存层的内容，只有「走不走增量」依赖它。不另建一张
 //! 「卡 → 笔记」的反查表：一条笔记有哪些卡要看填空序号，序号来自字段内容（`card_cache::cloze_ordinals`），
@@ -973,6 +975,41 @@ impl Index<'_, '_> {
         })
     }
 
+    /// 还在等缓存层重算的笔记（[Index::dirt] 里的笔记，与身份记录进出过、现在是笔记的 ID）：写命令里只读派生索引的读
+    /// 不刷缓存层（`derive.rs` [Index::settle_derived]），这条命令里前面新建的笔记还没有 `cards` 行，
+    /// [Index::card_parent_hint] 查不到它们的卡。
+    fn pending_cache_notes(&self) -> Result<Vec<Id>, String> {
+        let mut out: BTreeSet<Id> = BTreeSet::new();
+        for (kind, ent) in &self.dirt.entities {
+            if let (true, Ref::Uuid(b)) = (*kind == NOTE, ent) {
+                out.insert(Id(*b));
+            }
+        }
+        for id in &self.dirt.ids {
+            if let Ref::Uuid(b) = id {
+                if self.entity_observed(NOTE, id)? {
+                    out.insert(Id(*b));
+                }
+            }
+        }
+        Ok(out.into_iter().collect())
+    }
+
+    /// 调用方声明的「这张卡是这条笔记的」（`apply` / `import_drafts` 输入里卡片修改带的 `note`，`cmd/writes.rs`
+    /// [Item::card_note]）：与日志带的 `note` 一样记成新卡的提示（只添证据，文件头「新卡的提示笔记从哪来」）。卡没进
+    /// [AliasDelta]（已出现过、或这一批已要整表重算）就不用记。
+    pub(super) fn alias_card_hint(&mut self, card: &Key, note: &Key) {
+        if self.alias_dirty {
+            return;
+        }
+        let (Some(c), Some(n)) = (uuid(card), uuid(note)) else {
+            return;
+        };
+        if let Some(h) = self.alias_delta.cards.get_mut(&Id(c)) {
+            h.insert(Id(n));
+        }
+    }
+
     /// 提示笔记 [n] 所在别名类的全部成员（表里的规范 ID 与归到它的每个 ID）：证明条件 c 要 P 里每条笔记的类是全的，
     /// 只并进一个成员的话类不全、照样证不出。
     fn hint_class(&self, n: &Id) -> Result<Vec<Id>, String> {
@@ -1128,12 +1165,25 @@ impl Index<'_, '_> {
         // 3. 这一批的笔记，加上新卡的提示里的笔记与它们的别名类（全部证据）。日志没带提示的新卡（只有卡片修改：
         //    导入时卡片修改与它的笔记分在两次收尾里、日常改新卡的牌组 / 暂停 / 新卡位置）向缓存层要父笔记——不要
         //    的话这张卡在 P 里验不上，每次都整表重算（C8）。
+        //    缓存层也没有这张卡（它的笔记是这条写命令里前面才建的，缓存层攒着还没刷——`derive.rs`
+        //    [Index::settle_derived]）就把还在等缓存层重算的笔记都并进来：卡只可能属于有缓存行的笔记或这些笔记。
         let mut hinted: BTreeSet<Id> = BTreeSet::new();
+        let mut pending: Option<Vec<Id>> = None;
         for (c, hints) in &d.cards {
-            if hints.is_empty() {
-                hinted.extend(self.card_parent_hint(c)?);
-            } else {
+            if !hints.is_empty() {
                 hinted.extend(hints.iter().copied());
+                continue;
+            }
+            match self.card_parent_hint(c)? {
+                Some(n) => {
+                    hinted.insert(n);
+                }
+                None => {
+                    if pending.is_none() {
+                        pending = Some(self.pending_cache_notes()?);
+                    }
+                    hinted.extend(pending.iter().flatten().copied());
+                }
             }
         }
         let mut notes: BTreeSet<Id> = d.notes.clone();
