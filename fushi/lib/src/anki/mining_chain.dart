@@ -17,6 +17,7 @@
 library;
 
 import 'package:fushi_anki/fushi_anki.dart' show BaseAnkiRepository;
+import 'package:fushi_core/fushi_core.dart' show InvariantError;
 import 'package:fushi_engine/mining/mining_destination.dart';
 import 'package:meta/meta.dart' show visibleForTesting;
 
@@ -285,8 +286,10 @@ BaseAnkiRepository buildMiningChain({
   );
 }
 
+/// 某角色的链要的依赖没交进来：是装配处（[MiningLayerDeps] 的构造方）漏接线，不是运行期状态，
+/// 按不变式被破坏抛 [InvariantError]（编程错误穿过 `on Exception` 边界进未处理异常报告）。
 T _require<T extends Object>(T? dep, String name, MiningChainRole role) =>
-    dep ?? (throw StateError('$role chain needs $name deps'));
+    dep ?? (throw InvariantError('$role chain needs $name deps'));
 
 RemoteMiningAnkiRepository _pairedHostBase(
   BaseAnkiRepository local,
