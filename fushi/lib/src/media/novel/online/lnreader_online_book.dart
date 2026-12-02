@@ -768,13 +768,9 @@ class LnReaderOnlineChapterLoader extends SerialOnlineNovelChapterLoader
 
   /// 描述符里的插件（已装列表里找）；没装抛 [LnReaderOnlinePluginMissing]。
   Future<LnReaderInstalledPlugin> _installedPlugin() async {
-    // ensureReady 而不是 initialise：state.json 读不出来时 initialise 不抛、已装
-    // 列表是空占位，下面就会误报「插件没装」，把读盘错误藏起来。
-    await manager.ensureReady();
-    for (final LnReaderInstalledPlugin candidate in manager.installed) {
-      if (candidate.id == descriptor.pluginId) return candidate;
-    }
-    throw LnReaderOnlinePluginMissing(descriptor.pluginId);
+    // 直接查表；旧状态没导入时抛导入错误，不误报成「插件没装」。
+    return await manager.findInstalled(descriptor.pluginId) ??
+        (throw LnReaderOnlinePluginMissing(descriptor.pluginId));
   }
 
   /// 补取串行：同一章的两轮（自动 + 手动）不并发读改写同一个章节文件。

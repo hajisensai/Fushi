@@ -216,12 +216,10 @@ class _LnReaderExtensionsSectionState extends State<LnReaderExtensionsSection> {
 
   /// 把当前筛选结果里**还没装**的插件一次装完。只装未安装的：升级会换掉正在用的
   /// 源的代码，那必须是逐条的、看得见版本号的决定（与漫画 / 视频同口径）。
-  Future<void> _bulkInstall() async {
-    final LnReaderManager manager = widget.manager;
+  Future<void> _bulkInstall(LnReaderReady ready) async {
     final List<LnReaderRepoPlugin> targets = _filteredAvailable()
         .where(
-          (LnReaderRepoPlugin plugin) =>
-              manager.installedById(plugin.id) == null,
+          (LnReaderRepoPlugin plugin) => ready.installedById(plugin.id) == null,
         )
         .toList(growable: false);
     if (targets.isEmpty) {
@@ -246,11 +244,10 @@ class _LnReaderExtensionsSectionState extends State<LnReaderExtensionsSection> {
   }
 
   /// 「一键更新」：已装且来源仓库里版本更高的全部更新（判据与行内「更新」同为
-  /// [LnReaderManager.hasUpdate]）。
-  Future<void> _updateAll() async {
-    final LnReaderManager manager = widget.manager;
-    final List<LnReaderRepoPlugin> targets = manager.available
-        .where(manager.hasUpdate)
+  /// [LnReaderReady.hasUpdate]）。
+  Future<void> _updateAll(LnReaderReady ready) async {
+    final List<LnReaderRepoPlugin> targets = widget.manager.available
+        .where(ready.hasUpdate)
         .toList(growable: false);
     if (targets.isEmpty) {
       unawaited(
@@ -413,14 +410,23 @@ class _LnReaderExtensionsSectionState extends State<LnReaderExtensionsSection> {
                 ),
               ),
             ),
-          SliverToBoxAdapter(child: _loadingSlot(widget.manager.loading)),
-          if (stores) _buildStores(),
-          // 状态没读出来：目录里每一行的「已装 / 可更新」都对着空占位算，装 / 卸
-          // 也必然被拒——整段换成错误态（同时显示仓库段时那里已经有一条）。
-          if (catalog && widget.manager.stateError != null && !stores)
-            _buildStateError()
-          else if (catalog && widget.manager.stateError == null)
-            ..._buildCatalog(),
+          // 首次读表期间同一条加载条（列表还不是真相，不画空态）。
+          SliverToBoxAdapter(
+            child: _loadingSlot(
+              widget.manager.loading || widget.manager.state is LnReaderLoading,
+            ),
+          ),
+          // 列表只在就绪态上（[LnReaderState]）：旧状态没导入时目录每一行的
+          // 「已装 / 可更新」无从判断，装 / 卸也必然被拒——整段换成错误态（同时
+          // 显示仓库段时只画那一条）。
+          ...switch (widget.manager.state) {
+            LnReaderLoading() => const <Widget>[],
+            LnReaderLoadFailed() => <Widget>[_buildStateError()],
+            final LnReaderReady ready => <Widget>[
+              if (stores) _buildStores(ready),
+              if (catalog) ..._buildCatalog(ready),
+            ],
+          },
         ],
       ),
     );
@@ -464,21 +470,26 @@ class _LnReaderExtensionsSectionState extends State<LnReaderExtensionsSection> {
             ),
           ),
         ),
-        _buildStores(),
+        switch (manager.state) {
+          LnReaderLoading() => const SliverToBoxAdapter(
+            child: SizedBox.shrink(),
+          ),
+          LnReaderLoadFailed() => _buildStateError(),
+          final LnReaderReady ready => _buildStores(ready),
+        },
       ],
     );
   }
 
-  /// `state.json` 没读出来时代替仓库 / 扩展列表的错误态（见 [LnReaderStateErrorNotice]）。
+  /// 旧状态没导入时代替仓库 / 扩展列表的错误态（见 [LnReaderStateErrorNotice]）。
   Widget _buildStateError() => SliverToBoxAdapter(
     child: LnReaderStateErrorNotice(manager: widget.manager),
   );
 
-  Widget _buildStores() {
+  Widget _buildStores(LnReaderReady ready) {
     final LnReaderManager manager = widget.manager;
-    // 没读出来时 stores 是空占位：画「还没有仓库」会引用户去重新添加，而添加必然被拒。
-    if (manager.stateError != null) return _buildStateError();
-    if (manager.stores.isEmpty) {
+    final List<LnReaderStore> storeList = ready.stores;
+    if (storeList.isEmpty) {
       return SliverToBoxAdapter(
         child: FushiPlaceholderMessage(
           icon: FushiIcons.hub,
@@ -492,9 +503,9 @@ class _LnReaderExtensionsSectionState extends State<LnReaderExtensionsSection> {
       );
     }
     return SliverList.builder(
-      itemCount: manager.stores.length,
+      itemCount: storeList.length,
       itemBuilder: fushiStaggeredItemBuilder((BuildContext context, int index) {
-        final LnReaderStore store = manager.stores[index];
+        final LnReaderStore store = storeList[index];
         final int count = manager.available
             .where((LnReaderRepoPlugin p) => p.storeUrl == store.indexUrl)
             .length;
@@ -518,7 +529,7 @@ class _LnReaderExtensionsSectionState extends State<LnReaderExtensionsSection> {
         // 仓库列表整段读作一个分组（MD3 分段 / Apple inset grouped）。
         return ExtensionStoreTile(
           index: index,
-          count: manager.stores.length,
+          count: storeList.length,
           rowKey: ValueKey<String>('novel_store_${store.indexUrl}'),
           menuKey: ValueKey<String>('novel_store_menu_${store.indexUrl}'),
           name: store.name,
@@ -557,10 +568,10 @@ class _LnReaderExtensionsSectionState extends State<LnReaderExtensionsSection> {
     });
   }
 
-  Widget _buildPluginTile(LnReaderRepoPlugin plugin) {
+  Widget _buildPluginTile(LnReaderReady ready, LnReaderRepoPlugin plugin) {
     final LnReaderManager manager = widget.manager;
-    final LnReaderInstalledPlugin? installed = manager.installedById(plugin.id);
-    final bool update = manager.hasUpdate(plugin);
+    final LnReaderInstalledPlugin? installed = ready.installedById(plugin.id);
+    final bool update = ready.hasUpdate(plugin);
     final bool busy = manager.isBusy(plugin.id);
     return MangaExtensionManagementTile(
       key: ValueKey<String>('novel_extension_${plugin.id}'),
@@ -606,7 +617,7 @@ class _LnReaderExtensionsSectionState extends State<LnReaderExtensionsSection> {
     );
   }
 
-  List<Widget> _buildCatalog() {
+  List<Widget> _buildCatalog(LnReaderReady ready) {
     final LnReaderManager manager = widget.manager;
     final List<String> languages =
         manager.available
@@ -617,7 +628,7 @@ class _LnReaderExtensionsSectionState extends State<LnReaderExtensionsSection> {
           ..sort();
     final List<LnReaderRepoPlugin> visible = _filteredAvailable();
     final List<LnReaderCatalogRow> rows = buildLnReaderGroupedRows(
-      stores: manager.stores,
+      stores: ready.stores,
       plugins: visible,
       expanded: _storeExpanded,
     );
@@ -632,7 +643,7 @@ class _LnReaderExtensionsSectionState extends State<LnReaderExtensionsSection> {
         .toSet();
     final List<LnReaderInstalledPlugin> orphans =
         filterByMediaSearch<LnReaderInstalledPlugin>(
-          manager.installed
+          ready.installed
               .where(
                 (LnReaderInstalledPlugin plugin) =>
                     allStores &&
@@ -655,18 +666,18 @@ class _LnReaderExtensionsSectionState extends State<LnReaderExtensionsSection> {
                 keyPrefix: 'novel_extension',
                 onBulkInstall: manager.loading || _bulkRunning
                     ? null
-                    : () => unawaited(_bulkInstall()),
+                    : () => unawaited(_bulkInstall(ready)),
                 onUpdateAll: manager.loading || _bulkRunning
                     ? null
-                    : () => unawaited(_updateAll()),
-                updateCount: manager.available.where(manager.hasUpdate).length,
+                    : () => unawaited(_updateAll(ready)),
+                updateCount: manager.available.where(ready.hasUpdate).length,
                 extra: _catalogTrailing(),
               ),
               const SizedBox(height: 12),
               MangaExtensionFilters(
                 keyPrefix: 'novel_extension',
                 stores: <ExtensionFilterOption<String>>[
-                  for (final LnReaderStore store in manager.stores)
+                  for (final LnReaderStore store in ready.stores)
                     if (storesWithPlugins.contains(store.indexUrl))
                       (
                         value: store.indexUrl,
@@ -726,7 +737,7 @@ class _LnReaderExtensionsSectionState extends State<LnReaderExtensionsSection> {
                   ? null
                   : () => _toggleStore(row.indexUrl, row.count),
             ),
-            LnReaderPluginRow() => _buildPluginTile(row.plugin),
+            LnReaderPluginRow() => _buildPluginTile(ready, row.plugin),
           };
         },
       ),

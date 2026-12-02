@@ -157,7 +157,7 @@ void checkHostStepsCoverage(HostStepSide side, List<HostStep> steps) {
 /// 升级门（`pendingV183Segments`）只看登记位、看不到清单里放的是哪种实现，所以「登记与
 /// 清单一致」必须单独核对。这是唯一实现，两处共用：
 ///
-/// * CI：app 与服务端各有一条静态守卫对 `kAppHostSteps` / `kServerHostSteps` 调它
+/// * CI：app 与服务端各有一条静态守卫对 `appHostSteps()` / `kServerHostSteps` 调它
 ///   （`fushi/test/storage/app_host_steps_registry_guard_test.dart`、
 ///   `packages/fushi_server/test/server_host_steps_registry_guard_test.dart`），不依赖
 ///   任何开库上下文——测试库默认放行未实现段，跳过了 [HostStepRunner] 的运行期核对。

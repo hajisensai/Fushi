@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/media/novel/online/lnreader_legacy_state.dart';
 import 'package:fushi/src/media/torrent/video_download_legacy_importer.dart';
 import 'package:fushi/src/storage/app_host_steps.dart';
 import 'package:fushi_core/fushi_core.dart';
@@ -16,7 +17,9 @@ import 'package:fushi_engine/foundation/host_steps.dart';
 /// 字段、构造期不会被调用，清单的形状（哪一位是哪种实现）与生产完全相同。
 void main() {
   test('appHostSteps 恰好覆盖 app 段、顺序一致，实现位与登记一致', () {
+    // 清单只按数据根派生路径、不碰盘；解析器只进步骤字段，构造期不会被调用。
     final List<HostStep> steps = appHostSteps(
+      databaseDirectory: 'fushi-root',
       animeDownloadsDirectory: Directory('unused'),
       resolveLegacyDownloadBackend: () =>
           throw StateError('guard: backend resolver must not run'),
@@ -38,6 +41,12 @@ void main() {
       (HostStep s) => s.id == V183HostStepId.n1LegacyPlansFinal,
     );
     expect(n1, isA<VideoDownloadLegacyImportStep>());
+    expect(
+      steps.singleWhere(
+        (HostStep s) => s.id == V183HostStepId.m2LnreaderImport,
+      ),
+      isA<LnReaderLegacyImportStep>(),
+    );
     expect(
       () => checkHostStepsMatchRegistry(HostStepSide.app, steps),
       returnsNormally,

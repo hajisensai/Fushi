@@ -6,6 +6,11 @@
 /// true（升级门按它判，见 `pendingV183Segments`）。两者一致由静态守卫
 /// `test/storage/app_host_steps_registry_guard_test.dart` 在 CI 里查（清单要运行期参数，
 /// 守卫用占位参数调 [appHostSteps] 构造同一份清单）。
+///
+/// 每一代主库开库后 `AppModel` 用 [buildAppHostStepRunner] 建**一个**执行器、先跑一遍
+/// （[HostStepRunner.run]，失败按各步骤声明的 [HostStepFailurePolicy] 处理）；同一个实例
+/// 也是各步骤消费端的重试入口（[HostStepRunner.runStep]，如 LNReader 面的「状态读取失败
+/// → 重试」）——不另开导入通道，同一步骤的并发调用由执行器合并。
 library;
 
 import 'dart:io';
@@ -13,15 +18,19 @@ import 'dart:io';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/foundation/host_steps.dart';
 
+import 'package:fushi/src/media/novel/online/lnreader_legacy_state.dart';
 import 'package:fushi/src/media/torrent/video_download_legacy_importer.dart';
+import 'package:fushi/src/storage/app_storage_areas.dart';
 
 /// app 的步骤实现位（顺序 = [V183HostStepId.on] 的 app 段，执行器构造期校验）。
 ///
+/// [databaseDirectory] 是数据根（`AppStorageArea.lnreader` 由它派生）；
 /// [animeDownloadsDirectory] 是下载数据根（`AppStorageArea.animeDownloads`，旧 JSON 计划
 /// 在它的 `plans/` / `subscriptions/` 下）；[resolveLegacyDownloadBackend] 解析这一跳的
 /// 下载后端，[resolveLegacySubscriptionTargetSourceId] 解析旧订阅并入新订阅服务时的落地
 /// 来源；[onLegacyImportIssue] 收旧计划导入的问题（宿主记日志）。
 List<HostStep> appHostSteps({
+  required String databaseDirectory,
   required Directory animeDownloadsDirectory,
   required LegacyDownloadBackendResolver resolveLegacyDownloadBackend,
   required LegacySubscriptionTargetResolver
@@ -29,7 +38,9 @@ List<HostStep> appHostSteps({
   void Function(LegacyImportIssue issue)? onLegacyImportIssue,
 }) => <HostStep>[
   const PendingHostStep(V183HostStepId.d2LayoutApp),
-  const PendingHostStep(V183HostStepId.m2LnreaderImport),
+  LnReaderLegacyImportStep(
+    root: Directory(AppStorageArea.lnreader.pathUnder(databaseDirectory)),
+  ),
   VideoDownloadLegacyImportStep(
     baseDirectory: animeDownloadsDirectory,
     resolveBackend: resolveLegacyDownloadBackend,
@@ -38,8 +49,24 @@ List<HostStep> appHostSteps({
   ),
 ];
 
-/// 跑 app 的宿主文件步骤（[steps] 由 [appHostSteps] 给）。
-Future<HostStepReport> runAppHostSteps(
-  FushiDatabase db, {
-  required List<HostStep> steps,
-}) => HostStepRunner(db: db, side: HostStepSide.app, steps: steps).run();
+/// 本代主库的 app 宿主步骤执行器（见库文档；参数原样交给 [appHostSteps]）。
+HostStepRunner buildAppHostStepRunner({
+  required FushiDatabase database,
+  required String databaseDirectory,
+  required Directory animeDownloadsDirectory,
+  required LegacyDownloadBackendResolver resolveLegacyDownloadBackend,
+  required LegacySubscriptionTargetResolver
+  resolveLegacySubscriptionTargetSourceId,
+  void Function(LegacyImportIssue issue)? onLegacyImportIssue,
+}) => HostStepRunner(
+  db: database,
+  side: HostStepSide.app,
+  steps: appHostSteps(
+    databaseDirectory: databaseDirectory,
+    animeDownloadsDirectory: animeDownloadsDirectory,
+    resolveLegacyDownloadBackend: resolveLegacyDownloadBackend,
+    resolveLegacySubscriptionTargetSourceId:
+        resolveLegacySubscriptionTargetSourceId,
+    onLegacyImportIssue: onLegacyImportIssue,
+  ),
+);

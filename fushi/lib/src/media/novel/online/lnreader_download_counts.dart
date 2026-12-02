@@ -4,6 +4,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart';
+import 'package:fushi/src/media/novel/online/lnreader_models.dart';
 
 // LNReader 插件的公开下载量。
 //
@@ -134,8 +135,8 @@ JsDelivrStatsPage parseJsDelivrFileHits(String body) {
     final Object? name = entry['name'];
     final Object? stats = entry['hits'];
     if (name is! String || name.isEmpty || stats is! Map) continue;
-    final Object? total = stats['total'];
-    if (total is num) hits[name] = total.toInt();
+    final int? total = lnReaderJsonInt(stats['total']);
+    if (total != null) hits[name] = total;
   }
   return (hits: hits, entries: decoded.length);
 }

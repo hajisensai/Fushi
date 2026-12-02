@@ -101,7 +101,7 @@ enum V183HostStepId {
     'm2/lnreader_import',
     HostStepSide.app,
     owner: 'M2b',
-    implemented: false,
+    implemented: true,
   ),
 
   /// 旧版留下的 JSON 下载计划最后导入一次（N1）。

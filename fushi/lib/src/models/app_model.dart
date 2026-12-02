@@ -35,6 +35,7 @@ import 'package:fushi/src/updates/app_update_check.dart';
 import 'package:fushi/src/updates/usage_heartbeat.dart';
 import 'package:fushi_engine/media/metadata/books/rakuten_books.dart'
     show RakutenBooksCredentials;
+import 'package:fushi_engine/foundation/host_steps.dart';
 import 'package:fushi_engine/srs/srs_db_store.dart';
 import 'package:fushi/src/models/preference_keys.dart';
 import 'package:fushi_engine/srs/srs_miner.dart';
@@ -291,6 +292,7 @@ import 'package:fushi/src/media/novel/online/lnreader_cloudflare.dart';
 import 'package:fushi/src/media/novel/online/lnreader_fetch_bridge.dart';
 import 'package:fushi/src/media/novel/online/lnreader_manager.dart';
 import 'package:fushi/src/media/novel/online/lnreader_runtime.dart';
+import 'package:fushi/src/media/novel/online/lnreader_state_store.dart';
 import 'package:fushi/src/media/manga/manga_reader_preferences.dart';
 import 'package:fushi/src/media/manga/interconnect/interconnect_manga_source.dart';
 import 'package:fushi/src/media/manga/interconnect/interconnect_online_manga_host_reader.dart';
@@ -2095,6 +2097,59 @@ class AppModel
   ResourceScope get _ownerScope {
     final DatabaseSession? session = _session;
     return session == null || session.isClosed ? _processLifetime : session;
+  }
+
+  /// 本代主库的 v183 宿主文件步骤执行器（[_runHostSteps] 建，本代关闭时随之清空）。
+  /// 只有主进程的开库路径建它：弹窗 / 悬浮词典进程不跑宿主步骤。执行器只持有库引用，
+  /// 收尾无事可做。
+  final OwnedSlot<HostStepRunner> _hostStepRunnerSlot =
+      OwnedSlot<HostStepRunner>('hostSteps', (HostStepRunner _) {});
+
+  /// 建本代的宿主步骤执行器并按序跑一遍。失败按各步骤声明的
+  /// [HostStepFailurePolicy]：`abortStartup` 的失败与任何 [Error] 原样抛出、初始化
+  /// 失败；`retryByConsumer` 的 [Exception] 被执行器隔离进 [HostStepReport.failed]，
+  /// 这里记错误日志，该步骤的消费端按「步骤没完成」显示类型化的失败并经
+  /// [_runHostStep] 重跑。
+  Future<void> _runHostSteps(DatabaseSession session) async {
+    final Directory animeDownloadsDirectory = await AppPaths.areaDirectory(
+      AppStorageArea.animeDownloads,
+    );
+    final HostStepRunner runner = _hostStepRunnerSlot.obtain(
+      session,
+      () => buildAppHostStepRunner(
+        database: session.database,
+        databaseDirectory: _databaseDirectory.path,
+        animeDownloadsDirectory: animeDownloadsDirectory,
+        resolveLegacyDownloadBackend: () =>
+            _legacyDownloadBackend(session.database),
+        resolveLegacySubscriptionTargetSourceId:
+            _legacySubscriptionTargetSourceId,
+        onLegacyImportIssue: (LegacyImportIssue issue) =>
+            ErrorLogService.instance.log(
+              'AppModel.videoDownloadLegacyImport.${issue.kind.name}',
+              '${issue.fileName}: ${issue.message}',
+              StackTrace.current,
+            ),
+      ),
+    );
+    final HostStepReport report = await session.whileOpen(runner.run());
+    for (final HostStepFailure failure in report.failed) {
+      ErrorLogService.instance.log(
+        'AppModel.hostStep.${failure.step.id}',
+        failure.error,
+        failure.stackTrace,
+      );
+    }
+  }
+
+  /// 单步重跑入口（各步骤消费端的「重试」）：已完成时只补收尾，失败原样抛。本进程
+  /// 没有执行器（非主进程 / 测试 seam）时抛 [StateError]。
+  Future<void> _runHostStep(V183HostStepId id) async {
+    final HostStepRunner? runner = _hostStepRunnerSlot.valueOrNull;
+    if (runner == null) {
+      throw StateError('no host step runner in this process (${id.id})');
+    }
+    await runner.runStep(id);
   }
 
   /// 当前这一代（初始化路径上登记用）。没开过库时抛，与读 [_database] 同语义。
@@ -6221,25 +6276,10 @@ class AppModel
         ),
       );
       // v183 宿主文件步骤：主库升级之后、任何媒体服务读写文件之前（设计 §2.5）。
-      // 不受功能模块开关控制：旧 JSON 下载计划在「浏览」关着时也要导入（N1）。
-      await runAppHostSteps(
-        session.database,
-        steps: appHostSteps(
-          animeDownloadsDirectory: await AppPaths.areaDirectory(
-            AppStorageArea.animeDownloads,
-          ),
-          resolveLegacyDownloadBackend: () =>
-              _legacyDownloadBackend(session.database),
-          resolveLegacySubscriptionTargetSourceId:
-              _legacySubscriptionTargetSourceId,
-          onLegacyImportIssue: (LegacyImportIssue issue) =>
-              ErrorLogService.instance.log(
-                'AppModel.videoDownloadLegacyImport.${issue.kind.name}',
-                '${issue.fileName}: ${issue.message}',
-                StackTrace.current,
-              ),
-        ),
-      );
+      // 不受功能模块开关控制：旧 JSON 下载计划在「浏览」关着时也要导入（N1）。执行器跟着
+      // 这一代库走；同一个实例也是各步骤消费端的重试入口（LNReader 面的「状态读取失败 →
+      // 重试」），见 [_runHostStep]。
+      await _runHostSteps(session);
       _installMediaServerRouteFailover(session);
       // 服务器曲目的离线副本（v175）：进程内索引跟着表走，播放项据此换成本地文件。
       // 单例的表订阅绑的是这一代连接：本代关闭时撤掉，下一代重新 attach。
@@ -9017,8 +9057,11 @@ class AppModel
         'lnReaderManager',
         (LnReaderManager manager) => manager.dispose(),
       );
+
+  /// 状态在主库的 `lnreader_*` 表里（第 3 批 M2b），所以与 [mihonManager] 一样跟着
+  /// 库的这一代走（[_ownerScope]），换代后按新库重建。
   LnReaderManager get lnReaderManager =>
-      _lnReaderManagerSlot.obtain(_processLifetime, _createLnReaderManager);
+      _lnReaderManagerSlot.obtain(_ownerScope, _createLnReaderManager);
 
   LnReaderManager _createLnReaderManager() {
     late final LnReaderManager manager;
@@ -9039,6 +9082,9 @@ class AppModel
     );
     manager = LnReaderManager(
       rootDirectory: root,
+      store: LnReaderStateStore(database),
+      // v182 旧状态导入走本代的宿主步骤执行器（与启动表同一个实例、同一份崩溃纪律）。
+      ensureImported: () => _runHostStep(V183HostStepId.m2LnreaderImport),
       runtime: runtime,
       cloudflare: cloudflare,
       httpClientFactory: createAppHttpClient,

@@ -12,6 +12,7 @@ import 'package:fushi/src/media/novel/online/lnreader_book_download.dart';
 import 'package:fushi_engine/epub/epub_importer.dart' show RebuiltEpubTree;
 import 'package:fushi/src/media/novel/online/lnreader_downloaded_book_images.dart';
 import 'package:fushi/src/media/novel/online/lnreader_manager.dart';
+import 'package:fushi/src/media/novel/online/lnreader_state_store.dart';
 import 'package:fushi/src/media/novel/online/lnreader_missing_images.dart';
 import 'package:fushi/src/media/novel/online/lnreader_models.dart';
 import 'package:fushi/src/media/novel/online/lnreader_online_book.dart';
@@ -23,6 +24,7 @@ import 'package:path/path.dart' as p;
 
 import '../../helpers/event_loop_stall.dart';
 import 'fake_lnreader_runtime.dart';
+import 'lnreader_test_store.dart';
 
 /// 1×1 PNG。
 final Uint8List _png = base64Decode(
@@ -235,26 +237,17 @@ void main() {
       final Directory pluginRoot = Directory(p.join(root.path, 'lnreader'))
         ..createSync();
       // 预置已装插件（加载器按描述符里的插件 id 在已装列表里找）。
-      await File(p.join(pluginRoot.path, 'state.json')).writeAsString(
-        jsonEncode(<String, Object?>{
-          'stores': <Object?>[],
-          'installed': <Object?>[
-            <String, Object?>{
-              'id': plugin.id,
-              'name': plugin.name,
-              'site': plugin.site,
-              'lang': plugin.lang,
-              'version': plugin.version,
-              'url': '',
-              'iconUrl': '',
-              'storeUrl': '',
-              'enabled': true,
-              'pinned': false,
-              'sortOrder': 0,
-              'installedAt': 0,
-            },
-          ],
-        }),
+      await seedLnReaderState(
+        LnReaderStateStore(db),
+        plugins: <LnReaderInstalledPlugin>[
+          testInstalledLnReaderPlugin(
+            plugin.id,
+            name: plugin.name,
+            site: plugin.site,
+            lang: plugin.lang,
+            version: plugin.version,
+          ),
+        ],
       );
       runtime = _GatedLnReaderRuntime(
         chapterHtml: <String, String>{
@@ -267,6 +260,8 @@ void main() {
         rootDirectory: pluginRoot,
         runtime: runtime,
         httpClientFactory: HttpClient.new,
+        store: LnReaderStateStore(db),
+        ensureImported: lnReaderAlreadyImported,
       );
       await manager.initialise();
       await manager.pluginFile(plugin.id).create(recursive: true);
@@ -1153,22 +1148,23 @@ void main() {
         contains(kLnReaderPendingChapterAttribute),
       );
     });
-    // c40 顺带：state.json 读不出来时，以前 loadChapter 走 initialise（不抛、已装
-    // 列表是空占位），于是报「插件没装」，把真正的读盘错误藏了起来。
-    test('插件状态读盘失败：报读盘错误本身，不误报「插件没装」', () async {
+    // c40 顺带：插件状态没读到时，以前 loadChapter 走 initialise（不抛、已装列表
+    // 是空占位），于是报「插件没装」，把真正的错误藏了起来。入库后同一条：旧状态
+    // 导入（m2/lnreader_import）没完成时报导入错误本身。
+    test('旧插件状态没导入：报导入错误本身，不误报「插件没装」', () async {
       final String key = await library().ensureBook(
         plugin: plugin,
         novel: novel,
         pendingText: 'PENDING',
       );
       final EpubBookRow row = (await db.getEpubBook(key))!;
-      // 根目录位置被一个普通文件占着：建目录 / 读 state.json 必然 IO 失败。
-      final File blocker = File(p.join(root.path, 'not-a-dir'))
-        ..writeAsStringSync('x');
       final LnReaderManager broken = LnReaderManager(
-        rootDirectory: Directory(blocker.path),
+        rootDirectory: Directory(p.join(root.path, 'lnreader')),
+        store: LnReaderStateStore(db),
         runtime: runtime,
         httpClientFactory: HttpClient.new,
+        ensureImported: () async =>
+            throw const FileSystemException('Access is denied', 'state.json'),
       );
       addTearDown(broken.dispose);
       final LnReaderOnlineChapterLoader loader = LnReaderOnlineChapterLoader(
@@ -1182,7 +1178,13 @@ void main() {
       loaders.add(loader);
       await expectLater(
         loader.ensureLoaded(lnReaderOnlineChapterFile(row.extractDir, 0).path),
-        throwsA(isA<FileSystemException>()),
+        throwsA(
+          isA<LnReaderStateUnavailable>().having(
+            (LnReaderStateUnavailable e) => e.cause,
+            'cause',
+            isA<FileSystemException>(),
+          ),
+        ),
       );
       expect(
         lnReaderOnlineChapterFile(row.extractDir, 0).readAsStringSync(),
