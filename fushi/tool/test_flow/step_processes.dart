@@ -4,7 +4,9 @@
 // it -- also when it ends by itself:
 //
 //   * Windows: each in a Job Object of its own (heavy_job.dart HeavyStepJob:
-//     kill-on-close; with the step's memory ceiling when it has one).
+//     kill-on-close; with the step's memory ceiling when it has one), the
+//     process created inside it (step_processes_windows.dart: CreateProcessW
+//     with PROC_THREAD_ATTRIBUTE_JOB_LIST). Ending one terminates the job.
 //   * POSIX (macOS, Linux): each in a process group of its own, started
 //     through perl (`setpgrp(0, 0)`, then exec of the command: the group's id
 //     is the process's pid). Ending one sends the whole group SIGTERM, gives
@@ -61,8 +63,25 @@
 // it (Java's ProcessBuilder does not ask for breakaway): a daemon a step
 // starts ends with the step there, as it did before this file.
 //
-// Under tool/ Process.start is this file's alone, and ending by the
-// momentary tree (killProcessTree) too: every other start goes through
+// Why the Windows process is created in its job rather than started and
+// then assigned (Process.start + AssignProcessToJobObject, until
+// 2026-12-02): in between, the process already runs, and what it starts
+// in that window -- cmd.exe (shellOnWindows) starting the real command, any
+// launcher starting its worker -- is born outside the job; once the step's
+// process exits normally, nothing ends those. Created with the job in its
+// attribute list, the process is a member before its first instruction, so
+// everything it ever starts is too. The alternative of letting children
+// inherit a job does not fit a step: this tool would have to join the
+// step's job first, and since a process cannot leave a job, it would sit in
+// every step's kill-on-close job and end with the first. Dart's
+// Process.start cannot pass the attribute, hence the FFI start (kernel32 /
+// ntdll through dart:ffi + package:ffi, as heavy_job.dart does; no native
+// library of our own) with Dart's own command-line quoting, flags and
+// stdio semantics.
+//
+// Under tool/ Process.start is this file's alone (CreateProcessW
+// step_processes_windows.dart's), and nothing ends processes by the
+// momentary tree (killProcessTree): every other start goes through
 // [StepProcesses] / [inStepProcesses] (test/tools/
 // step_processes_guard_test.dart holds that, with the structural exceptions
 // it names: detached starts, short probes).
@@ -70,7 +89,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'heavy_job.dart' show HeavyStepJob;
-import 'suite_load_stall.dart' show killProcessTree;
+import 'step_processes_windows.dart' show startProcessInJob;
 
 /// How long a POSIX group gets between SIGTERM and SIGKILL.
 const Duration kStepTermGrace = Duration(seconds: 5);
@@ -204,8 +223,10 @@ class StepProcesses {
   bool _closed = false;
 
   /// Starts [executable] in a unit of its own. [shellOnWindows]: through
-  /// cmd.exe on Windows (flutter.bat); POSIX starts the file itself. Throws
-  /// [ProcessException] when it cannot start (POSIX: also without perl).
+  /// cmd.exe on Windows (flutter.bat); POSIX starts the file itself. [mode]:
+  /// [ProcessStartMode.normal] or [ProcessStartMode.inheritStdio] (a step
+  /// is never detached). Throws [ProcessException] when it cannot start
+  /// (POSIX: also without perl; Windows: also without a job).
   Future<Process> start(
     String executable,
     List<String> arguments, {
@@ -216,6 +237,10 @@ class StepProcesses {
     ProcessStartMode mode = ProcessStartMode.normal,
   }) async {
     if (_closed) throw StateError('StepProcesses used after close()');
+    if (mode != ProcessStartMode.normal &&
+        mode != ProcessStartMode.inheritStdio) {
+      throw ArgumentError.value(mode, 'mode', 'a step process is attached');
+    }
     final _Unit u = Platform.isWindows
         ? await _WindowsUnit.start(
             capMb,
@@ -321,7 +346,7 @@ abstract class _Unit {
 class _WindowsUnit extends _Unit {
   _WindowsUnit(super.process, this.job);
 
-  final HeavyStepJob? job;
+  final HeavyStepJob job;
 
   static Future<_WindowsUnit> start(
     int? capMb,
@@ -336,44 +361,52 @@ class _WindowsUnit extends _Unit {
     final HeavyStepJob? job =
         (capMb != null ? HeavyStepJob.open(capMb) : null) ??
         HeavyStepJob.openUncapped();
-    final Process p;
-    try {
-      p = await Process.start(
+    if (job == null) {
+      // Never silently without a job, as POSIX never runs without a group.
+      throw ProcessException(
         executable,
         arguments,
-        workingDirectory: workingDirectory,
-        environment: environment,
-        includeParentEnvironment: includeParentEnvironment,
-        runInShell: shell,
-        mode: mode,
+        'Windows refused a Job Object for the step',
+        2,
+      );
+    }
+    try {
+      return _WindowsUnit(
+        startProcessInJob(
+          job.handle,
+          executable,
+          arguments,
+          workingDirectory: workingDirectory,
+          environment: environment,
+          includeParentEnvironment: includeParentEnvironment,
+          runInShell: shell,
+          mode: mode,
+        ),
+        job,
       );
     } catch (_) {
-      job?.close();
+      job.close();
       rethrow;
     }
-    job?.adopt(p.pid);
-    return _WindowsUnit(p, job);
   }
 
   @override
   Future<void> endOnce() async => endNow();
 
+  /// The process was created inside the job, and so was everything it
+  /// started: terminating the job ends all of it, the process itself
+  /// included while it runs.
   @override
-  void endNow() {
-    // taskkill /T also reaches a child that started before the adoption
-    // (heavy_job.dart HeavyStepJob.adopt); the job reaches the orphans.
-    if (!exited) killProcessTree(process.pid);
-    job?.terminate();
-  }
+  void endNow() => job.terminate();
 
   @override
-  Duration? cpuTime() => job?.cpuTime();
+  Duration? cpuTime() => job.cpuTime();
 
   @override
-  int? peakMb() => job?.peakMb();
+  int? peakMb() => job.peakMb();
 
   @override
-  void release() => job?.close();
+  void release() => job.close();
 }
 
 class _PosixUnit extends _Unit {

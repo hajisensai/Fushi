@@ -23,6 +23,8 @@ import 'package:test/test.dart';
 import '../../tool/sched/sched_local_runner.dart';
 import '../../tool/sched/sched_work.dart';
 import '../../tool/test_flow/step_processes.dart';
+import '../../tool/test_flow/step_processes_windows.dart'
+    show debugAfterStepProcessCreated;
 import '../helpers/real_until.dart';
 
 /// Whether [pid] is a live process (a zombie is not).
@@ -63,6 +65,23 @@ List<int> _groupMembers(int pgid) {
         ...,
       ])
         if (int.tryParse(g) == pgid && !stat.startsWith('Z')) int.parse(p),
+  ];
+}
+
+/// The processes whose parent is [parent] (Windows; recorded at their
+/// creation, so also after [parent] exited): what a step's process started,
+/// found by its pid alone.
+List<int> _childrenOf(int parent) {
+  final ProcessResult r = Process.runSync('powershell', <String>[
+    '-NoProfile',
+    '-NonInteractive',
+    '-Command',
+    "(Get-CimInstance Win32_Process -Filter 'ParentProcessId=$parent')"
+        '.ProcessId',
+  ]);
+  return <int>[
+    for (final String l in const LineSplitter().convert('${r.stdout}'))
+      if (int.tryParse(l.trim()) case final int child) child,
   ];
 }
 
@@ -143,9 +162,7 @@ void main() {
           '-NoProfile',
           '-NonInteractive',
           '-Command',
-          // Started after the adoption: a child born inside the job.
-          r'Start-Sleep -Milliseconds 1500; '
-              r"$c = Start-Process ping -ArgumentList '-n','300','127.0.0.1' "
+          r"$c = Start-Process ping -ArgumentList '-n','300','127.0.0.1' "
               r'-PassThru -WindowStyle Hidden; Write-Output $c.Id',
         ]);
         final int orphan = await _firstPid(p);
@@ -161,6 +178,254 @@ void main() {
       testOn: 'windows',
     );
   });
+
+  // The race the Windows start closes (2026-12-02): a process started and
+  // only then put in its job runs in between, and what it starts there --
+  // cmd.exe starting the real command at once -- is born outside the job;
+  // after the process exits normally nothing ends it. The step's process is
+  // now created inside its job (step_processes_windows.dart), so no timing
+  // lets a child out: the tests hold this thread right after the process
+  // was created, the window a start-then-assign has, and still find every
+  // child in the job.
+  group('Windows: nothing a step starts is born outside its job', () {
+    late StepProcesses steps;
+    setUp(() => steps = StepProcesses());
+    tearDown(() async {
+      debugAfterStepProcessCreated = null;
+      await steps.close();
+    });
+
+    /// Kills [pids] at the end of the test should one survive (only this
+    /// test's own processes, by pid).
+    void reap(List<int> pids) => addTearDown(() {
+      for (final int c in pids) {
+        Process.killPid(c);
+      }
+    });
+
+    for (final bool held in <bool>[true, false]) {
+      test(
+        'cmd.exe starts a child at once and exits; ending the step ends '
+        'the child${held ? ' (this thread held after creation)' : ''}',
+        () async {
+          if (held) {
+            // Long enough for cmd.exe to have started its child.
+            debugAfterStepProcessCreated = (int _) =>
+                sleep(const Duration(seconds: 2));
+          }
+          final Process p = await steps.start('cmd', <String>[
+            '/c',
+            'start',
+            '/b',
+            'ping',
+            '-n',
+            '300',
+            '127.0.0.1',
+          ]);
+          expect(await p.exitCode, 0);
+          final List<int> children = _childrenOf(p.pid);
+          reap(children);
+          expect(
+            children.where(_alive),
+            isNotEmpty,
+            reason: 'cmd.exe left its child running',
+          );
+
+          await steps.end(p);
+          for (final int c in children) {
+            await _gone(c);
+          }
+        },
+        timeout: const Timeout(Duration(minutes: 1)),
+      );
+    }
+
+    test('closing the step while cmd.exe runs ends it and all it started '
+        '(this thread held after creation)', () async {
+      debugAfterStepProcessCreated = (int _) =>
+          sleep(const Duration(seconds: 2));
+      final Process p = await steps.start('cmd', <String>[
+        '/c',
+        'start',
+        '/b',
+        'ping',
+        '-n',
+        '300',
+        '127.0.0.1',
+        '&',
+        'ping',
+        '-n',
+        '300',
+        '127.0.0.1',
+      ]);
+      List<int> children = <int>[];
+      await untilReal(
+        () => (children = _childrenOf(p.pid)).where(_alive).length >= 2,
+        what: 'both pings run',
+        timeout: const Duration(seconds: 30),
+        interval: const Duration(milliseconds: 500),
+      );
+      reap(<int>[p.pid, ...children]);
+
+      await steps.close();
+      expect(await p.exitCode.timeout(const Duration(seconds: 15)), isNot(0));
+      for (final int c in children) {
+        await _gone(c);
+      }
+    }, timeout: const Timeout(Duration(minutes: 1)));
+  }, testOn: 'windows');
+
+  // The Windows start is Dart's Process.start in all a caller sees: stdin to
+  // its end, stdout / stderr, the exit code (signed), the command line Dart
+  // would build, the environment, inherited stdio, a start that fails.
+  group('Windows: a step process behaves as Process.start', () {
+    late StepProcesses steps;
+    setUp(() => steps = StepProcesses());
+    tearDown(() => steps.close());
+
+    Future<({int code, String out, String err})> run(
+      Process p, [
+      String? input,
+    ]) async {
+      final Future<String> out = p.stdout
+          .transform(systemEncoding.decoder)
+          .join();
+      final Future<String> err = p.stderr
+          .transform(systemEncoding.decoder)
+          .join();
+      if (input != null) p.stdin.write(input);
+      await p.stdin.close();
+      return (code: await p.exitCode, out: await out, err: await err);
+    }
+
+    test('stdin to its end, stdout', () async {
+      final ({int code, String out, String err}) r = await run(
+        await steps.start('findstr', const <String>['^']),
+        'b\na\n',
+      );
+      expect(r.code, 0);
+      expect(const LineSplitter().convert(r.out), <String>['b', 'a']);
+    });
+
+    test('a large input and output go through whole', () async {
+      final String big = List<String>.generate(
+        20000,
+        (int i) => 'line ${i.toString().padLeft(6, '0')}',
+      ).join('\n');
+      final ({int code, String out, String err}) r = await run(
+        await steps.start('findstr', const <String>['^']),
+        '$big\n',
+      );
+      expect(r.code, 0);
+      expect(const LineSplitter().convert(r.out), hasLength(20000));
+    });
+
+    test('stderr and the exit code', () async {
+      final ({int code, String out, String err}) r = await run(
+        await steps.start('cmd', <String>[
+          '/c',
+          'echo',
+          'oops',
+          '1>&2',
+          '&',
+          'exit',
+          '/b',
+          '3',
+        ]),
+      );
+      expect(r.code, 3);
+      expect(r.err.trim(), 'oops');
+      final ({int code, String out, String err}) crash = await run(
+        await steps.start('cmd', <String>['/c', 'exit', '-1073741819']),
+      );
+      expect(crash.code, -1073741819, reason: 'signed, as Dart reports it');
+    });
+
+    test('the command line is the one Process.start builds', () async {
+      const List<String> args = <String>[
+        '/c',
+        'echo',
+        'a b',
+        'c"d',
+        r'e\',
+        r'f g\',
+        r'h\"i',
+        '',
+      ];
+      final ProcessResult dart = await Process.run('cmd', args);
+      final ({int code, String out, String err}) ours = await run(
+        await steps.start('cmd', args),
+      );
+      expect(ours.out, '${dart.stdout}');
+      final ProcessResult dartShell = await Process.run('echo', const <String>[
+        'x y',
+        'z',
+      ], runInShell: true);
+      final ({int code, String out, String err}) oursShell = await run(
+        await steps.start('echo', const <String>[
+          'x y',
+          'z',
+        ], shellOnWindows: true),
+      );
+      expect(oursShell.out, '${dartShell.stdout}');
+    });
+
+    test('the environment: added to the parent\'s, or alone', () async {
+      final ({int code, String out, String err}) added = await run(
+        await steps.start(
+          'cmd',
+          const <String>['/c', 'echo', '%FUSHI_STEP_T%', '%SystemRoot%'],
+          environment: const <String, String>{'FUSHI_STEP_T': 'v1'},
+        ),
+      );
+      expect(added.out.trim(), 'v1 ${Platform.environment['SystemRoot']}');
+      final ({int code, String out, String err}) alone = await run(
+        await steps.start(
+          // Backslashes: cmd.exe refuses its own path with slashes.
+          '${Platform.environment['SystemRoot']}\\System32\\cmd.exe',
+          const <String>['/c', 'set'],
+          environment: <String, String>{
+            'FUSHI_STEP_T': 'v2',
+            'SystemRoot': Platform.environment['SystemRoot']!,
+          },
+          includeParentEnvironment: false,
+        ),
+      );
+      expect(alone.out, contains('FUSHI_STEP_T=v2'));
+      expect(alone.out, isNot(contains('PATH=')));
+    });
+
+    test('inherited stdio: no streams of its own, the exit code', () async {
+      final Process p = await steps.start('cmd', const <String>[
+        '/c',
+        'exit',
+        '5',
+      ], mode: ProcessStartMode.inheritStdio);
+      expect(() => p.stdout, throwsStateError);
+      expect(await p.exitCode, 5);
+    });
+
+    test('a program that does not exist does not start', () async {
+      await expectLater(
+        steps.start('fushi-no-such-program-4821', const <String>[]),
+        throwsA(
+          isA<ProcessException>().having(
+            (ProcessException e) => e.errorCode,
+            'errorCode',
+            2,
+          ),
+        ),
+      );
+      expect(
+        () => steps.start(
+          'cmd',
+          const <String>[],
+          mode: ProcessStartMode.detached,
+        ),
+        throwsArgumentError,
+      );
+    });
+  }, testOn: 'windows');
 
   group('a local scheduler batch (real dart test)', () {
     final String root = Directory.current.parent.absolute.path.replaceAll(

@@ -56,8 +56,9 @@ import '../test_flow/dist_plan.dart'
         kDistPackageOption,
         kDistToolchainMissing;
 import '../test_flow/heavy_budget.dart' show HeavyBudgetShare;
+import '../test_flow/step_processes.dart' show StepProcesses;
 import 'sched_exes.dart';
-import 'sched_proc.dart' show collectDistProcess, distKillStepTree;
+import 'sched_proc.dart' show collectDistProcess;
 import 'sched_remote.dart';
 import 'sched_worker_config.dart'
     show
@@ -95,7 +96,8 @@ import 'sched_worker_config.dart'
 import 'sched_work.dart';
 import 'sched_worker_scripts.dart' show SchedWorkerFiles, SchedWorkerScripts;
 
-/// Starts a process (Process.start); tests hand in a fake transport.
+/// Starts a local process of a remote step (ssh, `git push` with its ssh
+/// child): StepProcesses.start; tests hand in a fake transport.
 typedef SchedProcessStart =
     Future<Process> Function(
       String executable,
@@ -104,7 +106,9 @@ typedef SchedProcessStart =
       String? workingDirectory,
     });
 
-/// Kills a local process with its children (git push's ssh).
+/// Ends a local process [SchedProcessStart] started, with everything it
+/// started (git push's ssh): StepProcesses.end. Called to kill it, and once
+/// it exited by itself, for what it left behind.
 typedef SchedProcessKill = Future<void> Function(Process process);
 
 /// develop's worker files as the daemon has them now
@@ -319,8 +323,8 @@ class SshSchedRemote implements SchedRemote {
     DateTime Function()? clock,
   }) : _slotScript = slotScript.replaceAll('\r\n', '\n'),
        _workerFiles = workerFiles,
-       _start = start ?? _processStart,
-       _killTree = killTree ?? distKillStepTree,
+       _startGiven = start,
+       _endGiven = killTree,
        _clock = clock ?? DateTime.now,
        _slots = <_Slot>[for (int i = 0; i < config.slots; i++) _Slot(i)];
 
@@ -335,26 +339,19 @@ class SshSchedRemote implements SchedRemote {
   /// The version of them installed on this trusted worker by this object,
   /// whose directory its steps run the scripts from.
   String? _scriptsVersion;
-  final SchedProcessStart _start;
-  final SchedProcessKill _killTree;
+
+  /// The local processes of this node's steps, each tied to what it starts.
+  final StepProcesses _steps = StepProcesses();
+  final SchedProcessStart? _startGiven;
+  final SchedProcessKill? _endGiven;
+  late final SchedProcessStart _start = _startGiven ?? _steps.start;
+  late final SchedProcessKill _end = _endGiven ?? _steps.end;
   final DateTime Function() _clock;
   final List<_Slot> _slots;
 
   /// Set by [close]: no lock is taken any more.
   bool _closed = false;
   Future<void>? _closing;
-
-  static Future<Process> _processStart(
-    String executable,
-    List<String> arguments, {
-    Map<String, String>? environment,
-    String? workingDirectory,
-  }) => Process.start(
-    executable,
-    arguments,
-    environment: environment,
-    workingDirectory: workingDirectory,
-  );
 
   @override
   String get name => config.name;
@@ -503,7 +500,8 @@ class SshSchedRemote implements SchedRemote {
       stallAfter: stallAfter,
       onceStreaming: onceStreaming,
       ceiling: ceiling,
-      kill: () => _killTree(p),
+      kill: () => _end(p),
+      afterExit: () => _end(p),
     );
   }
 
@@ -1186,6 +1184,9 @@ class SshSchedRemote implements SchedRemote {
     final int exitCode = await p.exitCode;
     limit.cancel();
     stall.cancel();
+    // What ssh left behind (none, as a rule) ends with it, so no survivor
+    // holds the pipes drained below.
+    await _end(p);
     try {
       await Future.wait(<Future<void>>[
         out,
@@ -1383,7 +1384,7 @@ class SshSchedRemote implements SchedRemote {
       // Unreachable: the local end goes below, the worker's own probe of
       // the session ends the rest.
     }
-    if (p != null) await _killTree(p);
+    if (p != null) await _end(p);
   }
 
   @override

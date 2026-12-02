@@ -1,5 +1,6 @@
 // Ratchet: under fushi/tool/ every process is started through
-// tool/test_flow/step_processes.dart (StepProcesses / inStepProcesses), so
+// tool/test_flow/step_processes.dart (StepProcesses / inStepProcesses; its
+// Windows half, step_processes_windows.dart, is the only CreateProcessW), so
 // that what it starts in turn ends with it -- after a normal end too -- and
 // nothing is ended by "the tree as it is at this moment" (killProcessTree):
 // a child whose parent already exited is no longer in that tree.
@@ -14,9 +15,11 @@
 // Structural exceptions:
 //   * a start with `mode: ProcessStartMode.detached` (or detachedWithStdio):
 //     meant to outlive this tool (the scheduler daemon), so not a step;
-//   * the [_allowed] table, each with its kind and why. Every entry must
+//   * the [_allowed] table of short probes, each with why. Every entry must
 //     still match exactly one site (a stale one is red), so the table only
-//     shrinks.
+//     shrinks. It holds no "not converted yet" debt: the last two (the ssh
+//     transport's start and kill, sched_remote_ssh.dart / sched_proc.dart)
+//     went through StepProcesses on 2026-12-02.
 // Process.run / runSync are not covered: they return only once the command
 // exited and give no handle to end it with -- the form for a query whose
 // output is read (git, `flutter --version`, `cargo metadata`).
@@ -32,9 +35,6 @@ enum _Why {
   /// A short probe: its exit is awaited (bounded), and it starts nothing
   /// meant to run long.
   probe,
-
-  /// Same class, not converted yet: named with who / what converts it.
-  debt,
 }
 
 /// A site allowed to use a forbidden call: [file] (relative to fushi/),
@@ -74,25 +74,6 @@ const List<_Allowed> _allowed = <_Allowed>[
     why: _Why.probe,
     reason: 'git plumbing fed on stdin; starts no process of its own',
   ),
-  (
-    call: _start,
-    file: 'tool/sched/sched_remote_ssh.dart',
-    anchor: 'static Future<Process> _processStart(',
-    why: _Why.debt,
-    reason:
-        "the ssh transport's start (ssh sessions, `git push` with "
-        'GIT_SSH_COMMAND, whose ssh child is this class): to go through '
-        'StepProcesses with sched_proc.dart distKillStepTree below; '
-        'sched_remote_ssh.dart was being changed by a concurrent change on '
-        'fix/sched-followups (2026-12-02) and was left to it',
-  ),
-  (
-    call: _kill,
-    file: 'tool/sched/sched_proc.dart',
-    anchor: 'distKillStepTree',
-    why: _Why.debt,
-    reason: 'the kill of the ssh transport above; goes with it',
-  ),
 ];
 
 /// One use of a forbidden call: [line] 1-based, [call] the text of the call
@@ -100,8 +81,9 @@ const List<_Allowed> _allowed = <_Allowed>[
 /// previous `;`: a member's signature, the comment above it).
 typedef _Use = ({int line, String call, String site});
 
-/// The forbidden calls by name, matched as whole identifiers ([_named]).
-const List<String> _startCall = <String>['Process.start'];
+/// The forbidden calls by name, matched as whole identifiers ([_named]):
+/// Dart's start, and Win32's (through dart:ffi).
+const List<String> _startCall = <String>['Process.start', 'CreateProcessW'];
 const List<String> _killCall = <String>[
   'killProcessTree',
   'killProcessTreeCounted',
@@ -180,14 +162,19 @@ List<String> _violations(
   Map<_Allowed, int>? matched,
 }) {
   final List<String> out = <String>[];
-  for (final (String name, List<String> pattern, String? exempt)
-      in <(String, List<String>, String?)>[
-        (_start, _startCall, 'tool/test_flow/step_processes.dart'),
-        (_kill, _killCall, 'tool/test_flow/suite_load_stall.dart'),
+  for (final (String name, List<String> pattern, Set<String> homes)
+      in <(String, List<String>, Set<String>)>[
+        (
+          _start,
+          _startCall,
+          <String>{
+            'tool/test_flow/step_processes.dart',
+            'tool/test_flow/step_processes_windows.dart',
+          },
+        ),
+        (_kill, _killCall, <String>{'tool/test_flow/suite_load_stall.dart'}),
       ]) {
-    if (rel == 'tool/test_flow/step_processes.dart' || rel == exempt) {
-      continue;
-    }
+    if (homes.contains(rel)) continue;
     for (final _Use u in _uses(source, pattern)) {
       if (name == _start && u.call.contains('ProcessStartMode.detached')) {
         continue;
@@ -268,6 +255,14 @@ Future<void> f() async {
         ),
         hasLength(1),
       );
+      // A start of one's own through FFI is the same start.
+      expect(
+        _violations(
+          'tool/x.dart',
+          "final f = kernel32.lookupFunction<A, B>('CreateProcessW');\n",
+        ),
+        hasLength(1),
+      );
     });
 
     test('ending by the momentary tree is red', () {
@@ -284,7 +279,7 @@ Future<void> f() async {
       );
     });
 
-    test('detached starts, comments and the two homes are not', () {
+    test('detached starts, comments and the homes are not', () {
       expect(
         _violations('tool/x.dart', '''
 Future<void> f() async {
@@ -317,6 +312,14 @@ Future<void> f() async {
           'void killProcessTree(int root) {}\nvoid g() => killProcessTree(1);\n',
         ),
         isEmpty,
+      );
+      // The start's home ends by its unit (job / group), not by the tree.
+      expect(
+        _violations(
+          'tool/test_flow/step_processes.dart',
+          'void g(Process p) => killProcessTree(p.pid);\n',
+        ),
+        hasLength(1),
       );
     });
 
@@ -353,7 +356,16 @@ Future<void> f() async {
           File('tool/test_flow/step_processes.dart').readAsStringSync(),
           _startCall,
         ),
-        hasLength(greaterThanOrEqualTo(2)),
+        isNotEmpty,
+        reason: 'the POSIX start (perl)',
+      );
+      expect(
+        _uses(
+          File('tool/test_flow/step_processes_windows.dart').readAsStringSync(),
+          _startCall,
+        ),
+        isNotEmpty,
+        reason: 'the Windows start (CreateProcessW in its job)',
       );
       expect(
         _uses(

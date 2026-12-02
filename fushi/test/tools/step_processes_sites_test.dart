@@ -67,9 +67,7 @@ List<String> _leaver(String pidFile) => Platform.isWindows
         '-NoProfile',
         '-NonInteractive',
         '-Command',
-        // Started after the adoption: a child born inside the job.
-        'Start-Sleep -Milliseconds 1500; '
-            r"$c = Start-Process ping -ArgumentList '-n','300','127.0.0.1' "
+        r"$c = Start-Process ping -ArgumentList '-n','300','127.0.0.1' "
             r'-PassThru -WindowStyle Hidden; '
             "Set-Content -Path '$pidFile' -Value \$c.Id; "
             r'Write-Output $c.Id',
@@ -155,8 +153,7 @@ void main() {
 
     test('runHostNativeCommand: leftover ended', () async {
       final List<String> cmd = _leaver(pidFile);
-      // An absolute path starts as is (no cmd.exe in between on Windows,
-      // whose own child could be born before the job adopts it).
+      // An absolute path starts as is (no cmd.exe in between on Windows).
       final String exe = Platform.isWindows
           ? '${Process.runSync('where', <String>[cmd.first]).stdout}'
                 .split('\n')

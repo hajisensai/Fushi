@@ -191,6 +191,7 @@ class SchedLocalRunner implements SchedLocalExecutor {
         stallAfter: kDistLocalNativeStall,
         ceiling: kDistLocalNativeCeiling,
         kill: () => step.end(p),
+        afterExit: () => step.end(p),
       );
     } finally {
       // What the preparation left behind (a build's compiler servers) ends
