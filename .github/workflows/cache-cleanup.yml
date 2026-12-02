@@ -54,7 +54,7 @@ jobs:
       - name: Cancel this PR's leftover CI and delete its caches
         if: ${{ success() }}
         env:
-          FUSHI_CI_EFFECT: none
+          FUSHI_CI_EFFECT: store
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           PR_NUMBER: ${{ github.event.pull_request.number }}

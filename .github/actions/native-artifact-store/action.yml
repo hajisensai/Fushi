@@ -53,7 +53,7 @@ runs:
       if: inputs.mode == 'restore'
       shell: bash
       env:
-        FUSHI_CI_EFFECT: none
+        FUSHI_CI_EFFECT: read
         GH_TOKEN: ${{ github.token }}
         REPO: ${{ github.repository }}
         REPO_ID: ${{ github.repository_id }}

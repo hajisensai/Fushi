@@ -178,18 +178,29 @@ jobs:
       with:
         groups: android
         durable: 'true'
+    # 按输入寻址的缓存入库放在调用方（fetch-vendored-binaries 头注释；ci_step_independence
+    # 规则 4 的 cache）：点名取件步骤与校验它的检查，本 job 别处红了照样入库，下次直接复用。
+    - name: Save vendored binaries to native artifact store
+      if: ${{ !cancelled() && steps.vendored.outcome == 'success' && steps.vendored.outputs.store-hit == 'false' && github.event_name != 'pull_request' && (github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/main') }}
+      uses: ./.github/actions/native-artifact-store
+      env:
+        FUSHI_CI_EFFECT: cache
+      with:
+        mode: save
+        name: ${{ steps.vendored.outputs.store-name }}
+        path: ${{ steps.vendored.outputs.store-path }}
     # 调试版流水线（debug pulse，docs/specs/2026-11-10-debug-pulse.md）：发布 run 一开始就刷新一次
     # update-manifest 的 debug-pulse-fushi.json——此刻本 run 在构建中、被顶掉的旧 run 已 cancelled、
     # develop 新合的 PR 显示为「还没进包」。只对 develop push（debug 通道）；不建 release / tag、不碰
     # latest-*.json；continue-on-error + 3 分钟超时，失败绝不让发布变红。脚本见 tool/publish_debug_pulse.sh。
     # 排在 vendored 二进制拉取之后：那一步必须紧跟 checkout（vendored_binaries_manifest_guard_test）。
     - name: Debug pulse (run start)
-      if: ${{ success() && github.event_name == 'push' && github.ref == 'refs/heads/develop' }}
+      if: ${{ !cancelled() && steps.checkout.outcome == 'success' && github.event_name == 'push' && github.ref == 'refs/heads/develop' }}
       continue-on-error: true
       timeout-minutes: 3
       shell: bash
       env:
-        FUSHI_CI_EFFECT: none
+        FUSHI_CI_EFFECT: report
         GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         REPO: ${{ github.repository }}
       run: bash tool/publish_debug_pulse.sh
@@ -692,6 +703,7 @@ jobs:
     # 恢复来的件只核过 SHA256SUMS（= 与存入时逐字节一致），这里再验它确实是我们要的
     # 东西——在、导出头文件声明的每个 ht_* 符号、AArch64、LOAD 段 16KB 对齐。
     - name: Verify libtorrent Android .so
+      id: torrent_verify
       if: ${{ !cancelled() && (steps.torrent_build.outcome == 'success' || steps.torrent_store.outputs.hit == 'true') && (steps.channel.outputs.build_debug_apk == 'true' || steps.channel.outputs.build_debug_channel_apk == 'true' || steps.channel.outputs.build_split_release_apk == 'true') }}
       env:
         FUSHI_CI_EFFECT: none
@@ -722,6 +734,16 @@ jobs:
           exit 1
         fi
         ls -lh "$so"
+    - name: Save libtorrent Android .so to native artifact store
+      if: ${{ !cancelled() && steps.torrent_build.outcome == 'success' && steps.torrent_verify.outcome == 'success' && (steps.channel.outputs.build_debug_apk == 'true' || steps.channel.outputs.build_debug_channel_apk == 'true' || steps.channel.outputs.build_split_release_apk == 'true') && steps.torrent_store.outputs.hit != 'true' }}
+      env:
+        FUSHI_CI_EFFECT: cache
+      continue-on-error: true
+      uses: ./.github/actions/native-artifact-store
+      with:
+        mode: save
+        name: ${{ steps.native_store.outputs.torrent }}
+        path: native/fushi_torrent/prebuilt/android
     # 互联 P2P 隧道（iroh）的 Android .so：cargo-ndk 交叉编，产物落
     # native/fushi_p2p/prebuilt/android/<abi>/，由 build.gradle 的 jniLibs
     # 随包（登记表 required: always：缺库构建失败）。失败口径与上面的 libtorrent 一致：**构建失败即 job 失败**，
@@ -779,6 +801,7 @@ jobs:
         bash native/fushi_p2p/build_android_so.sh "$ANDROID_NDK_LATEST_HOME" arm64-v8a armeabi-v7a x86_64
     # 现编与恢复共用：每个 ABI 的 .so 都要导出 Dart 绑定 lookup 的全部 fp2p_* 符号。
     - name: Verify fushi_p2p Android .so
+      id: p2p_verify
       if: ${{ !cancelled() && (steps.p2p_build.outcome == 'success' || steps.p2p_store.outputs.hit == 'true') && (steps.channel.outputs.build_debug_apk == 'true' || steps.channel.outputs.build_debug_channel_apk == 'true' || steps.channel.outputs.build_split_release_apk == 'true') }}
       env:
         FUSHI_CI_EFFECT: none
@@ -790,6 +813,16 @@ jobs:
         for abi in arm64-v8a armeabi-v7a x86_64; do
           bash native/fushi_p2p/verify_abi.sh "native/fushi_p2p/prebuilt/android/$abi/libfushi_p2p.so" "$nm_bin"
         done
+    - name: Save fushi_p2p Android .so to native artifact store
+      if: ${{ !cancelled() && steps.p2p_build.outcome == 'success' && steps.p2p_verify.outcome == 'success' && (steps.channel.outputs.build_debug_apk == 'true' || steps.channel.outputs.build_debug_channel_apk == 'true' || steps.channel.outputs.build_split_release_apk == 'true') && steps.p2p_store.outputs.hit != 'true' }}
+      env:
+        FUSHI_CI_EFFECT: cache
+      continue-on-error: true
+      uses: ./.github/actions/native-artifact-store
+      with:
+        mode: save
+        name: ${{ steps.native_store.outputs.p2p }}
+        path: native/fushi_p2p/prebuilt/android
     # SRS 排程内核（fsrs-rs）的 Android .so：cargo-ndk 交叉编，产物落
     # native/fushi_fsrs/prebuilt/android/<abi>/，由 build.gradle 的 jniLibs
     # 随包。失败口径同 fushi_p2p：**构建失败即 job 失败**，不降级出一个悄悄少了 SRS 原生
@@ -1683,6 +1716,18 @@ jobs:
         path: fushi/build/release-channel/
         if-no-files-found: error
         retention-days: ${{ (github.event_name == 'workflow_dispatch' && (github.event.inputs.channel == 'formal' || github.event.inputs.channel == 'beta')) && 30 || 14 }}
+    # 失败诊断：上面那步只在全绿时上传（发布 job 要下载它）；红了的 run 也留一份查原因，
+    # 名字不匹配任何发布 job 的下载（ci_step_independence 规则 4：不是 store）。
+    - name: Upload Android release channel for failure diagnosis
+      if: failure()
+      env:
+        FUSHI_CI_EFFECT: none
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: failed-android-release-channel-${{ github.run_attempt }}
+        path: fushi/build/release-channel/
+        if-no-files-found: ignore
+        retention-days: 7
 
     - name: Upload APK artifacts to workflow run
       if: ${{ success() }}
@@ -1697,6 +1742,18 @@ jobs:
         # 待审批 job 最长挂 30 天），publish job 从这份 artifact 取 APK：保留期必须
         # 盖住整个审批窗口，否则过了 14 天再批就发不出去。
         retention-days: ${{ (github.event_name == 'workflow_dispatch' && (github.event.inputs.channel == 'formal' || github.event.inputs.channel == 'beta')) && 30 || 14 }}
+    # 失败诊断：上面那步只在全绿时上传（发布 job 要下载它）；红了的 run 也留一份查原因，
+    # 名字不匹配任何发布 job 的下载（ci_step_independence 规则 4：不是 store）。
+    - name: Upload APKs for failure diagnosis
+      if: failure()
+      env:
+        FUSHI_CI_EFFECT: none
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: failed-android-apks-${{ github.run_attempt }}
+        path: fushi/build/release-artifacts/*.apk
+        if-no-files-found: ignore
+        retention-days: 7
 
     # 构建本身失败时 publish-android 整个被跳过，收尾刷新到不了：在这里补一次，让 Android
     # 显示「失败」。成功路径由 publish-android 里的收尾刷新负责，这里不重复。
@@ -1706,41 +1763,10 @@ jobs:
       timeout-minutes: 3
       shell: bash
       env:
-        FUSHI_CI_EFFECT: none
+        FUSHI_CI_EFFECT: report
         GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         REPO: ${{ github.repository }}
       run: bash tool/publish_debug_pulse.sh
-    # 持久保存放在调用方、排在本 job 全部检查之后（fetch-vendored-binaries 头注释；
-    # tool/test_flow/ci_step_independence.dart 规则 4、6）：任何检查红了都不入库。
-    - name: Save vendored binaries to native artifact store
-      if: ${{ success() && steps.vendored.outputs.store-hit == 'false' && github.event_name != 'pull_request' && (github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/main') }}
-      uses: ./.github/actions/native-artifact-store
-      env:
-        FUSHI_CI_EFFECT: store
-      with:
-        mode: save
-        name: ${{ steps.vendored.outputs.store-name }}
-        path: ${{ steps.vendored.outputs.store-path }}
-    - name: Save libtorrent Android .so to native artifact store
-      if: ${{ success() && (steps.channel.outputs.build_debug_apk == 'true' || steps.channel.outputs.build_debug_channel_apk == 'true' || steps.channel.outputs.build_split_release_apk == 'true') && steps.torrent_store.outputs.hit != 'true' }}
-      env:
-        FUSHI_CI_EFFECT: store
-      continue-on-error: true
-      uses: ./.github/actions/native-artifact-store
-      with:
-        mode: save
-        name: ${{ steps.native_store.outputs.torrent }}
-        path: native/fushi_torrent/prebuilt/android
-    - name: Save fushi_p2p Android .so to native artifact store
-      if: ${{ success() && (steps.channel.outputs.build_debug_apk == 'true' || steps.channel.outputs.build_debug_channel_apk == 'true' || steps.channel.outputs.build_split_release_apk == 'true') && steps.p2p_store.outputs.hit != 'true' }}
-      env:
-        FUSHI_CI_EFFECT: store
-      continue-on-error: true
-      uses: ./.github/actions/native-artifact-store
-      with:
-        mode: save
-        name: ${{ steps.native_store.outputs.p2p }}
-        path: native/fushi_p2p/prebuilt/android
 
   # 对外发布全部收在这个 job（2026-10-17 用户要求：正式版必须云端预构建好，说「发版」
   # 时秒发、不重新构建）。build job 只构建 + 签名 + 上传 run artifact；这里下载 artifact
@@ -2091,7 +2117,7 @@ jobs:
       timeout-minutes: 3
       shell: bash
       env:
-        FUSHI_CI_EFFECT: none
+        FUSHI_CI_EFFECT: report
         GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         REPO: ${{ github.repository }}
       run: bash tool/publish_debug_pulse.sh
@@ -2229,6 +2255,11 @@ jobs:
         part: ['0', '1', '2', '3', checks]
     name: tests (${{ matrix.part }})
     needs: [host-test-libs]
+    # 只有 checks 分片会上传设置项目录；别的分片这个值是空串，runner 不设空输出
+    # （actions/runner src/Runner.Worker/JobExtension.cs「Skip output since it's empty」），
+    # 不会盖掉 checks 分片的值。publish-settings-catalog 只认它（点名上传步骤）。
+    outputs:
+      settings_catalog: ${{ steps.upload_catalog.outcome == 'success' && 'uploaded' || '' }}
     steps:
     - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
       id: checkout
@@ -2424,6 +2455,7 @@ jobs:
         fi
     - name: Upload settings catalog
       if: ${{ success() && matrix.part == 'checks' && github.event_name == 'push' && steps.settings_catalog.outcome == 'success' }}
+      id: upload_catalog
       env:
         FUSHI_CI_EFFECT: store
       continue-on-error: true
@@ -2439,15 +2471,18 @@ jobs:
   # （当初还因为 workflow_run 只认默认分支上的定义、而默认分支曾是落后一个发布周期的 main；
   # 2026-11-25 起默认分支是 develop，这条理由已不成立，但同 run 发布仍更简单。）
   # - 写权限只给这个 job（tests 仍只读）；artifact 取本 run 的，不需要跨 run 的 actions: read。
-  # - needs tests 但用 always()：tests 是矩阵，任一单测分片红都会让裸 needs 跳过本 job，而导出
-  #   那一步是 continue-on-error、与分片红不红无关。只有 run 被取消才不发；没有 artifact
-  #   （checks 分片没跑到导出 / 导出失败）记 notice 后正常结束。
+  # - needs tests 但用 !cancelled()：tests 是矩阵，任一单测分片红都会让裸 needs 跳过本 job。门控
+  #   点名上传步骤：needs.tests.outputs.settings_catalog 只在 checks 分片 analyze + 包测试
+  #   全绿、上传成功时才是 uploaded（ci_step_independence 规则 7）。
+  # - 也 needs build：发布要等本 workflow 全部跑检查的 job（规则 9）；暂停调试版发布时
+  #   build 被跳过，那是 run 要求的跳过，照发（写成暂停表达式取反 `!!(…)`：
+  #   check_release_policy.ps1 要求每处引用都是同一个 debug 暂停表达式）。
   # - 与 publish-android 并发推同一分支：tool/publish_settings_catalog.sh 被拒后重取远端 tip、
   #   只在最新提交上重放两个目录文件。
   # - 只取发布脚本（sparse），不执行 artifact 里的任何东西。
   publish-settings-catalog:
-    needs: tests
-    if: ${{ always() && github.event_name == 'push' && (github.ref_name == 'develop' || github.ref_name == 'main') && needs.tests.result != 'cancelled' && (github.event_name != 'release' || startsWith(github.event.release.tag_name, 'v0') || startsWith(github.event.release.tag_name, 'v1') || startsWith(github.event.release.tag_name, 'v2') || startsWith(github.event.release.tag_name, 'v3') || startsWith(github.event.release.tag_name, 'v4') || startsWith(github.event.release.tag_name, 'v5') || startsWith(github.event.release.tag_name, 'v6') || startsWith(github.event.release.tag_name, 'v7') || startsWith(github.event.release.tag_name, 'v8') || startsWith(github.event.release.tag_name, 'v9')) }}
+    needs: [build, tests]
+    if: ${{ !cancelled() && github.event_name == 'push' && (github.ref_name == 'develop' || github.ref_name == 'main') && needs.tests.outputs.settings_catalog == 'uploaded' && (needs.build.result == 'success' || (!!(vars.FUSHI_PAUSE_DEBUG_RELEASE == 'true' && (github.event_name == 'push' || github.event.inputs.channel == 'debug')) && needs.build.result == 'skipped')) && (github.event_name != 'release' || startsWith(github.event.release.tag_name, 'v0') || startsWith(github.event.release.tag_name, 'v1') || startsWith(github.event.release.tag_name, 'v2') || startsWith(github.event.release.tag_name, 'v3') || startsWith(github.event.release.tag_name, 'v4') || startsWith(github.event.release.tag_name, 'v5') || startsWith(github.event.release.tag_name, 'v6') || startsWith(github.event.release.tag_name, 'v7') || startsWith(github.event.release.tag_name, 'v8') || startsWith(github.event.release.tag_name, 'v9')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:

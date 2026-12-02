@@ -267,7 +267,8 @@ void main() {
     // 2026-10-17 起签名 IPA 经 run artifact 交给独立的 `testflight` job（审批门），
     // 所以 `fushi/build/ios/ipa` 会出现在 artifact 上传 / 下载里。守住的不变式不变：
     // 签名 IPA 只能进 `ios-testflight-signed-ipa` 这一个 artifact，它不带
-    // publish job 收 Release 资产的 `desktop-artifacts-` 前缀，且 publish 只按该前缀收。
+    // publish job 收 Release 资产的 `desktop-artifacts-` 前缀，且 publish 只按平台名逐个收
+    // （每个下载门控在它的平台 job 上，ci_step_independence 规则 7）。
     final List<RegExpMatch> signedUploads = RegExp(
       r'\n(\s+)name: ([^\n]+)\n\s+path: fushi/build/ios/ipa/\*\.ipa\n',
     ).allMatches(content).toList();
@@ -279,9 +280,21 @@ void main() {
       isFalse,
     );
     expect(
-      RegExp(r'pattern: desktop-artifacts-\*\n').allMatches(content).length,
-      1,
-      reason: 'publish job 必须只按 desktop-artifacts-* 收 Release 资产',
+      RegExp(
+        r'\n\s+name: (desktop-artifacts-[a-z]+)\n\s+path: fushi/build/release-artifacts\n',
+      ).allMatches(content).map((RegExpMatch m) => m.group(1)).toSet(),
+      <String>{
+        'desktop-artifacts-windows',
+        'desktop-artifacts-macos',
+        'desktop-artifacts-ios',
+        'desktop-artifacts-linux',
+      },
+      reason: 'publish job 必须只按 desktop-artifacts-<平台> 收 Release 资产',
+    );
+    expect(
+      content,
+      isNot(contains('pattern: desktop-artifacts')),
+      reason: '不按通配收 Release 资产：每个平台的下载各自门控在它的平台 job 上',
     );
     expect(
       RegExp(r'pattern: ios-testflight|pattern: \*\n').hasMatch(content),
@@ -365,29 +378,32 @@ void main() {
 
   test('Apple 凭据缺失时不得让发布链路失败', () {
     // 每个签名步骤都必须带条件；无条件的签名步骤会让 fork 和无账号状态下的
-    // 发布直接红掉。
-    for (final step in const [
+    // 发布直接红掉。按解析出的步骤读 if（id / env 等键在 if 前后的顺序不限）。
+    final List<CiStep> steps = <CiStep>[
+      for (final CiJob job in parseCiWorkflow(
+        'release-desktop.yml',
+        content,
+      ).jobs)
+        ...job.steps,
+    ];
+    for (final String step in const <String>[
       'Import iOS distribution certificate',
       'Install provisioning profile and signing xcconfig',
       'Build signed iOS App Store IPA',
       'Upload to TestFlight',
-    ]) {
-      expect(
-        RegExp('- name: ${RegExp.escape(step)}\\n\\s+if: ').hasMatch(content),
-        isTrue,
-        reason: '步骤「$step」必须带 if: 条件',
-      );
-    }
-    for (final step in const [
       'Import Developer ID certificate',
       'Sign macOS app with Developer ID',
       'Notarize and staple macOS app',
+      'Sign and notarize macOS dmg',
     ]) {
-      expect(
-        RegExp('- name: ${RegExp.escape(step)}\\n\\s+if: ').hasMatch(content),
-        isTrue,
-        reason: '步骤「$step」必须带 if: 条件',
-      );
+      final List<CiStep> named = <CiStep>[
+        for (final CiStep s in steps)
+          if (s.name == step) s,
+      ];
+      expect(named, isNotEmpty, reason: 'release-desktop.yml 里找不到步骤「$step」');
+      for (final CiStep s in named) {
+        expect(s.condition, isNotNull, reason: '步骤「$step」必须带 if: 条件');
+      }
     }
   });
 

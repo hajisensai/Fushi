@@ -7,22 +7,26 @@
 // 进 pre-push 账本的步骤一次都没被查到，带着红 CI 合进了 develop。同一个机制在
 // main.yml build、build-multiplatform 三个平台 job、发布流水线等处都有。
 //
-// 默认拒绝（第二轮复审后重写）：按名字 / 命令认「是不是检查」的表永远认不全（shellcheck、
-// actionlint、新脚本），所以那张表不再决定一步受不受管，只决定它该怎么表态：
-// 1. 每个 job / composite action 里，第一步之后的每一步都显式写状态函数（顶层 && 合取项），
-//    不许隐式 success()；状态函数出现在 || / !( ) 里或写两个都红；
+// 默认拒绝（第二轮复审后重写，第三轮复审后收紧声明）：按名字 / 命令认「是不是检查」的表
+// 永远认不全（shellcheck、actionlint、新脚本），所以那张表不再决定一步受不受管，只决定它该
+// 怎么表态。规则全文在 tool/test_flow/ci_step_independence.dart 文件头，这里是摘要：
+// 1. 第一步之后的每一步都显式写状态函数（顶层 && 合取项），不许隐式 success()；
 // 2. 跑两个及以上检查的 job，每个检查 `!cancelled() && steps.<依赖>.outcome == 'success'`；
-// 3. 检查点名（直接或经它点名的步骤间接）的步骤，若前面还有它没声明依赖的检查，不许挂
-//    success()（显式也不行）；唯一结构化放行：声明为 publish / deploy 的步骤（部署后冒烟）；
-// 4. 副作用由步骤自己在 env 里声明 FUSHI_CI_EFFECT（publish / deploy / store / notify / none）：
-//    job 能写（token 有写权限或读了能写的 secret）的非检查步骤、composite action 的非检查
-//    步骤、用写类 action 的步骤、调用里面有副作用的 composite 的步骤都必须声明；在失败后照跑的
-//    步骤只能声明 none；声明了副作用的步骤 if 顶层必须有 success()（或只在 failure() 跑的回滚）；
-// 5. 有副作用的 job 里检查不许 continue-on-error（除非本 job 每个副作用都点名它）；只报告不
-//    挡路的步骤声明 FUSHI_CI_ROLE: diagnostic；
-// 6. 检查不许排在同 job 有副作用的步骤之后（点名 publish / deploy 步骤的部署后验证除外）；
-// 7. 有副作用、job 级 always() / !cancelled() 的 job，每个 needs 都写进 if 的顶层合取项；
-// 8. if 里读的 steps.<id> 必须是本 job 前面真有的步骤。
+// 3. 检查点名的步骤，若前面还有它没声明依赖的检查，不许挂 success()（publish / deploy / sign
+//    结构化放行：验证它们的检查需要它们）；
+// 4. 副作用由步骤自己在 env 里声明 FUSHI_CI_EFFECT（publish / deploy / sign / store / cache /
+//    notify / report / read / none），声明要对得上它能做的事：持写凭据的非检查步骤不许 none；
+//    跑检查命令的步骤不许声明副作用；cache 只给按输入寻址的缓存入库，点名产出与校验它的检查、
+//    `!cancelled()`；report 只挂 always() / !cancelled() / failure()、没有检查点名它；read 只给
+//    持写凭据只用来读的步骤。sign / report / read / diagnostic 在本文件的棘轮快照里逐条登记；
+// 5. 有副作用的 job 里检查不许 continue-on-error（除字面量 false 外都算）；
+// 6. 检查不许排在同 job 有副作用的步骤之后（验证 publish / deploy / sign 的除外）；
+// 7. 有副作用、job 级 always() / !cancelled() 的 job，对每个 needs 证明「上游红了它不跑」：
+//    if 的某个顶层合取项每个 || 分支都含 == 'success'、受输入门控的 == 'skipped' 或点名上游
+//    上传步骤的 outputs；或逐 artifact 门控下载。needs.<job>.result != 一律红；
+// 8. if 里读的 steps.<id> 必须是本 job 前面真有的步骤；
+// 9. 发布 / 部署的 job 传递 needs 本 workflow 全部跑检查的 job，或只消费 store artifact；有副作用
+//    的 job 不依赖 job 级 continue-on-error 的检查 job（它红了 result 照样是 success）。
 //
 // 红了怎么办：照报错改那一步的 if / env；不要给步骤改名、把命令包进脚本或乱声明 none 绕过
 // 判定器（声明是给审查看的契约，写错就是撒谎）。
@@ -35,6 +39,27 @@ import 'package:test/test.dart';
 import '../../tool/test_flow/ci_step_independence.dart';
 import '../../tool/test_flow/ci_workflows.dart';
 import '../../tool/test_flow/pre_push_ci_gates.dart';
+
+/// 棘轮快照：凭自己一句声明就走出检查规则的步骤（诊断、report、sign、read）逐条登记。
+/// 新增一条 = 在这里加一行，评审看得见；删掉的也要从这里删（快照与实际必须完全一致）。
+const Set<String> kDeclaredRoleSnapshot = <String>{
+  r'actions/native-artifact-store: Restore native artifact (${{ inputs.name }}) [read]',
+  'dev-activity.yml/update-dev-activity: Generate development activity SVG [read]',
+  'leaderboard-worker-deploy.yml/deploy: Show deploy target [read]',
+  'mirror-releases.yml/mirror: Read current R2 ledger [read]',
+  'release-desktop.yml/macos: Notarize and staple macOS app [sign]',
+  'release-desktop.yml/macos: Sign and notarize macOS dmg [sign]',
+  'release-desktop.yml/publish: Debug pulse (publish result) [report]',
+  'release-desktop.yml/windows: Debug pulse (run start) [report]',
+  'release-desktop.yml/windows: Verify Windows Dart symbols [diagnostic]',
+  'release-server.yml/plan: Plan [read]',
+  "release-server.yml/plan: Resolve this workflow's commit [read]",
+  'release.yml/build: Debug pulse (build failed) [report]',
+  'release.yml/build: Debug pulse (run start) [report]',
+  'release.yml/build: Verify Android Dart symbols match APKs [diagnostic]',
+  'release.yml/publish-android: Debug pulse (publish result) [report]',
+  'star-history.yml/update-star-history: Generate star history SVG [read]',
+};
 
 void main() {
   final String repo = Directory.current.parent.path;
@@ -118,9 +143,10 @@ void main() {
           }
         }
       }
-      // 2026-12-02 第三轮实测：发布 / 部署 / 入库 / 通知四类都有成批实例。
+      // 2026-12-02 第四轮实测：publish 24、cache 42、store 17、deploy 8、notify 6。
       expect(effects[CiEffect.publish], greaterThanOrEqualTo(20));
-      expect(effects[CiEffect.store], greaterThanOrEqualTo(30));
+      expect(effects[CiEffect.cache], greaterThanOrEqualTo(35));
+      expect(effects[CiEffect.store], greaterThanOrEqualTo(12));
       expect(effects[CiEffect.deploy], greaterThanOrEqualTo(5));
       expect(effects[CiEffect.notify], greaterThanOrEqualTo(4));
       // 第一步之后的步骤全部显式表态（规则 1 的真实覆盖面，约 900 步）。
@@ -136,7 +162,7 @@ void main() {
       );
     });
 
-    test('fetch-vendored-binaries 只取件不入库；持久保存是调用方排在 job 末尾的独立步骤', () {
+    test('fetch-vendored-binaries 只取件不入库；持久保存是调用方点名取件步骤的 cache', () {
       final CiJob fetch = actions['fetch-vendored-binaries']!;
       for (final CiStep s in fetch.sequence) {
         expect(
@@ -160,10 +186,14 @@ void main() {
                   '\${{ steps.${s.id}.outputs.store-name }}',
             );
             expect(saves, hasLength(1), reason: '${w.file}/${j.id} ${s.name}');
-            expect(ciDeclaredEffectOf(saves.single), CiEffect.store);
+            expect(ciDeclaredEffectOf(saves.single), CiEffect.cache);
             expect(
               ciConditionConjuncts(saves.single.condition!),
-              contains('success()'),
+              containsAll(<String>[
+                '!cancelled()',
+                "steps.${s.id}.outcome == 'success'",
+                "steps.${s.id}.outputs.store-hit == 'false'",
+              ]),
             );
           }
         }
@@ -171,33 +201,41 @@ void main() {
       expect(durable, greaterThanOrEqualTo(10));
     });
 
-    test('发布 job 显式依赖本平台构建与 tests job', () {
-      CiJob job(String file, String id) =>
-          workflows[file]!.jobs.singleWhere((CiJob j) => j.id == id);
-      final CiJob android = job('release.yml', 'publish-android');
-      expect(android.needs, containsAll(<String>['build', 'tests']));
-      expect(android.condition, contains("needs.build.result == 'success'"));
-      expect(android.condition, contains("needs.tests.result == 'success'"));
-      final CiJob catalog = job('release.yml', 'publish-settings-catalog');
-      expect(catalog.needs, contains('tests'));
-      // 设置目录 artifact 只在 checks 分片 analyze + 包测试都绿之后上传。
-      final List<CiStep> tests = job('release.yml', 'tests').sequence;
-      final int upload = tests.indexWhere(
-        (CiStep s) => s.name == 'Upload settings catalog',
-      );
-      final int packages = tests.indexWhere(
-        (CiStep s) => s.name == 'Run package tests',
-      );
-      expect(packages, greaterThanOrEqualTo(0));
-      expect(upload, greaterThan(packages));
+    test('规则 9：发布 / 部署的 job 都有结构上的依据（没有塌）', () {
+      final Map<String, CiShippingBasis> basis = <String, CiShippingBasis>{
+        for (final CiWorkflow w in workflows.values)
+          for (final MapEntry<String, CiShippingBasis> e in ciShippingJobs(
+            w,
+            actions,
+          ).entries)
+            '${w.file}/${e.key}': e.value,
+      };
+      expect(basis.length, greaterThanOrEqualTo(10), reason: '$basis');
       expect(
-        ciConditionConjuncts(tests[upload].condition!),
-        contains('success()'),
+        basis.values,
+        everyElement(isNot(CiShippingBasis.unproven)),
+        reason: '$basis',
       );
-      final CiJob desktop = job('release-desktop.yml', 'publish');
-      for (final String need in <String>['windows', 'macos', 'ios', 'linux']) {
-        expect(desktop.condition, contains('needs.$need.result'));
-      }
+      // 两种依据都有成批 / 真实实例，判定没有塌成「全放行」。
+      expect(
+        basis.values.where(
+          (CiShippingBasis b) => b == CiShippingBasis.needsAllChecks,
+        ),
+        hasLength(greaterThanOrEqualTo(8)),
+      );
+      expect(
+        basis.values.where(
+          (CiShippingBasis b) => b == CiShippingBasis.artifactsOnly,
+        ),
+        isNotEmpty,
+      );
+    });
+
+    test('棘轮：诊断 / report / sign / read 与快照逐条一致', () {
+      expect(
+        ciDeclaredRoleInventory(workflows, actions),
+        kDeclaredRoleSnapshot,
+      );
     });
   });
 
@@ -421,10 +459,10 @@ void main() {
       );
     });
 
-    test('M8：入库排到检查前面', () {
+    test('M8：交给发布 job 的上传排到检查前面', () {
       final String text = real('release.yml');
       final int at = text.indexOf(
-        '    - name: Save vendored binaries to native artifact store\n',
+        '    - name: Upload APK artifacts to workflow run\n',
       );
       expect(at, greaterThan(0));
       // 这一步到下一步（或下一个 job）为止。
@@ -434,7 +472,7 @@ void main() {
           (rest[n].startsWith('      ') || rest[n].trim().isEmpty)) {
         n++;
       }
-      final String save = '${rest.take(n).join('\n')}\n';
+      final String upload = '${rest.take(n).join('\n')}\n';
       const String anchor = '    - name: Verify release APK signing schemes';
       expect(text, contains(anchor));
       red(
@@ -442,10 +480,10 @@ void main() {
         violationsWith(
           file: 'release.yml',
           text: text
-              .replaceFirst(save, '')
-              .replaceFirst(anchor, '$save$anchor'),
+              .replaceFirst(upload, '')
+              .replaceFirst(anchor, '$upload$anchor'),
         ),
-        contains('排在有副作用（store）的「Save vendored binaries'),
+        contains('排在有副作用（store）的「Upload APK artifacts'),
       );
     });
 
@@ -476,6 +514,187 @@ void main() {
           ),
         ),
         contains('job / workflow 级 env 写了 FUSHI_CI_EFFECT'),
+      );
+    });
+  });
+
+  group('变异 N1–N10（第三轮复审）：每个都必须报违规', () {
+    void red(String label, List<String> v, Matcher m) {
+      expect(v, isNotEmpty, reason: label);
+      expect(v, contains(m), reason: '$label\n${v.join('\n')}');
+    }
+
+    const String gate =
+        "(needs.tests.result == 'success' || (github.event_name == 'workflow_dispatch' && github.event.inputs.skip_tests == 'true' && needs.tests.result == 'skipped'))";
+
+    test('N1 / N1b / N2：publish-android 对 tests 的门控放宽 / 恒真 / 删掉', () {
+      red(
+        'N1',
+        violationsWith(
+          file: 'release.yml',
+          text: mutate(
+            'release.yml',
+            gate,
+            "needs.tests.result != 'cancelled'",
+          ),
+        ),
+        contains('needs.tests.result !='),
+      );
+      red(
+        'N1b',
+        violationsWith(
+          file: 'release.yml',
+          text: mutate(
+            'release.yml',
+            gate,
+            "(needs.tests.result == 'success' || needs.tests.result != 'success')",
+          ),
+        ),
+        contains('证明不了 tests 红了它不跑'),
+      );
+      red(
+        'N2',
+        violationsWith(
+          file: 'release.yml',
+          text: mutate(
+            'release.yml',
+            '$gate && ',
+            '',
+          ).replaceFirst('needs: [build, tests]', 'needs: [build]'),
+        ),
+        contains('publish-android: 发布 / 部署，却不（传递）needs'),
+      );
+    });
+
+    test('N3 / N3b：真发布步骤声明 none', () {
+      red(
+        'N3',
+        violationsWith(
+          file: 'release-desktop.yml',
+          text: mutate(
+            'release-desktop.yml',
+            "if: \${{ success() && steps.channel.outputs.publish_manifest == 'true' }}\n        shell: bash\n        env:\n          FUSHI_CI_EFFECT: publish\n          GITHUB_TOKEN",
+            "if: \${{ always() && steps.channel.outputs.publish_manifest == 'true' }}\n        shell: bash\n        env:\n          FUSHI_CI_EFFECT: none\n          GITHUB_TOKEN",
+          ),
+        ),
+        contains('持有能写的凭据'),
+      );
+      red(
+        'N3b',
+        violationsWith(
+          file: 'release-desktop.yml',
+          text: mutate(
+            'release-desktop.yml',
+            'shell: bash\n        env:\n          FUSHI_CI_EFFECT: publish\n          GITHUB_TOKEN: \${{ secrets.GITHUB_TOKEN }}\n          REPO',
+            'shell: bash\n        env:\n          FUSHI_CI_EFFECT: none\n          GITHUB_TOKEN: \${{ secrets.GITHUB_TOKEN }}\n          REPO',
+          ),
+        ),
+        contains('持有能写的凭据'),
+      );
+    });
+
+    test('N4：continue-on-error 写成表达式', () {
+      red(
+        'N4',
+        violationsWith(
+          file: 'release-desktop.yml',
+          text: mutate(
+            'release-desktop.yml',
+            '      - name: Verify installed payload is signed\n',
+            '      - name: Verify installed payload is signed\n'
+                '        continue-on-error: \${{ true }}\n',
+          ),
+        ),
+        contains('检查「Verify installed payload is signed」是 continue-on-error'),
+      );
+    });
+
+    test('N5：把检查改声明成诊断（棘轮红）', () {
+      final String text = mutate(
+        'release-desktop.yml',
+        "      - name: Verify installed payload is signed\n        if: \${{ !cancelled() && steps.installer.outcome == 'success' && steps.signcheck.outputs.have == 'true' }}\n        shell: pwsh\n        env:\n          FUSHI_CI_EFFECT: none\n",
+        "      - name: Verify installed payload is signed\n        if: \${{ !cancelled() && steps.installer.outcome == 'success' && steps.signcheck.outputs.have == 'true' }}\n        continue-on-error: true\n        shell: pwsh\n        env:\n          FUSHI_CI_ROLE: diagnostic\n          FUSHI_CI_EFFECT: none\n",
+      );
+      final Map<String, CiWorkflow> wfs = Map<String, CiWorkflow>.of(
+        workflows,
+      )..['release-desktop.yml'] = parseCiWorkflow('release-desktop.yml', text);
+      expect(
+        ciDeclaredRoleInventory(wfs, actions).difference(kDeclaredRoleSnapshot),
+        <String>{
+          'release-desktop.yml/windows: Verify installed payload is signed [diagnostic]',
+        },
+      );
+    });
+
+    test('N6：最后一个检查改声明副作用', () {
+      red(
+        'N6',
+        violationsWith(
+          file: 'ci-config-gate.yml',
+          text: mutate(
+            'ci-config-gate.yml',
+            "      - name: Run workflow / release-script guard tests\n        if: \${{ !cancelled() && steps.i18n.outcome == 'success' }}\n",
+            '      - name: Run workflow / release-script guard tests\n        if: \${{ success() }}\n        env:\n          FUSHI_CI_EFFECT: notify\n',
+          ),
+        ),
+        contains('跑的是检查命令却声明'),
+      );
+    });
+
+    test('N7：发布依赖的检查 job 加 job 级 continue-on-error', () {
+      red(
+        'N7',
+        violationsWith(
+          file: 'release.yml',
+          text: mutate(
+            'release.yml',
+            '\n  tests:\n',
+            '\n  tests:\n    continue-on-error: true\n',
+          ),
+        ),
+        contains('job 级 continue-on-error 的检查 job tests'),
+      );
+    });
+
+    test('N8：按输入寻址的缓存入库挂回整 job 的 success()', () {
+      red(
+        'N8',
+        violationsWith(
+          file: 'release.yml',
+          text: mutate(
+            'release.yml',
+            "if: \${{ !cancelled() && steps.torrent_build.outcome == 'success' && steps.torrent_verify.outcome == 'success' &&",
+            "if: \${{ success() && steps.torrent_build.outcome == 'success' && steps.torrent_verify.outcome == 'success' &&",
+          ),
+        ),
+        contains('不挂整个 job 的 success()'),
+      );
+    });
+
+    test('N9：桌面发布的下载不再逐平台门控', () {
+      red(
+        'N9',
+        violationsWith(
+          file: 'release-desktop.yml',
+          text: mutate(
+            'release-desktop.yml',
+            "if: \${{ success() && needs.windows.result == 'success' }}",
+            'if: \${{ success() }}',
+          ),
+        ),
+        contains('证明不了 windows 红了它不跑'),
+      );
+    });
+
+    test('N10：composite 里拿 github.token 发布却声明 none', () {
+      final String text = realAction('gen-i18n').replaceFirst(
+        '  steps:\n',
+        '  steps:\n    - name: Sync translations\n      env:\n        FUSHI_CI_EFFECT: none\n        GH_TOKEN: \${{ github.token }}\n      shell: bash\n      run: gh release upload translations x.json --clobber\n',
+      );
+      red(
+        'N10',
+        violationsWith(action: 'gen-i18n', actionText: text),
+        contains('「Sync translations」持有能写的凭据'),
       );
     });
   });
@@ -834,6 +1053,163 @@ void main() {
       );
     });
 
+    test('规则 4：声明对得上它能做的事（凭据、检查命令、cache、report、read）', () {
+      // 持写凭据的非检查步骤不许 none：写类 secret，或 token 可写时的 github.token。
+      expect(
+        judge(<CiStep>[
+          run('Set it up'),
+          run(
+            'Ship',
+            condition: s,
+            env: none,
+            secrets: <String>{'CLOUDFLARE_API_TOKEN'},
+          ),
+        ]),
+        contains(contains('「Ship」持有能写的凭据')),
+      );
+      CiStep tokenStep(Map<String, String> env) => CiStep(
+        'Ship',
+        const <String>['gh release upload v1 x'],
+        condition: s,
+        env: <String, String>{...env, 'GH_TOKEN': r'${{ github.token }}'},
+        ownEnv: <String, String>{...env, 'GH_TOKEN': r'${{ github.token }}'},
+      );
+      expect(
+        ciIndependenceViolations(
+          CiJob('w', <CiStep>[run('Set it up', env: none), tokenStep(none)]),
+        ),
+        contains(contains('「Ship」持有能写的凭据')),
+      );
+      expect(judge(<CiStep>[run('Set it up'), tokenStep(none)]), isEmpty);
+      // 只给布尔值（配没配）的不算凭据。
+      expect(
+        ciSecretsIn(<String>[
+          r"HAS_KEY: ${{ secrets.APPSTORE_API_KEY_ID != '' }}",
+          r'KEY: ${{ secrets.APPSTORE_API_PRIVATE_KEY }}',
+        ]),
+        <String>{'APPSTORE_API_PRIVATE_KEY'},
+      );
+      // read 只给持写凭据的步骤。
+      expect(
+        judge(<CiStep>[
+          run('Set it up'),
+          run(
+            'Read ledger',
+            condition: s,
+            env: fx('read'),
+            secrets: <String>{'CLOUDFLARE_API_TOKEN'},
+          ),
+        ]),
+        isEmpty,
+      );
+      expect(
+        judge(<CiStep>[
+          run('Set it up'),
+          run('Read ledger', condition: s, env: fx('read')),
+        ]),
+        contains(contains('声明 read，但它不持有能写的凭据')),
+      );
+      // 跑检查命令的步骤不许声明副作用。
+      expect(
+        judge(<CiStep>[
+          run('Set it up'),
+          run(
+            'Ship',
+            condition: s,
+            env: fx('publish'),
+            script: const <String>['flutter test', 'bash tool/ship.sh'],
+          ),
+        ]),
+        contains(contains('跑的是检查命令却声明')),
+      );
+      // cache：只给缓存入库；!cancelled()、点名产出与直接点名产出的检查，都在它前面。
+      CiStep save(String condition) => uses(
+        './.github/actions/native-artifact-store',
+        name: 'Save lib',
+        condition: condition,
+        inputs: const <String, String>{'mode': 'save'},
+        env: fx('cache'),
+      );
+      List<String> cacheJob(List<CiStep> tail) => judge(<CiStep>[
+        run('Set it up', id: 'setup'),
+        run('Build lib', id: 'build', condition: ok, env: none),
+        ...tail,
+      ]);
+      const String verify =
+          r"${{ !cancelled() && steps.build.outcome == 'success' }}";
+      expect(
+        cacheJob(<CiStep>[
+          run('Run lib tests', id: 'libtest', condition: verify),
+          save(
+            r"${{ !cancelled() && steps.build.outcome == 'success' && steps.libtest.outcome == 'success' }}",
+          ),
+          run('Run other tests', condition: ok),
+        ]),
+        isEmpty,
+      );
+      expect(
+        cacheJob(<CiStep>[
+          run('Run lib tests', id: 'libtest', condition: verify),
+          save(
+            r"${{ success() && steps.build.outcome == 'success' && steps.libtest.outcome == 'success' }}",
+          ),
+        ]),
+        contains(contains('不挂整个 job 的 success()')),
+      );
+      expect(
+        cacheJob(<CiStep>[
+          run('Run lib tests', id: 'libtest', condition: verify),
+          save(r"${{ !cancelled() && steps.build.outcome == 'success' }}"),
+        ]),
+        contains(contains('没点名校验它产物的检查「Run lib tests」')),
+      );
+      expect(
+        cacheJob(<CiStep>[
+          save(r"${{ !cancelled() && steps.build.outcome == 'success' }}"),
+          run('Run lib tests', id: 'libtest', condition: verify),
+        ]),
+        contains(contains('却排在入库之后')),
+      );
+      expect(
+        cacheJob(<CiStep>[save(r'${{ !cancelled() }}')]),
+        contains(contains('没点名产出它内容的步骤')),
+      );
+      expect(
+        judge(<CiStep>[
+          run('Set it up'),
+          run('Save lib', condition: ok, env: fx('cache')),
+        ]),
+        contains(contains('cache 只给这两种')),
+      );
+      // report：只挂失败后照跑的状态函数，没有检查点名它。
+      expect(
+        judge(<CiStep>[
+          run('Set it up', id: 'setup'),
+          run('Pulse', id: 'pulse', condition: 'always()', env: fx('report')),
+        ]),
+        isEmpty,
+      );
+      expect(
+        judge(<CiStep>[
+          run('Set it up', id: 'setup'),
+          run('Pulse', id: 'pulse', condition: s, env: fx('report')),
+        ]),
+        contains(contains('report 只写本 run 的状态')),
+      );
+      expect(
+        judge(<CiStep>[
+          run('Set it up', id: 'setup'),
+          run('Pulse', id: 'pulse', condition: 'always()', env: fx('report')),
+          run(
+            'Run pulse tests',
+            condition:
+                r"${{ !cancelled() && steps.pulse.outcome == 'success' }}",
+          ),
+        ]),
+        contains(contains('点名了 report 步骤「Pulse」')),
+      );
+    });
+
     test('规则 4：composite action 的非检查步骤必须声明；调用方继承里面的副作用', () {
       final Map<String, CiJob> acts = <String, CiJob>{
         'store': parseCiCompositeAction('store', r'''
@@ -989,7 +1365,7 @@ runs:
       );
     });
 
-    test('规则 7：有副作用的 job 在上游失败后照跑，就逐个写 needs.<job>.result', () {
+    test('规则 7：上游失败时必为假的合取项，或逐 artifact 门控', () {
       List<String> jobWith(String condition) => ciIndependenceViolations(
         CiJob(
           'publish',
@@ -1004,19 +1380,132 @@ runs:
       );
       expect(
         jobWith(r"${{ always() && needs.build.result == 'success' }}"),
-        contains(contains('needs.tests.result')),
+        contains(contains('证明不了 tests')),
       );
       expect(
         jobWith(
-          r"${{ !cancelled() && needs.build.result == 'success' && needs.tests.result != 'failure' }}",
+          r"${{ !cancelled() && needs.build.result == 'success' && needs.tests.result == 'success' }}",
         ),
         isEmpty,
+      );
+      // != 证明不了什么：!= 'failure' 在 cancelled 时为真，!= 'cancelled' 在 failure 时为真。
+      for (final String loose in <String>[
+        "needs.tests.result != 'failure'",
+        "needs.tests.result != 'cancelled'",
+      ]) {
+        expect(
+          jobWith(
+            "\${{ !cancelled() && needs.build.result == 'success' && $loose }}",
+          ),
+          allOf(
+            contains(contains('needs.tests.result !=')),
+            contains(contains('证明不了 tests')),
+          ),
+          reason: loose,
+        );
+      }
+      // 每个 || 分支都要门控：恒真式红，受输入门控的 skipped 绿。
+      expect(
+        jobWith(
+          r"${{ !cancelled() && needs.build.result == 'success' && (needs.tests.result == 'success' || needs.build.result == 'success') }}",
+        ),
+        contains(contains('证明不了 tests')),
+      );
+      expect(
+        jobWith(
+          r"${{ !cancelled() && needs.build.result == 'success' && (needs.tests.result == 'success' || (github.event.inputs.skip_tests == 'true' && needs.tests.result == 'skipped')) }}",
+        ),
+        isEmpty,
+      );
+      expect(
+        jobWith(
+          r"${{ !cancelled() && needs.build.result == 'success' && (needs.tests.result == 'success' || needs.tests.result == 'skipped') }}",
+        ),
+        contains(contains('证明不了 tests')),
       );
       expect(jobWith("github.event_name == 'push'"), isEmpty);
       expect(
         jobWith(r'${{ success() || always() }}'),
         contains(contains('job 的 if')),
       );
+      // 点名上游上传步骤的 outputs：上游那一步必须是 success() 的 store。
+      List<String> viaOutput(String uploadCondition) {
+        final CiJob tests = CiJob(
+          'tests',
+          <CiStep>[
+            run('Set it up', env: none),
+            uses(
+              'actions/upload-artifact@abc',
+              name: 'Upload catalog',
+              id: 'up',
+              condition: uploadCondition,
+              env: fx('store'),
+            ),
+          ],
+          outputs: const <String, String>{
+            'catalog':
+                r"${{ steps.up.outcome == 'success' && 'uploaded' || '' }}",
+          },
+        );
+        return ciIndependenceViolations(
+          CiJob(
+            'publish',
+            <CiStep>[
+              run('Set it up', env: none),
+              run('Ship', condition: s, env: fx('publish')),
+            ],
+            condition:
+                r"${{ always() && needs.tests.outputs.catalog == 'uploaded' }}",
+            needs: const <String>['tests'],
+            permissions: const <String, String>{'contents': 'write'},
+          ),
+          jobs: <String, CiJob>{'tests': tests},
+        );
+      }
+
+      expect(viaOutput(s), isEmpty);
+      expect(viaOutput(ok), contains(contains('证明不了 tests')));
+      // 逐 artifact 门控：每个取上游 artifact 的下载都门控在它上面。
+      final CiJob windows = CiJob('windows', <CiStep>[
+        run('Set it up', env: none),
+        uses(
+          'actions/upload-artifact@abc',
+          name: 'Upload app',
+          condition: s,
+          inputs: const <String, String>{'name': 'desktop-artifacts-windows'},
+          env: fx('store'),
+        ),
+      ]);
+      List<String> perArtifact(
+        String downloadCondition,
+      ) => ciIndependenceViolations(
+        CiJob(
+          'publish',
+          <CiStep>[
+            run('Set it up', env: none),
+            uses(
+              'actions/download-artifact@abc',
+              name: 'Download Windows',
+              condition: downloadCondition,
+              inputs: const <String, String>{
+                'name': 'desktop-artifacts-windows',
+              },
+              env: none,
+            ),
+            run('Ship', condition: s, env: fx('publish')),
+          ],
+          condition:
+              r"${{ always() && (needs.windows.result == 'success' || needs.macos.result == 'success') }}",
+          needs: const <String>['windows'],
+          permissions: const <String, String>{'contents': 'write'},
+        ),
+        jobs: <String, CiJob>{'windows': windows},
+      );
+      expect(
+        perArtifact(r"${{ success() && needs.windows.result == 'success' }}"),
+        isEmpty,
+      );
+      expect(perArtifact(s), contains(contains('证明不了 windows')));
       // job / workflow 级 env 不许声明。
       expect(
         ciIndependenceViolations(
@@ -1027,6 +1516,139 @@ runs:
           ),
         ),
         contains(contains('job / workflow 级 env')),
+      );
+    });
+
+    test(
+      '规则 9：发布 job 传递 needs 全部检查 job，或只消费 store artifact；不靠 job 级 continue-on-error 的检查',
+      () {
+        List<String> judgeWorkflow(String text) => ciIndependenceViolationsOf(
+          <String, CiWorkflow>{'x.yml': parseCiWorkflow('x.yml', text)},
+          const <String, CiJob>{},
+        );
+        String flow({
+          String publishNeeds = '[build, tests]',
+          bool checkout = true,
+          String testsExtra = '',
+        }) =>
+            """
+name: x
+on:
+  push:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@abc
+      - name: Run unit tests
+        if: \${{ success() }}
+        run: flutter test
+      - name: Upload app
+        if: \${{ success() }}
+        env:
+          FUSHI_CI_EFFECT: store
+        uses: actions/upload-artifact@abc
+        with:
+          name: app
+  tests:
+    runs-on: ubuntu-latest
+$testsExtra    steps:
+      - uses: actions/checkout@abc
+      - name: Run other tests
+        if: \${{ success() }}
+        run: flutter test
+  publish:
+    needs: $publishNeeds
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+${checkout ? '      - uses: actions/checkout@abc\n        env:\n          FUSHI_CI_EFFECT: none\n' : ''}      - uses: actions/download-artifact@abc
+        if: \${{ success() }}
+        env:
+          FUSHI_CI_EFFECT: none
+        with:
+          name: app
+      - name: Publish
+        if: \${{ success() }}
+        env:
+          FUSHI_CI_EFFECT: publish
+        run: gh release upload v1 app
+""";
+        expect(judgeWorkflow(flow()), isEmpty);
+        expect(
+          judgeWorkflow(flow(publishNeeds: '[build]')),
+          contains(
+            contains('publish: 发布 / 部署，却不（传递）needs 本 workflow 跑检查的 job tests'),
+          ),
+        );
+        // 不 checkout、只下载 success() 的 store artifact：靠 artifact 把关。
+        expect(
+          judgeWorkflow(flow(publishNeeds: '[build]', checkout: false)),
+          isEmpty,
+        );
+        expect(
+          judgeWorkflow(flow(testsExtra: '    continue-on-error: true\n')),
+          contains(contains('job 级 continue-on-error 的检查 job tests')),
+        );
+        expect(
+          judgeWorkflow(
+            flow(
+              testsExtra:
+                  '    continue-on-error: \${{ matrix.experimental }}\n',
+            ),
+          ),
+          contains(contains('job 级 continue-on-error 的检查 job tests')),
+        );
+      },
+    );
+
+    test('continue-on-error：除字面量 false 外都当可能为真（步骤级与 job 级）', () {
+      final CiWorkflow w = parseCiWorkflow('x.yml', r"""
+name: x
+on:
+  push:
+jobs:
+  a:
+    runs-on: ubuntu-latest
+    continue-on-error: ${{ matrix.experimental }}
+    steps:
+      - name: Lit true
+        continue-on-error: true
+        run: 'true'
+      - name: Expr
+        continue-on-error: ${{ true }}
+        run: 'true'
+      - name: Lit false
+        continue-on-error: false
+        run: 'true'
+      - name: Quoted false
+        continue-on-error: 'false'
+        run: 'true'
+      - name: Absent
+        run: 'true'
+  b:
+    runs-on: ubuntu-latest
+    continue-on-error: false
+    steps:
+      - run: 'true'
+""");
+      final CiJob a = w.jobs.first;
+      expect(a.continueOnError, isTrue);
+      expect(w.jobs.last.continueOnError, isFalse);
+      expect(
+        <String, bool>{
+          for (final CiStep x in a.sequence) x.name: x.continueOnError,
+        },
+        <String, bool>{
+          'Lit true': true,
+          'Expr': true,
+          'Lit false': false,
+          'Quoted false': false,
+          'Absent': false,
+        },
       );
     });
 

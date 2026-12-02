@@ -439,8 +439,9 @@ void main() {
       expect(action, contains('tool/vendored_binaries.py digest'));
       expect(action, contains('uses: ./.github/actions/native-artifact-store'));
       // The action only restores: inside a composite `success()` sees the action's own
-      // steps only, so a save in there would run after a red check of the calling job
-      // (fushi/tool/test_flow/ci_step_independence.dart). Callers save at their end.
+      // steps only, so it cannot name the calling job's checks
+      // (fushi/tool/test_flow/ci_step_independence.dart). Callers save it as a `cache`
+      // step that names the fetch and the checks that name it.
       expect(action, isNot(contains('mode: save')));
       for (final String output in <String>[
         'store-hit:',
@@ -475,11 +476,14 @@ void main() {
               '\${{ steps.${fetch.id}.outputs.store-path }}',
             );
             // Saved only from trusted refs (the store trusts develop / main entries
-            // everywhere), only on a miss, and only when every earlier step is green.
+            // everywhere), only on a miss, and only when the fetch itself is green
+            // (an input-addressed cache: a red elsewhere in the job does not stop it).
             expect(
               save.condition,
               allOf(
-                startsWith(r'${{ success() && '),
+                startsWith(
+                  "\${{ !cancelled() && steps.${fetch.id}.outcome == 'success' && ",
+                ),
                 contains("steps.${fetch.id}.outputs.store-hit == 'false'"),
                 contains(
                   "github.event_name != 'pull_request' && (github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/main')",

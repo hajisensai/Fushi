@@ -100,7 +100,7 @@ jobs:
       - name: Show deploy target
         if: ${{ success() }}
         env:
-          FUSHI_CI_EFFECT: none
+          FUSHI_CI_EFFECT: read
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_WORKERS_API_TOKEN || secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           INPUT_REF: ${{ inputs.ref }}

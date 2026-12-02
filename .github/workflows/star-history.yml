@@ -40,7 +40,7 @@ jobs:
       - name: Generate star history SVG
         if: ${{ success() }}
         env:
-          FUSHI_CI_EFFECT: none
+          FUSHI_CI_EFFECT: read
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           python3 tool/gen_star_history_svg.py \

@@ -65,7 +65,7 @@ jobs:
       - name: Generate development activity SVG
         if: ${{ success() }}
         env:
-          FUSHI_CI_EFFECT: none
+          FUSHI_CI_EFFECT: read
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           python3 tool/gen_dev_activity_svg.py \

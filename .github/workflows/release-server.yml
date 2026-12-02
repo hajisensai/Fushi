@@ -95,7 +95,7 @@ jobs:
         id: self
         shell: bash
         env:
-          FUSHI_CI_EFFECT: none
+          FUSHI_CI_EFFECT: read
           GH_TOKEN: ${{ github.token }}
           CALLER_REPO: ${{ github.repository }}
           RUN_ID: ${{ github.run_id }}
@@ -124,7 +124,7 @@ jobs:
         id: plan
         shell: bash
         env:
-          FUSHI_CI_EFFECT: none
+          FUSHI_CI_EFFECT: read
           GH_TOKEN: ${{ github.token }}
           INPUT_CHANNEL: ${{ inputs.channel }}
           INPUT_SOURCE_REF: ${{ inputs.source_ref }}
@@ -144,7 +144,7 @@ jobs:
         continue-on-error: true
         shell: bash
         env:
-          FUSHI_CI_EFFECT: deploy
+          FUSHI_CI_EFFECT: store
           GH_TOKEN: ${{ github.token }}
           CALLER_REPO: ${{ github.repository }}
           WORKFLOW_REF: ${{ github.workflow_ref }}
@@ -1097,7 +1097,7 @@ jobs:
       - uses: docker/login-action@81c6f93d4bc991e510b342a00b419b3bb4efc5c6 # v4.7.0
         if: ${{ success() }}
         env:
-          FUSHI_CI_EFFECT: none
+          FUSHI_CI_EFFECT: publish
         with:
           registry: ghcr.io
           username: ${{ github.actor }}

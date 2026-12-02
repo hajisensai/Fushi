@@ -284,7 +284,7 @@ jobs:
         id: ledger
         if: ${{ success() && steps.guard.outputs.ready == 'true' && steps.target.outputs.skip == 'false' && github.event.inputs.bootstrap_empty_ledger != 'true' }}
         env:
-          FUSHI_CI_EFFECT: none
+          FUSHI_CI_EFFECT: read
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: |

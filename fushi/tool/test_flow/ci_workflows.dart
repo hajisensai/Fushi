@@ -59,7 +59,8 @@ class CiStep {
   /// A `uses:` step's `with:` inputs (one level, as written).
   final Map<String, String> inputs;
 
-  /// `continue-on-error: true`: its failure does not fail the job.
+  /// `continue-on-error:` set to anything but a literal `false` (`true`,
+  /// `${{ true }}`, `${{ matrix.x }}`): its failure may not fail the job.
   final bool continueOnError;
 
   /// The environment the script sees on top of the runner's: the
@@ -151,9 +152,20 @@ class CiJob {
     this.permissions,
     this.scopeEnv = const <String, String>{},
     this.isComposite = false,
+    this.continueOnError = false,
+    this.outputs = const <String, String>{},
   });
 
   final String id;
+
+  /// Job-level `continue-on-error:` set to anything but a literal `false`.
+  /// A job that fails under it reports `needs.<id>.result == 'success'` to
+  /// the jobs that need it (actions/runner#1161; the service, not the
+  /// runner, applies it).
+  final bool continueOnError;
+
+  /// The job's `outputs:` as written (`name: ${{ steps.x.outputs.y }}`).
+  final Map<String, String> outputs;
 
   /// The job's `if:` as written; null when it has none.
   final String? condition;
@@ -408,6 +420,10 @@ List<String> _list(List<String> lines, int at) {
   ];
 }
 
+/// Whether a `continue-on-error:` value can be true: anything but a literal
+/// `false` (an expression is decided only at run time).
+bool _continuesOnError(String value) => _unquote(value) != 'false';
+
 /// A `KEY: value` map: the lines of the block under `lines[at]` that are one
 /// level deeper than it.
 /// [comments]: drop trailing ` # comment`s ([_value]); `env:` keeps the
@@ -483,9 +499,14 @@ Map<String, String>? _permissionsOf(List<String> lines, int indent) {
   return null;
 }
 
-final RegExp _secretRef = RegExp(r'(?<![\w.])secrets\.([A-Za-z0-9_]+)');
+/// A secret reference, unless it only tests whether the secret is set
+/// (`secrets.X != ''` / `secrets.X == ''`): that hands the step a boolean,
+/// never the credential.
+final RegExp _secretRef = RegExp(
+  r"(?<![\w.])secrets\.([A-Za-z0-9_]+)\b(?!\s*(?:==|!=)\s*'')",
+);
 
-/// The secrets [text] reads (`secrets.<NAME>`).
+/// The secrets [text] reads (`secrets.<NAME>`), presence tests excepted.
 Set<String> ciSecretsIn(Iterable<String> text) => <String>{
   for (final String line in text)
     for (final RegExpMatch m in _secretRef.allMatches(line)) m.group(1)!,
@@ -555,6 +576,12 @@ CiWorkflow parseCiWorkflow(String file, String text) {
       final int needs = jobBody.indexWhere(
         (String l) => l.startsWith('    needs:'),
       );
+      final int jobContinue = jobBody.indexWhere(
+        (String l) => l.startsWith('    continue-on-error:'),
+      );
+      final int outputs = jobBody.indexWhere(
+        (String l) => l.trimRight() == '    outputs:',
+      );
       final _RunScope scope = workflowScope.over(_scopeOf(jobBody, 4));
       jobs.add(
         CiJob(
@@ -574,6 +601,14 @@ CiWorkflow parseCiWorkflow(String file, String text) {
               : <String>[_value(jobBody[needs].substring('    needs:'.length))],
           permissions: _permissionsOf(jobBody, 4) ?? workflowPermissions,
           scopeEnv: scope.env,
+          continueOnError:
+              jobContinue >= 0 &&
+              _continuesOnError(
+                jobBody[jobContinue].substring('    continue-on-error:'.length),
+              ),
+          outputs: outputs < 0
+              ? const <String, String>{}
+              : _map(jobBody, outputs, comments: true),
         ),
       );
     }
@@ -635,7 +670,7 @@ List<CiStep> _steps(
       if (key.startsWith('uses:')) uses = _value(key.substring(5));
       if (key.startsWith('if:')) condition = _unquote(key.substring(3));
       if (key.startsWith('continue-on-error:')) {
-        continueOnError = _unquote(key.substring(18)) == 'true';
+        continueOnError = _continuesOnError(key.substring(18));
       }
       if (key.startsWith('shell:')) shell = _unquote(key.substring(6));
       if (key.startsWith('working-directory:')) {

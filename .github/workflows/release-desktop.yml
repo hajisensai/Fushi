@@ -201,12 +201,12 @@ jobs:
       # 桌面 run 只在 windows job 里刷新开头（三个平台 job 并行起跑，一次就够）。
       # 排在 vendored 二进制拉取之后：那一步必须紧跟 checkout（vendored_binaries_manifest_guard_test）。
       - name: Debug pulse (run start)
-        if: ${{ success() && github.event_name == 'push' && github.ref == 'refs/heads/develop' }}
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' && github.event_name == 'push' && github.ref == 'refs/heads/develop' }}
         continue-on-error: true
         timeout-minutes: 3
         shell: bash
         env:
-          FUSHI_CI_EFFECT: none
+          FUSHI_CI_EFFECT: report
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPO: ${{ github.repository }}
         run: bash tool/publish_debug_pulse.sh
@@ -599,6 +599,16 @@ jobs:
           # baseline 可用性由 build_windows_dll.ps1 的 Assert-VcpkgBaseline 前置检查。
           powershell -ExecutionPolicy Bypass -File native/fushi_torrent/build_windows_dll.ps1 -VcpkgRoot "$env:VCPKG_INSTALLATION_ROOT"
           if ($LASTEXITCODE -ne 0) { throw "build_windows_dll.ps1 failed" }
+      - name: Save libtorrent DLLs to native artifact store
+        if: ${{ !cancelled() && steps.torrent_build.outcome == 'success' && steps.torrent_store.outputs.hit != 'true' }}
+        env:
+          FUSHI_CI_EFFECT: cache
+        continue-on-error: true
+        uses: ./.github/actions/native-artifact-store
+        with:
+          mode: save
+          name: ${{ steps.native_store.outputs.torrent }}
+          path: native\fushi_torrent\prebuilt\windows-x64
       # 互联 P2P 隧道（iroh）DLL：产物落 native/fushi_p2p/prebuilt/windows-x64/，由
       # fushi/windows/CMakeLists.txt（native/fushi_native_libs.cmake）随包（登记表 required: always：缺库构建失败）。失败口径同上面的 libtorrent：
       # **构建失败即 job 失败**，不降级出一个悄悄少了 P2P 的安装包；出包后下面还会核对
@@ -639,6 +649,16 @@ jobs:
         run: |
           powershell -ExecutionPolicy Bypass -File native/fushi_p2p/build_windows_dll.ps1
           if ($LASTEXITCODE -ne 0) { throw "build_windows_dll.ps1 (fushi_p2p) failed" }
+      - name: Save fushi_p2p DLL to native artifact store
+        if: ${{ !cancelled() && steps.p2p_build.outcome == 'success' && steps.p2p_store.outputs.hit != 'true' }}
+        env:
+          FUSHI_CI_EFFECT: cache
+        continue-on-error: true
+        uses: ./.github/actions/native-artifact-store
+        with:
+          mode: save
+          name: ${{ steps.native_store.outputs.p2p }}
+          path: native\fushi_p2p\prebuilt\windows-x64
       # SRS 排程内核（fsrs-rs）DLL：产物落 native/fushi_fsrs/prebuilt/windows-x64/，由
       # fushi/windows/CMakeLists.txt 随包（登记表 required: always：缺库构建失败）。失败口径同 fushi_p2p：**构建失败
       # 即 job 失败**；出包后下面还会核对 bundle 里确有这个 DLL。不进原生产物持久库（与
@@ -955,6 +975,27 @@ jobs:
           if (Test-Path -LiteralPath $runtime) { Remove-Item -LiteralPath $runtime -Recurse -Force }
           Copy-Item -LiteralPath $built -Destination $runtime -Recurse
           .\tool\mihon\verify_desktop_runtime.ps1 -RuntimeDirectory $runtime
+      # 按输入寻址的缓存入库放在调用方（fetch-vendored-binaries 头注释；ci_step_independence
+      # 规则 4 的 cache）：点名取件步骤与校验它的检查，本 job 别处红了照样入库，下次直接复用。
+      - name: Save Mihon offline build kit to native artifact store
+        if: ${{ !cancelled() && steps.mihon_kit.outcome == 'success' && steps.mihon_bundle.outcome == 'success' && steps.mihon_kit.outputs.store-hit == 'false' && github.event_name != 'pull_request' && (github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/main') }}
+        uses: ./.github/actions/native-artifact-store
+        env:
+          FUSHI_CI_EFFECT: cache
+        with:
+          mode: save
+          name: ${{ steps.mihon_kit.outputs.store-name }}
+          path: ${{ steps.mihon_kit.outputs.store-path }}
+      - name: Save Mihon desktop runtime to native artifact store
+        if: ${{ !cancelled() && steps.mihon_bundle.outcome == 'success' && steps.mihon_runtime_store.outputs.hit != 'true' }}
+        env:
+          FUSHI_CI_EFFECT: cache
+        continue-on-error: true
+        uses: ./.github/actions/native-artifact-store
+        with:
+          mode: save
+          name: ${{ steps.native_store.outputs.mihon }}
+          path: ${{ runner.temp }}\mihon-runtime
       # 持久库理由与名字契约见 build-multiplatform.yml windows job 同名步骤（名字逐字一致）。
       - name: Restore galgame helper archives
         if: ${{ !cancelled() && steps.native_store.outcome == 'success' }}
@@ -994,6 +1035,27 @@ jobs:
           # 而「两份各自漂移」就是本次要根治的形态，不要再复制粘贴回来。
           powershell -NoProfile -ExecutionPolicy Bypass -File native/galgame_hook/tools/install_into_bundle.ps1 -BundleDirectory "$PWD\fushi\build\windows\x64\runner\Release"
           if ($LASTEXITCODE -ne 0) { throw "install_into_bundle.ps1 failed ($LASTEXITCODE)" }
+      # 按输入寻址的缓存入库放在调用方（fetch-vendored-binaries 头注释；ci_step_independence
+      # 规则 4 的 cache）：点名取件步骤与校验它的检查，本 job 别处红了照样入库，下次直接复用。
+      - name: Save vendored binaries to native artifact store
+        if: ${{ !cancelled() && steps.vendored.outcome == 'success' && steps.mihon_bundle.outcome == 'success' && steps.galgame_bundle.outcome == 'success' && steps.vendored.outputs.store-hit == 'false' && github.event_name != 'pull_request' && (github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/main') }}
+        uses: ./.github/actions/native-artifact-store
+        env:
+          FUSHI_CI_EFFECT: cache
+        with:
+          mode: save
+          name: ${{ steps.vendored.outputs.store-name }}
+          path: ${{ steps.vendored.outputs.store-path }}
+      - name: Save galgame helper archives to native artifact store
+        if: ${{ !cancelled() && steps.galgame_bundle.outcome == 'success' && steps.galgame_helper_store.outputs.hit != 'true' }}
+        env:
+          FUSHI_CI_EFFECT: cache
+        continue-on-error: true
+        uses: ./.github/actions/native-artifact-store
+        with:
+          mode: save
+          name: ${{ steps.native_store.outputs.galgame }}
+          path: native\galgame_hook\dist
       - name: Bundle slim Magpie for offline upscaling install
         id: magpie_bundle
         if: ${{ !cancelled() && steps.windows_build.outcome == 'success' }}
@@ -1071,6 +1133,16 @@ jobs:
           }
           powershell -NoProfile -ExecutionPolicy Bypass -File native/fushi_anki_sync/build.ps1 -InstallDirectory "$PWD\fushi\build\windows\x64\runner\Release" @prebuilt
           if ($LASTEXITCODE -ne 0) { throw "fushi_anki_sync build.ps1 failed ($LASTEXITCODE)" }
+      - name: Save fushi-anki-sync to native artifact store
+        if: ${{ !cancelled() && steps.anki_bundle.outcome == 'success' && steps.anki_sync_store.outputs.hit != 'true' }}
+        env:
+          FUSHI_CI_EFFECT: cache
+        continue-on-error: true
+        uses: ./.github/actions/native-artifact-store
+        with:
+          mode: save
+          name: ${{ steps.native_store.outputs.anki_sync_release }}
+          path: native\fushi_anki_sync\target\release\fushi-anki-sync.exe
       # 资源管理器封面缩略图（native/fushi_shell_thumbs，拍板台 WoAtPpuvwm）：fushi_shell_thumbs.dll
       # （COM 处理器，fushi.iss 按用户注册，跑在 explorer.exe 里只转交路径）+
       # fushi_shell_thumbs_host.exe（每张缩略图一次性的宿主进程，用随包的 7za\7z.dll / pdfium.dll）。
@@ -1599,78 +1671,18 @@ jobs:
           # 正式 / 测试版 dispatch 的 publish job 要等人工审批（环境 release-publish，待审批
           # job 最长挂 30 天）才下载这些 artifact：三个平台的保留期都要盖住审批窗口。
           retention-days: ${{ (github.event_name == 'workflow_dispatch' && (github.event.inputs.channel == 'formal' || github.event.inputs.channel == 'beta')) && 30 || 14 }}
-      # 持久保存放在调用方、排在本 job 全部检查之后（fetch-vendored-binaries 头注释；
-      # tool/test_flow/ci_step_independence.dart 规则 4、6）：任何检查红了都不入库。
-      - name: Save vendored binaries to native artifact store
-        if: ${{ success() && steps.vendored.outputs.store-hit == 'false' && github.event_name != 'pull_request' && (github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/main') }}
-        uses: ./.github/actions/native-artifact-store
+      # 失败诊断：上面那步只在全绿时上传（发布 job 要下载它）；红了的 run 也留一份查原因，
+      # 名字不匹配任何发布 job 的下载（ci_step_independence 规则 4：不是 store）。
+      - name: Upload Windows installer for failure diagnosis
+        if: failure()
         env:
-          FUSHI_CI_EFFECT: store
+          FUSHI_CI_EFFECT: none
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          mode: save
-          name: ${{ steps.vendored.outputs.store-name }}
-          path: ${{ steps.vendored.outputs.store-path }}
-      # 持久保存放在调用方、排在本 job 全部检查之后（fetch-vendored-binaries 头注释；
-      # tool/test_flow/ci_step_independence.dart 规则 4、6）：任何检查红了都不入库。
-      - name: Save Mihon offline build kit to native artifact store
-        if: ${{ success() && steps.mihon_kit.outputs.store-hit == 'false' && github.event_name != 'pull_request' && (github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/main') }}
-        uses: ./.github/actions/native-artifact-store
-        env:
-          FUSHI_CI_EFFECT: store
-        with:
-          mode: save
-          name: ${{ steps.mihon_kit.outputs.store-name }}
-          path: ${{ steps.mihon_kit.outputs.store-path }}
-      - name: Save libtorrent DLLs to native artifact store
-        if: ${{ success() && steps.torrent_store.outputs.hit != 'true' }}
-        env:
-          FUSHI_CI_EFFECT: store
-        continue-on-error: true
-        uses: ./.github/actions/native-artifact-store
-        with:
-          mode: save
-          name: ${{ steps.native_store.outputs.torrent }}
-          path: native\fushi_torrent\prebuilt\windows-x64
-      - name: Save fushi_p2p DLL to native artifact store
-        if: ${{ success() && steps.p2p_store.outputs.hit != 'true' }}
-        env:
-          FUSHI_CI_EFFECT: store
-        continue-on-error: true
-        uses: ./.github/actions/native-artifact-store
-        with:
-          mode: save
-          name: ${{ steps.native_store.outputs.p2p }}
-          path: native\fushi_p2p\prebuilt\windows-x64
-      - name: Save Mihon desktop runtime to native artifact store
-        if: ${{ success() && steps.mihon_runtime_store.outputs.hit != 'true' }}
-        env:
-          FUSHI_CI_EFFECT: store
-        continue-on-error: true
-        uses: ./.github/actions/native-artifact-store
-        with:
-          mode: save
-          name: ${{ steps.native_store.outputs.mihon }}
-          path: ${{ runner.temp }}\mihon-runtime
-      - name: Save galgame helper archives to native artifact store
-        if: ${{ success() && steps.galgame_helper_store.outputs.hit != 'true' }}
-        env:
-          FUSHI_CI_EFFECT: store
-        continue-on-error: true
-        uses: ./.github/actions/native-artifact-store
-        with:
-          mode: save
-          name: ${{ steps.native_store.outputs.galgame }}
-          path: native\galgame_hook\dist
-      - name: Save fushi-anki-sync to native artifact store
-        if: ${{ success() && steps.anki_sync_store.outputs.hit != 'true' }}
-        env:
-          FUSHI_CI_EFFECT: store
-        continue-on-error: true
-        uses: ./.github/actions/native-artifact-store
-        with:
-          mode: save
-          name: ${{ steps.native_store.outputs.anki_sync_release }}
-          path: native\fushi_anki_sync\target\release\fushi-anki-sync.exe
+          name: failed-desktop-windows-${{ github.run_attempt }}
+          path: fushi/build/release-artifacts/fushi-*-windows-setup.exe
+          if-no-files-found: ignore
+          retention-days: 7
 
   macos:
     # BUG-2817：`release` 事件只给应用 release（tag = v<数字>…）构建；模型 / 依赖资产
@@ -1703,6 +1715,17 @@ jobs:
         with:
           groups: macos mihon
           durable: 'true'
+      # 按输入寻址的缓存入库放在调用方（fetch-vendored-binaries 头注释；ci_step_independence
+      # 规则 4 的 cache）：点名取件步骤与校验它的检查，本 job 别处红了照样入库，下次直接复用。
+      - name: Save vendored binaries to native artifact store
+        if: ${{ !cancelled() && steps.vendored.outcome == 'success' && steps.vendored.outputs.store-hit == 'false' && github.event_name != 'pull_request' && (github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/main') }}
+        uses: ./.github/actions/native-artifact-store
+        env:
+          FUSHI_CI_EFFECT: cache
+        with:
+          mode: save
+          name: ${{ steps.vendored.outputs.store-name }}
+          path: ${{ steps.vendored.outputs.store-path }}
       # 原生产物持久库名字（唯一算法 .github/actions/native-store-names/names.sh）。p2p
       # arm64 dylib 与 build-multiplatform.yml macos job 同名：这里（develop push）存的件
       # 就是 PR 门首跑命中的那一份。
@@ -2019,6 +2042,16 @@ jobs:
             bash native/fushi_p2p/build_macos_dylib.sh
           fi
           bash native/fushi_p2p/verify_abi.sh native/fushi_p2p/prebuilt/macos/libfushi_p2p.dylib nm
+      - name: Save fushi_p2p dylib to native artifact store
+        if: ${{ !cancelled() && steps.p2p_build.outcome == 'success' && steps.p2p_store.outputs.hit != 'true' }}
+        env:
+          FUSHI_CI_EFFECT: cache
+        continue-on-error: true
+        uses: ./.github/actions/native-artifact-store
+        with:
+          mode: save
+          name: ${{ steps.native_store.outputs.p2p }}
+          path: native/fushi_p2p/prebuilt/macos
       # SRS 排程内核（fsrs-rs）arm64 dylib：Runner 的「Bundle native libraries」构建阶段
       # （fushi/macos/bundle_native_libs.sh）拷进 Contents/Frameworks（缺库构建失败），之后由下面
       # 的 Developer ID 签名循环随其它 Mach-O 一起签。失败口径同 p2p：构建失败即 job 失败；
@@ -2219,6 +2252,16 @@ jobs:
             bash native/fushi_torrent/build_macos_dylib.sh "$vcpkg_root"
           fi
           bash .github/scripts/verify_torrent_abi.sh native/fushi_torrent/prebuilt/macos/libfushi_torrent_ffi.dylib nm
+      - name: Save torrent bridge dylib to native artifact store
+        if: ${{ !cancelled() && steps.torrent_build.outcome == 'success' && steps.torrent_store.outputs.hit != 'true' }}
+        env:
+          FUSHI_CI_EFFECT: cache
+        continue-on-error: true
+        uses: ./.github/actions/native-artifact-store
+        with:
+          mode: save
+          name: ${{ steps.native_store.outputs.torrent }}
+          path: native/fushi_torrent/prebuilt/macos
       - name: Build macOS release
         if: ${{ !cancelled() && steps.i18n.outcome == 'success' && steps.p2p_build.outcome == 'success' && steps.fsrs_build.outcome == 'success' && steps.web_core_build.outcome == 'success' && steps.compute_build.outcome == 'success' && steps.rwkv_build.outcome == 'success' && steps.music_build.outcome == 'success' && steps.corpus_build.outcome == 'success' && steps.torrent_build.outcome == 'success' }}
         id: macos_build
@@ -2484,6 +2527,17 @@ jobs:
           tool/mihon/verify_desktop_runtime.sh "$runtime_dir" "$app_dir/Contents/MacOS/fushi"
           codesign --force --deep --sign - --timestamp=none "$app_dir"
           codesign --verify --deep --strict --verbose=2 "$app_dir"
+      # 按输入寻址的缓存入库放在调用方（fetch-vendored-binaries 头注释；ci_step_independence
+      # 规则 4 的 cache）：点名取件步骤与校验它的检查，本 job 别处红了照样入库，下次直接复用。
+      - name: Save Mihon offline build kit to native artifact store
+        if: ${{ !cancelled() && steps.mihon_kit.outcome == 'success' && steps.mihon_bundle.outcome == 'success' && steps.mihon_kit.outputs.store-hit == 'false' && github.event_name != 'pull_request' && (github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/main') }}
+        uses: ./.github/actions/native-artifact-store
+        env:
+          FUSHI_CI_EFFECT: cache
+        with:
+          mode: save
+          name: ${{ steps.mihon_kit.outputs.store-name }}
+          path: ${{ steps.mihon_kit.outputs.store-path }}
       # BUG-1421: the macOS bundle never shipped ffmpeg at all. Only the Windows
       # job had an install step, so fushi.app/Contents/MacOS/ held just the main
       # executable and _bundledExecutablePath() (ffmpeg_backend.dart) always
@@ -2644,9 +2698,9 @@ jobs:
           FUSHI_CI_EFFECT: none
           MACOS_DEVELOPER_ID_P12_BASE64: ${{ secrets.MACOS_DEVELOPER_ID_P12_BASE64 }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-          APPSTORE_API_KEY_ID: ${{ secrets.APPSTORE_API_KEY_ID }}
-          APPSTORE_API_ISSUER_ID: ${{ secrets.APPSTORE_API_ISSUER_ID }}
-          APPSTORE_API_PRIVATE_KEY: ${{ secrets.APPSTORE_API_PRIVATE_KEY }}
+          HAS_APPSTORE_API_KEY_ID: ${{ secrets.APPSTORE_API_KEY_ID != '' }}
+          HAS_APPSTORE_API_ISSUER_ID: ${{ secrets.APPSTORE_API_ISSUER_ID != '' }}
+          HAS_APPSTORE_API_PRIVATE_KEY: ${{ secrets.APPSTORE_API_PRIVATE_KEY != '' }}
         run: |
           set -euo pipefail
           SIGN=false
@@ -2656,8 +2710,8 @@ jobs:
           # 公证要 App Store Connect API key；只签不公证仍然会被 Gatekeeper 拦，
           # 所以缺 API key 时把签名一起降级，避免产出「签了但过不了」的中间态。
           NOTARIZE=false
-          if [ "$SIGN" = true ] && [ -n "$APPSTORE_API_KEY_ID" ] \
-             && [ -n "$APPSTORE_API_ISSUER_ID" ] && [ -n "$APPSTORE_API_PRIVATE_KEY" ]; then
+          if [ "$SIGN" = true ] && [ "$HAS_APPSTORE_API_KEY_ID" = true ] \
+             && [ "$HAS_APPSTORE_API_ISSUER_ID" = true ] && [ "$HAS_APPSTORE_API_PRIVATE_KEY" = true ]; then
             NOTARIZE=true
           fi
           if [ "$SIGN" = true ] && [ "$NOTARIZE" = false ]; then
@@ -2677,6 +2731,7 @@ jobs:
       # 保持各自默认要求，`--verify --deep --strict` 照常通过。
       # Developer ID 路径不需要：它的默认指定要求锚在 Team ID 上，本就跨构建稳定。
       - name: Pin stable designated requirement for ad-hoc macOS app
+        id: pin_adhoc
         if: ${{ !cancelled() && steps.signing.outcome == 'success' && steps.mihon_bundle.outcome == 'success' && steps.ffmpeg_bundle.outcome == 'success' && steps.anki_bundle.outcome == 'success' && steps.signing.outputs.macos_signed != 'true' }}
         env:
           FUSHI_CI_EFFECT: none
@@ -2755,6 +2810,7 @@ jobs:
           } >> "$GITHUB_ENV"
           echo "Developer ID identity: $IDENTITY"
       - name: Sign macOS app with Developer ID
+        id: sign_app
         if: ${{ !cancelled() && steps.import_cert.outcome == 'success' && steps.mihon_bundle.outcome == 'success' && steps.ffmpeg_bundle.outcome == 'success' && steps.anki_bundle.outcome == 'success' && steps.signing.outputs.macos_signed == 'true' }}
         working-directory: fushi
         shell: bash
@@ -2863,12 +2919,33 @@ jobs:
             --sign "$MACOS_SIGN_IDENTITY" "$APP"
           codesign --verify --deep --strict --verbose=2 "$APP"
           codesign --display --entitlements - --verbose=4 "$APP"
+      - name: Save Mihon desktop runtime to native artifact store
+        if: ${{ !cancelled() && steps.mihon_bundle.outcome == 'success' && (steps.pin_adhoc.outcome == 'success' || steps.sign_app.outcome == 'success') && steps.mihon_runtime_store.outputs.hit != 'true' }}
+        env:
+          FUSHI_CI_EFFECT: cache
+        continue-on-error: true
+        uses: ./.github/actions/native-artifact-store
+        with:
+          mode: save
+          name: ${{ steps.native_store.outputs.mihon }}
+          path: ${{ runner.temp }}/mihon-runtime
+      - name: Save fushi-anki-sync to native artifact store
+        if: ${{ !cancelled() && steps.anki_bundle.outcome == 'success' && (steps.pin_adhoc.outcome == 'success' || steps.sign_app.outcome == 'success') && steps.anki_sync_store.outputs.hit != 'true' }}
+        env:
+          FUSHI_CI_EFFECT: cache
+        continue-on-error: true
+        uses: ./.github/actions/native-artifact-store
+        with:
+          mode: save
+          name: ${{ steps.native_store.outputs.anki_sync_release }}
+          path: native/fushi_anki_sync/target/release/fushi-anki-sync
       - name: Notarize and staple macOS app
         if: ${{ success() && steps.signing.outputs.macos_signed == 'true' }}
+        id: notarize_app
         working-directory: fushi
         shell: bash
         env:
-          FUSHI_CI_EFFECT: publish
+          FUSHI_CI_EFFECT: sign
           APPSTORE_API_KEY_ID: ${{ secrets.APPSTORE_API_KEY_ID }}
           APPSTORE_API_ISSUER_ID: ${{ secrets.APPSTORE_API_ISSUER_ID }}
           APPSTORE_API_PRIVATE_KEY: ${{ secrets.APPSTORE_API_PRIVATE_KEY }}
@@ -2886,6 +2963,15 @@ jobs:
           rm -f "$KEY_PATH" "$NOTARIZE_ZIP"
           # 装订票据：装订后用户离线也能通过 Gatekeeper（不装订则每次首启都要联网）。
           xcrun stapler staple "$APP"
+      - name: Verify notarized macOS app passes Gatekeeper
+        if: ${{ !cancelled() && steps.notarize_app.outcome == 'success' }}
+        working-directory: fushi
+        shell: bash
+        env:
+          FUSHI_CI_EFFECT: none
+        run: |
+          set -euo pipefail
+          APP="build/macos/Build/Products/Release/fushi.app"
           xcrun stapler validate "$APP"
           spctl --assess --type execute --verbose=4 "$APP"
       - name: Prepare macOS app release asset
@@ -2957,10 +3043,11 @@ jobs:
       # dmg 与 zip 一样是 ad-hoc 内容，照常发布。
       - name: Sign and notarize macOS dmg
         if: ${{ success() && steps.signing.outputs.macos_signed == 'true' }}
+        id: notarize_dmg
         working-directory: fushi
         shell: bash
         env:
-          FUSHI_CI_EFFECT: publish
+          FUSHI_CI_EFFECT: sign
           BUILD_VERSION_NAME: ${{ steps.channel.outputs.build_version_name }}
           APPSTORE_API_KEY_ID: ${{ secrets.APPSTORE_API_KEY_ID }}
           APPSTORE_API_ISSUER_ID: ${{ secrets.APPSTORE_API_ISSUER_ID }}
@@ -2970,13 +3057,23 @@ jobs:
           DMG="build/release-artifacts/fushi-${BUILD_VERSION_NAME}-macos-arm64.dmg"
           codesign --force --timestamp --keychain "$MACOS_KEYCHAIN_PATH" \
             --sign "$MACOS_SIGN_IDENTITY" "$DMG"
-          codesign --verify --strict --verbose=2 "$DMG"
           KEY_PATH="$RUNNER_TEMP/AuthKey_${APPSTORE_API_KEY_ID}.p8"
           printf '%s\n' "$APPSTORE_API_PRIVATE_KEY" > "$KEY_PATH"
           bash ../tool/notarize_submit.sh "$DMG" "$KEY_PATH" \
             "$APPSTORE_API_KEY_ID" "$APPSTORE_API_ISSUER_ID"
           rm -f "$KEY_PATH"
           xcrun stapler staple "$DMG"
+      - name: Verify notarized macOS dmg passes Gatekeeper
+        if: ${{ !cancelled() && steps.notarize_dmg.outcome == 'success' }}
+        working-directory: fushi
+        shell: bash
+        env:
+          FUSHI_CI_EFFECT: none
+          BUILD_VERSION_NAME: ${{ steps.channel.outputs.build_version_name }}
+        run: |
+          set -euo pipefail
+          DMG="build/release-artifacts/fushi-${BUILD_VERSION_NAME}-macos-arm64.dmg"
+          codesign --verify --strict --verbose=2 "$DMG"
           xcrun stapler validate "$DMG"
           spctl --assess --type open --context context:primary-signature --verbose=4 "$DMG"
       # The single non-blocking `publish` job downloads this artifact and does
@@ -2994,68 +3091,20 @@ jobs:
             fushi/build/release-artifacts/fushi-*-macos-arm64.dmg
           if-no-files-found: ignore
           retention-days: ${{ (github.event_name == 'workflow_dispatch' && (github.event.inputs.channel == 'formal' || github.event.inputs.channel == 'beta')) && 30 || 14 }}
-      # 持久保存放在调用方、排在本 job 全部检查之后（fetch-vendored-binaries 头注释；
-      # tool/test_flow/ci_step_independence.dart 规则 4、6）：任何检查红了都不入库。
-      - name: Save vendored binaries to native artifact store
-        if: ${{ success() && steps.vendored.outputs.store-hit == 'false' && github.event_name != 'pull_request' && (github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/main') }}
-        uses: ./.github/actions/native-artifact-store
+      # 失败诊断：上面那步只在全绿时上传（发布 job 要下载它）；红了的 run 也留一份查原因，
+      # 名字不匹配任何发布 job 的下载（ci_step_independence 规则 4：不是 store）。
+      - name: Upload macOS app for failure diagnosis
+        if: failure()
         env:
-          FUSHI_CI_EFFECT: store
+          FUSHI_CI_EFFECT: none
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          mode: save
-          name: ${{ steps.vendored.outputs.store-name }}
-          path: ${{ steps.vendored.outputs.store-path }}
-      # 持久保存放在调用方、排在本 job 全部检查之后（fetch-vendored-binaries 头注释；
-      # tool/test_flow/ci_step_independence.dart 规则 4、6）：任何检查红了都不入库。
-      - name: Save Mihon offline build kit to native artifact store
-        if: ${{ success() && steps.mihon_kit.outputs.store-hit == 'false' && github.event_name != 'pull_request' && (github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/main') }}
-        uses: ./.github/actions/native-artifact-store
-        env:
-          FUSHI_CI_EFFECT: store
-        with:
-          mode: save
-          name: ${{ steps.mihon_kit.outputs.store-name }}
-          path: ${{ steps.mihon_kit.outputs.store-path }}
-      - name: Save fushi_p2p dylib to native artifact store
-        if: ${{ success() && steps.p2p_store.outputs.hit != 'true' }}
-        env:
-          FUSHI_CI_EFFECT: store
-        continue-on-error: true
-        uses: ./.github/actions/native-artifact-store
-        with:
-          mode: save
-          name: ${{ steps.native_store.outputs.p2p }}
-          path: native/fushi_p2p/prebuilt/macos
-      - name: Save torrent bridge dylib to native artifact store
-        if: ${{ success() && steps.torrent_store.outputs.hit != 'true' }}
-        env:
-          FUSHI_CI_EFFECT: store
-        continue-on-error: true
-        uses: ./.github/actions/native-artifact-store
-        with:
-          mode: save
-          name: ${{ steps.native_store.outputs.torrent }}
-          path: native/fushi_torrent/prebuilt/macos
-      - name: Save Mihon desktop runtime to native artifact store
-        if: ${{ success() && steps.mihon_runtime_store.outputs.hit != 'true' }}
-        env:
-          FUSHI_CI_EFFECT: store
-        continue-on-error: true
-        uses: ./.github/actions/native-artifact-store
-        with:
-          mode: save
-          name: ${{ steps.native_store.outputs.mihon }}
-          path: ${{ runner.temp }}/mihon-runtime
-      - name: Save fushi-anki-sync to native artifact store
-        if: ${{ success() && steps.anki_sync_store.outputs.hit != 'true' }}
-        env:
-          FUSHI_CI_EFFECT: store
-        continue-on-error: true
-        uses: ./.github/actions/native-artifact-store
-        with:
-          mode: save
-          name: ${{ steps.native_store.outputs.anki_sync_release }}
-          path: native/fushi_anki_sync/target/release/fushi-anki-sync
+          name: failed-desktop-macos-${{ github.run_attempt }}
+          path: |
+            fushi/build/release-artifacts/fushi-*-macos-arm64.zip
+            fushi/build/release-artifacts/fushi-*-macos-arm64.dmg
+          if-no-files-found: ignore
+          retention-days: 7
 
   # Linux Flatpak, layer 1: the BaseApp (WPE WebKit, mpv and the other libraries the
   # GNOME runtime lacks; tool/linux/flatpak/baseapp/). WebKit takes hours, so it is a
@@ -3094,6 +3143,7 @@ jobs:
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/share/boost
           df -h /
       - name: Build Flatpak BaseApp
+        id: baseapp_build
         if: ${{ success() && steps.baseapp_restore.outputs.hit != 'true' }}
         shell: bash
         run: |
@@ -3107,9 +3157,9 @@ jobs:
           rm -rf build/flatpak-state
           ls -lh build/flatpak-baseapp
       - name: Save Flatpak BaseApp to native artifact store
-        if: ${{ success() && steps.baseapp_restore.outputs.hit != 'true' }}
+        if: ${{ !cancelled() && steps.baseapp_build.outcome == 'success' && steps.baseapp_restore.outputs.hit != 'true' }}
         env:
-          FUSHI_CI_EFFECT: store
+          FUSHI_CI_EFFECT: cache
         uses: ./.github/actions/native-artifact-store
         with:
           mode: save
@@ -3145,6 +3195,17 @@ jobs:
         with:
           groups: mihon
           durable: 'true'
+      # 按输入寻址的缓存入库放在调用方（fetch-vendored-binaries 头注释；ci_step_independence
+      # 规则 4 的 cache）：点名取件步骤与校验它的检查，本 job 别处红了照样入库，下次直接复用。
+      - name: Save vendored binaries to native artifact store
+        if: ${{ !cancelled() && steps.vendored.outcome == 'success' && steps.vendored.outputs.store-hit == 'false' && github.event_name != 'pull_request' && (github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/main') }}
+        uses: ./.github/actions/native-artifact-store
+        env:
+          FUSHI_CI_EFFECT: cache
+        with:
+          mode: save
+          name: ${{ steps.vendored.outputs.store-name }}
+          path: ${{ steps.vendored.outputs.store-path }}
       - name: Resolve desktop release channel
         if: ${{ success() }}
         id: channel
@@ -3388,6 +3449,17 @@ jobs:
         with:
           groups: mihon-build mihon-jdk-linux-x64
           durable: 'true'
+      # 按输入寻址的缓存入库放在调用方（fetch-vendored-binaries 头注释；ci_step_independence
+      # 规则 4 的 cache）：点名取件步骤与校验它的检查，本 job 别处红了照样入库，下次直接复用。
+      - name: Save Mihon offline build kit to native artifact store
+        if: ${{ !cancelled() && steps.mihon_kit.outcome == 'success' && steps.mihon_kit.outputs.store-hit == 'false' && github.event_name != 'pull_request' && (github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/main') }}
+        uses: ./.github/actions/native-artifact-store
+        env:
+          FUSHI_CI_EFFECT: cache
+        with:
+          mode: save
+          name: ${{ steps.mihon_kit.outputs.store-name }}
+          path: ${{ steps.mihon_kit.outputs.store-path }}
       - name: Free disk space for the Linux build
         if: ${{ success() }}
         shell: bash
@@ -3395,6 +3467,7 @@ jobs:
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
           df -h /
       - name: Build Linux bundle
+        id: linux_build
         if: ${{ success() }}
         shell: bash
         env:
@@ -3414,9 +3487,9 @@ jobs:
           sudo chown -R "$(id -u):$(id -g)" .
           ls -lh build/linux-dist
       - name: Save Mihon desktop runtime to native artifact store
-        if: ${{ success() && steps.mihon_runtime_store.outputs.hit != 'true' }}
+        if: ${{ !cancelled() && steps.linux_build.outcome == 'success' && steps.mihon_runtime_store.outputs.hit != 'true' }}
         env:
-          FUSHI_CI_EFFECT: store
+          FUSHI_CI_EFFECT: cache
         continue-on-error: true
         uses: ./.github/actions/native-artifact-store
         with:
@@ -3508,6 +3581,20 @@ jobs:
             fushi/build/release-artifacts/fushi-*-linux-x64.tar.gz
           if-no-files-found: ignore
           retention-days: ${{ (github.event_name == 'workflow_dispatch' && (github.event.inputs.channel == 'formal' || github.event.inputs.channel == 'beta')) && 30 || 14 }}
+      # 失败诊断：上面那步只在全绿时上传（发布 job 要下载它）；红了的 run 也留一份查原因，
+      # 名字不匹配任何发布 job 的下载（ci_step_independence 规则 4：不是 store）。
+      - name: Upload Linux bundle for failure diagnosis
+        if: failure()
+        env:
+          FUSHI_CI_EFFECT: none
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: failed-desktop-linux-${{ github.run_attempt }}
+          path: |
+            fushi/build/release-artifacts/fushi-*-linux-x86_64.flatpak
+            fushi/build/release-artifacts/fushi-*-linux-x64.tar.gz
+          if-no-files-found: ignore
+          retention-days: 7
       - name: Upload Flatpak repo commit artifact
         if: ${{ success() }}
         env:
@@ -3518,28 +3605,6 @@ jobs:
           path: build/flatpak-repo.tar
           if-no-files-found: error
           retention-days: ${{ (github.event_name == 'workflow_dispatch' && (github.event.inputs.channel == 'formal' || github.event.inputs.channel == 'beta')) && 30 || 14 }}
-      # 持久保存放在调用方、排在本 job 全部检查之后（fetch-vendored-binaries 头注释；
-      # tool/test_flow/ci_step_independence.dart 规则 4、6）：任何检查红了都不入库。
-      - name: Save vendored binaries to native artifact store
-        if: ${{ success() && steps.vendored.outputs.store-hit == 'false' && github.event_name != 'pull_request' && (github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/main') }}
-        uses: ./.github/actions/native-artifact-store
-        env:
-          FUSHI_CI_EFFECT: store
-        with:
-          mode: save
-          name: ${{ steps.vendored.outputs.store-name }}
-          path: ${{ steps.vendored.outputs.store-path }}
-      # 持久保存放在调用方、排在本 job 全部检查之后（fetch-vendored-binaries 头注释；
-      # tool/test_flow/ci_step_independence.dart 规则 4、6）：任何检查红了都不入库。
-      - name: Save Mihon offline build kit to native artifact store
-        if: ${{ success() && steps.mihon_kit.outputs.store-hit == 'false' && github.event_name != 'pull_request' && (github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/main') }}
-        uses: ./.github/actions/native-artifact-store
-        env:
-          FUSHI_CI_EFFECT: store
-        with:
-          mode: save
-          name: ${{ steps.mihon_kit.outputs.store-name }}
-          path: ${{ steps.mihon_kit.outputs.store-path }}
 
   ios:
     # BUG-2817：`release` 事件只给应用 release（tag = v<数字>…）构建；模型 / 依赖资产
@@ -3573,6 +3638,17 @@ jobs:
         with:
           groups: ios
           durable: 'true'
+      # 按输入寻址的缓存入库放在调用方（fetch-vendored-binaries 头注释；ci_step_independence
+      # 规则 4 的 cache）：点名取件步骤与校验它的检查，本 job 别处红了照样入库，下次直接复用。
+      - name: Save vendored binaries to native artifact store
+        if: ${{ !cancelled() && steps.vendored.outcome == 'success' && steps.vendored.outputs.store-hit == 'false' && github.event_name != 'pull_request' && (github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/main') }}
+        uses: ./.github/actions/native-artifact-store
+        env:
+          FUSHI_CI_EFFECT: cache
+        with:
+          mode: save
+          name: ${{ steps.vendored.outputs.store-name }}
+          path: ${{ steps.vendored.outputs.store-path }}
       # 原生产物持久库名字（唯一算法 .github/actions/native-store-names/names.sh）。与
       # build-multiplatform.yml ios job 同名：同一个 device staticlib。
       - name: Resolve native artifact store names
@@ -3891,6 +3967,17 @@ jobs:
         run: |
           set -euo pipefail
           bash native/fushi_ios_umbrella/build_ios_staticlib.sh device
+      # 只在上面那道 Release Runner 符号核对真跑过之后才存（testflight_only 的 run 不走它）。
+      - name: Save iOS umbrella staticlib to native artifact store
+        if: ${{ !cancelled() && steps.ios_umbrella_build.outcome == 'success' && steps.ios_native_store.outputs.hit != 'true' && github.event.inputs.testflight_only != 'true' }}
+        env:
+          FUSHI_CI_EFFECT: cache
+        continue-on-error: true
+        uses: ./.github/actions/native-artifact-store
+        with:
+          mode: save
+          name: ${{ steps.native_store.outputs.ios_native }}
+          path: native/fushi_ios_umbrella/prebuilt/ios
       # BUG-4655：--split-debug-info 把 Dart AOT 的 CodeSourceMap 换成 DWARF 栈、调试信息拆到
       # 单独目录（App.framework 约 -15 MB）。不加 --obfuscate：只多省 0.7 MB，而仓里有按
       # runtimeType.toString() 判断的代码，混淆后会坏。Dart 栈还原用 `flutter symbolize`
@@ -4011,9 +4098,9 @@ jobs:
           IOS_DIST_CERT_P12_BASE64: ${{ secrets.IOS_DIST_CERT_P12_BASE64 }}
           IOS_PROVISIONING_PROFILE_BASE64: ${{ secrets.IOS_PROVISIONING_PROFILE_BASE64 }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-          APPSTORE_API_KEY_ID: ${{ secrets.APPSTORE_API_KEY_ID }}
-          APPSTORE_API_ISSUER_ID: ${{ secrets.APPSTORE_API_ISSUER_ID }}
-          APPSTORE_API_PRIVATE_KEY: ${{ secrets.APPSTORE_API_PRIVATE_KEY }}
+          HAS_APPSTORE_API_KEY_ID: ${{ secrets.APPSTORE_API_KEY_ID != '' }}
+          HAS_APPSTORE_API_ISSUER_ID: ${{ secrets.APPSTORE_API_ISSUER_ID != '' }}
+          HAS_APPSTORE_API_PRIVATE_KEY: ${{ secrets.APPSTORE_API_PRIVATE_KEY != '' }}
           RELEASE_CHANNEL: ${{ steps.channel.outputs.channel }}
           INPUT_UPLOAD_TESTFLIGHT: ${{ github.event.inputs.upload_testflight }}
           INPUT_BUILD_ONLY: ${{ github.event.inputs.build_only }}
@@ -4023,8 +4110,8 @@ jobs:
           set -euo pipefail
           CREDS=false
           if [ -n "$IOS_DIST_CERT_P12_BASE64" ] && [ -n "$IOS_PROVISIONING_PROFILE_BASE64" ] \
-             && [ -n "$APPLE_TEAM_ID" ] && [ -n "$APPSTORE_API_KEY_ID" ] \
-             && [ -n "$APPSTORE_API_ISSUER_ID" ] && [ -n "$APPSTORE_API_PRIVATE_KEY" ]; then
+             && [ -n "$APPLE_TEAM_ID" ] && [ "$HAS_APPSTORE_API_KEY_ID" = true ] \
+             && [ "$HAS_APPSTORE_API_ISSUER_ID" = true ] && [ "$HAS_APPSTORE_API_PRIVATE_KEY" = true ]; then
             CREDS=true
           fi
           # 两条路上传：
@@ -4416,28 +4503,6 @@ jobs:
           path: fushi/build/ios/ipa/*.ipa
           if-no-files-found: error
           retention-days: ${{ (github.event_name == 'workflow_dispatch' && (github.event.inputs.channel == 'formal' || github.event.inputs.channel == 'beta')) && 30 || 1 }}
-      # 持久保存放在调用方、排在本 job 全部检查之后（fetch-vendored-binaries 头注释；
-      # tool/test_flow/ci_step_independence.dart 规则 4、6）：任何检查红了都不入库。
-      - name: Save vendored binaries to native artifact store
-        if: ${{ success() && steps.vendored.outputs.store-hit == 'false' && github.event_name != 'pull_request' && (github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/main') }}
-        uses: ./.github/actions/native-artifact-store
-        env:
-          FUSHI_CI_EFFECT: store
-        with:
-          mode: save
-          name: ${{ steps.vendored.outputs.store-name }}
-          path: ${{ steps.vendored.outputs.store-path }}
-      # 只在上面那道 Release Runner 符号核对真跑过之后才存（testflight_only 的 run 不走它）。
-      - name: Save iOS umbrella staticlib to native artifact store
-        if: ${{ success() && steps.ios_native_store.outputs.hit != 'true' && github.event.inputs.testflight_only != 'true' }}
-        env:
-          FUSHI_CI_EFFECT: store
-        continue-on-error: true
-        uses: ./.github/actions/native-artifact-store
-        with:
-          mode: save
-          name: ${{ steps.native_store.outputs.ios_native }}
-          path: native/fushi_ios_umbrella/prebuilt/ios
       # The single non-blocking `publish` job downloads this artifact and does
       # all Release publishing, so iOS builds in parallel with Windows/macOS and
       # never blocks (or is blocked by) the other platforms.
@@ -4451,6 +4516,18 @@ jobs:
           path: fushi/build/release-artifacts/fushi-*-ios.ipa
           if-no-files-found: ignore
           retention-days: ${{ (github.event_name == 'workflow_dispatch' && (github.event.inputs.channel == 'formal' || github.event.inputs.channel == 'beta')) && 30 || 14 }}
+      # 失败诊断：上面那步只在全绿时上传（发布 job 要下载它）；红了的 run 也留一份查原因，
+      # 名字不匹配任何发布 job 的下载（ci_step_independence 规则 4：不是 store）。
+      - name: Upload iOS IPA for failure diagnosis
+        if: failure()
+        env:
+          FUSHI_CI_EFFECT: none
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: failed-desktop-ios-${{ github.run_attempt }}
+          path: fushi/build/release-artifacts/fushi-*-ios.ipa
+          if-no-files-found: ignore
+          retention-days: 7
 
   # TestFlight 上传（2026-10-17 从 ios job 拆出）：与 publish 同一个审批门。正式 / 测试版
   # dispatch 走环境 `release-publish`，ios job 签好的 IPA 停在这里等批准；push 的
@@ -4741,14 +4818,39 @@ jobs:
       # publishing here. merge-multiple flattens them into one dir; a failed
       # platform simply contributes no file (uploads use if-no-files-found:
       # ignore), so a broken mac/iOS build never blocks the Windows publish.
-      - name: Download platform release artifacts
-        if: ${{ success() }}
+      # 按平台逐个下载，每个只在它的平台 job 绿了时下（ci_step_independence 规则 7 的
+      # 逐 artifact 门控）：平台 job 在上传之后才红的，它的资产也不发。
+      - name: Download Windows release artifacts
+        if: ${{ success() && needs.windows.result == 'success' }}
         env:
           FUSHI_CI_EFFECT: none
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
-          pattern: desktop-artifacts-*
-          merge-multiple: true
+          name: desktop-artifacts-windows
+          path: fushi/build/release-artifacts
+      - name: Download macOS release artifacts
+        if: ${{ success() && needs.macos.result == 'success' }}
+        env:
+          FUSHI_CI_EFFECT: none
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: desktop-artifacts-macos
+          path: fushi/build/release-artifacts
+      - name: Download iOS release artifacts
+        if: ${{ success() && needs.ios.result == 'success' }}
+        env:
+          FUSHI_CI_EFFECT: none
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: desktop-artifacts-ios
+          path: fushi/build/release-artifacts
+      - name: Download Linux release artifacts
+        if: ${{ success() && needs.linux.result == 'success' }}
+        env:
+          FUSHI_CI_EFFECT: none
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: desktop-artifacts-linux
           path: fushi/build/release-artifacts
       - name: Upload assets to GitHub Release event
         if: ${{ success() && github.event_name == 'release' }}
@@ -4976,7 +5078,7 @@ jobs:
         timeout-minutes: 3
         shell: bash
         env:
-          FUSHI_CI_EFFECT: none
+          FUSHI_CI_EFFECT: report
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPO: ${{ github.repository }}
         run: bash tool/publish_debug_pulse.sh

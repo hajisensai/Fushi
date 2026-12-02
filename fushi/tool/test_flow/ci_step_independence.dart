@@ -16,6 +16,11 @@
 // held to the rules; every step states its own position, and the table only
 // tells which statement it must make.
 //
+// Side effects are declared, and a declaration is held to what the step can
+// do. A step says what it changes outside the run in its own `env:` (never
+// the job's / workflow's): `FUSHI_CI_EFFECT: publish | deploy | sign | store
+// | cache | notify | report | read | none` ([CiEffect]).
+//
 // The rules, for every job of every workflow and every composite action
 // (`.github/actions/*/action.yml`, whose steps chain the same way):
 // 1. Explicit status. Every step after the first has a status function as a
@@ -30,37 +35,72 @@
 //    steps that one names) must not hang on `success()` (explicit or
 //    implicit) while a check it does not declare runs before it: that check's
 //    red would skip it, and the named check with it. The one structural
-//    exception: a declared `publish` / `deploy` step. What verifies a deploy
-//    (a smoke test) needs the deploy, and the deploy rightly needs every
-//    earlier step.
-// 4. Declared side effects. A step says what it does outside the run in its
-//    own `env:` (never the job's / workflow's): `FUSHI_CI_EFFECT: publish |
-//    deploy | store | notify | none` ([CiEffect]). It must declare when
+//    exception: a declared `publish` / `deploy` / `sign` step. What verifies
+//    it (a smoke test, a notarization check) needs it, and it rightly needs
+//    every earlier step.
+// 4. Declarations. A step must declare when
 //    - it is not a check and its job can write (the job token has a write
-//      scope, or the step reads a secret outside [kCiReadOnlySecrets]);
+//      scope, or the step holds a write credential: a secret outside
+//      [kCiReadOnlySecrets], or `github.token` / `GITHUB_TOKEN` while the
+//      token can write);
 //    - it is a step of a composite action and not a check (a composite runs
 //      with whatever its caller can write);
 //    - it runs after a failure (`always()` / `!cancelled()`) and is not a
-//      check, or is a check of a job that can write: then it declares `none`;
+//      check, or is a check of a job that can write;
 //    - it calls an action that writes ([kCiWritingActions]), or a composite
 //      action with a declared effect inside (its own declaration must not be
 //      `none` then).
-//    A step that declares an effect other than `none` has `success()` (or
-//    `failure()`: a rollback) as a top-level conjunct.
+//    What it may declare:
+//    - a step that holds a write credential and is not a check never
+//      declares `none`;
+//    - a step whose command is a check ([kCiCheckCommand]) declares nothing
+//      or `none`: a check that also ships is two steps;
+//    - `publish` / `deploy` / `sign` / `store` / `notify` have `success()`
+//      (or `failure()`: a rollback) as a top-level conjunct;
+//    - `cache` is only an input-addressed cache save ([kCiCacheActions]):
+//      it runs after failures (`!cancelled()`), names the step that produced
+//      what it stores, and names every check that names that step (the
+//      product's own verification), all before it. A red elsewhere in the
+//      job does not stop it: what it stores is fixed by its inputs, and the
+//      next run (a PR re-push) reuses it instead of rebuilding;
+//    - `report` writes only this run's own status (the debug pulse): it runs
+//      after failures (`always()` / `!cancelled()` / `failure()`) and no
+//      check names it;
+//    - `read` holds a write credential and only reads with it; a step
+//      without one declares `none`.
+//    `sign`, `report`, `read` and the diagnostic role step outside the
+//    check rules by their own word; the guard keeps every one of them in a ratchet
+//    snapshot ([ciDeclaredRoleInventory]), so a new one is a reviewed edit.
 // 5. A job with a side effect gates on its checks: none of its checks is
-//    `continue-on-error` (that red would not stop the publish), unless every
-//    side effect of the job names it (its red stops them all by the effect's
-//    own condition). A step that reports without gating declares
-//    `FUSHI_CI_ROLE: diagnostic`, is `continue-on-error: true`, and is not a
-//    check.
+//    `continue-on-error` (anything but a literal `false`: `${{ true }}` and
+//    `${{ matrix.x }}` can be true), unless every side effect of the job
+//    names it (its red stops them all by the effect's own condition). A step
+//    that reports without gating declares `FUSHI_CI_ROLE: diagnostic`, is
+//    `continue-on-error: true`, and is not a check.
 // 6. Checks do not trail a side effect of their job: a check after a step
 //    with a declared effect would find a red only after it was shipped /
-//    stored. The exception is the check that names a `publish` / `deploy`
-//    step (it verifies what was deployed).
-// 7. Jobs with a side effect that run after an upstream failure (a job-level
-//    `always()` / `!cancelled()`) name every job they need in a top-level
-//    conjunct of their `if:` (`needs.<job>.result …`).
+//    stored. The exception is the check that names a `publish` / `deploy` /
+//    `sign` step (it verifies what was shipped / signed). A `cache` only
+//    needs the checks that verify its product before it (rule 4).
+// 7. Jobs. A job with a side effect that runs after an upstream failure (a
+//    job-level `always()` / `!cancelled()`) proves, for every job it needs,
+//    that the upstream's failure stops it: a top-level conjunct of its `if:`
+//    whose every `||` branch holds `needs.<job>.result == 'success'`,
+//    `needs.<job>.result == 'skipped'` beside an input / vars test (a skip
+//    the run asked for), or `needs.<job>.outputs.<o> == …` where `<o>` reads
+//    the outcome of a `success()` store / publish step of that job (the
+//    upload it consumes, named). A `!=` on `needs.<job>.result` proves
+//    nothing (`!= 'cancelled'` is true on failure) and is a violation.
+//    Per-artifact gating is the other proof: the job reads nothing of that
+//    upstream but its artifacts, and every download of them is gated so.
 // 8. Every `steps.<id>` an `if:` names is an earlier step of the same job.
+// 9. A job that publishes / deploys needs (transitively) every job of its
+//    workflow that runs a check, or consumes only artifacts: it checks out
+//    nothing, and every artifact it downloads is a `success()` store upload
+//    (rule 6 puts that after all checks of its job). No job with a side
+//    effect needs (transitively) a job that runs a check under job-level
+//    `continue-on-error`: a failed one reports `needs.<job>.result ==
+//    'success'` (actions/runner#1161).
 // The job's own verdict does not change: any failed step still fails it.
 //
 // Composite actions: a composite's steps evaluate `success()` against the
@@ -122,29 +162,70 @@ const String kCiRoleEnv = 'FUSHI_CI_ROLE';
 /// What a step changes outside the run, as it declares it
 /// (`FUSHI_CI_EFFECT`).
 enum CiEffect {
-  /// Ships what the run built: a GitHub Release, a manifest, a branch push.
+  /// Ships what the run built: a GitHub Release, a manifest, a branch push,
+  /// an image push (and the registry login that holds the push credential).
   publish,
 
-  /// Changes a live service (a Worker, Pages, a database).
+  /// Changes a live service (a Worker, Pages, a database, an R2 bucket).
   deploy,
 
-  /// Writes a durable store later runs read: the native artifact store, a
-  /// cache save, a workflow artifact a publish job ships.
+  /// Hands a build to an external signing / notarization service (the Apple
+  /// notary): leaves a record there, ships nothing.
+  sign,
+
+  /// Writes repository / CI state that other runs or this run's publish
+  /// read: a workflow artifact a publish job ships, the run list (cancel),
+  /// caches it deletes, a workflow it re-enables.
   store,
+
+  /// Saves an input-addressed build cache ([kCiCacheActions]): what it
+  /// stores is fixed by its inputs, so it is saved as soon as the checks that
+  /// verify the product are green, whatever else the job finds.
+  cache,
 
   /// Tells someone outside the run about its product (an issue comment that
   /// says "released in …").
   notify,
 
+  /// Writes only this run's own status where others can read it (the debug
+  /// pulse): runs after failures, and no check depends on it.
+  report,
+
+  /// Holds a credential that can write and only reads with it (the native
+  /// artifact store's cross-run lookup, a ledger read, a token check).
+  /// Nothing proves it only reads, so the guard ratchets every one.
+  read,
+
   /// Nothing outside the run depends on it: setup, logs, run-local
-  /// artifacts, reports of the run's own state.
+  /// artifacts.
   none,
 }
 
+/// Effects a red check must stop: the job gates on its checks for them
+/// (rules 4–7).
+const Set<CiEffect> _gating = <CiEffect>{
+  CiEffect.publish,
+  CiEffect.deploy,
+  CiEffect.sign,
+  CiEffect.store,
+  CiEffect.notify,
+};
+
+/// Effects whose verification needs them: a check after one that names it
+/// verifies what was shipped / signed (rules 3 and 6).
+const Set<CiEffect> _verified = <CiEffect>{
+  CiEffect.publish,
+  CiEffect.deploy,
+  CiEffect.sign,
+};
+
+/// Effects that put the run's product in front of users (rule 9).
+const Set<CiEffect> _shipping = <CiEffect>{CiEffect.publish, CiEffect.deploy};
+
 /// Secrets that grant no write anywhere: keys baked into the app build and
 /// signing material (signing changes nothing outside the run; shipping the
-/// signed file is the publish step's effect). Any other secret is treated as
-/// one that can write.
+/// signed file is the publish step's effect). Any other secret is a write
+/// credential; `GITHUB_TOKEN` is one when the job token can write.
 const Set<String> kCiReadOnlySecrets = <String>{
   'TMDB_API_KEY',
   'OPENSUBTITLES_API_KEY',
@@ -183,6 +264,20 @@ const List<String> kCiEffectActions = <String>[
   'softprops/action-gh-release@',
   'actions/deploy-pages@',
 ];
+
+/// The input-addressed cache saves, the only steps that may declare `cache`:
+/// the native artifact store in `save` mode (its name is the hash of its
+/// inputs) and `actions/cache/save` (keyed by its inputs).
+const List<String> kCiCacheActions = <String>[
+  './.github/actions/native-artifact-store',
+  'actions/cache/save@',
+];
+
+bool _isCacheSave(CiStep step) {
+  final String uses = step.uses ?? '';
+  if (uses.startsWith('actions/cache/save@')) return true;
+  return uses == kCiCacheActions.first && step.inputs['mode'] == 'save';
+}
 
 final RegExp _inputTest = RegExp(
   r"^inputs\.([A-Za-z0-9_-]+) (==|!=) '([^']*)'$",
@@ -235,6 +330,10 @@ CiEffect? ciDeclaredEffectOf(CiStep step) {
 /// [step] declares itself a diagnostic: it reports, never gates.
 bool isCiDiagnosticStep(CiStep step) => step.ownEnv[kCiRoleEnv] == 'diagnostic';
 
+/// Whether [step]'s own commands run a check ([kCiCheckCommand]).
+bool _runsCheckCommand(CiStep step) =>
+    _commandLines(step).any(kCiCheckCommand.hasMatch);
+
 /// Whether [step] delivers a verdict (runs tests, an analyzer, a guard, a
 /// verification) rather than only setting the job up. Any of:
 /// - its script runs a check command ([kCiCheckCommand]);
@@ -245,7 +344,8 @@ bool isCiDiagnosticStep(CiStep step) => step.ownEnv[kCiRoleEnv] == 'diagnostic';
 ///   verify / smoke …`, or a check word (`tests`, `guard`, `gate`, …) in a
 ///   name that does not start with a setup verb.
 /// A declared diagnostic ([isCiDiagnosticStep]) or a step that declares a
-/// side effect is not a check.
+/// side effect is not a check (rule 4 forbids the latter for a check
+/// command).
 bool isCiCheckStep(
   CiStep step, {
   Map<String, CiJob> actions = const <String, CiJob>{},
@@ -253,7 +353,7 @@ bool isCiCheckStep(
   if (isCiDiagnosticStep(step)) return false;
   final CiEffect? declared = ciDeclaredEffectOf(step);
   if (declared != null && declared != CiEffect.none) return false;
-  if (_commandLines(step).any(kCiCheckCommand.hasMatch)) return true;
+  if (_runsCheckCommand(step)) return true;
   final String? local = _localAction(step);
   if (local != null && actions[local] != null) {
     if (_reachable(
@@ -297,15 +397,19 @@ CiEffect? _innerEffectOf(CiStep step, Map<String, CiJob> actions) {
   return null;
 }
 
+/// The effect [step] (a step inside a composite) passes to its caller: its
+/// declaration, else what it calls. `read` stays inside: the composite holds
+/// the caller's token by construction, and reading with it changes nothing.
 CiEffect? _effectThrough(CiStep step, Map<String, CiJob> actions) {
   final CiEffect? declared = ciDeclaredEffectOf(step);
+  if (declared == CiEffect.read) return null;
   if (declared != null && declared != CiEffect.none) return declared;
   return _innerEffectOf(step, actions);
 }
 
-/// The artifact names (as patterns) that a job of [workflow] with a side
-/// effect downloads: the artifacts its publish ships. A download without a
-/// name or pattern takes every artifact of the run.
+/// The artifact names (as patterns) that a job of [workflow] that ships or
+/// notifies downloads: the artifacts its publish ships. A download without
+/// a name or pattern takes every artifact of the run.
 List<RegExp> ciPublishedArtifacts(
   CiWorkflow workflow,
   Map<String, CiJob> actions,
@@ -314,17 +418,28 @@ List<RegExp> ciPublishedArtifacts(
   for (final CiJob j in workflow.jobs) {
     if (!j.sequence.any((CiStep s) {
       final CiEffect? e = ciEffectOf(s, actions: actions);
-      return e != null && e != CiEffect.store;
+      return e == CiEffect.publish ||
+          e == CiEffect.deploy ||
+          e == CiEffect.notify;
     })) {
       continue;
     }
     for (final CiStep s in j.sequence) {
-      if (!(s.uses ?? '').startsWith('actions/download-artifact@')) continue;
-      final String? pattern = s.inputs['name'] ?? s.inputs['pattern'];
-      out.add(pattern == null ? RegExp('') : _artifactPattern(pattern));
+      final RegExp? p = _downloadPattern(s);
+      if (p != null) out.add(p);
     }
   }
   return out;
+}
+
+/// What a `download-artifact` step takes, as a RegExp over artifact names;
+/// null for any other step.
+RegExp? _downloadPattern(CiStep step) {
+  if (!(step.uses ?? '').startsWith('actions/download-artifact@')) {
+    return null;
+  }
+  final String? pattern = step.inputs['name'] ?? step.inputs['pattern'];
+  return pattern == null ? RegExp('') : _artifactPattern(pattern);
 }
 
 /// A download's `name` / `pattern` as a RegExp: `*` and `${{ … }}` match
@@ -336,6 +451,14 @@ RegExp _artifactPattern(String glob) {
       .join('.*');
   return RegExp('^$body\$');
 }
+
+/// The `upload-artifact` steps of [job] whose artifact [download] takes.
+List<CiStep> _uploadsTakenBy(RegExp download, CiJob job) => <CiStep>[
+  for (final CiStep s in job.sequence)
+    if ((s.uses ?? '').startsWith('actions/upload-artifact@') &&
+        download.hasMatch(s.inputs['name'] ?? 'artifact'))
+      s,
+];
 
 /// The status function of a step's (or job's) `if:`.
 enum CiStatus {
@@ -386,10 +509,67 @@ CiStatus? ciStatusOf(String? condition) {
   return found ?? CiStatus.implicit;
 }
 
+/// [expression] split on top-level [op] (`&&` / `||`) after its `${{ }}`
+/// wrapper and enclosing parentheses are removed.
+List<String> _splitOn(String expression, String op) {
+  final String c = _unwrap(expression);
+  final List<String> out = <String>[];
+  int depth = 0;
+  bool quoted = false;
+  int start = 0;
+  for (int i = 0; i < c.length; i++) {
+    final String ch = c[i];
+    if (ch == "'") quoted = !quoted;
+    if (quoted) continue;
+    if (ch == '(') depth++;
+    if (ch == ')') depth--;
+    if (depth == 0 && c.startsWith(op, i)) {
+      out.add(c.substring(start, i).trim());
+      start = i + op.length;
+      i += op.length - 1;
+    }
+  }
+  out.add(c.substring(start).trim());
+  return <String>[
+    for (final String part in out)
+      if (part.isNotEmpty) part,
+  ];
+}
+
+/// [expression] without its `${{ }}` wrapper and the parentheses that
+/// enclose all of it.
+String _unwrap(String expression) {
+  String c = expression.trim();
+  if (c.startsWith(r'${{') && c.endsWith('}}')) {
+    c = c.substring(3, c.length - 2).trim();
+  }
+  while (c.startsWith('(') && _closing(c) == c.length - 1) {
+    c = c.substring(1, c.length - 1).trim();
+  }
+  return c;
+}
+
+/// The index of the parenthesis that closes the one [c] starts with.
+int _closing(String c) {
+  int depth = 0;
+  bool quoted = false;
+  for (int i = 0; i < c.length; i++) {
+    if (c[i] == "'") quoted = !quoted;
+    if (quoted) continue;
+    if (c[i] == '(') depth++;
+    if (c[i] == ')' && --depth == 0) return i;
+  }
+  return -1;
+}
+
 final RegExp _stepRef = RegExp(r'steps\.([A-Za-z0-9_-]+)\.');
 final RegExp _successRef = RegExp(
   r"steps\.([A-Za-z0-9_-]+)\.(outcome|conclusion)\s*==\s*'success'",
 );
+final RegExp _outcomeRef = RegExp(
+  r"steps\.([A-Za-z0-9_-]+)\.outcome\s*==\s*'success'",
+);
+final RegExp _tokenRef = RegExp(r'\bgithub\.token\b|\bsecrets\.GITHUB_TOKEN\b');
 
 /// The step ids [condition] reads (`steps.<id>.…`).
 Set<String> ciStepRefsOf(String? condition) => <String>{
@@ -403,22 +583,51 @@ Set<String> ciSuccessRefsOf(String? condition) => <String>{
     for (final RegExpMatch m in _successRef.allMatches(condition)) m.group(1)!,
 };
 
+/// The step ids [condition] requires to have succeeded before
+/// `continue-on-error` (`outcome`, not `conclusion`).
+Set<String> _outcomeRefsOf(String? condition) => <String>{
+  if (condition != null)
+    for (final RegExpMatch m in _outcomeRef.allMatches(condition)) m.group(1)!,
+};
+
+/// Whether [step] holds a credential that can write: a secret outside
+/// [kCiReadOnlySecrets], or the job token (`github.token`,
+/// `secrets.GITHUB_TOKEN`) when it can write (a composite's token is its
+/// caller's, so it can).
+bool ciHoldsWriteCredential(CiJob job, CiStep step) =>
+    _credentialsOf(job, step).isNotEmpty;
+
+/// The write credentials [step] holds, by name (`github.token` for the
+/// job token).
+List<String> _credentialsOf(CiJob job, CiStep step) => <String>[
+  ...step.secrets.where(
+    (String s) => s != 'GITHUB_TOKEN' && !kCiReadOnlySecrets.contains(s),
+  ),
+  if ((job.isComposite || job.tokenWrites) &&
+      <String>[
+        ...step.script,
+        ...step.env.values,
+        ...step.inputs.values,
+      ].any(_tokenRef.hasMatch))
+    'github.token',
+];
+
 /// Whether a step of [job] can write outside the run: the job token has a
-/// write scope, or [step] reads a secret that can write.
+/// write scope, or [step] holds a write credential.
 bool ciCanWrite(CiJob job, CiStep step) =>
-    (!job.isComposite && job.tokenWrites) ||
-    step.secrets.any((String s) => !kCiReadOnlySecrets.contains(s));
+    (!job.isComposite && job.tokenWrites) || ciHoldsWriteCredential(job, step);
 
 String _cond(String? c) => c == null ? '隐式 success()' : '`$c`';
 
 /// What is wrong with [job] by this file's rules; empty when nothing is.
 /// [actions]: the composite actions, by directory name. [published]: the
-/// workflow artifacts a job with a side effect downloads
-/// ([ciPublishedArtifacts]).
+/// workflow artifacts a job that ships downloads ([ciPublishedArtifacts]).
+/// [jobs]: the jobs of its workflow, by id (rule 7 reads what it needs).
 List<String> ciIndependenceViolations(
   CiJob job, {
   Map<String, CiJob> actions = const <String, CiJob>{},
   List<RegExp> published = const <RegExp>[],
+  Map<String, CiJob> jobs = const <String, CiJob>{},
 }) {
   final List<CiStep> steps = job.sequence;
   final List<String> out = <String>[];
@@ -455,7 +664,7 @@ List<String> ciIndependenceViolations(
   final List<bool> check = <bool>[
     for (final CiStep s in steps) isCiCheckStep(s, actions: actions),
   ];
-  final bool jobHasEffect = effect.any((CiEffect? e) => e != null);
+  final bool jobHasEffect = effect.any(_gating.contains);
 
   for (int i = 0; i < steps.length; i++) {
     final CiStep s = steps[i];
@@ -489,6 +698,7 @@ List<String> ciIndependenceViolations(
     }
     final CiEffect? inner = _innerEffectOf(s, actions);
     final bool writes = ciCanWrite(job, s);
+    final bool credential = ciHoldsWriteCredential(job, s);
     final bool writingAction =
         s.uses != null && kCiWritingActions.any(s.uses!.startsWith);
     final bool runsAfterFailure = st == CiStatus.runs;
@@ -501,8 +711,8 @@ List<String> ciIndependenceViolations(
       } else if (job.isComposite && !check[i]) {
         why = 'composite action 的步骤以调用方的权限运行';
       } else if (writes && !check[i]) {
-        why = job.isComposite || !job.tokenWrites
-            ? '它读了能写东西的 secret（${s.secrets.where((String x) => !kCiReadOnlySecrets.contains(x)).join(', ')}）'
+        why = credential
+            ? '它持有能写的凭据（${_credentialsOf(job, s).join(', ')}）'
             : '这个 job 的 token 有写权限（permissions ${job.permissions ?? '未写 = 仓库默认 write'}）';
       } else if (runsAfterFailure && (!check[i] || writes)) {
         why = '它在前面失败后照跑（${_cond(s.condition)}）';
@@ -510,10 +720,10 @@ List<String> ciIndependenceViolations(
       if (why != null) {
         out.add(
           '「${s.name}」没在自己的 env 里声明 $kCiEffectEnv（$why）：'
-          '写 publish / deploy / store / notify，或 none（在失败后照跑的步骤只能是 none）',
+          '按它实际做的写 ${CiEffect.values.map((CiEffect e) => e.name).join(' / ')}',
         );
       }
-    } else if (declared == CiEffect.none) {
+    } else if (declared == CiEffect.none || declared == CiEffect.read) {
       if (inner != null) {
         out.add(
           '「${s.name}」声明 $kCiEffectEnv: none，但它调用的 composite action 里有声明 '
@@ -534,22 +744,68 @@ List<String> ciIndependenceViolations(
           '下载去发：它是 store',
         );
       }
+      if (declared == CiEffect.none && credential && !check[i]) {
+        out.add(
+          '「${s.name}」持有能写的凭据（写类 secret，或 token 可写时的 github.token / '
+          'GITHUB_TOKEN）却声明 $kCiEffectEnv: none：按它能做的归类，'
+          '或只给它判断「配没配」的布尔值（`secrets.X != \'\'`）',
+        );
+      }
     }
-    if (declared != null && declared != CiEffect.none && runsAfterFailure) {
+    if (declared != null && declared != CiEffect.none && _runsCheckCommand(s)) {
       out.add(
-        '有副作用（${declared.name}）的步骤「${s.name}」在前面失败后照跑（${_cond(s.condition)}）：'
+        '「${s.name}」跑的是检查命令却声明 $kCiEffectEnv: ${declared.name}：声明副作用的步骤'
+        '不算检查，它的结论就没人管了。检查和发布拆成两步',
+      );
+    }
+    if (declared == CiEffect.read && !credential) {
+      out.add(
+        '「${s.name}」声明 read，但它不持有能写的凭据：read 只给「拿着写凭据、只用来读」的步骤，'
+        '别的写 none',
+      );
+    }
+    if (declared == CiEffect.cache && !_isCacheSave(s)) {
+      out.add(
+        '「${s.name}」声明 cache，但它不是按输入寻址的缓存入库'
+        '（${kCiCacheActions.join(' / ')} 的 save）：cache 只给这两种',
+      );
+    }
+    if (declared == CiEffect.report) {
+      if (st != CiStatus.runs && st != CiStatus.failure) {
+        out.add(
+          'report 步骤「${s.name}」的 if 是 ${_cond(s.condition)}：report 只写本 run 的状态，'
+          '只许挂 always() / !cancelled() / failure()',
+        );
+      }
+      final String? id = s.id;
+      for (int c = 0; c < steps.length; c++) {
+        if (!check[c] || id == null) continue;
+        if (ciStepRefsOf(steps[c].condition).contains(id) ||
+            _namesTransitively(steps, indexOfId, c, <String>{id})) {
+          out.add(
+            '检查「${steps[c].name}」点名了 report 步骤「${s.name}」：report 不许有检查依赖它',
+          );
+        }
+      }
+    }
+    final CiEffect? e = effect[i];
+    if (_gating.contains(declared) && runsAfterFailure) {
+      out.add(
+        '有副作用（${declared!.name}）的步骤「${s.name}」在前面失败后照跑（${_cond(s.condition)}）：'
         '检查红了它也会发布 / 部署 / 入库。写成 `\${{ success() && … }}`',
       );
     }
-    final CiEffect? e = effect[i];
-    if (e != null &&
+    if (_gating.contains(e) &&
         st != CiStatus.success &&
         st != CiStatus.failure &&
         !(runsAfterFailure && declared != null)) {
       out.add(
-        '有副作用（${e.name}）的步骤「${s.name}」没把 success() 写成 if 的顶层合取项'
+        '有副作用（${e!.name}）的步骤「${s.name}」没把 success() 写成 if 的顶层合取项'
         '（${_cond(s.condition)}）：它必须声明前面全部步骤（含全部检查）都成功才跑',
       );
+    }
+    if (declared == CiEffect.cache) {
+      out.addAll(_cacheViolations(steps, indexOfId, check, status, i));
     }
 
     // Rule 5.
@@ -564,48 +820,28 @@ List<String> ciIndependenceViolations(
         s.continueOnError &&
         !_gatesEveryEffect(steps, indexOfId, effect, i)) {
       out.add(
-        '检查「${s.name}」是 continue-on-error，而这个 job 有副作用步骤：它红了也照样发布。'
-        '要么去掉 continue-on-error，要么它只是诊断、声明 $kCiRoleEnv: diagnostic',
+        '检查「${s.name}」是 continue-on-error（除字面量 false 外都可能为真），而这个 job '
+        '有副作用步骤：它红了也照样发布。要么去掉 continue-on-error，要么它只是诊断、'
+        '声明 $kCiRoleEnv: diagnostic',
       );
     }
   }
 
   // Rule 7 (job level).
   if (!job.isComposite && jobHasEffect) {
-    final CiStatus? js = ciStatusOf(job.condition);
-    if (js == null) {
-      out.add('job 的 if（`${job.condition}`）里状态函数不是顶层 && 合取项：上游失败后它跑不跑说不清');
-    } else if (js == CiStatus.runs) {
-      final List<String> parts = ciConditionConjuncts(job.condition!);
-      for (final String need in job.needs) {
-        final bool named = parts.any(
-          (String p) =>
-              !_statusCall.hasMatch(p) &&
-              RegExp('needs\\.${RegExp.escape(need)}\\.result\\b').hasMatch(p),
-        );
-        if (!named) {
-          out.add(
-            '有副作用的 job 用 ${job.condition!.contains('always()') ? 'always()' : '!cancelled()'} '
-            '在上游失败后照跑，却没在 if 的顶层合取项里写 needs.$need.result 的条件：'
-            '$need 红了它照样发布',
-          );
-        }
-      }
-    }
+    out.addAll(_needsViolations(job, jobs, actions));
   }
 
   // Rule 6.
-  final Set<String> deployIds = <String>{
+  final Set<String> verifiedIds = <String>{
     for (int i = 0; i < steps.length; i++)
-      if (steps[i].id != null &&
-          (effect[i] == CiEffect.publish || effect[i] == CiEffect.deploy))
-        steps[i].id!,
+      if (steps[i].id != null && _verified.contains(effect[i])) steps[i].id!,
   };
   for (int e = 0; e < steps.length; e++) {
-    if (effect[e] == null) continue;
+    if (!_gating.contains(effect[e])) continue;
     for (int c = e + 1; c < steps.length; c++) {
       if (!check[c]) continue;
-      if (_namesTransitively(steps, indexOfId, c, deployIds)) continue;
+      if (_namesTransitively(steps, indexOfId, c, verifiedIds)) continue;
       out.add(
         '检查「${steps[c].name}」排在有副作用（${effect[e]!.name}）的「${steps[e].name}」之后：'
         '它红的时候东西已经发出去 / 入库了。把副作用挪到本 job 全部检查之后',
@@ -651,8 +887,9 @@ List<String> ciIndependenceViolations(
     bool result;
     if (steps[c].id != null && refs.contains(steps[c].id)) {
       result = false;
-    } else if (effect[x] == CiEffect.publish || effect[x] == CiEffect.deploy) {
-      // Verifying a deploy needs the deploy, which needs everything.
+    } else if (_verified.contains(effect[x])) {
+      // Verifying a shipped / signed product needs it, which needs
+      // everything before it.
       result = false;
     } else {
       switch (status[x]) {
@@ -687,6 +924,183 @@ List<String> ciIndependenceViolations(
   return out;
 }
 
+/// Rule 4 for the `cache` step at [k]: it runs after failures, names what
+/// produced its content, and names every check that names a producer (the
+/// product's verification), each of them before it.
+List<String> _cacheViolations(
+  List<CiStep> steps,
+  Map<String, int> indexOfId,
+  List<bool> check,
+  List<CiStatus?> status,
+  int k,
+) {
+  final CiStep cache = steps[k];
+  final List<String> out = <String>[];
+  if (status[k] != CiStatus.runs) {
+    out.add(
+      '缓存入库「${cache.name}」的 if 是 ${_cond(cache.condition)}：按输入寻址的缓存不挂整个 '
+      "job 的 success()，写 `\${{ !cancelled() && steps.<产出步骤>.outcome == 'success' && "
+      "steps.<校验它的检查>.outcome == 'success' && … }}`，本 job 别处红了照样入库，"
+      '下次（PR 再推）直接复用',
+    );
+  }
+  final Set<String> named = _outcomeRefsOf(cache.condition);
+  // The producers: the named steps that do not themselves name another named
+  // step (those are its verifiers).
+  final Set<String> producers = <String>{
+    for (final String id in named)
+      if (indexOfId[id] != null &&
+          indexOfId[id]! < k &&
+          _outcomeRefsOf(
+            steps[indexOfId[id]!].condition,
+          ).intersection(named).isEmpty)
+        id,
+  };
+  if (producers.isEmpty) {
+    out.add(
+      "缓存入库「${cache.name}」没点名产出它内容的步骤（steps.<id>.outcome == 'success'）："
+      '产出红了也会把半成品入库',
+    );
+  }
+  for (int c = 0; c < steps.length; c++) {
+    if (!check[c] || c == k) continue;
+    if (_outcomeRefsOf(steps[c].condition).intersection(producers).isEmpty) {
+      continue;
+    }
+    if (c > k) {
+      out.add(
+        '检查「${steps[c].name}」校验缓存入库「${cache.name}」的产物，却排在入库之后：'
+        '它红的时候东西已经入库了',
+      );
+    } else if (steps[c].id == null || !named.contains(steps[c].id)) {
+      out.add(
+        '缓存入库「${cache.name}」没点名校验它产物的检查「${steps[c].name}」'
+        "（steps.<id>.outcome == 'success'）：检查红了照样入库",
+      );
+    }
+  }
+  return out;
+}
+
+final RegExp _needResultNotEqual = RegExp(
+  r'needs\.([A-Za-z0-9_-]+)\.result\s*!=',
+);
+final RegExp _inputOrVar = RegExp(r'\b(inputs|vars)\.');
+
+/// Rule 7 for [job]: when it runs after upstream failures, each job it
+/// needs is proven to stop it on failure.
+List<String> _needsViolations(
+  CiJob job,
+  Map<String, CiJob> jobs,
+  Map<String, CiJob> actions,
+) {
+  final List<String> out = <String>[];
+  final CiStatus? js = ciStatusOf(job.condition);
+  if (js == null) {
+    return <String>[
+      'job 的 if（`${job.condition}`）里状态函数不是顶层 && 合取项：上游失败后它跑不跑说不清',
+    ];
+  }
+  if (js != CiStatus.runs) return out;
+  for (final RegExpMatch m in _needResultNotEqual.allMatches(job.condition!)) {
+    out.add(
+      '有副作用的 job 的 if 写了 `needs.${m.group(1)}.result !=`：不等于某个值证明不了上游没红'
+      "（!= 'cancelled' 在 failure 时为真）。写 == 'success'",
+    );
+  }
+  final List<String> parts = ciConditionConjuncts(job.condition!);
+  for (final String need in job.needs) {
+    final CiJob? upstream = jobs[need];
+    if (parts.any((String p) => _gatesNeed(p, need, upstream))) continue;
+    if (_gatesNeedPerArtifact(job, need, upstream)) continue;
+    out.add(
+      '有副作用的 job 用 ${job.condition!.contains('always()') ? 'always()' : '!cancelled()'} '
+      '在上游失败后照跑，却证明不了 $need 红了它不跑：if 里要有一个顶层合取项，它的每个 || '
+      "分支都含 needs.$need.result == 'success'、受输入门控的 == 'skipped' 或点名 $need "
+      '上传步骤的 needs.$need.outputs.<o>；或者只经 artifact 消费 $need、每个下载都这样门控',
+    );
+  }
+  return out;
+}
+
+/// Whether the conjunct [part] is false whenever job [need] failed.
+bool _gatesNeed(String part, String need, CiJob? upstream) {
+  final String n = RegExp.escape(need);
+  if (RegExp('needs\\.$n\\.result\\s*!=').hasMatch(part)) return false;
+  return _splitOn(part, '||').every((String branch) {
+    final List<String> terms = _splitOn(branch, '&&');
+    for (final String t in terms) {
+      if (RegExp("^needs\\.$n\\.result == 'success'\$").hasMatch(t)) {
+        return true;
+      }
+      if (RegExp("^needs\\.$n\\.result == 'skipped'\$").hasMatch(t) &&
+          terms.any((String o) => o != t && _inputOrVar.hasMatch(o))) {
+        return true;
+      }
+      final RegExpMatch? out = RegExp(
+        "^needs\\.$n\\.outputs\\.([A-Za-z0-9_-]+) == '[^']+'\$",
+      ).firstMatch(t);
+      if (out != null &&
+          upstream != null &&
+          _outputNamesGatedUpload(upstream, out.group(1)!)) {
+        return true;
+      }
+    }
+    return false;
+  });
+}
+
+/// Whether [upstream]'s output [name] reads the outcome of one of its
+/// `success()` store / publish steps (what it set only when all its checks
+/// were green).
+bool _outputNamesGatedUpload(CiJob upstream, String name) {
+  final String? value = upstream.outputs[name];
+  if (value == null) return false;
+  for (final RegExpMatch m in RegExp(
+    r'steps\.([A-Za-z0-9_-]+)\.outcome\b',
+  ).allMatches(value)) {
+    for (final CiStep s in upstream.sequence) {
+      if (s.id != m.group(1)) continue;
+      final CiEffect? e = ciDeclaredEffectOf(s);
+      if ((e == CiEffect.store || e == CiEffect.publish) &&
+          ciStatusOf(s.condition) == CiStatus.success) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+/// Whether [job] reads nothing of [need] but artifacts, and gates every
+/// download of them on [need] (rule 7's per-artifact proof).
+bool _gatesNeedPerArtifact(CiJob job, String need, CiJob? upstream) {
+  if (upstream == null) return false;
+  final RegExp outputs = RegExp('needs\\.${RegExp.escape(need)}\\.outputs\\.');
+  bool any = false;
+  for (final CiStep s in job.sequence) {
+    if (<String>[
+      s.condition ?? '',
+      ...s.script,
+      ...s.ownEnv.values,
+      ...s.inputs.values,
+    ].any(outputs.hasMatch)) {
+      return false;
+    }
+    final RegExp? download = _downloadPattern(s);
+    if (download == null || _uploadsTakenBy(download, upstream).isEmpty) {
+      continue;
+    }
+    any = true;
+    if (s.condition == null ||
+        !ciConditionConjuncts(
+          s.condition!,
+        ).any((String p) => _gatesNeed(p, need, upstream))) {
+      return false;
+    }
+  }
+  return any && !outputs.hasMatch(job.condition ?? '');
+}
+
 /// Whether every side effect of the job names step [check] (through
 /// `steps.<id>.outcome == 'success'`, directly or through the steps it
 /// names): then its red stops them even though it is `continue-on-error`.
@@ -699,7 +1113,7 @@ bool _gatesEveryEffect(
   final String? id = steps[check].id;
   if (id == null) return false;
   for (int e = 0; e < steps.length; e++) {
-    if (effect[e] == null) continue;
+    if (!_gating.contains(effect[e])) continue;
     if (!_namesTransitively(steps, indexOfId, e, <String>{id})) return false;
   }
   return true;
@@ -727,20 +1141,176 @@ bool _namesTransitively(
   return false;
 }
 
+/// How rule 9 holds for a job that publishes / deploys.
+enum CiShippingBasis {
+  /// It needs (transitively) every job of its workflow that runs a check.
+  needsAllChecks,
+
+  /// It consumes only `success()` store artifacts (no checkout).
+  artifactsOnly,
+
+  /// Neither: a check job's red would not stop it.
+  unproven,
+}
+
+/// The jobs of [workflow] that publish / deploy, with how rule 9 holds for
+/// each.
+Map<String, CiShippingBasis> ciShippingJobs(
+  CiWorkflow workflow,
+  Map<String, CiJob> actions,
+) {
+  final Set<String> checkJobs = _checkJobs(workflow, actions);
+  return <String, CiShippingBasis>{
+    for (final CiJob j in workflow.jobs)
+      if (j.sequence.any(
+        (CiStep s) => _shipping.contains(ciEffectOf(s, actions: actions)),
+      ))
+        j.id:
+            checkJobs.difference(_needsClosure(j, workflow)).difference(
+              <String>{j.id},
+            ).isEmpty
+            ? CiShippingBasis.needsAllChecks
+            : _consumesOnlyArtifacts(j, workflow)
+            ? CiShippingBasis.artifactsOnly
+            : CiShippingBasis.unproven,
+  };
+}
+
+Set<String> _checkJobs(
+  CiWorkflow workflow,
+  Map<String, CiJob> actions,
+) => <String>{
+  for (final CiJob j in workflow.jobs)
+    if (j.sequence.any((CiStep s) => isCiCheckStep(s, actions: actions))) j.id,
+};
+
+/// The jobs [job] needs, directly or through the jobs it needs.
+Set<String> _needsClosure(CiJob job, CiWorkflow workflow) {
+  final Map<String, CiJob> byId = <String, CiJob>{
+    for (final CiJob j in workflow.jobs) j.id: j,
+  };
+  final Set<String> closure = <String>{};
+  final List<String> todo = <String>[...job.needs];
+  while (todo.isNotEmpty) {
+    final String n = todo.removeLast();
+    if (closure.add(n)) todo.addAll(byId[n]?.needs ?? const <String>[]);
+  }
+  return closure;
+}
+
+/// Rule 9 for [workflow]: what its shipping jobs need, and what the jobs
+/// with a side effect stand on.
+List<String> ciWorkflowViolations(
+  CiWorkflow workflow,
+  Map<String, CiJob> actions,
+) {
+  final Map<String, CiJob> byId = <String, CiJob>{
+    for (final CiJob j in workflow.jobs) j.id: j,
+  };
+  final Set<String> checkJobs = _checkJobs(workflow, actions);
+  final List<String> out = <String>[];
+  for (final CiJob j in workflow.jobs) {
+    if (!j.sequence.any(
+      (CiStep s) => _gating.contains(ciEffectOf(s, actions: actions)),
+    )) {
+      continue;
+    }
+    for (final String n in _needsClosure(j, workflow)) {
+      final CiJob? up = byId[n];
+      if (up != null && up.continueOnError && checkJobs.contains(n)) {
+        out.add(
+          '${j.id}: 有副作用，却依赖 job 级 continue-on-error 的检查 job $n：它红了 '
+          "needs.$n.result 照样是 'success'（actions/runner#1161），挡不住发布",
+        );
+      }
+    }
+  }
+  ciShippingJobs(workflow, actions).forEach((String id, CiShippingBasis b) {
+    if (b != CiShippingBasis.unproven) return;
+    final List<String> missing = (checkJobs.difference(
+      _needsClosure(byId[id]!, workflow),
+    )..remove(id)).toList()..sort();
+    out.add(
+      '$id: 发布 / 部署，却不（传递）needs 本 workflow 跑检查的 job '
+      '${missing.join(', ')}，也不是只消费 artifact 的 job（不 checkout、只下载 '
+      'success() 后上传的 store artifact）：那些检查红了它照样发',
+    );
+  });
+  return out;
+}
+
+/// Whether [job] works only on artifacts of its run: it checks nothing out,
+/// downloads at least one artifact, and each artifact it takes is uploaded
+/// by a `success()` step that declares `store`.
+bool _consumesOnlyArtifacts(CiJob job, CiWorkflow workflow) {
+  bool any = false;
+  for (final CiStep s in job.sequence) {
+    if ((s.uses ?? '').startsWith('actions/checkout@')) return false;
+    final RegExp? download = _downloadPattern(s);
+    if (download == null) continue;
+    final List<CiStep> taken = <CiStep>[
+      for (final CiJob other in workflow.jobs)
+        ..._uploadsTakenBy(download, other),
+    ];
+    if (taken.isEmpty) return false;
+    for (final CiStep u in taken) {
+      if (ciDeclaredEffectOf(u) != CiEffect.store ||
+          ciStatusOf(u.condition) != CiStatus.success) {
+        return false;
+      }
+    }
+    any = true;
+  }
+  return any;
+}
+
+/// Every step that steps outside the check rules by its own word — a
+/// diagnostic, a `report`, a `sign`, a `read` — as `<workflow>/<job>: <step>
+/// [<role>]` / `actions/<name>: <step> [<role>]`. The guard holds it to a
+/// snapshot: adding one is a reviewed edit.
+Set<String> ciDeclaredRoleInventory(
+  Map<String, CiWorkflow> workflows,
+  Map<String, CiJob> actions,
+) {
+  final Set<String> out = <String>{};
+  void scan(String where, CiJob job) {
+    for (final CiStep s in job.sequence) {
+      if (isCiDiagnosticStep(s)) out.add('$where: ${s.name} [diagnostic]');
+      final CiEffect? e = ciDeclaredEffectOf(s);
+      if (e == CiEffect.report || e == CiEffect.sign || e == CiEffect.read) {
+        out.add('$where: ${s.name} [${e!.name}]');
+      }
+    }
+  }
+
+  for (final CiWorkflow w in workflows.values) {
+    for (final CiJob j in w.jobs) {
+      scan('${w.file}/${j.id}', j);
+    }
+  }
+  for (final MapEntry<String, CiJob> a in actions.entries) {
+    scan('actions/${a.key}', a.value);
+  }
+  return out;
+}
+
 /// Every violation in [workflows] and [actions], as `<workflow>/<job>:
 /// <what>` / `actions/<name>: <what>`.
 List<String> ciIndependenceViolationsOf(
   Map<String, CiWorkflow> workflows,
   Map<String, CiJob> actions,
 ) => <String>[
-  for (final CiWorkflow w in workflows.values)
+  for (final CiWorkflow w in workflows.values) ...<String>[
     for (final CiJob j in w.jobs)
       for (final String v in ciIndependenceViolations(
         j,
         actions: actions,
         published: ciPublishedArtifacts(w, actions),
+        jobs: <String, CiJob>{for (final CiJob x in w.jobs) x.id: x},
       ))
         '${w.file}/${j.id}: $v',
+    for (final String v in ciWorkflowViolations(w, actions)) '${w.file}/$v',
+  ],
   for (final MapEntry<String, CiJob> a in actions.entries)
     for (final String v in ciIndependenceViolations(a.value, actions: actions))
       'actions/${a.key}: $v',

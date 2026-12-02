@@ -27,13 +27,15 @@
 # bytes the manifest does not pin.
 #
 # This action only restores and fetches; it never writes the store. Saving a miss
-# (outputs store-hit / store-name / store-path) is the caller's own step, at the end
-# of its job with `success()` and `FUSHI_CI_EFFECT: store`
-# (fushi/tool/test_flow/ci_step_independence.dart). Why not here: inside a composite
-# action `success()` only sees the action's own earlier steps (actions/runner
-# SuccessFunction: `action_status` for composite main steps), and callers run this
-# action with `!cancelled()` because their checks need the files. A save in here would
-# therefore run after a red check of the calling job.
+# (outputs store-hit / store-name / store-path) is the caller's own step, declared
+# `FUSHI_CI_EFFECT: cache` (fushi/tool/test_flow/ci_step_independence.dart rule 4):
+# it names this step's outcome and every check of its job that names this step, and
+# runs after failures elsewhere in the job (`!cancelled()`), so a red unrelated to
+# these files does not throw the download away. Why not in here: a step inside a
+# composite only sees the action's own earlier steps (actions/runner SuccessFunction:
+# `action_status` for composite main steps), so it cannot name the caller's checks;
+# and an effect in here would be the fetch step's own, while the caller's checks need
+# the fetch to run after failures.
 # Guard: fushi/test/build/vendored_binaries_manifest_guard_test.dart.
 name: Fetch vendored binaries
 description: Download the gitignored prebuilt third-party binaries listed in tool/vendored_binaries.json and verify their sha256.
