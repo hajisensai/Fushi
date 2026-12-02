@@ -1150,7 +1150,7 @@ extension _ReaderHistoryBooks on _ReaderFushiHistoryPageState {
         await runShelfBatchDeleteItems<int>(
           toDissolve,
           (int id) async =>
-              await deleteMediaCollectionWithAssets(appModel.database, id) > 0,
+              await appModel.database.deleteMediaCollection(id) > 0,
           onItemDone: () => progress.value++,
           logSource: 'ReaderHistory.batchDissolveCollection',
         );

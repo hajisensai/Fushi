@@ -4470,6 +4470,371 @@ class ManagedFileRefsCompanion extends UpdateCompanion<ManagedFileRefRow> {
   }
 }
 
+class $ManagedFileIntakeTable extends ManagedFileIntake
+    with TableInfo<$ManagedFileIntakeTable, ManagedFileIntakeRow> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $ManagedFileIntakeTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _seqMeta = const VerificationMeta('seq');
+  @override
+  late final GeneratedColumn<int> seq = GeneratedColumn<int>(
+    'seq',
+    aliasedName,
+    false,
+    hasAutoIncrement: true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'PRIMARY KEY AUTOINCREMENT',
+    ),
+  );
+  static const VerificationMeta _ownerKindMeta = const VerificationMeta(
+    'ownerKind',
+  );
+  @override
+  late final GeneratedColumn<String> ownerKind = GeneratedColumn<String>(
+    'owner_kind',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _ownerIdMeta = const VerificationMeta(
+    'ownerId',
+  );
+  @override
+  late final GeneratedColumn<String> ownerId = GeneratedColumn<String>(
+    'owner_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _columnNameMeta = const VerificationMeta(
+    'columnName',
+  );
+  @override
+  late final GeneratedColumn<String> columnName = GeneratedColumn<String>(
+    'column_name',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _valueMeta = const VerificationMeta('value');
+  @override
+  late final GeneratedColumn<String> value = GeneratedColumn<String>(
+    'value',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    seq,
+    ownerKind,
+    ownerId,
+    columnName,
+    value,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'managed_file_intake';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<ManagedFileIntakeRow> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('seq')) {
+      context.handle(
+        _seqMeta,
+        seq.isAcceptableOrUnknown(data['seq']!, _seqMeta),
+      );
+    }
+    if (data.containsKey('owner_kind')) {
+      context.handle(
+        _ownerKindMeta,
+        ownerKind.isAcceptableOrUnknown(data['owner_kind']!, _ownerKindMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_ownerKindMeta);
+    }
+    if (data.containsKey('owner_id')) {
+      context.handle(
+        _ownerIdMeta,
+        ownerId.isAcceptableOrUnknown(data['owner_id']!, _ownerIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_ownerIdMeta);
+    }
+    if (data.containsKey('column_name')) {
+      context.handle(
+        _columnNameMeta,
+        columnName.isAcceptableOrUnknown(data['column_name']!, _columnNameMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_columnNameMeta);
+    }
+    if (data.containsKey('value')) {
+      context.handle(
+        _valueMeta,
+        value.isAcceptableOrUnknown(data['value']!, _valueMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_valueMeta);
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {seq};
+  @override
+  ManagedFileIntakeRow map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return ManagedFileIntakeRow(
+      seq: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}seq'],
+      )!,
+      ownerKind: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}owner_kind'],
+      )!,
+      ownerId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}owner_id'],
+      )!,
+      columnName: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}column_name'],
+      )!,
+      value: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}value'],
+      )!,
+    );
+  }
+
+  @override
+  $ManagedFileIntakeTable createAlias(String alias) {
+    return $ManagedFileIntakeTable(attachedDatabase, alias);
+  }
+}
+
+class ManagedFileIntakeRow extends DataClass
+    implements Insertable<ManagedFileIntakeRow> {
+  /// 入队顺序。
+  final int seq;
+
+  /// 属主种类（`ManagedFileOwnerKind.sqlValue`）。
+  final String ownerKind;
+
+  /// 属主主键的文本形态（与 `managed_file_refs.owner_id` 同一公式）。
+  final String ownerId;
+
+  /// 值所在的账本列（属主表上的 SQL 列名）。
+  final String columnName;
+
+  /// 入队时该列的值（形态由路径清单上该列的 `shape` 给出）。
+  final String value;
+  const ManagedFileIntakeRow({
+    required this.seq,
+    required this.ownerKind,
+    required this.ownerId,
+    required this.columnName,
+    required this.value,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['seq'] = Variable<int>(seq);
+    map['owner_kind'] = Variable<String>(ownerKind);
+    map['owner_id'] = Variable<String>(ownerId);
+    map['column_name'] = Variable<String>(columnName);
+    map['value'] = Variable<String>(value);
+    return map;
+  }
+
+  ManagedFileIntakeCompanion toCompanion(bool nullToAbsent) {
+    return ManagedFileIntakeCompanion(
+      seq: Value(seq),
+      ownerKind: Value(ownerKind),
+      ownerId: Value(ownerId),
+      columnName: Value(columnName),
+      value: Value(value),
+    );
+  }
+
+  factory ManagedFileIntakeRow.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return ManagedFileIntakeRow(
+      seq: serializer.fromJson<int>(json['seq']),
+      ownerKind: serializer.fromJson<String>(json['ownerKind']),
+      ownerId: serializer.fromJson<String>(json['ownerId']),
+      columnName: serializer.fromJson<String>(json['columnName']),
+      value: serializer.fromJson<String>(json['value']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'seq': serializer.toJson<int>(seq),
+      'ownerKind': serializer.toJson<String>(ownerKind),
+      'ownerId': serializer.toJson<String>(ownerId),
+      'columnName': serializer.toJson<String>(columnName),
+      'value': serializer.toJson<String>(value),
+    };
+  }
+
+  ManagedFileIntakeRow copyWith({
+    int? seq,
+    String? ownerKind,
+    String? ownerId,
+    String? columnName,
+    String? value,
+  }) => ManagedFileIntakeRow(
+    seq: seq ?? this.seq,
+    ownerKind: ownerKind ?? this.ownerKind,
+    ownerId: ownerId ?? this.ownerId,
+    columnName: columnName ?? this.columnName,
+    value: value ?? this.value,
+  );
+  ManagedFileIntakeRow copyWithCompanion(ManagedFileIntakeCompanion data) {
+    return ManagedFileIntakeRow(
+      seq: data.seq.present ? data.seq.value : this.seq,
+      ownerKind: data.ownerKind.present ? data.ownerKind.value : this.ownerKind,
+      ownerId: data.ownerId.present ? data.ownerId.value : this.ownerId,
+      columnName: data.columnName.present
+          ? data.columnName.value
+          : this.columnName,
+      value: data.value.present ? data.value.value : this.value,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('ManagedFileIntakeRow(')
+          ..write('seq: $seq, ')
+          ..write('ownerKind: $ownerKind, ')
+          ..write('ownerId: $ownerId, ')
+          ..write('columnName: $columnName, ')
+          ..write('value: $value')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(seq, ownerKind, ownerId, columnName, value);
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is ManagedFileIntakeRow &&
+          other.seq == this.seq &&
+          other.ownerKind == this.ownerKind &&
+          other.ownerId == this.ownerId &&
+          other.columnName == this.columnName &&
+          other.value == this.value);
+}
+
+class ManagedFileIntakeCompanion extends UpdateCompanion<ManagedFileIntakeRow> {
+  final Value<int> seq;
+  final Value<String> ownerKind;
+  final Value<String> ownerId;
+  final Value<String> columnName;
+  final Value<String> value;
+  const ManagedFileIntakeCompanion({
+    this.seq = const Value.absent(),
+    this.ownerKind = const Value.absent(),
+    this.ownerId = const Value.absent(),
+    this.columnName = const Value.absent(),
+    this.value = const Value.absent(),
+  });
+  ManagedFileIntakeCompanion.insert({
+    this.seq = const Value.absent(),
+    required String ownerKind,
+    required String ownerId,
+    required String columnName,
+    required String value,
+  }) : ownerKind = Value(ownerKind),
+       ownerId = Value(ownerId),
+       columnName = Value(columnName),
+       value = Value(value);
+  static Insertable<ManagedFileIntakeRow> custom({
+    Expression<int>? seq,
+    Expression<String>? ownerKind,
+    Expression<String>? ownerId,
+    Expression<String>? columnName,
+    Expression<String>? value,
+  }) {
+    return RawValuesInsertable({
+      if (seq != null) 'seq': seq,
+      if (ownerKind != null) 'owner_kind': ownerKind,
+      if (ownerId != null) 'owner_id': ownerId,
+      if (columnName != null) 'column_name': columnName,
+      if (value != null) 'value': value,
+    });
+  }
+
+  ManagedFileIntakeCompanion copyWith({
+    Value<int>? seq,
+    Value<String>? ownerKind,
+    Value<String>? ownerId,
+    Value<String>? columnName,
+    Value<String>? value,
+  }) {
+    return ManagedFileIntakeCompanion(
+      seq: seq ?? this.seq,
+      ownerKind: ownerKind ?? this.ownerKind,
+      ownerId: ownerId ?? this.ownerId,
+      columnName: columnName ?? this.columnName,
+      value: value ?? this.value,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (seq.present) {
+      map['seq'] = Variable<int>(seq.value);
+    }
+    if (ownerKind.present) {
+      map['owner_kind'] = Variable<String>(ownerKind.value);
+    }
+    if (ownerId.present) {
+      map['owner_id'] = Variable<String>(ownerId.value);
+    }
+    if (columnName.present) {
+      map['column_name'] = Variable<String>(columnName.value);
+    }
+    if (value.present) {
+      map['value'] = Variable<String>(value.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('ManagedFileIntakeCompanion(')
+          ..write('seq: $seq, ')
+          ..write('ownerKind: $ownerKind, ')
+          ..write('ownerId: $ownerId, ')
+          ..write('columnName: $columnName, ')
+          ..write('value: $value')
+          ..write(')'))
+        .toString();
+  }
+}
+
 class $SourceEntriesTable extends SourceEntries
     with TableInfo<$SourceEntriesTable, SourceEntryRow> {
   @override
@@ -63483,8 +63848,8 @@ class MediaImageRow extends DataClass implements Insertable<MediaImageRow> {
   /// 同归属同种类内的排序位（仅 backdrop 允许 >0；其余恒 0）。
   final int position;
 
-  /// 本地文件绝对路径（合集图落 `video_covers/collections/`，视频图落
-  /// `video_covers/images/`——两个子目录都在 gcOrphanCovers 扫描面外）。
+  /// 本地文件路径（合集图落 `video_covers/collections/`，视频图落
+  /// `video_covers/images/`；受管文件账本登记，见上）。
   final StoredPath path;
 
   /// 来源远程 URL（重下/诊断用；手动设置的图为 null）。
@@ -99499,6 +99864,8 @@ abstract class _$FushiDatabase extends GeneratedDatabase {
   late final $ManagedFileRefsTable managedFileRefs = $ManagedFileRefsTable(
     this,
   );
+  late final $ManagedFileIntakeTable managedFileIntake =
+      $ManagedFileIntakeTable(this);
   late final $SourceEntriesTable sourceEntries = $SourceEntriesTable(this);
   late final $LibraryEnrichmentJobsTable libraryEnrichmentJobs =
       $LibraryEnrichmentJobsTable(this);
@@ -99840,6 +100207,7 @@ abstract class _$FushiDatabase extends GeneratedDatabase {
     schemaMigrationSegments,
     managedFiles,
     managedFileRefs,
+    managedFileIntake,
     sourceEntries,
     libraryEnrichmentJobs,
     audiobookIdentities,
@@ -104326,6 +104694,215 @@ typedef $$ManagedFileRefsTableProcessedTableManager =
         >,
       ),
       ManagedFileRefRow,
+      PrefetchHooks Function()
+    >;
+typedef $$ManagedFileIntakeTableCreateCompanionBuilder =
+    ManagedFileIntakeCompanion Function({
+      Value<int> seq,
+      required String ownerKind,
+      required String ownerId,
+      required String columnName,
+      required String value,
+    });
+typedef $$ManagedFileIntakeTableUpdateCompanionBuilder =
+    ManagedFileIntakeCompanion Function({
+      Value<int> seq,
+      Value<String> ownerKind,
+      Value<String> ownerId,
+      Value<String> columnName,
+      Value<String> value,
+    });
+
+class $$ManagedFileIntakeTableFilterComposer
+    extends Composer<_$FushiDatabase, $ManagedFileIntakeTable> {
+  $$ManagedFileIntakeTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<int> get seq => $composableBuilder(
+    column: $table.seq,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get ownerKind => $composableBuilder(
+    column: $table.ownerKind,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get ownerId => $composableBuilder(
+    column: $table.ownerId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get columnName => $composableBuilder(
+    column: $table.columnName,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get value => $composableBuilder(
+    column: $table.value,
+    builder: (column) => ColumnFilters(column),
+  );
+}
+
+class $$ManagedFileIntakeTableOrderingComposer
+    extends Composer<_$FushiDatabase, $ManagedFileIntakeTable> {
+  $$ManagedFileIntakeTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<int> get seq => $composableBuilder(
+    column: $table.seq,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get ownerKind => $composableBuilder(
+    column: $table.ownerKind,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get ownerId => $composableBuilder(
+    column: $table.ownerId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get columnName => $composableBuilder(
+    column: $table.columnName,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get value => $composableBuilder(
+    column: $table.value,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$ManagedFileIntakeTableAnnotationComposer
+    extends Composer<_$FushiDatabase, $ManagedFileIntakeTable> {
+  $$ManagedFileIntakeTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<int> get seq =>
+      $composableBuilder(column: $table.seq, builder: (column) => column);
+
+  GeneratedColumn<String> get ownerKind =>
+      $composableBuilder(column: $table.ownerKind, builder: (column) => column);
+
+  GeneratedColumn<String> get ownerId =>
+      $composableBuilder(column: $table.ownerId, builder: (column) => column);
+
+  GeneratedColumn<String> get columnName => $composableBuilder(
+    column: $table.columnName,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get value =>
+      $composableBuilder(column: $table.value, builder: (column) => column);
+}
+
+class $$ManagedFileIntakeTableTableManager
+    extends
+        RootTableManager<
+          _$FushiDatabase,
+          $ManagedFileIntakeTable,
+          ManagedFileIntakeRow,
+          $$ManagedFileIntakeTableFilterComposer,
+          $$ManagedFileIntakeTableOrderingComposer,
+          $$ManagedFileIntakeTableAnnotationComposer,
+          $$ManagedFileIntakeTableCreateCompanionBuilder,
+          $$ManagedFileIntakeTableUpdateCompanionBuilder,
+          (
+            ManagedFileIntakeRow,
+            BaseReferences<
+              _$FushiDatabase,
+              $ManagedFileIntakeTable,
+              ManagedFileIntakeRow
+            >,
+          ),
+          ManagedFileIntakeRow,
+          PrefetchHooks Function()
+        > {
+  $$ManagedFileIntakeTableTableManager(
+    _$FushiDatabase db,
+    $ManagedFileIntakeTable table,
+  ) : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$ManagedFileIntakeTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$ManagedFileIntakeTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$ManagedFileIntakeTableAnnotationComposer(
+                $db: db,
+                $table: table,
+              ),
+          updateCompanionCallback:
+              ({
+                Value<int> seq = const Value.absent(),
+                Value<String> ownerKind = const Value.absent(),
+                Value<String> ownerId = const Value.absent(),
+                Value<String> columnName = const Value.absent(),
+                Value<String> value = const Value.absent(),
+              }) => ManagedFileIntakeCompanion(
+                seq: seq,
+                ownerKind: ownerKind,
+                ownerId: ownerId,
+                columnName: columnName,
+                value: value,
+              ),
+          createCompanionCallback:
+              ({
+                Value<int> seq = const Value.absent(),
+                required String ownerKind,
+                required String ownerId,
+                required String columnName,
+                required String value,
+              }) => ManagedFileIntakeCompanion.insert(
+                seq: seq,
+                ownerKind: ownerKind,
+                ownerId: ownerId,
+                columnName: columnName,
+                value: value,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map((e) => (e.readTable(table), BaseReferences(db, table, e)))
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$ManagedFileIntakeTableProcessedTableManager =
+    ProcessedTableManager<
+      _$FushiDatabase,
+      $ManagedFileIntakeTable,
+      ManagedFileIntakeRow,
+      $$ManagedFileIntakeTableFilterComposer,
+      $$ManagedFileIntakeTableOrderingComposer,
+      $$ManagedFileIntakeTableAnnotationComposer,
+      $$ManagedFileIntakeTableCreateCompanionBuilder,
+      $$ManagedFileIntakeTableUpdateCompanionBuilder,
+      (
+        ManagedFileIntakeRow,
+        BaseReferences<
+          _$FushiDatabase,
+          $ManagedFileIntakeTable,
+          ManagedFileIntakeRow
+        >,
+      ),
+      ManagedFileIntakeRow,
       PrefetchHooks Function()
     >;
 typedef $$SourceEntriesTableCreateCompanionBuilder =
@@ -163905,6 +164482,8 @@ class $FushiDatabaseManager {
       $$ManagedFilesTableTableManager(_db, _db.managedFiles);
   $$ManagedFileRefsTableTableManager get managedFileRefs =>
       $$ManagedFileRefsTableTableManager(_db, _db.managedFileRefs);
+  $$ManagedFileIntakeTableTableManager get managedFileIntake =>
+      $$ManagedFileIntakeTableTableManager(_db, _db.managedFileIntake);
   $$SourceEntriesTableTableManager get sourceEntries =>
       $$SourceEntriesTableTableManager(_db, _db.sourceEntries);
   $$LibraryEnrichmentJobsTableTableManager get libraryEnrichmentJobs =>

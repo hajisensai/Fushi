@@ -1352,6 +1352,12 @@ const List<PathRebaseColumn> kPathRebaseColumns = <PathRebaseColumn>[
     '→ managed_files.rel_path，根下相对路径。',
   ),
   PathRebaseColumn(
+    'ManagedFileIntake',
+    'value',
+    PathRebaseKind.storedPath,
+    '账本待分类队列里属主账本列值的瞬时快照（StoredPath 文本形态，设备本地、排空即删）。',
+  ),
+  PathRebaseColumn(
     'SourceEntries',
     'relPath',
     PathRebaseKind.storedPath,
@@ -1991,6 +1997,7 @@ const Map<String, Set<String>> kPathFreeTextColumns = <String, Set<String>>{
   'SchemaMigrationSegments': <String>{'segmentId', 'kind'},
   'ManagedFiles': <String>{'areaId', 'state', 'lastError'},
   'ManagedFileRefs': <String>{'ownerKind', 'ownerId'},
+  'ManagedFileIntake': <String>{'ownerKind', 'ownerId', 'columnName'},
   'SourceEntries': <String>{
     'entryRole',
     'mediaType',

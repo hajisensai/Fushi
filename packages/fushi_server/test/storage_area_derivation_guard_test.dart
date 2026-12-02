@@ -1,5 +1,7 @@
 import 'dart:io';
 
+import 'package:fushi_core/fushi_core.dart'
+    show ManagedArea, ManagedAreaTable, StoredPathColumn, kStoredPathColumns;
 import 'package:fushi_engine/foundation/storage_area.dart';
 import 'package:fushi_server/src/server_paths.dart';
 import 'package:test/test.dart';
@@ -66,6 +68,27 @@ void main() {
     );
     // 构造期校验（重复 id / 重复落点 / 缓存根下放非缓存区域）在这里触发。
     expect(kServerStorageAreas.areas, isNotEmpty);
+  });
+
+  test('受管文件账本声明的区域都在本宿主的受管区域表里，且不被更深的区域遮住（第 3 批 D3）', () {
+    final ManagedAreaTable table = kServerStorageAreas.managedAreas;
+    final Set<String> declared = <String>{
+      for (final StoredPathColumn column in kStoredPathColumns)
+        ...?column.ledger?.areas,
+    };
+    expect(declared, isNotEmpty);
+    // 服务端不跑 galgame：游戏封面区只在 app 登记，服务端库里即使有同步来的游戏行，
+    // 它们的封面也不在服务端的受管区里（账本不登记、不回收）。只许减。
+    const Set<String> appOnly = <String>{'game_covers'};
+    for (final String id in declared.difference(appOnly)) {
+      final ManagedArea? area = table.byId[id];
+      expect(area, isNotNull, reason: '$id 不在受管根上：账本永远登记不到它');
+      expect(
+        table.areaOf(area!.root, '${area.relativePath}/probe.bin')?.id,
+        id,
+        reason: '$id 里的文件被认成了别的区域：账本列只收它声明的区域',
+      );
+    }
   });
 }
 

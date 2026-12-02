@@ -4,8 +4,6 @@ import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart' show JapaneseLanguage;
-import 'package:fushi_engine/media/collections/collection_asset_reclaim.dart'
-    show clearCollectionOwnCover;
 import 'package:fushi_engine/media/video/video_book_repository.dart';
 import 'package:fushi_engine/utils/net/app_http.dart';
 import 'package:path/path.dart' as p;
@@ -244,7 +242,7 @@ class _LibraryManageHandlers {
     final MediaCollectionRow? row = await _db.getMediaCollectionById(id);
     if (row == null) throw CtlFailure.notFound('没有 id=$id 的合集');
     if (call.optBool('reset') == true) {
-      await clearCollectionOwnCover(_db, id);
+      await _db.updateMediaCollectionCoverPath(id, null);
       _refreshShelf();
       return <String, Object?>{'id': id, 'cover': null};
     }

@@ -22,6 +22,7 @@ import 'package:meta/meta.dart' show visibleForTesting;
 import 'package:path/path.dart' as p;
 
 import '../prefs/pref_key.dart';
+import '../storage/managed_area.dart';
 import '../storage/storage_root_id.dart';
 
 /// 本次开库用来判「绝对路径属于哪个根」的根表：根 id → 该宿主上的绝对路径。
@@ -33,11 +34,16 @@ import '../storage/storage_root_id.dart';
 /// v183 迁移与运行期根注册表用的都是同一张根表，判根口径因此逐字节一致。
 final class StorageRootTable {
   /// [roots] 的值必须是非空绝对路径（构造期只校验非空：平台差异由宿主负责）。
+  ///
+  /// [managedAreas] 是本宿主的受管区域表（受管文件账本 D3 用它判「这个文件是不是自家
+  /// 放进区域里的」）；不登记账本的场合（备份包内库、内存测试库）留空。
   StorageRootTable(
     Map<StorageRootId, String> roots, {
     List<PathPrefixAlias> pathAliases = const <PathPrefixAlias>[],
+    ManagedAreaTable? managedAreas,
   }) : _roots = Map<StorageRootId, String>.unmodifiable(roots),
-       pathAliases = List<PathPrefixAlias>.unmodifiable(pathAliases) {
+       pathAliases = List<PathPrefixAlias>.unmodifiable(pathAliases),
+       managedAreas = managedAreas ?? ManagedAreaTable.none {
     for (final MapEntry<StorageRootId, String> e in _roots.entries) {
       if (e.value.isEmpty) {
         throw ArgumentError.value(roots, 'roots', '${e.key.name} is empty');
@@ -48,9 +54,16 @@ final class StorageRootTable {
   /// 同一处的别名写法（见类文档）。
   final List<PathPrefixAlias> pathAliases;
 
-  /// 同样的别名、根换成 [roots]（`downloads` 这类由库里偏好决定的根补进来时用）。
+  /// 本宿主的受管区域表（见构造器）。
+  final ManagedAreaTable managedAreas;
+
+  /// 同样的别名与区域、根换成 [roots]（`downloads` 这类由库里偏好决定的根补进来时用）。
   StorageRootTable withRoots(Map<StorageRootId, String> roots) =>
-      StorageRootTable(roots, pathAliases: pathAliases);
+      StorageRootTable(
+        roots,
+        pathAliases: pathAliases,
+        managedAreas: managedAreas,
+      );
 
   /// 没有任何根（只用于不跑 v183 改写的场合：内存测试库、纯 schema 探针）。
   static final StorageRootTable none = StorageRootTable(

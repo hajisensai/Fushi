@@ -29,7 +29,7 @@ StorageRootTable serverStorageRoots(ServerPaths paths) =>
       StorageRootId.scratch: paths.scratch.path,
       StorageRootId.hostData: paths.dataDir,
       StorageRootId.downloads: paths.downloads.path,
-    });
+    }, managedAreas: kServerStorageAreas.managedAreas);
 
 /// [paths] 上开服务端库的上下文。
 ///
@@ -38,7 +38,10 @@ StorageRootTable serverStorageRoots(ServerPaths paths) =>
 /// 旧布局；宿主步骤 `d2/layout_server` 在开库之后才把目录搬到当前布局。
 DatabaseHostContext serverDatabaseHostContext(ServerPaths paths) =>
     DatabaseHostContext(
-      resolveRoots: () async => serverV182MigrationRoots(paths.dataDir),
+      resolveRoots: () async => serverV182MigrationRoots(
+        paths.dataDir,
+        managedAreas: kServerStorageAreas.managedAreas,
+      ),
       prefRegistry: kFushiServerPrefRegistry,
       legacyHints: LegacyRootHints.none,
     );

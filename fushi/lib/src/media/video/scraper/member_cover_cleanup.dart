@@ -16,9 +16,9 @@
 ///   文件名——猜出来的路径可能是别人的封面。
 /// * **必须严格落在自有封面目录的第一层**（`p.isWithin` + 直接父目录相等）：目录
 ///   外 = 用户自己放的图，`collections/` 子目录 = 合集自有封面，两者都在射程外。
-/// * **不删文件**：只清 DB 列 + `cover_meta.json` 记录，孤儿文件由既有
-///   `VideoStorage.gcOrphanCovers` 回收（它保留全库 `video_books.cover_path`、且
-///   非递归所以 `collections/` 天然免疫）。少一个删除动作就少一整类误删。
+/// * **不删文件**：只清 DB 列 + `cover_meta.json` 记录；列一清，库触发器释放这份文件
+///   在受管文件账本里的引用，别的行都不再引用时由唯一回收器 `ManagedFileKeeper` 删
+///   （第 3 批 D3）。少一个删除动作就少一整类误删。
 library;
 
 import 'dart:io';

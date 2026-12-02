@@ -11,7 +11,7 @@ import 'helpers/fake_inappwebview_platform.dart';
 import 'helpers/fake_video_specs_probe.dart';
 import 'package:fushi/src/engine_bindings.dart';
 import 'package:fushi/src/models/app_model.dart'
-    show debugLibraryEnrichmentWorkerEnabled;
+    show debugLibraryEnrichmentWorkerEnabled, debugManagedFileKeeperEnabled;
 import 'package:fushi/src/mining/gal_hook_session_controller.dart';
 import 'package:fushi/src/utils/components/fushi_continue_card_row.dart'
     show coverColorSchemeCache;
@@ -80,6 +80,7 @@ Future<void> testExecutable(FutureOr<void> Function() testMain) async {
   installNoGalgameProcessProbe();
   installInlineStatFacts();
   installNoLibraryEnrichmentWorker();
+  installNoManagedFileKeeper();
   installNoCoverSeedLoadTimeout();
   installReleaseOfParkedDatabaseWork();
   installInlineMediaPathProbe();
@@ -176,6 +177,14 @@ void installNoCoverSeedLoadTimeout() {
 /// `packages/fushi_engine/test/media/library_enrichment/` 直接建 worker 测。
 void installNoLibraryEnrichmentWorker() {
   debugLibraryEnrichmentWorkerEnabled = false;
+}
+
+/// 主库开库后的受管文件账本跟随者 / 回收器（[debugManagedFileKeeperEnabled]）在整个
+/// `test/` 套件里默认**不起**：它的表订阅、防抖与对账定时器和真实文件删除落在组件测试的
+/// FakeAsync 里推不动。行为由 `packages/fushi_engine/test/foundation/
+/// managed_file_keeper_test.dart` 直接建实例测。
+void installNoManagedFileKeeper() {
+  debugManagedFileKeeperEnabled = false;
 }
 
 /// 关库（`FushiDatabase.close()`）不再等「续体停在已结束用例的 FakeAsync Zone 里」的

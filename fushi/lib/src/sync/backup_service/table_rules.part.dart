@@ -445,6 +445,7 @@ const Map<String, BackupTableRule> backupTableRules = <String, BackupTableRule>{
   'schema_migration_segments': BackupTableRule.deviceLocal(),
   // D3 受管文件账本（设计 §3.2）：设备本地、不随包，也**不从本机 bak 回灌**——恢复出来
   // 的库里路径列才是事实来源，由首轮对账按 StoredPath 重建。子表在前。
+  'managed_file_intake': BackupTableRule.alwaysStripped(),
   'managed_file_refs': BackupTableRule.alwaysStripped(),
   'managed_files': BackupTableRule.alwaysStripped(),
   // E3 来源成员表（§3.3）：外键指着随包恢复的 media_sources，回灌本机旧行会对不上

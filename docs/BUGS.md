@@ -42,6 +42,9 @@
 |---|:--:|:--:|---|
 | [BUG-5821](bugs/BUG-5821-b3-remote-graphic-subtitle-temp-name-guard.md) | 🚧 | 🚧 | integration/batch3 守卫红：video_fushi/subtitle.part.dart 的远端图形字幕临时文件名在 tempDirectory 下手拼 |
 | [BUG-5820](bugs/BUG-5820-b3-server-host-context-scratch-root-unregistered.md) | 🚧 | 🚧 | integration/batch3 守卫红：fushi_server 的 server_database_host_context.dart 直接取 scratchRootDirectory 未登记 |
+| [BUG-5825](bugs/BUG-5825-audiobook-persist-dir-second-deleter.md) | 🚧 | 🚧 | audiobook-persist-dir-second-deleter |
+| [BUG-5824](bugs/BUG-5824-remote-graphic-subtitle-temp-handjoin.md) | 🚧 | 🚧 | remote-graphic-subtitle-temp-handjoin |
+| [BUG-5818](bugs/BUG-5818-storage-usage-ledger-bytes.md) | 🚧 | 🚧 | storage-usage-ledger-bytes |
 | [BUG-5814](bugs/BUG-5814-isolate-root-registry-transitive.md) | 🚧 | ✅ | 后台 isolate 里根注册表没登记：路径列换算在 `Isolate.run` / `compute` 闭包里抛 StateError |
 | [BUG-5812](bugs/BUG-5812-stored-path-string-model-roundtrip.md) | 🚧 | 🚧 | app 领域模型以字符串路径整行写回，本机解析不了的逻辑路径会被抹掉 |
 | [BUG-5807](bugs/BUG-5807-overwrite-import-migrates-blob-with-live-context.md) | 🚧 | 🚧 | 覆盖导入用本机开库上下文迁移包内库（源设备根表丢失） |
