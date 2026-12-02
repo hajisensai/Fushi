@@ -831,7 +831,7 @@ void main() {
           1,
           reason: '统计勾选 → 游戏会话事实照常随包',
         );
-        expect(prefs['theme_mode'], 'dark');
+        expect((await db.getAllPrefs())['theme_mode'], 'dark');
       } finally {
         await db.close();
       }
