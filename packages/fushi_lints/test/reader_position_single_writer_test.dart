@@ -1,3 +1,7 @@
+// 编译期证据（库外拿不到私有落库内核、继承不了 final 进度仓）的诊断码只在实现库里有名字。
+// ignore: implementation_imports
+import 'package:analyzer/src/diagnostic/diagnostic.dart' as diag;
+import 'package:analyzer_testing/analysis_rule/analysis_rule.dart' show error;
 import 'package:fushi_lints/src/ledger/reader_position_single_writer.dart';
 import 'package:fushi_lints/src/ratchet.dart' show Allowance;
 import 'package:fushi_lints/src/rules/reader_position_single_writer.dart';
@@ -100,29 +104,6 @@ void f(core.FushiDatabase db) {
         t.lintAt(src, 'commit'),
       ]);
     },
-    'subclassOverride_reported': (ReaderPositionWriterTest t) async {
-      const String src = '''
-import 'package:fushi_audio/fushi_audio.dart';
-import 'package:fushi_core/fushi_core.dart';
-
-class MyStore extends ReaderProgressStore {
-  MyStore(super.db);
-
-  @override
-  Future<void> commit(ReaderProgressWrite write) => super.commit(write);
-}
-
-Future<void> f(FushiDatabase db) async {
-  await MyStore(db).commit(const ReaderProgressWrite());
-  await MyStore(db).findByBookUid('b');
-}
-''';
-      final String path = t.writePackageFile(_otherPage, src);
-      await t.assertDiagnosticsInFile(path, <ExpectedDiagnostic>[
-        t.lintAt(src, 'commit', occurrence: 1),
-        t.lintAt(src, 'commit', occurrence: 2),
-      ]);
-    },
     // 复审变异（BUG-5655 第 3 轮）：批量写口 commitAll 曾因规则按名字 'commit' 认写口而
     // 不算 commitKind，任何文件都能不登记就向进度仓提交。现在按 `@progressWriter` 认：
     // 直接调用、tear-off、级联一样报；只读的 countLandings 不报。
@@ -165,26 +146,38 @@ Future<void> f(FushiDatabase db) async {
         t.lintAt(src, 'adopter'),
       ]);
     },
-    'commitAll_overrideInSubclass_reported':
+    // 第 10 轮（结构收口）：进度仓外拿不到落库函数——落库内核是进度仓库的私有成员，
+    // 库外引用编译不过；进度仓的类是 final，库外继承 / 覆写写口编译不过。这两条是语言
+    // 层面的保证，lint 不必另认子类覆写。库外只剩写口的调用，照常进账。
+    'structure_kernelPrivate_storeFinal_compileErrors':
         (ReaderPositionWriterTest t) async {
           const String src = '''
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_core/fushi_core.dart';
 
-class BatchStore extends ReaderProgressStore {
-  BatchStore(super.db);
-
-  @override
-  Future<int> commitAll(List<ReaderProgressWrite> writes) async => 0;
+final class MyStore extends ReaderProgressStore {
+  MyStore(super.db);
 }
 
 Future<void> f(FushiDatabase db) async {
-  await BatchStore(db).commitAll(const <ReaderProgressWrite>[]);
+  final ReaderProgressStore store = ReaderProgressStore(db);
+  await store._commit(const ReaderProgressWrite());
+  await store.commit(const ReaderProgressWrite());
 }
 ''';
           final String path = t.writePackageFile(_otherPage, src);
           await t.assertDiagnosticsInFile(path, <ExpectedDiagnostic>[
-            t.lintAt(src, 'commitAll', occurrence: 1),
+            error(
+              diag.finalClassExtendedOutsideOfLibrary,
+              src.indexOf('ReaderProgressStore {'),
+              'ReaderProgressStore'.length,
+            ),
+            error(
+              diag.undefinedInstanceMemberReadPrivate,
+              src.indexOf('_commit('),
+              '_commit'.length,
+            ),
+            t.lintAt(src, 'commit(const', occurrence: 1, length: 6),
           ]);
         },
     'driftTable_reported': (ReaderPositionWriterTest t) async {
@@ -516,8 +509,6 @@ class PageState {
                 '_commitInTransaction;',
                 length: '_commitInTransaction'.length,
               ),
-              // 第 8 轮：批量写口在 await 之后（套着 await 的循环里）读进度仓字段。
-              t.lintAt(src, '_k(w);', length: '_k'.length),
             ]);
           },
       // 委托给已有的公开写口也是碰到落库路径；getter 交出 tear-off 同样要打注解，打了
@@ -548,9 +539,10 @@ class PageState {
               ),
             ]);
           },
-      // 写口里的闭包、局部函数算在写口里，当场调用、交给 drift 事务当 action（结果
-      // await / return）不报；构造函数持有落库路径照报。
-      'store_closureInWriter_clean_constructorReported':
+      // 落库引用只许在写口自己的函数体里当场调用：drift 事务的 action（含不等结果的）
+      // 不报；局部函数、立即调用的闭包、action 里再套的闭包都报（它们是能存起来以后
+      // 再调的落库函数值）；构造函数里碰落库路径照报。
+      'store_closureOnlyAsTransactionAction_constructorReported':
           (ReaderProgressStoreFileTest t) async {
             final String src =
                 _store(
@@ -559,21 +551,17 @@ class PageState {
   @progressWriter
   Future<void> commitEach(List<ReaderProgressWrite> ws) async {
     Future<void> one(ReaderProgressWrite w) => _commit(w);
-    Future<void> all() async {
-      for (final ReaderProgressWrite w in ws) {
-        await one(w);
-      }
-    }
-
     await one(const ReaderProgressWrite());
     await (() => _commit(const ReaderProgressWrite()))();
-    await _db.transaction<void>(all);
     await _db.transaction<void>(() async {
       for (final ReaderProgressWrite w in ws) {
         await _commitInTransaction(w);
       }
     });
-    return _db.transaction<void>(() => one(const ReaderProgressWrite()));
+    _db.transaction<void>(() => _commitInTransaction(ws.first));
+    await _db.transaction<void>(() async {
+      await Future.wait(ws.map((ReaderProgressWrite x) => _commitInTransaction(x)));
+    });
   }
 ''',
                 ).replaceFirst(
@@ -586,6 +574,21 @@ class PageState {
             );
             await t.assertDiagnosticsInFile(path, <ExpectedDiagnostic>[
               t.lintAt(src, '_commit.hashCode', length: '_commit'.length),
+              t.lintAt(
+                src,
+                '_commit(w);\n    await one',
+                length: '_commit'.length,
+              ),
+              t.lintAt(
+                src,
+                '_commit(const ReaderProgressWrite()))()',
+                length: '_commit'.length,
+              ),
+              t.lintAt(
+                src,
+                '_commitInTransaction(x)',
+                length: '_commitInTransaction'.length,
+              ),
             ]);
           },
       // 第 6 轮复审变异：写口里把落库路径的函数值交出这一次执行（存进字段、存进成员持有
@@ -651,8 +654,9 @@ class PageState {
               ),
             ]);
           },
-      // 同一机制的其他出口：碰到落库路径的局部函数当值存起来、写口（非 getter）把闭包
-      // return 出去、交给本库的函数（它能把函数存起来）、交给 drift 却不等结果。
+      // 同一机制的其他出口：碰到落库路径的局部函数（存起来）、写口把闭包 return 出去、
+      // 交给本库的函数（它能把函数存起来）。都在落库引用处报：它不在写口自己的函数体里
+      // 当场调用。交给 drift 事务却不等结果不报：action 在这次事务里跑一次、不被留着。
       'store_landingFunctionValueEscapes_reported':
           (ReaderProgressStoreFileTest t) async {
             final String src = _store(
@@ -686,10 +690,13 @@ class PageState {
               src,
             );
             await t.assertDiagnosticsInFile(path, <ExpectedDiagnostic>[
-              t.lintAt(src, 'one);', length: 'one'.length),
+              t.lintAt(
+                src,
+                '_commit(w);\n    _queue',
+                length: '_commit'.length,
+              ),
               t.lintAt(src, '_commit(t)', length: '_commit'.length),
               t.lintAt(src, '_commit(v)', length: '_commit'.length),
-              t.lintAt(src, '_commit(d)', length: '_commit'.length),
             ]);
           },
       // 第 7 轮复审变异：SDK 调用的结果能把落库路径的函数值原样带回（`Future.value`
@@ -736,39 +743,21 @@ class PageState {
               src,
             );
             const int kernel = '_commitInTransaction'.length;
-            // 第 9 轮判据另报：值被用到的 `await Future.value(…)`（await 来的是写口外的
-            // 输入），以及 w 被放进字段 `_lazy`（交出去）之后每一处再读 w。
-            const String escapeAwait =
-                'await Future.value(_commitInTransaction)';
-            final int lazyAwait = src.indexOf('await Future.value(\n');
             await t.assertDiagnosticsInFile(path, <ExpectedDiagnostic>[
-              t.lintAt(src, escapeAwait, length: escapeAwait.length),
               t.lintAt(src, '_commitInTransaction);', length: kernel),
-              t.lint(lazyAwait, src.indexOf(';', lazyAwait) - lazyAwait),
               t.lintAt(src, '_commit(x)', length: '_commit'.length),
               t.lintAt(src, '_commit(y)', length: '_commit'.length),
-              t.lint(src.indexOf('[w].map((ReaderProgressWrite y)') + 1, 1),
               t.lintAt(
                 src,
                 '_commit(w));\n    await Future<void>.microtask',
                 length: '_commit'.length,
-              ),
-              t.lint(
-                src.indexOf('_commit(w));\n    await Future<void>.microtask') +
-                    8,
-                1,
               ),
               t.lintAt(
                 src,
                 '_commitInTransaction(w));\n    Stream',
                 length: kernel,
               ),
-              t.lint(
-                src.indexOf('_commitInTransaction(w));\n    Stream') + 21,
-                1,
-              ),
               t.lintAt(src, '_commit(w));\n    _rec', length: '_commit'.length),
-              t.lint(src.indexOf('_commit(w));\n    _rec') + 8, 1),
               t.lintAt(src, '_commitInTransaction, 1)', length: kernel),
               t.lintAt(
                 src,
@@ -776,7 +765,6 @@ class PageState {
                 length: kernel,
               ),
               t.lintAt(src, '_commit(w));\n  }', length: '_commit'.length),
-              t.lint(src.indexOf('_commit(w));\n  }') + 8, 1),
             ]);
           },
       // 进度仓只经 upsertReaderPosition 落库：表对象 / manager API 即便在写口里也报
@@ -805,262 +793,6 @@ class PageState {
                 'readerPositions;',
                 length: 'readerPositions'.length,
               ),
-            ]);
-          },
-      // 第 8 轮复审变异 mutB：写口这一次执行一直不结束，写口外的可变状态喂给它。打了
-      // 注解的 pump 只有启动它的那一处进账，不打注解的 schedule 每被调一次都等于向进度仓
-      // 提交。值没离开写口，是「这一次执行」被写口外的人续上了：判据改成写口让出控制
-      // 之后不许再从进度仓状态里取东西。
-      'store_writerLoopFedByUnmarkedSetter_reported':
-          (ReaderProgressStoreFileTest t) async {
-            final String src = _store(
-              extra: '''
-
-  bool _closed = false;
-  ReaderProgressWrite? _pending;
-
-  @progressWriter
-  Future<void> pump() async {
-    while (!_closed) {
-      await Future<void>.delayed(Duration.zero);
-      final ReaderProgressWrite? w = _pending;
-      _pending = null;
-      if (w != null) await _commit(w);
-    }
-  }
-
-  void schedule(ReaderProgressWrite w) => _pending = w;
-''',
-            );
-            final String path = t.writePackageFile(
-              ReaderProgressStoreFileTest.storeInPackage,
-              src,
-            );
-            await t.assertDiagnosticsInFile(path, <ExpectedDiagnostic>[
-              t.lintAt(src, '_closed) {', length: '_closed'.length),
-              t.lint(src.indexOf('= _pending;') + 2, '_pending'.length),
-              t.lintAt(src, 'w != null', length: 1),
-              t.lint(src.indexOf('_commit(w);\n    }') + 8, 1),
-            ]);
-          },
-      // 同一类的其他喂法：final 容器（final 也算状态）、让出控制前拿到的容器、换个名字
-      // 读字段的本类方法、Completer 交接、闭包往回写局部量、await for 一条成员持有的流。
-      'store_writerPullsStoreStateAfterSuspending_reported':
-          (ReaderProgressStoreFileTest t) async {
-            final String src = _store(
-              extra: '''
-
-  final List<ReaderProgressWrite> _queue = <ReaderProgressWrite>[];
-  Completer<ReaderProgressWrite> _next = Completer<ReaderProgressWrite>();
-  late final Stream<ReaderProgressWrite> _requests;
-
-  ReaderProgressWrite _dequeue() => _queue.removeLast();
-
-  @progressWriter
-  Future<void> drainQueue() async {
-    await Future<void>.value();
-    await _commit(_queue.removeLast());
-  }
-
-  @progressWriter
-  Future<void> drainCaptured() async {
-    final List<ReaderProgressWrite> q = _queue;
-    await Future<void>.value();
-    await _commit(q.removeLast());
-  }
-
-  @progressWriter
-  Future<void> drainHelper() async {
-    await Future<void>.value();
-    await _commit(_dequeue());
-  }
-
-  @progressWriter
-  Future<void> awaitHandoff() async {
-    final ReaderProgressWrite h = await _next.future;
-    await _commit(h);
-  }
-
-  @progressWriter
-  Future<void> listenFeed() async {
-    ReaderProgressWrite? p;
-    _requests.listen((ReaderProgressWrite x) => p = x);
-    await Future<void>.value();
-    if (p != null) await _commit(p!);
-  }
-
-  @progressWriter
-  Future<void> awaitForFeed() async {
-    await for (final ReaderProgressWrite r in _requests) {
-      await _commit(r);
-    }
-  }
-
-  void feed(ReaderProgressWrite w) {
-    _queue.add(w);
-    _next.complete(w);
-    _next = Completer<ReaderProgressWrite>();
-  }
-''',
-            ).replaceFirst('import ', "import 'dart:async';\n\nimport ");
-            final String path = t.writePackageFile(
-              ReaderProgressStoreFileTest.storeInPackage,
-              src,
-            );
-            await t.assertDiagnosticsInFile(path, <ExpectedDiagnostic>[
-              t.lintAt(src, '_queue.removeLast());', length: '_queue'.length),
-              t.lintAt(src, 'q.removeLast());', length: 1),
-              t.lintAt(src, '_dequeue());', length: '_dequeue'.length),
-              t.lintAt(src, 'h);', length: 1),
-              t.lintAt(src, 'p != null', length: 1),
-              t.lintAt(src, 'p!);', length: 1),
-              t.lintAt(src, '_requests) {', length: '_requests'.length),
-              t.lintAt(src, 'r);', length: 1),
-            ]);
-          },
-      // 第 9 轮复审 1：进度仓状态按「是不是进度仓实例的成员」认，不按字段声明在哪个类
-      // 认。把 mutB 的两个字段挪进父类 / mixin（常见重构），同样报。
-      'store_writerLoopFedThroughInheritedState_reported':
-          (ReaderProgressStoreFileTest t) async {
-            final String src =
-                '''
-${_store(extra: '''
-
-  @progressWriter
-  Future<void> pump() async {
-    while (!_closed) {
-      await Future<void>.delayed(Duration.zero);
-      final ReaderProgressWrite? w = _pending;
-      _pending = null;
-      if (w != null) await _commit(w);
-    }
-  }
-
-  void schedule(ReaderProgressWrite w) => _pending = w;
-''').replaceFirst('class Store {', 'class Store extends _Base with _Feed {')}
-class _Base {
-  bool _closed = false;
-}
-
-mixin _Feed {
-  ReaderProgressWrite? _pending;
-}
-''';
-            final String path = t.writePackageFile(
-              ReaderProgressStoreFileTest.storeInPackage,
-              src,
-            );
-            await t.assertDiagnosticsInFile(path, <ExpectedDiagnostic>[
-              t.lintAt(src, '_closed) {', length: '_closed'.length),
-              t.lint(src.indexOf('= _pending;') + 2, '_pending'.length),
-              t.lintAt(src, 'w != null', length: 1),
-              t.lint(src.indexOf('_commit(w);\n    }') + 8, 1),
-            ]);
-          },
-      // 第 9 轮复审 2：写口自己交出去的东西被写口外的人续上。(A) 局部 Completer 交给
-      // 字段、await 它的 future；(B) 局部容器的 tear-off 交给流；(D) 局部容器经「落地
-      // 广播」例外交出去；形参被写口自己交出去；经本文件 helper（结果被用到）交出去；
-      // 装着它的量被交出去；await 参数传进来的 Future；await for 参数流。
-      'store_writerPicksUpWhatItHandedOut_reported':
-          (ReaderProgressStoreFileTest t) async {
-            final String src = _store(
-              extra: '''
-
-  Completer<ReaderProgressWrite>? _waiter;
-  late final Stream<ReaderProgressWrite> _requests;
-  final List<List<ReaderProgressWrite>> _boxes = <List<ReaderProgressWrite>>[];
-
-  @progressWriter
-  Future<void> awaitLocalHandoff() async {
-    final Completer<ReaderProgressWrite> c = Completer<ReaderProgressWrite>();
-    _waiter = c;
-    final ReaderProgressWrite h = await c.future;
-    await _commit(h);
-  }
-
-  @progressWriter
-  Future<void> drainTornOff() async {
-    final List<ReaderProgressWrite> box = <ReaderProgressWrite>[];
-    _requests.listen(box.add);
-    while (true) {
-      await Future<void>.delayed(Duration.zero);
-      if (box.isNotEmpty) await _commit(box.removeLast());
-    }
-  }
-
-  @progressWriter
-  Future<void> drainPublished() async {
-    final List<ReaderProgressWrite> q = <ReaderProgressWrite>[];
-    _boxes.add(q);
-    await Future<void>.value();
-    for (final ReaderProgressWrite x in q) {
-      await _commit(x);
-    }
-  }
-
-  @progressWriter
-  Future<void> drainParam(List<ReaderProgressWrite> q) async {
-    _boxes.add(q);
-    await Future<void>.value();
-    await _commit(q.last);
-  }
-
-  bool _register(List<ReaderProgressWrite> q) {
-    _boxes.add(q);
-    return true;
-  }
-
-  @progressWriter
-  Future<void> drainRegistered() async {
-    final List<ReaderProgressWrite> q = <ReaderProgressWrite>[];
-    if (_register(q)) {
-      await Future<void>.value();
-      await _commit(q.first);
-    }
-  }
-
-  @progressWriter
-  Future<void> drainWrapped() async {
-    final List<ReaderProgressWrite> q = <ReaderProgressWrite>[];
-    final List<List<ReaderProgressWrite>> wrap = <List<ReaderProgressWrite>>[q];
-    _boxes.addAll(wrap);
-    await Future<void>.value();
-    await _commit(q[0]);
-  }
-
-  @progressWriter
-  Future<void> awaitParamFuture(Future<ReaderProgressWrite> next) async {
-    await _commit(await next);
-  }
-
-  @progressWriter
-  Future<void> awaitForParam(Stream<ReaderProgressWrite> s) async {
-    await for (final ReaderProgressWrite r in s) {
-      await _commit(r);
-    }
-  }
-
-  void feed(ReaderProgressWrite w) {
-    _waiter?.complete(w);
-    _boxes.last.add(w);
-  }
-''',
-            ).replaceFirst('import ', "import 'dart:async';\n\nimport ");
-            final String path = t.writePackageFile(
-              ReaderProgressStoreFileTest.storeInPackage,
-              src,
-            );
-            await t.assertDiagnosticsInFile(path, <ExpectedDiagnostic>[
-              t.lintAt(src, 'h);', length: 1),
-              t.lintAt(src, 'box.isNotEmpty', length: 'box'.length),
-              t.lintAt(src, 'box.removeLast', length: 'box'.length),
-              t.lint(src.indexOf('in q) {') + 3, 1),
-              t.lintAt(src, 'x);', length: 1),
-              t.lintAt(src, 'q.last', length: 1),
-              t.lintAt(src, 'q.first', length: 1),
-              t.lintAt(src, 'q[0]', length: 1),
-              t.lintAt(src, 'await next', length: 'await next'.length),
-              t.lintAt(src, 'r);', length: 1),
             ]);
           },
       // 生成器函数体由拿着 Iterable 的人推着跑，不在写口这一次调用里。
@@ -1123,11 +855,8 @@ class _HoldDb extends FushiDatabase {
               ),
             ]);
           },
-      // 真实进度仓的形状：让出控制之前读会话基线拼写入，之后只写基线；落地广播只往外
-      // 送（连同形参 origin 交出去，之后不再读它）；内核在库里读当前行后调本类的裁决
-      // （它只读值对象自己的字段），由当前行算出的值在各分支里跨 await 用、写入在
-      // await 之后再读（都没交出去过）；事务 action 里逐条落库、把库里的结果收进局部
-      // 列表交回；附带写入是调用方给的回调、值丢掉的 await。都不报。
+      // 真实进度仓的形状：公开写口委托私有内核；内核经 drift 事务的 action 落库；事务
+      // action 里逐条当场调用内核；会话写口当场调用进度仓的私有内核。都不报。
       'store_realShape_clean': (ReaderProgressStoreFileTest t) async {
         final String path = t.writePackageFile(
           ReaderProgressStoreFileTest.storeInPackage,
@@ -1241,7 +970,7 @@ class Session {
 }
 ''';
 
-/// 真实进度仓（`reader_progress_store.dart`）的写口形状，第 8 轮判据下应当干净。
+/// 真实进度仓（`reader_progress_store.dart`）的写口形状，应当干净。
 const String _realShapeStore = '''
 import 'dart:async';
 
@@ -1473,18 +1202,22 @@ final class ProgressWriter {
 
 const ProgressWriter progressWriter = ProgressWriter._();
 
-class ReaderProgressSession {
+final class ReaderProgressSession {
+  ReaderProgressSession._();
   @progressWriter
   Future<void> commit({required int sectionIndex}) async {}
 }
 
-class ReaderProgressStore {
+final class ReaderProgressStore {
   ReaderProgressStore(this.db);
   final FushiDatabase db;
   Future<ReaderPosition?> findByBookUid(String bookUid) async => null;
-  ReaderProgressSession openSession(String bookUid) => ReaderProgressSession();
+  ReaderProgressSession openSession(String bookUid) =>
+      ReaderProgressSession._();
   @progressWriter
-  Future<void> commit(ReaderProgressWrite write) => db.upsertReaderPosition(
+  Future<void> commit(ReaderProgressWrite write) => _commit(write);
+  @progressWriter
+  Future<void> _commit(ReaderProgressWrite write) => db.upsertReaderPosition(
     const ReaderPositionsCompanion.insert(bookUid: 'b'),
   );
   @progressWriter

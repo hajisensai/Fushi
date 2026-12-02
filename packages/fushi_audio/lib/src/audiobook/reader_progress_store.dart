@@ -279,20 +279,20 @@ final class ReaderProgressStore {
 /// （不按方法名写死）：每个引用打了它的成员（含子类覆写、tear-off、级联）的地方都要在
 /// 账本里登记。进度仓 / 会话新增会落库的公开成员一律打上它。
 ///
-/// 私有的落库内核（[ReaderProgressStore._commit] / `_commitInTransaction`）也打。规则
-/// 要求本文件里碰到落库路径的成员（调数据库写入 API、碰表对象、引用打了本注解的成员，
-/// 含委托给已有写口和拿它们的 tear-off）自己就是打了本注解的方法 / getter / setter / 顶层
-/// 函数，否则报 `progressUnmarkedWriter`（额度恒为 0）；字段 / 构造函数持有落库路径一律
-/// 报。所以新写口忘了打注解写不出来，打了注解，外部对它的引用就进 `progressCommit` 的账。
+/// 私有的落库内核（[ReaderProgressStore._commit] / `_commitInTransaction`）也打。
 ///
-/// 写口只落这一次调用定下的东西：让出控制（`await`）之后不再读进度仓 / 会话实例上的
-/// 字段（final 也算，声明在父类 / mixin 里的也算）、静态 / 顶层变量，不调读它们的本文件
-/// 成员，不用 await 来的非数据库值（局部 `Completer` 的 future、参数传进来的 Future、
-/// `await for` 的元素），也不再读自己交出去过的局部量 / 形参（交给结果被丢掉的调用、
-/// tear-off、存进字段、被会离开的闭包捕获）——否则一个长驻的写口可以被不打注解的方法
-/// 喂数据（`schedule(w) => _pending = w`、`feed(w) => _waiter?.complete(w)`），每喂一次
-/// 都是没登记的提交。数据库（`_db`）与落地广播（`_landings.add`）不在此列。规则同样
-/// 在这里报 `progressUnmarkedWriter`（BUG-5655 第 8、9 轮）。
+/// 落库函数靠结构收在本库里（BUG-5655 第 10 轮）：
+/// - 落库内核是本库私有成员，库外引用编译不过；[ReaderProgressStore] /
+///   [ReaderProgressSession] 是 `final class`（会话构造函数私有），库外继承、实现、覆写
+///   写口编译不过。库外只能拿着进度快照（[ReaderProgressWrite] / 会话的位置）调写口。
+/// - 本文件里，数据库写入 API 与打了本注解的成员只许在打了本注解的方法 / getter /
+///   setter / 顶层函数**自己的函数体里当场调用**：不取 tear-off，不套闭包 / 局部函数
+///   （drift 事务的 action 除外），不在生成器体里。于是本库里能落库的函数值只有写口成员
+///   本身，而它们只能被调用，字段、集合、`Future` 都装不下落库函数。违反报
+///   `progressUnmarkedWriter`（额度恒为 0）；新写口忘了打注解写不出来，打了注解，外部
+///   对它的引用就进 `progressCommit` 的账。
+/// - 本文件是受审的唯一写者：写口执行期间读本仓自己的状态不归 lint 管（与裁决规则的
+///   正确性一样，由本仓的行为测试与评审守）。
 final class ProgressWriter {
   const ProgressWriter._();
 }

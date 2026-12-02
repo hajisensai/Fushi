@@ -42,21 +42,17 @@ abstract final class ReaderPositionWriters {
   /// （`ReaderProgressStore.commit` / `commitAll`、`ReaderProgressSession.commit`）。
   static const String commitKind = 'progressCommit';
 
-  /// 进度仓里不在写口里的落库引用（只在 [storeEntry] 里判，额度恒为 0）：调数据库写入
-  /// API、碰表对象或 manager API、引用打了 `@progressWriter` 的成员（含私有落库内核
-  /// `_commit` / `_commitInTransaction`），所在的成员却不是打了 `@progressWriter` 的
-  /// 方法 / getter / setter / 顶层函数（没打注解的这些成员、字段或顶层变量的初始化式、
-  /// 构造函数）。
+  /// 进度仓里不合结构的落库引用（只在 [storeEntry] 里判，额度恒为 0）：数据库写入 API、
+  /// 引用打了 `@progressWriter` 的成员（含私有落库内核 `_commit` /
+  /// `_commitInTransaction`），不是「打了 `@progressWriter` 的方法 / getter / setter /
+  /// 顶层函数自己函数体里的当场调用」——写在没打注解的成员、字段 / 顶层变量的初始化式、
+  /// 构造函数里；取成 tear-off；套在闭包 / 局部函数里（drift 事务的 action 除外）；写在
+  /// 生成器体里。进度仓里出现表对象 / manager API 也算这一类。
   ///
-  /// [commitKind] 按注解认写口，这一类保证注解不靠定义处自愿：进度仓里一个成员只要
-  /// 碰到落库路径（直接碰，或委托给别的写口 / 拿它的 tear-off），它自己就必须是打了
-  /// 注解的写口，外部对它的每个引用于是都进 [commitKind] 的账。字段 / 构造函数持有
-  /// 落库路径（`_k = _commitInTransaction`）一律报：字段上的注解不跟到它的隐式 getter，
-  /// 外部引用认不出来，所以写口只能是方法 / getter / setter / 顶层函数。
-  ///
-  /// 写口里落库路径的值离开这一次执行（存起来、交给别的调用、return 出去、生成器体里
-  /// 落库），以及写口让出控制之后再读进度仓状态（被写口外的人续上执行），同样算这一类
-  /// （判据见规则 `ReaderPositionSingleWriter` 的类注释）。
+  /// [commitKind] 按注解认写口，这一类保证注解不靠定义处自愿（碰到落库路径的成员自己
+  /// 必须是写口），并让进度仓里根本不产生可以存起来、交出去的落库函数值：落库函数只有
+  /// 写口成员本身，而它们只能被当场调用。全是语法位置上的判断，不追数据流（判据与信任
+  /// 边界见规则 `ReaderPositionSingleWriter` 的类注释）。
   static const String unmarkedKind = 'progressUnmarkedWriter';
 
   /// 位置机的唯一持有者：驱动器自己新建它。
