@@ -1192,9 +1192,7 @@ mod tests {
         let mut bodies: Vec<String> = shared_fixture_cases().into_iter().map(|c| c.body).collect();
         bodies.extend(
             [
-                "<p>a</p>
-<hr/>
-<p>b</p>",
+                "<p>a</p>\n<hr/>\n<p>b</p>",
                 "<div><p>  前  </p><ruby>東<rp>（</rp><rt>とう</rt><rp>）</rp></ruby></div>",
                 "<p><ruby>漢<rtc>注<rt>ちゅう</rt></rtc><rt>かん</rt></ruby>字</p>",
             ]
