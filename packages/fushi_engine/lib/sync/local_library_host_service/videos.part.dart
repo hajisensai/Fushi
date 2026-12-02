@@ -167,11 +167,10 @@ final class LocalVideoLibraryHost extends _LibraryHostModule
           collectionRow: collections
               .collectionByEntry[MediaKind.video.compositeKey(row.bookUid)],
           prefs: allPrefs,
-          progress:
-              progressByKey[VideoProgressKey(row.bookUid)] ??
-              (await VideoProgressStore.of(
-                _db,
-              ).read(VideoProgressKey(row.bookUid))),
+          progress: VideoProgressStore.pick(
+            progressByKey,
+            VideoProgressKey(row.bookUid),
+          ),
           tagsAddedAt: tagAddedAtByUid[row.bookUid] ?? const <String, int>{},
           tagTombstones: tagTombByUid[row.bookUid] ?? const <String, int>{},
           sectionKey: sections[row.bookUid]?.groupKey,

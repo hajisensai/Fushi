@@ -130,11 +130,9 @@ class SubtitleWorkContextLoader {
   Future<SubtitleWorkContext?> forVideoPath(String videoPath) async {
     final VideoBookRow? book =
         await (database.select(database.videoBookEntries)
-              ..where(
-                ($VideoBookEntriesView t) => t.videoPath.equals(videoPath),
-              )
-              ..orderBy(<OrderClauseGenerator<$VideoBookEntriesView>>[
-                ($VideoBookEntriesView t) => OrderingTerm.asc(t.bookUid),
+              ..where((VideoBookEntries t) => t.videoPath.equals(videoPath))
+              ..orderBy(<OrderClauseGenerator<VideoBookEntries>>[
+                (VideoBookEntries t) => OrderingTerm.asc(t.bookUid),
               ])
               ..limit(1))
             .getSingleOrNull();
@@ -154,7 +152,7 @@ class SubtitleWorkContextLoader {
       );
       final List<VideoBookRow> rows = await (database.select(
         database.videoBookEntries,
-      )..where(($VideoBookEntriesView t) => t.bookUid.isIn(chunk))).get();
+      )..where((VideoBookEntries t) => t.bookUid.isIn(chunk))).get();
       for (final VideoBookRow row in rows) {
         if (row.videoPath.trim().isNotEmpty) byUid[row.bookUid] = row.videoPath;
       }
@@ -222,7 +220,7 @@ class SubtitleWorkContextLoader {
       );
       final List<VideoBookRow> rows = await (database.select(
         database.videoBookEntries,
-      )..where(($VideoBookEntriesView t) => t.bookUid.isIn(chunk))).get();
+      )..where((VideoBookEntries t) => t.bookUid.isIn(chunk))).get();
       for (final VideoBookRow row in rows) {
         if (row.videoPath.trim().isNotEmpty) paths.add(row.videoPath);
       }

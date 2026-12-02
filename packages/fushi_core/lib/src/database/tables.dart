@@ -902,7 +902,7 @@ class SyncBaselines extends Table {
 
 // ── video_books ─────────────────────────────────────────────────────
 /// 视频库的一行（v183 起不含观看进度：进度在 `video_progress`，由引擎
-/// `VideoProgressStore` 独写）。读一律走视图 `video_book_entries`（[VideoBookEntries]，
+/// `VideoProgressStore` 独写）。读一律走视图 `video_book_entries`（
 /// 行类 `VideoBookRow`，带上本行 `(book_uid, 0)` 的进度投影）；本表的行类
 /// [VideoBookRecord] 只在写口与迁移里出现。
 @DataClassName('VideoBookRecord')

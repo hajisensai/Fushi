@@ -212,6 +212,13 @@ class VideoProgressStore {
     return out;
   }
 
+  /// [readMany] 结果里 [key] 的进度；没有记录时是零值（与 [read] 同口径），调用方不必
+  /// 为缺席的键再单查一次。
+  static VideoProgress pick(
+    Map<VideoProgressKey, VideoProgress> many,
+    VideoProgressKey key,
+  ) => many[key] ?? VideoProgress._empty(key);
+
   /// 全部已知片长（`video_uid → 毫秒`，只取集号 0）。详情页 / 追踪一次查完，不按集
   /// N+1。
   Future<Map<String, int>> knownDurationsMs() async => <String, int>{

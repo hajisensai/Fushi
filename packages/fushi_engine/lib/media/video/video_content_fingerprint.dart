@@ -301,7 +301,7 @@ Future<int> upgradeVideoContentFingerprintsToFullHash(
   if (pending.isEmpty) return 0;
   final List<VideoBookRow> rows = await (db.select(
     db.videoBookEntries,
-  )..where(($VideoBookEntriesView t) => t.bookUid.isIn(pending))).get();
+  )..where((VideoBookEntries t) => t.bookUid.isIn(pending))).get();
   final Map<String, bool> rootOnline = <String, bool>{};
   int written = 0;
   for (final VideoBookRow row in rows) {
@@ -337,7 +337,7 @@ Future<bool> _recordFullHashIfUnchanged(
 ) => db.transaction<bool>(() async {
   final VideoBookRow? live =
       await (db.select(db.videoBookEntries)
-            ..where(($VideoBookEntriesView t) => t.bookUid.equals(row.bookUid)))
+            ..where((VideoBookEntries t) => t.bookUid.equals(row.bookUid)))
           .getSingleOrNull();
   if (live == null || live.videoPath != row.videoPath) return false;
   final VideoContentFingerprintRow? now =

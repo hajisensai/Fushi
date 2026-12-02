@@ -979,6 +979,9 @@ Future<void> _retainBooks(String dbDirectory, Set<String> keep) async {
 /// export). Same root fix as books: without stripping the row a restore/merge
 /// would insert a video record whose file never travelled = an un-openable
 /// "ghost video".
+///
+/// 第 3 批 H1：断点在 `video_progress`（删视频行不连带删进度——同 uid 重新导入要
+/// 接上），所以被剪掉的视频的进度行在这里一并剪，否则包里留下没有视频的进度。
 Future<void> _retainVideos(String dbDirectory, Set<String> keep) async {
   final FushiDatabase db = FushiDatabase(
     dbDirectory,
@@ -987,7 +990,13 @@ Future<void> _retainVideos(String dbDirectory, Set<String> keep) async {
   try {
     for (final VideoBookRow v in await db.allVideoBooks()) {
       if (keep.contains(v.bookUid)) continue;
-      await db.deleteVideoBook(v.bookUid);
+      await db.transaction(() async {
+        await db.deleteVideoBook(v.bookUid);
+        await db.customUpdate(
+          'DELETE FROM video_progress WHERE video_uid = ?',
+          variables: <Variable<Object>>[Variable<String>(v.bookUid)],
+        );
+      });
     }
     await db.customStatement('VACUUM');
     await db.customStatement('PRAGMA wal_checkpoint(TRUNCATE)');

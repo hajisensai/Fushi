@@ -544,7 +544,7 @@ Future<List<EpubBookRow>> _onlineBookRows(FushiDatabase db) =>
 
 Future<List<VideoBookRow>> _networkVideoRows(FushiDatabase db) => (db.select(
   db.videoBookEntries,
-)..where(($VideoBookEntriesView t) => t.videoPath.like('%://%'))).get();
+)..where((VideoBookEntries t) => t.videoPath.like('%://%'))).get();
 
 OnlineLibraryItem? _mangaItemOf(EpubBookRow row) {
   final OnlineMangaLibraryEntry? entry = OnlineMangaLibraryEntry.tryParse(

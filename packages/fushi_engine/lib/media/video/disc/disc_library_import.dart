@@ -437,6 +437,9 @@ class DiscLibraryImporter {
       episodes.add(row);
     }
     final VideoProgressStore progress = VideoProgressStore.of(_db);
+    // 改形搬过去的看完标记按「戳 = 看完时刻」落（[VideoProgressStore.markCompleted]
+    // 的 `at`），与 v183 迁移给本机存量看完标记盖的戳同一约定：它是用户真实的看完事实，
+    // 照常参与互联同步；断点同理带着原时刻（[VideoProgressStore.putPosition]）。
     if (completedAt != null) {
       for (final VideoBookRow episode in episodes) {
         await progress.markCompleted(

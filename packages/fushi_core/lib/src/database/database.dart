@@ -1281,10 +1281,9 @@ void _requireOneVideoMetadataOwner({
     GalgameCaptureMemories,
     GalgameLookupSurfaces,
   ],
-  views: [
-    // 第 3 批 H1：视频库读模型（`video_books` + `(book_uid, 0)` 的进度投影）。
-    VideoBookEntries,
-  ],
+  // 第 3 批 H1：视频库读模型 `video_book_entries`（`video_books` 左连 `(book_uid, 0)`
+  // 的进度投影，见 video_book_entries_view.dart）。
+  include: {'video_book_entries.drift'},
 )
 class FushiDatabase extends _$FushiDatabase
     with
