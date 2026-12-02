@@ -31,8 +31,8 @@ import '../helpers/test_platform_services.dart';
 ///   页与条目数；`settings_flow_ops.dart` 登记表的每个拥有者与它的条目 id；流程
 ///   入口里带值读写（`cliValue`）的条目。
 /// - 结构：lib/ 下全部 `CtlBodyPage(` 构造点；全部以 `SettingsDestination(` 实参
-///   或 `.copyWith(` 实参身份出现的 `body:` / `bodySearchEntries:`（覆盖 schema 树之外
-///   独立推入的页与给现成 destination 换正文的写法），按语法树认调用
+///   身份出现的 `body:` / `bodySearchEntries:` 与 `.withReplacedBody(` 调用点（覆盖
+///   schema 树之外独立推入的页与给现成 destination 换正文的写法），按语法树认调用
 ///   （settings_destination_body_scan.dart）；类自己体内转交已有字段的副本构造不算。
 ///
 /// 剩余迁移登记在 BUG-5664。
@@ -189,14 +189,16 @@ void main() {
 
   group('结构判据自检（settings_destination_body_scan）', () {
     int bodies(String src) => settingsDestinationBodyArgCount(src, 'body');
-    test('直接构造、const、命名构造器、copyWith 换正文都数', () {
+    test('直接构造、const、命名构造器、withReplacedBody 换正文都数', () {
       expect(
         bodies('final d = SettingsDestination(id: x, body: (c) => w);'),
         1,
       );
       expect(bodies('const d = SettingsDestination(id: x, body: f);'), 1);
       expect(bodies('final d = SettingsDestination.page(id: x, body: f);'), 1);
-      expect(bodies('final d = base.copyWith(body: (c) => w);'), 1);
+      expect(bodies('final d = base.withReplacedBody((c) => w);'), 1);
+      // 别的类的 copyWith(body: …) 不是设置逃生口（如反馈线程换正文）。
+      expect(bodies('final t = thread.copyWith(seenAt: s, body: b);'), 0);
       expect(
         settingsDestinationBodyArgCount(
           'final d = SettingsDestination(bodySearchEntries: e, body: f);',
@@ -209,8 +211,8 @@ void main() {
       expect(
         bodies('''
 class SettingsDestination {
-  SettingsDestination copyWith({Object? body}) =>
-      SettingsDestination(id: id, body: body ?? this.body);
+  SettingsDestination withReplacedBody(Object body) =>
+      SettingsDestination(id: id, body: body);
 }
 '''),
         0,

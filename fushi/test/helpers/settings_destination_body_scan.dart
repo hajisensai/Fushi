@@ -5,14 +5,13 @@
 /// 未解析 AST，按语法树认调用，不按文本猜括号：
 ///
 /// - 计入：`SettingsDestination(…)` / `SettingsDestination.<命名构造器>(…)`（带不带
-///   `const` / `new` 都算）的命名实参 `body:` / `bodySearchEntries:`；以及任何
-///   `….copyWith(…)` 调用的这两个命名实参——`SettingsDestination.copyWith` 能换正文，
-///   经它给一个现成 destination 换上自绘正文和直接构造一样是新逃生口（没有类型信息，
-///   别的类的 `copyWith(body: …)` 也会被数进来，宁多勿漏：清单与现状相等，多数的那处
-///   会当场暴露）。
+///   `const` / `new` 都算）的命名实参 `body:` / `bodySearchEntries:`；以及每一处
+///   `….withReplacedBody(…)` 调用（数作一处 `body`）——经它给现成 destination 换上
+///   自绘正文和直接构造一样是新逃生口。这个方法名在仓里唯一（[kReplaceBodyMethod]），
+///   未解析 AST 上按名字认它就不会把别的类的 `copyWith(body: …)` 数进来。
 /// - 不计：写在 `class SettingsDestination { … }` 自己体内的构造——那是类自己的副本
-///   方法（`copyWith`）把**已有**字段原样转交给构造器，不声明任何正文；真要换正文的
-///   一方是 `copyWith` 的调用点，上一条已经数它。
+///   方法把**已有**字段原样转交给构造器，不声明任何正文；真要换正文的一方是
+///   `withReplacedBody` 的调用点，上一条已经数它。
 library;
 
 import 'package:analyzer/dart/analysis/utilities.dart';
@@ -21,6 +20,9 @@ import 'package:analyzer/dart/ast/visitor.dart';
 
 /// 被数的类。
 const String kSettingsDestinationClass = 'SettingsDestination';
+
+/// [kSettingsDestinationClass] 上唯一能换正文的副本方法。
+const String kReplaceBodyMethod = 'withReplacedBody';
 
 /// [source] 里以新给出的自绘正文身份出现的命名实参 [label]（`body` /
 /// `bodySearchEntries`）有几处。
@@ -65,15 +67,16 @@ class _BodyArgVisitor extends RecursiveAstVisitor<void> {
     // 未解析 AST 里 `SettingsDestination.named(…)` 是以类名为 target 的调用。
     final bool namedConstructor =
         target is SimpleIdentifier && target.name == kSettingsDestinationClass;
-    if (bareConstructor || namedConstructor || name == 'copyWith') {
+    if (bareConstructor || namedConstructor) {
       _countIn(node.argumentList);
     }
+    if (name == kReplaceBodyMethod && label == 'body') count++;
     super.visitMethodInvocation(node);
   }
 
   void _countIn(ArgumentList args) {
-    for (final Expression a in args.arguments) {
-      if (a is NamedExpression && a.name.label.name == label) count++;
+    for (final Argument a in args.arguments) {
+      if (a is NamedArgument && a.name.lexeme == label) count++;
     }
   }
 }

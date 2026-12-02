@@ -130,7 +130,12 @@ class SettingsDestination {
   /// 换掉 [body]、其余字段原样保留的副本。替换正文（例如测试里把正文换成接假
   /// 服务器的同一个组件）一律走这里，不按字段手抄——手抄会漏掉
   /// [bodyBeforeSections] 这类影响布局的字段，且以后增删字段不会跟着走。
-  SettingsDestination copyWith({SettingsItemBuilder? body}) {
+  ///
+  /// 名字刻意唯一（不叫 `copyWith`）：给 destination 换上自绘正文就是一处 body
+  /// 逃生口，「设置项只声明一次」棘轮按这个名字逐个数调用点
+  /// （test/helpers/settings_destination_body_scan.dart），通用的 `copyWith` 名字
+  /// 在没有类型信息的语法树上分不出是不是本类。
+  SettingsDestination withReplacedBody(SettingsItemBuilder body) {
     return SettingsDestination(
       id: id,
       title: title,
@@ -138,7 +143,7 @@ class SettingsDestination {
       sections: sections,
       summary: summary,
       visible: visible,
-      body: body ?? this.body,
+      body: body,
       bodyBeforeSections: bodyBeforeSections,
       bodySearchEntries: bodySearchEntries,
       bodyFillsViewport: bodyFillsViewport,
