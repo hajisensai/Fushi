@@ -78,15 +78,12 @@ List<CtlRoute> buildLibraryScrapeCtlRoutes(OpContext context) {
       _requireWritable(app());
       final String raw = call.params['key'] ?? '';
       final ItemScrapeKey key = await resolveLibraryItemScrapeKey(app(), raw);
-      final ItemScrapeStore store = libraryItemScrapeStoreFactory(
-        app().database,
-      );
+      // 附加图文件随行删除进受管文件账本的回收（回收器在后台删），这里只删行。
       await app().database.deleteItemScrapeDataFor(key.mediaType, <String>[
         key.entryKey,
       ]);
-      final int removed = await store.reclaimUnreferencedFiles();
       _refresh(context);
-      return <String, Object?>{'key': raw, 'cleared': true, 'files': removed};
+      return <String, Object?>{'key': raw, 'cleared': true};
     }),
   ];
 }

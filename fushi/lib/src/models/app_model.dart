@@ -39,6 +39,7 @@ import 'package:fushi/src/updates/usage_heartbeat.dart';
 import 'package:fushi_engine/media/metadata/books/rakuten_books.dart'
     show RakutenBooksCredentials;
 import 'package:fushi_engine/foundation/host_steps.dart';
+import 'package:fushi_engine/foundation/managed_file_keeper.dart';
 import 'package:fushi_engine/media/library_enrichment/library_enrichment.dart';
 import 'package:fushi_engine/srs/srs_db_store.dart';
 import 'package:fushi/src/models/preference_keys.dart';
@@ -992,6 +993,15 @@ const List<String> kDictRecordFileNames = <String>['blobs.bin', 'blobs3.bin'];
 /// 这些回调，tearDown 的关库会一直等。`test/flutter_test_config.dart` 在整个测试套件里把它
 /// 关掉；测 worker 本身的用例直接建 `LibraryEnrichmentWorker`。只有测试写它。
 bool debugLibraryEnrichmentWorkerEnabled = true;
+
+/// 主库开库后是否起受管文件账本的跟随者 / 回收器（[ManagedFileKeeper]，第 3 批 D3）。生产
+/// 恒为 true。
+///
+/// 它订阅表更新、挂防抖与对账定时器并做真实文件 I/O；组件测试的 FakeAsync 推不动，
+/// `test/flutter_test_config.dart` 在整个测试套件里把它关掉；账本与回收器的行为由
+/// `packages/fushi_engine/test/foundation/managed_file_keeper_test.dart` 直接建实例测。
+/// 只有测试写它。
+bool debugManagedFileKeeperEnabled = true;
 
 /// [dictDir] 里现存的记录文件（见 [kDictRecordFileNames]），都没有时为 null。
 /// 「记录文件是哪一个」只在这里判一次。
@@ -2204,6 +2214,21 @@ class AppModel
       });
       return worker..start();
     });
+  }
+
+  /// 本代主库的受管文件账本跟随者 + 唯一回收器（第 3 批 D3，设计 §3.2）：补登记新写的
+  /// 路径列、删引用数归零的受管文件（封面 / 书目录 / 字幕副本 / 附加图）。只有主进程的
+  /// 开库路径起它；弹窗 / 悬浮词典进程不回收（同一个库只要一个回收器）。随本代关闭停下。
+  void _startManagedFileKeeper(DatabaseSession session) {
+    if (!debugManagedFileKeeperEnabled) return;
+    session.own<ManagedFileKeeper>(
+      () => ManagedFileKeeper(
+        session.database,
+        areas: kAppStorageAreas.managedAreas,
+      )..start(),
+      (ManagedFileKeeper keeper) => keeper.stop(),
+      label: 'ManagedFileKeeper',
+    );
   }
 
   /// 单步重跑入口（各步骤消费端的「重试」）：已完成时只补收尾，失败原样抛。本进程
@@ -6354,6 +6379,7 @@ class AppModel
       // 重试」），见 [_runHostStep]。
       await _runHostSteps(session);
       _startLibraryEnrichment(session);
+      _startManagedFileKeeper(session);
       _installMediaServerRouteFailover(session);
       // 服务器曲目的离线副本（v175）：进程内索引跟着表走，播放项据此换成本地文件。
       // 单例的表订阅绑的是这一代连接：本代关闭时撤掉，下一代重新 attach。

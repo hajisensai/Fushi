@@ -285,8 +285,8 @@ List<String> sidecarSubtitlesForDeletedVideo({
 /// 而用户目录里同一集往往躺着好几条（`.ja.srt` + `.zh.ass` + 无语言标记的）。
 /// 删了视频只删「当前选中那条」等于把其余的留成孤儿——所以这里按磁盘实况取。
 ///
-/// app 自有目录里的字幕副本不归这里管：它们在删行后由
-/// `VideoStorage.deleteBookAssets` 无条件回收，与本勾选框无关。
+/// app 自有目录里的字幕副本不归这里管：它们由受管文件账本回收（删行触发器释放引用，
+/// 唯一回收器 `ManagedFileKeeper` 删），与本勾选框无关。
 ///
 /// [onVideoDone] 每看完一个视频回调一次（入参是已看完的视频数），给删除进度用。
 Future<List<String>> localVideoSidecarSubtitleCandidates(

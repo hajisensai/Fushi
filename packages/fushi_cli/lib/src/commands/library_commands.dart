@@ -372,7 +372,7 @@ Map<String, Object?> _scrapeImage(String? raw, String kind) {
 String _renderScrapeMeta(Object? data) {
   if (data is! Map) return '完成';
   if (data['cleared'] == true) {
-    return '${data['key']} 的刮削资料已清除（删了 ${data['files'] ?? 0} 个图片文件）';
+    return '${data['key']} 的刮削资料已清除（图片文件由后台回收）';
   }
   final StringBuffer out = StringBuffer()
     ..writeln('${data['key']}  [${data['mediaType']} ${data['entryKey']}]');

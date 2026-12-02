@@ -20,6 +20,8 @@ import 'package:drift/drift.dart';
 
 import '../storage/stored_path_shape.dart';
 import 'database.dart';
+import 'managed_file_ledger.dart';
+import 'migrations/v183/managed_file_triggers.dart';
 
 /// 路径列上空串（`''`）怎么处置。
 enum EmptyStoredPath {
@@ -45,6 +47,7 @@ final class StoredPathColumn {
     required this.empty,
     this.unique,
     this.rowFilter,
+    this.ledger,
   });
 
   /// 从库实例取这一列（按生成的列键控）。
@@ -68,6 +71,11 @@ final class StoredPathColumn {
   /// `kind = 'local'` 时是本机路径，其余是视频 id / 盘 uid）。给了条件的列不是
   /// [typed]：读写端按同一条件判定后经 `StoredPath` 换算。
   final String? rowFilter;
+
+  /// 受管文件账本（D3）声明：这一列落在 [ManagedLedgerSpec.areas] 里的值是属主
+  /// [ManagedLedgerSpec.owner] 自有的文件（属主删除 / 改值后无人引用即回收）。null = 这一列
+  /// 不登记账本（用户的原件、来源里的文件、缓存……删属主不删它们）。
+  final ManagedLedgerSpec? ledger;
 
   /// 整列都是一条路径：Dart 类型是 `StoredPath`（[EmptyStoredPath.sentinel] 用
   /// `OptionalStoredPathConverter`，其余用 `StoredPathConverter`）。
@@ -113,297 +121,355 @@ const PathValueShape _bare = BarePathShape();
 const PathValueShape _subtitle = kSubtitleSourceShape;
 const PathValueShape _stringList = kPathListJsonShape;
 
+// ── 受管文件账本（D3）声明用的区域 id（`StorageArea.id`，冻结的落库值）──
+// 区域 id 由引擎 / app 的区域登记表定义；守卫（fushi `managed_file_area_guard_test.dart`、
+// 服务端同名守卫）核对这些 id 在宿主登记表里都存在、且落在受管根上。
+const Set<String> _kCoverAreas = <String>{'video_covers'};
+const Set<String> _kSubtitleAreas = <String>{'video_subtitles'};
+const Set<String> _kBookAreas = <String>{'epub_books'};
+const Set<String> _kAudiobookAreas = <String>{'audiobooks'};
+const Set<String> _kGameCoverAreas = <String>{'game_covers'};
+
+ManagedLedgerSpec _ledger(
+  ManagedFileOwnerKind owner,
+  Set<String> areas, {
+  bool isDir = false,
+  bool releaseOnChange = true,
+}) => ManagedLedgerSpec(
+  owner,
+  areas: areas,
+  isDir: isDir,
+  releaseOnChange: releaseOnChange,
+);
+
 /// 全部路径列（按表定义文件出现顺序）。
-final List<StoredPathColumn> kStoredPathColumns =
-    List<StoredPathColumn>.unmodifiable(<StoredPathColumn>[
-      // ── 有声书 / 字幕书 ──
-      StoredPathColumn(
-        (FushiDatabase db) => db.audiobooks.audioRoot,
-        _bare,
-        empty: EmptyStoredPath.toNull,
-      ),
-      StoredPathColumn(
-        (FushiDatabase db) => db.audiobooks.audioPathsJson,
-        _stringList,
-        empty: EmptyStoredPath.keep,
-      ),
-      StoredPathColumn(
-        (FushiDatabase db) => db.audiobooks.alignmentPath,
-        _bare,
-        empty: EmptyStoredPath.sentinel,
-      ),
-      StoredPathColumn(
-        (FushiDatabase db) => db.srtBooks.audioRoot,
-        _bare,
-        empty: EmptyStoredPath.toNull,
-      ),
-      StoredPathColumn(
-        (FushiDatabase db) => db.srtBooks.audioPathsJson,
-        _stringList,
-        empty: EmptyStoredPath.keep,
-      ),
-      StoredPathColumn(
-        (FushiDatabase db) => db.srtBooks.srtPath,
-        _bare,
-        empty: EmptyStoredPath.sentinel,
-      ),
-      StoredPathColumn(
-        (FushiDatabase db) => db.srtBooks.coverPath,
-        _bare,
-        empty: EmptyStoredPath.toNull,
-      ),
-      // I1 段把它们写成逻辑路径文本；这里再按清单过一遍（已是逻辑路径的值原样），任何
-      // 一条路线漏换算都不会留下绝对路径。
-      StoredPathColumn(
-        (FushiDatabase db) => db.srtBooks.audioMissingDismissedPathsJson,
-        _stringList,
-        empty: EmptyStoredPath.keep,
-      ),
-      StoredPathColumn(
-        (FushiDatabase db) => db.srtBooks.detachedAudioPathsJson,
-        _stringList,
-        empty: EmptyStoredPath.keep,
-      ),
-      // ── EPUB / 漫画 ──
-      // 在线漫画的书行没有本地正文：空串 = 没有（online_manga_library_service）。
-      StoredPathColumn(
-        (FushiDatabase db) => db.epubBooks.extractDir,
-        _bare,
-        empty: EmptyStoredPath.sentinel,
-      ),
-      // ── 视频 ──
-      // 播放列表书行（`video/playlist/…`）没有单一主文件：空串 = 没有，各集路径在
-      // playlist_json（sync_root_spill_prune_test 里的「与用户 DB 现象一致」）。
-      StoredPathColumn(
-        (FushiDatabase db) => db.videoBooks.videoPath,
-        _bare,
-        empty: EmptyStoredPath.sentinel,
-      ),
-      StoredPathColumn(
-        (FushiDatabase db) => db.videoBooks.subtitleSource,
-        _subtitle,
-        empty: EmptyStoredPath.keep,
-      ),
-      StoredPathColumn(
-        (FushiDatabase db) => db.videoBooks.coverPath,
-        _bare,
-        empty: EmptyStoredPath.toNull,
-      ),
-      StoredPathColumn(
-        (FushiDatabase db) => db.videoBooks.playlistJson,
-        kPlaylistJsonShape,
-        empty: EmptyStoredPath.keep,
-      ),
-      StoredPathColumn(
-        (FushiDatabase db) => db.videoPlaybackSettings.secondarySubtitle,
-        _subtitle,
-        empty: EmptyStoredPath.keep,
-      ),
-      // ── 合集 / 刮削图 ──
-      StoredPathColumn(
-        (FushiDatabase db) => db.mediaCollections.sourceFolderPath,
-        _bare,
-        empty: EmptyStoredPath.toNull,
-      ),
-      StoredPathColumn(
-        (FushiDatabase db) => db.mediaCollections.coverPath,
-        _bare,
-        empty: EmptyStoredPath.toNull,
-      ),
-      StoredPathColumn(
-        (FushiDatabase db) => db.collectionScrapeMeta.backdropPath,
-        _bare,
-        empty: EmptyStoredPath.toNull,
-      ),
-      StoredPathColumn(
-        (FushiDatabase db) => db.collectionRelations.coverPath,
-        _bare,
-        empty: EmptyStoredPath.toNull,
-      ),
-      StoredPathColumn(
-        (FushiDatabase db) => db.mediaImages.path,
-        _bare,
-        empty: EmptyStoredPath.deleteRow,
-      ),
-      StoredPathColumn(
-        (FushiDatabase db) => db.itemImages.path,
-        _bare,
-        empty: EmptyStoredPath.deleteRow,
-      ),
-      // ── 视频元数据 ──
-      StoredPathColumn(
-        (FushiDatabase db) => db.videoMetadataPeople.profilePath,
-        _bare,
-        empty: EmptyStoredPath.toNull,
-      ),
-      StoredPathColumn(
-        (FushiDatabase db) => db.videoMetadataCharacters.imagePath,
-        _bare,
-        empty: EmptyStoredPath.toNull,
-      ),
-      StoredPathColumn(
-        (FushiDatabase db) => db.videoMetadataImages.localPath,
-        _bare,
-        empty: EmptyStoredPath.toNull,
-      ),
-      StoredPathColumn(
-        (FushiDatabase db) => db.videoMetadataExtras.thumbnailPath,
-        _bare,
-        empty: EmptyStoredPath.toNull,
-      ),
-      StoredPathColumn(
-        (FushiDatabase db) => db.videoSidecarArtifacts.path,
-        _bare,
-        empty: EmptyStoredPath.deleteRow,
-        unique: const UniquePathKey(
-          keepOrder: 'updated_at DESC, id DESC',
-          reason: '同一个物理 sidecar 只该有一条所有权记录：留最近更新的那条。',
-        ),
-      ),
-      // ── 下载 ──
-      StoredPathColumn(
-        (FushiDatabase db) => db.videoDownloadJobs.observedSavePath,
-        _bare,
-        empty: EmptyStoredPath.toNull,
-      ),
-      StoredPathColumn(
-        (FushiDatabase db) => db.videoDownloadJobFiles.finalAbsolutePath,
-        _bare,
-        empty: EmptyStoredPath.toNull,
-      ),
-      StoredPathColumn(
-        (FushiDatabase db) => db.videoDownloadJobSubtitles.stagedPath,
-        _bare,
-        empty: EmptyStoredPath.toNull,
-      ),
-      StoredPathColumn(
-        (FushiDatabase db) => db.videoDownloadJobSubtitles.finalPath,
-        _bare,
-        empty: EmptyStoredPath.toNull,
-      ),
-      StoredPathColumn(
-        (FushiDatabase db) => db.webBrowserDownloads.savedPath,
-        _bare,
-        empty: EmptyStoredPath.toNull,
-      ),
-      // ── 游戏 ──
-      // 空串 = 「仅元数据」的游戏（`GalgameEntry.hasLocalExe`、库筛选 metadataOnly；详情页
-      // 清空 exe 路径就写空串）。
-      StoredPathColumn(
-        (FushiDatabase db) => db.galgames.exePath,
-        _bare,
-        empty: EmptyStoredPath.sentinel,
-      ),
-      // 空串 = 用 exe 所在目录。
-      StoredPathColumn(
-        (FushiDatabase db) => db.galgames.workdir,
-        _bare,
-        empty: EmptyStoredPath.sentinel,
-      ),
-      StoredPathColumn(
-        (FushiDatabase db) => db.galgames.coverPath,
-        _bare,
-        empty: EmptyStoredPath.toNull,
-      ),
-      // ── 按路径键控的视频缓存 ──
-      StoredPathColumn(
-        (FushiDatabase db) => db.videoFileSpecs.filePath,
-        _bare,
-        empty: EmptyStoredPath.deleteRow,
-        unique: const UniquePathKey(
-          keepOrder: 'probed_at DESC, rowid DESC',
-          reason: '规格探测缓存：留最近探测的那条（其余是同一文件的旧快照）。',
-        ),
-      ),
-      StoredPathColumn(
-        (FushiDatabase db) => db.anidbFileIdentities.filePath,
-        _bare,
-        empty: EmptyStoredPath.toNull,
-      ),
-      // ── 最近打开 ──
-      StoredPathColumn(
-        (FushiDatabase db) => db.mediaOpenHistory.snapshotJson,
-        kMediaSnapshotJsonShape,
-        empty: EmptyStoredPath.keep,
-      ),
-      // ── 音乐 ──
-      // 曲目行就是一个音频文件：空路径的行指不到任何文件、也不可能被重扫认回（path_key
-      // 由路径算出），删掉。
-      StoredPathColumn(
-        (FushiDatabase db) => db.musicTracks.path,
-        _bare,
-        empty: EmptyStoredPath.deleteRow,
-      ),
-      StoredPathColumn(
-        (FushiDatabase db) => db.musicAlbums.coverPath,
-        _bare,
-        empty: EmptyStoredPath.toNull,
-      ),
-      StoredPathColumn(
-        (FushiDatabase db) => db.musicVideos.ref,
-        _bare,
-        empty: EmptyStoredPath.keep,
-        unique: const UniquePathKey(
-          otherColumns: <String>['track_uid', 'kind'],
-          keepOrder: 'is_user_bound DESC, updated_at DESC, id DESC',
-          reason:
-              '用户数据（绑定、调过的偏移）：用户绑定的优先，其次最近更新的；'
-              '被并掉的行数记进 detail_json。',
-        ),
-        rowFilter: "kind = 'local'",
-      ),
-      StoredPathColumn(
-        (FushiDatabase db) => db.musicDiscSources.path,
-        _bare,
-        empty: EmptyStoredPath.deleteRow,
-      ),
-      StoredPathColumn(
-        (FushiDatabase db) => db.musicServerDownloads.filePath,
-        _bare,
-        empty: EmptyStoredPath.deleteRow,
-      ),
-      StoredPathColumn(
-        (FushiDatabase db) => db.musicServerDownloads.coverPath,
-        _bare,
-        empty: EmptyStoredPath.toNull,
-      ),
-      // 最近播放的快照：插件曲目 / 服务器曲目只能靠它重播，本地曲目被删 / 重扫换 uid 后
-      // 靠它兜底——是要重开的引用，不是纯历史。插件 URI、流地址原样（`UriPath`）。
-      StoredPathColumn(
-        (FushiDatabase db) => db.musicPlayEvents.path,
-        _bare,
-        empty: EmptyStoredPath.toNull,
-      ),
-      StoredPathColumn(
-        (FushiDatabase db) => db.musicPlayEvents.coverPath,
-        _bare,
-        empty: EmptyStoredPath.toNull,
-      ),
-      StoredPathColumn(
-        (FushiDatabase db) => db.musicPlayEvents.sourceCover,
-        _bare,
-        empty: EmptyStoredPath.toNull,
-      ),
-      StoredPathColumn(
-        (FushiDatabase db) => db.musicVideoPrints.path,
-        _bare,
-        empty: EmptyStoredPath.deleteRow,
-        unique: const UniquePathKey(
-          keepOrder: 'computed_at DESC, rowid DESC',
-          reason: '声纹缓存：留最近算的那条。',
-        ),
-      ),
-      StoredPathColumn(
-        (FushiDatabase db) => db.musicVideoMatchChecks.videoPath,
-        _bare,
-        empty: EmptyStoredPath.deleteRow,
-        unique: const UniquePathKey(
-          otherColumns: <String>['track_uid'],
-          keepOrder: 'checked_at DESC, rowid DESC',
-          reason: '对齐记录缓存：留最近对齐的那条。',
-        ),
-      ),
-    ]);
+final List<StoredPathColumn>
+kStoredPathColumns = List<StoredPathColumn>.unmodifiable(<StoredPathColumn>[
+  // ── 有声书 / 字幕书 ──
+  StoredPathColumn(
+    (FushiDatabase db) => db.audiobooks.audioRoot,
+    _bare,
+    empty: EmptyStoredPath.toNull,
+    ledger: _ledger(
+      ManagedFileOwnerKind.audiobook,
+      _kAudiobookAreas,
+      isDir: true,
+    ),
+  ),
+  StoredPathColumn(
+    (FushiDatabase db) => db.audiobooks.audioPathsJson,
+    _stringList,
+    empty: EmptyStoredPath.keep,
+    ledger: _ledger(ManagedFileOwnerKind.audiobook, _kAudiobookAreas),
+  ),
+  StoredPathColumn(
+    (FushiDatabase db) => db.audiobooks.alignmentPath,
+    _bare,
+    empty: EmptyStoredPath.sentinel,
+    ledger: _ledger(ManagedFileOwnerKind.audiobook, _kAudiobookAreas),
+  ),
+  StoredPathColumn(
+    (FushiDatabase db) => db.srtBooks.audioRoot,
+    _bare,
+    empty: EmptyStoredPath.toNull,
+    ledger: _ledger(
+      ManagedFileOwnerKind.srtBook,
+      _kAudiobookAreas,
+      isDir: true,
+    ),
+  ),
+  StoredPathColumn(
+    (FushiDatabase db) => db.srtBooks.audioPathsJson,
+    _stringList,
+    empty: EmptyStoredPath.keep,
+    ledger: _ledger(ManagedFileOwnerKind.srtBook, _kAudiobookAreas),
+  ),
+  StoredPathColumn(
+    (FushiDatabase db) => db.srtBooks.srtPath,
+    _bare,
+    empty: EmptyStoredPath.sentinel,
+    ledger: _ledger(ManagedFileOwnerKind.srtBook, _kAudiobookAreas),
+  ),
+  StoredPathColumn(
+    (FushiDatabase db) => db.srtBooks.coverPath,
+    _bare,
+    empty: EmptyStoredPath.toNull,
+    ledger: _ledger(ManagedFileOwnerKind.srtBook, _kAudiobookAreas),
+  ),
+  // I1 段把它们写成逻辑路径文本；这里再按清单过一遍（已是逻辑路径的值原样），任何
+  // 一条路线漏换算都不会留下绝对路径。
+  StoredPathColumn(
+    (FushiDatabase db) => db.srtBooks.audioMissingDismissedPathsJson,
+    _stringList,
+    empty: EmptyStoredPath.keep,
+  ),
+  StoredPathColumn(
+    (FushiDatabase db) => db.srtBooks.detachedAudioPathsJson,
+    _stringList,
+    empty: EmptyStoredPath.keep,
+  ),
+  // ── EPUB / 漫画 ──
+  // 在线漫画的书行没有本地正文：空串 = 没有（online_manga_library_service）。
+  StoredPathColumn(
+    (FushiDatabase db) => db.epubBooks.extractDir,
+    _bare,
+    empty: EmptyStoredPath.sentinel,
+    ledger: _ledger(ManagedFileOwnerKind.epubBook, _kBookAreas, isDir: true),
+  ),
+  // ── 视频 ──
+  // 外挂字幕副本（主 / 副）只在属主删除时释放、改值不释放：播放列表换集每选一集字幕
+  // 就拷一份进 `video_subtitles/`，库里只记最后选中的那一份；换回前一集时还要用前一份
+  // （`VideoStorage` 类文档）。跟随者每次登记当时的值，属主删掉时这些副本一并回收。
+  // 播放列表书行（`video/playlist/…`）没有单一主文件：空串 = 没有，各集路径在
+  // playlist_json（sync_root_spill_prune_test 里的「与用户 DB 现象一致」）。
+  StoredPathColumn(
+    (FushiDatabase db) => db.videoBooks.videoPath,
+    _bare,
+    empty: EmptyStoredPath.sentinel,
+  ),
+  StoredPathColumn(
+    (FushiDatabase db) => db.videoBooks.subtitleSource,
+    _subtitle,
+    empty: EmptyStoredPath.keep,
+    ledger: _ledger(
+      ManagedFileOwnerKind.videoBook,
+      _kSubtitleAreas,
+      releaseOnChange: false,
+    ),
+  ),
+  StoredPathColumn(
+    (FushiDatabase db) => db.videoBooks.coverPath,
+    _bare,
+    empty: EmptyStoredPath.toNull,
+    ledger: _ledger(ManagedFileOwnerKind.videoBook, _kCoverAreas),
+  ),
+  StoredPathColumn(
+    (FushiDatabase db) => db.videoBooks.playlistJson,
+    kPlaylistJsonShape,
+    empty: EmptyStoredPath.keep,
+  ),
+  StoredPathColumn(
+    (FushiDatabase db) => db.videoPlaybackSettings.secondarySubtitle,
+    _subtitle,
+    empty: EmptyStoredPath.keep,
+    ledger: _ledger(
+      ManagedFileOwnerKind.videoPlaybackSetting,
+      _kSubtitleAreas,
+      releaseOnChange: false,
+    ),
+  ),
+  // ── 合集 / 刮削图 ──
+  StoredPathColumn(
+    (FushiDatabase db) => db.mediaCollections.sourceFolderPath,
+    _bare,
+    empty: EmptyStoredPath.toNull,
+  ),
+  StoredPathColumn(
+    (FushiDatabase db) => db.mediaCollections.coverPath,
+    _bare,
+    empty: EmptyStoredPath.toNull,
+    ledger: _ledger(ManagedFileOwnerKind.mediaCollection, _kCoverAreas),
+  ),
+  StoredPathColumn(
+    (FushiDatabase db) => db.collectionScrapeMeta.backdropPath,
+    _bare,
+    empty: EmptyStoredPath.toNull,
+    ledger: _ledger(ManagedFileOwnerKind.collectionScrapeMeta, _kCoverAreas),
+  ),
+  StoredPathColumn(
+    (FushiDatabase db) => db.collectionRelations.coverPath,
+    _bare,
+    empty: EmptyStoredPath.toNull,
+    ledger: _ledger(ManagedFileOwnerKind.collectionRelation, _kCoverAreas),
+  ),
+  StoredPathColumn(
+    (FushiDatabase db) => db.mediaImages.path,
+    _bare,
+    empty: EmptyStoredPath.deleteRow,
+    ledger: _ledger(ManagedFileOwnerKind.mediaImage, _kCoverAreas),
+  ),
+  StoredPathColumn(
+    (FushiDatabase db) => db.itemImages.path,
+    _bare,
+    empty: EmptyStoredPath.deleteRow,
+    ledger: _ledger(ManagedFileOwnerKind.itemImage, _kCoverAreas),
+  ),
+  // ── 视频元数据 ──
+  StoredPathColumn(
+    (FushiDatabase db) => db.videoMetadataPeople.profilePath,
+    _bare,
+    empty: EmptyStoredPath.toNull,
+  ),
+  StoredPathColumn(
+    (FushiDatabase db) => db.videoMetadataCharacters.imagePath,
+    _bare,
+    empty: EmptyStoredPath.toNull,
+  ),
+  StoredPathColumn(
+    (FushiDatabase db) => db.videoMetadataImages.localPath,
+    _bare,
+    empty: EmptyStoredPath.toNull,
+  ),
+  StoredPathColumn(
+    (FushiDatabase db) => db.videoMetadataExtras.thumbnailPath,
+    _bare,
+    empty: EmptyStoredPath.toNull,
+    ledger: _ledger(ManagedFileOwnerKind.videoMetadataExtra, _kCoverAreas),
+  ),
+  StoredPathColumn(
+    (FushiDatabase db) => db.videoSidecarArtifacts.path,
+    _bare,
+    empty: EmptyStoredPath.deleteRow,
+    unique: const UniquePathKey(
+      keepOrder: 'updated_at DESC, id DESC',
+      reason: '同一个物理 sidecar 只该有一条所有权记录：留最近更新的那条。',
+    ),
+  ),
+  // ── 下载 ──
+  StoredPathColumn(
+    (FushiDatabase db) => db.videoDownloadJobs.observedSavePath,
+    _bare,
+    empty: EmptyStoredPath.toNull,
+  ),
+  StoredPathColumn(
+    (FushiDatabase db) => db.videoDownloadJobFiles.finalAbsolutePath,
+    _bare,
+    empty: EmptyStoredPath.toNull,
+  ),
+  StoredPathColumn(
+    (FushiDatabase db) => db.videoDownloadJobSubtitles.stagedPath,
+    _bare,
+    empty: EmptyStoredPath.toNull,
+  ),
+  StoredPathColumn(
+    (FushiDatabase db) => db.videoDownloadJobSubtitles.finalPath,
+    _bare,
+    empty: EmptyStoredPath.toNull,
+  ),
+  StoredPathColumn(
+    (FushiDatabase db) => db.webBrowserDownloads.savedPath,
+    _bare,
+    empty: EmptyStoredPath.toNull,
+  ),
+  // ── 游戏 ──
+  // 空串 = 「仅元数据」的游戏（`GalgameEntry.hasLocalExe`、库筛选 metadataOnly；详情页
+  // 清空 exe 路径就写空串）。
+  StoredPathColumn(
+    (FushiDatabase db) => db.galgames.exePath,
+    _bare,
+    empty: EmptyStoredPath.sentinel,
+  ),
+  // 空串 = 用 exe 所在目录。
+  StoredPathColumn(
+    (FushiDatabase db) => db.galgames.workdir,
+    _bare,
+    empty: EmptyStoredPath.sentinel,
+  ),
+  StoredPathColumn(
+    (FushiDatabase db) => db.galgames.coverPath,
+    _bare,
+    empty: EmptyStoredPath.toNull,
+    ledger: _ledger(ManagedFileOwnerKind.galgame, _kGameCoverAreas),
+  ),
+  // ── 按路径键控的视频缓存 ──
+  StoredPathColumn(
+    (FushiDatabase db) => db.videoFileSpecs.filePath,
+    _bare,
+    empty: EmptyStoredPath.deleteRow,
+    unique: const UniquePathKey(
+      keepOrder: 'probed_at DESC, rowid DESC',
+      reason: '规格探测缓存：留最近探测的那条（其余是同一文件的旧快照）。',
+    ),
+  ),
+  StoredPathColumn(
+    (FushiDatabase db) => db.anidbFileIdentities.filePath,
+    _bare,
+    empty: EmptyStoredPath.toNull,
+  ),
+  // ── 最近打开 ──
+  StoredPathColumn(
+    (FushiDatabase db) => db.mediaOpenHistory.snapshotJson,
+    kMediaSnapshotJsonShape,
+    empty: EmptyStoredPath.keep,
+  ),
+  // ── 音乐 ──
+  // 曲目行就是一个音频文件：空路径的行指不到任何文件、也不可能被重扫认回（path_key
+  // 由路径算出），删掉。
+  StoredPathColumn(
+    (FushiDatabase db) => db.musicTracks.path,
+    _bare,
+    empty: EmptyStoredPath.deleteRow,
+  ),
+  StoredPathColumn(
+    (FushiDatabase db) => db.musicAlbums.coverPath,
+    _bare,
+    empty: EmptyStoredPath.toNull,
+  ),
+  StoredPathColumn(
+    (FushiDatabase db) => db.musicVideos.ref,
+    _bare,
+    empty: EmptyStoredPath.keep,
+    unique: const UniquePathKey(
+      otherColumns: <String>['track_uid', 'kind'],
+      keepOrder: 'is_user_bound DESC, updated_at DESC, id DESC',
+      reason:
+          '用户数据（绑定、调过的偏移）：用户绑定的优先，其次最近更新的；'
+          '被并掉的行数记进 detail_json。',
+    ),
+    rowFilter: "kind = 'local'",
+  ),
+  StoredPathColumn(
+    (FushiDatabase db) => db.musicDiscSources.path,
+    _bare,
+    empty: EmptyStoredPath.deleteRow,
+  ),
+  StoredPathColumn(
+    (FushiDatabase db) => db.musicServerDownloads.filePath,
+    _bare,
+    empty: EmptyStoredPath.deleteRow,
+  ),
+  StoredPathColumn(
+    (FushiDatabase db) => db.musicServerDownloads.coverPath,
+    _bare,
+    empty: EmptyStoredPath.toNull,
+  ),
+  // 最近播放的快照：插件曲目 / 服务器曲目只能靠它重播，本地曲目被删 / 重扫换 uid 后
+  // 靠它兜底——是要重开的引用，不是纯历史。插件 URI、流地址原样（`UriPath`）。
+  StoredPathColumn(
+    (FushiDatabase db) => db.musicPlayEvents.path,
+    _bare,
+    empty: EmptyStoredPath.toNull,
+  ),
+  StoredPathColumn(
+    (FushiDatabase db) => db.musicPlayEvents.coverPath,
+    _bare,
+    empty: EmptyStoredPath.toNull,
+  ),
+  StoredPathColumn(
+    (FushiDatabase db) => db.musicPlayEvents.sourceCover,
+    _bare,
+    empty: EmptyStoredPath.toNull,
+  ),
+  StoredPathColumn(
+    (FushiDatabase db) => db.musicVideoPrints.path,
+    _bare,
+    empty: EmptyStoredPath.deleteRow,
+    unique: const UniquePathKey(
+      keepOrder: 'computed_at DESC, rowid DESC',
+      reason: '声纹缓存：留最近算的那条。',
+    ),
+  ),
+  StoredPathColumn(
+    (FushiDatabase db) => db.musicVideoMatchChecks.videoPath,
+    _bare,
+    empty: EmptyStoredPath.deleteRow,
+    unique: const UniquePathKey(
+      otherColumns: <String>['track_uid'],
+      keepOrder: 'checked_at DESC, rowid DESC',
+      reason: '对齐记录缓存：留最近对齐的那条。',
+    ),
+  ),
+]);
 
 const String _kPlain = '标识 / 键、名称、枚举、正文、URL、远端 id 或元数据文本，不指向本机文件。';
 

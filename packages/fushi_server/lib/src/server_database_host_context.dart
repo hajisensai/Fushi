@@ -21,7 +21,7 @@ StorageRootTable serverStorageRoots(ServerPaths paths) =>
       StorageRootId.temp: paths.temp.path,
       StorageRootId.scratch: scratchRootDirectory().path,
       StorageRootId.hostData: paths.dataDir,
-    });
+    }, managedAreas: kServerStorageAreas.managedAreas);
 
 /// [paths] 上开服务端库的上下文（根表惰性解析，见 [DatabaseHostContext.resolveRoots]）。
 DatabaseHostContext serverDatabaseHostContext(ServerPaths paths) =>

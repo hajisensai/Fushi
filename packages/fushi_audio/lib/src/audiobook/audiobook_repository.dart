@@ -3,7 +3,6 @@ import 'dart:io';
 
 import 'package:drift/drift.dart';
 import 'package:fushi_core/fushi_core.dart';
-import 'package:path/path.dart' as p;
 import 'audiobook_health.dart';
 import 'audiobook_identity.dart';
 import 'audiobook_model.dart';
@@ -408,8 +407,8 @@ class AudiobookRepository {
   /// 删行**前**快照。返回逐条删除结果，调用方负责记日志并告诉用户「N 个没删掉」。
   ///
   /// 磁盘操作**全部**排在墓碑之后：DB 行是唯一真相源，删完行这本书对用户就已经消失；
-  /// 持久目录（正文 bookKey 与每个 srt uid 的哈希目录，加上各行 `audio_root` 落在持久根
-  /// 里的明文目录——同步导入落的是明文目录，BUG-1893）与原件删除都是删完再打扫的尾活，
+  /// 持久目录（正文 bookKey 与每个 srt uid 的哈希目录；各行 `audio_root` 落在持久根里的
+  /// 明文目录归受管文件账本回收）与原件删除都是删完再打扫的尾活，
   /// Windows 上会因句柄占用抛 errno 32/145。把墓碑排在尾活后面，一次尾活失败就静默吞掉
   /// 用户「从所有设备删除」的意图。
   Future<LocalFileDeleteReport> deleteAudiobookIdentity(
@@ -472,24 +471,10 @@ class AudiobookRepository {
     }) {
       await AudiobookStorage.deletePersistDir(key);
     }
-    final String persistRoot = p.canonicalize(
-      await AudiobookStorage.audiobooksRootDir(),
-    );
-    for (final String? audioRoot in <String?>[
-      rootRegistry.tryResolveNullable(audiobookRow?.audioRoot),
-      for (final SrtBookRow srt in srtRows)
-        rootRegistry.tryResolveNullable(srt.audioRoot),
-    ]) {
-      // 只删持久根**里面**的目录：用户「引用导入」的外部目录绝不递归删（TODO-935 ①A），
-      // 持久根本身也不删。
-      if (audioRoot == null ||
-          audioRoot.isEmpty ||
-          !p.isWithin(persistRoot, p.canonicalize(audioRoot))) {
-        continue;
-      }
-      final Directory dir = Directory(audioRoot);
-      if (await dir.exists()) await dir.delete(recursive: true);
-    }
+    // 各行 `audio_root` 落在持久根里的明文目录（同步导入，BUG-1893）不在这里删：
+    // `audiobooks.audio_root` / `srt_books.audio_root` 带受管文件账本声明（第 3 批
+    // D3），删行触发器已释放引用，由唯一回收器 `ManagedFileKeeper` 删；引用导入的外部
+    // 目录不在任何受管区之内，账本从不登记，绝不会被递归删（TODO-935 ①A）。
 
     if (!deleteLocalFiles) return const LocalFileDeleteReport();
     LocalFileDeleteReport report = const LocalFileDeleteReport();

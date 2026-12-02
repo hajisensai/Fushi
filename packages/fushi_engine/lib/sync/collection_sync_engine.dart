@@ -2,7 +2,6 @@ import 'package:fushi_engine/sync/collection_book_identity_index.dart';
 import 'package:fushi_engine/media/collections/book_series_grouper.dart'
     show BookSeriesOrder;
 import 'package:fushi_engine/media/video/download/downloaded_collection_order.dart';
-import 'package:fushi_engine/media/collections/collection_asset_reclaim.dart';
 import 'package:fushi_engine/media/collections/library_organize/organize_convergence.dart';
 import 'package:fushi_engine/sync/collection_manifest.dart';
 import 'package:drift/drift.dart' show Table, TableInfo, Value;
@@ -1031,11 +1030,8 @@ Future<int> applyCollectionLocalChanges(
 }) async {
   if (changes.isEmpty) return 0;
   final int stampMs = publishedAtMs ?? DateTime.now().millisecondsSinceEpoch;
-  // 被本轮解散的合集行快照：删行发生在事务里，而回收自有封面是文件 IO，必须挪到
-  // 事务提交之后做（BUG-1319）。路径只能在行还活着时取，故在删之前入列。
-  // v68：附加图行随删行 cascade 消失，同一顺序约束，路径也在删前快照。
-  final List<MediaCollectionRow> dissolved = <MediaCollectionRow>[];
-  final List<String> dissolvedImagePaths = <String>[];
+  // 被本轮解散的整理器合集快照（成员转给吸收它的合集）。自有封面 / 附加图文件不在这里
+  // 回收：删行触发器释放受管文件账本的引用，由唯一回收器 `ManagedFileKeeper` 删。
   final List<DissolvedOrganizerCollection> dissolvedOrganizer =
       <DissolvedOrganizerCollection>[];
   // v83：wire 清单 epub entryKey 恒为 bookKey，成员表本地面貌是 uid——落地前经
@@ -1103,10 +1099,6 @@ Future<int> applyCollectionLocalChanges(
               ),
             );
           }
-          dissolved.add(row);
-          dissolvedImagePaths.addAll(
-            await collectionOwnedImagePaths(db, row.id),
-          );
           await db.deleteMediaCollectionRaw(row.id);
         }
         await db.replaceCollectionTombstonesFor(
@@ -1140,10 +1132,6 @@ Future<int> applyCollectionLocalChanges(
       if (e.members.isEmpty) {
         // 活壳（全成员被移出）：本地沿用「移空自删」语义，不留 0 成员合集卡。
         if (row != null) {
-          dissolved.add(row);
-          dissolvedImagePaths.addAll(
-            await collectionOwnedImagePaths(db, row.id),
-          );
           await db.deleteMediaCollectionRaw(row.id);
         }
       } else {
@@ -1230,13 +1218,8 @@ Future<int> applyCollectionLocalChanges(
       );
     }
   });
-  // 事务外回收：护栏（落在合集封面目录内 + 不被任何存活合集引用）在 helper 里，
-  // 本轮又新建了合集的话它们的封面自然在存活引用集里，不会被误删。
-  await reclaimDeletedCollectionAssets(
-    db,
-    dissolved,
-    ownedImagePaths: dissolvedImagePaths,
-  );
+  // 被解散合集的自有封面 / 附加图：删行时受管文件账本的触发器已释放引用，由回收器
+  // （`ManagedFileKeeper`）在事务外删，这里不碰文件。
   await rehomeDissolvedOrganizerCollections(db, dissolvedOrganizer);
   return changes.changedCollections;
 }

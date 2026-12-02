@@ -6,7 +6,6 @@ import 'dart:io';
 
 import 'package:drift/native.dart';
 import 'package:fushi_core/fushi_core.dart';
-import 'package:fushi_engine/media/collections/collection_asset_reclaim.dart';
 import 'package:fushi_engine/media/collections/collection_cover.dart';
 import 'package:fushi_engine/media/video/scraper/sidecar_scanner.dart'
     show SidecarGeneratedArtifactChecker;
@@ -150,7 +149,7 @@ void main() {
       rootRegistry.toStored('disc.jpg'),
     );
 
-    await clearCollectionOwnCover(db, id, collectionCoversDirectory: covers);
+    await db.updateMediaCollectionCoverPath(id, null);
     expect((await row()).coverPath, isNull);
     expect(await candidates(), <String>['disc.jpg']);
 
@@ -162,32 +161,5 @@ void main() {
     );
     await yieldGeneratedCollectionCoverToDiscCover(db, id);
     expect((await row()).coverPath, isNull);
-  });
-
-  test('删合集回收盘面图文件（横竖两张）', () async {
-    final Directory covers = await Directory.systemTemp.createTemp('cc_');
-    addTearDown(() => covers.delete(recursive: true));
-    final File tall = File(p.join(covers.path, '${id}_disc_cover.jpg'))
-      ..writeAsBytesSync(<int>[1]);
-    final File wide = File(p.join(covers.path, '${id}_disc.jpg'))
-      ..writeAsBytesSync(<int>[2]);
-    await db.setCollectionDiscImage(
-      id,
-      MediaImageKind.discCover,
-      rootRegistry.toStored(tall.path),
-    );
-    await db.setCollectionDiscImage(
-      id,
-      MediaImageKind.discArt,
-      rootRegistry.toStored(wide.path),
-    );
-
-    await deleteMediaCollectionWithAssets(
-      db,
-      id,
-      collectionCoversDirectory: covers,
-    );
-    expect(tall.existsSync(), isFalse);
-    expect(wide.existsSync(), isFalse);
   });
 }

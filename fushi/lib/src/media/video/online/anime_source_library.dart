@@ -296,15 +296,15 @@ class AnimeSourceLibrary {
   /// （[animeSourceWorkCoverFileName]），本作品各集行的 `coverPath` 都指向它；合集
   /// 还没有自有封面时再拷一份给合集。作品封面已在盘上就不再联网取、只回写新行的指针。
   ///
-  /// 共用一个文件是安全的：删行回收（`VideoBookRepository.deleteVideoBooksAndReclaimAssets`
-  /// → `VideoStorage.deleteBookAssets`）只删**不再被任何幸存行引用**的封面路径，孤儿
-  /// GC（`VideoStorage.gcOrphanCovers`）也保留全库仍引用的路径——作品里还剩一集行，
-  /// 文件就在；最后一集的行删掉才回收。用户给某一集手选封面落的是那一集自己的
+  /// 共用一个文件是安全的：`video_books.cover_path` 带受管文件账本声明（第 3 批 D3），
+  /// 每一集行都是这份文件的一个属主，回收器只删引用数归零、且删前全库路径列复核仍无人
+  /// 引用的文件——作品里还剩一集行，文件就在；最后一集的行删掉才回收。用户给某一集手选封面落的是那一集自己的
   /// 路径，不动共用文件。
   ///
   /// 文件名按作品身份哈希定长（作品 URL 可以很长，拼进文件名会撞 Windows 路径上限）。
-  /// 写文件与回写各行指针在 [VideoCoverMutationGate] 里一起做：与删行回收 / 孤儿 GC
-  /// 互斥，GC 不会在「文件已写、指针未落」的窗口把新图当孤儿收走；联网取图在门外。
+  /// 写文件与回写各行指针在 [VideoCoverMutationGate] 里一起做（与其它封面写者互斥）；
+  /// 「文件已写、指针未落」的窗口不会被当孤儿收走：账本对账只登记比
+  /// `ManagedFileKeeper.orphanMinAge` 更旧的未登记文件。联网取图在门外。
   /// 取不到 / 写不进封面都不算入库失败（库页退回占位），失败记错误日志。
   Future<void> _applyCovers(
     AnimeSourceVideoClient client,

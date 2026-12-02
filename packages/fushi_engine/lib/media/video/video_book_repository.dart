@@ -1,8 +1,9 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:drift/drift.dart'
-    show BooleanExpressionOperators, OrderingTerm, QueryRow, Value;
+    show BooleanExpressionOperators, OrderingTerm, QueryRow, Value, Variable;
 import 'package:path/path.dart' as p;
 
 import 'package:fushi_audio/fushi_audio_core.dart';
@@ -125,12 +126,9 @@ typedef CollectionPlaybackSnapshot = ({
 
 typedef _DeletedVideoSnapshot = ({
   String bookUid,
-  String? coverPath,
-  String? subtitlePath,
-  String? secondarySubtitlePath,
+  StoredPath? storedVideoPath,
   String videoPath,
   String? playlistJson,
-  List<String> imagePaths,
 });
 
 /// VideoBooks 仓库：视频元数据 + 进度；字幕 cue 复用 audioCues 表。
@@ -639,7 +637,7 @@ class VideoBookRepository {
       _db.watchVideoWatchProgressChanged();
 
   /// 视频库书架展示用列表：在 [listAll] 基础上自愈被数据根迁移遗弃的封面绝对路径
-  /// （[_repairMovedCoverPaths]）。**只给展示层用**——删除 GC（[collectReferencedAssetPaths]）
+  /// （[_repairMovedCoverPaths]）。**只给展示层用**——删除
   /// 与去重（[findByVideoPath]）走纯 [listAll]，不引入 path_provider 依赖与写副作用。
   Future<List<VideoBookRow>> listForShelf() =>
       _listForShelfFrom(_db.allVideoBooks);
@@ -1399,8 +1397,7 @@ class VideoBookRepository {
 
   /// 删除视频书：DB 行 + 本视频的字幕 cue 行一并删（[FushiDatabase.deleteVideoBook]
   /// 在一个事务里删 videoBooks + audio_cues；标签映射经 FK cascade）。on-disk 的
-  /// 封面/字幕副本回收交给调用方的 [VideoStorage.deleteBookAssets]（按被删 book 精确
-  /// 删，不全库 sweep，BUG-276）。
+  /// 封面 / 字幕副本由受管文件账本回收（删行触发器释放引用，唯一回收器删，第 3 批 D3）。
   /// [scope]：[DeleteScope.syncEverywhere] 记一条 sync 删除墓碑供同步传播；
   /// [DeleteScope.keepLocalOnly]（默认，含消费远端删除标记路径）只删本机不回写墓碑。
   Future<void> deleteVideoBook(
@@ -1456,12 +1453,15 @@ class VideoBookRepository {
     }
   }
 
-  /// Deletes one video row and then reclaims the app-owned files that can be
-  /// proven safe to delete.
+  /// Deletes one video row, then drops the derived caches keyed by its video
+  /// path (embedded-subtitle extraction, disc subtitle outputs).
   ///
-  /// The DB row is read first so cleanup can use the deleted row's `coverPath`,
-  /// `subtitleSource`, and `videoPath` after the row is gone. File cleanup and
-  /// DB compaction are best-effort and run outside the delete transaction.
+  /// The app-owned copies the row points at (cover, imported subtitles, extra
+  /// images) are released by the managed-file ledger's triggers in the same
+  /// delete transaction and deleted by the single reclaimer
+  /// (`ManagedFileKeeper`); this method never deletes them itself. Cache
+  /// cleanup and DB compaction are best-effort and run outside the delete
+  /// transaction.
   Future<bool> deleteVideoBookAndReclaimAssets(
     String bookUid, {
     DeleteScope scope = DeleteScope.keepLocalOnly,
@@ -1547,23 +1547,6 @@ class VideoBookRepository {
     required VideoReclaimProgressCallback? onReclaimProgress,
   }) async {
     final List<String> uids = bookUids.toSet().toList(growable: false);
-    // v68：附加图行随删行 FK cascade 消失，路径必须删行**前**快照（与 coverPath
-    // 同一顺序约束——行一删就再也推导不出来）。全表读一次按 bookUid 分组，
-    // 不再每条一次查询（BUG-2754）。
-    final Map<String, List<String>> imagePathsByBook = <String, List<String>>{};
-    if (uids.isNotEmpty) {
-      final Set<String> targets = uids.toSet();
-      for (final MediaImageRow row in await _db.getAllMediaImages()) {
-        final String? owner = row.bookUid;
-        if (owner == null || !targets.contains(owner)) continue;
-        (imagePathsByBook[owner] ??= <String>[]).add(
-          rootRegistry.localPathOrEmpty(row.path),
-        );
-      }
-    }
-    // 副字幕源在逐条播放设置里，与行同事务删（v183 F5b）：同样删前快照。
-    final Map<String, VideoPlaybackSettingsRow> settingsByBook =
-        await _playbackSettings.rows(uids);
     final List<VideoBookDeleteFailure> failures = <VideoBookDeleteFailure>[];
     List<VideoBookRow> deletedRows;
     try {
@@ -1610,29 +1593,15 @@ class VideoBookRepository {
       for (final VideoBookRow book in deletedRows)
         (
           bookUid: book.bookUid,
-          coverPath: rootRegistry.tryResolveNullable(book.coverPath),
-          subtitlePath: book.subtitleSource,
-          secondarySubtitlePath:
-              settingsByBook[book.bookUid]?.secondarySubtitle,
+          storedVideoPath: book.videoPath,
           videoPath: rootRegistry.localPathOrEmpty(book.videoPath),
           playlistJson: book.playlistJson,
-          imagePaths: imagePathsByBook[book.bookUid] ?? const <String>[],
         ),
     ];
 
     try {
       await afterDeleteBeforeReclaim?.call();
     } finally {
-      // 幸存行全表只读一次，app 副本回收与原件删除护栏共用（BUG-2754：原来每条
-      // 被删行各读一到两次全表 = 全选 O(N²)）。
-      final List<VideoBookRow> survivors = deleted.isEmpty
-          ? const <VideoBookRow>[]
-          : await listAll();
-      // 幸存行的副字幕源在逐条播放设置里（v183 F5b），同样只读一次。
-      final Map<String, VideoPlaybackSettingsRow> survivorSettings =
-          await _playbackSettings.rows(<String>[
-            for (final VideoBookRow row in survivors) row.bookUid,
-          ]);
       // 选择器导入副本（iOS 容器 `tmp/` 里 app 拷出来的整份视频，BUG-2863）是 app
       // 自有资产：没勾「同时删除本地文件」也要回收，只是候选限定在副本目录之内，
       // 用户自己的原件仍然只听勾选框的。只是几个目录路径，提到回收之前取，好让
@@ -1642,7 +1611,8 @@ class VideoBookRepository {
           : await _pickerImportCopyDirsBestEffort();
       final bool deletesLocalFiles =
           deleted.isNotEmpty && (deleteLocalFiles || importCopyDirs.isNotEmpty);
-      // 进度单位：每本两步回收；要删原件时再加每本两步（sidecar 扫描、原件删除），
+      // 进度单位：每本两步（派生缓存、原盘字幕产物）；要删原件时再加每本两步（sidecar
+      // 扫描、原件删除），
       // 这两段的实际条数（视频数 / 候选数）按比例折算进各自 deleted.length 步，
       // 保证进度单调、最后一个文件删完才到 100%（35YfcYO-zR）。
       final int n = deleted.length;
@@ -1652,14 +1622,19 @@ class VideoBookRepository {
           onReclaimProgress?.call(VideoReclaimPhase.reclaiming, done, total);
       int scaled(int done, int count) => count <= 0 ? n : (n * done) ~/ count;
       if (deleted.isNotEmpty) {
-        await _reclaimDeletedVideoBooksAssetsUnlocked(
+        await _dropDerivedCachesUnlocked(
           deleted,
-          survivors,
-          survivorSettings,
           onProgress: onReclaimProgress == null ? null : report,
         );
       }
       if (deletesLocalFiles) {
+        // 原件删除是用户意图（勾了「同时删除本地文件」/ iOS 选择器副本），护栏要全部
+        // 幸存行引用的原件与外挂字幕：只在这条分支读一次全表。
+        final List<VideoBookRow> survivors = await listAll();
+        final Map<String, VideoPlaybackSettingsRow> survivorSettings =
+            await _playbackSettings.rows(<String>[
+              for (final VideoBookRow row in survivors) row.bookUid,
+            ]);
         bool selected(String path) =>
             deleteLocalFiles || isPickerImportCopyPath(path, importCopyDirs);
         // 原件删除排在 app 副本回收之后、compact 之前：行早已消失，这里是尾活；
@@ -1785,167 +1760,79 @@ class VideoBookRepository {
     }
   }
 
-  /// Reclaims app-owned video assets for a row that has already been deleted.
+  /// 删行之后打扫按视频路径派生的缓存（内嵌字幕抽取缓存、原盘字幕产物）。封面 / 导入
+  /// 字幕 / 附加图这些 app 副本由受管文件账本的触发器在删行事务里释放、由唯一回收器
+  /// （`ManagedFileKeeper`）删，这里不碰。
   ///
-  /// Only the deleted row's own cover/subtitle paths are considered, and each
-  /// candidate must still live under Fushi's app-owned video asset directory
-  /// and be unreferenced by all remaining videos. The embedded subtitle cache is
-  /// derived from [deletedVideoPath] and is skipped while another video still
-  /// points at the same original path.
-  Future<void> reclaimDeletedVideoBookAssets({
-    required String deletedBookUid,
-    required String? deletedCoverPath,
-    required String? deletedSubtitlePath,
-    required String deletedVideoPath,
-    String? deletedSecondarySubtitlePath,
-    List<String> deletedImagePaths = const <String>[],
-  }) {
-    final VideoScrapeOperationLease? lease =
-        VideoScrapeOperationGate.tryEnterOperation();
-    if (lease == null) return Future<void>.value();
-    return VideoCoverMutationGate.runExclusive(() async {
-      final _DeletedVideoSnapshot snapshot = (
-        bookUid: deletedBookUid,
-        coverPath: deletedCoverPath,
-        subtitlePath: deletedSubtitlePath,
-        secondarySubtitlePath: deletedSecondarySubtitlePath,
-        videoPath: deletedVideoPath,
-        playlistJson: null,
-        imagePaths: deletedImagePaths,
-      );
-      List<VideoBookRow> survivors;
-      Map<String, VideoPlaybackSettingsRow> survivorSettings;
-      try {
-        survivors = await listAll();
-        survivorSettings = await _playbackSettings.rows(<String>[
-          for (final VideoBookRow row in survivors) row.bookUid,
-        ]);
-      } catch (e, stack) {
-        fushiDebugPrint(
-          'VideoBookRepository: video asset cleanup failed: $e\n$stack',
-        );
-        return;
-      }
-      await _reclaimDeletedVideoBooksAssetsUnlocked(
-        <_DeletedVideoSnapshot>[snapshot],
-        survivors,
-        survivorSettings,
-      );
-    }).whenComplete(lease.release);
-  }
-
-  /// 批量回收一组已删行的 app 副本（BUG-2754）。
+  /// 同一原件仍被幸存行（本体或播放列表成员）指着时保留它的缓存：按被删行的逻辑路径在库里
+  /// 定点查，不读全表。每步单独 best-effort，一步失败不拦后续、不翻转「行已删」。
   ///
-  /// 全表读取与目录遍历**与被删条数无关**：幸存行引用集由调用方传入的
-  /// [survivors]（一次 `listAll`）派生，附加图幸存集读一次、`gcOrphanCovers`
-  /// 遍历封面目录一次；循环内只做集合查询与被删行自己的文件删除。原实现每条
-  /// 被删行各做一遍（全表 listAll ×2、全表附加图、封面目录遍历）——全选删除
-  /// 退化成 O(N²)。
-  ///
-  /// 语义不变：仍被幸存行引用的封面/字幕/附加图/内嵌字幕缓存一律保留。每一步
-  /// 单独 best-effort，一步失败不拦后续步骤、不翻转「行已删」。
-  ///
-  /// [onProgress] 入参是已完成步数，共 `2 * deleted.length` 步（app 副本、内嵌
-  /// 字幕缓存各一本一步），每步做完才报。
-  Future<void> _reclaimDeletedVideoBooksAssetsUnlocked(
-    List<_DeletedVideoSnapshot> deleted,
-    List<VideoBookRow> survivors,
-    Map<String, VideoPlaybackSettingsRow> survivorSettings, {
+  /// [onProgress] 入参是已完成步数，共 `2 * deleted.length` 步（内嵌字幕缓存、原盘字幕
+  /// 产物各一本一步），每步做完才报。
+  Future<void> _dropDerivedCachesUnlocked(
+    List<_DeletedVideoSnapshot> deleted, {
     void Function(int done)? onProgress,
   }) async {
     if (deleted.isEmpty) return;
-    final Set<String> deletedUids = <String>{
-      for (final _DeletedVideoSnapshot snapshot in deleted) snapshot.bookUid,
-    };
-    final List<VideoBookRow> others = <VideoBookRow>[
-      for (final VideoBookRow row in survivors)
-        if (!deletedUids.contains(row.bookUid)) row,
-    ];
-    final ({Set<String> covers, Set<String> subtitles}) refs =
-        referencedAssetPathsOf(others, survivorSettings);
+    // 一条语句查完整批（BUG-4748：删除链的语句数与删除条数无关）。
+    Set<String> stillReferenced = const <String>{};
     try {
-      // 护栏集合只规范化一次（BUG-4748：原来每本各算一遍 = O(删除数 × 幸存数)）。
-      await VideoStorage.deleteBooksAssets(
-        books: <DeletedVideoAssetPaths>[
-          for (final _DeletedVideoSnapshot snapshot in deleted)
-            (
-              coverPath: snapshot.coverPath,
-              subtitlePath: snapshot.subtitlePath,
-              secondarySubtitlePath: snapshot.secondarySubtitlePath,
-            ),
-        ],
-        stillReferencedCoverPaths: refs.covers,
-        stillReferencedSubtitlePaths: refs.subtitles,
-        onBookDone: onProgress,
-      );
+      stillReferenced = await _videoPathsStillReferenced(<StoredPath>[
+        for (final _DeletedVideoSnapshot snapshot in deleted)
+          ?snapshot.storedVideoPath,
+      ]);
     } catch (e, stack) {
-      fushiDebugPrint(
-        'VideoBookRepository: video asset cleanup failed: $e\n$stack',
-      );
+      engineLog.log('VideoBookRepository.embeddedSubtitleCache', e, stack);
+      // 查不出谁还在用：一个缓存都不删（缓存可重建，误删幸存行的不行）。
+      stillReferenced = <String>{
+        for (final _DeletedVideoSnapshot snapshot in deleted)
+          if (snapshot.storedVideoPath case final StoredPath stored)
+            stored.encode(),
+      };
     }
-    onProgress?.call(deleted.length);
-    // v68：附加图文件（video_covers/images/，行已 cascade 删除）。护栏：仍被
-    // 幸存行引用的路径保留（同名共享理论上不存在——文件名按 bookUid 派生——
-    // 但护栏与封面/字幕同纪律，宁可漏删）。
-    final List<String> deletedImagePaths = <String>[
-      for (final _DeletedVideoSnapshot snapshot in deleted)
-        ...snapshot.imagePaths,
-    ];
-    if (deletedImagePaths.isNotEmpty) {
-      try {
-        final Set<String> survivingImagePaths = <String>{
-          for (final MediaImageRow row in await _db.getAllMediaImages())
-            rootRegistry.localPathOrEmpty(row.path),
-        };
-        await VideoStorage.deleteOwnedImageFiles(
-          deletedPaths: deletedImagePaths,
-          stillReferencedPaths: survivingImagePaths,
-          ownedDir: await VideoStorage.imagesDir(),
-        );
-      } catch (e, stack) {
-        fushiDebugPrint(
-          'VideoBookRepository: video image cleanup failed: $e\n$stack',
-        );
-      }
-    }
-    try {
-      await VideoStorage.gcOrphanCovers(referencedCoverPaths: refs.covers);
-    } catch (e, stack) {
-      fushiDebugPrint(
-        'VideoBookRepository: orphan cover GC failed: $e\n$stack',
-      );
-    }
-    // 与 [isDuplicateVideoPath] 同一比对语义（两侧 [normalizeVideoPath]），只是
-    // 幸存路径集算一次、循环内查集合。
-    final Set<String> survivingVideoPaths = <String>{
-      for (final VideoBookRow row in others)
-        normalizeVideoPath(rootRegistry.localPathOrEmpty(row.videoPath)),
-    };
-    int cacheDone = 0;
+    int done = 0;
     for (final _DeletedVideoSnapshot snapshot in deleted) {
       final String videoPath = snapshot.videoPath;
-      final bool stillUsed =
-          videoPath.isNotEmpty &&
-          survivingVideoPaths.contains(normalizeVideoPath(videoPath));
-      if (!stillUsed) {
-        try {
+      final StoredPath? storedVideoPath = snapshot.storedVideoPath;
+      try {
+        if (videoPath.isNotEmpty &&
+            storedVideoPath != null &&
+            !stillReferenced.contains(storedVideoPath.encode())) {
           await VideoStorage.deleteEmbeddedSubtitleCacheForVideoPath(videoPath);
-        } catch (e, stack) {
-          fushiDebugPrint(
-            'VideoBookRepository: embedded subtitle cache cleanup failed: '
-            '$e\n$stack',
-          );
         }
+      } catch (e, stack) {
+        engineLog.log('VideoBookRepository.embeddedSubtitleCache', e, stack);
       }
       // 这一本做完才报，最后一本处理完进度才到满（35YfcYO-zR）。
-      onProgress?.call(deleted.length + ++cacheDone);
+      onProgress?.call(++done);
     }
-    // 与上面各步同一纪律：单独 best-effort，失败记日志、不翻转「行已删」。
     try {
-      await _reclaimDiscSubtitleOutputs(deleted, others);
+      await _reclaimDiscSubtitleOutputs(deleted);
     } catch (e, stack) {
       engineLog.log('VideoBookRepository.discSubtitleOutputs', e, stack);
     }
+    onProgress?.call(2 * deleted.length);
+  }
+
+  /// [paths] 里仍被某个视频行（本体路径或播放列表成员）指着的那些（逻辑路径文本）。
+  /// 整批一条语句：待查值以 JSON 数组传进去，由 `json_each` 展开。
+  Future<Set<String>> _videoPathsStillReferenced(
+    Iterable<StoredPath> paths,
+  ) async {
+    final List<String> texts = <String>{
+      for (final StoredPath path in paths) path.encode(),
+    }.toList(growable: false);
+    if (texts.isEmpty) return const <String>{};
+    final List<QueryRow> rows = await _db
+        .customSelect(
+          'SELECT q.value AS path FROM json_each(?) q WHERE EXISTS ('
+          'SELECT 1 FROM video_books b WHERE b.video_path = q.value OR '
+          '(b.playlist_json IS NOT NULL AND '
+          'instr(b.playlist_json, json_quote(q.value)) > 0))',
+          variables: <Variable<Object>>[Variable<String>(jsonEncode(texts))],
+        )
+        .get();
+    return <String>{for (final QueryRow row in rows) row.read<String>('path')};
   }
 
   /// 原盘成员（蓝光 title / 分集、DVD title）生成过的字幕在任务根的 `disc_out` 里
@@ -1953,7 +1840,6 @@ class VideoBookRepository {
   /// 保留。只有原盘行才有这些目录，普通视频的字幕在视频旁、随原件删除链走。
   Future<void> _reclaimDiscSubtitleOutputs(
     List<_DeletedVideoSnapshot> deleted,
-    List<VideoBookRow> others,
   ) async {
     final List<String> members = <String>[
       for (final _DeletedVideoSnapshot snapshot in deleted)
@@ -1967,17 +1853,19 @@ class VideoBookRepository {
     final Directory jobsRoot = videoSubtitleJobsRootUnder(
       await enginePaths.supportRootDirectory(),
     );
+    final Set<String> stillReferenced = await _videoPathsStillReferenced(
+      members.map(rootRegistry.toStored),
+    );
     final List<(String, Object)> failures =
         await deleteVideoSubtitleDiscOutputs(
           jobsRoot: jobsRoot,
           memberPaths: members,
           keepMemberPaths: <String>{
-            for (final VideoBookRow row in others)
-              for (final String path in <String>[
-                rootRegistry.localPathOrEmpty(row.videoPath),
-                ...playlistEntryPaths(row.playlistJson),
-              ])
-                if (isDiscMemberPath(path)) path,
+            for (final String path in members)
+              if (stillReferenced.contains(
+                rootRegistry.toStored(path).encode(),
+              ))
+                path,
           },
         );
     for (final (String path, Object error) in failures) {
@@ -2029,58 +1917,6 @@ class VideoBookRepository {
   }) {
     if (pageCount <= 0 || freelistPages <= 0) return false;
     return freelistPages / pageCount >= kVacuumFreelistRatio;
-  }
-
-  /// 收集「当前 DB 仍引用的、app 拥有的视频副本路径」，供删除回收做护栏 / 封面历史
-  /// GC 用作保留集。
-  ///
-  /// - `covers`：每本视频的 `coverPath`（落在 `<appDocs>/video_covers/`，文件名由
-  ///   bookUid 1:1 派生，引用集对封面完整）。
-  /// - `subtitles`：每本视频的 `subtitleSource`（手动导入/Jimaku 下载的外挂字幕落在
-  ///   `<appDocs>/video_subtitles/`；sidecar/内嵌源也会被收进来，但它们不在该目录里，
-  ///   无害）。**注意**：播放列表只在该列存最后选中那集的字幕路径，其余各集副本不在
-  ///   DB，故字幕引用集**不完整**——只可用作删除护栏（命中则保留），不可拿去全库 sweep
-  ///   删字幕，否则会误删别集活副本（见 [VideoStorage] 类注释 / BUG-276）。
-  ///
-  /// [excludeBookUid] 非 null 时跳过该 book 自己的引用（删除时取「全库其余 book」的
-  /// 引用集，避免被删 book 自己的路径反而把自己的资产护住不删）。
-  Future<({Set<String> covers, Set<String> subtitles})>
-  collectReferencedAssetPaths({String? excludeBookUid}) async {
-    final List<VideoBookRow> rows = <VideoBookRow>[
-      for (final VideoBookRow row in await listAll())
-        if (excludeBookUid == null || row.bookUid != excludeBookUid) row,
-    ];
-    return referencedAssetPathsOf(
-      rows,
-      await _playbackSettings.rows(<String>[
-        for (final VideoBookRow row in rows) row.bookUid,
-      ]),
-    );
-  }
-
-  /// [collectReferencedAssetPaths] 的纯函数内核：从一份已读好的行列表派生引用集
-  /// （批量删除回收时幸存行只读一次、多处复用，BUG-2754）。
-  ///
-  /// [settings] 是这些行的逐条播放设置（副字幕源在那张表里，v183 F5b）。
-  static ({Set<String> covers, Set<String> subtitles}) referencedAssetPathsOf(
-    Iterable<VideoBookRow> rows,
-    Map<String, VideoPlaybackSettingsRow> settings,
-  ) {
-    final Set<String> covers = <String>{};
-    final Set<String> subtitles = <String>{};
-    for (final VideoBookRow row in rows) {
-      final String? cover = rootRegistry.tryResolveNullable(row.coverPath);
-      if (cover != null && cover.isNotEmpty) covers.add(cover);
-      // 主 + 副两条指针都进护栏：同一份 app 字幕副本可以是 A 的主字幕、同时是
-      // 幸存行 B 的副字幕，只收主指针会在删 A 时把 B 的副字幕一起删掉。
-      for (final String? sub in <String?>[
-        row.subtitleSource,
-        settings[row.bookUid]?.secondarySubtitle,
-      ]) {
-        if (sub != null && sub.isNotEmpty) subtitles.add(sub);
-      }
-    }
-    return (covers: covers, subtitles: subtitles);
   }
 
   /// 按 `videoPath` 匹配返回第一条引用该物理文件的视频书行；无则 null。

@@ -237,8 +237,11 @@ void main() {
         row.read<String>('name'),
     };
     expect(triggers, <String>{
-      for (final ManagedFileOwnerKind kind in ManagedFileOwnerKind.values)
+      for (final ManagedFileOwnerKind kind
+          in ManagedFileOwnerKind.values) ...<String>[
         kind.triggerName,
+        kind.updateTriggerName,
+      ],
       kManagedFileReleaseTriggerName,
       for (final Trigger trigger in audiobookIdentityTriggers())
         trigger.entityName,

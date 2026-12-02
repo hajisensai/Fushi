@@ -40,6 +40,7 @@
 
 | BUG | 修复 | 测试 | 标题 |
 |---|:--:|:--:|---|
+| [BUG-5818](bugs/BUG-5818-storage-usage-ledger-bytes.md) | 🚧 | 🚧 | storage-usage-ledger-bytes |
 | [BUG-5814](bugs/BUG-5814-isolate-root-registry-transitive.md) | 🚧 | ✅ | 后台 isolate 里根注册表没登记：路径列换算在 `Isolate.run` / `compute` 闭包里抛 StateError |
 | [BUG-5812](bugs/BUG-5812-stored-path-string-model-roundtrip.md) | 🚧 | 🚧 | app 领域模型以字符串路径整行写回，本机解析不了的逻辑路径会被抹掉 |
 | [BUG-5807](bugs/BUG-5807-overwrite-import-migrates-blob-with-live-context.md) | 🚧 | 🚧 | 覆盖导入用本机开库上下文迁移包内库（源设备根表丢失） |

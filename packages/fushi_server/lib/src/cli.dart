@@ -379,6 +379,8 @@ Future<int> _init(File configFile, ArgResults command) async {
 Future<int> _serve(ServerRuntime rt, {required bool scan, bool? prune}) async {
   // 入库后增强（新视频封面等）常驻消费：扫描、上传、admin 导入落库的行都由它补。
   rt.enrichment.start();
+  // 受管文件账本：补登记新行、回收引用数归零的文件（第 3 批 D3）。
+  rt.managedFiles.start();
   final HeadlessHost host = HeadlessHost(
     config: rt.config,
     paths: rt.paths,
@@ -522,6 +524,7 @@ Future<int> _scan(ServerRuntime rt, {bool? prune, bool? scrape}) async {
     return 0;
   }
   rt.enrichment.start();
+  rt.managedFiles.start();
   // 显式的 `scan` = 「重新获取」：之前失败的入库后增强（抽不出的封面等）放回队列，
   // 与本轮新入列的一起在退出前 drain 掉。
   await retryFailedLibraryEnrichment(rt.db);
@@ -533,6 +536,8 @@ Future<int> _scan(ServerRuntime rt, {bool? prune, bool? scrape}) async {
   ).scanAll(rt.config.libraries);
   // 一次性命令：等本轮入列的增强（新视频的封面）做完再退出。
   await rt.enrichment.drain();
+  // 本轮入库 / 对账删掉的行：退出前补登记、回收一轮（下次 serve 起来也会接着做）。
+  await rt.managedFiles.runPass();
   stdout.writeln(tr('库扫描完成: $summary', 'Library scan done: $summary'));
   for (final String err in summary.errors) {
     stdout.writeln('  ! $err');

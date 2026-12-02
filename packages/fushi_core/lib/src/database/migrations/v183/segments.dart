@@ -30,6 +30,7 @@
 library;
 
 import 'd2_paths.dart';
+import 'd3_backfill.dart';
 import 'e3_backfill.dart';
 import 'e5_seed.dart';
 import 'f5b_state.dart';
@@ -51,7 +52,7 @@ final List<V183Step> kV183Steps = List<V183Step>.unmodifiable(<V183Step>[
   const DbSegment('h1/progress', runH1Progress, owner: 'H1'),
   const DbSegment('l1/manga', runL1Manga, owner: 'L1'),
   const DbSegmentGroup('e3/backfill', expandE3Backfill, owner: 'E3'),
-  const PendingSegment('d3/backfill', owner: 'D3'),
+  const DbSegmentGroup('d3/backfill', expandD3Backfill, owner: 'D3'),
   const DbSegment('e5/seed', runE5Seed, owner: 'E5'),
   const DbSegment('z99/verify', runZ99Verify, owner: 'P0'),
 ]);

@@ -16,6 +16,7 @@ import 'dart:io';
 
 import 'package:fushi/src/prefs/fushi_pref_registry.dart';
 import 'package:fushi/src/storage/app_paths.dart';
+import 'package:fushi/src/storage/app_storage_areas.dart';
 import 'package:fushi/src/storage/data_root_migrator.dart'
     show kSandboxLedgerDocumentsRootPrefKey, kSandboxLedgerSupportRootPrefKey;
 import 'package:fushi/src/storage/download_layout.dart';
@@ -47,13 +48,17 @@ abstract final class AppDatabaseHostContexts {
   /// 同一个拼法）。
   static Future<StorageRootTable> liveRoots() async {
     final Directory? strayLibraryRoot = AppPaths.androidStrayLibraryRoot;
-    return StorageRootTable(<StorageRootId, String>{
-      for (final StorageRootId root in _kAppRoots)
-        root: (await AppPaths.rootDirectory(root)).path,
-      if (strayLibraryRoot != null)
-        StorageRootId.androidAltDocuments: strayLibraryRoot.path,
-      StorageRootId.downloads: await DownloadRoot.defaultRoot(),
-    }, pathAliases: pathAliases);
+    return StorageRootTable(
+      <StorageRootId, String>{
+        for (final StorageRootId root in _kAppRoots)
+          root: (await AppPaths.rootDirectory(root)).path,
+        if (strayLibraryRoot != null)
+          StorageRootId.androidAltDocuments: strayLibraryRoot.path,
+        StorageRootId.downloads: await DownloadRoot.defaultRoot(),
+      },
+      pathAliases: pathAliases,
+      managedAreas: kAppStorageAreas.managedAreas,
+    );
   }
 
   /// 本设备上同一处的别名写法：Android 内部存储 `/data/data/<包名>` 与
