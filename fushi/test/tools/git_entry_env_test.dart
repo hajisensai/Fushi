@@ -461,8 +461,30 @@ void main() {
         'def _git(repo, args):\n'
             '    extra = ["config", "alias.x", "!dart x"]\n'
             '    return subprocess.run(["git", "-C", repo] + extra)',
+        // 复审实测的漏网：直接调用的实参以字符串字面量 / `<T>` 起头，整个实参却
+        // 不是那个字符串、不是参数表——按整个表达式判，不按开头的记号放行。
+        "void zz() { Process.runSync('git', 'config alias.x !x'.split(' ')); }",
+        "void zz() {\n  Process.runSync('git',\n"
+            "      <String>{'config', 'alias.x', '!x'}.toList());\n}",
+        "void zz() { Process.runSync('git', 'config' + rest); }",
+        "def zz(a):\n    subprocess.run('git', *'config')",
+        "void zz() { Process.runSync('git', <Object>['config', 'alias.x', '!x']); }",
       ]) {
         expect(problemsOf(src), isNotEmpty, reason: src);
+      }
+      // 整个实参就是一个字符串字面量（不起进程的 record）放行。
+      expect(
+        problemsOf("final (String, String) id = ('git', 'Git');"),
+        isEmpty,
+      );
+      // 参数表字面量的前缀（`const`、`<String>`、Rust 的 `&` / `vec!`）由交给 git
+      // 的表与实参判断共用一份：直接调用里这几种表照样按 git 参数读到 config。
+      for (final String src in <String>[
+        'fn zz() {\n    run("git", &["config", "alias.x", "!x"]);\n}',
+        'fn zz() {\n    run("git", vec!["config", "alias.x", "!x"]);\n}',
+        "void zz() {\n  Process.runSync('git', const <String>['config', 'alias.x', '!x']);\n}",
+      ]) {
+        expect(commandsOf(src), <String, String>{'alias.x': '!x'}, reason: src);
       }
       // 名字带 git 的包装把自己的形参接在表后面，等同于展开转发：放行，调用点
       // 照样按参数表读到 config。
@@ -2737,9 +2759,7 @@ void _scanWrapperCalls(
       // 实参以参数表字面量起头：整个实参值交读取器读，表之后表达式没结束
       // （`[…] + x`、`.concat(x)`）由读取器按展开交 [_judgeOpaque]（[_listTail]），
       // 不是读到闭括号就放行。
-      final RegExpMatch? list = RegExp(
-        r'^(?:const\s*|&\s*|vec!\s*|&\s*vec!\s*)?(?:<String>\s*)?\[',
-      ).firstMatch(a.value);
+      final Match? list = _listLiteralStart.matchAsPrefix(a.value);
       if (list != null) {
         _readGitList(src, a.start + list.end - 1, scan);
         return;
@@ -3319,11 +3339,27 @@ List<_Element> _elementsFrom(
 /// 或名字带 git 的变量（`Process.run('git', <String>[`、`runProcess(gitExe, [`）、
 /// Rust 的 `Command::new("git")….args([` / `.args(&[`。
 final RegExp _gitCallBeforeList = RegExp(
-  r'''(?:^|[^\w])\w*[gG]it\w*\s*\(\s*(?:[^()\[\];,]*,\s*)?(?:const\s*)?(?:<String>\s*)?$'''
-  r'''|['"]git(?:\.exe)?['"]\s*,\s*(?:const\s*)?(?:<String>\s*)?$'''
-  r'''|\(\s*\w*[gG]it\w*\s*,\s*(?:const\s*)?(?:<String>\s*)?$'''
-  r'''|Command::new\(\s*"git(?:\.exe)?"\s*\)[^;]*\.args\(\s*&?\s*(?:vec!\s*)?$''',
+  r'''(?:^|[^\w])\w*[gG]it\w*\s*\(\s*(?:[^()\[\];,]*,\s*)?'''
+  '$_listLiteralLead\$'
+  r'''|['"]git(?:\.exe)?['"]\s*,\s*'''
+  '$_listLiteralLead\$'
+  r'''|\(\s*\w*[gG]it\w*\s*,\s*'''
+  '$_listLiteralLead\$'
+  r'''|Command::new\(\s*"git(?:\.exe)?"\s*\)[^;]*\.args\(\s*'''
+  '$_listLiteralLead\$',
 );
+
+/// 参数表字面量在 `[` 之前的部分（可以为空）：Dart 的 `const`、`<String>`（起进程
+/// 的参数表只能是字符串表；别的类型实参不当成参数表，按不透明的表达式判），Rust
+/// 的 `&`、`vec!`。哪些 `[` 是交给 git 的参数表（[_gitCallBeforeList]）、
+/// git 收到的实参是不是参数表字面量（[_listLiteralStart]，直接调用与包装调用点
+/// 都按它判）共用这一份，不各写一套前缀。
+const String _listLiteralLead =
+    r'(?:(?:const\s*)?(?:<String>\s*)?|&\s*(?:vec!\s*)?|vec!\s*)';
+
+/// 实参从这里起是参数表字面量（匹配到它的 `[` 为止）；表之后表达式没结束的部分
+/// 由 [_readGitList] 按展开判（[_listTail]）。
+final RegExp _listLiteralStart = RegExp('$_listLiteralLead\\[');
 
 /// PowerShell 把 `@( … )` 数组交给 git 的写法：`git @(`、`& git @(`、
 /// `Invoke-Checked git @(`、`& $gitExe @(`、名字带 Git 的包装函数
@@ -3707,15 +3743,22 @@ void _scanArgLists(String src, GitConfigScan scan) {
   }
 }
 
-/// git 的整份参数表来自参数表字面量以外的表达式：`Process.runSync('git', args)`、
-/// `spawnSync('git', args)`、`runProcess(gitExe, args)`、`('git', a + b)`、
-/// `('git', f(x))`。`ProcessException('git', args, …)` 只是报错对象，不起进程。
-/// 参数表字面量（`[…]`、`<String>[…]`、`const […]`、`&[…]`、`vec![…]`）不在这里：
-/// 它由 [_readGitList] 读，表之后表达式没结束（`["git"] + args`、
-/// `<String>['-C', d] + extra`）也由它按展开判（[_listTail]）。
-final RegExp _gitArgsFromVariable = RegExp(
-  r'''(?<!ProcessException)\(\s*(?:['"]git(?:\.exe)?['"]|\w*[gG]it(?:Exe|Executable|Bin)\b)\s*,\s*(?:\.\.\.|\*)?(?!\s|const\b|&|vec!|<\w+>|\[|r?['"]|\))(?=\S)''',
+/// 把整份参数表交给 git 的实参位置：`Process.runSync('git', X)`、
+/// `spawnSync('git', X)`、`runProcess(gitExe, X)`，匹配到 X 的第一个字符为止
+/// （组 1 是 X 前面的展开 `...` / `*`）。`ProcessException('git', args, …)` 只是
+/// 报错对象，不起进程。X 按整个表达式判，不按它开头的记号判
+/// （[_scanOpaqueArgSources]）。
+final RegExp _gitArgsExpression = RegExp(
+  r'''(?<!ProcessException)\(\s*(?:['"]git(?:\.exe)?['"]|\w*[gG]it(?:Exe|Executable|Bin)\b)\s*,\s*(\.\.\.|\*)?(?=\S)''',
 );
+
+/// [at] 处起整个实参就是一个字符串字面量（结束引号后面紧跟 `,` / `)`）：
+/// `('git', 'Git')` 这类 record / 元组不起进程。`'…'.split(…)`、`'a' + b` 不算。
+bool _wholeStringArg(String src, int at) {
+  if (!_quotedAt(src, at)) return false;
+  final int end = _lexString(src, src[at] == 'r' ? at + 1 : at, <int>[]);
+  return end >= 0 && RegExp(r'\s*[,)]').matchAsPrefix(src, end) != null;
+}
 
 /// 参数表里在 git 子命令位置之前的展开：`["git", *args]`、`['git', ...rest]`、
 /// `self.git(*args)`、`_git(repo, *args)`（Dart 的 `...` / `...?`、Python 的 `*`）。
@@ -3745,9 +3788,22 @@ void _scanOpaqueArgSources(String src, GitConfigScan scan) {
   final RegExp ident = RegExp(
     r'(?:list\(|tuple\()?([A-Za-z_]\w*)\)?(?=\s*[,)])',
   );
-  for (final RegExpMatch m in _gitArgsFromVariable.allMatches(src)) {
+  // 实参 X 按整个表达式判，看得出 git 收到什么的只有两种：X 是参数表字面量（交
+  // [_readGitList] 读，表之后没结束的部分按展开判），或没有展开、X 整个就是一个
+  // 字符串字面量（不起进程的 record / 元组）。其余（`'…'.split(…)`、
+  // `<T>{…}.toList()`、变量、调用）一律交 [_judgeOpaque]。
+  for (final RegExpMatch m in _gitArgsExpression.allMatches(src)) {
     final String line = _spanLine(src, m.start, m.end);
     if (line.startsWith('//') || line.startsWith('#')) continue;
+    final Match? list = _listLiteralStart.matchAsPrefix(src, m.end);
+    if (list != null) {
+      _readGitList(src, list.end - 1, scan);
+      continue;
+    }
+    if (src[m.end] == ')' ||
+        (m.group(1) == null && _wholeStringArg(src, m.end))) {
+      continue;
+    }
     final String? name = ident.matchAsPrefix(src, m.end)?.group(1);
     _judgeOpaque(src, m.start, line, name, scan);
   }
