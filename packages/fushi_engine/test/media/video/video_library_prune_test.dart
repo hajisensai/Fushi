@@ -472,7 +472,8 @@ void main() {
       expect(partial.deleted, 0);
       expect(await db.getVideoBookByBookUid(uid), isNotNull);
 
-      File(ep2).deleteSync();
+      // 整季连目录一起删（只删文件会留下空目录，按「子挂载点掉线」护栏不判失效）。
+      Directory(p.dirname(ep2)).deleteSync(recursive: true);
       final LibraryPruneReport all = await prune(root, sid);
       expect(all.deleted, 1);
       expect(await db.getVideoBookByBookUid(uid), isNull);
