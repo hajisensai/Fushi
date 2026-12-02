@@ -61,6 +61,8 @@ import 'package:fushi_engine/srs/sync2/srs_location_store.dart'
         srsLocationDirOf;
 import 'package:fushi_engine/srs/sync2/srs_sync2_round.dart' show kSrs4Root;
 import 'package:fushi_engine/sync/sync_asset_store.dart';
+import 'package:fushi_ffi_view/native_library.dart'
+    show NativeLibraryUnavailableError;
 import 'package:fushi_srs/fushi_srs.dart' show SrsKernelIds, SrsKernelOp;
 
 /// srs.db `srs_meta`：本设备改用别的 uid 之前用过的同步 v2 设备身份（JSON 数组）。换 uid 后本机在新集合里是新的
@@ -1007,6 +1009,9 @@ class SrsDbProfileLinker implements SrsProfileLinker {
           resumed,
           await srsListRemoteProfiles(backend),
         );
+      } on NativeLibraryUnavailableError {
+        // 复习内核是硬依赖：加载不了是部署缺陷，不并进「清不掉下一轮再清」。
+        rethrow;
       } catch (e, stack) {
         onError?.call('SrsProfileLinker.cleanup', e, stack);
       }
@@ -1300,6 +1305,9 @@ class SrsDbProfileLinker implements SrsProfileLinker {
         );
       }
     } on StateError {
+      rethrow;
+    } on NativeLibraryUnavailableError {
+      // 同上：加载失败不并进「位置上的收拾下一轮补」。
       rethrow;
     } catch (e, stack) {
       // 认领已在内核提交；位置上的收拾下一轮补：旧目录照样按「本机的旧化身」不算别人的数据，提示由每轮发布

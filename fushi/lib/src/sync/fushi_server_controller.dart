@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:bonsoir/bonsoir.dart' show BonsoirBroadcast, BonsoirService;
+import 'package:fushi_failures/fushi_failures.dart'
+    show NativeLibraryUnavailableError;
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/platform/desktop/desktop_device_info_service.dart';
 import 'package:fushi_engine/sync/fushi_manga_ocr_host.dart';
@@ -718,6 +720,11 @@ class FushiSyncServerController extends ChangeNotifier {
       // retries automatically.
       notifyListeners();
       return FushiServerPortInUse(e.port);
+    } on NativeLibraryUnavailableError {
+      // 原生库是硬依赖：加载不了是部署缺陷，不并进「服务器没起来」的提示。资源照样先收干净。
+      await _rollbackFailedStart(server);
+      notifyListeners();
+      rethrow;
     } catch (e) {
       // BUG-1551：同上，只清自己。此外这个 catch 罩着 `_startBroadcast`——广播失败
       // 时 socket 已经绑上了，直接把句柄丢掉就是泄漏一个停不掉的监听端口，故先把它

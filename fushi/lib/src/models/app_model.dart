@@ -129,6 +129,8 @@ import 'package:fushi/src/creator/fields/tags_field.dart';
 import 'package:fushi/src/creator/fields/term_field.dart';
 import 'package:fushi/src/creator/quick_action.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
+import 'package:fushi_failures/fushi_failures.dart'
+    show NativeLibraryUnavailableError;
 import 'package:fushi_engine/models/content_language.dart'
     show resolveContentLanguage;
 import 'package:fushi/src/media/media_item.dart';
@@ -4930,6 +4932,9 @@ class AppModel
         );
         await Future<void>.delayed(Duration.zero);
       }
+    } on NativeLibraryUnavailableError {
+      // fushidicts 是硬依赖：加载不了是部署缺陷，不并进「预热失败只记日志」。
+      rethrow;
     } catch (e, stack) {
       ErrorLogService.instance.log('AppModel.searchWarmup', e, stack);
       debugPrint('[Fushi] search warmup failed (non-fatal): $e');
@@ -5076,6 +5081,9 @@ class AppModel
           '${upgraded.upgraded.map(path.basename).join(', ')}',
         );
       }
+    } on NativeLibraryUnavailableError {
+      // fushidicts 是硬依赖：加载不了是部署缺陷，不并进「格式升级不适用只记日志」。
+      rethrow;
     } catch (e, stack) {
       ErrorLogService.instance.log(
         DictionaryFormatUpgradeCoordinator.logTag,
