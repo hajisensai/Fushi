@@ -68,14 +68,8 @@ abstract final class SeekTargetUnwrap {
       Allowance(
         'fushi/lib/src/media/manga/audio/manga_audio_playback_driver.dart',
         bestKnownSink,
-        5,
-        '漫画有声驱动：按位置取条目 / 页 / 本页那句（2 + 1 + 1），上 / 下一跳的基准（播放器命令，2 处合计其中 2）',
-      ),
-      Allowance(
-        'fushi/lib/src/media/manga/audio/manga_audio_session.dart',
-        bestKnownSink,
-        1,
-        '漫画有声驱动的播放器端口（适配边界，驱动在那里读成实时位置）',
+        6,
+        '漫画有声驱动（端口直接报最佳已知位置）：按位置取条目（displayedLineIndex、_currentLineOnPage、位置流 _sync，3），按位置取页（currentPage），上 / 下一跳的基准（next、previous，发给播放器的命令，2）',
       ),
       Allowance(
         'fushi/lib/src/media/manga/reader/manga_read_aloud_bar.dart',

@@ -21,15 +21,23 @@ import 'package:fushi/src/media/audiobook/audiobook_session.dart'
     show AudiobookSessionCompanion;
 import 'package:fushi/src/media/manga/audio/manga_audio_playback_plan.dart';
 import 'package:fushi/src/media/playback/starts_playback.dart';
-import 'package:fushi/src/media/video/seek_tracker.dart';
+import 'package:fushi/src/media/video/seek_tracker.dart'
+    show BestKnownPositionMs;
 import 'package:fushi/src/media/manga/reader/manga_read_aloud_controller.dart'
     show MangaReadAloudHost;
 import 'package:fushi/src/media/manga/reader/manga_sentence_follow.dart';
 
 /// 驱动看到的播放器（生产 = `AudiobookPlayerController` 的适配，测试 = 假播放器）。
 /// 位置一律是播放列表的全书毫秒（= 边看边听时间表的毫秒）。
+///
+/// 跳转在途与否只由播放器自己的 `SeekTracker` 记账（生产 = 有声书控制器那一个），
+/// 驱动不另建 tracker：端口直接报最佳已知位置与在途标志。
 abstract interface class MangaAudioPlayerPort implements Listenable {
-  int get positionMs;
+  /// 最佳已知位置：有跳转在途时就是目标（播放器自己还在报旧位置），否则是实时位置。
+  BestKnownPositionMs get positionMs;
+
+  /// 有显式跳转在途（已发出、播放器还没回报落地或失败）。
+  bool get seekInFlight;
   bool get isPlaying;
   double get speed;
 
@@ -71,18 +79,6 @@ class MangaAudioPlaybackDriver extends ChangeNotifier
   /// 纯听形态下已经为它发过跳转的条目（跳转在途时位置流还会报旧位置，不重复跳）。
   int _skippedFrom = -1;
 
-  /// 在途的显式跳转（翻页重定位 / 上下句 / 拖进度），与视频同一个 [SeekTracker]。
-  ///
-  /// 成品音频每句一个文件，跳转几乎都跨文件：播放器要换源，落地前它仍按旧文件报位置
-  /// 并继续往下播。这期间若照常按位置流显示，旧位置一跨进下一句就 `show(旧页)`，把
-  /// 用户刚翻走的阅读器拉回去，落地后再翻过来（BUG-4906）。所以在途期间只刷新播放条，
-  /// 不显示、不翻页、不做纯听跳过。落地只认播放器自己的回报（`seekMs` 的 Future 完成），
-  /// 不拿位置去猜；先发的跳转晚完成时按请求身份对账，清不掉后发的那条。
-  late final SeekTracker _seeks = SeekTracker(
-    // 播放器适配边界：端口报的位置以 [LivePositionMs] 交给 tracker。
-    livePositionMs: () => LivePositionMs(_player.positionMs),
-  );
-
   MangaRenderManifest get manifest => plan.manifest;
 
   /// 当前播放形态：宿主在场且可见才是边看边听。
@@ -97,12 +93,11 @@ class MangaAudioPlaybackDriver extends ChangeNotifier
   bool get hasHost => _host != null;
   bool get isPlaying => _player.isPlaying;
 
-  /// 播放条显示的位置：跳转在途时显示目标（播放器还在报旧位置）。目标与实时位置
-  /// 二选一的最佳已知位置（[SeekTracker.bestKnownPosition]）：在途时它**就是**目标，
-  /// 只拿来显示、定位当前句、算下一跳的基准。它是 [BestKnownPositionMs]，和播放器的
-  /// 实时位置写不出比较；交给汇点时经 [BestKnownPositionMs.sinkMs]（按文件登记）。
-  /// 绑定的实时来源总有位置，所以不为 null。
-  BestKnownPositionMs get positionMs => _seeks.bestKnownPosition()!;
+  /// 播放条显示的位置：端口报的最佳已知位置（[MangaAudioPlayerPort.positionMs]），
+  /// 跳转在途时**就是**目标（播放器还在报旧位置），只拿来显示、定位当前句、算下一跳的
+  /// 基准。它是 [BestKnownPositionMs]，和播放器的实时位置写不出比较；交给汇点时经
+  /// [BestKnownPositionMs.sinkMs]（按文件登记）。
+  BestKnownPositionMs get positionMs => _player.positionMs;
   int get totalMs => plan.totalMs;
   double get speed => _player.speed;
   double get volume => _player.volume;
@@ -250,14 +245,11 @@ class MangaAudioPlaybackDriver extends ChangeNotifier
     return true;
   }
 
+  /// 显式跳转（翻页重定位 / 上下句 / 拖进度）。在途记账归播放器（端口的
+  /// [MangaAudioPlayerPort.seekInFlight]），落地后按新位置重新同步。
   Future<void> _seek(int ms) async {
     _skippedFrom = -1;
-    final SeekRequest request = _seeks.begin(
-      kind: SeekKind.plain,
-      targetMs: ms,
-      fromMs: _player.positionMs,
-    );
-    await _seeks.awaitCommand(request, () => _player.seekMs(ms));
+    await _player.seekMs(ms);
     _sync();
   }
 
@@ -267,11 +259,13 @@ class MangaAudioPlaybackDriver extends ChangeNotifier
 
   void _sync() {
     if (_disposed) return;
-    final int pos = _player.positionMs;
-    final int index = plan.itemIndexAt(pos);
+    final int index = plan.itemIndexAt(positionMs.sinkMs); // 汇点：按位置取条目。
     if (index < 0) return;
-    if (_seeks.inFlight != null) {
-      // 跳转在途、播放器还在报旧位置（见 [_seeks]）：只刷新播放条。
+    if (_player.seekInFlight) {
+      // 跳转在途（[MangaAudioPlayerPort.seekInFlight]）：成品音频每句一个文件，跳转
+      // 几乎都跨文件，落地前播放器仍按旧文件报位置并继续往下播。这期间若照常显示，
+      // 旧位置一跨进下一句就 `show(旧页)`，把用户刚翻走的阅读器拉回去（BUG-4906）。
+      // 所以只刷新播放条，不显示、不翻页、不做纯听跳过。
       notifyListeners();
       return;
     }
