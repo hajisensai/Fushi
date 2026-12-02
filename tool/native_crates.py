@@ -92,6 +92,12 @@ Commands (cwd anywhere inside the repo):
       `<name>\\t<artifact>\\t<required>\\t<build script>` for every crate the app wiring bundles on <platform>.
   ios-checks
       `<name>\\t<abi_symbol>` for every iOS umbrella member that has an ABI handshake symbol.
+  abi-expected <crate> [--without <dir>]...
+      the C symbols a built artifact of <crate> must export, one per line (abi_expected: binding literals,
+      the NativeCalls common exports of an `exportsPrefix` spec, registered `linked_symbols`). Each
+      native/<crate>/verify_abi.sh compares it with the artifact; `check` compares the same set with the
+      source. --without: a directory under <dart_package>/lib the artifact is built without (fushi_music
+      `src/plugin` on iOS). Exits 1 when the set does not hold the crate's abi_symbol.
   check
       validate the registry against the tree (exit 1 with one line per problem), including the
       hand-written wiring ratchet (native/crates_wiring_baseline.json).
@@ -164,7 +170,7 @@ CRATE_KEYS = frozenset(
     {
         "name", "language", "dart_package", "abi_symbol", "host_test_lib", "test_features", "id_audit",
         "aggregate", "server", "external_sources", "key_extra_inputs", "toolchain_file", "build", "platforms",
-        "env_prefix",
+        "env_prefix", "linked_symbols",
     }
 )
 PLATFORM_KEYS = frozenset({"artifact", "required", "bundled_by", "fallback", "via", "abis"})
@@ -208,6 +214,10 @@ class Crate:
     # Registry `env_prefix`: only for a library whose variables predate the registry and are read
     # outside the repo (fushidicts: the documented FUSHI_DICTS_LIB of the headless server).
     env_prefix_override: Optional[str] = None
+    # Registry `linked_symbols`: a Dart file under the binding package listing the C symbols an upstream
+    # dependency crate links into this library (their source is not in this repo). abi_expected adds them
+    # and their prefixes; `check` holds every such literal in the binding to the list.
+    linked_symbols: Optional[str] = None
 
     @property
     def dir(self) -> str:
@@ -310,6 +320,7 @@ def load(root: Optional[Path] = None) -> List[Crate]:
                 build=dict(raw.get("build", {})),
                 platforms=platforms,
                 env_prefix_override=env_prefix,
+                linked_symbols=raw.get("linked_symbols"),
             )
         )
     return crates
@@ -872,44 +883,144 @@ def rust_exports(root: Path, c: Crate) -> Dict[str, str]:
     return found
 
 
-def bound_symbols(root: Path, c: Crate) -> Dict[str, List[str]]:
-    """`'<prefix>_*'` string literals in the crate's Dart binding package -> the files that name them.
+# `NativeCalls.commonSymbolsOf` in the shared FFI view: the `<p>_free_bytes` / `_free_string` / `_last_error`
+# names the loader looks up for a spec that sets `exportsPrefix: '<p>'`. They are built by interpolation
+# (`'${prefix}_free_bytes'`), so no binding package spells them out; abi_expected reads the templates here.
+FFI_COMMON_EXPORTS = "packages/fushi_ffi_view/lib/src/native_call.dart"
+_COMMON_SYMBOLS_OF = re.compile(r"commonSymbolsOf\s*\(\s*String\s+prefix\s*\)\s*=>\s*<String>\s*\[(.*?)\]", re.S)
+_COMMON_SYMBOL_TEMPLATE = re.compile(r"""['"]\$\{prefix\}(_[a-z0-9_]+)['"]""")
+_EXPORTS_PREFIX = re.compile(r"""\bexportsPrefix\s*:\s*['"]([a-z][a-z0-9]*)['"]""")
+_C_SYMBOL_LITERAL = re.compile(r"""['"]([a-z][a-z0-9]*_[a-z0-9_]+)['"]""")
 
-    `<prefix>` is the abi_symbol's (`ffc_abi_version` -> `ffc_`). This is the set each crate's verify_abi.sh
-    takes as "symbols the artifact must export" (it greps the same literals under `<dart_package>/lib`), so
-    every one of them has to be a real export -- a call label passed to `NativeCalls.check` / `failure`
-    included (`'ffc_hash_update'` named no function and turned every artifact check red, 2026-12-02).
-    Comment-only lines do not count.
+
+def abi_prefix(symbol: str) -> str:
+    """`ffc_abi_version` -> `ffc`: the part of a C symbol before its first underscore."""
+    return symbol.split("_", 1)[0]
+
+
+def common_export_suffixes(root: Path) -> List[str]:
+    """`_free_bytes`, `_free_string`, `_last_error`: the templates of `NativeCalls.commonSymbolsOf`."""
+    path = root / FFI_COMMON_EXPORTS
+    match = _COMMON_SYMBOLS_OF.search(_dart_code(path)) if path.is_file() else None
+    suffixes = _COMMON_SYMBOL_TEMPLATE.findall(match.group(1)) if match else []
+    if not suffixes:
+        raise RegistryError(
+            f"{FFI_COMMON_EXPORTS}: no `'${{prefix}}_...'` entries in NativeCalls.commonSymbolsOf "
+            "(moved or reformatted; tool/native_crates.py reads the common export names from it)"
+        )
+    return suffixes
+
+
+def linked_symbols(root: Path, c: Crate) -> List[str]:
+    """The C symbols registry `linked_symbols` lists: linked into the library from an upstream crate.
+
+    Their Rust source is not in this repo (fushi_compute links fushi_asr_cue_post's `fcp_*`), so the
+    registered list is what a binding literal with one of their prefixes is checked against.
     """
-    if not c.dart_package or not c.abi_symbol or "_" not in c.abi_symbol:
+    if not c.linked_symbols:
+        return []
+    path = root / c.linked_symbols
+    return sorted(set(_C_SYMBOL_LITERAL.findall(_dart_code(path)))) if path.is_file() else []
+
+
+def abi_expected(root: Path, c: Crate, without: Sequence[str] = ()) -> Dict[str, List[str]]:
+    """The symbols a built artifact of the crate must export -> where each comes from. Derived only here.
+
+    Each crate's verify_abi.sh prints it (`abi-expected <crate>`) and compares it with the artifact's
+    export table; `check` compares the same set with the source (_check_bound_symbols). It is the union of
+      * every `'<p>_*'` / `"<p>_*"` literal in `<dart_package>/lib` (comment-only lines do not count, on
+        both sides), `<p>` being the abi_symbol's prefix or a prefix of a `linked_symbols` entry -- a
+        label passed to `NativeCalls.check` / `failure` included ('ffc_hash_update' named no function and
+        turned every artifact check red, 2026-12-02);
+      * for a spec with `exportsPrefix: '<p>'`, the `NativeCalls.commonSymbolsOf` names the loader requires
+        (`<p>_free_bytes` / `_free_string` / `_last_error`, built by interpolation, never a literal);
+      * the registered `linked_symbols`.
+    `without`: directories under `<dart_package>/lib` whose bindings the artifact is built without (the
+    iOS fushi_music build has no `plugin` feature: `src/plugin`).
+    """
+    if not c.dart_package or not c.abi_symbol:
         return {}
-    prefix = c.abi_symbol.split("_", 1)[0] + "_"
-    literal = re.compile(r"""['"](""" + re.escape(prefix) + r"""[a-z0-9_]+)['"]""")
+    linked = linked_symbols(root, c)
+    prefixes = sorted({abi_prefix(c.abi_symbol), *(abi_prefix(s) for s in linked)})
+    literal = re.compile(r"""['"]((?:""" + "|".join(map(re.escape, prefixes)) + r""")_[a-z0-9_]+)['"]""")
     lib = root / c.dart_package / "lib"
+    skipped = [(lib / w).resolve() for w in without]
     found: Dict[str, List[str]] = {}
+
+    def add(name: str, source: str) -> None:
+        if source not in found.setdefault(name, []):
+            found[name].append(source)
+
     for f in sorted(lib.rglob("*.dart")) if lib.is_dir() else []:
-        for name in literal.findall(_dart_code(f)):
-            rel = f.relative_to(root).as_posix()
-            if rel not in found.setdefault(name, []):
-                found[name].append(rel)
+        if any(s == f.resolve() or s in f.resolve().parents for s in skipped):
+            continue
+        rel = f.relative_to(root).as_posix()
+        code = _dart_code(f)
+        for name in literal.findall(code):
+            add(name, rel)
+        for prefix in _EXPORTS_PREFIX.findall(code):
+            for suffix in common_export_suffixes(root):
+                add(prefix + suffix, f"{rel} (exportsPrefix '{prefix}', NativeCalls.commonSymbolsOf)")
+    for name in linked:
+        add(name, c.linked_symbols or "")
     return found
 
 
 def _check_bound_symbols(root: Path, c: Crate) -> List[str]:
-    """Every symbol the Dart binding names is exported by the crate's source.
+    """Every symbol of abi_expected is exported by the crate's source or registered as linked in.
 
-    verify_abi.sh checks the same set against a built artifact, but only in the jobs that build one (native
-    gates, platform builds); this is the source-level half, in every PR's guards: a binding that names a
-    function the Rust side never exported (renamed, dropped, or a made-up error label) fails here first.
+    verify_abi.sh checks the same set (abi_expected, the one derivation) against a built artifact, but only
+    in the jobs that build one (native gates, platform builds); this is the source-level half, in every PR's
+    guards: a binding that names a function the Rust side never exported (renamed, dropped, or a made-up
+    error label) fails here first.
     """
+    if not c.dart_package or not c.abi_symbol:
+        return []
+    problems: List[str] = []
+    if c.linked_symbols:
+        lib = f"{c.dart_package}/lib/"
+        if not c.linked_symbols.startswith(lib) or not (root / c.linked_symbols).is_file():
+            problems.append(f"{c.name}.linked_symbols: {c.linked_symbols} is not a file under {lib}")
+        elif not linked_symbols(root, c):
+            problems.append(f"{c.name}.linked_symbols: {c.linked_symbols} lists no C symbol")
     exported = rust_exports(root, c)
-    return [
-        f"{c.name}: {', '.join(files)} names '{name}', which {c.dir} never exports "
-        f"(no #[no_mangle] extern \"C\" fn / ffi_exports! entry); verify_abi.sh would fail every artifact. "
-        "A NativeCalls label must be the real exported name."
-        for name, files in sorted(bound_symbols(root, c).items())
-        if name not in exported
-    ]
+    own = abi_prefix(c.abi_symbol)
+    linked = set(linked_symbols(root, c))
+    for name, sources in sorted(abi_expected(root, c).items()):
+        if abi_prefix(name) == own and name not in exported:
+            problems.append(
+                f"{c.name}: {', '.join(sources)} names '{name}', which {c.dir} never exports "
+                f"(no #[no_mangle] extern \"C\" fn / ffi_exports! entry); verify_abi.sh would fail every artifact. "
+                "A NativeCalls label must be the real exported name."
+            )
+        elif abi_prefix(name) != own and name not in linked:
+            where = c.linked_symbols or f"a registry `linked_symbols` list for {c.name}"
+            problems.append(
+                f"{c.name}: {', '.join(sources)} names '{name}', which {c.dir} does not export and {where} "
+                "does not register as linked in from an upstream crate; verify_abi.sh would fail every artifact."
+            )
+    return problems
+
+
+def _check_verify_abi_script(c: Crate, verify: Path) -> List[str]:
+    """verify_abi.sh takes its expected set from `abi-expected <crate>` and keeps none of its own.
+
+    Seven scripts each grepping the bindings with their own regex drifted apart (scan scope, quote style,
+    comment lines, linked prefixes) and lost the interpolated `<p>_free_bytes` / `_last_error` entirely.
+    """
+    code = "\n".join(line for line in _read(verify).splitlines() if not line.lstrip().startswith("#"))
+    problems: List[str] = []
+    if not re.search(r"native_crates\.py\"?\s+abi-expected\s+" + re.escape(c.name) + r"\b", code):
+        problems.append(
+            f"{c.name}: {c.dir}/verify_abi.sh must take its expected symbols from "
+            f"`tool/native_crates.py abi-expected {c.name}` (the one derivation `check` also uses)"
+        )
+    if ".dart" in code or (c.dart_package and c.dart_package in code):
+        problems.append(
+            f"{c.name}: {c.dir}/verify_abi.sh reads the Dart bindings itself; the expected set comes only from "
+            f"`tool/native_crates.py abi-expected {c.name}`"
+        )
+    return problems
 
 
 def _check_build_contract(root: Path, c: Crate) -> List[str]:
@@ -988,10 +1099,8 @@ def _check_build_contract(root: Path, c: Crate) -> List[str]:
         verify = root / c.dir / "verify_abi.sh"
         if not verify.is_file():
             problems.append(f"{c.name}: {c.dir}/verify_abi.sh does not exist (exported-symbol check of a shipped library)")
-        elif f"{c.dart_package}/lib" not in _read(verify):
-            problems.append(
-                f"{c.name}: {c.dir}/verify_abi.sh must derive its expected symbols from {c.dart_package}/lib, not a hand-kept list"
-            )
+        else:
+            problems.extend(_check_verify_abi_script(c, verify))
         problems.extend(_check_bound_symbols(root, c))
     android = c.build.get("android")
     if android and android.endswith(".sh") and not (root / c.dir / (android[:-3] + ".ps1")).is_file():
@@ -1353,6 +1462,27 @@ def main(argv: Sequence[str]) -> int:
         for c in select(crates, ios_umbrella=True):
             if c.abi_symbol:
                 print(f"{c.name}\t{c.abi_symbol}")
+        return 0
+    if cmd == "abi-expected":
+        if not args:
+            raise RegistryError("usage: abi-expected <crate> [--without <dir under the binding lib>]...")
+        crate = by_name(crates, args.pop(0))
+        without: List[str] = []
+        while args:
+            a = args.pop(0)
+            if a != "--without" or not args:
+                raise RegistryError(f"abi-expected: unknown option {a!r} (or --without without a directory)")
+            without.append(args.pop(0))
+        expected = abi_expected(root, crate, without)
+        # Scan collapse: a binding package that no longer yields its own handshake symbol is read wrong
+        # (moved, reformatted), and an empty / partial set would make "everything is exported" vacuous.
+        if crate.abi_symbol not in expected:
+            raise RegistryError(
+                f"abi-expected {crate.name}: '{crate.abi_symbol}' not found under {crate.dart_package}/lib "
+                "(no binding package / abi_symbol, or the scan no longer reads it)"
+            )
+        for name in sorted(expected):
+            print(name)
         return 0
     if cmd == "check":
         problems = check(root, crates)

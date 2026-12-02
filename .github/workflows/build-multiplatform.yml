@@ -90,7 +90,7 @@ jobs:
   # 判据 = 各平台 job **实际读到的输入**（下面五组正则），不是「凡 fushi/** 都算」：
   #   * app_common：三个 app 平台共用——依赖锁 / 根 pubspec 的 overrides、ci/ 补丁与
   #     appSmoke 脚本、编进每个 app 的原生库（fushidicts / fushi_p2p / fushi_fsrs / fushi_compute /
-  #     fushi_web_core / fushi_rwkv，各 verify_abi.sh 还读 packages/fushi_p2p / packages/fushi_srs /
+  #     fushi_web_core / fushi_rwkv，各 verify_abi.sh 经 tool/native_crates.py abi-expected 还读 packages/fushi_p2p / packages/fushi_srs /
   #     packages/fushi_compute / packages/fushi_web_core / packages/fushi_rwkv 的 Dart 绑定）、本文件、三个平台 job 都
   #     uses 的本地 action（含生成不入库 strings.g.dart 的 gen-i18n 与它调的 fushi/tool/gen_i18n.dart），以及
   #     vendored 插件的 pubspec.yaml（原生依赖声明在那里）。原生库登记表 native/crates.json 与它的

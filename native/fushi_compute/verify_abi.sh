@@ -6,11 +6,11 @@
 # iOS 上 -force_load / dead-strip / strip 任何一环不对，符号会被静默去掉，
 # `DynamicLibrary.process().lookup` 抛 ArgumentError → 运行时调用该域即抛 NativeLibraryUnavailableError，
 # 而构建与只跑 Linux .so 的 CI 全绿。
-# 期望集**递归**取自 packages/fushi_compute/lib/ 下所有 .dart 里的 'ffc_xxx' 字面量
-# （各域绑定分文件放在 lib/src/<域>/ 下），所以新增域符号自动跟上，不用手改清单。
-# 因此绑定里每个 'ffc_*' 字面量（含 NativeCalls.check / failure 的报错标签）都必须是真导出名；源码那一半
-# 由 `python tool/native_crates.py check`（每个 PR 的 guards）先核对：字面量 ⊆ 本 crate 的
-# #[no_mangle] extern "C" fn 与 ffi_exports! 条目，不用等构建出产物才红（2026-12-02 'ffc_hash_update' 一例）。
+# 期望集只在一处派生：`tool/native_crates.py abi-expected fushi_compute`（绑定包 lib/ 下的 '<前缀>_*' 字面量
+# ∪ spec 设了 exportsPrefix 时 NativeCalls.commonSymbolsOf 用插值查的 <p>_free_bytes / _free_string / _last_error
+# ∪ 登记表 linked_symbols 的链入符号）。`python tool/native_crates.py check`（每个 PR 的 guards）拿同一个
+# 集合核对 Rust 源码（每个名字都要是本 crate 的 #[no_mangle] extern "C" fn / ffi_exports! 条目或登记的链入符号），
+# 所以「绑定点名了没导出的符号」不用等构建出产物才红；本脚本只核对产物，不自己扫绑定（check 也守着这条）。
 #
 # 用法: verify_abi.sh <ELF .so | Mach-O dylib / 可执行文件 / ar 静态库> [nm-binary]
 #   nm-binary 缺省 `nm`；Android 交叉产物用 NDK 的 llvm-nm 更稳。
@@ -20,26 +20,21 @@ BIN="${1:?usage: verify_abi.sh <binary> [nm-binary]}"
 NM="${2:-nm}"
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-BINDINGS_DIR="$SCRIPT_DIR/../../packages/fushi_compute/lib"
 
 [[ -f "$BIN" ]] || { echo "::error::artifact not found: $BIN" >&2; exit 1; }
-[[ -d "$BINDINGS_DIR" ]] || { echo "::error::bindings dir not found: $BINDINGS_DIR" >&2; exit 1; }
 
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 
-# -h：多文件时不带文件名前缀；--include 只扫 .dart。没有任何命中时 grep 退 1，交给下面的哨兵判。
-grep -rhoE --include='*.dart' "'f(fc|cp)_[a-z0-9_]+'" "$BINDINGS_DIR" | tr -d "'" | sort -u > "$work/expected.txt" || true
+# 期望集：见文件头。abi-expected 自己判扫描塌缩（集合里没有本库的 abi_symbol 就退 1），这里不另设下界。
+PY=""
+for candidate in python3 python; do
+  if "$candidate" -c '' 2>/dev/null; then PY="$candidate"; break; fi
+done
+[[ -n "$PY" ]] || { echo "::error::python3 not found (tool/native_crates.py abi-expected derives the expected symbol set)" >&2; exit 1; }
+"$PY" "$SCRIPT_DIR/../../tool/native_crates.py" abi-expected fushi_compute > "$work/expected.txt"
 expected_count="$(wc -l < "$work/expected.txt" | tr -d ' ')"
-echo "ffc_* / fcp_* symbols looked up by the Dart bindings: $expected_count"
-# 扫描规模哨兵：正则被绑定文件的格式改写打断时，期望集会塌成 0 条，「全都导出了」恒真。
-# 下界是「已知必有」的符号数（当前 135：ffc_abi_version、ffc_free_bytes、18 个 ffc_hash_*、2 个 ffc_text_*、2 个 ffc_font_*、5 个 ffc_signal_*、2 个 fcp_*（上游 fushi_asr_cue_post 链进本库，清单在 lib/src/linked_crates.dart）、23 个 ffc_image_*、6 个 ffc_ocr_*、5 个 ffc_ts_*、4 个 ffc_gal_*、45 个 ffc_parse_*、11 个 ffc_crypto_* 与 10 个 ffc_upscale_*）；新增域符号
-# 会自动进期望集、不必改这里，但下界应随之调高，免得某个域的绑定整体漏扫还判通过。
-# 真删符号是破坏性 ABI 变更（ffc_abi_version 同时要升），应当同时改这里。
-if [[ "$expected_count" -lt 135 ]]; then
-  echo "::error title=ABI symbol extraction collapsed::只从绑定里解析出 $expected_count 个 ffc_* 名（<135），正则失效或绑定被大改，不能当通过。" >&2
-  exit 1
-fi
+echo "fushi_compute: C symbols the artifact must export (tool/native_crates.py abi-expected): $expected_count"
 
 kind="$(file -b "$BIN")"
 case "$kind" in
@@ -52,7 +47,7 @@ case "$kind" in
   *ar\ archive*) { "$NM" -gU "$BIN" 2>/dev/null || true; } | awk 'NF >= 2 { print $NF }' | sed 's/^_//' > "$work/raw.txt" ;;
   *) echo "::error::unsupported binary format: $kind" >&2; exit 1 ;;
 esac
-grep -E '^f(fc|cp)_' "$work/raw.txt" | sort -u > "$work/exported.txt" || true
+sort -u "$work/raw.txt" > "$work/exported.txt"
 
 missing="$(comm -23 "$work/expected.txt" "$work/exported.txt")"
 if [[ -n "$missing" ]]; then

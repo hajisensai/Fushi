@@ -7,6 +7,8 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../helpers/native_registry.dart';
+
 void main() {
   final String desktop = File(
     '../.github/workflows/release-desktop.yml',
@@ -144,32 +146,29 @@ void main() {
       expect(script, isNot(matches(RegExp(r'strip[^\n]*\s-(S|u|r)\b'))));
       expect(script, contains('-gUj'));
       expect(script, contains('cmp -s "\$work/before.txt" "\$work/after.txt"'));
-      // FFI 前缀覆盖每个 verify_abi 校验的前缀。
+      // FFI 前缀覆盖每个 verify_abi 校验的前缀：各 verify_abi.sh 的期望集只由
+      // `tool/native_crates.py abi-expected <crate>` 派生，前缀从它的每个符号取（含链入的 fcp_*）。
       final String prefixRe = RegExp(
         r"FFI_PREFIX_RE='\^_\(([a-z0-9|]+)\)_'",
       ).firstMatch(script)!.group(1)!;
       final Set<String> covered = prefixRe.split('|').toSet();
+      final String repo = Directory('..').absolute.path;
+      int checked = 0;
       for (final FileSystemEntity e in Directory('../native').listSync()) {
-        final File verify = File('${e.path}/verify_abi.sh');
-        if (!verify.existsSync()) continue;
-        final RegExpMatch? m = RegExp(
-          r"grep -E '\^(f[a-z0-9_|()]+)_'",
-        ).firstMatch(verify.readAsStringSync());
-        if (m == null) continue;
-        String p = m.group(1)!;
-        // `f(fc|cp)` 展开成 ffc / fcp。
-        final RegExpMatch? alt = RegExp(r'^(\w*)\(([\w|]+)\)$').firstMatch(p);
-        final List<String> names = alt == null
-            ? <String>[p]
-            : alt
-                  .group(2)!
-                  .split('|')
-                  .map((String s) => '${alt.group(1)}$s')
-                  .toList();
-        for (p in names) {
-          expect(covered, contains(p), reason: '${verify.path} 的前缀 $p');
+        if (!File('${e.path}/verify_abi.sh').existsSync()) continue;
+        final String crate = e.uri.pathSegments.lastWhere(
+          (String s) => s.isNotEmpty,
+        );
+        for (final String symbol in nativeCrates(repo, <String>[
+          'abi-expected',
+          crate,
+        ])) {
+          final String prefix = symbol.substring(0, symbol.indexOf('_'));
+          expect(covered, contains(prefix), reason: '$crate 的 $symbol');
+          checked++;
         }
       }
+      expect(checked, greaterThan(0), reason: '一个 verify_abi 期望符号都没取到');
     });
   });
 }

@@ -6,8 +6,11 @@
 # iOS 上 -force_load / dead-strip / strip 任何一环不对，符号会被静默去掉，
 # `DynamicLibrary.process().lookup` 抛 ArgumentError → 运行时调用该域即抛 NativeLibraryUnavailableError，
 # 而构建与只跑 Linux .so 的 CI 全绿。
-# 期望集**递归**取自 packages/fushi_music/lib/ 下所有 .dart 里的 'ffm_xxx' 字面量
-# （各域绑定分文件放在 lib/src/<域>/ 下），所以新增域符号自动跟上，不用手改清单。
+# 期望集只在一处派生：`tool/native_crates.py abi-expected fushi_music`（绑定包 lib/ 下的 '<前缀>_*' 字面量
+# ∪ spec 设了 exportsPrefix 时 NativeCalls.commonSymbolsOf 用插值查的 <p>_free_bytes / _free_string / _last_error
+# ∪ 登记表 linked_symbols 的链入符号）。`python tool/native_crates.py check`（每个 PR 的 guards）拿同一个
+# 集合核对 Rust 源码（每个名字都要是本 crate 的 #[no_mangle] extern "C" fn / ffi_exports! 条目或登记的链入符号），
+# 所以「绑定点名了没导出的符号」不用等构建出产物才红；本脚本只核对产物，不自己扫绑定（check 也守着这条）。
 #
 # 用法: verify_abi.sh [--no-plugin] <ELF .so | Mach-O dylib / 可执行文件 / ar 静态库> [nm-binary]
 #   nm-binary 缺省 `nm`；Android 交叉产物用 NDK 的 llvm-nm 更稳。
@@ -17,35 +20,30 @@
 #   Dart 侧缺这组符号即 MusicPluginNative.isSupported == false。其余平台必须带全。
 set -euo pipefail
 
-PLUGIN_EXCLUDE=()
+WITHOUT=()
 if [[ "${1:-}" == "--no-plugin" ]]; then
-  PLUGIN_EXCLUDE=(--exclude-dir=plugin)
+  WITHOUT=(--without src/plugin)
   shift
 fi
 BIN="${1:?usage: verify_abi.sh [--no-plugin] <binary> [nm-binary]}"
 NM="${2:-nm}"
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-BINDINGS_DIR="$SCRIPT_DIR/../../packages/fushi_music/lib"
 
 [[ -f "$BIN" ]] || { echo "::error::artifact not found: $BIN" >&2; exit 1; }
-[[ -d "$BINDINGS_DIR" ]] || { echo "::error::bindings dir not found: $BINDINGS_DIR" >&2; exit 1; }
 
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 
-# -h：多文件时不带文件名前缀；--include 只扫 .dart。没有任何命中时 grep 退 1，交给下面的哨兵判。
-grep -rhoE --include='*.dart' ${PLUGIN_EXCLUDE[@]+"${PLUGIN_EXCLUDE[@]}"} "'ffm_[a-z0-9_]+'" "$BINDINGS_DIR" | tr -d "'" | sort -u > "$work/expected.txt" || true
+# 期望集：见文件头。abi-expected 自己判扫描塌缩（集合里没有本库的 abi_symbol 就退 1），这里不另设下界。
+PY=""
+for candidate in python3 python; do
+  if "$candidate" -c '' 2>/dev/null; then PY="$candidate"; break; fi
+done
+[[ -n "$PY" ]] || { echo "::error::python3 not found (tool/native_crates.py abi-expected derives the expected symbol set)" >&2; exit 1; }
+"$PY" "$SCRIPT_DIR/../../tool/native_crates.py" abi-expected fushi_music ${WITHOUT[@]+"${WITHOUT[@]}"} > "$work/expected.txt"
 expected_count="$(wc -l < "$work/expected.txt" | tr -d ' ')"
-echo "ffm_* symbols looked up by the Dart bindings: $expected_count"
-# 扫描规模哨兵：正则被绑定文件的格式改写打断时，期望集会塌成 0 条，「全都导出了」恒真。
-# 下界是「已知必有」的符号数（当前 7：ffm_abi_version、ffm_free_bytes、4 个 ffm_scan_*、ffm_tags_embedded_cover）；
-# 会自动进期望集、不必改这里，但下界应随之调高，免得某个域的绑定整体漏扫还判通过。
-# 真删符号是破坏性 ABI 变更（ffm_abi_version 同时要升），应当同时改这里。
-if [[ "$expected_count" -lt 7 ]]; then
-  echo "::error title=ABI symbol extraction collapsed::只从绑定里解析出 $expected_count 个 ffm_* 名（<7），正则失效或绑定被大改，不能当通过。" >&2
-  exit 1
-fi
+echo "fushi_music: C symbols the artifact must export (tool/native_crates.py abi-expected): $expected_count"
 
 kind="$(file -b "$BIN")"
 case "$kind" in
@@ -58,7 +56,7 @@ case "$kind" in
   *ar\ archive*) { "$NM" -gU "$BIN" 2>/dev/null || true; } | awk 'NF >= 2 { print $NF }' | sed 's/^_//' > "$work/raw.txt" ;;
   *) echo "::error::unsupported binary format: $kind" >&2; exit 1 ;;
 esac
-grep -E '^ffm_' "$work/raw.txt" | sort -u > "$work/exported.txt" || true
+sort -u "$work/raw.txt" > "$work/exported.txt"
 
 missing="$(comm -23 "$work/expected.txt" "$work/exported.txt")"
 if [[ -n "$missing" ]]; then

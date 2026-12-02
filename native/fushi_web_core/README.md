@@ -169,6 +169,7 @@ fushi_fsrs 合成一个归档，同理。
   `package:fushi_web_core/testing.dart` 找本目录 `target/release/` 或 `prebuilt/<平台>/` 的库（或
   `FUSHI_WEB_CORE_LIB`），找不到就失败。CI 的单测 job 先编 Linux `.so`。
 - `verify_abi.sh <二进制> [nm]`：按 Dart 绑定里 lookup 的 `fwc_*` 名逐个核对导出表（ELF / Mach-O）。
-  期望集取自绑定文件里**单引号包住的** `fwc_` 名字面量，注释里别那样写。
+  期望集由 `python tool/native_crates.py abi-expected fushi_web_core` 从 `packages/fushi_web_core/lib/` 的 `fwc_*`
+  字符串字面量派生（整行注释不算）；`native_crates.py check` 核对每个名字都是 Rust 侧的导出。
 
 `target/`、`prebuilt/` 不入库。访问 crates.io 不稳时设 `CARGO_HTTP_PROXY` / `HTTPS_PROXY`。

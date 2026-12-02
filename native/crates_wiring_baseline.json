@@ -191,14 +191,6 @@
       "fushi_rwkv",
       "fushi_web_core"
     ],
-    "native/fushi_ios_umbrella/build_ios_staticlib.sh": [
-      "fushi_compute",
-      "fushi_corpus",
-      "fushi_music",
-      "fushi_p2p",
-      "fushi_rwkv",
-      "fushi_web_core"
-    ],
     "packages/fushi_server/docker/Dockerfile.source": [
       "fushi_anki_sync",
       "fushi_compute",

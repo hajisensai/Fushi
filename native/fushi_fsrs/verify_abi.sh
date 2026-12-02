@@ -5,8 +5,11 @@
 # 构建脚本自己只断言「文件存在」，而 FFI 的失败形态恰恰是「文件在、符号不在」：
 # iOS 上 -force_load / dead-strip / strip 任何一环不对，符号会被静默去掉，
 # `DynamicLibrary.process().lookup` 抛 ArgumentError → SRS 原生内核判不可用，CI 全绿。
-# 期望集直接取自 packages/fushi_srs/lib/src/ffi/fushi_fsrs_bindings.dart 的 lookup 名，
-# 所以 lib.rs 与绑定新增符号时这里自动跟上，不用手改清单。
+# 期望集只在一处派生：`tool/native_crates.py abi-expected fushi_fsrs`（绑定包 lib/ 下的 '<前缀>_*' 字面量
+# ∪ spec 设了 exportsPrefix 时 NativeCalls.commonSymbolsOf 用插值查的 <p>_free_bytes / _free_string / _last_error
+# ∪ 登记表 linked_symbols 的链入符号）。`python tool/native_crates.py check`（每个 PR 的 guards）拿同一个
+# 集合核对 Rust 源码（每个名字都要是本 crate 的 #[no_mangle] extern "C" fn / ffi_exports! 条目或登记的链入符号），
+# 所以「绑定点名了没导出的符号」不用等构建出产物才红；本脚本只核对产物，不自己扫绑定（check 也守着这条）。
 #
 # 用法: verify_abi.sh <ELF .so | Mach-O dylib / 可执行文件 / ar 静态库> [nm-binary]
 #   nm-binary 缺省 `nm`；Android 交叉产物用 NDK 的 llvm-nm 更稳。
@@ -16,32 +19,21 @@ BIN="${1:?usage: verify_abi.sh <binary> [nm-binary]}"
 NM="${2:-nm}"
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-BINDINGS="$SCRIPT_DIR/../../packages/fushi_srs/lib/src/ffi/fushi_fsrs_bindings.dart"
-# srs.db 句柄（ffsrs_store_*）的 lookup 在 SrsCoreBindings 里。
-STORE_BINDINGS="$SCRIPT_DIR/../../packages/fushi_srs/lib/src/store/srs_core.dart"
 
 [[ -f "$BIN" ]] || { echo "::error::artifact not found: $BIN" >&2; exit 1; }
-[[ -f "$BINDINGS" ]] || { echo "::error::bindings not found: $BINDINGS" >&2; exit 1; }
-[[ -f "$STORE_BINDINGS" ]] || { echo "::error::bindings not found: $STORE_BINDINGS" >&2; exit 1; }
 
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 
-grep -ohE "'ffsrs_[a-z0-9_]+'" "$BINDINGS" "$STORE_BINDINGS" | tr -d "'" | sort -u > "$work/expected.txt"
+# 期望集：见文件头。abi-expected 自己判扫描塌缩（集合里没有本库的 abi_symbol 就退 1），这里不另设下界。
+PY=""
+for candidate in python3 python; do
+  if "$candidate" -c '' 2>/dev/null; then PY="$candidate"; break; fi
+done
+[[ -n "$PY" ]] || { echo "::error::python3 not found (tool/native_crates.py abi-expected derives the expected symbol set)" >&2; exit 1; }
+"$PY" "$SCRIPT_DIR/../../tool/native_crates.py" abi-expected fushi_fsrs > "$work/expected.txt"
 expected_count="$(wc -l < "$work/expected.txt" | tr -d ' ')"
-echo "ffsrs_* symbols looked up by the Dart bindings: $expected_count"
-# 扫描规模哨兵：正则被绑定文件的格式改写打断时，期望集会塌成 0 条，「全都导出了」
-# 恒真。下界取当前全部 37 个：ABI 4（2026-10-30）把 Anki 搜索语料搬进 srs.db 的常驻浏览会话（store/browse.rs，
-# 走 ffsrs_store_* 命令），删掉了 9 个 ffsrs_search_corpus_* / ffsrs_search_chunk_* 语料与分块符号（原 46 个）。
-# ABI 7（2026-11-15）删掉只读会话 ffsrs_store_read_begin / _read_query / _read_end，下界改取当时全部 41 个。
-# ABI 8（SRS 换代，2026-11-18 G7-6）删掉协议 1 主库搬迁的 6 个 ffsrs_store_legacy_abort / _begin / _commit /
-# _mark_none / _page / _state（换代后它们只报 Unwired），下界改取当时全部 35 个。ABI 8 本身还在未发布的换代列车里
-# （develop 仍是 7），所以同列车内不再升版本号，只在 lib.rs 的 ABI 8 说明里补记这批删除。
-# 真删符号是破坏性 ABI 变更（ffsrs_abi_version 同时要升），应当同时改这里。
-if [[ "$expected_count" -lt 35 ]]; then
-  echo "::error title=ABI symbol extraction collapsed::只从绑定里解析出 $expected_count 个 ffsrs_* 名（<35），正则失效或绑定被大改，不能当通过。" >&2
-  exit 1
-fi
+echo "fushi_fsrs: C symbols the artifact must export (tool/native_crates.py abi-expected): $expected_count"
 
 kind="$(file -b "$BIN")"
 case "$kind" in
@@ -51,7 +43,7 @@ case "$kind" in
   *ar\ archive*) "$NM" -gU "$BIN" 2>/dev/null | awk 'NF >= 2 { print $NF }' | sed 's/^_//' > "$work/raw.txt" ;;
   *) echo "::error::unsupported binary format: $kind" >&2; exit 1 ;;
 esac
-grep -E '^ffsrs_' "$work/raw.txt" | sort -u > "$work/exported.txt" || true
+sort -u "$work/raw.txt" > "$work/exported.txt"
 
 missing="$(comm -23 "$work/expected.txt" "$work/exported.txt")"
 if [[ -n "$missing" ]]; then
