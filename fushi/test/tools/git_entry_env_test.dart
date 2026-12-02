@@ -329,25 +329,25 @@ void main() {
     test('不透明转发按所在函数判：名字带 git、转发的是自己的形参才放行（不登记）', () {
       for (final String src in <String>[
         // Dart：块体 / 箭头 / 多行形参 / 测试闭包里的局部函数 / 绑定名字的闭包。
-        "String _git(Directory dir, List<String> args) {\n"
+        'String _git(Directory dir, List<String> args) {\n'
             "  final ProcessResult r = Process.runSync('git', <String>[\n"
             "    '-c',\n    'core.autocrlf=false',\n    ...args,\n"
-            "  ], workingDirectory: dir.path);\n  return r.stdout as String;\n}",
-        "ProcessResult git(List<String> args) =>\n"
+            '  ], workingDirectory: dir.path);\n  return r.stdout as String;\n}',
+        'ProcessResult git(List<String> args) =>\n'
             "    Process.runSync('git', args, workingDirectory: d);",
-        "Future<ProcessResult> git(\n  List<String> args, {\n"
-            "  Map<String, String>? environment,\n}) => Process.run(\n"
+        'Future<ProcessResult> git(\n  List<String> args, {\n'
+            '  Map<String, String>? environment,\n}) => Process.run(\n'
             "  'git',\n  <String>['-C', repoRoot, ...args],\n"
-            "  environment: environment,\n);",
+            '  environment: environment,\n);',
         "test('x', () {\n  ProcessResult git(List<String> args) {\n"
             "    return Process.runSync('git', args);\n  }\n"
             "  git(<String>['status']);\n});",
         "final git = (List<String> a) => Process.runSync('git', a);",
         // 包装外面再包一层：转发位置上传的是外层（名字带 git）函数的形参。
-        "Future<ProcessResult> git(List<String> args) => "
+        'Future<ProcessResult> git(List<String> args) => '
             "Process.run('git', args);\n"
-            "Future<String> _git(Object repo, List<String> args) async =>\n"
-            "    (await repo.git(args)).stdout as String;\n"
+            'Future<String> _git(Object repo, List<String> args) async =>\n'
+            '    (await repo.git(args)).stdout as String;\n'
             "void main() { _git(r, <String>['status']); }",
         // Python：def / 方法 / 变参包装外面再包一层 / 整个列表转发。
         'def _git(repo, *args, when=""):\n'
@@ -362,8 +362,8 @@ void main() {
             '    return subprocess.run(["git"] + args, cwd=repo_root).stdout\n\n\n'
             'print(_run_git(["log", "-1"], "."))',
         // PowerShell（形参在 param 块里）/ bash。
-        "function Invoke-Git {\n    param([string[]]\$Arguments)\n"
-            "    & git @Arguments 2>&1 | Out-Null\n}\n"
+        'function Invoke-Git {\n    param([string[]]\$Arguments)\n'
+            '    & git @Arguments 2>&1 | Out-Null\n}\n'
             "Invoke-Git @('-C', \$self, 'init', '-q')",
         'run_git() {\n  git -C "\$repo" "\$@"\n}\nrun_git status',
         // 字符串里长得像调用的包装名不是调用点。
@@ -378,18 +378,18 @@ void main() {
       // 复审实测的绕过：文件里已有 git 包装，再加一个名字不带 git 的转发包装，
       // 两处转发的行原文同形——只有 zz 那一处红，git 包装本身照常放行。
       final List<String> bypass = problemsOf(
-        "ProcessResult git(String d, List<String> args) =>\n"
+        'ProcessResult git(String d, List<String> args) =>\n'
         "    Process.runSync('git', <String>['-C', d, ...args]);\n"
-        "ProcessResult zz(String d, List<String> args) =>\n"
+        'ProcessResult zz(String d, List<String> args) =>\n'
         "    Process.runSync('git', <String>['-C', d, ...args]);\n"
-        "void main() {\n"
+        'void main() {\n'
         "  zz('.', <String>['config', 'merge.z.driver', 'dart z']);\n}",
       );
       expect(bypass, hasLength(1), reason: '$bypass');
       expect(bypass.single, contains('函数 zz'));
       for (final String src in <String>[
         // 名字不带 git 的包装套在 git 包装外面（转发整个列表，不是展开）。
-        "ProcessResult _git(String d, List<String> args) =>\n"
+        'ProcessResult _git(String d, List<String> args) =>\n'
             "    Process.runSync('git', <String>['-C', d, ...args]);\n"
             "void zz(List<String> a) => _git('.', a);",
         'def _run_git(args, repo_root):\n'
@@ -401,18 +401,18 @@ void main() {
         // 绑定成别的名字的闭包、匿名回调、函数返回的闭包。
         "final run = (List<String> a) => Process.runSync('git', a);",
         "test('x', () {\n  Process.runSync('git', args);\n});",
-        "Runner gitIn(String root) =>\n"
+        'Runner gitIn(String root) =>\n'
             "    (List<String> a) => Process.run('git', a, workingDirectory: root);",
         // tear-off：包装被当成值传走、换了名字。
         "ProcessResult git(List<String> args) => Process.runSync('git', args);\n"
-            "void main() {\n  final run = git;\n"
+            'void main() {\n  final run = git;\n'
             "  run(<String>['config', 'k', 'v']);\n}",
         'def git(*args):\n    return subprocess.run(["git", *args])\n\n\n'
             'def main():\n    run = git\n    run("config", "k", "v")',
         // PowerShell / bash：名字不带 git 的转发函数；名字带 git 的包装在调用点
         // 又被转发。
-        "function Invoke-Thing {\n    param([string[]]\$Arguments)\n"
-            "    & git @Arguments\n}",
+        'function Invoke-Thing {\n    param([string[]]\$Arguments)\n'
+            '    & git @Arguments\n}',
         'run() {\n  git "\$@"\n}',
         'run_git() {\n  git "\$@"\n}\nsetup() {\n  run_git "\$@"\n}',
       ]) {
@@ -458,7 +458,7 @@ void main() {
             "void main() { git(<String>['status'], extra); }",
         "ProcessResult git(List<String> args) => Process.runSync('git', args);\n"
             "void main() { git(<String>['status'], foo: 1); }",
-        "ProcessResult git(String d, List<String> args) =>\n"
+        'ProcessResult git(String d, List<String> args) =>\n'
             "    Process.runSync('git', <String>['-C', d, ...args]);\n"
             "void main() { git('.'); }",
         'def _run_git(args, repo_root):\n'
@@ -538,7 +538,7 @@ void main() {
         '${gitPaths}def zz(s):\n    return git_paths(s, "x")',
         '${gitPaths}print(git_paths("-c", "alias.x=!dart x", "status"))',
         '${gitPaths}def zz():\n    return git_paths(*pick())',
-        "void main() {\n  final String sub = pick();\n"
+        'void main() {\n  final String sub = pick();\n'
             "  Process.runSync('git', <String>[sub, 'k', 'v']);\n}",
         "& git @(\$sub, 'k', 'v')",
         // ProcessStartInfo：参数不是字面量、子命令是变量。
@@ -578,7 +578,7 @@ void main() {
 
     test('别的文件推出来的公共包装：调用点同样按转发位置判，本文件的同名定义遮住它', () {
       final GitWrappers lib = scanGitConfigRegistrations(
-        "Future<ProcessResult> runGit(List<String> args) =>\n"
+        'Future<ProcessResult> runGit(List<String> args) =>\n'
         "    Process.run('git', args);",
       ).wrappers;
       expect(lib.keys, <String>['runGit']);
@@ -657,12 +657,12 @@ void main() {
         r'cp x "$(git rev-parse --git-common-dir)/hooks/post-merge"',
         r'printf x >> "$(git rev-parse --absolute-git-dir)/config"',
         // 取目录与拼路径分在两行、经过变量（tool/symindex/refresh.ps1 的写法）。
-        "\$commonDir = (& git rev-parse --git-common-dir).Trim()\n"
+        '\$commonDir = (& git rev-parse --git-common-dir).Trim()\n'
             "Copy-Item x (Join-Path \$commonDir 'hooks/post-merge')",
         "final String gitDir = run(<String>['rev-parse', '--absolute-git-dir']);\n"
             "File(p.join(gitDir, 'hooks', 'post-merge')).writeAsStringSync(x);",
-        "common=\$(git rev-parse --git-common-dir)\nd=\"\$common\"\n"
-            "cp x \"\$d/hooks/post-merge\"",
+        'common=\$(git rev-parse --git-common-dir)\nd="\$common"\n'
+            'cp x "\$d/hooks/post-merge"',
         "File(p.join(gitDir, 'config')).writeAsStringSync(x);",
         r'Add-Content (Join-Path $gitDir "config") x',
       ]) {
@@ -673,12 +673,12 @@ void main() {
         "expect(installer, contains('--git-path hooks'));",
         "git(<String>['rev-parse', '--git-path', 'shallow']);",
         r'common=$(git rev-parse --git-common-dir); echo "$common/info"',
-        "git config merge.x.name y\ngit rev-parse --git-dir",
+        'git config merge.x.name y\ngit rev-parse --git-dir',
         "Process.run('git', <String>['config', 'user.name', 'x']);",
-        "subprocess.run([\"git\", \"config\", \"user.name\", \"x\"])",
-        "d=\$(git rev-parse --git-dir)\nls .dart_tool/hooks_runner/shared",
+        'subprocess.run(["git", "config", "user.name", "x"])',
+        'd=\$(git rev-parse --git-dir)\nls .dart_tool/hooks_runner/shared',
         // 不取 git 目录的文件里出现 hooks 路径段（如 Claude 钩子目录）不算。
-        "cp x .claude/hooks/y.mjs",
+        'cp x .claude/hooks/y.mjs',
       ]) {
         expect(findGitDirWrites(src), isEmpty, reason: src);
       }
@@ -2025,8 +2025,9 @@ _Binding _bindForward(GitForward f, List<_CallArg> args) {
     if (splatAt >= 0 && splatAt <= k) {
       return _Binding.bound(value: pos[splatAt], variadic: variadic);
     }
-    if (k < pos.length)
+    if (k < pos.length) {
       return _Binding.bound(value: pos[k], variadic: variadic);
+    }
     // 变参一个实参也没收到：git 不会从这里收到参数。
     if (variadic) return const _Binding.bound(variadic: true);
   }
