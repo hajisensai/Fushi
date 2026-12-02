@@ -1,9 +1,11 @@
+// tests-for-changes: fushi/test/**
 // 由改动文件推导「必须加跑哪些测试」。
 //
 // ## 为什么要有这个工具
 //
-// `docs/agent/fast-workflow.md` 里的默认整批 35 条守卫，扫的是 Dart 源码树，
-// 目录枚举、自动纳入新文件，所以「整批跑」就够了。真正会漏的是另一半：
+// 扫 Dart 源码树的目录枚举型守卫在自己文件里用 `// tests-for-changes: <glob>` 声明
+// 扫描面（下文 [extractDeclaredTriggerGlobs]；漏声明由
+// `test/tools/scan_scope_declaration_guard_test.dart` 守）。真正会漏的是另一半：
 // **读 native / 非 Dart 树的守卫**（`fushi/windows`、`fushi/android`、
 // `packages/*/windows`、`native/`、`tools/browser-extension`、`.github/workflows`、
 // `third_party/` …）。它们的触发面不在 Dart 树里，整批清单抓不到，于是文档里
@@ -47,6 +49,7 @@
 //   dart tool/tests_for_changes.dart fushi/windows/runner/flutter_window.cpp
 //   dart tool/tests_for_changes.dart --base=origin/develop --explain
 //   dart tool/tests_for_changes.dart --stats
+//   dart tool/tests_for_changes.dart --scope-guards   # 声明了扫描面的全部测试
 //
 // 输出是可直接喂给 `flutter test` 的、相对 `fushi/` 的测试路径，每行一个：
 //
@@ -84,11 +87,12 @@ const Set<String> kNonSourceDirs = <String>{
   'Pods',
 };
 
-/// 默认整批 35 条 + 定向测试已经覆盖的 Dart 源码树。
+/// 路径字面量触发时默认跳过的 Dart 源码树（`--include-dart` 关掉这层过滤）。
 ///
-/// 落在这些树里的改动**不由本工具输出**：它们的守卫是目录枚举型的，
-/// 「整批跑」本来就抓得到，再输出一遍只会把结果淹掉、让人不看。
-/// `--include-dart` 可关掉这层过滤。
+/// 这些树里的路径字面量几乎每条测试都有，按字面量同目录规则输出会把结果淹掉。
+/// 扫这些树的守卫不靠字面量被选中：它们在文件里用 `// tests-for-changes:` 声明扫描面，
+/// 声明的 glob 对任何改动都生效（[selectTestsForChanges]），声明齐不齐由
+/// `test/tools/scan_scope_declaration_guard_test.dart` 守。
 const List<String> kDefaultBatchCoveredGlobs = <String>[
   'fushi/lib/',
   'fushi/test/',
@@ -430,17 +434,76 @@ List<RepoPath> listAppTestFiles(RepoFs fs) {
 }
 
 /// 测试文件 → 它的触发面。
+///
+/// 声明的 glob 取测试文件自己的，加上它经相对 import / export / part（可传递）拉进来的
+/// 本仓文件里的：扫描写在 helper 里（`test/pages/*_source_corpus.dart` 列 part 目录、
+/// `tool/test_flow/ci_workflows.dart` 列 workflow 目录），声明就写在 helper 里，每个用它的
+/// 测试都带上，不在上百个调用方各抄一行。
 Map<RepoPath, TestTriggerFace> buildReferenceIndex(RepoFs fs) {
   final Map<RepoPath, TestTriggerFace> index = <RepoPath, TestTriggerFace>{};
+  final Map<RepoPath, String?> sources = <RepoPath, String?>{};
+  String? read(RepoPath path) => sources.putIfAbsent(path, () {
+    final File f = File('${fs.root.path}/$path');
+    return f.existsSync() ? f.readAsStringSync() : null;
+  });
   for (final RepoPath test in listAppTestFiles(fs)) {
-    final String source = File('${fs.root.path}/$test').readAsStringSync();
+    final String source = read(test)!;
     index[test] = TestTriggerFace(
       referencedPaths: extractRepoPathReferences(source, fs),
-      declaredGlobs: extractDeclaredTriggerGlobs(source),
+      declaredGlobs: <String>{
+        for (final RepoPath f in relativeImportClosure(test, read))
+          ...extractDeclaredTriggerGlobs(read(f)!),
+      }.toList(),
       ignoredPaths: extractDeclaredIgnoredPaths(source),
     );
   }
   return index;
+}
+
+/// `import` / `export` / `part` 指令里的相对 URI（`package:` / `dart:` 不算）。
+final RegExp _relativeDirective = RegExp(
+  r'''^\s*(?:import|export|part)\s+['"]([^'":]+)['"]''',
+  multiLine: true,
+);
+
+/// [file]（仓库根相对）连同它经相对指令可传递拉进来的本仓文件，含 [file] 自己。
+/// [read] 读不到的文件（被删、越出仓库）不进结果。
+List<RepoPath> relativeImportClosure(
+  RepoPath file,
+  String? Function(RepoPath) read,
+) {
+  final List<RepoPath> out = <RepoPath>[];
+  final Set<RepoPath> seen = <RepoPath>{};
+  final List<RepoPath> queue = <RepoPath>[file];
+  while (queue.isNotEmpty) {
+    final RepoPath f = queue.removeLast();
+    if (!seen.add(f)) continue;
+    final String? text = read(f);
+    if (text == null) continue;
+    out.add(f);
+    final int slash = f.lastIndexOf('/');
+    final List<String> dir = slash < 0
+        ? <String>[]
+        : f.substring(0, slash).split('/');
+    for (final RegExpMatch m in _relativeDirective.allMatches(text)) {
+      final List<String> parts = <String>[...dir];
+      bool escaped = false;
+      for (final String seg in m.group(1)!.split('/')) {
+        if (seg.isEmpty || seg == '.') continue;
+        if (seg == '..') {
+          if (parts.isEmpty) {
+            escaped = true;
+            break;
+          }
+          parts.removeLast();
+        } else {
+          parts.add(seg);
+        }
+      }
+      if (!escaped) queue.add(parts.join('/'));
+    }
+  }
+  return out;
 }
 
 /// 这条改动是不是「默认整批 35 条 + 定向测试」已经覆盖的 Dart 源码树。
@@ -478,18 +541,18 @@ Map<RepoPath, Set<String>> selectTestsForChanges({
   required RepoFs fs,
   bool includeDartTrees = false,
 }) {
-  final List<RepoPath> effective = changedFiles
+  final List<RepoPath> all = changedFiles
       .map((RepoPath c) => c.replaceAll('\\', '/'))
-      .where(
-        (RepoPath c) => includeDartTrees || !isDefaultBatchCoveredChange(c),
-      )
       .toList();
   final Map<RepoPath, Set<String>> hits = <RepoPath, Set<String>>{};
   for (final MapEntry<RepoPath, TestTriggerFace> entry in index.entries) {
-    for (final RepoPath changed in effective) {
-      for (final RepoPath ref in entry.value.triggeringPaths) {
-        if (!changeTriggersReference(changed, ref, fs)) continue;
-        hits.putIfAbsent(entry.key, () => <String>{}).add(ref);
+    for (final RepoPath changed in all) {
+      // 路径字面量触发按 [includeDartTrees] 过滤 Dart 树；声明的扫描面一律生效。
+      if (includeDartTrees || !isDefaultBatchCoveredChange(changed)) {
+        for (final RepoPath ref in entry.value.triggeringPaths) {
+          if (!changeTriggersReference(changed, ref, fs)) continue;
+          hits.putIfAbsent(entry.key, () => <String>{}).add(ref);
+        }
       }
       for (final String glob in entry.value.declaredGlobs) {
         if (!globToRegExp(glob).hasMatch(changed)) continue;
@@ -577,6 +640,16 @@ void main(List<String> args) {
   final bool includeDart = args.contains('--include-dart');
 
   final Map<RepoPath, TestTriggerFace> index = buildReferenceIndex(fs);
+
+  // --scope-guards：声明了扫描面的全部测试（自己声明的，或经相对 import 的 helper 带上的）。
+  // 扫描面的唯一登记处就是各文件里的 `// tests-for-changes:`。
+  if (args.contains('--scope-guards')) {
+    for (final RepoPath t in index.keys.toList()..sort()) {
+      if (index[t]!.declaredGlobs.isEmpty) continue;
+      print(toFlutterTestArg(t));
+    }
+    return;
+  }
 
   if (stats) {
     final Map<RepoPath, Set<RepoPath>> perTree = <RepoPath, Set<RepoPath>>{};

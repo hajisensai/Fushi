@@ -395,7 +395,31 @@ void main() {
       expect(derive('tool/bug.dart'), containsAll(<String>[pool, scope]));
     });
 
-    test('Dart 源码树的改动不由本工具输出（默认整批 35 条兜底）', () {
+    test('声明的扫描面对 Dart 树的改动也触发，helper 里的声明带给用它的测试', () {
+      // 2026-12-02 重放：#4808 只新增了一个测试文件，扫 test/ 全树的
+      // regex_declaration_body_guard_test 当时没被选中（它靠的那张手写整批表漏了它）。
+      expect(
+        derive('fushi/test/build/a_new_guard_test.dart'),
+        contains('fushi/test/build/regex_declaration_body_guard_test.dart'),
+        reason: '扫 test/ 全树的守卫声明了 fushi/test/**，新增任何测试文件都必须选中它',
+      );
+      // 语料 helper 列 part 目录、声明写在 helper 里：part 目录新增文件时，用这份语料的
+      // 测试（不自己写声明）照样被选中。
+      final Set<RepoPath> byPart = derive(
+        'fushi/lib/src/pages/implementations/video_fushi/a_new_part.dart',
+      );
+      expect(
+        byPart,
+        contains('fushi/test/pages/video_fushi_page_source_corpus_test.dart'),
+      );
+      expect(
+        byPart.length,
+        greaterThan(50),
+        reason: '视频页语料 helper 有上百个调用方，声明经 import 闭包传过去后都该选中',
+      );
+    });
+
+    test('路径字面量触发不输出 Dart 源码树的改动（声明的扫描面另算）', () {
       expect(
         isDefaultBatchCoveredChange('fushi/lib/src/models/app_model.dart'),
         isTrue,
