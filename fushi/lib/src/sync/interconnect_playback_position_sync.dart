@@ -220,8 +220,14 @@ class InterconnectPlaybackPositionSync {
       BookProgressSyncAction.applyRemote => remote,
       BookProgressSyncAction.pushLocal ||
       BookProgressSyncAction.conflict => local,
-      // 两端位置相同，只剩戳：取较新者（位置 LWW 的唯一规则，平局留本机的戳）。
-      BookProgressSyncAction.synced => newestVideoPosition(local, remote),
+      // 两端位置相同，只剩戳：取较新者（位置 LWW 的唯一规则，平局留本机的戳）。视频与
+      // 有声书都走这里，直接调与种类无关的定义。
+      BookProgressSyncAction.synced => resolvePositionLww(
+        localPositionMs: local.positionMs,
+        localUpdatedAtMs: local.updatedAtMs,
+        remotePositionMs: remote.positionMs,
+        remoteUpdatedAtMs: remote.updatedAtMs,
+      ),
     };
   }
 

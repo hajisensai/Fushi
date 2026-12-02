@@ -182,7 +182,6 @@ extension _SyncOrchestratorVideos on SyncOrchestrator {
         }
 
         // host→本地：逐字段写回严格较新者。
-        final bool hasRow = rowUids.contains(uid);
         final VideoPlaybackSyncState merged = VideoPlaybackSyncState.merge(
           local,
           host,

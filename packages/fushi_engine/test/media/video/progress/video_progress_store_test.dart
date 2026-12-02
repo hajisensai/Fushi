@@ -102,6 +102,32 @@ void main() {
       expect((await store.read(key)).positionMs, 5000);
     });
 
+    test('在途期间被顶替的一拍返回 null，只有落库的那几拍返回自己的戳', () async {
+      final List<Future<int?>> writes = <Future<int?>>[];
+      for (int i = 1; i <= 5; i++) {
+        now = 1000000 + i;
+        writes.add(
+          store.record(
+            key,
+            i * 1000,
+            source: VideoProgressSource.localPlayback,
+          ),
+        );
+      }
+      // 第 1 拍立即起写；第 2–4 拍在途期间依次被顶替；第 5 拍最后落库。
+      expect(await Future.wait(writes), <int?>[
+        1000001,
+        null,
+        null,
+        null,
+        1000005,
+      ]);
+      expect((await store.read(key)).position, (
+        positionMs: 5000,
+        updatedAtMs: 1000005,
+      ));
+    });
+
     test('集号区分条目', () async {
       await store.record(
         const VideoProgressKey('v1', episodeIndex: 3),

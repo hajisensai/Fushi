@@ -314,8 +314,9 @@ class VideoProgressStore {
   /// 播放器的断点写入（每秒一拍 / 退出 flush）。门槛按 [source]
   /// （[ProgressPolicy]）；戳与播放时刻都 = 现在。[durationMs] 是播放器此刻知道的片长（文件事实，
   /// 变了才写）。同一条目的写入合并：在途时新值只顶替待写值，一个事务落位置 + 片长，
-  /// 表级通知一次。返回这一拍盖的戳（被门槛挡下为 null）：调用方把同一拍上报给对端时
-  /// 用它，本机断点与上报的戳一致。
+  /// 表级通知一次。返回这一拍落库的戳：调用方把同一拍上报给对端时用它，本机断点与上报
+  /// 的戳一致。没落库的一拍返回 null——被门槛挡下，或在途期间被后一拍顶替（顶替它的那
+  /// 一拍自己落库、自己返回戳并上报，不会把从没落库的 (位置, 戳) 报给对端）。
   Future<int?> record(
     VideoProgressKey key,
     int positionMs, {
@@ -326,13 +327,14 @@ class VideoProgressStore {
     if (!ProgressPolicy.of(source).accepts(clamped)) {
       return Future<int?>.value();
     }
-    final int at = _clock();
-    _pending[key] = _PendingWrite(
+    final _PendingWrite write = _PendingWrite(
       positionMs: clamped,
-      at: at,
+      at: _clock(),
       durationMs: durationMs != null && durationMs > 0 ? durationMs : null,
     );
-    return _drain(key).then((_) => at);
+    _pending[key]?.superseded = true;
+    _pending[key] = write;
+    return _drain(key).then((_) => write.superseded ? null : write.at);
   }
 
   /// 等 [key]（不给则全部条目）在途与待写的播放写入落库。
@@ -464,7 +466,9 @@ class VideoProgressStore {
           source.position,
         );
         if (winner == held.position) return;
-        final bool sourceNewer = source.positionAt > held.positionAt;
+        // 胜者的戳不是本方的 = [source] 严格较新（平局时胜者保留本方的戳，只换位置）。
+        // 由唯一规则的结果推出，不在这里另比一次戳。
+        final bool sourceNewer = winner.updatedAtMs != held.positionAt;
         await _upsert(
           key,
           VideoProgressRecordsCompanion(
@@ -659,7 +663,7 @@ VideoPositionStamp newestVideoPosition(
       );
 
 final class _PendingWrite {
-  const _PendingWrite({
+  _PendingWrite({
     required this.positionMs,
     required this.at,
     required this.durationMs,
@@ -668,4 +672,7 @@ final class _PendingWrite {
   final int positionMs;
   final int at;
   final int? durationMs;
+
+  /// 还在待写时被同一条目的后一拍顶替：这一拍不会落库。
+  bool superseded = false;
 }
