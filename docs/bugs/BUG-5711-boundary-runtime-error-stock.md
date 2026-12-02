@@ -77,6 +77,12 @@
     一样按契约看待，不派生。
   - **待确认**：收口后的全量重盘（包 `pcf-p15`、app `pcf-a15`，真实路径、插件按现源码重编）提交时还在 heavy 队列里，
     账本为零以它的 exit 0 为准；确认后 ① ② 打勾并关本条与 BUG-5657。
+- **进展（PR #4738 第五次返工，2026-12-02）**：规则改成按 catch 类型判被调方接住了什么（BUG-5748 收尾）后，app 全量重盘
+  （`FUSHI_HEAVY_ANALYZE_VIA=off dart tool/heavy.dart --here --cap-mb=18000 -- flutter analyze --no-pub`，插件按现源码重编）
+  先盘出 1 处（`migration_manifest.dart` 的 `rs.first.values.first`，已改按形状取、形状不符抛 `InvariantError`），修后
+  `No issues found!` exit 0——**app 侧归零已确认**。包侧 `dart analyze --fatal-infos`：fushi_lints / fushi_srs exit 0；
+  fushi_engine 在 12000 MB 上限下 OOM（不是结论），engine / server / audio / compute / web_core / dictionary / ffi_view /
+  failures / core 的重盘未跑完。包侧全部 exit 0 后 ① ② 打勾、本条与 BUG-5657 一起关。
 - **剩余（按类，2026-12-02 app 全量盘点，app 43 处 / 包 6 处，来源按文件计）**：
   - 外部 JSON 解码收进 `parseUntrusted` 或按类型取：
     - `fushi_web_core` `web_novel_session.dart`（7 处取值，另有 3 处显式 `StateError`，见下）；
