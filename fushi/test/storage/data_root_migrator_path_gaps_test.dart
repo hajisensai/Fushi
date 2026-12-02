@@ -11,6 +11,7 @@ import 'package:fushi/src/profile/profile_repository.dart';
 import 'package:fushi/src/storage/app_paths.dart';
 import 'package:fushi/src/storage/data_root_migrator.dart';
 import 'package:fushi/src/storage/path_rebase_coverage.dart';
+import '../helpers/app_prefs_host_context.dart';
 
 /// BUG-1174：数据根迁移的**路径改写**四处存量缺陷的行为守卫。
 ///
@@ -252,7 +253,10 @@ void main() {
 
   /// 读回一份「路径快照」：所有被改写的字段的当前值，用来做等值断言与幂等断言。
   Future<Map<String, String?>> snapshot(String dbDir) async {
-    final FushiDatabase db = FushiDatabase.forTestingDirectory(dbDir);
+    final FushiDatabase db = FushiDatabase.forTestingDirectory(
+      dbDir,
+      hostContext: appPrefsTestHostContext(),
+    );
     try {
       final Map<String, String?> out = <String, String?>{};
       final GalgameRow g = (await db.getAllGalgames()).single;
@@ -518,6 +522,7 @@ void main() {
     // 真正走一次 applyProfile（= 用户切 Profile），再看 live prefs 有没有被写回旧根。
     final FushiDatabase post = FushiDatabase.forTestingDirectory(
       newSupport.path,
+      hostContext: appPrefsTestHostContext(),
     );
     try {
       final ProfileRepository repo = ProfileRepository(

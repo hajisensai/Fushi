@@ -7,6 +7,7 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
 
 import 'package:fushi/src/storage/data_root_migrator.dart';
+import '../helpers/app_prefs_host_context.dart';
 
 import '../helpers/source_guard.dart';
 
@@ -222,6 +223,7 @@ void main() {
         // DB 内绝对路径已 rebase 到新根。
         final FushiDatabase db = FushiDatabase.forTestingDirectory(
           newSupport.path,
+          hostContext: appPrefsTestHostContext(),
         );
         try {
           final EpubBookRow b = (await db.getAllEpubBooks()).single;
@@ -380,6 +382,7 @@ void main() {
 
       final FushiDatabase db = FushiDatabase.forTestingDirectory(
         oldSupportPath,
+        hostContext: appPrefsTestHostContext(),
       );
       try {
         final EpubBookRow b = (await db.getAllEpubBooks()).single;
@@ -574,6 +577,7 @@ void main() {
         // DB 内绝对路径仍正确 rebase 到新根（选择性搬移不破坏 rebase）。
         final FushiDatabase db = FushiDatabase.forTestingDirectory(
           newSupport.path,
+          hostContext: appPrefsTestHostContext(),
         );
         try {
           final EpubBookRow b = (await db.getAllEpubBooks()).single;
@@ -819,6 +823,7 @@ void main() {
       expect(wrote, equals(newDataRoot));
       final FushiDatabase db = FushiDatabase.forTestingDirectory(
         newSupport.path,
+        hostContext: appPrefsTestHostContext(),
       );
       try {
         final EpubBookRow b = (await db.getAllEpubBooks()).single;
@@ -887,6 +892,7 @@ void main() {
       expect(wrote, equals(newDataRoot));
       final FushiDatabase db = FushiDatabase.forTestingDirectory(
         newSupport.path,
+        hostContext: appPrefsTestHostContext(),
       );
       try {
         final EpubBookRow b = (await db.getAllEpubBooks()).single;
@@ -1276,6 +1282,7 @@ void main() {
       // 旧根 DB 从未被改写（原始 DB 仍指向旧路径）——数据可直接继续使用。
       final FushiDatabase db = FushiDatabase.forTestingDirectory(
         oldSupportPath,
+        hostContext: appPrefsTestHostContext(),
       );
       try {
         final EpubBookRow b = (await db.getAllEpubBooks()).single;
@@ -1381,6 +1388,7 @@ void main() {
         // DB 内绝对路径已 rebase 到新根。
         final FushiDatabase db = FushiDatabase.forTestingDirectory(
           newSupport.path,
+          hostContext: appPrefsTestHostContext(),
         );
         try {
           final EpubBookRow b = (await db.getAllEpubBooks()).single;

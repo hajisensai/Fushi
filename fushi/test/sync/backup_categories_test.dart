@@ -10,6 +10,7 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
 
 import 'sync_settings_schema_source_corpus.dart';
+import '../helpers/app_prefs_host_context.dart';
 import 'temp_dir_cleanup.dart';
 
 /// TODO-106/TODO-249: the export dialog lets the user pick which sidecar trees
@@ -603,7 +604,10 @@ void main() {
       'LA2',
     );
 
-    final FushiDatabase restored = FushiDatabase.forTestingDirectory(dstDbDir);
+    final FushiDatabase restored = FushiDatabase.forTestingDirectory(
+      dstDbDir,
+      hostContext: appPrefsTestHostContext(),
+    );
     try {
       // 低层读口交库内形态；按本机路径断言经同一个读出换算。
       final PrefsCore prefs = restored.fixedPrefsCore(

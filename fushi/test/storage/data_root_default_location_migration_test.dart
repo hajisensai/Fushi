@@ -8,6 +8,7 @@ import 'package:path/path.dart' as p;
 
 import 'package:fushi/src/storage/app_paths.dart';
 import 'package:fushi/src/storage/data_root_migrator.dart';
+import '../helpers/app_prefs_host_context.dart';
 
 /// BUG-1188：「选目录」迁移到不了新装形态 —— 目标解析归一化 + 端到端布局守卫。
 ///
@@ -126,7 +127,10 @@ void main() {
   }
 
   Future<Map<String, String?>> dbSnapshot(String supportDir) async {
-    final FushiDatabase db = FushiDatabase.forTestingDirectory(supportDir);
+    final FushiDatabase db = FushiDatabase.forTestingDirectory(
+      supportDir,
+      hostContext: appPrefsTestHostContext(),
+    );
     try {
       final EpubBookRow b = (await db.getAllEpubBooks()).single;
       final VideoBookRow v = (await db.allVideoBooks()).single;
