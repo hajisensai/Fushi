@@ -582,6 +582,82 @@ void main() {
       expect(r.out, contains('fushi/lib/x/logic.dart:1'));
     });
 
+    test('中文、空格、引号、制表符文件名里的真值：staged / tree / range 都红', () {
+      // 守卫曾用不带 -z 的 git grep 预过滤：core.quotePath 把这类路径加引号转义，
+      // 与真实路径对不上，文件被当成「没命中」跳过（失效放行）。路径直接写进 index
+      // （--cacheinfo），NTFS 不允许的字符（双引号、制表符）也能在 Windows 上测。
+      final Directory dir = _scratchRepo();
+      // Git for Windows 默认拒绝 NTFS 存不下的路径；这里只进 index、不落盘。
+      _ok(_git(dir, <String>['config', 'core.protectNTFS', 'false']), 'config');
+      final String base = _head(dir);
+      String blob(String content) {
+        final File tmp = File('${dir.path}/blob.tmp')
+          ..writeAsStringSync(content);
+        final ProcessResult r = _git(dir, <String>[
+          'hash-object',
+          '-w',
+          'blob.tmp',
+        ]);
+        _ok(r, 'hash-object');
+        tmp.deleteSync();
+        return '${r.stdout}'.trim();
+      }
+
+      final Map<String, String> files = <String, String>{
+        'fushi/lib/x/配置.dart': "const String kDemoKey = 'zh-real';\n",
+        'docs/with space "quoted".md': 'leak: $_fakeGoogleSecret\n',
+        'docs/tab\there.md': 'leak: $_fakeGoogleSecret\n',
+      };
+      for (final MapEntry<String, String> e in files.entries) {
+        _ok(
+          _git(dir, <String>[
+            'update-index',
+            '--add',
+            '--cacheinfo',
+            '100644,${blob(e.value)},${e.key}',
+          ]),
+          'update-index ${e.key}',
+        );
+      }
+      for (final String mode in <String>['staged', 'tree']) {
+        final ({int code, String out}) r = _run(dir, <String>[mode]);
+        expect(r.code, 1, reason: '$mode\n${r.out}');
+        expect(r.out, contains('配置.dart:1'), reason: mode);
+        expect(r.out, contains('with space "quoted".md:1'), reason: mode);
+        expect(r.out, contains('tab\there.md:1'), reason: mode);
+      }
+      _ok(_git(dir, <String>['commit', '-q', '-m', 'odd names']), 'commit');
+      final ({int code, String out}) range = _run(dir, <String>[
+        'range',
+        base,
+        'HEAD',
+      ]);
+      expect(range.code, 1);
+      expect(range.out, contains('配置.dart:1'));
+      expect(range.out, contains('tab\there.md:1'));
+    });
+
+    test('取路径的 git 调用只经 git_paths()（强制 -z），源码里没有别的入口', () {
+      final String src = File(
+        '${_repo.path}/tool/git_hooks/secret_guard.py',
+      ).readAsStringSync();
+      const String pathCommands =
+          'ls-files|ls-tree|diff-tree|diff-index|diff|grep|log|show|status';
+      // git('<取路径的子命令>', ...) 与 ['git', '<取路径的子命令>', ...] 都不许出现。
+      final List<String> bypass = <String>[
+        for (final RegExpMatch m in RegExp(
+          "(?:\\bgit\\(\\s*|\\[\\s*'git'\\s*,\\s*)'($pathCommands)'",
+        ).allMatches(src))
+          m.group(0)!,
+      ];
+      expect(bypass, isEmpty, reason: '应改用 git_paths()：$bypass');
+      // -z 只在 git_paths() 里出现一次。
+      expect("'-z'".allMatches(src).length, 1);
+      expect(src, contains("['git', sub, '-z', *args]"));
+      // git() 遇到取路径的子命令直接报错，运行期也绕不过去。
+      expect(src, contains('names paths: use git_paths()'));
+    });
+
     test('用法错误：64', () {
       final Directory dir = _scratchRepo();
       expect(_run(dir, <String>['bogus']).code, 64);

@@ -78,7 +78,18 @@ class GuardError(RuntimeError):
     """git could not answer. Never read as "clean"."""
 
 
+# git subcommands whose output names paths. They run only through git_paths(),
+# which forces -z: without it core.quotePath quotes and escapes non-ASCII,
+# quote and control characters, the printed name no longer equals the real
+# path, and a lookup keyed by path silently skips the file (an earlier version
+# let a real value in a file named in Chinese through that way).
+PATH_COMMANDS = frozenset({'ls-files', 'ls-tree', 'diff-tree', 'diff-index',
+                           'diff', 'grep', 'log', 'show', 'status'})
+
+
 def git(*args: str, stdin: Optional[str] = None) -> str:
+    if args and args[0] in PATH_COMMANDS:
+        raise AssertionError(f'git {args[0]} names paths: use git_paths()')
     r = subprocess.run(
         ['git', *args],
         input=None if stdin is None else stdin.encode('utf-8'),
@@ -88,6 +99,22 @@ def git(*args: str, stdin: Optional[str] = None) -> str:
         raise GuardError(f'git {" ".join(args[:4])} ... failed: '
                          f'{r.stderr.decode("utf-8", "replace").strip()}')
     return r.stdout.decode('utf-8', 'replace')
+
+
+def git_paths(sub: str, *args: str, stdin: Optional[str] = None,
+              ok: Tuple[int, ...] = (0,)) -> List[str]:
+    """The one way to run a git command that names paths: always -z, output
+    split at NUL (empty fields dropped). Exit codes outside [ok] raise."""
+    assert sub in PATH_COMMANDS, sub
+    r = subprocess.run(
+        ['git', sub, '-z', *args],
+        input=None if stdin is None else stdin.encode('utf-8'),
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+    )
+    if r.returncode not in ok:
+        raise GuardError(f'git {sub} {" ".join(args[:3])} ... failed: '
+                         f'{r.stderr.decode("utf-8", "replace").strip()}')
+    return split_z(r.stdout.decode('utf-8', 'replace'))
 
 
 def git_ok(*args: str) -> bool:
@@ -188,11 +215,10 @@ BLOBS = Blobs()
 Item = Tuple[str, str, List[Optional[str]]]
 
 
-def parse_raw(out: str) -> Dict[Optional[str], List[Item]]:
+def parse_raw(toks: List[str]) -> Dict[Optional[str], List[Item]]:
     """`git diff-tree -c --raw -z [--stdin]` / `git diff-index --raw -z`
-    output -> {commit id (None without headers): items}. Deletions and
-    submodules are dropped."""
-    toks = out.split('\0')
+    fields (from git_paths) -> {commit id (None without headers): items}.
+    Deletions and submodules are dropped."""
     res: Dict[Optional[str], List[Item]] = {}
     cur: Optional[str] = None
     i = 0
@@ -221,7 +247,7 @@ def parse_raw(out: str) -> Dict[Optional[str], List[Item]]:
 def tree_blobs(rev: str) -> Dict[str, str]:
     """path -> blob id of every blob in a commit."""
     out: Dict[str, str] = {}
-    for entry in split_z(git('ls-tree', '-r', '-z', '--full-tree', rev)):
+    for entry in git_paths('ls-tree', '-r', '--full-tree', rev):
         meta, path = entry.split('\t', 1)
         mode, kind, oid = meta.split()
         if kind == 'blob':
@@ -232,7 +258,7 @@ def tree_blobs(rev: str) -> Dict[str, str]:
 def index_blobs() -> Dict[str, str]:
     """path -> blob id of every index entry (stage 0, else the highest)."""
     out: Dict[str, str] = {}
-    for entry in split_z(git('ls-files', '-s', '-z')):
+    for entry in git_paths('ls-files', '-s'):
         meta, path = entry.split('\t', 1)
         mode, oid, stage = meta.split()
         if mode.startswith('160'):
@@ -525,8 +551,8 @@ def check_staged(problems: List[str], values: Dict[str, str]) -> None:
     entries = index_blobs()
     head = 'HEAD' if git_ok('rev-parse', '-q', '--verify', 'HEAD') \
         else EMPTY_TREE
-    raw = git('diff-index', '--cached', '-r', '-z', '--no-renames',
-              '--no-abbrev', head)
+    raw = git_paths('diff-index', '--cached', '-r', '--no-renames',
+                    '--no-abbrev', head)
     items = parse_raw(raw).get(None, [])
     BLOBS.prefetch([o for _, o, _ in items])
     check_items(items, index_context('staged', entries, values), problems)
@@ -536,22 +562,36 @@ def check_tree(problems: List[str], values: Dict[str, str]) -> None:
     entries = index_blobs()
     ctx = index_context('index', entries, values)
     items: List[Item] = [(p, o, []) for p, o in entries.items()]
-    # Prefilter the content rules with one git grep over the index instead of
-    # reading every blob.
+    check_items(items, ctx, problems, prefilter(ctx, values, set(entries)))
+
+
+def prefilter(ctx: Context, values: Dict[str, str],
+              paths: Set[str]) -> Optional[Set[str]]:
+    """The index paths worth reading for the content rules, from one git grep
+    instead of reading every blob. Only a speed-up, never a pass: if grep
+    fails, or names a path that is not an index path exactly (it would mean
+    the two disagree on spelling, and a mismatch would skip a file), return
+    None, which makes check_items read everything."""
     read: Set[str] = set()
     for fixed, patterns in ((True, sorted(ctx.names | set(values))),
                             (False, [GOOGLE_SECRET.pattern])):
         if not patterns:
             continue
-        cmd = ['git', 'grep', '--cached', '-I', '-l', '-F' if fixed else '-E']
+        args = ['--cached', '-I', '-l', '-F' if fixed else '-E']
         for pat in patterns:
-            cmd += ['-e', pat]  # -e: a bare pattern ends option parsing
-        r = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-        if r.returncode not in (0, 1):  # 1 = no match; more = an error
-            raise GuardError('git grep failed: '
-                             f'{r.stderr.decode("utf-8", "replace").strip()}')
-        read.update(r.stdout.decode('utf-8', 'replace').splitlines())
-    check_items(items, ctx, problems, read)
+            args += ['-e', pat]  # -e: a bare pattern ends option parsing
+        try:
+            hits = git_paths('grep', *args, ok=(0, 1))  # 1 = no match
+        except GuardError as e:
+            print(f'secret guard: prefilter failed ({e}); reading every file',
+                  file=sys.stderr)
+            return None
+        if not set(hits) <= paths:
+            print('secret guard: prefilter paths do not match the index; '
+                  'reading every file', file=sys.stderr)
+            return None
+        read.update(hits)
+    return read
 
 
 def check_range(base: str, head: str, problems: List[str],
@@ -561,9 +601,9 @@ def check_range(base: str, head: str, problems: List[str],
         return
     # One process for the whole range. -c: a merge lists only the files that
     # differ from every parent, with each parent's blob id.
-    per = parse_raw(git('diff-tree', '--stdin', '-r', '-z', '--no-renames',
-                        '--no-abbrev', '-c', '--root',
-                        stdin='\n'.join(commits) + '\n'))
+    per = parse_raw(git_paths('diff-tree', '--stdin', '-r', '--no-renames',
+                              '--no-abbrev', '-c', '--root',
+                              stdin='\n'.join(commits) + '\n'))
     # Template constant names: the templates at both ends plus every template
     # version the range writes.
     end_templates: List[str] = []
@@ -586,8 +626,7 @@ def check_range(base: str, head: str, problems: List[str],
             continue
 
         def ignored(c: str = c) -> bool:
-            out = git('ls-tree', '-z', c, '--', '.gitignore')
-            entry = split_z(out)
+            entry = git_paths('ls-tree', c, '--', '.gitignore')
             oid = entry[0].split('\t', 1)[0].split()[2] if entry else None
             return has_ignore_line(oid)
 
