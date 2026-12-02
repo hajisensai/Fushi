@@ -80,12 +80,9 @@ final class CueMatchWindowResult {
 final class FushiComputeText {
   FushiComputeText._(this._compute, this._cueMatch, this._alignPositions);
 
-  static const String cueMatchSymbol = 'ffc_text_cue_match';
-  static const String alignPositionsSymbol = 'ffc_text_align_positions';
-
   final FushiCompute _compute;
-  final _CueMatchDart _cueMatch;
-  final _AlignPositionsDart _alignPositions;
+  final NativeFn<_CueMatchDart> _cueMatch;
+  final NativeFn<_AlignPositionsDart> _alignPositions;
 
   static FushiComputeText? _instance;
 
@@ -95,21 +92,23 @@ final class FushiComputeText {
 
   /// 绑定指定的已加载库（测试用）；缺符号时抛 [NativeLibraryUnavailableError]。
   static FushiComputeText forLibrary(FushiCompute compute) {
-    for (final String symbol in <String>[
-      cueMatchSymbol,
-      alignPositionsSymbol,
-    ]) {
-      if (!compute.providesSymbol(symbol)) {
-        throw compute.missingSymbols('text', 'missing $symbol');
-      }
+    try {
+      return FushiComputeText._(
+        compute,
+        NativeFn(
+          'ffc_text_cue_match',
+          (String s) =>
+              compute.library.lookupFunction<_CueMatchC, _CueMatchDart>(s),
+        ),
+        NativeFn(
+          'ffc_text_align_positions',
+          (String s) => compute.library
+              .lookupFunction<_AlignPositionsC, _AlignPositionsDart>(s),
+        ),
+      );
+    } on ArgumentError catch (e) {
+      throw compute.missingSymbols('text', e.message ?? e);
     }
-    return FushiComputeText._(
-      compute,
-      compute.library.lookupFunction<_CueMatchC, _CueMatchDart>(cueMatchSymbol),
-      compute.library.lookupFunction<_AlignPositionsC, _AlignPositionsDart>(
-        alignPositionsSymbol,
-      ),
-    );
   }
 
   /// 编辑距离位置对齐（有声书 cue 重切的前置步骤），整批一次调用。
@@ -118,7 +117,7 @@ final class FushiComputeText {
   /// 返回同序的映射，第 k 个长 `a[k].length + 1`：`map[i]` = `a[k][i]` 在 `b[k]` 里对应的
   /// 位置（删除的字符指向下一个对应位置），`map[a.length] = b.length`，单调不减。
   /// `a.length * b.length > maxCells` 的那一对退化为按比例线性映射。原生侧返回非 0
-  /// 状态码时抛 [StateError]。
+  /// 状态码时抛 [NativeCallException]。
   List<Int32List> alignPositions(
     List<String> a,
     List<String> b, {
@@ -140,19 +139,21 @@ final class FushiComputeText {
       );
       final int outLen = aLen + count;
       final Pointer<Int32> out = arena<Int32>(outLen);
-      final int code = _alignPositions(
-        aUnits,
-        aLen,
-        aOff,
-        bUnits,
-        bLen,
-        bOff,
-        count,
-        maxCells,
-        out,
-        outLen,
+      FushiCompute.require().calls.check(
+        _alignPositions,
+        (f) => f(
+          aUnits,
+          aLen,
+          aOff,
+          bUnits,
+          bLen,
+          bOff,
+          count,
+          maxCells,
+          out,
+          outLen,
+        ),
       );
-      FushiCompute.require().calls.check(alignPositionsSymbol, code);
       final Int32List all = out.asTypedListOutOfLine(outLen);
       final Int32List offsets = aOff.asTypedListOutOfLine(count + 1);
       return <Int32List>[
@@ -192,7 +193,7 @@ final class FushiComputeText {
   ///
   /// [base] 是归一化后的全书基底轨，[sectionStarts] 各节起点（首项 0、单调不减、
   /// 至少一节）；[cueTexts] 是归一化后的 cue 文本，[cueFlags] 同序标志位。
-  /// [intParams] 按 [CueMatchIntParam] 顺序。原生侧返回非 0 状态码时抛 [StateError]。
+  /// [intParams] 按 [CueMatchIntParam] 顺序。原生侧返回非 0 状态码时抛 [NativeCallException]。
   List<CueMatchWindowResult> match({
     required String base,
     required Int32List sectionStarts,
@@ -271,34 +272,36 @@ final class FushiComputeText {
       final Pointer<Int32> outRecover = arena<Int32>(outLen * 4 + 1);
       final Pointer<Int32> outRecoverCount = arena<Int32>(windowCount + 1);
 
-      final int code = _cueMatch(
-        basePtr,
-        base.length,
-        startsPtr,
-        sectionStarts.length,
-        readingPtr,
-        readingLen,
-        mapsPtr,
-        unitsPtr,
-        cueUnits,
-        offsetsPtr,
-        flagsPtr,
-        cueCount,
-        windowsPtr,
-        windowCount,
-        paramsPtr,
-        intParams.length,
-        threshold,
-        startMinRemainingRatio,
-        outSection,
-        outStart,
-        outEnd,
-        outScore,
-        outStats,
-        outRecover,
-        outRecoverCount,
+      FushiCompute.require().calls.check(
+        _cueMatch,
+        (f) => f(
+          basePtr,
+          base.length,
+          startsPtr,
+          sectionStarts.length,
+          readingPtr,
+          readingLen,
+          mapsPtr,
+          unitsPtr,
+          cueUnits,
+          offsetsPtr,
+          flagsPtr,
+          cueCount,
+          windowsPtr,
+          windowCount,
+          paramsPtr,
+          intParams.length,
+          threshold,
+          startMinRemainingRatio,
+          outSection,
+          outStart,
+          outEnd,
+          outScore,
+          outStats,
+          outRecover,
+          outRecoverCount,
+        ),
       );
-      FushiCompute.require().calls.check(cueMatchSymbol, code);
 
       final Int32List stats = outStats.asTypedListOutOfLine(windowCount * 3);
       final Int32List recoverCounts = outRecoverCount.asTypedListOutOfLine(
