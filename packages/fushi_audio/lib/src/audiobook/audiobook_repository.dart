@@ -112,7 +112,7 @@ class AudiobookRepository {
   /// 新音频一律文件列表模式，legacy 目录模式不得残留（否则读取端在 audioPaths
   /// 断链时会回退去扫早已作废的旧目录）。
   ///
-  /// BUG-1679：音频集合真的变了就把播放进度归零。`audiobook_pos_<bookKey>` 记的
+  /// BUG-1679：音频集合真的变了就把播放进度归零。`audiobook_progress` 的位置记的
   /// 是**毫秒偏移**，只在它绑定的那一套音频上有意义；换一套后同一个数字指向的是
   /// 另一段声音：
   ///   * 超出新音频总时长 → [AudiobookPlayerController.load] 的恢复 seek 把播放器
