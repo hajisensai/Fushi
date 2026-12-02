@@ -499,6 +499,86 @@ fn importing_a_batch_builds_each_note_cache_row_once() {
     assert_rebuild_is_identity(&w.t(), w.p.col);
 }
 
+/// 带学习进度导入别的 profile 导出的 fushi-ext（BUG-5768）：日志 ID 重映射成 `remapped_log(新卡, 原 ID)`、带着
+/// `remapOf`。别名层按公式验得上它们，增量证明成立：每批 0 次别名表整表重算、缓存层只重建这一批的笔记（以前每次
+/// 收尾都整表重算、缓存层整层重建，导入随库大小变成 O(N²)）。末尾与从头重建逐字相同。
+#[test]
+fn importing_remapped_logs_keeps_the_alias_table_incremental() {
+    let lib = library();
+    let w = W::new(&lib);
+    let anki_nt: i64 = 1_700_000_000_779;
+    let nt = rules::note_type(CANONICAL, anki_nt);
+    let fld = rules::field(&nt, 0);
+    let tpl = rules::template(&nt, 0);
+    let first = vec![
+        json!({"e": {"t": "entity", "x": {"id": nt.text(), "p": P, "k": "notetype",
+            "d": {"createdAt": 1, "ankiNum": anki_nt, "ntKind": "standard"}}}, "note": null}),
+        draft(
+            "notetype",
+            &nt.text(),
+            &format!("fieldDef/{}", fld.text()),
+            json!({"name": "Front", "ord": 0, "ankiNum": 0}),
+        ),
+        draft(
+            "notetype",
+            &nt.text(),
+            &format!("tmplDef/{}", tpl.text()),
+            json!({"name": "Card 1", "ord": 0, "ankiNum": 0, "front": "{{Front}}"}),
+        ),
+    ];
+    writes::import_drafts(&w.t(), w.p.col, &W::req(T1, json!({})), &first).unwrap();
+    const NOTES: i64 = 8;
+    const LOGS: i64 = 3;
+    let mut n: i64 = 0;
+    for batch in 0..3 {
+        let mut items = Vec::new();
+        for _ in 0..NOTES {
+            n += 1;
+            let guid = format!("remap-{n}");
+            let x = rules::note(CANONICAL, &guid);
+            let card = rules::card(&x, &tpl, 0);
+            let (x, xc) = (x.text(), card.text());
+            items.push(
+                json!({"e": {"t": "entity", "x": {"id": x, "p": P, "k": "note",
+                "d": {"createdAt": n, "guid": guid, "noteTypeId": nt.text()}}}, "note": null}),
+            );
+            items.push(draft(
+                "note",
+                &x,
+                &format!("f/{}", fld.text()),
+                json!(format!("語{n}")),
+            ));
+            for k in 0..LOGS {
+                let origin = format!("0193a1b2-0000-7000-8000-{:06x}{:06x}", n, k);
+                let at = 1_600_000_000_000 + n * 1_000 + k * 86_400_000;
+                items.push(json!({"e": {"t": "log", "x": {
+                    "id": rules::remapped_log(&card, &origin).text(), "p": P, "card": xc,
+                    "kind": "review", "rating": 3, "at": at, "ts": "wall", "origin": "fushi",
+                    "rtype": if k == 0 { "learn" } else { "review" }, "utcOff": 0, "rollover": 4, "fv": 1,
+                    "res": {"queue": "review", "ivl": k + 1, "step": 0, "reps": k + 1, "lapses": 0,
+                        "scheduler": "fushi"},
+                    "foreignLog": true, "remapOf": origin
+                }}, "note": x}));
+            }
+        }
+        let v =
+            writes::import_drafts(&w.t(), w.p.col, &W::req(T1 + batch, json!({})), &items).unwrap();
+        assert_eq!(
+            v["settled"]["aliasRebuilds"],
+            json!(0),
+            "batch {batch}: {}",
+            v["settled"]
+        );
+        assert_eq!(
+            v["settled"]["cacheNotes"],
+            json!(NOTES),
+            "batch {batch}: {}",
+            v["settled"]
+        );
+    }
+    assert_rebuild_is_identity(&w.t(), w.p.col);
+}
+
 /// `purge` 与 `checkpoint`：状态相同；清除的实体进 `purged`。
 #[test]
 fn purge_and_checkpoint_match_protocol_3() {

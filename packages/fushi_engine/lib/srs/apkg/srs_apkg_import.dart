@@ -2366,7 +2366,9 @@ class _Importer {
       );
       return SrsReviewLog.fromJson(j);
     }
+    // 原 ID 随日志带着（[srsRemapOfKey]）：新代别名层按 `remappedLog(卡, 原 ID)` 验得上这条 ID（BUG-5768）。
     j['id'] = SrsIds.remappedLog(cardId, l.id);
+    j[srsRemapOfKey] = l.id;
     if (l.revokesId != null) {
       j['revokes'] = SrsIds.remappedLog(cardId, l.revokesId!);
     }

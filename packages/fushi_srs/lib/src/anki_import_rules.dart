@@ -17,6 +17,12 @@ Hlc srsImportedRevlogHlc(int ankiRevlogId) =>
 /// ——否则更早的外来复习会排到本机更晚的复习之后、改掉当前排程。
 const String srsForeignLogKey = 'foreignLog';
 
+/// 重映射日志的原日志 ID 的键：fushi-ext 导入到别的 profile 时日志 ID 重映射成 `SrsIds.remappedLog(新卡, 原 ID)`
+/// （`srs_apkg_import.dart` `_remapExtLog`），日志 JSON 顶层带 `remapOf: <原 ID>`。新代内核的别名层按它验算这条 ID
+/// （native/fushi_fsrs/src/anki_import_rules.rs `REMAP_OF_KEY`、`gen4_ids/alias.rs` `derived_logs`）；不带的话验不上，
+/// 每次收尾都退回别名表整表重算，带学习进度的导入随库大小变成 O(N²)（BUG-5768）。
+const String srsRemapOfKey = 'remapOf';
+
 /// 导入锚点的 HLC：(T, **1**, "anki")。
 ///
 /// 第六轮审查第 5 条（锚点同刻）：锚点时刻 T 就是来源最后一条排程相关 revlog 的时刻，两者物理时间相同、
