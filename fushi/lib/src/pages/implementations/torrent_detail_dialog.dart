@@ -5,16 +5,12 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'package:fushi/src/utils/fushi_icons.dart';
-import 'package:fushi_engine/media/torrent/anime_download_config.dart';
 import 'package:fushi_engine/media/torrent/embedded_torrent_host_client.dart';
 import 'package:fushi_engine/media/torrent/torrent_network_diagnosis.dart';
-import 'package:fushi/src/media/torrent/anime_download_plan.dart';
 import 'package:fushi_engine/media/torrent/torrent_backend.dart';
 import 'package:fushi_engine/media/torrent/torrent_task_display.dart';
 import 'package:fushi_engine/media/video/download/video_download_pipeline_service.dart';
 import 'package:fushi/src/media/torrent/torrent_network_issue_banner.dart';
-import 'package:fushi/src/models/app_model.dart';
-import 'package:fushi/src/pages/implementations/download_actions.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_loading_view.dart';
@@ -42,21 +38,8 @@ import 'package:fushi/src/utils/misc/fushi_byte_format.dart';
 /// session 的短命视图，close 不连累会话），每 2s 刷当前 tab 需要的数据，
 /// 切 tab 立即补一轮 —— 不给不可见的 tab 白拉数据。
 class TorrentTaskDetailDialog extends ConsumerStatefulWidget {
-  TorrentTaskDetailDialog({
-    required AnimeDownloadPlan plan,
-    super.key,
-    this.networkIssue,
-    @visibleForTesting this.backendOverride,
-  }) : torrentId = plan.id,
-       title = plan.seriesTitle,
-       torrentTitle = plan.torrentTitle,
-       initialSnapshot = null,
-       initialFiles = null,
-       liveDataAbsence = VideoDownloadLiveDataAbsence.none,
-       resolveBackendFromAppModel = true;
-
-  /// Durable download jobs use the same real backend detail surface without
-  /// manufacturing a legacy [AnimeDownloadPlan].
+  /// 下载任务的详情。后端由调用方按任务行持久化的后端身份解析好再传入（可能是
+  /// 另一台 qBittorrent 实例），本对话框从不按「当前设置」自己取后端。
   const TorrentTaskDetailDialog.task({
     required this.torrentId,
     required this.title,
@@ -67,25 +50,20 @@ class TorrentTaskDetailDialog extends ConsumerStatefulWidget {
     required this.liveDataAbsence,
     this.networkIssue,
     super.key,
-  }) : resolveBackendFromAppModel = false;
+  });
 
   final String torrentId;
   final String title;
   final String torrentTitle;
 
-  /// 仅测试用：注入假后端，跳过 AppModel 的真实后端工厂（widget 测试
-  /// 不必拉起整个应用模型）。注入的后端由**调用方**负责 close。
+  /// 任务自己那台后端（按任务行持久化的后端身份解析；null = 此刻解析不到，见
+  /// [liveDataAbsence]）。由**调用方**负责 close。
   final TorrentBackend? backendOverride;
   final TorrentSnapshot? initialSnapshot;
   final List<TorrentFileEntry>? initialFiles;
 
   /// 没有实时数据时的**定性结论**（由管线服务给出，UI 不再自己猜）。
   final VideoDownloadLiveDataAbsence liveDataAbsence;
-
-  /// Legacy plan dialogs may resolve the currently configured backend. Durable
-  /// job dialogs must never do that because their persisted backend identity
-  /// can refer to another qBittorrent instance.
-  final bool resolveBackendFromAppModel;
 
   /// BUG-2950：内置引擎会话级网络诊断（通常是 `AppModel.torrentNetworkIssue`）。
   /// 只在本任务走内置引擎时展示在「网络」区顶部；null = 不展示。
@@ -107,8 +85,6 @@ class _TorrentTaskDetailDialogState
   /// 详情能力：类型探测 + 运行时能力位（见类 doc）。
   bool _detailCapable = false;
 
-  /// 后端是否归本状态所有（注入的测试后端不 close）。
-  bool _ownsBackend = true;
   Timer? _timer;
   bool _snapshotRefreshing = false;
   bool _snapshotRefreshPending = false;
@@ -153,19 +129,8 @@ class _TorrentTaskDetailDialogState
     final TorrentBackend? override = widget.backendOverride;
     if (override != null) {
       _backend = override;
-      _ownsBackend = false;
       _detailCapable =
           override is TorrentDetailBackend && override.detailAvailable;
-    } else if (widget.resolveBackendFromAppModel) {
-      final AppModel appModel = ref.read(appProvider);
-      if (torrentBackendReady(appModel)) {
-        final TorrentBackend backend = appModel.createTorrentBackend(
-          effectiveTorrentConfig(appModel.qbConnectionConfig),
-        );
-        _backend = backend;
-        _detailCapable =
-            backend is TorrentDetailBackend && backend.detailAvailable;
-      }
     }
     unawaited(_refresh());
     _timer = Timer.periodic(_pollInterval, (_) => unawaited(_refresh()));
@@ -175,7 +140,6 @@ class _TorrentTaskDetailDialogState
   void dispose() {
     _timer?.cancel();
     _tabController.dispose();
-    if (_ownsBackend) _backend?.close();
     super.dispose();
   }
 
@@ -434,7 +398,7 @@ class _TorrentTaskDetailDialogState
     VideoDownloadLiveDataAbsence.backendOffline =>
       t.download_detail_backend_offline,
     VideoDownloadLiveDataAbsence.none =>
-      !widget.resolveBackendFromAppModel && _backend == null
+      _backend == null
           ? t.download_detail_backend_offline
           : t.download_detail_backend_unsupported,
   };

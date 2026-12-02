@@ -1,10 +1,10 @@
 // TODO-1961-a 审查修复：resume 剪枝的**数据销毁级**启动竞态守卫。
 //
 // 竞态长什么样（PR#437 原实现）：
-//   startAnimeDownloadService()
-//     ├─ AnimeDownloadService(..)..start()            ← 立刻 unawaited(tick())
+//   startDownloadCenter()
+//     ├─ 当时的下载服务..start()                      ← 立刻 unawaited(tick())
 //     │    └─ _torrentBackendFor → _ensureEmbeddedTorrentHost()
-//     │         └─ EmbeddedTorrentHost.open(restoreIds: _animeDownloadPlanIds)
+//     │         └─ EmbeddedTorrentHost.open(restoreIds: _embeddedTorrentKeepIds)
 //     │              └─ restoreFromResume({}) → 剪枝 keepIds = 空集合
 //     │                   └─ **删光 resume 目录里所有 .resume**
 //     └─ await _restoreEmbeddedTorrentSession(store)  ← 计划 id 到这里才加载
@@ -12,7 +12,7 @@
 // 用户所有下载中/做种中的任务在下一次启动全部蒸发，UI 上无声无息。
 //
 // 两道防线，本文件两组都守：
-//   ① 顺序：service `..start()` 之前必须 await 一次计划 id 加载。
+//   ① 顺序：维护节拍 / 恢复 / 管线拉起之前必须 await 一次保留 id 加载。
 //   ② 哨兵：`keepIds == null`（尚未加载）时 [pruneResumeFiles] 拒绝执行，
 //      且必须与「真的一个计划都没有」（空集合 → 合法全删）区分得开。
 //
@@ -115,34 +115,30 @@ void main() {
 
     test('计划 id 集合是可空哨兵，不许退化成 const {}', () {
       expect(
-        appModel.contains('Set<String>? _animeDownloadPlanIds;'),
+        appModel.contains('Set<String>? _embeddedTorrentKeepIds;'),
         isTrue,
         reason: '空集合初值 = 「没有任何计划」，会让第一次剪枝删光 resume',
       );
       expect(
-        appModel.contains('Set<String> _animeDownloadPlanIds = const'),
+        appModel.contains('Set<String> _embeddedTorrentKeepIds = const'),
         false,
         reason: '回归：哨兵被改回空集合初值',
       );
     });
 
-    test('startAnimeDownloadService 必须先 await 计划 id 再 start service', () {
-      final int start = appModel.indexOf(
-        'Future<void> startAnimeDownloadService()',
-      );
+    test('startDownloadCenter 必须先 await 保留 id 再起维护节拍与管线', () {
+      final int start = appModel.indexOf('Future<void> startDownloadCenter()');
       expect(start, greaterThanOrEqualTo(0));
       final int end = appModel.indexOf('\n  }', start);
       final String body = appModel.substring(start, end > start ? end : start);
 
-      // needle 用赋值形式：方法名 `startAnimeDownloadService()` 自身就含子串
-      // `AnimeDownloadService(`，直接找会命中函数签名（永远在最前面）。
       final int refresh = body.indexOf(
-        'await session.whileOpen(_refreshAnimeDownloadPlanIds(',
+        'await session.whileOpen(_refreshEmbeddedTorrentKeepIds(',
       );
-      final int service = body.indexOf('_animeDownloadServiceSlot.obtain(');
-      final int subscription = body.indexOf(
-        '_animeDownloadSubscriptionServiceSlot.obtain(',
+      final int service = body.indexOf(
+        '_embeddedTorrentMaintenanceSlot.obtain(',
       );
+      final int subscription = body.indexOf('_launchVideoDownloadPipeline(');
       expect(
         refresh,
         greaterThanOrEqualTo(0),
@@ -153,34 +149,32 @@ void main() {
       expect(
         refresh,
         lessThan(service),
-        reason:
-            'AnimeDownloadService..start() 会立刻 tick → 懒建 host → 剪枝；'
-            '计划 id 必须在它之前就位',
+        reason: '维护节拍会投递 resume 保存 → 剪枝；保留 id 必须在它之前就位',
       );
-      expect(refresh, lessThan(subscription), reason: '订阅服务同样会 tick → 懒建 host');
+      expect(refresh, lessThan(subscription), reason: '下载管线拉起会懒建 host → 恢复时剪枝');
     });
 
     test('JSON 归档后 keepIds 继续合并 v78 未完成 embedded 旧任务', () {
       // loadEmbeddedTorrentResumeIds = Drift 任务行 + 当前来源（BUG-2776）。
-      // 读集合的只有一层（`_loadAnimeDownloadKeepIds`），库由调用方按自己握的那一代给：
+      // 读集合的只有一层（`_loadEmbeddedTorrentKeepIds`），库由调用方按自己握的那一代给：
       // 启动流程给 `session.database`，资源回调给 `callback.database`。
       final String loadBody = methodBody(
         appModel,
-        'Future<Set<String>> _loadAnimeDownloadKeepIds(',
+        'Future<Set<String>> _loadEmbeddedTorrentKeepIds(',
       );
       expect(
         loadBody.contains('await loadEmbeddedTorrentResumeIds(db)') &&
             loadBody.contains('...resumeIds,'),
         isTrue,
         reason:
-            'Importer 会归档 plans JSON；若只读空 store，首次 host 恢复会把仍由 '
+            'Importer 会归档 plans JSON；若不读 Drift，首次 host 恢复会把仍由 '
             'v78 接管的旧任务 resume 当成孤儿删除；keepIds 必须从 Drift 真相源重建',
       );
       expect(
         methodBody(
           appModel,
-          'Future<Set<String>> _refreshAnimeDownloadPlanIds(',
-        ).contains('_loadAnimeDownloadKeepIds(store, session.database)'),
+          'Future<Set<String>> _refreshEmbeddedTorrentKeepIds(',
+        ).contains('_loadEmbeddedTorrentKeepIds(session.database)'),
         isTrue,
         reason: '启动 / 恢复流程的保留集合读自它那一代的库',
       );
@@ -188,11 +182,46 @@ void main() {
         compactCode(
           methodBody(
             appModel,
-            'Future<Set<String>> _refreshAnimeDownloadPlanIdsInCallback(',
+            'Future<Set<String>> _refreshEmbeddedTorrentKeepIdsInCallback(',
           ),
-        ).contains('_loadAnimeDownloadKeepIds(store,callback.database,)'),
+        ).contains('_loadEmbeddedTorrentKeepIds(callback.database,)'),
         isTrue,
         reason: '投递后 checkpoint / 周期保存 / 租约变更的保留集合读自回调那一代的库',
+      );
+    });
+
+    test('旧 JSON 计划由宿主步骤导入，未导入前其种子仍在保留集合里', () {
+      // 设计 batch3 §2.5 H4 / §3.11：导入是开库后、媒体服务启动前的宿主步骤（不挂在
+      // 下载中心、不受「浏览」模块门控制），完成写账本；下载中心不再自己导入。
+      final String hostSteps = _read('lib/src/storage/app_host_steps.dart');
+      expect(
+        hostSteps.contains('VideoDownloadLegacyImportStep('),
+        isTrue,
+        reason: 'n1/legacy_plans_final 必须登记成真实的 FileHostStep',
+      );
+      expect(
+        hostSteps.contains('PendingHostStep(V183HostStepId.n1LegacyPlansFinal'),
+        isFalse,
+        reason: 'N1 已实现，不能再是 PendingHostStep',
+      );
+      final String startBody = methodBody(
+        appModel,
+        'Future<void> startDownloadCenter()',
+      );
+      expect(
+        startBody.contains('Legacy'),
+        isFalse,
+        reason: '下载中心启动路径不再导入旧计划（宿主步骤已在开库后做完）',
+      );
+      expect(
+        methodBody(
+          appModel,
+          'Future<Set<String>> _loadEmbeddedTorrentKeepIds(',
+        ).contains('pendingLegacyPlanTorrentIds('),
+        isTrue,
+        reason:
+            '宿主步骤没提交前（导入失败、下次重做），plans/ 里的旧计划仍拥有它们的种子；'
+            '漏算 = 内置引擎恢复时把这些 .resume 剪掉',
       );
     });
 

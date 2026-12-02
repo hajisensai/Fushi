@@ -3688,8 +3688,8 @@ class _HomePageState extends BasePageState<HomePage>
   ///
   /// 在库判据与播放入口必须共用它。此前是两套真相源：日历徽章读
   /// `media_collections.anilistId`，详情页的 isInLibrary / 播放读
-  /// `video_metadata_works` + provider identities。而番剧下载的自动入库
-  /// （[AnimeDownloadImporter]）只写前者、从不写 metadata work —— 于是用户下好的番
+  /// `video_metadata_works` + provider identities。而早年番剧下载的自动入库（已删的
+  /// 旧 JSON 计划系统）只写前者、从不写 metadata work —— 于是用户下好的番
   /// 在日历上标着「在库」，点进去却没有播放按钮，从日历完全打不开自己下好的番。
   ///
   /// 回落只按 anilistId 走：那正是番剧下载入库唯一写入的身份列，也是日历徽章用的同

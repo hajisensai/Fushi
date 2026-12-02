@@ -248,20 +248,17 @@ void main() {
     return AppPaths.areaDirectory(AppStorageArea.animeDownloads);
   }
 
-  group('下载中心启动（startAnimeDownloadService，生产代码全程）', () {
-    test('重试开库后下一代重建番剧下载 / 订阅服务与流水线运行时，旧的随上一代停', () async {
+  group('下载中心启动（startDownloadCenter，生产代码全程）', () {
+    test('重试开库后下一代重新登记内置引擎维护节拍与流水线运行时，旧的随上一代停', () async {
       await downloadsDirectory();
       final _PipelineAppModel model = await opened();
       // 直接调（不经吞错的入口）：启动里任何一步抛错都让用例红在原地。
-      await model.startAnimeDownloadService();
-      final Object oldDownloads = model.animeDownloadService!;
-      final Object oldSubscriptions = model.animeDownloadSubscriptionService!;
+      await model.startDownloadCenter();
       final Object oldPipeline = model.videoDownloadPipelineService!;
       expect(
         ownedBySession(model),
         containsAll(<String>[
-          'animeDownloadService',
-          'animeDownloadSubscriptionService',
+          'embeddedTorrentMaintenance',
           'videoDownloadPipelineLaunch',
           _runtimeLabel,
         ]),
@@ -270,19 +267,15 @@ void main() {
       await model.retryInitialise();
 
       expect(model.reopened.first.closeCalls, 1);
-      expect(model.animeDownloadService, isNull);
-      expect(model.animeDownloadSubscriptionService, isNull);
+      expect(
+        ownedBySession(model),
+        isNot(contains('embeddedTorrentMaintenance')),
+      );
       expect(model.videoDownloadPipelineService, isNull);
 
-      await model.ensureAnimeDownloadServiceRunning();
+      await model.ensureDownloadCenterRunning();
 
-      expect(model.animeDownloadService, isNotNull);
-      expect(identical(model.animeDownloadService, oldDownloads), isFalse);
-      expect(
-        identical(model.animeDownloadSubscriptionService, oldSubscriptions),
-        isFalse,
-      );
-      expect(model.animeDownloadSubscriptionService, isNotNull);
+      expect(ownedBySession(model), contains('embeddedTorrentMaintenance'));
       expect(model.videoDownloadPipelineService, isNotNull);
       expect(
         identical(model.videoDownloadPipelineService, oldPipeline),
@@ -311,7 +304,7 @@ void main() {
       final _Gate gate = _Gate();
       model.installationIdGate = gate;
 
-      final Future<void> stale = model.ensureAnimeDownloadServiceRunning();
+      final Future<void> stale = model.ensureDownloadCenterRunning();
       await gate.reached;
       expect(model.installationIdAsks, 1, reason: '启动正卡在迁移旧任务之前');
 
@@ -329,12 +322,14 @@ void main() {
       expect(legacy.existsSync(), isTrue, reason: '旧任务迁移没有在下一代打开之后再跑');
       expect(await next.watchVideoDownloadJobs().first, isEmpty);
       expect(model.installationIdAsks, 1);
-      expect(model.animeDownloadService, isNull);
       expect(model.videoDownloadPipelineService, isNull);
-      expect(ownedBySession(model), isNot(contains('animeDownloadService')));
+      expect(
+        ownedBySession(model),
+        isNot(contains('embeddedTorrentMaintenance')),
+      );
 
       // 对照：下一代自己的启动照常做迁移（坏文件进隔离、库里留报告行）。
-      await model.startAnimeDownloadService();
+      await model.startDownloadCenter();
       expect(legacy.existsSync(), isFalse);
       expect(await next.watchVideoDownloadJobs().first, hasLength(1));
 
@@ -400,9 +395,9 @@ void main() {
         (void _) => downloadCenterReleased.complete(),
         label: 'test.beforeDownloadCenter',
       );
-      await model.startAnimeDownloadService();
+      await model.startDownloadCenter();
       expect(
-        model.animeDownloadKeepIdsForTesting,
+        model.embeddedTorrentKeepIdsForTesting,
         isNot(contains(hash)),
         reason: '启动时算的保留集合里还没有这个任务',
       );
@@ -463,7 +458,7 @@ void main() {
       expect(saves.single.keepIds, contains(hash), reason: '保留集合读自这一代的库');
       expect(saves.single.connectionCloses, 0, reason: '落盘先于关连接');
       expect(
-        model.animeDownloadKeepIdsForTesting,
+        model.embeddedTorrentKeepIdsForTesting,
         contains(hash),
         reason: '紧接着的数据根迁移 / 退出落盘按这份集合剪枝：必须是刷新过的',
       );
@@ -478,7 +473,7 @@ void main() {
         embeddedJob(),
       );
 
-      expect(model.animeDownloadKeepIdsForTesting, isNull);
+      expect(model.embeddedTorrentKeepIdsForTesting, isNull);
       await model.closeDatabase();
     });
   });

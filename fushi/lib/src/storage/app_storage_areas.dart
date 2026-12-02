@@ -107,8 +107,9 @@ enum AppStorageArea implements StorageArea {
     lifecycle: StorageLifecycle.libraryContent,
   ),
 
-  /// 动画下载 `<documents>/anime_downloads`（`AppModel.startAnimeDownloadService`）：
-  /// 下载计划与租约直接放在里面；内置引擎的默认落盘根 `content/` 与续传目录 `resume/`
+  /// 动画下载 `<documents>/anime_downloads`（`AppModel.startDownloadCenter`）：
+  /// 对端种子租约直接放在里面（旧版的 `plans/` / `subscriptions/` 由宿主步骤
+  /// `n1/legacy_plans_final` 最后导入一次）；内置引擎的默认落盘根 `content/` 与续传目录 `resume/`
   /// 是它里面的两个子目录，两个宿主都有，声明在引擎的
   /// [HostSubsystemArea.downloadSaveRoot] / [HostSubsystemArea.torrentFastResume]。
   animeDownloads(

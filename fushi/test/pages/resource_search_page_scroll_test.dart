@@ -3,7 +3,6 @@
 // 契约：窄屏（< 600）结果列表与头部同属一个滚动视图（结果视口吃满头部以下的屏幕），
 // 上滑时头部随结果滚走；宽屏头部固定在滚动区外只滚结果。资源搜索页的页头大字与其它
 // 二级页一样随结果滚动收缩，把屏幕继续让给结果（不再截住滚动通知钉死页名）。
-import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -12,7 +11,6 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/media/torrent/anime_download_plan.dart';
 import 'package:fushi/src/media/video/anilist_client.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/pages/implementations/anime_download_dialog.dart';
@@ -162,8 +160,7 @@ Future<void> _pumpAnimeTorrentStage(WidgetTester tester) async {
         child: MaterialApp(
           home: Scaffold(
             body: AnimeDownloadDialog(
-              embedded: true,
-              showTasks: false,
+              sheet: true,
               initialMedia: const AniListMedia(id: 42, romaji: 'Ikoku Nikki'),
             ),
           ),
@@ -383,9 +380,15 @@ void main() {
       findsNothing,
       reason: '种子行应直接挂在选种段的滚动视图里',
     );
+    // 阶段区域 = 弹层外壳（标题 / 取消）之间分给选种段的那块 Expanded。
+    final double stageHeight = tester
+        .getSize(
+          find.byKey(const ValueKey<String>('anime-download-stage:torrents')),
+        )
+        .height;
     expect(
       _viewportHeightOf(tester, firstRow),
-      greaterThan(_phone.height * 0.8),
+      greaterThan(stageHeight * 0.95),
       reason: '种子列表视口应吃满整个阶段区域',
     );
     // 合集 / 单集筛选仍在头部。
@@ -465,7 +468,6 @@ class _FakeAppModel extends AppModel {
   ];
 
   final Future<http.Response> Function(http.Request request) _httpHandler;
-  final _MemPlanStore store = _MemPlanStore();
 
   @override
   String get jimakuApiKey => 'key';
@@ -483,24 +485,6 @@ class _FakeAppModel extends AppModel {
   bool get p2pDownloadNoticeDismissed => true;
 
   @override
-  AnimeDownloadPlanStore? get animeDownloadPlanStore => store;
-
-  @override
   Future<http.Client> createDownloadHttpClient() async =>
       MockClient(_httpHandler);
-}
-
-/// 纯内存计划存储（widget 测试不碰真实文件）。
-class _MemPlanStore extends AnimeDownloadPlanStore {
-  _MemPlanStore() : super(baseDir: Directory('unused-mem-store'));
-
-  @override
-  Future<List<AnimeDownloadPlan>> loadAll() async =>
-      const <AnimeDownloadPlan>[];
-
-  @override
-  Future<bool> save(AnimeDownloadPlan plan) async => true;
-
-  @override
-  Future<void> delete(String id) async {}
 }

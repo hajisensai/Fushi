@@ -24,7 +24,7 @@ import 'package:fushi_engine/media/torrent/torrent_backend.dart';
 import 'package:fushi_engine/media/torrent/torrent_task_display.dart';
 import 'package:fushi/src/media/video/download/video_download_error_presentation.dart';
 import 'package:fushi_engine/media/video/download/video_download_pipeline_service.dart'
-    show downloadOnlyKindOfOrganizationPolicy;
+    show downloadOnlyKindOfOrganizationPolicy, videoDownloadJobCanRelocate;
 import 'package:fushi/src/utils/misc/reveal_in_file_manager.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/i18n/strings.g.dart';
@@ -393,6 +393,7 @@ class VideoDownloadJobsPanel extends StatefulWidget {
     this.onResumeSeeding,
     this.onOpenDetails,
     this.onPairAudiobook,
+    this.onRelocate,
     this.onSetPriority,
     this.locationLoader,
     this.onDelete,
@@ -421,6 +422,7 @@ class VideoDownloadJobsPanel extends StatefulWidget {
     VideoDownloadJobsBatchAction? onResumeSeeding,
     VideoDownloadJobAction? onOpenDetails,
     VideoDownloadJobAction? onPairAudiobook,
+    VideoDownloadJobAction? onRelocate,
     VideoDownloadJobPriorityAction? onSetPriority,
     VideoDownloadJobLocationLoader? locationLoader,
     VideoDownloadJobDeleteAction? onDelete,
@@ -447,6 +449,7 @@ class VideoDownloadJobsPanel extends StatefulWidget {
     onResumeSeeding: onResumeSeeding,
     onOpenDetails: onOpenDetails,
     onPairAudiobook: onPairAudiobook,
+    onRelocate: onRelocate,
     onSetPriority: onSetPriority,
     locationLoader: locationLoader,
     onDelete: onDelete,
@@ -503,6 +506,10 @@ class VideoDownloadJobsPanel extends StatefulWidget {
   /// 有声书任务下完只有孤立音频时的补救入口（见
   /// [videoDownloadJobNeedsAudiobookPairing]）。传 null 表示宿主没接这个能力。
   final VideoDownloadJobAction? onPairAudiobook;
+
+  /// 改名 / 移动下好的内容（引擎侧改，做种不断；见
+  /// [videoDownloadJobCanRelocate]）。传 null 表示宿主没接这个能力。
+  final VideoDownloadJobAction? onRelocate;
   final VideoDownloadJobPriorityAction? onSetPriority;
   final VideoDownloadJobLocationLoader? locationLoader;
   final VideoDownloadJobDeleteAction? onDelete;
@@ -961,6 +968,10 @@ class _VideoDownloadJobsPanelState extends State<VideoDownloadJobsPanel> {
                     !videoDownloadJobNeedsAudiobookPairing(job)
                 ? null
                 : () => _runAction(job, widget.onPairAudiobook!),
+            onRelocate:
+                widget.onRelocate == null || !videoDownloadJobCanRelocate(job)
+                ? null
+                : () => _runAction(job, widget.onRelocate!),
             onSetPriority: widget.onSetPriority == null
                 ? null
                 : (int priority) => _runAction(
@@ -1219,6 +1230,7 @@ class _VideoDownloadJobCard extends StatelessWidget {
     required this.onCancel,
     required this.onOpenDetails,
     required this.onPairAudiobook,
+    required this.onRelocate,
     required this.onSetPriority,
     required this.onOpenLocation,
     required this.onDelete,
@@ -1243,6 +1255,9 @@ class _VideoDownloadJobCard extends StatelessWidget {
 
   /// 非 null 时该任务下完只有孤立音频，露出「补对齐文件」入口。
   final VoidCallback? onPairAudiobook;
+
+  /// 非 null 时该任务可改名 / 移动（[videoDownloadJobCanRelocate]）。
+  final VoidCallback? onRelocate;
 
   /// 传 null 表示宿主没接这个能力（例如只读的历史面板）。
   final void Function(int priority)? onSetPriority;
@@ -1459,6 +1474,7 @@ class _VideoDownloadJobCard extends StatelessWidget {
             onResume != null ||
             onCancel != null ||
             onPairAudiobook != null ||
+            onRelocate != null ||
             onOpenDetails != null ||
             onOpenLocation != null ||
             onSetPriority != null ||
@@ -1478,6 +1494,15 @@ class _VideoDownloadJobCard extends StatelessWidget {
                     onPressed: busy ? null : onPairAudiobook,
                     icon: const FushiIcon(Icons.library_add_outlined, size: 18),
                     label: Text(t.download_task_audiobook_pair),
+                  ),
+                if (onRelocate != null)
+                  FushiOutlinedButton.icon(
+                    key: ValueKey<String>(
+                      'video-download-job-relocate-${job.jobId}',
+                    ),
+                    onPressed: busy ? null : onRelocate,
+                    icon: const FushiIcon(FushiIcons.moveFile, size: 18),
+                    label: Text(t.download_task_relocate),
                   ),
                 if (onOpenDetails != null)
                   FushiOutlinedButton.icon(
@@ -1758,6 +1783,15 @@ class _VideoDownloadJobCard extends StatelessWidget {
                 icon: FushiIcons.info,
                 onTap: busy ? null : onOpenDetails,
               ),
+            if (onRelocate != null)
+              FushiIconButton(
+                key: ValueKey<String>(
+                  'video-download-job-relocate-${job.jobId}',
+                ),
+                tooltip: t.download_task_relocate,
+                icon: FushiIcons.moveFile,
+                onTap: busy ? null : onRelocate,
+              ),
             if (onOpenLocation != null)
               FushiIconButton(
                 key: ValueKey<String>(
@@ -1945,6 +1979,13 @@ class _VideoDownloadJobCard extends StatelessWidget {
           icon: FushiIcons.libraryAdd,
           label: t.download_task_audiobook_pair,
           onSelected: onPairAudiobook!,
+        ),
+      if (onRelocate != null)
+        DownloadTaskMenuAction(
+          id: 'relocate',
+          icon: FushiIcons.moveFile,
+          label: t.download_task_relocate,
+          onSelected: onRelocate!,
         ),
       if (onDelete != null)
         DownloadTaskMenuAction(

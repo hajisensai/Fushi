@@ -310,7 +310,10 @@ Future<void> _serveWorker(_WorkerBoot boot, ReceivePort requests) async {
 }
 
 /// 工作 isolate 里命令抛出的错误（原错误只剩文本——异常对象不一定可发送）。
-class EmbeddedTorrentWorkerError extends Error {
+///
+/// 运行期失败（远端命令失败），所以是 [Exception]：调用方的 `on Exception` 接得住，
+/// 不必为它单开分支。
+final class EmbeddedTorrentWorkerError implements Exception {
   EmbeddedTorrentWorkerError(this.message, this.remoteStack);
 
   final String message;
@@ -320,8 +323,9 @@ class EmbeddedTorrentWorkerError extends Error {
   String toString() => 'EmbeddedTorrentWorkerError: $message';
 }
 
-/// 工作 isolate 已经退出（关闭后再调用 / isolate 意外死亡）。
-class EmbeddedTorrentWorkerClosed extends Error {
+/// 工作 isolate 已经退出（关闭后再调用 / isolate 意外死亡）。运行期失败，是
+/// [Exception]（同 [EmbeddedTorrentWorkerError]）。
+final class EmbeddedTorrentWorkerClosed implements Exception {
   @override
   String toString() => 'EmbeddedTorrentWorkerClosed';
 }

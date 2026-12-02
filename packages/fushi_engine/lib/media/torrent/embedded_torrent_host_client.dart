@@ -324,16 +324,42 @@ class EmbeddedTorrentBackendProxy
     R fallback,
     EmbeddedTorrentCommand<R> Function(int viewId) build,
   ) async {
-    if (_closed) return fallback;
+    try {
+      return await _onViewOrThrow<R>(operation, build);
+    } on TorrentBackendUnreachable {
+      return fallback;
+    }
+  }
+
+  /// 在视图上执行一条命令；宿主不可用 / 已关 / 命令抛错时抛
+  /// [TorrentBackendUnreachable]（命令抛错先记日志）。[listTorrents] 用它：列不出来
+  /// 不能折叠成空列表（[TorrentBackend.listTorrents] 的契约）。
+  Future<R> _onViewOrThrow<R>(
+    String operation,
+    EmbeddedTorrentCommand<R> Function(int viewId) build,
+  ) async {
+    if (_closed) {
+      throw const TorrentBackendUnreachable(
+        'the embedded torrent backend view is closed',
+      );
+    }
     try {
       final (EmbeddedTorrentHostClient, int)? view = await _ensureView();
-      if (view == null) return fallback;
+      if (view == null) {
+        throw const TorrentBackendUnreachable(
+          'the embedded torrent engine is unavailable',
+        );
+      }
       return await view.$1._run(build(view.$2));
     } on EmbeddedTorrentWorkerClosed {
-      return fallback;
+      throw const TorrentBackendUnreachable(
+        'the embedded torrent worker is closed',
+      );
     } on EmbeddedTorrentWorkerError catch (e, s) {
       engineLog.log('EmbeddedTorrentBackendProxy.$operation', e, s);
-      return fallback;
+      throw TorrentBackendUnreachable(
+        'embedded torrent worker failed: ${e.message}',
+      );
     }
   }
 
@@ -443,9 +469,8 @@ class EmbeddedTorrentBackendProxy
 
   @override
   Future<List<TorrentSnapshot>> listTorrents({String? category}) =>
-      _onView<List<TorrentSnapshot>>(
+      _onViewOrThrow<List<TorrentSnapshot>>(
         'listTorrents',
-        const <TorrentSnapshot>[],
         (int v) => _listTorrents(v, category),
       );
 

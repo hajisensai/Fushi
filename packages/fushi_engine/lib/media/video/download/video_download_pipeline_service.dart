@@ -20,6 +20,7 @@ import 'package:fushi_engine/media/media_extensions.dart'
     show isAudioOnlyMediaPath;
 import 'package:fushi_engine/media/metadata/credential_redaction.dart';
 import 'package:fushi_engine/media/torrent/anime_download_config.dart';
+import 'package:fushi_engine/media/torrent/download_relocate_service.dart';
 import 'package:fushi_engine/media/torrent/download_save_root.dart'
     show sourceIncomingCategoryPath;
 import 'package:fushi_engine/media/torrent/magnet_utils.dart';
@@ -183,6 +184,45 @@ bool videoDownloadJobTargetSourceRebindable(VideoDownloadJobRow job) =>
     videoDownloadJobUsesManagedSource(job) &&
     job.lifecycle != VideoDownloadJobLifecycle.completed &&
     kVideoDownloadSourceRebindableStages.contains(job.stage);
+
+/// 这条任务下好的内容能不能在 app 里改名 / 移动（TODO-1961-c+d，经下载引擎改，
+/// 做种不断；库路径同步迁移，见 [VideoDownloadPipelineService.relocateJob]）：
+/// - 已完成：管线不再动它的文件（整理阶段自己会改名 / 搬进来源，中途插手会和它
+///   抢同一批文件）；
+/// - 有后端任务 id：改名 / 移动是引擎侧操作；
+/// - 落进视频库的任务（受管来源 / 旧计划导入）：库侧迁移只认视频表的路径列
+///   （[VideoBookRepository.applyMediaFileMoves]）。按域入库 / 仅下载的任务
+///   （书、漫画、有声书、游戏）原地入库，各自的库表不在那份清单里，搬了就断。
+bool videoDownloadJobCanRelocate(VideoDownloadJobRow job) =>
+    job.lifecycle == VideoDownloadJobLifecycle.completed &&
+    (job.backendTaskId ?? job.torrentHash ?? '').trim().isNotEmpty &&
+    discoveryKindOfOrganizationPolicy(job.organizationPolicy) == null &&
+    downloadOnlyKindOfOrganizationPolicy(job.organizationPolicy) == null;
+
+/// [VideoDownloadPipelineService.relocateJob] 的一次请求。
+sealed class VideoDownloadJobRelocation {
+  const VideoDownloadJobRelocation();
+}
+
+/// 把整个任务的内容移到本机目录 [newLocalSaveRoot]（本机坐标）。
+final class VideoDownloadJobMove extends VideoDownloadJobRelocation {
+  const VideoDownloadJobMove(this.newLocalSaveRoot);
+
+  final String newLocalSaveRoot;
+}
+
+/// 把种子内下标 [fileIndex] 的文件改名为 [newRelativePath]（种子内相对路径，`/`
+/// 分隔）。当前的种子内路径由 [VideoDownloadPipelineService.relocateJob] 向后端
+/// 现取，调用方不传（传了也可能已过时）。
+final class VideoDownloadJobRename extends VideoDownloadJobRelocation {
+  const VideoDownloadJobRename({
+    required this.fileIndex,
+    required this.newRelativePath,
+  });
+
+  final int fileIndex;
+  final String newRelativePath;
+}
 
 /// 受管视频来源此刻是否可用：存在、视频、本地、根目录可访问。与整理阶段的
 /// 校验同一判据，只是不抛异常。
@@ -2042,6 +2082,84 @@ class VideoDownloadPipelineService {
       }
     }
     return null;
+  }
+
+  /// 改名 / 移动这条任务下好的内容（TODO-1961-c+d）：引擎侧改（做种不断），成了
+  /// 再把库与任务表的路径一并迁过去（[VideoBookRepository.applyDownloadRelocation]，
+  /// 一个事务）。引擎失败则库不动；两步的成对纪律见 [DownloadRelocateService]。
+  ///
+  /// 只认任务**自己绑定的**后端（[backendResolver] + 身份校验），不拿当前全局后端
+  /// 顶替——那可能是另一台下载器。可用性判据 [videoDownloadJobCanRelocate]，不满足
+  /// 抛 [VideoDownloadPipelineActionRequired]。
+  Future<RelocateOutcome> relocateJob(
+    String jobId,
+    VideoDownloadJobRelocation request,
+  ) async {
+    final VideoDownloadJobRow? job = await database.getVideoDownloadJob(jobId);
+    if (job == null) {
+      throw const VideoDownloadPipelineActionRequired(
+        'The selected download job no longer exists',
+      );
+    }
+    if (!videoDownloadJobCanRelocate(job)) {
+      throw const VideoDownloadPipelineActionRequired(
+        'Only completed video download jobs can be renamed or moved',
+      );
+    }
+    final String torrentId = (job.backendTaskId ?? job.torrentHash ?? '')
+        .trim();
+    final VideoDownloadBackendBinding? binding = await backendResolver(job);
+    _validateBackendBinding(job, binding);
+    final TorrentBackend backend = binding!.backend;
+    final TorrentSnapshot? snapshot = await _findBackendTorrent(
+      backend,
+      torrentId,
+    );
+    final String savePath = snapshot?.savePath.trim() ?? '';
+    if (snapshot == null || savePath.isEmpty) {
+      throw const VideoDownloadPipelineActionRequired(
+        'The torrent is no longer in its download backend',
+      );
+    }
+    final DownloadRelocateService service = DownloadRelocateService(
+      backendFactory: () => backend,
+      // 绑定的后端由解析方持有（带缓存），这里只借用，不关。
+      releaseBackend: (TorrentBackend _) {},
+      pathMappings: () async => binding.pathMappings,
+      applyRelocation: VideoBookRepository(database).applyDownloadRelocation,
+    );
+    switch (request) {
+      case VideoDownloadJobMove(:final String newLocalSaveRoot):
+        return service.moveTorrent(
+          infoHash: torrentId,
+          backendSaveRoot: savePath,
+          newLocalSaveRoot: newLocalSaveRoot,
+        );
+      case VideoDownloadJobRename(
+        :final int fileIndex,
+        :final String newRelativePath,
+      ):
+        // 改名要的是文件此刻在种子里的路径：只认后端现报的，不用任务表里的记录
+        // （用户可能刚在别处改过，或任务表还没跟上）。
+        TorrentFileEntry? current;
+        for (final TorrentFileEntry file in await backend.listFiles(
+          torrentId,
+        )) {
+          if (file.index == fileIndex) current = file;
+        }
+        if (current == null) {
+          throw VideoDownloadPipelineActionRequired(
+            'The torrent has no file #$fileIndex',
+          );
+        }
+        return service.renameFile(
+          infoHash: torrentId,
+          fileIndex: fileIndex,
+          currentRelativePath: current.name,
+          newRelativePath: newRelativePath,
+          backendSaveRoot: savePath,
+        );
+    }
   }
 
   /// Loads details for a durable job. Live data is preferred when the exact
@@ -4664,6 +4782,10 @@ class VideoDownloadPipelineService {
   /// This mirrors the pre-v78 workflow: a video that already has any sidecar
   /// is left untouched, because that sidecar may have been placed or edited by
   /// the user outside Fushi.
+  ///
+  /// 暂存件是字幕原稿：旧版在视频真正下完那一轮才对轴（计划的
+  /// `subtitleAlignPending`），所以这里与管线自己下的字幕同一条规则——装了对齐器
+  /// 就按视频对轴再落盘（[_sidecarBytes]）。
   Future<void> _installLegacyStagedSubtitles(VideoDownloadJobRow job) async {
     final VideoDownloadSubtitlePolicy policy =
         VideoDownloadSubtitlePolicy.values.asNameMap()[job.subtitlePolicy] ??
@@ -4727,7 +4849,7 @@ class VideoDownloadPipelineService {
       final String videoPath = video.finalAbsolutePath!;
       final String? existingSidecar = await _firstSidecarPath(videoPath);
       if (existingSidecar != null) {
-        final bool sameContent = await _filesHaveSameContent(
+        final bool sameContent = await _isSidecarOfStaged(
           staged,
           File(existingSidecar),
         );
@@ -4780,7 +4902,14 @@ class VideoDownloadPipelineService {
       final File temp = File(tempPath);
       if (await temp.exists()) await temp.delete();
       await target.parent.create(recursive: true);
-      await staged.copy(temp.path);
+      await temp.writeAsBytes(
+        await _sidecarBytes(
+          await staged.readAsBytes(),
+          videoPath: videoPath,
+          initialTarget: targetPath,
+        ),
+        flush: true,
+      );
       _ensureLeaseHeld();
       if (await target.exists()) {
         await temp.delete();
@@ -4870,6 +4999,21 @@ class VideoDownloadPipelineService {
       names,
     );
     return sidecars.isEmpty ? null : p.join(directory.path, sidecars.first);
+  }
+
+  /// [existing] 是不是由暂存件 [staged] 落成的 sidecar：内容相同，或它是对过轴的
+  /// 那份（经对齐备份能反查到的原稿就是 [staged]）。续跑时上一轮已落盘的产物据此
+  /// 认领，不被当成用户自己放的字幕。与 [_sidecarBytes] 同一判据：没装对齐器就只认
+  /// 内容相同。
+  Future<bool> _isSidecarOfStaged(File staged, File existing) async {
+    if (await _filesHaveSameContent(staged, existing)) return true;
+    if (subtitleAligner == null) return false;
+    if (!await staged.exists() || !await existing.exists()) return false;
+    final Uint8List? original = await findSubtitleAlignmentOriginal(
+      await existing.readAsBytes(),
+    );
+    return original != null &&
+        sha256.convert(original) == sha256.convert(await staged.readAsBytes());
   }
 
   static Future<bool> _filesHaveSameContent(File left, File right) async {

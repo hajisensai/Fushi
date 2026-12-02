@@ -1,4 +1,3 @@
-import 'commands/anime_commands.dart';
 import 'commands/book_metadata_commands.dart';
 import 'commands/data_commands.dart';
 import 'commands/disc_commands.dart';
@@ -39,5 +38,4 @@ const List<CtlCommandGroup> kCtlCommandGroups = <CtlCommandGroup>[
   ...webCommandGroups,
   ...feedbackCommandGroups,
   ...leaderboardCommandGroups,
-  ...animeCommandGroups,
 ];

@@ -97,7 +97,7 @@ class _DownloadBackendSetupDialogState
       return;
     }
     _serviceStarting = true;
-    appModel.ensureAnimeDownloadServiceRunning().whenComplete(() {
+    appModel.ensureDownloadCenterRunning().whenComplete(() {
       if (mounted) setState(() => _serviceStarting = false);
     });
   }

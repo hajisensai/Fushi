@@ -70,7 +70,6 @@ import 'package:fushi/src/mining/window_capture_channel.dart';
 import 'package:fushi/src/media/discovery/media_discovery_service.dart';
 import 'package:fushi/src/media/discovery/media_discovery_source.dart';
 import 'package:fushi/src/models/app_model.dart';
-import 'package:fushi/src/media/torrent/anime_download_plan.dart';
 import 'package:fushi/src/pages/implementations/download_actions.dart';
 import 'package:fushi_engine/media/torrent/anime_download_config.dart';
 import 'package:fushi_engine/media/torrent/torrent_backend.dart';
@@ -830,8 +829,8 @@ void main() {
                 context: tester.element(find.byType(Navigator).first),
                 appModel: tModel,
                 magnet: tPayload.magnetUri,
-                contentKind: AnimeDownloadPlan.kindGame,
                 discoveryKind: DiscoveryMediaKind.game,
+                title: tItem.title,
               );
               out('#$seq dlt outcome=${tOutcome.name} title=${tItem.title}');
             case 'tstat':

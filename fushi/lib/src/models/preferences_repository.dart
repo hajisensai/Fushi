@@ -59,6 +59,8 @@ import 'package:fushi/src/utils/adaptive/nav_bar_style.dart';
 import 'package:fushi/src/ai/ai_saved_prompts.dart';
 import 'package:fushi/src/dictionary/dict_style_rules.dart';
 import 'package:fushi/src/floating_ball/floating_ball_config.dart';
+import 'package:fushi/src/media/video/download/video_download_target_source.dart'
+    show kVideoDownloadTargetSourceIdPrefKey;
 import 'package:fushi/src/media/music/music_resume.dart';
 import 'package:fushi/src/media/audiobook/audiobook_jump_threshold.dart';
 import 'package:fushi/src/media/listening_reminder.dart'
@@ -2751,12 +2753,12 @@ class PreferencesRepository extends ChangeNotifier
   /// qBittorrent WebUI 连接配置（地址/账密/分类，JSON；见 [QbConnectionConfig]）。
   /// 番剧下载走外部 qb 实例，本配置为空视为功能未启用。
   QbConnectionConfig? get qbConnectionConfig => decodeQbConnectionConfig(
-    getPref('qb_connection_config', defaultValue: '') as String,
+    getPref(kQbConnectionConfigPrefKey, defaultValue: '') as String,
   );
 
   Future<void> setQbConnectionConfig(QbConnectionConfig? config) async {
     await setPref(
-      'qb_connection_config',
+      kQbConnectionConfigPrefKey,
       config == null ? '' : encodeQbConnectionConfig(config),
     );
     notifyListeners();
@@ -3098,12 +3100,12 @@ class PreferencesRepository extends ChangeNotifier
   /// 新任务默认使用的本机受管视频来源；0 表示尚未选择。
   int? get videoDownloadTargetSourceId {
     final int value =
-        getPref('video_download_target_source_id', defaultValue: 0) as int;
+        getPref(kVideoDownloadTargetSourceIdPrefKey, defaultValue: 0) as int;
     return value > 0 ? value : null;
   }
 
   Future<void> setVideoDownloadTargetSourceId(int? sourceId) async {
-    await setPref('video_download_target_source_id', sourceId ?? 0);
+    await setPref(kVideoDownloadTargetSourceIdPrefKey, sourceId ?? 0);
     notifyListeners();
   }
 
@@ -3111,11 +3113,11 @@ class PreferencesRepository extends ChangeNotifier
   /// 判断是否仍由同一个内置实例管理，不能被另一台机器的引擎隐式接管。
   Future<String> ensureVideoDownloadEmbeddedInstallationId() async {
     final String existing =
-        getPref('video_download_embedded_installation_id', defaultValue: '')
+        getPref(kVideoDownloadEmbeddedInstallationIdPrefKey, defaultValue: '')
             as String;
     if (existing.trim().isNotEmpty) return existing.trim();
     final String created = generateVideoDownloadInstallationId();
-    await setPref('video_download_embedded_installation_id', created);
+    await setPref(kVideoDownloadEmbeddedInstallationIdPrefKey, created);
     return created;
   }
 

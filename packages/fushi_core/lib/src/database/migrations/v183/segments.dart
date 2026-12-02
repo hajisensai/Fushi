@@ -109,7 +109,7 @@ enum V183HostStepId {
     'n1/legacy_plans_final',
     HostStepSide.app,
     owner: 'N1',
-    implemented: false,
+    implemented: true,
   );
 
   const V183HostStepId(

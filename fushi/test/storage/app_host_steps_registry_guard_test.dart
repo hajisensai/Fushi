@@ -1,28 +1,45 @@
+import 'dart:io';
+
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/media/torrent/video_download_legacy_importer.dart';
 import 'package:fushi/src/storage/app_host_steps.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/foundation/host_steps.dart';
 
-/// 守卫：app 的宿主步骤清单 [kAppHostSteps] 与 [V183HostStepId] 的登记一致。
+/// 守卫：app 的宿主步骤清单 [appHostSteps] 与 [V183HostStepId] 的登记一致。
 ///
 /// 升级门只看 `V183HostStepId.implemented`；登记改成 true 而清单里还是
 /// [PendingHostStep] 时升级门会放行、库升上 183，宿主步骤却在每次启动时失败。测试开库
 /// 默认放行未实现段、跳过 [HostStepRunner] 的运行期核对，所以这条一致性必须在这里静态查。
+///
+/// 清单要运行期参数（下载数据根、后端解析等），这里用占位参数构造——占位值只进步骤的
+/// 字段、构造期不会被调用，清单的形状（哪一位是哪种实现）与生产完全相同。
 void main() {
-  test('kAppHostSteps 恰好覆盖 app 段、顺序一致，实现位与登记一致', () {
+  test('appHostSteps 恰好覆盖 app 段、顺序一致，实现位与登记一致', () {
+    final List<HostStep> steps = appHostSteps(
+      animeDownloadsDirectory: Directory('unused'),
+      resolveLegacyDownloadBackend: () =>
+          throw StateError('guard: backend resolver must not run'),
+      resolveLegacySubscriptionTargetSourceId: (FushiDatabase _) =>
+          throw StateError('guard: target resolver must not run'),
+    );
     expect(
-      kAppHostSteps.map((HostStep s) => s.id).toList(),
+      steps.map((HostStep s) => s.id).toList(),
       V183HostStepId.on(HostStepSide.app),
     );
-    for (final HostStep step in kAppHostSteps) {
+    for (final HostStep step in steps) {
       expect(
         step is PendingHostStep,
         !step.id.implemented,
         reason: '${step.id.id}: 清单实现位与 V183HostStepId.implemented 不一致',
       );
     }
+    final HostStep n1 = steps.singleWhere(
+      (HostStep s) => s.id == V183HostStepId.n1LegacyPlansFinal,
+    );
+    expect(n1, isA<VideoDownloadLegacyImportStep>());
     expect(
-      () => checkHostStepsMatchRegistry(HostStepSide.app, kAppHostSteps),
+      () => checkHostStepsMatchRegistry(HostStepSide.app, steps),
       returnsNormally,
     );
   });

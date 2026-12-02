@@ -77,8 +77,6 @@ import 'package:fushi/src/media/video/cover_ui/video_specs_badges.dart';
 import 'package:fushi/src/media/video/cover_ui/disc_format_badge.dart';
 import 'package:fushi/src/media/video/video_specs_service.dart';
 import 'package:fushi/src/media/video/video_specs_providers.dart';
-import 'package:fushi/src/media/torrent/anime_download_subscription.dart'
-    show AnimeDownloadSubscription, AnimeDownloadSubscriptionStore;
 import 'package:fushi/src/media/video/video_continue_watching.dart';
 import 'package:fushi/src/media/video/video_home_layout.dart';
 import 'package:fushi/src/media/video/video_library_memo.dart';
@@ -1053,9 +1051,8 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
   final ScrollController _recentRowController = ScrollController();
   final ScrollController _subscriptionRowController = ScrollController();
 
-  /// 「已更新未看」行的订阅表变更流；旧 JSON 订阅 store 走 [revision] 通知。
+  /// 「已更新未看」行的订阅表变更流。
   StreamSubscription<void>? _downloadSubscriptionsSub;
-  AnimeDownloadSubscriptionStore? _legacySubscriptionStore;
 
   @override
   void initState() {
@@ -1114,8 +1111,6 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
     _downloadSubscriptionsSub = appModelNoUpdate.database
         .watchVideoDownloadSubscriptionsChanged()
         .listen(_onCollectionTablesChanged);
-    _legacySubscriptionStore = appModelNoUpdate.animeDownloadSubscriptionStore
-      ?..revision.addListener(_onLegacySubscriptionStoreChanged);
     widget.libraryRefreshSignal?.addListener(_onLibraryRefreshRequested);
     widget.pendingScrapeChangedSignal?.addListener(_onPendingScrapeChanged);
     // BUG-1182：「显示远端条目」开关落在 prefsRepo（独立 ChangeNotifier），不经
@@ -1367,9 +1362,6 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
     _remotePositionsReloadDebounce?.cancel();
     _collectionTablesSub?.cancel();
     _downloadSubscriptionsSub?.cancel();
-    _legacySubscriptionStore?.revision.removeListener(
-      _onLegacySubscriptionStoreChanged,
-    );
     _collectionsReloadDebounce?.cancel();
     _scrapePresentationSub?.cancel();
     _scrapePresentationReloadDebounce?.cancel();
@@ -1476,8 +1468,6 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
       if (mounted) _loadLibraryMapsKeepingInFlight();
     });
   }
-
-  void _onLegacySubscriptionStoreChanged() => _onCollectionTablesChanged(null);
 
   /// 刮削批次进行中，展示层表变化的整页重载最小间隔。
   ///
@@ -2076,17 +2066,11 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
     final List<VideoDownloadJobRow> jobs = subscriptions.isEmpty
         ? const <VideoDownloadJobRow>[]
         : await db.getVideoDownloadJobs();
-    final List<AnimeDownloadSubscription> legacy =
-        await appModel.animeDownloadSubscriptionStore?.loadAll() ??
-        const <AnimeDownloadSubscription>[];
     return subscribedVideoCollectionIds(
       subscriptions: subscriptions,
       itemsBySubscription: itemsBySubscription,
       jobs: jobs,
       collectionIdByProviderIdentity: collectionIdByProviderIdentity,
-      legacyAnilistIds: <int>[
-        for (final AnimeDownloadSubscription s in legacy) s.anilistId,
-      ],
       collections: collections,
     );
   }

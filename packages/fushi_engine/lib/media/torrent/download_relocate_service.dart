@@ -22,16 +22,24 @@ import 'package:fushi_engine/media/video/video_path_migration.dart';
 /// 位置真实存在于本机时按同机处理）。映射不到就在动引擎**之前**拒绝——既不把
 /// 本机路径发给远端，也不拿远端路径去改本机库。
 class DownloadRelocateService {
+  /// [releaseBackend] 在每次操作结束时交还 [backendFactory] 给的后端：默认关掉
+  /// （现开现关的连接）；借用别人持有的后端（下载管线按任务绑定、带缓存的那一个）
+  /// 时传一个不关的。
   const DownloadRelocateService({
     required TorrentBackend Function() backendFactory,
     required Future<List<VideoDownloadPathMapping>> Function() pathMappings,
     required Future<int> Function(DownloadRelocation relocation)
     applyRelocation,
+    void Function(TorrentBackend backend) releaseBackend = _closeBackend,
   }) : _backendFactory = backendFactory,
        _pathMappings = pathMappings,
-       _applyRelocation = applyRelocation;
+       _applyRelocation = applyRelocation,
+       _releaseBackend = releaseBackend;
+
+  static void _closeBackend(TorrentBackend backend) => backend.close();
 
   final TorrentBackend Function() _backendFactory;
+  final void Function(TorrentBackend backend) _releaseBackend;
   final Future<List<VideoDownloadPathMapping>> Function() _pathMappings;
   final Future<int> Function(DownloadRelocation relocation) _applyRelocation;
 
@@ -185,8 +193,8 @@ class DownloadRelocateService {
     );
   }
 
-  /// 共用骨架：引擎先动，成了再迁库。后端连接每次现开现关（与
-  /// `AnimeDownloadService` 每 tick 建后端的姿态一致）。
+  /// 共用骨架：引擎先动，成了再迁库。后端每次操作取一次、用完交还
+  /// （[_releaseBackend]）。
   Future<RelocateOutcome> _run({
     Future<void> Function(TorrentBackend)? prepare,
     required Future<TorrentStorageResult> Function(TorrentBackend) op,
@@ -208,7 +216,7 @@ class DownloadRelocateService {
     } catch (e) {
       return RelocateOutcome.engineFailed('$e');
     } finally {
-      backend.close();
+      _releaseBackend(backend);
     }
     try {
       final int rows = await _applyRelocation(describe());
