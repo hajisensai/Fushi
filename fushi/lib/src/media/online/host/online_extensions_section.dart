@@ -11,6 +11,7 @@ import 'package:fushi/src/media/online/host/online_host_load_error_notice.dart';
 import 'package:fushi/src/media/online/installed_online_source_row.dart'
     show onlineSourceLanguageLabel;
 import 'package:fushi/src/media/online/host/online_source_host.dart';
+import 'package:fushi/src/utils/components/fushi_animated_size.dart';
 import 'package:fushi/src/utils/components/fushi_inline_notice.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_overlays.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
@@ -578,7 +579,7 @@ class _OnlineExtensionsSectionState<C, I>
   /// 刷新中的波浪进度条：弹簧展开 / 收起，不一帧跳出来把列表顶下去。
   Widget _loadingSlot(bool loading) {
     final FushiSpringSpec spring = context.fushiMotion.spatialDefault;
-    return AnimatedSize(
+    return FushiAnimatedSize(
       duration: spring.duration,
       curve: spring.curve,
       alignment: Alignment.topCenter,
