@@ -5431,30 +5431,32 @@ enum _Throwable {
   unknown,
 }
 
-/// 异常类型归 `Exception` 还是 `Error`：沿类头往上走。类头来自扫描的全部源码与 Dart SDK 的
+/// 异常类型归 `Exception` 还是 `Error`：沿超类型子句往上走。子句来自扫描的全部源码与 Dart SDK 的
 /// `lib/` 源码（`StateError extends Error`、`FileSystemException implements IOException`、
-/// `IOException implements Exception`），不手抄类型名单。同名的类（不同文件各声明一个）任何一个
-/// 归到 `Exception` 就按 `exception` 算（偏严）。
+/// `IOException implements Exception`），按语法树读（[_Parsed.supertypes] / [_supertypeClauses]），
+/// 不手抄类型名单、不拿正则抠类头。同名的类（不同文件各声明一个）任何一个归到 `Exception` 就按
+/// `exception` 算（偏严）。
 final class _ThrowableKinds {
-  _ThrowableKinds(this._headers, this._codes);
+  _ThrowableKinds(this._supers, this._codes);
 
-  /// 全部扫描源码的类头，连同 SDK 的。
+  /// 全部扫描源码的超类型子句，连同 SDK 的。
   factory _ThrowableKinds.of(Map<String, _Parsed> parsed) {
-    final Map<String, List<String>> headers = <String, List<String>>{
-      for (final MapEntry<String, List<String>> e in _sdkHeaders.entries)
+    final Map<String, List<String>> supers = <String, List<String>>{
+      for (final MapEntry<String, List<String>> e in _sdkSupertypes.entries)
         e.key: <String>[...e.value],
     };
     for (final _Parsed f in parsed.values) {
-      for (final _Container c in f.containers) {
-        (headers[c.name] ??= <String>[]).add(c.header);
+      for (final MapEntry<String, List<String>> e in f.supertypes.entries) {
+        (supers[e.key] ??= <String>[]).addAll(e.value);
       }
     }
-    return _ThrowableKinds(headers, <String>[
+    return _ThrowableKinds(supers, <String>[
       for (final _Parsed f in parsed.values) f.code,
     ]);
   }
 
-  final Map<String, List<String>> _headers;
+  /// 类型名 → 它的 `extends` / `with` / `implements` 子句里提到的类型名（同名声明合在一起）。
+  final Map<String, List<String>> _supers;
   final List<String> _codes;
   final Map<String, _Throwable> _memo = <String, _Throwable>{};
   final Map<String, Set<String>> _returns = <String, Set<String>>{};
@@ -5490,43 +5492,44 @@ final class _ThrowableKinds {
       if (t == 'Exception') return _Throwable.exception;
       if (t == 'Error') error = true;
       if (!seen.add(t)) continue;
-      for (final String header in _headers[t] ?? const <String>[]) {
-        for (final RegExpMatch m in _supertypes.allMatches(header)) {
-          for (final RegExpMatch s in _typeName.allMatches(m[1]!)) {
-            queue.add(s[0]!);
-          }
-        }
-      }
+      queue.addAll(_supers[t] ?? const <String>[]);
     }
     return error ? _Throwable.error : _Throwable.unknown;
   }
 
-  /// Dart SDK `lib/` 里每个类的类头（找不到 SDK 时测试直接失败，不静默退化成「认不出」）。
-  static final Map<String, List<String>> _sdkHeaders = _readSdkHeaders();
+  /// Dart SDK `lib/` 里每个类型声明的超类型子句（找不到 SDK 时测试直接失败，不静默退化成「认不出」）。
+  static final Map<String, List<String>> _sdkSupertypes = _readSdkSupertypes();
 
-  static Map<String, List<String>> _readSdkHeaders() {
+  static Map<String, List<String>> _readSdkSupertypes() {
     final Directory? sdk = _dartSdkLib();
     if (sdk == null) {
       throw StateError(
         '找不到 Dart SDK 的 lib/（FLUTTER_ROOT 或测试宿主可执行文件往上找 '
-        'bin/cache/dart-sdk/lib）：异常类型归属要读 SDK 的类头',
+        'bin/cache/dart-sdk/lib）：异常类型归属要读 SDK 的超类型子句',
       );
     }
     final Map<String, List<String>> out = <String, List<String>>{};
     for (final FileSystemEntity e in sdk.listSync(recursive: true)) {
       if (e is! File || !e.path.endsWith('.dart')) continue;
-      final String code = maskCommentsAndStrings(e.readAsStringSync());
-      for (final RegExpMatch m in _sdkClassHeader.allMatches(code)) {
-        (out[m[1]!] ??= <String>[]).add(m[0]!);
+      final CompilationUnit unit = parseString(
+        content: e.readAsStringSync(),
+        throwIfDiagnostics: false,
+      ).unit;
+      for (final CompilationUnitMember d in unit.declarations) {
+        if (_supertypeClauses(d) case (
+          final String name,
+          final List<AstNode> clauses,
+        )) {
+          (out[name] ??= <String>[]).addAll(<String>[
+            for (final AstNode clause in clauses)
+              for (final NamedType t in _nodesOf<NamedType>(clause))
+                t.name.lexeme,
+          ]);
+        }
       }
     }
     return out;
   }
-
-  /// `class X<…> extends Y implements Z {` 到 `{` 之前。
-  static final RegExp _sdkClassHeader = RegExp(
-    r'\bclass\s+([A-Za-z_$][\w$]*)\b[^{;()]*?(?=\{)',
-  );
 
   static Directory? _dartSdkLib() {
     final List<Directory> roots = <Directory>[
