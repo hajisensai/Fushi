@@ -1,0 +1,526 @@
+/// 来源成员表 `source_entries` 的唯一读写口（架构重构第 3 批 E3，设计
+/// `docs/specs/2026-12-01-batch3-single-migration.md` §3.3）。
+///
+/// 一行 = 来源根下一个文件 / 归组单元的成员事实：`primary`（认领了一个库条目，
+/// `media_uid` 是它的库身份）/ `sidecar`（归组单元的附属）/ `rejected`（开包判定不是本类
+/// 媒体，`content_fp` 是当时的内容指纹，指纹没变就不再重判）。来源删除时外键级联清掉。
+/// 设备本地：不进 Profile、同步、备份。
+///
+/// 扫描轮次：每轮扫描收尾调 [SourceEntryStore.completeRound]——`media_sources.last_scan_id`
+/// +1，本轮见到的行记下这个轮次并回到 `present`，其余 `present` 行一句 UPDATE 标成
+/// `missing`（记下首次缺失时刻）。缺失策略（回收 / 保留 / 软删）由各宿主按种类登记取，
+/// 对账只查 `state = missing`，不再各自枚举。
+///
+/// 两种用法：
+/// - 书 / 漫画 / 有声书 / 游戏扫描要在内存里边扫边改认领（重复判据、负向表、签名），用
+///   工作集 [SourceEntryIndex]：[SourceEntryIndex.load] 读出，改过的 rel 经
+///   [SourceEntryIndex.persist]（逐条，丢不起的改动）/ [SourceEntryIndex.save]（收尾）写回。
+/// - 视频 / 音乐的成员关系由库行派生（`video_books` / `music_tracks` 本身记着来源），扫描收尾
+///   用 [SourceEntryStore.syncMembers] 整份对齐。
+library;
+
+import 'package:drift/drift.dart';
+import 'package:path/path.dart' as p;
+
+import 'package:fushi_core/fushi_core.dart';
+
+/// 来源整根是一卷时的 `rel_path`。
+const String kSourceEntryRootRel = '.';
+
+/// `source_entries.entry_role`。落库串冻结。
+enum SourceEntryRole {
+  /// 认领了一个库条目。
+  primary('primary'),
+
+  /// 归组单元的附属（字幕、cue、封面）。
+  sidecar('sidecar'),
+
+  /// 开包判定不是本类媒体。
+  rejected('rejected');
+
+  const SourceEntryRole(this.dbValue);
+
+  /// 落库串。
+  final String dbValue;
+}
+
+/// `source_entries.state`。落库串冻结。
+enum SourceEntryState {
+  /// 最近一轮扫描见到了。
+  present('present'),
+
+  /// 最近一轮扫描没见到。
+  missing('missing');
+
+  const SourceEntryState(this.dbValue);
+
+  /// 落库串。
+  final String dbValue;
+}
+
+/// [path] 相对来源根 [rootPath] 的 `rel_path`（`/` 分隔；等于根本身时为 `.`）；不在根下
+/// 时 null。本地来源按宿主路径语义，远端来源（正斜杠路径 / `https://` href）按 [p.url]。
+/// `fushi-src://<sourceId>/<rel>` 形态的值直接取 rel（只认 [sourceId] 本来源）。
+String? sourceEntryRelPath({
+  required int sourceId,
+  required String rootPath,
+  required String path,
+  required bool isLocal,
+}) {
+  if (path.startsWith(StoredPath.sourcePrefix)) {
+    final StoredPath parsed;
+    try {
+      parsed = StoredPath.parse(path);
+    } on FormatException {
+      return null;
+    }
+    if (parsed is! SourcePath || parsed.sourceId != sourceId) return null;
+    return parsed.rel.isEmpty ? kSourceEntryRootRel : parsed.rel;
+  }
+  final p.Context context = isLocal ? p.context : p.url;
+  final String root = context.normalize(rootPath);
+  final String target = context.normalize(path);
+  if (context.equals(root, target)) return kSourceEntryRootRel;
+  if (!context.isWithin(root, target)) return null;
+  return context.relative(target, from: root).replaceAll(r'\', '/');
+}
+
+/// 视频 / 音乐的一条成员（[SourceEntryStore.syncMembers]）。
+typedef SourceMember = ({String uid, int? sizeBytes, int? mtimeMs});
+
+/// `source_entries` 的唯一读写口（见库文档）。无状态，按需构造。
+final class SourceEntryStore {
+  /// 见类文档。
+  const SourceEntryStore(this._db);
+
+  final FushiDatabase _db;
+
+  /// IN 子句一批的成员数（SQLite 变量上限之内）。
+  static const int _chunk = 500;
+
+  /// 来源 [sourceId] 的全部成员行。
+  Future<List<SourceEntryRow>> entriesOf(int sourceId) => (_db.select(
+    _db.sourceEntries,
+  )..where(($SourceEntriesTable t) => t.sourceId.equals(sourceId))).get();
+
+  /// 来源 [sourceId] 里认领了条目、最近一轮没见到的行。
+  Future<List<SourceEntryRow>> missingOf(int sourceId) =>
+      (_db.select(_db.sourceEntries)..where(
+            ($SourceEntriesTable t) =>
+                t.sourceId.equals(sourceId) &
+                t.state.equals(SourceEntryState.missing.dbValue),
+          ))
+          .get();
+
+  /// 在一个事务里写入 [upserts]（按主键覆盖）并删掉 [deletes] 里的 rel。
+  Future<void> write(
+    int sourceId, {
+    Iterable<SourceEntriesCompanion> upserts = const <SourceEntriesCompanion>[],
+    Iterable<String> deletes = const <String>[],
+  }) {
+    final List<SourceEntriesCompanion> rows = upserts.toList();
+    final List<String> gone = deletes.toList();
+    if (rows.isEmpty && gone.isEmpty) return Future<void>.value();
+    return _db.transaction(() async {
+      for (final List<String> part in _chunks(gone)) {
+        await (_db.delete(_db.sourceEntries)..where(
+              ($SourceEntriesTable t) =>
+                  t.sourceId.equals(sourceId) & t.relPath.isIn(part),
+            ))
+            .go();
+      }
+      if (rows.isNotEmpty) {
+        await _db.batch((Batch b) {
+          b.insertAllOnConflictUpdate(_db.sourceEntries, rows);
+        });
+      }
+    });
+  }
+
+  /// 收尾一轮扫描：`last_scan_id` +1，[seenRels] 里已有的行记下本轮、回到 `present`，
+  /// 其余 `present` 行标成 `missing`（`first_missing_at` = [nowMs]，已缺失的保留首次时刻）。
+  /// 返回本轮的扫描轮次。一个事务。
+  Future<int> completeRound(
+    int sourceId,
+    Iterable<String> seenRels, {
+    required int nowMs,
+  }) => _db.transaction(() async {
+    await _db.customUpdate(
+      'UPDATE media_sources SET last_scan_id = last_scan_id + 1 WHERE id = ?',
+      variables: <Variable<Object>>[Variable<int>(sourceId)],
+      updates: <TableInfo<Table, Object?>>{_db.mediaSources},
+      updateKind: UpdateKind.update,
+    );
+    final QueryRow row = await _db
+        .customSelect(
+          'SELECT last_scan_id FROM media_sources WHERE id = ?',
+          variables: <Variable<Object>>[Variable<int>(sourceId)],
+          readsFrom: <ResultSetImplementation<HasResultSet, Object?>>{
+            _db.mediaSources,
+          },
+        )
+        .getSingle();
+    final int scanId = row.read<int>('last_scan_id');
+    for (final List<String> part in _chunks(seenRels.toSet().toList())) {
+      await (_db.update(_db.sourceEntries)..where(
+            ($SourceEntriesTable t) =>
+                t.sourceId.equals(sourceId) & t.relPath.isIn(part),
+          ))
+          .write(
+            SourceEntriesCompanion(
+              state: Value<String>(SourceEntryState.present.dbValue),
+              firstMissingAt: const Value<int?>(null),
+              lastSeenScanId: Value<int?>(scanId),
+            ),
+          );
+    }
+    await _db.customUpdate(
+      'UPDATE source_entries SET state = ?, '
+      'first_missing_at = coalesce(first_missing_at, ?) '
+      'WHERE source_id = ? AND state = ? '
+      'AND (last_seen_scan_id IS NULL OR last_seen_scan_id < ?)',
+      variables: <Variable<Object>>[
+        Variable<String>(SourceEntryState.missing.dbValue),
+        Variable<int>(nowMs),
+        Variable<int>(sourceId),
+        Variable<String>(SourceEntryState.present.dbValue),
+        Variable<int>(scanId),
+      ],
+      updates: <TableInfo<Table, Object?>>{_db.sourceEntries},
+      updateKind: UpdateKind.update,
+    );
+    return scanId;
+  });
+
+  /// 视频 / 音乐：把来源 [sourceId] 的 [mediaType] 成员整份对齐成 [members]（rel → 库身份）。
+  /// 已有行的状态与轮次保留；不在 [members] 里的本类型 `primary` 行删掉（库行没了，成员
+  /// 关系随之消失）。[seenRels] 非 null 时在同一个事务里收尾一轮扫描（[completeRound]）。
+  Future<void> syncMembers(
+    int sourceId, {
+    required String mediaType,
+    required Map<String, SourceMember> members,
+    Set<String>? seenRels,
+    required int nowMs,
+  }) => _db.transaction(() async {
+    final List<SourceEntryRow> existing = await entriesOf(sourceId);
+    final Map<String, SourceEntryRow> byRel = <String, SourceEntryRow>{
+      for (final SourceEntryRow row in existing) row.relPath: row,
+    };
+    final List<String> stale = <String>[
+      for (final SourceEntryRow row in existing)
+        if (row.mediaType == mediaType &&
+            row.entryRole == SourceEntryRole.primary.dbValue &&
+            !members.containsKey(row.relPath))
+          row.relPath,
+    ];
+    final List<SourceEntriesCompanion> upserts = <SourceEntriesCompanion>[];
+    members.forEach((String rel, SourceMember member) {
+      final SourceEntryRow? old = byRel[rel];
+      if (old != null &&
+          old.entryRole == SourceEntryRole.primary.dbValue &&
+          old.mediaType == mediaType &&
+          old.mediaUid == member.uid &&
+          old.sizeBytes == member.sizeBytes &&
+          old.mtimeMs == member.mtimeMs) {
+        return;
+      }
+      upserts.add(
+        SourceEntriesCompanion(
+          sourceId: Value<int>(sourceId),
+          relPath: Value<String>(rel),
+          entryRole: Value<String>(SourceEntryRole.primary.dbValue),
+          mediaType: Value<String>(mediaType),
+          mediaUid: Value<String?>(member.uid),
+          sizeBytes: Value<int?>(member.sizeBytes),
+          mtimeMs: Value<int?>(member.mtimeMs),
+          state: Value<String>(old?.state ?? SourceEntryState.present.dbValue),
+          firstMissingAt: Value<int?>(old?.firstMissingAt),
+          lastSeenScanId: Value<int?>(old?.lastSeenScanId),
+        ),
+      );
+    });
+    await write(sourceId, upserts: upserts, deletes: stale);
+    if (seenRels != null) {
+      await completeRound(sourceId, seenRels, nowMs: nowMs);
+    }
+  });
+
+  static Iterable<List<String>> _chunks(List<String> values) sync* {
+    for (int i = 0; i < values.length; i += _chunk) {
+      yield values.sublist(
+        i,
+        i + _chunk > values.length ? values.length : i + _chunk,
+      );
+    }
+  }
+}
+
+/// 一个来源的成员工作集（书 / 漫画 / 有声书 / 游戏扫描用）：源相对路径 → 认领的库身份
+/// （`primary`）/ 「不是本类媒体」时的内容指纹（`rejected`），外加认领行上的单元签名与
+/// 最近一轮的在场状态。从 [SourceEntryStore] 读出，扫描中在内存里改；改过的 rel 记为脏，
+/// [persist] 逐条写回（扫描途中丢不起的改动：新导入的卷、负向结论），[save] 收尾时写回
+/// 全部脏行，给了本轮见到的源（`seen`）就同时收尾一轮扫描（[SourceEntryStore.completeRound]）。
+///
+/// 同一来源下**仍然在场**的两个不同文件不会共用一个条目——第二个是另一卷，换名另导
+/// （见 `isDuplicateSourceBook`）；多个 rel 指向同一条目只发生在源文件挪了位置、旧 rel
+/// 还没被对账清掉时：只要还有一个 rel 在场，条目就不算失效。
+final class SourceEntryIndex {
+  SourceEntryIndex._(this.sourceId, this.mediaType, this._entries);
+
+  /// 空工作集（来源还没扫过 / 测试）。
+  factory SourceEntryIndex.empty(int sourceId, SourceLibraryKind kind) =>
+      SourceEntryIndex._(sourceId, kind.dbValue, <String, _Entry>{});
+
+  /// 读来源 [sourceId]（种类 [kind]）的成员行。
+  static Future<SourceEntryIndex> load(
+    FushiDatabase db,
+    int sourceId,
+    SourceLibraryKind kind,
+  ) async {
+    final List<SourceEntryRow> rows = await SourceEntryStore(
+      db,
+    ).entriesOf(sourceId);
+    return SourceEntryIndex._(sourceId, kind.dbValue, <String, _Entry>{
+      for (final SourceEntryRow row in rows) row.relPath: _Entry.fromRow(row),
+    });
+  }
+
+  /// `media_sources.id`。
+  final int sourceId;
+
+  /// 本来源行的 `media_type`（= 种类的落库串）。
+  final String mediaType;
+
+  final Map<String, _Entry> _entries;
+  final Set<String> _dirty = <String>{};
+
+  /// 最近一次 [save] 收尾的那一轮里，扫描计划是否见到了任何源（空挂载点护栏用）。
+  bool? _roundFoundAny;
+
+  _Entry _touch(String rel) {
+    _dirty.add(rel);
+    return _entries.putIfAbsent(rel, _Entry.new);
+  }
+
+  void _dropIfEmpty(String rel) {
+    final _Entry? e = _entries[rel];
+    if (e != null && e.uid == null && e.rejectedFp == null) {
+      _entries.remove(rel);
+    }
+  }
+
+  /// 认领表快照：rel → 库身份。
+  Map<String, String> get entries =>
+      Map<String, String>.unmodifiable(<String, String>{
+        for (final MapEntry<String, _Entry> e in _entries.entries)
+          if (e.value.uid case final String uid) e.key: uid,
+      });
+
+  /// 被认领的库身份集合。
+  Set<String> get uids => <String>{
+    for (final _Entry e in _entries.values)
+      if (e.uid case final String uid) uid,
+  };
+
+  /// 一条认领都没有。
+  bool get isEmpty => !_entries.values.any((_Entry e) => e.uid != null);
+
+  /// [rel] 认领的库身份。
+  String? uidOf(String rel) => _entries[rel]?.uid;
+
+  /// [rel] 认领 [uid]（取代它上面的负向结论）。
+  void put(String rel, String uid) {
+    final _Entry e = _touch(rel);
+    if (e.uid != uid) e.signature = null;
+    e
+      ..uid = uid
+      ..rejectedFp = null;
+  }
+
+  /// 撤掉 [rel] 的认领（连同签名）。
+  void remove(String rel) {
+    if (!_entries.containsKey(rel)) return;
+    _touch(rel)
+      ..uid = null
+      ..signature = null;
+    _dropIfEmpty(rel);
+  }
+
+  /// [rel] 上次记下的单元签名；没记过为 null。
+  String? signatureOf(String rel) => _entries[rel]?.signature;
+
+  /// 记下已认领的 [rel] 当前的单元签名（没认领的 rel 不记：签名只在 `primary` 上）。
+  void putSignature(String rel, String signature) {
+    if (_entries[rel]?.uid == null) return;
+    _touch(rel).signature = signature;
+  }
+
+  /// 认领 [uid] 的 rel。
+  List<String> relsOf(String uid) => <String>[
+    for (final MapEntry<String, _Entry> e in _entries.entries)
+      if (e.value.uid == uid) e.key,
+  ];
+
+  /// 丢掉指向已不在库的条目的认领（用户删了书 / 游戏等），返回丢掉的条数。
+  int retainUids(Set<String> liveUids) {
+    final List<String> dead = <String>[
+      for (final MapEntry<String, _Entry> e in _entries.entries)
+        if (e.value.uid case final String uid when !liveUids.contains(uid))
+          e.key,
+    ];
+    dead.forEach(remove);
+    return dead.length;
+  }
+
+  /// [rel] 上次被判「不是本类媒体」、且内容指纹仍是 [fingerprint]。指纹为 null 一律不算
+  /// 命中——宁可重判，不凭空跳过。
+  bool isRejected(String rel, String? fingerprint) =>
+      fingerprint != null && _entries[rel]?.rejectedFp == fingerprint;
+
+  /// 记下 [rel] 在内容指纹 [fingerprint] 下不是本类媒体；指纹为 null 不记。
+  void reject(String rel, String? fingerprint) {
+    if (fingerprint == null) return;
+    _touch(rel)
+      ..uid = null
+      ..signature = null
+      ..rejectedFp = fingerprint;
+  }
+
+  /// 负向表快照：rel → 内容指纹。
+  Map<String, String> get rejected =>
+      Map<String, String>.unmodifiable(<String, String>{
+        for (final MapEntry<String, _Entry> e in _entries.entries)
+          if (e.value.rejectedFp case final String fp) e.key: fp,
+      });
+
+  /// 只留下本轮仍在场的源的负向结论（文件删了 / 改名了，旧判定随之作废）。
+  void retainRejected(Set<String> presentRels) {
+    final List<String> gone = <String>[
+      for (final MapEntry<String, _Entry> e in _entries.entries)
+        if (e.value.rejectedFp != null && !presentRels.contains(e.key)) e.key,
+    ];
+    for (final String rel in gone) {
+      _touch(rel).rejectedFp = null;
+      _dropIfEmpty(rel);
+    }
+  }
+
+  /// [rel] 在最近一轮扫描里没被见到（`state = missing`）。
+  bool isMissing(String rel) =>
+      _entries[rel]?.state == SourceEntryState.missing.dbValue;
+
+  /// 最近一次收尾的那一轮扫描计划见到了任何源（没收尾过时 null）。
+  bool? get roundFoundAny => _roundFoundAny;
+
+  /// 把 [rels] 当前的内存状态逐条写回（一个事务；与工作集大小无关）。给扫描途中「丢了就
+  /// 找不回来」的改动用；整轮收尾仍 [save] 一次。
+  Future<void> persist(FushiDatabase db, Iterable<String> rels) async {
+    final Set<String> target = <String>{
+      for (final String rel in rels)
+        if (_dirty.contains(rel)) rel,
+    };
+    if (target.isEmpty) return;
+    await _flush(SourceEntryStore(db), target);
+  }
+
+  /// 写回全部脏行；[seen] 非 null 时同一个事务里收尾一轮扫描：[seen] 是本轮扫描计划见到
+  /// 的源（rel），工作集里其余行标成缺失（见 [SourceEntryStore.completeRound]）。
+  Future<void> save(
+    FushiDatabase db, {
+    Set<String>? seen,
+    DateTime? now,
+  }) async {
+    final SourceEntryStore store = SourceEntryStore(db);
+    if (seen == null) {
+      if (_dirty.isNotEmpty) await _flush(store, Set<String>.of(_dirty));
+      return;
+    }
+    final int nowMs = (now ?? DateTime.now()).millisecondsSinceEpoch;
+    await db.transaction(() async {
+      await _flush(store, Set<String>.of(_dirty));
+      final int scanId = await store.completeRound(
+        sourceId,
+        seen,
+        nowMs: nowMs,
+      );
+      for (final MapEntry<String, _Entry> e in _entries.entries) {
+        if (seen.contains(e.key)) {
+          e.value
+            ..state = SourceEntryState.present.dbValue
+            ..firstMissingAt = null
+            ..lastSeenScanId = scanId;
+        } else if (e.value.state == SourceEntryState.present.dbValue) {
+          e.value
+            ..state = SourceEntryState.missing.dbValue
+            ..firstMissingAt ??= nowMs;
+        }
+      }
+    });
+    _roundFoundAny = seen.isNotEmpty;
+  }
+
+  Future<void> _flush(SourceEntryStore store, Set<String> rels) async {
+    final List<SourceEntriesCompanion> upserts = <SourceEntriesCompanion>[];
+    final List<String> deletes = <String>[];
+    for (final String rel in rels) {
+      final _Entry? e = _entries[rel];
+      if (e == null) {
+        deletes.add(rel);
+        continue;
+      }
+      upserts.add(e.toCompanion(sourceId, rel, mediaType));
+    }
+    await store.write(sourceId, upserts: upserts, deletes: deletes);
+    _dirty.removeAll(rels);
+  }
+}
+
+/// 工作集里一个 rel 的状态（一行 `source_entries`）。
+final class _Entry {
+  _Entry();
+
+  _Entry.fromRow(SourceEntryRow row)
+    : uid = row.entryRole == SourceEntryRole.primary.dbValue
+          ? row.mediaUid
+          : null,
+      rejectedFp = row.entryRole == SourceEntryRole.rejected.dbValue
+          ? row.contentFp
+          : null,
+      signature = row.unitSignature,
+      sizeBytes = row.sizeBytes,
+      mtimeMs = row.mtimeMs,
+      state = row.state,
+      firstMissingAt = row.firstMissingAt,
+      lastSeenScanId = row.lastSeenScanId;
+
+  String? uid;
+  String? rejectedFp;
+  String? signature;
+  int? sizeBytes;
+  int? mtimeMs;
+  String state = SourceEntryState.present.dbValue;
+  int? firstMissingAt;
+  int? lastSeenScanId;
+
+  SourceEntriesCompanion toCompanion(int sourceId, String rel, String type) {
+    final bool claimed = uid != null;
+    return SourceEntriesCompanion(
+      sourceId: Value<int>(sourceId),
+      relPath: Value<String>(rel),
+      entryRole: Value<String>(
+        claimed
+            ? SourceEntryRole.primary.dbValue
+            : SourceEntryRole.rejected.dbValue,
+      ),
+      mediaType: Value<String>(type),
+      mediaUid: Value<String?>(uid),
+      unitSignature: Value<String?>(claimed ? signature : null),
+      sizeBytes: Value<int?>(sizeBytes),
+      mtimeMs: Value<int?>(mtimeMs),
+      contentFp: Value<String?>(claimed ? null : rejectedFp),
+      state: Value<String>(state),
+      firstMissingAt: Value<int?>(firstMissingAt),
+      lastSeenScanId: Value<int?>(lastSeenScanId),
+    );
+  }
+}

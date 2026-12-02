@@ -832,7 +832,7 @@ class AdminApi {
   /// 判据仍只有「文件确实不存在」。对账没做成（租约被占 / 删除出错）就**不移除**
   /// 配置、回 409：移除后这些行不在任何库根下，再也没有机会被清理。
   ///
-  /// 书 / 漫画根只认本服务端扫描时记进来源索引的书（`BookSourceIndex`）；该根从没被
+  /// 只认本服务端扫描时记进来源成员表（`source_entries`）的条目；该根从没被
   /// 扫描过（没有来源行）就没有可清理的条目。
   Future<shelf.Response> _removeLibrary(String id, {bool purge = false}) async {
     final LibraryRootConfig? library = ctx.config.libraries

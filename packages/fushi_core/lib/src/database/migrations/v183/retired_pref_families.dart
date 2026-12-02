@@ -15,10 +15,17 @@
 library;
 
 import '../../../prefs/pref_key.dart';
+import 'e3_backfill.dart' show kV182SourceScanIndexPrefix;
 
 /// 已退役的偏好键族（见库文档）。P0 落地时为空，各项 PR 追加。
 final List<PrefKeyFamily<Object?>> kV183RetiredPrefKeyFamilies =
-    List<PrefKeyFamily<Object?>>.unmodifiable(<PrefKeyFamily<Object?>>[]);
+    List<PrefKeyFamily<Object?>>.unmodifiable(<PrefKeyFamily<Object?>>[
+      // E3：来源扫描索引（快照 + 逐条日志 `<快照键>~<rel>`）→ `source_entries`。
+      PrefKeyFamily.retired(
+        prefix: kV182SourceScanIndexPrefix,
+        movedTo: 'source_entries',
+      ),
+    ]);
 
 /// [key] 属于哪个退役键族；不属于任何一族时 null。[families] 只给测试注入，默认
 /// [kV183RetiredPrefKeyFamilies]（唯一来源）。

@@ -14,6 +14,7 @@ import 'dart:typed_data';
 import 'package:crypto/crypto.dart';
 import 'package:drift/drift.dart' show Value;
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/media/source_library/source_entry_store.dart';
 import 'package:fushi_music/fushi_music.dart';
 import 'package:path/path.dart' as p;
 
@@ -349,6 +350,8 @@ class MusicLibraryScanner {
 
     return _ingest(
       sourceId: sourceId,
+      rootPath: rootPath,
+      isLocal: false,
       open: (Map<String, ({int mtimeMs, int size})> known) => _listingScanner(
         root: rootPath,
         files: files,
@@ -379,6 +382,8 @@ class MusicLibraryScanner {
   /// 没变的文件只记「还在」，扫完软删本来源下没再出现的曲目。
   Future<MusicScanSummary> _ingest({
     required int sourceId,
+    required String rootPath,
+    required bool isLocal,
     required Stream<MusicScanBatch> Function(
       Map<String, ({int mtimeMs, int size})> known,
     )
@@ -466,6 +471,12 @@ class MusicLibraryScanner {
       seenTrackUids: seen,
       deletedAt: DateTime.now().millisecondsSinceEpoch,
     );
+    await _syncSourceEntries(
+      sourceId: sourceId,
+      rootPath: rootPath,
+      isLocal: isLocal,
+      seenTrackUids: seen,
+    );
     // 同一张 CD 只有部分曲目写了专辑艺人时的「同目录同名」并回一张（BUG-5164）不在这里
     // 整源再做：writeMusicScanBatch / softDeleteMissingMusicTracks 各自在同一事务里只对
     // 改动到的目录重算（HBK-AUDIT-027），零变化的增量扫描不读任何归组数据。
@@ -478,6 +489,47 @@ class MusicLibraryScanner {
       removedTrackCount: removed,
       errors: errors,
       importedPlaylistCount: imported,
+    );
+  }
+
+  /// 来源成员表（`source_entries`，引擎 [SourceEntryStore]）对齐成本来源的曲目：每个文件
+  /// 一行（CUE 整轨的多首共用一个文件，取第一首），本轮见到的在场、其余（含软删的）标
+  /// 缺失。曲目的软删 / 隐藏仍由 `music_tracks` 自己记（缺失策略 softDelete）。
+  Future<void> _syncSourceEntries({
+    required int sourceId,
+    required String rootPath,
+    required bool isLocal,
+    required Set<String> seenTrackUids,
+  }) async {
+    final List<MusicTrackRow> tracks = await (_db.select(
+      _db.musicTracks,
+    )..where(($MusicTracksTable t) => t.sourceId.equals(sourceId))).get();
+    final Map<String, SourceMember> members = <String, SourceMember>{};
+    final Set<String> seenRels = <String>{};
+    for (final MusicTrackRow track in tracks) {
+      final String? rel = sourceEntryRelPath(
+        sourceId: sourceId,
+        rootPath: rootPath,
+        path: track.path,
+        isLocal: isLocal,
+      );
+      if (rel == null) continue;
+      members.putIfAbsent(
+        rel,
+        () => (
+          uid: track.trackUid,
+          sizeBytes: track.fileSize,
+          mtimeMs: track.fileMtimeAt,
+        ),
+      );
+      if (seenTrackUids.contains(track.trackUid)) seenRels.add(rel);
+    }
+    await SourceEntryStore(_db).syncMembers(
+      sourceId,
+      mediaType: SourceLibraryKind.music.dbValue,
+      members: members,
+      seenRels: seenRels,
+      nowMs: DateTime.now().millisecondsSinceEpoch,
     );
   }
 
@@ -530,6 +582,8 @@ class MusicLibraryScanner {
   }) async {
     final MusicScanSummary summary = await _ingest(
       sourceId: sourceId,
+      rootPath: rootPath,
+      isLocal: true,
       open: (Map<String, ({int mtimeMs, int size})> known) =>
           _scanner(rootPath, recursive: recursive, known: known),
     );
