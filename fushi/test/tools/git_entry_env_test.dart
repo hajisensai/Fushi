@@ -515,11 +515,11 @@ void main() {
     test('配置键按 git 的切法认：子节来自插值照样按节名 + 键名判，配置文件指向空设备不算换配置', () {
       // develop 合入后的真实写法（sched / dist 的测试夹具与 worker 起 git 的环境）。
       for (final String src in <String>[
-        "final Map<String, String> env = <String, String>{\n"
+        'final Map<String, String> env = <String, String>{\n'
             "  'GIT_CONFIG_COUNT': '1',\n"
             "  'GIT_CONFIG_KEY_0': 'url.\${server.urlOf('evil')}.insteadOf',\n"
             "  'GIT_CONFIG_VALUE_0': server.urlOf('official'),\n};",
-        "const Map<String, String> env = <String, String>{\n"
+        'const Map<String, String> env = <String, String>{\n'
             "  'GIT_CONFIG_NOSYSTEM': '1',\n  'GIT_CONFIG_GLOBAL': '/dev/null',\n};",
         'env -i GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null git status',
         "Process.runSync('git', <String>[\n  '-c',\n"
@@ -533,7 +533,7 @@ void main() {
       // 子节来自插值、键名照样是命令：按 `节.*.键` 当命令判。
       expect(
         commandsOf(
-          "final Map<String, String> env = <String, String>{\n"
+          'final Map<String, String> env = <String, String>{\n'
           "  'GIT_CONFIG_KEY_0': 'merge.\${name}.driver',\n"
           "  'GIT_CONFIG_VALUE_0': 'dart x',\n};",
         ),
@@ -556,13 +556,13 @@ void main() {
       }
       for (final String src in <String>[
         // 节名 / 键名来自插值、整个键来自变量、配置文件换成别的文件。
-        "final Map<String, String> env = <String, String>{\n"
+        'final Map<String, String> env = <String, String>{\n'
             "  'GIT_CONFIG_KEY_0': '\${k}.x.driver',\n};",
-        "final Map<String, String> env = <String, String>{\n"
+        'final Map<String, String> env = <String, String>{\n'
             "  'GIT_CONFIG_KEY_0': 'alias.\${f('x')}',\n};",
         "Process.runSync('git', <String>['config', 'alias.\$n', '!dart x']);",
         'GIT_CONFIG_GLOBAL=/tmp/x.gitconfig git status',
-        "const Map<String, String> env = <String, String>{\n"
+        'const Map<String, String> env = <String, String>{\n'
             "  'GIT_CONFIG_GLOBAL': 'tool/fushi.gitconfig',\n};",
       ]) {
         expect(problemsOf(src), isNotEmpty, reason: src);
