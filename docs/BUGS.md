@@ -54,6 +54,7 @@
 | [BUG-5720](bugs/BUG-5720-srs-interconnect-binding-not-adopted-on-hostid.md) | 🚧 | 🚧 | 老 host 学到 hostId 后复习库互联绑定 / 位置键成孤儿 |
 | [BUG-5719](bugs/BUG-5719-audiobook-revisions-not-adopted-on-hostid.md) | ✅ | ✅ | 老 host 学到 hostId 后有声书版本记录成孤儿 |
 | [BUG-5718](bugs/BUG-5718-hidden-remote-books-not-adopted-on-hostid.md) | ✅ | ✅ | 老 host 学到 hostId 后「仅从本机移除」的远端书重新出现 |
+| [BUG-5753](bugs/BUG-5753-popup-host-state-key-kind-guard.md) | 🚧 | 🚧 | popup-host-state-key-kind-guard |
 | [BUG-5713](bugs/BUG-5713-mihon-uninstall-clear-data-host-store.md) | 🚧 | 🚧 | mihon-uninstall-clear-data-host-store |
 | [BUG-5732](bugs/BUG-5732-cli-paths-resolved-on-cli-host.md) | 🚧 | 🚧 | cli-paths-resolved-on-cli-host |
 | [BUG-5734](bugs/BUG-5734-valid-regexps-extended-pictographic.md) | 🚧 | 🚧 | fushi_server dictionary_host.dart 的 \p{Extended_Pictographic} 被 valid_regexps 误报 |

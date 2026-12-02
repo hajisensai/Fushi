@@ -62,7 +62,10 @@ import 'package:fushi_engine/sync/pairing/interconnect_device_key.dart';
 import 'package:fushi_engine/sync/sync_channel_scope.dart';
 import 'package:fushi_engine/sync/collection_sync_baseline.dart';
 import 'package:fushi_engine/sync/aggregate_sync_service.dart'
-    show kSyncWebHistoryPrefKey, readWebHistorySyncEnabled;
+    show
+        kAggregateLastPushedHashPrefBase,
+        kSyncWebHistoryPrefKey,
+        readWebHistorySyncEnabled;
 export 'package:fushi_engine/sync/sync_channel_scope.dart'
     show SyncChannelScope;
 
@@ -2735,10 +2738,13 @@ class SyncRepository {
       kind: PrefKind.setting,
     ),
     // 多 key 轮换的冷却记录：按本机 key 的指纹索引，换台设备全是悬空记录。
+    // 跨进程状态：引擎全局 `aiKeyHealthStore` 在每个建了 PreferencesRepository 的进程里
+    // 都接到本进程的偏好缓存（`:popup` / 悬浮词典的 AI 请求也从缓存挑 key）。只在冷却
+    // 状态真的变了时才写，不是高频写。
     PrefKey.untyped(
-      'ai_key_health',
+      PreferencesRepository.aiKeyHealthPrefKey,
       policy: PrefPolicy.local,
-      kind: PrefKind.state,
+      kind: PrefKind.crossProcessState,
     ),
     // 联网搜索后端：JSON 内含 Brave API key，SearXNG 地址也可能是本机实例。
     // 同形：联网搜索配置 JSON 里的 Brave API key。
@@ -3140,16 +3146,21 @@ class SyncRepository {
       policy: PrefPolicy.local,
       kind: PrefKind.setting,
     ),
+    // 跨进程状态：`:popup` / 悬浮词典 / 伴屏从自己的偏好缓存读它（`srsMiningTarget`、
+    // `moduleEnabled(ModuleId.srs)`）。新装时主进程的判定只写这一把键，不抬水位的话
+    // 先起来的热弹窗会一直按「判定前」读（复习按关、挖词发 Anki）直到进程被杀。
     PrefKey.untyped(
       PreferencesRepository.srsMiningTargetInstallDefaultKey,
       policy: PrefPolicy.installScopedLocal,
-      kind: PrefKind.state,
+      kind: PrefKind.crossProcessState,
     ),
+    // 跨进程状态：`:popup` 的 `initialiseForDictionaryPopup` 也跑
+    // `settleRemoteLookupHostSwitches`，从自己的偏好缓存读这个标记。每个安装只写一次。
     PrefKey<bool>(
       PreferencesRepository.remoteLookupHostSwitchesMigratedKey,
       defaultValue: false,
       policy: PrefPolicy.installScopedLocal,
-      kind: PrefKind.state,
+      kind: PrefKind.crossProcessState,
     ),
     for (final String base in _perChannelDeviceLocalBases)
       for (final SyncChannelScope scope in SyncChannelScope.all)
@@ -3158,26 +3169,45 @@ class SyncRepository {
           policy: PrefPolicy.local,
           kind: PrefKind.state,
         ),
-    // 每轮同步都会写的按通道游标 / 目录缓存（[_perChannelSyncStateBases]）：只把类别登记
+    // 每轮同步都会写的按通道游标 / 目录缓存（[_perChannelRawSyncStateBases]）：只把类别登记
     // 成状态（写入不抬 `prefs_version`，同步一轮不让弹窗进程整表重载），策略照登记前的
     // 生效策略（未登记起算 + `sync_` 形状兜底 = profileUnsynced），各通道判定不变。
-    // 三者都经 [_setString] / [_getStringOrNull] 按裸字符串读写，登记成 [PrefKey.raw]。
-    for (final String base in _perChannelSyncStateBases)
+    // 这三者都经 [_setString] / [_getStringOrNull] 按裸字符串读写，登记成 [PrefKey.raw]。
+    for (final String base in _perChannelRawSyncStateBases)
       for (final SyncChannelScope scope in SyncChannelScope.all)
         PrefKey.raw(
           scope.key(base),
           policy: PrefPolicy.profileUnsynced,
           kind: PrefKind.state,
         ),
+    // 聚合快照的上次上传哈希：引擎 `AggregateSyncService` 每轮上传后写，类别与策略同上，
+    // 但它经 `getPrefTyped<String>` / `setPrefTyped<String>` 读写（库里是带类型标签的
+    // 编码），所以按真实编码登记成默认 tagged codec 的 `PrefKey<String>`。
+    for (final SyncChannelScope scope in SyncChannelScope.all)
+      PrefKey<String>(
+        scope.key(kAggregateLastPushedHashPrefBase),
+        defaultValue: '',
+        policy: PrefPolicy.profileUnsynced,
+        kind: PrefKind.state,
+      ),
   ];
 
-  /// 按通道分槽、每轮同步都写、但不在设备本地清单里的状态键基名（见 [prefKeyDefs]
-  /// 末尾）：冷却戳（解耦前就随备份恢复，见 [_perChannelDeviceLocalBases]）与云盘目录
-  /// 缓存。
-  static const List<String> _perChannelSyncStateBases = <String>[
+  /// 按通道分槽、每轮同步都写、但不在设备本地清单里、按裸字符串读写的状态键基名（见
+  /// [prefKeyDefs] 末尾）：冷却戳（解耦前就随备份恢复，见 [_perChannelDeviceLocalBases]）、
+  /// 云盘目录缓存。聚合快照的上次上传哈希按带类型标签编码读写，不在这里，单独登记。
+  static const List<String> _perChannelRawSyncStateBases = <String>[
     _keyLastSyncMs,
     _keyRootFolderId,
     _keyFolderCache,
+  ];
+
+  /// 全部按通道分槽（`SyncChannelScope.key`）的偏好键基名：每个基名 ×
+  /// [SyncChannelScope.all] 都在 [prefKeyDefs] 里登记成状态。守卫测试从源码里收集
+  /// 每一处 `scope.key(...)` 的基名对照本清单，新增通道游标漏登即红。
+  static const List<String> perChannelPrefBases = <String>[
+    ..._perChannelDeviceLocalBases,
+    ..._perChannelRawSyncStateBases,
+    kAggregateLastPushedHashPrefBase,
   ];
 
   // ── Helpers ───────────────────────────────────────────────────────

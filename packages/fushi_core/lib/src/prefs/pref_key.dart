@@ -31,7 +31,9 @@ enum PrefKind {
   state,
 
   /// app 写的状态，但别的进程从**自己的偏好缓存**读它、靠 `prefs_version` 看到变化
-  /// （主进程发布给 `:popup` 镜像的作品会话）。写入抬 `prefs_version`。
+  /// （主进程发布给 `:popup` 镜像的作品会话、弹窗宿主的 getter 读到的判定标记 / 冷却
+  /// 记录）。判据：读它的 getter 会在 `initialiseForDictionaryPopup` 宿主上被调用。
+  /// 写入抬 `prefs_version`。
   crossProcessState;
 
   /// 写这一类键要不要抬 `prefs_version`。
