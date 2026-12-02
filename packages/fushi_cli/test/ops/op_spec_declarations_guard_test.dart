@@ -104,7 +104,7 @@ final RegExp _specLiteral = RegExp(r'\bOpSpec(?:\.raw)?\(');
   int literals = 0;
   final List<File> files =
       Directory('lib/src/ops/specs')
-          .listSync()
+          .listSync(recursive: true)
           .whereType<File>()
           .where((File f) => f.path.endsWith('.dart'))
           .toList()
