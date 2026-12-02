@@ -360,7 +360,7 @@ void main() {
         'def _git(repo, *args, when=""):\n'
             '    subprocess.run(["git", "-C", repo, *args], check=True)',
         'class T:\n    def git(self, *args: str) -> str:\n'
-            '        return run(["git", *args], self.tmp).stdout.decode()',
+            '        return subprocess.run(["git", *args], cwd=self.tmp).stdout',
         'def git(repo, *args):\n'
             '    return subprocess.run(["git", "-C", str(repo), *args])\n\n\n'
             'def git_paths(repo, *args):\n    r = git(repo, *args)\n'
@@ -474,8 +474,9 @@ void main() {
       ]) {
         expect(problemsOf(src), isNotEmpty, reason: src);
       }
-      // 以 'git' 打头的 record / 元组按 git 的参数表读：内容里没有 config 就放行。
-      expect(problemsOf("describe(('git', 'Git'));"), isEmpty);
+      // 以 'git' 打头的元组交给起 git 进程的调用，按 git 的参数表读：内容里没有
+      // config 就放行（交给别的调用的见「必须直接写在起 git 进程的调用里」）。
+      expect(problemsOf("subprocess.run(('git', 'status'))"), isEmpty);
       // 参数表字面量的前缀（`const`、`<String>`、Rust 的 `&` / `vec!`）由交给 git
       // 的表与实参判断共用一份：直接调用里这几种表照样按 git 参数读到 config。
       for (final String src in <String>[
@@ -3775,7 +3776,13 @@ bool _gitLaunchCall(String src, int open, int before) {
     return false;
   }
   final String lead = src.substring(open < 200 ? 0 : open - 200, open);
-  final String name = RegExp(r'[\w$.]*$').firstMatch(lead)!.group(0)!;
+  // 被调用的名字：Dart 的泛型实参（`gitAt<int>(`）、`.call(` / `?.call(`
+  // （`gitAt.call(`）照样是这个名字的直接调用；空安全的 `?.` / `!` 不算名字。
+  final String name = RegExp(r'([\w$.?!]*)\s*(?:<[\w$<>,.?\s]*>)?\s*$')
+      .firstMatch(lead)!
+      .group(1)!
+      .replaceFirst(RegExp(r'[?!]?\.call$'), '')
+      .replaceAll(RegExp(r'[?!]'), '');
   if (RegExp('^$_gitName\$').hasMatch(name.split('.').last) ||
       _processLaunchCallee.hasMatch(name) ||
       RegExp('$_rustGitArgs\$').hasMatch(lead)) {
