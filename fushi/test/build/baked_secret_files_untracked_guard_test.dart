@@ -17,9 +17,12 @@
 // 规则，对应用例变红）。
 import 'dart:io';
 
+import 'package:analyzer/dart/ast/ast.dart';
+import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 
 import '../../tool/baked_secrets.dart';
+import '../helpers/dart_decl_ast.dart';
 
 /// 仓库根（本测试从 `fushi/` 下跑）。
 final Directory _repo = Directory.current.parent;
@@ -91,6 +94,16 @@ String _ignoreRule() {
   return (code: r.exitCode, out: '${r.stdout}\n${r.stderr}');
 }
 
+/// [from]（`lib/…` 下的文件）里的指令 URI [uri] 指向的 `lib/…` 路径；指向包外
+/// （`dart:`、别的包）给 null。
+String? _libPathOf(String from, String uri) {
+  const String pkg = 'package:fushi/';
+  if (uri.startsWith(pkg)) return 'lib/${uri.substring(pkg.length)}';
+  if (uri.contains(':')) return null;
+  final String dir = p.posix.dirname(from.replaceAll(r'\', '/'));
+  return p.posix.normalize(p.posix.join(dir, uri));
+}
+
 int _guard(Directory dir, String mode) => _run(dir, <String>[mode]).code;
 
 /// 写文件、stage、提交（钩子没装，造历史用）。
@@ -120,17 +133,25 @@ void main() {
     });
 
     test('lib 里 import 的每个 *_secret.dart 都有入库模板（否则 fresh clone 编不过）', () {
-      final RegExp import = RegExp(
-        r"""^import 'package:fushi/(src/[^']*_secret)\.dart';""",
-        multiLine: true,
-      );
+      // 按语法树取 import / export 指令（含条件导入的各分支 URI），注释掉的指令不算；
+      // `package:fushi/…` 与相对路径都解析成 lib 下的路径再判。
       final Set<String> imported = <String>{};
       for (final FileSystemEntity e in Directory(
         'lib',
       ).listSync(recursive: true)) {
         if (e is! File || !e.path.endsWith('.dart')) continue;
-        for (final RegExpMatch m in import.allMatches(e.readAsStringSync())) {
-          imported.add(m.group(1)!);
+        for (final NamespaceDirective d in DartSource.file(
+          e.path,
+        ).unit.directives.whereType<NamespaceDirective>()) {
+          for (final String? uri in <String?>[
+            d.uri.stringValue,
+            for (final Configuration c in d.configurations) c.uri.stringValue,
+          ]) {
+            final String? lib = uri == null ? null : _libPathOf(e.path, uri);
+            if (lib != null && lib.endsWith('_secret.dart')) {
+              imported.add(lib.substring(0, lib.length - '.dart'.length));
+            }
+          }
         }
       }
       expect(
@@ -140,8 +161,8 @@ void main() {
       );
       final List<String> missing = <String>[
         for (final String path in imported)
-          if (!File('lib/${path}.example.dart').existsSync())
-            'lib/$path.dart 缺模板 lib/$path.example.dart',
+          if (!File('$path.example.dart').existsSync())
+            '$path.dart 缺模板 $path.example.dart',
       ];
       expect(missing, isEmpty, reason: missing.join('\n'));
     });

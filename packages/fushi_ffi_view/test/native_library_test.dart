@@ -5,6 +5,7 @@ library;
 
 import 'dart:io';
 
+import 'package:fushi_failures/fushi_failures.dart' show ContractError;
 import 'package:fushi_ffi_view/native_library.dart';
 import 'package:test/test.dart';
 
@@ -173,7 +174,10 @@ void main() {
   });
 
   test('tryLoad is only for optional libraries', () {
-    expect(() => NativeLibraryLoader.tryLoad(_demo), throwsStateError);
+    expect(
+      () => NativeLibraryLoader.tryLoad(_demo),
+      throwsA(isA<ContractError>()),
+    );
     expect(
       NativeLibraryLoader.tryLoad(_optional, libraryPath: '/nope/x.so'),
       isNull,

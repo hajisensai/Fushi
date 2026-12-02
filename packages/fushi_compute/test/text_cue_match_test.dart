@@ -10,6 +10,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:fushi_compute/fushi_compute.dart';
+import 'package:fushi_failures/fushi_failures.dart' show ContractError;
 import 'package:test/test.dart';
 
 String _libraryPath() {
@@ -164,8 +165,8 @@ void main() {
     expect(r.single.score, <double>[1]);
   });
 
-  // 失败只经 NativeCalls 判定（#4727）：原样抛带失败码与 `ffc_last_error` 原因的 NativeCallException。
-  test('非法输入返回错误码 → NativeCallException（不崩）', () {
+  // 失败只经 NativeCalls 判定（#4727）：非法参数按调用契约定性成带真实符号名与原因的 ContractError。
+  test('非法输入返回错误码 → ContractError（不崩）', () {
     expect(
       () => text.match(
         base: 'あいう',
@@ -179,22 +180,11 @@ void main() {
         startMinRemainingRatio: 0.5,
       ),
       throwsA(
-        isA<NativeCallException>()
-            .having(
-              (NativeCallException e) => e.operation,
-              'operation',
-              'ffc_text_cue_match',
-            )
-            .having(
-              (NativeCallException e) => e.status,
-              'status',
-              FfiStatus.invalidArgument,
-            )
-            .having(
-              (NativeCallException e) => e.error?.kind,
-              'error.kind',
-              'invalid_argument',
-            ),
+        isA<ContractError>().having(
+          (ContractError e) => '${e.message}',
+          'message',
+          allOf(contains('ffc_text_cue_match'), contains('invalid argument')),
+        ),
       ),
     );
   });

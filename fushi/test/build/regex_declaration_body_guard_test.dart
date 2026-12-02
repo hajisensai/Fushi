@@ -119,6 +119,15 @@ class CssScanner {
   String? c() => RegExp(r'color:\s*([^;]+)').firstMatch(_css)?.group(1);
 }
 void css() => CssScanner(File('assets/a.css').readAsStringSync()).c();
+class CssOnly {
+  CssOnly.of(this._css);
+  final String _css;
+  String? c() => RegExp(r'color:\s*([^;]+)').firstMatch(_css)?.group(1);
+}
+void css2() {
+  CssOnly.of(File('assets/a.css').readAsStringSync());
+  CssOnly..of(File('lib/z.dart').readAsStringSync());
+}
 """;
     final List<RegexCapture> hits = dartSourceRegexCaptures(src);
     expect(
@@ -153,6 +162,8 @@ void css() => CssScanner(File('assets/a.css').readAsStringSync()).c();
         // 外部类型的读取调用（`SourceReader.read('lib/g.dart')`）：实参里的路径照记。
         '42 value',
         // 第 43、44 行拿字符串当 Pattern（没有组）；第 49 行字段只被传过 CSS：都不算。
+        // 第 55 行字段的具名构造只在第 58 行传 CSS；第 59 行级联段 `CssOnly..of(…)` 不是
+        // 具名构造调用点（选择子链上一环为 null），传的 Dart 不算：不算。
       ],
     );
   });

@@ -3,6 +3,7 @@ import 'dart:ffi';
 import 'dart:typed_data';
 
 import 'package:ffi/ffi.dart';
+import 'package:fushi_failures/fushi_failures.dart';
 import 'package:fushi_ffi_view/fushi_ffi_view.dart';
 
 import '../fushi_compute_library.dart';
@@ -220,7 +221,7 @@ final class FfcOcrLineTracker implements Finalizable {
   );
 
   /// 喂一帧整窗 PNG，区域是客户区归一化坐标（0～1）。静态、按地址调用：在后台 isolate 里跑
-  /// （那边自己 lookup 符号）。PNG 坏或区域与图没有交集抛 [FormatException] / [ArgumentError]。
+  /// （那边自己 lookup 符号）。PNG 坏或区域与图没有交集抛 [FormatException]（都是运行期数据）。
   static FfcOcrLineFrame feedPngAt(
     int address,
     Uint8List png, {
@@ -241,7 +242,8 @@ final class FfcOcrLineTracker implements Finalizable {
       region[1] = top;
       region[2] = width;
       region[3] = height;
-
+      // 帧是截图、识别区是用户框的（运行期）：不是 PNG、识别区和帧不相交（invalidArgument）都是
+      // 输入被拒收，不是绑定契约被破坏。
       final NativeCallException? failed = FushiCompute.require().calls.failure(
         b.feedPng,
         (f) => f(
@@ -253,6 +255,7 @@ final class FfcOcrLineTracker implements Finalizable {
           outLen,
           meta,
         ),
+        inputStatuses: const <int>{FfiStatus.invalidArgument},
       );
       if (failed != null) {
         if (failed.status == FfiStatus.badInput) {
@@ -260,8 +263,8 @@ final class FfcOcrLineTracker implements Finalizable {
             failed.explain('ffc_ocrline_feed_png: undecodable PNG'),
           );
         }
-        if (failed.status == FfiStatus.invalidArgument) {
-          throw ArgumentError(
+        if (failed is NativeInputRejected) {
+          throw FormatException(
             failed.explain('OCR region does not intersect the frame'),
           );
         }
@@ -353,7 +356,7 @@ final class FfcOcrLineTracker implements Finalizable {
   }
 
   void _ensureOpen() {
-    if (_closed) throw StateError('FfcOcrLineTracker is closed');
+    if (_closed) throw InvariantError('FfcOcrLineTracker is closed');
   }
 
   static void _check<F extends Object>(

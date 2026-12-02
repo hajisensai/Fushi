@@ -2,6 +2,7 @@ import 'dart:ffi';
 import 'dart:typed_data';
 
 import 'package:ffi/ffi.dart';
+import 'package:fushi_failures/fushi_failures.dart';
 import 'package:fushi_ffi_view/fushi_ffi_view.dart';
 
 import '../fushi_compute_library.dart';
@@ -159,7 +160,8 @@ final class FushiComputeStats {
   }
 
   static FfcStatSnapshot _decode(Pointer<Uint8> out, int n) {
-    if (n < 24) throw StateError('ffc_stats_derive: short output ($n bytes)');
+    if (n < 24)
+      throw InvariantError('ffc_stats_derive: short output ($n bytes)');
     final Uint64List header = out.cast<Uint64>().asTypedListOutOfLine(3);
     final int nInts = header[0];
     final int nEnds = header[1];
@@ -167,7 +169,7 @@ final class FushiComputeStats {
     final int endsOffset = 24 + nInts * 8;
     final int textOffset = endsOffset + nEnds * 4;
     if (textOffset + nText * 2 != n) {
-      throw StateError('ffc_stats_derive: inconsistent output length');
+      throw InvariantError('ffc_stats_derive: inconsistent output length');
     }
     final Int64List ints = Int64List.fromList(
       (out + 24).cast<Int64>().asTypedListOutOfLine(nInts),

@@ -602,9 +602,11 @@ class FushiComputeImage {
 
   /// `ffc_image_ai_crops*` 的失败：坐标换算后非有限（invalidArgument）抛与旧 `floor()` / `ceil()` 逐字
   /// 一致的 [UnsupportedError]（调用方按这条文案认「整份作废」，所以不拼原生原因）；其余原样抛 [failed]。
+  /// AI 裁剪的失败：框来自检测模型的输出（运行期），坐标是 Infinity / NaN 时内核按输入拒收
+  /// （调用时声明 `invalidArgument` 为输入码）→ [FormatException]；其余原样抛。
   static Never _throwAiCropsFailure(NativeCallException failed) {
-    if (failed.status == FfiStatus.invalidArgument) {
-      throw UnsupportedError('Infinity or NaN toInt');
+    if (failed is NativeInputRejected) {
+      throw FormatException(failed.explain('ai crop box is Infinity or NaN'));
     }
     throw failed;
   }
@@ -1096,11 +1098,11 @@ class FushiComputeImage {
       final NativeCallException? failed = _lib.calls.failure(
         _fitJpeg,
         (f) => f(src, bytes.length, width, height, quality, outPtr, outLen),
+        // 坏数据（badInput）与尺寸 / 参数被内核拒收（invalidArgument，值来自图片本身）都是输入被拒收。
+        inputStatuses: const <int>{FfiStatus.invalidArgument},
       );
       if (failed != null) {
-        if (failed.status == FfiStatus.badInput ||
-            failed.status == FfiStatus.invalidArgument)
-          return null;
+        if (failed is NativeInputRejected) return null;
         throw failed;
       }
       return _takeBytes(outPtr, outLen);
@@ -1163,11 +1165,11 @@ class FushiComputeImage {
           outPtr,
           outLen,
         ),
+        // 坏数据（badInput）与尺寸 / 参数被内核拒收（invalidArgument，值来自图片本身）都是输入被拒收。
+        inputStatuses: const <int>{FfiStatus.invalidArgument},
       );
       if (failed != null) {
-        if (failed.status == FfiStatus.badInput ||
-            failed.status == FfiStatus.invalidArgument)
-          return null;
+        if (failed is NativeInputRejected) return null;
         throw failed;
       }
       return _takeBytes(outPtr, outLen);
@@ -1304,11 +1306,11 @@ class FushiComputeImage {
           outPtr,
           outLen,
         ),
+        // 坏数据（badInput）与尺寸 / 参数被内核拒收（invalidArgument，值来自图片本身）都是输入被拒收。
+        inputStatuses: const <int>{FfiStatus.invalidArgument},
       );
       if (failed != null) {
-        if (failed.status == FfiStatus.badInput ||
-            failed.status == FfiStatus.invalidArgument)
-          return null;
+        if (failed is NativeInputRejected) return null;
         throw failed;
       }
       return _takeBytes(outPtr, outLen);
@@ -1540,6 +1542,7 @@ class FushiComputeImage {
           outPtr,
           outLen,
         ),
+        inputStatuses: const <int>{FfiStatus.invalidArgument},
       );
       if (failed != null) {
         if (failed.status == FfiStatus.badInput) return null;
@@ -1624,6 +1627,7 @@ class FushiComputeImage {
           outPtr,
           outLen,
         ),
+        inputStatuses: const <int>{FfiStatus.invalidArgument},
       );
       if (failed != null) _throwAiCropsFailure(failed);
       final Uint8List blob = _takeBytes(outPtr, outLen);

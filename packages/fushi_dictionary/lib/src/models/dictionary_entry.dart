@@ -1,11 +1,24 @@
 import 'dart:convert';
 
-class DictionaryEntry {
-  factory DictionaryEntry.fromJson(String json) =>
-      DictionaryEntry.fromMap(Map<String, dynamic>.from(jsonDecode(json)));
+import 'package:fushi_core/fushi_core.dart' show parseUntrusted;
 
-  /// [toJson] 那个 JSON 对象解码后的 Map（[fromJson] 的后半步）。
-  factory DictionaryEntry.fromMap(Map<String, dynamic> map) {
+class DictionaryEntry {
+  /// 过进程 / 设备边界的序列化（不可信数据）：形状不符抛 [FormatException]。
+  factory DictionaryEntry.fromJson(String json) => parseUntrusted(
+    'dictionary entry',
+    jsonDecode(json),
+    (Object? m) => DictionaryEntry._decode(m! as Map<String, dynamic>),
+  );
+
+  /// [toJson] 那个 JSON 对象解码后的 Map（[fromJson] 的后半步）。缺的字段取空；有但形状不符
+  /// 经 [parseUntrusted] 抛 [FormatException]。
+  factory DictionaryEntry.fromMap(Map<String, dynamic> map) => parseUntrusted(
+    'dictionary entry',
+    map,
+    (Object? _) => DictionaryEntry._decode(map),
+  );
+
+  factory DictionaryEntry._decode(Map<String, dynamic> map) {
     return DictionaryEntry(
       dictionaryName: map['dictionaryName'] as String? ?? '',
       word: map['word'] as String? ?? '',

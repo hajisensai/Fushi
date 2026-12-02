@@ -300,6 +300,14 @@ void main() {
       'if (<int>{FfiStatus.badInput, FfiStatus.ioError}.contains(r.status)) throw X();',
       'if (r.status == FfiStatus.badInput) {\n  return () => throw X();\n}',
       'if (r.status == ffi.FfiStatus.badInput) throw X();',
+      // 抛藏进返回 Never 的 helper（同文件声明的自动认）：与就地 throw 同罪（2026-12 复审）。
+      'Never _fail(String op, int s) => throw StateError(op);\nvoid f(int status) {\n  if (status != FfiStatus.badInput) return;\n  _fail(\'op\', status);\n}',
+      'Never _fail(int s) => throw StateError(\'x\');\nint g(int rc) {\n  if (rc == FfiStatus.ioError) _fail(rc);\n  return rc;\n}',
+      // 「调了就抛」按体派生，不只认字面 Never（PR #4738 第五次复审）：void 块体里 throw、省略返回
+      // 类型的 => throw、经另一个这类 helper 转一手的，都与就地 throw 同罪。
+      'void _raise(int s) {\n  log(s);\n  throw StateError(\'x\');\n}\nvoid f(int s) {\n  if (s == FfiStatus.ioError) _raise(s);\n}',
+      '_raise(int s) => throw StateError(\'x\');\nvoid f(int s) {\n  if (s == FfiStatus.ioError) _raise(s);\n}',
+      'void _fail(int s) {\n  if (s > 0) {\n    throw StateError(\'a\');\n  } else {\n    throw StateError(\'b\');\n  }\n}\nvoid _raise(int s) {\n  _fail(s);\n}\nvoid f(int s) {\n  if (s == FfiStatus.ioError) _raise(s);\n}',
       "int g(({int status, Uint8List bytes}) r) {\n  if (r.status == FfiStatus.ok) return 0;\n  throw StateError('g');\n}",
     ];
     const List<String> fine = <String>[
@@ -326,6 +334,13 @@ void main() {
       'bool get unsupported => status == FfiStatus.musicUnsupported;',
       'final NativeCallException? failed = calls.failure(op, status);\nif (failed == null) return v;\nif (status == FfiStatus.computeUpscaleNotReady) {\n  return null;\n}\nthrow failed;',
       'if (status == FfiStatus.badInput) return null;\nreturn decode(bytes);',
+      // 返回 Never 的 helper 收到的是 NativeCallException 对象：原因在。
+      'Never _raise(NativeCallException failed) => throw failed;\nvoid f(int status) {\n  final NativeCallException? failed = calls.failure(op, status);\n  if (failed == null) return;\n  if (failed.status == FfiStatus.badInput) _raise(failed);\n}',
+      // 有正常返回路径的 helper（条件抛、带 return）不是「调了就抛」，按普通调用算。
+      'void _log(int s) {\n  if (s < 0) throw StateError(\'neg\');\n}\nvoid f(int s) {\n  if (s == FfiStatus.ioError) _log(s);\n}',
+      'int _parse(int s) {\n  if (s < 0) throw StateError(\'neg\');\n  return s;\n}\nvoid f(int s) {\n  if (s == FfiStatus.badInput) _parse(s);\n}',
+      // `inputStatuses:` 是交给 NativeCalls 定性的声明，不是绑定自己分流。
+      "final NativeCallException? failed = calls.failure(\n  op,\n  status,\n  inputStatuses: const <int>{FfiStatus.invalidArgument},\n);\nif (failed == null) return;\nif (out.isEmpty) throw StateError('empty');\nthrow failed;",
       '// if (status != FfiStatus.ok) throw StateError(\'x\');',
       "final String s = 'status != FfiStatus.ok';",
       "_ => throw StateError('ffc_upscale_submit: unknown result \$result'),",
@@ -336,6 +351,46 @@ void main() {
     for (final String source in fine) {
       expect(flagged(source), isFalse, reason: source);
     }
+  });
+
+  test('跨文件的「调了就抛」helper 与本文件声明在同一个不动点里收敛（PR #4738 第六次复审）', () {
+    const String crossFile = "Never throwX(int s) => throw StateError('x');";
+    // 跨文件 helper 之间互相转调：整张声明表上求不动点，不按文件各求一次。
+    expect(
+      neverReturningFunctions(<String>[
+        crossFile,
+        'void relay(int s) {\n  throwX(s);\n}',
+        'void relay2(int s) => relay(s);',
+      ]),
+      containsAll(<String>['throwX', 'relay', 'relay2']),
+    );
+    final Set<String> helpers = <String>{'throwX'};
+    // 本文件的私有函数只转调跨文件 helper：判码后调它必须报。
+    expect(
+      rawStatusThrowLines(
+        'void _raise(int s) {\n  throwX(s);\n}\n'
+        'void f(int s) {\n  if (s == FfiStatus.ioError) _raise(s);\n}',
+        neverHelpers: helpers,
+      ),
+      <int>[5],
+    );
+    expect(
+      rawStatusThrowLines(
+        'void _a(int s) => throwX(s);\nvoid _b(int s) {\n  _a(s);\n}\n'
+        'void f(int s) {\n  if (s == FfiStatus.ioError) _b(s);\n}',
+        neverHelpers: helpers,
+      ),
+      <int>[6],
+    );
+    // 有正常返回路径的转手不算。
+    expect(
+      rawStatusThrowLines(
+        'void _maybe(int s) {\n  if (s > 0) throwX(s);\n}\n'
+        'void f(int s) {\n  if (s == FfiStatus.ioError) _maybe(s);\n}',
+        neverHelpers: helpers,
+      ),
+      isEmpty,
+    );
   });
 
   test('dartStatements：按 ; { } 切、折叠空白、行号指回起始行、注释不进语料', () {
@@ -377,6 +432,7 @@ void main() {
         'packages/fushi_music/lib',
       ]),
     );
+    final Set<String> neverHelpers = <String>{};
     void scan(String root, {required bool bindings}) {
       final Directory dir = Directory(p.join(repo, root));
       if (!dir.existsSync()) return;
@@ -392,13 +448,32 @@ void main() {
           if (bad) stray.add('$rel:${s.line}: ${s.text}');
         }
         if (bindings) {
-          for (final int line in rawStatusThrowLines(source)) {
+          for (final int line in rawStatusThrowLines(
+            source,
+            neverHelpers: neverHelpers,
+          )) {
             stray.add('$rel:$line: 按原始返回码分流后抛');
           }
         }
       }
     }
 
+    // 跨文件的「调了就抛」的 helper：各绑定包全部文件的声明合成一张表、求一个不动点（判码后调它
+    // 等于就地 throw；跨文件互相转调的同样收进来）。
+    neverHelpers.addAll(
+      neverReturningFunctions(<String>[
+        for (final String root in bindingRoots)
+          for (final File f in Directory(
+            p.join(repo, root),
+          ).listSync(recursive: true).whereType<File>())
+            if (f.path.endsWith('.dart')) f.readAsStringSync(),
+      ]),
+    );
+    expect(
+      neverHelpers,
+      isNot(contains('throwFfcStatus')),
+      reason: '返回码只经 NativeCalls.classify 定性，不另立按码抛的 helper',
+    );
     for (final String root in bindingRoots) {
       scan(root, bindings: true);
     }

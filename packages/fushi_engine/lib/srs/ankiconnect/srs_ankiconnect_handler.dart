@@ -29,8 +29,8 @@ import 'package:fushi_engine/srs/ankiconnect/srs_ankiconnect_media.dart';
 import 'package:fushi_engine/srs/srs_browse.dart';
 import 'package:fushi_engine/srs/srs_builtin.dart';
 import 'package:fushi_engine/srs/srs_db_store.dart';
-import 'package:fushi_engine/srs/srs_note_card_gate.dart';
 import 'package:fushi_engine/srs/srs_unavailable.dart';
+import 'package:fushi_engine/srs/srs_note_card_gate.dart';
 
 /// 兼容的 AnkiConnect API 版本。
 const int kSrsAnkiConnectVersion = 6;
@@ -137,6 +137,9 @@ class _NoteCandidate {
 }
 
 class SrsAnkiConnectHandler {
+  /// [store] 交回宿主当前的复习库；[mediaSink] 把媒体落进它的媒体目录。复习库此刻不可用（模块关着、
+  /// 库没打开 / 已关、profile 不在了）时两者**一律抛 [SrsUnavailableException]**——这是本类认「库不可用」
+  /// 的唯一形状：[close] 见到它静默返回，请求回包的 `error` 给它的 `message`。别的失败照常上抛 / 回包。
   SrsAnkiConnectHandler({
     required Future<SrsDbStore> Function() store,
     required this.instanceId,
@@ -309,6 +312,8 @@ class SrsAnkiConnectHandler {
     } on _AcError catch (e) {
       return <String, Object?>{'result': null, 'error': e.message};
     } on SrsAnkiMediaException catch (e) {
+      return <String, Object?>{'result': null, 'error': e.message};
+    } on SrsUnavailableException catch (e) {
       return <String, Object?>{'result': null, 'error': e.message};
     } on Object catch (e) {
       return <String, Object?>{'result': null, 'error': '$e'};

@@ -743,7 +743,13 @@ class SrtBookRepository {
     book.author = r.author;
     book.audioRoot = r.audioRoot;
     book.audioPaths = r.audioPathsJson != null
-        ? (jsonDecode(r.audioPathsJson!) as List).cast<String>()
+        ? parseUntrusted(
+            'audio paths',
+            jsonDecode(r.audioPathsJson!),
+            (Object? j) => <String>[
+              for (final Object? p in j! as List) p! as String,
+            ],
+          )
         : null;
     book.srtPath = r.srtPath;
     book.coverPath = r.coverPath;

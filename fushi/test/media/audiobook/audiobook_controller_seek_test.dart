@@ -308,7 +308,7 @@ void main() {
         final int calls = platform.player!.seeks.length;
         await expectLater(
           controller.restoreToFileOffset(fileIndex: 0, positionMs: 3000),
-          throwsRangeError,
+          throwsA(isA<AudiobookLocatorOutOfRange>()),
         );
         expect(platform.player!.seeks.length, calls);
       },
@@ -329,15 +329,15 @@ void main() {
         );
         await expectLater(
           controller.restoreToFileOffset(fileIndex: -1, positionMs: 0),
-          throwsRangeError,
+          throwsA(isA<AudiobookLocatorOutOfRange>()),
         );
         await expectLater(
           controller.restoreToFileOffset(fileIndex: 1, positionMs: 0),
-          throwsRangeError,
+          throwsA(isA<AudiobookLocatorOutOfRange>()),
         );
         await expectLater(
           controller.restoreToFileOffset(fileIndex: 0, positionMs: -1),
-          throwsRangeError,
+          throwsA(isA<AudiobookLocatorOutOfRange>()),
         );
         expect(controller.pendingSeekKindForTesting, isNull);
         await controller.restoreToFileOffset(fileIndex: 0, positionMs: 55000);

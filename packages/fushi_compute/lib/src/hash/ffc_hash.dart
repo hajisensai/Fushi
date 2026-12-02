@@ -5,6 +5,7 @@ import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:ffi/ffi.dart';
+import 'package:fushi_failures/fushi_failures.dart';
 import 'package:fushi_ffi_view/fushi_ffi_view.dart';
 
 import '../fushi_compute_library.dart';
@@ -255,8 +256,8 @@ sealed class FfcStreamingHash implements Finalizable {
   }
 
   void _checkUsable() {
-    if (_closed) throw StateError('native hasher already closed');
-    if (_finished) throw StateError('native hasher already finalized');
+    if (_closed) throw InvariantError('native hasher already closed');
+    if (_finished) throw InvariantError('native hasher already finalized');
   }
 
   /// 释放上下文与缓冲区；幂等。
@@ -425,9 +426,10 @@ Future<String> ffcSha256File(String path, {FushiCompute? library}) async {
 ///
 /// 给了 [cancel] 就走可取消的 `ffc_hash_sha256_file_cancellable`：别的 isolate 对同一面
 /// 标志 [FfcCancelFlag.cancel] 后，原生侧在读下一块（1 MiB）之前停下、关文件，这里抛
-/// [FfcCancelledException]（调用前已取消则不开文件直接抛）。
+/// [NativeCallCancelled]。
 ///
-/// 打不开 / 读失败抛 [FileSystemException]；库不可用抛 [NativeLibraryUnavailableError]。
+/// 打不开 / 读失败抛 [NativeIoFailure]（`FileSystemException`）；库不可用抛
+/// [NativeLibraryUnavailableError]。
 String ffcSha256FileSync(
   String path, {
   FushiCompute? library,
@@ -459,16 +461,6 @@ String ffcSha256FileSync(
   });
 }
 
-/// 整文件哈希被 [FfcCancelFlag] 取消（原生侧已停下、已关文件）。
-final class FfcCancelledException implements Exception {
-  const FfcCancelledException(this.path);
-
-  final String path;
-
-  @override
-  String toString() => 'FfcCancelledException: hashing cancelled ($path)';
-}
-
 /// 跨 isolate 的取消标志：原生内存里一个 4 字节对齐的 `u32`（初值 0），交给
 /// [ffcSha256FileSync] 的 `cancel`。
 ///
@@ -493,7 +485,7 @@ final class FfcCancelFlag {
   /// 在另一个 isolate 里包住 [create] 出来的那面标志（同一进程，按 [address]）。不持有
   /// 内存，不能 [dispose]。
   factory FfcCancelFlag.attach(int address, {FushiCompute? library}) {
-    if (address == 0) throw ArgumentError.value(address, 'address');
+    if (address == 0) throw ContractError('FfcCancelFlag.attach: address is 0');
     return FfcCancelFlag._(
       Pointer<Uint32>.fromAddress(address),
       _HashBindings.of(library ?? FushiCompute.require()),
@@ -520,21 +512,23 @@ final class FfcCancelFlag {
 
   /// 释放标志内存（幂等）。只有 [create] 出来的那一方能调，且须在用到它的调用都返回之后。
   void dispose() {
-    if (!_owned) throw StateError('attached cancel flag does not own memory');
+    if (!_owned)
+      throw InvariantError('attached cancel flag does not own memory');
     if (_disposed) return;
     _disposed = true;
     calloc.free(_flag);
   }
 
   void _checkAlive() {
-    if (_disposed) throw StateError('cancel flag already disposed');
+    if (_disposed) throw InvariantError('cancel flag already disposed');
   }
 }
 
 /// 整个文件的 CRC-32（IEEE，zip 用的那个），同步：读盘与计算都在原生库里一次做完
 /// （`ffc_hash_crc32_file`），不挡 GC，理由同 [ffcSha256FileSync]。只该在后台 isolate 里调。
 ///
-/// 打不开 / 读失败抛 [FileSystemException]；库不可用抛 [NativeLibraryUnavailableError]。
+/// 打不开 / 读失败抛 [NativeIoFailure]（`FileSystemException`）；库不可用抛
+/// [NativeLibraryUnavailableError]。
 int ffcCrc32FileSync(String path, {FushiCompute? library}) {
   final _HashBindings b = _HashBindings.of(library ?? FushiCompute.require());
   return using((Arena arena) {
@@ -550,8 +544,10 @@ int ffcCrc32FileSync(String path, {FushiCompute? library}) {
   });
 }
 
-/// 把 [path] 按 UTF-8 放进 [arena]，跑一次整文件哈希调用 [call]，按状态码抛错。
-/// [fn] 是 [call] 调的那个导出（失败报告里的调用名取它的符号名）。
+/// 把 [path] 按 UTF-8 放进 [arena]，跑一次整文件哈希调用 [call]：打不开 / 读失败抛
+/// [NativeIoFailure]（`FileSystemException`，带 [path] 与原生原因），经取消标志取消抛
+/// [NativeCallCancelled]（[NativeCalls.classify] 的通用定性）。[fn] 是 [call] 调的那个导出（失败报告
+/// 里的调用名取它的符号名）。
 void _fileHashCall<F extends Object>(
   NativeCalls calls,
   NativeFn<F> fn,
@@ -563,22 +559,11 @@ void _fileHashCall<F extends Object>(
   final Uint8List bytes = utf8.encode(path);
   final Pointer<Uint8> pathPtr = arena<Uint8>(max(bytes.length, 1));
   pathPtr.asTypedListOutOfLine(bytes.length).setAll(0, bytes);
-  final NativeCallException? failed = calls.failure(
+  calls.check(
     fn,
     (f) => call(f, pathPtr, bytes.length, arena<Uint64>()),
+    path: path,
   );
-  if (failed == null) return;
-  if (failed.status == FfiStatus.ioError) {
-    final NativeError? error = failed.error;
-    throw FileSystemException(
-      error == null
-          ? 'Cannot read file for hashing'
-          : 'Cannot read file for hashing: ${error.message}',
-      path,
-    );
-  }
-  if (failed.status == FfiStatus.cancelled) throw FfcCancelledException(path);
-  throw failed;
 }
 
 String _hex(Uint8List bytes, int start, int end) {
@@ -745,7 +730,7 @@ Uint8List ffcUuidV5(
   FushiCompute? library,
 }) {
   if (namespace.length != 16) {
-    throw ArgumentError.value(
+    throw ContractError.value(
       namespace.length,
       'namespace',
       'must be 16 bytes',
@@ -787,7 +772,7 @@ Uint64List ffcHash53Batch(
 }) {
   for (int i = 0; i < prefix.length; i++) {
     if (prefix.codeUnitAt(i) >= 0x80) {
-      throw ArgumentError.value(prefix, 'prefix', 'must be ASCII');
+      throw ContractError.value(prefix, 'prefix', 'must be ASCII');
     }
   }
   final int n = inputs.length;

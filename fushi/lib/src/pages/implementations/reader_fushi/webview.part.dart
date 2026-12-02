@@ -147,7 +147,7 @@ extension _ReaderWebView on _ReaderFushiPageState {
       }
       final Set<String> allowedPaths =
           (_settings?.customFonts ?? <Map<String, dynamic>>[])
-              .map((e) => e['path'] as String?)
+              .map((e) => e['path'])
               .whereType<String>()
               .map(p.canonicalize)
               .toSet();

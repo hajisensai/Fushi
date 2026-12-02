@@ -3984,8 +3984,8 @@ class VideoPlayerController extends ChangeNotifier
     final dynamic nativePlayer = player.platform;
     try {
       await nativePlayer.setProperty('http-proxy', nativeProxy.toString());
-    } on Object {
-      throw StateError('Unable to configure native network proxy');
+    } on Exception catch (e) {
+      throw NativeProxySetupException(e);
     }
     if (!_isCurrentLoad(player, loadToken)) return;
 
@@ -7439,4 +7439,15 @@ class VideoPlayerController extends ChangeNotifier
     _lastSavedSec = posMs ~/ 1000;
     unawaited(onPositionWrite?.call(bookUid, posMs));
   }
+}
+
+/// 播放器原生层拒绝设置 Dart 侧网络代理（`http-proxy`）：运行期失败，加载流程的错误边界
+/// 接住它进加载失败态。不退回直连——HLS 分段、重定向和外挂音轨必须走同一套 Dart 代理策略。
+final class NativeProxySetupException implements Exception {
+  const NativeProxySetupException(this.cause);
+
+  final Exception cause;
+
+  @override
+  String toString() => 'Unable to configure native network proxy: $cause';
 }

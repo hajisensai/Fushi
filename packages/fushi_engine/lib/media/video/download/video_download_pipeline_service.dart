@@ -942,6 +942,17 @@ Future<Set<String>> loadEmbeddedTorrentResumeIds(FushiDatabase database) async {
   );
 }
 
+/// 下载后端此刻的状态不让这一步往下走（分类建不出来、拒收种子、任务不见了、种子里没有可见文件）：
+/// 运行期状态，不是编程错误。阶段的失败处理照常记进 `lastError`、按退避重试 / 落 failed。
+class VideoDownloadBackendRejected implements Exception {
+  const VideoDownloadBackendRejected(this.message);
+
+  final String message;
+
+  @override
+  String toString() => message;
+}
+
 /// [loadEmbeddedTorrentResumeIds] 的变更流：任务表或来源表变了就按同一判据
 /// （[legacyEmbeddedTorrentResumeIds]）从观察交来的行重算，**集合真变了才发**。
 ///
@@ -1370,7 +1381,11 @@ class VideoDownloadPipelineService implements VideoDownloadTaskSnapshotSource {
     );
     _validateManagedSource(source);
     if (request.maxAttempts <= 0) {
-      throw ArgumentError.value(request.maxAttempts, 'maxAttempts');
+      throw ContractError.value(
+        request.maxAttempts,
+        'maxAttempts',
+        'must be positive',
+      );
     }
     final String? rawHash = request.resource.infoHash?.trim().toLowerCase();
     final String? hash = rawHash == null || rawHash.isEmpty ? null : rawHash;
@@ -1482,7 +1497,7 @@ class VideoDownloadPipelineService implements VideoDownloadTaskSnapshotSource {
     final String? magnet = request.magnetUri?.trim();
     final InspectedTorrentMetainfo? metainfo = request.metainfo;
     if ((magnet == null || magnet.isEmpty) == (metainfo == null)) {
-      throw ArgumentError(
+      throw ContractError(
         'exactly one of magnetUri and metainfo must be provided',
       );
     }
@@ -1495,15 +1510,19 @@ class VideoDownloadPipelineService implements VideoDownloadTaskSnapshotSource {
     }
     final String title = request.title.trim();
     if (title.isEmpty) {
-      throw ArgumentError.value(request.title, 'title');
+      throw ContractError.value(request.title, 'title', 'must not be blank');
     }
     if (request.maxAttempts <= 0) {
-      throw ArgumentError.value(request.maxAttempts, 'maxAttempts');
+      throw ContractError.value(
+        request.maxAttempts,
+        'maxAttempts',
+        'must be positive',
+      );
     }
     Set<int>? selectedFileIndexes = request.selectedFileIndexes;
     if (selectedFileIndexes != null) {
       if (metainfo == null || selectedFileIndexes.isEmpty) {
-        throw ArgumentError(
+        throw ContractError(
           'selectedFileIndexes requires non-empty .torrent metainfo selection',
         );
       }
@@ -1511,7 +1530,7 @@ class VideoDownloadPipelineService implements VideoDownloadTaskSnapshotSource {
         for (final InspectedTorrentFile file in metainfo.files) file.index,
       };
       if (available.isEmpty || !available.containsAll(selectedFileIndexes)) {
-        throw ArgumentError.value(
+        throw ContractError.value(
           selectedFileIndexes,
           'selectedFileIndexes',
           'selection contains an index absent from metainfo',
@@ -1535,7 +1554,7 @@ class VideoDownloadPipelineService implements VideoDownloadTaskSnapshotSource {
     final DiscoveryMediaKind? discoveryKind = request.discoveryKind;
     final bool video = discoveryKind == null;
     if (video && !request.importAfterDownload) {
-      throw ArgumentError('video tasks cannot use download-only policy');
+      throw ContractError('video tasks cannot use download-only policy');
     }
     if (video) {
       final MediaSourceRow? source = request.targetSourceId == null
@@ -2846,7 +2865,9 @@ class VideoDownloadPipelineService implements VideoDownloadTaskSnapshotSource {
     final VideoDownloadBackendBinding binding = await _binding(job);
     final String category = job.category ?? '';
     if (category.isEmpty || !await binding.backend.prepareCategory(category)) {
-      throw StateError('download category is unavailable');
+      throw const VideoDownloadBackendRejected(
+        'download category is unavailable',
+      );
     }
     _ensureLeaseHeld();
     final TorrentAddPayload payload = await _resolvePayload(job);
@@ -2917,7 +2938,9 @@ class VideoDownloadPipelineService implements VideoDownloadTaskSnapshotSource {
         );
         _ensureLeaseHeld();
         if (present == null) {
-          throw StateError('download backend rejected the torrent');
+          throw const VideoDownloadBackendRejected(
+            'download backend rejected the torrent',
+          );
         }
       }
       // 整颗重新投递会让后端丢掉此前写的特典 skip 优先级：下一轮观察重新写。
@@ -3033,7 +3056,9 @@ class VideoDownloadPipelineService implements VideoDownloadTaskSnapshotSource {
 
     _ensureLeaseHeld();
     if (!added) {
-      throw StateError('download backend rejected the paused torrent');
+      throw const VideoDownloadBackendRejected(
+        'download backend rejected the paused torrent',
+      );
     }
     try {
       await _applyPersistedFileSelection(
@@ -3303,7 +3328,9 @@ class VideoDownloadPipelineService implements VideoDownloadTaskSnapshotSource {
         );
         return;
       }
-      throw StateError(videoDownloadMissingBackendTaskError);
+      throw const VideoDownloadBackendRejected(
+        videoDownloadMissingBackendTaskError,
+      );
     }
     if (snapshot.isFailure) {
       throw VideoDownloadPipelineActionRequired(
@@ -3335,7 +3362,9 @@ class VideoDownloadPipelineService implements VideoDownloadTaskSnapshotSource {
     }
     final List<TorrentFileEntry> files = await binding.backend.listFiles(hash);
     _ensureLeaseHeld();
-    if (files.isEmpty) throw StateError('download has no visible files');
+    if (files.isEmpty) {
+      throw const VideoDownloadBackendRejected('download has no visible files');
+    }
     await _ensureDownloadedFileRows(job, files);
     await _advance(
       job,

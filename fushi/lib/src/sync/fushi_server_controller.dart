@@ -64,9 +64,6 @@ final InterconnectGraphicSubtitleExporter _appGraphicSubtitleExporter =
 /// remotely launched game, or null when the host streams its running game.
 typedef GameStreamStartingCallback = Future<void> Function({String? gameId});
 
-/// Result of a [FushiSyncServerController.start] attempt, so the caller (the
-/// settings toggle) can surface the right message while a headless app-init
-/// start can just log a failure.
 /// 开游戏串流被拒：此刻没有在跑的 Windows 游戏会话、互联服务起不来、或起服务期间游戏会话变了。
 /// 都是运行期状态，不是编程错误——游戏首页的 `on Exception` 错误边界把 [message] 拼进失败 toast。
 final class GameStreamStartException implements Exception {
@@ -78,6 +75,9 @@ final class GameStreamStartException implements Exception {
   String toString() => message;
 }
 
+/// Result of a [FushiSyncServerController.start] attempt, so the caller (the
+/// settings toggle) can surface the right message while a headless app-init
+/// start can just log a failure.
 sealed class FushiServerStartOutcome {
   const FushiServerStartOutcome();
 }
@@ -718,6 +718,11 @@ class FushiSyncServerController extends ChangeNotifier {
       // retries automatically.
       notifyListeners();
       return FushiServerPortInUse(e.port);
+    } on NativeLibraryUnavailableError {
+      // 原生库是硬依赖：加载不了是部署缺陷，不并进「服务器没起来」的提示。资源照样先收干净。
+      await _rollbackFailedStart(server);
+      notifyListeners();
+      rethrow;
     } catch (e) {
       // BUG-1551：同上，只清自己。此外这个 catch 罩着 `_startBroadcast`——广播失败
       // 时 socket 已经绑上了，直接把句柄丢掉就是泄漏一个停不掉的监听端口，故先把它

@@ -1,6 +1,7 @@
 import 'dart:ffi';
 import 'dart:typed_data';
 
+import 'package:fushi_failures/fushi_failures.dart';
 import 'package:fushi_ffi_view/fushi_ffi_view.dart';
 
 import '../fushi_compute_library.dart';
@@ -163,7 +164,7 @@ final class FfcAvifAnimation implements Finalizable {
 
   /// 解下一帧（末帧之后回到第 0 帧）。坏样本返回 null（调用方停在已显示的帧上）。
   FfcAvifFrame? nextFrame() {
-    if (_closed) throw StateError('FfcAvifAnimation is closed');
+    if (_closed) throw InvariantError('FfcAvifAnimation is closed');
     final int len = width * height * 4;
     final Pointer<Uint8> out = _out.pointer;
     final Pointer<Uint32> meta = _meta.pointer.cast();

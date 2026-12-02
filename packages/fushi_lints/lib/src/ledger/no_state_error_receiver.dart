@@ -111,18 +111,6 @@ abstract final class StateErrorReceivers {
       'P2P 节点被 restart 关掉的竞态',
     ),
     Allowance(
-      'packages/fushi_engine/lib/media/video/bitmap_subtitle/graphic_subtitle_track_extract.dart',
-      StateErrorReceivers.onKind,
-      1,
-      'readMore：文件比已解析位置短',
-    ),
-    Allowance(
-      'packages/fushi_engine/lib/media/video/bluray/aacs_media_session.dart',
-      StateErrorReceivers.onKind,
-      1,
-      'AacsStreamRelay.open：配置不对',
-    ),
-    Allowance(
       'packages/fushi_engine/lib/media/video/disc/disc_library_import.dart',
       StateErrorReceivers.onKind,
       1,

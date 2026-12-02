@@ -8,7 +8,11 @@ import 'dart:convert' show jsonDecode, jsonEncode;
 
 import 'package:drift/drift.dart' show Value;
 import 'package:fushi_core/fushi_core.dart'
-    show FushiDatabase, UpdateFeedEntriesCompanion, UpdateFeedEntryRow;
+    show
+        FushiDatabase,
+        UpdateFeedEntriesCompanion,
+        UpdateFeedEntryRow,
+        ContractError;
 
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/prefs/app_pref_keys.dart'
@@ -82,14 +86,6 @@ class UpdateFeedService implements UpdateFeedPublisher {
   /// （分组通知的 id 由组名派生，事先不可枚举）。
   final Map<UpdateFeedKind, Set<int>> _shownIds = <UpdateFeedKind, Set<int>>{};
 
-  /// 这个域要不要提醒。默认全开——用户装了订阅功能就是想被告知，默认关等于功能
-  /// 不存在。
-  bool isKindEnabled(UpdateFeedKind kind) =>
-      _prefs.get(updateFeedEnabledPref(kind));
-
-  Future<void> setKindEnabled(UpdateFeedKind kind, bool enabled) =>
-      _prefs.set(updateFeedEnabledPref(kind), enabled);
-
   /// 系统通知总开关（用户偏好）。默认开；关掉后仍照常投递、照常出红点。
   ///
   /// 只是偏好的一半：真能不能发还要系统点头（[systemNotificationsGranted]）。
@@ -161,7 +157,9 @@ class UpdateFeedService implements UpdateFeedPublisher {
     UpdateFeedKind kind,
     List<UpdateFeedDraft> drafts,
   ) async {
-    if (drafts.isEmpty || !isKindEnabled(kind)) {
+    // 域开关直接按类型化键读（[updateFeedEnabledPref]，默认全开——用户装了订阅
+    // 功能就是想被告知）；读写入口只有这把键，service 不另包一层方法。
+    if (drafts.isEmpty || !_prefs.get(updateFeedEnabledPref(kind))) {
       return const UpdateFeedPublishResult(
         newEntries: <UpdateFeedDraft>[],
         notificationSent: false,
@@ -171,7 +169,7 @@ class UpdateFeedService implements UpdateFeedPublisher {
     final List<UpdateFeedDraft> fresh = <UpdateFeedDraft>[];
     for (final UpdateFeedDraft draft in drafts) {
       if (draft.kind != kind) {
-        throw ArgumentError.value(
+        throw ContractError.value(
           draft.kind,
           'drafts',
           'publishBatch 的 drafts 必须与 kind 同域（通知按域合并，混域会把两个域的'

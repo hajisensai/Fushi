@@ -8,7 +8,8 @@ import 'package:fushi_core/fushi_core.dart'
         legacyHibikiDatabaseFileName,
         scratchRootDirectory,
         scratchSessionDirectory,
-        systemTempRootDirectory;
+        systemTempRootDirectory,
+        InvariantError;
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -1792,7 +1793,7 @@ class AppPaths {
     StorageRootId.scratch => Future<Directory>.value(scratchRootDirectory()),
     StorageRootId.appCache => _resolveAppCacheRoot(),
     StorageRootId.userExports => userExportsBaseDirectory(),
-    StorageRootId.hostData => throw StateError(
+    StorageRootId.hostData => throw InvariantError(
       'the app has no ${root.name} root (headless server only)',
     ),
   };

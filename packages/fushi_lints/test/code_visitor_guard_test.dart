@@ -1,3 +1,9 @@
+/// 两条用例都要把整个 `lib/` 解析一遍（冷启动单跑约 10 秒）：在 `dart test` 全量并发下
+/// 默认 30 秒会被机器负载顶穿（+588 -1，超时的正是这里），所以只解析一次（`setUpAll`），
+/// 超时按整包解析定。
+@Timeout(Duration(minutes: 3))
+library;
+
 import 'dart:io';
 
 import 'package:analyzer/dart/analysis/analysis_context_collection.dart';
@@ -28,43 +34,50 @@ const Set<String> _codeVisitors = <String>{
 /// 构造 / 读写（值流因此曾把事件处理函数的形参判成来源未知，播放意图规则误报）。
 /// 按解析出的父类型判，不按类名文本。
 void main() {
-  test('lib/ 里的递归访问器都继承 CodeVisitor / CodeGeneralizingVisitor', () async {
-    final String lib = p.normalize(p.join(Directory.current.path, 'lib'));
+  final String lib = p.normalize(p.join(Directory.current.path, 'lib'));
+
+  // `lib/` 里每个文件的解析结果（两条用例共用）。
+  final List<ResolvedUnitResult> units = <ResolvedUnitResult>[];
+  setUpAll(() async {
     final AnalysisContextCollection collection = AnalysisContextCollection(
       includedPaths: <String>[lib],
     );
-    final List<String> offenders = <String>[];
-    int checked = 0;
     for (final context in collection.contexts) {
       for (final String path in context.contextRoot.analyzedFiles()) {
         if (!path.endsWith('.dart')) continue;
         final SomeResolvedUnitResult result = await context.currentSession
             .getResolvedUnit(path);
-        if (result is! ResolvedUnitResult) continue;
-        for (final ClassDeclaration d
-            in result.unit.declarations.whereType<ClassDeclaration>()) {
-          final ClassElement? c = d.declaredFragment?.element;
-          if (c == null) continue;
-          final bool recursive = c.allSupertypes.any(
-            (InterfaceType t) =>
-                _recursiveVisitors.contains(t.element.name) &&
-                t.element.library.uri.toString().startsWith(
-                  'package:analyzer/',
-                ),
-          );
-          if (!recursive) continue;
-          checked++;
-          final bool viaCodeVisitor =
-              _codeVisitors.contains(c.name) ||
-              c.allSupertypes.any(
-                (InterfaceType t) =>
-                    _codeVisitors.contains(t.element.name) &&
-                    t.element.library.uri.toString() ==
-                        'package:fushi_lints/src/code_visitor.dart',
-              );
-          if (!viaCodeVisitor) {
-            offenders.add('${p.relative(path, from: lib)}: ${c.name}');
-          }
+        if (result is ResolvedUnitResult) units.add(result);
+      }
+    }
+  });
+
+  test('lib/ 里的递归访问器都继承 CodeVisitor / CodeGeneralizingVisitor', () {
+    final List<String> offenders = <String>[];
+    int checked = 0;
+    for (final ResolvedUnitResult result in units) {
+      final String path = result.path;
+      for (final ClassDeclaration d
+          in result.unit.declarations.whereType<ClassDeclaration>()) {
+        final ClassElement? c = d.declaredFragment?.element;
+        if (c == null) continue;
+        final bool recursive = c.allSupertypes.any(
+          (InterfaceType t) =>
+              _recursiveVisitors.contains(t.element.name) &&
+              t.element.library.uri.toString().startsWith('package:analyzer/'),
+        );
+        if (!recursive) continue;
+        checked++;
+        final bool viaCodeVisitor =
+            _codeVisitors.contains(c.name) ||
+            c.allSupertypes.any(
+              (InterfaceType t) =>
+                  _codeVisitors.contains(t.element.name) &&
+                  t.element.library.uri.toString() ==
+                      'package:fushi_lints/src/code_visitor.dart',
+            );
+        if (!viaCodeVisitor) {
+          offenders.add('${p.relative(path, from: lib)}: ${c.name}');
         }
       }
     }
@@ -79,30 +92,21 @@ void main() {
   // raw_pref_access 的隐式 this 判据等处都有）。语义上的接收者一律 `realTarget`；按树结构
   // 走子节点 / 判子节点位置才用 `syntacticReceiver`（lib/src/syntactic_receiver.dart，
   // 唯一允许读 `.target` 的地方）。按解析出的接收者静态类型判，不按变量名。
-  test('lib/ 里不直接读调用 / 属性访问 / 下标的 .target（语义用 realTarget）', () async {
-    final String lib = p.normalize(p.join(Directory.current.path, 'lib'));
+  test('lib/ 里不直接读调用 / 属性访问 / 下标的 .target（语义用 realTarget）', () {
     final String helper = p.join(lib, 'src', 'syntactic_receiver.dart');
-    final AnalysisContextCollection collection = AnalysisContextCollection(
-      includedPaths: <String>[lib],
-    );
     final List<String> offenders = <String>[];
     int helperHits = 0;
-    for (final context in collection.contexts) {
-      for (final String path in context.contextRoot.analyzedFiles()) {
-        if (!path.endsWith('.dart')) continue;
-        final SomeResolvedUnitResult result = await context.currentSession
-            .getResolvedUnit(path);
-        if (result is! ResolvedUnitResult) continue;
-        final _TargetReads scan = _TargetReads();
-        result.unit.accept(scan);
-        if (p.equals(path, helper)) {
-          helperHits = scan.hits.length;
-          continue;
-        }
-        for (final AstNode n in scan.hits) {
-          final int line = result.lineInfo.getLocation(n.offset).lineNumber;
-          offenders.add('${p.relative(path, from: lib)}:$line  $n');
-        }
+    for (final ResolvedUnitResult result in units) {
+      final String path = result.path;
+      final _TargetReads scan = _TargetReads();
+      result.unit.accept(scan);
+      if (p.equals(path, helper)) {
+        helperHits = scan.hits.length;
+        continue;
+      }
+      for (final AstNode n in scan.hits) {
+        final int line = result.lineInfo.getLocation(n.offset).lineNumber;
+        offenders.add('${p.relative(path, from: lib)}:$line  $n');
       }
     }
     // 对照：判据认得 helper 本体里的三处读（没被改成什么都认不出）。

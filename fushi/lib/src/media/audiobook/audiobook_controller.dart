@@ -63,6 +63,24 @@ Future<void> playActivationSettled(
 bool readerVisibleForLifecycleState(AppLifecycleState state) =>
     state == AppLifecycleState.resumed || state == AppLifecycleState.inactive;
 
+/// [AudiobookPlayerController.restoreToFileOffset] 要恢复的源位置落在当前音轨之外：存下来的进度 /
+/// 卡片来源是运行期数据（文件集换过、音轨时长变了），不是调用方违约。
+final class AudiobookLocatorOutOfRange implements Exception {
+  const AudiobookLocatorOutOfRange({
+    required this.fileIndex,
+    required this.positionMs,
+    required this.reason,
+  });
+
+  final int fileIndex;
+  final int positionMs;
+  final String reason;
+
+  @override
+  String toString() =>
+      'AudiobookLocatorOutOfRange: file $fileIndex @ $positionMs ms ($reason)';
+}
+
 class AudiobookPlayerController extends ChangeNotifier {
   /// [positionPollPeriod]：位置轮询周期，生产恒为默认 125 ms。只给测试换成远大于
   /// 用例耗时的值：真时间下这只墙钟计时器会在 seek 返回后的任意时刻插进一次
@@ -1382,16 +1400,27 @@ class AudiobookPlayerController extends ChangeNotifier {
   /// Unlike cue navigation this never applies the subtitle delay or clamps
   /// against the currently playing file's duration. Cue-derived durations are
   /// estimates, so only the target audio source's decoded duration is trusted.
+  ///
+  /// 定位来自存下来的进度 / 卡片来源（运行期数据：文件集换过、音轨时长变了都会让它落到
+  /// 当前音轨之外），落在外面抛 [AudiobookLocatorOutOfRange]，不 seek。
   Future<void> restoreToFileOffset({
     required int fileIndex,
     required int positionMs,
   }) async {
     await _loadReady.future;
     if (fileIndex < 0 || fileIndex >= _audioFiles.length) {
-      throw RangeError.range(fileIndex, 0, _audioFiles.length - 1, 'fileIndex');
+      throw AudiobookLocatorOutOfRange(
+        fileIndex: fileIndex,
+        positionMs: positionMs,
+        reason: 'file index outside 0..${_audioFiles.length - 1}',
+      );
     }
     if (positionMs < 0) {
-      throw RangeError.value(positionMs, 'positionMs', 'Must be non-negative');
+      throw AudiobookLocatorOutOfRange(
+        fileIndex: fileIndex,
+        positionMs: positionMs,
+        reason: 'negative offset',
+      );
     }
     final List<IndexedAudioSource>? sequence = _player.sequence;
     final Duration? targetDuration =
@@ -1401,11 +1430,12 @@ class AudiobookPlayerController extends ChangeNotifier {
     if (targetDuration != null &&
         targetDuration.inMilliseconds > 0 &&
         positionMs > targetDuration.inMilliseconds) {
-      throw RangeError.range(
-        positionMs,
-        0,
-        targetDuration.inMilliseconds,
-        'positionMs',
+      throw AudiobookLocatorOutOfRange(
+        fileIndex: fileIndex,
+        positionMs: positionMs,
+        reason:
+            'offset past the decoded duration '
+            '${targetDuration.inMilliseconds} ms',
       );
     }
     // BUG-3798：不清跨章守卫——它属于 reader 侧在飞的导航（见 [skipToCue]）。
