@@ -20,6 +20,7 @@ import '../../tool/test_flow/dist_plan.dart';
 import '../../tool/test_flow/heavy_budget.dart';
 import '../../tool/test_flow/heavy_exit_codes.dart' show kHeavyRedExit;
 import '../../tool/test_flow/heavy_job.dart';
+import '../helpers/real_until.dart';
 
 // ------------------------------------------------------------ fake client
 
@@ -146,6 +147,10 @@ class FakeClient implements SchedClient {
 
   @override
   Future<SchedStatus> status() async => const SchedStatus(<String>[]);
+
+  @override
+  Future<List<Set<String>>> placeable(SchedPlaceableRequest request) =>
+      throw UnimplementedError();
 
   @override
   Future<void> close() async {}
@@ -929,9 +934,10 @@ void main() {
         });
         final Future<int> code = runTest(client, spec(), local: local);
         // Waiting for the lock another run holds.
-        for (int i = 0; i < 100 && !runLog().contains('[local] batch'); i++) {
-          await Future<void>.delayed(const Duration(milliseconds: 50));
-        }
+        await untilReal(
+          () => runLog().contains('[local] batch'),
+          what: "runLog().contains('[local] batch')",
+        );
         await Future<void>.delayed(const Duration(milliseconds: 300));
         handle.emit(const SchedCancelLocal('t1'));
         expect(await code.timeout(const Duration(seconds: 20)), 124);

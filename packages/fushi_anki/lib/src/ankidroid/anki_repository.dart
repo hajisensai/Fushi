@@ -5,6 +5,7 @@ import 'package:collection/collection.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:fushi_core/fushi_core.dart' show scratchRootDirectory;
+import 'package:fushi_platform/fushi_channels.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../anki_local_media.dart' show writeAnkiMediaStagingFile;
@@ -20,7 +21,7 @@ import '../lapis_note_type.dart';
 class AnkiRepository extends BaseAnkiRepository {
   AnkiRepository({super.settingsStore});
 
-  static const _channel = MethodChannel('app.fushi.reader/anki');
+  static const FushiMethodChannel _channel = FushiChannels.anki;
   static const _legacyDeckKey = 'last_selected_deck';
 
   /// BUG-2098：碰 AnkiDroid provider 之前**确保权限已到手**。
@@ -614,9 +615,11 @@ class AnkiRepository extends BaseAnkiRepository {
 
   @override
   Future<Map<String, String>> prepareSourceNoteFields({
+    required AnkiSourceNote original,
     required String rawPayloadJson,
     required AnkiMiningContext context,
   }) async {
+    requireLocalSourceNote(original);
     await _ensurePermission();
     final AnkiSettings settings = await loadSettings();
     final AnkiMiningPayload payload = AnkiMiningPayload.fromJson(
@@ -631,6 +634,9 @@ class AnkiRepository extends BaseAnkiRepository {
     if (rendered.audioWarning != null) throw StateError(rendered.audioWarning!);
     return rendered.fields;
   }
+
+  @override
+  bool get supportsSourceNotes => true;
 
   @override
   Future<List<int>> findSourceNoteCandidates(String sourceId) async {

@@ -3,6 +3,8 @@ import 'dart:io';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 
+import '../helpers/dart_decl_ast.dart';
+
 /// 设置项目录同步链路（app 设置 schema → update-manifest 分支 → 官网
 /// fushi.moe/settings.md）的两段守卫：
 ///
@@ -234,9 +236,10 @@ exit 1
       final String exporter = read(
         'fushi/test/settings/settings_catalog_export_test.dart',
       );
-      final String env = RegExp(
-        r"kSettingsCatalogDirEnv =\s*'([A-Z_]+)'",
-      ).firstMatch(exporter)!.group(1)!;
+      // 按语法树取常量初值（注释掉的诱饵声明不算）。
+      final String env = stringValue(
+        DartSource(exporter).initializer('kSettingsCatalogDirEnv'),
+      );
       final String release = read('.github/workflows/release.yml');
       expect(release, contains('$env: '));
       expect(

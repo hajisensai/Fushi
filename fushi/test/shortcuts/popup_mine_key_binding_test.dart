@@ -11,6 +11,7 @@ import 'package:fushi/src/pages/implementations/popup_settings_injection.dart';
 import 'package:fushi_core/fushi_core.dart' show PrefsNotLoadedError;
 import 'package:fushi/src/shortcuts/input_binding.dart';
 import 'package:fushi/src/shortcuts/shortcut_action.dart';
+import 'package:fushi/src/shortcuts/shortcut_surface.dart';
 import 'package:fushi/src/shortcuts/shortcut_defaults.dart';
 import 'package:fushi/src/shortcuts/shortcut_registry.dart';
 
@@ -131,15 +132,19 @@ void main() {
         desktop[ShortcutAction.popupMineEntry]!.keyboardBindings,
         contains(ctrlEnter),
       );
-      // 同键但不冲突：两者在不同 co-active 组，永不同时解析。键位一致是有意的——
+      // 同键但不冲突：两者永不在同一界面上解析。键位一致是有意的——
       // 用户不该为「在阅读器里制卡」和「在 app 外查词窗里制卡」记两个键。
       expect(
         desktop[ShortcutAction.readerCreateCardFromPopup]!.keyboardBindings,
         contains(ctrlEnter),
       );
       expect(
-        ShortcutAction.popupMineEntry.scope.coactiveScopes,
-        isNot(contains(ShortcutScope.reader)),
+        shortcutBindingsConflict(
+          ShortcutAction.popupMineEntry,
+          ShortcutAction.readerCreateCardFromPopup,
+          ctrlEnter,
+        ),
+        isFalse,
       );
     });
 

@@ -914,7 +914,6 @@ void main() {
       expect(capped.peakMb, 14100);
       expect(capped.overCap, (capMb: 13928, seenMb: 14100));
       expect(capped.memShort, isNull);
-      expect(node.checksMemory, isTrue);
 
       // The machine had no room for it: nothing ran, and it says why.
       t.reply = (_Call c) => c.remote.contains('worker_analyze.sh')

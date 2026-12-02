@@ -38,9 +38,10 @@ Fushi 的 Rust 计算内核：CPU 密集操作（哈希 / 图像 / 文本匹配 
 | `ffc_hash_pow_check(const u8* prefix, usize, const u8* nonce, usize, u32 bits) -> i32` | 校验：1 满足 / 0 不满足 / 负数参数错 |
 | `ffc_hash_bytes_equal(const u8*, usize, const u8*, usize) -> i32` | 两段字节是否相同：1 / 0 / 负数 |
 
-`finish` 之后再 `update` / `finish` 返回 -2（INVALID_ARGUMENT）。Dart 侧 lookup 名都写成字符串
-字面量，`verify_abi.sh` 递归抓 `packages/fushi_compute/lib/` 下所有 `'ffc_*'` 作期望符号集，
-新增域自动跟上。
+`finish` 之后再 `update` / `finish` 返回 -2（INVALID_ARGUMENT）。Dart 侧每个函数经 `NativeFn('<符号>', …)`
+声明（符号名写成字面量，报错标签只取自它），`verify_abi.sh` 把产物导出表交给 `python tool/native_crates.py abi-verify
+fushi_compute` 按集合求差（期望集同 `abi-expected`：`lib/` 下所有 `NativeFn('ffc_…')` 声明与 `abiSymbol` ∪ NativeCalls 公共导出 ∪ 登记的 `fcp_*`），新增域自动跟上；
+`native_crates.py check` 在每个 PR 的 guards 里拿同一个集合核对 Rust 源码。
 
 ## 哈希域
 

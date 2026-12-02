@@ -15,6 +15,8 @@ import 'dart:io';
 
 import '../test_flow/dist_plan.dart'
     show DistPlatform, kDistItestCapability, kDistToolchainMissing;
+import '../test_flow/heavy_budget.dart'
+    show HeavyBudgetShare, kHeavyBudgetShare;
 
 /// Options on every ssh connection (also used as `GIT_SSH_COMMAND` for the
 /// snapshot push).
@@ -131,7 +133,18 @@ class DistWorkerConfig {
     this.slots = 1,
     this.nativePeer,
     this.slotIndex = 1,
+    this.memBudgetShare = kHeavyBudgetShare,
   });
+
+  /// The share of the machine's RAM its heavy work may book, its limit
+  /// (heavy_budget.dart defaultHeavyBudgetMb): `"memBudgetShare": "4/5"` in
+  /// workers.local.json, else [kHeavyBudgetShare] (3/4). For a machine whose
+  /// owner sets its own share (2026-12-02: the dedicated workers self-linux,
+  /// self-mac and wight-mac at 4/5, no desktop of anyone's to leave room
+  /// for; their worker's admission by available memory stays the guard).
+  /// Not on a `kind: local` entry: this machine's budget is
+  /// FUSHI_HEAVY_BUDGET_MB.
+  final HeavyBudgetShare memBudgetShare;
 
   final String name;
   final DistWorkerKind kind;
@@ -199,6 +212,7 @@ class DistWorkerConfig {
     capabilities: capabilities,
     nativePeer: workdir,
     slotIndex: index,
+    memBudgetShare: memBudgetShare,
   );
 
   static final RegExp _name = RegExp(r'^[A-Za-z0-9_-]+$');
@@ -330,6 +344,27 @@ class DistWorkerConfig {
       throw DistConfigError('worker $name: a local worker has one slot');
     }
     final String identity = str('identity');
+    HeavyBudgetShare share = kHeavyBudgetShare;
+    if (json.containsKey('memBudgetShare')) {
+      if (kind == DistWorkerKind.local) {
+        throw DistConfigError(
+          'worker $name: "memBudgetShare" is for other machines; this '
+          'machine\'s budget is FUSHI_HEAVY_BUDGET_MB',
+        );
+      }
+      final RegExpMatch? m = RegExp(
+        r'^\s*(\d+)\s*/\s*(\d+)\s*$',
+      ).firstMatch(str('memBudgetShare'));
+      final int? num = m == null ? null : int.tryParse(m[1]!);
+      final int? den = m == null ? null : int.tryParse(m[2]!);
+      if (num == null || den == null || num < 1 || num > den) {
+        throw DistConfigError(
+          'worker $name: "memBudgetShare" must be a fraction of the RAM '
+          'like "4/5" (0 < share <= 1)',
+        );
+      }
+      share = (num: num, den: den);
+    }
     return DistWorkerConfig(
       name: name,
       kind: kind,
@@ -347,6 +382,7 @@ class DistWorkerConfig {
           if (c is String) c,
       },
       slots: (slots as int?) ?? 1,
+      memBudgetShare: share,
     );
   }
 }
@@ -464,15 +500,43 @@ const String kDistAliveMarker = '::fushi-dist alive::';
 
 /// The line a worker script writes to stderr as its work ends
 /// (worker_proc.sh `WP_PEAK`): `<marker> <MB>`, the most memory its work's
-/// process groups took together, sampled every 2 s (resident set of every
-/// process in the group: the remote counterpart of this machine's Job
-/// peak). Not part of the step's output.
+/// process groups took together, sampled every 0.2 s for the first two
+/// seconds and every 2 s after, the sample taken as it started left out
+/// (resident set of every process in the group: the remote counterpart of
+/// this machine's Job peak). Not part of the step's output. A value of 0 or
+/// less is no measurement ([distWorkerMemoryLine]).
 const String kDistPeakMarker = '::fushi-dist peak-mb::';
+
+/// The line a worker script writes in place of [kDistPeakMarker] when it
+/// measured no peak (worker_proc.sh `WP_PEAK_NONE`): `<marker> <why>` --
+/// the work ended before a second look, or this machine's process memory
+/// cannot be read (Git Bash). Not sampled is no measurement and never a 0:
+/// such a run adds nothing to what its memory key books.
+const String kDistPeakNoneMarker = '::fushi-dist peak-none::';
 
 /// The line a worker script writes to stderr when its sampler ended the
 /// work for passing its ceiling DIST_MEM_CAP_MB (worker_proc.sh
 /// `WP_OVER_CAP`): `<marker> <cap MB> <seen MB>`.
 const String kDistOverCapMarker = '::fushi-dist over-cap::';
+
+/// The line a worker script writes to stderr when the kernel's OOM killer
+/// ended processes on the machine while its work ran (worker_proc.sh
+/// `WP_OOM_KILL`, Linux `/proc/vmstat` oom_kill before and after):
+/// `<marker> <kills>`. A red result of such a work is no verdict: on
+/// self-linux (16 GB, no swap) the analysis server of a full analyze was
+/// taken that way and `flutter analyze` ended 247 (= -9) with nothing
+/// analyzed, which went down as red (2026-12-02: 14 times in a day).
+const String kDistOomKillMarker = '::fushi-dist oom-kill::';
+
+/// The line a worker script writes to stderr when its work ended the way a
+/// SIGKILL from outside ends it -- exit 137 (128 + 9) or 247 (flutter
+/// analyze when its analysis server got -9) -- and its own sampler did not
+/// kill it (worker_proc.sh `WP_KILLED`): `<marker> <exit code>`. On every
+/// platform such an end is no verdict: the kernel's OOM killer (Linux) and
+/// jetsam (macOS) end processes that way, and nothing that ran to its end
+/// exits so. The OOM counter ([kDistOomKillMarker]) is the machine's, not
+/// the work's: with two slots it counts the other slot's kills too.
+const String kDistKilledMarker = '::fushi-dist killed::';
 
 /// The line a worker script writes to stderr when the machine cannot give
 /// its work the memory the scheduler estimated (worker_proc.sh
@@ -483,42 +547,6 @@ const String kDistOverCapMarker = '::fushi-dist over-cap::';
 const String kDistMemShortMarker = '::fushi-dist mem-short::';
 const int kDistMemShortExit = 77;
 
-/// The worker script, checkout-relative, that admits a work by the
-/// machine's memory (wp_mem_admit). A batch runs the copy in its own
-/// snapshot, not this tool's.
-const String kDistWorkerProcPath = 'fushi/tool/dist_test/worker_proc.sh';
-
-/// Whether a worker_proc.sh ([script], a snapshot's copy) admits each work
-/// by the machine's available memory: it declares the refusal marker
-/// ([kDistMemShortMarker], `WP_MEM_SHORT`) that wp_mem_admit writes. Older
-/// copies ignore DIST_MEM_NEED_MB and start whatever they are sent.
-bool distWorkerProcAdmitsMemory(String script) =>
-    script.contains("WP_MEM_SHORT='$kDistMemShortMarker'");
-
-/// Whether the worker scripts of the commit [commit] in the repository
-/// [repoRoot] (a job's snapshot) admit each work by the machine's memory
-/// ([distWorkerProcAdmitsMemory] of its [kDistWorkerProcPath]). Throws
-/// [DistWorkerError] when git cannot read it.
-Future<bool> distSnapshotAdmitsMemory({
-  required String repoRoot,
-  required String commit,
-}) async {
-  final ProcessResult r = await Process.run('git', <String>[
-    '-C',
-    repoRoot,
-    'cat-file',
-    'blob',
-    '$commit:$kDistWorkerProcPath',
-  ], stdoutEncoding: utf8);
-  if (r.exitCode != 0) {
-    throw DistWorkerError(
-      'git cat-file $commit:$kDistWorkerProcPath in $repoRoot: '
-      '${'${r.stderr}'.trim()}',
-    );
-  }
-  return distWorkerProcAdmitsMemory('${r.stdout}');
-}
-
 /// What a worker said about the machine's memory when it refused a work
 /// ([kDistMemShortMarker]), in MB.
 typedef DistMemShort = ({int needMb, int availMb, int heldMb, int floorMb});
@@ -526,13 +554,16 @@ typedef DistMemShort = ({int needMb, int availMb, int heldMb, int floorMb});
 /// What a worker's memory lines say ([distWorkerMemoryLine]).
 typedef DistWorkerMemory = ({
   int? peakMb,
+  String? peakNone,
   ({int capMb, int seenMb})? overCap,
   DistMemShort? memShort,
+  int? oomKills,
+  int? killedExit,
 });
 
 /// What a worker's memory lines in [line] say: its peak, that it passed
-/// its ceiling, or that the machine could not admit it; null for any other
-/// line.
+/// its ceiling, that the machine could not admit it, or that the kernel's
+/// OOM killer struck while it ran; null for any other line.
 DistWorkerMemory? distWorkerMemoryLine(String line) {
   final String l = line.trim();
   List<int>? numbers(String marker, int count) {
@@ -546,20 +577,46 @@ DistWorkerMemory? distWorkerMemoryLine(String line) {
     return <int>[for (final int? n in w) n!];
   }
 
+  if (l.startsWith('$kDistPeakNoneMarker ') || l == kDistPeakNoneMarker) {
+    final String why = l.substring(kDistPeakNoneMarker.length).trim();
+    return (
+      peakMb: null,
+      peakNone: why.isEmpty ? 'not sampled' : why,
+      overCap: null,
+      memShort: null,
+      oomKills: null,
+      killedExit: null,
+    );
+  }
   final List<int>? peak = numbers(kDistPeakMarker, 1);
-  if (peak != null) return (peakMb: peak[0], overCap: null, memShort: null);
+  if (peak != null) {
+    // A scheduler older than the sampler's first-sample rule (or anything
+    // else) saying 0: no process took nothing, so it measured nothing.
+    return (
+      peakMb: peak[0] > 0 ? peak[0] : null,
+      peakNone: peak[0] > 0 ? null : 'reported ${peak[0]} MB',
+      overCap: null,
+      memShort: null,
+      oomKills: null,
+      killedExit: null,
+    );
+  }
   final List<int>? over = numbers(kDistOverCapMarker, 2);
   if (over != null) {
     return (
       peakMb: null,
+      peakNone: null,
       overCap: (capMb: over[0], seenMb: over[1]),
       memShort: null,
+      oomKills: null,
+      killedExit: null,
     );
   }
   final List<int>? short = numbers(kDistMemShortMarker, 4);
   if (short != null) {
     return (
       peakMb: null,
+      peakNone: null,
       overCap: null,
       memShort: (
         needMb: short[0],
@@ -567,6 +624,30 @@ DistWorkerMemory? distWorkerMemoryLine(String line) {
         heldMb: short[2],
         floorMb: short[3],
       ),
+      oomKills: null,
+      killedExit: null,
+    );
+  }
+  final List<int>? oom = numbers(kDistOomKillMarker, 1);
+  if (oom != null) {
+    return (
+      peakMb: null,
+      peakNone: null,
+      overCap: null,
+      memShort: null,
+      oomKills: oom[0],
+      killedExit: null,
+    );
+  }
+  final List<int>? killed = numbers(kDistKilledMarker, 1);
+  if (killed != null) {
+    return (
+      peakMb: null,
+      peakNone: null,
+      overCap: null,
+      memShort: null,
+      oomKills: null,
+      killedExit: killed[0],
     );
   }
   return null;

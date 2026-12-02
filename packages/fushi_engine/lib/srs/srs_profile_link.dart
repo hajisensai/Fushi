@@ -43,7 +43,11 @@ import 'dart:io';
 
 import 'package:drift/drift.dart' show QueryRow, Variable;
 import 'package:fushi_core/fushi_core.dart'
-    show FushiDatabase, scratchSessionDirectory;
+    show
+        FushiDatabase,
+        InvariantError,
+        NativeLibraryUnavailableError,
+        scratchSessionDirectory;
 import 'package:fushi_engine/srs/srs_collection_binding.dart';
 import 'package:fushi_engine/srs/srs_db_store.dart';
 import 'package:fushi_engine/srs/srs_profile_data.dart'
@@ -1007,6 +1011,9 @@ class SrsDbProfileLinker implements SrsProfileLinker {
           resumed,
           await srsListRemoteProfiles(backend),
         );
+      } on NativeLibraryUnavailableError {
+        // 复习内核是硬依赖：加载不了是部署缺陷，不并进「清不掉下一轮再清」。
+        rethrow;
       } catch (e, stack) {
         onError?.call('SrsProfileLinker.cleanup', e, stack);
       }
@@ -1288,7 +1295,7 @@ class SrsDbProfileLinker implements SrsProfileLinker {
         case 'same' || 'alreadyJoined' || 'saltsAdded':
           break;
         default:
-          throw StateError('collection_adopt: unexpected outcome $outcome');
+          throw InvariantError('collection_adopt: unexpected outcome $outcome');
       }
       if (outcome == 'joined') {
         // 两个方向都在被并入 / 离开的那个目录里放提示（[_ensureJoinHints]，按刚写下的 `Join` 派生）。目录在上面可能刚
@@ -1300,6 +1307,9 @@ class SrsDbProfileLinker implements SrsProfileLinker {
         );
       }
     } on StateError {
+      rethrow;
+    } on NativeLibraryUnavailableError {
+      // 同上：加载失败不并进「位置上的收拾下一轮补」。
       rethrow;
     } catch (e, stack) {
       // 认领已在内核提交；位置上的收拾下一轮补：旧目录照样按「本机的旧化身」不算别人的数据，提示由每轮发布

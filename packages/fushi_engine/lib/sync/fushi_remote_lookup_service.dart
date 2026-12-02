@@ -476,9 +476,11 @@ abstract interface class FushiRemoteDuplicatePolicyService {
 abstract class FushiRemoteSourceNoteService {
   Future<AnkiSourceNote?> readSourceNote(String sourceId);
 
+  /// 按 [original]（本机刚读到的那份句柄，带位置）所在的笔记渲染。
   Future<Map<String, String>> prepareForwardedSourceNote(
-    ForwardedMinePayload payload,
-  );
+    ForwardedMinePayload payload, {
+    required AnkiSourceNote original,
+  });
 
   Future<void> patchSourceNote({
     required AnkiSourceNote original,

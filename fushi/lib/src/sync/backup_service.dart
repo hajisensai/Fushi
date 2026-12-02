@@ -13,7 +13,9 @@ import 'package:fushi_engine/media/video/strm_file.dart'
     show isNetworkOnlyVideoPath, kSourceLibrarySftpScheme;
 import 'package:fushi/src/models/local_audio_manager.dart';
 import 'package:fushi/src/prefs/fushi_pref_registry.dart';
-import 'package:fushi/src/sync/backup_merge_engine.dart';
+import 'package:fushi/src/sync/backup_merge/backup_merge_engine.dart';
+import 'package:fushi/src/sync/backup_merge_target.dart';
+import 'package:fushi/src/sync/backup_srs_merge.dart';
 import 'package:fushi/src/sync/backup_srs_tables.dart';
 import 'package:fushi/src/sync/pref_redaction_policy.dart';
 import 'package:fushi_engine/srs/srs_media_store.dart' show SrsMediaStore;
@@ -34,6 +36,7 @@ import 'package:fushi_srs/fushi_srs.dart'
 import 'package:path/path.dart' as p;
 import 'package:sqlite3/sqlite3.dart' as sqlite;
 import 'package:fushi_engine/media/video/anime_source_video_path.dart';
+import 'package:fushi_engine/storage/path_containment.dart';
 import 'package:fushi/src/sync/backup_path_rebase.dart';
 import 'package:fushi/src/storage/app_storage_areas.dart';
 import 'package:fushi/src/storage/download_layout.dart';
@@ -775,10 +778,10 @@ String _buildSettingsPrefPredicate() => prefSelectionSql(
 /// LIKE 里是单字符通配、ASCII 不分大小写，只会比逐键判定多匹配、不会少），子串族出
 /// `instr(...)`；被另一个入选键族整个包住的键族不重复出子句。SQL 表达不了的形状——带后缀
 /// 的族、既有前缀又有子串的族、前缀里带 `%`、带形状兜底或包含未登记键的选择——直接抛
-/// [StateError]，绝不静默漏掉。
+/// [ContractError]（调用方传了登记表外形状的选择，是编程错误），绝不静默漏掉。
 String prefSelectionSql(PrefKeySelection selection, {required bool matching}) {
   if (!selection.isEnumerable) {
-    throw StateError(
+    throw ContractError(
       'prefSelectionSql: ${selection.trait.name} cannot be enumerated '
       '(shape rules / unregistered keys)',
     );
@@ -788,7 +791,7 @@ String prefSelectionSql(PrefKeySelection selection, {required bool matching}) {
   final List<String> markerClauses = <String>[];
   for (final PrefKeyFamily<Object?> f in selection.families) {
     if (f.suffix.isNotEmpty || (f.prefix.isNotEmpty && f.marker.isNotEmpty)) {
-      throw StateError('prefSelectionSql: unsupported family ${f.pattern}');
+      throw ContractError('prefSelectionSql: unsupported family ${f.pattern}');
     }
     if (selection.families.any(
       (PrefKeyFamily<Object?> o) => !identical(o, f) && o.encloses(f),
@@ -804,7 +807,7 @@ String prefSelectionSql(PrefKeySelection selection, {required bool matching}) {
       continue;
     }
     if (f.prefix.contains('%')) {
-      throw StateError('prefSelectionSql: "%" in prefix of ${f.pattern}');
+      throw ContractError('prefSelectionSql: "%" in prefix of ${f.pattern}');
     }
     prefixClauses.add(
       matching
@@ -1162,7 +1165,7 @@ class BackupService {
     final row = await _db
         .customSelect('SELECT COUNT(*) AS c FROM $table')
         .getSingle();
-    return row.data['c'] as int;
+    return row.read<int>('c');
   }
 
   /// `_countRows` 的带条件版——给「某个类别只裁一张表里的部分行」那种裁剪面用
@@ -1171,7 +1174,7 @@ class BackupService {
     final row = await _db
         .customSelect('SELECT COUNT(*) AS c FROM $table WHERE $where')
         .getSingle();
-    return row.data['c'] as int;
+    return row.read<int>('c');
   }
 
   /// Progress rows on the live DB — counted over **exactly** what the
@@ -2089,7 +2092,7 @@ class BackupService {
           )
           .get();
       final List<int> hadMembers = hadMembersRows
-          .map((r) => r.data['id'] as int)
+          .map((r) => r.read<int>('id'))
           .toList();
 
       // (2) Category-gated content rows. Each unticked content category drops
@@ -2497,7 +2500,7 @@ class BackupService {
   /// not treated as under `/a/books`.
   static bool _isUnderRoot(String path, String rootNorm) {
     final String pNorm = path.replaceAll(r'\', '/');
-    return pNorm == rootNorm || pNorm.startsWith('$rootNorm/');
+    return pNorm == rootNorm || slashPathUnder(rootNorm, pNorm) != null;
   }
 
   /// Maps [filePath] to its `hoshi_books/<relative-to-root>` archive key and

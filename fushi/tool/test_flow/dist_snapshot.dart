@@ -5,11 +5,14 @@
 /// stash stack (shared by every worktree) and HEAD are never touched.
 ///
 /// The secret rule (docs/specs/2026-10-24-distributed-unit-tests.md §1): the
-/// skip-worktree files (`tool/setup_worktree.ps1` copies the real OAuth / log
-/// upload secrets into them) carry no skip-worktree bit in a fresh index, so
-/// a plain `git add -A` would put the real values into the snapshot and push
-/// them to another machine. They are excluded from the add, and the finished
-/// tree is checked blob by blob against HEAD before anything leaves the box.
+/// real baked-in secrets live in gitignored `*_secret.dart` files, which
+/// `git add -A` never picks up (the worker generates empty ones from their
+/// templates, fushi/tool/baked_secrets.dart). A skip-worktree file -- the
+/// scheme those secrets used before 2026-12-02, and still possible for any
+/// other local override -- carries no skip-worktree bit in a fresh index, so a
+/// plain `git add -A` would ship its local content; skip-worktree files are
+/// excluded from the add, and the finished tree is checked blob by blob
+/// against HEAD before anything leaves the box.
 library;
 
 import 'dart:io';

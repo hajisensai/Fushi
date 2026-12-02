@@ -35,7 +35,7 @@ const String kFeedbackReplyNotificationsPref = 'feedback_reply_notifications';
 /// 不必为读一个布尔值去构造 [feedbackReplyAlertsProvider] 那整张依赖图（通知器 →
 /// 反馈服务 → 读回执）。
 bool feedbackReplyNotificationsEnabled(PreferencesRepository prefs) =>
-    prefs.getPref(kFeedbackReplyNotificationsPref, defaultValue: true) as bool;
+    prefs.prefOf<bool>(kFeedbackReplyNotificationsPref, true);
 
 /// 一次 [FeedbackReplyAlerts.tick] 的去向。
 enum FeedbackReplyDelivery {

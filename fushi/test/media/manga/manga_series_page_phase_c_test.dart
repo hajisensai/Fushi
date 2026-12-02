@@ -41,6 +41,7 @@ import 'package:path/path.dart' as p;
 
 import '../../helpers/test_platform_services.dart';
 import '../../helpers/shortcut_scope.dart';
+import '../../helpers/real_until.dart';
 
 /// 作品页阶段 C（设计稿 2026-09-12 §1.3 / §2.3 / §5）：「下载全部」、「完成后自动
 /// 识别」chip、「识别本章」、「识别全部已下载」、订阅 / 新章自动下载。
@@ -1112,10 +1113,14 @@ void main() {
       release = downloads.holdNextRead();
       await downloads.pause(jobs.first.jobId);
       // 页面的异步链跑在测试的 fake zone 里，要 pump 才往前走；干等 future 会死锁。
-      for (int i = 0; i < 60 && !downloads.held.isCompleted; i++) {
-        await Future<void>.delayed(const Duration(milliseconds: 50));
-        await tester.pump();
-      }
+      await untilRealAsync(
+        () async {
+          await tester.pump();
+          return downloads.held.isCompleted;
+        },
+        what: 'downloads.held.isCompleted',
+        interval: const Duration(milliseconds: 50),
+      );
       expect(downloads.held.isCompleted, isTrue, reason: '旧一轮读必须已钉在途中');
 
       await tester.tap(

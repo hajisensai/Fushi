@@ -194,4 +194,68 @@ void main() {
       expect(File('$a/fushi/lib/keep.dart').readAsStringSync(), 'A');
     });
   }, skip: Platform.isWindows ? false : 'junction 只在 Windows 上用');
+
+  group('插件按内容分 junction（BUG-5777）', () {
+    late Directory repo;
+    setUp(() {
+      repo = Directory.systemTemp.createTempSync('plugin_key_');
+      void file(String rel, String text) => File('${repo.path}/$rel')
+        ..createSync(recursive: true)
+        ..writeAsStringSync(text);
+      file(
+        'fushi/analysis_options.yaml',
+        'analyzer:\n  exclude:\n    - build/**\nplugins:\n  fushi_lints:\n'
+            '    path: ../packages/fushi_lints  # the repo plugin\n',
+      );
+      file(
+        'packages/a/analysis_options.yaml',
+        'plugins:\n  fushi_lints:\n    path: "../fushi_lints"\n',
+      );
+      file('packages/fushi_lints/pubspec.yaml', 'name: fushi_lints\n');
+      file('packages/fushi_lints/lib/src/ledger/x.dart', 'const a = 1;\n');
+      file('packages/fushi_lints/.dart_tool/junk', 'cache');
+    });
+    tearDown(() => repo.deleteSync(recursive: true));
+
+    test('插件目录从 analysis_options.yaml 的 plugins 读；内容变了键就变，缓存目录不算', () {
+      final List<String> dirs = heavyAnalyzePluginDirs(repo.path);
+      expect(dirs, hasLength(1), reason: '两个包声明同一个插件：一个目录');
+      expect(dirs.single, endsWith('/packages/fushi_lints'));
+      final String? k1 = heavyAnalyzePluginKey(repo.path);
+      expect(k1, isNotNull);
+      File(
+        '${repo.path}/packages/fushi_lints/.dart_tool/junk',
+      ).writeAsStringSync('other cache');
+      expect(heavyAnalyzePluginKey(repo.path), k1);
+      File(
+        '${repo.path}/packages/fushi_lints/lib/src/ledger/x.dart',
+      ).writeAsStringSync('const a = 2;\n');
+      final String? k2 = heavyAnalyzePluginKey(repo.path);
+      expect(k2, isNot(k1), reason: '账本改了：另一条插件路径、另一份插件构建');
+      expect(
+        heavyAnalyzeLinkPath(r'C:\L\fushi-heavy', 100, pluginKey: k2),
+        'C:/L/fushi-heavy/analyze-100-$k2',
+      );
+      expect(
+        planHeavyAnalyzeVia(
+          kind: HeavyKind.analyze,
+          isWindows: true,
+          slot: 101,
+          checkout: r'D:\wt',
+          cwd: r'D:\wt\fushi',
+          stateDir: r'C:\L\fushi-heavy',
+          environment: const <String, String>{},
+          pluginKey: 'abc',
+        )!.cwd,
+        'C:/L/fushi-heavy/analyze-101-abc/fushi',
+      );
+    });
+
+    test('这个仓库：fushi_lints 是插件', () {
+      expect(
+        heavyAnalyzePluginDirs(Directory.current.parent.path).single,
+        endsWith('/packages/fushi_lints'),
+      );
+    });
+  });
 }

@@ -1,4 +1,5 @@
 import 'dart:ffi';
+import 'package:fushi_ffi_view/native_call.dart' show NativeFn;
 
 import 'package:fushi_ffi_view/native_library.dart';
 
@@ -56,9 +57,10 @@ class FushiRwkv {
 
 /// `sizeof(FrwkvReview)` 与绑定一致才可用（结构体布局是 ABI 的一部分）。
 String? _checkReviewSize(DynamicLibrary lib) {
-  final int size = lib.lookupFunction<Int32 Function(), int Function()>(
+  final int size = NativeFn(
     'frwkv_review_struct_size',
-  )();
+    (String s) => lib.lookupFunction<Int32 Function(), int Function()>(s),
+  ).fn();
   return size == kFrwkvReviewSize
       ? null
       : 'FrwkvReview is $size bytes, bindings expect $kFrwkvReviewSize';

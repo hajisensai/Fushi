@@ -9,7 +9,7 @@ import 'package:fushi/src/media/manga/manga_reading_mode.dart';
 import 'package:fushi/src/media/manga/manga_swipe_thresholds.dart';
 import 'package:fushi/src/media/manga/manga_view_prefs.dart';
 import 'package:fushi/src/media/manga/manga_reader_preferences.dart';
-import 'package:fushi/src/media/manga/ocr/manga_ocr_text_join.dart';
+import 'package:fushi_engine/ocr/manga_ocr_text_join.dart';
 import 'package:fushi/src/media/manga/reader/manga_page_fit.dart'
     show
         MangaFitQuality,

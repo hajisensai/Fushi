@@ -12,6 +12,7 @@ import 'package:fushi_engine/media/video/bluray/aacs_media_session.dart';
 import 'package:fushi_engine/media/video/bluray/aacs_stream_relay.dart';
 import 'package:fushi_engine/media/video/bluray/bluray_encryption.dart';
 import 'package:fushi_compute/fushi_compute.dart';
+import '../../helpers/real_until.dart';
 
 void main() {
   late Directory directory;
@@ -130,13 +131,52 @@ void main() {
       final close = session.close();
       expect(identical(close, session.close()), isTrue);
       await close;
-      await expectLater(session.resolve(first.path), throwsStateError);
+      await expectLater(
+        session.resolve(first.path),
+        throwsA(isA<AacsMediaSessionClosedException>()),
+      );
       expect(
         redactAacsRelayUrls('late native log $secondUrl'),
         'late native log [decrypted Blu-ray]',
       );
       await first.delete();
       await second.delete();
+    },
+  );
+
+  test(
+    'close while the disc configuration is loading voids the resolve with the closed exception',
+    () async {
+      final streams = await Directory(
+        '${directory.path}/BDMV/STREAM',
+      ).create(recursive: true);
+      final aacs = await Directory('${directory.path}/AACS').create();
+      final keyBytes = _keyFile(key, vuk);
+      await File('${aacs.path}/Unit_Key_RO.inf').writeAsBytes(keyBytes);
+      final first = await file.copy('${streams.path}/00001.m2ts');
+      final config = File('${directory.path}/keys.cfg');
+      final hexKey = vuk
+          .map((byte) => byte.toRadixString(16).padLeft(2, '0'))
+          .join();
+      await config.writeAsString(
+        '${sha1.convert(keyBytes)} = Test | V | $hexKey',
+      );
+      final oldOverride = aacsKeyDbPathOverride;
+      aacsKeyDbPathOverride = config.path;
+      final session = AacsMediaSession();
+      addTearDown(() async {
+        aacsKeyDbPathOverride = oldOverride;
+        await session.close();
+      });
+      // 解析先过了关闭检查、进入开流（读盘判加密、读光盘配置），收尾在这期间发生：
+      // 与「关闭后才解析」是同一种结局，只能是同一个域异常。
+      final Future<String> pending = session.resolve(first.path);
+      final Future<void> closing = session.close();
+      await expectLater(
+        pending,
+        throwsA(isA<AacsMediaSessionClosedException>()),
+      );
+      await closing;
     },
   );
 
@@ -239,9 +279,7 @@ void main() {
         await response.drain<void>();
       }(), throwsA(isA<HttpException>()));
       // The report crosses an isolate port; it may land after the socket dies.
-      for (var i = 0; i < 100 && logged.isEmpty; i++) {
-        await Future<void>.delayed(const Duration(milliseconds: 20));
-      }
+      await untilReal(() => logged.isNotEmpty, what: 'logged.isNotEmpty');
       expect(logged, [
         'AacsStreamRelay: Corrupt Blu-ray stream data in fixture.m2ts at byte '
             '12288 (aligned unit 2): earlier units of this stream decrypted '

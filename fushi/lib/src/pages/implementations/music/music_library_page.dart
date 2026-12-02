@@ -77,6 +77,7 @@ import 'package:fushi_engine/media/music/server/music_server.dart'
 import 'package:fushi/src/pages/implementations/music/music_server_pages.dart';
 import 'package:fushi/src/pages/implementations/music/music_collection_view.dart';
 import 'package:fushi/src/pages/implementations/music/music_shortcuts.dart';
+import 'package:fushi/src/shortcuts/shortcut_surface.dart';
 import 'package:fushi/src/media/music/plugin/music_plugin_gate.dart';
 import 'package:fushi/src/pages/implementations/music/music_sources_page.dart';
 import 'package:fushi/src/pages/implementations/music/music_sources_recommend.dart';
@@ -1206,7 +1207,7 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage> {
         registry: _app.shortcutRegistry,
         engine: _app.musicSession.engine,
         // 曲库：裸方向键留给网格焦点移动（播放页才有裸 ←/→ ±5 秒）。
-        surface: MusicShortcutSurface.library,
+        surface: ShortcutSurface.musicLibrary,
       );
 
   /// 打开专辑：有盘面扫描图的 CD 专辑从被点的色块原位（[origin]，全局矩形）放大成

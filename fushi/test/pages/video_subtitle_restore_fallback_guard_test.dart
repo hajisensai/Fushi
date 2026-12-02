@@ -1,5 +1,9 @@
+import 'package:analyzer/dart/ast/ast.dart'
+    show Expression, FunctionBody, MethodInvocation;
 import 'package:flutter_test/flutter_test.dart';
 
+import '../helpers/ast_receiver.dart';
+import '../helpers/control_dependence_scan.dart';
 import '../helpers/source_guard.dart';
 import 'video_fushi_page_source_corpus.dart';
 
@@ -149,28 +153,40 @@ void main() {
       isTrue,
       reason: '关闭时不得读 DB 缓存 cue（读了就会把关掉的字幕重新显示出来）',
     );
-    final List<String> lines = maskComments(body).split('\n');
-    final List<int> loadCuesLines = <int>[
-      for (int i = 0; i < lines.length; i++)
-        if (lines[i].contains('widget.repo.loadCues(')) i,
+    // 每处 loadCues 的门按 AST 的控制依赖取（[controlDependencesOf]，由内向外的
+    // then 分支门），不是「往上最近一行 if」：H2 起每个 await 之后都插一句
+    // `if (!session.isCurrent) return;`，单行早退不是门；调用点挪出门外时，上方
+    // 恰好有一行无关的 if 也喂不绿；挂在门的 else 分支里也不算（那是门的否定）。
+    // 合格的门：条件的顶层 `&&` 项里有 `!subtitleExplicitlyOff` 或 `rehydratePath != null`
+    // （[conjunctsOf]，`!subtitleExplicitlyOff || x` 这种整体是一项，不算）。
+    final FunctionBody loadSingle = functionBodyInFiles(
+      videoFushiPageFiles(),
+      '_loadSingle',
+    )!;
+    final List<MethodInvocation> loadCues = <MethodInvocation>[
+      for (final MethodInvocation m in invocationsNamed(loadSingle, 'loadCues'))
+        if (receiverOf(m)?.toSource() == 'widget.repo') m,
     ];
-    expect(loadCuesLines, isNotEmpty, reason: 'DB cue 安全网必须还在');
-    for (final int at in loadCuesLines) {
-      String? gate;
-      for (int i = at; i >= 0; i--) {
-        if (lines[i].trimLeft().startsWith('if (')) {
-          gate = lines[i];
-          break;
-        }
-      }
+    expect(loadCues, isNotEmpty, reason: 'DB cue 安全网必须还在');
+    for (final MethodInvocation call in loadCues) {
+      final List<ControlDependence> deps = controlDependencesOf(
+        call,
+        within: loadSingle,
+      );
       expect(
-        gate != null &&
-            (gate.contains('!subtitleExplicitlyOff') ||
-                gate.contains('rehydratePath != null')),
+        deps.any(
+          (ControlDependence d) =>
+              d.kind == ControlDependenceKind.ifThen &&
+              conjunctsOf(d.condition!).any((Expression term) {
+                final String code = compactCode(term.toSource());
+                return code == '!subtitleExplicitlyOff' ||
+                    code == 'rehydratePath!=null';
+              }),
+        ),
         isTrue,
         reason:
             '每处 loadCues 都必须落在「未显式关闭」的门内'
-            '（rehydratePath 非空蕴含未关闭）；第 ${at + 1} 行的门是：$gate',
+            '（rehydratePath 非空蕴含未关闭）；${call.toSource()} 的控制依赖是：$deps',
       );
     }
     expect(

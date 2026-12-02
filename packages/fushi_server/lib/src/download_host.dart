@@ -815,8 +815,8 @@ class ServerDownloadHost with PipelineHostDownloadJobs {
             );
           default:
             // 服务端不借别人的引擎（UnsupportedRemoteTorrentBackendSource），配置里
-            // 选不到 fushi_host。
-            throw StateError(
+            // 选不到 fushi_host：认领按服务端配置定出落点，走到这里是装配写错了。
+            throw InvariantError(
               'server cannot claim a ${placement.backend} download job',
             );
         }

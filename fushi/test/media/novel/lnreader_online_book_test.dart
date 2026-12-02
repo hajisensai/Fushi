@@ -709,7 +709,7 @@ void main() {
         download: (LnReaderManager _) => download(),
       );
       final String before = first.readAsStringSync();
-      await manager.uninstall(manager.installed.single);
+      await manager.uninstallExtension(manager.installed.single);
       await expectLater(
         orphan.retryMissingImages(0, automatic: false),
         throwsA(isA<LnReaderOnlinePluginMissing>()),
@@ -1051,7 +1051,7 @@ void main() {
       expect(await loader.ensureLoaded(first), isNotNull);
       await loader.whenIdle();
 
-      await manager.uninstall(manager.installed.single);
+      await manager.uninstallExtension(manager.installed.single);
       final String third = lnReaderOnlineChapterFile(loader.extractDir, 2).path;
       await expectLater(
         loader.ensureLoaded(third),

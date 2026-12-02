@@ -598,7 +598,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
       onInvoke: (Offset position) => unawaited(
         _showSubtitleFileMenu(context, controller, source, position),
       ),
-      ladder: _VideoFushiPageState.kVideoMouseLadder,
+      surface: ShortcutSurface.video,
       child: GestureDetector(
         behavior: HitTestBehavior.translucent,
         onLongPressStart: (LongPressStartDetails d) => unawaited(
@@ -3068,6 +3068,8 @@ extension _VideoSubtitle on _VideoFushiPageState {
     final String? startSource = _currentSubtitleSource;
     // 用户中途自己换了字幕轨就不再往播放器里塞 OCR 结果。
     bool userKeepsSource() => _currentSubtitleSource == startSource;
+    // 偏好在下面的 catch-all 之外读：进度卡的引擎标签在同步回调里用它，不让「没装载」被当成 OCR 失败吞掉。
+    final String localModelKey = appModel.mangaOcrLocalModel;
     try {
       if (!startConfirmed && !await _confirmGraphicSubtitleOcrStart()) return;
       if (!isCurrent()) return;
@@ -3085,7 +3087,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
           phase: GraphicSubtitleOcrJobPhase.extracting,
           engineLabel: graphicSubtitleOcrEngineLabel(
             engine.engine,
-            localModelKey: appModel.mangaOcrLocalModel,
+            localModelKey: localModelKey,
           ),
           aiLabel: engine.aiProvider,
         ),

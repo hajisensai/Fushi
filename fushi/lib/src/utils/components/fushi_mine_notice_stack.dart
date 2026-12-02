@@ -44,6 +44,150 @@ class MineNotice {
   final MineNoticeAction? action;
 }
 
+/// 一条普通短提示（`FushiToast.show`）交给宿主时的内容。
+@immutable
+class HostedNotice {
+  const HostedNotice({
+    required this.message,
+    this.severity = ToastSeverity.neutral,
+    this.backgroundColor,
+    this.textColor,
+  });
+
+  final String message;
+  final ToastSeverity severity;
+
+  /// 调用点自带的配色（如标签 chip 透传自身颜色）：宿主照它画、不配语义图标，与底部
+  /// toast 同一约定。
+  final Color? backgroundColor;
+  final Color? textColor;
+
+  bool get hasCustomColors => backgroundColor != null || textColor != null;
+}
+
+/// 接管通知落点的前台宿主（K2 复审 / BUG-931 按类收口）：在前台时，全局发出的提示
+/// （`FushiToast.showMine` / `FushiToast.show`——制卡链里的自动重排失败、后台制卡结果、
+/// 互联鉴权失败等，都不知道此刻是哪个页面在前台）交给它就地显示，而不是落到屏幕底部。
+///
+/// 页面经 [MineNoticeHostState] 登记（视频页：提示统一落左上角 OSD，BUG-931）。最后登记且
+/// 在前台的那个宿主生效；没有就照常落底部 toast。住在这里而不是 toast 里：视频页禁止 import
+/// toast。
+final class MineNoticeHost {
+  MineNoticeHost._({
+    required this.isForeground,
+    required this.showMine,
+    required this.show,
+  });
+
+  /// 此刻是否在前台：页面是当前最顶层路由（[MineNoticeHostState]）。
+  final bool Function() isForeground;
+
+  /// 制卡结果（已过「制卡提示」开关）。
+  final void Function(MineNotice notice) showMine;
+
+  /// 普通短提示。
+  final void Function(HostedNotice notice) show;
+
+  static final List<MineNoticeHost> _hosts = <MineNoticeHost>[];
+
+  /// 直接登记一个宿主：只给单测用。页面一律经 [MineNoticeHostState]，前台判据（是不是当前
+  /// 最顶层路由）只在那里写一次。
+  @visibleForTesting
+  static MineNoticeHost claim({
+    required bool Function() isForeground,
+    required void Function(MineNotice notice) showMine,
+    required void Function(HostedNotice notice) show,
+  }) => _register(
+    MineNoticeHost._(
+      isForeground: isForeground,
+      showMine: showMine,
+      show: show,
+    ),
+  );
+
+  static MineNoticeHost _register(MineNoticeHost host) {
+    _hosts.add(host);
+    return host;
+  }
+
+  /// 此刻接管通知的宿主：最后登记且在前台的那个；没有为 null。
+  static MineNoticeHost? get foreground {
+    for (int i = _hosts.length - 1; i >= 0; i--) {
+      if (_hosts[i].isForeground()) return _hosts[i];
+    }
+    return null;
+  }
+
+  /// 撤销登记（可重复调用）。
+  void release() => _hosts.remove(this);
+}
+
+/// 页面接管全局提示（[MineNoticeHost]）的唯一入口：挂载时登记、销毁时撤销。
+///
+/// 前台判据是「本页所在路由是当前最顶层路由」（[ModalRoute.isCurrent]，每次发提示时现读，
+/// 路由栈一变就跟着变），且本页没被关掉动画（[TickerMode]，如藏在后台的标签页）。页面上
+/// 弹出对话框 / 底部弹层这类非不透明路由时，页面仍在台上、[TickerMode] 仍开着，但它已不是
+/// 最顶层：提示照常落根 overlay，显示在弹窗之上，而不是画进被遮罩压暗的页面里。页面**自己的**
+/// 嵌套 navigator（如视频页的查词弹窗栈）不影响本页路由，查词 / 制卡时提示仍落本页。
+mixin MineNoticeHostState<T extends StatefulWidget> on State<T> {
+  MineNoticeHost? _mineNoticeHost;
+  ModalRoute<Object?>? _mineNoticeRoute;
+  bool _mineNoticeTickerEnabled = true;
+
+  /// 不在树上（[deactivate] 之后，含 [dispose] 拆控制器的那一段）时不接管。
+  bool _mineNoticeInTree = true;
+
+  /// 本页显示一条制卡结果（已过「制卡提示」开关）。
+  void showHostedMineNotice(MineNotice notice);
+
+  /// 本页显示一条普通短提示。
+  void showHostedNotice(HostedNotice notice);
+
+  bool _mineNoticeHostOnTop() =>
+      mounted &&
+      _mineNoticeInTree &&
+      _mineNoticeTickerEnabled &&
+      (_mineNoticeRoute?.isCurrent ?? true);
+
+  @override
+  void initState() {
+    super.initState();
+    _mineNoticeHost = MineNoticeHost._register(
+      MineNoticeHost._(
+        isForeground: _mineNoticeHostOnTop,
+        showMine: showHostedMineNotice,
+        show: showHostedNotice,
+      ),
+    );
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _mineNoticeRoute = ModalRoute.of(context);
+    _mineNoticeTickerEnabled = TickerMode.valuesOf(context).enabled;
+  }
+
+  @override
+  void activate() {
+    super.activate();
+    _mineNoticeInTree = true;
+  }
+
+  @override
+  void deactivate() {
+    _mineNoticeInTree = false;
+    super.deactivate();
+  }
+
+  @override
+  void dispose() {
+    _mineNoticeHost?.release();
+    _mineNoticeHost = null;
+    super.dispose();
+  }
+}
+
 /// 队列里的一张卡：[id] 在原地变形时不变（卡片 widget 靠它保住状态做过渡）。
 final class MineNoticeEntry {
   MineNoticeEntry._(this.id, this.notice);

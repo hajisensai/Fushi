@@ -10,6 +10,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:fushi_compute/fushi_compute.dart';
+import 'package:fushi_failures/fushi_failures.dart' show ContractError;
 import 'package:test/test.dart';
 
 String _libraryPath() {
@@ -164,7 +165,8 @@ void main() {
     expect(r.single.score, <double>[1]);
   });
 
-  test('非法输入返回错误码 → StateError（不崩）', () {
+  // 失败只经 NativeCalls 判定（#4727）：非法参数按调用契约定性成带真实符号名与原因的 ContractError。
+  test('非法输入返回错误码 → ContractError（不崩）', () {
     expect(
       () => text.match(
         base: 'あいう',
@@ -177,7 +179,13 @@ void main() {
         threshold: 0.8,
         startMinRemainingRatio: 0.5,
       ),
-      throwsStateError,
+      throwsA(
+        isA<ContractError>().having(
+          (ContractError e) => '${e.message}',
+          'message',
+          allOf(contains('ffc_text_cue_match'), contains('invalid argument')),
+        ),
+      ),
     );
   });
 }

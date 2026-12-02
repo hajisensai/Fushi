@@ -1,9 +1,13 @@
 import 'dart:io';
 
+import 'package:analyzer/dart/analysis/utilities.dart';
+import 'package:analyzer/dart/ast/ast.dart';
 import 'package:test/test.dart';
 
 import 'package:fushi/src/storage/app_storage_areas.dart';
 
+import '../helpers/ast_receiver.dart';
+import '../helpers/dart_decl_ast.dart' show nodesOf;
 import '../helpers/source_mask.dart';
 
 /// 备份恢复把归档里的目录树整棵换进目标区域时，会在目标**旁边**放两个同级暂存目录
@@ -14,13 +18,13 @@ import '../helpers/source_mask.dart';
 void main() {
   // 恢复入口（`BackupRestoreService.restoreBackup` / `mergeRestoreBackup`）与沿途转发它们
   // 的函数上，接内容树根的命名参数。
-  final RegExp treeRootArgument = RegExp(
-    r'\b(books|audiobooks|fonts|videos|gameCovers)RootDirectory:\s*'
-    r'([A-Za-z_][\w.]*)',
-  );
-  final RegExp areaAccess = RegExp(
-    r'^(EngineStorageArea|AppStorageArea)\.(\w+)\.pathUnder$',
-  );
+  const Set<String> treeRootParameters = <String>{
+    'booksRootDirectory',
+    'audiobooksRootDirectory',
+    'fontsRootDirectory',
+    'videosRootDirectory',
+    'gameCoversRootDirectory',
+  };
 
   final Map<String, StorageArea> areasByAccess = <String, StorageArea>{
     for (final EngineStorageArea a in EngineStorageArea.values)
@@ -29,13 +33,22 @@ void main() {
       'AppStorageArea.${a.name}': a,
   };
 
-  /// [variable] 在 [code] 里绑定的区域访问（`final String x = <枚举>.<值>.pathUnder(`）。
-  Set<String> bindingsOf(String code, String variable) => <String>{
-    for (final RegExpMatch m in RegExp(
-      '\\b${RegExp.escape(variable)}\\s*=\\s*'
-      r'((?:EngineStorageArea|AppStorageArea)\.\w+)\.pathUnder\(',
-    ).allMatches(code))
-      m.group(1)!,
+  /// [e] 是 `<枚举>.<值>.pathUnder(...)` 时返回 `<枚举>.<值>`，否则 null。
+  String? areaAccessOf(Expression e) =>
+      e is MethodInvocation &&
+          e.methodName.name == 'pathUnder' &&
+          areasByAccess.containsKey(receiverOf(e)?.toSource())
+      ? receiverOf(e)!.toSource()
+      : null;
+
+  /// [variable] 在 [unit] 里绑定的区域访问（声明初值或赋值右侧是
+  /// `<枚举>.<值>.pathUnder(...)`；别的绑定返回空，由调用方判「看不出来源」）。
+  Set<String> bindingsOf(CompilationUnit unit, String variable) => <String>{
+    for (final VariableDeclaration v in nodesOf<VariableDeclaration>(unit))
+      if (v.name.lexeme == variable && v.initializer != null)
+        ?areaAccessOf(v.initializer!),
+    for (final AssignmentExpression a in nodesOf<AssignmentExpression>(unit))
+      if (a.leftHandSide.toSource() == variable) ?areaAccessOf(a.rightHandSide),
   };
 
   test('生产调用点传给恢复的内容树根都取自登记的覆盖导入目标区域', () {
@@ -47,26 +60,33 @@ void main() {
             .listSync(recursive: true, followLinks: false)
             .whereType<File>()
             .where((File f) => f.path.endsWith('.dart'))) {
-      final String code = maskComments(f.readAsStringSync());
-      for (final RegExpMatch m in treeRootArgument.allMatches(code)) {
-        final String parameter = '${m.group(1)}RootDirectory';
-        final String value = m.group(2)!;
+      // 调用点与绑定都按语法树取：注释不是 AST 节点，注释掉的旧调用 / 绑定不算。
+      final CompilationUnit unit = parseString(
+        content: f.readAsStringSync(),
+        throwIfDiagnostics: false,
+      ).unit;
+      for (final NamedArgument arg in nodesOf<NamedArgument>(unit)) {
+        final String parameter = arg.name.lexeme;
+        if (!treeRootParameters.contains(parameter)) continue;
+        final Expression value = arg.argumentExpression;
         // 沿途转发：`fontsRootDirectory: fontsRootDirectory`。
-        if (value == parameter) continue;
+        if (value.toSource() == parameter) continue;
         sites++;
         final String where =
-            '${f.path.replaceAll(r'\', '/')}: $parameter: $value';
-        final RegExpMatch? direct = areaAccess.firstMatch(value);
+            '${f.path.replaceAll(r'\', '/')}: $parameter: ${value.toSource()}';
+        final String? direct = areaAccessOf(value);
         final Set<String> accesses = direct != null
-            ? <String>{'${direct.group(1)}.${direct.group(2)}'}
-            : bindingsOf(code, value);
+            ? <String>{direct}
+            : value is SimpleIdentifier
+            ? bindingsOf(unit, value.name)
+            : const <String>{};
         if (accesses.isEmpty) {
           problems.add('$where（看不出取自哪个区域：改成经 区域.pathUnder 取）');
           continue;
         }
         for (final String access in accesses) {
-          final StorageArea? area = areasByAccess[access];
-          if (area == null || !kTreeImportTargetAreas.contains(area)) {
+          final StorageArea area = areasByAccess[access]!;
+          if (!kTreeImportTargetAreas.contains(area)) {
             problems.add('$where（$access 不在 kTreeImportTargetAreas 里）');
           } else {
             seen.add(area);

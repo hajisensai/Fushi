@@ -22,6 +22,7 @@ import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 
 import '../helpers/fake_anki_repository.dart';
 import '../helpers/test_platform_services.dart';
+import '../helpers/pump_real_until.dart';
 
 class _TestAppModel extends AppModel {
   _TestAppModel(PlatformServices platformServices, this._db)
@@ -134,12 +135,13 @@ void main() {
 
   /// 交替推真实异步与假时钟（与 video_missing_resource_test 同一手法），直到 [done]。
   Future<void> driveUntil(WidgetTester tester, bool Function() done) async {
-    for (int round = 0; round < 20 && !done(); round++) {
-      await tester.runAsync(() async {
-        await Future<void>.delayed(const Duration(milliseconds: 50));
-      });
-      await tester.pump(const Duration(milliseconds: 20));
-    }
+    await pumpRealUntil(
+      tester,
+      done,
+      what: 'done()',
+      realStep: const Duration(milliseconds: 50),
+      pumpStep: const Duration(milliseconds: 20),
+    );
     // 条件可能在最后一段真实异步里才成立（setState 已排上、帧还没出）：补一帧。
     await tester.pump(const Duration(milliseconds: 20));
   }

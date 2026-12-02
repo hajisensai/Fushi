@@ -25,6 +25,7 @@ import 'package:image/image.dart' as img;
 
 import '../helpers/inert_profile_repository.dart';
 import '../helpers/test_platform_services.dart';
+import '../helpers/real_until.dart';
 
 /// 假服务端：记下每个请求，按路径回固定形状。
 class _FakeServer {
@@ -905,9 +906,10 @@ void main() {
       final LeaderboardLocalAccount saved = (await store().read())!;
       expect(saved.uploadEnabled, isTrue);
       expect(saved.consentAt, now);
-      for (int i = 0; i < 50 && server.at('/v1/shelf').isEmpty; i++) {
-        await Future<void>.delayed(Duration.zero);
-      }
+      await untilReal(
+        () => server.at('/v1/shelf').isNotEmpty,
+        what: "server.at('/v1/shelf').isNotEmpty",
+      );
       expect(server.at('/v1/shelf'), hasLength(1));
       // 排空在途同步（它收尾还要写账户文件）；无变化的增量同步不再发书架请求。
       await s.syncNow();

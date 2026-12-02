@@ -1,8 +1,11 @@
+import 'backup_merge_database_handle.dart';
+import 'boundary_failures_are_exceptions.dart';
 import 'episode_session_threading.dart';
 import 'host_assembly_shape.dart';
 import 'import_section_order.dart';
 import 'ledger.dart';
 import 'manga_chapter_navigation_boundary.dart';
+import 'no_dynamic_calls.dart';
 import 'no_legacy_design_import.dart';
 import 'ops_gate_reads.dart';
 import 'no_raw_design_controls.dart';
@@ -16,6 +19,7 @@ import 'raw_pref_access.dart';
 import 'reader_position_single_writer.dart';
 import 'remote_json_parse.dart';
 import 'seek_landing_guess.dart';
+import 'stat_fact_reads_via_service.dart';
 import 'storage_write_access.dart';
 import 'sync_stage_error_boundary.dart';
 import 'tree_bytes_via_storage_walk.dart';
@@ -23,6 +27,8 @@ import 'video_rows_via_intake.dart';
 
 /// 全部规则的账。`lib/src/rules.dart` 的规则类各持其中一份，门校验两边一一对应。
 List<RuleLedger> fushiLedgers() => <RuleLedger>[
+  BackupMergeDatabaseHandle.ledger,
+  BoundaryFailures.ledger,
   HostAssemblyShapes.ledger,
   MangaChapterNavigationBoundary.ledger,
   LegacyDesignImports.ledger,
@@ -33,6 +39,7 @@ List<RuleLedger> fushiLedgers() => <RuleLedger>[
   ProcessEntries.ledger,
   PureDartPackages.ledger,
   RemoteJsonParse.ledger,
+  StatFactReads.ledger,
   SyncStageErrorBoundary.ledger,
   PlaybackPlaySites.ledger,
   EpisodeSessionThreading.ledger,
@@ -44,4 +51,5 @@ List<RuleLedger> fushiLedgers() => <RuleLedger>[
   TreeBytesWalks.ledger,
   VideoRowsViaIntake.ledger,
   ImportSectionOrder.ledger,
+  DynamicCalls.ledger,
 ];

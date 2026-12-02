@@ -95,6 +95,20 @@ Future<void> openFeedbackComposeWith(
   );
 }
 
+/// 日志页（错误日志 / 调试日志）的「附带日志提交反馈」：分类「问题」直接打开提交页，
+/// 日志按该分类的默认值附上（错误日志 + 开着时的调试日志，[collectFeedbackLogText]），
+/// 用户仍可在提交页取消勾选。把日志交给开发者只走应用内反馈这一条通道——以前的独立
+/// 日志上传端（随包的端点 + token）已删除。
+Future<void> openFeedbackWithLogs(BuildContext context) =>
+    openFeedbackComposeWith(
+      context,
+      const FeedbackComposePrefill(
+        category: FeedbackCategory.bug,
+        title: '',
+        body: '',
+      ),
+    );
+
 /// 点了「开发者回复了你的反馈」的系统通知：直达那条反馈的详情。本机清单里已经没有
 /// 这条（用户删了）就退到反馈中心。清单可能还没加载（被通知冷启动），先等它。
 /// [context] 是根 navigator 的 context（通知回调里只有它）。

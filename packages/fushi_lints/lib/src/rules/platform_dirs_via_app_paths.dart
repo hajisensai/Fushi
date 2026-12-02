@@ -128,9 +128,9 @@ class _Collector extends CodeVisitor {
       PrefixedIdentifier(:final SimpleIdentifier prefix, :final identifier)
           when identical(identifier, node) =>
         prefix,
-      PropertyAccess(:final Expression? target, :final propertyName)
+      PropertyAccess(:final Expression realTarget, :final propertyName)
           when identical(propertyName, node) =>
-        target,
+        realTarget,
       _ => null,
     };
     final Element? targetElement = switch (target) {

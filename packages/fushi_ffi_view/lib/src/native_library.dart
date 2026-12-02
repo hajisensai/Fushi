@@ -1,7 +1,12 @@
 import 'dart:ffi';
 import 'dart:io';
 
+import 'package:fushi_failures/fushi_failures.dart';
+
 import 'native_call.dart';
+
+export 'package:fushi_failures/fushi_failures.dart'
+    show NativeLibraryUnavailableError;
 
 /// 一个第一方原生库（Rust crate 或 C/C++ 模块）在 Dart 侧的唯一描述：叫什么、去哪找、
 /// 怎么核对它是这份绑定要的那个版本。各绑定包只写一个 `const` 的 spec，加载一律经
@@ -148,43 +153,6 @@ final class NativeDebugVariant {
   final String optOutEnv;
 }
 
-/// 第一方原生库加载失败（文件不在 / 打不开 / ABI 不符 / 缺符号）。
-///
-/// 硬依赖的库走到这里说明部署坏了（构建漏了库、架构不符、库比绑定旧），所以带库名与逐个候选的
-/// 失败原因抛出，而不是返回 null 让功能悄悄失效。是 [Error] 而不是 [Exception]：调用方不该把部署
-/// 缺陷当业务失败吞掉重试。所有第一方库共用这一个类型。
-final class NativeLibraryUnavailableError extends Error {
-  NativeLibraryUnavailableError(
-    this.library,
-    this.message, {
-    this.attempts = const <String>[],
-    this.hint,
-  });
-
-  /// 登记表里的库名（[NativeLibrarySpec.name]）。
-  final String library;
-
-  final String message;
-
-  /// 逐个候选路径的失败原因。
-  final List<String> attempts;
-
-  /// 怎么补上这个库。
-  final String? hint;
-
-  @override
-  String toString() {
-    final StringBuffer out = StringBuffer(
-      'NativeLibraryUnavailableError($library): $message',
-    );
-    for (final String attempt in attempts) {
-      out.write('\n  - $attempt');
-    }
-    if (hint != null) out.write('\n  ($hint)');
-    return out.toString();
-  }
-}
-
 /// 加载成功的第一方原生库。
 final class LoadedNativeLibrary {
   LoadedNativeLibrary._(this.spec, this.library, this.path);
@@ -210,7 +178,7 @@ final class LoadedNativeLibrary {
   NativeCalls nativeCalls() {
     final String? prefix = spec.exportsPrefix;
     if (prefix == null) {
-      throw StateError(
+      throw InvariantError(
         '${spec.name} does not use fushi_ffi_core::ffi_exports!',
       );
     }
@@ -250,13 +218,13 @@ abstract final class NativeLibraryLoader {
   }
 
   /// 可选库（[NativeLibrarySpec.required] 为 false）的入口：加载不了返回 null。硬依赖调它是编程
-  /// 错误（抛 [StateError]）——哪个库能降级由 spec 决定，不由调用方挑。
+  /// 错误（抛 [ContractError]）——哪个库能降级由 spec 决定，不由调用方挑。
   static LoadedNativeLibrary? tryLoad(
     NativeLibrarySpec spec, {
     String? libraryPath,
   }) {
     if (spec.required) {
-      throw StateError(
+      throw ContractError(
         '${spec.name} is a hard dependency; load it with NativeLibraryLoader.load',
       );
     }

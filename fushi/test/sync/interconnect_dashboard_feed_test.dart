@@ -152,7 +152,6 @@ void main() {
         eventType: 'watch',
         mediaType: 'video',
         title: 'S01E01',
-        dateKey: '2026-07-20',
         timestampMs: 1700000000000,
         mediaKey: 'video/s01e01',
         durationMs: 1200000,

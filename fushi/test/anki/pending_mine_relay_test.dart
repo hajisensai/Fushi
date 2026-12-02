@@ -12,6 +12,7 @@ import 'package:fushi/src/anki/pending_mining/pending_mining_anki_repository.dar
 import 'package:fushi_anki/fushi_anki.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/sync/sync_asset_store.dart';
+import 'package:fushi/src/anki/mining_chain.dart' show MiningChainLicense;
 
 /// 内存版资产层：一个命名空间 = 一个 name → bytes 的表。几台「设备」共用一个实例，
 /// 就是它们共用的同步后端。记下请求数，并可让指定资产读取失败（模拟超限 / 坏文件）。
@@ -145,6 +146,7 @@ class _Device {
     final File f = File('${tmp.path}/cover_${id}_$word.jpg')
       ..writeAsStringSync(cover.isEmpty ? 'cover-$word' : cover);
     await PendingMiningAnkiRepository(
+      license: MiningChainLicense.forTesting,
       inner: _BatchOnly(),
       store: store,
       payloadBuilder: ForwardedMinePayloadBuilder(
@@ -158,8 +160,11 @@ class _Device {
   }
 
   /// 本机补发（交给本机 Anki）。
-  Future<void> flushInto(_Anki anki) =>
-      PendingMiningAnkiRepository(inner: anki, store: store).flush();
+  Future<void> flushInto(_Anki anki) => PendingMiningAnkiRepository(
+    license: MiningChainLicense.forTesting,
+    inner: anki,
+    store: store,
+  ).flush();
 }
 
 void main() {

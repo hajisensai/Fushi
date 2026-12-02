@@ -14,6 +14,7 @@ import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi/src/sync/sync_file_ref.dart';
 import 'package:fushi_engine/sync/ttu_models.dart';
 import 'package:fushi_core/fushi_core.dart';
+import '../helpers/real_until.dart';
 
 FushiDatabase _memDb() => FushiDatabase.forTesting(NativeDatabase.memory());
 
@@ -313,11 +314,14 @@ void main() {
       List<EpubBookRow> books = const <EpubBookRow>[];
       await tester.runAsync(() async {
         await tester.tap(find.text(t.sync_compare_download));
-        for (int i = 0; i < 120; i++) {
-          await Future<void>.delayed(const Duration(milliseconds: 50));
-          books = await db.getAllEpubBooks();
-          if (books.isNotEmpty) break;
-        }
+        await untilRealAsync(
+          () async {
+            books = await db.getAllEpubBooks();
+            return books.isNotEmpty;
+          },
+          what: 'remote-only book downloaded and imported',
+          interval: const Duration(milliseconds: 50),
+        );
       });
       await tester.pump();
 

@@ -153,7 +153,10 @@ Set<String> _surface(Map<String, String> sources) {
 
 // ── 命中 ─────────────────────────────────────────────────────────────────
 
-enum _Kind { idField, table, counter, lengthId }
+/// [counter] 是操作层的「自增 / 自加」本身（[_counterHits]），[counterFlow] 是计数器的
+/// 值流进身份（[_flowHits]）。两种分开认：只为防过期回调登记过的自增，不顺带放过同一
+/// 个声明里后来新加的「拿它拼 id」。
+enum _Kind { idField, table, counter, counterFlow, lengthId }
 
 class _Hit {
   const _Hit(
@@ -164,6 +167,7 @@ class _Hit {
     this.rule,
     this.text, {
     this.site,
+    this.slot,
   });
 
   final String file;
@@ -177,16 +181,25 @@ class _Hit {
   /// 计数器在别的声明里再被拿去拼串 / 当 id 是新的一处，不被已有登记顺带放行。
   final String? site;
 
-  String get key => site == null ? '$file#$name' : '$file#$site:$name';
+  /// 计数器命中的规则与序号（[_counterSlot]）：`counter`、`value`、`self-add`、
+  /// `interpolated`、`id`，同一个声明里同一个计数器按同一规则第 n 处记 `<规则> #n`。
+  /// 键里带它，登记就是「这一处、这一种用法」，不是「这个声明里这个计数器的一切用法」。
+  final String? slot;
+
+  String get key => site == null ? '$file#$name' : '$file#$site:$name($slot)';
+
+  /// 键里 `#` 之后的部分（登记名）。序号本身也写成 `#n`，所以按文件路径长度切，不按
+  /// 最后一个 `#` 切。
+  String get entry => key.substring(file.length + 1);
 
   @override
-  String toString() => '$file:$line [$rule] ${key.split('#').last}  ← $text';
+  String toString() => '$file:$line [$rule] $entry  ← $text';
 }
 
 Map<String, String> _registry(_Kind kind) => switch (kind) {
   _Kind.idField => processLocalIdGuardIdSources,
   _Kind.table => processLocalIdGuardTableKeys,
-  _Kind.counter => processLocalIdGuardCounters,
+  _Kind.counter || _Kind.counterFlow => processLocalIdGuardCounters,
   _Kind.lengthId => processLocalIdGuardLengthIds,
 };
 
@@ -233,42 +246,48 @@ bool _isStatement(String code, RegExpMatch match) {
 List<_Hit> _counterHits(String file, String source) {
   final List<_Hit> hits = <_Hit>[];
   final List<String> lines = _codeLines(source);
+  final Map<String, int> ordinals = <String, int>{};
   for (int i = 0; i < lines.length; i++) {
     final String code = lines[i];
     if (code.length > _maxCodeLine) continue;
     if (code.contains('++') || code.contains('+=')) {
       for (final RegExpMatch match in _increment.allMatches(code)) {
         final String name = (match[1] ?? match[2] ?? match[3])!.split('.').last;
-        final String? rule = name.startsWith('_')
-            ? 'private counter'
+        final (String, String)? rule = name.startsWith('_')
+            ? ('private counter', 'counter')
             : match[3] == null && !_isStatement(code, match)
-            ? 'increment used as a value'
+            ? ('increment used as a value', 'value')
             : null;
         if (rule != null) {
+          final String site = _declarationAt(lines, i);
           hits.add(
             _Hit(
               file,
               i + 1,
               name,
               _Kind.counter,
-              rule,
+              rule.$1,
               code.trim(),
-              site: _declarationAt(lines, i),
+              site: site,
+              slot: _counterSlot(ordinals, site, name, rule.$2),
             ),
           );
         }
       }
     }
     for (final RegExpMatch match in _selfAdd.allMatches(code)) {
+      final String name = match[1]!.split('.').last;
+      final String site = _declarationAt(lines, i);
       hits.add(
         _Hit(
           file,
           i + 1,
-          match[1]!.split('.').last,
+          name,
           _Kind.counter,
           'private counter (self-add)',
           code.trim(),
-          site: _declarationAt(lines, i),
+          site: site,
+          slot: _counterSlot(ordinals, site, name, 'self-add'),
         ),
       );
     }
@@ -300,6 +319,7 @@ List<_Hit> _flowHits(String file, String source) {
     "(?:\\b(?:id|\\w+Id)\\b|'(?:id|\\w+Id|\\w+_id)')\\s*[:=](?!=).*\\b(?:$any)\\b",
   );
   final List<_Hit> hits = <_Hit>[];
+  final Map<String, int> ordinals = <String, int>{};
   for (int i = 0; i < lines.length; i++) {
     final String code = lines[i];
     if (code.length > _maxCodeLine) continue;
@@ -307,20 +327,40 @@ List<_Hit> _flowHits(String file, String source) {
     if (!text && !intoId.hasMatch(code)) continue;
     for (final String name in counters) {
       if (!RegExp('\\b${RegExp.escape(name)}\\b').hasMatch(code)) continue;
+      final String site = _declarationAt(lines, i);
       hits.add(
         _Hit(
           file,
           i + 1,
           name,
-          _Kind.counter,
+          _Kind.counterFlow,
           text ? 'counter interpolated into a string' : 'counter used as an id',
           code.trim(),
-          site: _declarationAt(lines, i),
+          site: site,
+          slot: _counterSlot(
+            ordinals,
+            site,
+            name,
+            text ? 'interpolated' : 'id',
+          ),
         ),
       );
     }
   }
   return hits;
+}
+
+/// 计数器命中的 [_Hit.slot]：规则 [tag]，同一个声明 [site] 里同一个计数器 [name] 按
+/// 同一规则第 n（≥2）处记 `<规则> #n`（[ordinals] 是本文件里已数过的处数）。
+String _counterSlot(
+  Map<String, int> ordinals,
+  String site,
+  String name,
+  String tag,
+) {
+  final String at = '$site:$name($tag)';
+  final int ordinal = ordinals[at] = (ordinals[at] ?? 0) + 1;
+  return ordinal == 1 ? tag : '$tag #$ordinal';
 }
 
 /// 扫描面：「字母前缀 + 集合长度」形状的字符串——按表长 / 下标发号。
@@ -564,18 +604,23 @@ List<_Hit> _hitsOf(String file, String source) {
 List<String> _problems(Map<String, String> sources) {
   final Set<String> surface = _surface(sources);
   final List<String> problems = <String>[];
-  final Map<_Kind, Set<String>> seen = <_Kind, Set<String>>{
-    for (final _Kind kind in _Kind.values) kind: <String>{},
-  };
+  // 按登记表收「见过的键」：[_Kind.counter] 与 [_Kind.counterFlow] 共用一张表（键里的
+  // 规则 [_Hit.slot] 不相交），过期按表判。
+  final Map<Map<String, String>, Set<String>> seen =
+      Map<Map<String, String>, Set<String>>.identity();
   for (final String file in surface.toList()..sort()) {
     for (final _Hit hit in _hitsOf(file, sources[file]!)) {
-      seen[hit.kind]!.add(hit.key);
-      if (!_registry(hit.kind).containsKey(hit.key)) problems.add('$hit');
+      final Map<String, String> registry = _registry(hit.kind);
+      (seen[registry] ??= <String>{}).add(hit.key);
+      if (!registry.containsKey(hit.key)) problems.add('$hit');
     }
   }
+  final Set<Map<String, String>> checked = Set<Map<String, String>>.identity();
   for (final _Kind kind in _Kind.values) {
-    for (final String key in _registry(kind).keys) {
-      if (!seen[kind]!.contains(key)) {
+    final Map<String, String> registry = _registry(kind);
+    if (!checked.add(registry)) continue;
+    for (final String key in registry.keys) {
+      if (!(seen[registry] ?? const <String>{}).contains(key)) {
         problems.add('STALE ${kind.name} registration: $key');
       }
     }
@@ -1448,8 +1493,7 @@ class Wire {
 
     test('record 返回类型方法里的计数器按它自己的名字登记，不记到前一个成员名下', () {
       List<String> keys(String code) => <String>[
-        for (final _Hit hit in _counterHits('x.dart', code))
-          hit.key.split('#').last,
+        for (final _Hit hit in _counterHits('x.dart', code)) hit.entry,
       ];
       final List<String> instance = keys(r'''
 class Owner {
@@ -1486,6 +1530,40 @@ class Owner {
       });
     });
 
+    test('计数器的自增与「值流进身份」分开认，键里带规则与同声明内的序号', () {
+      const String code = r'''
+class Owner {
+  int _gen = 0;
+  void act() {
+    _gen++;
+    final int requestId = _gen;
+    emit('g$_gen');
+    emit('h$_gen');
+  }
+}
+''';
+      final List<String> increments = <String>[
+        for (final _Hit hit in _counterHits('x.dart', code))
+          '${hit.kind.name} ${hit.entry}',
+      ];
+      final List<String> uses = <String>[
+        for (final _Hit hit in _flowHits('x.dart', code))
+          '${hit.kind.name} ${hit.entry}',
+      ];
+      expect(increments, <String>['counter Owner.act:_gen(counter)']);
+      expect(uses, <String>[
+        'counterFlow Owner.act:_gen(id)',
+        'counterFlow Owner.act:_gen(interpolated)',
+        'counterFlow Owner.act:_gen(interpolated #2)',
+      ]);
+      // 自增登记过（只防过期回调），不等于这个声明里拿它拼 id 也登记过。
+      expect(
+        increments.toSet().intersection(uses.toSet()),
+        isEmpty,
+        reason: '两种命中的键不能相同',
+      );
+    });
+
     test('泛型方法里的计数器按它自己的名字登记，不塌成返回类型名', () {
       final List<String> names = <String>[
         for (final _Hit hit in _counterHits('x.dart', r'''
@@ -1494,7 +1572,7 @@ class Owner {
   Future<Map<String, Object?>> describeMut<T>() async => {'jobId': 'job_${_nextId++}'};
 }
 '''))
-          hit.key.split('#').last,
+          hit.entry,
       ];
       expect(names, isNotEmpty);
       expect(
@@ -1826,6 +1904,37 @@ class ResultStash {
       expectRed('M2b 没有计数器字段，按表长发号', <String, String>{
         dictPath: mutate(dict, dictId, r"'id': 'dict${_runs.length + 1}',"),
       }, 'collection length');
+    });
+
+    test('变异 M11：已登记的计数器在同一个声明里多出一种 / 一处用法', () {
+      // 复审 nit：键不带规则时，「只防过期回调」登记过的代次在同一个方法里被拿去拼
+      // id，键与已登记的完全相同，守卫不红。
+      const String session = 'lib/src/ops/ctl_ai_download_session.dart';
+      const String cancel = '  void _cancel() {\n    _generation++;\n';
+      expectRed('M11 代次拼进字符串', <String, String>{
+        session: mutate(
+          real(session),
+          cancel,
+          "$cancel    _stage = 'cancel-\$_generation';\n",
+        ),
+      }, 'CtlMediaAcquisitionSession._cancel:_generation(interpolated)');
+      expectRed('M11 代次当 id', <String, String>{
+        session: mutate(
+          real(session),
+          cancel,
+          '$cancel    final int requestId = _generation;\n',
+        ),
+      }, 'CtlMediaAcquisitionSession._cancel:_generation(id)');
+      // 已按「拼进调试日志」登记过的，同一个声明里再拼一处是新的一处。
+      const String gal = 'lib/src/lookup/gal_attached_text_controller.dart';
+      const String logLine = "        'textGeneration=\$_textGeneration '\n";
+      expectRed('M11 同声明第二处拼串', <String, String>{
+        gal: mutate(
+          real(gal),
+          logLine,
+          "$logLine        'id=g\$_textGeneration '\n",
+        ),
+      }, '_logCalibrationState:_textGeneration(interpolated #2)');
     });
 
     test('变异 M3：操作层目录之外新写一张按字符串键的登记表 + 计数器', () {

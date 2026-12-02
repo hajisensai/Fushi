@@ -93,29 +93,44 @@ jobs:
       # package:fushi、pump 真页面（如 test/reader/continuous_*_test.dart 构建设置 schema）。
       # app 代码对主机测试库（登记表 native/crates.json 的 host_test_lib）是硬依赖，与 main.yml unit-tests
       # 同一口径：先按登记表编出全部并导出 <CRATE>_LIB。清单由 action 读登记表，这里不列库名。
+      #
+      # 主机库编不出来（某个库的导出表 / ABI 核对红）只该红这一步，不许把下面整批守卫一起跳过：
+      # PR #4776 的 guards job 就是这一步因 develop 当时的 ffc_hash 导出缺口红了，后面的
+      # 「Run workflow / release-script guard tests」被跳过，它新加的 main.yml 步骤没登记进
+      # pre-push 账本（pre_push_ci_gate_parity_guard_test）这条红一次都没跑出来，随合并进了
+      # develop。所以下面准备步骤与守卫步骤用 `!cancelled()` 照跑（job 仍因本步红）；只要 pub get
+      # 与 i18n 生成成功就跑守卫，真依赖主机库的那几条自己红，其余照常出结论。
       - name: Build the host test libraries (native/crates.json)
         uses: ./.github/actions/host-test-libs
       - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
+        if: ${{ !cancelled() }}
         with:
           flutter-version: '3.50.0'
           cache: true
       # pdfium_dart's build hook downloads PDFium from GitHub on every fresh
       # runner; restore it so a release-asset hiccup cannot fail the build.
       - uses: ./.github/actions/pdfium-hook-cache
+        if: ${{ !cancelled() }}
         with:
           purpose: test
       # 少数被选中的守卫会 import package:fushi 编 app 代码，需要与 main.yml 同样的补丁。
       - name: Patched pub packages + Flutter SDK patches (before pub get)
+        if: ${{ !cancelled() }}
         run: |
           chmod +x ci/apply-patches.sh
           bash ci/apply-patches.sh
       - name: Flutter pub get
+        id: pubget
+        if: ${{ !cancelled() }}
         working-directory: fushi
         run: flutter pub get
       # fushi/lib/i18n/strings.g.dart is not tracked: generate it (needs the pub get above).
       - name: Generate i18n
+        id: i18n
+        if: ${{ !cancelled() && steps.pubget.outcome == 'success' }}
         uses: ./.github/actions/gen-i18n
       - name: Run workflow / release-script guard tests
+        if: ${{ !cancelled() && steps.i18n.outcome == 'success' }}
         working-directory: fushi
         shell: bash
         run: |

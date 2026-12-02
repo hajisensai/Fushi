@@ -10,51 +10,66 @@ import 'dart:convert';
 
 import 'package:fushi_core/sha256_digest.dart';
 import 'package:crypto/crypto.dart';
+import 'package:fushi_core/fushi_core.dart' show InvariantError;
 
 import 'fushi_card_template_data.dart';
 import 'fushi_card_template_history.dart';
+import 'fushi_field_role.dart';
 
-/// 背面的一个区块。
+/// 背面的一个区块。区块用到的字段按角色登记（[FushiFieldRole]），字段名由角色派生——
+/// 不手写字段名字符串。
 enum FushiCardBlock {
   /// 词条（带振假名）。
-  term(<String>['TermFurigana', 'Term']),
+  term(<FushiFieldRole>[FushiFieldRole.termFurigana, FushiFieldRole.term]),
 
   /// 读音 + 音调 + 单词音频 + 词频序位（标题区第二行）。
-  reading(<String>[
-    'TermReading',
-    'PitchPosition',
-    'TermAudio',
-    'FrequencyRank',
+  reading(<FushiFieldRole>[
+    FushiFieldRole.termReading,
+    FushiFieldRole.pitchPosition,
+    FushiFieldRole.termAudio,
+    FushiFieldRole.frequencyRank,
   ]),
 
   /// 图片。
-  picture(<String>['Media']),
+  picture(<FushiFieldRole>[FushiFieldRole.media]),
 
   /// 例句 + 例句翻译 + 例句音频。
-  sentence(<String>['Sentence', 'SentenceTranslation', 'SentenceAudio']),
+  sentence(<FushiFieldRole>[
+    FushiFieldRole.sentence,
+    FushiFieldRole.sentenceTranslation,
+    FushiFieldRole.sentenceAudio,
+  ]),
 
   /// 释义区：选中文本、释义图片、主释义、全部释义。
-  definitions(<String>[
-    'LookupSelection',
-    'DefinitionMedia',
-    'MainDefinition',
-    'Glossary',
+  definitions(<FushiFieldRole>[
+    FushiFieldRole.lookupSelection,
+    FushiFieldRole.definitionMedia,
+    FushiFieldRole.mainDefinition,
+    FushiFieldRole.glossary,
   ], definitionArea: true),
 
   /// 词频列表。
-  frequency(<String>['Frequency']),
+  frequency(<FushiFieldRole>[FushiFieldRole.frequency]),
 
   /// 来源。
-  source(<String>['Source']);
+  source(<FushiFieldRole>[FushiFieldRole.source]);
 
-  const FushiCardBlock(this.fields, {this.definitionArea = false});
+  const FushiCardBlock(this.roles, {this.definitionArea = false});
 
-  /// 区块用到的字段（显示顺序）。
-  final List<String> fields;
+  /// 区块用到的字段角色（显示顺序）。
+  final List<FushiFieldRole> roles;
+
+  /// 区块用到的 Fushi 卡片字段名（显示顺序）。
+  List<String> get fields => _fushiCardNames(roles);
 
   /// 是否属于释义区（Fushi 复习页里用 WebView 渲染）。
   final bool definitionArea;
 }
+
+List<String> _fushiCardNames(Iterable<FushiFieldRole> roles) =>
+    List<String>.unmodifiable(<String>[
+      for (final FushiFieldRole r in roles) r.fushiCardName,
+    ]);
 
 /// 背面的区块（显示顺序）。
 const List<FushiCardBlock> kFushiCardBackBlocks = FushiCardBlock.values;
@@ -65,20 +80,24 @@ final List<String> kFushiCardDefinitionFields = <String>[
     if (b.definitionArea) ...b.fields,
 ];
 
-/// 只控制卡型、不直接显示的字段（正面用）。
-const List<String> kFushiCardSwitchFields = <String>[
-  'IsWordAndSentenceCard',
-  'IsClickCard',
-  'IsSentenceCard',
-  'IsAudioCard',
-];
+/// 只控制卡型、不直接显示的字段（正面用）：全部开关类角色（[FushiFieldKind.flag]）。
+final List<String> kFushiCardSwitchFields = _fushiCardNames(
+  FushiFieldRole.values.where(
+    (FushiFieldRole r) => r.kind == FushiFieldKind.flag,
+  ),
+);
 
 /// 只辅助其它区块、不单独成块的字段（音调分类给音调着色；提示只在正面）。
-const List<String> kFushiCardAuxFields = <String>['PitchCategories', 'Hint'];
+final List<String> kFushiCardAuxFields = _fushiCardNames(<FushiFieldRole>[
+  FushiFieldRole.pitchCategories,
+  FushiFieldRole.hint,
+]);
 
 /// 为与 Lapis 同名同序留在笔记类型里、但卡面不读的字段（例句注音句由所有者 2026-10-28
 /// 拍板删除：例句只显示 `Sentence` 自带的注音）。
-const List<String> kFushiCardUnusedFields = <String>['SentenceFurigana'];
+final List<String> kFushiCardUnusedFields = _fushiCardNames(<FushiFieldRole>[
+  FushiFieldRole.sentenceFurigana,
+]);
 
 /// 释义区单独渲染用的背面子模板：取自背面模板（[kFushiCardBackTemplate]）的释义区与脚本，
 /// 根节点多一个 `fc-defs-only` 类（样式表据此取消双栏网格）。Fushi 复习页的混合渲染里，
@@ -552,11 +571,13 @@ class _SideDefaults {
   _SideDefaults(this.template, List<Enum> blocks) {
     final List<_Span> spans = _spansOf(template)!;
     if (spans.length != blocks.length) {
-      throw StateError('Fushi Card template lost a block marker');
+      throw InvariantError('Fushi Card template lost a block marker');
     }
     for (int i = 0; i < spans.length; i++) {
       if (spans[i].kind != blocks[i].name) {
-        throw StateError('Fushi Card block "${blocks[i].name}" out of place');
+        throw InvariantError(
+          'Fushi Card block "${blocks[i].name}" out of place',
+        );
       }
       snippets[blocks[i]] = template.substring(spans[i].start, spans[i].end);
       slots.add((start: spans[i].start, end: spans[i].end));
@@ -1088,7 +1109,8 @@ String fushiCardDefinitionsTemplateFor(FushiCardBlockItem defs) {
   const String t = kFushiCardBackTemplate;
   final int script = t.indexOf('<script>');
   if (script < 0) {
-    throw StateError('Fushi Card back template lost its script');
+    // 模板是本库的常量：缺了 <script> 是常量被改坏，编程错误。
+    throw InvariantError('Fushi Card back template lost its script');
   }
   return '<div class="fc fc-back fc-defs-only" lang="ja">\n'
       '  ${fushiCardItemSnippet(defs)}\n'

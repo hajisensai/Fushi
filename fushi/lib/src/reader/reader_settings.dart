@@ -17,6 +17,7 @@ import 'package:fushi/src/reader/reader_page_spread.dart';
 import 'package:fushi/src/reader/reader_tap_zones.dart';
 import 'package:fushi/src/reader/reader_chrome_floating.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
+import 'package:fushi_engine/storage/path_containment.dart';
 import 'package:path/path.dart' as p;
 import 'package:fushi_engine/epub/reader_resource_host.dart' as engine_host;
 import 'package:fushi/src/reader/reader_view_mode.dart';
@@ -161,8 +162,13 @@ class ReaderSettings {
   }
 
   Future<void> _migrateMargins() async {
-    final double? first = _cache['first_dimension_margin'] as double?;
-    final double? second = _cache['second_dimension_margin'] as double?;
+    // 旧版本写下的偏好值：按型取，形状不符当没有。
+    double? margin(String key) => switch (_cache[key]) {
+      final num v => v.toDouble(),
+      _ => null,
+    };
+    final double? first = margin('first_dimension_margin');
+    final double? second = margin('second_dimension_margin');
     if (first == null && second == null) return;
     if (!_cache.containsKey('margin_top')) {
       final double topBottom = first ?? 0;
@@ -1366,7 +1372,10 @@ class ReaderSettings {
       fontsForTarget(target),
     );
     if (index < 0 || index >= list.length) return;
-    list[index]['enabled'] = !(list[index]['enabled'] as bool? ?? true);
+    list[index]['enabled'] = !(switch (list[index]['enabled']) {
+      final bool v => v,
+      _ => true,
+    });
     await setFontsForTarget(target, list);
   }
 
@@ -1419,15 +1428,24 @@ class ReaderCustomFontCss {
         .map(p.canonicalize)
         .toSet();
     final Iterable<Map<String, dynamic>> enabled = fonts.where(
-      (e) => e['enabled'] as bool? ?? true,
+      (e) => switch (e['enabled']) {
+        final bool v => v,
+        _ => true,
+      },
     );
     final List<String> families = <String>[];
     final List<String> faces = <String>[];
     for (final Map<String, dynamic> e in enabled) {
-      final String? rawName = e['name'] as String?;
+      final String? rawName = switch (e['name']) {
+        final String v => v,
+        _ => null,
+      };
       if (rawName == null || rawName.isEmpty) continue;
       final String normalizedName = normalizedFontFamilyName(rawName);
-      final String? fontPath = e['path'] as String?;
+      final String? fontPath = switch (e['path']) {
+        final String v => v,
+        _ => null,
+      };
       if (fontPath == null) {
         families.add(cssFontFamilyName(normalizedName));
         continue;
@@ -1535,15 +1553,12 @@ class ReaderCustomFontCss {
     Iterable<String> allowedRoots = const <String>[],
   }) {
     final String canonicalPath = p.canonicalize(fontPath);
-    final List<String> roots = allowedRoots
+    final List<PathContainment> roots = allowedRoots
         .where((String root) => root.isNotEmpty)
-        .map(p.canonicalize)
+        .map(PathContainment.local)
         .toList();
     if (roots.isNotEmpty &&
-        !roots.any(
-          (String root) =>
-              canonicalPath == root || p.isWithin(root, canonicalPath),
-        )) {
+        !roots.any((PathContainment root) => root.containsOrIs(fontPath))) {
       return null;
     }
     return canonicalPath;

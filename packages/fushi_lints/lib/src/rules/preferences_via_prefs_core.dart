@@ -7,6 +7,7 @@ import 'package:analyzer/error/error.dart';
 import '../code_visitor.dart';
 import '../ledger/preferences_via_prefs_core.dart';
 import '../ratchet.dart';
+import '../syntactic_receiver.dart';
 import 'not_loaded_throws.dart';
 import 'sql_text.dart';
 
@@ -66,7 +67,9 @@ import 'sql_text.dart';
 ///     专用类型都算，无关类型不算），按 Dart 语义只看源码顺序里第一个覆盖它的子句，那个子句
 ///     只经 `rethrow` / `throw` 离开（日志 / 清理后重抛、`on PrefsNotLoadedError { rethrow; }`）
 ///     就不算接住、失败继续往外走（这样的包装函数本身也派生成「没就绪就抛」）；每次访问只计在
-///     最内层接住它的 `try` 上。
+///     最内层接住它的 `try` 上。接住它的子句体只有一句对 `@failureOutlet` 出口的调用、`try` 又是
+///     终态（返回 `void` / `Future<void>` 的具名函数体的最后一条语句）时，这个 `try` 按调用方计
+///     一处、不按访问计；出口的声明本身不计（见 [_Collector.visitTryStatement]）。
 ///   - 宿主缺席的另一种问法：按祖先探一下有没有 riverpod 的 `ProviderScope` /
 ///     `UncontrolledProviderScope`（`BuildContext` 的
 ///     `getElementForInheritedWidgetOfExactType` / `dependOnInheritedWidgetOfExactType` /
@@ -304,7 +307,7 @@ final class _LoadStateFlow {
       return true;
     }
     if (parent is MethodInvocation) {
-      return identical(child, parent.target) ||
+      return identical(child, syntacticReceiver(parent)) ||
           identical(child, parent.methodName);
     }
     if (parent is FunctionExpressionInvocation) {
@@ -451,6 +454,26 @@ class _Collector extends CodeVisitor {
   @override
   void visitAnnotation(Annotation node) {
     final DartType? type = node.elementAnnotation?.computeConstantValue()?.type;
+    // 失败出口（fushi_core 的 `FailureOutlet`）：计数在每个把失败交给它的 `try` 上（见
+    // [visitTryStatement]），声明本身不计。只有方法 / 函数能当出口（catch 体对它的调用才认得出来），
+    // 标在别处一律报、不吃额度。
+    if (type is InterfaceType &&
+        type.element.name == 'FailureOutlet' &&
+        type.element.library.uri == loadStateLibrary) {
+      final AstNode? declaration = node.parent;
+      if (declaration is! MethodDeclaration &&
+          declaration is! FunctionDeclaration) {
+        sites.add(
+          RuleSite(
+            node,
+            PreferencesViaPrefsCore.readyCheck,
+            '@failureOutlet only marks a method or function: a catch clause '
+            'hands its failure to an outlet by calling it',
+            allowable: false,
+          ),
+        );
+      }
+    }
     if (type is InterfaceType &&
         type.element.name == 'ThrowsUntilLoaded' &&
         type.element.library.uri == loadStateLibrary &&
@@ -609,15 +632,32 @@ class _Collector extends CodeVisitor {
 
   /// 靠异常问：`try` 体里（闭包体不算）一次会抛的访问，最内层接得住它的就是这个 `try`，
   /// 计一处（两种失败任一种算，同一处不重复计）。
+  ///
+  /// 例外是「交给失败出口」（fushi_core 的 `@failureOutlet`）：接住它的子句体只有一句对出口的调用、
+  /// 并且这个 `try` 是终态（[_terminal]：catch 之后控制流直接落到函数结束、函数不返回值），失败在
+  /// 出口落成用户看得见的终态，没有一条路能把默认值带出去——这个 `try` 按调用方计**一处**（报在
+  /// 对出口的调用上），不按访问计。不是终态的（catch 之后还有语句、函数有返回值）照常按访问计：
+  /// 交给出口之后再 `return v` 就是拿默认值冒充用户设置。
   @override
   void visitTryStatement(TryStatement node) {
     final NotLoadedThrows? t = throws;
     if (t != null && node.catchClauses.isNotEmpty) {
+      final bool terminal = _terminal(node);
+      AstNode? handOff;
       for (final ThrowSite site in t.sitesOf(node.body)) {
-        final bool asked = NotLoadedFailure.values.any(
-          (NotLoadedFailure f) =>
-              identical(t.escape(site.node, f), node) && t.throwsAt(site, f),
-        );
+        bool asked = false;
+        for (final DerivedFailure f in DerivedFailure.notLoaded) {
+          if (!identical(t.escape(site.node, f), node) ||
+              !t.throwsAt(site, f)) {
+            continue;
+          }
+          final Block handler = t.catchingClause(node, f)!.body;
+          if (terminal && handlerHandsToOutlet(handler)) {
+            handOff ??= handler.statements.single;
+          } else {
+            asked = true;
+          }
+        }
         if (asked) {
           _add(
             site.node,
@@ -627,8 +667,41 @@ class _Collector extends CodeVisitor {
           );
         }
       }
+      if (handOff != null) {
+        _add(
+          handOff,
+          PreferencesViaPrefsCore.readyCheck,
+          'handing the not-loaded failure to a failure outlet is a lifecycle '
+          'gate: register the terminal state the user sees (never defaults)',
+        );
+      }
     }
     super.visitTryStatement(node);
+  }
+
+  /// [node] 是不是终态的 `try`：它是具名方法 / 函数块体的最后一条语句（catch 之后没有可达语句，
+  /// 直接落到函数结束），那个函数返回 `void` / `Future<void>`（没有返回值能把默认值带给调用方）。
+  /// 闭包、嵌套在别的语句里的 `try` 都不是。
+  static bool _terminal(TryStatement node) {
+    final AstNode? block = node.parent;
+    if (block is! Block || !identical(block.statements.last, node)) {
+      return false;
+    }
+    final AstNode? body = block.parent;
+    if (body is! BlockFunctionBody || body.isGenerator) return false;
+    final AstNode? owner = body.parent;
+    final ExecutableElement? element = switch (owner) {
+      MethodDeclaration() => owner.declaredFragment?.element,
+      FunctionExpression(parent: final FunctionDeclaration declaration) =>
+        declaration.declaredFragment?.element,
+      _ => null,
+    };
+    final DartType? ret = element?.returnType;
+    if (ret is VoidType) return true;
+    return ret is InterfaceType &&
+        ret.isDartAsyncFuture &&
+        ret.typeArguments.length == 1 &&
+        ret.typeArguments.single is VoidType;
   }
 
   @override

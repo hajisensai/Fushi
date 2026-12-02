@@ -167,18 +167,15 @@ final class LocalAudiobookLibraryHost extends _LibraryHostModule
       -kVideoSubtitleDelayLimitMs,
       kVideoSubtitleDelayLimitMs,
     );
-    final int cappedAt = capFutureSyncStamp(
-      updatedAtMs,
-      nowMs: DateTime.now().millisecondsSinceEpoch,
-    );
     // 「严格较新者胜」（[resolveDelayLww] 的 a=已存值 平局规则）的比较与写入同一
     // 事务（BUG-5610）：旧实现先读后写，读与写之间 host 本机调轴写下的更新值会被
-    // 这次过期判定盖掉，值与戳也分两次提交。
+    // 这次过期判定盖掉，值与戳也分两次提交。未来戳截断与毒戳比较在原语里做
+    // （[FushiDatabase.applyStampedIntPrefIfNewer]），这里不另截。
     await _db.applyStampedIntPrefIfNewer(
       valueKey: audiobookDelayPrefKey(identity),
       stampKey: audiobookDelayAtPrefKey(identity),
       value: clamped,
-      stampMs: cappedAt,
+      stampMs: updatedAtMs,
     );
   }
 

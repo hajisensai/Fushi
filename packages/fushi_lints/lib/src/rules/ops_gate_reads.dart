@@ -1,6 +1,5 @@
 import 'package:analyzer/analysis_rule/rule_context.dart';
 import 'package:analyzer/dart/ast/ast.dart';
-import 'package:analyzer/dart/ast/visitor.dart';
 import 'package:analyzer/dart/constant/value.dart';
 import 'package:analyzer/dart/element/element.dart';
 import 'package:analyzer/error/error.dart';
@@ -319,12 +318,12 @@ class _Collector extends CodeVisitor {
   bool _continuesRead(SimpleIdentifier node) {
     final AstNode? parent = node.parent;
     final Expression? target = switch (parent) {
-      MethodInvocation(:final SimpleIdentifier methodName, :final target)
+      MethodInvocation(:final SimpleIdentifier methodName, :final realTarget)
           when identical(methodName, node) =>
-        target,
-      PropertyAccess(:final SimpleIdentifier propertyName, :final target)
+        realTarget,
+      PropertyAccess(:final SimpleIdentifier propertyName, :final realTarget)
           when identical(propertyName, node) =>
-        target,
+        realTarget,
       PrefixedIdentifier(:final SimpleIdentifier identifier, :final prefix)
           when identical(identifier, node) =>
         prefix,

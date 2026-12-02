@@ -1,7 +1,10 @@
 #!/bin/sh
-# Installs (or refreshes) the fushi gen-i18n block in the repository's
-# post-checkout and post-merge hooks, so a branch switch or merge regenerates
-# the untracked fushi/lib/i18n/strings.g.dart (tool/git_hooks/gen_i18n.sh).
+# Installs (or refreshes) the fushi blocks in the repository's git hooks:
+#   post-checkout, post-merge     gen-i18n: a branch switch or merge regenerates
+#                                 the untracked fushi/lib/i18n/strings.g.dart and
+#                                 the baked-in secret files (tool/git_hooks/gen_i18n.sh)
+#   pre-commit, pre-merge-commit  secret guard: refuses a commit that stages a
+#                                 baked-in secret (tool/git_hooks/secret_guard.sh)
 #
 #   sh tool/git_hooks/install.sh        (tool/setup_worktree.ps1 / bootstrap.sh run it)
 #
@@ -37,21 +40,75 @@ echo "OK merge drivers registered (fushi-i18n-json, fushi-bugs-index)"
 
 hooks=$(git rev-parse --path-format=absolute --git-path hooks)
 mkdir -p "$hooks"
+
+# install_block <hook name> <label> <begin marker> <end marker> <block>
+#
+# The hooks directory is shared by every worktree on the machine, and several
+# worktrees may run this installer at the same time (setup_worktree.ps1 in
+# parallel agents) while another one's git is running the very hook being
+# rewritten. So the hook file is never written in place: the new content is
+# composed in a private temporary file next to it (same directory, so the
+# rename stays on one file system) and, only when it differs from the current
+# hook, made executable and renamed over it -- a rename replaces the directory
+# entry in one step, so a concurrent `git checkout` runs either the old or the
+# new hook, never half of one. Identical content is left untouched (no rename,
+# no mtime change). Two installers racing each rename a complete file; the last
+# one wins, and both composed it from the same tracked block.
+# Guard: fushi/test/tools/git_hooks_install_atomic_test.dart.
+install_block() {
+  f="$hooks/$1"
+  label=$2
+  begin=$3
+  end=$4
+  block=$5
+  tmp="$f.fushi-tmp.$$"
+  if [ ! -f "$f" ]; then
+    printf '#!/bin/sh\n%s\n' "$block" > "$tmp"
+    chmod +x "$tmp"
+    mv -f "$tmp" "$f"
+    echo "OK $f: created with the fushi $label block"
+    return 0
+  fi
+  first=$(head -n 1 "$f")
+  case "$first" in
+    '#!'*/sh | '#!'*/sh' '* | '#!'*/bash | '#!'*/bash' '* | '#!'*'env sh'* | '#!'*'env bash'*) ;;
+    *)
+      echo "WARN $f is not a sh / bash script ('$first'); not adding the fushi $label block -- call it from the hook yourself (see tool/git_hooks/install.sh)" >&2
+      return 0
+      ;;
+  esac
+  {
+    echo "$first"
+    echo "$block"
+    tail -n +2 "$f" | awk -v b="$begin" -v e="$end" '
+      $0 == b { skip = 1; next }
+      skip && $0 == e { skip = 0; next }
+      !skip { print }
+    '
+  } > "$tmp"
+  if cmp -s "$tmp" "$f"; then
+    rm -f "$tmp"
+    echo "OK $f: fushi $label block up to date"
+  else
+    chmod +x "$tmp"
+    mv -f "$tmp" "$f"
+    echo "OK $f: fushi $label block written (other lines kept)"
+  fi
+}
+
+# The gen-i18n block is the one entry every worktree on the machine shares,
+# while the script it calls comes from whatever tree was just checked out --
+# possibly a ref whose gen_i18n.sh still starts Dart through the Flutter
+# launcher with git's GIT_DIR & co. inherited (which rewrites the shared SDK's
+# version cache, BUG-5749). So the block itself drops git's repository-local
+# variables (`git rev-parse --local-env-vars`, git's own list) before calling
+# anything, in a subshell: the hook's own lines after the block still see them.
+# A hook runs at the top of the worktree, so the script finds the repository
+# from its working directory. Re-running this installer (setup_worktree.ps1 /
+# bootstrap.sh) replaces an older block in place.
 begin='# >>> fushi gen-i18n (tool/git_hooks/install.sh rewrites this block) >>>'
 end='# <<< fushi gen-i18n <<<'
-
-# The block is the one entry every worktree on the machine shares, while the
-# script it calls comes from whatever tree was just checked out -- possibly a
-# ref whose gen_i18n.sh still starts Dart through the Flutter launcher with
-# git's GIT_DIR & co. inherited (which rewrites the shared SDK's version cache,
-# BUG-5749). So the block itself drops git's repository-local variables
-# (`git rev-parse --local-env-vars`, git's own list) before calling anything,
-# in a subshell: the hook's own lines after the block still see them. A hook
-# runs at the top of the worktree, so the script finds the repository from its
-# working directory. Re-running this installer (setup_worktree.ps1 /
-# bootstrap.sh) replaces an older block in place.
 for name in post-checkout post-merge; do
-  f="$hooks/$name"
   block=$(cat <<EOF
 $begin
 _fushi_gen_i18n="\$(git rev-parse --show-toplevel 2>/dev/null)/tool/git_hooks/gen_i18n.sh"
@@ -65,37 +122,24 @@ fi
 $end
 EOF
 )
-  if [ ! -f "$f" ]; then
-    printf '#!/bin/sh\n%s\n' "$block" > "$f"
-    chmod +x "$f"
-    echo "OK $f: created with the fushi gen-i18n block"
-    continue
-  fi
-  first=$(head -n 1 "$f")
-  case "$first" in
-    '#!'*/sh | '#!'*/sh' '* | '#!'*/bash | '#!'*/bash' '* | '#!'*'env sh'* | '#!'*'env bash'*) ;;
-    *)
-      echo "WARN $f is not a sh / bash script ('$first'); not adding the fushi gen-i18n block -- call 'sh tool/git_hooks/gen_i18n.sh $name \"\$@\"' from it yourself" >&2
-      continue
-      ;;
-  esac
-  tmp="$f.fushi-tmp.$$"
-  {
-    echo "$first"
-    echo "$block"
-    tail -n +2 "$f" | awk -v b="$begin" -v e="$end" '
-      $0 == b { skip = 1; next }
-      skip && $0 == e { skip = 0; next }
-      !skip { print }
-    '
-  } > "$tmp"
-  if cmp -s "$tmp" "$f"; then
-    rm -f "$tmp"
-    echo "OK $f: fushi gen-i18n block up to date"
-  else
-    cat "$tmp" > "$f"
-    rm -f "$tmp"
-    chmod +x "$f"
-    echo "OK $f: fushi gen-i18n block written (other lines kept)"
-  fi
+  install_block "$name" gen-i18n "$begin" "$end" "$block"
+done
+
+# pre-merge-commit runs for a merge that commits by itself (no conflict); a
+# merge concluded with `git commit` runs pre-commit. Both are needed: the
+# 2026-12-01 leak (28ddd5347e) was a conflicted merge concluded by
+# `git add -u && git commit`.
+begin='# >>> fushi secret guard (tool/git_hooks/install.sh rewrites this block) >>>'
+end='# <<< fushi secret guard <<<'
+for name in pre-commit pre-merge-commit; do
+  block=$(cat <<EOF
+$begin
+_fushi_secret_guard="\$(git rev-parse --show-toplevel 2>/dev/null)/tool/git_hooks/secret_guard.sh"
+if [ -f "\$_fushi_secret_guard" ]; then
+  bash "\$_fushi_secret_guard" staged || exit 1
+fi
+$end
+EOF
+)
+  install_block "$name" "secret guard" "$begin" "$end" "$block"
 done

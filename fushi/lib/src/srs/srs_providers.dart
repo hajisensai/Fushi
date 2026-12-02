@@ -15,6 +15,7 @@
 ///   （[_srsMemoByContent]），评分只落日志，不重扫它们。
 library;
 
+import 'package:fushi_engine/srs/srs_unavailable.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -46,6 +47,7 @@ import 'package:fushi/src/srs/srs_device_view.dart';
 import 'package:fushi/src/srs/srs_persisted_ids.dart';
 import 'package:fushi_engine/srs/srs_media_store.dart';
 import 'package:fushi_engine/srs/srs_mining_target.dart';
+import 'package:fushi_engine/mining/mining_destination.dart';
 import 'package:fushi/src/srs/srs_profile_stores.dart';
 import 'package:fushi/src/srs/srs_review_gestures.dart';
 import 'package:fushi/src/srs/srs_review_layout.dart';
@@ -54,7 +56,6 @@ import 'package:fushi/src/storage/app_storage_areas.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi_engine/srs/srs_op_ledger.dart';
-import 'package:fushi_engine/srs/srs_unavailable.dart';
 
 export 'package:fushi_engine/srs/srs_unavailable.dart';
 
@@ -67,28 +68,59 @@ final Provider<bool> srsModuleEnabledProvider = Provider<bool>(
   ),
 );
 
-/// 制卡此刻是否发往 Fushi 复习（复习模块开着 **且** 挖词目标 = Fushi 复习）。
+/// 本机制卡此刻落到哪里（唯一解析函数 [resolveMiningDestination]；与
+/// [AppModel.miningDestination] 同一组输入，这里模块开关读 [srsModuleEnabledProvider]——Riverpod
+/// 图里模块可见性的唯一来源）。
 ///
-/// 制卡装饰链（`ankiRepositoryProvider`）与制卡设置页的 Anki 专属项显隐共用这一个
-/// 判据：为 true 时制卡不经过 Anki，只作用于 Anki 发送链路的设置一律不显示。
-final Provider<bool> srsMiningToReviewProvider = Provider<bool>(
-  (Ref ref) =>
-      ref.watch(srsModuleEnabledProvider) &&
-      ref.watch(appProvider.select((AppModel app) => app.srsMiningTarget)) ==
-          SrsMiningTarget.srs,
-);
+/// 制卡装饰链（`ankiRepositoryProvider`）、制卡设置页的 Anki 专属项显隐、首页 / 小组件 /
+/// 伴屏的复习数、弹窗词状态标记都只读这一个 provider 与它上面的 getter
+/// （[MiningDestination.landsInLocalReview] / [MiningDestination.reviewsInFushi]）。
+final Provider<MiningDestination> miningDestinationProvider =
+    Provider<MiningDestination>(
+      (Ref ref) => resolveMiningDestination(
+        MiningInputs(
+          srsModuleEnabled: ref.watch(srsModuleEnabledProvider),
+          target: ref.watch(
+            appProvider.select((AppModel app) => app.srsMiningTarget),
+          ),
+          forwardToPairedHost: ref.watch(
+            appProvider.select((AppModel app) => app.mineToServerEnabled),
+          ),
+        ),
+      ),
+    );
 
-/// 替别的设备制卡（互联转发 / 读写出处笔记 / 游戏串流接收端）此刻是否发往 Fushi 复习：与
-/// [srsMiningToReviewProvider] 同一判据，但挖词目标读激活配置的值、不叠本机作品会话
-/// （[AppModel.hostSrsMiningTarget]）。
-final Provider<bool> hostSrsMiningToReviewProvider = Provider<bool>(
-  (Ref ref) =>
-      ref.watch(srsModuleEnabledProvider) &&
-      ref.watch(
+/// 本机落卡、不转发给已配对设备时落到哪里：挖词目标与 [miningDestinationProvider] 同一份（叠
+/// 本机作品会话），只是「制卡到已配对设备」不参与（[MiningInputs.forwardToPairedHost] = false）。
+/// 手机遥控本机视频页制卡（`remoteControlAnkiRepositoryProvider`）读它——遥控的就是这台，
+/// 卡必须落在这台，再按这台的挖词目标进 Anki 或复习。
+final Provider<MiningDestination> localMiningDestinationProvider =
+    Provider<MiningDestination>(
+      (Ref ref) => resolveMiningDestination(
+        MiningInputs(
+          srsModuleEnabled: ref.watch(srsModuleEnabledProvider),
+          target: ref.watch(
+            appProvider.select((AppModel app) => app.srsMiningTarget),
+          ),
+          forwardToPairedHost: false,
+        ),
+      ),
+    );
+
+/// 替别的设备制卡（互联转发 / 读写出处笔记 / 游戏串流接收端）此刻落到哪里：挖词目标读激活
+/// 配置的值、不叠本机作品会话，也不再转发（与 [AppModel.hostMiningDestination] 同一组输入）。
+final Provider<MiningDestination> hostMiningDestinationProvider =
+    Provider<MiningDestination>(
+      (Ref ref) => resolveMiningDestination(
+        MiningInputs(
+          srsModuleEnabled: ref.watch(srsModuleEnabledProvider),
+          target: ref.watch(
             appProvider.select((AppModel app) => app.hostSrsMiningTarget),
-          ) ==
-          SrsMiningTarget.srs,
-);
+          ),
+          forwardToPairedHost: false,
+        ),
+      ),
+    );
 
 /// 制卡设置里「Fushi 复习」分组的数据：可选牌组 / 笔记类型 + 当前偏好解析后的落地
 /// 位置（含被删回落）。

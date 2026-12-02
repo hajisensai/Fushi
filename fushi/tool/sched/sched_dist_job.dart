@@ -22,12 +22,14 @@ import '../test_flow/dist_coverage.dart';
 import '../test_flow/dist_plan.dart';
 import '../test_flow/dist_results.dart';
 import '../test_flow/dist_snapshot.dart';
-import '../test_flow/heavy_budget.dart' show HeavyKind, heavyNeedFor;
+import '../test_flow/heavy_budget.dart'
+    show HeavyKind, heavyNeedFor, testMemScope;
 import '../test_flow/heavy_exit_codes.dart';
 import '../test_flow/heavy_job.dart' show withHeavyWorktreeForRun;
 import '../test_flow/flutter_test_failure_filter.dart'
     show renderFlutterTestFailureSummary;
 import '../test_flow/suite_timings.dart';
+import '../test_flow/test_entry.dart' show TestRunner, testRunnerOfDir;
 import 'sched_client.dart';
 import 'sched_local_runner.dart';
 import 'sched_local_task.dart';
@@ -88,12 +90,14 @@ class SchedTestJobSpec {
     this.noLocal = false,
     this.remoteAllowed = false,
     required this.localBookMb,
+    this.localBookMeasured = false,
     required this.localCapMb,
     required this.label,
     this.runKey,
     this.waitMax,
     this.maxRun,
     this.outputDir,
+    this.memScope,
   });
 
   /// The checkout root (forward slashes).
@@ -128,6 +132,10 @@ class SchedTestJobSpec {
   /// Other machines may run it (a snapshot is made and shipped).
   final bool remoteAllowed;
   final int localBookMb;
+
+  /// [localBookMb] is a measurement of runs on this machine
+  /// (SchedJobRequest.localBookMeasured).
+  final bool localBookMeasured;
   final int localCapMb;
   final String label;
   final String? runKey;
@@ -136,6 +144,11 @@ class SchedTestJobSpec {
 
   /// Default `<repoRoot>/.codex-test/dist/<runId>`.
   final String? outputDir;
+
+  /// The shape its batches' memory is classed by (heavy_budget.dart
+  /// testMemScope; heavy.dart knows the import closure); null: a whole
+  /// directory run of [concurrency] processes.
+  final String? memScope;
 }
 
 /// An analyze, a compile check or any other single-unit heavy command.
@@ -149,6 +162,7 @@ class SchedSingleJobSpec {
     this.remoteAllowed = false,
     this.localAllowed = true,
     required this.localBookMb,
+    this.localBookMeasured = false,
     required this.localCapMb,
     this.light = false,
     this.nodes,
@@ -171,6 +185,10 @@ class SchedSingleJobSpec {
   final bool remoteAllowed;
   final bool localAllowed;
   final int localBookMb;
+
+  /// [localBookMb] is a measurement of runs on this machine
+  /// (SchedJobRequest.localBookMeasured).
+  final bool localBookMeasured;
   final int localCapMb;
   final bool light;
   final Set<String>? nodes;
@@ -694,6 +712,15 @@ Future<int> runSchedTestJob(
       concurrency: spec.concurrency,
       coverage: spec.coverage,
       itest: spec.itest,
+      memScope:
+          spec.memScope ??
+          testMemScope(
+            closureFiles: null,
+            testers: spec.concurrency,
+            flutter:
+                testRunnerOfDir('${spec.repoRoot}/${spec.package}') !=
+                TestRunner.dart,
+          ),
     );
     return await _TestJob(
       client: client,
@@ -840,6 +867,7 @@ class _TestJob {
         units: first,
         work: work,
         localBookMb: spec.localBookMb,
+        localBookMeasured: spec.localBookMeasured,
         localCapMb: spec.localCapMb,
         localAllowed: !spec.noLocal,
         worktreeExclusive: schedJobWritesWorktree(_kind),
@@ -1725,6 +1753,7 @@ Future<_SingleOutcome> _singleRound(
       ],
       work: work,
       localBookMb: spec.localBookMb,
+      localBookMeasured: spec.localBookMeasured,
       localCapMb: spec.localCapMb,
       localAllowed: localAllowed,
       snapshot: source?.snapshot,

@@ -32,13 +32,11 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 
-import app.fushi.reader.constants.ChannelNames;
 import io.flutter.embedding.engine.FlutterEngine;
 import io.flutter.plugin.common.MethodCall;
 import io.flutter.plugin.common.MethodChannel;
 
 public class AnkiChannelHandler {
-    private static final String CHANNEL = ChannelNames.ANKI;
     /** Card source IDs are UUID v4 strings (see CardSourceLink). */
     private static final String SOURCE_ID_PATTERN =
             "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$";
@@ -107,9 +105,10 @@ public class AnkiChannelHandler {
         this.ankiDroid = new AnkiDroidHelper(this.context);
     }
 
-    public void register(@NonNull FlutterEngine engine) {
-        new MethodChannel(engine.getDartExecutor().getBinaryMessenger(), CHANNEL)
-            .setMethodCallHandler((call, rawResult) -> dispatch(call, rawResult, result -> {
+    /** anki 通道的 handler（通道由生成代码 FushiEngineChannels 按清单名创建）。 */
+    @NonNull
+    public MethodChannel.MethodCallHandler handler() {
+        return (call, rawResult) -> dispatch(call, rawResult, result -> {
                 final String model = call.argument("model");
                 final String deck = call.argument("deck");
                 final String key = call.argument("key");
@@ -524,7 +523,7 @@ public class AnkiChannelHandler {
                     default:
                         result.notImplemented();
                 }
-            }));
+            });
     }
 
     /**

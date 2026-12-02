@@ -174,23 +174,50 @@ String? encodeSourceConfig(Map<String, Object?> config) {
   return jsonEncode(safe);
 }
 
-/// 把 configJson 字符串解码为来源连接参数 Map。
+/// 来源连接参数（configJson 解码后的键值）。值的形状没有担保：旧版本写的、备份导入的、
+/// 手改过的 configJson 都可能把 `port` 写成字符串。按类型取值一律走 [string] /
+/// [integer] / [flag]——形状不符当没填，不在调用点 `as`（不可信数据上的强转会以
+/// `TypeError` 穿过 `on Exception` 边界，BUG-5657）。仍是一张 `Map`，透传 / 展开照旧。
+extension type const SourceConfig(Map<String, Object?> _values)
+    implements Map<String, Object?> {
+  /// [key] 的字符串值；没填或不是字符串 = null。
+  String? string(String key) {
+    final Object? v = _values[key];
+    return v is String ? v : null;
+  }
+
+  /// [key] 的整数值（JSON 数字取整）；没填或不是数字 = null。
+  int? integer(String key) {
+    final Object? v = _values[key];
+    return v is num ? v.toInt() : null;
+  }
+
+  /// [key] 的布尔值；没填或不是布尔 = null。
+  bool? flag(String key) {
+    final Object? v = _values[key];
+    return v is bool ? v : null;
+  }
+}
+
+/// 把 configJson 字符串解码为来源连接参数（[SourceConfig]）。
 ///
-/// null / 空串 / 非法 JSON / 非对象顶层都回退空 Map。
-Map<String, Object?> decodeSourceConfig(String? configJson) {
+/// null / 空串 / 非法 JSON / 非对象顶层都回退空表。
+SourceConfig decodeSourceConfig(String? configJson) {
   if (configJson == null || configJson.isEmpty) {
-    return <String, Object?>{};
+    return SourceConfig(<String, Object?>{});
   }
   try {
     final Object? decoded = jsonDecode(configJson);
     if (decoded is Map) {
-      return decoded.map<String, Object?>(
-        (Object? key, Object? value) =>
-            MapEntry<String, Object?>(key.toString(), value),
+      return SourceConfig(
+        decoded.map<String, Object?>(
+          (Object? key, Object? value) =>
+              MapEntry<String, Object?>(key.toString(), value),
+        ),
       );
     }
-  } catch (_) {
-    // 非法 JSON：回退空 Map。
+  } on FormatException {
+    // 非法 JSON：回退空表。
   }
-  return <String, Object?>{};
+  return SourceConfig(<String, Object?>{});
 }
