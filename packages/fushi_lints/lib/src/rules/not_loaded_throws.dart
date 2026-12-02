@@ -816,7 +816,7 @@ bool resolvedSdkMember(MethodInvocation call) =>
 
 /// SDK 里在调用处**同步**执行回调的成员名（声明库须是 `dart:core` / `dart:collection`，见
 /// [syncCallbackCallee]）：集合的遍历 / 归约 / 查找 / 排序 / 原地改写、`List.generate`、
-/// `Map` 的 `putIfAbsent` / `update`、`String` 的按匹配替换。`Iterable.map` / `where` /
+/// `Map.fromIterable`、`Map` 的 `putIfAbsent` / `update`、`String` 的按匹配替换。`Iterable.map` / `where` /
 /// `expand` 这类惰性的也算——回调在遍历它的地方执行，紧跟着的 `toList()` / `for` 就在同一处。
 const Set<String> syncCallbackMembers = <String>{
   'any',
@@ -825,6 +825,7 @@ const Set<String> syncCallbackMembers = <String>{
   'firstWhere',
   'fold',
   'forEach',
+  'fromIterable',
   'generate',
   'indexWhere',
   'lastIndexWhere',
@@ -846,28 +847,243 @@ const Set<String> syncCallbackMembers = <String>{
   'where',
 };
 
-/// [callee] 是不是 SDK 同步执行回调的成员（[syncCallbackMembers]，按声明库 + 名字认）。
+/// 第三方包里**核实过**在调用处同步执行回调的成员（声明库前缀 → 成员名，按声明库 + 名字认，
+/// 见 [syncCallbackCallee]）。按体派生（[_invokesParameterSync]）认不出「把回调转交给别的成员」
+/// 的写法（`sortedBy` 转给 `sortBy`），这张表补上；整张表按包的源码逐个核过：
+///
+/// * `package:collection`（1.19.1，`IterableExtension` / `ListExtensions` /
+///   `IterableNullableExtension` 与 `functions.dart` 的顶层函数）：全是同步遍历 / 查找 /
+///   分组 / 排序 / 二分，没有一个把回调存起来或交给 Future。
+///
+/// 加新包前先读它的源码，确认每个成员都在调用处同步调用回调。
+const Map<String, Set<String>> thirdPartySyncCallbackMembers =
+    <String, Set<String>>{
+      'package:collection/': <String>{
+        'binarySearch',
+        'binarySearchBy',
+        'binarySearchByCompare',
+        'expandIndexed',
+        'firstWhereIndexedOrNull',
+        'firstWhereOrNull',
+        'foldIndexed',
+        'forEachIndexed',
+        'forEachIndexedWhile',
+        'forEachWhile',
+        'groupBy',
+        'groupFoldBy',
+        'groupListsBy',
+        'groupSetsBy',
+        'isSorted',
+        'isSortedBy',
+        'isSortedByCompare',
+        'lastBy',
+        'lastWhereIndexedOrNull',
+        'lastWhereOrNull',
+        'lowerBound',
+        'lowerBoundBy',
+        'lowerBoundByCompare',
+        'mapIndexed',
+        'mapMap',
+        'maxBy',
+        'mergeMaps',
+        'minBy',
+        'none',
+        'reduceIndexed',
+        'removeWhere',
+        'retainWhere',
+        'singleWhereIndexedOrNull',
+        'singleWhereOrNull',
+        'sort',
+        'sortBy',
+        'sortByCompare',
+        'sortRange',
+        'sorted',
+        'sortedBy',
+        'sortedByCompare',
+        'splitAfter',
+        'splitAfterIndexed',
+        'splitBefore',
+        'splitBeforeIndexed',
+        'splitBetween',
+        'splitBetweenIndexed',
+        'whereIndexed',
+        'whereNot',
+        'whereNotIndexed',
+      },
+    };
+
+/// [callee] 是不是登记过的同步执行回调的成员：SDK 的 [syncCallbackMembers]（声明库
+/// `dart:core` / `dart:collection`）或第三方的 [thirdPartySyncCallbackMembers]，都按声明库 +
+/// 名字认（别处声明的同名成员不算）。
 bool syncCallbackCallee(Element? callee) {
   final Uri? uri = callee?.library?.uri;
-  return uri != null &&
-      (uri.toString() == 'dart:core' || uri.toString() == 'dart:collection') &&
-      syncCallbackMembers.contains(callee!.name);
+  if (uri == null) return false;
+  final String library = uri.toString();
+  final String? name = callee!.name;
+  if (library == 'dart:core' || library == 'dart:collection') {
+    return syncCallbackMembers.contains(name);
+  }
+  for (final MapEntry<String, Set<String>> e
+      in thirdPartySyncCallbackMembers.entries) {
+    if (library.startsWith(e.key) && e.value.contains(name)) return true;
+  }
+  return false;
 }
 
-/// [arg] 是不是直接（可经具名实参）交给 SDK 同步回调成员的实参；[calleeOf] 给出调用
-/// （`MethodInvocation` / `InstanceCreationExpression`）落到的元素。
+/// [arg] 是不是直接（可经具名实参）交给一个在调用处同步执行它的成员的实参；[calleeOf] 给出
+/// 调用（`MethodInvocation` / `InstanceCreationExpression`）落到的元素。两种认法：
+///
+/// * 登记过的同步回调成员（[syncCallbackCallee]）；
+/// * 被调方的体在调用处同步调用接这个实参的形参（[_invokesParameterSync]，BUG-5748）：本仓库的
+///   `_withLock(() => …)`、`guard(() => …)` 这类高阶函数，以及任何取得到源码的第三方函数。
 bool syncCallbackArgument(
   Expression arg,
   Element? Function(AstNode call) calleeOf,
 ) {
   AstNode? p = arg.parent;
-  if (p is NamedArgument) p = p.parent;
+  String? named;
+  if (p is NamedArgument) {
+    named = p.name.lexeme;
+    p = p.parent;
+  }
   if (p is! ArgumentList) return false;
   final AstNode? call = p.parent;
   if (call is! MethodInvocation && call is! InstanceCreationExpression) {
     return false;
   }
-  return syncCallbackCallee(calleeOf(call!));
+  final Element? callee = calleeOf(call!);
+  if (syncCallbackCallee(callee)) return true;
+  if (callee is! ExecutableElement) return false;
+  final ExecutableElement base = callee.baseElement;
+  final String? name = _parameterOf(base, p, arg, named)?.name;
+  return name != null && _invokesParameterSync(base, name);
+}
+
+/// 实参 [arg]（在 [args] 里，具名时名为 [named]）落到 [callee] 的哪个形参。
+FormalParameterElement? _parameterOf(
+  ExecutableElement callee,
+  ArgumentList args,
+  Expression arg,
+  String? named,
+) {
+  final List<FormalParameterElement> params = callee.formalParameters;
+  if (named != null) {
+    for (final FormalParameterElement f in params) {
+      if (f.isNamed && f.name == named) return f;
+    }
+    return null;
+  }
+  int index = 0;
+  for (final Argument a in args.arguments) {
+    if (identical(a, arg)) break;
+    if (a is! NamedArgument) index++;
+  }
+  final List<FormalParameterElement> positional = <FormalParameterElement>[
+    for (final FormalParameterElement f in params)
+      if (f.isPositional) f,
+  ];
+  return index < positional.length ? positional[index] : null;
+}
+
+/// 被调方 → 形参名 → 体里是否同步调用它（按元素缓存：同一个被调方只解析一次）。
+final Expando<Map<String, bool>> _syncInvokedParameters =
+    Expando<Map<String, bool>>('sync invoked parameters');
+
+/// [callee] 的体是不是在调用处同步调用形参 [name]（BUG-5748）：体是同步的（不是 async /
+/// 生成器），体里直接调用这个形参（`f(x)` / `f.call(x)`），调用点不在嵌套闭包 / 局部函数里，
+/// 也不在带 `catch` 的 `try` 体里（被调方自己接住的失败不浮到调用处：`parseUntrusted` /
+/// `parseContract` 就这样把解码回调的取值失败翻成 `FormatException` / `InvariantError`），
+/// 形参也没被同名局部遮蔽。`dart:*` 只认登记表（SDK 的体是 external / patch，不按体派生）。
+bool _invokesParameterSync(ExecutableElement callee, String name) {
+  final Map<String, bool> known = _syncInvokedParameters[callee] ??=
+      <String, bool>{};
+  return known[name] ??= _scanInvokesParameter(callee, name);
+}
+
+/// 被调方所在库的解析结果（每个库只解析一次）。
+final Expando<SomeParsedLibraryResult> _parsedLibraries =
+    Expando<SomeParsedLibraryResult>('parsed callee libraries');
+
+bool _scanInvokesParameter(ExecutableElement callee, String name) {
+  if (callee.isAbstract || callee.isExternal) return false;
+  final LibraryElement? library = callee.library;
+  if (library == null || library.uri.isScheme('dart')) return false;
+  final SomeParsedLibraryResult result = _parsedLibraries[library] ??= library
+      .session
+      .getParsedLibraryByElement(library);
+  if (result is! ParsedLibraryResult) return false;
+  final AstNode? node = result
+      .getFragmentDeclaration(callee.firstFragment)
+      ?.node;
+  final FunctionBody? body = switch (node) {
+    MethodDeclaration() => node.body,
+    FunctionDeclaration() => node.functionExpression.body,
+    ConstructorDeclaration() => node.body,
+    _ => null,
+  };
+  if (body == null || body.isAsynchronous || body.isGenerator) return false;
+  final _ParameterInvocations scan = _ParameterInvocations(name);
+  body.accept(scan);
+  return scan.invoked && !scan.shadowed;
+}
+
+/// 在一个同步体里找对形参 [name] 的直接调用（见 [_invokesParameterSync]）。
+class _ParameterInvocations extends CodeVisitor {
+  _ParameterInvocations(this.name);
+
+  final String name;
+  bool invoked = false;
+  bool shadowed = false;
+
+  bool _isParam(Expression? e) => e is SimpleIdentifier && e.name == name;
+
+  @override
+  void visitFunctionExpression(FunctionExpression node) {}
+
+  @override
+  void visitFunctionDeclarationStatement(FunctionDeclarationStatement node) {}
+
+  @override
+  void visitTryStatement(TryStatement node) {
+    if (node.catchClauses.isEmpty) node.body.accept(this);
+    for (final CatchClause c in node.catchClauses) {
+      c.accept(this);
+    }
+    node.finallyBlock?.accept(this);
+  }
+
+  @override
+  void visitMethodInvocation(MethodInvocation node) {
+    if (node.target == null && node.methodName.name == name) invoked = true;
+    if (node.methodName.name == 'call' && _isParam(node.target)) {
+      invoked = true;
+    }
+    super.visitMethodInvocation(node);
+  }
+
+  @override
+  void visitFunctionExpressionInvocation(FunctionExpressionInvocation node) {
+    if (_isParam(node.function.unParenthesized)) invoked = true;
+    super.visitFunctionExpressionInvocation(node);
+  }
+
+  @override
+  void visitVariableDeclaration(VariableDeclaration node) {
+    if (node.name.lexeme == name) shadowed = true;
+    super.visitVariableDeclaration(node);
+  }
+
+  @override
+  void visitDeclaredIdentifier(DeclaredIdentifier node) {
+    if (node.name.lexeme == name) shadowed = true;
+    super.visitDeclaredIdentifier(node);
+  }
+
+  @override
+  void visitDeclaredVariablePattern(DeclaredVariablePattern node) {
+    if (node.name.lexeme == name) shadowed = true;
+    super.visitDeclaredVariablePattern(node);
+  }
 }
 
 /// 在调用处同步执行的闭包体：访问 / 抛出点并入外层体（[NotLoadedThrows.sitesOf] 下探时

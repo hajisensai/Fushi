@@ -251,6 +251,89 @@ Object? boundary(
               t.lintAt(src, 'Foo.fromJson', occurrence: 1),
             ]);
           },
+      'syncCallbacks_thirdPartyRegistryAndHigherOrderBodies':
+          (BoundaryFailuresTest t) async {
+            // PR #4738 第四次复审 + BUG-5748：同步回调不止 SDK。package:collection 登记过的成员
+            // （按声明库认，`sortedBy` 这种把回调转交出去、按体认不出来的靠登记表）、
+            // `LinkedHashMap.fromIterable`、本仓库 / 别的包里在体内同步调用形参的高阶函数
+            // （`f()` / `f.call()`），闭包都并入边界的 try 体。被调方自己 catch 住的、
+            // 存起来以后再调的、async 体里调的不算。（动态列表的下标本身也是来源，与强转各报一处。）
+            const String src = '''
+import 'dart:collection';
+
+import 'package:collection/collection.dart';
+import 'package:fushi_engine/guard.dart';
+
+T guard<T>(T Function() body) => body();
+
+T viaCall<T>(T Function() body) {
+  return body.call();
+}
+
+T? caught<T>(T Function() body) {
+  try {
+    return body();
+  } on Object {
+    return null;
+  }
+}
+
+final List<Object? Function()> _queue = <Object? Function()>[];
+
+void later(Object? Function() body) {
+  _queue.add(body);
+}
+
+Future<T> asyncRun<T>(T Function() body) async => body();
+
+Object? boundary(List<dynamic> items) {
+  try {
+    final Object? a = items.firstWhereOrNull((e) => e as bool);
+    final Object b = items.sortedBy((e) => e as num);
+    final Object d = LinkedHashMap<String, Object?>.fromIterable(
+      items,
+      key: (e) => e as String,
+    );
+    final int f = guard(() => items[0] as int);
+    final int g = viaCall(() => items[1] as int);
+    final int? h = caught(() => items[2] as int);
+    later(() => items[3] as int);
+    asyncRun(() => items[4] as int);
+    final int i = engineGuard(() => items[5] as int);
+    return '\$a\$b\$d\$f\$g\$h\$i';
+  } on Exception {
+    return null;
+  }
+}
+''';
+            await t.assertDiagnostics(src, <ExpectedDiagnostic>[
+              t.lintAt(src, 'e as bool'),
+              t.lintAt(src, 'e as num'),
+              t.lintAt(src, 'e as String'),
+              t.lintAt(src, 'items[0] as int'),
+              t.lintAt(src, 'items[0]'),
+              t.lintAt(src, 'items[1] as int'),
+              t.lintAt(src, 'items[1]'),
+              t.lintAt(src, 'items[5] as int'),
+              t.lintAt(src, 'items[5]'),
+            ]);
+          },
+      'syncCallbackRegistry_keyedByDeclaringLibrary':
+          (BoundaryFailuresTest t) async {
+            // 登记表按声明库认：别的包里同名的 `sortedBy`（把回调存起来，不在调用处调）不算。
+            const String src = '''
+import 'package:third/sorting.dart';
+
+Object? boundary(List<dynamic> items) {
+  try {
+    return items.sortedBy((e) => e as num);
+  } on Exception {
+    return null;
+  }
+}
+''';
+            await t.assertNoDiagnostics(src);
+          },
       'lengthGuardedSplit_notReported': (BoundaryFailuresTest t) async {
         // 先判过段数、段数够这次下标的定位访问是带校验的解析，不计（PR #4738 复审：
         // `parseProcStatStartTime` 先判 `fields.length < 20` 再取 `fields[19]`）。段数校验不够
@@ -525,6 +608,49 @@ void open() {
 }
 ''';
 
+/// 本仓库别的包里的同步高阶函数（按体派生，BUG-5748）。
+const String _engineGuard = '''
+T engineGuard<T>(T Function() body) {
+  final T out = body();
+  return out;
+}
+''';
+
+/// package:collection 的最小替身：`firstWhereOrNull` 在体内直接调用回调（按体也认得出），
+/// `sortedBy` 把回调转交给 `sortBy`（只有登记表认得出）。
+const String _collection = '''
+extension IterableExtension<T> on Iterable<T> {
+  T? firstWhereOrNull(bool Function(T element) test) {
+    for (final T element in this) {
+      if (test(element)) return element;
+    }
+    return null;
+  }
+
+  List<T> sortedBy<K extends Comparable<K>>(K Function(T element) keyOf) {
+    final List<T> elements = toList();
+    elements.sortBy<K>(keyOf);
+    return elements;
+  }
+}
+
+extension ListExtensions<E> on List<E> {
+  void sortBy<K extends Comparable<K>>(K Function(E element) keyOf) {}
+}
+''';
+
+/// 第三方包里与登记成员同名、但把回调存起来的 `sortedBy`。
+const String _thirdSorting = '''
+final List<Object?> _keys = <Object?>[];
+
+extension ThirdSorting<T> on Iterable<T> {
+  List<T> sortedBy<K>(K Function(T element) keyOf) {
+    _keys.add(keyOf);
+    return toList();
+  }
+}
+''';
+
 const String _third = '''
 class ContractError extends Error {}
 
@@ -540,8 +666,12 @@ class BoundaryFailuresTest extends FushiRuleTest {
     newPackage('fushi_engine')
       ..addFile('lib/codec.dart', _codec)
       ..addFile('lib/strings.g.dart', _generated)
-      ..addFile('lib/fake.g.dart', _fakeGenerated);
-    newPackage('third').addFile('lib/third.dart', _third);
+      ..addFile('lib/fake.g.dart', _fakeGenerated)
+      ..addFile('lib/guard.dart', _engineGuard);
+    newPackage('third')
+      ..addFile('lib/third.dart', _third)
+      ..addFile('lib/sorting.dart', _thirdSorting);
+    newPackage('collection').addFile('lib/collection.dart', _collection);
     newPackage('fushi_failures')
       ..addFile('lib/src/programming_errors.dart', _programmingErrors)
       ..addFile(

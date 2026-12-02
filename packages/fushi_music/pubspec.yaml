@@ -10,9 +10,6 @@ environment:
   sdk: ">=3.8.0 <4.0.0"
 
 dependencies:
-  # 失败分类的声明类型（原生库加载失败基类型、InvariantError / ContractError，BUG-5657）。
-  fushi_failures:
-    path: ../fushi_failures
   ffi: ^2.1.3
   # Pointer.asTypedList 的唯一入口（绕开 Dart JIT 去优化物化视图的崩溃，见包内注释）。
   fushi_ffi_view:

@@ -760,7 +760,7 @@ Uint64List ffcHash53Batch(
 }) {
   for (int i = 0; i < prefix.length; i++) {
     if (prefix.codeUnitAt(i) >= 0x80) {
-      throw ArgumentError.value(prefix, 'prefix', 'must be ASCII');
+      throw ContractError.value(prefix, 'prefix', 'must be ASCII');
     }
   }
   final int n = inputs.length;

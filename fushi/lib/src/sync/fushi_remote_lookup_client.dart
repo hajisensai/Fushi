@@ -19,6 +19,7 @@ import 'package:fushi_engine/sync/fushi_remote_lookup_service.dart'
         kRemoteLookupDictionaryConfigAppliedField,
         kRemoteLookupLanguageField,
         kRemoteLookupRubyField;
+import 'package:fushi_core/fushi_core.dart' show parseUntrusted;
 import 'package:fushi_dictionary/fushi_dictionary.dart';
 import 'package:http/http.dart' as http;
 import 'package:path/path.dart' as p;
@@ -268,7 +269,16 @@ class FushiRemoteLookupClient {
     _dictionaryStylesRevision = revision;
   }
 
-  DictionarySearchResult _parseDictionaryResult(Map<String, dynamic> json) {
+  /// host 的查词回包过网络（不可信数据）：整份经 [parseUntrusted] 解，已知字段形状不符抛
+  /// [FormatException]；老 host 不发的字段（缺失）取默认值。
+  DictionarySearchResult _parseDictionaryResult(Map<String, dynamic> json) =>
+      parseUntrusted(
+        'remote lookup result',
+        json,
+        (Object? _) => _decodeDictionaryResult(json),
+      );
+
+  DictionarySearchResult _decodeDictionaryResult(Map<String, dynamic> json) {
     final List<DictionaryEntry> entries = <DictionaryEntry>[];
     final dynamic entriesJson = json['entries'];
     if (entriesJson is List) {
@@ -300,10 +310,10 @@ class FushiRemoteLookupClient {
     }
     return DictionarySearchResult(
       searchTerm: json['searchTerm']?.toString() ?? '',
-      bestLength: _intOr0(json['bestLength']),
-      scrollPosition: _intOr0(json['scrollPosition']),
+      bestLength: (json['bestLength'] as num?)?.toInt() ?? 0,
+      scrollPosition: (json['scrollPosition'] as num?)?.toInt() ?? 0,
       truncated: json['truncated'] == true,
-      headwordCount: _intOr0(json['headwordCount']),
+      headwordCount: (json['headwordCount'] as num?)?.toInt() ?? 0,
       kanjiResults: kanjiResults,
       entries: entries,
     );
@@ -631,9 +641,3 @@ String _audioExtensionForContentType(String? raw) {
     _ => 'mp3',
   };
 }
-
-/// 服务器回包里的可选整数字段（不可信数据）：按型取，缺失或形状不符取 0。
-int _intOr0(Object? v) => switch (v) {
-  final num n => n.toInt(),
-  _ => 0,
-};

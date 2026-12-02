@@ -6,6 +6,8 @@
 /// 原样 re-export 本文件，既有 `import 'fushidicts.dart'` 调用方不受影响。
 library;
 
+import 'package:fushi_core/fushi_core.dart' show parseUntrusted;
+
 // ── Dart data classes ───────────────────────────────────────────────
 
 class FushiGlossaryEntry {
@@ -144,8 +146,15 @@ class FushiKanjiResult {
   /// Reconstructs a kanji result from a map decoded out of a
   /// [DictionarySearchResult] JSON payload (e.g. when the popup process
   /// receives a serialized search result across the process boundary). Missing
-  /// or null fields degrade to empty/zero so a partial payload never throws.
-  factory FushiKanjiResult.fromMap(Map<String, dynamic> map) {
+  /// or null fields degrade to empty/zero; a present field of the wrong shape is
+  /// untrusted data gone bad and throws [FormatException] via [parseUntrusted].
+  factory FushiKanjiResult.fromMap(Map<String, dynamic> map) => parseUntrusted(
+    'kanji result',
+    map,
+    (Object? _) => FushiKanjiResult._decode(map),
+  );
+
+  factory FushiKanjiResult._decode(Map<String, dynamic> map) {
     return FushiKanjiResult(
       character: map['character'] as String? ?? '',
       onyomi: map['onyomi'] as String? ?? '',

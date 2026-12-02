@@ -141,30 +141,22 @@ class SrsParamSet {
     if (logLoss != null) 'logLoss': logLoss,
   };
 
+  /// 内核物化回包里的参数寄存器（`ffsrs` deck 视图的 `f6` / `f7`）：只在
+  /// `register_kernel.dart` 的 `parseContract` 回调里解（契约数据），没有这份寄存器为 null；
+  /// 形状不符的取值由外层定型成 `InvariantError`，不在这里容错吞掉。
   static SrsParamSet? fromValue(Object? v) {
-    if (v is! Map) return null;
-    final Object? p = v['params'];
+    if (v == null) return null;
+    final Map<Object?, Object?> m = v as Map<Object?, Object?>;
     return SrsParamSet(
-      params: p is List
-          ? p.whereType<num>().map((num x) => x.toDouble()).toList()
-          : const <double>[],
-      // 寄存器值来自库里（可能是别的设备 / 旧版本写的）：形状不符的项当没有，与 `params` 一样容错。
-      algorithmRev: switch (v['rev']) {
-        final String rev => rev,
-        _ => null,
-      },
-      optimizedAt: switch (v['at']) {
-        final int at => at,
-        _ => null,
-      },
-      trainCount: switch (v['n']) {
-        final int n => n,
-        _ => 0,
-      },
-      logLoss: switch (v['logLoss']) {
-        final num loss => loss.toDouble(),
-        _ => null,
-      },
+      params: <double>[
+        for (final Object? x
+            in (m['params'] as List<Object?>?) ?? const <Object?>[])
+          (x! as num).toDouble(),
+      ],
+      algorithmRev: m['rev'] as String?,
+      optimizedAt: m['at'] as int?,
+      trainCount: (m['n'] as int?) ?? 0,
+      logLoss: (m['logLoss'] as num?)?.toDouble(),
     );
   }
 }

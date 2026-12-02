@@ -331,16 +331,23 @@ final class SrsStoreNotMigrated extends SrsStoreOpenBlocked {
     final int at = message.indexOf('{');
     if (at < 0) return null;
     try {
-      final Object? j = jsonDecode(message.substring(at));
-      if (j is! Map) return null;
-      final SrsGenState? s = SrsGenState.tryParse(j['state']);
-      return s == null
-          ? null
-          : SrsStoreNotMigrated(
-              message,
-              s,
-              failure: SrsGen4MigrationFailure.tryParse(j['failure']),
-            );
+      // 错误文本是内核拼的，但到这里已经是一段字符串：整段 JSON 经 parseUntrusted 解，形状不符与
+      // JSON 语法错同样当「读不出来」，照一般错误报。
+      return parseUntrusted(
+        'srs open_error state',
+        jsonDecode(message.substring(at)),
+        (Object? j) {
+          if (j is! Map) return null;
+          final SrsGenState? s = SrsGenState.tryParse(j['state']);
+          return s == null
+              ? null
+              : SrsStoreNotMigrated(
+                  message,
+                  s,
+                  failure: SrsGen4MigrationFailure.tryParse(j['failure']),
+                );
+        },
+      );
     } on FormatException {
       return null;
     }

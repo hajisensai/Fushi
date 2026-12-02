@@ -4,6 +4,7 @@ import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:ffi/ffi.dart';
+import 'package:fushi_failures/fushi_failures.dart';
 import 'package:fushi_ffi_view/fushi_ffi_view.dart';
 
 import '../ffi/fushi_web_core_bindings.dart';
@@ -214,6 +215,23 @@ class WebNovelSnapshot {
     if (decoded is! Map<String, Object?> || decoded['type'] != type) {
       return null;
     }
+    final Map<String, Object?> root = decoded;
+    try {
+      // 快照存在书行里（可能是旧版本 / 别的设备写的）：不可信数据，形状不符当损坏。
+      return parseUntrusted(
+        'web novel snapshot',
+        root,
+        (Object? _) => _fromDecoded(raw, root),
+      );
+    } on FormatException {
+      return null;
+    }
+  }
+
+  static WebNovelSnapshot _fromDecoded(
+    String raw,
+    Map<String, Object?> decoded,
+  ) {
     String? opt(Map<String, Object?> m, String key) {
       final Object? v = m[key];
       return v is String && v.isNotEmpty ? v : null;
@@ -251,6 +269,9 @@ class WebNovelSnapshot {
 }
 
 /// 把帧 `[u32 LE 头长度][JSON 头][正文 UTF-8]` 拆开（正文直接按 UTF-8 解码，不经 JSON）。
+///
+/// 帧是 fushi_web_core 内核按协议交回的契约数据：头的形状不符是编程错误
+/// （[parseContract] → [InvariantError]），调用方的字段解码同样在 [parseContract] 里做。
 ({Map<String, Object?> header, String body}) _splitFrame(Uint8List frame) {
   if (frame.length < 4) throw const FormatException('short frame');
   final int headerLength = ByteData.sublistView(
@@ -267,13 +288,20 @@ class WebNovelSnapshot {
   final String body = const Utf8Decoder().convert(
     Uint8List.sublistView(frame, 4 + headerLength),
   );
-  return (header: header! as Map<String, Object?>, body: body);
+  return (
+    header: parseContract(
+      'fushi_web_core frame header',
+      header,
+      (Object? h) => h! as Map<String, Object?>,
+    ),
+    body: body,
+  );
 }
 
 /// 无状态正文提取（预览 / 测量用）与 URL → 作品身份键。
 abstract final class WebArticleExtractor {
   /// 提取一页。整页字节在当前 isolate 拷进原生内存一次，后台 isolate 一次 FFI 调用做完，
-  /// 结果帧经 `Isolate.exit` 移交回来。失败抛 [StateError]（带 Rust 的原因）。
+  /// 结果帧经 `Isolate.exit` 移交回来。内核拒收这一页抛 [FormatException]（带 Rust 的原因）。
   static Future<WebArticle> extract(
     Uint8List html,
     Uri url, {
@@ -296,7 +324,11 @@ abstract final class WebArticleExtractor {
     final ({Map<String, Object?> header, String body}) parts = _splitFrame(
       frame,
     );
-    return WebArticle._fromJson(parts.header, parts.body);
+    return parseContract(
+      'fwc_article_extract frame',
+      parts.header,
+      (Object? _) => WebArticle._fromJson(parts.header, parts.body),
+    );
   }
 
   /// 只从章节 URL 推作品身份键（快调用，当前 isolate）。不是 http(s) 返回 null。
@@ -364,7 +396,9 @@ Future<Uint8List> _runOnNativeCopy(
     });
     final Uint8List? frame = result.frame;
     if (frame == null) {
-      throw StateError(result.error ?? 'fushi_web_core returned no data');
+      // 内核拒收这一页（URL scheme 不支持、页面提取不出正文）：页面是外部输入，按
+      // 不可信数据的失败抛 FormatException（带 Rust 的原因）。
+      throw FormatException(result.error ?? 'fushi_web_core returned no data');
     }
     return frame;
   } finally {
@@ -428,7 +462,8 @@ class WebNovelSession implements ffi.Finalizable {
   bool get isClosed => _handle == ffi.nullptr || _closeRequested;
 
   ffi.Pointer<FwcNovelSession> get _live {
-    if (isClosed) throw StateError('WebNovelSession is closed');
+    // 关了还在用是调用方的生命周期错误。
+    if (isClosed) throw InvariantError('WebNovelSession is closed');
     return _handle;
   }
 
@@ -465,18 +500,22 @@ class WebNovelSession implements ffi.Finalizable {
     final ({Map<String, Object?> header, String body}) parts = _splitFrame(
       frame,
     );
-    final Map<String, Object?> ingest =
-        parts.header['ingest']! as Map<String, Object?>;
-    return WebNovelIngest(
-      article: WebArticle._fromJson(
-        parts.header['article']! as Map<String, Object?>,
-        parts.body,
-      ),
-      status: WebNovelIngestStatus.parse((ingest['status'] ?? '') as String),
-      index: ingest['index'] as int?,
-      chapterCount: (ingest['chapterCount'] ?? 0) as int,
-      tailNext: ingest['tailNext'] as String?,
-    );
+    return parseContract('fwc_novel_session_ingest frame', parts.header, (
+      Object? _,
+    ) {
+      final Map<String, Object?> ingest =
+          parts.header['ingest']! as Map<String, Object?>;
+      return WebNovelIngest(
+        article: WebArticle._fromJson(
+          parts.header['article']! as Map<String, Object?>,
+          parts.body,
+        ),
+        status: WebNovelIngestStatus.parse((ingest['status'] ?? '') as String),
+        index: ingest['index'] as int?,
+        chapterCount: (ingest['chapterCount'] ?? 0) as int,
+        tailNext: ingest['tailNext'] as String?,
+      );
+    });
   }
 
   /// 当前快照（几 KB，当前 isolate）。
@@ -486,9 +525,10 @@ class WebNovelSession implements ffi.Finalizable {
           _library.bindings.fwc_novel_session_snapshot(_live, out),
     );
     if (bytes == null) {
-      throw StateError(_library.lastError() ?? 'snapshot failed');
+      throw InvariantError(_library.lastError() ?? 'snapshot failed');
     }
-    return WebNovelSnapshot.tryParse(utf8.decode(bytes))!;
+    return WebNovelSnapshot.tryParse(utf8.decode(bytes)) ??
+        (throw InvariantError('fwc_novel_session_snapshot: not a snapshot'));
   }
 
   /// 关闭。还有 [ingest] 在后台 isolate 里跑时推迟到它结束（句柄不会在用着时被释放）。

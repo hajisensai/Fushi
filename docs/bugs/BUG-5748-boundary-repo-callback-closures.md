@@ -11,9 +11,21 @@
   仍不派生——要按被调方体内是否同步调用该形参（不在嵌套闭包里、不是 async 体里 await 之后）派生，跨库时要在解析树
   世界里按形参认调用；`parseUntrusted` / `parseRemoteJson` 的解码回调按声明库 + 名字豁免（与 `isRuntimeError`
   的白名单一样按类型认）。
-- **[ ] ① 未修复** — 方案：`_Language` 增加「被调方 [callee] 在体内同步调用第 i 个形参」的派生（同世界查已解析体，
-  别的库查解析树，结果按会话缓存）；`_enterInlineClosure` 的判据由「SDK 同步回调成员」扩成「SDK 同步回调成员，
-  或同步调用该形参的本仓库可执行体（`parseUntrusted` 除外）」。
-- **[ ] ② 未加自动化测试** — 在 `packages/fushi_lints/test/boundary_failures_are_exceptions_test.dart` 补
-  「本仓库同步高阶函数的闭包里的强转被报、`parseUntrusted` 回调与异步回调不报」。
+- **[x] ① 已修复（PR #4738 第四次返工，2026-12-02）** — `not_loaded_throws.dart` 的 `syncCallbackArgument` 由
+  「SDK 同步回调成员」扩成两种认法，`_ResolvedSites` / `_ParsedSites` 的闭包并入与 tear-off 访问都经它：
+  - **按体派生**（`_invokesParameterSync`）：实参按位置 / 名字落到被调方的形参，被调方的声明从它所在库的解析树
+    取（`getParsedLibraryByElement` + `getFragmentDeclaration`，每个库只解析一次、结果按元素缓存）。体是同步的、
+    体里直接调用这个形参（`f(x)` / `f.call(x)`）、调用点不在嵌套闭包 / 局部函数里、不在带 `catch` 的 `try` 体里、
+    形参没被同名局部遮蔽，才算在调用处同步执行。不限本仓库：任何取得到源码的库都按体认；`dart:*` 只认登记表。
+    `parseUntrusted` / `parseContract` 把回调放在带 `catch` 的 `try` 里调，按同一判据自然不算（不按名字豁免）。
+  - **登记表**：SDK 的 `syncCallbackMembers` 补上 `fromIterable`（`Map` / `LinkedHashMap.fromIterable`）；新增
+    `thirdPartySyncCallbackMembers`，按声明库前缀 + 名字登记核实过的第三方成员（`package:collection` 1.19.1 的
+    `firstWhereOrNull` / `groupBy` / `sortedBy` / `mapIndexed` 等 50 个），补上「把回调转交给别的成员」、按体认不
+    出来的写法（`sortedBy` 转给 `sortBy`）。
+  - 管不到的：没登记的被调方把形参再转交出去（体里写 `items.forEach(f)`、`other(f)`）不按体认出（按体只认直接
+    调用）；虚分派按静态目标派生。
+- **[x] ② 已加自动化测试** — `packages/fushi_lints/test/boundary_failures_are_exceptions_test.dart`：
+  `syncCallbacks_thirdPartyRegistryAndHigherOrderBodies`（package:collection 替身的 `firstWhereOrNull` / `sortedBy`、
+  `LinkedHashMap.fromIterable`、本文件 / 别的包的同步高阶函数 `f()` / `f.call()` 报；被调方 catch 住的、存起来
+  以后调的、async 体里调的不报）与 `syncCallbackRegistry_keyedByDeclaringLibrary`（别的包里同名 `sortedBy` 不算）。
 - **备注**：BUG-5657 的隐式来源一半在这条修完之前不算完整覆盖；见 BUG-5657「管不到的」。

@@ -5,7 +5,8 @@ import 'dart:isolate';
 
 import 'package:archive/archive_io.dart';
 import 'package:fushi_compute/fushi_compute.dart';
-import 'package:fushi_core/fushi_core.dart' show createScratchTemp;
+import 'package:fushi_core/fushi_core.dart'
+    show createScratchTemp, parseContract;
 import 'package:fushi_engine/utils/archive/native_zip.dart';
 import 'package:path/path.dart' as p;
 import 'package:sqlite3/sqlite3.dart' as sqlite;
@@ -174,7 +175,13 @@ class MigrationManifest {
     try {
       final Set<String> existing = db
           .select("SELECT name FROM sqlite_master WHERE type='table'")
-          .map((sqlite.Row r) => r['name'] as String)
+          .map(
+            (sqlite.Row r) => parseContract(
+              'sqlite_master.name',
+              r,
+              (Object? _) => r['name'] as String,
+            ),
+          )
           .toSet();
       final Map<String, int> counts = <String, int>{};
       for (final String table in countedTables) {
@@ -182,7 +189,12 @@ class MigrationManifest {
         final sqlite.ResultSet rs = db.select(
           'SELECT COUNT(*) AS c FROM "$table"',
         );
-        counts[table] = (rs.first['c'] as num).toInt();
+        // SQLite 的 COUNT(*) 恒为整数：形状不符是驱动契约破了（编程错误）。
+        counts[table] = parseContract(
+          'COUNT(*) of $table',
+          rs,
+          (Object? _) => rs.first['c'] as int,
+        );
       }
       return counts;
     } finally {
@@ -197,8 +209,12 @@ class MigrationManifest {
       mode: sqlite.OpenMode.readOnly,
     );
     try {
-      return (db.select('PRAGMA user_version').first.values.first as num)
-          .toInt();
+      final sqlite.ResultSet rs = db.select('PRAGMA user_version');
+      return parseContract(
+        'PRAGMA user_version',
+        rs,
+        (Object? _) => rs.first.values.first as int,
+      );
     } finally {
       db.dispose();
     }

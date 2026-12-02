@@ -43,7 +43,8 @@
     SRS 的 `ffsrs_store_sync2` / 物化 / ids 回包一律经它。两者的解码回调交给本仓库函数，不并入调用方的体（见下）。
   - **闭包按是否在调用处同步执行派生**（PR #4738 第三次返工）：交给 SDK（`dart:core` / `dart:collection`，按声明库 +
     名字认）同步回调成员（`map` / `where` / `fold` / `forEach` / `sort` / `List.generate` / `Map.update` 等，
-    `not_loaded_throws.dart` `syncCallbackMembers`）的闭包体并入调用点所在的体，函数 / 构造 tear-off 算一次访问，往外找
+    `not_loaded_throws.dart` `syncCallbackMembers`）、第三方登记成员（`thirdPartySyncCallbackMembers`）与在体内
+    同步调用该形参的任何函数（BUG-5748）的闭包体并入调用点所在的体，函数 / 构造 tear-off 算一次访问，往外找
     `try`、支配性校验、局部变量的写都穿过它；异步 / 生成器闭包与交给异步 API 的回调不算。
   - **原生状态码**：所有原生库只有一处定性——fushi_ffi_view 的 `NativeCalls.classify`（合入 develop 的统一返回码
     通道后，fushi_compute 自己的 `FfcStatus` / `throwFfcStatus` 已删）：badInput 与调用方经 `inputStatuses:` 声明的
@@ -58,8 +59,8 @@
   - **账本**（只减不增）：`packages/fushi_lints/lib/src/ledger/boundary_failures_are_exceptions.dart`，纳入时 457 处 /
     105 文件（BUG-5711 记逐批进展与按类剩余）。
   - **管不到的**：没写 `as` 的隐式下转型（已解析 AST 里没有节点，要靠 `strict-casts`，BUG-5710）；解析树世界没有
-    静态类型；虚分派只按静态目标派生；交给**本仓库**函数、由被调方同步调用的闭包还不派生（BUG-5748，修完之前本条
-    不关）。
+    静态类型；虚分派只按静态目标派生；被调方把回调再转交给非登记函数的只派生一层（BUG-5748 已修：同步高阶
+    函数按体派生、第三方按登记表）。
 - **[ ] ② 自动化测试（机制已有，随账本归零一起关）** — 规则单测
   `packages/fushi_lints/test/boundary_failures_are_exceptions_test.dart`（13 条）：下游 `StateError` 报在边界访问上；
   直接 throw / 强转；白名单与有类型担保的强转不报；不可信形状操作报、有类型的不变式不报；写法变体（`var`、保形链、

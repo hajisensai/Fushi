@@ -832,7 +832,10 @@ class MihonVideo {
   }
 }
 
-/// 扩展 / 源回包里的数字字段（不可信数据）：按型取，缺失或形状不符为 null。
+/// 扩展 / 源回包里的数字字段：值由第三方 Mihon 扩展自己填（`status` / `date_upload` /
+/// `chapter_number` 等在 Mihon 的 SManga / SChapter 里本就是可选、各扩展填法不一），桥只是
+/// 原样转交，不是我们的 wire 契约。真正可选的第三方字段：按型取，缺失或形状不符为 null，
+/// 调用方按 Mihon 的缺省值（0 / -1）落。
 int? _intOf(Object? v) => v is num ? v.toInt() : null;
 
 /// 同 [_intOf]，取浮点。

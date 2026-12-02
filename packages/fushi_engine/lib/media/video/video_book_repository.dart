@@ -3,7 +3,6 @@ import 'dart:io';
 
 import 'package:drift/drift.dart'
     show BooleanExpressionOperators, OrderingTerm, QueryRow, Value;
-import 'package:path/path.dart' as p;
 
 import 'package:fushi_audio/fushi_audio_core.dart';
 import 'package:fushi_core/fushi_core.dart';

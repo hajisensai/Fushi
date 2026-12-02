@@ -15,6 +15,7 @@ library;
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:fushi_core/fushi_core.dart' show parseUntrusted;
 import 'package:http/http.dart' as http;
 
 import 'package:fushi_engine/media/metadata/credential_redaction.dart'
@@ -268,7 +269,11 @@ class PlexTvApi {
     );
   }
 
-  static PlexTvUser parseUser(Object? json) {
+  /// plex.tv 回包是第三方数据：形状不符经 [parseUntrusted] 抛 [FormatException]。
+  static PlexTvUser parseUser(Object? json) =>
+      parseUntrusted('plex.tv user', json, _userOf);
+
+  static PlexTvUser _userOf(Object? json) {
     final Map<Object?, Object?> m = json is Map
         ? json
         : const <Object?, Object?>{};
@@ -283,7 +288,11 @@ class PlexTvApi {
     );
   }
 
-  static List<PlexResource> parseResources(Object? json) {
+  /// plex.tv 资源列表：形状不符经 [parseUntrusted] 抛 [FormatException]。
+  static List<PlexResource> parseResources(Object? json) =>
+      parseUntrusted('plex.tv resources', json, _resourcesOf);
+
+  static List<PlexResource> _resourcesOf(Object? json) {
     final List<Object?> list = json is List ? json : const <Object?>[];
     return <PlexResource>[
       for (final Object? raw in list)
