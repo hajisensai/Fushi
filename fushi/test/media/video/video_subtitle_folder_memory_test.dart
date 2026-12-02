@@ -3,9 +3,9 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 
-import '../../helpers/source_guard.dart' show maskComments, methodBody;
-
 import 'package:fushi/src/media/video/subtitle/video_subtitle_folder_memory.dart';
+
+import '../../helpers/source_guard.dart' show maskComments, methodBody;
 
 /// 反馈 0PZAhFd1RO：按系列记住字幕文件夹，之后各集按集号自动匹配。
 void main() {

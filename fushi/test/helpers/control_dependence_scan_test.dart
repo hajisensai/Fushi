@@ -115,6 +115,44 @@ void main() {
       ]);
     });
 
+    test('空安全短路沿整条选择子链传下去（实参 / 下标 / 右值都是条件执行）', () {
+      for (final String body in <String>[
+        '{ _x?.y.z(target()); }',
+        '{ _x?.y.z.w(target()); }',
+        '{ _x?.y().z(target()); }',
+        '{ _x?.y!.z(target()); }',
+        '{ _x?[0].z(target()); }',
+        '{ _x?.y[target()]; }',
+        '{ _x?.f(target()); }',
+        '{ _x?.y.f!(target()); }',
+        '{ _x?.y = target(); }',
+        '{ _x?.y.z = target(); }',
+        '{ _x?[0] = target(); }',
+        '{ _x?.y.z += target(); }',
+      ]) {
+        expect(kindsOf(body), <ControlDependenceKind>[
+          ControlDependenceKind.nullAware,
+        ], reason: body);
+      }
+    });
+
+    test('括号截断短路：(x?.y).z(…) 的实参照常求值；接收者本身照常求值', () {
+      expect(kindsOf('{ (_x?.y).z(target()); }'), isEmpty);
+      expect(kindsOf('{ target()?.y.z(a()); }'), isEmpty);
+      expect(kindsOf('{ _x.y.z = target(); }'), isEmpty);
+    });
+
+    test('late 初始化式惰性求值，算条件执行；非 late 的照常', () {
+      expect(
+        kindsOf('{ late final int v = target(); use(v); }'),
+        <ControlDependenceKind>[ControlDependenceKind.lateInitializer],
+      );
+      expect(kindsOf('{ late int v = g(target()); }'), <ControlDependenceKind>[
+        ControlDependenceKind.lateInitializer,
+      ]);
+      expect(kindsOf('{ final int v = target(); }'), isEmpty);
+    });
+
     test('调用之前能跳出的兄弟语句记早退（含外层块里的）', () {
       expect(
         kindsOf('{ if (c == null) return; target(); }'),

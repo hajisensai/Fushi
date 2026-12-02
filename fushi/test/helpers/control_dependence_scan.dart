@@ -40,8 +40,13 @@ enum ControlDependenceKind {
   /// `a && <这里>`、`a || <这里>`、`a ?? <这里>`、`x ??= <这里>`。
   shortCircuit,
 
-  /// `x?.m(<这里>)`、`x?[<这里>]`、`x?..m(<这里>)`、`...?<这里>`。
+  /// `x?.m(<这里>)`、`x?[<这里>]`、`x?..m(<这里>)`、`...?<这里>`，以及空安全短路
+  /// 沿选择子链传下去的位置：`x?.y.m(<这里>)`、`x?.y[<这里>]`、`x?.f!(<这里>)`、
+  /// `x?.y = <这里>`（`x` 为 null 时整条链连同实参 / 右值一起跳过）。
   nullAware,
+
+  /// `late` 变量的初始化式：首次读取时才求值（可能永不求值）。
+  lateInitializer,
 
   /// 循环体（`for` / `for-in` / `while` / `do` / 集合 `for`）。
   loop,
@@ -234,19 +239,30 @@ ControlDependence? _dependenceAt(AstNode parent, AstNode child) {
           op == TokenType.QUESTION_QUESTION_EQ ||
           op == TokenType.AMPERSAND_AMPERSAND_EQ ||
           op == TokenType.BAR_BAR_EQ;
-      return shorts && identical(child, parent.rightHandSide)
-          ? dep(ControlDependenceKind.shortCircuit)
+      if (!identical(child, parent.rightHandSide)) return null;
+      if (shorts) return dep(ControlDependenceKind.shortCircuit);
+      // `x?.y = <这里>` / `x?.y.z = <这里>` / `x?[i] = <这里>`：左侧的链短路时右值不求值。
+      final Expression lhs = parent.leftHandSide;
+      return (lhs is PropertyAccess || lhs is IndexExpression) &&
+              _selectorNullShorts(lhs)
+          ? dep(ControlDependenceKind.nullAware)
           : null;
     case MethodInvocation():
-      return parent.isNullAware && !identical(child, parent.target)
+      return !identical(child, parent.target) && _selectorNullShorts(parent)
           ? dep(ControlDependenceKind.nullAware)
           : null;
     case IndexExpression():
-      return parent.isNullAware && identical(child, parent.index)
+      return identical(child, parent.index) && _selectorNullShorts(parent)
+          ? dep(ControlDependenceKind.nullAware)
+          : null;
+    case FunctionExpressionInvocation():
+      // `x?.f(<这里>)` 解析成调用 `x?.f` 的结果时，实参同样随链短路。
+      return !identical(child, parent.function) &&
+              _chainNullShorts(parent.function)
           ? dep(ControlDependenceKind.nullAware)
           : null;
     case PropertyAccess():
-      return null;
+      return null; // 唯一的子表达式是 target，照常先求值。
     case CascadeExpression():
       return parent.isNullAware && !identical(child, parent.target)
           ? dep(ControlDependenceKind.nullAware)
@@ -290,6 +306,11 @@ ControlDependence? _dependenceAt(AstNode parent, AstNode child) {
       return dep(ControlDependenceKind.catchClause);
     case FunctionExpression():
       return dep(ControlDependenceKind.closure);
+    case VariableDeclaration():
+      // `late` 的初始化式惰性求值：首次读这个变量时才跑，可能永不跑。
+      return parent.isLate && identical(child, parent.initializer)
+          ? dep(ControlDependenceKind.lateInitializer)
+          : null;
     case FunctionDeclaration():
     case FunctionDeclarationStatement():
       return null; // 闭包那一层（FunctionExpression）已记。
@@ -305,9 +326,7 @@ ControlDependence? _dependenceAt(AstNode parent, AstNode child) {
     case AwaitExpression():
     case ArgumentList():
     case NamedArgument():
-    case FunctionExpressionInvocation():
     case InstanceCreationExpression():
-    case VariableDeclaration():
     case VariableDeclarationList():
     case VariableDeclarationStatement():
     case PatternVariableDeclaration():
@@ -329,6 +348,39 @@ ControlDependence? _dependenceAt(AstNode parent, AstNode child) {
       return null;
   }
   return dep(ControlDependenceKind.other);
+}
+
+/// 选择子 [e]（方法调用 / 属性访问 / 下标）本身是 `?.` / `?[`，或它的接收者链上
+/// 有一环是（空安全短路沿整条选择子链传到 [e]）。
+bool _selectorNullShorts(Expression e) => switch (e) {
+  MethodInvocation(:final bool isNullAware, :final Expression? target) =>
+    isNullAware || _chainNullShorts(target),
+  PropertyAccess(:final bool isNullAware, :final Expression? target) =>
+    isNullAware || _chainNullShorts(target),
+  IndexExpression(:final bool isNullAware, :final Expression? target) =>
+    isNullAware || _chainNullShorts(target),
+  _ => false,
+};
+
+/// 表达式 [e] 作为接收者时，它所在的选择子链里有没有 `?.` / `?[` 会把后续选择子
+/// 一起短路。链只经方法调用、属性访问、下标、函数值调用与后缀 `!` 延续；括号、
+/// 级联等会截断短路，在那里停下。
+bool _chainNullShorts(Expression? e) {
+  for (Expression? cur = e; cur != null;) {
+    switch (cur) {
+      case MethodInvocation() || PropertyAccess() || IndexExpression():
+        if (_selectorNullShorts(cur)) return true;
+        return false; // _selectorNullShorts 已沿 target 递归到底。
+      case FunctionExpressionInvocation(:final Expression function):
+        cur = function;
+      case PostfixExpression(:final Token operator, :final Expression operand)
+          when operator.type == TokenType.BANG:
+        cur = operand;
+      default:
+        return false;
+    }
+  }
+  return false;
 }
 
 /// 语句 [s] 能不能让控制流跳过它后面的兄弟语句：其中有 `return` / `throw` /

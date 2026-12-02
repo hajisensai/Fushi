@@ -9,12 +9,17 @@
 // 判据按结构取：从 lib 里找出「State 继承 BaseModuleTabPageState<W>、并覆写
 // `HomeTab get shellTab => HomeTab.X`」的页 W（X 不是 notifier 初值），再在 test 里
 // 按 AST 找出每一处构造 W 的地方，要求**这一处**被 `showShellTabForTest(HomeTab.X)`
-// 覆盖：从构造点往外，经过的某一层回调体（main / group / test / 辅助闭包）顶层有一句
-// 无条件的 `setUp(() => showShellTabForTest(HomeTab.X))`（或 setUp 块体顶层的一句），
-// 或者同一层顶层、排在构造点之前有一句无条件的 `showShellTabForTest(HomeTab.X)`。
-// 构造写在 main 之外的辅助函数里时，调用它的测试在哪个作用域看不出来，按最严的要求：
-// main 顶层的 setUp 必须覆盖。按文件判会漏掉「只放进某个 group 的 setUp、另一个
-// group 照样直接 pump」。新增这类页或这类测试都自动纳入。
+// 覆盖，按回调体的角色认两种写法：
+// - 从构造点往外经过的某一层**声明体**（main 体或 `group` 回调体）顶层有一句无条件的
+//   `setUp(() => showShellTabForTest(HomeTab.X))`（或 setUp 块体顶层的一句）；
+// - 构造点所在的**用例体**（`test` / `testWidgets` 回调体）或 `setUp` 回调体顶层、
+//   排在构造点之前有一句无条件的 `showShellTabForTest(HomeTab.X)`。
+// 只认这两种：`showShellTabForTest` 内部 `addTearDown`，只能在用例 / setUp 运行期间
+// 调；直接写在 main / group 体里是声明期调用，会在加载测试文件时抛。setUp 只能在
+// 声明期注册，写进用例体同样会抛。辅助闭包 / 辅助函数何时被谁调看不出来，既不算
+// 覆盖也不挡路，继续往外找。构造写在 main 之外的辅助函数里时，调用它的测试在哪个
+// 作用域看不出来，按最严的要求：main 顶层的 setUp 必须覆盖。按文件判会漏掉「只放进
+// 某个 group 的 setUp、另一个 group 照样直接 pump」。新增这类页或这类测试都自动纳入。
 import 'dart:io';
 
 import 'package:analyzer/dart/ast/ast.dart';
@@ -100,20 +105,125 @@ class _ConstructionFinder extends RecursiveAstVisitor<void> {
   }
 }
 
+/// 回调体在 flutter_test 声明结构里的角色。
+enum _BodyRole {
+  /// main 体或 `group` 回调体：声明期执行，只能注册 setUp / 用例。
+  declaration,
+
+  /// `test` / `testWidgets` 回调体：用例运行期执行。
+  testCase,
+
+  /// `setUp` 回调体：每个用例运行前执行。
+  setUp,
+
+  /// 别的闭包 / 局部函数：何时被谁调看不出来。
+  other,
+}
+
+const Set<String> _testCaseFunctions = <String>{'test', 'testWidgets'};
+
+/// [body] 的角色：看它是不是直接作为实参交给 `group` / `test` / `testWidgets` /
+/// `setUp` 的函数字面量，或就是 main 体。
+_BodyRole _roleOf(FunctionBody body, FunctionBody? mainBody) {
+  if (identical(body, mainBody)) return _BodyRole.declaration;
+  final AstNode? fn = body.parent;
+  if (fn is! FunctionExpression) return _BodyRole.other;
+  AstNode? arg = fn.parent;
+  if (arg is NamedArgument) arg = arg.parent;
+  final AstNode? call = arg is ArgumentList ? arg.parent : null;
+  if (call is! MethodInvocation || call.target != null) return _BodyRole.other;
+  final String name = call.methodName.name;
+  if (name == 'group') return _BodyRole.declaration;
+  if (name == 'setUp') return _BodyRole.setUp;
+  if (_testCaseFunctions.contains(name)) return _BodyRole.testCase;
+  return _BodyRole.other;
+}
+
 /// 构造点 [site] 有没有被切到 [tab] 覆盖（见文件头）。
 bool _covered(AstNode site, String tab, FunctionBody? mainBody) {
   bool insideMain = false;
   for (AstNode? n = site.parent; n != null; n = n.parent) {
     if (n is! FunctionBody) continue;
     if (identical(n, mainBody)) insideMain = true;
-    if (_scopeSetsUp(n, tab) || _bodyShows(n, tab, before: site.offset)) {
-      return true;
-    }
+    final bool hit = switch (_roleOf(n, mainBody)) {
+      _BodyRole.declaration => _scopeSetsUp(n, tab),
+      _BodyRole.testCase ||
+      _BodyRole.setUp => _bodyShows(n, tab, before: site.offset),
+      _BodyRole.other => false,
+    };
+    if (hit) return true;
   }
   return !insideMain && mainBody != null && _scopeSetsUp(mainBody, tab);
 }
 
+/// [source] 里构造 [page]（切到 `HomeTab.<tab>`）的每一处：行号 → 是否被覆盖。
+List<(int, bool)> _constructionSites(String source, String page, String tab) {
+  final CompilationUnit unit = parseDartUnit(source);
+  final FunctionBody? mainBody = functionBodyNamed(unit, 'main');
+  final _ConstructionFinder finder = _ConstructionFinder(page);
+  unit.accept(finder);
+  return <(int, bool)>[
+    for (final AstNode site in finder.found)
+      (
+        unit.lineInfo.getLocation(site.offset).lineNumber,
+        _covered(site, tab, mainBody),
+      ),
+  ];
+}
+
 void main() {
+  group('判据自检', () {
+    /// 只有一处构造时它是否被判成覆盖。
+    bool coveredIn(String source) {
+      final List<(int, bool)> sites = _constructionSites(
+        source,
+        'HomeVideoPage',
+        'video',
+      );
+      expect(sites, hasLength(1), reason: source);
+      return sites.single.$2;
+    }
+
+    const String show = 'showShellTabForTest(HomeTab.video)';
+    const String pump = 'await tester.pumpWidget(const HomeVideoPage());';
+
+    test('认：声明体里的 setUp、用例体 / setUp 体里构造之前的直接调用', () {
+      for (final String source in <String>[
+        'void main() { setUp(() => $show); testWidgets("t", (tester) async { $pump }); }',
+        'void main() { setUp(() { $show; }); testWidgets("t", (tester) async { $pump }); }',
+        'void main() { group("g", () { setUp(() => $show); testWidgets("t", (tester) async { $pump }); }); }',
+        'void main() { testWidgets("t", (tester) async { $show; $pump }); }',
+        'void main() { testWidgets("t", (tester) async { $show; await run(() => tester.pumpWidget(const HomeVideoPage())); }); }',
+        'late Widget w; void main() { setUp(() { $show; w = const HomeVideoPage(); }); }',
+        'Widget build() => const HomeVideoPage(); void main() { setUp(() => $show); }',
+      ]) {
+        expect(coveredIn(source), isTrue, reason: source);
+      }
+    });
+
+    test('不认：main / group 体里直接调（声明期 addTearDown 会抛）', () {
+      for (final String source in <String>[
+        'void main() { $show; testWidgets("t", (tester) async { $pump }); }',
+        'void main() { group("g", () { $show; testWidgets("t", (tester) async { $pump }); }); }',
+      ]) {
+        expect(coveredIn(source), isFalse, reason: source);
+      }
+    });
+
+    test('不认：用例体里注册 setUp、构造之后才切、有条件地切、辅助闭包里切、别的 group 的 setUp', () {
+      for (final String source in <String>[
+        'void main() { testWidgets("t", (tester) async { setUp(() => $show); $pump }); }',
+        'void main() { testWidgets("t", (tester) async { $pump $show; }); }',
+        'void main() { testWidgets("t", (tester) async { if (c) $show; $pump }); }',
+        'void main() { Future<void> go(WidgetTester tester) async { $show; $pump } testWidgets("t", go); }',
+        'void main() { group("a", () { setUp(() => $show); }); group("b", () { testWidgets("t", (tester) async { $pump }); }); }',
+        'Widget build() => const HomeVideoPage(); void main() { group("g", () { setUp(() => $show); }); }',
+      ]) {
+        expect(coveredIn(source), isFalse, reason: source);
+      }
+    });
+  });
+
   /// [homeShellTabNotifier] 的初值（`HomeTab.<名>` 里的名）。
   String notifierInitialTab() {
     final String src = maskCommentsAndStrings(
@@ -171,15 +281,14 @@ void main() {
       if (e is! File || !e.path.endsWith('.dart')) continue;
       final String text = e.readAsStringSync();
       if (!pages.keys.any(text.contains)) continue;
-      final CompilationUnit unit = parseDartUnit(text);
-      final FunctionBody? mainBody = functionBodyNamed(unit, 'main');
       for (final MapEntry<String, String> page in pages.entries) {
-        final _ConstructionFinder finder = _ConstructionFinder(page.key);
-        unit.accept(finder);
-        for (final AstNode site in finder.found) {
+        for (final (int line, bool ok) in _constructionSites(
+          text,
+          page.key,
+          page.value,
+        )) {
           covered++;
-          if (_covered(site, page.value, mainBody)) continue;
-          final int line = unit.lineInfo.getLocation(site.offset).lineNumber;
+          if (ok) continue;
           (missing[page.key] ??= <String>[]).add(
             '${e.path.replaceAll(r'\', '/')}:$line',
           );
