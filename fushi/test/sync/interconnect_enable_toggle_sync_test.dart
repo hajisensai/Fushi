@@ -93,7 +93,7 @@ void main() {
         child: const MaterialApp(
           home: Scaffold(
             body: SingleChildScrollView(
-              child: MediaSourcesView(mediaKind: 'book'),
+              child: MediaSourcesView(kind: SourceLibraryKind.book),
             ),
           ),
         ),

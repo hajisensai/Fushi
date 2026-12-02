@@ -45,17 +45,17 @@ void main() {
       expect(repo.contains('class _CoverDirSnapshot'), isTrue);
     });
 
-    test('cover backfill throttles the shelf re-list', () {
+    test('cover completions throttle the shelf re-list', () {
+      // 抽帧回填是入库后增强 worker（E5），页面只在封面落盘后重列；每张封面一次全库重列
+      // + 整页重建，几百张就是几百次，所以重列必须节流。
       final String body = methodBody(
         page,
-        'Future<void> _maybeBackfillCovers() async {',
+        'void _onLibraryEnrichmentCompleted(EnrichmentCompletion completion) {',
       );
-      expect(body.contains('refreshShelfThrottled('), isTrue);
-      // 直接重列只允许出现一次——在节流闭包里；循环体里不得再裸调。钉的是「几次
-      // 重列」这个不变式，不是那行的写法（写法从箭头体改成了块体，见下一条）。
-      // 书架重列统一走 `_listForShelf()`（顺带让「已知不存在」的封面重探一次）；
-      // 它本身只是一次 `widget.repo.listForShelf()` 的薄包装。两种写法合计必须
-      // 恰好一次，且包装函数里也只能有一次——绕过包装裸调或在包装里多列都会红。
+      expect(body.contains('_enrichmentRefreshInterval'), isTrue);
+      expect(body.contains('_enrichmentRefreshTimer'), isTrue);
+      // 书架重列统一走 `_listForShelf()`；它本身只是一次 `widget.repo.listForShelf()`
+      // 的薄包装。
       final String wrapper = methodBody(
         page,
         'Future<List<VideoBookRow>> _listForShelf() {',
@@ -65,25 +65,27 @@ void main() {
         1,
         reason: '_listForShelf 只是一次重列的薄包装',
       );
-      expect(
-        '_listForShelf()'.allMatches(body).length +
-            'widget.repo.listForShelf()'.allMatches(body).length,
-        1,
-        reason: '每张封面一次全库重列 + 整页重建',
+      final String refresh = methodBody(
+        page,
+        'void _refreshShelfAfterEnrichment() {',
       );
-      expect(page.contains('_coverBackfillRefreshInterval'), isTrue);
+      expect(
+        '_listForShelf()'.allMatches(refresh).length +
+            'widget.repo.listForShelf()'.allMatches(refresh).length,
+        1,
+        reason: '节流到点只重列一次',
+      );
     });
 
     test(
-      'cover backfill never hands setState a closure returning a Future',
+      'cover completion refresh never hands setState a closure returning a Future',
       () {
         final String body = methodBody(
           page,
-          'Future<void> _maybeBackfillCovers() async {',
+          'void _refreshShelfAfterEnrichment() {',
         );
         // `setState(() => _future = ...)` 的箭头体会把赋值结果（Future）当返回值
-        // 交给 setState，debug 断言当场抛出并掀掉整个回填循环；release 因断言被
-        // 编译掉而侥幸跑通，于是这条失效路径只在 debug 生效、长期无人发现。
+        // 交给 setState，debug 断言当场抛出；release 因断言被编译掉而侥幸跑通。
         expect(
           body.contains('setState(() => _future'),
           isFalse,
@@ -119,11 +121,6 @@ void main() {
         narrow.contains('_loadWatchRecency()'),
         isTrue,
         reason: 'study_segments 驱动的「最近观看」会变',
-      );
-      expect(
-        narrow.contains('_maybeBackfillCovers('),
-        isFalse,
-        reason: '播放不产生新的缺封面行，回填是后台产线不该压在退出这一帧上',
       );
       expect(
         narrow.contains('_loadLibraryMaps('),
