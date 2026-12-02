@@ -6,9 +6,15 @@
 # computed two ways (guard: fushi/test/build/native_store_names_single_source_guard_test.dart).
 #
 #   names.sh <windows|macos|ios|linux|android|flatpak>
+#   names.sh --inputs <platform>
 #
 # Prints `key=value` lines and appends them to $GITHUB_OUTPUT when that is set, so a
 # local dry run is just `bash .github/actions/native-store-names/names.sh linux`.
+# --inputs prints, one per line, every path the platform's names hash instead (the same
+# tree_hash calls below, recorded instead of hashed; nothing is appended to $GITHUB_OUTPUT):
+# build-multiplatform.yml's changes job feeds them to `tool/native_crates.py route-regex`, so
+# a PR touching any input of an artifact a platform job restores opens that job -- derived,
+# never copied into the workflow by hand.
 #
 # A name encodes every input of the build:
 #   * source: the source key of the input paths -- `tool/native_crates.py tree-key`, the ONE
@@ -32,7 +38,14 @@
 # key_extra_inputs in native/crates.json; the non-crate inputs (MIHON, baseapp) are listed below.
 set -euo pipefail
 
-platform="${1:?usage: names.sh <windows|macos|ios|linux|android|flatpak>}"
+inputs_only=false
+if [ "${1:-}" = "--inputs" ]; then
+  inputs_only=true
+  shift
+fi
+platform="${1:?usage: names.sh [--inputs] <windows|macos|ios|linux|android|flatpak>}"
+# --inputs: tree_hash runs inside $(...), so it writes its paths to fd 3 (this script's stdout).
+exec 3>&1
 
 # fushi_p2p Rust toolchain. Every `Set up Rust (fushi_p2p...)` step takes
 # `toolchain: ${{ steps.native_store.outputs.p2p_rust }}`, so bumping it here both
@@ -64,6 +77,10 @@ python3 -c '' >/dev/null 2>&1 || py=python
 tree_hash() {
   local extra="$1"
   shift
+  if [ "$inputs_only" = true ]; then
+    printf '%s\n' "$@" >&3
+    return 0
+  fi
   local source
   if ! source="$("$py" tool/native_crates.py tree-key "$@")"; then
     echo "::error title=native-store-names::tool/native_crates.py tree-key failed for: $*" >&2
@@ -87,6 +104,7 @@ crate_paths() {
 # .github/actions/fetch-vendored-binaries), so `git ls-tree` no longer sees them; without
 # this a LunaHook / jogamp bump would keep serving the artifact built from the old bytes.
 vendored_identity() {
+  [ "$inputs_only" = false ] || return 0
   local listing
   listing="$("$py" tool/vendored_binaries.py identity "$@")"
   if [ -z "$listing" ]; then
@@ -186,6 +204,7 @@ case "$platform" in
     exit 2
     ;;
 esac
+[ "$inputs_only" = false ] || exit 0
 names+=("p2p_rust=$P2P_RUST" "cargo_ndk=$CARGO_NDK")
 
 for line in "${names[@]}"; do

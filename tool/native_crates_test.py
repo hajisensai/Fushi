@@ -34,6 +34,7 @@ from __future__ import annotations
 import importlib.util
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -113,6 +114,40 @@ class RealRegistryTest(unittest.TestCase):
         for c in bound:
             for platform, entry in c.platforms.items():
                 self.assertEqual(entry.required, "always", f"{c.name}.{platform}")
+
+    def test_route_paths_carry_every_input_of_every_built_crate(self) -> None:
+        # build-multiplatform.yml's PR gate is `route-regex`: a crate input missing here is a PR that
+        # edits it and never builds the platform (native/fushi_ffi_core, a Cargo path dependency of
+        # five crates, was missing from the hand-copied iOS route).
+        crates = native_crates.load(ROOT)
+        for target in native_crates.ROUTE_TARGETS:
+            listed = native_crates.route_paths(crates, target)
+            regex = re.compile(native_crates.route_regex(listed))
+            built = [
+                c
+                for c in crates
+                if (c.server if target == "server" else target in c.platforms or target in c.build)
+            ]
+            self.assertTrue(built, target)
+            for c in built:
+                for path in (*native_crates.source_paths(crates, c), *([c.dart_package] if c.dart_package else [])):
+                    self.assertRegex(f"{path}/x", regex, f"{target}: {c.name} input {path}")
+        ios = native_crates.route_paths(crates, "ios")
+        self.assertIn("native/fushi_ffi_core", ios)
+        self.assertIn("native/fushi_ios_umbrella", ios)
+        self.assertNotIn("native/fushi_torrent", ios)
+        self.assertNotIn("native/fushi_web_core", native_crates.route_paths(crates, "server"))
+
+    def test_route_regex_matches_only_at_path_boundaries(self) -> None:
+        regex = re.compile(native_crates.route_regex(["native/a.b", "tool/x.py"]))
+        self.assertRegex("native/a.b/src/lib.rs", regex)
+        self.assertRegex("tool/x.py", regex)
+        self.assertNotRegex("native/a.bc/lib.rs", regex)
+        self.assertNotRegex("native/aXb/lib.rs", regex)
+        self.assertNotRegex("tool/x.pyc", regex)
+        self.assertNotRegex("sub/native/a.b/x", regex)
+        with self.assertRaises(native_crates.RegistryError):
+            native_crates.route_regex([])
 
     def test_wiring_scan_is_not_empty(self) -> None:
         scan = native_crates.scan_wiring(ROOT, native_crates.load(ROOT))
