@@ -325,7 +325,8 @@ void main() {
   });
 
   test('a trusted worker gets the files byte for byte under its version, '
-      'once; the installed prepare says what the machine lacks', () {
+      'checked whenever it is installed; the installed prepare says what the '
+      'machine lacks', () async {
     final String manifest = File(
       '$_dist/$kWorkerFilesManifest',
     ).readAsStringSync();
@@ -357,10 +358,49 @@ void main() {
     for (final MapEntry<String, List<int>> f in files.files.entries) {
       expect(File('$dir/${f.key}').readAsBytesSync(), f.value, reason: f.key);
     }
-    // Once: an install that is there is kept as it is.
+    // An install that is there is checked, not taken for the files: one
+    // that differs is replaced.
     File('$dir/worker_run.sh').writeAsStringSync('# mine\n');
-    expect(run().exitCode, 0);
-    expect(File('$dir/worker_run.sh').readAsStringSync(), '# mine\n');
+    expect(run().exitCode, 0, reason: '${run().stderr}');
+    expect(
+      File('$dir/worker_run.sh').readAsBytesSync(),
+      files.files['worker_run.sh'],
+    );
+    // Installs of one version at once leave one directory holding the
+    // files, nothing moved inside it.
+    Directory(dir).deleteSync(recursive: true);
+    final List<ProcessResult> together = await Future.wait(
+      <Future<ProcessResult>>[
+        for (int i = 0; i < 4; i++)
+          Process.run(_bash(), <String>[
+            '-c',
+            'HOME="\$1" bash "\$2"',
+            'x',
+            home,
+            _slash('${tmp.path}/install.sh'),
+          ]),
+      ],
+    );
+    for (final ProcessResult t in together) {
+      expect(t.exitCode, 0, reason: '${t.stderr}');
+    }
+    expect(
+      Directory(dir)
+          .listSync()
+          .map((FileSystemEntity e) => _slash(e.path).split('/').last)
+          .toSet(),
+      files.files.keys.toSet(),
+    );
+    for (final MapEntry<String, List<int>> f in files.files.entries) {
+      expect(File('$dir/${f.key}').readAsBytesSync(), f.value, reason: f.key);
+    }
+    expect(
+      Directory(
+        '$home/.fushi-dist/scripts',
+      ).listSync().map((FileSystemEntity e) => _slash(e.path).split('/').last),
+      <String>[files.version],
+      reason: 'no temp directory left behind',
+    );
     final ProcessResult missing = Process.runSync(_bash(), <String>[
       '$dir/worker_prepare.sh',
       '--missing',

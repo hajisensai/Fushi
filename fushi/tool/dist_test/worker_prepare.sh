@@ -28,6 +28,8 @@ WD=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 prepare_missing() {
   local -a miss=()
   { python3 -c '' || python -c ''; } > /dev/null 2>&1 || miss+=(python)
+  # bash < 4.4 under set -u calls an empty array unbound: count first.
+  [ ${#miss[@]} -gt 0 ] || { echo; return 0; }
   local IFS=,
   echo "${miss[*]}"
 }

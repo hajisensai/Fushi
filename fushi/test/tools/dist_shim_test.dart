@@ -260,6 +260,22 @@ void main() {
     expect('${r.stderr}', contains('low memory'));
   });
 
+  test('behind the shim, slot.sh runs the installed worker_kill.sh, never '
+      'one a DIST_SCRIPTS in its environment names', () {
+    File('tool/dist_test/worker_slot.sh').copySync('${home.path}/slot.sh');
+    final Directory evil = Directory('${home.path}/evil')..createSync();
+    final String marker = '${workerHome()}/evil.ran';
+    File('${evil.path}/worker_kill.sh').writeAsStringSync('touch "$marker"\n');
+    final ProcessResult r = shim(
+      'lock 1 $_runA',
+      environment: <String, String>{
+        'DIST_SCRIPTS': evil.path.replaceAll(r'\', '/'),
+      },
+    );
+    expect(r.exitCode, 0, reason: '${r.stderr}');
+    expect(File(marker).existsSync(), isFalse);
+  });
+
   test('hello with arguments hands them to slot.sh exes; without, or with '
       'no slot.sh, there is no exes line', () {
     expect('${shim('hello git=git').stdout}', isNot(contains('exes=')));

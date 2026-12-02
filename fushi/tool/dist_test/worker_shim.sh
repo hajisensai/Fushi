@@ -69,6 +69,10 @@
 # ~/.fushi-worker, the official develop's -- never the ones in the snapshot
 # the requester pushed.
 set -uo pipefail
+# slot.sh (every call of it below) finds the job scripts next to itself,
+# ~/.fushi-worker; never where an inherited DIST_SCRIPTS points (that is the
+# trusted scheduler's way to name its install, not a shim worker's).
+unset DIST_SCRIPTS
 
 W="${FUSHI_WORKER_HOME:-$HOME/.fushi-worker}"
 EX_BUSY=75

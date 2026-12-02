@@ -433,10 +433,19 @@ void main() {
       'lock back (slot.sh looks again with the lock held)', () async {
     writeOwnerFiles(autoUpdate: true);
     // The two sides agree on when an update lock is a killed update's.
-    String staleMin(String script) => RegExp(
-      r'^UPDATE_STALE_MIN=(\d+)$',
-      multiLine: true,
-    ).firstMatch(script)!.group(1)!;
+    // A shell assignment, read by its line (the scripts are bash, not
+    // Dart).
+    String staleMin(String script) {
+      const String key = 'UPDATE_STALE_MIN=';
+      final List<String> lines = script
+          .split('\n')
+          .map((String l) => l.trimRight())
+          .where((String l) => l.startsWith(key))
+          .toList();
+      expect(lines, hasLength(1));
+      return lines.single.substring(key.length);
+    }
+
     expect(staleMin(_slot()), staleMin(installed('shim')));
 
     final String dir = '$home/work-2';

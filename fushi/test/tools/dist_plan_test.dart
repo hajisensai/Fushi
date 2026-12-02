@@ -227,19 +227,77 @@ void main() {
         ),
         <DistPlatform>{w},
       );
-      // A skip that does not depend on the host is no gate.
+      // A skip that does not depend on the host runs everywhere alike.
       expect(
         distTestGates(
           "test('a', () {}, skip: ${_platform}environment['X'] != '1');",
-        ),
-        isEmpty,
+        ).single.admits,
+        DistPlatform.values.toSet(),
+      );
+    });
+
+    // 2026-12-02, review of #4821: only a value with a Platform.isX right in
+    // it used to be a gate; one name away it was none, and the guard never
+    // saw it.
+    test('every skip: / testOn: is reported; a condition one name away is '
+        'read to the end or is unreadable, never no gate', () {
+      const DistPlatform m = DistPlatform.macos;
+      const DistPlatform l = DistPlatform.linux;
+      // A function wrapping the check: unreadable.
+      final String wrapped =
+          "bool _onWindows() => ${_platform}isWindows;\n"
+          "test('a', () {}, skip: _onWindows() ? 'no' : null);";
+      expect(distTestGates(wrapped).single.admits, isNull);
+      // A getter, and a function with a block body.
+      expect(
+        distTestGates(
+          "bool get _win => ${_platform}isWindows;\n"
+          "String? _why() { return ${_platform}isMacOS ? 'no' : null; }\n"
+          "test('a', () {}, skip: _win);\n"
+          "test('b', () {}, skip: _why());\n"
+          "test('c', () {}, skip: _why() ?? 'x');",
+        ).map((DistTestGate g) => g.admits),
+        <Set<DistPlatform>?>[null, null, null],
+      );
+      // Variables set from variables: read through, to the end.
+      final String nested =
+          "final bool onWindows = ${_platform}isWindows;\n"
+          "final String? why = onWindows ? 'no' : null;\n"
+          "test('a', () {}, skip: why);";
+      expect(distTestGates(nested).single.admits, <DistPlatform>{m, l});
+      expect(scanSuiteRequirement(nested).platforms, <DistPlatform>{m});
+      // A name given two values, one of them by the host: unreadable.
+      expect(
+        distTestGates(
+          "String? why = null;\n"
+          "void f() { why = ${_platform}isWindows ? 'no' : null; }\n"
+          "test('a', () {}, skip: why);",
+        ).single.admits,
+        isNull,
+      );
+      // One that names itself.
+      expect(
+        distTestGates(
+          "final bool a = b && ${_platform}isLinux;\n"
+          "final bool b = a;\n"
+          "test('a', () {}, skip: a);",
+        ).single.admits,
+        isNull,
+      );
+      // A testOn: through a variable.
+      expect(
+        distTestGates(
+          "const String _posix = 'mac-os || linux';\n"
+          "test('a', () {}, testOn: _posix);",
+        ).single.admits,
+        <DistPlatform>{m, l},
       );
     });
 
     test('a gate this cannot read is reported as such', () {
       expect(
         distTestGates(
-          "test('a', () {}, testOn: _posix);\n"
+          "test('a', () {}, testOn: _posix ? 'x' : 'y');\n"
           "test('b', () {}, skip: ${_platform}isWindows ? );",
         ).map((DistTestGate g) => g.admits),
         <Set<DistPlatform>?>[null, null],

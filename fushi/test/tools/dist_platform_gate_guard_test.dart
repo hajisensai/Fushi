@@ -7,19 +7,24 @@
 // 在任何地方都没跑过。现在 tool/test_flow/dist_plan.dart 的 scanSuiteRequirement 按用例读
 // `testOn:` / `skip:`（distTestGates，对每个宿主平台求值），把文件排到每个用例能跑的
 // Windows / macOS 上。本守卫管两件事：
-// - 每个用例的平台门派发层都读得懂（`testOn:` 必须是一个字符串字面量；`skip:` 只能由平台检查、
-//   字面量、`! && || ?: ()` 与其它任意子表达式组成），读不懂的门会退回整文件钉法；
-// - `skip: x` / `testOn: x` 的 x 是本文件声明的变量时，派发层到它的初始化处去读；藏进函数、
-//   getter 或变量套变量的平台条件读不到（派发层只看到定义处的平台检查、按整文件钉），一律不许，
-//   条件写在用例的 `skip:` / `testOn:` 上或一个变量的初始化里；
+// - 每个 `skip:` / `testOn:` 参数（distTestGates 逐个返回，不论值里有没有平台检查）派发层都
+//   读得到底：值里的名字按它在本文件唯一的初始化式读（可传递）；`testOn:` 读到底是一个字符串
+//   字面量，`skip:` 只由平台检查、字面量、`! && || ?? ?: ()` 与其它任意子表达式组成。引用带
+//   平台检查的函数 / getter、或有多处赋值的名字，读不到底（admits 为 null），一律红；
+// - 独立复核（不靠派发层的分词）：参数里引用了本文件中函数体带平台检查的函数 / getter 名的，
+//   一律红（2026-12-02 #4821 复审：只看值里直接写着 Platform.isX 的门时，函数包装、变量套
+//   变量都能绕过前两条）；
 // - 每个按用例限定的测试，它能跑的 Windows / macOS 都在文件的排布里。
 // 判据与派发层是同一份代码（distTestGates / scanSuiteRequirement），这里不另写求值。
 
 import 'dart:io';
 
+import 'package:analyzer/dart/analysis/utilities.dart';
+import 'package:analyzer/dart/ast/ast.dart';
 import 'package:test/test.dart';
 
 import '../../tool/test_flow/dist_plan.dart';
+import '../helpers/dart_decl_ast.dart' show nodesOf;
 
 /// test/ 下全部 *_test.dart（相对 fushi/，正斜杠）。
 List<String> _testFiles() => <String>[
@@ -30,13 +35,26 @@ List<String> _testFiles() => <String>[
       e.path.replaceAll(r'\', '/'),
 ]..sort();
 
-/// 初始化表达式里有平台检查的变量 / getter / 函数名。
-Set<String> _platformNames(String source) => <String>{
-  for (final RegExpMatch m in RegExp(
-    r'(\w+)\s*(?:\([^)]*\)\s*)?(?:=>|=(?!=))[^;]*?\bPlatform\s*\.\s*is[A-Z]\w*',
-  ).allMatches(source))
-    m.group(1)!,
-};
+/// [node] 子树里有 `Platform.isX`（语法树，注释不算）。
+bool _hasPlatformCheck(AstNode node) => nodesOf<PrefixedIdentifier>(node).any(
+  (PrefixedIdentifier p) =>
+      p.prefix.name == 'Platform' && p.identifier.name.startsWith('is'),
+);
+
+/// 函数体里有平台检查的函数 / 方法 / getter 名（顶层、类成员、局部函数；按语法树，
+/// 与派发层的分词互为独立复核）。
+Set<String> _platformFunctions(String source) {
+  final CompilationUnit unit = parseString(
+    content: source,
+    throwIfDiagnostics: false,
+  ).unit;
+  return <String>{
+    for (final FunctionDeclaration f in nodesOf<FunctionDeclaration>(unit))
+      if (_hasPlatformCheck(f.functionExpression.body)) f.name.lexeme,
+    for (final MethodDeclaration m in nodesOf<MethodDeclaration>(unit))
+      if (_hasPlatformCheck(m.body)) m.name.lexeme,
+  };
+}
 
 void main() {
   final List<String> files = _testFiles();
@@ -60,11 +78,11 @@ void main() {
     );
   });
 
-  test('平台条件不藏进函数 / getter / 套娃变量再交给 skip: / testOn:', () {
+  test('平台条件不藏进函数 / getter 再交给 skip: / testOn:', () {
     final List<String> bad = <String>[];
     for (final String path in files) {
       final String src = File(path).readAsStringSync();
-      final Set<String> names = _platformNames(src);
+      final Set<String> names = _platformFunctions(src);
       if (names.isEmpty) continue;
       for (final DistTestGate g in distTestGates(src)) {
         final Set<String> words = g.text.split(' ').toSet();
