@@ -266,9 +266,9 @@ void main() {
         reason: '歌词分支不返回 = 被盖住的正文又开始替歌词翻页记账',
       );
       expect(
-        containsIdentifierCall(lyricsBranch, 'consumeExplicitNavigationReveal'),
-        isTrue,
-        reason: '一次性 reveal 登记在歌词模式消费掉，不留到退出后迟到拽正文',
+        body.indexOf('controller.revealDecision'),
+        allOf(greaterThan(0), lessThan(lyrics)),
+        reason: '这次通知的 reveal 在歌词分支之前读：一次性 reveal 只随这一次通知，不留到退出后',
       );
       // 正文跟随路径（翻页 / 高亮）在歌词分支之后，歌词模式到不了。
       expect(body.indexOf('AudiobookBridge.highlight('), greaterThan(lyrics));

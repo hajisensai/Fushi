@@ -152,6 +152,7 @@ jobs:
     # 跑，省掉每次 apt 装 mesa 的开销与对外部软件源的依赖。非 PR 事件（workflow_dispatch = 在分支上
     # 跑全量）与清单取不到 / 可能截断时一律跑（fail safe）。
     - name: Decide whether the Flutter GPU tests run
+      if: ${{ success() }}
       id: gpu
       shell: bash
       env:
@@ -188,6 +189,7 @@ jobs:
     steps:
     - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
     - name: Build the host test libraries (native/crates.json)
+      if: ${{ success() }}
       uses: ./.github/actions/host-test-libs
       with:
         upload-artifact: host-test-libs-linux-x64
@@ -208,18 +210,21 @@ jobs:
       contents: read
     steps:
     - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      id: checkout
 
     # 扩展真源 tools/browser-extension 与随包镜像 fushi/assets/browser_extension 必须字节
     # 一致（vendor/ 四件套与上游 fushi/assets/popup 也比）。Dart 侧字节守卫按文件读、不在
     # import 图里，PR 快门的「直接受影响的测试」选不中它们。改扩展只改真源，再跑
     # `node tools/browser-extension/scripts/sync-mirrors.mjs` 同步，镜像不手改。
     - name: Check browser-extension asset mirror is in sync
+      if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
       run: node tools/browser-extension/scripts/sync-mirrors.mjs --check
 
     # 浏览器扩展的 JS 行为测试（node:test + vm，零依赖，真加载 content.js / popup.js
     # 跑断言）：「隐藏字幕不得用 display:none」「IME 组字中不得制卡」这类真行为守卫。
     # test/js 那步的 `node --test` 只跑那个目录下的 .test.mjs，这些 *.test.js 要在这里跑。
     - name: Run browser-extension JS behavior tests
+      if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
       working-directory: tools/browser-extension
       run: node --test *.test.js
 
@@ -235,6 +240,7 @@ jobs:
     timeout-minutes: 120
     steps:
     - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      id: checkout
       with:
         # TODO-414: versionCode derives from the commit count, so the validation
         # builds below need the FULL history. A shallow checkout would make
@@ -247,11 +253,13 @@ jobs:
         fetch-depth: 0
     # Prebuilt third-party binaries are not in git (tool/vendored_binaries.json).
     - name: Fetch vendored binaries
+      if: ${{ success() }}
       uses: ./.github/actions/fetch-vendored-binaries
       with:
         groups: android
 
     - name: Resolve shared release sequence
+      if: ${{ success() }}
       shell: bash
       run: |
         set -euo pipefail
@@ -265,21 +273,25 @@ jobs:
         echo "RELEASE_SEQUENCE=$RELEASE_SEQUENCE" >> "$GITHUB_ENV"
 
     - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5.7.0
+      if: ${{ success() }}
       with:
         distribution: 'zulu'
         java-version: '21'
 
     - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
+      if: ${{ success() }}
       with:
         flutter-version: '3.50.0'
         cache: true
     # pdfium_dart's build hook downloads PDFium from GitHub on every fresh
     # runner; restore it so a release-asset hiccup cannot fail the build.
     - uses: ./.github/actions/pdfium-hook-cache
+      if: ${{ success() }}
       with:
         purpose: android
 
     - name: Remove local proxy from gradle.properties
+      if: ${{ success() }}
       working-directory: fushi/android
       run: |
         sed -i '/systemProp\.http\.proxyHost/d' gradle.properties
@@ -292,6 +304,7 @@ jobs:
     # job，抄到最后 TMDB 有 3 个变体、两条发布 workflow 一处都没有，导致发出去
     # 的包里 TMDB 恒「未配置」而 CI 全绿（BUG-1588）。真相源只留一份。
     - name: Provide baked-in secret stubs
+      if: ${{ success() }}
       uses: ./.github/actions/provide-baked-secrets
       with:
         google-oauth-client-secret: ${{ secrets.GOOGLE_OAUTH_CLIENT_SECRET }}
@@ -308,6 +321,7 @@ jobs:
     # fushi/test/build/workflow_cache_quota_guard_test.dart。
     # 只读（2026-09-30）：只有 release.yml 的 push 写 Gradle 缓存，见 workflow_cache_quota_guard_test。
     - name: Cache Gradle caches
+      if: ${{ success() }}
       uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
       with:
         path: |
@@ -319,16 +333,20 @@ jobs:
           ${{ runner.os }}-gradle-v2-
 
     - name: Remove aliyun mirrors from gradle files
+      if: ${{ success() }}
       working-directory: fushi/android
       run: |
         sed -i "/maven.*aliyun/d" build.gradle
         sed -i "/maven.*aliyun/d" settings.gradle
 
     - name: Patched pub packages + Flutter SDK patches (before pub get)
+      if: ${{ success() }}
       run: |
         chmod +x ci/apply-patches.sh
         bash ci/apply-patches.sh
     - name: Flutter pub get
+      if: ${{ success() }}
+      id: pubget
       working-directory: fushi
       run: flutter pub get
     # Not a blank pub cache: flutter-action (cache: true) restores the one an earlier
@@ -338,16 +356,26 @@ jobs:
     # one (either is the bug fushi/tool/patched_pub.dart exists to prevent); stale
     # links fail too. A diagnostic of the host, so it runs here and not in flutter test.
     - name: Patched packages diagnostic (links current, pub cache untouched)
+      if: ${{ !cancelled() && steps.pubget.outcome == 'success' }}
       run: dart fushi/tool/patched_pub.dart check
 
     # fushi/lib/i18n/strings.g.dart is not tracked: generate it (needs the pub get above).
     - name: Generate i18n
+      id: i18n
+      if: ${{ !cancelled() && steps.pubget.outcome == 'success' }}
+      env:
+        FUSHI_CI_EFFECT: none
       uses: ./.github/actions/gen-i18n
     # build/shaderbundles/*.shaderbundle is hook output listed in pubspec assets; analyze runs no hook.
     - name: Generate Flutter GPU shader bundles
+      id: shaders
+      if: ${{ !cancelled() && steps.pubget.outcome == 'success' }}
+      env:
+        FUSHI_CI_EFFECT: none
       uses: ./.github/actions/gen-shader-bundles
 
     - name: Run dart analyze
+      if: ${{ !cancelled() && steps.i18n.outcome == 'success' && steps.shaders.outcome == 'success' }}
       working-directory: fushi
       run: flutter analyze
 
@@ -361,6 +389,7 @@ jobs:
     # ci_gate.sh（本 workflow 只有 pull_request 与手动触发，后者比 origin/develop）。
     # 说明见 packages/fushi_lints/CLAUDE.md。
     - name: fushi_lints gate (plugin-loaded sentinel + allowance ratchet)
+      if: ${{ !cancelled() && steps.i18n.outcome == 'success' && steps.shaders.outcome == 'success' }}
       shell: bash
       env:
         BASE_SHA: ${{ github.event.pull_request.base.sha }}
@@ -371,6 +400,8 @@ jobs:
     # 主机测试库（登记表 host_test_lib）由 host-test-libs job 编好，这里只下载；action 读登记表把
     # <CRATE>_LIB（带 ID 审计的那份库另有 <CRATE>_ID_AUDIT=1）导出给后面的步骤，缺任何一个库就在这里失败。
     - name: Fetch the host test libraries (native/crates.json)
+      id: hostlibs
+      if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
       uses: ./.github/actions/host-test-libs
       with:
         from-artifact: host-test-libs-linux-x64
@@ -382,17 +413,23 @@ jobs:
     # 同一个缓存条目（key 是五个钉死的 SHA-256，与 fetch_model.sh 一致），不另占配额；未命中时
     # fetch_model.sh 按钉死 URL 下载并校验（~13 MB）。
     - name: Restore RWKV weights cache
-      if: needs.plan.outputs.packages == 'true'
+      id: rwkv_cache
+      if: ${{ !cancelled() && needs.plan.outputs.packages == 'true' }}
+      env:
+        FUSHI_CI_EFFECT: none
       uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
       with:
         path: native/fushi_rwkv/model
         key: fushi-rwkv-model-749ad1ad18d5b6ef8c4185802fa0c1e4a14e67cd7874f3efeaae355fffb1b9ec-87bce8dbb48a11dd599646547d241b39b6c881a8f7702aacd6284f6a9d1ecc54-d54978f43e1f89c75ef0f72dd438789d378ffddd96667eef0908c86a7813830e-24b39f61129bd9eb45156f45a32e749e1a0cf8d75e9271c2ed7038f9d6265771-19711eb2c0c4a4de84f36d66c3a829e748548be4e7b35dc8604e3ea795b7af3b
     - name: Fetch RWKV weights (pinned URL, SHA-256 checked)
-      if: needs.plan.outputs.packages == 'true'
+      id: rwkv
+      if: ${{ !cancelled() && needs.plan.outputs.packages == 'true' && steps.checkout.outcome == 'success' && steps.rwkv_cache.outcome == 'success' }}
+      env:
+        FUSHI_CI_EFFECT: none
       run: bash native/fushi_rwkv/fetch_model.sh
 
     - name: Run package tests
-      if: needs.plan.outputs.packages == 'true'
+      if: ${{ !cancelled() && needs.plan.outputs.packages == 'true' && steps.pubget.outcome == 'success' && steps.hostlibs.outcome == 'success' && steps.rwkv.outcome == 'success' }}
       run: |
         # 扫描面按磁盘枚举，不写死包清单：这里是 packages/*/test 的**唯一** runner，
         # 上一版把五个包名写成字面量，于是任何新加的自有包连同它的测试在 CI 里
@@ -428,7 +465,7 @@ jobs:
     # 改动就把其余挂载点各分析一遍。挂载点清单由门从各包 analysis_options.yaml 的
     # plugins 段读出来（规则作用域内的包没挂插件，门自己会红），这里不另抄一份。
     - name: Analyze packages that mount fushi_lints
-      if: needs.plan.outputs.packages == 'true'
+      if: ${{ !cancelled() && needs.plan.outputs.packages == 'true' && steps.pubget.outcome == 'success' }}
       shell: bash
       run: |
         set -euo pipefail
@@ -453,6 +490,7 @@ jobs:
     # Node; jsdom is pinned exactly in test/js/package.json so `npm install` is
     # reproducible (package-lock is gitignored).
     - name: Run JS behavior tests (jsdom)
+      if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
       working-directory: test/js
       run: |
         npm install
@@ -484,9 +522,10 @@ jobs:
     # If the diff cannot be computed, the verify runs (fail safe).
     - name: Decide whether the Android release verify build is needed
       id: r8
-      if: github.event_name == 'pull_request'
+      if: ${{ !cancelled() && github.event_name == 'pull_request' && steps.checkout.outcome == 'success' }}
       shell: bash
       env:
+        FUSHI_CI_EFFECT: none
         BASE_SHA: ${{ github.event.pull_request.base.sha }}
       run: |
         set -euo pipefail
@@ -512,7 +551,7 @@ jobs:
     # merge<Variant>JniLibFolders 上，这一步不经过它，所以不需要先备 Android 库。
     # -Ptarget-platform=android-arm64 与下面的 arm64 验证构建同一口径。守卫：fushi/test/build/android_jvm_unit_tests_ci_guard_test.dart。
     - name: Android JVM unit tests (:app:testDebugUnitTest)
-      if: github.event_name != 'pull_request' || steps.r8.outputs.needed == 'true'
+      if: ${{ !cancelled() && steps.pubget.outcome == 'success' && (github.event_name != 'pull_request' || steps.r8.outputs.needed == 'true') }}
       working-directory: fushi
       run: |
         set -euo pipefail
@@ -525,13 +564,15 @@ jobs:
     # 本验证构建只出 arm64，备这一个 ABI。清单由 action 读登记表（这里不列库名）；工具链钉版与
     # host-test-libs 同源（native-store-names/names.sh）。
     - name: Build the required Android libraries (arm64-v8a)
-      if: github.event_name == 'pull_request' && steps.r8.outputs.needed == 'true'
+      id: android_libs
+      if: ${{ !cancelled() && github.event_name == 'pull_request' && steps.r8.outputs.needed == 'true' && steps.checkout.outcome == 'success' }}
       uses: ./.github/actions/android-native-libs
       with:
         abis: arm64-v8a
 
     - name: Generate throwaway keystore (no signing secret present)
-      if: github.event_name == 'pull_request' && steps.r8.outputs.needed == 'true' && env.HAS_KEYSTORE != 'true'
+      id: throwaway_keystore
+      if: ${{ !cancelled() && github.event_name == 'pull_request' && steps.r8.outputs.needed == 'true' && env.HAS_KEYSTORE != 'true' }}
       working-directory: fushi/android
       run: |
         keytool -genkeypair -v -keystore fushi-release.jks \
@@ -545,10 +586,11 @@ jobs:
         storeFile=fushi-release.jks
         EOF
       env:
+        FUSHI_CI_EFFECT: none
         HAS_KEYSTORE: ${{ secrets.KEYSTORE_BASE64 != '' }}
 
     - name: Verify release build (minify/R8/proguard/native)
-      if: github.event_name == 'pull_request' && steps.r8.outputs.needed == 'true' && env.HAS_KEYSTORE != 'true'
+      if: ${{ !cancelled() && github.event_name == 'pull_request' && steps.r8.outputs.needed == 'true' && env.HAS_KEYSTORE != 'true' && steps.i18n.outcome == 'success' && steps.android_libs.outcome == 'success' && steps.throwaway_keystore.outcome == 'success' }}
       working-directory: fushi
       run: >-
         flutter build apk --release --target-platform android-arm64
@@ -557,14 +599,17 @@ jobs:
         HAS_KEYSTORE: ${{ secrets.KEYSTORE_BASE64 != '' }}
 
     - name: Decode keystore
-      if: github.event_name == 'pull_request' && steps.r8.outputs.needed == 'true' && env.HAS_KEYSTORE == 'true'
+      id: decode_keystore
+      if: ${{ !cancelled() && github.event_name == 'pull_request' && steps.r8.outputs.needed == 'true' && env.HAS_KEYSTORE == 'true' }}
       run: |
         echo "${{ secrets.KEYSTORE_BASE64 }}" | base64 -d > fushi/android/fushi-release.jks
       env:
+        FUSHI_CI_EFFECT: none
         HAS_KEYSTORE: ${{ secrets.KEYSTORE_BASE64 != '' }}
 
     - name: Create key.properties
-      if: github.event_name == 'pull_request' && steps.r8.outputs.needed == 'true' && env.HAS_KEYSTORE == 'true'
+      id: key_properties
+      if: ${{ !cancelled() && github.event_name == 'pull_request' && steps.r8.outputs.needed == 'true' && env.HAS_KEYSTORE == 'true' && steps.decode_keystore.outcome == 'success' }}
       working-directory: fushi/android
       run: |
         cat > key.properties <<EOF
@@ -574,13 +619,14 @@ jobs:
         storeFile=fushi-release.jks
         EOF
       env:
+        FUSHI_CI_EFFECT: none
         HAS_KEYSTORE: ${{ secrets.KEYSTORE_BASE64 != '' }}
 
     # TODO-950: arm64-only + PR-only (see the keystore-gen comment above). This
     # is the keystore-present twin of "Verify release build"; on push it would
     # otherwise duplicate release.yml's published arm64 APK.
     - name: Verify release build (signed, minify/R8/proguard/native)
-      if: github.event_name == 'pull_request' && steps.r8.outputs.needed == 'true' && env.HAS_KEYSTORE == 'true'
+      if: ${{ !cancelled() && github.event_name == 'pull_request' && steps.r8.outputs.needed == 'true' && env.HAS_KEYSTORE == 'true' && steps.i18n.outcome == 'success' && steps.android_libs.outcome == 'success' && steps.key_properties.outcome == 'success' }}
       working-directory: fushi
       run: >-
         flutter build apk --release --target-platform android-arm64
@@ -589,6 +635,7 @@ jobs:
         HAS_KEYSTORE: ${{ secrets.KEYSTORE_BASE64 != '' }}
 
     - name: Check dependency health
+      if: ${{ !cancelled() && steps.pubget.outcome == 'success' }}
       working-directory: fushi
       run: |
         flutter pub outdated || true
@@ -622,24 +669,29 @@ jobs:
     name: unit-tests (${{ matrix.shard }}/4)
     steps:
     - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      id: checkout
     # Prebuilt third-party binaries are not in git (tool/vendored_binaries.json).
     - name: Fetch vendored binaries
+      if: ${{ success() }}
       uses: ./.github/actions/fetch-vendored-binaries
       with:
         groups: all
 
     # 钉 commit（v2 = v2.23.0）：第三方 action 按 tag 引用时，tag 可被改指任意提交。
     - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
+      if: ${{ success() }}
       with:
         flutter-version: '3.50.0'
         cache: true
     # pdfium_dart's build hook downloads PDFium from GitHub on every fresh
     # runner; restore it so a release-asset hiccup cannot fail the build.
     - uses: ./.github/actions/pdfium-hook-cache
+      if: ${{ success() }}
       with:
         purpose: test
 
     - name: Provide baked-in secret stubs
+      if: ${{ success() }}
       uses: ./.github/actions/provide-baked-secrets
       with:
         google-oauth-client-secret: ${{ secrets.GOOGLE_OAUTH_CLIENT_SECRET }}
@@ -650,15 +702,19 @@ jobs:
         acoustid-api-key: ${{ secrets.ACOUSTID_API_KEY }}
 
     - name: Patched pub packages + Flutter SDK patches (before pub get)
+      if: ${{ success() }}
       run: |
         chmod +x ci/apply-patches.sh
         bash ci/apply-patches.sh
     - name: Flutter pub get
+      if: ${{ success() }}
       working-directory: fushi
       run: flutter pub get --enforce-lockfile
 
     # fushi/lib/i18n/strings.g.dart is not tracked: generate it (needs the pub get above).
     - name: Generate i18n
+      if: ${{ success() }}
+      id: i18n
       uses: ./.github/actions/gen-i18n
 
     # Golden image tests are gated to the reference platform (the dev host where
@@ -668,12 +724,15 @@ jobs:
     # 主机测试库（登记表 host_test_lib）由 host-test-libs job 编好，这里只下载；action 读登记表把
     # <CRATE>_LIB（带 ID 审计的那份库另有 <CRATE>_ID_AUDIT=1）导出给后面的步骤，缺任何一个库就在这里失败。
     - name: Fetch the host test libraries (native/crates.json)
+      if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
+      id: hostlibs
       uses: ./.github/actions/host-test-libs
       with:
         from-artifact: host-test-libs-linux-x64
     # flutter_tester 原生崩溃（SIGSEGV 等）时留 core dump，失败时由下面的 backtrace 步骤打
     # 全线程原生栈，看是哪个原生库。
     - name: Enable core dumps
+      if: ${{ success() }}
       run: sudo sysctl -w kernel.core_pattern=/tmp/core.%e.%p
     # --experimental-faster-testing：本片所有 suite 编成一个 dill、在同一个 flutter_tester
     # 里各起一个轻量 engine，省掉逐文件串行编译（每文件 1.4–2.3 s），单片 32–46 min → 14–17 min。
@@ -685,6 +744,7 @@ jobs:
     # * --max-suites-per-run=400：一片拆成 3 个 flutter test 进程，泄漏的定时器 / 句柄不至于
     #   在一个进程里累积到拖垮后半程。
     - name: Run unit tests (main app, file shard ${{ matrix.shard }}/4)
+      if: ${{ !cancelled() && steps.i18n.outcome == 'success' && steps.hostlibs.outcome == 'success' }}
       working-directory: fushi
       run: |
         ulimit -c unlimited
@@ -696,7 +756,7 @@ jobs:
     # 决定（只在相关改动时跑，见 plan 的「Decide whether the Flutter GPU tests run」）；全量时在第 0 片
     # 跑一次，快门时在 affected-tests 跑，两边互斥。
     - name: Flutter GPU tests
-      if: matrix.shard == 0 && needs.plan.outputs.gpu == 'true'
+      if: ${{ !cancelled() && matrix.shard == 0 && needs.plan.outputs.gpu == 'true' && steps.i18n.outcome == 'success' && steps.hostlibs.outcome == 'success' }}
       working-directory: fushi
       env:
         FUSHI_REQUIRE_FLUTTER_GPU: '1'
@@ -729,6 +789,8 @@ jobs:
     # tool/test_flow/suite_timings.json（--file-shard 按它均衡各片）。失败时也传，排障用。
     - name: Upload test event log
       if: always()
+      env:
+        FUSHI_CI_EFFECT: none
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
       with:
         name: unit-test-events-${{ matrix.shard }}
@@ -802,20 +864,25 @@ jobs:
       pull-requests: read
     steps:
     - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      id: checkout
     - name: Fetch vendored binaries
+      if: ${{ success() }}
       uses: ./.github/actions/fetch-vendored-binaries
       with:
         groups: all
 
     - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
+      if: ${{ success() }}
       with:
         flutter-version: '3.50.0'
         cache: true
     - uses: ./.github/actions/pdfium-hook-cache
+      if: ${{ success() }}
       with:
         purpose: test
 
     - name: Provide baked-in secret stubs
+      if: ${{ success() }}
       uses: ./.github/actions/provide-baked-secrets
       with:
         google-oauth-client-secret: ${{ secrets.GOOGLE_OAUTH_CLIENT_SECRET }}
@@ -826,19 +893,25 @@ jobs:
         acoustid-api-key: ${{ secrets.ACOUSTID_API_KEY }}
 
     - name: Patched pub packages + Flutter SDK patches (before pub get)
+      if: ${{ success() }}
       run: |
         chmod +x ci/apply-patches.sh
         bash ci/apply-patches.sh
     - name: Flutter pub get
+      if: ${{ success() }}
       working-directory: fushi
       run: flutter pub get --enforce-lockfile
 
     - name: Generate i18n
+      if: ${{ success() }}
+      id: i18n
       uses: ./.github/actions/gen-i18n
 
     # 主机测试库（登记表 host_test_lib）由 host-test-libs job 编好，这里只下载；action 读登记表把
     # <CRATE>_LIB（带 ID 审计的那份库另有 <CRATE>_ID_AUDIT=1）导出给后面的步骤，缺任何一个库就在这里失败。
     - name: Fetch the host test libraries (native/crates.json)
+      if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
+      id: hostlibs
       uses: ./.github/actions/host-test-libs
       with:
         from-artifact: host-test-libs-linux-x64
@@ -848,12 +921,15 @@ jobs:
     # 上面 fushi/ 下的 pub get 解析不到它，不先解析就 `Couldn't resolve the package
     # 'fushi_lints'`，一条受影响测试都不跑。
     - name: Resolve the standalone packages
+      if: ${{ success() }}
+      id: standalone
       shell: bash
       run: bash tool/pub_get_standalone.sh --enforce-lockfile
 
     # 改动清单取 PR 自己的 diff（与 plan 同一个接口），不取 merge commit 对 base 的 diff：
     # 后者在 base 前进后会把别人的合并算成「我的改动」。
     - name: Run affected tests (guards + direct importers of the changed files)
+      if: ${{ !cancelled() && steps.i18n.outcome == 'success' && steps.hostlibs.outcome == 'success' && steps.standalone.outcome == 'success' }}
       working-directory: fushi
       env:
         GH_TOKEN: ${{ github.token }}
@@ -866,7 +942,7 @@ jobs:
     # 快门时的 Flutter GPU 测试：开关、软件 Vulkan 与「只在相关改动时跑」的理由见 unit-tests 的
     # 「Flutter GPU tests」一步与 plan 的 gpu 判定。
     - name: Flutter GPU tests (when GPU rendering changed)
-      if: needs.plan.outputs.gpu == 'true'
+      if: ${{ !cancelled() && needs.plan.outputs.gpu == 'true' && steps.i18n.outcome == 'success' && steps.hostlibs.outcome == 'success' }}
       working-directory: fushi
       env:
         FUSHI_REQUIRE_FLUTTER_GPU: '1'
@@ -878,6 +954,8 @@ jobs:
 
     - name: Upload test event logs
       if: failure()
+      env:
+        FUSHI_CI_EFFECT: none
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
       with:
         name: affected-test-events

@@ -8,6 +8,7 @@ import 'package:fushi_audio/fushi_audio.dart';
 import 'package:just_audio_platform_interface/just_audio_platform_interface.dart';
 
 import '../../helpers/source_guard.dart';
+import '../../helpers/best_known_position.dart';
 
 /// BUG-032：歌词模式播放中进程被杀，音频进度归零。
 ///
@@ -83,7 +84,7 @@ void main() {
       initialPositionMs: 65000,
     );
 
-    expect(c.position.inMilliseconds, 65000);
+    expect(bestKnownMs(c.currentFilePosition)!, 65000);
   });
 
   test(
@@ -363,9 +364,9 @@ void main() {
         reason: '释放后不得再用归零位置覆盖刚写穿的值',
       );
       // 位置必须在 stop 之前**同步**采样（BUG-1240 的真不变式），此后不再采样。
-      // BUG-2330 起采的是 globalPosition（全书毫秒 = 前序文件时长和 + `_player.position`，
+      // BUG-2330 起采的是 globalPosition（全书毫秒 = 前序文件时长和 + 最佳已知位置，
       // 同步 getter），多文件书才不会把文件内毫秒当全书位置存。
-      final int sampleAt = body.indexOf('globalPosition.inMilliseconds');
+      final int sampleAt = body.indexOf('globalPosition.sinkMs');
       expect(sampleAt, greaterThanOrEqualTo(0), reason: '必须显式采样 stop 前的位置');
       expect(
         sampleAt,

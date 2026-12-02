@@ -8,6 +8,7 @@ import 'package:analyzer/error/error.dart';
 import '../code_visitor.dart';
 import '../flow/value_flow.dart';
 import '../ledger/seek_landing_guess.dart';
+import '../ledger/seek_target_unwrap.dart';
 import '../ratchet.dart';
 
 /// 「seek 落地了没有」只听播放后端的事件（架构重构 H4，`SeekTracker`）。
@@ -15,6 +16,12 @@ import '../ratchet.dart';
 /// **不变式**：作用域里，「这次 seek 到没到」不能从**跨帧记下的状态**推出来——不能有
 /// 跨帧存活的数按常量步进去计寿命，也不能拿「位置 / 时间与记下的目标的差」或「记下的
 /// 目标 ± 余量」去和别的量比。
+///
+/// 墙钟时刻（`*SinceEpoch` 毫秒、服务器的 `lastUpdate`）一律按 `DateTime` 比
+/// （`a.isBefore(b.subtract(kSkew))`），不写成 int 毫秒相减再和余量比：int 时间戳与
+/// 播放位置同为 `int`，「记下的时刻 ± 时钟偏差」在结构上就是「记下的目标 ± 余量」，
+/// 规则分不开（[SeekLandingGuess.toleranceWindow] 会报）；`DateTime` 的比较不是
+/// 关系运算，类型本身就说明了它是时刻。
 ///
 /// 原先五套落地猜测（BUG-179 / 378 / 796 / 1288 / 2731 / 3313 / 3488 / 3561 /
 /// 4906 / 5630）都是同一个形状：记下目标，再按**拍数倒计时 / 时间寿命 / 位置离目标
@@ -48,8 +55,13 @@ import '../ratchet.dart';
 /// - [SeekLandingGuess.timedLifetime]：定时改写——以常量时长构造的 `Timer` /
 ///   `Future.delayed` 在回调里、或 `await Future.delayed(常量)` 之后在同一块里改写
 ///   跨帧存活的数（int / double / `Duration` / `DateTime`）；
-/// - [SeekLandingGuess.trackerTargetArithmetic]：拿 `SeekRequest.targetMs` 做算术 /
-///   比较（目标只用来发 seek 与显示，落没落地问 tracker）；
+/// - [SeekLandingGuess.trackerTargetArithmetic]：拿在途 seek 的目标或最佳已知位置做
+///   `==` / `!=`。它们是 fushi_core 的 `SeekTargetMs`（`SeekRequest.targetMs`、有声书
+///   `AudioSeekInFlight.target`）/ `BestKnownPositionMs`，不是 `int`：算术、关系比较、
+///   `compareTo`、包进 `Duration` 在编译期就写不出来，这里不追任何写法；`==` 来自
+///   `Object`、类型挡不住，单独认（按操作数的静态类型）。取 `int` 只经
+///   `BestKnownPositionMs.sinkMs`，每一处读由同库的 [SeekTargetUnwrapRule]
+///   （`fushi_seek_target_unwrap`，作用域是挂了插件的全部包）登记；
 /// - [SeekLandingGuess.eventFabrication]：构造 `SeekBackendEvent`——只有后端能宣布
 ///   收场；
 /// - [SeekLandingGuess.eventSourceImpl]：实现 `SeekEventSource` 的类。
@@ -125,11 +137,15 @@ class SeekLandingGuessRule extends RatchetedRule {
 
 bool _isInt(Expression e) => e.staticType?.isDartCoreInt ?? false;
 
-/// 编译期常量的数值部分（int 字面量、const 变量 / 字段、`const Duration(...)`、取负）。
+/// 编译期常量的数值部分（int 字面量、const 变量 / 字段、`const Duration(...)`、取负，
+/// 以及常量 `Duration` 的读数 `kSettle.inMilliseconds`——同一个值写成字面量还是写成
+/// 常量时长的读数，判定一样，BUG-5794）。
 /// [nonTrivial] 时排除字面量 0 / 1 与 `Duration.zero`（`length - 1`、`> 0`、
 /// `relative < 0 ? 0 : …` 这类下标 / 计数 / 夹取的符号判断）。
 bool _isConstant(Expression e, {bool nonTrivial = false}) {
   final Expression x = unwrapValue(e);
+  final Expression? reading = _durationReadingReceiver(x);
+  if (reading != null) return _isConstant(reading, nonTrivial: nonTrivial);
   if (x is IntegerLiteral) {
     final int v = x.value ?? 0;
     return !nonTrivial || (v != 0 && v != 1);
@@ -153,6 +169,24 @@ bool _isConstant(Expression e, {bool nonTrivial = false}) {
   if (variable == null || !variable.isConst) return false;
   // `Duration.zero` 与字面量 0 同属「符号判断」。
   return !nonTrivial || !_isDurationZero(variable);
+}
+
+/// [x] 是 `Duration` 的整数读数（`inMilliseconds` / `inSeconds` …）时返回接收者。
+Expression? _durationReadingReceiver(Expression x) {
+  final (Expression? receiver, Element? property) = switch (x) {
+    PropertyAccess() => (x.realTarget, x.propertyName.element),
+    PrefixedIdentifier() => (x.prefix, x.identifier.element),
+    _ => (null, null),
+  };
+  if (receiver == null || property is! PropertyAccessorElement) return null;
+  final Element? owner = property.enclosingElement;
+  final String name = property.name ?? '';
+  return owner is InterfaceElement &&
+          owner.name == 'Duration' &&
+          owner.library.isDartCore &&
+          name.startsWith('in')
+      ? receiver
+      : null;
 }
 
 bool _isDurationZero(VariableElement variable) {
@@ -422,7 +456,13 @@ class _Collector extends CodeVisitor {
   void visitAssignmentExpression(AssignmentExpression node) {
     final TokenType op = node.operator.type;
     if (op == TokenType.MINUS_EQ || op == TokenType.PLUS_EQ) {
-      _step(node, op, node.writeElement, node.writeType);
+      _step(
+        node,
+        op,
+        node.writeElement,
+        node.writeType,
+        step: node.rightHandSide,
+      );
     } else if (op == TokenType.EQ) {
       // `x = x - k` / `x = x + k`，含经局部变量 / 条件 / max / min / clamp 流过来的
       // （`x = x > 0 ? x - 1 : 0`）：右边的某个值来源是以被写变量本身为一侧的加减。
@@ -431,19 +471,27 @@ class _Collector extends CodeVisitor {
       );
       if (written != null) {
         for (final Expression rhs in _sources.of(node.rightHandSide)) {
-          if (rhs is BinaryExpression &&
-              (rhs.operator.type == TokenType.MINUS ||
-                  rhs.operator.type == TokenType.PLUS) &&
-              (identical(readStored(rhs.leftOperand), written) ||
-                  (rhs.operator.type == TokenType.PLUS &&
-                      identical(readStored(rhs.rightOperand), written)))) {
+          if (rhs is! BinaryExpression ||
+              (rhs.operator.type != TokenType.MINUS &&
+                  rhs.operator.type != TokenType.PLUS)) {
+            continue;
+          }
+          final Expression? step =
+              identical(readStored(rhs.leftOperand), written)
+              ? rhs.rightOperand
+              : rhs.operator.type == TokenType.PLUS &&
+                    identical(readStored(rhs.rightOperand), written)
+              ? rhs.leftOperand
+              : null;
+          if (step != null) {
             _step(
               node,
               rhs.operator.type == TokenType.MINUS
-                  ? TokenType.MINUS_MINUS
-                  : TokenType.PLUS_PLUS,
+                  ? TokenType.MINUS_EQ
+                  : TokenType.PLUS_EQ,
               node.writeElement,
               node.writeType,
+              step: step,
             );
             break;
           }
@@ -453,7 +501,14 @@ class _Collector extends CodeVisitor {
     super.visitAssignmentExpression(node);
   }
 
-  void _step(AstNode node, TokenType op, Element? target, DartType? type) {
+  /// [step] 是 `+=` / `-=` / `x = x ± step` 的步长；`++` / `--` 为 null（步长 1）。
+  void _step(
+    AstNode node,
+    TokenType op,
+    Element? target,
+    DartType? type, {
+    Expression? step,
+  }) {
     if (type == null || !type.isDartCoreInt) return;
     final PropertyInducingElement? variable = storedVariable(target);
     if (variable == null) return;
@@ -465,31 +520,51 @@ class _Collector extends CodeVisitor {
           'a stored int counting down across ticks is a lifetime guess.',
         ),
       );
-    } else if (op == TokenType.PLUS_PLUS || op == TokenType.PLUS_EQ) {
+    } else if ((op == TokenType.PLUS_PLUS || op == TokenType.PLUS_EQ) &&
+        (step == null || !_isMeasuredDelta(step))) {
       (_increments[variable] ??= <AstNode>[]).add(node);
     }
+  }
+
+  /// 往上数的步长是「两个非时钟的实测量相减」（`_playedMs += pos - last`：累计后端
+  /// 回报的实测位置差，到定值才下结论）：这是实测进度、不是按拍数猜寿命，不算
+  /// （BUG-5794 拍板只排除这一种）。判据是黑名单：步长的**每个**值来源都是两侧都
+  /// 不读时钟、都不是常量的减法才排除；其余一律算拍数——常量（`+= 1`、`+= _kStep`）、
+  /// 非常量的局部变量 / 字段 / 参数（`+= k`、`+= _step`、`+= frames`）、经过的时间
+  /// （`+= now - last`、`+= sw.elapsedMilliseconds`）。
+  bool _isMeasuredDelta(Expression step) {
+    final List<Expression> sources = _sources.of(step);
+    return sources.isNotEmpty &&
+        sources.every(
+          (Expression s) =>
+              s is BinaryExpression &&
+              s.operator.type == TokenType.MINUS &&
+              !_isConstant(s.leftOperand) &&
+              !_isConstant(s.rightOperand) &&
+              !_sources.readsClock(s.leftOperand) &&
+              !_sources.readsClock(s.rightOperand) &&
+              !_isElapsed(s),
+        );
   }
 
   @override
   void visitBinaryExpression(BinaryExpression node) {
     final TokenType op = node.operator.type;
     if (_isRelational(op)) _relational(node);
-    if (op == TokenType.MINUS || op == TokenType.PLUS || _isRelational(op)) {
-      for (final Expression side in <Expression>[
-        node.leftOperand,
-        node.rightOperand,
-      ]) {
-        if (_isTrackerTarget(side)) {
-          sites.add(
-            RuleSite(
-              side,
-              SeekLandingGuess.trackerTargetArithmetic,
-              'a seek target is for issuing the seek, not for judging whether '
-              'it landed.',
-            ),
-          );
-        }
-      }
+    // 判空（`p == null`）不是比较位置。
+    if ((op == TokenType.EQ_EQ || op == TokenType.BANG_EQ) &&
+        unwrapValue(node.leftOperand) is! NullLiteral &&
+        unwrapValue(node.rightOperand) is! NullLiteral &&
+        (_isIdentityPosition(node.leftOperand.staticType) ||
+            _isIdentityPosition(node.rightOperand.staticType))) {
+      sites.add(
+        RuleSite(
+          node,
+          SeekLandingGuess.trackerTargetArithmetic,
+          'a seek target / best known position compares by identity; it is '
+          'not for judging whether a seek landed.',
+        ),
+      );
     }
     super.visitBinaryExpression(node);
   }
@@ -650,22 +725,6 @@ class _Collector extends CodeVisitor {
       return true;
     }
     return false;
-  }
-
-  static bool _isTrackerTarget(Expression e) {
-    final Expression x = unwrapValue(e);
-    final Element? element = switch (x) {
-      PrefixedIdentifier() => x.identifier.element,
-      PropertyAccess() => x.propertyName.element,
-      _ => null,
-    };
-    if (element is! PropertyAccessorElement || element.name != 'targetMs') {
-      return false;
-    }
-    return SeekLandingGuessRule.isTrackerType(
-      element.enclosingElement,
-      'SeekRequest',
-    );
   }
 
   void _deadline(AstNode node) {
@@ -917,5 +976,125 @@ class _StoredNumberWrites extends CodeVisitor {
   void visitPrefixExpression(PrefixExpression node) {
     _write(node.writeElement);
     super.visitPrefixExpression(node);
+  }
+}
+
+/// fushi_core 里在途 seek 目标的值类型所在的库。
+const String _seekTargetLibrary =
+    'package:fushi_core/src/utils/seek_target.dart';
+
+bool _isSeekTargetClass(Element? element) =>
+    _isSeekTargetLibraryClass(element, 'SeekTargetMs');
+
+bool _isSeekTargetLibraryClass(Element? element, String name) =>
+    element is InterfaceElement &&
+    element.name == name &&
+    element.library.uri.toString() == _seekTargetLibrary;
+
+/// [type] 是按对象身份比相等的位置类型：`SeekTargetMs` 或 `BestKnownPositionMs`
+/// （可空也算）。拿它们比相等没有意义，[SeekLandingGuess.trackerTargetArithmetic] 报。
+bool _isIdentityPosition(DartType? type) =>
+    type is InterfaceType &&
+    (_isSeekTargetClass(type.element) ||
+        _isSeekTargetLibraryClass(type.element, 'BestKnownPositionMs'));
+
+/// seek 期间的位置取裸 `int` 只经登记（架构重构 H4，拍板台 review-pr4733-bestknown (a)）。
+///
+/// **不变式**：在途目标（`SeekTargetMs`）、实时位置（`LivePositionMs`）、最佳已知位置
+/// （`BestKnownPositionMs`）是 fushi_core 的三个类型，彼此之间、和 `int` 之间都没有
+/// 算术与比较——「位置 vs 目标 ± 容差」由类型在编译期挡住（`seek_target_type_test.dart`
+/// 用真实的 `seek_target.dart` 与 `seek_tracker.dart` 断言那些写法编不过），规则不追
+/// 任何写法、不做值流。类型表达不了的只剩「谁能把它变回 `int`」：Dart 没有按调用方
+/// 限制 getter 的手段，所以唯一的出口 `BestKnownPositionMs.sinkMs` 的每一处读（属性读、
+/// pattern 解构 `BestKnownPositionMs(:final sinkMs)`）按解析出的 getter 元素**纯语法
+/// 计数**、按文件登记在账上（[SeekTargetUnwrap.bestKnownSink]，棘轮：只减不增）——
+/// 最佳已知位置交给汇点（显示、持久化、wire / 播放器命令、按位置取句）。在途目标与
+/// 实时位置没有取数口。
+///
+/// **边界**：计的是出口，不是比较。一处登记过的出口把值变成 `int` 之后，这个 `int` 在
+/// 同一处再被拿去和实时位置比，规则看不到——所以出口要贴着汇点写（交给取句函数、
+/// 播放条、落库、命令的那一行），不写成转手的公开 `int` getter；新增一个出口账就红，
+/// 由审查判断它是不是汇点。经 `dynamic` 的读（`(t as dynamic).sinkMs`）解析不出元素、
+/// 认不到，与别的规则同一个边界。
+///
+/// 作用域是挂了插件的全部包（看得到这几个类型的包都挂了），声明它们的 fushi_core 库
+/// 自己不算。
+class SeekTargetUnwrapRule extends RatchetedRule {
+  SeekTargetUnwrapRule()
+    : super(SeekTargetUnwrap.ledger, description: 'seek 期间的位置取 int 只经登记');
+
+  static const String ruleName = SeekTargetUnwrap.ruleName;
+
+  static const LintCode code = LintCode(
+    ruleName,
+    'Unwraps a seek-time position to a plain int ({0}): {1}',
+    correctionMessage:
+        'Keep positions typed (SeekTargetMs / LivePositionMs / '
+        'BestKnownPositionMs); whether a seek landed comes from SeekTracker '
+        '(inFlight / settled). If this hands the best known position to a sink '
+        '(display, persistence, wire, cue lookup), register it in '
+        'packages/fushi_lints/lib/src/ledger/seek_target_unwrap.dart.',
+    severity: DiagnosticSeverity.WARNING,
+  );
+
+  static const LintCode stale = LintCode(
+    '${ruleName}_stale_allowance',
+    'fushi_lints allows {1} {0} site(s) in this file but found {2}.',
+    correctionMessage:
+        'Lower or delete the Allowance in '
+        'packages/fushi_lints/lib/src/ledger/seek_target_unwrap.dart.',
+    severity: DiagnosticSeverity.WARNING,
+  );
+
+  @override
+  LintCode get violationCode => code;
+
+  @override
+  LintCode get staleCode => stale;
+
+  @override
+  List<RuleSite> collect(CompilationUnit unit, RuleContext context) {
+    if (unit.declaredFragment?.source.uri.toString() == _seekTargetLibrary) {
+      return const <RuleSite>[];
+    }
+    final _PositionUnwraps reads = _PositionUnwraps();
+    unit.accept(reads);
+    return reads.sites;
+  }
+}
+
+class _PositionUnwraps extends CodeVisitor {
+  final List<RuleSite> sites = <RuleSite>[];
+
+  /// [element] 是唯一的出口 getter `BestKnownPositionMs.sinkMs`。
+  static bool _isSinkExit(Element? element) =>
+      element is PropertyAccessorElement &&
+      element.name == 'sinkMs' &&
+      _isSeekTargetLibraryClass(
+        element.enclosingElement,
+        'BestKnownPositionMs',
+      );
+
+  void _add(AstNode node) => sites.add(
+    RuleSite(
+      node,
+      SeekTargetUnwrap.bestKnownSink,
+      'the best known position (the seek target while one is in flight) is '
+      'unwrapped to a plain int.',
+    ),
+  );
+
+  @override
+  void visitSimpleIdentifier(SimpleIdentifier node) {
+    if (_isSinkExit(node.element)) _add(node);
+    super.visitSimpleIdentifier(node);
+  }
+
+  @override
+  void visitPatternField(PatternField node) {
+    // `BestKnownPositionMs(:final sinkMs)` / `BestKnownPositionMs(sinkMs: final ms)`：
+    // 字段名是记号、不是标识符节点，按解析出的成员认。
+    if (_isSinkExit(node.element)) _add(node);
+    super.visitPatternField(node);
   }
 }

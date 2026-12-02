@@ -32,12 +32,12 @@ void main() {
     final Future<void> skip = c.skipToCue(c.chapterCuesSnapshot[1]);
     await Future<void>.delayed(Duration.zero);
     // seek 之前的位置 800：在 cue0 内、离 cue1.start 只有 200ms。
-    c.positionTickForTesting(800);
+    c.debugUpdateCueForPosition(800);
     player.landNextSeek();
     await skip;
     expect(c.currentCue?.startMs, 1000);
     // 落地后的第一帧真实位置。
-    c.positionTickForTesting(1000);
+    c.debugUpdateCueForPosition(1000);
     expect(c.currentCue?.startMs, 1000);
   });
 
@@ -55,12 +55,12 @@ void main() {
 
     final Future<void> skip = c.skipToCue(c.chapterCuesSnapshot[1]);
     await Future<void>.delayed(Duration.zero);
-    c.positionTickForTesting(2100);
+    c.debugUpdateCueForPosition(2100);
     expect(c.currentCue?.startMs, 2000, reason: 'nothing moves before landing');
     player.landNextSeek();
     await skip;
     expect(c.currentCue?.startMs, 1000);
-    c.positionTickForTesting(1000);
+    c.debugUpdateCueForPosition(1000);
     expect(c.currentCue?.startMs, 1000);
   });
 }
