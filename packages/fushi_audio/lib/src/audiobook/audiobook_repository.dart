@@ -202,15 +202,17 @@ class AudiobookRepository {
       bookKey,
       AudiobooksCompanion(audioPathsJson: Value(jsonEncode(next))),
     );
-    final String posKey = '$_kPositionMsKeyPrefix$bookKey';
-    final int current = await _db.getPrefTyped<int>(posKey, 0);
-    final int moved = audiobookPositionAfterFilesSwapped(
-      current,
-      oldDurations,
-      audiobookFileDurationsFromCues(cues),
-      paths.keys.toSet(),
+    final List<int> newDurations = audiobookFileDurationsFromCues(cues);
+    // 与 [rebaseStoredPositionForCueChange] 同一入口：只换编码、不盖戳。
+    await _state.rebasePosition(
+      bookKey,
+      (int current) => audiobookPositionAfterFilesSwapped(
+        current,
+        oldDurations,
+        newDurations,
+        paths.keys.toSet(),
+      ),
     );
-    if (moved != current) await _db.setPrefTyped(posKey, moved);
   });
 
   /// 换对齐字幕（唯一写 alignment 两列的入口）。
