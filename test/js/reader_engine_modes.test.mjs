@@ -12,7 +12,7 @@ import assert from "node:assert/strict";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { DartLibraryIndex, dartStringExpressions, dartStringLiterals } from "./dart_string_literals.mjs";
+import { DartLibraryIndex, MAX_VARIANTS, WINDOW, dartStringExpressions, dartStringLiterals } from "./dart_string_literals.mjs";
 import {
   DART_FIXTURE,
   ENGINE_DIR,
@@ -391,6 +391,17 @@ function readerBodyViolations(source) {
   return out;
 }
 
+/** 可缺元素的个数：组合数（2 的这么多次方）超出候选预算 MAX_VARIANTS。 */
+const BEYOND_BUDGET = Math.ceil(Math.log2(MAX_VARIANTS)) + 1;
+
+/**
+ * `n` 个各自可缺的集合元素 `if (f0) '<pad>z0', …`（每个都让候选数翻倍）。`pad` 拉长元素：元素比
+ * 覆盖集的窗口（WINDOW）长时，一个窗口最多跨两个元素，超出预算也收得下覆盖集。
+ */
+function optionalTail(n, pad = "") {
+  return Array.from({ length: n }, (_, i) => `if (f${i}) '${pad}z${i}'`).join(", ");
+}
+
 test("Dart string literals are read back as the runtime text that gets injected", () => {
   const cases = [
     // 相邻字面量拼成一段，判据跨在拆分边界上也看得见。
@@ -465,6 +476,17 @@ test("Dart string literals are read back as the runtime text that gets injected"
   ]) {
     assert.ok(red(src), src);
   }
+  // 候选超出预算、覆盖集也放不下（互不相同的短串：每个都是一个独有的窗口）时判红，不截断成前
+  // MAX_VARIANTS 个候选（BUG-5783）。
+  const arms = Array.from({ length: MAX_VARIANTS + 1 }, (_, i) => `${i} => 'v${i}'`).join(", ");
+  const overflow = dartStringExpressions(`final k = 'a\${switch (c) { ${arms} }}';`);
+  assert.deepEqual(overflow.unfoldable, [`'a\${switch (c) { ${arms} }}'`, `switch (c) { ${arms} }`]);
+  assert.ok(!overflow.literals.some((v) => v.startsWith("av")));
+  // 预算内的同一种写法照常折叠、不判红。
+  assert.ok(!red("final k = 'a${switch (c) { 0 => 'v0', 1 => 'v1' }}';"));
+  // 可缺的短元素一个挨一个、组合数超出预算：一个窗口里就有好几处取舍，覆盖集也放不下——判红。
+  // 元素拉长到窗口以外时同样的组合数收得下覆盖集（见守卫变异表的 absentBeyondBudget）。
+  assert.ok(red(`final k = ["if (n.closest('r", if (c) 'x', "t')) return;", ${optionalTail(BEYOND_BUDGET)}].join();`));
   for (const src of [
     "final k = 'a${m['k']}b';",
     "final k = 'a${t('x')}b';",
@@ -586,6 +608,16 @@ test("the reader-body Dart guard judges the injected text, not a list of DOM spe
     collectionIfAbsent: `final String k = ["if (n.closest('", 'r', if (c) 'x', 't', "')) return;"].join();`,
     nullAwareSpreadEmpty: `final String k = ["if (n.closest('", 'r', ...?extra, 't', "')) return;"].join();`,
     collectionForZero: `final String k = ["if (n.closest('r", for (final x in xs) 'x', "t')) return;"].join();`,
+    // 复审变异（PR #4796 第五轮）：候选数一多，旧实现按迭代顺序截断——被截掉的正是「前面的 if 取
+    // else / 缺席」的组合。截断改成覆盖集（超出预算也不丢窗口），取元素直接按元素取并集。
+    ifElseThenIfsJoin: `final String k = ["if (n.closest('", if (c) 'x' else 'rt', "')) return;", ${optionalTail(5)}].join();`,
+    ifElseThenIfsPick: `const List<String> kL = <String>[if (c) 'x' else 'rt', ${optionalTail(5)}];\nfinal String k = "if (n.closest('\${kL[0]}')) return;";`,
+    // 取元素只看各元素自己的槽位：排列组合多到拼接都收不下覆盖集，取出的元素照样看得见。
+    ifElseThenDenseIfsPick: `const List<String> kL = <String>[if (c) 'x' else 'rt', ${optionalTail(BEYOND_BUDGET)}];\nfinal String k = "if (n.closest('\${kL[0]}')) return;";`,
+    absentThenRuntimeSpreads: `final String k = ["if (n.closest('r", if (c) 'x', "t')) return;", ...?e0, ...?e1, ...?e2, ...?e3, ...?e4].join();`,
+    collectionForThrice: `final String k = ["if (n.closest('r", for (final x in xs) 'x', "t')) return;", for (final a in as) 'a', for (final b in bs) 'b', for (final d in ds) 'd'].join();`,
+    // 组合数超出预算（MAX_VARIANTS）也看得见：覆盖集保留每个跨拼接缝的窗口。
+    absentBeyondBudget: `final String k = ["if (n.closest('r", if (c) 'x', "t')) return;", ${optionalTail(BEYOND_BUDGET, "-".repeat(WINDOW))}].join();`,
   };
   const missed = Object.entries(caught).filter(
     ([, src]) => readerBodyDartScripts([[path, dartStringLiterals(src)]]).every(([, js]) => readerBodyViolations(js).length === 0),

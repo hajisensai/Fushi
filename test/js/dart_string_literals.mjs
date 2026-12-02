@@ -20,7 +20,8 @@
  *   `${Sel.rt}`、`${p.kSel}`、getter `${G.rt}`、函数 `${sel()}`、已知列表的下标 `${kTags[0]}`）追到
  *   定义：同库（本文件 + part）任何深度的 `name = 值`、`get name => 值`、`name(…) => 值` /
  *   `{ return 值; }`；import / export 链上的库（fushi/lib 以及传进来的别的包，`@<包名>/…`）只取顶层，
- *   类成员要写 `Class.name` 才追。一个名字有几个候选值就展开成几段（宁多不漏）。
+ *   类成员要写 `Class.name` 才追。一个名字有几个候选值就展开成几段（宁多不漏）。候选超出预算
+ *   （[MAX_VARIANTS] / [MAX_CHARS]）时不截断：留一组窗口覆盖集（[WINDOW]），覆盖集也放不下就判红。
  * - 判红只有一条判据，上面每种写法共用：**值位置**（值原样进结果的地方——字符串本身、`+` 的操作数、
  *   条件 / `??` 的分支、被 `join` 的元素与分隔符、`write` 的实参、字符串方法的接收者与实参、
  *   getter / 函数的返回值）上的字符串字面量或可追名字折叠不了，就记进 `unfoldable`，守卫在作用域内
@@ -40,8 +41,60 @@ const PUNCT = [
   "..", "?.", "??", "=>", "==", "!=", "<=", ">=", "&&", "||", "~/", "++", "--",
   "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "<<",
 ];
-/** 一个名字最多展开的候选值个数（再多就只取前这么多，免得组合爆炸）。 */
-const MAX_VARIANTS = 32;
+/**
+ * 一个值的候选预算：最多 [MAX_VARIANTS] 个、合计最多 [MAX_CHARS] 个字符（免得组合爆炸、撑爆内存）。
+ * 候选从不按迭代顺序截断——截掉的正是还没看到的组合，判据会静默漏网（BUG-5783）：
+ * - 拼接 / 并集超出预算时改留一组**覆盖集**（[WINDOW]），覆盖集也放不下才溢出；
+ * - 方法实参的组合超出 [MAX_VARIANTS] 直接溢出。
+ * 溢出抛 [CandidateOverflow]，求值入口接住后按「折叠不了」判红。
+ */
+export const MAX_VARIANTS = 4096;
+export const MAX_CHARS = 8 * 1024 * 1024;
+
+/**
+ * 覆盖集的窗口（字符数）。候选超出预算时只保留一组**真实的**候选，满足不变式：任何一个真实候选里
+ * 长度为 [WINDOW] 的子串、以及它的头 [WINDOW] 个字符与末 [WINDOW] 个字符，都出现在某个保留的候选
+ * 里（拼接见 [seamCovering]，并集见 [minimalCover]）。守卫的判据都是这种局部文本（带引号的标签名、
+ * 选择器片段、`closest('rt')`、节点名比对），所以覆盖集对它们与完整展开等价；保留的候选都是真实的
+ * 值，不会多出误报。长于 [WINDOW]、又跨过一处被覆盖的拼接点的匹配不保证看得见（BUG-5783 第 8 类）。
+ * 窗口取 16：fushi/lib 里最密的拼接（诊断行、阅读器 CSS、按键桥脚本）在预算内都收得下覆盖集。
+ */
+export const WINDOW = 16;
+
+/**
+ * 候选超出预算、覆盖集也放不下。只由下面的组合函数抛出；接住它的地方（[evaluator] 的
+ * `exprValues`，顶层的 `emit` / `checkStrings` / `emitBuffers`，名字解析）把那个表达式判红。
+ * 没接住就让测试直接抛错——无论哪条路都不会把截断后的半截候选当成完整的值。
+ */
+export class CandidateOverflow extends Error {
+  constructor() {
+    super(`candidates exceed the budget (${MAX_VARIANTS} values / ${MAX_CHARS} chars)`);
+  }
+}
+
+/** `e` 是 [CandidateOverflow] 时什么都不做（调用方随后判红），否则原样抛出。 */
+function expectOverflow(e) {
+  if (!(e instanceof CandidateOverflow)) throw e;
+}
+
+/** 一组候选在不在预算内：个数不超过 [MAX_VARIANTS]，总字符数不超过 [MAX_CHARS]。 */
+function withinBudget(values) {
+  if ((values.size ?? values.length) > MAX_VARIANTS) return false;
+  let chars = 0;
+  for (const v of values) if ((chars += v.length) > MAX_CHARS) return false;
+  return true;
+}
+
+/** `values` 按 `key` 分组（保持首次出现的顺序）。 */
+function groupBy(values, key) {
+  const groups = new Map();
+  for (const v of values) {
+    const k = key(v);
+    if (!groups.has(k)) groups.set(k, []);
+    groups.get(k).push(v);
+  }
+  return groups;
+}
 /** 运行期值 / 折叠不了的插值的占位符。 */
 export const PLACEHOLDER = "_";
 
@@ -230,44 +283,192 @@ const isStr = (t) => t !== undefined && t.type === "str";
 const isId = (t) => t !== undefined && t.type === "id";
 
 /**
- * 集合候选序列的拼接：左边每个候选序列后面接右边每个候选序列（封顶 [MAX_VARIANTS]）。
- * 一个候选序列是一串槽位，槽位是那个位置上元素的候选值。
+ * 候选值列表的拼接：左边每个候选后面接右边每个候选（去重）。在预算内（[withinBudget]）时是完整的
+ * 笛卡尔积；超出预算、或有一边已经是覆盖集时，结果是 [seamCovering] 给出的覆盖集（[WINDOW] 的
+ * 不变式），覆盖集也超出预算抛 [CandidateOverflow]。已经收成覆盖集的值不再回到完整展开：不然
+ * 下一次拼接又要把整组候选逐窗口算一遍，长模板（几十处插值的注入脚本）会变成平方级。
  */
-function concatSequences(left, right) {
-  const out = [];
-  for (const a of left) {
-    for (const b of right) {
-      out.push([...a, ...b]);
-      if (out.length >= MAX_VARIANTS) return out;
-    }
-  }
-  return out;
-}
-
-/** 候选序列的并集（按槽位内容去重、封顶 [MAX_VARIANTS]）。 */
-function unionSequences(lists) {
-  const out = new Map();
-  for (const list of lists) for (const seq of list) if (out.size < MAX_VARIANTS) out.set(JSON.stringify(seq), seq);
-  return [...out.values()];
-}
-
-/** 候选值列表的笛卡尔拼接（封顶 [MAX_VARIANTS]）。 */
 function concatCandidates(left, right) {
-  const out = [];
-  for (const a of left) {
-    for (const b of right) {
-      out.push(a + b);
-      if (out.length >= MAX_VARIANTS) return out;
+  if (left.length === 0 || right.length === 0) return [];
+  if (!COVERS.has(left) && !COVERS.has(right)) {
+    const exact = new Set();
+    let chars = 0;
+    exact: for (const a of left) {
+      for (const b of right) {
+        const s = a + b;
+        if (exact.has(s)) continue;
+        exact.add(s);
+        chars += s.length;
+        if (exact.size > MAX_VARIANTS || chars > MAX_CHARS) break exact;
+      }
     }
+    if (exact.size <= MAX_VARIANTS && chars <= MAX_CHARS) return [...exact];
   }
+  const out = [...seamCovering(minimalCover(left), minimalCover(right))];
+  COVERS.add(out);
+  return budgeted(out);
+}
+
+/**
+ * 拼接 `A + B` 的覆盖集（[WINDOW] 的不变式）。`a + b` 里不完全落在 `a` 或 `b` 内的窗口只取决于
+ * 拼接缝两侧的几个字符：
+ * - 跨缝的窗口：`a` 的末 `i` 个字符 + `b` 的前 `WINDOW - i` 个字符（`0 < i < WINDOW`）；
+ * - `a` 短于窗口时的头窗：`a` + `b` 的前 `WINDOW - |a|` 个字符；
+ * - `b` 短于窗口时的尾窗：`a` 的末 `WINDOW - |b|` 个字符 + `b`。
+ * 这些「缝」的每种取值至少由一个候选 `a + b` 带出来，每个 `a`、每个 `b` 也至少出现一次（它们自己
+ * 内部的窗口）；其余窗口原样继承，所以结果满足同一个不变式。缝的种数超过预算抛 [CandidateOverflow]。
+ */
+function seamCovering(left, right) {
+  /** `a + b` 带出来的缝（与下面按组枚举的键同一个写法）。 */
+  const seamsOf = (a, b) => {
+    const keys = [];
+    for (let i = 1; i < WINDOW; i++) if (a.length >= i && b.length >= WINDOW - i) keys.push(`${i}\0${a.slice(-i)}\0${b.slice(0, WINDOW - i)}`);
+    if (a.length < WINDOW) keys.push(`^\0${a}\0${b.slice(0, WINDOW - a.length)}`);
+    if (b.length < WINDOW) keys.push(`$\0${a.slice(b.length - WINDOW)}\0${b}`);
+    return keys;
+  };
+  // 要带出来的每种缝：[键, 能带出它的 a 们, 能带出它的 b 们]。
+  const wanted = [];
+  for (let i = 1; i < WINDOW; i++) {
+    const as = groupBy(
+      left.filter((a) => a.length >= i),
+      (a) => a.slice(-i),
+    );
+    const bs = groupBy(
+      right.filter((b) => b.length >= WINDOW - i),
+      (b) => b.slice(0, WINDOW - i),
+    );
+    if (wanted.length + as.size * bs.size > MAX_VARIANTS * WINDOW) throw new CandidateOverflow();
+    for (const [sa, ga] of as) for (const [pb, gb] of bs) wanted.push([`${i}\0${sa}\0${pb}`, ga, gb]);
+  }
+  for (const a of left.filter((x) => x.length < WINDOW)) {
+    const bs = groupBy(right, (b) => b.slice(0, WINDOW - a.length));
+    if (wanted.length + bs.size > MAX_VARIANTS * WINDOW) throw new CandidateOverflow();
+    for (const [pb, gb] of bs) wanted.push([`^\0${a}\0${pb}`, [a], gb]);
+  }
+  for (const b of right.filter((x) => x.length < WINDOW)) {
+    const as = groupBy(left, (a) => a.slice(b.length - WINDOW));
+    if (wanted.length + as.size > MAX_VARIANTS * WINDOW) throw new CandidateOverflow();
+    for (const [sa, ga] of as) wanted.push([`$\0${sa}\0${b}`, ga, [b]]);
+  }
+  const covered = new Set();
+  const usedA = new Set();
+  const usedB = new Set();
+  const out = new Set();
+  const emit = (a, b) => {
+    out.add(a + b);
+    usedA.add(a);
+    usedB.add(b);
+    for (const k of seamsOf(a, b)) covered.add(k);
+  };
+  // 同一组里优先挑还没出过场的成员，顺带把「每个 a / b 至少一次」也满足掉。
+  const pick = (group, used) => group.find((x) => !used.has(x)) ?? group[0];
+  for (const [key, ga, gb] of wanted) if (!covered.has(key)) emit(pick(ga, usedA), pick(gb, usedB));
+  for (const a of left) if (!usedA.has(a)) emit(a, right[0]);
+  for (const b of right) if (!usedB.has(b)) emit(left[0], b);
   return out;
 }
 
-/** 候选值并集（去重、封顶 [MAX_VARIANTS]）。 */
+/** 候选值并集（去重；超出预算时收成覆盖集，覆盖集也超出抛 [CandidateOverflow]）。 */
 function unionCandidates(lists) {
   const out = new Set();
-  for (const list of lists) for (const v of list) if (out.size < MAX_VARIANTS) out.add(v);
-  return [...out];
+  for (const list of lists) for (const v of list) out.add(v);
+  if (!withinBudget(out)) return budgeted(minimalCover([...out]));
+  const values = [...out];
+  // 覆盖集的并集仍是覆盖集（窗口集合取并）。
+  if (lists.length > 0 && lists.every((list) => COVERS.has(list))) COVERS.add(values);
+  return values;
+}
+
+/** 在预算内原样返回，否则抛 [CandidateOverflow]。 */
+function budgeted(values) {
+  if (!withinBudget(values)) throw new CandidateOverflow();
+  return values;
+}
+
+/** 已经是覆盖集的候选数组（[minimalCover] / [seamCovering] 的结果），不必再逐窗口算一遍。 */
+const COVERS = new WeakSet();
+
+/**
+ * 按源顺序贪心保留「带来新窗口」的候选：窗口是长 [WINDOW] 的子串、头窗、尾窗。保留下来的候选的
+ * 窗口集合与输入相同，[WINDOW] 说明的不变式照样成立。已经是覆盖集的数组原样返回。
+ */
+function minimalCover(values) {
+  if (COVERS.has(values)) return values;
+  const ends = new Set();
+  const windows = new Set();
+  const keep = [];
+  for (const s of values) {
+    let fresh = false;
+    for (const end of [`^${s.slice(0, WINDOW)}`, `$${s.slice(-WINDOW)}`]) {
+      if (!ends.has(end)) {
+        ends.add(end);
+        fresh = true;
+      }
+    }
+    for (const w of windowHashes(s)) {
+      if (!windows.has(w)) {
+        windows.add(w);
+        fresh = true;
+      }
+    }
+    if (fresh) keep.push(s);
+  }
+  COVERS.add(keep);
+  return keep;
+}
+
+const HASH_BASE_1 = 0x01000193;
+const HASH_BASE_2 = 0x5bd1e995;
+/** `B^WINDOW mod 2^32`：滚动哈希移出窗口首字符时用。 */
+const powWindow = (base) => {
+  let p = 1;
+  for (let i = 0; i < WINDOW; i++) p = Math.imul(p, base);
+  return p;
+};
+const HASH_DROP_1 = powWindow(HASH_BASE_1);
+const HASH_DROP_2 = powWindow(HASH_BASE_2);
+
+/**
+ * `s` 里每个长 [WINDOW] 的子串的滚动哈希（两个 32 位多项式哈希拼成一个 53 位整数；[covering]
+ * 只拿它判「这个窗口见没见过」，逐个切子串进 Set 太慢——覆盖集的候选是整段注入脚本）。
+ */
+function windowHashes(s) {
+  const out = [];
+  let h1 = 0;
+  let h2 = 0;
+  for (let i = 0; i < s.length; i++) {
+    const c = s.charCodeAt(i);
+    h1 = (Math.imul(h1, HASH_BASE_1) + c) | 0;
+    h2 = (Math.imul(h2, HASH_BASE_2) + c) | 0;
+    if (i >= WINDOW) {
+      const gone = s.charCodeAt(i - WINDOW);
+      h1 = (h1 - Math.imul(gone, HASH_DROP_1)) | 0;
+      h2 = (h2 - Math.imul(gone, HASH_DROP_2)) | 0;
+    }
+    if (i >= WINDOW - 1) out.push((h1 >>> 0) * 0x200000 + ((h2 >>> 0) & 0x1fffff));
+  }
+  return out;
+}
+
+/**
+ * 集合按顺序拼接的中间结果 `{ empty, values }`（见 evaluator 的 `elementValues`）：`empty` 是可以
+ * 一个元素都没有，`values` 是至少一个元素时拼出的候选。这个是「一个元素都没有」。
+ */
+const EMPTY_JOIN = Object.freeze({ empty: true, values: Object.freeze([]) });
+
+/** 先排 `a` 再排 `b` 的拼接结果：两边都有元素时中间夹分隔符，一边可空时另一边单独成立。 */
+function joinConcat(a, b, sep) {
+  const lists = [];
+  if (a.values.length > 0 && b.values.length > 0) lists.push(concatCandidates(concatCandidates(a.values, sep), b.values));
+  if (a.empty) lists.push(b.values);
+  if (b.empty) lists.push(a.values);
+  return { empty: a.empty && b.empty, values: unionCandidates(lists) };
+}
+
+/** 几种可能的拼接结果取并集。 */
+function joinUnion(results) {
+  return { empty: results.some((r) => r.empty), values: unionCandidates(results.map((r) => r.values)) };
 }
 
 /** `tokens[open]` 是 `(` / `[` / `{` 时，与它配对的收尾 token 下标（没有就是末尾）。 */
@@ -475,8 +676,18 @@ function evaluator(resolve) {
    * 一整个表达式的值：`{ values, foldable }`。条件表达式 `?:` 与 `??` 的各分支都是候选值
    * （分支按非严格口径求）。`strictLeaf`（`+` 的括号操作数、名字的定义）时表达式必须整体是
    * 可折叠的拼接链；非严格时只有值位置上折叠不了才算 `foldable: false`，其余是数据。
+   * 候选数溢出（[CandidateOverflow]）的表达式值看不全，按折叠不了算（非严格口径下即判红）。
    */
   function exprValues(tokens, strictLeaf) {
+    try {
+      return exprValuesUnchecked(tokens, strictLeaf);
+    } catch (e) {
+      expectOverflow(e);
+      return { values: [PLACEHOLDER], foldable: false, str: false };
+    }
+  }
+
+  function exprValuesUnchecked(tokens, strictLeaf) {
     if (tokens.length === 0) return { values: [PLACEHOLDER], foldable: !strictLeaf, str: false };
     const q = topLevelTernary(tokens);
     if (q !== null) {
@@ -497,78 +708,100 @@ function evaluator(resolve) {
   }
 
   /**
-   * 集合字面量的元素（非严格口径）：`{ sequences, elements, foldable }`。
-   * - `sequences` 是集合**按顺序**的候选：每个候选是一串槽位，一个槽位是那个位置上一个元素的
-   *   候选值（`values[]`）。展开、集合 `if` / `for` 改变的是元素的个数与位置，所以按序列算，
-   *   不塌成一个「所有元素取并集」的元素——`join` / `writeAll` 拼出来的才是整段注入脚本。
-   * - `elements` 是所有候选序列里出现过的槽位，给「取出一个元素」（`[i]` / `.first` / map 取值）用：
-   *   取出的那个元素可以是其中任何一个，取并集正是它的语义。
+   * 集合字面量（非严格口径）：`{ elements, foldable, joined }`。
+   * - `joined(sep)` 是集合**按顺序**用分隔符 `sep`（候选值）拼起来的结果 `{ empty, values }`：
+   *   `empty` 是元素可以一个都没有，`values` 是至少有一个元素时拼出来的候选。展开、集合 `if` /
+   *   `for` 改变的是元素的个数与位置，所以按顺序逐个部分拼（相当于对每种元素排列各拼一遍再取
+   *   并集，但不枚举排列，组合数只按拼出来的字符串算，见 [concatCandidates]）——`join` /
+   *   `writeAll` 拼出来的才是整段注入脚本，不塌成一个「所有元素取并集」的元素。
+   * - `elements` 是每个元素自己的槽位直接取并集（展开插进来的元素、集合 `if` 两支、集合 `for` 的
+   *   循环体都算），给「取出一个元素」（`[i]` / `.first` / map 取值）用：取出的那个元素可以是其中
+   *   任何一个，取并集正是它的语义。它不经过拼接，取元素不受拼接组合数影响。
    */
   function elementValues(elements) {
-    let foldable = true;
-    let sequences = [[]];
-    for (const el of elements) {
-      const e = elementSequences(el);
-      foldable = foldable && e.foldable;
-      sequences = concatSequences(sequences, e.sequences);
-    }
-    const slots = [];
-    for (const seq of sequences) slots.push(...seq);
-    return { sequences, elements: slots, foldable };
+    const parts = elements.map(elementParts);
+    return collectionPart(
+      parts.flatMap((p) => p.elements),
+      parts.every((p) => p.foldable),
+      (sep) => parts.reduce((acc, p) => joinConcat(acc, p.joined(sep), sep), EMPTY_JOIN),
+    );
   }
 
   /**
-   * 一个集合元素按顺序给出的候选子序列：`{ sequences: values[][][], foldable }`。
-   * - 普通表达式：恰好一个槽位；
-   * - `if (c) a else b`：`a` 的子序列或 `b` 的子序列；没有 `else` 时还可以一个元素都没有；
+   * 一个集合部分：自己的槽位、能否折叠、按分隔符拼出的结果（同一个分隔符只拼一次）。
+   * @param {string[][]} elements
+   * @param {boolean} foldable
+   * @param {(sep: string[]) => { empty: boolean, values: string[] }} join
+   */
+  function collectionPart(elements, foldable, join) {
+    const memo = new Map();
+    return {
+      elements,
+      foldable,
+      joined(sep) {
+        const key = JSON.stringify(sep);
+        if (!memo.has(key)) memo.set(key, join(sep));
+        return memo.get(key);
+      },
+    };
+  }
+
+  /**
+   * 一个集合元素（[collectionPart]）。按顺序拼出的结果：
+   * - 普通表达式：恰好一个元素；
+   * - `if (c) a else b`：`a` 或 `b` 拼出的结果；没有 `else` 时还可以一个元素都没有；
    * - `for (…) e`：`e` 重复的次数是运行期的，取 0、1、2 次（相邻两轮之间拼出来的东西也看得见；
    *   循环变量本身是数据，见 BUG-5783）；
    * - `...xs` / `...?xs`：已知列表（列表字面量、追得到的列表名）按顺序原样插入它的元素，名字有
    *   多个定义时每个定义各是一种候选；运行期集合是「没有元素」或「一个运行期元素」。
    */
-  function elementSequences(el) {
+  function elementParts(el) {
     if (isId(el[0]) && el[0].value === "if" && isPunct(el[1], "(")) {
       const close = matchForward(el, 1);
       const rest = el.slice(close + 1);
       const elseAt = rest.findIndex((t, k) => isId(t) && t.value === "else" && depthAt(rest, k) === 0);
-      const then = elementSequences(elseAt < 0 ? rest : rest.slice(0, elseAt));
-      const otherwise = elseAt < 0 ? { sequences: [[]], foldable: true } : elementSequences(rest.slice(elseAt + 1));
-      return { sequences: unionSequences([then.sequences, otherwise.sequences]), foldable: then.foldable && otherwise.foldable };
+      const then = elementParts(elseAt < 0 ? rest : rest.slice(0, elseAt));
+      const otherwise = elseAt < 0 ? null : elementParts(rest.slice(elseAt + 1));
+      return collectionPart(
+        [...then.elements, ...(otherwise?.elements ?? [])],
+        then.foldable && (otherwise?.foldable ?? true),
+        (sep) => joinUnion([then.joined(sep), otherwise === null ? EMPTY_JOIN : otherwise.joined(sep)]),
+      );
     }
     if (isId(el[0]) && el[0].value === "for" && isPunct(el[1], "(")) {
-      const body = elementSequences(el.slice(matchForward(el, 1) + 1));
-      const twice = concatSequences(body.sequences, body.sequences);
-      return { sequences: unionSequences([[[]], body.sequences, twice]), foldable: body.foldable };
+      const body = elementParts(el.slice(matchForward(el, 1) + 1));
+      return collectionPart(body.elements, body.foldable, (sep) => {
+        const once = body.joined(sep);
+        return joinUnion([EMPTY_JOIN, once, joinConcat(once, once, sep)]);
+      });
     }
     if (isPunct(el[0], "...")) {
       const rest = el.slice(isPunct(el[1], "?") ? 2 : 1);
       const lit = rest.length > 0 ? listLiteralAt(rest, 0) : null;
-      if (lit !== null && lit.end === rest.length) {
-        const els = elementValues(lit.elements);
-        return { sequences: els.sequences, foldable: els.foldable };
-      }
+      if (lit !== null && lit.end === rest.length) return elementValues(lit.elements);
       if (rest.length > 0 && isId(rest[0]) && qualifiedAt(rest, 0).end === rest.length) {
         const defs = lists(qualifiedAt(rest, 0).name);
-        if (defs.length > 0) return { sequences: unionSequences(defs.map((d) => d.sequences)), foldable: defs.every((d) => d.foldable) };
+        if (defs.length > 0) {
+          return collectionPart(
+            defs.flatMap((d) => d.elements),
+            defs.every((d) => d.foldable),
+            (sep) => joinUnion(defs.map((d) => d.joined(sep))),
+          );
+        }
       }
-      return { sequences: [[], [[PLACEHOLDER]]], foldable: true };
+      return collectionPart([[PLACEHOLDER]], true, () => ({ empty: true, values: [PLACEHOLDER] }));
     }
     const e = exprValues(el, false);
-    return { sequences: [[e.values]], foldable: e.foldable };
+    return collectionPart([e.values], e.foldable, () => ({ empty: false, values: e.values }));
   }
 
   /**
-   * 集合的候选序列按分隔符候选值拼起来（`List.join` / `StringBuffer.writeAll`）：每个候选序列
-   * 各拼一遍，结果取并集。
+   * 几个集合（同一个集合的几种定义）按分隔符候选值拼起来（`List.join` / `StringBuffer.writeAll`）：
+   * 每个集合拼出的候选取并集；元素可以一个都没有时含空串。
    */
-  function joinElements(sequences, separators) {
-    return unionCandidates(
-      sequences.map((seq) => {
-        let acc = null;
-        for (const values of seq) acc = acc === null ? values : concatCandidates(concatCandidates(acc, separators), values);
-        return acc ?? [""];
-      }),
-    );
+  function joinElements(collections, separators) {
+    const { empty, values } = joinUnion(collections.map((c) => c.joined(separators)));
+    return unionCandidates([values, empty ? [""] : []]);
   }
 
   /** 调用实参（非严格口径）：`{ args: values[][], foldable, end }`；命名实参丢掉。 */
@@ -608,7 +841,7 @@ function evaluator(resolve) {
           const els = elementValues(list.elements);
           const sep = argValues(tokens, list.end + 2);
           const ok = els.foldable && sep.foldable;
-          return finishOperand(tokens, { values: joinElements(els.sequences, sep.args[0] ?? [""]), foldable: ok, red: !ok, end: sep.end, str: true });
+          return finishOperand(tokens, { values: joinElements([els], sep.args[0] ?? [""]), foldable: ok, red: !ok, end: sep.end, str: true });
         }
         // `['rt', 'rp'].first` / `[…][0]` / `[…].elementAt(0)`：取出的元素在值位置。
         const pick = elementPickEnd(tokens, list.end);
@@ -644,7 +877,7 @@ function evaluator(resolve) {
         if (defs.length > 0) {
           const sep = argValues(tokens, end);
           const ok = defs.every((d) => d.foldable) && sep.foldable;
-          const values = joinElements(unionSequences(defs.map((d) => d.sequences)), sep.args[0] ?? [""]);
+          const values = joinElements(defs, sep.args[0] ?? [""]);
           return finishOperand(tokens, { values, foldable: ok, red: !ok, end: sep.end, str: true });
         }
       }
@@ -758,6 +991,9 @@ function evaluator(resolve) {
         const index = exprValues(tokens.slice(cur.end + 1, close), false);
         fold = { apply: (s, [k]) => (isIntText(k) ? (s[Number(k)] ?? null) : null), args: [index.values], foldable: index.foldable, end: close + 1 };
       } else if (next.value === "*") {
+        // 只认语法上的字符串（`'-' * 3`）：名字按名追会撞上同名的数值局部变量（`value * 60000`），
+        // 与 `+` 不把 `left + width` 算成拼接同一个道理。
+        if (cur.str !== true) break;
         const count = operandAt(tokens, cur.end + 1);
         if (count === null || count.num !== true) break;
         fold = { apply: (s, [n]) => (isIntText(n) ? s.repeat(Number(n)) : null), args: [count.values], foldable: true, end: count.end };
@@ -773,7 +1009,7 @@ function evaluator(resolve) {
         for (const v of cur.values) {
           for (const combo of cartesian(fold.args)) {
             const r = fold.apply(v, combo);
-            if (r !== null && all.length < MAX_VARIANTS) all.push(r);
+            if (r !== null) all.push(r);
           }
         }
       }
@@ -844,12 +1080,17 @@ function depthAt(tokens, k) {
   return nest;
 }
 
-/** 各位置候选值的组合（封顶 [MAX_VARIANTS]）。 */
+/** 各位置候选值的组合（超过 [MAX_VARIANTS] 抛 [CandidateOverflow]）。 */
 function cartesian(lists) {
   let acc = [[]];
   for (const list of lists) {
     const next = [];
-    for (const a of acc) for (const v of list) if (next.length < MAX_VARIANTS) next.push([...a, v]);
+    for (const a of acc) {
+      for (const v of list) {
+        next.push([...a, v]);
+        if (next.length > MAX_VARIANTS) throw new CandidateOverflow();
+      }
+    }
     acc = next;
   }
   return acc;
@@ -881,7 +1122,14 @@ export function dartStringExpressions(src, resolve, tokens = tokenizeDart(src)) 
   function checkStrings(list) {
     for (const t of list) {
       if (!isStr(t)) continue;
-      if (!strValue(t).foldable) unfoldable.push(src.slice(t.start, t.end));
+      let foldable;
+      try {
+        foldable = strValue(t).foldable;
+      } catch (e) {
+        expectOverflow(e);
+        foldable = false;
+      }
+      if (!foldable) unfoldable.push(src.slice(t.start, t.end));
       for (const part of t.parts) if (part.expr !== undefined) checkStrings(part.expr);
     }
   }
@@ -897,7 +1145,17 @@ export function dartStringExpressions(src, resolve, tokens = tokenizeDart(src)) 
         i++;
         continue;
       }
-      const chain = isStr(t) || isId(t) || isPunct(t, "(") || isPunct(t, "[") || isPunct(t, "<") ? chainAt(list, i) : null;
+      let chain = null;
+      try {
+        chain = isStr(t) || isId(t) || isPunct(t, "(") || isPunct(t, "[") || isPunct(t, "<") ? chainAt(list, i) : null;
+      } catch (e) {
+        // 候选数溢出：这段表达式的值看不全，按折叠不了判红（不截断成半截候选）。
+        expectOverflow(e);
+        const end = Math.max(expressionEnd(list, i), i + 1);
+        unfoldable.push(text(list[i], list[end - 1]));
+        i = end;
+        continue;
+      }
       // 名字拼名字（`kHead + kRt + kTail`）全都追得到时也是一段字符串；追不全的按数据 / 数值放过。
       const constChain = chain !== null && chain.operands > 1 && chain.foldable && chain.hasStrVal;
       if (chain === null || (!chain.hasStr && !isStr(t) && !constChain && !chain.first.red && !chain.first.str && !chain.first.sval)) {
@@ -957,17 +1215,27 @@ export function dartStringExpressions(src, resolve, tokens = tokenizeDart(src)) 
    * 一段：注入脚本拆在几次 `write` 里时判据照样看得见。缓冲区按接收者名字认（`b = StringBuffer(`
    * 重新开一段）；没名字的级联（`StringBuffer()..write(…)`）自成一段。构造器的初始内容
    * `StringBuffer('…')` 是缓冲区的第一段。实参按非严格口径求：运行期值是数据，牵涉字面量 /
-   * 可追名字却折叠不了的判红。
+   * 可追名字却折叠不了的判红。缓冲区的候选数溢出（[CandidateOverflow]）时那次写入判红，缓冲区
+   * 记成 null：之后的写入不再拼，也不出半截候选。
    */
   function emitBuffers(list) {
     const buffers = new Map();
     const order = [];
-    const append = (key, values) => {
+    /** `values` 是这次写入的候选值（惰性：求值本身也可能溢出）；`where` 是溢出时判红的原文。 */
+    const append = (key, where, values) => {
       if (!buffers.has(key)) {
         buffers.set(key, [""]);
         order.push(key);
       }
-      buffers.set(key, concatCandidates(buffers.get(key), values));
+      const current = buffers.get(key);
+      if (current === null) return;
+      try {
+        buffers.set(key, concatCandidates(current, values()));
+      } catch (e) {
+        expectOverflow(e);
+        buffers.set(key, null);
+        unfoldable.push(where);
+      }
     };
     for (let i = 0; i < list.length; i++) {
       const t = list[i];
@@ -985,7 +1253,7 @@ export function dartStringExpressions(src, resolve, tokens = tokenizeDart(src)) 
         if (args.length > 0) {
           const e = exprValues(args[0], false);
           if (!e.foldable) unfoldable.push(text(t, list[close]));
-          append(key, e.values);
+          append(key, text(t, list[close]), () => e.values);
         }
         continue;
       }
@@ -1004,6 +1272,7 @@ export function dartStringExpressions(src, resolve, tokens = tokenizeDart(src)) 
       }
       const close = matchForward(list, i + 3);
       const args = splitTopLevel(list.slice(i + 4, close), ",").filter((a) => a.length > 0);
+      const where = text(method, list[close]);
       if (method.value === "writeAll") {
         const lit = args.length > 0 ? listLiteralAt(args[0], 0) : null;
         const sep = args.length > 1 ? exprValues(args[1], false) : { values: [""], foldable: true };
@@ -1011,24 +1280,24 @@ export function dartStringExpressions(src, resolve, tokens = tokenizeDart(src)) 
         const named = args.length > 0 && isId(args[0][0]) && qualifiedAt(args[0], 0).end === args[0].length ? lists(qualifiedAt(args[0], 0).name) : [];
         if (lit !== null && lit.end === args[0].length) {
           const els = elementValues(lit.elements);
-          if (!els.foldable || !sep.foldable) unfoldable.push(text(method, list[close]));
-          append(key, joinElements(els.sequences, sep.values));
+          if (!els.foldable || !sep.foldable) unfoldable.push(where);
+          append(key, where, () => joinElements([els], sep.values));
         } else if (named.length > 0) {
-          if (!named.every((d) => d.foldable) || !sep.foldable) unfoldable.push(text(method, list[close]));
-          append(key, joinElements(unionSequences(named.map((d) => d.sequences)), sep.values));
+          if (!named.every((d) => d.foldable) || !sep.foldable) unfoldable.push(where);
+          append(key, where, () => joinElements(named, sep.values));
         } else {
           const e = args.length > 0 ? exprValues(args[0], false) : { values: [PLACEHOLDER], foldable: true };
-          if (!e.foldable || !sep.foldable) unfoldable.push(text(method, list[close]));
-          append(key, e.values);
+          if (!e.foldable || !sep.foldable) unfoldable.push(where);
+          append(key, where, () => e.values);
         }
-      } else if (method.value === "writeCharCode") append(key, [PLACEHOLDER]);
+      } else if (method.value === "writeCharCode") append(key, where, () => [PLACEHOLDER]);
       else {
         const e = args.length > 0 ? exprValues(args[0], false) : { values: [""], foldable: true };
-        if (!e.foldable) unfoldable.push(text(method, list[close]));
-        append(key, concatCandidates(e.values, method.value === "writeln" ? ["\n"] : [""]));
+        if (!e.foldable) unfoldable.push(where);
+        append(key, where, () => concatCandidates(e.values, method.value === "writeln" ? ["\n"] : [""]));
       }
     }
-    for (const key of order) literals.push(...buffers.get(key));
+    for (const key of order) if (buffers.get(key) !== null) literals.push(...buffers.get(key));
   }
 
   checkStrings(tokens);
@@ -1203,7 +1472,7 @@ const isListDef = (d) => listLiteralAt(d.valueTokens, 0)?.end === d.valueTokens.
  * `obj.field` 是运行期值，不追），定义的值用 `resolverOf(def)`（定义所在库的解析器）求，名字之间的
  * 环按追不到算。
  * 返回的 `resolve` 带 `defined(name)`（有牵涉字符串的定义）与 `lists(name)`（列表字面量定义的
- * 候选序列与槽位，见 [elementValues]）。
+ * 按顺序拼接的结果与槽位，见 [elementValues]）。
  */
 function definitionResolver(lookup, resolverOf) {
   const memo = new Map();
@@ -1223,21 +1492,32 @@ function definitionResolver(lookup, resolverOf) {
     }
     return { scope: { prefix: head[0], cls: head[1] }, name };
   };
+  // 名字 → 候选值；几个定义的候选并起来溢出时记 null，每次引用都抛 [CandidateOverflow]（引用处判红）。
   function resolve(qualified) {
-    if (memo.has(qualified)) return memo.get(qualified);
+    if (memo.has(qualified)) {
+      const known = memo.get(qualified);
+      if (known === null) throw new CandidateOverflow();
+      return known;
+    }
     if (visiting.has(qualified)) return [];
     visiting.add(qualified);
     const { scope, name } = split(qualified);
-    const out = new Set();
+    const values = [];
     for (const d of lookup(scope, name)) {
       if (isListDef(d)) continue;
       const e = evaluator(resolverOf(d)).exprValues(d.valueTokens, true);
       // 只认字符串值的定义：分支全是运行期值（`x ?? 0`）的不是字符串。
-      if (e.foldable && e.str) for (const v of e.values) if (out.size < MAX_VARIANTS) out.add(v);
+      if (e.foldable && e.str) values.push(e.values);
     }
     visiting.delete(qualified);
-    const result = [...out];
+    let result = null;
+    try {
+      result = unionCandidates(values);
+    } catch (e) {
+      expectOverflow(e);
+    }
     memo.set(qualified, result);
+    if (result === null) throw new CandidateOverflow();
     return result;
   }
   resolve.defined = (qualified) => {
