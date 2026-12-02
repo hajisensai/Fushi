@@ -33,7 +33,7 @@ export 'src/audiobook/remote_audio_binding.dart';
 export 'src/audiobook/srt_book_model.dart';
 export 'src/audiobook/srt_book_repository.dart';
 export 'src/audiobook/reader_position_model.dart';
-export 'src/audiobook/reader_position_repository.dart';
+export 'src/audiobook/reader_progress_store.dart';
 export 'src/audiobook/reading_statistic_model.dart';
 export 'src/audiobook/study_clock.dart';
 export 'src/audiobook/bookmark_repository.dart';

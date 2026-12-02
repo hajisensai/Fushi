@@ -40,6 +40,14 @@ import 'package:drift/drift.dart'
         StringExpressionOperators,
         TypedResult,
         Value;
+import 'package:fushi_audio/fushi_audio_core.dart'
+    show
+        AdoptedProgressWrite,
+        DecidedAgainst,
+        LocalProgressWrite,
+        ReaderCharAnchor,
+        ReaderProgressOutcome,
+        ReaderProgressStore;
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/epub/book_title_conflict.dart'
     show DuplicatePolicy;
@@ -142,6 +150,28 @@ enum _GuardedRemoval {
   /// 推进度期间这本书被打开 / 读过 / 固定 / 加了用户数据：不删。
   changed,
 }
+
+/// 「采用 Kavita 服务器进度」的那一次写入（开书对账与后台对账共用，裁决只此一份）。
+///
+/// 时间戳用服务器的 `lastModifiedUtc`（那次进度真实发生的时刻），不是本机现在：用「现在」
+/// 会把这本书顶到「最近阅读」最前，并在互联同步（按 updatedAt 后写者赢）里压过另一台设备
+/// 在这之后真实读过的进度。服务器时刻不晚于本地行（或服务器没给时刻）时取本地行 +1——只让
+/// 新行严格新于旧行。决定是对着 [decidedAgainst]（决策时读到的本地行）做的：写入时它若已被
+/// 别的写者改写，放弃（比较后写入）。Kavita 只有页码：章内分数与精确锚都归零。
+AdoptedProgressWrite kavitaServerProgressWrite({
+  required String bookUid,
+  required int page,
+  required DateTime? serverAt,
+  required ReaderPositionRow? decidedAgainst,
+}) => AdoptedProgressWrite(
+  bookUid: bookUid,
+  sectionIndex: page,
+  normCharOffset: 0,
+  charAnchor: ReaderCharAnchor.none,
+  sourceStamp: serverAt?.millisecondsSinceEpoch ?? 0,
+  raiseAboveLocal: true,
+  guard: DecidedAgainst(decidedAgainst?.updatedAt ?? 0),
+);
 
 class KavitaBookService {
   /// [appModel] 只有会删书的实例（详情页、设置页）需要：删书原语要它清 override
@@ -388,14 +418,11 @@ class KavitaBookService {
   /// 决策与写入都在 [_serialized] 里、基于**锁内重读**的绑定与本地位置：拉取期间
   /// 本地可能已被阅读器 / 互联对端 / 标记操作改写，用候选阶段的快照做决定会把那些
   /// 更新盖掉。阅读器正开着这本书（[KavitaOpenBooks.isOpen]）时整本跳过——位置归
-  /// 阅读器自己的同步会话管。阅读器存进度、互联落地不走这把锁，所以写入用
-  /// [FushiDatabase.upsertReaderPositionIfUnchanged]：「决策时读到的那一行」在写入
-  /// 时必须仍是现行值，否则放弃（下个窗口重判）。
+  /// 阅读器自己的同步会话管。阅读器存进度、互联落地不走这把锁，所以写入是进度仓的
+  /// 比较后写入（[kavitaServerProgressWrite]）：「决策时读到的那一行」在写入时必须仍是
+  /// 现行值，否则放弃（下个窗口重判）。
   ///
-  /// 时间戳用服务器的 `lastModifiedUtc`（那次进度真实发生的时刻），不是本机现在：
-  /// 用「现在」会把这本书顶到「最近阅读」最前，并在互联同步（按 updatedAt 后写者赢）
-  /// 里压过另一台设备在这之后真实读过的进度。服务器时刻不晚于本地行时取本地行 +1
-  /// ——只让新行严格新于旧行，排序位置不动。返回是否写入。
+  /// 时间戳规则见 [kavitaServerProgressWrite]。返回是否写入。
   Future<bool> adoptServerProgress({
     required String bookKey,
     required KavitaProgress remote,
@@ -420,21 +447,15 @@ class KavitaBookService {
     }
     final int lastSection = row.chapterCount > 0 ? row.chapterCount - 1 : 0;
     final int page = remote.pageNum.clamp(0, lastSection);
-    final int serverMs = serverAt.millisecondsSinceEpoch;
-    final int stamp = local == null || serverMs > local.updatedAt
-        ? serverMs
-        : local.updatedAt + 1;
-    final bool written = await _db.upsertReaderPositionIfUnchanged(
-      ReaderPositionsCompanion(
-        bookUid: Value<String>(row.uid),
-        sectionIndex: Value<int>(page),
-        normCharOffset: const Value<int>(0),
-        charOffset: const Value<int>(-1),
-        updatedAt: Value<int>(stamp),
+    final ReaderProgressOutcome outcome = await ReaderProgressStore(_db).commit(
+      kavitaServerProgressWrite(
+        bookUid: row.uid,
+        page: page,
+        serverAt: serverAt,
+        decidedAgainst: local,
       ),
-      expectedUpdatedAt: local?.updatedAt ?? 0,
     );
-    if (!written) return false;
+    if (!outcome.written) return false;
     await recordSync(bookKey, pulled: true, page: page);
     return true;
   });
@@ -460,23 +481,17 @@ class KavitaBookService {
     if (row == null) return;
     final int page = read ? (totalPages > 0 ? totalPages - 1 : 0) : 0;
     if (row.uid.isNotEmpty) {
-      final ReaderPositionRow? existing = await _db.getReaderPosition(row.uid);
       // 标未读且本来没位置 = 已经是未读，不凭空造一行。
-      if (existing != null || read) {
-        final int now = _nowMs();
-        final int stamp = existing != null && existing.updatedAt >= now
-            ? existing.updatedAt + 1
-            : now;
-        await _db.upsertReaderPosition(
-          ReaderPositionsCompanion(
-            bookUid: Value<String>(row.uid),
-            sectionIndex: Value<int>(page),
-            normCharOffset: const Value<int>(0),
-            charOffset: const Value<int>(-1),
-            updatedAt: Value<int>(stamp),
-          ),
-        );
-      }
+      await ReaderProgressStore(_db).commit(
+        LocalProgressWrite(
+          bookUid: row.uid,
+          sectionIndex: page,
+          normCharOffset: 0,
+          charAnchor: ReaderCharAnchor.none,
+          onlyIfPresent: !read,
+          atMs: _nowMs(),
+        ),
+      );
     }
     await recordSync(bookKey, pulled: true, page: page);
   });
@@ -715,17 +730,8 @@ class KavitaBookService {
     ];
   }
 
-  Future<Map<String, ReaderPositionRow>> _positionsOf(List<String> uids) async {
-    final Map<String, ReaderPositionRow> out = <String, ReaderPositionRow>{};
-    for (final List<String> chunk in _chunks(uids)) {
-      for (final ReaderPositionRow p in await (_db.select(
-        _db.readerPositions,
-      )..where((t) => t.bookUid.isIn(chunk))).get()) {
-        out[p.bookUid] = p;
-      }
-    }
-    return out;
-  }
+  Future<Map<String, ReaderPositionRow>> _positionsOf(List<String> uids) =>
+      _db.getReaderPositionsFor(uids);
 
   /// 这本书是否带着删书原语（`deleteEpubBook` + override 清理）会一并删掉、而服务器
   /// 上没有副本的用户数据。判据只在 [_bookKeysWithUserData] 写一次。
