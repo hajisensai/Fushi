@@ -228,6 +228,10 @@ struct FushiWidgetSnapshot: Decodable {
     var learn: Int
     var review: Int
     var reviewedToday: Int
+    /// 「做完还要多久」（Dart 排好的文案）：`etaShort` 给锁屏圆形（"12m"），`etaLong` 给别处（"~12 min"）。
+    /// 空串 = 不显示（没有待复习卡 / 设置里关了 / 不是 Fushi 复习）。
+    var etaShort: String
+    var etaLong: String
     /// 待复习数的预排（Dart `buildWidgetSrsDueTimeline`）：只有晚于生成时刻的变化点
     /// （学习步到期 / SRS 换日）；「现在」就是 `due`。只有 `fushi` 时有。
     var timeline: [DueStep]
@@ -236,7 +240,8 @@ struct FushiWidgetSnapshot: Decodable {
 
     init(
       provider: String, due: Int = 0, newCount: Int = 0, learn: Int = 0, review: Int = 0,
-      reviewedToday: Int = 0, timeline: [DueStep] = []
+      reviewedToday: Int = 0, etaShort: String = "", etaLong: String = "",
+      timeline: [DueStep] = []
     ) {
       self.provider = provider
       self.due = due
@@ -244,6 +249,8 @@ struct FushiWidgetSnapshot: Decodable {
       self.learn = learn
       self.review = review
       self.reviewedToday = reviewedToday
+      self.etaShort = etaShort
+      self.etaLong = etaLong
       self.timeline = timeline
     }
 
@@ -255,13 +262,21 @@ struct FushiWidgetSnapshot: Decodable {
       learn = c.int("learn")
       review = c.int("review")
       reviewedToday = c.int("reviewedToday")
+      etaShort = c.string("etaShort", default: "")
+      etaLong = c.string("etaLong", default: "")
       timeline = (try? c.decode([DueStep].self, forKey: AnyKey("timeline"))) ?? []
     }
 
-    /// `date` 时刻该显示的待复习数：`at <= date` 的最后一点；一点都没过就是 `due`。
-    func dueCount(at date: Date) -> Int {
+    /// `date` 时刻该显示的待复习数与「做完还要多久」：取 `at <= date` 的最后一点（数与用时同一点，
+    /// 不会一个已换、一个没换）；一点都没过就是自身。
+    func resolved(at date: Date) -> Srs {
       let ms = date.timeIntervalSince1970 * 1000
-      return timeline.last(where: { $0.at <= ms })?.due ?? due
+      guard let step = timeline.last(where: { $0.at <= ms }) else { return self }
+      var out = self
+      out.due = step.due
+      out.etaShort = step.etaShort
+      out.etaLong = step.etaLong
+      return out
     }
   }
 
@@ -269,16 +284,22 @@ struct FushiWidgetSnapshot: Decodable {
     /// epoch 毫秒。
     var at: Double
     var due: Int
+    var etaShort: String
+    var etaLong: String
 
-    init(at: Double, due: Int) {
+    init(at: Double, due: Int, etaShort: String = "", etaLong: String = "") {
       self.at = at
       self.due = due
+      self.etaShort = etaShort
+      self.etaLong = etaLong
     }
 
     init(from decoder: Decoder) throws {
       let c = try decoder.container(keyedBy: AnyKey.self)
       at = c.double("at")
       due = c.int("due")
+      etaShort = c.string("etaShort", default: "")
+      etaLong = c.string("etaLong", default: "")
     }
   }
 
@@ -469,9 +490,8 @@ struct FushiWidgetSnapshot: Decodable {
       if let value = next.heatmap { out.heatmap = value }
       out.rollover = nil
     }
-    if var srs = out.srs, srs.enabled {
-      srs.due = srs.dueCount(at: date)
-      out.srs = srs
+    if let srs = out.srs, srs.enabled {
+      out.srs = srs.resolved(at: date)
     }
     return out
   }

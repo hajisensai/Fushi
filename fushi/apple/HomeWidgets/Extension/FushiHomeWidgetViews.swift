@@ -5,7 +5,7 @@ import WidgetKit
 // 所有组件吃同一份快照（Dart `buildWidgetSnapshot()`，与 Android Glance 相同），文案取
 // `labels`（键见 Dart `kWidgetLabelKeys`），点按一律走 `fushi://widget/...`（[FushiLinks]）。
 
-// MARK: - 1 今日复习（小 + 锁屏圆形 / 内联）
+// MARK: - 1 今日复习（小 + 锁屏圆形 / 矩形 / 内联）
 
 struct FushiSrsWidget: Widget {
   var body: some WidgetConfiguration {
@@ -46,23 +46,67 @@ struct FushiSrsView: View {
   @ViewBuilder
   private func content(srs: FushiWidgetSnapshot.Srs) -> some View {
     let label = entry.label
+    // 「做完还要多久」只在有待复习卡时显示（Dart 只在那时给文案）。
+    let eta = srs.due > 0 ? srs.etaLong : ""
+    let etaShort = srs.due > 0 ? srs.etaShort : ""
     switch family {
     #if os(iOS)
       case .accessoryInline:
-        Label("\(label("srsDue", "Due")) \(srs.due)", systemImage: "rectangle.stack")
+        Label(
+          eta.isEmpty
+            ? "\(label("srsDue", "Due")) \(srs.due)"
+            : "\(label("srsDue", "Due")) \(srs.due) · \(eta)",
+          systemImage: "rectangle.stack")
       case .accessoryCircular:
         let total = max(srs.due + srs.reviewedToday, 1)
         Gauge(value: Double(min(srs.reviewedToday, total)), in: 0...Double(total)) {
           Image(systemName: "rectangle.stack")
         } currentValueLabel: {
-          Text("\(srs.due)")
+          VStack(spacing: 0) {
+            Text("\(srs.due)").minimumScaleFactor(0.6).lineLimit(1)
+            if !etaShort.isEmpty {
+              Text(etaShort)
+                .font(.system(size: 9, weight: .semibold))
+                .minimumScaleFactor(0.7)
+                .lineLimit(1)
+                .accessibilityLabel(Text("\(label("srsEtaHint", "Estimated time to finish")) \(eta)"))
+            }
+          }
         }
         .gaugeStyle(.accessoryCircularCapacity)
+        .widgetAccentable()
+      case .accessoryRectangular:
+        VStack(alignment: .leading, spacing: 2) {
+          Label(label("providerFushi", "Reviews"), systemImage: "rectangle.stack")
+            .font(.caption2.weight(.semibold))
+            .lineLimit(1)
+          HStack(alignment: .firstTextBaseline, spacing: 6) {
+            Text("\(srs.due)")
+              .font(.system(size: 22, weight: .bold, design: .rounded))
+              .lineLimit(1)
+            if !eta.isEmpty {
+              FushiSrsEtaLabel(text: eta, hint: label("srsEtaHint", "Estimated time to finish"))
+                .font(.caption.weight(.semibold))
+            } else if srs.due == 0 {
+              Text(label("allCaughtUp", "All caught up")).font(.caption).lineLimit(1)
+            }
+          }
+          FushiSrsSplitBar(newCount: srs.newCount, learning: srs.learn, review: srs.review)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .widgetAccentable()
     #endif
     default:
       VStack(alignment: .leading, spacing: 0) {
-        FushiWidgetTag(text: label("providerFushi", "Reviews"))
+        HStack(alignment: .center, spacing: 4) {
+          FushiWidgetTag(text: label("providerFushi", "Reviews"))
+          Spacer(minLength: 4)
+          if !etaShort.isEmpty {
+            FushiSrsEtaLabel(text: etaShort, hint: label("srsEtaHint", "Estimated time to finish"))
+              .font(.caption2.weight(.semibold))
+              .foregroundStyle(.secondary)
+          }
+        }
         Spacer(minLength: 6)
         Text("\(srs.due)")
           .font(.system(size: 44, weight: .bold, design: .rounded))
@@ -94,6 +138,21 @@ struct FushiSrsView: View {
       }
       .frame(maxWidth: .infinity, alignment: .leading)
     }
+  }
+}
+
+/// 小钟 + 「做完还要多久」（读屏读出完整说明）。
+struct FushiSrsEtaLabel: View {
+  let text: String
+  let hint: String
+
+  var body: some View {
+    HStack(spacing: 2) {
+      Image(systemName: "clock")
+      Text(text).lineLimit(1).minimumScaleFactor(0.7)
+    }
+    .accessibilityElement(children: .ignore)
+    .accessibilityLabel(Text("\(hint) \(text)"))
   }
 }
 
@@ -768,7 +827,9 @@ struct FushiLookupView: View {
 /// 各组件支持的尺寸：锁屏 accessory 只有 iOS 有。
 enum FushiFamilies {
   #if os(iOS)
-    static let srs: [WidgetFamily] = [.systemSmall, .accessoryCircular, .accessoryInline]
+    static let srs: [WidgetFamily] = [
+      .systemSmall, .accessoryCircular, .accessoryRectangular, .accessoryInline,
+    ]
     static let study: [WidgetFamily] = [.systemSmall, .accessoryCircular]
     static let continueList: [WidgetFamily] = [.systemMedium, .systemLarge, .accessoryRectangular]
   #else

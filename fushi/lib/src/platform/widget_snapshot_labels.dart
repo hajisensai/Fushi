@@ -53,6 +53,7 @@ WidgetSnapshotLabels buildWidgetLabels() {
     'allCaughtUp': t.widget_label_all_caught_up,
     'srsSetup': t.widget_label_srs_setup,
     'ankiPermission': t.widget_label_anki_permission,
+    'srsEtaHint': t.widget_label_srs_eta_hint,
     // 词汇 / 目标 / 快捷入口
     'vocabTitle': t.widget_label_vocab_title,
     'nextWord': t.widget_label_next_word,

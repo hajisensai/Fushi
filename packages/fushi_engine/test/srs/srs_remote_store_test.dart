@@ -129,6 +129,8 @@ const Map<String, String> _kReadSkeletons = <String, String>{
       '[{b:{allowed:int,limit:int,rb:int,why:null},deck:str,depth:int,l:int,n:int,name:str,parent:null,r:int,rp:bool,rs:bool,total:int}|{b:{allowed:int,limit:int,rb:int,why:null},deck:str,depth:int,l:int,n:int,name:str,parent:str,r:int,rp:bool,rs:bool,total:int}]',
   'limitUnitLegacyDecks': 'list',
   'todayReviewSummary': '{again:int,ms:int,n:int}',
+  'dueCost':
+      '{all:{learn:int,new:int,review:int,samples:int},roots:map<{learn:int,new:int,review:int,samples:int}>}',
   'deckSummary':
       '{b:{allowed:int,limit:int,rb:int,why:null},deck:str,depth:int,l:int,n:int,name:str,parent:null,r:int,rp:bool,rs:bool,total:int}',
   'studyState':

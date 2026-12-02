@@ -712,6 +712,9 @@ class SrsRemoteStore implements SrsCollection {
       _invoke(SrsCollectionOp.todayReviewSummary, null);
 
   @override
+  Future<SrsDueCosts> dueCost() => _invoke(SrsCollectionOp.dueCost, null);
+
+  @override
   Future<SrsDeckSummary?> deckSummary(String deckId) =>
       _invoke(SrsCollectionOp.deckSummary, deckId);
 

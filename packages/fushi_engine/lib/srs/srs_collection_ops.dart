@@ -59,6 +59,13 @@ enum SrsCollectionOp<Req, Res> {
     SrsRemoteWire.todayReviews,
     SrsRemoteWire.todayReviewsFrom,
   ),
+  dueCost<void, SrsDueCosts>(
+    'dueCost',
+    _noArgs,
+    _noReq,
+    SrsRemoteWire.dueCost,
+    SrsRemoteWire.dueCostFrom,
+  ),
   deckSummary<String, SrsDeckSummary?>(
     'deckSummary',
     _deckArgs,
