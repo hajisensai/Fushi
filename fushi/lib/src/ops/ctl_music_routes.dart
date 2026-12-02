@@ -518,7 +518,7 @@ List<CtlRoute> buildMusicCtlRoutesFor({
         db: db,
         // 音乐来源不扫书，没有有声书要转录。
         transcribeAudiobook: null,
-        mediaKind: SourceLibraryKind.music.dbValue,
+        kind: SourceLibraryKind.music,
         path: path,
       );
       return <String, Object?>{

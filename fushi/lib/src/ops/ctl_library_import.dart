@@ -19,6 +19,8 @@ import 'dart:typed_data';
 
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi/src/media/source_library/source_kind_ui.dart'
+    show sourceKindUiOf;
 import 'package:fushi_dictionary/fushi_dictionary.dart'
     show kLearningLanguageCode;
 import 'package:fushi_engine/epub/book_title_conflict.dart';
@@ -37,7 +39,7 @@ import 'package:path/path.dart' as p;
 
 import 'package:fushi/src/media/drag_drop/drop_classification.dart';
 import 'package:fushi/src/media/import/external_book.dart';
-import 'package:fushi/src/media/import/import_carrier.dart';
+import 'package:fushi_engine/media/import/import_carrier.dart';
 import 'package:fushi/src/media/manga/import/manga_folder_batch.dart';
 import 'package:fushi/src/media/manga/manga_module.dart';
 import 'package:fushi/src/media/source_library/add_local_folder_source.dart';
@@ -498,10 +500,10 @@ class LibraryCtlImporter {
     if (gated != null) return gated;
     final AddLocalFolderResult result = await addLocalFolderAsSource(
       db: _db,
-      transcribeAudiobook: sourceKind == SourceLibraryKind.book
+      transcribeAudiobook: sourceKindUiOf(sourceKind)?.bookAudiobooks == true
           ? _folderTranscribeAudiobook
           : null,
-      mediaKind: sourceKind.dbValue,
+      kind: sourceKind,
       path: path,
     );
     final bool added = result.outcome == AddLocalFolderOutcome.added;

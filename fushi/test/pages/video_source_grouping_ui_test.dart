@@ -32,7 +32,7 @@ void main() {
         child: MaterialApp(
           home: Scaffold(
             body: MediaSourcesView(
-              mediaKind: 'video',
+              kind: SourceLibraryKind.video,
               onScrapeSource: (source) async {},
               onLibraryChanged: () => libraryChanges++,
             ),

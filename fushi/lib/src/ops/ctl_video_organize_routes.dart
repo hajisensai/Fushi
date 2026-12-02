@@ -366,7 +366,9 @@ class _VideoOrganizeCtl {
 
   Future<List<String>> _libraryRoots() async => <String>[
     for (final MediaSourceRow source in await _db.getAllMediaSources())
-      if (source.transport == 'local' && source.mediaKind == 'video')
+      if (source.transport == 'local' &&
+          SourceLibraryKind.tryParse(source.mediaKind)?.entryStore ==
+              SourceEntryStore.videoRows)
         source.rootPath,
   ];
 
