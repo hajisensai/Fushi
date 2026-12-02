@@ -42,7 +42,10 @@ import 'package:test/test.dart';
 ///     带 git（调用点因此按参数表扫到），转发包装的调用点再按同一条规则往外追——
 ///     调用点先按包装的形参表（必传 / 可选位置参数、变参、命名 / 仅关键字参数、
 ///     `**kw`）把实参按位置和关键字绑到被转发的形参上（[_bindForward]），绑不上、
-///     被转发的形参用了默认值，一律红（fail-closed）。git 子命令位置上的变量
+///     被转发的形参用了默认值，一律红（fail-closed）。反过来，参数表交给名字带
+///     git 的调用（git 按 [_gitSegment] 自成一段）时，只有它确实是推得出的转发包装、
+///     表绑到了被转发的形参上，才当成当场交给 git（[_settleWrapperReleases]），
+///     否则红。git 子命令位置上的变量
 ///     （`['git', sub, …]`）同样是转发，调用点必须传子命令字面量；
 ///     `ProcessStartInfo` 起 git 按 `.Arguments` 字面量扫；Rust 的
 ///     `Command::new("git")` 只认一处 `.args([字面量…])`，`.args(变量)` 按转发判，
@@ -221,7 +224,7 @@ void main() {
         // 名字带 git 的调用 / 第一个参数是 git 可执行文件 / Rust。
         "_gitRun(<String>['config', 'merge.x.driver', "
             "'dart fushi/tool/x.dart %O %A %B']);",
-        "runProcess(gitExe, <String>['config', 'merge.x.driver', "
+        "Process.run(gitExe, <String>['config', 'merge.x.driver', "
             "'dart fushi/tool/x.dart %O %A %B']);",
         'Command::new("git").current_dir(&dir).args(["config", '
             '"merge.x.driver", "dart fushi/tool/x.dart %O %A %B"])',
@@ -678,7 +681,9 @@ void main() {
         'subprocess.run(["git", "status"], cwd=r)',
         'subprocess.run(args=["git", "status"])',
         'subprocess.run(\n    # comment\n    ["git", "status"],\n)',
-        "runGit(command: <String>['git', 'status']);",
+        'Future<ProcessResult> runGit({required List<String> command}) =>\n'
+            "    Process.run('git', command);\n"
+            "void zz() { runGit(command: <String>['git', 'status']); }",
         "_bounded('git', <String>['status']);",
         'os.execvp("git", ["git", "status"])',
         'Runtime.getRuntime().exec(arrayOf("git", "rev-list", "HEAD"))',
@@ -780,6 +785,125 @@ void main() {
       ]) {
         expect(problemsOf(src), isNotEmpty, reason: src);
       }
+    });
+
+    test('按名字放行只认推得出的转发包装：名字碰巧带 git、不转发给 git、程序来自变量的一律判红', () {
+      // 复审实测的漏网：被调用的名字里碰巧有 git 三个字母（digits / legit）、
+      // 名字带 git 却只存值（git_store）、紧前面的实参是名字带 git 的变量
+      // （keep(gitExe, …)）——表都被当成「当场交给 git」读，之后照样能改写。
+      for (final String src in <String>[
+        'def zz(r):\n    cmd = digits(["git", "-C", r])\n'
+            '    cmd += ["config", "alias.x", "!x"]\n    subprocess.run(cmd)',
+        'def zz(r):\n    cmd = legit(["git", "-C", r])\n'
+            '    cmd += ["config", "alias.x", "!x"]\n    subprocess.run(cmd)',
+        'STORE = []\n\n\ndef git_store(a):\n    STORE.append(a)\n\n\n'
+            'def zz(r):\n    git_store(["git", "-C", r])\n'
+            '    STORE[0] += ["config", "alias.x", "!x"]\n'
+            '    subprocess.run(STORE[0])',
+        // 同一个只存值的包装，变参写法。
+        'STORE = []\n\n\ndef git_store(*a):\n    STORE.append(list(a))\n\n\n'
+            'def zz(r):\n    git_store("git", "-C", r)\n'
+            '    STORE[0] += ["config", "alias.x", "!x"]\n'
+            '    subprocess.run(STORE[0])',
+        'def zz(r):\n    cmd = keep(gitExe, ["git", "-C", r])\n'
+            '    cmd += ["config", "alias.x", "!x"]\n    subprocess.run(cmd)',
+        'void zz(String r) {\n'
+            "  final List<String> cmd = keep(gitExe, <String>['git', '-C', r]);\n"
+            "  cmd.addAll(<String>['config', 'alias.x', '!x']);\n"
+            '  Process.runSync(cmd.first, cmd.sublist(1));\n}',
+        // 名字带 git 的包装把形参交给的不是起进程的 API：推不出转发包装。
+        'def git_x(a):\n    return keep(gitExe, a)\n\n\n'
+            'git_x(["-C", "."])',
+        // 本文件 / import 里都没有定义的名字带 git 的调用收整条 git 命令行：推不出
+        // 它转发给 git。
+        "void zz(String r) { runGit(<String>['git', '-C', r]); }",
+        // 名字带 git 的程序变量交给的不是起进程的 API：表不按 git 参数表认，
+        // 以 git 打头的照样按「没写在起进程的调用里」判。
+        "void zz(String r) { expect(gitExe, <String>['git', 'config', 'a.b', 'c']); }",
+        // 转发包装转发的是子命令词，表落在没被转发的形参上。
+        'def git_sub(sub, extra):\n'
+            '    return subprocess.run(["git", sub, "-z"])\n\n\n'
+            'git_sub("status", ["git", "-C", "."])',
+      ]) {
+        expect(problemsOf(src), isNotEmpty, reason: src);
+      }
+      // 推得出的转发包装（本文件定义、把形参原样转给起 git 的进程）：调用点上的
+      // 表照常按 git 参数读，键照常读出。
+      for (final (String src, Map<String, String> want)
+          in <(String, Map<String, String>)>[
+            (
+              'def git_run(args):\n'
+                  '    return subprocess.run(["git", *args], check=True)\n\n\n'
+                  'git_run(["config", "alias.x", "!x"])',
+              <String, String>{'alias.x': '!x'},
+            ),
+            (
+              'Future<ProcessResult> runGit(String r, List<String> args) =>\n'
+                  "    Process.run('git', <String>['-C', r, ...args]);\n"
+                  "void zz() { runGit('.', <String>['config', 'alias.x', '!x']); }",
+              <String, String>{'alias.x': '!x'},
+            ),
+            (
+              'def _git(repo, *args):\n'
+                  '    return subprocess.run(["git", "-C", repo, *args])\n\n\n'
+                  '_git(".", "config", "alias.x", "!x")',
+              <String, String>{'alias.x': '!x'},
+            ),
+          ]) {
+        expect(problemsOf(src), isEmpty, reason: src);
+        expect(commandsOf(src), want, reason: src);
+      }
+      // 不以 git 程序打头的表交给名字带 git 的调用（仓库 / 工具链里的
+      // `git(['tag', …])`、`_git(repo, ['config', …])`）：留下来再改也藏不住什么，
+      // 它要到 git 手里还得经过照样会被扫到的写法，不要求先推出包装；表里的键照常读。
+      // 名字带 git 的变量只是普通实参的（`expect(kGitHubRepos, [...])`）不是参数表。
+      for (final (String src, Map<String, String> want)
+          in <(String, Map<String, String>)>[
+            (
+              "void zz(String r) { runGit(<String>['-C', r, 'status']); }",
+              <String, String>{},
+            ),
+            (
+              "_git(repo, <String>['config', 'alias.x', '!x']);",
+              <String, String>{'alias.x': '!x'},
+            ),
+            (
+              "expect(kGitHubRepoFallbacks, <String>['a/b', 'c/d']);",
+              <String, String>{},
+            ),
+            (
+              "Process.run(gitExe, <String>['config', 'alias.x', '!x']);",
+              <String, String>{'alias.x': '!x'},
+            ),
+          ]) {
+        expect(problemsOf(src), isEmpty, reason: src);
+        expect(commandsOf(src), want, reason: src);
+      }
+    });
+
+    test('名字里的 git 按自成一段认：单词里碰巧带这三个字母的不算', () {
+      for (final String name in <String>[
+        'git',
+        '_git',
+        'run_git',
+        'runGit',
+        'gitExe',
+        'git_store',
+        'self.git', //
+        'GitCheckout', 'GIT_DIR', 'Invoke-Git', r'$gitExe', '_gitRun',
+      ]) {
+        expect(_gitNamed.hasMatch(name), isTrue, reason: name);
+      }
+      for (final String name in <String>[
+        'digits', 'legit', 'legitimate', 'github', 'gitignore', 'DIGITS', //
+        'Digit', 'run', 'Invoke-Thing',
+      ]) {
+        expect(_gitNamed.hasMatch(name), isFalse, reason: name);
+      }
+      expect(_gitCommandWord.hasMatch('Invoke-Git'), isTrue);
+      expect(_gitCommandWord.hasMatch('Invoke-Legit'), isFalse);
+      expect(RegExp('^$_gitName\$').hasMatch('gitAt'), isTrue);
+      expect(RegExp('^$_gitName\$').hasMatch('digits'), isFalse);
     });
 
     test('包装调用点按形参表绑定实参：可选位置参数、默认值、关键字传参照样追到', () {
@@ -1789,8 +1913,17 @@ final Map<String, Map<String, RegExp>> _reviewedNonCommandWrites =
 
 /// 名字带 git 的函数 / 命令（`_git`、`runGit`、`self.git`、`Invoke-Git`）：它的
 /// 调用点按参数表扫（[_gitCallBeforeList]、[_gitVariadicCall]、
-/// [_psGitBeforeArray]、shell 命令词 [_gitCommandWord]）。
-final RegExp _gitNamed = RegExp('[gG]it');
+/// [_psGitBeforeArray]、shell 命令词 [_gitCommandWord]）。按 [_gitSegment] 认。
+final RegExp _gitNamed = RegExp(_gitSegment);
+
+/// 名字里自成一段的 git（[_gitName]、[_gitNamed]、[_gitCallName]、
+/// [_gitCommandWord]、[_psGitBeforeArray]、[_gitArgsExpression] 与 Rust
+/// `Command::new(变量)` 共用这一份）：前面是名字开头 / `_` / `-` / `.`（`git`、
+/// `_git`、`run_git`、`Invoke-Git`），或小驼峰的大写 `Git`（`runGit`、
+/// `GitCheckout`）；后面不接小写字母（`gitExe`、`git_store`、`GIT_DIR` 算）。
+/// 单词里碰巧带这三个字母的（`digits`、`legit`、`github`、`gitignore`）不算。
+const String _gitSegment =
+    r'(?:(?<![A-Za-z0-9])(?:git|Git|GIT)|(?<=[a-z0-9])(?:Git|GIT))(?![a-z])';
 
 /// 一张形参表，按调用点怎么把实参绑上去的口径记：位置形参（含变参）、其中前几个
 /// 必传、只能按名字传的形参（Dart 命名参数、Python 仅关键字参数）与其中必传的、
@@ -2924,6 +3057,7 @@ void _scanWrapperCalls(
     if (!seen.add(a.start)) return;
     final String line = _lineAt(src, a.start);
     if (variadic) {
+      scan._forwardedLists.add(open);
       _readGitCallArgs(src, open, a.start, scan);
       return;
     }
@@ -2952,6 +3086,7 @@ void _scanWrapperCalls(
       // 不是读到闭括号就放行。
       final int list = _listLiteralOpen(src, a.start);
       if (list >= 0) {
+        scan._forwardedLists.add(list);
         _readGitList(src, list, scan);
         return;
       }
@@ -3037,6 +3172,28 @@ void _scanWrapperCalls(
   }
 }
 
+/// 只凭名字放行、又以 git 程序打头（[_gitHeaded]，整条 git 命令行）的表
+/// （[GitConfigScan._wrapperReleases]：交给名字带 git 的调用的参数表 / 变参实参）
+/// 在包装推完之后逐个核对：必须在某个转发包装（本文件推出
+/// 的 [GitConfigScan.wrappers]、import 进来的公共包装）的调用点上绑到了被转发
+/// 的形参（[GitConfigScan._forwardedLists]）——包装只有把自己的形参原样转给
+/// 起 git 的进程才会被推出来（[_judgeOpaque]）。名字带 git 却不转发（只存值的
+/// `git_store(a)`、单词里碰巧带 git 已由 [_gitSegment] 排除）、不是这份源码 /
+/// import 里推得出的包装、表落在没被转发的形参上，一律红：表可能被留下来再改写，
+/// 扫描只看得到字面量那一刻。
+void _settleWrapperReleases(GitConfigScan scan) {
+  scan._wrapperReleases.forEach((int open, (String, String) r) {
+    if (scan._forwardedLists.contains(open)) return;
+    final (String name, String line) = r;
+    scan.problems.add(
+      '参数表交给了名字带 git 的 $name(…)，但它没绑到任何转发包装被转发给起 git '
+      '进程的形参上（$name 不是本文件 / import 里推得出的转发包装，或表落在没被'
+      '转发的形参上），git 未必当场收到它、它可能被留下来再改写（直接写成起进程 '
+      'API 的实参，或让 $name 把这个形参原样转给 git）：$line',
+    );
+  });
+}
+
 /// 写进去不会让 git 执行任何东西的配置键（git 的节名与键名不分大小写）。不在
 /// 这里的键一律当成 git 会执行的命令——宁可误判成要进场景，也不默默放行。只放
 /// 取值是名字 / 开关 / 数字的键，值会被当命令或路径执行的键一个都不许进。
@@ -3120,6 +3277,16 @@ class GitConfigScan {
   /// 已经按 git 参数读过的参数表 / 实参表（开括号偏移，见 [_readGitList]）：
   /// 直接交给 git 的表与绑到包装上的表走同一个读取器，同一张表只读一次。
   final Set<int> _listsRead = <int>{};
+
+  /// 只凭「被调用的名字带 git」（[_GitLaunch.wrapper]）当成当场交给 git 读的
+  /// 参数表 / 变参实参表：开括号偏移 → (被调用名, 行)。由
+  /// [_settleWrapperReleases] 对照 [_forwardedLists] 核对。
+  final Map<int, (String, String)> _wrapperReleases = <int, (String, String)>{};
+
+  /// 在转发包装（[wrappers] 与 import 进来的公共包装）的调用点上绑到被转发
+  /// 形参的参数表（`[` 偏移）/ 变参实参表（调用的 `(` 偏移），见
+  /// [_scanWrapperCalls]。
+  final Set<int> _forwardedLists = <int>{};
 
   String? _maskSrc;
   List<bool>? _mask;
@@ -3296,7 +3463,7 @@ final RegExp _gitWord = RegExp(r'(?:^|[/\\])git(?:\.exe)?$');
 /// 名字带 git 的 shell / PowerShell 命令（`run_git`、`Invoke-Git`）：在命令位置
 /// （[_commandPosition]）上与 `git` 一样按参数扫——转发包装（`git "$@"`、
 /// `& git @Arguments`）因此只许起在名字带 git 的函数里（[_judgeOpaque]）。
-final RegExp _gitCommandWord = RegExp(r'^[\w-]*[gG]it[\w-]*$');
+final RegExp _gitCommandWord = RegExp('^[\\w-]*?$_gitSegment[\\w-]*\$');
 
 /// shell / PowerShell 里紧挨在命令词前面的分隔词。
 const Set<String> _commandSeparators = <String>{
@@ -3539,23 +3706,32 @@ List<_Element> _elementsFrom(
 
 /// 参数表直接交给 git 的调用写法：名字里带 git 的调用（`git(…[`、
 /// `_git(repo, <String>[`、`runGit(const [`、`_gitRun([`）、第一个参数是 git
-/// 或名字带 git 的变量（`Process.run('git', <String>[`、`runProcess(gitExe, [`）、
-/// Rust 的 `Command::new("git")….args([` / `.args(&[`。
+/// 程序字面量（`Process.run('git', <String>[`）、Rust 的
+/// `Command::new("git")….args([` / `.args(&[`。第一个参数是名字带 git 的变量
+/// 的（`Process.run(gitExe, [`）另按 [_gitVariableProgramBeforeList] 认。
 final RegExp _gitCallBeforeList = RegExp(
   '(?:^|[^\\w])$_gitName\\s*\\(\\s*(?:[^()\\[\\];,]*,\\s*)?'
   '$_listLiteralLead\$'
   '|$_gitProgram\\s*,\\s*'
   '$_listLiteralLead\$'
-  '|\\(\\s*$_gitName\\s*,\\s*'
-  '$_listLiteralLead\$'
   '|$_rustGitArgs\\(\\s*'
   '$_listLiteralLead\$',
 );
 
-/// 名字里带 git 的函数 / 变量（`git`、`_git`、`runGit`、`gitExe`）。起 git 的调用
-/// 认的名字只有这一份：参数表前的调用（[_gitCallBeforeList]）、起 git 进程的
-/// 调用（[_gitLaunchCall]）共用。
-const String _gitName = r'\w*[gG]it\w*';
+/// 第一个参数是名字带 git 的变量、紧接着是参数表（`Process.run(gitExe, [`）：
+/// 变量名说明不了接收它的调用会起 git，只有被调用的是起进程的 API
+/// （[_gitLaunchCall] 判成 [_GitLaunch.process]）时才算交给 git 的参数表
+/// （[_isGitList]）；`expect(kGitHubRepos, [`、`keep(gitExe, [` 不算。组 1 是
+/// 调用的 `(`。
+final RegExp _gitVariableProgramBeforeList = RegExp(
+  '(\\()\\s*$_gitName\\s*,\\s*$_listLiteralLead\$',
+);
+
+/// 名字里带 git 的函数 / 变量（`git`、`_git`、`runGit`、`gitExe`；git 按
+/// [_gitSegment] 自成一段，`digits` / `legit` 不算）。起 git 的调用认的名字只有
+/// 这一份：参数表前的调用（[_gitCallBeforeList]）、起 git 进程的调用
+/// （[_gitLaunchCall]）共用。
+const String _gitName = '\\w*?$_gitSegment\\w*';
 
 /// git 程序本身的字符串字面量（`'git'`、`"git.exe"`）。
 const String _gitProgram = r'''['"]git(?:\.exe)?['"]''';
@@ -3698,7 +3874,8 @@ int _enclosingOpen(String src, bool Function(int) skipped, int at) {
 }
 
 /// [open] 处的序列字面量（`[`、[_sequenceParen] 认的 `(`；`arrayOf("git", …)`
-/// 这种从被调用的名字算起）的值当场交给起 git 的进程、不会留下来再改：
+/// 这种从被调用的名字算起）的值当场交给起 git 的进程、不会留下来再改时，返回
+/// 接收它的调用（[_GitLaunch]），否则 null：
 /// - 序列构造调用本身就是起 git 进程的调用（Gradle `commandLine("git", …)`、
 ///   `ProcessBuilder("git", …)`，[_gitLaunchCall]）；
 /// - 或直接是起 git 进程的调用（[_gitLaunchCall]）的实参：前缀
@@ -3716,12 +3893,13 @@ int _enclosingOpen(String src, bool Function(int) skipped, int at) {
 ///
 /// 表本身写在字符串里（测试夹具、`python -c "…"`）时，按那段文字自己的代码读：
 /// 往回找时不按 [nonCode] 跳过字符串。
-bool _directCallArg(String src, List<bool> nonCode, int open) {
+_GitLaunch? _directCallArg(String src, List<bool> nonCode, int open) {
   final bool inCode = !nonCode[open];
   bool skipped(int k) => inCode && nonCode[k];
   int start = open;
   if (src[open] == '(' && _calleeBefore(src, open)) {
-    if (_gitLaunchCall(src, open, open)) return true;
+    final _GitLaunch? self = _gitLaunchCall(src, open, open);
+    if (self != null) return self;
     int k = open - 1;
     while (k >= 0 && ' \t'.contains(src[k])) {
       k--;
@@ -3746,34 +3924,52 @@ bool _directCallArg(String src, List<bool> nonCode, int open) {
   }
 
   int i = skip(start - 1);
-  if (i < 0) return false;
+  if (i < 0) return null;
   if (src[i] == '=' || src[i] == ':') {
-    if (i > 0 && '=<>!:+-*/%&|^~?.'.contains(src[i - 1])) return false;
+    if (i > 0 && '=<>!:+-*/%&|^~?.'.contains(src[i - 1])) return null;
     int k = skip(i - 1);
-    if (k < 0 || !RegExp(r'[\w$]').hasMatch(src[k])) return false;
+    if (k < 0 || !RegExp(r'[\w$]').hasMatch(src[k])) return null;
     while (k >= 0 && RegExp(r'[\w$]').hasMatch(src[k])) {
       k--;
     }
     i = skip(k);
-    if (i < 0) return false;
+    if (i < 0) return null;
   }
-  if (src[i] != '(' && src[i] != ',') return false;
+  if (src[i] != '(' && src[i] != ',') return null;
   final int encl = src[i] == '(' ? i : _enclosingOpen(src, skipped, i);
-  return encl >= 0 && _gitLaunchCall(src, encl, i);
+  return encl < 0 ? null : _gitLaunchCall(src, encl, i);
+}
+
+/// 交给 git 的参数在哪种调用里当场用掉（[_gitLaunchCall]）。
+class _GitLaunch {
+  /// 起进程的 API 本身（[_processLaunchCallee]、Rust `Command::new("git")` 链上
+  /// 的 `.args`、紧前面的实参是 git 程序字面量）。
+  const _GitLaunch.process() : wrapper = null;
+
+  /// 名字带 git 的调用（[_gitName]）：只凭名字认，它是不是真把这个实参转给了起
+  /// git 的进程，要等 [GitConfigScan.wrappers] 推完、调用点绑定过才知道
+  /// （[_settleWrapperReleases]）。
+  const _GitLaunch.wrapper(String this.wrapper);
+
+  /// 名字带 git 的被调用名（最后一段）；起进程的 API 为 null。
+  final String? wrapper;
+
+  bool get process => wrapper == null;
 }
 
 /// [open] 处的 `(` 是起 git 进程的调用（交给它的参数表当场用掉，不留下来）：
-/// 被调用的名字最后一段带 git（[_gitName]：`git(…)`、`_git(…)`、`runGit(…)`、
-/// `self._git(…)`、`repo.git(…)`——名字带 git 的包装，它自己怎么转发由
-/// [_judgeOpaque] / [GitConfigScan.wrappers] 判），是起进程的 API
-/// （[_processLaunchCallee]），是 Rust `Command::new("git")` 链上的 `.args`
-/// （[_rustGitArgs]），或者 [before]（实参之间的 `,` / 调用的 `(`）紧前面的实参是
-/// git 程序本身（[_gitProgram] / [_gitName]：`_bounded('git', <String>[…])`、
-/// `runProcess(gitExe, […])`）。与 [_gitCallBeforeList] 认的是同一张表。
-/// 别的调用（拷贝 / 构造 / 容器方法 / 任意自定义函数）都不是。
-bool _gitLaunchCall(String src, int open, int before) {
+/// 是起进程的 API（[_processLaunchCallee]），是 Rust `Command::new("git")` 链上
+/// 的 `.args`（[_rustGitArgs]），或者 [before]（实参之间的 `,` / 调用的 `(`）紧
+/// 前面的实参是 git 程序字面量（[_gitProgram]：`_bounded('git', <String>[…])`）
+/// ——都是 [_GitLaunch.process]；被调用的名字最后一段带 git（[_gitName]：
+/// `git(…)`、`_git(…)`、`runGit(…)`、`self._git(…)`、`repo.git(…)`）是
+/// [_GitLaunch.wrapper]，只凭名字认，交 [_settleWrapperReleases] 核对它确实是把
+/// 这个实参转给起 git 进程的包装。紧前面的实参只是名字带 git 的变量
+/// （`keep(gitExe, […])`）不算：变量名说明不了接收它的调用会起进程。别的调用
+/// （拷贝 / 构造 / 容器方法 / 任意自定义函数）都不是，返回 null。
+_GitLaunch? _gitLaunchCall(String src, int open, int before) {
   if (src[open] != '(' || _isPsArray(src, open) || !_calleeBefore(src, open)) {
-    return false;
+    return null;
   }
   final String lead = src.substring(open < 200 ? 0 : open - 200, open);
   // 被调用的名字：Dart 的泛型实参（`gitAt<int>(`）、`.call(` / `?.call(`
@@ -3783,14 +3979,17 @@ bool _gitLaunchCall(String src, int open, int before) {
       .group(1)!
       .replaceFirst(RegExp(r'[?!]?\.call$'), '')
       .replaceAll(RegExp(r'[?!]'), '');
-  if (RegExp('^$_gitName\$').hasMatch(name.split('.').last) ||
-      _processLaunchCallee.hasMatch(name) ||
-      RegExp('$_rustGitArgs\$').hasMatch(lead)) {
-    return true;
+  if (_processLaunchCallee.hasMatch(name) ||
+      RegExp('$_rustGitArgs\$').hasMatch(lead) ||
+      RegExp(
+        '[(,]\\s*$_gitProgram\\s*,\$',
+      ).hasMatch(src.substring(open, before + 1))) {
+    return const _GitLaunch.process();
   }
-  return RegExp(
-    '[(,]\\s*(?:$_gitProgram|$_gitName)\\s*,\$',
-  ).hasMatch(src.substring(open, before + 1));
+  final String last = name.split('.').last;
+  return RegExp('^$_gitName\$').hasMatch(last)
+      ? _GitLaunch.wrapper(last)
+      : null;
 }
 
 /// PowerShell 把 `@( … )` 数组交给 git 的写法：`git @(`、`& git @(`、
@@ -3798,7 +3997,8 @@ bool _gitLaunchCall(String src, int open, int before) {
 /// `Invoke-Git @(`（`@(` 之前紧挨着的命令词）。
 final RegExp _psGitBeforeArray = RegExp(
   r'''(?:^|[\s&;|({])(?:[^\s'"]*[/\\])?'''
-  r'''(?:git(?:\.exe)?|\$\w*[gG]it\w*|[\w-]*[gG]it[\w-]*)['"]?\s+$''',
+  '(?:git(?:\\.exe)?|\\\$$_gitName|[\\w-]*?$_gitSegment[\\w-]*)'
+  r'''['"]?\s+$''',
 );
 
 /// [at] 处的元素是不是 git 命令行里子命令或全局选项的位置：所在参数表交给
@@ -3822,7 +4022,7 @@ bool _quotedAt(String src, int s) =>
     (src[s] == 'r' && s + 1 < src.length && "'\"".contains(src[s + 1]));
 
 /// 名字带 git 的调用名紧挨在 `(` 前（`self.git(`、`_git(`、`runGit(`）。
-final RegExp _gitCallName = RegExp(r'(?:^|[^\w])\w*[gG]it\w*\s*$');
+final RegExp _gitCallName = RegExp('(?:^|[^\\w])$_gitName\\s*\$');
 
 /// 函数定义（`def git(self, *args)`、`fn git(`、`function git(`）的形参表不是调用。
 final RegExp _definitionName = RegExp(r'\b(?:def|fn|function)\s+\w+\s*$');
@@ -3883,15 +4083,33 @@ int _gitListOpen(String src, List<bool> nonCode, int at) {
 }
 
 /// [open] 处的序列字面量（`[`，或 [_sequenceParen] 认的 `(`）是不是交给 git 的
-/// 参数表：表前紧挨着 git 调用（[_gitCallBeforeList]），或表的第一个元素就是
-/// `'git'`。
+/// 参数表：表前紧挨着 git 调用（[_gitCallBeforeList]、起进程的 API 收名字带 git
+/// 的程序变量 [_gitVariableProgramBeforeList]），或表的第一个元素就是 `'git'`
+/// （[_gitHeaded]）。
 bool _isGitList(String src, int open) {
-  final String before = src.substring(open < 200 ? 0 : open - 200, open);
-  return _gitCallBeforeList.hasMatch(before) ||
-      RegExp(
-            r'''\s*['"]git(?:\.exe)?['"]\s*[,\])]''',
-          ).matchAsPrefix(src, open + 1) !=
-          null;
+  final int from = open < 200 ? 0 : open - 200;
+  final String before = src.substring(from, open);
+  if (_gitCallBeforeList.hasMatch(before) || _gitHeaded(src, open)) {
+    return true;
+  }
+  final RegExpMatch? v = _gitVariableProgramBeforeList.firstMatch(before);
+  if (v == null) return false;
+  final int paren = from + v.start;
+  return _gitLaunchCall(src, paren, paren)?.process ?? false;
+}
+
+/// [open] 处的表 / 实参表以 git 程序字面量打头（`['git', …]`、`("git", …)`；
+/// 名字带 git 的变参调用 [_callArgsParen] 允许先有一个不带引号的仓库 / 目录
+/// 首参：`_git(repo, "git", …)`）：这张表就是一整条 git 命令行。
+bool _gitHeaded(String src, int open) {
+  final RegExp head = RegExp(r'''\s*['"]git(?:\.exe)?['"]\s*[,\])]''');
+  if (head.matchAsPrefix(src, open + 1) != null) return true;
+  if (!_callArgsParen(src, open)) return false;
+  final List<_Element> els = _elementsFrom(src, open + 1, 2);
+  return els.length == 2 &&
+      !_quotedAt(src, els.first.start) &&
+      RegExp(r'^git(?:\.exe)?$').hasMatch(els[1].text) &&
+      els[1].literal;
 }
 
 /// [open] 处交给 git 的参数表（`[`、PowerShell `@(` 的 `(`、名字带 git 的变参
@@ -3968,7 +4186,18 @@ void _readGitList(String src, int open, GitConfigScan scan) {
   }
   final bool ps = _isPsArray(src, open);
   final bool call = _callArgsParen(src, open);
-  if (!ps && !call && !_directCallArg(src, scan._maskOf(src), open)) {
+  // 名字带 git 的变参调用（[_gitVariadicCall]）的实参表同样只凭名字认。
+  final String? callee = call
+      ? RegExp(
+          r'([\w$]+)\s*$',
+        ).firstMatch(src.substring(open < 200 ? 0 : open - 200, open))?.group(1)
+      : null;
+  final _GitLaunch? launch = ps
+      ? null
+      : call
+      ? (callee == null ? null : _GitLaunch.wrapper(callee))
+      : _directCallArg(src, scan._maskOf(src), open);
+  if (!ps && launch == null) {
     scan.problems.add(
       '交给 git 的参数表没有直接写在起 git 进程的调用的实参里（赋给变量 / 返回出去 / '
       '放进别的容器 / 交给 list()、List.of、Array.from、append 之类别的调用），git '
@@ -3978,6 +4207,14 @@ void _readGitList(String src, int open, GitConfigScan scan) {
       '${_lineAt(src, open)}',
     );
     return;
+  }
+  // 只凭名字放行、表又以 git 程序打头（整条 git 命令行）时，要等包装推完核对
+  // （[_settleWrapperReleases]）。不以 git 打头的表留下来再改也藏不住什么：
+  // 它要到 git 手里，还得经过 `['git', *x]`、`Process.run('git', x)` 这类照样
+  // 会被扫到、判红的写法。
+  final String? wrapper = launch?.wrapper;
+  if (wrapper != null && _gitHeaded(src, open)) {
+    scan._wrapperReleases[open] = (wrapper, _lineAt(src, open));
   }
   final _Element? tail = call ? null : _listTail(src, close, ps: ps);
   _readGitArgs(
@@ -4189,12 +4426,14 @@ void _scanArgLists(String src, GitConfigScan scan) {
 }
 
 /// 把整份参数表交给 git 的实参位置：`Process.runSync('git', X)`、
-/// `spawnSync('git', X)`、`runProcess(gitExe, X)`，匹配到 X 的第一个字符为止
-/// （组 1 是 X 前面的展开 `...` / `*`）。`ProcessException('git', args, …)` 只是
-/// 报错对象，不起进程。X 按整个表达式判，不按它开头的记号判
-/// （[_scanOpaqueArgSources]）。
+/// `spawnSync('git', X)`、`Process.run(gitExe, X)`，匹配到 X 的第一个字符为止
+/// （组 1 是 git 程序来自的变量名，程序是字面量时为 null）。
+/// `ProcessException('git', args, …)` 只是报错对象，不起进程。X 按整个表达式判，
+/// 不按它开头的记号判（[_scanOpaqueArgSources]）。
 final RegExp _gitArgsExpression = RegExp(
-  r'''(?<!ProcessException)\(\s*(?:['"]git(?:\.exe)?['"]|\w*[gG]it(?:Exe|Executable|Bin)\b)\s*,\s*(\.\.\.|\*)?(?=\S)''',
+  '(?<!ProcessException)\\(\\s*(?:$_gitProgram'
+  '|(\\w*?$_gitSegment(?:Exe|Executable|Bin)\\b))'
+  r'\s*,\s*(?:\.\.\.|\*)?(?=\S)',
 );
 
 /// 参数表里在 git 子命令位置之前的展开：`["git", *args]`、`['git', ...rest]`、
@@ -4256,6 +4495,18 @@ void _scanOpaqueArgSources(String src, GitConfigScan scan) {
       continue;
     }
     if (src[x] == ')') continue;
+    // git 程序来自名字带 git 的变量（`gitExe`）时，「这是起 git」只凭名字认：
+    // 接收它的必须是起进程的 API（[_processLaunchCallee]），交给别的调用
+    // （`keep(gitExe, args)`）就看不出 git 会不会被起、参数会不会留下来再改。
+    final String? program = m.group(1);
+    if (program != null &&
+        !(_gitLaunchCall(src, m.start, m.start)?.process ?? false)) {
+      scan.problems.add(
+        'git 程序来自变量 $program，接收它的不是起进程的 API（Process.run / '
+        'subprocess / spawn 这类），看不出 git 会不会被起、收到什么：$line',
+      );
+      continue;
+    }
     final String? name = ident.matchAsPrefix(src, x)?.group(1);
     _judgeOpaque(src, m.start, line, name, scan);
   }
@@ -4263,7 +4514,7 @@ void _scanOpaqueArgSources(String src, GitConfigScan scan) {
   // （[_gitCallBeforeList] 按参数表扫）。`.args(变量)` 是转发，按同一条规则判；
   // `.arg(…)` 逐个追加，参数表拼不出来，判红。
   for (final RegExpMatch m in RegExp(
-    r'Command::new\(\s*(?:"git(?:\.exe)?"|&?\w*[gG]it\w*)\s*\)',
+    'Command::new\\(\\s*(?:"git(?:\\.exe)?"|&?$_gitName)\\s*\\)',
   ).allMatches(src)) {
     if (_lineAt(src, m.start).startsWith('//')) continue;
     final int semi = src.indexOf(';', m.end);
@@ -4515,6 +4766,7 @@ GitConfigScan scanGitConfigRegistrations(
   _scanArgLists(source, scan);
   _scanOpaqueArgSources(source, scan);
   _scanWrapperCalls(source, scan, imported);
+  _settleWrapperReleases(scan);
   _scanEnvInjection(source, scan);
   _scanProcessStartInfo(source, scan);
   // 同一处展开可能既按参数表（[_scanOpaqueArgSources]）又按包装绑定

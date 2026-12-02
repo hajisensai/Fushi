@@ -42,7 +42,7 @@ const String kWorkerFilesManifest = 'worker_files.txt';
 typedef SchedOfficialScriptsFn = Future<SchedWorkerFiles> Function();
 
 /// What of its environment git gets when the worker files are read from
-/// develop, here and in worker_shim.sh sgit (GIT_ENV_KEEP / GIT_ENV_PROXY;
+/// develop, here and in worker_shim.sh safe_git (GIT_ENV_KEEP / GIT_ENV_PROXY;
 /// sched_worker_scripts_test.dart holds the two together), each in any case
 /// (the shim also takes the proxy variables from the owner's prepare.env).
 /// Nothing else: no GIT_* variable, no home.
@@ -295,7 +295,7 @@ String schedScriptsStatus(
 /// [tempParent] (a few MB of trees, then the few files), removed
 /// afterwards. Throws [StateError] saying what failed.
 ///
-/// Git runs as worker_shim.sh sgit runs it: of [environment] (this
+/// Git runs as worker_shim.sh safe_git runs it: of [environment] (this
 /// process's by default) only [workerGitEnvironment] -- PATH, what Windows
 /// needs to open a socket and the proxy variables in any case; no GIT_*
 /// variable picks a repository, config or object store,

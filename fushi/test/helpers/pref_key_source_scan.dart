@@ -228,8 +228,14 @@ Expression? _stringBuilderBody(AstNode f) {
 ///    （`'$kFooPrefix$id'`）或另一个键构造函数（`'${fooKey(id)}~'`）就继续解析下去；
 ///  - 键构造函数 / getter（`fooKey(id)`、`_key(legacy)`）：返回类型 `String`、体是单个表达式
 ///    或单条 `return`。本文件的优先，跨文件按写法收窄（见 [_buildersNamed]）；
-///  - 局部变量：本文件里调用点之前最近的一次 `String x = …` 声明的初值。
-/// 解析不出任何写死部分的（参数原样转发、字段、`'${base}__$id'`）不产出模式。
+///  - 裸名字的变量：按 [_variableBindingOf] 顺着值不会变的那条声明取初值再拆——作用域内
+///    由内向外最近的局部绑定，其次所在类型声明的同名字段，再其次本文件的同名顶层变量；只有
+///    `final` / `const` 且带初值的才取（[_fixedInitializerOf]，与 [resolvePrefKeyArgument]
+///    同一口径），所以带插值初值的 final 字段（`final String _k = 'audiobook_pos_$id';`）
+///    照样拆得出模式。
+/// 解析不出任何写死部分的不产出模式：参数原样转发、形参 / 循环变量 / 模式变量、`var` 或
+/// 非 final 的局部变量与字段（可重新赋值）、作用域外的同名局部变量，以及开头的插值拆不出
+/// 写死前缀、后缀又不够长的（`'${base}__$id'`，`base` 是形参或可重新赋值的变量）。
 ///
 /// 只看库层的读写入口（`getPref*` / `setPref*` / `prefOf` / `prefOrNull` / `deletePref*` /
 /// `removePref*` / `watchPref*`，清单见 [isPrefLibraryEntry]）。来源自己的短键（`getPreference(key: …)`）落在开放命名空间 `src:` 里，
