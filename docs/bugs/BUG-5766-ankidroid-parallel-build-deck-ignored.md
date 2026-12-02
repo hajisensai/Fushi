@@ -25,4 +25,9 @@
   卡 update 才移卡组、未知笔记类型 id 抛），断言两张卡都进所选卡组、过期 id 读成 `null`；修复前前两个场景红（卡在卡组 1、过期笔记类型 id 抛 NPE），
   卡组场景只钉契约（真实 provider 对未知卡组 id 回空 cursor，修复前后都对）。
   `fushi/android/app/src/test/kotlin/app/fushi/reader/AnkiChannelHandlerErrorCodeTest.kt` 咬住兜底分类。
-- **备注**：未在装 kuma3 的真机上复测（本机没有）；契约以上游源码与 AAR 反编译为准。
+- **备注**：实机验证（2026-12-02，x86_64 模拟器）：探针 APK 内嵌本分支生产 `DirectAnkiProvider` 原文，对真实
+  AnkiDroid 2.26.0alpha16 parallel.A（`com.ichi2.anki.a`，与 kuma3 同一代 `CardContentProvider`）跑：修复前写法
+  卡进 Default（deck 1），修复后进所选 Mining；过期笔记类型 id 读成 `null`；AnkiDroid 卡组列表 Default 1 / Mining 1。
+  kuma3 v39 只发 arm64 包，在 x86_64 模拟器的 ARM 转译下 Rust 后端返回 null、provider 不可用，未能直接测 kuma3。
+  顺带发现（AnkiDroid 侧，非本仓）：2.25.3 正式版的并行包 provider 只认主包 authority 与主包权限，第三方 app
+  无法使用；2.26 alpha 起改成按包名，kuma3 基于后者。
