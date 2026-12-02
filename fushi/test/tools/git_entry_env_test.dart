@@ -1,3 +1,5 @@
+// tests-for-changes: **
+
 import 'dart:convert';
 import 'dart:io';
 
@@ -643,9 +645,24 @@ void main() {
         'subprocess.run(args=["git", "status"])',
         'subprocess.run(\n    # comment\n    ["git", "status"],\n)',
         "run(command: <String>['git', 'status']);",
+        // 函数定义里的形参默认值（Python 形参表、Dart 命名 / 可选位置形参组）
+        // 是定义，不是起进程。
+        'def zz(cmd=["git", "status"]):\n    pass',
+        'Future<void> zz({\n  List<String> gitCommand = const <String>[\'git\'],\n'
+            '}) async {}',
+        "void zz([List<String> gitCommand = const <String>['git']]) {}",
       ]) {
         expect(problemsOf(src), isEmpty, reason: src);
       }
+      // 实参前面的注释不是实参：注释后面的参数表照常按 git 参数读。
+      expect(
+        commandsOf(
+          "void zz() {\n  Process.runSync(\n    'git',\n"
+          '    // 注释\n'
+          "    <String>['config', 'alias.x', '!x'],\n  );\n}",
+        ),
+        <String, String>{'alias.x': '!x'},
+      );
     });
 
     test('配置键按 git 的切法认：子节来自插值照样按节名 + 键名判，配置文件指向空设备不算换配置', () {
@@ -4108,13 +4125,26 @@ void _scanOpaqueArgSources(String src, GitConfigScan scan) {
       _readGitList(src, m.start, scan);
       continue;
     }
-    final int list = _listLiteralOpen(src, m.end);
+    // X 前面的空白与整行注释（`'git',\n // …\n <String>[`）不是实参，跳过。
+    int x = m.end;
+    while (x < src.length) {
+      if (' \t\r\n'.contains(src[x])) {
+        x++;
+      } else if (src.startsWith('//', x) || src[x] == '#') {
+        final int nl = src.indexOf('\n', x);
+        x = nl < 0 ? src.length : nl;
+      } else {
+        break;
+      }
+    }
+    if (x >= src.length) continue;
+    final int list = _listLiteralOpen(src, x);
     if (list >= 0) {
       _readGitList(src, list, scan);
       continue;
     }
-    if (src[m.end] == ')') continue;
-    final String? name = ident.matchAsPrefix(src, m.end)?.group(1);
+    if (src[x] == ')') continue;
+    final String? name = ident.matchAsPrefix(src, x)?.group(1);
     _judgeOpaque(src, m.start, line, name, scan);
   }
   // Rust：`Command::new("git")` 这一条语句里，参数表只认 `.args([字面量…])`
@@ -4180,8 +4210,12 @@ void _scanOpaqueArgSources(String src, GitConfigScan scan) {
     }
     // 名字带 git 的函数定义里的 `[`（Dart 可选位置参数组、Python 默认值）不是
     // 交给 git 的参数表。
-    // 只看包住这张表、还没闭合的那个 `(`：前面已经闭合的 `def f(…)` 形参表不算。
-    final int paren = _enclosingOpen(src, (int k) => nonCode[k], open);
+    // 只看包住这张表、还没闭合的那个 `(`（前面已经闭合的 `def f(…)` 形参表不算）；
+    // Dart 的命名 / 可选位置形参组 `{…}` / `[…]` 里的默认值往外再找一层。
+    int paren = _enclosingOpen(src, (int k) => nonCode[k], open);
+    while (paren >= 0 && '[{'.contains(src[paren])) {
+      paren = _enclosingOpen(src, (int k) => nonCode[k], paren);
+    }
     if (src[open] == '[' && paren >= 0 && src[paren] == '(') {
       final RegExpMatch? callee = RegExp(
         r'[\w$]+\s*$',
