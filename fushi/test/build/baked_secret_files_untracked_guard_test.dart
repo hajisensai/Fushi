@@ -191,6 +191,14 @@ void main() {
       expect(setup, contains('update-index --no-skip-worktree'));
       expect(setup, contains('check-ignore'));
       expect(setup, contains('fushi-baked-secrets'), reason: '清标记前要先备份真值');
+      // 每个 worktree 各存一份备份，谁也不覆盖谁。
+      expect(setup, contains("'by-worktree'"));
+      // 顺序：先把工作区写回入库内容、核对，最后才清标记——任何一步失败都不会留下
+      // 「没有标记 + 真值」。
+      final int restore = setup.indexOf('Write-GitBlob -Worktree');
+      final int clear = setup.indexOf('update-index --no-skip-worktree');
+      expect(restore, greaterThan(0));
+      expect(clear, greaterThan(restore));
     });
   });
 
@@ -406,6 +414,172 @@ void main() {
       // 推新分支时 github.event.before 是全零：只能查全树。
       expect(_run(dir, <String>['ci', '0' * 40]).code, 0);
       expect(_run(dir, <String>['range', _head(dir), 'HEAD']).code, 0);
+    });
+
+    test('range 里的合并：并入基线分支不算新内容，冲突解决写进的新值照样红', () {
+      final Directory dir = _scratchRepo();
+      // dev 上（基线，不在被查范围内）已经有一个违规文件。
+      _ok(_git(dir, <String>['checkout', '-q', '-b', 'dev']), 'checkout dev');
+      _commitFile(
+        dir,
+        'fushi/lib/x/legacy_secret.dart',
+        '// nothing\n',
+        'dev legacy',
+      );
+      _commitFile(dir, 'shared.txt', 'dev\n', 'dev shared');
+      _ok(_git(dir, <String>['checkout', '-q', 'main']), 'checkout main');
+      final String base = _head(dir);
+      _ok(_git(dir, <String>['checkout', '-q', '-b', 'feature']), 'feature');
+      _commitFile(dir, 'feature.txt', 'f\n', 'feature work');
+      // 「Merge dev into feature」：结果里的 legacy_secret.dart 等于第二父。
+      _ok(
+        _git(dir, <String>['merge', '-q', '--no-ff', '-m', 'merge dev', 'dev']),
+        'merge dev',
+      );
+      final ({int code, String out}) clean = _run(dir, <String>[
+        'range',
+        'dev',
+        'HEAD',
+      ]);
+      expect(clean.code, 0, reason: clean.out);
+
+      // 冲突合并，解决时把真值写进了一个与两父都不同的文件（28ddd5347e 的形态）。
+      _ok(_git(dir, <String>['checkout', '-q', '-b', 'side', base]), 'side');
+      _commitFile(dir, 'shared.txt', 'side\n', 'side shared');
+      _ok(_git(dir, <String>['checkout', '-q', 'feature']), 'feature');
+      final String before = _head(dir);
+      expect(
+        _git(dir, <String>['merge', '-q', 'side']).exitCode,
+        isNot(0),
+        reason: '应当冲突',
+      );
+      File('${dir.path}/shared.txt').writeAsStringSync('resolved\n');
+      File(
+        '${dir.path}/fushi/lib/x/demo_secret.example.dart',
+      ).writeAsStringSync("const String kDemoKey = '';\n");
+      File(
+        '${dir.path}/fushi/lib/x/logic.dart',
+      ).writeAsStringSync("const String kDemoKey = 'resolved-real';\n");
+      _ok(_git(dir, <String>['add', '-A']), 'git add');
+      _ok(_git(dir, <String>['commit', '-q', '-m', 'merge side']), 'commit');
+      final ({int code, String out}) red = _run(dir, <String>[
+        'range',
+        before,
+        'HEAD',
+      ]);
+      expect(red.code, 1);
+      expect(red.out, contains('fushi/lib/x/logic.dart:1'));
+    });
+
+    test('range：改一个基线里早已违规的文件，不把旧违规算成这个提交的', () {
+      final Directory dir = _scratchRepo();
+      _commitFile(
+        dir,
+        'fushi/lib/x/old.dart',
+        "const String kDemoKey = 'old-real';\n",
+        'old leak (already public)',
+      );
+      final String base = _head(dir);
+      _commitFile(
+        dir,
+        'fushi/lib/x/old.dart',
+        "const String kDemoKey = 'old-real';\nfinal int touched = 1;\n",
+        'touch',
+      );
+      final ({int code, String out}) r = _run(dir, <String>[
+        'range',
+        base,
+        'HEAD',
+      ]);
+      expect(r.code, 0, reason: r.out);
+      _commitFile(
+        dir,
+        'fushi/lib/x/old.dart',
+        "const String kDemoKey = 'new-real';\n",
+        'change value',
+      );
+      expect(_run(dir, <String>['range', base, 'HEAD']).code, 1);
+    });
+
+    test('ci：BASE 不是本仓的提交（force push 后的 before）判红，不退回只查树', () {
+      final Directory dir = _scratchRepo();
+      final ({int code, String out}) r = _run(dir, <String>['ci', 'ab' * 20]);
+      expect(r.code, 1);
+      expect(r.out, contains('is not a commit'));
+      expect(_run(dir, <String>['ci', '']).code, 0);
+    });
+
+    test('本机真值出现在任何被跟踪文件里（yaml、换了常量名）：红，且不打印真值', () {
+      final Directory dir = _scratchRepo();
+      final String value = 'local-${'x9' * 6}';
+      File(
+        '${dir.path}/fushi/lib/x/demo_secret.dart',
+      ).writeAsStringSync("const String kDemoKey = '$value';\n");
+      File('${dir.path}/config.yaml').writeAsStringSync('a: 1\nkey: $value\n');
+      File('${dir.path}/fushi/lib/x/other.dart').writeAsStringSync(
+        "const Map<String, String> m = <String, String>{'k': '$value'};\n",
+      );
+      _ok(_git(dir, <String>['add', 'config.yaml', 'fushi/lib']), 'git add');
+      final ({int code, String out}) r = _run(dir, <String>['staged']);
+      expect(r.code, 1);
+      expect(r.out, contains('config.yaml:2'));
+      expect(r.out, contains('fushi/lib/x/other.dart:1'));
+      expect(r.out, isNot(contains(value)));
+      expect(_guard(dir, 'tree'), 1);
+    });
+
+    test('模板注释里纯 a-f 的 32 位十六进制串：红', () {
+      final Directory dir = _scratchRepo();
+      File(
+        '${dir.path}/fushi/lib/x/demo_secret.example.dart',
+      ).writeAsStringSync(
+        '// ${'abcdef' * 6}\n'
+        "const String kDemoKey = '';\n",
+      );
+      _ok(_git(dir, <String>['add', '.']), 'git add');
+      expect(_guard(dir, 'staged'), 1);
+    });
+
+    test('blob:none 部分克隆里 range 照样读得到改动的 blob', () {
+      final Directory dir = _scratchRepo();
+      final String base = _head(dir);
+      _commitFile(
+        dir,
+        'fushi/lib/x/logic.dart',
+        "const String kDemoKey = 'partial-real';\n",
+        'leak',
+      );
+      _ok(
+        _git(dir, <String>['config', 'uploadpack.allowFilter', 'true']),
+        'config',
+      );
+      _ok(
+        _git(dir, <String>['config', 'uploadpack.allowAnySHA1InWant', 'true']),
+        'config',
+      );
+      final Directory clone = Directory.systemTemp.createTempSync('sg_part_');
+      addTearDown(() => clone.deleteSync(recursive: true));
+      _ok(
+        Process.runSync('git', <String>[
+          'clone',
+          '-q',
+          '--no-local',
+          '--filter=blob:none',
+          '--no-checkout',
+          dir.uri.toString(),
+          '${clone.path}/c',
+        ]),
+        'partial clone',
+      );
+      final Directory c = Directory('${clone.path}/c');
+      _ok(_git(c, <String>['checkout', '-q', 'main']), 'checkout');
+      final ({int code, String out}) r = _run(c, <String>[
+        'range',
+        base,
+        'HEAD',
+      ]);
+      expect(r.code, 1, reason: r.out);
+      expect(r.out, contains('fushi/lib/x/logic.dart:1'));
     });
 
     test('用法错误：64', () {

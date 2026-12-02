@@ -86,49 +86,104 @@ $mainN = ($mainWt -replace '\\', '/')
 #
 # 真值备份目录：git 公共目录下(主 checkout 与所有 worktree 共用、永不入库)。清旧
 # skip-worktree 标记前先把真值存到这里，迁移后再从这里放回被忽略的路径。
+#   by-worktree/<worktree 路径>/<f>  每个 worktree 各存一份，谁也不覆盖谁；
+#   <f>                              放回时用的那份：主 checkout 的值优先(总是写)，
+#                                    其它 worktree 只在它缺失时补，内容不同就报出来、
+#                                    不覆盖(那份值仍在 by-worktree 里)。
 $commonDir = (& git rev-parse --path-format=absolute --git-common-dir | Out-String).Trim()
 $secretBackup = Join-Path $commonDir 'fushi-baked-secrets'
 
+function Test-SameFile {
+    param([string]$A, [string]$B)
+    (Test-Path -LiteralPath $A) -and (Test-Path -LiteralPath $B) -and
+        ((Get-FileHash -LiteralPath $A).Hash -eq (Get-FileHash -LiteralPath $B).Hash)
+}
+
+function Copy-Verified {
+    # 拷完逐字节比对；不一致就抛，调用方据此不去清标记。
+    param([string]$Source, [string]$Destination)
+    New-Item -ItemType Directory -Force -Path (Split-Path -Parent $Destination) | Out-Null
+    Copy-Item -Force -LiteralPath $Source -Destination $Destination
+    if (-not (Test-SameFile $Source $Destination)) { throw "备份 $Destination 与原文件不一致" }
+}
+
+function Write-GitBlob {
+    # 把 index 里的 blob 原样(字节)写到 $Dest。不走 PowerShell 管道：管道按行转码，会改坏
+    # 内容与换行。
+    param([string]$Worktree, [string]$Spec, [string]$Dest)
+    $psi = New-Object System.Diagnostics.ProcessStartInfo
+    $psi.FileName = 'git'
+    $psi.Arguments = "-C `"$Worktree`" cat-file blob `"$Spec`""
+    $psi.UseShellExecute = $false
+    $psi.RedirectStandardOutput = $true
+    $psi.RedirectStandardError = $true
+    $p = [System.Diagnostics.Process]::Start($psi)
+    $err = $p.StandardError.ReadToEndAsync()
+    $ms = New-Object System.IO.MemoryStream
+    $p.StandardOutput.BaseStream.CopyTo($ms)
+    $p.WaitForExit()
+    if ($p.ExitCode -ne 0) { throw "git cat-file blob $Spec 失败: $($err.Result)" }
+    [System.IO.File]::WriteAllBytes($Dest, $ms.ToArray())
+}
+
 function Clear-LegacySkipWorktreeSecret {
-    # 一个 worktree 里旧方案留下的 skip-worktree 密钥文件：真值(与 HEAD 不同的内容)先备份
-    # 到 $secretBackup，再去掉标记、把跟踪文件还原成入库版本——否则拉到「该文件已不入库」
-    # 的提交时 git 报 "local changes would be overwritten" 拒绝更新。之后在新代码上跑一次
-    # 本脚本，真值从备份放回被忽略的同一路径。
-    param([string]$Worktree)
+    # 一个 worktree 里旧方案留下的 skip-worktree 密钥文件。顺序保证任何一步失败都不会留下
+    # 「没有标记 + 真值」(BUG-5786 的原形态)：
+    #   1. 工作区内容与 index 不同(真值)就先备份，逐字节核对；
+    #   2. 标记还在时，把工作区文件写回 index 里的入库内容，核对 blob id；
+    #   3. 最后才清标记。
+    # 1、2 失败就抛、标记还在；3 失败时文件已是入库内容，无害。不清标记的话，拉到「该文件已不
+    # 入库」的提交时 git 报 "local changes would be overwritten" 拒绝更新。之后在新代码上
+    # 跑一次本脚本，真值从备份放回被忽略的同一路径。
+    param([string]$Worktree, [bool]$IsMain)
     $flagged = & git -C $Worktree ls-files -v |
         Where-Object { $_ -match '^[Ss] ' } |
         ForEach-Object { ($_ -replace '^[Ss] ', '').Trim() } |
         Where-Object { $_ -like '*_secret.dart' }
+    $wtId = ($Worktree -replace '[:\\/ ]+', '_').Trim('_')
     foreach ($f in $flagged) {
         $file = Join-Path $Worktree $f
+        $indexBlob = (& git -C $Worktree rev-parse ":$f" | Out-String).Trim()
+        if ($LASTEXITCODE -ne 0 -or -not $indexBlob) { throw "$Worktree : 读不到 index 里的 $f" }
         if (Test-Path -LiteralPath $file) {
-            $headBlob = (& git -C $Worktree rev-parse "HEAD:$f" | Out-String).Trim()
             $workBlob = (& git -C $Worktree hash-object -- $f | Out-String).Trim()
-            if ($workBlob -and $workBlob -ne $headBlob) {
-                $bak = Join-Path $secretBackup $f
-                New-Item -ItemType Directory -Force -Path (Split-Path -Parent $bak) | Out-Null
-                Copy-Item -Force -LiteralPath $file -Destination $bak
-                Write-Host "  备份真值: $f -> $bak" -ForegroundColor Green
+            if ($LASTEXITCODE -ne 0 -or -not $workBlob) { throw "$Worktree : hash-object $f 失败" }
+            if ($workBlob -ne $indexBlob) {
+                Copy-Verified -Source $file -Destination (Join-Path (Join-Path (Join-Path $secretBackup 'by-worktree') $wtId) $f)
+                $canon = Join-Path $secretBackup $f
+                if ($IsMain -or -not (Test-Path -LiteralPath $canon)) {
+                    Copy-Verified -Source $file -Destination $canon
+                    Write-Host "  备份真值: $Worktree : $f -> $canon" -ForegroundColor Green
+                }
+                elseif (-not (Test-SameFile $file $canon)) {
+                    Write-Host "  注意: $Worktree 的 $f 与已备份的值不同(主 checkout 优先)，未覆盖；它的值留在 $secretBackup/by-worktree/$wtId/$f" -ForegroundColor Yellow
+                }
             }
         }
+        Write-GitBlob -Worktree $Worktree -Spec ":$f" -Dest $file
+        $after = (& git -C $Worktree hash-object -- $f | Out-String).Trim()
+        if ($after -ne $indexBlob) { throw "$Worktree : $f 写回入库内容后核对不符($after != $indexBlob)" }
         & git -C $Worktree update-index --no-skip-worktree -- $f
-        if ($LASTEXITCODE -ne 0) { throw "$Worktree : update-index --no-skip-worktree $f 失败" }
-        & git -C $Worktree checkout -- $f
-        if ($LASTEXITCODE -ne 0) { throw "$Worktree : git checkout -- $f 失败" }
+        if ($LASTEXITCODE -ne 0) { throw "$Worktree : update-index --no-skip-worktree $f 失败(文件已是入库内容，可重跑)" }
         Write-Host "  清掉旧 skip-worktree 标记并还原入库版本: $Worktree : $f" -ForegroundColor Yellow
     }
 }
 
 if ($AllWorktrees) {
-    # 一次处理本仓库的全部 worktree(含主 checkout)。只动 skip-worktree 的 *_secret.dart。
+    # 一次处理本仓库的全部 worktree(含主 checkout，且主 checkout 先处理：它的值优先进备份)。
+    # 只动 skip-worktree 的 *_secret.dart。
     $all = & git worktree list --porcelain | Select-String '^worktree ' |
         ForEach-Object { ($_.Line -replace '^worktree ', '').Trim() }
-    foreach ($wt in $all) {
-        if (Test-Path -LiteralPath $wt) { Clear-LegacySkipWorktreeSecret -Worktree $wt }
+    $ordered = @($all | Where-Object { ($_ -replace '\\', '/') -ieq $mainN }) +
+        @($all | Where-Object { ($_ -replace '\\', '/') -ine $mainN })
+    foreach ($wt in $ordered) {
+        if (Test-Path -LiteralPath $wt) {
+            Clear-LegacySkipWorktreeSecret -Worktree $wt -IsMain ((($wt -replace '\\', '/') -ieq $mainN))
+        }
     }
 }
 else {
-    Clear-LegacySkipWorktreeSecret -Worktree $here
+    Clear-LegacySkipWorktreeSecret -Worktree $here -IsMain ($hereN -ieq $mainN)
 }
 
 # 模板是入库文件，按本 worktree 检出的版本读清单。pathspec 里的 * 跨目录匹配。
