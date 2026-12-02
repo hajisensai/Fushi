@@ -181,8 +181,11 @@ abstract final class StatFactReads {
       '备份合并门面：把一行收藏句原始列解成模型（只借表访问器的行映射，不读行）';
 
   /// 备份合并门面（`BackupMergeTarget`）：它的可直写表登记（`BackupMergeTable`）就是
-  /// 备份合并碰这几张统计表的定义处，只登记表名、不读行，这些表在这个文件里不计数；
-  /// 引擎（`backup_merge/`）里每条读写这些表的 SQL 照常计数（[exemptions]）。
+  /// 备份合并碰这几张统计表的定义处，只登记表名、不读行，这些表在这个文件里不计数。
+  /// 不计数只盖定义处：引擎（`backup_merge/`）里每条读写这些表的 SQL 照常在使用处计数
+  /// （[exemptions]）——写了字面表名的按字面量计，经登记常量转手的
+  /// （`_mergeHourlyLogs(BackupMergeTable.readingHourlyLogs, …)` →
+  /// `'UPDATE ${table.sql} …'`）由规则按常量值在引用处计（「经常量转手的表名」）。
   static const String backupMergeFacade =
       'fushi/lib/src/sync/backup_merge_target.dart';
 
@@ -364,6 +367,12 @@ abstract final class StatFactReads {
     ),
     Allowance(
       'fushi/lib/src/sync/backup_merge/backup_merge_engine.dart',
+      'reading_hourly_logs',
+      1,
+      _backupMerge,
+    ),
+    Allowance(
+      'fushi/lib/src/sync/backup_merge/backup_merge_engine.dart',
       'reading_statistics',
       2,
       _backupMerge,
@@ -372,6 +381,12 @@ abstract final class StatFactReads {
       'fushi/lib/src/sync/backup_merge/backup_merge_engine.dart',
       'study_segments',
       5,
+      _backupMerge,
+    ),
+    Allowance(
+      'fushi/lib/src/sync/backup_merge/backup_merge_engine.dart',
+      'video_hourly_logs',
+      1,
       _backupMerge,
     ),
     Allowance(

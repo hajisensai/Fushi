@@ -31,6 +31,7 @@ import 'package:fushi_lints/src/rules/backup_merge_database_handle.dart';
 import 'package:fushi_lints/src/rules/episode_session_threading.dart';
 import 'package:fushi_lints/src/rules/playback_play_sites.dart';
 import 'package:fushi_lints/src/rules/seek_landing_guess.dart';
+import 'package:fushi_lints/src/rules/stat_fact_reads_via_service.dart';
 import 'package:fushi_lints/src/rules/video_rows_via_intake.dart';
 import 'package:path/path.dart' as p;
 
@@ -40,6 +41,7 @@ Map<String, RatchetedRule Function()> _rules =
       PlaybackPlaySitesRule.ruleName: PlaybackPlaySitesRule.new,
       SeekLandingGuessRule.ruleName: SeekLandingGuessRule.new,
       BackupMergeDatabaseHandleRule.ruleName: BackupMergeDatabaseHandleRule.new,
+      StatFactReadsViaService.ruleName: StatFactReadsViaService.new,
       VideoRowsViaIntakeRule.ruleName: VideoRowsViaIntakeRule.new,
     };
 
