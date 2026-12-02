@@ -300,6 +300,45 @@ class Repo {
     ], reason: '拆得出前后缀的那处确实交给了键族守卫');
   });
 
+  test('扫描器自检：只拆出一部分取值的动态键不放过、命名实参写在键前面照样取键', () {
+    const String sample = r'''
+class Repo {
+  String _mixed(Object o) => o is int ? 'w1r_mixed_pos_$o' : o.toString();
+  String _both(Object o) => switch (o) {
+    int() => 'w1r_both_a_$o',
+    _ => 'w1r_both_b_$o',
+  };
+  void a(Prefs p, Object o) => p.setPref(_mixed(o), 1);
+  void b(Prefs p, Object o) => p.setPref(_both(o), 1);
+  Object? c(Prefs p) => p.getPref(defaultValue: false, 'w1r_named_first_unreg');
+  void d(Prefs p, String id) => p.setPref('w1r_trim_$id'.trim(), 1);
+  Object? e(Prefs p, String id, String x) =>
+      p.getPref(defaultValue: 'w1r_val_$x', 'w1r_key_$id');
+}
+''';
+    final Map<String, String> sources = <String, String>{
+      'lib/src/zz_probe.dart': maskComments(sample),
+    };
+    final _KeyRegistrationScan scan = _scanKeyRegistration(sources);
+    expect(scan.violations.keys, <String>[
+      'w1r_named_first_unreg',
+    ], reason: '命名实参写在前面时键是第一个位置实参，未登记要红');
+    expect(_ratchetDiff(scan.unresolved, const <String, int>{}).added, <String>[
+      "'lib/src/zz_probe.dart|Repo.a|_mixed(o)': 1, // 名单 0",
+      "'lib/src/zz_probe.dart|Repo.d|'w1r_trim_\$id'.trim()': 1, // 名单 0",
+    ], reason: '键构造函数有一路拆不出（o.toString()）、插值字面量嵌在别的表达式里：不能算全由键族守卫管');
+    expect(_scanDefaultBindings(sources).unregistered, <String>[
+      '  w1r_named_first_unreg ← lib/src/zz_probe.dart',
+    ], reason: '默认值对账与登记守卫取的是同一个键实参');
+    expect(DynamicPrefKeyScanner(sources).patterns().keys.toSet(), <String>{
+      'w1r_mixed_pos_*',
+      'w1r_both_a_*',
+      'w1r_both_b_*',
+      'w1r_trim_*',
+      'w1r_key_*',
+    }, reason: '拆得出的那几路照样交给键族守卫；键族守卫取的键实参与登记守卫同一个（不是 defaultValue）');
+  });
+
   test('扫描器自检：名字登记表按完整相对路径跳过，同名后缀的新文件照扫', () {
     const String sample = r'''
 void f(Prefs p) => p.setPref('w1q_suffix_unreg', 1);
@@ -800,7 +839,8 @@ const int _kDefaultBindingMinChecked = 90;
 /// 默认值对账核不了、却在调用点写了字面量默认值的存量调用点：`<路径>|<声明路径>|<键实参原文>`
 /// → 该声明里这种调用点的处数（路径相对 `fushi/`，声明路径见 `enclosingDeclarationPath`）。
 /// 带键形参的转发包装（参数作键），与守卫对不到登记键族的动态键（键构造函数经
-/// `PositionPrefKeys` 这类对象拼键、getter 作键）。按调用点计数、双向逐项比次数
+/// `PositionPrefKeys` 这类对象拼键、getter 作键；键构造函数只有一部分取值拆得出前后缀的，
+/// 拆不出的那一路同样算对不到）。按调用点计数、双向逐项比次数
 /// （[_ratchetDiff]）：同一文件里同名形参的新包装、同一声明里多写一处都是新增，删掉一处
 /// 不改名单就是过期。只减不增——根本解是 F2（读写只收类型化的 `PrefKey` / 带默认值的
 /// `PrefKeyFamily`，包装的形参也只能是 `PrefKey`），见 BUG-5740。
@@ -849,7 +889,13 @@ const Map<String, int> _kUnverifiableDefaultSites = <String, int>{
       1,
   '../packages/fushi_engine/lib/sync/local_library_host_service/videos.part.dart|LocalVideoLibraryHost.getVideoPlayback|videoRemoteSecondarySubtitleAtPrefKey(id)':
       1,
+  '../packages/fushi_engine/lib/sync/local_library_host_service/videos.part.dart|LocalVideoLibraryHost.getVideoPosition|videoRemotePositionEpisodeAtPrefKey(id, episodeIndex)':
+      1,
+  '../packages/fushi_engine/lib/sync/local_library_host_service/videos.part.dart|LocalVideoLibraryHost.getVideoPosition|videoRemotePositionEpisodePrefKey(id, episodeIndex)':
+      1,
   '../packages/fushi_server/lib/src/server_subtitle_providers.dart|prefString|key':
+      1,
+  'lib/src/media/video/online/anime_source_detail_page.dart|_AnimeSourceDetailPageState._reloadResumeIndex|videoRemotePositionEpisodeAtPrefKey(members[index].id, 0)':
       1,
   'lib/src/media/video/online/anime_source_library.dart|readAnimeOnlinePosition.readInt|key':
       1,
@@ -860,6 +906,10 @@ const Map<String, int> _kUnverifiableDefaultSites = <String, int>{
   'lib/src/models/preferences_repository.dart|PreferencesRepository.popupBottomDockedIn|key':
       2,
   'lib/src/models/theme_notifier.dart|ThemeNotifier._colorPref|key': 1,
+  'lib/src/pages/implementations/home_video_page.dart|_HomeVideoPageState._adoptCloudStreamPosition|videoRemotePositionEpisodeAtPrefKey(bookUid, 0)':
+      1,
+  'lib/src/pages/implementations/home_video_page.dart|_HomeVideoPageState._adoptCloudStreamPosition|videoRemotePositionEpisodePrefKey(bookUid, 0)':
+      1,
   'lib/src/pages/implementations/video_fushi_page.dart|_VideoFushiPageState._readPersistedRemoteDelayAtMs|videoRemoteDelayAtPrefKey(uid)':
       1,
   'lib/src/pages/implementations/video_fushi_page.dart|_VideoFushiPageState._readPersistedRemoteDelayMs|videoRemoteDelayPrefKey(uid)':
@@ -871,6 +921,10 @@ const Map<String, int> _kUnverifiableDefaultSites = <String, int>{
   'lib/src/sync/interconnect_playback_position_sync.dart|_PlaybackPositionLocal.read|audiobookPositionAtPrefKey(key)':
       1,
   'lib/src/sync/interconnect_playback_position_sync.dart|_PlaybackPositionLocal.read|audiobookPositionPrefKey(key)':
+      1,
+  'lib/src/sync/interconnect_playback_position_sync.dart|readLocalRemoteVideoPosition|videoRemotePositionEpisodeAtPrefKey(uid, episodeIndex)':
+      1,
+  'lib/src/sync/interconnect_playback_position_sync.dart|readLocalRemoteVideoPosition|videoRemotePositionEpisodePrefKey(uid, episodeIndex)':
       1,
   'lib/src/sync/sync_manager.dart|SyncManager._syncBookProgress|audiobookPositionAtPrefKey(book.bookKey)':
       1,
@@ -891,7 +945,8 @@ const String _kNameRegistryPath = 'lib/src/models/preference_keys.dart';
 /// （`this.x`、`var` / 可重新赋值的局部变量、下标、条件表达式、批量写的 Map 字面量……）、
 /// [PrefKeyOrigin.parameter]（带键形参的转发包装、存储层实现本身），或拆不出写死前后缀的
 /// [PrefKeyOrigin.dynamicKey]（`static final` / 不带 `this.` 的实例字段作键、体里没有字面量的键
-/// 构造函数……）。按调用点计数、双向逐项比次数（[_ratchetDiff]）：新写一处
+/// 构造函数、只有一部分取值拆得出前后缀的键构造函数——`videoRemotePositionEpisodePrefKey` 的
+/// `#ep` 那一路是插值字面量，`<= 0` 那一路经 `PositionPrefKeys` 对象拼键，拆不出……）。按调用点计数、双向逐项比次数（[_ratchetDiff]）：新写一处
 /// `var k = 'x'; setPref(k, …)` / `setPref(b ? 'a' : 'b', …)` / `setPref(ks[0], …)` /
 /// `setPref(_field, …)` 都是新增。
 /// 只减不增——根本解是 F2（读写只收类型化的 `PrefKey`），落地时清零，见 BUG-5740。
@@ -1008,6 +1063,10 @@ const Map<String, int> _kUnresolvedKeySites = <String, int>{
       1,
   '../packages/fushi_engine/lib/sync/local_library_host_service/videos.part.dart|LocalVideoLibraryHost._readNullableStringPref|key':
       1,
+  '../packages/fushi_engine/lib/sync/local_library_host_service/videos.part.dart|LocalVideoLibraryHost._writeVideoPositionWinner|videoRemotePositionEpisodeAtPrefKey(id, episodeIndex)':
+      1,
+  '../packages/fushi_engine/lib/sync/local_library_host_service/videos.part.dart|LocalVideoLibraryHost._writeVideoPositionWinner|videoRemotePositionEpisodePrefKey(id, episodeIndex)':
+      1,
   '../packages/fushi_engine/lib/sync/local_library_host_service/videos.part.dart|LocalVideoLibraryHost.getVideoPlayback|videoRemoteAudioTrackAtPrefKey(id)':
       1,
   '../packages/fushi_engine/lib/sync/local_library_host_service/videos.part.dart|LocalVideoLibraryHost.getVideoPlayback|videoRemoteCompletedAtPrefKey(id)':
@@ -1023,6 +1082,10 @@ const Map<String, int> _kUnresolvedKeySites = <String, int>{
   '../packages/fushi_engine/lib/sync/local_library_host_service/videos.part.dart|LocalVideoLibraryHost.getVideoPlayback|videoRemoteSecondaryDelayPrefKey(id)':
       1,
   '../packages/fushi_engine/lib/sync/local_library_host_service/videos.part.dart|LocalVideoLibraryHost.getVideoPlayback|videoRemoteSecondarySubtitleAtPrefKey(id)':
+      1,
+  '../packages/fushi_engine/lib/sync/local_library_host_service/videos.part.dart|LocalVideoLibraryHost.getVideoPosition|videoRemotePositionEpisodeAtPrefKey(id, episodeIndex)':
+      1,
+  '../packages/fushi_engine/lib/sync/local_library_host_service/videos.part.dart|LocalVideoLibraryHost.getVideoPosition|videoRemotePositionEpisodePrefKey(id, episodeIndex)':
       1,
   '../packages/fushi_engine/lib/sync/local_library_host_service/videos.part.dart|LocalVideoLibraryHost.putVideoPlayback|videoRemoteAudioTrackAtPrefKey(id)':
       1,
@@ -1077,6 +1140,8 @@ const Map<String, int> _kUnresolvedKeySites = <String, int>{
   'lib/src/media/media_source.dart|MediaSource._convergeLegacyOverrideTitleRow|canonicalDbKey':
       1,
   'lib/src/media/music/mpv_music_output_backend.dart|MpvMusicOutputBackend._syncPlatformFormat|rate':
+      1,
+  'lib/src/media/video/online/anime_source_detail_page.dart|_AnimeSourceDetailPageState._reloadResumeIndex|videoRemotePositionEpisodeAtPrefKey(members[index].id, 0)':
       1,
   'lib/src/media/video/online/anime_source_library.dart|readAnimeOnlinePosition.readInt|key':
       1,
@@ -1167,6 +1232,10 @@ const Map<String, int> _kUnresolvedKeySites = <String, int>{
       1,
   'lib/src/pages/implementations/fushi_web_browser_page.dart|FushiWebBrowserPageState.dispose|kWebBrowserIdleOrientations':
       1,
+  'lib/src/pages/implementations/home_video_page.dart|_HomeVideoPageState._adoptCloudStreamPosition|videoRemotePositionEpisodeAtPrefKey(bookUid, 0)':
+      1,
+  'lib/src/pages/implementations/home_video_page.dart|_HomeVideoPageState._adoptCloudStreamPosition|videoRemotePositionEpisodePrefKey(bookUid, 0)':
+      1,
   'lib/src/pages/implementations/reader_history/remote.part.dart|backfillRemoteAudiobookPosition|audiobookPositionAtPrefKey(localKey)':
       1,
   'lib/src/pages/implementations/reader_history/remote.part.dart|backfillRemoteAudiobookPosition|audiobookPositionPrefKey(localKey)':
@@ -1184,6 +1253,14 @@ const Map<String, int> _kUnresolvedKeySites = <String, int>{
   'lib/src/pages/implementations/video_fushi/volume_osd.part.dart|_VideoVolumeOsd._flushPersistedVideoVolume|_volumePrefKey':
       1,
   'lib/src/pages/implementations/video_fushi_page.dart|_VideoFushiPageState._applyVideoOrientationLock|videoDeviceOrientationsFor(_videoOrientationLock)':
+      1,
+  'lib/src/pages/implementations/video_fushi_page.dart|_VideoFushiPageState._persistLibraryPosition|videoRemotePositionEpisodeAtPrefKey(uid, 0)':
+      1,
+  'lib/src/pages/implementations/video_fushi_page.dart|_VideoFushiPageState._persistLibraryPosition|videoRemotePositionEpisodePrefKey(uid, 0)':
+      1,
+  'lib/src/pages/implementations/video_fushi_page.dart|_VideoFushiPageState._persistRemotePosition|videoRemotePositionEpisodeAtPrefKey(keyUid, episodeIndex)':
+      1,
+  'lib/src/pages/implementations/video_fushi_page.dart|_VideoFushiPageState._persistRemotePosition|videoRemotePositionEpisodePrefKey(keyUid, episodeIndex)':
       1,
   'lib/src/pages/implementations/video_fushi_page.dart|_VideoFushiPageState._readPersistedRemoteDelayAtMs|videoRemoteDelayAtPrefKey(uid)':
       1,
@@ -1210,6 +1287,10 @@ const Map<String, int> _kUnresolvedKeySites = <String, int>{
   'lib/src/pages/implementations/video_fushi_page.dart|_VideoFushiPageState._stampRemoteStringPref|atKey':
       1,
   'lib/src/pages/implementations/video_fushi_page.dart|_VideoFushiPageState._stampRemoteStringPref|valueKey':
+      1,
+  'lib/src/pages/implementations/web_video_fushi_page.dart|_WebVideoFushiPageState._persistPosition|videoRemotePositionEpisodeAtPrefKey(widget.bookUid, 0)':
+      1,
+  'lib/src/pages/implementations/web_video_fushi_page.dart|_WebVideoFushiPageState._persistPosition|videoRemotePositionEpisodePrefKey(widget.bookUid, 0)':
       1,
   'lib/src/profile/profile_repository.dart|ProfileRepository._parkPerProfileDeviceLocalPrefs|e.key':
       1,
@@ -1250,6 +1331,10 @@ const Map<String, int> _kUnresolvedKeySites = <String, int>{
   'lib/src/sync/interconnect_playback_position_sync.dart|_PlaybackPositionLocal.read|audiobookPositionPrefKey(key)':
       1,
   'lib/src/sync/interconnect_playback_position_sync.dart|_PlaybackPositionLocal.restampIfUnchanged|_atPrefKey(key)':
+      1,
+  'lib/src/sync/interconnect_playback_position_sync.dart|readLocalRemoteVideoPosition|videoRemotePositionEpisodeAtPrefKey(uid, episodeIndex)':
+      1,
+  'lib/src/sync/interconnect_playback_position_sync.dart|readLocalRemoteVideoPosition|videoRemotePositionEpisodePrefKey(uid, episodeIndex)':
       1,
   'lib/src/sync/interconnect_source_share_kinds.dart|SharedServerListKind.read|prefKey':
       1,
@@ -1433,7 +1518,7 @@ _DefaultBindingScan _scanDefaultBindings(Map<String, String> sources) {
       globalConsts: globalConsts,
     );
     if (calls.isEmpty) return;
-    final Map<int, Set<String>> patterns = scanner.callPatterns(path);
+    final Map<int, PrefKeyCallPatterns> patterns = scanner.callPatterns(path);
     for (final PrefDefaultLiteral call in calls) {
       sites.add((
         path: path,
@@ -1453,7 +1538,7 @@ _DefaultBindingScan _scanDefaultBindings(Map<String, String> sources) {
             }
           }
         case PrefKeyVerdict.family:
-          for (final String pattern in patterns[call.callOffset]!) {
+          for (final String pattern in patterns[call.callOffset]!.patterns) {
             compare(
               kFushiPrefRegistry.lookup(pattern.replaceFirst('*', 'x7')),
               pattern,
@@ -1537,7 +1622,7 @@ _KeyRegistrationScan _scanKeyRegistration(Map<String, String> sources) {
       globalConsts: globalConsts,
     );
     if (calls.isEmpty) return;
-    final Map<int, Set<String>> patterns = scanner.callPatterns(path);
+    final Map<int, PrefKeyCallPatterns> patterns = scanner.callPatterns(path);
     for (final PrefKeyCall call in calls) {
       switch (prefKeyVerdict(call.origin, patterns[call.callOffset])) {
         case PrefKeyVerdict.named:
