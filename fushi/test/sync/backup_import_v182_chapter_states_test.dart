@@ -51,7 +51,7 @@ void main() {
   tearDown(() => cleanupTempDir(tmp));
 
   test('v182 不勾进度的包：摘要出「进度」开关，默认覆盖导入保留章状态', () async {
-    // v182 不勾「进度」的导出：reader_positions / bookmarks 被清空，章状态随「书」留在包里。
+    // v182 不勾「进度」的导出：跟进度走的表被清空，章状态随「书」留在包里。
     final Directory srcDir = Directory(p.join(tmp.path, 'src'))..createSync();
     final String srcDb = p.join(srcDir.path, fushiDatabaseFileName);
     final int v182States;
@@ -59,8 +59,16 @@ void main() {
     final sqlite.Database v182 = sqlite.sqlite3.open(srcDb);
     try {
       loadDump(v182, _v182Fixture.readAsStringSync());
-      v182.execute('DELETE FROM reader_positions');
-      v182.execute('DELETE FROM bookmarks');
+      // v3.4.2 的 table_rules 里跟「进度」走的表（导出不勾进度时整表清空）。
+      for (final String table in <String>[
+        'bookmarks',
+        'media_open_history',
+        'reader_positions',
+        'web_browser_bookmarks',
+        'web_browser_history',
+      ]) {
+        v182.execute('DELETE FROM $table');
+      }
       v182States = _count(v182, 'SELECT COUNT(*) FROM manga_chapter_states');
       // v182 清单：各类别行数齐全（不触发「字段缺失」的窥探），progressCount 按 v182 口径 = 0。
       meta = BackupMeta(
