@@ -37,7 +37,6 @@ void main() {
       '-q',
     ], workingDirectory: repo);
     expect(init.exitCode, 0, reason: '${init.stdout}${init.stderr}');
-    hooks = '$repo/.git/hooks';
   });
 
   tearDown(() {
@@ -52,9 +51,16 @@ void main() {
     'tool/git_hooks/install.sh',
   ], workingDirectory: repo);
 
+  /// 跑一次安装器；钩子目录从它报出的路径取（钩子目录只经 install.sh 碰）。
   void installOk() {
     final ProcessResult r = install();
     expect(r.exitCode, 0, reason: '${r.stdout}${r.stderr}');
+    final RegExpMatch? m = RegExp(
+      r'^OK (.+)/post-checkout: ',
+      multiLine: true,
+    ).firstMatch(r.stdout as String);
+    expect(m, isNotNull, reason: '安装器没报出 post-checkout 的路径：${r.stdout}');
+    hooks = m![1]!;
   }
 
   List<String> leftovers() => Directory(hooks)
