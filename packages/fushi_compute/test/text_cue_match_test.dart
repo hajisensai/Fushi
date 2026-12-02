@@ -164,7 +164,7 @@ void main() {
     expect(r.single.score, <double>[1]);
   });
 
-  test('非法输入返回错误码 → StateError（不崩）', () {
+  test('非法输入返回错误码 → NativeCallException（带失败码，不崩）', () {
     expect(
       () => text.match(
         base: 'あいう',
@@ -177,7 +177,13 @@ void main() {
         threshold: 0.8,
         startMinRemainingRatio: 0.5,
       ),
-      throwsStateError,
+      throwsA(
+        isA<NativeCallException>().having(
+          (NativeCallException e) => e.status,
+          'status',
+          FfiStatus.invalidArgument,
+        ),
+      ),
     );
   });
 }

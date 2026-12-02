@@ -61,7 +61,8 @@ final class FushiFont {
   /// WOFF2 → 裸 sfnt（Flutter `FontLoader` / 阅读器下发用）。
   ///
   /// [woff2] 不是可解码的 WOFF2（签名不对、截断、Brotli 流坏、字体集合）时返回 null，
-  /// 调用方跳过这个字体而不是注册坏字体。原生侧 panic 等意外状态抛 [StateError]。
+  /// 调用方跳过这个字体而不是注册坏字体。原生侧 panic 等其余失败码经
+  /// `NativeCalls.check` 抛 [NativeCallException]。
   Uint8List? woff2ToSfnt(Uint8List woff2) {
     final int len = woff2.length;
     final Pointer<Uint8> input = malloc<Uint8>(len == 0 ? 1 : len);

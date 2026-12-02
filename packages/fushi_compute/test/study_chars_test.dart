@@ -98,7 +98,13 @@ void main() {
     );
     expect(
       () => StudyCharsNative.instance.prefixTotals(text, const <int>[5, 2]),
-      throwsStateError,
+      throwsA(
+        isA<NativeCallException>().having(
+          (NativeCallException e) => e.status,
+          'status',
+          FfiStatus.invalidArgument,
+        ),
+      ),
     );
   });
 
