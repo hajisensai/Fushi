@@ -277,9 +277,10 @@ void main() {
       final DartSource nav = dart(
         'lib/src/pages/implementations/reader_fushi/navigation.part.dart',
       );
+      // 限定在真实所在的方法里：挪进一个不会被调用的函数不算数。
       expect(
         hasAssignment(
-          nav.unit,
+          nav.body('_beginNavigation'),
           '_einkTurnPendingOnContentReady',
           '_navigationFromPageTurn',
         ),
@@ -290,7 +291,10 @@ void main() {
         isTrue,
       );
       expect(
-        hasStatement(nav.unit, 'appModel.einkFullRefresh.notePageTurn();'),
+        hasStatement(
+          nav.body('_noteEinkPageTurn'),
+          'appModel.einkFullRefresh.notePageTurn();',
+        ),
         isTrue,
       );
 
