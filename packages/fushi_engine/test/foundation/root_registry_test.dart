@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/foundation/root_registry.dart';
@@ -39,11 +40,25 @@ void main() {
     final StoredPath inSource = StoredPath.inSource(1, 'ep1.mkv');
     expect(rootRegistry.tryResolve(inSource), isNull);
 
-    await db.customStatement(
-      'INSERT INTO media_sources (id, label, media_kind, transport, root_path, '
-      "created_at) VALUES (1, 'a', 'video', 'local', '/mnt/anime', 1), "
-      "(2, 'b', 'video', 'sftp', 'sftp://h/x', 1)",
-    );
+    // 经 drift 写入（原生 SQL 不通知 watch），与生产的来源写入口同一条路。
+    for (final (int id, String transport, String root)
+        in <(int, String, String)>[
+          (1, 'local', '/mnt/anime'),
+          (2, 'sftp', 'sftp://h/x'),
+        ]) {
+      await db
+          .into(db.mediaSources)
+          .insert(
+            MediaSourcesCompanion.insert(
+              id: Value<int>(id),
+              label: 'src$id',
+              mediaKind: 'video',
+              transport: Value<String>(transport),
+              rootPath: root,
+              createdAt: 1,
+            ),
+          );
+    }
     await expectLater(
       Stream<String?>.periodic(
         const Duration(milliseconds: 10),
