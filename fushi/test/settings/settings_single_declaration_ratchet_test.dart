@@ -30,11 +30,12 @@ import '../helpers/test_platform_services.dart';
 ///   行 id 链」收集带 `body` 与 `bodySearchEntries` 的页；[buildCtlBodyPages] 的
 ///   页与条目数；`settings_flow_ops.dart` 登记表的每个拥有者与它的条目 id；流程
 ///   入口里带值读写（`cliValue`）的条目。
-/// - 结构：lib/ 下全部 `CtlBodyPage(` 构造点；全部以 `SettingsDestination(` 实参
-///   身份出现的 `body:` / `bodySearchEntries:` 与 `.withReplacedBody(` 调用点（覆盖
-///   schema 树之外独立推入的页与给现成 destination 换正文的写法），按语法树认调用
-///   （settings_destination_body_scan.dart）；只有类自己的 `withReplacedBody` 方法体
-///   不算，类体里别的构造照数。
+/// - 结构：lib/ 下全部 `CtlBodyPage(` 构造点；构造 `SettingsDestination` 的每种语法
+///   入口（直接 / 命名构造、类体内 `: this(…)` 重定向、子类 `: super(…)`）上的
+///   `body:` / `bodySearchEntries:` 实参，与 `withReplacedBody` 的每处调用和
+///   tear-off（覆盖 schema 树之外独立推入的页与给现成 destination 换正文的写法），
+///   按语法树认（settings_destination_body_scan.dart）；只有类自己的
+///   `withReplacedBody` 方法体不算，类体里别的构造照数。
 ///
 /// 剩余迁移登记在 BUG-5664。
 void main() {
@@ -255,6 +256,51 @@ class Other {
 }
 '''),
         1,
+      );
+    });
+    test('类体内 : this(…) 重定向构造、子类 : super(…) 都数', () {
+      const String redirecting = '''
+class SettingsDestination {
+  const SettingsDestination({Object? id, Object? body, Object? bodySearchEntries});
+  const SettingsDestination.quick(Object id)
+      : this(id: id, body: _quickBody, bodySearchEntries: _e);
+}
+final d = SettingsDestination.quick(1);
+''';
+      expect(bodies(redirecting), 1);
+      expect(
+        settingsDestinationBodyArgCount(redirecting, 'bodySearchEntries'),
+        1,
+      );
+      expect(
+        bodies('''
+class QuickDest extends SettingsDestination {
+  const QuickDest() : super(id: x, body: _b, bodySearchEntries: _e);
+}
+'''),
+        1,
+      );
+      // 别的类的重定向 / super 不数。
+      expect(
+        bodies('''
+class Other extends Base {
+  Other.a() : this(body: f);
+  Other() : super(body: f);
+}
+'''),
+        0,
+      );
+    });
+    test('withReplacedBody 的 tear-off 也数；文档注释引用不数', () {
+      expect(bodies('final swap = base.withReplacedBody; swap((c) => w);'), 1);
+      expect(bodies('final swap = make().withReplacedBody;'), 1);
+      expect(bodies('final swap = a.b.withReplacedBody;'), 1);
+      expect(
+        bodies('''
+/// 见 [SettingsDestination.withReplacedBody]。
+void f() {}
+'''),
+        0,
       );
     });
     test('别的类体内构造 SettingsDestination 照数（豁免只认类名本身）', () {

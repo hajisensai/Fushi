@@ -4,11 +4,21 @@
 /// 纯 Dart，不 import flutter_test。源码用 `package:analyzer` 的 [parseString] 解析成
 /// 未解析 AST，按语法树认调用，不按文本猜括号：
 ///
-/// - 计入：`SettingsDestination(…)` / `SettingsDestination.<命名构造器>(…)`（带不带
-///   `const` / `new` 都算）的命名实参 `body:` / `bodySearchEntries:`；以及每一处
-///   `….withReplacedBody(…)` 调用（数作一处 `body`）——经它给现成 destination 换上
-///   自绘正文和直接构造一样是新逃生口。这个方法名在仓里唯一（[kReplaceBodyMethod]），
-///   未解析 AST 上按名字认它就不会把别的类的 `copyWith(body: …)` 数进来。
+/// - 计入：构造 `SettingsDestination` 的**每一种**语法入口上的命名实参 `body:` /
+///   `bodySearchEntries:`——
+///   - `SettingsDestination(…)` / `SettingsDestination.<命名构造器>(…)`（带不带
+///     `const` / `new` 都算）；
+///   - 类体里的重定向构造 `SettingsDestination.x(…) : this(body: …)`：调用点
+///     `SettingsDestination.x(1)` 不带 `body:`，正文是在重定向处给出的；
+///   - 子类构造器的 `: super(body: …)`（类本身是 `final class`，库外写不出子类；
+///     这里照数是让判据不依赖那个修饰符）。
+///
+///   以及 [kReplaceBodyMethod] 的每一处引用（数作一处 `body`）：调用
+///   `….withReplacedBody(…)` 和 tear-off `base.withReplacedBody` /
+///   `f().withReplacedBody` / 类内裸名 `withReplacedBody` 都算——经它给现成
+///   destination 换上自绘正文和直接构造一样是新逃生口。这个方法名在仓里唯一，未解析
+///   AST 上按名字认它就不会把别的类的 `copyWith(body: …)` 数进来；文档注释里的
+///   `[withReplacedBody]` 引用不数。
 /// - 不计：只有 `class SettingsDestination { … }` 里 [kReplaceBodyMethod] 那**一个**
 ///   方法声明的方法体——它把调用方传入的正文和已有字段转交给构造器，真要换正文的
 ///   一方是它的调用点，上一条已经数它。类体里别的任何构造（另写的 `copyWith` 之类
@@ -47,12 +57,58 @@ class _BodyArgVisitor extends RecursiveAstVisitor<void> {
   /// 正在访问的类声明名（嵌套只会是类成员里的局部类，取最近一层）。
   String? _enclosingClass;
 
+  /// 正在访问的类声明的直接父类名（没有 `extends` 时为 null）。
+  String? _enclosingSuperclass;
+
   @override
   void visitClassDeclaration(ClassDeclaration node) {
     final String? outer = _enclosingClass;
+    final String? outerSuper = _enclosingSuperclass;
     _enclosingClass = node.namePart.typeName.lexeme;
+    _enclosingSuperclass = node.extendsClause?.superclass.name.lexeme;
     super.visitClassDeclaration(node);
     _enclosingClass = outer;
+    _enclosingSuperclass = outerSuper;
+  }
+
+  @override
+  void visitRedirectingConstructorInvocation(
+    RedirectingConstructorInvocation node,
+  ) {
+    // `SettingsDestination.x(…) : this(body: …)`：正文在重定向处给出。
+    if (_enclosingClass == kSettingsDestinationClass) {
+      _countIn(node.argumentList);
+    }
+    super.visitRedirectingConstructorInvocation(node);
+  }
+
+  @override
+  void visitSuperConstructorInvocation(SuperConstructorInvocation node) {
+    // `class X extends SettingsDestination { X() : super(body: …); }`。
+    if (_enclosingSuperclass == kSettingsDestinationClass) {
+      _countIn(node.argumentList);
+    }
+    super.visitSuperConstructorInvocation(node);
+  }
+
+  @override
+  void visitSimpleIdentifier(SimpleIdentifier node) {
+    // [kReplaceBodyMethod] 的 tear-off（`base.withReplacedBody` 是
+    // PrefixedIdentifier / PropertyAccess 的末段，类内裸名就是它自己）。调用形态
+    // 由 [visitMethodInvocation] 数，这里跳过它的 methodName 免得重数；文档注释里
+    // 的 `[withReplacedBody]` 引用不是代码。
+    if (label == 'body' &&
+        node.name == kReplaceBodyMethod &&
+        !_isInvokedMethodName(node) &&
+        node.thisOrAncestorOfType<Comment>() == null) {
+      count++;
+    }
+    super.visitSimpleIdentifier(node);
+  }
+
+  static bool _isInvokedMethodName(SimpleIdentifier node) {
+    final AstNode? parent = node.parent;
+    return parent is MethodInvocation && identical(parent.methodName, node);
   }
 
   @override

@@ -76,7 +76,10 @@ typedef SettingsDoubleFormatter = String Function(double value);
 /// [SettingsSliderItem.boundsOf] 返回它；record 自带结构相等，渲染签名可直接比较。
 typedef SettingsSliderBounds = ({double min, double max, int? divisions});
 
-class SettingsDestination {
+/// 设置导航里的一页。`final class`：库外不许继承 / 实现——子类的 `super(body: …)`
+/// 会是一处「设置项只声明一次」棘轮之外的 body 逃生口，见
+/// test/helpers/settings_destination_body_scan.dart。
+final class SettingsDestination {
   const SettingsDestination({
     required this.id,
     required this.title,
