@@ -21,7 +21,8 @@ import '../helpers/native_registry.dart';
 /// 所以这里：按行解析 workflow（同 native_store_names_single_source_guard_test，不引入
 /// package:yaml），从 changes job 的脚本里取出**真正生效的**正则与路由，用 Dart RegExp
 /// 回放（这几条正则只用 `^ $ | () [^/] \.`，ERE 与 Dart 语义一致），再对账每个平台
-/// job 正文调用到的仓库路径与它 restore 的持久库件的输入目录（names.sh）。
+/// job 正文调用到的仓库路径、它 restore 的持久库件的输入目录（names.sh），以及它编 / 核对的
+/// 原生 crate 的派生输入（nativeCrateInputs：Cargo path 依赖、verify_abi.sh 读的绑定 / 公共脚本）。
 void main() {
   final File workflowFile = File(
     '../.github/workflows/build-multiplatform.yml',
@@ -191,11 +192,8 @@ void main() {
       'native/fushi_compute/build_linux_so.sh': all,
       'packages/fushi_compute/lib/src/fushi_compute_library.dart': all,
       'packages/fushi_compute/lib/src/hash/ffc_hash.dart': all,
-      // compute / rwkv / music / corpus 共同的 Cargo path 依赖（ffi_exports!），以及 verify_abi.sh
-      // 拼公共导出名（<p>_free_bytes / _free_string / _last_error）所读的 NativeCalls。
-      'native/fushi_ffi_core/src/lib.rs': all,
-      'native/fushi_ffi_core/ffi_common_symbols.sh': all,
-      'packages/fushi_ffi_view/lib/src/native_call.dart': all,
+      // crate 的派生输入（Cargo path 依赖如 fushi_ffi_core、verify_abi.sh 读的绑定 / 公共脚本）不在
+      // 这里逐条列：由「每个平台 job 编 / 核对的原生 crate，其派生输入都被它的路由覆盖」统一派生对账。
       // RWKV-Instant 排程推理（硬依赖，AGPL）：同 fushi_compute，三个 app 随包 + 服务端随包；
       // verify_abi.sh 递归读 packages/fushi_rwkv/lib 下的 Dart 绑定。
       'native/fushi_rwkv/src/lib.rs': all,
@@ -415,6 +413,69 @@ void main() {
     }
     expect(checked, greaterThanOrEqualTo(8));
     expect(offenders, isEmpty, reason: offenders.join('\n'));
+  });
+
+  test('每个平台 job 编 / 核对的原生 crate，其派生输入都被它的路由覆盖', () {
+    // 上面两条只看得见 job 正文里写出来的路径与 names.sh 的数组。crate 的输入还有派生的一层：
+    // Cargo path 依赖（compute / rwkv / music / corpus 都依赖 native/fushi_ffi_core）、#[path] 外部
+    // 源码、verify_abi.sh 读的 Dart 绑定与它 source 的公共脚本（ffi_common_symbols.sh → fushi_ffi_view
+    // 的 native_call.dart）。这些在 job 正文里一个字都没有，只改它们的 PR 却会改变该 job 编出的产物
+    // 或 ABI 核对结果。所以：job 正文提到 `native/<crate>/`（编 / 测 / 核对 / restore 它）的每个登记
+    // crate，都取 nativeCrateInputs（native-<crate>-gate 守卫用的同一个实现），要求路由全部覆盖。
+    final Set<String> registered = nativeCrates(_repo, <String>[
+      'list',
+    ]).toSet();
+    final List<String> offenders = <String>[];
+    int crates = 0;
+    int verified = 0;
+    int checked = 0;
+    for (final MapEntry<String, String> g in gatedJobs.entries) {
+      final String body = (jobs[g.value] ?? '')
+          .split('\n')
+          .where((String l) => !l.trimLeft().startsWith('#'))
+          .join('\n')
+          .replaceAll(r'\', '/');
+      final Set<String> used = <String>{
+        for (final RegExpMatch m in RegExp(
+          r'native/([a-z0-9_]+)/',
+        ).allMatches(body))
+          if (registered.contains(m.group(1))) m.group(1)!,
+      };
+      for (final String crate in used) {
+        crates++;
+        final bool verifyAbi = body.contains('native/$crate/verify_abi.sh');
+        if (verifyAbi) verified++;
+        for (final String input in nativeCrateInputs(
+          _repo,
+          crate,
+          verifyAbi: verifyAbi,
+        )) {
+          checked++;
+          if (!(routes[g.key]?.hasMatch(pathFilterProbe(_repo, input)) ??
+              false)) {
+            offenders.add('${g.value}：$crate 的输入 $input（路由 ${g.key} 不覆盖）');
+          }
+        }
+      }
+    }
+    expect(
+      crates,
+      greaterThanOrEqualTo(30),
+      reason: '只认出 $crates 个 job×crate；提取失效了？',
+    );
+    expect(
+      verified,
+      greaterThanOrEqualTo(7),
+      reason: '只认出 $verified 处 verify_abi.sh 调用；提取失效了？',
+    );
+    expect(checked, greaterThan(crates));
+    expect(
+      offenders,
+      isEmpty,
+      reason:
+          '这些输入改了会改变 job 编出的产物 / ABI 核对结果，但改它们的 PR 不会开这个 job——'
+          '把它们加进 changes job 里对应的正则：\n${offenders.join('\n')}',
+    );
   });
 
   test('workflow 级 paths 不会在 changes job 之前就把路由的输入挡掉', () {

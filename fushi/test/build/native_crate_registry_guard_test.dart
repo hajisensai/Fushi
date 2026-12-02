@@ -1472,27 +1472,11 @@ void main() {
   });
 
   group('CI：native-<crate>-gate 的 paths 放行它编 / 测 / 核对的全部输入', () {
-    // 门的 paths 是手写的，输入却来自两处派生：源码键（`native_crates.py paths <crate>`：crate 目录、
-    // #[path] 外部源码、Cargo path 依赖如 fushi_ffi_core）与 verify_abi.sh 读的期望集来源（Dart 绑定、
-    // 它 source 的公共脚本及该脚本读的 Dart 文件，如 fushi_ffi_view 的 native_call.dart）。任何一个
-    // 不在 paths 里，只改它的 PR 不触发这条门，缺口要等到下一次碰该 crate 的构建才暴露。
-    final RegExp bindingRef = RegExp(
-      r'"\$SCRIPT_DIR/\.\./\.\./(packages/[^"]+)"',
-    );
-    final RegExp sourced = RegExp(
-      r'^source "\$SCRIPT_DIR/\.\./([^"]+)"',
-      multiLine: true,
-    );
-    final RegExp helperRef = RegExp(
-      r'/\.\./\.\./(packages/[^"]+)" && pwd\)/([A-Za-z0-9_.]+)',
-    );
-
-    /// 目录给一个探针路径（paths 过滤按文件匹配），文件原样。
-    String probe(String rel) =>
-        FileSystemEntity.isDirectorySync(p.join(repo, rel))
-        ? '$rel/probe.dart'
-        : rel;
-
+    // 门的 paths 是手写的，输入却来自两处派生（nativeCrateInputs，build-multiplatform 的平台 job 守卫
+    // 用同一个实现）：源码键（`native_crates.py paths <crate>`：crate 目录、#[path] 外部源码、Cargo
+    // path 依赖如 fushi_ffi_core）与 verify_abi.sh 读的 crate 目录外文件（Dart 绑定、公共脚本及该脚本
+    // 读的 Dart 文件，如 fushi_ffi_view 的 native_call.dart）。任何一个不在 paths 里，只改它的 PR
+    // 不触发这条门，缺口要等到下一次碰该 crate 的构建才暴露。
     int gates = 0;
     int verifyGates = 0;
     for (final _Crate c in crates) {
@@ -1500,42 +1484,19 @@ void main() {
       final String? gate = workflows['native-${c.short}-gate.yml'];
       if (gate == null) continue;
       gates++;
-      final String verifyRel = 'native/${c.name}/verify_abi.sh';
-      final bool runsVerify = gate.contains('bash $verifyRel ');
+      final bool runsVerify = gate.contains(
+        'bash native/${c.name}/verify_abi.sh ',
+      );
       if (runsVerify) verifyGates++;
       test(gateRel, () {
         final List<String> inputs = <String>[
-          for (final String rel in nativeCrates(repo, <String>[
-            'paths',
+          for (final String rel in nativeCrateInputs(
+            repo,
             c.name,
-          ]))
-            probe(rel),
+            verifyAbi: runsVerify,
+          ))
+            pathFilterProbe(repo, rel),
         ];
-        if (runsVerify) {
-          final String verify = maskHashComments(read(verifyRel));
-          final List<String> bindings = <String>[
-            for (final RegExpMatch m in bindingRef.allMatches(verify))
-              m.group(1)!,
-          ];
-          expect(bindings, isNotEmpty, reason: '$verifyRel 没解析出 Dart 绑定路径');
-          inputs.addAll(bindings.map(probe));
-          for (final RegExpMatch m in sourced.allMatches(verify)) {
-            final String helperRel = 'native/${m.group(1)!}';
-            inputs.add(helperRel);
-            final String helper = read(helperRel);
-            final List<String> refs = <String>[
-              for (final RegExpMatch r in helperRef.allMatches(helper))
-                '${r.group(1)!}/${r.group(2)!}',
-            ];
-            if (helper.contains('../../packages/')) {
-              expect(refs, isNotEmpty, reason: '$helperRel 读的 Dart 文件解析不出来');
-            }
-            for (final String ref in refs) {
-              expect(File(p.join(repo, ref)).existsSync(), isTrue, reason: ref);
-              inputs.add(ref);
-            }
-          }
-        }
         final List<List<String>> filters = workflowPathFilters(gate);
         expect(filters, isNotEmpty, reason: '$gateRel 没有 paths 过滤');
         final List<String> missing = <String>[
