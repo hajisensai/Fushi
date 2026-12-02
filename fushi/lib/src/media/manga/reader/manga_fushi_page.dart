@@ -46,6 +46,7 @@ import 'package:fushi_engine/ocr/manga_ocr_folder_job.dart'
 import 'package:fushi/src/media/manga/manga_overlay_html.dart';
 import 'package:fushi/src/media/manga/manga_reading_mode.dart';
 import 'package:fushi_engine/media/manga/manga_page_identity.dart';
+import 'package:fushi_engine/media/manga/manga_progress_store.dart';
 import 'package:fushi_engine/media/manga/manga_storage.dart';
 import 'package:fushi/src/media/manga/manga_reading_stats.dart';
 import 'package:fushi/src/media/manga/manga_swipe_thresholds.dart';
@@ -690,7 +691,7 @@ Future<int?> showMangaPageJumpDialog(
 /// 与 EPUB 的 [ReaderFushiPage]、PDF 的 [ReaderPdfPage] 平行的「第三种书」：mokuro
 /// 页图 + 透明 OCR 覆盖层在 WebView 里渲染（文档由 [mangaWindowDocument] 生成），
 /// 汇入同一批共享设施：[BaseSourcePageState.searchDictionaryResult]（查词弹窗）、
-/// [ReaderPositionRepository]（阅读位置，sectionIndex=0-based 页码）、
+/// [MangaProgressStore]（每章阅读进度；本地卷是单章作品，章 key [kLocalVolumeChapterKey]）、
 /// [StudyClock]（时长 / OCR 字数 / 页数统计，「读过」判据见 [ReadUnitLedger]、
 /// 换算见 [mangaStatsForPages]）、[AnkiMiningContext]（制卡，
 /// 卡图=当前页图文件路径）。
@@ -1345,7 +1346,7 @@ class MangaFushiPage extends BaseSourcePage {
     return preferences.autoMode ? detectReadingMode(payload) : preferences.mode;
   }
 
-  /// 纯函数：webtoon 页内 fraction（0..1）→ `ReaderPositions.charOffset` 千分比
+  /// 纯函数：webtoon 页内 fraction（0..1）→ `manga_chapter_states.lastFraction` 千分比
   /// 整数（0..1000）。漫画无章内字符偏移，charOffset 被复用为滚动位置存储。
   static int webtoonFractionToCharOffset(double fraction) {
     return (fraction.clamp(0.0, 1.0) * 1000).round();
@@ -1447,6 +1448,12 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
     }
     return entry.chapters[_shelfChapterIndex].key;
   }
+
+  /// 正在读的这一章在 `manga_chapter_states` 里的 key（进度只记在章上，设计 §3.9）：
+  /// 书架在线条目 = 当前章（[_shelfChapterKey]，章下标越界时 null，不写）；本地卷 =
+  /// 它唯一那一章 [kLocalVolumeChapterKey]。
+  String? get _progressChapterKey =>
+      _shelfEntry == null ? kLocalVolumeChapterKey : _shelfChapterKey;
 
   /// P4 写侧收敛：查词 / 制卡计数归属本书（此前漫画漏覆写，全落 '' 汇总桶）。
   /// 口径照抄 EPUB 阅读器（reader_fushi_page 的同名覆写）：[bookKey] 存书身份
@@ -2579,9 +2586,8 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
   /// [_bookRow] 上的行——在线章传的是 `extractDir` 改成章目录的副本，整卷 OCR
   /// 接回、缓存恢复、卡图路径都据此定位。
   ///
-  /// [initialPage] 非空 = 章级进度（`manga_chapter_states`）已定好起始页，**不读**
-  /// 书级 `reader_positions`——那一行装的是上一章读到哪（BUG-1924）；null = 本地卷，
-  /// 按书级位置恢复。
+  /// [initialPage] 非空 = 调用方已定好起始页（在线章按它那一章的进度算好）；null = 本地
+  /// 卷，按它唯一那一章（[kLocalVolumeChapterKey]）的进度恢复。
   ///
   /// [preparsed]：调用方已读并解析过这份 `manga.json`（已下载判据的产物），直接用，
   /// 不再读盘解析第二遍。
@@ -2761,12 +2767,12 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
       return;
     }
 
-    // 恢复进度：sectionIndex=0-based 页码；webtoon 的页内 fraction 从 charOffset
-    // （千分比 0..1000）换算回来。v82：键 = 书行 uid（行在手直接取）。
+    // 恢复进度：本地卷那一章的 0-based 页码；webtoon 的页内 fraction 从千分比
+    // （0..1000）换算回来。键 = 书行 uid（行在手直接取）。
     _bookUid = row.uid.isEmpty ? null : row.uid;
     int restoredPage = 0;
     double restoredFraction = 0;
-    ReaderPosition? saved;
+    MangaChapterProgress? saved;
     if (initialPage != null) {
       restoredPage = initialPage.clamp(
         0,
@@ -2775,19 +2781,21 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
     } else {
       try {
         if (_bookUid != null) {
-          saved = await ReaderPositionRepository(db).findByBookUid(_bookUid!);
+          saved = await MangaProgressStore(
+            db,
+          ).chapter(bookUid: _bookUid!, chapterKey: kLocalVolumeChapterKey);
         }
       } catch (e, stack) {
         ErrorLogService.instance.log('MangaFushiPage.restore', e, stack);
       }
       if (!mounted) return;
       if (saved != null &&
-          saved.sectionIndex >= 0 &&
-          saved.sectionIndex < payload.images.length) {
-        restoredPage = saved.sectionIndex;
+          saved.page >= 0 &&
+          saved.page < payload.images.length) {
+        restoredPage = saved.page;
         if (mode.isContinuous) {
           restoredFraction = MangaFushiPage.charOffsetToWebtoonFraction(
-            saved.charOffset,
+            saved.fraction,
           );
         }
       }
@@ -4467,13 +4475,13 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
         _payload == null) {
       return;
     }
-    await appModel.database.saveMangaChapterState(
+    await MangaProgressStore(appModel.database).save(
       bookUid: row.uid,
       chapterKey: chapterKey,
-      lastPage: _currentPage,
-      lastFraction: _mode.isContinuous
+      page: _currentPage,
+      fraction: _mode.isContinuous
           ? MangaFushiPage.webtoonFractionToCharOffset(_currentFraction)
-          : -1,
+          : 0,
       pageCount: _payload?.images.length,
       readAt: readAt,
     );
@@ -6907,42 +6915,33 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
       page,
       pageCount,
     );
-    // 每章状态跟着同一个收口走：位置写哪儿、章状态就写哪儿，不另开一条会漏的
-    // 时机。书架在线条目才有「章」，本地卷 _shelfChapterKey 恒 null 自然跳过。
-    final String? chapterKey = _shelfChapterKey;
-    // 漫画无章内字符偏移。webtoon 复用 charOffset 存页内滚动千分比（0..1000），
-    // 恢复时换算回 fraction；spread 恒 0（书级）/ -1（章级「无精确偏移」）。
-    final int webtoonOffset = MangaFushiPage.webtoonFractionToCharOffset(
-      fraction,
-    );
+    // 进度只有一处：这一章的 `manga_chapter_states`（设计 §3.9）。书架在线条目是当前
+    // 章，本地卷是它唯一那一章（[kLocalVolumeChapterKey]）；书级视图由章状态投影。
+    final String? chapterKey = _progressChapterKey;
     bool chapterSaved = false;
-    try {
-      // 书级位置与章级进度一个事务落盘（BUG-5358）：与互联同步的落地
-      // （`InterconnectBookProgressSync` 同样一个事务、先书级后章级）互斥，
-      // 两张表不会一张是新页、一张被同步退回 host 旧页；任一写失败两张一起回滚。
-      await db.transaction(() async {
-        await ReaderPositionRepository(db).save(
-          bookUid: bookUid,
-          sectionIndex: page,
-          normCharOffset: 0,
-          // **必须显式传值**（传 null 会掉进 EPUB 专用的「跨 section 精确锚失效」
-          // 启发式）。
-          charOffset: isWebtoon ? webtoonOffset : 0,
-        );
-        if (chapterKey == null) return;
-        await db.saveMangaChapterState(
+    if (chapterKey != null) {
+      try {
+        await MangaProgressStore(db).save(
           bookUid: bookUid,
           chapterKey: chapterKey,
-          lastPage: page,
-          lastFraction: isWebtoon ? webtoonOffset : -1,
+          page: page,
+          // webtoon 记页内滚动千分比（0..1000），恢复时换算回 fraction；翻页记 0（页首）。
+          // -1 只由「重置阅读状态」写（书架据此认「未读」，[isPageBasedResetPosition]），
+          // 阅读器从不写它。
+          fraction: isWebtoon
+              ? MangaFushiPage.webtoonFractionToCharOffset(fraction)
+              : 0,
           pageCount: pageCount > 0 ? pageCount : null,
           readAt: atLastPage ? DateTime.now().millisecondsSinceEpoch : null,
         );
         chapterSaved = true;
-      });
-    } catch (e, stack) {
-      chapterSaved = false;
-      ErrorLogService.instance.log('MangaFushiPage._persistPosition', e, stack);
+      } catch (e, stack) {
+        ErrorLogService.instance.log(
+          'MangaFushiPage._persistPosition',
+          e,
+          stack,
+        );
+      }
     }
     // 「末页」是**当前载荷**的末页：本地卷一个载荷就是整本，书架在线条目一个载荷
     // 只是一章。整本「读完」只在读到阅读顺序上的最后一话时才成立
@@ -6962,8 +6961,9 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
         ErrorLogService.instance.log('MangaFushiPage.markCompleted', e, stack);
       }
     }
-    if (chapterKey != null && chapterSaved) {
-      _reportKavitaMangaPage(chapterKey, page);
+    final String? shelfChapterKey = _shelfChapterKey;
+    if (shelfChapterKey != null && chapterSaved) {
+      _reportKavitaMangaPage(shelfChapterKey, page);
     }
     _reportTracking(reachedEnd: atLastPage);
   }

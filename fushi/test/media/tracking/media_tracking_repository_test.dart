@@ -164,11 +164,13 @@ void main() {
     test('${format.dbValue} 的 chapter 模式映射不进持久化进度（调用点②）', () async {
       final String key = 'p-${format.dbValue}';
       await seedBook(key, format);
-      await db.upsertReaderPosition(
-        ReaderPositionsCompanion.insert(
+      // 书级写入口：PDF 落 reader_positions，漫画落本地卷那一章的状态（设计 §3.9）。
+      await db.putBookPosition(
+        BookPosition(
           bookUid: (await db.resolveEpubBookUid(key))!,
           sectionIndex: 137, // 第 137 页
-          normCharOffset: 9990,
+          normCharOffset: 0,
+          charOffset: 0,
           updatedAt: 5000,
         ),
       );

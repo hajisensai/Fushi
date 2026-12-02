@@ -292,6 +292,7 @@ class BackupMergeEngine {
         // 排在 [_insertMissingVideoBooks] 之后：新插入的视频行由触发器建了零值进度
         // 行，这里按戳盖上备份里的断点 / 看完标记。
         await _mergeVideoProgress();
+        await _mergeMangaChapterStates();
       }
       // v105：Profile 先于统计并入——段 / 游玩会话按 Profile **名字**落到本机
       // 同名 Profile，src 独有的 Profile 得先按名建出来，统计才有归属可落。
@@ -759,7 +760,9 @@ class BackupMergeEngine {
       'book_key',
       skipBookTombstones: true,
     );
-    final int positions = await _countReaderPositionChanges();
+    final int positions =
+        await _countReaderPositionChanges() +
+        await _countMangaChapterStateChanges();
     return BackupMergePreview(
       newEpubBooks: epub,
       newVideoBooks: video,
@@ -833,6 +836,23 @@ class BackupMergeEngine {
           'WHERE t.book_uid = $_srcBookUidRekey) '
           'OR EXISTS (SELECT 1 FROM reader_positions AS t '
           'WHERE t.book_uid = $_srcBookUidRekey '
+          'AND ${_srcStampNewer('s.updated_at', 't.updated_at')})',
+        )
+        .getSingle();
+    return row.data['c'] as int;
+  }
+
+  /// 漫画章状态的合并会动到的行数，与 [_mergeMangaChapterStates] 逐字镜像。
+  Future<int> _countMangaChapterStateChanges() async {
+    final row = await _db
+        .customSelect(
+          'SELECT COUNT(*) AS c FROM $_srcAlias.manga_chapter_states AS s '
+          'WHERE NOT EXISTS (SELECT 1 FROM manga_chapter_states AS t '
+          'WHERE t.book_uid = $_srcBookUidRekey '
+          'AND t.chapter_key = s.chapter_key) '
+          'OR EXISTS (SELECT 1 FROM manga_chapter_states AS t '
+          'WHERE t.book_uid = $_srcBookUidRekey '
+          'AND t.chapter_key = s.chapter_key '
           'AND ${_srcStampNewer('s.updated_at', 't.updated_at')})',
         )
         .getSingle();
@@ -1496,6 +1516,46 @@ class BackupMergeEngine {
       'WHERE duration_ms IS NULL '
       'AND EXISTS (SELECT 1 FROM $_srcAlias.video_progress AS s '
       'WHERE $match AND $eligible AND s.duration_ms IS NOT NULL)',
+    );
+  }
+
+  /// 漫画章状态按章 LWW（与 [_mergeReaderPositions] 同纪律）：本机没有这一章、或备份里
+  /// 那一章的 `updated_at` 严格更新时才落。漫画的进度只在章状态上（v183，设计 §3.9：
+  /// 本地卷是单章作品），它随「进度」类别走。book_uid 经 [_srcBookUidRekey] 换键。
+  Future<void> _mergeMangaChapterStates() async {
+    final List<String> cols = await _columnsExceptId('manga_chapter_states');
+    final String colList = cols.join(', ');
+    String srcValue(String c) => switch (c) {
+      '"book_uid"' => _srcBookUidRekey,
+      '"updated_at"' => _landedStamp('s.$c'),
+      _ => 's.$c',
+    };
+    final String selList = cols.map(srcValue).join(', ');
+    await _db.customStatement(
+      'INSERT INTO manga_chapter_states ($colList) '
+      'SELECT $selList FROM $_srcAlias.manga_chapter_states AS s '
+      'WHERE NOT EXISTS (SELECT 1 FROM manga_chapter_states AS t '
+      'WHERE t.book_uid = $_srcBookUidRekey '
+      'AND t.chapter_key = s.chapter_key) '
+      'AND $_srcBookKeyForTombstone NOT IN $_blockedBookKeysSubquery',
+    );
+    if (_fillMissingOnly) return;
+    final String setClause = cols
+        .where((String c) => c != '"book_uid"' && c != '"chapter_key"')
+        .map(
+          (String c) =>
+              '$c = ('
+              'SELECT ${srcValue(c)} FROM $_srcAlias.manga_chapter_states AS s '
+              'WHERE $_srcBookUidRekey = manga_chapter_states.book_uid '
+              'AND s.chapter_key = manga_chapter_states.chapter_key)',
+        )
+        .join(', ');
+    await _db.customStatement(
+      'UPDATE manga_chapter_states SET $setClause '
+      'WHERE EXISTS (SELECT 1 FROM $_srcAlias.manga_chapter_states AS s '
+      'WHERE $_srcBookUidRekey = manga_chapter_states.book_uid '
+      'AND s.chapter_key = manga_chapter_states.chapter_key '
+      'AND ${_srcStampNewer('s.updated_at', 'manga_chapter_states.updated_at')})',
     );
   }
 

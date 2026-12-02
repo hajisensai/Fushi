@@ -57,7 +57,8 @@ class RemoteMangaChapterState {
   /// 0-based 页码。
   final int lastPage;
 
-  /// webtoon 页内千分比；-1 = 无精确偏移。
+  /// webtoon 页内千分比（0..1000）；翻页 0；缺省 0。-1 = 「回到开头」（标未读）；v182 端发来
+  /// 的 -1 是「无精确偏移」，这条通道只传章节式作品的章，两种读法开章都落页首，不区分。
   final int lastFraction;
 
   /// 该章总页数；未知 null。
@@ -128,7 +129,7 @@ class RemoteMangaChapterState {
     }
     return RemoteMangaChapterState(
       lastPage: intOf('lastPage') ?? 0,
-      lastFraction: intOf('lastFraction') ?? -1,
+      lastFraction: intOf('lastFraction') ?? 0,
       pageCount: intOf('pageCount'),
       readAt: intOf('readAt'),
       updatedAtMs: updatedAt,

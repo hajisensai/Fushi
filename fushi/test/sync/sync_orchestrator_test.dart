@@ -1173,13 +1173,11 @@ void main() {
       }
 
       final EpubBookRow before = (await db.getEpubBook(missingTitle))!;
-      await db.upsertReaderPosition(
-        ReaderPositionsCompanion(
-          bookUid: Value(before.uid),
-          sectionIndex: const Value(0),
-          normCharOffset: const Value(9),
-          updatedAt: const Value(100),
-        ),
+      // 漫画卷的进度在本地卷那一章的状态上（设计 §3.9）。
+      await db.saveMangaChapterState(
+        bookUid: before.uid,
+        chapterKey: kLocalVolumeChapterKey,
+        lastPage: 9,
       );
 
       final SyncRunReport report = await _orchestrator(
@@ -1202,7 +1200,7 @@ void main() {
       final EpubBookRow after = (await db.getEpubBook(missingTitle))!;
       expect(after.uid, before.uid);
       expect(after.extractDir, before.extractDir);
-      expect((await db.getReaderPosition(before.uid))?.normCharOffset, 9);
+      expect((await db.getBookPosition(before.uid))?.sectionIndex, 9);
       expect(await db.getEpubBook(remoteOnlyTitle), isNull);
       final EpubBookRow ambiguous = (await db.getEpubBook(ambiguousTitle))!;
       expect(await Directory(ambiguous.extractDir).exists(), isFalse);

@@ -46,12 +46,14 @@ Future<void> _setLocalPage(
   int page, {
   int updatedAt = 2000,
 }) async {
-  await db.upsertReaderPosition(
-    ReaderPositionsCompanion(
-      bookUid: Value(book.uid),
-      sectionIndex: Value(page),
-      normCharOffset: const Value(0),
-      updatedAt: Value(updatedAt),
+  // 漫画卷的书级进度是本地卷那一章状态的投影（设计 §3.9）。
+  await db.putBookPosition(
+    BookPosition(
+      bookUid: book.uid,
+      sectionIndex: page,
+      normCharOffset: 0,
+      charOffset: 0,
+      updatedAt: updatedAt,
     ),
   );
 }
@@ -184,7 +186,7 @@ void main() {
       SyncDirection.importFromTtu,
     );
     expect(result.direction, SyncResult.imported);
-    expect((await db.getReaderPosition(book.uid))!.sectionIndex, 120);
+    expect((await db.getBookPosition(book.uid))!.sectionIndex, 120);
   });
 
   test('云导入：越界远端页码钳到最后一页', () async {
@@ -198,10 +200,7 @@ void main() {
       book,
       SyncDirection.importFromTtu,
     );
-    expect(
-      (await db.getReaderPosition(book.uid))!.sectionIndex,
-      _pageCount - 1,
-    );
+    expect((await db.getBookPosition(book.uid))!.sectionIndex, _pageCount - 1);
   });
 
   test('云导出：exploredCharCount 写页码、progress 写按页分数', () async {

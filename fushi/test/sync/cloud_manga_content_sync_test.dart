@@ -260,12 +260,13 @@ Future<SyncBookResult> _exportBook(
   bool syncContent = true,
   bool syncMangaContent = true,
 }) async {
-  await db.upsertReaderPosition(
-    ReaderPositionsCompanion(
-      bookUid: Value(book.uid),
-      sectionIndex: const Value(0),
-      normCharOffset: const Value(0),
-      updatedAt: Value(DateTime.now().millisecondsSinceEpoch),
+  await db.putBookPosition(
+    BookPosition(
+      bookUid: book.uid,
+      sectionIndex: 0,
+      normCharOffset: 0,
+      charOffset: 0,
+      updatedAt: DateTime.now().millisecondsSinceEpoch,
     ),
   );
   return SyncManager(db: db, backend: backend).syncBook(

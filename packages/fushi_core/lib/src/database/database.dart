@@ -20,6 +20,7 @@ import '../utils/media_title_clean.dart';
 import 'activity_event_types.dart';
 import 'batch3_tables.dart';
 import 'book_format.dart';
+import 'book_progress_shape.dart';
 import 'collection_order.dart';
 import 'collection_organize.dart';
 import 'collection_book_identity.dart';

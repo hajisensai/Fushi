@@ -3258,7 +3258,8 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage> {
             TableUpdateQuery.onAllTables(
               <ResultSetImplementation<dynamic, dynamic>>[
                 db.epubBooks,
-                db.readerPositions,
+                // 本地卷的进度是它唯一那一章的状态（设计 §3.9）。
+                db.mangaChapterStates,
               ],
             ),
           )

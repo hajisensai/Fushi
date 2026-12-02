@@ -700,16 +700,12 @@ void main() {
       ),
     );
     final EpubBookRow book = (await db.getEpubBook(localKey))!;
-    expect(InterconnectBookProgressSync.syncsBookProgress(book), isFalse);
-    // 本机留着「当前章第 6 页」：此前被当成书级进度推断为「推向远端」。
-    await db.upsertReaderPosition(
-      ReaderPositionsCompanion(
-        bookUid: Value(book.uid),
-        sectionIndex: const Value(5),
-        normCharOffset: const Value(0),
-        charOffset: const Value(0),
-        updatedAt: const Value(3000),
-      ),
+    expect(book.progressShape.hasBookLevel, isFalse);
+    // 本机在某一话读到第 6 页：章节式没有书级进度，这只是章状态。
+    await db.saveMangaChapterState(
+      bookUid: book.uid,
+      chapterKey: 'ch-1',
+      lastPage: 5,
     );
     final _FakeInterconnectBackend fake = _FakeInterconnectBackend(
       hostProgress: <String, RemoteBookProgress>{'BookA': _host(0, 1000)},
@@ -762,10 +758,14 @@ void main() {
     expect(fake.putProgress, isEmpty);
     expect(fake.putAudioPositions[localKey]?.positionMs, 15000);
     expect(
-      (await db.getReaderPosition(book.uid))!.sectionIndex,
+      (await db.getMangaChapterState(
+        bookUid: book.uid,
+        chapterKey: 'ch-1',
+      ))!.lastPage,
       5,
       reason: '章内页码不被书级同步改写',
     );
+    expect(await db.getBookPosition(book.uid), isNull);
   });
 
   testWidgets('Apply "use remote" lands host DB progress locally and records '

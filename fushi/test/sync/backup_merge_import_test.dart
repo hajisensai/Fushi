@@ -1,7 +1,7 @@
 import 'dart:io';
 
 import 'package:archive/archive_io.dart';
-import 'package:drift/drift.dart';
+import 'package:drift/drift.dart' hide isNull, isNotNull;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/models/preference_keys.dart'
     show kProfileFallbackIdPrefKey;
@@ -1113,6 +1113,90 @@ void main() {
       );
       final pos2 = await after.getReaderPosition(afterUid);
       expect(pos2!.sectionIndex, 9); // unchanged — older backup ignored
+    },
+  );
+
+  // 设计 §3.9：漫画的进度只在章状态上，备份合并按 (书, 章) LWW——此前这张表根本不合并，
+  // 合并恢复后漫画进度原地不动。
+  test(
+    'manga chapter states merge per chapter: newer wins, missing chapters land, '
+    'older backups do not clobber',
+    () async {
+      EpubBooksCompanion manga(String key) => EpubBooksCompanion.insert(
+        bookKey: key,
+        title: key,
+        epubPath: 'manga.json',
+        extractDir: '/fake/$key',
+        chapterCount: 10,
+        chaptersJson: '[]',
+        importedAt: _now(),
+        format: const Value<String>('manga'),
+      );
+      Future<void> put(
+        FushiDatabase db,
+        String chapterKey,
+        int page,
+        int at,
+      ) async => db
+          .into(db.mangaChapterStates)
+          .insertOnConflictUpdate(
+            MangaChapterStatesCompanion.insert(
+              bookUid: (await db.resolveEpubBookUid('mvol'))!,
+              chapterKey: chapterKey,
+              lastPage: Value<int>(page),
+              updatedAt: at,
+            ),
+          );
+
+      final curDir = await _tempDir('mg_cur_');
+      addTearDown(() => cleanupTempDir(curDir));
+      final cur = FushiDatabase.forTestingDirectory(curDir.path);
+      await cur.insertEpubBook(manga('mvol'));
+      await put(cur, kLocalVolumeChapterKey, 2, 100);
+      await cur.close();
+
+      final srcDir = await _tempDir('mg_src_');
+      addTearDown(() => cleanupTempDir(srcDir));
+      final src = FushiDatabase.forTestingDirectory(srcDir.path);
+      await src.insertEpubBook(manga('mvol'));
+      await put(src, kLocalVolumeChapterKey, 9, 200);
+      await put(src, 'extra', 4, 50);
+      final zipDir = await _tempDir('mg_zip_');
+      addTearDown(() => cleanupTempDir(zipDir));
+      final zip = p.join(zipDir.path, 'm.zip');
+      await _exportZip(src, srcDir.path, zip);
+      await src.close();
+
+      await BackupRestoreService.mergeRestoreBackup(
+        dbDirectory: curDir.path,
+        zipPath: zip,
+      );
+      final after = FushiDatabase.forTestingDirectory(curDir.path);
+      addTearDown(after.close);
+      final String uid = (await after.resolveEpubBookUid('mvol'))!;
+      expect((await after.getBookPosition(uid))!.sectionIndex, 9);
+      expect(
+        (await after.getMangaChapterState(
+          bookUid: uid,
+          chapterKey: 'extra',
+        ))?.lastPage,
+        4,
+      );
+      expect(await after.getReaderPosition(uid), isNull);
+
+      final src2Dir = await _tempDir('mg_src2_');
+      addTearDown(() => cleanupTempDir(src2Dir));
+      final src2 = FushiDatabase.forTestingDirectory(src2Dir.path);
+      await src2.insertEpubBook(manga('mvol'));
+      await put(src2, kLocalVolumeChapterKey, 0, 60);
+      final zip2 = p.join(zipDir.path, 'm2.zip');
+      await _exportZip(src2, src2Dir.path, zip2);
+      await src2.close();
+      await BackupRestoreService.mergeRestoreBackup(
+        dbDirectory: curDir.path,
+        zipPath: zip2,
+      );
+      expect((await after.getBookPosition(uid))!.sectionIndex, 9);
     },
   );
 

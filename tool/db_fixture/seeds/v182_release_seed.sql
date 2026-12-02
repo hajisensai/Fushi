@@ -64,23 +64,40 @@ INSERT INTO epub_books (book_key, uid, title, author, cover_path, epub_path, ext
   ('m-audio-manga', 'u-m-audio-manga', 'Audio Manga', NULL, NULL, 'C:\Users\fx\Documents\Fushi\manga\m-audio-manga', 'C:\Users\fx\Documents\Fushi\manga\m-audio-manga', 1, '[]', NULL, NULL, 1764000000000, 1764000000000, 'ja', 'manga', 'rtl', NULL, NULL, NULL),
   -- L1：本地单卷（书级进度 → 章状态 fushi:volume；已读完 → read_at）
   ('m-local', 'u-m-local', 'Local Volume', NULL, NULL, 'D:\Manga\Vol1.cbz', 'C:\Users\fx\Documents\Fushi\manga\m-local', 1, '[]', NULL, NULL, 1764000000000, 1764000000000, 'ja', 'manga', 'rtl', 1764000500, 6, NULL),
-  -- L1：已有章状态的本地书（书级行是派生副本，直接删）
-  ('m-chapters', 'u-m-chapters', 'Chaptered Local', NULL, NULL, 'C:\Users\fx\Documents\Fushi\manga\m-chapters', 'C:\Users\fx\Documents\Fushi\manga\m-chapters', 3, '[]', NULL, NULL, 1764000000000, 1764000000000, 'ja', 'manga', 'rtl', NULL, NULL, NULL),
-  -- L1：章节式在线条目（raw.chaptered = true）
-  ('m-online', 'u-m-online', 'Online Series', NULL, NULL, 'C:\Users\fx\Documents\Fushi\manga\m-online', 'C:\Users\fx\Documents\Fushi\manga\m-online', 0, '[]', NULL, '{"sourceKey":"interconnect","raw":{"bookKey":"host-series-1","title":"Online Series","chaptered":true}}', 1764000000000, 1764000000000, 'ja', 'manga', 'rtl', NULL, NULL, NULL),
-  -- L1：互联单卷（raw 没有 chaptered）
-  ('m-single', 'u-m-single', 'Interconnect Single', NULL, NULL, 'C:\Users\fx\Documents\Fushi\manga\m-single', 'C:\Users\fx\Documents\Fushi\manga\m-single', 1, '[]', NULL, '{"sourceKey":"interconnect","raw":{"bookKey":"host-vol-9","title":"Interconnect Single"}}', 1764000000000, 1764000000000, 'ja', 'manga', 'rtl', NULL, NULL, NULL);
+  -- L1：Mihon 章节式条目（真实 v3 描述符；书级行是「上一章读到哪」的派生副本，直接删）
+  ('m-chapters', 'u-m-chapters', 'Chaptered Online', NULL, NULL, 'C:\Users\fx\Documents\Fushi\manga\m-chapters', 'C:\Users\fx\Documents\Fushi\manga\m-chapters', 2, '[]', NULL, '{"type":"hibiki-online-manga","version":3,"runtime":"mihon","extensionPackage":"eu.kanade.tachiyomi.extension.ja.example","sourceId":"1234567890","series":{"key":"/manga/chaptered-1","title":"Chaptered Online","raw":{}},"chapters":[{"key":"ch-2","name":"Ch. 2","number":2},{"key":"ch-1","name":"Ch. 1","number":1}],"currentChapterIndex":0,"subscribed":false,"autoDownload":false}', 1764000000000, 1764000000000, 'ja', 'manga', 'rtl', NULL, NULL, NULL),
+  -- L1：互联章节式条目（真实 v3 描述符，series.raw.chaptered = true；书级行直接删）
+  ('m-online', 'u-m-online', 'Online Series', NULL, NULL, 'C:\Users\fx\Documents\Fushi\manga\m-online', 'C:\Users\fx\Documents\Fushi\manga\m-online', 0, '[]', NULL, '{"type":"hibiki-online-manga","version":3,"runtime":"interconnect","extensionPackage":"fushi.interconnect","sourceId":"library","series":{"key":"host-series-1","title":"Online Series","raw":{"bookKey":"host-series-1","title":"Online Series","chaptered":true}},"chapters":[{"key":"https://example.org/series/1/ch/2","name":"2"}],"currentChapterIndex":0,"subscribed":false,"autoDownload":false}', 1764000000000, 1764000000000, 'ja', 'manga', 'rtl', NULL, NULL, NULL),
+  -- L1：互联单卷，没有章状态（书级行 → 它唯一那一章，章 key = 对端 bookKey）
+  ('m-single', 'u-m-single', 'Interconnect Single', NULL, NULL, 'C:\Users\fx\Documents\Fushi\manga\m-single', 'C:\Users\fx\Documents\Fushi\manga\m-single', 1, '[]', NULL, '{"type":"hibiki-online-manga","version":3,"runtime":"interconnect","extensionPackage":"fushi.interconnect","sourceId":"library","series":{"key":"host-vol-9","title":"Interconnect Single","raw":{"bookKey":"host-vol-9","title":"Interconnect Single"}},"chapters":[{"key":"host-vol-9","name":"","raw":{"bookKey":"host-vol-9"}}],"currentChapterIndex":0,"subscribed":false,"autoDownload":false}', 1764000000000, 1764000000000, 'ja', 'manga', 'rtl', NULL, NULL, NULL),
+  -- L1：互联单卷，章状态比书级行旧（v182 云同步落地只写书级行）→ 书级行胜出
+  ('m-single-cloud', 'u-m-single-cloud', 'Interconnect Cloud', NULL, NULL, 'C:\Users\fx\Documents\Fushi\manga\m-single-cloud', 'C:\Users\fx\Documents\Fushi\manga\m-single-cloud', 1, '[]', NULL, '{"type":"hibiki-online-manga","version":3,"runtime":"interconnect","extensionPackage":"fushi.interconnect","sourceId":"library","series":{"key":"host-vol-10","title":"Interconnect Cloud","raw":{"bookKey":"host-vol-10","title":"Interconnect Cloud"}},"chapters":[{"key":"host-vol-10","name":"","raw":{"bookKey":"host-vol-10"}}],"currentChapterIndex":0,"subscribed":false,"autoDownload":false}', 1764000000000, 1764000000000, 'ja', 'manga', 'rtl', NULL, NULL, NULL),
+  -- L1：互联单卷，章状态不比书级行旧 → 书级行删，章状态留下（-1 = 无精确偏移，收成 0）
+  ('m-single-synced', 'u-m-single-synced', 'Interconnect Synced', NULL, NULL, 'C:\Users\fx\Documents\Fushi\manga\m-single-synced', 'C:\Users\fx\Documents\Fushi\manga\m-single-synced', 1, '[]', NULL, '{"type":"hibiki-online-manga","version":3,"runtime":"interconnect","extensionPackage":"fushi.interconnect","sourceId":"library","series":{"key":"host-vol-11","title":"Interconnect Synced","raw":{"bookKey":"host-vol-11","title":"Interconnect Synced"}},"chapters":[{"key":"host-vol-11","name":"","raw":{"bookKey":"host-vol-11"}}],"currentChapterIndex":0,"subscribed":false,"autoDownload":false}', 1764000000000, 1764000000000, 'ja', 'manga', 'rtl', NULL, NULL, NULL),
+  -- L1：互联单卷停在第 0 页：v182 阅读器同一事务先写书级 (0, 0)、再写章状态 (0, -1 = 无精确偏移)
+  ('m-single-zero', 'u-m-single-zero', 'Interconnect Page Zero', NULL, NULL, 'C:\Users\fx\Documents\Fushi\manga\m-single-zero', 'C:\Users\fx\Documents\Fushi\manga\m-single-zero', 1, '[]', NULL, '{"type":"hibiki-online-manga","version":3,"runtime":"interconnect","extensionPackage":"fushi.interconnect","sourceId":"library","series":{"key":"host-vol-12","title":"Interconnect Page Zero","raw":{"bookKey":"host-vol-12","title":"Interconnect Page Zero"}},"chapters":[{"key":"host-vol-12","name":"","raw":{"bookKey":"host-vol-12"}}],"currentChapterIndex":0,"subscribed":false,"autoDownload":false}', 1764000000000, 1764000000000, 'ja', 'manga', 'rtl', NULL, NULL, NULL),
+  -- L1：互联单卷被「重置阅读状态」过：v182 的重置只写书级 (0, -1)，章状态还是重置前的（含读完标记）
+  ('m-single-reset', 'u-m-single-reset', 'Interconnect Reset', NULL, NULL, 'C:\Users\fx\Documents\Fushi\manga\m-single-reset', 'C:\Users\fx\Documents\Fushi\manga\m-single-reset', 1, '[]', NULL, '{"type":"hibiki-online-manga","version":3,"runtime":"interconnect","extensionPackage":"fushi.interconnect","sourceId":"library","series":{"key":"host-vol-13","title":"Interconnect Reset","raw":{"bookKey":"host-vol-13","title":"Interconnect Reset"}},"chapters":[{"key":"host-vol-13","name":"","raw":{"bookKey":"host-vol-13"}}],"currentChapterIndex":0,"subscribed":false,"autoDownload":false}', 1764000000000, 1764000000000, 'ja', 'manga', 'rtl', NULL, NULL, NULL);
 
 INSERT INTO reader_positions (id, book_uid, section_index, norm_char_offset, char_offset, updated_at) VALUES
   (1, 'u-b-win-epub', 1, 120, 130, 1764000100000),
   (2, 'u-m-local', 17, 0, 450, 1764000200000),
   (3, 'u-m-chapters', 4, 0, 0, 1764000300000),
   (4, 'u-m-online', 2, 0, 999, 1764000300000),
-  (5, 'u-m-single', 8, 0, 120, 1764000400000);
+  (5, 'u-m-single', 8, 0, 120, 1764000400000),
+  (6, 'u-m-single-cloud', 9, 0, 0, 1764000450000),
+  (7, 'u-m-single-synced', 2, 0, 0, 1764000550000),
+  (8, 'u-m-single-zero', 0, 0, 0, 1764000700000),
+  (9, 'u-m-single-reset', 0, 0, -1, 1764000800000);
 INSERT INTO manga_chapter_states (book_uid, chapter_key, last_page, last_fraction, page_count, read_at, updated_at) VALUES
   ('u-m-chapters', 'ch-1', 30, 1000, 30, 1764000250000, 1764000250000),
   ('u-m-chapters', 'ch-2', 4, 133, 30, NULL, 1764000300000),
-  ('u-m-online', 'https://example.org/series/1/ch/2', 2, 999, 20, NULL, 1764000300000);
+  ('u-m-online', 'https://example.org/series/1/ch/2', 2, 999, 20, NULL, 1764000300000),
+  ('u-m-single-cloud', 'host-vol-10', 3, -1, 40, NULL, 1764000100000),
+  -- v182 阅读器翻页模式写章状态恒 -1（无精确偏移），与书级行 (页, 0) 同一事务
+  ('u-m-single-synced', 'host-vol-11', 5, -1, 40, NULL, 1764000600000),
+  ('u-m-single-zero', 'host-vol-12', 0, -1, 40, NULL, 1764000700000),
+  ('u-m-single-reset', 'host-vol-13', 39, -1, 40, 1764000150000, 1764000150000);
 
 -- ── 有声书（I1 三种形态 + 配对行；I2 播放状态）───────────────────────────
 INSERT INTO audiobooks (id, book_key, audio_root, audio_paths_json, alignment_format, alignment_path, health_kind_raw, match_rate_pct, health_measured_at, health_reason, follow_audio) VALUES

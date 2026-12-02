@@ -3343,22 +3343,49 @@ mixin _FushiDbLibrary on _$FushiDatabase, _FushiDbTagsSync, _FushiDbMediaLinks {
   Future<List<ReaderPositionRow>> getAllReaderPositions() =>
       select(readerPositions).get();
 
-  /// `reader_positions` 任一写入的数据层信号（不带内容，消费方自己重读）。
+  /// 书级进度任一写入的数据层信号（不带内容，消费方自己重读）：`reader_positions` 与
+  /// `manga_chapter_states` 两张表——漫画的书级进度是章状态的投影（设计 §3.9）。
   ///
   /// 写者不止本机阅读器与本机发起的同步：本机作为互联 host 时，对端经
-  /// `putBookProgress` 推来的进度也落这张表，而那条路径不经过本机同步收尾的
+  /// `putBookProgress` 推来的进度也落这两张表，而那条路径不经过本机同步收尾的
   /// 刷新通知。库页据此失效进度缓存，任何写入者天然覆盖。
-  Stream<void> watchReaderPositionsChanged() => tableUpdates(
+  Stream<void> watchBookPositionsChanged() => tableUpdates(
     TableUpdateQuery.onAllTables(<ResultSetImplementation<dynamic, dynamic>>[
       readerPositions,
+      mangaChapterStates,
     ]),
   ).map((_) {});
 
-  Future<void> upsertReaderPosition(ReaderPositionsCompanion pos) =>
-      into(readerPositions).insert(
-        pos,
-        onConflict: DoUpdate((old) => pos, target: [readerPositions.bookUid]),
+  /// 写一行 `reader_positions`。**只收非漫画书**（设计 §3.9）：漫画的进度唯一真相源是
+  /// `manga_chapter_states`（`BookProgressShape`），书级读写走
+  /// [_FushiDbContentMisc.putBookPosition] / `MangaProgressStore`；漫画书的 uid 写到这里
+  /// 是调用方走错了口，抛 [ArgumentError]，不静默留一份第二真相。
+  Future<void> upsertReaderPosition(ReaderPositionsCompanion pos) async {
+    await _requireNonMangaPositionOwner(pos.bookUid.value);
+    await into(readerPositions).insert(
+      pos,
+      onConflict: DoUpdate((old) => pos, target: [readerPositions.bookUid]),
+    );
+  }
+
+  /// [bookUid] 是漫画书时抛 [ArgumentError]（`reader_positions` 不收漫画，见
+  /// [upsertReaderPosition]）。不在 `epub_books` 里的 uid（字幕书等非 epub 域）放行。
+  Future<void> _requireNonMangaPositionOwner(String bookUid) async {
+    final String? format =
+        await (selectOnly(epubBooks)
+              ..addColumns(<Expression<Object>>[epubBooks.format])
+              ..where(epubBooks.uid.equals(bookUid))
+              ..limit(1))
+            .map((TypedResult r) => r.read(epubBooks.format))
+            .getSingleOrNull();
+    if (format == BookFormat.manga.dbValue) {
+      throw ArgumentError.value(
+        bookUid,
+        'bookUid',
+        'manga progress lives in manga_chapter_states, not reader_positions',
       );
+    }
+  }
 
   /// 「比较后写入」（BUG-3537）：仅当 `bookUid` 的本地行时间戳仍等于
   /// [expectedUpdatedAt] 时才 upsert [pos]，返回是否写入。无行按 0 比较（与

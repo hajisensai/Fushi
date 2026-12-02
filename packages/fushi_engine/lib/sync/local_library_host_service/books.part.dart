@@ -90,7 +90,7 @@ final class LocalBookLibraryHost extends _LibraryHostModule
     final Map<String, OverrideTitleEntry> overrideTitles =
         await _overrideTitleByBookKey();
     // 阅读进度内联（首页仪表盘「继续」的互联数据源）：percent 与本地首页同源同算
-    // （MediaItems.position/duration），最近阅读时刻取 reader_positions.updatedAt。
+    // （MediaItems.position/duration），最近阅读时刻取书的最近阅读时刻（getBookLastReadAt）。
     // 各一趟批查；旧 client 忽略这两个 additive 字段。
     final Map<String, ({int percent, int updatedAtMs})> progressByKey =
         await _bookProgressByKey();
@@ -268,19 +268,20 @@ final class LocalBookLibraryHost extends _LibraryHostModule
   /// 批查全库书籍阅读进度「bookKey → (percent 0..100, 最近阅读毫秒戳)」。
   ///
   /// percent 与本地首页仪表盘「继续」完全同算：`MediaItems.position/duration`
-  /// （书的 MediaItem.mediaIdentifier = `hoshi://book/<bookKey>`）；时刻取
-  /// `reader_positions.updatedAt`。两趟全表读，无逐书查询。
+  /// （书的 MediaItem.mediaIdentifier = `hoshi://book/<bookKey>`）；时刻取书的最近阅读
+  /// 时刻（[FushiDatabase.getBookLastReadAt]，漫画的进度只在章状态上）。全表读，无逐书查询。
   Future<Map<String, ({int percent, int updatedAtMs})>>
   _bookProgressByKey() async {
-    // v82：reader_positions 键 = 书 uid，wire/mediaId 面貌仍是 bookKey——
+    // v82：进度键 = 书 uid，wire/mediaId 面貌仍是 bookKey——
     // 经 epub_books 反查（uid → bookKey）后出 wire。
     final Map<String, String> bookKeyByUid = <String, String>{
       for (final EpubBookRow b in await _db.getAllEpubBooks())
         if (b.uid.isNotEmpty) b.uid: b.bookKey,
     };
     final Map<String, int> updatedAtByKey = <String, int>{
-      for (final ReaderPositionRow r in await _db.getAllReaderPositions())
-        if (bookKeyByUid[r.bookUid] case final String key) key: r.updatedAt,
+      for (final MapEntry<String, int> e
+          in (await _db.getBookLastReadAt()).entries)
+        if (bookKeyByUid[e.key] case final String key) key: e.value,
     };
     final Map<String, ({int percent, int updatedAtMs})> out =
         <String, ({int percent, int updatedAtMs})>{};
@@ -464,28 +465,30 @@ final class LocalBookLibraryHost extends _LibraryHostModule
     });
   }
 
-  /// 读 host 端书 [bookKey] 的阅读进度（TODO-767）。直读 host 自己的
-  /// `reader_positions` 表（与 host 本地阅读该书时同一真相源）；无记录返回
-  /// [RemoteBookProgress.empty]。
+  /// 读 host 端书 [bookKey] 的阅读进度（TODO-767）。直读 host 自己的书级进度
+  /// （[FushiDatabase.getBookPosition]，与 host 本地阅读该书时同一真相源；单卷漫画是它那
+  /// 一章状态的投影，设计 §3.9）；无记录 / 章节式漫画返回 [RemoteBookProgress.empty]。
   @override
   Future<RemoteBookProgress> getBookProgress(String bookKey) async {
     // v82：wire 键 bookKey → 本地子表键 uid 换算；书不在库视同无记录。
     final EpubBookRow? book = await _db.getEpubBook(bookKey);
     if (book == null || book.uid.isEmpty) return RemoteBookProgress.empty;
-    final ReaderPositionRow? row = await _db.getReaderPosition(book.uid);
-    if (row == null) return RemoteBookProgress.empty;
-    return RemoteBookProgress(
-      sectionIndex: row.sectionIndex,
-      normCharOffset: row.normCharOffset,
-      charOffset: row.charOffset,
-      updatedAtMs: row.updatedAt,
-    );
+    return _remoteProgressOf(await _db.getBookPosition(book.uid));
   }
+
+  static RemoteBookProgress _remoteProgressOf(BookPosition? p) => p == null
+      ? RemoteBookProgress.empty
+      : RemoteBookProgress(
+          sectionIndex: p.sectionIndex,
+          normCharOffset: p.normCharOffset,
+          charOffset: p.charOffset,
+          updatedAtMs: p.updatedAt,
+        );
 
   /// 全库书籍进度一次读齐（[BookProgressBatchHost]，反馈 kM-Gb_Xnu-）。
   ///
   /// 与 [getBookProgress] 同口径：wire 键 bookKey 经 epub_books 换算成本地 uid，
-  /// 书不在库 / uid 为空 / 无 `reader_positions` 行的书不进结果。两趟全表读，无逐书查询。
+  /// 书不在库 / uid 为空 / 无书级进度的书不进结果。全表读，无逐书查询。
   @override
   Future<Map<String, RemoteBookProgress>> getAllBookProgress() async {
     final Map<String, String> bookKeyByUid = <String, String>{
@@ -493,19 +496,13 @@ final class LocalBookLibraryHost extends _LibraryHostModule
         if (b.uid.isNotEmpty) b.uid: b.bookKey,
     };
     return <String, RemoteBookProgress>{
-      for (final ReaderPositionRow r in await _db.getAllReaderPositions())
-        if (bookKeyByUid[r.bookUid] case final String key)
-          key: RemoteBookProgress(
-            sectionIndex: r.sectionIndex,
-            normCharOffset: r.normCharOffset,
-            charOffset: r.charOffset,
-            updatedAtMs: r.updatedAt,
-          ),
+      for (final BookPosition p in (await _db.getAllBookPositions()).values)
+        if (bookKeyByUid[p.bookUid] case final String key)
+          key: _remoteProgressOf(p),
     };
   }
 
-  /// 把 client 上报的书 [bookKey] 进度写入 host 自己的 `reader_positions`
-  /// （TODO-767）。旧口径（无前置条件、丢弃回执），等价于
+  /// 把 client 上报的书 [bookKey] 进度写入 host 自己的书级进度（TODO-767）。旧口径（无前置条件、丢弃回执），等价于
   /// [putBookProgressChecked]`(expected: null)`。
   @override
   Future<void> putBookProgress(
@@ -528,7 +525,10 @@ final class LocalBookLibraryHost extends _LibraryHostModule
     // 从没读过的陈旧位置 = 进度污染。syncContent 开时 client 独有书已先经
     // `_syncBooksContentLive` importBook 推成 host 书，故正常同步不被此闸门误挡。）
     final EpubBookRow? hostBook = await _db.getEpubBook(bookKey);
-    if (hostBook == null || hostBook.uid.isEmpty) {
+    // 章节式漫画没有书级进度（设计 §3.9）：与「不在库」同一个回执，不落任何一行。
+    if (hostBook == null ||
+        hostBook.uid.isEmpty ||
+        !hostBook.progressShape.hasBookLevel) {
       return const LiveBookProgressWriteOutcome(
         result: LiveWriteResult.missing,
         current: RemoteBookProgress.empty,
@@ -540,7 +540,7 @@ final class LocalBookLibraryHost extends _LibraryHostModule
     // 锁内，两个对端并发上报不会互相用旧值盖掉对方。
     //
     // 锁只串住对端之间；本机出站同步（云导入 / 互联 client 落地）与本机阅读器不拿
-    // 这把锁，前者改用 `upsertReaderPositionIfUnchanged` 在事务里比较后写入
+    // 这把锁，前者改用 `putBookPositionIfUnchanged` 在事务里比较后写入
     // （BUG-3537）。这里的读-比较-写也放进同一个 DB 事务，两边才互不插队：否则
     // 出站落地正好写在本端「读 current」与「写 winner」之间时，会被这里按旧的
     // current 算出的 winner 盖掉。前置条件也在同一事务里比较，才是原子的。
@@ -559,13 +559,13 @@ final class LocalBookLibraryHost extends _LibraryHostModule
             );
         if (decision.result == LiveWriteResult.applied) {
           final RemoteBookProgress next = decision.next;
-          await _db.upsertReaderPosition(
-            ReaderPositionsCompanion(
-              bookUid: Value(hostBook.uid),
-              sectionIndex: Value(next.sectionIndex),
-              normCharOffset: Value(next.normCharOffset),
-              charOffset: Value(next.charOffset),
-              updatedAt: Value(next.updatedAtMs),
+          await _db.putBookPosition(
+            BookPosition(
+              bookUid: hostBook.uid,
+              sectionIndex: next.sectionIndex,
+              normCharOffset: next.normCharOffset,
+              charOffset: next.charOffset,
+              updatedAt: next.updatedAtMs,
             ),
           );
         }

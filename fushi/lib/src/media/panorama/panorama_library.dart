@@ -447,10 +447,8 @@ Future<PanoramaLibrary> loadPanoramaLibrary({
 }) async {
   final List<PanoramaWork> works = <PanoramaWork>[];
 
-  final Map<String, int> positionAt = <String, int>{
-    for (final ReaderPositionRow r in await db.select(db.readerPositions).get())
-      r.bookUid: r.updatedAt,
-  };
+  // 每本书最近一次阅读（漫画的进度只在章状态上，设计 §3.9）。
+  final Map<String, int> positionAt = await db.getBookLastReadAt();
   final List<EpubBookRow> books = await db.select(db.epubBooks).get();
   final List<String?> bookCovers = await panoramaResolveBookCovers(
     <(String, String?)>[

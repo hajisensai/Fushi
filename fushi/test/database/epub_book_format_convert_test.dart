@@ -161,9 +161,12 @@ void main() {
       coverPath: 'images/page_0001.png',
     );
 
-    final ReaderPositionRow? pos = await db.getReaderPosition(bookUid);
-    expect(pos, isNotNull, reason: '进度行按 bookUid 关联，身份不变就不该丢');
+    // L1：漫画的书级进度是本地卷那一章的状态，换格式时进度跟着搬过去（页码与时刻不丢）。
+    expect(await db.getReaderPosition(bookUid), isNull);
+    final BookPosition? pos = await db.getBookPosition(bookUid);
+    expect(pos, isNotNull, reason: '进度按 bookUid 关联，身份不变就不该丢');
     expect(pos!.sectionIndex, 3);
+    expect(pos.updatedAt, 1700000000000);
     expect((await db.getEpubBook(key))!.completedAt, isNotNull);
   });
 
