@@ -72,11 +72,15 @@ import 'package:fushi_engine/sync/kinds/manifest_kind.dart'
 import 'package:fushi_engine/sync/kinds/sync_kind.dart'
     show SyncKind, SyncKindId, kSyncKinds;
 import 'package:fushi_engine/sync/media_link_sync.dart'
-    show MediaLinkManifest, MediaLinkManifestEntry, MediaLinkWireEndpoint;
+    show
+        MediaLinkManifest,
+        MediaLinkManifestEntry,
+        MediaLinkWireEndpoint,
+        mediaLinkManifestMissingFrom;
 import 'package:fushi_engine/sync/sync_manifest_codec.dart'
     show CanonicalJsonManifest;
 import 'package:fushi_engine/sync/tag_sync.dart'
-    show TagManifest, TagManifestEntry;
+    show TagManifest, TagManifestEntry, tagManifestMissingFrom;
 
 /// 备份合并的只读部分：导入确认对话框的预览（[preview]）与合并共用的阻挡集合 / 可达
 /// 判据 / 源行查询。

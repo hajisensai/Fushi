@@ -137,6 +137,7 @@ abstract final class BackupMergeDatabaseHandle {
       'MediaLinkManifest',
       'MediaLinkManifestEntry',
       'MediaLinkWireEndpoint',
+      'mediaLinkManifestMissingFrom',
     },
     'package:fushi_engine/sync/sync_manifest_codec.dart': <String>{
       'CanonicalJsonManifest',
@@ -144,6 +145,7 @@ abstract final class BackupMergeDatabaseHandle {
     'package:fushi_engine/sync/tag_sync.dart': <String>{
       'TagManifest',
       'TagManifestEntry',
+      'tagManifestMissingFrom',
     },
   };
 

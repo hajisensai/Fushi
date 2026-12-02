@@ -304,7 +304,8 @@ Future<void> f(FushiDatabase db) => db.into(db.videoBooks).insert(1);
   });
 }
 
-const String _backupMerge = 'lib/src/sync/backup_merge/backup_merge_engine.dart';
+const String _backupMerge =
+    'lib/src/sync/backup_merge/backup_merge_engine.dart';
 
 /// 假的 drift：只要规则按已解析元素 / 静态类型认得出的写入 API 形状（与 drift 2.33
 /// 的签名同构：Batch、`TableStatements` 扩展、Insert / UpdateStatement）。
