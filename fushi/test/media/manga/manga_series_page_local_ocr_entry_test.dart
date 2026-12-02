@@ -17,6 +17,8 @@ import 'package:fushi/src/media/manga/ocr/manga_ocr_engine.dart';
 import 'package:fushi/src/media/manga/ocr/manga_ocr_job_registry.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/platform/platform_providers.dart';
+import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart'
+    show FushiIconButtonControl;
 import 'package:fushi_audio/fushi_audio.dart'
     show LocalProgressWrite, ReaderCharAnchor, ReaderProgressStore;
 import 'package:fushi_core/fushi_core.dart';
@@ -280,9 +282,14 @@ void main() {
       reason: '本地卷也要看得到识别进度与取消',
     );
 
-    // 在跑时按钮置灰：再点不会重复排。
+    // 在跑时按钮置灰：再点不会重复排。置灰是按钮此刻的状态，直接读；点上去也不会排。
+    expect(
+      tester.widget<FushiIconButtonControl>(ocrButton).onPressed,
+      isNull,
+      reason: '任务在跑 / 排队时按钮置灰',
+    );
     await tester.tap(ocrButton, warnIfMissed: false);
-    await _settle(tester, () => false);
+    await tester.pump();
     expect(f.registry.directories, hasLength(1));
 
     await tester.runAsync(() => f.registry.cancel(_bookKey));
@@ -356,7 +363,14 @@ void main() {
     expect(page, findsOneWidget);
 
     await tester.runAsync(() => f.db.deleteEpubBook(_bookKey));
-    await _settle(tester, () => page.evaluate().isEmpty);
+    // 等的是「作品页的路由出栈了」（pop 之后路由立刻不再 active）。退场转场要推假时钟，
+    // 交给随后的 pumpAndSettle——按「页面已从树上消失」等，在不推假时钟的轮询里永远等不到。
+    bool popped() {
+      final List<Element> pages = page.evaluate().toList();
+      return pages.isEmpty || !(ModalRoute.of(pages.first)?.isActive ?? false);
+    }
+
+    await _settle(tester, popped);
     await tester.pumpAndSettle();
     expect(page, findsNothing);
     expect(find.byKey(const ValueKey<String>('open_series')), findsOneWidget);

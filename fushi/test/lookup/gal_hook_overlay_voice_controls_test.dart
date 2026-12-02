@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/mining/galgame_japanese_locale.dart';
@@ -84,13 +86,17 @@ void main() {
         .setMockMethodCallHandler(channel, null);
   });
 
+  /// 模拟 native 按钮：等 Dart 侧的分发回调**答复完**才返回（答复在处理函数整个 await
+  /// 完之后才发），之后断言「没进入某状态」时不用再等一会儿。
   Future<void> invokeNative(String method) async {
+    final Completer<void> replied = Completer<void>();
     await TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .handlePlatformMessage(
           channel.name,
           const StandardMethodCodec().encodeMethodCall(MethodCall(method)),
-          (_) {},
+          (_) => replied.complete(),
         );
+    await replied.future;
   }
 
   Future<void> waitUntil(bool Function() done) async {
@@ -139,7 +145,6 @@ void main() {
     await showFirstLine();
 
     await invokeNative('replayVoice');
-    await waitUntil(() => false);
 
     expect(controller.isReplaying, isFalse);
     expect(
