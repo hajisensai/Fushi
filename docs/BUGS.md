@@ -36,10 +36,14 @@
 
 <!-- BUGS-INDEX:BEGIN（自动生成，勿手改；改完跑 `dart run tool/bug.dart reindex`）-->
 
-> 共 4989 条。点号进各自文件。
+> 共 4997 条。点号进各自文件。
 
 | BUG | 修复 | 测试 | 标题 |
 |---|:--:|:--:|---|
+| [BUG-5776](bugs/BUG-5776-ffi-error-label-detached-from-lookup.md) | 🚧 | 🚧 | FFI 报错标签与实际调用的绑定函数分开写，能错配成另一个真实符号 |
+| [BUG-5774](bugs/BUG-5774-ffi-label-not-exported-native-jobs-red.md) | ✅ | ✅ | FFI 报错标签与期望符号集脱节，develop 上全线原生作业变红 |
+| [BUG-5772](bugs/BUG-5772-host-test-libs-hash-labels-not-real-exports.md) | 🚧 | 🚧 | host-test-libs：fushi_compute 校验把哈希绑定的报错标签当成缺失导出（ffc_hash_file / ffc_hash_update） |
+| [BUG-5771](bugs/BUG-5771-path-containment-duplicated-outside-book-guard.md) | 🚧 | 🚧 | 守卫范围外仍有多份手写路径包含判定（_isInside / _within / isWithinOrEqual…） |
 | [BUG-5767](bugs/BUG-5767-real-wait-return-exit-budget.md) | 🚧 | ✅ | 测试里以 `return` 跳出（或墙钟出口写在循环体里）的预算封顶真实时钟等待，存量 36 个文件 39 处 |
 | [BUG-5766](bugs/BUG-5766-regex-capture-dart-source-ledger.md) | 🚧 | ✅ | 源码守卫拿正则捕获 Dart 源码原文（非抠值档）存量约 290 个测试文件 |
 | [BUG-5765](bugs/BUG-5765-lints-dynamic-calls-invisible.md) | 🚧 | 🚧 | lints-dynamic-calls-invisible |
@@ -105,6 +109,10 @@
 | [BUG-5675](bugs/BUG-5675-torrent-detail-dialog-own-poll.md) | 🚧 | 🚧 | torrent-detail-dialog-own-poll |
 | [BUG-5674](bugs/BUG-5674-sha256-hex-validators-scattered.md) | ✅ | ✅ | sha256-hex-validators-scattered |
 | [BUG-5673](bugs/BUG-5673-update-race-not-in-engine-ledger.md) | ✅ | ✅ | update-race-not-in-engine-ledger |
+| [BUG-5670](bugs/BUG-5670-dead-platform-channels-no-native.md) | 🚧 | 🚧 | dead-platform-channels-no-native |
+| [BUG-5669](bugs/BUG-5669-platform-channel-method-contract-remaining.md) | 🚧 | 🚧 | platform-channel-method-contract-remaining |
+| [BUG-5668](bugs/BUG-5668-manga-ocr-system-rerun-keeps-stale-cache.md) | ✅ | ✅ | 系统 OCR「重新识别」不清旧逐页缓存，中途取消后重开书旧页被当成本轮成果恢复 |
+| [BUG-5667](bugs/BUG-5667-app-onnx-plugin-backend-not-ffi.md) | 🚧 | 🚧 | app 的 ONNX 推理仍走带补丁栈的 MethodChannel 插件，与服务端的 dart:ffi 后端两套并存 |
 | [BUG-5666](bugs/BUG-5666-mining-cardsink-split.md) | 🚧 | 🚧 | mining-cardsink-split |
 | [BUG-5665](bugs/BUG-5665-native-surface-pointer-focus-handoff-unverified.md) | 🚧 | 🚧 | 原生表面指针手势后的焦点交还仍靠页面逐个 cause 触发，宿主层统一交还未经 Windows 真机核实 |
 | [BUG-5664](bugs/BUG-5664-settings-body-pages-dual-declaration.md) | 🚧 | ✅ | settings-body-pages-dual-declaration |

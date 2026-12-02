@@ -155,16 +155,6 @@ class _FakeSystemOcr implements SystemOcrMangaRunner {
       status;
 
   @override
-  Stream<MangaOcrVolumeEvent> ocrFolder({
-    required String imageDirPath,
-    String? volumeTitle,
-    int startPage = 0,
-    bool onlyMissing = true,
-    required String language,
-    MangaOcrPageFocus? focus,
-  }) => const Stream<MangaOcrVolumeEvent>.empty();
-
-  @override
   Future<MokuroImage> recognizePageBytes(
     Uint8List bytes, {
     required String relativeUrl,

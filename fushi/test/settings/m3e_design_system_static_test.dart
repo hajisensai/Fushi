@@ -210,11 +210,6 @@ void main() {
     'lib/src/pages/implementations/dictionary_popup_layer.dart': <String>[
       'FushiPopupSurface',
     ],
-    'lib/src/pages/implementations/floating_dict_page.dart': <String>[
-      'FushiPopupSurface',
-      'FushiCompactSearchRow',
-      'FushiOverlayScaffold',
-    ],
     'lib/src/pages/implementations/book_css_editor_page.dart': <String>[
       'FushiToolScaffold',
       'FushiEditorPanel',
@@ -525,13 +520,6 @@ void main() {
         'BoxDecoration(',
         'BorderRadius.circular(8)',
         'padding: const EdgeInsets.all(8)',
-      ],
-      'lib/src/pages/implementations/floating_dict_page.dart': <String>[
-        'Scaffold(',
-        'DecoratedBox(',
-        'TextField(',
-        'BorderRadius.circular(',
-        'fontSize:',
       ],
       'lib/src/pages/implementations/book_css_editor_page.dart': <String>[
         'adaptiveAppBar',
@@ -3575,25 +3563,6 @@ class AnotherPopupPart {
     );
     expect(mineButton, isNot(contains("Text('+")));
     expect(mineButton, isNot(contains('FushiFocusable(')));
-
-    final String floatingSource = File(
-      'lib/src/pages/implementations/floating_dict_page.dart',
-    ).readAsStringSync();
-    final String floatingTitle = _functionSource(
-      floatingSource,
-      'Widget _buildTitleBar()',
-      'Widget _buildSearchBar()',
-    );
-    final String floatingSearch = _functionSource(
-      floatingSource,
-      'Widget _buildSearchBar()',
-      'Widget _buildResults()',
-    );
-    for (final String section in <String>[floatingTitle, floatingSearch]) {
-      expect(section, contains('FushiDesignTokens.of(context)'));
-      expect(section, contains('tokens.spacing'));
-      expect(section, isNot(contains('const EdgeInsets.symmetric(')));
-    }
   });
 
   test('media search shell no longer depends on legacy floating search', () {

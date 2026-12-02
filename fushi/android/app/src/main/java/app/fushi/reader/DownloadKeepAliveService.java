@@ -21,7 +21,6 @@ import androidx.core.content.ContextCompat;
 import app.fushi.reader.constants.ChannelNames;
 import app.fushi.reader.constants.NotificationIds;
 
-import io.flutter.embedding.engine.FlutterEngine;
 import io.flutter.plugin.common.MethodChannel;
 
 /**
@@ -80,31 +79,30 @@ public final class DownloadKeepAliveService extends Service {
 
     // ── 通道 ────────────────────────────────────────────────────────────────
 
-    public static void registerWith(@NonNull FlutterEngine engine, @NonNull Context context) {
+    @NonNull
+    public static MethodChannel.MethodCallHandler handler(@NonNull Context context) {
         final Context appContext = context.getApplicationContext();
-        new MethodChannel(
-                engine.getDartExecutor().getBinaryMessenger(), ChannelNames.DOWNLOAD_KEEP_ALIVE)
-                .setMethodCallHandler((call, result) -> {
-                    switch (call.method) {
-                        case METHOD_UPDATE: {
-                            String title = call.argument(EXTRA_TITLE);
-                            String text = call.argument(EXTRA_TEXT);
-                            Integer progress = call.argument(EXTRA_PROGRESS);
-                            update(appContext,
-                                    title != null ? title : "",
-                                    text != null ? text : "",
-                                    progress != null ? progress : -1);
-                            result.success(null);
-                            return;
-                        }
-                        case METHOD_STOP:
-                            stop(appContext);
-                            result.success(null);
-                            return;
-                        default:
-                            result.notImplemented();
-                    }
-                });
+        return (call, result) -> {
+            switch (call.method) {
+                case METHOD_UPDATE: {
+                    String title = call.argument(EXTRA_TITLE);
+                    String text = call.argument(EXTRA_TEXT);
+                    Integer progress = call.argument(EXTRA_PROGRESS);
+                    update(appContext,
+                            title != null ? title : "",
+                            text != null ? text : "",
+                            progress != null ? progress : -1);
+                    result.success(null);
+                    return;
+                }
+                case METHOD_STOP:
+                    stop(appContext);
+                    result.success(null);
+                    return;
+                default:
+                    result.notImplemented();
+            }
+        };
     }
 
     /** 服务在跑就直接改通知；没在跑就（前台时）拉起前台服务。 */

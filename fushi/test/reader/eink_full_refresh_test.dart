@@ -402,20 +402,11 @@ void main() {
       );
     });
 
-    test('Android 厂商通道：通道名两边一致、MainActivity 已注册', () {
-      final String names = read(
-        'android/app/src/main/java/app/fushi/reader/constants/ChannelNames.java',
-      );
-      expect(names, contains('EINK_REFRESH = PREFIX + "/eink_refresh"'));
-      final String dart = read('lib/src/utils/misc/channel_constants.dart');
-      expect(dart, contains("'\$_prefix/eink_refresh'"));
+    test('Android 厂商通道：MainActivity 已注册', () {
       final String activity = read(
         'android/app/src/main/java/app/fushi/reader/MainActivity.java',
       );
-      expect(
-        activity,
-        contains('EinkRefreshChannel.registerWith(flutterEngine, this);'),
-      );
+      expect(activity, contains('return EinkRefreshChannel.handler(this);'));
       final String channel = read(
         'android/app/src/main/java/app/fushi/reader/EinkRefreshChannel.java',
       );

@@ -19,11 +19,11 @@ import 'package:path/path.dart' as p;
 
 import 'package:fushi_engine/ocr/manga_ocr_folder_job.dart'
     show
-        MangaOcrFilePageCache,
         MangaOcrPageFile,
         enumerateMangaPages,
         kMangaOcrOutDirName,
         kMangaOcrOutputFileName;
+import 'package:fushi_engine/ocr/manga_ocr_page_cache_store.dart';
 import 'package:fushi_engine/ocr/manga_ocr_service.dart';
 import 'package:fushi_engine/ocr/ocr_types.dart' show OcrBlock, OcrPageResult;
 import 'package:fushi_engine/sync/fushi_manga_ocr_host.dart';
@@ -754,8 +754,12 @@ void main() {
       // 真的逐页缓存类（本地 OCR 与 host 共用），不是空文件占位。
       MangaOcrFilePageCache cacheOf(Directory jobDir) => MangaOcrFilePageCache(
         cacheDir: Directory(p.join(jobDir.path, kMangaOcrOutDirName, '_pages')),
-        pageNames: const <String>['p001.jpg'],
-        pageFiles: <File>[File(p.join(jobDir.path, 'p001.jpg'))],
+        pages: <MangaOcrPageFile>[
+          MangaOcrPageFile(
+            file: File(p.join(jobDir.path, 'p001.jpg')),
+            relativeUrl: 'p001.jpg',
+          ),
+        ],
       );
 
       final Directory jobDir = await uploadFreshJob(mtime: sourceMs);
@@ -766,7 +770,7 @@ void main() {
         sourceMs,
       );
       await cacheOf(jobDir).write(
-        'vol',
+        0,
         const OcrPageResult(
           pageIndex: 0,
           imageWidth: 100,
@@ -780,14 +784,14 @@ void main() {
       expect(File(p.join(jobDir.path, 'p001.jpg')).existsSync(), isFalse);
       final Directory again = await uploadFreshJob(mtime: sourceMs);
       expect(p.canonicalize(again.path), p.canonicalize(jobDir.path));
-      final OcrPageResult? hit = await cacheOf(again).read('vol', 0);
+      final OcrPageResult? hit = await cacheOf(again).read(0);
       expect(hit, isNotNull, reason: '同卷重传必须命中已识别页的缓存');
       expect(hit!.imageWidth, 100);
 
       // 源文件改过（mtime 不同）→ 不命中，照常重新识别。
       await cancelLast();
       final Directory changed = await uploadFreshJob(mtime: sourceMs + 1000);
-      expect(await cacheOf(changed).read('vol', 0), isNull);
+      expect(await cacheOf(changed).read(0), isNull);
 
       // 老客户端不带 mtime：行为不变（页图是 host 落盘时间，不是源时间）。
       await cancelLast();

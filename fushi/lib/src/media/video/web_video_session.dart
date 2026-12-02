@@ -898,45 +898,48 @@ class WebVideoSession {
   void _applyInputExclusions() {
     final Object? viewId = _viewId;
     if (!underlay || viewId == null || _disposed) return;
+    if (!webVideoPlatformViewChannelSupported) return;
     if (_sentExclusions != null && listEquals(_sentExclusions, _exclusions)) {
       return;
     }
     _sentExclusions = _exclusions;
     unawaited(
-      MethodChannel('$kWebVideoPlatformViewChannelPrefix$viewId')
-          .invokeMethod<bool>(
-            kWebVideoSetWindowedInputExclusionsMethod,
-            <List<double>>[
-              for (final UnderlayInputExclusion e in _exclusions)
-                <double>[
-                  e.rect.left,
-                  e.rect.top,
-                  e.rect.right,
-                  e.rect.bottom,
-                  e.radius,
-                ],
+      invokeWebVideoPlatformView<bool>(
+        viewId,
+        kWebVideoSetWindowedInputExclusionsMethod,
+        <List<double>>[
+          for (final UnderlayInputExclusion e in _exclusions)
+            <double>[
+              e.rect.left,
+              e.rect.top,
+              e.rect.right,
+              e.rect.bottom,
+              e.radius,
             ],
-          )
-          .catchError((Object e) {
-            ErrorLogService.instance.log('web_video', 'input exclusions: $e');
-            return false;
-          }),
+        ],
+      ).catchError((Object e) {
+        ErrorLogService.instance.log('web_video', 'input exclusions: $e');
+        return false;
+      }),
     );
   }
 
   void _applyInputEnabled() {
     final Object? viewId = _viewId;
     if (!underlay || viewId == null || _disposed) return;
+    if (!webVideoPlatformViewChannelSupported) return;
     final bool enabled = !_playerMode && !_covered;
     if (_inputEnabled == enabled) return;
     _inputEnabled = enabled;
     unawaited(
-      MethodChannel('$kWebVideoPlatformViewChannelPrefix$viewId')
-          .invokeMethod<bool>(kWebVideoSetWindowedInputEnabledMethod, enabled)
-          .catchError((Object e) {
-            ErrorLogService.instance.log('web_video', 'input passthrough: $e');
-            return false;
-          }),
+      invokeWebVideoPlatformView<bool>(
+        viewId,
+        kWebVideoSetWindowedInputEnabledMethod,
+        enabled,
+      ).catchError((Object e) {
+        ErrorLogService.instance.log('web_video', 'input passthrough: $e');
+        return false;
+      }),
     );
   }
 

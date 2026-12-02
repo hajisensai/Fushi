@@ -14,10 +14,10 @@ import 'package:fushi/src/stats/stat_window.dart';
 import 'package:fushi/src/stats/study_goal_record.dart';
 import 'package:fushi_engine/stats/study_goal_language.dart'
     show StudyGoalUnit, StudyGoalUnitChoice, studyGoalUnitFor;
+import 'package:fushi_platform/fushi_channels.dart';
 
 export 'package:fushi/src/stats/study_goal_record.dart'
     show StudyGoal, StudyGoalId, StudyGoalPeriod;
-import 'package:fushi/src/utils/misc/channel_constants.dart';
 
 /// 快照契约版本（见 docs/agent/android-widgets.md）。
 const int kWidgetSnapshotVersion = 2;

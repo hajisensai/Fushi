@@ -1,5 +1,6 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
+import 'package:fushi_platform/fushi_channels.dart';
 
 /// 系统「降低透明度 / 关闭透明效果」无障碍设置的 Dart 侧镜像。
 ///
@@ -29,10 +30,7 @@ import 'package:flutter/services.dart';
 class SystemTransparency {
   SystemTransparency._();
 
-  /// 通道名，与三端原生实现逐字一致。
-  static const String channelName = 'app.fushi/system_transparency';
-
-  static const MethodChannel _channel = MethodChannel(channelName);
+  static const MethodChannel _channel = FushiChannels.systemTransparency;
 
   /// true = 用户在系统里开启了「降低透明度」（Windows：关闭了透明效果），
   /// 玻璃表面应退回实心表面。

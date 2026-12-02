@@ -8,6 +8,7 @@ import 'package:fushi_engine/media/manga/mokuro_payload.dart';
 import 'package:fushi/src/media/manga/ocr/manga_ocr_engine.dart';
 import 'package:fushi/src/media/manga/ocr/system_ocr_manga_service.dart';
 import 'package:fushi_engine/ocr/manga_ocr_folder_job.dart';
+import 'package:fushi_engine/ocr/manga_ocr_volume_runner.dart';
 import 'package:fushi_engine/ocr/manga_ocr_service.dart';
 import 'package:fushi_engine/ocr/ocr_page_tiling.dart';
 import 'package:fushi_engine/ocr/ocr_types.dart';
@@ -148,6 +149,29 @@ const List<SystemOcrTextLine> _kSplitColumn = <SystemOcrTextLine>[
     tile: 1,
   ),
 ];
+
+/// 系统 OCR 整卷 = 共用的 [MangaOcrVolume] + 系统 OCR 的「识别一页」（与生产
+/// `mangaOcrPerPageEvents` 同一装配）。
+Stream<MangaOcrVolumeEvent> Function(SystemOcrMangaRunner system) _systemVolume(
+  String imageDirPath,
+  String language, {
+  int startPage = 0,
+}) =>
+    (SystemOcrMangaRunner system) =>
+        MangaOcrVolume.open(
+          engine: MangaOcrEngineId.systemOcr,
+          imageDirPath: imageDirPath,
+          engineSignature: MangaOcrEngineId.systemOcr.languageSignature(
+            language,
+          ),
+        ).imagePageEvents(
+          startPage: startPage,
+          recognize: (MangaOcrPageFile page) async => system.recognizePageBytes(
+            await page.file.readAsBytes(),
+            relativeUrl: page.relativeUrl,
+            language: language,
+          ),
+        );
 
 void main() {
   group('平台契约 parseSystemOcrPayload', () {
@@ -526,9 +550,10 @@ void main() {
       ).writeAsBytesSync(img.encodeJpg(img.Image(width: 1000, height: 1600)));
       final _TiledFakePlatform platform = _TiledFakePlatform(_kSplitColumn);
 
-      final List<MangaOcrVolumeEvent> events = await SystemOcrMangaService(
-        platform: platform,
-      ).ocrFolder(imageDirPath: dir.path, language: 'ja').toList();
+      final List<MangaOcrVolumeEvent> events = await _systemVolume(
+        dir.path,
+        'ja',
+      )(SystemOcrMangaService(platform: platform)).toList();
 
       expect(platform.requestTiles.single, hasLength(3));
       final MokuroPayload payload = parseMangaJson(
@@ -564,7 +589,10 @@ void main() {
     });
 
     test('签名换代：切片前的旧缓存（Apple 上只认出一成不到的字）不再命中', () {
-      expect(systemOcrEngineSignature('ja'), 'system_ocr_v2_ja');
+      expect(
+        MangaOcrEngineId.systemOcr.languageSignature('ja'),
+        'system_ocr_v2_ja',
+      );
     });
   });
 
@@ -672,9 +700,10 @@ void main() {
       final SystemOcrMangaService service = SystemOcrMangaService(
         platform: platformWithText(),
       );
-      final List<MangaOcrVolumeEvent> events = await service
-          .ocrFolder(imageDirPath: dir.path, language: 'ja')
-          .toList();
+      final List<MangaOcrVolumeEvent> events = await _systemVolume(
+        dir.path,
+        'ja',
+      )(service).toList();
 
       final MangaOcrVolumeEvent last = events.last;
       expect(last.finished, isTrue);
@@ -694,9 +723,7 @@ void main() {
       final SystemOcrMangaService service = SystemOcrMangaService(
         platform: platform,
       );
-      await service
-          .ocrFolder(imageDirPath: dir.path, startPage: 2, language: 'ja')
-          .toList();
+      await _systemVolume(dir.path, 'ja', startPage: 2)(service).toList();
 
       // 「点一下就查词」能成立全靠这条顺序：用户点的那一页必须最先识别。
       final String first = File(
@@ -714,15 +741,15 @@ void main() {
 
     test('第二次跑命中缓存，不再打平台一次', () async {
       final _FakePlatform first = platformWithText();
-      await SystemOcrMangaService(
-        platform: first,
-      ).ocrFolder(imageDirPath: dir.path, language: 'ja').toList();
+      await _systemVolume(dir.path, 'ja')(
+        SystemOcrMangaService(platform: first),
+      ).toList();
       expect(first.requestSizes.length, 3);
 
       final _FakePlatform second = platformWithText();
-      await SystemOcrMangaService(
-        platform: second,
-      ).ocrFolder(imageDirPath: dir.path, language: 'ja').toList();
+      await _systemVolume(dir.path, 'ja')(
+        SystemOcrMangaService(platform: second),
+      ).toList();
       expect(
         second.requestSizes,
         isEmpty,
@@ -731,25 +758,25 @@ void main() {
     });
 
     test('换语言不复用旧缓存（签名带语言）', () async {
-      await SystemOcrMangaService(
-        platform: platformWithText(),
-      ).ocrFolder(imageDirPath: dir.path, language: 'ja').toList();
+      await _systemVolume(dir.path, 'ja')(
+        SystemOcrMangaService(platform: platformWithText()),
+      ).toList();
       final _FakePlatform english = platformWithText();
-      await SystemOcrMangaService(
-        platform: english,
-      ).ocrFolder(imageDirPath: dir.path, language: 'en').toList();
+      await _systemVolume(dir.path, 'en')(
+        SystemOcrMangaService(platform: english),
+      ).toList();
       expect(english.requestSizes.length, 3);
       expect(
-        systemOcrEngineSignature('ja'),
-        isNot(systemOcrEngineSignature('en')),
+        MangaOcrEngineId.systemOcr.languageSignature('ja'),
+        isNot(MangaOcrEngineId.systemOcr.languageSignature('en')),
       );
     });
 
     test('中途取消：已识别的页留在 per-page 缓存里，重跑只补没跑过的', () async {
       final _FakePlatform interrupted = platformWithText();
-      final Stream<MangaOcrVolumeEvent> stream = SystemOcrMangaService(
-        platform: interrupted,
-      ).ocrFolder(imageDirPath: dir.path, language: 'ja');
+      final Stream<MangaOcrVolumeEvent> stream = _systemVolume(dir.path, 'ja')(
+        SystemOcrMangaService(platform: interrupted),
+      );
       // 收第一页进度后立刻断开订阅，模拟用户中途取消。
       final Completer<MangaOcrVolumeEvent> firstSeen =
           Completer<MangaOcrVolumeEvent>();
@@ -774,9 +801,9 @@ void main() {
       expect(output.existsSync(), isFalse, reason: '取消后不得写出半卷整卷产物');
 
       final _FakePlatform resumed = platformWithText();
-      await SystemOcrMangaService(
-        platform: resumed,
-      ).ocrFolder(imageDirPath: dir.path, language: 'ja').toList();
+      await _systemVolume(dir.path, 'ja')(
+        SystemOcrMangaService(platform: resumed),
+      ).toList();
 
       // 两次加起来正好识别三页：取消掉的那部分成果留在 per-page 缓存里，
       // 重跑只补没跑过的，没有一页被白识别两次。
@@ -799,9 +826,9 @@ void main() {
       );
       addTearDown(() => empty.deleteSync(recursive: true));
       await expectLater(
-        SystemOcrMangaService(
-          platform: _FakePlatform(),
-        ).ocrFolder(imageDirPath: empty.path, language: 'ja').toList(),
+        _systemVolume(empty.path, 'ja')(
+          SystemOcrMangaService(platform: _FakePlatform()),
+        ).toList(),
         throwsA(isA<StateError>()),
       );
     });

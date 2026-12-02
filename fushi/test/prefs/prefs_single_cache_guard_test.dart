@@ -690,7 +690,6 @@ Map<String, int> _scan(RegExp pattern) {
 /// `base_page.dart` 那一处是 `BasePageState.appModel`——继承它的页面全部迁完才能改成 read，
 /// 放在最后。清空后本表删除，换成「禁止不带 select 的 watch」的 lint。
 const Map<String, int> _kWholeAppModelWatches = <String, int>{
-  'lib/floating_dict_main.dart': 1,
   'lib/popup_main.dart': 1,
   'lib/src/anki/anki_view_model.dart': 1,
   'lib/src/floating_ball/app_floating_ball_host.dart': 1,

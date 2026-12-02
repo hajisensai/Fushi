@@ -17,11 +17,11 @@ import 'package:path/path.dart' as p;
 
 import 'package:fushi_engine/ocr/manga_ocr_folder_job.dart'
     show
-        MangaOcrFilePageCache,
         MangaOcrPageFile,
         enumerateMangaPages,
         kMangaOcrOutDirName,
         kMangaOcrOutputFileName;
+import 'package:fushi_engine/ocr/manga_ocr_page_cache_store.dart';
 import 'package:fushi_engine/ocr/manga_ocr_service.dart';
 import 'package:fushi_engine/ocr/ocr_types.dart' show OcrBlock, OcrPageResult;
 import 'package:fushi_engine/sync/fushi_manga_ocr_host.dart';
@@ -210,18 +210,15 @@ class _PageCacheOcrService implements MangaOcrService {
     )..createSync(recursive: true);
     final MangaOcrFilePageCache cache = MangaOcrFilePageCache(
       cacheDir: Directory(p.join(outDir.path, '_pages')),
-      pageNames: <String>[
-        for (final MangaOcrPageFile page in pages) page.relativeUrl,
-      ],
-      pageFiles: <File>[for (final MangaOcrPageFile page in pages) page.file],
+      pages: pages,
     );
     for (int i = 0; i < pages.length; i++) {
-      if (await cache.read('vol', i) != null) {
+      if (await cache.read(i) != null) {
         cacheHits += 1;
       } else {
         recognized += 1;
         await cache.write(
-          'vol',
+          i,
           OcrPageResult(
             pageIndex: i,
             imageWidth: 10,

@@ -7,6 +7,7 @@ import 'package:analyzer/error/error.dart';
 import '../code_visitor.dart';
 import '../ledger/preferences_via_prefs_core.dart';
 import '../ratchet.dart';
+import '../syntactic_receiver.dart';
 import 'not_loaded_throws.dart';
 import 'sql_text.dart';
 
@@ -304,7 +305,7 @@ final class _LoadStateFlow {
       return true;
     }
     if (parent is MethodInvocation) {
-      return identical(child, parent.target) ||
+      return identical(child, syntacticReceiver(parent)) ||
           identical(child, parent.methodName);
     }
     if (parent is FunctionExpressionInvocation) {

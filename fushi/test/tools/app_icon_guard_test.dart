@@ -97,7 +97,7 @@ void main() {
 
   test('Windows runner 暴露 setWindowIcon 通道方法', () {
     final String cpp = read('windows/runner/flutter_window.cpp');
-    expect(cpp.contains('"setWindowIcon"'), isTrue);
+    expect(cpp.contains('void FlutterWindow::WindowSetWindowIcon('), isTrue);
     expect(cpp.contains('ApplyWindowIcon'), isTrue);
     expect(cpp.contains('WM_SETICON'), isTrue);
   });
