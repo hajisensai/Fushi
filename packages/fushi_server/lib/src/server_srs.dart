@@ -20,6 +20,7 @@ import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:fushi_engine/foundation/engine_log.dart';
+import 'package:fushi_engine/foundation/storage_area.dart';
 import 'package:fushi_engine/srs/srs_db_store.dart';
 import 'package:fushi_engine/srs/srs_devices.dart';
 import 'package:fushi_engine/srs/srs_media_store.dart';
@@ -770,7 +771,10 @@ class ServerSrs {
     this.migrationRetryDelay = kServerSrsMigrationRetryDelay,
     this.writeDebounce = kServerSrsWriteDebounce,
   }) : syncRoot = Directory(
-         p.join(syncData.path, 'sync-data', kSyncRootFolderName),
+         p.join(
+           EngineStorageArea.interconnectSyncData.pathUnder(syncData.path),
+           kSyncRootFolderName,
+         ),
        ),
        directoryKey = srsInterconnectDirectoryKey(hostId),
        _config = config,

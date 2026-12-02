@@ -14,14 +14,22 @@
 /// data/<其余数据目录文件>        互联身份 / TLS / 配对、词典、任务、寄存的配置方案……
 /// ```
 ///
-/// 不进包：`tmp/`、`logs/`、`backups/`（备份自己）、数据目录锁文件、主库与新代复习库的
+/// 不进包：`tmp/`、`cache/`、`logs/`、`backups/`（备份自己）、数据目录锁文件、主库与新代复习库的
 /// `-wal` / `-shm` / `-journal`（快照已含）、旧复习库的 `-shm` / `-journal`、换代迁移的过程文件（临时库、补完副本）。
 /// 复习库正在换代迁移时 admin API 不开始备份（`ServerSrs.holdForBackup`，G10-4）。
 ///
 /// **格式第 2 版**（G11-4）：复习库换成新代 `srs4.db`。旧版本（只认 v1）见到 v2 在动任何东西之前拒绝、提示升级；
 /// 这一版照样还原 v1 的包（包里只有协议 3 的 `srs.db`，下次启动按迁移处理）。`documents/`（书 / 封面 / 有声书 / 下载）
-/// 体积大，可用 `includeDocuments: false` 跳过——只剩设置与状态，还原后库里的条目会
+/// 体积大，可用 `includeDocuments: false` 跳过——只剩设置与状态（documents 根下的词典、手动添加的
+/// .torrent、续传目录与租约照样带上：它们 v182 时在 support 根里，一直随包），还原后库里的条目会
 /// 指向缺失的文件，需要重新扫描 / 下载。
+///
+/// **格式第 3 版**（第 3 批 D2-server）：库里的路径是逻辑路径（`fushi-root://<根>/…` 等），恢复到
+/// 另一个 `data_dir` / 换挂载点不用改写任何引用；数据目录是与 app 相同的布局。读 v2：解包后
+/// 先把包内库按**包里配置记的源 `data_dir`** 上的 v182 布局升到当前 schema
+/// （[serverBackupBlobHostContext]），旧布局的目录在下次启动由宿主步骤 `d2/layout_server` 搬。
+/// 落在源 `data_dir` 里的本地来源根（`media_sources.root_path`，服务端自己的下载来源就是）是根
+/// 的**定义**、存绝对路径，两版都随数据目录换到本机（[_rebaseSourceRoots]）。
 ///
 /// 还原只在离线时做（拿数据目录锁，serve 在跑就拒绝）：新数据先解到旁边的暂存目录，
 /// 再把现有数据目录的内容整体挪到 `<data_dir>.pre-restore-<时间>/`，最后把暂存内容
@@ -37,6 +45,7 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/foundation/storage_area.dart';
 import 'package:fushi_engine/utils/archive/native_zip.dart';
 import 'package:fushi_server/src/config/server_config.dart';
+import 'package:fushi_server/src/server_database_host_context.dart';
 import 'package:fushi_server/src/server_paths.dart';
 import 'package:fushi_srs/fushi_srs.dart' show SrsCore;
 import 'package:path/path.dart' as p;
@@ -45,8 +54,11 @@ import 'package:fushi_server/src/server_language.dart';
 /// manifest 里的格式标记。
 const String kServerBackupFormat = 'fushi_server_backup';
 
-/// 当前包格式版本（读侧只认 ≤ 它的）。
-const int kServerBackupFormatVersion = 2;
+/// 当前包格式版本（读侧只认 ≤ 它的）。3 = 库里存逻辑路径、数据目录是与 app 相同的布局。
+const int kServerBackupFormatVersion = 3;
+
+/// 库里已是逻辑路径的第一个包格式版本：更早的包解包后要先按源 `data_dir` 迁移（见库文档）。
+const int kServerBackupStoredPathFormatVersion = 3;
 
 const String _manifestEntry = 'manifest.json';
 const String _configEntry = 'config/fushi_server.yaml';
@@ -55,6 +67,7 @@ const String _dataPrefix = 'data/';
 /// 数据目录里不进备份的顶层项。
 const Set<String> _excludedTopLevel = <String>{
   'tmp',
+  'cache',
   'logs',
   kServerBackupDirName,
   kServerLockFileName,
@@ -180,7 +193,6 @@ Future<File> createServerBackup({
   ServerSrsSnapshot? snapshotSrs,
   DateTime? now,
 }) async {
-  final Directory data = Directory(dataDir);
   final ServerPaths paths = ServerPaths(dataDir);
   final Directory scratch = paths.temp;
   await scratch.create(recursive: true);
@@ -207,7 +219,7 @@ Future<File> createServerBackup({
       if (hasSrs)
         '${_dataPrefix}support/$kSrsGen4DatabaseFileName': srsSnapshot.path,
       for (final MapEntry<String, String> e in _dataFiles(
-        data,
+        paths,
         includeDocuments: includeDocuments,
       ).entries)
         e.key: e.value,
@@ -240,22 +252,39 @@ Future<File> createServerBackup({
   }
 }
 
+/// documents 根下即便 `includeDocuments: false` 也随包的状态目录（v182 时它们在 support 根里，
+/// 一直随包；搬到与 app 相同的布局后不能因此掉出「只留设置与状态」的备份）：词典、手动添加的
+/// .torrent、下载数据根（续传目录与远程任务租约；其中的下载落盘根 [ServerPaths.downloads]
+/// 照旧不带）。
+List<Directory> _documentsStateDirectories(ServerPaths paths) => <Directory>[
+  paths.dictionaryResources,
+  paths.area(EngineStorageArea.manualTorrents),
+  paths.torrentResume.parent,
+];
+
 /// 数据目录里要进包的文件：zip 条目名 → 源路径。
 Map<String, String> _dataFiles(
-  Directory data, {
+  ServerPaths paths, {
   required bool includeDocuments,
 }) {
   final Map<String, String> out = <String, String>{};
+  final Directory data = Directory(paths.dataDir);
   if (!data.existsSync()) return out;
+  final List<Directory> documentsState = _documentsStateDirectories(paths);
+  bool documentsEntryIncluded(String path) =>
+      includeDocuments ||
+      (!p.isWithin(paths.downloads.path, path) &&
+          documentsState.any((Directory d) => p.isWithin(d.path, path)));
   for (final FileSystemEntity top in data.listSync(followLinks: false)) {
     final String name = p.basename(top.path);
     if (_excludedTopLevel.contains(name)) continue;
-    if (!includeDocuments && name == 'documents') continue;
+    final bool isDocuments = p.equals(top.path, paths.documents.path);
     final Iterable<FileSystemEntity> files = top is Directory
         ? top.listSync(recursive: true, followLinks: false)
         : <FileSystemEntity>[top];
     for (final FileSystemEntity f in files) {
       if (f is! File) continue;
+      if (isDocuments && !documentsEntryIncluded(f.path)) continue;
       final String rel = p.relative(f.path, from: data.path);
       final List<String> parts = p.split(rel);
       if (parts.length == 2 &&
@@ -333,11 +362,16 @@ class ServerRestoreResult {
 /// [configFile] 非 null 且包里带配置时，配置也还原：旧配置先存成
 /// `<config>.pre-restore-<时间>`，新配置的 `data_dir` 改成本机这份（包里那份是
 /// 备份机器上的绝对路径）。
+///
+/// [backupBlobHostContext] 仅测试：迁移格式 2 的包内库用的开库上下文（参数是源 `data_dir`），
+/// 缺省 [serverBackupBlobHostContext]。第 3 批各段落齐前生产上下文拒绝升级真实旧库，测试借
+/// 它走通迁移成功的分支。
 Future<ServerRestoreResult> restoreServerBackup({
   required File backup,
   required String dataDir,
   required File? configFile,
   DateTime? now,
+  DatabaseHostContext Function(String sourceDataDir)? backupBlobHostContext,
 }) async {
   final ServerBackupManifest manifest = readServerBackupManifest(backup);
   if (manifest.formatVersion > kServerBackupFormatVersion) {
@@ -399,6 +433,21 @@ Future<ServerRestoreResult> restoreServerBackup({
         );
       }
     }
+    // 包内库在换进数据目录之前处理好（失败时什么都没动）：格式 2 的库按源 `data_dir` 的 v182
+    // 布局迁到当前 schema；落在源 `data_dir` 里的来源根换到本机。没有包内配置（或配置坏了、
+    // 只还原数据时也照样读它）就认不出源 `data_dir`，按「原地还原」处理：源 = 本机。
+    final String sourceDataDir =
+        _sourceDataDir(configText, configFile?.parent.path ?? dataDir) ??
+        dataDir;
+    await _prepareStagedDatabase(
+      stagedSupport: p.join(staging.path, 'support'),
+      manifest: manifest,
+      sourceDataDir: sourceDataDir,
+      dataDir: dataDir,
+      hostContext: (backupBlobHostContext ?? serverBackupBlobHostContext)(
+        sourceDataDir,
+      ),
+    );
     final List<String> moved = <String>[];
     final List<String> placed = <String>[];
     await data.create(recursive: true);
@@ -445,6 +494,71 @@ Future<ServerRestoreResult> restoreServerBackup({
     );
   } finally {
     if (staging.existsSync()) await staging.delete(recursive: true);
+  }
+}
+
+/// 包内配置记的 `data_dir`（备份那台机器上的；相对路径按 [configDir] 解析，与 `load` 同口径）。
+/// 没有配置或解析不了时为 null。
+String? _sourceDataDir(String? configText, String configDir) {
+  if (configText == null) return null;
+  try {
+    return ServerConfig.parse(configText, configDir: configDir).dataDir;
+  } on FormatException {
+    return null;
+  }
+}
+
+/// 打开解在 [stagedSupport] 的包内库：格式早于 [kServerBackupStoredPathFormatVersion] 的由 v183
+/// 按 [hostContext]（源 `data_dir` 的 v182 布局）迁到当前 schema；再把落在 [sourceDataDir] 里的
+/// 本地来源根换到 [dataDir]（[_rebaseSourceRoots]）。
+Future<void> _prepareStagedDatabase({
+  required String stagedSupport,
+  required ServerBackupManifest manifest,
+  required String sourceDataDir,
+  required String dataDir,
+  required DatabaseHostContext hostContext,
+}) async {
+  final bool needsMigration =
+      manifest.formatVersion < kServerBackupStoredPathFormatVersion;
+  if (!needsMigration && _samePath(sourceDataDir, dataDir)) return;
+  final FushiDatabase db = FushiDatabase(
+    stagedSupport,
+    hostContext: hostContext,
+  );
+  try {
+    // 第一条语句触发开库迁移（格式 2 的库在这里升到当前 schema）。
+    await db.customStatement('PRAGMA user_version');
+    if (!_samePath(sourceDataDir, dataDir)) {
+      await _rebaseSourceRoots(db, from: sourceDataDir, to: dataDir);
+    }
+  } finally {
+    await db.close();
+  }
+}
+
+bool _samePath(String a, String b) =>
+    dataDirPathContext(a).normalize(a) == dataDirPathContext(b).normalize(b);
+
+/// 本地来源根（`media_sources.root_path`，根的定义、存绝对路径）落在 [from] 里的，按相对位置换到
+/// [to] 下。来源里的文件存相对来源根的逻辑路径，不用动。
+Future<void> _rebaseSourceRoots(
+  FushiDatabase db, {
+  required String from,
+  required String to,
+}) async {
+  final p.Context source = dataDirPathContext(from);
+  for (final MediaSourceRow row in await db.getAllMediaSources()) {
+    if (row.transport != 'local' || row.rootPath.isEmpty) continue;
+    if (!source.isWithin(from, row.rootPath) &&
+        !source.equals(from, row.rootPath)) {
+      continue;
+    }
+    final String relative = source.relative(row.rootPath, from: from);
+    final String rebased = p.joinAll(<String>[to, ...source.split(relative)]);
+    await db.customStatement(
+      'UPDATE media_sources SET root_path = ? WHERE id = ?',
+      <Object?>[p.normalize(rebased), row.id],
+    );
   }
 }
 

@@ -10,7 +10,7 @@ Fushi 通过「互联」配对后，把这些活丢给它：
 | 漫画整卷 OCR | `/api/manga_ocr/*` | 客户端上传卷，服务端跑 ONNX 检测+识别，回传 mokuro |
 | 截屏识字 | `POST /api/ocr/screen[?region=x,y,w,h]`（能力位 `screenOcrV1`） | body 是一帧截图（JPEG / PNG / WebP），返回逐行文字、行框与逐字框（截图像素坐标）；整帧当文字图走 PP 行检测 + 逐行识别，常驻会话空闲 5 分钟释放。给 Steam Deck 游戏内识字等用，模型同上（`ocr models pull`） |
 | 字幕识别（ASR） | `/api/jobs`（kind=`asr`） | 客户端上传音轨或指定 host 视频，服务端转录成 SRT + token 时间轴 |
-| 代下载 | `/api/downloads` | 内置 libtorrent 引擎或外接 qBittorrent，落 `<data>/documents/downloads` 后自动入库。能力位 `kinds` = `video` / `novel` / `manga` / `audiobook`：非视频整包走引擎发现导入执行器按域入库（小说 EPUB / 文本转 EPUB、漫画 cbz/zip 图包、有声书正文+字幕+音频对齐）。**不收游戏**（服务端没有游戏库，投了 400）；小说包里的 **PDF** 不能导入（要 app 的 pdfrx 栅格化），任务以 `unsupportedOnThisHost` 挡下；cbr / cb7 / rar 需要服务端有 7-Zip（`FUSHI_7ZA` 或 PATH 上的 `7z` / `7za`），否则 `archiveToolMissing` |
+| 代下载 | `/api/downloads` | 内置 libtorrent 引擎或外接 qBittorrent，落 `<data>/documents/anime_downloads/content` 后自动入库。能力位 `kinds` = `video` / `novel` / `manga` / `audiobook`：非视频整包走引擎发现导入执行器按域入库（小说 EPUB / 文本转 EPUB、漫画 cbz/zip 图包、有声书正文+字幕+音频对齐）。**不收游戏**（服务端没有游戏库，投了 400）；小说包里的 **PDF** 不能导入（要 app 的 pdfrx 栅格化），任务以 `unsupportedOnThisHost` 挡下；cbr / cb7 / rar 需要服务端有 7-Zip（`FUSHI_7ZA` 或 PATH 上的 `7z` / `7za`），否则 `archiveToolMissing` |
 | 借出 BT 引擎 | `/api/torrent-engine` | 已配对设备把本机引擎当自己的**下载后端**用（app「下载后端 = 互联设备」）：任务、整理、入库都在对端，这里只跑 BT。只认已配对设备自己的凭据（共享 token 403）；远程只看得见、改得了经本路由加进来的种子（租约存 `<support>/torrent/peer_leases.json`，并进内置引擎的 resume 保留集合，重启不丢）；保存目录 / 移动目标只能落在本机下载根或 `torrent.peer_roots` 之下 |
 | 内容订阅 | `/api/subscriptions` | 订阅在 host 上创建、由 host 周期检查（用户添加的 BT 站 / Torznab）并投进自己的下载管线；客户端发现页可选「运行在 host」 |
 | 配置文件（Profile）寄存 | `/api/interconnect/profile`（GET / PUT，仅 TLS） | 设备「互联 → 上传配置」把配置方案推到服务端寄存，另一台设备「下载配置」拉走；服务端只寄存不应用。默认关（`profile_transfer`） |
@@ -304,9 +304,22 @@ fushi_server backup restore <file> --yes [--no-config]  从备份还原（须先
 
 备份的是这台服务端自己（换机 / 重装 / 回滚用），一个 zip：数据库的一致快照（`VACUUM INTO`，
 serve 在跑也安全）、复习库 `srs.db` 的一致快照（有才带）、配置文件、数据目录里其余文件（互联身份与 TLS 证书、配对、词典、任务、寄存的
-配置方案……）。不进包：`tmp/`、`logs/`、`backups/`、锁文件。`documents/`（书 / 封面 / 有声书 /
-下载）默认带上，`--no-documents` 只留设置与状态——还原后库里的条目会指向缺失文件，要重新扫描 /
-下载。**备份里有 `admin_token`、qBittorrent 密码、AI key 等凭据，要当密钥保管。**
+配置方案……）。不进包：`tmp/`、`cache/`、`logs/`、`backups/`、锁文件。`documents/`（书 / 封面 / 有声书 /
+下载）默认带上，`--no-documents` 只留设置与状态（`documents/` 下的词典、手动添加的 .torrent、续传
+数据照样带上）——还原后库里的条目会指向缺失文件，要重新扫描 / 下载。**备份里有 `admin_token`、
+qBittorrent 密码、AI key 等凭据，要当密钥保管。**
+
+包格式 3（数据库 schema 183 起）：库里的路径是逻辑路径（根 + 相对路径），还原到另一个 `data_dir`
+不用改写任何引用；落在数据目录里的来源根（服务端自己的下载来源）随数据目录换到本机。旧版写的
+格式 2 包照样能还原：按包里配置记的源 `data_dir` 先把库升上来，旧布局的目录在下次启动时搬到新布局。
+
+**数据目录布局（schema 183 起与桌面 / 移动端 app 相同）**：词典在 `documents/dictionaryResources/`、
+下载在 `documents/anime_downloads/content/`、续传在 `documents/anime_downloads/resume/`、手动 .torrent 在
+`documents/manual_torrents/`、互联身份与 WebDAV 根（`sync-data/`、`sync-tls/`）直接在 `support/` 下、本地
+音频库在 `support/local_audio/`、可重建缓存在 `cache/`。旧版的 `interconnect/`、`support/dictionaries/`、
+`support/manual_torrents/`、`support/torrent/`、`documents/downloads/` 在升级后第一次启动时自动搬过来（同盘改名，
+不复制）；新位置上已有同名的不同文件时拒绝启动并在日志里写明两边路径，手工处理后重启即可。**单独把
+`documents/downloads` 挂成卷的部署要把挂载点改成 `documents/anime_downloads/content`。**
 
 - 服务停着：`fushi_server backup create -o /backup/fushi.zip`。
 - 服务在跑：`fushi_server ctl backup create [--no-documents]` 在后台生成到 `<data>/backups/`，
@@ -482,7 +495,7 @@ client 首次连接的 TOFU，其它主机名 / 端口的坏证书照样拒绝�
 
 手机「设置 → 下载 → 下载执行设备」选了这台服务端后，首页「AI 下视频」的整场对话都在服务端跑：
 一句话交给**服务端自己配的** AI（`ai:` 段）解析，搜作品走服务端的资料源（同刮削：TMDB 需要 `tmdb_api_key`），
-搜资源走服务端的索引器（内置 + Torznab），选定后直接进服务端下载管线（`<data>/documents/downloads`）或建订阅。
+搜资源走服务端的索引器（内置 + Torznab），选定后直接进服务端下载管线（`<data>/documents/anime_downloads/content`）或建订阅。
 手机只收与语言无关的快照、按自己的语言渲染，并按手机的界面语言写 AI 提示词。
 
 - 没有 `ai:` 段或没配全（缺 key / 模型）时，能力位报 `no_provider`，手机据此提示去服务端配置；**不发任何 AI 请求**。
@@ -742,7 +755,7 @@ helper，或者提供了复习库时接线：落到上面「Anki 落地」的同
 
 - 不做游戏串流：`/api/game-stream/*` 恒回 `501 {"error":"unsupported","feature":"gameStream"}`，`/api/capabilities` 报 `gameStream: false`。
 - 不做浸入式制卡（`mineImmersion` 回错误）与「在 Anki 里打开」/ 笔记类型编辑 / 媒体去重；查词结果不带词条发音（`lookupAudio` 恒空）。
-- 不做查词发音：本地音频库（`/api/library/localaudio`）同词典包一样只做存储中转——客户端推上来的库落 `<data_dir>/support/local_audio_<n>.db`、登记进 `preferences` 表的 `local_audio_dbs`（与 app 同键同形），其它客户端可列出 / 拉取 / 删除；服务端自己不播发音。
+- 不做查词发音：本地音频库（`/api/library/localaudio`）同词典包一样只做存储中转——客户端推上来的库落 `<data_dir>/support/local_audio/local_audio_<n>.db`、登记进 `preferences` 表的 `local_audio_dbs`（与 app 同键同形），其它客户端可列出 / 拉取 / 删除；服务端自己不播发音。
 - 不做发现页 UI：host 的订阅由客户端发现页（带作品身份）或 WebUI（只按搜索词）创建；host 自己搜用户添加的 BT 站与 Torznab（Fushi 不内置任何 BT 站；BT 站与 Torznab indexer 读同一张 `preferences` 表的 `resource_bt_sites` / `video_resource_torznab_config`，与 app 同一编码；旧的内置源停用清单键已冻结、不再读写；在 WebUI「订阅」页的「资源索引器」卡片编辑，保存即生效；不能经互联「配置文件」设——Torznab 配置含 API key，出境时按凭据剔除，服务端寄存的配置文件也不应用到自己身上）。
 - 漫画根只认 `.mokuro` 卷与纯页图目录：cbz / cbr / cb7 / pdf 暂不扫描（压缩包导入器还在 app 侧、rar 需外部 7-Zip），这类文件仍走客户端导入。
 - 书 / 漫画根的对账只认本服务端扫描认领过的书：客户端上传 / 手动导入的同名书、以及升级前源文件就已删掉的存量书，不会因源文件消失被回收（见「扫描对账」）。

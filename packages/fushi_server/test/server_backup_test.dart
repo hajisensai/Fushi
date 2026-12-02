@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:archive/archive_io.dart';
+import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_server/src/admin/admin_api.dart';
@@ -10,6 +11,7 @@ import 'package:fushi_server/src/backup/server_backup.dart';
 import 'package:fushi_server/src/commands/backup_commands.dart';
 import 'package:fushi_server/src/config/server_config.dart';
 import 'package:fushi_server/src/headless_host.dart';
+import 'package:fushi_server/src/server_database_host_context.dart';
 import 'package:fushi_server/src/server_identity.dart';
 import 'package:fushi_server/src/server_log.dart';
 import 'package:fushi_server/src/server_paths.dart';
@@ -59,6 +61,28 @@ String _manifest({int schema = 1}) => jsonEncode(<String, Object?>{
   'hasConfig': false,
 });
 
+/// 把 [zip] 的 manifest 改成格式 [formatVersion] 另存到 [path]（造「旧版写的包」）。
+File _withFormatVersion(File zip, int formatVersion, String path) {
+  final InputFileStream input = InputFileStream(zip.path);
+  final Archive out = Archive();
+  try {
+    for (final ArchiveFile f in ZipDecoder().decodeBuffer(input).files) {
+      List<int> bytes = f.content as List<int>;
+      if (f.name == 'manifest.json') {
+        final Map<String, Object?> m =
+            jsonDecode(utf8.decode(bytes)) as Map<String, Object?>;
+        bytes = utf8.encode(
+          jsonEncode(<String, Object?>{...m, 'formatVersion': formatVersion}),
+        );
+      }
+      out.addFile(ArchiveFile(f.name, bytes.length, bytes));
+    }
+  } finally {
+    input.closeSync();
+  }
+  return File(path)..writeAsBytesSync(ZipEncoder().encode(out)!);
+}
+
 void main() {
   group('backup create / restore（CLI）', () {
     late CommandHarness h;
@@ -96,7 +120,7 @@ void main() {
       );
       await out.delete();
       await setPref('before');
-      _write(data('support/dictionaries/d.txt'), 'dict');
+      _write(data('documents/dictionaryResources/d.txt'), 'dict');
       _write(data('documents/fushi_books/b.txt'), 'book');
       _write(data('logs/x.log'), 'log');
 
@@ -115,7 +139,7 @@ void main() {
       expect(names, contains('manifest.json'));
       expect(names, contains('config/fushi_server.yaml'));
       expect(names, contains('data/support/fushi.db'));
-      expect(names, contains('data/support/dictionaries/d.txt'));
+      expect(names, contains('data/documents/dictionaryResources/d.txt'));
       expect(names, contains('data/documents/fushi_books/b.txt'));
       expect(names.where((String n) => n.startsWith('data/logs/')), isEmpty);
       expect(names, isNot(contains('data/fushi_server.lock')));
@@ -123,7 +147,7 @@ void main() {
 
       // 备份之后改动，再还原。
       await setPref('after');
-      File(data('support/dictionaries/d.txt')).deleteSync();
+      File(data('documents/dictionaryResources/d.txt')).deleteSync();
       final String originalConfig = h.configFile.readAsStringSync();
       final ServerConfig cfg = await ServerConfig.load(h.configFile);
       await cfg.copyWith(deviceName: 'changed').save(h.configFile);
@@ -141,7 +165,7 @@ void main() {
       );
       expect(await getPref(), 'before');
       expect(
-        File(data('support/dictionaries/d.txt')).readAsStringSync(),
+        File(data('documents/dictionaryResources/d.txt')).readAsStringSync(),
         'dict',
       );
       expect(
@@ -170,6 +194,12 @@ void main() {
         0,
       );
       _write(data('documents/fushi_books/b.txt'), 'book');
+      _write(data('documents/anime_downloads/content/Show/e1.mkv'), 'video');
+      // documents 根下的状态（v182 时在 support 根里、一直随包）照样带上。
+      _write(data('documents/dictionaryResources/JMdict/blobs.bin'), 'dict');
+      _write(data('documents/manual_torrents/a.torrent'), 'torrent');
+      _write(data('documents/anime_downloads/resume/h.fastresume'), 'resume');
+      _write(data('documents/anime_downloads/peer_leases.json'), '[]');
       expect(
         await h.run(module, <String>[
           'backup',
@@ -183,9 +213,78 @@ void main() {
       );
       expect(
         _zipNames(out).where((String n) => n.startsWith('data/documents/')),
-        isEmpty,
+        unorderedEquals(<String>[
+          'data/documents/dictionaryResources/JMdict/blobs.bin',
+          'data/documents/manual_torrents/a.torrent',
+          'data/documents/anime_downloads/resume/h.fastresume',
+          'data/documents/anime_downloads/peer_leases.json',
+        ]),
       );
       expect(readServerBackupManifest(out).includesDocuments, isFalse);
+    });
+
+    test('还原到另一个 data_dir：落在源数据目录里的来源根跟着换；格式 2 的包先按源布局迁移', () async {
+      final ServerPaths source = ServerPaths(h.dataDir);
+      await source.ensureLayout();
+      final FushiDatabase db = h.openDb();
+      final int inside = await db.insertMediaSource(
+        MediaSourcesCompanion(
+          label: const Value('fushi_server downloads'),
+          mediaKind: const Value('video'),
+          transport: const Value('local'),
+          rootPath: Value(source.downloads.path),
+          recursive: const Value(true),
+          createdAt: Value(DateTime.now().millisecondsSinceEpoch),
+        ),
+      );
+      final int outside = await db.insertMediaSource(
+        MediaSourcesCompanion(
+          label: const Value('nas'),
+          mediaKind: const Value('video'),
+          transport: const Value('local'),
+          rootPath: Value(p.join(h.tmp.path, 'nas')),
+          recursive: const Value(true),
+          createdAt: Value(DateTime.now().millisecondsSinceEpoch),
+        ),
+      );
+      await db.close();
+      final File out = File(p.join(h.tmp.path, 'b.zip'));
+      expect(
+        await h.run(module, <String>['backup', 'create', '-o', out.path]),
+        0,
+        reason: h.err.toString(),
+      );
+      expect(readServerBackupManifest(out).formatVersion, 3);
+
+      for (final int formatVersion in <int>[3, 2]) {
+        final File pkg = formatVersion == 3
+            ? out
+            : _withFormatVersion(out, 2, p.join(h.tmp.path, 'v2.zip'));
+        final String target = p.join(h.tmp.path, 'moved-$formatVersion');
+        final List<String> blobSources = <String>[];
+        await restoreServerBackup(
+          backup: pkg,
+          dataDir: target,
+          configFile: null,
+          backupBlobHostContext: (String sourceDataDir) {
+            blobSources.add(sourceDataDir);
+            return DatabaseHostContext.forTests(
+              prefRegistry: kFushiServerPrefRegistry,
+            );
+          },
+        );
+        expect(blobSources, <String>[h.dataDir], reason: '包内配置记的源 data_dir');
+        final FushiDatabase restored = FushiDatabase.forTestingDirectory(
+          p.join(target, 'support'),
+        );
+        final Map<int, String> roots = <int, String>{
+          for (final MediaSourceRow r in await restored.getAllMediaSources())
+            r.id: r.rootPath,
+        };
+        await restored.close();
+        expect(roots[inside], ServerPaths(target).downloads.path);
+        expect(roots[outside], p.join(h.tmp.path, 'nas'));
+      }
     });
 
     test('没加 --yes 不还原；输出不能放进数据目录', () async {
@@ -332,7 +431,7 @@ void main() {
       final String secret = data('support/interconnect_client/peers.json');
       _write(secret, '{"token":"t"}');
       expect((await Process.run('chmod', <String>['600', secret])).exitCode, 0);
-      _write(data('support/dictionaries/d.txt'), 'dict');
+      _write(data('documents/dictionaryResources/d.txt'), 'dict');
 
       expect(
         await h.run(module, <String>['backup', 'create', '-o', out.path]),
@@ -357,7 +456,8 @@ void main() {
       expect(File(secret).statSync().mode & 0x1FF, 0x180);
       // 普通文件不被收紧（还是按 umask）。
       expect(
-        File(data('support/dictionaries/d.txt')).statSync().mode & 0x3F,
+        File(data('documents/dictionaryResources/d.txt')).statSync().mode &
+            0x3F,
         isNot(0),
       );
       await Directory(
