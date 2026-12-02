@@ -499,6 +499,14 @@ class _AvifOpened {
   final _AvifFrameData frame;
 }
 
+/// 发给解码 isolate 的一条请求：编号（[PendingIsolateReplies.open] 发的）+ `[op, 参数…]`。
+typedef _AvifCommand = ({IsolateRequestId id, List<Object?> message});
+
+/// 让解码 isolate 关掉全部句柄并退出（不是请求，没有回信、不占编号）。
+final class _AvifExit {
+  const _AvifExit();
+}
+
 /// 全进程共用的一个后台解码 isolate。按打开的句柄计数：最后一个句柄关掉后 isolate 退出，
 /// 下次再用时重新拉起（卡片翻页时不会一直攥着一个 isolate）。
 class _AvifWorker {
@@ -522,9 +530,9 @@ class _AvifWorker {
 
   late final RawReceivePort _receive;
 
-  /// worker 的命令端口；就绪前的请求排在 [_queued] 里。
+  /// worker 的命令端口；就绪前的请求排在 [_queued] 里（[_AvifCommand] 或 [_AvifExit]）。
   SendPort? _commands;
-  final List<List<Object?>> _queued = <List<Object?>>[];
+  final List<Object> _queued = <Object>[];
   Object? _spawnError;
 
   /// 在等回信的请求（共享回信信封：结果，或 worker 里的原错误对象）。
@@ -555,11 +563,11 @@ class _AvifWorker {
     }
     _exited = true;
     if (identical(_instance, this)) _instance = null;
-    _send(<Object?>[-1, 'exit']);
+    _send(const _AvifExit());
     _receive.close();
   }
 
-  void _send(List<Object?> message) {
+  void _send(Object message) {
     final SendPort? port = _commands;
     if (port != null) {
       port.send(message);
@@ -579,15 +587,16 @@ class _AvifWorker {
   Future<Object?> _request(List<Object?> message) {
     final Object? spawnError = _spawnError;
     if (spawnError != null) return Future<Object?>.error(spawnError);
-    final ({int id, Future<Object?> result}) request = _pending.open();
-    _send(<Object?>[request.id, ...message]);
+    final ({IsolateRequestId id, Future<Object?> result}) request = _pending
+        .open();
+    _send((id: request.id, message: message));
     return request.result;
   }
 
   void _onMessage(Object? message) {
     if (message is SendPort) {
       _commands = message;
-      for (final List<Object?> m in _queued) {
+      for (final Object m in _queued) {
         message.send(m);
       }
       _queued.clear();
@@ -659,11 +668,7 @@ void _avifWorkerMain(SendPort reply) {
   int nextHandle = 0;
   final RawReceivePort port = RawReceivePort(null, 'fushi-avif-commands');
   port.handler = (Object? message) {
-    final List<Object?> m = message! as List<Object?>;
-    final int id = m[0]! as int;
-    final String op = m[1]! as String;
-    Object? body;
-    if (op == 'exit') {
+    if (message is _AvifExit) {
       for (final FfcAvifAnimation anim in handles.values) {
         anim.close();
       }
@@ -671,18 +676,22 @@ void _avifWorkerMain(SendPort reply) {
       port.close();
       return;
     }
+    final (id: IsolateRequestId id, message: List<Object?> m) =
+        message! as _AvifCommand;
+    final String op = m[0]! as String;
+    Object? body;
     try {
       switch (op) {
         case 'open':
           body = _workerOpen(
             handles,
             nextHandle++,
-            m[2]! as String,
+            m[1]! as String,
+            m[2]! as int,
             m[3]! as int,
-            m[4]! as int,
           );
         case 'next':
-          final FfcAvifAnimation? anim = handles[m[2]! as int];
+          final FfcAvifAnimation? anim = handles[m[1]! as int];
           final FfcAvifFrame? frame = anim?.nextFrame();
           body = frame == null
               ? null
@@ -692,7 +701,7 @@ void _avifWorkerMain(SendPort reply) {
                   TransferableTypedData.fromList(<TypedData>[frame.pixels]),
                 ];
         case 'close':
-          handles.remove(m[2]! as int)?.close();
+          handles.remove(m[1]! as int)?.close();
       }
     } on FushiAnimatedAvifException catch (e, stack) {
       IsolateReply.sendError(reply, id, e, stack);
@@ -704,7 +713,7 @@ void _avifWorkerMain(SendPort reply) {
         reply,
         id,
         FushiAnimatedAvifException(
-          op == 'open' ? m[2]! as String : '<handle>',
+          op == 'open' ? m[1]! as String : '<handle>',
           e.toString(),
         ),
         stack,

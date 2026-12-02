@@ -185,10 +185,14 @@ class _CmdDebugDieOnNextDispose extends _ControlCmd {
   const _CmdDebugDieOnNextDispose();
 }
 
-/// 一条带编号的命令（[id] < 0 = 不要回信）。
+/// 发给引擎 isolate 的一条命令：[_Envelope.request] 要回信（带 [PendingIsolateReplies.open]
+/// 发的编号），[_Envelope.post] 不要回信（配置、译文表、spec 重放这类单向通知）。
 class _Envelope {
-  const _Envelope(this.id, this.command);
-  final int id;
+  const _Envelope.request(IsolateRequestId this.id, this.command);
+  const _Envelope.post(this.command) : id = null;
+
+  /// 回信编号；null = 不要回信。
+  final IsolateRequestId? id;
   final _Cmd command;
 }
 
@@ -313,8 +317,7 @@ class _EngineOwner {
     } catch (error, stack) {
       // 命令的失败（含原生库加载失败）把原错误对象与堆栈发回宿主：在等这条命令的
       // Future 以同一个错误对象结束（对象发不过去时是保留类型名与文本的 RemoteError）。
-      // 不等回信的命令（id < 0）也发——宿主那边没有登记的 id 直接丢。
-      IsolateReply.sendError(_host, envelope.id, error, stack);
+      _fail(envelope.id, error, stack);
     }
   }
 
@@ -340,18 +343,29 @@ class _EngineOwner {
     return out;
   }
 
-  Future<void> _replyLater(int id, Future<Object?> result) async {
+  Future<void> _replyLater(IsolateRequestId? id, Future<Object?> result) async {
     try {
       _reply(id, await result);
     } catch (error, stack) {
+      _fail(id, error, stack);
+    }
+  }
+
+  /// 把命令的失败送回宿主：要回信的命令以原错误对象结束在等的那条请求；单向通知
+  /// （[_Envelope.post]，[id] 为 null）没有请求在等，失败作为不属于任何请求的
+  /// [IsolateFailure] 送回，宿主按未处理错误报出去——不吞，也不当成引擎死亡。
+  void _fail(IsolateRequestId? id, Object error, StackTrace stack) {
+    if (id == null) {
+      IsolateFailure.send(_host, error, stack);
+    } else {
       IsolateReply.sendError(_host, id, error, stack);
     }
   }
 
   /// 结果发不过去（引用了不可发送的对象）时由 [IsolateReply.sendValue] 自己以 `RemoteError`
   /// 结束这次请求，不会抛进调用方的 `catch`。
-  void _reply(int id, Object? value) {
-    if (id < 0) return;
+  void _reply(IsolateRequestId? id, Object? value) {
+    if (id == null) return;
     IsolateReply.sendValue(_host, id, value);
   }
 
@@ -734,11 +748,11 @@ class _EngineClient {
     final _EngineClient? client = _current;
     final SendPort? worker = client?._worker;
     if (client == null || worker == null) return;
-    worker.send(_Envelope(-1, client._config()));
+    worker.send(_Envelope.post(client._config()));
   }
 
   static void postIfRunning(_Cmd command) =>
-      _current?._worker?.send(_Envelope(-1, command));
+      _current?._worker?.send(_Envelope.post(command));
 
   _CmdConfigure _config() => _CmdConfigure(
     libraryPath: FushidictsFfiBindings.libraryPathOverride,
@@ -765,8 +779,7 @@ class _EngineClient {
     if (revision != _sentCatalogRevision) {
       // 同一端口的消息按序到达：译文表先于下面的命令。
       worker.send(
-        _Envelope(
-          -1,
+        _Envelope.post(
           _CmdCatalog(
             TransformDescriptionCatalog.localeTag,
             TransformDescriptionCatalog.translations,
@@ -775,9 +788,10 @@ class _EngineClient {
       );
       _sentCatalogRevision = revision;
     }
-    final ({int id, Future<Object?> result}) reply = _waiting.open();
+    final ({IsolateRequestId id, Future<Object?> result}) reply = _waiting
+        .open();
     _port?.keepIsolateAlive = true;
-    worker.send(_Envelope(reply.id, command));
+    worker.send(_Envelope.request(reply.id, command));
     return (await reply.result) as T;
   }
 
@@ -852,14 +866,14 @@ class _EngineClient {
   void _onMessage(Object? message) {
     if (message is SendPort) {
       _worker = message;
-      message.send(_Envelope(-1, _config()));
+      message.send(_Envelope.post(_config()));
       // 只在引擎 isolate **意外退出后重新拉起**时补发：首次启动 / 关停后重启时，
       // 触发启动的那条命令（或它后面的 schedule）自己会把 spec 带到。
       final EngineLoadSpec? replay = _replayOnStart
           ? FushiDicts._replaySpec
           : null;
       _replayOnStart = false;
-      if (replay != null) message.send(_Envelope(-1, _CmdSchedule(replay)));
+      if (replay != null) message.send(_Envelope.post(_CmdSchedule(replay)));
       final Completer<SendPort>? starting = _starting;
       if (starting != null && !starting.isCompleted) starting.complete(message);
       _updateKeepAlive();
@@ -868,6 +882,13 @@ class _EngineClient {
     if (message is _SnapshotEvent) {
       lastSnapshot = message.snapshot;
       _snapshots.add(message.snapshot);
+      return;
+    }
+    if (message is IsolateFailure) {
+      // 单向通知（[_Envelope.post]：配置、译文表、排期重放、清缓存）的失败：没有请求在等、
+      // 引擎仍在跑。按未处理错误报出去（与宿主里 unawaited 的 Future 失败同一去处）。
+      final (Object error, StackTrace stack) = message.failure;
+      Zone.current.handleUncaughtError(error, stack);
       return;
     }
     if (message is IsolateReply) {

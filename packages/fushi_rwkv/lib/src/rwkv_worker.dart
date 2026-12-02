@@ -112,7 +112,8 @@ class RwkvWorker {
     final RemoteError? death = _death;
     if (death != null) return Future<T>.error(death);
     if (_closed) return Future<T>.error(StateError('RWKV worker closed'));
-    final ({int id, Future<Object?> result}) request = _pending.open();
+    final ({IsolateRequestId id, Future<Object?> result}) request = _pending
+        .open();
     _commands.send(_Command(request.id, op, argument));
     return request.result.then((Object? value) => value as T);
   }
@@ -320,7 +321,7 @@ class _Ready {
 
 class _Command {
   const _Command(this.id, this.op, this.argument);
-  final int id;
+  final IsolateRequestId id;
   final _Op op;
   final Object? argument;
 }

@@ -391,7 +391,8 @@ Future<DatabaseConnection> _openFushiDatabase(
   // `onExit` 挂在同一端口）以 [isolateDeath] 结束。
   final PendingIsolateReplies<SendPort> pending =
       PendingIsolateReplies<SendPort>();
-  final ({int id, Future<SendPort> result}) opened = pending.open();
+  final ({IsolateRequestId id, Future<SendPort> result}) opened = pending
+      .open();
   port.listen((Object? message) {
     if (message is IsolateReply) {
       pending.deliver(message);
@@ -446,7 +447,7 @@ final class _FushiDbOpenRequest {
   final SendPort reply;
 
   /// 回信编号（[PendingIsolateReplies.open] 发的）。
-  final int replyId;
+  final IsolateRequestId replyId;
   final Future<void> Function(File src, String destPath)? sidecarSnapshotCopy;
   final bool Function(String directory)? volumeOutOfSpace;
 }

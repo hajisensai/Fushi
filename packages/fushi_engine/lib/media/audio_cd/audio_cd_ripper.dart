@@ -269,7 +269,7 @@ Future<int?> _ripTrack({
     onExit: port.sendPort,
     errorsAreFatal: true,
   );
-  IsolateReply? reply;
+  IsolateSoleReply? reply;
   RemoteError? death;
   try {
     await for (final Object? msg in port) {
@@ -278,7 +278,7 @@ Future<int?> _ripTrack({
         if (cancellation?.isCancelled ?? false) msg.send(null);
       } else if (msg is int) {
         onSectors(msg);
-      } else if (msg is IsolateReply) {
+      } else if (msg is IsolateSoleReply) {
         reply = msg;
       } else {
         // onExit（null）：worker 已退出；之前没收到回信就是没回信就没了。
@@ -353,21 +353,16 @@ Future<void> _ripTrackWorker(_TrackJob job) async {
       lba += n;
       job.reply.send(n);
     }
-    IsolateReply.sendValue(job.reply, _kTrackReply, (
-      bad: bad,
-      cancelled: cancelled,
-    ));
+    // 一个 worker 只抓一轨：回信端口就是这条请求，唯一一条回信不带编号。
+    IsolateSoleReply.sendValue(job.reply, (bad: bad, cancelled: cancelled));
   } catch (error, stack) {
-    IsolateReply.sendError(job.reply, _kTrackReply, error, stack);
+    IsolateSoleReply.sendError(job.reply, error, stack);
   } finally {
     out?.closeSync();
     drive?.close();
     control.close();
   }
 }
-
-/// 回信编号：一个 worker 只抓一轨、只有一条回信。
-const int _kTrackReply = 0;
 
 /// 读 [count] 个扇区；整块失败时逐扇区重读，仍读不出的扇区以静音填充并计数。
 ///

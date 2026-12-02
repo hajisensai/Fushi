@@ -658,8 +658,8 @@ final class ThreadCpuWorker implements ThreadCpuSource {
     if (_closed) throw StateError('ThreadCpuWorker closed');
     final SendPort port = await _requests.future;
     if (_closed) throw StateError('ThreadCpuWorker closed');
-    final ({int id, Future<List<ThreadCpuTime>> result}) request = _pending
-        .open();
+    final ({IsolateRequestId id, Future<List<ThreadCpuTime>> result}) request =
+        _pending.open();
     port.send(request.id);
     return request.result;
   }
@@ -704,7 +704,7 @@ void _threadCpuWorkerMain((SendPort, int?) args) {
   final ReceivePort requests = ReceivePort();
   reply.send(requests.sendPort);
   requests.listen((Object? message) {
-    final int id = message! as int;
+    final IsolateRequestId id = message! as IsolateRequestId;
     try {
       IsolateReply.sendValue(
         reply,

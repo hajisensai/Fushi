@@ -325,9 +325,6 @@ final class _Job<T> {
   final Completer<T> done;
 }
 
-/// 回信编号：每条命令有自己的回执端口，编号用不上，固定为 0。
-const int _kCommand = 0;
-
 /// 一条在途命令的回执标记（worker 退出时的 onExit 消息）。
 const String _kExited = 'srs-core-worker-exited';
 
@@ -375,7 +372,7 @@ final class _Worker {
         return;
       }
       // 共享回信信封：失败带回 worker 里的原错误对象（发不过去时退成 RemoteError）。
-      final IsolateReply r = m! as IsolateReply;
+      final IsolateSoleReply r = m! as IsolateSoleReply;
       if (r.ok) {
         onReply(true, r.payload, null, null);
       } else {
@@ -419,9 +416,10 @@ void _workerMain((SendPort, String?) init) {
         address,
         libraryPath: libraryPath,
       );
-      IsolateReply.sendValue(reply, _kCommand, job(core));
+      // 每条命令自带一次性回执端口：端口就是这条请求，回信不带编号。
+      IsolateSoleReply.sendValue(reply, job(core));
     } catch (e, st) {
-      IsolateReply.sendError(reply, _kCommand, e, st);
+      IsolateSoleReply.sendError(reply, e, st);
     }
   });
 }

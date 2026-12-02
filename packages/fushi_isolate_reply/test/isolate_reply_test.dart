@@ -25,7 +25,8 @@ void _worker(SendPort host) {
   final ReceivePort inbox = ReceivePort();
   host.send(inbox.sendPort);
   inbox.listen((Object? raw) {
-    final (int id, String what) = raw! as (int, String);
+    final (IsolateRequestId id, String what) =
+        raw! as (IsolateRequestId, String);
     try {
       switch (what) {
         case 'value':
@@ -46,6 +47,25 @@ void _worker(SendPort host) {
       IsolateReply.sendError(host, id, error, stack);
     }
   });
+}
+
+/// 单请求 worker：只干一件事，回信端口就是那条请求。
+void _soleWorker((SendPort, String) boot) {
+  final (SendPort host, String what) = boot;
+  try {
+    switch (what) {
+      case 'value':
+        IsolateSoleReply.sendValue(host, <String, int>{'n': 1});
+      case 'unsendable-value':
+        IsolateSoleReply.sendValue(host, ReceivePort());
+      case 'load':
+        throw _LoadFailure('libsole');
+      case 'unsendable':
+        throw _Unsendable(ReceivePort());
+    }
+  } catch (error, stack) {
+    IsolateSoleReply.sendError(host, error, stack);
+  }
 }
 
 /// worker 启动失败（原生库加载失败）：整个 worker 不可用，不属于任何请求。
@@ -108,7 +128,7 @@ void main() {
   });
 
   Future<Object?> ask(String what) {
-    final ({int id, Future<Object?> result}) r = pending.open();
+    final ({IsolateRequestId id, Future<Object?> result}) r = pending.open();
     worker.send((r.id, what));
     return r.result;
   }
@@ -182,9 +202,58 @@ void main() {
     final ReceivePort local = ReceivePort();
     addTearDown(local.close);
     local.listen((Object? m) => typed.deliver(m! as IsolateReply));
-    final ({int id, Future<int> result}) r = typed.open();
+    final ({IsolateRequestId id, Future<int> result}) r = typed.open();
     IsolateReply.sendValue(local.sendPort, r.id, <String, int>{'n': 1});
     await expectLater(r.result, throwsA(isA<TypeError>()));
+  });
+
+  group('IsolateSoleReply（单请求通道，不带编号）', () {
+    Future<IsolateSoleReply> sole(String what) async {
+      final ReceivePort port = ReceivePort();
+      final Future<Object?> first = port.first;
+      await Isolate.spawn<(SendPort, String)>(_soleWorker, (
+        port.sendPort,
+        what,
+      ));
+      final Object? message = await first;
+      expect(message, isA<IsolateSoleReply>());
+      expect(message, isNot(isA<IsolateReply>()));
+      return message! as IsolateSoleReply;
+    }
+
+    test('成功：结果原样到达', () async {
+      final IsolateSoleReply reply = await sole('value');
+      expect(reply.ok, isTrue);
+      expect(reply.payload, <String, int>{'n': 1});
+      expect(() => reply.failure, throwsStateError);
+    });
+
+    test('失败：原错误对象与 worker 堆栈到达', () async {
+      final IsolateSoleReply reply = await sole('load');
+      expect(reply.ok, isFalse);
+      final (Object error, StackTrace stack) = reply.failure;
+      expect(
+        error,
+        isA<_LoadFailure>().having(
+          (_LoadFailure e) => e.library,
+          'library',
+          'libsole',
+        ),
+      );
+      expect('$stack', contains('_soleWorker'));
+    });
+
+    test('错误对象发不过去：退成保留类型名的 RemoteError', () async {
+      final (Object error, StackTrace _) = (await sole('unsendable')).failure;
+      expect(error, isA<RemoteError>());
+      expect('$error', contains('_Unsendable'));
+    });
+
+    test('结果发不过去：以 RemoteError 失败结束', () async {
+      final IsolateSoleReply reply = await sole('unsendable-value');
+      expect(reply.ok, isFalse);
+      expect(reply.payload, isA<RemoteError>());
+    });
   });
 
   group('IsolateFailure（worker 级失败，不占请求编号）', () {

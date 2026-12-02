@@ -13,6 +13,8 @@
 ///   照样接不进 `on Exception`。
 /// - 不属于任何一条请求的 worker 级失败（启动失败、流式 worker 的流错误）走 [IsolateFailure]，
 ///   按信封类型区分，不占请求编号、不靠哨兵号。
+/// - 请求编号是 [IsolateRequestId]，只由 [PendingIsolateReplies.open] 发：字面量、手挑的常量号
+///   编不过。回信端口本身就是那条请求的单请求通道用 [IsolateSoleReply]，同样不占编号。
 /// - worker 死亡（spawn 时把 `onError` / `onExit` 挂到同一个端口）：宿主用 [isolateDeath] 把那条
 ///   消息变成错误，[PendingIsolateReplies.failAll] 让全部在等的请求以它结束。
 library;
@@ -20,12 +22,23 @@ library;
 import 'dart:async';
 import 'dart:isolate';
 
-/// worker → 宿主的一封回信。
-final class IsolateReply {
-  const IsolateReply._(this.id, this.ok, this.payload, this.stack, this.origin);
+/// 一条请求的编号：**只由 [PendingIsolateReplies.open] 发**。
+///
+/// 表示类型是 `int`（同一 isolate 组里随消息原样过边界），但构造函数是库私有的：worker 一侧
+/// 只能把宿主发来的编号原样交回 [IsolateReply.sendValue] / [IsolateReply.sendError]，写不出
+/// 字面量或手挑的常量号（`-1` 当「整个 worker 失败」、`0` 当「唯一一条回信」这类哨兵）。
+/// worker 级失败走 [IsolateFailure]，单请求通道（回信端口本身就是那条请求）走
+/// [IsolateSoleReply]，都不占编号。
+///
+/// worker 从消息里取回编号：用带类型的消息（字段声明成 [IsolateRequestId] 的类 / record），或把
+/// 收到的消息本身转成它。扩展类型的转换在运行期只查 `int`，把字面量 / 常量转过去编得过——
+/// `fushi/test/build/isolate_reply_alignment_guard_test.dart` 按语法树拦这种写法。
+extension type const IsolateRequestId._(int _value) {}
 
-  /// 请求编号（[PendingIsolateReplies.open] 发的）。
-  final int id;
+/// worker → 宿主的一封回信的成败与内容：带请求编号的 [IsolateReply]，或单请求通道的
+/// [IsolateSoleReply]。
+sealed class IsolateOutcome {
+  const IsolateOutcome._(this.ok, this.payload, this.stack, this.origin);
 
   /// 成败标记：true = [payload] 是结果；false = [payload] 是失败的错误对象。
   final bool ok;
@@ -42,44 +55,109 @@ final class IsolateReply {
   /// 失败回信（[ok] 为 false）的原错误对象与 worker 一侧的堆栈：不经 [PendingIsolateReplies]、
   /// 直接把失败交给别的通道时用。不属于任何请求的失败不走这里，走 [IsolateFailure]。
   (Object, StackTrace) get failure {
-    if (ok) throw StateError('IsolateReply $id is a success reply');
+    if (ok) throw StateError('$runtimeType is a success reply');
     return (payload!, StackTrace.fromString(stack ?? ''));
   }
+}
+
+/// worker → 宿主：带请求编号的一封回信，宿主交给 [PendingIsolateReplies.deliver]。
+final class IsolateReply extends IsolateOutcome {
+  const IsolateReply._(
+    this.id,
+    super.ok,
+    super.payload,
+    super.stack,
+    super.origin,
+  ) : super._();
+
+  /// 请求编号（[PendingIsolateReplies.open] 发的）。
+  final IsolateRequestId id;
 
   /// worker 侧：把 [value] 作为请求 [id] 的结果送回。[value] 发不过去（引用了不可发送的对象）
   /// 时这次请求以 [RemoteError] 失败结束：回信一定送到，worker 不因 `send` 抛出而死、请求不挂住。
-  static void sendValue(SendPort port, int id, Object? value) {
+  static void sendValue(SendPort port, IsolateRequestId id, Object? value) {
     final String? origin = Isolate.current.debugName;
-    try {
-      port.send(IsolateReply._(id, true, value, null, origin));
-    } on ArgumentError catch (error, stack) {
-      // `send` 拒收不可发送的对象时抛 ArgumentError（Illegal argument in isolate message）；
-      // 它的 invalidValue 可能正引用着那个对象，不原样转发。
-      port.send(
-        IsolateReply._(
-          id,
-          false,
-          RemoteError(
-            'result of type ${value.runtimeType} cannot be sent: '
-                '${error.message}',
-            '$stack',
-          ),
-          '$stack',
-          origin,
-        ),
-      );
-    }
+    _sendValue(
+      port,
+      value,
+      (bool ok, Object? payload, String? stack) =>
+          IsolateReply._(id, ok, payload, stack, origin),
+    );
   }
 
   /// worker 侧：把请求 [id] 的失败原样（错误对象 + 堆栈）送回；对象发不过去时退成保留类型名与
   /// 文本的 [RemoteError]。
-  static void sendError(SendPort port, int id, Object error, StackTrace stack) {
+  static void sendError(
+    SendPort port,
+    IsolateRequestId id,
+    Object error,
+    StackTrace stack,
+  ) {
     final String? origin = Isolate.current.debugName;
     _sendFailure(
       port,
       error,
       stack,
       (Object sent) => IsolateReply._(id, false, sent, '$stack', origin),
+    );
+  }
+}
+
+/// worker → 宿主：**单请求通道**的唯一回信——回信端口本身就是那条请求（一个 worker 只干一件事
+/// 就退出，或每条命令自带一次性回执端口），宿主直接读 [ok] / [payload] / [failure]，不经
+/// [PendingIsolateReplies]。
+///
+/// 与 [IsolateReply] 按信封类型区分：不带编号，所以不必约定「编号 0 = 唯一一条回信」，也交不进
+/// [PendingIsolateReplies.deliver]（那里只收带编号的回信）。失败语义同 [IsolateReply]。
+final class IsolateSoleReply extends IsolateOutcome {
+  const IsolateSoleReply._(super.ok, super.payload, super.stack, super.origin)
+    : super._();
+
+  /// worker 侧：把 [value] 作为这条通道的结果送回；发不过去时以 [RemoteError] 失败结束。
+  static void sendValue(SendPort port, Object? value) {
+    final String? origin = Isolate.current.debugName;
+    _sendValue(
+      port,
+      value,
+      (bool ok, Object? payload, String? stack) =>
+          IsolateSoleReply._(ok, payload, stack, origin),
+    );
+  }
+
+  /// worker 侧：把这条通道的失败原样（错误对象 + 堆栈）送回；发不过去时退成 [RemoteError]。
+  static void sendError(SendPort port, Object error, StackTrace stack) {
+    final String? origin = Isolate.current.debugName;
+    _sendFailure(
+      port,
+      error,
+      stack,
+      (Object sent) => IsolateSoleReply._(false, sent, '$stack', origin),
+    );
+  }
+}
+
+/// 送出一封成功信封：[value] 发不过去（引用了不可发送的对象）时这封回信以 [RemoteError] 失败
+/// 结束——回信一定送到，worker 不因 `send` 抛出而死、请求不挂住。
+void _sendValue(
+  SendPort port,
+  Object? value,
+  IsolateOutcome Function(bool ok, Object? payload, String? stack) envelope,
+) {
+  try {
+    port.send(envelope(true, value, null));
+  } on ArgumentError catch (error, stack) {
+    // `send` 拒收不可发送的对象时抛 ArgumentError（Illegal argument in isolate message）；
+    // 它的 invalidValue 可能正引用着那个对象，不原样转发。
+    port.send(
+      envelope(
+        false,
+        RemoteError(
+          'result of type ${value.runtimeType} cannot be sent: '
+              '${error.message}',
+          '$stack',
+        ),
+        '$stack',
+      ),
     );
   }
 }
@@ -153,7 +231,8 @@ final class PendingIsolateReplies<T> {
   PendingIsolateReplies({T Function(Object? value)? decode}) : _decode = decode;
 
   final T Function(Object? value)? _decode;
-  final Map<int, Completer<T>> _waiting = <int, Completer<T>>{};
+  final Map<IsolateRequestId, Completer<T>> _waiting =
+      <IsolateRequestId, Completer<T>>{};
   int _next = 0;
 
   /// 没有在等的请求。
@@ -163,8 +242,8 @@ final class PendingIsolateReplies<T> {
   bool get isNotEmpty => _waiting.isNotEmpty;
 
   /// 登记一个请求：返回发给 worker 的编号与等它回信的 Future。
-  ({int id, Future<T> result}) open() {
-    final int id = _next++;
+  ({IsolateRequestId id, Future<T> result}) open() {
+    final IsolateRequestId id = IsolateRequestId._(_next++);
     final Completer<T> waiting = Completer<T>();
     _waiting[id] = waiting;
     return (id: id, result: waiting.future);
@@ -225,7 +304,7 @@ Future<R> runIsolateJob<A, R>(
 }) async {
   final ReceivePort port = ReceivePort(debugName);
   final PendingIsolateReplies<R> pending = PendingIsolateReplies<R>();
-  final ({int id, Future<R> result}) request = pending.open();
+  final ({IsolateRequestId id, Future<R> result}) request = pending.open();
   // 回信、进度、死亡消息走同一个端口：同一端口按发送顺序到达，回信一定先于 onExit。
   port.listen((Object? message) {
     if (message is IsolateReply) {
@@ -293,7 +372,7 @@ final class _JobStart<A, R> {
   final FutureOr<R> Function(A argument, void Function(Object? progress) emit)
   job;
   final A argument;
-  final int id;
+  final IsolateRequestId id;
   final SendPort port;
 }
 

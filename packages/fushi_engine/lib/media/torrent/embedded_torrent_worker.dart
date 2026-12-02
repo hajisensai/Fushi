@@ -152,7 +152,7 @@ class _EmbeddedTorrentWorkerState implements EmbeddedTorrentWorkerState {
 class _Shutdown {
   const _Shutdown(this.id);
 
-  final int id;
+  final IsolateRequestId id;
 }
 
 /// 维护时钟的一拍：工作 isolate 自己的定时器发给自己的请求端口，与主 isolate 的命令
@@ -165,7 +165,7 @@ class _MaintenanceTick {
 class _Request {
   const _Request(this.id, this.command);
 
-  final int id;
+  final IsolateRequestId id;
   final EmbeddedTorrentCommand<Object?> command;
 }
 
@@ -281,7 +281,7 @@ Future<void> _serveWorker(_WorkerBoot boot, ReceivePort requests) async {
   // 无锁、依赖调用方串行；backend 的 add 路径里还有 begin/endNetworkWake
   // 包住同步 add 的不变量，交错执行会让并发 add 提前收回发现协议。
   SendPort? replyPort;
-  int? shutdownId;
+  IsolateRequestId? shutdownId;
   // 宿主自己的维护时钟（反吸血 / 上传策略扫描 + resume 周期落盘）：app 与服务端都不再
   // 各起一个定时器往里投扫描。
   final SendPort self = requests.sendPort;
@@ -461,13 +461,15 @@ class EmbeddedTorrentWorker {
   /// 在工作 isolate 里执行 [command]，返回其结果。命令按发送顺序逐条执行。
   Future<R> run<R>(EmbeddedTorrentCommand<R> command) {
     if (_closed) return Future<R>.error(EmbeddedTorrentWorkerClosed());
-    final ({int id, Future<Object?> result}) request = _pending.open();
+    final ({IsolateRequestId id, Future<Object?> result}) request = _pending
+        .open();
     _requestPort.send(_Request(request.id, command));
     return request.result.then((Object? value) => value as R);
   }
 
   Future<void> _requestShutdown() {
-    final ({int id, Future<Object?> result}) request = _pending.open();
+    final ({IsolateRequestId id, Future<Object?> result}) request = _pending
+        .open();
     _requestPort.send(_Shutdown(request.id));
     return request.result;
   }

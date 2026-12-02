@@ -66,7 +66,7 @@ Future<AnidbEd2kHash> hashAnidbFile(
       if (message is SendPort) {
         cancellationPort = message;
         if (pendingError != null) message.send(true);
-      } else if (message is IsolateReply) {
+      } else if (message is IsolateSoleReply) {
         // 共享回信信封：结果，或 worker 里的原错误对象（缺 fushi_compute 仍是它的加载错误）。
         if (pendingError != null) {
           result.completeError(pendingError!, pendingStack);
@@ -114,9 +114,6 @@ Future<AnidbEd2kHash> hashAnidbFile(
     port.close();
   }
 }
-
-/// 回信编号：一个 worker 只算一个文件、只有一条回信。
-const int _kHashReply = 0;
 
 Future<void> _hashFileWorker((String, SendPort) request) async {
   final (String path, SendPort port) = request;
@@ -168,9 +165,9 @@ Future<void> _hashFileWorker((String, SendPort) request) async {
       }
       final (String hash, String? alternative) = digest.finish();
       port.send(<int>[completed, before.size]);
-      IsolateReply.sendValue(
+      // 一个 worker 只算一个文件：回信端口就是这条请求，唯一一条回信不带编号。
+      IsolateSoleReply.sendValue(
         port,
-        _kHashReply,
         AnidbEd2kHash(
           ed2k: hash,
           alternativeEd2k: alternative,
@@ -183,7 +180,7 @@ Future<void> _hashFileWorker((String, SendPort) request) async {
       digest.close();
     }
   } catch (error, stack) {
-    IsolateReply.sendError(port, _kHashReply, error, stack);
+    IsolateSoleReply.sendError(port, error, stack);
   } finally {
     cancellation.close();
   }

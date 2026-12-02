@@ -124,7 +124,8 @@ final class AggregateSyncOwner {
     if (commands == null || _closing || _exited.isCompleted) {
       throw StateError('AggregateSyncOwner is closed');
     }
-    final ({int id, Future<Object?> result}) reply = _pending.open();
+    final ({IsolateRequestId id, Future<Object?> result}) reply = _pending
+        .open();
     commands.send((reply.id, command));
     return (await reply.result) as R;
   }
@@ -187,8 +188,8 @@ Future<void> _ownerMain((SendPort, FushiSharedConnection) args) async {
   try {
     await for (final Object? message in commands) {
       if (message == null) break; // close()
-      final (int id, AggregateOwnerCommand<Object?> command) =
-          message as (int, AggregateOwnerCommand<Object?>);
+      final (IsolateRequestId id, AggregateOwnerCommand<Object?> command) =
+          message as (IsolateRequestId, AggregateOwnerCommand<Object?>);
       try {
         IsolateReply.sendValue(replies, id, await command(context));
       } catch (e, stack) {

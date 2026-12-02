@@ -823,7 +823,7 @@ Future<void> _volumeJobIsolateMain(_JobIsolateArgs args) async {
 /// 不能并发跑），[id] 共用一个编号空间，用于回发配对。
 sealed class _SessionRequestMessage {
   const _SessionRequestMessage(this.id);
-  final int id;
+  final IsolateRequestId id;
 }
 
 /// 识别一页（落逐页缓存）。
@@ -1156,7 +1156,8 @@ class _IsolatePageSession
     if (textImagesOnly) {
       return Future<OcrPageResult>.error(StateError(_kTextImagesOnlyPageError));
     }
-    final ({int id, Future<Object?> result}) request = _pending.open();
+    final ({IsolateRequestId id, Future<Object?> result}) request = _pending
+        .open();
     _send(_PageRequestMessage(request.id, relativeUrl));
     return request.result.then((Object? page) => page! as OcrPageResult);
   }
@@ -1168,7 +1169,8 @@ class _IsolatePageSession
     if (textImagesOnly) {
       return Future<OcrPageResult>.error(StateError(_kTextImagesOnlyPageError));
     }
-    final ({int id, Future<Object?> result}) request = _pending.open();
+    final ({IsolateRequestId id, Future<Object?> result}) request = _pending
+        .open();
     _send(
       _PagePixelsRequestMessage(
         request.id,
@@ -1201,7 +1203,8 @@ class _IsolatePageSession
     }
     final Future<OcrRecognition>? rejected = _rejection<OcrRecognition>();
     if (rejected != null) return rejected;
-    final ({int id, Future<Object?> result}) request = _pending.open();
+    final ({IsolateRequestId id, Future<Object?> result}) request = _pending
+        .open();
     _send(
       _TextImageRequestMessage(
         request.id,

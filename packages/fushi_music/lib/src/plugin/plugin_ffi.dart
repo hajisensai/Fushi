@@ -512,11 +512,11 @@ final class MusicPluginStepWorker implements MusicPluginStepper {
       );
     }
     final ({
-      int id,
+      IsolateRequestId id,
       Future<({Map<String, Object?> out, Uint8List blob})> result,
     })
     request = _pending.open();
-    _send.send(<Object?>[request.id, handle, ops, blob]);
+    _send.send((id: request.id, handle: handle, ops: ops, blob: blob));
     return request.result;
   }
 
@@ -533,14 +533,19 @@ final class MusicPluginStepWorker implements MusicPluginStepper {
     final ReceivePort inbox = ReceivePort();
     replies.send(inbox.sendPort);
     inbox.listen((Object? raw) {
-      final List<Object?> m = raw! as List<Object?>;
-      final int id = m[0]! as int;
+      final (
+        :IsolateRequestId id,
+        :int handle,
+        :List<Map<String, Object?>> ops,
+        :TransferableTypedData blob,
+      ) = raw! as _StepRequest;
       try {
         final ({Map<String, Object?> out, Uint8List blob}) r =
-            MusicPluginNative.step(m[1]! as int, <Map<String, Object?>>[
-              for (final Object? o in m[2]! as List<Object?>)
-                (o! as Map<Object?, Object?>).cast<String, Object?>(),
-            ], (m[3]! as TransferableTypedData).materialize().asUint8List());
+            MusicPluginNative.step(
+              handle,
+              ops,
+              blob.materialize().asUint8List(),
+            );
         IsolateReply.sendValue(replies, id, <Object?>[
           r.out,
           TransferableTypedData.fromList(<TypedData>[r.blob]),
@@ -553,3 +558,11 @@ final class MusicPluginStepWorker implements MusicPluginStepper {
     });
   }
 }
+
+/// 发给插件后台 isolate 的一次 step 请求（编号由 [PendingIsolateReplies.open] 发）。
+typedef _StepRequest = ({
+  IsolateRequestId id,
+  int handle,
+  List<Map<String, Object?>> ops,
+  TransferableTypedData blob,
+});
