@@ -1107,9 +1107,6 @@ const DerivationCounts _hostBaseDirectoryNames = <String, Map<String, int>>{
 /// 不是派生新落点：把库里一条过期的绝对路径按它相对 documents 的那一截重新接到当前
 /// documents 根上（BUG-1115 的沙盒重定位），段是存量路径本身。
 const DerivationCounts _existingEntries = <String, Map<String, int>>{
-  'lib/src/media/video/video_resource_check.dart': <String, int>{
-    r'relative': 1,
-  },
   'lib/src/storage/app_paths.dart': <String, int>{r'metricKitDirectoryName': 1},
   'lib/src/sync/backup_service/restore.part.dart': <String, int>{
     r'normalizedRelative': 1,

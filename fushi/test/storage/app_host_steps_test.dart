@@ -21,6 +21,9 @@ void main() {
   /// （空目录 = 没有旧 JSON 计划），没有可用下载后端、没有落地来源。
   List<HostStep> stepsUnder(String root) => appHostSteps(
     databaseDirectory: root,
+    platformSupportDirectory: root,
+    // 退役的 SharedPreferences 键：测试进程没有插件，换成空操作。
+    removeRetiredIconPathPref: () async {},
     animeDownloadsDirectory: Directory(
       AppStorageArea.animeDownloads.pathUnder(root),
     ),
@@ -85,8 +88,9 @@ void main() {
     final HostStepReport report = await runner.run();
 
     expect(report.failed, isEmpty);
-    // 没有旧 JSON 计划时 n1 也照常完成记账（空导入）。
+    // 没有旧文件要搬时 d2/layout_app、没有旧 JSON 计划时 n1 也照常完成记账（空操作）。
     expect(report.applied, <V183HostStepId>[
+      V183HostStepId.d2LayoutApp,
       V183HostStepId.m2LnreaderImport,
       V183HostStepId.n1LegacyPlansFinal,
     ]);

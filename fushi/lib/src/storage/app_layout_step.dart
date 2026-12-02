@@ -98,11 +98,21 @@ final class AppLayoutStep extends FileHostStep {
     EngineStorageArea.localAudioLibraries.pathUnder(supportDirectory.path),
   );
 
+  /// 本机现有的内部副本文件名（support 顶层与库目录里的，[apply] 期间不变）。
+  late final Set<String> _copiesOnThisDevice = <String>{
+    for (final File file in <File>[
+      ..._topLevelFiles(supportDirectory),
+      ..._topLevelFiles(_localAudioLibrary),
+    ])
+      if (_localAudioDb.hasMatch(p.basename(file.path))) p.basename(file.path),
+  };
+
   Directory get _windowIcons => Directory(
     AppStorageArea.windowIcons.pathUnder(platformSupportDirectory.path),
   );
 
-  /// 现在磁盘上还要搬的文件（只看顶层；目录不存在就没有）。
+  /// 现在磁盘上还要搬的文件。旧落点是两个根顶层按文件名认的一组文件（与服务端
+  /// `d2/layout_server` 认本地发音库副本的办法相同：列根的顶层再挑名字，不拼旧路径）。
   List<_Move> _pendingMoves() => <_Move>[
     for (final File file in _topLevelFiles(supportDirectory))
       if (_localAudioFile.hasMatch(p.basename(file.path)))
@@ -110,12 +120,12 @@ final class AppLayoutStep extends FileHostStep {
           source: file,
           target: File(p.join(_localAudioLibrary.path, p.basename(file.path))),
         ),
-    if (File(p.join(platformSupportDirectory.path, _legacyCustomWindowIcon))
-        case final File icon when icon.existsSync())
-      (
-        source: icon,
-        target: File(p.join(_windowIcons.path, customWindowIconFileName)),
-      ),
+    for (final File icon in _topLevelFiles(platformSupportDirectory))
+      if (p.basename(icon.path) == _legacyCustomWindowIcon)
+        (
+          source: icon,
+          target: File(p.join(_windowIcons.path, customWindowIconFileName)),
+        ),
   ];
 
   static List<File> _topLevelFiles(Directory dir) => dir.existsSync()
@@ -181,10 +191,7 @@ final class AppLayoutStep extends FileHostStep {
       '${area.relativePath}/$name',
     );
     if (stored == moved) return stored;
-    final bool copyOnThisDevice =
-        File(p.join(supportDirectory.path, name)).existsSync() ||
-        File(p.join(_localAudioLibrary.path, name)).existsSync();
-    if (copyOnThisDevice) return moved;
+    if (_copiesOnThisDevice.contains(name)) return moved;
     // 本机没有这份副本：记的路径在本机是真文件就是引用模式（BUG-3269），原样。
     final String? local = rootRegistry.tryResolve(stored);
     if (local != null && File(local).existsSync()) return stored;
