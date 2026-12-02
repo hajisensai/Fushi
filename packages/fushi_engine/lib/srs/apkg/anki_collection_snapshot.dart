@@ -24,6 +24,9 @@ import 'package:path/path.dart' as p;
 import 'package:sqlite3/sqlite3.dart';
 
 import 'package:fushi_engine/srs/apkg/anki_collection_db.dart';
+import 'package:fushi_engine/srs/apkg/srs_media_loader.dart'
+    show SrsMediaLoader;
+import 'package:fushi_engine/srs/apkg/srs_media_source.dart';
 
 /// Anki 集合文件名（桌面 Anki 2.1.x 与 AnkiDroid 相同；Anki 23.10+ 仍是这个名字，
 /// 内容是 schema 18）。
@@ -535,19 +538,15 @@ class AnkiMediaFolder {
     return out;
   }
 
+  /// 这个目录作为导入的媒体来源（可发送，导入时由媒体 worker 读，见 [SrsMediaLoader]）。
+  SrsFolderMediaSource get source => SrsFolderMediaSource(directory.path);
+
   /// 读一个媒体文件。名字必须是单层文件名：带路径分隔符、`.` / `..`、NUL 的一律不读
-  /// （字段里的引用来自来源集合，不能让它读到媒体目录以外的文件）。
-  ///
-  /// 异步读（导入跑在 UI isolate，同步读大媒体会卡帧）。
-  Future<Uint8List?> read(String entry) async {
-    if (!isSafeAnkiMediaName(entry)) return null;
-    final File f = File(p.join(directory.path, entry));
-    if (!await f.exists()) return null;
-    return f.readAsBytes();
-  }
+  /// （字段里的引用来自来源集合，不能让它读到媒体目录以外的文件）。异步读，不卡调用方 isolate。
+  Future<Uint8List?> read(String entry) => source.read(entry);
 }
 
-/// [AnkiMediaFolder.read] 的名字判据。
+/// [AnkiMediaFolder.read] / [SrsFolderMediaSource] 的名字判据。
 bool isSafeAnkiMediaName(String name) =>
     name.isNotEmpty &&
     name != '.' &&

@@ -120,7 +120,7 @@ void main() {
     await importAnkiPackage(
       store: s,
       bytes: _ankiApkg(),
-      storeMedia: (String name, Uint8List b) async => name,
+      storeMedia: (String name, Uint8List b, String _) async => name,
       options: const SrsAnkiImportOptions(
         mergeNoteTypes: true,
         updateNotes: SrsImportUpdateCondition.never,

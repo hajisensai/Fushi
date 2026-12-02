@@ -149,7 +149,7 @@ void main() {
       importAnkiPackage(
         store: s,
         bytes: bytes,
-        storeMedia: (String n, Uint8List b) async => 'h_$n',
+        storeMedia: (String n, Uint8List b, String _) async => 'h_$n',
         options: const SrsAnkiImportOptions(
           withScheduling: true,
           withDeckConfigs: true,
@@ -293,7 +293,7 @@ void main() {
     final SrsImportReport rep = await importAnkiPackage(
       store: s,
       bytes: apkg(withDeleted: true),
-      storeMedia: (String n, Uint8List b) async => 'h_$n',
+      storeMedia: (String n, Uint8List b, String _) async => 'h_$n',
       options: const SrsAnkiImportOptions(withScheduling: false),
       zstdDecompress: (Uint8List b) => null,
     );

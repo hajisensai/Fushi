@@ -159,7 +159,7 @@ void main() {
   }) => importAnkiPackage(
     store: s,
     bytes: bytes,
-    storeMedia: (String n, Uint8List b) async => 'h_$n',
+    storeMedia: (String n, Uint8List b, String _) async => 'h_$n',
     options: SrsAnkiImportOptions(
       withScheduling: true,
       withDeckConfigs: true,

@@ -164,6 +164,7 @@ void main() {
       zstd: _noZstd,
       zstdFile: _noZstdFile,
       workDir: work.path,
+      extLogs: true,
     );
     expect(p.latestFormat, isFalse);
     expect(p.collectionBytes, isEmpty);
@@ -194,6 +195,7 @@ void main() {
         return true;
       },
       workDir: work.path,
+      extLogs: true,
     );
     expect(p.latestFormat, isTrue);
     expect(p.collectionFile!.readAsBytesSync(), col);
@@ -208,6 +210,7 @@ void main() {
         zstd: _noZstd,
         zstdFile: _noZstdFile,
         workDir: work.path,
+        extLogs: true,
       ),
       throwsA(
         isA<SrsImportException>().having(
@@ -227,6 +230,7 @@ void main() {
         zstd: _noZstd,
         zstdFile: _noZstdFile,
         workDir: work.path,
+        extLogs: true,
       ),
       throwsA(
         isA<SrsImportException>().having(
@@ -257,6 +261,7 @@ void main() {
       zstd: _noZstd,
       zstdFile: _noZstdFile,
       workDir: work.path,
+      extLogs: true,
     );
     // 旧实现（readAsBytes + archive 整包解码）这里至少多出一整个包（≥ 384 MB）。
     expect(ProcessInfo.currentRss - before, lessThan(64 * 1024 * 1024));

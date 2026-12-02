@@ -663,7 +663,8 @@ void main() {
           await col.close();
         }
 
-        Future<String> sink(String name, Uint8List bytes) async => name;
+        Future<String> sink(String name, Uint8List bytes, String _) async =>
+            name;
 
         // 同 profile 的新设备（没同步过）：日志落回前身卡、补上前身链接。
         final SrsDbStore fresh = await device('c');

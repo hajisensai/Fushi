@@ -42,7 +42,7 @@ Future<(SrsDbStore, SrsRemoteStoreService, String)> _setUp({
   await importAnkiPackage(
     store: store,
     bytes: benchApkg(6),
-    storeMedia: (String name, Uint8List b) async => name,
+    storeMedia: (String name, Uint8List b, String _) async => name,
     options: kFullOptions,
     zstdDecompress: (Uint8List b) => null,
   );
@@ -908,7 +908,7 @@ void main() {
       await importAnkiPackage(
         store: store,
         bytes: benchApkg(6),
-        storeMedia: (String name, Uint8List b) async => name,
+        storeMedia: (String name, Uint8List b, String _) async => name,
         options: kFullOptions,
         zstdDecompress: (Uint8List b) => null,
       );
