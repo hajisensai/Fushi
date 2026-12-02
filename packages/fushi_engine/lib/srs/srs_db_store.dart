@@ -2368,12 +2368,18 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
   });
 
   /// 冲突中心（设计 §5.3）：待用户定的破坏性并发。
-  Future<List<Map<String, Object?>>> sync2Conflicts() async =>
-      <Map<String, Object?>>[
-        for (final Object? c
-            in (await _sync2Raw(SrsKernelOp.conflicts)).json! as List<Object?>)
+  /// 内核回包是契约数据：整份经 [parseContract] 解，形状不符是编程错误（[InvariantError]）。
+  Future<List<Map<String, Object?>>> sync2Conflicts() async {
+    final Object? json = (await _sync2Raw(SrsKernelOp.conflicts)).json;
+    return parseContract(
+      'srs sync2 conflicts',
+      json,
+      (Object? list) => <Map<String, Object?>>[
+        for (final Object? c in list! as List<Object?>)
           (c! as Map).cast<String, Object?>(),
-      ];
+      ],
+    );
+  }
 
   /// 解决一项冲突：[delete] = 以删除为准，否则保留。在 [undoable] 里时把写下的删除 / 恢复记进撤销凭据。
   Future<void> sync2Resolve(String conflictId, {required bool delete}) =>

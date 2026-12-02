@@ -10,6 +10,7 @@ import 'package:fushi/src/reader/reader_pagination_scripts.dart';
 import 'package:fushi/src/reader/reader_seamless_chapters_script.dart';
 import 'package:fushi/src/reader/reader_settings.dart';
 import 'package:fushi/src/reader/reader_view_mode.dart';
+import 'package:fushi_core/fushi_core.dart' show InvariantError, parseContract;
 
 /// 阅读器 JS 引擎的源码文件：`assets/reader_engine/*.js`，装配顺序见同目录的
 /// `manifest.json`（Dart 装配与 test/js 的 jsdom 测试读同一份清单）。
@@ -17,7 +18,8 @@ import 'package:fushi/src/reader/reader_view_mode.dart';
 /// JS 是真源码文件，不再是 Dart 字符串：改引擎只改 .js。进程启动时 [preload] 一次
 /// （`main()` 的并发启动步骤里；测试套件在 `flutter_test_config.dart` 里从磁盘装），
 /// 之后 [file] 同步可读——阅读器、查词弹窗、漫画、卡面、浏览器这些宿主拼 HTML / 注入
-/// 脚本的地方都是同步的。没装就读直接抛 [StateError]，不静默给空串。
+/// 脚本的地方都是同步的。没装就读直接抛 [InvariantError]（引擎资源随包发布：没装 / 缺文件 / 清单
+/// 不符都是编程错误），不静默给空串。
 abstract final class ReaderEngineAssets {
   static const String directory = 'assets/reader_engine';
   static const String manifestPath = '$directory/manifest.json';
@@ -51,7 +53,7 @@ abstract final class ReaderEngineAssets {
     );
     for (final String name in manifest.allFiles) {
       if (!files.containsKey(name)) {
-        throw StateError('reader engine file "$name.js" is missing');
+        throw InvariantError('reader engine file "$name.js" is missing');
       }
     }
     _manifest = manifest;
@@ -64,7 +66,7 @@ abstract final class ReaderEngineAssets {
   static ReaderEngineManifest get manifest {
     final ReaderEngineManifest? manifest = _manifest;
     if (manifest == null) {
-      throw StateError(
+      throw InvariantError(
         'ReaderEngineAssets.preload() has not completed; '
         'the reader engine sources are not loaded',
       );
@@ -76,14 +78,16 @@ abstract final class ReaderEngineAssets {
   static String file(String name) {
     final Map<String, String>? files = _files;
     if (files == null) {
-      throw StateError(
+      throw InvariantError(
         'ReaderEngineAssets.preload() has not completed; '
         'cannot read "$name.js"',
       );
     }
     final String? body = files[name];
     if (body == null) {
-      throw StateError('reader engine file "$name.js" is not in the manifest');
+      throw InvariantError(
+        'reader engine file "$name.js" is not in the manifest',
+      );
     }
     return body;
   }
@@ -99,8 +103,15 @@ class ReaderEngineManifest {
   });
 
   /// 解析并校验：每种 [ReaderViewMode] 都必须有自己的模块表（穷举由枚举保证）。
-  factory ReaderEngineManifest.parse(String json) {
-    final Map<String, Object?> raw = jsonDecode(json) as Map<String, Object?>;
+  /// 清单随包发布（契约数据）：形状不符经 [parseContract] 定型成 [InvariantError]。
+  factory ReaderEngineManifest.parse(String json) => parseContract(
+    'reader engine manifest.json',
+    jsonDecode(json),
+    (Object? decoded) =>
+        ReaderEngineManifest._decode(decoded! as Map<String, Object?>),
+  );
+
+  factory ReaderEngineManifest._decode(Map<String, Object?> raw) {
     List<String> names(Object? value) =>
         (value as List<Object?>).cast<String>().toList(growable: false);
     final Map<String, Object?> rawModes = raw['modes'] as Map<String, Object?>;
@@ -109,13 +120,15 @@ class ReaderEngineManifest {
       for (final ReaderViewMode mode in ReaderViewMode.values)
         mode: names(
           rawModes[mode.storedName] ??
-              (throw StateError(
+              (throw InvariantError(
                 'manifest.json has no module list for mode "${mode.storedName}"',
               )),
         ),
     };
     if (rawModes.length != ReaderViewMode.values.length) {
-      throw StateError('manifest.json lists an unknown view mode: $rawModes');
+      throw InvariantError(
+        'manifest.json lists an unknown view mode: $rawModes',
+      );
     }
     return ReaderEngineManifest(
       modules: names(raw['modules']),
@@ -229,7 +242,7 @@ abstract final class ReaderEngineBundle {
     final Map<String, String> host = hostSnippets;
     final Set<String> declared = manifest.hostSnippets.toSet();
     if (declared.length != host.length || !declared.containsAll(host.keys)) {
-      throw StateError(
+      throw InvariantError(
         'manifest.json host snippets ${manifest.hostSnippets} do not match '
         'the Dart-provided ${host.keys.toList()}',
       );

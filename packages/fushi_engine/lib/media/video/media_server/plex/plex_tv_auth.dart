@@ -255,7 +255,11 @@ class PlexTvApi {
 
   // ── 纯 JSON 解析 ────────────────────────────────────────────────────
 
-  static PlexPin parsePin(Object? json) {
+  /// plex.tv PIN 回包（第三方数据）：形状不符经 [parseUntrusted] 抛 [FormatException]。
+  static PlexPin parsePin(Object? json) =>
+      parseUntrusted('plex.tv pin', json, _pinOf);
+
+  static PlexPin _pinOf(Object? json) {
     final Map<Object?, Object?> m = json is Map
         ? json
         : const <Object?, Object?>{};

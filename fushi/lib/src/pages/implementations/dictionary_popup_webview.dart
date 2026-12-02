@@ -62,6 +62,7 @@ import 'package:fushi/src/utils/misc/platform_utils.dart';
 import 'package:fushi/src/utils/misc/webview_asset_url.dart';
 import 'package:fushi/src/utils/popup_theme_css.dart';
 import 'package:fushi/src/webview/webview_menu_dismiss_bridge.dart';
+import 'package:fushi_core/fushi_core.dart' show parseUntrusted;
 
 export 'package:fushi/src/pages/implementations/dictionary_popup_queued_overwrite.dart'
     show QueuedOverwriteReply, QueuedOverwriteSettled;
@@ -4553,12 +4554,20 @@ JSON.stringify((function(){
         rawGlossaries[key] = [];
       }
 
-      _mergeLookupMetadata(
-        group: groups[key]!,
-        extraData: extraData,
-        seenFrequencies: seenFrequencies[key]!,
-        seenPitches: seenPitches[key]!,
-      );
+      // extra 是词典自带的数据（不可信）：形状不符经 parseUntrusted 定型成 FormatException，与
+      // [_decodeExtra] 解不开时一样记日志、这一条不并元数据，不让整次查词渲染失败。
+      try {
+        parseUntrusted('dictionary entry extra', extraData, (Object? _) {
+          _mergeLookupMetadata(
+            group: groups[key]!,
+            extraData: extraData,
+            seenFrequencies: seenFrequencies[key]!,
+            seenPitches: seenPitches[key]!,
+          );
+        });
+      } on FormatException catch (e, stack) {
+        ErrorLogService.instance.log('DictPopupWebview.extraData', e, stack);
+      }
 
       // entry.meaning from fushidicts FFI is valid JSON (structured content).
       // Embed raw to skip the jsonDecode + jsonEncode roundtrip.

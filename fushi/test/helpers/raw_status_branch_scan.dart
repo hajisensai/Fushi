@@ -391,7 +391,7 @@ class _ScopeScan extends RecursiveAstVisitor<void> {
   /// `inputStatuses:` 声明。
   bool _exempt(Expression ref) {
     for (AstNode? n = ref.parent; n != null && n is! Statement; n = n.parent) {
-      if (n is NamedExpression && n.name.label.name == 'inputStatuses') {
+      if (n is NamedArgument && n.name.lexeme == 'inputStatuses') {
         return true;
       }
     }

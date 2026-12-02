@@ -127,6 +127,17 @@ bool isRepoLibrary(Uri uri) =>
     (uri.pathSegments.first == 'fushi' ||
         uri.pathSegments.first.startsWith('fushi_'));
 
+/// [library] 是不是本仓库**签出里**的手写库：包名是本仓库的（[isRepoLibrary]），源码也不在 pub
+/// 缓存里。上游仓库发布、按名字也叫 `fushi_*` 的包（`fushi_asr_core` 等，经 pub / git 依赖进来，
+/// 源码在 pub 缓存）是它们自己的契约，与第三方包一样不派生——要改去上游改。
+bool isRepoSource(LibraryElement library) {
+  if (!isRepoLibrary(library.uri)) return false;
+  final String path = library.firstFragment.source.fullName
+      .replaceAll('\\', '/')
+      .toLowerCase();
+  return !path.contains('/pub/cache/') && !path.contains('/.pub-cache/');
+}
+
 /// 原生库加载失败的公共基类型 `NativeLibraryUnavailableError` 的声明库。
 final Uri nativeLibraryUnavailableLibrary = Uri.parse(
   'package:fushi_failures/src/native_library_unavailable.dart',
@@ -1303,11 +1314,11 @@ final class _SessionCache {
     DerivedFailure.runtime => _error,
   };
 
-  /// [failure] 的派生范围：运行期失败只在本仓库手写的库里派生（[isRepoLibrary]，生成库除外：
+  /// [failure] 的派生范围：运行期失败只在本仓库签出里手写的库里派生（[isRepoSource]，生成库除外：
   /// [_generated]），「没就绪就抛」按导入闭包（[inDomain]）。
   bool inDomainFor(LibraryElement library, DerivedFailure failure) =>
       failure == DerivedFailure.runtime
-      ? isRepoLibrary(library.uri) && !_generated(library)
+      ? isRepoSource(library) && !_generated(library)
       : inDomain(library);
 
   final Map<LibraryElement, bool> _generatedLibraries =
@@ -2892,7 +2903,8 @@ class _ParsedSites extends CodeVisitor {
         final Object? invoked = language._invoked(call, scope, <AstNode>{});
         return invoked is! _Local &&
             !(invoked is Element &&
-                isRepoLibrary(invoked.library?.uri ?? Uri()));
+                invoked.library != null &&
+                isRepoSource(invoked.library!));
       },
     )) {
       sites.add(ThrowSite(node, null, direct: DerivedFailure.runtime));
