@@ -387,7 +387,7 @@ class BackupMergeEngine {
   /// 不搬它；但 `epub_books` / `video_books` 的 `source_id` 是指向它的**自增整数**
   /// 外键，两库的 id 互不相干，原样搬进来就挂到本机碰巧同号的另一个来源上（或
   /// 悬空）。来源的跨库身份是 `(media_kind, transport, root_path)`——与覆盖导入
-  /// 回填下载任务目标来源（`_insertVideoDownloadJobsFromBak`）同一判据；
+  /// 回填下载任务目标来源（`BackupRestoreService._reboundSourceIdSql`）同一判据；
   /// `root_path` 落库时已按 `normalizeSourceRootPath` 归一，直接比字符串。多个本机
   /// 候选取最小 id，结果确定。映射不到的 src 来源不进表，行上的 `source_id` 落 NULL
   /// （见 [_mappedSourceIdSql]）。

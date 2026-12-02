@@ -102,16 +102,23 @@ INSERT INTO profile_settings (id, profile_id, category, "key", value) VALUES
       'raw-book',
     }, reason: 'srt-solo 只有一条读不出的倍速（s:fast），没有可搬的设置');
 
-    expect(byKey['b-audio-epub'], <String, Object?>{
-      'progress_key': 'b-audio-epub',
-      'delay_ms': -350,
-      'delay_at': 1764000330000,
-      'speed': 1.25,
-      'volume': 0.8,
-      'follow_audio': 1,
-      'image_pause_sec': null,
-      'updated_at': 1764000330000,
-    }, reason: '正文跟随以偏好（b:true）为准，不看 follow_audio 列的 0');
+    expect(
+      byKey['b-audio-epub'],
+      <String, Object?>{
+        'progress_key': 'b-audio-epub',
+        'delay_ms': -350,
+        'delay_at': 1764000330000,
+        'speed': null,
+        'volume': null,
+        'follow_audio': 1,
+        'image_pause_sec': null,
+        'updated_at': 1764000330000,
+      },
+      reason:
+          '正文跟随以偏好（b:true）为准，不看 follow_audio 列的 0；fixture 的倍速 / 音量'
+          '是 d:1.25 / d:0.8，v182 readSpeed / readVolume 用 double.tryParse 读不出、'
+          '回落 1.0，这里同样不搬',
+    );
 
     expect(byKey['raw-book'], <String, Object?>{
       'progress_key': 'raw-book',
@@ -217,7 +224,7 @@ INSERT INTO profile_settings (id, profile_id, category, "key", value) VALUES
     final Object? detail = jsonDecode(row['detail_json']! as String);
     expect(detail, <String, Object?>{
       'prefsMoved': 21,
-      'decodeFailed': 4,
+      'decodeFailed': 6,
       'progressRows': 3,
       'settingsRows': 3,
       'followFromColumn': 1,
