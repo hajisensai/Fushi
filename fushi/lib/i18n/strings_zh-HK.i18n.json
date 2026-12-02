@@ -4007,6 +4007,7 @@
   "game_capture_workbench": "捕獲工作台",
   "game_capture_workbench_tab": "工作台",
   "game_captured_lines": "已捕獲台詞",
+  "game_card_capture_timeout": "Screen capture timed out. Try again, or check that the game window is visible.",
   "game_card_line_unavailable": "這句對白已失效（已不在目前工作階段，或截圖與它對不上），未製卡",
   "game_card_mapping_missing": "Anki 字段映射缺少遊戲卡片字段",
   "game_card_mining_failed": "製卡失敗：$reason",

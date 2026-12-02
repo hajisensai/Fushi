@@ -4007,6 +4007,7 @@
   "game_capture_workbench": "捕获工作台",
   "game_capture_workbench_tab": "工作台",
   "game_captured_lines": "已捕获台词",
+  "game_card_capture_timeout": "画面捕获超时，请重试或确认游戏窗口可见。",
   "game_card_line_unavailable": "这句台词已失效（已不在当前会话，或截图与它对不上），未制卡",
   "game_card_mapping_missing": "Anki 字段映射缺少游戏卡片字段",
   "game_card_mining_failed": "制卡失败：$reason",

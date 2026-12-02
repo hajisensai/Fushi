@@ -488,6 +488,7 @@ class GlobalLookupWindow {
   bool revealed_ = false;
   bool capture_suppressed_ = false;
   bool capture_was_window_visible_ = false;
+  RECT capture_restore_rect_ = {};
   int64_t capture_generation_ = 0;
   RouteContext capture_route_;
   // The galgame capture surface is intentionally never "visible" in desktop

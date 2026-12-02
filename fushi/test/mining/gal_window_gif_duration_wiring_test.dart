@@ -5,7 +5,17 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_engine/media/video/ffmpeg_backend.dart';
 import 'package:fushi/src/mining/galgame_window_gif.dart';
+import 'package:fushi/src/mining/window_capture_channel.dart';
 import 'package:path/path.dart' as p;
+
+class _TrackingLease implements GalHookCaptureLease {
+  int releases = 0;
+
+  @override
+  Future<void> release() async {
+    releases++;
+  }
+}
 
 /// BUG-2069 审查 B3/B4 守卫：**生产采样循环**本身（不是纯函数 [galAnimatedFrameBudget]）
 /// 必须真的消费整句时长预算，并且**落进 ffmpeg 的帧数**必须等于最终预算。
@@ -186,5 +196,63 @@ void main() {
       3,
     );
     expect(dir.listSync().whereType<File>().length, 3);
+  });
+
+  test('连续两帧捕获失败立即停止采样并释放租约', () async {
+    captureCalls = 0;
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(channel, (MethodCall call) async {
+          captureCalls++;
+          return <Object?, Object?>{
+            'error': 'capture timed out',
+            'captureReason': 'no_frame',
+          };
+        });
+    final _TrackingLease lease = _TrackingLease();
+    final Completer<Duration?> pendingDuration = Completer<Duration?>();
+
+    final GalWindowAnimationFrames? frames =
+        await sampleWindowAnimationFrames(
+          hwnd: 1,
+          frames: 64,
+          intervalMs: 0,
+          targetDuration: pendingDuration.future,
+          captureLeaseFactory: () async => lease,
+        ).timeout(
+          const Duration(seconds: 2),
+          onTimeout: () => throw TestFailure('连续 no_frame 仍需跑满 64 帧，未按两帧快速降级'),
+        );
+
+    expect(frames, isNull);
+    expect(captureCalls, 2);
+    expect(lease.releases, 1);
+  });
+
+  test('抓帧永不返回时仍受真实墙钟上限，并清理租约与临时目录', () async {
+    final Directory workDir = await Directory.systemTemp.createTemp(
+      'fushi_gal_wall_clock_',
+    );
+    final _TrackingLease lease = _TrackingLease();
+    final Completer<WindowCaptureResult> never =
+        Completer<WindowCaptureResult>();
+
+    final GalWindowAnimationFrames? frames =
+        await sampleWindowAnimationFrames(
+          hwnd: 1,
+          frames: 64,
+          intervalMs: 0,
+          targetDuration: Completer<Duration?>().future,
+          captureLeaseFactory: () async => lease,
+          capture: (_) => never.future,
+          createTempDirectory: () async => workDir,
+          wallClockLimit: const Duration(milliseconds: 250),
+        ).timeout(
+          const Duration(seconds: 1),
+          onTimeout: () => throw TestFailure('采样没有遵守真实墙钟上限'),
+        );
+
+    expect(frames, isNull);
+    expect(lease.releases, 1);
+    expect(workDir.existsSync(), isFalse);
   });
 }

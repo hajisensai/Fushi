@@ -14,12 +14,15 @@
 //     文件追加，Dart 的 append 句柄只在打开那一刻定位到文件尾，常开会把原生写入的行
 //     覆盖掉。
 //   * 文件从前从不轮转，用户机器上长到 1 GB 以上。超过 [kGlookupLogMaxBytes] 就整体
-//     换名为 `.1`（只留一份旧档，`rotateLogToBackupIfOverSync`：与原生共写兼容的轮转）。
+//     换名为 `.1`（只留一份旧档；原生恰好占用时保持原文件，下轮再试）。
 //   * 单行超过 [kGlookupLogMaxLineChars] 截断：制卡时整张卡的词典内容会被原样带进
 //     日志，一行几十 KB 既拖慢写入又淹没诊断信息。
+//   * 写盘必须离开 UI isolate。即使 `flush: false`，Windows 上的文件打开 / 关闭也可能
+//     被安全软件或瞬时文件锁拖到数秒；BUG-5802 的 hang dump 就抓到了这里的同步写。
 
+import 'dart:async';
+import 'dart:collection';
 import 'dart:io';
-import 'package:fushi/src/utils/misc/capped_log_file.dart';
 import 'package:fushi_core/fushi_core.dart' show systemTempRootDirectory;
 
 /// 日志文件超过这个字节数就换名为 `.1` 重新开始。
@@ -28,11 +31,21 @@ const int kGlookupLogMaxBytes = 16 * 1024 * 1024;
 /// 单行日志的字符上限（超出部分截断并注明截掉了多少）。
 const int kGlookupLogMaxLineChars = 2000;
 
+/// 写盘拥塞时最多保留这么多行；更早的行被丢弃，避免文件系统卡死时无限占内存。
+const int kGlookupLogMaxPendingLines = 4096;
+
 /// 每写这么多行检查一次文件大小（stat 一次约几十微秒，不必每行都做）。
 const int _kRotateCheckEvery = 256;
 
+typedef GlookupLogLineWriter = Future<void> Function(String line);
+
 File? _logFile;
 int _linesSinceRotateCheck = _kRotateCheckEvery;
+final ListQueue<String> _pendingLines = ListQueue<String>();
+Completer<void>? _idle;
+bool _draining = false;
+int _droppedLines = 0;
+GlookupLogLineWriter? _debugLineWriter;
 
 String _logPath() =>
     '${systemTempRootDirectory().path}${Platform.pathSeparator}hibiki_glookup.log';
@@ -49,6 +62,11 @@ void debugSetGlookupLogFile(File? file) {
   _linesSinceRotateCheck = _kRotateCheckEvery;
 }
 
+/// 测试用：替换实际写盘动作，模拟文件系统长时间不返回。
+void debugSetGlookupLogLineWriter(GlookupLogLineWriter? writer) {
+  _debugLineWriter = writer;
+}
+
 /// 超长消息截断成 [kGlookupLogMaxLineChars] 个字符并注明原长。
 String clampGlookupLogLine(String message) {
   if (message.length <= kGlookupLogMaxLineChars) return message;
@@ -56,21 +74,76 @@ String clampGlookupLogLine(String message) {
   return '${message.substring(0, kGlookupLogMaxLineChars)}…(+$dropped chars)';
 }
 
-void _rotateIfNeeded(File file) {
+Future<void> _rotateIfNeeded(File file) async {
   if (++_linesSinceRotateCheck < _kRotateCheckEvery) return;
   _linesSinceRotateCheck = 0;
-  rotateLogToBackupIfOverSync(file, maxBytes: kGlookupLogMaxBytes);
+  try {
+    if (!await file.exists() || await file.length() <= kGlookupLogMaxBytes) {
+      return;
+    }
+    final File previous = File('${file.path}.1');
+    if (await previous.exists()) await previous.delete();
+    await file.rename(previous.path);
+  } catch (_) {
+    // 原生侧恰好开着文件时换名会失败：保持原文件，下一轮再试。
+  }
 }
 
-void glog(String message) {
+Future<void> _appendLine(String line) async {
   try {
+    final GlookupLogLineWriter? debugWriter = _debugLineWriter;
+    if (debugWriter != null) {
+      await debugWriter(line);
+      return;
+    }
     final File file = _resolveLogFile();
-    _rotateIfNeeded(file);
-    file.writeAsStringSync(
-      '${DateTime.now().toIso8601String()}  ${clampGlookupLogLine(message)}\n',
-      mode: FileMode.append,
-    );
+    await _rotateIfNeeded(file);
+    await file.writeAsString(line, mode: FileMode.append);
   } catch (_) {
     // Never let logging break the trigger.
   }
+}
+
+Future<void> _drainQueue() async {
+  _draining = true;
+  try {
+    while (_pendingLines.isNotEmpty) {
+      if (_droppedLines > 0) {
+        final int dropped = _droppedLines;
+        _droppedLines = 0;
+        await _appendLine(
+          '${DateTime.now().toIso8601String()}  '
+          'glog: dropped $dropped oldest pending lines\n',
+        );
+      }
+      await _appendLine(_pendingLines.removeFirst());
+    }
+  } finally {
+    _draining = false;
+    if (_pendingLines.isNotEmpty) {
+      unawaited(_drainQueue());
+    } else {
+      final Completer<void>? idle = _idle;
+      _idle = null;
+      idle?.complete();
+    }
+  }
+}
+
+void glog(String message) {
+  final String line =
+      '${DateTime.now().toIso8601String()}  '
+      '${clampGlookupLogLine(message)}\n';
+  if (_pendingLines.length >= kGlookupLogMaxPendingLines) {
+    _pendingLines.removeFirst();
+    _droppedLines++;
+  }
+  _pendingLines.add(line);
+  if (!_draining) unawaited(_drainQueue());
+}
+
+/// 等当前排队的查词日志全部写完。反馈附件读取前调用，避免异步队列漏掉尾部。
+Future<void> flushGlookupLog() {
+  if (!_draining && _pendingLines.isEmpty) return Future<void>.value();
+  return (_idle ??= Completer<void>()).future;
 }

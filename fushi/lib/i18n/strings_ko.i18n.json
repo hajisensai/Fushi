@@ -4007,6 +4007,7 @@
   "game_capture_workbench": "캡처 작업 공간",
   "game_capture_workbench_tab": "캡처 작업 공간",
   "game_captured_lines": "캡처된 대사",
+  "game_card_capture_timeout": "Screen capture timed out. Try again, or check that the game window is visible.",
   "game_card_line_unavailable": "이 대사를 더 이상 사용할 수 없어(현재 세션에서 벗어났거나 스크린샷이 더 이상 일치하지 않음) 카드를 만들지 않았습니다",
   "game_card_mapping_missing": "Anki 필드 매핑에 게임 카드 토큰이 없습니다",
   "game_card_mining_failed": "카드 마이닝 실패: $reason",

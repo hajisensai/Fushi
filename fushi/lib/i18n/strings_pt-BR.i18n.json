@@ -4007,6 +4007,7 @@
   "game_capture_workbench": "Espaço de captura",
   "game_capture_workbench_tab": "Espaço de captura",
   "game_captured_lines": "Linhas capturadas",
+  "game_card_capture_timeout": "Screen capture timed out. Try again, or check that the game window is visible.",
   "game_card_line_unavailable": "Esta fala não está mais disponível (saiu da sessão atual ou a captura de tela não corresponde mais a ela); nenhum cartão foi criado",
   "game_card_mapping_missing": "Os mapeamentos de campos do Anki estão faltando tokens de cartão de jogo",
   "game_card_mining_failed": "Falha ao minerar o cartão: $reason",

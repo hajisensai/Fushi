@@ -4007,6 +4007,7 @@
   "game_capture_workbench": "Aufnahme-Arbeitsbereich",
   "game_capture_workbench_tab": "Erfassungsarbeitsbereich",
   "game_captured_lines": "Aufgenommene Zeilen",
+  "game_card_capture_timeout": "Screen capture timed out. Try again, or check that the game window is visible.",
   "game_card_line_unavailable": "Diese Zeile ist nicht mehr verfügbar (sie hat die aktuelle Sitzung verlassen oder ihr Screenshot passt nicht mehr); es wurde keine Karte erstellt",
   "game_card_mapping_missing": "Anki-Feldzuordnungen fehlen Spielkarten-Tokens",
   "game_card_mining_failed": "Kartenerstellung fehlgeschlagen: $reason",
