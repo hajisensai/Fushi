@@ -1489,6 +1489,7 @@ class FushiDatabase extends _$FushiDatabase
   /// 网络请求同时被中断），最后关连接。
   @override
   Future<void> close() async {
+    await _rootsBinding?.cancel();
     _prefsCore?.dispose();
     backgroundWork.seal();
     await quiesceBackgroundWork();
@@ -1497,6 +1498,9 @@ class FushiDatabase extends _$FushiDatabase
 
   /// 见 [_OpenedExecutorRef]；只有按目录开的主库有。
   final _OpenedExecutorRef? _openedRef;
+
+  /// [FushiDatabaseLink.connect] 在后台 isolate 里绑定的库定义根（随本连接关闭解除）。
+  DatabaseRootsBinding? _rootsBinding;
 
   /// 能发给别的 isolate 的本库连接（在那边 `await c.connect()` 后交给
   /// [FushiDatabase.shared]）。
@@ -1511,8 +1515,15 @@ class FushiDatabase extends _$FushiDatabase
   ///
   /// 返回的 [FushiDatabaseLink] 连同本库的 [hostContext] 一起交出，对端经
   /// [FushiDatabaseLink.connect] 开库，上下文不会漏。
-  Future<FushiDatabaseLink> backgroundConnection() async =>
-      FushiDatabaseLink._(await _backgroundIsolate(), hostContext);
+  ///
+  /// 本 isolate 登记过根注册表时，受管根表也随连接交过去：对端 [FushiDatabaseLink.connect]
+  /// 时登记进它自己的 `rootRegistry` 并绑定库里定义的根（每个 isolate 一份注册表，后台
+  /// isolate 读写路径列同样要换算）。
+  Future<FushiDatabaseLink> backgroundConnection() async => FushiDatabaseLink._(
+    await _backgroundIsolate(),
+    hostContext,
+    rootRegistry.isRegistered ? rootRegistry.hostRoots : null,
+  );
 
   Future<DriftIsolate> _backgroundIsolate() async {
     // 开库是惰性的：先让原连接把库开好（迁移跑完），再交出端口。
@@ -4216,7 +4227,7 @@ String generateEpubBookUid() =>
 /// 交给别的 isolate 的本库连接：drift 后台连接的端口 + 本库的开库上下文（见
 /// [FushiDatabase.backgroundConnection]）。两者都可跨 isolate 发送。
 final class FushiDatabaseLink {
-  FushiDatabaseLink._(this.isolate, this.hostContext);
+  FushiDatabaseLink._(this.isolate, this.hostContext, this.storageRoots);
 
   /// drift 后台连接的端口。
   final DriftIsolate isolate;
@@ -4224,7 +4235,21 @@ final class FushiDatabaseLink {
   /// 原库的开库上下文（对端开库时原样带上）。
   final DatabaseHostContext hostContext;
 
-  /// 在当前 isolate 接上同一个库（见 [FushiDatabase.shared]）。
-  Future<FushiDatabase> connect() async =>
-      FushiDatabase.shared(await isolate.connect(), hostContext: hostContext);
+  /// 原 isolate 登记的受管根表（没登记时 null）。
+  final StorageRootTable? storageRoots;
+
+  /// 在当前 isolate 接上同一个库（见 [FushiDatabase.shared]）。带着受管根表时先登记进本
+  /// isolate 的 `rootRegistry`，开库后绑定库里定义的根（来源根、下载根偏好）——与开库
+  /// 进程同一套装配，本 isolate 里读写路径列不会因没登记而抛 [StateError]。绑定随这条
+  /// 连接关闭解除。
+  Future<FushiDatabase> connect() async {
+    final StorageRootTable? roots = storageRoots;
+    if (roots != null) rootRegistry.registerRoots(roots);
+    final FushiDatabase db = FushiDatabase.shared(
+      await isolate.connect(),
+      hostContext: hostContext,
+    );
+    if (roots != null) db._rootsBinding = await bindDatabaseDefinedRoots(db);
+    return db;
+  }
 }

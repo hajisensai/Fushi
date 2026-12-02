@@ -18,7 +18,7 @@ library;
 
 import 'dart:async';
 
-import 'package:drift/drift.dart' show ResultSetImplementation;
+import 'package:drift/drift.dart' show ResultSetImplementation, TypeConverter;
 import 'package:meta/meta.dart' show visibleForTesting;
 
 import '../database/database.dart';
@@ -256,6 +256,32 @@ String resolvePathValue(PathValueShape shape, String value) {
     PathValueReadDiagnostics._record(shape, e);
     return value;
   }
+}
+
+/// 编码 / JSON 路径列（清单里不是整值路径、也没有行条件的列）的 drift 转换器：Dart 侧是
+/// 本机形态（绝对路径、`file://` URI），库里是逻辑路径文本；写入经 [storePathValue]、读出经
+/// [resolvePathValue]，与整值列的 `StoredPath` 类型一样在仓库边界换算、不能绕开（设计 §3.1）。
+/// 空串原样（各列自己的「没有」）。
+///
+/// 结构守卫（`stored_path_inventory_guard_test.dart`）断言这些列的转换器形态就是清单里的
+/// 形态。
+///
+/// 注意：drift 在这类列上的 `equals` / `isIn` / `like` 比较的是**库内文本**；要按本机值
+/// 比较用 `equalsValue`（经 [toSql] 换算）。
+final class PathValueConverter extends TypeConverter<String, String> {
+  /// 见 [shape]。
+  const PathValueConverter(this.shape);
+
+  /// 值里路径的位置。
+  final PathValueShape shape;
+
+  @override
+  String fromSql(String fromDb) =>
+      fromDb.isEmpty ? fromDb : resolvePathValue(shape, fromDb);
+
+  @override
+  String toSql(String value) =>
+      value.isEmpty ? value : storePathValue(shape, value);
 }
 
 /// 偏好原始值（带 `PrefCodec` 标签）的 [storePathValue]。

@@ -78,18 +78,16 @@ class $MediaOpenHistoryTable extends MediaOpenHistory
     requiredDuringInsert: false,
     defaultValue: const Constant(0),
   );
-  static const VerificationMeta _snapshotJsonMeta = const VerificationMeta(
-    'snapshotJson',
-  );
   @override
-  late final GeneratedColumn<String> snapshotJson = GeneratedColumn<String>(
-    'snapshot_json',
-    aliasedName,
-    false,
-    type: DriftSqlType.string,
-    requiredDuringInsert: false,
-    defaultValue: const Constant('{}'),
-  );
+  late final GeneratedColumnWithTypeConverter<String, String> snapshotJson =
+      GeneratedColumn<String>(
+        'snapshot_json',
+        aliasedName,
+        false,
+        type: DriftSqlType.string,
+        requiredDuringInsert: false,
+        defaultValue: const Constant('{}'),
+      ).withConverter<String>($MediaOpenHistoryTable.$convertersnapshotJson);
   @override
   List<GeneratedColumn> get $columns => [
     mediaType,
@@ -157,15 +155,6 @@ class $MediaOpenHistoryTable extends MediaOpenHistory
         duration.isAcceptableOrUnknown(data['duration']!, _durationMeta),
       );
     }
-    if (data.containsKey('snapshot_json')) {
-      context.handle(
-        _snapshotJsonMeta,
-        snapshotJson.isAcceptableOrUnknown(
-          data['snapshot_json']!,
-          _snapshotJsonMeta,
-        ),
-      );
-    }
     return context;
   }
 
@@ -199,10 +188,12 @@ class $MediaOpenHistoryTable extends MediaOpenHistory
         DriftSqlType.int,
         data['${effectivePrefix}duration'],
       )!,
-      snapshotJson: attachedDatabase.typeMapping.read(
-        DriftSqlType.string,
-        data['${effectivePrefix}snapshot_json'],
-      )!,
+      snapshotJson: $MediaOpenHistoryTable.$convertersnapshotJson.fromSql(
+        attachedDatabase.typeMapping.read(
+          DriftSqlType.string,
+          data['${effectivePrefix}snapshot_json'],
+        )!,
+      ),
     );
   }
 
@@ -210,6 +201,9 @@ class $MediaOpenHistoryTable extends MediaOpenHistory
   $MediaOpenHistoryTable createAlias(String alias) {
     return $MediaOpenHistoryTable(attachedDatabase, alias);
   }
+
+  static TypeConverter<String, String> $convertersnapshotJson =
+      const PathValueConverter(kMediaSnapshotJsonShape);
 }
 
 class MediaOpenHistoryRow extends DataClass
@@ -250,7 +244,11 @@ class MediaOpenHistoryRow extends DataClass
     map['opened_at'] = Variable<int>(openedAt);
     map['position'] = Variable<int>(position);
     map['duration'] = Variable<int>(duration);
-    map['snapshot_json'] = Variable<String>(snapshotJson);
+    {
+      map['snapshot_json'] = Variable<String>(
+        $MediaOpenHistoryTable.$convertersnapshotJson.toSql(snapshotJson),
+      );
+    }
     return map;
   }
 
@@ -462,7 +460,9 @@ class MediaOpenHistoryCompanion extends UpdateCompanion<MediaOpenHistoryRow> {
       map['duration'] = Variable<int>(duration.value);
     }
     if (snapshotJson.present) {
-      map['snapshot_json'] = Variable<String>(snapshotJson.value);
+      map['snapshot_json'] = Variable<String>(
+        $MediaOpenHistoryTable.$convertersnapshotJson.toSql(snapshotJson.value),
+      );
     }
     if (rowid.present) {
       map['rowid'] = Variable<int>(rowid.value);
@@ -1641,17 +1641,15 @@ class $AudiobooksTable extends Audiobooks
         type: DriftSqlType.string,
         requiredDuringInsert: false,
       ).withConverter<StoredPath?>($AudiobooksTable.$converteraudioRootn);
-  static const VerificationMeta _audioPathsJsonMeta = const VerificationMeta(
-    'audioPathsJson',
-  );
   @override
-  late final GeneratedColumn<String> audioPathsJson = GeneratedColumn<String>(
-    'audio_paths_json',
-    aliasedName,
-    true,
-    type: DriftSqlType.string,
-    requiredDuringInsert: false,
-  );
+  late final GeneratedColumnWithTypeConverter<String?, String> audioPathsJson =
+      GeneratedColumn<String>(
+        'audio_paths_json',
+        aliasedName,
+        true,
+        type: DriftSqlType.string,
+        requiredDuringInsert: false,
+      ).withConverter<String?>($AudiobooksTable.$converteraudioPathsJsonn);
   static const VerificationMeta _alignmentFormatMeta = const VerificationMeta(
     'alignmentFormat',
   );
@@ -1781,15 +1779,6 @@ class $AudiobooksTable extends Audiobooks
     } else if (isInserting) {
       context.missing(_bookKeyMeta);
     }
-    if (data.containsKey('audio_paths_json')) {
-      context.handle(
-        _audioPathsJsonMeta,
-        audioPathsJson.isAcceptableOrUnknown(
-          data['audio_paths_json']!,
-          _audioPathsJsonMeta,
-        ),
-      );
-    }
     if (data.containsKey('alignment_format')) {
       context.handle(
         _alignmentFormatMeta,
@@ -1878,9 +1867,11 @@ class $AudiobooksTable extends Audiobooks
           data['${effectivePrefix}audio_root'],
         ),
       ),
-      audioPathsJson: attachedDatabase.typeMapping.read(
-        DriftSqlType.string,
-        data['${effectivePrefix}audio_paths_json'],
+      audioPathsJson: $AudiobooksTable.$converteraudioPathsJsonn.fromSql(
+        attachedDatabase.typeMapping.read(
+          DriftSqlType.string,
+          data['${effectivePrefix}audio_paths_json'],
+        ),
       ),
       alignmentFormat: attachedDatabase.typeMapping.read(
         DriftSqlType.string,
@@ -1928,6 +1919,10 @@ class $AudiobooksTable extends Audiobooks
       const StoredPathConverter();
   static TypeConverter<StoredPath?, String?> $converteraudioRootn =
       NullAwareTypeConverter.wrap($converteraudioRoot);
+  static TypeConverter<String, String> $converteraudioPathsJson =
+      const PathValueConverter(kPathListJsonShape);
+  static TypeConverter<String?, String?> $converteraudioPathsJsonn =
+      NullAwareTypeConverter.wrap($converteraudioPathsJson);
   static TypeConverter<StoredPath?, String> $converteralignmentPath =
       const OptionalStoredPathConverter();
 }
@@ -1973,7 +1968,9 @@ class AudiobookRow extends DataClass implements Insertable<AudiobookRow> {
       );
     }
     if (!nullToAbsent || audioPathsJson != null) {
-      map['audio_paths_json'] = Variable<String>(audioPathsJson);
+      map['audio_paths_json'] = Variable<String>(
+        $AudiobooksTable.$converteraudioPathsJsonn.toSql(audioPathsJson),
+      );
     }
     map['alignment_format'] = Variable<String>(alignmentFormat);
     if (!nullToAbsent || alignmentPath != null) {
@@ -2314,7 +2311,9 @@ class AudiobooksCompanion extends UpdateCompanion<AudiobookRow> {
       );
     }
     if (audioPathsJson.present) {
-      map['audio_paths_json'] = Variable<String>(audioPathsJson.value);
+      map['audio_paths_json'] = Variable<String>(
+        $AudiobooksTable.$converteraudioPathsJsonn.toSql(audioPathsJson.value),
+      );
     }
     if (alignmentFormat.present) {
       map['alignment_format'] = Variable<String>(alignmentFormat.value);
@@ -3049,17 +3048,15 @@ class $SrtBooksTable extends SrtBooks
         type: DriftSqlType.string,
         requiredDuringInsert: false,
       ).withConverter<StoredPath?>($SrtBooksTable.$converteraudioRootn);
-  static const VerificationMeta _audioPathsJsonMeta = const VerificationMeta(
-    'audioPathsJson',
-  );
   @override
-  late final GeneratedColumn<String> audioPathsJson = GeneratedColumn<String>(
-    'audio_paths_json',
-    aliasedName,
-    true,
-    type: DriftSqlType.string,
-    requiredDuringInsert: false,
-  );
+  late final GeneratedColumnWithTypeConverter<String?, String> audioPathsJson =
+      GeneratedColumn<String>(
+        'audio_paths_json',
+        aliasedName,
+        true,
+        type: DriftSqlType.string,
+        requiredDuringInsert: false,
+      ).withConverter<String?>($SrtBooksTable.$converteraudioPathsJsonn);
   @override
   late final GeneratedColumnWithTypeConverter<StoredPath?, String> srtPath =
       GeneratedColumn<String>(
@@ -3135,28 +3132,27 @@ class $SrtBooksTable extends SrtBooks
     requiredDuringInsert: false,
     defaultValue: const Constant(''),
   );
-  static const VerificationMeta _audioMissingDismissedPathsJsonMeta =
-      const VerificationMeta('audioMissingDismissedPathsJson');
   @override
-  late final GeneratedColumn<String> audioMissingDismissedPathsJson =
+  late final GeneratedColumnWithTypeConverter<String?, String>
+  audioMissingDismissedPathsJson =
       GeneratedColumn<String>(
         'audio_missing_dismissed_paths_json',
         aliasedName,
         true,
         type: DriftSqlType.string,
         requiredDuringInsert: false,
+      ).withConverter<String?>(
+        $SrtBooksTable.$converteraudioMissingDismissedPathsJsonn,
       );
-  static const VerificationMeta _detachedAudioPathsJsonMeta =
-      const VerificationMeta('detachedAudioPathsJson');
   @override
-  late final GeneratedColumn<String> detachedAudioPathsJson =
-      GeneratedColumn<String>(
-        'detached_audio_paths_json',
-        aliasedName,
-        true,
-        type: DriftSqlType.string,
-        requiredDuringInsert: false,
-      );
+  late final GeneratedColumnWithTypeConverter<String?, String>
+  detachedAudioPathsJson = GeneratedColumn<String>(
+    'detached_audio_paths_json',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  ).withConverter<String?>($SrtBooksTable.$converterdetachedAudioPathsJsonn);
   @override
   List<GeneratedColumn> get $columns => [
     id,
@@ -3212,15 +3208,6 @@ class $SrtBooksTable extends SrtBooks
         author.isAcceptableOrUnknown(data['author']!, _authorMeta),
       );
     }
-    if (data.containsKey('audio_paths_json')) {
-      context.handle(
-        _audioPathsJsonMeta,
-        audioPathsJson.isAcceptableOrUnknown(
-          data['audio_paths_json']!,
-          _audioPathsJsonMeta,
-        ),
-      );
-    }
     if (data.containsKey('imported_at')) {
       context.handle(
         _importedAtMeta,
@@ -3259,24 +3246,6 @@ class $SrtBooksTable extends SrtBooks
         ),
       );
     }
-    if (data.containsKey('audio_missing_dismissed_paths_json')) {
-      context.handle(
-        _audioMissingDismissedPathsJsonMeta,
-        audioMissingDismissedPathsJson.isAcceptableOrUnknown(
-          data['audio_missing_dismissed_paths_json']!,
-          _audioMissingDismissedPathsJsonMeta,
-        ),
-      );
-    }
-    if (data.containsKey('detached_audio_paths_json')) {
-      context.handle(
-        _detachedAudioPathsJsonMeta,
-        detachedAudioPathsJson.isAcceptableOrUnknown(
-          data['detached_audio_paths_json']!,
-          _detachedAudioPathsJsonMeta,
-        ),
-      );
-    }
     return context;
   }
 
@@ -3308,9 +3277,11 @@ class $SrtBooksTable extends SrtBooks
           data['${effectivePrefix}audio_root'],
         ),
       ),
-      audioPathsJson: attachedDatabase.typeMapping.read(
-        DriftSqlType.string,
-        data['${effectivePrefix}audio_paths_json'],
+      audioPathsJson: $SrtBooksTable.$converteraudioPathsJsonn.fromSql(
+        attachedDatabase.typeMapping.read(
+          DriftSqlType.string,
+          data['${effectivePrefix}audio_paths_json'],
+        ),
       ),
       srtPath: $SrtBooksTable.$convertersrtPath.fromSql(
         attachedDatabase.typeMapping.read(
@@ -3344,14 +3315,21 @@ class $SrtBooksTable extends SrtBooks
         DriftSqlType.string,
         data['${effectivePrefix}audiobook_id'],
       )!,
-      audioMissingDismissedPathsJson: attachedDatabase.typeMapping.read(
-        DriftSqlType.string,
-        data['${effectivePrefix}audio_missing_dismissed_paths_json'],
-      ),
-      detachedAudioPathsJson: attachedDatabase.typeMapping.read(
-        DriftSqlType.string,
-        data['${effectivePrefix}detached_audio_paths_json'],
-      ),
+      audioMissingDismissedPathsJson: $SrtBooksTable
+          .$converteraudioMissingDismissedPathsJsonn
+          .fromSql(
+            attachedDatabase.typeMapping.read(
+              DriftSqlType.string,
+              data['${effectivePrefix}audio_missing_dismissed_paths_json'],
+            ),
+          ),
+      detachedAudioPathsJson: $SrtBooksTable.$converterdetachedAudioPathsJsonn
+          .fromSql(
+            attachedDatabase.typeMapping.read(
+              DriftSqlType.string,
+              data['${effectivePrefix}detached_audio_paths_json'],
+            ),
+          ),
     );
   }
 
@@ -3364,12 +3342,28 @@ class $SrtBooksTable extends SrtBooks
       const StoredPathConverter();
   static TypeConverter<StoredPath?, String?> $converteraudioRootn =
       NullAwareTypeConverter.wrap($converteraudioRoot);
+  static TypeConverter<String, String> $converteraudioPathsJson =
+      const PathValueConverter(kPathListJsonShape);
+  static TypeConverter<String?, String?> $converteraudioPathsJsonn =
+      NullAwareTypeConverter.wrap($converteraudioPathsJson);
   static TypeConverter<StoredPath?, String> $convertersrtPath =
       const OptionalStoredPathConverter();
   static TypeConverter<StoredPath, String> $convertercoverPath =
       const StoredPathConverter();
   static TypeConverter<StoredPath?, String?> $convertercoverPathn =
       NullAwareTypeConverter.wrap($convertercoverPath);
+  static TypeConverter<String, String>
+  $converteraudioMissingDismissedPathsJson = const PathValueConverter(
+    kPathListJsonShape,
+  );
+  static TypeConverter<String?, String?>
+  $converteraudioMissingDismissedPathsJsonn = NullAwareTypeConverter.wrap(
+    $converteraudioMissingDismissedPathsJson,
+  );
+  static TypeConverter<String, String> $converterdetachedAudioPathsJson =
+      const PathValueConverter(kPathListJsonShape);
+  static TypeConverter<String?, String?> $converterdetachedAudioPathsJsonn =
+      NullAwareTypeConverter.wrap($converterdetachedAudioPathsJson);
 }
 
 class SrtBookRow extends DataClass implements Insertable<SrtBookRow> {
@@ -3439,7 +3433,9 @@ class SrtBookRow extends DataClass implements Insertable<SrtBookRow> {
       );
     }
     if (!nullToAbsent || audioPathsJson != null) {
-      map['audio_paths_json'] = Variable<String>(audioPathsJson);
+      map['audio_paths_json'] = Variable<String>(
+        $SrtBooksTable.$converteraudioPathsJsonn.toSql(audioPathsJson),
+      );
     }
     if (!nullToAbsent || srtPath != null) {
       map['srt_path'] = Variable<String>(
@@ -3462,12 +3458,16 @@ class SrtBookRow extends DataClass implements Insertable<SrtBookRow> {
     map['audiobook_id'] = Variable<String>(audiobookId);
     if (!nullToAbsent || audioMissingDismissedPathsJson != null) {
       map['audio_missing_dismissed_paths_json'] = Variable<String>(
-        audioMissingDismissedPathsJson,
+        $SrtBooksTable.$converteraudioMissingDismissedPathsJsonn.toSql(
+          audioMissingDismissedPathsJson,
+        ),
       );
     }
     if (!nullToAbsent || detachedAudioPathsJson != null) {
       map['detached_audio_paths_json'] = Variable<String>(
-        detachedAudioPathsJson,
+        $SrtBooksTable.$converterdetachedAudioPathsJsonn.toSql(
+          detachedAudioPathsJson,
+        ),
       );
     }
     return map;
@@ -3851,7 +3851,9 @@ class SrtBooksCompanion extends UpdateCompanion<SrtBookRow> {
       );
     }
     if (audioPathsJson.present) {
-      map['audio_paths_json'] = Variable<String>(audioPathsJson.value);
+      map['audio_paths_json'] = Variable<String>(
+        $SrtBooksTable.$converteraudioPathsJsonn.toSql(audioPathsJson.value),
+      );
     }
     if (srtPath.present) {
       map['srt_path'] = Variable<String>(
@@ -3880,12 +3882,16 @@ class SrtBooksCompanion extends UpdateCompanion<SrtBookRow> {
     }
     if (audioMissingDismissedPathsJson.present) {
       map['audio_missing_dismissed_paths_json'] = Variable<String>(
-        audioMissingDismissedPathsJson.value,
+        $SrtBooksTable.$converteraudioMissingDismissedPathsJsonn.toSql(
+          audioMissingDismissedPathsJson.value,
+        ),
       );
     }
     if (detachedAudioPathsJson.present) {
       map['detached_audio_paths_json'] = Variable<String>(
-        detachedAudioPathsJson.value,
+        $SrtBooksTable.$converterdetachedAudioPathsJsonn.toSql(
+          detachedAudioPathsJson.value,
+        ),
       );
     }
     return map;
@@ -12391,28 +12397,24 @@ class $VideoBooksTable extends VideoBooks
     type: DriftSqlType.string,
     requiredDuringInsert: false,
   );
-  static const VerificationMeta _subtitleSourceMeta = const VerificationMeta(
-    'subtitleSource',
-  );
   @override
-  late final GeneratedColumn<String> subtitleSource = GeneratedColumn<String>(
-    'subtitle_source',
-    aliasedName,
-    true,
-    type: DriftSqlType.string,
-    requiredDuringInsert: false,
-  );
-  static const VerificationMeta _secondarySubtitleSourceMeta =
-      const VerificationMeta('secondarySubtitleSource');
-  @override
-  late final GeneratedColumn<String> secondarySubtitleSource =
+  late final GeneratedColumnWithTypeConverter<String?, String> subtitleSource =
       GeneratedColumn<String>(
-        'secondary_subtitle_source',
+        'subtitle_source',
         aliasedName,
         true,
         type: DriftSqlType.string,
         requiredDuringInsert: false,
-      );
+      ).withConverter<String?>($VideoBooksTable.$convertersubtitleSourcen);
+  @override
+  late final GeneratedColumnWithTypeConverter<String?, String>
+  secondarySubtitleSource = GeneratedColumn<String>(
+    'secondary_subtitle_source',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  ).withConverter<String?>($VideoBooksTable.$convertersecondarySubtitleSourcen);
   static const VerificationMeta _subtitleFormatMeta = const VerificationMeta(
     'subtitleFormat',
   );
@@ -12488,17 +12490,15 @@ class $VideoBooksTable extends VideoBooks
     type: DriftSqlType.int,
     requiredDuringInsert: false,
   );
-  static const VerificationMeta _playlistJsonMeta = const VerificationMeta(
-    'playlistJson',
-  );
   @override
-  late final GeneratedColumn<String> playlistJson = GeneratedColumn<String>(
-    'playlist_json',
-    aliasedName,
-    true,
-    type: DriftSqlType.string,
-    requiredDuringInsert: false,
-  );
+  late final GeneratedColumnWithTypeConverter<String?, String> playlistJson =
+      GeneratedColumn<String>(
+        'playlist_json',
+        aliasedName,
+        true,
+        type: DriftSqlType.string,
+        requiredDuringInsert: false,
+      ).withConverter<String?>($VideoBooksTable.$converterplaylistJsonn);
   static const VerificationMeta _currentEpisodeMeta = const VerificationMeta(
     'currentEpisode',
   );
@@ -12649,24 +12649,6 @@ class $VideoBooksTable extends VideoBooks
         language.isAcceptableOrUnknown(data['language']!, _languageMeta),
       );
     }
-    if (data.containsKey('subtitle_source')) {
-      context.handle(
-        _subtitleSourceMeta,
-        subtitleSource.isAcceptableOrUnknown(
-          data['subtitle_source']!,
-          _subtitleSourceMeta,
-        ),
-      );
-    }
-    if (data.containsKey('secondary_subtitle_source')) {
-      context.handle(
-        _secondarySubtitleSourceMeta,
-        secondarySubtitleSource.isAcceptableOrUnknown(
-          data['secondary_subtitle_source']!,
-          _secondarySubtitleSourceMeta,
-        ),
-      );
-    }
     if (data.containsKey('subtitle_format')) {
       context.handle(
         _subtitleFormatMeta,
@@ -12715,15 +12697,6 @@ class $VideoBooksTable extends VideoBooks
         localAddedAt.isAcceptableOrUnknown(
           data['local_added_at']!,
           _localAddedAtMeta,
-        ),
-      );
-    }
-    if (data.containsKey('playlist_json')) {
-      context.handle(
-        _playlistJsonMeta,
-        playlistJson.isAcceptableOrUnknown(
-          data['playlist_json']!,
-          _playlistJsonMeta,
         ),
       );
     }
@@ -12815,14 +12788,20 @@ class $VideoBooksTable extends VideoBooks
         DriftSqlType.string,
         data['${effectivePrefix}language'],
       ),
-      subtitleSource: attachedDatabase.typeMapping.read(
-        DriftSqlType.string,
-        data['${effectivePrefix}subtitle_source'],
+      subtitleSource: $VideoBooksTable.$convertersubtitleSourcen.fromSql(
+        attachedDatabase.typeMapping.read(
+          DriftSqlType.string,
+          data['${effectivePrefix}subtitle_source'],
+        ),
       ),
-      secondarySubtitleSource: attachedDatabase.typeMapping.read(
-        DriftSqlType.string,
-        data['${effectivePrefix}secondary_subtitle_source'],
-      ),
+      secondarySubtitleSource: $VideoBooksTable
+          .$convertersecondarySubtitleSourcen
+          .fromSql(
+            attachedDatabase.typeMapping.read(
+              DriftSqlType.string,
+              data['${effectivePrefix}secondary_subtitle_source'],
+            ),
+          ),
       subtitleFormat: attachedDatabase.typeMapping.read(
         DriftSqlType.string,
         data['${effectivePrefix}subtitle_format'],
@@ -12853,9 +12832,11 @@ class $VideoBooksTable extends VideoBooks
         DriftSqlType.int,
         data['${effectivePrefix}local_added_at'],
       ),
-      playlistJson: attachedDatabase.typeMapping.read(
-        DriftSqlType.string,
-        data['${effectivePrefix}playlist_json'],
+      playlistJson: $VideoBooksTable.$converterplaylistJsonn.fromSql(
+        attachedDatabase.typeMapping.read(
+          DriftSqlType.string,
+          data['${effectivePrefix}playlist_json'],
+        ),
       ),
       currentEpisode: attachedDatabase.typeMapping.read(
         DriftSqlType.int,
@@ -12895,10 +12876,22 @@ class $VideoBooksTable extends VideoBooks
 
   static TypeConverter<StoredPath?, String> $convertervideoPath =
       const OptionalStoredPathConverter();
+  static TypeConverter<String, String> $convertersubtitleSource =
+      const PathValueConverter(kSubtitleSourceShape);
+  static TypeConverter<String?, String?> $convertersubtitleSourcen =
+      NullAwareTypeConverter.wrap($convertersubtitleSource);
+  static TypeConverter<String, String> $convertersecondarySubtitleSource =
+      const PathValueConverter(kSubtitleSourceShape);
+  static TypeConverter<String?, String?> $convertersecondarySubtitleSourcen =
+      NullAwareTypeConverter.wrap($convertersecondarySubtitleSource);
   static TypeConverter<StoredPath, String> $convertercoverPath =
       const StoredPathConverter();
   static TypeConverter<StoredPath?, String?> $convertercoverPathn =
       NullAwareTypeConverter.wrap($convertercoverPath);
+  static TypeConverter<String, String> $converterplaylistJson =
+      const PathValueConverter(kPlaylistJsonShape);
+  static TypeConverter<String?, String?> $converterplaylistJsonn =
+      NullAwareTypeConverter.wrap($converterplaylistJson);
 }
 
 class VideoBookRow extends DataClass implements Insertable<VideoBookRow> {
@@ -13030,11 +13023,15 @@ class VideoBookRow extends DataClass implements Insertable<VideoBookRow> {
       map['language'] = Variable<String>(language);
     }
     if (!nullToAbsent || subtitleSource != null) {
-      map['subtitle_source'] = Variable<String>(subtitleSource);
+      map['subtitle_source'] = Variable<String>(
+        $VideoBooksTable.$convertersubtitleSourcen.toSql(subtitleSource),
+      );
     }
     if (!nullToAbsent || secondarySubtitleSource != null) {
       map['secondary_subtitle_source'] = Variable<String>(
-        secondarySubtitleSource,
+        $VideoBooksTable.$convertersecondarySubtitleSourcen.toSql(
+          secondarySubtitleSource,
+        ),
       );
     }
     if (!nullToAbsent || subtitleFormat != null) {
@@ -13059,7 +13056,9 @@ class VideoBookRow extends DataClass implements Insertable<VideoBookRow> {
       map['local_added_at'] = Variable<int>(localAddedAt);
     }
     if (!nullToAbsent || playlistJson != null) {
-      map['playlist_json'] = Variable<String>(playlistJson);
+      map['playlist_json'] = Variable<String>(
+        $VideoBooksTable.$converterplaylistJsonn.toSql(playlistJson),
+      );
     }
     map['current_episode'] = Variable<int>(currentEpisode);
     if (!nullToAbsent || audioTrackId != null) {
@@ -13614,11 +13613,15 @@ class VideoBooksCompanion extends UpdateCompanion<VideoBookRow> {
       map['language'] = Variable<String>(language.value);
     }
     if (subtitleSource.present) {
-      map['subtitle_source'] = Variable<String>(subtitleSource.value);
+      map['subtitle_source'] = Variable<String>(
+        $VideoBooksTable.$convertersubtitleSourcen.toSql(subtitleSource.value),
+      );
     }
     if (secondarySubtitleSource.present) {
       map['secondary_subtitle_source'] = Variable<String>(
-        secondarySubtitleSource.value,
+        $VideoBooksTable.$convertersecondarySubtitleSourcen.toSql(
+          secondarySubtitleSource.value,
+        ),
       );
     }
     if (subtitleFormat.present) {
@@ -13647,7 +13650,9 @@ class VideoBooksCompanion extends UpdateCompanion<VideoBookRow> {
       map['local_added_at'] = Variable<int>(localAddedAt.value);
     }
     if (playlistJson.present) {
-      map['playlist_json'] = Variable<String>(playlistJson.value);
+      map['playlist_json'] = Variable<String>(
+        $VideoBooksTable.$converterplaylistJsonn.toSql(playlistJson.value),
+      );
     }
     if (currentEpisode.present) {
       map['current_episode'] = Variable<int>(currentEpisode.value);
@@ -95894,17 +95899,17 @@ class $VideoPlaybackSettingsTable extends VideoPlaybackSettings
     requiredDuringInsert: false,
     defaultValue: const Constant(0),
   );
-  static const VerificationMeta _secondarySubtitleMeta = const VerificationMeta(
-    'secondarySubtitle',
-  );
   @override
-  late final GeneratedColumn<String> secondarySubtitle =
+  late final GeneratedColumnWithTypeConverter<String?, String>
+  secondarySubtitle =
       GeneratedColumn<String>(
         'secondary_subtitle',
         aliasedName,
         true,
         type: DriftSqlType.string,
         requiredDuringInsert: false,
+      ).withConverter<String?>(
+        $VideoPlaybackSettingsTable.$convertersecondarySubtitlen,
       );
   static const VerificationMeta _secondarySubtitleAtMeta =
       const VerificationMeta('secondarySubtitleAt');
@@ -96058,15 +96063,6 @@ class $VideoPlaybackSettingsTable extends VideoPlaybackSettings
         ),
       );
     }
-    if (data.containsKey('secondary_subtitle')) {
-      context.handle(
-        _secondarySubtitleMeta,
-        secondarySubtitle.isAcceptableOrUnknown(
-          data['secondary_subtitle']!,
-          _secondarySubtitleMeta,
-        ),
-      );
-    }
     if (data.containsKey('secondary_subtitle_at')) {
       context.handle(
         _secondarySubtitleAtMeta,
@@ -96164,10 +96160,14 @@ class $VideoPlaybackSettingsTable extends VideoPlaybackSettings
         DriftSqlType.int,
         data['${effectivePrefix}audio_track_at'],
       )!,
-      secondarySubtitle: attachedDatabase.typeMapping.read(
-        DriftSqlType.string,
-        data['${effectivePrefix}secondary_subtitle'],
-      ),
+      secondarySubtitle: $VideoPlaybackSettingsTable
+          .$convertersecondarySubtitlen
+          .fromSql(
+            attachedDatabase.typeMapping.read(
+              DriftSqlType.string,
+              data['${effectivePrefix}secondary_subtitle'],
+            ),
+          ),
       secondarySubtitleAt: attachedDatabase.typeMapping.read(
         DriftSqlType.int,
         data['${effectivePrefix}secondary_subtitle_at'],
@@ -96207,6 +96207,11 @@ class $VideoPlaybackSettingsTable extends VideoPlaybackSettings
   $VideoPlaybackSettingsTable createAlias(String alias) {
     return $VideoPlaybackSettingsTable(attachedDatabase, alias);
   }
+
+  static TypeConverter<String, String> $convertersecondarySubtitle =
+      const PathValueConverter(kSubtitleSourceShape);
+  static TypeConverter<String?, String?> $convertersecondarySubtitlen =
+      NullAwareTypeConverter.wrap($convertersecondarySubtitle);
 }
 
 class VideoPlaybackSettingsRow extends DataClass
@@ -96282,7 +96287,11 @@ class VideoPlaybackSettingsRow extends DataClass
     }
     map['audio_track_at'] = Variable<int>(audioTrackAt);
     if (!nullToAbsent || secondarySubtitle != null) {
-      map['secondary_subtitle'] = Variable<String>(secondarySubtitle);
+      map['secondary_subtitle'] = Variable<String>(
+        $VideoPlaybackSettingsTable.$convertersecondarySubtitlen.toSql(
+          secondarySubtitle,
+        ),
+      );
     }
     map['secondary_subtitle_at'] = Variable<int>(secondarySubtitleAt);
     if (!nullToAbsent || secondaryDelayMs != null) {
@@ -96663,7 +96672,11 @@ class VideoPlaybackSettingsCompanion
       map['audio_track_at'] = Variable<int>(audioTrackAt.value);
     }
     if (secondarySubtitle.present) {
-      map['secondary_subtitle'] = Variable<String>(secondarySubtitle.value);
+      map['secondary_subtitle'] = Variable<String>(
+        $VideoPlaybackSettingsTable.$convertersecondarySubtitlen.toSql(
+          secondarySubtitle.value,
+        ),
+      );
     }
     if (secondarySubtitleAt.present) {
       map['secondary_subtitle_at'] = Variable<int>(secondarySubtitleAt.value);
@@ -100301,10 +100314,11 @@ class $$MediaOpenHistoryTableFilterComposer
     builder: (column) => ColumnFilters(column),
   );
 
-  ColumnFilters<String> get snapshotJson => $composableBuilder(
-    column: $table.snapshotJson,
-    builder: (column) => ColumnFilters(column),
-  );
+  ColumnWithTypeConverterFilters<String, String, String> get snapshotJson =>
+      $composableBuilder(
+        column: $table.snapshotJson,
+        builder: (column) => ColumnWithTypeConverterFilters(column),
+      );
 }
 
 class $$MediaOpenHistoryTableOrderingComposer
@@ -100381,10 +100395,11 @@ class $$MediaOpenHistoryTableAnnotationComposer
   GeneratedColumn<int> get duration =>
       $composableBuilder(column: $table.duration, builder: (column) => column);
 
-  GeneratedColumn<String> get snapshotJson => $composableBuilder(
-    column: $table.snapshotJson,
-    builder: (column) => column,
-  );
+  GeneratedColumnWithTypeConverter<String, String> get snapshotJson =>
+      $composableBuilder(
+        column: $table.snapshotJson,
+        builder: (column) => column,
+      );
 }
 
 class $$MediaOpenHistoryTableTableManager
@@ -101102,10 +101117,11 @@ class $$AudiobooksTableFilterComposer
     builder: (column) => ColumnWithTypeConverterFilters(column),
   );
 
-  ColumnFilters<String> get audioPathsJson => $composableBuilder(
-    column: $table.audioPathsJson,
-    builder: (column) => ColumnFilters(column),
-  );
+  ColumnWithTypeConverterFilters<String?, String, String> get audioPathsJson =>
+      $composableBuilder(
+        column: $table.audioPathsJson,
+        builder: (column) => ColumnWithTypeConverterFilters(column),
+      );
 
   ColumnFilters<String> get alignmentFormat => $composableBuilder(
     column: $table.alignmentFormat,
@@ -101237,10 +101253,11 @@ class $$AudiobooksTableAnnotationComposer
   GeneratedColumnWithTypeConverter<StoredPath?, String> get audioRoot =>
       $composableBuilder(column: $table.audioRoot, builder: (column) => column);
 
-  GeneratedColumn<String> get audioPathsJson => $composableBuilder(
-    column: $table.audioPathsJson,
-    builder: (column) => column,
-  );
+  GeneratedColumnWithTypeConverter<String?, String> get audioPathsJson =>
+      $composableBuilder(
+        column: $table.audioPathsJson,
+        builder: (column) => column,
+      );
 
   GeneratedColumn<String> get alignmentFormat => $composableBuilder(
     column: $table.alignmentFormat,
@@ -101765,10 +101782,11 @@ class $$SrtBooksTableFilterComposer
     builder: (column) => ColumnWithTypeConverterFilters(column),
   );
 
-  ColumnFilters<String> get audioPathsJson => $composableBuilder(
-    column: $table.audioPathsJson,
-    builder: (column) => ColumnFilters(column),
-  );
+  ColumnWithTypeConverterFilters<String?, String, String> get audioPathsJson =>
+      $composableBuilder(
+        column: $table.audioPathsJson,
+        builder: (column) => ColumnWithTypeConverterFilters(column),
+      );
 
   ColumnWithTypeConverterFilters<StoredPath?, StoredPath, String> get srtPath =>
       $composableBuilder(
@@ -101807,15 +101825,16 @@ class $$SrtBooksTableFilterComposer
     builder: (column) => ColumnFilters(column),
   );
 
-  ColumnFilters<String> get audioMissingDismissedPathsJson =>
-      $composableBuilder(
-        column: $table.audioMissingDismissedPathsJson,
-        builder: (column) => ColumnFilters(column),
-      );
+  ColumnWithTypeConverterFilters<String?, String, String>
+  get audioMissingDismissedPathsJson => $composableBuilder(
+    column: $table.audioMissingDismissedPathsJson,
+    builder: (column) => ColumnWithTypeConverterFilters(column),
+  );
 
-  ColumnFilters<String> get detachedAudioPathsJson => $composableBuilder(
+  ColumnWithTypeConverterFilters<String?, String, String>
+  get detachedAudioPathsJson => $composableBuilder(
     column: $table.detachedAudioPathsJson,
-    builder: (column) => ColumnFilters(column),
+    builder: (column) => ColumnWithTypeConverterFilters(column),
   );
 }
 
@@ -101929,10 +101948,11 @@ class $$SrtBooksTableAnnotationComposer
   GeneratedColumnWithTypeConverter<StoredPath?, String> get audioRoot =>
       $composableBuilder(column: $table.audioRoot, builder: (column) => column);
 
-  GeneratedColumn<String> get audioPathsJson => $composableBuilder(
-    column: $table.audioPathsJson,
-    builder: (column) => column,
-  );
+  GeneratedColumnWithTypeConverter<String?, String> get audioPathsJson =>
+      $composableBuilder(
+        column: $table.audioPathsJson,
+        builder: (column) => column,
+      );
 
   GeneratedColumnWithTypeConverter<StoredPath?, String> get srtPath =>
       $composableBuilder(column: $table.srtPath, builder: (column) => column);
@@ -101961,13 +101981,14 @@ class $$SrtBooksTableAnnotationComposer
     builder: (column) => column,
   );
 
-  GeneratedColumn<String> get audioMissingDismissedPathsJson =>
-      $composableBuilder(
-        column: $table.audioMissingDismissedPathsJson,
-        builder: (column) => column,
-      );
+  GeneratedColumnWithTypeConverter<String?, String>
+  get audioMissingDismissedPathsJson => $composableBuilder(
+    column: $table.audioMissingDismissedPathsJson,
+    builder: (column) => column,
+  );
 
-  GeneratedColumn<String> get detachedAudioPathsJson => $composableBuilder(
+  GeneratedColumnWithTypeConverter<String?, String>
+  get detachedAudioPathsJson => $composableBuilder(
     column: $table.detachedAudioPathsJson,
     builder: (column) => column,
   );
@@ -108981,14 +109002,16 @@ class $$VideoBooksTableFilterComposer
     builder: (column) => ColumnFilters(column),
   );
 
-  ColumnFilters<String> get subtitleSource => $composableBuilder(
-    column: $table.subtitleSource,
-    builder: (column) => ColumnFilters(column),
-  );
+  ColumnWithTypeConverterFilters<String?, String, String> get subtitleSource =>
+      $composableBuilder(
+        column: $table.subtitleSource,
+        builder: (column) => ColumnWithTypeConverterFilters(column),
+      );
 
-  ColumnFilters<String> get secondarySubtitleSource => $composableBuilder(
+  ColumnWithTypeConverterFilters<String?, String, String>
+  get secondarySubtitleSource => $composableBuilder(
     column: $table.secondarySubtitleSource,
-    builder: (column) => ColumnFilters(column),
+    builder: (column) => ColumnWithTypeConverterFilters(column),
   );
 
   ColumnFilters<String> get subtitleFormat => $composableBuilder(
@@ -109027,10 +109050,11 @@ class $$VideoBooksTableFilterComposer
     builder: (column) => ColumnFilters(column),
   );
 
-  ColumnFilters<String> get playlistJson => $composableBuilder(
-    column: $table.playlistJson,
-    builder: (column) => ColumnFilters(column),
-  );
+  ColumnWithTypeConverterFilters<String?, String, String> get playlistJson =>
+      $composableBuilder(
+        column: $table.playlistJson,
+        builder: (column) => ColumnWithTypeConverterFilters(column),
+      );
 
   ColumnFilters<int> get currentEpisode => $composableBuilder(
     column: $table.currentEpisode,
@@ -109434,12 +109458,14 @@ class $$VideoBooksTableAnnotationComposer
   GeneratedColumn<String> get language =>
       $composableBuilder(column: $table.language, builder: (column) => column);
 
-  GeneratedColumn<String> get subtitleSource => $composableBuilder(
-    column: $table.subtitleSource,
-    builder: (column) => column,
-  );
+  GeneratedColumnWithTypeConverter<String?, String> get subtitleSource =>
+      $composableBuilder(
+        column: $table.subtitleSource,
+        builder: (column) => column,
+      );
 
-  GeneratedColumn<String> get secondarySubtitleSource => $composableBuilder(
+  GeneratedColumnWithTypeConverter<String?, String>
+  get secondarySubtitleSource => $composableBuilder(
     column: $table.secondarySubtitleSource,
     builder: (column) => column,
   );
@@ -109477,10 +109503,11 @@ class $$VideoBooksTableAnnotationComposer
     builder: (column) => column,
   );
 
-  GeneratedColumn<String> get playlistJson => $composableBuilder(
-    column: $table.playlistJson,
-    builder: (column) => column,
-  );
+  GeneratedColumnWithTypeConverter<String?, String> get playlistJson =>
+      $composableBuilder(
+        column: $table.playlistJson,
+        builder: (column) => column,
+      );
 
   GeneratedColumn<int> get currentEpisode => $composableBuilder(
     column: $table.currentEpisode,
@@ -161636,9 +161663,10 @@ class $$VideoPlaybackSettingsTableFilterComposer
     builder: (column) => ColumnFilters(column),
   );
 
-  ColumnFilters<String> get secondarySubtitle => $composableBuilder(
+  ColumnWithTypeConverterFilters<String?, String, String>
+  get secondarySubtitle => $composableBuilder(
     column: $table.secondarySubtitle,
-    builder: (column) => ColumnFilters(column),
+    builder: (column) => ColumnWithTypeConverterFilters(column),
   );
 
   ColumnFilters<int> get secondarySubtitleAt => $composableBuilder(
@@ -161790,10 +161818,11 @@ class $$VideoPlaybackSettingsTableAnnotationComposer
     builder: (column) => column,
   );
 
-  GeneratedColumn<String> get secondarySubtitle => $composableBuilder(
-    column: $table.secondarySubtitle,
-    builder: (column) => column,
-  );
+  GeneratedColumnWithTypeConverter<String?, String> get secondarySubtitle =>
+      $composableBuilder(
+        column: $table.secondarySubtitle,
+        builder: (column) => column,
+      );
 
   GeneratedColumn<int> get secondarySubtitleAt => $composableBuilder(
     column: $table.secondarySubtitleAt,

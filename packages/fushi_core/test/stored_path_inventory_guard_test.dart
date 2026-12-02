@@ -100,8 +100,18 @@ void main() {
             reason: '$name：非哨兵列不把空串当「没有」',
           );
         }
+      } else if (spec.rowFilter != null) {
+        expect(converter, isNull, reason: '$name：条件路径列在仓库按行条件换算');
       } else {
-        expect(converter, isNull, reason: '$name：编码 / 条件路径列保持文本');
+        expect(
+          converter,
+          isA<PathValueConverter>().having(
+            (PathValueConverter c) => c.shape,
+            'shape',
+            same(spec.shape),
+          ),
+          reason: '$name：编码 / JSON 路径列用清单同一形态的 PathValueConverter',
+        );
       }
       switch (spec.empty) {
         case EmptyStoredPath.toNull:

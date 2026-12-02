@@ -151,20 +151,16 @@ Future<void> rewriteStoredPathColumn(
       'UPDATE $table SET $col = '
       '(SELECT m.new FROM temp.stored_path_map AS m WHERE m.old = $table.$col) '
       'WHERE $col IN (SELECT old FROM temp.stored_path_map)$andFilter',
-      updates: <TableInfo<Table, Object?>>{_tableOf(db, column)},
       updateKind: UpdateKind.update,
     );
+    // 运行期改写（删来源）要让这张表上的 stream 查询重读；事务里的通知随提交发出。
+    db.notifyUpdates(<TableUpdate>{
+      TableUpdate(column.tableName, kind: UpdateKind.update),
+    });
   } finally {
     await db.customStatement('DROP TABLE IF EXISTS temp.stored_path_map');
   }
 }
-
-TableInfo<Table, Object?> _tableOf(
-  FushiDatabase db,
-  GeneratedColumn<Object> column,
-) => db.allTables.firstWhere(
-  (TableInfo<Table, Object?> t) => t.actualTableName == column.tableName,
-);
 
 /// 改写前删掉撞键的行（[unique]）：按「路径列以外的唯一键列 + 改写后的值」分组，每组按
 /// [UniquePathKey.keepOrder] 留第一行。返回删掉的行数。映射表 `temp.stored_path_map` 须已
@@ -219,8 +215,8 @@ Map<String, PathValueShape> pathPrefShapesOf(PrefKeyRegistry registry) =>
 /// 改写 [target] 里路径类键（[shapes]）的值：偏好值带 `PrefCodec` 标签，只改标签后的正文
 /// （[rewritePrefPathValue]），按形态取 [elementsFor] 的换算。[valueContains] 非 null 时只
 /// 读值里含这段文本的行。[live] 为 true（运行期）时 `preferences` 的改动经
-/// [FushiDatabase.writePrefRowsDirect] 落库（进本连接偏好缓存的提交报告、按键类别抬水位）；
-/// v183 段在开库前跑，没有缓存可报告，直接改行。返回（改了的行数, 解不开的行数）。
+/// [FushiDatabase.putPrefRowUnstamped] 落库（进本连接偏好缓存的提交报告、按键类别抬水位、
+/// 不动 LWW 戳）；v183 段在开库前跑，没有缓存可报告，直接改行。返回（改了的行数, 解不开的行数）。
 Future<({int rewritten, int undecodable})> rewritePathPrefRows(
   FushiDatabase db,
   PathPrefTable target,
@@ -256,34 +252,25 @@ Future<({int rewritten, int undecodable})> rewritePathPrefRows(
       continue;
     }
     if (next == value) continue;
-    switch (target) {
-      case PathPrefTable.preferences when live:
-        await db.writePrefRowsDirect(
-          <String, String?>{key: next},
-          () => db.customStatement(
-            'UPDATE preferences SET value = ? WHERE key = ?',
-            <Object?>[next, key],
-          ),
-        );
-      case PathPrefTable.preferences:
-        await db.customUpdate(
-          'UPDATE preferences SET value = ?1 WHERE key = ?2',
-          variables: <Variable<Object>>[
-            Variable<String>(next),
-            Variable<String>(key),
-          ],
-          updateKind: UpdateKind.update,
-        );
-      case PathPrefTable.profileSettings:
-        await db.customUpdate(
-          'UPDATE profile_settings SET value = ?1 WHERE id = ?2',
-          variables: <Variable<Object>>[
-            Variable<String>(next),
-            Variable<int>(row.read<int>('k')),
-          ],
-          updates: <TableInfo<Table, Object?>>{db.profileSettings},
-          updateKind: UpdateKind.update,
-        );
+    if (live && target == PathPrefTable.preferences) {
+      // 只换了路径的写法、不是用户的写入：不动 LWW 戳；进本连接偏好缓存的提交报告。
+      await db.putPrefRowUnstamped(key, next);
+    } else {
+      await db.customUpdate(
+        'UPDATE ${target.sqlName} SET value = ?1 WHERE ${target.rowKey} = ?2',
+        variables: <Variable<Object>>[
+          Variable<String>(next),
+          target == PathPrefTable.preferences
+              ? Variable<String>(row.read<String>('k'))
+              : Variable<int>(row.read<int>('k')),
+        ],
+        updateKind: UpdateKind.update,
+      );
+      if (live) {
+        db.notifyUpdates(<TableUpdate>{
+          TableUpdate(target.sqlName, kind: UpdateKind.update),
+        });
+      }
     }
     rewritten++;
   }

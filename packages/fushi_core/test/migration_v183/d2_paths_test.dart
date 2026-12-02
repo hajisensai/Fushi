@@ -204,13 +204,10 @@ void main() {
       expect(games['meta']!.workdir, isNull);
       expect(games['local']!.exePath, StoredPath.inSource(4, 'g/game.exe'));
 
-      final VideoBookRow playlist =
-          await (db.select(db.videoBooks)..where(
-                ($VideoBooksTable t) => t.bookUid.equals('video/playlist/p'),
-              ))
-              .getSingle();
-      expect(playlist.videoPath, isNull, reason: '播放列表书没有单一主文件');
-      expect(jsonDecode(playlist.playlistJson!), <Object?>[
+      // 播放列表列的读出换算要根注册表：这里直接读库内文本。
+      final Map<String, Object?> playlist = await videoRow('video/playlist/p');
+      expect(playlist['video_path'], '', reason: '播放列表书没有单一主文件：哨兵空串保留');
+      expect(jsonDecode(playlist['playlist_json']! as String), <Object?>[
         <String, Object?>{'path': 'fushi-src://4/ep1.mkv'},
       ]);
 

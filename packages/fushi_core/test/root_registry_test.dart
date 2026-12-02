@@ -264,7 +264,7 @@ void main() {
             VideoBooksCompanion.insert(
               bookUid: 'v1',
               title: 'A',
-              videoPath: Value<StoredPath?>(episode),
+              videoPath: episode,
               sourceId: Value<int?>(book),
               playlistJson: Value<String?>(
                 '[{"path":"fushi-src://$video/a.mkv"},{"path":"https://h/x"}]',

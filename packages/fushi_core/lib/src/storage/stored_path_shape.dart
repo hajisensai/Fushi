@@ -211,6 +211,25 @@ final class JsonField extends JsonPathNode {
   }
 }
 
+/// 路径字符串的 JSON 数组（`audiobooks.audio_paths_json`、`srt_books` 的三列音频路径清单）。
+const PathValueShape kPathListJsonShape = JsonPathShape(
+  JsonListOf(JsonPathString()),
+);
+
+/// 字幕来源四态编码（`video_books.subtitle_source` 等）：只有「本地文件」那一态是路径。
+const PathValueShape kSubtitleSourceShape = SubtitleSourceShape();
+
+/// `video_books.playlist_json`：对象数组，每项的 `path` 是一条路径。
+const PathValueShape kPlaylistJsonShape = JsonPathShape(
+  JsonListOf(JsonField('path', JsonPathString())),
+);
+
+/// `media_open_history.snapshot_json`：`MediaItem` 快照，`imageUrl` 是 http(s) 地址或本地
+/// 封面的 `file://` URI。
+const PathValueShape kMediaSnapshotJsonShape = JsonPathShape(
+  JsonField('imageUrl', JsonFileUri()),
+);
+
 /// 偏好值（`preferences.value` / `profile_settings.value`）上套用形态：值带
 /// `PrefCodec` 类型标签（`s:` 字符串、`j:` 列表；低层直写的值没有标签），只改标签后面的
 /// 正文，标签原样贴回。别的标签（`z:` / `b:` / `i:` / `d:`）不是路径，原样。

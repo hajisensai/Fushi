@@ -11,6 +11,9 @@ library;
 
 import 'package:drift/drift.dart';
 
+import '../storage/root_registry.dart';
+import '../storage/stored_path_shape.dart';
+
 import 'tables.dart';
 
 // ── schema_migration_segments（§2.2 段账本） ─────────────────────────
@@ -470,7 +473,8 @@ class VideoPlaybackSettings extends Table {
 
   /// 副字幕来源（四态编码：本地字幕文件 / `embedded:<n>` / `off:`；本地文件那一态的
   /// 路径形态由 D2 清单管）。
-  TextColumn get secondarySubtitle => text().nullable()();
+  TextColumn get secondarySubtitle =>
+      text().nullable().map(const PathValueConverter(kSubtitleSourceShape))();
 
   /// [secondarySubtitle] 的 LWW 戳（毫秒）。
   IntColumn get secondarySubtitleAt =>

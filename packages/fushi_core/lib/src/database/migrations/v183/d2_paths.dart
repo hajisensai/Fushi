@@ -32,7 +32,6 @@ library;
 
 import 'package:drift/drift.dart';
 
-import '../../../prefs/pref_key.dart';
 import '../../../storage/stored_path.dart';
 import '../../../storage/stored_path_mapper.dart';
 import '../../../storage/stored_path_shape.dart';

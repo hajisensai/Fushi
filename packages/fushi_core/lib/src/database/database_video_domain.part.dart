@@ -4057,11 +4057,12 @@ mixin _FushiDbVideoDomain
 /// 见 `video_file_specs` 表注释），所以删书时必须由调用方按这份清单去清，否则那些行
 /// 永远没人回收。
 ///
-/// `playlistJson` 是 `[{title, path}]` 数组，其中 `path` 与 `videoPath` 同语义（库里都是
-/// `StoredPath` 文本）。**坏 JSON / 坏路径文本只当作「没有这一项」**：删书事务绝不能因为
-/// 一条脏缓存键而整个回滚。
+/// `playlistJson` 是 `[{title, path}]` 数组，其中 `path` 与 `videoPath` 同语义（行里是读出
+/// 换算后的本机形态，解析不了的仍是逻辑路径文本，这里经 `rootRegistry.toStored` 换回缓存表
+/// 的键形态）。**坏 JSON / 坏路径文本只当作「没有这一项」**：删书事务绝不能因为一条脏缓存
+/// 键而整个回滚。
 List<StoredPath> videoBookFilePaths(VideoBookRow row) {
-  final Set<StoredPath> out = <StoredPath>{row.videoPath};
+  final Set<StoredPath> out = <StoredPath>{?row.videoPath};
   final String? playlist = row.playlistJson;
   if (playlist != null && playlist.isNotEmpty) {
     try {
@@ -4072,7 +4073,7 @@ List<StoredPath> videoBookFilePaths(VideoBookRow row) {
           final Object? path = item['path'];
           if (path is String && path.isNotEmpty) {
             try {
-              out.add(StoredPath.parse(path));
+              out.add(rootRegistry.toStored(path));
             } on FormatException {
               // 坏路径文本：同上。
             }

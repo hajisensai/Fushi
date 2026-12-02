@@ -110,19 +110,8 @@ final class NotStoredPathText {
 }
 
 const PathValueShape _bare = BarePathShape();
-const PathValueShape _subtitle = SubtitleSourceShape();
-const PathValueShape _stringList = JsonPathShape(JsonListOf(JsonPathString()));
-
-/// `video_books.playlist_json`：对象数组，每项的 `path` 是一条路径。
-const PathValueShape kPlaylistJsonShape = JsonPathShape(
-  JsonListOf(JsonField('path', JsonPathString())),
-);
-
-/// `media_open_history.snapshot_json`：`MediaItem` 快照，`imageUrl` 是 http(s) 地址或本地
-/// 封面的 `file://` URI。
-const PathValueShape kMediaSnapshotJsonShape = JsonPathShape(
-  JsonField('imageUrl', JsonFileUri()),
-);
+const PathValueShape _subtitle = kSubtitleSourceShape;
+const PathValueShape _stringList = kPathListJsonShape;
 
 /// 全部路径列（按表定义文件出现顺序）。
 final List<StoredPathColumn> kStoredPathColumns =
