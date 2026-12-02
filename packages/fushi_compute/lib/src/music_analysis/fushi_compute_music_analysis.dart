@@ -5,7 +5,7 @@ import 'dart:ffi';
 import 'package:ffi/ffi.dart';
 import 'package:fushi_ffi_view/fushi_ffi_view.dart';
 import 'package:fushi_ffi_view/native_call.dart'
-    show NativeEventPort, PostCObjectNative;
+    show NativeFn, NativeEventPort, PostCObjectNative;
 
 import '../fushi_compute_library.dart';
 
@@ -155,40 +155,50 @@ typedef _LastErrorDart = int Function(Pointer<Pointer<Uint8>>, Pointer<Size>);
 class FushiComputeMusicAnalysis {
   FushiComputeMusicAnalysis._(FushiCompute lib)
     : _lib = lib,
-      _formatVersion = lib.library.lookupFunction<_VersionC, _VersionDart>(
+      _formatVersion = NativeFn(
         'ffc_mana_format_version',
+        (String s) => lib.library.lookupFunction<_VersionC, _VersionDart>(s),
       ),
-      _pipelineVersion = lib.library.lookupFunction<_VersionC, _VersionDart>(
+      _pipelineVersion = NativeFn(
         'ffc_mana_pipeline_version',
+        (String s) => lib.library.lookupFunction<_VersionC, _VersionDart>(s),
       ),
-      _start = lib.library.lookupFunction<_StartC, _StartDart>(
+      _start = NativeFn(
         'ffc_mana_start',
+        (String s) => lib.library.lookupFunction<_StartC, _StartDart>(s),
       ),
-      _configure = lib.library.lookupFunction<_ConfigureC, _ConfigureDart>(
+      _configure = NativeFn(
         'ffc_mana_configure',
+        (String s) =>
+            lib.library.lookupFunction<_ConfigureC, _ConfigureDart>(s),
       ),
-      _submit = lib.library.lookupFunction<_SubmitC, _SubmitDart>(
+      _submit = NativeFn(
         'ffc_mana_submit',
+        (String s) => lib.library.lookupFunction<_SubmitC, _SubmitDart>(s),
       ),
-      _cancel = lib.library.lookupFunction<_CancelC, _CancelDart>(
+      _cancel = NativeFn(
         'ffc_mana_cancel',
+        (String s) => lib.library.lookupFunction<_CancelC, _CancelDart>(s),
       ),
-      _analyze = lib.library.lookupFunction<_AnalyzeC, _AnalyzeDart>(
+      _analyze = NativeFn(
         'ffc_mana_analyze_file',
+        (String s) => lib.library.lookupFunction<_AnalyzeC, _AnalyzeDart>(s),
       ),
-      _lastError = lib.library.lookupFunction<_LastErrorC, _LastErrorDart>(
+      _lastError = NativeFn(
         'ffc_mana_last_error',
+        (String s) =>
+            lib.library.lookupFunction<_LastErrorC, _LastErrorDart>(s),
       );
 
   final FushiCompute _lib;
-  final _VersionDart _formatVersion;
-  final _VersionDart _pipelineVersion;
-  final _StartDart _start;
-  final _ConfigureDart _configure;
-  final _SubmitDart _submit;
-  final _CancelDart _cancel;
-  final _AnalyzeDart _analyze;
-  final _LastErrorDart _lastError;
+  final NativeFn<_VersionDart> _formatVersion;
+  final NativeFn<_VersionDart> _pipelineVersion;
+  final NativeFn<_StartDart> _start;
+  final NativeFn<_ConfigureDart> _configure;
+  final NativeFn<_SubmitDart> _submit;
+  final NativeFn<_CancelDart> _cancel;
+  final NativeFn<_AnalyzeDart> _analyze;
+  final NativeFn<_LastErrorDart> _lastError;
 
   static FushiComputeMusicAnalysis? _instance;
 
@@ -221,18 +231,15 @@ class FushiComputeMusicAnalysis {
   }
 
   /// 结果文件布局版本（Dart 解析器据此拒读不认识的文件）。
-  int get formatVersion => _formatVersion();
+  int get formatVersion => _formatVersion.fn();
 
   /// 分析算法版本（缓存失效判据）。
-  int get pipelineVersion => _pipelineVersion();
+  int get pipelineVersion => _pipelineVersion.fn();
 
   /// 启动引擎（幂等；事件改发到本 isolate）。成功返回 null，失败返回带 `ffc_last_error` 原因的失败。
   NativeCallException? start() {
     final NativeEventPort port = _port ??= NativeEventPort(_onEvent);
-    return _lib.calls.failure(
-      'ffc_mana_start',
-      _start(port.post, port.nativePort),
-    );
+    return _lib.calls.failure(_start, (f) => f(port.post, port.nativePort));
   }
 
   /// 配置可选模型（null = 不用）。有模型时接上 [ortPath] 那份 onnxruntime（null = 从本进程符号找，Apple）；
@@ -248,8 +255,8 @@ class FushiComputeMusicAnalysis {
     int backend = 0,
   }) => using(
     (Arena arena) => _lib.calls.failure(
-      'ffc_mana_configure',
-      _configure(
+      _configure,
+      (f) => f(
         ortPath == null ? nullptr : ortPath.toNativeUtf8(allocator: arena),
         beatThisModel == null
             ? nullptr
@@ -272,8 +279,8 @@ class FushiComputeMusicAnalysis {
     int flags = 0,
   }) => using(
     (Arena arena) => _lib.calls.failure(
-      'ffc_mana_submit',
-      _submit(
+      _submit,
+      (f) => f(
         token,
         pcmPath.toNativeUtf8(allocator: arena),
         outPath.toNativeUtf8(allocator: arena),
@@ -284,7 +291,7 @@ class FushiComputeMusicAnalysis {
 
   /// 取消（排队的立即发 cancelled；在跑的到下一个检查点停）。不认识的令牌返回
   /// [FfcManaCancelResult.unknownToken]；失败抛 [NativeCallException]。
-  int cancel(int token) => _lib.calls.check('ffc_mana_cancel', _cancel(token));
+  int cancel(int token) => _lib.calls.check(_cancel, (f) => f(token));
 
   /// 同步分析（不进队列、不发事件，用当前模型配置）：后台 isolate / 无头 / 测试用。成功返回 null，失败
   /// 返回带 `ffc_last_error` 原因的失败。
@@ -294,8 +301,8 @@ class FushiComputeMusicAnalysis {
     int flags = 0,
   }) => using(
     (Arena arena) => _lib.calls.failure(
-      'ffc_mana_analyze_file',
-      _analyze(
+      _analyze,
+      (f) => f(
         pcmPath.toNativeUtf8(allocator: arena),
         outPath.toNativeUtf8(allocator: arena),
         flags,
@@ -308,7 +315,7 @@ class FushiComputeMusicAnalysis {
     final Pointer<Pointer<Uint8>> outPtr = malloc<Pointer<Uint8>>();
     final Pointer<Size> outLen = malloc<Size>();
     try {
-      _lib.calls.check('ffc_mana_last_error', _lastError(outPtr, outLen));
+      _lib.calls.check(_lastError, (f) => f(outPtr, outLen));
       final Pointer<Uint8> data = outPtr.value;
       final int n = outLen.value;
       try {

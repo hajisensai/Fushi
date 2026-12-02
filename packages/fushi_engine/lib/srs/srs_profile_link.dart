@@ -43,7 +43,7 @@ import 'dart:io';
 
 import 'package:drift/drift.dart' show QueryRow, Variable;
 import 'package:fushi_core/fushi_core.dart'
-    show FushiDatabase, scratchSessionDirectory;
+    show FushiDatabase, InvariantError, scratchSessionDirectory;
 import 'package:fushi_engine/srs/srs_collection_binding.dart';
 import 'package:fushi_engine/srs/srs_db_store.dart';
 import 'package:fushi_engine/srs/srs_profile_data.dart'
@@ -1288,7 +1288,7 @@ class SrsDbProfileLinker implements SrsProfileLinker {
         case 'same' || 'alreadyJoined' || 'saltsAdded':
           break;
         default:
-          throw StateError('collection_adopt: unexpected outcome $outcome');
+          throw InvariantError('collection_adopt: unexpected outcome $outcome');
       }
       if (outcome == 'joined') {
         // 两个方向都在被并入 / 离开的那个目录里放提示（[_ensureJoinHints]，按刚写下的 `Join` 派生）。目录在上面可能刚

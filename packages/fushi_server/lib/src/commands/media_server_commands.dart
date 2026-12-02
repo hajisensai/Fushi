@@ -20,6 +20,7 @@ import 'dart:io';
 import 'dart:math';
 
 import 'package:args/args.dart';
+import 'package:fushi_core/fushi_core.dart' show parseUntrusted;
 import 'package:fushi_engine/media/video/media_server/plex/plex_api.dart';
 import 'package:fushi_engine/media/video/media_server/plex/plex_tv_auth.dart';
 import 'package:fushi_server/src/commands/cli_module.dart';
@@ -88,7 +89,13 @@ class PlexCredentialStore {
           ),
         );
       }
-      return PlexAccountCredential.fromJson(decoded.cast<String, Object?>());
+      // 凭据文件在磁盘上（可能被手改 / 旧版本写的）：其余字段形状不符同样抛 FormatException。
+      return parseUntrusted(
+        'Plex credentials ${file.path}',
+        decoded,
+        (Object? _) =>
+            PlexAccountCredential.fromJson(decoded.cast<String, Object?>()),
+      );
     }
     final Random rng = Random.secure();
     final String id = List<String>.generate(
@@ -366,7 +373,7 @@ media-server plex ls [--server <name|id> | --url <pms>] [--section <key>] [<rati
     PlexClientInfo info,
     CommandIo io,
   ) async {
-    final int? minutes = int.tryParse(sub['timeout'] as String);
+    final int? minutes = int.tryParse(sub.option('timeout')!);
     if (minutes == null || minutes < 1) {
       return io.fail(
         kExitUsage,
@@ -461,7 +468,7 @@ media-server plex ls [--server <name|id> | --url <pms>] [--section <key>] [<rati
     PlexAccountCredential cred,
     PlexClientInfo info,
   ) async {
-    final String? url = sub['url'] as String?;
+    final String? url = sub.option('url');
     if (url != null) {
       final String token =
           (env ?? Platform.environment)[kPlexTokenEnv] ??
@@ -513,7 +520,7 @@ media-server plex ls [--server <name|id> | --url <pms>] [--section <key>] [<rati
     } finally {
       tv.close();
     }
-    final String? selector = sub['server'] as String?;
+    final String? selector = sub.option('server');
     final PlexResource? server = pickPlexServer(servers, selector);
     if (server == null) {
       final String names = servers.map((PlexResource r) => r.name).join(', ');
@@ -570,14 +577,19 @@ media-server plex ls [--server <name|id> | --url <pms>] [--section <key>] [<rati
     PlexClientInfo info,
     CommandIo io,
   ) async {
-    final int? start = int.tryParse(sub['start'] as String);
-    final int? size = int.tryParse(sub['size'] as String);
-    final String? section = sub['section'] as String?;
+    final int? start = int.tryParse(sub.option('start')!);
+    final int? size = int.tryParse(sub.option('size')!);
+    final String? section = sub.option('section');
+    // 位置参数是用户输入：没有 = 列媒体库，恰好一个 = <ratingKey>，多了报用法；按模式取、不 `single`。
+    final String? ratingKey = switch (sub.rest) {
+      [final String key] => key,
+      _ => null,
+    };
     if (start == null ||
         start < 0 ||
         size == null ||
         size < 1 ||
-        (section != null && sub.rest.isNotEmpty)) {
+        (section != null ? sub.rest.isNotEmpty : sub.rest.length > 1)) {
       return io.fail(
         kExitUsage,
         tr(
@@ -617,7 +629,7 @@ media-server plex ls [--server <name|id> | --url <pms>] [--section <key>] [<rati
       }
       final PlexMetadataPage page = section != null
           ? await api.sectionItems(section, start: start, size: size)
-          : await api.children(sub.rest.single, start: start, size: size);
+          : await api.children(ratingKey!, start: start, size: size);
       if (json) {
         io.writeJson(<String, Object?>{
           'server': api.serverUrl,

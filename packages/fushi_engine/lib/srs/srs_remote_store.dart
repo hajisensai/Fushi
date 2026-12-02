@@ -23,7 +23,8 @@ import 'dart:typed_data';
 
 import 'package:fushi_anki/fushi_anki_core.dart'
     show FushiCardItem, kFushiCardDefaultBackItems, kFushiCardDefaultFrontItems;
-import 'package:fushi_core/fushi_core.dart' show SrsCardCacheRow;
+import 'package:fushi_core/fushi_core.dart'
+    show InvariantError, SrsCardCacheRow;
 import 'package:fushi_engine/srs/srs_canonical_ids.dart'
     show srsCanonicalIdIn, srsCanonicalIdMap;
 import 'package:fushi_engine/srs/srs_db_store.dart';
@@ -1771,7 +1772,7 @@ class SrsRemoteStoreService {
     for (final SrsCollectionOp<Object?, Object?> op in SrsCollectionOp.values)
       op: debugHandlerOpOf(op) == op
           ? _handlerOf(op)
-          : throw StateError(
+          : throw InvariantError(
               'SrsRemoteStoreService: ${op.name} is bound to '
               '${debugHandlerOpOf(op).name}',
             ),

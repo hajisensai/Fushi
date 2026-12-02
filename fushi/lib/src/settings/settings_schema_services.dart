@@ -1,3 +1,4 @@
+import 'package:fushi_engine/foundation/pref_store.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi_engine/media/torrent/bt_site_config.dart';
 import 'package:fushi_engine/media/torrent/torznab_client.dart';
@@ -259,11 +260,10 @@ SettingsDestination buildServicesDestination() {
                       subtitle: t.video_anidb_hash_hint,
                       icon: FushiIcons.fingerprint,
                       value: (SettingsContext settingsContext) =>
-                          settingsContext.appModel.prefsRepo.getPref(
-                                kVideoAniDbHashEnabledPref,
-                                defaultValue: kVideoAniDbHashEnabledDefault,
-                              )
-                              as bool,
+                          settingsContext.appModel.prefsRepo.prefOf<bool>(
+                            kVideoAniDbHashEnabledPref,
+                            kVideoAniDbHashEnabledDefault,
+                          ),
                       onChanged:
                           (SettingsContext settingsContext, bool value) async {
                             await settingsContext.appModel.prefsRepo.setPref(
@@ -279,11 +279,10 @@ SettingsDestination buildServicesDestination() {
                       title: t.video_anidb_username,
                       icon: FushiIcons.person,
                       value: (SettingsContext settingsContext) =>
-                          settingsContext.appModel.prefsRepo.getPref(
-                                kVideoAniDbUsernamePref,
-                                defaultValue: '',
-                              )
-                              as String,
+                          settingsContext.appModel.prefsRepo.prefOf<String>(
+                            kVideoAniDbUsernamePref,
+                            '',
+                          ),
                       onChanged:
                           (SettingsContext settingsContext, String value) =>
                               commitVideoMetadataRuntimePreference(
@@ -298,11 +297,10 @@ SettingsDestination buildServicesDestination() {
                       icon: FushiIcons.lock,
                       secret: true,
                       value: (SettingsContext settingsContext) =>
-                          settingsContext.appModel.prefsRepo.getPref(
-                                kVideoAniDbPasswordPref,
-                                defaultValue: '',
-                              )
-                              as String,
+                          settingsContext.appModel.prefsRepo.prefOf<String>(
+                            kVideoAniDbPasswordPref,
+                            '',
+                          ),
                       onChanged:
                           (SettingsContext settingsContext, String value) =>
                               commitVideoMetadataRuntimePreference(
@@ -319,11 +317,10 @@ SettingsDestination buildServicesDestination() {
                       icon: FushiIcons.lock,
                       secret: true,
                       value: (SettingsContext settingsContext) =>
-                          settingsContext.appModel.prefsRepo.getPref(
-                                kVideoAniDbUdpApiKeyPref,
-                                defaultValue: '',
-                              )
-                              as String,
+                          settingsContext.appModel.prefsRepo.prefOf<String>(
+                            kVideoAniDbUdpApiKeyPref,
+                            '',
+                          ),
                       onChanged:
                           (SettingsContext settingsContext, String value) =>
                               commitVideoMetadataRuntimePreference(
@@ -339,11 +336,10 @@ SettingsDestination buildServicesDestination() {
                       subtitle: t.video_source_scrape_anidb_client_hint,
                       icon: Icons.badge_outlined,
                       value: (SettingsContext settingsContext) =>
-                          settingsContext.appModel.prefsRepo.getPref(
-                                kVideoMetadataAniDbClientNamePref,
-                                defaultValue: '',
-                              )
-                              as String,
+                          settingsContext.appModel.prefsRepo.prefOf<String>(
+                            kVideoMetadataAniDbClientNamePref,
+                            '',
+                          ),
                       onChanged:
                           (
                             SettingsContext settingsContext,
@@ -363,11 +359,10 @@ SettingsDestination buildServicesDestination() {
                       icon: Icons.numbers_outlined,
                       placeholder: '1',
                       value: (SettingsContext settingsContext) =>
-                          settingsContext.appModel.prefsRepo.getPref(
-                                kVideoMetadataAniDbClientVersionPref,
-                                defaultValue: '',
-                              )
-                              as String,
+                          settingsContext.appModel.prefsRepo.prefOf<String>(
+                            kVideoMetadataAniDbClientVersionPref,
+                            '',
+                          ),
                       onChanged:
                           (
                             SettingsContext settingsContext,
@@ -427,13 +422,10 @@ SettingsDestination buildServicesDestination() {
             id: 'services.metadata.tmdb',
             title: 'TMDB',
             subtitleBuilder: (SettingsContext c) =>
-                (c.appModel.prefsRepo.getPref(
-                          kVideoScraperTmdbApiKeyPref,
-                          defaultValue: '',
-                        )
-                        as String)
-                    .trim()
-                    .isEmpty
+                (c.appModel.prefsRepo.prefOf<String>(
+                  kVideoScraperTmdbApiKeyPref,
+                  '',
+                )).trim().isEmpty
                 ? t.settings_service_builtin
                 : t.settings_service_configured,
             child: () => SettingsDestination(
@@ -458,11 +450,10 @@ SettingsDestination buildServicesDestination() {
                       icon: FushiIcons.key,
                       secret: true,
                       value: (SettingsContext settingsContext) =>
-                          settingsContext.appModel.prefsRepo.getPref(
-                                kVideoScraperTmdbApiKeyPref,
-                                defaultValue: '',
-                              )
-                              as String,
+                          settingsContext.appModel.prefsRepo.prefOf<String>(
+                            kVideoScraperTmdbApiKeyPref,
+                            '',
+                          ),
                       onChanged:
                           (SettingsContext settingsContext, String value) =>
                               commitVideoMetadataRuntimePreference(

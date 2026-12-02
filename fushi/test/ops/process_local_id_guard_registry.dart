@@ -775,6 +775,16 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
       'static lookup table keyed by the normalized Lapis field name',
   '../packages/fushi_anki/lib/src/ankiconnect/ankiconnect_repository.dart#_MediaUploadCoordinator._states':
       'media file name',
+  // 按名字反查枚举成员的静态表：键是枚举自带的写死名字（占位符 wire、字段角色的卡片名 /
+  // Lapis 名，归一后），由 `values` 推导一次，不是给进程内对象发的号（K5 字段角色登记）。
+  '../packages/fushi_anki/lib/src/anki_models.dart#AnkiHandlebar._byWire':
+      'static handlebar wire names of the enum',
+  '../packages/fushi_anki/lib/src/fushi_field_role.dart#FushiFieldRole._byExactName':
+      'static field role names of the enum',
+  '../packages/fushi_anki/lib/src/fushi_field_role.dart#_roleByNormalizedOwnName':
+      'static field role names of the enum, normalized',
+  '../packages/fushi_anki/lib/src/lapis_preset.dart#_lapisRoleByNormalizedName':
+      'static Lapis field names of the role enum, normalized',
   '../packages/fushi_anki/lib/src/fushi_card_blocks.dart#_layoutMemo':
       'card template content hash',
   // MCP 会话：键是 `Mcp-Session-Id`（安全随机），随连接存亡。
@@ -1295,8 +1305,9 @@ const Map<String, String> processLocalIdGuardLengthIds = <String, String>{
       'fallback tool-call id when the provider omits one: index within one model response, paired only inside that response',
   '../packages/fushi_engine/lib/ai/wire/openai_wire_adapter.dart#OpenAiWireAdapter.parseToolCalls(length id)':
       'fallback tool-call id when the provider omits one: index within one model response, paired only inside that response',
-  // 解析失败又没有书行时按目录扫出来的章节：id 是它在本书书脊里的位置，由解压目录
-  // 内容决定、重开同一本书得到同一组，不是给进程内对象发的号。
+  // 没有 OPF（解析失败又没有书行）时按目录扫出来的章节：id 是它在按文件名排序后的
+  // 书脊里的位置，由解压目录内容决定、每次开书按同一顺序重算，不是给进程内对象发的号
+  // （86b036aeb7 把这段从阅读器页面搬进引擎的 OpenedEpubBook）。
   '../packages/fushi_engine/lib/epub/opened_epub_book.dart#OpenedEpubBook._bookFromDirectoryScan(length id)':
       'spine position of a fallback chapter, derived from the extracted book directory; same book -> same ids across restarts',
   'lib/src/media/manga/audio/manga_audio_package_export.dart#planMangaAudioPackageExport(length id)':

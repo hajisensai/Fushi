@@ -234,6 +234,6 @@ else
     fi
   done
 fi
-wp_work_end "$state"
+wp_work_end "$state" "$rc"
 rm -rf "$tmp"
 exit "$rc"

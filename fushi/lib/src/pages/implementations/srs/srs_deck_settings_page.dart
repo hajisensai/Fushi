@@ -324,12 +324,15 @@ class _SrsDeckSettingsPageState extends ConsumerState<SrsDeckSettingsPage> {
         // 不能把用户的编辑静默盖掉、再把基准一并重置（那样按返回也不再拦）。
         final List<Object?> before = _baseline;
         final bool keepEdits = _deck != null && before.length == _fields.length;
-        final List<Object?> edited = keepEdits
-            ? _formSnapshot()
-            : const <Object?>[];
-        final List<Object?> raws = keepEdits
-            ? <Object?>[for (final _FormField f in _fields) f.raw()]
-            : const <Object?>[];
+        // 改过的项（当前比较键 ≠ 基准里同位置的键）连同原始输入一起记下：逐项并排走，不按下标取。
+        final List<(_FormField, Object?)> edits = <(_FormField, Object?)>[];
+        if (keepEdits) {
+          final Iterator<Object?> baseline = before.iterator;
+          for (final _FormField f in _fields) {
+            baseline.moveNext();
+            if (f.key() != baseline.current) edits.add((f, f.raw()));
+          }
+        }
         _store = store;
         _deck = deck;
         _owner = tree.paramsOwner(deck.id);
@@ -369,10 +372,8 @@ class _SrsDeckSettingsPageState extends ConsumerState<SrsDeckSettingsPage> {
         _relearnSteps.text = _formatSteps(_baselineRelearn);
         _loading = false;
         _baseline = _formSnapshot();
-        if (keepEdits) {
-          for (int i = 0; i < _fields.length; i++) {
-            if (edited[i] != before[i]) _fields[i].restore(raws[i]);
-          }
+        for (final (_FormField field, Object? raw) in edits) {
+          field.restore(raw);
         }
       });
     } on Exception catch (e, stack) {

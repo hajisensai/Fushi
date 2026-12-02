@@ -20,6 +20,8 @@ import 'package:analyzer/dart/analysis/utilities.dart';
 import 'package:analyzer/dart/ast/ast.dart';
 import 'package:analyzer/dart/ast/visitor.dart';
 
+import 'ast_receiver.dart';
+
 /// 一处调用开的是什么。
 enum DynamicLibraryOpenKind { named, computed, process }
 
@@ -73,7 +75,7 @@ class _OpenVisitor extends RecursiveAstVisitor<void> {
   @override
   void visitMethodInvocation(MethodInvocation node) {
     final String method = node.methodName.name;
-    if (_isDynamicLibrary(node.target) &&
+    if (_isDynamicLibrary(receiverOf(node)) &&
         (method == 'open' || method == 'process')) {
       if (method == 'process') {
         found.add(
@@ -113,7 +115,7 @@ class _OpenVisitor extends RecursiveAstVisitor<void> {
 
   @override
   void visitPropertyAccess(PropertyAccess node) {
-    _tearOff(node, node.target, node.propertyName.name);
+    _tearOff(node, receiverOf(node), node.propertyName.name);
     super.visitPropertyAccess(node);
   }
 

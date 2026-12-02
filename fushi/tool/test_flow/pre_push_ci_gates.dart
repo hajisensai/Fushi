@@ -27,6 +27,9 @@ enum LocalGate {
   /// history-guard.yml: no script that would truncate a full clone.
   shallowFetchGuard,
 
+  /// history-guard.yml: no baked-in secret tracked (tool/git_hooks/secret_guard.sh).
+  trackedSecretsGuard,
+
   /// `bash tool/rust_format.sh check`.
   rustFormat,
 
@@ -185,6 +188,11 @@ kPrGateSteps = <String, Map<String, GateCoverage>>{
   'history-guard.yml/no-shallow-fetch': <String, GateCoverage>{
     'Reject scripts that would truncate a full clone': GateCoverage.local(
       LocalGate.shallowFetchGuard,
+    ),
+  },
+  'history-guard.yml/no-tracked-secrets': <String, GateCoverage>{
+    'Reject tracked baked-in secrets': GateCoverage.local(
+      LocalGate.trackedSecretsGuard,
     ),
   },
   'leaderboard-worker.yml/test': <String, GateCoverage>{

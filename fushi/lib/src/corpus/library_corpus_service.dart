@@ -260,6 +260,11 @@ class LibraryCorpusService {
         _opening = null;
         ErrorLogService.instance.log('corpus.open', error, stack);
         return null;
+      } catch (_) {
+        // 原生库加载失败等 Error：fushi_corpus 是硬依赖，加载不了是部署缺陷，不并进「语料库这次
+        // 打不开 → null」；清掉在飞的打开，原样抛给调用方。
+        _opening = null;
+        rethrow;
       }
     }();
   }

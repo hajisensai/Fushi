@@ -7,7 +7,7 @@ import 'dart:typed_data';
 import 'package:ffi/ffi.dart';
 import 'package:fushi_core/fushi_core.dart' show spawnOwnedIsolate;
 import 'package:fushi_ffi_view/fushi_ffi_view.dart';
-import 'package:fushi_ffi_view/native_call.dart' show FfiStatus;
+import 'package:fushi_ffi_view/native_call.dart' show NativeFn, FfiStatus;
 import 'package:fushi_isolate_reply/fushi_isolate_reply.dart';
 
 import 'fushi_rwkv_library.dart';
@@ -345,34 +345,49 @@ typedef _FreeStringDart = void Function(Pointer<Utf8>);
 
 class _Bindings {
   _Bindings(DynamicLibrary lib)
-    : alloc = lib.lookupFunction<_AllocC, _AllocDart>('frwkv_sched_alloc'),
-      create = lib.lookupFunction<_NewC, _NewDart>('frwkv_sched_new'),
-      step = lib.lookupFunction<_StepC, _StepDart>('frwkv_sched_step'),
-      free = lib.lookupFunction<_FreeC, _FreeDart>('frwkv_sched_free'),
-      freeBytes = lib.lookupFunction<_FreeBytesC, _FreeBytesDart>(
+    : alloc = NativeFn(
+        'frwkv_sched_alloc',
+        (String s) => lib.lookupFunction<_AllocC, _AllocDart>(s),
+      ),
+      create = NativeFn(
+        'frwkv_sched_new',
+        (String s) => lib.lookupFunction<_NewC, _NewDart>(s),
+      ),
+      step = NativeFn(
+        'frwkv_sched_step',
+        (String s) => lib.lookupFunction<_StepC, _StepDart>(s),
+      ),
+      free = NativeFn(
+        'frwkv_sched_free',
+        (String s) => lib.lookupFunction<_FreeC, _FreeDart>(s),
+      ),
+      freeBytes = NativeFn(
         'frwkv_free_bytes',
+        (String s) => lib.lookupFunction<_FreeBytesC, _FreeBytesDart>(s),
       ),
-      lastError = lib.lookupFunction<_LastErrorC, _LastErrorC>(
+      lastError = NativeFn(
         'frwkv_last_error',
+        (String s) => lib.lookupFunction<_LastErrorC, _LastErrorC>(s),
       ),
-      freeString = lib.lookupFunction<_FreeStringC, _FreeStringDart>(
+      freeString = NativeFn(
         'frwkv_free_string',
+        (String s) => lib.lookupFunction<_FreeStringC, _FreeStringDart>(s),
       );
 
-  final _AllocDart alloc;
-  final _NewDart create;
-  final _StepDart step;
-  final _FreeDart free;
-  final _FreeBytesDart freeBytes;
-  final Pointer<Utf8> Function() lastError;
-  final _FreeStringDart freeString;
+  final NativeFn<_AllocDart> alloc;
+  final NativeFn<_NewDart> create;
+  final NativeFn<_StepDart> step;
+  final NativeFn<_FreeDart> free;
+  final NativeFn<_FreeBytesDart> freeBytes;
+  final NativeFn<Pointer<Utf8> Function()> lastError;
+  final NativeFn<_FreeStringDart> freeString;
 
   /// 调用失败后**紧接着**（同一段同步代码）取线程局部的错误文本。
   String error(String fallback) {
-    final Pointer<Utf8> text = lastError();
+    final Pointer<Utf8> text = lastError.fn();
     if (text == nullptr) return fallback;
     final String message = text.toDartString();
-    freeString(text);
+    freeString.fn(text);
     return message;
   }
 }
@@ -472,7 +487,7 @@ class RwkvSchedWorker {
       length += part.length;
     }
     if (length == 0) return;
-    final Pointer<Uint8> memory = _bindings.alloc(length);
+    final Pointer<Uint8> memory = _bindings.alloc.fn(length);
     if (memory == nullptr) {
       throw RwkvNativeException(
         FfiStatus.panic,
@@ -518,7 +533,7 @@ Future<void> _main(_Boot boot) async {
     final Pointer<Uint8> config = malloc<Uint8>(length == 0 ? 1 : length);
     try {
       config.asTypedListOutOfLine(length).setAll(0, boot.config);
-      sched = bindings.create(config, length);
+      sched = bindings.create.fn(config, length);
       if (sched == nullptr) {
         // frwkv_sched_new 只回空指针、不带返回码（BUG-5681）；它的失败来自 config 字节不合布局。
         throw RwkvNativeException(
@@ -543,7 +558,7 @@ Future<void> _main(_Boot boot) async {
     int inputLength = length;
     // 输出第一个字节非 0 = 内核刚把「开始」之类的记录交出来、还有活要干：先把这段发走，再用空消息接着跑。
     while (true) {
-      final Pointer<Uint8> out = bindings.step(
+      final Pointer<Uint8> out = bindings.step.fn(
         sched,
         input,
         inputLength,
@@ -566,7 +581,7 @@ Future<void> _main(_Boot boot) async {
       final TransferableTypedData output = TransferableTypedData.fromList(
         <Uint8List>[out.asTypedListOutOfLine(n)],
       );
-      bindings.freeBytes(out, n);
+      bindings.freeBytes.fn(out, n);
       boot.reply.send(output);
       if (!more) break;
       input = nullptr;
@@ -574,7 +589,7 @@ Future<void> _main(_Boot boot) async {
     }
   }
   inputs.close();
-  bindings.free(sched);
+  bindings.free.fn(sched);
   malloc.free(outLength);
   boot.reply.send(null);
 }

@@ -570,8 +570,8 @@ abstract final class FushiDicts {
   ///   [FushiRedirectFlagReport.deferred]（下次调用再补）；
   /// * 开始前目录已不存在（刚被删）的跳过。
   ///
-  /// 随包原生库没有这个导出时以维护 isolate 里抛的 [UnsupportedError] 结束（回信信封
-  /// 带回原对象；宿主 isolate 不为查导出加载原生库）。
+  /// 随包原生库没有这个导出时以维护 isolate 里抛的 [NativeLibraryUnavailableError] 结束（回信
+  /// 信封带回原对象；宿主 isolate 不为查导出加载原生库）。
   static Future<FushiRedirectFlagReport> ensureRedirectFlags(
     List<String> termDictDirs,
   ) async {
@@ -608,7 +608,7 @@ abstract final class FushiDicts {
   /// 目录照样占位，所以 `done / total` 单调、最后一本落在 total），`total` 恒为
   /// `dictDirs.length`。
   ///
-  /// 随包原生库没有这个导出时以 [UnsupportedError] 结束（同 [ensureRedirectFlags]）。
+  /// 随包原生库没有这个导出时以 [NativeLibraryUnavailableError] 结束（同 [ensureRedirectFlags]）。
   static Future<FushiDictUpgradeReport> upgradeDictionaryFormats(
     List<String> dictDirs, {
     FushiDictUpgradeProgress? onProgress,
@@ -622,7 +622,7 @@ abstract final class FushiDicts {
   /// [upgradeDictionaryFormats]（拍板台 pr3554：升级会整本改写用户词典目录，先提示）。
   ///
   /// 串行化、作用域 deferred、进度回调口径与 [upgradeDictionaryFormats] 完全相同，
-  /// 缺导出时同样以 [UnsupportedError] 结束。
+  /// 缺导出时同样以 [NativeLibraryUnavailableError] 结束。
   static Future<FushiDictUpgradeReport> tidyDictionaryFormats(
     List<String> dictDirs, {
     FushiDictUpgradeProgress? onProgress,
@@ -815,9 +815,11 @@ class FushiDictsEngine {
     // 现在返回 nullptr 而不再 terminate。nullptr 是个**非 null 的 Pointer 对象**，
     // `_handle!` 拦不住它；放行下去每个导出都无条件解引用 handle → SIGSEGV，而
     // ffi_guard 接不住信号。在入口判掉，把不可诊断的段错误换成可诊断的异常。
+    // 原生库是硬依赖：库在、引擎却起不来，与加载失败同属部署 / 原生侧缺陷，不当业务失败吞掉重试。
     if (handle == nullptr) {
-      throw StateError(
-        'fushidicts_create returned nullptr (native engine unavailable)',
+      throw NativeLibraryUnavailableError(
+        kFushiDictsSpec.name,
+        'fushidicts_create returned nullptr',
       );
     }
     _handle = handle;

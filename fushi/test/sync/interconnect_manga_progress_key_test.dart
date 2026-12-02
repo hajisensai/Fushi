@@ -31,7 +31,7 @@ FushiDatabase _memDb() =>
 
 /// 同步落地写章级进度时（第一次 [saveMangaChapterState]）先跑一次 [onFirstChapterWrite]，
 /// 用来把「本机阅读器翻页」/「章级写失败」钉在书级写与章级写之间（BUG-5358）。
-class _HookedDb extends FushiDatabase {
+final class _HookedDb extends FushiDatabase {
   _HookedDb() : super.forTesting(DatabaseConnection(NativeDatabase.memory()));
 
   Future<void> Function()? onFirstChapterWrite;

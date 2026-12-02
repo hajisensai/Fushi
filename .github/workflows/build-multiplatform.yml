@@ -146,13 +146,17 @@ jobs:
         with:
           fetch-depth: 2
           filter: blob:none
+          # 服务端过滤的 Dart 包段从 fushi_server 的依赖派生（.github/scripts/server_path_filter.py），
+          # 要读各包 pubspec；原生路由要读登记表、names.sh 与各 crate 的 Cargo.toml（非 cone 模式按文件取）。
           sparse-checkout-cone-mode: false
           sparse-checkout: |
             /.github/workflows/
             /.github/actions/native-store-names/
+            /.github/scripts/server_path_filter.py
             /tool/native_crates.py
             /native/crates.json
             /native/*/Cargo.toml
+            /packages/*/pubspec.yaml
           persist-credentials: false
       - name: Classify changed paths
         id: classify
@@ -181,7 +185,13 @@ jobs:
           windows_only='^(fushi/windows/|packages/(flutter_inappwebview_windows|gamepads_windows)/|packages/[^/]+/windows/|third_party/([^/]+/windows/|[^/]*windows[^/]*/|libplacebo-win/)|native/fushi_native_libs\.cmake$|tool/engine_overlay\.ps1$|tools/(build_magpie_slim|bundle_7za)\.ps1$|\.github/actions/flutter-engine-overlay/)'
           macos_only='^(fushi/(macos|apple)/|packages/[^/]+/(macos|darwin)/|\.github/scripts/verify_torrent_abi\.sh$|third_party/([^/]+/(macos|darwin)/|[^/]*macos[^/]*/))'
           ios_only='^(fushi/(ios|apple)/|packages/[^/]+/(ios|darwin)/|third_party/([^/]+/(ios|darwin)/|[^/]*ios[^/]*/|universal_detector2_pod/))'
-          server_only='^(pubspec\.(yaml|lock)$|ci/|fushi/tool/patched_pub\.dart$|packages/(fushi_server|fushi_engine|fushi_core|fushi_anki|fushi_audio|fushi_platform)/|native/crates\.json$|tool/native_crates\.py$|fushi/assets/transforms/|\.github/workflows/build-multiplatform\.yml$|\.github/actions/(native-artifact-store|native-store-names|pdfium-hook-cache)/|\.github/scripts/verify_torrent_abi\.sh$|\.github/scripts/check_glibc_baseline\.sh$|\.github/scripts/fetch_onnxruntime_nuget\.py$)'
+          # 服务端二进制由哪些 Dart 包构建，从 fushi_server 的传递依赖派生，不手抄清单（手抄的漏过
+          # fushi_ffi_view / fushi_music 等）；原生库输入由下面的 native_route 推。整轮时不需要。
+          server_deps='packages/fushi_server/'
+          if [ "$all" != true ]; then
+            server_deps="$(python3 .github/scripts/server_path_filter.py .)"
+          fi
+          server_only='^(pubspec\.(yaml|lock)$|ci/|fushi/tool/patched_pub\.dart$|'"$server_deps"'|\.github/scripts/server_path_filter\.py$|native/crates\.json$|tool/native_crates\.py$|fushi/assets/transforms/|\.github/workflows/build-multiplatform\.yml$|\.github/actions/(native-artifact-store|native-store-names|pdfium-hook-cache)/|\.github/scripts/verify_torrent_abi\.sh$|\.github/scripts/check_glibc_baseline\.sh$|\.github/scripts/fetch_onnxruntime_nuget\.py$)'
 
           # 改到的测试文件里有 Windows 专属的（文件头 `@TestOn(...windows...)`）也开 Windows
           # job：它们只在那里的 run_windows_only_tests.sh 执行（BUG-5651 返修）。判据看文件
@@ -290,8 +300,6 @@ jobs:
         uses: ./.github/actions/provide-baked-secrets
         with:
           google-oauth-client-secret: ${{ secrets.GOOGLE_OAUTH_CLIENT_SECRET }}
-          log-upload-endpoint: ${{ secrets.LOG_UPLOAD_ENDPOINT }}
-          log-upload-token: ${{ secrets.LOG_UPLOAD_TOKEN }}
           dandanplay-app-id: ${{ secrets.DANDANPLAY_APP_ID }}
           dandanplay-app-secret: ${{ secrets.DANDANPLAY_APP_SECRET }}
           tmdb-api-key: ${{ secrets.TMDB_API_KEY }}
@@ -950,8 +958,6 @@ jobs:
         uses: ./.github/actions/provide-baked-secrets
         with:
           google-oauth-client-secret: ${{ secrets.GOOGLE_OAUTH_CLIENT_SECRET }}
-          log-upload-endpoint: ${{ secrets.LOG_UPLOAD_ENDPOINT }}
-          log-upload-token: ${{ secrets.LOG_UPLOAD_TOKEN }}
           dandanplay-app-id: ${{ secrets.DANDANPLAY_APP_ID }}
           dandanplay-app-secret: ${{ secrets.DANDANPLAY_APP_SECRET }}
           tmdb-api-key: ${{ secrets.TMDB_API_KEY }}
@@ -1573,8 +1579,6 @@ jobs:
         uses: ./.github/actions/provide-baked-secrets
         with:
           google-oauth-client-secret: ${{ secrets.GOOGLE_OAUTH_CLIENT_SECRET }}
-          log-upload-endpoint: ${{ secrets.LOG_UPLOAD_ENDPOINT }}
-          log-upload-token: ${{ secrets.LOG_UPLOAD_TOKEN }}
           dandanplay-app-id: ${{ secrets.DANDANPLAY_APP_ID }}
           dandanplay-app-secret: ${{ secrets.DANDANPLAY_APP_SECRET }}
           tmdb-api-key: ${{ secrets.TMDB_API_KEY }}
@@ -1737,8 +1741,6 @@ jobs:
         uses: ./.github/actions/provide-baked-secrets
         with:
           google-oauth-client-secret: ${{ secrets.GOOGLE_OAUTH_CLIENT_SECRET }}
-          log-upload-endpoint: ${{ secrets.LOG_UPLOAD_ENDPOINT }}
-          log-upload-token: ${{ secrets.LOG_UPLOAD_TOKEN }}
           dandanplay-app-id: ${{ secrets.DANDANPLAY_APP_ID }}
           dandanplay-app-secret: ${{ secrets.DANDANPLAY_APP_SECRET }}
           tmdb-api-key: ${{ secrets.TMDB_API_KEY }}

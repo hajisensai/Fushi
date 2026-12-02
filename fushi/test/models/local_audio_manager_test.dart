@@ -174,7 +174,7 @@ void main() {
       LocalAudioDbEntry(path: '/tmp/one.db', displayName: 'one'),
       LocalAudioDbEntry(path: '/tmp/two.db', displayName: 'two'),
     ]);
-    final String before = prefs.getPref('local_audio_dbs', defaultValue: '');
+    final String before = prefs.prefOf<String>('local_audio_dbs', '');
 
     await manager.reorder(-1, 0);
     await manager.reorder(0, 9);

@@ -161,30 +161,38 @@ typedef FfcLetterbox = ({
 /// 输入拷进本 isolate 的原生暂存区，输出拷回 Dart 堆（理由同 `FushiComputeImage`）。
 class FushiComputeOcr {
   FushiComputeOcr._(FushiCompute lib)
-    : _ctc = lib.library.lookupFunction<_CtcC, _CtcDart>('ffc_ocr_ctc_greedy'),
-      _rtdetr = lib.library.lookupFunction<_RtdetrC, _RtdetrDart>(
+    : _ctc = NativeFn(
+        'ffc_ocr_ctc_greedy',
+        (String s) => lib.library.lookupFunction<_CtcC, _CtcDart>(s),
+      ),
+      _rtdetr = NativeFn(
         'ffc_ocr_rtdetr_decode',
+        (String s) => lib.library.lookupFunction<_RtdetrC, _RtdetrDart>(s),
       ),
-      _rtdetrProcessed = lib.library
-          .lookupFunction<_RtdetrProcessedC, _RtdetrProcessedDart>(
-            'ffc_ocr_rtdetr_decode_processed',
-          ),
-      _nms = lib.library.lookupFunction<_NmsC, _NmsDart>(
+      _rtdetrProcessed = NativeFn(
+        'ffc_ocr_rtdetr_decode_processed',
+        (String s) => lib.library
+            .lookupFunction<_RtdetrProcessedC, _RtdetrProcessedDart>(s),
+      ),
+      _nms = NativeFn(
         'ffc_ocr_class_aware_nms',
+        (String s) => lib.library.lookupFunction<_NmsC, _NmsDart>(s),
       ),
-      _inside = lib.library.lookupFunction<_InsideC, _InsideDart>(
+      _inside = NativeFn(
         'ffc_ocr_inside_bubbles',
+        (String s) => lib.library.lookupFunction<_InsideC, _InsideDart>(s),
       ),
-      _panels = lib.library.lookupFunction<_PanelsC, _PanelsDart>(
+      _panels = NativeFn(
         'ffc_ocr_order_panels',
+        (String s) => lib.library.lookupFunction<_PanelsC, _PanelsDart>(s),
       );
 
-  final _CtcDart _ctc;
-  final _RtdetrDart _rtdetr;
-  final _RtdetrProcessedDart _rtdetrProcessed;
-  final _NmsDart _nms;
-  final _InsideDart _inside;
-  final _PanelsDart _panels;
+  final NativeFn<_CtcDart> _ctc;
+  final NativeFn<_RtdetrDart> _rtdetr;
+  final NativeFn<_RtdetrProcessedDart> _rtdetrProcessed;
+  final NativeFn<_NmsDart> _nms;
+  final NativeFn<_InsideDart> _inside;
+  final NativeFn<_PanelsDart> _panels;
 
   static FushiComputeOcr? _instance;
 
@@ -204,8 +212,8 @@ class FushiComputeOcr {
   static const int _ctcFields = 5;
   static const int _detFields = 6;
 
-  void _check(String symbol, int status) {
-    FushiCompute.require().calls.check(symbol, status);
+  void _check<F extends Object>(NativeFn<F> fn, int Function(F f) invoke) {
+    FushiCompute.require().calls.check(fn, invoke);
   }
 
   static Pointer<Float> _floatsIn(NativeScratch scratch, Float32List v) {
@@ -233,18 +241,23 @@ class FushiComputeOcr {
     final Pointer<Double> out = NativeScratch.output.reserve(cap * 8).cast();
     final Pointer<Size> count = malloc<Size>();
     try {
-      final int status = _ctc(
-        src,
-        logits.length,
-        frames,
-        vocab,
-        detailed ? 1 : 0,
-        out,
-        cap,
-        count,
+      final NativeCallException? failed = FushiCompute.require().calls.failure(
+        _ctc,
+        (f) => f(
+          src,
+          logits.length,
+          frames,
+          vocab,
+          detailed ? 1 : 0,
+          out,
+          cap,
+          count,
+        ),
       );
-      if (status == FfiStatus.badInput) return null;
-      _check('ffc_ocr_ctc_greedy', status);
+      if (failed != null) {
+        if (failed.status == FfiStatus.badInput) return null;
+        throw failed;
+      }
       final Float64List v = out.asTypedListOutOfLine(count.value * _ctcFields);
       return <FfcCtcRun>[
         for (int i = 0; i < v.length; i += _ctcFields)
@@ -317,8 +330,8 @@ class FushiComputeOcr {
     try {
       _writeTransform(tr, transform);
       _check(
-        'ffc_ocr_rtdetr_decode',
-        _rtdetr(
+        _rtdetr,
+        (f) => f(
           pl,
           logits.length,
           pb,
@@ -367,8 +380,8 @@ class FushiComputeOcr {
     try {
       _writeTransform(tr, transform);
       _check(
-        'ffc_ocr_rtdetr_decode_processed',
-        _rtdetrProcessed(
+        _rtdetrProcessed,
+        (f) => f(
           ps,
           scores.length,
           pb,
@@ -411,10 +424,7 @@ class FushiComputeOcr {
     final Pointer<Uint32> kept = NativeScratch.output.reserve(n * 4).cast();
     final Pointer<Size> count = malloc<Size>();
     try {
-      _check(
-        'ffc_ocr_class_aware_nms',
-        _nms(dets, n, iouThreshold, kept, count),
-      );
+      _check(_nms, (f) => f(dets, n, iouThreshold, kept, count));
       return List<int>.of(kept.asTypedListOutOfLine(count.value));
     } finally {
       malloc.free(count);
@@ -445,14 +455,9 @@ class FushiComputeOcr {
     put(bubbles.length * 4, targets);
     final Pointer<Uint8> out = NativeScratch.output.reserve(targets.length);
     _check(
-      'ffc_ocr_inside_bubbles',
-      _inside(
-        buf,
-        bubbles.length,
-        buf + bubbles.length * 4,
-        targets.length,
-        out,
-      ),
+      _inside,
+      (f) =>
+          f(buf, bubbles.length, buf + bubbles.length * 4, targets.length, out),
     );
     return <bool>[
       for (final int v in out.asTypedListOutOfLine(targets.length)) v != 0,
@@ -481,8 +486,8 @@ class FushiComputeOcr {
     final Pointer<Size> count = malloc<Size>();
     try {
       _check(
-        'ffc_ocr_order_panels',
-        _panels(buf, n, iouThreshold, rtl ? 1 : 0, order, count),
+        _panels,
+        (f) => f(buf, n, iouThreshold, rtl ? 1 : 0, order, count),
       );
       return List<int>.of(order.asTypedListOutOfLine(count.value));
     } finally {

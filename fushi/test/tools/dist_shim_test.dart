@@ -622,6 +622,9 @@ wait "\$pid"
           '#!/usr/bin/env bash\n'
           'echo "$name \$(basename "\$(dirname "\$PWD")")/'
           '\$(basename "\$PWD") \$*"\n'
+          // A red analyze says its verdict on stderr (flutter_tools' tool
+          // exit).
+          'echo "1 issue found. (ran in 0.1s)" >&2\n'
           'exit "\${FAKE_RC:-0}"\n',
         );
       }
@@ -652,20 +655,30 @@ wait "\$pid"
         'packages/fushi_engine',
       ], 3);
       expect(d.exitCode, 3, reason: '${d.stderr}');
+      final List<String> dOut = (d.stdout as String).trim().split('\n');
       expect(
-        (d.stdout as String).trim().split('\n').last,
+        dOut[dOut.length - 2],
         'dart packages/fushi_engine analyze --fatal-infos ../../packages/fushi_core/lib '
         'lib .',
+      );
+      expect(
+        dOut.last,
+        '1 issue found. (ran in 0.1s)',
+        reason:
+            'the analyzer\'s stderr is part of the work\'s output, in order: '
+            'the asking machine hears stdout only',
       );
 
       final ProcessResult f = await fake(<String>[
         'flutter packages/fushi_engine',
       ], 1);
       expect(f.exitCode, 1, reason: '${f.stderr}');
+      final List<String> fOut = (f.stdout as String).trim().split('\n');
       expect(
-        (f.stdout as String).trim().split('\n').last,
+        fOut[fOut.length - 2],
         'flutter packages/fushi_engine analyze --no-pub --fatal-infos',
       );
+      expect(fOut.last, '1 issue found. (ran in 0.1s)');
     });
   });
 }

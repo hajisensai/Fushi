@@ -615,7 +615,8 @@ Object Function() _maintainEntry(
 /// [_kMaintainDirMissing]（存在性在这里查，宿主 isolate 不为它读盘，命令也因此在
 /// 调用的那一刻就发出——紧随其后的「释放映射」一定排在它后面、等得到它）。
 ///
-/// 随包原生库缺某个按需解析的导出时抛 [UnsupportedError]（随回信回到宿主）。
+/// 随包原生库缺某个按需解析的导出时抛 [NativeLibraryUnavailableError]（随回信回到宿主）：随包的库
+/// 与 Dart 绑定版本不符是部署坏了（原生库是硬依赖），不是「这本词典不支持」。
 Object _maintainIn(String? libraryPath, _Maintenance kind, String dir) {
   if (!Directory(dir).existsSync()) return _kMaintainDirMissing;
   if (kind == _Maintenance.metaType) return _metaTypeIn(dir);
@@ -647,7 +648,11 @@ Object _maintainIn(String? libraryPath, _Maintenance kind, String dir) {
 }
 
 T _required<T extends Object>(T? symbol, String name) =>
-    symbol ?? (throw UnsupportedError('$name is not available in this build'));
+    symbol ??
+    (throw NativeLibraryUnavailableError(
+      kFushiDictsSpec.name,
+      '$name is not available in this build',
+    ));
 
 /// [_Maintenance.metaType]：记录文件头的 meta mode 串解出的类型
 /// （[decodeDictTypeFromBlobHeader]）。没有记录文件、文件不足一个头时返回

@@ -69,22 +69,28 @@ final class ReaderProgressStore {
   /// 广播。
   @progressWriter
   Future<int> commitAll(List<ReaderProgressWrite> writes) async {
-    final List<ReaderPosition> landed = await _db
-        .transaction<List<ReaderPosition>>(() async {
-          final List<ReaderPosition> out = <ReaderPosition>[];
-          for (final ReaderProgressWrite write in writes) {
-            final ReaderProgressOutcome outcome = await _commitInTransaction(
-              write,
-              alongside: null,
-            );
-            if (outcome case ReaderProgressWritten(
-              :final ReaderPosition position,
-            )) {
-              out.add(position);
-            }
+    final _TransactionTicket ticket = _TransactionTicket();
+    final List<ReaderPosition> landed;
+    try {
+      landed = await _db.transaction<List<ReaderPosition>>(() async {
+        ticket.spend();
+        final List<ReaderPosition> out = <ReaderPosition>[];
+        for (final ReaderProgressWrite write in writes) {
+          final ReaderProgressOutcome outcome = await _commitInTransaction(
+            write,
+            alongside: null,
+          );
+          if (outcome case ReaderProgressWritten(
+            :final ReaderPosition position,
+          )) {
+            out.add(position);
           }
-          return out;
-        });
+        }
+        return out;
+      });
+    } finally {
+      ticket.expire();
+    }
     for (final ReaderPosition position in landed) {
       _landings.add(ReaderProgressLanding._(position, null));
     }
@@ -130,16 +136,25 @@ final class ReaderProgressStore {
 
   /// 落库内核（一个事务 + 落地广播）。私有，但同样打 `@progressWriter`：进度仓文件里
   /// 对它的每个引用都登记在账（见 [ProgressWriter]）。
+  ///
+  /// 交给事务的 action 带一张 [_TransactionTicket]：只能跑一次、事务调用返回后作废（见
+  /// [_TransactionTicket]），数据库对象就算截留了它也重放不了这次写入。
   @progressWriter
   Future<ReaderProgressOutcome> _commit(
     ReaderProgressWrite write, {
     required Future<void> Function()? alongside,
     required ReaderProgressSession? origin,
   }) async {
-    final ReaderProgressOutcome outcome = await _db
-        .transaction<ReaderProgressOutcome>(
-          () => _commitInTransaction(write, alongside: alongside),
-        );
+    final _TransactionTicket ticket = _TransactionTicket();
+    final ReaderProgressOutcome outcome;
+    try {
+      outcome = await _db.transaction<ReaderProgressOutcome>(() {
+        ticket.spend();
+        return _commitInTransaction(write, alongside: alongside);
+      });
+    } finally {
+      ticket.expire();
+    }
     if (outcome case ReaderProgressWritten(:final ReaderPosition position)) {
       _landings.add(ReaderProgressLanding._(position, origin));
     }
@@ -570,6 +585,33 @@ final class ReaderProgressMark {
     ..normCharOffset = normCharOffset
     ..charOffset = charOffset
     ..updatedAt = updatedAt;
+}
+
+/// 交给数据库事务的落库 action 的一次性票据（BUG-5655 复审）。
+///
+/// 落库闭包是进度仓唯一交到别的对象手里的落库路径：`FushiDatabase.transaction` 是
+/// `@nonVirtual`、`FushiDatabase` 是 `base class`，静态上库外截留不了它；这张票据是运行期的
+/// 那一半——action 第一次运行时 [spend]，再运行（被截留后重放、被事务实现跑了两遍）或在
+/// 事务调用返回之后才运行（[expire] 过了）都抛 [ReaderProgressActionReplayed]，写不进库。
+final class _TransactionTicket {
+  bool _open = true;
+
+  /// action 开始运行：只许一次，且只在事务调用返回前。
+  void spend() {
+    if (!_open) throw ReaderProgressActionReplayed();
+    _open = false;
+  }
+
+  /// 事务调用已返回（成功或失败）：之后再跑 action 一律拒绝。
+  void expire() => _open = false;
+}
+
+/// 进度仓交给数据库事务的落库 action 被第二次运行，或在事务返回后才运行（被截留重放）。
+/// 是程序错误，不是可恢复的状态。
+final class ReaderProgressActionReplayed extends Error {
+  @override
+  String toString() =>
+      'ReaderProgressActionReplayed: 进度仓的落库 action 只能在它那次事务里运行一次';
 }
 
 /// 会话写入 / 外部落地的裁决结果。
