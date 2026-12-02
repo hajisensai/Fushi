@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:math';
 import 'dart:typed_data';
 
+import 'package:fushi_core/fushi_core.dart' show NativeLibraryUnavailableError;
 import 'package:fushi_engine/leaderboard/cover_compare.dart';
 import 'package:fushi_engine/leaderboard/leaderboard_client.dart';
 import 'package:fushi_engine/leaderboard/leaderboard_identity.dart';
@@ -1294,7 +1295,7 @@ void main() {
         ],
         LeaderboardSyncState.empty,
         coverThumb: (LocalShelfEntry e) async {
-          if (e.localKey == 'book:a') throw StateError('disk');
+          if (e.localKey == 'book:a') throw const FormatException('disk');
           return Uint8List.fromList(<int>[0]);
         },
       );
@@ -1303,12 +1304,32 @@ void main() {
         'check W_book_b hash=${hashes[0]}',
         'check W_book_c hash=${hashes[0]}',
       ]);
-      expect(out.coverError, isA<StateError>());
+      expect(out.coverError, isA<FormatException>());
       expect(out.state.coverVotes.keys.toSet(), <String>{
         'W_book_a',
         'W_book_b',
       });
       expect(out.state.coverVotes['W_book_a']!.hash, isNull);
+    });
+
+    test('封面：算哈希的原生内核加载失败（Error）原样上抛，不当成封面问题记账（BUG-5813 复审）', () async {
+      final NativeLibraryUnavailableError gone = NativeLibraryUnavailableError(
+        'fushi_compute',
+        'not found',
+      );
+      await expectLater(
+        syncShelf(
+          client(),
+          _shelf(<LocalShelfEntry>[_e('book:a', cover: '/c/a.jpg')]),
+          LeaderboardSyncState.empty,
+          coverThumb: thumb,
+          coverFingerprint: fingerprint,
+          coverHash: (Uint8List _) async => throw gone,
+          coverCompare: compareStub,
+        ),
+        throwsA(same(gone)),
+      );
+      expect(coverRequests, isEmpty);
     });
 
     test('封面：409 conflict（并发回滚）不记账、继续后面的，下次同步重投', () async {

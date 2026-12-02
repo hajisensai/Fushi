@@ -340,7 +340,14 @@ class LeaderboardService extends ChangeNotifier {
         );
     final ({Map<String, dynamic> account, String? serverUrl}) linked =
         await link(request);
-    final LeaderboardSelf self = LeaderboardSelf.fromJson(linked.account);
+    // 配对设备回的账户 JSON 是不可信数据：形状不对按 FormatException 交给调用方（不以 TypeError
+    // 冲出只接 Exception 的边界）。
+    final LeaderboardSelf self =
+        parseUntrusted<Map<String, dynamic>, LeaderboardSelf>(
+          'paired device account',
+          linked.account,
+          LeaderboardSelf.fromJson,
+        );
     if (self.account.id.isEmpty) {
       throw const FormatException('paired device returned no account id');
     }

@@ -166,7 +166,10 @@ final class AacsStreamRelay {
     } catch (error, stack) {
       // Errors (programming errors, the crypto library failing to load) are
       // not configuration outcomes: they cross unchanged so the opener
-      // rethrows them instead of reporting "wrong keys".
+      // rethrows them instead of reporting "wrong keys". Their message crosses
+      // too, so nothing in this worker may throw an Error whose message carries
+      // a path, bearer URL or key bytes (today only FormatException /
+      // AacsUnitDecryptException are thrown on purpose).
       IsolateSoleReply.sendError(ready, error, stack);
     } finally {
       closing = true;
