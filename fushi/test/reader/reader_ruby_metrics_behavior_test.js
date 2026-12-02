@@ -24,36 +24,24 @@ const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
 
-const { engineFile } = require('../helpers/reader_engine_js.cjs');
+const {
+  engineFile,
+  installFushiSelection,
+  closestByTagList,
+} = require('../helpers/reader_engine_js.cjs');
 const script = engineFile('ruby_metrics');
 
-// 「哪些文本算正文」的判据只在 selection.js（fushiSelection.isNonBodyText，见 BUG-5742）。
-// 度量脚本经它跳过注音找基字；这里不另写一份标签列表，按 selection.js 里真实的
-// nonBodyTextSelector 判，fake 元素的 closest 按标签名匹配选择器列表。
-const NON_BODY_TEXT_SELECTOR = /nonBodyTextSelector: '([^']+)'/.exec(engineFile('selection'))[1];
+// 「哪些文本算正文」与 ruby 元素的取法（isNonBodyText / rubiesIn / rubyTextOf，见 BUG-5742）
+// 只在 selection.js 写一次：度量脚本经它们跳过注音找基字。这里用 selection.js 装出来的生产
+// 实现（共用 helper，不切原文、不另写标签列表），fake 元素的 closest 按标签名匹配选择器列表。
 function tagClosest(el) {
-  return (selector) => {
-    const tags = selector.split(',').map((t) => t.trim().toUpperCase());
-    for (let n = el; n; n = n.parentNode) {
-      if (n.nodeType === 1 && tags.includes(n.tagName)) return n;
-    }
-    return null;
-  };
+  return (selector) => closestByTagList(el, selector);
 }
-// ruby 元素的取法（rubiesIn / rubyTextOf）同样只在 selection.js 写一次：按原文取出来用。
-const SELECTION_SOURCE = engineFile('selection');
-function selectionMethod(name) {
-  const m = new RegExp('\\n  ' + name + ': function\\([\\s\\S]*?\\n  \\},').exec(SELECTION_SOURCE);
-  assert.ok(m, 'missing fushiSelection.' + name);
-  return vm.runInNewContext('({' + m[0].trim().replace(/,$/, '') + '})')[name];
-}
-const fushiSelection = {
-  rubiesIn: selectionMethod('rubiesIn'),
-  rubyTextOf: selectionMethod('rubyTextOf'),
-  isNonBodyText(node) {
-    const el = node.nodeType === 3 ? node.parentNode : node;
-    return !!(el && el.nodeType === 1 && el.closest(NON_BODY_TEXT_SELECTOR));
-  },
+const productionSelection = installFushiSelection({
+  window: {},
+  Node: { ELEMENT_NODE: 1, TEXT_NODE: 3 },
+});
+const fushiSelection = Object.assign(Object.create(productionSelection), {
   // selection.js 的 bodyTextWalker：文档序里 isNonBodyText 之外的文本节点（fake DOM 没有
   // 真 TreeWalker，按同一判据过滤）。
   bodyTextWalker(root) {
@@ -66,7 +54,7 @@ const fushiSelection = {
     let i = 0;
     return { nextNode: () => texts[i++] || null };
   },
-};
+});
 
 // One fake <ruby>. `rtRects` / `baseRects` are what getClientRects() returns, so a
 // ruby whose annotation was split across two columns (BUG-2810) has two rt rects.
@@ -75,7 +63,7 @@ function makeRuby(spec, opts) {
     nodeType: 1, tagName: 'RT',
     getClientRects: () => spec.rtRects,
   };
-  const rtText = { nodeType: 3, nodeValue: 'まれ', parentNode: rt };
+  const rtText = { nodeType: 3, nodeValue: 'まれ', parentNode: rt, parentElement: rt };
   rt.childNodes = [rtText];
   rt.closest = tagClosest(rt);
   const baseText = { nodeType: 3, nodeValue: spec.baseText || '稀', baseRects: spec.baseRects };
@@ -91,9 +79,11 @@ function makeRuby(spec, opts) {
     const wrapper = { nodeType: 1, tagName: 'SPAN', childNodes: [baseText], parentNode: ruby };
     wrapper.closest = tagClosest(wrapper);
     baseText.parentNode = wrapper;
+    baseText.parentElement = wrapper;
     ruby.childNodes = [wrapper, rt];
   } else {
     baseText.parentNode = ruby;
+    baseText.parentElement = ruby;
     ruby.childNodes = [baseText, rt];
   }
   return { ruby, rt, baseText, fs: opts.fs, rfs: opts.rfs };

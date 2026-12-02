@@ -260,26 +260,53 @@ test("the non-body text rule is written once in JS (selection.js)", () => {
   }
 });
 
-// 注入阅读器正文文档、遍历正文的脚本不止引擎文件：Dart 里还内嵌着几段（有声书句子标注、
-// 收藏高亮桥）。fushi/lib 下每个含 createTreeWalker 的 Dart 文件都要在这里归类：注入阅读器
-// 正文文档的进 READER_BODY_DART（与引擎文件同受下面的约束；它们现在都经 fushiSelection 的
-// walker，不再自建 createTreeWalker），注入别的文档的写明是哪个文档。
-// 新文件没归类就红，免得又冒出一段绕开唯一判据的正文遍历（`__fushiAnnotate` 曾按 nodeName
+// 注入阅读器正文文档的脚本不止引擎文件：Dart 里还内嵌着不少（有声书句子标注、收藏高亮桥、
+// 阅读页 evaluateJavascript 的片段……）。fushi/lib 下每个内嵌了碰 DOM 的 JS 的 Dart 文件
+// （去掉注释后出现 createTreeWalker / closest / nodeName / window.fushiSelection /
+// window.fushiReader）都要按**注入目标文档**在这里登记，不按「是否含 walker」登记：注入阅读器
+// 正文文档的进 READER_BODY_DART（与引擎文件同受下面的约束：非正文判据、TreeWalker 过滤、
+// ruby 不自判），注入别的文档的写明是哪个文档（同时注入正文与别的文档的算正文）。
+// 新文件没登记就红，免得又冒出一段绕开唯一判据的正文脚本（`__fushiAnnotate` 曾按 nodeName
 // 自判 ruby、不跳过 style，把 <style> 的文字包进 span 让整张样式表失效）。
 const FUSHI_LIB = fileURLToPath(new URL("../../fushi/lib/", import.meta.url));
 const READER_BODY_DART = [
   "src/media/audiobook/audiobook_bridge.dart",
   "src/media/audiobook/highlight_bridge.dart",
+  "src/pages/implementations/reader_fushi/audiobook.part.dart",
+  "src/pages/implementations/reader_fushi/chrome.part.dart",
+  "src/pages/implementations/reader_fushi/jump_history.part.dart",
+  "src/pages/implementations/reader_fushi/navigation.part.dart",
+  "src/pages/implementations/reader_fushi/seamless.part.dart",
+  "src/pages/implementations/reader_fushi/webview.part.dart",
+  "src/pages/implementations/reader_fushi_page.dart",
+  "src/reader/reader_caret_scripts.dart",
+  "src/reader/reader_controller_word_step_scripts.dart",
+  "src/reader/reader_located_range_script.dart",
+  "src/reader/reader_pagination_scripts.dart",
+  "src/reader/reader_selection_scripts.dart",
 ];
 const OTHER_DOCUMENT_DART = {
   "src/media/audiobook/lyrics_mode_html.dart": "歌词模式自己生成的歌词文档",
   "src/reader/reader_lyrics_caret_scripts.dart": "歌词文档的光标",
+  "src/media/manga/manga_bubble_focus_js.dart": "漫画页（气泡聚焦）",
+  "src/media/manga/manga_bubble_zoom_js.dart": "漫画页（气泡放大）",
   "src/media/manga/manga_controller_cursor_scripts.dart": "漫画页（OCR 文字框）",
+  "src/media/manga/manga_overlay_html.dart": "漫画页（OCR 叠加层）",
   "src/mining/tyrano_dom/tyrano_dom_observer_script.dart": "TyranoScript 游戏页",
+  "src/pages/implementations/dictionary_popup_webview.dart": "词典弹窗",
+  "src/pages/implementations/dict_style_preview.dart": "词典样式预览",
+  "src/pages/implementations/srs/srs_card_face.dart": "复习卡面",
+  "src/pages/implementations/srs/srs_card_lookup.dart": "复习卡面（取词）",
+  "src/srs/srs_card_defs_layout.dart": "复习卡面（释义排版）",
+  "src/srs/srs_card_media.dart": "复习卡面（媒体）",
   "src/srs/srs_card_translation_blur.dart": "复习卡面",
+  "src/web_browser/features/play_in_fushi/play_in_fushi_feature.dart": "内置浏览器网页",
   "src/web_browser/features/study/web_study_script.dart": "内置浏览器网页",
   "src/web_browser/tab_view/web_browser_page_scripts.dart": "内置浏览器网页",
 };
+/** 去掉注释后仍碰 DOM 的 JS 标记（登记的触发条件）。 */
+const DOM_SCRIPT_MARKER =
+  /createTreeWalker\(|\.closest\(|\.nodeName\b|window\.fushiSelection\b|window\.fushiReader\b/;
 
 function dartFilesUnder(dir, rel = "") {
   const out = [];
@@ -311,16 +338,15 @@ function treeWalkerCalls(source) {
   return calls;
 }
 
-test("every Dart file that walks DOM text says which document it runs in", () => {
-  const walkers = dartFilesUnder(FUSHI_LIB)
-    .filter((path) => readFileSync(join(FUSHI_LIB, path), "utf8").includes("createTreeWalker("))
+test("every Dart file with DOM-touching JS says which document it is injected into", () => {
+  const domScripts = dartFilesUnder(FUSHI_LIB)
+    .filter((path) => DOM_SCRIPT_MARKER.test(stripComments(readFileSync(join(FUSHI_LIB, path), "utf8"))))
     .sort();
-  const classified = new Set([...READER_BODY_DART, ...Object.keys(OTHER_DOCUMENT_DART)]);
-  assert.deepEqual(walkers.filter((path) => !classified.has(path)), []);
-  assert.deepEqual(Object.keys(OTHER_DOCUMENT_DART).filter((path) => !walkers.includes(path)), []);
-  for (const [path, source] of readerBodyDartSources()) {
-    assert.ok(source.includes("window.fushiSelection."), `${path} walks the reader body via fushiSelection`);
-  }
+  const registered = [...READER_BODY_DART, ...Object.keys(OTHER_DOCUMENT_DART)];
+  assert.deepEqual(domScripts.filter((path) => !registered.includes(path)), []);
+  // 登记表不留过期项（文件删了 / 不再碰 DOM 就从表里拿掉），也不重复登记。
+  assert.deepEqual(registered.filter((path) => !domScripts.includes(path)), []);
+  assert.equal(new Set(registered).size, registered.length);
 });
 
 // 阅读器正文文档里的 TreeWalker 一律问唯一判据：过滤器里委托 isNonBodyText（正文）或
@@ -337,10 +363,14 @@ test("every Dart file that walks DOM text says which document it runs in", () =>
 const ownRubyTagRules = [
   // 引号里恰好是一个 ruby 标签名（Dart 内嵌 JS 里引号可能带反斜杠转义）：'ruby'、"RT"、\'rt\'。
   /\\?(['"`])(?:ruby|rt|rp|rtc|rb)\\?\1/i,
-  // 选择器列表里排在后面的 ruby 标签：'a[href], ruby, rt'、'p > rt'。
-  /['"`][^'"`\n]*[,>+~]\s*(?:ruby|rt|rp|rtc|rb)\s*(?:[,>+~'"`\\]|$)/im,
+  // 选择器里排在别的片段后面的 ruby 标签，组合子含后代（空白）：'a[href], ruby, rt'、'p > rt'、
+  // 'p rt'、':scope rt'、'[lang] ruby'、':not(p) > rt'。前面必须已有一个选择器片段（词、`]`、
+  // `)`、`*`），后面必须是选择器的延续或字面量结尾。
+  /['"`][^'"`\n]*[\w\])*][,>+~\s]+(?:ruby|rt|rp|rtc|rb)(?=[\s,>+~'"`\\.:[#]|$)/im,
   // 以 ruby 标签开头的选择器：'ruby rt'、'rt, rp'、'ruby.x'。
   /['"`](?:ruby|rt|rp|rtc|rb)\s*[,>+~ .:[]/i,
+  // 正则字面量里的标签名分支：/^(ruby|rt)$/i.test(n.nodeName)、/(?:rt|rp)/。
+  /\/\^?\((?:\?:)?(?:ruby|rt|rp|rtc|rb)\|/i,
   // 按节点名比对，不论字面量大小写。
   /(?:nodeName|tagName|localName)\b[^;\n]{0,40}[!=]==?\s*\\?['"`](?:ruby|rt|rp|rtc|rb)\b/i,
 ];
@@ -359,6 +389,44 @@ function ownRubyTagHit(source) {
   }
   return null;
 }
+
+// 守卫自身的变异用例：这些写法都在按标签名自判 ruby，必须被抓到；对照组是正文脚本里合法出现
+// 的写法（经 fushiSelection 的 API、名字里带 ruby 的标识符、注释、无关的选择器），不得误报。
+test("the own-ruby-tag guard catches every selector and comparison spelling", () => {
+  const caught = {
+    closestUpper: "x.closest('RUBY')",
+    descendant: "root.querySelectorAll('p rt')",
+    scopeDescendant: "el.querySelector(':scope rt')",
+    attrDescendant: "el.closest('[lang] ruby')",
+    descendantChain: "el.querySelectorAll('div ruby span')",
+    notChild: "el.closest(':not(p) > rt')",
+    list: "target.closest('a[href], ruby, rt, rp')",
+    leading: "el.querySelectorAll('ruby rt')",
+    dartEscaped: String.raw`var r = el.closest(\'ruby\');`,
+    switchCase: "switch (n.localName) { case 'rt': return 1; }",
+    tagArray: "['RUBY','RT'].indexOf(n.nodeName)",
+    nodeNameCompare: "if (n.nodeName === 'RT') {}",
+    regexAlternation: "if (/^(ruby|rt)$/i.test(n.nodeName)) return n;",
+    regexNonCapturing: "if (/(?:rt|rp)/i.test(n.localName)) return n;",
+    ancestorHelper: "return closestAncestor(node, this.root, 'ruby');",
+    afterUrlLiteral: "var u = 'https://x'; el.closest('rt');",
+  };
+  const missed = Object.entries(caught).filter(([, code]) => ownRubyTagHit(code) === null);
+  assert.deepEqual(missed, []);
+  const clean = {
+    api: "const r = window.fushiSelection.rubyForNode(node);",
+    selectorConst: "el.closest(window.fushiSelection.rubyAnnotationSelector)",
+    identifiers: "const rubyText = rubyTextOf(ruby); if (containsRuby(root)) {}",
+    comment: "// skip <ruby> and closest('rt')\n/* querySelector('p rt') */ const a = 1;",
+    otherSelector: "doc.querySelectorAll('p span.word, div > a')",
+    logicalOr: "if (x || rt) return rt;",
+    prose: "const label = 'Hide furigana';",
+  };
+  const falseHits = Object.entries(clean)
+    .map(([name, code]) => [name, ownRubyTagHit(code)])
+    .filter(([, hit]) => hit !== null);
+  assert.deepEqual(falseHits, []);
+});
 
 test("every reader-body text walker delegates to the single non-body rule", () => {
   const sources = [
