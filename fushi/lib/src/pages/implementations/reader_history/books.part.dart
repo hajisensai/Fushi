@@ -1947,26 +1947,19 @@ extension _ReaderHistoryBooks on _ReaderFushiHistoryPageState {
 
   /// 书架卡片菜单「重新导入」（字幕书）：音频 + 字幕两半一起换。
   ///
-  /// **先按播放侧真相分流**，这是旧实现最要命的 bug：EPUB 有声书除了 `audiobooks`
-  /// 行还会落一条配对的 `srt_books` 行（`srtbook_epub_<bookKey>`，TODO-894 为打通
-  /// 同步导出），书架把它渲染成 SRT 卡片，于是这个菜单项也出现在**有声书**卡上。
-  /// 旧实现无条件走 [SrtBookRepository.replaceAudio] 写 `SrtBooks.audioPaths`，
-  /// 而 [AudiobookSessionLauncher.resolve] 是**先查 `Audiobooks` 再回退 `SrtBooks`**
-  /// 的——命中 Audiobooks 就返回，刚写的新音频永远读不到。用户报的「导入音频没用」
-  /// 就是这条：写了，但播放侧根本不看那一列。
+  /// **先按有声书身份分流**：EPUB / 漫画有声书除了 `audiobooks` 行还有一条配对的
+  /// `srt_books` 行（`srtbook_epub_<bookKey>`），书架把它渲染成 SRT 卡片，这个菜单项
+  /// 因此也出现在有声书卡上。配对行的身份绑定在正文书上（[SrtBook.textBookKey]），
+  /// cue 与进度都在正文 bookKey 命名空间：交给有声书导入对话框（它会补 `audiobooks`
+  /// 行、音频与字幕两半都能换）。只有独立字幕书走字幕书重新导入。
   ///
-  /// 判据用「该 bookKey 是否有 `audiobooks` 行」而不是 uid 形态：它正是 resolve 的
-  /// 判据本身，与播放侧逐字同源，不会因为 uid 命名将来变形而悄悄漂开。
+  /// 判据只看身份绑定，不看「这个 bookKey 有没有 `audiobooks` 行」：只剩配对行的有声书
+  /// 没有那一行，按表判会把它当独立字幕书，换完字幕 cue 落进它不读的命名空间（v183 I1
+  /// 复审）。
   Future<void> _openSrtBookReimport(SrtBook book) async {
-    final String bookKey = book.bookKey;
-    final AudiobookRow? audiobookRow = bookKey.isEmpty
-        ? null
-        : await appModel.database.getAudiobookByBookKey(bookKey);
-    if (!mounted) return;
-
-    if (audiobookRow != null) {
-      // 播放侧读 Audiobooks：交给管那张表的对话框（它音频/字幕两半都能换）。
-      await _openAudiobookImportForKey(bookKey);
+    final String? textBookKey = book.textBookKey;
+    if (textBookKey != null) {
+      await _openAudiobookImportForKey(textBookKey);
       return;
     }
 

@@ -3224,14 +3224,18 @@ mixin _FushiDbLibrary on _$FushiDatabase, _FushiDbTagsSync, _FushiDbMediaLinks {
           ))
           .getSingleOrNull();
 
+  /// 整组替换命名空间 [bookKey] 下的 cue。cue 落在哪个命名空间**只由 [bookKey] 决定**：
+  /// 每条 companion 自带的 `book_key` 一律改写成 [bookKey]。调用方解析字幕时手上常是
+  /// 另一个键（字幕书 uid），若照 companion 写，就会先删空 [bookKey] 再把新 cue 写进别的
+  /// 命名空间——会话按身份读 [bookKey]，换完字幕 cue 全丢（v183 I1 复审）。
   Future<void> replaceCuesForBook(
     String bookKey,
     List<AudioCuesCompanion> cues,
   ) => transaction(() async {
     await (delete(audioCues)..where((t) => t.bookKey.equals(bookKey))).go();
     await batch((b) {
-      for (final c in cues) {
-        b.insert(audioCues, c);
+      for (final AudioCuesCompanion c in cues) {
+        b.insert(audioCues, c.copyWith(bookKey: Value<String>(bookKey)));
       }
     });
   });

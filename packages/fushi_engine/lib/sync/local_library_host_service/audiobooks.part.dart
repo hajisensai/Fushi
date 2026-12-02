@@ -199,14 +199,22 @@ final class LocalAudiobookLibraryHost extends _LibraryHostModule
   }
 
   /// 廉价判断 host 库是否存在 wire 身份为 [identity] 的有声书（BUG-471a）：只查身份
-  /// 与它名下的行，不触发 [exportAudiobook] 的整包打包 zip I/O。与
-  /// [putAudiobookPosition] 自身用的存在性闸门同一判据。
+  /// 与它名下的行，不触发 [exportAudiobook] 的整包打包 zip I/O。判据只在
+  /// [_existingAudiobookIdentity] 一处，进度读写的存在性闸门用同一个函数。
   @override
   Future<bool> audiobookExists(String identity) async {
     _assertSafeName(identity);
+    return await _existingAudiobookIdentity(identity) != null;
+  }
+
+  /// wire 身份 [identity] 换算成 host 库里**存在**的有声书身份（[AudiobookIdentityRows.exists]）；
+  /// 不存在时 null。[audiobookExists]、进度读写都经它：v182 的「先查 audiobooks 行、再按
+  /// uid 查 srt_books 行」会放行配对行 uid（`srtbook_epub_*`），往迁移已并掉的 uid 命名
+  /// 空间写孤儿进度（v183 I1 复审）。
+  Future<AudiobookIdentity?> _existingAudiobookIdentity(String identity) async {
     final AudiobookIdentityRows? rows =
         await loadAudiobookIdentityRowsByWireIdentity(_db, identity);
-    return rows?.exists ?? false;
+    return rows != null && rows.exists ? rows.identity : null;
   }
 
   /// 把有声书包文件导入 host（解包写 DB + 音频文件）。
@@ -251,16 +259,29 @@ final class LocalAudiobookLibraryHost extends _LibraryHostModule
   /// 向后兼容：旧数据只写位置不写时间戳，缺时间戳时记 0，被任何带时间戳的对端进度
   /// 在 [resolvePositionLww] 中盖过——既能读出旧本机播放位置，又不让无时间戳
   /// 旧值盖过更新的对端进度。
+  ///
+  /// [identity] 是 wire 身份（[AudiobookIdentity.progressKey]）；host 库没有这本有声书时
+  /// 恒为 `(0, 0)`（存在性判据同 [audiobookExists]），不读任意键空间的残留进度。
   @override
   Future<({int positionMs, int updatedAtMs})> getAudiobookPosition(
-    String bookKey,
+    String identity,
+  ) async {
+    final AudiobookIdentity? resolved = await _existingAudiobookIdentity(
+      identity,
+    );
+    if (resolved == null) return (positionMs: 0, updatedAtMs: 0);
+    return _readAudiobookPosition(resolved.progressKey);
+  }
+
+  Future<({int positionMs, int updatedAtMs})> _readAudiobookPosition(
+    String progressKey,
   ) async {
     final int pos = await _db.getPrefTyped<int>(
-      audiobookPositionPrefKey(bookKey),
+      audiobookPositionPrefKey(progressKey),
       0,
     );
     final int at = await _db.getPrefTyped<int>(
-      audiobookPositionAtPrefKey(bookKey),
+      audiobookPositionAtPrefKey(progressKey),
       0,
     );
     return (positionMs: pos, updatedAtMs: at);
@@ -288,19 +309,20 @@ final class LocalAudiobookLibraryHost extends _LibraryHostModule
     int updatedAtMs, {
     List<int>? expectedPositionsMs,
   }) async {
-    final String bookKey = identity;
-    // host 库不存在该有声书 → missing（防任意 client 上报任意 key 写脏 prefs）。
-    // srt-backed 按 bookKey 查 Audiobooks；纯 SRT standalone 按 uid 查 SrtBooks。
-    // 进度 pref key = audiobook_pos_<identity>：standalone 的 identity=uid 恰为
-    // SrtBook 进度键，故写穿即写到正确命名空间。
-    if (await _db.getAudiobookByBookKey(bookKey) == null &&
-        await _db.getSrtBookByUid(bookKey) == null) {
+    // host 库不存在该有声书 → missing（防任意 client 上报任意 key 写脏 prefs）。判据与
+    // [audiobookExists] 是同一个函数；写进身份的 progress_key（正文书绑定是正文 bookKey、
+    // 独立字幕书是 uid），不写调用方传来的原串。
+    final AudiobookIdentity? resolved = await _existingAudiobookIdentity(
+      identity,
+    );
+    if (resolved == null) {
       return const LivePositionWriteOutcome(
         result: LiveWriteResult.missing,
         positionMs: 0,
         updatedAtMs: 0,
       );
     }
+    final String bookKey = resolved.progressKey;
     // 读-比较-写在同步状态窄锁内（与 [putBookProgress] 同纪律）：两个对端并发上报
     // 不会互相用旧值盖掉对方；不用 _runExclusive，免得排在本机整轮同步后面超时。
     // 同时放进一个 DB 事务（BUG-3537）：本机出站同步落地在事务里比较后写入，这里
@@ -310,7 +332,7 @@ final class LocalAudiobookLibraryHost extends _LibraryHostModule
     await _runSyncStateExclusive(
       () => _db.transaction(() async {
         final ({int positionMs, int updatedAtMs}) current =
-            await getAudiobookPosition(bookKey);
+            await _readAudiobookPosition(bookKey);
         // BUG-3367：上报戳截到 host 当前时刻 + 余量；已存的超限毒戳按 0 比较以便自愈。
         final ({
           LiveWriteResult result,

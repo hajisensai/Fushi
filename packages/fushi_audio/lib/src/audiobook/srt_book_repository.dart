@@ -236,7 +236,7 @@ class SrtBookRepository {
 
   /// [row] 是不是 EPUB / 漫画有声书的配对行（身份绑定在正文书上）。
   static bool _isBookBound(SrtBookRow row) =>
-      row.audiobookId.startsWith(kAudiobookIdBookPrefix);
+      bookKeyOfAudiobookId(row.audiobookId) != null;
 
   /// 配对行登记的音频是同一本有声书的第二份登记：改了它，同一身份的 `audiobooks` 行
   /// 一起改成同一组（同一事务里调）。会话按身份取 `audiobooks` 行的音频，只改配对行

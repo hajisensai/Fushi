@@ -77,6 +77,15 @@ const String kEpubBackedSrtUidPrefix = 'srtbook_epub_';
 /// 有正文书 [bookKey] 的身份（Dart 侧换算用，与 SQL 同公式）。
 String audiobookIdForBook(String bookKey) => '$kAudiobookIdBookPrefix$bookKey';
 
+/// 身份 [audiobookId] 绑定的正文书 bookKey：`bk:<bookKey>` 返回 bookKey，独立字幕书
+/// （`srt:<uid>`）或还没落库的空串返回 null。「一条 `srt_books` 行是 EPUB / 漫画有声书的
+/// 第二份登记还是独立字幕书」只认它（行上的 `audiobook_id` 由触发器写定），不看「这个
+/// bookKey 有没有 `audiobooks` 行」——只剩配对行的有声书没有那一行，照样是正文书的配音。
+String? bookKeyOfAudiobookId(String audiobookId) =>
+    audiobookId.startsWith(kAudiobookIdBookPrefix)
+    ? audiobookId.substring(kAudiobookIdBookPrefix.length)
+    : null;
+
 /// 独立字幕书 [uid] 的身份（Dart 侧换算用，与 SQL 同公式）。
 String audiobookIdForStandaloneSrt(String uid) => '$kAudiobookIdSrtPrefix$uid';
 

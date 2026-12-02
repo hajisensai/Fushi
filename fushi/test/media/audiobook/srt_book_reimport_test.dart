@@ -323,6 +323,17 @@ void main() {
     expect(row, isNotNull);
     expect(row!.chaptersJson, chaptersJson);
     expect(row.chapterCount, 1);
+
+    // 只剩配对行（没有 audiobooks 行）的书：身份绑在正文书上，新 cue 落在正文 bookKey
+    // 命名空间（会话与 cuesFor 读的那个），uid 命名空间一条不留（v183 I1 复审）。
+    expect(
+      (await db.getCuesForBook(bookKey)).map((AudioCueRow c) => c.cueText),
+      <String>['新句一'],
+    );
+    expect(await db.getCuesForBook(uid), isEmpty);
+    expect((await repo.cuesFor(uid)).map((AudioCue c) => c.text), <String>[
+      '新句一',
+    ]);
   });
 
   test('普通字幕书换字幕：正文必须跟着用新 cue 重建', () async {

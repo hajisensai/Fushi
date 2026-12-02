@@ -26,6 +26,7 @@ import 'package:fushi_engine/media/video/subtitle/video_subtitle_language_resolv
 import 'package:fushi_audio/fushi_audio_core.dart'
     show
         AudioCue,
+        AudiobookIdentity,
         AudiobookIdentityRows,
         AudiobookRepository,
         StandaloneSrtTextBinding,

@@ -213,28 +213,37 @@ class _AudiobookHandlers {
     }
 
     // 先把会失败的判据全部同步做完（参数错直接 4xx），任务里只剩真正的执行。
+    // 分派只看有声书身份（[SrtBook.textBookKey]）：独立字幕书走字幕书重新导入；配对行
+    // （EPUB / 漫画有声书的第二份登记）与书键一样按正文书处理。不按「有没有 audiobooks
+    // 行」判——只剩配对行的有声书没有那一行，却仍是正文书的配音（v183 I1 复审）。
     final SrtBookRepository srtRepo = SrtBookRepository(_db);
-    String bookKey;
-    SrtBook? srt;
+    final String bookKey;
+    SrtBook? standaloneSrt;
     if (key.store == LibraryCtlStore.srt) {
-      srt = await srtRepo.findByUid(key.id);
+      final SrtBook? srt = await srtRepo.findByUid(key.id);
       if (srt == null) throw CtlFailure.notFound('书架里没有 ${key.wire}');
-      bookKey = srt.bookKey;
+      final String? textBookKey = srt.textBookKey;
+      if (textBookKey == null) standaloneSrt = srt;
+      bookKey = textBookKey ?? '';
     } else {
       bookKey = key.id;
     }
     final AudiobookRepository audiobookRepo = AudiobookRepository(_db);
+    // 正文书现有的有声书登记：`audiobooks` 行，只剩配对行时按配对行登记的音频与字幕
+    // （[AudiobookSessionRecord.playbackAudiobook]，同一身份的第二份登记）。
     final Audiobook? existing = bookKey.isEmpty
         ? null
-        : await audiobookRepo.findByBookKey(bookKey);
+        : (await audiobookRepo.resolveSession(
+            audiobookIdForBook(bookKey),
+          ))?.playbackAudiobook;
     // 正在播的就是这本时先停：换音频会删 / 换持久目录里的文件，句柄不放掉必失败。
     Future<void> stopPlayback() => _app.audiobookSession.stopIfPlayingAny(
       <String>[key.id, if (bookKey.isNotEmpty) bookKey],
     );
 
-    if (srt != null && existing == null) {
-      // 播放侧读 SrtBooks 的字幕书：交给字幕书重新导入（换字幕连带重建正文）。
-      final String uid = srt.uid;
+    if (standaloneSrt != null) {
+      // 独立字幕书：交给字幕书重新导入（换字幕连带重建正文）。
+      final String uid = standaloneSrt.uid;
       return _startTask(
         call,
         kind: 'attach',
@@ -377,7 +386,8 @@ class _AudiobookHandlers {
     if (key.store == LibraryCtlStore.srt) {
       final SrtBook? srt = await SrtBookRepository(_db).findByUid(key.id);
       if (srt == null) throw CtlFailure.notFound('书架里没有 ${key.wire}');
-      bookKey = srt.bookKey;
+      // 只有绑定正文书的有声书能重新匹配；独立字幕书（含 cue 生成的正文）没有可匹配的正文。
+      bookKey = srt.textBookKey ?? '';
     }
     final AudiobookRepository repo = AudiobookRepository(_db);
     final Audiobook? ab = bookKey.isEmpty

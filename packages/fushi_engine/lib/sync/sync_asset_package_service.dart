@@ -255,8 +255,12 @@ class SyncAssetPackageService {
     final AudiobookRow? audiobook = effectiveBookKey.isNotEmpty
         ? await _db.getAudiobookByBookKey(effectiveBookKey)
         : null;
-    // cue 命名空间：srt-backed=bookKey（Audiobook cue）；纯 SRT=uid（SrtBook cue）。
-    final String cueKey = audiobook != null ? effectiveBookKey : srtBookUid;
+    // cue 命名空间：srt-backed=bookKey（Audiobook cue）；否则是这条 srt 行身份的命名空间
+    // （[SrtBookRepository.stateKeyOf]：独立字幕书是 uid，只剩配对行的有声书是正文
+    // bookKey——v183 起它的 cue 在那里，按 uid 取会导出空包，v183 I1 复审）。
+    final String cueKey = audiobook != null
+        ? effectiveBookKey
+        : await SrtBookRepository(_db).stateKeyOf(srtBookUid);
     final List<AudioCueRow> cues = await _db.getCuesForBook(cueKey);
     // TODO-1165：SRT 书标签名（标签每设备本地，跨设备按名带进 manifest）。
     final List<BookTagRow> srtTags = await _db.getTagsForSrtBook(srtBook.uid);
@@ -710,9 +714,11 @@ class SyncAssetPackageService {
           }
         }
 
-        // 纯 SRT cue 键 = uid（SrtBook cue 命名空间，见 SrtBookRepository.cuesFor）。
+        // cue 落在这条行身份的命名空间（[SrtBookRepository.stateKeyOf]，行刚写下、身份由
+        // 触发器定）：独立字幕书是 uid；对端只剩配对行的有声书以纯 SRT 包发来时，本机配对行
+        // 的身份绑定在正文书上，cue 要落在正文 bookKey 下，会话才读得到。
         await _db.replaceCuesForBook(
-          uid,
+          await SrtBookRepository(_db).stateKeyOf(uid),
           cues.map((Object? raw) {
             final Map<String, Object?> cue = _typedMap(raw);
             return AudioCuesCompanion.insert(
@@ -805,7 +811,11 @@ class SyncAssetPackageService {
     final AudiobookRow? audiobook = effectiveBookKey.isNotEmpty
         ? await _db.getAudiobookByBookKey(effectiveBookKey)
         : null;
-    final String cueKey = audiobook != null ? effectiveBookKey : srtBookUid;
+    // cue 命名空间同 [exportAudioDatabasePackage]（身份的命名空间，不按「有没有
+    // audiobooks 行」退回 uid）。
+    final String cueKey = audiobook != null
+        ? effectiveBookKey
+        : await SrtBookRepository(_db).stateKeyOf(srtBookUid);
     final List<AudioCueRow> cues = await _db.getCuesForBook(cueKey);
     final _EffectiveAudio audiobookAudio = audiobook == null
         ? const _EffectiveAudio.empty()
@@ -952,7 +962,8 @@ class SyncAssetPackageService {
         await (_db.update(_db.srtBooks)
               ..where(($SrtBooksTable t) => t.id.equals(local.id)))
             .write(SrtBooksCompanion(srtPath: Value(srtPath)));
-        await _replaceCuesKeepingPosition(uid, cueRows(uid));
+        final String cueKey = await SrtBookRepository(_db).stateKeyOf(uid);
+        await _replaceCuesKeepingPosition(cueKey, cueRows(cueKey));
       });
       // BUG-4197：阅读器按文本相等把 cue 配回正文，换了 cue 就得按新 cue 重建正文
       // （与本机「重新导入字幕」同一个实现）；没有生成的正文（旧书）就不动。
