@@ -56524,8 +56524,11 @@ class MangaChapterStateRow extends DataClass
   /// 该章读到的 0-based 页码。
   final int lastPage;
 
-  /// webtoon 页内分数（千分比 0..1000），与 `ReaderPositions.charOffset` 同编码。
-  /// -1 = 无精确偏移。
+  /// webtoon 页内分数（千分比 0..1000），与 `ReaderPositions.charOffset` 同编码；翻页 0。
+  /// -1 = 「重置 / 回到开头」标记，只由重置（单章作品写重置位置）与标未读写——单章作品
+  /// 那一章投影成书级进度后，书架按「第 0 页 + -1」认重置（`isPageBasedResetPosition`）。
+  /// v182 及以前这里的 -1 是「无精确偏移」，v183 的 `l1/manga` 把单章作品的收成 0。
+  /// 列缺省 -1 是旧 schema 冻结的，写口一律显式传值（`saveMangaChapterState` 缺省 0）。
   final int lastFraction;
 
   /// 该章总页数；拉过页表才知道，未知为 NULL。
