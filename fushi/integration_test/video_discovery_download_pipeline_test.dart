@@ -24,6 +24,7 @@ import 'package:fushi_engine/media/video/subtitle/video_subtitle_provider.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:path/path.dart' as p;
+import '../../packages/fushi_engine/test/support/pipeline_test_hooks.dart';
 
 const String _torrentHash = '0123456789abcdef0123456789abcdef01234567';
 const VideoDownloadBackendTarget _backendTarget = VideoDownloadBackendTarget(
@@ -99,6 +100,7 @@ void registerVideoDiscoveryDownloadPipelineTests() {
         libraryRoot: library,
       );
       pipeline = VideoDownloadPipelineService(
+        hooks: testPipelineHooks(),
         database: database,
         resourceRegistry: resourceRegistry,
         subtitleRegistry: subtitleRegistry,

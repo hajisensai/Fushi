@@ -116,17 +116,10 @@ else {
     }
 }
 
-# --- 注册 i18n json 的按 key 三方合并驱动 -----------------------------------
-# .gitattributes 把 fushi/lib/i18n/*.i18n.json 标成 merge=fushi-i18n-json；驱动命令
-# 本身只能放 git config(不入库)。写的是仓库级 config，主 checkout 与所有 worktree
-# 共用，幂等。没注册时 git 退回按行合并，不会出错，只是相邻 key 照样冲突。
-& git -C $here config merge.fushi-i18n-json.name "Fushi i18n JSON key-level merge"
-# 经 tool/git_hooks/i18n_merge_driver.sh：清掉 git 传给驱动的 GIT_DIR 等变量、用 pub get 那份
-# SDK 的 dart。直接 `dart ...` 会走 Flutter 包装脚本，它在 worktree 里继承 GIT_DIR 后把本仓
-# HEAD 当成 SDK 版本，重建工具并把 flutter.version.json 写坏（2026-11-27 实测）。
-& git -C $here config merge.fushi-i18n-json.driver "sh tool/git_hooks/i18n_merge_driver.sh %O %A %B"
-Write-Host "OK i18n json 合并驱动已注册(merge.fushi-i18n-json)" -ForegroundColor Green
-
+# --- git 合并驱动 + strings.g.dart 钩子 -------------------------------------------
+# .gitattributes 里 merge=<名> 的合并驱动（i18n json 按 key、docs/BUGS.md 按索引行）由
+# tool/git_hooks/install.sh 统一注册进仓库级 git config(bootstrap.sh 也跑它)，这里不另写。
+#
 # --- strings.g.dart 不入库：git 钩子 + 生成 -----------------------------------------
 # fushi/lib/i18n/strings.g.dart 由 fushi/tool/gen_i18n.dart 生成、不入库：切分支 / 合并会删掉
 # 或让它过期。tool/git_hooks/install.sh 往仓库级 hooks 目录(git rev-parse --git-path hooks，

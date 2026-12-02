@@ -13,6 +13,7 @@ import 'package:fushi_engine/media/torrent/bt_site_config.dart';
 import 'package:fushi_engine/media/torrent/anime_download_config.dart';
 import 'package:fushi/src/media/torrent/anime_download_plan.dart';
 import 'package:fushi_engine/media/torrent/nyaa_client.dart';
+import 'package:fushi_engine/media/torrent/routed_torrent_backend.dart';
 import 'package:fushi_engine/media/torrent/torrent_backend.dart';
 import 'package:fushi/src/media/video/anilist_client.dart';
 import 'package:fushi/src/models/app_model.dart';
@@ -174,8 +175,8 @@ class _FakeAppModel extends AppModel {
   final _MemPlanStore store = _MemPlanStore();
 
   @override
-  TorrentBackend createTorrentBackend(QbConnectionConfig config) =>
-      _FakeTorrentBackend();
+  RoutedTorrentBackend createTorrentBackend(QbConnectionConfig config) =>
+      RoutedTorrentBackend.single(config.backend, _FakeTorrentBackend());
 
   @override
   String get jimakuApiKey => 'key';
