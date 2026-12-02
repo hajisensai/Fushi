@@ -273,8 +273,8 @@ bool _nonEmptyJsonList(String? json) {
 }
 
 /// [from] 命名空间的 cue 整组替换 [to] 的（[from] 没有 cue 时 [to] 的不动），状态键逐键
-/// 覆盖。偏好表直接按 SQL 改（与 `i2/state` 同一做法：这些键在 v183 已退役，库的偏好
-/// 写入口拒写退役键）。
+/// 覆盖。偏好行经库的偏好入口改名（[FushiDatabase.renamePrefRows]：连值带 LWW 戳搬，
+/// 这些键在 v183 由 `i2/state` 退役后也照样放行）。
 Future<void> _adoptNamespace(
   FushiDatabase db, {
   required String from,
@@ -295,25 +295,10 @@ Future<void> _adoptNamespace(
       <Object?>[to, from],
     );
   }
-  for (final String prefix in kV182AudiobookStatePrefPrefixes) {
-    final String source = '$prefix$from';
-    if (await _scalarWith(
-          db,
-          'SELECT COUNT(*) FROM preferences WHERE "key" = ?1',
-          source,
-        ) ==
-        0) {
-      continue;
-    }
-    await db.customStatement(
-      'DELETE FROM preferences WHERE "key" = ?1',
-      <Object?>['$prefix$to'],
-    );
-    await db.customStatement(
-      'UPDATE preferences SET "key" = ?1 WHERE "key" = ?2',
-      <Object?>['$prefix$to', source],
-    );
-  }
+  await db.renamePrefRows(<String, String>{
+    for (final String prefix in kV182AudiobookStatePrefPrefixes)
+      '$prefix$from': '$prefix$to',
+  });
 }
 
 /// 删掉 [uid] 命名空间里从未被会话读过的 cue 与状态键，返回删掉的行数。
@@ -327,18 +312,14 @@ Future<int> _dropNamespace(FushiDatabase db, String uid) async {
     'DELETE FROM audio_cues WHERE book_key = ?1',
     <Object?>[uid],
   );
+  final List<String> stateKeys = <String>[];
   for (final String prefix in kV182AudiobookStatePrefPrefixes) {
-    removed += await _scalarWith(
-      db,
-      'SELECT COUNT(*) FROM preferences WHERE "key" = ?1',
-      '$prefix$uid',
-    );
-    await db.customStatement(
-      'DELETE FROM preferences WHERE "key" = ?1',
-      <Object?>['$prefix$uid'],
-    );
+    if (await db.getPref('$prefix$uid') != null) {
+      stateKeys.add('$prefix$uid');
+    }
   }
-  return removed;
+  await db.deletePrefs(stateKeys);
+  return removed + stateKeys.length;
 }
 
 Future<int> _scalarWith(FushiDatabase db, String sql, String arg) async {

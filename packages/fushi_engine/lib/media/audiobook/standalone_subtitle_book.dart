@@ -16,7 +16,6 @@ import 'package:fushi_engine/epub/book_title_conflict.dart';
 import 'package:fushi_engine/epub/epub_importer.dart';
 import 'package:fushi_engine/foundation/engine_log.dart';
 import 'package:fushi_engine/media/audiobook/audiobook_alignment_service.dart';
-import 'package:fushi_engine/media/import/epub_backed_srt_book.dart';
 import 'package:path/path.dart' as p;
 
 /// 导入进行到哪一步（调用方翻译成文案）。

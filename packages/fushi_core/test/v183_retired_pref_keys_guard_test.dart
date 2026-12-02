@@ -101,6 +101,39 @@ void main() {
         await db.deletePref(key);
         expect(await db.getPref(key), isNull);
       });
+
+      test('${family.staticName}：族内改名放行、跨族改名拒绝', () async {
+        final String other =
+            '${family.prefix}other${family.marker}'
+            'other${family.suffix}';
+        await db.customStatement(
+          'INSERT INTO preferences (key, value, updated_at) VALUES (?, ?, ?)',
+          <Object>[key, 's:old', 7],
+        );
+        await db.customStatement(
+          'INSERT INTO preferences (key, value, updated_at) VALUES (?, ?, ?)',
+          <Object>[other, 's:overwritten', 9],
+        );
+        // 跨族（退役 → 非退役、非退役 → 退役）不能借改名搬值。
+        await expectLater(
+          db.renamePrefRows(<String, String>{key: 'zz_not_retired'}),
+          throwsArgumentError,
+        );
+        await expectLater(
+          db.renamePrefRows(<String, String>{'zz_not_retired': key}),
+          throwsArgumentError,
+        );
+        expect(
+          await db.renamePrefRows(<String, String>{
+            key: other,
+            '${family.prefix}absent': '${family.prefix}absent2',
+          }),
+          1,
+        );
+        expect(await db.getPref(key), isNull);
+        expect(await db.getPref(other), 's:old');
+        expect(await db.getPrefUpdatedAt(other), 7, reason: 'LWW 戳随行带走');
+      });
     }
   });
 

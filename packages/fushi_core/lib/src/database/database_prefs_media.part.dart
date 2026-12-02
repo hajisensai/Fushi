@@ -112,6 +112,15 @@ mixin _FushiDbPrefsMedia
       );
       if (retired != null) throw retiredPrefWriteError(entry.key, retired);
     }
+    _addPrefWriteToFrame(entries, ticket);
+  }
+
+  /// [_recordPrefWrite] 的登记部分（不做退役键检查）：只有 [renamePrefRows] 直接用——
+  /// 改名不产生新值，退役族的行在段内改键名是在搬既有数据。
+  void _addPrefWriteToFrame(
+    Map<String, String?> entries, [
+    PrefWriteTicket? ticket,
+  ]) {
     final _PrefTxFrame? frame = _openPrefTxFrame();
     if (frame == null) {
       throw StateError(
@@ -135,6 +144,49 @@ mixin _FushiDbPrefsMedia
     if (_signalsOtherProcesses(rows.keys)) await _bumpPrefsVersion();
     _recordPrefWrite(rows);
   });
+
+  /// 偏好行改键名（迁移段用：键族换命名空间，如 v183 `i1/identity` 把配对行 uid 下的
+  /// 有声书状态键改到正文 bookKey 下）。[renames] 是 `旧键 → 新键`：旧键那一行连值带 LWW
+  /// 戳整行改名，新键已有的行被覆盖；旧键不存在的跳过。返回实际改名的行数。
+  ///
+  /// 改名不产生新值，所以退役键族（值等后面的段搬进专用表）也放行；但两端必须同属一个
+  /// 退役族或都不属于退役族——不能借改名把值写进退役族、或从退役族里搬出来。一个事务，
+  /// 按键类别抬一次 `prefs_version`，旧键记为删除、新键记为写入。
+  Future<int> renamePrefRows(Map<String, String> renames) async {
+    renames.forEach((String from, String to) {
+      if (v183RetiredPrefFamilyOf(from) != v183RetiredPrefFamilyOf(to)) {
+        throw ArgumentError.value(
+          '$from -> $to',
+          'renames',
+          'a preference row rename must stay within one retired-key family',
+        );
+      }
+    });
+    if (renames.isEmpty) return 0;
+    return transaction(() async {
+      final Map<String, String?> written = <String, String?>{};
+      int renamed = 0;
+      for (final MapEntry<String, String> rename in renames.entries) {
+        if (rename.key == rename.value) continue;
+        final PreferenceRow? source = await (select(
+          preferences,
+        )..where((t) => t.key.equals(rename.key))).getSingleOrNull();
+        if (source == null) continue;
+        await (delete(
+          preferences,
+        )..where((t) => t.key.equals(rename.value))).go();
+        await (update(preferences)..where((t) => t.key.equals(rename.key)))
+            .write(PreferencesCompanion(key: Value<String>(rename.value)));
+        written[rename.key] = null;
+        written[rename.value] = source.value;
+        renamed++;
+      }
+      if (renamed == 0) return 0;
+      if (_signalsOtherProcesses(written.keys)) await _bumpPrefsVersion();
+      _addPrefWriteToFrame(written);
+      return renamed;
+    });
+  }
 
   /// 不动 LWW 戳的写入口（同步游标、远端目录缓存、同步后端配置这类不参与跨设备 LWW 的
   /// 行）：与 [setPref] 的区别只有新插入的行戳为 0、已有行保留原戳。抬不抬 `prefs_version`

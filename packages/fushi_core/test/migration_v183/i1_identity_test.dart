@@ -406,7 +406,7 @@ INSERT INTO preferences (key, value, updated_at) VALUES
   ('audiobook_pos_P2', 'i:2', 1);
 ''');
       } finally {
-        raw.dispose();
+        raw.close();
       }
       await openWithCurrentCode(tmp);
     });
