@@ -342,14 +342,28 @@ runs:
       final String win = _code(
         read('packages/fushi_server/tool/build_windows_bundle.ps1'),
       );
+      // 只取 Invoke-Prepare 的函数体：verify 读原生登记表（python
+      // tool/native_crates.py artifacts windows --server）是对的方向，
+      // 「prepare 不依赖 python」的约束不能外溢到整份脚本。
+      final int prepareStart = win.indexOf('function Invoke-Prepare');
+      expect(prepareStart, greaterThanOrEqualTo(0), reason: '缺 Invoke-Prepare');
+      final RegExpMatch? prepareEnd = RegExp(
+        r'^(function |switch )',
+        multiLine: true,
+      ).firstMatch(win.substring(prepareStart + 1));
+      expect(prepareEnd, isNotNull, reason: 'Invoke-Prepare 之后应还有函数或 switch');
+      final String winPrepare = win.substring(
+        prepareStart,
+        prepareStart + 1 + prepareEnd!.start,
+      );
       ordered(
         'build_windows_bundle.ps1 Invoke-Prepare',
-        win.substring(win.indexOf('function Invoke-Prepare')),
+        winPrepare,
         'ci/apply-patches.sh',
         r'& $flutter pub get',
       );
       expect(
-        win,
+        winPrepare,
         isNot(contains('python')),
         reason: 'Windows prepare 不依赖 python / 原生登记表',
       );
