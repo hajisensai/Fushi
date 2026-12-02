@@ -147,9 +147,14 @@ void main() {
     expect(await titles(), <String>['Keep']);
     expect(Directory(drop.extractDir).existsSync(), isFalse);
     expect(File(p.join(libraryRoot.path, 'keep.epub')).existsSync(), isTrue);
-    expect((await BookSourceIndex.load(db, sourceId)).entries.keys, <String>[
-      'keep.epub',
-    ]);
+    expect(
+      (await SourceEntryIndex.load(
+        db,
+        sourceId,
+        SourceLibraryKind.book,
+      )).entries.keys,
+      <String>['keep.epub'],
+    );
   });
 
   test('删掉源漫画卷后重扫：回收该卷', () async {

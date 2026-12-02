@@ -114,8 +114,9 @@ import 'package:fushi_engine/media/source_library/library_prune_guard.dart'
     show LibraryPruneReport;
 import 'package:fushi_engine/media/video/stream_video_spec.dart';
 import 'package:fushi_engine/media/video/video_library_import.dart';
+import 'package:fushi_engine/media/source_library/source_entry_store.dart';
 import 'package:fushi_engine/media/video/video_library_prune.dart'
-    show pruneMissingVideoRows;
+    show pruneMissingVideoRows, syncVideoSourceMembers;
 
 export 'package:fushi_engine/media/library_scan/library_scan_host.dart'
     show SourceScanBlock;
@@ -433,8 +434,8 @@ class _MangaVolumeTally {
 /// 一次漫画来源扫描的**卷身份**上下文：来源扫描索引（源相对路径 → 书 uid，外加
 /// 「不是漫画」的负向表）+ 本轮在场的源 + 远端条目元数据。
 ///
-/// 与无头服务端同一张索引、同一个偏好键（`media_source_scan_index_<sourceId>`，引擎
-/// [BookSourceIndex]），同一个重复判据（[isDuplicateSourceBook]）。
+/// 与无头服务端同一张来源成员表（`source_entries`，引擎 [SourceEntryIndex]），同一个
+/// 重复判据（[isDuplicateSourceBook]）。
 class _MangaSourceIdentity {
   _MangaSourceIdentity._({
     required this.db,
@@ -457,7 +458,11 @@ class _MangaSourceIdentity {
     required ScanPlan plan,
     required List<SourceFileEntry> entries,
   }) async {
-    final BookSourceIndex index = await BookSourceIndex.load(db, source.id);
+    final SourceEntryIndex index = await SourceEntryIndex.load(
+      db,
+      source.id,
+      SourceLibraryKind.manga,
+    );
     index.retainUids(<String>{
       for (final BookSourceRow row in await loadBookSourceRows(db))
         if (row.uid.isNotEmpty) row.uid,
@@ -504,7 +509,7 @@ class _MangaSourceIdentity {
 
   /// 无来源（`sourceId` 为空）的同名行能否被本来源认领（[LibraryScanHost.claimsUnsourcedRows]）。
   final bool claimUnsourcedRows;
-  final BookSourceIndex index;
+  final SourceEntryIndex index;
   final Map<String, SourceFileEntry> _entryByPath;
 
   /// 扫描开始时递归列出的整份文件清单，按路径排序（gap-scanner-8）；只列了一层时
@@ -574,14 +579,11 @@ class _MangaSourceIdentity {
   /// 查询原样再认领一遍；认领的改动随整轮收尾的那次整份保存一起写。
   final Set<String> _unsavedRels = <String>{};
 
-  /// 把丢不起的改动逐条落盘（[BookSourceIndex.journal]，每个源一行、与索引大小无关）；
-  /// 没有是空操作——重扫一个全部已入库的来源一次都不写。此前这里整份重写索引，
-  /// 首扫 N 卷就是 N 次逐渐变大的整份写入，随卷数平方增长。
+  /// 把丢不起的改动逐条落盘（[SourceEntryIndex.persist]，只写这几行、与来源大小无关）；
+  /// 没有是空操作——重扫一个全部已入库的来源一次都不写。
   Future<void> checkpoint() async {
     if (_unsavedRels.isEmpty) return;
-    for (final String rel in _unsavedRels) {
-      await index.journal(db, rel);
-    }
+    await index.persist(db, _unsavedRels);
     _unsavedRels.clear();
   }
 
@@ -1103,8 +1105,8 @@ class _PurgeRun {
   final SourceLibraryKind kind;
   final Directory root;
 
-  /// 该根登记的来源行；null = 从没扫描过（只有按根路径认行的视频还有可清理的）。
-  final int? sourceId;
+  /// 该根登记的来源行（成员表挂在它上面）。
+  final int sourceId;
   final List<SourceFileEntry> entries;
   final ScanPlan plan;
   final bool force;
@@ -1545,9 +1547,8 @@ class _BookImportTally {
   }
 }
 
-/// 书籍来源一次扫描的「已入库的书」判据：来源扫描索引（引擎 [BookSourceIndex]，与漫画
-/// / 游戏来源同一个偏好键族 `media_source_scan_index_<sourceId>`，不升 schema）+ 标题
-/// 预判。目的是重扫时**已入库的书不再整本下载 / 解压 / 解析 / 计数**，再因同名被丢弃。
+/// 书籍来源一次扫描的「已入库的书」判据：来源成员表（`source_entries`，引擎
+/// [SourceEntryIndex]，与漫画 / 有声书 / 游戏来源同一张表）+ 标题预判。目的是重扫时**已入库的书不再整本下载 / 解压 / 解析 / 计数**，再因同名被丢弃。
 ///
 /// - 索引命中：`源相对路径 → 书 uid`，且那本书仍在库、仍归本来源、当时记下的内容指纹
 ///   （本地「字节数 + 修改时刻」/ 远端列目录给的 ETag 或大小 + 时间）与现在一致——
@@ -1558,7 +1559,7 @@ class _BookImportTally {
 ///   的标题本来就是文件名。预判的标题撞上库里的书 = 导入器用 [DuplicatePolicy.skip]
 ///   也会判重复，结论相同，只是省掉整本解析。远端 EPUB 不下载拿不到标题，照旧下载。
 ///
-/// 索引只在整轮收尾时存一次：丢了能找回来（下一轮标题预判 / 导入器判重复时按
+/// 认领只在整轮收尾时写回一次：丢了能找回来（下一轮标题预判 / 导入器判重复时按
 /// [record] 的同一判据重新认领），不必逐本落盘。
 class _BookSourceIdentity {
   _BookSourceIdentity._({
@@ -1582,7 +1583,11 @@ class _BookSourceIdentity {
     required bool claimUnsourcedRows,
     required List<SourceFileEntry> entries,
   }) async {
-    final BookSourceIndex index = await BookSourceIndex.load(db, source.id);
+    final SourceEntryIndex index = await SourceEntryIndex.load(
+      db,
+      source.id,
+      SourceLibraryKind.book,
+    );
     final List<BookSourceRow> rows = await loadBookSourceRows(db);
     index.retainUids(<String>{
       for (final BookSourceRow row in rows)
@@ -1617,7 +1622,7 @@ class _BookSourceIdentity {
 
   /// 无来源（`sourceId` 为空）的同名行能否被本来源认领（[LibraryScanHost.claimsUnsourcedRows]）。
   final bool claimUnsourcedRows;
-  final BookSourceIndex index;
+  final SourceEntryIndex index;
   final Map<String, BookSourceRow> _rowByUid;
 
   /// `sanitizeTtuFilename(书名)` → 书行：与导入器判重复（[resolveDuplicateTitle]
@@ -2292,11 +2297,16 @@ class SourceLibraryScanner {
       run.source.id,
       run.plan.videos.length + run.plan.playlists.length,
     );
-    // 导入前就在库里的行：对账只在它们上面判失效（本轮新导入的行文件必然在，
+    // 导入前就是本来源成员的条目：对账只在它们上面判失效（本轮新导入的行文件必然在，
     // 算进分母会让整库搬家刚好卡在比例阈值上放行）。
     final Set<String>? baselineVideoUids = run.prune
         ? <String>{
-            for (final VideoBookRow r in await _videoRepo.listAll()) r.bookUid,
+            for (final SourceEntryRow e in await SourceEntryStore(
+              _db,
+            ).entriesOf(run.source.id))
+              if (e.mediaType == SourceLibraryKind.video.dbValue &&
+                  e.mediaUid != null)
+                e.mediaUid!,
           }
         : null;
     // Video source imports both single videos and m3u8/m3u playlists
@@ -2322,11 +2332,28 @@ class SourceLibraryScanner {
         '${imported.firstError}',
       );
     }
+    // 成员对齐 + 收尾本轮：计划见到的文件（光盘按盘根）在场，其余成员标缺失。缺失
+    // 策略按宿主：app 只记状态（保留行），服务端接着对账回收。
+    final Set<String> foundVideoPaths = scanPlanVideoFoundPaths(run.plan);
+    await syncVideoSourceMembers(
+      _db,
+      sourceId: run.source.id,
+      rootPath: run.scanRoot,
+      isLocal: run.files.isLocal,
+      foundPaths: foundVideoPaths,
+      discRoots: <String>[
+        for (final ScanBlurayDiscItem item in run.plan.blurayDiscs)
+          item.discRootPath,
+        for (final ScanDvdDiscItem item in run.plan.dvdDiscs) item.discRootPath,
+      ],
+    );
     if (baselineVideoUids != null) {
       out.pruneReport = await pruneMissingVideoRows(
+        db: _db,
         repository: _videoRepo,
+        sourceId: run.source.id,
         root: Directory(run.source.rootPath),
-        foundPaths: scanPlanVideoFoundPaths(run.plan),
+        foundAny: foundVideoPaths.isNotEmpty,
         baselineBookUids: baselineVideoUids,
         threshold: _host.prune.threshold,
         force: _host.prune.force,
@@ -2384,6 +2411,14 @@ class SourceLibraryScanner {
         'First: ${dvd.failed.first}',
       );
     }
+    // 归组 / 播放列表 / 光盘改了成员归属（单集并进合集、新建光盘行）：再对齐一次成员，
+    // 状态沿用本轮已收尾的结果。
+    await syncVideoSourceMembers(
+      _db,
+      sourceId: run.source.id,
+      rootPath: run.scanRoot,
+      isLocal: run.files.isLocal,
+    );
     if (run.source.videoGroupingMode != 'folder') {
       await VideoSourceMetadataIndexer(_db).index(run.source);
     }
@@ -2508,7 +2543,6 @@ class SourceLibraryScanner {
         sourceId: run.source.id,
         root: Directory(run.source.rootPath),
         index: audiobooks.claims.index,
-        foundRelPaths: audiobooks.claims.found,
         baselineBookUids: audiobooks.claims.baseline,
         threshold: _host.prune.threshold,
         force: _host.prune.force,
@@ -2552,7 +2586,6 @@ class SourceLibraryScanner {
     root: Directory(source.rootPath),
     kind: kind,
     index: claims.index,
-    foundRelPaths: claims.found,
     baselineBookUids: claims.baseline,
     threshold: _host.prune.threshold,
     force: _host.prune.force,
@@ -2563,12 +2596,13 @@ class SourceLibraryScanner {
   /// 消失」的条目。只对种类登记里缺失策略为 [SourceMissingPolicy.prune] 的种类可用
   /// （服务端「移除并清理」库根用；[force] = 越过推测性护栏，只留「文件确实不存在」）。
   ///
-  /// [sourceId] 是该根登记的来源行（null = 从没扫描过）：书 / 漫画 / 有声书只认来源索引
-  /// 认领的书，没有来源行就没有可清理的条目；视频按根路径认行，不需要来源行。
+  /// [sourceId] 是该根登记的来源行：只认来源成员表（`source_entries`）里的条目。还没有来源行
+  /// 的根由宿主先按扫描同一口径登记再调用（服务端 `LibraryScanner.purgeRoot`）——视频的成员
+  /// 同步会把根下还没有归属的旧行认进来，清理范围与升级前「按根路径认行」一致。
   Future<LibraryPruneReport> purgeMissing({
     required SourceLibraryKind kind,
     required String rootPath,
-    required int? sourceId,
+    required int sourceId,
     bool recursive = true,
     required bool force,
   }) {
@@ -2582,23 +2616,19 @@ class SourceLibraryScanner {
     Future<LibraryPruneReport> purge() =>
         _purgeMissing(kind, rootPath, sourceId, recursive, force);
     // 与扫描同一把每来源锁：不和同一来源正在跑的扫描交错。
-    return sourceId == null ? purge() : _host.activity.run(sourceId, purge);
+    return _host.activity.run(sourceId, purge);
   }
 
   Future<LibraryPruneReport> _purgeMissing(
     SourceLibraryKind kind,
     String rootPath,
-    int? sourceId,
+    int sourceId,
     bool recursive,
     bool force,
   ) async {
     final _EngineKindScanner? engine = _kEngineKindScanners[kind];
     if (engine == null) {
       throw StateError('${kind.dbValue} sources are not reconciled here');
-    }
-    // 书 / 漫画 / 有声书只认来源索引认领的书：没有来源行就没有可清理的条目，不必列目录。
-    if (sourceId == null && kind != SourceLibraryKind.video) {
-      return const LibraryPruneReport(considered: 0, missing: 0, deleted: 0);
     }
     // 与扫描同一条后台归类入口（过滤 + 归类在后台 isolate，不在调用方直接规划）。
     final ({List<SourceFileEntry> entries, ScanPlan plan}) classified =
@@ -2621,40 +2651,73 @@ class SourceLibraryScanner {
     );
   }
 
-  Future<LibraryPruneReport> _purgeVideoKind(_PurgeRun run) =>
-      pruneMissingVideoRows(
-        repository: _videoRepo,
-        root: run.root,
-        foundPaths: scanPlanVideoFoundPaths(run.plan),
-        force: run.force,
-      );
+  Future<LibraryPruneReport> _purgeVideoKind(_PurgeRun run) async {
+    final Set<String> found = scanPlanVideoFoundPaths(run.plan);
+    await syncVideoSourceMembers(
+      _db,
+      sourceId: run.sourceId,
+      rootPath: run.root.path,
+      isLocal: true,
+      foundPaths: found,
+      discRoots: <String>[
+        for (final ScanBlurayDiscItem item in run.plan.blurayDiscs)
+          item.discRootPath,
+        for (final ScanDvdDiscItem item in run.plan.dvdDiscs) item.discRootPath,
+      ],
+    );
+    return pruneMissingVideoRows(
+      db: _db,
+      repository: _videoRepo,
+      sourceId: run.sourceId,
+      root: run.root,
+      foundAny: found.isNotEmpty,
+      force: run.force,
+    );
+  }
 
-  Future<LibraryPruneReport> _purgeBookKind(_PurgeRun run) =>
+  /// 只对账、不导入时也按本轮列目录收尾一轮（成员行标出缺失），再交给对账。
+  Future<SourceEntryIndex> _purgeRound(_PurgeRun run, Set<String> found) async {
+    final SourceEntryIndex index = await SourceEntryIndex.load(
+      _db,
+      run.sourceId,
+      run.kind,
+    );
+    await index.save(_db, seen: found);
+    return index;
+  }
+
+  Future<LibraryPruneReport> _purgeBookKind(_PurgeRun run) async =>
       pruneMissingBookRows(
         db: _db,
-        sourceId: run.sourceId!,
+        sourceId: run.sourceId,
         root: run.root,
         kind: run.kind,
-        foundRelPaths: scanPlanBookFoundRelPaths(run.root.path, run.plan),
+        index: await _purgeRound(
+          run,
+          scanPlanBookFoundRelPaths(run.root.path, run.plan),
+        ),
         force: run.force,
       );
 
-  Future<LibraryPruneReport> _purgeMangaKind(_PurgeRun run) =>
+  Future<LibraryPruneReport> _purgeMangaKind(_PurgeRun run) async =>
       pruneMissingBookRows(
         db: _db,
-        sourceId: run.sourceId!,
+        sourceId: run.sourceId,
         root: run.root,
         kind: run.kind,
-        foundRelPaths: scanPlanMangaFoundRelPaths(run.root.path, run.plan),
+        index: await _purgeRound(
+          run,
+          scanPlanMangaFoundRelPaths(run.root.path, run.plan),
+        ),
         force: run.force,
       );
 
-  Future<LibraryPruneReport> _purgeAudiobookKind(_PurgeRun run) =>
+  Future<LibraryPruneReport> _purgeAudiobookKind(_PurgeRun run) async =>
       pruneAudiobookSourceRows(
         db: _db,
-        sourceId: run.sourceId!,
+        sourceId: run.sourceId,
         root: run.root,
-        foundRelPaths: <String>{
+        index: await _purgeRound(run, <String>{
           for (final AudiobookFolder folder in planAudiobookFolders(
             rootPath: run.root.path,
             files: <String>[
@@ -2663,7 +2726,7 @@ class SourceLibraryScanner {
             ],
           ))
             bookSourceRelPath(run.root.path, folder.path),
-        },
+        }),
         force: run.force,
       );
 
@@ -2710,7 +2773,7 @@ class SourceLibraryScanner {
     try {
       await _importBookItems(plan, source, fs, identity, tally, subtitlePaths);
     } finally {
-      await identity.index.save(_db);
+      await identity.index.save(_db, seen: tally.claims!.found);
     }
     return tally;
   }
@@ -3258,7 +3321,7 @@ class SourceLibraryScanner {
   /// 漫画来源扫描：逐卷导入 `.mokuro` 卷、单文件卷与纯页图卷，返回逐卷结局。
   ///
   /// **重复判据 = 标题 + 来源路径**（引擎 [isDuplicateSourceBook]，与无头服务端同一
-  /// 份）。每个源在来源扫描索引（[BookSourceIndex]）里记下「源相对路径 → 书 uid」：
+  /// 份）。每个源在来源成员表（[SourceEntryIndex]）里记下「源相对路径 → 书 uid」：
   /// - 索引里已有 → 已导入，跳过（不开包、不下载）；
   /// - 标题被本来源另一个仍在场的文件占着 → 是另一卷，按 [DuplicatePolicy.suffix]
   ///   换名另导。此前只看标题，`系列A/Vol 1.cbz` 之后的 `系列B/Vol 1.cbz`、同目录的
@@ -3286,13 +3349,19 @@ class SourceLibraryScanner {
         plan.mangaFolders.isEmpty) {
       // 一卷都没有也给出认领：对账要据此判「以前导入的卷全都不在了」（护栏会拦下
       // 「一个源都枚举不到」的整根脱挂）。
-      final BookSourceIndex index = await BookSourceIndex.load(_db, source.id);
+      final SourceEntryIndex index = await SourceEntryIndex.load(
+        _db,
+        source.id,
+        SourceLibraryKind.manga,
+      );
       index.retainUids(<String>{
         for (final BookSourceRow row in await loadBookSourceRows(_db))
           if (row.uid.isNotEmpty) row.uid,
       });
+      final Set<String> baseline = index.uids;
+      await index.save(_db, seen: <String>{});
       return _MangaVolumeTally()
-        ..claims = (index: index, found: <String>{}, baseline: index.uids);
+        ..claims = (index: index, found: <String>{}, baseline: baseline);
     }
     final _MangaSourceIdentity identity = await _MangaSourceIdentity.load(
       db: _db,
@@ -3324,7 +3393,7 @@ class SourceLibraryScanner {
       await _retireFlattenedSeries(plan, identity, tally);
     } finally {
       tally.repairedFromChangedPaths.addAll(identity.repairedFromChangedPaths);
-      await identity.index.save(_db);
+      await identity.index.save(_db, seen: tally.claims!.found);
     }
     return tally;
   }

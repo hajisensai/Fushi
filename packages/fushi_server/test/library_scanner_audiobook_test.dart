@@ -10,7 +10,7 @@ import 'package:fushi_engine/foundation/engine_log.dart';
 import 'package:fushi_engine/foundation/engine_paths.dart';
 import 'package:fushi_engine/media/audiobook/text_to_epub.dart';
 import 'package:fushi_engine/media/library_scan/audiobook_source_scan.dart';
-import 'package:fushi_engine/media/source_library/book_library_prune.dart';
+import 'package:fushi_engine/media/source_library/source_entry_store.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 import 'package:fushi_engine/sync/local_library_host_service.dart';
 import 'package:fushi_engine/sync/sync_asset_package_service.dart';
@@ -405,7 +405,11 @@ void main() {
     ))!.id;
     const String rel = 'Neko';
     expect(
-      (await BookSourceIndex.load(db, sourceId)).signatureOf(rel),
+      (await SourceEntryIndex.load(
+        db,
+        sourceId,
+        SourceLibraryKind.audiobook,
+      )).signatureOf(rel),
       isNotNull,
     );
 
@@ -415,10 +419,24 @@ void main() {
     expect((await standalone('Neko')).importedAt, before.importedAt);
 
     // 模拟升级前导入的书：索引里只有认领、没有签名。
-    final String uid = (await BookSourceIndex.load(db, sourceId)).uidOf(rel)!;
+    final String uid = (await SourceEntryIndex.load(
+      db,
+      sourceId,
+      SourceLibraryKind.audiobook,
+    )).uidOf(rel)!;
     Future<void> resetToLegacyIndex() async {
-      await BookSourceIndex.clear(db, sourceId);
-      await (BookSourceIndex.empty(sourceId)..put(rel, uid)).save(db);
+      final SourceEntryStore store = SourceEntryStore(db);
+      await store.write(
+        sourceId,
+        deletes: <String>[
+          for (final SourceEntryRow e in await store.entriesOf(sourceId))
+            e.relPath,
+        ],
+      );
+      await (SourceEntryIndex.empty(
+        sourceId,
+        SourceLibraryKind.audiobook,
+      )..put(rel, uid)).persist(db, <String>[rel]);
     }
 
     await resetToLegacyIndex();
@@ -426,7 +444,11 @@ void main() {
     expect(firstAfterUpgrade.audiobooksUpdated, 0, reason: '字幕与导入时的副本逐字节相同');
     expect(firstAfterUpgrade.audiobooksSkipped, 1);
     expect(
-      (await BookSourceIndex.load(db, sourceId)).signatureOf(rel),
+      (await SourceEntryIndex.load(
+        db,
+        sourceId,
+        SourceLibraryKind.audiobook,
+      )).signatureOf(rel),
       isNotNull,
     );
 

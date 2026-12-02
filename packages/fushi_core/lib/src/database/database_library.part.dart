@@ -249,39 +249,44 @@ mixin _FushiDbLibrary on _$FushiDatabase, _FushiDbTagsSync, _FushiDbMediaLinks {
   /// 统计某来源当前**累计拥有**的媒体条目数（TODO-1036）。
   ///
   /// [mediaCount] 列记的是「上次扫描新增条目数」（去重跳过的已存在书不计），
-  /// 不能当总数显示。这里按种类登记的条目落点（[SourceLibraryKind.entryStore]）直接
+  /// 不能当总数显示。这里按种类登记的条目落点（[SourceLibraryKind.itemStore]）直接
   /// COUNT 反向指向本来源的行；漫画是 epub_books 中 `format='manga'` 的行（漫画与书是
   /// 不同的 MediaSources 行，sourceId 天然互不污染；format 过滤只是把值域契约显式化）。
-  /// 游戏行不带 sourceId（归属在来源扫描索引里），由 app 的 `countGamesOfSource` 数，
-  /// 这里拒收。
+  /// 游戏行不带 sourceId：数 `source_entries` 里本来源认领、且仍在库的游戏。
   Future<int> countMediaBySourceId(int sourceId, SourceLibraryKind kind) async {
     final Expression<int> cnt = countAll();
     final Expression<bool> owned;
     final ResultSetImplementation<HasResultSet, Object?> table;
-    switch (kind.entryStore) {
-      case SourceEntryStore.bookRows:
+    switch (kind.itemStore) {
+      case SourceItemStore.bookRows:
         table = epubBooks;
         owned = epubBooks.sourceId.equals(sourceId);
-      case SourceEntryStore.mangaRows:
+      case SourceItemStore.mangaRows:
         table = epubBooks;
         owned =
             epubBooks.sourceId.equals(sourceId) &
             epubBooks.format.equals('manga');
-      case SourceEntryStore.videoRows:
+      case SourceItemStore.videoRows:
         table = videoBooks;
         owned = videoBooks.sourceId.equals(sourceId);
-      case SourceEntryStore.musicTracks:
+      case SourceItemStore.musicTracks:
         // 软删的曲目（文件已不在 / 来源被移除）不算。
         table = musicTracks;
         owned =
             musicTracks.sourceId.equals(sourceId) &
             musicTracks.deletedAt.isNull();
-      case SourceEntryStore.galgameIndex:
-        throw ArgumentError.value(
-          kind,
-          'kind',
-          'game ownership lives in the source scan index (countGamesOfSource)',
-        );
+      case SourceItemStore.galgameEntries:
+        final QueryRow games = await customSelect(
+          'SELECT count(DISTINCT g.id) AS n FROM source_entries e '
+          'JOIN galgames g ON g.id = e.media_uid '
+          "WHERE e.source_id = ? AND e.entry_role = 'primary'",
+          variables: <Variable<Object>>[Variable<int>(sourceId)],
+          readsFrom: <ResultSetImplementation<HasResultSet, Object?>>{
+            sourceEntries,
+            galgames,
+          },
+        ).getSingle();
+        return games.read<int>('n');
     }
     final TypedResult row =
         await (selectOnly(table)

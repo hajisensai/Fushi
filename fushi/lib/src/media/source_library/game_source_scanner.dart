@@ -8,9 +8,9 @@
 /// 游戏（用户把单个游戏文件夹登记成来源）。来源行的「含子文件夹」关闭时只看根与根
 /// 的直接子目录。
 ///
-/// **增量**：来源 ↔ 游戏的归属记在来源扫描索引（[BookSourceIndex]，`preferences` 表
-/// `media_source_scan_index_<sourceId>`，与书 / 漫画来源同一个键族、同一份格式，不升
-/// schema）：游戏目录相对来源根的路径 → `galgames.id`。重扫时：
+/// **增量**：来源 ↔ 游戏的归属记在来源成员表（`source_entries`，引擎 [SourceEntryIndex]，
+/// 与书 / 漫画来源同一张表，`media_type = game`）：游戏目录相对来源根的路径 →
+/// `galgames.id`。重扫时：
 /// - 已认领且游戏还在库里的目录：什么都不做（用户在详情页改过的 exe / 名称 / 启动
 ///   参数不会被重扫改回去）；
 /// - 没认领、但库里已有 exe 落在这个目录里的游戏（之前手动添加过）：认领那一条，不
@@ -18,9 +18,9 @@
 /// - 其余：选主 exe（[pickGameDirectoryExe]）新建一条，名称取目录名。
 ///
 /// **目录被删 / 来源被移除**：与 app 内书 / 视频来源同口径——app 内扫描不回收库条目
-/// （回收只在服务端「移除并清理」里做），游戏连同游玩记录、刮削资料都留在库里；移除
-/// 来源只清掉这份索引（`removeSourceLibrary`）。游戏被用户从库里删掉后，该目录的
-/// 认领随之失效，下次重扫会再登记（与书来源重扫重新导入同一语义）。
+/// （回收只在服务端「移除并清理」里做），游戏连同游玩记录、刮削资料都留在库里，消失的
+/// 目录只在成员行上记 `state = missing`；移除来源时成员行随来源行级联删除。游戏被用户从
+/// 库里删掉后，该目录的认领随之失效，下次重扫会再登记（与书来源重扫重新导入同一语义）。
 ///
 /// 只收**本地**来源：exe 要在本机拉起，网络来源扫出来也启动不了。
 ///
@@ -139,7 +139,7 @@ class GameSourceScanResult {
 }
 
 /// 扫描游戏来源 [sourceId]（根 [rootPath]）：识别游戏目录，按库注释的增量规则登记
-/// 进 `galgames`，并回写来源扫描索引。不调 [onGameSourceScanned]（由
+/// 进 `galgames`，并回写来源成员表（本轮见到的游戏目录在场，其余标缺失）。不调 [onGameSourceScanned]（由
 /// `SourceLibraryScanner` 在写完来源行后调）。
 ///
 /// [now] 只给测试钉新游戏的添加时刻 / id 用。
@@ -154,7 +154,11 @@ Future<GameSourceScanResult> scanGameSource({
     rootPath,
     recursive: recursive,
   );
-  final BookSourceIndex index = await BookSourceIndex.load(db, sourceId);
+  final SourceEntryIndex index = await SourceEntryIndex.load(
+    db,
+    sourceId,
+    SourceLibraryKind.game,
+  );
   final List<GalgameRow> rows = await db.getAllGalgames();
   final Set<String> liveIds = <String>{for (final GalgameRow r in rows) r.id};
   // 用户从库里删掉的游戏：认领作废（下次重扫再登记，见库注释）。
@@ -201,7 +205,13 @@ Future<GameSourceScanResult> scanGameSource({
     index.put(rel, entry.id);
     created.add(entry.id);
   }
-  await index.save(db);
+  await index.save(
+    db,
+    seen: <String>{
+      for (final GameDirectoryCandidate dir in dirs)
+        bookSourceRelPath(rootPath, dir.directoryPath),
+    },
+  );
   return GameSourceScanResult(
     discoveredDirectories: <String>[
       for (final GameDirectoryCandidate d in dirs) d.directoryPath,
@@ -227,18 +237,3 @@ GalgameRow? _gameInsideDirectory(
   }
   return null;
 }
-
-/// 游戏来源 [sourceId] 当前**累计拥有**的游戏数（来源页每行的计数）：索引里认领、
-/// 且仍在库里的游戏。
-Future<int> countGamesOfSource(FushiDatabase db, int sourceId) async {
-  final BookSourceIndex index = await BookSourceIndex.load(db, sourceId);
-  if (index.isEmpty) return 0;
-  final Set<String> liveIds = <String>{
-    for (final GalgameRow r in await db.getAllGalgames()) r.id,
-  };
-  return index.uids.where(liveIds.contains).length;
-}
-
-/// 移除游戏来源 [sourceId] 时清掉它的扫描索引（游戏本身留在库里，见库注释）。
-Future<void> clearGameSourceIndex(FushiDatabase db, int sourceId) =>
-    BookSourceIndex.clear(db, sourceId);

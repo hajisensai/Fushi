@@ -245,8 +245,10 @@ class LibraryScanner {
   }
 
   /// 移除库根前的 force 对账（admin「移除并清理」）：与扫描同一份枚举判据（引擎
-  /// [SourceLibraryScanner.purgeMissing]）。该根从没被扫描过（没有来源行）时书 / 漫画 /
-  /// 有声书没有可清理的条目。
+  /// [SourceLibraryScanner.purgeMissing]）。对账只认来源成员表（`source_entries`），成员表挂在
+  /// 来源行上：该根还没有来源行（升级后没重扫过）时先按扫描同一口径登记（[_ensureSource]），
+  /// 视频由成员同步把根下还没有归属的旧行（`source_id` 为空）认进来，再对账——沿用升级前
+  /// 「按根路径认行」的清理范围（设计 §10.1 第 8 条：缺失策略沿用宿主语义）。
   Future<LibraryPruneReport> purgeRoot(LibraryRootConfig root) async {
     final SourceLibraryKind kind = root.kind;
     if (!kind.isHostedOn(LibraryHost.server)) {
@@ -254,13 +256,16 @@ class LibraryScanner {
         'library "${root.id}": ${unsupportedLibraryKindMessage(kind.dbValue)}',
       );
     }
-    final SourceLibraryRow? source = await findLocalSource(db, root.path, kind);
+    final SourceLibraryRow source = await _ensureSource(
+      Directory(root.path),
+      root,
+      kind,
+    );
     return _engine.purgeMissing(
       kind: kind,
-      rootPath:
-          source?.rootPath ?? p.normalize(Directory(root.path).absolute.path),
-      sourceId: source?.id,
-      recursive: source?.recursive ?? true,
+      rootPath: source.rootPath,
+      sourceId: source.id,
+      recursive: source.recursive,
       force: true,
     );
   }

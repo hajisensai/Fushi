@@ -1,134 +1,268 @@
-/// 库扫描对账：回收「库里还在、磁盘上已不存在」的视频条目。
+/// 视频来源的成员关系与扫描对账：回收「库里还在、磁盘上已不存在」的视频条目。
 ///
-/// 背景：扫描器（服务端 `LibraryScanner`、app `SourceLibraryScanner`）都只做**单向**
-/// 导入——把磁盘上有的文件补进库，从不反向清理文件已消失的行。用户手动删掉视频文件
-/// 后，`video_books` 行连同挂在它上面的刮削资料（`video_scrape_meta` /
-/// `video_metadata_*`）、规格缓存（`video_file_specs`，按路径为键、无 FK）与封面文件
-/// 全部残留，客户端照旧列得出来。
+/// 背景：扫描器只做**单向**导入——把磁盘上有的文件补进库。用户手动删掉视频文件后，
+/// `video_books` 行连同挂在它上面的刮削资料（`video_scrape_meta` / `video_metadata_*`）、
+/// 规格缓存与封面文件全部残留，客户端照旧列得出来。
 ///
-/// 本模块提供对账原语：枚举库根下现存的视频文件，挑出「行还在、文件没了」的条目，
-/// 走既有回收路径 [VideoBookRepository.deleteVideoBooksAndReclaimAssets] 删除
-/// （级联清刮削资料 + 回收封面）。目前只有服务端 `LibraryScanner._pruneVideoRoot`
-/// （BUG-2809）调用；app 本地视频来源重扫有意保留「暂缺」文件的行（观看进度 /
-/// 用户资料），是否接入见 BUG-4055 的待拍板选项。
+/// 来源根下「哪个文件属于哪个视频条目」记在来源成员表 `source_entries`（引擎
+/// [SourceEntryStore]，v183 E3）：每个成员文件一行 `primary`，多集合集的各集共享同一个
+/// `media_uid`（= `book_uid`）。成员关系由库行派生（[videoSourceMembers]），扫描收尾时
+/// 整份对齐并按本轮计划标出缺失（[syncVideoSourceMembers]）。缺失策略按宿主取种类登记：
+/// app 保留行（BUG-4055 拍板 B，只记 `state = missing`），服务端回收（[pruneMissingVideoRows]，
+/// BUG-2809）。
 ///
-/// 边界（有意）：
-/// - 只在 [pruneMissingVideoRows] 的 `root` 路径范围内的行上动手；上传副本 / 下载
-///   产物等库根之外的条目不受影响。
-/// - 网络流（http/rtsp/`anime-source://`，见 `isNetworkOnlyVideoPath`）没有本地文件，
-///   永不判失效。
+/// 回收的边界（有意）：
+/// - 只在该来源的成员上动手；上传副本 / 下载产物等不在来源根下的条目没有成员行，不受影响。
+/// - 成员表只用来**挑候选**（本来源登记的成员全部缺失的条目），不当条目的成员全集：
+///   判失效按库行——这一行的**全部**成员路径（`video_path` 加 `playlist_json` 每集）都落在
+///   本来源根下、且磁盘上确实都不存在才算失效（[videoRowGoneUnderRoot]）。多集合集少了一集
+///   不删整行；有一集在根外（m3u 引用的外部路径、网络地址）就不归本来源判，整行保留——根外
+///   那块盘在不在不受本来源的护栏约束；落在嵌套来源下的那集照样按文件判（它也在本根下）。
 /// - **不删任何用户文件**（`deleteLocalFiles: false`）；**不写跨设备删除墓碑**
-///   （`DeleteScope.keepLocalOnly`）——这是「本机文件没了」的本地事实，不该把对端
-///   的条目一起删掉。
-/// - 破坏性操作带护栏：库根不存在、失效占比过高都拒绝执行（除非 `force`）；
+///   （`DeleteScope.keepLocalOnly`）——这是「本机文件没了」的本地事实。
+/// - 破坏性操作带护栏：库根不存在、空挂载点、失效占比过高都拒绝执行（除非 `force`）；
 ///   护栏与书 / 漫画根共用（`library_prune_guard.dart`）。
 library;
 
 import 'dart:io';
 
+import 'package:drift/drift.dart';
 import 'package:path/path.dart' as p;
 
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/source_library/library_prune_guard.dart';
+import 'package:fushi_engine/media/source_library/source_entry_store.dart';
 import 'package:fushi_engine/media/video/external_video.dart'
     show normalizeVideoPath;
 import 'package:fushi_engine/media/video/metadata/video_scrape_operation_gate.dart';
-import 'package:fushi_engine/media/video/strm_file.dart'
-    show isNetworkOnlyVideoPath;
 import 'package:fushi_engine/media/video/video_book_repository.dart';
+import 'package:fushi_engine/media/video/video_local_files.dart'
+    show playlistEntryPaths;
 import 'package:fushi_engine/media/video/video_member_file.dart'
     show videoMemberExistsSync;
 import 'package:fushi_engine/sync/deletion_propagation.dart';
 
-/// 纯函数：挑出落在 [rootPath] 内的候选行（归一后前缀匹配）。
+/// 来源 [sourceId]（扫描根 [rootPath]）的视频成员：rel → 所属视频条目。
 ///
-/// 服务端的库行不记 `source_id`，所以「属于哪个库根」只能按物理路径判定。
-List<VideoBookRow> videoRowsWithinRoot(
-  Iterable<VideoBookRow> rows,
-  String rootPath,
-) {
-  final String root = normalizeVideoPath(rootPath);
-  if (root.isEmpty) return const <VideoBookRow>[];
-  return <VideoBookRow>[
-    for (final VideoBookRow row in rows)
-      if (row.videoPath.isNotEmpty &&
-          p.isWithin(root, normalizeVideoPath(row.videoPath)))
-        row,
-  ];
-}
-
-/// 纯函数：从候选行里挑出「文件已不存在」的行。
-///
-/// [candidates] 应只包含目标库根范围内的行；[foundPaths] 是本次枚举到的归一路径
-/// 集合；[exists] 可注入以便测试（默认 [videoMemberExistsSync]：原盘成员按盘上真实
-/// 文件判——DVD 标题是虚拟路径 `<盘根>/VIDEO_TS/TITLE_nn.dvdtitle`，裸
-/// `File(path).existsSync()` 对它恒为假，会把仍在盘上的整张 DVD 的标题行当成
-/// 「文件没了」删掉，BUG-4055）。
-///
-/// 网络流（[isNetworkOnlyVideoPath]）永不判失效——它们本来就没有本地文件。
-/// 即便 [foundPaths] 未命中，也要 [exists] 二次确认：枚举可能因权限或竞态漏项，
-/// 真不存在才删。
-///
-/// 多集合集行（`playlistJson` 非空）不在本判据内：它的 `videoPath` 只是其中一集，
-/// 一集没了不等于整行失效；按成员对账是另一件事，这里宁可不动。
-List<VideoBookRow> selectStaleVideoRows({
-  required Iterable<VideoBookRow> candidates,
-  required Set<String> foundPaths,
-  bool Function(String path)? exists,
-}) {
-  final bool Function(String path) fileExists = exists ?? videoMemberExistsSync;
-  final List<VideoBookRow> stale = <VideoBookRow>[];
-  for (final VideoBookRow row in candidates) {
-    final String primary = row.videoPath;
-    if (primary.isEmpty) continue;
-    if (isNetworkOnlyVideoPath(primary)) continue;
-    if ((row.playlistJson ?? '').trim().isNotEmpty) continue;
-    if (foundPaths.contains(normalizeVideoPath(primary))) continue;
-    if (fileExists(primary)) continue;
-    stale.add(row);
+/// 成员来自 `source_id` = 本来源的行，以及还没有归属（`source_id` 为空，旧版服务端扫进来的）
+/// 但文件落在本来源根下的行；每行的主文件与 `playlist_json` 里每集的 `path` 各算一个成员，
+/// 不在根下的成员（外部路径、网络清单里的远端地址）不算。没有归属的行按最长根归属：
+/// 落在嵌套于本根之下的另一个本地来源根里的成员归那个内层来源（与 v183 E3 回填同口径）。
+Future<Map<String, String>> videoSourceMembers(
+  FushiDatabase db, {
+  required int sourceId,
+  required String rootPath,
+  required bool isLocal,
+}) async {
+  final $VideoBooksTable t = db.videoBooks;
+  final List<TypedResult> rows =
+      await (db.selectOnly(t)
+            ..addColumns(<Expression<Object>>[
+              t.bookUid,
+              t.videoPath,
+              t.playlistJson,
+              t.sourceId,
+            ])
+            ..where(t.sourceId.equals(sourceId) | t.sourceId.isNull()))
+          .get();
+  final List<String> nestedRoots = isLocal
+      ? <String>[
+          for (final MediaSourceRow s in await db.select(db.mediaSources).get())
+            if (s.id != sourceId &&
+                s.transport == 'local' &&
+                p.isWithin(rootPath, s.rootPath))
+              s.rootPath,
+        ]
+      : const <String>[];
+  final Map<String, String> members = <String, String>{};
+  for (final TypedResult row in rows) {
+    final String uid = row.read(t.bookUid)!;
+    final bool unowned = row.read(t.sourceId) == null;
+    for (final String path in <String>{
+      row.read(t.videoPath) ?? '',
+      ...playlistEntryPaths(row.read(t.playlistJson)),
+    }) {
+      if (path.isEmpty) continue;
+      if (unowned &&
+          nestedRoots.any((String nested) => p.isWithin(nested, path))) {
+        continue;
+      }
+      final String? rel = sourceEntryRelPath(
+        sourceId: sourceId,
+        rootPath: rootPath,
+        path: path,
+        isLocal: isLocal,
+      );
+      if (rel != null) members.putIfAbsent(rel, () => uid);
+    }
   }
-  return stale;
+  return members;
 }
 
-/// 对 [root] 下的视频库做一次对账：挑出文件已消失的行并回收。
+/// 扫描收尾：把来源 [sourceId] 的视频成员整份对齐成库行派生的结果（[videoSourceMembers]）。
 ///
-/// [foundPaths] 是磁盘上现存的视频（[normalizeVideoPath] 归一），**必须**由调用方按与
-/// 扫描同一份列目录 + 归类判据给出（引擎 `scanPlanVideoFoundPaths`）：对账自己不列目录，
-/// 「什么算一个视频」只有扫描器一份判据（BUG-5658）。
-/// [baselineBookUids] 是**本轮扫描导入前**库里已有的行：扫描器先导入、后对账，
-/// 给了基线就只在这些行上判失效与算护栏比例——否则「整库改名 / 搬家」时本轮新加
-/// 的行会把分母撑大一倍，让本该被拦下的整批删除刚好卡在阈值上放行。
+/// [foundPaths] 非 null 时同时收尾一轮扫描：本轮计划见到的视频文件（[normalizeVideoPath]
+/// 归一）与计划里光盘根 [discRoots] 之下的成员（原盘标题是虚拟路径，按盘根认）算见到，
+/// 其余成员标成缺失。null = 只对齐成员（扫描后段新建了合集 / 光盘行时补一次），不动状态。
+Future<void> syncVideoSourceMembers(
+  FushiDatabase db, {
+  required int sourceId,
+  required String rootPath,
+  required bool isLocal,
+  Set<String>? foundPaths,
+  Iterable<String> discRoots = const <String>[],
+  DateTime? now,
+}) async {
+  final Map<String, String> members = await videoSourceMembers(
+    db,
+    sourceId: sourceId,
+    rootPath: rootPath,
+    isLocal: isLocal,
+  );
+  final p.Context ctx = isLocal ? p.context : p.url;
+  Set<String>? seen;
+  if (foundPaths != null) {
+    final List<String> discs = <String>[
+      for (final String d in discRoots) ctx.normalize(d),
+    ];
+    seen = <String>{
+      for (final String rel in members.keys)
+        if (_seen(ctx.join(rootPath, rel), ctx, foundPaths, discs)) rel,
+    };
+  }
+  await SourceEntryStore(db).syncMembers(
+    sourceId,
+    mediaType: SourceLibraryKind.video.dbValue,
+    members: <String, SourceMember>{
+      for (final MapEntry<String, String> e in members.entries)
+        e.key: (uid: e.value, sizeBytes: null, mtimeMs: null),
+    },
+    seenRels: seen,
+    nowMs: (now ?? DateTime.now()).millisecondsSinceEpoch,
+  );
+}
+
+bool _seen(
+  String path,
+  p.Context ctx,
+  Set<String> foundPaths,
+  List<String> discRoots,
+) {
+  if (foundPaths.contains(normalizeVideoPath(path))) return true;
+  final String norm = ctx.normalize(path);
+  for (final String disc in discRoots) {
+    if (ctx.equals(disc, norm) || ctx.isWithin(disc, norm)) return true;
+  }
+  return false;
+}
+
+/// 纯函数：一个视频库行（全部成员路径 [paths]：`video_path` 加 `playlist_json` 每集）在本地
+/// 来源 [sourceId]（根 [rootPath]）的对账里算不算失效：每个成员都落在根下（含嵌套在本根下
+/// 的其他来源根）且 [exists] 判不存在才算。有成员在根外（外部路径、网络地址）或成员为空的
+/// 行一律不算——那些成员在不在不归本来源判。
+bool videoRowGoneUnderRoot({
+  required List<String> paths,
+  required int sourceId,
+  required String rootPath,
+  required bool Function(String path) exists,
+}) {
+  if (paths.isEmpty) return false;
+  for (final String path in paths) {
+    if (sourceEntryRelPath(
+          sourceId: sourceId,
+          rootPath: rootPath,
+          path: path,
+          isLocal: true,
+        ) ==
+        null) {
+      return false;
+    }
+    if (exists(path)) return false;
+  }
+  return true;
+}
+
+/// [uids] 各自库行的全部成员路径（`video_path` 加 `playlist_json` 每集，去空去重）；行不在
+/// 的 uid 不出现在结果里。
+Future<Map<String, List<String>>> _videoRowMemberPaths(
+  FushiDatabase db,
+  List<String> uids,
+) async {
+  final $VideoBooksTable t = db.videoBooks;
+  final Map<String, List<String>> out = <String, List<String>>{};
+  const int chunk = 500;
+  for (int i = 0; i < uids.length; i += chunk) {
+    final List<String> part = uids.sublist(
+      i,
+      i + chunk > uids.length ? uids.length : i + chunk,
+    );
+    final List<TypedResult> rows =
+        await (db.selectOnly(t)
+              ..addColumns(<Expression<Object>>[
+                t.bookUid,
+                t.videoPath,
+                t.playlistJson,
+              ])
+              ..where(t.bookUid.isIn(part)))
+            .get();
+    for (final TypedResult row in rows) {
+      out[row.read(t.bookUid)!] = <String>[
+        ...<String>{
+          row.read(t.videoPath) ?? '',
+          ...playlistEntryPaths(row.read(t.playlistJson)),
+        }.where((String path) => path.isNotEmpty),
+      ];
+    }
+  }
+  return out;
+}
+
+/// 对来源 [sourceId]（本地根 [root]）做一次视频对账：成员表里本轮缺失的条目回收。
+///
+/// 成员表必须已由本轮扫描收尾（[syncVideoSourceMembers] 带 `foundPaths`）；[foundAny] 是
+/// 本轮扫描计划见到过任何视频（空挂载点护栏）。[baselineBookUids] 是**本轮扫描导入前**
+/// 已是本来源成员的条目：给了就只在这些条目上判失效与算护栏比例——否则「整库改名 /
+/// 搬家」时本轮新加的条目会把分母撑大一倍，让本该被拦下的整批删除刚好卡在阈值上放行。
 /// [dryRun] 只算不删（返回的 `missing` 即计划删除数，`deleted` 恒 0）。
 ///
 /// 护栏（[force] 全部越过，只留「文件确实不存在」这条判据；给「移除并清理」这类
 /// 显式用户意图用）：
 /// - 库根不存在 → 拒绝；
 /// - 库根在但一个视频文件都枚举不到 → 拒绝（空挂载点）；
-/// - 失效行所在子树疑似脱挂（[isPathInDetachedSubtree]）→ 该行不判失效；
+/// - 失效成员所在子树疑似脱挂（[isPathInDetachedSubtree]）→ 该条目不判失效；
 /// - 失效占比越过 [threshold] → 拒绝。
 Future<LibraryPruneReport> pruneMissingVideoRows({
+  required FushiDatabase db,
   required VideoBookRepository repository,
+  required int sourceId,
   required Directory root,
-  required Set<String> foundPaths,
+  required bool foundAny,
   Set<String>? baselineBookUids,
   LibraryPruneThreshold threshold = const LibraryPruneThreshold(),
   bool force = false,
   bool dryRun = false,
   bool Function(String path)? exists,
 }) async {
-  final List<VideoBookRow> candidates = <VideoBookRow>[
-    for (final VideoBookRow row in videoRowsWithinRoot(
-      await repository.listAll(),
-      root.path,
-    ))
-      if (baselineBookUids == null || baselineBookUids.contains(row.bookUid))
-        row,
-  ];
-  if (candidates.isEmpty) {
+  final bool Function(String path) fileExists = exists ?? videoMemberExistsSync;
+  final Map<String, List<SourceEntryRow>> byUid =
+      <String, List<SourceEntryRow>>{};
+  for (final SourceEntryRow row in await SourceEntryStore(
+    db,
+  ).entriesOf(sourceId)) {
+    final String? uid = row.mediaUid;
+    if (uid == null ||
+        row.entryRole != SourceEntryRole.primary.dbValue ||
+        row.mediaType != SourceLibraryKind.video.dbValue) {
+      continue;
+    }
+    if (baselineBookUids != null && !baselineBookUids.contains(uid)) continue;
+    (byUid[uid] ??= <SourceEntryRow>[]).add(row);
+  }
+  final int considered = byUid.length;
+  if (considered == 0) {
     return const LibraryPruneReport(considered: 0, missing: 0, deleted: 0);
   }
   final bool rootExists = await root.exists();
-  final Set<String> found = foundPaths;
   // 库根不存在 / 空挂载点：绝不 prune。NFS 未挂载 / USB 拔掉会把整库删光，
   // 这是本模块最大的事故面（护栏与书 / 漫画根共用）。
   final String? rootSkip = force
@@ -136,31 +270,54 @@ Future<LibraryPruneReport> pruneMissingVideoRows({
       : libraryRootSkipReason(
           rootPath: root.path,
           rootExists: rootExists,
-          foundAny: found.isNotEmpty,
+          foundAny: foundAny,
           mediaNoun: 'video files',
         );
   if (rootSkip != null) {
     return LibraryPruneReport(
-      considered: candidates.length,
+      considered: considered,
       missing: 0,
       deleted: 0,
       skipped: true,
       skipReason: rootSkip,
     );
   }
-  final List<VideoBookRow> missingRows = selectStaleVideoRows(
-    candidates: candidates,
-    foundPaths: found,
-    exists: exists,
-  );
-  final List<VideoBookRow> stale = <VideoBookRow>[
-    for (final VideoBookRow row in missingRows)
-      if (force || !isPathInDetachedSubtree(row.videoPath, root.path)) row,
+  // 候选：本来源登记的成员全部缺失的条目。成员表不是条目的成员全集（根外的集不登记、
+  // 嵌套来源下的集登记在内层来源上），失效与否回到库行上判。
+  final List<String> candidates = <String>[
+    for (final MapEntry<String, List<SourceEntryRow>> e in byUid.entries)
+      if (e.value.every(
+        (SourceEntryRow m) => m.state == SourceEntryState.missing.dbValue,
+      ))
+        e.key,
   ];
-  final int unreachable = missingRows.length - stale.length;
+  final Map<String, List<String>> rowPaths = await _videoRowMemberPaths(
+    db,
+    candidates,
+  );
+  final List<String> stale = <String>[];
+  int unreachable = 0;
+  for (final String uid in candidates) {
+    final List<String>? paths = rowPaths[uid];
+    if (paths == null) continue; // 行已不在（别处删了），成员行由下轮同步收掉。
+    if (!videoRowGoneUnderRoot(
+      paths: paths,
+      sourceId: sourceId,
+      rootPath: root.path,
+      exists: fileExists,
+    )) {
+      continue;
+    }
+    if (!force &&
+        paths.any((String path) => isPathInDetachedSubtree(path, root.path))) {
+      unreachable++;
+    } else {
+      stale.add(uid);
+    }
+  }
   if (stale.isEmpty) {
     return LibraryPruneReport(
-      considered: candidates.length,
+      considered: considered,
       missing: 0,
       deleted: 0,
       unreachable: unreachable,
@@ -168,13 +325,10 @@ Future<LibraryPruneReport> pruneMissingVideoRows({
   }
   final String? thresholdSkip = force
       ? null
-      : threshold.skipReason(
-          stale: stale.length,
-          considered: candidates.length,
-        );
+      : threshold.skipReason(stale: stale.length, considered: considered);
   if (thresholdSkip != null) {
     return LibraryPruneReport(
-      considered: candidates.length,
+      considered: considered,
       missing: stale.length,
       deleted: 0,
       unreachable: unreachable,
@@ -184,7 +338,7 @@ Future<LibraryPruneReport> pruneMissingVideoRows({
   }
   if (dryRun) {
     return LibraryPruneReport(
-      considered: candidates.length,
+      considered: considered,
       missing: stale.length,
       deleted: 0,
       unreachable: unreachable,
@@ -197,7 +351,7 @@ Future<LibraryPruneReport> pruneMissingVideoRows({
       VideoScrapeOperationGate.tryEnterOperation();
   if (lease == null) {
     return LibraryPruneReport(
-      considered: candidates.length,
+      considered: considered,
       missing: stale.length,
       deleted: 0,
       unreachable: unreachable,
@@ -209,7 +363,7 @@ Future<LibraryPruneReport> pruneMissingVideoRows({
   int deleted = 0;
   try {
     deleted = await repository.deleteVideoBooksAndReclaimAssets(
-      stale.map((VideoBookRow r) => r.bookUid),
+      stale,
       scope: DeleteScope.keepLocalOnly,
       compactDatabase: false,
       deleteLocalFiles: false,
@@ -218,13 +372,22 @@ Future<LibraryPruneReport> pruneMissingVideoRows({
     // 部分成功：已删的照实计数，失败的行留在库里、下轮再判。
     deleted = e.deletedCount;
     errors.add('$e');
-  } catch (e) {
+  } on Exception catch (e) {
     errors.add('$e');
   } finally {
     lease.release();
   }
+  // 删掉的条目的成员行随之作废（库行没了，成员关系消失）；失败留下的行下轮再判。
+  if (deleted > 0) {
+    await syncVideoSourceMembers(
+      db,
+      sourceId: sourceId,
+      rootPath: root.path,
+      isLocal: true,
+    );
+  }
   return LibraryPruneReport(
-    considered: candidates.length,
+    considered: considered,
     missing: stale.length,
     deleted: deleted,
     unreachable: unreachable,
