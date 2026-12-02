@@ -115,62 +115,88 @@ Set<String> _platformNames(
 CompilationUnit _parse(String source) =>
     parseString(content: source, throwIfDiagnostics: false).unit;
 
-/// lib/ 与 test/ 下非测试文件里依赖宿主平台的顶层平台谓词名（类型是 bool 的函数 / getter /
-/// 变量；测试文件按名字直接引用它们时派发层看不到定义，只当与平台无关）。返回路径 / 对象、
-/// 平台检查只用来拼可执行名的解析函数（`resolveNodeExecutable` 之类）不算：它们是否为空看
-/// 本机装没装工具，不是平台门；靠平台决定是否为空的（随包 FFmpeg 只有 Windows / macOS 有），
-/// 用例上另写 `testOn:`。
-Set<String> _sharedPlatformNames() {
-  final List<_Decl> decls = <_Decl>[
-    for (final String dir in <String>['lib', 'test'])
-      for (final FileSystemEntity e in Directory(
-        dir,
-      ).listSync(recursive: true, followLinks: false))
-        if (e is File &&
-            e.path.endsWith('.dart') &&
-            !e.path.endsWith('_test.dart'))
-          if (e.readAsStringSync() case final String src
-              when src.contains('Platform.'))
-            ..._topLevel(_parse(src)),
-  ];
-  return _platformNames(decls, const <String>{}, ownMembers: false);
+/// lib/ 与 test/ 下非测试文件里依赖宿主平台的顶层声明名（函数 / getter / 变量；测试文件按
+/// 名字引用它们时派发层看不到定义，只当与平台无关）。
+/// - [any]：任何类型。门里直接引用就红——返回跳过原因的 helper（`skip: skipOffWindows()`，
+///   String?）和平台谓词一样决定用例在哪跑（2026-12-03 #4821 复审 nit）。
+/// - [predicates]：其中类型是 bool 的。只有这些经本文件的变量派生后仍算平台门：返回路径 /
+///   对象、平台检查只用来拼可执行名的解析函数（`resolveNodeExecutable` 之类）存进变量再
+///   判空，是否为空看本机装没装工具，不是平台门；靠平台决定是否为空的（随包 FFmpeg 只有
+///   Windows / macOS 有），用例上另写 `testOn:`。
+typedef _Shared = ({Set<String> any, Set<String> predicates});
+
+_Shared _sharedPlatformNames() {
+  final List<_Decl> decls = <_Decl>[];
+  final Set<String> boolTyped = <String>{};
+  for (final String dir in <String>['lib', 'test']) {
+    for (final FileSystemEntity e in Directory(
+      dir,
+    ).listSync(recursive: true, followLinks: false)) {
+      if (e is! File ||
+          !e.path.endsWith('.dart') ||
+          e.path.endsWith('_test.dart')) {
+        continue;
+      }
+      final String src = e.readAsStringSync();
+      if (!src.contains('Platform.')) continue;
+      final CompilationUnit unit = _parse(src);
+      decls.addAll(_topLevel(unit));
+      boolTyped.addAll(_boolTypedTopLevel(unit));
+    }
+  }
+  final Set<String> any = _platformNames(
+    decls,
+    const <String>{},
+    ownMembers: false,
+  );
+  return (any: any, predicates: any.intersection(boolTyped));
 }
 
 /// [unit] 的顶层函数 / getter / 变量（别的文件按名字直接引用得到的那些）。
 List<_Decl> _topLevel(CompilationUnit unit) => <_Decl>[
   for (final CompilationUnitMember m in unit.declarations)
     if (m is FunctionDeclaration)
-      if (_isBool(m.returnType))
-        (name: m.name.lexeme, body: m.functionExpression.body, variable: false)
-      else
-        ...<_Decl>[]
+      (name: m.name.lexeme, body: m.functionExpression.body, variable: false)
     else if (m is TopLevelVariableDeclaration)
-      if (m.variables.type == null || _isBool(m.variables.type))
-        for (final VariableDeclaration v in m.variables.variables)
-          (name: v.name.lexeme, body: v.initializer, variable: true),
+      for (final VariableDeclaration v in m.variables.variables)
+        (name: v.name.lexeme, body: v.initializer, variable: true),
 ];
+
+/// [unit] 里类型是 bool 的顶层函数 / getter / 变量名（变量没写类型的也算：
+/// `final x = Platform.isWindows;`）。
+Set<String> _boolTypedTopLevel(CompilationUnit unit) => <String>{
+  for (final CompilationUnitMember m in unit.declarations)
+    if (m is FunctionDeclaration && _isBool(m.returnType))
+      m.name.lexeme
+    else if (m is TopLevelVariableDeclaration &&
+        (m.variables.type == null || _isBool(m.variables.type)))
+      for (final VariableDeclaration v in m.variables.variables) v.name.lexeme,
+};
 
 bool _isBool(TypeAnnotation? t) =>
     t != null && (t.toSource() == 'bool' || t.toSource() == 'bool?');
 
 /// [source] 的门里不许引用的名字。按名字直接引用（[bare]）：本文件依赖平台的函数 / 方法 /
-/// getter / 字段 / 多次声明的变量，经 [shared] 里（本文件没有声明）的名字才依赖平台的本文件
-/// 声明，以及那些名字本身；本文件只声明一次、靠本文件内的平台检查依赖平台的顶层 / 局部变量
+/// getter / 字段 / 多次声明的变量，经 [shared] 的 bool 平台谓词（本文件没有声明的）才依赖
+/// 平台的本文件声明，以及 [shared] 里本文件没有声明的任何名字本身；本文件只声明一次、靠本文件内的平台检查依赖平台的顶层 / 局部变量
 /// 放行（派发层读得到底）。以成员名引用（[member]，`c.w`）：本文件任何依赖平台的声明。
 ({Set<String> bare, Set<String> member}) _forbiddenNames(
   String source,
-  Set<String> shared,
+  _Shared shared,
 ) {
   final List<_Decl> decls = _declarations(_parse(source));
   final Map<String, List<_Decl>> byName = <String, List<_Decl>>{};
   for (final _Decl d in decls) {
     (byName[d.name] ??= <_Decl>[]).add(d);
   }
-  final Set<String> foreign = shared.difference(byName.keys.toSet());
+  final Set<String> foreign = shared.any.difference(byName.keys.toSet());
+  final Set<String> foreignBool = shared.predicates.difference(
+    byName.keys.toSet(),
+  );
   final Set<String> local = _platformNames(decls, const <String>{});
   final Set<String> viaForeign = _platformNames(
     decls,
-    foreign,
+    foreignBool,
   ).difference(local);
   return (
     bare: <String>{
@@ -184,7 +210,7 @@ bool _isBool(TypeAnnotation? t) =>
 }
 
 /// [source] 里每个 `skip:` / `testOn:` 实参引用的、[_forbiddenNames] 不许的名字。
-List<String> _forbiddenInGates(String source, Set<String> shared) {
+List<String> _forbiddenInGates(String source, _Shared shared) {
   final ({Set<String> bare, Set<String> member}) no = _forbiddenNames(
     source,
     shared,
@@ -215,16 +241,21 @@ void main() {
         'final C c = C();\n'
         "final bool once = ${p}operatingSystem == 'macos';\n"
         'final bool viaHelper = hostIsWindows;\n'
+        'final String? why = skipOffWindows();\n'
         'bool get g => once;\n';
+    // hostIsWindows：别的文件里的 bool 平台谓词；skipOffWindows：别的文件里返回跳过原因
+    // （String?）的 helper。
+    const _Shared shared = (
+      any: <String>{'hostIsWindows', 'skipOffWindows'},
+      predicates: <String>{'hostIsWindows'},
+    );
     List<String> flagged(String gates) => <String>[
-      for (final String f in _forbiddenInGates('$decls$gates', <String>{
-        'hostIsWindows',
-      }))
+      for (final String f in _forbiddenInGates('$decls$gates', shared))
         f.split(' ').first,
     ];
-    // 字段（实例 / 静态，经 `c.w` / `C.s`）、getter、经别的文件才依赖平台的变量、别的文件里的
-    // 名字本身：红。本文件只声明一次的变量、字符串里的词、`Platform.` 的成员、别的对象上
-    // 恰好同名的成员：不红。
+    // 字段（实例 / 静态，经 `c.w` / `C.s`）、getter、经别的文件的 bool 谓词才依赖平台的变量、
+    // 门里直接引用的别的文件里的名字（不论类型）：红。本文件只声明一次的变量、存进变量的
+    // 非 bool helper 结果、字符串里的词、`Platform.` 的成员、别的对象上恰好同名的成员：不红。
     expect(
       flagged(
         "void main() { test('a', () {}, skip: c.w ? 'no' : null);\n"
@@ -233,16 +264,18 @@ void main() {
         "test('d', () {}, skip: viaHelper);\n"
         "test('e', () {}, skip: !hostIsWindows);\n"
         "test('f', () {}, skip: once ? 'w g' : null);\n"
-        "test('g', () {}, skip: !${p}isWindows || x.hostIsWindows); }\n",
+        "test('g', () {}, skip: !${p}isWindows || x.hostIsWindows);\n"
+        "test('h', () {}, skip: skipOffWindows());\n"
+        "test('i', () {}, skip: why); }\n",
       ),
-      <String>['w', 's', 'g', 'viaHelper', 'hostIsWindows'],
+      <String>['w', 's', 'g', 'viaHelper', 'hostIsWindows', 'skipOffWindows'],
     );
     // 本文件声明了同名的，就不算别的文件里那个。
     expect(
       _forbiddenInGates(
         'final bool hostIsWindows = false;\n'
         "void main() { test('a', () {}, skip: hostIsWindows); }\n",
-        <String>{'hostIsWindows'},
+        shared,
       ),
       isEmpty,
     );
@@ -266,7 +299,7 @@ void main() {
   });
 
   test('平台条件不藏进函数 / getter / 字段 / 别的文件再交给 skip: / testOn:', () {
-    final Set<String> shared = _sharedPlatformNames();
+    final _Shared shared = _sharedPlatformNames();
     final List<String> bad = <String>[];
     for (final String path in files) {
       final String src = File(path).readAsStringSync();
