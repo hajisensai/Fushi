@@ -450,12 +450,6 @@ const List<PathRebaseColumn> kPathRebaseColumns = <PathRebaseColumn>[
   ),
   PathRebaseColumn(
     'VideoBooks',
-    'secondarySubtitleSource',
-    PathRebaseKind.documentsRooted,
-    'BUG-1174 漏项，与 subtitleSource 同款四态编码，处置相同。',
-  ),
-  PathRebaseColumn(
-    'VideoBooks',
     'coverPath',
     PathRebaseKind.documentsRooted,
     '<documents>/video_covers/<sanitize(bookUid)>.jpg（TODO-1255 补的漏项）。',

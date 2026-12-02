@@ -3667,46 +3667,12 @@ mixin _FushiDbVideoDomain
     VideoBooksCompanion(playlistJson: Value(playlistJson)),
   );
 
-  /// 更新音画延迟（毫秒）：字幕 cue 同步偏移，跨重启保留。
-  Future<void> updateVideoBookDelayMs(String bookUid, int delayMs) =>
-      (update(videoBooks)..where((t) => t.bookUid.equals(bookUid))).write(
-        VideoBooksCompanion(delayMs: Value(delayMs)),
-      );
-
-  /// 更新副字幕独立调轴（毫秒，schema v86，TODO-2837）。[secondaryDelayMs] 为
-  /// null = 清除独立值（副字幕回到跟随主字幕 [VideoBooks.delayMs]）。
-  Future<void> updateVideoBookSecondaryDelayMs(
-    String bookUid,
-    int? secondaryDelayMs,
-  ) => (update(videoBooks)..where((t) => t.bookUid.equals(bookUid))).write(
-    VideoBooksCompanion(secondaryDelayMs: Value<int?>(secondaryDelayMs)),
-  );
-
   /// 更新用户选中的字幕源（外挂存路径；内嵌存 `embedded:<n>`；关闭存 null）。
   Future<void> updateVideoBookSubtitleSource(
     String bookUid,
     String? subtitleSource,
   ) => (update(videoBooks)..where((t) => t.bookUid.equals(bookUid))).write(
     VideoBooksCompanion(subtitleSource: Value(subtitleSource)),
-  );
-
-  /// 更新用户选中的副字幕源（TODO-857）：与 [updateVideoBookSubtitleSource] 同款
-  /// 四态编码（外挂路径 / `embedded:<n>` / `off:` / null）。
-  Future<void> updateVideoBookSecondarySubtitleSource(
-    String bookUid,
-    String? secondarySubtitleSource,
-  ) => (update(videoBooks)..where((t) => t.bookUid.equals(bookUid))).write(
-    VideoBooksCompanion(
-      secondarySubtitleSource: Value(secondarySubtitleSource),
-    ),
-  );
-
-  /// 更新用户选中的音轨 id（libmpv `AudioTrack.id`；清除存 null）。
-  Future<void> updateVideoBookAudioTrackId(
-    String bookUid,
-    String? audioTrackId,
-  ) => (update(videoBooks)..where((t) => t.bookUid.equals(bookUid))).write(
-    VideoBooksCompanion(audioTrackId: Value(audioTrackId)),
   );
 
   /// 更新视频封面图绝对路径（用户在书架/视频库长按菜单手动设置）。

@@ -36,7 +36,6 @@ void main() {
     videoPath: path,
     lastPositionMs: 0,
     currentEpisode: 0,
-    delayMs: 0,
   );
 
   setUp(() async {

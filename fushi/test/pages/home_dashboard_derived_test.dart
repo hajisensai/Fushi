@@ -8,7 +8,6 @@ VideoBookRow _row(String uid, {String? cover}) => VideoBookRow(
   videoPath: '/v/$uid.mkv',
   lastPositionMs: 0,
   currentEpisode: 0,
-  delayMs: 0,
   coverPath: cover,
 );
 

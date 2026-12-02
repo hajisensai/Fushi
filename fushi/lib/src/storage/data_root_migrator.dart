@@ -1343,10 +1343,12 @@ class DataRootMigrator {
     }
   }
 
-  /// video_books：video_path / playlist_json / cover_path / subtitle_source ×2。
+  /// video_books：video_path / playlist_json / cover_path / subtitle_source。
+  /// （副字幕源 v183 起在 `video_playback_settings.secondary_subtitle`，是 StoredPath
+  /// 形态，换根不改写。）
   ///
   /// - cover_path 是应用自有资产（`<documents>/video_covers`），TODO-1255 补的漏项。
-  /// - **subtitle_source / secondary_subtitle_source 是 BUG-1174 补的漏项**：四态编码
+  /// - **subtitle_source 是 BUG-1174 补的漏项**：四态编码
   ///   里只有「外挂绝对路径」态该改写，`embedded:<n>` / `off:` 两个哨兵显式判掉。
   ///   `video_subtitles/` 在搬移白名单里，不改写 = 所有外挂字幕失联。
   static Future<void> _rebaseVideoBooks(
@@ -1358,29 +1360,17 @@ class DataRootMigrator {
       final String? newPlaylist = _rebasePlaylistJson(v.playlistJson, docs);
       final String? newCover = docs.rebaseNullable(v.coverPath);
       final String? newSubtitle = rebaseSubtitleSource(v.subtitleSource, docs);
-      final String? newSecondary = rebaseSubtitleSource(
-        v.secondarySubtitleSource,
-        docs,
-      );
       if (newVideoPath == v.videoPath &&
           newPlaylist == v.playlistJson &&
           newCover == v.coverPath &&
-          newSubtitle == v.subtitleSource &&
-          newSecondary == v.secondarySubtitleSource) {
+          newSubtitle == v.subtitleSource) {
         continue;
       }
       await db.customStatement(
         'UPDATE video_books SET video_path = ?, playlist_json = ?, '
-        'cover_path = ?, subtitle_source = ?, secondary_subtitle_source = ? '
+        'cover_path = ?, subtitle_source = ? '
         'WHERE book_uid = ?',
-        <Object?>[
-          newVideoPath,
-          newPlaylist,
-          newCover,
-          newSubtitle,
-          newSecondary,
-          v.bookUid,
-        ],
+        <Object?>[newVideoPath, newPlaylist, newCover, newSubtitle, v.bookUid],
       );
     }
   }
@@ -2105,8 +2095,8 @@ class DocumentsPathRebaser {
   }
 }
 
-/// 改写一个 `subtitleSource` 四态编码值（`video_books.subtitle_source` /
-/// `secondary_subtitle_source` 列，以及 `video_remote_subtitle` pref map 的 value）。
+/// 改写一个 `subtitleSource` 四态编码值（`video_books.subtitle_source` 列，以及
+/// `video_remote_subtitle` pref map 的 value）。
 ///
 /// 只有「外挂绝对路径」态参与改写；`embedded:<n>` 与 `off:` 两个哨兵**显式**判掉。
 /// 它们本来也不以旧根开头（作用域谓词天然跳过），但那是巧合——显式判掉才是契约。

@@ -13,6 +13,7 @@ library;
 
 import 'package:drift/drift.dart' show Value;
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/media/video/series_playback_prefs.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart'
     show VideoPlaybackSyncState;
 
@@ -51,6 +52,43 @@ final class VideoPlaybackSettingsStore {
     secondaryDelayAt: row?.secondaryDelayAt ?? 0,
     completedAt: completedAt,
     completedMarkedAt: completedMarkedAt,
+  );
+
+  /// 一条视频**生效**的播放设置：系列级 ?? 逐条值作无戳基底（与 [series] 同系列共享，
+  /// `series_playback_prefs.dart`），再与逐条的带戳字段逐字段「严格较新者胜」合并
+  /// （[VideoPlaybackSyncState.merge]）。本机播放、互联 host 的清单与 `GET /playback`
+  /// 都经这一处，三处读到的同一条视频永远是同一组值。
+  ///
+  /// [baseCompletedAt] 是没有标记戳时的看完时刻；[completedAt] / [completedMarkedAt] 是
+  /// 带戳的看完标记（都不在这张表里，由调用方给）。
+  static VideoPlaybackSyncState resolve(
+    VideoPlaybackSettingsRow? row, {
+    MediaCollectionRow? series,
+    int? baseCompletedAt,
+    int? completedAt,
+    int completedMarkedAt = 0,
+  }) => VideoPlaybackSyncState.merge(
+    VideoPlaybackSyncState(
+      delayMs: effectiveSeriesDelayMs(
+        series?.subtitleDelayMs,
+        row?.delayMs ?? 0,
+      ),
+      audioTrackId: effectiveSeriesAudioTrackId(
+        series?.audioTrackId,
+        row?.audioTrackId,
+      ),
+      secondarySubtitleSource: row?.secondarySubtitle,
+      secondaryDelayMs: effectiveSeriesSecondaryDelayMs(
+        series?.secondarySubtitleDelayMs,
+        row?.secondaryDelayMs,
+      ),
+      completedAt: baseCompletedAt,
+    ),
+    stampedOf(
+      row,
+      completedAt: completedAt,
+      completedMarkedAt: completedMarkedAt,
+    ),
   );
 
   /// 写主字幕调轴与它的戳（[atMs] 缺省 = 现在）。返回盖下的戳。
@@ -99,6 +137,16 @@ final class VideoPlaybackSettingsStore {
     );
     return at;
   }
+
+  /// 副字幕文件被搬走（改名 / 换下载位置）后把来源改写成新路径。**不盖戳**：这是本机
+  /// 文件位置的跟随，不是用户的新选择，不应在互联 LWW 里盖过对端更晚的真实选择。
+  Future<void> relocateSecondarySubtitle(String videoUid, String newPath) =>
+      _db.patchVideoPlaybackSettings(
+        videoUid,
+        VideoPlaybackSettingsCompanion(
+          secondarySubtitle: Value<String?>(newPath),
+        ),
+      );
 
   /// 写副字幕独立调轴与它的戳；[delayMs] null = 回到跟随主字幕（显式清除）。返回盖下的戳。
   Future<int> stampSecondaryDelay(

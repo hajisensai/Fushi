@@ -158,8 +158,8 @@ extension _SyncOrchestratorVideos on SyncOrchestrator {
     // 调轴/音轨/副字幕源/副字幕调轴）。与进度共用同一 uid 基底 + host 清单带戳
     // 字段（零额外网络读）；逐字段「严格较新时间戳者胜」。本地较新字段聚合成一次
     // putRemoteVideoPlayback（旧 host 无端点 404 → 静默吞，不刷 report 噪音）；
-    // host 较新字段写回本地键对（时间戳用对端的，同进度写回纪律）+ 本地有
-    // VideoBooks 行时写穿行值，本机播放立即跟随。
+    // host 较新字段写回本地逐条播放设置（时间戳用对端的，同进度写回纪律）；本机播放
+    // 读的就是这张表，立即跟随。
     //
     // 本地字段先从 sweep 开头的偏好快照取（零查询）：两端每个字段的戳都相等（既
     // 不推也不写回）就跳过；否则照旧逐字段重读本地再判定、落地——快照只用来
@@ -215,7 +215,6 @@ extension _SyncOrchestratorVideos on SyncOrchestrator {
             merged.delayMs,
             atMs: merged.delayAt,
           );
-          if (hasRow) await _db.updateVideoBookDelayMs(uid, merged.delayMs);
         }
         if (merged.audioTrackAt != local.audioTrackAt) {
           await playbackStore.stampAudioTrack(
@@ -223,9 +222,6 @@ extension _SyncOrchestratorVideos on SyncOrchestrator {
             merged.audioTrackId,
             atMs: merged.audioTrackAt,
           );
-          if (hasRow) {
-            await _db.updateVideoBookAudioTrackId(uid, merged.audioTrackId);
-          }
         }
         if (merged.secondarySubtitleAt != local.secondarySubtitleAt) {
           await playbackStore.stampSecondarySubtitle(
@@ -233,12 +229,6 @@ extension _SyncOrchestratorVideos on SyncOrchestrator {
             merged.secondarySubtitleSource,
             atMs: merged.secondarySubtitleAt,
           );
-          if (hasRow) {
-            await _db.updateVideoBookSecondarySubtitleSource(
-              uid,
-              merged.secondarySubtitleSource,
-            );
-          }
         }
         if (merged.secondaryDelayAt != local.secondaryDelayAt) {
           await playbackStore.stampSecondaryDelay(
@@ -246,12 +236,6 @@ extension _SyncOrchestratorVideos on SyncOrchestrator {
             merged.secondaryDelayMs,
             atMs: merged.secondaryDelayAt,
           );
-          if (hasRow) {
-            await _db.updateVideoBookSecondaryDelayMs(
-              uid,
-              merged.secondaryDelayMs,
-            );
-          }
         }
         // 看完标记（手动标记已看 / 未看，见 VideoBookRepository.setWatched）：
         // 对端严格较新 → 镜像键用对端的戳落地，有行时写穿 completedAt。

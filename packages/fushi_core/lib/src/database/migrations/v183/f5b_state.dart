@@ -14,8 +14,13 @@
 /// 并计数（`detail_json`），不抛。最后把这些族的键从 `preferences` 与 `profile_settings`
 /// （全部 Profile）里删掉，`z99/verify` 兜底断言零残留。
 ///
+/// `video_books` 上与新表重复的四列（调轴 / 音轨 / 副字幕源 / 副字幕调轴）在同一段里
+/// 并进 `video_playback_settings` 后删列（[kF5bDroppedVideoBookColumns]）：从此逐条播放
+/// 设置只有这一张表，本机播放、互联 host、系列级盖戳都经引擎 `VideoPlaybackSettingsStore`。
+///
 /// 段排在 `d2/paths` 之前：副字幕源里的本地字幕路径（`video_playback_settings.
-/// secondary_subtitle`）由 d2 在新表里一并改写成 `StoredPath` 形态。
+/// secondary_subtitle`，含从 `video_books.secondary_subtitle_source` 并过来的）由 d2 在
+/// 新表里一并改写成 `StoredPath` 形态。
 library;
 
 import 'dart:convert';
@@ -377,6 +382,11 @@ Future<void> runF5bState(V183SegmentContext ctx) async {
     counters.move('galgame_lookup_surfaces');
   }
 
+  // ── video_books 的四列并进 video_playback_settings，然后删列（§10.1 第 6 条口径：
+  // 不留第二份真相）──
+  ctx.detail['video_books_merged'] = await _mergeVideoBookColumns(db, nowMs);
+  ctx.checkpoint('video-books-merged');
+
   ctx.checkpoint('before-delete-keys');
   final List<String> liveKeys = live.values.keys.toList(growable: false);
   for (int i = 0; i < liveKeys.length; i += _kDeleteChunk) {
@@ -393,6 +403,66 @@ Future<void> runF5bState(V183SegmentContext ctx) async {
 }
 
 String _sqlEscape(String s) => s.replaceAll("'", "''");
+
+/// v182 `video_books` 上与 `video_playback_settings` 重复的四列（列名 → 表里的值列 / 戳列）。
+/// 段把行值并进表后删掉它们；新装库从来没有这四列。
+const List<(String, String, String)> kF5bDroppedVideoBookColumns =
+    <(String, String, String)>[
+      ('delay_ms', 'delay_ms', 'delay_at'),
+      ('audio_track_id', 'audio_track_id', 'audio_track_at'),
+      (
+        'secondary_subtitle_source',
+        'secondary_subtitle',
+        'secondary_subtitle_at',
+      ),
+      ('secondary_delay_ms', 'secondary_delay_ms', 'secondary_delay_at'),
+    ];
+
+/// 把 `video_books` 四列的行值并进 `video_playback_settings`，再删列；返回动到的表行数。
+///
+/// 口径：表里某字段戳 > 0（v182 本机调过或对端同步过，值与戳一起写在偏好键对里）保留表
+/// 值；戳 = 0 时以行值为准——v182 本机播放读的就是行列，没有戳的偏好值从没被本机采用过。
+/// 主字幕调轴的行列缺省 0，并进表时 0 记为 NULL（读口 `?? 0`，同义）。
+Future<int> _mergeVideoBookColumns(FushiDatabase db, int nowMs) async {
+  final Set<String> columns = <String>{
+    for (final QueryRow row
+        in await db
+            .customSelect("SELECT name FROM pragma_table_info('video_books')")
+            .get())
+      row.read<String>('name'),
+  };
+  final List<(String, String, String)> present = <(String, String, String)>[
+    for (final (String, String, String) c in kF5bDroppedVideoBookColumns)
+      if (columns.contains(c.$1)) c,
+  ];
+  if (present.isEmpty) return 0;
+  String rowValue(String column) =>
+      column == 'delay_ms' ? 'NULLIF(v.delay_ms, 0)' : 'v.$column';
+
+  // 已有表行：戳为 0 的字段取行值。
+  final int updated = await db.customUpdate(
+    'UPDATE video_playback_settings SET '
+    '${<String>[for (final (String col, String value, String at) in present) '$value = CASE WHEN $at > 0 THEN $value ELSE (SELECT ${rowValue(col)} FROM video_books v WHERE v.book_uid = video_playback_settings.video_uid) END'].join(', ')}, '
+    'updated_at = ? '
+    'WHERE video_uid IN (SELECT book_uid FROM video_books)',
+    variables: <Variable<Object>>[Variable<int>(nowMs)],
+  );
+  // 还没有表行、但行上设过值的视频：建行（戳全 0）。
+  final int inserted = await db.customUpdate(
+    'INSERT INTO video_playback_settings (video_uid, '
+    '${<String>[for (final (_, String value, _) in present) value].join(', ')}, updated_at) '
+    'SELECT v.book_uid, '
+    '${<String>[for (final (String col, _, _) in present) rowValue(col)].join(', ')}, ? '
+    'FROM video_books v WHERE v.book_uid NOT IN '
+    '(SELECT video_uid FROM video_playback_settings) AND ('
+    '${<String>[for (final (String col, _, _) in present) '${rowValue(col)} IS NOT NULL'].join(' OR ')})',
+    variables: <Variable<Object>>[Variable<int>(nowMs)],
+  );
+  for (final (String col, _, _) in present) {
+    await db.customStatement('ALTER TABLE video_books DROP COLUMN $col');
+  }
+  return updated + inserted;
+}
 
 /// 一次删多少个键：`deletePrefs` 按键 `IN (...)`，分块让绑定参数数与库大小无关。
 const int _kDeleteChunk = 500;

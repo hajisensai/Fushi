@@ -103,7 +103,6 @@ void main() {
           videoPath: p.join('E:', 'anime', 'V1.mkv'),
           coverPath: Value(docs(<String>['video_covers', 'v1.jpg'])),
           subtitleSource: Value(docs(<String>['video_subtitles', 'ep01.ass'])),
-          secondarySubtitleSource: const Value('embedded:2'),
         ),
       );
       await db.upsertVideoBook(
@@ -251,7 +250,6 @@ void main() {
       for (final VideoBookRow v in await db.allVideoBooks()) {
         out['video.${v.bookUid}.cover'] = v.coverPath;
         out['video.${v.bookUid}.sub'] = v.subtitleSource;
-        out['video.${v.bookUid}.sub2'] = v.secondarySubtitleSource;
         out['video.${v.bookUid}.path'] = v.videoPath;
       }
       for (final MediaOpenHistoryRow m in await db.getAllMediaOpenHistory()) {
@@ -324,11 +322,6 @@ void main() {
     expect(
       snap['video.video/V1.sub'],
       equals(at(<String>['video_subtitles', 'ep01.ass'])),
-    );
-    expect(
-      snap['video.video/V1.sub2'],
-      equals('embedded:2'),
-      reason: 'embedded: 哨兵必须原样保留',
     );
     expect(snap['video.video/V2.sub'], equals('off:'), reason: 'off: 哨兵必须原样保留');
     expect(

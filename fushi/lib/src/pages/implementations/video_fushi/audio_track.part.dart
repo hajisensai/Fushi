@@ -89,9 +89,7 @@ extension _VideoAudioTrack on _VideoFushiPageState {
             track.id,
           );
         } else {
-          await widget.repo.updateAudioTrackId(bookUid, track.id);
-          // 本机镜像盖戳（互联 LWW 载体）：否则对端上报过一次后，本机选轨（row
-          // 无戳恒 0）永远输给旧戳、再也传不出去。
+          // 值与戳同行写进逐条播放设置：本机播放与互联 LWW 读的是同一份。
           await _playbackSettings.stampAudioTrack(bookUid, track.id);
         }
       }

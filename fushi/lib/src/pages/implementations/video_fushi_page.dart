@@ -5351,16 +5351,21 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     // 记录持久化的字幕源（菜单高亮当前项用）+ 音轨偏好（换集复用）+ 音画延迟
     // （跨重启保留）+ 播放倍速（per-book 偏好，速度记忆）。
     _currentSubtitleSource = row.subtitleSource;
-    _currentSecondarySubtitleSource = row.secondarySubtitleSource;
-    _currentAudioTrackId = row.audioTrackId;
+    // 副字幕源 / 音轨 / 两条调轴是逐条播放设置（`video_playback_settings`，v183 F5b）。
+    final VideoPlaybackSettingsRow? playbackRow = await _playbackSettings.row(
+      row.bookUid,
+    );
+    if (!mounted) return;
+    _currentSecondarySubtitleSource = playbackRow?.secondarySubtitle;
+    _currentAudioTrackId = playbackRow?.audioTrackId;
     // 下面按持久化值重设 _delayMs：先作废「对齐产物 → 调轴归零」的旧结论与在途检查，
     // 由 _applyLoad 按本次实际选中的字幕档重算（否则在途检查可能在系列级调轴赋值
     // 之前回来，把系列值当成生效值留下）。
     _primarySubtitleAligned = false;
     _subtitleAlignmentCheckGeneration++;
-    _delayMs = row.delayMs;
+    _delayMs = playbackRow?.delayMs ?? 0;
     // TODO-2837：副字幕独立调轴（null = 跟随主字幕）。
-    _secondaryDelayMs = row.secondaryDelayMs;
+    _secondaryDelayMs = playbackRow?.secondaryDelayMs;
     _playbackSpeed = await _readPersistedSpeed();
     _playbackVolume = await _readPersistedVolume();
     _subtitleStyle = VideoSubtitleStyle.decode(appModel.videoSubtitleStyle);
@@ -5389,13 +5394,16 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
       // 统一合集迁移前「多集共享一行 → 整片一个音轨/一个调轴」的行为。
       _currentAudioTrackId = effectiveSeriesAudioTrackId(
         col?.audioTrackId,
-        row.audioTrackId,
+        playbackRow?.audioTrackId,
       );
-      _delayMs = effectiveSeriesDelayMs(col?.subtitleDelayMs, row.delayMs);
+      _delayMs = effectiveSeriesDelayMs(
+        col?.subtitleDelayMs,
+        playbackRow?.delayMs ?? 0,
+      );
       // TODO-2837：副轨调轴同款系列级优先（两层都 null = 跟随主字幕）。
       _secondaryDelayMs = effectiveSeriesSecondaryDelayMs(
         col?.secondarySubtitleDelayMs,
-        row.secondaryDelayMs,
+        playbackRow?.secondaryDelayMs,
       );
       // v68 Jellyfin 对齐：剧集面板要 ①集级刮削集名 ②合集横图回退链 ③看完/在看
       // 角标。作品名作集名判据（集名缺失时集级刮削会把作品名回填进 title，那不是
@@ -5455,7 +5463,6 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
       videoPath: source.representativeMemberPath,
       lastPositionMs: 0,
       currentEpisode: 0,
-      delayMs: 0,
     );
     String? verifiedJavaHome;
     if (!source.isDvd) {
@@ -6952,7 +6959,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     final bool disc = controller?.isBlurayNavigationSession == true;
     final String? savedPrimary = disc ? _bookRow?.subtitleSource : null;
     final String? savedSecondary = disc
-        ? _bookRow?.secondarySubtitleSource
+        ? (await _playbackSettings.row(bookUid))?.secondarySubtitle
         : null;
     final List<SubtitleSource> sources =
         controller?.isBlurayNavigationSession == true
@@ -12986,10 +12993,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
             clamped,
           );
         } else {
-          await widget.repo.updateDelayMs(bookUid, clamped);
-          // 本机调轴镜像盖戳（断点 TODO-816 同范式）：调轴 + now 写进与互联同一键
-          // 空间，使 host 侧 getVideoDelay / 清单以带戳值参与 LWW——否则对端上报过
-          // 一次后，本机后续调轴（row 无戳恒 0）永远输给旧戳、再也传不出去。
+          // 值与戳同行写进逐条播放设置：本机播放与互联 LWW 读的是同一份。
           await _playbackSettings.stampDelay(bookUid, clamped);
         }
       }
@@ -13044,20 +13048,16 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
         return;
       }
       if (collectionId != null) {
+        // 系列级写入同时把值 + now 盖进全体成员的逐条设置（含本集）；重置为跟随
+        // 时同样清掉本集的逐条值（见 doc，消除回退复活特例）。
         await widget.repo.updateCollectionSecondarySubtitleDelayMs(
           collectionId,
           clamped,
         );
-        if (clamped == null) {
-          // 重置为跟随：连本集 per-book 旧值一起清（见 doc，消除回退复活特例）。
-          await widget.repo.updateSecondaryDelayMs(bookUid, null);
-        }
       } else {
-        await widget.repo.updateSecondaryDelayMs(bookUid, clamped);
+        // 值与戳同行写进逐条播放设置：本机播放与互联 LWW 读的是同一份。
+        await _playbackSettings.stampSecondaryDelay(bookUid, clamped);
       }
-      // 本机镜像盖戳（互联 LWW 载体；断点 TODO-816 同范式）：使 host 侧
-      // getVideoPlayback / 清单以带戳值参与逐字段 LWW。
-      await _playbackSettings.stampSecondaryDelay(bookUid, clamped);
     });
     if (mounted) setState(() {});
   }

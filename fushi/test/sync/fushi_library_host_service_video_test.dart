@@ -302,16 +302,16 @@ void main() {
           bookUid: 'video/delayed',
           title: 'Delayed',
           videoPath: '/tmp/delayed.mp4',
-          delayMs: const Value(-1500),
         ),
+      );
+      // 本机调过的逐条调轴（无戳：v183 从 video_books 行列并进表的那类值）。
+      await db.patchVideoPlaybackSettings(
+        'video/delayed',
+        const VideoPlaybackSettingsCompanion(delayMs: Value<int?>(-1500)),
       );
       final LocalLibraryHostService svc = _makeService(db: db, tmp: tmp);
       final List<RemoteVideoInfo> list = await svc.listVideos();
-      expect(
-        list.single.delayMs,
-        -1500,
-        reason: 'host 的 VideoBooks.delayMs 必须下发给远端',
-      );
+      expect(list.single.delayMs, -1500, reason: 'host 的逐条调轴必须下发给远端');
       // toJson/fromJson 往返保真；delayMs==0 不写键的向后兼容。
       expect(RemoteVideoInfo.fromJson(list.single.toJson()).delayMs, -1500);
       const RemoteVideoInfo zero = RemoteVideoInfo(id: 'x', title: 'X');
@@ -327,8 +327,11 @@ void main() {
             bookUid: 'video/delayed2',
             title: 'Delayed2',
             videoPath: '/tmp/delayed2.mp4',
-            delayMs: const Value(-1500),
           ),
+        );
+        await db.patchVideoPlaybackSettings(
+          'video/delayed2',
+          const VideoPlaybackSettingsCompanion(delayMs: Value<int?>(-1500)),
         );
         // client 上报过带戳调轴（prefs 通道）→ 清单应下发 prefs 胜者而非旧行值。
         final LocalLibraryHostService svc = _makeService(db: db, tmp: tmp);
@@ -392,14 +395,21 @@ void main() {
   group('BUG-1620 video delay host sync', () {
     const String uid = 'video/delay-sync';
 
-    Future<void> insertVideo({int delayMs = 0}) => db.upsertVideoBook(
-      VideoBooksCompanion.insert(
-        bookUid: uid,
-        title: 'Delay Sync',
-        videoPath: '/tmp/delay-sync.mp4',
-        delayMs: Value(delayMs),
-      ),
-    );
+    Future<void> insertVideo({int delayMs = 0}) async {
+      await db.upsertVideoBook(
+        VideoBooksCompanion.insert(
+          bookUid: uid,
+          title: 'Delay Sync',
+          videoPath: '/tmp/delay-sync.mp4',
+        ),
+      );
+      if (delayMs != 0) {
+        await db.patchVideoPlaybackSettings(
+          uid,
+          VideoPlaybackSettingsCompanion(delayMs: Value<int?>(delayMs)),
+        );
+      }
+    }
 
     test('无带戳 prefs 时回退行/系列级基底（戳 0）；未知 id 返回默认', () async {
       await insertVideo(delayMs: -800);
@@ -414,7 +424,7 @@ void main() {
       expect(missing.delayAt, 0);
     });
 
-    test('putVideoPlayback 落键对 + 写穿 row；逐字段严格较新者胜', () async {
+    test('putVideoPlayback 落逐条播放设置；逐字段严格较新者胜', () async {
       await insertVideo();
       final LocalLibraryHostService svc = _makeService(db: db, tmp: tmp);
       await svc.videos.putVideoPlayback(
@@ -435,11 +445,13 @@ void main() {
       expect(s.audioTrackId, '3');
       expect(s.secondarySubtitleSource, 'embedded:4');
       expect(s.secondaryDelayMs, 250);
-      // 写穿行值：host 本机播放（读 row 列）立即跟随。
-      final VideoBookRow row = (await db.getVideoBookByBookUid(uid))!;
+      // host 本机播放读的是同一张表：立即跟随。
+      final VideoPlaybackSettingsRow row = (await db.getVideoPlaybackSettings(
+        uid,
+      ))!;
       expect(row.delayMs, -1500);
       expect(row.audioTrackId, '3');
-      expect(row.secondarySubtitleSource, 'embedded:4');
+      expect(row.secondarySubtitle, 'embedded:4');
       expect(row.secondaryDelayMs, 250);
       // 滞后设备旧戳不得回退（逐字段独立判定：只带旧戳 delay 的 PUT 不影响其它字段）。
       await svc.videos.putVideoPlayback(
@@ -456,7 +468,10 @@ void main() {
       );
       s = await svc.videos.getVideoPlayback(uid);
       expect(s.secondaryDelayMs, isNull, reason: '带戳清除必须覆盖旧值（回跟随）');
-      expect((await db.getVideoBookByBookUid(uid))!.secondaryDelayMs, isNull);
+      expect(
+        (await db.getVideoPlaybackSettings(uid))!.secondaryDelayMs,
+        isNull,
+      );
     });
 
     test('putVideoPlayback 未知 id / 空状态 no-op（不写脏 prefs）', () async {
@@ -516,11 +531,16 @@ void main() {
           bookUid: 'video/s1',
           title: 'S1',
           videoPath: '/tmp/s1.mp4',
-          delayMs: const Value(-100),
-          audioTrackId: const Value<String?>('1'),
           completedAt: Value<DateTime?>(
             DateTime.fromMillisecondsSinceEpoch(1700000000000),
           ),
+        ),
+      );
+      await db.patchVideoPlaybackSettings(
+        'video/s1',
+        const VideoPlaybackSettingsCompanion(
+          delayMs: Value<int?>(-100),
+          audioTrackId: Value<String?>('1'),
         ),
       );
       final int cid = await db.createMediaCollection('Series S');
@@ -547,7 +567,7 @@ void main() {
       expect(back.completedAt, 1700000000000);
     });
 
-    test('getVideoPlayback 用系列级基底；putVideoPlayback 写穿 row + 系列级', () async {
+    test('getVideoPlayback 用系列级基底；putVideoPlayback 写逐条设置 + 系列级', () async {
       await db.upsertVideoBook(
         VideoBooksCompanion.insert(
           bookUid: 'video/s2',
@@ -575,7 +595,7 @@ void main() {
           audioTrackAt: 1700000000000,
         ),
       );
-      expect((await db.getVideoBookByBookUid('video/s2'))!.delayMs, 1500);
+      expect((await db.getVideoPlaybackSettings('video/s2'))!.delayMs, 1500);
       expect(
         (await db.getMediaCollectionById(cid))!.subtitleDelayMs,
         1500,

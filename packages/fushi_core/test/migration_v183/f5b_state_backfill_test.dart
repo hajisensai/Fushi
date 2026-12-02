@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:fushi_core/src/database/migrations/v183/f5b_state.dart';
@@ -13,6 +14,10 @@ import 'support/v182_state_key_families.dart';
 /// 冲突口径（拍板台 `design-b3-f5b-backup-sync` 的代拍）：当前 Profile（live 偏好）的值胜；
 /// 其它 Profile 的快照只补空缺；带戳四字段补空缺时取戳最新的快照。解不出来的行计入
 /// `dropped` 并照删（不留半搬状态）。
+///
+/// `video_books` 上与 `video_playback_settings` 重复的四列（调轴 / 音轨 / 副字幕源 / 副字幕
+/// 调轴）同段并进表再删列：表里戳 > 0 的字段保留表值，戳 0 的取行值（v182 本机播放读的是
+/// 行列）。
 void main() {
   late Directory dir;
   late String dbPath;
@@ -32,10 +37,37 @@ void main() {
           (904, 2, 'pref', 'video_remote_delay_at_r-remote1', 'i:1764000999999'),
           (905, 2, 'pref', 'tts_resume_b-other', 's:{"s":2,"m":7,"o":0,"k":"k2"}')
       ''');
+      // 第三个 Profile：两份快照之间，带戳字段逐字段取戳最新的那份；不带戳的字段按
+      // Profile id 升序取第一份。
+      raw.execute('''
+        INSERT INTO profiles (id, name, uid, created_at, updated_at) VALUES
+          (3, 'Third', '0193a000-0000-7000-8000-00000000000c', 1764000000000,
+           1764000000000)
+      ''');
+      raw.execute('''
+        INSERT INTO profile_settings (id, profile_id, category, key, value) VALUES
+          (910, 2, 'pref', 'video_remote_delay_r-remote3', 'i:10'),
+          (911, 2, 'pref', 'video_remote_delay_at_r-remote3', 'i:1764000000100'),
+          (912, 2, 'pref', 'video_remote_audio_track_r-remote3', 's:a2'),
+          (913, 2, 'pref', 'video_remote_audio_track_at_r-remote3', 'i:1764000000900'),
+          (914, 2, 'pref', 'video_speed_r-remote3', 'd:1.1'),
+          (920, 3, 'pref', 'video_remote_delay_r-remote3', 'i:30'),
+          (921, 3, 'pref', 'video_remote_delay_at_r-remote3', 'i:1764000000300'),
+          (922, 3, 'pref', 'video_remote_audio_track_r-remote3', 's:a3'),
+          (923, 3, 'pref', 'video_remote_audio_track_at_r-remote3', 'i:1764000000200'),
+          (924, 3, 'pref', 'video_speed_r-remote3', 'd:1.3')
+      ''');
       raw.execute('''
         INSERT INTO preferences (key, value, updated_at) VALUES
-          ('video_orientation::v-win-local-bad', 's:sideways', 1764000390000)
+          ('video_orientation::v-win-local-bad', 's:sideways', 1764000390000),
+          ('video_remote_audio_track_v-win-local', 's:5', 1764000800000),
+          ('video_remote_audio_track_at_v-win-local', 'i:1764000800000',
+           1764000800000)
       ''');
+      // 一条行上设过调轴、却没有任何偏好键的本地视频：并列时建表行。
+      raw.execute(
+        "UPDATE video_books SET delay_ms = -300 WHERE book_uid = 'v-src-playlist'",
+      );
     } finally {
       raw.close();
     }
@@ -133,6 +165,70 @@ void main() {
       isEmpty,
       reason: '方向值解不出来的行丢弃',
     );
+  });
+
+  test('多份 Profile 快照：带戳字段逐字段取戳最新，不带戳字段取 id 最小', () {
+    final Map<String, Object?> r3 = one(
+      "SELECT * FROM video_playback_settings WHERE video_uid = 'r-remote3'",
+    );
+    expect(r3['delay_ms'], 30, reason: 'Profile 3 的调轴戳更新');
+    expect(r3['delay_at'], 1764000000300);
+    expect(r3['audio_track_id'], 'a2', reason: 'Profile 2 的音轨戳更新');
+    expect(r3['audio_track_at'], 1764000000900);
+    expect(r3['speed'], 1.1, reason: '不带戳的字段按 Profile id 升序取第一份');
+  });
+
+  test('video_books 四列并进逐条播放设置后删列', () {
+    final Map<String, Object?> local = one(
+      "SELECT * FROM video_playback_settings WHERE video_uid = 'v-win-local'",
+    );
+    expect(local['delay_ms'], 250, reason: '戳 0 的字段取行值');
+    expect(local['delay_at'], 0);
+    expect(local['audio_track_id'], '5', reason: '表里带戳的值保留，不被行值盖掉');
+    expect(local['audio_track_at'], 1764000800000);
+    expect(local['secondary_subtitle'], 'embedded:2');
+    expect(local['secondary_subtitle_at'], 0);
+    expect(local['secondary_delay_ms'], isNull);
+    expect(local['volume'], 0.65, reason: '同一行上偏好搬来的字段不受影响');
+
+    final Map<String, Object?> playlist = one(
+      "SELECT * FROM video_playback_settings WHERE video_uid = 'v-src-playlist'",
+    );
+    expect(playlist['delay_ms'], -300, reason: '没有表行但行上设过值的视频建行');
+    expect(playlist['delay_at'], 0);
+
+    expect(
+      one(
+        "SELECT delay_ms FROM video_playback_settings WHERE video_uid = 'v-src-ep'",
+      )['delay_ms'],
+      isNull,
+      reason: '行列缺省 0 记为 NULL（读口 ?? 0，同义）',
+    );
+
+    final Set<String> columns = <String>{
+      for (final Map<String, Object?> r in rows(
+        "SELECT name FROM pragma_table_info('video_books')",
+      ))
+        r['name']! as String,
+    };
+    for (final (String column, _, _) in kF5bDroppedVideoBookColumns) {
+      expect(columns, isNot(contains(column)), reason: 'video_books.$column');
+    }
+  });
+
+  test('段账本记下 dropped 计数', () {
+    final Map<String, Object?> ledger = one(
+      "SELECT detail_json FROM schema_migration_segments "
+      "WHERE segment_id = 'f5b/state'",
+    );
+    final Map<String, Object?> detail =
+        jsonDecode(ledger['detail_json']! as String) as Map<String, Object?>;
+    expect(detail['dropped'], <String, Object?>{'video_orientation::': 1});
+    expect(
+      (detail['moved']! as Map<String, Object?>)['video_playback_settings'],
+      isPositive,
+    );
+    expect(detail['video_books_merged'], isPositive);
   });
 
   test('系列音量 / 倍速', () {

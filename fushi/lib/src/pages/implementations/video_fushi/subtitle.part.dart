@@ -1311,9 +1311,8 @@ extension _VideoSubtitle on _VideoFushiPageState {
     final String persisted = source.toPersistedValue();
     // 卡片片段回看中暂存、继续观看时补存（BUG-3490）。
     await _saveReviewableChoice(_ReviewChoiceKind.secondarySubtitle, () async {
-      await widget.repo.updateSecondarySubtitleSource(bookUid, persisted);
-      // 本机镜像盖戳（互联 LWW 载体，播放偏好同步泛化批）：使 host 侧
-      // getVideoPlayback / 清单以带戳值参与逐字段 LWW，对端能跟随本机选择。
+      // 值与戳同行写进逐条播放设置：本机播放与互联 LWW 读的是同一份，对端能
+      // 跟随本机选择。
       await _playbackSettings.stampSecondarySubtitle(bookUid, persisted);
     });
     if (!current()) return false;
@@ -1345,11 +1344,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
     controller.clearSecondaryCues();
     // 卡片片段回看中暂存、继续观看时补存（BUG-3490）。
     await _saveReviewableChoice(_ReviewChoiceKind.secondarySubtitle, () async {
-      await widget.repo.updateSecondarySubtitleSource(
-        bookUid,
-        SubtitleSource.offSentinel,
-      );
-      // 本机镜像盖戳（互联 LWW 载体）：显式关闭同样跨设备传播（off 哨兵原样入通道）。
+      // 显式关闭同样带戳写，跨设备传播（off 哨兵原样入通道）。
       await _playbackSettings.stampSecondarySubtitle(
         bookUid,
         SubtitleSource.offSentinel,

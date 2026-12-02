@@ -403,8 +403,11 @@ extension _VideoWebSource on _VideoFushiPageState {
   /// 页面（登录页在有视频之前就要能用）。
   Future<void> _initWebSource(VideoBookRow row) async {
     _setLoadingPhase(_VideoLoadPhase.connecting);
-    _delayMs = row.delayMs;
-    _secondaryDelayMs = row.secondaryDelayMs;
+    final VideoPlaybackSettingsRow? playbackRow = await _playbackSettings.row(
+      row.bookUid,
+    );
+    _delayMs = playbackRow?.delayMs ?? 0;
+    _secondaryDelayMs = playbackRow?.secondaryDelayMs;
     _playbackSpeed = await _readPersistedSpeed();
     _playbackVolume = await _readPersistedVolume();
     _subtitleStyle = VideoSubtitleStyle.decode(appModel.videoSubtitleStyle);
@@ -702,6 +705,10 @@ extension _VideoWebSource on _VideoFushiPageState {
     } catch (e, st) {
       ErrorLogService.instance.log('VideoFushi.webEpisode', e, st);
     }
+    // 这一集的两条调轴在逐条播放设置里（v183 F5b）。
+    final VideoPlaybackSettingsRow? playbackRow = row == null
+        ? null
+        : await _playbackSettings.row(row.bookUid);
     if (_webBindingEpisodeUrl == url) _webBindingEpisodeUrl = null;
     final WebVideoPlaybackState? latest = session.lastState;
     if (!mounted ||
@@ -718,8 +725,8 @@ extension _VideoWebSource on _VideoFushiPageState {
       _webBoundEpisodeUrl = url;
       _bookRow = bound;
       _title = bound.title;
-      _delayMs = bound.delayMs;
-      _secondaryDelayMs = bound.secondaryDelayMs;
+      _delayMs = playbackRow?.delayMs ?? 0;
+      _secondaryDelayMs = playbackRow?.secondaryDelayMs;
       _favoritedVideoSentences.clear();
       _webTrackSel.clearTracks();
     });

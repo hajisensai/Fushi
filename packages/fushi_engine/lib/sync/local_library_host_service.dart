@@ -68,11 +68,6 @@ import 'package:fushi_engine/media/video/video_local_files.dart'
     show videoBookDiscTitlePath, videoBookEpisodePath;
 import 'package:fushi_engine/media/video/video_member_file.dart'
     show hasLocalMediaFile;
-import 'package:fushi_engine/media/video/series_playback_prefs.dart'
-    show
-        effectiveSeriesAudioTrackId,
-        effectiveSeriesDelayMs,
-        effectiveSeriesSecondaryDelayMs;
 import 'package:fushi_engine/sync/online_novel_book.dart';
 import 'package:fushi_engine/sync/ttu_filename.dart' show sanitizeTtuFilename;
 import 'package:fushi_engine/sync/online_manga_host_reader.dart';

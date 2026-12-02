@@ -2363,7 +2363,11 @@ class FushiDatabase extends _$FushiDatabase
         // _columnExists 短路 no-op）。
         if (await _tableExists('video_books') &&
             !await _columnExists('video_books', 'secondary_delay_ms')) {
-          await m.addColumn(videoBooks, videoBooks.secondaryDelayMs);
+          // 列定义已随 v183 F5b 删掉（并进 video_playback_settings）：阶梯这一步按
+          // v86 的形状写死 DDL，v183 的 `f5b/state` 段读完它再删。
+          await customStatement(
+            'ALTER TABLE video_books ADD COLUMN secondary_delay_ms INTEGER NULL',
+          );
         }
         if (await _tableExists('media_collections') &&
             !await _columnExists(

@@ -1126,7 +1126,11 @@ void main() {
       for (final String uid in <String>[webUid, strmUid]) {
         final VideoBookRow? row = await localDb.getVideoBookByBookUid(uid);
         expect(row!.lastPositionMs, 900000, reason: '$uid：两端都有的条目进度必须照常同步');
-        expect(row.delayMs, 700, reason: '$uid：播放偏好必须照常同步');
+        expect(
+          (await localDb.getVideoPlaybackSettings(uid))?.delayMs,
+          700,
+          reason: '$uid：播放偏好必须照常同步',
+        );
         expect(
           ((await localDb.getVideoPlaybackSettings(uid))?.delayAt ?? 0),
           9000,
@@ -1359,11 +1363,6 @@ void main() {
         expect(
           ((await hostDb.getVideoPlaybackSettings('video/d1'))?.delayAt ?? 0),
           5000,
-        );
-        // host 端写穿行值：host 本机播放（读 row.delayMs）跟随。
-        expect(
-          (await hostDb.getVideoBookByBookUid('video/d1'))!.delayMs,
-          -1500,
         );
       },
     );

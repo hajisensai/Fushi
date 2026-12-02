@@ -12390,17 +12390,6 @@ class $VideoBooksTable extends VideoBooks
     type: DriftSqlType.string,
     requiredDuringInsert: false,
   );
-  static const VerificationMeta _secondarySubtitleSourceMeta =
-      const VerificationMeta('secondarySubtitleSource');
-  @override
-  late final GeneratedColumn<String> secondarySubtitleSource =
-      GeneratedColumn<String>(
-        'secondary_subtitle_source',
-        aliasedName,
-        true,
-        type: DriftSqlType.string,
-        requiredDuringInsert: false,
-      );
   static const VerificationMeta _subtitleFormatMeta = const VerificationMeta(
     'subtitleFormat',
   );
@@ -12501,40 +12490,6 @@ class $VideoBooksTable extends VideoBooks
     requiredDuringInsert: false,
     defaultValue: const Constant(0),
   );
-  static const VerificationMeta _audioTrackIdMeta = const VerificationMeta(
-    'audioTrackId',
-  );
-  @override
-  late final GeneratedColumn<String> audioTrackId = GeneratedColumn<String>(
-    'audio_track_id',
-    aliasedName,
-    true,
-    type: DriftSqlType.string,
-    requiredDuringInsert: false,
-  );
-  static const VerificationMeta _delayMsMeta = const VerificationMeta(
-    'delayMs',
-  );
-  @override
-  late final GeneratedColumn<int> delayMs = GeneratedColumn<int>(
-    'delay_ms',
-    aliasedName,
-    false,
-    type: DriftSqlType.int,
-    requiredDuringInsert: false,
-    defaultValue: const Constant(0),
-  );
-  static const VerificationMeta _secondaryDelayMsMeta = const VerificationMeta(
-    'secondaryDelayMs',
-  );
-  @override
-  late final GeneratedColumn<int> secondaryDelayMs = GeneratedColumn<int>(
-    'secondary_delay_ms',
-    aliasedName,
-    true,
-    type: DriftSqlType.int,
-    requiredDuringInsert: false,
-  );
   static const VerificationMeta _completedAtMeta = const VerificationMeta(
     'completedAt',
   );
@@ -12579,7 +12534,6 @@ class $VideoBooksTable extends VideoBooks
     videoPath,
     language,
     subtitleSource,
-    secondarySubtitleSource,
     subtitleFormat,
     embeddedSubtitleTrack,
     coverPath,
@@ -12589,9 +12543,6 @@ class $VideoBooksTable extends VideoBooks
     localAddedAt,
     playlistJson,
     currentEpisode,
-    audioTrackId,
-    delayMs,
-    secondaryDelayMs,
     completedAt,
     sourceId,
     streamSpecJson,
@@ -12653,15 +12604,6 @@ class $VideoBooksTable extends VideoBooks
         subtitleSource.isAcceptableOrUnknown(
           data['subtitle_source']!,
           _subtitleSourceMeta,
-        ),
-      );
-    }
-    if (data.containsKey('secondary_subtitle_source')) {
-      context.handle(
-        _secondarySubtitleSourceMeta,
-        secondarySubtitleSource.isAcceptableOrUnknown(
-          data['secondary_subtitle_source']!,
-          _secondarySubtitleSourceMeta,
         ),
       );
     }
@@ -12740,30 +12682,6 @@ class $VideoBooksTable extends VideoBooks
         ),
       );
     }
-    if (data.containsKey('audio_track_id')) {
-      context.handle(
-        _audioTrackIdMeta,
-        audioTrackId.isAcceptableOrUnknown(
-          data['audio_track_id']!,
-          _audioTrackIdMeta,
-        ),
-      );
-    }
-    if (data.containsKey('delay_ms')) {
-      context.handle(
-        _delayMsMeta,
-        delayMs.isAcceptableOrUnknown(data['delay_ms']!, _delayMsMeta),
-      );
-    }
-    if (data.containsKey('secondary_delay_ms')) {
-      context.handle(
-        _secondaryDelayMsMeta,
-        secondaryDelayMs.isAcceptableOrUnknown(
-          data['secondary_delay_ms']!,
-          _secondaryDelayMsMeta,
-        ),
-      );
-    }
     if (data.containsKey('completed_at')) {
       context.handle(
         _completedAtMeta,
@@ -12821,10 +12739,6 @@ class $VideoBooksTable extends VideoBooks
         DriftSqlType.string,
         data['${effectivePrefix}subtitle_source'],
       ),
-      secondarySubtitleSource: attachedDatabase.typeMapping.read(
-        DriftSqlType.string,
-        data['${effectivePrefix}secondary_subtitle_source'],
-      ),
       subtitleFormat: attachedDatabase.typeMapping.read(
         DriftSqlType.string,
         data['${effectivePrefix}subtitle_format'],
@@ -12861,18 +12775,6 @@ class $VideoBooksTable extends VideoBooks
         DriftSqlType.int,
         data['${effectivePrefix}current_episode'],
       )!,
-      audioTrackId: attachedDatabase.typeMapping.read(
-        DriftSqlType.string,
-        data['${effectivePrefix}audio_track_id'],
-      ),
-      delayMs: attachedDatabase.typeMapping.read(
-        DriftSqlType.int,
-        data['${effectivePrefix}delay_ms'],
-      )!,
-      secondaryDelayMs: attachedDatabase.typeMapping.read(
-        DriftSqlType.int,
-        data['${effectivePrefix}secondary_delay_ms'],
-      ),
       completedAt: attachedDatabase.typeMapping.read(
         DriftSqlType.dateTime,
         data['${effectivePrefix}completed_at'],
@@ -12909,12 +12811,6 @@ class VideoBookRow extends DataClass implements Insertable<VideoBookRow> {
   /// 而内嵌轨的 language 又常被打包者写错，所以必须留一个用户说了算的入口。
   final String? language;
   final String? subtitleSource;
-
-  /// 副字幕源（TODO-857 视频双字幕 Path A）：与 [subtitleSource] 同款四态编码
-  /// （外挂存绝对路径；内嵌存 `embedded:<n>`；关闭存 `off:`；无副字幕存 null）。
-  /// TODO-1312 起副字幕走独立 Dart cue 流（Flutter overlay 副层渲染，可逐字符
-  /// 查词），**不再**由 libmpv `secondary-sid` 自渲染；持久化编码沿用不变。
-  final String? secondarySubtitleSource;
   final String? subtitleFormat;
   final int? embeddedSubtitleTrack;
   final String? coverPath;
@@ -12953,21 +12849,6 @@ class VideoBookRow extends DataClass implements Insertable<VideoBookRow> {
   /// 当前播放到的集索引（对应 [playlistJson] 数组下标）；单视频恒 0。
   final int currentEpisode;
 
-  /// 用户选中的音轨（libmpv `AudioTrack.id`）；null=未选过，跟随 libmpv 默认。
-  /// 多集播放列表换集时复用同一值（如选了日语音轨，每集都用日语）。
-  final String? audioTrackId;
-
-  /// 音画延迟（毫秒）：正值=画面先于文字，查 cue 时把位置往回拨，让字幕与画面对齐。
-  /// 跨重启保留；多集播放列表换集时复用同一值（手动校准一次全片受用）。
-  final int delayMs;
-
-  /// 副字幕独立调轴（毫秒，schema v86，TODO-2837 主副字幕分开调轴）。**nullable**
-  /// （区别于 [delayMs] 的 withDefault(0)）：NULL = 未单独设置 = 副字幕跟随
-  /// [delayMs]（与 v86 前「主副共用一个 offset」逐字节一致，Never break
-  /// userspace——旧库升级后全 NULL，行为零变化）；非 NULL = 副字幕独立于主字幕
-  /// 调轴（主副字幕轴不同源时各调各的）。含义与 [delayMs] 同向（正值=字幕延后）。
-  final int? secondaryDelayMs;
-
   /// 视频首次播放进度 ≥ 90% 的时间戳（完成标记）；null = 未完成。统计去重计数用。
   final DateTime? completedAt;
 
@@ -12989,7 +12870,6 @@ class VideoBookRow extends DataClass implements Insertable<VideoBookRow> {
     required this.videoPath,
     this.language,
     this.subtitleSource,
-    this.secondarySubtitleSource,
     this.subtitleFormat,
     this.embeddedSubtitleTrack,
     this.coverPath,
@@ -12999,9 +12879,6 @@ class VideoBookRow extends DataClass implements Insertable<VideoBookRow> {
     this.localAddedAt,
     this.playlistJson,
     required this.currentEpisode,
-    this.audioTrackId,
-    required this.delayMs,
-    this.secondaryDelayMs,
     this.completedAt,
     this.sourceId,
     this.streamSpecJson,
@@ -13020,11 +12897,6 @@ class VideoBookRow extends DataClass implements Insertable<VideoBookRow> {
     }
     if (!nullToAbsent || subtitleSource != null) {
       map['subtitle_source'] = Variable<String>(subtitleSource);
-    }
-    if (!nullToAbsent || secondarySubtitleSource != null) {
-      map['secondary_subtitle_source'] = Variable<String>(
-        secondarySubtitleSource,
-      );
     }
     if (!nullToAbsent || subtitleFormat != null) {
       map['subtitle_format'] = Variable<String>(subtitleFormat);
@@ -13049,13 +12921,6 @@ class VideoBookRow extends DataClass implements Insertable<VideoBookRow> {
       map['playlist_json'] = Variable<String>(playlistJson);
     }
     map['current_episode'] = Variable<int>(currentEpisode);
-    if (!nullToAbsent || audioTrackId != null) {
-      map['audio_track_id'] = Variable<String>(audioTrackId);
-    }
-    map['delay_ms'] = Variable<int>(delayMs);
-    if (!nullToAbsent || secondaryDelayMs != null) {
-      map['secondary_delay_ms'] = Variable<int>(secondaryDelayMs);
-    }
     if (!nullToAbsent || completedAt != null) {
       map['completed_at'] = Variable<DateTime>(completedAt);
     }
@@ -13082,9 +12947,6 @@ class VideoBookRow extends DataClass implements Insertable<VideoBookRow> {
       subtitleSource: subtitleSource == null && nullToAbsent
           ? const Value.absent()
           : Value(subtitleSource),
-      secondarySubtitleSource: secondarySubtitleSource == null && nullToAbsent
-          ? const Value.absent()
-          : Value(secondarySubtitleSource),
       subtitleFormat: subtitleFormat == null && nullToAbsent
           ? const Value.absent()
           : Value(subtitleFormat),
@@ -13108,13 +12970,6 @@ class VideoBookRow extends DataClass implements Insertable<VideoBookRow> {
           ? const Value.absent()
           : Value(playlistJson),
       currentEpisode: Value(currentEpisode),
-      audioTrackId: audioTrackId == null && nullToAbsent
-          ? const Value.absent()
-          : Value(audioTrackId),
-      delayMs: Value(delayMs),
-      secondaryDelayMs: secondaryDelayMs == null && nullToAbsent
-          ? const Value.absent()
-          : Value(secondaryDelayMs),
       completedAt: completedAt == null && nullToAbsent
           ? const Value.absent()
           : Value(completedAt),
@@ -13141,9 +12996,6 @@ class VideoBookRow extends DataClass implements Insertable<VideoBookRow> {
       videoPath: serializer.fromJson<String>(json['videoPath']),
       language: serializer.fromJson<String?>(json['language']),
       subtitleSource: serializer.fromJson<String?>(json['subtitleSource']),
-      secondarySubtitleSource: serializer.fromJson<String?>(
-        json['secondarySubtitleSource'],
-      ),
       subtitleFormat: serializer.fromJson<String?>(json['subtitleFormat']),
       embeddedSubtitleTrack: serializer.fromJson<int?>(
         json['embeddedSubtitleTrack'],
@@ -13155,9 +13007,6 @@ class VideoBookRow extends DataClass implements Insertable<VideoBookRow> {
       localAddedAt: serializer.fromJson<int?>(json['localAddedAt']),
       playlistJson: serializer.fromJson<String?>(json['playlistJson']),
       currentEpisode: serializer.fromJson<int>(json['currentEpisode']),
-      audioTrackId: serializer.fromJson<String?>(json['audioTrackId']),
-      delayMs: serializer.fromJson<int>(json['delayMs']),
-      secondaryDelayMs: serializer.fromJson<int?>(json['secondaryDelayMs']),
       completedAt: serializer.fromJson<DateTime?>(json['completedAt']),
       sourceId: serializer.fromJson<int?>(json['sourceId']),
       streamSpecJson: serializer.fromJson<String?>(json['streamSpecJson']),
@@ -13173,9 +13022,6 @@ class VideoBookRow extends DataClass implements Insertable<VideoBookRow> {
       'videoPath': serializer.toJson<String>(videoPath),
       'language': serializer.toJson<String?>(language),
       'subtitleSource': serializer.toJson<String?>(subtitleSource),
-      'secondarySubtitleSource': serializer.toJson<String?>(
-        secondarySubtitleSource,
-      ),
       'subtitleFormat': serializer.toJson<String?>(subtitleFormat),
       'embeddedSubtitleTrack': serializer.toJson<int?>(embeddedSubtitleTrack),
       'coverPath': serializer.toJson<String?>(coverPath),
@@ -13185,9 +13031,6 @@ class VideoBookRow extends DataClass implements Insertable<VideoBookRow> {
       'localAddedAt': serializer.toJson<int?>(localAddedAt),
       'playlistJson': serializer.toJson<String?>(playlistJson),
       'currentEpisode': serializer.toJson<int>(currentEpisode),
-      'audioTrackId': serializer.toJson<String?>(audioTrackId),
-      'delayMs': serializer.toJson<int>(delayMs),
-      'secondaryDelayMs': serializer.toJson<int?>(secondaryDelayMs),
       'completedAt': serializer.toJson<DateTime?>(completedAt),
       'sourceId': serializer.toJson<int?>(sourceId),
       'streamSpecJson': serializer.toJson<String?>(streamSpecJson),
@@ -13201,7 +13044,6 @@ class VideoBookRow extends DataClass implements Insertable<VideoBookRow> {
     String? videoPath,
     Value<String?> language = const Value.absent(),
     Value<String?> subtitleSource = const Value.absent(),
-    Value<String?> secondarySubtitleSource = const Value.absent(),
     Value<String?> subtitleFormat = const Value.absent(),
     Value<int?> embeddedSubtitleTrack = const Value.absent(),
     Value<String?> coverPath = const Value.absent(),
@@ -13211,9 +13053,6 @@ class VideoBookRow extends DataClass implements Insertable<VideoBookRow> {
     Value<int?> localAddedAt = const Value.absent(),
     Value<String?> playlistJson = const Value.absent(),
     int? currentEpisode,
-    Value<String?> audioTrackId = const Value.absent(),
-    int? delayMs,
-    Value<int?> secondaryDelayMs = const Value.absent(),
     Value<DateTime?> completedAt = const Value.absent(),
     Value<int?> sourceId = const Value.absent(),
     Value<String?> streamSpecJson = const Value.absent(),
@@ -13228,9 +13067,6 @@ class VideoBookRow extends DataClass implements Insertable<VideoBookRow> {
     subtitleSource: subtitleSource.present
         ? subtitleSource.value
         : this.subtitleSource,
-    secondarySubtitleSource: secondarySubtitleSource.present
-        ? secondarySubtitleSource.value
-        : this.secondarySubtitleSource,
     subtitleFormat: subtitleFormat.present
         ? subtitleFormat.value
         : this.subtitleFormat,
@@ -13244,11 +13080,6 @@ class VideoBookRow extends DataClass implements Insertable<VideoBookRow> {
     localAddedAt: localAddedAt.present ? localAddedAt.value : this.localAddedAt,
     playlistJson: playlistJson.present ? playlistJson.value : this.playlistJson,
     currentEpisode: currentEpisode ?? this.currentEpisode,
-    audioTrackId: audioTrackId.present ? audioTrackId.value : this.audioTrackId,
-    delayMs: delayMs ?? this.delayMs,
-    secondaryDelayMs: secondaryDelayMs.present
-        ? secondaryDelayMs.value
-        : this.secondaryDelayMs,
     completedAt: completedAt.present ? completedAt.value : this.completedAt,
     sourceId: sourceId.present ? sourceId.value : this.sourceId,
     streamSpecJson: streamSpecJson.present
@@ -13267,9 +13098,6 @@ class VideoBookRow extends DataClass implements Insertable<VideoBookRow> {
       subtitleSource: data.subtitleSource.present
           ? data.subtitleSource.value
           : this.subtitleSource,
-      secondarySubtitleSource: data.secondarySubtitleSource.present
-          ? data.secondarySubtitleSource.value
-          : this.secondarySubtitleSource,
       subtitleFormat: data.subtitleFormat.present
           ? data.subtitleFormat.value
           : this.subtitleFormat,
@@ -13295,13 +13123,6 @@ class VideoBookRow extends DataClass implements Insertable<VideoBookRow> {
       currentEpisode: data.currentEpisode.present
           ? data.currentEpisode.value
           : this.currentEpisode,
-      audioTrackId: data.audioTrackId.present
-          ? data.audioTrackId.value
-          : this.audioTrackId,
-      delayMs: data.delayMs.present ? data.delayMs.value : this.delayMs,
-      secondaryDelayMs: data.secondaryDelayMs.present
-          ? data.secondaryDelayMs.value
-          : this.secondaryDelayMs,
       completedAt: data.completedAt.present
           ? data.completedAt.value
           : this.completedAt,
@@ -13321,7 +13142,6 @@ class VideoBookRow extends DataClass implements Insertable<VideoBookRow> {
           ..write('videoPath: $videoPath, ')
           ..write('language: $language, ')
           ..write('subtitleSource: $subtitleSource, ')
-          ..write('secondarySubtitleSource: $secondarySubtitleSource, ')
           ..write('subtitleFormat: $subtitleFormat, ')
           ..write('embeddedSubtitleTrack: $embeddedSubtitleTrack, ')
           ..write('coverPath: $coverPath, ')
@@ -13331,9 +13151,6 @@ class VideoBookRow extends DataClass implements Insertable<VideoBookRow> {
           ..write('localAddedAt: $localAddedAt, ')
           ..write('playlistJson: $playlistJson, ')
           ..write('currentEpisode: $currentEpisode, ')
-          ..write('audioTrackId: $audioTrackId, ')
-          ..write('delayMs: $delayMs, ')
-          ..write('secondaryDelayMs: $secondaryDelayMs, ')
           ..write('completedAt: $completedAt, ')
           ..write('sourceId: $sourceId, ')
           ..write('streamSpecJson: $streamSpecJson')
@@ -13342,14 +13159,13 @@ class VideoBookRow extends DataClass implements Insertable<VideoBookRow> {
   }
 
   @override
-  int get hashCode => Object.hashAll([
+  int get hashCode => Object.hash(
     videoGroupingMode,
     bookUid,
     title,
     videoPath,
     language,
     subtitleSource,
-    secondarySubtitleSource,
     subtitleFormat,
     embeddedSubtitleTrack,
     coverPath,
@@ -13359,13 +13175,10 @@ class VideoBookRow extends DataClass implements Insertable<VideoBookRow> {
     localAddedAt,
     playlistJson,
     currentEpisode,
-    audioTrackId,
-    delayMs,
-    secondaryDelayMs,
     completedAt,
     sourceId,
     streamSpecJson,
-  ]);
+  );
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
@@ -13376,7 +13189,6 @@ class VideoBookRow extends DataClass implements Insertable<VideoBookRow> {
           other.videoPath == this.videoPath &&
           other.language == this.language &&
           other.subtitleSource == this.subtitleSource &&
-          other.secondarySubtitleSource == this.secondarySubtitleSource &&
           other.subtitleFormat == this.subtitleFormat &&
           other.embeddedSubtitleTrack == this.embeddedSubtitleTrack &&
           other.coverPath == this.coverPath &&
@@ -13386,9 +13198,6 @@ class VideoBookRow extends DataClass implements Insertable<VideoBookRow> {
           other.localAddedAt == this.localAddedAt &&
           other.playlistJson == this.playlistJson &&
           other.currentEpisode == this.currentEpisode &&
-          other.audioTrackId == this.audioTrackId &&
-          other.delayMs == this.delayMs &&
-          other.secondaryDelayMs == this.secondaryDelayMs &&
           other.completedAt == this.completedAt &&
           other.sourceId == this.sourceId &&
           other.streamSpecJson == this.streamSpecJson);
@@ -13401,7 +13210,6 @@ class VideoBooksCompanion extends UpdateCompanion<VideoBookRow> {
   final Value<String> videoPath;
   final Value<String?> language;
   final Value<String?> subtitleSource;
-  final Value<String?> secondarySubtitleSource;
   final Value<String?> subtitleFormat;
   final Value<int?> embeddedSubtitleTrack;
   final Value<String?> coverPath;
@@ -13411,9 +13219,6 @@ class VideoBooksCompanion extends UpdateCompanion<VideoBookRow> {
   final Value<int?> localAddedAt;
   final Value<String?> playlistJson;
   final Value<int> currentEpisode;
-  final Value<String?> audioTrackId;
-  final Value<int> delayMs;
-  final Value<int?> secondaryDelayMs;
   final Value<DateTime?> completedAt;
   final Value<int?> sourceId;
   final Value<String?> streamSpecJson;
@@ -13425,7 +13230,6 @@ class VideoBooksCompanion extends UpdateCompanion<VideoBookRow> {
     this.videoPath = const Value.absent(),
     this.language = const Value.absent(),
     this.subtitleSource = const Value.absent(),
-    this.secondarySubtitleSource = const Value.absent(),
     this.subtitleFormat = const Value.absent(),
     this.embeddedSubtitleTrack = const Value.absent(),
     this.coverPath = const Value.absent(),
@@ -13435,9 +13239,6 @@ class VideoBooksCompanion extends UpdateCompanion<VideoBookRow> {
     this.localAddedAt = const Value.absent(),
     this.playlistJson = const Value.absent(),
     this.currentEpisode = const Value.absent(),
-    this.audioTrackId = const Value.absent(),
-    this.delayMs = const Value.absent(),
-    this.secondaryDelayMs = const Value.absent(),
     this.completedAt = const Value.absent(),
     this.sourceId = const Value.absent(),
     this.streamSpecJson = const Value.absent(),
@@ -13450,7 +13251,6 @@ class VideoBooksCompanion extends UpdateCompanion<VideoBookRow> {
     required String videoPath,
     this.language = const Value.absent(),
     this.subtitleSource = const Value.absent(),
-    this.secondarySubtitleSource = const Value.absent(),
     this.subtitleFormat = const Value.absent(),
     this.embeddedSubtitleTrack = const Value.absent(),
     this.coverPath = const Value.absent(),
@@ -13460,9 +13260,6 @@ class VideoBooksCompanion extends UpdateCompanion<VideoBookRow> {
     this.localAddedAt = const Value.absent(),
     this.playlistJson = const Value.absent(),
     this.currentEpisode = const Value.absent(),
-    this.audioTrackId = const Value.absent(),
-    this.delayMs = const Value.absent(),
-    this.secondaryDelayMs = const Value.absent(),
     this.completedAt = const Value.absent(),
     this.sourceId = const Value.absent(),
     this.streamSpecJson = const Value.absent(),
@@ -13477,7 +13274,6 @@ class VideoBooksCompanion extends UpdateCompanion<VideoBookRow> {
     Expression<String>? videoPath,
     Expression<String>? language,
     Expression<String>? subtitleSource,
-    Expression<String>? secondarySubtitleSource,
     Expression<String>? subtitleFormat,
     Expression<int>? embeddedSubtitleTrack,
     Expression<String>? coverPath,
@@ -13487,9 +13283,6 @@ class VideoBooksCompanion extends UpdateCompanion<VideoBookRow> {
     Expression<int>? localAddedAt,
     Expression<String>? playlistJson,
     Expression<int>? currentEpisode,
-    Expression<String>? audioTrackId,
-    Expression<int>? delayMs,
-    Expression<int>? secondaryDelayMs,
     Expression<DateTime>? completedAt,
     Expression<int>? sourceId,
     Expression<String>? streamSpecJson,
@@ -13502,8 +13295,6 @@ class VideoBooksCompanion extends UpdateCompanion<VideoBookRow> {
       if (videoPath != null) 'video_path': videoPath,
       if (language != null) 'language': language,
       if (subtitleSource != null) 'subtitle_source': subtitleSource,
-      if (secondarySubtitleSource != null)
-        'secondary_subtitle_source': secondarySubtitleSource,
       if (subtitleFormat != null) 'subtitle_format': subtitleFormat,
       if (embeddedSubtitleTrack != null)
         'embedded_subtitle_track': embeddedSubtitleTrack,
@@ -13514,9 +13305,6 @@ class VideoBooksCompanion extends UpdateCompanion<VideoBookRow> {
       if (localAddedAt != null) 'local_added_at': localAddedAt,
       if (playlistJson != null) 'playlist_json': playlistJson,
       if (currentEpisode != null) 'current_episode': currentEpisode,
-      if (audioTrackId != null) 'audio_track_id': audioTrackId,
-      if (delayMs != null) 'delay_ms': delayMs,
-      if (secondaryDelayMs != null) 'secondary_delay_ms': secondaryDelayMs,
       if (completedAt != null) 'completed_at': completedAt,
       if (sourceId != null) 'source_id': sourceId,
       if (streamSpecJson != null) 'stream_spec_json': streamSpecJson,
@@ -13531,7 +13319,6 @@ class VideoBooksCompanion extends UpdateCompanion<VideoBookRow> {
     Value<String>? videoPath,
     Value<String?>? language,
     Value<String?>? subtitleSource,
-    Value<String?>? secondarySubtitleSource,
     Value<String?>? subtitleFormat,
     Value<int?>? embeddedSubtitleTrack,
     Value<String?>? coverPath,
@@ -13541,9 +13328,6 @@ class VideoBooksCompanion extends UpdateCompanion<VideoBookRow> {
     Value<int?>? localAddedAt,
     Value<String?>? playlistJson,
     Value<int>? currentEpisode,
-    Value<String?>? audioTrackId,
-    Value<int>? delayMs,
-    Value<int?>? secondaryDelayMs,
     Value<DateTime?>? completedAt,
     Value<int?>? sourceId,
     Value<String?>? streamSpecJson,
@@ -13556,8 +13340,6 @@ class VideoBooksCompanion extends UpdateCompanion<VideoBookRow> {
       videoPath: videoPath ?? this.videoPath,
       language: language ?? this.language,
       subtitleSource: subtitleSource ?? this.subtitleSource,
-      secondarySubtitleSource:
-          secondarySubtitleSource ?? this.secondarySubtitleSource,
       subtitleFormat: subtitleFormat ?? this.subtitleFormat,
       embeddedSubtitleTrack:
           embeddedSubtitleTrack ?? this.embeddedSubtitleTrack,
@@ -13568,9 +13350,6 @@ class VideoBooksCompanion extends UpdateCompanion<VideoBookRow> {
       localAddedAt: localAddedAt ?? this.localAddedAt,
       playlistJson: playlistJson ?? this.playlistJson,
       currentEpisode: currentEpisode ?? this.currentEpisode,
-      audioTrackId: audioTrackId ?? this.audioTrackId,
-      delayMs: delayMs ?? this.delayMs,
-      secondaryDelayMs: secondaryDelayMs ?? this.secondaryDelayMs,
       completedAt: completedAt ?? this.completedAt,
       sourceId: sourceId ?? this.sourceId,
       streamSpecJson: streamSpecJson ?? this.streamSpecJson,
@@ -13598,11 +13377,6 @@ class VideoBooksCompanion extends UpdateCompanion<VideoBookRow> {
     }
     if (subtitleSource.present) {
       map['subtitle_source'] = Variable<String>(subtitleSource.value);
-    }
-    if (secondarySubtitleSource.present) {
-      map['secondary_subtitle_source'] = Variable<String>(
-        secondarySubtitleSource.value,
-      );
     }
     if (subtitleFormat.present) {
       map['subtitle_format'] = Variable<String>(subtitleFormat.value);
@@ -13633,15 +13407,6 @@ class VideoBooksCompanion extends UpdateCompanion<VideoBookRow> {
     if (currentEpisode.present) {
       map['current_episode'] = Variable<int>(currentEpisode.value);
     }
-    if (audioTrackId.present) {
-      map['audio_track_id'] = Variable<String>(audioTrackId.value);
-    }
-    if (delayMs.present) {
-      map['delay_ms'] = Variable<int>(delayMs.value);
-    }
-    if (secondaryDelayMs.present) {
-      map['secondary_delay_ms'] = Variable<int>(secondaryDelayMs.value);
-    }
     if (completedAt.present) {
       map['completed_at'] = Variable<DateTime>(completedAt.value);
     }
@@ -13666,7 +13431,6 @@ class VideoBooksCompanion extends UpdateCompanion<VideoBookRow> {
           ..write('videoPath: $videoPath, ')
           ..write('language: $language, ')
           ..write('subtitleSource: $subtitleSource, ')
-          ..write('secondarySubtitleSource: $secondarySubtitleSource, ')
           ..write('subtitleFormat: $subtitleFormat, ')
           ..write('embeddedSubtitleTrack: $embeddedSubtitleTrack, ')
           ..write('coverPath: $coverPath, ')
@@ -13676,9 +13440,6 @@ class VideoBooksCompanion extends UpdateCompanion<VideoBookRow> {
           ..write('localAddedAt: $localAddedAt, ')
           ..write('playlistJson: $playlistJson, ')
           ..write('currentEpisode: $currentEpisode, ')
-          ..write('audioTrackId: $audioTrackId, ')
-          ..write('delayMs: $delayMs, ')
-          ..write('secondaryDelayMs: $secondaryDelayMs, ')
           ..write('completedAt: $completedAt, ')
           ..write('sourceId: $sourceId, ')
           ..write('streamSpecJson: $streamSpecJson, ')
@@ -19125,22 +18886,22 @@ class MediaCollectionRow extends DataClass
   /// 系列级音轨偏好（libmpv `AudioTrack.id`，schema v52）。统一合集迁移前多集视频
   /// 共享一行 [VideoBooks]，天然「整片一个音轨」；迁移后每集是独立行、换集不再共享 →
   /// 同系列音轨记忆退化（回归）。把偏好提升回系列容器修根：合集内任一集选音轨即写这里，
-  /// 任一集加载优先读这里（回退各集自己行的 [VideoBooks.audioTrackId]，兼容迁移前已存的
+  /// 任一集加载优先读这里（回退各集自己行的 `video_playback_settings.audio_track_id`，兼容迁移前已存的
   /// per-book 值）。NULL = 系列内没人选过（回退 per-book / libmpv 默认）。无损迁移：
   /// nullable 无 default → 旧库既有行全 NULL = 行为与旧版一致（Never break userspace）。
   final String? audioTrackId;
 
   /// 系列级字幕调轴（音画延迟，毫秒，schema v52）。与 [audioTrackId] 同款「系列共享」
   /// 语义，恢复统一合集迁移前多集共享一个调轴值的行为。合集内任一集调轴即写这里，任一集
-  /// 加载优先读这里（回退各集自己行的 [VideoBooks.delayMs]）。**nullable**（区别于
-  /// [VideoBooks.delayMs] 的 withDefault(0)）：NULL = 系列内没人调过（回退 per-book / 0），
+  /// 加载优先读这里（回退各集自己的 `video_playback_settings.delay_ms`）。**nullable**（区别于
+  /// 逐条值 NULL 时按 0）：NULL = 系列内没人调过（回退 per-book / 0），
   /// 与「显式调成 0」区分，避免 0 哨兵歧义。无损迁移：nullable 无 default → 旧库既有行全
   /// NULL = 行为与旧版一致（Never break userspace）。
   final int? subtitleDelayMs;
 
   /// 系列级**副字幕**独立调轴（毫秒，schema v86，TODO-2837）。与 [subtitleDelayMs]
   /// 同款「系列共享」语义：合集内任一集调副轨轴即写这里，任一集加载优先读这里
-  /// （回退各集自己行的 [VideoBooks.secondaryDelayMs]）。两层都 NULL = 副字幕跟随
+  /// （回退各集自己行的 `video_playback_settings.secondary_delay_ms`）。两层都 NULL = 副字幕跟随
   /// 主字幕调轴（v86 前行为）。无损迁移：nullable 无 default → 旧库既有行全 NULL =
   /// 行为与旧版一致（Never break userspace）。
   final int? secondarySubtitleDelayMs;
@@ -108541,7 +108302,6 @@ typedef $$VideoBooksTableCreateCompanionBuilder =
       required String videoPath,
       Value<String?> language,
       Value<String?> subtitleSource,
-      Value<String?> secondarySubtitleSource,
       Value<String?> subtitleFormat,
       Value<int?> embeddedSubtitleTrack,
       Value<String?> coverPath,
@@ -108551,9 +108311,6 @@ typedef $$VideoBooksTableCreateCompanionBuilder =
       Value<int?> localAddedAt,
       Value<String?> playlistJson,
       Value<int> currentEpisode,
-      Value<String?> audioTrackId,
-      Value<int> delayMs,
-      Value<int?> secondaryDelayMs,
       Value<DateTime?> completedAt,
       Value<int?> sourceId,
       Value<String?> streamSpecJson,
@@ -108567,7 +108324,6 @@ typedef $$VideoBooksTableUpdateCompanionBuilder =
       Value<String> videoPath,
       Value<String?> language,
       Value<String?> subtitleSource,
-      Value<String?> secondarySubtitleSource,
       Value<String?> subtitleFormat,
       Value<int?> embeddedSubtitleTrack,
       Value<String?> coverPath,
@@ -108577,9 +108333,6 @@ typedef $$VideoBooksTableUpdateCompanionBuilder =
       Value<int?> localAddedAt,
       Value<String?> playlistJson,
       Value<int> currentEpisode,
-      Value<String?> audioTrackId,
-      Value<int> delayMs,
-      Value<int?> secondaryDelayMs,
       Value<DateTime?> completedAt,
       Value<int?> sourceId,
       Value<String?> streamSpecJson,
@@ -108827,11 +108580,6 @@ class $$VideoBooksTableFilterComposer
     builder: (column) => ColumnFilters(column),
   );
 
-  ColumnFilters<String> get secondarySubtitleSource => $composableBuilder(
-    column: $table.secondarySubtitleSource,
-    builder: (column) => ColumnFilters(column),
-  );
-
   ColumnFilters<String> get subtitleFormat => $composableBuilder(
     column: $table.subtitleFormat,
     builder: (column) => ColumnFilters(column),
@@ -108874,21 +108622,6 @@ class $$VideoBooksTableFilterComposer
 
   ColumnFilters<int> get currentEpisode => $composableBuilder(
     column: $table.currentEpisode,
-    builder: (column) => ColumnFilters(column),
-  );
-
-  ColumnFilters<String> get audioTrackId => $composableBuilder(
-    column: $table.audioTrackId,
-    builder: (column) => ColumnFilters(column),
-  );
-
-  ColumnFilters<int> get delayMs => $composableBuilder(
-    column: $table.delayMs,
-    builder: (column) => ColumnFilters(column),
-  );
-
-  ColumnFilters<int> get secondaryDelayMs => $composableBuilder(
-    column: $table.secondaryDelayMs,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -109149,11 +108882,6 @@ class $$VideoBooksTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
-  ColumnOrderings<String> get secondarySubtitleSource => $composableBuilder(
-    column: $table.secondarySubtitleSource,
-    builder: (column) => ColumnOrderings(column),
-  );
-
   ColumnOrderings<String> get subtitleFormat => $composableBuilder(
     column: $table.subtitleFormat,
     builder: (column) => ColumnOrderings(column),
@@ -109196,21 +108924,6 @@ class $$VideoBooksTableOrderingComposer
 
   ColumnOrderings<int> get currentEpisode => $composableBuilder(
     column: $table.currentEpisode,
-    builder: (column) => ColumnOrderings(column),
-  );
-
-  ColumnOrderings<String> get audioTrackId => $composableBuilder(
-    column: $table.audioTrackId,
-    builder: (column) => ColumnOrderings(column),
-  );
-
-  ColumnOrderings<int> get delayMs => $composableBuilder(
-    column: $table.delayMs,
-    builder: (column) => ColumnOrderings(column),
-  );
-
-  ColumnOrderings<int> get secondaryDelayMs => $composableBuilder(
-    column: $table.secondaryDelayMs,
     builder: (column) => ColumnOrderings(column),
   );
 
@@ -109279,11 +108992,6 @@ class $$VideoBooksTableAnnotationComposer
     builder: (column) => column,
   );
 
-  GeneratedColumn<String> get secondarySubtitleSource => $composableBuilder(
-    column: $table.secondarySubtitleSource,
-    builder: (column) => column,
-  );
-
   GeneratedColumn<String> get subtitleFormat => $composableBuilder(
     column: $table.subtitleFormat,
     builder: (column) => column,
@@ -109324,19 +109032,6 @@ class $$VideoBooksTableAnnotationComposer
 
   GeneratedColumn<int> get currentEpisode => $composableBuilder(
     column: $table.currentEpisode,
-    builder: (column) => column,
-  );
-
-  GeneratedColumn<String> get audioTrackId => $composableBuilder(
-    column: $table.audioTrackId,
-    builder: (column) => column,
-  );
-
-  GeneratedColumn<int> get delayMs =>
-      $composableBuilder(column: $table.delayMs, builder: (column) => column);
-
-  GeneratedColumn<int> get secondaryDelayMs => $composableBuilder(
-    column: $table.secondaryDelayMs,
     builder: (column) => column,
   );
 
@@ -109603,7 +109298,6 @@ class $$VideoBooksTableTableManager
                 Value<String> videoPath = const Value.absent(),
                 Value<String?> language = const Value.absent(),
                 Value<String?> subtitleSource = const Value.absent(),
-                Value<String?> secondarySubtitleSource = const Value.absent(),
                 Value<String?> subtitleFormat = const Value.absent(),
                 Value<int?> embeddedSubtitleTrack = const Value.absent(),
                 Value<String?> coverPath = const Value.absent(),
@@ -109613,9 +109307,6 @@ class $$VideoBooksTableTableManager
                 Value<int?> localAddedAt = const Value.absent(),
                 Value<String?> playlistJson = const Value.absent(),
                 Value<int> currentEpisode = const Value.absent(),
-                Value<String?> audioTrackId = const Value.absent(),
-                Value<int> delayMs = const Value.absent(),
-                Value<int?> secondaryDelayMs = const Value.absent(),
                 Value<DateTime?> completedAt = const Value.absent(),
                 Value<int?> sourceId = const Value.absent(),
                 Value<String?> streamSpecJson = const Value.absent(),
@@ -109627,7 +109318,6 @@ class $$VideoBooksTableTableManager
                 videoPath: videoPath,
                 language: language,
                 subtitleSource: subtitleSource,
-                secondarySubtitleSource: secondarySubtitleSource,
                 subtitleFormat: subtitleFormat,
                 embeddedSubtitleTrack: embeddedSubtitleTrack,
                 coverPath: coverPath,
@@ -109637,9 +109327,6 @@ class $$VideoBooksTableTableManager
                 localAddedAt: localAddedAt,
                 playlistJson: playlistJson,
                 currentEpisode: currentEpisode,
-                audioTrackId: audioTrackId,
-                delayMs: delayMs,
-                secondaryDelayMs: secondaryDelayMs,
                 completedAt: completedAt,
                 sourceId: sourceId,
                 streamSpecJson: streamSpecJson,
@@ -109653,7 +109340,6 @@ class $$VideoBooksTableTableManager
                 required String videoPath,
                 Value<String?> language = const Value.absent(),
                 Value<String?> subtitleSource = const Value.absent(),
-                Value<String?> secondarySubtitleSource = const Value.absent(),
                 Value<String?> subtitleFormat = const Value.absent(),
                 Value<int?> embeddedSubtitleTrack = const Value.absent(),
                 Value<String?> coverPath = const Value.absent(),
@@ -109663,9 +109349,6 @@ class $$VideoBooksTableTableManager
                 Value<int?> localAddedAt = const Value.absent(),
                 Value<String?> playlistJson = const Value.absent(),
                 Value<int> currentEpisode = const Value.absent(),
-                Value<String?> audioTrackId = const Value.absent(),
-                Value<int> delayMs = const Value.absent(),
-                Value<int?> secondaryDelayMs = const Value.absent(),
                 Value<DateTime?> completedAt = const Value.absent(),
                 Value<int?> sourceId = const Value.absent(),
                 Value<String?> streamSpecJson = const Value.absent(),
@@ -109677,7 +109360,6 @@ class $$VideoBooksTableTableManager
                 videoPath: videoPath,
                 language: language,
                 subtitleSource: subtitleSource,
-                secondarySubtitleSource: secondarySubtitleSource,
                 subtitleFormat: subtitleFormat,
                 embeddedSubtitleTrack: embeddedSubtitleTrack,
                 coverPath: coverPath,
@@ -109687,9 +109369,6 @@ class $$VideoBooksTableTableManager
                 localAddedAt: localAddedAt,
                 playlistJson: playlistJson,
                 currentEpisode: currentEpisode,
-                audioTrackId: audioTrackId,
-                delayMs: delayMs,
-                secondaryDelayMs: secondaryDelayMs,
                 completedAt: completedAt,
                 sourceId: sourceId,
                 streamSpecJson: streamSpecJson,

@@ -43,7 +43,6 @@ VideoBookRow _video(
   videoPath: '/videos/$uid.mkv',
   lastPositionMs: positionMs,
   currentEpisode: 0,
-  delayMs: 0,
   completedAt: completedAt,
 );
 
