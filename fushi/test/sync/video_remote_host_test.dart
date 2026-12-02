@@ -590,6 +590,69 @@ void main() {
     expect(status['error'], 'video_extraction_unavailable');
   });
 
+  test('制卡任务 id 跨进程唯一：重启后的 host 查不到旧 id，不会撞上新任务', () async {
+    // 手机按 taskId 轮询 mineStatus。旧实现按 `mine_<序号>` 发号，重启后（新 host）
+    // 第一张卡拿到与旧进程第一张卡同一个 id，手机手里的旧 id 就读到了别的卡的结局。
+    Future<Map<String, Object?>> Function(String, Map<String, dynamic>) phone(
+      VideoRemoteHost target,
+      Map<String, Object?> state,
+    ) =>
+        (String op, Map<String, dynamic> data) =>
+            target.handle(op, <String, dynamic>{
+              'sessionId': state['sessionId'],
+              'subtitleVersion': state['subtitleVersion'],
+              'requestId': 'request_${++serial}',
+              ...data,
+            }, 'phone');
+
+    Future<String> acceptMine(
+      Future<Map<String, Object?>> Function(String, Map<String, dynamic>) on,
+    ) async {
+      final Map<String, Object?> lookup = await on(
+        'lookupBegin',
+        <String, dynamic>{'cueId': 'primary'},
+      );
+      final Map<String, Object?> accepted = await on('mine', <String, dynamic>{
+        'contextId': lookup['contextId'],
+        'fields': <String, dynamic>{'term': '言葉'},
+      });
+      return accepted['taskId']! as String;
+    }
+
+    final String before = await acceptMine(phone(host, snapshot));
+    final _Player restartedPlayer = _Player();
+    final VideoRemoteHost restarted = VideoRemoteHost(
+      favorites: () => favorites,
+      now: () => now,
+    );
+    addTearDown(restarted.dispose);
+    restarted.register(restartedPlayer.binding);
+    final Future<Map<String, Object?>> Function(String, Map<String, dynamic>)
+    onRestarted = phone(
+      restarted,
+      await restarted.handle('snapshot', <String, dynamic>{}, 'phone'),
+    );
+    final String after = await acceptMine(onRestarted);
+    expect(after, isNot(before));
+    // 自己的新任务照常查得到（排除「什么都查不到」的假绿）。
+    expect(
+      (await onRestarted('mineStatus', <String, dynamic>{
+        'taskId': after,
+      }))['taskId'],
+      after,
+    );
+    await expectLater(
+      onRestarted('mineStatus', <String, dynamic>{'taskId': before}),
+      throwsA(
+        isA<VideoRemoteException>().having(
+          (VideoRemoteException e) => e.code,
+          'code',
+          'task_missing',
+        ),
+      ),
+    );
+  });
+
   test(
     'desktop toggle on the real player controller cancels lookup resume',
     () async {
