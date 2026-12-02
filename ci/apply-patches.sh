@@ -54,6 +54,14 @@ if [[ -d "$PATCHES_DIR/flutter-sdk" ]]; then
   if [[ -z "$sdk_version" ]] && [[ -f "$sdk_root/version" ]]; then
     sdk_version="$(tr -d '[:space:]' < "$sdk_root/version")"
   fi
+  if [[ -z "$sdk_version" ]]; then
+    # Not a patch mismatch: the SDK's version cache is gone (the launcher deletes
+    # it when it decides the tool snapshot is stale and writes it back while
+    # rebuilding; a rebuild cut short, or run from a git hook with GIT_DIR set,
+    # leaves it missing -- BUG-5749).
+    echo "ERROR: Flutter SDK version cache missing: $version_json. Rebuild it from a normal shell (not a git hook / merge driver): \"$sdk_root/bin/flutter\" --version -- then rerun." >&2
+    exit 1
+  fi
   echo "Flutter SDK: $sdk_root ($sdk_version)"
   for ver_dir in "$PATCHES_DIR/flutter-sdk"/*/; do
     ver="$(basename "$ver_dir")"

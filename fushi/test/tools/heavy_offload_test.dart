@@ -495,7 +495,7 @@ void main() {
       expect(why.single, contains('--update-goldens'));
       why.clear();
       expect(withWhy('fushi', <String>[_flutter, 'pub', 'get']), isNull);
-      expect(withWhy('fushi', <String>['git', 'status']), isNull);
+      expect(withWhy('fushi', <String>['cargo', 'build']), isNull);
       expect(why, isEmpty);
     });
   });

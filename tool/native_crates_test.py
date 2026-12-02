@@ -262,7 +262,17 @@ class FixtureTest(unittest.TestCase):
         path.write_text(text, encoding="utf-8")
 
     def git(self, *args: str) -> str:
-        return run(["git", *args], self.tmp).stdout.decode()
+        # 参数表直接写在起进程的调用里：全仓 git 登记面守卫
+        # （fushi/test/tools/git_entry_env_test.dart）只认这种写法，交给通用的
+        # run() 之类别的调用一律当成值留了下来、之后可能被改写。
+        return subprocess.run(
+            ["git", *args],
+            cwd=str(self.tmp),
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            check=True,
+            env=clean_env(),
+        ).stdout.decode()
 
     def commit(self, message: str) -> None:
         self.git("add", "-A")

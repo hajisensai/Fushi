@@ -234,7 +234,10 @@ Future<SchedJobSource?> schedJobSource(
   final Directory scratch = Directory.systemTemp.createTempSync('sched_job_');
   final DistSnapshot snapshot;
   try {
-    snapshot = await createDistSnapshot(gitIn(repoRoot), scratchDir: scratch);
+    snapshot = await createDistSnapshot(
+      GitCheckout(repoRoot),
+      scratchDir: scratch,
+    );
   } on DistSnapshotError catch (e) {
     log('no snapshot of the working tree (${e.message}): this machine only');
     return null;
