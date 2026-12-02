@@ -166,6 +166,11 @@ void main() {
     await fresh.customStatement(
       'ALTER TABLE audiobooks DROP COLUMN audiobook_id',
     );
+    // I2 删掉的列加回去（v182 的定义原样）。
+    await fresh.customStatement(
+      'ALTER TABLE audiobooks ADD COLUMN follow_audio INTEGER NULL '
+      'CHECK ("follow_audio" IN (0, 1))',
+    );
     await fresh.customStatement(
       'ALTER TABLE srt_books DROP COLUMN audiobook_id',
     );

@@ -18,7 +18,6 @@ library;
 
 import 'package:drift/drift.dart';
 
-import 'batch3_tables.dart';
 import 'database.dart';
 
 /// 一本有声书的位置：全书毫秒 + 最后变动时刻（epoch 毫秒；0 = 时刻未知 / 无记录）。
@@ -163,7 +162,7 @@ final class AudiobookStateStore {
   });
 
   /// 无条件写下位置与戳。只给已经在**调用方事务**里做完判定的写者用（host 收 PUT 的
-  /// [resolveLivePositionWrite] 判定）；其余写者走上面三个带判定的入口。
+  /// `resolveLivePositionWrite` 判定）；其余写者走上面三个带判定的入口。
   Future<void> putPosition(
     String progressKey, {
     required int positionMs,

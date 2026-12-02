@@ -26,6 +26,7 @@ import 'dart:convert';
 import 'package:drift/drift.dart';
 
 import '../../database.dart';
+import '../../pref_codec.dart';
 import 'segment.dart';
 
 /// 本段搬走的 v182 偏好键前缀（冻结名），**长前缀在前**：`audiobook_pos_at_` 必须先于

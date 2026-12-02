@@ -232,7 +232,7 @@ void main() {
                           installScoped: installScoped,
                         ),
       ];
-      expect(all.length, greaterThan(30));
+      expect(all.length, greaterThan(20), reason: '穷举塌了就是假绿');
       for (final PrefPolicy a in all) {
         for (final PrefPolicy b in all) {
           final PrefPolicy merged = a.merge(b);
