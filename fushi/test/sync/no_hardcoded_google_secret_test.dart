@@ -9,11 +9,12 @@ import '../helpers/scan_scale.dart';
 /// non-confidential (it ships in the binary), but committing the value lets
 /// scanners re-flag it on every push and keeps a rotated value public.
 ///
-/// `lib/src/sync/google_oauth_secret.dart` is now committed with a non-`GOCSPX-`
-/// placeholder default (so every clone/worktree compiles); the real desktop
-/// value is filled locally and hidden via `git update-index --skip-worktree`,
-/// so it is excluded from this scan by basename. This guard fails if a
-/// `GOCSPX-` secret reappears in any OTHER committed Dart source under lib/.
+/// The real value lives in the untracked, gitignored
+/// `lib/src/sync/google_oauth_secret.dart` (generated from its tracked, empty
+/// `.example.dart` template; see fushi/tool/baked_secrets.dart), so it is
+/// excluded from this scan by basename. This guard fails if a `GOCSPX-` secret
+/// reappears in any OTHER Dart source under lib/. That the file itself is never
+/// tracked is tool/git_hooks/secret_guard.sh's job (pre-commit + CI).
 void main() {
   test('no hardcoded GOCSPX- Google OAuth secret in committed lib/ sources', () {
     final Directory dir = Directory('lib');
