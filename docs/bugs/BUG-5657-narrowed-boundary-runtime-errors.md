@@ -15,11 +15,13 @@
   更深的调用链（深度 ≥ 2、跨包）当时既没盘点、也没有守卫阻止新写出「运行期失败抛 `Error`」——由下面的守卫
   与账本补上（经闭包 / 接口运行期才连上的按静态目标派生，见规则文档「管不到的」）。
 - **[ ] ① 未修复（机制已落地，存量未清零）** — 本条在账本归零时才关（2026-12-02 复审：账本还有 app 153 + 包 7 处时
-  标 ✅ 与「清完 ratchet 归零、BUG-5657 关掉」的口径相反，改回 🚧）。存量的逐批清理记在 BUG-5711，归零后两条一起关。
+  标 ✅ 与「清完 ratchet 归零、BUG-5657 关掉」的口径相反，改回 🚧）。存量的逐批清理记在 BUG-5711，归零后两条一起关。第四次返工（2026-12-02）账本登记已清空，等收口后的全量重盘
+  （BUG-5711「待确认」）exit 0 后两条一起关。
   根本解按「显式 + 隐式」两半，现行规则（`packages/fushi_lints/lib/src/rules/boundary_failures_are_exceptions.dart`，
   派生复用 `not_loaded_throws.dart` 的 `DerivedFailure.runtime`）：
   - **不变式**：`on Exception` 错误边界的 `try` 体里没有一次访问会以运行期 `Error` 失败、穿过边界。按调用图跨库
-    派生，只在本仓库手写的库里派生：第三方 / SDK 的 `Error` 是它们的契约；**生成库**（`generated_source.dart`：文件名
+    派生，只在本仓库手写的库里派生：第三方 / SDK 的 `Error` 是它们的契约（「本仓库」按源路径认，`isRepoSource`：
+    pub 缓存里的包——含 `fushi_asr_core` 这类自家上游包——不算）；**生成库**（`generated_source.dart`：文件名
     合生成模式且文件头带生成标记，与门放行 `analyzer: exclude:` 是同一份判据）是生成器的契约，不派生。
   - **显式来源**：`throw` 一个 `Error` 子类型、又不在编程错误白名单里的值。白名单**按类型认**（声明库 + 类名），不按
     类名后缀：装载状态 `PrefsNotLoadedError`；fushi_failures 声明的 `InvariantError` / `ContractError`；原生库加载

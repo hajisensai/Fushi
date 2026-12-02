@@ -1,4 +1,4 @@
-## BUG-5711 · fushi_boundary_failures_are_exceptions 账本存量待逐批清零（457 → app 43 + 包 6）
+## BUG-5711 · fushi_boundary_failures_are_exceptions 账本存量待逐批清零（457 → 0，待全量重盘确认）
 - **报告**：2026-12-01（架构重构 prefs-core 跟进 PR #4738，BUG-5657 守卫纳入时盘出的存量）
 - **真实性**：✅ 真问题（存量）。`fushi_boundary_failures_are_exceptions` 纳入时，按「从 `on Exception` 错误边界按
   调用图可达」盘出 457 处、105 个文件（账本 `packages/fushi_lints/lib/src/ledger/boundary_failures_are_exceptions.dart`）：
@@ -61,6 +61,22 @@
     地址列表、有声书 / SRT 音频路径列。其余可选字段一律按类型取。
   - 显式抛出定性：目录锁、qBittorrent 地址、下载后端拒收（新 `VideoDownloadBackendRejected`）、AACS 关闭赛跑
     （`AacsMediaSessionClosedException`）。
+- **进展（PR #4738 第四次返工，2026-12-02）**：账本登记清空（`ALLOWANCES-BEGIN/END` 之间为空）。下面「剩余」两节
+  列的类全部按类做完；BUG-5748 的按体派生与第三方登记表让派生多看见了一批闭包里的来源（a13 盘出 app 34 处，a14 剩
+  app 10 处 / 包 2 处），一并按类收口：
+  - 外部 JSON 一律经 `parseUntrusted` 或按类型取：mokuro、plex（列表字段、PIN / 用户 / 资源回包）、lrclib、词典条目 /
+    fushidicts 模型、视频获取视图、comico、TTS 缓存、漫画音频渲染、远端库缓存、互联配对回包 / 助手信封 / 远程查词、
+    词典弹窗元数据合并、web_core 网文会话；持久化偏好（阅读器 / 词典字体 css、自定义动作、srs 卡片颜色）按类型取。
+  - 契约数据经 `parseContract`：srs 备份包的单元、迁移清单、阅读器引擎清单、srs 浏览 / sync2 冲突回包、web_core 帧头与
+    ingest / extract 回包。
+  - 服务端 CLI 参数改 args 的 `option` / `flag`；备份的偏好选择 SQL 改 `row.read<T>`，声明错误抛 `ContractError`。
+  - 显式抛出定性：参数违约（`ffc_hash`、`fsrs_engine`、audiobookshelf 字幕书）→ `ContractError`；阅读器引擎包、web_core
+    会话已关 / 快照失败 → `InvariantError`；网文抽取失败 → `FormatException`；有声书文件名拒收 →
+    `FileSystemException`；Galgame 游戏内查词的关卡未确认 → 新 `GalLookupDismissUnacknowledged`（`Exception`）。
+  - 派生只进本仓库源：`not_loaded_throws.dart` 新增 `isRepoSource`，pub 缓存里的上游包（如 `fushi_asr_core`）与第三方
+    一样按契约看待，不派生。
+  - **待确认**：收口后的全量重盘（包 `pcf-p15`、app `pcf-a15`，真实路径、插件按现源码重编）提交时还在 heavy 队列里，
+    账本为零以它的 exit 0 为准；确认后 ① ② 打勾并关本条与 BUG-5657。
 - **剩余（按类，2026-12-02 app 全量盘点，app 43 处 / 包 6 处，来源按文件计）**：
   - 外部 JSON 解码收进 `parseUntrusted` 或按类型取：
     - `fushi_web_core` `web_novel_session.dart`（7 处取值，另有 3 处显式 `StateError`，见下）；
