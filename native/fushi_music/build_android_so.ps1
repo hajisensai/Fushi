@@ -59,6 +59,38 @@ foreach ($abi in $Abis) {
         "Process")
 }
 
+# bindgen 要一份本机 libclang（上面说的：Windows 版 NDK 不带）。clang-sys 自己会查 LIBCLANG_PATH、PATH 与
+# 「Program Files\LLVM」，但查不到时要等 cargo 先编完一长串依赖、死在 rquickjs-sys 的 build script 里，报错又被
+# Gradle 那一层吞掉（BUG-5814）。这里先找一遍：找到 VS 自带的那份（clang-sys 不查）就交给它，一份都没有就在编译前
+# 直接说缺什么、怎么装。
+function Find-Libclang {
+    [OutputType([string])]
+    param()
+    $dirs = @()
+    if ($env:LIBCLANG_PATH) { $dirs += $env:LIBCLANG_PATH }
+    $dirs += @($env:PATH -split ';' | Where-Object { $_ })
+    foreach ($pf in @($env:ProgramFiles, ${env:ProgramFiles(x86)}) | Where-Object { $_ }) {
+        $dirs += Join-Path $pf "LLVM\bin"
+        # VS 安装器「C++ Clang 工具」组件带的那份：Get-Item 展开通配，取 bin 目录本身。
+        $dirs += @(Get-Item -Path (Join-Path $pf "Microsoft Visual Studio\*\*\VC\Tools\Llvm\x64\bin") `
+                -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName })
+    }
+    foreach ($d in $dirs) {
+        foreach ($name in @("libclang.dll", "clang.dll")) {
+            if (Test-Path -LiteralPath (Join-Path $d $name) -PathType Leaf) { return $d }
+        }
+    }
+    return ""
+}
+$libclangDir = Find-Libclang
+if (-not $libclangDir) {
+    throw ("libclang.dll not found: the Android build of native/fushi_music runs bindgen, which needs libclang " +
+        "(the Windows NDK does not ship it). Install LLVM (winget install LLVM.LLVM; the default " +
+        "Program Files\LLVM location is found automatically) or set LIBCLANG_PATH to the folder that holds libclang.dll.")
+}
+if (-not $env:LIBCLANG_PATH) { $env:LIBCLANG_PATH = $libclangDir }
+Write-Host "==> libclang: $libclangDir"
+
 $outDir = Join-Path $scriptDir "prebuilt\android"
 $cargoArgs = @("ndk", "--platform", "$Platform", "-o", $outDir)
 foreach ($abi in $Abis) { $cargoArgs += @("-t", $abi) }
