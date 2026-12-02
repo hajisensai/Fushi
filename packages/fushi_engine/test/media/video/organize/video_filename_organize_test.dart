@@ -861,7 +861,7 @@ void main() {
         VideoBooksCompanion.insert(
           bookUid: uid,
           title: movieTitle,
-          videoPath: rootRegistry.toStored(path) ?? video,
+          videoPath: rootRegistry.toStored(path ?? video),
           subtitleSource: Value<String?>(path == null ? subtitle : null),
           sourceId: Value<int?>(sourceId),
           lastPositionMs: const Value<int>(777),

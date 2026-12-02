@@ -19,10 +19,10 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/video/video_book_repository.dart';
 import 'package:fushi_engine/media/video/video_content_fingerprint.dart';
 
-import 'enrichment_handler.dart';
-import 'enrichment_job.dart';
-import 'library_enrichment_queue.dart';
-import 'video_cover_enrichment.dart'
+import 'package:fushi_engine/media/library_enrichment/enrichment_handler.dart';
+import 'package:fushi_engine/media/library_enrichment/enrichment_job.dart';
+import 'package:fushi_engine/media/library_enrichment/library_enrichment_queue.dart';
+import 'package:fushi_engine/media/library_enrichment/video_cover_enrichment.dart'
     show kVideoFileMissingSignature, videoFileSignature;
 
 /// 指纹计算的形状（[computeVideoContentFingerprint]）；测试注入替身。

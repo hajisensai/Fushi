@@ -154,8 +154,9 @@ class SubtitleWorkContextLoader {
         database.videoBooks,
       )..where(($VideoBooksTable t) => t.bookUid.isIn(chunk))).get();
       for (final VideoBookRow row in rows) {
-        if (rootRegistry.readPathOrEmpty(row.videoPath).trim().isNotEmpty)
+        if (rootRegistry.readPathOrEmpty(row.videoPath).trim().isNotEmpty) {
           byUid[row.bookUid] = rootRegistry.readPathOrEmpty(row.videoPath);
+        }
       }
     }
     final Set<String> seen = <String>{};
@@ -223,8 +224,9 @@ class SubtitleWorkContextLoader {
         database.videoBooks,
       )..where(($VideoBooksTable t) => t.bookUid.isIn(chunk))).get();
       for (final VideoBookRow row in rows) {
-        if (rootRegistry.readPathOrEmpty(row.videoPath).trim().isNotEmpty)
+        if (rootRegistry.readPathOrEmpty(row.videoPath).trim().isNotEmpty) {
           paths.add(rootRegistry.readPathOrEmpty(row.videoPath));
+        }
       }
     }
     return paths;

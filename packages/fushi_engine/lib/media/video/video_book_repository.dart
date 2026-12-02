@@ -374,10 +374,11 @@ class VideoBookRepository {
     for (final MediaCollectionItemRow item in items) {
       if (item.mediaType != MediaKind.video.dbValue) continue;
       final VideoBookRow? book = await _db.getVideoBookByBookUid(item.entryKey);
-      if (book != null)
+      if (book != null) {
         videoPathByUid[book.bookUid] = rootRegistry.readPathOrEmpty(
           book.videoPath,
         );
+      }
     }
     // 与合集同步对 episodeOrdered 条目的合并同一个函数（BUG-2941）：两处口径
     // 不同，同步就会每轮判「本地与合并结果不一致」来回改写。
@@ -1095,16 +1096,18 @@ class VideoBookRepository {
         final String? remapped = moved.newPathFor(
           rootRegistry.readPath(spec.filePath),
         );
-        if (remapped != null)
+        if (remapped != null) {
           pendingSpecs[rootRegistry.readPath(spec.filePath)] = remapped;
+        }
       }
       for (final AnidbFileIdentityRow identity
           in await _db.select(_db.anidbFileIdentities).get()) {
         final String? remapped = moved.newPathFor(
           rootRegistry.readPathNullable(identity.filePath),
         );
-        if (remapped != null)
+        if (remapped != null) {
           pendingAnidb[rootRegistry.readPath(identity.filePath!)] = remapped;
+        }
       }
       for (final VideoSidecarArtifactRow artifact
           in await _db.select(_db.videoSidecarArtifacts).get()) {
@@ -2176,8 +2179,9 @@ class VideoBookRepository {
     for (final VideoBookRow row in all) {
       if (excludeBookUid != null && row.bookUid == excludeBookUid) continue;
       if (normalizeVideoPath(rootRegistry.readPathOrEmpty(row.videoPath)) ==
-          target)
+          target) {
         return row;
+      }
     }
     return null;
   }

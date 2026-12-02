@@ -19,7 +19,12 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:fushi_core/fushi_core.dart'
-    show LocalFileDeleteReport, VideoBookRow, deleteLocalFiles, platformPathKey;
+    show
+        LocalFileDeleteReport,
+        VideoBookRow,
+        deleteLocalFiles,
+        platformPathKey,
+        rootRegistry;
 import 'package:path/path.dart' as p;
 
 import 'package:fushi_engine/media/video/bluray/bluray_source.dart'

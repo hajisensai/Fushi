@@ -16,9 +16,9 @@ import 'dart:async';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/foundation/engine_log.dart';
 
-import 'enrichment_handler.dart';
-import 'enrichment_job.dart';
-import 'library_enrichment_queue.dart';
+import 'package:fushi_engine/media/library_enrichment/enrichment_handler.dart';
+import 'package:fushi_engine/media/library_enrichment/enrichment_job.dart';
+import 'package:fushi_engine/media/library_enrichment/library_enrichment_queue.dart';
 
 /// 一条作业的结局通知（UI 据此刷新，如视频书架在封面落盘后重列）。
 final class EnrichmentCompletion {

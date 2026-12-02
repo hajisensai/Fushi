@@ -847,8 +847,9 @@ class SyncAssetPackageService {
       archivePathToSource['resources/$resolved'] = sourcePath;
     }
 
-    if (audiobook != null)
+    if (audiobook != null) {
       addResource(rootRegistry.readPathOrEmpty(audiobook.alignmentPath));
+    }
     addResource(rootRegistry.readPathOrEmpty(srtBook.srtPath));
     // 逐 token 时间 sidecar 与字幕**同名不同扩展**才会被读到（`<srt>.tokens.jsonl`），
     // 所以落地名跟着字幕在包里的名字走，不能独立去重成 `1-xxx.tokens.jsonl`。

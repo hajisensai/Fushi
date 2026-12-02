@@ -313,8 +313,9 @@ class DiscLibraryImporter {
     }
     if (!deleted) return false;
     for (final VideoBookRow row in await _rowsOnDisc(disc.rootPath)) {
-      if (isBlurayEpisodePath(rootRegistry.readPathOrEmpty(row.videoPath)))
+      if (isBlurayEpisodePath(rootRegistry.readPathOrEmpty(row.videoPath))) {
         return false;
+      }
     }
     return true;
   }
@@ -513,8 +514,9 @@ class DiscLibraryImporter {
       if (ref == null) continue;
       if (titlePaths.contains(
         normalizeVideoPath(rootRegistry.readPathOrEmpty(row.videoPath)),
-      ))
+      )) {
         continue;
+      }
       final BlurayPlaylist? backing =
           byId[p.basenameWithoutExtension(ref.playlistPath)];
       if (backing == null || !disc.hasAllClipsOf(backing)) return true;
@@ -1040,8 +1042,9 @@ class DiscLibraryImporter {
         videos++;
         if (wantedPaths.contains(
           normalizeVideoPath(rootRegistry.readPathOrEmpty(row.videoPath)),
-        ))
+        )) {
           titles++;
+        }
         final String? owner = discRootForMemberPath(
           rootRegistry.readPathOrEmpty(row.videoPath),
         );

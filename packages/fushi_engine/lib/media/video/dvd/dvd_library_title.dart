@@ -90,8 +90,10 @@ Future<VideoBookRow?> ensureDvdTitleInLibrary(
   final String rootKey = normalizeVideoPath(root);
   int? sourceId;
   for (final VideoBookRow row in await repo.listAll()) {
-    if (normalizeVideoPath(rootRegistry.readPathOrEmpty(row.videoPath)) == key)
+    if (normalizeVideoPath(rootRegistry.readPathOrEmpty(row.videoPath)) ==
+        key) {
       return row;
+    }
     final String? rowRoot = dvdDiscRootForTitlePath(
       rootRegistry.readPathOrEmpty(row.videoPath),
     );

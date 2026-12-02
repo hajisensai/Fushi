@@ -33,9 +33,9 @@ import 'package:fushi_engine/media/video/video_storage.dart';
 import 'package:meta/meta.dart' show visibleForTesting;
 import 'package:path/path.dart' as p;
 
-import 'enrichment_handler.dart';
-import 'enrichment_job.dart';
-import 'library_enrichment_queue.dart';
+import 'package:fushi_engine/media/library_enrichment/enrichment_handler.dart';
+import 'package:fushi_engine/media/library_enrichment/enrichment_job.dart';
+import 'package:fushi_engine/media/library_enrichment/library_enrichment_queue.dart';
 
 /// 抽帧函数的形状（[extractVideoCover]）；测试注入替身。
 typedef VideoCoverEnrichmentExtractor =

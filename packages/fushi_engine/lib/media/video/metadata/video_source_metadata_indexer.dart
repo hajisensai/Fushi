@@ -289,8 +289,9 @@ class VideoSourceMetadataIndexer {
       if (!p.isWithin(
         root,
         p.normalize(p.absolute(rootRegistry.readPathOrEmpty(row.videoPath))),
-      ))
+      )) {
         continue;
+      }
       final String? discRoot = blurayDiscRootForPlaylistPath(
         rootRegistry.readPathOrEmpty(row.videoPath),
       );

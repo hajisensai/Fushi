@@ -77,11 +77,12 @@ Future<void> applyScrapedCollectionCover(
   final String? next = await collectionHasDiscCover(db, collectionId)
       ? null
       : scrapedCoverPath;
-  if (next != own)
+  if (next != own) {
     await db.updateMediaCollectionCoverPath(
       collectionId,
       rootRegistry.toStoredNullable(next),
     );
+  }
 }
 
 /// 登记原盘竖版盘面图之后调用：`coverPath` 里未被改动的刮削生成图退出自有层

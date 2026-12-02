@@ -674,7 +674,7 @@ class _MangaSourceIdentity {
     }
     if (await bookManagedContentIntact(
       format: row.format,
-      extractDir: row.extractDir,
+      extractDir: rootRegistry.readPathOrEmpty(row.extractDir),
       epubPath: row.epubPath,
     )) {
       return null;
@@ -683,7 +683,7 @@ class _MangaSourceIdentity {
     return (
       target: MangaRebuildTarget(
         bookKey: row.bookKey,
-        extractDir: row.extractDir,
+        extractDir: rootRegistry.readPathOrEmpty(row.extractDir),
       ),
       pageCount: row.chapterCount,
     );
@@ -1755,7 +1755,7 @@ class _BookSourceIdentity {
       title: row.title,
       format: row.format,
       epubPath: row.epubPath,
-      extractDir: row.extractDir,
+      extractDir: rootRegistry.readPathOrEmpty(row.extractDir),
       sourceId: row.sourceId,
     );
   }
@@ -4053,7 +4053,10 @@ class SourceLibraryScanner {
     // `X (2)` duplicates (mirrors _importBooks' skip policy, BUG-443). Grown as
     // we insert so a same-batch duplicate path is skipped too.
     final Set<String> existingPaths = existingRows
-        .map((VideoBookRow r) => normalizeVideoPath(r.videoPath))
+        .map(
+          (VideoBookRow r) =>
+              normalizeVideoPath(rootRegistry.readPathOrEmpty(r.videoPath)),
+        )
         .toSet();
     // BUG-2979：文件被搬走（整个剧目录挪进另一个文件夹再加成来源）时，旧行的
     // bookUid 与新路径派生的 bookUid 相同、路径不同——不认出来就会以 `X (2)`
@@ -4063,7 +4066,7 @@ class SourceLibraryScanner {
     };
     final Map<String, VideoBookRow> rowByPath = <String, VideoBookRow>{
       for (final VideoBookRow r in existingRows)
-        normalizeVideoPath(r.videoPath): r,
+        normalizeVideoPath(rootRegistry.readPathOrEmpty(r.videoPath)): r,
     };
     List<MediaCollectionItemRow>? collectionItems;
     // 内容指纹（v165，搬家识别）：本地传输才有。整表一次取齐；本轮算过的新路径指纹
@@ -4158,7 +4161,8 @@ class SourceLibraryScanner {
             // 首次扫到搬家后的文件：原行改指新路径，进度 / 字幕 cue / 标签 /
             // 合集归属 / 统计全在原 bookUid 上，原样保住，不再另建 `X (2)`。
             // 字幕 sidecar 只在旧字幕已失效、新位置有字幕时才跟着换。
-            rebindMoves[moved.videoPath] = item.videoPath;
+            rebindMoves[rootRegistry.readPathOrEmpty(moved.videoPath)] =
+                item.videoPath;
             if (await _isDeadLocalPath(moved.subtitleSource)) {
               if (await subtitleOf(item) case final String subtitle) {
                 rebindMoves[moved.subtitleSource!] = subtitle;
@@ -4167,14 +4171,14 @@ class SourceLibraryScanner {
             sidecarArtifactPaths ??= <String>[
               for (final VideoSidecarArtifactRow a
                   in await _db.select(_db.videoSidecarArtifacts).get())
-                a.path,
+                rootRegistry.readPath(a.path),
             ];
             rebindMoves.addAll(
               await movedVideoCompanionFiles(
-                oldVideoPath: moved.videoPath,
+                oldVideoPath: rootRegistry.readPathOrEmpty(moved.videoPath),
                 newVideoPath: item.videoPath,
                 candidates: <String?>[
-                  moved.coverPath,
+                  rootRegistry.readPathNullable(moved.coverPath),
                   moved.secondarySubtitleSource,
                   ...sidecarArtifactPaths,
                 ],
@@ -4276,8 +4280,8 @@ class SourceLibraryScanner {
             VideoBooksCompanion(
               bookUid: Value(bookUid),
               title: Value(title),
-              videoPath: Value(item.videoPath),
-              coverPath: const Value<String?>(null),
+              videoPath: Value(rootRegistry.toStored(item.videoPath)),
+              coverPath: const Value<StoredPath?>(null),
               subtitleSource: Value<String?>(subtitleSource),
               subtitleFormat: Value<String?>(subtitleFormat),
               streamSpecJson: Value<String?>(streamSpecJson),
@@ -4370,7 +4374,7 @@ class SourceLibraryScanner {
   /// 规格缓存（`video_file_specs`，ffprobe 探过才有行）里记的 [filePath] 的字节数；
   /// 没探过为 null。
   Future<int?> _knownVideoFileSize(String filePath) async =>
-      (await _db.videoFileSpec(filePath))?.fileSizeBytes;
+      (await _db.videoFileSpec(rootRegistry.toStored(filePath)))?.fileSizeBytes;
 
   /// BUG-2979：把「文件搬走后旧行没认出、又以 `X (2)` 建出的新行」归并成一行。
   ///
@@ -4746,7 +4750,7 @@ Future<VideoMoveEvidence> videoRowMoveEvidence(
   Future<VideoContentFingerprint?> Function(String newPath) fullContentOf =
       computeVideoContentFullHash,
 }) async {
-  final String oldPath = row.videoPath;
+  final String oldPath = rootRegistry.readPathOrEmpty(row.videoPath);
   if (row.playlistJson != null || row.streamSpecJson != null) {
     return VideoMoveEvidence.none;
   }
@@ -4926,7 +4930,8 @@ const DuplicatePolicy _scanBookDuplicatePolicy = DuplicatePolicy.skip(
 /// 受管内容丢了的书 [row] 的书目录不在当前书库根下（旧数据根、没 rebase 的路径）时
 /// 不重建：往那里写只会把书散落到库外，抛出交给逐本 / 逐卷失败记账提示出来。
 Future<void> _throwIfOutsideLibrary(EpubBookRow row) async {
-  if (await bookDirWithinLibrary(row.extractDir)) return;
+  if (await bookDirWithinLibrary(rootRegistry.readPathOrEmpty(row.extractDir)))
+    return;
   final String base = await EpubStorage.baseDirectory();
   throw StateError(
     'content of "${row.title}" is missing and its book folder '

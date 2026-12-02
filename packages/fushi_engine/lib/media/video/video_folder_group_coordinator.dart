@@ -449,8 +449,9 @@ class VideoFolderGroupCoordinator {
                 collection.collectionType,
               );
         entry.value.sort(
-          (VideoBookRow a, VideoBookRow b) =>
-              rootRegistry.readPathOrEmpty(a.videoPath).compareTo(b.videoPath),
+          (VideoBookRow a, VideoBookRow b) => rootRegistry
+              .readPathOrEmpty(a.videoPath)
+              .compareTo(rootRegistry.readPathOrEmpty(b.videoPath)),
         );
         for (final VideoBookRow row in entry.value) {
           if (removedMembers.contains(row.bookUid)) continue;

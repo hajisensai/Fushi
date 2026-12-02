@@ -164,8 +164,9 @@ class VideoSourceWorkPlanner {
       if (!videoBookJoinsScrapePlan(book)) continue;
       if (discExtras.containsKey(
         normalizeVideoPath(rootRegistry.readPathOrEmpty(book.videoPath)),
-      ))
+      )) {
         continue;
+      }
       final int? collectionId = primaryCollections[book.bookUid];
       final VideoNameInfo parsed = parseVideoFilename(
         p.basename(rootRegistry.readPathOrEmpty(book.videoPath)),
@@ -294,8 +295,9 @@ class VideoSourceWorkPlanner {
     for (final VideoBookRow member in members) {
       if (!roots.add(
         videoWorkRootDirectory(rootRegistry.readPathOrEmpty(member.videoPath)),
-      ))
+      )) {
         return false;
+      }
       final VideoNameInfo info = parseVideoPath(
         rootRegistry.readPathOrEmpty(member.videoPath),
       );

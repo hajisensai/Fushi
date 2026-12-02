@@ -1126,8 +1126,9 @@ enum MusicHostTrackOrigin { localFile, networkSource, discTitle, cdda }
 MusicHostTrackOrigin musicHostTrackOrigin(MusicTrackRow t) {
   final String lower = rootRegistry.readPath(t.path).toLowerCase();
   if (lower.startsWith('cdda://')) return MusicHostTrackOrigin.cdda;
-  if (isMusicDiscTitlePath(rootRegistry.readPath(t.path)))
+  if (isMusicDiscTitlePath(rootRegistry.readPath(t.path))) {
     return MusicHostTrackOrigin.discTitle;
+  }
   if (t.sourceId != null &&
       (lower.startsWith('sftp://') ||
           lower.startsWith('https://') ||

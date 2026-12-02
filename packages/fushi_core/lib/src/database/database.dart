@@ -4230,7 +4230,6 @@ String generateEpubBookUid() =>
 /// 本 isolate 还没登记受管根时先登记一张空根表——与生产宿主「开库前 `registerRoots`」
 /// 同一套装配，测试库读写路径列不会因没登记而抛 [StateError]。空根表下本机路径存成外部
 /// 路径（`fushi-ext:`）、读回原样。要验判根的测试在开库前自己登记根表（已登记的不动）。
-@visibleForTesting
 DatabaseHostContext _testOpenContext(DatabaseHostContext? hostContext) {
   if (!rootRegistry.isRegistered) {
     rootRegistry.registerRoots(StorageRootTable.none);

@@ -429,9 +429,13 @@ const List<NotStoredPathText> kNotStoredPathTextColumns = <NotStoredPathText>[
     'adaptation_key',
     'source_unit',
   ], _kPlain),
-  NotStoredPathText('ai_agent_actions', <String>[
-    'undo_payload_json',
-  ], '撤销载荷：操作目录的类型化参数（书 / 视频 uid 等），不带文件路径。'),
+  NotStoredPathText(
+    'ai_agent_actions',
+    <String>['undo_payload_json'],
+    '撤销载荷：操作目录的类型化参数（书 / 视频 uid 等）。视频认领快照里抓下的表行带路径列，'
+        '但那是撤销时整行写回的数据，不是本列的文件引用：写回经 `storeRawPathColumns` 按清单换算'
+        '（v183 前抓的绝对路径换成逻辑路径），本列不改写。',
+  ),
   NotStoredPathText('ai_agent_actions', <String>[
     'session_id',
     'op_id',

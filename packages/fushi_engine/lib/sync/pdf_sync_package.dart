@@ -59,8 +59,9 @@ bool hasExportablePdfFile({
 Future<bool> hasExportablePdfContentAsync(EpubBookRow row) async {
   if (BookFormat.parseOrEpub(row.format) != BookFormat.pdf) return false;
   if (rootRegistry.readPathOrEmpty(row.extractDir).isEmpty ||
-      row.epubPath.isEmpty)
+      row.epubPath.isEmpty) {
     return false;
+  }
   try {
     final File file = File(pdfBookFilePath(row));
     return await file.exists() && await file.length() > 0;

@@ -5,7 +5,6 @@ import 'dart:io';
 import 'package:drift/drift.dart' show QueryRow;
 import 'package:drift/native.dart';
 import 'package:fushi_core/fushi_core.dart';
-import 'package:fushi_engine/foundation/engine_host_bindings.dart';
 import 'package:fushi_engine/foundation/engine_paths.dart';
 import 'package:fushi_engine/media/library_enrichment/library_enrichment.dart';
 import 'package:fushi_engine/media/video/metadata/video_scrape_operation_gate.dart';
@@ -152,7 +151,7 @@ void main() {
           VideoBooksCompanion.insert(
             bookUid: 'late',
             title: 'late',
-            videoPath: ep.path,
+            videoPath: rootRegistry.toStored(ep.path),
           ),
         );
     await done.timeout(const Duration(seconds: 20));

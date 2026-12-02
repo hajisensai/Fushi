@@ -18,7 +18,7 @@ library;
 import 'package:drift/drift.dart';
 import 'package:fushi_core/fushi_core.dart';
 
-import 'enrichment_job.dart';
+import 'package:fushi_engine/media/library_enrichment/enrichment_job.dart';
 
 /// 见库文档。
 final class LibraryEnrichmentQueue {

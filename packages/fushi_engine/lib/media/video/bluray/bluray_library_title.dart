@@ -239,8 +239,9 @@ Future<List<VideoBookRow>> ensureBlurayDiscTitlesInLibrary(
     final List<VideoBookRow> onDisc = <VideoBookRow>[];
     for (final VideoBookRow book in books) {
       byUid[book.bookUid] = book;
-      if (!_onDisc(rootRegistry.readPathOrEmpty(book.videoPath), root))
+      if (!_onDisc(rootRegistry.readPathOrEmpty(book.videoPath), root)) {
         continue;
+      }
       onDisc.add(book);
       byPath.putIfAbsent(
         normalizeVideoPath(rootRegistry.readPathOrEmpty(book.videoPath)),

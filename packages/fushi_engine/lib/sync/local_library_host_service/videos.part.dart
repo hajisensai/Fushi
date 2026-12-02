@@ -528,8 +528,9 @@ final class LocalVideoLibraryHost extends _LibraryHostModule
   @override
   Future<String?> resolveVideoDiscRoot(String id) async {
     final VideoBookRow? row = await _db.getVideoBookByBookUid(id);
-    if (row == null || rootRegistry.readPathOrEmpty(row.videoPath).isEmpty)
+    if (row == null || rootRegistry.readPathOrEmpty(row.videoPath).isEmpty) {
       return null;
+    }
     final String? root = discRootForMemberPath(
       rootRegistry.readPathOrEmpty(row.videoPath),
     );
@@ -1178,8 +1179,9 @@ final class LocalVideoLibraryHost extends _LibraryHostModule
       p.join(root.path, _sanitizeVideoIdForPath(row.bookUid)),
     );
     if (!await owned.exists()) return;
-    if (!p.isWithin(owned.path, rootRegistry.readPathOrEmpty(row.videoPath)))
+    if (!p.isWithin(owned.path, rootRegistry.readPathOrEmpty(row.videoPath))) {
       return;
+    }
     try {
       await owned.delete(recursive: true);
     } catch (_) {

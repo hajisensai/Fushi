@@ -2578,8 +2578,11 @@ class VideoSourceScrapeCoordinator
       // 没有媒体字节的文件（`.strm` / 清单 / 网络流，见 [_isHashableMediaPath]）
       // 不哈希：原样留给主循环按标题识别，也不进 [_preIdentified]——主循环的
       // [_identifyWork] 同样跳过它，不会指望这里留下结果。
-      if (!_isHashableMediaPath(rootRegistry.readPathOrEmpty(member.videoPath)))
+      if (!_isHashableMediaPath(
+        rootRegistry.readPathOrEmpty(member.videoPath),
+      )) {
         continue;
+      }
       token.throwIfCancelled();
       final AnidbHashIdentityResult result = await hashIdentityService
           .identifyFile(
@@ -4803,8 +4806,8 @@ class VideoSourceScrapeCoordinator
         personKey,
       );
       if (row == null) continue;
-      if (row.profilePath case final String existing
-          when existing.isNotEmpty && File(existing).existsSync()) {
+      if (row.profilePath case final StoredPath existing
+          when File(rootRegistry.readPath(existing)).existsSync()) {
         downloaded++;
         continue;
       }

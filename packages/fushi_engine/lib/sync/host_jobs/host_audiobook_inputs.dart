@@ -8,7 +8,7 @@
 library;
 
 import 'package:fushi_core/fushi_core.dart'
-    show AudiobookRow, FushiDatabase, SrtBookRow;
+    show AudiobookRow, FushiDatabase, SrtBookRow, rootRegistry;
 import 'package:fushi_engine/sync/sync_asset_package_service.dart'
     show resolvePlayableAudiobookAudioPaths;
 
