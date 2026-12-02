@@ -196,6 +196,7 @@ const MediaSourceRow _managedSource = MediaSourceRow(
   videoGroupingMode: 'series',
   isPrivate: false,
   autoScan: false,
+  lastScanId: 0,
   id: 1,
   label: 'himoto',
   mediaKind: 'video',
