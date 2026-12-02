@@ -1,5 +1,7 @@
+import 'dart:convert';
 import 'dart:io';
 
+import 'package:drift/drift.dart' show Table, TableInfo, Variable;
 import 'package:drift/native.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -172,14 +174,20 @@ void main() {
   test('两行原登记数互相不等：报冲突带两边的数，两行一字不改', () async {
     final List<File> audio = await seedEpubAudiobook();
     final List<String> srtBefore = <String>[for (final File f in audio) f.path];
-    // 脏数据：audiobooks 行登记了三个文件，srt 行只有两个。
+    // 脏数据（v182 遗留；v183 起两份登记同事务写，API 写不出这种状态，只能直写库）：
+    // audiobooks 行登记了三个文件，srt 行只有两个。
     final List<String> abBefore = <String>[
       ...srtBefore,
       p.join(docsDir.path, 'old', '03.mp3'),
     ];
-    await AudiobookRepository(
-      db,
-    ).replaceAudio(bookKey: bookKey, audioPaths: abBefore);
+    await db.customUpdate(
+      'UPDATE audiobooks SET audio_paths_json = ?1 WHERE book_key = ?2',
+      variables: <Variable<Object>>[
+        Variable<String>(jsonEncode(abBefore)),
+        Variable<String>(bookKey),
+      ],
+      updates: <TableInfo<Table, Object?>>{db.audiobooks},
+    );
 
     for (final int count in <int>[2, 3]) {
       final List<String> picked = <String>[

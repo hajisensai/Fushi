@@ -40,7 +40,8 @@ Future<String> _insertAudiobook({
   final File align = File(p.join(audioDir.path, 'align.srt'))
     ..writeAsStringSync('1\n00:00:00,000 --> 00:00:01,000\nhello\n');
 
-  const String srtUid = 'srt-test-uid';
+  // 配对行的 uid 一律是配对形态（v183 I1 按它派生正文书身份 `bk:<bookKey>`）。
+  final String srtUid = epubBackedSrtBookUid(bookKey);
 
   await db.upsertAudiobook(
     AudiobooksCompanion.insert(

@@ -473,7 +473,7 @@ void main() {
         );
         await db.upsertSrtBook(
           SrtBooksCompanion.insert(
-            uid: 'srt-audiobook',
+            uid: 'srtbook_epub_$audioKey',
             title: 'AudioBook',
             audioRoot: Value(audioDir.path),
             audioPathsJson: Value(jsonEncode(<String>[track.path])),

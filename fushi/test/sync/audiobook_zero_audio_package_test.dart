@@ -70,7 +70,7 @@ Future<void> _seedHealthyBook(FushiDatabase db, Directory root) async {
   );
   await db.upsertSrtBook(
     SrtBooksCompanion.insert(
-      uid: 'srt-99',
+      uid: 'srtbook_epub_ttu-99',
       title: 'Healthy',
       audioRoot: Value(root.path),
       audioPathsJson: Value(jsonEncode(<String>[track.path])),
@@ -116,7 +116,7 @@ Future<void> _seedFolderModeBookWithoutAudio(
   );
   await db.upsertSrtBook(
     SrtBooksCompanion.insert(
-      uid: 'srt-88',
+      uid: 'srtbook_epub_ttu-88',
       title: 'Folder mode',
       audioRoot: Value(audioRoot.path),
       srtPath: alignment.path,
@@ -145,7 +145,7 @@ void main() {
       final File package = await SyncAssetPackageService(db: db)
           .exportAudioDatabasePackage(
             bookKey: 'ttu-88',
-            srtBookUid: 'srt-88',
+            srtBookUid: 'srtbook_epub_ttu-88',
             outputFile: File(p.join(temp.path, 'zero.fushiaudio')),
           );
 
@@ -184,7 +184,7 @@ void main() {
       final File package = await SyncAssetPackageService(db: sourceDb)
           .exportAudioDatabasePackage(
             bookKey: 'ttu-88',
-            srtBookUid: 'srt-88',
+            srtBookUid: 'srtbook_epub_ttu-88',
             outputFile: File(p.join(temp.path, 'zero.fushiaudio')),
           );
 
@@ -199,7 +199,7 @@ void main() {
 
       // 关键：对端绝不能只拿到字幕/对齐而把 audioPathsJson 写成 []。
       expect(await targetDb.getAllAudiobooks(), isEmpty);
-      expect(await targetDb.getSrtBookByUid('srt-88'), isNull);
+      expect(await targetDb.getSrtBookByUid('srtbook_epub_ttu-88'), isNull);
     });
 
     test('导入：纯字幕书零音频仍合法放行（standalone 本来就可以没有音频）', () async {
@@ -384,7 +384,7 @@ void main() {
       final File healthy = await SyncAssetPackageService(db: sourceDb)
           .exportAudioDatabasePackage(
             bookKey: 'ttu-99',
-            srtBookUid: 'srt-99',
+            srtBookUid: 'srtbook_epub_ttu-99',
             outputFile: File(p.join(temp.path, 'healthy.fushiaudio')),
           );
 
@@ -414,7 +414,7 @@ void main() {
         reason: 'cue 写失败时 Audiobooks 行必须跟着回滚',
       );
       expect(
-        await targetDb.getSrtBookByUid('srt-99'),
+        await targetDb.getSrtBookByUid('srtbook_epub_ttu-99'),
         isNull,
         reason: 'cue 写失败时 SrtBooks 行必须跟着回滚',
       );

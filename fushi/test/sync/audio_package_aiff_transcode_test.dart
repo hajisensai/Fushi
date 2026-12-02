@@ -67,7 +67,7 @@ void main() {
     );
     await sourceDb.upsertSrtBook(
       SrtBooksCompanion.insert(
-        uid: 'srt-aiff',
+        uid: 'srtbook_epub_aiff-book',
         title: 'AIFF Book',
         audioRoot: Value(src.path),
         audioPathsJson: Value(jsonEncode(tracks)),
@@ -78,7 +78,7 @@ void main() {
     );
     return SyncAssetPackageService(db: sourceDb).exportAudioDatabasePackage(
       bookKey: 'aiff-book',
-      srtBookUid: 'srt-aiff',
+      srtBookUid: 'srtbook_epub_aiff-book',
       outputFile: File(p.join(temp.path, 'book.fushiaudio')),
     );
   }
@@ -111,7 +111,9 @@ void main() {
         'aiff-book',
       ))!;
       expect(jsonDecode(book.audioPathsJson!), expected);
-      final SrtBookRow srt = (await targetDb.getSrtBookByUid('srt-aiff'))!;
+      final SrtBookRow srt = (await targetDb.getSrtBookByUid(
+        'srtbook_epub_aiff-book',
+      ))!;
       expect(jsonDecode(srt.audioPathsJson!), expected);
 
       expect(transcoded, <String>['a.aiff', 'c.AIF']);
@@ -181,7 +183,7 @@ void main() {
         throwsA(isA<StateError>()),
       );
       expect(await targetDb.getAudiobookByBookKey('aiff-book'), isNull);
-      expect(await targetDb.getSrtBookByUid('srt-aiff'), isNull);
+      expect(await targetDb.getSrtBookByUid('srtbook_epub_aiff-book'), isNull);
     },
   );
 

@@ -476,7 +476,7 @@ void main() {
     );
     await hostDb.upsertSrtBook(
       SrtBooksCompanion.insert(
-        uid: 'srt-of-ab-1',
+        uid: 'srtbook_epub_ab-1',
         title: 'AB One',
         srtPath: p.join(work.path, 'ab-1.srt'),
         importedAt: 0,
@@ -496,7 +496,7 @@ void main() {
     // 关联 SRT 书身份是 bookKey，已由 audiobook 墓碑覆盖；再写 srtbook 会让
     // 对端弹两条重复确认（srt_book_repository standalone 判据）。
     expect(
-      await hostTombstoneCount(SyncTombstoneKind.srtbook, 'srt-of-ab-1'),
+      await hostTombstoneCount(SyncTombstoneKind.srtbook, 'srtbook_epub_ab-1'),
       0,
     );
   });

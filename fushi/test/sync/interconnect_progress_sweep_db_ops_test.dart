@@ -156,7 +156,7 @@ Future<void> _seedHostAudiobook(FushiDatabase db, String bookKey) async {
   );
   await db.upsertSrtBook(
     SrtBooksCompanion.insert(
-      uid: 'srt-$bookKey',
+      uid: 'srtbook_epub_$bookKey',
       title: bookKey,
       bookKey: Value(bookKey),
       srtPath: '/tmp/$bookKey.srt',
