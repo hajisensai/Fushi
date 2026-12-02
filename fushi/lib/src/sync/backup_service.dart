@@ -35,7 +35,6 @@ import 'package:sqlite3/sqlite3.dart' as sqlite;
 import 'package:fushi_engine/media/video/anime_source_video_path.dart';
 import 'package:fushi/src/storage/app_database_host_context.dart';
 import 'package:fushi/src/storage/app_storage_areas.dart';
-import 'package:fushi_engine/foundation/storage_area.dart';
 import 'package:fushi/src/storage/download_layout.dart';
 
 part 'backup_service/blob_paths.part.dart';

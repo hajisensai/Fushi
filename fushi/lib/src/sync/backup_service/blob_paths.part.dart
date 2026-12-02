@@ -12,8 +12,9 @@ part of '../backup_service.dart';
 // 2. 随包散文件（导入视频、下载根里的在线漫画）恢复后的落点与原值不同：只改这些值
 //    （[_relocatePackedPaths]）。
 // 3. `fushi-src://<id>/` 的 id 是各库自己的 `media_sources` 自增 id。行跨库搬动时换成目标库
-//    的 id（[_sourcePathTranslator]）：合并时包内库副本 → 本机；覆盖时本机旧库的回灌副本
-//    → 换进来的库（[_prepareLocalLayer]，所有回灌只读这份副本）。
+//    的 id，只有一个入口 [_rekeyCopySourcePaths]：合并时包内库副本 → 本机；覆盖时本机旧库
+//    的回灌副本 → 换进来的库（[_prepareLocalLayer]，所有回灌只读这份副本）；从覆盖前快照
+//    恢复书库时快照副本 → 本机（[_alignSnapshotCopyWithLive]，预览与合并同一份）。
 
 /// 打开包内库的开库上下文：恢复、合并、合并预览、清单窥探、复习备料同一个入口
 /// （[BackupRestoreService.debugBackupBlobHostContext] 只给测试换）。
@@ -155,31 +156,73 @@ Future<StoredPathMapper> _mapperOf(FushiDatabase db) async =>
       await readDatabaseDefinedRoots(db),
     );
 
-/// 包内库副本（[db]，已迁到当前 schema）里的 `fushi-src://` 换成本机库（[liveDefined]）的
-/// 来源 id，再交给合并引擎 ATTACH：合并按值原样插行（引擎不搬 `media_sources`，来源整数 id
-/// 两库互不相干，BUG-5392 同类）。返回换过键的 [paths]。
+/// 行要从库副本 [copyPath] 搬进另一个库时，副本里 `fushi-src://<副本自己的来源 id>/…` 换成
+/// 目标库的形态——**换 id 的唯一入口**（包内库副本 → 本机、本机旧库回灌副本 → 换进来的库、
+/// 覆盖前快照副本 → 本机）。合并引擎按值原样插行、只映射整数 `source_id` 外键，不碰路径文本
+/// 里的 id（来源整数 id 两库互不相干，BUG-5392 同类），所以凡是跨库搬行都得先过这里。
+///
+/// 副本以本机副本的开库上下文打开（首条语句迁到当前 schema），按**副本自己的**
+/// `media_sources` 解析（[_sourcePathTranslator]），再按 [target] 判根：[target] 拿到副本自己
+/// 定义的根，返回目标库定义的根（覆盖导入的回灌副本要沿用自己的下载根偏好）。全库路径列与
+/// 路径类偏好一个事务改完。返回这次用的换算函数（调用方用它换跟着行走的旁带键，如随包散文件
+/// 清单）；副本没有来源时什么都不改、返回恒等。
+Future<StoredPath Function(StoredPath path)> _rekeyCopySourcePaths(
+  String copyPath, {
+  required DatabaseDefinedRoots Function(DatabaseDefinedRoots copyDefined)
+  target,
+}) async {
+  final FushiDatabase db = FushiDatabase.atFile(
+    copyPath,
+    hostContext: AppDatabaseHostContexts.localCopy,
+  );
+  try {
+    final DatabaseDefinedRoots own = await readDatabaseDefinedRoots(db);
+    StoredPath Function(StoredPath path) translate = _identityStoredPath;
+    if (own.sources.isNotEmpty) {
+      translate = _sourcePathTranslator(
+        own.sources,
+        buildStoredPathMapper(rootRegistry.hostRoots, target(own)),
+      );
+      await db.transaction(() => rewriteAllStoredPaths(db, translate));
+    }
+    await db.customStatement('PRAGMA wal_checkpoint(TRUNCATE)');
+    return translate;
+  } finally {
+    await db.close();
+  }
+}
+
+StoredPath _identityStoredPath(StoredPath path) => path;
+
+/// 包内库副本（[blobPath]，已迁到当前 schema）里的 `fushi-src://` 换成本机库（[liveDefined]）
+/// 的来源 id（[_rekeyCopySourcePaths]），再交给合并引擎 ATTACH。返回换过键的 [paths]。
 Future<_BackupBlobPaths> _alignBlobSourcePathsWithLive(
   String blobPath,
   _BackupBlobPaths paths,
   DatabaseDefinedRoots liveDefined,
 ) async {
   if (paths.sources.isEmpty) return paths;
-  final StoredPath Function(StoredPath path) translate = _sourcePathTranslator(
-    paths.sources,
-    buildStoredPathMapper(rootRegistry.hostRoots, liveDefined),
+  return paths.mapKeys(
+    await _rekeyCopySourcePaths(blobPath, target: (_) => liveDefined),
   );
-  final FushiDatabase db = FushiDatabase.atFile(
-    blobPath,
-    hostContext: AppDatabaseHostContexts.localCopy,
-  );
-  try {
-    await db.transaction(() => rewriteAllStoredPaths(db, translate));
-    await db.customStatement('PRAGMA wal_checkpoint(TRUNCATE)');
-  } finally {
-    await db.close();
-  }
-  return paths.mapKeys(translate);
 }
+
+/// 覆盖前快照的副本 [copyPath]（本机自己的旧库，`pre-restore.bak` 原样）要并回 / 对照本机库
+/// （[liveDefined]）时，先把它的 `fushi-src://<本机旧来源 id>/…` 换成本机库的形态
+/// （[_rekeyCopySourcePaths]）：覆盖之后本机的来源表是换进来的库的，同号 id 可能指另一个文件夹。
+/// 返回本机库的换算器——之后判可达性、插行都只看换过之后的值，按本机库解析。
+Future<StoredPathMapper> _alignSnapshotCopyWithLive(
+  String copyPath,
+  DatabaseDefinedRoots liveDefined,
+) async {
+  await _rekeyCopySourcePaths(copyPath, target: (_) => liveDefined);
+  return buildStoredPathMapper(rootRegistry.hostRoots, liveDefined);
+}
+
+/// [mapper] 下 [path] 在本机的路径文本，null / 解析不了为空串（同
+/// [RootRegistry.localPathOrEmpty]，只是按指定库判根）。
+String _localPathOrEmptyIn(StoredPathMapper mapper, StoredPath? path) =>
+    path == null ? '' : mapper.tryResolve(path) ?? '';
 
 /// 本机库（[dbDirectory]）里定义的根；还没有库（全新安装）时为空。
 Future<DatabaseDefinedRoots> _liveDefinedRoots(String dbDirectory) async {
@@ -288,29 +331,11 @@ Future<void> _prepareLocalLayer({
   await BackupRestoreService._deleteDbFileSet(localLayerPath);
   await File(sourcePath).copy(localLayerPath);
   if (!await BackupRestoreService._hasSqliteHeader(localLayerPath)) return;
-  final FushiDatabase db = FushiDatabase.atFile(
+  await _rekeyCopySourcePaths(
     localLayerPath,
-    hostContext: AppDatabaseHostContexts.localCopy,
+    target: (DatabaseDefinedRoots local) => DatabaseDefinedRoots(
+      sources: incomingSources,
+      downloadSaveRoot: local.downloadSaveRoot,
+    ),
   );
-  try {
-    final DatabaseDefinedRoots local = await readDatabaseDefinedRoots(db);
-    if (local.sources.isNotEmpty) {
-      final StoredPathMapper target = buildStoredPathMapper(
-        rootRegistry.hostRoots,
-        DatabaseDefinedRoots(
-          sources: incomingSources,
-          downloadSaveRoot: local.downloadSaveRoot,
-        ),
-      );
-      await db.transaction(
-        () => rewriteAllStoredPaths(
-          db,
-          _sourcePathTranslator(local.sources, target),
-        ),
-      );
-    }
-    await db.customStatement('PRAGMA wal_checkpoint(TRUNCATE)');
-  } finally {
-    await db.close();
-  }
 }

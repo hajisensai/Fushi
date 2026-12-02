@@ -1836,6 +1836,12 @@ class BackupRestoreService {
       hostContext: AppDatabaseHostContexts.localCopy,
     );
     try {
+      // 快照的 `fushi-src://` 是本机旧来源表的 id：先换成本机库的，再按本机库解析
+      // （与 [mergeFromOverwriteSnapshot] 同一个入口，预览说补回 N 本就补回 N 本）。
+      final StoredPathMapper liveMapper = await _alignSnapshotCopyWithLive(
+        srcPath,
+        await readDatabaseDefinedRoots(liveDb),
+      );
       final Set<String> liveBookKeys = <String>{
         for (final EpubBookMeta b in await liveDb.getEpubBookMetas()) b.bookKey,
       };
@@ -1853,13 +1859,13 @@ class BackupRestoreService {
       final List<String> missingVideoPaths = <String>[
         for (final VideoBookRow v in await src.allVideoBooks())
           if (!liveVideoUids.contains(v.bookUid))
-            rootRegistry.localPathOrEmpty(v.videoPath),
+            _localPathOrEmptyIn(liveMapper, v.videoPath),
       ];
       final _OverwriteSnapshotReachability reachable =
           await _overwriteSnapshotReachability(
             extractDirs: <String>[
               for (final EpubBookMeta b in missing)
-                rootRegistry.localPathOrEmpty(b.extractDir),
+                _localPathOrEmptyIn(liveMapper, b.extractDir),
             ],
             videoPaths: missingVideoPaths,
           );
@@ -1956,8 +1962,14 @@ class BackupRestoreService {
     await _safeDelete('$mergeSrcPath-shm');
     await snapshot.copy(mergeSrcPath);
 
-    // 迁到当前 schema（快照可能来自升级前的版本），顺带取出还能播放的本地视频
-    // 与书文件已不在盘上的书。
+    // 迁到当前 schema（快照可能来自升级前的版本），`fushi-src://` 换成本机库的来源 id
+    // （覆盖之后本机的来源表是换进来的库的，合并引擎按值原样插行）；之后可达性与插行都只看
+    // 换过的值、按本机库解析。
+    final StoredPathMapper liveMapper = await _alignSnapshotCopyWithLive(
+      mergeSrcPath,
+      await _liveDefinedRoots(dbDirectory),
+    );
+    // 顺带取出还能播放的本地视频与书文件已不在盘上的书。
     final Set<StoredPath> reachableVideos = <StoredPath>{};
     final Set<String> booksWithoutFiles = <String>{};
     final FushiDatabase srcMigrate = FushiDatabase.atFile(
@@ -1971,14 +1983,14 @@ class BackupRestoreService {
       ];
       final List<String> videoPaths = <String>[
         for (final StoredPath path in storedVideoPaths)
-          rootRegistry.localPathOrEmpty(path),
+          _localPathOrEmptyIn(liveMapper, path),
       ];
       final List<EpubBookMeta> books = await srcMigrate.getEpubBookMetas();
       final _OverwriteSnapshotReachability reachable =
           await _overwriteSnapshotReachability(
             extractDirs: <String>[
               for (final EpubBookMeta b in books)
-                rootRegistry.localPathOrEmpty(b.extractDir),
+                _localPathOrEmptyIn(liveMapper, b.extractDir),
             ],
             videoPaths: videoPaths,
           );
