@@ -37,33 +37,30 @@
 <!-- BUGS-INDEX:BEGIN（自动生成，勿手改；改完跑 `dart run tool/bug.dart reindex`）-->
 
 > 点号进各自文件。
-> 共 4912 条。点号进各自文件。
-> 共 4902 条。点号进各自文件。
-> 共 4906 条。点号进各自文件。
-> 共 4908 条。点号进各自文件。
-> 共 4904 条。点号进各自文件。
 
 | BUG | 修复 | 测试 | 标题 |
 |---|:--:|:--:|---|
+| [BUG-5785](bugs/BUG-5785-b3-e3-video-scan-listall.md) | 🚧 | 🚧 | E3 视频扫描仍整表 listAll 两次（同名去重 / 搬家识别、指纹补算），成员表按来源替代不了 |
+| [BUG-5784](bugs/BUG-5784-b3-e3-audiobook-member-uid.md) | 🚧 | 🚧 | E3 有声书来源成员 media_uid 仍是正文 epub uid，待 I1 落地换成 audiobook_id |
+| [BUG-5758](bugs/BUG-5758-host-repair-legacy-rows-revoked.md) | 🚧 | ✅ | host-repair-legacy-rows-revoked |
+| [BUG-5753](bugs/BUG-5753-popup-host-state-key-kind-guard.md) | 🚧 | 🚧 | popup-host-state-key-kind-guard |
 | [BUG-5752](bugs/BUG-5752-update-feed-indexes-missing-on-fresh-install.md) | 🚧 | 🚧 | 新装库没有 `update_feed_entries` 的两条索引，只有从 v102 之前升级上来的库才有 |
+| [BUG-5747](bugs/BUG-5747-host-keyed-stale-writer.md) | ✅ | ✅ | 按 host 记账的写入方拿着旧键整份写回，抹掉归并结果并留下永久孤儿键 |
+| [BUG-5734](bugs/BUG-5734-valid-regexps-extended-pictographic.md) | 🚧 | 🚧 | fushi_server dictionary_host.dart 的 \p{Extended_Pictographic} 被 valid_regexps 误报 |
+| [BUG-5732](bugs/BUG-5732-cli-paths-resolved-on-cli-host.md) | 🚧 | 🚧 | cli-paths-resolved-on-cli-host |
+| [BUG-5730](bugs/BUG-5730-path-rebase-guard-unscanned-table-files.md) | 🚧 | 🚧 | 路径覆盖守卫只扫 tables.dart，另外 7 个表定义文件的路径列从未登记 |
 | [BUG-5728](bugs/BUG-5728-open-recovery-ladder-runs-on-migration-time-ioerr.md) | 🚧 | ✅ | 迁移里抛的 IOERR 被当成侧车残留：恢复阶梯在另一个进程正升级的活库上跑 checkpoint + journal_mode=DELETE（可删侧车） |
 | [BUG-5727](bugs/BUG-5727-v183-typed-open-refusals-stay-wrapped-in-drift-remote.md) | 🚧 | ✅ | v183 的类型化开库拒绝（正在升级 / 段未实现 / 快照写不下 / 校验失败）到调用方手里仍包在 DriftRemoteException 里，按类型分派接不住 |
 | [BUG-5726](bugs/BUG-5726-v183-snapshot-staging-race-between-processes.md) | 🚧 | ✅ | 两个进程同时升级到 v183 时，升级前快照的暂存件被互相删除 / 改名，出现未分类失败或残缺快照 |
-| [BUG-5717](bugs/BUG-5717-legacy-srs-tables-created-for-pre-v117-libraries.md) | 🚧 | 🚧 | v117 之前的库升级时被凭空建出协议 1 的 SRS 表，SRS 存储随即被「先用旧版本搬迁」挡住 |
-| [BUG-5758](bugs/BUG-5758-host-repair-legacy-rows-revoked.md) | 🚧 | ✅ | host-repair-legacy-rows-revoked |
-| [BUG-5747](bugs/BUG-5747-host-keyed-stale-writer.md) | ✅ | ✅ | 按 host 记账的写入方拿着旧键整份写回，抹掉归并结果并留下永久孤儿键 |
 | [BUG-5720](bugs/BUG-5720-srs-interconnect-binding-not-adopted-on-hostid.md) | 🚧 | 🚧 | 老 host 学到 hostId 后复习库互联绑定 / 位置键成孤儿 |
 | [BUG-5719](bugs/BUG-5719-audiobook-revisions-not-adopted-on-hostid.md) | ✅ | ✅ | 老 host 学到 hostId 后有声书版本记录成孤儿 |
 | [BUG-5718](bugs/BUG-5718-hidden-remote-books-not-adopted-on-hostid.md) | ✅ | ✅ | 老 host 学到 hostId 后「仅从本机移除」的远端书重新出现 |
-| [BUG-5753](bugs/BUG-5753-popup-host-state-key-kind-guard.md) | 🚧 | 🚧 | popup-host-state-key-kind-guard |
+| [BUG-5717](bugs/BUG-5717-legacy-srs-tables-created-for-pre-v117-libraries.md) | 🚧 | 🚧 | v117 之前的库升级时被凭空建出协议 1 的 SRS 表，SRS 存储随即被「先用旧版本搬迁」挡住 |
 | [BUG-5713](bugs/BUG-5713-mihon-uninstall-clear-data-host-store.md) | 🚧 | 🚧 | mihon-uninstall-clear-data-host-store |
-| [BUG-5732](bugs/BUG-5732-cli-paths-resolved-on-cli-host.md) | 🚧 | 🚧 | cli-paths-resolved-on-cli-host |
-| [BUG-5734](bugs/BUG-5734-valid-regexps-extended-pictographic.md) | 🚧 | 🚧 | fushi_server dictionary_host.dart 的 \p{Extended_Pictographic} 被 valid_regexps 误报 |
-| [BUG-5730](bugs/BUG-5730-path-rebase-guard-unscanned-table-files.md) | 🚧 | 🚧 | 路径覆盖守卫只扫 tables.dart，另外 7 个表定义文件的路径列从未登记 |
-| [BUG-5657](bugs/BUG-5657-narrowed-boundary-runtime-errors.md) | 🚧 | 🚧 | 收窄成 on Exception 的错误边界下游仍有以 Error 抛出的运行期失败 |
 | [BUG-5660](bugs/BUG-5660-audiobook-kind-app-surface.md) | 🚧 | 🚧 | audiobook-kind-app-surface |
 | [BUG-5659](bugs/BUG-5659-drag-playlist-ext-duplicate.md) | ✅ | ✅ | drag-playlist-ext-duplicate |
 | [BUG-5658](bugs/BUG-5658-prune-fallback-enumeration-fork.md) | ✅ | ✅ | prune-fallback-enumeration-fork |
+| [BUG-5657](bugs/BUG-5657-narrowed-boundary-runtime-errors.md) | 🚧 | 🚧 | 收窄成 on Exception 的错误边界下游仍有以 Error 抛出的运行期失败 |
 | [BUG-5651](bugs/BUG-5651-atomic-write-rename-denied-by-metadata-probe.md) | ✅ | ✅ | Windows 上原子写的替换撞上目标的元数据探测（existsSync / stat）以「拒绝访问」失败 |
 | [BUG-5649](bugs/BUG-5649-drift-background-isolate-unclosed-leak.md) | 🚧 | 🚧 | drift-background-isolate-unclosed-leak |
 | [BUG-5648](bugs/BUG-5648-sched-compat-layer-cleanup.md) | 🚧 | 🚧 | 调度器过渡兼容层（旧 heavy.dart 文件锁）待清理 |

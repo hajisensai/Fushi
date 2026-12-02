@@ -1102,8 +1102,8 @@ class _PurgeRun {
   final SourceLibraryKind kind;
   final Directory root;
 
-  /// 该根登记的来源行；null = 从没扫描过（没有成员行，没有可清理的条目）。
-  final int? sourceId;
+  /// 该根登记的来源行（成员表挂在它上面）。
+  final int sourceId;
   final List<SourceFileEntry> entries;
   final ScanPlan plan;
   final bool force;
@@ -2591,12 +2591,13 @@ class SourceLibraryScanner {
   /// 消失」的条目。只对种类登记里缺失策略为 [SourceMissingPolicy.prune] 的种类可用
   /// （服务端「移除并清理」库根用；[force] = 越过推测性护栏，只留「文件确实不存在」）。
   ///
-  /// [sourceId] 是该根登记的来源行（null = 从没扫描过）：只认来源成员表（`source_entries`）
-  /// 认领的条目，没有来源行就没有可清理的条目。
+  /// [sourceId] 是该根登记的来源行：只认来源成员表（`source_entries`）里的条目。还没有来源行
+  /// 的根由宿主先按扫描同一口径登记再调用（服务端 `LibraryScanner.purgeRoot`）——视频的成员
+  /// 同步会把根下还没有归属的旧行认进来，清理范围与升级前「按根路径认行」一致。
   Future<LibraryPruneReport> purgeMissing({
     required SourceLibraryKind kind,
     required String rootPath,
-    required int? sourceId,
+    required int sourceId,
     bool recursive = true,
     required bool force,
   }) {
@@ -2610,23 +2611,19 @@ class SourceLibraryScanner {
     Future<LibraryPruneReport> purge() =>
         _purgeMissing(kind, rootPath, sourceId, recursive, force);
     // 与扫描同一把每来源锁：不和同一来源正在跑的扫描交错。
-    return sourceId == null ? purge() : _host.activity.run(sourceId, purge);
+    return _host.activity.run(sourceId, purge);
   }
 
   Future<LibraryPruneReport> _purgeMissing(
     SourceLibraryKind kind,
     String rootPath,
-    int? sourceId,
+    int sourceId,
     bool recursive,
     bool force,
   ) async {
     final _EngineKindScanner? engine = _kEngineKindScanners[kind];
     if (engine == null) {
       throw StateError('${kind.dbValue} sources are not reconciled here');
-    }
-    // 只认来源成员表认领的条目：没有来源行就没有可清理的条目，不必列目录。
-    if (sourceId == null) {
-      return const LibraryPruneReport(considered: 0, missing: 0, deleted: 0);
     }
     // 与扫描同一条后台归类入口（过滤 + 归类在后台 isolate，不在调用方直接规划）。
     final ({List<SourceFileEntry> entries, ScanPlan plan}) classified =
@@ -2653,7 +2650,7 @@ class SourceLibraryScanner {
     final Set<String> found = scanPlanVideoFoundPaths(run.plan);
     await syncVideoSourceMembers(
       _db,
-      sourceId: run.sourceId!,
+      sourceId: run.sourceId,
       rootPath: run.root.path,
       isLocal: true,
       foundPaths: found,
@@ -2666,7 +2663,7 @@ class SourceLibraryScanner {
     return pruneMissingVideoRows(
       db: _db,
       repository: _videoRepo,
-      sourceId: run.sourceId!,
+      sourceId: run.sourceId,
       root: run.root,
       foundAny: found.isNotEmpty,
       force: run.force,
@@ -2677,7 +2674,7 @@ class SourceLibraryScanner {
   Future<SourceEntryIndex> _purgeRound(_PurgeRun run, Set<String> found) async {
     final SourceEntryIndex index = await SourceEntryIndex.load(
       _db,
-      run.sourceId!,
+      run.sourceId,
       run.kind,
     );
     await index.save(_db, seen: found);
@@ -2687,7 +2684,7 @@ class SourceLibraryScanner {
   Future<LibraryPruneReport> _purgeBookKind(_PurgeRun run) async =>
       pruneMissingBookRows(
         db: _db,
-        sourceId: run.sourceId!,
+        sourceId: run.sourceId,
         root: run.root,
         kind: run.kind,
         index: await _purgeRound(
@@ -2700,7 +2697,7 @@ class SourceLibraryScanner {
   Future<LibraryPruneReport> _purgeMangaKind(_PurgeRun run) async =>
       pruneMissingBookRows(
         db: _db,
-        sourceId: run.sourceId!,
+        sourceId: run.sourceId,
         root: run.root,
         kind: run.kind,
         index: await _purgeRound(
@@ -2713,7 +2710,7 @@ class SourceLibraryScanner {
   Future<LibraryPruneReport> _purgeAudiobookKind(_PurgeRun run) async =>
       pruneAudiobookSourceRows(
         db: _db,
-        sourceId: run.sourceId!,
+        sourceId: run.sourceId,
         root: run.root,
         index: await _purgeRound(run, <String>{
           for (final AudiobookFolder folder in planAudiobookFolders(

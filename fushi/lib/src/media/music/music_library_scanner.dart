@@ -493,8 +493,8 @@ class MusicLibraryScanner {
   }
 
   /// 来源成员表（`source_entries`，引擎 [SourceEntryStore]）对齐成本来源的曲目：每个文件
-  /// 一行（CUE 整轨的多首共用一个文件，取第一首），本轮见到的在场、其余（含软删的）标
-  /// 缺失。曲目的软删 / 隐藏仍由 `music_tracks` 自己记（缺失策略 softDelete）。
+  /// 一行（CUE 整轨的多首共用一个文件，代表曲目按 [musicSourceMemberPrefers] 挑，与 v183
+  /// 回填同一个选法），本轮见到的在场、其余（含软删的）标缺失。曲目的软删 / 隐藏仍由 `music_tracks` 自己记（缺失策略 softDelete）。
   Future<void> _syncSourceEntries({
     required int sourceId,
     required String rootPath,
@@ -504,8 +504,10 @@ class MusicLibraryScanner {
     final List<MusicTrackRow> tracks = await (_db.select(
       _db.musicTracks,
     )..where(($MusicTracksTable t) => t.sourceId.equals(sourceId))).get();
-    final Map<String, SourceMember> members = <String, SourceMember>{};
+    final Map<String, MusicTrackRow> byRel = <String, MusicTrackRow>{};
     final Set<String> seenRels = <String>{};
+    MusicSourceMemberCandidate candidateOf(MusicTrackRow t) =>
+        (trackUid: t.trackUid, softDeleted: t.deletedAt != null);
     for (final MusicTrackRow track in tracks) {
       final String? rel = sourceEntryRelPath(
         sourceId: sourceId,
@@ -514,16 +516,21 @@ class MusicLibraryScanner {
         isLocal: isLocal,
       );
       if (rel == null) continue;
-      members.putIfAbsent(
-        rel,
-        () => (
-          uid: track.trackUid,
-          sizeBytes: track.fileSize,
-          mtimeMs: track.fileMtimeAt,
-        ),
-      );
+      final MusicTrackRow? have = byRel[rel];
+      if (have == null ||
+          musicSourceMemberPrefers(candidateOf(track), candidateOf(have))) {
+        byRel[rel] = track;
+      }
       if (seenTrackUids.contains(track.trackUid)) seenRels.add(rel);
     }
+    final Map<String, SourceMember> members = <String, SourceMember>{
+      for (final MapEntry<String, MusicTrackRow> e in byRel.entries)
+        e.key: (
+          uid: e.value.trackUid,
+          sizeBytes: e.value.fileSize,
+          mtimeMs: e.value.fileMtimeAt,
+        ),
+    };
     await SourceEntryStore(_db).syncMembers(
       sourceId,
       mediaType: SourceLibraryKind.music.dbValue,

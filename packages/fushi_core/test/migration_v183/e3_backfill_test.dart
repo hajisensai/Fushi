@@ -126,6 +126,107 @@ void main() {
     ]);
   });
 
+  test('无归属视频行按最长根归属；CUE 整轨共用文件按运行期同一选法挑代表曲目', () async {
+    final Directory own = Directory(p.join(dir.path, 'unowned'))..createSync();
+    final String ownPath = materializeFixture(ReleaseFixture.v182, own);
+    final sqlite3.Database seed = sqlite3.sqlite3.open(ownPath);
+    try {
+      void insertVideo(String uid, String path, {String? playlistJson}) =>
+          seed.execute(
+            'INSERT INTO video_books (book_uid, title, video_path, '
+            'playlist_json, source_id) VALUES (?, ?, ?, ?, NULL)',
+            <Object?>[uid, uid, path, playlistJson],
+          );
+      insertVideo('v-unowned-outer', r'D:\Media\Anime\Loose\a.mkv');
+      insertVideo('v-unowned-inner', r'D:\Media\Anime\Movies\b.mkv');
+      insertVideo(
+        'v-unowned-span',
+        r'D:\Media\Anime\Span\c1.mkv',
+        playlistJson:
+            r'[{"title":"1","path":"D:\\Media\\Anime\\Span\\c1.mkv"},'
+            r'{"title":"2","path":"D:\\Media\\Anime\\Movies\\c2.mkv"}]',
+      );
+      // CUE 整轨：两首共用一个文件，track_uid 小的那首已软删——代表曲目取未软删的那首，
+      // 成员行在场（与运行期 `musicSourceMemberPrefers` 同一选法）。
+      void insertTrack(String uid, {int? deletedAt}) => seed.execute(
+        'INSERT INTO music_tracks (track_uid, source_id, path, title, '
+        'file_mtime_at, file_size, added_at, deleted_at) '
+        'VALUES (?, 3, ?, ?, 1763000000000, 1000, 1764000000000, ?)',
+        <Object?>[uid, r'D:\Music\Live\cue.flac', uid, deletedAt],
+      );
+      insertTrack('a-cue-1', deletedAt: 1764000900000);
+      insertTrack('b-cue-2');
+    } finally {
+      seed.close();
+    }
+    await openWithCurrentCode(own);
+
+    expect(
+      readDatabase(
+        ownPath,
+        (sqlite3.Database db) => <List<Object?>>[
+          for (final sqlite3.Row row in db.select(
+            'SELECT source_id, rel_path, media_uid FROM source_entries '
+            "WHERE media_uid LIKE 'v-unowned-%' ORDER BY source_id, rel_path",
+          ))
+            <Object?>[row['source_id'], row['rel_path'], row['media_uid']],
+        ],
+      ),
+      <List<Object?>>[
+        <Object?>[1, 'Loose/a.mkv', 'v-unowned-outer'],
+        <Object?>[1, 'Span/c1.mkv', 'v-unowned-span'],
+        <Object?>[7, 'b.mkv', 'v-unowned-inner'],
+        <Object?>[7, 'c2.mkv', 'v-unowned-span'],
+      ],
+    );
+    expect(
+      readDatabase(
+        ownPath,
+        (sqlite3.Database db) => <List<Object?>>[
+          for (final sqlite3.Row row in db.select(
+            'SELECT media_uid, state FROM source_entries '
+            "WHERE source_id = 3 AND rel_path = 'Live/cue.flac'",
+          ))
+            <Object?>[row['media_uid'], row['state']],
+        ],
+      ),
+      <List<Object?>>[
+        <Object?>['b-cue-2', 'present'],
+      ],
+    );
+  });
+
+  test('musicSourceMemberPrefers：未软删优先，其次 track_uid 小的', () {
+    expect(
+      musicSourceMemberPrefers(
+        (trackUid: 'b', softDeleted: false),
+        (trackUid: 'a', softDeleted: true),
+      ),
+      isTrue,
+    );
+    expect(
+      musicSourceMemberPrefers(
+        (trackUid: 'a', softDeleted: true),
+        (trackUid: 'b', softDeleted: false),
+      ),
+      isFalse,
+    );
+    expect(
+      musicSourceMemberPrefers(
+        (trackUid: 'a', softDeleted: false),
+        (trackUid: 'b', softDeleted: false),
+      ),
+      isTrue,
+    );
+    expect(
+      musicSourceMemberPrefers(
+        (trackUid: 'b', softDeleted: true),
+        (trackUid: 'a', softDeleted: true),
+      ),
+      isFalse,
+    );
+  });
+
   test('旧扫描索引键（快照与日志，两张偏好表）搬完即删', () {
     for (final String table in <String>['preferences', 'profile_settings']) {
       expect(

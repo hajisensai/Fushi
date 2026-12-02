@@ -13,7 +13,11 @@
 ///
 /// 回收的边界（有意）：
 /// - 只在该来源的成员上动手；上传副本 / 下载产物等不在来源根下的条目没有成员行，不受影响。
-/// - 一个条目**全部**成员都缺失、且磁盘上确实不存在才算失效：多集合集少了一集不删整行。
+/// - 成员表只用来**挑候选**（本来源登记的成员全部缺失的条目），不当条目的成员全集：
+///   判失效按库行——这一行的**全部**成员路径（`video_path` 加 `playlist_json` 每集）都落在
+///   本来源根下、且磁盘上确实都不存在才算失效（[videoRowGoneUnderRoot]）。多集合集少了一集
+///   不删整行；有一集在根外（m3u 引用的外部路径、网络地址）就不归本来源判，整行保留——根外
+///   那块盘在不在不受本来源的护栏约束；落在嵌套来源下的那集照样按文件判（它也在本根下）。
 /// - **不删任何用户文件**（`deleteLocalFiles: false`）；**不写跨设备删除墓碑**
 ///   （`DeleteScope.keepLocalOnly`）——这是「本机文件没了」的本地事实。
 /// - 破坏性操作带护栏：库根不存在、空挂载点、失效占比过高都拒绝执行（除非 `force`）；
@@ -152,6 +156,67 @@ bool _seen(
   return false;
 }
 
+/// 纯函数：一个视频库行（全部成员路径 [paths]：`video_path` 加 `playlist_json` 每集）在本地
+/// 来源 [sourceId]（根 [rootPath]）的对账里算不算失效：每个成员都落在根下（含嵌套在本根下
+/// 的其他来源根）且 [exists] 判不存在才算。有成员在根外（外部路径、网络地址）或成员为空的
+/// 行一律不算——那些成员在不在不归本来源判。
+bool videoRowGoneUnderRoot({
+  required List<String> paths,
+  required int sourceId,
+  required String rootPath,
+  required bool Function(String path) exists,
+}) {
+  if (paths.isEmpty) return false;
+  for (final String path in paths) {
+    if (sourceEntryRelPath(
+          sourceId: sourceId,
+          rootPath: rootPath,
+          path: path,
+          isLocal: true,
+        ) ==
+        null) {
+      return false;
+    }
+    if (exists(path)) return false;
+  }
+  return true;
+}
+
+/// [uids] 各自库行的全部成员路径（`video_path` 加 `playlist_json` 每集，去空去重）；行不在
+/// 的 uid 不出现在结果里。
+Future<Map<String, List<String>>> _videoRowMemberPaths(
+  FushiDatabase db,
+  List<String> uids,
+) async {
+  final $VideoBooksTable t = db.videoBooks;
+  final Map<String, List<String>> out = <String, List<String>>{};
+  const int chunk = 500;
+  for (int i = 0; i < uids.length; i += chunk) {
+    final List<String> part = uids.sublist(
+      i,
+      i + chunk > uids.length ? uids.length : i + chunk,
+    );
+    final List<TypedResult> rows =
+        await (db.selectOnly(t)
+              ..addColumns(<Expression<Object>>[
+                t.bookUid,
+                t.videoPath,
+                t.playlistJson,
+              ])
+              ..where(t.bookUid.isIn(part)))
+            .get();
+    for (final TypedResult row in rows) {
+      out[row.read(t.bookUid)!] = <String>[
+        ...<String>{
+          row.read(t.videoPath) ?? '',
+          ...playlistEntryPaths(row.read(t.playlistJson)),
+        }.where((String path) => path.isNotEmpty),
+      ];
+    }
+  }
+  return out;
+}
+
 /// 对来源 [sourceId]（本地根 [root]）做一次视频对账：成员表里本轮缺失的条目回收。
 ///
 /// 成员表必须已由本轮扫描收尾（[syncVideoSourceMembers] 带 `foundPaths`）；[foundAny] 是
@@ -217,26 +282,39 @@ Future<LibraryPruneReport> pruneMissingVideoRows({
       skipReason: rootSkip,
     );
   }
+  // 候选：本来源登记的成员全部缺失的条目。成员表不是条目的成员全集（根外的集不登记、
+  // 嵌套来源下的集登记在内层来源上），失效与否回到库行上判。
+  final List<String> candidates = <String>[
+    for (final MapEntry<String, List<SourceEntryRow>> e in byUid.entries)
+      if (e.value.every(
+        (SourceEntryRow m) => m.state == SourceEntryState.missing.dbValue,
+      ))
+        e.key,
+  ];
+  final Map<String, List<String>> rowPaths = await _videoRowMemberPaths(
+    db,
+    candidates,
+  );
   final List<String> stale = <String>[];
   int unreachable = 0;
-  byUid.forEach((String uid, List<SourceEntryRow> members) {
-    final List<String> paths = <String>[
-      for (final SourceEntryRow m in members)
-        p.normalize(p.join(root.path, m.relPath)),
-    ];
-    final bool allGone =
-        members.every(
-          (SourceEntryRow m) => m.state == SourceEntryState.missing.dbValue,
-        ) &&
-        !paths.any(fileExists);
-    if (!allGone) return;
+  for (final String uid in candidates) {
+    final List<String>? paths = rowPaths[uid];
+    if (paths == null) continue; // 行已不在（别处删了），成员行由下轮同步收掉。
+    if (!videoRowGoneUnderRoot(
+      paths: paths,
+      sourceId: sourceId,
+      rootPath: root.path,
+      exists: fileExists,
+    )) {
+      continue;
+    }
     if (!force &&
         paths.any((String path) => isPathInDetachedSubtree(path, root.path))) {
       unreachable++;
     } else {
       stale.add(uid);
     }
-  });
+  }
   if (stale.isEmpty) {
     return LibraryPruneReport(
       considered: considered,

@@ -478,6 +478,97 @@ void main() {
       expect(await db.getVideoBookByBookUid(uid), isNull);
     });
 
+    test('合集有一集在根外仍在、一集在嵌套来源下：成员表里的集全缺失也不回收整行', () async {
+      final Directory root = tempRoot();
+      final Directory outside = tempRoot();
+      final int sid = await addSource(root.path);
+      final int inner = await addSource(p.join(root.path, 'Nested'));
+      final String here = p.join(root.path, 'here.mkv');
+      File(here).writeAsStringSync('x');
+      await addVideo(here, sourceId: sid);
+      // 根内那集已删；根外那集（m3u 引用的外部路径）还在；嵌套来源下那集登记在内层来源
+      // （`fushi-src://<inner>/…`，本来源的成员表里没有它）。
+      final String ep1 = p.join(root.path, 'S', 'ep1.mkv');
+      final String ep2 = p.join(outside.path, 'ep2.mkv');
+      File(ep2).writeAsStringSync('x');
+      final String ep3 = 'fushi-src://$inner/ep3.mkv';
+      final String uid = await addVideo(ep1, sourceId: sid);
+      await repo.updatePlaylistJson(
+        uid,
+        '[{"title":"1","path":${_json(ep1)}},'
+        '{"title":"2","path":${_json(ep2)}},'
+        '{"title":"3","path":${_json(ep3)}}]',
+      );
+
+      final LibraryPruneReport report = await prune(root, sid, force: true);
+      expect(report.deleted, 0);
+      expect(await db.getVideoBookByBookUid(uid), isNotNull);
+      // 本来源登记的成员确实全缺失（候选成立），挡住回收的是库行上根外 / 内层的那几集。
+      expect(
+        (await SourceEntryStore(db).entriesOf(sid))
+            .where((SourceEntryRow e) => e.mediaUid == uid)
+            .map((SourceEntryRow e) => e.state),
+        <String>[SourceEntryState.missing.dbValue],
+      );
+
+      // 根外那集也删了：它在不在不归本来源判，整行仍保留。
+      File(ep2).deleteSync();
+      expect((await prune(root, sid, force: true)).deleted, 0);
+      expect(await db.getVideoBookByBookUid(uid), isNotNull);
+    });
+
+    test('videoRowGoneUnderRoot：全部成员在根下且都不在才算失效', () {
+      final String root = p.join(Directory.systemTemp.path, 'lib');
+      final String a = p.join(root, 'a.mkv');
+      final String b = p.join(root, 'N', 'b.mkv');
+      bool none(String _) => false;
+      expect(
+        videoRowGoneUnderRoot(
+          paths: <String>[a, b],
+          sourceId: 1,
+          rootPath: root,
+          exists: none,
+        ),
+        isTrue,
+      );
+      expect(
+        videoRowGoneUnderRoot(
+          paths: <String>[a, b],
+          sourceId: 1,
+          rootPath: root,
+          exists: (String path) => path == b,
+        ),
+        isFalse,
+      );
+      expect(
+        videoRowGoneUnderRoot(
+          paths: <String>[a, 'https://h/b.mkv'],
+          sourceId: 1,
+          rootPath: root,
+          exists: none,
+        ),
+        isFalse,
+      );
+      expect(
+        videoRowGoneUnderRoot(
+          paths: <String>[a, p.join(Directory.systemTemp.path, 'x.mkv')],
+          sourceId: 1,
+          rootPath: root,
+          exists: none,
+        ),
+        isFalse,
+      );
+      expect(
+        videoRowGoneUnderRoot(
+          paths: const <String>[],
+          sourceId: 1,
+          rootPath: root,
+          exists: none,
+        ),
+        isFalse,
+      );
+    });
+
     test('刮削资料清理在跑（拿不到租约）→ 跳过并如实报告', () async {
       final Directory root = tempRoot();
       final int sid = await addSource(root.path);

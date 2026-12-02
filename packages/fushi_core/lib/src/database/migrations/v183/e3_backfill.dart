@@ -26,6 +26,7 @@ import 'package:path/path.dart' as p;
 
 import '../../../storage/stored_path.dart';
 import '../../database.dart';
+import '../../music_source_member.dart';
 import '../../pref_codec.dart';
 import 'segment.dart';
 
@@ -260,16 +261,22 @@ Iterable<String> _playlistPaths(String? json) sync* {
   }
 }
 
-/// 音乐：`source_id` = 本来源的曲目一行；软删 = `missing`。
+/// 音乐：`source_id` = 本来源的曲目一个文件一行；软删 = `missing`。CUE 整轨的多首共用一个
+/// 文件，代表曲目与运行期扫描同一个选法（[musicSourceMemberPrefers]：未软删优先，其次
+/// `track_uid` 最小）。
 Future<int> _backfillMusic(FushiDatabase db, _SourceRoot source) async {
   final List<QueryRow> rows = await db
       .customSelect(
         'SELECT track_uid, path, file_size, file_mtime_at, deleted_at '
-        'FROM music_tracks WHERE source_id = ? ORDER BY track_uid',
+        'FROM music_tracks WHERE source_id = ?',
         variables: <Variable<Object>>[Variable<int>(source.id)],
       )
       .get();
-  int written = 0;
+  final Map<String, QueryRow> byRel = <String, QueryRow>{};
+  MusicSourceMemberCandidate candidateOf(QueryRow row) => (
+    trackUid: row.read<String>('track_uid'),
+    softDeleted: row.readNullable<int>('deleted_at') != null,
+  );
   for (final QueryRow row in rows) {
     final String? rel = _relUnderSource(
       row.read<String>('path'),
@@ -277,6 +284,16 @@ Future<int> _backfillMusic(FushiDatabase db, _SourceRoot source) async {
       <_SourceRoot>[if (source.isLocal) source],
     );
     if (rel == null) continue;
+    final QueryRow? have = byRel[rel];
+    if (have == null ||
+        musicSourceMemberPrefers(candidateOf(row), candidateOf(have))) {
+      byRel[rel] = row;
+    }
+  }
+  int written = 0;
+  for (final MapEntry<String, QueryRow> e in byRel.entries) {
+    final String rel = e.key;
+    final QueryRow row = e.value;
     final int? deletedAt = row.readNullable<int>('deleted_at');
     written += await _insertEntry(
       db,
