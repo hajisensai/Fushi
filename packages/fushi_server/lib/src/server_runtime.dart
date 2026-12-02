@@ -236,7 +236,7 @@ Future<int> _withInstalledRuntime(
     hostContext: serverDatabaseHostContext(paths),
   );
   // v183 宿主文件步骤：开库（升级）之后、任何服务读写文件之前（设计 §2.5）。
-  await runServerHostSteps(db, paths);
+  await runServerHostSteps(db, paths, config);
   // `fushi-src://<来源>/<rel>` 按来源表解析，跟着来源表变化（第 3 批 D2）。
   final DatabaseRootsBinding sourceRoots = await bindDatabaseDefinedRoots(db);
   final ServerPrefs prefs = await ServerPrefs.open(db);

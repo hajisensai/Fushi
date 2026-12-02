@@ -25,6 +25,18 @@
 /// 下载下来的文件本身在 v183 `d2/*` 段里已经按 v182 布局的下载根（[serverV182MigrationRoots]）
 /// 存成 `fushi-root://downloads/…`，搬目录只换 `downloads` 根的落点。
 ///
+/// 库外跟着改的：内置引擎 resume 文件（`<infohash>.resume`）里记的是**绝对** `save_path`
+/// （BUG-3541）。下载落盘根改名后不改写，`ht_load_resume_dir` 恢复的种子就指向搬空的旧目录：
+/// 下载列表按新根认种子时它们消失、libtorrent 在旧路径下从零重下。[finish] 搬完目录后用
+/// 与 app 数据根迁移同一个 [rebaseFastResumeDirectory] 把落在旧落点里的 `save_path` 改到新
+/// 落点（已改过的不在旧落点里，原样跳过，可重入）。
+///
+/// 外接 qBittorrent 的服务端：qBittorrent 自己记着每个种子的绝对保存路径，本步骤够不着（也
+/// 不在服务启动前联网改它）。服务端解析到的后端是 qBittorrent、而旧下载落盘根里还有文件时，
+/// [prepare] 拒绝搬（[ServerLayoutExternalTorrentClientException]），由管理员先在 qBittorrent
+/// 里把这些种子「设置保存位置」到新落点（连文件一起移），再重启——不静默把正在做种的目录
+/// 从 qBittorrent 脚下搬走。
+///
 /// 崩溃纪律（`host_steps.dart`）：[prepare] 只做冲突检查（目标里已有同名的不同东西就在改库
 /// 之前拒绝，宿主中止启动、管理员处理后重启）；[apply] 在账本事务里改值；[finish] 按磁盘
 /// 现状搬（每个子项一次改名，已搬的源不在了就跳过），任何时候崩溃下次启动都从剩下的
@@ -38,8 +50,10 @@ import 'dart:io';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/foundation/host_steps.dart';
 import 'package:fushi_engine/foundation/storage_area.dart';
+import 'package:fushi_engine/media/torrent/torrent_fast_resume.dart';
 import 'package:fushi_engine/sync/local_audio_library_store.dart'
     show LocalAudioLibraryStore;
+import 'package:fushi_server/src/config/server_config.dart';
 import 'package:fushi_server/src/server_paths.dart';
 import 'package:path/path.dart' as p;
 
@@ -61,6 +75,28 @@ final class ServerLayoutConflictException implements Exception {
       'restart fushi_server (layout step ${V183HostStepId.d2LayoutServer.id}).';
 }
 
+/// 旧下载落盘根里还有文件、而本机的下载后端是外接 qBittorrent：qBittorrent 记着这些种子的
+/// 绝对保存路径，搬了它就找不到文件。交给管理员在 qBittorrent 里移走后重启。
+final class ServerLayoutExternalTorrentClientException implements Exception {
+  /// 见字段。
+  const ServerLayoutExternalTorrentClientException(this.source, this.target);
+
+  /// v182 的下载落盘根。
+  final String source;
+
+  /// 新的下载落盘根。
+  final String target;
+
+  @override
+  String toString() =>
+      'ServerLayoutExternalTorrentClientException: $source still holds '
+      'downloads, and this server uses an external qBittorrent that keeps '
+      'absolute save paths for them. In qBittorrent, use "Set location" to '
+      'move those torrents (with their files) from $source to $target, then '
+      'restart fushi_server (layout step '
+      '${V183HostStepId.d2LayoutServer.id}).';
+}
+
 /// 一项搬迁：把 [source] 目录的每个子项挪进 [target] 目录（[source] 本身挪完删掉）；或者
 /// [file] 为 true 时把 [source] 这个文件改名成 [target]。
 final class _Move {
@@ -74,11 +110,16 @@ final class _Move {
 
 /// `d2/layout_server` 的实现（见库文档）。
 final class ServerLayoutStep extends FileHostStep {
-  /// [paths] 是当前（新布局）的数据目录。
-  ServerLayoutStep(this.paths) : super(V183HostStepId.d2LayoutServer);
+  /// [paths] 是当前（新布局）的数据目录；[torrentEngine] 现解析本机的下载后端
+  /// （`resolveServerTorrentEngine`，只在旧下载落盘根里还有文件时才调）。
+  ServerLayoutStep(this.paths, {required String? Function() torrentEngine})
+    : _torrentEngine = torrentEngine,
+      super(V183HostStepId.d2LayoutServer);
 
   /// 数据目录。
   final ServerPaths paths;
+
+  final String? Function() _torrentEngine;
 
   /// [area] 的新落点目录 / 文件（[ServerV182Area.interconnect] 搬进 support 根本身，
   /// [ServerV182Area.torrent] 搬进下载数据根）。
@@ -136,9 +177,40 @@ final class ServerLayoutStep extends FileHostStep {
 
   @override
   Future<void> prepare() async {
+    _checkExternalTorrentClient();
     for (final _Move move in _allMoves()) {
       _checkConflicts(move);
     }
+  }
+
+  /// 见 [ServerLayoutExternalTorrentClientException]。旧下载落盘根里只剩空目录（管理员已在
+  /// qBittorrent 里移走了文件）时放行。
+  void _checkExternalTorrentClient() {
+    final Directory source = paths.area(ServerV182Area.downloads);
+    if (!source.existsSync()) return;
+    final bool holdsFiles = source
+        .listSync(recursive: true, followLinks: false)
+        .any((FileSystemEntity e) => e is! Directory);
+    if (!holdsFiles) return;
+    if (_torrentEngine() != ServerConfig.torrentEngineQbittorrent) return;
+    throw ServerLayoutExternalTorrentClientException(
+      source.path,
+      paths.downloads.path,
+    );
+  }
+
+  /// [path] 落在某个被搬目录里时，它在新落点的位置；否则 null。
+  String? _relocated(String path) {
+    for (final _Move move in _directoryMoves) {
+      if (move.file) continue;
+      if (!p.equals(move.source, path) && !p.isWithin(move.source, path)) {
+        continue;
+      }
+      return p.normalize(
+        p.join(move.target, p.relative(path, from: move.source)),
+      );
+    }
+    return null;
   }
 
   /// [move] 会不会撞上目标里已有的东西（同名目录两边都是目录时往下比）。
@@ -252,25 +324,17 @@ final class ServerLayoutStep extends FileHostStep {
     final List<Map<String, Object?>> changed = <Map<String, Object?>>[];
     for (final MediaSourceRow row in await db.getAllMediaSources()) {
       if (row.transport != 'local' || row.rootPath.isEmpty) continue;
-      final String root = p.normalize(row.rootPath);
-      for (final _Move move in _directoryMoves) {
-        if (move.file) continue;
-        final String from = p.normalize(move.source);
-        if (!p.equals(root, from) && !p.isWithin(from, root)) continue;
-        final String moved = p.normalize(
-          p.join(move.target, p.relative(root, from: from)),
-        );
-        await db.customStatement(
-          'UPDATE media_sources SET root_path = ? WHERE id = ?',
-          <Object?>[moved, row.id],
-        );
-        changed.add(<String, Object?>{
-          'id': row.id,
-          'from': row.rootPath,
-          'to': moved,
-        });
-        break;
-      }
+      final String? moved = _relocated(row.rootPath);
+      if (moved == null) continue;
+      await db.customStatement(
+        'UPDATE media_sources SET root_path = ? WHERE id = ?',
+        <Object?>[moved, row.id],
+      );
+      changed.add(<String, Object?>{
+        'id': row.id,
+        'from': row.rootPath,
+        'to': moved,
+      });
     }
     return changed;
   }
@@ -284,6 +348,12 @@ final class ServerLayoutStep extends FileHostStep {
         await _moveChildren(Directory(move.source), move.target);
       }
     }
+    // resume 已在新落点（上面刚搬过来，或上次启动就搬好了）：落在旧落点里的 save_path 改到
+    // 新落点。改过的不再落在旧落点里，重跑原样跳过；搬到一半崩溃时下次启动先补完搬迁再改。
+    await rebaseFastResumeDirectory(
+      paths.torrentResume.path,
+      (String savePath) => _relocated(savePath) ?? savePath,
+    );
     for (final String cache in _v182Caches) {
       final FileSystemEntityType type = FileSystemEntity.typeSync(
         cache,

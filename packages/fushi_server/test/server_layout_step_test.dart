@@ -1,19 +1,42 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:drift/drift.dart' show Value;
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/foundation/host_steps.dart';
 import 'package:fushi_engine/foundation/storage_area.dart';
+import 'package:fushi_engine/media/torrent/download_save_root.dart';
+import 'package:fushi_engine/media/torrent/torrent_fast_resume.dart';
+import 'package:fushi_server/src/config/server_config.dart';
 import 'package:fushi_server/src/server_database_host_context.dart';
-import 'package:fushi_server/src/server_host_steps.dart';
 import 'package:fushi_server/src/server_layout_step.dart';
 import 'package:fushi_server/src/server_paths.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 
+/// libtorrent `write_resume_data_buf` 形态的最小 resume 字典（键按字节序，`save_path` 是绝对路径）。
+Uint8List _resume(String savePath) {
+  final BytesBuilder b = BytesBuilder();
+  void str(List<int> bytes) => b
+    ..add(ascii.encode('${bytes.length}:'))
+    ..add(bytes);
+  b.add(ascii.encode('d'));
+  str(ascii.encode('file-format'));
+  str(ascii.encode('libtorrent resume file'));
+  str(ascii.encode('file-version'));
+  b.add(ascii.encode('i1e'));
+  str(ascii.encode('info-hash'));
+  str(List<int>.generate(20, (int i) => i));
+  str(ascii.encode('save_path'));
+  str(utf8.encode(savePath));
+  b.add(ascii.encode('e'));
+  return b.toBytes();
+}
+
 /// v183 宿主步骤 `d2/layout_server`：v182 服务端的数据目录布局搬到与 app 相同的布局，库里跟着
-/// 改的只有本地音频库清单与落在被搬目录里的来源根（第 3 批 D2-server）。
+/// 改的是本地音频库清单与落在被搬目录里的来源根，库外跟着改的是内置引擎 resume 里的绝对
+/// `save_path`（第 3 批 D2-server）。
 void main() {
   late Directory tmp;
   late ServerPaths paths;
@@ -41,11 +64,25 @@ void main() {
         ),
       );
 
+  void writeBytes(String rel, Uint8List bytes) {
+    File(data(rel))
+      ..parent.createSync(recursive: true)
+      ..writeAsBytesSync(bytes);
+  }
+
+  String? savePathOf(String rel) =>
+      readFastResumeSavePath(File(data(rel)).readAsBytesSync());
+
+  /// 本机的下载后端（只在旧下载落盘根里还有文件时才问）。
+  String? torrentEngine = ServerConfig.torrentEngineEmbedded;
+
   HostStepRunner runner(FushiDatabase db, {MigrationFaultInjector? faults}) =>
       HostStepRunner(
         db: db,
         side: HostStepSide.server,
-        steps: serverHostSteps(paths),
+        steps: <HostStep>[
+          ServerLayoutStep(paths, torrentEngine: () => torrentEngine),
+        ],
         faults: faults,
       );
 
@@ -57,7 +94,15 @@ void main() {
     write('interconnect/manga_ocr_jobs/j1/page.png', 'png');
     write('support/dictionaries/JMdict/blobs.bin', 'dict');
     write('support/manual_torrents/a.torrent', 'torrent');
-    write('support/torrent/resume/abc.fastresume', 'resume');
+    // 内置引擎的 resume：一个落在 v182 下载落盘根里，一个是用户自选的外部根（不动）。
+    writeBytes(
+      'support/torrent/resume/abc.resume',
+      _resume(data('documents/downloads/anime')),
+    );
+    writeBytes(
+      'support/torrent/resume/ext.resume',
+      _resume(p.join(tmp.path, 'nas', 'anime')),
+    );
     write('support/torrent/peer_leases.json', '[]');
     write('documents/downloads/Show/e1.mkv', 'video');
     write('support/local_audio_123.db', 'audio');
@@ -97,6 +142,7 @@ void main() {
   }
 
   setUp(() async {
+    torrentEngine = ServerConfig.torrentEngineEmbedded;
     tmp = Directory.systemTemp.createTempSync('server_layout_step_');
     paths = ServerPaths(p.join(tmp.path, 'data'));
     await paths.ensureLayout();
@@ -123,7 +169,23 @@ void main() {
     expect(read('support/manga_ocr_jobs/j1/page.png'), 'png');
     expect(read('documents/dictionaryResources/JMdict/blobs.bin'), 'dict');
     expect(read('documents/manual_torrents/a.torrent'), 'torrent');
-    expect(read('documents/anime_downloads/resume/abc.fastresume'), 'resume');
+    // resume 跟着目录搬走，save_path 改到新的下载落盘根，下载列表按新根照样认得出这个种子；
+    // 外部根原样。
+    expect(
+      savePathOf('documents/anime_downloads/resume/abc.resume'),
+      p.join(paths.downloads.path, 'anime'),
+    );
+    expect(
+      TorrentSaveRoots(active: paths.downloads.path).ownsCategoryPath(
+        savePathOf('documents/anime_downloads/resume/abc.resume')!,
+        'anime',
+      ),
+      isTrue,
+    );
+    expect(
+      savePathOf('documents/anime_downloads/resume/ext.resume'),
+      p.join(tmp.path, 'nas', 'anime'),
+    );
     expect(read('documents/anime_downloads/peer_leases.json'), '[]');
     expect(read('documents/anime_downloads/content/Show/e1.mkv'), 'video');
     expect(read('support/local_audio/local_audio_123.db'), 'audio');
@@ -184,6 +246,76 @@ void main() {
     expect(read('documents/dictionaryResources/JMdict/blobs.bin'), 'dict');
     expect(read('documents/anime_downloads/content/Show/e1.mkv'), 'video');
     expect(exists('interconnect'), isFalse);
+    expect(
+      savePathOf('documents/anime_downloads/resume/abc.resume'),
+      p.join(paths.downloads.path, 'anime'),
+    );
+  });
+
+  test('目录已搬、resume 还没改写时崩溃：下次启动的收尾补改，再跑一次是空操作', () async {
+    await seedV182Layout();
+    await runner(db).run();
+    // 模拟「搬完目录、改写 resume 之前」崩溃：新落点的 resume 仍记着旧下载落盘根。
+    writeBytes(
+      'documents/anime_downloads/resume/abc.resume',
+      _resume(data('documents/downloads/anime')),
+    );
+
+    final HostStepReport again = await runner(db).run();
+    expect(again.alreadyDone, <V183HostStepId>[V183HostStepId.d2LayoutServer]);
+    final Uint8List rebased = File(
+      data('documents/anime_downloads/resume/abc.resume'),
+    ).readAsBytesSync();
+    expect(
+      readFastResumeSavePath(rebased),
+      p.join(paths.downloads.path, 'anime'),
+    );
+
+    await runner(db).run();
+    expect(
+      File(
+        data('documents/anime_downloads/resume/abc.resume'),
+      ).readAsBytesSync(),
+      orderedEquals(rebased),
+    );
+    expect(exists('documents/downloads'), isFalse);
+  });
+
+  test('外接 qBittorrent 而旧下载落盘根里还有文件：改库之前拒绝，什么都不搬', () async {
+    await seedV182Layout();
+    torrentEngine = ServerConfig.torrentEngineQbittorrent;
+
+    await expectLater(
+      runner(db).run(),
+      throwsA(
+        isA<ServerLayoutExternalTorrentClientException>()
+            .having(
+              (ServerLayoutExternalTorrentClientException e) => e.source,
+              'source',
+              data('documents/downloads'),
+            )
+            .having(
+              (ServerLayoutExternalTorrentClientException e) => e.target,
+              'target',
+              paths.downloads.path,
+            ),
+      ),
+    );
+    expect(read('documents/downloads/Show/e1.mkv'), 'video');
+    expect(read('support/dictionaries/JMdict/blobs.bin'), 'dict');
+    expect(
+      await MigrationSegmentLedger.isRecorded(
+        db,
+        V183HostStepId.d2LayoutServer.id,
+      ),
+      isFalse,
+    );
+
+    // 管理员在 qBittorrent 里把文件移走（旧根只剩空目录）后重启：放行。
+    File(data('documents/downloads/Show/e1.mkv')).deleteSync();
+    final HostStepReport report = await runner(db).run();
+    expect(report.applied, <V183HostStepId>[V183HostStepId.d2LayoutServer]);
+    expect(exists('documents/downloads'), isFalse);
   });
 
   test('新布局里已有同名的不同东西：改库之前拒绝，源与账本都不动', () async {

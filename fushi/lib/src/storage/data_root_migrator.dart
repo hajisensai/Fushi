@@ -1266,49 +1266,10 @@ class DataRootMigrator {
   static Future<FastResumeRebase> rebaseEmbeddedTorrentFastResume({
     required String documentsRoot,
     required DocumentsPathRebaser docs,
-  }) async {
-    final Directory dir = Directory(
-      embeddedTorrentFastResumeDirectory(documentsRoot),
-    );
-    if (!dir.existsSync()) return const FastResumeRebase._(<_FastResumeFile>[]);
-    final List<_FastResumeFile> pending = <_FastResumeFile>[];
-    for (final FileSystemEntity entity in dir.listSync(followLinks: false)) {
-      if (entity is! File ||
-          p.extension(entity.path) != kEmbeddedTorrentFastResumeExtension) {
-        continue;
-      }
-      final Uint8List original = entity.readAsBytesSync();
-      final Uint8List? rebased = rebaseFastResumeSavePath(
-        original,
-        docs.rebase,
-      );
-      if (rebased == null) continue;
-      pending.add(_FastResumeFile(entity, original, rebased));
-    }
-    final List<_FastResumeFile> written = <_FastResumeFile>[];
-    try {
-      for (final _FastResumeFile file in pending) {
-        _replaceFileBytes(file.file, file.rebased);
-        written.add(file);
-      }
-    } catch (_) {
-      await FastResumeRebase._(written).revert();
-      rethrow;
-    }
-    return FastResumeRebase._(written);
-  }
-
-  /// 写临时文件再原子替换（同目录 rename），不留半截 resume。
-  static void _replaceFileBytes(File file, Uint8List bytes) {
-    final File temp = File('${file.path}.rebase-tmp');
-    try {
-      temp.writeAsBytesSync(bytes, flush: true);
-      temp.renameSync(file.path);
-    } catch (_) {
-      if (temp.existsSync()) temp.deleteSync();
-      rethrow;
-    }
-  }
+  }) => rebaseFastResumeDirectory(
+    embeddedTorrentFastResumeDirectory(documentsRoot),
+    docs.rebase,
+  );
 
   /// 仅供单测（BUG-1174 ③）：直接驱动 DB 路径改写，用来验证**幂等性**（同一改写连跑
   /// 两次，第二次必须是 no-op）。生产走 [migrate]，不经此入口。
@@ -1420,35 +1381,6 @@ class _CopyProgress {
 /// 「路径改了但文件还在旧位置」。`null`（Fushi 专属根的整树搬移语义）= 无首段限制；
 /// 那条路径上 `_validateTarget` 已禁止新根落在旧根内部，故同样幂等。
 @immutable
-/// 一次 fast-resume 改写落盘的文件清单（BUG-3541），供后续步骤失败时写回原字节。
-class FastResumeRebase {
-  const FastResumeRebase._(this._files);
-
-  final List<_FastResumeFile> _files;
-
-  /// 本次真正改写了的 resume 文件数。
-  int get rewrittenCount => _files.length;
-
-  /// 把改写过的文件写回原字节（尽力而为：单个文件写不回不影响其它，记日志）。
-  Future<void> revert() async {
-    for (final _FastResumeFile file in _files) {
-      try {
-        DataRootMigrator._replaceFileBytes(file.file, file.original);
-      } catch (e) {
-        debugPrint('DataRootMigrator: fast-resume 回滚失败 ${file.file.path}: $e');
-      }
-    }
-  }
-}
-
-class _FastResumeFile {
-  const _FastResumeFile(this.file, this.original, this.rebased);
-
-  final File file;
-  final Uint8List original;
-  final Uint8List rebased;
-}
-
 class DocumentsPathRebaser {
   /// [storedRoot]：[oldRoot] 在库里是哪个受管根（数据根迁移 / 沙箱重定位是
   /// [StorageRootId.documents]，换下载根是 [StorageRootId.downloads]，散书合并是

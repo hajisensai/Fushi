@@ -4,7 +4,7 @@
 /// 与 app 的 `AppModel.startDownloadCenter` 同一条管线、同一张
 /// `video_download_jobs` 表；区别只在装配：后端按 `torrent.engine` 三态解析
 /// （auto：找得到 libfushi_torrent_ffi 就内置，否则配了 qBittorrent 就外接）、
-/// 目标视频源固定为 `<documents>/downloads`（首次启动自动建 media_sources 行）。
+/// 目标视频源固定为 `<documents>/anime_downloads/content`（首次启动自动建 media_sources 行）。
 ///
 /// 非视频域（小说 / 漫画 / 有声书）下载完整包交给引擎的发现导入执行器按域入库
 /// （见 `discovery_import_host.dart`）；游戏与小说包里的 PDF 服务端接不了，能力位
@@ -21,7 +21,6 @@ import 'package:fushi_engine/media/torrent/anime_download_config.dart';
 import 'package:fushi_engine/media/torrent/bt_site_config.dart';
 import 'package:fushi_engine/media/torrent/bt_site_providers.dart';
 import 'package:fushi_engine/media/torrent/torznab_client.dart';
-import 'package:fushi_engine/media/torrent/embedded_torrent_host.dart';
 import 'package:fushi_engine/media/torrent/embedded_torrent_host_client.dart';
 import 'package:fushi_engine/media/torrent/embedded_torrent_host_slot.dart';
 import 'package:fushi_engine/media/torrent/embedded_torrent_maintenance.dart';
@@ -60,6 +59,7 @@ import 'package:fushi_server/src/server_identity.dart';
 import 'package:fushi_server/src/server_paths.dart';
 import 'package:fushi_server/src/server_prefs.dart';
 import 'package:fushi_server/src/server_subtitle_providers.dart';
+import 'package:fushi_server/src/server_torrent_engine.dart';
 import 'package:fushi_server/src/video_scrape_host.dart';
 import 'package:path/path.dart' as p;
 import 'package:fushi_engine/foundation/storage_area.dart';
@@ -177,16 +177,10 @@ class ServerDownloadHost implements HostDownloadHost {
   String? _resolvedBackend;
 
   bool get configured => _resolvedBackend != null;
-  bool get _qbConfigured => (config.qbittorrentUrl ?? '').trim().isNotEmpty;
+  bool get _qbConfigured => serverQbittorrentConfigured(config);
 
-  /// 内置引擎库：配置显式路径 > bundle/lib 随包 > 系统搜索路径（null = 裸名）。
-  String? get _torrentLibraryPath {
-    final String? configured = config.torrentLibraryPath;
-    if (configured != null && configured.trim().isNotEmpty) {
-      return configured.trim();
-    }
-    return locateBundledLibrary(torrentLibraryName());
-  }
+  /// 内置引擎库（[serverTorrentLibraryPath]）。
+  String? get _torrentLibraryPath => serverTorrentLibraryPath(config);
 
   Directory get downloadRoot => paths.downloads;
 
@@ -290,7 +284,7 @@ class ServerDownloadHost implements HostDownloadHost {
   VideoDownloadPipelineService? get pipeline => _pipeline;
   VideoResourceRegistry? get registry => _registry;
 
-  /// `<documents>/downloads` 的托管来源行；[start] 没起管线时 null。
+  /// 下载落盘根 `<documents>/anime_downloads/content` 的托管来源行；[start] 没起管线时 null。
   Future<MediaSourceRow?> downloadSource() async {
     final int? id = _sourceId;
     return id == null ? null : db.getMediaSourceById(id);
@@ -330,22 +324,14 @@ class ServerDownloadHost implements HostDownloadHost {
     return true;
   }
 
-  /// `torrent.engine` 三态 → 实际后端。探测只加载库、不建 session。
+  /// `torrent.engine` 三态 → 实际后端（[resolveServerTorrentEngine]）。探测只加载库、不建
+  /// session。
   String? _resolveEngine() {
     if (backendOverride != null) return ServerConfig.torrentEngineEmbedded;
-    final String want = config.torrentEngine;
-    final bool embeddedOk =
-        _embeddedEngineProbe?.call() ??
-        EmbeddedTorrentHost.probeAvailable(libraryPath: _torrentLibraryPath);
-    switch (want) {
-      case ServerConfig.torrentEngineEmbedded:
-        return embeddedOk ? ServerConfig.torrentEngineEmbedded : null;
-      case ServerConfig.torrentEngineQbittorrent:
-        return _qbConfigured ? ServerConfig.torrentEngineQbittorrent : null;
-      default:
-        if (embeddedOk) return ServerConfig.torrentEngineEmbedded;
-        return _qbConfigured ? ServerConfig.torrentEngineQbittorrent : null;
-    }
+    return resolveServerTorrentEngine(
+      config,
+      embeddedAvailable: _embeddedEngineProbe,
+    );
   }
 
   Future<void> start() async {
@@ -647,7 +633,8 @@ class ServerDownloadHost implements HostDownloadHost {
     }
   }
 
-  /// `<documents>/downloads` 的托管视频源行（管线 organize/import 要靠它落库）。
+  /// 下载落盘根 `<documents>/anime_downloads/content`（[downloadRoot]）的托管视频源行（管线
+  /// organize/import 要靠它落库）。
   Future<int> _ensureDownloadSource() async {
     final String root = p.normalize(downloadRoot.absolute.path);
     for (final MediaSourceRow row in await db.getMediaSourcesByKind('video')) {
