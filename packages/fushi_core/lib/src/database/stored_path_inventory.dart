@@ -32,10 +32,6 @@ enum EmptyStoredPath {
   /// NOT NULL 列上的空串行没有意义（缓存 / 索引行指不到任何文件）：v183 删掉这些行。
   deleteRow,
 
-  /// NOT NULL 列上不该出现空串（内容行的主路径）：出现即拒绝升级（v183 段抛
-  /// `V183VerificationError`），段事务回滚、`user_version` 不前移。
-  reject,
-
   /// 编码 / JSON 列：空串归各自的读者（「没有」），不动。
   keep,
 }
@@ -187,10 +183,12 @@ final List<StoredPathColumn> kStoredPathColumns =
         empty: EmptyStoredPath.sentinel,
       ),
       // ── 视频 ──
+      // 播放列表书行（`video/playlist/…`）没有单一主文件：空串 = 没有，各集路径在
+      // playlist_json（sync_root_spill_prune_test 里的「与用户 DB 现象一致」）。
       StoredPathColumn(
         (FushiDatabase db) => db.videoBooks.videoPath,
         _bare,
-        empty: EmptyStoredPath.reject,
+        empty: EmptyStoredPath.sentinel,
       ),
       StoredPathColumn(
         (FushiDatabase db) => db.videoBooks.subtitleSource,
@@ -305,10 +303,12 @@ final List<StoredPathColumn> kStoredPathColumns =
         empty: EmptyStoredPath.toNull,
       ),
       // ── 游戏 ──
+      // 空串 = 「仅元数据」的游戏（`GalgameEntry.hasLocalExe`、库筛选 metadataOnly；详情页
+      // 清空 exe 路径就写空串）。
       StoredPathColumn(
         (FushiDatabase db) => db.galgames.exePath,
         _bare,
-        empty: EmptyStoredPath.reject,
+        empty: EmptyStoredPath.sentinel,
       ),
       // 空串 = 用 exe 所在目录。
       StoredPathColumn(
@@ -343,10 +343,12 @@ final List<StoredPathColumn> kStoredPathColumns =
         empty: EmptyStoredPath.keep,
       ),
       // ── 音乐 ──
+      // 曲目行就是一个音频文件：空路径的行指不到任何文件、也不可能被重扫认回（path_key
+      // 由路径算出），删掉。
       StoredPathColumn(
         (FushiDatabase db) => db.musicTracks.path,
         _bare,
-        empty: EmptyStoredPath.reject,
+        empty: EmptyStoredPath.deleteRow,
       ),
       StoredPathColumn(
         (FushiDatabase db) => db.musicAlbums.coverPath,

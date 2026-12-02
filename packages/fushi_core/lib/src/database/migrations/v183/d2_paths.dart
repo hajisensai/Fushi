@@ -21,8 +21,9 @@
 /// - 已是逻辑路径的值不动（重入）；URI 原样（不写）；落不进任何根的进 `fushi-ext:`（无损）。
 /// - 唯一约束里的路径列（[StoredPathColumn.unique]）改写后撞键：同一事务里先按新值分组、按
 ///   清单声明的留行顺序留一行，并掉的行数记进 `detail_json`（`collisionRowsMerged`）。
-/// - 空串按列声明（[EmptyStoredPath]）：可空列改 NULL、哨兵列保留、缓存 / 索引行删除、内容
-///   行的主路径出现空串则拒绝升级（[V183VerificationError]）。
+/// - 空串按列声明（[EmptyStoredPath]）：可空列改 NULL、哨兵列保留、缓存 / 索引行与指不到文件
+///   的曲目行删除。没有「出现空串就拒绝升级」的处置：库里合法的空串（仅元数据游戏、播放列表
+///   书）一旦被拒，升级永远失败、用户没有恢复入口。
 /// - JSON 形态里坏掉的值原样保留并计数（`detail_json`），不抛：一行坏 JSON 不该让整库升级
 ///   失败，它在改写前后都一样读不出来。
 /// - 本地来源根不是绝对路径的来源不当根用（计入 `detail_json` 的 `rejectedSources`）：一条
@@ -207,19 +208,6 @@ Future<_ColumnCounts> _rewriteColumn(
         "DELETE FROM $table WHERE $col = ''$andFilter",
         updateKind: UpdateKind.delete,
       );
-    case EmptyStoredPath.reject:
-      final QueryRow empties = await db
-          .customSelect(
-            "SELECT count(*) AS n FROM $table WHERE $col = ''$andFilter",
-          )
-          .getSingle();
-      final int n = empties.read<int>('n');
-      if (n > 0) {
-        throw V183VerificationError(
-          '$n row(s) in ${column.tableName}.${column.name} hold an empty path; '
-          'the column must reference a file',
-        );
-      }
     case EmptyStoredPath.sentinel || EmptyStoredPath.keep:
       break;
   }

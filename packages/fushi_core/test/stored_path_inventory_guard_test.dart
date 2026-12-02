@@ -106,9 +106,7 @@ void main() {
       switch (spec.empty) {
         case EmptyStoredPath.toNull:
           expect(column.$nullable, isTrue, reason: '$name：toNull 只给可空列');
-        case EmptyStoredPath.sentinel ||
-            EmptyStoredPath.deleteRow ||
-            EmptyStoredPath.reject:
+        case EmptyStoredPath.sentinel || EmptyStoredPath.deleteRow:
           expect(column.$nullable, isFalse, reason: '$name：只给 NOT NULL 列');
         case EmptyStoredPath.keep:
           expect(spec.typed, isFalse, reason: '$name：keep 只给编码 / 条件列');

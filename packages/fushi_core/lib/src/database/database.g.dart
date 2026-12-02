@@ -12372,14 +12372,14 @@ class $VideoBooksTable extends VideoBooks
     requiredDuringInsert: true,
   );
   @override
-  late final GeneratedColumnWithTypeConverter<StoredPath, String> videoPath =
+  late final GeneratedColumnWithTypeConverter<StoredPath?, String> videoPath =
       GeneratedColumn<String>(
         'video_path',
         aliasedName,
         false,
         type: DriftSqlType.string,
         requiredDuringInsert: true,
-      ).withConverter<StoredPath>($VideoBooksTable.$convertervideoPath);
+      ).withConverter<StoredPath?>($VideoBooksTable.$convertervideoPath);
   static const VerificationMeta _languageMeta = const VerificationMeta(
     'language',
   );
@@ -12893,8 +12893,8 @@ class $VideoBooksTable extends VideoBooks
     return $VideoBooksTable(attachedDatabase, alias);
   }
 
-  static TypeConverter<StoredPath, String> $convertervideoPath =
-      const StoredPathConverter();
+  static TypeConverter<StoredPath?, String> $convertervideoPath =
+      const OptionalStoredPathConverter();
   static TypeConverter<StoredPath, String> $convertercoverPath =
       const StoredPathConverter();
   static TypeConverter<StoredPath?, String?> $convertercoverPathn =
@@ -12907,7 +12907,7 @@ class VideoBookRow extends DataClass implements Insertable<VideoBookRow> {
   final String? videoGroupingMode;
   final String bookUid;
   final String title;
-  final StoredPath videoPath;
+  final StoredPath? videoPath;
 
   /// v88：视频的内容语言（BCP-47），决定字幕用哪条字体链。
   ///
@@ -12993,7 +12993,7 @@ class VideoBookRow extends DataClass implements Insertable<VideoBookRow> {
     this.videoGroupingMode,
     required this.bookUid,
     required this.title,
-    required this.videoPath,
+    this.videoPath,
     this.language,
     this.subtitleSource,
     this.secondarySubtitleSource,
@@ -13021,7 +13021,7 @@ class VideoBookRow extends DataClass implements Insertable<VideoBookRow> {
     }
     map['book_uid'] = Variable<String>(bookUid);
     map['title'] = Variable<String>(title);
-    {
+    if (!nullToAbsent || videoPath != null) {
       map['video_path'] = Variable<String>(
         $VideoBooksTable.$convertervideoPath.toSql(videoPath),
       );
@@ -13088,7 +13088,9 @@ class VideoBookRow extends DataClass implements Insertable<VideoBookRow> {
           : Value(videoGroupingMode),
       bookUid: Value(bookUid),
       title: Value(title),
-      videoPath: Value(videoPath),
+      videoPath: videoPath == null && nullToAbsent
+          ? const Value.absent()
+          : Value(videoPath),
       language: language == null && nullToAbsent
           ? const Value.absent()
           : Value(language),
@@ -13151,7 +13153,7 @@ class VideoBookRow extends DataClass implements Insertable<VideoBookRow> {
       ),
       bookUid: serializer.fromJson<String>(json['bookUid']),
       title: serializer.fromJson<String>(json['title']),
-      videoPath: serializer.fromJson<StoredPath>(json['videoPath']),
+      videoPath: serializer.fromJson<StoredPath?>(json['videoPath']),
       language: serializer.fromJson<String?>(json['language']),
       subtitleSource: serializer.fromJson<String?>(json['subtitleSource']),
       secondarySubtitleSource: serializer.fromJson<String?>(
@@ -13183,7 +13185,7 @@ class VideoBookRow extends DataClass implements Insertable<VideoBookRow> {
       'videoGroupingMode': serializer.toJson<String?>(videoGroupingMode),
       'bookUid': serializer.toJson<String>(bookUid),
       'title': serializer.toJson<String>(title),
-      'videoPath': serializer.toJson<StoredPath>(videoPath),
+      'videoPath': serializer.toJson<StoredPath?>(videoPath),
       'language': serializer.toJson<String?>(language),
       'subtitleSource': serializer.toJson<String?>(subtitleSource),
       'secondarySubtitleSource': serializer.toJson<String?>(
@@ -13211,7 +13213,7 @@ class VideoBookRow extends DataClass implements Insertable<VideoBookRow> {
     Value<String?> videoGroupingMode = const Value.absent(),
     String? bookUid,
     String? title,
-    StoredPath? videoPath,
+    Value<StoredPath?> videoPath = const Value.absent(),
     Value<String?> language = const Value.absent(),
     Value<String?> subtitleSource = const Value.absent(),
     Value<String?> secondarySubtitleSource = const Value.absent(),
@@ -13236,7 +13238,7 @@ class VideoBookRow extends DataClass implements Insertable<VideoBookRow> {
         : this.videoGroupingMode,
     bookUid: bookUid ?? this.bookUid,
     title: title ?? this.title,
-    videoPath: videoPath ?? this.videoPath,
+    videoPath: videoPath.present ? videoPath.value : this.videoPath,
     language: language.present ? language.value : this.language,
     subtitleSource: subtitleSource.present
         ? subtitleSource.value
@@ -13411,7 +13413,7 @@ class VideoBooksCompanion extends UpdateCompanion<VideoBookRow> {
   final Value<String?> videoGroupingMode;
   final Value<String> bookUid;
   final Value<String> title;
-  final Value<StoredPath> videoPath;
+  final Value<StoredPath?> videoPath;
   final Value<String?> language;
   final Value<String?> subtitleSource;
   final Value<String?> secondarySubtitleSource;
@@ -13460,7 +13462,7 @@ class VideoBooksCompanion extends UpdateCompanion<VideoBookRow> {
     this.videoGroupingMode = const Value.absent(),
     required String bookUid,
     required String title,
-    required StoredPath videoPath,
+    required StoredPath? videoPath,
     this.language = const Value.absent(),
     this.subtitleSource = const Value.absent(),
     this.secondarySubtitleSource = const Value.absent(),
@@ -13541,7 +13543,7 @@ class VideoBooksCompanion extends UpdateCompanion<VideoBookRow> {
     Value<String?>? videoGroupingMode,
     Value<String>? bookUid,
     Value<String>? title,
-    Value<StoredPath>? videoPath,
+    Value<StoredPath?>? videoPath,
     Value<String?>? language,
     Value<String?>? subtitleSource,
     Value<String?>? secondarySubtitleSource,
@@ -30765,14 +30767,14 @@ class $GalgamesTable extends Galgames
     requiredDuringInsert: true,
   );
   @override
-  late final GeneratedColumnWithTypeConverter<StoredPath, String> exePath =
+  late final GeneratedColumnWithTypeConverter<StoredPath?, String> exePath =
       GeneratedColumn<String>(
         'exe_path',
         aliasedName,
         false,
         type: DriftSqlType.string,
         requiredDuringInsert: true,
-      ).withConverter<StoredPath>($GalgamesTable.$converterexePath);
+      ).withConverter<StoredPath?>($GalgamesTable.$converterexePath);
   static const VerificationMeta _languageMeta = const VerificationMeta(
     'language',
   );
@@ -31134,8 +31136,8 @@ class $GalgamesTable extends Galgames
     return $GalgamesTable(attachedDatabase, alias);
   }
 
-  static TypeConverter<StoredPath, String> $converterexePath =
-      const StoredPathConverter();
+  static TypeConverter<StoredPath?, String> $converterexePath =
+      const OptionalStoredPathConverter();
   static TypeConverter<StoredPath?, String> $converterworkdir =
       const OptionalStoredPathConverter();
   static TypeConverter<StoredPath, String> $convertercoverPath =
@@ -31153,7 +31155,7 @@ class GalgameRow extends DataClass implements Insertable<GalgameRow> {
   final String name;
 
   /// 游戏可执行文件绝对路径（hook 注入目标）。
-  final StoredPath exePath;
+  final StoredPath? exePath;
 
   /// v88：游戏文本的内容语言（BCP-47），决定 hook 文本浮窗与查词卡用哪条字体链。
   ///
@@ -31230,7 +31232,7 @@ class GalgameRow extends DataClass implements Insertable<GalgameRow> {
   const GalgameRow({
     required this.id,
     required this.name,
-    required this.exePath,
+    this.exePath,
     this.language,
     this.workdir,
     required this.launchArgs,
@@ -31250,7 +31252,7 @@ class GalgameRow extends DataClass implements Insertable<GalgameRow> {
     final map = <String, Expression>{};
     map['id'] = Variable<String>(id);
     map['name'] = Variable<String>(name);
-    {
+    if (!nullToAbsent || exePath != null) {
       map['exe_path'] = Variable<String>(
         $GalgamesTable.$converterexePath.toSql(exePath),
       );
@@ -31293,7 +31295,9 @@ class GalgameRow extends DataClass implements Insertable<GalgameRow> {
     return GalgamesCompanion(
       id: Value(id),
       name: Value(name),
-      exePath: Value(exePath),
+      exePath: exePath == null && nullToAbsent
+          ? const Value.absent()
+          : Value(exePath),
       language: language == null && nullToAbsent
           ? const Value.absent()
           : Value(language),
@@ -31332,7 +31336,7 @@ class GalgameRow extends DataClass implements Insertable<GalgameRow> {
     return GalgameRow(
       id: serializer.fromJson<String>(json['id']),
       name: serializer.fromJson<String>(json['name']),
-      exePath: serializer.fromJson<StoredPath>(json['exePath']),
+      exePath: serializer.fromJson<StoredPath?>(json['exePath']),
       language: serializer.fromJson<String?>(json['language']),
       workdir: serializer.fromJson<StoredPath?>(json['workdir']),
       launchArgs: serializer.fromJson<String>(json['launchArgs']),
@@ -31356,7 +31360,7 @@ class GalgameRow extends DataClass implements Insertable<GalgameRow> {
     return <String, dynamic>{
       'id': serializer.toJson<String>(id),
       'name': serializer.toJson<String>(name),
-      'exePath': serializer.toJson<StoredPath>(exePath),
+      'exePath': serializer.toJson<StoredPath?>(exePath),
       'language': serializer.toJson<String?>(language),
       'workdir': serializer.toJson<StoredPath?>(workdir),
       'launchArgs': serializer.toJson<String>(launchArgs),
@@ -31376,7 +31380,7 @@ class GalgameRow extends DataClass implements Insertable<GalgameRow> {
   GalgameRow copyWith({
     String? id,
     String? name,
-    StoredPath? exePath,
+    Value<StoredPath?> exePath = const Value.absent(),
     Value<String?> language = const Value.absent(),
     Value<StoredPath?> workdir = const Value.absent(),
     String? launchArgs,
@@ -31393,7 +31397,7 @@ class GalgameRow extends DataClass implements Insertable<GalgameRow> {
   }) => GalgameRow(
     id: id ?? this.id,
     name: name ?? this.name,
-    exePath: exePath ?? this.exePath,
+    exePath: exePath.present ? exePath.value : this.exePath,
     language: language.present ? language.value : this.language,
     workdir: workdir.present ? workdir.value : this.workdir,
     launchArgs: launchArgs ?? this.launchArgs,
@@ -31516,7 +31520,7 @@ class GalgameRow extends DataClass implements Insertable<GalgameRow> {
 class GalgamesCompanion extends UpdateCompanion<GalgameRow> {
   final Value<String> id;
   final Value<String> name;
-  final Value<StoredPath> exePath;
+  final Value<StoredPath?> exePath;
   final Value<String?> language;
   final Value<StoredPath?> workdir;
   final Value<String> launchArgs;
@@ -31553,7 +31557,7 @@ class GalgamesCompanion extends UpdateCompanion<GalgameRow> {
   GalgamesCompanion.insert({
     required String id,
     required String name,
-    required StoredPath exePath,
+    required StoredPath? exePath,
     this.language = const Value.absent(),
     required StoredPath? workdir,
     this.launchArgs = const Value.absent(),
@@ -31617,7 +31621,7 @@ class GalgamesCompanion extends UpdateCompanion<GalgameRow> {
   GalgamesCompanion copyWith({
     Value<String>? id,
     Value<String>? name,
-    Value<StoredPath>? exePath,
+    Value<StoredPath?>? exePath,
     Value<String?>? language,
     Value<StoredPath?>? workdir,
     Value<String>? launchArgs,
@@ -108692,7 +108696,7 @@ typedef $$VideoBooksTableCreateCompanionBuilder =
       Value<String?> videoGroupingMode,
       required String bookUid,
       required String title,
-      required StoredPath videoPath,
+      required StoredPath? videoPath,
       Value<String?> language,
       Value<String?> subtitleSource,
       Value<String?> secondarySubtitleSource,
@@ -108718,7 +108722,7 @@ typedef $$VideoBooksTableUpdateCompanionBuilder =
       Value<String?> videoGroupingMode,
       Value<String> bookUid,
       Value<String> title,
-      Value<StoredPath> videoPath,
+      Value<StoredPath?> videoPath,
       Value<String?> language,
       Value<String?> subtitleSource,
       Value<String?> secondarySubtitleSource,
@@ -108966,7 +108970,7 @@ class $$VideoBooksTableFilterComposer
     builder: (column) => ColumnFilters(column),
   );
 
-  ColumnWithTypeConverterFilters<StoredPath, StoredPath, String>
+  ColumnWithTypeConverterFilters<StoredPath?, StoredPath, String>
   get videoPath => $composableBuilder(
     column: $table.videoPath,
     builder: (column) => ColumnWithTypeConverterFilters(column),
@@ -109424,7 +109428,7 @@ class $$VideoBooksTableAnnotationComposer
   GeneratedColumn<String> get title =>
       $composableBuilder(column: $table.title, builder: (column) => column);
 
-  GeneratedColumnWithTypeConverter<StoredPath, String> get videoPath =>
+  GeneratedColumnWithTypeConverter<StoredPath?, String> get videoPath =>
       $composableBuilder(column: $table.videoPath, builder: (column) => column);
 
   GeneratedColumn<String> get language =>
@@ -109756,7 +109760,7 @@ class $$VideoBooksTableTableManager
                 Value<String?> videoGroupingMode = const Value.absent(),
                 Value<String> bookUid = const Value.absent(),
                 Value<String> title = const Value.absent(),
-                Value<StoredPath> videoPath = const Value.absent(),
+                Value<StoredPath?> videoPath = const Value.absent(),
                 Value<String?> language = const Value.absent(),
                 Value<String?> subtitleSource = const Value.absent(),
                 Value<String?> secondarySubtitleSource = const Value.absent(),
@@ -109806,7 +109810,7 @@ class $$VideoBooksTableTableManager
                 Value<String?> videoGroupingMode = const Value.absent(),
                 required String bookUid,
                 required String title,
-                required StoredPath videoPath,
+                required StoredPath? videoPath,
                 Value<String?> language = const Value.absent(),
                 Value<String?> subtitleSource = const Value.absent(),
                 Value<String?> secondarySubtitleSource = const Value.absent(),
@@ -120437,7 +120441,7 @@ typedef $$GalgamesTableCreateCompanionBuilder =
     GalgamesCompanion Function({
       required String id,
       required String name,
-      required StoredPath exePath,
+      required StoredPath? exePath,
       Value<String?> language,
       required StoredPath? workdir,
       Value<String> launchArgs,
@@ -120457,7 +120461,7 @@ typedef $$GalgamesTableUpdateCompanionBuilder =
     GalgamesCompanion Function({
       Value<String> id,
       Value<String> name,
-      Value<StoredPath> exePath,
+      Value<StoredPath?> exePath,
       Value<String?> language,
       Value<StoredPath?> workdir,
       Value<String> launchArgs,
@@ -120516,7 +120520,7 @@ class $$GalgamesTableFilterComposer
     builder: (column) => ColumnFilters(column),
   );
 
-  ColumnWithTypeConverterFilters<StoredPath, StoredPath, String> get exePath =>
+  ColumnWithTypeConverterFilters<StoredPath?, StoredPath, String> get exePath =>
       $composableBuilder(
         column: $table.exePath,
         builder: (column) => ColumnWithTypeConverterFilters(column),
@@ -120720,7 +120724,7 @@ class $$GalgamesTableAnnotationComposer
   GeneratedColumn<String> get name =>
       $composableBuilder(column: $table.name, builder: (column) => column);
 
-  GeneratedColumnWithTypeConverter<StoredPath, String> get exePath =>
+  GeneratedColumnWithTypeConverter<StoredPath?, String> get exePath =>
       $composableBuilder(column: $table.exePath, builder: (column) => column);
 
   GeneratedColumn<String> get language =>
@@ -120834,7 +120838,7 @@ class $$GalgamesTableTableManager
               ({
                 Value<String> id = const Value.absent(),
                 Value<String> name = const Value.absent(),
-                Value<StoredPath> exePath = const Value.absent(),
+                Value<StoredPath?> exePath = const Value.absent(),
                 Value<String?> language = const Value.absent(),
                 Value<StoredPath?> workdir = const Value.absent(),
                 Value<String> launchArgs = const Value.absent(),
@@ -120872,7 +120876,7 @@ class $$GalgamesTableTableManager
               ({
                 required String id,
                 required String name,
-                required StoredPath exePath,
+                required StoredPath? exePath,
                 Value<String?> language = const Value.absent(),
                 required StoredPath? workdir,
                 Value<String> launchArgs = const Value.absent(),

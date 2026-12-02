@@ -172,15 +172,50 @@ void main() {
       expect(countsOf(again, 'video_path')['rowsRewritten'], 0);
     });
 
-    test('内容行主路径为空串：拒绝升级（V183VerificationError）', () async {
+    test('主路径为空串的合法行：仅元数据游戏 / 播放列表书原样保留，空路径曲目删掉', () async {
+      await db.customStatement(
+        'INSERT INTO galgames (id, name, exe_path, workdir, added_at) VALUES '
+        "('meta', 'Meta only', '', '', 1), "
+        "('local', 'Local', '/mnt/anime/g/game.exe', '', 1)",
+      );
+      await db.customStatement(
+        'INSERT INTO video_books (book_uid, title, video_path, playlist_json) '
+        "VALUES ('video/playlist/p', 'P', '', ?1)",
+        <Object?>[
+          jsonEncode(<Object?>[
+            <String, Object?>{'path': '/mnt/anime/ep1.mkv'},
+          ]),
+        ],
+      );
       await db.customStatement(
         'INSERT INTO music_tracks (track_uid, source_id, path, title, '
         "file_mtime_at, file_size, added_at) VALUES ('t', 4, '', 'T', 1, 1, 1)",
       );
-      await expectLater(
-        rewriteD2Table(ctxFor('d2/music_tracks'), columnsOf('music_tracks')),
-        throwsA(isA<V183VerificationError>()),
-      );
+
+      await rewriteD2Table(ctxFor('d2/galgames'), columnsOf('galgames'));
+      await rewriteD2Table(ctxFor('d2/video_books'), columnsOf('video_books'));
+      final V183SegmentContext music = ctxFor('d2/music_tracks');
+      await rewriteD2Table(music, columnsOf('music_tracks'));
+
+      final Map<String, GalgameRow> games = <String, GalgameRow>{
+        for (final GalgameRow g in await db.select(db.galgames).get()) g.id: g,
+      };
+      expect(games['meta']!.exePath, isNull, reason: '空 exe = 仅元数据，升级后不变');
+      expect(games['meta']!.workdir, isNull);
+      expect(games['local']!.exePath, StoredPath.inSource(4, 'g/game.exe'));
+
+      final VideoBookRow playlist =
+          await (db.select(db.videoBooks)..where(
+                ($VideoBooksTable t) => t.bookUid.equals('video/playlist/p'),
+              ))
+              .getSingle();
+      expect(playlist.videoPath, isNull, reason: '播放列表书没有单一主文件');
+      expect(jsonDecode(playlist.playlistJson!), <Object?>[
+        <String, Object?>{'path': 'fushi-src://4/ep1.mkv'},
+      ]);
+
+      expect(await db.select(db.musicTracks).get(), isEmpty);
+      expect(countsOf(music, 'path')['emptyRowsDeleted'], 1);
     });
 
     final DatabaseHostContext android = DatabaseHostContext.forTests(

@@ -919,7 +919,7 @@ class VideoBooks extends Table {
   // is its book_uid so it stays stable across devices/reimports.
   TextColumn get bookUid => text()();
   TextColumn get title => text()();
-  TextColumn get videoPath => text().map(const StoredPathConverter())();
+  TextColumn get videoPath => text().map(const OptionalStoredPathConverter())();
 
   /// v88：视频的内容语言（BCP-47），决定字幕用哪条字体链。
   ///
@@ -3361,7 +3361,7 @@ class Galgames extends Table {
   TextColumn get name => text()();
 
   /// 游戏可执行文件绝对路径（hook 注入目标）。
-  TextColumn get exePath => text().map(const StoredPathConverter())();
+  TextColumn get exePath => text().map(const OptionalStoredPathConverter())();
 
   /// v88：游戏文本的内容语言（BCP-47），决定 hook 文本浮窗与查词卡用哪条字体链。
   ///
