@@ -53,6 +53,9 @@
 ///   `addListener`、`MockClient(handler)`、`testWidgets` 回调）由树外代码决定拿什么调，归不了
 ///   类；树外的 `recv[k] = g` 同样归不了类；变量初值、`=` 右侧追那个变量的全部引用；return /
 ///   getter 交出去的追函数的调用结果；放进集合字面量、async 返回等归不了类；
+/// - 变量（及它的成员链 `c.sink`、`c.future`）的来源除初值与 `=` 赋值外，还有同作用域里往
+///   它写的东西：返回 `void`（或解析不出返回类型）的方法调用的实参（`add`、`complete`、
+///   `sink.add`、`writeln`，不按方法名认；回调实参除外）、成员赋值 `c.value = x` 的右侧；
 /// - 子类构造器的隐式 `super(…)` 把 `super.x` 形参转过来：来源取子类构造器那个形参的来源；
 /// - 实例成员还可能经 `dynamic` 接收者按名字调到：同名、解析不到元素、实参形状对得上的成员
 ///   访问归不了类；
@@ -110,8 +113,15 @@ class _Sites {
   bool referenced = false;
 }
 
-/// 一处「对 Dart 源码原文做正则捕获」。
-typedef RegexCapture = ({int line, List<String> patterns, bool valueCapture});
+/// 一处「对 Dart 源码原文做正则捕获」。[proven]：至少一个调用点绑定下文本追到了 `.dart`
+/// 路径（已证明是 Dart）；为假时只是来源判不了（经过来源未知的形参，或读文件的路径看不出
+/// 扩展名），按 Dart 算（fail-closed）。
+typedef RegexCapture = ({
+  int line,
+  List<String> patterns,
+  bool valueCapture,
+  bool proven,
+});
 
 /// [tree] 里路径 [path]（相对树根、`/` 分隔）的文件里对 Dart 源码原文做正则捕获的调用，
 /// 源码顺序。数据流在整棵树上追（文件头），树按需解析（[ResolvedDartTree.settle]）。
@@ -159,11 +169,14 @@ List<RegexCapture> _captures(ResolvedDartTree tree, String path) {
     final Set<String> patterns = <String>{};
     bool hit = false;
     bool value = false;
+    bool proven = false;
     for (final _Bound bound in flow.callSiteBindings(at)) {
       final List<String>? ps = flow.patternsOf(re, bound);
       if (ps != null && !ps.any(_mayHaveGroup)) continue;
-      if (!flow.isDartSource(subject, bound)) continue;
+      final _Verdict? verdict = flow.dartVerdict(subject, bound);
+      if (verdict == null) continue;
       hit = true;
+      proven = proven || verdict == _Verdict.proven;
       final List<String> known = <String>[
         for (final String p in ps ?? const <String>[])
           p.replaceAll(_unknown, ''),
@@ -176,6 +189,7 @@ List<RegexCapture> _captures(ResolvedDartTree tree, String path) {
       line: main.cu.lineInfo.getLocation(at.offset).lineNumber,
       patterns: patterns.toList(),
       valueCapture: value,
+      proven: proven,
     ));
   }
   return out;
@@ -276,18 +290,10 @@ const Set<String> _reads = <String>{
   'readAsBytes',
 };
 
-/// 往接收者里写内容的调用（`buf.writeln(x)`、`xs.add(x)`）：实参也是接收者的来源。
-const Set<String> _writes = <String>{
-  'write',
-  'writeln',
-  'writeAll',
-  'add',
-  'addAll',
-  'insert',
-  'insertAll',
-};
+/// 文本按 Dart 源码算的理由（[_Flow.dartVerdict]）。
+enum _Verdict { proven, undetermined }
 
-/// [_Flow.isDartSource] 的追踪状态。
+/// [_Flow.dartVerdict] 的追踪状态。
 class _Origin {
   final Set<String> paths = <String>{};
   final Set<(AstNode, int, bool)> seen = <(AstNode, int, bool)>{};
@@ -437,8 +443,8 @@ class _Flow {
   /// [name] 在 [at] 处的定义来源，按词法作用域从里往外找最近的声明：块里排在前面的
   /// 局部变量、`for` 的循环变量（for-in 取迭代对象与循环体里 `if` 条件中的
   /// `endsWith(...)` 扩展名过滤）、形参、字段、顶层变量，本文件没有的再找 import 进来的
-  /// 公开顶层变量；取它的初值，再加上该作用域里对它的 `=` 赋值右侧与往里写的调用实参
-  /// （[_writes]）。形参追到调用点实参（[bound] 里的函数是从某个调用点走进来的，形参只取
+  /// 公开顶层变量；取它的初值，再加上该作用域里对它的 `=` 赋值右侧与往它里面写的东西
+  /// （[_writesInto]）。形参追到调用点实参（[bound] 里的函数是从某个调用点走进来的，形参只取
   /// 那个调用点的实参，不串到别的调用点）。
   List<AstNode> _definitions(
     String name,
@@ -454,12 +460,7 @@ class _Flow {
         for (final AssignmentExpression a in _all<AssignmentExpression>(p))
           if (a.operator.lexeme == '=' && _assigns(a.leftHandSide, name))
             a.rightHandSide,
-        for (final MethodInvocation m in _all<MethodInvocation>(p))
-          if (_writes.contains(m.methodName.name) &&
-              m.realTarget is SimpleIdentifier &&
-              (m.realTarget! as SimpleIdentifier).name == name)
-            for (final Argument a in m.argumentList.arguments)
-              a.argumentExpression,
+        ..._writesInto(p, name),
       ];
     }
     return <AstNode>[
@@ -467,6 +468,53 @@ class _Flow {
         for (final AstNode d in u.topLevel(name, public: true))
           if (d is VariableDeclaration) ?d.initializer,
     ];
+  }
+
+  /// 作用域 [scope] 里往名为 [name] 的对象（或它的成员链 `name.sink`）写的东西，不按方法名
+  /// 认：返回 `void` 的方法调用（`add`、`complete`、`sink.add`、`writeln`……）的实参（回调
+  /// 除外，[_isCallback]）、成员
+  /// 赋值 `name.value = x` 的右侧；调用解析不出返回类型（`dynamic`、没解析到）的也算。
+  /// 有返回值的调用（`contains`、`future.then`）是读，不算。
+  List<AstNode> _writesInto(AstNode scope, String name) => <AstNode>[
+    for (final MethodInvocation m in _all<MethodInvocation>(scope))
+      if (_rootName(m.realTarget) == name && _mayWrite(m))
+        for (final Argument a in m.argumentList.arguments)
+          if (!_isCallback(a.argumentExpression)) a.argumentExpression,
+    for (final AssignmentExpression a in _all<AssignmentExpression>(scope))
+      if (a.operator.lexeme == '=' &&
+          switch (a.leftHandSide) {
+            PrefixedIdentifier(:final SimpleIdentifier prefix) =>
+              prefix.name == name,
+            PropertyAccess(:final Expression? realTarget) =>
+              _rootName(realTarget) == name,
+            _ => false,
+          })
+        a.rightHandSide,
+  ];
+
+  /// 成员链 `a.b.c` 最左边的标识符名。
+  static String? _rootName(Expression? e) => switch (e) {
+    SimpleIdentifier(:final String name) => name,
+    PrefixedIdentifier(:final SimpleIdentifier prefix) => prefix.name,
+    PropertyAccess(:final Expression? realTarget) => _rootName(realTarget),
+    _ => null,
+  };
+
+  /// 实参 [e] 是交给方法去调的回调（闭包、函数类型的值）：`xs.forEach(cb)` 不是往 `xs`
+  /// 里写内容；回调形参的来源另按 [_value] 归类。
+  bool _isCallback(Expression e) =>
+      e is FunctionExpression ||
+      _resolved<Expression>(e)?.staticType is FunctionType;
+
+  /// 方法调用 [m] 可能是写入：解析出来返回 `void`，或解析不出返回类型。
+  bool _mayWrite(MethodInvocation m) {
+    if (m.argumentList.arguments.isEmpty) return false;
+    final MethodInvocation? r = _resolved<MethodInvocation>(m);
+    final DartType? type = r?.staticType;
+    return type == null ||
+        type is VoidType ||
+        type is DynamicType ||
+        type is InvalidType;
   }
 
   /// `name = …` 或 `this.name = …` 的左侧。
@@ -1476,14 +1524,16 @@ class _Flow {
     return null;
   }
 
-  /// [subject] 是 Dart 源码文本（判法见文件头）。
-  bool isDartSource(Expression subject, _Bound bound) {
+  /// [subject] 按 Dart 源码文本算的理由（判法见文件头）：追到了 `.dart` 路径为
+  /// [_Verdict.proven]；经过来源未知的形参、或读文件的路径看不出扩展名为
+  /// [_Verdict.undetermined]；不是 Dart 为 null。
+  _Verdict? dartVerdict(Expression subject, _Bound bound) {
     final _Origin o = _Origin();
     _source(subject, bound, 0, o);
-    if (o.paths.any(_dartPath.hasMatch)) return true;
-    if (o.unknown) return true;
-    if (o.paths.any(_otherPath.hasMatch)) return false;
-    return o.opaque;
+    if (o.paths.any(_dartPath.hasMatch)) return _Verdict.proven;
+    if (o.unknown) return _Verdict.undetermined;
+    if (o.paths.any(_otherPath.hasMatch)) return null;
+    return o.opaque ? _Verdict.undetermined : null;
   }
 
   /// 按「文本」追 [n] 的来源：读文件的调用记下路径（[_path]）并记为 opaque；追得进去的

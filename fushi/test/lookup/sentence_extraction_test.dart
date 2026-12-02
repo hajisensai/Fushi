@@ -144,8 +144,9 @@ void main() {
               'reader_selection_scripts.dart must exist to guard against '
               'delimiter drift',
         );
+        // 两张表只在引擎 JS（selection.js）里：只拼 JS，不把 Dart 源码拼进正则扫的语料
+        // （regex_declaration_body_guard_test）。
         final String src = readReaderSources(
-          dart: const <String>['lib/src/reader/reader_selection_scripts.dart'],
           engine: const <String>['selection', 'long_press_drag'],
         );
         // The reader stores the same two tables as JS string literals. Extract

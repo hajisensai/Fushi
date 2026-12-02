@@ -58,41 +58,59 @@ import 'regex_dart_source_capture_ledger.dart';
 ///   `regex_dart_source_capture_ledger.dart`，只减不增、登记数与现状相等，按批改走
 ///   语法树（BUG-5766）。
 ///
-/// [_notDartSource]：判据看不出语料是 Dart 以外（Dart 文件里拼进来的 JS 语料这类），按
-/// 「文件 → 正则原文 → 实际语料」逐条写明。调用方在别的测试文件的 helper 不用登记，判据会
-/// 追到调用点（见上）。
-const Map<String, Map<String, String>>
-_notDartSource = <String, Map<String, String>>{
-  'test/lookup/sentence_extraction_test.dart': <String, String>{
-    // `\$field: '([^']*)'` 的 `$field` 追到两处调用点的实参。
-    r"sentenceDelimiters: '([^']*)'": 'JS（readReaderSources 拼进来的阅读器引擎脚本对象字段）',
-    r"trailingSentenceChars: '([^']*)'":
-        'JS（readReaderSources 拼进来的阅读器引擎脚本对象字段）',
-  },
-  // 下面几条是判据收紧（#4830：覆写树外接口的替身、流进树外形参的回调来源未知）后证明不了
-  // 不是 Dart 的值捕获，语料按实际写明。
-  'test/srs/srs_card_tokens_test.dart': <String, String>{
-    r'--fushi-srs-radius:([0-9.]+)':
-        'CSS（srsCardAppearanceCss 生成的卡片样式表；fontUrl 回调流进 lib，来源判不了）',
-    r'--fushi-srs-surface-container:(#[0-9a-f]{6}|rgba\([^)]*\))':
-        'CSS（srsCardAppearanceCss 生成的卡片样式表；fontUrl 回调流进 lib，来源判不了）',
-  },
-  'test/srs/srs_card_appearance_test.dart': <String, String>{
-    r'--fushi-srs-accent:(#[0-9a-f]{6});':
-        'CSS（srsCardAppearanceCss 生成的卡片样式表；fontUrl 回调流进 lib，来源判不了）',
-  },
-  'test/utils/system_tts_voices_test.dart': <String, String>{
-    r"\$fushiToken = '([0-9a-f]+)'":
-        'PowerShell（startProcess 回调收到的 -EncodedCommand 解码出的 worker 启动脚本）',
-  },
-  'test/utils/desktop_audio_clipper_test.dart': <String, String>{
-    r'^0:s:(\d+)$': 'ffmpeg 命令行参数（FfmpegBackend.run 替身收到的 -map 实参）',
-  },
-  'test/sync/interconnect_torrent_engine_backend_test.dart': <String, String>{
-    r'btih:([0-9a-f]{40})':
-        'magnet URI（TorrentEngineBackend.addTorrent 替身收到的磁力链接）',
-  },
-};
+/// [_notDartSource]：判据**判不了来源**（[RegexCapture.proven] 为假：经过来源未知的形参、
+/// 或读的路径看不出扩展名）而实际语料是 Dart 以外的值捕获，按「文件 → 正则原文 →（实际
+/// 语料, 命中处数）」逐条写明。只豁免判不了来源的；已证明是 Dart（追到 `.dart` 路径）的照红。
+/// 处数与现状相等、只减不增（与账本同一机制）：多出来的不许往这里加，少了就改小 / 删掉。
+/// 调用方在别的测试文件的 helper 不用登记，判据会追到调用点（见上）。
+const Map<String, Map<String, (String, int)>> _notDartSource =
+    <String, Map<String, (String, int)>>{
+      'test/lookup/sentence_extraction_test.dart': <String, (String, int)>{
+        // `\$field: '([^']*)'` 的 `$field` 追到两处调用点的实参。
+        r"sentenceDelimiters: '([^']*)'": (
+          'JS（readReaderSources 读的阅读器引擎脚本 selection.js 的对象字段）',
+          1,
+        ),
+        r"trailingSentenceChars: '([^']*)'": (
+          'JS（readReaderSources 读的阅读器引擎脚本 selection.js 的对象字段）',
+          1,
+        ),
+      },
+      // 下面几条是判据收紧（#4830：覆写树外接口的替身、流进树外形参的回调来源未知）后证明不了
+      // 不是 Dart 的值捕获，语料按实际写明。
+      'test/srs/srs_card_tokens_test.dart': <String, (String, int)>{
+        r'--fushi-srs-radius:([0-9.]+)': (
+          'CSS（srsCardAppearanceCss 生成的卡片样式表；fontUrl 回调流进 lib，来源判不了）',
+          1,
+        ),
+        r'--fushi-srs-surface-container:(#[0-9a-f]{6}|rgba\([^)]*\))': (
+          'CSS（srsCardAppearanceCss 生成的卡片样式表；fontUrl 回调流进 lib，来源判不了）',
+          1,
+        ),
+      },
+      'test/srs/srs_card_appearance_test.dart': <String, (String, int)>{
+        r'--fushi-srs-accent:(#[0-9a-f]{6});': (
+          'CSS（srsCardAppearanceCss 生成的卡片样式表；fontUrl 回调流进 lib，来源判不了）',
+          1,
+        ),
+      },
+      'test/utils/system_tts_voices_test.dart': <String, (String, int)>{
+        r"\$fushiToken = '([0-9a-f]+)'": (
+          'PowerShell（startProcess 回调收到的 -EncodedCommand 解码出的 worker 启动脚本）',
+          1,
+        ),
+      },
+      'test/utils/desktop_audio_clipper_test.dart': <String, (String, int)>{
+        r'^0:s:(\d+)$': ('ffmpeg 命令行参数（FfmpegBackend.run 替身收到的 -map 实参）', 3),
+      },
+      'test/sync/interconnect_torrent_engine_backend_test.dart':
+          <String, (String, int)>{
+            r'btih:([0-9a-f]{40})': (
+              'magnet URI（TorrentEngineBackend.addTorrent 替身收到的磁力链接）',
+              1,
+            ),
+          },
+    };
 
 /// 本守卫与扫描器自身（样例都在字符串里，不是调用）。
 const Set<String> _self = <String>{
@@ -918,6 +936,51 @@ Future<String> snapshot(Runner git) async {
     );
   });
 
+  test('判据自检：已证明是 Dart 与来源判不了分开报；写进同一对象的实参算来源', () async {
+    // [RegexCapture.proven]：追到 `.dart` 路径为真；只经过来源未知的形参为假（只有后者能进
+    // _notDartSource）。
+    Future<List<RegexCapture>> scan(
+      String body,
+    ) => dartSourceRegexCapturesIn(<String, String>{
+      'test/a/a_test.dart':
+          "import 'dart:async';\nimport 'dart:io';\n"
+          "String? cap(String t) => RegExp(r'x: (\\w+)').firstMatch(t)?.group(1);\n"
+          'void main() {\n$body\n}\n',
+    }, 'test/a/a_test.dart');
+    final List<RegexCapture> proven = await scan(
+      "  cap(File('lib/a.dart').readAsStringSync());",
+    );
+    expect(proven.single.proven, isTrue, reason: '追到了 .dart 路径');
+    final List<RegexCapture> undetermined = await scan(
+      '  final List<void Function(String)> hs = <void Function(String)>[];\n'
+      '  hs.add((String t) { cap(t); });',
+    );
+    expect(
+      undetermined.single.proven,
+      isFalse,
+      reason: '回调存进 List 由谁调看不到：来源判不了，不是已证明',
+    );
+    // Completer / StreamController：接收者追到对象，同对象上写入方法的实参都是来源。
+    expect(
+      (await scan(
+        '  final Completer<String> c = Completer<String>();\n'
+        '  c.future.then((String t) => cap(t));\n'
+        "  c.complete(File('lib/a.dart').readAsStringSync());",
+      )).length,
+      1,
+      reason: 'complete 的实参是 future 的来源',
+    );
+    expect(
+      (await scan(
+        '  final StreamController<String> c = StreamController<String>();\n'
+        '  c.stream.listen((String t) => cap(t));\n'
+        "  c.sink.add(File('.github/workflows/x.yml').readAsStringSync());",
+      )).length,
+      0,
+      reason: 'sink.add 写进去的只是 YAML',
+    );
+  });
+
   test('test/ 下不拿正则从 Dart 源码原文抠值；其余正则捕获只减不增', () async {
     final Map<String, List<RegexCapture>> found =
         <String, List<RegexCapture>>{};
@@ -936,9 +999,11 @@ Future<String> snapshot(Runner git) async {
       final List<RegexCapture> hits = await dartSourceRegexCaptures(tree, path);
       if (hits.isNotEmpty) found[path] = hits;
     }
-    bool exempt(String path, RegexCapture c) => c.patterns.any(
-      (String p) => _notDartSource[path]?.containsKey(p) ?? false,
-    );
+    bool exempt(String path, RegexCapture c) =>
+        !c.proven &&
+        c.patterns.any(
+          (String p) => _notDartSource[path]?.containsKey(p) ?? false,
+        );
     final List<String> problems = <String>[
       for (final MapEntry<String, List<RegexCapture>> f in found.entries)
         for (final RegexCapture c in f.value)
@@ -946,13 +1011,24 @@ Future<String> snapshot(Runner git) async {
             '${f.key}:${c.line} ${c.patterns.join(' | ')} —— 抠 Dart 源码里的值，'
                 '改用 dart_decl_ast.dart（initializer / namedArgumentNodes / '
                 'callsNamed / namedArgumentOf / body）',
-      for (final MapEntry<String, Map<String, String>> f
+      for (final MapEntry<String, Map<String, (String, int)>> f
           in _notDartSource.entries)
-        for (final String pattern in f.value.keys)
-          if (!(found[f.key] ?? const <RegexCapture>[]).any(
-            (RegexCapture c) => c.valueCapture && c.patterns.contains(pattern),
-          ))
-            '${f.key} 的 $pattern 已不再命中，从 _notDartSource 删掉',
+        for (final MapEntry<String, (String, int)> e in f.value.entries)
+          if ((found[f.key] ?? const <RegexCapture>[])
+                  .where(
+                    (RegexCapture c) =>
+                        c.valueCapture &&
+                        !c.proven &&
+                        c.patterns.contains(e.key),
+                  )
+                  .length
+              case final int now when now != e.value.$2)
+            now > e.value.$2
+                ? '${f.key} 的 ${e.key} 判不了来源的值捕获 ${e.value.$2} → $now：'
+                      '新增的改走语法树或改进判据，不许往 _notDartSource 里加'
+                : '${f.key} 的 ${e.key} 判不了来源的值捕获已从 ${e.value.$2} 减到 '
+                      '$now：把 _notDartSource 里的处数改成 $now'
+                      '${now == 0 ? '（删掉这一条）' : ''}',
     ];
     final Map<String, int> counts = <String, int>{
       for (final MapEntry<String, List<RegexCapture>> f in found.entries)

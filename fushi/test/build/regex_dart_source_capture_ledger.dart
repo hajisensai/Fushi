@@ -4,6 +4,15 @@
 /// 与「抠值」是同一类问题：正则扫的是带注释的原文，注释掉的代码照样被当成真实现。按批改走
 /// `test/helpers/dart_decl_ast.dart` 的语法树查询，改完一个文件就把它的登记数改成现状
 /// （清零就删掉这一行）；只减不增、登记数与现状相等，守卫会对不上就红。
+///
+/// 带注释的两类条目不是「抠 Dart 源码」，是判据证明不了「不是 Dart」（#4830 判据收紧后
+/// 重定基线）：
+/// - 「回调形参由树外代码喂入」：回调交给树外方法，形参类型不是接收者的类型参数；
+/// - 「覆写树外接口的替身」：树外代码可能按接口调它；
+/// - 「同对象写入方法的实参算来源」：对象上返回 `void` 的方法 / 成员赋值写进去的东西
+///   一律算它的来源，其中有判不了的。
+/// 它们的出路是**改进判据**让它能证明来源（降下来再改登记数），不是把测试挪出 `test/`、
+/// 换写法躲开判据。
 const Map<String, int> regexDartSourceCaptureLedger = <String, int>{
   'test/android/local_audio_null_reading_query_guard_test.dart': 1,
   'test/android/notification_small_icon_guard_test.dart': 1,
@@ -102,6 +111,8 @@ const Map<String, int> regexDartSourceCaptureLedger = <String, int>{
       1,
   'test/media/video/video_control_layout_test.dart': 1,
   'test/media/video/video_import_dialog_error_handling_test.dart': 1,
+  // 同对象写入方法的实参算来源后判不了（#4830，判据收紧后重定基线）
+  'test/media/video/youtube_range_relay_test.dart': 1,
   'test/mining/gal_hook_session_controller_test.dart': 1,
   'test/mining/offline_installer_guard.dart': 1,
   'test/model_assets/model_asset_provisioning_guard_test.dart': 5,
@@ -134,6 +145,8 @@ const Map<String, int> regexDartSourceCaptureLedger = <String, int>{
   'test/reader/lyrics_highlight_color_test.dart': 1,
   // 回调形参由树外代码喂入（树外形参按类型判，#4830 判据收紧后重定基线）
   'test/reader/masked_illustration_cover_test.dart': 1,
+  // 同对象写入方法的实参算来源后判不了（#4830，判据收紧后重定基线）
+  'test/reader/reader_favorite_coordinates_test.dart': 1,
   'test/reader/reader_image_multicol_fit_guard_test.dart': 2,
   'test/reader/reader_js_bridge_guard_test.dart': 1,
   'test/reader/reader_webview_overscroll_never_guard_test.dart': 1,
@@ -157,6 +170,8 @@ const Map<String, int> regexDartSourceCaptureLedger = <String, int>{
   'test/sync/cloud_json_asset_transport_test.dart': 4,
   // 回调形参由树外代码喂入（树外形参按类型判，#4830 判据收紧后重定基线）
   'test/sync/fushi_api_server_access_test.dart': 1,
+  // 同对象写入方法的实参算来源后判不了（#4830，判据收紧后重定基线）
+  'test/sync/fushi_sync_server_bluray_test.dart': 1,
   // 回调形参由树外代码喂入（树外形参按类型判，#4830 判据收紧后重定基线）
   'test/sync/google_drive_listing_test.dart': 1,
   // 覆写树外接口的替身，树外代码可能按接口调（#4830 接口分派判据）
@@ -164,6 +179,8 @@ const Map<String, int> regexDartSourceCaptureLedger = <String, int>{
   'test/sync/interconnect_host_sync_lock_test.dart': 1,
   // 回调形参由树外代码喂入（树外形参按类型判，#4830 判据收紧后重定基线）
   'test/sync/interconnect_package_download_resume_test.dart': 1,
+  // 同对象写入方法的实参算来源后判不了（#4830，判据收紧后重定基线）
+  'test/sync/interconnect_plugin_relay_test.dart': 1,
   'test/sync/manga_ocr_output_atomic_readers_guard_test.dart': 1,
   // 回调形参由树外代码喂入（树外形参按类型判，#4830 判据收紧后重定基线）
   'test/sync/onedrive_upload_session_test.dart': 1,
@@ -186,6 +203,10 @@ const Map<String, int> regexDartSourceCaptureLedger = <String, int>{
   // 回调形参由树外代码喂入（树外形参按类型判，#4830 判据收紧后重定基线）
   'test/utils/misc/update_download_sources_test.dart': 1,
   'test/utils/misc/update_stack_single_source_guard_test.dart': 6,
+  // 同对象写入方法的实参算来源后判不了（#4830，判据收紧后重定基线）
+  'test/utils/net/app_native_proxy_pinned_origin_test.dart': 1,
+  // 同对象写入方法的实参算来源后判不了（#4830，判据收紧后重定基线）
+  'test/utils/net/app_native_proxy_tls_origin_test.dart': 1,
   'test/widgets/adaptive_modal_sheet_dismissible_test.dart': 1,
   'test/widgets/glass/fushi_icon_test.dart': 1,
   'test/widgets/glass/glass_premium_own_layer_guard_test.dart': 1,
