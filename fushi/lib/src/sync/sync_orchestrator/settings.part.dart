@@ -56,11 +56,19 @@ extension _SyncOrchestratorSettings on SyncOrchestrator {
       if (adopt.isNotEmpty) {
         report.settingsImported += await applyAdoptedSettings(_db, adopt);
       }
+      // 状态表的字段（BUG-5780）：同一份快照、同一条逐字段 LWW 规则。
+      final Set<String> stateAdopted = await _db.applyStateSyncEntries(
+        foldStateSyncEntries(<Iterable<StateSyncEntry>>[
+          for (final SettingsSnapshot p in peers) p.state.values,
+        ]).values,
+      );
+      report.settingsImported += stateAdopted.length;
 
       // 采纳之后再拍本机快照：发出去的是合并后的结果，对端下一轮看到的就是一致的值。
       final SettingsSnapshot own = SettingsSnapshot(
         deviceId: deviceId,
         entries: await loadLocalPortableSettings(_db),
+        state: await loadLocalStateSyncEntries(_db),
       );
       if (own.canonicalJson() != ownPrev?.canonicalJson()) {
         await _backend.putJsonAsset(ns, ownName, own.toJson());
@@ -70,6 +78,11 @@ extension _SyncOrchestratorSettings on SyncOrchestrator {
           previous: ownPrev?.entries ?? const <String, PortableSettingValue>{},
           current: own.entries,
           adopted: adopt.keys.toSet(),
+        );
+        report.settingsExported += countOutgoingStateChanges(
+          previous: ownPrev?.state ?? const <String, StateSyncEntry>{},
+          current: own.state,
+          adopted: stateAdopted,
         );
       }
     } catch (e) {

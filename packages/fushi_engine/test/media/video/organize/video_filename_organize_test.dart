@@ -311,12 +311,17 @@ void main() {
           title: 'ぼっち・ざ・ろっく！ Re:',
           videoPath: video,
           subtitleSource: Value<String?>(subtitle),
-          secondarySubtitleSource: const Value<String?>('embedded:2'),
         ),
       );
       await VideoProgressStore.of(
         db,
       ).putPosition(VideoProgressKey('video/re'), positionMs: 12345, at: 0);
+      await db.patchVideoPlaybackSettings(
+        'video/re',
+        const VideoPlaybackSettingsCompanion(
+          secondarySubtitle: Value<String?>('embedded:2'),
+        ),
+      );
       await db
           .into(db.videoMetadataWorks)
           .insert(
@@ -382,7 +387,10 @@ void main() {
       final VideoBookRow row = await book('video/re');
       expect(row.videoPath, p.normalize(newVideo()));
       expect(row.subtitleSource, p.normalize(newSubtitle()));
-      expect(row.secondarySubtitleSource, 'embedded:2');
+      expect(
+        (await db.getVideoPlaybackSettings('video/re'))?.secondarySubtitle,
+        'embedded:2',
+      );
       expect(row.lastPositionMs, 12345);
       final List<VideoFileSpecRow> specs = await db
           .select(db.videoFileSpecs)

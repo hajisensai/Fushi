@@ -428,7 +428,6 @@ void main() {
       videoPath: videoPath,
       lastPositionMs: 0,
       currentEpisode: 0,
-      delayMs: 0,
       streamSpecJson: StreamVideoSpec(
         subtitleUrl: subtitleUrl,
         subtitleFileName: 'ep1.srt',

@@ -807,7 +807,7 @@ class GalAttachedTextController extends ChangeNotifier {
     final String? exeSha256 = _exeSha256;
     if (exePath == null || exeSha256 == null) return;
     final Object? stored = _preferenceReader(
-      GalLookupSurfaceProfileV1.preferenceKeyForExePath(exePath),
+      GalLookupSurfaceProfileV1.storeKeyForExePath(exePath),
     );
     if (stored == null || stored == '') return;
     try {
@@ -1724,8 +1724,9 @@ class GalAttachedTextController extends ChangeNotifier {
     final String? exePath = _exePath;
     final String? exeSha256 = _exeSha256;
     if (target == null || exePath == null || exeSha256 == null) return false;
-    final String preferenceKey =
-        GalLookupSurfaceProfileV1.preferenceKeyForExePath(exePath);
+    final String preferenceKey = GalLookupSurfaceProfileV1.storeKeyForExePath(
+      exePath,
+    );
     // 加固（非已复现 bug）：`_profile` 为 null 时旧实现直接新建一份 `variants: []` 的
     // profile 落盘。正常路径下 `_loadProfile()` 已经把磁盘那份读进来了，所以 null 通常
     // 意味着磁盘本来就空；但只要磁盘上存在一份**能解析**的 profile，就不该被这里新建的
@@ -1913,7 +1914,7 @@ class GalAttachedTextController extends ChangeNotifier {
       reason: 'profile_cleared',
     );
     final Future<void> persistence = _writePreference(
-      GalLookupSurfaceProfileV1.preferenceKeyForExePath(exePath),
+      GalLookupSurfaceProfileV1.storeKeyForExePath(exePath),
       '',
     );
     try {
@@ -2249,7 +2250,7 @@ class GalAttachedTextController extends ChangeNotifier {
 
   Future<void> _persistProfile(GalLookupSurfaceProfileV1 profile) =>
       _writePreference(
-        GalLookupSurfaceProfileV1.preferenceKeyForExePath(profile.exePath),
+        GalLookupSurfaceProfileV1.storeKeyForExePath(profile.exePath),
         jsonEncode(profile.toJson()),
       );
 

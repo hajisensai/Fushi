@@ -28,14 +28,7 @@ import 'package:fushi_engine/media/video/progress/video_progress_store.dart';
 import 'package:fushi_engine/media/video/video_path_migration.dart';
 import 'package:fushi_engine/media/video/video_storage.dart';
 import 'package:fushi_engine/sync/deletion_propagation.dart';
-import 'package:fushi_engine/sync/fushi_library_host_service.dart'
-    show
-        videoRemoteAudioTrackAtPrefKey,
-        videoRemoteAudioTrackPrefKey,
-        videoRemoteDelayAtPrefKey,
-        videoRemoteDelayPrefKey,
-        videoRemoteSecondaryDelayAtPrefKey,
-        videoRemoteSecondaryDelayPrefKey;
+import 'package:fushi_engine/media/video/video_playback_settings_store.dart';
 import 'package:fushi_engine/utils/misc/fushi_time_format.dart';
 import 'package:fushi_engine/foundation/engine_log.dart';
 import 'package:fushi_engine/foundation/engine_paths.dart';
@@ -145,6 +138,9 @@ class VideoBookRepository {
   const VideoBookRepository(this._db);
 
   final FushiDatabase _db;
+
+  VideoPlaybackSettingsStore get _playbackSettings =>
+      VideoPlaybackSettingsStore(_db);
 
   /// 本仓库读写的库实例。后台写手经它登记后台工作
   /// （[FushiDatabase.runBackgroundWork]，换库的生命周期边界）。
@@ -946,11 +942,19 @@ class VideoBookRepository {
     final Map<String, Map<String, String>> pendingOverrideKeys =
         <String, Map<String, String>>{};
     if (!moved.isEmpty) {
-      for (final VideoBookRow row in await _db.allVideoBooks()) {
+      final List<VideoBookRow> books = await _db.allVideoBooks();
+      // 副字幕源在逐条播放设置里（v183 F5b），按 uid 一次读齐。
+      final Map<String, VideoPlaybackSettingsRow> settings =
+          await _playbackSettings.rows(<String>[
+            for (final VideoBookRow row in books) row.bookUid,
+          ]);
+      for (final VideoBookRow row in books) {
+        final String? secondarySubtitle =
+            settings[row.bookUid]?.secondarySubtitle;
         final VideoPathRemap remap = remapVideoBookPaths(
           videoPath: row.videoPath,
           subtitleSource: row.subtitleSource,
-          secondarySubtitleSource: row.secondarySubtitleSource,
+          secondarySubtitleSource: secondarySubtitle,
           moved: moved,
         );
         if (!remap.isEmpty) pending[row.bookUid] = remap;
@@ -964,7 +968,7 @@ class VideoBookRepository {
             videoPath: row.videoPath,
             playlistJson: row.playlistJson,
             subtitleSource: row.subtitleSource,
-            secondarySubtitleSource: row.secondarySubtitleSource,
+            secondarySubtitleSource: secondarySubtitle,
             moved: moved,
           ),
         );
@@ -1192,9 +1196,6 @@ class VideoBookRepository {
             subtitleSource: remap.subtitleSource == null
                 ? const Value.absent()
                 : Value<String?>(remap.subtitleSource),
-            secondarySubtitleSource: remap.secondarySubtitleSource == null
-                ? const Value.absent()
-                : Value<String?>(remap.secondarySubtitleSource),
             playlistJson: playlist == null
                 ? const Value.absent()
                 : Value<String?>(playlist),
@@ -1203,6 +1204,10 @@ class VideoBookRepository {
                 : Value<String?>(cover),
           ),
         );
+        final String? secondary = remap.secondarySubtitleSource;
+        if (secondary != null) {
+          await _playbackSettings.relocateSecondarySubtitle(bookUid, secondary);
+        }
       }
     });
     return touchedBooks.length;
@@ -1216,81 +1221,46 @@ class VideoBookRepository {
   Future<void> updatePlaylistJson(String bookUid, String playlistJson) =>
       _db.updateVideoBookPlaylistJson(bookUid, playlistJson);
 
-  /// 更新音画延迟（毫秒）：字幕 cue 同步偏移，跨重启保留。
-  Future<void> updateDelayMs(String bookUid, int delayMs) =>
-      _db.updateVideoBookDelayMs(bookUid, delayMs);
-
-  /// 更新副字幕独立调轴（毫秒，schema v86，TODO-2837）。[secondaryDelayMs] 为
-  /// null = 清除独立值（副字幕回到跟随主字幕 [updateDelayMs] 的值）。
-  Future<void> updateSecondaryDelayMs(String bookUid, int? secondaryDelayMs) =>
-      _db.updateVideoBookSecondaryDelayMs(bookUid, secondaryDelayMs);
-
   /// 更新用户选中的字幕源（外挂存绝对路径；内嵌存 `embedded:<n>`；用户显式关闭存
   /// `off:` 哨兵 `SubtitleSource.offSentinel`，TODO-818；null=无偏好/从未选过，按
   /// 「自动选默认」恢复，与「显式关闭」区分，勿混用）。
   Future<void> updateSubtitleSource(String bookUid, String? subtitleSource) =>
       _db.updateVideoBookSubtitleSource(bookUid, subtitleSource);
 
-  /// 更新用户选中的副字幕源（TODO-857 视频双字幕 Path A）：与 [updateSubtitleSource]
-  /// 同款四态编码（外挂绝对路径 / `embedded:<n>` / `off:` / null）。副字幕由 libmpv
-  /// `secondary-sid` 自渲染（不进 cue 流，不可查词），故无 cue，独立于 cue 事务写入。
-  Future<void> updateSecondarySubtitleSource(
-    String bookUid,
-    String? secondarySubtitleSource,
-  ) => _db.updateVideoBookSecondarySubtitleSource(
-    bookUid,
-    secondarySubtitleSource,
-  );
-
-  /// 更新用户选中的音轨 id（libmpv `AudioTrack.id`；清除存 null）。
-  Future<void> updateAudioTrackId(String bookUid, String? audioTrackId) =>
-      _db.updateVideoBookAudioTrackId(bookUid, audioTrackId);
-
   /// 更新系列（合集）级音轨偏好（schema v52，同系列音轨记忆）。合集内任一集选音轨
   /// 写这里，全系列共享；null=清除（加载回退各集 per-book / libmpv 默认）。
   ///
   /// 互联 LWW 盖戳（播放偏好同步泛化批）：与 [updateCollectionSubtitleDelayMs]
-  /// 同纪律，把值 + now 镜像进每个视频成员的 `video_remote_audio_track_` 键对。
+  /// 同纪律，把值 + now 镜像进每个视频成员的逐条播放设置（`video_playback_settings` 带戳字段）。
   Future<void> updateCollectionAudioTrackId(
     int collectionId,
     String? audioTrackId,
   ) async {
     await _db.updateMediaCollectionAudioTrackId(collectionId, audioTrackId);
     if (audioTrackId == null) return;
-    await _stampCollectionMemberPrefs(
-      collectionId,
-      valueKeyOf: videoRemoteAudioTrackPrefKey,
-      atKeyOf: videoRemoteAudioTrackAtPrefKey,
-      value: audioTrackId,
-    );
-  }
-
-  /// 把系列级播放偏好的值 + now 镜像进合集全体视频成员的互联 LWW 键对（内部
-  /// 共享骨架；见 [updateCollectionSubtitleDelayMs] 的动机注释）。
-  Future<void> _stampCollectionMemberPrefs(
-    int collectionId, {
-    required String Function(String uid) valueKeyOf,
-    required String Function(String uid) atKeyOf,
-    required String value,
-  }) async {
     final int nowMs = DateTime.now().millisecondsSinceEpoch;
-    for (final MediaCollectionItemRow item in await _db.getCollectionItems(
-      collectionId,
-    )) {
-      if (item.mediaType != MediaKind.video.dbValue) continue;
-      await _db.setPrefTyped<String>(valueKeyOf(item.entryKey), value);
-      await _db.setPrefTyped<int>(atKeyOf(item.entryKey), nowMs);
+    for (final String uid in await _collectionVideoMemberUids(collectionId)) {
+      await _playbackSettings.stampAudioTrack(uid, audioTrackId, atMs: nowMs);
     }
   }
+
+  /// 合集全体视频成员的 uid（系列级播放偏好镜像进各成员的互联 LWW 字段用）。
+  Future<List<String>> _collectionVideoMemberUids(int collectionId) async =>
+      <String>[
+        for (final MediaCollectionItemRow item in await _db.getCollectionItems(
+          collectionId,
+        ))
+          if (item.mediaType == MediaKind.video.dbValue) item.entryKey,
+      ];
 
   /// 更新系列（合集）级字幕调轴（音画延迟毫秒，schema v52，同系列调轴记忆）。合集内
   /// 任一集调轴写这里，全系列共享；null=清除（加载回退各集 per-book / 0）。
   ///
   /// 互联 LWW 盖戳（BUG-1620 系列级半边）：系列级调轴对**全体成员**生效，故把
-  /// 值 + now 镜像进每个视频成员的 `video_remote_delay_` prefs 对——host 侧
+  /// 值 + now 镜像进每个视频成员的逐条播放设置（带戳字段）——host 侧
   /// getVideoDelay / 清单以带戳值参与「严格较新者胜」，否则对端上报过一次后，本机
   /// 的系列级调轴（col 无戳恒 0）对那台设备永远传不出去。null（清除）只清系列级
-  /// 列、不动 prefs（清除语义 = 回退 per-book，成员 prefs 里的历史带戳值仍是
+  /// 列、不动成员行（清除语义 = 回退 per-book，成员行里的历史带戳值仍是
   /// 「最后一次实际调轴」的事实）。
   Future<void> updateCollectionSubtitleDelayMs(
     int collectionId,
@@ -1299,18 +1269,8 @@ class VideoBookRepository {
     await _db.updateMediaCollectionSubtitleDelayMs(collectionId, delayMs);
     if (delayMs == null) return;
     final int nowMs = DateTime.now().millisecondsSinceEpoch;
-    for (final MediaCollectionItemRow item in await _db.getCollectionItems(
-      collectionId,
-    )) {
-      if (item.mediaType != MediaKind.video.dbValue) continue;
-      await _db.setPrefTyped<int>(
-        videoRemoteDelayPrefKey(item.entryKey),
-        delayMs,
-      );
-      await _db.setPrefTyped<int>(
-        videoRemoteDelayAtPrefKey(item.entryKey),
-        nowMs,
-      );
+    for (final String uid in await _collectionVideoMemberUids(collectionId)) {
+      await _playbackSettings.stampDelay(uid, delayMs, atMs: nowMs);
     }
   }
 
@@ -1327,12 +1287,10 @@ class VideoBookRepository {
       collectionId,
       delayMs,
     );
-    await _stampCollectionMemberPrefs(
-      collectionId,
-      valueKeyOf: videoRemoteSecondaryDelayPrefKey,
-      atKeyOf: videoRemoteSecondaryDelayAtPrefKey,
-      value: delayMs?.toString() ?? '',
-    );
+    final int nowMs = DateTime.now().millisecondsSinceEpoch;
+    for (final String uid in await _collectionVideoMemberUids(collectionId)) {
+      await _playbackSettings.stampSecondaryDelay(uid, delayMs, atMs: nowMs);
+    }
   }
 
   /// 更新视频封面图绝对路径（书架/视频库长按菜单手动设置封面）。
@@ -1525,6 +1483,9 @@ class VideoBookRepository {
         (imagePathsByBook[owner] ??= <String>[]).add(row.path);
       }
     }
+    // 副字幕源在逐条播放设置里，与行同事务删（v183 F5b）：同样删前快照。
+    final Map<String, VideoPlaybackSettingsRow> settingsByBook =
+        await _playbackSettings.rows(uids);
     final List<VideoBookDeleteFailure> failures = <VideoBookDeleteFailure>[];
     List<VideoBookRow> deletedRows;
     try {
@@ -1573,7 +1534,8 @@ class VideoBookRepository {
           bookUid: book.bookUid,
           coverPath: book.coverPath,
           subtitlePath: book.subtitleSource,
-          secondarySubtitlePath: book.secondarySubtitleSource,
+          secondarySubtitlePath:
+              settingsByBook[book.bookUid]?.secondarySubtitle,
           videoPath: book.videoPath,
           playlistJson: book.playlistJson,
           imagePaths: imagePathsByBook[book.bookUid] ?? const <String>[],
@@ -1588,6 +1550,11 @@ class VideoBookRepository {
       final List<VideoBookRow> survivors = deleted.isEmpty
           ? const <VideoBookRow>[]
           : await listAll();
+      // 幸存行的副字幕源在逐条播放设置里（v183 F5b），同样只读一次。
+      final Map<String, VideoPlaybackSettingsRow> survivorSettings =
+          await _playbackSettings.rows(<String>[
+            for (final VideoBookRow row in survivors) row.bookUid,
+          ]);
       // 选择器导入副本（iOS 容器 `tmp/` 里 app 拷出来的整份视频，BUG-2863）是 app
       // 自有资产：没勾「同时删除本地文件」也要回收，只是候选限定在副本目录之内，
       // 用户自己的原件仍然只听勾选框的。只是几个目录路径，提到回收之前取，好让
@@ -1610,6 +1577,7 @@ class VideoBookRepository {
         await _reclaimDeletedVideoBooksAssetsUnlocked(
           deleted,
           survivors,
+          survivorSettings,
           onProgress: onReclaimProgress == null ? null : report,
         );
       }
@@ -1622,7 +1590,7 @@ class VideoBookRepository {
           ...referencedLocalVideoPaths(survivors),
           // 幸存行手动挂着的外挂字幕也进护栏：它可能正躺在被删视频旁边、名字还
           // 对得上（用户给 B.mkv 挂了 A.ja.srt），那也不能删。
-          ...referencedLocalSubtitlePaths(survivors),
+          ...referencedLocalSubtitlePaths(survivors, survivorSettings),
           // 调用方声明「这些文件已归别处所有」（纯音频搬进音乐库后曲目还指着它，
           // BUG-4175）：iOS 选择器副本也不回收。
           for (final String path in keepLocalFiles) platformPathKey(path),
@@ -1768,17 +1736,23 @@ class VideoBookRepository {
         imagePaths: deletedImagePaths,
       );
       List<VideoBookRow> survivors;
+      Map<String, VideoPlaybackSettingsRow> survivorSettings;
       try {
         survivors = await listAll();
+        survivorSettings = await _playbackSettings.rows(<String>[
+          for (final VideoBookRow row in survivors) row.bookUid,
+        ]);
       } catch (e, stack) {
         fushiDebugPrint(
           'VideoBookRepository: video asset cleanup failed: $e\n$stack',
         );
         return;
       }
-      await _reclaimDeletedVideoBooksAssetsUnlocked(<_DeletedVideoSnapshot>[
-        snapshot,
-      ], survivors);
+      await _reclaimDeletedVideoBooksAssetsUnlocked(
+        <_DeletedVideoSnapshot>[snapshot],
+        survivors,
+        survivorSettings,
+      );
     }).whenComplete(lease.release);
   }
 
@@ -1797,7 +1771,8 @@ class VideoBookRepository {
   /// 字幕缓存各一本一步），每步做完才报。
   Future<void> _reclaimDeletedVideoBooksAssetsUnlocked(
     List<_DeletedVideoSnapshot> deleted,
-    List<VideoBookRow> survivors, {
+    List<VideoBookRow> survivors,
+    Map<String, VideoPlaybackSettingsRow> survivorSettings, {
     void Function(int done)? onProgress,
   }) async {
     if (deleted.isEmpty) return;
@@ -1809,7 +1784,7 @@ class VideoBookRepository {
         if (!deletedUids.contains(row.bookUid)) row,
     ];
     final ({Set<String> covers, Set<String> subtitles}) refs =
-        referencedAssetPathsOf(others);
+        referencedAssetPathsOf(others, survivorSettings);
     try {
       // 护栏集合只规范化一次（BUG-4748：原来每本各算一遍 = O(删除数 × 幸存数)）。
       await VideoStorage.deleteBooksAssets(
@@ -1992,17 +1967,25 @@ class VideoBookRepository {
   /// 引用集，避免被删 book 自己的路径反而把自己的资产护住不删）。
   Future<({Set<String> covers, Set<String> subtitles})>
   collectReferencedAssetPaths({String? excludeBookUid}) async {
-    final List<VideoBookRow> all = await listAll();
-    return referencedAssetPathsOf(<VideoBookRow>[
-      for (final VideoBookRow row in all)
+    final List<VideoBookRow> rows = <VideoBookRow>[
+      for (final VideoBookRow row in await listAll())
         if (excludeBookUid == null || row.bookUid != excludeBookUid) row,
-    ]);
+    ];
+    return referencedAssetPathsOf(
+      rows,
+      await _playbackSettings.rows(<String>[
+        for (final VideoBookRow row in rows) row.bookUid,
+      ]),
+    );
   }
 
   /// [collectReferencedAssetPaths] 的纯函数内核：从一份已读好的行列表派生引用集
   /// （批量删除回收时幸存行只读一次、多处复用，BUG-2754）。
+  ///
+  /// [settings] 是这些行的逐条播放设置（副字幕源在那张表里，v183 F5b）。
   static ({Set<String> covers, Set<String> subtitles}) referencedAssetPathsOf(
     Iterable<VideoBookRow> rows,
+    Map<String, VideoPlaybackSettingsRow> settings,
   ) {
     final Set<String> covers = <String>{};
     final Set<String> subtitles = <String>{};
@@ -2013,7 +1996,7 @@ class VideoBookRepository {
       // 幸存行 B 的副字幕，只收主指针会在删 A 时把 B 的副字幕一起删掉。
       for (final String? sub in <String?>[
         row.subtitleSource,
-        row.secondarySubtitleSource,
+        settings[row.bookUid]?.secondarySubtitle,
       ]) {
         if (sub != null && sub.isNotEmpty) subtitles.add(sub);
       }

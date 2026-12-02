@@ -699,7 +699,7 @@ class LibraryCtlShelf {
     final BookFormat format = BookFormat.parseOrEpub(row.format);
     final List<Bookmark> marks = await BookmarkRepository(
       _db,
-    ).getBookmarks(row.uid, legacyBookKey: row.bookKey);
+    ).getBookmarks(row.uid);
     return <String, Object?>{
       'key': key.wire,
       'format': format.dbValue,

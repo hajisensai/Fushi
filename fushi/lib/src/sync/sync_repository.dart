@@ -1143,18 +1143,6 @@ class SyncRepository {
   Future<void> setInterconnectServiceConfigSyncEnabled(bool v) =>
       _db.setPrefTyped<bool>(_keyInterconnectServiceConfigSync, v);
 
-  // ── Per-book audiobook position (synced) ──────────────────────────
-
-  static const _keyAudiobookPositionPrefix = 'audiobook_pos_';
-
-  /// 每本书的有声书播放位置（毫秒）。键为书的 bookKey，与
-  /// AudiobookRepository 的 `audiobook_pos_<bookKey>` 同一键空间。默认 0 表示
-  /// 无记录。集中走仓库层，避免散落的 `audiobook_pos_...` 字面量与类型漂移。
-  Future<int> getAudiobookPosition(String bookKey) =>
-      _db.getPrefTyped<int>('$_keyAudiobookPositionPrefix$bookKey', 0);
-  Future<void> setAudiobookPosition(String bookKey, int positionMs) =>
-      _db.setPrefTyped<int>('$_keyAudiobookPositionPrefix$bookKey', positionMs);
-
   // ── WebDAV credentials ────────────────────────────────────────────
 
   Future<String?> getWebDavUrl() => _getStringOrNull(_keyWebDavUrl);
@@ -2080,7 +2068,7 @@ class SyncRepository {
   /// 故意不在其中：
   /// - 行为开关 `sync_auto_enabled`/`sync_stats_enabled`/`sync_audiobook_enabled`/
   ///   `sync_content_enabled`/`sync_manga_content_enabled` —— 当作用户设置，随备份恢复。
-  /// - 内容 `audiobook_pos_*` —— 随备份恢复。
+  /// - 有声书播放位置 —— 不在偏好表（v183 起是 `audiobook_progress` 表），随备份恢复。
   /// - folder cache `sync_root_folder_id`/`sync_folder_cache` —— 不还原，下次同步重建。
   static final PrefKeySelection deviceLocalPrefKeys = kFushiPrefRegistry.select(
     PrefTrait.deviceLocal,

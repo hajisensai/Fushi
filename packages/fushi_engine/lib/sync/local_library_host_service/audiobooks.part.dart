@@ -31,8 +31,10 @@ final class LocalAudiobookLibraryHost extends _LibraryHostModule
     final List<RemoteAudiobookInfo> result = <RemoteAudiobookInfo>[];
     final Set<String> emittedUids = <String>{};
     // 清单内联断点 + 调轴（互联完整支持批次）：与视频清单同范式，sweep/下载回填
-    // 免逐本 GET（旧实现 N 本书 = N 次网络往返）。一趟 prefs 批读。
-    final Map<String, String> allPrefs = await _db.getAllPrefs();
+    // 免逐本 GET（旧实现 N 本书 = N 次网络往返）。两张状态表各一趟批读。
+    final AudiobookStateStore state = AudiobookStateStore(_db);
+    final Map<String, AudiobookPosition> positions = await state.allPositions();
+    final Map<String, AudiobookDelay> delays = await state.allDelays();
     // 上锁的字幕书 / 有声书（按 uid 或配对正文书的 bookKey）标 locked。
     final MediaLockSnapshot locks = await MediaLockSnapshot.load(_db);
     RemoteAudiobookInfo build(
@@ -43,28 +45,18 @@ final class LocalAudiobookLibraryHost extends _LibraryHostModule
       required AudiobookContentState content,
     }) {
       final String identity = bookKey.isNotEmpty ? bookKey : uid;
+      final AudiobookPosition? position = positions[identity];
+      final AudiobookDelay? delay = delays[identity];
       return RemoteAudiobookInfo(
         bookKey: bookKey,
         uid: uid,
         title: title,
         hasAudio: content.hasAudio,
         contentRevision: content.revision,
-        positionMs: PrefCodec.decode<int>(
-          allPrefs[audiobookPositionPrefKey(identity)] ?? '',
-          0,
-        ),
-        positionUpdatedAtMs: PrefCodec.decode<int>(
-          allPrefs[audiobookPositionAtPrefKey(identity)] ?? '',
-          0,
-        ),
-        delayMs: PrefCodec.decode<int>(
-          allPrefs[audiobookDelayPrefKey(identity)] ?? '',
-          0,
-        ),
-        delayUpdatedAtMs: PrefCodec.decode<int>(
-          allPrefs[audiobookDelayAtPrefKey(identity)] ?? '',
-          0,
-        ),
+        positionMs: position?.positionMs ?? 0,
+        positionUpdatedAtMs: position?.updatedAtMs ?? 0,
+        delayMs: delay?.delayMs ?? 0,
+        delayUpdatedAtMs: delay?.updatedAtMs ?? 0,
         // `SrtBooks.importedAt`：client 书架的远端占位卡据此排进「导入时间」序
         // （与 [RemoteBookInfo.importedAt] 同范式）。
         importedAt: importedAt,
@@ -136,26 +128,15 @@ final class LocalAudiobookLibraryHost extends _LibraryHostModule
     return (await audiobookContentState(audiobook: ab, srtBook: srt)).revision;
   }
 
-  /// 读 host 端有声书 [identity] 的调轴（[AudiobookDelayHost]）。值键是既有
-  /// `audiobook_delay_` pref（旧数据无戳记 0，被任何带戳对端值盖过）。
+  /// 读 host 端有声书 [identity] 的调轴（[AudiobookDelayHost]）：
+  /// `audiobook_playback_settings` 的值与戳（无记录 (0, 0)，被任何带戳对端值盖过）。
   @override
-  Future<({int delayMs, int updatedAtMs})> getAudiobookDelay(
-    String identity,
-  ) async {
-    final int delay = await _db.getPrefTyped<int>(
-      audiobookDelayPrefKey(identity),
-      0,
-    );
-    final int at = await _db.getPrefTyped<int>(
-      audiobookDelayAtPrefKey(identity),
-      0,
-    );
-    return (delayMs: delay, updatedAtMs: at);
-  }
+  Future<({int delayMs, int updatedAtMs})> getAudiobookDelay(String identity) =>
+      AudiobookStateStore(_db).delay(identity);
 
   /// 把 client 上报的有声书 [identity] 调轴写入 host（[AudiobookDelayHost]）。
   /// 存在性闸门 / clamp / 未来戳截断 / LWW 与视频 [putVideoDelay] 同纪律；
-  /// 有声书调轴本地读取就是这对 prefs，写入即对 host 本机播放生效（无行写穿）。
+  /// 有声书调轴本地读取就是这一行，写入即对 host 本机播放生效（无行写穿）。
   @override
   Future<void> putAudiobookDelay(
     String identity,
@@ -172,14 +153,10 @@ final class LocalAudiobookLibraryHost extends _LibraryHostModule
       nowMs: DateTime.now().millisecondsSinceEpoch,
     );
     // 「严格较新者胜」（[resolveDelayLww] 的 a=已存值 平局规则）的比较与写入同一
-    // 事务（BUG-5610）：旧实现先读后写，读与写之间 host 本机调轴写下的更新值会被
-    // 这次过期判定盖掉，值与戳也分两次提交。
-    await _db.applyStampedIntPrefIfNewer(
-      valueKey: audiobookDelayPrefKey(identity),
-      stampKey: audiobookDelayAtPrefKey(identity),
-      value: clamped,
-      stampMs: cappedAt,
-    );
+    // 事务（BUG-5610），值与戳同一行一次写下。
+    await AudiobookStateStore(
+      _db,
+    ).applyDelayIfNewer(identity, delayMs: clamped, stampMs: cappedAt);
   }
 
   /// 即时把身份键为 [identity] 的有声书打包成临时文件，返回该文件。
@@ -347,27 +324,15 @@ final class LocalAudiobookLibraryHost extends _LibraryHostModule
     }
   }
 
-  /// 读 host 端有声书 [bookKey] 的播放断点（BUG-471）。真相源是
-  /// `audiobook_pos_<bookKey>` + `audiobook_pos_at_<bookKey>` prefs（host 本机播放
-  /// 与远端 resume 路径统一写此键空间，见 [AudiobookRepository.updatePositionMs]）。
+  /// 读 host 端有声书 [bookKey] 的播放断点（BUG-471）。真相源是 `audiobook_progress`
+  /// 的位置与戳（host 本机播放与远端 resume 路径写同一行，见 [AudiobookStateStore]）。
   ///
-  /// 向后兼容：旧数据只写位置不写时间戳，缺时间戳时记 0，被任何带时间戳的对端进度
-  /// 在 [resolvePositionLww] 中盖过——既能读出旧本机播放位置，又不让无时间戳
-  /// 旧值盖过更新的对端进度。
+  /// 戳 0 = 时刻未知（v182 只写位置不写时间戳的旧数据），被任何带时间戳的对端进度在
+  /// [resolvePositionLww] 中盖过。
   @override
   Future<({int positionMs, int updatedAtMs})> getAudiobookPosition(
     String bookKey,
-  ) async {
-    final int pos = await _db.getPrefTyped<int>(
-      audiobookPositionPrefKey(bookKey),
-      0,
-    );
-    final int at = await _db.getPrefTyped<int>(
-      audiobookPositionAtPrefKey(bookKey),
-      0,
-    );
-    return (positionMs: pos, updatedAtMs: at);
-  }
+  ) => AudiobookStateStore(_db).position(bookKey);
 
   /// 把 client 上报的有声书 [bookKey] 断点写入 host（BUG-471）。旧口径（无前置
   /// 条件、丢弃回执），等价于 [putAudiobookPositionChecked]`(expectedPositionsMs: null)`。
@@ -383,8 +348,8 @@ final class LocalAudiobookLibraryHost extends _LibraryHostModule
   /// 带回执与可选前置条件的有声书断点写入（BUG-4431，[LivePositionWriteHost]）。
   ///
   /// 存在性闸门：host 无该 bookKey 的 Audiobooks 行 → [LiveWriteResult.missing]，
-  /// 不写孤儿 `audiobook_pos_` pref（与视频「视频不存在不写脏」、书「书不存在不写
-  /// 孤儿行」同语义）。判定口径只在 [resolveLivePositionWrite] 一处。
+  /// 不写孤儿进度行（与视频「视频不存在不写脏」、书「书不存在不写孤儿行」同语义）。
+  /// 判定口径只在 [resolveLivePositionWrite] 一处。
   Future<LivePositionWriteOutcome> putAudiobookPositionChecked(
     String identity,
     int positionMs,
@@ -392,10 +357,10 @@ final class LocalAudiobookLibraryHost extends _LibraryHostModule
     List<int>? expectedPositionsMs,
   }) async {
     final String bookKey = identity;
-    // host 库不存在该有声书 → missing（防任意 client 上报任意 key 写脏 prefs）。
+    // host 库不存在该有声书 → missing（防任意 client 上报任意 key 写脏进度表）。
     // srt-backed 按 bookKey 查 Audiobooks；纯 SRT standalone 按 uid 查 SrtBooks。
-    // 进度 pref key = audiobook_pos_<identity>：standalone 的 identity=uid 恰为
-    // SrtBook 进度键，故写穿即写到正确命名空间。
+    // 进度行键 = identity（progress key）：standalone 的 identity=uid 恰为 SrtBook
+    // 的进度键，故写穿即写到正确的行。
     if (await _db.getAudiobookByBookKey(bookKey) == null &&
         await _db.getSrtBookByUid(bookKey) == null) {
       return const LivePositionWriteOutcome(
@@ -427,13 +392,10 @@ final class LocalAudiobookLibraryHost extends _LibraryHostModule
           nowMs: DateTime.now().millisecondsSinceEpoch,
         );
         if (decision.result == LiveWriteResult.applied) {
-          await _db.setPrefTyped<int>(
-            audiobookPositionPrefKey(bookKey),
-            decision.next.positionMs,
-          );
-          await _db.setPrefTyped<int>(
-            audiobookPositionAtPrefKey(bookKey),
-            decision.next.updatedAtMs,
+          await AudiobookStateStore(_db).putPosition(
+            bookKey,
+            positionMs: decision.next.positionMs,
+            stampMs: decision.next.updatedAtMs,
           );
         }
         outcome = LivePositionWriteOutcome(

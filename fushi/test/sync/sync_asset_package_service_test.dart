@@ -392,7 +392,6 @@ void main() {
           matchRatePct: const Value(98),
           healthMeasuredAt: Value(DateTime.utc(2026, 6)),
           healthReason: const Value('ok'),
-          followAudio: const Value(true),
         ),
       );
       await sourceDb.upsertSrtBook(

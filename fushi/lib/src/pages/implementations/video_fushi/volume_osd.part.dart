@@ -200,7 +200,12 @@ extension _VideoVolumeOsd on _VideoFushiPageState {
     _volumePersistDebounce?.cancel();
     _volumePersistDebounce = null;
     _pendingVolumePersist = null;
-    await appModel.prefsRepo.setPref(_volumePrefKey, pending);
+    // 作为播放列表合集某一集打开时写**系列**（全系列共享），单视频写本条目。
+    await _playbackSettings.setVolume(
+      videoUid: _activeBookUid,
+      collectionId: widget.playlistCollectionId,
+      value: pending,
+    );
   }
 
   /// 键盘音量键 / 滚轮调音量：交给 controller 的 [VideoPlayerController.adjustVolume]

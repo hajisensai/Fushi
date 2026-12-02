@@ -147,7 +147,7 @@ class InterconnectPlaybackPositionSync {
   String get _pendingDim => _storagePendingDimension!;
 
   /// 本端位置。视频：`video_progress` 的 `(uid, 0)`（书架视频与流式视频同一行，
-  /// [VideoProgressStore]）；有声书：`audiobook_pos_<identity>` + `_at_` pref。
+  /// [VideoProgressStore]）；有声书：`audiobook_progress` 的位置与戳（[AudiobookStateStore]）。
   Future<PlaybackPosition> localPosition(String key) async {
     switch (kind) {
       case PlaybackPositionKind.video:
@@ -155,44 +155,11 @@ class InterconnectPlaybackPositionSync {
           _db,
         ).read(VideoProgressKey(key))).position;
       case PlaybackPositionKind.audiobook:
-        return (
-          positionMs: await _db.getPrefTyped<int>(
-            audiobookPositionPrefKey(key),
-            0,
-          ),
-          updatedAtMs: await _db.getPrefTyped<int>(
-            audiobookPositionAtPrefKey(key),
-            0,
-          ),
-        );
+        return _audiobookState.position(key);
     }
   }
 
-  /// 从 sweep 开头一次读齐的快照读本端位置（与 [localPosition] 同口径，零 SQL）。
-  ///
-  /// 视频读 [videoProgress]（`VideoProgressStore.readMany` 的整批结果，没有记录 =
-  /// null）；有声书读 [prefs]（[FushiDatabase.getAllPrefs]）。只用于 sweep 的「已收敛
-  /// 则跳过」判定；需要落地时一律回到 [localPosition] 重读。
-  PlaybackPosition localPositionFromSnapshot(
-    String key, {
-    Map<String, String> prefs = const <String, String>{},
-    VideoProgress? videoProgress,
-  }) {
-    int readInt(String prefKey) {
-      final String? raw = prefs[prefKey];
-      return raw == null ? 0 : PrefCodec.decode<int>(raw, 0);
-    }
-
-    switch (kind) {
-      case PlaybackPositionKind.video:
-        return videoProgress?.position ?? (positionMs: 0, updatedAtMs: 0);
-      case PlaybackPositionKind.audiobook:
-        return (
-          positionMs: readInt(audiobookPositionPrefKey(key)),
-          updatedAtMs: readInt(audiobookPositionAtPrefKey(key)),
-        );
-    }
-  }
+  AudiobookStateStore get _audiobookState => AudiobookStateStore(_db);
 
   /// 一次读齐本种类全部条目的基线与「待确认」基线（两条查询），供 sweep 在内存里
   /// 判定 [isSettled]，免逐条 `getSyncBaseline`。
@@ -639,7 +606,8 @@ class InterconnectPlaybackPositionSync {
 
   /// 本端只抬戳（位置不变）：仅当本端时间戳仍是判定时读到的 [expected] 才写（BUG-3537）。
   /// 视频走 [VideoProgressStore.restampPositionIfUnchanged]，只改断点戳、不动播放时刻
-  /// （抬戳不是一次观看，BUG-1542）；有声书没有播放时刻，就是写回同一位置 + 新戳。
+  /// （抬戳不是一次观看，BUG-1542）；有声书走 [AudiobookStateStore.compareAndSetPosition]
+  /// 只改戳。
   Future<bool> _restampLocalIfUnchanged(
     String key,
     int newAt, {
@@ -651,16 +619,17 @@ class InterconnectPlaybackPositionSync {
         expectedAt: expected.updatedAtMs,
         newAt: newAt,
       ),
-    PlaybackPositionKind.audiobook => _writeLocalIfUnchanged(key, (
-      positionMs: expected.positionMs,
-      updatedAtMs: newAt,
-    ), expected: expected),
+    PlaybackPositionKind.audiobook => _audiobookState.compareAndSetPosition(
+      key,
+      expectedStampMs: expected.updatedAtMs,
+      stampMs: newAt,
+    ),
   };
 
   /// 本端落地的唯一写口：仅当本端时间戳仍是判定时读到的 [expected] 才写（重读与
   /// 写入同一事务，BUG-3537）。视频落 `video_progress`（[VideoProgressStore]，书架
   /// 视频与流式视频同一行，戳与播放时刻用**对端的**时刻而不是 now，BUG-1542）；有声书落
-  /// `audiobook_pos_` 键对。
+  /// `audiobook_progress`（[AudiobookStateStore.compareAndSetPosition]，位置与戳同一行）。
   Future<bool> _writeLocalIfUnchanged(
     String key,
     PlaybackPosition p, {
@@ -672,19 +641,11 @@ class InterconnectPlaybackPositionSync {
         next: p,
         expectedAt: expected.updatedAtMs,
       ),
-    PlaybackPositionKind.audiobook => _db.runIfIntPrefUnchanged(
-      stampKey: audiobookPositionAtPrefKey(key),
-      expectedStamp: expected.updatedAtMs,
-      write: () async {
-        await _db.setPrefTyped<int>(
-          audiobookPositionPrefKey(key),
-          p.positionMs,
-        );
-        await _db.setPrefTyped<int>(
-          audiobookPositionAtPrefKey(key),
-          p.updatedAtMs,
-        );
-      },
+    PlaybackPositionKind.audiobook => _audiobookState.compareAndSetPosition(
+      key,
+      expectedStampMs: expected.updatedAtMs,
+      positionMs: p.positionMs,
+      stampMs: p.updatedAtMs,
     ),
   };
 }

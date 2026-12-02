@@ -366,7 +366,7 @@ void main() {
       );
       expect(
         RegExp(
-          r'\(\) async \{\n\s*final int nowMs = await _stampRemoteStringPref\(',
+          r'\(\) async \{\n\s*final int nowMs = await _playbackSettings\.stamp\w+\(',
         ).allMatches(all).length,
         greaterThanOrEqualTo(3),
         reason: 'remote secondary subtitle writes are deferred closures too',

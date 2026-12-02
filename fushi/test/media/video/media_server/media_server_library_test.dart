@@ -379,7 +379,6 @@ void main() {
       videoPath: 'C:/videos/a.mkv',
       currentEpisode: 0,
       lastPositionMs: 0,
-      delayMs: 0,
       importedAt: 0,
       streamSpecJson: MediaServerBookSpec(
         serverId: 'srv',

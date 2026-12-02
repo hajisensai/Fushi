@@ -20,9 +20,10 @@ import '../helpers/source_mask.dart';
 const Map<String, ({int count, String why})> _allowed =
     <String, ({int count, String why})>{
       '../packages/fushi_engine/lib/sync/fushi_library_host_service.dart': (
-        count: 3,
+        count: 4,
         why:
             '书籍进度 resolveBookProgressSync（双维位置，胜者是整条进度）2 处 + '
+            '书籍进度写入判定 resolveLiveBookProgressWrite 的「同位置且上报戳不新」1 处 + '
             '字幕调轴 resolveDelayLww（平局规则不同：调轴可负）1 处',
       ),
       'lib/src/sync/interconnect_book_progress_sync.dart': (

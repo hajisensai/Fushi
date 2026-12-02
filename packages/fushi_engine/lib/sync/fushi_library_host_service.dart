@@ -341,7 +341,7 @@ class RemoteAudiobookInfo {
   final int positionMs;
   final int positionUpdatedAtMs;
 
-  /// host 端调轴（`audiobook_delay_<identity>` prefs，毫秒可负）+ 最后更新时刻
+  /// host 端调轴（`audiobook_playback_settings.delay_ms`，毫秒可负）+ 最后更新时刻
   /// （LWW；与视频 BUG-1620 同范式。旧 host / 从未带戳调过 → 0）。
   final int delayMs;
   final int delayUpdatedAtMs;
@@ -417,8 +417,7 @@ class RemoteAudiobookInfo {
 /// 装没装看 [LibraryHostModules] 的槽位，没装 → `/delay` 落 404，client best-effort 降级。
 abstract interface class AudiobookDelayHost {
   /// 读 host 端有声书 [identity] 的调轴。返回 (毫秒（可负）, 更新时刻毫秒)；
-  /// 无带戳记录时值取既有 `audiobook_delay_` pref（时间戳 0），未知 identity
-  /// 返回 (0, 0)。
+  /// 无记录 / 未知 identity 返回 (0, 0)。
   Future<({int delayMs, int updatedAtMs})> getAudiobookDelay(String identity);
 
   /// 把 client 上报的调轴写入 host。「严格较新时间戳者胜」（[resolveDelayLww]）；
@@ -1990,117 +1989,17 @@ Map<String, RemoteBookInfo> remoteAudiobookOnlyCandidates({
 
 // ── 视频 ──────────────────────────────────────────────────────────────────────
 
-/// 播放断点 prefs 键「三件套」生成器：位置键、时间戳键、位置键→id 逆解析。
-///
-/// 有声书（`audiobook_pos_*`）的断点与视频播放偏好（`video_remote_delay_*` 等）的键结构
-/// 完全同构——`<prefix><id>` 位置键（毫秒）、`<prefix>at_<id>` 时间戳键（epoch
-/// 毫秒）、以及从位置键反解 id（**必须排除更长前缀的时间戳键**，否则会把
-/// `<prefix>at_<id>` 误当成以 `at_` 开头的 id）。历史上两组三件套逐字复制（连
-/// 上述坑注释都是复制的），命名统一轮收口成本类；**键字符串逐字节不变**，由
-/// `position_pref_keys_guard_test.dart` 守卫锁死。
-class PositionPrefKeys {
-  const PositionPrefKeys(this.positionPrefix);
-
-  /// 位置键前缀（如 `audiobook_pos_`）。
-  final String positionPrefix;
-
-  /// 时间戳键前缀：`<positionPrefix>at_`。
-  String get atPrefix => '${positionPrefix}at_';
-
-  /// [id] 的位置键（值 = 断点毫秒）。
-  String positionKey(String id) => '$positionPrefix$id';
-
-  /// [id] 的「最后更新时间」键（值 = epoch 毫秒；LWW 冲突解决用，见
-  /// [resolvePositionLww]）。
-  String atKey(String id) => '$atPrefix$id';
-
-  /// [positionKey] 的逆：从位置键反解 id；时间戳键（更长前缀 [atPrefix]）、
-  /// 非本键空间、空 id 一律返回 null。
-  String? idFromPositionKey(String key) {
-    if (key.startsWith(atPrefix)) return null;
-    if (!key.startsWith(positionPrefix)) return null;
-    final String id = key.substring(positionPrefix.length);
-    return id.isEmpty ? null : id;
-  }
-}
-
-/// 有声书断点三件套（BUG-471）。前缀冻结：`audiobook_pos_`（与
-/// `AudiobookRepository._kPositionMsKeyPrefix` 同公式）。
-const PositionPrefKeys audiobookPositionPrefKeys = PositionPrefKeys(
-  'audiobook_pos_',
-);
-
-/// 视频字幕调轴（delayMs）跨设备三件套——键结构与断点三件套同构（复用
-/// [PositionPrefKeys]，值语义不同：断点是位置毫秒，这里是可负的调轴毫秒）。
-/// 前缀冻结：`video_remote_delay_`。
-///
-/// 为什么需要（互联远端调轴不持久化 bug）：断点有「本地 prefs + LWW + 上报 host」
-/// 三件套，而调轴此前只有 host→client 单向下发（BUG-996）——client 远端播放里调轴
-/// 写的是 `VideoBooks.delayMs` 的 UPDATE，但远端视频在 client 无行，静默 0 行写入；
-/// 重进又被 host 清单值覆盖归 0。本三件套补上 client 侧持久化与双向 LWW。
-const PositionPrefKeys videoRemoteDelayPrefKeys = PositionPrefKeys(
-  'video_remote_delay_',
-);
-
-/// 视频 [bookUid] 的字幕调轴 prefs key（值 = 调轴毫秒，可负）。client 远端播放与
-/// host 本机播放共用同一公式（与断点键空间同范式，TODO-816）。
-String videoRemoteDelayPrefKey(String bookUid) =>
-    videoRemoteDelayPrefKeys.positionKey(bookUid);
-
-/// [videoRemoteDelayPrefKey] 对应的「最后更新时间」prefs key（epoch 毫秒）。
-/// LWW 冲突解决用（见 [resolveDelayLww]）。
-String videoRemoteDelayAtPrefKey(String bookUid) =>
-    videoRemoteDelayPrefKeys.atKey(bookUid);
-
 /// 字幕调轴统一 clamp 界（±10 分钟，毫秒）。页面滑条 / host 端 PUT 收口共用，
 /// 防越界值经互联写进 DB/prefs。
 const int kVideoSubtitleDelayLimitMs = 600000;
-
-/// 视频「音轨选择」跨设备三件套（播放偏好同步泛化批）。值 = 轨 id 字符串（同一
-/// 文件的轨 id 跨设备同义）；空串 = 未选/已清除（跟随 libmpv 默认）。
-const PositionPrefKeys videoRemoteAudioTrackPrefKeys = PositionPrefKeys(
-  'video_remote_audio_track_',
-);
-
-String videoRemoteAudioTrackPrefKey(String bookUid) =>
-    videoRemoteAudioTrackPrefKeys.positionKey(bookUid);
-
-String videoRemoteAudioTrackAtPrefKey(String bookUid) =>
-    videoRemoteAudioTrackPrefKeys.atKey(bookUid);
-
-/// 视频「副字幕来源」跨设备三件套（TODO-2837 / 播放偏好同步泛化批）。值 = 四态
-/// 编码（本地字幕文件绝对路径 / `embedded:<n>` / `off:` 哨兵）；空串 = 未选。
-/// 本地绝对路径在对端解析不到文件时由恢复侧自然跳过（无特例分支）。
-const PositionPrefKeys videoRemoteSecondarySubtitlePrefKeys = PositionPrefKeys(
-  'video_remote_secondary_subtitle_',
-);
-
-String videoRemoteSecondarySubtitlePrefKey(String bookUid) =>
-    videoRemoteSecondarySubtitlePrefKeys.positionKey(bookUid);
-
-String videoRemoteSecondarySubtitleAtPrefKey(String bookUid) =>
-    videoRemoteSecondarySubtitlePrefKeys.atKey(bookUid);
-
-/// 视频「副字幕独立调轴」跨设备三件套（播放偏好同步泛化批）。值 = 毫秒（可负）；
-/// 空串 = 跟随主字幕（null）。「清除回跟随」也是一次带戳写（at 键存活），因此
-/// 清除同样跨设备收敛。
-const PositionPrefKeys videoRemoteSecondaryDelayPrefKeys = PositionPrefKeys(
-  'video_remote_secondary_delay_',
-);
-
-String videoRemoteSecondaryDelayPrefKey(String bookUid) =>
-    videoRemoteSecondaryDelayPrefKeys.positionKey(bookUid);
-
-String videoRemoteSecondaryDelayAtPrefKey(String bookUid) =>
-    videoRemoteSecondaryDelayPrefKeys.atKey(bookUid);
 
 /// 每视频「播放偏好」带戳状态（播放偏好同步泛化批）——互联同步的统一载体。
 ///
 /// 设计准则（用户拍板：**不应该让同步这件事变得困难**）：每个偏好 = (值, 时间戳)
 /// 一对，合并 = 逐字段「严格较新时间戳者胜」（[merge]）；两端存储 = 同一
-/// `video_remote_*_` prefs 键对；wire = 单一 `/playback` 端点 + 清单内联。新增
-/// 一个偏好字段只需：加一对键 + 本类加一对字段 + 写入点盖戳——不再每个偏好开
-/// 一条通道。
+/// `video_playback_settings` 行上的（值, 戳）列对（看完标记在 `video_progress` 的
+/// `completed_at` / `completed_stamp_at`）；wire = 单一 `/playback` 端点 + 清单内联。新增一个偏好字段只需：表上加一对
+/// 列 + 本类加一对字段 + 写入点盖戳——不再每个偏好开一条通道。
 ///
 /// 值语义：`null` 值 + `at>0` = 「已显式清除」（如副字幕调轴回跟随），与「从未
 /// 设过」（at==0）可区分——清除因此也能跨设备收敛。
@@ -2687,39 +2586,6 @@ BookProgressSyncAction resolvePlaybackPositionThreeWay({
 
 // ── 有声书进度（BUG-471）──────────────────────────────────────────────────────
 
-/// 有声书播放位置 pref key（毫秒）——单一真相源，host service 与
-/// `AudiobookRepository._kPositionMsKeyPrefix` 共用同一公式。
-String audiobookPositionPrefKey(String bookKey) =>
-    audiobookPositionPrefKeys.positionKey(bookKey);
-
-/// [audiobookPositionPrefKey] 对应的「最后更新时间」pref key（epoch 毫秒）——与
-/// `AudiobookRepository._kPositionAtMsKeyPrefix` 同公式。冲突解决「取较新时间戳」用它。
-String audiobookPositionAtPrefKey(String bookKey) =>
-    audiobookPositionPrefKeys.atKey(bookKey);
-
-/// 有声书调轴三件套（互联完整支持批次）——键结构与断点三件套同构。值键
-/// `audiobook_delay_<identity>` 是既有冻结键（`AudiobookRepository._kDelayMsKeyPrefix`
-/// 同公式）；时间戳键 `audiobook_delay_at_<identity>` 为 LWW 新增（repo 的
-/// `updateDelayMs` 现同步盖戳）。identity = srt-backed 的 bookKey / 纯 SRT 的 uid，
-/// 与断点键空间同一身份约定。
-const PositionPrefKeys audiobookDelayPrefKeys = PositionPrefKeys(
-  'audiobook_delay_',
-);
-
-/// 有声书 [identity] 的调轴 pref key（值 = 毫秒，可负）。
-String audiobookDelayPrefKey(String identity) =>
-    audiobookDelayPrefKeys.positionKey(identity);
-
-/// [audiobookDelayPrefKey] 对应的「最后更新时间」pref key（epoch 毫秒；LWW 用）。
-String audiobookDelayAtPrefKey(String identity) =>
-    audiobookDelayPrefKeys.atKey(identity);
-
-/// [audiobookPositionPrefKey] 的逆：从位置 pref key 反解出 bookKey，非该 key 返回
-/// null。用于全量同步枚举「本地有有声书播放进度的 bookKey」。时间戳键的排除见
-/// [PositionPrefKeys.idFromPositionKey]。
-String? audiobookKeyFromPositionPrefKey(String key) =>
-    audiobookPositionPrefKeys.idFromPositionKey(key);
-
 /// 旧名兼容：有声书进度 LWW（BUG-471）已并入 [resolvePositionLww]。
 @Deprecated('已并入 resolvePositionLww（与 resolveVideoPositionSync 逐字节相同），请改用新名')
 ({int positionMs, int updatedAtMs}) resolveAudiobookPositionSync({
@@ -3090,7 +2956,7 @@ class RemoteVideoInfo {
 
   /// host 端该视频的字幕时序偏移（毫秒，可负；BUG-996）。设备无关的纯时序设置，
   /// 跨端语义一致 → 远端播放时应用，使桌面设的字幕调轴在手机跟随。取值为 host 端
-  /// `video_remote_delay_` prefs（带戳，client 上报 / host 本机调轴写入）与旧
+  /// `video_playback_settings.delay_ms`（带戳，client 上报 / host 本机调轴写入）与旧
   /// `VideoBooks.delayMs`（无戳记 0）经 [resolveDelayLww] 的胜者。
   final int delayMs;
 

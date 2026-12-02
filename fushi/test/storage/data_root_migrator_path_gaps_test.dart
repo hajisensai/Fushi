@@ -103,7 +103,6 @@ void main() {
           videoPath: p.join('E:', 'anime', 'V1.mkv'),
           coverPath: Value(docs(<String>['video_covers', 'v1.jpg'])),
           subtitleSource: Value(docs(<String>['video_subtitles', 'ep01.ass'])),
-          secondarySubtitleSource: const Value('embedded:2'),
         ),
       );
       await db.upsertVideoBook(
@@ -113,6 +112,19 @@ void main() {
           videoPath: p.join('E:', 'anime', 'V2.mkv'),
           subtitleSource: const Value('off:'),
         ),
+      );
+      // F5b：副字幕源在 video_playback_settings（v183 由 video_books 并入）。V1 是数据根内
+      // 外挂副本，V2 是 embedded: 哨兵。
+      await db.customStatement(
+        'INSERT INTO video_playback_settings '
+        '(video_uid, secondary_subtitle, secondary_subtitle_at, updated_at) '
+        'VALUES (?, ?, 7, 1), (?, ?, 0, 1)',
+        <Object?>[
+          'video/V1',
+          docs(<String>['video_subtitles', 'ep01.sub.ass']),
+          'video/V2',
+          'embedded:2',
+        ],
       );
       // v106 AniDB 文件身份：一条数据根内（下载副本）、一条用户原位外部文件。
       await db.upsertAnidbFileIdentity(
@@ -251,8 +263,18 @@ void main() {
       for (final VideoBookRow v in await db.allVideoBooks()) {
         out['video.${v.bookUid}.cover'] = v.coverPath;
         out['video.${v.bookUid}.sub'] = v.subtitleSource;
-        out['video.${v.bookUid}.sub2'] = v.secondarySubtitleSource;
         out['video.${v.bookUid}.path'] = v.videoPath;
+      }
+      for (final QueryRow r
+          in await db
+              .customSelect(
+                'SELECT video_uid, secondary_subtitle, secondary_subtitle_at '
+                'FROM video_playback_settings',
+              )
+              .get()) {
+        final String uid = r.read<String>('video_uid');
+        out['video.$uid.sub2'] = r.read<String?>('secondary_subtitle');
+        out['video.$uid.sub2At'] = '${r.read<int>('secondary_subtitle_at')}';
       }
       for (final MediaOpenHistoryRow m in await db.getAllMediaOpenHistory()) {
         final Map<String, dynamic> snap =
@@ -325,12 +347,18 @@ void main() {
       snap['video.video/V1.sub'],
       equals(at(<String>['video_subtitles', 'ep01.ass'])),
     );
+    expect(snap['video.video/V2.sub'], equals('off:'), reason: 'off: 哨兵必须原样保留');
     expect(
       snap['video.video/V1.sub2'],
+      equals(at(<String>['video_subtitles', 'ep01.sub.ass'])),
+      reason: 'video_playback_settings 里的外挂副字幕副本必须随数据根改写',
+    );
+    expect(snap['video.video/V1.sub2At'], equals('7'), reason: '改写路径不动 LWW 戳');
+    expect(
+      snap['video.video/V2.sub2'],
       equals('embedded:2'),
       reason: 'embedded: 哨兵必须原样保留',
     );
-    expect(snap['video.video/V2.sub'], equals('off:'), reason: 'off: 哨兵必须原样保留');
     expect(
       snap['video.video/V1.path'],
       equals(p.join('E:', 'anime', 'V1.mkv')),

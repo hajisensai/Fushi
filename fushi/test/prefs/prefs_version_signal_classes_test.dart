@@ -33,16 +33,6 @@ void main() {
     }
   });
 
-  test('播放进度 / 带戳状态：写入不抬水位', () {
-    for (final String key in <String>[
-      'audiobook_pos_book',
-      'audiobook_pos_at_book',
-      'tts_resume_book',
-    ]) {
-      expect(signals(key), isFalse, reason: key);
-    }
-  });
-
   test('每个按通道分槽的基名 × 全部通道：已登记且写入不抬水位', () {
     for (final String base in SyncRepository.perChannelPrefBases) {
       for (final SyncChannelScope scope in SyncChannelScope.all) {

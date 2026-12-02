@@ -27,6 +27,7 @@ import 'package:path/path.dart' as p;
 
 import '../helpers/interconnect_legacy_host_scope.dart';
 import '../support/app_host_test_assembly.dart';
+import '../../../packages/fushi_core/test/support/audiobook_state_seams.dart';
 
 import '../helpers/video_progress_seed.dart';
 import 'package:fushi_engine/media/video/progress/video_progress_store.dart';
@@ -249,8 +250,14 @@ void main() {
       );
       await setTestVideoPositionMs(hostDb, uid, 60000);
       await setTestVideoPositionAt(hostDb, uid, 8000);
-      await hostDb.setPrefTyped<int>(videoRemoteDelayPrefKey(uid), 120);
-      await hostDb.setPrefTyped<int>(videoRemoteDelayAtPrefKey(uid), 3000);
+      await hostDb.patchVideoPlaybackSettings(
+        uid,
+        VideoPlaybackSettingsCompanion(delayMs: Value(120)),
+      );
+      await hostDb.patchVideoPlaybackSettings(
+        uid,
+        VideoPlaybackSettingsCompanion(delayAt: Value(3000)),
+      );
       if (i.isEven) {
         await localDb.upsertVideoBook(
           VideoBooksCompanion.insert(
@@ -264,8 +271,14 @@ void main() {
         await setTestVideoPositionMs(localDb, uid, 60000);
       }
       await setTestVideoPositionAt(localDb, uid, 8000);
-      await localDb.setPrefTyped<int>(videoRemoteDelayPrefKey(uid), 120);
-      await localDb.setPrefTyped<int>(videoRemoteDelayAtPrefKey(uid), 3000);
+      await localDb.patchVideoPlaybackSettings(
+        uid,
+        VideoPlaybackSettingsCompanion(delayMs: Value(120)),
+      );
+      await localDb.patchVideoPlaybackSettings(
+        uid,
+        VideoPlaybackSettingsCompanion(delayAt: Value(3000)),
+      );
     }
   }
 
@@ -319,11 +332,11 @@ void main() {
               '20 个视频的稳态 SQL 条数应与 4 个时相同：\n'
               '${counter.statements.join('\n')}',
         );
-        // 视频行 + 进度表（第 3 批 H1 起进度独立成表，不再在偏好快照里）+ 偏好快照
-        // （调轴等播放偏好）+ 基线 / 待确认基线，各一条。
+        // 视频行 + 进度表（第 3 批 H1）+ 偏好快照 + 基线 / 待确认基线 + 播放设置表（F5b，
+        // 带戳四字段），各一条。
         expect(
           smallRound,
-          lessThanOrEqualTo(5),
+          lessThanOrEqualTo(6),
           reason: counter.statements.join('\n'),
         );
       },
@@ -352,10 +365,13 @@ void main() {
         await setTestVideoPositionMs(hostDb, 'vid-2', 10000);
         await setTestVideoPositionAt(hostDb, 'vid-2', 9100);
         // vid-3：host 调轴更新 → 写回本端。
-        await hostDb.setPrefTyped<int>(videoRemoteDelayPrefKey('vid-3'), -450);
-        await hostDb.setPrefTyped<int>(
-          videoRemoteDelayAtPrefKey('vid-3'),
-          7000,
+        await hostDb.patchVideoPlaybackSettings(
+          'vid-3',
+          VideoPlaybackSettingsCompanion(delayMs: Value(-450)),
+        );
+        await hostDb.patchVideoPlaybackSettings(
+          'vid-3',
+          VideoPlaybackSettingsCompanion(delayAt: Value(7000)),
         );
 
         final SyncRunReport report = await videoRound();
@@ -374,14 +390,11 @@ void main() {
         );
         expect(await testVideoPositionMs(hostDb, 'vid-2'), 10000);
         expect(
-          await localDb.getPrefTyped<int>(videoRemoteDelayPrefKey('vid-3'), 0),
+          ((await localDb.getVideoPlaybackSettings('vid-3'))?.delayMs ?? 0),
           -450,
         );
         expect(
-          await localDb.getPrefTyped<int>(
-            videoRemoteDelayAtPrefKey('vid-3'),
-            0,
-          ),
+          ((await localDb.getVideoPlaybackSettings('vid-3'))?.delayAt ?? 0),
           7000,
         );
       },
@@ -393,13 +406,10 @@ void main() {
       for (int i = from; i < from + n; i++) {
         final String key = 'ab-$i';
         await _seedHostAudiobook(hostDb, key);
-        await hostDb.setPrefTyped<int>(audiobookPositionPrefKey(key), 1000 + i);
-        await hostDb.setPrefTyped<int>(audiobookPositionAtPrefKey(key), 7000);
-        await localDb.setPrefTyped<int>(
-          audiobookPositionPrefKey(key),
-          1000 + i,
-        );
-        await localDb.setPrefTyped<int>(audiobookPositionAtPrefKey(key), 7000);
+        await hostDb.seedAudiobookPosition(key, 1000 + i);
+        await hostDb.seedAudiobookPositionStamp(key, 7000);
+        await localDb.seedAudiobookPosition(key, 1000 + i);
+        await localDb.seedAudiobookPositionStamp(key, 7000);
       }
     }
 
@@ -446,15 +456,12 @@ void main() {
       await seedAudiobooks(2);
       await round();
       await round();
-      await hostDb.setPrefTyped<int>(audiobookPositionPrefKey('ab-1'), 5555);
-      await hostDb.setPrefTyped<int>(audiobookPositionAtPrefKey('ab-1'), 9000);
+      await hostDb.seedAudiobookPosition('ab-1', 5555);
+      await hostDb.seedAudiobookPositionStamp('ab-1', 9000);
 
       final SyncRunReport report = await round();
       expect(report.conflicts, isEmpty);
-      expect(
-        await localDb.getPrefTyped<int>(audiobookPositionPrefKey('ab-1'), 0),
-        5555,
-      );
+      expect(await localDb.audiobookPositionOr('ab-1', 0), 5555);
       expect(
         await localDb.getSyncBaseline(
           'ab-1',

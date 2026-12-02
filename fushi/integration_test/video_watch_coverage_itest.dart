@@ -146,8 +146,9 @@ void main() {
       0,
       (int sum, StudySegmentRow s) => sum + s.durationMs,
     );
-    final String? coverageJson = await db.getPref(
-      videoWatchCoveragePrefKey(_kBookUid),
+    final String? coverageJson = await db.getMediaPlayCoverage(
+      kMediaPlayCoverageVideo,
+      _kBookUid,
     );
     final IntervalCoverage coverage = IntervalCoverage.fromJson(coverageJson);
     debugPrint(
