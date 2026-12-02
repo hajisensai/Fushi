@@ -11765,6 +11765,7 @@
   "srs_note_types_templates_hint": "Cada plantilla genera una tarjeta; abre una para cambiar su diseño",
   "srs_note_types_term_chip": "Coincidencias de búsqueda: $name",
   "srs_note_types_term_field": "Campo de palabra",
+  "srs_note_types_term_field_auto": "Auto (by field name)",
   "srs_note_types_term_field_hint": "Las marcas de repaso de la ventana de búsqueda comparan las palabras con este campo",
   "srs_note_types_term_field_none": "Ninguno",
   "srs_note_types_title": "Tipos de nota",

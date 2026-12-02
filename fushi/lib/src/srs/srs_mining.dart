@@ -15,9 +15,10 @@
 /// （失败 / 重复 / 音频缺失）经 [SrsBackgroundMineReporter] 交给装配处提示。
 library;
 
-import 'package:fushi_engine/srs/srs_unavailable.dart';
 import 'dart:async';
 import 'dart:convert';
+
+import 'package:fushi_engine/srs/srs_unavailable.dart';
 
 import 'package:flutter/foundation.dart' show visibleForTesting;
 
@@ -894,7 +895,7 @@ Map<String, String> srsRepositionRoleFields(
 
   final String? expression =
       byToken('{expression}') ??
-      noteType.termFieldId ??
+      noteType.effectiveTermFieldId ??
       noteType.fields.firstOrNull?.id;
   final String? reading = byToken('{reading}');
   final String? rank = byToken('{frequency-harmonic-rank}');

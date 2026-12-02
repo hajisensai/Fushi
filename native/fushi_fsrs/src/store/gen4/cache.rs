@@ -388,16 +388,36 @@ pub const RULES_KEY: &str = "cacheRules";
 /// - 6（BUG-5476）：日志重放、卡片状态和统计以原始日志 ID 排序和选副本。规范 ID 只用于身份和引用。
 /// - 7（BUG-5525）：新增 `rwkv_last`（每张卡最后一条 RWKV 保留评分，与卡行一起物化）。按 6 物化的库这张表是空的，
 ///   要重建一次才填上。
-pub const CACHE_RULES: i64 = 7;
+/// - 8（BUG-5816）：笔记行的 `term_key` 取生效的单词字段（registers.rs `note_type_view` 的 `te`）：没显式设、也不是
+///   内置类型的笔记类型（从 Anki 导入、AnkiConnect 建的）按字段名认。按 7 物化的库里这类笔记的 `term_key` 是空的，
+///   查词弹窗的复习标记与制卡查重都查不到它们。同一版 `term_key` / `reading_key` 先去掉 `<style>` / `<script>` 块再归一
+///   （card_cache.rs `note_term_key`）。只有这两列变了。
+pub const CACHE_RULES: i64 = 8;
 
-/// 能就地升到 [CACHE_RULES]、不必整层重建的旧修订号（BUG-5547）：7 相对 6 只多了 `rwkv_last` 这张表，别的缓存行与
-/// 派生层逐行相同。按 6 物化的库开库时（`dispatch.rs` `cache_config_set`）只把修订号记成当前值、置上
-/// [RWKV_FILL_KEY]，宿主随后分批回填（`cmd/training.rs` `rwkv_last_fill`），不在开库那一个写事务里整层重建——手机上
-/// 那一次重建要几分钟，中途切后台被系统回收就整笔回滚、下次从头再来，复习页永远停在加载（反馈 gPPVTfHm1b）。
+/// 能就地升到 [CACHE_RULES]、不必整层重建的最老修订号（BUG-5547）。整层重建在手机上要几分钟，中途切后台被系统回收就
+/// 整笔回滚、下次从头再来，复习页永远停在加载（反馈 gPPVTfHm1b），所以只改了局部的修订各配一步定向补做，按
+/// [IN_PLACE_STEPS] 从库里记的那一版补到当前（`dispatch.rs` `cache_config_set`）：
 ///
-/// 下次升 [CACHE_RULES] 时，6 的库也要整层重建（新口径改的不只是 `rwkv_last`）：这里改成 None 或新的就地升级规则，
-/// `rwkv_fill_from_is_one_revision_below_cache_rules` 守着不让它跟丢。
-pub const RWKV_FILL_FROM: Option<i64> = Some(6);
+/// - 到 [RWKV_LAST_RULES]（7）：只多了 `rwkv_last` 这张表——置上 [RWKV_FILL_KEY]，宿主随后分批回填（`cmd/training.rs`
+///   `rwkv_last_fill`），不在开库的写事务里填；
+/// - 到 [WORD_FIELD_RULES]（8）：只有笔记行的 `term_key` / `reading_key` 两列变了——逐条笔记只重算这两列、只写变了的行
+///   （[Index::refresh_term_keys]），不碰卡行、不重放（笔记整行刷新会连带重放它的卡，量大时与整层重建同价）。
+///
+/// 升 [CACHE_RULES] 时要么在 [IN_PLACE_STEPS] 加一步，要么把这里抬到新口径（更老的库整层重建），
+/// `in_place_steps_cover_every_revision_above_in_place_from` 守着不让它跟丢。
+pub const IN_PLACE_FROM: i64 = 6;
+
+/// 新增 `rwkv_last` 的那一版（见 [IN_PLACE_FROM]）。
+pub const RWKV_LAST_RULES: i64 = 7;
+
+/// 单词字段按字段名认的那一版（见 [IN_PLACE_FROM]）。
+pub const WORD_FIELD_RULES: i64 = 8;
+
+/// [IN_PLACE_FROM] 之后每一版的就地补做（修订号, 说明），`dispatch.rs` `cache_config_set` 按它逐级做。
+pub const IN_PLACE_STEPS: [(i64, &str); 2] = [
+    (RWKV_LAST_RULES, "rwkv_last 分批回填"),
+    (WORD_FIELD_RULES, "笔记行重算 term_key / reading_key"),
+];
 
 /// `derive_cfg` 里「`rwkv_last` 还没回填完」的键（BUG-5547）。值 = 已回填到的卡（`cards` 主键序最后一张的规范 ID
 /// 文本；空串 = 还没开始）；没有这一行 = 表是完整的。整份物化（[Index::materialize_caches]）填满了整张表，同时删掉它。
@@ -1482,6 +1502,60 @@ impl<'t, 'c> Index<'t, 'c> {
     }
 
     // ------------------------------------------------------------ 物化
+
+    /// `CACHE_RULES` 8 的就地补做（[WORD_FIELD_RULES]，BUG-5816）：逐条笔记行按现在的口径重算 `term_key` / `reading_key`
+    /// （`caches::term_keys`，与整份物化同一个函数），只写变了的行，记进这一趟的变更记录。笔记类型既没有单词字段也没有
+    /// 读音字段的笔记两列恒空，跳过不读。不碰卡行、不重放。返回改了的行数；还没有缓存配置 = 0（随后的整份物化按新口径建）。
+    pub(super) fn refresh_term_keys(&mut self) -> Result<usize, String> {
+        let Some(cfg) = self.cache_config()? else {
+            return Ok(0);
+        };
+        let rows: Vec<(Ref, Ref, String, String)> = {
+            let mut stmt = self
+                .t
+                .conn()
+                .prepare("SELECT id, note_type_id, term_key, reading_key FROM notes WHERE col = ?1")
+                .map_err(sql)?;
+            let rows = stmt
+                .query_map([self.col], |r| {
+                    Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
+                })
+                .map_err(sql)?;
+            rows.collect::<Result<_, _>>().map_err(sql)?
+        };
+        let mut types: HashMap<Ref, Option<TypeInfo>> = HashMap::new();
+        let mut changed = 0;
+        for (n, nt, old_term, old_reading) in rows {
+            if !types.contains_key(&nt) {
+                let ti = self.type_info(&nt, &cfg)?;
+                types.insert(nt.clone(), ti);
+            }
+            let Some(t) = types[&nt].as_ref().filter(|t| t.has_term_keys()) else {
+                continue;
+            };
+            let Some((_, _, info)) = self.note_info(&n)? else {
+                continue;
+            };
+            let (term, reading) = caches::term_keys(&info, Some(t));
+            if term == old_term && reading == old_reading {
+                continue;
+            }
+            self.t
+                .conn()
+                .prepare_cached(
+                    "UPDATE notes SET term_key = ?3, reading_key = ?4 WHERE col = ?1 AND id = ?2",
+                )
+                .map_err(sql)?
+                .execute(params![self.col, n, term, reading])
+                .map_err(sql)?;
+            self.cache_touched.insert(n);
+            changed += 1;
+        }
+        if changed > 0 {
+            self.cache_log_flush(false)?;
+        }
+        Ok(changed)
+    }
 
     fn type_info(&mut self, id: &Ref, cfg: &CacheConfig) -> Result<Option<TypeInfo>, String> {
         let Some((_, _, payload)) = self.definition(id)? else {
@@ -2848,6 +2922,97 @@ mod tests {
         });
     }
 
+    /// BUG-5816：按 `CACHE_RULES` 7 物化的库里，单词字段按名字认的笔记类型（从 Anki 导入、没设单词字段）的笔记
+    /// `term_key` 是空的。开库的 `cache_config_set` 不整层重建，只把这类笔记类型记脏、增量刷新它们的笔记——补完与整层
+    /// 重建相同，修订号记成当前；没有这类笔记类型时什么都不改（`changed: false`）。
+    #[test]
+    fn detected_word_field_types_are_refreshed_in_place() {
+        use super::{CACHE_RULES, RULES_KEY, WORD_FIELD_RULES};
+        use crate::store::gen4::dispatch::cache_config_set;
+
+        let terms = |t: &Truth<'_>, col: i64| -> Vec<String> {
+            let mut stmt = t
+                .conn()
+                .prepare("SELECT term_key FROM notes WHERE col = ?1 ORDER BY id")
+                .unwrap();
+            stmt.query_map([col], |r| r.get::<_, String>(0))
+                .unwrap()
+                .map(|r| r.unwrap())
+                .collect()
+        };
+        // 退回 7 的样子：修订号 7，`term_key` 全空（7 不按名字认）。
+        let back_to_7 = |t: &Truth<'_>, col: i64| {
+            t.tx(|t| {
+                t.conn()
+                    .execute("UPDATE notes SET term_key = '' WHERE col = ?1", [col])
+                    .unwrap();
+                t.set_derive_cfg(col, RULES_KEY, Some(&(WORD_FIELD_RULES - 1).to_string()))
+            })
+            .unwrap();
+        };
+        with(|t, col| {
+            put_cfg(t, col);
+            let caches: Value =
+                serde_json::from_str(&t.derive_cfg(col, CFG_KEY).unwrap().unwrap()).unwrap();
+            let (a, _) = script();
+            t.tx(|t| {
+                let mut ix = Index::new(t, col);
+                for s in &a {
+                    land(t, &mut ix, col, 0xa1, s);
+                }
+                ix.settle()?;
+                Ok(())
+            })
+            .unwrap();
+            // 字段叫 `E`：认不出单词字段，7 与 8 的笔记行相同，什么都不改。
+            assert_eq!(terms(t, col), vec![String::new()]);
+            back_to_7(t, col);
+            let v = t.tx(|t| cache_config_set(t, col, &caches)).unwrap();
+            assert_eq!(v, json!({"changed": false}));
+            assert_eq!(
+                t.derive_cfg(col, RULES_KEY).unwrap(),
+                Some(CACHE_RULES.to_string())
+            );
+
+            // 字段改名成 `Word`（Anki 导入的笔记类型常见的样子）：按 8 认出单词字段。
+            t.tx(|t| {
+                let mut ix = Index::new(t, col);
+                let step: Step = (
+                    1,
+                    900,
+                    vec![],
+                    set(
+                        EntKind::NoteType,
+                        uuid(NT),
+                        &format!("fieldDef/{}", id(FA).text()),
+                        json!({"name": "Word", "ord": 0}),
+                    ),
+                );
+                land(t, &mut ix, col, 0xc3, &step);
+                ix.settle()
+            })
+            .unwrap();
+            let want = terms(t, col);
+            assert_ne!(want, vec![String::new()], "按名字认出单词字段");
+            assert_rebuild_is_identity(t, col);
+
+            back_to_7(t, col);
+            assert_eq!(terms(t, col), vec![String::new()]);
+            let v = t.tx(|t| cache_config_set(t, col, &caches)).unwrap();
+            assert_eq!(v["changed"], json!(true), "{v}");
+            assert_eq!(v.get("rwkvLastFill"), None, "从 7 升不回填 rwkv_last");
+            assert_eq!(terms(t, col), want, "就地补上 term_key");
+            assert_eq!(
+                t.derive_cfg(col, RULES_KEY).unwrap(),
+                Some(CACHE_RULES.to_string())
+            );
+            assert_rebuild_is_identity(t, col);
+            // 补完再开：什么都不做。
+            let v = t.tx(|t| cache_config_set(t, col, &caches)).unwrap();
+            assert_eq!(v, json!({"changed": false}));
+        });
+    }
+
     // ---------------------------------------------------------------- 按规范 ID 物化（G9-2）
 
     const U1: &str = "0192f0aa-0000-7000-8000-00000000000a";
@@ -3428,7 +3593,7 @@ mod tests {
             );
         }
         // 不在日志排序键上的修订（各自由对应模块的测试钉口径）：(说明, 修订号)。
-        const ELSEWHERE: [(&str, i64); 4] = [
+        const ELSEWHERE: [(&str, i64); 5] = [
             (
                 "改名写入者的旧上下文只换到归回上界（class.rs 的 bounded_writer_rename_* 测试）",
                 4,
@@ -3445,6 +3610,10 @@ mod tests {
                 "rwkv_last 与卡行一起物化（derive.rs 的 assert_rwkv_last_matches_replay 守）",
                 7,
             ),
+            (
+                "笔记行 term_key 取生效的单词字段（registers.rs 的 word_field_* 测试、本文件 detected_word_field_* 测试）",
+                8,
+            ),
         ];
         let latest = table
             .iter()
@@ -3459,17 +3628,16 @@ mod tests {
         );
     }
 
-    /// [super::RWKV_FILL_FROM] 只能是 [super::CACHE_RULES] 的前一版（BUG-5547）：那一版与当前只差 `rwkv_last`。
-    /// 升了 `CACHE_RULES` 而没改它，按旧版物化的库会跳过新口径的整层重建——这里红，逼升号的人重看就地升级规则。
+    /// [super::IN_PLACE_FROM] 之后的每一版都有一步就地补做（BUG-5547）：升了 `CACHE_RULES` 而没加步骤，按旧版物化的库
+    /// 会跳过新口径——这里红，逼升号的人加一步（`dispatch.rs` `upgrade_rules_in_place`）或抬高 `IN_PLACE_FROM`。
     #[test]
-    fn rwkv_fill_from_is_one_revision_below_cache_rules() {
-        if let Some(from) = super::RWKV_FILL_FROM {
-            assert_eq!(
-                from + 1,
-                super::CACHE_RULES,
-                "升了 CACHE_RULES：RWKV_FILL_FROM 的库不再只差 rwkv_last，改成 None 或新的就地升级规则"
-            );
-        }
+    fn in_place_steps_cover_every_revision_above_in_place_from() {
+        let steps: Vec<i64> = super::IN_PLACE_STEPS.iter().map(|s| s.0).collect();
+        let want: Vec<i64> = (super::IN_PLACE_FROM + 1..=super::CACHE_RULES).collect();
+        assert_eq!(
+            steps, want,
+            "升了 CACHE_RULES：在 IN_PLACE_STEPS 加一步就地补做，或把 IN_PLACE_FROM 抬到新口径"
+        );
     }
 
     // ------------------------------------------------------------ 缓存配置记忆（CfgMemo）

@@ -11765,6 +11765,7 @@
   "srs_note_types_templates_hint": "Cada template gera um cartão; abra um para mudar o layout",
   "srs_note_types_term_chip": "Consulta corresponde a: $name",
   "srs_note_types_term_field": "Campo da palavra",
+  "srs_note_types_term_field_auto": "Auto (by field name)",
   "srs_note_types_term_field_hint": "As marcas de revisão no popup de consulta comparam palavras com este campo",
   "srs_note_types_term_field_none": "Nenhum",
   "srs_note_types_title": "Tipos de nota",

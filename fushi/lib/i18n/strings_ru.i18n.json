@@ -11765,6 +11765,7 @@
   "srs_note_types_templates_hint": "Каждый шаблон создаёт одну карточку; откройте его, чтобы изменить вид",
   "srs_note_types_term_chip": "Совпадения поиска: $name",
   "srs_note_types_term_field": "Поле слова",
+  "srs_note_types_term_field_auto": "Auto (by field name)",
   "srs_note_types_term_field_hint": "Отметки повторения во всплывающем окне поиска сопоставляют слова с этим полем",
   "srs_note_types_term_field_none": "Нет",
   "srs_note_types_title": "Типы заметок",

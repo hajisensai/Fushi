@@ -329,6 +329,11 @@ pub(crate) struct TypeInfo {
 }
 
 impl TypeInfo {
+    /// 这个类型的笔记有没有词条键可算（单词字段或读音字段至少一个）：都没有时 [term_keys] 恒为两个空串。
+    pub(crate) fn has_term_keys(&self) -> bool {
+        self.term_field.is_some() || self.reading_field.is_some()
+    }
+
     fn of(view: &Value, cfg: &CacheConfig) -> TypeInfo {
         let s = |v: &Value| v.as_str().unwrap_or("").to_owned();
         let fields: Vec<(String, String)> = view["fs"]
@@ -363,7 +368,8 @@ impl TypeInfo {
             sort_field: view["se"].as_str().map(str::to_owned),
             fields,
             templates,
-            term_field: view["tf"].as_str().map(str::to_owned),
+            // 生效值（registers.rs `note_type_view` 的 `te`：显式 / 内置默认，否则按字段名认）。
+            term_field: view["te"].as_str().map(str::to_owned),
             reading_field: view["bk"]
                 .as_str()
                 .and_then(|k| cfg.builtins.get(k))
@@ -788,15 +794,19 @@ pub(crate) struct NoteRow {
     pub(crate) gone: bool,
 }
 
+/// 笔记缓存行的 (`term_key`, `reading_key`)：生效的单词字段 / 读音字段的值按 [card_cache::note_term_key] 归一，没有
+/// 那个字段 = 空串。[note_row] 与 `CACHE_RULES` 8 的就地补做（store/gen4/cache.rs `refresh_term_keys`）共用。
+pub(crate) fn term_keys(n: &NoteInfo, t: Option<&TypeInfo>) -> (String, String) {
+    let key =
+        |f: Option<&str>| f.map_or_else(String::new, |f| card_cache::note_term_key(n.field(f)));
+    (
+        key(t.and_then(|t| t.term_field.as_deref())),
+        key(t.and_then(|t| t.reading_field.as_deref())),
+    )
+}
+
 pub(crate) fn note_row(n: &NoteInfo, t: Option<&TypeInfo>) -> Result<NoteRow, String> {
-    let term = match t.and_then(|t| t.term_field.as_deref()) {
-        Some(f) => card_cache::normalize_term(n.field(f)),
-        None => String::new(),
-    };
-    let reading = match t.and_then(|t| t.reading_field.as_deref()) {
-        Some(f) => card_cache::normalize_term(n.field(f)),
-        None => String::new(),
-    };
+    let (term, reading) = term_keys(n, t);
     let sort = match t.and_then(|t| t.sort_field.as_deref()) {
         Some(f) => card_cache::sort_field(n.field(f)),
         None => String::new(),

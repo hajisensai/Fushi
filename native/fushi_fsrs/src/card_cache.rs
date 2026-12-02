@@ -118,6 +118,14 @@ pub fn normalize_term(raw: &str) -> String {
     out
 }
 
+/// 笔记字段值 → `term_key` / `reading_key`（BUG-5816）：先按 [strip_tags] 去掉注释、`<style>` / `<script>` 块与标签，
+/// 再 [normalize_term]。查询一侧（查的词，没有 HTML）只走 [normalize_term]。样式块里的 CSS 不是词：以前只去标签、
+/// 留下块里的文字，同一个字段内联样式与共享样式引用行（style_dedup.rs，字段寄存器认作同一内容）算出两个不同的键，
+/// 带内联样式的单词字段也永远对不上查的词。
+pub fn note_term_key(field: &str) -> String {
+    normalize_term(&strip_tags(field))
+}
+
 /// `replaceAll(RegExp('<open>[^<close>]*<close>'), '')`：每个开字符到它之后第一个闭字符整段删掉；后面
 /// 再没有闭字符的开字符原样保留（之后的开字符也凑不成）。
 fn remove_delimited(s: &str, open: char, close: char) -> String {
@@ -1047,6 +1055,16 @@ mod tests {
             sort_field("  <style>x</style><i>a&amp;b</i>&hellip; "),
             "a&b\u{2026}"
         );
+        // 笔记一侧：样式 / 脚本块与注释整段去掉，内联样式与共享样式引用行得到同一个键（BUG-5816）。
+        let key = note_term_key("<style>.x{color:red}</style><!-- c --><b>Ｗｏｒｄ</b>[わーど]");
+        assert_eq!(key, "word");
+        assert_eq!(
+            note_term_key(
+                r#"<link rel="stylesheet" href="_fushi_style_0.css"><script>f(1);</script>Word"#
+            ),
+            key
+        );
+        assert_eq!(note_term_key("猫"), normalize_term("猫"));
         assert_eq!(
             cloze_ordinals("{{c2::a}} {{c1,3::b::h}} {{c0::z}}"),
             vec![2, 1, 3]

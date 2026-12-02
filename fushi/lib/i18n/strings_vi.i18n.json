@@ -11765,6 +11765,7 @@
   "srs_note_types_templates_hint": "Mỗi mẫu tạo ra một thẻ; mở một mẫu để thay đổi bố cục",
   "srs_note_types_term_chip": "Khớp tra cứu: $name",
   "srs_note_types_term_field": "Trường từ vựng",
+  "srs_note_types_term_field_auto": "Auto (by field name)",
   "srs_note_types_term_field_hint": "Dấu ôn tập trong cửa sổ tra cứu so khớp từ với trường này",
   "srs_note_types_term_field_none": "Không",
   "srs_note_types_title": "Loại ghi chú",

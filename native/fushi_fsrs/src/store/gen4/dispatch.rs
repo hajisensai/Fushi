@@ -53,7 +53,10 @@
 use rusqlite::OptionalExtension;
 use serde_json::{Value, json};
 
-use super::cache::{CACHE_RULES, CFG_KEY, RULES_KEY, RWKV_FILL_FROM, RWKV_FILL_KEY};
+use super::cache::{
+    CACHE_RULES, CFG_KEY, IN_PLACE_FROM, RULES_KEY, RWKV_FILL_KEY, RWKV_LAST_RULES,
+    WORD_FIELD_RULES,
+};
 use super::cmd::{self, snapshot};
 use super::derive::{Index, Ref, Settled};
 use super::files::OpenMode;
@@ -819,11 +822,11 @@ fn run(
 /// `cache_config_set`：缓存配置（内置笔记类型的代码默认值、默认牌组：只有 Dart 知道）是派生层的输入，存在
 /// `derive_cfg`（与迁移写下的是同一个键）。值与库里的相同（按 JSON 值比，键序无关）就什么都不做；变了就写下并按
 /// `Settle::Rebuild` 整个重建派生层（缓存行按新配置重算），同一个事务。配置没变、但缓存层不是按当前推导口径物化的
-/// （`derive_cfg` 的 [RULES_KEY] 不等于 [CACHE_RULES]，`cache.rs`）也整层重建一次——例外是 [RWKV_FILL_FROM]
-/// （与当前口径只差 `rwkv_last`，BUG-5547）：只记下当前修订号与回填游标 [RWKV_FILL_KEY]，表由宿主分批回填
-/// （`rwkv_last_fill`），不在这一个写事务里整层重建。回包 `{changed, settled?, rwkvLastFill?}`：
-/// `changed` = 派生层重建过（宿主据它作废按刷新键记的缓存）；`rwkvLastFill: true` = 回填还没做完（刚就地升级，或上次
-/// 没填完），宿主接着填。请求要带 `now`：分发处在同一个事务里接着做默认牌组
+/// （`derive_cfg` 的 [RULES_KEY] 不等于 [CACHE_RULES]，`cache.rs`）也整层重建一次——例外是 [IN_PLACE_FROM] 及以后的
+/// 修订（`cache.rs` `IN_PLACE_STEPS`，BUG-5547）：逐级做定向补做（7：记下回填游标 [RWKV_FILL_KEY]，`rwkv_last` 由宿主分批
+/// 回填；8：逐条笔记只重算 `term_key` / `reading_key`），记下当前修订号，不在这一个写事务里整层重建。
+/// 回包 `{changed, settled?, rwkvLastFill?}`：`changed` = 派生层重建过或缓存行被就地补做改过（宿主据它作废按刷新键记的
+/// 缓存）；`rwkvLastFill: true` = 回填还没做完（刚就地升级，或上次没填完），宿主接着填。请求要带 `now`：分发处在同一个事务里接着做默认牌组
 /// 不变式的自愈（[cmd::writes_intent::revive_default_deck]），写了时回包另带 `revive`（那笔写的统一回包 + 本机状态行的
 /// `localRevision` / `localEpoch`，宿主照本机写命令接）。
 ///
@@ -843,17 +846,35 @@ pub(crate) fn cache_config_set(t: &Truth<'_>, col: i64, caches: &Value) -> Resul
                 json!({"changed": false})
             });
         }
-        if RWKV_FILL_FROM.is_some_and(|from| rules == Some(from.to_string())) {
-            // 与当前口径只差 `rwkv_last`（BUG-5547）：不整层重建，记下当前修订号与回填游标，表由宿主分批填。别的缓存行
-            // 一行没变，`changed` 仍是 false（宿主不必作废按刷新键记的缓存）。
-            t.set_derive_cfg(col, RULES_KEY, Some(&CACHE_RULES.to_string()))?;
-            t.set_derive_cfg(col, RWKV_FILL_KEY, Some(""))?;
-            return Ok(json!({"changed": false, "rwkvLastFill": true}));
+        let from = rules.as_deref().and_then(|r| r.parse::<i64>().ok());
+        if let Some(from) = from.filter(|f| (IN_PLACE_FROM..CACHE_RULES).contains(f)) {
+            return upgrade_rules_in_place(t, col, from);
         }
     }
     t.set_derive_cfg(col, CFG_KEY, Some(&crate::store::sync2::canonical(caches)))?;
     let st = ingest_settle(t, &mut Index::new(t, col), col, Settle::Rebuild)?;
     Ok(json!({"changed": true, "settled": settled_json(&st)}))
+}
+
+/// [cache_config_set] 的就地升级（`cache.rs` [IN_PLACE_FROM]）：从 [from] 逐级补到 [CACHE_RULES]，不整层重建。
+fn upgrade_rules_in_place(t: &Truth<'_>, col: i64, from: i64) -> Result<Value, String> {
+    let mut out = json!({"changed": false});
+    if from < RWKV_LAST_RULES {
+        // 只多了 `rwkv_last`（BUG-5547）：记下回填游标，表由宿主分批填，别的缓存行一行没变。
+        t.set_derive_cfg(col, RWKV_FILL_KEY, Some(""))?;
+    }
+    if from < WORD_FIELD_RULES {
+        // 单词字段按字段名认、键先去样式块（BUG-5816）：只有笔记行的 term_key / reading_key 变了，只重算这两列。
+        let mut ix = Index::new(t, col);
+        if ix.refresh_term_keys()? > 0 {
+            out = json!({"changed": true});
+        }
+    }
+    t.set_derive_cfg(col, RULES_KEY, Some(&CACHE_RULES.to_string()))?;
+    if t.derive_cfg(col, RWKV_FILL_KEY)?.is_some() {
+        out["rwkvLastFill"] = json!(true);
+    }
+    Ok(out)
 }
 
 /// [cache_mark] 执行的语句（查询计划测试用同一份）。
