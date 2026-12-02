@@ -51,17 +51,42 @@ const PrefKey<bool> kDesktopCloseToTrayPref = PrefKey<bool>(
   kind: PrefKind.setting,
 );
 
+/// 统一更新提醒（v101）每个域一个「要不要提醒」开关，键名冻结在
+/// [UpdateFeedKind.enabledPrefKey]。按 [UpdateFeedKind.values] 穷举派生：新增一个域
+/// 自动带上类型化登记，不再往 `kKnownPreferenceKeys` 手加名字（PR #4716 给小说插件域
+/// 手加一个名字，把那份只减不增的名单顶破了上限）。默认全开（装了订阅功能就是想被告知）；
+/// [PrefPolicy.profile]——与登记前按名字兜底的生效策略相同（名字不命中任何形状规则）。
+final Map<UpdateFeedKind, PrefKey<bool>> kUpdateFeedEnabledPrefs =
+    Map<UpdateFeedKind, PrefKey<bool>>.unmodifiable(
+      <UpdateFeedKind, PrefKey<bool>>{
+        for (final UpdateFeedKind feed in UpdateFeedKind.values)
+          feed: PrefKey<bool>(
+            feed.enabledPrefKey,
+            defaultValue: true,
+            policy: PrefPolicy.profile,
+            kind: PrefKind.setting,
+          ),
+      },
+    );
+
+/// [feed] 域的提醒开关（[kUpdateFeedEnabledPrefs]，穷举派生、恒有值）。
+PrefKey<bool> updateFeedEnabledPref(UpdateFeedKind feed) =>
+    kUpdateFeedEnabledPrefs[feed]!;
+
+/// 更新提醒的系统通知总开关（键名冻结在 [kUpdateSystemNotificationsPref]）：关掉后仍照常
+/// 投递、照常出红点，只是不弹系统通知。默认开；策略同 [kUpdateFeedEnabledPrefs]。
+const PrefKey<bool> kUpdateSystemNotificationsEnabledPref = PrefKey<bool>(
+  kUpdateSystemNotificationsPref,
+  defaultValue: true,
+  policy: PrefPolicy.profile,
+  kind: PrefKind.setting,
+);
+
 /// app 侧固定键与键族的登记（见文件头）。
 final List<PrefKeyDef> kAppPrefKeyDefs = <PrefKeyDef>[
   kDesktopCloseToTrayPref,
-  // ── 统一更新提醒（v101）：每个域一个「要不要提醒」开关 + 系统通知总开关 ──────────
-  // 默认全 true（装了订阅功能就是想被告知）。域开关关掉 = 该域整批不投递（不进更新页、
-  // 不出红点、不发通知）；总开关只掐系统通知，红点照常。域开关由 [UpdateFeedKind] 穷举
-  // 派生：新加一个域就自动登记，不会再漏进只登记名字的清单。键（名字、默认值、策略）
-  // 声明在 [UpdateFeedKind.enabledPref] / [kUpdateSystemNotificationsPref] 一处，这里只收，
-  // 读写端走 `prefs.get` / `prefs.set` 同一个键对象，默认值不另写。
-  for (final UpdateFeedKind kind in UpdateFeedKind.values) kind.enabledPref,
-  kUpdateSystemNotificationsPref,
+  ...kUpdateFeedEnabledPrefs.values,
+  kUpdateSystemNotificationsEnabledPref,
   // ── 固定键：不随 Profile 的本安装状态、凭据 ──────────────────────────────
   // qBittorrent WebUI 连接配置：{host, port, username, password} JSON，密码明文。
   PrefKey<String>(

@@ -210,7 +210,7 @@ void main() {
   });
 }
 
-class _CountingDatabase extends FushiDatabase {
+final class _CountingDatabase extends FushiDatabase {
   _CountingDatabase() : super.forTesting(NativeDatabase.memory());
 
   /// 整表映射轮次数（[getAllMediaCollections] 只被库页的整套映射加载读取）。

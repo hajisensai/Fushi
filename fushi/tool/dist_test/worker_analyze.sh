@@ -10,7 +10,13 @@
 # below (kDistAnalyzeRepoPathPattern); nothing else is accepted. Each path is
 # passed to the analyzer relative to the directory it runs in
 # (distAnalyzeRelative), so its output reads as it does on the machine that
-# asked. stdout and the exit code are the analyzer's.
+# asked. stdout and the exit code are the analyzer's; its stderr joins its
+# stdout in order, as on a terminal: on a red run flutter analyze says its
+# verdict (`N issues found.`) on stderr, and the asking machine hears only
+# stdout as the work's output -- the worker's stderr is its diagnostics
+# (sched_remote_ssh.dart). 2026-12-02 a part of a split analyze run on
+# self-mac came back with its issue but without that line, so it counted as
+# no verdict (heavy_analyze_split.dart heavyAnalyzePartConcluded).
 set -uo pipefail
 cd "$(dirname "$0")/../.."
 # shellcheck source=worker_proc.sh
@@ -100,14 +106,14 @@ fi
 
 cd "$root/$dir" || { wp_work_end "$state"; exit 2; }
 if [ "$tool" = flutter ]; then
-  wp_spawn flutter analyze --no-pub "$@" ${paths[@]+"${paths[@]}"} < /dev/null
+  wp_spawn flutter analyze --no-pub "$@" ${paths[@]+"${paths[@]}"} < /dev/null 2>&1
 else
-  wp_spawn "$dart_bin" analyze "$@" ${paths[@]+"${paths[@]}"} < /dev/null
+  wp_spawn "$dart_bin" analyze "$@" ${paths[@]+"${paths[@]}"} < /dev/null 2>&1
 fi
 pid=$wp_child
 wp_holder "$state" analyze "$pid"
 wp_wait "$pid"
 rc=$?
 wp_reap "$pid"
-wp_work_end "$state"
+wp_work_end "$state" "$rc"
 exit "$rc"

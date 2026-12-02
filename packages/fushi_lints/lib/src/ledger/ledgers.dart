@@ -5,6 +5,7 @@ import 'host_assembly_shape.dart';
 import 'import_section_order.dart';
 import 'ledger.dart';
 import 'manga_chapter_navigation_boundary.dart';
+import 'no_dynamic_calls.dart';
 import 'no_legacy_design_import.dart';
 import 'ops_gate_reads.dart';
 import 'no_raw_design_controls.dart';
@@ -50,4 +51,5 @@ List<RuleLedger> fushiLedgers() => <RuleLedger>[
   TreeBytesWalks.ledger,
   VideoRowsViaIntake.ledger,
   ImportSectionOrder.ledger,
+  DynamicCalls.ledger,
 ];

@@ -1032,7 +1032,7 @@ class _FakeOnlineReader implements OnlineMangaHostReader {
 }
 
 /// 数全表读书库的次数（逐页请求不该走全表）。
-class _CountingDatabase extends FushiDatabase {
+final class _CountingDatabase extends FushiDatabase {
   _CountingDatabase() : super.forTesting(NativeDatabase.memory());
 
   int allBookReads = 0;

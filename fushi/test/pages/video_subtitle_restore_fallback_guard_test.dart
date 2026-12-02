@@ -2,6 +2,7 @@ import 'package:analyzer/dart/ast/ast.dart'
     show Expression, FunctionBody, MethodInvocation;
 import 'package:flutter_test/flutter_test.dart';
 
+import '../helpers/ast_receiver.dart';
 import '../helpers/control_dependence_scan.dart';
 import '../helpers/source_guard.dart';
 import 'video_fushi_page_source_corpus.dart';
@@ -164,7 +165,7 @@ void main() {
     )!;
     final List<MethodInvocation> loadCues = <MethodInvocation>[
       for (final MethodInvocation m in invocationsNamed(loadSingle, 'loadCues'))
-        if (m.target?.toSource() == 'widget.repo') m,
+        if (receiverOf(m)?.toSource() == 'widget.repo') m,
     ];
     expect(loadCues, isNotEmpty, reason: 'DB cue 安全网必须还在');
     for (final MethodInvocation call in loadCues) {

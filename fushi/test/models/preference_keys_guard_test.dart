@@ -577,9 +577,9 @@ class Repo {
 /// [kKnownPreferenceKeys] 的条数上限。2026-11-28 迁出有特殊策略的键后是 453；同日守卫
 /// 补上命名常量扫描与手写名单对账，查出 76 个一直在用、从没登记过的存量键（60 个经命名
 /// 常量读写，16 个主题键经 ThemeNotifier 自己的读写入口），按现状（默认策略）补登名字后
-/// 是 529。此后只减不增。2026-12-02 统一更新提醒的 7 个开关改由偏好键登记表按
-/// `UpdateFeedKind` 穷举派生（develop 新加的小说插件开关又登进了这份名单，超了上限），
-/// 降到 522。
+/// 是 529。此后只减不增：11-29 迁出 `desktop_close_to_tray` 后 528；12-02 更新提醒的 7 个
+/// 开关（`updates_notify_*` 按 `UpdateFeedKind` 穷举派生 + 系统通知总开关）迁成类型化
+/// 登记后 522（PR #4716 曾往名单里手加 `updates_notify_novel_extension` 顶破上限）。
 const int _kKnownPreferenceKeysCeiling = 522;
 
 /// 未声明类型的登记条数上限（2026-11-28 现值）。

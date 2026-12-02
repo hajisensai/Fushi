@@ -5,6 +5,7 @@ import 'rules/episode_session_threading.dart';
 import 'rules/host_assembly_shape.dart';
 import 'rules/import_section_order.dart';
 import 'rules/manga_chapter_navigation_boundary.dart';
+import 'rules/no_dynamic_calls.dart';
 import 'rules/no_legacy_design_import.dart';
 import 'rules/no_raw_design_controls.dart';
 import 'rules/no_state_error_receiver.dart';
@@ -50,4 +51,5 @@ List<RatchetedRule> fushiRules() => <RatchetedRule>[
   TreeBytesViaStorageWalk(),
   VideoRowsViaIntakeRule(),
   ImportSectionOrderRule(),
+  NoDynamicCallsRule(),
 ];

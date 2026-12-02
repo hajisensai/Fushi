@@ -805,7 +805,7 @@ void main() {
 }
 
 /// 激活配置行在两次查询之间被删的库：[FushiDatabase.resolveActiveProfileUid] 抛 [ProfileNotFoundException]。
-class _ActiveProfileRowGoneDatabase extends FushiDatabase {
+final class _ActiveProfileRowGoneDatabase extends FushiDatabase {
   _ActiveProfileRowGoneDatabase() : super.forTesting(NativeDatabase.memory());
 
   @override

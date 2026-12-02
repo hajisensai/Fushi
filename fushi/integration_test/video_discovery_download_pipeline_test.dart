@@ -285,7 +285,7 @@ Future<VideoDownloadJobRow> _waitForJob(
   );
 }
 
-class _TrackingDatabase extends FushiDatabase {
+final class _TrackingDatabase extends FushiDatabase {
   _TrackingDatabase(super.executor) : super.forTesting();
 
   int videoLibraryRefreshCalls = 0;

@@ -30,6 +30,8 @@ import 'package:analyzer/dart/analysis/utilities.dart';
 import 'package:analyzer/dart/ast/ast.dart';
 import 'package:analyzer/dart/ast/visitor.dart';
 
+import 'ast_receiver.dart';
+
 /// 被数的类。
 const String kSettingsDestinationClass = 'SettingsDestination';
 
@@ -132,10 +134,10 @@ class _BodyArgVisitor extends RecursiveAstVisitor<void> {
 
   @override
   void visitMethodInvocation(MethodInvocation node) {
-    final Expression? target = node.target;
+    final Expression? target = receiverOf(node);
     final String name = node.methodName.name;
     final bool bareConstructor =
-        target == null && name == kSettingsDestinationClass;
+        isBareCall(node) && name == kSettingsDestinationClass;
     // 未解析 AST 里 `SettingsDestination.named(…)` 是以类名为 target 的调用。
     final bool namedConstructor =
         target is SimpleIdentifier && target.name == kSettingsDestinationClass;

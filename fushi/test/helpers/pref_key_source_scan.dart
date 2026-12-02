@@ -13,6 +13,7 @@ import 'package:analyzer/dart/analysis/utilities.dart';
 import 'package:analyzer/dart/ast/ast.dart';
 import 'package:analyzer/dart/ast/visitor.dart';
 
+import 'ast_receiver.dart';
 import 'pref_entry_points.dart';
 
 CompilationUnit _parse(String source) =>
@@ -51,7 +52,7 @@ String? qualifiedName(Expression e) => switch (e) {
   PrefixedIdentifier() => e.toSource(),
   ThisExpression() => 'this',
   PropertyAccess(
-    :final Expression? target,
+    realTarget: final Expression? target,
     :final SimpleIdentifier propertyName,
   )
       when target != null && qualifiedName(target) != null =>
@@ -325,7 +326,7 @@ final class DynamicPrefKeyScanner {
 
     final (String, bool)? named = switch (expression) {
       MethodInvocation(
-        :final Expression? target,
+        realTarget: final Expression? target,
         :final SimpleIdentifier methodName,
         typeArguments: null,
       ) =>
