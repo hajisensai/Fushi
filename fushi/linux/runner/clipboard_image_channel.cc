@@ -1,4 +1,5 @@
 #include "clipboard_image_channel.h"
+#include "fushi_channel_names.h"
 
 #include <gdk-pixbuf/gdk-pixbuf.h>
 #include <gtk/gtk.h>
@@ -12,7 +13,7 @@
 // gtk_clipboard_store() 也只是向它「请求」接管，没有 manager 时该请求无人应答。
 // 这是协议层面的事实，不是这里能修的 bug。
 
-static const char kChannelName[] = "app.fushi.reader/clipboard_image";
+static constexpr const char* kChannelName = fushi_channels::kClipboardImage;
 static const char kMethodCopyImageFile[] = "copyImageFile";
 static const char kMethodReadImage[] = "readImage";
 

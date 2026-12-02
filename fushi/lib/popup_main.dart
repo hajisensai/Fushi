@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:fushi_platform/fushi_channels.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/diagnostics/fushi_binding.dart'
     show FushiSecondaryWidgetsFlutterBinding;
@@ -34,6 +35,8 @@ import 'package:fushi/src/utils/misc/smooth_wheel_scroll.dart';
 
 @pragma('vm:entry-point')
 void popupMain() {
+  // 本 isolate 跑在哪个 Android 引擎上：清单派生的 isSupported 按它回答。
+  declareFushiAndroidEngine(FushiAndroidEngine.popup);
   runZonedGuarded<Future<void>>(
     () async {
       FushiSecondaryWidgetsFlutterBinding.ensureInitialized();

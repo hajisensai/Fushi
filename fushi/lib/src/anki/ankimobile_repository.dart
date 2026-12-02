@@ -11,6 +11,7 @@ import 'package:fushi/src/anki/delegating_anki_repository.dart';
 import 'package:fushi/src/anki/remote_mining_anki_repository.dart';
 import 'package:fushi_core/fushi_core.dart'
     show createScratchTemp, scratchSessionDirectory;
+import 'package:fushi_platform/fushi_channels.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 typedef AnkiMobileUrlOpener = Future<bool> Function(Uri uri);
@@ -70,9 +71,7 @@ class AnkiMobilePasteboardRead {
   final String? json;
 }
 
-const MethodChannel _ankiMobileChannel = MethodChannel(
-  'app.fushi.reader/ankimobile',
-);
+const MethodChannel _ankiMobileChannel = FushiChannels.ankiMobile;
 
 /// 谁触发了「去读 AnkiMobile 回传结果」（BUG-2493）。
 enum AnkiMobileInfoReturnTrigger {

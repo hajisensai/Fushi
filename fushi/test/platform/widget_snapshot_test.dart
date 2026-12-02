@@ -13,7 +13,7 @@ import 'package:fushi_engine/media/torrent/torrent_backend.dart'
     show TorrentPhase;
 import 'package:fushi_engine/stats/study_goal_language.dart'
     show StudyGoalUnitChoice;
-import 'package:fushi/src/utils/misc/channel_constants.dart';
+import 'package:fushi_platform/fushi_channels.dart';
 
 /// Android 桌面小组件快照：纯构建函数的 JSON 形状 / 夹取 / 模块门控 / 空态 / 目标 /
 /// provider 隔离 / 词汇，以及发布器的签名去重（与原生侧 `WidgetSnapshot.kt` 的解析
