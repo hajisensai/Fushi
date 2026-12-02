@@ -1,3 +1,4 @@
+// tests-for-changes: packages/fushi_engine/lib/sync/**
 // tests-for-changes: fushi/lib/src/sync/**
 
 import 'dart:io';

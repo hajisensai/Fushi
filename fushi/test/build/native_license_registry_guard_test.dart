@@ -1,3 +1,5 @@
+// tests-for-changes: fushi/assets/licenses/**
+
 import 'dart:convert';
 import 'dart:io';
 

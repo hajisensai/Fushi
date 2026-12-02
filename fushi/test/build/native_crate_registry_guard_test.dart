@@ -1,3 +1,4 @@
+// tests-for-changes: .github/actions/**
 // tests-for-changes: .github/workflows/**
 
 import 'dart:convert';

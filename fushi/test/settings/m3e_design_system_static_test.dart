@@ -1,3 +1,4 @@
+// tests-for-changes: fushi/lib/src/**
 // M3E 设计体系静态守卫（原 md3_design_system_static_test；用户 2026-10-06：
 // 「md3 静态检查其实现在是 m3e」）。本仓 Material 一律按 Material 3 Expressive
 // 做：形状走 FushiM3eShape / SettingsKitRadii / FushiDesignTokens.radii，字号走

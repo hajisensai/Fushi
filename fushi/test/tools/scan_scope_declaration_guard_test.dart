@@ -32,26 +32,29 @@ import '../helpers/scan_scope_scan.dart';
 /// 一处没声明的扫描：哪个测试、在哪列的、列的根、声明该写在哪个文件。
 typedef _Uncovered = ({String test, DirectoryScan scan});
 
-/// [test] 的扫描里，没被 [globs] 覆盖、也没被 [ignored] 豁免的。
-/// [filesUnder] 给出根下的现存文件（仓库根相对）。
+/// [test] 的扫描里，没被**写出根的那个文件**（[DirectoryScan.origin]）自己的声明
+/// [globsOf] 覆盖、也没被它的 [ignored] 豁免的。[filesUnder] 给出根下的现存文件（仓库根相对）。
+///
+/// 只认 origin 自己的声明：origin 在测试的相对 import 闭包里，选测器必然带上它（选得中）；
+/// 而「合并后必跑」清单（`tests_for_changes.dart --scope-guards`）按测试文件自己的声明
+/// 派生，靠别的 helper 碰巧声明了同一棵树而漏写的测试会从清单里掉出去。
 List<_Uncovered> _uncovered(
   String test,
   List<DirectoryScan> scans, {
-  required List<String> globs,
+  required List<String> Function(String origin) globsOf,
   required Set<String> Function(String origin) ignored,
   required List<String> Function(String root) filesUnder,
 }) {
-  final List<RegExp> res = <RegExp>[
-    for (final String g in globs) globToRegExp(g),
-  ];
   return <_Uncovered>[
     for (final DirectoryScan s in scans)
       if (!ignored(s.origin).contains(s.root) &&
-          !res.any(
-            (RegExp re) =>
-                re.hasMatch('${s.root}/__scope_probe__.dart') ||
-                filesUnder(s.root).any(re.hasMatch),
-          ))
+          !globsOf(s.origin)
+              .map(globToRegExp)
+              .any(
+                (RegExp re) =>
+                    re.hasMatch('${s.root}/__scope_probe__.dart') ||
+                    filesUnder(s.root).any(re.hasMatch),
+              ))
         (test: test, scan: s),
   ];
 }
@@ -151,7 +154,7 @@ void main() {
       expect(rootsOf(files, t), isEmpty);
     });
 
-    test('覆盖规则：声明命中根下文件才算，ignore 豁免，别的树的声明不算', () {
+    test('覆盖规则：写出根的文件自己的声明命中根下文件才算，ignore 豁免', () {
       final List<DirectoryScan> scans = <DirectoryScan>[
         (file: 't', line: 1, root: 'fushi/lib', origin: 't'),
         (file: 't', line: 2, root: 'native', origin: 'h'),
@@ -162,7 +165,7 @@ void main() {
         _uncovered(
           't',
           scans,
-          globs: <String>['fushi/lib/**', 'native/**'],
+          globsOf: (String o) => <String>['fushi/lib/**', 'native/**'],
           ignored: none,
           filesUnder: filesUnder,
         ),
@@ -172,7 +175,7 @@ void main() {
         _uncovered(
           't',
           scans,
-          globs: <String>['fushi/test/**'],
+          globsOf: (String o) => <String>['fushi/test/**'],
           ignored: none,
           filesUnder: filesUnder,
         ).map((_Uncovered u) => u.scan.root),
@@ -182,11 +185,23 @@ void main() {
         _uncovered(
           't',
           scans,
-          globs: <String>['fushi/lib/**'],
+          globsOf: (String o) => <String>['fushi/lib/**'],
           ignored: (String o) => o == 'h' ? <String>{'native'} : <String>{},
           filesUnder: filesUnder,
         ),
         isEmpty,
+      );
+      // 声明写在别的文件里不算：native 的根写在 h，只有 t 声明了它。
+      expect(
+        _uncovered(
+          't',
+          scans,
+          globsOf: (String o) =>
+              o == 't' ? <String>['fushi/lib/**', 'native/**'] : <String>[],
+          ignored: none,
+          filesUnder: filesUnder,
+        ).map((_Uncovered u) => u.scan.root),
+        <String>['native'],
       );
     });
   });
@@ -226,15 +241,11 @@ void main() {
       scanned++;
       if (scans.isEmpty) continue;
       scanning++;
-      // 与选测器同一口径：测试自己与它相对 import 闭包里的全部声明。
-      final List<String> globs = <String>[
-        for (final String f in relativeImportClosure(test, cachedRead))
-          ...extractDeclaredTriggerGlobs(cachedRead(f)!),
-      ];
       for (final _Uncovered u in _uncovered(
         test,
         scans,
-        globs: globs,
+        globsOf: (String origin) =>
+            extractDeclaredTriggerGlobs(cachedRead(origin) ?? ''),
         ignored: ignored,
         filesUnder: filesUnder,
       )) {

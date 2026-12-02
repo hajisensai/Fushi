@@ -1,3 +1,4 @@
+// tests-for-changes: fushi/test/**
 // 守卫：`tool/tests_for_changes.dart` 这条**推导规则**本身。
 //
 // ## 它替掉了什么

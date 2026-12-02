@@ -49,7 +49,8 @@
 //   dart tool/tests_for_changes.dart fushi/windows/runner/flutter_window.cpp
 //   dart tool/tests_for_changes.dart --base=origin/develop --explain
 //   dart tool/tests_for_changes.dart --stats
-//   dart tool/tests_for_changes.dart --scope-guards   # 声明了扫描面的全部测试
+//   dart tool/tests_for_changes.dart --scope-guards   # 合并后必跑的目录枚举型守卫
+//   dart tool/tests_for_changes.dart --scope-guards=all   # 声明了扫描面的全部测试
 //
 // 输出是可直接喂给 `flutter test` 的、相对 `fushi/` 的测试路径，每行一个：
 //
@@ -460,6 +461,14 @@ Map<RepoPath, TestTriggerFace> buildReferenceIndex(RepoFs fs) {
   return index;
 }
 
+/// [glob] 是否落在 Dart 源码树里：`fushi/{lib,test,integration_test}/…` 或
+/// `packages/<包或 *>/{lib,test}/…`（整棵树或其中的子树都算）。测试文件自己声明了这种扫描面
+/// 就是「目录枚举型守卫」：PR 往那棵树里加文件会落进它的扫描面
+/// （`docs/agent/fast-workflow.md`「合并后必跑」）。
+bool isDartSourceTreeGlob(String glob) => RegExp(
+  r'^(fushi/(lib|test|integration_test)|packages/[^/]+/(lib|test))/',
+).hasMatch(glob);
+
 /// `import` / `export` / `part` 指令里的相对 URI（`package:` / `dart:` 不算）。
 final RegExp _relativeDirective = RegExp(
   r'''^\s*(?:import|export|part)\s+['"]([^'":]+)['"]''',
@@ -641,12 +650,19 @@ void main(List<String> args) {
 
   final Map<RepoPath, TestTriggerFace> index = buildReferenceIndex(fs);
 
-  // --scope-guards：声明了扫描面的全部测试（自己声明的，或经相对 import 的 helper 带上的）。
-  // 扫描面的唯一登记处就是各文件里的 `// tests-for-changes:`。
-  if (args.contains('--scope-guards')) {
+  // --scope-guards：「合并后必跑」的目录枚举型守卫清单——测试文件**自己**声明了扫描 Dart
+  // 源码树（[isDartSourceTreeGlob]）的。--scope-guards=all：声明了扫描面的全部测试
+  // （含经相对 import 的 helper 带上的）。扫描面的唯一登记处是各文件里的
+  // `// tests-for-changes:`，清单从它派生，不另抄一份。
+  final bool allScoped = args.contains('--scope-guards=all');
+  if (allScoped || args.contains('--scope-guards')) {
     for (final RepoPath t in index.keys.toList()..sort()) {
-      if (index[t]!.declaredGlobs.isEmpty) continue;
-      print(toFlutterTestArg(t));
+      final bool listed = allScoped
+          ? index[t]!.declaredGlobs.isNotEmpty
+          : extractDeclaredTriggerGlobs(
+              File('${fs.root.path}/$t').readAsStringSync(),
+            ).any(isDartSourceTreeGlob);
+      if (listed) print(toFlutterTestArg(t));
     }
     return;
   }
