@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/storage/path_containment.dart';
 import 'package:path/path.dart' as p;
 
 import 'package:fushi/src/storage/app_paths.dart';
@@ -296,7 +297,7 @@ class SandboxRelocation {
     final String ca = _canonRoot(a);
     final String cb = _canonRoot(b);
     if (ca.isEmpty || cb.isEmpty) return false;
-    return p.posix.isWithin(ca, cb) || p.posix.isWithin(cb, ca);
+    return slashPathUnder(ca, cb) != null || slashPathUnder(cb, ca) != null;
   }
 
   static String _canonRoot(String value) {

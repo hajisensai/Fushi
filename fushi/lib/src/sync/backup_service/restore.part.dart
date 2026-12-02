@@ -87,25 +87,24 @@ class BackupRestoreService {
         audioDirs.add(audioSeg);
         continue;
       }
-      if (name.startsWith('$_fontsPrefix/')) {
-        if (name.length > _fontsPrefix.length + 1) fontFiles++;
+      if (slashPathUnder(_fontsPrefix, name) case final String rest) {
+        if (rest.isNotEmpty) fontFiles++;
         continue;
       }
-      if (name.startsWith('$_videosPrefix/')) {
-        if (name.length > _videosPrefix.length + 1) videoFiles++;
+      if (slashPathUnder(_videosPrefix, name) case final String rest) {
+        if (rest.isNotEmpty) videoFiles++;
         continue;
       }
-      if (name.startsWith('$_localAudioPrefix/')) {
-        final String base = name.substring(_localAudioPrefix.length + 1);
+      if (slashPathUnder(_localAudioPrefix, name) case final String base) {
         if (_localAudioDbOnly.hasMatch(base)) localAudioDbs++;
         continue;
       }
-      if (name.startsWith('$_gameCoversPrefix/')) {
-        if (name.length > _gameCoversPrefix.length + 1) gameCoverFiles++;
+      if (slashPathUnder(_gameCoversPrefix, name) case final String rest) {
+        if (rest.isNotEmpty) gameCoverFiles++;
         continue;
       }
-      if (name.startsWith('$_srsMediaPrefix/')) {
-        if (name.length > _srsMediaPrefix.length + 1) srsMediaFiles++;
+      if (slashPathUnder(_srsMediaPrefix, name) case final String rest) {
+        if (rest.isNotEmpty) srsMediaFiles++;
       }
     }
     // Video presence is decided by DB rows, NOT packed files: videos live in the
@@ -179,12 +178,9 @@ class BackupRestoreService {
   /// First path segment directly under `<prefix>/` in [posixName], or null when
   /// [posixName] is not under [prefix].
   static String? _firstSegmentUnder(String posixName, String prefix) {
-    final String withSlash = '$prefix/';
-    if (!posixName.startsWith(withSlash)) return null;
-    final String rest = posixName.substring(withSlash.length);
-    if (rest.isEmpty) return null;
-    final int slash = rest.indexOf('/');
-    return slash < 0 ? rest : rest.substring(0, slash);
+    final String? rest = slashPathUnder(prefix, posixName);
+    if (rest == null || rest.isEmpty) return null;
+    return rest.split('/').first;
   }
 
   /// Reads a backup ZIP's central directory (never its file bodies) and returns
@@ -1002,9 +998,11 @@ class BackupRestoreService {
       final bool backupHasDictionaries = archive.files.any(
         (ArchiveFile f) =>
             f.isFile &&
-            f.name
-                .replaceAll(r'\', '/')
-                .startsWith('$_dictionaryResourcesPrefix/'),
+            slashPathUnder(
+                  _dictionaryResourcesPrefix,
+                  f.name.replaceAll(r'\', '/'),
+                ) !=
+                null,
       );
 
       // TODO-1358: honour a per-category IMPORT selection (overwrite path only;
@@ -2296,7 +2294,7 @@ class BackupRestoreService {
     void Function(int deltaBytes)? onBytes,
   }) async {
     if (!archive.files.any(
-      (ArchiveFile f) => f.name.startsWith('$_downloadMangaPrefix/'),
+      (ArchiveFile f) => slashPathUnder(_downloadMangaPrefix, f.name) != null,
     )) {
       return;
     }
@@ -2788,9 +2786,11 @@ class BackupRestoreService {
   static List<ArchiveFile> _dictionaryResourceFiles(Archive archive) {
     return archive.files.where((ArchiveFile file) {
       if (!file.isFile) return false;
-      return file.name
-          .replaceAll(r'\', '/')
-          .startsWith('$_dictionaryResourcesPrefix/');
+      return slashPathUnder(
+            _dictionaryResourcesPrefix,
+            file.name.replaceAll(r'\', '/'),
+          ) !=
+          null;
     }).toList();
   }
 
@@ -2798,29 +2798,17 @@ class BackupRestoreService {
     required Archive archive,
     required String dictionaryResourceDirectory,
   }) {
-    final Directory targetRoot = Directory(dictionaryResourceDirectory);
-    final String canonicalRoot = p.canonicalize(targetRoot.path);
     final List<MapEntry<ArchiveFile, String>> reapplyPlan =
         <MapEntry<ArchiveFile, String>>[];
     for (final ArchiveFile file in _dictionaryResourceFiles(archive)) {
-      final String rawName = file.name.replaceAll(r'\', '/');
-      final String relativePath = rawName.substring(
-        _dictionaryResourcesPrefix.length + 1,
+      final String? targetPath = untrustedRelativeTarget(
+        dictionaryResourceDirectory,
+        slashPathUnder(
+          _dictionaryResourcesPrefix,
+          file.name.replaceAll(r'\', '/'),
+        )!,
       );
-      final String normalizedRelative = p.posix.normalize(relativePath);
-      if (relativePath.isEmpty ||
-          p.posix.isAbsolute(relativePath) ||
-          normalizedRelative == '..' ||
-          normalizedRelative.startsWith('../')) {
-        throw FormatException('Invalid dictionary resource path: ${file.name}');
-      }
-
-      final String targetPath = p.normalize(
-        p.join(targetRoot.path, normalizedRelative),
-      );
-      final String canonicalTarget = p.canonicalize(targetPath);
-      if (canonicalTarget != canonicalRoot &&
-          !p.isWithin(canonicalRoot, canonicalTarget)) {
+      if (targetPath == null) {
         throw FormatException('Invalid dictionary resource path: ${file.name}');
       }
       reapplyPlan.add(MapEntry<ArchiveFile, String>(file, targetPath));
@@ -2883,9 +2871,11 @@ class BackupRestoreService {
     final List<MapEntry<String, String>> plan = <MapEntry<String, String>>[];
     for (final ArchiveFile file in archive.files) {
       if (!file.isFile) continue;
-      final String rawName = file.name.replaceAll(r'\', '/');
-      if (!rawName.startsWith('$_localAudioPrefix/')) continue;
-      final String name = rawName.substring(_localAudioPrefix.length + 1);
+      final String? name = slashPathUnder(
+        _localAudioPrefix,
+        file.name.replaceAll(r'\', '/'),
+      );
+      if (name == null) continue;
       // Reject nested paths / traversal / non-local-audio names: these files
       // must land flat in the support dir and never escape it or clobber
       // fushi.db.
@@ -2913,28 +2903,20 @@ class BackupRestoreService {
     required String prefix,
     required String targetRootPath,
   }) {
-    final Directory targetRoot = Directory(targetRootPath);
-    final String canonicalRoot = p.canonicalize(targetRoot.path);
     final List<MapEntry<ArchiveFile, String>> plan =
         <MapEntry<ArchiveFile, String>>[];
     for (final ArchiveFile file in archive.files) {
       if (!file.isFile) continue;
-      final String rawName = file.name.replaceAll(r'\', '/');
-      if (!rawName.startsWith('$prefix/')) continue;
-      final String relativePath = rawName.substring(prefix.length + 1);
-      final String normalizedRelative = p.posix.normalize(relativePath);
-      if (relativePath.isEmpty ||
-          p.posix.isAbsolute(relativePath) ||
-          normalizedRelative == '..' ||
-          normalizedRelative.startsWith('../')) {
-        throw FormatException('Invalid backup content path: ${file.name}');
-      }
-      final String targetPath = p.normalize(
-        p.join(targetRoot.path, normalizedRelative),
+      final String? relativePath = slashPathUnder(
+        prefix,
+        file.name.replaceAll(r'\', '/'),
       );
-      final String canonicalTarget = p.canonicalize(targetPath);
-      if (canonicalTarget != canonicalRoot &&
-          !p.isWithin(canonicalRoot, canonicalTarget)) {
+      if (relativePath == null) continue;
+      final String? targetPath = untrustedRelativeTarget(
+        targetRootPath,
+        relativePath,
+      );
+      if (targetPath == null) {
         throw FormatException('Invalid backup content path: ${file.name}');
       }
       plan.add(MapEntry<ArchiveFile, String>(file, targetPath));
@@ -2978,7 +2960,7 @@ class BackupRestoreService {
   @visibleForTesting
   static String archiveBooksPrefix(Archive archive) {
     for (final ArchiveFile file in archive) {
-      if (file.name.startsWith('$_booksPrefix/')) return _booksPrefix;
+      if (slashPathUnder(_booksPrefix, file.name) != null) return _booksPrefix;
     }
     return _legacyBooksPrefix;
   }

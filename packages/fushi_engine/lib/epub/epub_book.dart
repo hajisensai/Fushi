@@ -17,6 +17,7 @@ import 'package:fushi_engine/epub/book_original_layout.dart';
 import 'package:fushi_engine/epub/epub_extract_root.dart';
 import 'package:fushi_engine/epub/epub_series.dart';
 import 'package:fushi_engine/epub/reader_resource_host.dart';
+import 'package:fushi_engine/storage/path_containment.dart';
 
 class EpubBook {
   EpubBook({
@@ -731,7 +732,7 @@ String? foldEpubImageKey(String path) {
   while (s.startsWith('/')) {
     s = s.substring(1);
   }
-  if (s.isEmpty || s == '.' || s == '..' || s.startsWith('../')) return null;
+  if (s.isEmpty || s == '.' || hasParentSegment(s)) return null;
   return s;
 }
 

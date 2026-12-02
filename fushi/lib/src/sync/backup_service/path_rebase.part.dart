@@ -453,19 +453,11 @@ String? _rebaseVideoPlaylistJson(
 }
 
 String _reappliedVideoPath(String videosRoot, String archiveRelativePath) {
-  final String relative = archiveRelativePath.replaceAll(r'\', '/');
-  final String normalizedRelative = p.posix.normalize(relative);
-  if (relative.isEmpty ||
-      p.posix.isAbsolute(relative) ||
-      normalizedRelative == '..' ||
-      normalizedRelative.startsWith('../')) {
-    throw FormatException('Invalid backup video path: $archiveRelativePath');
-  }
-  final String targetPath = p.normalize(p.join(videosRoot, normalizedRelative));
-  final String canonicalRoot = p.canonicalize(videosRoot);
-  final String canonicalTarget = p.canonicalize(targetPath);
-  if (canonicalTarget != canonicalRoot &&
-      !p.isWithin(canonicalRoot, canonicalTarget)) {
+  final String? targetPath = untrustedRelativeTarget(
+    videosRoot,
+    archiveRelativePath.replaceAll(r'\', '/'),
+  );
+  if (targetPath == null) {
     throw FormatException('Invalid backup video path: $archiveRelativePath');
   }
   return targetPath;
