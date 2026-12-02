@@ -42,8 +42,13 @@ import 'package:test/test.dart';
 ///     `**kw`）把实参按位置和关键字绑到被转发的形参上（[_bindForward]），绑不上、
 ///     被转发的形参用了默认值，一律红（fail-closed）。git 子命令位置上的变量
 ///     （`['git', sub, …]`）同样是转发，调用点必须传子命令字面量；
-///     `ProcessStartInfo` 起 git 按 `.Arguments` 字面量扫。包装被当成值传走
-///     （tear-off）同样红。
+///     `ProcessStartInfo` 起 git 按 `.Arguments` 字面量扫；Rust 的
+///     `Command::new("git")` 只认一处 `.args([字面量…])`，`.args(变量)` 按转发判，
+///     `.arg(…)` 链红。包装名的每一次出现同样 fail-closed：注释 / 字符串（含多行
+///     串，插值里的代码照样扫）/ import / 实参标签 / 定义之外，只认直接调用
+///     （`name(…)`、`name<T>(…)`、`name.call(…)`、shell 命令词），当成值传走
+///     （tear-off）、`.apply` / `.bind`、`import … as` 改名、认不出的后缀一律红。
+///     公共包装按 import 跨文件追：Dart、Python、JS / TS、Rust。
 ///  2. 实跑：临时仓库 + linked worktree，装真钩子块（预先放着上一版不清变量的
 ///     块，验 install.sh 原地升级且幂等）、按 install.sh 注册的原样命令接两个合并
 ///     驱动，FLUTTER_ROOT 指向一份假 SDK——它的启动脚本和自带 dart 都是记录
@@ -515,6 +520,110 @@ void main() {
       );
     });
 
+    test('包装名的每一次出现只认直接调用：.call / 泛型实参照样绑定，别的形态判红', () {
+      const String gitAt =
+          'Future<ProcessResult> gitAt(List<String> args) =>\n'
+          "    Process.run('git', args);\n";
+      const String runGit =
+          'def _run_git(args):\n'
+          '    return subprocess.run(["git"] + args)\n\n\n';
+      // 复审实测的漏网：外层转发经 `.call(`、泛型实参、JS `.apply(` 调用 git
+      // 包装，再把合并驱动写进去。
+      for (final String src in <String>[
+        '${gitAt}Future<ProcessResult> zz(List<String> a) => gitAt.call(a);\n'
+            "void main() { zz(<String>['config', 'merge.z.driver', 'dart z']); }",
+        'Future<ProcessResult> gitAt<T>(List<String> args) =>\n'
+            "    Process.run('git', args);\n"
+            'Future<ProcessResult> zz(List<String> a) => gitAt<int>(a);\n'
+            "void main() { zz(<String>['config', 'merge.z.driver', 'dart z']); }",
+        'function runGit(args, cwd) {\n'
+            "  return spawnSync('git', args, { cwd });\n}\n"
+            'function zz(a) { return runGit.apply(null, [a]); }\n'
+            "zz(['config', 'merge.z.driver', 'dart z']);",
+        // 同类：`?.call(`、`.bind(`、`Function.apply`、`functools.partial`、
+        // 放进集合 / 三元表达式、`import … as` 改名、字符串插值里的调用。
+        '${gitAt}void zz(List<String> a) => gitAt?.call(a);',
+        "function runGit(args) { return spawnSync('git', args); }\n"
+            'const run = runGit.bind(null);',
+        '${gitAt}void main() { Function.apply(gitAt, <Object>[]); }',
+        '${runGit}run = functools.partial(_run_git)',
+        '${gitAt}final List<Object> fs = <Object>[gitAt];',
+        '${gitAt}Object pick(bool c) => c ? gitAt : print;',
+        '${gitAt}String zz(List<String> a) => "\${gitAt(a)}";',
+        '${runGit}def zz(a):\n    return f"{_run_git(a)}"',
+      ]) {
+        expect(problemsOf(src), isNotEmpty, reason: src);
+      }
+      final GitWrappers lib = scanGitConfigRegistrations(
+        'def run_git(args):\n    return subprocess.run(["git"] + args)',
+      ).wrappers;
+      expect(
+        scanGitConfigRegistrations(
+          'from tool.helpers import run_git as rg\n'
+          "rg(['config', 'merge.z.driver', 'dart z'])",
+          imported: lib,
+        ).problems,
+        isNotEmpty,
+      );
+      // 认得出的调用照样按绑定规则判；名字出现在注释、文档串、多行字符串、
+      // 插值里的引号里、import、实参标签上，说的不是包装这个值。
+      for (final String src in <String>[
+        "${gitAt}void main() { gitAt.call(<String>['status']); }",
+        'Future<ProcessResult> gitAt<T>(List<String> args) =>\n'
+            "    Process.run('git', args);\n"
+            "void main() { gitAt<int>(<String>['status']); }",
+        'def git(*args):\n    return subprocess.run(["git", *args])\n\n\n'
+            'def main():\n'
+            '    """Runs git status (see git(1)); git is the wrapper.\n\n'
+            '    run = git\n    """\n'
+            '    git("status")  # git(x) here\n',
+        '${gitAt}// final run = gitAt;\n'
+            "void main() {\n  const String s = '''\nfinal run = gitAt;\n''';\n"
+            "  print('\${Process.runSync('git', <String>['status']).stdout}"
+            " gitAt');\n"
+            '  configure(gitAt: true);\n}',
+        // PowerShell：定义不带实参表，调用是命令词（由 shell 扫描按 git 命令扫）。
+        'function Invoke-Git {\n'
+            '    param([string[]]\$Arguments)\n    & git @Arguments\n}\n'
+            "Invoke-Git @('status')",
+      ]) {
+        expect(problemsOf(src), isEmpty, reason: src);
+      }
+      // Rust：`.args(变量)` 是转发（按同一条规则判），`.arg(…)` 链拼不出参数表。
+      for (final String src in <String>[
+        'fn zz(a: &[&str]) {\n'
+            '    Command::new("git").current_dir(".").args(a).status();\n}',
+        'fn run_git(args: &[&str]) {\n'
+            '    Command::new("git").args(args).status();\n}\n'
+            'fn zz(a: &[&str]) { run_git(a); }',
+        'fn git_cfg(k: &str) {\n'
+            '    Command::new("git").arg("config").arg(k).status();\n}',
+      ]) {
+        expect(problemsOf(src), isNotEmpty, reason: src);
+      }
+      expect(
+        problemsOf(
+          'fn git_in(dir: &str, args: &[&str]) {\n'
+          '    Command::new("git").current_dir(dir).args(args).status();\n}\n'
+          'fn main() {\n    git_in(".", &["status"]);\n'
+          '    git_in(".", &vec!["log", "-1"]);\n}',
+        ),
+        isEmpty,
+      );
+      for (final String src in <String>[
+        'from tool.helpers import run_git\n'
+            "run_git(['status'])",
+        'from tool.helpers import (\n    other,\n    run_git,\n)\n'
+            "run_git(['status'])",
+      ]) {
+        expect(
+          scanGitConfigRegistrations(src, imported: lib).problems,
+          isEmpty,
+          reason: src,
+        );
+      }
+    });
+
     test('子命令位置上的变量按转发判：包装调用点必须传子命令字面量', () {
       const String gitPaths =
           'def git_paths(sub, *args, ok=(0,)):\n'
@@ -637,6 +746,51 @@ void main() {
               'tool/gen_debug_pulse.py',
               'tool/symindex/symdb.py',
               false,
+            ),
+            // `from . import symdb` 导入的是模块本身。
+            (
+              'from . import symdb',
+              'tool/symindex/build.py',
+              'tool/symindex/symdb.py',
+              true,
+            ),
+            // JS / TS：import / require 指向的文件名。
+            (
+              "import { runGit } from './shell_segments.mjs';",
+              'tool/claude_hooks/a.mjs',
+              'tool/claude_hooks/shell_segments.mjs',
+              true,
+            ),
+            (
+              "const { runGit } = require('../lib/git_util');",
+              'tool/x.cjs',
+              'tool/lib/git_util.js',
+              true,
+            ),
+            (
+              "import { runGit } from './other.mjs';",
+              'tool/claude_hooks/a.mjs',
+              'tool/claude_hooks/shell_segments.mjs',
+              false,
+            ),
+            // Rust：`use` / `mod` 路径与代码里 `段::` 形式的路径限定。
+            (
+              'use crate::git_util::run_git;',
+              'native/x/src/main.rs',
+              'native/x/src/git_util.rs',
+              true,
+            ),
+            (
+              'fn f() { archive::run_git(&["status"]); }',
+              'native/x/src/crypto.rs',
+              'native/x/src/archive.rs',
+              true,
+            ),
+            (
+              'mod git_util;',
+              'native/x/src/lib.rs',
+              'native/x/src/git_util/mod.rs',
+              true,
             ),
           ]) {
         expect(
@@ -1751,20 +1905,41 @@ bool _definitionAt(String src, int at, int open) {
 }
 
 /// 跨文件追包装时认的文件身份：Dart 按文件名（`dart:dist_snapshot.dart`），
-/// Python 按模块名（`py:symdb`）；别的语言不跨文件追（shell / PowerShell 的包装
-/// 调用点按命令词扫，见 [_gitCommandWord]），返回空串。
+/// Python 按模块名（`py:symdb`），JS / TS 按去掉扩展名的文件名（`js:run_git`），
+/// Rust 按模块名（`rs:git_util`，`mod.rs` / `lib.rs` / `main.rs` 取所在目录名）；
+/// shell / PowerShell 不按 import 追（包装调用点按命令词扫，见
+/// [_gitCommandWord]），返回空串。
 String _fileKey(String rel) {
-  final String base = rel.split('/').last;
-  if (base.endsWith('.dart')) return 'dart:$base';
-  if (base.endsWith('.py')) return 'py:${base.substring(0, base.length - 3)}';
+  final List<String> parts = rel.split('/');
+  final String base = parts.last;
+  final int dot = base.lastIndexOf('.');
+  final String stem = dot < 0 ? base : base.substring(0, dot);
+  final String ext = dot < 0 ? '' : base.substring(dot + 1);
+  if (ext == 'dart') return 'dart:$base';
+  if (ext == 'py') return 'py:$stem';
+  if (_jsExt.hasMatch(ext)) return 'js:$stem';
+  if (ext == 'rs') {
+    final bool dirModule =
+        (stem == 'mod' || stem == 'lib' || stem == 'main') && parts.length > 1;
+    return 'rs:${dirModule ? parts[parts.length - 2] : stem}';
+  }
   return '';
 }
 
-/// [src]（文件 [rel]）import 的文件身份（[_fileKey]）：Dart 的 `import` /
-/// `export` / `part` 指向的文件名，Python 的 `from <…>.stem import`、
-/// `import <…>.stem` 的模块名。
+final RegExp _jsExt = RegExp(r'^(?:[mc]?js|[mc]?ts|jsx|tsx)$');
+
+/// [src]（文件 [rel]）import 的文件身份（[_fileKey]）：
+///  - Dart：`import` / `export` / `part` 指向的文件名；
+///  - Python：`from <…>.stem import …`、`import <…>.stem` 的模块名，外加
+///    `from <包> import a, b` 里的每个名字（`from . import symdb` 导入的是模块）；
+///  - JS / TS：`import … from '…'`、`export … from '…'`、`import('…')`、
+///    `require('…')` 指向的文件名；
+///  - Rust：`use` 路径与 `mod x;` 里的每一段模块名，外加代码里 `段::` 形式的路径
+///    限定（`git_util::run_git(…)` 不经 `use` 也能调到）。多认几段只会让更多调用
+///    点按转发规则判，不会放过。
 Set<String> _importKeys(String src, String rel) {
-  if (rel.endsWith('.dart')) {
+  final String ext = rel.contains('.') ? rel.split('.').last : '';
+  if (ext == 'dart') {
     return <String>{
       for (final RegExpMatch m in RegExp(
         r"""^\s*(?:import|export|part)\s+['"]([^'"]+)['"]""",
@@ -1773,15 +1948,60 @@ Set<String> _importKeys(String src, String rel) {
         'dart:${m.group(1)!.split(RegExp('[/:]')).last}',
     };
   }
-  if (rel.endsWith('.py')) {
+  if (ext == 'py') {
+    final Set<String> keys = <String>{};
+    for (final RegExpMatch m in RegExp(
+      r'^[ \t]*(?:from\s+([\w.]+)\s+import\s+(\([^)]*\)|[^\n]*)'
+      r'|import\s+([\w.]+(?:\s*,\s*[\w.]+)*))',
+      multiLine: true,
+    ).allMatches(src)) {
+      final String? from = m.group(1);
+      if (from == null) {
+        for (final String mod in m.group(3)!.split(',')) {
+          keys.add('py:${mod.trim().split('.').last}');
+        }
+        continue;
+      }
+      if (from.split('.').last.isNotEmpty) {
+        keys.add('py:${from.split('.').last}');
+      }
+      for (final RegExpMatch n in RegExp(
+        r'(?<![\w.])([A-Za-z_]\w*)(?:\s+as\s+\w+)?',
+      ).allMatches(m.group(2)!.split('#').first)) {
+        keys.add('py:${n.group(1)}');
+      }
+    }
+    return keys;
+  }
+  if (_jsExt.hasMatch(ext)) {
     return <String>{
       for (final RegExpMatch m in RegExp(
-        r'^\s*(?:from\s+([\w.]+)\s+import\b|import\s+([\w.]+(?:\s*,\s*[\w.]+)*))',
+        r'''(?:\bfrom|^\s*import|\bimport\s*\(|\brequire\s*\()\s*['"`]([^'"`]+)['"`]''',
         multiLine: true,
       ).allMatches(src))
-        for (final String mod in (m.group(1) ?? m.group(2)!).split(','))
-          'py:${mod.trim().split('.').last}',
-    };
+        _fileKey(
+          m.group(1)!.split('/').last.contains('.')
+              ? m.group(1)!
+              : '${m.group(1)!}.js',
+        ),
+    }..remove('');
+  }
+  if (ext == 'rs') {
+    final Set<String> keys = <String>{};
+    for (final RegExpMatch m in RegExp(
+      r'^\s*(?:pub(?:\([^)]*\))?\s+)?(?:use|mod)\s+([^;{]*(?:\{[^;]*\})?)\s*;',
+      multiLine: true,
+    ).allMatches(src)) {
+      for (final RegExpMatch n in RegExp(
+        r'[A-Za-z_]\w*',
+      ).allMatches(m.group(1)!)) {
+        keys.add('rs:${n.group(0)}');
+      }
+    }
+    for (final RegExpMatch m in RegExp(r'\b([A-Za-z_]\w*)::').allMatches(src)) {
+      keys.add('rs:${m.group(1)}');
+    }
+    return keys;
   }
   return const <String>{};
 }
@@ -2040,14 +2260,236 @@ _Binding _bindForward(GitForward f, List<_CallArg> args) {
   );
 }
 
+/// 包装名后面认得出的调用形态（[_wrapperCallAt]）。
+class _WrapperCall {
+  const _WrapperCall(this.open, {required this.viaCall});
+
+  /// 实参表的 `(`。
+  final int open;
+
+  /// 经 `.call` / `?.call` 调用（不可能是定义）。
+  final bool viaCall;
+}
+
+/// 名字结束在 [end] 的包装是不是在这里被直接调用：可选的泛型实参 `<…>`，可选的
+/// `.call` / `?.call`（后面再带可选的泛型实参），然后是 `(`。认不出返回 null。
+_WrapperCall? _wrapperCallAt(String src, int end) {
+  int i = _skipTypeArgs(src, end);
+  final Match? viaCall = RegExp(r'\s*\??\.\s*call\b').matchAsPrefix(src, i);
+  if (viaCall != null) i = _skipTypeArgs(src, viaCall.end);
+  final Match? open = RegExp(r'\s*\(').matchAsPrefix(src, i);
+  return open == null
+      ? null
+      : _WrapperCall(open.end - 1, viaCall: viaCall != null);
+}
+
+/// [at] 起（跳过空白）是一段泛型实参 `<…>`（嵌套尖括号、类型名、`?`、`,`）就
+/// 返回它后面的位置，否则原样返回 [at]。
+int _skipTypeArgs(String src, int at) {
+  final Match? lt = RegExp(r'\s*<').matchAsPrefix(src, at);
+  if (lt == null) return at;
+  final RegExp typeChar = RegExp(r'[\w$.?,\s]');
+  int depth = 0;
+  for (int i = lt.end - 1; i < src.length; i++) {
+    final String c = src[i];
+    if (c == '<') {
+      depth++;
+    } else if (c == '>') {
+      if (--depth == 0) return i + 1;
+    } else if (!typeChar.hasMatch(c)) {
+      return at;
+    }
+  }
+  return at;
+}
+
+/// [src] 里每个位置是不是落在字符串字面量或注释里（true = 不是代码）。语言无关的
+/// 近似，按源码顺序扫一遍：`//` 行注释、`/* */` 块注释、行首 / 空白后的 `#` 行
+/// 注释；`'…'` / `"…"`（必须在同一行闭合，否则这个引号不算字符串开头，例如 Rust
+/// 的生命周期 `'a`）、`'''…'''` / `"""…"""`（可跨行，Python 文档串、Dart 多行
+/// 串）、JS 模板串 `` `…` ``（反引号紧跟换行是 PowerShell 的续行，不算）。字符串
+/// 前缀带 `r` 是原始串；非原始串里的 `${…}`、Python f 串里的 `{…}` 是代码，照样
+/// 按这套规则往里扫（插值里的调用照样是调用）。Python 的整除 `//` 也当注释
+/// （已知限制，同 [_callArgs]）。
+List<bool> _nonCodeMask(String src) {
+  final List<int> ranges = <int>[];
+  _lexCode(src, 0, ranges, nested: false);
+  final List<bool> mask = List<bool>.filled(src.length, false);
+  for (int k = 0; k + 1 < ranges.length; k += 2) {
+    mask.fillRange(ranges[k], ranges[k + 1], true);
+  }
+  return mask;
+}
+
+/// 从 [i] 起按代码扫，把字符串 / 注释的区间（起、止成对）记进 [out]。[nested]
+/// 时是字符串插值里的代码，扫到与之配对的 `}` 为止并返回它的位置；否则扫到末尾。
+int _lexCode(String src, int i, List<int> out, {required bool nested}) {
+  int depth = 0;
+  while (i < src.length) {
+    final String c = src[i];
+    if (nested && c == '{') depth++;
+    if (nested && c == '}') {
+      if (depth == 0) return i;
+      depth--;
+    }
+    if (src.startsWith('//', i) ||
+        (c == '#' && (i == 0 || ' \t\n'.contains(src[i - 1])))) {
+      final int nl = src.indexOf('\n', i);
+      final int e = nl < 0 ? src.length : nl;
+      out.addAll(<int>[i, e]);
+      i = e;
+      continue;
+    }
+    if (src.startsWith('/*', i)) {
+      final int close = src.indexOf('*/', i + 2);
+      final int e = close < 0 ? src.length : close + 2;
+      out.addAll(<int>[i, e]);
+      i = e;
+      continue;
+    }
+    if (c == "'" || c == '"' || c == '`') {
+      final int e = _lexString(src, i, out);
+      if (e >= 0) {
+        i = e;
+        continue;
+      }
+    }
+    i++;
+  }
+  return src.length;
+}
+
+final RegExp _identChar = RegExp(r'[\w$]');
+
+/// 引号在 [q] 的字符串字面量（[_nonCodeMask] 的口径）：成立就把字面部分与插值里
+/// 的字符串 / 注释区间记进 [out]、返回字符串之后的位置；不成立（单行串没在本行
+/// 闭合、反引号是续行符）返回 -1，[out] 不变。
+int _lexString(String src, int q, List<int> out) {
+  final String c = src[q];
+  if (c == '`' && q + 1 < src.length && '\r\n'.contains(src[q + 1])) return -1;
+  int j = q;
+  while (j > 0 && q - j < 2 && 'rRfFbBuU'.contains(src[j - 1])) {
+    j--;
+  }
+  final String prefix = j > 0 && _identChar.hasMatch(src[j - 1])
+      ? ''
+      : src.substring(j, q).toLowerCase();
+  final bool raw = prefix.contains('r');
+  final bool fString = prefix.contains('f');
+  final bool triple = c != '`' && src.startsWith(c * 3, q);
+  final List<int> local = <int>[];
+  int seg = q;
+  int i = q + (triple ? 3 : 1);
+  while (i < src.length) {
+    final String d = src[i];
+    if (d == '\n' && !triple && c != '`') return -1;
+    if (d == r'\' && !raw) {
+      i += 2;
+      continue;
+    }
+    if (triple ? src.startsWith(c * 3, i) : d == c) {
+      final int end = i + (triple ? 3 : 1);
+      out
+        ..addAll(local)
+        ..addAll(<int>[seg, end]);
+      return end;
+    }
+    if (fString && src.startsWith('{{', i)) {
+      i += 2;
+      continue;
+    }
+    final bool dollar = !raw && !fString && src.startsWith(r'${', i);
+    if (dollar || (fString && d == '{')) {
+      final int open = i + (dollar ? 1 : 0);
+      local.addAll(<int>[seg, open + 1]);
+      final int close = _lexCode(src, open + 1, local, nested: true);
+      if (close >= src.length) return -1;
+      seg = close;
+      i = close + 1;
+      continue;
+    }
+    i++;
+  }
+  return -1;
+}
+
+/// 名字结束在 [end] 的这次出现是把闭包绑定到这个名字上（[_closure] 认的那种
+/// 定义）：`= (…) =>` / `= (…) {`（可带 `async`）、JS 单参数 `= a =>`、Python
+/// `= lambda …:`。绑定的是别的值（`git = other`）不算定义。
+bool _bindsClosure(String src, int end) {
+  final Match? eq = RegExp(r'\s*=(?![=>])\s*').matchAsPrefix(src, end);
+  if (eq == null) return false;
+  if (RegExp(r'lambda\b|[A-Za-z_$][\w$]*\s*=>').matchAsPrefix(src, eq.end) !=
+      null) {
+    return true;
+  }
+  final Match? open = RegExp(r'(?:async\s*)?\(').matchAsPrefix(src, eq.end);
+  if (open == null) return false;
+  final int close = _matchingClose(src, open.end - 1);
+  return close >= 0 &&
+      RegExp(
+            r'\s*(?:async\*?\s*|sync\*\s*)?(?:\{|=>)',
+          ).matchAsPrefix(src, close + 1) !=
+          null;
+}
+
+/// shell / PowerShell 的命令词调用（`Invoke-Git @(…)`、`run_git config …`）：名字
+/// 在行首或分隔符后，隔空白跟着参数。这种调用点由 [_scanShellLine] 按 git 命令扫
+/// （包装名都带 git，[_gitCommandWord]），这里不再判。
+bool _commandWordCall(String src, int at, int end) {
+  final int s = src.lastIndexOf('\n', at - 1) + 1;
+  return RegExp(
+        r'(?:^|[;|{(]|&&|\|\||\b(?:then|do|else))\s*(?:&\s*)?$',
+      ).hasMatch(src.substring(s, at)) &&
+      RegExp(
+            r'''[ \t]+(?!(?:if|else|and|or|in|is|not|for)\b)[@$'"\w-]''',
+          ).matchAsPrefix(src, end) !=
+          null;
+}
+
+/// 包装名在 [at]（结束在 [end]）的这次出现说的不是包装这个值：import / export
+/// 语句里的名字（跨文件按名字追，见 [_importKeys]；Python 的
+/// `from x import (…)` 括号里的续行同样算），或实参 / 形参 / 对象字面量里的
+/// 标签（`(git: x`、`, git=x`、`{git: x`）——标签只是名字，后面的值另算。
+bool _nameNotValue(String src, int at, int end) {
+  final int s = src.lastIndexOf('\n', at - 1) + 1;
+  final String lead = src.substring(s, at);
+  // `import … as 别名` 换了名字，调用点扫不到：不算，交给调用方判红。
+  final bool renamed = RegExp(r'\s+as\s+[\w$]').matchAsPrefix(src, end) != null;
+  if (!renamed &&
+      RegExp(
+        r'''^\s*(?:(?:import|from)\b|(?:export|part)\s+['"]|(?:show|hide)\b'''
+        r'''|(?:pub(?:\([\w\s]+\))?\s+)?use\s)''',
+      ).hasMatch(lead)) {
+    return true;
+  }
+  for (final RegExpMatch m in RegExp(
+    r'^[ \t]*from\s+[\w.]+\s+import\s*\(',
+    multiLine: true,
+  ).allMatches(src.substring(0, at))) {
+    final int close = _matchingClose(src, m.end - 1);
+    if (close > at) return !renamed;
+  }
+  return RegExp(
+        r'[({,]\s*$',
+      ).hasMatch(src.substring(at < 80 ? 0 : at - 80, at)) &&
+      RegExp(r'\s*(?::(?!:)|=(?![=>]))').matchAsPrefix(src, end) != null;
+}
+
 /// 转发包装（[GitConfigScan.wrappers]，同一份源码里推出来的）的调用点：先把实参
 /// 绑到包装的形参表上（[_bindForward]），绑到被转发形参上的实参必须看得出来——
 /// 参数表字面量（`<String>[…]`、`[…]`），变参包装则第一个 git 参数是字符串
 /// 字面量；否则这一处也是不透明转发，交 [_judgeOpaque] 按同一条规则判（可能推出
 /// 新的包装，推到不再变为止）。绑不上（个数 / 名字对不上任何一个同名包装的形参
-/// 表）、被转发的形参用了默认值，一律红：fail-closed，不跳过。包装被当成值传走 /
-/// 赋给变量（tear-off：`final run = _git;`、`foo(repo.git)`）换了名字，调用点扫
-/// 不到，红。
+/// 表）、被转发的形参用了默认值，一律红：fail-closed，不跳过。
+///
+/// 包装名的每一次出现同样 fail-closed：注释里、引号里、import / export 语句里、
+/// 实参 / 形参标签（[_nameNotValue]）之外，只认直接调用——`name(…)`、带泛型实参
+/// 的 `name<T>(…)`、`name.call(…)` / `name?.call(…)`（[_wrapperCallAt]），按同
+/// 一套绑定规则判；定义处（[_definitionAt]）跳过。其余形态一律红：当成值传走 /
+/// 赋给变量（tear-off：`final run = _git;`、`foo(repo.git)`）、`.apply(` /
+/// `.bind(` / `Function.apply`、认不出的后缀——换了名字或换了传参方式，调用点扫
+/// 不到。
 ///
 /// [imported] 是别的文件推出来的公共包装（同一语言、名字不带 `_` 前缀）：本文件
 /// 没有同名定义（同名定义遮住导入的）时，它的调用点同样按上面的规则判。
@@ -2060,8 +2502,8 @@ void _scanWrapperCalls(
     for (final MapEntry<String, Set<GitForward>> e in imported.entries)
       if (!_definesFunction(src, e.key)) e.key: e.value,
   };
+  final List<bool> nonCode = _nonCodeMask(src);
   final Set<int> seen = <int>{};
-  final Set<int> tornOff = <int>{};
   final Set<String> reported = <String>{};
   int size() =>
       scan.wrappers.values.fold(0, (int n, Set<GitForward> s) => n + s.length);
@@ -2093,7 +2535,9 @@ void _scanWrapperCalls(
       }
       if (f.word ? word != null : _quotedAt(src, a.start)) return;
     } else if (a.splat == 0 &&
-        RegExp(r'^(?:const\s*)?(?:<String>\s*)?\[').hasMatch(a.value)) {
+        RegExp(
+          r'^(?:const\s*|&\s*|vec!\s*|&\s*vec!\s*)?(?:<String>\s*)?\[',
+        ).hasMatch(a.value)) {
       return;
     }
     final String? ident = RegExp(
@@ -2117,30 +2561,38 @@ void _scanWrapperCalls(
         '(?<![\\w\$-])$name(?![\\w\$-])',
       ).allMatches(src)) {
         final String line = _lineAt(src, m.start);
-        if (line.startsWith('//') ||
-            line.startsWith('#') ||
-            _insideQuotes(src, m.start)) {
+        if (nonCode[m.start] ||
+            _nameNotValue(src, m.start, m.end) ||
+            _commandWordCall(src, m.start, m.end)) {
           continue;
         }
-        final Match? call = RegExp(r'\s*\(').matchAsPrefix(src, m.end);
-        if (call == null) {
-          // 当成值用：`= name;`、`(name)`、`, name,`、`: name`。
-          if (RegExp(r'''(?:[=(,:]|=>|\breturn)\s*(?:[\w$]+\.)*$''').hasMatch(
-                src.substring(m.start < 80 ? 0 : m.start - 80, m.start),
-              ) &&
-              RegExp(r'[ \t]*(?:[;,)\]}\n]|$)').matchAsPrefix(src, m.end) !=
-                  null &&
-              tornOff.add(m.start)) {
+        // fail-closed：除了上面那几种「这个名字不是包装本身」的出现，包装名只认
+        // 直接调用（可带泛型实参、`.call` / `?.call`）；别的形态——当成值传走 /
+        // 赋给变量（tear-off）、`.apply(` / `.bind(`、认不出的后缀——一律红，
+        // 不靠枚举「哪些形态算 tear-off」。
+        final _WrapperCall? call = _wrapperCallAt(src, m.end);
+        final int close = call == null ? -1 : _matchingClose(src, call.open);
+        if (call == null || close < 0) {
+          // 不带实参表的定义：PowerShell 的 `function Invoke-Git {`，闭包绑定到
+          // 这个名字（`final git = (a) => …`、`git = lambda a: …`）。
+          if (call == null &&
+              (RegExp(r'\b(?:def|fn|function)\s+$').hasMatch(
+                    src.substring(m.start < 40 ? 0 : m.start - 40, m.start),
+                  ) ||
+                  _bindsClosure(src, m.end))) {
+            continue;
+          }
+          if (reported.add('${m.start} use')) {
             scan.problems.add(
-              '转发 git 参数的包装 ${w.key} 被当成值传走 / 赋给变量，换了名字后调用点'
-              '扫不到：$line',
+              '转发 git 参数的包装 ${w.key} 没有被直接调用（当成值传走 / 赋给变量 / '
+              '`.apply` / `.bind` / 认不出的写法），调用点扫不到它转给 git 的实参'
+              '（直接写成 ${w.key}(…) 调用）：$line',
             );
           }
           continue;
         }
-        final int open = call.end - 1;
-        final int close = _matchingClose(src, open);
-        if (close < 0 || _definitionAt(src, m.start, open)) continue;
+        final int open = call.open;
+        if (!call.viaCall && _definitionAt(src, m.start, open)) continue;
         final List<_CallArg> args = _callArgs(src, open, close);
         final List<String> mismatches = <String>[];
         for (final GitForward f in w.value) {
@@ -2838,6 +3290,37 @@ void _scanOpaqueArgSources(String src, GitConfigScan scan) {
     if (line.startsWith('//') || line.startsWith('#')) continue;
     final String? name = ident.matchAsPrefix(src, m.end)?.group(1);
     _judgeOpaque(src, m.start, line, name, scan);
+  }
+  // Rust：`Command::new("git")` 这一条语句里，参数表只认 `.args([字面量…])`
+  // （[_gitCallBeforeList] 按参数表扫）。`.args(变量)` 是转发，按同一条规则判；
+  // `.arg(…)` 逐个追加，参数表拼不出来，判红。
+  for (final RegExpMatch m in RegExp(
+    r'Command::new\(\s*(?:"git(?:\.exe)?"|&?\w*[gG]it\w*)\s*\)',
+  ).allMatches(src)) {
+    if (_lineAt(src, m.start).startsWith('//')) continue;
+    final int semi = src.indexOf(';', m.end);
+    final String chain = src.substring(m.end, semi < 0 ? src.length : semi);
+    for (final RegExpMatch a in RegExp(r'\.args?\s*\(\s*').allMatches(chain)) {
+      final int at = m.end + a.end;
+      final String line = _spanLine(src, m.start, at);
+      if (!a.group(0)!.startsWith('.args')) {
+        scan.problems.add(
+          'Rust 起 git 用 .arg(…) 逐个追加参数，登记面拼不出参数表'
+          '（改成一处 .args([字面量…])）：$line',
+        );
+        break;
+      }
+      if (RegExp(r'&?\s*(?:vec!\s*)?\[').matchAsPrefix(src, at) != null) {
+        continue;
+      }
+      _judgeOpaque(
+        src,
+        at,
+        line,
+        RegExp(r'&?\s*([A-Za-z_]\w*)\s*\)').matchAsPrefix(src, at)?.group(1),
+        scan,
+      );
+    }
   }
   for (final RegExpMatch m in _spreadElement.allMatches(src)) {
     final String line = _lineAt(src, m.start);
