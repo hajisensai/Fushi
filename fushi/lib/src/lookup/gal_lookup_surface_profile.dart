@@ -977,7 +977,7 @@ class GalLookupSurfaceProfileV1 {
     final bool isUnc = normalized.startsWith(r'\\');
     if (isUnc) normalized = normalized.substring(2);
     normalized = normalized.replaceAll(RegExp(r'\\+'), r'\');
-    return isUnc ? r'\\' + normalized : normalized;
+    return isUnc ? '\\\\$normalized' : normalized;
   }
 
   static String normalizeSha256(String value) => value.trim().toLowerCase();

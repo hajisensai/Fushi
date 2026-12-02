@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:drift/drift.dart' show QueryExecutor;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/models/app_model.dart';
@@ -10,11 +11,7 @@ import 'package:fushi/src/ops/op_context.dart';
 import 'package:fushi/src/ops/op_routes.dart';
 import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_core/fushi_core.dart'
-    show
-        FushiDatabase,
-        StorageReadonlyAuthority,
-        StorageWriteAccess,
-        StorageWriteGate;
+    show FushiDatabase, StorageReadonlyAuthority, StorageWriteAccess;
 
 /// 控制通道每条路由的**门的回包**逐字节对照（架构重构 C5）。
 ///
@@ -196,14 +193,16 @@ class _GateRef implements WidgetRef {
   dynamic noSuchMethod(Invocation invocation) => throw const _Unreached();
 }
 
-class _GateDb implements FushiDatabase {
-  _GateDb(bool readonly)
-    : writeGate = StorageWriteGate(
-        StorageWriteAccess.gated(StorageReadonlyAuthority(() => readonly)),
-      );
+/// 门之后的处理器碰库就以 [_Unreached] 结束（门的回包只看门）：库是真的 [FushiDatabase]
+/// （它是 `base class`，库外不能 `implements`），只读门用真的写入门，执行器上的一切 SQL
+/// 都到不了。
+FushiDatabase _gateDb(bool readonly) => FushiDatabase.forTesting(
+  const _UnreachedExecutor(),
+  access: StorageWriteAccess.gated(StorageReadonlyAuthority(() => readonly)),
+);
 
-  @override
-  final StorageWriteGate writeGate;
+final class _UnreachedExecutor implements QueryExecutor {
+  const _UnreachedExecutor();
 
   @override
   dynamic noSuchMethod(Invocation invocation) => throw const _Unreached();
@@ -211,7 +210,7 @@ class _GateDb implements FushiDatabase {
 
 class _GateApp implements AppModel {
   _GateApp({required this.modulesOn, required this.readonly})
-    : database = _GateDb(readonly);
+    : database = _gateDb(readonly);
 
   final bool modulesOn;
   final bool readonly;

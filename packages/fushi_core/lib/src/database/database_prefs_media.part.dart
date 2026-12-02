@@ -44,7 +44,12 @@ mixin _FushiDbPrefsMedia
   ///
   /// 序号在事务体里取而不是在调用时取：有事务开着时，后发起的事务内写会先于早发起、还在
   /// 等锁的事务外写执行，缓存必须跟库里的执行顺序走。
+  ///
+  /// `@nonVirtual`：action 只由这里（转交 drift）跑，库外子类不能覆写本方法截留 action——
+  /// 进度仓把私有落库闭包交给它（BUG-5655 复审），进度仓那边另有「action 只能跑一次、
+  /// 事务返回后作废」的运行期兜底。
   @override
+  @nonVirtual
   Future<T> transaction<T>(
     Future<T> Function() action, {
     bool requireNew = false,

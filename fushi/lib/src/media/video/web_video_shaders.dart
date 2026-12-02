@@ -112,10 +112,10 @@ Future<bool> applyWebVideoShaders(
   Future<Object?> Function(Object viewId, String method, Object? args)? invoke,
 }) async {
   if (viewId == null || !webVideoPlatformViewChannelSupported) return false;
-  final Object? r = await (invoke ?? invokeWebVideoPlatformView<Object?>)(
-    viewId,
-    kWebVideoSetShadersMethod,
-    shaderTexts,
-  );
+  // 显式写出函数类型：`invoke`（三个必填位置参数）与 `invokeWebVideoPlatformView`（第三个是可选
+  // 位置参数）的 UP 是 `Function`，不写就成了动态调用（fushi_no_dynamic_calls）。
+  final Future<Object?> Function(Object viewId, String method, Object? args)
+  call = invoke ?? invokeWebVideoPlatformView<Object?>;
+  final Object? r = await call(viewId, kWebVideoSetShadersMethod, shaderTexts);
   return r == true;
 }
