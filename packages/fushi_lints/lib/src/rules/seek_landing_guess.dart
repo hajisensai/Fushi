@@ -50,13 +50,17 @@ import '../ratchet.dart';
 ///   跨帧存活的数（int / double / `Duration` / `DateTime`）；
 /// - [SeekLandingGuess.trackerTargetArithmetic]：拿在途 seek 的目标做算术 / 比较
 ///   （含 `==` / `!=` 与 num 的 `compareTo`；目标只用来发 seek 与显示，落没落地问
-///   tracker）。「目标」按类型标记认：带 fushi_core `@seekTarget` 的字段 / getter
-///   （`SeekRequest.targetMs`、`SeekTracker.inFlightTargetMs`、有声书
+///   tracker）。「目标」只按类型标记认：带 fushi_core `@seekTarget` 的字段 / getter /
+///   方法（`SeekRequest.targetMs`、`SeekTracker.inFlightTargetMs`、有声书
 ///   `AudioSeekInFlight.fileIndex` / `positionMs`），值经局部变量 / 私有形参、pattern
-///   解构（`case AudioSeekInFlight(:final positionMs)`）、返回的就是目标的本库函数 /
-///   getter 流过来的同样认（[_ValueSources.readsSeekTarget]；返回值混进实时位置的
-///   `inFlightTargetMs ?? positionMs` 是「最佳已知位置」，不算目标）——不靠「这个读是字段还是
-///   getter」去猜它是不是记下的目标（端口 getter 投影出的目标照样是目标）；
+///   解构（`case AudioSeekInFlight(:final positionMs)`）、字段缓存流过来的同样认
+///   （[_ValueSources.readsSeekTarget]）——不靠「这个读是字段还是 getter」、也不从
+///   返回表达式的形状去猜它是不是目标；
+/// - [SeekLandingGuess.unmarkedTargetProjection]：返回值读了在途目标、却没标
+///   `@seekTarget` / `@bestKnownPosition` 的本库函数 / 方法 / getter。规则不沿未标记
+///   的返回值展开，靠这一条让「把目标包进 getter」躲不掉：返回的就是目标标
+///   `@seekTarget`（使用点照常查），目标与实时位置二选一的最佳已知位置
+///   （`inFlightTargetMs ?? positionMs`）标 `@bestKnownPosition`（位置，不是目标）；
 /// - [SeekLandingGuess.eventFabrication]：构造 `SeekBackendEvent`——只有后端能宣布
 ///   收场；
 /// - [SeekLandingGuess.eventSourceImpl]：实现 `SeekEventSource` 的类。
@@ -129,39 +133,34 @@ class SeekLandingGuessRule extends RatchetedRule {
   static const String _seekTargetLibrary =
       'package:fushi_core/src/utils/seek_target.dart';
 
-  /// [element] 是带 `@seekTarget` 的字段 / getter（标在字段上时，合成 getter 经
-  /// `variable` 取到同一份标记）。
-  static bool isSeekTarget(Element? element) {
+  /// [element] 是带 `@seekTarget` 的字段 / getter / 方法（标在字段上时，合成 getter
+  /// 经 `variable` 取到同一份标记）。
+  static bool isSeekTarget(Element? element) =>
+      _hasMarker(element, 'seekTarget');
+
+  /// [element] 带 `@bestKnownPosition`：声明为「目标与实时位置二选一的最佳已知位置」。
+  static bool isBestKnownPosition(Element? element) =>
+      _hasMarker(element, 'bestKnownPosition');
+
+  static bool _hasMarker(Element? element, String marker) {
     final Element? base = element?.baseElement;
     if (base == null) return false;
-    if (base.metadata.annotations.any(_isSeekTargetMarker)) return true;
-    return base is PropertyAccessorElement &&
-        base.variable.metadata.annotations.any(_isSeekTargetMarker);
-  }
+    bool isMarker(ElementAnnotation annotation) {
+      final Element? e = annotation.element;
+      return e is PropertyAccessorElement &&
+          e.variable.name == marker &&
+          e.library.uri.toString() == _seekTargetLibrary;
+    }
 
-  static bool _isSeekTargetMarker(ElementAnnotation annotation) {
-    final Element? element = annotation.element;
-    return element is PropertyAccessorElement &&
-        element.variable.name == 'seekTarget' &&
-        element.library.uri.toString() == _seekTargetLibrary;
+    if (base.metadata.annotations.any(isMarker)) return true;
+    return base is PropertyAccessorElement &&
+        base.variable.metadata.annotations.any(isMarker);
   }
 
   static bool isTrackerType(Element? element, String name) =>
       element is InterfaceElement &&
       element.name == name &&
       element.library.uri.path.endsWith(_trackerLibrary);
-}
-
-/// 值来源对「是不是在途 seek 目标」的贡献（[_ValueSources.readsSeekTarget]）。
-enum _TargetKind {
-  /// 读的是目标（带 `@seekTarget`，或返回目标的本库可调用体）。
-  target,
-
-  /// null / 常量哨兵：不改变一个返回值「就是目标」的性质。
-  sentinel,
-
-  /// 别的量（实时位置、形参……）。
-  other,
 }
 
 bool _isInt(Expression e) => e.staticType?.isDartCoreInt ?? false;
@@ -355,29 +354,28 @@ class _ValueSources {
     seen: seen,
   );
 
-  /// [e] 的某个值来源是在途 seek 的目标（带 `@seekTarget` 的声明）：
-  /// - 读带标记的字段 / getter（`_facts.seekInFlight!.positionMs`、`r.targetMs`）；
+  /// [e] 的某个值来源是在途 seek 的目标——**只按 `@seekTarget` 标记认**：
+  /// - 读带标记的字段 / getter / 方法（`_facts.seekInFlight!.positionMs`、
+  ///   `r.targetMs`、本库标了 `@seekTarget` 的投影 getter）；
   /// - pattern 从对象上取带标记的成员（`case AudioSeekInFlight(:final positionMs)`、
-  ///   `final AudioSeekInFlight(:positionMs) = ...`），按 [PatternFieldOrigin.member] 认；
-  /// - 调用 / 读取本库里声明的、**返回的就是目标**的函数 / 方法 / getter
-  ///   （`int? get _targetMs => _facts.seekInFlight?.positionMs`），与 [readsClock]
-  ///   同一套沿返回值展开，判据见 [_returnsSeekTarget]。
+  ///   `final AudioSeekInFlight(:positionMs) = ...`），按 [PatternFieldOrigin.member] 认。
   ///
-  /// 按标记认，不按类名 / 字段名，也不管它是经字段、端口 getter、记录投影还是
-  /// 解构出来的——目标换个载体还是目标。
-  bool readsSeekTarget(Expression e) => _sourcesOf(
-    e,
-    <Element>{},
-  ).any((FlowSource s) => _targetKind(s) == _TargetKind.target);
+  /// 值经局部变量 / 私有形参 / 字段缓存流过来的照样认（值流展开）；**不**沿未标记的
+  /// 函数 / getter 的返回值展开、也不从返回表达式的形状推断「它算不算目标」。返回值
+  /// 读了目标的本库可调用体必须自己声明是什么（[projectsSeekTarget]，
+  /// [SeekLandingGuess.unmarkedTargetProjection]）：`@seekTarget`（使用点照常按目标
+  /// 查）或 `@bestKnownPosition`（目标与实时位置二选一的「最佳已知位置」，不是目标）。
+  /// 于是同一个值包不包在 getter 里，判定都不变。
+  bool readsSeekTarget(Expression e) =>
+      _sourcesOf(e, <Element>{}).any(_isTargetSource);
 
-  /// 一个值来源对「是不是目标」的贡献。
-  _TargetKind _targetKind(FlowSource s) {
+  static bool _isTargetSource(FlowSource s) {
     final FlowOrigin origin = s.origin;
-    if (origin is PatternFieldOrigin && _isSeekTargetElement(origin.member)) {
-      return _TargetKind.target;
+    if (origin is PatternFieldOrigin &&
+        SeekLandingGuessRule.isSeekTarget(origin.member)) {
+      return true;
     }
     final Expression x = unwrapValue(s.at);
-    if (x is NullLiteral || _isConstant(x)) return _TargetKind.sentinel;
     final Element? element = switch (x) {
       PrefixedIdentifier() => x.identifier.element,
       PropertyAccess() => x.propertyName.element,
@@ -385,48 +383,12 @@ class _ValueSources {
       MethodInvocation() => x.methodName.element,
       _ => null,
     };
-    return _isSeekTargetElement(element)
-        ? _TargetKind.target
-        : _TargetKind.other;
+    return SeekLandingGuessRule.isSeekTarget(element);
   }
 
-  /// [element] 带 `@seekTarget`，或是本库里 [_returnsSeekTarget] 的可调用体。
-  bool _isSeekTargetElement(Element? element) {
-    if (element == null) return false;
-    if (SeekLandingGuessRule.isSeekTarget(element)) return true;
-    final Element base = element.baseElement;
-    final bool? known = _returnsTarget[base];
-    if (known != null) return known;
-    final List<Expression>? body = _flow.returns[base];
-    if (body == null) return false;
-    // 递归中（互相调用）先按「不是」记，不会转圈。
-    _returnsTarget[base] = false;
-    return _returnsTarget[base] = _returnsSeekTarget(body);
-  }
-
-  final Map<Element, bool> _returnsTarget = <Element, bool>{};
-
-  /// 本库可调用体的返回值**就是**目标：每个返回值的每个来源要么是目标，要么是
-  /// null / 常量哨兵（`seekInFlight?.positionMs`、`?? -1`），且至少有一个是目标。
-  /// 混进了实时位置的（`inFlightTargetMs ?? positionMs`、
-  /// `seekInFlight?.positionMs ?? _facts.positionMs`）是「最佳已知位置」——显示、
-  /// 相对 seek 的基准、A-B 端点都按它算，它是位置不是目标，不算。
-  bool _returnsSeekTarget(List<Expression> body) {
-    bool any = false;
-    for (final Expression r in body) {
-      for (final FlowSource s in _sourcesOf(r, <Element>{})) {
-        switch (_targetKind(s)) {
-          case _TargetKind.target:
-            any = true;
-          case _TargetKind.sentinel:
-            break;
-          case _TargetKind.other:
-            return false;
-        }
-      }
-    }
-    return any;
-  }
+  /// 本库可调用体 [element] 的某个返回值读了在途目标（[readsSeekTarget]）。
+  bool projectsSeekTarget(Element element) =>
+      _flow.returns[element.baseElement]?.any(readsSeekTarget) ?? false;
 
   /// 值就是其中某个参与比较的量的调用：`dart:math` 的 `max` / `min` 换成参数，
   /// `num.clamp` 换成接收者。
@@ -985,6 +947,39 @@ class _Collector extends CodeVisitor {
         SeekLandingGuess.intDistance,
         'comparing how close one int is to another is a position-tolerance '
         'guess.',
+      ),
+    );
+  }
+
+  // 返回值读了在途目标的可调用体必须自己声明是什么（`@seekTarget` /
+  // `@bestKnownPosition`）：使用点只认标记，不沿未标记的返回值展开，所以未标记的
+  // 投影在声明处报，同一个值包不包在 getter 里判定不变。
+  @override
+  void visitMethodDeclaration(MethodDeclaration node) {
+    _projection(node.body, node.declaredFragment?.element);
+    super.visitMethodDeclaration(node);
+  }
+
+  @override
+  void visitFunctionDeclaration(FunctionDeclaration node) {
+    _projection(node.functionExpression.body, node.declaredFragment?.element);
+    super.visitFunctionDeclaration(node);
+  }
+
+  void _projection(FunctionBody body, Element? element) {
+    if (element == null ||
+        SeekLandingGuessRule.isSeekTarget(element) ||
+        SeekLandingGuessRule.isBestKnownPosition(element) ||
+        !_sources.projectsSeekTarget(element)) {
+      return;
+    }
+    sites.add(
+      RuleSite(
+        body,
+        SeekLandingGuess.unmarkedTargetProjection,
+        'a callable returning an in-flight seek target must be marked '
+        '@seekTarget (or @bestKnownPosition when it falls back to the live '
+        'position).',
       ),
     );
   }

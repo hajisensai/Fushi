@@ -88,6 +88,7 @@ class SeekTracker {
   SeekRequest? get inFlight => _inFlight;
   @seekTarget
   int? get inFlightTargetMs => _inFlight?.targetMs;
+  @bestKnownPosition
   int reconcile(int rawMs) => _inFlight?.targetMs ?? rawMs;
 }
 class SeekBackendEvent {
@@ -145,6 +146,8 @@ class _SeekTest extends FushiRuleTest {
     core.addFile('lib/src/utils/seek_target.dart', '''
 final class SeekTarget { const SeekTarget._(); }
 const SeekTarget seekTarget = SeekTarget._();
+final class BestKnownPosition { const BestKnownPosition._(); }
+const BestKnownPosition bestKnownPosition = BestKnownPosition._();
 ''');
     writePackageFile(_trackerLib, _trackerSrc);
   }
@@ -1459,6 +1462,7 @@ class Coordinator {
   final Facts _facts;
   final SeekTracker _tracker;
   AudioSeekInFlight? get _pending => _facts.seekInFlight;
+  @bestKnownPosition
   int get effectiveMs => _facts.seekInFlight?.positionMs ?? _facts.positionMs;
   void tick(int posMs) {
     final AudioSeekInFlight? g = _facts.seekInFlight;
@@ -1487,11 +1491,14 @@ class Coordinator {
             t.lintAt(src, '(_tracker.inFlightTargetMs ?? 0)'),
           ]);
         },
-    // 复审变异（PR #4733 第二轮）：目标经本库私有 getter / 方法的返回值、num 的
-    // `compareTo`、pattern 解构（`if-case` / 解构声明）流过来再和位置比，与直接读
-    // 带标记的字段同一条判据；只拿来报位置、和实时位置比的照样不报。返回值混进了
-    // 实时位置的 getter（`target ?? live`，「最佳已知位置」）是位置不是目标，不报。
-    'seekTarget_viaReturnsComparePatterns_reported': (_SeekTest t) async {
+    // 复审变异（PR #4733 第二、三轮）：目标**只按标记认**，不沿未标记的返回值展开、
+    // 不从返回表达式的形状推断。标了 `@seekTarget` 的投影 getter / 方法、num 的
+    // `compareTo`、pattern 解构（`if-case` / 解构声明）、局部变量里混进实时位置兜底
+    // 的内联写法，再和位置比都报 trackerTargetArithmetic；返回值读了目标却没标记的
+    // getter（纯投影、`target ?? live`、`seekInFlight ? target : live`）在声明处报
+    // unmarkedTargetProjection——同一个值包不包在 getter 里都躲不掉。标了
+    // `@bestKnownPosition` 的最佳已知位置（声明与使用点）、和实时位置比的都不报。
+    'seekTarget_marksOnly_unmarkedProjection_reported': (_SeekTest t) async {
       const String src = '''
 import 'package:fushi_core/src/utils/seek_target.dart';
 
@@ -1509,9 +1516,18 @@ abstract interface class Facts {
 class Coordinator {
   Coordinator(this._facts);
   final Facts _facts;
+  bool get seekInFlight => _facts.seekInFlight != null;
+  @seekTarget
   int? get _targetA => _facts.seekInFlight?.positionMs;
+  @seekTarget
   int _targetB() => _facts.seekInFlight!.positionMs;
   int get _live => _facts.positionMs;
+  int? get _unmarked => _facts.seekInFlight?.positionMs;
+  int get _probeBest => _facts.seekInFlight?.positionMs ?? _facts.positionMs;
+  int get _probeCond =>
+      seekInFlight ? _facts.seekInFlight!.positionMs : _facts.positionMs;
+  @bestKnownPosition
+  int get best => _targetA ?? _live;
   bool a(int posMs) => posMs < (_targetA ?? 0) - 300;
   bool b(int posMs) => posMs >= _targetB() - 300;
   bool c(int posMs) => posMs.compareTo(_facts.seekInFlight!.positionMs) < 0;
@@ -1525,8 +1541,13 @@ class Coordinator {
     final AudioSeekInFlight(:positionMs) = _facts.seekInFlight!;
     return posMs >= positionMs;
   }
-  int report() => _targetA ?? _live;
-  bool base(int posMs) => posMs < report() - 300;
+  bool inline(int posMs) {
+    final int lo = _facts.seekInFlight?.positionMs ?? _facts.positionMs;
+    return seekInFlight && posMs >= lo - 300;
+  }
+  bool viaUnmarked(int posMs) =>
+      seekInFlight && (posMs >= _probeBest - 300 || posMs >= _probeCond - 300);
+  bool viaBest(int posMs) => posMs < best - 300;
   bool live(int posMs) => posMs.compareTo(_live) < 0 || posMs < _live - 300;
 }
 ''';
@@ -1534,7 +1555,15 @@ class Coordinator {
         'lib/src/media/audiobook/y.dart',
         src,
       );
+      ExpectedDiagnostic body(String getter) {
+        final int at = src.indexOf('$getter =>') + getter.length + 1;
+        return t.lint(at, src.indexOf(';', at) + 1 - at);
+      }
+
       await t.assertDiagnosticsInFile(path, <ExpectedDiagnostic>[
+        body('_unmarked'),
+        body('_probeBest'),
+        body('_probeCond'),
         t.lintAt(src, '(_targetA ?? 0)'),
         t.lintAt(src, '_targetB() - 300', length: '_targetB()'.length),
         t.lintAt(
@@ -1547,6 +1576,7 @@ class Coordinator {
           src.indexOf('posMs >= positionMs;') + 'posMs >= '.length,
           'positionMs'.length,
         ),
+        t.lintAt(src, 'lo - 300', length: 'lo'.length),
       ]);
     },
     'fieldCountdown_reported_localCursor_clean': (_SeekTest t) async {

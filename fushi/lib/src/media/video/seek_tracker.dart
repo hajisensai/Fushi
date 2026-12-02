@@ -25,7 +25,7 @@ library;
 
 import 'dart:async';
 
-import 'package:fushi_core/fushi_core.dart' show seekTarget;
+import 'package:fushi_core/fushi_core.dart' show bestKnownPosition, seekTarget;
 
 /// 这次 seek 是哪一类（决定在途期间位置怎么调和）。
 enum SeekKind {
@@ -243,6 +243,9 @@ class SeekTracker {
   /// - [SeekKind.cue] 在途：原样返回（高亮由跳句快照钉住）；
   /// - 刚落地、播放器的位置流还没更新（仍等于落地那一刻的旧值）：返回后端报的落点；
   /// - 其余：原样返回。
+  ///
+  /// 目标与实时位置二选一的最佳已知位置，不是在途目标（`fushi_seek_landing_guess`）。
+  @bestKnownPosition
   int reconcile(int rawMs) {
     final SeekRequest? request = _inFlight;
     if (request != null) {
@@ -257,6 +260,7 @@ class SeekTracker {
   }
 
   /// [reconcile] 的无副作用版本（每帧读的时钟用）。
+  @bestKnownPosition
   int peek(int rawMs) {
     final SeekRequest? request = _inFlight;
     if (request != null) {
