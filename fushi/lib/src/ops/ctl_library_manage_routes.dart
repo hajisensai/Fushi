@@ -724,6 +724,10 @@ class _LibraryManageHandlers {
       SourceLibraryKind.game => throw CtlFailure.badRequest(
         '命令行暂不支持游戏来源，请在 app 的游戏库「导入」页添加',
       ),
+      // 种类登记里 app 侧没接：app 的有声书放进书籍来源，随书挂载。
+      SourceLibraryKind.audiobook => throw CtlFailure.badRequest(
+        'app 不收独立的有声书来源：把有声书放进书籍来源，随书挂载',
+      ),
     };
     if (!_app.moduleVisibility.isEnabled(ctlKind.module)) {
       throw CtlFailure.rejected('「${ctlKind.wireName}」所属模块已在设置里关闭');
@@ -731,7 +735,7 @@ class _LibraryManageHandlers {
     final AddLocalFolderResult result = await addLocalFolderAsSource(
       db: _db,
       transcribeAudiobook: _app.folderImportTranscribePort,
-      mediaKind: kind.dbValue,
+      kind: kind,
       path: path,
     );
     _refreshShelf();
