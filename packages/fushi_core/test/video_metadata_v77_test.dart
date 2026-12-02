@@ -5,6 +5,27 @@ import 'package:drift/native.dart';
 import 'package:test/test.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:sqlite3/common.dart' show CommonDatabase;
+import 'package:sqlite3/sqlite3.dart' as sqlite3;
+
+/// v77 一步建出的全部表（与 database.dart 里 `from < 77` 那一步逐项相同），按 FK 父子
+/// 关系倒序，便于删表造 v76 形状的库。
+const List<String> _v77Tables = <String>[
+  'video_sidecar_artifacts',
+  'video_source_scrape_runs',
+  'video_source_scrape_settings',
+  'video_metadata_extras',
+  'video_metadata_images',
+  'video_metadata_credits',
+  'video_metadata_work_terms',
+  'video_metadata_terms',
+  'video_metadata_raw_snapshots',
+  'video_metadata_provider_identities',
+  'video_metadata_characters',
+  'video_metadata_people',
+  'video_metadata_episodes',
+  'video_metadata_seasons',
+  'video_metadata_works',
+];
 
 FushiDatabase _freshDatabase() => FushiDatabase.forTesting(
   NativeDatabase.memory(
@@ -500,59 +521,36 @@ void main() {
   test(
     'v76 -> v77 creates all metadata tables without touching old rows',
     () async {
-      final FushiDatabase db = FushiDatabase.forTesting(
-        NativeDatabase.memory(
-          setup: (CommonDatabase raw) {
-            raw.execute('PRAGMA foreign_keys = OFF');
-            raw.execute('''
-CREATE TABLE media_sources (
-  id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
-  label TEXT NOT NULL,
-  media_kind TEXT NOT NULL,
-  transport TEXT NOT NULL DEFAULT 'local',
-  root_path TEXT NOT NULL,
-  config_json TEXT,
-  media_count INTEGER NOT NULL DEFAULT 0,
-  last_scanned_at INTEGER,
-  last_scan_error TEXT,
-  recursive INTEGER NOT NULL DEFAULT 1,
-  sort_order INTEGER NOT NULL DEFAULT 0,
-  created_at INTEGER NOT NULL
-)''');
-            raw.execute('''
-CREATE TABLE media_collections (
-  id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
-  name TEXT NOT NULL,
-  collection_type TEXT NOT NULL DEFAULT 'collection',
-  cover_source TEXT,
-  cover_path TEXT,
-  sort_order INTEGER NOT NULL DEFAULT 0,
-  created_at INTEGER NOT NULL,
-  order_updated_at INTEGER NOT NULL DEFAULT 0,
-  anilist_id INTEGER,
-  audio_track_id TEXT,
-  subtitle_delay_ms INTEGER
-)''');
-            raw.execute('''
-CREATE TABLE video_books (
-  book_uid TEXT NOT NULL PRIMARY KEY,
-  title TEXT NOT NULL,
-  video_path TEXT NOT NULL
-)''');
-            raw.execute(
-              "INSERT INTO media_sources "
-              "(id, label, media_kind, root_path, created_at) "
-              "VALUES (4, 'Existing source', 'video', 'D:/Videos', 1)",
-            );
-            raw.execute(
-              "INSERT INTO media_collections (id, name, created_at) "
-              "VALUES (9, 'Existing collection', 1)",
-            );
-            raw.execute('PRAGMA user_version = 76');
-            raw.execute('PRAGMA foreign_keys = ON');
-          },
-        ),
+      // v183 起迁移阶梯只接受真实旧库的形状（v183 段不写存在性守卫），所以夹具不再
+      // 手写几张局部表，而是建好全表后把 v77 的产物删掉、版本号写回 76（与
+      // migration_v103_manga_download_jobs_test 同一种造法）。
+      final Directory temp = await Directory.systemTemp.createTemp(
+        'fushi-video-metadata-v76-',
       );
+      addTearDown(() => temp.delete(recursive: true));
+      final String databasePath =
+          '${temp.path}${Platform.pathSeparator}fushi.db';
+
+      final FushiDatabase seed = FushiDatabase.forTestingFile(databasePath);
+      await seed.customStatement(
+        'INSERT INTO media_sources (id, label, media_kind, root_path, '
+        "created_at) VALUES (4, 'Existing source', 'video', 'D:/Videos', 1)",
+      );
+      await seed.customStatement(
+        'INSERT INTO media_collections (id, name, created_at) '
+        "VALUES (9, 'Existing collection', 1)",
+      );
+      await seed.close();
+
+      final sqlite3.Database raw = sqlite3.sqlite3.open(databasePath);
+      raw.execute('PRAGMA foreign_keys = OFF');
+      for (final String table in _v77Tables) {
+        raw.execute('DROP TABLE "$table"');
+      }
+      raw.execute('PRAGMA user_version = 76');
+      raw.close();
+
+      final FushiDatabase db = FushiDatabase.forTestingFile(databasePath);
       addTearDown(db.close);
 
       final int version =
@@ -561,6 +559,18 @@ CREATE TABLE video_books (
           );
       expect(version, db.schemaVersion);
       expect(db.schemaVersion, greaterThanOrEqualTo(77));
+      for (final String table in _v77Tables) {
+        expect(
+          await db
+              .customSelect(
+                "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?",
+                variables: <Variable<Object>>[Variable<String>(table)],
+              )
+              .get(),
+          hasLength(1),
+          reason: '$table is recreated by the v77 step',
+        );
+      }
 
       final int workId = await db.upsertVideoMetadataWork(
         VideoMetadataWorksCompanion.insert(
