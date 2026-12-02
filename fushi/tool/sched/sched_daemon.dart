@@ -530,7 +530,7 @@ class _Foreign {
 
 class SchedDaemon {
   SchedDaemon({
-    required this.stateDir,
+    required Directory stateDir,
     Directory? heavyDir,
     Map<String, String>? environment,
     this.place = schedPlace,
@@ -552,15 +552,19 @@ class SchedDaemon {
     this.stalledFor = kSchedStalledFor,
     this.onLog,
     String? Function()? stepProcessesWhy,
-  }) : heavyDir = heavyDir ?? stateDir.parent,
+  }) : // Checked first, before any initializer below reads under it (the
+       // kept worker files): never relative, the daemon's working directory
+       // is no checkout and no caller's (sched_launch.dart
+       // kSchedResourceFiles).
+       stateDir = _absoluteStateDir(stateDir),
+       heavyDir = heavyDir ?? stateDir.parent,
        _stepsWhy = stepProcessesWhy ?? stepProcessesUnavailable,
        env = environment ?? Platform.environment,
        _workerFiles = SchedWorkerFilesBox(
          files: SchedWorkerFiles.load(_keptWorkerFiles(stateDir)),
          why: 'not read yet',
        ),
-       _remotesGiven = remotes,
-       _resources = resources,
+       _remotesOf = _remotesSource(remotes, resources),
        // Only a real daemon (its resources loaded) goes to the network for
        // develop's worker scripts; one with injected remotes is told how.
        officialScripts =
@@ -573,11 +577,6 @@ class SchedDaemon {
        localExecutables =
            localExecutables ??
            (() => schedProbeLocalExecutables(environment: environment)) {
-    // Never relative: the daemon's working directory is no checkout and no
-    // caller's (sched_launch.dart kSchedResourceFiles).
-    if (!stateDir.isAbsolute) {
-      throw ArgumentError.value(stateDir.path, 'stateDir', 'not absolute');
-    }
     final MemorySnapshot? memory = readMemorySnapshot();
     slots = localSlots ?? heavySlotCount(memory, env);
     budgetMb = budgetUnlimited
@@ -591,13 +590,16 @@ class SchedDaemon {
   final SchedPlaceFn place;
 
   final SchedEtaFn eta;
-  final SchedRemotesFn? _remotesGiven;
-  final SchedResources? _resources;
+
+  /// Where [remotes] comes from, decided (and refused) at construction:
+  /// injected, or the real nodes over [_workerFiles].
+  final SchedRemotesFn Function(SchedWorkerFilesBox files) _remotesOf;
 
   /// The remote nodes of a workers config: injected, or the real ones with
-  /// the loaded resources and [_workerFiles].
-  late final SchedRemotesFn remotes =
-      _remotesGiven ?? _remotesWith(_resources, _workerFiles);
+  /// the loaded resources and [_workerFiles]. Late only because
+  /// [_workerFiles] is made in the same initializer list; whether there is
+  /// a source at all was settled by the constructor ([_remotesSource]).
+  late final SchedRemotesFn remotes = _remotesOf(_workerFiles);
 
   /// Probes this machine's host executables once, at [start].
   final SchedLocalExesFn localExecutables;
@@ -618,23 +620,34 @@ class SchedDaemon {
   int _officialCheckedUs = 0;
   bool _officialChecking = false;
 
-  /// The real remote nodes ([createSchedRemotes]) with the daemon's loaded
-  /// resources; without them only injected [remotes] work.
-  static SchedRemotesFn _remotesWith(
+  /// [stateDir], refused unless absolute.
+  static Directory _absoluteStateDir(Directory stateDir) {
+    if (!stateDir.isAbsolute) {
+      throw ArgumentError.value(stateDir.path, 'stateDir', 'not absolute');
+    }
+    return stateDir;
+  }
+
+  /// The injected [remotes], or the real remote nodes
+  /// ([createSchedRemotes]) with the daemon's loaded [resources]; having neither
+  /// is refused here, when the daemon is made, not at its first remote use.
+  static SchedRemotesFn Function(SchedWorkerFilesBox files) _remotesSource(
+    SchedRemotesFn? remotes,
     SchedResources? resources,
-    SchedWorkerFilesBox box,
   ) {
+    if (remotes != null) return (SchedWorkerFilesBox _) => remotes;
     if (resources == null) {
       throw ArgumentError(
         'SchedDaemon needs resources (SchedResources.load) unless remotes '
         'are injected',
       );
     }
-    return (String path) => createSchedRemotes(
-      path,
-      slotScript: resources.slotScript,
-      workerFiles: () => box.read(),
-    );
+    return (SchedWorkerFilesBox box) =>
+        (String path) => createSchedRemotes(
+          path,
+          slotScript: resources.slotScript,
+          workerFiles: () => box.read(),
+        );
   }
 
   /// Hold slot-N.lock for local grants and count other holders (the
