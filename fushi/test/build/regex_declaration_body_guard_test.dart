@@ -789,6 +789,75 @@ class C extends B {
       reason: 'dynamic 调用的实参个数对不上，运行时进不了 k',
     );
 
+    // 接口分派：`I.k` 的调用会落到 `S.k`；覆写树外接口的，实例可能被树外代码按接口调。
+    const String viaInterface =
+        'abstract class I { List<String> k(String t); }\n'
+        "class S implements I {\n  @override\n  List<String> k(String t) => <String>[for (final RegExpMatch m in RegExp(r'(\\w+):').allMatches(t)) m[1]!];\n}\n";
+    expect(
+      await hits(
+        "void x() { final I i = S(); i.k(File('lib/a.dart').readAsStringSync()); }",
+        source: viaInterface,
+        call: 'S().k',
+      ),
+      1,
+      reason: '经接口 I.k 调进 S.k 的实参也算',
+    );
+    expect(
+      await hits(
+        "void x() { final I i = S(); i.k(File('.github/workflows/y.yml').readAsStringSync()); }",
+        source: viaInterface,
+        call: 'S().k',
+      ),
+      0,
+      reason: '经接口调进来的也只是 YAML',
+    );
+    const String viaExternal =
+        "import 'dart:convert';\n"
+        "class S extends Converter<String, List<String>> {\n  @override\n  List<String> convert(String t) => <String>[for (final RegExpMatch m in RegExp(r'(\\w+):').allMatches(t)) m[1]!];\n}\n";
+    expect(
+      await hits('', source: viaExternal, call: 'S().convert'),
+      1,
+      reason: '覆写树外接口的成员，树外代码可能按接口调：来源未知',
+    );
+
+    // 树外形参按类型判：吃接收者元素的回调（Iterable<E>.map）来源取接收者，别的归不了类。
+    expect(
+      await hits(
+        "void x() { <String>[File('.github/workflows/y.yml').readAsStringSync()].map(f).toList(); }",
+      ),
+      0,
+      reason: 'map 的回调吃的是接收者的元素（YAML）',
+    );
+    expect(
+      await hits(
+        'void x() { final List<List<String> Function(String)> fs = <List<String> Function(String)>[]; fs.add(f); }',
+      ),
+      1,
+      reason: 'List<Fn>.add 把函数存起来，谁拿出来怎么调看不到',
+    );
+    expect(
+      await hits("void x() { Function.apply(f, <Object>['a']); }"),
+      1,
+      reason: 'Function.apply 的实参由树外代码决定',
+    );
+
+    // 条件 import：分析器解析到 stub 的 f，VM 上加载的是 h.dart 的 f。
+    expect(
+      (await dartSourceRegexCapturesIn(<String, String>{
+        'test/helpers/h.dart': helper,
+        'test/helpers/stub.dart': 'List<String> f(String t) => <String>[];\n',
+        'test/a/a_test.dart':
+            "import 'dart:io';\nimport '../helpers/h.dart';\n"
+            "void main() { f(File('.github/workflows/x.yml').readAsStringSync()); }\n",
+        'test/b/b_test.dart':
+            "import 'dart:io';\n"
+            "import '../helpers/stub.dart' if (dart.library.io) '../helpers/h.dart';\n"
+            "void main() { f(File('lib/a.dart').readAsStringSync()); }\n",
+      }, 'test/helpers/h.dart')).length,
+      1,
+      reason: '条件 import 的分支，分析器与 VM 选的可能不同：来源未知',
+    );
+
     // 闭包的形参按调用点区分（上下文敏感）：`runIn` 返回的闭包在 `snapshot` 里被调两次，
     // 只有喂给正则的那次的实参算数，另一处调用点的 `.dart` 路径不并进来
     // （dist_snapshot_test 的 `gitIn` 就是这个形状）。

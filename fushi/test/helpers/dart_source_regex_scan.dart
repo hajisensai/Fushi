@@ -46,16 +46,22 @@
 ///   （`T().k(x)` 解析到父类的 `k`）、级联、`super.m(x)` 都由解析器定，不按名字猜；
 /// - 函数值（tear-off、闭包、存函数值的变量 / 字段读出来）按去向归类：当场调用
 ///   （`g(x)`、`r.cb(x)`、`g.call(x)`）是直接调用点；作为实参流进树里的形参（`this.字段` 追
-///   字段，`super.x` 追超类构造器形参），再按那个形参 / 字段的全部引用归类；流进 SDK /
-///   `package:` 的形参且调用带接收者的（`xs.map(g)`），按闭包 `xs.map((x) => g(x))` 算，
-///   形参来自接收者，不带接收者的（`MockClient(handler)`）由树外代码喂数据、不取来源；
-///   `recv[k] = g` 按 `recv.[]=(k, g)` 算；变量初值、`=` 右侧追那个变量的全部引用；return /
+///   字段，`super.x` 追超类构造器形参），再按那个形参 / 字段的全部引用归类；流进树外（SDK /
+///   `package:` / `lib/`）的形参，按类型判：方法声明上那个形参的函数类型的参数类型全是接收者
+///   所属类的类型参数（`Iterable<E>.map`、`Stream<T>.listen`、`Map<K, V>.forEach`）时按闭包
+///   `xs.map((x) => g(x))` 算、形参来自接收者，别的（`List<Fn>.add`、`Function.apply`、
+///   `addListener`、`MockClient(handler)`、`testWidgets` 回调）由树外代码决定拿什么调，归不了
+///   类；树外的 `recv[k] = g` 同样归不了类；变量初值、`=` 右侧追那个变量的全部引用；return /
 ///   getter 交出去的追函数的调用结果；放进集合字面量、async 返回等归不了类；
 /// - 子类构造器的隐式 `super(…)` 把 `super.x` 形参转过来：来源取子类构造器那个形参的来源；
 /// - 实例成员还可能经 `dynamic` 接收者按名字调到：同名、解析不到元素、实参形状对得上的成员
 ///   访问归不了类；
-/// - 覆写方法（`@override`）照常按引用归类；经接口分派调进来的那部分引用看不到，不算未知，
-///   一处引用都没有时不取来源（由产品代码喂数据的替身）；
+/// - 实例方法还经接口分派被调：运行时落到它的每个类（所在类与没再覆写它的子类型）的每个
+///   超类型里的同名成员，引用一并归类（`final I i = S(); i.k(x)`）；那个成员声明在树外的
+///   （覆写 SDK / `lib/` 接口的替身），实例可能被交给树外代码按接口调，归不了类；
+/// - 入口所在库（或传递导入它的文件）是条件 import / export 的分支之一的：分析器选的分支与
+///   VM 加载的可能不同，归不了类；
+/// - 覆写方法一处引用都没有、又没覆写树外成员的，不取来源；
 /// - 一处引用都没有的别的入口留下形参本身：没有别的来源时算 Dart。
 ///
 /// 不带捕获组的整段匹配（`group(0)` / `stringMatch`）与存在性断言（`hasMatch`）不在判据内
@@ -740,7 +746,16 @@ class _Flow {
         ..referenced = true
         ..unknown = true;
     } else {
-      _refs(e, r, <Object>{});
+      final Set<Object> seen = <Object>{};
+      _refs(e, r, seen);
+      if (e is MethodElement && !e.isStatic) _dispatched(e, r, seen);
+      // 声明它的库是条件 import / export 的分支：分析器解析到别的分支上的调用，VM 上可能
+      // 调到它。
+      if (program.tree.conditionallyReached(e)) {
+        r
+          ..referenced = true
+          ..unknown = true;
+      }
     }
     final _Sites s = _Sites()
       ..referenced = r.referenced
@@ -759,6 +774,36 @@ class _Flow {
     }
     return s;
   }();
+
+  /// 实例方法 [m] 还经接口分派被调：树里每个运行时会落到 [m] 的类（[m] 所在的类，及没再
+  /// 覆写它的子类型），它的每个超类型里同名的成员，引用全集一并归类（`final I i = S();
+  /// i.k(x)` 解析到 `I.k`）。那个成员声明在树外（SDK / `package:` / `lib/` 的接口）的，实例
+  /// 可能被交给树外代码按那个接口调，来源未知。
+  void _dispatched(MethodElement m, _Sites s, Set<Object> seen) {
+    final Element self = canonicalElement(m);
+    final Element? owner = m.enclosingElement;
+    final String? name = m.name;
+    if (owner is! InterfaceElement || name == null) return;
+    for (final InterfaceElement x in program.tree.subtypesOf(owner)) {
+      if (canonicalElement(x) != canonicalElement(owner)) {
+        final MethodElement? impl = x.lookUpConcreteMethod(name, x.library);
+        if (impl == null || canonicalElement(impl) != self) continue;
+      }
+      for (final InterfaceType t in x.allSupertypes) {
+        final MethodElement? sup = t.element.getMethod(name);
+        if (sup == null || sup.isStatic || canonicalElement(sup) == self) {
+          continue;
+        }
+        if (program.tree.declares(sup)) {
+          _refs(sup, s, seen);
+        } else {
+          s
+            ..referenced = true
+            ..unknown = true;
+        }
+      }
+    }
+  }
 
   /// 解析树里与 [n]（按原文解析的节点）同一段源码、类型为 [T] 的节点；文件不在树里或还没
   /// 解析（[ResolvedDartTree.pending]）为 null。
@@ -918,10 +963,10 @@ class _Flow {
   /// - 当场调用（`f(x)`、`f!(x)`、`f.call(x)`、`f?.call(x)`）：直接调用点；
   /// - 作为实参：形参在树里的，追那个形参的全部引用（`this.字段` 追字段，`super.x` 追超类
   ///   构造器的形参；抽象 / external 方法与函数类型的形参，函数体不在树里，归不了类）；形参
-  ///   在树外（SDK / `package:`）的，调用带接收者时按闭包 `recv.m((x) => g(x))` 算（形参来自
-  ///   接收者），不带接收者的由树外代码喂数据、不取来源；
+  ///   在树外的，按 [_fedByReceiver] 判：吃接收者元素的回调按闭包 `recv.m((x) => g(x))` 算
+  ///   （形参来自接收者），别的归不了类；
   /// - 变量初值、`=` 右侧、初始化列表 `f = …`：追那个变量 / 字段的全部引用；`recv[k] = g`
-  ///   按 `recv.[]=(k, g)` 的实参算；
+  ///   按 `recv.[]=(k, g)` 的实参算（树外的 `[]=` 归不了类）；
   /// - return 出去：追函数的调用结果（[_returned]）；
   /// - 与 null 比较、`is` 检查：不带出值；
   /// - 别的（放进集合字面量、当接收者调别的方法……）：归不了类。
@@ -951,10 +996,17 @@ class _Flow {
         return;
       }
       final AstNode? call = (p is NamedArgument ? p.parent : p)?.parent;
-      // 不带接收者的（`MockClient(handler)`、`runZoned(body)`）由树外代码喂数据，与 SDK 回调
-      // 同口径，不取来源。
-      if (call is MethodInvocation && call.realTarget != null) {
+      // 树外的形参：按类型判。它的函数类型的参数类型全是接收者所属类的类型参数
+      // （`Iterable<E>.map(T f(E e))`、`Stream<T>.listen(void f(T))`、`Map<K, V>.forEach`）
+      // 时，回调吃的是接收者的元素，来源取接收者；别的（`List<Fn>.add`、`Function.apply`、
+      // `addListener`、`MockClient(handler)`、自定义存储）由树外代码决定拿什么调，来源未知。
+      if (call is MethodInvocation &&
+          call.realTarget != null &&
+          param != null &&
+          _fedByReceiver(call, param)) {
         s.targets.add(call.realTarget!);
+      } else {
+        s.unknown = true;
       }
       return;
     }
@@ -970,19 +1022,19 @@ class _Flow {
         final Element? variable = p.declaredFragment?.element;
         variable == null ? s.unknown = true : _refs(variable, s, seen);
       case AssignmentExpression(
-            :final IndexExpression leftHandSide,
+            leftHandSide: IndexExpression(),
             :final Expression rightHandSide,
           )
           when identical(rightHandSide, e) && p.operator.lexeme == '=':
-        // `recv[k] = g` 即 `recv.[]=(k, g)`：树里的 `operator []=` 追它的形参，树外的
-        // （`Map`）按闭包算，形参来自接收者。
+        // `recv[k] = g` 即 `recv.[]=(k, g)`：树里的 `operator []=` 追它的形参；树外的
+        // （`Map`、`List`）把函数存起来，谁拿出来怎么调看不到，来源未知。
         final Element? w = p.writeElement;
         if (w is MethodElement &&
             program.tree.declares(w) &&
             w.formalParameters.length == 2) {
           _param(w.formalParameters[1], s, seen);
         } else {
-          s.targets.add(leftHandSide.realTarget);
+          s.unknown = true;
         }
       case ReturnStatement(:final Expression? expression)
           when identical(expression, e):
@@ -1008,6 +1060,40 @@ class _Flow {
       default:
         s.unknown = true;
     }
+  }
+
+  /// 树外方法调用 [call] 的形参 [param] 是「吃接收者元素」的回调：在方法的声明上（泛型方法
+  /// 的实参化形参认不回声明，按名字到声明的形参表里找）它是函数类型、至少一个参数、每个参数
+  /// 的类型都是声明这个方法的类的类型参数。
+  static bool _fedByReceiver(
+    MethodInvocation call,
+    FormalParameterElement param,
+  ) {
+    final Element? invoked = call.methodName.element;
+    if (invoked is! MethodElement || invoked.isStatic) return false;
+    final MethodElement method = invoked.baseElement;
+    final Element? owner = method.enclosingElement;
+    final FormalParameterElement? decl = method.formalParameters
+        .where((FormalParameterElement x) => x.name == param.name)
+        .firstOrNull;
+    final DartType? type = decl?.type;
+    if (type is! FunctionType ||
+        owner is! InterfaceElement ||
+        type.formalParameters.isEmpty) {
+      return false;
+    }
+    final Set<Element> own = <Element>{
+      for (final TypeParameterElement t in owner.typeParameters)
+        canonicalElement(t),
+    };
+    return type.formalParameters.every(
+      (FormalParameterElement x) => switch (x.type) {
+        TypeParameterType(:final TypeParameterElement element) => own.contains(
+          canonicalElement(element),
+        ),
+        _ => false,
+      },
+    );
   }
 
   /// 函数值经 return（[at] 是 return 语句或箭头函数体）交出去：交给具名函数 / 方法 / getter

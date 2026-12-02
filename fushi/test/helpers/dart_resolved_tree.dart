@@ -148,7 +148,65 @@ class ResolvedDartTree {
     if (cu == null) return;
     _paths[cu] = rel;
     cu.accept(_RefCollector(_refs, _unresolved));
+    _types[rel] = <InterfaceElement>[
+      for (final CompilationUnitMember d in cu.declarations)
+        if (switch (d) {
+              ClassDeclaration() => d.declaredFragment?.element,
+              MixinDeclaration() => d.declaredFragment?.element,
+              EnumDeclaration() => d.declaredFragment?.element,
+              ClassTypeAlias() => d.declaredFragment?.element,
+              _ => null,
+            }
+            case final InterfaceElement x)
+          x,
+    ];
   }
+
+  final Map<String, List<InterfaceElement>> _types =
+      <String, List<InterfaceElement>>{};
+
+  /// 树里以 [c] 为超类型的类 / mixin / enum（含 [c] 自己；子类型只能声明在能看到 [c] 的文件
+  /// 里，候选同 [referencesTo]，没解析完时记进 [pending]）。
+  List<InterfaceElement> subtypesOf(InterfaceElement c) {
+    final Element self = canonicalElement(c);
+    final List<String> files = _candidatesFor(self);
+    for (final String path in files) {
+      if (!_units.containsKey(path)) pending.add(path);
+    }
+    return <InterfaceElement>[
+      for (final String path in files)
+        for (final InterfaceElement x
+            in _types[path] ?? const <InterfaceElement>[])
+          if (canonicalElement(x) == self ||
+              x.allSupertypes.any(
+                (InterfaceType t) => canonicalElement(t.element) == self,
+              ))
+            x,
+    ];
+  }
+
+  /// 声明 [e] 的库（或经 import / export 传递导入它的文件）是某条条件 import / export
+  /// （`import 'a.dart' if (dart.library.io) 'b.dart'`）的分支之一：分析器选的分支与 VM 实际
+  /// 加载的可能不同，解析到别的分支上的引用其实可能调到 [e]，[referencesTo] 收不全。
+  bool conditionallyReached(Element e) {
+    final String? rel = _relOf(e);
+    if (rel == null) return false;
+    final Set<String> library = <String>{
+      rel,
+      for (final LibraryFragment f
+          in e.library?.fragments ?? const <LibraryFragment>[])
+        ?_inTree(f.source.fullName),
+    };
+    return <String>{
+      ...library,
+      for (final String l in library) ..._importersOf(l),
+    }.any(_conditionalTargets.contains);
+  }
+
+  /// 条件 import / export 的各个分支（含默认 URI）指向的树里文件。
+  late final Set<String> _conditionalTargets = <String>{
+    for (final String path in _corpus) ..._directives(path).conditional,
+  };
 
   /// 文件原文（粗筛候选用）；读不到为空串。
   String text(String rel) => _texts[rel] ??= () {
@@ -216,6 +274,10 @@ class ResolvedDartTree {
   /// 值还可能被传进这些文件 import 的文件，再加上它们传递 import 的文件（[_importsOf]）。
   /// 都再按原文里出现了它的名字（构造器取类名）粗筛；名字不出现在引用处的（隐式 `call`）
   /// 不筛。
+  ///
+  /// `dynamic` 候选的前提：实例只经树里的 import 链从能看到它的类型的文件传到 `dynamic`
+  /// 访问处。经树外代码中转（存进 SDK 集合 / `package:` 的注册表，再由与它没有 import 关系
+  /// 的文件取出来按 `dynamic` 调）的不在候选里，是已知边界（审查探针 N13d），不是覆盖面。
   List<String> _candidatesFor(Element c, {bool dynamic = false}) =>
       _candidateCache[(c, dynamic)] ??= _computeCandidates(c, dynamic);
 
@@ -268,22 +330,42 @@ class ResolvedDartTree {
   }();
 
   /// [rel] 的 import / export / part / part of 指向的树里的文件（只认相对 URI：树外是
-  /// `package:` / `dart:`，树里的文件只经相对路径互相引用）。
-  Set<String> _directTargets(String rel) => _targets[rel] ??= <String>{
-    for (final Directive d in parseString(
-      content: text(rel),
-      throwIfDiagnostics: false,
-    ).unit.directives)
-      if (switch (d) {
-            UriBasedDirective(:final StringLiteral uri) => uri.stringValue,
-            PartOfDirective(:final StringLiteral? uri) => uri?.stringValue,
-            _ => null,
-          }
-          case final String uri when !uri.contains(':'))
-        if (_corpus.contains(_join(rel, uri))) _join(rel, uri),
-  };
+  /// `package:` / `dart:`，树里的文件只经相对路径互相引用）。条件 import / export 的每个
+  /// 分支都算一条边（VM 加载哪个分支由运行环境决定）。
+  Set<String> _directTargets(String rel) => _directives(rel).all;
 
-  final Map<String, Set<String>> _targets = <String, Set<String>>{};
+  ({Set<String> all, Set<String> conditional}) _directives(String rel) =>
+      _parsedDirectives[rel] ??= () {
+        final Set<String> all = <String>{};
+        final Set<String> conditional = <String>{};
+        for (final Directive d in parseString(
+          content: text(rel),
+          throwIfDiagnostics: false,
+        ).unit.directives) {
+          final List<Configuration> configs = d is NamespaceDirective
+              ? d.configurations
+              : const <Configuration>[];
+          for (final String? uri in <String?>[
+            switch (d) {
+              UriBasedDirective(:final StringLiteral uri) => uri.stringValue,
+              PartOfDirective(:final StringLiteral? uri) => uri?.stringValue,
+              _ => null,
+            },
+            for (final Configuration c in configs) c.uri.stringValue,
+          ]) {
+            if (uri == null || uri.contains(':')) continue;
+            final String target = _join(rel, uri);
+            if (!_corpus.contains(target)) continue;
+            all.add(target);
+            if (configs.isNotEmpty) conditional.add(target);
+          }
+        }
+        return (all: all, conditional: conditional);
+      }();
+
+  final Map<String, ({Set<String> all, Set<String> conditional})>
+  _parsedDirectives = <String, ({Set<String> all, Set<String> conditional})>{};
+
   final Map<String, Set<String>> _importers = <String, Set<String>>{};
   final Map<String, Set<String>> _imports = <String, Set<String>>{};
 
