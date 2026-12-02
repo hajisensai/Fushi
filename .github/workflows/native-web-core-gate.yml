@@ -14,6 +14,11 @@
 #
 # ── 它**不**负责什么 ──────────────────────────────────────────────────────────────
 #   * 不重复跑上面四端；不碰发布路径（全程只读，不上传产物、不建 tag）。
+#   * 不编 iOS 伞形库（native/fushi_ios_umbrella）。伞形库编进全部成员 crate，在这里编它就要把全部成员的
+#     输入放进本门 paths（native_crate_registry_guard 按 job 正文里出现的每个登记 crate 核对），改任何
+#     成员都会白跑本门；而 build-multiplatform 的 ios job 已经按伞形库的源码键（含本 crate）真编一遍
+#     iOS 设备 staticlib，路由覆盖全部成员（native_crates.py route-paths ios）。#4722 复审起删掉了
+#     这里原先那步宿主 cargo check（它是 ios job 的弱化子集）。
 #
 # ── 退出码纪律 ────────────────────────────────────────────────────────────────────
 # `shell: bash` + `set -euo pipefail`，无 `continue-on-error`；缓存未命中只会变慢。
@@ -27,7 +32,6 @@ on:
       - 'native/fushi_web_core/**'
       # verify_abi.sh 的期望集取自绑定包 lib/ 下全部 NativeFn 声明（native_crates.py abi-inputs fushi_web_core）。
       - 'packages/fushi_web_core/lib/**'
-      - 'native/fushi_ios_umbrella/**'
       # verify_abi.sh 交 tool/native_crates.py abi-verify 核对：登记表与它的读取实现也是判定输入
       # （nativeVerifyAbiInputs，native_crate_registry_guard_test）。
       - 'native/crates.json'
@@ -105,11 +109,3 @@ jobs:
         run: |
           set -euo pipefail
           cargo test --release --locked
-      # iOS 伞形库把本 crate 作为 rlib 依赖编进一个 staticlib：改了本 crate 的公开项 / 依赖，
-      # 伞形库在宿主上 cargo check 一遍（真正的 iOS 链接与 fwc_* 符号核对在出 iOS 包的 job 里）。
-      - name: cargo check (iOS umbrella, host)
-        shell: bash
-        working-directory: native/fushi_ios_umbrella
-        run: |
-          set -euo pipefail
-          cargo check --locked

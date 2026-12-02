@@ -190,6 +190,28 @@ List<String> nativeCrateInputs(
   if (verifyAbi) ...nativeVerifyAbiInputs(repo, crate),
 ];
 
+/// 一段 CI 正文（一个 job，或 workflow `jobs:` 以下的全部）用到的登记 crate → 是否跑它的
+/// `native/<crate>/verify_abi.sh`。
+///
+/// 去 `#` 注释、`\` 换成 `/` 后，正文里每处 `native/<crate>`（后面不再接标识符字符，所以
+/// `working-directory: native/fushi_ios_umbrella` 这种不带尾斜杠的也算）都算用到：编 / 测 / 核对 /
+/// restore / 进它的目录 `cargo check`，都让这个 job 的结论随该 crate 的派生输入（[nativeCrateInputs]）
+/// 变。build-multiplatform 的平台 job 守卫与 native-<crate>-gate 守卫共用这一个判据，不各写一套
+/// （#4722 复审：门守卫只看门自己的 crate，web-core 门对伞形库的 cargo check 编进了全部成员，成员
+/// 源码却不在它的 paths 里）。[registered] 是 `native_crates.py list`。
+Map<String, bool> nativeCratesUsedBy(String body, Set<String> registered) {
+  final String code = maskHashComments(
+    body.replaceAll('\r\n', '\n'),
+  ).replaceAll(r'\', '/');
+  return <String, bool>{
+    for (final RegExpMatch m in RegExp(
+      r'native/([a-z0-9_]+)(?![a-z0-9_])',
+    ).allMatches(code))
+      if (registered.contains(m.group(1)))
+        m.group(1)!: code.contains('native/${m.group(1)}/verify_abi.sh'),
+  };
+}
+
 /// `native/<crate>/verify_abi.sh` 的判定读到的 crate 目录之外的文件。
 ///
 /// 期望集只由 `tool/native_crates.py abi-verify <crate>` 派生（`native_crates.py check` 守着：脚本不许自己

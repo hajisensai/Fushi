@@ -1484,6 +1484,11 @@ void main() {
     // abi-verify 核对：登记表本身，加 `abi-inputs <crate>` 列出的绑定包 lib/、fushi_ffi_view 的
     // native_call.dart 等）。任何一个不在 paths 里，只改它的 PR
     // 不触发这条门，缺口要等到下一次碰该 crate 的构建才暴露。
+    // 门编 / 测 / 核对哪些 crate 按门的 job 正文认（nativeCratesUsedBy，与 build-multiplatform 平台 job
+    // 守卫同一判据），不只认门自己那一个：门里对别的登记 crate 跑的任何一步，它的输入同样要放行。
+    final Set<String> registered = <String>{
+      for (final _Crate c in crates) c.name,
+    };
     int gates = 0;
     int verifyGates = 0;
     for (final _Crate c in crates) {
@@ -1491,18 +1496,26 @@ void main() {
       final String? gate = workflows['native-${c.short}-gate.yml'];
       if (gate == null) continue;
       gates++;
-      final bool runsVerify = gate.contains(
-        'bash native/${c.name}/verify_abi.sh ',
+      final int jobsAt = gate.indexOf('\njobs:\n');
+      final Map<String, bool> used = nativeCratesUsedBy(
+        jobsAt < 0 ? '' : gate.substring(jobsAt),
+        registered,
       );
-      if (runsVerify) verifyGates++;
+      if (used[c.name] ?? false) verifyGates++;
       test(gateRel, () {
+        expect(
+          used.keys,
+          contains(c.name),
+          reason: '$gateRel 的 job 正文里认不出它自己的 crate（native/${c.name}）；提取失效了？',
+        );
         final List<String> inputs = <String>[
-          for (final String rel in nativeCrateInputs(
-            repo,
-            c.name,
-            verifyAbi: runsVerify,
-          ))
-            pathFilterProbe(repo, rel),
+          for (final MapEntry<String, bool> u in used.entries)
+            for (final String rel in nativeCrateInputs(
+              repo,
+              u.key,
+              verifyAbi: u.value,
+            ))
+              pathFilterProbe(repo, rel),
         ];
         final List<List<String>> filters = workflowPathFilters(gate);
         expect(filters, isNotEmpty, reason: '$gateRel 没有 paths 过滤');

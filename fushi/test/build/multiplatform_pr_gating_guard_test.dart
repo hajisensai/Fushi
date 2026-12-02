@@ -548,20 +548,15 @@ void main() {
     int verified = 0;
     int checked = 0;
     for (final MapEntry<String, String> g in gatedJobs.entries) {
-      final String body = (jobs[g.value] ?? '')
-          .split('\n')
-          .where((String l) => !l.trimLeft().startsWith('#'))
-          .join('\n')
-          .replaceAll(r'\', '/');
-      final Set<String> used = <String>{
-        for (final RegExpMatch m in RegExp(
-          r'native/([a-z0-9_]+)/',
-        ).allMatches(body))
-          if (registered.contains(m.group(1))) m.group(1)!,
-      };
-      for (final String crate in used) {
+      // 判据与 native-<crate>-gate 守卫共用（nativeCratesUsedBy）。
+      final Map<String, bool> used = nativeCratesUsedBy(
+        jobs[g.value] ?? '',
+        registered,
+      );
+      for (final MapEntry<String, bool> u in used.entries) {
+        final String crate = u.key;
+        final bool verifyAbi = u.value;
         crates++;
-        final bool verifyAbi = body.contains('native/$crate/verify_abi.sh');
         if (verifyAbi) verified++;
         for (final String input in nativeCrateInputs(
           _repo,
