@@ -18,9 +18,11 @@
 /// 并进 `video_playback_settings` 后删列（[kF5bDroppedVideoBookColumns]）：从此逐条播放
 /// 设置只有这一张表，本机播放、互联 host、系列级盖戳都经引擎 `VideoPlaybackSettingsStore`。
 ///
-/// 段排在 `d2/paths` 之前：副字幕源里的本地字幕路径（`video_playback_settings.
-/// secondary_subtitle`，含从 `video_books.secondary_subtitle_source` 并过来的）由 d2 在
-/// 新表里一并改写成 `StoredPath` 形态。
+/// 副字幕源里的本地字幕路径（`video_playback_settings.secondary_subtitle`，含从
+/// `video_books.secondary_subtitle_source` 并过来的）本段原样搬，仍是 v182 的四态编码
+/// （外挂 = 裸绝对路径）。它和 `video_books.subtitle_source` 同口径登记在
+/// `path_rebase_coverage.dart`（`documentsRooted`），换数据根时由 `DataRootMigrator`
+/// 按四态规则改写；第 3 批 D2 的 StoredPath 清单从那份登记下沉，按同一条声明收编它。
 library;
 
 import 'dart:convert';
@@ -527,8 +529,17 @@ const List<(String, String, String)> kF5bDroppedVideoBookColumns =
 
 /// 把 `video_books` 四列的行值并进 `video_playback_settings`，再删列；返回动到的表行数。
 ///
-/// 口径：表里某字段戳 > 0（v182 本机调过或对端同步过，值与戳一起写在偏好键对里）保留表
-/// 值；戳 = 0 时以行值为准——v182 本机播放读的就是行列，没有戳的偏好值从没被本机采用过。
+/// 口径：以 v182 **实际生效**的值为准。有 `video_books` 行的视频，v182 本机播放只读行列
+/// （`video_fushi_page.dart` 开播时读 `row.delayMs` / `row.audioTrackId` /
+/// `row.secondarySubtitleSource` / `row.secondaryDelayMs`），所以四个值一律取行值，行上的
+/// NULL（自动音轨 / 副字幕调轴跟随主字幕 / 没有副字幕）也照搬。偏好侧的值不能胜出：v182
+/// 有几条路径只改行、不碰偏好（换数据根的 `_rebaseVideoBooks`、文件搬移 / 整理的
+/// `remapVideoBookPaths` 改写副字幕路径；切 Profile 换回别的偏好快照而行不变），偏好里留下的
+/// 是本机早已不用的旧值，让它胜出就等于把行里的正确值丢进 DROP COLUMN。
+///
+/// 戳一律沿用表里的（偏好键对的 `_at_` 戳，没有就是 0）：值相同时它就是这次写入的戳；
+/// 值不同时说明行在偏好之后被本机改写过，戳照样保留（不清零，也不拿迁移时刻冒充修改
+/// 时刻），设置同步按字段 LWW 与对端比较时不会因为迁移凭空变新或变旧。
 /// 主字幕调轴的行列缺省 0，并进表时 0 记为 NULL（读口 `?? 0`，同义）。
 Future<int> _mergeVideoBookColumns(FushiDatabase db, int nowMs) async {
   final Set<String> columns = <String>{
@@ -546,10 +557,10 @@ Future<int> _mergeVideoBookColumns(FushiDatabase db, int nowMs) async {
   String rowValue(String column) =>
       column == 'delay_ms' ? 'NULLIF(v.delay_ms, 0)' : 'v.$column';
 
-  // 已有表行：戳为 0 的字段取行值。
+  // 已有表行：值一律取行值（v182 实际生效的值），戳列不动。
   final int updated = await db.customUpdate(
     'UPDATE video_playback_settings SET '
-    '${<String>[for (final (String col, String value, String at) in present) '$value = CASE WHEN $at > 0 THEN $value ELSE (SELECT ${rowValue(col)} FROM video_books v WHERE v.book_uid = video_playback_settings.video_uid) END'].join(', ')}, '
+    '${<String>[for (final (String col, String value, _) in present) '$value = (SELECT ${rowValue(col)} FROM video_books v WHERE v.book_uid = video_playback_settings.video_uid)'].join(', ')}, '
     'updated_at = ? '
     'WHERE video_uid IN (SELECT book_uid FROM video_books)',
     variables: <Variable<Object>>[Variable<int>(nowMs)],

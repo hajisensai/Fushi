@@ -16,8 +16,8 @@ import 'support/v182_state_key_families.dart';
 /// `dropped` 并照删（不留半搬状态）。
 ///
 /// `video_books` 上与 `video_playback_settings` 重复的四列（调轴 / 音轨 / 副字幕源 / 副字幕
-/// 调轴）同段并进表再删列：表里戳 > 0 的字段保留表值，戳 0 的取行值（v182 本机播放读的是
-/// 行列）。
+/// 调轴）同段并进表再删列：值一律取行值（v182 本机播放只读行列，那才是实际生效的值），戳
+/// 沿用表里的。偏好里带戳的旧值（换数据根 / 搬移整理只改了行）不能胜出。
 void main() {
   late Directory dir;
   late String dbPath;
@@ -62,8 +62,23 @@ void main() {
           ('video_orientation::v-win-local-bad', 's:sideways', 1764000390000),
           ('video_remote_audio_track_v-win-local', 's:5', 1764000800000),
           ('video_remote_audio_track_at_v-win-local', 'i:1764000800000',
-           1764000800000)
+           1764000800000),
+          ('video_remote_secondary_subtitle_v-win-local',
+           's:C:\\Users\\fx\\Documents\\Fushi\\video_subtitles\\v-win-local.sub.ass',
+           1764000700000),
+          ('video_remote_secondary_subtitle_at_v-win-local', 'i:1764000700000',
+           1764000700000),
+          ('video_remote_secondary_delay_v-win-local', 's:-40', 1764000710000),
+          ('video_remote_secondary_delay_at_v-win-local', 'i:1764000710000',
+           1764000710000)
       ''');
+      // v182 换数据根（`_rebaseVideoBooks`）/ 搬移整理（`remapVideoBookPaths`）只改写行上的
+      // 副字幕路径，不碰带戳偏好：行是新路径，偏好里留着旧路径和戳。
+      raw.execute(
+        "UPDATE video_books SET secondary_subtitle_source = "
+        r"'D:\FushiData\video_subtitles\v-win-local.sub.ass' "
+        "WHERE book_uid = 'v-win-local'",
+      );
       // 一条行上设过调轴、却没有任何偏好键的本地视频：并列时建表行。
       raw.execute(
         "UPDATE video_books SET delay_ms = -300 WHERE book_uid = 'v-src-playlist'",
@@ -187,13 +202,26 @@ void main() {
     final Map<String, Object?> local = one(
       "SELECT * FROM video_playback_settings WHERE video_uid = 'v-win-local'",
     );
-    expect(local['delay_ms'], 250, reason: '戳 0 的字段取行值');
+    expect(local['delay_ms'], 250, reason: '没有偏好的字段取行值');
     expect(local['delay_at'], 0);
-    expect(local['audio_track_id'], '5', reason: '表里带戳的值保留，不被行值盖掉');
-    expect(local['audio_track_at'], 1764000800000);
-    expect(local['secondary_subtitle'], 'embedded:2');
-    expect(local['secondary_subtitle_at'], 0);
-    expect(local['secondary_delay_ms'], isNull);
+    expect(
+      local['audio_track_id'],
+      '1',
+      reason: 'v182 本机播放读的是行值；偏好里带戳的另一个值从没生效过，不能胜出',
+    );
+    expect(local['audio_track_at'], 1764000800000, reason: '戳沿用表里的');
+    expect(
+      local['secondary_subtitle'],
+      r'D:\FushiData\video_subtitles\v-win-local.sub.ass',
+      reason: '换数据根 / 搬移整理只改了行：取行里的新路径，偏好里的旧路径不胜出',
+    );
+    expect(local['secondary_subtitle_at'], 1764000700000, reason: '戳沿用表里的');
+    expect(
+      local['secondary_delay_ms'],
+      isNull,
+      reason: '行上的 NULL（跟随主字幕）也是 v182 生效的值，照搬',
+    );
+    expect(local['secondary_delay_at'], 1764000710000);
     expect(local['volume'], 0.65, reason: '同一行上偏好搬来的字段不受影响');
 
     final Map<String, Object?> playlist = one(
