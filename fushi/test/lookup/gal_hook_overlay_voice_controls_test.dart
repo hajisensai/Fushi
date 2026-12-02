@@ -10,6 +10,7 @@ import 'package:fushi/src/platform/gal_hook_text_overlay_channel.dart';
 import 'package:fushi/src/sync/texthooker_service.dart';
 
 import '../helpers/memory_prefs.dart';
+import '../helpers/real_until.dart';
 
 /// 浮窗语音控件（「重播」/「重播并录音」）：native 按钮 → Dart 分发 → 状态回推。
 void main() {
@@ -93,9 +94,7 @@ void main() {
   }
 
   Future<void> waitUntil(bool Function() done) async {
-    for (int i = 0; i < 100 && !done(); i++) {
-      await Future<void>.delayed(const Duration(milliseconds: 5));
-    }
+    await untilReal(done, what: 'done()');
   }
 
   Future<TexthookerLineEntry> showFirstLine() async {

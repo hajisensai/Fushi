@@ -7,6 +7,7 @@ import 'package:fushi/src/mining/galgame_audio_source.dart';
 import 'package:fushi/src/mining/window_capture_channel.dart';
 import 'package:fushi/src/sync/texthooker_service.dart';
 import 'package:fushi/src/sync/texthooker_ws_client.dart';
+import '../helpers/real_until.dart';
 
 /// BUG-4206（反馈 3drXfc4GFk，STEINS;GATE RE:BOOT）：资源通道就绪、但这句还没配上
 /// 原件时，行状态是「匹配中」——
@@ -17,9 +18,7 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   Future<void> waitUntil(bool Function() done) async {
-    for (int i = 0; i < 400 && !done(); i++) {
-      await Future<void>.delayed(const Duration(milliseconds: 5));
-    }
+    await untilReal(done, what: 'done()');
   }
 
   GalHookSessionController buildController(

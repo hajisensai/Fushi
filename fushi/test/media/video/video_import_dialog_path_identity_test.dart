@@ -28,6 +28,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 
 import '../../helpers/glass_unwrap.dart';
+import '../../helpers/real_until.dart';
 
 const MethodChannel _pathProvider = MethodChannel(
   'plugins.flutter.io/path_provider',
@@ -137,12 +138,11 @@ void main() {
             as ImportFlowMixin<VideoImportDialog>;
     await tester.runAsync(() async {
       await tester.tap(confirmButton());
-      final Stopwatch waited = Stopwatch()..start();
-      while (!dialog.popped.routes.contains(dialog.route) &&
-          flow.importing &&
-          waited.elapsed < const Duration(seconds: 20)) {
-        await Future<void>.delayed(const Duration(milliseconds: 20));
-      }
+      await untilReal(
+        () => dialog.popped.routes.contains(dialog.route) || !flow.importing,
+        what: '导入结束（对话框关掉或导入流程收尾）',
+        interval: const Duration(milliseconds: 20),
+      );
     });
     await tester.pumpAndSettle();
   }

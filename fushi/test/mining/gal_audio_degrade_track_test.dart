@@ -12,6 +12,7 @@ import 'package:fushi/src/sync/texthooker_service.dart';
 import 'package:fushi/src/sync/texthooker_ws_client.dart';
 
 import '../helpers/source_guard.dart';
+import '../helpers/real_until.dart';
 
 /// BUG-1100 降级不可恢复 / BUG-1101 降级下音频配错句 / BUG-1102 活跃音轨面板无效 /
 /// BUG-1094 手动补录固定 8 秒，以及「单条台词可改对应音轨」。
@@ -26,9 +27,7 @@ void main() {
   );
 
   Future<void> waitUntil(bool Function() done, {int ticks = 400}) async {
-    for (int i = 0; i < ticks && !done(); i++) {
-      await Future<void>.delayed(const Duration(milliseconds: 5));
-    }
+    await untilReal(done, what: 'done()');
   }
 
   GalHookSessionController build({

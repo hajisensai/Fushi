@@ -11,6 +11,7 @@ import 'package:test/test.dart';
 import '../../tool/test_flow/flutter_test_failure_filter.dart';
 import '../../tool/test_flow/suite_load_stall.dart';
 import '../helpers/source_mask.dart';
+import '../helpers/real_until.dart';
 
 String _suite(int id, String path) => jsonEncode(<String, Object?>{
   'type': 'suite',
@@ -440,12 +441,12 @@ void main() {
         for (final (int pid, int parent) in processTable())
           if (parent == shell.pid) pid,
       ];
-      List<int> before = children();
-      for (int i = 0; i < 50 && before.isEmpty; i++) {
-        await Future<void>.delayed(const Duration(milliseconds: 100));
-        before = children();
-      }
-      expect(before, isNotEmpty, reason: '外壳的子进程没起来');
+      List<int> before = const <int>[];
+      await untilReal(
+        () => (before = children()).isNotEmpty,
+        what: '外壳的子进程没起来',
+        interval: const Duration(milliseconds: 100),
+      );
       expect(killProcessTreeCounted(shell.pid), greaterThanOrEqualTo(2));
       await shell.exitCode.timeout(const Duration(seconds: 20));
       final Set<int> alive = <int>{

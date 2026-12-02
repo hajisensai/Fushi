@@ -509,6 +509,11 @@ mixin _FushiDbPrefsMedia
   ///  - **Absent row always adopts** (`NOT EXISTS` beats any comparison), so a
   ///    book this device has never renamed still picks up the peer's name even
   ///    when the peer sends stamp 0.
+  ///  - **Poisoned stamps never pin a row** ([syncStampNewer], BUG-3367): a
+  ///    stamp beyond `now + kSyncFutureStampToleranceMs` compares as 0 on both
+  ///    sides, and the landed stamp is capped ([capFutureSyncStamp]), so a peer
+  ///    whose clock ran fast can neither block later real edits nor spread its
+  ///    future stamp here. [nowMs] defaults to the wall clock (tests pin it).
   ///
   /// Bumps the cross-process prefs version exactly when it writes, so a popup /
   /// second process re-reads instead of serving a stale cached name.
@@ -517,17 +522,22 @@ mixin _FushiDbPrefsMedia
     String key,
     String value, {
     required int updatedAt,
+    int? nowMs,
   }) async {
+    final int now = nowMs ?? DateTime.now().millisecondsSinceEpoch;
     return transaction(() async {
       final PreferenceRow? existing = await (select(
         preferences,
       )..where((t) => t.key.equals(key))).getSingleOrNull();
-      if (existing != null && existing.updatedAt >= updatedAt) return false;
+      if (existing != null &&
+          !syncStampNewer(updatedAt, existing.updatedAt, nowMs: now)) {
+        return false;
+      }
       await into(preferences).insertOnConflictUpdate(
         PreferencesCompanion.insert(
           key: key,
           value: value,
-          updatedAt: Value<int>(updatedAt),
+          updatedAt: Value<int>(capFutureSyncStamp(updatedAt, nowMs: now)),
         ),
       );
       if (key != FushiDatabase.prefsVersionKey) {
@@ -600,8 +610,12 @@ mixin _FushiDbPrefsMedia
     required int value,
   }) => transaction(() async {
     if (await getPrefTyped<int>(valueKey, 0) == value) return false;
-    final int stored = await getPrefTyped<int>(stampKey, 0);
     final int now = DateTime.now().millisecondsSinceEpoch;
+    // 已存的毒戳（超出未来余量）按 0 看：不拿它 +1，否则本机写下去的仍是毒戳（BUG-3367）。
+    final int stored = trustedStoredSyncStamp(
+      await getPrefTyped<int>(stampKey, 0),
+      nowMs: now,
+    );
     await setPrefs(<String, String>{
       valueKey: PrefCodec.encode(value),
       stampKey: PrefCodec.encode(now > stored ? now : stored + 1),
@@ -612,19 +626,22 @@ mixin _FushiDbPrefsMedia
   /// 落地对端带戳值（同步 pull / host 收 PUT）：仅当 [stampMs] **严格大于**库里
   /// [stampKey] 的当前值（缺省 0）时把值与戳一次提交写下，返回是否写入。重读与
   /// 写入同一事务，调用方拿着过期快照也不会盖掉期间本机写下的更新值。平局保留已存
-  /// 值（与 `resolveDelayLww` 的 a 侧平局规则一致）。
+  /// 值（与 `resolveDelayLww` 的 a 侧平局规则一致）。两侧的戳按 [syncStampNewer] 看、
+  /// 落地戳截到 [capFutureSyncStamp]（毒戳不压住正常值、也不随落地扩散，BUG-3367）。
   @rawPrefAccess
   Future<bool> applyStampedIntPrefIfNewer({
     required String valueKey,
     required String stampKey,
     required int value,
     required int stampMs,
+    int? nowMs,
   }) => transaction(() async {
+    final int now = nowMs ?? DateTime.now().millisecondsSinceEpoch;
     final int stored = await getPrefTyped<int>(stampKey, 0);
-    if (stampMs <= stored) return false;
+    if (!syncStampNewer(stampMs, stored, nowMs: now)) return false;
     await setPrefs(<String, String>{
       valueKey: PrefCodec.encode(value),
-      stampKey: PrefCodec.encode(stampMs),
+      stampKey: PrefCodec.encode(capFutureSyncStamp(stampMs, nowMs: now)),
     });
     return true;
   });

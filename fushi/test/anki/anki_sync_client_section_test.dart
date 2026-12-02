@@ -15,6 +15,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../helpers/fake_anki_repository.dart';
 import '../helpers/fake_platform_services.dart';
+import '../helpers/pump_real_until.dart';
 
 /// 「Anki 同步客户端」设置节的折叠语义（PR #2678 审查）：
 /// - 只对**未启用**的用户默认折叠；已启用的用户必须直接看到状态 / 未同步告警；
@@ -195,12 +196,7 @@ void main() {
     bool shown() =>
         find.textContaining('rate-limit').evaluate().isNotEmpty ||
         find.textContaining('limiting requests').evaluate().isNotEmpty;
-    for (int i = 0; i < 50 && !shown(); i++) {
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 20)),
-      );
-      await tester.pump();
-    }
+    await pumpRealUntil(tester, shown, what: 'shown()');
     for (int i = 0; i < 5; i++) {
       await tester.runAsync(
         () => Future<void>.delayed(const Duration(milliseconds: 20)),

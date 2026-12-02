@@ -600,7 +600,7 @@ void main() {
       await seedGame(db, 'g2', name: 'dup', exe: 'X:\\a.exe');
       final GameIdentityIndex index = await GameIdentityIndex.load(db);
       expect(index.wireIdentity('g1').key, 'g1');
-      expect(index.resolve(<String>['g1']), 'g1');
+      expect(index.resolve(<String>['g1']).matchedId, 'g1');
     });
   });
 
@@ -633,7 +633,45 @@ void main() {
         (await GameIdentityIndex.load(
           client,
         )).resolve(<String>['vndb:v4', 'exe:z:/vn/h1/h1.exe', 'title:clannad']),
-        isNull,
+        isA<GameIdentityConflicting>().having(
+          (GameIdentityConflicting r) => r.localId,
+          'localId',
+          'c1',
+        ),
+      );
+    });
+
+    // 拍板 design-b7-backup-game-identity：同 id 即同一款是第一级，在线同步同样适用——
+    // 备份恢复出来的库保留原 id，之后一边重新刮削成另一个条目，仍是同一行。
+    test('裸 id 命中但刮削 id 冲突：在线同步仍对上同一行', () async {
+      final FushiDatabase host = memDb();
+      final FushiDatabase client = memDb();
+      await seedGame(
+        host,
+        '1700000000000001',
+        name: 'Clannad',
+        sources: <String, String>{'vndb': 'v4'},
+      );
+      await host.addTagToGame('1700000000000001', await tagId(host, '原版'));
+      await seedGame(
+        client,
+        '1700000000000001',
+        name: 'Clannad FV',
+        sources: <String, String>{'vndb': 'v999'},
+      );
+      await syncPair(client, host);
+      expect(await names(client.getTagsForGame('1700000000000001')), <String>{
+        '原版',
+      }, reason: 'id 是添加时刻铸出的行身份，比刮削 id 硬');
+      expect(
+        (await GameIdentityIndex.load(
+          client,
+        )).resolve(<String>['vndb:v4', '1700000000000001']),
+        isA<GameIdentityMatched>().having(
+          (GameIdentityMatched r) => r.id,
+          'id',
+          '1700000000000001',
+        ),
       );
     });
 
@@ -824,6 +862,7 @@ void main() {
         mergeLockCredentials(
           (verifier: 'b', updatedAt: 3),
           (verifier: 'a', updatedAt: 3),
+          nowMs: 1000,
         ),
         (verifier: 'b', updatedAt: 3),
       );
@@ -831,6 +870,7 @@ void main() {
         mergeLockCredentials(
           (verifier: null, updatedAt: 3),
           (verifier: 'a', updatedAt: 3),
+          nowMs: 1000,
         ),
         (verifier: 'a', updatedAt: 3),
       );

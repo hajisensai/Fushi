@@ -27,10 +27,13 @@ import 'package:analyzer/error/listener.dart';
 import 'package:analyzer/file_system/physical_file_system.dart';
 import 'package:analyzer/workspace/workspace.dart';
 import 'package:fushi_lints/src/ratchet.dart';
+import 'package:fushi_lints/src/rules/backup_merge_database_handle.dart';
 import 'package:fushi_lints/src/rules/episode_session_threading.dart';
 import 'package:fushi_lints/src/rules/no_dynamic_calls.dart';
 import 'package:fushi_lints/src/rules/playback_play_sites.dart';
 import 'package:fushi_lints/src/rules/seek_landing_guess.dart';
+import 'package:fushi_lints/src/rules/stat_fact_reads_via_service.dart';
+import 'package:fushi_lints/src/rules/video_rows_via_intake.dart';
 import 'package:path/path.dart' as p;
 
 Map<String, RatchetedRule Function()> _rules =
@@ -39,6 +42,9 @@ Map<String, RatchetedRule Function()> _rules =
       NoDynamicCallsRule.ruleName: NoDynamicCallsRule.new,
       PlaybackPlaySitesRule.ruleName: PlaybackPlaySitesRule.new,
       SeekLandingGuessRule.ruleName: SeekLandingGuessRule.new,
+      BackupMergeDatabaseHandleRule.ruleName: BackupMergeDatabaseHandleRule.new,
+      StatFactReadsViaService.ruleName: StatFactReadsViaService.new,
+      VideoRowsViaIntakeRule.ruleName: VideoRowsViaIntakeRule.new,
     };
 
 Future<void> main(List<String> args) async {
@@ -64,10 +70,21 @@ Future<void> main(List<String> args) async {
     exit(2);
   }
 
-  // 作用域里的全部 .dart 文件。
+  // 作用域里的全部 .dart 文件，与它们所在的包（分析上下文的根：`fushi/…` → `fushi`，
+  // `packages/<包>/…` → `packages/<包>`）。
   final Set<String> files = <String>{};
+  final Set<String> roots = <String>{};
   for (final RatchetedRule rule in rules) {
     for (final String place in rule.ledger.scope) {
+      final List<String> segments = place.split('/');
+      roots.add(
+        p.join(
+          repo,
+          segments.first == 'packages' && segments.length > 1
+              ? p.join(segments[0], segments[1])
+              : segments.first,
+        ),
+      );
       final String abs = p.join(repo, place);
       if (place.endsWith('/')) {
         final Directory dir = Directory(abs);
@@ -88,21 +105,8 @@ Future<void> main(List<String> args) async {
       if (only.isEmpty || only.any((String o) => rel(f).startsWith(o))) f,
   ]..sort();
 
-  // 分析上下文按作用域所在的包建（`fushi/…` → fushi，`packages/<包>/…` → 那个包）。
-  final Set<String> packageRoots = <String>{
-    for (final RatchetedRule rule in rules)
-      for (final String place in rule.ledger.scope)
-        p.normalize(
-          p.join(
-            repo,
-            place.startsWith('packages/')
-                ? place.split('/').take(2).join('/')
-                : place.split('/').first,
-          ),
-        ),
-  };
   final AnalysisContextCollection collection = AnalysisContextCollection(
-    includedPaths: packageRoots.toList()..sort(),
+    includedPaths: roots.toList()..sort(),
     resourceProvider: PhysicalResourceProvider.INSTANCE,
   );
   // rule -> path -> kind -> count
@@ -145,6 +149,8 @@ Future<void> main(List<String> args) async {
       if (only.isNotEmpty && !only.any((String o) => path.startsWith(o))) {
         continue;
       }
+      // 被排除的 part（生成的 `*.g.dart`）随库一起解析，插件同样不看它。
+      if (!ctx.contextRoot.isAnalyzed(u.path)) continue;
       final RuleContextUnit current = units.firstWhere(
         (RuleContextUnit x) => x.file.path == u.path,
       );

@@ -14,7 +14,9 @@ import 'package:fushi/src/media/video/video_library_section.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/pages/implementations/home_video_page.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:analyzer/dart/ast/ast.dart' show Expression;
 
+import '../helpers/dart_decl_ast.dart';
 import '../helpers/shell_tab.dart';
 import '../helpers/test_platform_services.dart';
 import '../helpers/video_header_more.dart';
@@ -185,11 +187,15 @@ void main() {
         reason: '${e.key} 的 PopScope 必须包在 FushiFileDropTarget 外层',
       );
 
-      final String region = e.value.substring(popScope, dropTarget);
+      // 按语法树取 build 根 SectionPopScope 的实参（注释掉的实参不算）。
+      final Expression pop = callsNamed(
+        DartSource(e.value).body('build'),
+        'SectionPopScope',
+      ).first;
       final String intercepting =
-          RegExp(r'intercepting:([^,]*),').firstMatch(region)?.group(1) ?? '';
+          namedArgumentOf(pop, 'intercepting')?.toSource() ?? '';
       final String onIntercept =
-          RegExp(r'onIntercept:([^,]*),').firstMatch(region)?.group(1) ?? '';
+          namedArgumentOf(pop, 'onIntercept')?.toSource() ?? '';
       expect(
         intercepting,
         contains('_selectionMode'),

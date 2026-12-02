@@ -38,7 +38,7 @@ abstract final class VideoRowsViaIntake {
     kinds: const <String>{upsertKind, tableInsertKind, sqlInsertKind},
     allowances: const <Allowance>[
       Allowance(
-        'fushi/lib/src/sync/backup_merge_engine.dart',
+        'fushi/lib/src/sync/backup_merge/backup_merge_engine.dart',
         sqlInsertKind,
         1,
         '备份合并按表 INSERT…SELECT 搬行（与其余各表同一机制）：恢复的是备份里已有身份的'

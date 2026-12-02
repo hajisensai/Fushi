@@ -15,6 +15,7 @@ import 'package:fushi_engine/ocr/ocr_types.dart';
 import 'package:fushi/src/ocr/system_ocr_channel.dart';
 import 'package:image/image.dart' as img;
 import 'package:path/path.dart' as p;
+import '../../../helpers/real_until.dart';
 
 /// 系统 OCR 的可测面分两层：
 /// 1. **平台契约**（parseSystemOcrPayload）——原生侧改一个字段名，这里立刻红。
@@ -654,13 +655,19 @@ void main() {
     // Windows 上后台任务当前页的 IO 未必在订阅取消的同一刻放手，临时目录会短暂
     // 被占用。重试删除，不让清理竞态伪装成被测行为的失败。
     tearDown(() async {
-      for (int attempt = 0; attempt < 20 && dir.existsSync(); attempt++) {
-        try {
-          dir.deleteSync(recursive: true);
-        } on FileSystemException {
-          await Future<void>.delayed(const Duration(milliseconds: 50));
-        }
-      }
+      await untilReal(
+        () {
+          if (!dir.existsSync()) return true;
+          try {
+            dir.deleteSync(recursive: true);
+            return true;
+          } on FileSystemException {
+            return false;
+          }
+        },
+        what: '删除测试临时目录（后台 IO 释放文件占用）',
+        interval: const Duration(milliseconds: 50),
+      );
     });
 
     _FakePlatform platformWithText() => _FakePlatform(

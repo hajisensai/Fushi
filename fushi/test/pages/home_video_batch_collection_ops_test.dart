@@ -27,6 +27,7 @@ import '../helpers/shell_tab.dart';
 import '../helpers/test_platform_services.dart';
 import '../helpers/video_header_more.dart';
 import '../helpers/shortcut_scope.dart';
+import '../helpers/pump_real_until.dart';
 
 /// 块2/3/4 视频库批量合集操作 widget 测试（真写穿内存 DB）：
 ///  - 多选态合集整选（封面卡整卡勾选 → 合集入选中集；成员卡收进详情页不在库页）；
@@ -160,15 +161,15 @@ void main() {
   /// 30s 上界内没关 = 删除真的卡死，照样失败。
   Future<void> finishBatchDelete(WidgetTester tester) async {
     final Finder progress = find.text(t.video_library_delete_progress_title);
-    final DateTime deadline = DateTime.now().add(const Duration(seconds: 30));
     await tester.pump();
-    while (progress.evaluate().isNotEmpty &&
-        DateTime.now().isBefore(deadline)) {
-      await tester.runAsync(() async {
-        await Future<void>.delayed(const Duration(milliseconds: 20));
-      });
-      await tester.pump(const Duration(milliseconds: 20));
-    }
+    await pumpRealUntil(
+      tester,
+      () => progress.evaluate().isEmpty,
+      what: '批量删除进度对话框关掉',
+      timeout: const Duration(seconds: 30),
+      realStep: const Duration(milliseconds: 20),
+      pumpStep: const Duration(milliseconds: 20),
+    );
     await tester.pumpAndSettle();
     expect(progress, findsNothing, reason: '删除结束后进度对话框必须关掉');
   }

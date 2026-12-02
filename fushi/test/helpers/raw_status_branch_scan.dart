@@ -22,7 +22,7 @@
 /// 区域里有一处 `throw`、抛的东西里不带 [NativeCallException] 对象（`throw failed`、
 /// `throw X(failed.error)`、`throw X(e.explain(…))` 带着 `<p>_last_error` 的原因），就是
 /// 按原始返回码分流后抛：原因没人读、丢了。要按失败码分流，先
-/// `calls.failure(op, status)`，按 `failed.status` 分支，异常里带上 `failed.error`。
+/// `calls.failure(fn, (f) => f(…))`，按 `failed.status` 分支，异常里带上 `failed.error`。
 /// 「`badInput` 当作没有：先 `return null`，再 `calls.check`」这种写法不在其列。
 ///
 /// 出自 [NativeCallException] 的值（豁免）：类型写成 `NativeCallException` /

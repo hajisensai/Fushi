@@ -2,10 +2,12 @@ import 'dart:io';
 
 import 'package:drift/drift.dart' hide isNull, isNotNull;
 import 'package:flutter_test/flutter_test.dart';
-import 'package:fushi/src/sync/backup_merge_engine.dart';
+import 'package:fushi/src/sync/backup_merge/backup_merge_engine.dart';
+import 'package:fushi/src/sync/backup_merge_target.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
 
+import 'helpers/backup_merge_source.dart';
 import 'temp_dir_cleanup.dart';
 
 /// BUG-5612：备份合并（merge 模式）的 LWW 比较没有毒戳防护。
@@ -76,7 +78,11 @@ void main() {
     bool fillMissingOnly = false,
   }) async {
     await attach(target, srcDbPath);
-    await BackupMergeEngine(target, fillMissingOnly: fillMissingOnly).merge();
+    await BackupMergeEngine(
+      BackupMergeTarget(target),
+      source: await mergeSourceOf(target),
+      fillMissingOnly: fillMissingOnly,
+    ).merge();
     await target.customStatement('DETACH DATABASE mergesrc');
   }
 
@@ -127,11 +133,14 @@ void main() {
     });
 
     await attach(target, srcDbPath);
-    final BackupMergePreview preview = await BackupMergeEngine(
-      target,
+    final BackupMergePreview preview = await BackupMergePreviewer(
+      BackupMergeReader(target),
     ).preview();
     expect(preview.updatedReaderPositions, 0);
-    await BackupMergeEngine(target).merge();
+    await BackupMergeEngine(
+      BackupMergeTarget(target),
+      source: await mergeSourceOf(target),
+    ).merge();
     await target.customStatement('DETACH DATABASE mergesrc');
 
     final ReaderPositionRow? pos = await target.getReaderPosition('tgt-uid');
@@ -301,13 +310,17 @@ void main() {
     const Set<String> excluded = <String>{'drop', 'drop-new'};
 
     await attach(target, srcDbPath);
-    final BackupMergePreview preview = await BackupMergeEngine(
-      target,
+    final BackupMergePreview preview = await BackupMergePreviewer(
+      BackupMergeReader(target),
       excludedBookKeys: excluded,
     ).preview();
     expect(preview.updatedReaderPositions, 1);
     expect(preview.newEpubBooks, 0);
-    await BackupMergeEngine(target, excludedBookKeys: excluded).merge();
+    await BackupMergeEngine(
+      BackupMergeTarget(target),
+      source: await mergeSourceOf(target),
+      excludedBookKeys: excluded,
+    ).merge();
     await target.customStatement('DETACH DATABASE mergesrc');
 
     expect((await target.getReaderPosition('tgt-keep'))!.sectionIndex, 4);

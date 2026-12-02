@@ -13,6 +13,7 @@ import 'package:fushi/src/settings/settings_destination_id.dart';
 import 'package:fushi/src/settings/settings_schema.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../helpers/settings_destination_body_scan.dart';
 import '../helpers/source_guard.dart';
 import '../helpers/test_platform_services.dart';
 
@@ -29,8 +30,12 @@ import '../helpers/test_platform_services.dart';
 ///   行 id 链」收集带 `body` 与 `bodySearchEntries` 的页；[buildCtlBodyPages] 的
 ///   页与条目数；`settings_flow_ops.dart` 登记表的每个拥有者与它的条目 id；流程
 ///   入口里带值读写（`cliValue`）的条目。
-/// - 结构：lib/ 下全部 `CtlBodyPage(` 构造点；全部以 `SettingsDestination(` 实参
-///   身份出现的 `body:` / `bodySearchEntries:`（覆盖 schema 树之外独立推入的页）。
+/// - 结构：lib/ 下全部 `CtlBodyPage(` 构造点；构造 `SettingsDestination` 的每种语法
+///   入口（直接 / 命名构造、类体内 `: this(…)` 重定向、子类 `: super(…)`）上的
+///   `body:` / `bodySearchEntries:` 实参，与 `withReplacedBody` 的每处调用和
+///   tear-off（覆盖 schema 树之外独立推入的页与给现成 destination 换正文的写法），
+///   按语法树认（settings_destination_body_scan.dart）；只有类自己的
+///   `withReplacedBody` 方法体不算，类体里别的构造照数。
 ///
 /// 剩余迁移登记在 BUG-5664。
 void main() {
@@ -184,26 +189,142 @@ void main() {
     );
   });
 
+  group('结构判据自检（settings_destination_body_scan）', () {
+    int bodies(String src) => settingsDestinationBodyArgCount(src, 'body');
+    test('直接构造、const、命名构造器、withReplacedBody 换正文都数', () {
+      expect(
+        bodies('final d = SettingsDestination(id: x, body: (c) => w);'),
+        1,
+      );
+      expect(bodies('const d = SettingsDestination(id: x, body: f);'), 1);
+      expect(bodies('final d = SettingsDestination.page(id: x, body: f);'), 1);
+      expect(bodies('final d = base.withReplacedBody((c) => w);'), 1);
+      // 别的类的 copyWith(body: …) 不是设置逃生口（如反馈线程换正文）。
+      expect(bodies('final t = thread.copyWith(seenAt: s, body: b);'), 0);
+      expect(
+        settingsDestinationBodyArgCount(
+          'final d = SettingsDestination(bodySearchEntries: e, body: f);',
+          'bodySearchEntries',
+        ),
+        1,
+      );
+    });
+    test('只有类自己的 withReplacedBody 方法体不数；注释、字符串、别的调用不数', () {
+      expect(
+        bodies('''
+class SettingsDestination {
+  SettingsDestination withReplacedBody(Object body) =>
+      SettingsDestination(id: id, body: body);
+}
+'''),
+        0,
+      );
+      expect(
+        bodies('// SettingsDestination(body: f)\nfinal s = "body: f";'),
+        0,
+      );
+      expect(bodies('final p = Page(body: f);'), 0);
+    });
+    test('类体里另写转交 body 的副本方法照数（豁免不覆盖整个类体）', () {
+      expect(
+        bodies('''
+class SettingsDestination {
+  SettingsDestination withReplacedBody(Object body) =>
+      SettingsDestination(id: id, body: body);
+  SettingsDestination copyWith({Object? body}) =>
+      SettingsDestination(id: id, body: body ?? this.body);
+}
+'''),
+        1,
+      );
+      expect(
+        bodies('''
+class SettingsDestination {
+  factory SettingsDestination.page(Object b) =>
+      SettingsDestination(id: id, body: b);
+  static final SettingsDestination empty = SettingsDestination(body: f);
+}
+'''),
+        2,
+      );
+      // 别的类里同名方法不豁免。
+      expect(
+        bodies('''
+class Other {
+  SettingsDestination withReplacedBody(Object body) =>
+      SettingsDestination(id: id, body: body);
+}
+'''),
+        1,
+      );
+    });
+    test('类体内 : this(…) 重定向构造、子类 : super(…) 都数', () {
+      const String redirecting = '''
+class SettingsDestination {
+  const SettingsDestination({Object? id, Object? body, Object? bodySearchEntries});
+  const SettingsDestination.quick(Object id)
+      : this(id: id, body: _quickBody, bodySearchEntries: _e);
+}
+final d = SettingsDestination.quick(1);
+''';
+      expect(bodies(redirecting), 1);
+      expect(
+        settingsDestinationBodyArgCount(redirecting, 'bodySearchEntries'),
+        1,
+      );
+      expect(
+        bodies('''
+class QuickDest extends SettingsDestination {
+  const QuickDest() : super(id: x, body: _b, bodySearchEntries: _e);
+}
+'''),
+        1,
+      );
+      // 别的类的重定向 / super 不数。
+      expect(
+        bodies('''
+class Other extends Base {
+  Other.a() : this(body: f);
+  Other() : super(body: f);
+}
+'''),
+        0,
+      );
+    });
+    test('withReplacedBody 的 tear-off 也数；文档注释引用不数', () {
+      expect(bodies('final swap = base.withReplacedBody; swap((c) => w);'), 1);
+      expect(bodies('final swap = make().withReplacedBody;'), 1);
+      expect(bodies('final swap = a.b.withReplacedBody;'), 1);
+      expect(
+        bodies('''
+/// 见 [SettingsDestination.withReplacedBody]。
+void f() {}
+'''),
+        0,
+      );
+    });
+    test('别的类体内构造 SettingsDestination 照数（豁免只认类名本身）', () {
+      expect(
+        bodies('''
+class Other {
+  SettingsDestination make() => SettingsDestination(id: id, body: f);
+}
+'''),
+        1,
+      );
+    });
+  });
+
   test(
     'SettingsDestination 的 body / bodySearchEntries 实参只减不增（含 schema 外独立页）',
     () {
       Map<String, int> count(String label) {
         final Map<String, int> actual = <String, int>{};
-        final RegExp pattern = RegExp(
-          r'(?<![A-Za-z0-9_$.])' + RegExp.escape(label) + r'\s*:',
-        );
         for (final File f in dartFiles('lib')) {
-          final String structural = maskCommentsAndStrings(
+          final int n = settingsDestinationBodyArgCount(
             f.readAsStringSync(),
+            label,
           );
-          int n = 0;
-          for (final RegExpMatch m in pattern.allMatches(structural)) {
-            final String? callee = _calleeAt(structural, m.start);
-            if (callee == 'SettingsDestination' ||
-                (callee?.startsWith('SettingsDestination.') ?? false)) {
-              n++;
-            }
-          }
           if (n > 0) actual[rel(f).replaceFirst('lib/src/', '')] = n;
         }
         return actual;
@@ -237,51 +358,6 @@ void main() {
     };
     expect(actual, _handBuiltSettingsSections, reason: _shrinkHint);
   });
-}
-
-/// [structural]（已掩码注释与字符串）里下标 [index] 处于哪个调用的实参表：
-/// 返回被调名（含命名构造器 / 点链）；不在任何调用的实参里返回 null。
-String? _calleeAt(String structural, int index) {
-  int depth = 0;
-  int open = -1;
-  for (int i = index - 1; i >= 0; i--) {
-    final String c = structural[i];
-    if (c == ')') depth++;
-    if (c == '(') {
-      if (depth == 0) {
-        open = i;
-        break;
-      }
-      depth--;
-    }
-  }
-  if (open < 0) return null;
-  int end = open;
-  while (end > 0 && structural[end - 1].trim().isEmpty) {
-    end--;
-  }
-  if (end > 0 && structural[end - 1] == '>') {
-    int generic = 0;
-    while (end > 0) {
-      final String c = structural[end - 1];
-      if (c == '>') generic++;
-      if (c == '<') {
-        generic--;
-        if (generic == 0) {
-          end--;
-          break;
-        }
-      }
-      end--;
-    }
-  }
-  int start = end;
-  while (start > 0 &&
-      (sourceIdentifierChar.hasMatch(structural[start - 1]) ||
-          structural[start - 1] == '.')) {
-    start--;
-  }
-  return start < end ? structural.substring(start, end) : null;
 }
 
 const String _shrinkHint =

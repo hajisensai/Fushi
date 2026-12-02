@@ -46,7 +46,8 @@ GateLane laneOf(LocalGate gate) => switch (gate) {
   LocalGate.claudeHookTests ||
   LocalGate.releasePolicy ||
   LocalGate.toolPythonTests ||
-  LocalGate.leaderboardWorkerTests => GateLane.cheap,
+  LocalGate.leaderboardWorkerTests ||
+  LocalGate.extensionMirror => GateLane.cheap,
   LocalGate.appTests ||
   LocalGate.ciConfigGuardTests ||
   LocalGate.packageTests ||
@@ -69,6 +70,7 @@ GateRun runOf(LocalGate gate) => switch (gate) {
   LocalGate.releasePolicy ||
   LocalGate.toolPythonTests ||
   LocalGate.leaderboardWorkerTests ||
+  LocalGate.extensionMirror ||
   LocalGate.nativeQuickRustTests ||
   LocalGate.jsBehaviorTests ||
   LocalGate.extensionJsTests ||
@@ -97,6 +99,7 @@ bool loadsHostNativeLibs(LocalGate gate) => switch (gate) {
   LocalGate.releasePolicy ||
   LocalGate.toolPythonTests ||
   LocalGate.leaderboardWorkerTests ||
+  LocalGate.extensionMirror ||
   LocalGate.nativeQuickRustTests ||
   LocalGate.jsBehaviorTests ||
   LocalGate.extensionJsTests ||
@@ -165,6 +168,7 @@ Set<LocalGate> scheduledGates(
       LocalGate.releasePolicy ||
       LocalGate.toolPythonTests ||
       LocalGate.leaderboardWorkerTests ||
+      LocalGate.extensionMirror ||
       LocalGate.goldenTests ||
       LocalGate.nativeQuickRustTests => due.contains(gate),
       LocalGate.appTests => own.appTests,
