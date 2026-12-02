@@ -657,8 +657,9 @@ abstract final class FushiDicts {
     return FushiDictUpgradeReport(results: results, deferred: deferred);
   }
 
-  /// 显式确认原生库可用：引擎 isolate 加载原生库并绑定全部符号，失败（dlopen /
-  /// 符号缺失）以引擎里抛的原错误（[ArgumentError]）结束。不建句柄、不碰词典目录。
+  /// 显式确认原生库可用：引擎 isolate 加载原生库并绑定全部符号，失败（各候选都 dlopen 不了 /
+  /// 符号缺失）以唯一加载器抛的 [NativeLibraryUnavailableError] 结束（经回信信封原样带回；
+  /// `ArgumentError` 只是它记下的某个候选的失败原因）。不建句柄、不碰词典目录。
   /// 纯 Dart 宿主（无头服务端、`dict add`）在用引擎之前调一次，让缺库在启动时暴露。
   static Future<void> ensureNativeLibrary() =>
       _EngineClient.instance.request<void>(const _CmdNativeReady());
@@ -670,8 +671,8 @@ abstract final class FushiDicts {
   /// 引擎 isolate 的维护命令（与 [ensureRedirectFlags] 同一套：在维护 isolate 里跑、
   /// 登记在借用账本里，[withMappingsReleased] 会等它）。纯 kanji 词典要把整张 hash 表
   /// 扫完，所以不在宿主 isolate 上同步做。返回 null = 这次没探：目录已不存在，或处于
-  /// 映射释放作用域内（不落「探过」标记，下次再探）。原生库加载失败以引擎里抛的原
-  /// 错误（[ArgumentError]）结束。
+  /// 映射释放作用域内（不落「探过」标记，下次再探）。原生库加载失败以
+  /// [NativeLibraryUnavailableError] 结束。
   static Future<int?> probeDictContent(String dir) async {
     final Object? out = await _EngineClient.instance.request<Object?>(
       _CmdMaintain(_Maintenance.probeContent, dir),

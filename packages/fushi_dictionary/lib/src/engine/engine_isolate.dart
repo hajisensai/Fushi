@@ -201,8 +201,9 @@ class _SnapshotEvent {
 /// 引擎 isolate **没了**（意外退出 / 起不来）时，在等的命令以它结束。
 ///
 /// 命令自己的失败不用它：回信走共享信封（`package:fushi_isolate_reply`），宿主以引擎里抛出的
-/// **原错误对象**结束等待——原生库加载失败到了调用方仍是 `DynamicLibrary.open` 的
-/// `ArgumentError`，读盘失败仍是 `FileSystemException`。这里只剩送不过去的场合。
+/// **原错误对象**结束等待——原生库加载失败到了调用方仍是唯一加载器抛的
+/// [NativeLibraryUnavailableError]（`DynamicLibrary.open` 的 `ArgumentError` 只是它记下的某个候选的
+/// 失败原因），读盘失败仍是 `FileSystemException`。这里只剩送不过去的场合。
 ///
 /// 是 [Error] 不是 [Exception]：引擎 isolate 死亡不是「这一项业务失败」，调用方的业务兜底
 /// （`on Exception` / 具体业务类型）不该接住它当降级；下一条命令会重新拉起引擎。
