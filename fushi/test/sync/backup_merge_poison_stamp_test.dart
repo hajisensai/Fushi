@@ -133,9 +133,8 @@ void main() {
     });
 
     await attach(target, srcDbPath);
-    final BackupMergePreview preview = await BackupMergeEngine(
-      BackupMergeTarget(target),
-      source: await mergeSourceOf(target),
+    final BackupMergePreview preview = await BackupMergePreviewer(
+      BackupMergeReader(target),
     ).preview();
     expect(preview.updatedReaderPositions, 0);
     await BackupMergeEngine(
@@ -311,9 +310,8 @@ void main() {
     const Set<String> excluded = <String>{'drop', 'drop-new'};
 
     await attach(target, srcDbPath);
-    final BackupMergePreview preview = await BackupMergeEngine(
-      BackupMergeTarget(target),
-      source: await mergeSourceOf(target),
+    final BackupMergePreview preview = await BackupMergePreviewer(
+      BackupMergeReader(target),
       excludedBookKeys: excluded,
     ).preview();
     expect(preview.updatedReaderPositions, 1);

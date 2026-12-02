@@ -2265,27 +2265,25 @@ class BackupRestoreService {
         tmpSrc,
         access: _backupAccess,
       );
-      // 迁好的连接一直开到预览结束，包成只读视图交给引擎（[BackupMergeSource]）。
       try {
         await srcMigrate.customStatement('PRAGMA user_version');
-        final String safeSrc = tmpSrc
-            .replaceAll(r'\', '/')
-            .replaceAll("'", "''");
-        await liveDb.customStatement(
-          "ATTACH DATABASE '$safeSrc' AS previewsrc",
-        );
-        try {
-          return await BackupMergeEngine(
-            BackupMergeTarget(liveDb),
-            source: BackupMergeSource(srcMigrate),
-            srcAlias: 'previewsrc',
-            carriedVideoSourcePaths: carriedVideoSourcePaths,
-          ).preview();
-        } finally {
-          await liveDb.customStatement('DETACH DATABASE previewsrc');
-        }
       } finally {
         await srcMigrate.close();
+      }
+      await _safeDelete('$tmpSrc-wal');
+      await _safeDelete('$tmpSrc-shm');
+
+      final String safeSrc = tmpSrc.replaceAll(r'\', '/').replaceAll("'", "''");
+      await liveDb.customStatement("ATTACH DATABASE '$safeSrc' AS previewsrc");
+      try {
+        // 预览只拿本库的只读面：不落库由类型保证（[BackupMergePreviewer]）。
+        return await BackupMergePreviewer(
+          BackupMergeReader(liveDb),
+          srcAlias: 'previewsrc',
+          carriedVideoSourcePaths: carriedVideoSourcePaths,
+        ).preview();
+      } finally {
+        await liveDb.customStatement('DETACH DATABASE previewsrc');
       }
     } catch (e, st) {
       // Never block the import on a preview failure — fall back to a generic

@@ -1,41 +1,308 @@
 import 'dart:convert';
 
-import 'package:fushi/src/models/audio_source_config.dart' show AudioSourceKind;
-import 'package:fushi/src/sync/backup_path_rebase.dart'
-    show joinPrefTag, splitPrefTag;
-import 'package:fushi/src/sync/settings_sync.dart';
+// 本库能 import 什么由 fushi_backup_merge_database_handle 的白名单定（
+// packages/fushi_lints/lib/src/ledger/backup_merge_database_handle.dart）：门面整库可用，
+// 其余库逐个符号点名、必须 show。
 import 'package:drift/drift.dart' show QueryRow, Variable;
-import 'package:fushi_engine/media/override_title_key.dart';
-import 'package:fushi_engine/media/video/strm_file.dart'
-    show
-        isNetworkOnlyVideoPath,
-        kNetworkStreamSchemes,
-        kSourceLibrarySftpScheme;
-import 'package:fushi_engine/sync/aggregate_merge_service.dart';
-import 'package:fushi_engine/sync/collection_book_identity_index.dart';
-import 'package:fushi_engine/sync/collection_manifest.dart';
-import 'package:fushi_engine/sync/collection_sync_engine.dart';
-import 'package:fushi_engine/sync/game_identity_index.dart';
-import 'package:fushi_engine/sync/kinds/manifest_kind.dart';
-import 'package:fushi_engine/sync/kinds/sync_kind.dart';
-import 'package:fushi_engine/sync/media_link_sync.dart';
-import 'package:fushi_engine/sync/sync_manifest_codec.dart'
-    show CanonicalJsonManifest;
-import 'package:fushi_engine/sync/tag_sync.dart';
+import 'package:fushi/src/models/audio_source_config.dart' show AudioSourceKind;
 import 'package:fushi/src/models/preference_keys.dart'
     show kProfileFallbackIdPrefKey, kWorkProfileSessionPrefKey;
 import 'package:fushi/src/sync/backup_merge_target.dart';
-import 'package:fushi/src/sync/sync_repository.dart';
+import 'package:fushi/src/sync/backup_path_rebase.dart'
+    show joinPrefTag, splitPrefTag;
+import 'package:fushi/src/sync/settings_sync.dart'
+    show PortableSettingValue, PortableSettingsPolicy, settingsToAdopt;
 import 'package:fushi_audio/fushi_audio.dart'
     show
         AbsentLocally,
         AdoptedProgressWrite,
         FavoriteSentence,
         ReaderCharAnchor,
-        ReaderProgressStore,
         SourceNewer;
-import 'package:fushi_core/fushi_core.dart';
-import 'package:fushi_engine/media/video/anime_source_video_path.dart';
+import 'package:fushi_core/fushi_core.dart'
+    show
+        MediaCollectionRow,
+        MediaKind,
+        MediaLinkKind,
+        MediaPrivacyClock,
+        SyncDeletionTombstoneRow,
+        SyncTombstoneKind,
+        TagHostKind,
+        capFutureSyncStampSql,
+        compareSyncStamps,
+        isWebHistorySuppressed,
+        kActivityMediaGame,
+        newerSyncStamp,
+        syncStampNewer,
+        syncStampNewerSql,
+        trustedStoredSyncStampSql;
+import 'package:fushi_engine/media/override_title_key.dart'
+    show kOverrideTitleKeyMarker;
+import 'package:fushi_engine/media/video/anime_source_video_path.dart'
+    show kAnimeSourceVideoPathScheme;
+import 'package:fushi_engine/media/video/strm_file.dart'
+    show
+        isNetworkOnlyVideoPath,
+        kNetworkStreamSchemes,
+        kSourceLibrarySftpScheme;
+import 'package:fushi_engine/sync/aggregate_merge_service.dart'
+    show AggregateMergeService;
+import 'package:fushi_engine/sync/collection_book_identity_index.dart'
+    show CollectionBookIdentityIndex;
+import 'package:fushi_engine/sync/collection_manifest.dart'
+    show CollectionManifest, CollectionManifestEntry, CollectionManifestMember;
+import 'package:fushi_engine/sync/collection_sync_engine.dart'
+    show CollectionSyncEngine, CollectionSyncOutcome;
+import 'package:fushi_engine/sync/game_identity_index.dart'
+    show
+        GameIdentityAmbiguous,
+        GameIdentityConflicting,
+        GameIdentityIndex,
+        GameIdentityMatched,
+        GameIdentityResolution,
+        GameIdentityUnknown;
+import 'package:fushi_engine/sync/kinds/manifest_kind.dart'
+    show
+        CollectionsManifestKind,
+        HostedManifestKind,
+        ManifestKind,
+        MediaLinksManifestKind,
+        OnlineLibraryManifestKind,
+        TagsManifestKind;
+import 'package:fushi_engine/sync/kinds/sync_kind.dart'
+    show SyncKind, SyncKindId, kSyncKinds;
+import 'package:fushi_engine/sync/media_link_sync.dart'
+    show MediaLinkManifest, MediaLinkManifestEntry, MediaLinkWireEndpoint;
+import 'package:fushi_engine/sync/sync_manifest_codec.dart'
+    show CanonicalJsonManifest;
+import 'package:fushi_engine/sync/tag_sync.dart'
+    show TagManifest, TagManifestEntry;
+
+/// 备份合并的只读部分：导入确认对话框的预览（[preview]）与合并共用的阻挡集合 / 可达
+/// 判据 / 源行查询。
+///
+/// 只拿本库的只读面 [BackupMergeReader]：预览在合并事务之外、直接 ATTACH 到活库上跑，
+/// 它不落库由类型保证（[BackupMergeReader] 上没有写入口），不靠实现自觉。合并
+/// （[BackupMergeEngine]）在这之上拿可写的 [BackupMergeTarget]，预览计数与实际落地用的
+/// 是这里同一份判据。
+class BackupMergePreviewer {
+  BackupMergePreviewer(
+    BackupMergeReader reader, {
+    String srcAlias = 'mergesrc',
+    Set<String> carriedVideoSourcePaths = const <String>{},
+    bool fillMissingOnly = false,
+    Set<String> excludedBookKeys = const <String>{},
+  }) : _reader = reader,
+       _srcAlias = srcAlias,
+       _fillMissingOnly = fillMissingOnly,
+       _excludedBookKeys = excludedBookKeys,
+       _carriedVideoSourcePaths = carriedVideoSourcePaths;
+
+  /// 本库的只读面。
+  final BackupMergeReader _reader;
+
+  /// 备份库在本库连接上 ATTACH 的别名。
+  final String _srcAlias;
+
+  /// 只补缺（「从覆盖导入前的快照恢复书库」用）：只插入本机缺的行，**不改任何既有
+  /// 行**——跳过全部 LWW / MAX-union 的 UPDATE、源库删除碑与合集身份合并。默认关 =
+  /// 备份合并导入的一贯语义（进度 LWW、统计 MAX-union）。
+  final bool _fillMissingOnly;
+
+  /// 这次合并里按删除墓碑同样处理的书（bookKey）：书库行、阅读进度、有声书 /
+  /// 字幕书行一律不落。「从覆盖前快照恢复书库」用它跳过书文件已不在盘上的书——
+  /// 插回来只是打不开的空壳（维护者 2026-11-16）。空 = 只认 `book_tombstones`。
+  final Set<String> _excludedBookKeys;
+
+  /// 「这本书不得落进本库」：src 行的 bookKey 表达式 [keyExpr] 不在阻挡集合（删除墓碑 +
+  /// [_excludedBookKeys]）里的条件。
+  ///
+  /// 阻挡集合只有这一份实现：合并里的书库行、srt、audio_cues、有声书位置、阅读位置，
+  /// 和只读的预览（[preview]，在合并事务之外跑）都用它，预览计数与实际落地按同一个
+  /// 集合判。排除集合以一个参数（JSON 数组，`json_each` 展开）绑定，不依赖只在合并
+  /// 事务里存在的临时表，也不随排除的书数增加绑定变量的个数。[excluded] 是要绑到
+  /// 那一个 `?` 上的值。
+  ({String sql, String excluded}) _notBlockedBookKey(String keyExpr) => (
+    sql:
+        '$keyExpr NOT IN (SELECT book_key FROM book_tombstones) '
+        'AND $keyExpr NOT IN (SELECT value FROM json_each(?))',
+    excluded: jsonEncode(_excludedBookKeys.toList(growable: false)),
+  );
+
+  /// Source-device absolute video paths whose file actually travelled inside the
+  /// backup (= `BackupMeta.videoFiles.keys`). A merged `video_books` row is only
+  /// materialised when it is REACHABLE on this device: either a streaming book
+  /// (its `video_path` is a network stream URL — http(s) / rtsp … —
+  /// self-contained, re-opens by URL) or a local-file book whose file is in this
+  /// set (so `_copyTreeIfAbsent` lands it and `_rebaseVideoPaths` re-points
+  /// it). A local video whose file never
+  /// travelled would otherwise import as a dead "empty video" shell that can
+  /// never play (TODO-1261). The preview counter applies the SAME predicate so
+  /// the confirm dialog's "will add N" matches what the merge actually inserts.
+  final Set<String> _carriedVideoSourcePaths;
+
+  /// SQL fragment (on the src alias `s`) selecting only REACHABLE video rows —
+  /// streaming URLs plus local files carried by the backup. Empty carried set →
+  /// streaming only. Callers append this to the row's own NOT EXISTS guard.
+  String get _reachableVideoPredicate {
+    final StringBuffer buf = StringBuffer('($_networkOnlyVideoPathSql');
+    if (_carriedVideoSourcePaths.isNotEmpty) {
+      final String placeholders = List<String>.filled(
+        _carriedVideoSourcePaths.length,
+        '?',
+      ).join(', ');
+      buf.write(' OR s.video_path IN ($placeholders)');
+    }
+    buf.write(')');
+    return buf.toString();
+  }
+
+  /// 「网络流视频行」的 SQL 片段（src 别名 `s`）：[kNetworkStreamSchemes] 每个协议一条
+  /// `s.video_path LIKE '<scheme>://%'`，OR 起来。与导出侧
+  /// `BackupService._isStreamingVideoPath`（= [isNetworkOnlyVideoPath]）是**同一判据**
+  /// ——http(s) 之外，IPTV 频道的 rtsp / rtmp / udp … 地址同样自包含、按 URL 重开，
+  /// 不需要随包文件；本地 `.strm` 是磁盘上的真实文件，照常走「随包文件」分支。
+  /// SQLite 的 LIKE 对 ASCII 大小写不敏感，与 Dart 侧的小写化比较一致。协议集是
+  /// 编译期常量、只含小写字母，直接拼进 SQL 不涉及转义（`_` / `%` 都不出现）。
+  /// 在线视频源入库集（`anime-source://`，起播时向扩展取流）与来源库 SFTP 条目
+  /// （`sftp://`，起播时经回环中继取字节）同属网络行。
+  static final String _networkOnlyVideoPathSql = <String>[
+    ...kNetworkStreamSchemes,
+    kAnimeSourceVideoPathScheme,
+    kSourceLibrarySftpScheme,
+  ].map((String scheme) => "s.video_path LIKE '$scheme://%'").join(' OR ');
+
+  /// Positional args matching the `?` placeholders in [_reachableVideoPredicate]
+  /// (the carried local-file paths, in a stable order). Same order as the set is
+  /// iterated when the predicate's placeholders are built.
+  List<String> get _reachableVideoArgs => _carriedVideoSourcePaths.toList();
+
+  /// Read-only estimate of what [BackupMergeEngine.merge] would change, for the import confirm
+  /// dialog (TODO-1195 part B). Runs no mutations and opens no transaction, so
+  /// the caller may ATTACH the backup DB to the LIVE connection and call this
+  /// before deciding to import. Counts the user-meaningful deltas: books that
+  /// would newly appear (epub + video + audiobook, excluding tombstoned keys)
+  /// and reading positions that would be inserted or advanced by LWW.
+  Future<BackupMergePreview> preview() async {
+    final int epub = await _countMissing(
+      'epub_books',
+      'book_key',
+      skipBookTombstones: true,
+    );
+    final int video = await _countMissingVideoBooks();
+    final int audio = await _countMissing(
+      'audiobooks',
+      'book_key',
+      skipBookTombstones: true,
+    );
+    final int positions = await _countReaderPositionChanges();
+    return BackupMergePreview(
+      newEpubBooks: epub,
+      newVideoBooks: video,
+      newAudiobooks: audio,
+      updatedReaderPositions: positions,
+    );
+  }
+
+  /// Counts src rows whose [keyColumn] is absent from the target (and, when
+  /// [skipBookTombstones], not tombstoned) — mirrors [_insertMissing]'s WHERE.
+  Future<int> _countMissing(
+    String table,
+    String keyColumn, {
+    bool skipBookTombstones = false,
+  }) async {
+    final ({String sql, String excluded})? guard = skipBookTombstones
+        ? _notBlockedBookKey('s.$keyColumn')
+        : null;
+    final row = await _reader
+        .select(
+          'SELECT COUNT(*) AS c FROM $_srcAlias.$table AS s '
+          'WHERE NOT EXISTS (SELECT 1 FROM $table AS t '
+          'WHERE t.$keyColumn = s.$keyColumn)'
+          '${guard == null ? '' : ' AND ${guard.sql}'}',
+          variables: <Variable<Object>>[
+            if (guard != null) Variable<String>(guard.excluded),
+          ],
+        )
+        .getSingle();
+    return row.data['c'] as int;
+  }
+
+  /// Counts `video_books` rows the merge would ADD: absent from the target AND
+  /// REACHABLE ([_reachableVideoPredicate]) — streaming books or local files the
+  /// backup carried. Mirrors [_insertMissingVideoBooks]'s WHERE exactly so the
+  /// preview's "will add N" equals what the merge actually inserts (TODO-1261).
+  Future<int> _countMissingVideoBooks() async {
+    final row = await _reader
+        .select(
+          'SELECT COUNT(*) AS c FROM $_srcAlias.video_books AS s '
+          'WHERE NOT EXISTS (SELECT 1 FROM video_books AS t '
+          'WHERE t.book_uid = s.book_uid) '
+          'AND $_reachableVideoPredicate',
+          variables: _reachableVideoArgs
+              .map((String p) => Variable<String>(p))
+              .toList(),
+        )
+        .getSingle();
+    return row.data['c'] as int;
+  }
+
+  /// v82 双侧 JOIN 换键：src 子表行的 book_uid（源库随机 uid）经
+  /// src.epub_books（uid→book_key）→ 本库 epub_books（book_key→uid）换成本库
+  /// uid。JOIN 不上（SRT 等非 epub 域，两库键同为派生串仍可比；或书还没插进
+  /// 来）COALESCE 回落原值。表达式内的 `s` 是调用方 SQL 里的 src 行别名。
+  String get _srcBookUidRekey =>
+      "COALESCE((SELECT tb.uid FROM epub_books AS tb WHERE tb.uid != '' "
+      'AND tb.book_key = (SELECT sb.book_key FROM $_srcAlias.epub_books AS sb '
+      'WHERE sb.uid = s.book_uid)), s.book_uid)';
+
+  /// 墓碑 guard 键仍冻结在 book_key：src 行的 uid 反查 src 库 book_key，
+  /// 非 epub 域回落键值本身。
+  String get _srcBookKeyForTombstone =>
+      'COALESCE((SELECT sb.book_key FROM $_srcAlias.epub_books AS sb '
+      'WHERE sb.uid = s.book_uid), s.book_uid)';
+
+  /// Counts reader positions the merge would touch: the progress store's own
+  /// verdict on [_srcReaderPositionWrites] against the live rows (dry run, no
+  /// writes) — the same rule [_mergeReaderPositions] commits with.
+  Future<int> _countReaderPositionChanges() async =>
+      _reader.countReaderPositionLandings(await _srcReaderPositionWrites());
+
+  /// src 库的阅读位置，逐行换成交给进度仓的外来写入（BUG-5655：裁决只在进度仓）。
+  ///
+  /// v82 起 book_uid 经 [_srcBookUidRekey] 双侧换键（两库随机 uid 不可直比）；删除墓碑
+  /// 与用户在导入对话框里排除的书（[_excludedBookKeys]）的位置一律不落（TODO-1195
+  /// part B，[_notBlockedBookKey]）。预览（[_countReaderPositionChanges]）与合并
+  /// （[_mergeReaderPositions]）走这同一份查询，预览计数与实际落地按同一个阻挡集合。来源时刻是 src 行的 `updated_at`（原值交出，毒戳的比较
+  /// 与截断在进度仓）；「只补缺」合并（[_fillMissingOnly]）只落本库没有的书。
+  Future<List<AdoptedProgressWrite>> _srcReaderPositionWrites() async {
+    final ({String sql, String excluded}) guard = _notBlockedBookKey(
+      _srcBookKeyForTombstone,
+    );
+    final List<QueryRow> rows = await _reader
+        .select(
+          'SELECT $_srcBookUidRekey AS book_uid, s.section_index, '
+          's.norm_char_offset, s.char_offset, s.updated_at '
+          'FROM $_srcAlias.reader_positions AS s '
+          'WHERE ${guard.sql}',
+          variables: <Variable<Object>>[Variable<String>(guard.excluded)],
+        )
+        .get();
+    return <AdoptedProgressWrite>[
+      for (final QueryRow r in rows)
+        AdoptedProgressWrite(
+          bookUid: r.read<String>('book_uid'),
+          sectionIndex: r.read<int>('section_index'),
+          normCharOffset: r.read<int>('norm_char_offset'),
+          charAnchor: r.read<int>('char_offset') >= 0
+              ? ReaderCharAnchor.exact(r.read<int>('char_offset'))
+              : ReaderCharAnchor.none,
+          sourceStamp: r.read<int>('updated_at'),
+          guard: _fillMissingOnly ? const AbsentLocally() : const SourceNewer(),
+        ),
+    ];
+  }
+}
 
 /// ATTACH-then-upsert merge engine for backup "merge" import (TODO-888).
 ///
@@ -91,40 +358,37 @@ import 'package:fushi_engine/media/video/anime_source_video_path.dart';
 /// scan paths), `sync_baselines` (would corrupt later incremental sync fork
 /// detection), the five durable video-download tables (backend fingerprints,
 /// local paths and schedule leases), and device-local sync prefs
-/// ([SyncRepository.deviceLocalPrefKeys]). Rows that DO travel but carry an
+/// (`SyncRepository.deviceLocalPrefKeys`). Rows that DO travel but carry an
 /// integer FK into a skipped table (`epub_books` / `video_books.source_id` →
 /// `media_sources`) get that FK remapped by the referenced row's cross-device
 /// identity, or NULL when this device has no such row — never the src integer
 /// verbatim ([_buildSourceIdMap], guarded by
 /// [_assertIntegerForeignKeysRemapped], BUG-5392).
-class BackupMergeEngine {
-  /// [_target] 是本库的门面（[BackupMergeTarget]）：引擎不持有数据库，同步内核的表只经
+class BackupMergeEngine extends BackupMergePreviewer {
+  /// [target] 是本库的门面（[BackupMergeTarget]）：引擎不持有数据库，同步内核的表只经
   /// 门面上的内核落地函数写（架构重构 B7 收口）。
   BackupMergeEngine(
-    this._target, {
+    BackupMergeTarget target, {
     required BackupMergeSource source,
-    String srcAlias = 'mergesrc',
-    Set<String> carriedVideoSourcePaths = const <String>{},
+    super.srcAlias,
+    super.carriedVideoSourcePaths,
     Set<String>? enabledCategoryNames,
     bool adoptSourcePreferences = false,
     bool mergePortableSettings = false,
-    bool fillMissingOnly = false,
-    Set<String> excludedBookKeys = const <String>{},
-  }) : _source = source,
-       _srcAlias = srcAlias,
+    super.fillMissingOnly,
+    super.excludedBookKeys,
+  }) : _target = target,
+       _source = source,
        _mergePortableSettings = mergePortableSettings,
-       _fillMissingOnly = fillMissingOnly,
-       _excludedBookKeys = excludedBookKeys,
-       _carriedVideoSourcePaths = carriedVideoSourcePaths,
        _enabledCategoryNames = enabledCategoryNames,
-       _adoptSourcePreferences = adoptSourcePreferences;
+       _adoptSourcePreferences = adoptSourcePreferences,
+       super(target);
 
   final BackupMergeTarget _target;
 
   /// 备份库的只读视图（[BackupMergeSource]）：与 [_srcAlias] 是同一份库，由调用方开、
   /// 迁到当前 schema、在合并结束后关。
   final BackupMergeSource _source;
-  final String _srcAlias;
 
   /// 是否把源库的 `preferences` 整体接管过来（**只有同机换包名的迁移**该开）。
   ///
@@ -142,16 +406,6 @@ class BackupMergeEngine {
   /// （`PortableSettingsPolicy`）按修改时刻 LWW 并进来。默认关 = 合并导入一贯的
   /// 「不动本机设置」。
   final bool _mergePortableSettings;
-
-  /// 只补缺（「从覆盖导入前的快照恢复书库」用）：只插入本机缺的行，**不改任何既有
-  /// 行**——跳过全部 LWW / MAX-union 的 UPDATE、源库删除碑与合集身份合并。默认关 =
-  /// 备份合并导入的一贯语义（进度 LWW、统计 MAX-union）。
-  final bool _fillMissingOnly;
-
-  /// 这次合并里按删除墓碑同样处理的书（bookKey）：书库行、阅读进度、有声书 /
-  /// 字幕书行一律不落。「从覆盖前快照恢复书库」用它跳过书文件已不在盘上的书——
-  /// 插回来只是打不开的空壳（维护者 2026-11-16）。空 = 只认 `book_tombstones`。
-  final Set<String> _excludedBookKeys;
 
   /// 本次合并比较时间戳用的「现在」（毫秒）。一次合并只取一次，所有 LWW 语句同一口径。
   late final int _nowMs = DateTime.now().millisecondsSinceEpoch;
@@ -177,21 +431,6 @@ class BackupMergeEngine {
         'ELSE MAX($column) END)';
   }
 
-  /// 「这本书不得落进本库」：src 行的 bookKey 表达式 [keyExpr] 不在阻挡集合（删除墓碑 +
-  /// [_excludedBookKeys]）里的条件。
-  ///
-  /// 阻挡集合只有这一份实现：合并里的书库行、srt、audio_cues、有声书位置、阅读位置，
-  /// 和只读的预览（[preview]，在合并事务之外跑）都用它，预览计数与实际落地按同一个
-  /// 集合判。排除集合以一个参数（JSON 数组，`json_each` 展开）绑定，不依赖只在合并
-  /// 事务里存在的临时表，也不随排除的书数增加绑定变量的个数。[excluded] 是要绑到
-  /// 那一个 `?` 上的值。
-  ({String sql, String excluded}) _notBlockedBookKey(String keyExpr) => (
-    sql:
-        '$keyExpr NOT IN (SELECT book_key FROM book_tombstones) '
-        'AND $keyExpr NOT IN (SELECT value FROM json_each(?))',
-    excluded: jsonEncode(_excludedBookKeys.toList(growable: false)),
-  );
-
   /// Per-category merge gate (the `BackupCategory.name`s the user kept ticked in
   /// the import dialog); null = merge every category (legacy full merge). Only
   /// the user-facing content categories are gated here — favorites / tags /
@@ -201,54 +440,6 @@ class BackupMergeEngine {
   /// Whether category [name] (a `BackupCategory.name`) should be merged.
   bool _wants(String name) =>
       _enabledCategoryNames == null || _enabledCategoryNames.contains(name);
-
-  /// Source-device absolute video paths whose file actually travelled inside the
-  /// backup (= `BackupMeta.videoFiles.keys`). A merged `video_books` row is only
-  /// materialised when it is REACHABLE on this device: either a streaming book
-  /// (its `video_path` is a network stream URL — http(s) / rtsp … —
-  /// self-contained, re-opens by URL) or a local-file book whose file is in this
-  /// set (so `_copyTreeIfAbsent` lands it and `_rebaseVideoPaths` re-points
-  /// it). A local video whose file never
-  /// travelled would otherwise import as a dead "empty video" shell that can
-  /// never play (TODO-1261). The preview counter applies the SAME predicate so
-  /// the confirm dialog's "will add N" matches what the merge actually inserts.
-  final Set<String> _carriedVideoSourcePaths;
-
-  /// SQL fragment (on the src alias `s`) selecting only REACHABLE video rows —
-  /// streaming URLs plus local files carried by the backup. Empty carried set →
-  /// streaming only. Callers append this to the row's own NOT EXISTS guard.
-  String get _reachableVideoPredicate {
-    final StringBuffer buf = StringBuffer('($_networkOnlyVideoPathSql');
-    if (_carriedVideoSourcePaths.isNotEmpty) {
-      final String placeholders = List<String>.filled(
-        _carriedVideoSourcePaths.length,
-        '?',
-      ).join(', ');
-      buf.write(' OR s.video_path IN ($placeholders)');
-    }
-    buf.write(')');
-    return buf.toString();
-  }
-
-  /// 「网络流视频行」的 SQL 片段（src 别名 `s`）：[kNetworkStreamSchemes] 每个协议一条
-  /// `s.video_path LIKE '<scheme>://%'`，OR 起来。与导出侧
-  /// `BackupService._isStreamingVideoPath`（= [isNetworkOnlyVideoPath]）是**同一判据**
-  /// ——http(s) 之外，IPTV 频道的 rtsp / rtmp / udp … 地址同样自包含、按 URL 重开，
-  /// 不需要随包文件；本地 `.strm` 是磁盘上的真实文件，照常走「随包文件」分支。
-  /// SQLite 的 LIKE 对 ASCII 大小写不敏感，与 Dart 侧的小写化比较一致。协议集是
-  /// 编译期常量、只含小写字母，直接拼进 SQL 不涉及转义（`_` / `%` 都不出现）。
-  /// 在线视频源入库集（`anime-source://`，起播时向扩展取流）与来源库 SFTP 条目
-  /// （`sftp://`，起播时经回环中继取字节）同属网络行。
-  static final String _networkOnlyVideoPathSql = <String>[
-    ...kNetworkStreamSchemes,
-    kAnimeSourceVideoPathScheme,
-    kSourceLibrarySftpScheme,
-  ].map((String scheme) => "s.video_path LIKE '$scheme://%'").join(' OR ');
-
-  /// Positional args matching the `?` placeholders in [_reachableVideoPredicate]
-  /// (the carried local-file paths, in a stable order). Same order as the set is
-  /// iterated when the predicate's placeholders are built.
-  List<String> get _reachableVideoArgs => _carriedVideoSourcePaths.toList();
 
   /// Content-config preference keys carrying the local-audio registry (their
   /// referenced `.db` files travel in the backup), merged by
@@ -953,132 +1144,6 @@ class BackupMergeEngine {
     );
   }
 
-  /// Read-only estimate of what [merge] would change, for the import confirm
-  /// dialog (TODO-1195 part B). Runs no mutations and opens no transaction, so
-  /// the caller may ATTACH the backup DB to the LIVE connection and call this
-  /// before deciding to import. Counts the user-meaningful deltas: books that
-  /// would newly appear (epub + video + audiobook, excluding tombstoned keys)
-  /// and reading positions that would be inserted or advanced by LWW.
-  Future<BackupMergePreview> preview() async {
-    final int epub = await _countMissing(
-      'epub_books',
-      'book_key',
-      skipBookTombstones: true,
-    );
-    final int video = await _countMissingVideoBooks();
-    final int audio = await _countMissing(
-      'audiobooks',
-      'book_key',
-      skipBookTombstones: true,
-    );
-    final int positions = await _countReaderPositionChanges();
-    return BackupMergePreview(
-      newEpubBooks: epub,
-      newVideoBooks: video,
-      newAudiobooks: audio,
-      updatedReaderPositions: positions,
-    );
-  }
-
-  /// Counts src rows whose [keyColumn] is absent from the target (and, when
-  /// [skipBookTombstones], not tombstoned) — mirrors [_insertMissing]'s WHERE.
-  Future<int> _countMissing(
-    String table,
-    String keyColumn, {
-    bool skipBookTombstones = false,
-  }) async {
-    final ({String sql, String excluded})? guard = skipBookTombstones
-        ? _notBlockedBookKey('s.$keyColumn')
-        : null;
-    final row = await _target
-        .select(
-          'SELECT COUNT(*) AS c FROM $_srcAlias.$table AS s '
-          'WHERE NOT EXISTS (SELECT 1 FROM $table AS t '
-          'WHERE t.$keyColumn = s.$keyColumn)'
-          '${guard == null ? '' : ' AND ${guard.sql}'}',
-          variables: <Variable<Object>>[
-            if (guard != null) Variable<String>(guard.excluded),
-          ],
-        )
-        .getSingle();
-    return row.data['c'] as int;
-  }
-
-  /// Counts `video_books` rows the merge would ADD: absent from the target AND
-  /// REACHABLE ([_reachableVideoPredicate]) — streaming books or local files the
-  /// backup carried. Mirrors [_insertMissingVideoBooks]'s WHERE exactly so the
-  /// preview's "will add N" equals what the merge actually inserts (TODO-1261).
-  Future<int> _countMissingVideoBooks() async {
-    final row = await _target
-        .select(
-          'SELECT COUNT(*) AS c FROM $_srcAlias.video_books AS s '
-          'WHERE NOT EXISTS (SELECT 1 FROM video_books AS t '
-          'WHERE t.book_uid = s.book_uid) '
-          'AND $_reachableVideoPredicate',
-          variables: _reachableVideoArgs
-              .map((String p) => Variable<String>(p))
-              .toList(),
-        )
-        .getSingle();
-    return row.data['c'] as int;
-  }
-
-  /// v82 双侧 JOIN 换键：src 子表行的 book_uid（源库随机 uid）经
-  /// src.epub_books（uid→book_key）→ 本库 epub_books（book_key→uid）换成本库
-  /// uid。JOIN 不上（SRT 等非 epub 域，两库键同为派生串仍可比；或书还没插进
-  /// 来）COALESCE 回落原值。表达式内的 `s` 是调用方 SQL 里的 src 行别名。
-  String get _srcBookUidRekey =>
-      "COALESCE((SELECT tb.uid FROM epub_books AS tb WHERE tb.uid != '' "
-      'AND tb.book_key = (SELECT sb.book_key FROM $_srcAlias.epub_books AS sb '
-      'WHERE sb.uid = s.book_uid)), s.book_uid)';
-
-  /// 墓碑 guard 键仍冻结在 book_key：src 行的 uid 反查 src 库 book_key，
-  /// 非 epub 域回落键值本身。
-  String get _srcBookKeyForTombstone =>
-      'COALESCE((SELECT sb.book_key FROM $_srcAlias.epub_books AS sb '
-      'WHERE sb.uid = s.book_uid), s.book_uid)';
-
-  /// Counts reader positions the merge would touch: the progress store's own
-  /// verdict on [_srcReaderPositionWrites] against the live rows (dry run, no
-  /// writes) — the same rule [_mergeReaderPositions] commits with.
-  Future<int> _countReaderPositionChanges() async =>
-      _target.countReaderPositionLandings(await _srcReaderPositionWrites());
-
-  /// src 库的阅读位置，逐行换成交给进度仓的外来写入（BUG-5655：裁决只在进度仓）。
-  ///
-  /// v82 起 book_uid 经 [_srcBookUidRekey] 双侧换键（两库随机 uid 不可直比）；删除墓碑
-  /// 与用户在导入对话框里排除的书（[_excludedBookKeys]）的位置一律不落（TODO-1195
-  /// part B，[_notBlockedBookKey]）。预览（[_countReaderPositionChanges]）与合并
-  /// （[_mergeReaderPositions]）走这同一份查询，预览计数与实际落地按同一个阻挡集合。来源时刻是 src 行的 `updated_at`（原值交出，毒戳的比较
-  /// 与截断在进度仓）；「只补缺」合并（[_fillMissingOnly]）只落本库没有的书。
-  Future<List<AdoptedProgressWrite>> _srcReaderPositionWrites() async {
-    final ({String sql, String excluded}) guard = _notBlockedBookKey(
-      _srcBookKeyForTombstone,
-    );
-    final List<QueryRow> rows = await _target
-        .select(
-          'SELECT $_srcBookUidRekey AS book_uid, s.section_index, '
-          's.norm_char_offset, s.char_offset, s.updated_at '
-          'FROM $_srcAlias.reader_positions AS s '
-          'WHERE ${guard.sql}',
-          variables: <Variable<Object>>[Variable<String>(guard.excluded)],
-        )
-        .get();
-    return <AdoptedProgressWrite>[
-      for (final QueryRow r in rows)
-        AdoptedProgressWrite(
-          bookUid: r.read<String>('book_uid'),
-          sectionIndex: r.read<int>('section_index'),
-          normCharOffset: r.read<int>('norm_char_offset'),
-          charAnchor: r.read<int>('char_offset') >= 0
-              ? ReaderCharAnchor.exact(r.read<int>('char_offset'))
-              : ReaderCharAnchor.none,
-          sourceStamp: r.read<int>('updated_at'),
-          guard: _fillMissingOnly ? const AbsentLocally() : const SourceNewer(),
-        ),
-    ];
-  }
-
   /// Column names of [table] excluding autoincrement `id` (so INSERT...SELECT
   /// lets SQLite assign fresh ids). Both DBs are at the current schema so the
   /// target's column set matches src.
@@ -1294,7 +1359,7 @@ class BackupMergeEngine {
   }
 
   /// Reader positions: every src row goes through the progress store in this
-  /// merge transaction ([ReaderProgressStore.commitAll], BUG-5655) — the store
+  /// merge transaction (`ReaderProgressStore.commitAll`, BUG-5655) — the store
   /// decides (source strictly newer, poisoned stamps count as 0, landed stamp
   /// capped) and broadcasts each landing; no LWW of its own here.
   Future<void> _mergeReaderPositions() async {

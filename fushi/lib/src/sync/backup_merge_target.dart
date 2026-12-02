@@ -5,9 +5,14 @@
 /// （DAO 标注、包装层、动态表名、接口派发……），追不完；现在靠结构：
 ///
 /// - 引擎（`backup_merge/`）不持有 `FushiDatabase`，只拿 [BackupMergeTarget]（本库）与
-///   [BackupMergeSource]（备份库的只读视图）。数据库对象在本库里是私有字段，引擎在类型上
-///   就拿不到任何 drift 写入口或 DAO；`fushi_backup_merge_database_handle` 规则守着引擎
-///   作用域里不出现数据库类型的值（换回 `FushiDatabase` 参数、读全局单例都会红）。
+///   [BackupMergeSource]（备份库的只读视图）；只读的导入预览只拿 [BackupMergeReader]
+///   （本库的只读面，[BackupMergeTarget] 的超类），类型上就没有写入口。数据库对象在本库里
+///   是私有字段，引擎在类型上就拿不到任何 drift 写入口或 DAO。
+/// - 引擎能碰到的别的东西也收住：`fushi_backup_merge_database_handle` 规则（fushi_lints，
+///   analyze 时报，不是编译器）守着引擎作用域里不出现数据库类型的值（换回 `FushiDatabase`
+///   参数、读全局单例），并且引擎只许 import 一张点名的白名单（本库、`dart:convert`，
+///   其余库逐个符号点名、必须 `show`）——自己内部持库、对外不露句柄类型的包装层（全局
+///   host、`appOpContext` → `AppModel` → 服务）在 import 这一步就红。
 /// - 原始 SQL 写入（[write]）先给目标：只能是 [BackupMergeWriteTarget] 的值——一个本库内
 ///   sealed 的类型，只有 [BackupMergeTable]（可直写的非内核表）与 [BackupMergeScratchTable]
 ///   （连接级临时表）两个枚举实现它，引擎造不出指向内核表的目标。语句本身要以「动词 +
@@ -19,7 +24,7 @@
 ///   [applyCollectionChanges]（内核落地函数）与下面三个点名的入口写：
 ///   [reconcileEpubCollectionMemberKeys]、[setMediaPrivate]、[carryCollectionCreation]，
 ///   各自的理由写在方法上。新增一个写内核表的入口 = 改这个文件，审查只看这里。
-/// - 读不受限：[select] 只收 `SELECT` 开头的单条语句（预编译、拒尾随语句）。
+/// - 读不受限：[BackupMergeReader.select] 只收 `SELECT` 开头的单条语句（预编译、拒尾随语句）。
 ///
 /// 可直写表与内核表不相交、门面拒 `;` / 目标不符的写 / 非 SELECT 读：
 /// `fushi/test/sync/backup_merge_target_test.dart`。
@@ -107,7 +112,7 @@ enum BackupMergeTable implements BackupMergeWriteTarget {
 }
 
 /// 备份合并用的连接级临时表（[BackupMergeTarget.createScratch] 建、
-/// [BackupMergeTarget.dropScratch] 删）。
+/// [BackupMergeTarget.dropScratch] 删，[BackupMergeReader.select] 可读）。
 enum BackupMergeScratchTable implements BackupMergeWriteTarget {
   /// src `media_sources.id` → 本机同一来源的 id（BUG-5392）。
   sourceMap(
@@ -136,17 +141,12 @@ enum BackupMergeScratchTable implements BackupMergeWriteTarget {
   String get sql => 'temp.$name';
 }
 
-/// 备份合并的本库门面（见库注释）。
-final class BackupMergeTarget {
-  BackupMergeTarget(FushiDatabase db) : _db = db;
+/// 本库的只读面：只有读。导入预览（`BackupMergePreviewer`）只拿这个类型，预览不落库由
+/// 类型保证；合并用的 [BackupMergeTarget] 在它之上加写入口。
+final class BackupMergeReader {
+  BackupMergeReader(FushiDatabase db) : _db = db;
 
   final FushiDatabase _db;
-
-  /// 整个合并跑在这一个事务里（中途失败整库回滚）。
-  Future<T> transaction<T>(Future<T> Function() action) =>
-      _db.transaction(action);
-
-  // ---- 读 ---------------------------------------------------------------
 
   /// 只读查询：[sql] 必须是 `SELECT` 开头的单条语句（预编译、拒尾随语句）。
   Selectable<QueryRow> select(
@@ -198,6 +198,19 @@ final class BackupMergeTarget {
   /// 阅读进度仓对 [writes] 的裁决里会落地几条（只算不写）。
   Future<int> countReaderPositionLandings(List<ReaderProgressWrite> writes) =>
       ReaderProgressStore(_db).countLandings(writes);
+
+  /// 本库全部收藏句。
+  Future<List<FavoriteSentence>> favoriteSentences() =>
+      FavoriteSentenceRepository(_db).getAll();
+}
+
+/// 备份合并的本库门面（见库注释）：[BackupMergeReader] 的读 + 下面点名的写入口。
+final class BackupMergeTarget extends BackupMergeReader {
+  BackupMergeTarget(super.db);
+
+  /// 整个合并跑在这一个事务里（中途失败整库回滚）。
+  Future<T> transaction<T>(Future<T> Function() action) =>
+      _db.transaction(action);
 
   // ---- 非内核表的写 -------------------------------------------------------
 
@@ -286,10 +299,6 @@ final class BackupMergeTarget {
   /// 阅读位置经进度仓落地（裁决与广播都在进度仓，BUG-5655）。
   Future<int> commitReaderPositions(List<ReaderProgressWrite> writes) =>
       ReaderProgressStore(_db).commitAll(writes);
-
-  /// 本库全部收藏句。
-  Future<List<FavoriteSentence>> favoriteSentences() =>
-      FavoriteSentenceRepository(_db).getAll();
 
   /// 收藏句整表写回（`favorite_sentences`）。
   Future<void> replaceFavoriteSentences(List<FavoriteSentence> sentences) =>
