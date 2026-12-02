@@ -296,8 +296,8 @@ def _platform_entry(crate: str, platform: str, raw: dict) -> PlatformEntry:
     )
 
 
-def load(root: Optional[Path] = None) -> List[Crate]:
-    path = (root or repo_root()) / "native" / "crates.json"
+def load(root: Path) -> List[Crate]:
+    path = root / "native" / "crates.json"
     data = json.loads(path.read_text(encoding="utf-8"))
     if data.get("schema") != 1:
         raise RegistryError(f"{path}: unsupported schema {data.get('schema')!r}")
@@ -373,14 +373,14 @@ def aggregate_members(crates: Sequence[Crate], aggregate: Crate) -> List[Crate]:
 _PATH_DEP = re.compile(r'path\s*=\s*"\.\./([A-Za-z0-9_]+)"')
 
 
-def native_path_deps(crate: Crate, root: Optional[Path] = None) -> List[str]:
+def native_path_deps(root: Path, crate: Crate) -> List[str]:
     """`native/<x>` dirs this Rust crate links as Cargo path dependencies (e.g. fushi_ffi_core).
 
     They are not libraries of their own (no artifact, not registered) -- their source is part of
     every dependent crate's source key, so editing them rebuilds those libraries. Derived from
-    Cargo.toml, never listed by hand. Transitive path deps are followed.
+    <root>'s Cargo.toml files, never listed by hand. Transitive path deps are followed.
     """
-    base = root or repo_root()
+    base = root
     seen: List[str] = []
     todo: List[str] = [crate.dir]
     while todo:
@@ -395,13 +395,13 @@ def native_path_deps(crate: Crate, root: Optional[Path] = None) -> List[str]:
     return seen
 
 
-def source_paths(crates: Sequence[Crate], crate: Crate) -> List[str]:
+def source_paths(root: Path, crates: Sequence[Crate], crate: Crate) -> List[str]:
     paths: List[str] = [crate.dir, *crate.external_sources, *crate.key_extra_inputs]
     if crate.language == "rust":
-        paths.extend(native_path_deps(crate))
+        paths.extend(native_path_deps(root, crate))
     if crate.aggregate:
         for member in aggregate_members(crates, crate):
-            paths.extend(source_paths(crates, member))
+            paths.extend(source_paths(root, crates, member))
     unique: List[str] = []
     for p in paths:
         if p not in unique:
@@ -412,7 +412,7 @@ def source_paths(crates: Sequence[Crate], crate: Crate) -> List[str]:
 ROUTE_TARGETS = ("windows", "macos", "ios", "server")
 
 
-def route_paths(crates: Sequence[Crate], target: str, extra: Sequence[str] = ()) -> List[str]:
+def route_paths(root: Path, crates: Sequence[Crate], target: str, extra: Sequence[str] = ()) -> List[str]:
     """Committed native inputs the build-multiplatform.yml job of <target> reads (see `route-paths`)."""
     if target not in ROUTE_TARGETS:
         raise RegistryError(f"route target must be one of {ROUTE_TARGETS}, got {target!r}")
@@ -421,7 +421,7 @@ def route_paths(crates: Sequence[Crate], target: str, extra: Sequence[str] = ())
         builds = c.server if target == "server" else (target in c.platforms or target in c.build)
         if not builds:
             continue
-        for path in (*source_paths(crates, c), *([c.dart_package] if c.dart_package else []), *abi_inputs(repo_root(), c)):
+        for path in (*source_paths(root, crates, c), *([c.dart_package] if c.dart_package else []), *abi_inputs(root, c)):
             if path not in out:
                 out.append(path)
     for path in extra:
@@ -497,7 +497,7 @@ def is_dirty(root: Path, paths: Sequence[str]) -> bool:
 
 
 def crate_key(root: Path, crates: Sequence[Crate], crate: Crate, with_features: bool) -> str:
-    key = tree_key(root, source_paths(crates, crate), strict=True)
+    key = tree_key(root, source_paths(root, crates, crate), strict=True)
     if with_features and crate.test_features:
         key = f"{key}+{crate.test_features}"
     return key
@@ -710,7 +710,7 @@ def host_stale(
                 todo = [rel for rel in libs if rel != loaded]
         if not todo:
             continue
-        dirty = is_dirty(root, source_paths(crates, c))
+        dirty = is_dirty(root, source_paths(root, crates, c))
         tree = "" if dirty else crate_key(root, crates, c, with_features=True)
         for rel in todo:
             lib = str(root / rel)
@@ -844,7 +844,7 @@ def check(root: Path, crates: Sequence[Crate]) -> List[str]:
         dep.split("/", 1)[1]
         for c in crates
         if c.language == "rust" and (root / c.dir).is_dir()
-        for dep in native_path_deps(c, root)
+        for dep in native_path_deps(root, c)
     }
     for missing in sorted(set(on_disk) - names - linked):
         problems.append(f"native/{missing} is not registered in native/crates.json")
@@ -1382,9 +1382,16 @@ def abi_inputs(root: Path, c: Crate) -> List[str]:
     # common_export_suffixes is read only for a binding package with an `exportsPrefix` spec (native_fn_scan).
     if lib.is_dir() and any(_EXPORTS_PREFIX.search(_dart_code(f)) for f in lib.rglob("*.dart")):
         out.append(FFI_COMMON_EXPORTS)
-    if c.linked_symbols and c.linked_symbols not in out:
+    # A registered linked_symbols file sits under the binding lib/ (check enforces it), which already covers it;
+    # it is listed on its own only when an entry points elsewhere (and check reports that entry).
+    if c.linked_symbols and not _under_any(c.linked_symbols, out):
         out.append(c.linked_symbols)
     return out
+
+
+def _under_any(rel: str, paths: Sequence[str]) -> bool:
+    """<rel> is one of <paths> or inside one of them (repo-relative, `/`-separated)."""
+    return any(rel == q or rel.startswith(f"{q}/") for q in paths)
 
 
 def abi_expected(root: Path, c: Crate, without: Sequence[str] = ()) -> Dict[str, List[str]]:
@@ -1955,7 +1962,7 @@ def main(argv: Sequence[str]) -> int:
         _print_value(value)
         return 0
     if cmd == "paths":
-        for p in source_paths(crates, by_name(crates, args[0])):
+        for p in source_paths(root, crates, by_name(crates, args[0])):
             print(p)
         return 0
     if cmd == "key":
@@ -1966,7 +1973,7 @@ def main(argv: Sequence[str]) -> int:
         unknown = flags - {"--require-clean", "--features"}
         if unknown:
             raise RegistryError(f"key: unknown option(s) {sorted(unknown)}")
-        if "--require-clean" in flags and is_dirty(root, source_paths(crates, crate)):
+        if "--require-clean" in flags and is_dirty(root, source_paths(root, crates, crate)):
             return 3
         print(crate_key(root, crates, crate, "--features" in flags))
         return 0
@@ -1984,7 +1991,7 @@ def main(argv: Sequence[str]) -> int:
     if cmd in ("route-paths", "route-regex"):
         if not args:
             raise RegistryError(f"usage: {cmd} <{'|'.join(ROUTE_TARGETS)}> [<path>...]")
-        paths = route_paths(crates, args[0], args[1:])
+        paths = route_paths(root, crates, args[0], args[1:])
         if cmd == "route-regex":
             print(route_regex(paths))
         else:
