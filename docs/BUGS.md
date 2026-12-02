@@ -39,10 +39,13 @@
 > 共 4892 条。点号进各自文件。
 > 共 4962 条。点号进各自文件。
 > 共 4963 条。点号进各自文件。
+> 共 4964 条。点号进各自文件。
 
 | BUG | 修复 | 测试 | 标题 |
 |---|:--:|:--:|---|
 | [BUG-5767](bugs/BUG-5767-srs-write-settle-caches-per-read.md) | 🚧 | 🚧 | Anki import rebuilds the SRS cache tables for every read inside a write batch |
+| [BUG-5768](bugs/BUG-5768-srs-remapped-log-alias-rebuild.md) | 🚧 | 🚧 | 带学习进度导入他人 profile 的 fushi-ext 包：重映射日志验不上别名，每批整表重算，导入变成 O(N²) |
+| [BUG-5767](bugs/BUG-5767-srs-write-settle-caches-per-read.md) | ✅ | ✅ | Anki import rebuilds the SRS cache tables for every read inside a write batch |
 | [BUG-5752](bugs/BUG-5752-apkg-media-hash-ui-isolate.md) | ✅ | ✅ | Anki import inflates and SHA-1 hashes every media file on the UI isolate |
 | [BUG-5751](bugs/BUG-5751-apkg-import-progress-weights.md) | ✅ | ✅ | Anki import progress bar uses fixed 5/45/50 shares, crawls after 50% on note-heavy packages |
 | [BUG-5750](bugs/BUG-5750-apkg-fushi-ext-whole-heap.md) | ✅ | ✅ | Anki import decodes the whole fushi-ext into the UI isolate heap even when scheduling is off |
