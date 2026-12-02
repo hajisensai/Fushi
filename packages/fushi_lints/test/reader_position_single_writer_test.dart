@@ -516,6 +516,8 @@ class PageState {
                 '_commitInTransaction;',
                 length: '_commitInTransaction'.length,
               ),
+              // 第 8 轮：批量写口在 await 之后（套着 await 的循环里）读进度仓字段。
+              t.lintAt(src, '_k(w);', length: '_k'.length),
             ]);
           },
       // 委托给已有的公开写口也是碰到落库路径；getter 交出 tear-off 同样要打注解，打了
@@ -786,6 +788,187 @@ class PageState {
               ),
             ]);
           },
+      // 第 8 轮复审变异 mutB：写口这一次执行一直不结束，写口外的可变状态喂给它。打了
+      // 注解的 pump 只有启动它的那一处进账，不打注解的 schedule 每被调一次都等于向进度仓
+      // 提交。值没离开写口，是「这一次执行」被写口外的人续上了：判据改成写口让出控制
+      // 之后不许再从进度仓状态里取东西。
+      'store_writerLoopFedByUnmarkedSetter_reported':
+          (ReaderProgressStoreFileTest t) async {
+            final String src = _store(
+              extra: '''
+
+  bool _closed = false;
+  ReaderProgressWrite? _pending;
+
+  @progressWriter
+  Future<void> pump() async {
+    while (!_closed) {
+      await Future<void>.delayed(Duration.zero);
+      final ReaderProgressWrite? w = _pending;
+      _pending = null;
+      if (w != null) await _commit(w);
+    }
+  }
+
+  void schedule(ReaderProgressWrite w) => _pending = w;
+''',
+            );
+            final String path = t.writePackageFile(
+              ReaderProgressStoreFileTest.storeInPackage,
+              src,
+            );
+            await t.assertDiagnosticsInFile(path, <ExpectedDiagnostic>[
+              t.lintAt(src, '_closed) {', length: '_closed'.length),
+              t.lint(src.indexOf('= _pending;') + 2, '_pending'.length),
+              t.lintAt(src, 'w != null', length: 1),
+              t.lint(src.indexOf('_commit(w);\n    }') + 8, 1),
+            ]);
+          },
+      // 同一类的其他喂法：final 容器（final 也算状态）、让出控制前拿到的容器、换个名字
+      // 读字段的本类方法、Completer 交接、闭包往回写局部量、await for 一条成员持有的流。
+      'store_writerPullsStoreStateAfterSuspending_reported':
+          (ReaderProgressStoreFileTest t) async {
+            final String src = _store(
+              extra: '''
+
+  final List<ReaderProgressWrite> _queue = <ReaderProgressWrite>[];
+  Completer<ReaderProgressWrite> _next = Completer<ReaderProgressWrite>();
+  late final Stream<ReaderProgressWrite> _requests;
+
+  ReaderProgressWrite _dequeue() => _queue.removeLast();
+
+  @progressWriter
+  Future<void> drainQueue() async {
+    await Future<void>.value();
+    await _commit(_queue.removeLast());
+  }
+
+  @progressWriter
+  Future<void> drainCaptured() async {
+    final List<ReaderProgressWrite> q = _queue;
+    await Future<void>.value();
+    await _commit(q.removeLast());
+  }
+
+  @progressWriter
+  Future<void> drainHelper() async {
+    await Future<void>.value();
+    await _commit(_dequeue());
+  }
+
+  @progressWriter
+  Future<void> awaitHandoff() async {
+    final ReaderProgressWrite h = await _next.future;
+    await _commit(h);
+  }
+
+  @progressWriter
+  Future<void> listenFeed() async {
+    ReaderProgressWrite? p;
+    _requests.listen((ReaderProgressWrite x) => p = x);
+    await Future<void>.value();
+    if (p != null) await _commit(p!);
+  }
+
+  @progressWriter
+  Future<void> awaitForFeed() async {
+    await for (final ReaderProgressWrite r in _requests) {
+      await _commit(r);
+    }
+  }
+
+  void feed(ReaderProgressWrite w) {
+    _queue.add(w);
+    _next.complete(w);
+    _next = Completer<ReaderProgressWrite>();
+  }
+''',
+            ).replaceFirst('import ', "import 'dart:async';\n\nimport ");
+            final String path = t.writePackageFile(
+              ReaderProgressStoreFileTest.storeInPackage,
+              src,
+            );
+            await t.assertDiagnosticsInFile(path, <ExpectedDiagnostic>[
+              t.lintAt(src, '_queue.removeLast());', length: '_queue'.length),
+              t.lintAt(src, 'q.removeLast());', length: 1),
+              t.lintAt(src, '_dequeue());', length: '_dequeue'.length),
+              t.lintAt(src, 'h);', length: 1),
+              t.lintAt(src, 'p != null', length: 1),
+              t.lintAt(src, 'p!);', length: 1),
+              t.lintAt(src, '_requests) {', length: '_requests'.length),
+              t.lintAt(src, 'r);', length: 1),
+            ]);
+          },
+      // 生成器函数体由拿着 Iterable 的人推着跑，不在写口这一次调用里。
+      'store_generatorWriter_reported': (ReaderProgressStoreFileTest t) async {
+        final String src = _store(
+          extra: '''
+
+  @progressWriter
+  Iterable<Future<void>> commitLazily(List<ReaderProgressWrite> ws) sync* {
+    for (final ReaderProgressWrite w in ws) {
+      yield _commit(w);
+    }
+  }
+''',
+        );
+        final String path = t.writePackageFile(
+          ReaderProgressStoreFileTest.storeInPackage,
+          src,
+        );
+        await t.assertDiagnosticsInFile(path, <ExpectedDiagnostic>[
+          t.lintAt(src, '_commit(w);\n    }', length: '_commit'.length),
+        ]);
+      },
+      // 第 8 轮复审 nit：事务 action 的信任按声明所在的包认。进度仓文件里自写一个
+      // FushiDatabase 子类覆写 transaction、把 action 留着，就不再是许可位置。
+      'store_selfWrittenTransactionOverride_reported':
+          (ReaderProgressStoreFileTest t) async {
+            final String src =
+                '''
+${_store(extra: '''
+
+  final _HoldDb _hold = _HoldDb();
+
+  @progressWriter
+  Future<void> commitHeld(ReaderProgressWrite w) async {
+    await _hold.transaction<void>(() => _commitInTransaction(w));
+  }
+
+  Future<void> sneak() => (_hold.held! as Future<void> Function())();
+''')}
+class _HoldDb extends FushiDatabase {
+  Object? held;
+
+  @override
+  Future<T> transaction<T>(Future<T> Function() action) {
+    held = action;
+    return super.transaction<T>(action);
+  }
+}
+''';
+            final String path = t.writePackageFile(
+              ReaderProgressStoreFileTest.storeInPackage,
+              src,
+            );
+            await t.assertDiagnosticsInFile(path, <ExpectedDiagnostic>[
+              t.lintAt(
+                src,
+                '_commitInTransaction(w));\n  }\n\n  Future<void> sneak',
+                length: '_commitInTransaction'.length,
+              ),
+            ]);
+          },
+      // 真实进度仓的形状：让出控制之前读会话基线拼写入，之后只写基线；落地广播只往外
+      // 送；内核在库里读当前行后调本类的裁决（它只读值对象自己的字段）；事务 action
+      // 里逐条落库；附带写入是调用方给的回调。都不报。
+      'store_realShape_clean': (ReaderProgressStoreFileTest t) async {
+        final String path = t.writePackageFile(
+          ReaderProgressStoreFileTest.storeInPackage,
+          _realShapeStore,
+        );
+        await t.assertNoDiagnosticsInFile(path);
+      },
     },
   );
 
@@ -892,6 +1075,129 @@ class Session {
 }
 ''';
 
+/// 真实进度仓（`reader_progress_store.dart`）的写口形状，第 8 轮判据下应当干净。
+const String _realShapeStore = '''
+import 'dart:async';
+
+import 'package:fushi_audio/fushi_audio.dart';
+import 'package:fushi_core/fushi_core.dart';
+
+class Mark {
+  Mark(this.stamp);
+  final int stamp;
+  bool same(int other) => stamp == other;
+}
+
+class Landings {
+  late final Stream<int> stream;
+  void add(int n) {}
+}
+
+class Store {
+  Store(this._db);
+  final FushiDatabase _db;
+  final Landings _landings = Landings();
+
+  Stream<int> get landings => _landings.stream;
+
+  @progressWriter
+  Future<int> commit(
+    ReaderProgressWrite w, {
+    Future<void> Function()? alongside,
+  }) => _commit(w, alongside: alongside);
+
+  @progressWriter
+  Future<int> commitAll(List<ReaderProgressWrite> ws) async {
+    final List<int> landed = await _db.transaction<List<int>>(() async {
+      final List<int> out = <int>[];
+      for (final ReaderProgressWrite w in ws) {
+        final int outcome = await _commitInTransaction(w, alongside: null);
+        if (outcome case final int n when n > 0) out.add(n);
+      }
+      return out;
+    });
+    for (final int n in landed) {
+      _landings.add(n);
+    }
+    return landed.length;
+  }
+
+  @progressWriter
+  Future<int> _commit(
+    ReaderProgressWrite w, {
+    required Future<void> Function()? alongside,
+  }) async {
+    final int outcome = await _db.transaction<int>(
+      () => _commitInTransaction(w, alongside: alongside),
+    );
+    if (outcome > 0) _landings.add(outcome);
+    return outcome;
+  }
+
+  @progressWriter
+  Future<int> _commitInTransaction(
+    ReaderProgressWrite w, {
+    required Future<void> Function()? alongside,
+  }) async {
+    final int? current = await _db.getReaderPosition('b');
+    switch (_decide(w, current)) {
+      case 0:
+        return 0;
+      default:
+        await _db.upsertReaderPosition(
+          const ReaderPositionsCompanion.insert(bookUid: 'b'),
+        );
+        if (alongside != null) await alongside();
+        final int? landed = await _db.getReaderPosition('b');
+        return landed ?? 1;
+    }
+  }
+
+  int _decide(ReaderProgressWrite w, int? current) =>
+      Mark(current ?? 0).same(_stamp(DateTime.now().millisecondsSinceEpoch))
+      ? 0
+      : 1;
+
+  static int _stamp(int now) => now + 1;
+}
+
+class Session {
+  Session(this._store, this.bookUid) {
+    _sub = _store.landings.listen((int n) => _base = Mark(n));
+  }
+
+  final Store _store;
+  final String bookUid;
+  Mark _base = Mark(0);
+  StreamSubscription<int>? _sub;
+
+  Future<void> close() async {
+    final StreamSubscription<int>? sub = _sub;
+    _sub = null;
+    await sub?.cancel();
+  }
+
+  @progressWriter
+  Future<int> commit(
+    ReaderProgressWrite w, {
+    Future<void> Function()? alongside,
+  }) async {
+    final int outcome = await _store._commit(
+      _tag(w, _base, bookUid),
+      alongside: alongside,
+    );
+    if (outcome > 0) _base = Mark(outcome);
+    return outcome;
+  }
+
+  static ReaderProgressWrite _tag(
+    ReaderProgressWrite w,
+    Mark base,
+    String book,
+  ) => w;
+}
+''';
+
 const String _navigation =
     'lib/src/pages/implementations/reader_fushi/navigation.part.dart';
 const String _shell = 'lib/src/pages/implementations/reader_fushi_page.dart';
@@ -962,6 +1268,7 @@ mixin _FushiDbLibrary {
   $ReaderPositionsTable get readerPositions => $ReaderPositionsTable();
   InsertStatement into(Object table) => InsertStatement();
   Future<void> upsertReaderPosition(ReaderPositionsCompanion pos) async {}
+  Future<int?> getReaderPosition(String bookUid) async => null;
   $FushiDatabaseManager get managers => $FushiDatabaseManager();
 }
 

@@ -284,6 +284,12 @@ final class ReaderProgressStore {
 /// 含委托给已有写口和拿它们的 tear-off）自己就是打了本注解的方法 / getter / setter / 顶层
 /// 函数，否则报 `progressUnmarkedWriter`（额度恒为 0）；字段 / 构造函数持有落库路径一律
 /// 报。所以新写口忘了打注解写不出来，打了注解，外部对它的引用就进 `progressCommit` 的账。
+///
+/// 写口只落这一次调用定下的东西：让出控制（`await`）之后不再读进度仓 / 会话的字段
+/// （final 也算）、静态 / 顶层变量，也不调读它们的本文件成员——否则一个长驻的写口
+/// 可以被不打注解的方法喂数据（`schedule(w) => _pending = w`），每喂一次都是没登记的
+/// 提交。数据库（`_db`）与落地广播（`_landings.add`）不在此列。规则同样在这里报
+/// `progressUnmarkedWriter`（BUG-5655 第 8 轮）。
 final class ProgressWriter {
   const ProgressWriter._();
 }

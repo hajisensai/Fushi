@@ -53,6 +53,10 @@ abstract final class ReaderPositionWriters {
   /// 注解的写口，外部对它的每个引用于是都进 [commitKind] 的账。字段 / 构造函数持有
   /// 落库路径（`_k = _commitInTransaction`）一律报：字段上的注解不跟到它的隐式 getter，
   /// 外部引用认不出来，所以写口只能是方法 / getter / setter / 顶层函数。
+  ///
+  /// 写口里落库路径的值离开这一次执行（存起来、交给别的调用、return 出去、生成器体里
+  /// 落库），以及写口让出控制之后再读进度仓状态（被写口外的人续上执行），同样算这一类
+  /// （判据见规则 `ReaderPositionSingleWriter` 的类注释）。
   static const String unmarkedKind = 'progressUnmarkedWriter';
 
   /// 位置机的唯一持有者：驱动器自己新建它。

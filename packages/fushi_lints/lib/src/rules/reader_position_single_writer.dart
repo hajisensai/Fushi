@@ -1,5 +1,6 @@
 import 'package:analyzer/analysis_rule/rule_context.dart';
 import 'package:analyzer/dart/ast/ast.dart';
+import 'package:analyzer/dart/ast/token.dart';
 import 'package:analyzer/dart/element/element.dart';
 import 'package:analyzer/dart/element/type.dart';
 import 'package:analyzer/error/error.dart';
@@ -39,9 +40,9 @@ import 'sql_text.dart';
 /// - [ReaderPositionWriters.unmarkedKind]（只在进度仓文件里，额度恒为 0）：通往落库的
 ///   引用——调数据库写入 API、碰表对象或 manager API、引用打了 `@progressWriter` 的成员
 ///   （含私有落库内核 `_commit` / `_commitInTransaction`）——所在的成员不是打了
-///   `@progressWriter` 的方法 / getter / setter / 顶层函数。注解于是不靠定义处自愿：新写口只要碰到落库路径
-///   （直接写库、调内核、委托给已有写口、拿它们的 tear-off），自己就得打注解，外部对它的
-///   引用随之进 [ReaderPositionWriters.commitKind] 的账；字段 / 构造函数 / 顶层变量里的
+///   `@progressWriter` 的方法 / getter / setter / 顶层函数。注解于是不靠定义处自愿：新写口
+///   只要碰到落库路径（直接写库、调内核、委托给已有写口、拿它们的 tear-off），自己就得打
+///   注解，外部对它的引用随之进 [ReaderPositionWriters.commitKind] 的账；字段 / 构造函数 / 顶层变量里的
 ///   落库引用（`_k = _commitInTransaction` 的初始化式）一律报（字段上的注解不跟到隐式
 ///   getter）。写口里也一样：落库路径的**值**不许离开写口这一次执行——否则在写口里
 ///   `_escape ??= _commitInTransaction`（或 `_lazy = await Future.value(ws.map((w) =>
@@ -49,8 +50,8 @@ import 'sql_text.dart';
 ///   **产生处**判，不追数据流：落库路径的值只有三种产生法——落库成员 / 碰到落库路径的
 ///   局部函数的 tear-off、碰到落库路径的闭包、表对象 / manager API——每个产生处只许两种
 ///   位置，**当场调用**，或作为 **drift 事务的 action**（`transaction` 的第一个位置实参，
-///   drift 声明或覆写 drift 的同名方法，且这次调用的 `Future` 在同一处被 await /
-///   return）。其余位置——赋给字段 / 变量、放进集合 / record、交给任何别的调用（含
+///   drift 声明的，或 fushi_core 里覆写它的同名方法——信任按声明所在的包认，别处写的覆写
+///   不算——且这次调用的 `Future` 在同一处被 await / return）。其余位置——赋给字段 / 变量、放进集合 / record、交给任何别的调用（含
 ///   `Future.value` / `Future(…)` / `Future.wait` / `Iterable.map` 等 SDK 函数：它们能把
 ///   函数值经结果原样带回或惰性保留）、return 出去（含注解 getter）——一律报。产生处都
 ///   守住了，落库路径的值就进不了任何变量、集合、Future / Stream 或别的调用，也就不存在
@@ -58,7 +59,23 @@ import 'sql_text.dart';
 ///   action 里每个产生处同样受这条约束，所以结果里不会是落库路径的值。表对象 /
 ///   manager API 在进度仓里没有正当用法（进度仓只经 `upsertReaderPosition` 落库），出现
 ///   即报：它们向上转型成 `Object` / `TableInfo` 后在写口外再用，按类型就认不出了。
-///   companion 是裁决拼整行的正常写法，不在这一类里。
+///   companion 是裁决拼整行的正常写法，不在这一类里。生成器（`sync*` / `async*`）体里
+///   碰落库路径同样报：函数体由拿着 Iterable / Stream 的人推着跑，不在这一次调用里。
+///
+///   值不离开写口，写口**这一次执行**仍可能被写口外的人续上：`pump()` 里
+///   `while (!_closed) { await …; final w = _pending; … await _commit(w); }`，不打注解的
+///   `schedule(w) => _pending = w` 每调一次都等于提交。所以还有一条（[_WriterSources]）：
+///   写口让出控制之后（`await` / `await for` 之后、套着 `await` 的循环里、闭包 / 局部函数
+///   体里、生成器体里）不许读进度仓状态——进度仓 / 会话的实例字段（final 也算）、任何库
+///   的静态字段与顶层变量，读这些状态的本文件成员，带着这些状态的局部量；例外只有 const、
+///   类型是 drift 数据库的 final 字段、只当 void 调用接收者的落地广播。写口于是只能把这一次
+///   调用定下的东西落库（参数、让出控制前读到的状态、库里的当前行）。
+///
+///   **「新写口不登记就提交不进来」成立的范围**：待写数据只在进度仓文件内流转时。lint 管
+///   不到三种绕出本文件的信道——跨库调用（另一个库的函数读它自己的可变状态再交回来，
+///   函数体看不见）、数据库本身（写口外把待写内容写进别的表、写口读出来）、落库调用的
+///   结果（按「不带进度仓状态」信任，一个写口把实参原样交回）。兜底是进度仓只有这一个
+///   文件、写口改动必经审查，登记在 BUG-5655。
 /// - [ReaderPositionWriters.ownerKind]（只在页面层）：新建 `ReadingPositionMachine` /
 ///   `ReadingPositionDriver`（只认这两个类本身，fushi_engine / fushi app 里的定义）。
 /// - [ReaderPositionWriters.mirrorKind]（只在页面层）：非 final 的字段 / 顶层变量，声明
@@ -127,6 +144,7 @@ class ReaderPositionSingleWriter extends RatchetedRule {
       sinks: SqlSinks(units.isEmpty ? <CompilationUnit>[unit] : units),
     );
     unit.accept(collector);
+    if (storeFile) collector.sites.addAll(_WriterSources(unit).sites());
     return <RuleSite>[
       for (final RuleSite site in collector.sites)
         if (!ReaderPositionWriters.ledger.isUncounted(path, site.kind)) site,
@@ -298,6 +316,14 @@ class _Collector extends CodeVisitor {
         'a @progressWriter method, so every caller is registered.',
       );
     }
+    if (_inGenerator(node)) {
+      return RuleSite(
+        node,
+        ReaderPositionWriters.unmarkedKind,
+        'a generator body runs whenever its holder iterates it, not in this '
+        '@progressWriter call: do not reach the database from sync* / async*.',
+      );
+    }
     if (_escapes(node)) {
       return RuleSite(
         node,
@@ -412,6 +438,20 @@ bool _inProgressWriter(AstNode node) {
 
 bool _isMarked(Element? member) => member != null && _isProgressWriter(member);
 
+/// [node] 外面（到所在成员为止）有一层 `sync*` / `async*` 函数体：那段代码由拿着
+/// Iterable / Stream 的人推着跑，不在写口这一次调用里——和落库路径的函数值离开写口是
+/// 同一类出口。
+bool _inGenerator(AstNode node) {
+  for (AstNode? n = node.parent; n != null; n = n.parent) {
+    if (n is FunctionBody && n.isGenerator) return true;
+    if (n is ClassMember ||
+        (n is CompilationUnitMember && n.parent is CompilationUnit)) {
+      return false;
+    }
+  }
+  return false;
+}
+
 /// [node]（写口里一个通往落库的引用）产生的落库路径的**值**离开写口这一次执行：它
 /// 本身是 tear-off（落库成员、碰到落库路径的局部函数、交出函数的写口 getter）、或它
 /// 外面套着的闭包，有一个不在许可位置（[_valueEscapes]）。局部函数的函数体不在这里判，
@@ -486,13 +526,17 @@ bool _isTransactionAction(Expression e, AstNode? p) {
           cp is ExpressionFunctionBody);
 }
 
-/// [callee] 是 drift 的 `transaction`，或覆写它的同名方法（`FushiDatabase` 覆写 drift
-/// 的事务：契约仍是「在这次调用里跑完 action」）。按声明与覆写关系认，不按名字认：
-/// 别处叫 `transaction` 的方法不算。
+/// [callee] 是 drift 声明的 `transaction`，或 fushi_core 里覆写它的同名方法
+/// （`FushiDatabase.transaction`：契约仍是「在这次调用里跑完 action、不留着它」，已核对）。
+/// 信任边界按**声明所在的包**认，与第 6 轮按包认的口径一致：进度仓所在包或别的包里写的
+/// 覆写（进度仓文件里自写一个 `FushiDatabase` 子类覆写 `transaction`、把 action 存起来）
+/// 一律不算——那个覆写的函数体不在信任边界里，「跑一次、不留着」无从担保。别处叫
+/// `transaction` 的方法同样不算。
 bool _isDriftTransaction(ExecutableElement callee) {
   const String name = 'transaction';
   if (callee is! MethodElement || callee.name != name) return false;
   if (_inPackage(callee, 'drift')) return true;
+  if (!_inPackage(callee, 'fushi_core')) return false;
   final Element? owner = callee.enclosingElement;
   if (owner is! InterfaceElement) return false;
   return owner.thisType.allSupertypes.any((InterfaceType t) {
@@ -645,4 +689,509 @@ bool _mentionsValueType(DartType type, Set<DartType> seen) {
 bool _inPackage(Element element, String package) {
   final Uri uri = element.library?.uri ?? Uri();
   return uri.isScheme('package') && uri.pathSegments.first == package;
+}
+
+/// 进度仓写口的**数据来源**（BUG-5655 第 8 轮）：写口这一次调用让出控制之后，不许再从
+/// 进度仓自己持有的状态里取东西。
+///
+/// 被守住的那类问题：写口这一次执行可以一直不结束（`while (!_closed) { await …; }`），
+/// 也可以晚些才落库（等一个 `Completer`、`await for` 一条流），写口外的可变状态就能喂
+/// 给它——一个不打注解的 `schedule(w) => _pending = w` 每被调一次都等于向进度仓提交，却
+/// 不进账本。函数值不离开写口（[_escapes]）管不到这条路：值没离开，是「这一次执行」被
+/// 写口外的人续上了。
+///
+/// 判据：写口（进度仓文件里打了 `@progressWriter` 的成员）在**让出控制之后**的位置——
+/// 某个 `await` / `await for` 之后、套着 `await` 的循环里、闭包 / 局部函数体里（它们何时
+/// 被调用不由这一次调用决定，一律按之后算）、生成器函数体里——不许出现：
+/// - **读进度仓状态**（[_WriterSources._readsState]）：进度仓 / 会话（本文件里声明了写口
+///   的类，[_WriterSources.owners]）的实例字段，任何库的静态字段与顶层变量；final 也算
+///   （`final List<…> _queue` 照样能被写口外的人填）。const 不算；类型是 drift 数据库的
+///   final 字段不算（从库里读当前行就是裁决的依据，落库路径本来就经它）；只当返回 void
+///   的调用的接收者（`_landings.add(…)`，落地广播只往外送、不往回给）不算。
+/// - **调用会读进度仓状态的本文件成员**（[_WriterSources._stateReading]：方法、getter、
+///   构造函数、顶层函数，按函数体求不动点）：`_dequeue()` 换个名字读字段同样是这条路。
+/// - **用带着进度仓状态的局部量**（[_WriterSources._tainted]）：初值 / 赋值 / 模式匹配 /
+///   for-in 的来源里有上面两种引用（`final q = _queue;` 在让出控制前拿到的容器，之后
+///   `q.removeLast()` 读到的是写口外的人放进去的）；或者在声明它的函数之外被赋值（闭包
+///   `listen((w) => p = w)` 往回写）。落库调用（写口 / 内核 / 数据库写入 API）的结果
+///   不算带着：它交回的是库里的当前行与裁决结论。
+///
+/// 让出控制之前读状态照常（会话 `commit` 读 `_base` 拼写入：那是被登记的调用方此刻的
+/// 状态，这一次调用之内定下）。写口于是只能把**这一次调用**定下的东西落库——参数、开头
+/// 读到的状态、库里的当前行——每一次提交都对应一个登记在账的调用。
+///
+/// **边界**（不在本判据里，见类注释与 BUG-5655）：跨库调用看不见函数体（另一个库的函数
+/// 读它自己的可变状态再交回来）；数据库本身当信道（写口外把待写内容写进别的表、写口读
+/// 出来）；落库调用的结果按「不带进度仓状态」信任（一个写口把实参原样交回）。
+class _WriterSources {
+  _WriterSources(CompilationUnit unit) {
+    final _Declarations d = _Declarations();
+    unit.accept(d);
+    owners = d.owners;
+    executables = d.executables;
+    writers = d.writers;
+    _stateReading = _computeStateReading();
+  }
+
+  /// 本文件里声明了 `@progressWriter` 成员的类（进度仓、会话）：它们的实例字段是
+  /// 写口外的人能改的状态。
+  late final Set<InterfaceElement> owners;
+
+  /// 本文件里的可执行声明（方法、getter / setter、构造函数、顶层函数）。
+  late final Map<Element, AstNode> executables;
+
+  /// 本文件里打了 `@progressWriter` 的成员的函数体。
+  late final List<FunctionBody> writers;
+
+  late final Set<Element> _stateReading;
+
+  List<RuleSite> sites() {
+    final List<RuleSite> out = <RuleSite>[];
+    for (final FunctionBody body in writers) {
+      body.accept(
+        _PostSuspensionReads(this, _Suspensions(body), _tainted(body), out.add),
+      );
+    }
+    return out;
+  }
+
+  /// [id] 读进度仓状态（判据见 [_WriterSources] 类注释）。
+  bool _readsState(SimpleIdentifier id) {
+    if (id.inDeclarationContext()) return false;
+    final Expression ref = _referenceOf(id);
+    final AstNode? parent = ref.parent;
+    Element? read = id.element;
+    if (parent is AssignmentExpression && identical(parent.leftHandSide, ref)) {
+      if (parent.operator.type == TokenType.EQ) return false;
+      read = parent.readElement;
+    } else if (parent is PrefixExpression && identical(parent.operand, ref)) {
+      read = parent.readElement ?? read;
+    } else if (parent is PostfixExpression && identical(parent.operand, ref)) {
+      read = parent.readElement ?? read;
+    }
+    final Element? base = read?.baseElement;
+    if (base is! PropertyAccessorElement || !base.isOriginVariable) {
+      return false;
+    }
+    final PropertyInducingElement v = base.variable;
+    if (v.isConst) return false;
+    if (v is FieldElement && !v.isStatic) {
+      final Element owner = v.enclosingElement;
+      if (owner is! InterfaceElement || !owners.contains(owner)) {
+        return false;
+      }
+    }
+    if (v.isFinal && _isDatabase(v.type)) return false;
+    return !(parent is MethodInvocation &&
+        identical(parent.target, ref) &&
+        parent.staticType is VoidType);
+  }
+
+  /// [element] 是会读进度仓状态的本文件成员。
+  bool _readsStateVia(Element? element) {
+    final Element? base = element?.baseElement;
+    return base != null && _stateReading.contains(base);
+  }
+
+  /// [id] 是读进度仓状态的引用：直接读，或引用会读的本文件成员。
+  bool _stateful(SimpleIdentifier id) =>
+      _readsState(id) ||
+      (!id.inDeclarationContext() && _readsStateVia(id.element));
+
+  Set<Element> _computeStateReading() {
+    final Set<Element> reading = <Element>{};
+    bool grew = true;
+    while (grew) {
+      grew = false;
+      for (final MapEntry<Element, AstNode> e in executables.entries) {
+        if (reading.contains(e.key)) continue;
+        final _StateProbe probe = _StateProbe(this, reading);
+        e.value.accept(probe);
+        if (probe.found) {
+          reading.add(e.key);
+          grew = true;
+        }
+      }
+    }
+    return reading;
+  }
+
+  /// 写口 [body] 里带着进度仓状态的局部量 / 形参（求到不动点）。
+  Set<Element> _tainted(FunctionBody body) {
+    final _LocalSources sources = _LocalSources(body);
+    body.accept(sources);
+    final Set<Element> tainted = <Element>{...sources.assignedElsewhere};
+    bool grew = true;
+    while (grew) {
+      grew = false;
+      for (final MapEntry<Element, List<Expression>> e
+          in sources.sources.entries) {
+        if (tainted.contains(e.key)) continue;
+        if (e.value.any((Expression x) => _carries(x, tainted))) {
+          tainted.add(e.key);
+          grew = true;
+        }
+      }
+    }
+    return tainted;
+  }
+
+  /// [e] 的值可能带着进度仓状态：子树里（含闭包体）有读状态的引用或带着状态的局部量；
+  /// 落库调用的接收者与实参不看（它交回的是库里的当前行与裁决结论）。
+  bool _carries(Expression e, Set<Element> tainted) {
+    final _CarryProbe probe = _CarryProbe(this, tainted);
+    e.accept(probe);
+    return probe.found;
+  }
+}
+
+/// [id] 是普通赋值（`=`）的左侧：只写不读。
+bool _isPlainWriteTarget(SimpleIdentifier id) {
+  final AstNode? parent = id.parent;
+  return parent is AssignmentExpression &&
+      identical(parent.leftHandSide, id) &&
+      parent.operator.type == TokenType.EQ;
+}
+
+/// 类型是（或继承自）drift 的数据库连接（`DatabaseConnectionUser`）。
+bool _isDatabase(DartType type) {
+  if (type is! InterfaceType) return false;
+  return <InterfaceType>[type, ...type.allSupertypes].any(
+    (InterfaceType t) =>
+        t.element.name == 'DatabaseConnectionUser' &&
+        _inPackage(t.element, 'drift'),
+  );
+}
+
+/// 落库调用：写口、内核、数据库写入 API。
+bool _isLandingCall(MethodInvocation node) {
+  final Element? e = node.methodName.element;
+  return _isDatabaseWrite(e) || _isStoreCommit(e);
+}
+
+class _Declarations extends CodeVisitor {
+  final Set<InterfaceElement> owners = <InterfaceElement>{};
+  final Map<Element, AstNode> executables = <Element, AstNode>{};
+  final List<FunctionBody> writers = <FunctionBody>[];
+
+  @override
+  void visitMethodDeclaration(MethodDeclaration node) {
+    final ExecutableElement? e = node.declaredFragment?.element;
+    if (e != null) {
+      executables[e.baseElement] = node;
+      if (_isProgressWriter(e)) {
+        writers.add(node.body);
+        final Element? owner = e.enclosingElement;
+        if (owner is InterfaceElement) owners.add(owner);
+      }
+    }
+    super.visitMethodDeclaration(node);
+  }
+
+  @override
+  void visitConstructorDeclaration(ConstructorDeclaration node) {
+    final Element? e = node.declaredFragment?.element;
+    if (e != null) executables[e.baseElement] = node;
+    super.visitConstructorDeclaration(node);
+  }
+
+  @override
+  void visitFunctionDeclaration(FunctionDeclaration node) {
+    if (node.parent is CompilationUnit) {
+      final ExecutableElement? e = node.declaredFragment?.element;
+      if (e != null) {
+        executables[e.baseElement] = node;
+        if (_isProgressWriter(e)) writers.add(node.functionExpression.body);
+      }
+    }
+    super.visitFunctionDeclaration(node);
+  }
+}
+
+/// 子树里有读进度仓状态的引用，或引用了 [reading] 里的成员。
+class _StateProbe extends CodeVisitor {
+  _StateProbe(this.sources, this.reading);
+
+  final _WriterSources sources;
+  final Set<Element> reading;
+  bool found = false;
+
+  bool _in(Element? e) {
+    final Element? base = e?.baseElement;
+    return base != null && reading.contains(base);
+  }
+
+  @override
+  void visitSimpleIdentifier(SimpleIdentifier node) {
+    if (sources._readsState(node) ||
+        (!node.inDeclarationContext() && _in(node.element))) {
+      found = true;
+    }
+    super.visitSimpleIdentifier(node);
+  }
+
+  @override
+  void visitInstanceCreationExpression(InstanceCreationExpression node) {
+    if (_in(node.constructorName.element)) found = true;
+    super.visitInstanceCreationExpression(node);
+  }
+}
+
+/// [_WriterSources._carries] 的探针。
+class _CarryProbe extends CodeVisitor {
+  _CarryProbe(this.sources, this.tainted);
+
+  final _WriterSources sources;
+  final Set<Element> tainted;
+  bool found = false;
+
+  @override
+  void visitMethodInvocation(MethodInvocation node) {
+    if (_isLandingCall(node)) {
+      if (sources._readsStateVia(node.methodName.element)) found = true;
+      return;
+    }
+    super.visitMethodInvocation(node);
+  }
+
+  @override
+  void visitSimpleIdentifier(SimpleIdentifier node) {
+    if (sources._stateful(node) ||
+        (!node.inDeclarationContext() &&
+            tainted.contains(node.element) &&
+            !_isPlainWriteTarget(node))) {
+      found = true;
+    }
+    super.visitSimpleIdentifier(node);
+  }
+
+  @override
+  void visitInstanceCreationExpression(InstanceCreationExpression node) {
+    if (sources._readsStateVia(node.constructorName.element)) found = true;
+    super.visitInstanceCreationExpression(node);
+  }
+}
+
+/// 写口函数体里每个局部量 / 形参的值从哪儿来；在声明它的函数体之外被赋值的另记
+/// （[assignedElsewhere]：闭包往回写，何时写不由这一次调用决定）。
+class _LocalSources extends CodeVisitor {
+  _LocalSources(this.writer);
+
+  /// 写口自己的函数体：写口的形参算在这里声明。
+  final FunctionBody writer;
+  final Map<Element, List<Expression>> sources = <Element, List<Expression>>{};
+  final Set<Element> assignedElsewhere = <Element>{};
+  final Map<Element, FunctionBody?> _declaredIn = <Element, FunctionBody?>{};
+
+  void _add(Element? e, Expression? source) {
+    if (e == null || source == null) return;
+    (sources[e] ??= <Expression>[]).add(source);
+  }
+
+  void _declare(Element? e, AstNode node) {
+    if (e != null) _declaredIn[e] = _bodyOf(node);
+  }
+
+  @override
+  void visitRegularFormalParameter(RegularFormalParameter node) {
+    _declare(node.declaredFragment?.element, node);
+    super.visitRegularFormalParameter(node);
+  }
+
+  @override
+  void visitVariableDeclaration(VariableDeclaration node) {
+    final Element? e = node.declaredFragment?.element;
+    _declare(e, node);
+    _add(e, node.initializer);
+    super.visitVariableDeclaration(node);
+  }
+
+  @override
+  void visitDeclaredIdentifier(DeclaredIdentifier node) {
+    final Element? e = node.declaredFragment?.element;
+    _declare(e, node);
+    final AstNode? parts = node.parent;
+    if (parts is ForEachPartsWithDeclaration) _add(e, parts.iterable);
+    super.visitDeclaredIdentifier(node);
+  }
+
+  @override
+  void visitForEachPartsWithIdentifier(ForEachPartsWithIdentifier node) {
+    _assigned(node.identifier.element, node.iterable, node);
+    super.visitForEachPartsWithIdentifier(node);
+  }
+
+  @override
+  void visitDeclaredVariablePattern(DeclaredVariablePattern node) {
+    final Element? e = node.declaredFragment?.element;
+    _declare(e, node);
+    _add(e, _matchedBy(node));
+    super.visitDeclaredVariablePattern(node);
+  }
+
+  @override
+  void visitAssignedVariablePattern(AssignedVariablePattern node) {
+    _assigned(node.element, _matchedBy(node), node);
+    super.visitAssignedVariablePattern(node);
+  }
+
+  @override
+  void visitAssignmentExpression(AssignmentExpression node) {
+    if (node.leftHandSide is SimpleIdentifier) {
+      _assigned(node.writeElement, node.rightHandSide, node);
+    }
+    super.visitAssignmentExpression(node);
+  }
+
+  void _assigned(Element? e, Expression? source, AstNode at) {
+    final Element? base = e?.baseElement;
+    if (base is! LocalVariableElement && base is! FormalParameterElement) {
+      return;
+    }
+    _add(base, source);
+    final FunctionBody? declaredIn = _declaredIn.containsKey(base)
+        ? _declaredIn[base]
+        : writer;
+    if (declaredIn != _bodyOf(at)) assignedElsewhere.add(base!);
+  }
+}
+
+/// 模式变量的值来自的那个被匹配的表达式。
+Expression? _matchedBy(DartPattern pattern) {
+  for (AstNode? n = pattern.parent; n != null; n = n.parent) {
+    switch (n) {
+      case SwitchStatement(:final Expression expression):
+      case SwitchExpression(:final Expression expression):
+      case PatternVariableDeclaration(:final Expression expression):
+      case PatternAssignment(:final Expression expression):
+        return expression;
+      case CaseClause():
+        final AstNode? owner = n.parent;
+        if (owner is IfStatement) return owner.expression;
+        if (owner is IfElement) return owner.expression;
+        return null;
+      case ForEachPartsWithPattern(:final Expression iterable):
+        return iterable;
+      case FunctionBody():
+        return null;
+      default:
+        continue;
+    }
+  }
+  return null;
+}
+
+/// [node] 所在的函数体（形参算在它所属函数的函数体里）。
+FunctionBody? _bodyOf(AstNode node) {
+  for (AstNode? n = node.parent; n != null; n = n.parent) {
+    if (n is FunctionBody) return n;
+    if (n is FormalParameterList) {
+      return switch (n.parent) {
+        final FunctionExpression f => f.body,
+        final MethodDeclaration m => m.body,
+        final ConstructorDeclaration c => c.body,
+        _ => null,
+      };
+    }
+  }
+  return null;
+}
+
+/// 写口函数体自己的让出控制点（`await`、`await for`；不含闭包 / 局部函数里的）。
+class _Suspensions extends CodeVisitor {
+  _Suspensions(this.body) {
+    body.accept(this);
+  }
+
+  final FunctionBody body;
+
+  /// 每个让出点之后的第一个偏移：`await e` 在 `e` 求完之后，`await for` 在被迭代的流
+  /// 求完之后。
+  final List<int> after = <int>[];
+
+  /// 含让出点的循环。
+  final Set<AstNode> loops = <AstNode>{};
+
+  @override
+  void visitFunctionExpression(FunctionExpression node) {}
+
+  @override
+  void visitAwaitExpression(AwaitExpression node) {
+    _suspend(node, node.end);
+    super.visitAwaitExpression(node);
+  }
+
+  @override
+  void visitForStatement(ForStatement node) {
+    final ForLoopParts parts = node.forLoopParts;
+    if (node.awaitKeyword != null && parts is ForEachParts) {
+      _suspend(node, parts.iterable.end);
+    }
+    super.visitForStatement(node);
+  }
+
+  void _suspend(AstNode at, int end) {
+    after.add(end);
+    for (AstNode? n = at; n != null && n != body; n = n.parent) {
+      if (n is ForStatement || n is WhileStatement || n is DoStatement) {
+        loops.add(n);
+      }
+    }
+  }
+
+  /// [node] 在写口这一次调用让出控制之后才可能执行。
+  bool isAfter(AstNode node) {
+    if (body.isGenerator) return true;
+    if (_bodyOf(node) != body) return true;
+    if (after.any((int a) => a <= node.offset)) return true;
+    for (AstNode? n = node.parent; n != null && n != body; n = n.parent) {
+      if (loops.contains(n)) return true;
+    }
+    return false;
+  }
+}
+
+/// 写口里让出控制之后读进度仓状态的位置，各报一处。
+class _PostSuspensionReads extends CodeVisitor {
+  _PostSuspensionReads(
+    this.sources,
+    this.suspensions,
+    this.tainted,
+    this.report,
+  );
+
+  final _WriterSources sources;
+  final _Suspensions suspensions;
+  final Set<Element> tainted;
+  final void Function(RuleSite site) report;
+
+  static const String _message =
+      'a @progressWriter call must not pick up what it lands from store state '
+      'after it suspends (after an await, in a loop around one, in a callback '
+      'or a generator): an unmarked member could feed it and commit without '
+      'being registered. Land only what this call fixed: its parameters, the '
+      'state read before suspending, and the database.';
+
+  void _site(AstNode node) =>
+      report(RuleSite(node, ReaderPositionWriters.unmarkedKind, _message));
+
+  @override
+  void visitSimpleIdentifier(SimpleIdentifier node) {
+    if (!node.inDeclarationContext() &&
+        (sources._stateful(node) ||
+            (tainted.contains(node.element) && !_isPlainWriteTarget(node))) &&
+        suspensions.isAfter(node)) {
+      _site(node);
+    }
+    super.visitSimpleIdentifier(node);
+  }
+
+  @override
+  void visitInstanceCreationExpression(InstanceCreationExpression node) {
+    if (sources._readsStateVia(node.constructorName.element) &&
+        suspensions.isAfter(node)) {
+      _site(node.constructorName);
+    }
+    super.visitInstanceCreationExpression(node);
+  }
 }
