@@ -1418,6 +1418,72 @@ class Wire {
       expect(declaredNameIn("@Deprecated('x') void old() {"), 'old');
       expect(declaredNameIn('bool operator ==(Object other) =>'), 'operator==');
       expect(declaredNameIn('return x;'), isNull);
+      // record 返回 / 字段类型：`(` 前没有标识符或只有修饰词，是类型不是形参表。
+      expect(declaredNameIn('({int x}) f('), 'f');
+      expect(
+        declaredNameIn('({int x, int y}) _resolveAnchor(int a) =>'),
+        ('_resolveAnchor'),
+      );
+      expect(declaredNameIn('static (A, B) g('), 'g');
+      expect(
+        declaredNameIn(
+          'static ({String message, String? code}) _lapisSetupFailure(Object e) {',
+        ),
+        '_lapisSetupFailure',
+      );
+      expect(declaredNameIn('(int, int)? h() {'), 'h');
+      expect(declaredNameIn('final (int, int) _p = (0, 0);'), '_p');
+      expect(declaredNameIn('Future<(int, int)> load() async {'), 'load');
+      expect(declaredNameIn('(int, int) Function(int) pick() {'), 'pick');
+      expect(declaredNameIn('late final ({int a}) _cache = (a: 1);'), '_cache');
+      // 修饰词永远不是名字；运算符记号不被当成尖括号 / 赋值。
+      expect(declaredNameIn('static ('), isNull);
+      expect(declaredNameIn('bool operator <(Foo other) =>'), 'operator<');
+      expect(
+        declaredNameIn('void operator []=(int i, Foo v) {'),
+        'operator[]=',
+      );
+      expect(declaredNameIn('Foo operator -() =>'), 'operator-');
+    });
+
+    test('record 返回类型方法里的计数器按它自己的名字登记，不记到前一个成员名下', () {
+      List<String> keys(String code) => <String>[
+        for (final _Hit hit in _counterHits('x.dart', code))
+          hit.key.split('#').last,
+      ];
+      final List<String> instance = keys(r'''
+class Owner {
+  int _nextId = 0;
+  Future<void> run() async {}
+  ({int a}) _b() {
+    return (a: _nextId++);
+  }
+}
+''');
+      expect(instance, isNotEmpty);
+      expect(
+        instance.every((String n) => n.startsWith('Owner._b:')),
+        isTrue,
+        reason: '$instance',
+      );
+      // 两个 static record 方法各记各的，不共用 `Owner.static:` 一个键。
+      final List<String> statics = keys(r'''
+class Owner {
+  static int _nextId = 0;
+  static (String, String) _first() {
+    return ('a', 'id${_nextId++}');
+  }
+
+  static (int, int)? _second() {
+    return (0, _nextId++);
+  }
+}
+''');
+      expect(statics.toSet(), hasLength(2), reason: '$statics');
+      expect(statics.map((String n) => n.split(':').first).toSet(), <String>{
+        'Owner._first',
+        'Owner._second',
+      });
     });
 
     test('泛型方法里的计数器按它自己的名字登记，不塌成返回类型名', () {

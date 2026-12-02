@@ -885,6 +885,8 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
       'page image cache key (path + size)',
   '../packages/fushi_engine/lib/media/torrent/embedded_torrent_worker.dart#_EmbeddedTorrentWorkerState._views':
       'view id paired with the owning isolate, in process',
+  '../packages/fushi_engine/lib/media/torrent/routed_torrent_backend.dart#RoutedTorrentBackend._owners':
+      'torrent info hash (lowercased) -> backend holding it',
   '../packages/fushi_engine/lib/media/torrent/torrent_observation_hub.dart#TorrentObservationHub._bindings':
       'torrent info hash / binding key',
   '../packages/fushi_engine/lib/media/torrent/tracker_subscription.dart#TrackerSubscriptionService._cache':
