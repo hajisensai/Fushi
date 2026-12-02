@@ -7,9 +7,20 @@
 // 都经生成的分发骨架收发；Android 每个 Flutter 引擎都经生成的绑定入口装通道。
 import 'dart:io';
 
+import 'package:analyzer/dart/ast/ast.dart'
+    show
+        AstNode,
+        BlockFunctionBody,
+        CompilationUnit,
+        EnumConstantDeclaration,
+        EnumDeclaration,
+        FunctionBody,
+        FunctionDeclaration,
+        Statement;
 import 'package:flutter_test/flutter_test.dart';
 
 import '../../tool/gen_platform_channels.dart';
+import '../helpers/dart_decl_ast.dart' show DartSource, nodesOf, sameCode;
 import '../../tool/platform_channels/manifest.dart';
 
 /// `app.fushi*/…` 前缀的名字字面量（不论出现在哪）：app 通道名只许出现在生成物里。
@@ -1770,17 +1781,24 @@ void main() {
   });
 
   test('Dart 侧按「平台 + Android 引擎」判 isSupported：每个引擎入口都声明自己', () {
-    final String channelSrc = File(_fushiChannelSource).readAsStringSync();
-    final RegExpMatch? enumDecl = RegExp(
-      r'enum FushiAndroidEngine \{([^}]*)\}',
-    ).firstMatch(channelSrc);
-    expect(enumDecl, isNotNull);
+    // 按语法树取：枚举常量与入口函数的第一条语句（注释里的同名文本不是 AST 节点）。
+    final List<EnumDeclaration> enums = <EnumDeclaration>[
+      for (final CompilationUnit u in DartSource.file(
+        _fushiChannelSource,
+      ).units)
+        for (final EnumDeclaration d in nodesOf<EnumDeclaration>(u))
+          if (d.namePart.typeName.lexeme == 'FushiAndroidEngine') d,
+    ];
     expect(
-      enumDecl![1]!
-          .split(',')
-          .map((String v) => v.trim())
-          .where((String v) => v.isNotEmpty)
-          .toList(),
+      enums,
+      hasLength(1),
+      reason: '$_fushiChannelSource 的 FushiAndroidEngine',
+    );
+    expect(
+      <String>[
+        for (final EnumConstantDeclaration c in enums.single.body.constants)
+          c.name.lexeme,
+      ],
       AndroidEngine.values.map((AndroidEngine e) => e.name).toList(),
       reason: 'FushiAndroidEngine 与清单 AndroidEngine 一一对应',
     );
@@ -1788,23 +1806,25 @@ void main() {
     // 执行的那个函数）第一句声明自己。
     final List<String> missing = <String>[];
     for (final AndroidEngine e in AndroidEngine.values) {
-      final String src = _stripComments(File(e.dartLibrary).readAsStringSync());
-      final RegExpMatch? decl = RegExp(
-        '^void ${e.dartEntrypoint}\\(',
-        multiLine: true,
-      ).firstMatch(src);
-      if (decl == null) {
+      final List<FunctionDeclaration> entry = <FunctionDeclaration>[
+        for (final AstNode d in DartSource.file(
+          e.dartLibrary,
+        ).functionsNamed(e.dartEntrypoint))
+          if (d is FunctionDeclaration && d.parent is CompilationUnit) d,
+      ];
+      if (entry.length != 1) {
         missing.add('${e.dartLibrary}: 没有顶层函数 ${e.dartEntrypoint}');
         continue;
       }
-      final (int start, int end) = _bodyAfter(src, decl.start);
-      final String firstStatement = src
-          .substring(start + 1, end)
-          .trimLeft()
-          .split(';')
-          .first;
-      if (firstStatement !=
-          'declareFushiAndroidEngine(FushiAndroidEngine.${e.name})') {
+      final FunctionBody body = entry.single.functionExpression.body;
+      final Statement? first = body is BlockFunctionBody
+          ? body.block.statements.firstOrNull
+          : null;
+      if (first == null ||
+          !sameCode(
+            first.toSource(),
+            'declareFushiAndroidEngine(FushiAndroidEngine.${e.name});',
+          )) {
         missing.add(
           '${e.dartLibrary}: 第一句不是 declareFushiAndroidEngine(…${e.name})',
         );

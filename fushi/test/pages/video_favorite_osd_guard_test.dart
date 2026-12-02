@@ -1,7 +1,8 @@
 import 'package:flutter_test/flutter_test.dart';
 
-import 'video_fushi_page_source_corpus.dart';
+import '../helpers/dart_decl_ast.dart';
 import '../helpers/source_guard.dart';
+import 'video_fushi_page_source_corpus.dart';
 
 /// BUG-931：视频播放器里的两个 UX 契约，用源码扫描守卫锁死，防未来重构悄悄回退。
 ///
@@ -18,33 +19,16 @@ import '../helpers/source_guard.dart';
 ///    与字幕 / 锁定 / 画质切换的 OSD 一致。全局 `FushiToast` 本身不动（阅读器等其它
 ///    页面继续用底部 toast）。
 ///
-/// 提取 `_toggleFavoriteCurrentCue` 方法体：从签名起，到下一个 2 空格缩进的成员声明
-/// （`\n  Future<` / `\n  void `）为止。签名/邻接方法名变了这里会取到更大的窗口，
-/// 断言只会更保守（更容易发现误加的 poke），不会漏。
-String _methodBody(String src, String signature) {
-  final int start = src.indexOf(signature);
-  expect(
-    start,
-    greaterThanOrEqualTo(0),
-    reason: '找不到方法签名 `$signature`——视频页收藏入口被重命名了？请更新守卫。',
-  );
-  final int bodyStart = start + signature.length;
-  final RegExp nextMember = RegExp(r'\n  (Future<|void |bool |String |int )');
-  final Match? next = nextMember.firstMatch(src.substring(bodyStart));
-  final int end = next == null ? src.length : bodyStart + next.start;
-  return src.substring(start, end);
-}
-
+/// `_toggleFavoriteCurrentCue` 的方法体按语法树取（[DartSource.bodyCode]，注释已掩掉），
+/// 不靠「下一个 2 空格缩进的成员」这种正则猜收口。
 void main() {
   group('BUG-931 视频收藏 OSD / 无进度条守卫', () {
     test(
       '收藏快捷键不再唤起控制条进度条（_toggleFavoriteCurrentCue 无 _pokeControlsVisible）',
       () {
-        final String src = readVideoFushiSource();
-        final String body = _methodBody(
-          src,
-          'Future<void> _toggleFavoriteCurrentCue() async {',
-        );
+        final String body = DartSource.files(
+          videoFushiPageFiles(),
+        ).bodyCode('_toggleFavoriteCurrentCue');
         expect(
           body.contains('_pokeControlsVisible'),
           isFalse,

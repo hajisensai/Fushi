@@ -10,6 +10,7 @@ import 'package:fushi_engine/media/discovery/discovery_download_queue.dart';
 import 'package:fushi_engine/media/discovery/discovery_models.dart';
 import 'package:fushi_engine/media/torrent/anime_download_config.dart';
 import 'package:fushi_engine/utils/misc/resumable_downloader.dart';
+import '../../helpers/real_until.dart';
 
 /// 记录 update / stop 顺序的假保活（BUG-2714）。
 class _RecordingKeepAlive implements DownloadKeepAlive {
@@ -44,10 +45,7 @@ DiscoveryResourceItem _item(String id) => DiscoveryResourceItem(
 );
 
 Future<void> _waitFor(bool Function() condition) async {
-  for (int i = 0; i < 500 && !condition(); i++) {
-    await Future<void>.delayed(const Duration(milliseconds: 10));
-  }
-  expect(condition(), isTrue);
+  await untilReal(condition, what: 'condition()');
 }
 
 VideoDownloadJobRow _job(

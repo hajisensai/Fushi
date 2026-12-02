@@ -27,7 +27,7 @@ import 'package:analyzer/dart/ast/visitor.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../helpers/control_dependence_scan.dart';
-import '../helpers/source_guard.dart';
+import '../helpers/dart_decl_ast.dart' show nodesOf, variableInitializerIn;
 
 /// [node] 是不是一句（可带 await 的）`showShellTabForTest(HomeTab.<tab>)`。
 bool _isShowCall(Expression node, String tab) {
@@ -85,6 +85,22 @@ bool _constructs(AstNode node, String widget) => switch (node) {
     name == widget,
   _ => false,
 };
+
+/// `HomeTab.<名>` 的名；别的表达式返回 null。
+String? _homeTabMemberOf(Expression e) => switch (e) {
+  PrefixedIdentifier(
+    prefix: SimpleIdentifier(name: 'HomeTab'),
+    :final SimpleIdentifier identifier,
+  ) =>
+    identifier.name,
+  _ => null,
+};
+
+/// 恰好一个位置实参、且是 `HomeTab.<名>` 时取名。
+String? _homeTabMember(ArgumentList args) =>
+    args.arguments.length == 1 && args.arguments.single is! NamedArgument
+    ? _homeTabMemberOf(args.arguments.single.argumentExpression)
+    : null;
 
 class _ConstructionFinder extends RecursiveAstVisitor<void> {
   _ConstructionFinder(this.widget);
@@ -224,40 +240,60 @@ void main() {
     });
   });
 
-  /// [homeShellTabNotifier] 的初值（`HomeTab.<名>` 里的名）。
+  /// [homeShellTabNotifier] 的初值（`HomeTab.<名>` 里的名），按语法树取构造实参。
   String notifierInitialTab() {
-    final String src = maskCommentsAndStrings(
-      File('lib/src/models/home_tab.dart').readAsStringSync(),
+    final Expression init = variableInitializerIn(
+      parseDartUnit(File('lib/src/models/home_tab.dart').readAsStringSync()),
+      'homeShellTabNotifier',
     );
-    final RegExpMatch? m = RegExp(
-      r'homeShellTabNotifier\s*=\s*ValueNotifier<HomeTab>\(\s*HomeTab\.(\w+)',
-    ).firstMatch(src);
-    expect(m, isNotNull, reason: '找不到 homeShellTabNotifier 的初值');
-    return m!.group(1)!;
+    final String? tab = switch (init) {
+      InstanceCreationExpression(:final ArgumentList argumentList) ||
+      MethodInvocation(
+        :final ArgumentList argumentList,
+      ) => _homeTabMember(argumentList),
+      _ => null,
+    };
+    expect(tab, isNotNull, reason: '找不到 homeShellTabNotifier 的初值：$init');
+    return tab!;
   }
 
   /// lib 里覆写了 shellTab 的顶层 tab 页：widget 类名 → `HomeTab` 成员名。
+  /// 按语法树认「State 类 extends BaseModuleTabPageState<W>」与它的
+  /// `HomeTab get shellTab => HomeTab.X;`，注释掉的声明不是 AST 节点。
   Map<String, String> shellTabPages() {
     final Map<String, String> pages = <String, String>{};
-    final RegExp stateDecl = RegExp(
-      r'class\s+\w+\s+extends\s+BaseModuleTabPageState<(\w+)>',
-    );
-    final RegExp shellTab = RegExp(
-      r'HomeTab\s+get\s+shellTab\s*=>\s*HomeTab\.(\w+)\s*;',
-    );
     for (final FileSystemEntity e in Directory(
       'lib',
     ).listSync(recursive: true)) {
       if (e is! File || !e.path.endsWith('.dart')) continue;
-      final String src = maskCommentsAndStrings(
-        e.readAsStringSync().replaceAll('\r\n', '\n'),
-      );
-      for (final RegExpMatch decl in stateDecl.allMatches(src)) {
-        final int open = src.indexOf('{', decl.end);
-        if (open < 0) continue;
-        final String body = methodBody(src, src.substring(decl.start, open));
-        final RegExpMatch? tab = shellTab.firstMatch(body);
-        if (tab != null) pages[decl.group(1)!] = tab.group(1)!;
+      final String text = e.readAsStringSync();
+      if (!text.contains('BaseModuleTabPageState')) continue;
+      for (final ClassDeclaration c in nodesOf<ClassDeclaration>(
+        parseDartUnit(text),
+      )) {
+        final NamedType? superclass = c.extendsClause?.superclass;
+        final List<TypeAnnotation>? typeArgs =
+            superclass?.typeArguments?.arguments;
+        if (superclass?.name.lexeme != 'BaseModuleTabPageState' ||
+            typeArgs == null ||
+            typeArgs.length != 1 ||
+            typeArgs.single is! NamedType) {
+          continue;
+        }
+        for (final ClassMember m in c.body.members) {
+          if (m is! MethodDeclaration ||
+              !m.isGetter ||
+              m.name.lexeme != 'shellTab') {
+            continue;
+          }
+          final FunctionBody body = m.body;
+          final String? tab = body is ExpressionFunctionBody
+              ? _homeTabMemberOf(body.expression)
+              : null;
+          if (tab != null) {
+            pages[(typeArgs.single as NamedType).name.lexeme] = tab;
+          }
+        }
       }
     }
     return pages;

@@ -8,6 +8,7 @@ import 'package:crypto/crypto.dart' as crypto;
 import 'package:test/test.dart';
 
 import '../../tool/patched_pub.dart';
+import '../helpers/real_until.dart';
 
 /// fushi/tool/patched_pub.dart：打过补丁的第三方包按内容寻址放在 pub cache 之外，
 /// 每个 checkout 用自己的链接指过去；全局 pub cache 永远不被补丁改写。
@@ -619,13 +620,14 @@ Future<void> main(List<String> a) async {
     await p.exitCode;
     // Windows 在进程结束后异步释放它的文件锁（LockFileEx 文档：取决于系统资源），
     // 所以这里给几秒让锁落地；gc 自己从不等，下次 sync 再看。
-    for (int i = 0; i < 50 && Directory(dir).existsSync(); i++) {
-      gcStore(env(a, <String>[]), now: later);
-      if (Directory(dir).existsSync()) {
-        await Future<void>.delayed(const Duration(milliseconds: 100));
-      }
-    }
-    expect(Directory(dir).existsSync(), isFalse, reason: '属主被杀，残骸要清');
+    await untilReal(
+      () {
+        gcStore(env(a, <String>[]), now: later);
+        return !Directory(dir).existsSync();
+      },
+      what: '属主被杀，残骸要清',
+      interval: const Duration(milliseconds: 100),
+    );
     expect(File('$dir$kOwnerSuffix').existsSync(), isFalse);
   });
 

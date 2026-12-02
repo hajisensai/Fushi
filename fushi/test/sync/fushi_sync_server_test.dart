@@ -8,6 +8,7 @@ import 'package:fushi_engine/sync/fushi_sync_server.dart';
 import 'package:fushi/src/sync/sync_utils.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
 import '../support/app_host_test_assembly.dart';
+import '../helpers/real_until.dart';
 
 void main() {
   group('FushiSyncServer', () {
@@ -217,16 +218,13 @@ void main() {
       put.contentLength = 6;
       put.add(utf8.encode('new'));
       await put.flush();
-      bool tempSeen = false;
-      for (int i = 0; i < 250 && !tempSeen; i++) {
-        tempSeen = book.listSync().any(
+      await untilReal(
+        () => book.listSync().any(
           (FileSystemEntity e) => e.path.contains('.fushi-put-'),
-        );
-        if (!tempSeen) {
-          await Future<void>.delayed(const Duration(milliseconds: 20));
-        }
-      }
-      expect(tempSeen, isTrue, reason: '请求体在写同目录的临时文件');
+        ),
+        what: '请求体在写同目录的临时文件',
+        interval: const Duration(milliseconds: 20),
+      );
       expect(target.readAsStringSync(), 'old');
       final HttpClientRequest find = await client.openUrl(
         'PROPFIND',

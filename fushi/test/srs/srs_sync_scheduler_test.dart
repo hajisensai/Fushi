@@ -7,6 +7,8 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:analyzer/dart/ast/ast.dart'
+    show BlockFunctionBody, FunctionBody;
 import 'package:drift/drift.dart' show DatabaseConnection;
 import 'package:drift/native.dart';
 import 'package:fake_async/fake_async.dart';
@@ -37,6 +39,7 @@ import 'package:fushi_engine/sync/sync_asset_store.dart';
 import 'package:fushi_srs/fushi_srs.dart' show FfiFsrsEngine;
 import 'package:path/path.dart' as p;
 
+import '../helpers/dart_decl_ast.dart';
 import 'srs_test_support.dart';
 
 /// 列目录不带修改时间的后端（拿不到服务器时间）。
@@ -1205,10 +1208,18 @@ void main() {
       ).readAsStringSync();
       expect(src, contains('isSrsAutoSyncEnabled()'));
       // 通道后置步骤与互联快速通道走 autoSyncWithBackend，本机写入后的推送走 autoPush。
+      // _postRun 的第一条语句就是经开关的 autoSyncWithBackend（按语法树判，注释不算）。
+      final FunctionBody postRun = DartSource.file(
+        'lib/src/srs/srs_app_runtime.dart',
+      ).body('_postRun');
       expect(
-        RegExp(
-          r'_postRun\(SyncRemote backend\) async \{\s*(final SrsSync2Report\? r =\s*)?await sync\.autoSyncWithBackend\(backend\);',
-        ).hasMatch(src),
+        postRun is BlockFunctionBody &&
+            postRun.block.statements.isNotEmpty &&
+            countExpressions(
+                  postRun.block.statements.first,
+                  'await sync.autoSyncWithBackend(backend)',
+                ) ==
+                1,
         isTrue,
       );
       expect(

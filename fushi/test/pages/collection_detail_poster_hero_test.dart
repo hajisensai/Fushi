@@ -13,6 +13,7 @@ import 'package:fushi/src/media/collections/collection_art_scrape.dart';
 import 'package:fushi/src/media/detail/media_poster_detail.dart';
 import 'package:fushi/src/media/metadata/book_art_store.dart';
 import 'package:fushi/src/pages/implementations/media_collection_grid_detail_page.dart';
+import '../helpers/pump_real_until.dart';
 
 /// 合集详情页头部（重设计外壳，2026-11-16 所有者「封面显示位置有问题」「合集样式
 /// 都改成这种」）：所有合集都是同一个海报 hero（[MediaPosterDetailHero]）——横版
@@ -59,12 +60,13 @@ void main() {
     final Finder hero = find.byKey(
       const ValueKey<String>('collection_detail_poster_hero'),
     );
-    for (int i = 0; i < 50 && hero.evaluate().isEmpty; i++) {
-      await tester.pump(const Duration(milliseconds: 20));
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 20)),
-      );
-    }
+    await pumpRealUntil(
+      tester,
+      () => hero.evaluate().isNotEmpty,
+      what: 'hero.evaluate().isNotEmpty',
+      realStep: const Duration(milliseconds: 20),
+      pumpStep: const Duration(milliseconds: 20),
+    );
     await tester.pumpAndSettle();
   }
 

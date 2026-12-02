@@ -17,6 +17,9 @@ import 'package:fushi_torrent/fushi_torrent.dart'
 import 'package:fushi_web_core/fushi_web_core.dart' show kFushiWebCoreSpec;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
+import 'package:analyzer/dart/ast/ast.dart' show Expression;
+
+import '../helpers/dart_decl_ast.dart';
 
 /// 守卫：第一方原生库的 Dart spec（[NativeLibrarySpec]，加载一律经 [NativeLibraryLoader]）与登记表
 /// `native/crates.json` 逐项相等。登记表是名字、产物文件名、环境变量、ABI 握手符号、硬依赖与否的唯一
@@ -51,9 +54,6 @@ void main() {
   ];
 
   test('源码里声明的 spec 正是这里比对的这一组，且覆盖登记表里每个带 Dart 绑定包的库', () {
-    final RegExp decl = RegExp(
-      r"NativeLibrarySpec(?:\.rust)?\(\s*name:\s*'([a-z0-9_]+)'",
-    );
     final Map<String, List<String>> declared = <String, List<String>>{};
     final List<Directory> roots = <Directory>[
       Directory(p.join(repo, 'fushi', 'lib')),
@@ -66,8 +66,15 @@ void main() {
       if (!root.existsSync()) continue;
       for (final File f in root.listSync(recursive: true).whereType<File>()) {
         if (!f.path.endsWith('.dart')) continue;
-        for (final RegExpMatch m in decl.allMatches(f.readAsStringSync())) {
-          (declared[m[1]!] ??= <String>[]).add(
+        // 按语法树认 `NativeLibrarySpec(name: '…')` / `NativeLibrarySpec.rust(…)`：
+        // 注释里的示例不算。
+        for (final Expression spec in callsNamed(
+          DartSource(f.readAsStringSync()).unit,
+          'NativeLibrarySpec',
+        )) {
+          final Expression? name = namedArgumentOf(spec, 'name');
+          if (name == null) continue;
+          (declared[stringValue(name)] ??= <String>[]).add(
             p.relative(f.path, from: repo).replaceAll(r'\', '/'),
           );
         }
