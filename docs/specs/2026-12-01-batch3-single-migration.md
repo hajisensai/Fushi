@@ -182,7 +182,7 @@ sealed class StoredPath {
 
 `media_sources` 行就是用户命名的外部库根（修正版「libraryScanRoot」）：来源里的文件存 `fushi-src://<id>/<rel>`，服务端换挂载点 / 用户换来源根只改 `media_sources.root_path`。`root_path` 本身仍存绝对路径（它是根的定义，不是引用）。
 
-**运行期解析**：引擎 `RootRegistry`（`fushi_engine/lib/foundation/engine_paths.dart` 旁），app 在 `AppPaths.resolve` 后注册、服务端由 `ServerPaths` 注册；`enginePaths.resolve(StoredPath) → String` 是唯一把它变成文件路径的地方。
+**运行期解析**：`RootRegistry`（**落地偏离**，D2-core #4799：放在 `fushi_core/lib/src/storage/root_registry.dart`，不在 `fushi_engine/lib/foundation/engine_paths.dart` 旁——读写路径列的不只是引擎，`fushi_audio` 等只依赖 `fushi_core` 的包也要在仓库边界换算，且 v183 迁移与 `PrefsCore` 的读出换算都在 core；它是纯 Dart 的字符串换算，放 core 不碰平台）。形态是**每个 isolate 一份的全局实例** `rootRegistry`：宿主在根解析完成后、开库前 `registerRoots(StorageRootTable)`（app：`AppPaths.resolve` 后；服务端：`ServerPaths`），开库后 `bindDatabaseDefinedRoots(db)` 登记库里定义的根（本地来源根、下载根偏好）并随 `media_sources` / 偏好变化更新，订阅随这一代连接关闭取消；数据根迁移后重新 `registerRoots`。没登记就解析是编程错误，抛 `StateError`。测试隔离：用例 `setUp` 里 `registerRoots(...)`、`tearDown` 里 `rootRegistry.reset()`（`@visibleForTesting`）。`rootRegistry.resolve(StoredPath) → String`（解析不了抛 `UnresolvableStoredPathException`）/ `tryResolve → String?` 是唯一把它变成文件路径的地方，没有「解析不了就返回逻辑路径文本」的回退：读者拿 `tryResolve` 的 null 走「文件不在」分支，出 wire 时解析不了就不发该字段（或按协议发 null）。写入方向 `toStored(String) → StoredPath`；编码 / JSON 列与路径类偏好值的写入遇到解不开的值抛 `UnstorablePathValueException`，读出方向遇到解不开的值原值交回并计数（`PathValueReadDiagnostics`）。v183 与运行期判根共用 `StoredPathMapper` 一份实现。下游 D2-server / D2-app 到 `fushi_core` 找注册口。
 
 **清单**：`path_rebase_coverage.dart` 的 169 列声明下沉为 `fushi_core/lib/src/database/stored_path_inventory.dart`，按 `TableInfo` + `GeneratedColumn` 键控（不再用字符串表名），每项给出：`shape`（裸路径 / 10 种 JSON 形态之一）、`ledger`（D3 是否记账、`owner_kind`、`is_dir`）。守卫改为结构断言：遍历 `allTables` 的每个 `TextColumn`，必须在清单里（是路径列或显式 `notAPath`），不再扫源码。路径类偏好键的值形态写在 `PrefKey` 声明上（新字段 `pathShape`），v183 从 `DatabaseHostContext.prefRegistry` 读。
 
@@ -562,7 +562,7 @@ Jimaku 意图、非视频内容种类已被导入器映射进 `video_download_jo
 | 文件 | 改动 | 所属 PR |
 |---|---|---|
 | `packages/fushi_server/lib/src/server_runtime.dart` | 开库传 `DatabaseHostContext`（`ServerPaths` 的根 + 服务端偏好登记表）；启动任务表加 `d2/layout_server`；起 E5 worker、D3 回收器 | P0（上下文）、D2-server、E5、D3 |
-| `packages/fushi_server/lib/src/server_paths.dart` | 向引擎 `RootRegistry` 注册根；词典区域与 app 同布局 | D2-server |
+| `packages/fushi_server/lib/src/server_paths.dart` | 向 `fushi_core` 的 `rootRegistry` 注册根（§3.1 落地偏离）；词典区域与 app 同布局 | D2-server |
 | `packages/fushi_server/lib/src/backup/server_backup.dart` | manifest 3；读 2 时的源根 | D2-server |
 | `packages/fushi_server/lib/src/library_scanner.dart` | 改用 `SourceEntryStore`；删逐文件抽封面；`pruneMissing` 改查 `state = missing` | E3、E5 |
 | host 端点（引擎内，与 app 当 host 共用） | 改读 `VideoProgressStore` / 有声书两张表 / `MangaProgressStore` | H1、I2、L1 |
@@ -597,7 +597,7 @@ Jimaku 意图、非视频内容种类已被导入器映射进 `video_download_jo
 | **B5** | §3.12 | `fushi/lib/src/sync/{interconnect_sync_backend.dart,sync_repository.dart,interconnect_host_channel.dart,video_remote_client.dart,remote_book_source_host.dart}`、`profile/profile_repository.dart`、`fushi_engine` 新 `host_identity.dart` | 无 | 立即 |
 | **M2a Mihon 偏好** | §3.10 前半 | `mihon_manager.dart`、`mihon_bridge_runtime.dart`、`android/.../MihonPreferenceBridge.kt`、`MihonChannelHandler.kt` | 无 | 立即 |
 | **N1** | §3.11 | `fushi/lib/src/media/torrent/**`、`download_actions.dart`、`anime_download_dialog.dart`、`browse_page.dart`、`media_collection_detail_page.dart`、`media_link_opener.dart`、`ctl_anime_download_routes.dart`、`app_model.dart`（装配） | P0（宿主步骤执行器） | 立即 |
-| **D2-core** | 清单下沉、`d2/*` 段、列改 `StoredPathConverter`、`RootRegistry`、引擎仓库签名改 `StoredPath` | `fushi_core/lib/src/database/{stored_path_inventory.dart(新),migrations/v183/d2_*.dart,tables.dart,database.g.dart}`、`fushi_engine/lib/foundation/engine_paths.dart`、引擎各仓库 | P0 | P0 合入后 |
+| **D2-core** | 清单下沉、`d2/*` 段、列改 `StoredPathConverter`、`RootRegistry`、引擎仓库签名改 `StoredPath` | `fushi_core/lib/src/database/{stored_path_inventory.dart(新),stored_path_roots.dart(新),migrations/v183/d2_*.dart,tables.dart,database.g.dart}`、`fushi_core/lib/src/storage/{root_registry.dart,stored_path_mapper.dart,stored_path_shape.dart}(新)`（`RootRegistry` 在 core，见 §3.1 落地偏离）、引擎各仓库 | P0 | P0 合入后 |
 | **I1** | §3.7 | `fushi_core/.../migrations/v183/i1_*.dart`、`packages/fushi_audio/lib/src/audiobook/**`、`audiobook_session_launcher.dart`、`epub_backed_srt_book.dart`、同步 / host 有声书段 | P0 | P0 合入后 |
 | **I2** | §3.8 | `migrations/v183/i2_*.dart`、`audiobook_repository.dart`、备份 / 合并 / 同步 / host 里的 `audiobook_*` 前缀、`tables.dart`（删 `follow_audio`） | P0；与 I1 并行（数据不相依），代码上用 I1 的 `AudiobookIdentity` 类型（P0 先放空壳） | P0 合入后 |
 | **H1** | §3.6 | `migrations/v183/h1_*.dart`、`fushi_engine/lib/media/video/progress/**(新)`、`video_fushi_page.dart`、`web_video_fushi_page.dart`、`video_fushi/web_source.part.dart`、`video_player_controller.dart`、`remote_video_resume.dart`、host 视频段、`sync/`、`tables.dart`（删三列） | P0 | P0 合入后 |
