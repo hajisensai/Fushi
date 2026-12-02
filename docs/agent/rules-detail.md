@@ -102,7 +102,7 @@
 
 ## 合并后必跑目录枚举型守卫
 
-- **每条 PR 合入 `develop` 后固定加跑「目录枚举型守卫」整批**（51 条，一条命令 ~62 秒）——这批守卫用 `listSync(recursive: true)` 扫 `lib/` / `test/` / `integration_test/` 全树，**新 PR 的新文件自动落进它们的扫描面，而定向测试按功能域挑，结构上永远挑不到它们**。实测代价：不跑就是「刚合的 PR 把红带进 develop」，一天翻车四次、其中一条在 develop 上躺了一整天跨 5 条 PR；跑了之后累计 30 条合并零红。完整清单、单条命令、以及「清单过期了怎么按行为反向枚举重新推导」见 [docs/agent/fast-workflow.md](fast-workflow.md) 的「合并后必跑：目录枚举型守卫清单」。
+- **每条 PR 合入 `develop` 后在合并结果上对合并区间跑一次选测**（`pre_push_check.dart --app-tests-only --base=<合并前 develop>`），目录枚举型守卫按它们声明的扫描面被选中——这批守卫用 `listSync(recursive: true)` 扫 `lib/` / `test/` / `integration_test/` 全树，**新 PR 的新文件自动落进它们的扫描面，而定向测试按功能域挑，结构上永远挑不到它们**。实测代价：不跑就是「刚合的 PR 把红带进 develop」，一天翻车四次、其中一条在 develop 上躺了一整天跨 5 条 PR；跑了之后累计 30 条合并零红。2026-12-02 起扫描面不再是手写清单（手写表漏了 `regex_declaration_body_guard_test`），由每条守卫在自己文件里 `// tests-for-changes:` 声明、`scan_scope_declaration_guard_test.dart` 守漏声明；细节见 [docs/agent/fast-workflow.md](fast-workflow.md) 的「合并后必跑：目录枚举型守卫」。
 
 ## Android 真机优先
 
