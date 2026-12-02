@@ -6383,7 +6383,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
 
   /// 远端视频开播位置（TODO-653/885）：在 host 真相（[info] 随清单带回的整书 positionMs，
   /// 仅对起播集 [episodeIndex]==currentEpisode 有意义）与本地按集断点之间「取较新时间
-  /// 戳」（[resolvePositionLww]）。host 进度新于本地时跨设备恢复；本地新于 host 时
+  /// 戳」（[VideoProgressStore.resumePoint]）。host 进度新于本地时跨设备恢复；本地新于 host 时
   /// 不被旧 host 回退。非起播集清单不带进度，只比本地按集断点与互联 host 按集断点。
   /// BUG-4304：本机断点读库（不读 prefsRepo 内存缓存——互联 sweep / 冲突弹窗只写库）、
   /// 互联 host 再读一次此刻断点，见 [resolveRemoteVideoResumeMs]。首开与换集 / 连播
@@ -6412,7 +6412,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
 
   /// 远端视频断点位置持久化（controller 每秒至多一次回调 / flush / dispose）。
   ///
-  /// 断点落本机进度表（[_recordProgress]，与本地 [_persistPosition] 同一个写入口；
+  /// 断点落本机进度表（[_recordProgress]，与本地 [_recordLocalProgress] 同一个写入口；
   /// 离线时仍可恢复）。[identity] 是**这个位置所属那一程**的身份（载入时绑进控制器的
   /// 写入回调、换集时由旧一程的收尾传入），不在写入时现读「当前集」——换集途中旧播放器
   /// 的最后几拍不会落到新一集的键上。键：合集模式 = (成员 id, 0)（成员天然隔离，书架
@@ -6425,7 +6425,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   /// TODO-653：落了本机就把同一拍（同一个戳）best-effort 上报到 host（跨设备同步真相
   /// 源）。上报失败（离线 / 旧 host 无端点）只记日志不抛——本机已写，不阻塞播放也不丢
   /// 进度。
-  Future<void> _persistRemotePosition(
+  Future<void> _recordAndReportRemoteProgress(
     EpisodeIdentity identity,
     int posMs,
   ) async {
@@ -6605,7 +6605,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
       flush: (EpisodeIdentity identity, int? positionMs) =>
           positionMs == null || identical(identity, EpisodeIdentity.unopened)
           ? Future<void>.value()
-          : _persistRemotePosition(identity, positionMs),
+          : _recordAndReportRemoteProgress(identity, positionMs),
     );
   }
 
@@ -7436,9 +7436,9 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
         ? null
         : _isRemote
         ? (String _, int posMs) => _remoteTeardown.track(
-            () => _persistRemotePosition(loadSeq.identity, posMs),
+            () => _recordAndReportRemoteProgress(loadSeq.identity, posMs),
           )
-        : _persistPosition;
+        : _recordLocalProgress;
     if (!mounted || !loadSeq.isCurrent) {
       releaseOwnInitialController(); // BUG-772：在途结束（页已卸载 / 本程作废），清标记
       return;
@@ -8116,7 +8116,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   ///
   /// 统一合集 Phase 3 起每集是独立视频行 → 恒按 `(uid, 0)` 记。本机作为互联 host
   /// 时对端经 host 端点读的也是这一行（`video_progress`），本机自看的进度对端照样拿得到。
-  Future<void> _persistPosition(String uid, int posMs) async {
+  Future<void> _recordLocalProgress(String uid, int posMs) async {
     // 原盘「全部播放」：位置在整条播放列表上，记到播放头所在的那一集、按那一集自己的
     // 时间轴与片长（播放器的时长是整条播放列表，BUG-5312 / BUG-5356）。
     final ({String uid, int positionMs, int durationMs})? episode =

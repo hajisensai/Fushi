@@ -361,7 +361,7 @@ void main() {
   test(
     'per-episode position survives a playlistJson round-trip via repo',
     () async {
-      // Mirrors the exit-flush path: VideoFushiPage._persistPosition encodes the
+      // Mirrors the exit-flush path: VideoFushiPage._recordLocalProgress encodes the
       // updated _episodes back to playlistJson; on re-open _init reads
       // entry.positionMs and seeks there. This locks the persistence half.
       final db = FushiDatabase.forTesting(NativeDatabase.memory());
@@ -404,7 +404,7 @@ void main() {
         currentEpisode: Value(3),
       ),
     );
-    // 本机播放路径留下的进度 + 镜像键（video_fushi_page._persistPosition 同形）。
+    // 本机播放路径留下的进度 + 镜像键（video_fushi_page._recordLocalProgress 同形）。
     await repo.progress.putPosition(
       const VideoProgressKey('video/ep2'),
       positionMs: 2000,

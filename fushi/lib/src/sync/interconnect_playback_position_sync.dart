@@ -253,8 +253,8 @@ class InterconnectPlaybackPositionSync {
       BookProgressSyncAction.applyRemote => remote,
       BookProgressSyncAction.pushLocal ||
       BookProgressSyncAction.conflict => local,
-      BookProgressSyncAction.synced =>
-        remote.updatedAtMs > local.updatedAtMs ? remote : local,
+      // 两端位置相同，只剩戳：取较新者（位置 LWW 的唯一规则，平局留本机的戳）。
+      BookProgressSyncAction.synced => newestVideoPosition(local, remote),
     };
   }
 

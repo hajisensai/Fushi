@@ -12,7 +12,7 @@ import 'package:fushi_engine/media/video/youtube_source_resolver.dart'
 
 /// 网页档（站点视频）一集打开后续播到 Fushi 记下的进度（反馈 2ajU2PuEDA）。
 ///
-/// 网页档每秒把播放头写进这一集书的进度（`video_progress`，`_persistWebPosition`），但从前
+/// 网页档每秒把播放头写进这一集书的进度（`video_progress`，`_recordWebProgress`），但从前
 /// 打开时没有任何一处读它：续播只能靠站点账号自己的书签，不登录 YouTube 就每次从头。
 /// 本地 / mpv 流那条路径打开时按 `lastPositionMs` 起播，网页档在这里补上同一口径：
 /// 起点一律由 [resolveVideoStart] 定（用户的「断点续播」开关 [VideoResumeMode]、拍板台

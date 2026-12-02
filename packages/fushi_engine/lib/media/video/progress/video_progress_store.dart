@@ -18,6 +18,7 @@ import 'dart:async';
 
 import 'package:drift/drift.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/sync/position_lww.dart';
 
 /// 一条视频进度的身份。
 final class VideoProgressKey {
@@ -244,12 +245,13 @@ class VideoProgressStore {
       VideoProgress._fromRow(row),
   ];
 
-  /// 续播点：本机进度与一份已知的对端快照「取较新戳」（唯一 LWW，与互联 host 判定
-  /// `resolvePositionLww` 同口径：严格较新者胜，平局取较大位置）。
-  static VideoPositionStamp resumePoint(
-    VideoProgress local, {
+  /// 续播点：[key] 的本机断点与一份已知的对端快照「取较新戳」（[newestVideoPosition]，
+  /// 即 `resolvePositionLww`：严格较新者胜，平局取较大位置）。开播位置一律经这里
+  /// 算，不在调用方另写判定。只读。
+  Future<VideoPositionStamp> resumePoint(
+    VideoProgressKey key, {
     VideoPositionStamp? remoteSnapshot,
-  }) => newestVideoPosition(local.position, remoteSnapshot);
+  }) async => newestVideoPosition((await read(key)).position, remoteSnapshot);
 
   /// 进度变了就 emit（不带数据）。[videoUids] 给了就只看这几条视频。首次只登记基线。
   Stream<void> watch([Set<String>? videoUids]) {
@@ -641,18 +643,20 @@ class VideoProgressStore {
       );
 }
 
-/// 两份带戳断点取较新（严格较新者胜，平局取较大位置）；[b] 为 null 时就是 [a]。
+/// 两份带戳断点取较新：[a] 是本方（平局保留它的戳），[b] 为 null 时就是 [a]。规则不在
+/// 这里写——委托位置 LWW 的唯一定义 [resolvePositionLww]（严格较新者胜，平局取较大
+/// 位置），续播、清单卡片、落地与合并因此永远给出同一个胜者。
 VideoPositionStamp newestVideoPosition(
   VideoPositionStamp a,
   VideoPositionStamp? b,
-) {
-  if (b == null) return a;
-  if (b.updatedAtMs > a.updatedAtMs) return b;
-  if (a.updatedAtMs > b.updatedAtMs) return a;
-  return b.positionMs > a.positionMs
-      ? (positionMs: b.positionMs, updatedAtMs: a.updatedAtMs)
-      : a;
-}
+) => b == null
+    ? a
+    : resolvePositionLww(
+        localPositionMs: a.positionMs,
+        localUpdatedAtMs: a.updatedAtMs,
+        remotePositionMs: b.positionMs,
+        remoteUpdatedAtMs: b.updatedAtMs,
+      );
 
 final class _PendingWrite {
   const _PendingWrite({

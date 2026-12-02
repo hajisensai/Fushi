@@ -25,16 +25,28 @@ void main() {
   ).readAsStringSync().replaceAll('\r\n', '\n');
 
   test('video persistence and study collection reject review before writing', () {
+    // 本页一切断点写入（本地 / 网页档 / 远端流）都经 _recordProgress 这一个出口，
+    // 回看拦截只在它开头判一次；远端的「记进度 + 上报」以它返回的戳为准，没写就不报。
+    expect(
+      _body(video, '_recordProgress'),
+      startsWith('{if(_sourceReviewActive)return'),
+      reason: 'review must return before any persistence side effect',
+    );
     for (final String method in <String>[
-      '_persistPosition',
-      '_persistRemotePosition',
+      '_recordLocalProgress',
+      '_recordAndReportRemoteProgress',
     ]) {
       expect(
         _body(video, method),
-        startsWith('{if(_sourceReviewActive)return;'),
-        reason: 'review must return before any persistence side effect',
+        contains('_recordProgress('),
+        reason: 'every playback write goes through the single gated exit',
       );
     }
+    expect(
+      _body(video, '_recordAndReportRemoteProgress'),
+      contains('if(nowMs==null)return;'),
+      reason: 'nothing recorded (review / gated) means nothing reported',
+    );
     expect(
       _body(video, '_ensureWatchTracker'),
       startsWith('{if(_sourceReviewActive||_discLearningBlocked)return;'),

@@ -497,7 +497,7 @@ extension _VideoWebSource on _VideoFushiPageState {
     }
     controller.setDelayMs(_delayMs);
     controller.setSecondaryDelayMs(_secondaryDelayMs);
-    controller.onPositionWrite = _persistWebPosition;
+    controller.onPositionWrite = _recordWebProgress;
     _titleNotifier.value = row.title;
     session.mainFrameUrl.addListener(_onWebNav);
     _rebuild(() {
@@ -556,7 +556,7 @@ extension _VideoWebSource on _VideoFushiPageState {
   /// 进度写库：与本地书同一个写入口 [_recordProgress]（断点 + 片长），按远端流的门槛
   /// 记（[VideoProgressSource.remotePlayback]）：播放头近起点不算「看过」（站点自己从
   /// 片头起播 / 片头广告，不能把已有进度抹成 0）。
-  Future<void> _persistWebPosition(String uid, int posMs) async {
+  Future<void> _recordWebProgress(String uid, int posMs) async {
     await _recordProgress(
       VideoProgressKey(uid),
       posMs,
@@ -718,7 +718,7 @@ extension _VideoWebSource on _VideoFushiPageState {
     }
     final VideoBookRow bound = row;
     // 站内换到了另一集（落到另一本书上）：新一程，上一集还在途的任务（含各类任务票）
-    // 作废。网页档的断点由站点状态回调按书落（[_persistWebPosition]），旧一程没有要
+    // 作废。网页档的断点由站点状态回调按书落（[_recordWebProgress]），旧一程没有要
     // 另落的。
     _episodeSlot.open(
       _localEpisodeIdentity(bound.bookUid),

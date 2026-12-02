@@ -10,7 +10,7 @@ import '../../helpers/source_guard.dart' show compactCode;
 /// prefs 不写 `lastPositionMs`/`lastPlayedAt`，观看统计采集器也被 `!_isRemote` 一刀切
 /// 关掉——书架「继续观看 / 在看筛选 / 看完角标 / 合集续播选集」与观看统计对在 app 内
 /// 看 YouTube 全部失明。修复统一判据 `_bookRow != null`（= 书架书）：
-/// ① [_persistRemotePosition] 与书架读同一条进度（第 3 批 H1 起进度只在 `video_progress`）；
+/// ① [_recordAndReportRemoteProgress] 与书架读同一条进度（第 3 批 H1 起进度只在 `video_progress`）；
 /// ② 观看统计采集器按 `_bookRow != null` 建（互联远端仍不采集）。
 ///
 /// 页面依赖 media_kit 原生播放器，widget 层不可离线测试 → 落最强可落地层：源码切片守卫
@@ -24,17 +24,23 @@ void main() {
     'lib/src/pages/implementations/video_fushi_page.dart',
   ).readAsStringSync().replaceAll(String.fromCharCode(13), '');
 
-  // [_persistRemotePosition] 函数体切片（到下一个方法 doc 注释为止的窄窗口，避免同形
+  // [_recordAndReportRemoteProgress] 函数体切片（到下一个方法 doc 注释为止的窄窗口，避免同形
   // token 在别处抢匹配）。
   String persistRemoteSlice() {
-    final int start = pageSrc.indexOf('Future<void> _persistRemotePosition(');
-    expect(start, greaterThan(0), reason: '_persistRemotePosition 必须存在');
+    final int start = pageSrc.indexOf(
+      'Future<void> _recordAndReportRemoteProgress(',
+    );
+    expect(
+      start,
+      greaterThan(0),
+      reason: '_recordAndReportRemoteProgress 必须存在',
+    );
     final int end = pageSrc.indexOf('Future<void> _loadSingle', start);
     expect(end, greaterThan(start));
     return pageSrc.substring(start, end);
   }
 
-  test('① 书架流媒体书的断点与书架读同一条进度：_persistRemotePosition 经唯一写入口记 '
+  test('① 书架流媒体书的断点与书架读同一条进度：_recordAndReportRemoteProgress 经唯一写入口记 '
       '(keyUid, 集号)', () {
     // 第 3 批 H1：断点只在 `video_progress`，书架（经视图 `video_book_entries`）与远端
     // 续播读同一行，不再有「prefs 一份 + 行上一份」的写穿。

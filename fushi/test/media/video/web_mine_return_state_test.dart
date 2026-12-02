@@ -355,10 +355,10 @@ void main() {
       );
       final String onState = body(page, 'void _onState(', 'void _onKeyToken(');
       expect(onState, contains('if (_playheadIsUsers) {'));
-      // dispose / 切宿主档的 flush 与每秒一次的写入都经 [_persistPosition]，门在它开头。
+      // dispose / 切宿主档的 flush 与每秒一次的写入都经 [_recordProgress]，门在它开头。
       final String persist = body(
         page,
-        'Future<void> _persistPosition(int posMs) async {',
+        'Future<void> _recordProgress(int posMs) async {',
         'Future<void> _flushPosition() async {',
       );
       final int gate = persist.indexOf(
@@ -371,7 +371,7 @@ void main() {
         'Future<void> _flushPosition() async {',
         '/// 每条站点播放快照都过一次',
       );
-      expect(flush, contains('await _persistPosition(pos);'));
+      expect(flush, contains('await _recordProgress(pos);'));
       expect(flush, isNot(contains('.record(')));
     });
 

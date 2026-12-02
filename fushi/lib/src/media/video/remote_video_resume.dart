@@ -6,28 +6,16 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/video/host_episode_index.dart';
 import 'package:fushi_engine/media/video/progress/video_progress_store.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart'
-    show RemoteVideoInfo, resolvePositionLww;
+    show RemoteVideoInfo;
 
-/// 远端视频断点的 LWW 判定：本机库断点与一份已知的 host 断点「取较新时间戳」
-/// （[resolvePositionLww]）。非三方场景的库页卡片「看到 X」
-/// （[withLocalRemoteVideoPositions]）与开播位置（[resolveRemoteVideoResumeMs]）都走
-/// 这里（BUG-4304 / BUG-4303）。
-///
-/// 互联 host 上 sweep 同步的那个键（当前集 / 单视频 / 合集成员）不走这里：开播走与
-/// sweep 同一份三方判定（`InterconnectRemotePlaybackSession.startPositionFor`，
-/// BUG-4436），卡片也按同一份判定取值
-/// （[InterconnectPlaybackPositionSync.displayPosition]）——冲突待裁决时两处都是本机
-/// 位置，不会卡片写着 host 的进度、点开却从本机位置起播。LWW 只是读不到 host 作用域
-/// （离线）时两处共同的回退。
-PlaybackPosition newestRemoteVideoPosition({
-  required PlaybackPosition local,
-  required PlaybackPosition host,
-}) => resolvePositionLww(
-  localPositionMs: local.positionMs,
-  localUpdatedAtMs: local.updatedAtMs,
-  remotePositionMs: host.positionMs,
-  remoteUpdatedAtMs: host.updatedAtMs,
-);
+// 远端视频断点的 LWW 判定只有一份：开播位置走 [VideoProgressStore.resumePoint]，库页
+// 卡片「看到 X」（已经一次读齐了本机断点）走它的同一条规则 [newestVideoPosition]
+// （BUG-4304 / BUG-4303）。互联 host 上 sweep 同步的那个键（当前集 / 单视频 / 合集
+// 成员）不走 LWW：开播走与 sweep 同一份三方判定
+// （`InterconnectRemotePlaybackSession.startPositionFor`，BUG-4436），卡片也按同一份
+// 判定取值（[InterconnectPlaybackPositionSync.displayPosition]）——冲突待裁决时两处都
+// 是本机位置，不会卡片写着 host 的进度、点开却从本机位置起播。LWW 只是读不到 host
+// 作用域（离线）时两处共同的回退。
 
 /// 清单条目带回的 host 断点属于哪一集：单视频 / 合集成员恒 0；host 播放列表是
 /// host 的当前集（清单只带这一集的进度，见播放页 `_resolveRemoteInitialPositionMs`
@@ -36,11 +24,11 @@ HostEpisodeIndex remoteVideoListedEpisode(RemoteVideoInfo info) =>
     info.isPlaylist ? info.currentEpisode : HostEpisodeIndex.single;
 
 /// 远端视频开播位置（TODO-653/885 → BUG-4304）：本机带戳断点、host 清单快照、
-/// 互联 host 此刻的断点三者「取较新时间戳」（[newestRemoteVideoPosition]）。
+/// 互联 host 此刻的断点三者「取较新时间戳」（[VideoProgressStore.resumePoint]）。
 /// 用于非三方场景（媒体服务器、host-playlist 非首集），以及互联三方判定
 /// （BUG-4436）读 host 失败时的离线回退（此时 [askHost] 为 false）。
 ///
-/// - 本机断点从进度表读（[VideoProgressStore.read]），与互联 sweep 同一口径：
+/// - 本机断点从进度表读（[VideoProgressStore.resumePoint] 内部读），与互联 sweep 同一口径：
 ///   sweep 把 host 的新断点落进表，续播就从新位置开始，不会让本机旧断点经实时上报
 ///   （戳 = now）盖掉 host 的新进度。
 /// - [listed] 是清单条目带回的 host 断点（清单不适用于这一集时传 `0@0`）。清单
@@ -58,9 +46,6 @@ Future<int> resolveRemoteVideoResumeMs({
   required PlaybackPosition listed,
   bool askHost = true,
 }) async {
-  final PlaybackPosition local = (await VideoProgressStore.of(
-    db,
-  ).read(VideoProgressKey(uid, episodeIndex: episodeIndex.value))).position;
   PlaybackPosition host = listed;
   if (askHost && client is InterconnectSyncBackend) {
     try {
@@ -68,14 +53,14 @@ Future<int> resolveRemoteVideoResumeMs({
         uid,
         episodeIndex: episodeIndex,
       );
-      host = newestRemoteVideoPosition(local: listed, host: live);
+      host = newestVideoPosition(listed, live);
     } catch (e) {
       debugPrint('[remoteVideoResume] host position read failed: $e');
     }
   }
-  final PlaybackPosition winner = newestRemoteVideoPosition(
-    local: local,
-    host: host,
+  final PlaybackPosition winner = await VideoProgressStore.of(db).resumePoint(
+    VideoProgressKey(uid, episodeIndex: episodeIndex.value),
+    remoteSnapshot: host,
   );
   return winner.positionMs < 0 ? 0 : winner.positionMs;
 }
@@ -92,7 +77,7 @@ Future<int> resolveRemoteVideoResumeMs({
 ///   断点落在 sweep 同步的键上（集号 ≤ 0）→ 三方判定
 ///   （[InterconnectPlaybackPositionSync.displayPosition]，BUG-4436）；
 /// - 其余（媒体服务器、host 播放列表非首集、读不到 host 作用域）→ 取较新时间戳
-///   （[newestRemoteVideoPosition]）。
+///   （[newestVideoPosition]，与开播的 [VideoProgressStore.resumePoint] 同一条规则）。
 ///
 /// 结论是清单那份的条目原样返回（同一对象）。
 Future<List<RemoteVideoInfo>> withLocalRemoteVideoPositions(
@@ -154,7 +139,7 @@ RemoteVideoInfo _withLocalPosition(
           remote: listed,
           snapshot: threeWay,
         )
-      : newestRemoteVideoPosition(local: local, host: listed);
+      : newestVideoPosition(local, listed);
   if (winner == listed) return info;
   return info.withPosition(
     positionMs: winner.positionMs,

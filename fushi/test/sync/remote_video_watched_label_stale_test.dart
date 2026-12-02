@@ -4,7 +4,7 @@
 /// 卡片「看到 0:40」）。开播位置（BUG-4304）早已认本机库断点，卡片与实际续播对不上。
 ///
 /// 修复：卡片断点 = 清单快照与本机库断点取较新（[withLocalRemoteVideoPositions]，
-/// 与开播判定共用 [newestRemoteVideoPosition]）；本机断点一变就发信号
+/// 与开播判定共用 `newestVideoPosition`）；本机断点一变就发信号
 /// （[VideoProgressStore.watch]）让页面重算。这里用真 host
 /// （`FushiSyncServer` + `LocalLibraryHostService`）、真互联后端与真 sweep。
 library;

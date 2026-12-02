@@ -794,7 +794,7 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
     );
     _studyClockGate.dispose();
     _studyAccrualClaim.release();
-    // 机器驱动的播放头不是用户的续播点，[_persistPosition] 自己会挡（[_playheadIsUsers]）。
+    // 机器驱动的播放头不是用户的续播点，[_recordProgress] 自己会挡（[_playheadIsUsers]）。
     unawaited(_flushPosition());
     final OverlayEntry? entry = _popupOverlayEntry;
     if (entry != null) {
@@ -998,7 +998,7 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
       );
       // 机器驱动的播放头（队列重放期间 / 制卡宿主页全程）不算观看进度、不计观看时长。
       if (_playheadIsUsers) {
-        _maybePersistPosition(pos);
+        _maybeRecordProgress(pos);
         _syncWatchTracker();
       }
     }
@@ -1134,17 +1134,17 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
 
   // ── 进度 / 统计登记（与视频页远端分支同口径）──────────────────────────
 
-  void _maybePersistPosition(int posMs) {
+  void _maybeRecordProgress(int posMs) {
     final int sec = posMs ~/ 1000;
     if (sec == _lastPersistedSec) return;
     _lastPersistedSec = sec;
-    unawaited(_persistPosition(posMs));
+    unawaited(_recordProgress(posMs));
   }
 
-  /// 续播点写库的唯一出口（每秒一次的 [_maybePersistPosition]、dispose / 切宿主档的
+  /// 续播点写库的唯一出口（每秒一次的 [_maybeRecordProgress]、dispose / 切宿主档的
   /// [_flushPosition] 都经这里），所以「不是用户的播放头不写」只在这里判一次。进度表按
   /// 远端流的门槛记（[VideoProgressSource.remotePlayback]：近起点不算看过）。
-  Future<void> _persistPosition(int posMs) async {
+  Future<void> _recordProgress(int posMs) async {
     if (!_playheadIsUsers || _row == null) return;
     try {
       await VideoProgressStore.of(_appModel.database).record(
@@ -1161,7 +1161,7 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
   Future<void> _flushPosition() async {
     final int? pos = _state?.positionMs;
     if (pos == null) return;
-    await _persistPosition(pos);
+    await _recordProgress(pos);
   }
 
   /// 每条站点播放快照都过一次（队列重放 / 制卡宿主页除外，见 [_playheadIsUsers]）：按需建 tracker、采样没在

@@ -289,10 +289,10 @@ extension _VideoEpisode on _VideoFushiPageState {
         final String uid = _activeBookUid;
         persistInBackground(
           persist: () => _webMode
-              ? _persistWebPosition(uid, curPos)
+              ? _recordWebProgress(uid, curPos)
               : _isRemote
-              ? _persistRemotePosition(leavingIdentity, curPos)
-              : _persistPosition(uid, curPos),
+              ? _recordAndReportRemoteProgress(leavingIdentity, curPos)
+              : _recordLocalProgress(uid, curPos),
           onPersistError: (Object error, StackTrace stack) => ErrorLogService
               .instance
               .log('VideoFushiPage.switchEpisodePersist', error, stack),

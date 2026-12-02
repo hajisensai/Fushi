@@ -275,24 +275,39 @@ void main() {
       expect(await store.knownDurationsMs(), <String, int>{'v1': 111});
     });
 
-    test('resumePoint：本机与对端快照取较新戳', () async {
+    test('resumePoint：读本机断点，与对端快照取较新戳', () async {
       await store.putPosition(key, positionMs: 1000, at: 10);
-      final VideoProgress local = await store.read(key);
       expect(
-        VideoProgressStore.resumePoint(
-          local,
+        await store.resumePoint(
+          key,
           remoteSnapshot: (positionMs: 9000, updatedAtMs: 20),
         ),
         (positionMs: 9000, updatedAtMs: 20),
       );
       expect(
-        VideoProgressStore.resumePoint(
-          local,
+        await store.resumePoint(
+          key,
           remoteSnapshot: (positionMs: 9000, updatedAtMs: 5),
         ),
         (positionMs: 1000, updatedAtMs: 10),
       );
-      expect(VideoProgressStore.resumePoint(local), local.position);
+      // 平局取较大位置，保留本机的戳（与 resolvePositionLww 同一份规则）。
+      expect(
+        await store.resumePoint(
+          key,
+          remoteSnapshot: (positionMs: 4000, updatedAtMs: 10),
+        ),
+        (positionMs: 4000, updatedAtMs: 10),
+      );
+      expect(await store.resumePoint(key), (positionMs: 1000, updatedAtMs: 10));
+      // 本机没有这一行：对端快照照样胜出。
+      expect(
+        await store.resumePoint(
+          const VideoProgressKey('none'),
+          remoteSnapshot: (positionMs: 7, updatedAtMs: 1),
+        ),
+        (positionMs: 7, updatedAtMs: 1),
+      );
     });
 
     test('watch：进度变了才发，只看给定的视频', () async {

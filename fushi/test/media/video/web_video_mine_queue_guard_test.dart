@@ -183,11 +183,11 @@ void main() {
       );
     });
 
-    test('续播点写库只有 _persistPosition 一个出口，且先过判据', () {
+    test('续播点写库只有 _recordProgress 一个出口，且先过判据', () {
       final String code = maskComments(page);
       expect(RegExp(r'\.record\(').allMatches(code), hasLength(1));
       final String persist = maskComments(
-        methodBody(page, 'Future<void> _persistPosition(int posMs) async'),
+        methodBody(page, 'Future<void> _recordProgress(int posMs) async'),
       );
       expect(persist, contains('.record('));
       final int gate = persist.indexOf(

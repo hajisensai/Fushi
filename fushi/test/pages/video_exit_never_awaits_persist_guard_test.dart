@@ -51,10 +51,10 @@ void main() {
       reason: '换集有本地 / 远端两条分支，两条都要不等落库',
     );
     for (final String awaited in <String>[
-      'await _persistPosition(',
+      'await _recordLocalProgress(',
       // 远端分支此前漏在外面：守卫只查了本地那个符号，用例名却声称覆盖了整个
       // episode.part，于是远端 await 稳稳地绿着通过。
-      'await _persistRemotePosition(',
+      'await _recordAndReportRemoteProgress(',
     ]) {
       expect(
         source,

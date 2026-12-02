@@ -22,9 +22,13 @@ import 'package:fushi_engine/media/video/metadata/video_metadata_models.dart'
     show VideoMetadataWork;
 import 'package:fushi_engine/media/video/metadata/video_metadata_provider.dart'
     show VideoMetadataLookup;
+import 'package:fushi_engine/sync/position_lww.dart';
 import 'package:fushi_engine/sync/video_metadata_manifest.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
+
+// 位置 LWW 的唯一定义在 position_lww.dart；host 端点与各调用方照旧经本库取用。
+export 'package:fushi_engine/sync/position_lww.dart' show resolvePositionLww;
 
 // ── 术语约定（命名统一轮审计词表）────────────────────────────────────────────
 //
@@ -2262,43 +2266,6 @@ class VideoPlaybackSyncState {
 }) => bUpdatedAtMs > aUpdatedAtMs
     ? (delayMs: bDelayMs, updatedAtMs: bUpdatedAtMs)
     : (delayMs: aDelayMs, updatedAtMs: aUpdatedAtMs);
-
-/// 播放位置跨设备冲突解决——「取较新时间戳」last-write-wins（LWW）。
-///
-/// 视频（TODO-653）与有声书（BUG-471）共用同一实现：历史上
-/// `resolveVideoPositionSync` 与 `resolveAudiobookPositionSync` 除注释外逐字节
-/// 相同，命名统一轮合并为本函数。纯函数。
-///
-/// host 收到 client 上报时用它决定是否覆盖已存进度，client 恢复 / 全量 sweep 时
-/// 用它在 host 真相与本地 prefs 之间选较新者。旧数据无独立时间戳记 0，被任何带
-/// 时间戳的对端进度盖过（向后兼容降级）。
-///
-/// [localPositionMs]/[localUpdatedAtMs] 一侧；[remotePositionMs]/[remoteUpdatedAtMs]
-/// 另一侧。返回胜出的 (位置, 更新时间)。两侧时间戳均为 0（都无记录）时返回较大位置
-/// （看/听得更远者胜），保留该时间戳。
-///
-/// 关系脚注（本轮未并入，合并需单独评审）：书籍进度 [resolveBookProgressSync] 是
-/// 同范式的双维（sectionIndex + normCharOffset）变体；云通道
-/// `SyncManager._determineSyncDirection` 是同范式的方向枚举变体（返回同步方向而非
-/// 胜者值，且带存储网格量化 tie-break）。
-({int positionMs, int updatedAtMs}) resolvePositionLww({
-  required int localPositionMs,
-  required int localUpdatedAtMs,
-  required int remotePositionMs,
-  required int remoteUpdatedAtMs,
-}) {
-  if (remoteUpdatedAtMs > localUpdatedAtMs) {
-    return (positionMs: remotePositionMs, updatedAtMs: remoteUpdatedAtMs);
-  }
-  if (localUpdatedAtMs > remoteUpdatedAtMs) {
-    return (positionMs: localPositionMs, updatedAtMs: localUpdatedAtMs);
-  }
-  // 时间戳相等（含都为 0）：取较大位置（看/听得更远者胜），保留该时间戳。
-  final int winnerPos = localPositionMs >= remotePositionMs
-      ? localPositionMs
-      : remotePositionMs;
-  return (positionMs: winnerPos, updatedAtMs: localUpdatedAtMs);
-}
 
 /// 旧名兼容：视频进度 LWW 已并入 [resolvePositionLww]。
 @Deprecated(
