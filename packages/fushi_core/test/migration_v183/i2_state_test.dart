@@ -32,7 +32,16 @@ INSERT INTO preferences ("key", value, updated_at) VALUES
   ('audiobook_follow_raw-book', 'b:false', 1764000505000),
   ('audiobook_health_overlay_m-audio-manga',
    '{"kind":"ok","pct":99,"reason":"rerun","at":1764000400000}', 1764000400000),
-  ('audiobook_health_overlay_ghost', '{"kind":"bad"}', 1764000400000);
+  ('audiobook_health_overlay_ghost', '{"kind":"bad"}', 1764000400000),
+  ('audiobook_speed_tagged-book', 'd:1.5', 1764000520000),
+  ('audiobook_health_overlay_x-audio-noat', '{"kind":"bad","pct":5}',
+   1764000530000),
+  ('audiobook_health_overlay_y-audio-badtype', '{"kind":"ok","pct":"99"}',
+   1764000540000);
+INSERT INTO audiobooks (id, book_key, audio_root, audio_paths_json,
+  alignment_format, alignment_path) VALUES
+  (3, 'x-audio-noat', 'E:/x', '[]', 'srt', 'E:/x/a.srt'),
+  (4, 'y-audio-badtype', 'E:/y', '[]', 'srt', 'E:/y/a.srt');
 UPDATE audiobooks SET follow_audio = 0 WHERE book_key = 'm-audio-manga';
 INSERT INTO profile_settings (id, profile_id, category, "key", value) VALUES
   (100, 2, 'pref', 'audiobook_speed_b-audio-epub', 'd:3.0'),
@@ -115,6 +124,12 @@ INSERT INTO profile_settings (id, profile_id, category, "key", value) VALUES
       'updated_at': 1764000510000,
     }, reason: 'v182 的倍速 / 音量是裸 toString()');
 
+    expect(
+      byKey.containsKey('tagged-book'),
+      isFalse,
+      reason: 'v182 readSpeed 是 double.tryParse，读 d:1.5 回落 1.0，不搬',
+    );
+
     expect(byKey['m-audio-manga']!['image_pause_sec'], 4);
     expect(
       byKey['m-audio-manga']!['follow_audio'],
@@ -141,6 +156,26 @@ INSERT INTO profile_settings (id, profile_id, category, "key", value) VALUES
       ).single['health_kind_raw'],
       'good',
       reason: '读不出的覆盖（b:true）不动行自身的健康度',
+    );
+    expect(
+      query(
+        'SELECT health_kind_raw, match_rate_pct, health_measured_at '
+        "FROM audiobooks WHERE book_key = 'x-audio-noat'",
+      ).single,
+      <String, Object?>{
+        'health_kind_raw': 'bad',
+        'match_rate_pct': 5,
+        'health_measured_at': null,
+      },
+      reason: '覆盖没记时刻写 NULL，不读墙钟（段输出要确定）',
+    );
+    expect(
+      query(
+        'SELECT health_kind_raw, match_rate_pct FROM audiobooks '
+        "WHERE book_key = 'y-audio-badtype'",
+      ).single,
+      <String, Object?>{'health_kind_raw': null, 'match_rate_pct': null},
+      reason: 'pct 不是数字：v182 的 as 抛异常、整份覆盖作废，这里同样丢弃',
     );
   });
 
@@ -181,12 +216,12 @@ INSERT INTO profile_settings (id, profile_id, category, "key", value) VALUES
     expect(row['kind'], 'db');
     final Object? detail = jsonDecode(row['detail_json']! as String);
     expect(detail, <String, Object?>{
-      'prefsMoved': 18,
-      'decodeFailed': 2,
+      'prefsMoved': 21,
+      'decodeFailed': 4,
       'progressRows': 3,
       'settingsRows': 3,
       'followFromColumn': 1,
-      'healthMerged': 1,
+      'healthMerged': 2,
       'healthOrphaned': 1,
       'profileSettingsDeleted': 1,
     });

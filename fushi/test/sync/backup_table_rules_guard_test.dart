@@ -167,6 +167,38 @@ void main() {
     }
   });
 
+  test(
+    'local-reapply surface never integer-FKs into package-restored tables',
+    () async {
+      // 覆盖导入后，回灌面里的表从本机快照整表拷回；被它外键指着的表若随包恢复，自增
+      // id 已换成备份包里的，回灌要么撞外键（整个回灌事务回滚）、要么挂到别的行上。
+      final FushiDatabase db = FushiDatabase.forTesting(
+        NativeDatabase.memory(),
+      );
+      addTearDown(db.close);
+      final Set<String> surface = backupLocalReapplySurfaceForTesting;
+      final List<String> offenders = <String>[];
+      for (final String table in surface) {
+        final rows = await db
+            .customSelect('PRAGMA foreign_key_list($table)')
+            .get();
+        for (final row in rows) {
+          final String target = row.read<String>('table');
+          if (!surface.contains(target)) {
+            offenders.add('$table.${row.read<String>('from')} -> $target');
+          }
+        }
+      }
+      expect(
+        offenders,
+        isEmpty,
+        reason:
+            '回灌面（设备本地 / 设置类别 / 配置档案层）的表只能外键指向同一回灌面；'
+            '指向随包恢复表的，改成跟着被指的表走（rowLevel FK cascade）',
+      );
+    },
+  );
+
   test('dictionary + local-audio export carries no row of any category-owned, '
       'device-local or private-trace table', () async {
     final built = await buildSource('PRIVATE');

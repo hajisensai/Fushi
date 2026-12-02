@@ -13,9 +13,13 @@
 ///    快照残留，v182 应用快照时就丢弃它们），删 `audiobooks.follow_audio` 列。
 ///
 /// 解码与 v182 的读口逐一对齐：整数键按 `getPrefTyped<int>` 的口径（带 `i:` 标签或裸
-/// 整数），倍速 / 音量按 v182 的 `double.tryParse(raw)`（v182 写的是裸 `toString()`，带
-/// `d:` / `i:` 标签的数值也收），布尔按 `b:` 标签或裸 `true` / `false`。v182 读不出值
-/// （回落到缺省）的行这里同样不搬、计数进 `detail_json` 的 `decodeFailed`。
+/// 整数），倍速 / 音量严格按 v182 的 `double.tryParse(raw)`（v182 写的是裸 `toString()`；
+/// 带 `d:` 等标签的值 v182 读不出、回落 1.0，这里同样不收），布尔按 `b:` 标签或裸
+/// `true` / `false`，健康度覆盖按 `_parseHealthOverlay`（字段类型不符时 v182 的 `as` 抛异常、
+/// 整份覆盖作废，这里同样整份丢弃）。v182 读不出值（回落到缺省）的行这里同样不搬、计数
+/// 进 `detail_json` 的 `decodeFailed`。
+///
+/// 段的输出只由库内容决定（不读墙钟），重入判据「崩溃重跑与一次跑完逐字节相同」才成立。
 ///
 /// 段与 `i1/identity` 在数据上互不依赖（两张表按 progress key 键控，不经
 /// `audiobook_identities`），只差「删 `follow_audio` 列前先读它」。
@@ -253,14 +257,9 @@ int? _decodeInt(String raw) {
   return v is int ? v : null;
 }
 
-/// v182 倍速 / 音量读口是 `double.tryParse(raw)`（写的是裸 `toString()`）；带 `d:` /
-/// `i:` 标签的数值也收。
-double? _decodeDouble(String raw) {
-  final double? plain = double.tryParse(raw);
-  if (plain != null) return plain;
-  final Object? v = PrefCodec.decodeUntyped(raw);
-  return v is num ? v.toDouble() : null;
-}
+/// v182 倍速 / 音量读口 `double.tryParse(raw)`（写的是裸 `toString()`）：解析失败 v182
+/// 回落 1.0，这里同样当读不出。
+double? _decodeDouble(String raw) => double.tryParse(raw);
 
 /// `getPrefTyped<bool>` 的口径：`b:` 标签，或裸 `true` / `false`。
 bool? _decodeBool(String raw) {
@@ -268,19 +267,33 @@ bool? _decodeBool(String raw) {
   return v is bool ? v : null;
 }
 
-/// v182 `AudiobookRepository._parseHealthOverlay` 的输入：一份 JSON 对象。
+/// v182 `AudiobookRepository._parseHealthOverlay` 能读出的覆盖：一份 JSON 对象，且
+/// `kind` / `reason` 是字符串或缺失、`pct` / `at` 是数字或缺失——否则 v182 的 `as` 抛异常、
+/// 整份覆盖作废（退回行自身的健康度），这里同样返回 null。
 Map<String, Object?>? _decodeHealthOverlay(String raw) {
   if (raw.isEmpty) return null;
+  final Object? m;
   try {
-    final Object? m = jsonDecode(raw);
-    return m is Map<String, Object?> ? m : null;
+    m = jsonDecode(raw);
   } on FormatException {
     return null;
   }
+  if (m is! Map<String, Object?>) return null;
+  bool stringOrNull(Object? v) => v == null || v is String;
+  bool numOrNull(Object? v) => v == null || v is num;
+  if (!stringOrNull(m['kind']) ||
+      !stringOrNull(m['reason']) ||
+      !numOrNull(m['pct']) ||
+      !numOrNull(m['at'])) {
+    return null;
+  }
+  return m;
 }
 
 /// 覆盖记录 → `audiobooks` 的 health 四列，与 v182 `_parseHealthOverlay` 读出来的值一致
-/// （kind 缺省 `unrun`；百分比越界当缺失；没记时刻取迁移时刻——v182 读到时也是取当时）。
+/// （kind 缺省 `unrun`；百分比越界当缺失）。没记时刻（v182 `updateHealthOverlay` 总会
+/// 写，只有畸形数据缺）写 NULL：v182 读到时取「当时」本就不是稳定值，`fromAudiobook`
+/// 读 NULL 得 epoch 0，健康度类别与百分比不变；不读墙钟，段输出才确定。
 AudiobooksCompanion _healthColumnsOf(Map<String, Object?> m) {
   final Object? kind = m['kind'];
   final Object? pct = m['pct'];
@@ -294,9 +307,7 @@ AudiobooksCompanion _healthColumnsOf(Map<String, Object?> m) {
     ),
     healthReason: Value<String?>(reason is String ? reason : null),
     healthMeasuredAt: Value<DateTime?>(
-      at is num
-          ? DateTime.fromMillisecondsSinceEpoch(at.toInt())
-          : DateTime.now(),
+      at is num ? DateTime.fromMillisecondsSinceEpoch(at.toInt()) : null,
     ),
   );
 }
