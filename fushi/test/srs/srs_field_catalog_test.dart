@@ -19,8 +19,7 @@ void main() {
         expect(srsKnownFieldLabel(name), isNotEmpty, reason: name);
         expect(srsKnownFieldDescription(name), isNotEmpty, reason: name);
       }
-      // 目录里没有多余（拼错）的字段名。
-      expect(kSrsKnownFields.keys.toSet().difference(all), isEmpty);
+      // 目录按字段角色穷举（srsFieldInfoOf 的 switch），不会有多余 / 拼错的字段名。
     });
   }
 

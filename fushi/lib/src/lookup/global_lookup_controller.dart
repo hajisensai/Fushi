@@ -606,7 +606,7 @@ class GlobalLookupController {
   }
 
   /// globalExternal scope 每个动作的**执行体登记处**——这个 scope 的动作不经
-  /// resolveKeyboard / 页面派发，全部由本控制器读绑定注册进 OS 级 hotkey_manager，
+  /// resolve / 页面派发，全部由本控制器读绑定注册进 OS 级 hotkey_manager，
   /// 于是「谁执行」在别处无处可查，只能在这里登记。
   ///
   /// ⚠️ 新增 globalExternal 动作必须在此登记一条，否则设置页照样渲染出可改键行、

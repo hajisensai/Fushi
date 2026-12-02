@@ -379,6 +379,7 @@ Future<void> _rebaseVideoPaths({
   required String? newVideosRoot,
 }) async {
   if (newVideosRoot == null || meta.videoFiles.isEmpty) return;
+  final PathContainment videosRoot = PathContainment.local(newVideosRoot);
   final FushiDatabase db = FushiDatabase.open(
     dbDirectory,
     access: _backupAccess,
@@ -388,12 +389,12 @@ Future<void> _rebaseVideoPaths({
       final String videoPath = _rebaseVideoPath(
         row.videoPath,
         meta.videoFiles,
-        newVideosRoot,
+        videosRoot,
       );
       final String? playlistJson = _rebaseVideoPlaylistJson(
         row.playlistJson,
         meta.videoFiles,
-        newVideosRoot,
+        videosRoot,
       );
       if (videoPath == row.videoPath && playlistJson == row.playlistJson) {
         continue;
@@ -413,17 +414,17 @@ Future<void> _rebaseVideoPaths({
 String _rebaseVideoPath(
   String oldPath,
   Map<String, String> sourcePathToArchiveRelative,
-  String newVideosRoot,
+  PathContainment videosRoot,
 ) {
   final String? relativePath = sourcePathToArchiveRelative[oldPath];
   if (relativePath == null) return oldPath;
-  return _reappliedVideoPath(newVideosRoot, relativePath);
+  return _reappliedVideoPath(videosRoot, relativePath);
 }
 
 String? _rebaseVideoPlaylistJson(
   String? playlistJson,
   Map<String, String> sourcePathToArchiveRelative,
-  String newVideosRoot,
+  PathContainment videosRoot,
 ) {
   if (playlistJson == null || playlistJson.isEmpty) return playlistJson;
   try {
@@ -438,7 +439,7 @@ String? _rebaseVideoPlaylistJson(
       final String rebased = _rebaseVideoPath(
         path,
         sourcePathToArchiveRelative,
-        newVideosRoot,
+        videosRoot,
       );
       if (rebased != path) {
         row['path'] = rebased;
@@ -452,20 +453,14 @@ String? _rebaseVideoPlaylistJson(
   }
 }
 
-String _reappliedVideoPath(String videosRoot, String archiveRelativePath) {
-  final String relative = archiveRelativePath.replaceAll(r'\', '/');
-  final String normalizedRelative = p.posix.normalize(relative);
-  if (relative.isEmpty ||
-      p.posix.isAbsolute(relative) ||
-      normalizedRelative == '..' ||
-      normalizedRelative.startsWith('../')) {
-    throw FormatException('Invalid backup video path: $archiveRelativePath');
-  }
-  final String targetPath = p.normalize(p.join(videosRoot, normalizedRelative));
-  final String canonicalRoot = p.canonicalize(videosRoot);
-  final String canonicalTarget = p.canonicalize(targetPath);
-  if (canonicalTarget != canonicalRoot &&
-      !p.isWithin(canonicalRoot, canonicalTarget)) {
+String _reappliedVideoPath(
+  PathContainment videosRoot,
+  String archiveRelativePath,
+) {
+  final String? targetPath = videosRoot.untrustedTarget(
+    archiveRelativePath.replaceAll(r'\', '/'),
+  );
+  if (targetPath == null) {
     throw FormatException('Invalid backup video path: $archiveRelativePath');
   }
   return targetPath;

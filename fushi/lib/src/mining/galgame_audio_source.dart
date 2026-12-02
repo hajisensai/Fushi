@@ -13,6 +13,7 @@ import 'package:fushi/src/mining/galgame_audio_encode.dart'
 import 'package:fushi/src/mining/gal_voice_dump_index.dart';
 import 'package:fushi_core/fushi_core.dart'
     show scratchSessionDirectory, systemTempRootDirectory;
+import 'package:fushi_platform/fushi_channels.dart';
 
 /// galgame 一键制卡（docs/specs/galgame-mining）的音频来源抽象。
 ///
@@ -73,9 +74,8 @@ class LoopbackGalAudioSource implements GalAudioSource {
     this.silent = false,
   }) : _channel = channel ?? kAudioLoopbackChannel;
 
-  static const MethodChannel kAudioLoopbackChannel = MethodChannel(
-    'app.fushi.reader/audio_loopback',
-  );
+  static const MethodChannel kAudioLoopbackChannel =
+      FushiChannels.audioLoopback;
 
   final MethodChannel _channel;
 
@@ -1575,7 +1575,7 @@ class EngineHookGalAudioSource implements GalAudioSource {
     Duration readyTimeout = const Duration(seconds: 30),
     Duration pollInterval = const Duration(milliseconds: 200),
     Duration nativeLoopbackPolicyTimeout = const Duration(seconds: 5),
-  }) : _channel = channel ?? const MethodChannel('app.fushi.reader/voice_hook'),
+  }) : _channel = channel ?? FushiChannels.voiceHook,
        _processStarter = processStarter ?? _startGalHookProcess,
        _capabilitiesProbe = capabilitiesProbe ?? _probeGalHookCapabilities,
        _processOutputSink = processOutputSink ?? _logGalHookProcessOutput,
@@ -1829,8 +1829,7 @@ class EngineHookGalAudioSource implements GalAudioSource {
     if (pid <= 0) {
       return null;
     }
-    final MethodChannel ch =
-        channel ?? const MethodChannel('app.fushi.reader/voice_hook');
+    final MethodChannel ch = channel ?? FushiChannels.voiceHook;
     try {
       final Map<Object?, Object?>? r = await ch
           .invokeMethod<Map<Object?, Object?>>(

@@ -81,8 +81,9 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
       'bundled web asset file names',
 
   // ── 操作层 import 得到的文件（app） ──
-  'lib/src/asr_host/asr_model_downloads.dart#AsrModelDownloads._slots':
-      'ASR model pack id from the pack catalog',
+  // 在装的模型资产：键是资产 id（模型包 id / OCR 模型 key / GPU 环境种类拼的单飞键）。
+  '../packages/fushi_engine/lib/model_assets/model_asset_manager.dart#ModelAssetManager._flights':
+      'model asset id derived from the pack / model catalogs',
   'lib/src/feedback/feedback_service.dart#FeedbackService._transfers':
       'feedback id issued by the feedback server',
   'lib/src/media/audiobook/audiobook_controller.dart#AudiobookPlayerController._sectionFirstCueCache':
@@ -1054,225 +1055,240 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
       'native library name',
 };
 
-/// 计数器（键：`<文件>#<所在声明>:<标识符>`，按命中所在的声明认）：操作层的私有计数器，和扫描面里值流进字符串 /
-/// id 的私有计数器——它数的是什么、为什么不是进程内对象的对外 id。
+/// 计数器（键：`<文件>#<所在声明>:<标识符>(<规则>)`，同一个声明里同一个计数器按同一规则
+/// 第 n 处记 `(<规则> #n)`）：操作层的私有计数器的自增 / 自加（`counter` / `value` /
+/// `self-add`），和扫描面里私有计数器的值流进字符串 / id（`interpolated` / `id`）——
+/// 它数的是什么、为什么不是进程内对象的对外 id。规则写在键里：只为某种用法登记过的
+/// 计数器，同一个声明里新冒出另一种用法（例：防过期回调的代次被拿去拼 id）是新的一处。
 const Map<String, String> processLocalIdGuardCounters = <String, String>{
   // 搜索代次：只在进程内比较「这次回调是不是过期的」，不进任何回包。
-  'lib/src/ops/ctl_ai_download_session.dart#CtlMediaAcquisitionSession._cancel:_generation':
+  'lib/src/ops/ctl_ai_download_session.dart#CtlMediaAcquisitionSession._cancel:_generation(counter)':
       'stale-callback guard, never leaves the process',
-  'lib/src/ops/ctl_ai_download_session.dart#CtlMediaAcquisitionSession._startSearch:_generation':
+  'lib/src/ops/ctl_ai_download_session.dart#CtlMediaAcquisitionSession._startSearch:_generation(counter)':
       'stale-callback guard, never leaves the process',
-  'lib/src/ops/ctl_ai_download_session.dart#CtlMediaAcquisitionSession.act:_generation':
+  'lib/src/ops/ctl_ai_download_session.dart#CtlMediaAcquisitionSession.act:_generation(counter)':
       'stale-callback guard, never leaves the process',
-  'lib/src/ops/ctl_ai_download_session.dart#CtlMediaAcquisitionSession.close:_generation':
+  'lib/src/ops/ctl_ai_download_session.dart#CtlMediaAcquisitionSession.close:_generation(counter)':
       'stale-callback guard, never leaves the process',
   // 会话状态的版本号：同一个会话对象的「变没变」，不是给某个对象发的身份；
   // 会话随进程结束而关闭。
-  'lib/src/ops/ctl_ai_download_session.dart#CtlMediaAcquisitionSession._changed:_revision':
+  'lib/src/ops/ctl_ai_download_session.dart#CtlMediaAcquisitionSession._changed:_revision(counter)':
       'state revision of one live session object, not an identity',
-  'lib/src/lookup/gal_attached_text_controller.dart#GalAttachedTextController._logCalibrationState:_textGeneration':
+  'lib/src/lookup/gal_attached_text_controller.dart#GalAttachedTextController._logCalibrationState:_textGeneration(interpolated)':
       'stale-callback generation, printed in a debug log line',
-  'lib/src/lookup/gal_attached_text_controller.dart#GalAttachedTextController._logCalibrationState:_calibrationLogCount':
+  'lib/src/lookup/gal_attached_text_controller.dart#GalAttachedTextController._logCalibrationState:_calibrationLogCount(interpolated)':
       'debug log line counter',
   // 给 Mihon 运行时的翻页请求号：一次阅读会话内配对请求 / 回调，不出进程。
-  'lib/src/media/manga/library/online_manga_runtime_adapter.dart#MihonLibraryAdapter.mihonPageRequestId:_nextPageRequestId':
+  'lib/src/media/manga/library/online_manga_runtime_adapter.dart#MihonLibraryAdapter.mihonPageRequestId:_nextPageRequestId(interpolated)':
       'request id pairing page requests with the source runtime, in process',
-  'lib/src/media/novel/online/lnreader_manager.dart#LnReaderManager._writeFile:_tempSeq':
+  'lib/src/media/novel/online/lnreader_manager.dart#LnReaderManager._writeFile:_tempSeq(interpolated)':
       'temporary file name suffix',
   // hook 事件流的序号：界面按它去重 / 排序，操作层回包不带它。
-  'lib/src/mining/gal_hook_session_controller.dart#GalHookSessionController._record:_eventId':
+  'lib/src/mining/gal_hook_session_controller.dart#GalHookSessionController._record:_eventId(id)':
       'sequence number of in-process hook events, not on the wire',
   // 同步任务板的句柄号：只给界面按它认行，操作层 / 管理 API 都不引用任务板。
-  'lib/src/sync/sync_task_board.dart#_SyncTaskBoard.begin:_nextId':
+  'lib/src/sync/sync_task_board.dart#_SyncTaskBoard.begin:_nextId(id)':
       'UI row handle on the sync task board, not reachable from ops',
-  'lib/src/sync/texthooker_service.dart#TexthookerService.appendLine:_nextId':
+  'lib/src/sync/texthooker_service.dart#TexthookerService.appendLine:_nextId(interpolated)':
       'line id is <microseconds>-<seq>: time-based, cannot repeat after restart',
-  '../packages/fushi_audio/lib/src/audiobook/favorite_sentence_repository.dart#FavoriteSentence._generateFavoriteId:_idCounter':
+  '../packages/fushi_audio/lib/src/audiobook/favorite_sentence_repository.dart#FavoriteSentence._generateFavoriteId:_idCounter(interpolated)':
       'persisted highlight id is hl_<microseconds>_<seq>: time-based',
-  '../packages/fushi_core/lib/src/database/database.dart#generateEpubBookUid:_epubBookUidCounter':
+  '../packages/fushi_core/lib/src/database/database.dart#generateEpubBookUid:_epubBookUidCounter(interpolated)':
       'persisted book uid is book_<microseconds>_<seq>: time-based',
-  '../packages/fushi_core/lib/src/database/db_disk_space.dart#dbVolumeIsOutOfSpace:_probeSerial':
+  '../packages/fushi_core/lib/src/database/db_disk_space.dart#dbVolumeIsOutOfSpace:_probeSerial(interpolated)':
       'temporary probe file name',
-  '../packages/fushi_engine/lib/media/audiobook/audiobook_transcribe_import_queue.dart#AudiobookTranscribeImportQueue.enqueue:_idSeq':
+  '../packages/fushi_engine/lib/media/audiobook/audiobook_transcribe_import_queue.dart#AudiobookTranscribeImportQueue.enqueue:_idSeq(interpolated)':
       'persisted queue id is <milliseconds>-<seq>: time-based',
-  '../packages/fushi_engine/lib/media/cover_file_writer.dart#copyCoverFileAtomically:_temporarySerial':
+  '../packages/fushi_engine/lib/media/cover_file_writer.dart#copyCoverFileAtomically:_temporarySerial(interpolated)':
       'temporary file name suffix',
-  '../packages/fushi_engine/lib/media/cover_file_writer.dart#stagedCoverPath:_temporarySerial':
+  '../packages/fushi_engine/lib/media/cover_file_writer.dart#stagedCoverPath:_temporarySerial(interpolated)':
       'temporary file name suffix',
-  '../packages/fushi_engine/lib/media/cover_file_writer.dart#writeCoverBytesAtomically:_temporarySerial':
+  '../packages/fushi_engine/lib/media/cover_file_writer.dart#writeCoverBytesAtomically:_temporarySerial(interpolated)':
       'temporary file name suffix',
-  '../packages/fushi_engine/lib/media/video/metadata/video_work_claim_snapshot.dart#_FileJournal._stage:_next':
+  '../packages/fushi_engine/lib/media/video/metadata/video_work_claim_snapshot.dart#_FileJournal._stage:_next(interpolated)':
       'staging file name inside one snapshot directory',
-  '../packages/fushi_engine/lib/sync/fushi_sync_server.dart#ExportPackageCache._produce:_seq':
+  '../packages/fushi_engine/lib/sync/fushi_sync_server.dart#ExportPackageCache._produce:_seq(interpolated)':
       'temporary export file name',
-  '../packages/fushi_engine/lib/tts/render/tts_render_queue.dart#TtsRenderQueue.enqueue:_idSeq':
+  '../packages/fushi_engine/lib/tts/render/tts_render_queue.dart#TtsRenderQueue.enqueue:_idSeq(interpolated)':
       'persisted render job id is <milliseconds>-<seq>: time-based',
-  '../packages/fushi_music/lib/src/plugin/plugin_instance.dart#MusicPluginInstance._storageWrite:_storageWrites':
+  '../packages/fushi_music/lib/src/plugin/plugin_instance.dart#MusicPluginInstance._storageWrite:_storageWrites(interpolated)':
       'temporary file name suffix',
-  '../packages/fushi_music/lib/src/plugin/plugin_manager.dart#MusicPluginManager._writeEnabled:_stateWrites':
+  '../packages/fushi_music/lib/src/plugin/plugin_manager.dart#MusicPluginManager._writeEnabled:_stateWrites(interpolated)':
       'temporary file name suffix',
-  '../packages/fushi_music/lib/src/scan_wire.dart#_Reader._need:_pos':
+  '../packages/fushi_music/lib/src/scan_wire.dart#_Reader._need:_pos(interpolated)':
       'byte offset of a parser, printed in an error message',
   // 管理页内嵌 JS 的选路径对话框：连点目录时只认最后一次 fs/browse 请求的回包，
   // 号只在浏览器页面里比较，不发给服务端。
-  '../packages/fushi_server/lib/src/admin/web_ui.dart#pickPath:seq':
+  '../packages/fushi_server/lib/src/admin/web_ui.dart#pickPath:seq(value)':
       'stale-reply guard inside the admin page JS, never sent to the server',
   // 只经传递 import 可达的（同上）。
-  '../packages/fushi_engine/lib/ai/mcp_client/mcp_client_session.dart#McpClientSession._message:_nextId':
+  '../packages/fushi_engine/lib/ai/mcp_client/mcp_client_session.dart#McpClientSession._message:_nextId(id)':
       'JSON-RPC request id within one MCP client connection, pairs replies in process',
-  '../packages/fushi_engine/lib/anki_sync/fushi_anki_sync_client.dart#FushiAnkiSyncClient._call:_nextId':
+  '../packages/fushi_engine/lib/anki_sync/fushi_anki_sync_client.dart#FushiAnkiSyncClient._call:_nextId(id)':
       'request id pairing replies on one sync connection, in process',
-  '../packages/fushi_engine/lib/epub/epub_storage.dart#EpubStorage.nextStagingDirName:_stagingSeq':
+  '../packages/fushi_engine/lib/epub/epub_storage.dart#EpubStorage.nextStagingDirName:_stagingSeq(interpolated)':
       'staging directory name suffix (<milliseconds>-<seq>)',
-  '../packages/fushi_engine/lib/media/torrent/embedded_torrent_worker.dart#EmbeddedTorrentWorker.run:_nextId':
+  '../packages/fushi_engine/lib/media/torrent/embedded_torrent_worker.dart#EmbeddedTorrentWorker.run:_nextId(id)':
       'request / view id pairing isolate messages, in process',
-  '../packages/fushi_engine/lib/media/torrent/embedded_torrent_worker.dart#EmbeddedTorrentWorker._requestShutdown:_nextId':
+  '../packages/fushi_engine/lib/media/torrent/embedded_torrent_worker.dart#EmbeddedTorrentWorker._requestShutdown:_nextId(id)':
       'request / view id pairing isolate messages, in process',
-  '../packages/fushi_engine/lib/media/video/metadata/anidb_udp_file_client.dart#AnidbUdpFileClient._request:_tag':
+  '../packages/fushi_engine/lib/media/video/metadata/anidb_udp_file_client.dart#AnidbUdpFileClient._request:_tag(interpolated)':
       'AniDB UDP request tag pairing replies within one UDP session',
-  '../packages/fushi_engine/lib/media/video/scraper/cover_meta_store.dart#CoverMetaStore._persist:_tempSerial':
+  '../packages/fushi_engine/lib/media/video/scraper/cover_meta_store.dart#CoverMetaStore._persist:_tempSerial(interpolated)':
       'temporary file name suffix',
-  '../packages/fushi_engine/lib/ocr/manga_ai_ocr_refiner.dart#MangaAiOcrCache.storeAll:_mangaAiOcrCacheTempSequence':
+  '../packages/fushi_engine/lib/ocr/manga_ai_ocr_refiner.dart#MangaAiOcrCache.storeAll:_mangaAiOcrCacheTempSequence(interpolated)':
       'temporary file name suffix',
-  '../packages/fushi_engine/lib/ocr/manga_ocr_service_impl.dart#_IsolatePageSession.ocrPage:_nextId':
+  '../packages/fushi_engine/lib/ocr/manga_ocr_service_impl.dart#_IsolatePageSession.ocrPage:_nextId(id)':
       'request id pairing isolate requests with replies, in process',
-  '../packages/fushi_engine/lib/ocr/manga_ocr_service_impl.dart#_IsolatePageSession.ocrPagePixels:_nextId':
+  '../packages/fushi_engine/lib/ocr/manga_ocr_service_impl.dart#_IsolatePageSession.ocrPagePixels:_nextId(id)':
       'request id pairing isolate requests with replies, in process',
-  '../packages/fushi_engine/lib/ocr/manga_ocr_service_impl.dart#_IsolatePageSession.recognizeTextImage:_nextId':
+  '../packages/fushi_engine/lib/ocr/manga_ocr_service_impl.dart#_IsolatePageSession.recognizeTextImage:_nextId(id)':
       'request id pairing isolate requests with replies, in process',
-  '../packages/fushi_engine/lib/srs/srs_browse.dart#SrsBrowseSession.SrsBrowseSession:_owners':
+  '../packages/fushi_engine/lib/srs/srs_browse.dart#SrsBrowseSession.SrsBrowseSession:_owners(interpolated)':
       'browse session owner key handed to the in-process SRS kernel',
-  '../packages/fushi_engine/lib/sync/aggregate_sync_owner.dart#AggregateSyncOwner.run:_nextId':
+  '../packages/fushi_engine/lib/sync/aggregate_sync_owner.dart#AggregateSyncOwner.run:_nextId(id)':
       'request id pairing isolate commands with replies, in process',
-  '../packages/fushi_engine/lib/sync/local_library_host_service/manga.part.dart#LocalMangaLibraryHost._fetchOnlinePage:_onlinePageStagingSeq':
+  '../packages/fushi_engine/lib/sync/local_library_host_service/manga.part.dart#LocalMangaLibraryHost._fetchOnlinePage:_onlinePageStagingSeq(interpolated)':
       'temporary page staging file name suffix',
-  '../packages/fushi_engine/lib/tts/local/irodori_voice_pack_provider.dart#_IrodoriVoicePackProvider.synthesizeDirected:_seq':
+  '../packages/fushi_engine/lib/tts/local/irodori_voice_pack_provider.dart#_IrodoriVoicePackProvider.synthesizeDirected:_seq(interpolated)':
       'batch job id for one request to the local TTS worker, paired in process',
-  '../packages/fushi_engine/lib/utils/misc/atomic_text_file.dart#temporaryFileForAtomicWrite:_temporarySequence':
+  '../packages/fushi_engine/lib/utils/misc/atomic_text_file.dart#temporaryFileForAtomicWrite:_temporarySequence(interpolated)':
       'temporary file name suffix',
-  '../packages/fushi_rwkv/lib/src/rwkv_worker.dart#RwkvWorker._call:_next':
+  '../packages/fushi_rwkv/lib/src/rwkv_worker.dart#RwkvWorker._call:_next(id)':
       'request id pairing isolate requests with replies, in process',
-  'lib/src/ai/agent/remote_ai_agent_session.dart#RemoteAiAgentSession._markUnavailable:_noticeSeq':
+  'lib/src/ai/agent/remote_ai_agent_session.dart#RemoteAiAgentSession._markUnavailable:_noticeSeq(interpolated)':
       'local notice entry id in this client\'s transcript, never sent to the host',
-  'lib/src/anki/ankimobile_repository.dart#_AnkiMobileMediaServer.addFile:_nextId':
+  'lib/src/anki/ankimobile_repository.dart#_AnkiMobileMediaServer.addFile:_nextId(id)':
       'media slot in the URL of the local AnkiMobile media server, valid while that server runs',
-  'lib/src/lookup/gal_ingame_lookup_controller.dart#GalIngameLookupController._terminateCurrentLookup:_sessionRouteEpoch':
+  'lib/src/lookup/gal_ingame_lookup_controller.dart#GalIngameLookupController._terminateCurrentLookup:_sessionRouteEpoch(interpolated)':
       'stale-callback epoch, printed in a debug log line',
-  'lib/src/lookup/gal_line_tts_settings_page.dart#_GalLineTtsRulesPageState._fixSection:_generation':
+  'lib/src/lookup/gal_line_tts_settings_page.dart#_GalLineTtsRulesPageState._fixSection:_generation(interpolated #2)':
       'widget rebuild generation used in a ValueKey',
-  'lib/src/lookup/gal_line_tts_settings_page.dart#_GalLineTtsRulesPageState._ruleSection:_generation':
+  'lib/src/lookup/gal_line_tts_settings_page.dart#_GalLineTtsRulesPageState._fixSection:_generation(interpolated #3)':
       'widget rebuild generation used in a ValueKey',
-  'lib/src/lookup/gal_line_tts_settings_page.dart#_GalLineTtsRulesPageState._speakerSection:_generation':
+  'lib/src/lookup/gal_line_tts_settings_page.dart#_GalLineTtsRulesPageState._fixSection:_generation(interpolated)':
       'widget rebuild generation used in a ValueKey',
-  'lib/src/lookup/gal_line_tts_settings_page.dart#_GalLineTtsRulesPageState.build:_generation':
+  'lib/src/lookup/gal_line_tts_settings_page.dart#_GalLineTtsRulesPageState._ruleSection:_generation(interpolated #2)':
       'widget rebuild generation used in a ValueKey',
-  'lib/src/lookup/gal_line_tts_voice_overrides_page.dart#_GalLineTtsVoiceOverridesPageState.build:_generation':
+  'lib/src/lookup/gal_line_tts_settings_page.dart#_GalLineTtsRulesPageState._ruleSection:_generation(interpolated)':
       'widget rebuild generation used in a ValueKey',
-  'lib/src/lookup/global_lookup_controller.dart#GlobalLookupController._nextFrameId:_frameSeq':
+  'lib/src/lookup/gal_line_tts_settings_page.dart#_GalLineTtsRulesPageState._speakerSection:_generation(interpolated)':
+      'widget rebuild generation used in a ValueKey',
+  'lib/src/lookup/gal_line_tts_settings_page.dart#_GalLineTtsRulesPageState.build:_generation(interpolated)':
+      'widget rebuild generation used in a ValueKey',
+  'lib/src/lookup/gal_line_tts_voice_overrides_page.dart#_GalLineTtsVoiceOverridesPageState.build:_generation(interpolated)':
+      'widget rebuild generation used in a ValueKey',
+  'lib/src/lookup/global_lookup_controller.dart#GlobalLookupController._nextFrameId:_frameSeq(interpolated)':
       'popup frame id within the lookup stack, in process',
-  'lib/src/media/manga/audio/manga_audio_render_backend.dart#AppMangaRenderBackend.prepare:_batchSeq':
+  'lib/src/media/manga/audio/manga_audio_render_backend.dart#AppMangaRenderBackend.prepare:_batchSeq(interpolated)':
       'batch work directory name under the render cache',
-  'lib/src/media/manga/discovery/manga_discovery_page.dart#_MangaDiscoveryPageState._buildSelectedSource:_generation':
+  'lib/src/media/manga/discovery/manga_discovery_page.dart#_MangaDiscoveryPageState._buildSelectedSource:_generation(interpolated)':
       'widget rebuild generation used in a ValueKey',
-  'lib/src/media/manga/mihon/android_mihon_runtime.dart#AndroidMihonRuntime.fetchImage:_imageRequestSequence':
+  'lib/src/media/manga/mihon/android_mihon_runtime.dart#AndroidMihonRuntime.fetchImage:_imageRequestSequence(interpolated)':
       'image request id paired with the Mihon runtime, in process',
-  'lib/src/media/manga/mihon/desktop_mihon_runtime.dart#DesktopMihonRuntime.fetchImage:_imageRequestSequence':
+  'lib/src/media/manga/mihon/desktop_mihon_runtime.dart#DesktopMihonRuntime.fetchImage:_imageRequestSequence(interpolated)':
       'image request id paired with the Mihon sidecar of this run',
-  'lib/src/media/manga/mihon/online_manga_reader_session.dart#OnlineMangaReaderSession.open:_sessionSequence':
+  'lib/src/media/manga/mihon/online_manga_reader_session.dart#OnlineMangaReaderSession.open:_sessionSequence(interpolated)':
       'temporary chapter cache directory name suffix',
-  'lib/src/media/manga/web/web_comic_scanner.dart#WebComicScanDriver.scan:_counter':
+  'lib/src/media/manga/web/web_comic_scanner.dart#WebComicScanDriver.scan:_counter(interpolated)':
       'scan request id paired with the page script in one webview',
-  'lib/src/media/novel/online/online_novel_chapter_loader.dart#writeOnlineNovelFileAtomically:_tempSeq':
+  'lib/src/media/novel/online/online_novel_chapter_loader.dart#writeOnlineNovelFileAtomically:_tempSeq(interpolated)':
       'temporary file name suffix',
-  'lib/src/media/tracking/plugin/tracking_plugin_manager.dart#TrackingPluginManager._writeState:_stateWrites':
+  'lib/src/media/tracking/plugin/tracking_plugin_manager.dart#TrackingPluginManager._writeState:_stateWrites(interpolated)':
       'temporary file name suffix',
-  'lib/src/media/video/graphic_subtitle_ocr.dart#GraphicSubtitleOcrSession._recognizeOne:_frameSeq':
+  'lib/src/media/video/graphic_subtitle_ocr.dart#GraphicSubtitleOcrSession._recognizeOne:_frameSeq(interpolated)':
       'frame name handed to the OCR engine within one session',
-  'lib/src/media/video/graphic_subtitle_ocr.dart#GraphicSubtitleOcrSession._recognizeSubtitleLocal:_frameSeq':
+  'lib/src/media/video/graphic_subtitle_ocr.dart#GraphicSubtitleOcrSession._recognizeSubtitleLocal:_frameSeq(interpolated)':
       'frame name handed to the OCR engine within one session',
-  'lib/src/media/video/subtitle/remote_video_subtitle_service.dart#RemoteVideoSubtitleService._run:_seq':
+  'lib/src/media/video/subtitle/remote_video_subtitle_service.dart#RemoteVideoSubtitleService._run:_seq(interpolated)':
       'job id is <microseconds>_<seq>: time-based',
-  'lib/src/media/video/video_audio_output_recovery.dart#VideoAudioOutputRecovery._attempt:_attempts':
+  'lib/src/media/video/video_audio_output_recovery.dart#VideoAudioOutputRecovery._attempt:_attempts(interpolated)':
       'retry attempt count, printed in a log line',
-  'lib/src/media/video/video_graphic_subtitle_regions.dart#GraphicSubtitleTrackExtractionHub._start:_seq':
+  'lib/src/media/video/video_graphic_subtitle_regions.dart#GraphicSubtitleTrackExtractionHub._start:_seq(interpolated)':
       'work file name is <microseconds>_<seq>: time-based',
-  'lib/src/media/video/video_player_controller.dart#VideoPlayerController._writeLuaSubtitleMirrorFile:_luaSubtitleMirrorFileSeq':
+  'lib/src/media/video/video_player_controller.dart#VideoPlayerController._writeLuaSubtitleMirrorFile:_luaSubtitleMirrorFileSeq(interpolated)':
       'temporary subtitle mirror file name suffix',
-  'lib/src/media/video/video_thumbnail_preview_controller.dart#OffscreenVideoFrameGrabber._grabViaFfmpeg:_ffmpegSeq':
+  'lib/src/media/video/video_thumbnail_preview_controller.dart#OffscreenVideoFrameGrabber._grabViaFfmpeg:_ffmpegSeq(interpolated)':
       'temporary frame file name suffix',
-  'lib/src/media/video/web_video_seek_ledger.dart#WebVideoSeekLedger.begin:_seq':
+  'lib/src/media/video/web_video_seek_ledger.dart#WebVideoSeekLedger.begin:_seq(id)':
       'in-flight seek command id, compared in process',
-  'lib/src/mining/pending_mine_overwrites.dart#PendingMineOverwrites.addStarted:_nextAddId':
+  'lib/src/mining/pending_mine_overwrites.dart#PendingMineOverwrites.addStarted:_nextAddId(id)':
       'in-flight background write id, compared in process',
-  'lib/src/mining/tyrano_dom/tyrano_dom_cdp.dart#CdpConnection.send:_nextId':
+  'lib/src/mining/tyrano_dom/tyrano_dom_cdp.dart#CdpConnection.send:_nextId(id)':
       'CDP message id within one DevTools connection',
-  'lib/src/pages/implementations/dictionary_popup_webview.dart#(anonymous):_renderToken':
+  'lib/src/pages/implementations/dictionary_popup_webview.dart#(anonymous):_renderToken(interpolated)':
       'stale-render token, printed in a debug log line',
-  'lib/src/pages/implementations/kavita/kavita_books_view.dart#_KavitaBooksViewState._loadMore:_libraryIndex':
+  'lib/src/pages/implementations/kavita/kavita_books_view.dart#_KavitaBooksViewState._loadMore:_libraryIndex(id)':
       'index into the fetched library list; the id sent is the server library id',
-  'lib/src/pages/implementations/media_server/media_server_home_view.dart#_MediaServerHomeViewState._buildBlockContent:_generation':
+  'lib/src/pages/implementations/media_server/media_server_home_view.dart#_MediaServerHomeViewState._buildBlockContent:_generation(interpolated)':
       'widget rebuild generation used in a ValueKey',
-  'lib/src/pages/implementations/media_server/media_server_home_view.dart#_MediaServerHomeViewState._buildBlockSkeleton:_generation':
+  'lib/src/pages/implementations/media_server/media_server_home_view.dart#_MediaServerHomeViewState._buildBlockSkeleton:_generation(interpolated)':
       'widget rebuild generation used in a ValueKey',
-  'lib/src/pages/implementations/media_server/media_server_home_view.dart#_MediaServerHomeViewState._buildBody:_generation':
+  'lib/src/pages/implementations/media_server/media_server_home_view.dart#_MediaServerHomeViewState._buildBody:_generation(interpolated #2)':
       'widget rebuild generation used in a ValueKey',
-  'lib/src/pages/implementations/media_server/media_server_home_view.dart#_MediaServerHomeViewState._buildSkeleton:_generation':
+  'lib/src/pages/implementations/media_server/media_server_home_view.dart#_MediaServerHomeViewState._buildBody:_generation(interpolated)':
       'widget rebuild generation used in a ValueKey',
-  'lib/src/pages/implementations/media_server/media_server_server_list_view.dart#_MediaServerListViewState._buildBody:_epoch':
+  'lib/src/pages/implementations/media_server/media_server_home_view.dart#_MediaServerHomeViewState._buildSkeleton:_generation(interpolated)':
       'widget rebuild generation used in a ValueKey',
-  'lib/src/pages/implementations/media_server/media_server_server_list_view.dart#_MediaServerListViewState._buildEmpty:_epoch':
+  'lib/src/pages/implementations/media_server/media_server_server_list_view.dart#_MediaServerListViewState._buildBody:_epoch(interpolated)':
       'widget rebuild generation used in a ValueKey',
-  'lib/src/pages/implementations/media_server/media_server_server_list_view.dart#_MediaServerListViewState._buildList:_epoch':
+  'lib/src/pages/implementations/media_server/media_server_server_list_view.dart#_MediaServerListViewState._buildEmpty:_epoch(interpolated)':
       'widget rebuild generation used in a ValueKey',
-  'lib/src/pages/implementations/media_server/media_server_server_list_view.dart#_MediaServerListViewState._buildSkeleton:_epoch':
+  'lib/src/pages/implementations/media_server/media_server_server_list_view.dart#_MediaServerListViewState._buildList:_epoch(interpolated)':
       'widget rebuild generation used in a ValueKey',
-  'lib/src/pages/implementations/music/music_plugin_browse_pages.dart#_MusicPluginBrowseListPageState._buildPage:_queryRevision':
+  'lib/src/pages/implementations/media_server/media_server_server_list_view.dart#_MediaServerListViewState._buildSkeleton:_epoch(interpolated)':
       'widget rebuild generation used in a ValueKey',
-  'lib/src/pages/implementations/srs/srs_browse_page.dart#_SrsBrowsePageState._refreshMeta:_revision':
+  'lib/src/pages/implementations/music/music_plugin_browse_pages.dart#_MusicPluginBrowseListPageState._buildPage:_queryRevision(interpolated #2)':
+      'widget rebuild generation used in a ValueKey',
+  'lib/src/pages/implementations/music/music_plugin_browse_pages.dart#_MusicPluginBrowseListPageState._buildPage:_queryRevision(interpolated)':
+      'widget rebuild generation used in a ValueKey',
+  'lib/src/pages/implementations/srs/srs_browse_page.dart#_SrsBrowsePageState._refreshMeta:_revision(interpolated)':
       'query revision in a UI memo key, in process',
-  'lib/src/pages/implementations/srs/srs_card_face.dart#_SrsWebCardFaceState._noteViewCreated:_liveFaces':
+  'lib/src/pages/implementations/srs/srs_card_face.dart#_SrsWebCardFaceState._noteViewCreated:_liveFaces(interpolated)':
       'live view count, printed in a debug log line',
-  'lib/src/pages/implementations/srs/srs_card_face.dart#_SrsWebCardFaceState._noteViewCreated:_viewsCreated':
+  'lib/src/pages/implementations/srs/srs_card_face.dart#_SrsWebCardFaceState._noteViewCreated:_viewsCreated(interpolated)':
       'created view count, printed in a debug log line',
-  'lib/src/pages/implementations/srs/srs_field_editors.dart#_SrsFieldEditorState.build:_generation':
+  'lib/src/pages/implementations/srs/srs_field_editors.dart#_SrsFieldEditorState.build:_generation(interpolated)':
       'widget rebuild generation used in a ValueKey',
-  'lib/src/pages/implementations/srs/srs_html_card_view.dart#_Painter.block:_detailsIndex':
+  'lib/src/pages/implementations/srs/srs_html_card_view.dart#_Painter.block:_detailsIndex(interpolated)':
       'per-build ordinal used in a ValueKey',
-  'lib/src/pages/implementations/srs/srs_visual_template_panel.dart#_SrsVisualTemplatePanelState._props:_generation':
+  'lib/src/pages/implementations/srs/srs_visual_template_panel.dart#_SrsVisualTemplatePanelState._props:_generation(interpolated #2)':
       'widget rebuild generation used in a ValueKey',
-  'lib/src/pages/implementations/texthooker_page.dart#_TexthookerPageState._buildLiveLinesPanel:_unreadLines':
+  'lib/src/pages/implementations/srs/srs_visual_template_panel.dart#_SrsVisualTemplatePanelState._props:_generation(interpolated)':
+      'widget rebuild generation used in a ValueKey',
+  'lib/src/pages/implementations/texthooker_page.dart#_TexthookerPageState._buildLiveLinesPanel:_unreadLines(interpolated)':
       'unread line count shown in the UI',
-  'lib/src/platform/mobile/ios_background_download.dart#IosBackgroundDownloadTransport.download:_sequence':
+  'lib/src/platform/mobile/ios_background_download.dart#IosBackgroundDownloadTransport.download:_sequence(interpolated)':
       'download id is dict-<microseconds>-<seq>: time-based',
-  'lib/src/second_screen/second_screen_pipe.dart#SecondScreenPipe.send:_spillCount':
+  'lib/src/second_screen/second_screen_pipe.dart#SecondScreenPipe.send:_spillCount(interpolated)':
       'spill file name is <microseconds>-<seq>: time-based',
-  'lib/src/shortcuts/global_shortcuts_portal.dart#DBusGlobalShortcutsPortal._nextToken:_tokenSerial':
+  'lib/src/shortcuts/global_shortcuts_portal.dart#DBusGlobalShortcutsPortal._nextToken:_tokenSerial(interpolated)':
       'portal handle token behind a random per-process prefix',
-  'lib/src/srs/srs_import_task.dart#SrsImportController.enqueueJob:_nextId':
+  'lib/src/srs/srs_import_task.dart#SrsImportController.enqueueJob:_nextId(id)':
       'import task row id for the in-app task bar, never leaves the process',
-  'lib/src/sync/game_stream_companion_bridge.dart#GameStreamCompanionLink.request:_nextId':
+  'lib/src/sync/game_stream_companion_bridge.dart#GameStreamCompanionLink.request:_nextId(id)':
       'request id pairing replies on one companion channel',
-  'lib/src/sync/interconnect_host_client.dart#InterconnectHostClient.requestId:_sequence':
+  'lib/src/sync/interconnect_host_client.dart#InterconnectHostClient.requestId:_sequence(interpolated)':
       'request id is <microseconds>-<seq>: time-based',
-  'lib/src/sync/sync_orchestrator.dart#SyncOrchestrator._tmpFile:_tmpCounter':
+  'lib/src/sync/sync_orchestrator.dart#SyncOrchestrator._tmpFile:_tmpCounter(interpolated)':
       'temporary file name suffix',
-  'lib/src/sync/video_remote_host.dart#VideoRemoteHost._refresh:_serial':
+  'lib/src/sync/video_remote_host.dart#VideoRemoteHost._refresh:_serial(interpolated)':
       'remote session id is <microseconds>_<seq>: time-based',
-  'lib/src/sync/video_remote_host.dart#VideoRemoteHost._snapshot:_subtitleVersion':
+  'lib/src/sync/video_remote_host.dart#VideoRemoteHost._snapshot:_subtitleVersion(id)':
       'subtitle list version within one remote session (session id is time-based)',
-  'lib/src/utils/animated_avif_image.dart#_AvifWorker._request:_nextRequest':
+  'lib/src/utils/animated_avif_image.dart#_AvifWorker._request:_nextRequest(id)':
       'decode request id pairing isolate replies, in process',
-  'lib/src/utils/misc/windows_speech_worker.dart#WindowsSpeechWorker.request:_nextId':
+  'lib/src/utils/misc/windows_speech_worker.dart#WindowsSpeechWorker.request:_nextId(id)':
       'request id pairing replies from the speech worker process of this run',
-  'lib/src/web_browser/features/extension_host/web_browser_extension_host_feature.dart#WebBrowserExtensionHostFeature.request:_requestSeq':
+  'lib/src/web_browser/features/extension_host/web_browser_extension_host_feature.dart#WebBrowserExtensionHostFeature.request:_requestSeq(interpolated)':
       'request id paired with the extension script in one webview',
-  'lib/src/web_browser/tab_view/web_browser_incognito_profile.dart#WebBrowserIncognitoProfiles.sessionProfileName:_serial':
+  'lib/src/web_browser/tab_view/web_browser_incognito_profile.dart#WebBrowserIncognitoProfiles.sessionProfileName:_serial(interpolated)':
       'incognito profile name is <prefix><microseconds>_<seq>: time-based',
-  'lib/src/web_browser/tabs/web_browser_tabs_controller.dart#WebBrowserTabsController._newId:_nextId':
+  'lib/src/web_browser/tabs/web_browser_tabs_controller.dart#WebBrowserTabsController._newId:_nextId(interpolated)':
       'tab id is t<microseconds>_<seq>: time-based',
-  'lib/src/webview/webview_death_guard.dart#WebViewDeathGuard._handle:_deathCount':
+  'lib/src/webview/webview_death_guard.dart#WebViewDeathGuard._handle:_deathCount(interpolated)':
       'crash count, printed in a diagnostic report',
-  'lib/src/webview/webview_death_guard.dart#WebViewDeathGuard.rebuildKey:_epoch':
+  'lib/src/webview/webview_death_guard.dart#WebViewDeathGuard.rebuildKey:_epoch(interpolated)':
       'webview rebuild generation used in a Key',
 };
 
@@ -1286,6 +1302,10 @@ const Map<String, String> processLocalIdGuardLengthIds = <String, String>{
       'fallback tool-call id when the provider omits one: index within one model response, paired only inside that response',
   '../packages/fushi_engine/lib/ai/wire/openai_wire_adapter.dart#OpenAiWireAdapter.parseToolCalls(length id)':
       'fallback tool-call id when the provider omits one: index within one model response, paired only inside that response',
+  // 解析失败又没有书行时按目录扫出来的章节：id 是它在本书书脊里的位置，由解压目录
+  // 内容决定、重开同一本书得到同一组，不是给进程内对象发的号。
+  '../packages/fushi_engine/lib/epub/opened_epub_book.dart#OpenedEpubBook._bookFromDirectoryScan(length id)':
+      'spine position of a fallback chapter, derived from the extracted book directory; same book -> same ids across restarts',
   'lib/src/media/manga/audio/manga_audio_package_export.dart#planMangaAudioPackageExport(length id)':
       'series ordinal inside one exported package manifest',
 };

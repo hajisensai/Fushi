@@ -253,10 +253,9 @@ class _ShortcutBindingEditDialogState extends State<ShortcutBindingEditDialog> {
       return;
     }
 
-    final ShortcutAction? conflict = widget.registry.hasWheelConflict(
-      widget.action.scope,
+    final ShortcutAction? conflict = widget.registry.findConflict(
+      widget.action,
       binding,
-      exclude: widget.action,
     );
 
     if (conflict != null) {
@@ -333,10 +332,9 @@ class _ShortcutBindingEditDialogState extends State<ShortcutBindingEditDialog> {
       return;
     }
 
-    final ShortcutAction? conflict = widget.registry.hasMouseConflict(
-      widget.action.scope,
+    final ShortcutAction? conflict = widget.registry.findConflict(
+      widget.action,
       binding,
-      exclude: widget.action,
     );
 
     if (conflict != null) {
@@ -416,7 +414,7 @@ class _ShortcutBindingEditDialogState extends State<ShortcutBindingEditDialog> {
       return KeyEventResult.handled;
     }
 
-    // 录入侧与运行时解析（FushiShortcutRegistry.resolveKeyboard）共用同一条归一
+    // 录入侧与运行时解析（FushiShortcutRegistry.resolve）共用同一条归一
     // 契约：表外逻辑键（BUG-2948，macOS Shift+/ 报 `question`）按物理键收拢回表内
     // 键，否则录进去的是 `#<keyId>`，跨设备 / WebView 键盘桥都对不上。
     final LogicalKeyboardKey key = InputBinding.normalizeCapturedKey(
@@ -451,10 +449,9 @@ class _ShortcutBindingEditDialogState extends State<ShortcutBindingEditDialog> {
     }
 
     // Check for conflicts in the same scope.
-    final ShortcutAction? conflict = widget.registry.hasKeyboardConflict(
-      widget.action.scope,
+    final ShortcutAction? conflict = widget.registry.findConflict(
+      widget.action,
       binding,
-      exclude: widget.action,
     );
 
     if (conflict != null) {
@@ -540,14 +537,13 @@ class _ShortcutBindingEditDialogState extends State<ShortcutBindingEditDialog> {
   ) async {
     // 「两者都保留」只在**跨 scope** 撞键时是真选项。
     //
-    // 同一个 scope 里撞键，解析（`ShortcutRegistry.resolveMouse`）按枚举声明序返回第一个
+    // 同一个 scope 里撞键，解析（`FushiShortcutRegistry.resolve`）按枚举声明序返回第一个
     // 命中，枚举序靠后的那个**永远解析不到**——而设置页两处都亮着同一个键，用户无从
     // 判断哪个是死的。仓库自己的守卫 `shortcut_defaults_test` 对这种状态的失败信息
     // 原文就是 `the later one is shadowed`。
     //
-    // 注意 `video` / `manga` / `gamepad` / `universal` / `globalExternal` /
-    // `dictionaryPopup` 六个 scope 的 coactiveScopes **就是它自己**，所以这些 scope 里
-    // 任何撞键都是同 scope 撞键，全都落进这个分支。
+    // 跨 scope 撞键（分派计划推出的遮蔽，如页面键遮蔽 global 的全屏键）则只在那一个
+    // 界面上一方失效，其余界面两者照常生效——「两者都保留」是真选项。
     final bool keepBothResolvable = conflict.scope != widget.action.scope;
     return showAppDialog<_ConflictResolution>(
       context: context,
@@ -663,10 +659,9 @@ class _ShortcutBindingEditDialogState extends State<ShortcutBindingEditDialog> {
     final GamepadBinding binding = GamepadBinding(button);
     if (_gamepad.contains(binding)) return;
 
-    final ShortcutAction? conflict = widget.registry.hasGamepadConflict(
-      widget.action.scope,
+    final ShortcutAction? conflict = widget.registry.findConflict(
+      widget.action,
       binding,
-      exclude: widget.action,
     );
 
     if (conflict != null) {

@@ -10,12 +10,12 @@ import 'package:fushi/src/pages/implementations/reader_fushi_page.dart'
         buildSpreadPageHtml,
         kSpreadBridgedActions,
         resolveSpreadKeyBridgeAction,
-        spreadKeyBridgeScopes,
         spreadKeyBridgeTokens;
 import 'package:fushi/src/reader/reader_settings.dart';
 import 'package:fushi/src/shortcuts/input_binding.dart';
 import 'package:fushi/src/shortcuts/shortcut_action.dart';
 import 'package:fushi/src/shortcuts/shortcut_registry.dart';
+import 'package:fushi/src/shortcuts/shortcut_surface.dart';
 
 import '../helpers/source_guard.dart';
 import '../pages/reader_fushi_page_source_corpus.dart';
@@ -158,7 +158,7 @@ void main() {
       );
 
       // 表里的每个 token 都必须能反解析回本表声明的动作之一——否则 Dart 侧
-      // onSpreadKey 收到后 resolveKeyboard 得到别的动作（或 null），键桥形同虚设。
+      // onSpreadKey 收到后解析得到别的动作（或 null），键桥形同虚设。
       for (final String token in tokens) {
         final InputBinding? binding = InputBinding.deserialize(token);
         expect(binding, isNotNull, reason: '$token 不是合法 InputBinding token');
@@ -205,74 +205,43 @@ void main() {
 
   /// BUG-1442：键桥的「导出哪些动作」与「解析哪个 scope」此前是两份真值——动作集
   /// 是数据、scope 是 onSpreadKey 里硬编码的 `ShortcutScope.reader`。往动作集里加
-  /// 任何非 reader scope 的动作都会**静默失效**：token 进了 JS 表、按下也回传了
-  /// Dart，但 resolveKeyboard 在 reader scope 里找不到它，handler 直接早退。
+  /// 任何非 reader scope 的动作都会**静默失效**。
   ///
-  /// 修法：scope 列表从动作集自身导出（[spreadKeyBridgeScopes]），解析按该顺序逐
-  /// 个试（[resolveSpreadKeyBridgeAction]）。本组锁定这条能力，并钉住两条不得回归
-  /// 的既有性质：页面专属 scope 优先于兜底 scope、裸 Space 恒不进表。
-  group('键桥跨 scope 解析 (BUG-1442)', () {
-    /// 一个确定不在任何 reader 默认绑定里的键，用来当「兜底 scope 专属键」。
+  /// 现在解析一律走阅读器分派计划（[ShortcutSurface.reader]），没有第二份 scope
+  /// 清单。本组锁定：计划里的兜底层（universal）真能解析到、计划外的层解析不到、
+  /// 页面专属层优先于兜底层、裸 Space 恒不进表。
+  group('键桥走阅读器分派计划解析 (BUG-1442)', () {
+    /// 一个确定不在任何 reader 默认绑定里的键，用来当「兜底层专属键」。
     const InputBinding fallbackOnly = InputBinding(
       key: LogicalKeyboardKey.keyJ,
     );
 
-    /// reader 与兜底 scope **同时**绑上的键，用来验优先级。
+    /// reader 与兜底层**同时**绑上的键，用来验优先级。
     const InputBinding shared = InputBinding(key: LogicalKeyboardKey.keyK);
 
-    /// 绑给一个**不在生产动作集里**的 scope（global）的键，用来验「没进动作集的
-    /// scope 一概不试」。
-    const InputBinding notBridged = InputBinding(key: LogicalKeyboardKey.keyL);
+    /// 绑给一个阅读器计划**不按键盘解析**的动作（全屏只在 app 根按键盘解析）。
+    const InputBinding notOnSurface = InputBinding(
+      key: LogicalKeyboardKey.keyL,
+    );
 
     FushiShortcutRegistry loadedRegistry() =>
         FushiShortcutRegistry()..loadDefaults(TargetPlatform.windows);
 
-    /// PR#722 落地后生产动作集里已经混进了 universal scope 的「返回上一级」
-    /// （[ShortcutAction.globalBack]），这正是 BUG-1442 修完要让它跑起来的那件事：
-    /// 解析侧不需要任何改动就跟着动作集走。
-    test('生产动作集导出 reader + universal 两个 scope，reader 在前', () {
-      expect(
-        spreadKeyBridgeScopes(),
-        <ShortcutScope>[ShortcutScope.reader, ShortcutScope.universal],
-        reason:
-            'kSpreadBridgedActions 前三个是 reader 动作、末位是 universal 的'
-            'globalBack，导出的 scope 列表就该是 [reader, universal]——顺序反了会让'
-            '「返回」把 spread 页的翻页键夺舍',
-      );
+    test('动作集里每个动作都在阅读器分派计划里', () {
+      for (final ShortcutAction action in kSpreadBridgedActions) {
+        expect(
+          ShortcutSurface.reader.layers.any(
+            (ScopeLayer layer) =>
+                layer.dispatch != ShortcutLayerDispatch.preempt &&
+                layer.covers(action, ShortcutChannel.keyboard),
+          ),
+          isTrue,
+          reason: '$action 进了 spread 键桥却不在阅读器计划里 = token 回传后解析不到',
+        );
+      }
     });
 
-    test('scope 列表按动作集出现序去重导出，不是硬编码', () {
-      expect(
-        spreadKeyBridgeScopes(
-          actions: const <ShortcutAction>[
-            ShortcutAction.readerPageForward,
-            ShortcutAction.globalBack,
-            ShortcutAction.readerToggleChrome,
-            ShortcutAction.globalToggleFullscreen,
-          ],
-        ),
-        <ShortcutScope>[
-          ShortcutScope.reader,
-          ShortcutScope.universal,
-          ShortcutScope.global,
-        ],
-        reason:
-            '两个 reader 必须去重成一个，且三个 scope 按首次出现序排'
-            '（reader → universal → global）',
-      );
-      expect(
-        spreadKeyBridgeScopes(
-          actions: const <ShortcutAction>[
-            ShortcutAction.globalBack,
-            ShortcutAction.readerPageForward,
-          ],
-        ),
-        <ShortcutScope>[ShortcutScope.universal, ShortcutScope.reader],
-        reason: '顺序必须真的跟着动作集走，不能返回固定列表',
-      );
-    });
-
-    test('动作集里混入别的 scope 时，那个 scope 的键真能解析到', () {
+    test('兜底层的键真能解析到，计划外的动作解析不到', () {
       final FushiShortcutRegistry registry = loadedRegistry()
         ..updateBinding(
           ShortcutAction.globalBack,
@@ -283,47 +252,23 @@ void main() {
         ..updateBinding(
           ShortcutAction.globalToggleFullscreen,
           const ShortcutBindingSet(
-            keyboardBindings: <InputBinding>[notBridged],
+            keyboardBindings: <InputBinding>[notOnSurface],
           ),
         );
 
-      // globalBack 是 universal scope，靠的就是它在动作集里 → 解析侧才试 universal。
-      // 这正是 PR#722 撞上的那堵墙，现在已经拆掉。
       expect(
         resolveSpreadKeyBridgeAction(registry, fallbackOnly),
         ShortcutAction.globalBack,
-        reason:
-            '解析侧若还硬编码 reader scope，进了动作集的兜底动作永远解析成 null，'
-            '键桥对它形同虚设',
+        reason: '解析侧若还硬编码 reader scope，兜底动作永远解析成 null',
       );
-
-      // 没进动作集的 scope 一概不试——键桥不是「什么都解析」。
       expect(
-        resolveSpreadKeyBridgeAction(registry, notBridged),
+        resolveSpreadKeyBridgeAction(registry, notOnSurface),
         isNull,
-        reason:
-            'globalToggleFullscreen（global scope）不在生产动作集里，它的键就'
-            '不该被 spread 键桥解析到',
-      );
-
-      // 把它加进动作集，解析侧无需任何改动就跟着生效。
-      expect(
-        resolveSpreadKeyBridgeAction(
-          registry,
-          notBridged,
-          actions: const <ShortcutAction>[
-            ShortcutAction.readerPageForward,
-            ShortcutAction.globalToggleFullscreen,
-          ],
-        ),
-        ShortcutAction.globalToggleFullscreen,
-        reason:
-            'scope 列表从动作集导出 ⇒ 往集合里加一个新 scope 的动作，解析侧零改动'
-            '就该跟着生效',
+        reason: '阅读器计划不按键盘解析全屏（那条归 app 根），键桥不是「什么都解析」',
       );
     });
 
-    test('同键被页面 scope 与兜底 scope 都绑时，页面专属胜出', () {
+    test('同键被页面层与兜底层都绑时，页面专属胜出', () {
       final FushiShortcutRegistry registry = loadedRegistry()
         ..updateBinding(
           ShortcutAction.readerPageForward,
@@ -335,18 +280,9 @@ void main() {
         );
 
       expect(
-        resolveSpreadKeyBridgeAction(
-          registry,
-          shared,
-          actions: const <ShortcutAction>[
-            ShortcutAction.readerPageForward,
-            ShortcutAction.globalBack,
-          ],
-        ),
+        resolveSpreadKeyBridgeAction(registry, shared),
         ShortcutAction.readerPageForward,
-        reason:
-            '兜底 scope 排在动作集后面 = 解析时也排在后面；反过来会让翻页被'
-            '「返回」夺舍，spread 页直接退书',
+        reason: '「返回」若压过翻页，spread 页按翻页键直接退书',
       );
     });
 
@@ -433,11 +369,11 @@ void main() {
         contains('resolveSpreadKeyBridgeAction('),
         reason:
             '必须走与 Flutter 焦点路径同一个解析（该 helper 内部就是 '
-            'resolveKeyboard），改键才会对两条路一起生效',
+            'registry.resolve(ShortcutSurface.reader, ...)），改键才会对两条路一起生效',
       );
       // BUG-1442：handler 体内**不许**再出现任何 `ShortcutScope.xxx` 字面量——
       // 硬编码单 scope 正是「动作集里加了跨 scope 动作却静默解析不到」的根因。
-      // 要试哪些 scope 由 spreadKeyBridgeScopes 从动作集导出。
+      // 要试哪些 scope 由阅读器分派计划（ShortcutSurface.reader）定。
       expect(
         body,
         isNot(contains('ShortcutScope.')),

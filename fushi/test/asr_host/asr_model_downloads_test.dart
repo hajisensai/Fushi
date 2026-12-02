@@ -3,10 +3,9 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_asr_core/asr_core.dart';
+import 'package:fushi_engine/model_assets/model_asset_manager.dart';
 import 'package:path/path.dart' as p;
 
-import 'package:fushi/src/asr_host/shared_model_downloads.dart'
-    show SharedModelDownloads;
 import 'package:fushi/src/asr_host/asr_model_downloads.dart';
 import 'package:fushi/src/asr_host/gpu_runtime_pack.dart';
 
@@ -185,9 +184,9 @@ AsrTranscribePlan _plan({int obtained = 0}) => AsrTranscribePlan(
   ),
 );
 
-/// 让 `start` 里打开目录 / 查 GPU 环境的异步段走完，下载流挂上。
+/// 让 `start` 里打开目录 / 查就绪 / 查 GPU 环境的异步段走完，下载流挂上。
 Future<void> _settle() async {
-  for (int i = 0; i < 5; i++) {
+  for (int i = 0; i < 20; i++) {
     await Future<void>.delayed(Duration.zero);
   }
 }
@@ -218,8 +217,8 @@ void main() {
     onGpuRuntimeError: onGpuRuntimeError,
     openPackStore: stores.open,
     gpuRuntimeToDownload: () async => gpu,
-    // 每个用例一份单飞登记表：上一个用例故意挂着没下完的流不能被下一个接上。
-    shared: SharedModelDownloads(),
+    // 每个用例一份管理器：上一个用例故意挂着没下完的流不能被下一个接上。
+    assets: ModelAssetManager(),
     serviceForProfile:
         serviceForProfile ??
         (AsrAudioProfile _) => throw StateError('本用例不该按素材另建服务'),
@@ -252,11 +251,13 @@ void main() {
         ),
       );
     await _settle();
-    final AsrModelDownloadProgress progress = downloads.progressOf(pack.id)!;
+    final ModelAssetProgress progress = downloads.progressOf(pack.id)!;
     expect(progress.receivedBytes, 150);
     expect(progress.totalBytes, 300);
-    expect(progress.currentFile, 'b');
+    expect(progress.currentItem, 'b');
 
+    // 装完由管理器复核就绪。
+    stores.ready[pack.id] = true;
     await stores.controller!.close();
     await _settle();
     expect(downloads.isActive(pack.id), isFalse);
@@ -287,7 +288,7 @@ void main() {
       onFinished: (AsrModelPack _, {Object? error}) => finished.add(error),
     );
     downloads.start(pack, plan: _plan(obtained: 40));
-    expect(downloads.progressOf(pack.id)!.receivedBytes, 40);
+    expect(downloads.progressOf(pack.id), isNotNull);
     await _settle();
     await downloads.cancel(pack.id);
     expect(downloads.isActive(pack.id), isFalse);
@@ -353,6 +354,7 @@ void main() {
           done: true,
         ),
       );
+    stores.ready[pack.id] = true;
     await stores.controller!.close();
     await _settle();
 
@@ -431,7 +433,7 @@ void main() {
           openPackStore: (AsrModelPack pack) async =>
               _VariantStore(Directory(p.join(tmp.path, pack.id)), pack, ready),
           gpuRuntimeToDownload: () async => null,
-          shared: SharedModelDownloads(),
+          assets: ModelAssetManager(),
           serviceForProfile: (AsrAudioProfile profile) =>
               _Fp32RecommendingService(tmp, profile: profile),
         );

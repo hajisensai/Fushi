@@ -11,6 +11,7 @@ import 'package:fushi/src/shortcuts/input_binding.dart';
 import 'package:fushi/src/shortcuts/shortcut_action.dart';
 import 'package:fushi/src/shortcuts/shortcut_preferences.dart';
 import 'package:fushi/src/shortcuts/shortcut_registry.dart';
+import 'package:fushi/src/shortcuts/shortcut_surface.dart';
 import 'package:fushi_core/fushi_core.dart';
 
 /// BUG-207 regression: [loadShortcutRegistry] must run only AFTER the media
@@ -122,10 +123,12 @@ void main() {
     await MediaSource.reloadSharedPreferences();
     loadShortcutRegistry(registry, appPrefsCore(cold), TargetPlatform.windows);
     expect(
-      registry.resolveKeyboard(
-        LogicalKeyboardKey.keyG,
-        modifiers: const <ModifierKey>{},
-        scope: ShortcutScope.video,
+      registry.resolve(
+        ShortcutSurface.video,
+        KeyboardShortcutInput(
+          LogicalKeyboardKey.keyG,
+          modifiers: const <ModifierKey>{},
+        ),
       ),
       ShortcutAction.videoTogglePlayPause,
     );
@@ -139,10 +142,12 @@ void main() {
     loadShortcutRegistry(registry, appPrefsCore(db), TargetPlatform.windows);
 
     expect(
-      registry.resolveKeyboard(
-        LogicalKeyboardKey.keyG,
-        modifiers: const <ModifierKey>{},
-        scope: ShortcutScope.video,
+      registry.resolve(
+        ShortcutSurface.video,
+        KeyboardShortcutInput(
+          LogicalKeyboardKey.keyG,
+          modifiers: const <ModifierKey>{},
+        ),
       ),
       ShortcutAction.videoTogglePlayPause,
     );
@@ -162,10 +167,12 @@ void main() {
 
       // The custom KeyG binding for toggle-play-pause is now active.
       expect(
-        registry.resolveKeyboard(
-          LogicalKeyboardKey.keyG,
-          modifiers: const <ModifierKey>{},
-          scope: ShortcutScope.video,
+        registry.resolve(
+          ShortcutSurface.video,
+          KeyboardShortcutInput(
+            LogicalKeyboardKey.keyG,
+            modifiers: const <ModifierKey>{},
+          ),
         ),
         ShortcutAction.videoTogglePlayPause,
         reason:

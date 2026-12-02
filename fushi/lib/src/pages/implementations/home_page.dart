@@ -203,12 +203,14 @@ import 'package:fushi/src/shortcuts/gamepad_service.dart'
         arrowKeyClaimedByFocus,
         arrowTraversalDirection,
         dispatchNativeGamepadButtonIntent,
-        focusedEditableText;
+        focusedEditableText,
+        resolveSurfaceGamepadButton;
 import 'package:fushi/src/shortcuts/mouse_binding_dispatch.dart'
     show dispatchClaimedMouseAction, resolveMouseBindingAction;
 import 'package:fushi/src/shortcuts/page_scroll_shortcuts.dart'
     show pageScrollRequestFor;
 import 'package:fushi/src/shortcuts/shortcut_action.dart';
+import 'package:fushi/src/shortcuts/shortcut_surface.dart';
 import 'package:fushi/src/shortcuts/text_field_key_ownership.dart'
     show keyTypesIntoFocusedTextField;
 import 'package:fushi_core/fushi_core.dart'
@@ -1242,44 +1244,31 @@ class _HomePageState extends BasePageState<HomePage>
     // 回退，避免搜索框打字误触 Ctrl+数字等快捷键。
     final PhysicalKeyboardKey? imeFallbackPhysicalKey =
         focusedEditableText() == null ? event.physicalKey : null;
-    ShortcutAction? action =
-        appModel.shortcutRegistry.resolveKeyboard(
-          event.logicalKey,
-          modifiers: modifiers,
-          scope: ShortcutScope.home,
-          physicalKey: imeFallbackPhysicalKey,
-        ) ??
-        appModel.shortcutRegistry.resolveKeyboard(
-          event.logicalKey,
-          modifiers: modifiers,
-          scope: ShortcutScope.global,
-          physicalKey: imeFallbackPhysicalKey,
-        ) ??
-        // 兜底「返回上一级」（universal，默认 Esc / Alt+← / 手柄 B）。首页自解析它
-        // 后不再冒泡到最外层 wrapper，与阅读器/漫画/视频三页同一范式。
-        appModel.shortcutRegistry.resolveKeyboard(
-          event.logicalKey,
-          modifiers: modifiers,
-          scope: ShortcutScope.universal,
-          physicalKey: imeFallbackPhysicalKey,
-        );
+    // 首页分派计划 [ShortcutSurface.home]：home → 「返回上一级」（universal，默认
+    // Esc / Alt+← / 手柄 B；首页自解析它后不再冒泡到最外层 wrapper，与阅读器 / 漫画 /
+    // 视频三页同一范式）→ global。
+    ShortcutAction? action = appModel.shortcutRegistry.resolve(
+      ShortcutSurface.home,
+      KeyboardShortcutInput(
+        event.logicalKey,
+        modifiers: modifiers,
+        physicalKey: imeFallbackPhysicalKey,
+      ),
+    );
 
     if (action == null) {
       final GamepadButton? gamepad = GamepadButton.fromKeyEvent(event);
       if (gamepad != null) {
-        action =
-            appModel.shortcutRegistry.resolveGamepad(
+        // 手柄键事件与 [_handleGamepadButton] 同一入口：经分派计划解析，查词弹窗可见
+        // 时覆盖层按层表位置参与，命中弹窗动作已在弹窗上执行完。
+        final ({ShortcutAction action, bool ranOnPopup})? hit =
+            resolveSurfaceGamepadButton(
+              appModel.shortcutRegistry,
+              ShortcutSurface.home,
               gamepad,
-              scope: ShortcutScope.home,
-            ) ??
-            appModel.shortcutRegistry.resolveGamepad(
-              gamepad,
-              scope: ShortcutScope.global,
-            ) ??
-            appModel.shortcutRegistry.resolveGamepad(
-              gamepad,
-              scope: ShortcutScope.universal,
             );
+        if (hit != null && hit.ranOnPopup) return KeyEventResult.handled;
+        action = hit?.action;
       }
     }
 
@@ -1511,22 +1500,6 @@ class _HomePageState extends BasePageState<HomePage>
     _selectTab(tabs[(next + tabs.length) % tabs.length]);
   }
 
-  /// 首页鼠标通道的解析阶梯：**只有 home 自己的 scope**。
-  ///
-  /// 键盘在页内解析 home → global → universal，但 global / universal 那两段的执行体
-  /// 其实并不在本页——`_executeShortcutAction` 对它们（除 globalBack 外）返回 ignored，
-  /// 让事件冒泡到 [wrapWithGlobalNavigation] 去执行。鼠标没有冒泡，那一层改由 app 根的
-  /// `onPointerDown` 兜底（互斥见 [MouseBindingDispatch]），**执行体仍只有那一份**。
-  /// BUG-2031：阶梯必须与本页**键盘阶梯逐字相同**。第一版只放了本页 scope，于是
-  /// `globalBack`（universal）在页内解析不到，只能落到 app 根那份平铺的
-  /// `Navigator.maybePop()`——而键盘 / 手柄的 `globalBack` 走的是本页的**逐级退出**
-  /// （先关面板 / 退全屏，最后才退页）。同一个动作两条通道两种行为，正是要禁的形态。
-  static const List<ShortcutScope> _kHomeMouseLadder = <ShortcutScope>[
-    ShortcutScope.home,
-    ShortcutScope.global,
-    ShortcutScope.universal,
-  ];
-
   /// 首页的**鼠标绑定通道**：与 [_handleKeyEvent] 挂在同一层、同一份注册表、同一个
   /// 执行体 [_executeShortcutAction]，只是触发器换成了鼠标非主键。
   ///
@@ -1537,7 +1510,7 @@ class _HomePageState extends BasePageState<HomePage>
     final ShortcutAction? action = resolveMouseBindingAction(
       registry: appModel.shortcutRegistry,
       buttons: event.buttons,
-      ladder: _kHomeMouseLadder,
+      surface: ShortcutSurface.home,
     );
     if (action == null) return;
     // 执行体返回 ignored 说明本页没接（等价于键盘的 ignored 冒泡），此时**不认领**，
@@ -1597,23 +1570,19 @@ class _HomePageState extends BasePageState<HomePage>
   /// polled path), routing it through the same actions as the key-event path.
   /// Returns true when consumed; false lets the GamepadService fall back to
   /// directional focus / activate / global back.
+  /// Resolution goes through [resolveSurfaceGamepadButton] (the dispatch plan
+  /// decides where the dictionary-popup overlay sits); a popup action that hit
+  /// has already run on the visible popup.
   bool _handleGamepadButton(GamepadButton button) {
-    final ShortcutAction? action =
-        appModel.shortcutRegistry.resolveGamepad(
+    final ({ShortcutAction action, bool ranOnPopup})? hit =
+        resolveSurfaceGamepadButton(
+          appModel.shortcutRegistry,
+          ShortcutSurface.home,
           button,
-          scope: ShortcutScope.home,
-        ) ??
-        appModel.shortcutRegistry.resolveGamepad(
-          button,
-          scope: ShortcutScope.global,
-        ) ??
-        // 兜底「返回上一级」（universal，默认手柄 B）。
-        appModel.shortcutRegistry.resolveGamepad(
-          button,
-          scope: ShortcutScope.universal,
         );
-    if (action == null) return false;
-    return _executeShortcutAction(action) == KeyEventResult.handled;
+    if (hit == null) return false;
+    if (hit.ranOnPopup) return true;
+    return _executeShortcutAction(hit.action) == KeyEventResult.handled;
   }
 
   @override
@@ -1627,8 +1596,10 @@ class _HomePageState extends BasePageState<HomePage>
       child: Actions(
         // Desktop gamepad path: the GamepadService dispatches
         // GamepadButtonIntent here (no gameButton* key events on desktop).
-        // Resolving it against home/global routes polled controller input
-        // through the same actions as the key-event path.
+        // Resolving it against the home plan (home → universal on the gamepad
+        // channel; gamepad global actions bubble to the app root, after the
+        // dictionary-popup overlay) routes polled controller input through the
+        // same actions as the key-event path.
         actions: <Type, Action<Intent>>{
           GamepadButtonIntent: CallbackAction<GamepadButtonIntent>(
             onInvoke: (GamepadButtonIntent intent) =>

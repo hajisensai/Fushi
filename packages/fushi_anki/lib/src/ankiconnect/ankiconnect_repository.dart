@@ -14,6 +14,7 @@ import '../anki_models.dart';
 import '../anki_remote_media_http.dart';
 import '../anki_note_type_definition.dart';
 import '../base_anki_repository.dart';
+import '../card_source_link.dart' show AnkiSourceNote;
 import '../lapis_note_type.dart';
 import '../lapis_styling.dart';
 import 'anki_desktop_foreground.dart';
@@ -661,9 +662,11 @@ class AnkiConnectRepository extends BaseAnkiRepository {
 
   @override
   Future<Map<String, String>> prepareSourceNoteFields({
+    required AnkiSourceNote original,
     required String rawPayloadJson,
     required AnkiMiningContext context,
   }) async {
+    requireLocalSourceNote(original);
     final AnkiSettings settings = await loadSettings();
     final AnkiMiningPayload payload = AnkiMiningPayload.fromJson(
       Map<String, dynamic>.from(jsonDecode(rawPayloadJson) as Map),
@@ -680,6 +683,9 @@ class AnkiConnectRepository extends BaseAnkiRepository {
     }
     return prepared.rendered.fields;
   }
+
+  @override
+  bool get supportsSourceNotes => true;
 
   @override
   Future<List<int>> findSourceNoteCandidates(String sourceId) async {

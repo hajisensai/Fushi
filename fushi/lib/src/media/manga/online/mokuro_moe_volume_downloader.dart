@@ -33,6 +33,7 @@ import 'package:fushi_engine/media/manga/manga_importer.dart';
 import 'package:fushi/src/media/manga/online/mokuro_moe_client.dart';
 import 'package:fushi_engine/sync/ttu_filename.dart';
 import 'package:fushi_engine/utils/archive/native_zip.dart';
+import 'package:fushi_engine/storage/path_containment.dart';
 import 'package:fushi_engine/utils/net/app_http.dart';
 import 'package:fushi_isolate_reply/fushi_isolate_reply.dart';
 
@@ -565,16 +566,14 @@ void _extractCbzWorker(
 /// zip entry 名 → 安全相对路径段。含 `..` / 绝对路径 / 盘符的 entry 一律拒绝
 /// （zip 路径穿越红线）。
 List<String> _safeEntrySegments(String entryName) {
-  if (entryName.startsWith('/') ||
-      entryName.startsWith('\\') ||
-      RegExp(r'^[a-zA-Z]:').hasMatch(entryName)) {
+  if (isRootedPath(entryName)) {
     throw StateError('zip entry uses absolute path: $entryName');
   }
   final List<String> segments = entryName
       .split(RegExp(r'[\\/]+'))
       .where((String s) => s.isNotEmpty && s != '.')
       .toList();
-  if (segments.isEmpty || segments.any((String s) => s == '..')) {
+  if (segments.isEmpty || hasParentSegment(entryName)) {
     throw StateError('zip entry escapes destination: $entryName');
   }
   return segments;

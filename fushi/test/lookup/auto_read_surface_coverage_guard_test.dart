@@ -63,10 +63,6 @@ void main() {
         '_setupFloatingDictHandlers.onSearch 是 Android 悬浮词典的 native 通道 '
         'handler。用户已明确决定「不用接」自动朗读：该窗浮在别的 app 上层，'
         '查词后突然出声会打扰当前应用，故保持静音；剪贴板面板的主动查词路径不受此豁免影响。',
-    'lib/src/pages/implementations/floating_dict_page.dart':
-        'Android 悬浮词典页的搜索框查词。用户已明确决定「不用接」自动朗读：'
-        '该窗浮在别的 app 上层，查词后突然出声会打扰当前应用，故有意保持静音；'
-        '此豁免不包含剪贴板面板点字换根或嵌套查词，那两条主动路径仍须按偏好朗读。',
     'lib/src/media/favorites/favorite_batch_mining.dart':
         '收藏夹一键制卡：逐条查词只为取回制卡字段，一批几十个词连续查，'
         '每个都自动念一遍会变成一串噪音；用户没有在「看」这些查词结果。',
@@ -236,10 +232,7 @@ void main() {
   });
 
   test('Android 悬浮词典的静音豁免已按用户决定终稿化', () {
-    for (final String path in <String>[
-      'lib/src/models/app_model.dart',
-      'lib/src/pages/implementations/floating_dict_page.dart',
-    ]) {
+    for (final String path in <String>['lib/src/models/app_model.dart']) {
       expect(
         wiredSurfaces,
         isNot(contains(path)),

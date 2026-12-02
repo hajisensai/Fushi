@@ -386,12 +386,18 @@ Future<Map<String, dynamic>> buildSourceNoteResponse(
       if (payload.sourceLink == null) {
         throw const FormatException('Missing source link');
       }
-      if (await mining.readSourceNote(payload.sourceLink!.sourceId) == null) {
+      final AnkiSourceNote? original = await mining.readSourceNote(
+        payload.sourceLink!.sourceId,
+      );
+      if (original == null) {
         throw StateError('The original source note no longer exists.');
       }
       return <String, dynamic>{
         'ok': true,
-        'fields': await mining.prepareForwardedSourceNote(payload),
+        'fields': await mining.prepareForwardedSourceNote(
+          payload,
+          original: original,
+        ),
       };
     case '/api/anki/source/patch':
       final AnkiSourceNote original = decodeRemoteSourceNote(body['original']);

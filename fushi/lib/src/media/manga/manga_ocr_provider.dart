@@ -63,12 +63,13 @@ final Provider<MangaOcrJobRegistry> mangaOcrJobRegistryProvider =
       return registry;
     });
 
-/// 本机 OCR 模型后台下载登记表的全局单例（设置区与「设置 › 存储」共用）。
+/// 本机 OCR 模型下载的按模型视图（设置区、「设置 › 存储」、向导与 CLI 共用；状态
+/// 全在全应用 `modelAssets` 里）。
 ///
-/// 下载订阅归这里而不归页面：离开设置页下载照跑，结束时在此弹全局提示。
+/// 下载订阅归 `modelAssets` 而不归页面：离开设置页下载照跑，结束时在此弹全局提示。
 final Provider<MangaOcrModelDownloads> mangaOcrModelDownloadsProvider =
     Provider<MangaOcrModelDownloads>((Ref ref) {
-      final MangaOcrModelDownloads downloads = MangaOcrModelDownloads(
+      return MangaOcrModelDownloads(
         onFinished: (MangaOcrLocalModel model, {required bool failed}) {
           FushiToast.show(
             msg: failed
@@ -78,6 +79,4 @@ final Provider<MangaOcrModelDownloads> mangaOcrModelDownloadsProvider =
           );
         },
       );
-      ref.onDispose(downloads.dispose);
-      return downloads;
     });

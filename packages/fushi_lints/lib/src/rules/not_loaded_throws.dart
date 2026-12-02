@@ -7,6 +7,7 @@ import 'package:analyzer/dart/element/type.dart';
 import 'package:analyzer/dart/element/type_system.dart';
 
 import '../code_visitor.dart';
+import '../syntactic_receiver.dart';
 
 /// 装载状态标记 `LoadState`、`ThrowsUntilLoaded` 与失败类型 `PrefsNotLoadedError` 的
 /// 声明库。
@@ -685,22 +686,22 @@ void providerParts(
   const Set<String> wrappers = <String>{'notifier', 'future', 'stream'};
   final Expression x = e.unParenthesized;
   switch (x) {
-    case MethodInvocation(:final Expression target)
+    case MethodInvocation(:final Expression realTarget)
         when x.methodName.name == 'select':
       for (final Argument a in x.argumentList.arguments) {
         final Expression f = a.argumentExpression.unParenthesized;
         if (f is FunctionExpression) onClosure(f);
       }
-      providerParts(target, resolve, onVariable, onClosure);
+      providerParts(realTarget, resolve, onVariable, onClosure);
     case MethodInvocation():
       variable(x);
     case FunctionExpressionInvocation():
       providerParts(x.function, resolve, onVariable, onClosure);
     case PrefixedIdentifier() when wrappers.contains(x.identifier.name):
       providerParts(x.prefix, resolve, onVariable, onClosure);
-    case PropertyAccess(:final Expression target)
+    case PropertyAccess(:final Expression realTarget)
         when wrappers.contains(x.propertyName.name):
-      providerParts(target, resolve, onVariable, onClosure);
+      providerParts(realTarget, resolve, onVariable, onClosure);
     case SimpleIdentifier() || PrefixedIdentifier() || PropertyAccess():
       variable(x);
     default:
@@ -1572,7 +1573,7 @@ class _ParsedSites extends CodeVisitor {
     }
     _add(node.methodName, invoked);
     // 方法名本身不再按裸名字认一次。
-    node.target?.accept(this);
+    syntacticReceiver(node)?.accept(this);
     node.typeArguments?.accept(this);
     node.argumentList.accept(this);
   }
@@ -1639,7 +1640,7 @@ class _ParsedSites extends CodeVisitor {
 
   @override
   void visitPropertyAccess(PropertyAccess node) {
-    node.target?.accept(this);
+    syntacticReceiver(node)?.accept(this);
     if (node.propertyName.inGetterContext()) {
       _add(
         node.propertyName,

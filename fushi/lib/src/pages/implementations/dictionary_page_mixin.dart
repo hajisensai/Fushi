@@ -46,6 +46,7 @@ import 'package:fushi/src/mining/advanced_mining/advanced_mining_dialog.dart';
 import 'package:fushi/src/mining/advanced_mining/advanced_mining_word_audio.dart';
 import 'package:fushi/src/shortcuts/mouse_binding_dispatch.dart';
 import 'package:fushi/src/shortcuts/shortcut_action.dart';
+import 'package:fushi/src/shortcuts/shortcut_surface.dart';
 import 'package:fushi/src/pages/implementations/stat_activity.dart';
 import 'package:fushi/src/utils/components/fushi_deferred_loading.dart';
 import 'package:fushi/src/lookup/lookup_audio_playback.dart';
@@ -151,7 +152,7 @@ mixin DictionaryPageMixin {
   ///
   /// 与 `BaseSourcePage` 的同名钩子是同一套契约（两个宿主各建一次
   /// [DictionaryPopupLayer]，此处保持对称）。
-  ShortcutScope? get dictionaryPopupInputScope => null;
+  ShortcutSurface? get dictionaryPopupInputSurface => null;
 
   /// 本页面在弹窗可见时真正派发「点＋制卡」的键盘动作，只用于给「＋」写快捷键提示。
   /// null = 本页没有键盘制卡派发 → 不提示。与 `BaseSourcePage` 的同名钩子对称。
@@ -164,7 +165,7 @@ mixin DictionaryPageMixin {
   /// 当前要下发给弹窗的输入表。作用域缺席时为空表——空表**仍会**注入，用来清掉热槽
   /// WebView 上残留的旧表。
   DictionaryPopupInputSpec get dictionaryPopupInputSpec =>
-      dictionaryPopupInputScope == null
+      dictionaryPopupInputSurface == null
       ? const DictionaryPopupInputSpec()
       : dictionaryPopupInputSpecFor(
           registry: mixinAppModel.shortcutRegistry,
@@ -175,7 +176,7 @@ mixin DictionaryPageMixin {
   ///
   /// 默认 no-op：本 mixin 的关栈入口（[popNestedPopupAt]）需要调用方持有的
   /// [DictionaryPopupController]，mixin 自身拿不到，故不在这里替宿主决定怎么关。
-  /// 声明了 [dictionaryPopupInputScope] 的宿主必须覆写它（视频页覆写成「只关顶层」，
+  /// 声明了 [dictionaryPopupInputSurface] 的宿主必须覆写它（视频页覆写成「只关顶层」，
   /// 与 `guardVideoShortcutsWithPopupDismiss` 同一执行体）。用
   /// [resolveDictionaryPopupInputToken] 把 token 解析成动作——那与键盘路径是同一个
   /// `resolve*`，改键对两条路径同时生效。
@@ -1418,7 +1419,7 @@ mixin DictionaryPageMixin {
           // 可见性（[parkedPopupLayer] 的 `visible`）共用同一道门：对话框期间这条
           // 通道也不许落地。
           mineShortcutAction: dictionaryPopupMineShortcutAction,
-          onHostInputToken: dictionaryPopupInputScope == null
+          onHostInputToken: dictionaryPopupInputSurface == null
               ? null
               : (String token) {
                   if (lookupPopupHiddenByDialog) return;

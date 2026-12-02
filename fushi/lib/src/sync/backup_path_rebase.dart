@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:fushi_engine/storage/path_containment.dart';
 import 'package:fushi/src/models/audio_source_config.dart';
 import 'package:fushi/src/models/local_audio_manager.dart';
 
@@ -41,7 +42,7 @@ String rebasePath(String oldPath, String oldRoot, String newRoot) {
   // Require a separator boundary so "/a/books_extra" is not treated as under
   // "/a/books". replaceAll preserves length, so nrOld.length indexes the
   // original oldPath correctly.
-  if (!npOld.startsWith('$nrOld/')) return oldPath;
+  if (slashPathUnder(nrOld, npOld) == null) return oldPath;
   final String target = stripTrailing(newRoot);
   final bool posixTarget = !target.contains('\\');
   final String suffix = (posixTarget ? npOld : oldPath).substring(

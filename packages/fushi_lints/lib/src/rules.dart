@@ -18,6 +18,7 @@ import 'rules/raw_pref_access.dart';
 import 'rules/reader_position_single_writer.dart';
 import 'rules/remote_json_parse.dart';
 import 'rules/seek_landing_guess.dart';
+import 'rules/stat_fact_reads_via_service.dart';
 import 'rules/storage_write_access.dart';
 import 'rules/sync_stage_error_boundary.dart';
 import 'rules/tree_bytes_via_storage_walk.dart';
@@ -36,6 +37,7 @@ List<RatchetedRule> fushiRules() => <RatchetedRule>[
   ProcessEntryClaimsScratchSession(),
   PureDartPackageImports(),
   RemoteJsonParseRule(),
+  StatFactReadsViaService(),
   SyncStageErrorBoundaryRule(),
   PlaybackPlaySitesRule(),
   EpisodeSessionThreadingRule(),

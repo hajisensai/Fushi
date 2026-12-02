@@ -199,22 +199,15 @@ void main() {
   );
 
   test('Windows runner registers a native image clipboard channel', () {
-    final String constants = read('lib/src/utils/misc/channel_constants.dart');
+    final String constants = read(
+      '../packages/fushi_platform/lib/src/channels/channel_constants.dart',
+    );
     final String header = read('windows/runner/flutter_window.h');
     final String runner = read('windows/runner/flutter_window.cpp');
 
     expect(constants, contains('clipboardImage'));
-    // 折叠空白后匹配：`dart format` 会把长构造调用拆行并补尾逗号，守卫钉语义不钉排版。
-    expect(
-      RegExp(
-        r"clipboardImage=MethodChannel\('\$_prefix/clipboard_image',?\)",
-      ).hasMatch(compactCode(constants)),
-      isTrue,
-      reason:
-          r"clipboardImage must be MethodChannel('$_prefix/clipboard_image')",
-    );
     expect(header, contains('clipboard_image_channel_'));
-    expect(runner, contains('"app.fushi.reader/clipboard_image"'));
+    expect(runner, contains('fushi_channels::kClipboardImage'));
     expect(runner, contains('copyImageFile'));
     expect(runner, contains('CopyImageFileToClipboard'));
     expect(runner, contains('CF_DIB'));

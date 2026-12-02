@@ -9,6 +9,7 @@ import 'package:fushi/src/anki/pending_mining/pending_mine_store.dart';
 import 'package:fushi/src/anki/pending_mining/pending_mining_anki_repository.dart';
 import 'package:fushi_anki/fushi_anki.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi/src/anki/mining_chain.dart' show MiningChainLicense;
 
 /// 可编排结果的假后端：按调用顺序吐 [outcomes]，记下每次收到的词与封面字节。
 class _FakeBackend implements BaseAnkiRepository {
@@ -105,6 +106,7 @@ void main() {
 
   PendingMiningAnkiRepository repoOver(_FakeBackend backend) =>
       PendingMiningAnkiRepository(
+        license: MiningChainLicense.forTesting,
         inner: backend,
         store: store,
         payloadBuilder: ForwardedMinePayloadBuilder(

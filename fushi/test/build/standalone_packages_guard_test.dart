@@ -26,6 +26,8 @@ const Map<String, String> _resolvers = <String, String>{
   'pubspec.yaml': 'melos bootstrap 的 post 钩子',
   'fushi/tool/dist_test/worker_prepare.sh': 'dist worker 的 prepare',
   'packages/fushi_lints/tool/ci_gate.sh': 'CI 上 fushi_lints 门的入口',
+  // 快门的 affected-tests 跑 pre_push_check，它要 `gate.dart --list-mounts`。
+  '.github/workflows/main.yml': 'CI 快门的受影响测试（pre_push_check 列 fushi_lints 挂载点）',
   // 格式化器按「文件属于哪个包」取语言版本：各自求解的包没解析时，它只找得到根
   // package_config，把文件算给根包 fushi_workspace、按根包的语言版本排版，和本机
   // （bootstrap 解析过）排出来的不是同一种风格。

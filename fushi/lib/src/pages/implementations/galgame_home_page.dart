@@ -83,8 +83,8 @@ import 'package:fushi/src/utils/fushi_icons.dart';
 ///
 /// 2026-10 M3E 重做后的内容：
 /// - **指标卡**：统计中心同款 [StatKpiTile] 四张——总游戏数 / 总时长 / 今日 / 本周
-///   （[FushiDatabase.getGalgameSecondsForDay] 跨全部游戏按天聚合；总时长直接取
-///   仓储里每个游戏的现算聚合，无额外查询）。
+///   （今日 / 近 7 天取统计事实面的游戏日面 [galgameRecentDaySeconds]；总时长直接取
+///   仓储里每个游戏的现算聚合，无额外查询；两者同一个可见集合）。
 /// - **继续游戏 hero**：饱和 primaryContainer 大卡 + 大封面 + 启动 / 详情主按钮。
 /// - **最近玩过**：横滑封面行（焦点站点 `game-recent-<id>`）。
 /// - **随机推荐**（「换一个」弹簧切换）+ **动态时间线**：复用 `activity_events`
@@ -294,7 +294,7 @@ class _GalgameHomePageState extends ConsumerState<GalgameHomePage> {
     await _recompute();
   }
 
-  /// 重算 KPI / 时间线 / 随机卡（读当前仓储缓存 + 跨天聚合查询，不写仓储）。
+  /// 重算 KPI / 时间线 / 随机卡（读当前仓储缓存 + 统计事实面，不写仓储）。
   Future<void> _recompute() async {
     final List<GalgameEntry> games = _repo.games;
     final bool hideNsfw = _readHideNsfw();
@@ -302,8 +302,10 @@ class _GalgameHomePageState extends ConsumerState<GalgameHomePage> {
       for (final GalgameEntry g in games)
         if (_shows(g, hideNsfw: hideNsfw)) g,
     ];
-    final _GameKpis kpis = await _computeKpis(visible);
-    final List<ActivityEventRow> rows = await _loadTimelineRows(games);
+    // 指标卡与时间线共用同一次事实面加载（共享缓存条目）。
+    final StatFacts facts = await loadStatFacts(_db);
+    final _GameKpis kpis = _computeKpis(visible, facts);
+    final List<ActivityEventRow> rows = _gameTimelineRows(games, facts);
     if (!mounted) return;
     setState(() {
       _games = games;
@@ -315,21 +317,18 @@ class _GalgameHomePageState extends ConsumerState<GalgameHomePage> {
     });
   }
 
-  /// KPI 聚合：总数/总时长取仓储现算聚合（零额外查询）；今日/本周跨全部游戏按天
-  /// 现查（近 7 天各一条 [FushiDatabase.getGalgameSecondsForDay]，并发发起）。
-  Future<_GameKpis> _computeKpis(List<GalgameEntry> games) async {
+  /// KPI 聚合：总数 / 总时长取仓储现算聚合（零额外查询）；今日 / 近 7 天取统计
+  /// 事实面的游戏日面（[galgameRecentDaySeconds]），与总时长同一个可见集合。
+  _GameKpis _computeKpis(List<GalgameEntry> games, StatFacts facts) {
     int totalSeconds = 0;
     for (final GalgameEntry g in games) {
       totalSeconds += g.totalPlaySeconds;
     }
-    final DateTime now = DateTime.now();
-    // 近 7 天各一条（并发发起），下标 0 = 6 天前、6 = 今天。
-    final List<int> days = await Future.wait(<Future<int>>[
-      for (int i = 6; i >= 0; i--)
-        _db.getGalgameSecondsForDay(
-          FushiTimeFormat.dayKey(now.subtract(Duration(days: i))),
-        ),
-    ]);
+    final List<int> days = galgameRecentDaySeconds(
+      facts.dailyGames,
+      visibleIds: <String>{for (final GalgameEntry g in games) g.id},
+      now: DateTime.now(),
+    );
     return _GameKpis(
       totalGames: games.length,
       totalSeconds: totalSeconds,
@@ -343,12 +342,12 @@ class _GalgameHomePageState extends ConsumerState<GalgameHomePage> {
   /// 「添加」事件（游戏添加当前不落 activity_events，合成后「添加」筛选才有内容）。
   /// 同 (设备, 日期, 类型, 媒体类型, mediaKey——缺失回落标题) 的重复会在
   /// [aggregateActivityEvents] 里并成一条（BUG-1350 后语义）。
-  Future<List<ActivityEventRow>> _loadTimelineRows(
+  List<ActivityEventRow> _gameTimelineRows(
     List<GalgameEntry> games,
-  ) async {
+    StatFacts facts,
+  ) {
     // v92：活动流唯一数据源是统一事实面的 [StatFacts.activityRows]（legacy 活动行
     // ∪ hook 字数段 ∪ galgame_sessions 合成的游玩事件）；游玩不再写 activity 行。
-    final StatFacts facts = await loadStatFacts(_db);
     final List<ActivityEventRow> gameRows = facts.activityRows
         .where(
           (ActivityEventRow r) =>
@@ -364,7 +363,8 @@ class _GalgameHomePageState extends ConsumerState<GalgameHomePage> {
           mediaType: kActivityMediaGame,
           title: g.displayName,
           mediaKey: g.id,
-          dateKey: FushiTimeFormat.dayKey(g.addedAt),
+          // 与真实活动行同一语义：时刻所属的统计日（BUG-5700）。
+          dateKey: FushiDatabase.statDateKeyOf(g.addedAt),
           timestampMs: g.addedAt.millisecondsSinceEpoch,
         ),
     ];
@@ -662,10 +662,9 @@ class _GalgameHomePageState extends ConsumerState<GalgameHomePage> {
         if (_timelineFilter == null || r.eventType == _timelineFilter) r,
     ];
     final DateTime now = DateTime.now();
-    final String todayKey = FushiTimeFormat.dayKey(now);
-    final String yesterdayKey = FushiTimeFormat.dayKey(
-      now.subtract(const Duration(days: 1)),
-    );
+    final ({String today, String yesterday}) dayKeys = galgameHomeDayKeys(now);
+    final String todayKey = dayKeys.today;
+    final String yesterdayKey = dayKeys.yesterday;
     return <GalgameHomeTimelineDay>[
       for (final ActivityDateGroup g in aggregateActivityEvents(filtered))
         GalgameHomeTimelineDay(
@@ -1146,10 +1145,9 @@ class _GalgameHomePageState extends ConsumerState<GalgameHomePage> {
       ),
     ];
     final DateTime now = DateTime.now();
-    final String todayKey = FushiTimeFormat.dayKey(now);
-    final String yesterdayKey = FushiTimeFormat.dayKey(
-      now.subtract(const Duration(days: 1)),
-    );
+    final ({String today, String yesterday}) dayKeys = galgameHomeDayKeys(now);
+    final String todayKey = dayKeys.today;
+    final String yesterdayKey = dayKeys.yesterday;
     return FushiEntranceScope(
       child: MediaQuery.removePadding(
         context: context,
@@ -1326,10 +1324,9 @@ class _GalgameHomePageState extends ConsumerState<GalgameHomePage> {
     ];
     final List<ActivityDateGroup> groups = aggregateActivityEvents(filtered);
     final DateTime now = DateTime.now();
-    final String todayKey = FushiTimeFormat.dayKey(now);
-    final String yesterdayKey = FushiTimeFormat.dayKey(
-      now.subtract(const Duration(days: 1)),
-    );
+    final ({String today, String yesterday}) dayKeys = galgameHomeDayKeys(now);
+    final String todayKey = dayKeys.today;
+    final String yesterdayKey = dayKeys.yesterday;
     final List<GalgameTimelineGroupData> head = <GalgameTimelineGroupData>[];
     final List<({String key, GalgameTimelineGroupData data})> rest =
         <({String key, GalgameTimelineGroupData data})>[];
@@ -1731,10 +1728,9 @@ class _GalgameHomePageState extends ConsumerState<GalgameHomePage> {
               .toList();
     final List<ActivityDateGroup> groups = aggregateActivityEvents(filtered);
     final DateTime now = DateTime.now();
-    final String todayKey = FushiTimeFormat.dayKey(now);
-    final String yesterdayKey = FushiTimeFormat.dayKey(
-      now.subtract(const Duration(days: 1)),
-    );
+    final ({String today, String yesterday}) dayKeys = galgameHomeDayKeys(now);
+    final String todayKey = dayKeys.today;
+    final String yesterdayKey = dayKeys.yesterday;
 
     return <Widget>[
       SliverToBoxAdapter(

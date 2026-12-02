@@ -18,6 +18,7 @@ import 'raw_pref_access.dart';
 import 'reader_position_single_writer.dart';
 import 'remote_json_parse.dart';
 import 'seek_landing_guess.dart';
+import 'stat_fact_reads_via_service.dart';
 import 'storage_write_access.dart';
 import 'sync_stage_error_boundary.dart';
 import 'tree_bytes_via_storage_walk.dart';
@@ -36,6 +37,7 @@ List<RuleLedger> fushiLedgers() => <RuleLedger>[
   ProcessEntries.ledger,
   PureDartPackages.ledger,
   RemoteJsonParse.ledger,
+  StatFactReads.ledger,
   SyncStageErrorBoundary.ledger,
   PlaybackPlaySites.ledger,
   EpisodeSessionThreading.ledger,
