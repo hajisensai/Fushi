@@ -250,7 +250,7 @@ Stream<MusicScanBatch> scanMusicRoot(
         }
         return;
       }
-      if (message is IsolateReply) {
+      if (message is IsolateFailure) {
         // 后台 isolate 的失败经共享回信信封带回原错误对象（缺库仍是
         // NativeLibraryUnavailableError、根不可扫仍是 MusicScanRootError）。
         final (Object error, StackTrace stack) = message.failure;
@@ -302,9 +302,6 @@ final class _ScanRequest {
   final int maxRecords;
 }
 
-/// 扫描流的失败回信编号（一次扫描只有一条失败回信，见 [IsolateReply.failure]）。
-const int _kScanFailure = 0;
-
 Future<void> _scanIsolateMain(_ScanRequest req) async {
   final ReceivePort control = ReceivePort();
   MusicScanSession? session;
@@ -324,7 +321,7 @@ Future<void> _scanIsolateMain(_ScanRequest req) async {
       if (done) break;
     }
   } catch (error, stack) {
-    IsolateReply.sendError(req.reply, _kScanFailure, error, stack);
+    IsolateFailure.send(req.reply, error, stack);
   } finally {
     session?.close();
     control.close();
@@ -555,7 +552,7 @@ Stream<MusicScanBatch> scanMusicListing({
         );
         return;
       }
-      if (message is IsolateReply) {
+      if (message is IsolateFailure) {
         final (Object error, StackTrace stack) = message.failure;
         controller.addError(error, stack);
         finish();
@@ -647,7 +644,7 @@ Future<void> _remoteScanIsolateMain(_RemoteScanRequest req) async {
       }
     }
   } catch (error, stack) {
-    IsolateReply.sendError(req.reply, _kScanFailure, error, stack);
+    IsolateFailure.send(req.reply, error, stack);
   } finally {
     session?.close();
     control.close();

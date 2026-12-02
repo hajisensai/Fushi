@@ -266,12 +266,6 @@ class _JobCancelledMessage {
   const _JobCancelledMessage();
 }
 
-/// 整卷任务失败回信的编号（一个 isolate 只跑一卷）。
-const int _kJobReply = 0;
-
-/// 页级会话「建推理会话失败、会话整体不可用」回信的编号（请求编号从 0 起）。
-const int _kSessionFailure = -1;
-
 /// isolate 收到即置位取消令牌的控制消息。
 const String _kJobCancelMessage = 'cancel';
 
@@ -817,7 +811,7 @@ Future<void> _volumeJobIsolateMain(_JobIsolateArgs args) async {
   }
   final (Object, StackTrace)? failed = failure;
   if (failed != null) {
-    IsolateReply.sendError(args.events, _kJobReply, failed.$1, failed.$2);
+    IsolateFailure.send(args.events, failed.$1, failed.$2);
     Isolate.exit();
   }
   Isolate.exit(args.events, outcome);
@@ -1041,7 +1035,7 @@ Future<void> _pageSessionIsolateMain(_PageSessionIsolateArgs args) async {
     }
   } catch (e, stack) {
     // 建推理会话失败，会话整体不可用。
-    IsolateReply.sendError(args.events, _kSessionFailure, e, stack);
+    IsolateFailure.send(args.events, e, stack);
   } finally {
     control.close();
     await engine.close();
@@ -1252,14 +1246,14 @@ class _IsolatePageSession
       if (!_closed) _onAcceleration?.call(message.acceleration);
       return;
     }
+    if (message is IsolateFailure) {
+      // 建推理会话失败：会话整体不可用，挂起与后续请求都以原错误对象失败。
+      final (Object error, StackTrace stack) = message.failure;
+      _fail(error, stack);
+      return;
+    }
     if (message is IsolateReply) {
-      if (message.id == _kSessionFailure) {
-        // 建推理会话失败：会话整体不可用，挂起与后续请求都以原错误对象失败。
-        final (Object error, StackTrace stack) = message.failure;
-        _fail(error, stack);
-      } else {
-        _pending.deliver(message);
-      }
+      _pending.deliver(message);
       return;
     }
     if (message is List<Object?> && message.length == 2) {
@@ -1401,8 +1395,8 @@ class _IsolateVolumeJob implements MangaOcrVolumeJob {
       _finishError(const OcrCancelledException(), StackTrace.current);
       return;
     }
-    if (message is IsolateReply) {
-      // 共享回信信封：整卷任务失败的原错误对象。
+    if (message is IsolateFailure) {
+      // 共享失败信封：整卷任务失败的原错误对象。
       final (Object error, StackTrace stack) = message.failure;
       _finishError(error, stack);
       return;

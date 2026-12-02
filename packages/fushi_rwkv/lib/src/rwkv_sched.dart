@@ -413,7 +413,7 @@ class RwkvSchedWorker {
       responses.close();
       isolate.kill(priority: Isolate.immediate);
       // 启动失败经共享回信信封带回原错误对象（缺库仍是 NativeLibraryUnavailableError）。
-      if (hello is IsolateReply) {
+      if (hello is IsolateFailure) {
         final (Object error, StackTrace stack) = hello.failure;
         Error.throwWithStackTrace(error, stack);
       }
@@ -443,7 +443,7 @@ class RwkvSchedWorker {
     while (await responses.moveNext()) {
       final Object? message = responses.current;
       if (message == null) break;
-      if (message is IsolateReply) {
+      if (message is IsolateFailure) {
         final (Object error, StackTrace stack) = message.failure;
         _outputs.addError(error, stack);
         continue;
@@ -506,9 +506,6 @@ class _Boot {
   final Uint8List config;
 }
 
-/// 失败回信的编号：启动失败与「这条输入处理失败」都只有一条在途，流按到达顺序对应。
-const int _kFailure = 0;
-
 Future<void> _main(_Boot boot) async {
   final _Bindings bindings;
   final Pointer<Void> sched;
@@ -533,7 +530,7 @@ Future<void> _main(_Boot boot) async {
       malloc.free(config);
     }
   } catch (error, stack) {
-    IsolateReply.sendError(boot.reply, _kFailure, error, stack);
+    IsolateFailure.send(boot.reply, error, stack);
     return;
   }
   final ReceivePort inputs = ReceivePort();
@@ -553,9 +550,8 @@ Future<void> _main(_Boot boot) async {
         outLength,
       );
       if (out == nullptr) {
-        IsolateReply.sendError(
+        IsolateFailure.send(
           boot.reply,
-          _kFailure,
           // frwkv_sched_step 只回空指针、不带返回码（BUG-5681）：与 develop 合并前的语义一致按 panic 报。
           RwkvNativeException(
             FfiStatus.panic,

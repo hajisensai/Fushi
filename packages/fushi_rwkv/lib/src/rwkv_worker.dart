@@ -58,7 +58,7 @@ class RwkvWorker {
       responses.close();
       isolate.kill(priority: Isolate.immediate);
       // 启动失败经共享回信信封带回原错误对象（缺库仍是 NativeLibraryUnavailableError）。
-      if (hello is IsolateReply) {
+      if (hello is IsolateFailure) {
         final (Object error, StackTrace stack) = hello.failure;
         Error.throwWithStackTrace(error, stack);
       }
@@ -325,9 +325,6 @@ class _Command {
   final Object? argument;
 }
 
-/// 启动失败回信的编号（命令编号从 0 起，见 [PendingIsolateReplies.open]）。
-const int _kBootFailure = -1;
-
 Future<void> _main(_Boot boot) async {
   final RwkvNativeRuntime runtime;
   try {
@@ -346,7 +343,7 @@ Future<void> _main(_Boot boot) async {
       threads: boot.threads,
     );
   } catch (error, stack) {
-    IsolateReply.sendError(boot.reply, _kBootFailure, error, stack);
+    IsolateFailure.send(boot.reply, error, stack);
     return;
   }
   final ReceivePort commands = ReceivePort();

@@ -147,14 +147,13 @@ final class AggregateSyncOwner {
       _ready.complete(message);
       return;
     }
-    final IsolateReply reply = message! as IsolateReply;
-    if (reply.id == _kStartupFailure) {
+    if (message is IsolateFailure) {
       // 启动失败（接不上库）：所有者已自行退出。
-      final (Object error, StackTrace stack) = reply.failure;
+      final (Object error, StackTrace stack) = message.failure;
       _ready.completeError(error, stack);
       return;
     }
-    _pending.deliver(reply);
+    _pending.deliver(message! as IsolateReply);
   }
 
   void _onExit() {
@@ -177,7 +176,7 @@ Future<void> _ownerMain((SendPort, FushiSharedConnection) args) async {
   try {
     db = await connection.open();
   } catch (e, stack) {
-    IsolateReply.sendError(replies, _kStartupFailure, e, stack);
+    IsolateFailure.send(replies, e, stack);
     return;
   }
   final ReceivePort commands = ReceivePort(
@@ -202,6 +201,3 @@ Future<void> _ownerMain((SendPort, FushiSharedConnection) args) async {
     await db.close();
   }
 }
-
-/// 启动失败（接不上库）回信的编号（命令编号从 0 起）。
-const int _kStartupFailure = -1;

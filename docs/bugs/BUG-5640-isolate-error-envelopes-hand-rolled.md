@@ -5,7 +5,7 @@
   - **按标签在宿主重建类型（规则 5 的登记项）**：`packages/fushi_music/lib/src/music_scanner.dart`（`['unavailable', text]`）、`packages/fushi_rwkv/lib/src/rwkv_sched.dart` / `rwkv_worker.dart`（`_Failure.of` / `_Failure.rebuild`）。
   - **语义已对、形态重复**：`packages/fushi_engine/lib/srs/srs_core_workers.dart`（另把 worker 死亡做成 `implements Exception` 的 `_WorkerDied`）、`packages/fushi_engine/lib/sync/aggregate_sync_owner.dart`、`packages/fushi_engine/lib/media/video/metadata/anidb_ed2k.dart`。
 - **[x] ① 已修复**（PR #4679 返修六轮）—
-  - 共享包补齐两种形态：一次性任务 `runIsolateJob`（进度消息、`abort` 中止、死亡 → `isolateDeath`），流式 worker 用的 `IsolateReply.failure`（把失败回信的原对象与堆栈交给 `controller.addError`）。
+  - 共享包补齐两种形态：一次性任务 `runIsolateJob`（进度消息、`abort` 中止、死亡 → `isolateDeath`），不属于任何请求的 worker 级失败（启动失败、会话建不起来、流式 worker 的流错误）用的 `IsolateFailure`（按信封类型区分，不占请求编号、不靠 `-1` / `0` 这类哨兵号；`failure` 交出原对象与堆栈给 `controller.addError` / `completeError`）。
   - 上面每一处 worker 侧改用 `IsolateReply.sendValue` / `sendError`（或 `runIsolateJob`），宿主侧 `PendingIsolateReplies`（spawn 挂 `onError` / `onExit`，`isolateDeath` → `failAll`）；删掉了 `_PageErrorMessage` / `_PageSessionFailedMessage` / `_JobErrorMessage` / `_PageDoneMessage` 等、`_Failure`、`'unavailable'` / `'root'` 标签、`_WorkerError`、`_WorkerDied`、`_sendReply`、各处 `_extractDoneToken` 与手写 pending 表。业务失败照旧换成各自的业务异常（漫画音频包 `io_failed`、抓轨 `AudioCdException`、动图 `FushiAnimatedAvifException`），`Error` 一律原样抛出。
   - 守卫 `_registered` 的两条 RWKV 信封登记收掉（`_registeredCeiling` 3 → 1）。
   - 新守卫 `fushi/test/build/isolate_reply_alignment_guard_test.dart`：每个调 `Isolate.spawn` 的库必须 import `package:fushi_isolate_reply`，不是请求 / 回信的按文件登记理由（只减不增，登记项失效即红），第三份手写信封写不出来。盘点里的 torrent worker 另登记 BUG-5643。

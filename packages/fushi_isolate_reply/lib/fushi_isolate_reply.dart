@@ -11,6 +11,8 @@
 ///   [RemoteError]：保留原类型名与文本、worker 堆栈，失败一定能到达宿主，不会因为 `send` 在
 ///   `catch` 里再抛一次而让 worker 死掉、请求挂到超时。[RemoteError] 实现的是 `Error`，退化后
 ///   照样接不进 `on Exception`。
+/// - 不属于任何一条请求的 worker 级失败（启动失败、流式 worker 的流错误）走 [IsolateFailure]，
+///   按信封类型区分，不占请求编号、不靠哨兵号。
 /// - worker 死亡（spawn 时把 `onError` / `onExit` 挂到同一个端口）：宿主用 [isolateDeath] 把那条
 ///   消息变成错误，[PendingIsolateReplies.failAll] 让全部在等的请求以它结束。
 library;
@@ -38,7 +40,7 @@ final class IsolateReply {
   final String? origin;
 
   /// 失败回信（[ok] 为 false）的原错误对象与 worker 一侧的堆栈：不经 [PendingIsolateReplies]、
-  /// 直接把失败交给别的通道（流式 worker 的 `controller.addError`）时用。
+  /// 直接把失败交给别的通道时用。不属于任何请求的失败不走这里，走 [IsolateFailure]。
   (Object, StackTrace) get failure {
     if (ok) throw StateError('IsolateReply $id is a success reply');
     return (payload!, StackTrace.fromString(stack ?? ''));
@@ -73,20 +75,62 @@ final class IsolateReply {
   /// 文本的 [RemoteError]。
   static void sendError(SendPort port, int id, Object error, StackTrace stack) {
     final String? origin = Isolate.current.debugName;
-    try {
-      port.send(IsolateReply._(id, false, error, '$stack', origin));
-    } on ArgumentError {
-      // `send` 拒收不可发送的对象时抛 ArgumentError（Illegal argument in isolate message）。
-      port.send(
-        IsolateReply._(
-          id,
-          false,
-          RemoteError('${error.runtimeType}: $error', '$stack'),
-          '$stack',
-          origin,
-        ),
-      );
-    }
+    _sendFailure(
+      port,
+      error,
+      stack,
+      (Object sent) => IsolateReply._(id, false, sent, '$stack', origin),
+    );
+  }
+}
+
+/// worker → 宿主：**不属于任何一条带编号请求**的失败——整个 worker 起不来（接不上库、建不起推理
+/// 会话、原生库加载失败），或流式 worker 的流错误（没有请求编号可对）。
+///
+/// 与 [IsolateReply] 按信封类型区分，不占请求编号空间：宿主收到它就知道是 worker 级失败，不必约定
+/// 「编号 -1 / 0 表示整个 worker 失败」这类哨兵号。失败语义同 [IsolateReply.sendError]：同一个错误
+/// 对象原样到达宿主，发不过去时退成保留类型名与文本的 [RemoteError]。
+final class IsolateFailure {
+  const IsolateFailure._(this.error, this.stack, this.origin);
+
+  /// worker 里的原错误对象（发不过去时为 [RemoteError]）。
+  final Object error;
+
+  /// worker 一侧的堆栈文本。
+  final String stack;
+
+  /// 发出失败的 isolate 的 `debugName`。
+  final String? origin;
+
+  /// 原错误对象与 worker 一侧的堆栈（交给 `Completer.completeError` /
+  /// `controller.addError` / `Error.throwWithStackTrace`）。
+  (Object, StackTrace) get failure => (error, StackTrace.fromString(stack));
+
+  /// worker 侧：把 worker 级失败送回宿主。
+  static void send(SendPort port, Object error, StackTrace stack) {
+    final String? origin = Isolate.current.debugName;
+    _sendFailure(
+      port,
+      error,
+      stack,
+      (Object sent) => IsolateFailure._(sent, '$stack', origin),
+    );
+  }
+}
+
+/// 送出一封失败信封：[error] 发不过去（引用了不可发送的对象）时退成保留类型名与文本的
+/// [RemoteError] 再送，失败一定送到，worker 不因 `send` 在 `catch` 里再抛一次而死。
+void _sendFailure(
+  SendPort port,
+  Object error,
+  StackTrace stack,
+  Object Function(Object error) envelope,
+) {
+  try {
+    port.send(envelope(error));
+  } on ArgumentError {
+    // `send` 拒收不可发送的对象时抛 ArgumentError（Illegal argument in isolate message）。
+    port.send(envelope(RemoteError('${error.runtimeType}: $error', '$stack')));
   }
 }
 

@@ -48,6 +48,27 @@ void _worker(SendPort host) {
   });
 }
 
+/// worker 启动失败（原生库加载失败）：整个 worker 不可用，不属于任何请求。
+void _bootFailsToLoad(SendPort host) {
+  try {
+    throw _LoadFailure('libboot');
+  } catch (error, stack) {
+    IsolateFailure.send(host, error, stack);
+  }
+}
+
+/// worker 启动失败，错误对象引用了不可发送的对象。
+void _bootFailsUnsendable(SendPort host) {
+  final ReceivePort held = ReceivePort();
+  try {
+    throw _Unsendable(held);
+  } catch (error, stack) {
+    IsolateFailure.send(host, error, stack);
+  } finally {
+    held.close();
+  }
+}
+
 void main() {
   late ReceivePort port;
   late SendPort worker;
@@ -164,6 +185,45 @@ void main() {
     final ({int id, Future<int> result}) r = typed.open();
     IsolateReply.sendValue(local.sendPort, r.id, <String, int>{'n': 1});
     await expectLater(r.result, throwsA(isA<TypeError>()));
+  });
+
+  group('IsolateFailure（worker 级失败，不占请求编号）', () {
+    Future<Object?> bootFailure(void Function(SendPort) entry) async {
+      final ReceivePort boot = ReceivePort();
+      final Future<Object?> first = boot.first;
+      await Isolate.spawn<SendPort>(entry, boot.sendPort);
+      return first;
+    }
+
+    test('启动失败到了宿主是 IsolateFailure，带原类型的错误对象', () async {
+      final Object? message = await bootFailure(_bootFailsToLoad);
+      expect(message, isA<IsolateFailure>());
+      expect(message, isNot(isA<IsolateReply>()));
+      final (Object error, StackTrace stack) =
+          (message! as IsolateFailure).failure;
+      expect(
+        error,
+        isA<_LoadFailure>().having(
+          (_LoadFailure e) => e.library,
+          'library',
+          'libboot',
+        ),
+      );
+      expect('$stack', contains('_bootFailsToLoad'));
+    });
+
+    test('错误对象发不过去：退成保留类型名与文本的 RemoteError', () async {
+      final Object? message = await bootFailure(_bootFailsUnsendable);
+      final (Object error, StackTrace _) = (message! as IsolateFailure).failure;
+      expect(
+        error,
+        isA<RemoteError>().having(
+          (RemoteError e) => '$e',
+          'text',
+          allOf(contains('_Unsendable'), contains('holds a port')),
+        ),
+      );
+    });
   });
 
   group('runIsolateJob（一次性后台任务）', () {

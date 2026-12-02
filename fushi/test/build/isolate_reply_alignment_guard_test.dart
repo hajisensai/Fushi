@@ -10,7 +10,7 @@
 // isolate 寿命绑到所有者上的那一个原语，它自己的 `Isolate.spawn` 起的是跳板、真正的入口是调用方
 // 传进来的 `entry`，所以那个文件与共享包一样不扫）——按 spawn 点判：从入口函数
 // `entry` 出发、沿同一个库（文件连同它的 part）里被它引用的函数体往下走，必须走到共享包的回信
-// （`IsolateReply.send*` / `runIsolateJob`）。确实不是「请求 / 回信」的 isolate（没有失败要带回
+// （`IsolateReply.send*` / `IsolateFailure.send` / `runIsolateJob`）。确实不是「请求 / 回信」的 isolate（没有失败要带回
 // 宿主）按 spawn 点（`文件#入口`）登记在 [_kNotRequestReply]，写明理由；登记项必须对上一个现存的、
 // 仍然没走共享包的 spawn 点，只减不增。
 //
@@ -38,9 +38,9 @@ const Map<String, String> _kNotRequestReply = <String, String>{
 
 final Directory _repo = Directory.current.parent;
 
-/// 共享回信的用法：worker 一侧发回信，或整段交给一次性任务原语。
+/// 共享回信的用法：worker 一侧发回信 / worker 级失败信封，或整段交给一次性任务原语。
 final RegExp _sharedReply = RegExp(
-  r'(?<![A-Za-z0-9_$])(?:IsolateReply\s*\.\s*send\w*|runIsolateJob)\s*[<(]',
+  r'(?<![A-Za-z0-9_$])(?:(?:IsolateReply|IsolateFailure)\s*\.\s*send\w*|runIsolateJob)\s*[<(]',
 );
 
 /// spawn 原语的名字（不论是否调用：`show spawnOwnedIsolate` 也命中，[_classify] 只数调用）。
@@ -171,6 +171,7 @@ import 'package:fushi_isolate_reply/fushi_isolate_reply.dart';
 
 Future<void> start() async {
   await Isolate.spawn<SendPort>(_viaShared, port.sendPort);
+  await Isolate.spawn<SendPort>(_viaFailure, port.sendPort);
   await spawnOwnedIsolate<(SendPort, int)>(_ownedViaShared, (port.sendPort, 1));
   await spawnOwnedIsolate(_ownedHandRolled, port.sendPort);
   await Isolate.spawn<(SendPort, int)>(_viaHelper, (port.sendPort, 1));
@@ -183,6 +184,15 @@ void _viaShared(SendPort reply) {
     IsolateReply.sendValue(reply, 0, work());
   } catch (e, s) {
     IsolateReply.sendError(reply, 0, e, s);
+  }
+}
+
+// 流式 worker：结果走自己的消息，只有 worker 级失败走共享失败信封。
+void _viaFailure(SendPort reply) {
+  try {
+    reply.send(work());
+  } catch (e, s) {
+    IsolateFailure.send(reply, e, s);
   }
 }
 
@@ -209,6 +219,7 @@ class _Worker {
         });
     expect(r.all.map(_key), <String>[
       '$lib#_viaShared',
+      '$lib#_viaFailure',
       '$lib#_ownedViaShared',
       '$lib#_ownedHandRolled',
       '$lib#_viaHelper',
