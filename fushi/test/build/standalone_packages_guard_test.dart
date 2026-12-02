@@ -31,6 +31,19 @@ const Map<String, String> _resolvers = <String, String>{
   // （bootstrap 解析过）排出来的不是同一种风格。
   '.github/workflows/dart-format.yml':
       'CI 的 dart format 门（tool/dart_format.sh）',
+  'tool/analyze_standalone.sh': 'CI 上各自求解的包的 analyze（main.yml 快门等）',
+};
+
+/// 跑 `tool/analyze_standalone.sh` 的 CI 步骤：workflow → 这一步是否必须无条件（不带 `if:`）。
+/// 各自求解的包不在 `fushi/` 的 `flutter analyze` 里，插件包自己也不在挂载点分析里（2026-12：
+/// fushi_lints/lib 的 analyze 红一路带进 develop，PR 上没有任何一步报）。
+const Map<String, bool> _analyzeSteps = <String, bool>{
+  // PR 快门：每条碰 fushi/ 或 packages/ 的 PR 都跑，不看 packages/ 有没有改动。
+  '.github/workflows/main.yml': true,
+  // 改 tool/** 的 PR（tool/barrel_imports、tool/symindex 不触发 main.yml）。
+  '.github/workflows/ci-config-gate.yml': true,
+  // 合并后的 develop 与直推（只在 checks 那一片跑）。
+  '.github/workflows/release.yml': false,
 };
 
 /// 一行是不是在**调** [_script]：命令位置（行首、workflow 步骤的 `run:` 之后，或
@@ -232,6 +245,56 @@ void main() {
       'bash tool/pub_get_standalone.sh.bak',
     ]) {
       expect(_callsScript(line), isFalse, reason: line);
+    }
+  });
+
+  test('各自求解的包的 analyze 进 CI：清单经 --list 取自 $_script，快门无条件跑', () {
+    final ProcessResult listed = Process.runSync(resolveBash(), <String>[
+      _script,
+      '--list',
+    ], workingDirectory: '..');
+    expect(listed.exitCode, 0, reason: '${listed.stderr}');
+    expect(
+      <String>[
+        for (final String line in (listed.stdout as String).split('\n'))
+          if (line.trim().isNotEmpty) line.trim(),
+      ],
+      standalone,
+      reason: '$_script --list 与 standalone_packages 清单不一致',
+    );
+
+    final String analyze = read('tool/analyze_standalone.sh');
+    expect(
+      analyze,
+      contains('tool/pub_get_standalone.sh" --list'),
+      reason: 'tool/analyze_standalone.sh 要从 $_script --list 取清单，不另抄一份',
+    );
+    expect(analyze, contains('analyze --fatal-infos'));
+
+    final RegExp call = RegExp(
+      r'^\s*run:\s*bash\s+tool/analyze_standalone\.sh\s*$',
+    );
+    for (final MapEntry<String, bool> e in _analyzeSteps.entries) {
+      final List<String> lines = read(e.key).split('\n');
+      final int at = lines.indexWhere(call.hasMatch);
+      expect(
+        at,
+        isNonNegative,
+        reason: '${e.key} 没有跑 tool/analyze_standalone.sh 的步骤',
+      );
+      if (!e.value) continue;
+      int start = at;
+      while (start > 0 &&
+          !RegExp(r'^\s*- (?:name|uses):').hasMatch(lines[start])) {
+        start--;
+      }
+      expect(
+        lines
+            .sublist(start, at)
+            .any((String l) => RegExp(r'^\s*if:').hasMatch(l)),
+        isFalse,
+        reason: '${e.key} 里跑 tool/analyze_standalone.sh 的步骤带了 if:，快门得无条件跑',
+      );
     }
   });
 

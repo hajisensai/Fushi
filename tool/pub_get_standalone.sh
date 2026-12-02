@@ -2,6 +2,7 @@
 # 解析不参加根 pub workspace 统一求解的包（各自的 pubspec.lock 入库）。
 #
 #   bash tool/pub_get_standalone.sh [dart pub get 的参数，如 --enforce-lockfile]
+#   bash tool/pub_get_standalone.sh --list   # 只把清单打到 stdout（一行一个），不解析
 #
 # 为什么有包不进 workspace：workspace 全体成员共用一份版本求解。analyzer 插件
 # （packages/fushi_lints）要的 analyzer 大版本由分析服务器定，应用侧代码生成器
@@ -27,6 +28,13 @@ standalone_packages=(
   tool/barrel_imports
   tool/symindex
 )
+
+# 别的脚本（tool/analyze_standalone.sh）要逐包做事时从这里取清单，不另抄一份。
+if [[ "${1:-}" == "--list" ]]; then
+  printf '%s
+' "${standalone_packages[@]}"
+  exit 0
+fi
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 

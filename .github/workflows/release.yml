@@ -2064,6 +2064,13 @@ jobs:
         BASE_SHA: ${{ github.event.before }}
       run: bash packages/fushi_lints/tool/ci_gate.sh "$BASE_SHA"
 
+    # 不参加根 workspace 的包（清单在 tool/pub_get_standalone.sh）的 analyze：PR 上由 main.yml /
+    # ci-config-gate.yml 跑，合并后的结果与直推的提交在这里再过一次。
+    - name: Analyze the standalone packages (not workspace members)
+      if: matrix.part == 'checks'
+      shell: bash
+      run: bash tool/analyze_standalone.sh
+
     # 设置项目录（给官网 fushi.moe/settings.md 用，读者是 AI）：导出器就是一条普通单测，设了
     # FUSHI_SETTINGS_CATALOG_DIR 才落盘。这里只生成并传 artifact；推到 update-manifest 分支由
     # 本 workflow 的 publish-settings-catalog job 做（本 job 没有写权限）。

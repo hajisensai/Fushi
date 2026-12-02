@@ -330,6 +330,14 @@ jobs:
         BASE_SHA: ${{ github.event.pull_request.base.sha }}
       run: bash packages/fushi_lints/tool/ci_gate.sh "$BASE_SHA"
 
+    # 不参加根 workspace 的包（packages/fushi_lints 本身、tool/barrel_imports、tool/symindex，
+    # 清单在 tool/pub_get_standalone.sh）：上面的 flutter analyze 只看 fushi/，下面的挂载点分析
+    # 不含插件包自己，它们的 analyze 红以前在 PR 上没有任何一步会报。快门每次都跑（不看
+    # packages/ 有没有改动），几十秒。对齐守卫 fushi/test/build/standalone_packages_guard_test.dart。
+    - name: Analyze the standalone packages (not workspace members)
+      shell: bash
+      run: bash tool/analyze_standalone.sh
+
     # 主应用单测不在这个 job 里跑了：见下面的 unit-tests 矩阵（按文件分 4 片并行）。
 
     # 主机测试库（登记表 host_test_lib）由 host-test-libs job 编好，这里只下载；action 读登记表把
