@@ -5,7 +5,7 @@
 # 构建脚本自己只断言「文件存在」，而 FFI 的失败形态恰恰是「文件在、符号不在」：
 # iOS 上 -force_load / dead-strip / strip 任何一环不对，符号会被静默去掉，
 # `DynamicLibrary.process().lookup` 抛 ArgumentError → 运行时 NativeLibraryUnavailableError，而 CI 全绿。
-# 期望集只在一处派生、与产物导出表的求差也只在那里做：`tool/native_crates.py abi-verify fushi_web_core`（期望集同 `abi-expected`：绑定包 lib/ 下的 '<前缀>_*' 字面量
+# 期望集只在一处派生、与产物导出表的求差也只在那里做：`tool/native_crates.py abi-verify fushi_web_core`（期望集同 `abi-expected`：绑定包 lib/ 下的 NativeFn('<符号>', ...) 声明与 spec 的 abiSymbol
 # ∪ spec 设了 exportsPrefix 时 NativeCalls.commonSymbolsOf 用插值查的 <p>_free_bytes / _free_string / _last_error
 # ∪ 登记表 linked_symbols 的链入符号）。`python tool/native_crates.py check`（每个 PR 的 guards）拿同一个
 # 集合核对 Rust 源码（每个名字都要是本 crate 的 #[no_mangle] extern "C" fn / ffi_exports! 条目或登记的链入符号），

@@ -93,8 +93,9 @@ Commands (cwd anywhere inside the repo):
   ios-checks
       `<name>\\t<abi_symbol>` for every iOS umbrella member that has an ABI handshake symbol.
   abi-expected <crate> [--without <dir>]...
-      the C symbols a built artifact of <crate> must export, one per line (abi_expected: binding literals,
-      the NativeCalls common exports of an `exportsPrefix` spec, registered `linked_symbols`). Each
+      the C symbols a built artifact of <crate> must export, one per line (abi_expected: the binding
+      package's `NativeFn('<symbol>', ...)` declarations and its spec's `abiSymbol`, the NativeCalls common
+      exports of an `exportsPrefix` spec, registered `linked_symbols`). Each
       `abi-verify` compares it with an artifact; `check` compares the same set with the source. --without:
       a directory under <dart_package>/lib the artifact is built without (fushi_music `src/plugin` on iOS).
       Exits 1 when the set does not hold the crate's abi_symbol.
@@ -828,11 +829,12 @@ def check(root: Path, crates: Sequence[Crate]) -> List[str]:
             )
         if c.abi_symbol and c.name in NO_ABI_HANDSHAKE:
             problems.append(f"{c.name}: has an abi_symbol now; remove it from NO_ABI_HANDSHAKE in tool/native_crates.py")
-        if c.abi_symbol and c.dart_package:
-            pkg = root / c.dart_package / "lib"
-            needle = f"'{c.abi_symbol}'"
-            if pkg.is_dir() and not any(needle in f.read_text(encoding="utf-8", errors="replace") for f in pkg.rglob("*.dart")):
-                problems.append(f"{c.name}: abi_symbol {c.abi_symbol} is not looked up anywhere under {c.dart_package}/lib")
+        if c.abi_symbol and c.dart_package and (root / c.dart_package / "lib").is_dir():
+            if c.abi_symbol not in native_fn_scan(root, c)[0]:
+                problems.append(
+                    f"{c.name}: abi_symbol {c.abi_symbol} is neither the `abiSymbol:` of a library spec nor a "
+                    f"NativeFn declaration under {c.dart_package}/lib"
+                )
     for stale in sorted(set(NO_ABI_HANDSHAKE) - names):
         problems.append(f"NO_ABI_HANDSHAKE names {stale}, which is not registered")
     problems.extend(_check_umbrella_abi_script(root))
@@ -969,6 +971,16 @@ FFI_COMMON_EXPORTS = "packages/fushi_ffi_view/lib/src/native_call.dart"
 _COMMON_SYMBOLS_OF = re.compile(r"commonSymbolsOf\s*\(\s*String\s+prefix\s*\)\s*=>\s*<String>\s*\[(.*?)\]", re.S)
 _COMMON_SYMBOL_TEMPLATE = re.compile(r"""['"]\$\{prefix\}(_[a-z0-9_]+)['"]""")
 _EXPORTS_PREFIX = re.compile(r"""\bexportsPrefix\s*:\s*['"]([a-z][a-z0-9]*)['"]""")
+# `abiSymbol: '<p>_abi_version'` of a library spec: the loader (fushi_ffi_view) looks it up by that name.
+_ABI_SYMBOL_SPEC = re.compile(r"""\babiSymbol\s*:\s*'([a-z][a-z0-9]*_[a-z0-9_]+)'""")
+# The pieces of a NativeFn declaration (BUG-5776): `NativeFn` / `NativeFn.optional`, optionally with type
+# arguments, then `(`; its first argument the symbol as a plain single-quoted literal; the lookup closure's
+# parameter; a raw `DynamicLibrary` lookup.
+_NATIVE_FN = re.compile(r"\bNativeFn\b")
+_NATIVE_FN_SYMBOL = re.compile(r"""\s*'([a-z][a-z0-9]*_[a-z0-9_]+)'\s*,""")
+_LOOKUP_CLOSURE = re.compile(r"\(\s*(?:String\s+)?([A-Za-z_]\w*)\s*\)\s*=>")
+_RAW_LOOKUP = re.compile(r"\.(?:lookupFunction|lookup)\s*<")
+_LOOKUP_ARG = re.compile(r"\s*([A-Za-z_]\w*)\s*[,)]")
 _C_SYMBOL_LITERAL = re.compile(r"""['"]([a-z][a-z0-9]*_[a-z0-9_]+)['"]""")
 
 
@@ -1002,30 +1014,123 @@ def linked_symbols(root: Path, c: Crate) -> List[str]:
     return sorted(set(_C_SYMBOL_LITERAL.findall(_dart_code(path)))) if path.is_file() else []
 
 
-def abi_expected(root: Path, c: Crate, without: Sequence[str] = ()) -> Dict[str, List[str]]:
-    """The symbols a built artifact of the crate must export -> where each comes from. Derived only here.
+def _skip_ws(code: str, i: int) -> int:
+    while i < len(code) and code[i].isspace():
+        i += 1
+    return i
 
-    Each crate's verify_abi.sh hands the artifact's export table to `abi-verify <crate>`, which diffs this
-    set against it (abi_missing); `check` compares the same set with the source (_check_bound_symbols). It is
-    the union of
-      * every `'<p>_*'` / `"<p>_*"` literal in `<dart_package>/lib` outside comments (`//`, trailing or
-        whole-line, and `/* */`: strip_dart_comments; on both sides), `<p>` being the abi_symbol's prefix or a prefix of a `linked_symbols` entry -- a
-        label passed to `NativeCalls.check` / `failure` included ('ffc_hash_update' named no function and
-        turned every artifact check red, 2026-12-02);
-      * for a spec with `exportsPrefix: '<p>'`, the `NativeCalls.commonSymbolsOf` names the loader requires
-        (`<p>_free_bytes` / `_free_string` / `_last_error`, built by interpolation, never a literal);
-      * the registered `linked_symbols`.
-    `without`: directories under `<dart_package>/lib` whose bindings the artifact is built without (the
-    iOS fushi_music build has no `plugin` feature: `src/plugin`).
+
+def _skip_type_args(code: str, i: int) -> int:
+    """The index after a balanced `<...>` at `i` (or `i` when there is none)."""
+    if i >= len(code) or code[i] != "<":
+        return i
+    depth = 0
+    while i < len(code):
+        if code[i] == "<":
+            depth += 1
+        elif code[i] == ">":
+            depth -= 1
+            if depth == 0:
+                return i + 1
+        i += 1
+    return i
+
+
+def _close_paren(code: str, i: int) -> int:
+    """The index of the `)` matching the `(` at `i`, skipping string literals."""
+    depth = 0
+    while i < len(code):
+        ch = code[i]
+        if ch in "'\"":
+            j = i + 1
+            while j < len(code) and code[j] != ch:
+                j += 2 if code[j] == "\\" else 1
+            i = j
+        elif ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth -= 1
+            if depth == 0:
+                return i
+        i += 1
+    return len(code)
+
+
+def native_fn_declarations(code: str) -> Tuple[List[Tuple[str, int]], List[Tuple[int, str]]]:
+    """The symbols a (comment-stripped) Dart file declares through `NativeFn`, and its binding problems.
+
+    BUG-5776: a `NativeCalls` error label used to be any string, so a label naming no function
+    ('ffc_hash_update') passed every source check and turned every artifact check red. Now a binding
+    package reaches a C function only as `NativeFn('<symbol>', (String s) => lib.lookupFunction<C, D>(s))`
+    (or `NativeFn.optional('<symbol>', lib, ...)`), the label is that `symbol`, and the symbol a lookup
+    resolves is the same string. This reads those declarations, so the set the artifact must export is
+    exactly what the code binds. Returns `([(symbol, line)], [(line, problem)])`; a problem is
+      * a `NativeFn(` whose first argument is not a plain `'<p>_...'` literal (the set could not see it);
+      * a `NativeFn(` whose lookup closure takes no single parameter, or a lookup inside it that does not
+        resolve that parameter (it would bind another name than the declared symbol);
+      * a `.lookupFunction<` / `.lookup<` outside any `NativeFn(...)`: a raw lookup is a function the
+        set never sees.
     """
+    symbols: List[Tuple[str, int]] = []
+    problems: List[Tuple[int, str]] = []
+    spans: List[Tuple[int, int, Optional[str]]] = []
+
+    def line(at: int) -> int:
+        return code.count("\n", 0, at) + 1
+
+    for m in _NATIVE_FN.finditer(code):
+        i = _skip_type_args(code, _skip_ws(code, m.end()))
+        j = _skip_ws(code, i)
+        if code.startswith(".optional", j):
+            i = _skip_type_args(code, _skip_ws(code, j + len(".optional")))
+            j = _skip_ws(code, i)
+        if j >= len(code) or code[j] != "(":
+            continue  # a type (`NativeFn<F> fn`, `NativeFn<F>? get x`), not a declaration
+        end = _close_paren(code, j)
+        body = code[j + 1 : end]
+        sym = _NATIVE_FN_SYMBOL.match(body)
+        if not sym:
+            problems.append((line(m.start()), "NativeFn's symbol must be a plain '<prefix>_...' string literal"))
+            spans.append((j, end, None))
+            continue
+        symbols.append((sym.group(1), line(m.start())))
+        param = _LOOKUP_CLOSURE.search(body, sym.end())
+        if not param:
+            problems.append((line(m.start()), f"NativeFn('{sym.group(1)}', ...) has no `(String s) => ...` lookup closure"))
+        spans.append((j, end, param.group(1) if param else None))
+    for m in _RAW_LOOKUP.finditer(code):
+        owner = next((sp for sp in spans if sp[0] < m.start() < sp[1]), None)
+        if owner is None:
+            problems.append(
+                (line(m.start()), "raw DynamicLibrary lookup outside NativeFn: declare it as "
+                 "NativeFn('<symbol>', (String s) => lib.lookupFunction<C, D>(s))")
+            )
+            continue
+        open_paren = _skip_ws(code, _skip_type_args(code, m.end() - 1))
+        arg = _LOOKUP_ARG.match(code, open_paren + 1) if code.startswith("(", open_paren) else None
+        if owner[2] is not None and (arg is None or arg.group(1) != owner[2]):
+            problems.append(
+                (line(m.start()), f"a lookup inside NativeFn must resolve the closure parameter `{owner[2]}` "
+                 "(the declared symbol), not another name")
+            )
+    return symbols, problems
+
+
+def native_fn_scan(
+    root: Path, c: Crate, without: Sequence[str] = ()
+) -> Tuple[Dict[str, List[str]], List[str]]:
+    """abi_expected's set (symbol -> where it comes from) and the binding problems that make it incomplete.
+
+    The one derivation: `check` compares the set with the Rust source (_check_bound_symbols) and reports the
+    problems, `abi-expected` / `abi-verify` (every verify_abi.sh, the iOS umbrella) refuse to run on a set with
+    problems and compare it with a built artifact.
+    """
+    found: Dict[str, List[str]] = {}
+    problems: List[str] = []
     if not c.dart_package or not c.abi_symbol:
-        return {}
-    linked = linked_symbols(root, c)
-    prefixes = sorted({abi_prefix(c.abi_symbol), *(abi_prefix(s) for s in linked)})
-    literal = re.compile(r"""['"]((?:""" + "|".join(map(re.escape, prefixes)) + r""")_[a-z0-9_]+)['"]""")
+        return found, problems
     lib = root / c.dart_package / "lib"
     skipped = [(lib / w).resolve() for w in without]
-    found: Dict[str, List[str]] = {}
 
     def add(name: str, source: str) -> None:
         if source not in found.setdefault(name, []):
@@ -1036,14 +1141,38 @@ def abi_expected(root: Path, c: Crate, without: Sequence[str] = ()) -> Dict[str,
             continue
         rel = f.relative_to(root).as_posix()
         code = _dart_code(f)
-        for name in literal.findall(code):
+        declared, bad = native_fn_declarations(code)
+        for name, _ in declared:
             add(name, rel)
+        for at, problem in bad:
+            problems.append(f"{c.name}: {rel}:{at}: {problem}")
+        for name in _ABI_SYMBOL_SPEC.findall(code):
+            add(name, f"{rel} (abiSymbol)")
         for prefix in _EXPORTS_PREFIX.findall(code):
             for suffix in common_export_suffixes(root):
                 add(prefix + suffix, f"{rel} (exportsPrefix '{prefix}', NativeCalls.commonSymbolsOf)")
-    for name in linked:
+    for name in linked_symbols(root, c):
         add(name, c.linked_symbols or "")
-    return found
+    return found, problems
+
+
+def abi_expected(root: Path, c: Crate, without: Sequence[str] = ()) -> Dict[str, List[str]]:
+    """The symbols a built artifact of the crate must export -> where each comes from. Derived only here.
+
+    Each crate's verify_abi.sh hands the artifact's export table to `abi-verify <crate>`, which diffs this
+    set against it (abi_missing); `check` compares the same set with the source (_check_bound_symbols). It is
+    the union of
+      * every `NativeFn('<symbol>', ...)` / `NativeFn.optional('<symbol>', ...)` declaration in
+        `<dart_package>/lib` outside comments (native_fn_declarations): the functions the bindings look up,
+        whose symbol is also every NativeCalls error label (BUG-5776; any other string is not a symbol);
+      * the library spec's `abiSymbol: '<p>_abi_version'` (the loader looks it up by that name);
+      * for a spec with `exportsPrefix: '<p>'`, the `NativeCalls.commonSymbolsOf` names the loader requires
+        (`<p>_free_bytes` / `_free_string` / `_last_error`, built by interpolation, never a literal);
+      * the registered `linked_symbols`.
+    `without`: directories under `<dart_package>/lib` whose bindings the artifact is built without (the
+    iOS fushi_music build has no `plugin` feature: `src/plugin`).
+    """
+    return native_fn_scan(root, c, without)[0]
 
 
 def abi_expected_set(root: Path, c: Crate, without: Sequence[str] = (), command: str = "abi-expected") -> List[str]:
@@ -1052,7 +1181,12 @@ def abi_expected_set(root: Path, c: Crate, without: Sequence[str] = (), command:
     A binding package that no longer yields its own handshake symbol is read wrong (moved, reformatted), and
     an empty / partial set would make "everything is exported" vacuous.
     """
-    expected = abi_expected(root, c, without)
+    expected, problems = native_fn_scan(root, c, without)
+    if problems:
+        raise RegistryError(
+            f"{command} {c.name}: the bindings do not declare every symbol through NativeFn, so the set would be "
+            "incomplete:\n  " + "\n  ".join(problems)
+        )
     if c.abi_symbol not in expected:
         raise RegistryError(
             f"{command} {c.name}: '{c.abi_symbol}' not found under {c.dart_package}/lib "
@@ -1077,8 +1211,8 @@ def _check_bound_symbols(root: Path, c: Crate) -> List[str]:
 
     verify_abi.sh checks the same set (abi_expected, the one derivation) against a built artifact, but only
     in the jobs that build one (native gates, platform builds); this is the source-level half, in every PR's
-    guards: a binding that names a function the Rust side never exported (renamed, dropped, or a made-up
-    error label) fails here first.
+    guards: a NativeFn that names a function the Rust side never exported (renamed, dropped, or made up)
+    fails here first, and so does a binding the derivation cannot see (native_fn_declarations).
     """
     if not c.dart_package or not c.abi_symbol:
         return []
@@ -1092,12 +1226,14 @@ def _check_bound_symbols(root: Path, c: Crate) -> List[str]:
     exported = rust_exports(root, c)
     own = abi_prefix(c.abi_symbol)
     linked = set(linked_symbols(root, c))
-    for name, sources in sorted(abi_expected(root, c).items()):
+    expected, binding_problems = native_fn_scan(root, c)
+    problems.extend(binding_problems)
+    for name, sources in sorted(expected.items()):
         if abi_prefix(name) == own and name not in exported:
             problems.append(
                 f"{c.name}: {', '.join(sources)} names '{name}', which {c.dir} never exports "
                 f"(no #[no_mangle] extern \"C\" fn / ffi_exports! entry); verify_abi.sh would fail every artifact. "
-                "A NativeCalls label must be the real exported name."
+                "A NativeFn symbol must be the real exported name."
             )
         elif abi_prefix(name) != own and name not in linked:
             where = c.linked_symbols or f"a registry `linked_symbols` list for {c.name}"
