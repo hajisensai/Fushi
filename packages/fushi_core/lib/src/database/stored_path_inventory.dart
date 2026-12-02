@@ -18,7 +18,6 @@ library;
 
 import 'package:drift/drift.dart';
 
-import '../storage/stored_path.dart';
 import '../storage/stored_path_shape.dart';
 import 'database.dart';
 
@@ -48,7 +47,7 @@ final class StoredPathColumn {
     this.of,
     this.shape, {
     required this.empty,
-    this.uniqueKey = false,
+    this.unique,
     this.rowFilter,
   });
 
@@ -61,10 +60,13 @@ final class StoredPathColumn {
   /// 空串的处置。
   final EmptyStoredPath empty;
 
-  /// 这一列在唯一约束 / 主键里（按路径键控的缓存表）。改写后两种旧写法可能归一成同一个
-  /// 逻辑路径（`/private/var` 与 `/var`、Android 两种包路径），v183 改写用
-  /// `UPDATE OR REPLACE`：缓存行撞了让一条留下，不让整段因为缓存键冲突回滚。
-  final bool uniqueKey;
+  /// 这一列在唯一约束 / 主键里时，改写后撞键怎么合并（null = 不在任何唯一约束里）。
+  ///
+  /// 两种旧写法可能归一成同一个逻辑路径（Android `/data/user/0` 与 `/data/data` 互为别名、
+  /// Windows 大小写差异、iOS 不同容器 UUID）。v183 在同一事务里先按新值分组找出冲突，按
+  /// [UniquePathKey.keepOrder] 每组留第一行、删其余，删掉的行数写进 `detail_json`
+  /// （`collisionRowsMerged`），再改写——不交给 `UPDATE OR REPLACE` 随机删行。
+  final UniquePathKey? unique;
 
   /// 只有满足这个 SQL 条件（同一行上）的值是路径（`music_videos.ref` 只在
   /// `kind = 'local'` 时是本机路径，其余是视频 id / 盘 uid）。给了条件的列不是
@@ -74,6 +76,26 @@ final class StoredPathColumn {
   /// 整列都是一条路径：Dart 类型是 `StoredPath`（[EmptyStoredPath.sentinel] 用
   /// `OptionalStoredPathConverter`，其余用 `StoredPathConverter`）。
   bool get typed => shape is BarePathShape && rowFilter == null;
+}
+
+/// 路径列所在的唯一约束，以及改写后撞键时留哪一行（见 [StoredPathColumn.unique]）。
+final class UniquePathKey {
+  /// 见字段。
+  const UniquePathKey({
+    this.otherColumns = const <String>[],
+    required this.keepOrder,
+    required this.reason,
+  });
+
+  /// 同一唯一约束里路径列以外的列（SQL 名）；撞键 = 这些列相同且改写后的路径相同。
+  final List<String> otherColumns;
+
+  /// 一组撞键的行里按这个 SQL 排序（`ORDER BY` 子句正文）留第一行。必须是全序（末尾带
+  /// 主键 / rowid），留哪行才确定。
+  final String keepOrder;
+
+  /// 为什么这样留（必填）。
+  final String reason;
 }
 
 /// 一组不承载文件引用的文本列（SQL 名）。
@@ -251,7 +273,10 @@ final List<StoredPathColumn> kStoredPathColumns =
         (FushiDatabase db) => db.videoSidecarArtifacts.path,
         _bare,
         empty: EmptyStoredPath.deleteRow,
-        uniqueKey: true,
+        unique: const UniquePathKey(
+          keepOrder: 'updated_at DESC, id DESC',
+          reason: '同一个物理 sidecar 只该有一条所有权记录：留最近更新的那条。',
+        ),
       ),
       // ── 下载 ──
       StoredPathColumn(
@@ -301,7 +326,10 @@ final List<StoredPathColumn> kStoredPathColumns =
         (FushiDatabase db) => db.videoFileSpecs.filePath,
         _bare,
         empty: EmptyStoredPath.deleteRow,
-        uniqueKey: true,
+        unique: const UniquePathKey(
+          keepOrder: 'probed_at DESC, rowid DESC',
+          reason: '规格探测缓存：留最近探测的那条（其余是同一文件的旧快照）。',
+        ),
       ),
       StoredPathColumn(
         (FushiDatabase db) => db.anidbFileIdentities.filePath,
@@ -329,7 +357,13 @@ final List<StoredPathColumn> kStoredPathColumns =
         (FushiDatabase db) => db.musicVideos.ref,
         _bare,
         empty: EmptyStoredPath.keep,
-        uniqueKey: true,
+        unique: const UniquePathKey(
+          otherColumns: <String>['track_uid', 'kind'],
+          keepOrder: 'is_user_bound DESC, updated_at DESC, id DESC',
+          reason:
+              '用户数据（绑定、调过的偏移）：用户绑定的优先，其次最近更新的；'
+              '被并掉的行数记进 detail_json。',
+        ),
         rowFilter: "kind = 'local'",
       ),
       StoredPathColumn(
@@ -368,13 +402,20 @@ final List<StoredPathColumn> kStoredPathColumns =
         (FushiDatabase db) => db.musicVideoPrints.path,
         _bare,
         empty: EmptyStoredPath.deleteRow,
-        uniqueKey: true,
+        unique: const UniquePathKey(
+          keepOrder: 'computed_at DESC, rowid DESC',
+          reason: '声纹缓存：留最近算的那条。',
+        ),
       ),
       StoredPathColumn(
         (FushiDatabase db) => db.musicVideoMatchChecks.videoPath,
         _bare,
         empty: EmptyStoredPath.deleteRow,
-        uniqueKey: true,
+        unique: const UniquePathKey(
+          otherColumns: <String>['track_uid'],
+          keepOrder: 'checked_at DESC, rowid DESC',
+          reason: '对齐记录缓存：留最近对齐的那条。',
+        ),
       ),
     ]);
 

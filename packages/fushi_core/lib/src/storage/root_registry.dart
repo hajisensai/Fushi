@@ -18,13 +18,13 @@ library;
 
 import 'dart:async';
 
-import 'package:drift/drift.dart'
-    show ResultSetImplementation, TableUpdate, TableUpdateQuery;
+import 'package:drift/drift.dart' show ResultSetImplementation;
 import 'package:meta/meta.dart' show visibleForTesting;
 
 import '../database/database.dart';
 import '../database/database_host_context.dart';
 import '../database/stored_path_roots.dart';
+import '../utils/fushi_debug_print.dart';
 import 'stored_path.dart';
 import 'stored_path_mapper.dart';
 import 'stored_path_shape.dart';
@@ -84,15 +84,6 @@ final class RootRegistry {
   String? tryResolveNullable(StoredPath? path) =>
       path == null ? null : mapper.tryResolve(path);
 
-  /// [path] 在本机上的路径；解析不了（来源已删、宿主没有该根）时是它的逻辑路径文本
-  /// [StoredPath.encode]。
-  ///
-  /// 给「拿到路径就去开文件 / 判存在」的读者用：逻辑路径文本不可能等于任何本机文件路径
-  /// （三个 `fushi-` 前缀都不是绝对路径），读者照常走「文件不在」分支；它经 [toStored]
-  /// 写回时还原成同一个 [StoredPath]，不会把引用改丢。根没登记（编程错误）照样抛
-  /// [StateError]。
-  String pathOf(StoredPath path) => mapper.tryResolve(path) ?? path.encode();
-
   /// 把一个本机绝对路径（或 URI、或已是逻辑路径的文本）换成要写进库的 [StoredPath]。
   /// [value] 不得为空。
   StoredPath toStored(String value) => mapper.classify(value);
@@ -129,48 +120,78 @@ Future<StreamSubscription<DatabaseDefinedRoots>> bindDatabaseDefinedRoots(
 ) async {
   rootRegistry.registerDatabaseRoots(await readDatabaseDefinedRoots(db));
   return db
-      .tableUpdates(
-        TableUpdateQuery.onAllTables(
-          <ResultSetImplementation<dynamic, dynamic>>[
-            db.mediaSources,
-            db.preferences,
-          ],
-        ),
-      )
-      .asyncMap((Set<TableUpdate> _) => readDatabaseDefinedRoots(db))
+      .watchPrefRowsOrTablesChanged(<ResultSetImplementation<dynamic, dynamic>>[
+        db.mediaSources,
+      ])
+      .asyncMap((void _) => readDatabaseDefinedRoots(db))
       .listen(rootRegistry.registerDatabaseRoots);
 }
 
-/// 读路径列的边界写法：`row.videoPath.resolved`（见 [RootRegistry.pathOf]）。
-extension StoredPathResolution on StoredPath {
-  /// 本机路径（解析不了时是逻辑路径文本，见 [RootRegistry.pathOf]）。
-  String get resolved => rootRegistry.pathOf(this);
+/// 写入边界遇到解不开的值（值本该是 JSON 却解不开）：路径类值落库前必须经形态换算，换不了
+/// 就不写——把未换算的绝对路径写进库会绕开类型守卫（设计 §3.1）。这是调用方的编程错误
+/// （写入方自己产出的值），不是数据损坏，所以抛出、不吞。
+final class UnstorablePathValueException implements Exception {
+  /// 见字段。
+  const UnstorablePathValueException(this.shape, this.value, this.cause);
+
+  /// 值的形态。
+  final PathValueShape shape;
+
+  /// 解不开的值。
+  final String value;
+
+  /// 形态换算抛出的原因。
+  final FormatException cause;
+
+  @override
+  String toString() =>
+      'UnstorablePathValueException(${shape.runtimeType}): ${cause.message}';
 }
 
-/// 可空路径列的同一写法：`row.coverPath.resolved`（null 仍是 null）。
-extension NullableStoredPathResolution on StoredPath? {
-  /// 本机路径；null 时 null（见 [RootRegistry.pathOf]）。
-  String? get resolved {
-    final StoredPath? path = this;
-    return path == null ? null : rootRegistry.pathOf(path);
+/// 读取边界上容忍的坏值的计数（只增不减，诊断用）。
+///
+/// 读出方向遇到库里解不开的路径值（v183 `d2/*` 段已把它们计进 `detail_json` 原样保留：
+/// 它们在改写前后一样读不出来）时把原值交给读者——读者自己的解码同样会失败、走它的
+/// 「没有」分支——但**不静默**：每次计一笔、打一行诊断。
+abstract final class PathValueReadDiagnostics {
+  static int _undecodable = 0;
+
+  /// 读出方向遇到的解不开的值的次数。
+  static int get undecodable => _undecodable;
+
+  static void _record(PathValueShape shape, FormatException cause) {
+    _undecodable++;
+    fushiDebugPrint(
+      'RootRegistry: undecodable ${shape.runtimeType} value passed through '
+      'unresolved (${cause.message}); total $_undecodable',
+    );
   }
+
+  /// 归零（测试用）。
+  @visibleForTesting
+  static void reset() => _undecodable = 0;
 }
 
 /// 写入边界：值 [value] 里按形态 [shape] 找到的每个本机路径换成逻辑路径文本（`StoredPath`
-/// 编码）。编码 / JSON 列与路径类偏好值落库前调；JSON 解不开时原样（它本来就读不出来）。
+/// 编码）。编码 / JSON 列与路径类偏好值落库前调；JSON 解不开时抛
+/// [UnstorablePathValueException]（不把未换算的值写进库）。
 String storePathValue(PathValueShape shape, String value) {
   try {
     return shape.rewrite(value, _storing(shape));
-  } on FormatException {
-    return value;
+  } on FormatException catch (e) {
+    throw UnstorablePathValueException(shape, value, e);
   }
 }
 
-/// 读取边界：[storePathValue] 的逆（逻辑路径文本 → 本机路径；解析不了的原样）。
+/// 读取边界：[storePathValue] 的逆（逻辑路径文本 → 本机路径）。解析不了的单个元素（来源已删、
+/// 宿主没有该根）保留逻辑路径文本：它不可能等于任何本机路径，读者照常走「文件不在」分支，
+/// 写回时还原成同一个逻辑路径（无损）。整个值解不开时原值交回并计数
+/// （[PathValueReadDiagnostics]）。
 String resolvePathValue(PathValueShape shape, String value) {
   try {
     return shape.rewrite(value, _resolving);
-  } on FormatException {
+  } on FormatException catch (e) {
+    PathValueReadDiagnostics._record(shape, e);
     return value;
   }
 }
@@ -179,8 +200,8 @@ String resolvePathValue(PathValueShape shape, String value) {
 String storePrefPathValue(PathValueShape shape, String raw) {
   try {
     return rewritePrefPathValue(raw, shape, _storing(shape));
-  } on FormatException {
-    return raw;
+  } on FormatException catch (e) {
+    throw UnstorablePathValueException(shape, raw, e);
   }
 }
 
@@ -188,7 +209,8 @@ String storePrefPathValue(PathValueShape shape, String raw) {
 String resolvePrefPathValue(PathValueShape shape, String raw) {
   try {
     return rewritePrefPathValue(raw, shape, _resolving);
-  } on FormatException {
+  } on FormatException catch (e) {
+    PathValueReadDiagnostics._record(shape, e);
     return raw;
   }
 }

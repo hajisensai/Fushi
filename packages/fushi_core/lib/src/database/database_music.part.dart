@@ -108,7 +108,9 @@ mixin _FushiDbMusic on _$FushiDatabase {
     }
     final Map<int, Set<String>> touchedDirs = <int, Set<String>>{};
     for (final MusicTracksCompanion raw in batch.tracks) {
-      final String pathKey = musicTrackPathKey(raw.path.value.resolved);
+      final String pathKey = musicTrackPathKey(
+        rootRegistry.resolve(raw.path.value),
+      );
       // 落库值是按标签算的原始归属：生效专辑与原始归属同值落下，归组在本事务末尾按
       // 受影响目录重算。
       final MusicTracksCompanion track = raw.copyWith(
@@ -179,7 +181,9 @@ mixin _FushiDbMusic on _$FushiDatabase {
                 pathKey:
                     r.read(musicTracks.pathKey) ??
                     musicTrackPathKey(
-                      r.readWithConverter(musicTracks.path)!.resolved,
+                      rootRegistry.resolve(
+                        r.readWithConverter(musicTracks.path)!,
+                      ),
                     ),
               ),
             )
@@ -298,7 +302,9 @@ mixin _FushiDbMusic on _$FushiDatabase {
         if (musicTrackDirPrefix(
               r.read(musicTracks.pathKey) ??
                   musicTrackPathKey(
-                    r.readWithConverter(musicTracks.path)!.resolved,
+                    rootRegistry.resolve(
+                      r.readWithConverter(musicTracks.path)!,
+                    ),
                   ),
             )
             case final String dir)
@@ -376,7 +382,7 @@ mixin _FushiDbMusic on _$FushiDatabase {
     return <({String path, int mtimeAt, int size, String trackUid})>[
       for (final MusicTrackRow r in rows)
         (
-          path: r.path.resolved,
+          path: rootRegistry.resolve(r.path),
           mtimeAt: r.fileMtimeAt,
           size: r.fileSize,
           trackUid: r.trackUid,
@@ -1648,9 +1654,13 @@ mixin _FushiDbMusic on _$FushiDatabase {
                 kind: 'server',
                 sourceKey: d.sourceKey,
                 itemId: d.itemId,
-                title: musicServerDownloadTitleFromPath(d.filePath.resolved),
+                title: musicServerDownloadTitleFromPath(
+                  rootRegistry.resolve(d.filePath),
+                ),
                 album: Value<String?>(
-                  musicServerDownloadAlbumFromPath(d.filePath.resolved),
+                  musicServerDownloadAlbumFromPath(
+                    rootRegistry.resolve(d.filePath),
+                  ),
                 ),
                 libraryAddedAt: Value<int?>(d.downloadedAt),
                 createdAt: at,

@@ -392,11 +392,13 @@ final class PrefKey<T> extends PrefKeyDef {
     String name, {
     required PrefPolicy policy,
     required PrefKind kind,
+    PathValueShape? pathShape,
   }) => PrefKey<Object?>(
     name,
     defaultValue: null,
     policy: policy,
     kind: kind,
+    pathShape: pathShape,
     codec: const PrefUntypedCodec(),
   );
 

@@ -7,7 +7,6 @@
 /// 拼出同一个换算器——判根口径只有一份。
 library;
 
-import 'package:drift/drift.dart';
 import 'package:path/path.dart' as p;
 
 import '../storage/storage_root_id.dart';
@@ -81,19 +80,12 @@ String? decodeDownloadSaveRootPref(String? rawPrefValue) {
 /// 读 [db] 里的来源行与下载根偏好。
 Future<DatabaseDefinedRoots> readDatabaseDefinedRoots(FushiDatabase db) async {
   final List<MediaSourceRow> sources = await db.select(db.mediaSources).get();
-  final QueryRow? pref = await db
-      .customSelect(
-        'SELECT value FROM preferences WHERE key = ?1',
-        variables: <Variable<Object>>[
-          const Variable<String>(kDownloadSaveRootPrefKey),
-        ],
-        readsFrom: <ResultSetImplementation<dynamic, dynamic>>{db.preferences},
-      )
-      .getSingleOrNull();
+  // 库里的原值（偏好入口 [FushiDatabase.getPref]，不经偏好缓存的读出换算：下载根偏好
+  // 自己就是根的定义，换算它要用这里拼出的根）。
   return databaseDefinedRootsFrom(
     sources: sources,
     downloadSaveRootPref: decodeDownloadSaveRootPref(
-      pref?.read<String>('value'),
+      await db.getPref(kDownloadSaveRootPrefKey),
     ),
   );
 }

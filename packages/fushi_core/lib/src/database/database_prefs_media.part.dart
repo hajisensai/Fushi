@@ -41,6 +41,11 @@ mixin _FushiDbPrefsMedia
     liveValue: _livePathPref,
   );
 
+  /// 固定快照（非激活 Profile 的设置视图）上的只读 [PrefsCore]：读出换算与 [prefsCore]
+  /// 相同（路径类键在快照里同样是逻辑路径文本）。
+  PrefsCore fixedPrefsCore(Map<String, String> values) =>
+      PrefsCore.fixed(values, liveValue: _livePathPref);
+
   /// 声明了 `PrefKey.pathShape` 的键（第 3 批 D2）：值在库里存逻辑路径文本。
   late final Map<String, PathValueShape> _pathPrefShapes =
       <String, PathValueShape>{
@@ -888,7 +893,7 @@ mixin _FushiDbPrefsMedia
       AudiobooksCompanion.insert(
         bookKey: bookKey,
         alignmentFormat: '',
-        alignmentPath: '',
+        alignmentPath: null,
       ),
     );
   });

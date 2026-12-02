@@ -1,4 +1,4 @@
-import 'package:drift/drift.dart';
+import 'package:drift/drift.dart' hide isNotNull, isNull;
 import 'package:drift/native.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:test/test.dart';
@@ -93,6 +93,48 @@ void main() {
         case EmptyStoredPath.keep:
           expect(spec.typed, isFalse, reason: '$name：keep 只给编码 / 条件列');
       }
+    }
+  });
+
+  test('唯一约束 / 主键里的路径列都声明了撞键怎么合并（UniquePathKey），且与约束一致', () async {
+    // 按 SQLite 实际建出的唯一索引判（含主键与列级 UNIQUE 的自动索引），不按 drift 声明猜。
+    Future<List<Set<String>>> uniqueKeysOf(String table) async {
+      final List<Set<String>> out = <Set<String>>[];
+      for (final QueryRow index
+          in await db.customSelect('PRAGMA index_list("$table")').get()) {
+        if (index.read<int>('unique') != 1) continue;
+        final String name = index.read<String>('name');
+        out.add(<String>{
+          for (final QueryRow c
+              in await db.customSelect('PRAGMA index_info("$name")').get())
+            c.read<String>('name'),
+        });
+      }
+      return out;
+    }
+
+    for (final StoredPathColumn spec in kStoredPathColumns) {
+      final GeneratedColumn<Object> column = spec.of(db);
+      final String name = key(column);
+      final List<Set<String>> containing = <Set<String>>[
+        for (final Set<String> k in await uniqueKeysOf(column.tableName))
+          if (k.contains(column.name)) k,
+      ];
+      final UniquePathKey? unique = spec.unique;
+      if (containing.isEmpty) {
+        expect(unique, isNull, reason: '$name：不在唯一约束里，不该声明撞键合并');
+        continue;
+      }
+      expect(unique, isNotNull, reason: '$name：在唯一约束里，必须声明撞键合并（UniquePathKey）');
+      expect(
+        <Set<String>>[
+          for (final Set<String> k in containing)
+            k.difference(<String>{column.name}),
+        ],
+        anyElement(equals(unique!.otherColumns.toSet())),
+        reason: '$name：otherColumns 必须与某个含它的唯一约束的其余列一致',
+      );
+      expect(unique.reason.trim(), isNotEmpty, reason: name);
     }
   });
 }

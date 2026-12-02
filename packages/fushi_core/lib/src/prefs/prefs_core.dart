@@ -233,10 +233,16 @@ final class PrefsCore {
 
   /// 固定快照上的只读实例（某个非激活 Profile 的设置视图、测试）：不落盘、不叠加层，
   /// 任何写入抛 [UnsupportedError]。
-  PrefsCore.fixed(Map<String, String> values)
-    : _backing = null,
-      versionKey = null,
-      _liveValue = null {
+  ///
+  /// [liveValue] 与活动实例同义且必须给（快照里的值同样是库里的形态，路径类键是逻辑路径
+  /// 文本）：所有实例的读出语义一致。生产代码经 `FushiDatabase.fixedPrefsCore` 取得，
+  /// 与本连接的 [PrefsCore] 用同一个换算；值里没有路径的测试快照传 null。
+  PrefsCore.fixed(
+    Map<String, String> values, {
+    required String Function(String key, String raw)? liveValue,
+  }) : _backing = null,
+       versionKey = null,
+       _liveValue = liveValue {
     _base.addAll(values);
     _loaded = true;
   }

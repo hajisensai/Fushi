@@ -162,6 +162,25 @@ final class JsonMapValues extends JsonPathNode {
   }
 }
 
+/// 同一个 JSON 值上依次套用 [nodes]（一个对象里有几个路径字段时：
+/// `JsonAllOf([JsonField('a', …), JsonField('b', …)])`）。
+final class JsonAllOf extends JsonPathNode {
+  /// 见字段。
+  const JsonAllOf(this.nodes);
+
+  /// 依次套用的节点。
+  final List<JsonPathNode> nodes;
+
+  @override
+  Object? apply(Object? value, PathElementMapper map) {
+    Object? out = value;
+    for (final JsonPathNode node in nodes) {
+      out = node.apply(out, map);
+    }
+    return out;
+  }
+}
+
 /// JSON 对象里的字段 [key] 按 [node] 处理；[whereKey] 给出时只在 `obj[whereKey] ==
 /// whereValue` 的对象上处理。不是对象的值原样（数组里混了别的元素时不坏整值）。
 final class JsonField extends JsonPathNode {

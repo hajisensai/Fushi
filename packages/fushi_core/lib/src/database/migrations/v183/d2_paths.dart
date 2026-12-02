@@ -19,6 +19,8 @@
 /// 规则：
 ///
 /// - 已是逻辑路径的值不动（重入）；URI 原样（不写）；落不进任何根的进 `fushi-ext:`（无损）。
+/// - 唯一约束里的路径列（[StoredPathColumn.unique]）改写后撞键：同一事务里先按新值分组、按
+///   清单声明的留行顺序留一行，并掉的行数记进 `detail_json`（`collisionRowsMerged`）。
 /// - 空串按列声明（[EmptyStoredPath]）：可空列改 NULL、哨兵列保留、缓存 / 索引行删除、内容
 ///   行的主路径出现空串则拒绝升级（[V183VerificationError]）。
 /// - JSON 形态里坏掉的值原样保留并计数（`detail_json`），不抛：一行坏 JSON 不该让整库升级
@@ -162,6 +164,7 @@ final class _ColumnCounts {
   int emptiedToNull = 0;
   int emptyRowsDeleted = 0;
   int undecodable = 0;
+  int collisionRowsMerged = 0;
 
   Map<String, int> toJson() => <String, int>{
     'distinctRewritten': distinctRewritten,
@@ -170,6 +173,7 @@ final class _ColumnCounts {
     'emptiedToNull': emptiedToNull,
     'emptyRowsDeleted': emptyRowsDeleted,
     'undecodable': undecodable,
+    'collisionRowsMerged': collisionRowsMerged,
   };
 }
 
@@ -272,9 +276,17 @@ Future<_ColumnCounts> _rewriteColumn(
     await flush();
     if (counts.distinctRewritten == 0) return counts;
 
-    final String verb = spec.uniqueKey ? 'UPDATE OR REPLACE' : 'UPDATE';
+    if (spec.unique case final UniquePathKey unique) {
+      counts.collisionRowsMerged = await _mergeCollisions(
+        db,
+        table: table,
+        col: col,
+        unique: unique,
+        andFilter: andFilter,
+      );
+    }
     counts.rowsRewritten = await db.customUpdate(
-      '$verb $table SET $col = '
+      'UPDATE $table SET $col = '
       '(SELECT m.new FROM temp.d2_path_map AS m WHERE m.old = $table.$col) '
       'WHERE $col IN (SELECT old FROM temp.d2_path_map)$andFilter',
       updateKind: UpdateKind.update,
@@ -283,6 +295,30 @@ Future<_ColumnCounts> _rewriteColumn(
     await db.customStatement('DROP TABLE IF EXISTS temp.d2_path_map');
   }
   return counts;
+}
+
+/// 改写前删掉撞键的行（[UniquePathKey]）：按「路径列以外的唯一键列 + 改写后的值」分组，
+/// 每组按 [UniquePathKey.keepOrder] 留第一行。返回删掉的行数。映射表 `temp.d2_path_map`
+/// 已写好。
+Future<int> _mergeCollisions(
+  FushiDatabase db, {
+  required String table,
+  required String col,
+  required UniquePathKey unique,
+  required String andFilter,
+}) async {
+  final String partition = <String>[
+    for (final String other in unique.otherColumns) '"$other"',
+    'coalesce((SELECT m.new FROM temp.d2_path_map AS m '
+        'WHERE m.old = $table.$col), $col)',
+  ].join(', ');
+  return db.customUpdate(
+    'DELETE FROM $table WHERE rowid IN ('
+    'SELECT rid FROM (SELECT rowid AS rid, row_number() OVER ('
+    'PARTITION BY $partition ORDER BY ${unique.keepOrder}) AS rn '
+    'FROM $table WHERE $col IS NOT NULL$andFilter) WHERE rn > 1)',
+    updateKind: UpdateKind.delete,
+  );
 }
 
 /// 有路径类键的两张偏好表。

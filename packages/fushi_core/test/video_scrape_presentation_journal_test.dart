@@ -19,7 +19,7 @@ Future<void> _insertVideo(FushiDatabase db, String bookUid) =>
       VideoBooksCompanion.insert(
         bookUid: bookUid,
         title: bookUid,
-        videoPath: 'D:/Videos/$bookUid.mkv',
+        videoPath: StoredPath.external('D:/Videos/$bookUid.mkv'),
       ),
     );
 
@@ -179,7 +179,7 @@ void main() {
       MediaImagesCompanion.insert(
         collectionId: Value<int?>(cid),
         kind: MediaImageKind.backdrop.dbValue,
-        path: 'D:/generated/backdrop.jpg',
+        path: StoredPath.external('D:/generated/backdrop.jpg'),
       ),
     ]);
     await db.upsertCollectionScrapeMeta(
@@ -261,14 +261,17 @@ void main() {
         .videoScrapePresentationJournalCursor();
 
     await db.customStatement(
-      "UPDATE video_books SET video_path = 'D:/moved.mkv' WHERE book_uid = 'b1'",
+      "UPDATE video_books SET video_path = 'fushi-ext:D:/moved.mkv' WHERE book_uid = 'b1'",
     );
     VideoScrapePresentationDelta delta = await _delta(db, cursor);
     expect(delta.isEmpty, isTrue);
 
     cursor = delta.cursor;
     await db.updateVideoBookTitle('b1', 'Episode title');
-    await db.updateVideoBookCover('b1', 'D:/covers/b1.jpg');
+    await db.updateVideoBookCover(
+      'b1',
+      StoredPath.external('D:/covers/b1.jpg'),
+    );
     delta = await _delta(db, cursor);
     expect(delta.shelfBookUids, <String>{'b1'});
     expect(delta.bookUids, isEmpty);

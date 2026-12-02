@@ -49,7 +49,7 @@ Future<void> _insertVideo(FushiDatabase db, String bookUid, {int? sourceId}) =>
       VideoBooksCompanion.insert(
         bookUid: bookUid,
         title: bookUid,
-        videoPath: 'D:/Videos/$bookUid.mkv',
+        videoPath: StoredPath.external('D:/Videos/$bookUid.mkv'),
         sourceId: Value<int?>(sourceId),
       ),
     );
@@ -404,7 +404,7 @@ void main() {
         );
         expect((await db.getVideoSourceScrapeRun(runId))!.status, 'completed');
 
-        const String path = r'D:\Videos\Movie.nfo';
+        final StoredPath path = StoredPath.external(r'D:\Videos\Movie.nfo');
         final int artifactId = await db.upsertVideoSidecarArtifact(
           VideoSidecarArtifactsCompanion.insert(
             sourceId: Value<int?>(sourceId),
@@ -761,7 +761,7 @@ void main() {
         await db.upsertShelfOrder(MediaKind.video, uid, 1);
         await db.upsertVideoFileSpec(
           VideoFileSpecsCompanion.insert(
-            filePath: 'D:/Videos/$uid.mkv',
+            filePath: StoredPath.external('D:/Videos/$uid.mkv'),
             fileSizeBytes: 1,
             fileModifiedAt: 1,
             probedAt: 1,
@@ -796,7 +796,10 @@ void main() {
         expect(await db.getVideoBookByBookUid(uid), isNull);
         expect(await db.getCuesForBook(uid), isEmpty);
         expect(await db.getShelfEntry(MediaKind.video, uid), isNull);
-        expect(await db.videoFileSpec('D:/Videos/$uid.mkv'), isNull);
+        expect(
+          await db.videoFileSpec(StoredPath.external('D:/Videos/$uid.mkv')),
+          isNull,
+        );
       }
       expect(await db.getVideoMetadataExtras(workId), isEmpty);
       final List<TagAssignmentRow> tags = await db.getAllTagAssignments();
@@ -818,7 +821,10 @@ void main() {
       expect(await db.getVideoBookByBookUid('keep'), isNotNull);
       expect(await db.getCuesForBook('keep'), hasLength(1));
       expect(await db.getShelfEntry(MediaKind.video, 'keep'), isNotNull);
-      expect(await db.videoFileSpec('D:/Videos/keep.mkv'), isNotNull);
+      expect(
+        await db.videoFileSpec(StoredPath.external('D:/Videos/keep.mkv')),
+        isNotNull,
+      );
       expect(await db.customSelect('PRAGMA foreign_key_check').get(), isEmpty);
     });
 
@@ -833,7 +839,7 @@ void main() {
             VideoBooksCompanion.insert(
               bookUid: uid,
               title: uid,
-              videoPath: 'D:/Videos/$uid.mkv',
+              videoPath: StoredPath.external('D:/Videos/$uid.mkv'),
             ),
           );
         }

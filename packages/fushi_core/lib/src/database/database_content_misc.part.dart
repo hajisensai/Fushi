@@ -318,7 +318,9 @@ mixin _FushiDbContentMisc
             format: row.read(epubBooks.format)!,
             importedAt: row.read(epubBooks.importedAt)!,
             localAddedAt: row.read(epubBooks.localAddedAt),
-            extractDir: row.readWithConverter(epubBooks.extractDir),
+            extractDir: row.readWithConverter<StoredPath?, String>(
+              epubBooks.extractDir,
+            ),
             completedAt: row.read(epubBooks.completedAt),
           ),
         )
@@ -481,7 +483,9 @@ mixin _FushiDbContentMisc
       for (final TypedResult row in rows)
         (
           bookKey: row.read(epubBooks.bookKey)!,
-          extractDir: row.readWithConverter(epubBooks.extractDir),
+          extractDir: row.readWithConverter<StoredPath?, String>(
+            epubBooks.extractDir,
+          ),
         ),
     ];
   }
@@ -514,7 +518,9 @@ mixin _FushiDbContentMisc
       for (final TypedResult row in rows)
         (
           bookKey: row.read(epubBooks.bookKey)!,
-          extractDir: row.readWithConverter(epubBooks.extractDir),
+          extractDir: row.readWithConverter<StoredPath?, String>(
+            epubBooks.extractDir,
+          ),
         ),
     ];
   }

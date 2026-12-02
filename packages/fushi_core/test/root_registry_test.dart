@@ -140,4 +140,39 @@ void main() {
       StoredPath.inRoot(StorageRootId.documents, 'b/x.epub'),
     );
   });
+
+  test('写入边界解不开的值抛 UnstorablePathValueException，不把未换算的值写进库', () {
+    rootRegistry.registerRoots(
+      StorageRootTable(<StorageRootId, String>{StorageRootId.documents: '/d'}),
+    );
+    const PathValueShape list = JsonPathShape(JsonListOf(JsonPathString()));
+    expect(
+      storePathValue(list, '["/d/a.ttf"]'),
+      '["fushi-root://documents/a.ttf"]',
+    );
+    expect(
+      () => storePathValue(list, 'not json'),
+      throwsA(isA<UnstorablePathValueException>()),
+    );
+    expect(
+      () => storePrefPathValue(list, 's:not json'),
+      throwsA(isA<UnstorablePathValueException>()),
+    );
+  });
+
+  test('读出边界解不开的值原值交回并计数（不静默）', () {
+    rootRegistry.registerRoots(
+      StorageRootTable(<StorageRootId, String>{StorageRootId.documents: '/d'}),
+    );
+    PathValueReadDiagnostics.reset();
+    const PathValueShape list = JsonPathShape(JsonListOf(JsonPathString()));
+    expect(resolvePathValue(list, 'not json'), 'not json');
+    expect(resolvePrefPathValue(list, 's:{'), 's:{');
+    expect(PathValueReadDiagnostics.undecodable, 2);
+    expect(
+      resolvePathValue(list, '["fushi-root://documents/a.ttf"]'),
+      '["/d/a.ttf"]',
+    );
+    expect(PathValueReadDiagnostics.undecodable, 2);
+  });
 }
