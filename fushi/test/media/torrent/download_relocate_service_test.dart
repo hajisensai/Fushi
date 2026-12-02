@@ -12,6 +12,7 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 import 'package:fushi/src/media/torrent/download_relocate_service.dart';
+import 'package:fushi_engine/media/torrent/routed_torrent_backend.dart';
 import 'package:fushi_engine/media/torrent/torrent_backend.dart';
 import 'package:fushi_engine/media/video/download/video_download_path_mapping.dart';
 import 'package:fushi_engine/media/video/video_path_migration.dart';
@@ -179,8 +180,8 @@ void main() {
           const <VideoDownloadPathMapping>[],
       Future<int> Function(DownloadRelocation relocation)? apply,
     }) => DownloadRelocateService(
-      backendFactory: () => backend,
-      pathMappings: () async => mappings,
+      backendFactory: () => RoutedTorrentBackend.single('qbittorrent', backend),
+      pathMappings: (String _) async => mappings,
       applyRelocation: apply ?? (DownloadRelocation _) async => 0,
     );
 

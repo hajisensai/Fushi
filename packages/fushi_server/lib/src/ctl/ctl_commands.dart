@@ -43,6 +43,8 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:args/args.dart';
+import 'package:fushi_engine/media/video/video_library_naming.dart'
+    show videoEpisodeToken;
 import 'package:fushi_server/src/config/server_config.dart';
 import 'package:fushi_server/src/ctl/admin_client.dart';
 import 'package:fushi_server/src/ctl/ctl_download_commands.dart';
@@ -1470,7 +1472,11 @@ void _renderJobSubtitles(Object? response, StringSink out) {
       '${row['provider']}',
       '[${row['status']}]',
       if (row['language'] != null) '${row['language']}',
-      if (row['episode'] != null) 'S${row['season'] ?? 1}E${row['episode']}',
+      if (row['episode'] case final num episode)
+        videoEpisodeToken(
+          row['season'] is num ? (row['season'] as num).toInt() : 1,
+          episode.toInt(),
+        ),
       _scalar(row['originalFileName']),
       if (row['finalPath'] != null) '→ ${row['finalPath']}',
       if (row['error'] != null) '! ${row['error']}',

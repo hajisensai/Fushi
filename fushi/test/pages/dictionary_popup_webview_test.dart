@@ -461,7 +461,7 @@ void main() {
     });
   });
 
-  group('DictionaryPopupWebViewState.buildLookupEntriesJson', () {
+  group('LookupDocument.fromEntries popup projection', () {
     test('merges frequency and pitch metadata across grouped entries', () {
       final result = DictionarySearchResult(
         searchTerm: '食べる',
@@ -572,7 +572,7 @@ void main() {
     });
   });
 
-  group('buildPopupJsonFromLookup parity', () {
+  group('popupJson projection parity', () {
     List<FushiLookupResult> makeLookupResults() {
       return [
         FushiLookupResult(
@@ -668,75 +668,84 @@ void main() {
       ];
     }
 
-    test('produces structurally equivalent JSON to buildLookupEntriesJson', () {
-      final lookupResults = makeLookupResults();
-      const maxTerms = 100;
+    test(
+      'produces structurally equivalent JSON to the fromEntries read-back path',
+      () {
+        final lookupResults = makeLookupResults();
+        const maxTerms = 100;
 
-      final newJson = buildLookupDocument(
-        results: lookupResults,
-        maximumTerms: maxTerms,
-      ).toPopupJson();
-      final oldResult = DictionarySearchResult.ofDocument(
-        searchTerm: '食べた',
-        document: buildLookupDocument(
+        final newJson = buildLookupDocument(
           results: lookupResults,
           maximumTerms: maxTerms,
-        ),
-      );
-      final oldJson = _entriesPopupJson(oldResult);
+        ).toPopupJson();
+        final oldResult = DictionarySearchResult.ofDocument(
+          searchTerm: '食べた',
+          document: buildLookupDocument(
+            results: lookupResults,
+            maximumTerms: maxTerms,
+          ),
+        );
+        final oldJson = _entriesPopupJson(oldResult);
 
-      final newParsed = jsonDecode(newJson) as List;
-      final oldParsed = jsonDecode(oldJson) as List;
+        final newParsed = jsonDecode(newJson) as List;
+        final oldParsed = jsonDecode(oldJson) as List;
 
-      expect(newParsed.length, oldParsed.length);
+        expect(newParsed.length, oldParsed.length);
 
-      for (var i = 0; i < newParsed.length; i++) {
-        final n = newParsed[i] as Map<String, dynamic>;
-        final o = oldParsed[i] as Map<String, dynamic>;
+        for (var i = 0; i < newParsed.length; i++) {
+          final n = newParsed[i] as Map<String, dynamic>;
+          final o = oldParsed[i] as Map<String, dynamic>;
 
-        expect(n['expression'], o['expression']);
-        expect(n['reading'], o['reading']);
-        expect(n['matched'], o['matched']);
+          expect(n['expression'], o['expression']);
+          expect(n['reading'], o['reading']);
+          expect(n['matched'], o['matched']);
 
-        final nGloss = n['glossaries'] as List;
-        final oGloss = o['glossaries'] as List;
-        expect(nGloss.length, oGloss.length);
-        for (var j = 0; j < nGloss.length; j++) {
-          expect(nGloss[j]['dictionary'], oGloss[j]['dictionary']);
-          expect(nGloss[j]['content'], oGloss[j]['content']);
-          expect(nGloss[j]['definitionTags'], oGloss[j]['definitionTags']);
-          expect(nGloss[j]['termTags'], oGloss[j]['termTags']);
+          final nGloss = n['glossaries'] as List;
+          final oGloss = o['glossaries'] as List;
+          expect(nGloss.length, oGloss.length);
+          for (var j = 0; j < nGloss.length; j++) {
+            expect(nGloss[j]['dictionary'], oGloss[j]['dictionary']);
+            expect(nGloss[j]['content'], oGloss[j]['content']);
+            expect(nGloss[j]['definitionTags'], oGloss[j]['definitionTags']);
+            expect(nGloss[j]['termTags'], oGloss[j]['termTags']);
+          }
+
+          final nFreqs = n['frequencies'] as List;
+          final oFreqs = o['frequencies'] as List;
+          expect(nFreqs.length, oFreqs.length);
+          for (var j = 0; j < nFreqs.length; j++) {
+            expect(nFreqs[j]['dictionary'], oFreqs[j]['dictionary']);
+            expect(nFreqs[j]['frequencies'], oFreqs[j]['frequencies']);
+          }
+
+          final nPitches = n['pitches'] as List;
+          final oPitches = o['pitches'] as List;
+          expect(nPitches.length, oPitches.length);
+          for (var j = 0; j < nPitches.length; j++) {
+            expect(nPitches[j]['dictionary'], oPitches[j]['dictionary']);
+            expect(
+              nPitches[j]['pitchPositions'],
+              oPitches[j]['pitchPositions'],
+            );
+            // 79c55c2 二期：pattern 式 accent 两条路径逐字段一致。
+            expect(nPitches[j]['patterns'], oPitches[j]['patterns']);
+            // TODO-687 block3: transcriptions must survive both paths identically
+            // (parity is field-level — adding a field never auto-fails, so this
+            // assertion is hand-added together with the IPA fixture data above).
+            expect(
+              nPitches[j]['transcriptions'],
+              oPitches[j]['transcriptions'],
+            );
+          }
+
+          // BUG-712 P4：searchDictionary 改走 Dart 侧的 popupJson 投影（LookupDocument）后，
+          // deinflectionTrace 必须与从词条反建文档再投影的读回路径（_entriesPopupJson）逐字段一致——
+          // fixture 的 matched(食べた)≠deinflected(食べる) 正好覆盖非空痕迹；丢了它
+          // 弹窗就不再显示「食べた → 食べる」的去屈折痕迹。
+          expect(n['deinflectionTrace'], o['deinflectionTrace']);
         }
-
-        final nFreqs = n['frequencies'] as List;
-        final oFreqs = o['frequencies'] as List;
-        expect(nFreqs.length, oFreqs.length);
-        for (var j = 0; j < nFreqs.length; j++) {
-          expect(nFreqs[j]['dictionary'], oFreqs[j]['dictionary']);
-          expect(nFreqs[j]['frequencies'], oFreqs[j]['frequencies']);
-        }
-
-        final nPitches = n['pitches'] as List;
-        final oPitches = o['pitches'] as List;
-        expect(nPitches.length, oPitches.length);
-        for (var j = 0; j < nPitches.length; j++) {
-          expect(nPitches[j]['dictionary'], oPitches[j]['dictionary']);
-          expect(nPitches[j]['pitchPositions'], oPitches[j]['pitchPositions']);
-          // 79c55c2 二期：pattern 式 accent 两条路径逐字段一致。
-          expect(nPitches[j]['patterns'], oPitches[j]['patterns']);
-          // TODO-687 block3: transcriptions must survive both paths identically
-          // (parity is field-level — adding a field never auto-fails, so this
-          // assertion is hand-added together with the IPA fixture data above).
-          expect(nPitches[j]['transcriptions'], oPitches[j]['transcriptions']);
-        }
-
-        // BUG-712 P4：searchDictionary 改走 Dart 侧 buildPopupJsonFromLookup 后，
-        // deinflectionTrace 必须与旧路径（buildLookupEntriesJson）逐字段一致——
-        // fixture 的 matched(食べた)≠deinflected(食べる) 正好覆盖非空痕迹；丢了它
-        // 弹窗就不再显示「食べた → 食べる」的去屈折痕迹。
-        expect(n['deinflectionTrace'], o['deinflectionTrace']);
-      }
-    });
+      },
+    );
 
     test('deinflectionTrace: single "matched → deinflected" step, '
         'only when they differ and deinflected is non-empty', () {
@@ -809,7 +818,7 @@ void main() {
         isEmpty,
       );
 
-      // ④ 与旧路径（buildResultFromLookup → buildLookupEntriesJson，即 P4 换掉的
+      // ④ 与从词条反建文档再投影的读回路径（_entriesPopupJson，P4 之前的
       //    渲染真值）对同一输入产出完全一致的痕迹。
       final oldParsed =
           jsonDecode(

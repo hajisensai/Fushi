@@ -258,6 +258,14 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
       'secure-random pairing session id',
   '../packages/fushi_engine/lib/sync/fushi_sync_server.dart#ExportPackageCache._latest':
       'export content key (book key + variant)',
+  // 通用 host 任务：任务 id 由 Random.secure 生成并随记录落 `<jobRoot>/<id>/job.json`，
+  // 进程重启后读盘接着认（不是进程内发号）；_runners 的键是 runner 自报的任务种类。
+  '../packages/fushi_engine/lib/sync/host_jobs/host_job_manager.dart#HostJobManager._runners':
+      'job kind declared by each HostJobRunner',
+  '../packages/fushi_engine/lib/sync/host_jobs/host_job_manager.dart#HostJobManager._jobs':
+      'random job id persisted in job.json',
+  '../packages/fushi_engine/lib/sync/host_jobs/host_job_manager.dart#HostJobManager._cancels':
+      'random job id persisted in job.json',
   '../packages/fushi_engine/lib/sync/pairing/fushi_pairing_protocol.dart#FushiPinRateLimiter._records':
       'remote peer address',
   '../packages/fushi_engine/lib/tts/manga_audio/manga_audio_script.dart#MangaAudioScriptStore._files':
@@ -348,9 +356,6 @@ const Map<String, String> processLocalIdGuardCounters = <String, String>{
 
 /// 「字母前缀 + 集合长度」形状的字符串（键：`<文件>#<字面量>`）：它是什么。
 const Map<String, String> processLocalIdGuardLengthIds = <String, String>{
-  // 模型没给工具调用 id 时的兜底：只在这一次回复的调用列表里区分先后。
-  r"../packages/fushi_engine/lib/ai/ai_chat_client.dart#'call_${calls.length}'":
-      'fallback tool-call id within one model response',
   // 导出包清单里系列的序号：写进包文件，包内自洽，不是进程内对象的 id。
   r"lib/src/media/manga/audio/manga_audio_package_export.dart#'s${series.length + 1}'":
       'series ordinal inside one exported package manifest',

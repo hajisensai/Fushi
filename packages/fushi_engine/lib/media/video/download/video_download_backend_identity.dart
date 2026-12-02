@@ -68,19 +68,15 @@ const String videoDownloadEmbeddedBackendUnavailableMessage =
     'The built-in download engine runtime could not be loaded. Reinstall the '
     'complete package, or switch to external qBittorrent in download settings.';
 
-/// 当前配置对应的后端**实例身份**（不含分类）。
+/// 当前配置对应的后端**实例身份**（不含分类）。[resolvedBackend] 是已经按落点规则定下的
+/// 具体后端（内置引擎此刻可不可用由调用方的 `TorrentBackendFactory.placement` 判过；没有
+/// 落点时用 [throwNoVideoDownloadPlacement] 报原因）。
 VideoDownloadBackendIdentity buildVideoDownloadBackendIdentity({
   required QbConnectionConfig config,
   required String resolvedBackend,
   required String embeddedInstallationId,
-  bool embeddedAvailable = true,
 }) {
   if (resolvedBackend == QbConnectionConfig.backendEmbedded) {
-    if (!embeddedAvailable) {
-      throw const VideoDownloadBackendUnavailable(
-        videoDownloadEmbeddedBackendUnavailableMessage,
-      );
-    }
     final String installationId = embeddedInstallationId.trim();
     if (installationId.isEmpty) {
       throw ArgumentError('embedded installation id must not be empty');
@@ -121,18 +117,36 @@ VideoDownloadBackendIdentity buildVideoDownloadBackendIdentity({
   );
 }
 
+/// 本机没有落点后端（`TorrentBackendFactory.placement` 为 null）时如实抛出原因：配置
+/// 解析到内置引擎 → [VideoDownloadBackendUnavailable]（运行库缺失 / 下载服务还没备好
+/// 路径，`auto` 也没有配好的 qB 可退）；解析到互联设备 → 没选定设备；解析到 qB → 地址
+/// 不合法。调用方据此区分「需要用户处理的不可用」与「没配置」。
+Never throwNoVideoDownloadPlacement(
+  QbConnectionConfig config, {
+  required bool embeddedSupported,
+}) {
+  switch (config.resolveBackend(embeddedSupported: embeddedSupported)) {
+    case QbConnectionConfig.backendEmbedded:
+      throw const VideoDownloadBackendUnavailable(
+        videoDownloadEmbeddedBackendUnavailableMessage,
+      );
+    case QbConnectionConfig.backendFushiHost:
+      throw ArgumentError('download device must be chosen');
+    default:
+      throw ArgumentError('qBittorrent address must be a valid http(s) URL');
+  }
+}
+
 /// 当前配置对应的新任务落点（实例身份 + 当前投放分类）。
 VideoDownloadBackendTarget buildVideoDownloadBackendTarget({
   required QbConnectionConfig config,
   required String resolvedBackend,
   required String embeddedInstallationId,
-  bool embeddedAvailable = true,
 }) => VideoDownloadBackendTarget(
   identity: buildVideoDownloadBackendIdentity(
     config: config,
     resolvedBackend: resolvedBackend,
     embeddedInstallationId: embeddedInstallationId,
-    embeddedAvailable: embeddedAvailable,
   ),
   category: config.category,
 );

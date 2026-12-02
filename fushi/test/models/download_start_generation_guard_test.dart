@@ -50,8 +50,12 @@ const Map<String, String> _resourceCallbacks = <String, String>{
   'Future<void> _checkpointEmbeddedVideoDownload(':
       'Future<void>_checkpointEmbeddedVideoDownload('
       'VideoDownloadJobRowjob,SessionCallbackcallback,)async{',
-  'Future<void> _saveEmbeddedTorrentResume(':
-      'Future<void>_saveEmbeddedTorrentResume(SessionCallbackcallback)async{',
+  'Future<void> _refreshLegacyPlanRetentionTick(':
+      'Future<void>_refreshLegacyPlanRetentionTick('
+      'SessionCallbackcallback)async{',
+  'Future<void> _reportDownloadJobRetention(':
+      'Future<void>_reportDownloadJobRetention('
+      'Set<String>hashes,SessionCallbackcallback,)async{',
   'Future<TorrentRetention> _refreshTorrentRetentionInCallback(':
       'Future<TorrentRetention>_refreshTorrentRetentionInCallback('
       'AnimeDownloadPlanStore?store,SessionCallbackcallback,)async{',
@@ -278,10 +282,10 @@ void main() {
         methodBody(source, 'Future<void> startAnimeDownloadService()'),
       ),
       contains(
-        "session.postResourceCallback('torrent.resumeTick',"
-        '_saveEmbeddedTorrentResume,);',
+        "session.postResourceCallback('torrent.legacyPlanRetentionTick',"
+        '_refreshLegacyPlanRetentionTick,)',
       ),
-      reason: '周期 resume 保存是番剧下载服务（这一代的资源）发出的回调',
+      reason: '旧计划的周期保留登记刷新是番剧下载服务（这一代的资源）发出的回调',
     );
     expect(
       compactCode(
@@ -291,9 +295,25 @@ void main() {
         ),
       ),
       contains(
-        'onBackendTaskAdded:(VideoDownloadJobRowjob)=>'
+        'downloadJobRetention:HostProvided<DownloadJobRetentionReport>('
+        '(Set<String>hashes)=>'
         'session.runResourceCallback<void>((SessionCallbackcallback)=>'
-        '_checkpointEmbeddedVideoDownload(job,callback),),',
+        '_reportDownloadJobRetention(hashes,callback),',
+      ),
+      reason: '任务行这一类持有者的保留登记是下载运行时（这一代的资源）发出的回调',
+    );
+    expect(
+      compactCode(
+        methodBody(
+          source,
+          'VideoDownloadPipelineRuntime _assembleVideoDownloadPipelineRuntime(',
+        ),
+      ),
+      contains(
+        'embeddedCheckpoint:HostProvided<DownloadEmbeddedCheckpoint>('
+        '(VideoDownloadJobRowjob)=>'
+        'session.runResourceCallback<void>((SessionCallbackcallback)=>'
+        '_checkpointEmbeddedVideoDownload(job,callback),',
       ),
       reason: '投递后的 checkpoint 是流水线（这一代的资源）发出的回调',
     );
@@ -345,8 +365,8 @@ void main() {
     );
 
     for (final String constructor in <String>[
-      'VideoDownloadPipelineService(',
-      'VideoDownloadSubscriptionService(',
+      // 管线 + 订阅由引擎 DownloadRuntime 组装（download_runtime_assembly_guard_test）。
+      'DownloadRuntime.start(',
       'VideoDownloadJobsKeepAliveBinding(',
       'VideoSourceScrapeCoordinator(',
       'VideoDownloadPipelineRuntime(',

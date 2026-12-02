@@ -31,6 +31,7 @@ import 'package:package_info_plus/package_info_plus.dart';
 
 import '../helpers/test_platform_services.dart';
 import 'package:fushi_engine/sync/lookup_query.dart';
+import '../../../packages/fushi_engine/test/support/pipeline_test_hooks.dart';
 
 /// BUG-1872 的**行为**守卫：视频发现的两条流程在「下载后端就绪、只是一个受管视频
 /// 来源都没有」时，必须先弹补来源引导、**不打开**资源搜索页 / 订阅页。
@@ -107,6 +108,7 @@ class _DiscoveryGateAppModel extends AppModel {
     _testRegistry = registry;
     _testScrapeCoordinator = coordinator;
     _testPipeline = VideoDownloadPipelineService(
+      hooks: testPipelineHooks(),
       database: db,
       resourceRegistry: registry,
       backendResolver: (VideoDownloadJobRow job) async => null,
