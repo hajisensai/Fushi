@@ -1074,6 +1074,9 @@ class _LocalRun {
         cwd: Directory.current.absolute.path,
         stateDir: heavyStateDir().path,
         environment: Platform.environment,
+        pluginKey: h.classified.kind == HeavyKind.analyze && checkout != null
+            ? heavyAnalyzePluginKey(checkout)
+            : null,
       ),
       log: (String l) => stderr.writeln(l),
     );

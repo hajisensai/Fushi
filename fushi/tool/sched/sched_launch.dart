@@ -10,6 +10,21 @@
 //   bin/<hash>.dill the compiled daemon, named by the hash of its sources
 //   daemon.log, tasks.jsonl  written by the daemon
 //
+// Which daemon a checkout's tools use ([schedScope]): the machine's shared
+// one (<heavyStateDir>/sched) only when the checkout's scheduler is the
+// released one -- its behaviour hash and generation are what origin/develop's
+// sched/sched_generation.json records. Any other checkout (a branch under
+// development, local changes, a branch behind develop) gets a private daemon
+// of its own: <heavyStateDir>/sched-dev/<key of its tool/>, its own
+// endpoint, queue and journal, exiting after kSchedPrivateIdleExit idle. It
+// still shares this machine's capacity with every other daemon: the grant
+// and slot files live in <heavyStateDir> itself, which every daemon reads
+// as what others hold (sched_daemon.dart _readForeign), so no daemon admits
+// past the budget because another runs beside it. 2026-12-02: any branch
+// whose generation was higher took over the shared daemon, so the machine
+// kept switching to unreviewed code and two pull requests raced for
+// generation numbers.
+//
 // The daemon runs from a kernel file under bin/, with <state>/sched as its
 // working directory: never from a worktree, which may be deleted while the
 // daemon still runs. It is started detached and, on Windows, outside the
@@ -29,9 +44,139 @@ import 'package:ffi/ffi.dart';
 import '../test_flow/heavy_job.dart' show heavyStateDir;
 import 'sched_protocol.dart';
 
-/// The scheduler's state directory.
+/// The shared scheduler's state directory (the machine's daemon; see
+/// [schedScope] for the one a checkout uses).
 Directory schedStateDir([Map<String, String>? environment]) =>
     Directory('${heavyStateDir(environment).path}/sched');
+
+/// Forces a checkout's scope: `shared` (operations, a machine without the
+/// released ref) or `private`.
+const String kSchedScopeEnv = 'FUSHI_SCHED_SCOPE';
+
+/// The ref whose sched/sched_generation.json names the released scheduler.
+const String kSchedReleasedRef = 'origin/develop';
+
+/// A private daemon exits after this long without work or sessions.
+const Duration kSchedPrivateIdleExit = Duration(minutes: 5);
+
+/// What a sched_generation.json records.
+typedef SchedReleased = ({int generation, String behaviourHash});
+
+/// [kSchedReleasedRef]'s sched_generation.json as seen from [toolDir]'s
+/// repository, or null when it cannot be read (no such ref, no git).
+SchedReleased? schedReadReleased(String toolDir) {
+  try {
+    final ProcessResult r = Process.runSync('git', <String>[
+      'show',
+      '$kSchedReleasedRef:./$kSchedGenerationFile',
+    ], workingDirectory: toolDir);
+    if (r.exitCode != 0) return null;
+    return schedParseGenerationRecord('${r.stdout}');
+  } on Object {
+    return null;
+  }
+}
+
+/// A sched_generation.json's content, or null when it is not one.
+SchedReleased? schedParseGenerationRecord(String text) {
+  try {
+    final Object? j = jsonDecode(text);
+    if (j is! Map) return null;
+    final Object? g = j['generation'];
+    final Object? h = j['behaviourHash'];
+    if (g is! int || h is! String) return null;
+    return (generation: g, behaviourHash: h);
+  } on FormatException {
+    return null;
+  }
+}
+
+/// Which daemon a checkout talks to: where its state lives, where the
+/// machine's shared capacity files live, and why.
+class SchedScope {
+  const SchedScope({
+    required this.stateDir,
+    required this.heavyDir,
+    required this.shared,
+    required this.why,
+  });
+
+  /// The daemon's state (endpoint.json, daemon.lock, tasks.jsonl ...).
+  final Directory stateDir;
+
+  /// Where slot, grant and admission files live: one per machine, read by
+  /// every daemon (the shared one and any private one).
+  final Directory heavyDir;
+
+  /// The machine's shared daemon; false: this checkout's private one.
+  final bool shared;
+  final String why;
+}
+
+/// The scope of the checkout whose tool/ is [toolDir] (see the top of this
+/// file). [released] and [behaviourHash] are for tests.
+///
+/// Shared: [kSchedScopeEnv]=shared; a FUSHI_HEAVY_DIR of its own (a test's
+/// state, already isolated); no tool/ (nothing to build a private daemon
+/// from); or the checkout's [kSchedGeneration] and [schedBehaviourHash]
+/// equal to what [kSchedReleasedRef] records. Private otherwise, and with
+/// [kSchedScopeEnv]=private.
+SchedScope schedScope({
+  Map<String, String>? environment,
+  required String? toolDir,
+  SchedReleased? Function(String toolDir) released = schedReadReleased,
+  String Function(String toolDir) behaviourHash = schedBehaviourHash,
+}) {
+  final Map<String, String> env = environment ?? Platform.environment;
+  final Directory heavy = heavyStateDir(env);
+  SchedScope shared(String why) => SchedScope(
+    stateDir: Directory('${heavy.path}/sched'),
+    heavyDir: heavy,
+    shared: true,
+    why: why,
+  );
+  final String forced = env[kSchedScopeEnv] ?? '';
+  if (forced == 'shared') return shared('$kSchedScopeEnv=shared');
+  final bool private = forced == 'private';
+  if (!private && (env['FUSHI_HEAVY_DIR'] ?? '').isNotEmpty) {
+    return shared('FUSHI_HEAVY_DIR names a state of its own');
+  }
+  if (toolDir == null) return shared('no tool/sched.dart to build from');
+  String whyPrivate = '$kSchedScopeEnv=private';
+  if (!private) {
+    final SchedReleased? rel = released(toolDir);
+    final String mine = behaviourHash(toolDir);
+    if (rel == null) {
+      whyPrivate = '$kSchedReleasedRef:$kSchedGenerationFile cannot be read';
+    } else if (rel.generation == kSchedGeneration &&
+        rel.behaviourHash == mine) {
+      return shared(
+        'the released scheduler (generation $kSchedGeneration, behaviour '
+        '$mine, as $kSchedReleasedRef records)',
+      );
+    } else {
+      whyPrivate =
+          'this checkout\'s scheduler (generation $kSchedGeneration, '
+          'behaviour $mine) is not the released one (generation '
+          '${rel.generation}, behaviour ${rel.behaviourHash} on '
+          '$kSchedReleasedRef)';
+    }
+  }
+  final String key = sha256
+      .convert(
+        utf8.encode(
+          Directory(toolDir).absolute.path.replaceAll(r'\', '/').toLowerCase(),
+        ),
+      )
+      .toString()
+      .substring(0, 12);
+  return SchedScope(
+    stateDir: Directory('${heavy.path}/sched-dev/$key'),
+    heavyDir: heavy,
+    shared: false,
+    why: '$whyPrivate: a private scheduler for this checkout',
+  );
+}
 
 /// What endpoint.json says about the daemon that admits work.
 class SchedEndpoint {
@@ -659,9 +804,13 @@ List<String> schedServeArgs({
   required String hash,
   required Directory resources,
   required Map<String, String> environment,
+  Directory? heavyDir,
+  Duration? idleExit,
 }) => <String>[
   'serve',
   '--state=${_slashed(stateDir.absolute.path)}',
+  if (heavyDir != null) '--heavy=${_slashed(heavyDir.absolute.path)}',
+  if (idleExit != null) '--idle-exit-s=${idleExit.inSeconds}',
   '--hash=$hash',
   '--resources=${_slashed(resources.absolute.path)}',
   for (final String key in kSchedPassedEnv)
@@ -694,6 +843,8 @@ Future<SchedEndpoint> schedLaunchDaemon({
   required bool Function(SchedEndpoint ep) isCurrent,
   void Function(String line)? log,
   Duration timeout = const Duration(seconds: 120),
+  Directory? heavyDir,
+  Duration? idleExit,
 }) async {
   stateDir.createSync(recursive: true);
   final Stopwatch sw = Stopwatch()..start();
@@ -731,6 +882,8 @@ Future<SchedEndpoint> schedLaunchDaemon({
         hash: hash,
         resources: build.resources,
         environment: environment,
+        heavyDir: heavyDir,
+        idleExit: idleExit,
       ),
     ], workingDirectory: stateDir.absolute.path);
     log?.call('sched: started the scheduler (pid $child, ${way.name})');

@@ -7,6 +7,12 @@
 // leases are freed, remote batches are killed. There is no other liveness
 // signal: an entry whose own caller is gone (HeavyCallerWatch) just exits.
 //
+// Which daemon: the checkout's scope (sched_launch.dart schedScope) -- the
+// machine's shared daemon when this checkout's scheduler is the released
+// one, else a private daemon of this checkout. A private client never
+// talks to, retires or replaces the shared daemon; it replaces its own
+// private daemon whenever that runs other code (another source hash).
+//
 // Connect: <state>/sched/endpoint.json names the daemon's loopback port, pid,
 // protocol and generation, plus a random token the connection must present.
 // No daemon (or a dead one, or an older generation): the client starts one
@@ -400,7 +406,9 @@ Future<SchedClient?> schedConnectExisting({
   Map<String, String>? environment,
 }) async {
   final Map<String, String> env = environment ?? Platform.environment;
-  final SchedEndpoint? ep = SchedEndpoint.read(schedStateDir(env));
+  final SchedEndpoint? ep = SchedEndpoint.read(
+    schedScope(environment: env, toolDir: schedToolDir()).stateDir,
+  );
   if (ep == null) return null;
   final _Hello h = await _hello(ep, purpose, null);
   return h.client;
@@ -410,7 +418,9 @@ Future<SchedClient?> schedConnectExisting({
 /// retire (`sched stop`); returns its pid, or null when none answered.
 Future<int?> schedRetireExisting({Map<String, String>? environment}) async {
   final Map<String, String> env = environment ?? Platform.environment;
-  final SchedEndpoint? ep = SchedEndpoint.read(schedStateDir(env));
+  final SchedEndpoint? ep = SchedEndpoint.read(
+    schedScope(environment: env, toolDir: schedToolDir()).stateDir,
+  );
   if (ep == null) return null;
   return await _retire(ep) ? ep.pid : null;
 }
@@ -423,8 +433,19 @@ Future<SchedClient> _connect({
   final Map<String, String> env = environment ?? Platform.environment;
   final String? skip = heavyLeaseSkipReason(env);
   if (skip != null) return _OffClient(skip);
-  final Directory state = schedStateDir(env);
   final String? toolDir = schedToolDir();
+  final SchedScope scope = schedScope(environment: env, toolDir: toolDir);
+  final Directory state = scope.stateDir;
+  if (!scope.shared) log?.call('sched: ${scope.why}');
+  // A private daemon must run this checkout's code: another build of it
+  // (the branch moved on) is replaced, like an older generation.
+  final String? ownHash = scope.shared || toolDir == null
+      ? null
+      : schedSourceHash(toolDir);
+  bool current(SchedEndpoint e) =>
+      e.proto == kSchedProtocol &&
+      e.generation >= kSchedGeneration &&
+      (ownHash == null || e.hash == ownHash);
   final String? found = toolDir == null
       ? heavyOffloadConfig(env, '.')
       : heavyOffloadConfig(env, Directory(toolDir).parent.path);
@@ -434,15 +455,19 @@ Future<SchedClient> _connect({
   for (int attempt = 0; attempt < 4; attempt++) {
     final SchedEndpoint? ep = SchedEndpoint.read(state);
     if (ep != null) {
-      final _Hello h = await _hello(ep, purpose, distConfig);
+      final bool stale = ownHash != null && ep.hash != ownHash;
+      final _Hello h = stale
+          ? const _Hello(older: true)
+          : await _hello(ep, purpose, distConfig);
       final SchedClient? client = h.client;
       if (client != null) return client;
       final String? newer = h.newer;
       if (newer != null) throw StateError(newer);
       if (h.older) {
         log?.call(
-          'sched: the running scheduler (pid ${ep.pid}) is an older '
-          'generation; asking it to retire',
+          'sched: the running scheduler (pid ${ep.pid}) is '
+          '${stale ? 'another build of this checkout' : 'an older generation'}'
+          '; asking it to retire',
         );
         await _retire(ep);
       }
@@ -461,9 +486,10 @@ Future<SchedClient> _connect({
         stateDir: state,
         toolDir: toolDir,
         environment: env,
-        isCurrent: (SchedEndpoint e) =>
-            e.proto == kSchedProtocol && e.generation >= kSchedGeneration,
+        isCurrent: current,
         log: log,
+        heavyDir: scope.heavyDir,
+        idleExit: scope.shared ? null : kSchedPrivateIdleExit,
       );
     } on Object catch (e) {
       lastProblem = e;

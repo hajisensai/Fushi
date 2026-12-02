@@ -153,7 +153,7 @@ const int kSchedProtocol = 1;
 /// which the kernel's OOM killer struck (worker_proc.sh WP_OOM_KILL) is a
 /// memory failure of the node, not a verdict.
 ///
-/// 21: feasibility by what a job is measured to need (sched_model.dart
+/// 23 (21 and 22 went to unmerged branches): feasibility by what a job is measured to need (sched_model.dart
 /// schedBookMbOn): unmeasured, a job books the kind's ceiling held to the
 /// node's budget and may try the node alone, so only a measurement past the
 /// budget -- the p90 of its peaks, or one batch ended at the node's ceiling
@@ -168,7 +168,12 @@ const int kSchedProtocol = 1;
 /// failure on every platform; the machine-wide OOM counter only for a red
 /// that is not the command's 1. One budget rule (schedBudgetFits) for the
 /// policy and the daemon's last local check.
-const int kSchedGeneration = 21;
+/// Also from 23: only the released scheduler (its generation and
+/// behaviour hash as origin/develop's sched_generation.json records) runs
+/// as the machine's shared daemon; any other checkout gets a private one
+/// (sched_launch.dart schedScope), so an unmerged branch never takes the
+/// shared daemon over and branches no longer race for generation numbers.
+const int kSchedGeneration = 23;
 
 /// Every message type and the fields it may carry (besides `t`). Encoders
 /// go through [schedMessage], which rejects a field not listed here, so this

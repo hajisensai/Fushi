@@ -646,7 +646,7 @@ const Map<String, String> _released = <String, String>{
       'superseded:id;'
       'unplaceable:id,noNode,units,why;'
       'welcome:generation,hash,pid,proto,session',
-  '1/21':
+  '1/23':
       'cancel:id;'
       'cancelLocal:id,task;'
       'failed:id,retiring,why;'

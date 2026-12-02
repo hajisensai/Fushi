@@ -14,6 +14,20 @@
 // docs/agent/heavy-lease.md). It is an alias, not a copy: the run reads the
 // checkout itself (working tree, untracked files, generated strings.g.dart).
 //
+// The junction's name also carries the content of the analyzer plugins the
+// checkout declares ([heavyAnalyzePluginKey]): `analyze-<slot>-<key>`. The
+// server builds each plugin once per plugin path (%LOCALAPPDATA%/.dartServer/
+// .plugin_manager/<key>/bin/plugin.aot) and decides whether that build is
+// stale by the modification times of the plugin's sources (depfile.txt).
+// Through one junction every worktree's plugin had the same path, and a
+// worktree whose files are older than the last build reused another
+// commit's plugin -- its rules and ledgers -- and reported what that commit
+// would (BUG-5777: an analyze of 30c5e924ba reported
+// ctl_data_routes.dart:578 fushi_preferences_via_prefs_core, which its own
+// ledger exempts). Keyed by the plugin's content, the same plugin source
+// shares one path (and one build) and different source never does, while
+// the analysis cache stays warm across worktrees whose plugins are alike.
+//
 // The slot lock is held for the whole run, so two analyzes never share one
 // junction. Re-pointing deletes only the junction itself (Link.deleteSync
 // removes the reparse point, never what it points at); anything at the path
@@ -21,6 +35,8 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+
+import 'package:crypto/crypto.dart' show sha256;
 
 import 'heavy_budget.dart' show HeavyKind;
 
@@ -35,7 +51,7 @@ class HeavyAnalyzeVia {
     required this.cwd,
   });
 
-  /// The junction: `<state dir>/analyze-<slot>`.
+  /// The junction: `<state dir>/analyze-<slot>[-<plugin key>]`.
   final String link;
 
   /// The checkout root the junction points at.
@@ -51,10 +67,97 @@ String _norm(String p, bool isWindows) {
   return isWindows ? s.toLowerCase() : s;
 }
 
-/// The junction path of light slot [slot] in [stateDir].
-String heavyAnalyzeLinkPath(String stateDir, int slot) =>
+/// The junction path of light slot [slot] in [stateDir], for a checkout
+/// whose analyzer plugins are [pluginKey] ([heavyAnalyzePluginKey]).
+String heavyAnalyzeLinkPath(String stateDir, int slot, {String? pluginKey}) =>
     '${stateDir.replaceAll(r'\', '/').replaceFirst(RegExp(r'/+$'), '')}'
-    '/analyze-$slot';
+    '/analyze-$slot${pluginKey == null ? '' : '-$pluginKey'}';
+
+/// The analyzer plugin directories [checkout] declares: every `plugins:` /
+/// `<name>:` / `path:` of the analysis_options.yaml of `fushi/` and of each
+/// `packages/<name>/` (the directories an analyze runs in), resolved, the
+/// ones that exist, sorted.
+List<String> heavyAnalyzePluginDirs(String checkout) {
+  final String root = checkout
+      .replaceAll(r'\', '/')
+      .replaceFirst(RegExp(r'/+$'), '');
+  final List<String> packages = <String>['$root/fushi'];
+  final Directory pk = Directory('$root/packages');
+  if (pk.existsSync()) {
+    for (final FileSystemEntity e in pk.listSync()) {
+      if (e is Directory) packages.add(e.path.replaceAll(r'\', '/'));
+    }
+  }
+  final Set<String> out = <String>{};
+  for (final String dir in packages) {
+    final File options = File('$dir/analysis_options.yaml');
+    if (!options.existsSync()) continue;
+    bool inPlugins = false;
+    for (final String raw in options.readAsLinesSync()) {
+      final String line = raw.replaceFirst(RegExp(r'\s+#.*$'), '');
+      if (line.trim().isEmpty || line.trimLeft().startsWith('#')) continue;
+      final int indent = line.length - line.trimLeft().length;
+      if (indent == 0) {
+        inPlugins = line.trim() == 'plugins:';
+        continue;
+      }
+      if (!inPlugins) continue;
+      final RegExpMatch? m = RegExp(
+        r'''^path:\s*['"]?([^'"]+?)['"]?$''',
+      ).firstMatch(line.trim());
+      if (m == null) continue;
+      final String rel = m[1]!.replaceAll(r'\', '/');
+      final String abs = Directory(
+        rel.startsWith('/') || RegExp(r'^[A-Za-z]:').hasMatch(rel)
+            ? rel
+            : '$dir/$rel',
+      ).absolute.uri.normalizePath().toFilePath().replaceAll(r'\', '/');
+      if (Directory(abs).existsSync()) {
+        out.add(abs.replaceFirst(RegExp(r'/+$'), ''));
+      }
+    }
+  }
+  return out.toList()..sort();
+}
+
+/// The content of [checkout]'s analyzer plugins ([heavyAnalyzePluginDirs]):
+/// every file under them but hidden directories (.dart_tool) and build/,
+/// by path relative to the plugin and content; 10 hex digits. Null when the
+/// checkout declares none.
+String? heavyAnalyzePluginKey(String checkout) {
+  final List<String> dirs = heavyAnalyzePluginDirs(checkout);
+  if (dirs.isEmpty) return null;
+  final List<int> bytes = <int>[];
+  for (final String dir in dirs) {
+    final List<File> files = <File>[];
+    void walk(Directory d) {
+      for (final FileSystemEntity e in d.listSync(followLinks: false)) {
+        final String name = e.uri.pathSegments.lastWhere(
+          (String s) => s.isNotEmpty,
+        );
+        if (name.startsWith('.') || name == 'build') continue;
+        if (e is Directory) {
+          walk(e);
+        } else if (e is File) {
+          files.add(e);
+        }
+      }
+    }
+
+    walk(Directory(dir));
+    final List<(String, File)> named = <(String, File)>[
+      for (final File f in files)
+        (f.path.replaceAll(r'\', '/').substring(dir.length), f),
+    ]..sort(((String, File) a, (String, File) b) => a.$1.compareTo(b.$1));
+    bytes.addAll(utf8.encode('plugin ${dir.split('/').last}\n'));
+    for (final (String rel, File f) in named) {
+      bytes.addAll(utf8.encode('file $rel\n'));
+      bytes.addAll(f.readAsBytesSync());
+      bytes.add(0);
+    }
+  }
+  return sha256.convert(bytes).toString().substring(0, 10);
+}
 
 /// How an analyze admitted to [slot] runs from its slot's junction, or null
 /// when it runs where it was started: not Windows, not an analyze, no slot
@@ -69,6 +172,7 @@ HeavyAnalyzeVia? planHeavyAnalyzeVia({
   required String cwd,
   required String stateDir,
   required Map<String, String> environment,
+  String? pluginKey,
 }) {
   if (!isWindows || kind != HeavyKind.analyze) return null;
   if (slot == null || checkout == null) return null;
@@ -82,7 +186,11 @@ HeavyAnalyzeVia? planHeavyAnalyzeVia({
   // a junction at itself or at a sibling junction is never wanted.
   final String state = _norm(stateDir, isWindows);
   if (root == state || root.startsWith('$state/')) return null;
-  final String link = heavyAnalyzeLinkPath(stateDir, slot);
+  final String link = heavyAnalyzeLinkPath(
+    stateDir,
+    slot,
+    pluginKey: pluginKey,
+  );
   final String rel = cwd
       .replaceAll(r'\', '/')
       .replaceFirst(RegExp(r'/+$'), '')
