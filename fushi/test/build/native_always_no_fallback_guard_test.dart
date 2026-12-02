@@ -37,7 +37,9 @@ import '../helpers/source_guard.dart';
 /// 3. **点名接加载异常必须传出去**：任何 `on <加载异常>` 处理块。
 /// 4. **兜底子句不得罩住加载入口**：`try` 体碰到了会触发加载的入口（拿句柄的工厂、句柄类里其余会
 ///    触发加载的成员如 `FushiDicts.probeDictContent()` 这类探针、发给引擎 isolate 的命令，一视同仁），它的裸 `catch` /
-///    `on Object` / `on Error` / `on ArgumentError`（`DynamicLibrary.open` 抛的就是它）/ 加载异常的
+///    `on Object` / `on Error` / `on ArgumentError`（`DynamicLibrary.open` / `lookup` 抛的就是它；只对
+///    开库 / 查符号的失败会以 `ArgumentError` 原样冒到绑定层之外的库算，经唯一加载器开库、查符号
+///    失败都换成了加载异常的库不算，见 [_ArgumentErrorEscape]）/ 加载异常的
 ///    父类型处理块同样必须把加载异常传出去——除非前面已有一个点名加载异常并传出去的子句。要兜别的
 ///    失败，只接业务异常（`on Exception`：加载异常全是 `Error`）。这条的前提是加载失败到了调用方仍是
 ///    `Error`：引擎 isolate 的回信信封（`package:fushi_isolate_reply`）把原错误对象带回宿主。信封一旦
@@ -254,6 +256,49 @@ void main() {
       ]),
     );
     expect(scan.handlersSeen, greaterThan(5000));
+    // 规则 4 的 `on ArgumentError` 按库判：复习内核经唯一加载器开库，查符号的失败要么在加载器的
+    // `check` 里验过（`FushiFsrsBindings`），要么在构造点换成了加载异常（`SrsCoreBindings.load` 的
+    // `missingSymbols`），`ArgumentError` 不冒出来。
+    expect(
+      scan.argumentErrorWide['fushi_fsrs'],
+      isFalse,
+      reason: '${scan.argumentErrorEscapes}',
+    );
+  });
+
+  test('规则 4：查符号的失败不再换成加载异常时，`on ArgumentError` 罩住入口重新算兜底', () {
+    // 在 SRS 远程处理里放一处 `on ArgumentError` 罩住复习内核入口的兜底：查符号的失败都换成了加载异常时它
+    // 不算兜底（接不到加载失败）；把 `SrsCoreBindings.load` 的 `missingSymbols` 换成 `rethrow`
+    // （域绑定缺符号原样抛 ArgumentError）后，同一处就是吞掉加载失败的兜底。
+    const String probeFile =
+        'packages/fushi_engine/lib/srs/srs_remote_store.dart';
+    final RegExp end = RegExp(r'\s*$');
+    String probe(Match m) =>
+        '\n\nvoid argumentErrorProbe() {\n'
+        '  try {\n'
+        '    FushiFsrs.instance;\n'
+        '  } on ArgumentError {\n'
+        '    return;\n'
+        '  }\n'
+        '}\n';
+    expect(
+      mutate(probeFile, end, probe).map((_Finding f) => '${f.rule} ${f.what}'),
+      isEmpty,
+    );
+    final List<_Finding> fresh =
+        mutateMany(<String, (Pattern, String Function(Match m))>{
+          probeFile: (end, probe),
+          'packages/fushi_srs/lib/src/store/srs_core.dart': (
+            RegExp(
+              r"throw lib\.missingSymbols\('srs store', e\.message \?\? e\);",
+            ),
+            (Match m) => 'rethrow;',
+          ),
+        });
+    expect(
+      fresh.map((_Finding f) => '${f.rule} ${f.file} ${f.what}'),
+      contains('4 $probeFile on ArgumentError 罩住 FushiFsrs.instance'),
+    );
   });
 
   test('五条规则：没登记的 finding 为零', () {
@@ -1205,6 +1250,121 @@ DemoBroken _asBroken(Object e) => DemoBroken();
         );
       },
     );
+
+    group('规则 4 的 on ArgumentError 按库判', () {
+      const String loaderView = '''
+final class NativeLibraryUnavailableError extends Error {
+  NativeLibraryUnavailableError(this.library, this.reason);
+  final String library;
+  final String reason;
+}
+final class LoadedNativeLibrary {
+  LoadedNativeLibrary(this.library);
+  final DynamicLibrary library;
+  NativeLibraryUnavailableError missingSymbols(String domain, Object error) =>
+      NativeLibraryUnavailableError(domain, '\$error');
+}
+''';
+      const String sharedLibrary = '''
+const NativeLibrarySpec kFushiDemoSpec = NativeLibrarySpec.rust(
+  name: 'fushi_demo',
+  check: _checkBindings,
+);
+String? _checkBindings(DynamicLibrary lib) {
+  FushiDemoBindings(lib);
+  return null;
+}
+final class FushiDemoBindings {
+  FushiDemoBindings(DynamicLibrary lib)
+    : run = lib.lookupFunction<Int32 Function(), int Function()>('fd_run');
+  final int Function() run;
+}
+class FushiDemo {
+  FushiDemo._(LoadedNativeLibrary loaded)
+    : bindings = FushiDemoBindings(loaded.library),
+      loaded = loaded;
+  final FushiDemoBindings bindings;
+  final LoadedNativeLibrary loaded;
+  static FushiDemo? _default;
+  static FushiDemo get instance =>
+      _default ??= FushiDemo._(NativeLibraryLoader.load(kFushiDemoSpec));
+  int call() => bindings.run();
+}
+''';
+      String extraBindings({required bool converts}) =>
+          '''
+final class ExtraBindings {
+  ExtraBindings._(DynamicLibrary lib)
+    : extra = lib.lookupFunction<Int32 Function(), int Function()>('fd_extra');
+  final int Function() extra;
+  static ExtraBindings of(FushiDemo demo) {
+${converts ? '''
+    try {
+      return ExtraBindings._(demo.loaded.library);
+    } on ArgumentError catch (e) {
+      throw demo.loaded.missingSymbols('extra', e.message ?? e);
+    }''' : '''
+    return ExtraBindings._(demo.loaded.library);'''}
+  }
+}
+''';
+      const String user = '''
+int use() {
+  try {
+    return FushiDemo.instance.call();
+  } on ArgumentError {
+    return 0;
+  }
+}
+''';
+
+      test('经唯一加载器、查符号失败都换成了加载异常：on ArgumentError 不算罩住入口', () {
+        final _Scan s = run(<String, String>{
+          'packages/fushi_ffi_view/lib/src/native_library.dart': loaderView,
+          'packages/fushi_demo/lib/src/demo_library.dart': sharedLibrary,
+          'packages/fushi_demo/lib/src/extra.dart': extraBindings(
+            converts: true,
+          ),
+          'fushi/lib/src/demo_user.dart': user,
+        });
+        expect(s.findings, isEmpty, reason: s.findings.join('\n'));
+        expect(
+          s.argumentErrorWide['fushi_demo'],
+          isFalse,
+          reason: '${s.argumentErrorEscapes}',
+        );
+      });
+
+      test('域绑定构造时缺符号原样抛 ArgumentError：on ArgumentError 照样算罩住入口', () {
+        final _Scan s = run(<String, String>{
+          'packages/fushi_ffi_view/lib/src/native_library.dart': loaderView,
+          'packages/fushi_demo/lib/src/demo_library.dart': sharedLibrary,
+          'packages/fushi_demo/lib/src/extra.dart': extraBindings(
+            converts: false,
+          ),
+          'fushi/lib/src/demo_user.dart': user,
+        });
+        expect(s.argumentErrorWide['fushi_demo'], isTrue);
+        expect(
+          s.argumentErrorEscapes['fushi_demo'],
+          startsWith('packages/fushi_demo/lib/src/extra.dart:'),
+        );
+        expect(s.findings.map((_Finding f) => '${f.rule} ${f.what}'), <String>[
+          '4 on ArgumentError 罩住 FushiDemo.instance',
+        ]);
+      });
+
+      test('库自己裸开库：on ArgumentError 照样算罩住入口', () {
+        final _Scan s = run(<String, String>{
+          'packages/fushi_demo/lib/src/demo_library.dart': demoLibrary,
+          'fushi/lib/src/demo_user.dart': user,
+        });
+        expect(s.argumentErrorWide['fushi_demo'], isTrue);
+        expect(s.findings.map((_Finding f) => '${f.rule} ${f.what}'), <String>[
+          '4 on ArgumentError 罩住 FushiDemo.instance',
+        ]);
+      });
+    });
 
     test('tryLoad 返回可空句柄', () {
       final _Scan s = run(<String, String>{
@@ -3814,6 +3974,237 @@ const Set<String> _sharedLoadErrors = <String>{'NativeLibraryUnavailableError'};
 /// 绑定文件经唯一加载器开库（见 [_sharedLoadErrors]）。
 final RegExp _viaSharedLoader = RegExp(r'\bNativeLibraryLoader\s*\.');
 
+/// 抛 `ArgumentError` 的开库 / 查符号调用：`DynamicLibrary.open/process(`、`.lookup<` /
+/// `.lookupFunction<`（`NativeFn(sym, (s) => lib.lookupFunction<…>(s))` 在构造时就查）。
+final RegExp _argumentErrorSite = RegExp(
+  r'\bDynamicLibrary\s*\.\s*(?:open|process)\s*\(|\.\s*lookup(?:Function)?\s*<',
+);
+
+/// `NativeLibrarySpec(…, check: _checkBindings, …)`：加载器在 `_validate` 里调它，里头抛的
+/// `ArgumentError` 记成候选的失败原因，最后统一抛加载异常。
+final RegExp _specCheck = RegExp(r'\bcheck\s*:\s*([A-Za-z_]\w*)\s*[,)]');
+
+/// 一次构造：`X(`、`X._(`、`X.named(`（`X` 大写开头）。
+final RegExp _constructs = RegExp(r'\b([A-Z]\w*)(?:\s*\.\s*_?\w*)?\s*\(');
+
+/// 声明前缀里只有这些修饰词：构造函数自己的声明。
+final RegExp _constructorPrefix = RegExp(
+  r'^(?:\s|const\b|factory\b|external\b)*$',
+);
+final RegExp _lazyField = RegExp(r'^\s*(?:static|late)\b');
+final RegExp _rethrows = RegExp(r'\brethrow\b|\bthrowWithStackTrace\b');
+final RegExp _throwKeyword = RegExp(r'\bthrow\s+');
+
+/// 规则 4 的「`on ArgumentError` 罩得住某个库的加载失败吗」按库判（复审 PR #4679）。
+///
+/// `DynamicLibrary.open` 与 `lookup` / `lookupFunction` 缺符号抛的都是 `ArgumentError`。库自己裸开库、
+/// 或查符号的失败没在绑定层换掉时，它会原样冒到入口之外，`on ArgumentError` 就是兜住加载失败的
+/// 宽类型。经唯一加载器（`NativeLibraryLoader`）开库、每个查符号的地方都把 `ArgumentError` 换成了
+/// 加载异常的库则不然：调用方的 `on ArgumentError` 接不到它的加载失败，把它算宽类型是误报，只会
+/// 逼业务代码写一条「点名加载异常并转抛」的死子句去迁就。
+///
+/// 库的 scope（Dart 包 `lib/` + 绑定文件）里每一个 [_argumentErrorSite] 都得落在下面之一，库的
+/// `ArgumentError` 才算不冒出来（[escapes] 返回 false）：
+///
+/// - 在一个 `try` 体里，它的某个 `on ArgumentError` / `on Error` / `on Object` / 裸 `catch` 处理块
+///   一定把失败**换成加载异常**再抛（[_converts]：每条路径都传出去、没有 `rethrow`、每个 `throw`
+///   就地构造加载异常类型或调一个声明返回加载异常类型的函数，如 `missingSymbols(…)`）；
+/// - 在某个类的构造函数 / 非 `static`、非 `late` 的实例字段初始化式里（构造时就查），而这个类
+///   要么在 `NativeLibrarySpec` 的 `check:` 函数里整份构造过（加载器已验过这份符号表），要么它在
+///   scope 里的每个构造点都同样满足这两条（递归：`_ArchiveBindings.of` 在 `try` 里构造
+///   `_ArchiveBindings._`，处理块抛 `missingSymbols`）。
+///
+/// 此外库得经唯一加载器开库（scope 里提到 `NativeLibraryLoader.`）。`static` / `late` 字段、普通
+/// 方法里的查符号在调用时才发生，只认第一条。
+final class _ArgumentErrorEscape {
+  _ArgumentErrorEscape({
+    required this.parsed,
+    required Set<String> loadTypes,
+    required this.kinds,
+  }) : _loadFactories = <String>{
+         for (final _Parsed f in parsed.values)
+           for (final _Unit u in f.units)
+             if (loadTypes.contains(u.type.trim()) && u.type != u.container)
+               u.name,
+       };
+
+  final Map<String, _Parsed> parsed;
+  final _ThrowableKinds kinds;
+
+  /// 声明返回加载异常类型的函数 / 方法名（`missingSymbols`）。
+  final Set<String> _loadFactories;
+
+  /// 最近一次 [escapes] 判为「冒出来」的原因（`文件:行`）；没冒出来为 null。
+  String? lastEscape;
+
+  /// 库的 `ArgumentError` 会不会原样冒到绑定层之外。
+  bool escapes(Set<String> scope, Set<String> loadTypes) {
+    lastEscape = null;
+    if (!scope.any((String f) => _viaSharedLoader.hasMatch(parsed[f]!.code))) {
+      lastEscape = '不经 NativeLibraryLoader 开库';
+      return true;
+    }
+    final Set<String> validated = <String>{};
+    // `check:` 函数本身（加载器在 `_validate` 里接住它的 `ArgumentError`）。
+    final Set<String> checks = <String>{};
+    for (final String f in scope) {
+      final _Parsed file = parsed[f]!;
+      for (final RegExpMatch m in _specCheck.allMatches(file.code)) {
+        checks.add(m[1]!);
+        for (final _Unit u in file.units) {
+          if (u.container != null || u.name != m[1]) continue;
+          for (final RegExpMatch c in _constructs.allMatches(u.text)) {
+            validated.add(c[1]!);
+          }
+        }
+      }
+    }
+    // 类 [owner] 的构造函数声明（`X(`、`X._(`、`const X.named(`、`factory X.of(`）。
+    RegExp constructorDecl(String owner) => RegExp(
+      '^\\s*(?:(?:const|factory|external)\\s+)*${RegExp.escape(owner)}'
+      '(?:\\s*\\.\\s*([A-Za-z_]\\w*))?\\s*\\(',
+    );
+    final Map<String, bool> classFolded = <String, bool>{};
+    // 最近一次判为「冒出来」的构造点（`文件:行`），拼进 [lastEscape]。
+    String? escapedVia;
+    late bool Function(String name, Set<String> visiting) folded;
+    bool siteFolded(_Parsed file, int offset, Set<String> visiting) {
+      if (_insideConverting(file, offset, loadTypes)) return true;
+      final _Unit? u = file.unitAt(offset);
+      if (u != null && u.container == null && checks.contains(u.name)) {
+        return true;
+      }
+      final String? owner = u?.container;
+      if (u == null || owner == null) return false;
+      final bool constructor = constructorDecl(owner).hasMatch(u.text);
+      final bool eagerField = u.isField && !_lazyField.hasMatch(u.text);
+      if (!constructor && !eagerField) return false;
+      return folded(owner, visiting);
+    }
+
+    // 类 [name] 的构造（连同它构造时查的符号）是否只发生在加载器验过 / 换成加载异常的地方。
+    folded = (String name, Set<String> visiting) {
+      if (validated.contains(name)) return true;
+      final bool? known = classFolded[name];
+      if (known != null) return known;
+      // 构造链成环：环上的构造点由环外的那一个决定。
+      if (!visiting.add(name)) return true;
+      // 只认构造函数的名字：`X.load(` 这种静态方法调用不是构造点。
+      final RegExp decl = constructorDecl(name);
+      final Set<String> named = <String>{};
+      bool unnamed = false;
+      for (final String f in scope) {
+        for (final _Unit u in parsed[f]!.units) {
+          if (u.container != name) continue;
+          final RegExpMatch? m = decl.firstMatch(u.text);
+          if (m == null) continue;
+          if (m[1] == null) {
+            unnamed = true;
+          } else {
+            named.add(m[1]!);
+          }
+        }
+      }
+      // 没写构造函数的类有隐式的无名构造。
+      if (named.isEmpty) unnamed = true;
+      final String alternatives = <String>[
+        if (unnamed) '',
+        for (final String n in named) '\\s*\\.\\s*${RegExp.escape(n)}',
+      ].join('|');
+      final RegExp construct = RegExp(
+        '\\b${RegExp.escape(name)}(?:$alternatives)\\s*\\(',
+      );
+      bool ok = true;
+      bool any = false;
+      for (final String f in scope) {
+        final _Parsed file = parsed[f]!;
+        for (final RegExpMatch m in construct.allMatches(file.code)) {
+          final _Unit? u = file.unitAt(m.start);
+          // 构造函数自己的声明（`X._(FushiFsrs fsrs, …)`）不是构造点。
+          if (u != null &&
+              u.container == name &&
+              decl.hasMatch(u.text) &&
+              _constructorPrefix.hasMatch(
+                file.code.substring(u.start, m.start),
+              )) {
+            continue;
+          }
+          any = true;
+          if (!siteFolded(file, m.start, visiting)) {
+            escapedVia ??= '$f:${_lineOf(file.code, m.start)}';
+            ok = false;
+            break;
+          }
+        }
+        if (!ok) break;
+      }
+      visiting.remove(name);
+      // 包里没有构造点（只在包外构造）：判不出，按冒出来算。
+      if (!any) escapedVia ??= '$name 在包里没有构造点';
+      return classFolded[name] = ok && any;
+    };
+
+    for (final String f in scope) {
+      final _Parsed file = parsed[f]!;
+      for (final RegExpMatch m in _argumentErrorSite.allMatches(file.code)) {
+        escapedVia = null;
+        if (siteFolded(file, m.start, <String>{})) continue;
+        lastEscape =
+            '$f:${_lineOf(file.code, m.start)}'
+            '${escapedVia == null ? '' : '（构造于 $escapedVia）'}';
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /// [offset] 落在某个 `try` 体里，它有一个兜得住 `ArgumentError` 的处理块把失败换成加载异常再抛。
+  bool _insideConverting(_Parsed file, int offset, Set<String> loadTypes) {
+    for (final _Try t in file.tries) {
+      if (offset < t.bodyStart || offset >= t.bodyEnd) continue;
+      for (final _Handler h in t.handlers) {
+        if (_converts(file, h, loadTypes)) return true;
+      }
+    }
+    return false;
+  }
+
+  bool _converts(_Parsed file, _Handler h, Set<String> loadTypes) {
+    if (h.type != null &&
+        !const <String>{'ArgumentError', 'Error', 'Object'}.contains(h.type)) {
+      return false;
+    }
+    final String body = file.code.substring(h.bodyStart, h.bodyEnd);
+    if (_rethrows.hasMatch(body)) return false;
+    final List<RegExpMatch> throws = _throwKeyword.allMatches(body).toList();
+    if (throws.isEmpty) return false;
+    final RegExp loadCtor = RegExp(
+      '^(?:const\\s+|new\\s+)?(?:${loadTypes.map(RegExp.escape).join('|')})\\s*[.(]',
+    );
+    final RegExp factory = _loadFactories.isEmpty
+        ? RegExp(r'(?!)')
+        : RegExp(
+            r'^(?:[A-Za-z_$][\w$]*\s*[?!]?\s*\.\s*)*'
+            '(?:${_loadFactories.map(RegExp.escape).join('|')})\\s*\\(',
+          );
+    for (final RegExpMatch m in throws) {
+      final String rest = body.substring(m.end);
+      if (!loadCtor.hasMatch(rest) && !factory.hasMatch(rest)) return false;
+    }
+    return _FlowScope(
+      file.code,
+      file.withStrings,
+      _LoadPath(
+        variable: h.variable,
+        loadTypes: loadTypes,
+        wideTypes: const <String>{'Object', 'Error', 'dynamic', 'Exception'},
+        kinds: kinds,
+      ),
+      file.channels,
+    ).handlerPasses(h);
+  }
+}
+
 /// 句柄归后台 isolate 独占的库（文件 → `类.成员`）：门面上发「要用句柄内容」的命令的
 /// 出口。词典引擎的内容命令（`_ContentCmd`）到了引擎那边先把待装的集合装完
 /// （`local_lookup_single_entry_guard_test.dart` 守着「闸在类型上、只此一处」），门面
@@ -5147,6 +5538,12 @@ final class _Scan {
   final List<_Finding> findings = <_Finding>[];
   int handlersSeen = 0;
 
+  /// 库名 → 规则 4 里 `on ArgumentError` 算不算罩得住它加载失败的宽类型（[_ArgumentErrorEscape]）。
+  Map<String, bool> argumentErrorWide = const <String, bool>{};
+
+  /// 库名 → 它的 `ArgumentError` 冒到绑定层之外的地方（[_ArgumentErrorEscape.lastEscape]）。
+  Map<String, String?> argumentErrorEscapes = const <String, String?>{};
+
   /// 会触发加载的声明（闭包全集）。
   late final _Entries reach = _Entries(libraryOf);
 
@@ -5214,6 +5611,8 @@ final class _Scan {
     final Set<String> holderFiles = <String>{};
     final List<(Set<String> files, Set<String> classes, Set<String> declared)>
     perCrate = <(Set<String>, Set<String>, Set<String>)>[];
+    // 与 [perCrate] 同下标：库的 Dart 包 `lib/` 加上它的绑定文件。
+    final List<Set<String>> scopeBy = <Set<String>>[];
     // 与 [crates] 同下标：每个库自己的入口闭包与加载异常类型。一条路径上处理的是哪个库的加载失败，
     // 就只有那个库的类型算数。
     final List<_Entries> reachBy = <_Entries>[
@@ -5334,6 +5733,7 @@ final class _Scan {
         }
       }
       perCrate.add((files, classes, declared));
+      scopeBy.add(scope);
       // 0 级入口：绑定文件里直接开库的成员。
       for (final String f in files) {
         for (final _Unit u in parsed[f]!.units) {
@@ -5501,30 +5901,64 @@ final class _Scan {
     errorSupers.removeAll(scan.errorTypes);
     // `Exception` 接不住 `Error`；真正能兜住加载失败的宽类型在下面点名。
     errorSupers.remove('Exception');
-    final Set<String> catchAll = <String>{
+    final Set<String> catchAllBase = <String>{
       'Object',
       'Error',
       'dynamic',
-      // `DynamicLibrary.open` 抛的就是它。
-      'ArgumentError',
       ...errorSupers,
     };
-    // 处理块里按类型分流时，「测的是它」推不出加载异常走哪边的类型。
-    final Set<String> maybeLoadError = <String>{...catchAll, 'Exception'};
-    // 走「库 [crate] 加载失败」这条路径：只有它自己登记的加载异常类型算测中，别的库的类型与任何
-    // 不相干的类型一样。
-    _FlowScope flowOf(_Parsed file, String? variable, Set<String> loadTypes) =>
-        _FlowScope(
-          file.code,
-          file.withStrings,
-          _LoadPath(
-            variable: variable,
-            loadTypes: loadTypes,
-            wideTypes: maybeLoadError,
-            kinds: kinds,
-          ),
-          file.channels,
-        );
+    // `ArgumentError`（`DynamicLibrary.open` / `lookup` 抛的就是它）只对「开库 / 查符号的失败能以
+    // `ArgumentError` 原样冒到绑定层之外」的库算兜得住加载失败的宽类型（[_ArgumentErrorEscape]）：
+    // 经唯一加载器开库、查符号的失败都在绑定层换成了加载异常的库，`on ArgumentError` 接不到它的
+    // 加载失败，与 `on StateError` 一样是不相干的类型。
+    final _ArgumentErrorEscape argumentErrorEscape = _ArgumentErrorEscape(
+      parsed: parsed,
+      loadTypes: scan.errorTypes,
+      kinds: kinds,
+    );
+    final List<bool> argumentErrorWide = <bool>[];
+    final Map<String, String?> argumentErrorEscapes = <String, String?>{};
+    for (int c = 0; c < perCrate.length; c++) {
+      argumentErrorWide.add(
+        argumentErrorEscape.escapes(scopeBy[c], errorTypesBy[c]),
+      );
+      argumentErrorEscapes[crates[c].name] = argumentErrorEscape.lastEscape;
+    }
+    scan
+      ..argumentErrorWide = <String, bool>{
+        for (int c = 0; c < perCrate.length; c++)
+          crates[c].name: argumentErrorWide[c],
+      }
+      ..argumentErrorEscapes = argumentErrorEscapes;
+    // 库 [c] 的加载失败能被 [type] 处理块（null = 裸 `catch`）整个接住。
+    bool wideFor(int c, String? type) =>
+        type == null ||
+        catchAllBase.contains(type) ||
+        (type == 'ArgumentError' && argumentErrorWide[c]);
+    // 处理块里按类型分流时，「测的是它」推不出库 [cs] 的加载异常走哪边的类型。
+    Set<String> maybeLoadErrorOf(Iterable<int> cs) => <String>{
+      ...catchAllBase,
+      'Exception',
+      if (cs.any((int c) => argumentErrorWide[c])) 'ArgumentError',
+    };
+    // 走「库 [cs] 加载失败」这条路径：只有它们自己登记的加载异常类型（[loadTypes]）算测中，别的库的
+    // 类型与任何不相干的类型一样。
+    _FlowScope flowOf(
+      _Parsed file,
+      String? variable,
+      Set<String> loadTypes,
+      Iterable<int> cs,
+    ) => _FlowScope(
+      file.code,
+      file.withStrings,
+      _LoadPath(
+        variable: variable,
+        loadTypes: loadTypes,
+        wideTypes: maybeLoadErrorOf(cs),
+        kinds: kinds,
+      ),
+      file.channels,
+    );
     // 加载异常类型 [type] 属于哪些库（一个文件可以同时是两个库的绑定文件）。
     Set<int> cratesOf(String? type) => <int>{
       for (int c = 0; c < crates.length; c++)
@@ -5581,7 +6015,8 @@ final class _Scan {
       String type,
     ) {
       final int? at = _enclosingIf(file.code, start);
-      return at != null && flowOf(file, operand, familyOf(type)).passesFrom(at);
+      return at != null &&
+          flowOf(file, operand, familyOf(type), cratesOf(type)).passesFrom(at);
     }
 
     // [end] 之前紧挨着的那个单独的变量名（`e is X` 的 `e`）；是成员访问 / 调用结果则没有。
@@ -5685,7 +6120,6 @@ final class _Scan {
         final Set<int> passedOn = <int>{};
         for (final _Handler h in t.handlers) {
           final Set<int> named = cratesOf(h.type);
-          final bool wide = h.type == null || catchAll.contains(h.type);
           // 信封把这个库的失败换成了 [lossyBy] 里的业务异常类型：接这些类型的处理块同样接得到
           // 它的加载失败。
           final Set<int> lossy = <int>{
@@ -5693,16 +6127,23 @@ final class _Scan {
               if (lossyBy[c].contains(h.type)) c,
           };
           // 这个处理块可能接到哪些库的加载失败。
+          // 兜底子句（[wideFor]）接得住哪些库的加载失败按库算：`on ArgumentError` 只接得住开库 /
+          // 查符号的失败会原样冒出来的库。
           final Set<int> atStake = named.isNotEmpty
               ? named
               : loadsHere
               ? loading
-              : wide
-              ? touched.union(viaCallers).difference(passedOn)
-              : lossy;
+              : <int>{
+                  for (final int c
+                      in touched.union(viaCallers).difference(passedOn))
+                    if (wideFor(c, h.type)) c,
+                  ...lossy,
+                };
           int? swallowed;
           for (final int c in atStake) {
-            if (!flowOf(file, h.variable, errorTypesBy[c]).handlerPasses(h)) {
+            if (!flowOf(file, h.variable, errorTypesBy[c], <int>[
+              c,
+            ]).handlerPasses(h)) {
               swallowed = c;
               break;
             }
@@ -5750,23 +6191,17 @@ final class _Scan {
           // 让它在没人读之前不算未处理。
           if (h.ignores && _readAfter(file, receiver, h.offset)) continue;
           final Set<int> named = cratesOf(h.type);
-          final bool wide = h.type == null || catchAll.contains(h.type);
-          final Set<int> lossy = <int>{
-            for (final int c in touched)
-              if (lossyBy[c].contains(h.type)) c,
-          };
           final Set<int> atStake = named.isNotEmpty
               ? named
-              : wide
-              ? touched
-              : lossy;
+              : <int>{
+                  for (final int c in touched)
+                    if (wideFor(c, h.type) || lossyBy[c].contains(h.type)) c,
+                };
           int? swallowed;
           for (final int c in atStake) {
-            if (!flowOf(
-              file,
-              h.variable,
-              errorTypesBy[c],
-            ).expressionHandlerPasses(h)) {
+            if (!flowOf(file, h.variable, errorTypesBy[c], <int>[
+              c,
+            ]).expressionHandlerPasses(h)) {
               swallowed = c;
               break;
             }
