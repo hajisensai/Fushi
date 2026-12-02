@@ -1,10 +1,10 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_engine/epub/epub_book.dart';
+import 'package:fushi_engine/epub/opened_epub_book.dart'
+    show OpenedEpubBook, tocAnchorKey;
 import 'package:fushi/src/media/audiobook/audiobook_bridge.dart'
     show TtuTocEntry;
-import 'package:fushi/src/pages/implementations/reader_fushi_page.dart'
-    show computeTocAnchorCharOffsets, tocAnchorKey;
 import 'package:fushi/src/reader/reader_gallery_page.dart';
 import 'package:fushi/src/reader/ttu_toc_flatten.dart';
 import '../helpers/shortcut_scope.dart';
@@ -57,7 +57,9 @@ EpubBook _book() {
 
 /// 与阅读器 / 书架端宿主同一条链路：isolate 里算的锚点偏移喂给压平。
 List<TtuTocEntry> _tocOf(EpubBook book) {
-  final Map<String, int> anchors = computeTocAnchorCharOffsets(book);
+  final Map<String, int> anchors = OpenedEpubBook.tocAnchorCharOffsetsSync(
+    book,
+  );
   return flattenTtuTocEntries(
     book.toc,
     book.chapterIndexForHref,
@@ -158,7 +160,9 @@ Future<void> _pumpGallery(
 void main() {
   test('插图带上与目录锚点同一把尺的章内字符偏移', () {
     final EpubBook book = _book();
-    final Map<String, int> anchors = computeTocAnchorCharOffsets(book);
+    final Map<String, int> anchors = OpenedEpubBook.tocAnchorCharOffsetsSync(
+      book,
+    );
     final EpubImageRef i2 = book.images.firstWhere(
       (EpubImageRef r) => r.src == 'i2.png',
     );
