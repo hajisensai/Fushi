@@ -27,6 +27,7 @@ export 'src/database/migrations/v183/segments.dart'
         kV183Steps,
         kV183LedgerSegmentId,
         pendingV183Segments;
+export 'src/database/migrations/v183/state_family_dispositions.dart';
 export 'src/database/db_disk_space.dart';
 export 'src/database/db_schema_version.dart';
 export 'src/database/database_check.dart';

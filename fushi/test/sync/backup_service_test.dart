@@ -321,8 +321,6 @@ void main() {
             's:秘密の花園',
         'src:reader_fushi:override_title://fushi://book/api_key_cookbook':
             's:API キー入門',
-        // 还没迁进书签表的遗留书签（打开那本书的书签时才迁）。
-        'bookmarks_The Secret Garden': 's:[{"sectionIndex":1}]',
       };
       // 真凭据（声明成凭据的键族、未登记但名字像凭据的键、开放命名空间里的凭据名）
       // 照旧不出境。

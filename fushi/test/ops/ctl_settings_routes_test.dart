@@ -592,7 +592,6 @@ void main() {
       'audiobook_pos_at_token-ring',
       'audiobook_speed_Password Recovery 101',
       'src:reader_fushi:override_title://fushi://book/The Secret Garden',
-      'bookmarks_The Secret Garden',
     ]) {
       expect(
         isCtlSecretSetting(key, declaredSecret: false),

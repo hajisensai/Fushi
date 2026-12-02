@@ -82,12 +82,6 @@ final List<_ForbiddenPattern> _forbidden = <_ForbiddenPattern>[
     // ~ttu-star~ 哨兵落盘，勿改）。
     name: "'ttu_ shortKey 前缀",
     regex: RegExp(r"'ttu_(?!sanitize\.dart')"),
-    allowed: <String, String>{
-      'packages/fushi_core/lib/src/database/database_prefs_media.part.dart':
-          '历史 SQL 列名 ttu_book_id：legacy bookmarks_<int> 偏好的兼容读取'
-          '（migrateLegacyBookmarkPreferences，BookmarkRepository 载入期调用）'
-          '按列存在性守卫，只认这个旧列名。',
-    },
   ),
   _ForbiddenPattern(
     // W2-1：ttu 词首 camel 符号（ttuFontSize 等 22 个 getter → reader*、
@@ -95,11 +89,6 @@ final List<_ForbiddenPattern> _forbidden = <_ForbiddenPattern>[
     // TtuProgress/sanitizeTtuFilename 是词中 Ttu 形态，刻意不匹配。
     name: 'ttu*-camel 符号',
     regex: RegExp(r'\bttu[A-Z]'),
-    allowed: <String, String>{
-      'packages/fushi_core/lib/src/database/database_prefs_media.part.dart':
-          "legacy 书签 JSON 的 'ttuBookId' wire 键及其局部变量（God 拆分后"
-          '移居此 part 的迁移代码），命名跟随冻结 wire 本名。',
-    },
   ),
   _ForbiddenPattern(
     // P6-4b：Sasayaki* → SubtitleRematch*/sentenceAudio*；W2-2：四个持久化冻结

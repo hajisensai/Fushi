@@ -150,7 +150,6 @@ void main() {
             'video_remote_position_$id',
             'video_remote_position_at_$id',
             'video_duration_ms_$id',
-            'bookmarks_$id',
           ]) {
             expect(
               kFushiPrefRegistry.has(key, PrefTrait.notBackedUp),

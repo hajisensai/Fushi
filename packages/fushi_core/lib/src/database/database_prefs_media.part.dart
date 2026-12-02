@@ -4,10 +4,8 @@
 part of 'database.dart';
 
 /// 遗留书签偏好键族的前缀：`bookmarks_<旧 bookKey>`（书签进 `bookmarks` 表之前存在偏好
-/// 里，值是 JSON 列表；更早是 `bookmarks_<ttu_book_id>`）。旧 bookKey 由书名派生，所以这是
-/// 一个**内容键族**：读写它的两处（[_FushiDbPrefsMedia.migrateLegacyBookmarkPreferences]、
-/// fushi_audio 的 `BookmarkRepository`）与 app 偏好键登记表里的键族声明共用这个常量
-/// （BUG-5618）。键名冻结，不追改。
+/// 里，值是 JSON 列表）。v183 `f5b/state` 段把它一次并进 `bookmarks` 表并退役整族
+/// （`kF5bStateFamilies`），此后不再有读写方。键名冻结，不追改。
 const String kLegacyBookmarksPrefKeyPrefix = 'bookmarks_';
 
 mixin _FushiDbPrefsMedia
@@ -660,87 +658,6 @@ mixin _FushiDbPrefsMedia
   /// sibling for callers that must ship the stamp across the wire (interconnect
   /// host book manifest) rather than just display the value.
   Future<List<PreferenceRow>> getAllPrefRows() => select(preferences).get();
-
-  Future<void> migrateLegacyBookmarkPreferences() async {
-    if (!await _tableExists('preferences')) {
-      return;
-    }
-    if (!await _tableExists('bookmarks')) {
-      return;
-    }
-    // Legacy `bookmarks_<int>` prefs predate the v16 book-key migration and key
-    // on the int ttu_book_id column. After v16 that column is gone (renamed to
-    // book_key) and the v16 prefs migration already drained/re-keyed these, so
-    // this drainer is a no-op on the post-v16 schema. Guard on the column so it
-    // only runs against the pre-v16 schema it understands.
-    if (!await _columnExists('bookmarks', 'ttu_book_id')) {
-      return;
-    }
-    final Map<String, String> allPrefs = await getAllPrefs();
-    await transaction(() async {
-      for (final MapEntry<String, String> entry in allPrefs.entries) {
-        if (!entry.key.startsWith(kLegacyBookmarksPrefKeyPrefix)) continue;
-        final int? ttuBookId = int.tryParse(
-          entry.key.substring(kLegacyBookmarksPrefKeyPrefix.length),
-        );
-        if (ttuBookId == null || entry.value.isEmpty) continue;
-        final QueryRow countRow = await customSelect(
-          'SELECT COUNT(*) AS c FROM bookmarks WHERE ttu_book_id = ?',
-          variables: [Variable<int>(ttuBookId)],
-        ).getSingle();
-        final int existing = countRow.read<int>('c');
-        if (existing == 0) {
-          List<dynamic> list;
-          try {
-            list = jsonDecode(entry.value) as List<dynamic>;
-          } catch (_) {
-            await customStatement('DELETE FROM preferences WHERE key = ?', [
-              entry.key,
-            ]);
-            continue;
-          }
-          for (final dynamic raw in list) {
-            if (raw is! Map<String, dynamic>) continue;
-            final int sectionIndex = raw['sectionIndex'] as int? ?? 0;
-            final int normCharOffset = raw['normCharOffset'] as int? ?? 0;
-            final String label = raw['label'] as String? ?? '';
-            final DateTime createdAt =
-                DateTime.tryParse(raw['createdAt'] as String? ?? '') ??
-                DateTime.fromMillisecondsSinceEpoch(0, isUtc: true);
-            final int rowBookId = raw['ttuBookId'] as int? ?? ttuBookId;
-            // bookmarks.ttu_book_id is a FK to epub_books(id). Legacy TTU ids
-            // need not map to an imported epub, and INSERT OR IGNORE does NOT
-            // suppress FK violations — an unmatched id would abort the whole
-            // upgrade transaction (app can't open the DB). Skip orphans.
-            final bookExists = await customSelect(
-              'SELECT 1 FROM epub_books WHERE id = ? LIMIT 1',
-              variables: [Variable<int>(rowBookId)],
-            ).getSingleOrNull();
-            if (bookExists == null) continue;
-            await customStatement(
-              'INSERT OR IGNORE INTO bookmarks '
-              '(ttu_book_id, section_index, norm_char_offset, label, '
-              'created_at, book_title, page_in_chapter, total_pages_in_chapter) '
-              'VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
-              [
-                rowBookId,
-                sectionIndex,
-                normCharOffset,
-                label,
-                createdAt.millisecondsSinceEpoch,
-                raw['bookTitle'] as String?,
-                raw['pageInChapter'] as int?,
-                raw['totalPagesInChapter'] as int?,
-              ],
-            );
-          }
-        }
-        await customStatement('DELETE FROM preferences WHERE key = ?', [
-          entry.key,
-        ]);
-      }
-    });
-  }
 
   // ── media open history（v78：取代 media_items）─────────────────────
   Future<List<MediaOpenHistoryRow>> getAllMediaOpenHistory() => (select(

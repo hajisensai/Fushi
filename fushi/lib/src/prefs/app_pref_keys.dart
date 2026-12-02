@@ -616,15 +616,6 @@ final List<PrefKeyDef> kAppPrefKeyDefs = <PrefKeyDef>[
     policy: PrefPolicy.profile,
     kind: PrefKind.state,
   ),
-  // JSON：`bookmarks_<旧 bookKey>`——v82 之前存在偏好里的遗留书签（fushi_audio 的
-  // BookmarkRepository，打开那本书的书签时才迁进 `bookmarks` 表并删掉这一行）。旧 bookKey
-  // 由书名派生；还没迁走的行要跟着备份走，否则换设备恢复后这本书的旧书签就没了。
-  PrefKeyFamily<String>(
-    prefix: kLegacyBookmarksPrefKeyPrefix,
-    defaultValue: '',
-    policy: PrefPolicy.profile,
-    kind: PrefKind.state,
-  ),
   // JSON（本机音频路径列表）：`srt_book_audio_missing_dismissed_<uid>` /
   // `srt_book_detached_audio_paths_<uid>`（srt_book_missing_audio.dart）。值是这台设备的
   // 文件路径，整族不作为设置跨设备同步——以前由族名里的 `dismissed` / `paths` 命中不可

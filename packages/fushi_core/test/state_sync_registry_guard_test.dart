@@ -80,6 +80,13 @@ void main() {
       ).intersection(kStateSyncFields.keys.toSet()),
       isEmpty,
     );
+    // 并进既有内容表的族跟那张表自己的通道走，不进设置同步的状态段。
+    expect(
+      _tablesOf(
+        F5bStateSync.tableChannel,
+      ).intersection(kStateSyncFields.keys.toSet()),
+      isEmpty,
+    );
   });
 
   test('video_playback_settings 的读写实现覆盖登记的全部字段', () {

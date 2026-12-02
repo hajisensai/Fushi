@@ -41,6 +41,10 @@ enum F5bStateSync {
 
   /// 留在本机，理由写在 [kF5bStateFamilies] 的登记处。
   deviceLocal,
+
+  /// 并进一张早已存在、有自己备份 / 同步规则的内容表（遗留 `bookmarks_` → `bookmarks`），
+  /// 跟那张表的通道走，不经设置同步的状态段。
+  tableChannel,
 }
 
 /// F5b 搬走的一个键族。
@@ -70,6 +74,11 @@ final class F5bStateFamily {
 ///   （备份规则同理，`table_rules.part.dart` 把两张表一起留本机）；
 /// - `spread_match:`：EPUB 跨页配对的分析缓存，哪台设备打开书都会重算，v182 设置同步也
 ///   一律剥掉（`alwaysStripped`）。
+///
+/// `bookmarks_<旧 bookKey>`（v82 之前存在偏好里的遗留书签）不是新表：v182 打开那本书的
+/// 书签时才惰性迁进 `bookmarks` 表，那等于每本书各自一次迁移。复审要求「不发版只有一次
+/// 迁移」，本段把它一次并进 `bookmarks`（[F5bStateSync.tableChannel]），惰性迁移代码随之
+/// 删除（拍板台 `design-b3-f5b-st-bookmarks`）。
 const List<F5bStateFamily> kF5bStateFamilies = <F5bStateFamily>[
   F5bStateFamily(
     'video_remote_delay_',
@@ -146,6 +155,11 @@ const List<F5bStateFamily> kF5bStateFamilies = <F5bStateFamily>[
     'gal_lookup_surface_v1::',
     'galgame_lookup_surfaces',
     F5bStateSync.deviceLocal,
+  ),
+  F5bStateFamily(
+    kLegacyBookmarksPrefKeyPrefix,
+    'bookmarks',
+    F5bStateSync.tableChannel,
   ),
 ];
 
@@ -262,6 +276,8 @@ Future<void> runF5bState(V183SegmentContext ctx) async {
   final List<Map<String, String>> spreadBySource = <Map<String, String>>[];
   final List<Map<String, String>> captureBySource = <Map<String, String>>[];
   final List<Map<String, String>> surfaceBySource = <Map<String, String>>[];
+  final List<Map<String, List<_LegacyBookmark>>> bookmarksBySource =
+      <Map<String, List<_LegacyBookmark>>>[];
 
   for (final _Source source in sources) {
     final _Parsed parsed = _parseSource(source, collectionIds, counters);
@@ -274,6 +290,7 @@ Future<void> runF5bState(V183SegmentContext ctx) async {
     spreadBySource.add(parsed.spread);
     captureBySource.add(parsed.capture);
     surfaceBySource.add(parsed.surface);
+    bookmarksBySource.add(parsed.bookmarks);
   }
 
   final int nowMs = DateTime.now().millisecondsSinceEpoch;
@@ -490,6 +507,7 @@ Future<void> runF5bState(V183SegmentContext ctx) async {
         );
     counters.move('galgame_lookup_surfaces');
   }
+  await _mergeLegacyBookmarks(db, firstWins(bookmarksBySource), counters);
 
   // ── video_books 的四列并进 video_playback_settings，然后删列（§10.1 第 6 条口径：
   // 不留第二份真相）──
@@ -509,6 +527,71 @@ Future<void> runF5bState(V183SegmentContext ctx) async {
 
   ctx.detail['moved'] = counters.moved;
   if (counters.dropped.isNotEmpty) ctx.detail['dropped'] = counters.dropped;
+}
+
+/// 遗留 `bookmarks_<旧 bookKey>` 并进 `bookmarks`（v82 起按 `epub_books.uid` 记）。
+///
+/// - 旧 bookKey 经 `epub_books.book_key` 找 uid（v182 惰性迁移的调用方传的就是这一对：
+///   阅读器 / PDF / 书架控制口都拿 `epub_books` 行的 `bookKey` 与 `uid`）；书已不在库里的
+///   键，v182 永远不会再打开它的书签，计入 `dropped` 照删。
+/// - 已有的书签不覆盖：与表里同一本书「章节 + 位置 + 创建时刻」都相同的一条视为同一条
+///   跳过，其余补进去。v182 惰性迁移在表里已有任何书签时整份丢掉遗留书签，这里改成逐条
+///   去重合并，不丢用户的书签。
+Future<void> _mergeLegacyBookmarks(
+  FushiDatabase db,
+  Map<String, List<_LegacyBookmark>> byBookKey,
+  _Counters counters,
+) async {
+  for (final MapEntry<String, List<_LegacyBookmark>> e in byBookKey.entries) {
+    final QueryRow? book = await db
+        .customSelect(
+          'SELECT uid FROM epub_books WHERE book_key = ?',
+          variables: <Variable<Object>>[Variable<String>(e.key)],
+        )
+        .getSingleOrNull();
+    if (book == null) {
+      counters.drop(kLegacyBookmarksPrefKeyPrefix);
+      continue;
+    }
+    final String uid = book.read<String>('uid');
+    final Set<(int, int, int)> existing = <(int, int, int)>{
+      for (final QueryRow r
+          in await db
+              .customSelect(
+                'SELECT section_index, norm_char_offset, created_at '
+                'FROM bookmarks WHERE book_uid = ?',
+                variables: <Variable<Object>>[Variable<String>(uid)],
+              )
+              .get())
+        (
+          r.read<int>('section_index'),
+          r.read<int>('norm_char_offset'),
+          r.read<int>('created_at'),
+        ),
+    };
+    for (final _LegacyBookmark b in e.value) {
+      if (!existing.add((b.sectionIndex, b.normCharOffset, b.createdAtMs))) {
+        continue;
+      }
+      await db
+          .into(db.bookmarks)
+          .insert(
+            BookmarksCompanion.insert(
+              bookUid: uid,
+              sectionIndex: b.sectionIndex,
+              normCharOffset: b.normCharOffset,
+              label: b.label,
+              createdAt: b.createdAtMs,
+              bookTitle: Value<String?>(b.bookTitle),
+              pageInChapter: Value<int?>(b.pageInChapter),
+              totalPagesInChapter: Value<int?>(b.totalPagesInChapter),
+              charOffset: Value<int>(b.charOffset),
+              chapterKey: Value<String?>(b.chapterKey),
+            ),
+          );
+      counters.move('bookmarks');
+    }
+  }
 }
 
 String _sqlEscape(String s) => s.replaceAll("'", "''");
@@ -665,6 +748,65 @@ final class _Parsed {
   final Map<String, String> spread = <String, String>{};
   final Map<String, String> capture = <String, String>{};
   final Map<String, String> surface = <String, String>{};
+
+  /// 旧 bookKey → 那本书的遗留书签。
+  final Map<String, List<_LegacyBookmark>> bookmarks =
+      <String, List<_LegacyBookmark>>{};
+}
+
+/// 一条遗留书签（v182 `Bookmark.fromJson` 的字段口径）。
+final class _LegacyBookmark {
+  const _LegacyBookmark({
+    required this.sectionIndex,
+    required this.normCharOffset,
+    required this.label,
+    required this.createdAtMs,
+    required this.bookTitle,
+    required this.pageInChapter,
+    required this.totalPagesInChapter,
+    required this.charOffset,
+    required this.chapterKey,
+  });
+
+  final int sectionIndex;
+  final int normCharOffset;
+  final String label;
+  final int createdAtMs;
+  final String? bookTitle;
+  final int? pageInChapter;
+  final int? totalPagesInChapter;
+  final int charOffset;
+  final String? chapterKey;
+
+  /// 按 v182 `Bookmark.fromJson` 解一条；必填字段缺失或类型不对返回 null。
+  static _LegacyBookmark? tryParse(Object? e) {
+    if (e is! Map) return null;
+    final Object? section = e['sectionIndex'];
+    final Object? offset = e['normCharOffset'];
+    final Object? label = e['label'];
+    final Object? created = e['createdAt'];
+    final DateTime? createdAt = created is String
+        ? DateTime.tryParse(created)
+        : null;
+    if (section is! int ||
+        offset is! int ||
+        label is! String ||
+        createdAt == null) {
+      return null;
+    }
+    T? opt<T>(String key) => e[key] is T ? e[key] as T : null;
+    return _LegacyBookmark(
+      sectionIndex: section,
+      normCharOffset: offset,
+      label: label,
+      createdAtMs: createdAt.millisecondsSinceEpoch,
+      bookTitle: opt<String>('bookTitle'),
+      pageInChapter: opt<int>('pageInChapter'),
+      totalPagesInChapter: opt<int>('totalPagesInChapter'),
+      charOffset: opt<int>('charOffset') ?? -1,
+      chapterKey: opt<String>('chapterKey'),
+    );
+  }
 }
 
 /// 带戳字段的四族：值键前缀、戳键前缀、值解码、写进草稿。
@@ -907,6 +1049,25 @@ _Parsed _parseSource(
         return;
       }
       (isCapture ? out.capture : out.surface)[exeKey] = jsonEncode(m);
+    } else if (key.startsWith(kLegacyBookmarksPrefKeyPrefix)) {
+      final String bookKey = key.substring(
+        kLegacyBookmarksPrefKeyPrefix.length,
+      );
+      final Object? list = _json(raw);
+      if (bookKey.isEmpty || list is! List) {
+        counters.drop(kLegacyBookmarksPrefKeyPrefix);
+        return;
+      }
+      final List<_LegacyBookmark> parsed = <_LegacyBookmark>[];
+      for (final Object? e in list) {
+        final _LegacyBookmark? b = _LegacyBookmark.tryParse(e);
+        if (b == null) {
+          counters.drop(kLegacyBookmarksPrefKeyPrefix);
+        } else {
+          parsed.add(b);
+        }
+      }
+      out.bookmarks[bookKey] = parsed;
     }
   });
   return out;

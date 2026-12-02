@@ -300,14 +300,15 @@ class Repo {
       greaterThan(_kDynamicPrefKeyPatternsFloor),
       reason: '解析塌了守卫就是假绿',
     );
-    // 抽查：四种写法各有一个已知的键族必须被解析出来（插值字面量、前缀常量 + 局部变量、
-    // 私有键构造函数、跨文件的顶层键构造函数）。
+    // 抽查：三种写法各有一个已知的键族必须被解析出来（插值字面量、前缀常量 + 局部变量、
+    // 跨文件的顶层键构造函数）。私有键构造函数那一种（以前由遗留 `bookmarks_` 族的
+    // `BookmarkRepository._key` 抽查；v183 起该族并进书签表、读写方删除）由上面的扫描器
+    // 自检样例覆盖。
     expect(
       patterns.keys,
       containsAll(<String>[
         'srs_day_rollover_pending::*',
         'audiobook_pos_*',
-        'bookmarks_*',
         'video_duration_ms_*',
       ]),
     );

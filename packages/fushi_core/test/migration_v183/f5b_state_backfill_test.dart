@@ -79,6 +79,31 @@ void main() {
         r"'D:\FushiData\video_subtitles\v-win-local.sub.ass' "
         "WHERE book_uid = 'v-win-local'",
       );
+      // 遗留书签（`bookmarks_<旧 bookKey>`，v182 打开书签时才惰性迁）：v183 一次并进
+      // bookmarks。b-win-epub 表里已有一条与遗留重复的书签；b-win-case 只在 Profile 2 的
+      // 快照里；gone-book 的书已不在库；第四个是解不出的值。
+      raw.execute('''
+        INSERT INTO bookmarks (book_uid, section_index, norm_char_offset, label,
+          created_at, book_title, page_in_chapter, total_pages_in_chapter,
+          char_offset, chapter_key) VALUES
+          ('u-b-win-epub', 1, 100, 'already', 1767225600000, 'Win Book', NULL,
+           NULL, -1, NULL)
+      ''');
+      raw.execute(r'''
+        INSERT INTO preferences (key, value, updated_at) VALUES
+          ('bookmarks_b-win-epub',
+           '[{"sectionIndex":1,"normCharOffset":100,"label":"dup","createdAt":"2026-01-01T00:00:00.000Z"},{"sectionIndex":2,"normCharOffset":250,"label":"legacy","createdAt":"2026-01-02T00:00:00.000Z","bookKey":"b-win-epub","bookTitle":"Win Book","pageInChapter":3,"totalPagesInChapter":9},{"label":"broken"}]',
+           1767312000000),
+          ('bookmarks_gone-book',
+           '[{"sectionIndex":0,"normCharOffset":0,"label":"x","createdAt":"2026-01-01T00:00:00.000Z"}]',
+           1767312000000),
+          ('bookmarks_b-ext-epub', 'not json', 1767312000000)
+      ''');
+      raw.execute(r'''
+        INSERT INTO profile_settings (id, profile_id, category, key, value) VALUES
+          (930, 2, 'pref', 'bookmarks_b-win-case',
+           's:[{"sectionIndex":4,"normCharOffset":40,"label":"snap","createdAt":"2026-01-01T00:00:00.000Z"}]')
+      ''');
       // 一条行上设过调轴、却没有任何偏好键的本地视频：并列时建表行。
       raw.execute(
         "UPDATE video_books SET delay_ms = -300 WHERE book_uid = 'v-src-playlist'",
@@ -256,12 +281,64 @@ void main() {
     );
     final Map<String, Object?> detail =
         jsonDecode(ledger['detail_json']! as String) as Map<String, Object?>;
-    expect(detail['dropped'], <String, Object?>{'video_orientation::': 1});
+    expect(detail['dropped'], <String, Object?>{
+      'video_orientation::': 1,
+      // 书签：解不出的一条、书已不在库的一键、整值不是 JSON 的一键。
+      'bookmarks_': 3,
+    });
     expect(
       (detail['moved']! as Map<String, Object?>)['video_playback_settings'],
       isPositive,
     );
     expect(detail['video_books_merged'], isPositive);
+  });
+
+  test('遗留 bookmarks_ 一次并进书签表：按 epub_books.book_key 找 uid，逐条去重', () {
+    expect(
+      rows(
+        'SELECT book_uid, section_index, norm_char_offset, label, created_at, '
+        'book_title, page_in_chapter, total_pages_in_chapter, char_offset '
+        'FROM bookmarks ORDER BY book_uid, created_at',
+      ),
+      <Map<String, Object?>>[
+        <String, Object?>{
+          'book_uid': 'u-b-win-case',
+          'section_index': 4,
+          'norm_char_offset': 40,
+          'label': 'snap',
+          'created_at': 1767225600000,
+          'book_title': null,
+          'page_in_chapter': null,
+          'total_pages_in_chapter': null,
+          'char_offset': -1,
+        },
+        <String, Object?>{
+          'book_uid': 'u-b-win-epub',
+          'section_index': 1,
+          'norm_char_offset': 100,
+          'label': 'already',
+          'created_at': 1767225600000,
+          'book_title': 'Win Book',
+          'page_in_chapter': null,
+          'total_pages_in_chapter': null,
+          'char_offset': -1,
+        },
+        <String, Object?>{
+          'book_uid': 'u-b-win-epub',
+          'section_index': 2,
+          'norm_char_offset': 250,
+          'label': 'legacy',
+          'created_at': 1767312000000,
+          'book_title': 'Win Book',
+          'page_in_chapter': 3,
+          'total_pages_in_chapter': 9,
+          'char_offset': -1,
+        },
+      ],
+      reason:
+          '表里已有的同一条（章节 + 位置 + 创建时刻）不重复插；其余补进去；'
+          'Profile 快照里的也补；书不在库的丢弃',
+    );
   });
 
   test('系列音量 / 倍速', () {
