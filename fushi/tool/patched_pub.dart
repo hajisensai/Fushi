@@ -629,14 +629,19 @@ Future<void> _linkAllLocked(
 ) async {
   final Set<String> wanted = <String>{};
   for (final PatchTarget t in targets) {
-    final Directory entry = await ensureStoreEntry(env, t);
     wanted.add(t.link);
-    placeEntry(
-      '${linkDir.path}/${t.link}',
-      entry.path,
-      env.log,
-      copy: env.copyEntries,
-    );
+    final String path = '${linkDir.path}/${t.link}';
+    // A complete copy of this key IS the entry ([placeEntry]): it needs
+    // nothing from the store, which may have collected the entry since
+    // (gcStore counts only links) or be out of reach (offline).
+    if (env.copyEntries &&
+        !FileSystemEntity.isLinkSync(path) &&
+        FileSystemEntity.isDirectorySync(path) &&
+        entryComplete(Directory(path), storeKey(t))) {
+      continue;
+    }
+    final Directory entry = await ensureStoreEntry(env, t);
+    placeEntry(path, entry.path, env.log, copy: env.copyEntries);
   }
   // Links of packages this checkout no longer patches.
   for (final FileSystemEntity e in linkDir.listSync(followLinks: false)) {
@@ -690,6 +695,10 @@ void placeEntry(
   }
   if (FileSystemEntity.typeSync(path, followLinks: false) !=
       FileSystemEntityType.notFound) {
+    // A copy is first made no longer an entry (its manifest goes), then
+    // removed: a removal cut short leaves a directory nothing takes for one.
+    final File manifest = File('$path/$kEntryManifest');
+    if (!isLink && manifest.existsSync()) manifest.deleteSync();
     _removeLinkOrDir(path);
   }
   final String name = '$kLinkDir/${_baseName(Directory(path))}';
@@ -819,8 +828,10 @@ List<String> pubCacheResidue(PatchedPubEnv env) {
 // directory is gone. A collected entry that some unregistered checkout still
 // needed is rebuilt by its next `link` (heavy.dart, the git hooks and every
 // bootstrap run it), from the archive cache or the network. A checkout that
-// holds copies (Windows, [placeEntry]) needs no entry once copied; its entries
-// stay while it keeps linking (the idle clock in `used/` is reset then).
+// holds copies (Windows, [placeEntry]) pins nothing here: `link` takes a
+// complete copy of the wanted key as it is and never reads the store for it
+// ([_linkAllLocked]), so its entry being collected costs nothing until the
+// patch set changes (then a new entry is built anyway).
 
 const String _gcLockName = '.gc.lock';
 

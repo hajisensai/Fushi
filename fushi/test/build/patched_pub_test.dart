@@ -332,6 +332,47 @@ void main() {
     expect(env(a, log, copy: null).copyEntries, Platform.isWindows);
   });
 
+  test('副本布局：副本完好时 store 里的条目被 gc 掉、又断网，link 照样成功（副本就是条目）', () async {
+    seedPristineCache();
+    final String a = checkout(
+      'a',
+      patch: <String, String>{'lib/foo.dart': 'int answer() => 42;\n'},
+    );
+    final List<String> log = <String>[];
+    await linkAll(env(a, log, copy: true));
+    final String store = '${tmp.path}/store';
+    final List<Directory> entries = Directory(store)
+        .listSync()
+        .whereType<Directory>()
+        .where((Directory d) => d.path.contains('foo-1.0.0-'))
+        .toList();
+    expect(entries, hasLength(1));
+    // 闲置过 14 天：副本不算「链着」，条目与归档都被回收。
+    gcStore(
+      env(a, log, copy: true),
+      now: DateTime.now().add(const Duration(days: 15)),
+    );
+    expect(entries.single.existsSync(), isFalse, reason: 'gc 回收了条目');
+    expect(File('$store/archives/foo-1.0.0.tar.gz').existsSync(), isFalse);
+    // 断网（hosted 指向没人听的端口）：仍不需要 store。
+    final PatchedPubEnv offline = PatchedPubEnv(
+      repoRoot: a,
+      pubCache: cacheDir(),
+      store: store,
+      hostedUrl: 'http://127.0.0.1:9',
+      log: log.add,
+      httpStall: const Duration(seconds: 2),
+      copyEntries: true,
+    );
+    await linkAll(offline);
+    expect(
+      File('$a/$kLinkDir/foo/lib/foo.dart').readAsStringSync(),
+      'int answer() => 42;\n',
+    );
+    expect(checkLinks(offline), isEmpty);
+    expect(log.where((String l) => l.contains('a copy of')), hasLength(1));
+  });
+
   test('RedirectionGuard 强制拒走非管理员建的 junction（errno 448，BUG-5805）：'
       '这样的进程里跑 link，再由同样的进程读补丁包，照样读得到', () async {
     seedPristineCache();
