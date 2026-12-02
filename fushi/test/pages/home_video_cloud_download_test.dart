@@ -36,6 +36,7 @@ import '../helpers/test_platform_services.dart';
 import '../sync/fake_asset_store.dart';
 import '../helpers/shell_layout.dart';
 import '../helpers/shortcut_scope.dart';
+import '../helpers/pump_real_until.dart';
 
 /// 多端库联合视图 §2.2/§2.6：云后端「上传视频文件」推上去的 `__videos__` 资产，经
 /// [CloudRemoteVideoClient] 适配成主网格云视频占位卡（云角标 ☁）+ 点击下载整文件入库。
@@ -362,16 +363,13 @@ void main() {
       // （video-20 起不再同步 IO）。真实文件 IO 只在 runAsync 里推进，`await` 的续体
       // 绑在 fake-async zone、只在 pump 时跑——两者交替把这段链排空到 load 打出日志
       // （同 video_quick_settings_sheet_test 的 _settleShaderListLoad）。
-      for (
-        int i = 0;
-        i < 100 && !logs.any((String l) => l.contains('[video-load]'));
-        i++
-      ) {
-        await tester.runAsync(
-          () => Future<void>.delayed(const Duration(milliseconds: 10)),
-        );
-        await tester.pump(const Duration(milliseconds: 50));
-      }
+      await pumpRealUntil(
+        tester,
+        () => logs.any((String l) => l.contains('[video-load]')),
+        what: "logs.any((String l) => l.contains('[video-load]'))",
+        realStep: const Duration(milliseconds: 10),
+        pumpStep: const Duration(milliseconds: 50),
+      );
     } finally {
       debugPrint = originalDebugPrint;
     }

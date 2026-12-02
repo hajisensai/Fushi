@@ -5,6 +5,7 @@ import 'package:web_socket_channel/io.dart';
 import 'package:web_socket_channel/web_socket_channel.dart';
 import 'package:fushi/src/sync/texthooker_service.dart';
 import 'package:fushi/src/sync/texthooker_ws_client.dart';
+import '../helpers/real_until.dart';
 
 /// 模拟 IOWebSocketChannel.connect 的连接失败：`ready` 与 `stream` 都抛错。
 /// 只实现 _connect 实际用到的 `ready` / `stream`，其余经 noSuchMethod 兜底。
@@ -199,13 +200,10 @@ void main() {
         channelFactory: (String u) => IOWebSocketChannel.connect(Uri.parse(u)),
       );
       client.start();
-      for (
-        int i = 0;
-        i < 200 && TexthookerService.instance.lines.isEmpty;
-        i++
-      ) {
-        await Future<void>.delayed(const Duration(milliseconds: 10));
-      }
+      await untilReal(
+        () => TexthookerService.instance.lines.isNotEmpty,
+        what: 'TexthookerService.instance.lines.isNotEmpty',
+      );
       expect(TexthookerService.instance.lines, <String>['原文テキスト']);
       expect(paths, contains('/api/ws/text/origin'));
       await client.stop();

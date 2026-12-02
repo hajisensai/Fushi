@@ -32,6 +32,7 @@ import '../helpers/fake_anki_repository.dart';
 import '../helpers/test_platform_services.dart';
 import '../helpers/shell_layout.dart';
 import '../helpers/video_header_more.dart';
+import '../helpers/pump_real_until.dart';
 
 void main() {
   final TestWidgetsFlutterBinding binding =
@@ -237,12 +238,13 @@ void main() {
     );
 
     remoteClient.release();
-    for (int i = 0; i < 200 && remoteClient.downloadedIds.length < 2; i++) {
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 20)),
-      );
-      await tester.pump(const Duration(milliseconds: 20));
-    }
+    await pumpRealUntil(
+      tester,
+      () => !(remoteClient.downloadedIds.length < 2),
+      what: '!(remoteClient.downloadedIds.length < 2)',
+      realStep: const Duration(milliseconds: 20),
+      pumpStep: const Duration(milliseconds: 20),
+    );
     expect(remoteClient.downloadedIds, <String>[
       'remote/video-1',
       'remote/video-3',

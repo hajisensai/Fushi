@@ -9,6 +9,7 @@ import 'package:fushi_engine/sync/host_jobs/host_job_routes.dart';
 import 'package:fushi_engine/sync/host_jobs/host_job_runner.dart';
 import 'package:path/path.dart' as p;
 import 'package:shelf/shelf.dart' as shelf;
+import '../helpers/real_until.dart';
 
 /// 通用 host 任务协议（设计 §3.4）的路由 + 管理器契约：
 /// create → upload → start → poll → result → delete，以及重启后 running→error。
@@ -211,9 +212,10 @@ void main() {
       bytes: utf8.encode('x'),
     );
     await _call(jobs, 'POST', '/api/jobs/$id/start');
-    for (int i = 0; i < 400 && jobs.get(id).state != HostJobState.done; i++) {
-      await Future<void>.delayed(const Duration(milliseconds: 25));
-    }
+    await untilReal(
+      () => jobs.get(id).state == HostJobState.done,
+      what: 'jobs.get(id).state == HostJobState.done',
+    );
     // 终态落盘还在飞时 tearDown 删作业根目录会让 rename 抛 PathNotFound。
     await jobs.whenIdle();
     final shelf.Response late = await _call(
@@ -389,9 +391,10 @@ void main() {
       expect(jobs.get(id).state, HostJobState.running);
       gate.release.complete();
       // 等任务走到终态、终态落盘完成，再让 tearDown 删作业根目录。
-      for (int i = 0; i < 400 && !jobs.get(id).isTerminal; i++) {
-        await Future<void>.delayed(const Duration(milliseconds: 25));
-      }
+      await untilReal(
+        () => jobs.get(id).isTerminal,
+        what: 'jobs.get(id).isTerminal',
+      );
       expect(jobs.get(id).state, HostJobState.done);
       await jobs.whenIdle();
     });

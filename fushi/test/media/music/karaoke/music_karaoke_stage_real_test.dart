@@ -9,6 +9,7 @@ import 'package:fushi_engine/media/video/ffmpeg_backend.dart';
 import 'package:fushi_music/fushi_music.dart';
 import 'package:image/image.dart' as img;
 import 'package:media_kit/media_kit.dart';
+import '../../../helpers/real_until.dart';
 
 /// 卡拉 OK 字幕页（音乐 P3）对**真 libmpv** 的验收（设计 §13 P3 退出标准）：
 ///
@@ -335,23 +336,22 @@ void main() {
     final File f = File(path);
     if (f.existsSync()) f.deleteSync();
     await n.command(<String>['screenshot-to-file', path, 'subtitles']);
-    for (int i = 0; i < 200 && !f.existsSync(); i++) {
-      await Future<void>.delayed(const Duration(milliseconds: 10));
-    }
+    await untilReal(() => f.existsSync(), what: 'f.existsSync()');
     // 写完再读（文件出现到写完之间有空档）。
     img.Image? decoded;
-    for (int i = 0; i < 100 && decoded == null; i++) {
-      try {
-        decoded = img.decodePng(f.readAsBytesSync());
-      } on Object {
-        decoded = null;
-      }
-      if (decoded == null) {
-        await Future<void>.delayed(const Duration(milliseconds: 10));
-      }
-    }
-    if (decoded == null) throw StateError('screenshot failed: $path');
-    return _Shot(decoded.convert(numChannels: 3));
+    await untilReal(
+      () {
+        try {
+          decoded = img.decodePng(f.readAsBytesSync());
+        } on Object {
+          decoded = null;
+        }
+        return decoded != null;
+      },
+      what: 'screenshot 写完可解码：$path',
+      interval: const Duration(milliseconds: 10),
+    );
+    return _Shot(decoded!.convert(numChannels: 3));
   }
 
   test(

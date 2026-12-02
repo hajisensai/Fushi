@@ -26,6 +26,7 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:path/path.dart' as p;
 import 'package:shelf/shelf.dart' as shelf;
+import '../helpers/real_until.dart';
 
 const String _host = 'http://host-a.invalid:8080';
 
@@ -965,13 +966,10 @@ void main() {
       );
       await jobs.start(next.id);
       release.complete();
-      for (
-        int i = 0;
-        i < 500 && jobs.get(next.id).state == HostJobState.running;
-        i++
-      ) {
-        await Future<void>.delayed(const Duration(milliseconds: 10));
-      }
+      await untilReal(
+        () => jobs.get(next.id).state != HostJobState.running,
+        what: 'jobs.get(next.id).state != HostJobState.running',
+      );
       expect(jobs.get(next.id).state, HostJobState.done);
       await jobs.whenIdle();
 

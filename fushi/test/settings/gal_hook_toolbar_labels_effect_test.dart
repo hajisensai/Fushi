@@ -24,6 +24,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../helpers/test_platform_services.dart';
 import '../helpers/memory_prefs.dart';
+import '../helpers/real_until.dart';
 
 // The hook engine and OS channel are boundaries. Schema callbacks, AppModel,
 // persisted preferences and overlay controller are production implementations.
@@ -61,10 +62,7 @@ class _TextOnlyEngine extends EngineHookGalAudioSource {
 }
 
 Future<void> _waitUntil(bool Function() done) async {
-  for (int i = 0; i < 200 && !done(); i++) {
-    await Future<void>.delayed(const Duration(milliseconds: 5));
-  }
-  expect(done(), isTrue, reason: 'Production overlay did not finish showing.');
+  await untilReal(done, what: 'Production overlay did not finish showing.');
 }
 
 void main() {

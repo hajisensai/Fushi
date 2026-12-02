@@ -57,6 +57,7 @@ import '../helpers/fake_anki_repository.dart';
 import '../helpers/test_platform_services.dart';
 import '../helpers/video_header_more.dart';
 import '../helpers/shortcut_scope.dart';
+import '../helpers/pump_real_until.dart';
 
 /// 永不被真调用的刮削 runner：菜单测试只需要一个在场的 controller 来点亮入口。
 class _IdleScrapeRunner implements VideoSourceScrapeRunner {
@@ -611,18 +612,13 @@ void main() {
     );
 
     // 让真实 IO 回话（File.exists 的续体排在 fakeAsync 里，runAsync 后 pump 才跑）。
-    for (
-      int i = 0;
-      i < 200 &&
+    await pumpRealUntil(
+      tester,
+      () =>
           tester.widget<MediaItemDialogFrame>(menu).coverBackdrop
-              is PendingCoverImage;
-      i++
-    ) {
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 10)),
-      );
-      await tester.pump();
-    }
+              is! PendingCoverImage,
+      what: '菜单封面背景不再是 PendingCoverImage',
+    );
 
     expect(
       tester.widget<MediaItemDialogFrame>(menu).coverBackdrop,

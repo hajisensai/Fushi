@@ -84,6 +84,8 @@ import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/sync/sync_activity.dart' show SyncActivityKind;
 import 'package:fushi/src/sync/sync_task_board.dart'
     show SyncTaskHandle, beginSyncTask, resetSyncTasksForTest;
+import '../helpers/pump_real_until.dart';
+import '../helpers/real_until.dart';
 
 /// 首页仪表盘布局回归：**宽屏（PC/横屏）曾因把 stretch/Expanded 的 Row 直接放进纵向
 /// ListView（高度无界）而在 layout 阶段抛「BoxConstraints forces an infinite height」，
@@ -276,13 +278,13 @@ void main() {
       return false;
     }
 
-    for (int i = 0; i < 200 && await fileImagePending(); i++) {
+    await untilRealAsync(() async {
       await tester.runAsync(
         () => Future<void>.delayed(const Duration(milliseconds: 10)),
       );
       await tester.pump();
-    }
-    expect(await fileImagePending(), isFalse, reason: '封面读取没有收尾');
+      return !await fileImagePending();
+    }, what: '封面读取没有收尾');
   }
 
   /// v92 起阅读只写 `study_segments`，`reading_statistics` 冻结为 legacy 只读投影
@@ -978,12 +980,11 @@ void main() {
       matching: find.byType(FushiLogoTitle),
     );
     // 元数据是画到时后台单查（DB + 文件存在性），给真实事件循环几跳。
-    for (int i = 0; i < 20 && logoTitle.evaluate().isEmpty; i++) {
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 50)),
-      );
-      await tester.pump();
-    }
+    await pumpRealUntil(
+      tester,
+      () => logoTitle.evaluate().isNotEmpty,
+      what: 'logoTitle.evaluate().isNotEmpty',
+    );
     await settleCoverProbes(tester);
     expect(tester.takeException(), isNull);
     expect(logoTitle, findsOneWidget);
@@ -1057,12 +1058,11 @@ void main() {
       matching: find.byType(FushiLogoTitle),
     );
     // 元数据是画到时后台单查（DB + 文件存在性），给真实事件循环几跳。
-    for (int i = 0; i < 20 && logoTitle.evaluate().isEmpty; i++) {
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 50)),
-      );
-      await tester.pump();
-    }
+    await pumpRealUntil(
+      tester,
+      () => logoTitle.evaluate().isNotEmpty,
+      what: 'logoTitle.evaluate().isNotEmpty',
+    );
     await settleCoverProbes(tester);
     expect(tester.takeException(), isNull);
     final double height = tester.getSize(block).height;
@@ -3956,12 +3956,13 @@ void main() {
     await pumpSheet(tester);
     // 统计页经 DB isolate 载入：真实事件循环里等到「分析」折叠头出现。
     final Finder fold = find.text(t.stat_analysis);
-    for (int i = 0; i < 30 && fold.evaluate().isEmpty; i++) {
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 100)),
-      );
-      await tester.pump(const Duration(milliseconds: 100));
-    }
+    await pumpRealUntil(
+      tester,
+      () => fold.evaluate().isNotEmpty,
+      what: 'fold.evaluate().isNotEmpty',
+      realStep: const Duration(milliseconds: 100),
+      pumpStep: const Duration(milliseconds: 100),
+    );
     // 「今天」面板在「分析」折叠区里，先展开。
     await tester.ensureVisible(fold);
     await tester.pump();
@@ -4024,12 +4025,13 @@ void main() {
     );
     await pumpSheet(tester);
     final Finder fold = find.text(t.stat_analysis);
-    for (int i = 0; i < 30 && fold.evaluate().isEmpty; i++) {
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 100)),
-      );
-      await tester.pump(const Duration(milliseconds: 100));
-    }
+    await pumpRealUntil(
+      tester,
+      () => fold.evaluate().isNotEmpty,
+      what: 'fold.evaluate().isNotEmpty',
+      realStep: const Duration(milliseconds: 100),
+      pumpStep: const Duration(milliseconds: 100),
+    );
     await tester.ensureVisible(fold);
     await tester.pump();
     await tester.tap(fold);

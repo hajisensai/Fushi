@@ -21,6 +21,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../helpers/fake_anki_repository.dart';
 import '../helpers/test_platform_services.dart';
+import '../helpers/pump_real_until.dart';
 
 class _GatedSnapshotRepository extends ProfileRepository {
   _GatedSnapshotRepository(super.db, super.anki, {super.isDictionaryInstalled});
@@ -222,10 +223,13 @@ void main() {
     // ankiRepositoryProvider 已失效、视图模型已重建）。
     snapGate.complete();
     // 等切换确实走到闸门（偏好重读是真实 IO，不靠固定时长猜它跑完没有）。
-    for (int i = 0; i < 200 && !app.reachedApplyGate; i++) {
-      await real(25);
-    }
-    expect(app.reachedApplyGate, isTrue, reason: '切换没有走到应用阶段');
+    await pumpRealUntil(
+      tester,
+      () => app.reachedApplyGate,
+      what: '切换没有走到应用阶段',
+      realStep: const Duration(milliseconds: 25),
+      pumpStep: const Duration(milliseconds: 50),
+    );
     await real(500);
     expect(labelOf('Target'), findsOneWidget, reason: '应用 / 重建阶段仍显示目标');
     expect(labelOf('Default'), findsNothing);

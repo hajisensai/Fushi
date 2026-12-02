@@ -18,6 +18,7 @@ import 'package:fushi_engine/media/video/bitmap_subtitle/graphic_subtitle_track_
     show readGraphicSubtitleTrackInBackground;
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 import 'package:media_kit/media_kit.dart' show SubtitleTrack;
+import '../../helpers/real_until.dart';
 
 /// 远端播放（互联 host / 媒体服务器 / 通用 http / 在线源）的图形字幕逐句时间表。
 ///
@@ -380,13 +381,10 @@ void main() {
           );
       c.debugLoadGraphicSubtitleTimingsWithInputForTesting(host);
       // 生产解码走后台 isolate：等位图时间表到手。
-      for (
-        int i = 0;
-        i < 500 && c.graphicSubtitleRegionTrack.value == null;
-        i++
-      ) {
-        await Future<void>.delayed(const Duration(milliseconds: 10));
-      }
+      await untilReal(
+        () => c.graphicSubtitleRegionTrack.value != null,
+        what: 'c.graphicSubtitleRegionTrack.value != null',
+      );
       expect(downloads, 1);
       expect(c.graphicSubtitleRegionTrack.value?.regions, hasLength(1));
       // 整轨 OCR 拿控制器手里同一个输入（页面 [_remoteGraphicTrackOcrInput]）。

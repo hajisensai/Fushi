@@ -37,6 +37,7 @@ import 'package:fushi_engine/leaderboard/leaderboard_identity.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:material_ui/material_ui.dart';
+import '../helpers/pump_real_until.dart';
 
 http.Response _json(Object body, [int status = 200]) => http.Response.bytes(
   utf8.encode(jsonEncode(body)),
@@ -539,12 +540,14 @@ void main() {
 
   /// 让真实 zone 里的文件 IO 与 MockClient 走完（不能 pumpAndSettle：转圈动画不停）。
   Future<void> settleIo(WidgetTester tester, bool Function() done) async {
-    for (int i = 0; i < 300 && (i < 10 || !done()); i++) {
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 10)),
-      );
-      await tester.pump(const Duration(milliseconds: 20));
-    }
+    await pumpRealUntil(
+      tester,
+      done,
+      what: 'done()',
+      realStep: const Duration(milliseconds: 10),
+      pumpStep: const Duration(milliseconds: 20),
+      minRounds: 10,
+    );
   }
 
   Future<void> seedOld() async {

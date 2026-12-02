@@ -45,6 +45,7 @@ import 'package:fushi/src/ocr/system_ocr_channel.dart';
 import 'package:path/path.dart' as p;
 
 import '../helpers/test_platform_services.dart';
+import '../helpers/real_until.dart';
 
 /// 暴露内存库的测试 [AppModel]：漫画页 post-frame 的 `_loadBook` 无需真实后端即可
 /// 查询。弹窗布局 getter 照 base_source_page 系测试惯例覆写（热槽 seed 会读）。
@@ -885,10 +886,14 @@ void main() {
           ),
         ),
       );
-      for (int i = 0; i < 60 && runner.requests.isEmpty; i++) {
-        await Future<void>.delayed(const Duration(milliseconds: 50));
-        await tester.pump();
-      }
+      await untilRealAsync(
+        () async {
+          await tester.pump();
+          return runner.requests.isNotEmpty;
+        },
+        what: 'runner.requests.isNotEmpty',
+        interval: const Duration(milliseconds: 50),
+      );
       runner.events.add(
         const MangaOcrVolumeEvent.page(pagesDone: 1, pagesTotal: 2),
       );
@@ -986,10 +991,14 @@ void main() {
           systemOcrSetup: setup,
         ),
       );
-      for (int i = 0; i < 60 && runner.requests.isEmpty; i++) {
-        await Future<void>.delayed(const Duration(milliseconds: 50));
-        await tester.pump();
-      }
+      await untilRealAsync(
+        () async {
+          await tester.pump();
+          return runner.requests.isNotEmpty;
+        },
+        what: 'runner.requests.isNotEmpty',
+        interval: const Duration(milliseconds: 50),
+      );
       runner.events.addError(
         const SystemOcrUnavailableException(kSystemOcrModelUnavailableReason),
       );

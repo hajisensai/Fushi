@@ -11,6 +11,7 @@ import 'package:fushi/src/media/audiobook/asr_models_settings_section.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/misc/fushi_byte_format.dart';
 import 'package:path/path.dart' as p;
+import '../../helpers/real_until.dart';
 
 /// 假服务：每种语言的就绪状态可编程；模型目录落在临时目录里，`deleteAll` 走真
 /// 删除以拿到真实的释放字节数。
@@ -319,10 +320,14 @@ void main() {
           ValueKey<String>('asr-models-delete-confirm-${kAsrJapanesePack.id}'),
         ),
       );
-      for (int i = 0; i < 50 && jaDir.existsSync(); i++) {
-        await tester.pump(const Duration(milliseconds: 20));
-        await Future<void>.delayed(const Duration(milliseconds: 20));
-      }
+      await untilRealAsync(
+        () async {
+          await tester.pump(const Duration(milliseconds: 20));
+          return !(jaDir.existsSync());
+        },
+        what: '!(jaDir.existsSync())',
+        interval: const Duration(milliseconds: 20),
+      );
     });
     await tester.pumpAndSettle();
     expect(jaDir.existsSync(), isFalse);

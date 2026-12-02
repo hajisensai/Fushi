@@ -13,6 +13,7 @@ import 'package:fushi/src/sync/fushi_remote_mining_client.dart';
 import 'package:fushi_anki/fushi_anki.dart';
 import 'package:path/path.dart' as p;
 import '../helpers/glass_unwrap.dart';
+import '../helpers/pump_real_until.dart';
 
 const String _sourceId = '00112233-4455-4677-8899-aabbccddeeff';
 final CardSourceLink _link = CardSourceLink(
@@ -111,13 +112,13 @@ class _Repository implements BaseAnkiRepository {
 }
 
 Future<void> _until(WidgetTester tester, bool Function() complete) async {
-  for (int i = 0; i < 150 && !complete(); i++) {
-    // Allow real filesystem completions while bounding the widget wait.
-    await tester.runAsync(
-      () => Future<void>.delayed(const Duration(milliseconds: 5)),
-    );
-    await tester.pump(const Duration(milliseconds: 20));
-  }
+  await pumpRealUntil(
+    tester,
+    complete,
+    what: 'complete()',
+    realStep: const Duration(milliseconds: 5),
+    pumpStep: const Duration(milliseconds: 20),
+  );
   expect(
     complete(),
     isTrue,

@@ -24,6 +24,7 @@ import 'package:path/path.dart' as p;
 
 import '../../helpers/test_platform_services.dart';
 import '../../helpers/memory_prefs.dart';
+import '../../helpers/real_until.dart';
 
 /// 本地漫画作品页（用户 2026-10-14：「本地卷相比在线卷缺好多设置」「ocr 按钮也
 /// 少了」）：识别本卷入口 + 进度横幅、卷信息里的阅读进度、「管理本卷」打开书架
@@ -210,10 +211,14 @@ Widget _harness(_Fixture f, {Future<void> Function()? showShelfMenu}) {
 /// 真异步（DB / 文件 / 引擎探测）只能在 runAsync 里推进；轮询到 [until] 成立。
 Future<void> _settle(WidgetTester tester, bool Function() until) async {
   await tester.runAsync(() async {
-    for (int i = 0; i < 60 && !until(); i++) {
-      await Future<void>.delayed(const Duration(milliseconds: 50));
-      await tester.pump();
-    }
+    await untilRealAsync(
+      () async {
+        await tester.pump();
+        return until();
+      },
+      what: 'until()',
+      interval: const Duration(milliseconds: 50),
+    );
   });
   await tester.pump();
 }
