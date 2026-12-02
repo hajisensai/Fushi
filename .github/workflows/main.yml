@@ -35,7 +35,11 @@ on:
       - 'third_party/**'
       # tools/：浏览器扩展真源（随包镜像、上面的 browser-extension job、fushi/test 里一批
       # 按路径读扩展源码的守卫）、Decky 插件、音乐 / 追踪插件 SDK 都被本门读到。以前不在
-      # 清单里，只改扩展真源的 PR 一个门都不触发。
+      # 清单里，只改扩展真源的 PR 一个门都不触发。不拆成只认 tools/browser-extension/** 的
+      # 轻量 workflow：tools/ 下其余每个子目录 / 脚本也都有 fushi/test 守卫按路径读
+      # （music_plugin_sdk_sync_guard / tracking_plugin_sdk_sync_guard /
+      # linux_gamescope_overlay_guard_static 读 decky-fushi-lens / magpie_bundled_install /
+      # native_license_registry_guard 读 build_magpie_slim.ps1、bundle_7za.ps1），拆了它们就漏跑。
       - 'tools/**'
       - 'tool/vendored_binaries.json'
       - 'tool/vendored_binaries.py'

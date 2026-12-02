@@ -33,7 +33,8 @@ import '../helpers/test_platform_services.dart';
 /// - 结构：lib/ 下全部 `CtlBodyPage(` 构造点；全部以 `SettingsDestination(` 实参
 ///   身份出现的 `body:` / `bodySearchEntries:` 与 `.withReplacedBody(` 调用点（覆盖
 ///   schema 树之外独立推入的页与给现成 destination 换正文的写法），按语法树认调用
-///   （settings_destination_body_scan.dart）；类自己体内转交已有字段的副本构造不算。
+///   （settings_destination_body_scan.dart）；只有类自己的 `withReplacedBody` 方法体
+///   不算，类体里别的构造照数。
 ///
 /// 剩余迁移登记在 BUG-5664。
 void main() {
@@ -207,7 +208,7 @@ void main() {
         1,
       );
     });
-    test('类自己体内转交已有字段的副本构造不数；注释、字符串、别的调用不数', () {
+    test('只有类自己的 withReplacedBody 方法体不数；注释、字符串、别的调用不数', () {
       expect(
         bodies('''
 class SettingsDestination {
@@ -222,6 +223,39 @@ class SettingsDestination {
         0,
       );
       expect(bodies('final p = Page(body: f);'), 0);
+    });
+    test('类体里另写转交 body 的副本方法照数（豁免不覆盖整个类体）', () {
+      expect(
+        bodies('''
+class SettingsDestination {
+  SettingsDestination withReplacedBody(Object body) =>
+      SettingsDestination(id: id, body: body);
+  SettingsDestination copyWith({Object? body}) =>
+      SettingsDestination(id: id, body: body ?? this.body);
+}
+'''),
+        1,
+      );
+      expect(
+        bodies('''
+class SettingsDestination {
+  factory SettingsDestination.page(Object b) =>
+      SettingsDestination(id: id, body: b);
+  static final SettingsDestination empty = SettingsDestination(body: f);
+}
+'''),
+        2,
+      );
+      // 别的类里同名方法不豁免。
+      expect(
+        bodies('''
+class Other {
+  SettingsDestination withReplacedBody(Object body) =>
+      SettingsDestination(id: id, body: body);
+}
+'''),
+        1,
+      );
     });
     test('别的类体内构造 SettingsDestination 照数（豁免只认类名本身）', () {
       expect(

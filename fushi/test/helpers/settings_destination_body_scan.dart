@@ -9,9 +9,11 @@
 ///   `….withReplacedBody(…)` 调用（数作一处 `body`）——经它给现成 destination 换上
 ///   自绘正文和直接构造一样是新逃生口。这个方法名在仓里唯一（[kReplaceBodyMethod]），
 ///   未解析 AST 上按名字认它就不会把别的类的 `copyWith(body: …)` 数进来。
-/// - 不计：写在 `class SettingsDestination { … }` 自己体内的构造——那是类自己的副本
-///   方法把**已有**字段原样转交给构造器，不声明任何正文；真要换正文的一方是
-///   `withReplacedBody` 的调用点，上一条已经数它。
+/// - 不计：只有 `class SettingsDestination { … }` 里 [kReplaceBodyMethod] 那**一个**
+///   方法声明的方法体——它把调用方传入的正文和已有字段转交给构造器，真要换正文的
+///   一方是它的调用点，上一条已经数它。类体里别的任何构造（另写的 `copyWith` 之类
+///   转交 `body` 的副本方法、工厂、静态实例）照数：豁免整个类体会让新增的副本方法
+///   定义处与调用点都数不到，棘轮就被绕过了。
 library;
 
 import 'package:analyzer/dart/analysis/utilities.dart';
@@ -42,11 +44,25 @@ class _BodyArgVisitor extends RecursiveAstVisitor<void> {
   final String label;
   int count = 0;
 
+  /// 正在访问的类声明名（嵌套只会是类成员里的局部类，取最近一层）。
+  String? _enclosingClass;
+
   @override
   void visitClassDeclaration(ClassDeclaration node) {
-    // 类自己的副本方法只转交已有字段：整棵类体不数（见库注释）。
-    if (node.namePart.typeName.lexeme == kSettingsDestinationClass) return;
+    final String? outer = _enclosingClass;
+    _enclosingClass = node.namePart.typeName.lexeme;
     super.visitClassDeclaration(node);
+    _enclosingClass = outer;
+  }
+
+  @override
+  void visitMethodDeclaration(MethodDeclaration node) {
+    // 只豁免类自己的换正文方法这一个方法体（见库注释）。
+    if (_enclosingClass == kSettingsDestinationClass &&
+        node.name.lexeme == kReplaceBodyMethod) {
+      return;
+    }
+    super.visitMethodDeclaration(node);
   }
 
   @override
