@@ -6,6 +6,7 @@ import 'package:analyzer/dart/element/type.dart';
 import 'package:analyzer/error/error.dart';
 
 import '../code_visitor.dart';
+import '../syntactic_receiver.dart';
 import '../ledger/preferences_via_prefs_core.dart';
 import '../ratchet.dart';
 import 'not_loaded_throws.dart';
@@ -426,7 +427,7 @@ final class _SqlSinks {
       // 流到结果里。按已解析元素认：dart:core 的 `String` / `Iterable` 上返回 `String` 的
       // 实例方法。
       if (p is MethodInvocation &&
-          identical(p.target, child) &&
+          identical(syntacticReceiver(p), child) &&
           _isTextTransform(p.methodName.element)) {
         child = p;
         p = p.parent;
@@ -682,7 +683,7 @@ final class _LoadStateFlow {
       return true;
     }
     if (parent is MethodInvocation) {
-      return identical(child, parent.target) ||
+      return identical(child, syntacticReceiver(parent)) ||
           identical(child, parent.methodName);
     }
     if (parent is FunctionExpressionInvocation) {
