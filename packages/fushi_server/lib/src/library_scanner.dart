@@ -11,7 +11,8 @@
 ///   缺失策略按种类登记取 `prune`（护栏取自配置 `scan_prune`）。
 /// - 扫描后：对本轮之后新入库的条目跑一次自动 AI 整理（配置 `ai.library_organize`）。
 ///   新视频的封面不在扫描里抽：入库后增强队列（`library_enrichment_jobs`）由 runtime 起的
-///   worker 消费（`server_enrichment.dart`），扫描只管入库。
+///   worker 消费（`ServerRuntime.enrichment`，见 `server_runtime.dart`；handler 清单在
+///   `fushi_engine/media/library_enrichment/library_enrichment.dart`），扫描只管入库。
 ///
 /// 哪些种类能当库根取自种类登记（`SourceLibraryKind.hostedOn(LibraryHost.server)`，
 /// [kServerLibraryRootKinds]）。
