@@ -16,6 +16,7 @@ import 'package:fushi_engine/srs/srs_storage.dart';
 import 'package:fushi_srs/fushi_srs.dart';
 
 import 'srs_test_support.dart';
+import 'package:fushi/src/anki/mining_chain.dart' show MiningChainLicense;
 
 const String _uidA = 'profile-a-uid';
 const String _uidB = 'profile-b-uid';
@@ -80,6 +81,7 @@ void main() {
   /// 扩展按配置 [uid] 的视图制卡用的仓库（与 AppModel.hostMiningRepositoryForView 同形）。
   SrsMiningAnkiRepository repoFor(String uid, _InnerAnki inner) =>
       SrsMiningAnkiRepository(
+        license: MiningChainLicense.forTesting,
         inner: inner,
         miner: () => stores.minerFor(
           profileUid: uid,

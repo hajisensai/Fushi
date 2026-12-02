@@ -598,7 +598,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
       onInvoke: (Offset position) => unawaited(
         _showSubtitleFileMenu(context, controller, source, position),
       ),
-      ladder: _VideoFushiPageState.kVideoMouseLadder,
+      surface: ShortcutSurface.video,
       child: GestureDetector(
         behavior: HitTestBehavior.translucent,
         onLongPressStart: (LongPressStartDetails d) => unawaited(

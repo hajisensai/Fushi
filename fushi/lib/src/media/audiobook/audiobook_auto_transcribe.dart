@@ -26,10 +26,11 @@ import 'package:fushi_engine/media/discovery/discovery_download_queue.dart'
 import 'package:fushi_engine/media/discovery/import/discovery_engine_importers.dart'
     show audiobookTitleForAudioPaths, discoveryImportFileName;
 import 'package:fushi_engine/media/discovery/import/discovery_import_plan.dart';
+import 'package:fushi_engine/model_assets/model_asset_manager.dart';
 import 'package:fushi/src/asr_host/asr_memory_gate.dart'
     show MemoryGatedAsrTranscriptionService;
-import 'package:fushi/src/asr_host/shared_model_downloads.dart'
-    show asrDownloadKeyFor, sharedModelDownloads;
+import 'package:fushi/src/asr_host/asr_model_assets.dart' show AsrPackAsset;
+import 'package:fushi/src/model_assets/app_model_assets.dart';
 import 'package:fushi/src/media/audiobook/audiobook_material_library.dart';
 import 'package:fushi/src/media/audiobook/audiobook_material_service.dart';
 
@@ -59,13 +60,18 @@ class AppAudiobookTranscriber implements AudiobookTranscriber {
     required AsrTranscriptionService Function() serviceFactory,
     required String Function() preferredLanguageTag,
     AsrAccelerationPreference preference = AsrAccelerationPreference.auto,
+    ModelAssetManager? assets,
   }) : _serviceFactory = serviceFactory,
        _preferredLanguageTag = preferredLanguageTag,
-       _preference = preference;
+       _preference = preference,
+       _assets = assets ?? modelAssets;
 
   final AsrTranscriptionService Function() _serviceFactory;
   final String Function() _preferredLanguageTag;
   final AsrAccelerationPreference _preference;
+
+  /// 模型安装调度（缺省全应用的 `modelAssets`）。
+  final ModelAssetManager _assets;
 
   @override
   Future<String> transcribe(
@@ -97,6 +103,10 @@ class AppAudiobookTranscriber implements AudiobookTranscriber {
         service.ensureMemoryFor(language, plan.variant);
       }
       await _downloadModel(service, plan, onProgress, cancel);
+      if (cancel.isCancelled) throw const AudiobookTranscribeCancelled();
+      // 装完重新 plan（同转录弹层 onDone → _refreshPlan）：同一个包可能是设置页
+      // 按别的变体在装、本任务挂上去的，start 用的变体以盘上此刻可用的为准，
+      // 不沿用下载前那份 plan。
       plan = await service.plan(language: language, preference: _preference);
       if (!plan.modelReady) {
         throw StateError(
@@ -152,47 +162,31 @@ class AppAudiobookTranscriber implements AudiobookTranscriber {
     return done.srtPath;
   }
 
+  /// 装 [plan] 的模型：经全应用 `modelAssets` 单飞（kZZmXQBv7E）——与设置页 /
+  /// 转录弹层下同一个包时挂上去，不另起写者；装完由管理器复核就绪。取消本任务
+  /// 只摘监听，已在下的模型照常下完（下次直接可用）。
   Future<void> _downloadModel(
     AsrTranscriptionService service,
     AsrTranscribePlan plan,
     void Function(AudiobookTranscribeJobPhase, double?) onProgress,
     AudiobookTranscribeCancelToken cancel,
   ) async {
-    final int total = plan.totalModelBytes;
-    int completedBytes = plan.obtainedModelBytes;
-    String lastFile = '';
-    int lastFileTotal = 0;
-    onProgress(
-      AudiobookTranscribeJobPhase.downloadingModel,
-      total > 0 ? completedBytes / total : null,
-    );
+    onProgress(AudiobookTranscribeJobPhase.downloadingModel, null);
     final Completer<void> done = Completer<void>();
-    late final StreamSubscription<ModelDownloadEvent> sub;
-    // 单飞（kZZmXQBv7E）：与设置页 / 转录弹层下同一个包时挂上去，不另起写者；
-    // 取消本任务只摘监听，已在下的模型照常下完（下次直接可用）。
-    sub = sharedModelDownloads
-        .join(
-          asrDownloadKeyFor(plan.language, service.audioProfile),
-          () => service.downloadModel(
+    final StreamSubscription<ModelAssetProgress> sub = _assets
+        .ensure(
+          AsrPackAsset.forService(
+            service,
             language: plan.language,
             variant: plan.variant,
+            preference: _preference,
           ),
         )
         .listen(
-          (ModelDownloadEvent e) {
-            // 逐文件事件：把「之前文件」的字节累计起来算总进度（同转录弹层）。
-            if (e.fileName != lastFile) {
-              completedBytes += lastFileTotal;
-              lastFile = e.fileName;
-              lastFileTotal = e.totalBytes;
-            }
-            onProgress(
-              AudiobookTranscribeJobPhase.downloadingModel,
-              total > 0
-                  ? ((completedBytes + e.receivedBytes) / total).clamp(0, 1)
-                  : null,
-            );
-          },
+          (ModelAssetProgress p) => onProgress(
+            AudiobookTranscribeJobPhase.downloadingModel,
+            p.fraction,
+          ),
           onError: (Object e, StackTrace stack) {
             if (!done.isCompleted) done.completeError(e, stack);
           },

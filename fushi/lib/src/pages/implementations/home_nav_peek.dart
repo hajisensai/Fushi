@@ -139,7 +139,7 @@ import 'package:fushi_engine/media/collections/shelf_sort.dart'
 import 'package:fushi_engine/media/video/m3u8_playlist.dart'
     show playlistEpisodeCount;
 import 'package:fushi_engine/stats/stat_facts.dart'
-    show StatFacts, StatFactsScope, loadStatFacts;
+    show StatRecency, loadStatRecency;
 import 'package:material_ui/material_ui.dart';
 import 'package:transparent_image/transparent_image.dart';
 import 'package:fushi/src/media/media_source.dart';
@@ -1336,12 +1336,10 @@ Future<AdaptiveNavPeekData> _loadHome({
       : appModel.galgameRepo.load();
   // 视频的最近观看时刻（与首页同一份观看域事实；视频模块关着时视频卡本就出局）。
   final Future<Map<String, int>> watchAtF = videoOn
-      ? loadStatFacts(
+      ? loadStatRecency(
           db,
-          scope: const StatFactsScope.domain(kActivityMediaVideo),
-        ).then(
-          (StatFacts facts) => homeContinueVideoWatchAtByUid(facts.dailyVideos),
-        )
+          kActivityMediaVideo,
+        ).then((StatRecency recency) => recency.byKey)
       : Future<Map<String, int>>.value(const <String, int>{});
   final NavPeekNsfwJudge nsfw = await NavPeekNsfwJudge.load(appModel);
 

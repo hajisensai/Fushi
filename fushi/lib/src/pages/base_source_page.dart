@@ -36,6 +36,7 @@ import 'package:fushi/src/mining/advanced_mining/advanced_mining_dialog.dart';
 import 'package:fushi/src/mining/advanced_mining/advanced_mining_word_audio.dart';
 import 'package:fushi/src/shortcuts/mouse_binding_dispatch.dart';
 import 'package:fushi/src/shortcuts/shortcut_action.dart';
+import 'package:fushi/src/shortcuts/shortcut_surface.dart';
 import 'package:fushi/src/pages/implementations/stat_activity.dart';
 import 'package:fushi/src/sync/sync_auto_trigger.dart';
 import 'package:fushi/src/utils/components/fushi_deferred_loading.dart';
@@ -246,7 +247,7 @@ abstract class BaseSourcePageState<T extends BaseSourcePage>
   /// 旁，所以这是常态——不装这座桥，「关闭词典」的鼠标键永远无反应、快捷键则在与
   /// 弹窗交互过一次之后失效（BUG-1071 复诉的两个症状）。
   @protected
-  ShortcutScope? get dictionaryPopupInputScope => null;
+  ShortcutSurface? get dictionaryPopupInputSurface => null;
 
   /// 本页面在弹窗可见时真正派发「点＋制卡」的键盘动作，只用于给「＋」写快捷键提示。
   /// null = 本页没有键盘制卡派发 → 不提示（绝不提示一个按了没反应的键）。
@@ -263,7 +264,7 @@ abstract class BaseSourcePageState<T extends BaseSourcePage>
   /// 热槽 WebView 上残留的旧表。
   @protected
   DictionaryPopupInputSpec get dictionaryPopupInputSpec =>
-      dictionaryPopupInputScope == null
+      dictionaryPopupInputSurface == null
       ? const DictionaryPopupInputSpec()
       : dictionaryPopupInputSpecFor(
           registry: appModel.shortcutRegistry,
@@ -280,12 +281,12 @@ abstract class BaseSourcePageState<T extends BaseSourcePage>
   /// `void Function(String)` 用，既有回调点零改动）。
   @protected
   bool onDictionaryPopupInputToken(String token) {
-    final ShortcutScope? scope = dictionaryPopupInputScope;
-    if (scope == null) return false;
+    final ShortcutSurface? surface = dictionaryPopupInputSurface;
+    if (surface == null) return false;
     final ShortcutAction? action = resolveDictionaryPopupInputToken(
       registry: appModel.shortcutRegistry,
       token: token,
-      scope: scope,
+      surface: surface,
     );
     if (action == null) return false;
     if (!dictionaryPopupForwardedActions.contains(action)) return false;
@@ -1264,7 +1265,7 @@ abstract class BaseSourcePageState<T extends BaseSourcePage>
         // 焦点，一个被绑的键就能把对话框背后的整条浮层栈关掉。与 `visible:` 的
         // `_popupHidingDialogDepth == 0` 共用判据。
         mineShortcutAction: dictionaryPopupMineShortcutAction,
-        onHostInputToken: dictionaryPopupInputScope == null
+        onHostInputToken: dictionaryPopupInputSurface == null
             ? null
             : (String token) {
                 if (_popupHidingDialogDepth != 0) return;

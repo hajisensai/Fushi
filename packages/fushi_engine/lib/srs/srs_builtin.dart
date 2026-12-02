@@ -30,7 +30,7 @@ class SrsBuiltinNoteTypeSpec {
 }
 
 /// 全部内置笔记类型（顺序 = 播种顺序）。
-const List<SrsBuiltinNoteTypeSpec> kSrsBuiltinNoteTypes =
+final List<SrsBuiltinNoteTypeSpec> kSrsBuiltinNoteTypes =
     <SrsBuiltinNoteTypeSpec>[
       SrsBuiltinNoteTypeSpec(
         key: kSrsBuiltinLapisKey,
@@ -141,9 +141,11 @@ SrsBuiltinNoteType srsBuiltinNoteTypeIn(
         if (srsBuiltinFieldSeed(key, f) != f)
           nameToId[f]!: srsBuiltinFieldSeed(key, f),
     },
-    termFieldId: nameToId['Expression'] ?? nameToId[FushiCardFields.term],
+    termFieldId:
+        nameToId['Expression'] ?? nameToId[FushiFieldRole.term.fushiCardName],
     freqFieldId:
-        nameToId['FreqSort'] ?? nameToId[FushiCardFields.frequencyRank],
+        nameToId['FreqSort'] ??
+        nameToId[FushiFieldRole.frequencyRank.fushiCardName],
   );
 }
 
@@ -172,7 +174,7 @@ String srsBuiltinReadingFieldIdIn(String nt, String key) => _builtinFieldIdIn(
   nt,
   key,
   key == kSrsBuiltinFushiCardKey
-      ? FushiCardFields.termReading
+      ? FushiFieldRole.termReading.fushiCardName
       : 'ExpressionReading',
 );
 

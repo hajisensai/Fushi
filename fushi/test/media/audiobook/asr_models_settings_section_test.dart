@@ -4,8 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_asr_core/asr_core.dart';
-import 'package:fushi/src/asr_host/shared_model_downloads.dart'
-    show SharedModelDownloads;
+import 'package:fushi_engine/model_assets/model_asset_manager.dart';
 import 'package:fushi/src/asr_host/asr_model_downloads.dart';
 import 'package:fushi/src/media/audiobook/asr_models_settings_section.dart';
 import 'package:fushi/i18n/strings.g.dart';
@@ -152,7 +151,7 @@ void main() {
       openPackStore: openPackStore,
       serviceForProfile: service.forProfile,
       gpuRuntimeToDownload: () async => null,
-      shared: SharedModelDownloads(),
+      assets: ModelAssetManager(),
     ),
   );
 
