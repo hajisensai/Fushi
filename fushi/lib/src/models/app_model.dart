@@ -24,6 +24,7 @@ import 'package:fushi_engine/media/video/subtitle/subtitle_language_target.dart'
     show resolveSubtitleLanguageTarget;
 import 'package:fushi/src/media/video/bluray_disc_collection_artwork.dart';
 import 'package:fushi/src/models/app_pref_mirrors.dart';
+import 'package:fushi/src/prefs/app_pref_keys.dart' show updateFeedEnabledPref;
 import 'package:fushi/src/models/asset_licenses.dart';
 import 'package:fushi/src/leaderboard/leaderboard_service.dart';
 import 'package:fushi/src/storage/app_storage_areas.dart';
@@ -2582,7 +2583,8 @@ class AppModel
       // [updateCheckKindGate]）。
       isKindEnabled: updateCheckKindGate(
         videoLibraryAutoUpdate: () => prefsRepo.videoLibraryAutoUpdate,
-        notifyEnabled: feed.isKindEnabled,
+        notifyEnabled: (UpdateFeedKind kind) =>
+            prefsRepo.get(updateFeedEnabledPref(kind)),
       ),
       // BUG-5387 审查遗留：后台更新探针都是后台写手（联网查新集 / 新章节并写库、
       // 投递更新中心），统一登记成当前库的后台工作——换库时关库等它们停稳，在途

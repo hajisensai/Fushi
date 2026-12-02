@@ -459,9 +459,11 @@ class _Flow {
         for (final MethodInvocation m in u.calls)
           if (ctor == null
               ? isBareCall(m) && m.methodName.name == cls
+              // 具名构造按选择子链上一环认（[chainReceiverOf]）：级联段
+              // `C..named(…)` 不是调用 `C.named`。
               : m.methodName.name == ctor &&
-                    receiverOf(m) is SimpleIdentifier &&
-                    (receiverOf(m)! as SimpleIdentifier).name == cls)
+                    chainReceiverOf(m) is SimpleIdentifier &&
+                    (chainReceiverOf(m)! as SimpleIdentifier).name == cls)
             m.argumentList,
       ],
     ];
@@ -786,6 +788,7 @@ class _Flow {
   ) {
     if (depth > 4) return null;
     final Expression x = e.unParenthesized;
+    final Expression? chainTarget = chainReceiverOf(x);
     final (String, String?, ArgumentList)? call = switch (x) {
       InstanceCreationExpression(:final ConstructorName constructorName) => (
         constructorName.type.name.lexeme,
@@ -797,8 +800,10 @@ class _Flow {
         null,
         x.argumentList,
       ),
-      MethodInvocation(realTarget: SimpleIdentifier(:final String name)) => (
-        name,
+      // `C.named(…)`：选择子链上一环（[chainReceiverOf]）是类名。级联段 `C..named(…)`
+      // 是对 `C` 求值后调 `named`，不是具名构造。
+      MethodInvocation() when chainTarget is SimpleIdentifier => (
+        chainTarget.name,
         x.methodName.name,
         x.argumentList,
       ),
@@ -1320,10 +1325,11 @@ class _Flow {
       PropertyAccess(:final Expression realTarget) =>
         member(realTarget, x.propertyName.name) ?? <String>[opaque()],
       // `RegExp.escape(x)`：结果是转义过的字面文本，不含组。
-      MethodInvocation(
-        realTarget: SimpleIdentifier(name: 'RegExp'),
-        methodName: SimpleIdentifier(name: 'escape'),
-      ) =>
+      MethodInvocation(methodName: SimpleIdentifier(name: 'escape'))
+          when switch (chainReceiverOf(x)) {
+            SimpleIdentifier(name: 'RegExp') => true,
+            _ => false,
+          } =>
         <String>[RegExp.escape('\${${x.argumentList.toSource()}}')],
       // 截取 / 去空白 / 改大小写：结果里的字符都出自原串，原串没有 `(` 就不可能有组。
       MethodInvocation(
