@@ -3618,6 +3618,7 @@
   "feedback_video_unsupported": "このファイルは対応する動画形式（MP4 / WebM / MOV）ではなく、変換もできませんでした。",
   "field_fallback_used": "$field フィールドは $secondField をフォールバック検索語として使用しました。",
   "file_count": "$count ファイル",
+  "file_picker_copy_in_progress": "Preparing the selected file…",
   "floating_ball_action_ai": "AI",
   "floating_ball_action_camera_ocr": "撮影して検索",
   "floating_ball_action_clipboard": "クリップボードを検索",

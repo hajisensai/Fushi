@@ -37,10 +37,11 @@
 
 <!-- BUGS-INDEX:BEGIN（自动生成，勿手改；改完跑 `dart run tool/bug.dart reindex`）-->
 
-> 共 5044 条。点号进各自文件。
+> 共 5045 条。点号进各自文件。
 
 | BUG | 修复 | 测试 | 标题 |
 |---|:--:|:--:|---|
+| [BUG-5815](bugs/BUG-5815-picker-copy-no-feedback.md) | ✅ | ✅ | 安卓选大文件后页面几十秒毫无反应：选择器在把文件复制进缓存，没有任何提示 |
 | [BUG-5813](bugs/BUG-5813-native-always-rule4-cross-package-exits.md) | 🚧 | 🚧 | native-always-rule4-cross-package-exits |
 | [BUG-5811](bugs/BUG-5811-develop-regex-capture-ledger-bypassed.md) | 🚧 | 🚧 | develop-regex-capture-ledger-bypassed |
 | [BUG-5810](bugs/BUG-5810-native-always-guard-regex-captures-over-ledger.md) | ✅ | ✅ | native-always-guard-regex-captures-over-ledger |
