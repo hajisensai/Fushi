@@ -576,7 +576,7 @@ jobs:
           name: ${{ steps.native_store.outputs.anki_sync_debug }}
           path: native/fushi_anki_sync/target/debug/fushi-anki-sync
       # 无头服务端的两块随包原生库，都落 bundle/lib/（服务端按 `<exe>/../lib/<裸名>`
-      # 定位，见 packages/fushi_server/lib/src/native_libs.dart）。
+      # 定位，见 packages/fushi_ffi_view/lib/src/native_library.dart 的 NativeLibraryLoader.locateBundled）。
       #
       # (a) 内置 torrent 引擎 bridge：**vcpkg manifest 静态链**（x64-linux-fpic overlay
       #     triplet，libtorrent 2.0.11 + boost + openssl 全进 .so，libstdc++ 也静态），
