@@ -27,10 +27,16 @@ trap 'rm -rf "$work"' EXIT
 
 # -h：多文件时不带文件名前缀；--include 只扫 .dart。没有任何命中时 grep 退 1，交给下面的哨兵判。
 grep -rhoE --include='*.dart' "'f(fc|cp)_[a-z0-9_]+'" "$BINDINGS_DIR" | tr -d "'" | sort -u > "$work/expected.txt" || true
+# Dart 加载器按 exportsPrefix 拼名 lookup 的公共导出（<p>_free_bytes / _free_string / _last_error）
+# 在绑定里不是字面量，上面的 grep 收不到；缺了开库就判不可用。补进期望集（见 ffi_common_symbols.sh）。
+# shellcheck source=../fushi_ffi_core/ffi_common_symbols.sh
+source "$SCRIPT_DIR/../fushi_ffi_core/ffi_common_symbols.sh"
+ffi_common_symbols "$BINDINGS_DIR" >> "$work/expected.txt"
+sort -u -o "$work/expected.txt" "$work/expected.txt"
 expected_count="$(wc -l < "$work/expected.txt" | tr -d ' ')"
 echo "ffc_* / fcp_* symbols looked up by the Dart bindings: $expected_count"
 # 扫描规模哨兵：正则被绑定文件的格式改写打断时，期望集会塌成 0 条，「全都导出了」恒真。
-# 下界是「已知必有」的符号数（当前 135：ffc_abi_version、ffc_free_bytes、18 个 ffc_hash_*、2 个 ffc_text_*、2 个 ffc_font_*、5 个 ffc_signal_*、2 个 fcp_*（上游 fushi_asr_cue_post 链进本库，清单在 lib/src/linked_crates.dart）、23 个 ffc_image_*、6 个 ffc_ocr_*、5 个 ffc_ts_*、4 个 ffc_gal_*、45 个 ffc_parse_*、11 个 ffc_crypto_* 与 10 个 ffc_upscale_*）；新增域符号
+# 下界是「已知必有」的符号数（当前 135：ffc_abi_version、加载器拼名的 ffc_free_bytes / free_string / last_error、18 个 ffc_hash_*、2 个 ffc_text_*、2 个 ffc_font_*、5 个 ffc_signal_*、2 个 fcp_*（上游 fushi_asr_cue_post 链进本库，清单在 lib/src/linked_crates.dart）、23 个 ffc_image_*、6 个 ffc_ocr_*、5 个 ffc_ts_*、4 个 ffc_gal_*、45 个 ffc_parse_*、11 个 ffc_crypto_* 与 10 个 ffc_upscale_*）；新增域符号
 # 会自动进期望集、不必改这里，但下界应随之调高，免得某个域的绑定整体漏扫还判通过。
 # 真删符号是破坏性 ABI 变更（ffc_abi_version 同时要升），应当同时改这里。
 if [[ "$expected_count" -lt 135 ]]; then

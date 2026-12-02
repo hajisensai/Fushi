@@ -27,14 +27,20 @@ trap 'rm -rf "$work"' EXIT
 
 # -h：多文件时不带文件名前缀；--include 只扫 .dart。没有任何命中时 grep 退 1，交给下面的哨兵判。
 grep -rhoE --include='*.dart' "'fcorp_[a-z0-9_]+'" "$BINDINGS_DIR" | tr -d "'" | sort -u > "$work/expected.txt" || true
+# Dart 加载器按 exportsPrefix 拼名 lookup 的公共导出（<p>_free_bytes / _free_string / _last_error）
+# 在绑定里不是字面量，上面的 grep 收不到；缺了开库就判不可用。补进期望集（见 ffi_common_symbols.sh）。
+# shellcheck source=../fushi_ffi_core/ffi_common_symbols.sh
+source "$SCRIPT_DIR/../fushi_ffi_core/ffi_common_symbols.sh"
+ffi_common_symbols "$BINDINGS_DIR" >> "$work/expected.txt"
+sort -u -o "$work/expected.txt" "$work/expected.txt"
 expected_count="$(wc -l < "$work/expected.txt" | tr -d ' ')"
 echo "fcorp_* symbols looked up by the Dart bindings: $expected_count"
 # 扫描规模哨兵：正则被绑定文件的格式改写打断时，期望集会塌成 0 条，「全都导出了」恒真。
-# 下界是「已知必有」的符号数（当前 12：fcorp_abi_version、fcorp_free_bytes、fcorp_open / close / put / remove / remove_kinds / docs / export / stats / query / split）；
+# 下界是「已知必有」的符号数（当前 14：fcorp_abi_version、fcorp_open / close / put / remove / remove_kinds / docs / export / stats / query / split，加上加载器拼名的 fcorp_free_bytes / free_string / last_error）；
 # 会自动进期望集、不必改这里，但下界应随之调高，免得某个域的绑定整体漏扫还判通过。
 # 真删符号是破坏性 ABI 变更（fcorp_abi_version 同时要升），应当同时改这里。
-if [[ "$expected_count" -lt 12 ]]; then
-  echo "::error title=ABI symbol extraction collapsed::只从绑定里解析出 $expected_count 个 fcorp_* 名（<12），正则失效或绑定被大改，不能当通过。" >&2
+if [[ "$expected_count" -lt 14 ]]; then
+  echo "::error title=ABI symbol extraction collapsed::只从绑定里解析出 $expected_count 个 fcorp_* 名（<14），正则失效或绑定被大改，不能当通过。" >&2
   exit 1
 fi
 

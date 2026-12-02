@@ -36,10 +36,16 @@ trap 'rm -rf "$work"' EXIT
 
 # -h：多文件时不带文件名前缀；--include 只扫 .dart。没有任何命中时 grep 退 1，交给下面的哨兵判。
 grep -rhoE --include='*.dart' ${PLUGIN_EXCLUDE[@]+"${PLUGIN_EXCLUDE[@]}"} "'ffm_[a-z0-9_]+'" "$BINDINGS_DIR" | tr -d "'" | sort -u > "$work/expected.txt" || true
+# Dart 加载器按 exportsPrefix 拼名 lookup 的公共导出（<p>_free_bytes / _free_string / _last_error）
+# 在绑定里不是字面量，上面的 grep 收不到；缺了开库就判不可用。补进期望集（见 ffi_common_symbols.sh）。
+# shellcheck source=../fushi_ffi_core/ffi_common_symbols.sh
+source "$SCRIPT_DIR/../fushi_ffi_core/ffi_common_symbols.sh"
+ffi_common_symbols "$BINDINGS_DIR" >> "$work/expected.txt"
+sort -u -o "$work/expected.txt" "$work/expected.txt"
 expected_count="$(wc -l < "$work/expected.txt" | tr -d ' ')"
 echo "ffm_* symbols looked up by the Dart bindings: $expected_count"
 # 扫描规模哨兵：正则被绑定文件的格式改写打断时，期望集会塌成 0 条，「全都导出了」恒真。
-# 下界是「已知必有」的符号数（当前 7：ffm_abi_version、ffm_free_bytes、4 个 ffm_scan_*、ffm_tags_embedded_cover）；
+# 下界是「已知必有」的符号数（当前 7：ffm_abi_version、ffm_free_bytes（加载器拼名，另有 free_string / last_error）、4 个 ffm_scan_*、ffm_tags_embedded_cover）；
 # 会自动进期望集、不必改这里，但下界应随之调高，免得某个域的绑定整体漏扫还判通过。
 # 真删符号是破坏性 ABI 变更（ffm_abi_version 同时要升），应当同时改这里。
 if [[ "$expected_count" -lt 7 ]]; then

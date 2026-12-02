@@ -22,6 +22,8 @@ set -euo pipefail
 
 WHICH="${1:-all}"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=../fushi_ffi_core/ffi_common_symbols.sh
+source "$SCRIPT_DIR/../fushi_ffi_core/ffi_common_symbols.sh"
 OUT_DIR="$SCRIPT_DIR/prebuilt/ios"
 LIB=libfushi_ios_umbrella.a
 export IPHONEOS_DEPLOYMENT_TARGET="${IPHONEOS_DEPLOYMENT_TARGET:-15.1}"
@@ -77,7 +79,7 @@ verify_archive() {
                "fwc:6:$SCRIPT_DIR/../../packages/fushi_web_core/lib/src/ffi/fushi_web_core_bindings.dart" \
                "frwkv:2:$SCRIPT_DIR/../../packages/fushi_rwkv/lib" \
                "ffm:7:$SCRIPT_DIR/../../packages/fushi_music/lib" \
-               "fcorp:12:$SCRIPT_DIR/../../packages/fushi_corpus/lib"; do
+               "fcorp:14:$SCRIPT_DIR/../../packages/fushi_corpus/lib"; do
     prefix="${entry%%:*}"
     rest="${entry#*:}"
     min="${rest%%:*}"
@@ -86,7 +88,10 @@ verify_archive() {
     # JS 运行时，iOS 合规不上），期望集排除插件绑定目录 lib/src/plugin/（同 verify_abi.sh --no-plugin）。
     excl=()
     [[ "$prefix" == ffm ]] && excl=(--exclude-dir=plugin)
-    expected="$({ grep -rhoE --include='*.dart' ${excl[@]+"${excl[@]}"} "'${prefix}_[a-z0-9_]+'" "$bindings" || true; } | tr -d "'" | sort -u)"
+    # 加载器按 exportsPrefix 拼名 lookup 的公共导出（<p>_free_bytes / _free_string / _last_error）不是
+    # 字面量，同 verify_abi.sh 一样另补（ffi_common_symbols.sh）。
+    common="$(ffi_common_symbols "$bindings")"
+    expected="$({ { grep -rhoE --include='*.dart' ${excl[@]+"${excl[@]}"} "'${prefix}_[a-z0-9_]+'" "$bindings" || true; } | tr -d "'"; echo "$common"; } | { grep . || true; } | sort -u)"
     [[ "$(echo "$expected" | grep -c .)" -ge "$min" ]] || { echo "::error::expected ${prefix}_* set collapsed (<$min)" >&2; exit 1; }
     missing="$(comm -23 <(echo "$expected") <(echo "$exported"))"
     if [[ -n "$missing" ]]; then
