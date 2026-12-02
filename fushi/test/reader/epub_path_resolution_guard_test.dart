@@ -344,6 +344,87 @@ bool b(String x) => p.normalize(x).startsWith(r'C:\\books');
     }
     expect(pathPrefixComparisons(absoluteGetter), hasLength(2));
     expect(pathPrefixComparisons(hardcodedAbsoluteRoot), hasLength(2));
+    // PR #4786 二轮复审：会产出根的调用按类收全——dart:io 在盘上 realpath 的
+    // resolveSymbolicLinks(Sync)（接收者是 `Directory(x)` / 形参也算）、根的 dirname、
+    // 临时目录与平台目录。
+    const String producedRoots = '''
+bool a(String x, String c) =>
+    c.startsWith(Directory(x).resolveSymbolicLinksSync());
+Future<bool> b(String x, String c) async =>
+    c.startsWith(await File(x).resolveSymbolicLinks());
+bool d(Directory dd, String c) => c.startsWith(dd.resolveSymbolicLinksSync());
+bool e(String x, String c) => c.startsWith(p.dirname(p.canonicalize(x)));
+bool f(String c) => c.startsWith(Directory.systemTemp.path);
+Future<bool> g(String c) async =>
+    c.startsWith((await getApplicationSupportDirectory()).path);
+''';
+    expect(pathPrefixComparisons(producedRoots), hasLength(6));
+    // 本文件声明的函数 / 方法的返回值、经对象访问的字段 / getter。
+    const String functionFlow = '''
+String canon(String d) => p.canonicalize(d);
+bool a(String x, String c) => c.startsWith(canon(x));
+''';
+    const String methodFlow = '''
+class A {
+  String canon(String d) {
+    return p.canonicalize(d);
+  }
+  bool inside(String x, String c) => c.startsWith(this.canon(x));
+}
+''';
+    const String memberGetterFlow = '''
+class A {
+  A(this.d);
+  final String d;
+  String get canon => p.canonicalize(d);
+}
+bool a(A a, String c) => c.startsWith(a.canon);
+''';
+    const String thisFieldFlow = '''
+class A {
+  A(String d) : _canon = p.canonicalize(d);
+  final String _canon;
+  bool inside(String c) => c.startsWith(this._canon);
+}
+''';
+    // 分隔符是别的文件里的常量；前缀用 StringBuffer 拼（级联与分步）。
+    const String foreignSeparator = '''
+bool a(String bookPath, String c) => c.startsWith(bookPath + kSep);
+bool b(String bookPath, String c) => c.startsWith('\$bookPath\${Paths.kPathSeparator}');
+''';
+    const String bufferPrefix = '''
+bool a(String bookPath, String c) =>
+    c.startsWith((StringBuffer()..write(bookPath)..write('/')).toString());
+bool b(String bookPath, String c) {
+  final StringBuffer buf = StringBuffer(bookPath);
+  buf.write('/');
+  return c.startsWith(buf.toString());
+}
+''';
+    for (final String mutant in <String>[
+      functionFlow,
+      methodFlow,
+      memberGetterFlow,
+      thisFieldFlow,
+      foreignSeparator,
+      bufferPrefix,
+    ]) {
+      expect(writesContainmentCheck(mutant), isTrue, reason: mutant);
+    }
+    expect(pathPrefixComparisons(foreignSeparator), hasLength(2));
+    expect(pathPrefixComparisons(bufferPrefix), hasLength(2));
+    // 对照：返回常量的函数、常量拼成的 StringBuffer、不像分隔符的常量不算。
+    const String nonRootFlow = '''
+String head() => 'images';
+bool a(String n) => n.startsWith(head());
+bool b(String n) {
+  final StringBuffer buf = StringBuffer('images');
+  buf.write('/');
+  return n.startsWith(buf.toString());
+}
+bool c(String n, String tag) => n.startsWith(tag + kStep);
+''';
+    expect(writesContainmentCheck(nonRootFlow), isFalse);
     // 对照：记录解构里不是根的那一位、常量 + 分隔符、只有分隔符的形状前缀不算。
     const String nonRootStructured = r'''
 bool a(String x, String n) {
@@ -491,14 +572,21 @@ final RegExp _bookTreeIdentifier = RegExp(
 /// 按 `package:analyzer` 未解析语法树认，接收者经 [receiverOf] 取（级联段不漏）；
 /// 比较两侧的**值**沿数据流往回追（局部变量 / 形参：初值、解构对应位置与所在函数体里
 /// 的全部改写，`+=` 连原值一起算；字段 / 顶层变量：初值、getter 的返回值、全文件的
-/// 改写与构造初始化列表），不看变量叫什么、是不是同一条语句。任一条成立就算：
-/// - 任一侧的值来自「根」：canonicalize / normalize / absolute 的结果（`p.absolute(x)`
-///   与 dart:io 的 `.absolute` getter 同一条判据），或名字是根的变量（`…Dir` / `…Root`
-///   / `…Base` / `…Norm` / `dir` / `root` / `base`）——经变量、拼接、插值、`.path` /
-///   `.parent`、`Directory(根)`、`join(根, …)`、大小写 / 替换等变换传下去的值同样算
-///   （`final ra = p.canonicalize(a)` 后 `rb.startsWith(ra)`、
+/// 改写与构造初始化列表，经对象访问的 `a.name` / `this.name` 同样按本文件同名声明追；
+/// 本文件声明的函数 / 方法：调用处取它的返回值；StringBuffer：按追加顺序拼出的内容），
+/// 不看变量叫什么、是不是同一条语句。任一条成立就算：
+/// - 任一侧的值来自「根」（[_pathCalls]：canonicalize / normalize / absolute、
+///   dart:io 在盘上做 realpath 的 `resolveSymbolicLinks(Sync)`、`createTemp(Sync)`、
+///   path_provider 的 `get…Directory()`；dart:io 的 `.absolute` getter、
+///   `Directory.current` / `Directory.systemTemp`），或名字是根的变量（`…Dir` /
+///   `…Root` / `…Base` / `…Norm` / `dir` / `root` / `base`）——经变量、拼接、插值、
+///   `.path` / `.parent`、`Directory(根)`、`join(根, …)`、`dirname(根)`、大小写 / 替换等
+///   变换传下去的值同样算（`final ra = p.canonicalize(a)` 后 `rb.startsWith(ra)`、
 ///   `final prefix = '${p.canonicalize(a)}/'` 后 `c.startsWith(prefix)`）；接收者是根时，
-///   前缀只有是常量、且不是硬编码绝对路径（`'/data/books/'`）才豁免；
+///   前缀只有是常量、且不是硬编码绝对路径（`'/data/books/'`）才豁免。接收者不是根时，
+///   硬编码绝对前缀不单独判：受守卫文件里 `uri.path.startsWith('/epub/')`、
+///   `path.startsWith('/img/')` 这类本地 HTTP 路由判别与 `startsWith('/data/books/')`
+///   在语法上同形（PR #4786 复审 nit，选择不判，避免把路由判别全部打进白名单）；
 /// - 前缀一侧的值里出现分隔符表达式（`separator` / `pathSeparator`：`p.separator`、
 ///   `context.separator`、`Platform.pathSeparator`）；
 /// - 前缀一侧的值里有「非常量的值 + 分隔符」（`'$bookPath/'`、`root + '/'`、
@@ -506,6 +594,10 @@ final RegExp _bookTreeIdentifier = RegExp(
 ///   分隔符再比前缀，就是在判「是否在这个目录下」，与那个变量叫什么无关。常量（`k` 开头、
 ///   全大写、本文件声明为 `const`、取值全是常量的变量）+ 分隔符是剥常量目录名前缀，
 ///   不算；`类型.成员` 只在成员名本身是常量时才算常量（`AppPaths.booksPath` 不算）。
+///   这里的分隔符还认别的文件里按名字是分隔符的常量（`bookPath + kSep`）。
+///   已知误报面（宁严勿松，PR #4786 复审记录）：非路径的「值 + `/`」前缀判别也会命中，
+///   如 MIME 判别 `m.startsWith(type + '/')`、URL `u.startsWith('$scheme/')`；在受守卫
+///   文件里写这类判别要进白名单写明语义（目前真实代码树零命中）。
 List<AstNode> pathPrefixComparisons(String source) {
   final CompilationUnit unit = parseString(
     content: source,
@@ -516,11 +608,30 @@ List<AstNode> pathPrefixComparisons(String source) {
   return scan.hits;
 }
 
-/// 会产出规范化路径的调用名。
+/// 会产出「根」（规范化 / 解析过的盘上路径）的调用名：path 包的 canonicalize /
+/// normalize / absolute，dart:io 在盘上做 realpath 的 `resolveSymbolicLinks(Sync)`
+/// （`Directory(x).resolveSymbolicLinksSync()` 与 `p.canonicalize(x)` 同一条判据），
+/// 建临时目录的 `createTemp(Sync)`，path_provider 取平台目录的 `get…Directory()`。
 const Set<String> _pathCalls = <String>{
   'canonicalize',
   'normalize',
   'absolute',
+  'resolveSymbolicLinks',
+  'resolveSymbolicLinksSync',
+  'createTemp',
+  'createTempSync',
+  'getApplicationDocumentsDirectory',
+  'getApplicationSupportDirectory',
+  'getApplicationCacheDirectory',
+  'getTemporaryDirectory',
+  'getLibraryDirectory',
+  'getDownloadsDirectory',
+  'getExternalStorageDirectory',
+};
+
+/// 会产出「根」的静态属性：`Directory.current`、`Directory.systemTemp`。
+const Map<String, Set<String>> _rootStatics = <String, Set<String>>{
+  'Directory': <String>{'current', 'systemTemp'},
 };
 
 /// 值仍是那个路径（或它下面）的字符串 / 路径变换。
@@ -532,8 +643,23 @@ const Set<String> _pathPreserving = <String>{
   'trim',
   'toFilePath',
   'toString',
-  'resolveSymbolicLinksSync',
 };
+
+/// 值仍是首个实参那个路径（或它的上级 / 下级）的调用：`join(根, …)`、`dirname(根)`、
+/// `fromUri(根)`，以及未解析树里同样是 MethodInvocation 的 `Directory(根)` /
+/// `File(根)` / `StringBuffer(根)`。
+const Set<String> _firstArgumentPreserving = <String>{
+  'join',
+  'joinAll',
+  'dirname',
+  'fromUri',
+  'Directory',
+  'File',
+  'StringBuffer',
+};
+
+/// 往 StringBuffer 里追加内容的调用。
+const Set<String> _bufferWrites = <String>{'write', 'writeln', 'writeAll'};
 
 /// 取「路径」的属性：`dir.path`、`dir.parent`、`dir.absolute`。
 const Set<String> _pathProperties = <String>{'path', 'parent', 'absolute'};
@@ -595,15 +721,21 @@ final class _PrefixScan extends RecursiveAstVisitor<void> {
   }
 }
 
-/// [e] 本身产出「根」：canonicalize / normalize / absolute 的调用、dart:io 的 `.absolute`
-/// getter（`Directory(x).absolute`，与 `p.absolute(x)` 同一条判据），或名字是根的变量。
+/// [e] 本身产出「根」：[_pathCalls] 的调用、dart:io 的 `.absolute` getter
+/// （`Directory(x).absolute`，与 `p.absolute(x)` 同一条判据）、[_rootStatics]，或名字是
+/// 根的变量。
 bool _isRootish(Expression e) => switch (e) {
   MethodInvocation(:final SimpleIdentifier methodName) => _pathCalls.contains(
     methodName.name,
   ),
   SimpleIdentifier(:final String name) => _rootName.hasMatch(name),
-  PrefixedIdentifier(:final SimpleIdentifier identifier) =>
-    identifier.name == 'absolute' || _rootName.hasMatch(identifier.name),
+  PrefixedIdentifier(
+    :final SimpleIdentifier prefix,
+    :final SimpleIdentifier identifier,
+  ) =>
+    identifier.name == 'absolute' ||
+        _rootName.hasMatch(identifier.name) ||
+        (_rootStatics[prefix.name]?.contains(identifier.name) ?? false),
   PropertyAccess(:final SimpleIdentifier propertyName) =>
     propertyName.name == 'absolute' || _rootName.hasMatch(propertyName.name),
   _ => false,
@@ -620,6 +752,22 @@ bool _isSeparator(Expression e) => switch (e) {
     _separatorNames.contains(identifier.name),
   PropertyAccess(:final SimpleIdentifier propertyName) =>
     _separatorNames.contains(propertyName.name),
+  _ => false,
+};
+
+/// 按名字认的分隔符常量（`kSep`、`sep`、`kPathSeparator`、`PATH_SEP`）：定义在别的文件
+/// 里、本文件算不出值时，只在「值 + 它」的位置上当分隔符认
+/// （[_ValueFlow.isValuePlusSeparator]）。
+final RegExp _separatorLikeName = RegExp(
+  r'(?:^|[a-z0-9_])(?:sep|Sep|SEP)(?:arator|ARATOR)?$',
+);
+
+bool _isSeparatorLike(Expression e) => switch (e) {
+  SimpleIdentifier(:final String name) => _separatorLikeName.hasMatch(name),
+  PrefixedIdentifier(:final SimpleIdentifier identifier) =>
+    _separatorLikeName.hasMatch(identifier.name),
+  PropertyAccess(:final SimpleIdentifier propertyName) =>
+    _separatorLikeName.hasMatch(propertyName.name),
   _ => false,
 };
 
@@ -641,6 +789,16 @@ final class _ValueFlow {
 
   /// 本文件声明为 `const` 的名字。
   final Set<String> constNames = <String>{};
+
+  /// 本文件声明的函数 / 方法（getter 除外，getter 进 [unitValues]）名 → 返回的表达式。
+  /// 调用它（`canon(x)`、`a.canon()`）的值就是这些返回值。
+  final Map<String, List<Expression>> unitFunctions =
+      <String, List<Expression>>{};
+
+  /// 字段 / getter `name` 经对象访问（`a.name`、`this.name`）时的取值：本文件里同名
+  /// 声明的全部来源（未解析树里分不清是哪个类的，同名一并算）。
+  List<Expression> memberValues(String name) =>
+      unitValues[name] ?? const <Expression>[];
 
   /// [e] 的值（沿变量往回追的全部来源，含 [e] 自己）里有没有满足 [test] 的。
   bool any(Expression e, bool Function(Expression) test) =>
@@ -676,27 +834,36 @@ final class _ValueFlow {
       case AssignmentExpression():
         return sub(e.leftHandSide) || sub(e.rightHandSide);
       case MethodInvocation(:final SimpleIdentifier methodName):
-        if (_pathPreserving.contains(methodName.name)) {
-          return sub(receiverOf(e));
+        final String name = methodName.name;
+        final List<Argument> args = e.argumentList.arguments;
+        if (_pathPreserving.contains(name) && sub(receiverOf(e))) return true;
+        // `join(根, …)` / `dirname(根)` / `StringBuffer(根)` / `buf.write(根)`：首个实参。
+        if ((_firstArgumentPreserving.contains(name) ||
+                _bufferWrites.contains(name)) &&
+            args.isNotEmpty &&
+            sub(args.first.argumentExpression)) {
+          return true;
         }
-        if (methodName.name == 'join' || methodName.name == 'joinAll') {
-          final List<Argument> args = e.argumentList.arguments;
-          return args.isNotEmpty && sub(args.first.argumentExpression);
-        }
-        // 未解析树里 `Directory(root)` 也是 MethodInvocation。
-        if (methodName.name == 'Directory' || methodName.name == 'File') {
-          final List<Argument> args = e.argumentList.arguments;
-          return args.isNotEmpty && sub(args.first.argumentExpression);
-        }
-        return false;
+        // 本文件声明的函数 / 方法：值是它返回的表达式。
+        return (unitFunctions[name] ?? const <Expression>[]).any(sub);
       case InstanceCreationExpression():
         final List<Argument> args = e.argumentList.arguments;
         return args.isNotEmpty && sub(args.first.argumentExpression);
+      // `StringBuffer()..write(根)..write('/')`：目标与各段追加的内容。
+      case CascadeExpression(
+        :final Expression target,
+        :final NodeList<Expression> cascadeSections,
+      ):
+        return sub(target) || cascadeSections.any(sub);
+      // `x.path` / `x.parent` 追接收者；`a.name` / `this.name` 另按本文件同名字段 /
+      // getter 追。
       case PropertyAccess(:final SimpleIdentifier propertyName):
-        return _pathProperties.contains(propertyName.name) &&
-            sub(receiverOf(e));
+        return (_pathProperties.contains(propertyName.name) &&
+                sub(receiverOf(e))) ||
+            memberValues(propertyName.name).any(sub);
       case PrefixedIdentifier(:final SimpleIdentifier identifier):
-        return _pathProperties.contains(identifier.name) && sub(e.prefix);
+        return (_pathProperties.contains(identifier.name) && sub(e.prefix)) ||
+            memberValues(identifier.name).any(sub);
       case SimpleIdentifier():
         return valuesOf(e).any(sub);
       default:
@@ -761,8 +928,75 @@ final class _ValueFlow {
       ..._pieces(e.leftHandSide),
       ..._pieces(e.rightHandSide),
     ],
+    // `buf.toString()`：StringBuffer 按追加顺序摊开。
+    MethodInvocation(:final SimpleIdentifier methodName)
+        when methodName.name == 'toString' =>
+      _bufferPieces(receiverOf(e)) ?? <Object>[e],
     _ => <Object>[e],
   };
+
+  /// 正在摊开的 StringBuffer（防 `b.write(b.toString())` 这种自引用无限展开）。
+  final Set<AstNode> _expandingBuffers = <AstNode>{};
+
+  /// [buffer] 是 StringBuffer 时它按追加顺序摊平的片段：级联
+  /// （`StringBuffer()..write(a)..write('/')`），或取值全是 StringBuffer 构造 / 对它的
+  /// `write` 调用的变量（按源码顺序）；不是 StringBuffer 是 null。
+  List<Object>? _bufferPieces(Expression? buffer) {
+    if (buffer == null) return null;
+    final Expression b = buffer.unParenthesized;
+    if (!_expandingBuffers.add(b)) return null;
+    try {
+      if (b is SimpleIdentifier) {
+        final List<List<Object>?> parts = <List<Object>?>[
+          for (final Expression v in valuesOf(b)) _writePieces(v),
+        ];
+        if (parts.isEmpty || parts.any((List<Object>? x) => x == null)) {
+          return null;
+        }
+        return <Object>[for (final List<Object>? x in parts) ...x!];
+      }
+      return _writePieces(b);
+    } finally {
+      _expandingBuffers.remove(b);
+    }
+  }
+
+  /// StringBuffer 的一个取值贡献的片段：构造（首个实参）、级联（目标 + 各段 write）、
+  /// `write` 调用（实参）；不是这几种是 null。
+  List<Object>? _writePieces(Expression v) {
+    final Expression x = v.unParenthesized;
+    switch (x) {
+      case CascadeExpression(
+        :final Expression target,
+        :final NodeList<Expression> cascadeSections,
+      ):
+        final List<Object>? head = _writePieces(target);
+        if (head == null) return null;
+        return <Object>[
+          ...head,
+          for (final Expression s in cascadeSections)
+            if (s is MethodInvocation &&
+                _bufferWrites.contains(s.methodName.name) &&
+                s.argumentList.arguments.isNotEmpty)
+              ..._pieces(s.argumentList.arguments.first.argumentExpression),
+        ];
+      case MethodInvocation(:final SimpleIdentifier methodName)
+          when _bufferWrites.contains(methodName.name) ||
+              methodName.name == 'StringBuffer':
+        final List<Argument> args = x.argumentList.arguments;
+        return args.isEmpty
+            ? <Object>[]
+            : _pieces(args.first.argumentExpression);
+      case InstanceCreationExpression()
+          when x.constructorName.type.name.lexeme == 'StringBuffer':
+        final List<Argument> args = x.argumentList.arguments;
+        return args.isEmpty
+            ? <Object>[]
+            : _pieces(args.first.argumentExpression);
+      default:
+        return null;
+    }
+  }
 
   /// [e] 是「非常量的值 + 分隔符」：摊平后（[_pieces]）某个非常量的值后面紧跟着以
   /// 分隔符起头的片段——字面量 `/` / `\`、分隔符表达式（`p.separator`、
@@ -786,7 +1020,7 @@ final class _ValueFlow {
     if (piece is String) return _startsWithSlash(piece);
     final Expression e = piece as Expression;
     if (!seen.add(e)) return false;
-    if (_isSeparator(e)) return true;
+    if (_isSeparator(e) || _isSeparatorLike(e)) return true;
     final List<Object> pieces = _pieces(e);
     if (pieces.length != 1 || !identical(pieces.single, e)) {
       return pieces.isNotEmpty && _leadsWithSeparator(pieces.first, seen);
@@ -989,6 +1223,18 @@ final class _LocalScan extends RecursiveAstVisitor<void> {
     }
     super.visitAssignmentExpression(node);
   }
+
+  // `buf.write(x)` / `buf..write(x)`：追加的内容也是 buf 的一个取值。
+  @override
+  void visitMethodInvocation(MethodInvocation node) {
+    final Expression? r = receiverOf(node);
+    if (_bufferWrites.contains(node.methodName.name) &&
+        r is SimpleIdentifier &&
+        r.name == name) {
+      values.add(node);
+    }
+    super.visitMethodInvocation(node);
+  }
 }
 
 /// 函数体返回的表达式（`=> e`、`return e;`；不进嵌套的函数字面量）。
@@ -1038,27 +1284,53 @@ final class _DeclarationIndex extends RecursiveAstVisitor<void> {
     super.visitVariableDeclaration(node);
   }
 
-  // getter（`String get _canon => p.canonicalize(d)`）读起来就是字段：返回值算它的取值。
+  /// 本文件声明的函数 / 方法的返回值：getter（`String get _canon => …`）读起来就是字段，
+  /// 记进 [_ValueFlow.unitValues]；普通函数 / 方法（`String canon(String d) => …`）
+  /// 记进 [_ValueFlow.unitFunctions]，调用处取它的返回值。setter 不产出值。
+  void _addReturns(String name, FunctionBody body, {required bool getter}) {
+    final Map<String, List<Expression>> target = getter
+        ? flow.unitValues
+        : flow.unitFunctions;
+    target
+        .putIfAbsent(name, () => <Expression>[])
+        .addAll(_returnedExpressions(body));
+  }
+
   @override
   void visitMethodDeclaration(MethodDeclaration node) {
-    if (node.isGetter) {
-      for (final Expression e in _returnedExpressions(node.body)) {
-        _add(node.name.lexeme, e);
-      }
+    if (!node.isSetter) {
+      _addReturns(node.name.lexeme, node.body, getter: node.isGetter);
     }
     super.visitMethodDeclaration(node);
   }
 
   @override
   void visitFunctionDeclaration(FunctionDeclaration node) {
-    if (node.isGetter) {
-      for (final Expression e in _returnedExpressions(
+    if (!node.isSetter) {
+      _addReturns(
+        node.name.lexeme,
         node.functionExpression.body,
-      )) {
-        _add(node.name.lexeme, e);
-      }
+        getter: node.isGetter,
+      );
     }
     super.visitFunctionDeclaration(node);
+  }
+
+  // `buf.write(x)` / `this.buf.write(x)`：字段 StringBuffer 的追加内容也是它的取值。
+  @override
+  void visitMethodInvocation(MethodInvocation node) {
+    if (_bufferWrites.contains(node.methodName.name)) {
+      final Expression? r = receiverOf(node);
+      final String? name = switch (r) {
+        SimpleIdentifier(:final String name) => name,
+        PropertyAccess(:final SimpleIdentifier propertyName)
+            when receiverOf(r) is ThisExpression =>
+          propertyName.name,
+        _ => null,
+      };
+      if (name != null) _add(name, node);
+    }
+    super.visitMethodInvocation(node);
   }
 
   @override
