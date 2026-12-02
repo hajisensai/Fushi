@@ -101,7 +101,7 @@ const Map<String, int> regexDartSourceCaptureLedger = <String, int>{
   'test/pages/texthooker_window_picker_guard_test.dart': 1,
   'test/pages/video_network_mount_sync_io_guard_test.dart': 2,
   'test/pages/video_secondary_subtitle_anchor_wiring_guard_test.dart': 2,
-  'test/platform/platform_channel_manifest_guard_test.dart': 39,
+  'test/platform/platform_channel_manifest_guard_test.dart': 38,
   'test/prefs/prefs_single_cache_guard_test.dart': 1,
   'test/reader/lyrics_highlight_color_test.dart': 1,
   'test/reader/reader_image_multicol_fit_guard_test.dart': 2,

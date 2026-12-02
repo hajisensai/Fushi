@@ -1,3 +1,5 @@
+// tests-for-changes: fushi/lib/src/**
+
 import 'dart:io';
 
 import 'package:analyzer/dart/analysis/utilities.dart';

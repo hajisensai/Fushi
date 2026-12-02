@@ -1,3 +1,7 @@
+// tests-for-changes: fushi/lib/**
+// tests-for-changes: packages/*/lib/**
+// tests-for-changes: packages/*/*
+
 import 'dart:convert';
 import 'dart:io';
 

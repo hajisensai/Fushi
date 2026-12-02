@@ -1,3 +1,5 @@
+// tests-for-changes: fushi/android/app/src/test/kotlin/**
+
 import 'dart:io';
 
 import 'package:test/test.dart';

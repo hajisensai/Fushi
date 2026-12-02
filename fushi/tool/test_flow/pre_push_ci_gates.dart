@@ -1,3 +1,7 @@
+// tests-for-changes: *
+// (_expandGlob lists the step's directory for a CI command's glob; a step
+// without `working-directory` runs at the repository root, so that listing is
+// the root's own files -- files only, subdirectories do not change it.)
 // The ledger between CI and tool/pre_push_check.dart: every job that runs on
 // each push to a pull request, and for each of its `run:` steps whether a
 // local run reproduces it (and as which pre-push step) or why it cannot.
@@ -17,6 +21,7 @@
 import 'dart:io';
 
 import 'ci_workflows.dart';
+import 'git_bash.dart';
 
 /// The steps of pre_push_check that reproduce a CI step, in the order a run
 /// executes them inside their lane (pre_push_gate_plan.dart).
@@ -521,23 +526,6 @@ RegExp? ciConfigGuardPattern(Map<String, CiWorkflow> workflows) {
     if (m != null) return RegExp(m.group(1)!);
   }
   return null;
-}
-
-/// Git Bash on Windows (a bare `bash` there is System32's WSL launcher),
-/// `bash` elsewhere.
-String resolveBash() {
-  if (!Platform.isWindows) return 'bash';
-  final ProcessResult where = Process.runSync('where', <String>['git']);
-  for (final String line in '${where.stdout}'.split(RegExp(r'\r?\n'))) {
-    if (line.trim().isEmpty) continue;
-    Directory dir = File(line.trim()).parent;
-    for (int i = 0; i < 3; i++) {
-      final File bash = File('${dir.path}/bin/bash.exe');
-      if (bash.existsSync()) return bash.path;
-      dir = dir.parent;
-    }
-  }
-  return 'bash';
 }
 
 /// The shells a local run can stand in for: the script is command lines,

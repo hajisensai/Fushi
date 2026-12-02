@@ -1,3 +1,5 @@
+// tests-for-changes: fushi/lib/**
+// tests-for-changes: packages/fushi_engine/lib/**
 // 有声书字幕格式只有一份真相源（kAudiobookSubtitleExtensions）：各入口引用它而不是
 // 各写一份。此前同一组 srt/lrc/vtt/ass/ssa 手抄了七处，加一种格式就得记得改七处。
 import 'dart:io';

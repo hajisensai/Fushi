@@ -1,3 +1,4 @@
+// tests-for-changes: fushi/test/**
 // 守卫：golden-tests.yml 的「golden 只能放在 test/goldens」那一步真能抓到所有写法。
 //
 // 背景（BUG-3494）：golden workflow 只跑 `flutter test --tags golden test/goldens`，

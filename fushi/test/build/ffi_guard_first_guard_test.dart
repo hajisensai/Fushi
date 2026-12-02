@@ -1,3 +1,10 @@
+// tests-for-changes: fushi/lib/**
+// tests-for-changes: native/*
+// tests-for-changes: native/*/src/**
+// tests-for-changes: packages/*/lib/**
+// tests-for-changes: native/*/*
+// tests-for-changes: packages/*/*
+
 import 'dart:io';
 
 import 'package:analyzer/dart/analysis/utilities.dart';

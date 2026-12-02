@@ -1,3 +1,9 @@
+// tests-for-changes: fushi/lib/**
+// tests-for-changes: packages/fushi_anki/lib/**
+// tests-for-changes: packages/fushi_audio/lib/**
+// tests-for-changes: packages/fushi_core/lib/**
+// tests-for-changes: packages/fushi_dictionary/lib/**
+// tests-for-changes: packages/fushi_platform/lib/**
 // 命名统一轮 G8 + BUG-1122：单一 MIME 映射表守卫。
 //
 // 6 份「扩展名 → MIME」switch 副本收敛到 fushi_core `kMimeTypeByExtension`：

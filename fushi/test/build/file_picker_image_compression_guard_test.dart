@@ -1,3 +1,5 @@
+// tests-for-changes: fushi/lib/**
+
 /// 守卫（BUG-3601 复查 / 反馈 WkL9BvD7Z9）：`pickFiles(type: FileType.image)` 必须显式
 /// `allowCompression: false`。
 ///

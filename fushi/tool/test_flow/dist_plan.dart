@@ -232,9 +232,11 @@ SuiteRequirement scanSuiteRequirement(String source) {
       if (what.isWord('isMacOS')) platforms.add(DistPlatform.macos);
     }
     // `Platform.operatingSystem == 'windows'` is the same check written
-    // another way.
+    // another way; `!= 'windows'` pins like `!Platform.isWindows` does: the
+    // platform compared with is where the code differs (2026-12-03, review
+    // nit of #4821).
     final ({String os, bool not, int from, int to})? cmp = _osCompared(toks, i);
-    if (cmp != null && !cmp.not && !gated.contains(cmp.from)) {
+    if (cmp != null && !gated.contains(cmp.from)) {
       final DistPlatform? p = _platformNamed(cmp.os);
       if (p != null && kDistPinnablePlatforms.contains(p)) platforms.add(p);
     }

@@ -1,3 +1,8 @@
+// tests-for-changes: fushi/lib/src/media/kavita/**
+// tests-for-changes: fushi/lib/src/media/manga/kavita/**
+// tests-for-changes: fushi/lib/src/pages/implementations/kavita/**
+// tests-for-changes: packages/fushi_engine/lib/media/kavita/**
+
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';

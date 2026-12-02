@@ -1,3 +1,4 @@
+// tests-for-changes: fushi/assets/transforms/**
 // BUG-2038：查词弹窗上的词形变化语法说明只有英文，不跟界面语言走。
 //
 // 说明原文来自 assets/transforms/<lang>.json 的 description（上游 Yomitan 文案），

@@ -1,3 +1,8 @@
+// 扫描面：`git -C <仓库根> ls-files -- <_roots>` 列下面登记的各棵树（找建目录链接的脚本 / 源码）。
+// tests-for-changes: fushi/tool/** fushi/lib/** fushi/windows/** fushi/linux/**
+// tests-for-changes: fushi/macos/** fushi/android/** fushi/ios/** tool/** ci/**
+// tests-for-changes: .github/** packages/** native/**
+
 import 'dart:io';
 
 import 'package:test/test.dart';

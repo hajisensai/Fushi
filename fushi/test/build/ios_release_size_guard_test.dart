@@ -1,3 +1,4 @@
+// tests-for-changes: native/**
 // iOS 出包体积的两道闸（BUG-4655 / BUG-4656）：
 //   * 两条 iOS 出包命令都 `--split-debug-info`（不混淆），拆出来的 Dart 符号按序号存 artifact，
 //     与 dSYM 同保留期——没有它诊断里的 Dart 栈还原不了；
