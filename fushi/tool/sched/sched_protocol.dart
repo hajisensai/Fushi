@@ -215,7 +215,11 @@ const int kSchedProtocol = 1;
 /// the slot's lock and an install keeps every pinned version; a machine
 /// whose steps cannot start (no perl) says so in its log and --status, and
 /// its remotes are not reported unreachable.
-const int kSchedGeneration = 26;
+///
+/// 27: a suite's placement reads `Platform.operatingSystem != 'x'` outside
+/// a test's gate like `!Platform.isX`: it pins to the platform compared
+/// with, as `==` does (dist_plan.dart scanSuiteRequirement).
+const int kSchedGeneration = 27;
 
 /// How long a `placeable` question waits for remote nodes not yet probed
 /// (a daemon just started) before it is answered with what is known.
