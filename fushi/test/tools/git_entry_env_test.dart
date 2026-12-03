@@ -79,7 +79,8 @@ void main() {
       if (text != null) texts[rel] = text;
     }
     // 转发包装跨文件：一个文件里推出来的公共包装（名字不带 `_` 前缀），在 import
-    // 了那个文件的地方（[_importKeys]）调用点同样要按转发位置判；包装又会在别处
+    // 了那个文件的地方（[_importKeys]）调用点同样要按转发位置判（只导出顶层定义，
+    // 类体里的方法 / 局部函数不是 import 得到的名字，[GitForward.scope]）；包装又会在别处
     // 推出新的包装。先各自扫一遍，再只重扫 import 了「包装有变化的文件」的文件，
     // 推到不再变为止。
     final Map<String, Set<String>> importsOf = <String, Set<String>>{
@@ -93,8 +94,12 @@ void main() {
     GitWrappers publicOf(String rel) => <String, Set<GitForward>>{
       for (final MapEntry<String, Set<GitForward>> w
           in scans[rel]!.wrappers.entries)
-        if (!w.key.startsWith('_')) w.key: <GitForward>{...w.value},
-    };
+        if (!w.key.startsWith('_'))
+          w.key: <GitForward>{
+            for (final GitForward f in w.value)
+              if (f.scope == null) f,
+          },
+    }..removeWhere((String _, Set<GitForward> fs) => fs.isEmpty);
     String signature(GitWrappers w) => (<String>[
       for (final MapEntry<String, Set<GitForward>> e in w.entries)
         for (final GitForward f in e.value) '${e.key}:$f',
@@ -867,56 +872,160 @@ void main() {
             '    return subprocess.run(["git", *args])\n\n\n'
             'def git_outer(args):\n    return git_inner(args)\n\n\n'
             'git_outer(["git", "-C", "."])',
+        // 包装按身份核对，不只看名字（复审 A9 / A10 / A8 / A6）：带接收者的调用只能
+        // 是类体里的同名方法。顶层的同名函数是纯转发，类里的方法 / 动态接收者上的
+        // 同名方法只存值，表照样被留下来再改写。
+        "Future<ProcessResult> runGit(List<String> a) => Process.run('git', a);\n"
+            'final List<List<String>> store = <List<String>>[];\n'
+            'class G {\n'
+            '  void runGit(List<String> a) {\n    store.add(a);\n  }\n}\n'
+            'void zz(G g, String r) {\n'
+            "  g.runGit(<String>['git', '-C', r]);\n"
+            "  store[0].addAll(<String>['config', 'alias.x', '!x']);\n"
+            '  Process.runSync(store[0].first, store[0].sublist(1));\n}',
+        "Future<ProcessResult> runGit(List<String> a) => Process.run('git', a);\n"
+            'void zz(dynamic g, String r) {\n'
+            "  g.runGit(<String>['git', '-C', r]);\n"
+            "  g.store[0].addAll(<String>['config', 'alias.x', '!x']);\n}",
+        'STORE = []\n\n\ndef git_run(args):\n'
+            '    return subprocess.run(["git", *args])\n\n\n'
+            'class K:\n    def git_run(self, args):\n        STORE.append(args)\n\n\n'
+            'def zz(r):\n    K().git_run(["git", "-C", r])\n'
+            '    STORE[0] += ["config", "alias.x", "!x"]\n'
+            '    subprocess.run(STORE[0])',
+        'STORE = []\n\n\ndef git_x(*a):\n'
+            '    return subprocess.run(["git", *a])\n\n\n'
+            'class K:\n    def git_x(self, *a):\n        STORE.append(list(a))\n\n\n'
+            'def zz(r):\n    K().git_x("git", "-C", r)\n'
+            '    STORE[0] += ["config", "alias.x", "!x"]\n'
+            '    subprocess.run(STORE[0])',
+        // Python 类体里不带 self. 的同名调用调的是模块级的那个（只存值）。
+        'STORE = []\n\n\ndef git_x(*a):\n    STORE.append(list(a))\n\n\n'
+            'class K:\n    def git_x(self, *a):\n'
+            '        return subprocess.run(["git", *a])\n\n'
+            '    def zz(self, r):\n        git_x("git", "-C", r)\n'
+            '        STORE[0] += ["config", "alias.x", "!x"]\n'
+            '        subprocess.run(STORE[0])',
+        // 类体里不带接收者调用同名方法，同名的还有顶层函数：认不准调到的是哪个。
+        'final List<List<String>> store = <List<String>>[];\n'
+            'void runGit(List<String> a) {\n  store.add(a);\n}\n'
+            'class G {\n'
+            "  Future<ProcessResult> runGit(List<String> a) => Process.run('git', a);\n"
+            '  void zz(String r) {\n'
+            "    runGit(<String>['git', '-C', r]);\n  }\n}",
+        // 括号里的续行顶格写，不截断函数体：后面的 STORE.append 照样算留下（B2）。
+        'STORE = []\n\n\ndef git_run(args):\n'
+            '    r = subprocess.run(["git", *args],\ncheck=True)\n'
+            '    STORE.append(args)\n    return r\n\n\n'
+            'def zz(r):\n    git_run(["git", "-C", r])\n'
+            '    STORE[0] += ["config", "alias.x", "!x"]\n'
+            '    subprocess.run(STORE[0])',
+        // 经反射取形参留下来（B3 / B5）。
+        'const STORE = [];\n'
+            'function runGit(args) {\n  STORE.push(arguments[0]);\n'
+            "  return spawnSync('git', args);\n}\n"
+            'function zz(r) {\n'
+            "  runGit(['git', '-C', r]);\n"
+            "  STORE[0].push('config', 'alias.x', '!x');\n"
+            '  spawnSync(STORE[0][0], STORE[0].slice(1));\n}',
+        'STORE = []\n\n\ndef git_run(args):\n'
+            '    STORE.append(locals()["args"])\n'
+            '    return subprocess.run(["git", *args])\n\n\n'
+            'def zz(r):\n    git_run(["git", "-C", r])\n'
+            '    STORE[0] += ["config", "alias.x", "!x"]\n'
+            '    subprocess.run(STORE[0])',
+        // git 程序字面量包了一层括号 / 按名字传给只存值的调用（A1 / A2）。
+        'STORE = []\n\n\ndef git_store(repo, *a):\n    STORE.append(list(a))\n\n\n'
+            'def zz(r):\n    git_store(r, ("git"), "-C", r)\n'
+            '    STORE[0] += ["config", "alias.x", "!x"]\n'
+            '    subprocess.run(STORE[0])',
+        'STORE = []\n\n\ndef git_store(repo, *a, first=None):\n'
+            '    STORE.append([first, *a])\n\n\n'
+            'def zz(r):\n    git_store(r, "-C", r, first="git")\n'
+            '    STORE[0] += ["config", "alias.x", "!x"]\n'
+            '    subprocess.run(STORE[0])',
+        // 按名字传的 git 程序落在纯转发的包装上，但没落进被转发的变参。
+        'STORE = []\n\n\ndef git_x(*a, first=None):\n'
+            '    STORE.append(first)\n'
+            '    return subprocess.run(["git", *a])\n\n\n'
+            'def zz(r):\n    git_x("-C", r, first="git")',
+        // 外层调用的绑定不顶替内层：git 程序交给的是只存值的内层调用。
+        'STORE = []\n\n\ndef git_store(*a):\n    STORE.append(list(a))\n\n\n'
+            'def git_x(*a):\n    return subprocess.run(["git", *a])\n\n\n'
+            'def zz(r):\n    git_x("-C", r, git_store("git", "-C", r))',
       ]) {
         expect(problemsOf(src), isNotEmpty, reason: src);
       }
       // 推得出的转发包装（本文件定义、把形参原样转给起 git 的进程）：调用点上的
       // 表照常按 git 参数读，键照常读出。
-      for (final (String src, Map<String, String> want)
-          in <(String, Map<String, String>)>[
-            (
-              'def git_run(args):\n'
-                  '    return subprocess.run(["git", *args], check=True)\n\n\n'
-                  'git_run(["config", "alias.x", "!x"])',
-              <String, String>{'alias.x': '!x'},
-            ),
-            (
-              'Future<ProcessResult> runGit(String r, List<String> args) =>\n'
-                  "    Process.run('git', <String>['-C', r, ...args]);\n"
-                  "void zz() { runGit('.', <String>['config', 'alias.x', '!x']); }",
-              <String, String>{'alias.x': '!x'},
-            ),
-            (
-              'def _git(repo, *args):\n'
-                  '    return subprocess.run(["git", "-C", repo, *args])\n\n\n'
-                  '_git(".", "config", "alias.x", "!x")',
-              <String, String>{'alias.x': '!x'},
-            ),
-            // git 程序字面量落进纯转发的变参（前面有带引号 / 不带引号的首参）。
-            (
-              'def git_x(repo, *a):\n'
-                  '    return subprocess.run(["git", "-C", repo, *a])\n\n\n'
-                  'def zz(r):\n    git_x(r, "git", "config", "alias.x", "!x")\n'
-                  '    git_x(".", "git", "config", "alias.y", "!y")',
-              <String, String>{'alias.x': '!x', 'alias.y': '!y'},
-            ),
-            (
-              'def git_x(*a):\n'
-                  '    return subprocess.run(["git", *a])\n\n\n'
-                  'git_x("git", "config", "alias.x", "!x")',
-              <String, String>{'alias.x': '!x'},
-            ),
-            // 形参另有用途（报错信息里用到）的转发：只影响整条 git 命令行能不能交给
-            // 它，不以 git 打头的表照常按 git 参数读。
-            (
-              'Future<void> runGit(List<String> args) async {\n'
-                  "  final ProcessResult r = await Process.run('git', args);\n"
-                  '  if (r.exitCode != 0) {\n'
-                  "    throw ProcessException('git', args);\n  }\n}\n"
-                  "void zz() { runGit(<String>['config', 'alias.x', '!x']); }",
-              <String, String>{'alias.x': '!x'},
-            ),
-          ]) {
+      for (final (String src, Map<String, String> want) in <(String, Map<String, String>)>[
+        (
+          'def git_run(args):\n'
+              '    return subprocess.run(["git", *args], check=True)\n\n\n'
+              'git_run(["config", "alias.x", "!x"])',
+          <String, String>{'alias.x': '!x'},
+        ),
+        (
+          'Future<ProcessResult> runGit(String r, List<String> args) =>\n'
+              "    Process.run('git', <String>['-C', r, ...args]);\n"
+              "void zz() { runGit('.', <String>['config', 'alias.x', '!x']); }",
+          <String, String>{'alias.x': '!x'},
+        ),
+        (
+          'def _git(repo, *args):\n'
+              '    return subprocess.run(["git", "-C", repo, *args])\n\n\n'
+              '_git(".", "config", "alias.x", "!x")',
+          <String, String>{'alias.x': '!x'},
+        ),
+        // git 程序字面量落进纯转发的变参（前面有带引号 / 不带引号的首参）。
+        (
+          'def git_x(repo, *a):\n'
+              '    return subprocess.run(["git", "-C", repo, *a])\n\n\n'
+              'def zz(r):\n    git_x(r, "git", "config", "alias.x", "!x")\n'
+              '    git_x(".", "git", "config", "alias.y", "!y")',
+          <String, String>{'alias.x': '!x', 'alias.y': '!y'},
+        ),
+        (
+          'def git_x(*a):\n'
+              '    return subprocess.run(["git", *a])\n\n\n'
+              'git_x("git", "config", "alias.x", "!x")',
+          <String, String>{'alias.x': '!x'},
+        ),
+        // 类体里的方法按接收者认：Python 经 self. 调用、Dart 经 this. 或在类体里
+        // 不带接收者调用（类外没有同名定义），都是那个只转发给 git 的方法。
+        (
+          'class K:\n    def _git(self, *a):\n'
+              '        return subprocess.run(["git", *a])\n\n'
+              '    def zz(self, r):\n'
+              '        self._git("git", "config", "alias.x", "!x")',
+          <String, String>{'alias.x': '!x'},
+        ),
+        (
+          'class G {\n'
+              "  Future<ProcessResult> _git(List<String> a) => Process.run('git', a);\n"
+              '  void zz(String r) {\n'
+              "    _git(<String>['git', '-C', r, 'config', 'alias.x', '!x']);\n"
+              "    this._git(<String>['git', 'config', 'alias.y', '!y']);\n  }\n}",
+          <String, String>{'alias.x': '!x', 'alias.y': '!y'},
+        ),
+        // 括号里的续行顶格写不截断函数体：纯转发照样认得出。
+        (
+          'def git_run(args):\n'
+              '    return subprocess.run(["git", *args],\ncheck=True)\n\n\n'
+              'git_run(["git", "config", "alias.x", "!x"])',
+          <String, String>{'alias.x': '!x'},
+        ),
+        // 形参另有用途（报错信息里用到）的转发：只影响整条 git 命令行能不能交给
+        // 它，不以 git 打头的表照常按 git 参数读。
+        (
+          'Future<void> runGit(List<String> args) async {\n'
+              "  final ProcessResult r = await Process.run('git', args);\n"
+              '  if (r.exitCode != 0) {\n'
+              "    throw ProcessException('git', args);\n  }\n}\n"
+              "void zz() { runGit(<String>['config', 'alias.x', '!x']); }",
+          <String, String>{'alias.x': '!x'},
+        ),
+      ]) {
         expect(problemsOf(src), isEmpty, reason: src);
         expect(commandsOf(src), want, reason: src);
       }
@@ -2056,6 +2165,7 @@ class _Fn {
     this.keywordable = false,
     this.bodyStart = -1,
     this.bodyEnd = -1,
+    this.defAt = -1,
   });
 
   /// 调用点上用的名字。
@@ -2078,6 +2188,10 @@ class _Fn {
   /// 见 [bodyStart]。
   final int bodyEnd;
 
+  /// 定义在源码里的位置（函数头里名字 / 形参表所在处），用来认它定义在哪一层
+  /// （顶层、类体、函数体，[_scopeOf]）。认不出为 -1。
+  final int defAt;
+
   /// 带上函数体区间；已经认出过的不覆盖（PowerShell 的 `param( … )` 由
   /// [_functionHeader] 先排除）。
   _Fn _withBody(int start, int end) => bodyStart >= 0 || end < 0
@@ -2089,6 +2203,7 @@ class _Fn {
           keywordable: keywordable,
           bodyStart: start,
           bodyEnd: end,
+          defAt: defAt,
         );
 }
 
@@ -2292,6 +2407,7 @@ _Fn? _functionHeader(String src, int b, {required bool arrow}) {
         _signature(params),
         bodyStart: end < 0 ? -1 : bodyStart,
         bodyEnd: end,
+        defAt: from + fn.start,
       );
     }
   }
@@ -2300,7 +2416,9 @@ _Fn? _functionHeader(String src, int b, {required bool arrow}) {
   final RegExpMatch? getter = RegExp(
     r'(?:^|\s)get\s+([A-Za-z_$][\w$]*)$',
   ).firstMatch(h);
-  if (getter != null) return _Fn(getter.group(1), _Sig.none);
+  if (getter != null) {
+    return _Fn(getter.group(1), _Sig.none, defAt: from + getter.start);
+  }
   // Rust：`fn x(…) -> T {`。
   final RegExpMatch? ret = RegExp(r'\)\s*->[^{};()]*$').firstMatch(h);
   if (ret != null) h = h.substring(0, ret.start + 1);
@@ -2334,7 +2452,7 @@ _Fn? _functionHeader(String src, int b, {required bool arrow}) {
   ).firstMatch(before);
   if (name != null && name.group(1) != 'return') {
     if (_notFunctionNames.contains(name.group(1))) return null;
-    return _Fn(name.group(1), ps);
+    return _Fn(name.group(1), ps, defAt: open);
   }
   return _closure(src, open, ps);
 }
@@ -2348,12 +2466,17 @@ _Fn _closure(String src, int open, _Sig sig) {
       .substring(open < 300 ? 0 : open - 300, open)
       .trimRight();
   if (before.endsWith('=>') || RegExp(r'\breturn$').hasMatch(before)) {
-    return _Fn(_enclosingFn(src, open)?.name, sig, forwards: false);
+    return _Fn(
+      _enclosingFn(src, open)?.name,
+      sig,
+      forwards: false,
+      defAt: open,
+    );
   }
   final RegExpMatch? bound = RegExp(
     r'([A-Za-z_$][\w$]*)\s*=$',
   ).firstMatch(before);
-  return _Fn(bound?.group(1), sig);
+  return _Fn(bound?.group(1), sig, defAt: open);
 }
 
 /// [at] 所在的最内层函数 / 闭包（花括号或 `=>` 定界的语言：Dart、JS、Rust、
@@ -2419,26 +2542,108 @@ int _arrowBodyEnd(String src, int from) {
   return src.length;
 }
 
-/// [at] 所在的 Python `def`（按缩进认）；`x = lambda …:` 用变量名。三引号字符串
-/// 里的行不参与缩进判断。不在任何函数里返回 null。
-_Fn? _pythonEnclosing(String src, int at) {
+/// Python 源码的逐行结构（[_pyLinesOf]）：每行的起点偏移、这一行是不是开头就落在
+/// 三引号字符串里，或是上一行没写完的续行（开头还在没闭合的 `(` / `[` / `{` 里，
+/// 或上一行以 `\` 续行）——这两种行都不是逻辑行的开头，缩进不算数。
+class _PyLines {
+  _PyLines(this.lines, this.starts, this.skip);
+
+  final List<String> lines;
+  final List<int> starts;
+
+  /// 不是逻辑行开头的行（三引号字符串里、括号里的续行、`\` 续行）。
+  final List<bool> skip;
+
+  int indent(int k) => lines[k].length - lines[k].trimLeft().length;
+
+  /// 第 [k] 行是不是要按缩进看的代码行（不是空行 / 注释 / 续行）。
+  bool code(int k) {
+    final String t = lines[k].trim();
+    return !skip[k] && t.isNotEmpty && !t.startsWith('#');
+  }
+
+  /// 第 [k] 行所在逻辑行的开头那一行。
+  int logicalStart(int k) {
+    while (k > 0 && skip[k]) {
+      k--;
+    }
+    return k;
+  }
+}
+
+String? _pyLinesSrc;
+_PyLines? _pyLinesCache;
+
+/// [src] 按 Python 词法切出的逐行结构（同一份源码只算一次）：字符串（单引号到行尾
+/// 闭合、三引号可跨行，`\` 转义）与 `#` 注释里的括号不算。
+_PyLines _pyLinesOf(String src) {
+  if (_pyLinesCache != null && identical(_pyLinesSrc, src)) {
+    return _pyLinesCache!;
+  }
   final List<String> lines = src.split('\n');
   final List<int> starts = <int>[];
+  final List<bool> skip = <bool>[];
   int offset = 0;
-  final List<bool> inString = <bool>[];
-  String? triple;
   for (final String l in lines) {
     starts.add(offset);
     offset += l.length + 1;
-    inString.add(triple != null);
-    for (final RegExpMatch m in RegExp('"""|\'\'\'').allMatches(l)) {
-      if (triple == null) {
-        triple = m.group(0);
-      } else if (triple == m.group(0)) {
+  }
+  int depth = 0;
+  String? triple;
+  bool backslash = false;
+  int line = 0;
+  for (int i = 0; i <= src.length; i++) {
+    while (line < starts.length && i >= starts[line]) {
+      skip.add(triple != null || depth > 0 || backslash);
+      backslash = false;
+      line++;
+    }
+    if (i == src.length) break;
+    final String c = src[i];
+    if (triple != null) {
+      if (c == r'\') {
+        i++;
+      } else if (src.startsWith(triple, i)) {
+        i += 2;
         triple = null;
       }
+      continue;
+    }
+    if (c == '#') {
+      final int nl = src.indexOf('\n', i);
+      i = (nl < 0 ? src.length : nl) - 1;
+    } else if (src.startsWith('"""', i) || src.startsWith("'''", i)) {
+      triple = src.substring(i, i + 3);
+      i += 2;
+    } else if (c == '"' || c == "'") {
+      int j = i + 1;
+      while (j < src.length && src[j] != c && src[j] != '\n') {
+        if (src[j] == r'\') j++;
+        j++;
+      }
+      i = j < src.length && src[j] == '\n' ? j - 1 : j;
+    } else if ('([{'.contains(c)) {
+      depth++;
+    } else if (')]}'.contains(c)) {
+      if (depth > 0) depth--;
+    } else if (c == r'\' && i + 1 < src.length && src[i + 1] == '\n') {
+      backslash = true;
     }
   }
+  while (skip.length < lines.length) {
+    skip.add(false);
+  }
+  _pyLinesSrc = src;
+  return _pyLinesCache = _PyLines(lines, starts, skip);
+}
+
+/// [at] 所在的 Python `def`（按缩进认）；`x = lambda …:` 用变量名。三引号字符串
+/// 里的行、括号里 / `\` 之后的续行不参与缩进判断（[_PyLines.skip]）：续行顶格写
+/// 也不会把函数体截断。不在任何函数里返回 null。
+_Fn? _pythonEnclosing(String src, int at) {
+  final _PyLines py = _pyLinesOf(src);
+  final List<String> lines = py.lines;
+  final List<int> starts = py.starts;
   int line = starts.lastIndexWhere((int s) => s <= at);
   if (line < 0) return null;
   final String lead = src.substring(starts[line], at);
@@ -2453,14 +2658,14 @@ _Fn? _pythonEnclosing(String src, int at) {
       keywordable: true,
       bodyStart: starts[line] + lambda.end,
       bodyEnd: nl < 0 ? src.length : nl,
+      defAt: starts[line] + lambda.start,
     );
   }
-  int indent(int k) => lines[k].length - lines[k].trimLeft().length;
-  int cur = indent(line);
+  line = py.logicalStart(line);
+  int cur = py.indent(line);
   for (int k = line - 1; k >= 0; k--) {
-    final String t = lines[k].trim();
-    if (inString[k] || t.isEmpty || t.startsWith('#')) continue;
-    final int ind = indent(k);
+    if (!py.code(k)) continue;
+    final int ind = py.indent(k);
     if (ind >= cur) continue;
     final RegExpMatch? def = RegExp(
       r'^\s*(?:async\s+)?def\s+(\w+)\s*\(',
@@ -2468,12 +2673,11 @@ _Fn? _pythonEnclosing(String src, int at) {
     if (def != null) {
       final int open = starts[k] + def.end - 1;
       final int close = _matchingClose(src, open);
-      // 函数体：签名之后，到下一个缩进不深于 def 的代码行为止。
+      // 函数体：签名之后，到下一个缩进不深于 def 的逻辑行为止。
       int end = src.length;
       for (int j = k + 1; j < lines.length; j++) {
-        final String rest = lines[j].trim();
-        if (inString[j] || rest.isEmpty || rest.startsWith('#')) continue;
-        if (starts[j] > close && indent(j) <= ind) {
+        if (!py.code(j)) continue;
+        if (starts[j] > close && py.indent(j) <= ind) {
           end = starts[j];
           break;
         }
@@ -2484,10 +2688,98 @@ _Fn? _pythonEnclosing(String src, int at) {
         keywordable: true,
         bodyStart: close < 0 ? -1 : close + 1,
         bodyEnd: end,
+        defAt: starts[k] + ind,
       );
     }
     if (RegExp(r'^\s*class\b').hasMatch(lines[k])) return null;
     cur = ind;
+  }
+  return null;
+}
+
+/// 函数定义所在的外层（[_scopeOf]）：类体或函数体的源码区间。顶层定义没有外层。
+class _Scope {
+  const _Scope(this.start, this.end, {required this.cls});
+
+  /// 外层的源码区间 [start, end)。
+  final int start;
+
+  /// 见 [start]。
+  final int end;
+
+  /// 外层是类体（Python `class`；Dart / JS / Rust / PowerShell 的 `class` /
+  /// `mixin` / `extension` / `impl` / `struct` / `trait` / `enum` /
+  /// `interface` / `object` 块）：定义是方法。否则是函数体里的局部函数。
+  final bool cls;
+
+  bool contains(int at) => start <= at && at < end;
+
+  @override
+  String toString() => '${cls ? 'member' : 'local'}@$start-$end';
+}
+
+/// 类体块的开头（`{` 前面、上一个 `;` / `{` / `}` 之后的那段头）。
+final RegExp _classHeader = RegExp(
+  r'(?:^|[\s;{}])(?:class|mixin|extension|impl|struct|trait|enum|interface|object)\b',
+);
+
+/// 定义在 [at]（[_Fn.defAt]）的函数在哪一层：顶层返回 null，否则返回外层
+/// （[_Scope]）。[python]（[_Fn.keywordable]）按缩进认外层（`class` / `def`
+/// 行），其余按花括号认：往外找没闭合的 `{`，头是类声明（[_classHeader]）就是类体，
+/// 是函数头（[_functionHeader]）就是函数体，别的块（`if {`、字面量）再往外找。
+/// 认不出位置（[at] < 0）按顶层算不了，返回一个空区间的外层（不是类体、哪里都
+/// 不包含）：这个定义不会被任何调用点当成绑定对象。
+_Scope? _scopeOf(
+  String src,
+  List<bool> nonCode,
+  int at, {
+  required bool python,
+}) {
+  if (at < 0) return const _Scope(0, 0, cls: false);
+  if (python) {
+    final _PyLines py = _pyLinesOf(src);
+    final int line = py.logicalStart(
+      py.starts.lastIndexWhere((int s) => s <= at),
+    );
+    int cur = py.indent(line);
+    for (int k = line - 1; k >= 0 && cur > 0; k--) {
+      if (!py.code(k)) continue;
+      final int ind = py.indent(k);
+      if (ind >= cur) continue;
+      final bool cls = RegExp(r'^\s*class\b').hasMatch(py.lines[k]);
+      if (cls || RegExp(r'^\s*(?:async\s+)?def\b').hasMatch(py.lines[k])) {
+        int end = src.length;
+        for (int j = k + 1; j < py.lines.length; j++) {
+          if (py.code(j) && py.indent(j) <= ind) {
+            end = py.starts[j];
+            break;
+          }
+        }
+        return _Scope(py.starts[k], end, cls: cls);
+      }
+      cur = ind;
+    }
+    return null;
+  }
+  int depth = 0;
+  for (int i = at - 1; i >= 0; i--) {
+    if (nonCode[i]) continue;
+    final String c = src[i];
+    if (c == '}') depth++;
+    if (c != '{') continue;
+    if (depth > 0) {
+      depth--;
+      continue;
+    }
+    final String before = src.substring(i < 300 ? 0 : i - 300, i);
+    final String head = before.substring(
+      before.lastIndexOf(RegExp(r'[;{}][^;{}]*$')) + 1,
+    );
+    final bool cls = _classHeader.hasMatch(head);
+    if (cls || _functionHeader(src, i, arrow: false) != null) {
+      final int close = _closeOf(src, i);
+      return _Scope(i + 1, close < 0 ? src.length : close, cls: cls);
+    }
   }
   return null;
 }
@@ -2506,6 +2798,7 @@ final class GitForward {
     required this.keywordable,
     this.word = false,
     this.retains = false,
+    this.scope,
   });
 
   final _Sig _sig;
@@ -2526,6 +2819,11 @@ final class GitForward {
   /// （[_settleWrapperReleases]）。跨文件导出时带着这一位。
   final bool retains;
 
+  /// 定义所在的外层（[_scopeOf]）：顶层定义（与 import 进来的公共包装）为 null，
+  /// 类体里的方法 / 函数体里的局部函数是它们的外层。调用点只绑到按接收者认得出的
+  /// 那个定义（[_callReaches]）；只有顶层定义跨文件导出。
+  final _Scope? scope;
+
   /// 同一个转发，标成 [retains]。
   GitForward _retaining() => GitForward._(
     _sig,
@@ -2533,12 +2831,14 @@ final class GitForward {
     keywordable: keywordable,
     word: word,
     retains: true,
+    scope: scope,
   );
 
   @override
   String toString() =>
       'forward ${word ? 'word ' : ''}$param of $_sig'
-      '${keywordable ? ' keywordable' : ''}${retains ? ' retains' : ''}';
+      '${keywordable ? ' keywordable' : ''}${retains ? ' retains' : ''}'
+      '${scope == null ? '' : ' $scope'}';
 
   @override
   bool operator ==(Object other) =>
@@ -2602,6 +2902,7 @@ void _judgeOpaque(
       ident,
       keywordable: fn.keywordable,
       word: word,
+      scope: _scopeOf(src, scan._maskOf(src), fn.defAt, python: fn.keywordable),
     );
     scan.wrappers.putIfAbsent(name, () => <GitForward>{}).add(f);
     // 这一处就是把形参转给 git 的地方；它在函数体里的别的用途由
@@ -2657,6 +2958,10 @@ Set<(String, GitForward)> _retainingForwards(String src, GitConfigScan scan) {
   ) {
     final Set<(String, GitForward)> into = <(String, GitForward)>{};
     for (final (int from, int to) in bodies) {
+      if (from >= 0 && _reflectsParams(src, scan._maskOf(src), from, to)) {
+        out.add(key);
+        return;
+      }
       final List<int> uses = from < 0
           ? const <int>[-1]
           : _paramUses(src, scan, key.$2.param, from, to);
@@ -2687,6 +2992,27 @@ Set<(String, GitForward)> _retainingForwards(String src, GitConfigScan scan) {
     });
   }
   return out;
+}
+
+/// 不按形参名、经反射取形参的写法：JS 的 `arguments`，Python 的 `locals()` /
+/// `vars()` / `inspect` / `sys._getframe`，PowerShell 的 `$PSBoundParameters` /
+/// `$MyInvocation`。函数体（[from, to) 的代码部分）里出现它们时，形参可能经别名被
+/// 留下来，[_paramUses] 按名字认不出，按「留下」处理（[_retainingForwards]）。
+final RegExp _paramReflection = RegExp(
+  r'(?<![\w$.])arguments(?![\w$])|(?<![\w.])(?:locals|vars)\s*\(\s*\)'
+  r'|(?<![\w.])inspect\s*\.|(?<![\w.])sys\s*\.\s*_getframe(?!\w)'
+  r'|\$(?:PSBoundParameters|MyInvocation)(?!\w)',
+);
+
+/// [from, to) 的代码部分（[nonCode] 之外）有没有经反射取形参（[_paramReflection]）。
+bool _reflectsParams(String src, List<bool> nonCode, int from, int to) {
+  for (final RegExpMatch m in _paramReflection.allMatches(
+    src.substring(0, to),
+    from,
+  )) {
+    if (!nonCode[m.start]) return true;
+  }
+  return false;
 }
 
 /// [name] 在 [at] 处、实参表从 [open] 起：这是函数定义而不是调用（Python /
@@ -2818,16 +3144,6 @@ bool _insideQuotes(String src, int at) {
     }
   }
   return quote != null;
-}
-
-/// [src] 里有没有名叫 [name] 的函数定义（[_definitionAt]）。
-bool _definesFunction(String src, String name) {
-  for (final RegExpMatch m in RegExp(
-    '(?<![\\w\$-])${RegExp.escape(name)}\\s*\\(',
-  ).allMatches(src)) {
-    if (_definitionAt(src, m.start, m.end - 1)) return true;
-  }
-  return false;
 }
 
 /// 包装调用点上的一个实参。
@@ -3289,18 +3605,25 @@ bool _nameNotValue(String src, int at, int end) {
 /// `.bind(` / `Function.apply`、认不出的后缀——换了名字或换了传参方式，调用点扫
 /// 不到。
 ///
-/// [imported] 是别的文件推出来的公共包装（同一语言、名字不带 `_` 前缀）：本文件
-/// 没有同名定义（同名定义遮住导入的）时，它的调用点同样按上面的规则判。
+/// [imported] 是别的文件推出来的公共包装（同一语言、名字不带 `_` 前缀、顶层定义）：
+/// 本文件没有同名的顶层定义（同名顶层定义遮住导入的）时，它的调用点同样按上面的
+/// 规则判。
+///
+/// 同名不等于同一个函数：包装按身份核对，不只看名字（[_callReaches]）。带接收者的
+/// 调用（`x.name(`、`x?.name(`、`self.name(`、`this.name(`）只能是本文件类体里
+/// 定义的同名方法；顶层定义、import 进来的公共包装、函数体里的局部函数只认不带
+/// 接收者的调用。认不出调到的是哪个定义的调用不绑定：它的实参不当成交给了这个
+/// 包装，以 git 打头的表 / git 程序字面量交给它照样判红（[_settleWrapperReleases]）。
 void _scanWrapperCalls(
   String src,
   GitConfigScan scan, [
   GitWrappers imported = const <String, Set<GitForward>>{},
 ]) {
+  final List<bool> nonCode = _nonCodeMask(src);
   final GitWrappers outside = <String, Set<GitForward>>{
     for (final MapEntry<String, Set<GitForward>> e in imported.entries)
-      if (!_definesFunction(src, e.key)) e.key: e.value,
+      if (!_definesTopLevel(src, nonCode, e.key)) e.key: e.value,
   };
-  final List<bool> nonCode = _nonCodeMask(src);
   final Set<int> seen = <int>{};
   final Set<String> reported = <String>{};
   int size() =>
@@ -3308,26 +3631,49 @@ void _scanWrapperCalls(
   // 绑定结果是读这一处 git 参数的唯一依据：绑到被转发形参上的参数表 / 变参
   // 实参交给同一个读取器（[_readGitList] / [_readGitCallArgs]）按 git 顶层读，
   // 不指望别的扫描恰好在这个位置认出它；读不出来的一律交 [_judgeOpaque]。
-  void bound(int at, int from, int to, String name, GitForward f) {
-    scan._forwardedLists.putIfAbsent(at, () => <(String, GitForward)>{}).add((
-      name,
-      f,
-    ));
-    scan._boundSpans.add((from, to, name, f));
+  // [trusted] 为 false：调用点上认不准调到的是不是这个定义（[_memberAmbiguous]），
+  // 照样按它读、按它推留不留下，但不凭它放行整条 git 命令行。
+  void bound(
+    int key,
+    int from,
+    int to,
+    String name,
+    GitForward f, {
+    required bool trusted,
+  }) {
+    scan._releaseSpans
+        .putIfAbsent(key, () => <(int, int, String, GitForward, bool)>[])
+        .add((from, to, name, f, trusted));
   }
 
   void check(
     _CallArg a,
+    List<_CallArg> args,
     String name,
     GitForward f,
     int open,
     int close, {
     required bool variadic,
+    required bool trusted,
   }) {
     if (!seen.add(a.start)) return;
     final String line = _lineAt(src, a.start);
     if (variadic) {
-      bound(open, a.start, close, name, f);
+      // 落进变参的是从 [a] 起的每个位置实参（按名字传的、`**kw` 不算）：只有它们
+      // 是 git 收到的参数，逐个记下各自的区间。
+      for (final _CallArg x in args) {
+        if (x.start < a.start || x.keyword != null || x.splat == 2) continue;
+        final int value = src.indexOf(x.value, x.start);
+        bound(
+          open,
+          x.start,
+          value < 0 ? close : value + x.value.length,
+          name,
+          f,
+          trusted: trusted,
+        );
+      }
+      scan._boundSpans.add((a.start, close, name, f));
       _readGitCallArgs(src, open, a.start, scan);
       return;
     }
@@ -3356,7 +3702,9 @@ void _scanWrapperCalls(
       // 不是读到闭括号就放行。
       final int list = _listLiteralOpen(src, a.start);
       if (list >= 0) {
-        bound(list, list, _closeOf(src, list), name, f);
+        final int end = _closeOf(src, list);
+        bound(list, list, end, name, f, trusted: trusted);
+        scan._boundSpans.add((list, end, name, f));
         _readGitList(src, list, scan);
         return;
       }
@@ -3396,6 +3744,16 @@ void _scanWrapperCalls(
             _commandWordCall(src, m.start, m.end)) {
           continue;
         }
+        // 这次出现可能指到的定义（[_callReaches]）：一个也没有就不是这个包装
+        // （同名的别的函数 / 方法），不绑定、不按包装判。
+        final bool receiver = _hasReceiver(src, m.start);
+        final List<GitForward> reach = <GitForward>[
+          for (final GitForward f in w.value)
+            if (_callReaches(f, m.start, receiver: receiver)) f,
+        ];
+        if (reach.isEmpty) continue;
+        final bool ambiguous =
+            !receiver && _memberAmbiguous(src, nonCode, w.key);
         // fail-closed：除了上面那几种「这个名字不是包装本身」的出现，包装名只认
         // 直接调用（可带泛型实参、`.call` / `?.call`）；别的形态——当成值传走 /
         // 赋给变量（tear-off）、`.apply(` / `.bind(`、认不出的后缀——一律红，
@@ -3425,7 +3783,7 @@ void _scanWrapperCalls(
         if (!call.viaCall && _definitionAt(src, m.start, open)) continue;
         final List<_CallArg> args = _callArgs(src, open, close);
         final List<String> mismatches = <String>[];
-        for (final GitForward f in w.value) {
+        for (final GitForward f in reach) {
           final _Binding b = _bindForward(f, args);
           if (b.mismatch != null) {
             mismatches.add('${f.param}：${b.mismatch}');
@@ -3435,10 +3793,19 @@ void _scanWrapperCalls(
             scan.problems.add('调用 ${w.key}(…) 时${b.problem}：$line');
           }
           if (b.value != null) {
-            check(b.value!, w.key, f, open, close, variadic: b.variadic);
+            check(
+              b.value!,
+              args,
+              w.key,
+              f,
+              open,
+              close,
+              variadic: b.variadic,
+              trusted: !(ambiguous && (f.scope?.cls ?? false)),
+            );
           }
         }
-        if (mismatches.length == w.value.length &&
+        if (mismatches.length == reach.length &&
             reported.add('${m.start} unbound')) {
           scan.problems.add(
             '调用 ${w.key}(…) 的实参绑不到它转发 git 参数的形参表上'
@@ -3451,41 +3818,124 @@ void _scanWrapperCalls(
   }
 }
 
+/// 名字在 [at] 的这次出现前面带接收者：紧挨着（可隔空白 / 换行）一个 `.`——
+/// `x.name`、`x?.name`、`x!.name`、级联 `..name`、`self.name`、`this.name`。
+bool _hasReceiver(String src, int at) {
+  int i = at - 1;
+  while (i >= 0 && ' \t\r\n'.contains(src[i])) {
+    i--;
+  }
+  return i >= 0 && src[i] == '.';
+}
+
+/// 包装名在 [at] 处的一次出现（[receiver]：带接收者，[_hasReceiver]）可能调到的
+/// 是不是 [f] 这个定义：
+/// - 带接收者的只能是类体里的同名方法（[_Scope.cls]）；顶层定义、import 进来的
+///   公共包装、函数体里的局部函数都不能带接收者调用。
+/// - 不带接收者的：顶层定义、import 进来的照常；局部函数只在它的外层函数体里；
+///   类体里的方法只在它的类体里、且不是 Python（Python 的方法只能经 `self.` 调用，
+///   类体里不带接收者的同名调用调的是模块级的那个）。
+bool _callReaches(GitForward f, int at, {required bool receiver}) {
+  final _Scope? s = f.scope;
+  if (receiver) return s != null && s.cls;
+  if (s == null) return true;
+  return s.contains(at) && (!s.cls || !f.keywordable);
+}
+
+/// 类体里不带接收者调用同名方法时，认不准调到的是方法还是同名的顶层函数 / import
+/// 进来的名字：Dart 先找方法，JS 的类体里不带 `this.` 调用找的是模块级的名字。
+/// 本文件另有 [name] 的顶层定义（[_definesTopLevel]），或 import 语句里点了这个
+/// 名字时为 true；这种调用不凭方法放行整条 git 命令行。
+bool _memberAmbiguous(String src, List<bool> nonCode, String name) {
+  if (_definesTopLevel(src, nonCode, name)) return true;
+  for (final RegExpMatch m in RegExp(
+    '(?<![\\w\$-])${RegExp.escape(name)}(?![\\w\$-])',
+  ).allMatches(src)) {
+    if (nonCode[m.start]) continue;
+    final int s = src.lastIndexOf('\n', m.start - 1) + 1;
+    if (RegExp(
+          r'''^\s*(?:(?:import|from|export)\b|(?:pub(?:\([\w\s]+\))?\s+)?use\s)''',
+        ).hasMatch(src.substring(s, m.start)) ||
+        RegExp(r'\brequire\s*\(').hasMatch(_lineAt(src, m.start))) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/// [src] 里有没有名叫 [name] 的顶层定义（[_definitionAt]，外层按 [_scopeOf]
+/// 认；Python 的 `def` 按缩进）。顶层定义遮住 import 进来的同名包装。
+bool _definesTopLevel(String src, List<bool> nonCode, String name) {
+  for (final RegExpMatch m in RegExp(
+    '(?<![\\w\$-])${RegExp.escape(name)}\\s*\\(',
+  ).allMatches(src)) {
+    if (nonCode[m.start] || !_definitionAt(src, m.start, m.end - 1)) continue;
+    final bool python = RegExp(
+      r'\bdef\s+$',
+    ).hasMatch(src.substring(m.start < 40 ? 0 : m.start - 40, m.start));
+    if (_scopeOf(src, nonCode, m.start, python: python) == null) return true;
+  }
+  return false;
+}
+
 /// 只凭名字放行的整条 git 命令行（[GitConfigScan._wrapperReleases]：以 git 程序
-/// 打头的表交给名字带 git 的调用（[_gitHeaded]），或 git 程序字面量直接是名字带
-/// git 的调用的位置实参（[_scanGitProgramArgs]））在包装推完之后逐个核对：必须
-/// 在某个转发包装（本文件推出的 [GitConfigScan.wrappers]、import 进来的公共包装）
-/// 的调用点上绑到了被转发的形参（[GitConfigScan._forwardedLists]），且那个包装
-/// 除了把形参原样转给起 git 的进程，在函数体里不另用它（[GitForward.retains]，
-/// [_retainingForwards]）。名字带 git 却不转发（只存值的 `git_store(a)`、单词里
-/// 碰巧带 git 已由 [_gitSegment] 排除）、转发的同时把形参存起来 / 返回出去 /
-/// 交给别的调用、不是这份源码 / import 里推得出的包装、表落在没被转发的形参上，
-/// 一律红：表可能被留下来再改写，扫描只看得到字面量那一刻。
+/// 打头的表交给名字带 git 的调用（[_gitHeaded]），或 git 程序字面量是名字带 git
+/// 的调用的实参的一部分（[_scanGitProgramArgs]））在包装推完之后逐个核对：它必须
+/// 落在某个转发包装（本文件推出的 [GitConfigScan.wrappers]、import 进来的公共
+/// 包装）的调用点上绑到被转发形参的实参里（[GitConfigScan._releaseSpans]，按
+/// 接收它的那张表 / 那次调用对上，不拿外层调用的绑定顶替），且绑到的每个转发都
+/// 认得准调到的就是它（[_memberAmbiguous]），除了把形参原样转给起 git 的进程，
+/// 在函数体里不另用它（[GitForward.retains]，[_retainingForwards]）。名字带 git
+/// 却不转发（只存值的 `git_store(a)`、单词里碰巧带 git 已由 [_gitSegment] 排除）、
+/// 转发的同时把形参存起来 / 返回出去 / 交给别的调用、不是这份源码 / import 里推得
+/// 出的包装、调用点认不出调到的是哪个同名定义（[_callReaches]）、落在没被转发的
+/// 形参上，一律红：表可能被留下来再改写，扫描只看得到字面量那一刻。
 ///
 /// 核对完把本文件推出的、留下形参的转发标成 [GitForward.retains]，跨文件导出时
 /// 带着。
 void _settleWrapperReleases(String src, GitConfigScan scan) {
   final Set<(String, GitForward)> retaining = _retainingForwards(src, scan);
-  bool releases((String, GitForward) b) =>
-      !b.$2.retains && !retaining.contains(b);
-  scan._wrapperReleases.forEach((int open, (String, String) r) {
-    final Set<(String, GitForward)>? bound = scan._forwardedLists[open];
-    if (bound != null && bound.any(releases)) return;
-    final (String name, String line) = r;
-    if (bound != null) {
+  bool releases(String name, GitForward f) =>
+      !f.retains && !retaining.contains((name, f));
+  scan._wrapperReleases.forEach((int at, (int, String, String) r) {
+    final (int key, String name, String line) = r;
+    final List<(int, int, String, GitForward, bool)> spans =
+        <(int, int, String, GitForward, bool)>[
+          for (final (int, int, String, GitForward, bool) s
+              in scan._releaseSpans[key] ??
+                  const <(int, int, String, GitForward, bool)>[])
+            if (s.$1 <= at && at < s.$2) s,
+        ];
+    if (spans.isNotEmpty &&
+        spans.every(
+          ((int, int, String, GitForward, bool) s) =>
+              s.$5 && releases(s.$3, s.$4),
+        )) {
+      return;
+    }
+    if (spans.any(((int, int, String, GitForward, bool) s) => !s.$5)) {
+      scan.problems.add(
+        '整条 git 命令行交给了 $name(…)，调用点在类体里、不带接收者，同名的还有顶层'
+        '函数 / import 进来的名字，认不准调到的是不是那个只转发给 git 的方法（写成 '
+        'this.$name(…) / self.$name(…)，或给方法换个不重名的名字）：$line',
+      );
+      return;
+    }
+    if (spans.isNotEmpty) {
       scan.problems.add(
         '整条 git 命令行交给了转发包装 $name(…)，但它除了把这个形参转给 git，'
-        '在函数体里还另有用途（存起来 / 返回出去 / 交给别的调用 / 赋值），或转给的'
-        '包装会留下它：表可能被留下来再改写（让 $name 只把形参原样转给起 git 的'
-        '进程，或直接写成起进程 API 的实参）：$line',
+        '在函数体里还另有用途（存起来 / 返回出去 / 交给别的调用 / 赋值 / 经反射取'
+        '形参），或转给的包装会留下它：表可能被留下来再改写（让 $name 只把形参原样'
+        '转给起 git 的进程，或直接写成起进程 API 的实参）：$line',
       );
       return;
     }
     scan.problems.add(
       '参数表交给了名字带 git 的 $name(…)，但它没绑到任何转发包装被转发给起 git '
-      '进程的形参上（$name 不是本文件 / import 里推得出的转发包装，或表落在没被'
-      '转发的形参上），git 未必当场收到它、它可能被留下来再改写（直接写成起进程 '
-      'API 的实参，或让 $name 把这个形参原样转给 git）：$line',
+      '进程的形参上（$name 不是本文件 / import 里推得出的转发包装、带接收者调用的'
+      '不是本文件类体里的同名方法，或 git 落在没被转发的形参上），git 未必当场收到'
+      '它、它可能被留下来再改写（直接写成起进程 API 的实参，或让 $name 把这个形参'
+      '原样转给 git）：$line',
     );
   });
   for (final (String name, GitForward f) in retaining) {
@@ -3494,16 +3944,18 @@ void _settleWrapperReleases(String src, GitConfigScan scan) {
   }
 }
 
-/// git 程序字面量（`'git'`、`"git.exe"`）直接是名字带 git 的调用
-/// （[_GitLaunch.wrapper]）的位置实参：`git_store("git", "-C", r)`、
-/// `git_store(r, "git", …)`、`git_store(".", "git", …)`——这一处调用的实参就是一整
-/// 条 git 命令行。不管 `'git'` 是第几个实参、前面的实参带不带引号，都按调用的
-/// `(` 记进 [GitConfigScan._wrapperReleases]，交 [_settleWrapperReleases] 核对：
-/// 只有调用的是推得出的变参转发包装、`'git'` 落进了被转发的变参（实参按形参表
-/// 绑定，见 [_bindForward]）才放行，位置认不出、绑不上的一律红。以 git 打头的
-/// 序列字面量（`[…]`、元组、[_sequenceParen] 认的 `(`）由 [_readGitList] 按表
-/// 登记，这里不重复。按名字传的实参（`prog="git"`、`executable: 'git'`）是程序
-/// 名的配置，不是命令行的一段，不算。
+/// git 程序字面量（`'git'`、`"git.exe"`）是名字带 git 的调用（[_GitLaunch.wrapper]）
+/// 的实参的一部分：`git_store("git", "-C", r)`、`git_store(r, "git", …)`、
+/// `git_store(r, ("git"), …)`、`git_store(r, "-C", r, first="git")`——不论是第几个
+/// 实参、是不是按名字传、外面有没有分组括号 / 序列 / 别的调用包着，这次调用都
+/// 收下了 git 程序名，能把它拼进一张被留下来的表。从字面量往外找，经过分组括号、
+/// 不以它打头的序列 / 字面量、不起进程的调用，到第一个名字带 git 的调用为止，按
+/// 那次调用的 `(` 记进 [GitConfigScan._wrapperReleases]，交
+/// [_settleWrapperReleases] 核对：只有调用的是推得出的转发包装、字面量落进了被
+/// 转发的实参（实参按形参表绑定，见 [_bindForward]）才放行，绑不上的一律红。
+/// 以 git 程序打头的序列字面量（`[…]`、元组、[_sequenceParen] 认的 `(`）由
+/// [_readGitList] 按表登记，这里不重复；先碰到起进程的调用（字面量是它的程序
+/// 名）、函数定义（默认值）、语句块（闭包体）、PowerShell 数组就到此为止。
 void _scanGitProgramArgs(String src, GitConfigScan scan) {
   final List<bool> nonCode = scan._maskOf(src);
   for (final RegExpMatch m in RegExp(_gitProgram).allMatches(src)) {
@@ -3515,33 +3967,62 @@ void _scanGitProgramArgs(String src, GitConfigScan scan) {
     }
     // 写在字符串里的代码（测试夹具、`python -c "…"`）按那段文字自己的代码读。
     final bool inCode = m.start == 0 || !nonCode[m.start - 1];
-    final int open = _enclosingOpen(
-      src,
-      (int k) => inCode && nonCode[k],
-      m.start,
-    );
-    if (open < 0 ||
-        src[open] != '(' ||
-        _isPsArray(src, open) ||
-        _sequenceParen(src, open)) {
-      continue;
+    bool skipped(int k) => inCode && nonCode[k];
+    int pos = m.start;
+    while (true) {
+      final int open = _enclosingOpen(src, skipped, pos);
+      if (open < 0) break;
+      pos = open;
+      final String c = src[open];
+      if (c == '{') {
+        // 只穿过表达式里的字面量（`[`、`(`、`,`、`:`、`=` 或泛型实参后面的
+        // `{`）；闭包体 / 语句块到此为止。
+        int k = open - 1;
+        while (k >= 0 && (skipped(k) || ' \t\r\n'.contains(src[k]))) {
+          k--;
+        }
+        final bool literal =
+            k >= 0 &&
+            ('[(,:=?'.contains(src[k]) ||
+                (src[k] == '>' && (k == 0 || !'=-'.contains(src[k - 1]))));
+        if (!literal || (src[k] == '=' && k > 0 && src[k - 1] == '=')) break;
+        continue;
+      }
+      if (c == '(' && _isPsArray(src, open)) break;
+      if (c == '[' || _sequenceParen(src, open)) {
+        // 以这个字面量打头的序列是整条 git 命令行，由 [_readGitList] 登记。
+        final Match? head = RegExp(r'\s*').matchAsPrefix(src, open + 1);
+        if (head != null && head.end == m.start && _gitHeaded(src, open)) {
+          break;
+        }
+        continue;
+      }
+      if (!_calleeBefore(src, open)) continue;
+      final RegExpMatch? callee = RegExp(
+        r'[\w$]+\s*$',
+      ).firstMatch(src.substring(open < 80 ? 0 : open - 80, open));
+      if (callee != null &&
+          _definitionAt(
+            src,
+            (open < 80 ? 0 : open - 80) + callee.start,
+            open,
+          )) {
+        break;
+      }
+      // Rust 的 `Command::new("git")`：字面量就是起进程的程序名。
+      if (RegExp(
+        r'Command::new\s*$',
+      ).hasMatch(src.substring(open < 40 ? 0 : open - 40, open))) {
+        break;
+      }
+      final _GitLaunch? launch = _gitLaunchCall(src, open, open);
+      if (launch == null) continue;
+      final String? wrapper = launch.wrapper;
+      if (wrapper != null && _closeOf(src, open) >= 0) {
+        scan._wrapperReleases[m.start] = (open, wrapper, line);
+      }
+      break;
     }
-    final String? wrapper = _gitLaunchCall(src, open, open)?.wrapper;
-    final int close = _closeOf(src, open);
-    if (wrapper == null || close < 0) continue;
-    final RegExpMatch? callee = RegExp(
-      r'[\w$]+\s*$',
-    ).firstMatch(src.substring(open < 80 ? 0 : open - 80, open));
-    if (callee != null &&
-        _definitionAt(src, (open < 80 ? 0 : open - 80) + callee.start, open)) {
-      continue;
-    }
-    if (!_callArgs(src, open, close).any(
-      (_CallArg a) => a.start == m.start && a.keyword == null && a.splat == 0,
-    )) {
-      continue;
-    }
-    scan._wrapperReleases[open] = (wrapper, line);
   }
 }
 
@@ -3629,16 +4110,19 @@ class GitConfigScan {
   /// 直接交给 git 的表与绑到包装上的表走同一个读取器，同一张表只读一次。
   final Set<int> _listsRead = <int>{};
 
-  /// 只凭「被调用的名字带 git」（[_GitLaunch.wrapper]）当成当场交给 git 读的
-  /// 参数表 / 变参实参表：开括号偏移 → (被调用名, 行)。由
-  /// [_settleWrapperReleases] 对照 [_forwardedLists] 核对。
-  final Map<int, (String, String)> _wrapperReleases = <int, (String, String)>{};
+  /// 只凭「被调用的名字带 git」（[_GitLaunch.wrapper]）当成当场交给 git 的整条
+  /// git 命令行：以 git 程序打头的参数表（表的开括号偏移）/ git 程序字面量（字面量
+  /// 偏移）→ (接收它的表 / 调用的开括号偏移, 被调用名, 行)。由
+  /// [_settleWrapperReleases] 对照 [_releaseSpans] 核对。
+  final Map<int, (int, String, String)> _wrapperReleases =
+      <int, (int, String, String)>{};
 
-  /// 在转发包装（[wrappers] 与 import 进来的公共包装）的调用点上绑到被转发
-  /// 形参的参数表（`[` 偏移）/ 变参实参表（调用的 `(` 偏移）→ 绑到的
-  /// (包装名, 转发)，见 [_scanWrapperCalls]。
-  final Map<int, Set<(String, GitForward)>> _forwardedLists =
-      <int, Set<(String, GitForward)>>{};
+  /// 在转发包装（[wrappers] 与 import 进来的公共包装）的调用点上绑到被转发形参
+  /// 的实参：参数表（`[` 偏移）/ 变参调用（`(` 偏移）→ 每个绑上的实参的区间
+  /// [起, 止)、(包装名, 转发)，与调用点认不认得准调到的就是这个定义
+  /// （[_memberAmbiguous]），见 [_scanWrapperCalls]。
+  final Map<int, List<(int, int, String, GitForward, bool)>> _releaseSpans =
+      <int, List<(int, int, String, GitForward, bool)>>{};
 
   /// 包装调用点上绑到被转发形参的实参所占的源码区间 [起, 止) 与那个转发：
   /// 外层函数把自己的形参转给这个包装时，看它会不会被留下来
@@ -4573,7 +5057,10 @@ void _readGitList(String src, int open, GitConfigScan scan) {
   // 会被扫到、判红的写法。
   final String? wrapper = launch?.wrapper;
   if (wrapper != null && !call && _gitHeaded(src, open)) {
-    scan._wrapperReleases[open] = (wrapper, _lineAt(src, open));
+    // 按打头的 git 程序字面量所在位置核对：它要落在这张表（或名字带 git 的变参
+    // 调用的实参表，[_sequenceParen]）绑到的被转发实参里。
+    final int head = RegExp(r'\s*').matchAsPrefix(src, open + 1)!.end;
+    scan._wrapperReleases[head] = (open, wrapper, _lineAt(src, open));
   }
   final _Element? tail = call ? null : _listTail(src, close, ps: ps);
   _readGitArgs(
