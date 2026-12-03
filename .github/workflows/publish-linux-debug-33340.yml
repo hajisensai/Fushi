@@ -1,0 +1,150 @@
+name: Publish Linux Debug 33340 from the signed release artifacts
+
+on:
+  push:
+    branches: [codex/debug-33340-linux-publish]
+    paths: [.github/workflows/publish-linux-debug-33340.yml]
+
+permissions: {}
+
+env:
+  RELEASE_SHA: 4753e248eb3ca357d18872de77146357a4ddb38d
+  SOURCE_RUN: '47033892083'
+  OSTREE_COMMIT: c2666cccee13849d7d4549169f831cde9b46764cc0c8ee39f057e53851ca3d1f
+  REPO_URL: https://hajisensai.github.io/Fushi/repo
+
+jobs:
+  deploy:
+    if: github.repository == 'hajisensai/Fushi' && vars.FUSHI_PAUSE_DEBUG_RELEASE != 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: release-auto
+    permissions:
+      actions: read
+      contents: read
+      pages: write
+      id-token: write
+    steps:
+      - name: Verify source, signed Pages archive and release channel
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          endpoint="repos/$GITHUB_REPOSITORY"
+          archive="$endpoint/actions/artifacts/15689711743"
+          gh api "$archive" | jq -e --arg sha "$RELEASE_SHA" --argjson run "$SOURCE_RUN" \
+            '.name == "github-pages" and (.expired | not) and .workflow_run.id == $run and .workflow_run.head_sha == $sha'
+          gh api -H 'Accept: application/vnd.github.raw+json' "$endpoint/contents/latest-debug-fushi.json?ref=update-manifest" |
+            jq -e '.tag == "v3.4.2-debug.33340+4753e24"'
+          gh api "$archive/zip" > pages.zip
+          echo '384f7937ea42a6398cc055df3426b379a614a720f3331a8ad6292cc34c55a035  pages.zip' | sha256sum --check
+          unzip -q pages.zip artifact.tar
+          prefix=repo/refs/heads/app/app.fushi.reader/x86_64
+          tar -xf artifact.tar --wildcards "./$prefix/*"
+          test "$(cat "$prefix/debug")" = "$OSTREE_COMMIT"
+          for branch in stable beta; do
+            status=$(curl -sS --retry 3 -o live-ref -w '%{http_code}' "$REPO_URL/refs/heads/app/app.fushi.reader/x86_64/$branch?run=$GITHUB_RUN_ID")
+            if [[ "$status" == 404 ]]; then
+              test ! -e "$prefix/$branch"
+            else
+              test "$status" = 200
+              test "$(cat live-ref)" = "$(cat "$prefix/$branch")"
+            fi
+          done
+      - name: Stage original Pages archive under a unique deployment name
+        id: pages
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: linux-debug-33340-pages-${{ github.run_attempt }}
+          path: artifact.tar
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: error
+      - name: Wait until Pages can resolve this exact archive
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARCHIVE_ID: ${{ steps.pages.outputs.artifact-id }}
+          ARCHIVE_NAME: linux-debug-33340-pages-${{ github.run_attempt }}
+        run: |
+          set -euo pipefail
+          for i in {1..30}; do
+            if gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts" |
+              jq -e --arg name "$ARCHIVE_NAME" --argjson id "$ARCHIVE_ID" \
+                '[.artifacts[] | select(.name == $name and (.expired | not)) | .id] == [$id]' > /dev/null; then
+              exit 0
+            fi
+            sleep 5
+          done
+          exit 1
+      - name: Deploy signed Flatpak repository
+        uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e
+        with:
+          artifact_name: linux-debug-33340-pages-${{ github.run_attempt }}
+
+  publish:
+    needs: deploy
+    if: vars.FUSHI_PAUSE_DEBUG_RELEASE != 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: release-auto
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: 4753e248eb3ca357d18872de77146357a4ddb38d
+          persist-credentials: false
+      - name: Verify that clients receive the published OSTree commit
+        run: |
+          set -euo pipefail
+          url="$REPO_URL/refs/heads/app/app.fushi.reader/x86_64/debug"
+          for i in {1..60}; do
+            if [[ "$(curl -fsSL "$url?publish=$GITHUB_RUN_ID-$i")" == "$OSTREE_COMMIT" ]]; then
+              exit 0
+            fi
+            sleep 5
+          done
+          exit 1
+      - name: Publish original Linux binaries
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          endpoint="repos/$GITHUB_REPOSITORY"
+          archive="$endpoint/actions/artifacts/15687651660"
+          gh api "$archive" | jq -e --arg sha "$RELEASE_SHA" --argjson run "$SOURCE_RUN" \
+            '.name == "desktop-artifacts-linux" and (.expired | not) and .workflow_run.id == $run and .workflow_run.head_sha == $sha'
+          gh api "$archive/zip" > linux.zip
+          echo 'd845883227b705db70c57c3eb8156ffe78da62a5d8ef9d7e6b1b6f2b760d8197  linux.zip' | sha256sum --check
+          version=fushi-3.4.2-debug.33340
+          files=("$version-linux-x86_64.flatpak" "$version-linux-x64.tar.gz")
+          unzip -q linux.zip "${files[@]}" -d release-artifacts
+          cd release-artifacts
+          gh api -H 'Accept: application/vnd.github.raw+json' "$endpoint/contents/latest-debug-fushi.json?ref=update-manifest" |
+            jq -e '.tag == "v3.4.2-debug.33340+4753e24"'
+          for file in "${files[@]}"; do
+            digest="sha256:$(sha256sum "$file" | cut -d' ' -f1)"
+            remote=$(gh release view fushi-debug-rolling --repo "$GITHUB_REPOSITORY" --json isPrerelease,assets |
+              jq -er --arg name "$file" 'select(.isPrerelease) | [.assets[] | select(.name == $name) | .digest] | first // "absent"')
+            if [[ "$remote" == absent ]]; then
+              gh release upload fushi-debug-rolling "$file" --repo "$GITHUB_REPOSITORY"
+            else
+              test "$remote" = "$digest"
+            fi
+          done
+      - name: Publish Linux update manifest
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          REPO: hajisensai/Fushi
+          CHANNEL: debug
+          TAG: v3.4.2-debug.33340+4753e24
+          DOWNLOAD_TAG: fushi-debug-rolling
+          VERSION: 3.4.2-debug.33340
+          RELEASE_SEQUENCE: '33340'
+          PRERELEASE: 'true'
+          NOTES: Manual debug build from release/debug-3.4.2-33329 @ 4753e24.
+          ARTIFACTS_DIR: release-artifacts
+          ASSET_GLOB: fushi-3.4.2-debug.33340-linux-x86_64.flatpak
+          PLATFORM_LABEL: linux
+        run: bash tool/publish_update_manifest.sh
