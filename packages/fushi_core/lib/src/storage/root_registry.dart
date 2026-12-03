@@ -190,11 +190,16 @@ final class DatabaseRootsBinding {
   final StreamSubscription<void> _tables;
   final void Function(PrefsSnapshotReplaced event) _snapshots;
 
-  /// 解除绑定：不再跟随这条连接（库里定义的根保留最后一次读到的值）。
-  Future<void> cancel() async {
+  /// 解除绑定：不再跟随这条连接。库里定义的根默认保留最后一次读到的值；[forgetRoots] 为
+  /// true 且注册表此刻仍绑在这条连接上时一并清掉（测试库随库关闭清场，见
+  /// `FushiDatabase.forTesting*`）。注册表已改绑别的库时不动它。
+  Future<void> cancel({bool forgetRoots = false}) async {
     _db.prefsCore.removeSnapshotListener(_snapshots);
     if (identical(rootRegistry._boundDatabase, _db)) {
       rootRegistry._boundDatabase = null;
+      if (forgetRoots) {
+        rootRegistry.registerDatabaseRoots(DatabaseDefinedRoots.none);
+      }
     }
     await _tables.cancel();
   }

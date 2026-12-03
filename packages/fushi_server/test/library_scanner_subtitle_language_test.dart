@@ -9,7 +9,6 @@ import 'package:fushi_server/src/library_scanner.dart';
 import 'package:fushi_server/src/server_paths.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
-import 'support/test_database_roots.dart';
 
 /// 服务端配置 `subtitle_language` 经扫描宿主端口（`preferredSubtitleLanguage`）进引擎：
 /// 视频挑同名外挂字幕按它排序（与 app 共用一份扫描器后仍生效，E1 复审拍板）。
@@ -25,7 +24,6 @@ void main() {
     await paths.ensureLayout();
     enginePaths = paths;
     db = FushiDatabase.forTesting(NativeDatabase.memory());
-    await bindServerTestDatabaseRoots(db);
     File(p.join(libraryRoot.path, 'movie.mkv')).writeAsStringSync('x');
     File(p.join(libraryRoot.path, 'movie.ja.srt')).writeAsStringSync('1');
     File(p.join(libraryRoot.path, 'movie.en.srt')).writeAsStringSync('1');

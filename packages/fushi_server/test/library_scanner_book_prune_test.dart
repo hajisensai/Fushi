@@ -14,7 +14,6 @@ import 'package:fushi_server/src/library_scanner.dart';
 import 'package:fushi_server/src/server_paths.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
-import 'support/test_database_roots.dart';
 
 /// 服务端书 / 漫画根的扫描对账（BUG-2816）：用户删掉源 EPUB / 漫画卷后重扫，要回收
 /// 对应条目；此前书 / 漫画根完全不对账（导入把正文拷进 `fushi_books/`，行里记不住
@@ -95,7 +94,6 @@ void main() {
     enginePaths = paths;
     EpubStorage.debugBaseDirectoryOverride = null;
     db = FushiDatabase.forTesting(NativeDatabase.memory());
-    await bindServerTestDatabaseRoots(db);
   });
 
   tearDown(() async {

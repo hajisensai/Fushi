@@ -6,8 +6,6 @@ import 'package:fushi/src/media/video/video_folder_collection_policy.dart';
 import 'package:fushi_engine/media/video/video_folder_group_coordinator.dart';
 import 'package:fushi_core/fushi_core.dart';
 
-import '../../helpers/test_storage_roots.dart';
-
 void main() {
   test(
     'deleting source snapshots settings changed without another scan',
@@ -59,9 +57,6 @@ void main() {
         ),
       );
       addTearDown(db.close);
-      // 按生产开库：库里定义的根（来源根）绑定进根注册表，登记来源时已有路径被收编成
-      // `fushi-src://`，协调器按同一张根表认路径。
-      await bindTestDatabaseRoots(db);
       final VideoFolderGroupCoordinator coordinator =
           VideoFolderGroupCoordinator(
             database: db,

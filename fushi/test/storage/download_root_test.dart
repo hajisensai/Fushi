@@ -422,7 +422,6 @@ void main() {
         support: p.join(temp.path, 'support'),
       );
       addTearDown(restoreEmptyTestStorageRoots);
-      await bindTestDatabaseRoots(db);
       await useDownloadRoot(p.join(temp.path, 'old'));
     });
 
