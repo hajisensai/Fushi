@@ -45,7 +45,8 @@ const int _kSqliteFull = 13;
 /// 必须在 `onUpgrade` 里**任何**迁移语句之前调用（含 182 以前的旧阶梯），库原样不动。
 void checkV183Implemented(DatabaseHostContext host) {
   if (host.allowPendingV183Segments) return;
-  final List<String> pending = pendingV183Segments();
+  final List<String> pending =
+      host.pendingV183StepsOverride ?? pendingV183Segments();
   if (pending.isNotEmpty) throw Batch3IncompleteError(pending);
 }
 

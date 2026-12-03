@@ -303,15 +303,20 @@ class Repo {
       greaterThan(_kDynamicPrefKeyPatternsFloor),
       reason: '解析塌了守卫就是假绿',
     );
-    // 抽查：三种写法各有一个已知的键族必须被解析出来（插值字面量、前缀常量 + 局部变量、
-    // 跨文件的顶层键构造函数）。私有键构造函数那一种（以前由遗留 `bookmarks_` 族的
+    // 抽查：三种写法各有一个已知的键族必须被解析出来——插值字面量
+    // （`SourceLibraryCredentialStore.prefKeyForSource`）、前缀常量 + 局部变量
+    // （`AppModel` 的 `srs_day_rollover_pending::`）、跨文件的顶层键构造函数
+    // （`gal_mining_settings.dart` 的 `galMiningOverridesPrefKey`，由
+    // `preferences_repository.dart` 调用；以前由 `video_duration_ms_` 族抽查，v183 起该族
+    // 随 H1 搬进进度表、读写方删除）。私有键构造函数那一种（以前由遗留 `bookmarks_` 族的
     // `BookmarkRepository._key` 抽查；v183 起该族并进书签表、读写方删除）由上面的扫描器
     // 自检样例覆盖。
     expect(
       patterns.keys,
       containsAll(<String>[
+        'media_source_secret_*',
         'srs_day_rollover_pending::*',
-        'video_duration_ms_*',
+        'gal_mining_overrides::*',
       ]),
     );
 

@@ -290,7 +290,8 @@ final class DatabaseHostContext {
     required this.legacyHints,
   }) : faults = null,
        snapshotBeforeV183 = true,
-       allowPendingV183Segments = false;
+       allowPendingV183Segments = false,
+       pendingV183StepsOverride = null;
 
   /// 备份恢复 / 合并时打开包内库：[roots] 是包里记录的**源设备**根（设计 §4.1）。
   ///
@@ -301,12 +302,14 @@ final class DatabaseHostContext {
     required this.legacyHints,
   }) : faults = null,
        snapshotBeforeV183 = false,
-       allowPendingV183Segments = false;
+       allowPendingV183Segments = false,
+       pendingV183StepsOverride = null;
 
   /// 测试开库。默认不做快照、**允许未实现的 v183 段**（按空操作跳过、不记账本）——
   /// 集成分支上段实现陆续落地期间，既有的旧版本迁移测试照样能把夹具迁到当前版本。
   /// 验 `PendingSegment` / `PendingHostStep` 拦截本身的测试传
-  /// `allowPendingV183Segments: false`。
+  /// `allowPendingV183Segments: false`，并用 [pendingV183StepsOverride] 自带一份未实现
+  /// 清单——不借段表「当前恰好还有未实现段」这个随实现进度消失的事实（BUG-5828）。
   /// 生产构造器没有这个开关；本构造器标 `@visibleForTesting`，生产代码拿不到它，也就
   /// 绕不过 `PendingSegment` 门。
   @visibleForTesting
@@ -317,6 +320,7 @@ final class DatabaseHostContext {
     this.faults,
     this.snapshotBeforeV183 = false,
     this.allowPendingV183Segments = true,
+    this.pendingV183StepsOverride,
   }) : resolveRoots = resolveRoots ?? _noRoots,
        prefRegistry = prefRegistry ?? PrefKeyRegistry(const <PrefKeyDef>[]);
 
@@ -338,4 +342,8 @@ final class DatabaseHostContext {
   /// 仅测试：存在未实现的 v183 库段（`PendingSegment`）或宿主文件步骤（`PendingHostStep`）
   /// 时是否放行（生产恒 false：升级门拒绝升级，宿主执行器要求步骤清单与登记一致）。
   final bool allowPendingV183Segments;
+
+  /// 仅测试：升级门（`checkV183Implemented`）用这份未实现清单（`<id> (<负责 PR>)`）
+  /// 代替登记表算出的 `pendingV183Segments()`。null（生产构造器恒为 null）＝ 按登记表。
+  final List<String>? pendingV183StepsOverride;
 }

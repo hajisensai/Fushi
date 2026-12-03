@@ -252,19 +252,28 @@ void main() {
   });
 
   test('还有 PendingSegment 时拒绝升级 182 库：抛 Batch3IncompleteError，库原样', () async {
-    expect(pendingV183Segments(), isNotEmpty, reason: 'P0 时各段尚未实现');
+    // 未实现清单由测试自带（BUG-5828）：段表里的 PendingSegment 会随各段实现清空，
+    // 用例不能借「当前恰好还有未实现段」来造场景。
+    const List<String> pending = <String>['zz/pending_probe (TEST)'];
     await writeV182ShapedDb();
     final List<int> before = File(dbPath()).readAsBytesSync();
     final FushiDatabase db = FushiDatabase.forTestingDirectory(
       tmp.path,
       hostContext: DatabaseHostContext.forTests(
         allowPendingV183Segments: false,
+        pendingV183StepsOverride: pending,
         snapshotBeforeV183: true,
       ),
     );
     await expectLater(
       db.customSelect('SELECT 1').get(),
-      throwsTyped<Batch3IncompleteError>(),
+      throwsA(
+        isA<Batch3IncompleteError>().having(
+          (Batch3IncompleteError e) => e.pending,
+          'pending',
+          pending,
+        ),
+      ),
     );
     await db.close();
     expect(File(dbPath()).readAsBytesSync(), before);
