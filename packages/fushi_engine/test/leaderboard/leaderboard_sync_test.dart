@@ -1145,6 +1145,29 @@ void main() {
       expect(shelfBodies.single['remove'], isEmpty);
     });
 
+    test(
+      '书架请求的签名 / 出站加载失败（Error）原样上抛，不包进 LeaderboardSyncException（BUG-5822）',
+      () async {
+        // 每个请求签名后紧接着取出站 client：在这一点抛加载失败，与签名身份（原生 p256）加载失败从
+        // 同一个 await 冒出来。包进 LeaderboardSyncException 的话，服务端 `leaderboard sync` 会把它
+        // 按业务失败转成退出码 1 吞掉。
+        final NativeLibraryUnavailableError gone =
+            NativeLibraryUnavailableError('fushi_p256', 'not found');
+        await expectLater(
+          syncShelf(
+            LeaderboardClient(
+              baseUrl: Uri.parse('https://rank.example'),
+              identity: id,
+              httpClientFactory: () async => throw gone,
+            ),
+            _shelf(<LocalShelfEntry>[_e('book:a')]),
+            LeaderboardSyncState.empty,
+          ),
+          throwsA(same(gone)),
+        );
+      },
+    );
+
     test('中途失败：抛 LeaderboardSyncException，partialState 含已成功的批', () async {
       final List<LocalShelfEntry> entries = <LocalShelfEntry>[
         for (int i = 0; i < 501; i++) _e(_k(i)),
