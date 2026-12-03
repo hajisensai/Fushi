@@ -37,10 +37,11 @@
 
 <!-- BUGS-INDEX:BEGIN（自动生成，勿手改；改完跑 `dart run tool/bug.dart reindex`）-->
 
-> 共 5052 条。点号进各自文件。
+> 共 5053 条。点号进各自文件。
 
 | BUG | 修复 | 测试 | 标题 |
 |---|:--:|:--:|---|
+| [BUG-5824](bugs/BUG-5824-musicbrainz-recording-labels.md) | ✅ | ✅ | MusicBrainz 录音详情请求因 labels 返回 HTTP 400 |
 | [BUG-5823](bugs/BUG-5823-ci-linux-server-smoke-dict-ls-indented-json.md) | 🚧 | 🚧 | ci-linux-server-smoke-dict-ls-indented-json |
 | [BUG-5822](bugs/BUG-5822-native-always-rule4-instance-member-blind-spot.md) | 🚧 | ✅ | native-always-rule4-instance-member-blind-spot |
 | [BUG-5817](bugs/BUG-5817-channel-unsupported-error-escapes-boundary.md) | 🚧 | 🚧 | channel-unsupported-error-escapes-boundary |
