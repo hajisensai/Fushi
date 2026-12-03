@@ -1,6 +1,7 @@
 // 导入时媒体的读 / 解压 / zstd / SHA-1 在后台 worker 里做（BUG-5752）。
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:archive/archive.dart';
@@ -21,19 +22,35 @@ Uint8List? _fakeZstd(Uint8List d) =>
 Uint8List _zstdFrame(List<int> payload) =>
     Uint8List.fromList(<int>[0x28, 0xB5, 0x2F, 0xFD, ...payload]);
 
+Uint8List? _exitDuringDecode(Uint8List bytes) => Isolate.exit();
+
+SrsZstdDecoder _unsendableDecoder(ReceivePort port) => (Uint8List bytes) {
+  port.close();
+  return bytes;
+};
+
+SrsZstdDecoder _reportingDecoder(SendPort reply) => (Uint8List bytes) {
+  reply.send(Isolate.current);
+  return _fakeZstd(bytes);
+};
+
+Future<void> _startUnclosedLoader((String, SendPort) boot) async {
+  final (String path, SendPort reply) = boot;
+  final SrsMediaLoader loader = SrsMediaLoader(
+    SrsZipMediaSource(path, srsReadZipIndex(path)),
+    _reportingDecoder(reply),
+    workers: 1,
+  );
+  await loader.load('a.bin', '0');
+}
+
 String _sha1(List<int> b) => sha1.convert(b).toString();
 
 void main() {
   late Directory tmp;
 
   setUp(() => tmp = Directory.systemTemp.createTempSync('fushi_media_loader_'));
-  tearDown(() {
-    try {
-      tmp.deleteSync(recursive: true);
-    } on FileSystemException {
-      // Windows 句柄晚释放。
-    }
-  });
+  tearDown(() => tmp.deleteSync(recursive: true));
 
   /// 写一个 zip 文件，返回它的条目来源。
   SrsZipMediaSource zipOf(Map<String, List<int>> entries) {
@@ -122,6 +139,81 @@ void main() {
     } finally {
       await loader.close();
     }
+  });
+
+  test('起池时并发关闭会等待全部已接收读取，完成后可立即删除包', () async {
+    final SrsZipMediaSource source = zipOf(<String, List<int>>{
+      '0': <int>[1, 2, 3],
+    });
+    final SrsMediaLoader loader = SrsMediaLoader(source, _fakeZstd, workers: 2);
+    final List<Future<SrsLoadedMedia?>> reads = <Future<SrsLoadedMedia?>>[
+      for (int i = 0; i < 8; i++) loader.load('a.bin', '0'),
+    ];
+    final Future<void> closing = loader.close();
+    expect(identical(closing, loader.close()), isTrue);
+    await expectLater(loader.load('late.bin', '0'), throwsStateError);
+    await closing;
+    File(source.path).deleteSync();
+    for (final Future<SrsLoadedMedia?> read in reads) {
+      expect((await read)!.bytes, <int>[1, 2, 3]);
+    }
+  });
+
+  test('worker 在处理请求时退出：各在途读取和后续读取都收到错误，关闭完成', () async {
+    final SrsMediaLoader loader = SrsMediaLoader(
+      SrsMemoryMediaSource(<String, Uint8List>{
+        '0': _zstdFrame(<int>[1]),
+      }),
+      _exitDuringDecode,
+      workers: 1,
+    );
+    final List<Future<void>> results = <Future<void>>[
+      for (int i = 0; i < 3; i++)
+        expectLater(loader.load('a.bin', '0'), throwsStateError),
+    ];
+    await Future.wait(results);
+    await expectLater(loader.load('b.bin', '0'), throwsStateError);
+    await loader.close();
+  });
+
+  test('所有者 isolate 被终止时，已打开 ZIP 的 worker 随它退出', () async {
+    final SrsZipMediaSource source = zipOf(<String, List<int>>{
+      '0': _zstdFrame(<int>[1]),
+    });
+    final ReceivePort ready = ReceivePort();
+    final ReceivePort exited = ReceivePort();
+    final ReceivePort ping = ReceivePort();
+    addTearDown(ready.close);
+    addTearDown(exited.close);
+    addTearDown(ping.close);
+    final Isolate owner = await Isolate.spawn(_startUnclosedLoader, (
+      source.path,
+      ready.sendPort,
+    ));
+    addTearDown(() => owner.kill(priority: Isolate.immediate));
+    final Isolate worker = await ready.first as Isolate;
+    worker.addOnExitListener(exited.sendPort);
+    // ping 在登记退出监听之后处理，确保测试能收到 worker 的退出通知。
+    worker.ping(ping.sendPort);
+    await ping.first;
+    owner.kill(priority: Isolate.immediate);
+    await exited.first;
+    File(source.path).deleteSync();
+  });
+
+  test('起池失败也会完成关闭', () async {
+    final ReceivePort port = ReceivePort();
+    addTearDown(port.close);
+    final SrsMediaLoader loader = SrsMediaLoader(
+      const SrsMemoryMediaSource(<String, Uint8List>{}),
+      _unsendableDecoder(port),
+    );
+    final Future<void> read = expectLater(
+      loader.load('a.bin', '0'),
+      throwsArgumentError,
+    );
+    await loader.close();
+    await read;
   });
 
   test('本机 Anki 媒体目录：越界名字不读；关闭后再取报错', () async {

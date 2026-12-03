@@ -82,14 +82,8 @@ class SrsAnkiPackage {
   factory SrsAnkiPackage.fromCollectionFolder({
     required Map<String, String> mediaIndex,
     required SrsFolderMediaSource source,
-  }) => SrsAnkiPackage._(
-    source,
-    _noZstd,
-    Uint8List(0),
-    false,
-    mediaIndex,
-    null,
-  );
+  }) =>
+      SrsAnkiPackage._(source, _noZstd, Uint8List(0), false, mediaIndex, null);
 
   static Uint8List? _noZstd(Uint8List data) => null;
 
@@ -222,7 +216,7 @@ class SrsAnkiPackage {
     return media;
   }
 
-  static SrsFushiExt _parseFushiExt(
+  static SrsFushiExt? _parseFushiExt(
     Uint8List raw,
     Uint8List Function(Uint8List data, String what) unzstd, {
     required bool withLogs,
@@ -340,7 +334,7 @@ class SrsAnkiPackage {
 
   /// fushi-ext 条目流式解到 [workDir]（zstd 的再文件到文件解），读出来扫一遍结构（字节只在扫描期间在这个
   /// 后台 isolate 里）。要日志时文件留着给按卡读；不要就删掉。
-  static SrsFushiExt _openFushiExt(
+  static SrsFushiExt? _openFushiExt(
     RandomAccessFile raf,
     SrsZipEntry entry,
     SrsZstdFileDecoder zstdFile,
@@ -362,7 +356,7 @@ class SrsAnkiPackage {
     } else {
       raw.renameSync(json.path);
     }
-    final SrsFushiExt ext;
+    final SrsFushiExt? ext;
     try {
       ext = SrsFushiExt.parse(
         json.readAsBytesSync(),
@@ -372,7 +366,7 @@ class SrsAnkiPackage {
     } on FormatException catch (e) {
       throw SrsImportException(SrsImportException.corrupt, '$e');
     }
-    if (ext.logs == null) json.deleteSync();
+    if (ext?.logs == null) json.deleteSync();
     return ext;
   }
 

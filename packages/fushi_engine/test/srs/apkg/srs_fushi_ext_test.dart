@@ -82,7 +82,7 @@ Uint8List _bytes(Map<String, Object?> j) => Uint8List.fromList(
 
 void main() {
   test('不要日志：小部分照常解码，日志索引不建', () {
-    final SrsFushiExt e = SrsFushiExt.parse(_bytes(_ext()), withLogs: false);
+    final SrsFushiExt e = SrsFushiExt.parse(_bytes(_ext()), withLogs: false)!;
     expect(e.usable, isTrue);
     expect(e.profileUid, 'p1');
     expect(e.logs, isNull);
@@ -97,7 +97,7 @@ void main() {
   });
 
   test('要日志：按 Anki 卡分组、组内原顺序，revlogId 与 logCards 标记逐条对上', () async {
-    final SrsFushiExt e = SrsFushiExt.parse(_bytes(_ext()), withLogs: true);
+    final SrsFushiExt e = SrsFushiExt.parse(_bytes(_ext()), withLogs: true)!;
     final SrsFushiExtLogs logs = e.logs!;
     expect(logs.length, 4, reason: '不是对象的元素跳过（同以前）');
     final int a = SrsIds.ankiNumericId(_cardA);
@@ -123,7 +123,7 @@ void main() {
 
   test('format / 版本不认识：不可用，什么都不读', () {
     final Map<String, Object?> j = _ext()..['version'] = 99;
-    final SrsFushiExt e = SrsFushiExt.parse(_bytes(j), withLogs: true);
+    final SrsFushiExt e = SrsFushiExt.parse(_bytes(j), withLogs: true)!;
     expect(e.usable, isFalse);
     expect(e.logs, isNull);
     expect(e.notes, isEmpty);
@@ -155,6 +155,142 @@ void main() {
     );
   });
 
+  test('skipped fields and logs must still be valid JSON in both modes', () {
+    for (final String invalid in <String>[
+      'tru',
+      'falsee',
+      'nul',
+      '01',
+      '+1',
+      '--1',
+      '1.',
+      '1e-',
+      '1 2',
+      '[true,]',
+      '{"a":1,}',
+      '{0:2}',
+      '{"a" 2}',
+      '[1}',
+      '{"a":[]]',
+      r'"\v"',
+      r'"\u12x4"',
+      '"\u001f"',
+    ]) {
+      for (final bool withLogs in <bool>[false, true]) {
+        final Uint8List bytes = utf8.encode(
+          '{"format":"fushi-ext","version":1,"extra":[{"k":$invalid}]}',
+        );
+        expect(
+          () => SrsFushiExt.parse(bytes, withLogs: withLogs),
+          throwsFormatException,
+          reason: invalid,
+        );
+      }
+    }
+    expect(
+      () => SrsFushiExt.parse(utf8.encode('{} null'), withLogs: false),
+      throwsFormatException,
+    );
+  });
+
+  test('skipped strings reject invalid UTF-8', () {
+    for (final List<int> malformed in <List<int>>[
+      [0x80],
+      [0xC0, 0x80],
+      [0xC2],
+      [0xE0, 0x80, 0x80],
+      [0xED, 0xA0, 0x80],
+      [0xF0, 0x80, 0x80, 0x80],
+      [0xF4, 0x90, 0x80, 0x80],
+      [0xF5, 0x80, 0x80, 0x80],
+    ]) {
+      final Uint8List bytes = Uint8List.fromList([
+        ...utf8.encode('{"logs":["'),
+        ...malformed,
+        ...utf8.encode('"]}'),
+      ]);
+      expect(
+        () => SrsFushiExt.parse(bytes, withLogs: false),
+        throwsFormatException,
+        reason: malformed.toString(),
+      );
+    }
+  });
+
+  test('valid BOM, escapes, Unicode and nested values can be skipped', () {
+    final Uint8List bytes = utf8.encode(
+      '\uFEFF'
+      r'{"format":"fushi-ext","version":1,"extra":{"escaped":"\"\\\/\b\f\n\r\t\u001F",'
+      '"unicode":"é日本🌱","primitives":[true,false,null,0,-12,0.1,-1E+2,1e-2]}}',
+    );
+    expect(SrsFushiExt.parse(bytes, withLogs: false)!.usable, isTrue);
+    final String brackets = '[' * 20000;
+    final String closing = ']' * brackets.length;
+    final Uint8List deep = utf8.encode('{"extra":$brackets{}$closing}');
+    expect(SrsFushiExt.parse(deep, withLogs: false)!.usable, isFalse);
+  });
+
+  test('both package readers ignore a valid non-object extension', () {
+    final Directory dir = Directory.systemTemp.createTempSync(
+      'fushi_ext_root_',
+    );
+    addTearDown(() => dir.deleteSync(recursive: true));
+    for (final String value in ['null', '42', '"value"', '[{"x":false}]']) {
+      final Uint8List bytes = zipOf(<String, List<int>>{
+        'collection.anki21': utf8.encode('not inspected here'),
+        'fushi-ext': utf8.encode(value),
+      });
+      final File file = File('${dir.path}/p.apkg')..writeAsBytesSync(bytes);
+      expect(SrsAnkiPackage.open(bytes, zstd: (_) => null).fushiExt, isNull);
+      final SrsAnkiPackage package = SrsAnkiPackage.openFile(
+        file.path,
+        zstd: (_) => null,
+        zstdFile: (_, _) => false,
+        workDir: dir.path,
+        extLogs: true,
+      );
+      expect(package.fushiExt, isNull);
+      expect(File('${dir.path}/fushi-ext.json').existsSync(), isFalse);
+    }
+    for (final String invalid in ['[}', 'null true', '', ' ']) {
+      expect(
+        () => SrsFushiExt.parse(utf8.encode(invalid), withLogs: false),
+        throwsFormatException,
+      );
+    }
+  });
+
+  test('openFile reports corrupt skipped review logs on a default import', () {
+    final Directory dir = Directory.systemTemp.createTempSync('fushi_ext_bad_');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final File pkg = File('${dir.path}/p.apkg')
+      ..writeAsBytesSync(
+        zipOf(<String, List<int>>{
+          'collection.anki21': utf8.encode('not inspected here'),
+          'media': utf8.encode('{}'),
+          'fushi-ext': utf8.encode(
+            '{"format":"fushi-ext","version":1,"logs":[{"id":tru}]}',
+          ),
+        }),
+      );
+    expect(
+      () => SrsAnkiPackage.openFile(
+        pkg.path,
+        zstd: (Uint8List _) => null,
+        zstdFile: (String _, String _) => false,
+        workDir: dir.path,
+        extLogs: false,
+      ),
+      throwsA(
+        isA<SrsImportException>().having(
+          (SrsImportException e) => e.code,
+          'code',
+          SrsImportException.corrupt,
+        ),
+      ),
+    );
+  });
+
   test('文件来源：按区间读，与内存来源同结果', () async {
     final Directory dir = Directory.systemTemp.createTempSync('fushi_ext_');
     addTearDown(() => dir.deleteSync(recursive: true));
@@ -164,7 +300,7 @@ void main() {
       b,
       withLogs: true,
       logSource: SrsFushiExtLogSource.file(f.path),
-    ).logs!;
+    )!.logs!;
     addTearDown(logs.close);
     final List<SrsFushiExtLog> forA = await logs.forCard(
       SrsIds.ankiNumericId(_cardA),

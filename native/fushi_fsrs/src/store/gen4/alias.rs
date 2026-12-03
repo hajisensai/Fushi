@@ -626,7 +626,11 @@ impl Index<'_, '_> {
         let (Some(id), Some(card)) = (uuid(&l.id), uuid(&l.card)) else {
             return Ok(true);
         };
-        if !random(&id) || !self.card_observed(&Ref::Uuid(card))? {
+        // 随机日志也可能首次给一张已见的卡带来来源证据，必须交给增量证明。
+        if !random(&id)
+            || crate::anki_import_rules::deleted_card_origin(&l.extra).is_some()
+            || !self.card_observed(&Ref::Uuid(card))?
+        {
             return Ok(false);
         }
         if let Some(r) = l.revokes.as_ref().and_then(uuid) {
@@ -749,6 +753,35 @@ impl Index<'_, '_> {
             .edit_value(k)?
             .and_then(|v| serde_json::from_str(&v).ok())
             .unwrap_or(Value::Null))
+    }
+
+    /// 6/7 内核收到新设备同步的来源键会原样保留，相关 ID 按旧规则留在别名候选池。只查这些 ID
+    /// 对应的日志（用 log_id 或按卡的主键），旧设备从没收到过来源证据时可以沿用已有派生层。
+    pub(super) fn has_old_import_alias_evidence(&self) -> Result<bool, String> {
+        use crate::anki_import_rules::{deleted_card_origin, remap_origin};
+
+        let mut stmt = self
+            .t
+            .conn()
+            .prepare_cached(
+                "SELECT l.k FROM alias_ix a CROSS JOIN log_ix l \
+             WHERE a.col = ?1 AND a.how >= 3 AND l.col = ?1 AND l.id = a.id \
+             UNION ALL \
+             SELECT l.k FROM alias_ix a CROSS JOIN log_ix l \
+             WHERE a.col = ?1 AND a.how >= 3 AND l.col = ?1 AND l.card = a.id",
+            )
+            .map_err(sql)?;
+        let mut rows = stmt.query([self.col]).map_err(sql)?;
+        while let Some(row) = rows.next().map_err(sql)? {
+            let k = row.get(0).map_err(sql)?;
+            let Some(Body4::Log(log)) = self.t.entry_by_key(k)?.and_then(|e| body_of(&e)) else {
+                return Err(format!("gen4 alias: log_ix row {k} is not a log"));
+            };
+            if remap_origin(&log.extra).is_some() || deleted_card_origin(&log.extra).is_some() {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     /// 装证据（整个集合）。第二项是「出现过的 ID」里可能有别名行的那些（日志的随机 ID 不收：它们不会是别名）。
@@ -1812,6 +1845,101 @@ pub(crate) mod tests {
     fn feed(t: &Truth<'_>, ix: &mut Index<'_, '_>, col: i64, dev: u8, bodies: &[Body4]) {
         for (i, b) in bodies.iter().enumerate() {
             native(t, ix, col, &op(dev, i as u64 + 1, 100 + i as i64, &[], b));
+        }
+    }
+
+    /// 已有卡上后来才到的来源证据也参与判定，哪怕这一条日志自己使用 UUIDv7。
+    #[test]
+    fn random_log_can_supply_deleted_card_alias_evidence() {
+        with(|t, col| {
+            let source = 12345;
+            let card = rules::deleted_anki_card(&rules::builtin_default_deck(Some(U1)), source);
+            let canonical =
+                rules::deleted_anki_card(&rules::builtin_default_deck(CANONICAL), source);
+            t.tx(|t| {
+                let mut ix = Index::new(t, col);
+                feed(
+                    t,
+                    &mut ix,
+                    col,
+                    0xa1,
+                    &[
+                        Body4::salts([U1]).unwrap(),
+                        log(Id::new_v7(1000), card, 1000),
+                    ],
+                );
+                ix.settle()?;
+                assert_eq!(ix.alias_how(&card)?, Some(A_UNVERIFIED));
+                let Body4::Log(mut l) = log(Id::new_v7(2000), card, 2000) else {
+                    unreachable!()
+                };
+                l.extra = json!({"ankiDeletedCard": source}).to_string();
+                native(t, &mut ix, col, &op(0xa1, 3, 2000, &[], &Body4::Log(l)));
+                ix.settle()?;
+                assert_eq!(ix.canonical(&r(card))?, r(canonical));
+                Ok(())
+            })
+            .unwrap();
+            assert_rebuild_is_identity(t, col);
+        });
+    }
+
+    /// 旧设备能原样保存新版本的来源键，但投影里仍将这张卡/这条日志记为未验证。升级后第一次开库纠正别名。
+    #[test]
+    fn import_alias_upgrade_rebuilds_old_evidence_on_open() {
+        use crate::store::gen4::cache::RULES_KEY;
+        use crate::store::gen4::dispatch::cache_config_set;
+
+        for deleted in [false, true] {
+            with(|t, col| {
+                let w = world();
+                let deck = rules::builtin_default_deck(CANONICAL);
+                let cfg = json!({"defaultDeck": deck.text()});
+                let (card, id, extra, old_id, want) = if deleted {
+                    let card =
+                        rules::deleted_anki_card(&rules::builtin_default_deck(Some(U1)), 12345);
+                    (
+                        card,
+                        Id::new_v7(2000),
+                        json!({"ankiDeletedCard": 12345}),
+                        card,
+                        rules::deleted_anki_card(&deck, 12345),
+                    )
+                } else {
+                    let origin = "source-log";
+                    let id = rules::remapped_log(&w.card, origin);
+                    (
+                        w.card,
+                        id,
+                        json!({"remapOf": origin}),
+                        id,
+                        rules::remapped_log(&w.c_card, origin),
+                    )
+                };
+                t.tx(|t| {
+                    let mut ix = Index::new(t, col);
+                    let mut ops = ops_of(&w);
+                    let Body4::Log(mut l) = log(id, card, 2000) else { unreachable!() };
+                    l.extra = extra.to_string();
+                    ops.push(Body4::Log(l));
+                    feed(t, &mut ix, col, 0xa1, &ops);
+                    ix.settle()?;
+                    cache_config_set(t, col, &cfg)?;
+                    assert_eq!(ix.canonical(&r(old_id))?, r(want));
+
+                    t.conn().execute(
+                        "INSERT OR REPLACE INTO alias_ix(col, id, canon, how) VALUES (?1, ?2, ?2, ?3)",
+                        params![col, old_id.0.as_slice(), A_UNVERIFIED],
+                    ).map_err(sql)?;
+                    t.set_derive_cfg(col, RULES_KEY, Some("7"))?;
+                    assert_eq!(ix.canonical(&r(old_id))?, r(old_id));
+                    assert_eq!(cache_config_set(t, col, &cfg)?["changed"], true);
+                    assert_eq!(ix.canonical(&r(old_id))?, r(want));
+                    assert_eq!(cache_config_set(t, col, &cfg)?["changed"], false);
+                    Ok(())
+                }).unwrap();
+                assert_rebuild_is_identity(t, col);
+            });
         }
     }
 

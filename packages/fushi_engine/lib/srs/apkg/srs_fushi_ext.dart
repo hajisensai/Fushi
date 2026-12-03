@@ -50,13 +50,15 @@ final class SrsFushiExt {
   /// 它的字节必须与 [bytes] 完全相同（文件版：[bytes] 就是从这个文件读出来的）。
   ///
   /// JSON 不合法（含日志元素不是合法 JSON）抛 [FormatException]。
-  static SrsFushiExt parse(
+  /// Valid JSON with a non-object root is treated as an absent extension.
+  static SrsFushiExt? parse(
     Uint8List bytes, {
     required bool withLogs,
     SrsFushiExtLogSource? logSource,
   }) {
     final _JsonScan scan = _JsonScan(bytes);
-    final Map<String, (int, int)> top = scan.topLevel();
+    final Map<String, (int, int)>? top = scan.topLevel();
+    if (top == null) return null;
     Object? decodeKey(String key) {
       final (int, int)? r = top[key];
       return r == null ? null : scan.decode(r.$1, r.$2);
@@ -415,85 +417,161 @@ final class _JsonScan {
     return i;
   }
 
+  int _at(int i) => i < _b.length ? _b[i] : -1;
+
+  bool _digit(int c) => c >= 0x30 && c <= 0x39;
+
   int _string(int i) {
-    // _b[i] 是开头的引号。
-    i++;
-    while (i < _b.length) {
+    while (++i < _b.length) {
       final int c = _b[i];
       if (c == _quote) return i + 1;
-      i += c == _backslash ? 2 : 1;
+      if (c < 0x20) _fail('control character in string', i);
+      if (c == _backslash) {
+        final int escape = _at(++i);
+        if (escape == 0x75) {
+          for (int n = 0; n < 4; n++) {
+            final int hex = _at(++i);
+            if (!_digit(hex) &&
+                !(hex >= 0x41 && hex <= 0x46) &&
+                !(hex >= 0x61 && hex <= 0x66)) {
+              _fail('invalid Unicode escape', i);
+            }
+          }
+        } else if (escape < 0 ||
+            !r'"\/bfnrt'.contains(String.fromCharCode(escape))) {
+          _fail('invalid escape', i);
+        }
+      } else if (c >= 0x80) {
+        // Validate UTF-8 without materializing the skipped string. The first
+        // continuation also rules out overlong encodings and surrogate values.
+        if (c < 0xC2 || c > 0xF4) _fail('invalid UTF-8', i);
+        final int count = c < 0xE0 ? 1 : (c < 0xF0 ? 2 : 3);
+        final int first = _at(i + 1);
+        if ((c == 0xE0 && first < 0xA0) ||
+            (c == 0xED && first > 0x9F) ||
+            (c == 0xF0 && first < 0x90) ||
+            (c == 0xF4 && first > 0x8F)) {
+          _fail('invalid UTF-8', i);
+        }
+        for (int n = 0; n < count; n++) {
+          if ((_at(++i) & 0xC0) != 0x80) _fail('invalid UTF-8', i);
+        }
+      }
     }
     _fail('unterminated string', i);
   }
 
-  /// 从 [i]（值的第一个字节）起跳过一个值，返回值结束后的下标。
-  int _value(int i) {
-    if (i >= _b.length) _fail('unexpected end', i);
-    final int c = _b[i];
-    if (c == _quote) return _string(i);
-    if (c == _lbrace || c == _lbracket) {
-      int depth = 0;
-      while (i < _b.length) {
-        final int x = _b[i];
-        if (x == _quote) {
-          i = _string(i);
-          continue;
-        }
-        if (x == _lbrace || x == _lbracket) {
-          depth++;
-        } else if (x == _rbrace || x == _rbracket) {
-          depth--;
-          if (depth == 0) return i + 1;
-        }
-        i++;
-      }
-      _fail('unterminated container', i);
+  int _literal(int i, String literal) {
+    for (int n = 0; n < literal.length; n++) {
+      if (_at(i + n) != literal.codeUnitAt(n)) _fail('invalid literal', i);
     }
-    // 数字 / true / false / null：到下一个结构字符或空白为止。
-    final int start = i;
-    while (i < _b.length) {
-      final int x = _b[i];
-      if (x == _comma ||
-          x == _rbrace ||
-          x == _rbracket ||
-          x == 0x20 ||
-          x == 0x09 ||
-          x == 0x0A ||
-          x == 0x0D) {
-        break;
-      }
+    return i + literal.length;
+  }
+
+  int _digits(int i) {
+    if (!_digit(_at(i))) _fail('expected digit', i);
+    do {
       i++;
-    }
-    if (i == start) _fail('empty value', i);
+    } while (_digit(_at(i)));
     return i;
   }
 
+  int _number(int i) {
+    if (_at(i) == 0x2D) i++;
+    i = _at(i) == 0x30 ? i + 1 : _digits(i);
+    if (_at(i) == 0x2E) i = _digits(i + 1);
+    final int exponent = _at(i);
+    if (exponent == 0x45 || exponent == 0x65) {
+      final int sign = _at(++i);
+      if (sign == 0x2D || sign == 0x2B) i++;
+      i = _digits(i);
+    }
+    return i;
+  }
+
+  /// After the opening object brace or a comma, skip its key and colon.
+  int _member(int i) {
+    if (_at(i) != _quote) _fail('expected a key', i);
+    i = _ws(_string(i));
+    if (_at(i) != _colon) _fail('expected ":"', i);
+    return _ws(i + 1);
+  }
+
+  // Reused by successive values. Only nesting depth contributes to space,
+  // even when skipping hundreds of thousands of review log objects.
+  final List<int> _closers = <int>[];
+
+  /// Validate one complete value and return its exclusive end offset.
+  int _value(int i) {
+    while (true) {
+      final int c = _at(i);
+      if (c == _lbrace || c == _lbracket) {
+        final int close = c == _lbrace ? _rbrace : _rbracket;
+        i = _ws(i + 1);
+        if (_at(i) != close) {
+          _closers.add(close);
+          if (close == _rbrace) i = _member(i);
+          continue;
+        }
+        i++;
+      } else {
+        i = switch (c) {
+          _quote => _string(i),
+          0x74 => _literal(i, 'true'),
+          0x66 => _literal(i, 'false'),
+          0x6E => _literal(i, 'null'),
+          _ => _number(i),
+        };
+      }
+
+      while (true) {
+        if (_closers.isEmpty) return i;
+        final int close = _closers.last;
+        i = _ws(i);
+        if (_at(i) == close) {
+          _closers.removeLast();
+          i++;
+          continue;
+        }
+        if (_at(i) != _comma) _fail('expected comma or closing delimiter', i);
+        i = _ws(i + 1);
+        if (close == _rbrace) i = _member(i);
+        break;
+      }
+    }
+  }
+
   /// 顶层对象：键 → 值的 [起, 止) 区间（重复键后者为准，同 jsonDecode）。
-  Map<String, (int, int)> topLevel() {
+  Map<String, (int, int)>? topLevel() {
     final Map<String, (int, int)> out = <String, (int, int)>{};
-    int i = _ws(0);
-    if (i >= _b.length || _b[i] != _lbrace) {
-      _fail('top level is not an object', i);
+    // utf8.decode, used by the old importer, consumes an initial byte-order mark.
+    final bool bom = _at(0) == 0xEF && _at(1) == 0xBB && _at(2) == 0xBF;
+    int i = _ws(bom ? 3 : 0);
+    if (_at(i) != _lbrace) {
+      final int end = _ws(_value(i));
+      if (end != _b.length) _fail('trailing data', end);
+      return null;
     }
     i = _ws(i + 1);
-    if (i < _b.length && _b[i] == _rbrace) return out;
-    while (true) {
-      if (i >= _b.length || _b[i] != _quote) _fail('expected a key', i);
-      final int ke = _string(i);
-      final Object? key = decode(i, ke);
-      i = _ws(ke);
-      if (i >= _b.length || _b[i] != _colon) _fail('expected ":"', i);
-      i = _ws(i + 1);
-      final int vs = i;
-      final int ve = _value(i);
-      out[key! as String] = (vs, ve);
-      i = _ws(ve);
-      if (i < _b.length && _b[i] == _comma) {
+    if (_at(i) != _rbrace) {
+      while (true) {
+        if (i >= _b.length || _b[i] != _quote) _fail('expected a key', i);
+        final int ke = _string(i);
+        final Object? key = decode(i, ke);
+        i = _ws(ke);
+        if (i >= _b.length || _b[i] != _colon) _fail('expected ":"', i);
         i = _ws(i + 1);
-        continue;
+        final int vs = i;
+        final int ve = _value(i);
+        out[key! as String] = (vs, ve);
+        i = _ws(ve);
+        if (i < _b.length && _b[i] == _comma) {
+          i = _ws(i + 1);
+          continue;
+        }
+        if (i < _b.length && _b[i] == _rbrace) break;
+        _fail('expected "," or "}"', i);
       }
-      if (i < _b.length && _b[i] == _rbrace) break;
-      _fail('expected "," or "}"', i);
     }
     if (_ws(i + 1) != _b.length) _fail('trailing data', i + 1);
     return out;

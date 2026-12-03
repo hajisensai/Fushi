@@ -388,16 +388,14 @@ pub const RULES_KEY: &str = "cacheRules";
 /// - 6（BUG-5476）：日志重放、卡片状态和统计以原始日志 ID 排序和选副本。规范 ID 只用于身份和引用。
 /// - 7（BUG-5525）：新增 `rwkv_last`（每张卡最后一条 RWKV 保留评分，与卡行一起物化）。按 6 物化的库这张表是空的，
 ///   要重建一次才填上。
-pub const CACHE_RULES: i64 = 7;
+/// - 8（BUG-5768/5769）：日志里带的来源 ID 可以验证重映射日志和已删除 Anki 卡的别名。旧内核会保留新设备同步来的
+///   来源键；开库时若它们落在旧别名候选上，需要重建派生层。
+pub const CACHE_RULES: i64 = 8;
 
-/// 能就地升到 [CACHE_RULES]、不必整层重建的旧修订号（BUG-5547）：7 相对 6 只多了 `rwkv_last` 这张表，别的缓存行与
-/// 派生层逐行相同。按 6 物化的库开库时（`dispatch.rs` `cache_config_set`）只把修订号记成当前值、置上
-/// [RWKV_FILL_KEY]，宿主随后分批回填（`cmd/training.rs` `rwkv_last_fill`），不在开库那一个写事务里整层重建——手机上
-/// 那一次重建要几分钟，中途切后台被系统回收就整笔回滚、下次从头再来，复习页永远停在加载（反馈 gPPVTfHm1b）。
-///
-/// 下次升 [CACHE_RULES] 时，6 的库也要整层重建（新口径改的不只是 `rwkv_last`）：这里改成 None 或新的就地升级规则，
-/// `rwkv_fill_from_is_one_revision_below_cache_rules` 守着不让它跟丢。
-pub const RWKV_FILL_FROM: Option<i64> = Some(6);
+/// 6 缺少 RWKV 末条表；没有需要重算的日志别名时可以原地升级，随后分批回填（BUG-5547）。
+pub const RWKV_FILL_FROM: i64 = 6;
+/// 6、7 的别名规则相同；只有升到这一版时可以检查候选并复用旧投影。
+pub const IMPORT_ALIAS_RULES: i64 = 8;
 
 /// `derive_cfg` 里「`rwkv_last` 还没回填完」的键（BUG-5547）。值 = 已回填到的卡（`cards` 主键序最后一张的规范 ID
 /// 文本；空串 = 还没开始）；没有这一行 = 表是完整的。整份物化（[Index::materialize_caches]）填满了整张表，同时删掉它。
@@ -3428,7 +3426,7 @@ mod tests {
             );
         }
         // 不在日志排序键上的修订（各自由对应模块的测试钉口径）：(说明, 修订号)。
-        const ELSEWHERE: [(&str, i64); 4] = [
+        const ELSEWHERE: [(&str, i64); 5] = [
             (
                 "改名写入者的旧上下文只换到归回上界（class.rs 的 bounded_writer_rename_* 测试）",
                 4,
@@ -3445,6 +3443,10 @@ mod tests {
                 "rwkv_last 与卡行一起物化（derive.rs 的 assert_rwkv_last_matches_replay 守）",
                 7,
             ),
+            (
+                "导入来源参与别名推导（import_alias_upgrade_rebuilds_old_evidence_on_open）",
+                super::IMPORT_ALIAS_RULES,
+            ),
         ];
         let latest = table
             .iter()
@@ -3457,19 +3459,6 @@ mod tests {
             latest,
             "CACHE_RULES 与派生口径对表的最新修订号不一致"
         );
-    }
-
-    /// [super::RWKV_FILL_FROM] 只能是 [super::CACHE_RULES] 的前一版（BUG-5547）：那一版与当前只差 `rwkv_last`。
-    /// 升了 `CACHE_RULES` 而没改它，按旧版物化的库会跳过新口径的整层重建——这里红，逼升号的人重看就地升级规则。
-    #[test]
-    fn rwkv_fill_from_is_one_revision_below_cache_rules() {
-        if let Some(from) = super::RWKV_FILL_FROM {
-            assert_eq!(
-                from + 1,
-                super::CACHE_RULES,
-                "升了 CACHE_RULES：RWKV_FILL_FROM 的库不再只差 rwkv_last，改成 None 或新的就地升级规则"
-            );
-        }
     }
 
     // ------------------------------------------------------------ 缓存配置记忆（CfgMemo）
