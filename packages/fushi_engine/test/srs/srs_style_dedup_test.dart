@@ -260,7 +260,7 @@ void main() {
     await importAnkiPackage(
       store: other,
       bytes: pkg,
-      storeMedia: (String name, Uint8List b) async => name,
+      storeMedia: (String name, Uint8List b, String _) async => name,
       zstdDecompress: (Uint8List b) => null,
     );
     final SrsNoteView back = (await other.note(id))!;
@@ -315,7 +315,7 @@ void main() {
     await importAnkiPackage(
       store: other,
       bytes: legacy,
-      storeMedia: (String name, Uint8List b) async => name,
+      storeMedia: (String name, Uint8List b, String _) async => name,
       zstdDecompress: (Uint8List b) => null,
     );
     final SrsNoteView back = (await other.note(id))!;

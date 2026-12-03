@@ -15,7 +15,6 @@ library;
 
 import 'dart:async';
 import 'dart:io';
-import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart' show ChangeNotifier, ValueNotifier;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -61,7 +60,7 @@ Future<SrsImportReport> _defaultRunner({
 }) => importAnkiPackageFile(
   store: store,
   file: file,
-  storeMedia: (String name, Uint8List bytes) => media.store(name, bytes),
+  storeMedia: media.storeHashed,
   options: options,
   onProgress: onProgress,
   shouldStop: shouldStop,

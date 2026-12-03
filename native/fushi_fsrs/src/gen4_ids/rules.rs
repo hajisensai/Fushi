@@ -147,7 +147,8 @@ pub fn import_anchor(card: &Id, anchor_ms: i64) -> Id {
 }
 
 /// fushi-ext 导入到另一个 profile 时日志 ID 的重映射：`v5(新卡 ID, fushi-log/<原日志 ID 文本>)`。
-/// 原日志 ID 没有存下来，别名判定验不了它（这类日志的规范 ID 是它自己）；这里只是把规则表列全。
+/// 原日志 ID 随日志带在 `remapOf`（`anki_import_rules::REMAP_OF_KEY`），别名判定按它验（`alias.rs` `derived_logs`，
+/// BUG-5768）；以前不带的存量重映射日志验不上，规范 ID 是它自己。
 pub fn remapped_log(new_card: &Id, original_log_id: &str) -> Id {
     Id::v5(new_card, &format!("fushi-log/{original_log_id}"))
 }

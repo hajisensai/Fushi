@@ -682,7 +682,7 @@ fn rwkv_last_backfills_in_batches_after_an_in_place_rules_upgrade() {
     assert!(!full.is_empty(), "夹具里要有保留评分");
 
     // 退回 6 的样子：表空、修订号 6、没有游标。
-    let from = RWKV_FILL_FROM.expect("当前口径能从 6 就地升级");
+    let from = RWKV_FILL_FROM;
     t.tx(|t| {
         t.conn()
             .execute("DELETE FROM rwkv_last WHERE col = ?1", [col])

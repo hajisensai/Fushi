@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:crypto/crypto.dart';
 import 'package:drift/drift.dart' show driftRuntimeOptions;
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/srs/apkg/srs_anki_package.dart';
@@ -355,7 +356,9 @@ void main() {
   late SrsMemoryLocationStore dir;
   late List<String> stored;
 
-  Future<String> storeMedia(String name, Uint8List bytes) async {
+  // 哈希由媒体 worker 算好交来（BUG-5752）：每个导入测试都顺带核对它确实是这份字节的 SHA-1。
+  Future<String> storeMedia(String name, Uint8List bytes, String digest) async {
+    expect(digest, sha1.convert(bytes).toString(), reason: name);
     stored.add(name);
     return 'h_$name';
   }
@@ -711,7 +714,8 @@ void main() {
       pkg,
       zstd: (Uint8List b) => null,
     );
-    expect(p.fushiExt!['format'], 'fushi-ext');
+    expect(fushiExtJsonOf(pkg)['format'], 'fushi-ext');
+    expect(p.fushiExt!.usable, isTrue);
     final SrsAnkiCollection col = await SrsAnkiCollection.open(
       p.collectionBytes,
     );
@@ -766,6 +770,8 @@ void main() {
     expect((await other.note(noteId2))!.noteTypeId, other.lapisNoteTypeId);
     final SrsCardHistory h2 = await other.history(cardId2);
     expect(h2.all.single.id, SrsIds.remappedLog(cardId2, review.id));
+    // 原 ID 随日志落库（BUG-5768）：内核别名层按 remappedLog(卡, 原 ID) 验这条 ID，不再每次收尾整表重算。
+    expect(h2.all.single.extra[srsRemapOfKey], review.id);
     expect((await other.cardRow(cardId2))!.queue, before.queue);
   });
 
@@ -864,12 +870,15 @@ void main() {
       final String cardA = (await a.cardsOfNote(noteId)).single.id;
       t += 60000;
       await a.answer(cardA, 3);
+      final Uint8List exported = await exportAnkiPackage(store: a);
       final SrsAnkiPackage p = SrsAnkiPackage.open(
-        await exportAnkiPackage(store: a),
+        exported,
         zstd: (Uint8List b) => null,
       );
       // 只改 fushi-ext 的日志时刻、不改 revlog：伪造包绕不过 revlog 那道未来守卫。
-      final Map<String, Object?> ext = Map<String, Object?>.of(p.fushiExt!);
+      final Map<String, Object?> ext = Map<String, Object?>.of(
+        fushiExtJsonOf(exported),
+      );
       final List<Object?> logs = List<Object?>.of(
         ext['logs']! as List<Object?>,
       );
@@ -933,7 +942,7 @@ void main() {
     final Uint8List repacked = zipOf(<String, List<int>>{
       'collection.anki21': patched,
       'media': utf8.encode('{}'),
-      'fushi-ext': utf8.encode(jsonEncode(p.fushiExt)),
+      'fushi-ext': utf8.encode(jsonEncode(fushiExtJsonOf(pkg))),
     });
     final SrsImportReport rep = await importInto(s, repacked);
     expect(rep.revlogsVerifiedByExt, 1);
@@ -1202,7 +1211,7 @@ void main() {
       store: s,
       bytes: pkg,
       options: kFullOptions,
-      storeMedia: (String name, Uint8List b) async {
+      storeMedia: (String name, Uint8List b, String _) async {
         mediaBytes.addAll(b);
         return 'h_$name';
       },
@@ -2775,6 +2784,45 @@ void main() {
     expect(await s.entityIds(SrsEntityKind.note), hasLength(63));
     expect(rep.notesAdded, 62, reason: 'x59 落库时已存在，不算新增');
     expect(rep.cardsAdded, 5 + 59);
+  });
+
+  test('进度按工作量分段：媒体少、笔记多的包，媒体段不再占掉半条进度（BUG-5751）', () async {
+    final SrsDbStore s = await openTestStore(
+      profileUid: kProfile,
+      deviceId: 'a',
+      now: () => t,
+    );
+    // 夹具 3 条（引用 1～2 个媒体）+ 120 条 Basic 笔记：媒体 2 个、修改记录约 400 条。
+    final Uint8List pkg = customApkg(
+      t,
+      patch: (Database db) => insertNotes(db, <FxNote>[
+        for (int i = 0; i < 120; i++)
+          FxNote(
+            id: ms(2026, 3, 1) + i,
+            guid: 'p$i',
+            mid: kBasic,
+            fields: <String>['w$i', 'm$i'],
+            cards: <FxCard>[FxCard(id: 2000 + i, ord: 0, did: kDeckLang)],
+          ),
+      ]),
+    );
+    final List<double> seen = <double>[];
+    await importAnkiPackage(
+      store: s,
+      bytes: pkg,
+      storeMedia: storeMedia,
+      options: kFullOptions,
+      zstdDecompress: (Uint8List b) => null,
+      onProgress: seen.add,
+    );
+    for (int i = 1; i < seen.length; i++) {
+      expect(seen[i], greaterThanOrEqualTo(seen[i - 1]), reason: '进度不倒退');
+    }
+    expect(seen.last, 1);
+    // 第一个笔记段回调在第 50 条笔记：以前媒体段固定占到 0.5，这里只剩约 0.42（50 / 123 条笔记的工作量）。
+    final double firstNotes = seen.firstWhere((double p) => p > 0.03);
+    expect(firstNotes, lessThan(0.5));
+    expect(firstNotes, greaterThan(0.3));
   });
 
   test('Lapis 牌组迁移改名成 Fushi Card 后再迁移：认回改名的牌组，不另建 Lapis、卡不拆走', () async {

@@ -67,8 +67,10 @@
 //! 与整表重算本身对它的处理（记冲突、按验不上算）一样不追求。逐条维护 == 整表重算由 `parity.rs` 的到达方式重排
 //! 与本文件的性质测试对所有场景钉住。
 //!
-//! 新卡的提示笔记从哪来：日志带的 `note`；日志没带（只有卡片修改——导入时卡片修改与它的笔记常分在两次收尾里，
-//! 日常改一张从没出现过的卡的牌组 / 暂停 / 新卡位置也是这样）就取缓存层 `cards` 行的 `note_id`（[Index::card_parent_hint]）。
+//! 新卡的提示笔记从哪来：日志带的 `note`、卡片修改的调用方声明的笔记（[Index::alias_card_hint]，导入时 Dart 给每张
+//! 新卡都带上）；都没带（日常改一张从没出现过的卡的牌组 / 暂停 / 新卡位置）就取缓存层 `cards` 行的 `note_id`
+//! （[Index::card_parent_hint]），缓存层也没有（笔记是同一条写命令里前面才建的、缓存层还攒着没刷）就把等缓存层重算的
+//! 笔记都当提示（[Index::pending_cache_notes]）。
 //! 提示笔记连同它在表里的整个别名类并进 P。提示只往 P 里添证据，a–d 不变：提示错了、旧了、缺了（没配置缓存、卡 ID
 //! 不是规范形）都只是证不出、退回整表重算，所以别名表不依赖缓存层的内容，只有「走不走增量」依赖它。不另建一张
 //! 「卡 → 笔记」的反查表：一条笔记有哪些卡要看填空序号，序号来自字段内容（`card_cache::cloze_ordinals`），
@@ -400,6 +402,8 @@ impl EvBuild {
             anki_revlog_id: l.anki_id,
             anchor_at: (l.kind == "importAnchor").then_some(l.at),
             revokes,
+            remap_of: crate::anki_import_rules::remap_origin(&l.extra),
+            deleted_anki_card: crate::anki_import_rules::deleted_card_origin(&l.extra),
         }
     }
 
@@ -622,7 +626,11 @@ impl Index<'_, '_> {
         let (Some(id), Some(card)) = (uuid(&l.id), uuid(&l.card)) else {
             return Ok(true);
         };
-        if !random(&id) || !self.card_observed(&Ref::Uuid(card))? {
+        // 随机日志也可能首次给一张已见的卡带来来源证据，必须交给增量证明。
+        if !random(&id)
+            || crate::anki_import_rules::deleted_card_origin(&l.extra).is_some()
+            || !self.card_observed(&Ref::Uuid(card))?
+        {
             return Ok(false);
         }
         if let Some(r) = l.revokes.as_ref().and_then(uuid) {
@@ -745,6 +753,35 @@ impl Index<'_, '_> {
             .edit_value(k)?
             .and_then(|v| serde_json::from_str(&v).ok())
             .unwrap_or(Value::Null))
+    }
+
+    /// 6/7 内核收到新设备同步的来源键会原样保留，相关 ID 按旧规则留在别名候选池。只查这些 ID
+    /// 对应的日志（用 log_id 或按卡的主键），旧设备从没收到过来源证据时可以沿用已有派生层。
+    pub(super) fn has_old_import_alias_evidence(&self) -> Result<bool, String> {
+        use crate::anki_import_rules::{deleted_card_origin, remap_origin};
+
+        let mut stmt = self
+            .t
+            .conn()
+            .prepare_cached(
+                "SELECT l.k FROM alias_ix a CROSS JOIN log_ix l \
+             WHERE a.col = ?1 AND a.how >= 3 AND l.col = ?1 AND l.id = a.id \
+             UNION ALL \
+             SELECT l.k FROM alias_ix a CROSS JOIN log_ix l \
+             WHERE a.col = ?1 AND a.how >= 3 AND l.col = ?1 AND l.card = a.id",
+            )
+            .map_err(sql)?;
+        let mut rows = stmt.query([self.col]).map_err(sql)?;
+        while let Some(row) = rows.next().map_err(sql)? {
+            let k = row.get(0).map_err(sql)?;
+            let Some(Body4::Log(log)) = self.t.entry_by_key(k)?.and_then(|e| body_of(&e)) else {
+                return Err(format!("gen4 alias: log_ix row {k} is not a log"));
+            };
+            if remap_origin(&log.extra).is_some() || deleted_card_origin(&log.extra).is_some() {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     /// 装证据（整个集合）。第二项是「出现过的 ID」里可能有别名行的那些（日志的随机 ID 不收：它们不会是别名）。
@@ -924,6 +961,8 @@ impl Index<'_, '_> {
                     anki_revlog_id: l.anki_id,
                     anchor_at: (l.kind == "importAnchor").then_some(l.at),
                     revokes: revokes.map(Id),
+                    remap_of: crate::anki_import_rules::remap_origin(&l.extra),
+                    deleted_anki_card: crate::anki_import_rules::deleted_card_origin(&l.extra),
                 });
                 Ok(true)
             }
@@ -971,6 +1010,41 @@ impl Index<'_, '_> {
             Some(Ref::Uuid(b)) => Some(Id(b)),
             _ => None,
         })
+    }
+
+    /// 还在等缓存层重算的笔记（[Index::dirt] 里的笔记，与身份记录进出过、现在是笔记的 ID）：写命令里只读派生索引的读
+    /// 不刷缓存层（`derive.rs` [Index::settle_derived]），这条命令里前面新建的笔记还没有 `cards` 行，
+    /// [Index::card_parent_hint] 查不到它们的卡。
+    fn pending_cache_notes(&self) -> Result<Vec<Id>, String> {
+        let mut out: BTreeSet<Id> = BTreeSet::new();
+        for (kind, ent) in &self.dirt.entities {
+            if let (true, Ref::Uuid(b)) = (*kind == NOTE, ent) {
+                out.insert(Id(*b));
+            }
+        }
+        for id in &self.dirt.ids {
+            if let Ref::Uuid(b) = id {
+                if self.entity_observed(NOTE, id)? {
+                    out.insert(Id(*b));
+                }
+            }
+        }
+        Ok(out.into_iter().collect())
+    }
+
+    /// 调用方声明的「这张卡是这条笔记的」（`apply` / `import_drafts` 输入里卡片修改带的 `note`，`cmd/writes.rs`
+    /// [Item::card_note]）：与日志带的 `note` 一样记成新卡的提示（只添证据，文件头「新卡的提示笔记从哪来」）。卡没进
+    /// [AliasDelta]（已出现过、或这一批已要整表重算）就不用记。
+    pub(super) fn alias_card_hint(&mut self, card: &Key, note: &Key) {
+        if self.alias_dirty {
+            return;
+        }
+        let (Some(c), Some(n)) = (uuid(card), uuid(note)) else {
+            return;
+        };
+        if let Some(h) = self.alias_delta.cards.get_mut(&Id(c)) {
+            h.insert(Id(n));
+        }
     }
 
     /// 提示笔记 [n] 所在别名类的全部成员（表里的规范 ID 与归到它的每个 ID）：证明条件 c 要 P 里每条笔记的类是全的，
@@ -1128,12 +1202,25 @@ impl Index<'_, '_> {
         // 3. 这一批的笔记，加上新卡的提示里的笔记与它们的别名类（全部证据）。日志没带提示的新卡（只有卡片修改：
         //    导入时卡片修改与它的笔记分在两次收尾里、日常改新卡的牌组 / 暂停 / 新卡位置）向缓存层要父笔记——不要
         //    的话这张卡在 P 里验不上，每次都整表重算（C8）。
+        //    缓存层也没有这张卡（它的笔记是这条写命令里前面才建的，缓存层攒着还没刷——`derive.rs`
+        //    [Index::settle_derived]）就把还在等缓存层重算的笔记都并进来：卡只可能属于有缓存行的笔记或这些笔记。
         let mut hinted: BTreeSet<Id> = BTreeSet::new();
+        let mut pending: Option<Vec<Id>> = None;
         for (c, hints) in &d.cards {
-            if hints.is_empty() {
-                hinted.extend(self.card_parent_hint(c)?);
-            } else {
+            if !hints.is_empty() {
                 hinted.extend(hints.iter().copied());
+                continue;
+            }
+            match self.card_parent_hint(c)? {
+                Some(n) => {
+                    hinted.insert(n);
+                }
+                None => {
+                    if pending.is_none() {
+                        pending = Some(self.pending_cache_notes()?);
+                    }
+                    hinted.extend(pending.iter().flatten().copied());
+                }
             }
         }
         let mut notes: BTreeSet<Id> = d.notes.clone();
@@ -1758,6 +1845,101 @@ pub(crate) mod tests {
     fn feed(t: &Truth<'_>, ix: &mut Index<'_, '_>, col: i64, dev: u8, bodies: &[Body4]) {
         for (i, b) in bodies.iter().enumerate() {
             native(t, ix, col, &op(dev, i as u64 + 1, 100 + i as i64, &[], b));
+        }
+    }
+
+    /// 已有卡上后来才到的来源证据也参与判定，哪怕这一条日志自己使用 UUIDv7。
+    #[test]
+    fn random_log_can_supply_deleted_card_alias_evidence() {
+        with(|t, col| {
+            let source = 12345;
+            let card = rules::deleted_anki_card(&rules::builtin_default_deck(Some(U1)), source);
+            let canonical =
+                rules::deleted_anki_card(&rules::builtin_default_deck(CANONICAL), source);
+            t.tx(|t| {
+                let mut ix = Index::new(t, col);
+                feed(
+                    t,
+                    &mut ix,
+                    col,
+                    0xa1,
+                    &[
+                        Body4::salts([U1]).unwrap(),
+                        log(Id::new_v7(1000), card, 1000),
+                    ],
+                );
+                ix.settle()?;
+                assert_eq!(ix.alias_how(&card)?, Some(A_UNVERIFIED));
+                let Body4::Log(mut l) = log(Id::new_v7(2000), card, 2000) else {
+                    unreachable!()
+                };
+                l.extra = json!({"ankiDeletedCard": source}).to_string();
+                native(t, &mut ix, col, &op(0xa1, 3, 2000, &[], &Body4::Log(l)));
+                ix.settle()?;
+                assert_eq!(ix.canonical(&r(card))?, r(canonical));
+                Ok(())
+            })
+            .unwrap();
+            assert_rebuild_is_identity(t, col);
+        });
+    }
+
+    /// 旧设备能原样保存新版本的来源键，但投影里仍将这张卡/这条日志记为未验证。升级后第一次开库纠正别名。
+    #[test]
+    fn import_alias_upgrade_rebuilds_old_evidence_on_open() {
+        use crate::store::gen4::cache::RULES_KEY;
+        use crate::store::gen4::dispatch::cache_config_set;
+
+        for deleted in [false, true] {
+            with(|t, col| {
+                let w = world();
+                let deck = rules::builtin_default_deck(CANONICAL);
+                let cfg = json!({"defaultDeck": deck.text()});
+                let (card, id, extra, old_id, want) = if deleted {
+                    let card =
+                        rules::deleted_anki_card(&rules::builtin_default_deck(Some(U1)), 12345);
+                    (
+                        card,
+                        Id::new_v7(2000),
+                        json!({"ankiDeletedCard": 12345}),
+                        card,
+                        rules::deleted_anki_card(&deck, 12345),
+                    )
+                } else {
+                    let origin = "source-log";
+                    let id = rules::remapped_log(&w.card, origin);
+                    (
+                        w.card,
+                        id,
+                        json!({"remapOf": origin}),
+                        id,
+                        rules::remapped_log(&w.c_card, origin),
+                    )
+                };
+                t.tx(|t| {
+                    let mut ix = Index::new(t, col);
+                    let mut ops = ops_of(&w);
+                    let Body4::Log(mut l) = log(id, card, 2000) else { unreachable!() };
+                    l.extra = extra.to_string();
+                    ops.push(Body4::Log(l));
+                    feed(t, &mut ix, col, 0xa1, &ops);
+                    ix.settle()?;
+                    cache_config_set(t, col, &cfg)?;
+                    assert_eq!(ix.canonical(&r(old_id))?, r(want));
+
+                    t.conn().execute(
+                        "INSERT OR REPLACE INTO alias_ix(col, id, canon, how) VALUES (?1, ?2, ?2, ?3)",
+                        params![col, old_id.0.as_slice(), A_UNVERIFIED],
+                    ).map_err(sql)?;
+                    t.set_derive_cfg(col, RULES_KEY, Some("7"))?;
+                    assert_eq!(ix.canonical(&r(old_id))?, r(old_id));
+                    assert_eq!(cache_config_set(t, col, &cfg)?["changed"], true);
+                    assert_eq!(ix.canonical(&r(old_id))?, r(want));
+                    assert_eq!(cache_config_set(t, col, &cfg)?["changed"], false);
+                    Ok(())
+                }).unwrap();
+                assert_rebuild_is_identity(t, col);
+            });
         }
     }
 

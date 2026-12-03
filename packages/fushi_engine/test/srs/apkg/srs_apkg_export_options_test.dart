@@ -94,7 +94,7 @@ void main() {
     final Uint8List pkg = await exportAnkiPackage(store: s);
     await withCollection(pkg, (SrsAnkiPackage p, Database db) {
       expect(p.fushiExt, isNotNull);
-      expect((p.fushiExt!['logs']! as List).length, greaterThan(0));
+      expect((fushiExtJsonOf(pkg)['logs']! as List).length, greaterThan(0));
       expect(db.select('SELECT id FROM revlog'), hasLength(1));
       expect(
         db.select('SELECT queue FROM cards').map((Row r) => r['queue']),
@@ -124,7 +124,7 @@ void main() {
         expect(c['reps'], 0);
       }
       expect(cards.map((Row c) => c['due']), <int>[0, 1]);
-      expect(p.fushiExt!['logs'], isEmpty);
+      expect(fushiExtJsonOf(pkg)['logs'], isEmpty);
       // 预设仍随包。
       expect(retentionOf(db), closeTo(0.85, 1e-9));
     });
@@ -138,7 +138,7 @@ void main() {
     );
     await withCollection(pkg, (SrsAnkiPackage p, Database db) {
       expect(retentionOf(db), closeTo(0.9, 1e-9));
-      expect(p.fushiExt!['decks'], isEmpty);
+      expect(fushiExtJsonOf(pkg)['decks'], isEmpty);
       // 进度仍随包。
       expect(db.select('SELECT id FROM revlog'), hasLength(1));
     });
