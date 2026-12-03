@@ -200,11 +200,17 @@ const Map<String, int> regexDartSourceCaptureLedger = <String, int>{
   // 回调形参由树外代码喂入（树外形参按类型判，#4830 判据收紧后重定基线）
   'test/sync/onedrive_upload_session_test.dart': 1,
   'test/tools/app_icon_guard_test.dart': 1,
+  // develop 新代码（#4830 合 develop 时带进）：读 `git push` 的 stderr，`ProcessResult.stderr`
+  // 是 dynamic，判据判不了来源
+  'test/tools/dist_snapshot_test.dart': 1,
   'test/tools/duplicate_policy_naming_guard_test.dart': 1,
   'test/tools/epub_chapter_parse_entry_guard_test.dart': 1,
   'test/tools/ffmpeg_unified_mobile_guard_test.dart': 1,
   'test/tools/file_picker_discipline_guard_test.dart': 2,
   'test/tools/fushi_rename_guard_test.dart': 2,
+  // develop 新代码（#4830 合 develop 时带进）：多语言 git 入口扫描器扫 `git ls-files` 的全部
+  // 受跟踪文件（含 .dart），判据追到了 .dart 路径；develop 的旧判据追不进 ls-files 输出
+  'test/tools/git_entry_env_test.dart': 23,
   'test/tools/local_media_cover_perf_guard_test.dart': 1,
   'test/tools/media_kind_persistence_guard_test.dart': 2,
   'test/tools/pre_push_ci_gate_parity_guard_test.dart': 2,
