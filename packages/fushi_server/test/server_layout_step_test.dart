@@ -6,9 +6,10 @@ import 'package:drift/drift.dart' show Value;
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/foundation/host_steps.dart';
 import 'package:fushi_engine/foundation/storage_area.dart';
+import 'package:fushi_engine/media/torrent/anime_download_config.dart'
+    show QbConnectionConfig;
 import 'package:fushi_engine/media/torrent/download_save_root.dart';
 import 'package:fushi_engine/media/torrent/torrent_fast_resume.dart';
-import 'package:fushi_server/src/config/server_config.dart';
 import 'package:fushi_server/src/server_database_host_context.dart';
 import 'package:fushi_server/src/server_layout_step.dart';
 import 'package:fushi_server/src/server_paths.dart';
@@ -73,16 +74,11 @@ void main() {
   String? savePathOf(String rel) =>
       readFastResumeSavePath(File(data(rel)).readAsBytesSync());
 
-  /// 本机的下载后端（只在旧下载落盘根里还有文件时才问）。
-  String? torrentEngine = ServerConfig.torrentEngineEmbedded;
-
   HostStepRunner runner(FushiDatabase db, {MigrationFaultInjector? faults}) =>
       HostStepRunner(
         db: db,
         side: HostStepSide.server,
-        steps: <HostStep>[
-          ServerLayoutStep(paths, torrentEngine: () => torrentEngine),
-        ],
+        steps: <HostStep>[ServerLayoutStep(paths, db)],
         faults: faults,
       );
 
@@ -142,7 +138,6 @@ void main() {
   }
 
   setUp(() async {
-    torrentEngine = ServerConfig.torrentEngineEmbedded;
     tmp = Directory.systemTemp.createTempSync('server_layout_step_');
     paths = ServerPaths(p.join(tmp.path, 'data'));
     await paths.ensureLayout();
@@ -281,41 +276,153 @@ void main() {
     expect(exists('documents/downloads'), isFalse);
   });
 
-  test('外接 qBittorrent 而旧下载落盘根里还有文件：改库之前拒绝，什么都不搬', () async {
+  /// v182 留下的一条下载任务记录（保存根是 v182 下载落盘根本身，d2 段之后存成
+  /// `fushi-root://downloads/`），[files] 是种子内原始相对路径。
+  Future<void> seedJob(
+    String jobId, {
+    required String backendKind,
+    List<String> files = const <String>[],
+  }) async {
+    await db.upsertVideoDownloadJob(
+      VideoDownloadJobsCompanion.insert(
+        jobId: jobId,
+        resourceProvider: 'nyaa:test',
+        selectedResourceId: jobId,
+        mediaKind: 'tv',
+        title: jobId,
+        backendKind: backendKind,
+        fingerprint: 'fp',
+        torrentHash: Value<String?>('hash-$jobId'),
+        observedSavePath: Value<StoredPath?>(
+          StoredPath.inRoot(StorageRootId.downloads, ''),
+        ),
+        createdAt: 1,
+        updatedAt: 1,
+      ),
+    );
+    for (final String rel in files) {
+      await db.upsertVideoDownloadJobFile(
+        VideoDownloadJobFilesCompanion.insert(
+          jobId: jobId,
+          originalRelativePath: rel,
+          currentRelativePath: rel,
+          createdAt: 1,
+          updatedAt: 1,
+        ),
+      );
+    }
+  }
+
+  Future<void> expectRefused() => expectLater(
+    runner(db).run(),
+    throwsA(
+      isA<ServerLayoutExternalTorrentClientException>()
+          .having(
+            (ServerLayoutExternalTorrentClientException e) => e.source,
+            'source',
+            data('documents/downloads'),
+          )
+          .having(
+            (ServerLayoutExternalTorrentClientException e) => e.target,
+            'target',
+            paths.downloads.path,
+          ),
+    ),
+  );
+
+  test(
+    'v182 记录里有交给 qBittorrent 的种子、载荷还在旧下载落盘根：改库之前拒绝，什么都不搬（与本次解析的后端无关）',
+    () async {
+      await seedV182Layout();
+      await seedJob(
+        'qb',
+        backendKind: QbConnectionConfig.backendQbittorrent,
+        files: <String>['Show/e1.mkv'],
+      );
+
+      await expectRefused();
+      expect(read('documents/downloads/Show/e1.mkv'), 'video');
+      expect(read('support/dictionaries/JMdict/blobs.bin'), 'dict');
+      expect(
+        await MigrationSegmentLedger.isRecorded(
+          db,
+          V183HostStepId.d2LayoutServer.id,
+        ),
+        isFalse,
+      );
+
+      // 管理员在 qBittorrent 里把种子移走后重启：旧根里别的（内置引擎时期的）文件照搬。
+      write('documents/downloads/Other/e2.mkv', 'embedded');
+      File(data('documents/downloads/Show/e1.mkv')).deleteSync();
+      final HostStepReport report = await runner(db).run();
+      expect(report.applied, <V183HostStepId>[V183HostStepId.d2LayoutServer]);
+      expect(
+        read('documents/anime_downloads/content/Other/e2.mkv'),
+        'embedded',
+      );
+      expect(exists('documents/downloads'), isFalse);
+    },
+  );
+
+  test('qBittorrent 任务还在下载（没有文件行）、保存根在旧下载落盘根：拒绝；旧根清空后放行', () async {
     await seedV182Layout();
-    torrentEngine = ServerConfig.torrentEngineQbittorrent;
+    await seedJob('qb', backendKind: QbConnectionConfig.backendQbittorrent);
 
-    await expectLater(
-      runner(db).run(),
-      throwsA(
-        isA<ServerLayoutExternalTorrentClientException>()
-            .having(
-              (ServerLayoutExternalTorrentClientException e) => e.source,
-              'source',
-              data('documents/downloads'),
-            )
-            .having(
-              (ServerLayoutExternalTorrentClientException e) => e.target,
-              'target',
-              paths.downloads.path,
-            ),
-      ),
-    );
-    expect(read('documents/downloads/Show/e1.mkv'), 'video');
-    expect(read('support/dictionaries/JMdict/blobs.bin'), 'dict');
-    expect(
-      await MigrationSegmentLedger.isRecorded(
-        db,
-        V183HostStepId.d2LayoutServer.id,
-      ),
-      isFalse,
-    );
+    await expectRefused();
 
-    // 管理员在 qBittorrent 里把文件移走（旧根只剩空目录）后重启：放行。
     File(data('documents/downloads/Show/e1.mkv')).deleteSync();
     final HostStepReport report = await runner(db).run();
     expect(report.applied, <V183HostStepId>[V183HostStepId.d2LayoutServer]);
-    expect(exists('documents/downloads'), isFalse);
+  });
+
+  test('v182 的种子都归内置引擎（任务行 + 有 resume 的远程租约）：照搬，不拦', () async {
+    await seedV182Layout();
+    await seedJob(
+      'emb',
+      backendKind: QbConnectionConfig.backendEmbedded,
+      files: <String>['Show/e1.mkv'],
+    );
+    write(
+      'support/torrent/peer_leases.json',
+      jsonEncode(<String, Object?>{
+        'leases': <Map<String, Object?>>[
+          <String, Object?>{'hash': 'abc', 'owner': 'peer', 'createdAt': 1},
+        ],
+      }),
+    );
+
+    final HostStepReport report = await runner(db).run();
+    expect(report.applied, <V183HostStepId>[V183HostStepId.d2LayoutServer]);
+    expect(read('documents/anime_downloads/content/Show/e1.mkv'), 'video');
+  });
+
+  test('远程租约没有对应的内置引擎 resume（v182 经 qBittorrent 加的）、旧根里还有文件：拒绝', () async {
+    await seedV182Layout();
+    write(
+      'support/torrent/peer_leases.json',
+      jsonEncode(<String, Object?>{
+        'leases': <Map<String, Object?>>[
+          <String, Object?>{'hash': 'abc', 'owner': 'peer', 'createdAt': 1},
+          <String, Object?>{'hash': 'viaqb', 'owner': 'peer', 'createdAt': 1},
+        ],
+      }),
+    );
+
+    await expectRefused();
+    expect(read('documents/downloads/Show/e1.mkv'), 'video');
+  });
+
+  test('qBittorrent 任务的载荷已不在旧根（只剩内置引擎时期的文件）：照搬，不拦', () async {
+    await seedV182Layout();
+    await seedJob(
+      'qb',
+      backendKind: QbConnectionConfig.backendQbittorrent,
+      files: <String>['Moved/e9.mkv'],
+    );
+
+    final HostStepReport report = await runner(db).run();
+    expect(report.applied, <V183HostStepId>[V183HostStepId.d2LayoutServer]);
+    expect(read('documents/anime_downloads/content/Show/e1.mkv'), 'video');
   });
 
   test('新布局里已有同名的不同东西：改库之前拒绝，源与账本都不动', () async {

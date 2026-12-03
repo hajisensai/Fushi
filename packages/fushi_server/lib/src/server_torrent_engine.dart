@@ -1,7 +1,8 @@
 /// 服务端 torrent 后端的解析：`torrent.engine` 三态 → 实际后端。
 ///
-/// 下载宿主（[ServerDownloadHost] 起后端）与宿主步骤 `d2/layout_server`（判断下载落盘根是不是
-/// 由外接 qBittorrent 管着）共用这一份，两边对「这台服务端用的是哪个后端」不会各说各的。
+/// 运行期「这台服务端此刻用哪个后端」的唯一判据（[ServerDownloadHost] 起后端、远程引擎能力位
+/// 都按它）。v183 宿主步骤 `d2/layout_server` 判旧下载落盘根里的种子归谁**不用**它：那要看
+/// v182 当时实际用的后端（下载任务行与远程租约的记录，见 `server_layout_step.dart`）。
 library;
 
 import 'package:fushi_engine/media/torrent/embedded_torrent_host.dart';
