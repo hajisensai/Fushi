@@ -268,6 +268,11 @@ void main() {
         StorageCategoryId.database,
         StorageEntryDeletability.no,
       ),
+      // 改下载根搬内容的进行中记录（启动恢复靠它判提交没提交，删了就认不出半截搬移）。
+      'download_root_move.json': (
+        StorageCategoryId.database,
+        StorageEntryDeletability.no,
+      ),
       'srs_rwkv': (StorageCategoryId.models, StorageEntryDeletability.no),
       'gpt_sovits': (StorageCategoryId.models, StorageEntryDeletability.no),
       'irodori_tts': (StorageCategoryId.models, StorageEntryDeletability.no),

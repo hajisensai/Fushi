@@ -40,12 +40,13 @@
 
 | BUG | 修复 | 测试 | 标题 |
 |---|:--:|:--:|---|
-| [BUG-5819](bugs/BUG-5819-b3-integration-stale-guards.md) | 🚧 | 🚧 | b3-integration-stale-guards |
+| [BUG-5828](bugs/BUG-5828-v183-pending-segment-gate-test-premise-gone.md) | 🚧 | 🚧 | v183-pending-segment-gate-test-premise-gone |
 | [BUG-5825](bugs/BUG-5825-audiobook-persist-dir-second-deleter.md) | 🚧 | 🚧 | audiobook-persist-dir-second-deleter |
 | [BUG-5824](bugs/BUG-5824-remote-graphic-subtitle-temp-handjoin.md) | 🚧 | 🚧 | remote-graphic-subtitle-temp-handjoin |
+| [BUG-5819](bugs/BUG-5819-b3-integration-stale-guards.md) | 🚧 | 🚧 | b3-integration-stale-guards |
 | [BUG-5818](bugs/BUG-5818-storage-usage-ledger-bytes.md) | 🚧 | 🚧 | storage-usage-ledger-bytes |
 | [BUG-5814](bugs/BUG-5814-isolate-root-registry-transitive.md) | 🚧 | ✅ | 后台 isolate 里根注册表没登记：路径列换算在 `Isolate.run` / `compute` 闭包里抛 StateError |
-| [BUG-5812](bugs/BUG-5812-stored-path-string-model-roundtrip.md) | 🚧 | 🚧 | app 领域模型以字符串路径整行写回，本机解析不了的逻辑路径会被抹掉 |
+| [BUG-5812](bugs/BUG-5812-stored-path-string-model-roundtrip.md) | ✅ | ✅ | app 领域模型以字符串路径整行写回，本机解析不了的逻辑路径会被抹掉 |
 | [BUG-5807](bugs/BUG-5807-overwrite-import-migrates-blob-with-live-context.md) | 🚧 | 🚧 | 覆盖导入用本机开库上下文迁移包内库（源设备根表丢失） |
 | [BUG-5806](bugs/BUG-5806-music-path-key-stale-after-root-move.md) | ✅ | ✅ | music_tracks.path_key 按「解析后的本机路径」落库，根一挪就过期 |
 | [BUG-5801](bugs/BUG-5801-v183-s01-partial-schema-migration-tests.md) | 🚧 | 🚧 | v85 迁移测试按局部 v84 形状建库，走到 v183 S01 时 ALTER media_sources 报 no such table |
