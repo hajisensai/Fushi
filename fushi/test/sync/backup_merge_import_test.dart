@@ -10,6 +10,8 @@ import 'package:fushi/src/sync/pref_redaction_policy.dart'
     show PrefRedactionPolicy;
 import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
+
+import '../helpers/test_storage_roots.dart';
 import 'temp_dir_cleanup.dart';
 
 Future<Directory> _tempDir(String prefix) =>
@@ -1203,14 +1205,18 @@ void main() {
   test(
     'content tree restore is copy-if-absent (never overwrites existing)',
     () async {
+      addTearDown(restoreEmptyTestStorageRoots);
       final curDir = await _tempDir('mg_cur_');
       addTearDown(() => cleanupTempDir(curDir));
       final cur = FushiDatabase.forTestingDirectory(curDir.path);
       await cur.close();
 
-      // This device's books tree: one existing file with LOCAL content.
-      final booksRoot = await _tempDir('mg_books_');
-      addTearDown(() => cleanupTempDir(booksRoot));
+      // This device's books tree (<documents>/fushi_books, derived from the
+      // storage area): one existing file with LOCAL content.
+      final curDocs = await _tempDir('mg_books_');
+      addTearDown(() => cleanupTempDir(curDocs));
+      final booksRoot = Directory(p.join(curDocs.path, 'fushi_books'))
+        ..createSync();
       final existing = File(p.join(booksRoot.path, 'shared.txt'));
       await existing.writeAsString('LOCAL');
 
@@ -1218,8 +1224,11 @@ void main() {
       final srcDir = await _tempDir('mg_src_');
       addTearDown(() => cleanupTempDir(srcDir));
       final src = FushiDatabase.forTestingDirectory(srcDir.path);
-      final srcBooks = await _tempDir('mg_srcbooks_');
-      addTearDown(() => cleanupTempDir(srcBooks));
+      final srcDocs = await _tempDir('mg_srcbooks_');
+      addTearDown(() => cleanupTempDir(srcDocs));
+      final srcBooks = Directory(p.join(srcDocs.path, 'fushi_books'))
+        ..createSync();
+      registerTestStorageRoots(documents: srcDocs.path, support: srcDir.path);
       await File(p.join(srcBooks.path, 'shared.txt')).writeAsString('BACKUP');
       await File(p.join(srcBooks.path, 'new.txt')).writeAsString('NEW');
       final zipDir = await _tempDir('mg_zip_');
@@ -1229,17 +1238,17 @@ void main() {
         db: src,
         dbDirectory: srcDir.path,
         appVersion: '2.0.0',
-        booksRootDirectory: srcBooks.path,
       ).createBackup(zip);
       await src.close();
 
+      registerTestStorageRoots(documents: curDocs.path, support: curDir.path);
       await BackupRestoreService.mergeRestoreBackup(
         dbDirectory: curDir.path,
         zipPath: zip,
-        booksRootDirectory: booksRoot.path,
       );
 
       // Existing file untouched; new file added.
+
       expect(await existing.readAsString(), 'LOCAL');
       expect(
         await File(p.join(booksRoot.path, 'new.txt')).readAsString(),
@@ -1816,99 +1825,30 @@ void main() {
     expect(members, <String>{'e1', 'e2'}, reason: '成员复合主键去重，不翻倍');
   });
 
-  test('书根名记错致 rebase 失配时，extract_dir 按 book_key 落回本机书根', () async {
-    // 真实踩中的形态（跨包名迁移）：导出端声明的书根是改名前的旧名，行里
-    // extract_dir 的真实前缀却是新名，于是 rebasePath 的前缀匹配失败并**静默
-    // 原样返回**导出设备的绝对路径。库看着导入成功，每本书却都「找不到书籍
-    // 文件」——那个路径是老包的私有沙箱，新包永远读不到，尽管内容早已解包到
-    // 本机书根下。
-    final curDir = await _tempDir('mg_cur_');
-    addTearDown(() => cleanupTempDir(curDir));
-    final cur = FushiDatabase.forTestingDirectory(curDir.path);
-    await cur.close();
-
-    // 本机书根：解包落点 <booksRoot>/<bookKey> 已存在（文件确实搬过来了）。
-    final booksRoot = await _tempDir('mg_books_');
-    addTearDown(() => cleanupTempDir(booksRoot));
-    await Directory(p.join(booksRoot.path, 'novel')).create(recursive: true);
-
+  // 第 3 批 D2-backup：库里存逻辑路径，书目录换设备不再按「源书库根 → 本机书库根」改写，也不再
+  // 有「改写失配时按 book_key 落回本机书库」的兜底（v182 包里书库根名记错的形态由格式 1 的
+  // documents 推导接住，见 backup_format_v1_cross_device_test.dart）。
+  test('跨设备合并：书目录按逻辑路径落到本机书库，嵌套目录原样', () async {
+    addTearDown(restoreEmptyTestStorageRoots);
+    // 源设备：documents 下的书库里有一本嵌套目录的书。
+    final srcDocs = await _tempDir('mg_srcdocs_');
+    addTearDown(() => cleanupTempDir(srcDocs));
     final srcDir = await _tempDir('mg_src_');
     addTearDown(() => cleanupTempDir(srcDir));
+    registerTestStorageRoots(documents: srcDocs.path, support: srcDir.path);
+    final String srcBooks = p.join(srcDocs.path, 'fushi_books');
+    final Directory srcBook = Directory(p.join(srcBooks, 'sub', 'novel'))
+      ..createSync(recursive: true);
+    File(p.join(srcBook.path, 'index.html')).writeAsStringSync('NOVEL');
     final src = FushiDatabase.forTestingDirectory(srcDir.path);
+    final StoredPath stored = rootRegistry.toStored(srcBook.path);
+    expect(stored.encode(), 'fushi-root://documents/fushi_books/sub/novel');
     await src.insertEpubBook(
       EpubBooksCompanion.insert(
         bookKey: 'novel',
         title: 'novel',
-        epubPath: '/data/user/0/app.old.pkg/app_flutter/fushi_books/novel.epub',
-        extractDir: rootRegistry.toStored(
-          '/data/user/0/app.old.pkg/app_flutter/fushi_books/novel',
-        ),
-        chapterCount: 1,
-        chaptersJson: '[]',
-        importedAt: _now(),
-      ),
-    );
-    // 声明的书根与行里前缀对不上（模拟导出端写了改名前的旧目录名）。
-    final srcBooks = await _tempDir('mg_srcbooks_');
-    addTearDown(() => cleanupTempDir(srcBooks));
-    final zipDir = await _tempDir('mg_zip_');
-    addTearDown(() => cleanupTempDir(zipDir));
-    final zip = p.join(zipDir.path, 'b.zip');
-    await BackupService(
-      db: src,
-      dbDirectory: srcDir.path,
-      appVersion: '2.0.0',
-      booksRootDirectory: srcBooks.path,
-    ).createBackup(zip);
-    await src.close();
-
-    await BackupRestoreService.mergeRestoreBackup(
-      dbDirectory: curDir.path,
-      zipPath: zip,
-      booksRootDirectory: booksRoot.path,
-    );
-
-    final after = FushiDatabase.forTestingDirectory(curDir.path);
-    addTearDown(after.close);
-    final List<EpubBookRow> rows = await after.getAllEpubBooks();
-    expect(
-      rootRegistry.resolveNullable(rows.single.extractDir),
-      p.join(booksRoot.path, 'novel'),
-      reason:
-          'rebase 前缀失配时必须落回本机确定位置，'
-          '不能留着导出设备的绝对路径（那是另一个应用的沙箱）',
-    );
-  });
-
-  test('rebase 结果在本机存在时不被 book_key 回退改写', () async {
-    // 回退只能在「rebase 结果不存在」时兜底，不得越权顶掉一个有效的嵌套路径，
-    // 否则普通备份恢复会被这条兜底改坏（Never break userspace）。
-    final curDir = await _tempDir('mg_cur_');
-    addTearDown(() => cleanupTempDir(curDir));
-    final cur = FushiDatabase.forTestingDirectory(curDir.path);
-    await cur.close();
-
-    final booksRoot = await _tempDir('mg_books_');
-    addTearDown(() => cleanupTempDir(booksRoot));
-    // 两个都存在：rebase 结果（嵌套）与 book_key 直落位置。必须选前者。
-    await Directory(
-      p.join(booksRoot.path, 'sub', 'novel'),
-    ).create(recursive: true);
-    await Directory(p.join(booksRoot.path, 'novel')).create(recursive: true);
-
-    final srcDir = await _tempDir('mg_src_');
-    addTearDown(() => cleanupTempDir(srcDir));
-    final src = FushiDatabase.forTestingDirectory(srcDir.path);
-    final srcBooks = await _tempDir('mg_srcbooks_');
-    addTearDown(() => cleanupTempDir(srcBooks));
-    await src.insertEpubBook(
-      EpubBooksCompanion.insert(
-        bookKey: 'novel',
-        title: 'novel',
-        epubPath: p.join(srcBooks.path, 'sub', 'novel.epub'),
-        extractDir: rootRegistry.toStored(
-          p.join(srcBooks.path, 'sub', 'novel'),
-        ),
+        epubPath: p.join(srcBooks, 'sub', 'novel.epub'),
+        extractDir: stored,
         chapterCount: 1,
         chaptersJson: '[]',
         importedAt: _now(),
@@ -1921,23 +1861,36 @@ void main() {
       db: src,
       dbDirectory: srcDir.path,
       appVersion: '2.0.0',
-      booksRootDirectory: srcBooks.path,
     ).createBackup(zip);
     await src.close();
+
+    // 本机：另一套根。
+    final dstDocs = await _tempDir('mg_dstdocs_');
+    addTearDown(() => cleanupTempDir(dstDocs));
+    final curDir = await _tempDir('mg_cur_');
+    addTearDown(() => cleanupTempDir(curDir));
+    registerTestStorageRoots(documents: dstDocs.path, support: curDir.path);
+    final cur = FushiDatabase.forTestingDirectory(curDir.path);
+    await cur.close();
+    final String dstBooks = p.join(dstDocs.path, 'fushi_books');
 
     await BackupRestoreService.mergeRestoreBackup(
       dbDirectory: curDir.path,
       zipPath: zip,
-      booksRootDirectory: booksRoot.path,
     );
 
     final after = FushiDatabase.forTestingDirectory(curDir.path);
     addTearDown(after.close);
-    final List<EpubBookRow> rows = await after.getAllEpubBooks();
+    final EpubBookRow row = (await after.getAllEpubBooks()).single;
+    expect(row.extractDir, stored, reason: '逻辑路径原样合并，不改写');
     expect(
-      rootRegistry.resolveNullable(rows.single.extractDir),
-      p.join(booksRoot.path, 'sub', 'novel'),
-      reason: '正常 rebase 的结果有效，兜底不得把它顶成 book_key 直落位置',
+      rootRegistry.resolveNullable(row.extractDir),
+      p.join(dstBooks, 'sub', 'novel'),
+    );
+    expect(
+      File(p.join(dstBooks, 'sub', 'novel', 'index.html')).readAsStringSync(),
+      'NOVEL',
+      reason: '书目录随包落到本机书库的同一相对位置',
     );
   });
 

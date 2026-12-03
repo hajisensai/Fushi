@@ -1,9 +1,7 @@
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/models/local_audio_manager.dart';
-import 'package:fushi/src/sync/backup_path_rebase.dart';
 import 'package:path/path.dart' as p;
 
 /// TODO-1171: internal local-audio copies must resolve by FILENAME onto the
@@ -95,23 +93,6 @@ void main() {
         );
         expect(resolved, referenced);
         expect(File(resolved).existsSync(), isTrue);
-      });
-
-      test('backup / data-root rewrite keeps the existing reference', () {
-        final String body = jsonEncode(<Map<String, Object?>>[
-          <String, Object?>{
-            'path': referenced,
-            'displayName': 'local_audio_1782831652275.db',
-            'enabled': true,
-          },
-        ]);
-        final String rewritten = normalizeLocalAudioDbsJson(
-          's:$body',
-          supportDir,
-        );
-        final List<dynamic> entries =
-            jsonDecode(rewritten.substring(2)) as List<dynamic>;
-        expect((entries.single as Map<String, dynamic>)['path'], referenced);
       });
 
       test('a missing internal-named path still re-homes by filename', () {

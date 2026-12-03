@@ -30,13 +30,21 @@ typedef _SnapshotRebinder =
 class BackupRestoreService {
   BackupRestoreService._();
 
+  /// 仅测试：打开包内库用的开库上下文（缺省 `AppDatabaseHostContexts.backupBlob`，见
+  /// `_backupBlobContext`）。第 3 批各段落齐前生产上下文拒绝升级真实的 v182 库
+  /// （`Batch3IncompleteError`），格式 1 的导入用例借它按测试上下文（未落地的段按空操作）走
+  /// 同一条代码路径；根表仍是包里记录的源设备根（参数）。
+  @visibleForTesting
+  static DatabaseHostContext Function(StorageRootTable sourceRoots)?
+  debugBackupBlobHostContext;
+
   /// Item counts per file-tree category present in a backup's [archiveFileNames]
   /// (posix or windows separators). Pure over the name list + [meta] so it is
   /// trivially unit-testable and never opens the archive body / DB (TODO-1358).
   ///
   /// Counting unit per category: dictionaries / books / audiobooks = distinct
   /// first path segment under the prefix (one directory each); fonts = font
-  /// files; videos = packed video files ([BackupMeta.videoFiles], else leaf
+  /// files; videos = packed video files ([BackupMeta.packedVideoFileCount], else leaf
   /// files); localAudio = `local_audio_<n>.db` files (the `-wal`/`-shm` siblings
   /// are not separate databases).
   ///
@@ -121,8 +129,8 @@ class BackupRestoreService {
     final int videoCount =
         meta?.currentRuleRowCount(BackupCategory.videos) ??
         dbVideoBookCount ??
-        (meta != null && meta.videoFiles.isNotEmpty
-            ? meta.videoFiles.length
+        (meta != null && meta.packedVideoFileCount > 0
+            ? meta.packedVideoFileCount
             : videoFiles);
     // Audiobooks decided by DB rows too (BUG-781), same priority chain: the
     // audiobooks table rides the overwrite blob, so a files-only count would hide
@@ -243,9 +251,7 @@ class BackupRestoreService {
           dbEntry.name,
           hostContext:
               peekHostContext ??
-              AppDatabaseHostContexts.backupBlob(
-                meta?.sourceRoots ?? StorageRootTable.none,
-              ),
+              _backupBlobContext(meta?.sourceRoots ?? StorageRootTable.none),
         );
       }
       return summarizeBackupEntries(
@@ -418,7 +424,7 @@ class BackupRestoreService {
     }
   }
 
-  /// Restores [_deviceLocalTables] from [bakPath] (this device's pre-import
+  /// Restores [_deviceLocalTables] from [localLayerPath] (this device's pre-import
   /// snapshot) into the freshly-overwritten DB in [dbDirectory] (BUG-816). The
   /// backup carries these tables EMPTY by design (`_stripCredentials`), so
   /// without this the overwrite would wipe this device's LAN pairings and sync
@@ -427,23 +433,23 @@ class BackupRestoreService {
   /// (logged) if bak is gone.
   static Future<bool> _reapplyDeviceLocalTablesFromBak(
     String dbDirectory,
-    String bakPath,
+    String localLayerPath,
   ) async {
-    if (!File(bakPath).existsSync()) {
+    if (!File(localLayerPath).existsSync()) {
       debugPrint(
         'BackupRestoreService._reapplyDeviceLocalTablesFromBak: '
-        'pre-restore.bak missing — local pairing/baselines could not be '
+        'restore-local copy missing — local pairing/baselines could not be '
         'preserved on import.',
       );
       return false;
     }
     late final bool hasSqliteHeader;
     try {
-      hasSqliteHeader = await _hasSqliteHeader(bakPath);
+      hasSqliteHeader = await _hasSqliteHeader(localLayerPath);
     } catch (e, st) {
       debugPrint(
         'BackupRestoreService._reapplyDeviceLocalTablesFromBak: '
-        'pre-restore.bak could not be inspected: $e\n$st',
+        'restore-local copy could not be inspected: $e\n$st',
       );
       return false;
     }
@@ -453,7 +459,7 @@ class BackupRestoreService {
       // device-local rows, so there is nothing to retry or retain.
       debugPrint(
         'BackupRestoreService._reapplyDeviceLocalTablesFromBak: '
-        'pre-restore.bak is not a SQLite database; no local tables to '
+        'restore-local copy is not a SQLite database; no local tables to '
         'preserve.',
       );
       return true;
@@ -464,7 +470,7 @@ class BackupRestoreService {
         dbDirectory,
         hostContext: AppDatabaseHostContexts.live,
       );
-      final String safeBak = bakPath
+      final String safeBak = localLayerPath
           .replaceAll(r'\', '/')
           .replaceAll("'", "''");
       await db.customStatement("ATTACH DATABASE '$safeBak' AS devbak");
@@ -810,7 +816,7 @@ class BackupRestoreService {
   static String _quoteIdentifier(String value) =>
       '"${value.replaceAll('"', '""')}"';
 
-  /// BUG-816: restores the content-registry preference rows from [bakPath] when
+  /// BUG-816: restores the content-registry preference rows from [localLayerPath] when
   /// the backup EXCLUDED their owning category, so an overwrite import of a
   /// books / fonts / localAudio-excluded backup never wipes this device's
   /// favorites / font registry / local-audio registry to empty. Mirror of
@@ -821,7 +827,7 @@ class BackupRestoreService {
   /// is gone.
   static Future<void> _reapplyExcludedContentRegistry(
     String dbDirectory,
-    String bakPath, {
+    String localLayerPath, {
     required bool reapplyFavorites,
     required bool reapplyFonts,
     required bool reapplyLocalAudio,
@@ -838,10 +844,10 @@ class BackupRestoreService {
       ],
     ];
     if (keys.isEmpty) return;
-    if (!File(bakPath).existsSync()) {
+    if (!File(localLayerPath).existsSync()) {
       debugPrint(
         'BackupRestoreService._reapplyExcludedContentRegistry: '
-        'pre-restore.bak missing — local favorites/fonts/audio registry could '
+        'restore-local copy missing — local favorites/fonts/audio registry could '
         'not be preserved for a category-excluded backup.',
       );
       return;
@@ -852,7 +858,7 @@ class BackupRestoreService {
         dbDirectory,
         hostContext: AppDatabaseHostContexts.live,
       );
-      final String safeBak = bakPath
+      final String safeBak = localLayerPath
           .replaceAll(r'\', '/')
           .replaceAll("'", "''");
       final String inList = keys
@@ -1044,15 +1050,27 @@ class BackupRestoreService {
     required String zipPath,
     bool importSettings = true,
     Set<BackupCategory>? categories,
-    String? dictionaryResourceDirectory,
-    String? booksRootDirectory,
-    String? audiobooksRootDirectory,
-    String? fontsRootDirectory,
-    String? videosRootDirectory,
-    String? gameCoversRootDirectory,
     void Function(double progress)? onProgress,
   }) async {
     final dbPath = AppStorageArea.mainDatabase.pathUnder(dbDirectory);
+    // 按树打包的内容落回各自的区域目录（[BackupArchiveTree]，第 3 批设计 §4.1）：库里
+    // 指向它们的是逻辑路径，落点就是值解析到的地方，调用方不传内容根。
+    final StorageRootTable treeRoots = backupTreeRoots(dbDirectory);
+    final String? dictionaryResourceDirectory = BackupArchiveTree.dictionaries
+        .directoryIn(treeRoots);
+    final String? booksRootDirectory = BackupArchiveTree.books.directoryIn(
+      treeRoots,
+    );
+    final String? audiobooksRootDirectory = BackupArchiveTree.audiobooks
+        .directoryIn(treeRoots);
+    final String? fontsRootDirectory = BackupArchiveTree.fonts.directoryIn(
+      treeRoots,
+    );
+    final String? videosRootDirectory = BackupArchiveTree.videos.directoryIn(
+      treeRoots,
+    );
+    final String? gameCoversRootDirectory = BackupArchiveTree.gameCovers
+        .directoryIn(treeRoots);
     // Stream the central directory instead of buffering the whole (GB-scale)
     // archive in memory. Each entry's bytes are read lazily on `.content`; the
     // stream stays open until every read completes (closed in `finally`).
@@ -1061,6 +1079,8 @@ class BackupRestoreService {
       final archive = ZipDecoder().decodeBuffer(input);
       final ArchiveFile? dbFile = _findDbEntry(archive);
       if (dbFile == null) throw StateError('No $_dbName in backup archive');
+      // 格式比本版新的包在动任何文件之前拒绝（第 3 批设计 §4.1）。
+      _readBackupMeta(archive)?.checkFormatSupported();
 
       // 最低 schema 门槛：备份里的库低于本版本能升级的下限时，必须在**任何**破坏性
       // 动作（快照、删 -wal/-shm、覆盖主库、换内容树）之前拒绝，当前库原样不动。
@@ -1077,502 +1097,544 @@ class BackupRestoreService {
         onProgress,
       );
 
-      // Parse the source-device content roots so book/audio paths can be
-      // rebased onto this device after the trees are restored.
       final BackupMeta? meta = _readBackupMeta(archive);
-      // TODO-1193: a backup that unticked `settings` / `profiles` carries an
-      // EMPTY settings / profiles layer BY CHOICE. On an overwrite import the DB
-      // is replaced wholesale, so without a guard those empty layers would WIPE
-      // this device's settings/profiles. Detect the choice from the meta and
-      // preserve the LOCAL layer from bak below (mirrors BUG-454's dictionary
-      // preserve-on-absent). importSettings=false already keeps the whole
-      // settings layer from bak, so it is inherently safe.
-      final bool backupSettingsExcluded =
-          meta?.excludedCategories.contains(BackupCategory.settings.name) ??
-          false;
-      final bool backupProfilesExcluded =
-          meta?.excludedCategories.contains(BackupCategory.profiles.name) ??
-          false;
-      // BUG-816: content-registry prefs (favorites / fonts / local-audio) travel
-      // EMPTY when their owning category was unticked, so an overwrite import
-      // must preserve THIS device's rows from bak instead of wiping them.
-      final bool backupBooksExcluded =
-          meta?.excludedCategories.contains(BackupCategory.books.name) ?? false;
-      final bool backupFontsExcluded =
-          meta?.excludedCategories.contains(BackupCategory.fonts.name) ?? false;
-      final bool backupLocalAudioExcluded =
-          meta?.excludedCategories.contains(BackupCategory.localAudio.name) ??
-          false;
 
-      final String? dictionaryReapplyDirectory = dictionaryResourceDirectory;
-      List<MapEntry<ArchiveFile, String>>? dictionaryReapplyPlan;
-      if (dictionaryReapplyDirectory != null) {
-        dictionaryReapplyPlan = _buildDictionaryReapplyPlan(
-          archive: archive,
-          dictionaryResourceDirectory: dictionaryReapplyDirectory,
-        );
-      }
-      // BUG-454: a backup exported WITHOUT the dictionary category carries no
-      // `dictionaryResources/` files AND has its dictionary DB rows stripped on
-      // export (`_stripDictionaryState`). Detecting "the backup has no
-      // dictionary files" lets the overwrite import PRESERVE this device's
-      // existing dictionaries (metadata rows + resource files) instead of
-      // wiping them — the backup simply didn't include that category, the same
-      // selective-preserve contract the device-local sync prefs already follow.
-      final bool backupHasDictionaries = archive.files.any(
-        (ArchiveFile f) =>
-            f.isFile &&
-            f.name
-                .replaceAll(r'\', '/')
-                .startsWith('$_dictionaryResourcesPrefix/'),
-      );
-
-      // TODO-1358: honour a per-category IMPORT selection (overwrite path only;
-      // merge always combines everything). A null [categories] restores every
-      // category the backup carries (legacy). Unticking a category on import:
-      //  - dictionary -> treat as if the backup carries no dictionaries so the
-      //    BUG-454 path preserves THIS device dictionaries (re-seated from bak).
-      //  - audiobooks / fonts / videos / localAudio -> skip restoring those files
-      //    (and skip rebasing their paths); the DB library index still restores.
-      // Books / progress / statistics always restore (the core library index in
-      // the overwrite DB blob); settings / profiles stay governed by
-      // [importSettings].
-      bool wants(BackupCategory c) =>
-          categories == null || categories.contains(c);
-      final bool effectiveHasDictionaries =
-          backupHasDictionaries && wants(BackupCategory.dictionary);
-      final String? effAudiobooksRoot = wants(BackupCategory.audiobooks)
-          ? audiobooksRootDirectory
-          : null;
-      final String? effFontsRoot = wants(BackupCategory.fonts)
-          ? fontsRootDirectory
-          : null;
-      final String? effVideosRoot = wants(BackupCategory.videos)
-          ? videosRootDirectory
-          : null;
-      final String? effLocalAudioRoot = wants(BackupCategory.localAudio)
-          ? dbDirectory
-          : null;
-      final String? effGameCoversRoot = wants(BackupCategory.games)
-          ? gameCoversRootDirectory
-          : null;
-      // 复习（srs）：四张数据表 + `srs_media/` 文件树。媒体根在支持目录（= 活库所在的
-      // [dbDirectory]）下，与 [SrsMediaStore.directoryFor] 同一规则，恢复后复习页直接
-      // 读得到。
-      final bool wantsSrs = wants(BackupCategory.srs);
-      final String? effSrsMediaRoot = wantsSrs
-          ? SrsMediaStore.mediaRootFor(Directory(dbDirectory)).path
-          : null;
-
-      final sidecar = File(
-        AppStorageArea.restorePendingMarker.pathUnder(dbDirectory),
-      );
-      final String bakPath = AppStorageArea.preRestoreSnapshot.pathUnder(
-        dbDirectory,
-      );
-      final currentDb = File(dbPath);
-      final bool haveCurrent = currentDb.existsSync();
-      // 复习按 profile 归属。配置档案来自备份（全新安装，或勾了导入设置且备份带着档案）时，复习数据落进备份里的那些
-      // profile；否则本机档案被保留（bak 回灌），复习数据按 uid / 名字对上本机档案（对不上的新建「（备份）」）。
-      final bool srsProfilesFromBackup =
-          !haveCurrent || (importSettings && !backupProfilesExcluded);
-      bool deviceLocalTablesReapplied = !haveCurrent;
-      // 复习（G11-4，替换语义 = 空库加并入）：在任何破坏性动作之前把备份的复习数据落进暂存的新代库；本机复习库
-      // 状态不对 / 备份坏 / 落库失败都在这里抛，本机什么都没动。复习未勾 = 本机复习库原样保留。
-      Map<String, Object?>? srsPlan;
-      if (wantsSrs) {
-        final _SrsRestoreUnits? srsUnits = await _prepareSrsRestoreUnits(
-          zipPath: zipPath,
-          archive: archive,
-          dbFile: dbFile,
-          meta: meta,
-          onBytes: reportBytes,
-        );
-        if (srsUnits != null) {
-          try {
-            await _checkSrsLibraryRestorable(dbDirectory);
-            final List<SrsLocalProfile> finalProfiles = srsProfilesFromBackup
-                ? <SrsLocalProfile>[
-                    for (final SrsBackupProfile bp in srsUnits.profiles)
-                      (id: 0, name: bp.name, uid: bp.uid),
-                  ]
-                : await _currentProfiles(dbDirectory);
-            final List<Map<String, String>> pending = await _stageSrsRestore(
-              dbDirectory: dbDirectory,
-              units: srsUnits,
-              finalProfiles: finalProfiles,
-            );
-            srsPlan = _srsGen4PlanJson(
-              _srsRollbackName(DateTime.now()),
-              pending,
-            );
-          } finally {
-            await srsUnits.dispose();
-          }
-        }
-      }
-
-      // 1) Snapshot the current DB (crash safety) + record what to preserve.
-      //    Skipped on a fresh install (no current DB) → backup applied verbatim,
-      //    so the toggle is moot there.
-      Map<String, String> preservedSync = const <String, String>{};
-      if (haveCurrent) {
-        late final Map<String, dynamic> sidecarPayload;
-        if (importSettings) {
-          preservedSync = await _readDeviceLocalPrefs(dbDirectory);
-          sidecarPayload = <String, dynamic>{
-            'mode': 'prefs',
-            'prefs': preservedSync,
-            'preserveDeviceLocalTables': true,
-            if (backupSettingsExcluded) 'preserveSettings': true,
-            if (backupProfilesExcluded) 'preserveProfiles': true,
-            if (srsPlan != null) 'srs': srsPlan,
-          };
-        } else {
-          sidecarPayload = <String, dynamic>{
-            'mode': 'settings',
-            'preserveDeviceLocalTables': true,
-            if (srsPlan != null) 'srs': srsPlan,
-          };
-        }
-        // The v78 download graph is device-local even when there are no sync
-        // preferences to preserve, so every destructive overwrite needs both
-        // artifacts. Copy the database first: a sidecar must never advertise a
-        // recoverable restore before its corresponding snapshot exists.
-        await currentDb.copy(bakPath);
-        await sidecar.writeAsString(jsonEncode(sidecarPayload), flush: true);
-      }
-
-      // Must delete -wal/-shm AFTER reading prefs (step 1 opened+closed a WAL
-      // connection) and BEFORE overwriting the main .db: leftover WAL frames
-      // from the old DB would otherwise be replayed against the imported file
-      // and corrupt it.
-      final walFile = File('$dbPath-wal');
-      if (walFile.existsSync()) await walFile.delete();
-      final shmFile = File('$dbPath-shm');
-      if (shmFile.existsSync()) await shmFile.delete();
-
-      // 2) Overwrite with the backup DB bytes — streamed on a background
-      //    isolate so a multi-GB DB never materializes in the heap (OOM,
-      //    TODO-1183) and never blocks the UI isolate.
-      await _extractEntriesStreaming(
-        zipPath: zipPath,
-        entries: <MapEntry<String, String>>[
-          MapEntry<String, String>(dbFile.name, dbPath),
-        ],
-        onBytes: reportBytes,
-      );
-
-      // 2a) 主库换好后立刻换上暂存的新代库（与主库同属「数据本体」；崩在这之后由启动恢复按
-      //     sidecar 的 `srs` 键重放）。本机原来的 `srs4.db` 改名留作回退，封存的 `srs.db` 不碰。
-      final Map<String, Object?>? srsPlanNow = srsPlan;
-      if (srsPlanNow != null) {
-        await _swapInStagedSrsLibrary(
-          dbDirectory,
-          srsPlanNow['rollback']! as String,
-        );
-      }
-
-      if (effectiveHasDictionaries &&
-          dictionaryReapplyPlan != null &&
-          dictionaryReapplyDirectory != null) {
-        // Backup carries dictionaries → replace this device's resources with
-        // the backup's (the DB overwrite already brought the matching rows).
-        await _reapplyDictionaryResources(
-          zipPath: zipPath,
-          reapplyPlan: dictionaryReapplyPlan,
-          dictionaryResourceDirectory: dictionaryReapplyDirectory,
-          onBytes: reportBytes,
-        );
-      } else if (!effectiveHasDictionaries &&
-          haveCurrent &&
-          dictionaryReapplyDirectory != null) {
-        // BUG-454: backup has NO dictionaries → keep this device's. The DB was
-        // just overwritten with the backup's (dictionary tables empty), so
-        // re-seat the local dictionary rows from pre-restore.bak. The resource
-        // FILES on disk were never touched (we skipped the unconditional wipe
-        // in _reapplyDictionaryResources), so rows + files stay consistent.
-        // Gated on a managed dictionary dir: the live app always supplies it;
-        // a null dir means the caller isn't managing dictionaries at all, so
-        // there is nothing to preserve (and bak may not even be a real DB in
-        // such minimal call sites).
-        await _reapplyDictionaryTablesFromBak(dbDirectory, bakPath);
-      }
-
-      // 2b) Restore the book + audiobook content trees (full-data backup).
-      //     PREPARE both (write to sibling `.import-tmp` dirs) BEFORE COMMITTING
-      //     either (fast rename-swap), so a failure during the GB-scale write
-      //     phase swaps nothing and leaves both existing trees intact — a user's
-      //     whole library must never be half-destroyed. Only runs when the
-      //     caller supplies the roots AND the backup carries that tree.
-      final List<String> toCommit = <String>[];
+      // 包内库先解到暂存位置、迁到当前 schema（格式 1 的包按包里记录的**源设备**根做 v183，
+      // 路径在这一步变成逻辑路径），迁好了才换进主库（第 2 步）：迁移失败在任何破坏性动作
+      // 之前抛，本机什么都没动；换进去的库此后按本机开库是空操作，不会拿本机根去判源设备的
+      // 绝对路径。
+      final String stagedDbPath = AppStorageArea.restoreSourceDatabase
+          .pathUnder(dbDirectory);
+      await _deleteDbFileSet(stagedDbPath);
+      final _BackupBlobPaths blobPaths;
       try {
-        if (booksRootDirectory != null &&
-            wants(BackupCategory.books) &&
-            await _prepareTreeReapply(
-              zipPath,
-              archive,
-              archiveBooksPrefix(archive),
-              booksRootDirectory,
-              onBytes: reportBytes,
-            )) {
-          toCommit.add(booksRootDirectory);
-        }
-        if (effAudiobooksRoot != null &&
-            await _prepareTreeReapply(
-              zipPath,
-              archive,
-              _audiobooksPrefix,
-              effAudiobooksRoot,
-              onBytes: reportBytes,
-            )) {
-          toCommit.add(effAudiobooksRoot);
-        }
-        if (effFontsRoot != null &&
-            await _prepareTreeReapply(
-              zipPath,
-              archive,
-              _fontsPrefix,
-              effFontsRoot,
-              onBytes: reportBytes,
-            )) {
-          toCommit.add(effFontsRoot);
-        }
-        if (effVideosRoot != null &&
-            await _prepareTreeReapply(
-              zipPath,
-              archive,
-              _videosPrefix,
-              effVideosRoot,
-              onBytes: reportBytes,
-            )) {
-          toCommit.add(effVideosRoot);
-        }
-        if (effGameCoversRoot != null &&
-            await _prepareTreeReapply(
-              zipPath,
-              archive,
-              _gameCoversPrefix,
-              effGameCoversRoot,
-              onBytes: reportBytes,
-            )) {
-          toCommit.add(effGameCoversRoot);
-        }
-        if (effSrsMediaRoot != null &&
-            await _prepareTreeReapply(
-              zipPath,
-              archive,
-              _srsMediaPrefix,
-              effSrsMediaRoot,
-              onBytes: reportBytes,
-            )) {
-          toCommit.add(effSrsMediaRoot);
-        }
-      } catch (_) {
-        // A write failed: drop every staged temp dir; no tree was swapped.
-        if (booksRootDirectory != null) {
-          await _abortPreparedTree(booksRootDirectory);
-        }
-        if (effAudiobooksRoot != null) {
-          await _abortPreparedTree(effAudiobooksRoot);
-        }
-        if (effFontsRoot != null) {
-          await _abortPreparedTree(effFontsRoot);
-        }
-        if (effVideosRoot != null) {
-          await _abortPreparedTree(effVideosRoot);
-        }
-        if (effGameCoversRoot != null) {
-          await _abortPreparedTree(effGameCoversRoot);
-        }
-        if (effSrsMediaRoot != null) {
-          await _abortPreparedTree(effSrsMediaRoot);
-        }
+        await _extractEntriesStreaming(
+          zipPath: zipPath,
+          entries: <MapEntry<String, String>>[
+            MapEntry<String, String>(dbFile.name, stagedDbPath),
+          ],
+          onBytes: reportBytes,
+        );
+        blobPaths = await _migrateBackupBlob(
+          dbPath: stagedDbPath,
+          meta: meta,
+          archive: archive,
+        );
+      } on Object {
+        await _deleteDbFileSet(stagedDbPath);
         rethrow;
       }
-      // All writes succeeded → commit each prepared tree (fast renames).
-      for (final String root in toCommit) {
-        await _commitPreparedTree(root);
-      }
+      try {
+        // TODO-1193: a backup that unticked `settings` / `profiles` carries an
+        // EMPTY settings / profiles layer BY CHOICE. On an overwrite import the DB
+        // is replaced wholesale, so without a guard those empty layers would WIPE
+        // this device's settings/profiles. Detect the choice from the meta and
+        // preserve the LOCAL layer from bak below (mirrors BUG-454's dictionary
+        // preserve-on-absent). importSettings=false already keeps the whole
+        // settings layer from bak, so it is inherently safe.
+        final bool backupSettingsExcluded =
+            meta?.excludedCategories.contains(BackupCategory.settings.name) ??
+            false;
+        final bool backupProfilesExcluded =
+            meta?.excludedCategories.contains(BackupCategory.profiles.name) ??
+            false;
+        // BUG-816: content-registry prefs (favorites / fonts / local-audio) travel
+        // EMPTY when their owning category was unticked, so an overwrite import
+        // must preserve THIS device's rows from bak instead of wiping them.
+        final bool backupBooksExcluded =
+            meta?.excludedCategories.contains(BackupCategory.books.name) ??
+            false;
+        final bool backupFontsExcluded =
+            meta?.excludedCategories.contains(BackupCategory.fonts.name) ??
+            false;
+        final bool backupLocalAudioExcluded =
+            meta?.excludedCategories.contains(BackupCategory.localAudio.name) ??
+            false;
 
-      // 2c) Restore local-audio databases into the support directory. These are
-      //     individual files sharing the directory with fushi.db, so they are
-      //     extracted file-by-file (never the destructive tree swap). When the
-      //     backup carries no localAudio/ prefix the existing local-audio DBs
-      //     are left untouched (same preserve-on-absent contract as the trees).
-      if (wants(BackupCategory.localAudio)) {
-        await _reapplyLocalAudioFiles(
-          zipPath,
-          archive,
-          dbDirectory,
-          onBytes: reportBytes,
-        );
-      }
-
-      // 2d) BUG-5290：备份里的播放流快照可能带着旧版本落的服务器凭据（Jellyfin
-      //     api_key、Subsonic u + t + s / apiKey）。打开时迁移（< v172）会清洗一遍；
-      //     同版本 / 外来拼出的备份迁移不跑，这里不论版本再清洗一次。
-      await _scrubRestoredMusicCredentials(dbDirectory);
-
-      // 3) Restore what must stay on this device — inline, not deferred to
-      //    startup, so the common path never depends on bak surviving a restart.
-      if (importSettings) {
-        // TODO-1193: the backup EXCLUDED settings and/or profiles → its DB blob
-        // has those layers empty by choice. Preserve THIS device's layer from
-        // bak FIRST so the overwrite never wipes settings/profiles to empty.
-        // Runs before the sync re-apply so _applyPreservedConfig stays the
-        // authoritative last word on sync config (and clears the folder cache).
-        if ((backupSettingsExcluded || backupProfilesExcluded) && haveCurrent) {
-          await _reapplyExcludedSettingsLayers(
-            dbDirectory,
-            bakPath,
-            reapplySettings: backupSettingsExcluded,
-            reapplyProfiles: backupProfilesExcluded,
+        final String? dictionaryReapplyDirectory = dictionaryResourceDirectory;
+        List<MapEntry<ArchiveFile, String>>? dictionaryReapplyPlan;
+        if (dictionaryReapplyDirectory != null) {
+          dictionaryReapplyPlan = _buildDictionaryReapplyPlan(
+            archive: archive,
+            dictionaryResourceDirectory: dictionaryReapplyDirectory,
           );
         }
-        // Re-apply device-local sync config (preferences is schema-stable).
-        if (preservedSync.isNotEmpty) {
-          await _applyPreservedConfig(dbDirectory, preservedSync);
+        // BUG-454: a backup exported WITHOUT the dictionary category carries no
+        // `dictionaryResources/` files AND has its dictionary DB rows stripped on
+        // export (`_stripDictionaryState`). Detecting "the backup has no
+        // dictionary files" lets the overwrite import PRESERVE this device's
+        // existing dictionaries (metadata rows + resource files) instead of
+        // wiping them — the backup simply didn't include that category, the same
+        // selective-preserve contract the device-local sync prefs already follow.
+        final bool backupHasDictionaries = archive.files.any(
+          (ArchiveFile f) =>
+              f.isFile &&
+              f.name
+                  .replaceAll(r'\', '/')
+                  .startsWith('$_dictionaryResourcesPrefix/'),
+        );
+
+        // TODO-1358: honour a per-category IMPORT selection (overwrite path only;
+        // merge always combines everything). A null [categories] restores every
+        // category the backup carries (legacy). Unticking a category on import:
+        //  - dictionary -> treat as if the backup carries no dictionaries so the
+        //    BUG-454 path preserves THIS device dictionaries (re-seated from bak).
+        //  - audiobooks / fonts / videos / localAudio -> skip restoring those files
+        //    (and skip rebasing their paths); the DB library index still restores.
+        // Books / progress / statistics always restore (the core library index in
+        // the overwrite DB blob); settings / profiles stay governed by
+        // [importSettings].
+        bool wants(BackupCategory c) =>
+            categories == null || categories.contains(c);
+        final bool effectiveHasDictionaries =
+            backupHasDictionaries && wants(BackupCategory.dictionary);
+        final String? effAudiobooksRoot = wants(BackupCategory.audiobooks)
+            ? audiobooksRootDirectory
+            : null;
+        final String? effFontsRoot = wants(BackupCategory.fonts)
+            ? fontsRootDirectory
+            : null;
+        final String? effVideosRoot = wants(BackupCategory.videos)
+            ? videosRootDirectory
+            : null;
+        final String? effGameCoversRoot = wants(BackupCategory.games)
+            ? gameCoversRootDirectory
+            : null;
+        // 复习（srs）：四张数据表 + `srs_media/` 文件树。媒体根在支持目录（= 活库所在的
+        // [dbDirectory]）下，与 [SrsMediaStore.directoryFor] 同一规则，恢复后复习页直接
+        // 读得到。
+        final bool wantsSrs = wants(BackupCategory.srs);
+        final String? effSrsMediaRoot = wantsSrs
+            ? BackupArchiveTree.srsMedia.directoryIn(treeRoots)
+            : null;
+
+        final sidecar = File(
+          AppStorageArea.restorePendingMarker.pathUnder(dbDirectory),
+        );
+        final String bakPath = AppStorageArea.preRestoreSnapshot.pathUnder(
+          dbDirectory,
+        );
+        final currentDb = File(dbPath);
+        final bool haveCurrent = currentDb.existsSync();
+        // 本机旧库的回灌副本：`fushi-src://` 已换成换进来的库的来源 id（[_prepareLocalLayer]）。
+        // 下面所有从本机回灌的步骤与启动恢复只读它；`pre-restore.bak` 留作原样快照。在任何
+        // 破坏性动作之前做好，失败时本机什么都没动。
+        final String localLayerPath = AppStorageArea.restoreLocalLayer
+            .pathUnder(dbDirectory);
+        if (haveCurrent) {
+          await _prepareLocalLayer(
+            sourcePath: dbPath,
+            localLayerPath: localLayerPath,
+            hostRoots: treeRoots,
+            incomingSources: blobPaths.sources,
+          );
         }
-        // 本安装的一次性判定键：设置层换成了备份的，判定所依据的数据也随之换了——
-        // 外来值与本机旧值都不留，下次启动按恢复后的数据重判（全新安装
-        // haveCurrent=false 时也必须走这一步）。必须排在上面两步之后：它们会把本机
-        // 旧值写回来。
-        await _clearInstallScopedPrefs(dbDirectory);
-      } else if (haveCurrent) {
-        // Keep this device's whole settings layer.
-        await _reapplySettingsLayer(dbDirectory);
-      }
+        // 复习按 profile 归属。配置档案来自备份（全新安装，或勾了导入设置且备份带着档案）时，复习数据落进备份里的那些
+        // profile；否则本机档案被保留（bak 回灌），复习数据按 uid / 名字对上本机档案（对不上的新建「（备份）」）。
+        final bool srsProfilesFromBackup =
+            !haveCurrent || (importSettings && !backupProfilesExcluded);
+        bool deviceLocalTablesReapplied = !haveCurrent;
+        // 复习（G11-4，替换语义 = 空库加并入）：在任何破坏性动作之前把备份的复习数据落进暂存的新代库；本机复习库
+        // 状态不对 / 备份坏 / 落库失败都在这里抛，本机什么都没动。复习未勾 = 本机复习库原样保留。
+        Map<String, Object?>? srsPlan;
+        if (wantsSrs) {
+          final _SrsRestoreUnits? srsUnits = await _prepareSrsRestoreUnits(
+            zipPath: zipPath,
+            archive: archive,
+            dbFile: dbFile,
+            meta: meta,
+            backupDbPath: stagedDbPath,
+            onBytes: reportBytes,
+          );
+          if (srsUnits != null) {
+            try {
+              await _checkSrsLibraryRestorable(dbDirectory);
+              final List<SrsLocalProfile> finalProfiles = srsProfilesFromBackup
+                  ? <SrsLocalProfile>[
+                      for (final SrsBackupProfile bp in srsUnits.profiles)
+                        (id: 0, name: bp.name, uid: bp.uid),
+                    ]
+                  : await _currentProfiles(dbDirectory);
+              final List<Map<String, String>> pending = await _stageSrsRestore(
+                dbDirectory: dbDirectory,
+                units: srsUnits,
+                finalProfiles: finalProfiles,
+              );
+              srsPlan = _srsGen4PlanJson(
+                _srsRollbackName(DateTime.now()),
+                pending,
+              );
+            } finally {
+              await srsUnits.dispose();
+            }
+          }
+        }
 
-      // 3a) BUG-816: the export wipes device-local tables (LAN pairing token +
-      //     sync baselines) unconditionally, so they arrive EMPTY. Restore this
-      //     device's rows from bak on any overwrite import (both importSettings
-      //     branches) — else the overwrite would wipe the device's pairings and
-      //     baselines. No-op on a fresh install (no bak).
-      if (haveCurrent) {
-        deviceLocalTablesReapplied = await _reapplyDeviceLocalTablesFromBak(
-          dbDirectory,
-          bakPath,
-        );
-        // BUG-816: preserve THIS device's content-registry prefs from bak when
-        // the backup excluded their owning category (books/fonts/localAudio) —
-        // runs in both importSettings branches, mirroring the export strip.
-        await _reapplyExcludedContentRegistry(
-          dbDirectory,
-          bakPath,
-          reapplyFavorites: backupBooksExcluded,
-          reapplyFonts: backupFontsExcluded,
-          reapplyLocalAudio: backupLocalAudioExcluded,
-        );
-      }
+        // 1) Snapshot the current DB (crash safety) + record what to preserve.
+        //    Skipped on a fresh install (no current DB) → backup applied verbatim,
+        //    so the toggle is moot there.
+        Map<String, String> preservedSync = const <String, String>{};
+        if (haveCurrent) {
+          late final Map<String, dynamic> sidecarPayload;
+          if (importSettings) {
+            preservedSync = await _readDeviceLocalPrefs(localLayerPath);
+            sidecarPayload = <String, dynamic>{
+              'mode': 'prefs',
+              'prefs': preservedSync,
+              'preserveDeviceLocalTables': true,
+              if (backupSettingsExcluded) 'preserveSettings': true,
+              if (backupProfilesExcluded) 'preserveProfiles': true,
+              if (srsPlan != null) 'srs': srsPlan,
+            };
+          } else {
+            sidecarPayload = <String, dynamic>{
+              'mode': 'settings',
+              'preserveDeviceLocalTables': true,
+              if (srsPlan != null) 'srs': srsPlan,
+            };
+          }
+          // The v78 download graph is device-local even when there are no sync
+          // preferences to preserve, so every destructive overwrite needs both
+          // artifacts. Copy the database first: a sidecar must never advertise a
+          // recoverable restore before its corresponding snapshot exists.
+          await currentDb.copy(bakPath);
+          await sidecar.writeAsString(jsonEncode(sidecarPayload), flush: true);
+        }
 
-      // 3b) Rebase the imported DB's stored absolute paths (which point at the
-      //     SOURCE device's roots) onto this device's roots. Books/audiobooks
-      //     are content, so they come from the backup in BOTH import modes →
-      //     always rebase. No-op for a legacy backup (meta has no roots).
-      if (meta != null) {
-        await _rebaseAllPaths(
+        // Must delete -wal/-shm AFTER reading prefs (step 1 opened+closed a WAL
+        // connection) and BEFORE overwriting the main .db: leftover WAL frames
+        // from the old DB would otherwise be replayed against the imported file
+        // and corrupt it.
+        final walFile = File('$dbPath-wal');
+        if (walFile.existsSync()) await walFile.delete();
+        final shmFile = File('$dbPath-shm');
+        if (shmFile.existsSync()) await shmFile.delete();
+
+        // 2) Overwrite with the backup DB — the copy staged and migrated above
+        //    (streamed on a background isolate so a multi-GB DB never
+        //    materializes in the heap, TODO-1183). Same directory → a rename.
+        await File(stagedDbPath).rename(dbPath);
+
+        // 2a) 主库换好后立刻换上暂存的新代库（与主库同属「数据本体」；崩在这之后由启动恢复按
+        //     sidecar 的 `srs` 键重放）。本机原来的 `srs4.db` 改名留作回退，封存的 `srs.db` 不碰。
+        final Map<String, Object?>? srsPlanNow = srsPlan;
+        if (srsPlanNow != null) {
+          await _swapInStagedSrsLibrary(
+            dbDirectory,
+            srsPlanNow['rollback']! as String,
+          );
+        }
+
+        if (effectiveHasDictionaries &&
+            dictionaryReapplyPlan != null &&
+            dictionaryReapplyDirectory != null) {
+          // Backup carries dictionaries → replace this device's resources with
+          // the backup's (the DB overwrite already brought the matching rows).
+          await _reapplyDictionaryResources(
+            zipPath: zipPath,
+            reapplyPlan: dictionaryReapplyPlan,
+            dictionaryResourceDirectory: dictionaryReapplyDirectory,
+            onBytes: reportBytes,
+          );
+        } else if (!effectiveHasDictionaries &&
+            haveCurrent &&
+            dictionaryReapplyDirectory != null) {
+          // BUG-454: backup has NO dictionaries → keep this device's. The DB was
+          // just overwritten with the backup's (dictionary tables empty), so
+          // re-seat the local dictionary rows from pre-restore.bak. The resource
+          // FILES on disk were never touched (we skipped the unconditional wipe
+          // in _reapplyDictionaryResources), so rows + files stay consistent.
+          // Gated on a managed dictionary dir: the live app always supplies it;
+          // a null dir means the caller isn't managing dictionaries at all, so
+          // there is nothing to preserve (and bak may not even be a real DB in
+          // such minimal call sites).
+          await _reapplyDictionaryTablesFromBak(dbDirectory, localLayerPath);
+        }
+
+        // 2b) Restore the book + audiobook content trees (full-data backup).
+        //     PREPARE both (write to sibling `.import-tmp` dirs) BEFORE COMMITTING
+        //     either (fast rename-swap), so a failure during the GB-scale write
+        //     phase swaps nothing and leaves both existing trees intact — a user's
+        //     whole library must never be half-destroyed. Only runs when the
+        //     host has that root AND the backup carries that tree.
+        final List<String> toCommit = <String>[];
+        try {
+          if (booksRootDirectory != null &&
+              wants(BackupCategory.books) &&
+              await _prepareTreeReapply(
+                zipPath,
+                archive,
+                archiveBooksPrefix(archive),
+                booksRootDirectory,
+                onBytes: reportBytes,
+              )) {
+            toCommit.add(booksRootDirectory);
+          }
+          if (effAudiobooksRoot != null &&
+              await _prepareTreeReapply(
+                zipPath,
+                archive,
+                _audiobooksPrefix,
+                effAudiobooksRoot,
+                onBytes: reportBytes,
+              )) {
+            toCommit.add(effAudiobooksRoot);
+          }
+          if (effFontsRoot != null &&
+              await _prepareTreeReapply(
+                zipPath,
+                archive,
+                _fontsPrefix,
+                effFontsRoot,
+                onBytes: reportBytes,
+              )) {
+            toCommit.add(effFontsRoot);
+          }
+          if (effVideosRoot != null &&
+              await _prepareTreeReapply(
+                zipPath,
+                archive,
+                _videosPrefix,
+                effVideosRoot,
+                onBytes: reportBytes,
+              )) {
+            toCommit.add(effVideosRoot);
+          }
+          if (effGameCoversRoot != null &&
+              await _prepareTreeReapply(
+                zipPath,
+                archive,
+                _gameCoversPrefix,
+                effGameCoversRoot,
+                onBytes: reportBytes,
+              )) {
+            toCommit.add(effGameCoversRoot);
+          }
+          if (effSrsMediaRoot != null &&
+              await _prepareTreeReapply(
+                zipPath,
+                archive,
+                _srsMediaPrefix,
+                effSrsMediaRoot,
+                onBytes: reportBytes,
+              )) {
+            toCommit.add(effSrsMediaRoot);
+          }
+        } catch (_) {
+          // A write failed: drop every staged temp dir; no tree was swapped.
+          if (booksRootDirectory != null) {
+            await _abortPreparedTree(booksRootDirectory);
+          }
+          if (effAudiobooksRoot != null) {
+            await _abortPreparedTree(effAudiobooksRoot);
+          }
+          if (effFontsRoot != null) {
+            await _abortPreparedTree(effFontsRoot);
+          }
+          if (effVideosRoot != null) {
+            await _abortPreparedTree(effVideosRoot);
+          }
+          if (effGameCoversRoot != null) {
+            await _abortPreparedTree(effGameCoversRoot);
+          }
+          if (effSrsMediaRoot != null) {
+            await _abortPreparedTree(effSrsMediaRoot);
+          }
+          rethrow;
+        }
+        // All writes succeeded → commit each prepared tree (fast renames).
+        for (final String root in toCommit) {
+          await _commitPreparedTree(root);
+        }
+
+        // 2c) Restore local-audio databases into the support directory. These are
+        //     individual files sharing the directory with fushi.db, so they are
+        //     extracted file-by-file (never the destructive tree swap). When the
+        //     backup carries no localAudio/ prefix the existing local-audio DBs
+        //     are left untouched (same preserve-on-absent contract as the trees).
+        if (wants(BackupCategory.localAudio)) {
+          await _reapplyLocalAudioFiles(
+            zipPath,
+            archive,
+            dbDirectory,
+            onBytes: reportBytes,
+          );
+        }
+
+        // 2d) BUG-5290：备份里的播放流快照可能带着旧版本落的服务器凭据（Jellyfin
+        //     api_key、Subsonic u + t + s / apiKey）。打开时迁移（< v172）会清洗一遍；
+        //     同版本 / 外来拼出的备份迁移不跑，这里不论版本再清洗一次。
+        await _scrubRestoredMusicCredentials(dbDirectory);
+
+        // 3) Restore what must stay on this device — inline, not deferred to
+        //    startup, so the common path never depends on bak surviving a restart.
+        if (importSettings) {
+          // TODO-1193: the backup EXCLUDED settings and/or profiles → its DB blob
+          // has those layers empty by choice. Preserve THIS device's layer from
+          // bak FIRST so the overwrite never wipes settings/profiles to empty.
+          // Runs before the sync re-apply so _applyPreservedConfig stays the
+          // authoritative last word on sync config (and clears the folder cache).
+          if ((backupSettingsExcluded || backupProfilesExcluded) &&
+              haveCurrent) {
+            await _reapplyExcludedSettingsLayers(
+              dbDirectory,
+              localLayerPath,
+              reapplySettings: backupSettingsExcluded,
+              reapplyProfiles: backupProfilesExcluded,
+            );
+          }
+          // Re-apply device-local sync config (preferences is schema-stable).
+          if (preservedSync.isNotEmpty) {
+            await _applyPreservedConfig(dbDirectory, preservedSync);
+          }
+          // 本安装的一次性判定键：设置层换成了备份的，判定所依据的数据也随之换了——
+          // 外来值与本机旧值都不留，下次启动按恢复后的数据重判（全新安装
+          // haveCurrent=false 时也必须走这一步）。必须排在上面两步之后：它们会把本机
+          // 旧值写回来。
+          await _clearInstallScopedPrefs(dbDirectory);
+        } else if (haveCurrent) {
+          // Keep this device's whole settings layer.
+          await _reapplySettingsLayer(dbDirectory, localLayerPath);
+        }
+
+        // 3a) BUG-816: the export wipes device-local tables (LAN pairing token +
+        //     sync baselines) unconditionally, so they arrive EMPTY. Restore this
+        //     device's rows from bak on any overwrite import (both importSettings
+        //     branches) — else the overwrite would wipe the device's pairings and
+        //     baselines. No-op on a fresh install (no bak).
+        if (haveCurrent) {
+          deviceLocalTablesReapplied = await _reapplyDeviceLocalTablesFromBak(
+            dbDirectory,
+            localLayerPath,
+          );
+          // BUG-816: preserve THIS device's content-registry prefs from bak when
+          // the backup excluded their owning category (books/fonts/localAudio) —
+          // runs in both importSettings branches, mirroring the export strip.
+          await _reapplyExcludedContentRegistry(
+            dbDirectory,
+            localLayerPath,
+            reapplyFavorites: backupBooksExcluded,
+            reapplyFonts: backupFontsExcluded,
+            reapplyLocalAudio: backupLocalAudioExcluded,
+          );
+        }
+
+        // 3b) 库里是逻辑路径：按类目整树打包的内容落回本机同一区域，值原样就能解析（第 3 批
+        //     设计 §4.1）。只有随包散文件（导入视频、下载根漫画）落点与原值不同，改这些值。
+        final String? downloadMangaRoot = wants(BackupCategory.books)
+            ? await _restoreDownloadManga(
+                zipPath: zipPath,
+                archive: archive,
+                onBytes: reportBytes,
+              )
+            : null;
+        await _relocatePackedPaths(
           dbDirectory: dbDirectory,
-          meta: meta,
-          newBooksRoot: booksRootDirectory,
-          newAudiobooksRoot: effAudiobooksRoot,
-          newFontsRoot: effFontsRoot,
-          newLocalAudioRoot: effLocalAudioRoot,
-          newVideosRoot: effVideosRoot,
-          newGameCoversRoot: effGameCoversRoot,
+          hostRoots: treeRoots,
+          packed: blobPaths.packed,
+          targets: <String, String>{
+            _videosPrefix: ?effVideosRoot,
+            _downloadMangaPrefix: ?downloadMangaRoot,
+          },
         );
-      }
-      if (wants(BackupCategory.books)) {
-        await _restoreDownloadManga(
-          zipPath: zipPath,
-          archive: archive,
-          dbDirectory: dbDirectory,
-          onBytes: reportBytes,
-        );
-      }
 
-      // 3c) Honour the per-category IMPORT selection for the DB-content
-      //     categories the overwrite blob carries wholesale (TODO-1358). The
-      //     file categories are already gated above (skipped file restore), but
-      //     books / statistics / progress live in the swapped-in DB, so strip
-      //     the unticked ones here. Overwrite semantics: unticking = that
-      //     category's data does not end up on this device (the DB was replaced
-      //     wholesale, so there is no local layer to preserve — mirrors how the
-      //     statistics/progress strip already works on the export side).
-      if (!wants(BackupCategory.books)) {
-        // Strip every book row (+ its cascade) so no book from the backup
-        // travels; the hoshi_books tree restore was skipped above too.
-        await _retainBooks(dbDirectory, const <String>{});
-      }
-      if (!wants(BackupCategory.videos)) {
-        // Videos live in the overwrite DB blob (video_books + cascade), so
-        // unticking the video category must strip those rows too — skipping the
-        // FILE restore (effVideosRoot=null) alone left every video_books row in
-        // the swapped-in DB, so the videos imported uninvited & un-skippable even
-        // when the dialog did offer the toggle (BUG-779). Mirrors the books strip
-        // and the export-side [_retainVideos].
-        await _retainVideos(dbDirectory, const <String>{});
-      }
-      if (!wants(BackupCategory.audiobooks)) {
-        // Same class as videos (BUG-781): audiobook rows (audiobooks + audio_cues
-        // + srt shelf entry) ride the overwrite DB blob, so unticking the
-        // audiobooks category must strip them — the skipped FILE restore
-        // (effAudiobooksRoot=null) alone left ghost audiobooks (shelf + alignment
-        // rows pointing at audio that never travelled).
-        await _retainAudiobooks(dbDirectory, const <String>{});
-      }
-      if (!wants(BackupCategory.games)) {
-        // Games ride the overwrite DB blob like videos/audiobooks (galgames +
-        // FK cascade + logical game-kind rows); the cover tree restore was
-        // skipped above (effGameCoversRoot=null), so strip the rows too or the
-        // library would land as cover-less ghosts.
-        await _retainGames(dbDirectory, const <String>{});
-      }
-      if (!wants(BackupCategory.music)) {
-        // 音乐用户数据随覆盖 DB 整体落地：未勾「音乐」时从换入的 DB 里剥掉，
-        // 与 games / videos 同一覆盖语义。曲库目录是设备本地表，另由 bak 回灌。
-        await _stripMusicUserData(dbDirectory);
-      }
-      if (!wants(BackupCategory.statistics) ||
-          !wants(BackupCategory.progress) ||
-          !wantsSrs) {
-        await _stripExcludedDataCategories(
-          dbDirectory,
-          stripProgress: !wants(BackupCategory.progress),
-          stripStatistics: !wants(BackupCategory.statistics),
-          // settings / profiles stay governed by the importSettings toggle and
-          // the excluded-layer preserve above — never touched by this strip.
-          stripSettings: false,
-          stripProfiles: false,
-          // 复习未勾：老形态备份随主库覆盖进来的 SRS 表不落地（删表；本机 srs.db 不动）。
-          stripSrs: !wantsSrs,
-        );
-      }
+        // 3c) Honour the per-category IMPORT selection for the DB-content
+        //     categories the overwrite blob carries wholesale (TODO-1358). The
+        //     file categories are already gated above (skipped file restore), but
+        //     books / statistics / progress live in the swapped-in DB, so strip
+        //     the unticked ones here. Overwrite semantics: unticking = that
+        //     category's data does not end up on this device (the DB was replaced
+        //     wholesale, so there is no local layer to preserve — mirrors how the
+        //     statistics/progress strip already works on the export side).
+        if (!wants(BackupCategory.books)) {
+          // Strip every book row (+ its cascade) so no book from the backup
+          // travels; the hoshi_books tree restore was skipped above too.
+          await _retainBooks(dbDirectory, const <String>{});
+        }
+        if (!wants(BackupCategory.videos)) {
+          // Videos live in the overwrite DB blob (video_books + cascade), so
+          // unticking the video category must strip those rows too — skipping the
+          // FILE restore (effVideosRoot=null) alone left every video_books row in
+          // the swapped-in DB, so the videos imported uninvited & un-skippable even
+          // when the dialog did offer the toggle (BUG-779). Mirrors the books strip
+          // and the export-side [_retainVideos].
+          await _retainVideos(dbDirectory, const <String>{});
+        }
+        if (!wants(BackupCategory.audiobooks)) {
+          // Same class as videos (BUG-781): audiobook rows (audiobooks + audio_cues
+          // + srt shelf entry) ride the overwrite DB blob, so unticking the
+          // audiobooks category must strip them — the skipped FILE restore
+          // (effAudiobooksRoot=null) alone left ghost audiobooks (shelf + alignment
+          // rows pointing at audio that never travelled).
+          await _retainAudiobooks(dbDirectory, const <String>{});
+        }
+        if (!wants(BackupCategory.games)) {
+          // Games ride the overwrite DB blob like videos/audiobooks (galgames +
+          // FK cascade + logical game-kind rows); the cover tree restore was
+          // skipped above (effGameCoversRoot=null), so strip the rows too or the
+          // library would land as cover-less ghosts.
+          await _retainGames(dbDirectory, const <String>{});
+        }
+        if (!wants(BackupCategory.music)) {
+          // 音乐用户数据随覆盖 DB 整体落地：未勾「音乐」时从换入的 DB 里剥掉，
+          // 与 games / videos 同一覆盖语义。曲库目录是设备本地表，另由 bak 回灌。
+          await _stripMusicUserData(dbDirectory);
+        }
+        if (!wants(BackupCategory.statistics) ||
+            !wants(BackupCategory.progress) ||
+            !wantsSrs) {
+          await _stripExcludedDataCategories(
+            dbDirectory,
+            stripProgress: !wants(BackupCategory.progress),
+            stripStatistics: !wants(BackupCategory.statistics),
+            // settings / profiles stay governed by the importSettings toggle and
+            // the excluded-layer preserve above — never touched by this strip.
+            stripSettings: false,
+            stripProfiles: false,
+            // 复习未勾：老形态备份随主库覆盖进来的 SRS 表不落地（删表；本机 srs.db 不动）。
+            stripSrs: !wantsSrs,
+          );
+        }
 
-      // 3d) 复习：插落库时新建的「（备份）」profile，删掉主库里老形态的 SRS 表（数据已在新代库里）。放在 3a 之后：
-      //     档案层回灌之后再插，不被回灌冲掉。
-      if (srsPlanNow != null) {
-        await _finishSrsRestoreInMainDb(
-          dbDirectory,
-          (srsPlanNow['profiles']! as List<Map<String, String>>),
-        );
-      }
+        // 3d) 复习：插落库时新建的「（备份）」profile，删掉主库里老形态的 SRS 表（数据已在新代库里）。放在 3a 之后：
+        //     档案层回灌之后再插，不被回灌冲掉。
+        if (srsPlanNow != null) {
+          await _finishSrsRestoreInMainDb(
+            dbDirectory,
+            (srsPlanNow['profiles']! as List<Map<String, String>>),
+          );
+        }
 
-      // 4) Success: drop the sidecar; the pre-restore copy is RETAINED as the
-      // pre-overwrite snapshot (BUG-4701: deleting it made an accidental
-      // overwrite unrecoverable). A failed device-local replay is recoverable
-      // at the next startup, but only while BOTH artifacts survive. The replay
-      // transaction starts with a child-first wipe and is therefore safe to
-      // run again.
-      if (deviceLocalTablesReapplied) {
-        await _safeDelete(sidecar.path);
-        await _retainOverwriteSnapshot(dbDirectory, bakPath);
-      } else {
-        debugPrint(
-          'BackupRestoreService.restoreBackup: device-local tables were not '
-          'reapplied; retaining restore sidecar and pre-restore.bak for '
-          'startup recovery.',
-        );
+        // 4) Success: drop the sidecar; the pre-restore copy is RETAINED as the
+        // pre-overwrite snapshot (BUG-4701: deleting it made an accidental
+        // overwrite unrecoverable). A failed device-local replay is recoverable
+        // at the next startup, but only while BOTH artifacts survive. The replay
+        // transaction starts with a child-first wipe and is therefore safe to
+        // run again.
+        if (deviceLocalTablesReapplied) {
+          await _safeDelete(sidecar.path);
+          await _retainOverwriteSnapshot(dbDirectory, bakPath);
+          await _deleteDbFileSet(localLayerPath);
+        } else {
+          debugPrint(
+            'BackupRestoreService.restoreBackup: device-local tables were not '
+            'reapplied; retaining restore sidecar, pre-restore.bak and the '
+            'restore-local copy for '
+            'startup recovery.',
+          );
+        }
+      } finally {
+        // 换进主库之前失败（复习备料、快照……）时暂存的包内库还在；换进去之后这里是空操作。
+        await _deleteDbFileSet(stagedDbPath);
+        // 回灌副本只在待恢复标记还在（启动恢复要读它）时留着：成功收尾已删，写标记之前失败
+        // 时它没有主人。
+        if (!File(
+          AppStorageArea.restorePendingMarker.pathUnder(dbDirectory),
+        ).existsSync()) {
+          await _deleteDbFileSet(
+            AppStorageArea.restoreLocalLayer.pathUnder(dbDirectory),
+          );
+        }
       }
     } finally {
       await input.close();
@@ -1776,6 +1838,12 @@ class BackupRestoreService {
       hostContext: AppDatabaseHostContexts.localCopy,
     );
     try {
+      // 快照的 `fushi-src://` 是本机旧来源表的 id：先换成本机库的，再按本机库解析
+      // （与 [mergeFromOverwriteSnapshot] 同一个入口，预览说补回 N 本就补回 N 本）。
+      final StoredPathMapper liveMapper = await _alignSnapshotCopyWithLive(
+        srcPath,
+        await _LiveRoots.of(liveDb, backupTreeRoots(dbDirectory)),
+      );
       final Set<String> liveBookKeys = <String>{
         for (final EpubBookMeta b in await liveDb.getEpubBookMetas()) b.bookKey,
       };
@@ -1793,13 +1861,13 @@ class BackupRestoreService {
       final List<String> missingVideoPaths = <String>[
         for (final VideoBookRow v in await src.allVideoBooks())
           if (!liveVideoUids.contains(v.bookUid))
-            rootRegistry.localPathOrEmpty(v.videoPath),
+            _localPathOrEmptyIn(liveMapper, v.videoPath),
       ];
       final _OverwriteSnapshotReachability reachable =
           await _overwriteSnapshotReachability(
             extractDirs: <String>[
               for (final EpubBookMeta b in missing)
-                rootRegistry.localPathOrEmpty(b.extractDir),
+                _localPathOrEmptyIn(liveMapper, b.extractDir),
             ],
             videoPaths: missingVideoPaths,
           );
@@ -1896,8 +1964,14 @@ class BackupRestoreService {
     await _safeDelete('$mergeSrcPath-shm');
     await snapshot.copy(mergeSrcPath);
 
-    // 迁到当前 schema（快照可能来自升级前的版本），顺带取出还能播放的本地视频
-    // 与书文件已不在盘上的书。
+    // 迁到当前 schema（快照可能来自升级前的版本），`fushi-src://` 换成本机库的来源 id
+    // （覆盖之后本机的来源表是换进来的库的，合并引擎按值原样插行）；之后可达性与插行都只看
+    // 换过的值、按本机库解析。
+    final StoredPathMapper liveMapper = await _alignSnapshotCopyWithLive(
+      mergeSrcPath,
+      await _LiveRoots.read(dbDirectory, backupTreeRoots(dbDirectory)),
+    );
+    // 顺带取出还能播放的本地视频与书文件已不在盘上的书。
     final Set<StoredPath> reachableVideos = <StoredPath>{};
     final Set<String> booksWithoutFiles = <String>{};
     final FushiDatabase srcMigrate = FushiDatabase.atFile(
@@ -1911,14 +1985,14 @@ class BackupRestoreService {
       ];
       final List<String> videoPaths = <String>[
         for (final StoredPath path in storedVideoPaths)
-          rootRegistry.localPathOrEmpty(path),
+          _localPathOrEmptyIn(liveMapper, path),
       ];
       final List<EpubBookMeta> books = await srcMigrate.getEpubBookMetas();
       final _OverwriteSnapshotReachability reachable =
           await _overwriteSnapshotReachability(
             extractDirs: <String>[
               for (final EpubBookMeta b in books)
-                rootRegistry.localPathOrEmpty(b.extractDir),
+                _localPathOrEmptyIn(liveMapper, b.extractDir),
             ],
             videoPaths: videoPaths,
           );
@@ -1999,12 +2073,6 @@ class BackupRestoreService {
     required String dbDirectory,
     required String zipPath,
     Set<BackupCategory>? categories,
-    String? dictionaryResourceDirectory,
-    String? booksRootDirectory,
-    String? audiobooksRootDirectory,
-    String? fontsRootDirectory,
-    String? videosRootDirectory,
-    String? gameCoversRootDirectory,
     void Function(double progress)? onProgress,
     bool adoptSourcePreferences = false,
     bool mergePortableSettings = false,
@@ -2021,6 +2089,23 @@ class BackupRestoreService {
         ?.map((BackupCategory c) => c.name)
         .toSet();
     final String dbPath = AppStorageArea.mainDatabase.pathUnder(dbDirectory);
+    // 内容树 copy-if-absent 落回各自的区域目录（[BackupArchiveTree]），调用方不传内容根。
+    final StorageRootTable treeRoots = backupTreeRoots(dbDirectory);
+    final String? dictionaryResourceDirectory = BackupArchiveTree.dictionaries
+        .directoryIn(treeRoots);
+    final String? booksRootDirectory = BackupArchiveTree.books.directoryIn(
+      treeRoots,
+    );
+    final String? audiobooksRootDirectory = BackupArchiveTree.audiobooks
+        .directoryIn(treeRoots);
+    final String? fontsRootDirectory = BackupArchiveTree.fonts.directoryIn(
+      treeRoots,
+    );
+    final String? videosRootDirectory = BackupArchiveTree.videos.directoryIn(
+      treeRoots,
+    );
+    final String? gameCoversRootDirectory = BackupArchiveTree.gameCovers
+        .directoryIn(treeRoots);
     final String mergeSrcPath = AppStorageArea.mergeSourceDatabase.pathUnder(
       dbDirectory,
     );
@@ -2054,6 +2139,8 @@ class BackupRestoreService {
       );
 
       final BackupMeta? meta = _readBackupMeta(archive);
+      // 格式比本版新的包在动任何文件之前拒绝（第 3 批设计 §4.1）。
+      meta?.checkFormatSupported();
       // 复习：清单坏 / 来自更新版本在动任何文件之前拒绝。本机复习库能不能接受合并要等知道备份里**真有**复习数据
       // 之后才判（第 2b 步），与覆盖还原同一口径：只勾了「复习」、备份里却没有复习数据时不因本机没迁移而拒绝。
       final bool mayCarrySrs =
@@ -2080,19 +2167,26 @@ class BackupRestoreService {
       );
 
       // 2) Migrate the backup DB up to the current schema so its columns align
-      //    with the live DB for the ATTACH-based row merge. (Its schemaVersion
-      //    is <= current — validated by the caller.) Opening + closing
-      //    FushiDatabase on its file runs onUpgrade if needed.
-      final FushiDatabase srcMigrate = FushiDatabase.atFile(
-        mergeSrcPath,
-        hostContext: AppDatabaseHostContexts.backupBlob(
-          meta?.sourceRoots ?? StorageRootTable.none,
-        ),
-      );
+      //    with the live DB for the ATTACH-based row merge (its schemaVersion
+      //    is <= current — validated by the caller; a format-1 backup's paths
+      //    become logical paths against the SOURCE device's roots here), then
+      //    re-key its `fushi-src://` values onto this device's media sources:
+      //    the engine inserts path values verbatim (BUG-5392 class).
+      _BackupBlobPaths blobPaths;
       try {
-        await srcMigrate.customStatement('PRAGMA user_version');
-      } finally {
-        await srcMigrate.close();
+        blobPaths = await _migrateBackupBlob(
+          dbPath: mergeSrcPath,
+          meta: meta,
+          archive: archive,
+        );
+        blobPaths = await _alignBlobSourcePathsWithLive(
+          mergeSrcPath,
+          blobPaths,
+          await _LiveRoots.read(dbDirectory, treeRoots),
+        );
+      } on Object {
+        await _deleteDbFileSet(mergeSrcPath);
+        rethrow;
       }
       await _safeDelete('$mergeSrcPath-wal');
       await _safeDelete('$mergeSrcPath-shm');
@@ -2157,10 +2251,10 @@ class BackupRestoreService {
           try {
             // TODO-1261: only import video rows whose file travelled (or streaming
             // URLs) so a backup never lands a dead "empty video" shell. The carried
-            // set is the exact video files packed by export (meta.videoFiles keys).
+            // set is the exact video files packed by export.
             await BackupMergeEngine(
               db,
-              carriedVideoSourcePaths: _carriedVideoStoredPaths(meta),
+              carriedVideoSourcePaths: blobPaths.packedVideos,
               enabledCategoryNames: enabledCategoryNames,
               adoptSourcePreferences: adoptSourcePreferences,
               mergePortableSettings: mergePortableSettings,
@@ -2263,7 +2357,7 @@ class BackupRestoreService {
           zipPath,
           archive,
           _srsMediaPrefix,
-          SrsMediaStore.mediaRootFor(Directory(dbDirectory)).path,
+          BackupArchiveTree.srsMedia.directoryIn(treeRoots)!,
           onBytes: reportBytes,
         );
       }
@@ -2279,29 +2373,24 @@ class BackupRestoreService {
         );
       }
 
-      // 6) Rebase the newly-merged backup rows' stored paths onto this device's
-      //    roots. Device-local rows aren't under the backup's source root, so
-      //    rebasePath leaves them untouched (a no-op for them).
-      if (meta != null) {
-        await _rebaseAllPaths(
-          dbDirectory: dbDirectory,
-          meta: meta,
-          newBooksRoot: booksRootDirectory,
-          newAudiobooksRoot: audiobooksRootDirectory,
-          newFontsRoot: fontsRootDirectory,
-          newLocalAudioRoot: dbDirectory,
-          newVideosRoot: videosRootDirectory,
-          newGameCoversRoot: gameCoversRootDirectory,
-        );
-      }
-      if (wants(BackupCategory.books)) {
-        await _restoreDownloadManga(
-          zipPath: zipPath,
-          archive: archive,
-          dbDirectory: dbDirectory,
-          onBytes: reportBytes,
-        );
-      }
+      // 6) 合并进来的行是逻辑路径，整树内容原样就能解析；随包散文件（导入视频、下载根
+      //    漫画）落点与原值不同，改引用它们的值（第 3 批设计 §4.1）。
+      final String? downloadMangaRoot = wants(BackupCategory.books)
+          ? await _restoreDownloadManga(
+              zipPath: zipPath,
+              archive: archive,
+              onBytes: reportBytes,
+            )
+          : null;
+      await _relocatePackedPaths(
+        dbDirectory: dbDirectory,
+        hostRoots: treeRoots,
+        packed: blobPaths.packed,
+        targets: <String, String>{
+          if (wants(BackupCategory.videos)) _videosPrefix: ?videosRootDirectory,
+          _downloadMangaPrefix: ?downloadMangaRoot,
+        },
+      );
 
       // 7) Success: drop the merge-src temp, the bak, and the sidecar.
       await _safeDelete(mergeSrcPath);
@@ -2359,17 +2448,16 @@ class BackupRestoreService {
         // 所以 meta 必须在关流之前读。
         // TODO-1261: the merge only materialises REACHABLE video rows (streaming
         // or a local file the backup carried), so the preview must count with the
-        // same predicate. The carried set is the packed video files (meta.videoFiles).
+        // same predicate. The carried set is the packed video files.
         meta = _readBackupMeta(archive);
       } finally {
         await input.close();
       }
+      // 格式比本版新的包不预览（与恢复 / 合并同一道门，第 3 批设计 §4.1）：按本版的格式读出的
+      // 计数没有意义。抛出后按本方法的约定返回 null。
+      meta?.checkFormatSupported();
       final ArchiveFile? dbFile = _findDbEntry(archive);
       if (dbFile == null) return null;
-
-      final Set<StoredPath> carriedVideoSourcePaths = _carriedVideoStoredPaths(
-        meta,
-      );
 
       await _safeDelete(tmpSrc);
       await _safeDelete('$tmpSrc-wal');
@@ -2382,18 +2470,14 @@ class BackupRestoreService {
       );
 
       // Migrate the extracted DB up to the current schema so its columns align
-      // for the ATTACH-based COUNT queries (same contract as the real merge).
-      final FushiDatabase srcMigrate = FushiDatabase.atFile(
+      // for the ATTACH-based COUNT queries (same contract as the real merge,
+      // including the `fushi-src://` re-key onto this device's sources).
+      final _BackupBlobPaths blobPaths = await _alignBlobSourcePathsWithLive(
         tmpSrc,
-        hostContext: AppDatabaseHostContexts.backupBlob(
-          meta?.sourceRoots ?? StorageRootTable.none,
-        ),
+        await _migrateBackupBlob(dbPath: tmpSrc, meta: meta, archive: archive),
+        await _LiveRoots.of(liveDb, backupTreeRoots(dbDirectory)),
       );
-      try {
-        await srcMigrate.customStatement('PRAGMA user_version');
-      } finally {
-        await srcMigrate.close();
-      }
+      final Set<StoredPath> carriedVideoSourcePaths = blobPaths.packedVideos;
       await _safeDelete('$tmpSrc-wal');
       await _safeDelete('$tmpSrc-shm');
 
@@ -2421,22 +2505,20 @@ class BackupRestoreService {
   }
 
   /// 恢复在线漫画书目录（[_downloadMangaPrefix]）到**本机**当前下载根的 manga 域，
-  /// 再把行里指向源设备下载根的 `extractDir` 改成本机位置。
+  /// 返回落点目录；归档里没有这个前缀时零 IO 返回 null（旧备份 / 没有在线漫画）。
   ///
-  /// 两种导入模式都用 copy-if-absent：下载根里可能有本机自己下的、备份里没有的
-  /// 漫画，整树替换会把它们删掉。行只在「原路径在本机不存在、本机下载根里有同
-  /// bookKey 目录」时改写——原路径有效（同一台机器恢复）一律不动。归档里没有这个
-  /// 前缀时零 IO 返回（旧备份 / 没有在线漫画）。
-  static Future<void> _restoreDownloadManga({
+  /// 两种导入模式都用 copy-if-absent：下载根里可能有本机自己下的、备份里没有的漫画，整树
+  /// 替换会把它们删掉。引用这些书目录的值由调用方经 [_relocatePackedPaths] 改到落点
+  /// （随包散文件，[BackupMeta.externalFiles]），这里不碰库。
+  static Future<String?> _restoreDownloadManga({
     required String zipPath,
     required Archive archive,
-    required String dbDirectory,
     void Function(int deltaBytes)? onBytes,
   }) async {
     if (!archive.files.any(
       (ArchiveFile f) => f.name.startsWith('$_downloadMangaPrefix/'),
     )) {
-      return;
+      return null;
     }
     final String mangaRoot = (await DownloadRoot.current()).mangaRoot;
     await _copyTreeIfAbsent(
@@ -2446,33 +2528,14 @@ class BackupRestoreService {
       mangaRoot,
       onBytes: onBytes,
     );
-    final FushiDatabase db = FushiDatabase(
-      dbDirectory,
-      hostContext: AppDatabaseHostContexts.live,
-    );
-    try {
-      for (final EpubBookRow b in await db.getAllEpubBooks()) {
-        if (!DownloadLayout.isMangaBookDirectory(
-          rootRegistry.localPathOrEmpty(b.extractDir),
-          b.bookKey,
-        )) {
-          continue;
-        }
-        if (Directory(
-          rootRegistry.localPathOrEmpty(b.extractDir),
-        ).existsSync()) {
-          continue;
-        }
-        final String local = p.join(mangaRoot, b.bookKey);
-        if (!Directory(local).existsSync()) continue;
-        await db.updateEpubBookContentPaths(
-          b.bookKey,
-          extractDir: rootRegistry.toStored(local),
-        );
-      }
-    } finally {
-      await db.close();
-    }
+    return mangaRoot;
+  }
+
+  /// 删掉一个 SQLite 库文件连同 `-wal` / `-shm`（暂存 / 临时副本）。
+  static Future<void> _deleteDbFileSet(String dbPath) async {
+    await _safeDelete(dbPath);
+    await _safeDelete('$dbPath-wal');
+    await _safeDelete('$dbPath-shm');
   }
 
   /// Copies every file under `<prefix>/` in [archive] into [targetRootPath],
@@ -2553,15 +2616,54 @@ class BackupRestoreService {
     // first + return so a 'merge' marker can never fall through to the legacy
     // bare-map prefs path and get mis-applied. (recoverMergeRestore is reused by
     // tests; keep the sweep there.)
+    //
+    // 覆盖导入暂存的包内库（换进主库之前崩掉留下的）不承载任何待恢复状态：先于合并分支
+    // 清掉，合并分支提前返回时也不留下它。
+    await _deleteDbFileSet(
+      AppStorageArea.restoreSourceDatabase.pathUnder(dbDirectory),
+    );
     if (await recoverMergeRestore(dbDirectory)) return;
 
     final sidecar = File(
       AppStorageArea.restorePendingMarker.pathUnder(dbDirectory),
     );
-    if (!sidecar.existsSync()) return;
+    // 本机旧库的回灌副本（[_prepareLocalLayer]）：所有回灌只读它。没有待恢复标记时它没有
+    // 主人（写标记之前崩掉，或成功收尾删副本之前崩掉），清掉。
+    final String localLayerPath = AppStorageArea.restoreLocalLayer.pathUnder(
+      dbDirectory,
+    );
+    if (!sidecar.existsSync()) {
+      await _deleteDbFileSet(localLayerPath);
+      return;
+    }
     final String bakPath = AppStorageArea.preRestoreSnapshot.pathUnder(
       dbDirectory,
     );
+    // 回灌副本按「bak + 此刻主库的来源」重做，不沿用内联路径留下的那份：标记先于换库写下，
+    // 崩在换库之前时主库还是本机旧库，来源 id 要按它换（等于不换）；崩在换库之后才按换进来的
+    // 库换。bak 不在时没有可回灌的东西，下面各步按「副本不在」记日志。
+    if (File(bakPath).existsSync()) {
+      try {
+        final _LiveRoots incoming = await _LiveRoots.read(
+          dbDirectory,
+          backupTreeRoots(dbDirectory),
+        );
+        await _prepareLocalLayer(
+          sourcePath: bakPath,
+          localLayerPath: localLayerPath,
+          hostRoots: incoming.hostRoots,
+          incomingSources: incoming.defined.sources,
+        );
+      } catch (e, st) {
+        // 可重试（库 / 文件系统故障）：标记、bak 都留着，下次启动重来。
+        debugPrint(
+          'BackupRestoreService.recoverPendingRestore: restore-local copy '
+          'could not be prepared; retaining sidecar and pre-restore.bak: '
+          '$e\n$st',
+        );
+        return;
+      }
+    }
     bool sidecarStateApplied = false;
     bool shouldReapplyDeviceLocalTables = false;
     try {
@@ -2570,7 +2672,7 @@ class BackupRestoreService {
       shouldReapplyDeviceLocalTables =
           decoded['preserveDeviceLocalTables'] == true;
       if (decoded['mode'] == 'settings') {
-        await _reapplySettingsLayer(dbDirectory);
+        await _reapplySettingsLayer(dbDirectory, localLayerPath);
       } else {
         // 'prefs' mode, or a legacy bare-map sidecar (no 'mode' field).
         // TODO-1193: preserve the LOCAL settings/profiles layer from bak first
@@ -2581,7 +2683,7 @@ class BackupRestoreService {
         if (preserveSettings || preserveProfiles) {
           await _reapplyExcludedSettingsLayers(
             dbDirectory,
-            AppStorageArea.preRestoreSnapshot.pathUnder(dbDirectory),
+            localLayerPath,
             reapplySettings: preserveSettings,
             reapplyProfiles: preserveProfiles,
           );
@@ -2622,35 +2724,38 @@ class BackupRestoreService {
     if (!sidecarStateApplied) return;
     if (shouldReapplyDeviceLocalTables) {
       final bool deviceLocalTablesReapplied =
-          await _reapplyDeviceLocalTablesFromBak(dbDirectory, bakPath);
+          await _reapplyDeviceLocalTablesFromBak(dbDirectory, localLayerPath);
       if (!deviceLocalTablesReapplied) {
         debugPrint(
           'BackupRestoreService.recoverPendingRestore: retaining sidecar and '
-          'pre-restore.bak because device-local table replay did not finish.',
+          'pre-restore.bak / restore-local copy because device-local table '
+          'replay did not finish.',
         );
         return;
       }
     }
     await _safeDelete(sidecar.path);
     await _retainOverwriteSnapshot(dbDirectory, bakPath);
+    await _deleteDbFileSet(localLayerPath);
   }
 
   /// Restores the settings layer (preferences + profiles + bindings) from
-  /// pre-restore.bak into the freshly-imported DB, keeping the backup's content.
+  /// [localLayerPath] (this device's pre-import DB with its `fushi-src://` ids
+  /// re-keyed onto the imported DB, [_prepareLocalLayer]) into the freshly-imported DB, keeping the backup's content.
   /// Runs at startup, so both DBs are at the current schema → `SELECT *` columns
   /// align. audiobook positions are content and stay from the backup.
-  static Future<void> _reapplySettingsLayer(String dbDirectory) async {
-    final String bakPath = AppStorageArea.preRestoreSnapshot.pathUnder(
-      dbDirectory,
-    );
-    if (!File(bakPath).existsSync()) {
+  static Future<void> _reapplySettingsLayer(
+    String dbDirectory,
+    String localLayerPath,
+  ) async {
+    if (!File(localLayerPath).existsSync()) {
       // bak is the only copy of this device's settings layer (the main DB was
       // already overwritten with the backup). If it's gone we cannot restore —
       // surface it loudly rather than silently dropping the user's settings.
       // (Normal flow restores inline while bak definitely exists; reaching here
       // means a crash + external deletion of bak before the next launch.)
       debugPrint(
-        'BackupRestoreService._reapplySettingsLayer: pre-restore.bak missing '
+        'BackupRestoreService._reapplySettingsLayer: restore-local copy missing '
         '— local settings/profiles could not be preserved on import.',
       );
       return;
@@ -2660,7 +2765,7 @@ class BackupRestoreService {
       hostContext: AppDatabaseHostContexts.live,
     );
     try {
-      final String safeBak = bakPath
+      final String safeBak = localLayerPath
           .replaceAll(r'\', '/')
           .replaceAll("'", "''");
       await db.customStatement("ATTACH DATABASE '$safeBak' AS bak");
@@ -2701,7 +2806,7 @@ class BackupRestoreService {
     }
   }
 
-  /// Restores ONLY the excluded settings and/or profiles layers from [bakPath]
+  /// Restores ONLY the excluded settings and/or profiles layers from [localLayerPath]
   /// (this device's pre-import snapshot) into the freshly-overwritten DB, so a
   /// backup that UNTICKED the `settings` / `profiles` category never wipes this
   /// device's settings/profiles to empty (TODO-1193). The exact mirror of the
@@ -2717,18 +2822,18 @@ class BackupRestoreService {
   /// files' physical column order can differ. No-op (logged) if bak is gone.
   static Future<void> _reapplyExcludedSettingsLayers(
     String dbDirectory,
-    String bakPath, {
+    String localLayerPath, {
     required bool reapplySettings,
     required bool reapplyProfiles,
   }) async {
     if (!reapplySettings && !reapplyProfiles) return;
-    if (!File(bakPath).existsSync()) {
+    if (!File(localLayerPath).existsSync()) {
       // bak is the only copy of this device's settings/profiles after the
       // overwrite. Missing it means a crash + external deletion before this ran;
       // surface loudly rather than silently wiping the layer to empty.
       debugPrint(
         'BackupRestoreService._reapplyExcludedSettingsLayers: '
-        'pre-restore.bak missing — local settings/profiles could not be '
+        'restore-local copy missing — local settings/profiles could not be '
         'preserved for a settings/profiles-excluded backup.',
       );
       return;
@@ -2738,7 +2843,7 @@ class BackupRestoreService {
       hostContext: AppDatabaseHostContexts.live,
     );
     try {
-      final String safeBak = bakPath
+      final String safeBak = localLayerPath
           .replaceAll(r'\', '/')
           .replaceAll("'", "''");
       await db.customStatement("ATTACH DATABASE '$safeBak' AS setbak");
@@ -2792,21 +2897,21 @@ class BackupRestoreService {
     'dictionary_history',
   ];
 
-  /// Restores [_dictionaryLayerTables] from [bakPath] (this device's pre-import
+  /// Restores [_dictionaryLayerTables] from [localLayerPath] (this device's pre-import
   /// snapshot) into the freshly-overwritten DB in [dbDirectory]. Runs inline
   /// during import while both DBs are at the current schema (bak is a copy of
   /// the live DB), so `SELECT *` columns align. No-op (logged) if bak is gone.
   static Future<void> _reapplyDictionaryTablesFromBak(
     String dbDirectory,
-    String bakPath,
+    String localLayerPath,
   ) async {
-    if (!File(bakPath).existsSync()) {
+    if (!File(localLayerPath).existsSync()) {
       // bak is the only copy of this device's dictionary rows after the
       // overwrite. Missing it means a crash + external deletion before this
       // ran; surface loudly rather than silently dropping the dictionaries.
       debugPrint(
         'BackupRestoreService._reapplyDictionaryTablesFromBak: '
-        'pre-restore.bak missing — local dictionaries could not be '
+        'restore-local copy missing — local dictionaries could not be '
         'preserved on import.',
       );
       return;
@@ -2816,7 +2921,7 @@ class BackupRestoreService {
       hostContext: AppDatabaseHostContexts.live,
     );
     try {
-      final String safeBak = bakPath
+      final String safeBak = localLayerPath
           .replaceAll(r'\', '/')
           .replaceAll("'", "''");
       await db.customStatement("ATTACH DATABASE '$safeBak' AS dictbak");
@@ -2833,8 +2938,10 @@ class BackupRestoreService {
     }
   }
 
-  /// Reads this device's device-local / credential prefs from the DB in
-  /// [dbDirectory] so an import can write them back afterwards.
+  /// Reads this device's device-local / credential prefs from the restore-local
+  /// copy of the pre-import DB ([_prepareLocalLayer]: its `fushi-src://` ids
+  /// already re-keyed onto the imported DB) so an import can write them back
+  /// afterwards.
   ///
   /// Filters by [BackupService._isDeviceLocalPrefKey] (the [PrefRedactionPolicy]
   /// shape plus the module switches) rather than enumerating
@@ -2846,13 +2953,13 @@ class BackupRestoreService {
   /// list did not name would be deleted from the imported DB and never restored,
   /// silently wiping this device's own SFTP passwords / API keys on import.
   static Future<Map<String, String>> _readDeviceLocalPrefs(
-    String dbDirectory,
+    String localLayerPath,
   ) async {
     FushiDatabase? db;
     try {
-      db = FushiDatabase(
-        dbDirectory,
-        hostContext: AppDatabaseHostContexts.live,
+      db = FushiDatabase.atFile(
+        localLayerPath,
+        hostContext: AppDatabaseHostContexts.localCopy,
       );
       final all = await db.getAllPrefs();
       final out = <String, String>{};
@@ -3381,11 +3488,3 @@ class _BackupExtractRequest {
   final List<MapEntry<String, String>> entries;
   final SendPort sendPort;
 }
-
-/// 随包视频（`BackupMeta.videoFiles` 的键：导出端本机绝对路径）在包内库里的库内形态，
-/// 合并引擎拿它与包内库的 `video_books.video_path` 库内文本比较。包内库开库时由本机
-/// 根表做 v183 改写，这里用同一个 [rootRegistry] 换算，两边是同一个映射的结果。
-Set<StoredPath> _carriedVideoStoredPaths(BackupMeta? meta) => <StoredPath>{
-  for (final String path in meta?.videoFiles.keys ?? const <String>[])
-    rootRegistry.toStored(path),
-};

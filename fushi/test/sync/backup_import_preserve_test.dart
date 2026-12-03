@@ -6,6 +6,7 @@ import 'package:fushi/src/sync/backup_service.dart';
 import 'package:fushi/src/sync/sync_backend.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi_core/fushi_core.dart';
+import '../helpers/test_storage_roots.dart';
 import 'temp_dir_cleanup.dart';
 
 String _b64(String s) => base64Encode(utf8.encode(s));
@@ -14,6 +15,8 @@ Future<Directory> _tempDir(String prefix) =>
     Directory.systemTemp.createTemp(prefix);
 
 void main() {
+  tearDown(restoreEmptyTestStorageRoots);
+
   test(
     'import preserves this device sync config, takes content from backup',
     () async {
@@ -148,8 +151,10 @@ void main() {
     //    resource file on disk) ──
     final currentDir = await _tempDir('fushi_cur_dict_');
     addTearDown(() => cleanupTempDir(currentDir));
-    final dictResDir = await _tempDir('fushi_dictres_');
-    addTearDown(() => cleanupTempDir(dictResDir));
+    final dictResDirDocs = await _tempDir('fushi_dictres_');
+    addTearDown(() => cleanupTempDir(dictResDirDocs));
+    final dictResDir = Directory('${dictResDirDocs.path}/dictionaryResources')
+      ..createSync();
 
     final curDb = FushiDatabase.forTestingDirectory(currentDir.path);
     await curDb.upsertDictionaryMeta(
@@ -173,8 +178,9 @@ void main() {
     //    category (no dictionaryResources/ files, dictionary rows stripped) ──
     final srcDir = await _tempDir('fushi_src_nodict_');
     addTearDown(() => cleanupTempDir(srcDir));
-    final srcDictResDir = await _tempDir('fushi_src_dictres_');
-    addTearDown(() => cleanupTempDir(srcDictResDir));
+    final srcDictResDirDocs = await _tempDir('fushi_src_dictres_');
+    addTearDown(() => cleanupTempDir(srcDictResDirDocs));
+    Directory('${srcDictResDirDocs.path}/dictionaryResources').createSync();
     final srcDb = FushiDatabase.forTestingDirectory(srcDir.path);
     // Source HAS a dictionary, but we export with categories that EXCLUDE it,
     // so the export strips its rows + packs no resource files.
@@ -199,19 +205,25 @@ void main() {
     final zipDir = await _tempDir('fushi_zip_nodict_');
     addTearDown(() => cleanupTempDir(zipDir));
     final zipPath = '${zipDir.path}/backup.zip';
+    registerTestStorageRoots(
+      documents: srcDictResDirDocs.path,
+      support: srcDir.path,
+    );
     await BackupService(
       db: srcDb,
       dbDirectory: srcDir.path,
       appVersion: '2.0.0',
-      dictionaryResourceDirectory: srcDictResDir.path,
     ).createBackup(zipPath, categories: <BackupCategory>{BackupCategory.books});
     await srcDb.close();
 
     // ── Overwrite-import into this device (DB closed first) ──
+    registerTestStorageRoots(
+      documents: dictResDirDocs.path,
+      support: currentDir.path,
+    );
     await BackupRestoreService.restoreBackup(
       dbDirectory: currentDir.path,
       zipPath: zipPath,
-      dictionaryResourceDirectory: dictResDir.path,
     );
 
     final afterDb = FushiDatabase.forTestingDirectory(currentDir.path);
@@ -241,8 +253,10 @@ void main() {
       "device's dictionaries (replace semantics preserved)", () async {
     final currentDir = await _tempDir('fushi_cur_repl_');
     addTearDown(() => cleanupTempDir(currentDir));
-    final dictResDir = await _tempDir('fushi_dictres_repl_');
-    addTearDown(() => cleanupTempDir(dictResDir));
+    final dictResDirDocs = await _tempDir('fushi_dictres_repl_');
+    addTearDown(() => cleanupTempDir(dictResDirDocs));
+    final dictResDir = Directory('${dictResDirDocs.path}/dictionaryResources')
+      ..createSync();
 
     // This device has a local-only dictionary.
     final curDb = FushiDatabase.forTestingDirectory(currentDir.path);
@@ -259,8 +273,11 @@ void main() {
     // Backup WITH a dictionary (resource files present → category included).
     final srcDir = await _tempDir('fushi_src_withdict_');
     addTearDown(() => cleanupTempDir(srcDir));
-    final srcDictResDir = await _tempDir('fushi_src_dictres_with_');
-    addTearDown(() => cleanupTempDir(srcDictResDir));
+    final srcDictResDirDocs = await _tempDir('fushi_src_dictres_with_');
+    addTearDown(() => cleanupTempDir(srcDictResDirDocs));
+    final srcDictResDir = Directory(
+      '${srcDictResDirDocs.path}/dictionaryResources',
+    )..createSync();
     final srcDb = FushiDatabase.forTestingDirectory(srcDir.path);
     await srcDb.upsertDictionaryMeta(
       DictionaryMetadataCompanion.insert(
@@ -280,18 +297,24 @@ void main() {
     final zipDir = await _tempDir('fushi_zip_withdict_');
     addTearDown(() => cleanupTempDir(zipDir));
     final zipPath = '${zipDir.path}/backup.zip';
+    registerTestStorageRoots(
+      documents: srcDictResDirDocs.path,
+      support: srcDir.path,
+    );
     await BackupService(
       db: srcDb2,
       dbDirectory: srcDir.path,
       appVersion: '2.0.0',
-      dictionaryResourceDirectory: srcDictResDir.path,
     ).createBackup(zipPath); // null categories = everything, includes dict
     await srcDb2.close();
 
+    registerTestStorageRoots(
+      documents: dictResDirDocs.path,
+      support: currentDir.path,
+    );
     await BackupRestoreService.restoreBackup(
       dbDirectory: currentDir.path,
       zipPath: zipPath,
-      dictionaryResourceDirectory: dictResDir.path,
     );
 
     final afterDb = FushiDatabase.forTestingDirectory(currentDir.path);

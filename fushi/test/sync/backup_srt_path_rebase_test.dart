@@ -6,9 +6,14 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/sync/backup_service.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
+import '../helpers/test_storage_roots.dart';
 import 'temp_dir_cleanup.dart';
 
-/// BUG-1575：合并/覆盖导入必须把 `srt_books` 的四列路径 rebase 到本机根。
+/// BUG-1575：合并/覆盖导入后 `srt_books` 的四列路径必须解析到本机根。
+///
+/// 第 3 批 D2-backup 起库里存逻辑路径：源设备上 `<documents>/audiobooks/…` 的值是
+/// `fushi-root://documents/audiobooks/…`，有声书树落回本机同一区域，换设备不改写就解析到
+/// 本机。用例按两台设备各自登记受管根（导出时源设备的、导入时本机的）。
 ///
 /// 真实故障：用户把互联下载来的 6 本 SRT 有声书经 hibiki → fushi 改名迁移
 /// （`MigrationImporter` → `BackupRestoreService.mergeRestoreBackup`）带过来，合并引擎
@@ -24,6 +29,7 @@ void main() {
     dst = await Directory.systemTemp.createTemp('srtrb_dst_');
   });
   tearDown(() async {
+    restoreEmptyTestStorageRoots();
     for (final Directory d in <Directory>[src, dst]) {
       if (d.existsSync()) await cleanupTempDir(d);
     }
@@ -42,8 +48,8 @@ void main() {
     String? audioPathsJsonOverride,
   }) async {
     final String srcDbDir = p.join(src.path, 'db');
-    final String srcBooks = p.join(src.path, 'fushi_books');
     Directory(srcDbDir).createSync(recursive: true);
+    registerTestStorageRoots(documents: src.path, support: srcDbDir);
     await writeFile(p.join(srcAudio, 'u1', '01.mp3'), 'MP3-1');
     await writeFile(p.join(srcAudio, 'u1', '02.mp3'), 'MP3-2');
     await writeFile(p.join(srcAudio, 'u1', 'sub.srt'), 'SRT');
@@ -80,11 +86,14 @@ void main() {
       db: srcDb,
       dbDirectory: srcDbDir,
       appVersion: '2.0.0',
-      booksRootDirectory: srcBooks,
-      audiobooksRootDirectory: srcAudio,
     ).createBackup(zipPath);
     await srcDb.close();
-    expect(meta.audiobooksRoot, srcAudio);
+    expect(meta.audiobooksRoot, isNull, reason: '格式 2 的清单不记内容根');
+    // 换到「本机」：导入与断言按本机登记的根。
+    registerTestStorageRoots(
+      documents: dst.path,
+      support: p.join(dst.path, 'db'),
+    );
     return zipPath;
   }
 
@@ -95,15 +104,12 @@ void main() {
       final String zipPath = await buildSourceBackup(srcAudio: srcAudio);
 
       final String dstDbDir = p.join(dst.path, 'db');
-      final String dstBooks = p.join(dst.path, 'fushi_books');
       final String dstAudio = p.join(dst.path, 'audiobooks');
       Directory(dstDbDir).createSync(recursive: true);
 
       await BackupRestoreService.mergeRestoreBackup(
         dbDirectory: dstDbDir,
         zipPath: zipPath,
-        booksRootDirectory: dstBooks,
-        audiobooksRootDirectory: dstAudio,
       );
 
       final FushiDatabase dstDb = FushiDatabase.forTestingDirectory(dstDbDir);
@@ -152,8 +158,6 @@ void main() {
     await BackupRestoreService.restoreBackup(
       dbDirectory: dstDbDir,
       zipPath: zipPath,
-      booksRootDirectory: p.join(dst.path, 'fushi_books'),
-      audiobooksRootDirectory: dstAudio,
     );
 
     final FushiDatabase dstDb = FushiDatabase.forTestingDirectory(dstDbDir);
@@ -195,8 +199,6 @@ void main() {
     await BackupRestoreService.mergeRestoreBackup(
       dbDirectory: dstDbDir,
       zipPath: zipPath,
-      booksRootDirectory: p.join(dst.path, 'fushi_books'),
-      audiobooksRootDirectory: dstAudio,
     );
 
     final FushiDatabase dstDb = FushiDatabase.forTestingDirectory(dstDbDir);

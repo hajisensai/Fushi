@@ -2,13 +2,66 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:archive/archive.dart';
+import 'package:drift/drift.dart' show QueryRow;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/sync/backup_service.dart';
 import 'package:fushi/src/sync/pref_redaction_policy.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi_core/fushi_core.dart';
+import '../helpers/test_storage_roots.dart';
 import 'temp_dir_cleanup.dart';
+
+/// 一份真实的当前 schema 包内库（带一本书 [bookKey]）的字节。覆盖导入先把包内库解到暂存位置
+/// 开库迁到当前 schema 再换进主库（第 3 批 D2-backup），所以包里的库必须是能打开的
+/// SQLite 文件，不能拿随便一段字节冒充。
+Future<List<int>> _realBackupDbBytes(String bookKey) async {
+  final Directory dir = await Directory.systemTemp.createTemp('backup_blob_');
+  try {
+    final FushiDatabase db = FushiDatabase.forTestingDirectory(dir.path);
+    await db.insertEpubBook(
+      EpubBooksCompanion.insert(
+        bookKey: bookKey,
+        title: bookKey,
+        epubPath: '/fake/$bookKey.epub',
+        extractDir: rootRegistry.toStored('/fake/extract'),
+        chapterCount: 1,
+        chaptersJson: '[]',
+        importedAt: 0,
+      ),
+    );
+    await db.close();
+    return await File('${dir.path}/$fushiDatabaseFileName').readAsBytes();
+  } finally {
+    await cleanupTempDir(dir);
+  }
+}
+
+Future<List<String>> _bookKeysIn(String dbDirectory) async {
+  final FushiDatabase db = FushiDatabase.forTestingDirectory(dbDirectory);
+  try {
+    return <String>[
+      for (final QueryRow r
+          in await db.customSelect('SELECT book_key FROM epub_books').get())
+        r.read<String>('book_key'),
+    ];
+  } finally {
+    await db.close();
+  }
+}
+
+/// 一台「设备」的词典资源目录 `<documents>/dictionaryResources`：备份按存储区域派生它
+/// （`BackupArchiveTree.dictionaries`），不收调用方传的目录。建一个 documents 临时目录并登记成
+/// 受管根（操作的 support 根是它自己的库目录，见 `backupTreeRoots`），用例结束时清掉。
+Future<Directory> _dictResourcesDevice(String prefix) async {
+  final Directory documents = await Directory.systemTemp.createTemp(prefix);
+  addTearDown(() async {
+    restoreEmptyTestStorageRoots();
+    if (documents.existsSync()) await cleanupTempDir(documents);
+  });
+  registerTestStorageRoots(documents: documents.path, support: documents.path);
+  return Directory('${documents.path}/dictionaryResources')..createSync();
+}
 
 void main() {
   group('BackupMeta', () {
@@ -175,7 +228,7 @@ void main() {
       await File(shmPath).writeAsString('shm data');
 
       // Create a backup zip
-      final newDbContent = utf8.encode('restored db content');
+      final List<int> newDbContent = await _realBackupDbBytes('Restored');
       final meta = BackupMeta(
         appVersion: '1.0.0',
         schemaVersion: 13,
@@ -201,9 +254,10 @@ void main() {
         zipPath: zipPath,
       );
 
-      expect(await File(dbPath).readAsString(), 'restored db content');
       expect(File(walPath).existsSync(), isFalse);
       expect(File(shmPath).existsSync(), isFalse);
+      // 暂存的包内库换进主库后不留在 support 根。
+      expect(File('$dbPath.restore-src').existsSync(), isFalse);
       // The pre-restore copy and the preserve sidecar are cleaned up on a
       // successful import (no disk leak). A dummy non-DB current file cannot
       // contain device-local tables, so its crash marker is safely cleaned.
@@ -212,6 +266,7 @@ void main() {
         File('${tmpDir.path}/fushi.db.sync-preserve.json').existsSync(),
         isFalse,
       );
+      expect(await _bookKeysIn(tmpDir.path), <String>['Restored']);
     });
 
     test('createBackup produces valid zip with db and metadata', () async {
@@ -438,9 +493,7 @@ void main() {
         final dbDir = await Directory.systemTemp.createTemp(
           'backup_dict_enabled_',
         );
-        final dictDir = await Directory.systemTemp.createTemp(
-          'backup_dict_resources_',
-        );
+        final dictDir = await _dictResourcesDevice('backup_dict_resources_');
         final onDiskDb = FushiDatabase.forTestingDirectory(dbDir.path);
         try {
           await Directory(
@@ -469,7 +522,6 @@ void main() {
           final service = BackupService(
             db: onDiskDb,
             dbDirectory: dbDir.path,
-            dictionaryResourceDirectory: dictDir.path,
             appVersion: '2.0.0',
           );
           final outputPath = '${tmpDir.path}/dictionary_enabled_test.zip';
@@ -491,14 +543,13 @@ void main() {
           final restoreDir = await Directory.systemTemp.createTemp(
             'backup_dict_enabled_r_',
           );
-          final restoredDictDir = await Directory.systemTemp.createTemp(
+          final restoredDictDir = await _dictResourcesDevice(
             'backup_dict_enabled_resources_r_',
           );
           await File('${restoreDir.path}/fushi.db').writeAsBytes(dbBytes);
           await BackupRestoreService.restoreBackup(
             dbDirectory: restoreDir.path,
             zipPath: outputPath,
-            dictionaryResourceDirectory: restoredDictDir.path,
           );
           final restored = FushiDatabase.forTestingDirectory(restoreDir.path);
           try {
@@ -542,8 +593,8 @@ void main() {
         final dbDir = await Directory.systemTemp.createTemp(
           'backup_dict_missing_',
         );
-        final missingDictDir = Directory(
-          '${tmpDir.path}/missing_dictionary_resources',
+        final missingDictDir = await _dictResourcesDevice(
+          'backup_dict_missing_resources_',
         );
         final onDiskDb = FushiDatabase.forTestingDirectory(dbDir.path);
         try {
@@ -570,7 +621,6 @@ void main() {
           final service = BackupService(
             db: onDiskDb,
             dbDirectory: dbDir.path,
-            dictionaryResourceDirectory: missingDictDir.path,
             appVersion: '2.0.0',
           );
           final outputPath = '${tmpDir.path}/dictionary_missing_test.zip';
@@ -627,7 +677,7 @@ void main() {
         final dstDir = await Directory.systemTemp.createTemp(
           'backup_no_dict_dst_',
         );
-        final dstDictDir = await Directory.systemTemp.createTemp(
+        final dstDictDir = await _dictResourcesDevice(
           'backup_no_dict_resources_',
         );
         try {
@@ -644,7 +694,6 @@ void main() {
           await BackupRestoreService.restoreBackup(
             dbDirectory: dstDir.path,
             zipPath: outputPath,
-            dictionaryResourceDirectory: dstDictDir.path,
           );
 
           // BUG-454: the backup carried no dictionaries, so the device's
@@ -677,7 +726,7 @@ void main() {
     test(
       'restoreBackup rejects invalid dictionary resource paths safely',
       () async {
-        final dbBytes = utf8.encode('restored db content');
+        final List<int> dbBytes = await _realBackupDbBytes('Restored');
         final meta = BackupMeta(
           appVersion: '2.0.0',
           schemaVersion: 13,
@@ -707,7 +756,7 @@ void main() {
         final dstDir = await Directory.systemTemp.createTemp(
           'backup_bad_dict_dst_',
         );
-        final dstDictDir = await Directory.systemTemp.createTemp(
+        final dstDictDir = await _dictResourcesDevice(
           'backup_bad_dict_resources_',
         );
         try {
@@ -721,7 +770,6 @@ void main() {
             BackupRestoreService.restoreBackup(
               dbDirectory: dstDir.path,
               zipPath: zipPath,
-              dictionaryResourceDirectory: dstDictDir.path,
             ),
             throwsA(isA<FormatException>()),
           );

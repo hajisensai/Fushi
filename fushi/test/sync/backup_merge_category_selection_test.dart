@@ -5,6 +5,7 @@ import 'package:fushi/src/sync/backup_service.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
 import 'temp_dir_cleanup.dart';
+import '../helpers/test_storage_roots.dart';
 
 int _now() => DateTime.now().millisecondsSinceEpoch;
 
@@ -20,6 +21,7 @@ void main() {
     zipDir = await Directory.systemTemp.createTemp('mgcat_zip_');
   });
   tearDown(() async {
+    restoreEmptyTestStorageRoots();
     for (final Directory d in <Directory>[srcRoot, zipDir]) {
       if (d.existsSync()) await cleanupTempDir(d);
     }
@@ -30,6 +32,10 @@ void main() {
     final String dbDir = p.join(srcRoot.path, 'support');
     final String books = p.join(srcRoot.path, 'documents', 'fushi_books');
     Directory(dbDir).createSync(recursive: true);
+    registerTestStorageRoots(
+      documents: p.join(srcRoot.path, 'documents'),
+      support: dbDir,
+    );
     File(p.join(books, 'B1', 'text', 'ch0.html'))
       ..createSync(recursive: true)
       ..writeAsStringSync('<html>hi</html>');
@@ -59,7 +65,6 @@ void main() {
       db: src,
       dbDirectory: dbDir,
       appVersion: '2.0.0',
-      booksRootDirectory: books,
     ).createBackup(zip);
     await src.close();
     return zip;
@@ -80,6 +85,10 @@ void main() {
       addTearDown(() => cleanupTempDir(curRoot));
       final String curDbDir = p.join(curRoot.path, 'support');
       Directory(curDbDir).createSync(recursive: true);
+      registerTestStorageRoots(
+        documents: p.join(curRoot.path, 'documents'),
+        support: curDbDir,
+      );
 
       // Every category EXCEPT statistics.
       final Set<BackupCategory> categories = BackupCategory.values.toSet()
@@ -88,7 +97,6 @@ void main() {
         dbDirectory: curDbDir,
         zipPath: zip,
         categories: categories,
-        booksRootDirectory: p.join(curRoot.path, 'documents', 'fushi_books'),
       );
 
       final FushiDatabase cur = FushiDatabase.forTestingDirectory(curDbDir);
@@ -114,6 +122,10 @@ void main() {
     addTearDown(() => cleanupTempDir(curRoot));
     final String curDbDir = p.join(curRoot.path, 'support');
     Directory(curDbDir).createSync(recursive: true);
+    registerTestStorageRoots(
+      documents: p.join(curRoot.path, 'documents'),
+      support: curDbDir,
+    );
 
     final Set<BackupCategory> categories = BackupCategory.values.toSet()
       ..remove(BackupCategory.books);
@@ -121,7 +133,6 @@ void main() {
       dbDirectory: curDbDir,
       zipPath: zip,
       categories: categories,
-      booksRootDirectory: p.join(curRoot.path, 'documents', 'fushi_books'),
     );
 
     final FushiDatabase cur = FushiDatabase.forTestingDirectory(curDbDir);
@@ -161,11 +172,14 @@ void main() {
     addTearDown(() => cleanupTempDir(curRoot));
     final String curDbDir = p.join(curRoot.path, 'support');
     Directory(curDbDir).createSync(recursive: true);
+    registerTestStorageRoots(
+      documents: p.join(curRoot.path, 'documents'),
+      support: curDbDir,
+    );
 
     await BackupRestoreService.mergeRestoreBackup(
       dbDirectory: curDbDir,
       zipPath: zip,
-      booksRootDirectory: p.join(curRoot.path, 'documents', 'fushi_books'),
     );
 
     final FushiDatabase cur = FushiDatabase.forTestingDirectory(curDbDir);

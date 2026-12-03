@@ -187,7 +187,7 @@ Future<_SrsRestoreUnits?> _prepareSrsRestoreUnits({
       // `mergeRestoreBackup`），再开是空操作；没迁过的包内库在这里迁时根也对得上。
       final FushiDatabase src = FushiDatabase.atFile(
         mainPath,
-        hostContext: AppDatabaseHostContexts.backupBlob(
+        hostContext: _backupBlobContext(
           meta?.sourceRoots ?? StorageRootTable.none,
         ),
       );

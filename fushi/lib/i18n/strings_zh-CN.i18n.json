@@ -1811,6 +1811,7 @@
   "backup_export_videos_all": "全部视频",
   "backup_export_videos_selected": "已选 $count 个视频",
   "backup_exporting": "正在创建备份…",
+  "backup_format_newer": "此备份由更新版本的应用制作（备份格式 $version）。请先更新。",
   "backup_import": "导入备份",
   "backup_import_confirm": "这将用 $date 的备份替换所有当前数据。\\n\\n$bookCount 本书，$statsCount 条统计记录。\\n\\n恢复后应用将重启。",
   "backup_import_confirm_title": "恢复备份？",

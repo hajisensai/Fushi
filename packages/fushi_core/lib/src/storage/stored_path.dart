@@ -59,7 +59,13 @@ sealed class StoredPath {
     externalPrefix,
   ];
 
-  static final RegExp _uriShape = RegExp(r'^[a-z][a-z0-9+.-]*://');
+  /// URI 的协议名不分大小写（RFC 3986 §3.1）：`RTMP://`、`ANIME-SOURCE://` 与小写写法同属
+  /// [UriPath]，原样保存。只认小写时大写协议的地址被当成路径（落 `fushi-ext:`），按协议
+  /// 判「网络流」的 SQL（`LIKE '<scheme>://%'`）就认不出它。
+  static final RegExp _uriShape = RegExp(
+    r'^[a-z][a-z0-9+.-]*://',
+    caseSensitive: false,
+  );
 
   /// [stored] 是不是 Fushi 自有形态（以 [fushiPrefixes] 之一开头）。
   static bool isFushiForm(String stored) =>
