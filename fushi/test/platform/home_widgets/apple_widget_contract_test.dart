@@ -172,6 +172,7 @@ void main() {
     jsonByStruct = <String, Map<String, Object?>>{
       'FushiWidgetSnapshot': snapshot,
       'Privacy': block('privacy'),
+      'ActiveProfile': block('profile'),
       'Media': first('shelf'),
       'Today': block('today'),
       'Month': block('month'),
@@ -239,7 +240,10 @@ void main() {
   });
 
   test('every labels key the Swift widgets read is published by Dart', () {
-    final RegExp labelUse = RegExp(r'''(?:label\(|labels\[)"(\w+)"''');
+    // `profileLabel(` is `label(` plus the profile name (FushiWidgetEntry).
+    final RegExp labelUse = RegExp(
+      r'''(?:\blabel\(|\bprofileLabel\(|labels\[)"(\w+)"''',
+    );
     final Set<String> used = <String>{
       for (final File f in swiftSources())
         ...labelUse

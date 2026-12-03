@@ -74,6 +74,8 @@ struct FushiWidgetSnapshot: Decodable {
   var generatedAt: Double
   var labels: [String: String]
   var privacy: Privacy
+  /// 这份快照显示的配置（激活配置，或组件实例选的配置，见 [pinned(to:)]）。
+  var profile: ActiveProfile
   var modules: [String: Bool]
   /// 书架（按最近活动倒序，第一张就是「继续」）。
   var shelf: [Media]
@@ -130,16 +132,37 @@ struct FushiWidgetSnapshot: Decodable {
   struct Privacy: Decodable {
     var hideTitles: Bool
     var hideDefinitions: Bool
+    /// app 的「隐藏配置名」：开着时标题不带配置名（[withProfile(_:)]）。
+    var hideProfile: Bool
 
-    init(hideTitles: Bool = false, hideDefinitions: Bool = false) {
+    init(hideTitles: Bool = false, hideDefinitions: Bool = false, hideProfile: Bool = false) {
       self.hideTitles = hideTitles
       self.hideDefinitions = hideDefinitions
+      self.hideProfile = hideProfile
     }
 
     init(from decoder: Decoder) throws {
       let c = try decoder.container(keyedBy: AnyKey.self)
       hideTitles = c.bool("hideTitles")
       hideDefinitions = c.bool("hideDefinitions")
+      hideProfile = c.bool("hideProfile")
+    }
+  }
+
+  /// 顶层 `profile`：名字与「配置多于一个」。
+  struct ActiveProfile: Decodable {
+    var name: String
+    var multi: Bool
+
+    init(name: String = "", multi: Bool = false) {
+      self.name = name
+      self.multi = multi
+    }
+
+    init(from decoder: Decoder) throws {
+      let c = try decoder.container(keyedBy: AnyKey.self)
+      name = c.string("name")
+      multi = c.bool("multi")
     }
   }
 
@@ -455,6 +478,7 @@ struct FushiWidgetSnapshot: Decodable {
 
   init(
     day: String, generatedAt: Double, labels: [String: String] = [:], privacy: Privacy = Privacy(),
+    profile: ActiveProfile = ActiveProfile(),
     modules: [String: Bool] = [:], shelf: [Media] = [], today: Today? = nil, month: Month? = nil,
     streak: Streak? = nil, srs: Srs? = nil, vocab: [Vocab] = [], nowPlaying: NowPlaying? = nil,
     heatmap: Heatmap? = nil, rollover: Rollover? = nil, profiles: [Profile] = []
@@ -464,6 +488,7 @@ struct FushiWidgetSnapshot: Decodable {
     self.generatedAt = generatedAt
     self.labels = labels
     self.privacy = privacy
+    self.profile = profile
     self.modules = modules
     self.shelf = shelf
     self.today = today
@@ -484,6 +509,7 @@ struct FushiWidgetSnapshot: Decodable {
     generatedAt = c.double("generatedAt")
     labels = (try? c.decode([String: String].self, forKey: AnyKey("labels"))) ?? [:]
     privacy = (try? c.decode(Privacy.self, forKey: AnyKey("privacy"))) ?? Privacy()
+    profile = (try? c.decode(ActiveProfile.self, forKey: AnyKey("profile"))) ?? ActiveProfile()
     modules = (try? c.decode([String: Bool].self, forKey: AnyKey("modules"))) ?? [:]
     shelf = (try? c.decode([Media].self, forKey: AnyKey("shelf"))) ?? []
     today = try? c.decode(Today.self, forKey: AnyKey("today"))
@@ -501,10 +527,13 @@ struct FushiWidgetSnapshot: Decodable {
   /// `rollover`，所以先调这个再 [resolved(at:)]）。nil、激活配置（没有 `blocks`）、已删除的配置
   /// 都保持激活配置。与 Android `WidgetStore.resolveProfile` 同一规则。
   func pinned(to profileId: Int?) -> FushiWidgetSnapshot {
-    guard let profileId, let blocks = profiles.first(where: { $0.id == profileId })?.blocks else {
+    guard let profileId, let entry = profiles.first(where: { $0.id == profileId }),
+      let blocks = entry.blocks
+    else {
       return self
     }
     var out = self
+    out.profile.name = entry.name
     out.today = blocks.today
     out.month = blocks.month
     out.streak = blocks.streak
@@ -551,6 +580,12 @@ struct FushiWidgetSnapshot: Decodable {
   func label(_ key: String, _ fallback: String) -> String {
     if let value = labels[key], !value.isEmpty { return value }
     return fallback
+  }
+
+  /// 「标题 · 配置名」：配置多于一个、且没开「隐藏配置名」时带上，免得把一个配置的数字看成
+  /// 另一个的。只给内容随配置变的组件（复习、连续学习）用。与 Android `withProfile` 同一规则。
+  func withProfile(_ title: String) -> String {
+    profile.multi && !privacy.hideProfile && !profile.name.isEmpty ? "\(title) · \(profile.name)" : title
   }
 
   /// 模块关着 = false；快照没带该键时按开着处理。

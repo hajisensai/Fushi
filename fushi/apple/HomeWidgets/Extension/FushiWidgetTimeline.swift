@@ -17,6 +17,12 @@ struct FushiWidgetEntry: TimelineEntry {
   func label(_ key: String, _ fallback: String) -> String {
     snapshot?.label(key, fallback) ?? fallback
   }
+
+  /// [label] 加上配置名（[FushiWidgetSnapshot.withProfile(_:)]）。
+  func profileLabel(_ key: String, _ fallback: String) -> String {
+    let title = label(key, fallback)
+    return snapshot?.withProfile(title) ?? title
+  }
 }
 
 /// 所有小组件共用一份快照（与 Android Glance 同一份 JSON）。数据变化时 app 主动

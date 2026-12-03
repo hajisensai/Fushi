@@ -27,6 +27,9 @@ import kotlinx.coroutines.launch
  * Per-widget settings, shown when a widget is added and from "Reconfigure" on Android 12+.
  * Plain Views, no Flutter. Values go into the instance's Glance preferences state
  * ([WidgetPrefs]) keyed by appWidgetId, so every placed widget is independent.
+ * Text follows the app language through the snapshot's `labels` (the `config*` keys, see
+ * Dart `kWidgetLabelKeys`); before the app has published a snapshot it falls back to the
+ * English `strings.xml`.
  */
 class WidgetConfigActivity : Activity() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -36,6 +39,7 @@ class WidgetConfigActivity : Activity() {
     private var privacy: RadioGroup? = null
     private var vocabSource: RadioGroup? = null
     private var profile: RadioGroup? = null
+    private var snapshot: WidgetSnapshot? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -56,7 +60,8 @@ class WidgetConfigActivity : Activity() {
         // Only widgets whose content depends on the profile (goals, where cards are reviewed) get a
         // profile choice; the shelf / vocab / media widgets show the one shared library.
         val profileScoped = PROFILE_SCOPED_RECEIVERS.any { provider.endsWith(it) }
-        val profiles = if (profileScoped) WidgetStore.load(this)?.profiles.orEmpty() else emptyList()
+        snapshot = WidgetStore.load(this)
+        val profiles = if (profileScoped) snapshot?.profiles.orEmpty() else emptyList()
 
         scope.launch {
             val current = try {
@@ -77,25 +82,11 @@ class WidgetConfigActivity : Activity() {
         setPadding(0, dp(20), 0, dp(4))
     }
 
-    private fun group(options: List<Pair<String, Int>>, selected: String): RadioGroup = RadioGroup(this).apply {
-        orientation = RadioGroup.VERTICAL
-        options.forEach { (value, label) ->
-            addView(
-                RadioButton(this@WidgetConfigActivity).apply {
-                    id = View.generateViewId()
-                    text = getString(label)
-                    tag = value
-                    minHeight = dp(48)
-                    isChecked = value == selected
-                },
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-            )
-        }
-    }
+    /** App-language text for snapshot label [key]; the English resource [fallback] until a snapshot exists. */
+    private fun tr(key: String, fallback: Int): String = snapshot?.label(key, getString(fallback)) ?: getString(fallback)
 
-    /** Like [group], for options whose labels are data (profile names), not resources. */
-    private fun textGroup(options: List<Pair<String, String>>, selected: String): RadioGroup = RadioGroup(this).apply {
+    /** Options are (stored value, shown text). */
+    private fun group(options: List<Pair<String, String>>, selected: String): RadioGroup = RadioGroup(this).apply {
         orientation = RadioGroup.VERTICAL
         options.forEach { (value, label) ->
             addView(
@@ -127,26 +118,26 @@ class WidgetConfigActivity : Activity() {
             setPadding(dp(24), dp(24), dp(24), dp(24))
         }
         column.addView(TextView(this).apply {
-            text = getString(R.string.widget_config_title)
+            text = tr("configTitle", R.string.widget_config_title)
             textSize = 22f
         })
-        column.addView(heading(getString(R.string.widget_config_theme)))
+        column.addView(heading(tr("configTheme", R.string.widget_config_theme)))
         themeGroup = group(
             listOf(
-                "system" to R.string.widget_config_theme_system,
-                "light" to R.string.widget_config_theme_light,
-                "dark" to R.string.widget_config_theme_dark,
+                "system" to tr("configThemeSystem", R.string.widget_config_theme_system),
+                "light" to tr("configThemeLight", R.string.widget_config_theme_light),
+                "dark" to tr("configThemeDark", R.string.widget_config_theme_dark),
             ),
             current.theme,
         )
         column.addView(themeGroup)
         if (hasPrivacy) {
-            column.addView(heading(getString(R.string.widget_config_privacy)))
+            column.addView(heading(tr("configPrivacy", R.string.widget_config_privacy)))
             privacy = group(
                 listOf(
-                    "follow" to R.string.widget_config_privacy_follow,
-                    "show" to R.string.widget_config_privacy_show,
-                    "hide" to R.string.widget_config_privacy_hide,
+                    "follow" to tr("configPrivacyFollow", R.string.widget_config_privacy_follow),
+                    "show" to tr("configPrivacyShow", R.string.widget_config_privacy_show),
+                    "hide" to tr("configPrivacyHide", R.string.widget_config_privacy_hide),
                 ),
                 current.privacy,
             ).also { column.addView(it) }
@@ -154,28 +145,28 @@ class WidgetConfigActivity : Activity() {
         // A single profile has nothing to choose; a pinned profile that was deleted shows as
         // "follow" (the widget already falls back to the active profile).
         if (profiles.size > 1) {
-            column.addView(heading(getString(R.string.widget_config_profile)))
+            column.addView(heading(tr("configProfile", R.string.widget_config_profile)))
             val pinned = current.profileId?.takeIf { id -> profiles.any { it.id == id } }
-            profile = textGroup(
-                listOf(FOLLOW_PROFILE to getString(R.string.widget_config_profile_follow)) +
+            profile = group(
+                listOf(FOLLOW_PROFILE to tr("configProfileFollow", R.string.widget_config_profile_follow)) +
                     profiles.map { it.id.toString() to it.name },
                 pinned?.toString() ?: FOLLOW_PROFILE,
             ).also { column.addView(it) }
         }
         if (isVocab) {
-            column.addView(heading(getString(R.string.widget_config_vocab_source)))
+            column.addView(heading(tr("configVocabSource", R.string.widget_config_vocab_source)))
             vocabSource = group(
                 listOf(
-                    "all" to R.string.widget_config_vocab_all,
-                    "mined" to R.string.widget_config_vocab_mined,
-                    "favorite" to R.string.widget_config_vocab_favorite,
+                    "all" to tr("configVocabAll", R.string.widget_config_vocab_all),
+                    "mined" to tr("configVocabMined", R.string.widget_config_vocab_mined),
+                    "favorite" to tr("configVocabFavorite", R.string.widget_config_vocab_favorite),
                 ),
                 current.vocabSource,
             ).also { column.addView(it) }
         }
         column.addView(
             Button(this).apply {
-                text = getString(R.string.widget_config_save)
+                text = tr("configSave", R.string.widget_config_save)
                 minHeight = dp(48)
                 setOnClickListener { onSave() }
             },

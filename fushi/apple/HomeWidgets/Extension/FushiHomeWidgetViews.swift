@@ -36,7 +36,7 @@ struct FushiSrsView: View {
         // 复习去向是 Anki / 没开内置复习：Fushi 这边没有计数（两个 provider 的数永不混）。
         VStack(spacing: 6) {
           Image(systemName: "rectangle.stack").font(.title2).foregroundStyle(FushiPalette.accent)
-          Text(entry.label("srsOff", "Reviews are off"))
+          Text(entry.profileLabel("srsOff", "Reviews are off"))
             .font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center)
         }
         .widgetURL(FushiLinks.cardSettings.fushiURL)
@@ -65,7 +65,7 @@ struct FushiSrsView: View {
     #endif
     default:
       VStack(alignment: .leading, spacing: 0) {
-        FushiWidgetTag(text: label("providerFushi", "Reviews"))
+        FushiWidgetTag(text: entry.profileLabel("providerFushi", "Reviews"))
         Spacer(minLength: 6)
         Text("\(srs.due)")
           .font(.system(size: 44, weight: .bold, design: .rounded))
@@ -172,7 +172,7 @@ struct FushiStudyView: View {
 
   private func small(snapshot: FushiWidgetSnapshot, streak: FushiWidgetSnapshot.Streak) -> some View {
     VStack(alignment: .leading, spacing: 0) {
-      FushiWidgetTag(text: entry.label("streak", "Streak"))
+      FushiWidgetTag(text: entry.profileLabel("streak", "Streak"))
       Spacer(minLength: 4)
       HStack(alignment: .firstTextBaseline, spacing: 3) {
         Text("\(streak.current)")

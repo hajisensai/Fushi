@@ -150,6 +150,24 @@ const List<String> kWidgetLabelKeys = <String>[
   // 「继续」里的游戏卡（隐私开关打开时代替标题）/ 16 周热力图标题
   'kind_game',
   'recentHeatmapDays',
+  // Android 小组件设置页（WidgetConfigActivity，纯 View）：跟随 app 语言；没有快照时用
+  // 原生 strings.xml 的英文兜底。
+  'configTitle',
+  'configTheme',
+  'configThemeSystem',
+  'configThemeLight',
+  'configThemeDark',
+  'configPrivacy',
+  'configPrivacyFollow',
+  'configPrivacyShow',
+  'configPrivacyHide',
+  'configVocabSource',
+  'configVocabAll',
+  'configVocabMined',
+  'configVocabFavorite',
+  'configProfile',
+  'configProfileFollow',
+  'configSave',
 ];
 
 /// 小组件上所有文案（已按 app 内语言本地化）。键集合见 [kWidgetLabelKeys]；

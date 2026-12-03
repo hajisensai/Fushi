@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -1769,6 +1770,25 @@ void main() {
 
     test('label keys are unique', () {
       expect(kWidgetLabelKeys.toSet().length, kWidgetLabelKeys.length);
+    });
+
+    // Same guard as the Apple contract test, for the Android widgets: a key read in Kotlin
+    // (`label(` / `template(` on the snapshot, `tr(` in WidgetConfigActivity) that Dart does
+    // not publish would silently stay on the English fallback.
+    test('every labels key the Android widgets read is published by Dart', () {
+      final RegExp labelUse = RegExp(r'''\b(?:label|template|tr)\("(\w+)"''');
+      final Set<String> used = <String>{
+        for (final File f
+            in Directory('android/app/src/main/java/app/fushi/reader/widgets')
+                .listSync()
+                .whereType<File>()
+                .where((File f) => f.path.endsWith('.kt')))
+          ...labelUse
+              .allMatches(f.readAsStringSync())
+              .map((Match m) => m.group(1)!),
+      };
+      expect(used, contains('configProfile'));
+      expect(kWidgetLabelKeys.toSet(), containsAll(used));
     });
   });
 
