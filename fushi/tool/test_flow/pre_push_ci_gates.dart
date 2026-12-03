@@ -91,6 +91,12 @@ enum LocalGate {
 
   /// packages/fushi_lints/tool/ci_gate.sh against the merge base.
   fushiLintsGate,
+
+  /// `bash tool/analyze_standalone.sh`: `dart analyze --fatal-infos` of the
+  /// packages outside the root pub workspace (tool/pub_get_standalone.sh
+  /// lists them), which neither `flutter analyze` nor the fushi_lints mounts
+  /// see.
+  standaloneAnalyze,
 }
 
 /// What a local run does about one CI `run:` step.
@@ -176,6 +182,9 @@ kPrGateSteps = <String, Map<String, GateCoverage>>{
     'Server path filter unit tests': GateCoverage.local(
       LocalGate.toolPythonTests,
     ),
+    // The same script as main.yml's step: run once when both are due.
+    'Analyze the standalone packages (not workspace members)':
+        GateCoverage.local(LocalGate.standaloneAnalyze, coveredBy: 'main.yml'),
     'Flutter pub get': _setup,
     'Patched pub packages + Flutter SDK patches (before pub get)': _setup,
     'Run workflow / release-script guard tests': GateCoverage.local(
@@ -249,6 +258,8 @@ kPrGateSteps = <String, Map<String, GateCoverage>>{
     'Analyze packages that mount fushi_lints': GateCoverage.local(
       LocalGate.packageAnalyze,
     ),
+    'Analyze the standalone packages (not workspace members)':
+        GateCoverage.local(LocalGate.standaloneAnalyze),
     'Run JS behavior tests (jsdom)': GateCoverage.local(
       LocalGate.jsBehaviorTests,
     ),
