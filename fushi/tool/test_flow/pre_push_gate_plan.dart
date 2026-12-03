@@ -42,7 +42,6 @@ GateLane laneOf(LocalGate gate) => switch (gate) {
   LocalGate.oldHistoryGuard ||
   LocalGate.shallowFetchGuard ||
   LocalGate.trackedSecretsGuard ||
-  LocalGate.regexLedgerMonotonic ||
   LocalGate.rustFormat ||
   LocalGate.dartFormat ||
   LocalGate.claudeHookTests ||
@@ -59,7 +58,10 @@ GateLane laneOf(LocalGate gate) => switch (gate) {
   LocalGate.extensionJsTests => GateLane.test,
   LocalGate.flutterAnalyze ||
   LocalGate.packageAnalyze ||
-  LocalGate.fushiLintsGate => GateLane.analyze,
+  LocalGate.fushiLintsGate ||
+  // With a raise it resolves the whole test tree twice (two versions of the
+  // criterion), as heavy as an analyze.
+  LocalGate.regexLedgerMonotonic => GateLane.analyze,
 };
 
 /// How [gate] runs.
@@ -133,6 +135,7 @@ Set<String> providedEnvOf(LocalGate gate) => switch (gate) {
 HeavyKind? leaseKindOf(LocalGate gate) => switch (gate) {
   // It starts an analysis server per mounted package.
   LocalGate.fushiLintsGate => HeavyKind.analyze,
+  LocalGate.regexLedgerMonotonic => HeavyKind.analyze,
   _ => null,
 };
 

@@ -36,7 +36,7 @@ enum LocalGate {
   trackedSecretsGuard,
 
   /// history-guard.yml: the regex guard's ledger and exemption table only grow
-  /// with the criterion (tool/regex_ledger).
+  /// with the criterion (tool/test_flow/regex_ledger_monotonic.dart).
   regexLedgerMonotonic,
 
   /// `bash tool/rust_format.sh check`.
@@ -209,8 +209,8 @@ kPrGateSteps = <String, Map<String, GateCoverage>>{
     ),
   },
   'history-guard.yml/regex-ledger-monotonic': <String, GateCoverage>{
-    // Locally tool/pub_get_standalone.sh (bootstrap) has resolved it.
-    'Resolve the standalone packages': _setup,
+    'Patched pub packages + Flutter SDK patches (before pub get)': _setup,
+    'Flutter pub get': _setup,
     'Regex ledger only grows with the criterion': GateCoverage.local(
       LocalGate.regexLedgerMonotonic,
     ),

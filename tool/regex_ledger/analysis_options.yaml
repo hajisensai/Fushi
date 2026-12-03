@@ -1,6 +1,0 @@
-# 带 bin/ 的命令行工具一律开 strict-casts（守卫
-# packages/fushi_cli/test/cli_output_convention_guard_test.dart）：从 dynamic 取出的值在边界处
-# 按类型解析，不靠隐式向下转换。
-analyzer:
-  language:
-    strict-casts: true

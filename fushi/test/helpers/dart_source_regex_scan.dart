@@ -157,6 +157,81 @@ Future<List<RegexCapture>> dartSourceRegexCapturesIn(
 
 int _synthCount = 0;
 
+/// 本守卫与扫描器自身（样例都在字符串里，不是调用）：全树扫描不扫它们。
+const Set<String> regexScanSelf = <String>{
+  'test/build/regex_declaration_body_guard_test.dart',
+  'test/helpers/dart_source_regex_scan.dart',
+};
+
+/// 全树扫描：[root]（`fushi/`）下 `test/` 里每个文件（[regexScanSelf] 除外）的捕获，文件 →
+/// 捕获。调用方可能在任何能相对 import test/helpers 的根里（集成测试、tool/ 脚本）：三个根
+/// 组成一棵按需解析的树，入口的引用按元素身份在整棵树里找。
+///
+/// 这个函数连同下面的计数（[regexLedgerCounts]、[regexExemptableCounts]）与豁免判定
+/// （[regexValueCaptureProblems]）都是判据：账本只减不增的检查
+/// （`tool/test_flow/regex_ledger_monotonic.dart`）在同一棵树上拿基线版与 HEAD 版判据各调
+/// 一次它们比计数，改名或改签名时那边按基线是否带这几个函数分流。
+Future<Map<String, List<RegexCapture>>> regexCapturesUnderTest(
+  String root,
+) async {
+  final ResolvedDartTree tree = ResolvedDartTree.open(
+    root: root,
+    paths: ResolvedDartTree.dartFilesUnder(root, <String>[
+      'test',
+      'integration_test',
+      'tool',
+    ]),
+  );
+  final Map<String, List<RegexCapture>> found = <String, List<RegexCapture>>{};
+  for (final String path in tree.paths) {
+    if (!path.startsWith('test/') || regexScanSelf.contains(path)) continue;
+    final List<RegexCapture> hits = await dartSourceRegexCaptures(tree, path);
+    if (hits.isNotEmpty) found[path] = hits;
+  }
+  return found;
+}
+
+/// 账本的形状：文件 → 不是值捕获的处数。
+Map<String, int> regexLedgerCounts(Map<String, List<RegexCapture>> found) =>
+    <String, int>{
+      for (final MapEntry<String, List<RegexCapture>> f in found.entries)
+        if (f.value.any((RegexCapture c) => !c.valueCapture))
+          f.key: f.value.where((RegexCapture c) => !c.valueCapture).length,
+    };
+
+/// 豁免表的形状：「文件 ⟂ 正则」→ 判不了来源（[RegexCapture.proven] 为假）的值捕获里，
+/// 候选正则含它的处数。
+Map<String, int> regexExemptableCounts(Map<String, List<RegexCapture>> found) {
+  final Map<String, int> out = <String, int>{};
+  for (final MapEntry<String, List<RegexCapture>> f in found.entries) {
+    for (final RegexCapture c in f.value) {
+      if (!c.valueCapture || c.proven) continue;
+      for (final String p in c.patterns.toSet()) {
+        final String key = '${f.key} ⟂ $p';
+        out[key] = (out[key] ?? 0) + 1;
+      }
+    }
+  }
+  return out;
+}
+
+/// 不许有的值捕获：已证明是 Dart 的，或候选正则没有一个登记在 [exempt]（文件 → 正则）里的。
+List<String> regexValueCaptureProblems(
+  Map<String, List<RegexCapture>> found,
+  Map<String, Set<String>> exempt,
+) => <String>[
+  for (final MapEntry<String, List<RegexCapture>> f in found.entries)
+    for (final RegexCapture c in f.value)
+      if (c.valueCapture &&
+          (c.proven ||
+              !c.patterns.any(
+                (String p) => exempt[f.key]?.contains(p) ?? false,
+              )))
+        '${f.key}:${c.line} ${c.patterns.join(' | ')} —— 抠 Dart 源码里的值，'
+            '改用 dart_decl_ast.dart（initializer / namedArgumentNodes / '
+            'callsNamed / namedArgumentOf / body）',
+];
+
 List<RegexCapture> _captures(ResolvedDartTree tree, String path) {
   final _Program program = _Program(tree);
   final _Unit? main = program.load(path);
