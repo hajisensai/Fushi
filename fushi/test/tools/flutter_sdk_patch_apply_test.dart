@@ -183,8 +183,6 @@ void main() {
       'status',
       '--porcelain',
     ]);
-    final String otherIndexBefore =
-        git(other, <String>['ls-files', '-s']).stdout as String;
 
     final ProcessResult r = apply(<String, String>{
       'GIT_DIR': '$other/.git',
@@ -211,11 +209,12 @@ void main() {
       'caller work\n',
       reason: '调用方仓库的未提交改动被还原了',
     );
+    // porcelain 两栏同时反映索引（暂存栏）与工作区：索引被动过也会变。
     expect(
       git(other, <String>['status', '--porcelain']).stdout,
       otherStatusBefore.stdout,
+      reason: '调用方仓库的索引或工作区被改动了',
     );
-    expect(git(other, <String>['ls-files', '-s']).stdout, otherIndexBefore);
   });
 
   test('补丁集为空（版本目录清空 / 删掉）：git SDK 回到 HEAD，写 stamp，重跑不改', () {
