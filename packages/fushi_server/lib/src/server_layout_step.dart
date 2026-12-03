@@ -18,8 +18,9 @@
 ///
 /// - `local_audio_dbs` 偏好里 v182 语义的内部副本（文件名是 `local_audio_<n>.db` 的条目；v182
 ///   按文件名把它重挂到库目录）改成 `fushi-root://support/local_audio/<文件名>`（引擎
-///   `relocateV182LocalAudioCopy`，与 app 同一份规则；support 顶层的那些 v183 `d2/*` 段已按
-///   开库上下文的 `v182Relocations` 换好，这里补别处记的同名副本）。
+///   `relocateV182LocalAudioCopy`，与 app 同一份规则：support 顶层的副本直接指库目录，别处记的
+///   同名副本按 v182 语义重挂）。v183 `d2/*` 库段不碰它们（服务端开库上下文不带
+///   `v182Relocations`）：值与搬文件在本步骤同一个提交点，中途崩溃时源还在、账本没写。
 /// - 落在被搬目录里的本地来源根（`media_sources.root_path`：服务端自己的下载来源就在
 ///   `<documents>/downloads`）改成新位置。根的**定义**是绝对路径（设计 §3.1），根一挪定义
 ///   就得跟着改；来源里的文件存的是相对来源根 / 下载根的逻辑路径，一个字节不用动。
@@ -258,10 +259,9 @@ final class ServerLayoutStep extends FileHostStep {
   }
 
   /// `local_audio_dbs` 里 v182 的内部副本 → 新库目录下的逻辑路径（v182 → v183 唯一一份规则
-  /// [relocateV182LocalAudioCopy]，与 app 的布局步骤同一份）。support 顶层的副本 v183
-  /// `d2/*` 段已经换过（开库上下文的 `v182Relocations`）；这里补的是别处记的同名副本——v182
-  /// 服务端不论记的绝对前缀是什么都按文件名在库目录里找它，所以 [hasCopy] 恒真。两张偏好表
-  /// 都改。返回改了几行。
+  /// [relocateV182LocalAudioCopy]，与 app 的布局步骤同一份）：support 顶层的副本直接指库
+  /// 目录；别处记的同名副本——v182 服务端不论记的绝对前缀是什么都按文件名在库目录里找它，
+  /// 所以 [hasCopy] 恒真。两张偏好表都改。返回改了几行。
   Future<int> _rewriteLocalAudioEntries(FushiDatabase db) async {
     final PathElementMapper elements = MappingStoredPathElements(
       (StoredPath stored) => relocateV182LocalAudioCopy(

@@ -419,13 +419,7 @@ Future<bool> _sameFileBytes(String source, String copy) async {
   final File a = File(source);
   final File b = File(copy);
   if (!await a.exists() || !await b.exists()) return false;
-  if (await a.length() != await b.length()) return false;
-  final List<int> ba = await a.readAsBytes();
-  final List<int> bb = await b.readAsBytes();
-  for (int i = 0; i < ba.length; i++) {
-    if (ba[i] != bb[i]) return false;
-  }
-  return true;
+  return filesHaveSameContent(a, b);
 }
 
 Future<void> _rollBackBook(FushiDatabase db, String bookKey) async {

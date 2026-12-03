@@ -85,6 +85,7 @@ export 'src/storage/storage_root_id.dart';
 export 'src/storage/stored_path.dart';
 export 'src/storage/stored_path_mapper.dart';
 export 'src/storage/stored_path_shape.dart';
+export 'src/utils/file_content_identity.dart';
 export 'src/utils/fushi_debug_print.dart';
 export 'src/utils/jp_codepoint_fold.dart';
 export 'src/utils/latin1_mojibake.dart';

@@ -539,8 +539,8 @@ void main() {
 
     test('开库上下文带 v182 顶层副本重定位：support 顶层的本地发音库副本落到库目录，'
         '别处同名的、外部的不动', () async {
-      // app / 服务端的开库上下文都带这条（引擎 `kV182LocalAudioCopyRelocation`）；核心不认
-      // 发音库，这里按同一形状自己造一条。
+      // app 备份包内库的开库上下文带这条（引擎 `kV182LocalAudioCopyRelocation`；本机库与
+      // 服务端不带，由宿主步骤改值）；核心不认发音库，这里按同一形状自己造一条。
       final V182TopLevelRelocation relocation = V182TopLevelRelocation(
         root: StorageRootId.support,
         names: RegExp(r'^local_audio_\d+\.db(-wal|-shm)?$'),

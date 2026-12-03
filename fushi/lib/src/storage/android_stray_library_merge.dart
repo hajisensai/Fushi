@@ -1,6 +1,5 @@
 import 'dart:io';
 import 'dart:isolate';
-import 'dart:typed_data';
 
 import 'package:fushi_core/fushi_core.dart'
     show
@@ -8,6 +7,7 @@ import 'package:fushi_core/fushi_core.dart'
         RootedPath,
         StorageRootId,
         StoredPath,
+        filesHaveSameContent,
         rewriteAllStoredPaths;
 import 'package:fushi_engine/media/torrent/torrent_fast_resume.dart'
     show FastResumeRebase;
@@ -100,7 +100,7 @@ class AndroidStrayLibraryMerge {
     final List<String> duplicates = <String>[];
     if (conflicts.isEmpty) {
       for (final String rel in sameLength) {
-        if (await sameContent(
+        if (await filesHaveSameContent(
           File(p.join(strayRoot.path, rel)),
           File(p.join(libraryRoot.path, rel)),
         )) {
@@ -264,28 +264,6 @@ class AndroidStrayLibraryMerge {
       }
     }
     return empty;
-  }
-
-  /// 两个文件内容是否逐字节相同（先比长度）。
-  static Future<bool> sameContent(File a, File b) async {
-    if (await a.length() != await b.length()) return false;
-    final RandomAccessFile ra = await a.open();
-    final RandomAccessFile rb = await b.open();
-    try {
-      const int chunk = 1 << 20;
-      while (true) {
-        final Uint8List ba = await ra.read(chunk);
-        final Uint8List bb = await rb.read(chunk);
-        if (ba.length != bb.length) return false;
-        if (ba.isEmpty) return true;
-        for (int i = 0; i < ba.length; i++) {
-          if (ba[i] != bb[i]) return false;
-        }
-      }
-    } finally {
-      await ra.close();
-      await rb.close();
-    }
   }
 }
 

@@ -30,11 +30,20 @@ import '../storage/stored_path.dart';
 /// 目录 [directory]（设计 §2.5 H1 `d2/layout_app` / H2 `d2/layout_server`：本地发音库副本
 /// `<support>/local_audio_<n>.db` → `<support>/local_audio/`）。
 ///
-/// v182 形态的值第一次换成逻辑路径的地方——v183 `d2/*` 库段（本机主库、备份包内库都走它）
-/// 与旧版 Profile 文档入站——都经 [relocate] 直接指到新落点：库里的值从不出现旧落点，宿主
-/// 步骤什么时候搬文件（首次启动，或之后每次启动收拾平铺还原进来的旧副本）都不用再回头改库。
-/// 声明只在一处（两个宿主共用引擎里的同一份），由开库上下文带进 v183
-/// （[DatabaseHostContext.v182Relocations]）。
+/// 值什么时候换到新落点，取决于文件什么时候到新落点（设计 §2.5 文件步骤纪律：改值与搬文件
+/// 在同一个提交点）：
+/// - **本机库**（本设备的主库及其临时副本）：文件由宿主步骤搬，值也由宿主步骤的 `apply`
+///   与账本同一个事务改，然后 `finish` 搬文件。v183 库段不碰它们——库段可能由不跑宿主步骤的
+///   进程执行（Android `:popup` 可能先于主进程升级），段里先改值，文件要等主进程跑完宿主
+///   步骤才到，这个窗口里读者按新值找不到文件。所以这类开库上下文不带重定位（生产构造器
+///   [DatabaseHostContext.new] 里恒为空）。
+/// - **文件随库直接解进新落点的备份包内库**（app 恢复把副本直接解进库目录）：值与文件一起
+///   落地，v183 `d2/*` 段经 [relocate] 直接指到新落点（[DatabaseHostContext.forBackupBlob]
+///   的 [DatabaseHostContext.v182Relocations]）。包里文件按 v182 布局原样解开、由下次启动的
+///   宿主步骤搬的（服务端 v2 包）同本机库，不带。
+/// - 旧版 Profile 文档入站等不经库段的入口同样先套 [relocate]。
+///
+/// 声明只在一处（两个宿主共用引擎里的同一份）。
 final class V182TopLevelRelocation {
   /// 见各字段。
   V182TopLevelRelocation({
@@ -291,19 +300,23 @@ Future<StorageRootTable> _noRoots() async => StorageRootTable.none;
 final class DatabaseHostContext {
   /// 生产开库（app 主进程 / `:popup` / SRS 写入宿主 / 服务端 / 数据根迁移）。
   ///
-  /// 升级到 v183 前会在库旁做一份 `fushi.db.pre-v183` 快照（设计 §2.4）。
+  /// 升级到 v183 前会在库旁做一份 `fushi.db.pre-v183` 快照（设计 §2.4）。本机库的 v182
+  /// 顶层文件由宿主步骤连值带文件一起搬，库段不重定位（[v182Relocations] 恒为空，见
+  /// [V182TopLevelRelocation]）。
   const DatabaseHostContext({
     required this.resolveRoots,
     required this.prefRegistry,
     required this.legacyHints,
-    required this.v182Relocations,
-  }) : faults = null,
+  }) : v182Relocations = const <V182TopLevelRelocation>[],
+       faults = null,
        snapshotBeforeV183 = true,
        allowPendingV183Segments = false;
 
   /// 备份恢复 / 合并时打开包内库：[roots] 是包里记录的**源设备**根（设计 §4.1）。
   ///
-  /// 包内库是临时副本，不做升级前快照。
+  /// 包内库是临时副本，不做升级前快照。[v182Relocations]：包里随库带的 v182 顶层文件恢复时
+  /// 直接解进新落点，库段把值一起指过去；本机库的临时副本（覆盖前快照、合并预览）的文件
+  /// 由本机宿主步骤搬，传空。
   const DatabaseHostContext.forBackupBlob({
     required this.resolveRoots,
     required this.prefRegistry,
@@ -340,8 +353,9 @@ final class DatabaseHostContext {
   /// 旧容器 / 旧根提示。
   final LegacyRootHints legacyHints;
 
-  /// v183 宿主布局步骤要搬走的 v182 顶层文件：`d2/*` 段把指向它们的值直接换成新落点
-  /// （[V182TopLevelRelocation]）。生产构造器必填——漏了，旧落点的值进库后就再没人换。
+  /// `d2/*` 段把指向这些 v182 顶层文件的值直接换成新落点（[V182TopLevelRelocation]）。只有
+  /// 文件与库一起落地的备份包内库带（[DatabaseHostContext.forBackupBlob] 必填）；本机库为空，
+  /// 由宿主步骤与搬文件同一个提交点改值。
   final List<V182TopLevelRelocation> v182Relocations;
 
   /// 仅测试：故障注入。

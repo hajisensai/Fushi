@@ -133,8 +133,8 @@ final class V183PathMappers {
   /// 库里定义的根（含被拒的来源根，写诊断）。
   final DatabaseDefinedRoots databaseRoots;
 
-  /// 宿主布局步骤要搬走的 v182 顶层文件（开库上下文的
-  /// [DatabaseHostContext.v182Relocations]）。
+  /// 段内就指到新落点的 v182 顶层文件（开库上下文的 [DatabaseHostContext.v182Relocations]：
+  /// 只有备份包内库带，本机库为空、由宿主步骤改值）。
   final List<V182TopLevelRelocation> relocations;
 
   /// [shape] 对应的换算器。

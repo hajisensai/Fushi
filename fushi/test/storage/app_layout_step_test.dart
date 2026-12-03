@@ -213,11 +213,14 @@ void main() {
     expect(File(libraryCopy('local_audio_1.db')).readAsStringSync(), 'one');
   });
 
-  test('改名后没来得及删源：一样大的源删掉；不一样大的两份都留下', () async {
+  test('两处都有同名文件：内容相同的源删掉；内容不同的（含一样大的）两份都留下', () async {
     write(p.join(support.path, 'local_audio_1.db'), 'one');
     write(libraryCopy('local_audio_1.db'), 'one');
     write(p.join(support.path, 'local_audio_2.db'), 'two');
     write(libraryCopy('local_audio_2.db'), 'different');
+    // SQLite 库与旁文件按页对齐，不同内容一样大很常见：只比长度会删掉其中一份。
+    write(p.join(support.path, 'local_audio_3.db'), 'aaaa');
+    write(libraryCopy('local_audio_3.db'), 'bbbb');
 
     await step().finish();
 
@@ -230,11 +233,17 @@ void main() {
       File(libraryCopy('local_audio_2.db')).readAsStringSync(),
       'different',
     );
+    expect(
+      File(p.join(support.path, 'local_audio_3.db')).readAsStringSync(),
+      'aaaa',
+    );
+    expect(File(libraryCopy('local_audio_3.db')).readAsStringSync(), 'bbbb');
   });
 
-  test('首次执行遇到冲突：prepare 拒绝，库与文件都不动', () async {
+  test('首次执行遇到冲突（内容不同，哪怕一样大）：prepare 拒绝，库与文件都不动', () async {
     await seedV182();
-    write(libraryCopy('local_audio_1.db'), 'something else');
+    // 与 support 顶层的 'one' 一样大、内容不同。
+    write(libraryCopy('local_audio_1.db'), 'two');
     final String? before = await db.getPref('local_audio_dbs');
 
     await expectLater(

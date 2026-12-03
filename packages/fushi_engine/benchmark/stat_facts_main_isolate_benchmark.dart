@@ -23,7 +23,6 @@ Future<void> main(List<String> args) async {
       resolveRoots: () async => StorageRootTable.none,
       prefRegistry: PrefKeyRegistry(const <PrefKeyDef>[]),
       legacyHints: LegacyRootHints.none,
-      v182Relocations: const <V182TopLevelRelocation>[],
     ),
   );
   try {
