@@ -235,8 +235,9 @@ Map<String, String> judgeClosure(String? Function(String path) show) {
   return out;
 }
 
-/// 判据源码是否带稳定入口（[regexCapturesUnderTest] 一族，#4830 起）。
-bool hasStableEntry(String judgeSource) {
+/// 判据源码缺稳定入口（`regexCapturesUnderTest` 一族，#4830 起）时的提示，带着则为 null。
+/// 只有表里有上调、要拿基线判据归因时才查：基线早于 #4830 的分支先合 develop。
+String? staleJudgeProblem(String judgeSource, {required String label}) {
   final Set<String> names = <String>{
     for (final CompilationUnitMember d in parseString(
       content: judgeSource,
@@ -244,11 +245,14 @@ bool hasStableEntry(String judgeSource) {
     ).unit.declarations)
       if (d is FunctionDeclaration) d.name.lexeme,
   };
-  return names.containsAll(<String>[
+  const List<String> entry = <String>[
     'regexCapturesUnderTest',
     'regexLedgerCounts',
     'regexExemptableCounts',
-  ]);
+  ];
+  if (names.containsAll(entry)) return null;
+  return '$label 判据没有 ${entry.join(' / ')}（早于 #4830），表里的上调没法归因到判据收紧：'
+      '先 `git merge origin/develop` 再推';
 }
 
 String _join(String from, String rel) {
@@ -265,7 +269,7 @@ String _join(String from, String rel) {
 
 const String _tallyMarker = 'REGEX_LEDGER_TALLY ';
 
-const String _stableDriver =
+const String _driver =
     '''
 import 'dart:convert';
 import 'dart:io';
@@ -278,47 +282,6 @@ Future<void> main(List<String> args) async {
   stdout.writeln('$_tallyMarker\${jsonEncode(<String, Object>{
     'ledger': regexLedgerCounts(found),
     'exemptable': regexExemptableCounts(found),
-  })}');
-}
-''';
-
-// 临时兼容层：基线判据早于稳定入口（#4830 合入 develop 之前的版本，没有
-// regexCapturesUnderTest、扫描器是逐文件的 dartSourceRegexCaptures(源码, path:)）。照那一版
-// 守卫的全树循环复刻计数（只扫 test/、跳过守卫与扫描器自身、值捕获不分是否已证明）。
-// 影响范围：基线落在 #4830 合入之前的分支。清理条件：#4830 合入 develop 后，没有开着的 PR
-// 的 merge-base 早于它时删掉这一段与 [hasStableEntry] 的分流。
-const String _legacyDriver =
-    '''
-import 'dart:convert';
-import 'dart:io';
-
-import '$judgeEntry';
-
-void main() {
-  const Set<String> self = <String>{
-    'test/build/regex_declaration_body_guard_test.dart',
-    'test/helpers/dart_source_regex_scan.dart',
-  };
-  final Map<String, int> ledger = <String, int>{};
-  final Map<String, int> exemptable = <String, int>{};
-  for (final FileSystemEntity e in Directory('test').listSync(recursive: true)) {
-    if (e is! File || !e.path.endsWith('.dart')) continue;
-    final String path = e.path.replaceAll(r'\\', '/');
-    if (self.contains(path)) continue;
-    final List<RegexCapture> hits =
-        dartSourceRegexCaptures(e.readAsStringSync(), path: path);
-    final int n = hits.where((RegexCapture c) => !c.valueCapture).length;
-    if (n > 0) ledger[path] = n;
-    for (final RegexCapture c in hits) {
-      if (!c.valueCapture) continue;
-      for (final String p in c.patterns.toSet()) {
-        exemptable['\$path ⟂ \$p'] = (exemptable['\$path ⟂ \$p'] ?? 0) + 1;
-      }
-    }
-  }
-  stdout.writeln('$_tallyMarker\${jsonEncode(<String, Object>{
-    'ledger': ledger,
-    'exemptable': exemptable,
   })}');
 }
 ''';
@@ -407,19 +370,20 @@ Future<void> main(List<String> args) async {
   final Directory work = Directory(
     '$fushi/.dart_tool/regex_ledger_monotonic/$pid',
   );
+  final Map<String, String> baseJudge = judgeClosure(
+    (String path) => at(base, path),
+  );
+  final Map<String, String> headJudge = judgeClosure(
+    (String path) => at(head, path),
+  );
+  final List<String> stale = <String>[
+    ?staleJudgeProblem(baseJudge[judgeEntry]!, label: '基线 $range'),
+    ?staleJudgeProblem(headJudge[judgeEntry]!, label: head),
+  ];
+  if (stale.isNotEmpty) _report('$range 有上调但判据归因不了', stale);
   try {
-    final JudgeTally baseTally = await _runJudge(
-      'base',
-      (String path) => at(base, path),
-      work,
-      root,
-    );
-    final JudgeTally headTally = await _runJudge(
-      'HEAD',
-      (String path) => at(head, path),
-      work,
-      root,
-    );
+    final JudgeTally baseTally = await _runJudge('base', baseJudge, work, root);
+    final JudgeTally headTally = await _runJudge('HEAD', headJudge, work, root);
     final List<String> problems = <String>[
       ...attributionProblems(
         table: '账本',
@@ -443,23 +407,21 @@ Future<void> main(List<String> args) async {
   }
 }
 
-/// 把 [show] 那一版的判据放进 [work]/[label]，按同一个包解析，在工作树上全树扫一遍。
+/// 把 [files]（一版判据）放进 [work]/[label]，按同一个包解析，在工作树上全树扫一遍。
 Future<JudgeTally> _runJudge(
   String label,
-  String? Function(String path) show,
+  Map<String, String> files,
   Directory work,
   String root,
 ) async {
-  final Map<String, String> files = judgeClosure(show);
   final Directory dir = Directory('${work.path}/${label.toLowerCase()}');
   for (final MapEntry<String, String> f in files.entries) {
     File('${dir.path}/${f.key}')
       ..createSync(recursive: true)
       ..writeAsStringSync(f.value);
   }
-  final bool stable = hasStableEntry(files[judgeEntry]!);
   final File driver = File('${dir.path}/driver.dart')
-    ..writeAsStringSync(stable ? _stableDriver : _legacyDriver);
+    ..writeAsStringSync(_driver);
   final Stopwatch watch = Stopwatch()..start();
   final ProcessResult r = Process.runSync(
     Platform.resolvedExecutable,
@@ -474,8 +436,8 @@ Future<JudgeTally> _runJudge(
   );
   watch.stop();
   stdout.writeln(
-    'regex_ledger_monotonic：$label 判据（${stable ? '稳定入口' : '旧版兼容'}）'
-    '全树扫描 ${(watch.elapsedMilliseconds / 1000).toStringAsFixed(1)} s',
+    'regex_ledger_monotonic：$label 判据全树扫描'
+    ' ${(watch.elapsedMilliseconds / 1000).toStringAsFixed(1)} s',
   );
   final String? line = '${r.stdout}'
       .split('\n')

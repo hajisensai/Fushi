@@ -1170,7 +1170,7 @@ Future<String> snapshot(Runner git) async {
       expect(attribute((1, 2), baseJudge: 3, headJudge: 1), hasLength(1));
     });
 
-    test('判据闭包按语法树取：入口及它相对 import 的文件；稳定入口按声明认', () {
+    test('判据闭包按语法树取：入口及它相对 import 的文件；缺入口的基线判红', () {
       final Map<String, String> closure = judgeClosure((String path) {
         final File f = File('../$path');
         return f.existsSync() ? f.readAsStringSync() : null;
@@ -1184,17 +1184,21 @@ Future<String> snapshot(Runner git) async {
           'fushi/test/helpers/sdk_dart_executable.dart',
         ]),
       );
+      // 有上调时两版判据都要带入口：现在的判据带着；早于 #4830 的基线（逐文件的旧扫描器）
+      // 判红、让分支先合 develop，不做旧版兼容。
       expect(
-        hasStableEntry(
+        staleJudgeProblem(
           closure['fushi/test/helpers/dart_source_regex_scan.dart']!,
+          label: 'HEAD',
         ),
-        isTrue,
+        isNull,
       );
       expect(
-        hasStableEntry(
+        staleJudgeProblem(
           'List<RegexCapture> dartSourceRegexCaptures(String source) => [];',
+          label: '基线',
         ),
-        isFalse,
+        allOf(isNotNull, contains('git merge origin/develop')),
       );
     });
   });
