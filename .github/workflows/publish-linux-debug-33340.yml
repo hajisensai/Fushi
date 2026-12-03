@@ -76,10 +76,41 @@ jobs:
             sleep 5
           done
           exit 1
-      - name: Deploy signed Flatpak repository
-        uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e
+      - name: Deploy signed Flatpak repository by verified artifact ID
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd
+        env:
+          ARCHIVE_ID: ${{ steps.pages.outputs.artifact-id }}
         with:
-          artifact_name: linux-debug-33340-pages-${{ github.run_attempt }}
+          script: |
+            const { owner, repo } = context.repo;
+            const artifactId = Number(process.env.ARCHIVE_ID);
+            const idToken = await core.getIDToken();
+            let deploymentId;
+            try {
+              const result = await github.request('POST /repos/{owner}/{repo}/pages/deployments', {
+                owner, repo,
+                artifact_id: artifactId,
+                pages_build_version: context.sha,
+                oidc_token: idToken
+              });
+              deploymentId = result.data.id || result.data.status_url?.split('/').pop();
+            } catch (error) {
+              core.setFailed('Pages deployment HTTP ' + error.status + ': ' + (error.response?.data?.message || error.name));
+              return;
+            }
+            if (!deploymentId) throw new Error('Pages returned no deployment ID');
+            for (let i = 0; i < 100; i++) {
+              const { data } = await github.request('GET /repos/{owner}/{repo}/pages/deployments/{id}', {
+                owner, repo, id: deploymentId
+              });
+              if (data.status === 'succeed') return;
+              if (['deployment_failed', 'deployment_content_failed', 'deployment_cancelled',
+                   'deployment_lost', 'deployment_failed_retry', 'deployment_skipped'].includes(data.status)) {
+                throw new Error('Pages deployment: ' + data.status);
+              }
+              await new Promise(resolve => setTimeout(resolve, 5000));
+            }
+            throw new Error('Pages deployment did not complete');
 
   publish:
     needs: deploy
