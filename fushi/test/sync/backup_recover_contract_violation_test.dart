@@ -34,6 +34,7 @@ void main() {
   });
 
   Future<void> createDb(String directory, {String? specPath}) async {
+    Directory(directory).createSync(recursive: true);
     final FushiDatabase db = FushiDatabase.forTestingDirectory(directory);
     try {
       await db.customSelect('SELECT 1').get();
