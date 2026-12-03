@@ -12585,6 +12585,8 @@
   "stat_vs_prev": "к пред. 14д",
   "stat_week_past": "Последняя неделя",
   "stat_weighted_avg_speed": "Weighted Avg",
+  "stats_wrapped_failed": "Couldn't open your year in review",
+  "stats_wrapped_preparing": "Preparing your year in review…",
   "status_monitor_copy": "Копировать последние 2 минуты",
   "status_monitor_corner_bottom_left": "Слева внизу",
   "status_monitor_corner_bottom_right": "Справа внизу",

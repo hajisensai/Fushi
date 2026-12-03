@@ -12585,6 +12585,8 @@
   "stat_vs_prev": "이전 14일 대비",
   "stat_week_past": "지난 일주일",
   "stat_weighted_avg_speed": "Weighted Avg",
+  "stats_wrapped_failed": "Couldn't open your year in review",
+  "stats_wrapped_preparing": "Preparing your year in review…",
   "status_monitor_copy": "최근 2분 복사",
   "status_monitor_corner_bottom_left": "왼쪽 아래",
   "status_monitor_corner_bottom_right": "오른쪽 아래",

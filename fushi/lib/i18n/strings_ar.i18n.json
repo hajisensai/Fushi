@@ -12585,6 +12585,8 @@
   "stat_vs_prev": "مقارنة بـ 14 يوماً السابقة",
   "stat_week_past": "الأسبوع الماضي",
   "stat_weighted_avg_speed": "Weighted Avg",
+  "stats_wrapped_failed": "Couldn't open your year in review",
+  "stats_wrapped_preparing": "Preparing your year in review…",
   "status_monitor_copy": "نسخ آخر دقيقتين",
   "status_monitor_corner_bottom_left": "أسفل اليسار",
   "status_monitor_corner_bottom_right": "أسفل اليمين",

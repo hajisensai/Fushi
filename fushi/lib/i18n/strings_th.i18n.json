@@ -12585,6 +12585,8 @@
   "stat_vs_prev": "เทียบกับ 14 วันก่อน",
   "stat_week_past": "สัปดาห์ที่ผ่านมา",
   "stat_weighted_avg_speed": "Weighted Avg",
+  "stats_wrapped_failed": "Couldn't open your year in review",
+  "stats_wrapped_preparing": "Preparing your year in review…",
   "status_monitor_copy": "คัดลอก 2 นาทีล่าสุด",
   "status_monitor_corner_bottom_left": "ซ้ายล่าง",
   "status_monitor_corner_bottom_right": "ขวาล่าง",
