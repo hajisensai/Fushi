@@ -362,10 +362,6 @@ Future<void> main(List<String> args) async {
     stdout.writeln('regex_ledger_monotonic：$range 账本 / 豁免表没有上调');
     return;
   }
-  stdout.writeln(
-    'regex_ledger_monotonic：$range 有 '
-    '${ledgerRaises.length + exemptionRaises.length} 处上调，用两版判据各扫一遍 HEAD 树归因',
-  );
   final String fushi = '$root/fushi';
   final Directory work = Directory(
     '$fushi/.dart_tool/regex_ledger_monotonic/$pid',
@@ -381,6 +377,10 @@ Future<void> main(List<String> args) async {
     ?staleJudgeProblem(headJudge[judgeEntry]!, label: head),
   ];
   if (stale.isNotEmpty) _report('$range 有上调但判据归因不了', stale);
+  stdout.writeln(
+    'regex_ledger_monotonic：$range 有 '
+    '${ledgerRaises.length + exemptionRaises.length} 处上调，用两版判据各扫一遍 HEAD 树归因',
+  );
   try {
     final JudgeTally baseTally = await _runJudge('base', baseJudge, work, root);
     final JudgeTally headTally = await _runJudge('HEAD', headJudge, work, root);
