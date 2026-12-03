@@ -22,7 +22,7 @@ typedef _ContentRowCounts = ({
 /// 备份的恢复 / 合并 / 预览 / 崩溃恢复 / 读包摘要（B1 从 [BackupService] 分家）。
 ///
 /// 全部 static：恢复侧不需要导出侧的实例状态（库目录等都是参数）。共用的常量与
-/// 纯 helper 在主文件顶层，`_rebase*` 族在 path_rebase.part.dart。
+/// 纯 helper 在主文件顶层；包内库与本机之间的路径换算在 blob_paths.part.dart。
 /// 从恢复前快照回灌一张表、并按语义身份改指其外键的写法（[schema] 是 ATTACH 名）。
 typedef _SnapshotRebinder =
     Future<void> Function(FushiDatabase db, String schema);
