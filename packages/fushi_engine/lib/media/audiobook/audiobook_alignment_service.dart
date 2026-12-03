@@ -256,7 +256,7 @@ Future<({List<AudioCue> cues, MatchResult result})> finalizeAlignedCues({
         subtitlePath,
         computeAudiobookTextCoverage(sections: sections, result: result),
       );
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       engineLog.log('AudiobookAlignmentService.writeAlignedSrt', e, stack);
     }
   }
@@ -528,7 +528,7 @@ Future<AudiobookAlignmentResult> alignAndPersistAudiobook({
   try {
     // 按书的 format 取正文（EPUB 章 / PDF 页），见 [loadBookTextSections]。
     sections = await loadBookTextSections(db, bookKey);
-  } catch (e, stack) {
+  } on Exception catch (e, stack) {
     engineLog.log('AudiobookAlignmentService.parseEpub', e, stack);
     fushiDebugPrint('[fushi-import] parseFromExtracted failed: $e');
   }
@@ -585,7 +585,7 @@ Future<AudiobookAlignmentResult> alignAndPersistAudiobook({
         sections: sections,
         result: matchResult,
       );
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       // 覆盖率只是展示用的读数，算不出来不能挡住落库。
       engineLog.log('AudiobookAlignmentService.coverage', e, stack);
     }

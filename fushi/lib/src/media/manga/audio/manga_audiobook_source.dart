@@ -206,7 +206,7 @@ class MangaAudiobookSourceService {
       final List<AudioCue> parsed = await parseCuesForFormat(file, bookKey, 0);
       if (!await attachAsrCueTokenTiming(parsed, file.path)) return false;
       return attachTokenTimingIfAligned(stored, parsed);
-    } on Object catch (e, stack) {
+    } on Exception catch (e, stack) {
       // 逐 token 时间是可选增强：读不动只是半句命中不可用，整句匹配照常。
       ErrorLogService.instance.log(
         'MangaAudiobookSource.tokenTiming',

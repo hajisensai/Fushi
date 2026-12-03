@@ -153,7 +153,7 @@ class AnimeTmdbCrossReferenceStore implements AnimeTmdbCrossReference {
       _index = _CompactIndex.decode(encoded);
       _updates.add(null);
       return true;
-    } on Object catch (error) {
+    } on Exception catch (error) {
       _failed = true;
       engineLog.logDiagnostic('AnimeTmdbCrossReferenceStore.refresh', '$error');
       return false;

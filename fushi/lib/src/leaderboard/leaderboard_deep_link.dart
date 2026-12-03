@@ -63,7 +63,8 @@ Future<void> openLeaderboardDeepLink(
   bool active;
   try {
     active = await isLeaderboardActive();
-  } catch (error, stackTrace) {
+  } on Exception catch (error, stackTrace) {
+    // 只接 Exception：读账户要恢复签名身份（原生 p256），加载失败原样上抛（BUG-5813 复审）。
     // 排行榜主页自己会重新 load 并显示错误与重试。
     ErrorLogService.instance.log('Leaderboard.deepLink', error, stackTrace);
     active = false;

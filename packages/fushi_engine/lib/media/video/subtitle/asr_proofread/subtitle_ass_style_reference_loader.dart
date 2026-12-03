@@ -64,7 +64,7 @@ Future<AssStyleReference?> loadSubtitleStyleReference(
         );
         if (ref != null) found.add(ref);
       }
-    } catch (e) {
+    } on Exception catch (e) {
       fushiDebugPrint('[AssStyleReference] embedded probe failed: $e');
     }
   }
@@ -105,7 +105,7 @@ Future<AssStyleReference?> _parseFile(File file, String label) async {
     return await Isolate.run(
       () => parseAssStyleReference(content, label: label),
     );
-  } catch (e) {
+  } on Exception catch (e) {
     fushiDebugPrint('[AssStyleReference] skip "$label": $e');
     return null;
   }

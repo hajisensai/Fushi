@@ -279,6 +279,7 @@ jobs:
         java-version: '21'
 
     - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
+      id: flutter
       if: ${{ success() }}
       with:
         flutter-version: '3.50.0'
@@ -399,7 +400,9 @@ jobs:
     # 清单在 tool/pub_get_standalone.sh）：上面的 flutter analyze 只看 fushi/，下面的挂载点分析
     # 不含插件包自己，它们的 analyze 红以前在 PR 上没有任何一步会报。快门每次都跑（不看
     # packages/ 有没有改动），几十秒。对齐守卫 fushi/test/build/standalone_packages_guard_test.dart。
+    # 只要 Flutter SDK（取它的 dart）：这些包自己 pub get，上面 analyze / fushi_lints 门红了它照跑。
     - name: Analyze the standalone packages (not workspace members)
+      if: ${{ !cancelled() && steps.flutter.outcome == 'success' }}
       shell: bash
       run: bash tool/analyze_standalone.sh
 

@@ -1059,7 +1059,7 @@ class _ReaderPdfPageState extends BaseSourcePageState<ReaderPdfPage>
     _PdfCueHighlight? next;
     try {
       next = cue == null ? null : await _cueHighlightFor(cue);
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       ErrorLogService.instance.log('ReaderPdf.cueHighlight', e, stack);
     }
     if (!mounted || generation != _cueHighlightGeneration) return;

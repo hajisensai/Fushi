@@ -410,13 +410,13 @@ class MangaOcrModelImporter {
         );
         final int actual = await staged.length();
         if (model.expectedBytes > 0 && actual != model.expectedBytes) {
-          // zip 头里的 size 与实际解出的字节数不符：包本身坏了。
-          throw StateError(
+          // zip 头里的 size 与实际解出的字节数不符：包本身坏了（数据错，不是程序错）。
+          throw FormatException(
             'extracted $actual bytes, expected ${model.expectedBytes}',
           );
         }
         await _promote(staged, target);
-      } on Object catch (error) {
+      } on Exception catch (error) {
         _discard(staged);
         rejected.add(
           MangaOcrModelImportRejection(
@@ -504,7 +504,7 @@ void _extractZipEntry(String zipPath, String entryName, String destPath) {
     final Archive archive = ZipDecoder().decodeBuffer(input);
     final ArchiveFile file = archive.files.firstWhere(
       (ArchiveFile f) => f.isFile && f.name == entryName,
-      orElse: () => throw StateError('zip entry vanished: $entryName'),
+      orElse: () => throw FormatException('zip entry vanished: $entryName'),
     );
     File(destPath).parent.createSync(recursive: true);
     final OutputFileStream output = OutputFileStream(destPath);

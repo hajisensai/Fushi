@@ -43,13 +43,18 @@ VideoMediaReference? decodeVideoMediaReference(String? json) {
   }
   if (decoded is! Map<String, Object?>) return null;
   final Map<String, Object?> map = decoded;
-  final String? providerId = map['providerId'] as String?;
-  final String? mediaId = map['mediaId'] as String?;
-  final String? title = map['title'] as String?;
+  String? stringAt(String key) {
+    final Object? value = map[key];
+    return value is String ? value : null;
+  }
+
+  final String? providerId = stringAt('providerId');
+  final String? mediaId = stringAt('mediaId');
+  final String? title = stringAt('title');
   final VideoMetadataMediaKind? mediaKind = VideoMetadataMediaKind.values
-      .asNameMap()[map['mediaKind'] as String? ?? ''];
+      .asNameMap()[stringAt('mediaKind') ?? ''];
   final VideoDiscoveryCategory? category = VideoDiscoveryCategory.values
-      .asNameMap()[map['discoveryCategory'] as String? ?? ''];
+      .asNameMap()[stringAt('discoveryCategory') ?? ''];
   if (providerId == null ||
       mediaId == null ||
       title == null ||

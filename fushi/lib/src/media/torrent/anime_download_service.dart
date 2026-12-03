@@ -479,7 +479,7 @@ class AnimeDownloadService {
     _ticking = true;
     try {
       await _tickOnce();
-    } catch (_) {
+    } on Exception {
       // 网络异常等：静默跳过，下轮再试。
     } finally {
       _ticking = false;
@@ -555,7 +555,7 @@ class AnimeDownloadService {
         keepDownloading: !info.isComplete,
         importBooks: info.isComplete,
       );
-    } catch (_) {
+    } on Exception {
       return false;
     } finally {
       client.close();
@@ -798,7 +798,7 @@ class AnimeDownloadService {
           }
           try {
             await _retrySubtitlesFor(client, current, info);
-          } catch (_) {
+          } on Exception {
             // 网络/后端异常：本轮算一次尝试已在 _resolveSubtitles 内记过；
             // 真正抛到这里的是 listFiles 失败，下轮 backoff 再来。
           }

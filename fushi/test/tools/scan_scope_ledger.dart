@@ -39,6 +39,13 @@ kUnscopedListings = <String, UnscopedListing>{
     reason:
         '接了 ffi_exports! 的绑定包 lib（运行时按 spec 筛出），由本文件声明的 packages/*/lib/** 覆盖',
   ),
+  'fushi/test/build/native_always_no_fallback_guard_test.dart': (
+    sites: 1,
+    reason:
+        '_readSdkSupertypes 递归列 Dart SDK 的 lib/（FLUTTER_ROOT 或测试宿主可执行文件往上找）'
+        '读异常类型的超类型子句：SDK 在仓库外、随 Flutter 版本变，不是仓库树，没有可声明的扫描面；'
+        '仓库里的扫描面由本文件头的声明覆盖',
+  ),
   'fushi/test/build/native_crate_registry_guard_test.dart': (
     sites: 1,
     reason:
@@ -233,6 +240,10 @@ kUnscopedListings = <String, UnscopedListing>{
     sites: 1,
     reason: '在临时目录里建的 git 仓库上跑 ls-files（fixture），不是本仓库',
   ),
+  'fushi/test/tools/git_hooks_install_atomic_test.dart': (
+    sites: 1,
+    reason: '列的是临时目录里 git init 的 fixture 仓库的钩子目录（安装器报出的路径），不是本仓库',
+  ),
   'fushi/test/tools/shallow_fetch_guard.dart': (
     sites: 1,
     reason: 'git ls-files -s 的工作目录由调用方传入（仓库根），由本文件声明的 ** 覆盖',
@@ -353,6 +364,12 @@ const Map<String, BroadScope> kBroadScopeGlobs = <String, BroadScope>{
     globs: <String>{'packages/**'},
     reason:
         '同步命名空间可能声明在包的 lib / bin / tool 里：递归列整个 packages/，只跳过 test / build / .dart_tool 与生成文件',
+  ),
+  'fushi/test/tools/git_entry_env_test.dart': (
+    globs: <String>{'**'},
+    reason:
+        '登记面扫全仓库被跟踪的脚本 / 构建配置 / 代码文件（git ls-files 不带 pathspec）：'
+        '哪里新增起 git、写 git 配置的写法都要查；tool/git_hooks/ 是其中的入口目录',
   ),
   'fushi/test/tools/host_native_libs_entry_guard_test.dart': (
     globs: <String>{'**/*.mjs', '**/*.ps1', '**/*.py', '**/*.sh'},

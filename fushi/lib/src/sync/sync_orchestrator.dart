@@ -949,13 +949,15 @@ class SyncOrchestrator {
 
   Directory get _audioDatabaseRoot =>
       _audioDatabaseRootOrNull ??
-      (throw StateError(
+      (throw ContractError(
         'this sync run needs audioDatabaseRoot, which was not provided',
       ));
 
   Directory get _tempDir =>
       _tempDirOrNull ??
-      (throw StateError('this sync run needs tempDir, which was not provided'));
+      (throw ContractError(
+        'this sync run needs tempDir, which was not provided',
+      ));
   final SyncAssetPackageService _packages;
 
   /// 各设备 per-device 清单（删除墓碑合并清单 / 合集清单 / 作品图谱清单 / 云视频
@@ -2011,6 +2013,8 @@ class SyncOrchestrator {
         )) {
           report.booksImported++;
         }
+      } on NativeLibraryUnavailableError {
+        rethrow;
       } catch (e) {
         _noteDimensionError(report, 'import book "${folder.name}"', e);
       }

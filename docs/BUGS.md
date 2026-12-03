@@ -37,11 +37,16 @@
 
 <!-- BUGS-INDEX:BEGIN（自动生成，勿手改；改完跑 `dart run tool/bug.dart reindex`）-->
 
-> 共 5044 条。点号进各自文件。
+> 共 5052 条。点号进各自文件。
 
 | BUG | 修复 | 测试 | 标题 |
 |---|:--:|:--:|---|
-| [BUG-5813](bugs/BUG-5813-native-always-rule4-cross-package-exits.md) | 🚧 | 🚧 | native-always-rule4-cross-package-exits |
+| [BUG-5823](bugs/BUG-5823-ci-linux-server-smoke-dict-ls-indented-json.md) | 🚧 | 🚧 | ci-linux-server-smoke-dict-ls-indented-json |
+| [BUG-5822](bugs/BUG-5822-native-always-rule4-instance-member-blind-spot.md) | 🚧 | ✅ | native-always-rule4-instance-member-blind-spot |
+| [BUG-5817](bugs/BUG-5817-channel-unsupported-error-escapes-boundary.md) | 🚧 | 🚧 | channel-unsupported-error-escapes-boundary |
+| [BUG-5816](bugs/BUG-5816-native-load-rethrow-boundaries-narrow.md) | 🚧 | 🚧 | native-load-rethrow-boundaries-narrow |
+| [BUG-5815](bugs/BUG-5815-git-list-default-param-and-list-program-launch.md) | 🚧 | 🚧 | git 登记面守卫：形参默认值里以 git 打头的表、程序取自列表变量的起进程，两处仍看不见 |
+| [BUG-5813](bugs/BUG-5813-native-always-rule4-cross-package-exits.md) | ✅ | ✅ | native-always-rule4-cross-package-exits |
 | [BUG-5811](bugs/BUG-5811-develop-regex-capture-ledger-bypassed.md) | 🚧 | 🚧 | develop-regex-capture-ledger-bypassed |
 | [BUG-5810](bugs/BUG-5810-native-always-guard-regex-captures-over-ledger.md) | ✅ | ✅ | native-always-guard-regex-captures-over-ledger |
 | [BUG-5809](bugs/BUG-5809-worker-loopback-through-proxy.md) | ✅ | ✅ | worker 环境带代理时 flutter_tester 连回 127.0.0.1 也走代理，测试文件全部加载失败（errno 1225） |
@@ -49,6 +54,7 @@
 | [BUG-5805](bugs/BUG-5805-windows-patched-pub-junction-untrusted.md) | ✅ | ✅ | Windows 上补丁包与工具目录不得依赖 junction 遍历（RedirectionGuard，errno 448） |
 | [BUG-5804](bugs/BUG-5804-reader-audiobook-anchor-seek-test-missing-study-offset.md) | 🚧 | 🚧 | reader-audiobook-anchor-seek-test-missing-study-offset |
 | [BUG-5803](bugs/BUG-5803-dist-macos-only-batch-admission-livelock.md) | 🚧 | 🚧 | dist-macos-only-batch-admission-livelock |
+| [BUG-5802](bugs/BUG-5802-git-wrapper-scan-lexer-limits.md) | 🚧 | 🚧 | git 登记面守卫的包装扫描是语言无关的近似词法，几处边界会放过包装名的出现 |
 | [BUG-5800](bugs/BUG-5800-app-icon-custom-support-notify-during-build.md) | 🚧 | 🚧 | app-icon-custom-support-notify-during-build |
 | [BUG-5799](bugs/BUG-5799-nativefn-lookup-closure-unsendable.md) | 🚧 | 🚧 | nativefn-lookup-closure-unsendable |
 | [BUG-5798](bugs/BUG-5798-wait-constant-predicate.md) | ✅ | ✅ | 测试等待交给恒值判据：() => false 必然超时、() => true 退回按轮数猜 |
@@ -56,6 +62,7 @@
 | [BUG-5796](bugs/BUG-5796-heavy-cache-green-on-changed-tree.md) | ✅ | ✅ | heavy 的绿结果缓存会把运行中被改 / 被删的树记成绿 |
 | [BUG-5794](bugs/BUG-5794-seek-lint-const-duration-reading.md) | ✅ | ✅ | fushi_seek_landing_guess 不把常量 Duration 的读数认作常量 |
 | [BUG-5791](bugs/BUG-5791-remote-analyze-red-verdict-lost.md) | ✅ | ✅ | 远端跑的 analyze 有 issue 时，结论行「N issues found.」传不回来 |
+| [BUG-5789](bugs/BUG-5789-hook-block-downgraded-by-old-ref-setup.md) | 🚧 | 🚧 | 停在 BUG-5749 修复前提交上的 worktree 跑 setup，会把全机共用的 git 钩子块降级回不清 GIT_DIR 的旧版 |
 | [BUG-5787](bugs/BUG-5787-analyze-split-part-many-roots.md) | ✅ | ✅ | 拆分 analyze 的一份带几十条路径：每条路径各编一遍 fushi_lints 插件、各开一个分析驱动，空等二十多分钟后撞 16 GB 上限 |
 | [BUG-5786](bugs/BUG-5786-secret-files-tracked.md) | ✅ | ✅ | 烘进包的密钥真值经 skip-worktree 被提交进 develop |
 | [BUG-5783](bugs/BUG-5783-injected-script-guard-dataflow-edges.md) | 🚧 | 🚧 | injected-script-guard-dataflow-edges |
@@ -86,6 +93,7 @@
 | [BUG-5754](bugs/BUG-5754-app-icon-custom-support-notifies-during-build.md) | 🚧 | 🚧 | app-icon-custom-support-notifies-during-build |
 | [BUG-5751](bugs/BUG-5751-heavy-analyze-junction-stale-lint-plugin.md) | 🚧 | 🚧 | 本机 analyze 用的 lint 插件 AOT 不随 `packages/fushi_lints` 源码内容重编（经槽位 junction 时还会用到别的 checkout 编的） |
 | [BUG-5750](bugs/BUG-5750-reader-body-walkers-bypass-non-body-rule.md) | ✅ | ✅ | 阅读器正文里还有几条文本遍历绕开「哪些文本算正文」的唯一判据：有声书句子标注把 <style> 包进 span、VN 屏内搜索高亮拼进注音 |
+| [BUG-5749](bugs/BUG-5749-git-hook-flutter-launcher-corrupts-sdk.md) | ✅ | ✅ | worktree 里 checkout / merge 触发的 git 钩子经 Flutter 启动脚本起 Dart，把共用 SDK 的版本缓存写坏 |
 | [BUG-5748](bugs/BUG-5748-boundary-repo-callback-closures.md) | ✅ | ✅ | 边界规则不派生交给本仓库函数、在调用处同步执行的闭包 |
 | [BUG-5746](bugs/BUG-5746-sched-remote-no-measured-peaks.md) | ✅ | ✅ | 远端批次不回报内存峰值、无上限：analyze 在 16 GB Linux 上被 OOM 杀而非按实测记账 |
 | [BUG-5745](bugs/BUG-5745-windows-ssh-untrusted-junction.md) | ✅ | ✅ | wight-win 准备 pub get 报不受信任的装入点（errno 448），节点被反复派活 |

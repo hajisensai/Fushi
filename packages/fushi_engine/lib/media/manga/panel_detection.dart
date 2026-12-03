@@ -143,17 +143,14 @@ PreprocessedPanelPage preprocessPanelImage(img.Image page) {
 
 /// 顶层纯函数：编码字节 → 检测输入，可直接交给 `compute` / `Isolate.run`。
 ///
-/// 解码失败（格式不认、文件截断）返回 null，由调用方转成 failed 结果——这里不
-/// 吞掉异常之外的任何东西，也不做 IO。
+/// 解码失败（格式不认、文件截断）返回 null，由调用方转成 failed 结果；不做 IO。
+/// 原生解码对认不出的字节本来就回 null、不抛：这里不另设兜底，原生库加载失败
+/// （硬依赖）原样上抛，不被说成「这页解不开」（BUG-5813）。
 PreprocessedPanelPage? preprocessPanelPageBytes(Uint8List bytes) {
-  try {
-    // 原生解码，已按 EXIF 方向转正。
-    final img.Image? decoded = decodeImageNative(bytes);
-    if (decoded == null) return null;
-    return preprocessPanelImage(decoded);
-  } on Object {
-    return null;
-  }
+  // 原生解码，已按 EXIF 方向转正。
+  final img.Image? decoded = decodeImageNative(bytes);
+  if (decoded == null) return null;
+  return preprocessPanelImage(decoded);
 }
 
 abstract interface class PanelDetector {
@@ -459,10 +456,18 @@ class OnnxPanelDetector implements PanelDetector {
           ]),
         },
       );
-      final List<_PanelDetection> detections = _decode(
-        outputs,
-        prepared.transform,
-      );
+      final List<_PanelDetection> detections;
+      try {
+        detections = _decode(outputs, prepared.transform);
+      } on FormatException catch (error) {
+        // 模型输出形状与约定不符：同一个模型对哪一页都一样，是确定结论，照常缓存，
+        // 不当成读页 / 推理途中的暂时失败去每页重试。
+        return PanelDetectionResult(
+          status: PanelDetectionStatus.failed,
+          panels: const <PanelRect>[],
+          error: '$error',
+        );
+      }
       final List<PanelRect> rawPanels = <PanelRect>[];
       final List<PanelTextBox> text = <PanelTextBox>[];
       for (final _PanelDetection detection in detections) {

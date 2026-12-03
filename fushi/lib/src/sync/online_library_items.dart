@@ -254,12 +254,12 @@ class OnlineLibraryApplier {
           OnlineLibraryItemKind.manga => await _createManga(item),
           OnlineLibraryItemKind.novel => await _createNovel(item),
           OnlineLibraryItemKind.video => await _createVideo(item, followUps),
-          OnlineLibraryItemKind.music => throw StateError('handled above'),
+          OnlineLibraryItemKind.music => throw InvariantError('handled above'),
         };
         local.add(item);
         _remember(ledger, item.ledgerKey, item.addedAt);
         if (created) changed++;
-      } catch (e) {
+      } on Exception catch (e) {
         errors.add('"${item.title}" (${item.kind.wire}): $e');
       }
     }
@@ -436,6 +436,7 @@ class OnlineLibraryApplier {
             (spec is! String || spec.length > kStreamVideoSpecMaxChars * 4))) {
       throw const FormatException('bad online video entry');
     }
+    final String? streamSpec = spec is String ? spec : null;
     final VideoAdmitted admitted =
         (await VideoLibraryIntake(_db).admitRemoteReferences(
           <RemoteVideoReferenceAdmission>[
@@ -446,7 +447,7 @@ class OnlineLibraryApplier {
                 VideoRowDraft(
                   title: item.title.isEmpty ? item.key : item.title,
                   fields: VideoBooksCompanion(
-                    streamSpecJson: Value<String?>(spec as String?),
+                    streamSpecJson: Value<String?>(streamSpec),
                     importedAt: Value<int?>(item.addedAt),
                   ),
                 ),
@@ -456,7 +457,7 @@ class OnlineLibraryApplier {
         )).single.admittedOrThrow;
     if (!admitted.isNew) return false;
     final String uid = admitted.bookUid;
-    followUps.add(() => _backfillVideoCover(uid, path, spec));
+    followUps.add(() => _backfillVideoCover(uid, path, streamSpec));
     return true;
   }
 

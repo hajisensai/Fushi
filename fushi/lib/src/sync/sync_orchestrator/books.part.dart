@@ -280,7 +280,7 @@ extension _SyncOrchestratorBooks on SyncOrchestrator {
             fileBytes: b,
           ),
         );
-      } catch (e) {
+      } on Exception catch (e) {
         _noteDimensionError(report, 'live push book "$title"', e);
       } finally {
         _safeDelete(tmp);

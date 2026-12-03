@@ -188,7 +188,7 @@ class ServerSubtitleBackfill {
         );
       }
       return report;
-    } on Object catch (e, st) {
+    } on Exception catch (e, st) {
       engineLog.log('$kServerSubtitleBackfillLogSource.retry', e, st);
       return null;
     } finally {

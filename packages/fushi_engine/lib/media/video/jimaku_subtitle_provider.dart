@@ -184,7 +184,7 @@ class JimakuVideoSubtitleProvider
         failures: failures,
         successfulProviderCount: 1,
       );
-    } on Object catch (error) {
+    } on Exception catch (error) {
       return ProviderBatchResult<VideoSubtitleCandidate>.failure(
         _jimakuFailure('search', error),
       );
@@ -270,7 +270,7 @@ class JimakuVideoSubtitleProvider
         language: detectSubtitleLanguage(picked.fileName) ?? candidate.language,
         archiveEntries: entries,
       );
-    } on Object catch (error) {
+    } on Exception catch (error) {
       throw _jimakuFailure('download', error);
     }
   }

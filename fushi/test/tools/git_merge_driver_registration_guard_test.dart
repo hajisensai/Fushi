@@ -49,7 +49,7 @@ void main() {
     );
     expect(custom, isNotEmpty);
     final RegExp registration = RegExp(
-      r'^git config merge\.([\w-]+)\.driver "sh (tool/git_hooks/[\w.-]+\.sh) %O %A %B"$',
+      r'^[ \t]*git config merge\.([\w-]+)\.driver "sh (tool/git_hooks/[\w.-]+\.sh) %O %A %B"$',
       multiLine: true,
     );
     final Map<String, String> registered = <String, String>{

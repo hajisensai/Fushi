@@ -229,7 +229,7 @@ class SubtitleRematch {
         severity: ToastSeverity.success,
       );
       return best.key;
-    } catch (e, st) {
+    } on Exception catch (e, st) {
       debugPrint('[fushi-audiobook] autoProbe failed: $e\n$st');
       FushiToast.show(
         msg: t.audiobook_rematch_auto_failed(error: e),
@@ -246,7 +246,7 @@ class SubtitleRematch {
     try {
       // 按书的 format 取正文（EPUB 逐章 / PDF 逐页文本层）。
       return await loadBookTextSections(repo.database, bookKey);
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       ErrorLogService.instance.log('SubtitleRematch.loadSections', e, stack);
       debugPrint('[fushi-audiobook] loadSections failed: $e');
       return const <EpubSection>[];
@@ -281,7 +281,7 @@ class SubtitleRematch {
         },
         severity: ToastSeverity.error,
       );
-    } catch (e, st) {
+    } on Exception catch (e, st) {
       debugPrint('[fushi-audiobook] SubtitleRematch failed: $e\n$st');
       FushiToast.show(
         msg: t.audiobook_rematch_failed(error: e),

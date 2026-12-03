@@ -14,6 +14,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:fushi_core/fushi_core.dart' show NativeLibraryUnavailableError;
 import 'package:fushi_engine/leaderboard/leaderboard_device_link.dart';
 import 'package:fushi_engine/leaderboard/leaderboard_models.dart';
 import 'package:fushi_engine/sync/interconnect_leaderboard_link.dart';
@@ -126,6 +127,10 @@ class LeaderboardPairedLogin {
         return null;
       }
       return await _attempt();
+    } on NativeLibraryUnavailableError {
+      // 签名身份（`LeaderboardIdentity`）走原生 p256，加载失败是硬依赖缺失，原样上抛，不记成一次
+      // 「配对登录失败」再退避（BUG-5822）。其余兜底待收窄成 `on Exception`（BUG-5816）。
+      rethrow;
     } catch (e, st) {
       ErrorLogService.instance.log('LeaderboardPairedLogin', e, st);
       _backoff(

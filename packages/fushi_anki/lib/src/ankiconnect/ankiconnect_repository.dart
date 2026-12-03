@@ -380,6 +380,8 @@ class AnkiConnectRepository extends BaseAnkiRepository {
         rawPayloadJson: rawPayloadJson,
         context: context,
       );
+    } on NativeLibraryUnavailableError {
+      rethrow;
     } catch (e, stack) {
       return _mineFailureFor(e, stack);
     }
@@ -595,39 +597,44 @@ class AnkiConnectRepository extends BaseAnkiRepository {
     final _MediaUploadTransaction mediaTransaction = _MediaUploadTransaction(
       service,
     );
-    final List<Future<dynamic>> mediaFutures = <Future<dynamic>>[
-      context.coverPath != null
-          ? _storeLocalMedia(
-              service,
-              mediaTransaction,
-              context.coverPath!,
-              'fushi_cover_',
-            )
-          : Future<String?>.value(null),
-      context.sentenceAudioPath != null && !context.synchronizedVideo
-          ? _storeLocalMedia(
-              service,
-              mediaTransaction,
-              context.sentenceAudioPath!,
-              'fushi_audio_',
-            )
-          : Future<String?>.value(null),
-      payload.audio.isNotEmpty
-          ? _storeRemoteAudio(service, mediaTransaction, payload.audio)
-          : Future<AudioFetchOutcome>.value(const AudioFetchOutcome.none()),
-      buildDictionaryMediaTags(
-        payload.dictionaryMedia,
-        (media) => _storeDictionaryMedia(service, mediaTransaction, media),
-      ),
-    ];
+    final Future<String?> coverFuture = context.coverPath != null
+        ? _storeLocalMedia(
+            service,
+            mediaTransaction,
+            context.coverPath!,
+            'fushi_cover_',
+          )
+        : Future<String?>.value(null);
+    final Future<String?> sentenceAudioFuture =
+        context.sentenceAudioPath != null && !context.synchronizedVideo
+        ? _storeLocalMedia(
+            service,
+            mediaTransaction,
+            context.sentenceAudioPath!,
+            'fushi_audio_',
+          )
+        : Future<String?>.value(null);
+    final Future<AudioFetchOutcome> remoteAudioFuture = payload.audio.isNotEmpty
+        ? _storeRemoteAudio(service, mediaTransaction, payload.audio)
+        : Future<AudioFetchOutcome>.value(const AudioFetchOutcome.none());
+    final Future<Map<String, String>> dictionaryMediaFuture =
+        buildDictionaryMediaTags(
+          payload.dictionaryMedia,
+          (media) => _storeDictionaryMedia(service, mediaTransaction, media),
+        );
     try {
-      final List<dynamic> mediaResults = await Future.wait(mediaFutures);
-      final String? coverMediaName = mediaResults[0] as String?;
-      final String? sentenceAudioMediaRef = mediaResults[1] as String?;
-      final AudioFetchOutcome remoteAudio =
-          mediaResults[2] as AudioFetchOutcome;
+      // 四路并发：Future.wait 接住每一路（不留没人接的失败），有失败就抛第一路的；都成了再逐路取值。
+      await Future.wait<Object?>(<Future<Object?>>[
+        coverFuture,
+        sentenceAudioFuture,
+        remoteAudioFuture,
+        dictionaryMediaFuture,
+      ]);
+      final String? coverMediaName = await coverFuture;
+      final String? sentenceAudioMediaRef = await sentenceAudioFuture;
+      final AudioFetchOutcome remoteAudio = await remoteAudioFuture;
       final Map<String, String> dictionaryMediaTags =
-          mediaResults[3] as Map<String, String>;
+          await dictionaryMediaFuture;
 
       final String? remoteAudioRef = remoteAudio.ref;
       final RenderedMinedFields rendered = renderMediaPayload(
@@ -843,6 +850,8 @@ class AnkiConnectRepository extends BaseAnkiRepository {
           stackTrace: stack,
         );
       }
+    } on NativeLibraryUnavailableError {
+      rethrow;
     } catch (e, stack) {
       return _mineFailureFor(e, stack);
     }
@@ -2494,6 +2503,8 @@ class AnkiConnectRepository extends BaseAnkiRepository {
         filename: filename,
       );
       return AudioFetchOutcome.stored(filename);
+    } on NativeLibraryUnavailableError {
+      rethrow;
     } catch (e, stack) {
       // TODO-779: a thrown exception (DNS/connection/timeout) is also a visible
       // audio failure — the card is still created, surface the reason.

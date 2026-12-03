@@ -353,6 +353,19 @@ void main() {
     );
   });
 
+  test('执行器对齐：把函数型形参交给 Isolate.spawn 的声明恰好是 _spawnExecutors 登记的那些', () {
+    // 这类执行器在代码里看不到「调用形参」，派生不出；新写一个就得在登记表里说明它等不等结果，
+    // 否则交给它的 tear-off 罩在兜底里会漏（BUG-5813 复审：runIsolateJob）。
+    expect(_spawnForwarders(parsed), <String>{
+      for (final _SpawnExecutor e in _spawnExecutors) '${e.file}#${e.name}',
+    });
+    expect(
+      scan.executors.derivedKeys,
+      containsAll(<String>['runIsolateJob#0']),
+      reason: scan.executors.derivedKeys.join('\n'),
+    );
+  });
+
   group('变异实测（在真实源码上把删掉的旧写法加回去，必须判红）', () {
     test('(a) 绑定类里不带限定名的 instance 包 try → isAvailable', () {
       final List<_Finding> added = mutate(
@@ -1015,6 +1028,62 @@ void main() {
         );
       }
     });
+
+    test('(z) PDF 阅读器渲染当前页的兜底改回裸 catch：跨包追到 app 调用方，红（BUG-5813）', () {
+      // renderPdfPage（fushi_engine 公开出口）会把编码库加载失败原样上抛；app 里的调用方
+      // 只许接 [Exception]，裸 catch 会把它变成「这页没图」。
+      final List<_Finding> added = mutate(
+        'fushi/lib/src/pages/implementations/reader_pdf_page.dart',
+        '} on Exception catch (e, stack) {\n'
+            "      ErrorLogService.instance.log('ReaderPdfPage.renderPage'",
+        (Match m) => m[0]!.replaceFirst('on Exception catch', 'catch'),
+      );
+      expect(added.map((_Finding f) => '${f.rule} ${f.what}'), <String>[
+        '4 catch 罩住 renderPdfPage',
+      ], reason: added.join('\n'));
+    });
+
+    test(
+      '(z2) 漫画分镜检测的兜底改回 on Object：compute 交出的 tear-off 照样追到，红（BUG-5813 复审）',
+      () {
+        // preprocessPanelPageBytes（fushi_engine 公开出口）经 compute 在后台 isolate 跑，fushi_compute
+        // 的加载失败原样带回 await 处；app 只许接 [Exception]。
+        final List<_Finding> added = mutate(
+          'fushi/lib/src/media/manga/reader/manga_fushi_page.dart',
+          '} on Exception catch (error, stack) {\n'
+              '      // 只接读页 / 检测途中的业务失败。',
+          (Match m) => m[0]!.replaceFirst('on Exception', 'on Object'),
+        );
+        expect(added.map((_Finding f) => '${f.rule} ${f.what}'), <String>[
+          '4 on Object 罩住 preprocessPanelPageBytes',
+        ], reason: added.join('\n'));
+      },
+    );
+
+    test(
+      '(z3) 备份 peek / 合并预览删掉点名转交、只剩 catch-all：runIsolateJob 交出的解包 worker 照样追到，红（BUG-5813 复审）',
+      () {
+        // _backupExtractWorker 经 runIsolateJob（登记的 spawn 执行器）在后台 isolate 用原生 zlib，
+        // 加载失败以原 Error 带回 await 处；这两处必须先把它原样上抛。
+        for (final String marker in <String>[
+          '原生 zlib（[_extractEntriesStreaming]',
+          '原生 zlib 加载失败原样上抛，不退回通用确认框',
+        ]) {
+          final List<_Finding> added = mutate(
+            'fushi/lib/src/sync/backup_service/restore.part.dart',
+            RegExp(
+              r'on NativeLibraryUnavailableError \{\n\s*// '
+              '${RegExp.escape(marker)}'
+              r'[\s\S]*?rethrow;\n\s*\} ',
+            ),
+            (Match m) => '',
+          );
+          expect(added.map((_Finding f) => '${f.rule} ${f.what}'), <String>[
+            '4 catch 罩住 BackupRestoreService._extractEntriesStreaming',
+          ], reason: added.join('\n'));
+        }
+      },
+    );
 
     test('(v) RWKV 起内核失败改回「转交后带值返回」/ 音乐插件改回「rethrow 进 unawaited 之外的吞法」', () {
       // 状态事件通道之后只许 `return null;`（「这次没有内核」），带别的值就是降级。
@@ -2015,6 +2084,8 @@ Future<int> namedLoadError() => Future<int>(() => FushiDemo.instance.call())
     .onError<FushiDemoUnavailableError>((e, st) => 0);
 Future<int> unseenTearOff() =>
     Future<int>(() => FushiDemo.instance.call()).catchError(_quietly);
+Future<void> typedThen() => Future<int>(() => FushiDemo.instance.call())
+    .then<void>((_) {}, onError: (Object e) {});
 ''',
       });
       expect(s.findings.map((_Finding f) => '${f.rule} ${f.what}'), <String>[
@@ -2028,6 +2099,7 @@ Future<int> unseenTearOff() =>
         '4 .handleError 罩住 FushiDemo.instance',
         '3 .onError',
         '4 .catchError 罩住 FushiDemo.instance',
+        '4 .then(onError:) 罩住 FushiDemo.instance',
       ]);
     });
 
@@ -2052,6 +2124,8 @@ Future<void> toCompleterInBody(Completer<int> done) =>
     );
 Future<int> unrelatedType() => Future<int>(() => FushiDemo.instance.call())
     .onError<TimeoutException>((e, st) => 0);
+Future<int> businessOnly() => Future<int>(() => FushiDemo.instance.call())
+    .onError<Exception>((e, st) => 0);
 Future<int> noEntry(Future<int> f) => f.catchError((Object e) => 0);
 void callback(void Function(Object) onError) {
   onError(1);
@@ -2308,9 +2382,273 @@ void hopTwo() {
           '4 catch 罩住 hopTwo',
         ]);
       },
-      // 全仓求公开名不动点会多出约三百处兜底：要不要让每个高层兜底都给加载失败让路是取舍，
-      // 等拍板台 design-native-always-rule4-cross-library。拍了「做」就去掉 skip、把闭包放到全仓。
+      // app 库之间按名字求公开名不动点会多出约三百处兜底：要不要让每个高层兜底都给加载失败让路是
+      // 取舍，等拍板台 design-native-always-rule4-cross-library。包（`packages/*/lib/`）的公开出口
+      // 已按 import 跨库追（BUG-5813，见上一例）；拍了「做」就去掉 skip、把闭包放到 app 库之间。
       skip: '待拍板 design-native-always-rule4-cross-library',
+    );
+
+    test(
+      '规则 4 沿 import 追包的公开出口：直接导入 / 经 export / 导入前缀 / 静态方法 / 包间链都红（BUG-5813）',
+      () {
+        final _Scan s = run(<String, String>{
+          'packages/fushi_demo/lib/src/demo_library.dart':
+              '$demoLibrary$demoIndex',
+          // 包里的出口自己只接业务异常：加载失败原样放出去，本身不红。
+          'packages/fushi_kit/lib/src/kit.dart': '''
+import 'package:fushi_demo/src/demo_library.dart';
+int renderKit() {
+  try {
+    return FushiDemo.instance.call();
+  } on Exception {
+    return 0;
+  }
+}
+class Kit {
+  static void warm() => DemoIndex.warmUp();
+  void instanceWarm() => DemoIndex.warmUp();
+}
+void _privateKit() => DemoIndex.warmUp();
+''',
+          'packages/fushi_kit/lib/kit.dart': '''
+export 'src/kit.dart' show renderKit, Kit;
+''',
+          // 别的包里转手一次：它也成了出口，app 照样追得到。
+          'packages/fushi_relay/lib/relay.dart': '''
+import 'package:fushi_kit/kit.dart';
+int relay() => renderKit();
+''',
+          'fushi/lib/src/demo_app.dart': '''
+import 'package:fushi_kit/kit.dart';
+import 'package:fushi_kit/kit.dart' as kit;
+import 'package:fushi_relay/relay.dart';
+void direct() {
+  try {
+    renderKit();
+  } catch (_) {}
+}
+void prefixed() {
+  try {
+    kit.renderKit();
+  } catch (_) {}
+}
+void staticExit() {
+  try {
+    Kit.warm();
+  } on Object {}
+}
+void chained() {
+  try {
+    relay();
+  } catch (_) {}
+}
+void business() {
+  try {
+    renderKit();
+  } on Exception catch (_) {}
+}
+''',
+          // 导入时 hide 掉了出口、自己声明同名函数：不是那一个。
+          'fushi/lib/src/demo_hidden.dart': '''
+import 'package:fushi_kit/kit.dart' hide renderKit;
+int renderKit() => 1;
+void hiddenOk() {
+  try {
+    renderKit();
+  } catch (_) {}
+}
+''',
+          // 没导入出口所在的包：同名函数不是那一个。
+          'fushi/lib/src/demo_stranger.dart': '''
+int renderKit() => 1;
+void strangerOk() {
+  try {
+    renderKit();
+  } catch (_) {}
+}
+''',
+        });
+        expect(
+          s.findings.map((_Finding f) => '${f.file} ${f.rule} ${f.what}'),
+          unorderedEquals(<String>[
+            'fushi/lib/src/demo_app.dart 4 catch 罩住 renderKit',
+            'fushi/lib/src/demo_app.dart 4 catch 罩住 renderKit',
+            'fushi/lib/src/demo_app.dart 4 on Object 罩住 Kit.warm',
+            'fushi/lib/src/demo_app.dart 4 catch 罩住 relay',
+          ]),
+          reason: s.findings.join('\n'),
+        );
+        // 只给规则 4 用：出口不变成加载入口。
+        expect(s.entryKeys, isNot(contains('renderKit')));
+      },
+    );
+
+    test(
+      '规则 4：包的公开构造算出口；tear-off 交给执行器（compute / Isolate.run / Future.sync）按调用算（BUG-5813 复审）',
+      () {
+        final _Scan s = run(<String, String>{
+          'packages/fushi_demo/lib/src/demo_library.dart':
+              '$demoLibrary$demoIndex',
+          'packages/fushi_kit/lib/kit.dart': '''
+import 'package:fushi_demo/src/demo_library.dart';
+int preprocess(int page) {
+  DemoIndex.warmUp();
+  return page;
+}
+void warmKit() => DemoIndex.warmUp();
+class Kit {
+  Kit() {
+    DemoIndex.warmUp();
+  }
+  Kit._quiet();
+  factory Kit.open() => Kit();
+  static int warm(int page) => preprocess(page);
+}
+''',
+          'fushi/lib/src/demo_app.dart': '''
+import 'dart:isolate';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/foundation.dart' as foundation;
+import 'package:fushi_kit/kit.dart';
+Future<void> viaCompute() async {
+  try {
+    await compute(preprocess, 1);
+  } catch (_) {}
+}
+Future<void> viaPrefixedGeneric() async {
+  try {
+    await foundation.compute<int, int>(Kit.warm, 1);
+  } on Object {}
+}
+Future<void> viaIsolateRun() async {
+  try {
+    await Isolate.run(warmKit);
+  } catch (_) {}
+}
+Future<void> viaFutureSync() async {
+  try {
+    await Future.sync(warmKit);
+  } catch (_) {}
+}
+void viaConstructor() {
+  try {
+    Kit();
+  } catch (_) {}
+}
+void viaFactory() {
+  try {
+    Kit.open();
+  } catch (_) {}
+}
+Future<void> businessOnly() async {
+  try {
+    await compute(preprocess, 1);
+  } on Exception catch (_) {}
+}
+''',
+          // 交出去的回调不在这次调用里跑：失败不经这里的处理块。
+          'fushi/lib/src/demo_callbacks.dart': '''
+import 'dart:async';
+import 'package:fushi_kit/kit.dart';
+Future<void> later(Stream<int> pages) async {
+  try {
+    pages.listen(preprocess);
+    await Future<void>.delayed(Duration.zero, warmKit);
+  } catch (_) {}
+}
+''',
+        });
+        expect(
+          s.findings.map((_Finding f) => '${f.file} ${f.rule} ${f.what}'),
+          unorderedEquals(<String>[
+            'fushi/lib/src/demo_app.dart 4 catch 罩住 preprocess',
+            'fushi/lib/src/demo_app.dart 4 on Object 罩住 Kit.warm',
+            'fushi/lib/src/demo_app.dart 4 catch 罩住 warmKit',
+            'fushi/lib/src/demo_app.dart 4 catch 罩住 warmKit',
+            'fushi/lib/src/demo_app.dart 4 catch 罩住 Kit.new',
+            'fushi/lib/src/demo_app.dart 4 catch 罩住 Kit.open',
+          ]),
+          reason: s.findings.join('\n'),
+        );
+      },
+    );
+
+    test(
+      '规则 4：执行器名单从代码派生——登记的 spawn 执行器、串行器、转手的转手都按调用算，延后回调不算（BUG-5813 复审）',
+      () {
+        final _Scan s = run(<String, String>{
+          'packages/fushi_demo/lib/src/demo_library.dart':
+              '$demoLibrary$demoIndex',
+          'packages/fushi_kit/lib/kit.dart': '''
+import 'package:fushi_demo/src/demo_library.dart';
+void warmKit() => DemoIndex.warmUp();
+''',
+          'fushi/lib/src/demo_app.dart': '''
+import 'dart:async';
+import 'package:fushi_isolate_reply/fushi_isolate_reply.dart';
+import 'package:fushi_kit/kit.dart';
+class Store {
+  Future<void> _queue = Future<void>.value();
+  Future<T> _serial<T>(FutureOr<T> Function() op) {
+    final Future<T> next = _queue.then((_) => op());
+    _queue = next.then<void>((_) {}, onError: (Object _) {});
+    return next;
+  }
+  Future<void> viaSerial() async {
+    try {
+      await _serial(warmKit);
+    } catch (_) {}
+  }
+}
+Future<void> viaJob() async {
+  try {
+    await runIsolateJob((Object? _, void Function(Object?) emit) => warmKit(), null);
+  } catch (_) {}
+}
+Future<void> _inBackground(void Function() job) =>
+    runIsolateJob((Object? _, void Function(Object?) emit) => job(), null);
+Future<void> _twice(void Function() job) => _inBackground(job);
+Future<void> viaHelperOfHelper() async {
+  try {
+    await _twice(warmKit);
+  } on Object {}
+}
+void _onEach(Stream<int> s, void Function() cb) {
+  s.listen((_) => cb());
+}
+void Function()? _stored;
+void _keep(void Function() cb) {
+  _stored = cb;
+}
+Future<void> deferred(Stream<int> s) async {
+  try {
+    _onEach(s, warmKit);
+    _keep(warmKit);
+  } catch (_) {}
+}
+''',
+        });
+        expect(
+          s.findings.map((_Finding f) => '${f.file} ${f.rule} ${f.what}'),
+          unorderedEquals(<String>[
+            'fushi/lib/src/demo_app.dart 4 catch 罩住 warmKit',
+            'fushi/lib/src/demo_app.dart 4 catch 罩住 warmKit',
+            'fushi/lib/src/demo_app.dart 4 on Object 罩住 warmKit',
+          ]),
+          reason: s.findings.join('\n'),
+        );
+        expect(
+          s.executors.derivedKeys,
+          containsAll(<String>[
+            'runIsolateJob#0',
+            'Store._serial#0',
+            '_inBackground#0',
+            '_twice#0',
+          ]),
+        );
+        expect(s.executors.derivedKeys, isNot(contains('_onEach#1')));
+        expect(s.executors.derivedKeys, isNot(contains('_keep#0')));
+      },
     );
 
     test('规则 5 按条件的真值走：与布尔常量比较、取反、&& / || 都算进去', () {
@@ -3748,6 +4086,18 @@ final class _Parsed {
         if (d.uri.stringValue case final String uri) _resolveDartUri(file, uri),
   ];
 
+  /// 本文件的 `import`（语法树的 `ImportDirective`；`dart:` 不在内）。
+  late final List<_Namespace> imports = <_Namespace>[
+    for (final Directive d in ast.directives)
+      if (d is ImportDirective) ?_namespaceOf(file, d, d.prefix?.name),
+  ];
+
+  /// 本文件的 `export`（语法树的 `ExportDirective`；`dart:` 不在内）。
+  late final List<_Namespace> exports = <_Namespace>[
+    for (final Directive d in ast.directives)
+      if (d is ExportDirective) ?_namespaceOf(file, d, null),
+  ];
+
   /// 语法树里全部 [T] 节点（源码顺序），按类型缓存。
   List<T> nodes<T extends AstNode>() =>
       (_nodes[T] ??= _nodesOf<T>(ast)) as List<T>;
@@ -3762,6 +4112,20 @@ final class _Parsed {
     ...nodesIn<InstanceCreationExpression>(start, end),
     ...nodesIn<MethodInvocation>(start, end),
   ]..sort((Expression a, Expression b) => a.offset.compareTo(b.offset));
+
+  /// 本文件里每次调用的直接实参：实参表达式的起点 → 位次与表达式终点（[_handedToExecutor] 用）。
+  late final Map<int, (_ArgSlot, int)> argSlots = <int, (_ArgSlot, int)>{
+    for (final Expression call in <Expression>[
+      ...nodes<MethodInvocation>(),
+      ...nodes<InstanceCreationExpression>(),
+    ])
+      for (final (Expression a, _ArgSlot s) in _argSlotsOf(call))
+        a.offset: (s, a.end),
+  };
+
+  /// 本文件里可能是执行器的形参（[_Executors.of]）。按文件缓存，变异重扫复用没改的文件。
+  late final List<_ExecutorCandidate> executorCandidates =
+      _ExecutorCandidate.allIn(this);
 
   /// 词法记号（注释不在其中；串字面量是一个记号，串插值里的名字单独成记号）。
   late final List<Token> tokens = <Token>[
@@ -5335,9 +5699,20 @@ RegExp _anyOf(Iterable<String> names) => names.isEmpty
 /// 私有名按**库**可见：`part` 文件与主文件同属一个库，[_libraryOf] 把 part 文件映射到主文件，
 /// 私有表按库键（不在表里的文件自成一库）。
 final class _Entries {
-  _Entries(this._libraryOf);
+  _Entries(
+    this._libraryOf, {
+    this.prefixes = const <String>{},
+    _Executors? executors,
+  }) : executors = executors ?? _Executors.seeds;
+
+  /// 交给哪些调用的 tear-off 按调用算（[_handedToExecutor]；只给 [refs] 的 `callsOnly` 用）。
+  final _Executors executors;
 
   final Map<String, String> _libraryOf;
+
+  /// 引用方所在库的导入前缀（`import '…' as eng;`）：`eng.renderPdfPage(` 里的公开顶层名照样算
+  /// 引用（前面的 `.` 是前缀的，不是成员访问）。只给按库算的表用（[_Scan.of] 的 `triggerBy`）。
+  final Set<String> prefixes;
   final Map<String, Set<String>> _members = <String, Set<String>>{};
   final Map<String, Set<String>> _privates = <String, Set<String>>{};
 
@@ -5384,7 +5759,9 @@ final class _Entries {
   ///
   /// [callsOnly]：只认**调用**（名字后面紧跟 `(` / `<`）。把方法撕下来当回调交出去
   /// （`stream.listen(_onText)`）时它不在这里跑，抛出的也不经这里的处理块（同 [_Carriers] 的
-  /// 转手函数判据）；普通调用方闭包（`triggerBy`）用它。
+  /// 转手函数判据）；普通调用方闭包（`triggerBy`）用它。例外是交给**执行器**的 tear-off
+  /// （[_handedToExecutor]：`compute(f, x)`、`Isolate.run(f)`、`runIsolateJob(f, …)` 等，名单由
+  /// [_Executors] 从代码派生）：执行器在这次调用里就跑它，失败原样带回调用结果，与直接调用同口径。
   bool refs(
     _Parsed file,
     int start,
@@ -5422,8 +5799,12 @@ final class _Entries {
     String? container, {
     bool callsOnly = false,
   }) sync* {
-    bool called(Token t) =>
-        !callsOnly || t.next?.lexeme == '(' || t.next?.lexeme == '<';
+    // [start] 是这次引用的第一个记号（类名 / 导入前缀 / 名字本身），[name] 是被调用的那个名字。
+    bool called(Token start, Token name) =>
+        !callsOnly ||
+        name.next?.lexeme == '(' ||
+        name.next?.lexeme == '<' ||
+        _handedToExecutor(file, start, name, prefixes, executors);
     // `t.名字`：返回那个名字的记号。
     Token? memberAfter(Token t) {
       final Token? dot = t.next;
@@ -5445,7 +5826,7 @@ final class _Entries {
         if (member != null &&
             member != 'new' &&
             members.contains(member) &&
-            called(first!)) {
+            called(t, first!)) {
           yield '$id.$member';
           continue;
         }
@@ -5455,7 +5836,7 @@ final class _Entries {
         if (via != null &&
             via.lexeme != 'new' &&
             members.contains(via.lexeme) &&
-            called(via)) {
+            called(t, via)) {
           yield '$id.${via.lexeme}';
           continue;
         }
@@ -5468,10 +5849,26 @@ final class _Entries {
       final bool public = _publics.contains(id);
       final bool member = own != null && id != 'new' && own.contains(id);
       if (!private && !public && !member) continue;
-      if (const <String>{'.', '?.', '..', '?..'}.contains(t.previous?.lexeme)) {
-        continue;
+      final Token? before = t.previous;
+      Token start = t;
+      if (const <String>{'.', '?.', '..', '?..'}.contains(before?.lexeme)) {
+        // `前缀.名字`：导入前缀本身不能再是别人的成员。
+        final Token? owner = before?.previous;
+        final bool viaPrefix =
+            public &&
+            before?.lexeme == '.' &&
+            owner != null &&
+            prefixes.contains(owner.lexeme) &&
+            !const <String>{
+              '.',
+              '?.',
+              '..',
+              '?..',
+            }.contains(owner.previous?.lexeme);
+        if (!viaPrefix) continue;
+        start = owner;
       }
-      if (!called(t)) continue;
+      if (!called(start, t)) continue;
       if (private || t.next?.lexeme != ':') {
         yield private || public ? id : '$container.$id';
       }
@@ -5480,6 +5877,493 @@ final class _Entries {
 }
 
 final RegExp _identifier = RegExp(r'[A-Za-z_]\w*');
+
+/// `[start, name]` 这段引用（tear-off）整段是某次调用的一个直接实参，而那个位次是**执行器**
+/// （[_Executors]：`compute(f, …)`、`Isolate.run(f)`、`runIsolateJob(f, …)`、`_serial(f)` 等，名单从
+/// 代码派生）：执行器在这次调用里就跑它，失败原样带回调用结果，与直接调用 `f(…)` 同口径。
+/// `Future.delayed(d, f)`、`scheduleMicrotask(f)`、`stream.listen(f)` 这类延后回调不认。
+bool _handedToExecutor(
+  _Parsed file,
+  Token start,
+  Token name,
+  Set<String> prefixes,
+  _Executors executors,
+) {
+  final (_ArgSlot, int)? slot = file.argSlots[start.offset];
+  return slot != null &&
+      slot.$2 == name.end &&
+      executors.runs(slot.$1, prefixes);
+}
+
+/// 一次调用的一个直接实参：被调用的名字（`compute`、`Isolate.run` 的 `run`、构造 `Future.sync` 的
+/// `sync`）、它的限定名（`Isolate.run` 的 `Isolate`、`foundation.compute` 的 `foundation`、
+/// `this.x(` 的 `this`；接收者不是简单名字记 `''`；不带限定名为 null）、位次（第几个位置实参；命名
+/// 实参为 null）与命名实参的标签。
+typedef _ArgSlot = ({String callee, String? target, int? index, String? label});
+
+/// [invocation]（方法调用 / 构造）的每个直接实参：实参表达式（命名实参取它的值）和它的位次。
+Iterable<(Expression, _ArgSlot)> _argSlotsOf(AstNode invocation) sync* {
+  final String callee;
+  final String? target;
+  final ArgumentList args;
+  switch (invocation) {
+    case MethodInvocation():
+      callee = invocation.methodName.name;
+      target = switch (invocation.target) {
+        null => null,
+        SimpleIdentifier(:final String name) => name,
+        ThisExpression() => 'this',
+        _ => '',
+      };
+      args = invocation.argumentList;
+    case InstanceCreationExpression(:final ConstructorName constructorName):
+      final String type = constructorName.type.name.lexeme;
+      callee = constructorName.name?.name ?? type;
+      target = constructorName.name == null ? null : type;
+      args = invocation.argumentList;
+    default:
+      return;
+  }
+  int index = 0;
+  for (final Argument a in args.arguments) {
+    if (a is NamedArgument) {
+      yield (
+        a.argumentExpression,
+        (callee: callee, target: target, index: null, label: a.name.lexeme),
+      );
+    } else {
+      yield (
+        a.argumentExpression,
+        (callee: callee, target: target, index: index++, label: null),
+      );
+    }
+  }
+}
+
+/// 一个执行器形参：在哪个声明里（所在类；顶层为 null）、是不是实例成员、第几个位置形参 / 哪个命名
+/// 形参。
+typedef _ExecutorParam = ({
+  String? container,
+  bool instance,
+  int? index,
+  String? label,
+});
+
+/// **执行器**：在这次调用里就跑交给它的函数，函数抛出的（包括跨 isolate 原样带回的 [Error]）成为这次
+/// 调用结果的失败，`await` 它的 `try` 接得到——把 tear-off 交给执行器与直接调用同口径（BUG-5813 复审：
+/// `compute(preprocessPanelPageBytes, bytes)`、`runIsolateJob(_backupExtractWorker, …)` 罩在
+/// catch-all 里都曾漏过）。
+///
+/// 名单不手抄，从代码派生（[_Executors.of]）：
+///
+/// - 种子是扫描面外的 SDK / Flutter 执行器：`compute(f, …)`、`Future(f)`（可带导入前缀）、
+///   `Isolate.run(f)`、`Future.sync(f)`、`Future.microtask(f)`，以及 `x.then(f)`（`f` 的失败成为
+///   `then` 结果的失败）；
+/// - 扫描面里的函数 / 方法，形参 `p` 在本次调用里被直接调用（`p(…)` / `p.call(…)`），或被转交给已知
+///   执行器的那个位次（含包在闭包里转交：`_queue.then((_) => op())`、`Isolate.run(() => job(x))`），
+///   这个位次就是执行器形参；按调用图求不动点（`_serial(f)` 式串行器、转手的转手都认）。调用发生在
+///   没交给执行器的闭包里（`stream.listen((e) => onData(e))`、存进字段的回调）不算——那是延后回调；
+/// - 经 `Isolate.spawn` 起 isolate、再等回信结束的执行器（`runIsolateJob`）在代码里看不到「调用」，
+///   登记在 [_spawnExecutors]（单一来源）；对齐测试要求「把函数型形参交给 `Isolate.spawn` 的声明」
+///   与登记表一一对上（[_spawnForwarders]），新长出来的漏不掉。
+///
+/// 按名字认（不做类型解析）：同名的实例方法执行器对任意接收者都认（偏严）。执行器自己在里面兜住了
+/// 失败（调用方的兜底其实接不到）时这里照样按调用算——那种执行器本身就是规则 4 该看的兜底。
+final class _Executors {
+  _Executors._(this._derived);
+
+  /// 只有种子、没有派生的一份（没挂扫描结果的 [_Entries] 用）。
+  static final _Executors seeds = _Executors._(
+    const <String, List<_ExecutorParam>>{},
+  );
+
+  /// 名字 → 这个名字的执行器形参（同名的声明各记一份）。
+  final Map<String, List<_ExecutorParam>> _derived;
+
+  /// 派生出的执行器形参（`类.成员#位次` / `名字#标签`，给对齐测试与 [_Scan.describe] 看）。
+  Set<String> get derivedKeys => <String>{
+    for (final MapEntry<String, List<_ExecutorParam>> e in _derived.entries)
+      for (final _ExecutorParam x in e.value)
+        '${x.container == null ? '' : '${x.container}.'}${e.key}'
+            '#${x.index ?? x.label}',
+  };
+
+  /// [slot] 上交出去的函数在这次调用里就跑；[prefixes] 是调用方所在库的导入前缀。
+  bool runs(_ArgSlot slot, Set<String> prefixes) {
+    final String? target = slot.target;
+    final bool first = slot.index == 0;
+    final bool bareOrPrefixed = target == null || prefixes.contains(target);
+    switch (slot.callee) {
+      case 'compute' || 'Future' when first && bareOrPrefixed:
+        return true;
+      case 'run' when first && target == 'Isolate':
+        return true;
+      case 'sync' || 'microtask' when first && target == 'Future':
+        return true;
+      case 'then' when first && target != null:
+        return true;
+    }
+    for (final _ExecutorParam x
+        in _derived[slot.callee] ?? const <_ExecutorParam>[]) {
+      if (slot.index != x.index || slot.label != x.label) continue;
+      // 实例方法认任意**实例**接收者（类型看不见，偏严），但不认导入前缀 / 类名限定的调用
+      // （`shelf_io.serve(handle)` 是别的库的顶层函数，不是本仓同名实例方法）。
+      final bool matches = switch (x) {
+        _ when target == null => true,
+        (container: null, instance: false, index: _, label: _) =>
+          prefixes.contains(target),
+        (container: final String c, instance: false, index: _, label: _) =>
+          target == c,
+        _ => !prefixes.contains(target) && !_looksLikeTypeName(target),
+      };
+      if (matches) return true;
+    }
+    return false;
+  }
+
+  /// 从 [parsed] 派生执行器（见类注释）。
+  static _Executors of(Map<String, _Parsed> parsed) {
+    // 形参声明成扫描面里的类 / mixin / enum / extension type（不是函数类型别名）：那个值不是函数，
+    // 体里同名的 `p(…)` 只能是别的东西（同名成员），不算调用形参。
+    final Set<String> classes = <String>{
+      for (final _Parsed f in parsed.values)
+        for (final CompilationUnitMember d in f.ast.declarations)
+          if (_supertypeClauses(d) case (final String name, _)) name,
+    };
+    final List<_ExecutorCandidate> candidates = <_ExecutorCandidate>[
+      for (final _Parsed f in parsed.values)
+        for (final _ExecutorCandidate c in f.executorCandidates)
+          if (!classes.contains(c.declaredType)) c,
+    ];
+    final Map<String, List<_ExecutorParam>> derived =
+        <String, List<_ExecutorParam>>{};
+    final _Executors out = _Executors._(derived);
+    for (final _SpawnExecutor s in _spawnExecutors) {
+      if (s.index == null) continue;
+      (derived[s.name] ??= <_ExecutorParam>[]).add((
+        container: null,
+        instance: false,
+        index: s.index,
+        label: null,
+      ));
+    }
+    final Set<_ExecutorCandidate> done = <_ExecutorCandidate>{};
+    bool grew = true;
+    while (grew) {
+      grew = false;
+      for (final _ExecutorCandidate c in candidates) {
+        if (done.contains(c) || !c.runsIn(out)) continue;
+        done.add(c);
+        (derived[c.name] ??= <_ExecutorParam>[]).add(c.param);
+        grew = true;
+      }
+    }
+    return out;
+  }
+}
+
+/// 一个可能是执行器的形参：它在声明体里被调用 / 被转交的每一处，带着那一处要经过的位次
+/// （[_Executors] 的派生判据）。
+final class _ExecutorCandidate {
+  _ExecutorCandidate._(
+    this.name,
+    this.param,
+    this.declaredType,
+    this._sites,
+    this._prefixes,
+  );
+
+  final String name;
+  final _ExecutorParam param;
+
+  /// 形参声明的类型名（`Foo` / `Foo<T>` 的 `Foo`；函数类型、没写类型为 null）。
+  final String? declaredType;
+
+  /// 每一处要经过的位次：这一处本身是转交时的那个位次（排在最前），加上从它往外每层闭包交到的位次。
+  /// 有一层闭包没交给任何调用（存进变量 / 字段、局部函数）的那一处不收。
+  final List<List<_ArgSlot>> _sites;
+  final Set<String> _prefixes;
+
+  /// 有一处每个位次都是执行器：形参在这次调用里就跑。
+  bool runsIn(_Executors e) => _sites.any(
+    (List<_ArgSlot> chain) => chain.every((_ArgSlot s) => e.runs(s, _prefixes)),
+  );
+
+  /// [f] 里全部顶层函数 / 方法的形参中，在体里被调用或被转交的那些。
+  static List<_ExecutorCandidate> allIn(_Parsed f) {
+    final Set<String> prefixes = <String>{
+      for (final _Namespace ns in f.imports) ?ns.prefix,
+    };
+    final List<_ExecutorCandidate> out = <_ExecutorCandidate>[];
+    void add(
+      String name,
+      String? container,
+      bool instance,
+      FormalParameterList? params,
+      FunctionBody body,
+    ) {
+      if (params == null || body is EmptyFunctionBody) return;
+      final List<MethodInvocation> calls = _nodesOf<MethodInvocation>(body);
+      final List<Expression> invocations = <Expression>[
+        ...calls,
+        ..._nodesOf<InstanceCreationExpression>(body),
+      ];
+      int index = 0;
+      for (final FormalParameter fp in params.parameters) {
+        final bool named = fp.isNamed;
+        final String? p = fp.name?.lexeme;
+        final _ExecutorParam param = (
+          container: container,
+          instance: instance,
+          index: named ? null : index,
+          label: named ? p : null,
+        );
+        if (!named) index++;
+        if (p == null) continue;
+        final List<List<_ArgSlot>> sites = <List<_ArgSlot>>[
+          for (final MethodInvocation m in calls)
+            if (_invokes(m, p)) ?_closureChain(m, body),
+          for (final Expression call in invocations)
+            for (final (Expression a, _ArgSlot slot) in _argSlotsOf(call))
+              if (a case SimpleIdentifier(:final String name) when name == p)
+                if (_closureChain(call, body) case final List<_ArgSlot> chain)
+                  <_ArgSlot>[slot, ...chain],
+        ];
+        if (sites.isNotEmpty) {
+          out.add(
+            _ExecutorCandidate._(
+              name,
+              param,
+              switch (fp.type) {
+                NamedType(:final Token name) => name.lexeme,
+                _ => null,
+              },
+              sites,
+              prefixes,
+            ),
+          );
+        }
+      }
+    }
+
+    for (final CompilationUnitMember d in f.ast.declarations) {
+      if (d is FunctionDeclaration) {
+        add(
+          d.name.lexeme,
+          null,
+          false,
+          d.functionExpression.parameters,
+          d.functionExpression.body,
+        );
+      }
+    }
+    for (final MethodDeclaration m in f.nodes<MethodDeclaration>()) {
+      add(
+        m.name.lexeme,
+        _containerNameOf(m),
+        !m.isStatic,
+        m.parameters,
+        m.body,
+      );
+    }
+    return out;
+  }
+}
+
+/// [name] 按命名惯例是类型名（首字母大写，可带前导 `_`）：`Isolate.run` 的 `Isolate`。
+bool _looksLikeTypeName(String name) {
+  final String bare = name.replaceFirst(RegExp(r'^_+'), '');
+  return bare.isNotEmpty &&
+      bare[0].toUpperCase() == bare[0] &&
+      bare[0] != bare[0].toLowerCase();
+}
+
+/// [m] 是在调用名为 [p] 的函数值：`p(…)` 或 `p.call(…)`。
+bool _invokes(MethodInvocation m, String p) {
+  final Expression? t = m.target;
+  return t == null
+      ? m.methodName.name == p
+      : t is SimpleIdentifier && t.name == p && m.methodName.name == 'call';
+}
+
+/// [m] 所在的类 / mixin / enum / extension 名；顶层（或匿名 extension）为 null。
+String? _containerNameOf(AstNode m) {
+  for (AstNode? n = m.parent; n != null; n = n.parent) {
+    switch (n) {
+      case ClassDeclaration(:final ClassNamePart namePart) ||
+          EnumDeclaration(:final ClassNamePart namePart) ||
+          ExtensionTypeDeclaration(:final ClassNamePart namePart):
+        return namePart.typeName.lexeme;
+      case MixinDeclaration(:final Token name):
+        return name.lexeme;
+      case ExtensionDeclaration(:final Token? name):
+        return name?.lexeme;
+    }
+  }
+  return null;
+}
+
+/// 从 [node] 往外到 [body] 之间每层闭包交到的位次（由内到外）；有一层闭包没作为实参交出去（存进
+/// 变量 / 字段、局部函数）返回 null。
+List<_ArgSlot>? _closureChain(AstNode node, FunctionBody body) {
+  final List<_ArgSlot> out = <_ArgSlot>[];
+  for (AstNode? n = node.parent; n != null && n != body; n = n.parent) {
+    if (n is FunctionDeclarationStatement) return null;
+    if (n is! FunctionExpression) continue;
+    final AstNode arg = n.parent is NamedArgument ? n.parent! : n;
+    final AstNode? call = arg.parent?.parent;
+    if (arg.parent is! ArgumentList || call == null) return null;
+    _ArgSlot? slot;
+    for (final (Expression a, _ArgSlot s) in _argSlotsOf(call)) {
+      if (identical(a, n)) slot = s;
+    }
+    if (slot == null) return null;
+    out.add(slot);
+  }
+  return out;
+}
+
+/// 经 `Isolate.spawn` 起 isolate 跑交来的函数、再等它回信才结束的执行器（代码里看不到对形参的调用，
+/// [_Executors.of] 派生不出）；[index] 为 null 的是同样把函数型形参交给 `Isolate.spawn`、但**不**等
+/// 结果的声明（起完就返回，跑的失败不回到这次调用）。单一来源：对齐测试要求「把函数型形参交给
+/// `Isolate.spawn` 的声明」（[_spawnForwarders]）恰好是这张表。
+typedef _SpawnExecutor = ({String file, String name, int? index});
+
+const List<_SpawnExecutor> _spawnExecutors = <_SpawnExecutor>[
+  // 与 `Isolate.spawn` 同参同义（另把所有者的退出传给被起的 isolate）：返回起好的 isolate，
+  // entryPoint 跑的失败不回到这次调用。
+  (
+    file: 'packages/fushi_core/lib/src/utils/owned_isolate.dart',
+    name: 'spawnOwnedIsolate',
+    index: null,
+  ),
+  // 「与 `Isolate.run` 同一口径」：以 job 的结果或原错误对象结束。
+  (
+    file: 'packages/fushi_isolate_reply/lib/fushi_isolate_reply.dart',
+    name: 'runIsolateJob',
+    index: 0,
+  ),
+];
+
+/// [parsed] 里把函数型形参（`… Function(…)` 类型或函数型形参）放进 `Isolate.spawn(…)` 实参（含嵌套
+/// 构造）的声明：`文件#名字`。
+Set<String> _spawnForwarders(Map<String, _Parsed> parsed) {
+  final Set<String> out = <String>{};
+  for (final _Parsed f in parsed.values) {
+    if (!f.identifiers.contains('spawn')) continue;
+    for (final MethodInvocation spawn in f.nodes<MethodInvocation>()) {
+      if (spawn.methodName.name != 'spawn') continue;
+      if (spawn.target case SimpleIdentifier(name: 'Isolate')) {
+      } else {
+        continue;
+      }
+      final (String, FormalParameterList?)? owner = _enclosingDeclaration(
+        spawn,
+      );
+      if (owner == null) continue;
+      final (String name, FormalParameterList? params) = owner;
+      final Set<String> used = <String>{
+        for (final SimpleIdentifier id in _nodesOf<SimpleIdentifier>(
+          spawn.argumentList,
+        ))
+          id.name,
+      };
+      if (params?.parameters.any(
+            (FormalParameter fp) =>
+                _isFunctionTyped(fp) && used.contains(fp.name?.lexeme),
+          ) ??
+          false) {
+        out.add('${f.file}#$name');
+      }
+    }
+  }
+  return out;
+}
+
+/// 包住 [node] 的最内层顶层函数 / 方法：名字与形参表。
+(String, FormalParameterList?)? _enclosingDeclaration(AstNode node) {
+  for (AstNode? n = node.parent; n != null; n = n.parent) {
+    switch (n) {
+      case FunctionDeclaration(
+        :final Token name,
+        :final FunctionExpression functionExpression,
+      ):
+        return (name.lexeme, functionExpression.parameters);
+      case MethodDeclaration(
+        :final Token name,
+        :final FormalParameterList? parameters,
+      ):
+        return (name.lexeme, parameters);
+    }
+  }
+  return null;
+}
+
+/// [fp] 的类型是函数类型（`R Function(…)`，可空也算）或它本身是函数型形参（`void f(int x)`）。
+bool _isFunctionTyped(FormalParameter fp) =>
+    fp.functionTypedSuffix != null || fp.type is GenericFunctionType;
+
+/// 一条 `import` / `export`：指向的文件（仓库相对路径）、`show` 名单（没写为 null）、`hide` 名单、
+/// 导入前缀。
+typedef _Namespace = ({
+  String file,
+  Set<String>? show,
+  Set<String> hide,
+  String? prefix,
+});
+
+/// [d] 解析成 [_Namespace]；`dart:` 等扫描面外的返回 null。条件导入只看默认的那个 uri。
+_Namespace? _namespaceOf(String from, NamespaceDirective d, String? prefix) {
+  final String? uri = d.uri.stringValue;
+  if (uri == null || uri.startsWith('dart:')) return null;
+  Set<String>? show;
+  final Set<String> hide = <String>{};
+  for (final Combinator c in d.combinators) {
+    switch (c) {
+      case ShowCombinator(:final NodeList<SimpleIdentifier> shownNames):
+        final Set<String> names = <String>{
+          for (final SimpleIdentifier n in shownNames) n.name,
+        };
+        show = show == null ? names : show.intersection(names);
+      case HideCombinator(:final NodeList<SimpleIdentifier> hiddenNames):
+        hide.addAll(<String>[
+          for (final SimpleIdentifier n in hiddenNames) n.name,
+        ]);
+    }
+  }
+  return (
+    file: _resolveDartUri(from, uri),
+    show: show,
+    hide: hide,
+    prefix: prefix,
+  );
+}
+
+/// [name]（顶层名；静态方法按所在类名）过得了 [ns] 的 `show` / `hide`。
+bool _passes(_Namespace ns, String name) =>
+    (ns.show == null || ns.show!.contains(name)) && !ns.hide.contains(name);
+
+/// [file] 在某个包的 `lib/` 里（`packages/<包>/lib/…`）：包对外的出口所在。
+bool _isPackageLib(String file) =>
+    file.startsWith('packages/') && file.contains('/lib/');
+
+/// [u] 是对外的公开出口：公开的顶层函数、公开类的公开静态方法（按 `类.成员` 调用），或公开类的
+/// 公开构造（默认 / 命名 / 工厂构造，按 `类(` / `类.名字(` 调用）——名字都静态可解析。
+///
+/// 已知盲区：实例方法（含单例上的 `Foo.instance.bar()`）与字段不算出口——接收者的类型要靠类型
+/// 推断才看得见，按名字认会和任何同名成员撞上。这个盲区有过真实漏网（排行榜注入的 `coverHash`
+/// 字段、签名客户端的实例方法），登记为 BUG-5822（收口方向：改用已解析的语法树按元素认出口）。
+bool _isPublicExit(_Parsed file, _Unit u) {
+  if (u.isField || u.name.startsWith('_')) return false;
+  final String? container = u.container;
+  if (container == null) return true;
+  return !container.startsWith('_') &&
+      switch (file.declarationOf(u)) {
+        MethodDeclaration(:final bool isStatic) => isStatic,
+        ConstructorDeclaration() => true,
+        _ => false,
+      };
+}
 
 /// 把 [from]（仓库相对路径）里写的 [uri] 解析成仓库相对路径：相对路径按 [from] 的目录，
 /// `package:fushi/…` → `fushi/lib/…`，`package:<包>/…` → `packages/<包>/lib/…`。
@@ -5516,6 +6400,9 @@ final class _Scan {
   /// 会触发加载的声明（闭包全集）。
   late final _Entries reach = _Entries(libraryOf);
 
+  /// 执行器（[_Executors.of]，[of] 里挂上）。
+  _Executors executors = _Executors.seeds;
+
   /// 其中「拿句柄」的那部分：直接开库的，和声明类型提到句柄类型的。
   late final _Entries acquire = _Entries(libraryOf);
 
@@ -5527,6 +6414,7 @@ final class _Scan {
       'handleTypes: $handleTypes\n'
       'acquire: ${acquire.keys.toList()..sort()}\n'
       'reach only: ${reach.keys.difference(acquire.keys).toList()..sort()}\n'
+      'executors: ${executors.derivedKeys.toList()..sort()}\n'
       'findings:\n${findings.join('\n')}';
 
   static _Scan of(
@@ -5770,43 +6658,141 @@ final class _Scan {
     // 规则 4「兜底 `try` 体会不会触发加载」，不进 [reach] / [acquire]（不变成拿句柄的入口，不影响
     // 规则 1 / 2 / 3）。
     //
-    // 跨库的公开转手（别的库里 `try { publicHelper(); } catch (_) {}`）不在此列：全仓求公开名不动点
-    // 会多出约三百处兜底，是「每个高层兜底都得给加载失败让路」的取舍，挂在拍板台
-    // `design-native-always-rule4-cross-library`，自检里那一例按「应当报」写成待拍板的跳过用例。
+    // 跨库：包（`packages/*/lib/`）里公开的顶层函数 / 公开类的静态方法与构造（[_isPublicExit]），
+    // 在它自己的库里已经会触发库 c 的加载（上面的闭包）——`renderPdfPage` 经
+    // `_encodeInBackground` 用编码库 `fushi_compute`，它自己的兜底只接 `Exception`、把加载失败原样放出去（BUG-5813）。别的库里
+    // **import 了它**（直接导入它所在文件，或经 `export` 转出它的文件；`show` / `hide` 与导入前缀
+    // 照算）的调用方再包一层兜底，同样吞掉那次加载失败：把调用方看得见的出口并进调用方所在库的
+    // 上溯起点，在那个库里照常求不动点，与本库算出的调用方合在同一张表里。调用方自己若也是包里的
+    // 公开出口，再往它的导入方传，直到出口不再增加（`fushi_srs` → `fushi_server` → app 这种链也
+    // 追得到）。可见性按 import 解析，不按名字撞；app（`fushi/lib/`）库之间的公开转手仍不在此列，
+    // 挂在拍板台 `design-native-always-rule4-cross-library`。
+    final _Executors executors = scan.executors = _Executors.of(parsed);
     final Map<String, List<_Parsed>> byLibrary = <String, List<_Parsed>>{};
     for (final _Parsed file in parsed.values) {
       (byLibrary[scan.libraryOf[file.file] ?? file.file] ??= <_Parsed>[]).add(
         file,
       );
     }
+    Set<String> prefixesOf(List<_Parsed> files) => <String>{
+      for (final _Parsed f in files)
+        for (final _Namespace ns in f.imports) ?ns.prefix,
+    };
     final List<Map<String, _Entries>> triggerBy = <Map<String, _Entries>>[
       for (final _AlwaysCrate _ in crates) <String, _Entries>{},
     ];
+    // 每个库里真正「调了会触发库 c 的加载」的本库声明（[triggerBy] 的表按名字记，出口要按声明认）。
+    final List<Map<String, Set<_Unit>>> ownTriggers = <Map<String, Set<_Unit>>>[
+      for (final _AlwaysCrate _ in crates) <String, Set<_Unit>>{},
+    ];
+    // 在库 [library] 里从 [callers] 出发求不动点，新认出的本库声明记进 [ownTriggers]。
+    void grow(int c, String library, _Entries callers) {
+      final Set<_Unit> own = ownTriggers[c][library] ??= <_Unit>{};
+      bool grew = true;
+      while (grew) {
+        grew = false;
+        for (final _Parsed file in byLibrary[library]!) {
+          for (final _Unit u in file.units) {
+            if (own.contains(u)) continue;
+            if (!reachBy[c].refs(file, u.start, u.end, u.container) &&
+                !callers.refs(
+                  file,
+                  u.start,
+                  u.end,
+                  u.container,
+                  callsOnly: true,
+                )) {
+              continue;
+            }
+            own.add(u);
+            callers.add(u);
+            grew = true;
+          }
+        }
+      }
+    }
+
     for (int c = 0; c < crates.length; c++) {
       for (final MapEntry<String, List<_Parsed>> lib in byLibrary.entries) {
         if (!lib.value.any(reachBy[c].mayTouch)) continue;
-        final _Entries callers = _Entries(scan.libraryOf);
-        bool grew = true;
-        while (grew) {
-          grew = false;
-          for (final _Parsed file in lib.value) {
-            for (final _Unit u in file.units) {
-              if (callers.has(u)) continue;
-              if (!reachBy[c].refs(file, u.start, u.end, u.container) &&
-                  !callers.refs(
-                    file,
-                    u.start,
-                    u.end,
-                    u.container,
-                    callsOnly: true,
-                  )) {
-                continue;
-              }
-              if (callers.add(u)) grew = true;
+        final _Entries callers = _Entries(
+          scan.libraryOf,
+          prefixes: prefixesOf(lib.value),
+          executors: executors,
+        );
+        grow(c, lib.key, callers);
+        if (callers.keys.isNotEmpty) triggerBy[c][lib.key] = callers;
+      }
+    }
+    // 包里文件 → 它声明的、会触发库 c 加载的公开出口。
+    Map<String, List<_Unit>> exitsOf(int c) => <String, List<_Unit>>{
+      for (final MapEntry<String, Set<_Unit>> lib in ownTriggers[c].entries)
+        for (final _Unit u in lib.value)
+          if (_isPackageLib(u.file) && _isPublicExit(parsed[u.file]!, u))
+            u.file: <_Unit>[],
+    };
+    for (int c = 0; c < crates.length; c++) {
+      // 已经并进各库上溯起点的出口（按声明），避免重复传播。
+      final Map<String, Set<_Unit>> seeded = <String, Set<_Unit>>{};
+      bool spread = true;
+      while (spread) {
+        spread = false;
+        final Map<String, List<_Unit>> exits = exitsOf(c);
+        for (final MapEntry<String, Set<_Unit>> lib in ownTriggers[c].entries) {
+          for (final _Unit u in lib.value) {
+            if (exits.containsKey(u.file) &&
+                _isPublicExit(parsed[u.file]!, u)) {
+              exits[u.file]!.add(u);
             }
           }
         }
-        if (callers.keys.isNotEmpty) triggerBy[c][lib.key] = callers;
+        if (exits.isEmpty) break;
+        // [ns] 看得见的出口：它指向的文件里的，加上那个文件经 `export` 转出的（逐层套 show / hide）。
+        void visibleThrough(
+          _Namespace ns,
+          List<_Namespace> chain,
+          Set<String> visited,
+          List<_Unit> out,
+        ) {
+          if (!visited.add(ns.file)) return;
+          final List<_Namespace> filters = <_Namespace>[...chain, ns];
+          for (final _Unit u in exits[ns.file] ?? const <_Unit>[]) {
+            final String name = u.container ?? u.name;
+            if (filters.every((_Namespace f) => _passes(f, name))) out.add(u);
+          }
+          for (final _Namespace e
+              in parsed[ns.file]?.exports ?? <_Namespace>[]) {
+            visibleThrough(e, filters, visited, out);
+          }
+        }
+
+        for (final MapEntry<String, List<_Parsed>> lib in byLibrary.entries) {
+          final Set<String> inLibrary = <String>{
+            for (final _Parsed f in lib.value) f.file,
+          };
+          final List<_Unit> visible = <_Unit>[];
+          for (final _Parsed f in lib.value) {
+            for (final _Namespace ns in f.imports) {
+              if (inLibrary.contains(ns.file)) continue;
+              visibleThrough(ns, const <_Namespace>[], <String>{}, visible);
+            }
+          }
+          final Set<_Unit> done = seeded[lib.key] ??= <_Unit>{};
+          final List<_Unit> fresh = <_Unit>[
+            for (final _Unit u in visible)
+              if (!inLibrary.contains(u.file) && done.add(u)) u,
+          ];
+          if (fresh.isEmpty) continue;
+          final _Entries callers = triggerBy[c][lib.key] ??= _Entries(
+            scan.libraryOf,
+            prefixes: prefixesOf(lib.value),
+            executors: executors,
+          );
+          fresh.forEach(callers.add);
+          final int before = ownTriggers[c][lib.key]?.length ?? 0;
+          grow(c, lib.key, callers);
+          if ((ownTriggers[c][lib.key]?.length ?? 0) > before) spread = true;
+        }
       }
     }
 

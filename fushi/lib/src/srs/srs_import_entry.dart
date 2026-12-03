@@ -301,7 +301,7 @@ Future<void> _openSrsTextImport(
     preview = await parseSrsTextFile(path, limit: kSrsTextImportPreviewRows);
     noteTypes = await store.noteTypes();
     decks = await store.deckTree();
-  } catch (e, stack) {
+  } on Exception catch (e, stack) {
     ErrorLogService.instance.log('srsTextImport.parse', e, stack);
     FushiToast.show(
       msg: srsImportFailureMessage(e),

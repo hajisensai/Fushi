@@ -233,6 +233,10 @@ class BackupRestoreService {
         // device's own rows (see summarizeBackupEntries doc).
         peekFailed: needPeek && peek == null,
       );
+    } on NativeLibraryUnavailableError {
+      // 解包跑在 [runIsolateJob] 里，原生 zlib 加载失败以原 Error 带回，属于硬依赖缺失，原样上抛，
+      // 不洗成「空清单」（BUG-5813 复审）。其余兜底待收窄成 `on Exception`（BUG-5816）。
+      rethrow;
     } catch (e, st) {
       debugPrint(
         'BackupRestoreService.summarizeBackupFile failed for $zipPath: $e\n$st',
@@ -291,6 +295,10 @@ class BackupRestoreService {
       } finally {
         db.dispose();
       }
+    } on NativeLibraryUnavailableError {
+      // 原生 zlib（[_extractEntriesStreaming] 的 isolate 解包）加载失败原样上抛，不当成「peek 失败」
+      // （BUG-5813 复审）。其余兜底待收窄成 `on Exception`（BUG-5816）。
+      rethrow;
     } catch (e, st) {
       debugPrint('BackupRestoreService._peekContentRowCounts failed: $e\n$st');
       return null;
@@ -2283,6 +2291,10 @@ class BackupRestoreService {
       } finally {
         await liveDb.customStatement('DETACH DATABASE previewsrc');
       }
+    } on NativeLibraryUnavailableError {
+      // 原生 zlib 加载失败原样上抛，不退回通用确认框（BUG-5813 复审）。其余兜底待收窄成
+      // `on Exception`（BUG-5816）。
+      rethrow;
     } catch (e, st) {
       // Never block the import on a preview failure — fall back to a generic
       // confirm dialog.

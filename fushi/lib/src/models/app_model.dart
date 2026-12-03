@@ -9256,7 +9256,7 @@ class AppModel
           'installed ${report.installed}, settled ${report.settled}',
         );
       }
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       ErrorLogService.instance.log(
         'AppModel._retryDownloadSubtitles',
         e,
@@ -10613,7 +10613,7 @@ class AppModel
       notifyListeners();
       try {
         await _startVideoDownloadPipelineRuntime(launch);
-      } catch (e, stack) {
+      } on Exception catch (e, stack) {
         // 这一代在重建途中开始关闭：不是失败（见 [ensureAnimeDownloadServiceRunning]）。
         if (e is DatabaseSessionClosedException && !session.isOpen) return;
         ErrorLogService.instance.log(
@@ -11598,7 +11598,7 @@ class AppModel
       } on DatabaseWorkCancelledException {
         // 换库 / 关库中断（BUG-5387 审查遗留）不是单本失败：整批停下，计划留待重放。
         rethrow;
-      } catch (_) {
+      } on Exception {
         // 单本导入失败跳过，不影响其它书与计划状态（有成功即算入库）。
       }
     }

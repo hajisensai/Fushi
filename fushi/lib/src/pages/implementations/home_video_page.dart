@@ -2272,7 +2272,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
         owners: owners,
         failedSources: failedSources,
       );
-    } catch (e) {
+    } on Exception catch (e) {
       debugPrint('[home-video] remote video list failed: $e');
       return _RemoteVideoState.failedFor(sources);
     }
@@ -3162,7 +3162,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
         onProgress: (VideoLibraryDeleteProgress p) =>
             _showBatchDeleteProgress(progress, p),
       );
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       // BUG-2754：整批删除抛出（如刮削清理占着操作闸门）不能半截中断、无提示、
       // 卡在多选里——退出多选、刷新到库里真实状态，并把原因告诉用户。逐条失败
       // 不走这里（它们汇总在 result.failed 里，由下方统一提示）。
@@ -5153,7 +5153,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
               await _waitForVideoCardsToUnmount();
             },
           );
-    } on Object catch (error, stack) {
+    } on Exception catch (error, stack) {
       ErrorLogService.instance.log(
         'HomeVideoPage.removeMediaServerWorks',
         error,
@@ -5864,7 +5864,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
           await _waitForVideoCardsToUnmount();
         },
       );
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       // BUG-2754：删除抛出不能无声无息——刷新到真实状态并告知原因。
       ErrorLogService.instance.log('HomeVideoPage.deleteVideo', e, stack);
       if (!mounted) return;
@@ -11944,7 +11944,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
         msg: t.remote_collection_scrape_unavailable,
         severity: ToastSeverity.warning,
       );
-    } on Object catch (e, stack) {
+    } on Exception catch (e, stack) {
       ErrorLogService.instance.log('video.scrapeCollectionForHost', e, stack);
       if (!mounted) return;
       FushiToast.show(

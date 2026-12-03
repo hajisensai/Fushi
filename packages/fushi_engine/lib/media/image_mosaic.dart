@@ -16,6 +16,7 @@ import 'package:fushi_anki/fushi_anki_core.dart' show MiningMosaicRegion;
 import 'package:fushi_compute/fushi_compute.dart';
 import 'package:fushi_engine/media/image_kernels.dart';
 import 'package:image/image.dart' as img;
+import 'package:fushi_core/fushi_core.dart' show ContractError;
 
 /// 马赛克块边长占图像长边的比例：长边 1920 → 40px 一块，糊到看不出细节，又能看出
 /// 大致色块（不至于像一块纯色贴纸）。
@@ -67,7 +68,7 @@ void applyMosaicRgba(
 }) {
   if (regions.isEmpty || width <= 0 || height <= 0) return;
   if (rgba.length != width * height * 4) {
-    throw ArgumentError.value(
+    throw ContractError.value(
       rgba.length,
       'rgba',
       'expected ${width * height * 4} bytes for ${width}x$height',

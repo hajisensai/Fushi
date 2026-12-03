@@ -657,7 +657,7 @@ class VideoLibraryIntake {
             await _create(item, s, uidBase);
       case VideoContentIdentity(:final String? uidBase):
         if (item is! LocalVideoFileAdmission) {
-          throw ArgumentError.value(
+          throw ContractError.value(
             path,
             'item',
             'VideoContentIdentity only identifies local video files',

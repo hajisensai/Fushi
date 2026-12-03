@@ -1007,8 +1007,10 @@ class MangaImporter {
     Map<String, Object?> root,
     String mokuroPath,
   ) {
-    final String title = (root['title'] as String?)?.trim() ?? '';
-    final String volume = (root['volume'] as String?)?.trim() ?? '';
+    final Object? rawTitle = root['title'];
+    final Object? rawVolume = root['volume'];
+    final String title = rawTitle is String ? rawTitle.trim() : '';
+    final String volume = rawVolume is String ? rawVolume.trim() : '';
     final String base = p.basenameWithoutExtension(mokuroPath);
     if (title.isEmpty) return base.isNotEmpty ? base : 'manga';
     if (volume.isNotEmpty && !title.contains(volume)) return '$title $volume';

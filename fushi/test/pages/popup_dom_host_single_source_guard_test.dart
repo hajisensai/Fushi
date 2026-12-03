@@ -1,3 +1,4 @@
+// tests-for-changes: fushi/test/pages/*
 import 'dart:io';
 
 import 'package:path/path.dart' as p;

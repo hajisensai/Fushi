@@ -4062,7 +4062,9 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
         _panelStatus = result.status;
       }
       return result;
-    } on Object catch (error, stack) {
+    } on Exception catch (error, stack) {
+      // 只接读页 / 检测途中的业务失败。`preprocessPanelPageBytes` 用的 fushi_compute 是硬依赖，
+      // 它的加载失败（[Error]，跨 `compute` 原样带回）不是「这页切不出分镜」，原样上抛。
       ErrorLogService.instance.log('MangaFushiPage.detectPanels', error, stack);
       return PanelDetectionResult(
         status: PanelDetectionStatus.failed,

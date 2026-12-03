@@ -32,25 +32,55 @@ fi
 # Without a registration git falls back to its built-in line merge for the file.
 #   fushi-i18n-json   fushi/lib/i18n/*.i18n.json, merged by key
 #   fushi-bugs-index  docs/BUGS.md, merged by index row (count line regenerated)
-git config merge.fushi-i18n-json.name "Fushi i18n JSON key-level merge"
-git config merge.fushi-i18n-json.driver "sh tool/git_hooks/i18n_merge_driver.sh %O %A %B"
-git config merge.fushi-bugs-index.name "Fushi BUGS.md index row-level merge"
-git config merge.fushi-bugs-index.driver "sh tool/git_hooks/bugs_index_merge_driver.sh %O %A %B"
+#
+# `git config` rewrites the whole shared config file on every write (through
+# config.lock and a rename), so installers running side by side (parallel
+# setup_worktree.ps1) make each other's reads fail; a value that is already
+# right is therefore not written again (each key and value stays spelled out
+# literally: the guards read them from this file).
+config_differs() { [ "$(git config --get "$1" || true)" != "$2" ]; }
+if config_differs merge.fushi-i18n-json.name "Fushi i18n JSON key-level merge"; then
+  git config merge.fushi-i18n-json.name "Fushi i18n JSON key-level merge"
+fi
+if config_differs merge.fushi-i18n-json.driver "sh tool/git_hooks/i18n_merge_driver.sh %O %A %B"; then
+  git config merge.fushi-i18n-json.driver "sh tool/git_hooks/i18n_merge_driver.sh %O %A %B"
+fi
+if config_differs merge.fushi-bugs-index.name "Fushi BUGS.md index row-level merge"; then
+  git config merge.fushi-bugs-index.name "Fushi BUGS.md index row-level merge"
+fi
+if config_differs merge.fushi-bugs-index.driver "sh tool/git_hooks/bugs_index_merge_driver.sh %O %A %B"; then
+  git config merge.fushi-bugs-index.driver "sh tool/git_hooks/bugs_index_merge_driver.sh %O %A %B"
+fi
 echo "OK merge drivers registered (fushi-i18n-json, fushi-bugs-index)"
 
 hooks=$(git rev-parse --path-format=absolute --git-path hooks)
 mkdir -p "$hooks"
 
 # install_block <hook name> <label> <begin marker> <end marker> <block>
+#
+# The hooks directory is shared by every worktree on the machine, and several
+# worktrees may run this installer at the same time (setup_worktree.ps1 in
+# parallel agents) while another one's git is running the very hook being
+# rewritten. So the hook file is never written in place: the new content is
+# composed in a private temporary file next to it (same directory, so the
+# rename stays on one file system) and, only when it differs from the current
+# hook, made executable and renamed over it -- a rename replaces the directory
+# entry in one step, so a concurrent `git checkout` runs either the old or the
+# new hook, never half of one. Identical content is left untouched (no rename,
+# no mtime change). Two installers racing each rename a complete file; the last
+# one wins, and both composed it from the same tracked block.
+# Guard: fushi/test/tools/git_hooks_install_atomic_test.dart.
 install_block() {
   f="$hooks/$1"
   label=$2
   begin=$3
   end=$4
   block=$5
+  tmp="$f.fushi-tmp.$$"
   if [ ! -f "$f" ]; then
-    printf '#!/bin/sh\n%s\n' "$block" > "$f"
-    chmod +x "$f"
+    printf '#!/bin/sh\n%s\n' "$block" > "$tmp"
+    chmod +x "$tmp"
+    mv -f "$tmp" "$f"
     echo "OK $f: created with the fushi $label block"
     return 0
   fi
@@ -62,7 +92,6 @@ install_block() {
       return 0
       ;;
   esac
-  tmp="$f.fushi-tmp.$$"
   {
     echo "$first"
     echo "$block"
@@ -76,13 +105,22 @@ install_block() {
     rm -f "$tmp"
     echo "OK $f: fushi $label block up to date"
   else
-    cat "$tmp" > "$f"
-    rm -f "$tmp"
-    chmod +x "$f"
+    chmod +x "$tmp"
+    mv -f "$tmp" "$f"
     echo "OK $f: fushi $label block written (other lines kept)"
   fi
 }
 
+# The gen-i18n block is the one entry every worktree on the machine shares,
+# while the script it calls comes from whatever tree was just checked out --
+# possibly a ref whose gen_i18n.sh still starts Dart through the Flutter
+# launcher with git's GIT_DIR & co. inherited (which rewrites the shared SDK's
+# version cache, BUG-5749). So the block itself drops git's repository-local
+# variables (`git rev-parse --local-env-vars`, git's own list) before calling
+# anything, in a subshell: the hook's own lines after the block still see them.
+# A hook runs at the top of the worktree, so the script finds the repository
+# from its working directory. Re-running this installer (setup_worktree.ps1 /
+# bootstrap.sh) replaces an older block in place.
 begin='# >>> fushi gen-i18n (tool/git_hooks/install.sh rewrites this block) >>>'
 end='# <<< fushi gen-i18n <<<'
 for name in post-checkout post-merge; do
@@ -90,7 +128,11 @@ for name in post-checkout post-merge; do
 $begin
 _fushi_gen_i18n="\$(git rev-parse --show-toplevel 2>/dev/null)/tool/git_hooks/gen_i18n.sh"
 if [ -f "\$_fushi_gen_i18n" ]; then
-  sh "\$_fushi_gen_i18n" $name "\$@"
+  if _fushi_git_vars=\$(git rev-parse --local-env-vars) && [ -n "\$_fushi_git_vars" ]; then
+    (unset \$_fushi_git_vars; sh "\$_fushi_gen_i18n" $name "\$@")
+  else
+    echo "fushi gen-i18n ($name): git rev-parse --local-env-vars failed; strings.g.dart NOT regenerated -- run: dart fushi/tool/gen_i18n.dart" >&2
+  fi
 fi
 $end
 EOF

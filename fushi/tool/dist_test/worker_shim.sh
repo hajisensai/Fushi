@@ -701,7 +701,7 @@ GIT_ENV_PROXY='HTTP_PROXY HTTPS_PROXY ALL_PROXY NO_PROXY'
 
 # $1 (a variable name) is one of GIT_ENV_PROXY, in any case. No process
 # per call: sgit asks it of every variable of the environment.
-git_proxy_name() {
+proxy_env_name() {
   local p hit=1 was=
   shopt -q nocasematch && was=1
   shopt -s nocasematch
@@ -719,11 +719,11 @@ sgit() {
     [ -n "${!v:-}" ] && keep+=("$v=${!v}")
   done
   for v in $(compgen -e); do
-    git_proxy_name "$v" && keep+=("$v=${!v}")
+    proxy_env_name "$v" && keep+=("$v=${!v}")
   done
   load_prepare_env
   for kv in ${prep_env[@]+"${prep_env[@]}"}; do
-    git_proxy_name "${kv%%=*}" && keep+=("$kv")
+    proxy_env_name "${kv%%=*}" && keep+=("$kv")
   done
   env -i "${keep[@]}" GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null \
     GIT_TERMINAL_PROMPT=0 \

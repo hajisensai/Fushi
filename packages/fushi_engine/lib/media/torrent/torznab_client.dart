@@ -799,7 +799,7 @@ class TorznabClient
             ? 'downloaded metainfo hash does not match search result'
             : 'downloaded file is not valid torrent metainfo',
       );
-    } on Object catch (error) {
+    } on Exception catch (error) {
       throw ExternalProviderFailure.fromException(
         providerId: 'torznab:${candidate.config.id}',
         operation: 'resolve',
