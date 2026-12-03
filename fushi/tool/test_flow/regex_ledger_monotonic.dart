@@ -2,7 +2,7 @@
 // ——账本 `regexDartSourceCaptureLedger` 与豁免表 `_notDartSource`——相对基线「只随判据
 // 收紧而升」（#4830 第六、七审）。
 //
-//   cd fushi && dart tool/test_flow/regex_ledger_monotonic.dart <基线提交>
+//   cd fushi && dart run tool/test_flow/regex_ledger_monotonic.dart <基线提交> [--head <提交>]
 //
 // 基线：PR 传 base 分支的提交（github.event.pull_request.base.sha），推 develop / main
 // 传推送前的尖端（github.event.before），本机 pre_push_check 传与上游的 merge-base。实际
@@ -324,13 +324,23 @@ void main() {
 ''';
 
 Future<void> main(List<String> args) async {
-  if (args.length != 1 || args.single.trim().isEmpty) {
+  // `--head <提交>`：表与 HEAD 版判据取那个提交（默认 HEAD）；扫描的仍是工作树。只供
+  // 不动工作树地核验变异（判据 / 表的改动不改变被扫的 test/ 树时）。
+  final int headFlag = args.indexOf('--head');
+  final String head = headFlag >= 0 && headFlag + 1 < args.length
+      ? args[headFlag + 1]
+      : 'HEAD';
+  final List<String> positional = <String>[
+    for (int i = 0; i < args.length; i++)
+      if (i != headFlag && i != headFlag + 1 || headFlag < 0) args[i],
+  ];
+  if (positional.length != 1 || positional.single.trim().isEmpty) {
     _fail(
-      '用法：cd fushi && dart tool/test_flow/regex_ledger_monotonic.dart <基线提交>'
-      '（CI：PR 的 base.sha / push 的 before；本机：与上游的 merge-base）',
+      '用法：cd fushi && dart run tool/test_flow/regex_ledger_monotonic.dart <基线提交> '
+      '[--head <提交>]（CI：PR 的 base.sha / push 的 before；本机：与上游的 merge-base）',
     );
   }
-  final String requested = args.single.trim();
+  final String requested = positional.single.trim();
   if (RegExp(r'^0+$').hasMatch(requested)) {
     _fail(
       '基线是全 0（新建分支的第一次推送）：没有可比的基线，不放行。'
@@ -349,7 +359,7 @@ Future<void> main(List<String> args) async {
     '$requested^{commit}',
   ], root);
   final ProcessResult mb = known.exitCode == 0
-      ? _git(<String>['merge-base', requested, 'HEAD'], root)
+      ? _git(<String>['merge-base', requested, head], root)
       : known;
   if (mb.exitCode != 0) {
     _fail(
@@ -364,10 +374,10 @@ Future<void> main(List<String> args) async {
     return r.exitCode == 0 ? '${r.stdout}' : null;
   }
 
-  final String range = '${base.substring(0, 10)}..HEAD';
-  final TableRead ledger = readLedger(at('HEAD', ledgerFile), strict: true);
+  final String range = '${base.substring(0, 10)}..$head';
+  final TableRead ledger = readLedger(at(head, ledgerFile), strict: true);
   final TableRead exemptions = readExemptions(
-    at('HEAD', guardFile),
+    at(head, guardFile),
     strict: true,
   );
   final List<String> shape = <String>[
@@ -406,7 +416,7 @@ Future<void> main(List<String> args) async {
     );
     final JudgeTally headTally = await _runJudge(
       'HEAD',
-      (String path) => at('HEAD', path),
+      (String path) => at(head, path),
       work,
       root,
     );

@@ -8,7 +8,6 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../../tool/test_flow/regex_ledger_monotonic.dart';
-import '../helpers/dart_resolved_tree.dart';
 import '../helpers/dart_source_regex_scan.dart';
 import 'regex_dart_source_capture_ledger.dart';
 
@@ -1053,7 +1052,7 @@ Future<String> snapshot(Runner git) async {
     });
 
     const String ledger =
-        "const Map<String, int> regexDartSourceCaptureLedger = <String, int>{\n"
+        'const Map<String, int> regexDartSourceCaptureLedger = <String, int>{\n'
         "  'test/a.dart': 1,\n"
         '};\n';
     const String guard =

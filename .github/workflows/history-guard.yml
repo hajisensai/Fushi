@@ -138,4 +138,4 @@ jobs:
           FUSHI_CI_EFFECT: none
           # PR：base 分支的提交；push：推送前的尖端（全 0 的新分支判红，见脚本）。
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
-        run: dart tool/test_flow/regex_ledger_monotonic.dart "$BASE_SHA"
+        run: dart run tool/test_flow/regex_ledger_monotonic.dart "$BASE_SHA"
