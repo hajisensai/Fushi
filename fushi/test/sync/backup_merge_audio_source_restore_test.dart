@@ -1,14 +1,13 @@
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:fushi/src/storage/app_layout_step.dart';
 import 'package:fushi/src/sync/backup_service.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
-import 'temp_dir_cleanup.dart';
+
 import '../helpers/app_prefs_host_context.dart';
 import '../helpers/test_storage_roots.dart';
+import 'temp_dir_cleanup.dart';
 
 /// Regression: a MERGE import used to drop the audio-source registry prefs
 /// (`audio_source_configs` / `local_audio_dbs`) because "preferences are device
@@ -17,6 +16,10 @@ import '../helpers/test_storage_roots.dart';
 /// were copied yet left orphaned and "音频来源" silently never restored. The
 /// merge now adopts the backup's audio-source prefs when the device has none,
 /// and re-homes the embedded paths onto this device's support dir.
+///
+/// 第 3 批 D2-backup 起两个偏好里的路径存逻辑路径（`fushi-root://support/…`），`.db` 落回本机
+/// support 根，换设备不改写就解析到本机。两台设备各自登记受管根，库用带 app 偏好登记表的
+/// 上下文开（写入 / 读出边界按形态换算，与生产宿主一致）。
 void main() {
   test('MERGE restores audio-source prefs + re-homes their paths', () async {
     // ── source "device": one local-audio DB + its registry prefs ──────
@@ -35,8 +38,16 @@ void main() {
       ..parent.createSync(recursive: true)
       ..writeAsStringSync('LADB');
     final String srcLadbJson = srcLadb.replaceAll(r'\', r'\\');
+    addTearDown(restoreEmptyTestStorageRoots);
+    registerTestStorageRoots(
+      documents: p.join(srcRoot.path, 'documents'),
+      support: srcDbDir,
+    );
 
-    final FushiDatabase src = FushiDatabase.forTestingDirectory(srcDbDir);
+    final FushiDatabase src = FushiDatabase.forTestingDirectory(
+      srcDbDir,
+      hostContext: appPrefsTestHostContext(),
+    );
     await src.setPref(
       'local_audio_dbs',
       's:[{"path":"$srcLadbJson","displayName":"x","enabled":true}]',
@@ -66,7 +77,14 @@ void main() {
     addTearDown(() => cleanupTempDir(curRoot));
     final String curDbDir = p.join(curRoot.path, 'support');
     Directory(curDbDir).createSync(recursive: true);
-    final FushiDatabase seed = FushiDatabase.forTestingDirectory(curDbDir);
+    registerTestStorageRoots(
+      documents: p.join(curRoot.path, 'documents'),
+      support: curDbDir,
+    );
+    final FushiDatabase seed = FushiDatabase.forTestingDirectory(
+      curDbDir,
+      hostContext: appPrefsTestHostContext(),
+    );
     await seed.setPref('local_audio_dbs', 's:[]');
     await seed.setPref('audio_source_configs', 'j:[]');
     await seed.close();
@@ -82,10 +100,15 @@ void main() {
       zipPath: zip,
     );
 
-    final FushiDatabase cur = FushiDatabase.forTestingDirectory(curDbDir);
+    final FushiDatabase cur = FushiDatabase.forTestingDirectory(
+      curDbDir,
+      hostContext: appPrefsTestHostContext(),
+    );
     addTearDown(cur.close);
-    final String? audioCfg = await cur.getPref('audio_source_configs');
-    final String? localAudio = await cur.getPref('local_audio_dbs');
+    // 低层读口交库内形态；按本机路径断言经同一个读出换算。
+    final PrefsCore prefs = cur.fixedPrefsCore(await cur.getAllPrefs());
+    final String? audioCfg = prefs.rawOf('audio_source_configs');
+    final String? localAudio = prefs.rawOf('local_audio_dbs');
 
     // The registry prefs are restored (were empty placeholders before).
     expect(audioCfg, isNotNull);
@@ -159,145 +182,5 @@ void main() {
     final String? audioCfg = await cur.getPref('audio_source_configs');
     expect(audioCfg, contains('DEVICE_OWN'));
     expect(audioCfg, isNot(contains('FROM_BACKUP')));
-  });
-
-  test('d2/layout_app 做完后再合并一份 v182 形态的包：副本落库目录、登记指库目录，'
-      '重启（步骤 finish 再跑）后仍能解析到文件', () async {
-    // ── 源：v182 的登记形态——路径指源设备 support 顶层（包里条目 localAudio/<名> 与
-    //    v182 包同形）。──
-    final Directory srcRoot = await Directory.systemTemp.createTemp(
-      'aud182_src_',
-    );
-    addTearDown(() => cleanupTempDir(srcRoot));
-    final String srcDbDir = p.join(srcRoot.path, 'support');
-    final String srcLadb = p.join(
-      srcDbDir,
-      'local_audio',
-      'local_audio_123.db',
-    );
-    File(srcLadb)
-      ..parent.createSync(recursive: true)
-      ..writeAsStringSync('LADB');
-    final String v182Path = p.join(srcDbDir, 'local_audio_123.db');
-    final FushiDatabase src = FushiDatabase.forTestingDirectory(srcDbDir);
-    await src.setPref(
-      'local_audio_dbs',
-      PrefCodec.encode(
-        jsonEncode(<Map<String, Object?>>[
-          <String, Object?>{
-            'path': v182Path,
-            'displayName': 'x',
-            'enabled': true,
-          },
-        ]),
-      ),
-    );
-    await src.setPref(
-      'audio_source_configs',
-      PrefCodec.encode(<Map<String, Object?>>[
-        <String, Object?>{
-          'kind': 'localAudio',
-          'enabled': true,
-          'label': 'x',
-          'path': v182Path,
-        },
-      ]),
-    );
-    final String zip = p.join(srcRoot.path, 'b.zip');
-    await BackupService(
-      db: src,
-      dbDirectory: srcDbDir,
-      appVersion: '2.0.0',
-    ).createBackup(zip);
-    await src.close();
-
-    // ── 本机：布局步骤已做完（自己的副本在库目录，登记是逻辑路径）。──
-    final Directory curRoot = await Directory.systemTemp.createTemp(
-      'aud182_cur_',
-    );
-    addTearDown(() => cleanupTempDir(curRoot));
-    final String curDbDir = p.join(curRoot.path, 'support');
-    final String libDir = p.join(curDbDir, 'local_audio');
-    final String own = p.join(libDir, 'local_audio_999.db');
-    File(own)
-      ..parent.createSync(recursive: true)
-      ..writeAsStringSync('OWN');
-    registerTestStorageRoots(
-      documents: p.join(curRoot.path, 'docs'),
-      support: curDbDir,
-    );
-    addTearDown(restoreEmptyTestStorageRoots);
-    final FushiDatabase seed = FushiDatabase.forTestingDirectory(
-      curDbDir,
-      hostContext: appPrefsTestHostContext(),
-    );
-    await seed.setPref(
-      'local_audio_dbs',
-      PrefCodec.encode(
-        jsonEncode(<Map<String, Object?>>[
-          <String, Object?>{'path': own, 'displayName': 'own', 'enabled': true},
-        ]),
-      ),
-    );
-    await seed.close();
-
-    await BackupRestoreService.mergeRestoreBackup(
-      dbDirectory: curDbDir,
-      zipPath: zip,
-    );
-
-    // 重启：执行器对已完成的宿主步骤只调 finish。
-    await AppLayoutStep(
-      supportDirectory: Directory(curDbDir),
-      platformSupportDirectory: Directory(p.join(curRoot.path, 'platform')),
-      removeRetiredIconPathPref: () async {},
-    ).finish();
-
-    expect(
-      File(p.join(libDir, 'local_audio_123.db')).readAsStringSync(),
-      'LADB',
-    );
-    expect(
-      Directory(
-        curDbDir,
-      ).listSync().whereType<File>().map((File f) => p.basename(f.path)),
-      isNot(contains(startsWith('local_audio_'))),
-      reason: 'support 顶层不再有副本',
-    );
-    final FushiDatabase cur = FushiDatabase.forTestingDirectory(
-      curDbDir,
-      hostContext: appPrefsTestHostContext(),
-    );
-    addTearDown(cur.close);
-    final PrefsCore prefs = cur.fixedPrefsCore(await cur.getAllPrefs());
-    final List<String> paths = <String>[
-      for (final dynamic e
-          in jsonDecode(
-                PrefCodec.decode<String>(prefs.rawOf('local_audio_dbs')!, '[]'),
-              )
-              as List<dynamic>)
-        (e as Map<String, dynamic>)['path'] as String,
-    ];
-    expect(paths.map(p.basename), <String>[
-      'local_audio_999.db',
-      'local_audio_123.db',
-    ]);
-    for (final String path in paths) {
-      expect(p.equals(p.dirname(path), libDir), isTrue, reason: path);
-      expect(File(path).existsSync(), isTrue, reason: path);
-    }
-    final List<dynamic> cfgs =
-        jsonDecode(prefs.rawOf('audio_source_configs')!.substring(2))
-            as List<dynamic>;
-    final String cfgPath =
-        cfgs.cast<Map<String, dynamic>>().firstWhere(
-              (Map<String, dynamic> e) => e['kind'] == 'localAudio',
-            )['path']
-            as String;
-    expect(
-      p.equals(cfgPath, p.join(libDir, 'local_audio_123.db')),
-      isTrue,
-      reason: cfgPath,
-    );
   });
 }

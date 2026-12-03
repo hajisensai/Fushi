@@ -901,7 +901,6 @@ void main() {
       db: srcDb,
       dbDirectory: srcDbDir,
       appVersion: '1.0.0',
-      booksRootDirectory: srcBooks,
     ).createBackup(zipPath);
     await srcDb.close();
 
@@ -922,7 +921,6 @@ void main() {
     await BackupRestoreService.restoreBackup(
       dbDirectory: dstDbDir,
       zipPath: zipPath,
-      booksRootDirectory: p.join(temp.path, 'dst-books'),
     );
 
     final String expected = p.join(dstRoot, 'manga', 'mihon-k');

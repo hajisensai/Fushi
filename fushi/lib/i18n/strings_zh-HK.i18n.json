@@ -1811,6 +1811,7 @@
   "backup_export_videos_all": "全部影片",
   "backup_export_videos_selected": "已選 $count 個影片",
   "backup_exporting": "正在建立備份…",
+  "backup_format_newer": "This backup was made by a newer version of the app (backup format $version). Please update first.",
   "backup_import": "匯入備份",
   "backup_import_confirm": "此操作會用 $date 的備份取代所有目前資料。\\n\\n共 $bookCount 本書、$statsCount 條統計記錄。\\n\\n還原後 App 將會重新啟動。",
   "backup_import_confirm_title": "還原備份？",

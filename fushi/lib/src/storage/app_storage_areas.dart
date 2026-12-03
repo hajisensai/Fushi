@@ -833,6 +833,32 @@ enum AppStorageArea implements StorageArea {
     deletabilityOverride: StorageEntryDeletability.no,
   ),
 
+  /// 覆盖导入暂存的包内库 `<support>/fushi.db.restore-src`：备份里的主库先解到这里、迁到
+  /// 当前 schema（格式 1 的包按源设备根做 v183），迁好了才改名换进主库；换进去之前崩掉
+  /// 留下的由启动恢复清掉（第 3 批 D2-backup）。
+  restoreSourceDatabase(
+    id: 'restore_source_database',
+    root: StorageRootId.support,
+    relativePath: '$fushiDatabaseFileName.restore-src',
+    category: StorageCategoryId.database,
+    lifecycle: StorageLifecycle.derived,
+    deletabilityOverride: StorageEntryDeletability.no,
+  ),
+
+  /// 覆盖导入时本机旧库的回灌副本 `<support>/fushi.db.restore-local`：与
+  /// `pre-restore.bak` 同一份内容，但 `fushi-src://<来源 id>` 已换成换进来的库的来源 id；
+  /// 设备本地表、设置层、档案、内容注册表偏好、保留的设备本地偏好、词典表的回灌与启动恢复
+  /// 都只读它（`pre-restore.bak` 本体原样留作覆盖前快照）。待恢复标记在时归启动恢复，标记
+  /// 不在时是残留、由启动恢复清掉（第 3 批 D2-backup）。
+  restoreLocalLayer(
+    id: 'restore_local_layer',
+    root: StorageRootId.support,
+    relativePath: '$fushiDatabaseFileName.restore-local',
+    category: StorageCategoryId.database,
+    lifecycle: StorageLifecycle.derived,
+    deletabilityOverride: StorageEntryDeletability.no,
+  ),
+
   /// 覆盖导入动手前验备份库 schema 版本用的探针副本 `<support>/fushi.db.restore-probe`
   /// （只解出库文件头那一段，验完就删；崩在中途才留得下来）。
   restoreSchemaProbe(
@@ -1502,8 +1528,9 @@ enum AppStorageArea implements StorageArea {
 
 /// 备份恢复整树覆盖导入的目标区域（`BackupRestoreService.restoreBackup` 把归档里的
 /// 对应目录树换进去）。每个目标旁边会出现 [TreeImportStaging] 的两个同级暂存目录，
-/// 登记表从这张表派生它们（[TreeImportStagingArea]）；`backup_tree_import_targets_test.dart`
-/// 钉住生产调用点传给恢复的根都在这张表里。
+/// 登记表从这张表派生它们（[TreeImportStagingArea]）。恢复的落点由备份的
+/// `BackupArchiveTree` 从区域派生（不收调用方传的根）；`backup_tree_import_targets_test.dart`
+/// 钉住这张表与它的整树替换目标一致。
 const List<StorageArea> kTreeImportTargetAreas = <StorageArea>[
   EngineStorageArea.epubBooks,
   EngineStorageArea.audiobooks,

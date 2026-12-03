@@ -41,6 +41,8 @@
 | BUG | 修复 | 测试 | 标题 |
 |---|:--:|:--:|---|
 | [BUG-5828](bugs/BUG-5828-v183-pending-segment-gate-test-premise-gone.md) | 🚧 | 🚧 | v183-pending-segment-gate-test-premise-gone |
+| [BUG-5821](bugs/BUG-5821-b3-remote-graphic-subtitle-temp-name-guard.md) | 🚧 | 🚧 | integration/batch3 守卫红：video_fushi/subtitle.part.dart 的远端图形字幕临时文件名在 tempDirectory 下手拼 |
+| [BUG-5820](bugs/BUG-5820-b3-server-host-context-scratch-root-unregistered.md) | 🚧 | 🚧 | integration/batch3 守卫红：fushi_server 的 server_database_host_context.dart 直接取 scratchRootDirectory 未登记 |
 | [BUG-5825](bugs/BUG-5825-audiobook-persist-dir-second-deleter.md) | 🚧 | 🚧 | audiobook-persist-dir-second-deleter |
 | [BUG-5824](bugs/BUG-5824-remote-graphic-subtitle-temp-handjoin.md) | 🚧 | 🚧 | remote-graphic-subtitle-temp-handjoin |
 | [BUG-5819](bugs/BUG-5819-b3-integration-stale-guards.md) | 🚧 | 🚧 | b3-integration-stale-guards |

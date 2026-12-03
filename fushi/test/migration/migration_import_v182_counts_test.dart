@@ -6,6 +6,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/migration/migration_exporter.dart';
 import 'package:fushi/src/migration/migration_importer.dart';
 import 'package:fushi/src/migration/migration_manifest.dart';
+import 'package:fushi/src/prefs/fushi_pref_registry.dart';
+import 'package:fushi/src/storage/app_database_host_context.dart';
 import 'package:fushi/src/sync/backup_service.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
@@ -79,6 +81,7 @@ Future<void> _zipBatch({
       createdAt: DateTime.utc(2026, 11, 1),
       bookCount: 0,
       statsCount: 0,
+      formatVersion: 1,
       videoFiles: <String, String>{
         for (final String path in videoPaths)
           path: 'videos/${p.basename(path)}',
@@ -102,19 +105,29 @@ Future<void> _zipBatch({
 /// 用例按迁移页的真实顺序走：清单 → `mergeRestoreBackup`（`onSourceMigrated` 数合并源）→
 /// 聚合期望 → 校验活库。
 ///
-/// 第 3 批各段落齐之前，生产开库上下文（`mergeRestoreBackup` 开包内库用的 backupBlob）对
-/// 真实旧库抛 `Batch3IncompleteError`。所以交给 `mergeRestoreBackup` 的包内库先用测试开库
-/// 上下文（未落地的段按空操作）迁到当前 schema，等同于它第 2 步产出的合并源；清单仍按
-/// v182 原样的那份归档算（老包导出时就是这么记的）。PendingSegment 清空后去掉预迁那一步，
-/// 直接拿 v182 原包走 `mergeRestoreBackup`（BUG-5795）。
+/// v182 原包直接交给 `mergeRestoreBackup`，由它自己把包内库迁到当前 schema（格式 1：按包里
+/// 记录的源设备根做 v183，随包视频的键用同一个换算器归一）。第 3 批各段落齐之前，生产开库
+/// 上下文对真实旧库抛 `Batch3IncompleteError`，所以开包内库的上下文换成测试上下文（未落地的段
+/// 按空操作），其余（根表、偏好登记、旧容器提示）与生产的 backupBlob 一致
+/// （[BackupRestoreService.debugBackupBlobHostContext]）。PendingSegment 清空后去掉这个替换
+/// （BUG-5795）。
 void main() {
   late Directory tmp;
 
   setUp(() {
     tmp = Directory.systemTemp.createTempSync('fushi_migration_v182_counts_');
+    BackupRestoreService.debugBackupBlobHostContext =
+        (StorageRootTable roots) => DatabaseHostContext.forTests(
+          resolveRoots: () async => roots,
+          prefRegistry: kFushiPrefRegistry,
+          legacyHints: AppDatabaseHostContexts.backupBlobLegacyHints,
+        );
   });
 
-  tearDown(() => cleanupTempDir(tmp));
+  tearDown(() async {
+    BackupRestoreService.debugBackupBlobHostContext = null;
+    await cleanupTempDir(tmp);
+  });
 
   test('v182 导出包：按迁移后合并源计数校验通过（清单旧口径会误判）', () async {
     // 老包导出的 core 批：包里是 v182 发版库原样（含漫画书的 reader_positions 行）。
@@ -132,15 +145,14 @@ void main() {
     } finally {
       v182.close();
     }
-    final String v182ZipPath = p.join(tmp.path, 'v182_core.zip');
-    await _zipBatch(
-      dbPath: srcDb,
-      zipPath: v182ZipPath,
-      videoPaths: videoPaths,
+    final String zipPath = p.join(
+      tmp.path,
+      MigrationExporter.archiveNameFor(MigrationBatch.core),
     );
+    await _zipBatch(dbPath: srcDb, zipPath: zipPath, videoPaths: videoPaths);
     final MigrationManifest manifest =
         await MigrationManifest.computeForArchive(
-          archivePath: v182ZipPath,
+          archivePath: zipPath,
           batchName: MigrationBatch.core.name,
           sourcePackage: 'app.hibiki.reader',
           sourceAppVersion: 'v3.4.2',
@@ -148,28 +160,6 @@ void main() {
           archiveContainsDb: true,
         );
     expect(manifest.sourceSchemaVersion, 182);
-
-    // 同一份库迁到当前 schema（测试开库上下文），再打成交给合并的归档。
-    final FushiDatabase migrate = FushiDatabase.forTestingDirectory(
-      srcDir.path,
-    );
-    await migrate.customSelect('SELECT 1').get();
-    await migrate.close();
-    final sqlite.Database settle = sqlite.sqlite3.open(srcDb);
-    try {
-      expect(
-        settle.select('PRAGMA user_version').first.values.first,
-        greaterThan(182),
-      );
-      settle.execute('PRAGMA wal_checkpoint(TRUNCATE)');
-    } finally {
-      settle.close();
-    }
-    final String zipPath = p.join(
-      tmp.path,
-      MigrationExporter.archiveNameFor(MigrationBatch.core),
-    );
-    await _zipBatch(dbPath: srcDb, zipPath: zipPath, videoPaths: videoPaths);
 
     // 新装机器上的活库：当前 schema、空库。
     final Directory dbDir = Directory(p.join(tmp.path, 'support'))

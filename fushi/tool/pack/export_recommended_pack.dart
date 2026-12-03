@@ -12,8 +12,8 @@
 // 通过环境变量注入路径，未设 [_kDbCopyDirEnv] 时整体 skip（不打扰 CI / 全量测试）：
 //
 //   FUSHI_PACK_DB_COPY_DIR  主库**副本**所在目录（FushiDatabase 在这里开库）
-//   FUSHI_PACK_DB_DIRECTORY 真实 support 目录（读 local_audio/ 下的副本 + 写进 meta
-//                           的 localAudioRoot；导入侧靠它重定基址，必须是真值）
+//   FUSHI_PACK_DB_DIRECTORY 真实 support 目录（读 local_audio/ 下的副本；库里的注册项是
+//                           逻辑路径 `fushi-root://support/local_audio/…`，导入侧按本机根解析）
 //   FUSHI_PACK_DICT_DIR     dictionaryResources 目录
 //   FUSHI_PACK_OUTPUT       输出 zip 路径
 //   FUSHI_PACK_APP_VERSION  写进 backup_meta.json 的 appVersion
@@ -22,7 +22,7 @@
 //
 // 为什么 db 和 dbDirectory 分开指：活库正被 app 占用，直接开会触发 drift 迁移，
 // 是毁库红线。所以主库开在副本上，而 dbDirectory 仍指真实 support 目录——它只被
-// 用来枚举本地音频文件和记录源设备根路径（`_dbPath` 仅在 VACUUM INTO 失败的回退
+// 用来枚举本地音频文件（`_dbPath` 仅在 VACUUM INTO 失败的回退
 // 分支才会被读，那条路径会打印 `VACUUM INTO failed`，调用方应据此判失败）。
 import 'dart:io';
 
@@ -85,11 +85,24 @@ void main() {
       }
       await sanitizeRecommendedPackDatabase(db);
 
+      // 备份按存储区域登记表派生内容树的目录（`BackupArchiveTree`），不收调用方传的
+      // 目录：词典资源目录是 `<documents>/dictionaryResources`，按它登记 documents 根。
+      if (p.basename(dictDirectory) != BackupArchiveTree.dictionaries.prefix) {
+        throw StateError(
+          '$_kDictDirEnv 必须是 app 的词典资源目录 '
+          '<documents>/${BackupArchiveTree.dictionaries.prefix}：$dictDirectory',
+        );
+      }
+      rootRegistry.registerRoots(
+        StorageRootTable(<StorageRootId, String>{
+          StorageRootId.documents: p.dirname(dictDirectory),
+          StorageRootId.support: dbDirectory,
+        }),
+      );
       final BackupService service = BackupService(
         db: db,
         dbDirectory: dbDirectory,
         appVersion: appVersion,
-        dictionaryResourceDirectory: dictDirectory,
       );
 
       final Stopwatch sw = Stopwatch()..start();
@@ -107,7 +120,7 @@ void main() {
         'PACK_EXPORT_OK path=$outputPath '
         'bytes=$bytes '
         'schemaVersion=${meta.schemaVersion} '
-        'localAudioRoot=${meta.localAudioRoot} '
+        'formatVersion=${meta.formatVersion} '
         'excluded=${meta.excludedCategories.toList()..sort()} '
         'elapsed=${sw.elapsed}',
       );
@@ -115,11 +128,8 @@ void main() {
       // 包不该带上个人内容：这两个计数必须是 0，否则说明类别集合选错了。
       expect(meta.bookCount, 0, reason: '分发包不应携带书/视频记录');
       expect(meta.statsCount, 0, reason: '分发包不应携带统计记录');
-      expect(
-        meta.localAudioRoot,
-        dbDirectory,
-        reason: 'localAudioRoot 必须是真实 support 目录，导入侧靠它重定基址',
-      );
+      // 备份格式 2（第 3 批 D2-backup）：库里是逻辑路径，清单不记源设备根。
+      expect(meta.formatVersion, kBackupFormatVersion);
     },
     // 打包 10GB 级素材，默认 30s 超时远远不够。
     timeout: const Timeout(Duration(hours: 4)),

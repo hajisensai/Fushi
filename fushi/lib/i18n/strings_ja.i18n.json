@@ -1811,6 +1811,7 @@
   "backup_export_videos_all": "すべての動画",
   "backup_export_videos_selected": "$count 本の動画を選択",
   "backup_exporting": "バックアップを作成中…",
+  "backup_format_newer": "This backup was made by a newer version of the app (backup format $version). Please update first.",
   "backup_import": "バックアップを読み込む",
   "backup_import_confirm": "現在のすべてのデータが$dateのバックアップで置き換えられます。\\n\\n書籍$bookCount冊、統計$statsCount件。\\n\\n復元後にアプリが再起動します。",
   "backup_import_confirm_title": "バックアップを復元しますか？",

@@ -11,6 +11,7 @@ import 'package:fushi_engine/models/local_audio_source_pref.dart';
 import 'package:fushi_engine/sync/sync_asset_package_service.dart';
 import 'package:path/path.dart' as p;
 
+import '../helpers/test_storage_roots.dart';
 import 'temp_dir_cleanup.dart';
 
 /// 备份 zip 与音频同步包的 STORE 条目改由 `native_zip.addFileStored` 写（CRC 走
@@ -58,6 +59,12 @@ void main() {
     final String srcDbDir = p.join(temp.path, 'src', 'db');
     final String srcAudio = p.join(temp.path, 'src', 'audiobooks');
     Directory(srcDbDir).createSync(recursive: true);
+    addTearDown(restoreEmptyTestStorageRoots);
+    // 内容树由备份从存储区域派生（<documents>/audiobooks）。
+    registerTestStorageRoots(
+      documents: p.join(temp.path, 'src'),
+      support: srcDbDir,
+    );
     final Uint8List big = pseudoRandom(9 * 1024 * 1024 + 4321, 0x2468ace);
     final Uint8List srt = Uint8List.fromList(
       '1\n00:00:00,000 --> 00:00:01,000\nこんにちは\n'.codeUnits,
@@ -74,7 +81,6 @@ void main() {
         db: srcDb,
         dbDirectory: srcDbDir,
         appVersion: '1.0.0',
-        audiobooksRootDirectory: srcAudio,
       ).createBackup(zipPath);
     } finally {
       await srcDb.close();
@@ -92,10 +98,13 @@ void main() {
     final String dstDbDir = p.join(temp.path, 'dst', 'db');
     final String dstAudio = p.join(temp.path, 'dst', 'audiobooks');
     Directory(dstDbDir).createSync(recursive: true);
+    registerTestStorageRoots(
+      documents: p.join(temp.path, 'dst'),
+      support: dstDbDir,
+    );
     await BackupRestoreService.restoreBackup(
       dbDirectory: dstDbDir,
       zipPath: zipPath,
-      audiobooksRootDirectory: dstAudio,
     );
     expect(File(p.join(dstAudio, 'h', 'a.m4b')).readAsBytesSync(), big);
     expect(File(p.join(dstAudio, 'h', 'align.srt')).readAsBytesSync(), srt);

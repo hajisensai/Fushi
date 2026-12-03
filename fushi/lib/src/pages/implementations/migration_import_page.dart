@@ -215,21 +215,6 @@ class _MigrationImportPageState extends State<MigrationImportPage>
       appModel.beginBackupImport();
       await WidgetsBinding.instance.endOfFrame;
       await appModel.closeDatabase();
-      final String booksRoot = EngineStorageArea.epubBooks.pathUnder(
-        appModel.appDirectory.path,
-      );
-      final String audiobooksRoot = EngineStorageArea.audiobooks.pathUnder(
-        appModel.appDirectory.path,
-      );
-      final String fontsRoot = AppStorageArea.customFonts.pathUnder(
-        appModel.appDirectory.path,
-      );
-      final String videosRoot = AppStorageArea.restoredVideos.pathUnder(
-        appModel.appDirectory.path,
-      );
-      final String gameCoversRoot = AppStorageArea.gameCovers.pathUnder(
-        appModel.appDirectory.path,
-      );
       // 每批合并源（迁到当前 schema 的包内库副本）的行数：合并后校验的下限从这里来，
       // 不从清单来（清单是导出方按旧 schema 数的，见 aggregateExpectedCounts）。
       final List<Map<String, int>> mergeSourceCounts = <Map<String, int>>[];
@@ -251,13 +236,6 @@ class _MigrationImportPageState extends State<MigrationImportPage>
         await BackupRestoreService.mergeRestoreBackup(
           dbDirectory: appModel.databaseDirectory.path,
           zipPath: batch.archivePath,
-          dictionaryResourceDirectory:
-              appModel.dictionaryResourceDirectory.path,
-          booksRootDirectory: booksRoot,
-          audiobooksRootDirectory: audiobooksRoot,
-          fontsRootDirectory: fontsRoot,
-          videosRootDirectory: videosRoot,
-          gameCoversRootDirectory: gameCoversRoot,
           onProgress: appModel.reportBackupImportProgress,
           // 同机换包名：用户期望「一切原样搬过来」，而 merge 默认只搬内容、
           // 不搬设置（那是给「另一台设备的备份」用的语义）。不开这个开关，

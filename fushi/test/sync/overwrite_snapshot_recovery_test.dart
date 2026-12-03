@@ -347,6 +347,125 @@ void main() {
     );
   });
 
+  test(
+    'snapshot fushi-src ids are re-keyed onto the live library before '
+    'reachability and insert (source ids of the two libraries collide)',
+    () async {
+      MediaSourcesCompanion source(String root) => MediaSourcesCompanion.insert(
+        label: p.basename(root),
+        mediaKind: 'video',
+        rootPath: root,
+        createdAt: 1,
+      );
+      // 本机旧库：来源 1 = X、来源 2 = Y。覆盖进来的库：来源 1 = Z、来源 2 = X。
+      // 快照里的 `fushi-src://2/…` 指 Y；不换 id 就会被当成本机来源 2（X）下的路径。
+      final String folderX = p.join(curDir.path, 'srcX');
+      final String folderY = p.join(curDir.path, 'srcY');
+      final String folderZ = p.join(curDir.path, 'srcZ');
+      final String keptVideo = p.join(folderY, 'kept.mp4');
+      File(keptVideo)
+        ..createSync(recursive: true)
+        ..writeAsStringSync('mp4');
+      Directory(p.join(folderY, 'BookY')).createSync(recursive: true);
+      // 快照里 `fushi-src://1/BookX` 是 X 下的书，书目录已不在盘上；本机来源 1（Z）下恰好有
+      // 同名目录——按本机来源表解析快照的旧 id 会把它误判成「文件还在」。
+      Directory(p.join(folderZ, 'BookX')).createSync(recursive: true);
+      Directory(folderX).createSync(recursive: true);
+
+      final FushiDatabase cur = FushiDatabase.forTestingDirectory(curDir.path);
+      expect(await cur.insertMediaSource(source(folderX)), 1);
+      expect(await cur.insertMediaSource(source(folderY)), 2);
+      await cur.upsertVideoBook(
+        VideoBooksCompanion.insert(
+          bookUid: 'video/kept',
+          title: 'Kept',
+          videoPath: StoredPath.inSource(2, 'kept.mp4'),
+        ),
+      );
+      for (final (String key, StoredPath dir) in <(String, StoredPath)>[
+        ('BookY', StoredPath.inSource(2, 'BookY')),
+        ('BookX', StoredPath.inSource(1, 'BookX')),
+      ]) {
+        await cur.insertEpubBook(
+          EpubBooksCompanion.insert(
+            bookKey: key,
+            title: key,
+            epubPath: '$key.epub',
+            extractDir: dir,
+            chapterCount: 1,
+            chaptersJson: '[]',
+            importedAt: 1,
+          ),
+        );
+      }
+      await cur.close();
+
+      final FushiDatabase src = FushiDatabase.forTestingDirectory(srcDir.path);
+      expect(await src.insertMediaSource(source(folderZ)), 1);
+      expect(await src.insertMediaSource(source(folderX)), 2);
+      final String zipPath = p.join(zipDir.path, 'sources.zip');
+      await BackupService(
+        db: src,
+        dbDirectory: srcDir.path,
+        appVersion: '1.0.0',
+      ).createBackup(zipPath);
+      await src.close();
+      await BackupRestoreService.restoreBackup(
+        dbDirectory: curDir.path,
+        zipPath: zipPath,
+      );
+
+      final FushiDatabase live = FushiDatabase.forTestingDirectory(curDir.path);
+      // 按这次操作的根表判（[backupTreeRoots]：support = 库目录）；本测试的库不在进程登记的
+      // support 下，快照里落在库目录下的值（Y 不再是来源）判成 `fushi-root://support/…`。
+      final StoredPathMapper liveMapper = buildStoredPathMapper(
+        backupTreeRoots(curDir.path),
+        await readDatabaseDefinedRoots(live),
+      );
+      expect(
+        liveMapper.resolve(StoredPath.inSource(2, 'x')),
+        p.join(folderX, 'x'),
+      );
+      final OverwriteSnapshotPreview preview =
+          (await BackupRestoreService.previewOverwriteSnapshot(
+            dbDirectory: curDir.path,
+            liveDb: live,
+          ))!;
+      await live.close();
+      expect(preview.missingBooks.map((b) => b.bookKey).toSet(), <String>{
+        'BookX',
+        'BookY',
+      });
+      expect(preview.restorableBooks.map((b) => b.bookKey), <String>['BookY']);
+      expect(preview.booksWithoutFiles.map((b) => b.bookKey), <String>[
+        'BookX',
+      ]);
+      expect(preview.missingVideoCount, 1);
+
+      await BackupRestoreService.mergeFromOverwriteSnapshot(
+        dbDirectory: curDir.path,
+      );
+      final FushiDatabase after = FushiDatabase.forTestingDirectory(
+        curDir.path,
+      );
+      addTearDown(after.close);
+      // 预览说补回什么就补回什么，且补回的行指向快照里原来的那份文件。
+      expect((await after.getEpubBookMetas()).map((b) => b.bookKey), <String>[
+        'BookY',
+      ]);
+      expect(
+        liveMapper.resolve((await after.getEpubBook('BookY'))!.extractDir!),
+        p.join(folderY, 'BookY'),
+      );
+      expect(
+        (await after.allVideoBooks()).map(
+          (VideoBookRow v) => liveMapper.resolve(v.videoPath!),
+        ),
+        <String>[keptVideo],
+      );
+    },
+  );
+
   test('a later overwrite import replaces the retained snapshot', () async {
     final FushiDatabase cur = FushiDatabase.forTestingDirectory(curDir.path);
     await insertBook(cur, 'A', extractDir: bookDirA);

@@ -1,15 +1,15 @@
 /// app 上 v182 本地发音库登记值的 v183 换算（第 3 批 D2-app）：引擎规则
 /// [relocateV182LocalAudioCopy] 接上本机磁盘事实（本机有哪些副本、值在原处是不是真文件）。
 ///
-/// 所有接收 v182 形态本地发音库登记的入口都经这里，换算只有这一份：
-/// - 宿主步骤 `d2/layout_app` 的 `AppLayoutStep.apply`（本机主库，v183 库段之后）；
+/// 所有接收 v182 形态本地发音库登记的入口都经这里，换算只有这一份（v183 库段不碰这些值）：
+/// - 宿主步骤 `d2/layout_app` 的 `AppLayoutStep.apply`（本机主库：与搬文件同一个提交点）；
+/// - 格式 1（v182）备份包的包内库迁到 v183 之后（`_migrateBackupBlob`：覆盖恢复、合并、合并
+///   预览同一处；包里的副本随后直接解进库目录）；
 /// - 旧版 Profile 文档入站（`ProfileRepository.importProfileFromJson`，Profile JSON 导入与
-///   旧版对端经互联传来的配置）；
-/// - 旧版备份包导入后按文件名重挂副本（`backup_path_rebase.dart`）。
+///   旧版对端经互联传来的配置）。
 ///
-/// 先套「support 顶层副本 → 库目录」那条确定规则（本机库的值由这里在宿主步骤里改，与搬文件
-/// 同一个提交点；v183 `d2/*` 库段只对副本随库解进库目录的备份包内库改），再按 v182
-/// `resolveInternalPath` 的语义处理别处记的同名副本。
+/// 先套「support 顶层副本 → 库目录」那条确定规则，再按 v182 `resolveInternalPath` 的语义处理
+/// 别处记的同名副本。
 library;
 
 import 'dart:io';
@@ -31,24 +31,27 @@ const Set<String> kLocalAudioPathPrefKeys = <String>{
 /// 本机的本地发音库副本快照与按 v182 语义的换算（见库文档）。
 final class V182LocalAudioCopies {
   /// 扫 [supportDirectory] 顶层（v182 落点）与库目录
-  /// （[EngineStorageArea.localAudioLibraries]）里现有的副本。调用方在副本都落好之后
-  /// （例如备份恢复解出 `localAudio/` 之后）再建。
-  V182LocalAudioCopies.scan(Directory supportDirectory)
-    : _copies = <String>{
-        for (final Directory dir in <Directory>[
-          supportDirectory,
-          Directory(
-            EngineStorageArea.localAudioLibraries.pathUnder(
-              supportDirectory.path,
-            ),
-          ),
-        ])
-          if (dir.existsSync())
-            for (final FileSystemEntity e in dir.listSync(followLinks: false))
-              if (e is File &&
-                  kLocalAudioCopyDbName.hasMatch(p.basename(e.path)))
-                p.basename(e.path),
-      };
+  /// （[EngineStorageArea.localAudioLibraries]）里现有的副本；[incoming] 是即将落进库目录的
+  /// 副本名（备份包里带着的 `localAudio/<名>`：换算在解包之前做）。
+  V182LocalAudioCopies.scan(
+    Directory supportDirectory, {
+    Iterable<String> incoming = const <String>[],
+  }) : _copies = <String>{
+         ...incoming,
+         for (final Directory dir in <Directory>[
+           supportDirectory,
+           Directory(
+             EngineStorageArea.localAudioLibraries.pathUnder(
+               supportDirectory.path,
+             ),
+           ),
+         ])
+           if (dir.existsSync())
+             for (final FileSystemEntity e in dir.listSync(followLinks: false))
+               if (e is File &&
+                   kLocalAudioCopyDbName.hasMatch(p.basename(e.path)))
+                 p.basename(e.path),
+       };
 
   final Set<String> _copies;
 
@@ -61,6 +64,30 @@ final class V182LocalAudioCopies {
       return local != null && File(local).existsSync();
     },
   );
+
+  /// 把 [db] 里两张偏好表（`preferences` / `profile_settings`）的本地发音库登记
+  /// （[kLocalAudioPathPrefKeys]，形态取库的偏好登记表）逐个路径 [relocate]。返回改了几行。
+  /// 调用方负责事务（宿主步骤在账本事务里调）。
+  Future<int> rewritePrefRows(FushiDatabase db) async {
+    final Map<String, PathValueShape> shapes = <String, PathValueShape>{
+      for (final MapEntry<String, PathValueShape> e in pathPrefShapesOf(
+        db.prefRegistry,
+      ).entries)
+        if (kLocalAudioPathPrefKeys.contains(e.key)) e.key: e.value,
+    };
+    final PathElementMapper elements = MappingStoredPathElements(relocate);
+    int rewritten = 0;
+    for (final PathPrefTable table in PathPrefTable.values) {
+      rewritten += (await rewritePathPrefRows(
+        db,
+        table,
+        shapes,
+        elementsFor: (PathValueShape _) => elements,
+        live: true,
+      )).rewritten;
+    }
+    return rewritten;
+  }
 
   /// 本机绝对路径形态的 [relocate]（旧包导入时偏好已按本机形态读出）：判根 → 换算 → 解析回
   /// 本机路径；解析不了（不该发生：换算结果只会是本机的根）原样返回。

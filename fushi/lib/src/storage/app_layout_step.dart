@@ -129,26 +129,10 @@ final class AppLayoutStep extends FileHostStep {
 
   @override
   Future<Map<String, Object?>> apply(FushiDatabase db) async {
-    final Map<String, PathValueShape> shapes = <String, PathValueShape>{
-      for (final MapEntry<String, PathValueShape> e in pathPrefShapesOf(
-        db.prefRegistry,
-      ).entries)
-        if (kLocalAudioPathPrefKeys.contains(e.key)) e.key: e.value,
-    };
     // 本机现有的副本（support 顶层与库目录里的）在 [apply] 期间不变，扫一次。
-    final PathElementMapper elements = MappingStoredPathElements(
-      V182LocalAudioCopies.scan(supportDirectory).relocate,
-    );
-    int rewritten = 0;
-    for (final PathPrefTable table in PathPrefTable.values) {
-      rewritten += (await rewritePathPrefRows(
-        db,
-        table,
-        shapes,
-        elementsFor: (PathValueShape _) => elements,
-        live: true,
-      )).rewritten;
-    }
+    final int rewritten = await V182LocalAudioCopies.scan(
+      supportDirectory,
+    ).rewritePrefRows(db);
     return <String, Object?>{
       'localAudio': <String, Object?>{
         'from': supportDirectory.path,

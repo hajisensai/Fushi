@@ -20,6 +20,7 @@ import '../storage/stored_path.dart';
 import '../storage/stored_path_mapper.dart';
 import '../storage/stored_path_shape.dart';
 import 'database.dart';
+import 'database_host_context.dart';
 import 'stored_path_inventory.dart';
 import 'stored_path_roots.dart';
 
@@ -323,14 +324,22 @@ Map<String, Object?> storeRawPathColumns(
 /// 文件夹登记成多条来源时换算器取 id 小的那条，所以引用这条来源的不只是它自己名下的行。
 /// 不改写，这些行（视频 / 书 / 曲目、sidecar、合集封面、字幕、播放列表、偏好……）就解析
 /// 不了——v182 存绝对路径时删来源照常能用，这是回归。返回改了的值个数（诊断）。
+///
+/// [hostRoots] 是 [db] 所在宿主的受管根，缺省取本进程登记的（[RootRegistry.hostRoots]）；
+/// 在库副本上删来源（备份导出裁剪）时传那次操作的根表。
 Future<int> rehomeStoredPathsOfSource(
   FushiDatabase db,
-  MediaSourceRow source,
-) async {
+  MediaSourceRow source, {
+  StorageRootTable? hostRoots,
+}) async {
   final String prefix = '${StoredPath.sourcePrefix}${source.id}/';
   final DatabaseDefinedRoots defined = await readDatabaseDefinedRoots(db);
   if (!defined.sources.containsKey(source.id)) return 0;
-  final _RehomeMappers mappers = _RehomeMappers(defined, source.id);
+  final _RehomeMappers mappers = _RehomeMappers(
+    defined,
+    source.id,
+    hostRoots ?? rootRegistry.hostRoots,
+  );
   final _RehomingElements paths = _RehomingElements(
     prefix,
     mappers.withSource,
@@ -382,7 +391,11 @@ Future<int> rehomeStoredPathsOfSource(
 Future<int> adoptStoredPathsIntoSource(FushiDatabase db, int sourceId) async {
   final DatabaseDefinedRoots defined = await readDatabaseDefinedRoots(db);
   if (!defined.sources.containsKey(sourceId)) return 0;
-  final _RehomeMappers mappers = _RehomeMappers(defined, sourceId);
+  final _RehomeMappers mappers = _RehomeMappers(
+    defined,
+    sourceId,
+    rootRegistry.hostRoots,
+  );
   final _AdoptingElements paths = _AdoptingElements(
     sourceId,
     () => mappers.withoutSource,
@@ -507,12 +520,13 @@ Future<int> refreshMusicTrackPathKeys(FushiDatabase db) async {
   return changed.length;
 }
 
-/// 删来源时用的两组换算器（惰性：没有值要改时不碰根注册表）。
+/// 删来源时用的两组换算器（惰性：没有值要改时不建）。
 final class _RehomeMappers {
-  _RehomeMappers(this._defined, this._sourceId);
+  _RehomeMappers(this._defined, this._sourceId, this._hostRoots);
 
   final DatabaseDefinedRoots _defined;
   final int _sourceId;
+  final StorageRootTable _hostRoots;
 
   late final DatabaseDefinedRoots _without = DatabaseDefinedRoots(
     sources: <int, String>{
@@ -524,20 +538,20 @@ final class _RehomeMappers {
   );
 
   late final StoredPathMapper withSource = buildStoredPathMapper(
-    rootRegistry.hostRoots,
+    _hostRoots,
     _defined,
   );
 
   late final StoredPathMapper withoutSource = buildStoredPathMapper(
-    rootRegistry.hostRoots,
+    _hostRoots,
     _without,
   );
 
   late final StoredPathMapper rootDefinitionsWithoutSource =
-      rootDefinitionMapper(rootRegistry.hostRoots, _without);
+      rootDefinitionMapper(_hostRoots, _without);
 
   late final StoredPathMapper rootDefinitionsWithSource = rootDefinitionMapper(
-    rootRegistry.hostRoots,
+    _hostRoots,
     _defined,
   );
 }

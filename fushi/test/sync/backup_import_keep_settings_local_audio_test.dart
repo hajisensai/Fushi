@@ -8,9 +8,9 @@ import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
 
-import 'temp_dir_cleanup.dart';
 import '../helpers/app_prefs_host_context.dart';
 import '../helpers/test_storage_roots.dart';
+import 'temp_dir_cleanup.dart';
 
 /// BUG-780: a "keep this device's settings" (importSettings=false) OVERWRITE
 /// import — the DEFAULT for the overwrite mode in the UI — used to run
@@ -24,6 +24,9 @@ import '../helpers/test_storage_roots.dart';
 /// The fix restores from bak only the SETTINGS rows (+ device-local `sync_*`),
 /// letting the audio-source registry (content) follow the backup. This test
 /// exercises the real export→overwrite-import path with importSettings=false.
+///
+/// 第 3 批 D2-backup 起 `local_audio_dbs` 里的路径存逻辑路径（`fushi-root://support/…`），两台
+/// 设备各自登记受管根，库用带 app 偏好登记表的上下文开（写入 / 读出边界按形态换算）。
 void main() {
   test(
     'keep-settings overwrite import keeps the BACKUP local-audio registry '
@@ -35,10 +38,15 @@ void main() {
         'bug780_dst_',
       );
       addTearDown(() => cleanupTempDir(dst));
+      addTearDown(restoreEmptyTestStorageRoots);
       final String dstDbDir = p.join(dst.path, 'db');
       Directory(dstDbDir).createSync(recursive: true);
+      registerTestStorageRoots(documents: dst.path, support: dstDbDir);
 
-      final FushiDatabase curDb = FushiDatabase.forTestingDirectory(dstDbDir);
+      final FushiDatabase curDb = FushiDatabase.forTestingDirectory(
+        dstDbDir,
+        hostContext: appPrefsTestHostContext(),
+      );
       await curDb.setPref(
         'test_pure_setting',
         'device-value',
@@ -67,8 +75,12 @@ void main() {
       await (File(
         laPath,
       )..parent.createSync(recursive: true)).writeAsString('FORVO-DB-BYTES');
+      registerTestStorageRoots(documents: src.path, support: srcDbDir);
 
-      final FushiDatabase srcDb = FushiDatabase.forTestingDirectory(srcDbDir);
+      final FushiDatabase srcDb = FushiDatabase.forTestingDirectory(
+        srcDbDir,
+        hostContext: appPrefsTestHostContext(),
+      );
       await srcDb.setPref('test_pure_setting', 'backup-value'); // must NOT win
       await srcDb.setPref(
         'local_audio_dbs',
@@ -109,12 +121,8 @@ void main() {
       await srcDb.close();
 
       // ── Overwrite import KEEPING this device's settings (DB already closed). ──
-      // 按生产装配：本机 support 根就是恢复目标的数据库目录（重挂按根注册表解析）。
-      registerTestStorageRoots(
-        documents: p.join(dst.path, 'docs'),
-        support: dstDbDir,
-      );
-      addTearDown(restoreEmptyTestStorageRoots);
+      // 按生产装配：本机 support 根就是恢复目标的数据库目录。
+      registerTestStorageRoots(documents: dst.path, support: dstDbDir);
       await BackupRestoreService.restoreBackup(
         dbDirectory: dstDbDir,
         zipPath: zipPath,

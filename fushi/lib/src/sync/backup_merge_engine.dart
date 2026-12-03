@@ -180,12 +180,14 @@ class BackupMergeEngine {
 
   /// The `video_books.video_path` values (as [StoredPath], compared against the
   /// source DB's stored text) whose file actually travelled inside the backup
-  /// (= `BackupMeta.videoFiles.keys`, or the snapshot's still-reachable videos).
-  /// A merged `video_books` row is only
-  /// materialised when it is REACHABLE on this device: either a streaming book
-  /// (its `video_path` is a network stream URL — http(s) / rtsp … —
+  /// (= the packed video entries of `BackupMeta.externalFiles`, normalised by
+  /// the restore service — format-1 `videoFiles` mapped through the same
+  /// converter as the blob's v183, `fushi-src://` re-keyed onto this device —
+  /// or the snapshot's still-reachable videos). A merged `video_books` row is
+  /// only materialised when it is REACHABLE on this device: either a streaming
+  /// book (its `video_path` is a network stream URL — http(s) / rtsp … —
   /// self-contained, re-opens by URL) or a local-file book whose file is in this
-  /// set (so `_copyTreeIfAbsent` lands it and `_rebaseVideoPaths` re-points
+  /// set (so `_copyTreeIfAbsent` lands it and `_relocatePackedPaths` re-points
   /// it). A local video whose file never
   /// travelled would otherwise import as a dead "empty video" shell that can
   /// never play (TODO-1261). The preview counter applies the SAME predicate so
@@ -591,8 +593,10 @@ class BackupMergeEngine {
   /// once, not an autoincrement), extends the map with the identity mapping
   /// for those rows, then unions `galgame_sources` under the remapped game id
   /// (the target keeps its own snapshot for a `(game, source)` it already has).
-  /// `cover_path` is inserted verbatim (source-device path) and re-homed by the
-  /// caller's `_rebaseGameCoverPaths` after the covers are copied in.
+  /// `cover_path` is inserted verbatim: it is a logical path
+  /// (`fushi-root://documents/game_covers/<id>.<ext>`) and the cover tree lands
+  /// in this device's same area, so it resolves as-is (the kept src id keeps
+  /// the file name valid).
   Future<void> _insertMissingGalgames() async {
     await _assertIntegerForeignKeysRemapped('galgames');
     final List<String> cols = await _allColumns('galgames');
@@ -2661,8 +2665,11 @@ class BackupMergeEngine {
   ///   `local_audio_*.db` files yet never registered them — the pack's
   ///   pronunciation audio silently never worked.
   ///
-  /// [BackupService] re-homes the embedded paths onto this device's support dir
-  /// afterwards (by filename), for adopted and appended entries alike.
+  /// The paths need no re-homing here: a format-2 blob stores logical paths
+  /// (`fushi-root://support/local_audio/<name>`, resolved on this device), and
+  /// a format-1 (v182) blob was converted by the single v182 → v183 rule when
+  /// it was migrated (`_migrateBackupBlob` → `V182LocalAudioCopies`), before
+  /// this merge reads it.
   Future<void> _mergeAudioSourcePrefs() async {
     for (final String key in _audioSourcePrefKeys) {
       final String? src = await _readPrefValue(key, isSrc: true);

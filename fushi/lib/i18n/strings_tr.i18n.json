@@ -1811,6 +1811,7 @@
   "backup_export_videos_all": "Tüm videolar",
   "backup_export_videos_selected": "$count video seçildi",
   "backup_exporting": "Yedek oluşturuluyor…",
+  "backup_format_newer": "This backup was made by a newer version of the app (backup format $version). Please update first.",
   "backup_import": "Yedeği İçe Aktar",
   "backup_import_confirm": "Bu işlem tüm mevcut verileri $date tarihli yedekle değiştirir.\\n\\n$bookCount kitap, $statsCount istatistik kaydı.\\n\\nGeri yüklemeden sonra uygulama yeniden başlatılacak.",
   "backup_import_confirm_title": "Yedek Geri Yüklensin mi?",

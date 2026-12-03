@@ -29,6 +29,7 @@ void main() {
     dst = await Directory.systemTemp.createTemp('bk_cat_dst_');
   });
   tearDown(() async {
+    restoreEmptyTestStorageRoots();
     for (final d in [src, dst]) {
       try {
         if (d.existsSync()) await cleanupTempDir(d);
@@ -57,6 +58,7 @@ void main() {
     final String dict = p.join(src.path, 'dictionaryResources');
     final String videos = p.join(src.path, 'external_videos');
     Directory(dbDir).createSync(recursive: true);
+    registerTestStorageRoots(documents: src.path, support: dbDir);
 
     await writeFile(p.join(books, 'Bk', 'original.epub'), 'EPUB');
     await writeFile(p.join(audio, 'h', 'a.mp3'), 'MP3');
@@ -129,10 +131,6 @@ void main() {
       db: db,
       dbDirectory: dbDir,
       appVersion: '1.0.0',
-      dictionaryResourceDirectory: dict,
-      booksRootDirectory: books,
-      audiobooksRootDirectory: audio,
-      fontsRootDirectory: fonts,
     );
     return (service: service, db: db, dictRoot: dict);
   }
@@ -289,10 +287,11 @@ void main() {
       isTrue,
     );
     expect(archive.findFile('fushi.db'), isNotNull);
-    // Meta records every packed tree's root.
-    expect(meta.booksRoot, isNotNull);
-    expect(meta.audiobooksRoot, isNotNull);
-    expect(meta.fontsRoot, isNotNull);
+    // 格式 2：库里是逻辑路径，清单不再记源设备的内容根（第 3 批 D2-backup）。
+    expect(meta.formatVersion, kBackupFormatVersion);
+    expect(meta.booksRoot, isNull);
+    expect(meta.audiobooksRoot, isNull);
+    expect(meta.fontsRoot, isNull);
   });
 
   test(
@@ -321,8 +320,8 @@ void main() {
         archive.files.any((ArchiveFile f) => f.name.startsWith('videos/')),
         isFalse,
       );
-      // Meta only records the packed tree's root; omitted trees are null.
-      expect(meta.booksRoot, isNotNull);
+      // 格式 2 的清单不记内容根。
+      expect(meta.booksRoot, isNull);
       expect(meta.audiobooksRoot, isNull);
       expect(meta.fontsRoot, isNull);
     },
@@ -374,11 +373,11 @@ void main() {
       final String dstDbDir = p.join(dst.path, 'db');
       final String dstVideos = p.join(dst.path, 'videos');
       Directory(dstDbDir).createSync(recursive: true);
+      registerTestStorageRoots(documents: dst.path, support: dstDbDir);
 
       await BackupRestoreService.restoreBackup(
         dbDirectory: dstDbDir,
         zipPath: zip,
-        videosRootDirectory: dstVideos,
       );
 
       final FushiDatabase restored = FushiDatabase.forTestingDirectory(
@@ -422,13 +421,12 @@ void main() {
     final String dstBooks = p.join(dst.path, 'fushi_books');
     final String dstAudio = p.join(dst.path, 'audiobooks');
     Directory(dstDbDir).createSync(recursive: true);
+    registerTestStorageRoots(documents: dst.path, support: dstDbDir);
     await writeFile(p.join(dstAudio, 'keep', 'kept.mp3'), 'KEEP');
 
     await BackupRestoreService.restoreBackup(
       dbDirectory: dstDbDir,
       zipPath: zip,
-      booksRootDirectory: dstBooks,
-      audiobooksRootDirectory: dstAudio,
     );
 
     expect(
@@ -549,8 +547,15 @@ void main() {
     await writeFile(p.join(libDir, 'local_audio_222.db'), 'LA2');
     // An unrelated support file that must NOT be swept into the backup.
     await writeFile(p.join(dbDir, 'unrelated.db'), 'NOPE');
+    // 第 3 批 D2-backup：偏好里的路径存逻辑路径（`fushi-root://support/…`），两台设备各自
+    // 登记受管根，库用带 app 偏好登记表的上下文开（写入 / 读出边界按形态换算）。
+    addTearDown(restoreEmptyTestStorageRoots);
+    registerTestStorageRoots(documents: src.path, support: dbDir);
 
-    final FushiDatabase db = FushiDatabase.forTesting(NativeDatabase.memory());
+    final FushiDatabase db = FushiDatabase.forTesting(
+      NativeDatabase.memory(),
+      hostContext: appPrefsTestHostContext(),
+    );
     await db.setPref(
       'local_audio_dbs',
       jsonEncode(<Map<String, Object?>>[
@@ -598,22 +603,17 @@ void main() {
       ),
       isFalse,
     );
-    expect(meta.localAudioRoot, dbDir);
+    expect(meta.localAudioRoot, isNull, reason: '格式 2 的清单不记内容根');
 
     // Restore into a fresh device with a DIFFERENT support dir → the pref must
-    // be rebased and the files must land straight in the library directory
+    // resolve there and the files must land straight in the library directory
     // (no flat copies left for the next start's layout step to tidy up).
     final String dstDbDir = p.join(dst.path, 'db');
     final String dstLibDir = EngineStorageArea.localAudioLibraries.pathUnder(
       dstDbDir,
     );
     Directory(dstDbDir).createSync(recursive: true);
-    // 按生产装配：本机的 support 根就是恢复目标的数据库目录。
-    registerTestStorageRoots(
-      documents: p.join(dst.path, 'docs'),
-      support: dstDbDir,
-    );
-    addTearDown(restoreEmptyTestStorageRoots);
+    registerTestStorageRoots(documents: dst.path, support: dstDbDir);
     await BackupRestoreService.restoreBackup(
       dbDirectory: dstDbDir,
       zipPath: zip,
@@ -667,8 +667,8 @@ void main() {
       // Destination already has a local-audio DB + matching pref that must
       // survive the books-only restore.
       final String dstDbDir = p.join(dst.path, 'db');
-      final String dstBooks = p.join(dst.path, 'fushi_books');
       Directory(dstDbDir).createSync(recursive: true);
+      registerTestStorageRoots(documents: dst.path, support: dstDbDir);
       final String dstLibDir = EngineStorageArea.localAudioLibraries.pathUnder(
         dstDbDir,
       );
@@ -680,7 +680,6 @@ void main() {
       await BackupRestoreService.restoreBackup(
         dbDirectory: dstDbDir,
         zipPath: zip,
-        booksRootDirectory: dstBooks,
       );
 
       expect(
@@ -754,6 +753,7 @@ void main() {
     final String dbDir = p.join(src.path, 'db');
     final String books = p.join(src.path, 'fushi_books');
     Directory(dbDir).createSync(recursive: true);
+    registerTestStorageRoots(documents: src.path, support: dbDir);
     await writeFile(p.join(books, 'Keep', 'k.epub'), 'KEEP');
     await writeFile(p.join(books, 'Keep', 'text', 'c1.html'), 'HK');
     await writeFile(p.join(books, 'Drop', 'd.epub'), 'DROP');
@@ -786,7 +786,6 @@ void main() {
       db: db,
       dbDirectory: dbDir,
       appVersion: '1.0.0',
-      booksRootDirectory: books,
     );
     final String zip = p.join(src.path, 'onebook.zip');
     final BackupMeta meta = await service.createBackup(

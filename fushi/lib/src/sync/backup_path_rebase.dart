@@ -1,11 +1,9 @@
 import 'dart:convert';
-import 'dart:io';
 
-import 'package:fushi/src/models/audio_source_config.dart';
-import 'package:fushi/src/storage/v182_local_audio_copies.dart';
-
-// 备份导入 / 数据目录迁移共用的路径改写原语（纯函数，不依赖 BackupService 本体）：
-// 存储层的 DataRootMigrator 与同步层的 BackupService 都经这里改写落库路径。
+// 路径改写原语（纯函数）。备份导入不再用它们改写库里的路径（第 3 批 D2-backup：库里是
+// 逻辑路径，换设备不改写，见 `backup_service/blob_paths.part.dart`）；剩下的用户是数据目录
+// 迁移（`DataRootMigrator`，D2-app 收走）、Profile 快照的字体路径换算与偏好值的
+// `PrefCodec` 标签拆合（合并引擎）。
 
 /// Rewrites an absolute [oldPath] that lives under [oldRoot] so it lives under
 /// [newRoot] instead, preserving the sub-path. Returns [oldPath] verbatim when
@@ -137,84 +135,3 @@ String rebaseFontCatalogJson(
 /// Re-applies the [splitPrefTag] tag to a rewritten [body].
 String joinPrefTag(String tag, String body) =>
     tag.isEmpty ? body : '$tag:$body';
-
-/// Re-homes every internal local-audio copy path (`local_audio_<ts>.db`) inside
-/// a stored `local_audio_dbs` pref value onto this device's local-audio
-/// library directory under the support directory [newRoot] by FILENAME,
-/// preserving the PrefCodec tag. The rule is the single v182 → v183 conversion
-/// ([V182LocalAudioCopies], shared with the `d2/layout_app` host step and the
-/// v182 Profile-document ingress), so a v182 package merged in after the step
-/// finished never points back at the v182 support-root location.
-///
-/// Filename re-homing is root-independent and idempotent: each `path` points at
-/// a `local_audio_*.db` under the source device's support dir, which the restore
-/// extracts into this device's library directory with the SAME name. External
-/// references (BUG-483, name mismatch; BUG-3269, a real file in place) keep
-/// their path. A malformed value is returned verbatim so a corrupt pref never
-/// aborts import/migration.
-String normalizeLocalAudioDbsJson(String stored, String newRoot) {
-  final String Function(String path) rehome = V182LocalAudioCopies.scan(
-    Directory(newRoot),
-  ).relocateLocalPath;
-  final ({String tag, String body}) split = splitPrefTag(stored);
-  return joinPrefTag(split.tag, _rehomeLocalAudioBody(split.body, rehome));
-}
-
-String _rehomeLocalAudioBody(
-  String jsonBody,
-  String Function(String path) rehome,
-) {
-  try {
-    final dynamic decoded = jsonDecode(jsonBody);
-    if (decoded is! List) return jsonBody;
-    final List<dynamic> out = decoded.map<dynamic>((dynamic e) {
-      if (e is! Map) return e;
-      final Object? path = e['path'];
-      if (path is! String) return e;
-      return <String, dynamic>{
-        ...Map<String, dynamic>.from(e),
-        'path': rehome(path),
-      };
-    }).toList();
-    return jsonEncode(out);
-  } catch (_) {
-    return jsonBody; // never throw on a corrupt pref value
-  }
-}
-
-/// Same filename re-homing for the typed `audio_source_configs` pref value: only
-/// `localAudio` entries carry a re-homable `path`; every other kind passes
-/// through untouched. Kept in lock-step with [normalizeLocalAudioDbsJson] so the
-/// typed-config <-> `local_audio_dbs` join (AppModel.audioSourceConfigs matches
-/// by path) survives import — re-homing only one side would split them and
-/// silently drop the typed local source (TODO-1171).
-String normalizeAudioSourceConfigsJson(String stored, String newRoot) {
-  final String Function(String path) rehome = V182LocalAudioCopies.scan(
-    Directory(newRoot),
-  ).relocateLocalPath;
-  final ({String tag, String body}) split = splitPrefTag(stored);
-  return joinPrefTag(split.tag, _rehomeAudioConfigsBody(split.body, rehome));
-}
-
-String _rehomeAudioConfigsBody(
-  String jsonBody,
-  String Function(String path) rehome,
-) {
-  try {
-    final dynamic decoded = jsonDecode(jsonBody);
-    if (decoded is! List) return jsonBody;
-    final List<dynamic> out = decoded.map<dynamic>((dynamic e) {
-      if (e is! Map) return e;
-      if (e['kind'] != AudioSourceKind.localAudio.wireName) return e;
-      final Object? path = e['path'];
-      if (path is! String) return e;
-      return <String, dynamic>{
-        ...Map<String, dynamic>.from(e),
-        'path': rehome(path),
-      };
-    }).toList();
-    return jsonEncode(out);
-  } catch (_) {
-    return jsonBody; // never throw on a corrupt pref value
-  }
-}

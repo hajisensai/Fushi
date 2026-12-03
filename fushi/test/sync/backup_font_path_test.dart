@@ -5,8 +5,11 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/sync/backup_service.dart';
 import 'package:fushi/src/sync/backup_path_rebase.dart';
 import 'package:fushi_core/fushi_core.dart';
-import 'temp_dir_cleanup.dart';
+import 'package:path/path.dart' as p;
+
 import '../helpers/app_prefs_host_context.dart';
+import '../helpers/test_storage_roots.dart';
+import 'temp_dir_cleanup.dart';
 
 void main() {
   // ── BUG-183 unit: pure font-list path rebasing ──────────────────────────
@@ -92,53 +95,35 @@ void main() {
     });
   });
 
-  group('BackupMeta fontsRoot', () {
-    test('round-trips fontsRoot through json', () {
-      final BackupMeta m = BackupMeta(
-        appVersion: '1.0',
-        schemaVersion: 16,
-        createdAt: DateTime(2026, 6, 11),
-        bookCount: 0,
-        statsCount: 0,
-        fontsRoot: '/old/app/custom_fonts',
-      );
-      final BackupMeta back = BackupMeta.fromJson(m.toJson());
-      expect(back.fontsRoot, '/old/app/custom_fonts');
-    });
-
-    test('legacy backup with no fontsRoot → null and key omitted', () {
-      final BackupMeta legacy = BackupMeta.fromJson(<String, dynamic>{
-        'appVersion': '0.9',
-        'schemaVersion': 14,
-        'createdAt': DateTime(2026).toIso8601String(),
-      });
-      expect(legacy.fontsRoot, isNull);
-      expect(legacy.toJson().containsKey('fontsRoot'), isFalse);
-    });
-  });
-
   // ── BUG-183 integration: export packs fonts + import restores & rebases ──
   group('BackupService custom-font round-trip', () {
     test('export packs the custom_fonts tree and import restores files + '
         'rebases font config keys onto this device', () async {
-      final Directory srcDir = await Directory.systemTemp.createTemp(
-        'bug183_src_db_',
-      );
-      final Directory srcFontsDir = await Directory.systemTemp.createTemp(
-        'bug183_src_fonts_',
+      // 第 3 批 D2-backup：字体偏好里的路径存逻辑路径（`fushi-root://documents/custom_fonts/…`），
+      // 字体树落回本机同一区域，换设备不改写就解析到本机。两台设备各自登记受管根，库用带 app
+      // 偏好登记表的上下文开（写入 / 读出边界按形态换算，与生产宿主一致）。
+      addTearDown(restoreEmptyTestStorageRoots);
+      final Directory srcRoot = await Directory.systemTemp.createTemp(
+        'bug183_src_',
       );
       addTearDown(() async {
-        if (srcDir.existsSync()) await cleanupTempDir(srcDir);
-        if (srcFontsDir.existsSync()) await cleanupTempDir(srcFontsDir);
+        if (srcRoot.existsSync()) await cleanupTempDir(srcRoot);
       });
+      final Directory srcDir = Directory(p.join(srcRoot.path, 'db'))
+        ..createSync();
+      final Directory srcFontsDir = Directory(
+        p.join(srcRoot.path, 'custom_fonts'),
+      )..createSync();
+      registerTestStorageRoots(documents: srcRoot.path, support: srcDir.path);
 
-      final String bodyFontPath = '${srcFontsDir.path}/Klee_1.ttf';
-      final String uiFontPath = '${srcFontsDir.path}/Mincho_2.otf';
+      final String bodyFontPath = p.join(srcFontsDir.path, 'Klee_1.ttf');
+      final String uiFontPath = p.join(srcFontsDir.path, 'Mincho_2.otf');
       await File(bodyFontPath).writeAsString('FAKE-BODY-FONT');
       await File(uiFontPath).writeAsString('FAKE-UI-FONT');
 
       final FushiDatabase srcDb = FushiDatabase.forTestingDirectory(
         srcDir.path,
+        hostContext: appPrefsTestHostContext(),
       );
       await srcDb.setPref(
         'src:reader_fushi:custom_fonts',
@@ -227,37 +212,45 @@ void main() {
         db: srcDb,
         dbDirectory: srcDir.path,
         appVersion: '1.0.0',
-        fontsRootDirectory: srcFontsDir.path,
       );
       final BackupMeta meta = await service.createBackup(zipPath);
       await srcDb.close();
 
-      expect(meta.fontsRoot, srcFontsDir.path);
+      // 格式 2：库里是逻辑路径，清单不记源设备的内容根（第 3 批 D2-backup）。
+      expect(meta.formatVersion, kBackupFormatVersion);
+      expect(meta.fontsRoot, isNull);
 
       final result = await BackupRestoreService.validateBackup(zipPath);
       expect(result, isNotNull);
 
-      final Directory dstDir = await Directory.systemTemp.createTemp(
-        'bug183_dst_db_',
-      );
-      final Directory dstFontsDir = await Directory.systemTemp.createTemp(
-        'bug183_dst_fonts_',
+      final Directory dstRoot = await Directory.systemTemp.createTemp(
+        'bug183_dst_',
       );
       addTearDown(() async {
-        if (dstDir.existsSync()) await cleanupTempDir(dstDir);
-        if (dstFontsDir.existsSync()) await cleanupTempDir(dstFontsDir);
+        if (dstRoot.existsSync()) await cleanupTempDir(dstRoot);
       });
+      final Directory dstDir = Directory(p.join(dstRoot.path, 'db'))
+        ..createSync();
+      final Directory dstFontsDir = Directory(
+        p.join(dstRoot.path, 'custom_fonts'),
+      );
+      registerTestStorageRoots(documents: dstRoot.path, support: dstDir.path);
 
       await BackupRestoreService.restoreBackup(
         dbDirectory: dstDir.path,
         zipPath: zipPath,
-        fontsRootDirectory: dstFontsDir.path,
       );
 
-      expect(await File('${dstFontsDir.path}/Klee_1.ttf').exists(), isTrue);
-      expect(await File('${dstFontsDir.path}/Mincho_2.otf').exists(), isTrue);
       expect(
-        await File('${dstFontsDir.path}/Klee_1.ttf').readAsString(),
+        await File(p.join(dstFontsDir.path, 'Klee_1.ttf')).exists(),
+        isTrue,
+      );
+      expect(
+        await File(p.join(dstFontsDir.path, 'Mincho_2.otf')).exists(),
+        isTrue,
+      );
+      expect(
+        await File(p.join(dstFontsDir.path, 'Klee_1.ttf')).readAsString(),
         'FAKE-BODY-FONT',
       );
 
@@ -272,7 +265,7 @@ void main() {
       final List<dynamic> body =
           jsonDecode(prefs.rawOf('src:reader_fushi:custom_fonts')!)
               as List<dynamic>;
-      expect((body[0] as Map)['path'], '${dstFontsDir.path}/Klee_1.ttf');
+      expect((body[0] as Map)['path'], p.join(dstFontsDir.path, 'Klee_1.ttf'));
       expect(
         await File((body[0] as Map)['path'] as String).exists(),
         isTrue,
@@ -282,13 +275,13 @@ void main() {
       final List<dynamic> ui =
           jsonDecode(prefs.rawOf('src:reader_fushi:app_ui_fonts')!)
               as List<dynamic>;
-      expect((ui[0] as Map)['path'], '${dstFontsDir.path}/Mincho_2.otf');
+      expect((ui[0] as Map)['path'], p.join(dstFontsDir.path, 'Mincho_2.otf'));
       expect((ui[1] as Map)['path'], isNull);
 
       final List<dynamic> dict =
           jsonDecode(prefs.rawOf('src:reader_fushi:dict_fonts')!)
               as List<dynamic>;
-      expect((dict[0] as Map)['path'], '${dstFontsDir.path}/Klee_1.ttf');
+      expect((dict[0] as Map)['path'], p.join(dstFontsDir.path, 'Klee_1.ttf'));
       expect((dict[0] as Map)['enabled'], false);
 
       // TODO-864: the video subtitle font's source-device absolute path must be
@@ -297,7 +290,10 @@ void main() {
       final List<dynamic> videoSub =
           jsonDecode(prefs.rawOf('src:reader_fushi:video_sub_fonts')!)
               as List<dynamic>;
-      expect((videoSub[0] as Map)['path'], '${dstFontsDir.path}/Mincho_2.otf');
+      expect(
+        (videoSub[0] as Map)['path'],
+        p.join(dstFontsDir.path, 'Mincho_2.otf'),
+      );
       expect(
         (videoSub[0] as Map)['path'],
         isNot(contains(srcFontsDir.path)),
@@ -308,7 +304,10 @@ void main() {
       final List<dynamic> gameLookup =
           jsonDecode(prefs.rawOf('src:reader_fushi:game_lookup_fonts')!)
               as List<dynamic>;
-      expect((gameLookup[0] as Map)['path'], '${dstFontsDir.path}/Klee_1.ttf');
+      expect(
+        (gameLookup[0] as Map)['path'],
+        p.join(dstFontsDir.path, 'Klee_1.ttf'),
+      );
       expect(
         (gameLookup[0] as Map)['path'],
         isNot(contains(srcFontsDir.path)),
@@ -321,7 +320,7 @@ void main() {
               as List<dynamic>;
       expect(
         (floatingLyric[0] as Map)['path'],
-        '${dstFontsDir.path}/Mincho_2.otf',
+        p.join(dstFontsDir.path, 'Mincho_2.otf'),
       );
       expect(
         (floatingLyric[0] as Map)['path'],
@@ -339,8 +338,11 @@ void main() {
         for (final dynamic row in catalogFonts)
           (row as Map<dynamic, dynamic>)['id'] as String: row['path'],
       };
-      expect(catalogPathById['font_1'], '${dstFontsDir.path}/Klee_1.ttf');
-      expect(catalogPathById['font_2'], '${dstFontsDir.path}/Mincho_2.otf');
+      expect(catalogPathById['font_1'], p.join(dstFontsDir.path, 'Klee_1.ttf'));
+      expect(
+        catalogPathById['font_2'],
+        p.join(dstFontsDir.path, 'Mincho_2.otf'),
+      );
       expect(catalogPathById['font_3'], isNull);
 
       final Map<String, dynamic> targets =
@@ -400,7 +402,6 @@ void main() {
       await BackupRestoreService.restoreBackup(
         dbDirectory: dstDir.path,
         zipPath: zipPath,
-        fontsRootDirectory: dstFontsDir.path,
       );
       expect(File('${dstDir.path}/fushi.db').existsSync(), isTrue);
     });
