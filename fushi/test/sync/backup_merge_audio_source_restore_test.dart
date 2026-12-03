@@ -119,13 +119,17 @@ void main() {
       File(p.join(curDbDir, 'local_audio', 'local_audio_123.db')).existsSync(),
       isTrue,
     );
-    // Paths are re-homed onto THIS device's local-audio library directory: the
-    // stored value is the logical path under this device's support root.
-    const String homed = 'fushi-root://support/local_audio/local_audio_123.db';
+    // Paths resolve onto THIS device's local-audio library directory (stored as
+    // `fushi-root://support/local_audio/<name>`, read back in local form).
+    // Compare slash-agnostically (the pref stores JSON-escaped backslashes).
+    String flat(String s) => s.replaceAll(r'\', '/').replaceAll('//', '/');
+    final String homed = flat(
+      p.join(curDbDir, 'local_audio', 'local_audio_123.db'),
+    );
     final String srcName = p.basename(srcRoot.path); // audsrc_src_XXXX
-    expect(audioCfg, contains(homed));
-    expect(localAudio, contains(homed));
-    expect(audioCfg, isNot(contains(srcName)));
+    expect(flat(audioCfg!), contains(homed));
+    expect(flat(localAudio!), contains(homed));
+    expect(flat(audioCfg), isNot(contains(srcName)));
   });
 
   test('MERGE keeps the device\'s own non-empty audio-source list', () async {

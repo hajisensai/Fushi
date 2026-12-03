@@ -13,7 +13,6 @@ import 'package:path/path.dart' as p;
 import '../helpers/app_prefs_host_context.dart';
 import '../helpers/test_storage_roots.dart';
 import 'temp_dir_cleanup.dart';
-import '../helpers/test_storage_roots.dart';
 
 /// BUG-4698：导入推荐包后用户的漫画 / 小说全没了。
 ///
@@ -174,12 +173,6 @@ void main() {
     );
     await seed.close();
 
-    // 按生产装配：本机 support 根就是合并目标的数据库目录（重挂按根注册表解析）。
-    registerTestStorageRoots(
-      documents: p.join(root.path, 'device', 'docs'),
-      support: curDbDir,
-    );
-    addTearDown(restoreEmptyTestStorageRoots);
     final BackupContentSummary summary =
         await BackupRestoreService.summarizeBackupFile(zip);
     await BackupRestoreService.mergeRestoreBackup(

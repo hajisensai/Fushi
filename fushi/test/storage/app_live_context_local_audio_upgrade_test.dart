@@ -1,12 +1,14 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/storage/app_database_host_context.dart';
 import 'package:fushi/src/storage/app_layout_step.dart';
 import 'package:fushi/src/storage/app_paths.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sqlite3/sqlite3.dart' as sqlite;
 
 import '../../../packages/fushi_core/test/migration_v183/support/fixture_sql.dart';
@@ -38,12 +40,38 @@ void main() {
 
   setUp(() async {
     temp = Directory.systemTemp.createTempSync('fushi-live-local-audio-');
+    // 平台目录落在本用例的临时目录（设了隔离测试根 `FUSHI_TEST_ROOT` 时 AppPaths 先用测试根）。
+    AppPaths.debugResetDocumentsLayoutCache();
+    AppPaths.debugDataRootReader = () async => '';
+    SharedPreferences.setMockInitialValues(<String, Object>{});
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(
+          const MethodChannel('plugins.flutter.io/path_provider'),
+          (MethodCall call) async => switch (call.method) {
+            'getApplicationDocumentsDirectory' => p.join(
+              temp.path,
+              'Documents',
+            ),
+            'getApplicationSupportDirectory' => p.join(temp.path, 'Support'),
+            'getTemporaryDirectory' => p.join(temp.path, 'Temp'),
+            'getApplicationCacheDirectory' => p.join(temp.path, 'Cache'),
+            _ => null,
+          },
+        );
     support = await AppPaths.rootDirectory(StorageRootId.support);
+    support.createSync(recursive: true);
     // 测试根可能被同批别的测试文件共用：副本名按本进程与时刻取，用完删。
     copyName = 'local_audio_$pid${DateTime.now().microsecondsSinceEpoch}.db';
   });
 
   tearDown(() {
+    AppPaths.debugDataRootReader = null;
+    AppPaths.debugResetDocumentsLayoutCache();
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(
+          const MethodChannel('plugins.flutter.io/path_provider'),
+          null,
+        );
     for (final String path in <String>[
       p.join(support.path, copyName),
       p.join(support.path, 'local_audio', copyName),
