@@ -20,11 +20,27 @@ set -euo pipefail
 # the SDK's version cache with another repository's commit).
 #
 # Patches only modify files the SDK tracks (no new or deleted files): the SDK
-# is brought back to "its HEAD + this patch set" from git alone.
+# is brought back to "its HEAD + this patch set" from git alone -- an empty set
+# included (the last patch dropped, or the version directory emptied when
+# bumping Flutter): a git SDK then goes back to its HEAD.
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 PATCHES_DIR="$SCRIPT_DIR/patches/flutter-sdk"
 
-[[ -d "$PATCHES_DIR" ]] || exit 0
+# Every git command below is about the SDK. Run from a git hook, a merge
+# driver, `rebase --exec` or a `!` alias in a linked worktree, this script
+# inherits git's repository-local variables (absolute GIT_DIR, GIT_WORK_TREE,
+# GIT_INDEX_FILE, ...), and `git -C "$sdk_root"` does not override them: the
+# rev-parse / cat-file / diff / checkout below would read -- and restore files
+# in -- the caller's repository (BUG-5789, the class the SDK launchers' 0004
+# patch and tool/git_hooks/git_env.sh close). So they are dropped first, by
+# git's own list; without the list we stop rather than go on with them.
+if ! git_local_vars="$(git rev-parse --local-env-vars)" || [[ -z "$git_local_vars" ]]; then
+  echo "ERROR: 'git rev-parse --local-env-vars' failed; not touching the Flutter SDK with the caller's git variables." >&2
+  exit 1
+fi
+# shellcheck disable=SC2086 # one variable name per word
+unset $git_local_vars
+unset git_local_vars
 
 if [[ -n "${FLUTTER_ROOT:-}" ]]; then
   sdk_root="$FLUTTER_ROOT"
@@ -57,36 +73,47 @@ if [[ -z "$sdk_version" ]]; then
 fi
 echo "Flutter SDK: $sdk_root ($sdk_version)"
 for ver_dir in "$PATCHES_DIR"/*/; do
+  [[ -d "$ver_dir" ]] || continue # no version directory at all: an empty set
   ver="$(basename "$ver_dir")"
   if [[ "$ver" != "$sdk_version" ]]; then
     echo "ERROR: flutter-sdk/$ver patches do not match SDK $sdk_version; port or drop them when bumping Flutter." >&2
     exit 1
   fi
 done
+# The patch set, in name order; it may be empty (see the top). Arrays that
+# may be empty are expanded as ${a[@]+"${a[@]}"}: bash before 4.4 (macOS
+# /bin/bash) treats an empty "${a[@]}" as unbound under `set -u`.
 ver_dir="$PATCHES_DIR/$sdk_version/"
-[[ -d "$ver_dir" ]] || exit 0
 patches=()
 for patch_file in "$ver_dir"*.patch; do
   [[ -f "$patch_file" ]] && patches+=("$patch_file")
 done
-[[ ${#patches[@]} -gt 0 ]] || exit 0
 
 # The SDK files the patch set touches, each once, in first-seen order.
 touched=()
-while IFS= read -r rel; do
-  touched+=("$rel")
-done < <(sed -n 's|^+++ b/\([^[:space:]]*\).*|\1|p' "${patches[@]}" | awk '!seen[$0]++')
-if grep -l '^--- /dev/null' "${patches[@]}" >/dev/null 2>&1 || grep -l '^+++ /dev/null' "${patches[@]}" >/dev/null 2>&1; then
-  echo "ERROR: a flutter-sdk patch adds or deletes a file ($(grep -l -e '^--- /dev/null' -e '^+++ /dev/null' "${patches[@]}" | xargs -n1 basename | tr '\n' ' ')); patches may only modify files the SDK tracks." >&2
-  exit 1
+if [[ ${#patches[@]} -gt 0 ]]; then
+  while IFS= read -r rel; do
+    touched+=("$rel")
+  done < <(sed -n 's|^+++ b/\([^[:space:]]*\).*|\1|p' "${patches[@]}" | awk '!seen[$0]++')
+  if grep -l '^--- /dev/null' "${patches[@]}" >/dev/null 2>&1 || grep -l '^+++ /dev/null' "${patches[@]}" >/dev/null 2>&1; then
+    echo "ERROR: a flutter-sdk patch adds or deletes a file ($(grep -l -e '^--- /dev/null' -e '^+++ /dev/null' "${patches[@]}" | xargs -n1 basename | tr '\n' ' ')); patches may only modify files the SDK tracks." >&2
+    exit 1
+  fi
 fi
 
 # Writes LF text <src> to <dest> with the line endings <like> has now: CR LF
 # when <like> has any CR (a Windows checkout; batch files MUST stay CR LF --
 # cmd.exe misparses labels / GOTO in LF batch files), else LF. Dart does not
 # care either way. The file is composed next to <dest> and renamed over it, so
-# a process reading it (another checkout's `flutter` mid-start) sees the old or
-# the new file, never half of one; identical content is not rewritten.
+# a process that opens it afterwards sees the old or the new file, never half
+# of one. Not so a batch file already being executed: cmd.exe reopens it by
+# path and reads on from its saved offset, so a `flutter.bat` / `shared.bat`
+# running in another checkout at that moment continues at that offset of the
+# new file (what upstream flutter.bat's "Chaining the call to 'dart' and
+# 'exit' with an ampersand" note is about). Nothing here makes that safe; it
+# is only kept rare: a file whose content is already the target is never
+# rewritten, and the stamp below skips the whole step when the SDK is already
+# in the target state.
 # Returns 0 when <dest> changed, 1 when it already had that content.
 put_like() {
   local src="$1" dest="$2" like="$3" tmp="$2.fushi-tmp.$$"
@@ -142,8 +169,10 @@ if "${sdk_git[@]}" rev-parse --git-dir >/dev/null 2>&1; then
   done
   trap 'rmdir "$lock" 2>/dev/null || true; [[ -z "$scratch" ]] || rm -rf "$scratch"' EXIT
   sdk_state() {
-    local set_sum diff_sum
-    set_sum="$(cat "${patches[@]}" | cksum)"
+    local set_sum=none diff_sum
+    if [[ ${#patches[@]} -gt 0 ]]; then
+      set_sum="$(cat "${patches[@]}" | cksum)"
+    fi
     diff_sum="$("${sdk_git[@]}" diff --no-ext-diff -- packages bin 2>/dev/null | tr -d '\r' | cksum)"
     echo "$sdk_version set=$set_sum diff=$diff_sum"
   }
@@ -152,7 +181,7 @@ if "${sdk_git[@]}" rev-parse --git-dir >/dev/null 2>&1; then
   else
     rm -f "$stamp"
     scratch="$(mktemp -d)"
-    for rel in "${touched[@]}"; do
+    for rel in ${touched[@]+"${touched[@]}"}; do
       if ! "${sdk_git[@]}" cat-file -e "HEAD:$rel" 2>/dev/null; then
         echo "ERROR: the flutter-sdk patches touch $rel, which $sdk_root HEAD does not track." >&2
         exit 1
@@ -160,7 +189,7 @@ if "${sdk_git[@]}" rev-parse --git-dir >/dev/null 2>&1; then
       mkdir -p "$scratch/$(dirname "$rel")"
       "${sdk_git[@]}" show "HEAD:$rel" | tr -d '\r' > "$scratch/$rel"
     done
-    for patch_file in "${patches[@]}"; do
+    for patch_file in ${patches[@]+"${patches[@]}"}; do
       name="flutter-sdk/$sdk_version/$(basename "$patch_file")"
       # -F 0 demands an exact context match (no fuzz, so GNU patch never writes
       # *.orig mismatch backups); patches are LF, so is the scratch copy.
@@ -175,7 +204,7 @@ if "${sdk_git[@]}" rev-parse --git-dir >/dev/null 2>&1; then
     while IFS= read -r rel; do
       [[ -n "$rel" ]] || continue
       keep=""
-      for t in "${touched[@]}"; do [[ "$t" == "$rel" ]] && keep=1; done
+      for t in ${touched[@]+"${touched[@]}"}; do [[ "$t" == "$rel" ]] && keep=1; done
       [[ -n "$keep" ]] || restore+=("$rel")
     done < <("${sdk_git[@]}" diff --name-only -- packages bin 2>/dev/null || true)
     if [[ ${#restore[@]} -gt 0 ]]; then
@@ -183,7 +212,7 @@ if "${sdk_git[@]}" rev-parse --git-dir >/dev/null 2>&1; then
       printf '  %s\n' "${restore[@]}"
       "${sdk_git[@]}" checkout -- "${restore[@]}"
     fi
-    for rel in "${touched[@]}"; do
+    for rel in ${touched[@]+"${touched[@]}"}; do
       if put_like "$scratch/$rel" "$sdk_root/$rel" "$sdk_root/$rel"; then
         echo "  wrote $rel"
       fi
@@ -195,7 +224,12 @@ fi
 
 # Not a git checkout (no HEAD to rebuild from): patch in place, idempotently.
 # The touched files are patched as LF copies and written back with their own
-# line endings (put_like).
+# line endings (put_like). Without a HEAD a dropped patch cannot be taken back
+# out: such an SDK (an archive install) is reinstalled to drop one.
+if [[ ${#patches[@]} -eq 0 ]]; then
+  echo "No flutter-sdk patches for $sdk_version."
+  exit 0
+fi
 scratch="$(mktemp -d)"
 trap 'rm -rf "$scratch"' EXIT
 for patch_file in "${patches[@]}"; do

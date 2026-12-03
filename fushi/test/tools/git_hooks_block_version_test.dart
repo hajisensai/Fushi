@@ -1,6 +1,8 @@
 // tests-for-changes: tool/git_hooks/*
+import 'dart:convert';
 import 'dart:io';
 
+import 'package:crypto/crypto.dart';
 import 'package:test/test.dart';
 
 /// BUG-5789：`tool/git_hooks/install.sh` 把 fushi 块写进主 checkout 与所有
@@ -13,6 +15,11 @@ import 'package:test/test.dart';
 ///     checkout / merge 时由刚 checkout 出来的 `gen_i18n.sh` 跑只读的
 ///     `install.sh --check`，块缺失或旧于本 checkout 就在钩子输出里说清怎么恢复。
 ///     `--check` 不写钩子、不写 git 配置。
+///  4. 安装器遇到同版本的块照样整段重写（损坏的块靠它修），所以「一个版本号只对应
+///     一种正文」必须由机器钉住：install.sh 按版本登记每个钩子块正文的 sha256
+///     （`# fushi-hook-block-sha256 <版本> <钩子> <hex>`），本测试按安装器实际写出
+///     的块算指纹，与 `block_version` 下登记的比对。改了块正文却没调版本号就红，
+///     否则停在旧 ref、同为该版本的安装器会把新正文换回旧正文，`--check` 也看不出。
 void main() {
   final String repoRoot = Directory('..').absolute.path;
   final String installer = File(
@@ -89,6 +96,69 @@ void main() {
 
   String versionLine(int v) => '# fushi-hook-block-version: $v';
 
+  /// 装好的钩子文件里 fushi 块的指纹：开始标记到结束标记（含），去掉版本行，
+  /// 每行以 LF 结尾，取 sha256。
+  String blockFingerprint(String hookText) {
+    final List<String> block = <String>[];
+    bool inBlock = false;
+    for (final String line in const LineSplitter().convert(hookText)) {
+      if (line.startsWith('# >>> fushi ')) inBlock = true;
+      if (inBlock && !line.startsWith('# fushi-hook-block-version: ')) {
+        block.add('$line\n');
+      }
+      if (inBlock && line.startsWith('# <<< fushi ')) break;
+    }
+    expect(block, isNotEmpty, reason: '钩子里没有 fushi 块：$hookText');
+    return sha256.convert(utf8.encode(block.join())).toString();
+  }
+
+  /// [installerText] 登记的指纹：版本 → 钩子 → sha256。
+  Map<int, Map<String, String>> registered(String installerText) {
+    final Map<int, Map<String, String>> out = <int, Map<String, String>>{};
+    for (final RegExpMatch m in RegExp(
+      r'^#\s+fushi-hook-block-sha256 (\d+) (\S+) ([0-9a-f]{64})$',
+      multiLine: true,
+    ).allMatches(installerText)) {
+      final Map<String, String> byHook = out.putIfAbsent(
+        int.parse(m[1]!),
+        () => <String, String>{},
+      );
+      expect(
+        byHook.containsKey(m[2]),
+        isFalse,
+        reason: '版本 ${m[1]} 的 ${m[2]} 登记了两次',
+      );
+      byHook[m[2]!] = m[3]!;
+    }
+    return out;
+  }
+
+  /// 装好的块与登记不符的地方（空 = 相符）。
+  List<String> fingerprintProblems(String installerText, String hooks) {
+    final int v = int.parse(
+      RegExp(
+        r'^block_version=(\d+)$',
+        multiLine: true,
+      ).firstMatch(installerText)!.group(1)!,
+    );
+    final Map<String, String> want =
+        registered(installerText)[v] ?? const <String, String>{};
+    final List<String> problems = <String>[];
+    for (final String name in hookNames) {
+      final String got = blockFingerprint(
+        File('$hooks/$name').readAsStringSync(),
+      );
+      if (want[name] != got) {
+        problems.add(
+          '$name 的块正文与 block_version=$v 登记的不符：块正文改了就把 '
+          'block_version 调到 ${v + 1}，并在 install.sh 里新增一行 '
+          '`#   fushi-hook-block-sha256 ${v + 1} $name $got`（已登记的行不改不删）',
+        );
+      }
+    }
+    return problems;
+  }
+
   test('每个块紧跟开始标记带版本行，值就是 block_version', () {
     final String hooks = installOk();
     for (final String name in hookNames) {
@@ -102,6 +172,48 @@ void main() {
     final ProcessResult check = run(<String>['--check']);
     expect(check.exitCode, 0, reason: '${check.stdout}${check.stderr}');
     expect(check.stdout as String, isNot(contains('STALE')));
+  });
+
+  test('块正文与 block_version 绑定：写出的正文就是本版本登记的那一份', () {
+    final String hooks = installOk();
+    expect(fingerprintProblems(installer, hooks), isEmpty);
+
+    // 登记表本身：不登记未来版本；同一钩子的两个版本不登记同一份正文（调了版本号
+    // 正文却没变，或把旧版本的行改成了新正文）。
+    final Map<int, Map<String, String>> table = registered(installer);
+    expect(
+      table.keys.where((int v) => v > version),
+      isEmpty,
+      reason: '登记了比 block_version=$version 新的版本',
+    );
+    for (final String name in hookNames) {
+      final List<String> texts = <String>[
+        for (final Map<String, String> byHook in table.values)
+          if (byHook[name] != null) byHook[name]!,
+      ];
+      expect(texts.toSet().length, texts.length, reason: '$name：两个版本登记了同一份正文');
+    }
+  });
+
+  test('改了块正文却没调 block_version：指纹守卫判红', () {
+    // 在临时仓库里的安装器副本上改块正文、不调版本号，再按它装一次。
+    final File copy = File('$repo/tool/git_hooks/install.sh');
+    final String edited = copy.readAsStringSync().replaceFirst(
+      r'if [ -f "\$_fushi_gen_i18n" ]; then',
+      '# an edited block\n'
+          r'if [ -f "\$_fushi_gen_i18n" ]; then',
+    );
+    expect(edited, isNot(copy.readAsStringSync()), reason: '没找到可改的块正文');
+    copy.writeAsStringSync(edited);
+    final String hooks = installOk();
+    expect(
+      fingerprintProblems(edited, hooks),
+      allOf(
+        hasLength(2),
+        everyElement(contains('block_version 调到 ${version + 1}')),
+      ),
+      reason: 'gen-i18n 两个钩子的块正文变了，指纹守卫应判红',
+    );
   });
 
   test('比本 checkout 新的块原样保留，不降级', () {

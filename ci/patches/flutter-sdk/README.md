@@ -19,8 +19,13 @@
   0001 正反都打不上，其它分支的 bootstrap / worker prepare 全部失败（Mac worker 就这样停过）。
   现在 SDK 是 git checkout 时，补丁点名的每个文件都从 SDK HEAD 的 blob + 本目录补丁集（按序、`-F 0`，
   不容 fuzz，打不上就失败，绝不半打）在临时目录里重建，**内容不同才**以「同目录临时文件 + 改名」换上
-  （正在跑的另一个 `flutter` 读到的要么是旧文件、要么是新文件）；`packages/`、`bin/` 下其余被改过的文件
-  还原到 HEAD。`bin/cache/fushi-sdk-patches.stamp` 记下补丁集与打完后 `git diff -- packages bin` 的校验和，
+  （之后打开它的进程读到的要么是旧文件、要么是新文件；**正在执行的 `.bat` 不在此保证之内**：cmd.exe 按路径
+  重开批处理、从记下的偏移接着读，换掉正在跑的 `flutter.bat` / `shared.bat` 时，那个实例会从新文件的旧偏移处
+  往下读，只能靠「内容相同不改写」+ stamp 让它极少发生）；`packages/`、`bin/` 下其余被改过的文件
+  还原到 HEAD。补丁集为空（删掉最后一个补丁、升级 Flutter 时版本目录被清空或删掉）也走这一套：SDK 回到 HEAD。
+  脚本先按 `git rev-parse --local-env-vars` 清掉调用方的 git 仓库局部变量再访问 SDK 的 git（在钩子 /
+  `rebase --exec` / `!` 别名里跑 bootstrap 时，`git -C` 盖不过继承来的 `GIT_DIR` / `GIT_WORK_TREE`，
+  否则读写的是调用方仓库），取不到清单就报错退出。`bin/cache/fushi-sdk-patches.stamp` 记下补丁集与打完后 `git diff -- packages bin` 的校验和，
   SDK 已经是目标状态时什么都不改（另一个 checkout 可能正在用这些文件编译）。同一 SDK 的打补丁过程用 `bin/cache/fushi-sdk-patches.lock` 串行化。
   SDK 不是 git checkout 时退回旧做法（逐个判断已打 / 打上）。
 - **仍然存在的限制**：同一台机器上两个 checkout 用不同补丁集**同时**跑测试时，后 prepare 的那个会
@@ -31,7 +36,8 @@
   所以绝不能把 `.bat` 留成 LF。
 - 打补丁会**改本机全局 SDK**，同机所有项目都会用上；这里只放框架根因修复，优先回移上游（上游未合入或没有对应 PR 的，在条目里写明来历与删除条件）。
   对 SDK `packages/`、`bin/` 的手工改动会在下一次 apply-patches 时被还原。回退某个补丁：删掉补丁文件再跑一次
-  `bash ci/apply-patches.sh`（被它点名过的文件随即回到 HEAD）。
+  `bash ci/apply-patches.sh`（被它点名过的文件随即回到 HEAD；删的是最后一个补丁、目录空了也一样）。
+  SDK 不是 git checkout（压缩包安装）时没有 HEAD 可还原，要去掉补丁只能重装 SDK。
 
 ## 3.50.0
 

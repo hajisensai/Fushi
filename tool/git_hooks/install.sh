@@ -83,6 +83,21 @@ hooks=$(git rev-parse --path-format=absolute --git-path hooks)
 # same markers; gen_i18n.sh -- taken from the tree just checked out, so the
 # newest code that runs after a checkout -- runs `install.sh --check` and says
 # how to put the block back. A block without the version line is version 1.
+#
+# An installer replaces a block of its own version (that is how a damaged one
+# is repaired), so one version must only ever name one text: otherwise a block
+# edited without a bump is swapped back by an older ref's installer of the
+# same version, and `--check` cannot see it. The texts are therefore
+# registered below, one line per version and hook: the sha256 of the block as
+# written -- begin marker to end marker, LF, the version line left out. The
+# guard installs the blocks and fails when the text it gets is not the one
+# registered for block_version. Changing a block: bump block_version and ADD
+# the new lines (the guard prints them); a registered line is never edited or
+# removed, and two versions never register the same text.
+#   fushi-hook-block-sha256 2 post-checkout bcaff1adc85c5aa5b39c0699c833c12ed1d61aaf20a61e71957b2cc7df708a64
+#   fushi-hook-block-sha256 2 post-merge 005a1a55b2af614bf963555e2cfd85ddc6bd2a0a401a0f1f88520928d71e6308
+#   fushi-hook-block-sha256 2 pre-commit e55523053898fc6ca885064491ad860f82354b448bc0058701ce28949f1f0c7c
+#   fushi-hook-block-sha256 2 pre-merge-commit e55523053898fc6ca885064491ad860f82354b448bc0058701ce28949f1f0c7c
 # Guard: fushi/test/tools/git_hooks_block_version_test.dart.
 block_version=2
 version_line="# fushi-hook-block-version: $block_version"
