@@ -35,6 +35,7 @@ class WidgetConfigActivity : Activity() {
     private lateinit var themeGroup: RadioGroup
     private var privacy: RadioGroup? = null
     private var vocabSource: RadioGroup? = null
+    private var profile: RadioGroup? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -52,6 +53,10 @@ class WidgetConfigActivity : Activity() {
         val hasPrivacy = isVocab || provider.endsWith("ContinueReceiver") || provider.endsWith("ShelfReceiver") ||
             provider.endsWith("NowPlayingReceiver") ||
             provider.endsWith("DownloadsReceiver") || provider.endsWith("OnDeckReceiver")
+        // Only widgets whose content depends on the profile (goals, where cards are reviewed) get a
+        // profile choice; the shelf / vocab / media widgets show the one shared library.
+        val profileScoped = PROFILE_SCOPED_RECEIVERS.any { provider.endsWith(it) }
+        val profiles = if (profileScoped) WidgetStore.load(this)?.profiles.orEmpty() else emptyList()
 
         scope.launch {
             val current = try {
@@ -60,7 +65,7 @@ class WidgetConfigActivity : Activity() {
             } catch (_: Throwable) {
                 WidgetConfig()
             }
-            build(current, hasPrivacy, isVocab) { save(widget) }
+            build(current, hasPrivacy, isVocab, profiles) { save(widget) }
         }
     }
 
@@ -89,10 +94,34 @@ class WidgetConfigActivity : Activity() {
         }
     }
 
+    /** Like [group], for options whose labels are data (profile names), not resources. */
+    private fun textGroup(options: List<Pair<String, String>>, selected: String): RadioGroup = RadioGroup(this).apply {
+        orientation = RadioGroup.VERTICAL
+        options.forEach { (value, label) ->
+            addView(
+                RadioButton(this@WidgetConfigActivity).apply {
+                    id = View.generateViewId()
+                    text = label
+                    tag = value
+                    minHeight = dp(48)
+                    isChecked = value == selected
+                },
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            )
+        }
+    }
+
     private fun RadioGroup.value(default: String): String =
         findViewById<RadioButton>(checkedRadioButtonId)?.tag as? String ?: default
 
-    private fun build(current: WidgetConfig, hasPrivacy: Boolean, isVocab: Boolean, onSave: () -> Unit) {
+    private fun build(
+        current: WidgetConfig,
+        hasPrivacy: Boolean,
+        isVocab: Boolean,
+        profiles: List<WidgetProfileOption>,
+        onSave: () -> Unit,
+    ) {
         val column = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(24), dp(24), dp(24), dp(24))
@@ -120,6 +149,17 @@ class WidgetConfigActivity : Activity() {
                     "hide" to R.string.widget_config_privacy_hide,
                 ),
                 current.privacy,
+            ).also { column.addView(it) }
+        }
+        // A single profile has nothing to choose; a pinned profile that was deleted shows as
+        // "follow" (the widget already falls back to the active profile).
+        if (profiles.size > 1) {
+            column.addView(heading(getString(R.string.widget_config_profile)))
+            val pinned = current.profileId?.takeIf { id -> profiles.any { it.id == id } }
+            profile = textGroup(
+                listOf(FOLLOW_PROFILE to getString(R.string.widget_config_profile_follow)) +
+                    profiles.map { it.id.toString() to it.name },
+                pinned?.toString() ?: FOLLOW_PROFILE,
             ).also { column.addView(it) }
         }
         if (isVocab) {
@@ -150,12 +190,17 @@ class WidgetConfigActivity : Activity() {
         val themeValue = themeGroup.value("system")
         val privacyValue = privacy?.value("follow")
         val sourceValue = vocabSource?.value("all")
+        val profileValue = profile?.value(FOLLOW_PROFILE)
         scope.launch {
             try {
                 val id = GlanceAppWidgetManager(this@WidgetConfigActivity).getGlanceIdBy(appWidgetId)
                 updateWidgetPrefs(this@WidgetConfigActivity, widget ?: WidgetRegistry.all.first(), id) { p ->
                     p[WidgetPrefs.THEME] = themeValue
                     if (privacyValue != null) p[WidgetPrefs.PRIVACY] = privacyValue
+                    if (profileValue != null) {
+                        val id = profileValue.toIntOrNull()
+                        if (id == null) p.remove(WidgetPrefs.PROFILE) else p[WidgetPrefs.PROFILE] = id
+                    }
                     if (sourceValue != null) {
                         p[WidgetPrefs.VOCAB_SOURCE] = sourceValue
                         // A different pool makes the old "next" offset meaningless.
@@ -173,5 +218,14 @@ class WidgetConfigActivity : Activity() {
     override fun onDestroy() {
         scope.cancel()
         super.onDestroy()
+    }
+
+    private companion object {
+        const val FOLLOW_PROFILE = "follow"
+
+        /** Widgets that show goals or review counts (the profile-scoped snapshot blocks). */
+        val PROFILE_SCOPED_RECEIVERS = listOf(
+            "TodayReceiver", "GoalsReceiver", "WeekReceiver", "StreakReceiver", "SrsReceiver",
+        )
     }
 }

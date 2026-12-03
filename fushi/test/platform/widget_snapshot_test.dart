@@ -65,6 +65,8 @@ void main() {
     bool hideProfile = false,
     String profileName = 'Default',
     bool multiProfile = false,
+    int? activeProfileId,
+    List<WidgetProfileInput> otherProfiles = const <WidgetProfileInput>[],
     WidgetDownloadsInput downloads = const WidgetDownloadsInput(),
     WidgetOnDeckInput onDeck = const WidgetOnDeckInput(),
     int? nextDayAt,
@@ -93,6 +95,8 @@ void main() {
     },
     profileName: profileName,
     multiProfile: multiProfile,
+    activeProfileId: activeProfileId,
+    otherProfiles: otherProfiles,
     hideTitles: hideTitles,
     hideDefinitions: hideDefinitions,
     hideProfile: hideProfile,
@@ -185,9 +189,12 @@ void main() {
       expect(json['day'], today);
       expect(json['generatedAt'], 1000);
       expect(json['profile'], <String, Object?>{
+        'id': null,
         'name': 'Default',
         'multi': true,
       });
+      // No active profile id: no profile list (nothing to pin to).
+      expect(json['profiles'], isEmpty);
       expect(json['privacy'], <String, bool>{
         'hideTitles': false,
         'hideDefinitions': false,
@@ -1447,10 +1454,153 @@ void main() {
         multiProfile: true,
       );
       expect(mapOf(s['profile']), <String, Object?>{
+        'id': null,
         'name': 'Étudiant',
         'multi': true,
       });
       expect(mapOf(s['privacy'])['hideProfile'], true);
+    });
+
+    group('per-profile blocks', () {
+      const WidgetSrsInput fushiSrs = WidgetSrsInput(
+        provider: WidgetSrsProvider.fushi,
+        label: 'Fushi SRS',
+        newCount: 3,
+        reviewCount: 4,
+        reviewedToday: 2,
+        streakCurrent: 6,
+      );
+      const WidgetSrsInput ankiSrs = WidgetSrsInput(
+        provider: WidgetSrsProvider.anki,
+        label: 'AnkiDroid',
+      );
+      final WidgetImmersionInput immersion = WidgetImmersionInput(
+        msByDay: <String, Map<WidgetImmersionCategory, int>>{
+          today: day(30, 0, 30),
+        },
+      );
+
+      Map<String, Object?> multi({int? nextDayAt}) => build(
+        immersion: immersion,
+        goals: gi(<StudyGoal>[sg(StudyGoalId.total, 120)]),
+        srs: fushiSrs,
+        profileName: 'Japanese',
+        multiProfile: true,
+        activeProfileId: 1,
+        nextDayAt: nextDayAt,
+        otherProfiles: <WidgetProfileInput>[
+          WidgetProfileInput(
+            id: 2,
+            name: 'Chinese',
+            goals: gi(<StudyGoal>[sg(StudyGoalId.reading, 15)]),
+            srs: ankiSrs,
+          ),
+          WidgetProfileInput(
+            id: 3,
+            name: 'No goals',
+            goals: gi(const <StudyGoal>[]),
+            srs: fushiSrs,
+          ),
+        ],
+      );
+
+      test('lists every profile, active first and without blocks', () {
+        final List<Map<String, Object?>> profiles = listOf(multi()['profiles']);
+        expect(
+          profiles.map((Map<String, Object?> p) => (p['id'], p['name'])),
+          <(Object?, Object?)>[
+            (1, 'Japanese'),
+            (2, 'Chinese'),
+            (3, 'No goals'),
+          ],
+        );
+        expect(profiles.first.containsKey('blocks'), isFalse);
+        expect(mapOf(multi()['profile'])['id'], 1);
+      });
+
+      test('blocks of another profile use its goals and SRS target', () {
+        final Map<String, Object?> s = multi();
+        final Map<String, Object?> chinese = mapOf(
+          listOf(s['profiles'])[1]['blocks'],
+        );
+        expect(
+          listOf(chinese['goals']).map((Map<String, Object?> g) => g['id']),
+          <String>['reading'],
+        );
+        expect(mapOf(chinese['srs'])['provider'], 'anki');
+        expect(mapOf(chinese['srs']).containsKey('new'), isFalse);
+        expect(mapOf(chinese['streak'])['srsCurrent'], isNull);
+        // The top level stays the active profile's.
+        expect(
+          listOf(s['goals']).map((Map<String, Object?> g) => g['id']),
+          <String>['total'],
+        );
+        expect(mapOf(s['srs'])['provider'], 'fushi');
+        expect(mapOf(s['streak'])['srsCurrent'], 6);
+      });
+
+      test('blocks hold exactly the profile-scoped keys', () {
+        final Map<String, Object?> blocks = mapOf(
+          listOf(multi(nextDayAt: 5000)['profiles'])[2]['blocks'],
+        );
+        expect(blocks.keys.toSet(), <String>{
+          'today',
+          'goals',
+          'week',
+          'month',
+          'streak',
+          'heatmap',
+          'srs',
+          'rollover',
+        });
+        expect(listOf(blocks['goals']), isEmpty);
+        expect(mapOf(blocks['rollover'])['day'], '2026-10-24');
+      });
+
+      test('a profile with the same inputs gets the same blocks as the '
+          'top level', () {
+        final Map<String, Object?> s = build(
+          immersion: immersion,
+          goals: gi(<StudyGoal>[sg(StudyGoalId.total, 120)]),
+          srs: fushiSrs,
+          multiProfile: true,
+          activeProfileId: 1,
+          nextDayAt: 5000,
+          otherProfiles: <WidgetProfileInput>[
+            WidgetProfileInput(
+              id: 2,
+              name: 'Twin',
+              goals: gi(<StudyGoal>[sg(StudyGoalId.total, 120)]),
+              srs: fushiSrs,
+            ),
+          ],
+        );
+        final Map<String, Object?> blocks = mapOf(
+          listOf(s['profiles'])[1]['blocks'],
+        );
+        for (final String key in blocks.keys) {
+          expect(blocks[key], s[key], reason: key);
+        }
+      });
+
+      test('single profile: no profile list', () {
+        expect(build(activeProfileId: 1)['profiles'], isEmpty);
+        expect(
+          build(
+            activeProfileId: 1,
+            otherProfiles: <WidgetProfileInput>[
+              WidgetProfileInput(
+                id: 2,
+                name: 'x',
+                goals: gi(const <StudyGoal>[]),
+                srs: ankiSrs,
+              ),
+            ],
+          )['profiles'],
+          isEmpty,
+          reason: 'multiProfile false wins',
+        );
+      });
     });
 
     test('generatedAt is passed through for the stale-age display', () {

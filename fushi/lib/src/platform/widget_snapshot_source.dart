@@ -18,6 +18,9 @@ import 'package:fushi_engine/srs/srs_db_store.dart' show SrsDbStore;
 import 'package:fushi_engine/srs/srs_stats.dart' show SrsStatsReport;
 import 'package:fushi_engine/srs/srs_stats_loader.dart'
     show SrsStatsLoad, loadSrsStats;
+import 'package:fushi_engine/mining/mining_destination.dart'
+    show MiningInputs, resolveMiningDestination;
+import 'package:fushi_engine/srs/srs_mining_target.dart' show SrsMiningTarget;
 import 'package:fushi_engine/stats/stat_facts.dart';
 import 'package:fushi_engine/utils/net/app_http.dart';
 import 'package:intl/date_symbol_data_local.dart';
@@ -52,6 +55,9 @@ import 'package:fushi/src/platform/widget_cover_cache.dart';
 import 'package:fushi/src/platform/widget_progress.dart';
 import 'package:fushi/src/platform/widget_snapshot.dart';
 import 'package:fushi/src/platform/widget_snapshot_labels.dart';
+import 'package:fushi/src/models/preferences_repository.dart';
+import 'package:fushi/src/profile/profile_repository.dart';
+import 'package:fushi/src/profile/profile_settings_view.dart';
 import 'package:fushi/src/profile/profile_view_model.dart';
 import 'package:fushi/src/srs/srs_providers.dart';
 import 'package:fushi/src/stats/stat_window.dart';
@@ -251,8 +257,9 @@ class WidgetSnapshotSource {
       appModel.widgetPrivacyHideDefinitions ? 1 : 0,
       appModel.widgetPrivacyHideProfile ? 1 : 0,
       profile.activeProfile?.id,
-      profile.activeProfile?.name,
-      profile.profiles.length > 1 ? 1 : 0,
+      // 全部配置的 id + 名字：增删 / 改名都要重发（小组件设置里的配置列表、选了某个配置的
+      // 实例的标题都读它）。
+      for (final ProfileRow p in profile.profiles) '${p.id}:${p.name}',
     ].join(',');
     if (signature == _contextSignature) return;
     final bool first = _contextSignature == null;
@@ -332,7 +339,14 @@ class WidgetSnapshotSource {
         if (!_hiddenByLock(lockVisibility, m)) m,
     ];
 
-    final WidgetSrsInput srs = await _collectSrs(appModel, now);
+    // 复习输入只有两种（Fushi 复习 / Anki），按 provider 各采一次，激活配置与其他配置共用。
+    final Map<WidgetSrsProvider, Future<WidgetSrsInput>> srsByProvider =
+        <WidgetSrsProvider, Future<WidgetSrsInput>>{};
+    Future<WidgetSrsInput> srsFor(WidgetSrsProvider provider) =>
+        srsByProvider.putIfAbsent(provider, () => _collectSrs(provider, now));
+    final WidgetSrsInput srs = await srsFor(
+      widgetSrsProviderFor(_ref.read(miningDestinationProvider)),
+    );
     final WidgetImmersionInput immersion = buildStudyImmersionInput(
       facts.daily,
       window,
@@ -342,6 +356,17 @@ class WidgetSnapshotSource {
       window.lastDayKeys(kWidgetWeekDays),
     );
     final ProfileUiState profile = _ref.read(profileViewModelProvider);
+    final List<WidgetProfileInput> otherProfiles = profile.profiles.length > 1
+        ? await _collectOtherProfiles(
+            db: db,
+            profile: profile,
+            modules: modules,
+            facts: facts,
+            window: window,
+            minedByDay: minedByDay,
+            srsFor: srsFor,
+          )
+        : const <WidgetProfileInput>[];
 
     final Map<String, Object?> snapshot = buildWidgetSnapshot(
       day: window.todayKey,
@@ -365,6 +390,8 @@ class WidgetSnapshotSource {
       vocab: await _collectVocab(db),
       profileName: profile.activeProfile?.name ?? '',
       multiProfile: profile.profiles.length > 1,
+      activeProfileId: profile.activeProfile?.id,
+      otherProfiles: otherProfiles,
       hideTitles: appModel.widgetPrivacyHideTitles,
       hideDefinitions: appModel.widgetPrivacyHideDefinitions,
       hideProfile: appModel.widgetPrivacyHideProfile,
@@ -383,6 +410,58 @@ class WidgetSnapshotSource {
     );
     _lastSnapshot = snapshot;
     return snapshot;
+  }
+
+  /// 非激活配置的小组件输入（目标 + 复习去向），读 [ProfileRepository.loadSettingsView]
+  /// 的只读视图——与浏览器扩展「按别的配置查词 / 制卡」同一套合成规则，不切配置、不碰
+  /// live 状态。目标进度的原料（[facts] / [minedByDay]）是同一个库，与激活配置共用。
+  ///
+  /// 配置行已不存在（视图为 null）的配置直接缺席：选了它的小组件由原生侧退回激活配置。
+  Future<List<WidgetProfileInput>> _collectOtherProfiles({
+    required FushiDatabase db,
+    required ProfileUiState profile,
+    required ModuleVisibility modules,
+    required StatFacts facts,
+    required StatWindow window,
+    required Map<String, int> minedByDay,
+    required Future<WidgetSrsInput> Function(WidgetSrsProvider provider) srsFor,
+  }) async {
+    final ProfileRepository repo = _ref.read(profileRepositoryProvider);
+    final List<WidgetProfileInput> out = <WidgetProfileInput>[];
+    for (final ProfileRow row in profile.profiles) {
+      if (row.id == profile.activeProfileId) continue;
+      final ProfileSettingsView? view = await repo.loadSettingsView(row.id);
+      if (view == null) continue;
+      final PreferencesRepository prefs = view.prefs;
+      final List<StudyGoal> goals = prefs.studyGoals;
+      final WidgetGoalsInput goalsInput = buildStudyGoalsInput(
+        prefs: prefs,
+        goals: goals,
+        mediaLanguages: await loadStudyGoalMediaLanguagesFor(db, goals),
+        daily: facts.daily,
+        window: window,
+        minedByDay: minedByDay,
+      );
+      // 与 [miningDestinationProvider] 同一个解析函数；模块开关是整台设备的（live）。
+      final WidgetSrsProvider srsProvider = widgetSrsProviderFor(
+        resolveMiningDestination(
+          MiningInputs(
+            srsModuleEnabled: modules.isEnabled(ModuleId.srs),
+            target: SrsMiningTarget.fromWire(prefs.srsMiningTarget),
+            forwardToPairedHost: prefs.mineToServer,
+          ),
+        ),
+      );
+      out.add(
+        WidgetProfileInput(
+          id: row.id,
+          name: row.name,
+          goals: goalsInput,
+          srs: await srsFor(srsProvider),
+        ),
+      );
+    }
+    return out;
   }
 
   WidgetModulesInput _modulesInput(ModuleVisibility modules) =>
@@ -623,9 +702,13 @@ class WidgetSnapshotSource {
   /// provider 规则（不另设开关，见 docs/agent/android-widgets.md）：只读制卡目标
   /// （[miningDestinationProvider]）的 [MiningDestination.reviewsInFushi]——复习在 Fushi
   /// 复习里 → `fushi`，否则 → `anki`（复习模块关着时制卡恒发 Anki）。
-  Future<WidgetSrsInput> _collectSrs(AppModel appModel, DateTime now) async {
-    if (widgetSrsProviderFor(_ref.read(miningDestinationProvider)) ==
-        WidgetSrsProvider.anki) {
+  /// [provider] 那一边的复习输入：Anki 只带名字（计数由原生侧现读）；Fushi 复习是同一个
+  /// 复习库，与配置无关。
+  Future<WidgetSrsInput> _collectSrs(
+    WidgetSrsProvider provider,
+    DateTime now,
+  ) async {
+    if (provider == WidgetSrsProvider.anki) {
       return WidgetSrsInput(
         provider: WidgetSrsProvider.anki,
         label: t.widget_label_provider_anki,

@@ -464,6 +464,27 @@ class WidgetSrsInput {
   final List<WidgetSrsDueStep> timeline;
 }
 
+/// 一个**非激活**配置（Profile）在小组件里的输入：随配置走的只有目标与复习去向，书架 /
+/// 统计 / 词汇 / 下载 / 正在播放是同一个库的事实，全配置共用一份（不进这里）。
+///
+/// 快照的 `profiles` 列出全部配置（含激活配置，激活配置不带 `blocks`、读顶层）；非激活配置的
+/// `blocks` 由与顶层同一个函数（`buildWidgetSnapshot` 内的 `profileBlocks`）按这里的输入算出，
+/// 原生侧按小组件实例选的配置 id 把 `blocks` 盖到顶层上（与 `rollover` 同一种整块替换）。
+class WidgetProfileInput {
+  const WidgetProfileInput({
+    required this.id,
+    required this.name,
+    required this.goals,
+    required this.srs,
+  });
+
+  /// `profiles` 表的 id（小组件实例存的就是它；改名不影响）。
+  final int id;
+  final String name;
+  final WidgetGoalsInput goals;
+  final WidgetSrsInput srs;
+}
+
 /// 每日词汇的原始输入（释义是未清洗的 HTML / 文本）。
 class WidgetVocabInput {
   const WidgetVocabInput({
@@ -695,6 +716,10 @@ String widgetPlainText(String raw, {int maxChars = kWidgetDefinitionMaxChars}) {
 ///   时带 `rollover`：同一批按天计算的块（`today` / `goals` / `week` / `month` /
 ///   `streak` / `heatmap`）按**下一个统计日**再算一遍，原生侧过了 `rollover.at` 就整块
 ///   换上，不开 app 也会在零点清零今日、按规则延续或中断连续天数。
+/// - 多配置：顶层是激活配置（[activeProfileId] / [profileName]）。`profiles` 列出全部配置，
+///   [otherProfiles] 各带一份 `blocks`（随配置走的 `today` / `goals` / `week` / `month` /
+///   `streak` / `heatmap` / `srs` / `rollover`，与顶层同一个函数算）；选了某个配置的小组件
+///   实例由原生侧把它的 `blocks` 整块盖到顶层上，再照常解 `rollover`。单配置时 `profiles` 为空。
 /// - 数据缺失（空输入）= 全 0 / 空数组 / `deltaPct: null`，不抛。
 /// - [formatTime] / [formatChars] / [formatCount] / [formatAge] / [weekdayLabel]
 ///   由调用方注入（走 i18n），这里不依赖 slang。
@@ -721,6 +746,8 @@ Map<String, Object?> buildWidgetSnapshot({
   WidgetNowPlayingInput? nowPlaying,
   String profileName = '',
   bool multiProfile = false,
+  int? activeProfileId,
+  List<WidgetProfileInput> otherProfiles = const <WidgetProfileInput>[],
   bool hideTitles = false,
   bool hideDefinitions = false,
   bool hideProfile = false,
@@ -741,58 +768,109 @@ Map<String, Object?> buildWidgetSnapshot({
       _mediaJson(visible[i], formatAge, formatTimeLeft),
   ];
 
-  final bool fushi = srs.provider == WidgetSrsProvider.fushi;
-  final List<int> reviewsMonth = _fitTo<int>(
-    <int>[for (final int r in srs.reviewsByDay) _nonNegative(r)],
-    kWidgetMonthDays,
-    0,
-  );
-  final int reviewedToday = fushi ? _nonNegative(srs.reviewedToday) : 0;
-  final int due = fushi
-      ? _nonNegative(srs.newCount) +
-            _nonNegative(srs.learnCount) +
-            _nonNegative(srs.reviewCount)
-      : 0;
+  // 随配置走的块：[_dayBlocks] 的 `today` / `goals` / `week` / `month` / `streak` /
+  // `heatmap`，加 `srs` 与 `rollover`。顶层（激活配置）与 `profiles[].blocks`（其他配置）
+  // 都由这一个函数按各自的目标 / 复习输入算出，原生侧整块替换即可。
+  Map<String, Object?> profileBlocks(
+    WidgetGoalsInput goals,
+    WidgetSrsInput srs,
+  ) {
+    final bool fushi = srs.provider == WidgetSrsProvider.fushi;
+    final List<int> reviewsMonth = _fitTo<int>(
+      <int>[for (final int r in srs.reviewsByDay) _nonNegative(r)],
+      kWidgetMonthDays,
+      0,
+    );
+    final int reviewedToday = fushi ? _nonNegative(srs.reviewedToday) : 0;
+    final int due = fushi
+        ? _nonNegative(srs.newCount) +
+              _nonNegative(srs.learnCount) +
+              _nonNegative(srs.reviewCount)
+        : 0;
 
-  Map<String, Object?> dayBlocks({
-    required String key,
-    required WidgetGoalsInput dayGoals,
-    required List<int> dayReviews,
-    required int dayReviewed,
-    required int srsStreakCurrent,
-  }) => _dayBlocks(
-    day: key,
-    immersion: immersion,
-    goals: dayGoals,
-    fushi: fushi,
-    reviewsMonth: dayReviews,
-    reviewedToday: dayReviewed,
-    srsStreakCurrent: srsStreakCurrent,
-    srsStreakLongest: _nonNegative(srs.streakLongest),
-    categoryLabels: categoryLabels,
-    formatTime: formatTime,
-    formatChars: formatChars,
-    formatCount: formatCount,
-    weekdayLabel: weekdayLabel,
-  );
+    Map<String, Object?> dayBlocks({
+      required String key,
+      required WidgetGoalsInput dayGoals,
+      required List<int> dayReviews,
+      required int dayReviewed,
+      required int srsStreakCurrent,
+    }) => _dayBlocks(
+      day: key,
+      immersion: immersion,
+      goals: dayGoals,
+      fushi: fushi,
+      reviewsMonth: dayReviews,
+      reviewedToday: dayReviewed,
+      srsStreakCurrent: srsStreakCurrent,
+      srsStreakLongest: _nonNegative(srs.streakLongest),
+      categoryLabels: categoryLabels,
+      formatTime: formatTime,
+      formatChars: formatChars,
+      formatCount: formatCount,
+      weekdayLabel: weekdayLabel,
+    );
 
-  final Map<String, Object?> todayBlocks = dayBlocks(
-    key: day,
-    dayGoals: goals,
-    dayReviews: reviewsMonth,
-    dayReviewed: reviewedToday,
-    srsStreakCurrent: _nonNegative(srs.streakCurrent),
-  );
-  final int? rolloverAt = nextDayAt != null && nextDayAt > generatedAt
-      ? nextDayAt
-      : null;
-  final String nextDay = FushiDatabase.statDateKeyPlusDays(day, 1);
+    final Map<String, Object?> todayBlocks = dayBlocks(
+      key: day,
+      dayGoals: goals,
+      dayReviews: reviewsMonth,
+      dayReviewed: reviewedToday,
+      srsStreakCurrent: _nonNegative(srs.streakCurrent),
+    );
+    final int? rolloverAt = nextDayAt != null && nextDayAt > generatedAt
+        ? nextDayAt
+        : null;
+    final String nextDay = FushiDatabase.statDateKeyPlusDays(day, 1);
+
+    return <String, Object?>{
+      ...todayBlocks,
+      'srs': <String, Object?>{
+        'provider': srs.provider.wire,
+        'label': srs.label,
+        'enabled': fushi,
+        'due': due,
+        if (fushi) ...<String, Object?>{
+          'new': _nonNegative(srs.newCount),
+          'learn': _nonNegative(srs.learnCount),
+          'review': _nonNegative(srs.reviewCount),
+          'reviewedToday': reviewedToday,
+          'dueTomorrow': _nonNegative(srs.dueTomorrow),
+          'timeline': _srsTimelineJson(srs.timeline, generatedAt, due),
+        },
+        if (srs.provider == WidgetSrsProvider.anki)
+          'ankiPackage': srs.ankiPackage,
+      },
+      'rollover': rolloverAt == null
+          ? null
+          : <String, Object?>{
+              'at': rolloverAt,
+              'day': nextDay,
+              // 新的一天：今日 / 本周 / 本月 / 热力图按下一个统计日重算（今天的数据自然
+              // 落到「昨天」那格）；制卡 / 复习按日表自然落到「昨天」（每日目标清零，
+              // 周 / 月目标照算），复习连续天数今天没复习就中断（复习有自己的日界，
+              // 这里只是零点前后的近似，app 一开就会重算）。
+              ...dayBlocks(
+                key: nextDay,
+                dayGoals: goals,
+                dayReviews: <int>[...reviewsMonth.skip(1), 0],
+                dayReviewed: 0,
+                srsStreakCurrent: reviewedToday > 0
+                    ? _nonNegative(srs.streakCurrent)
+                    : 0,
+              ),
+            },
+    };
+  }
 
   return <String, Object?>{
     'v': kWidgetSnapshotVersion,
     'day': day,
     'generatedAt': generatedAt,
-    'profile': <String, Object?>{'name': profileName, 'multi': multiProfile},
+    'profile': <String, Object?>{
+      'id': activeProfileId,
+      'name': profileName,
+      'multi': multiProfile,
+    },
     'privacy': <String, bool>{
       'hideTitles': hideTitles,
       'hideDefinitions': hideDefinitions,
@@ -802,46 +880,25 @@ Map<String, Object?> buildWidgetSnapshot({
     'modules': modules.toJson(),
     'continue': shelf.isEmpty ? null : shelf.first,
     'shelf': shelf,
-    ...todayBlocks,
-    'srs': <String, Object?>{
-      'provider': srs.provider.wire,
-      'label': srs.label,
-      'enabled': fushi,
-      'due': due,
-      if (fushi) ...<String, Object?>{
-        'new': _nonNegative(srs.newCount),
-        'learn': _nonNegative(srs.learnCount),
-        'review': _nonNegative(srs.reviewCount),
-        'reviewedToday': reviewedToday,
-        'dueTomorrow': _nonNegative(srs.dueTomorrow),
-        'timeline': _srsTimelineJson(srs.timeline, generatedAt, due),
-      },
-      if (srs.provider == WidgetSrsProvider.anki)
-        'ankiPackage': srs.ankiPackage,
-    },
+    ...profileBlocks(goals, srs),
     'vocab': _vocabJson(vocab),
     'nowPlaying': buildWidgetNowPlaying(nowPlaying, modules),
     'downloads': buildWidgetDownloadsJson(downloads),
     'onDeck': buildWidgetOnDeckJson(onDeck, formatAge: formatAge),
-    'rollover': rolloverAt == null
-        ? null
-        : <String, Object?>{
-            'at': rolloverAt,
-            'day': nextDay,
-            // 新的一天：今日 / 本周 / 本月 / 热力图按下一个统计日重算（今天的数据自然
-            // 落到「昨天」那格）；制卡 / 复习按日表自然落到「昨天」（每日目标清零，
-            // 周 / 月目标照算），复习连续天数今天没复习就中断（复习有自己的日界，
-            // 这里只是零点前后的近似，app 一开就会重算）。
-            ...dayBlocks(
-              key: nextDay,
-              dayGoals: goals,
-              dayReviews: <int>[...reviewsMonth.skip(1), 0],
-              dayReviewed: 0,
-              srsStreakCurrent: reviewedToday > 0
-                  ? _nonNegative(srs.streakCurrent)
-                  : 0,
-            ),
-          },
+    // 多配置时列出全部配置（小组件设置里的「配置」选项）：激活配置在前、不带 `blocks`
+    // （= 顶层），其余配置带各自的 `blocks`。单配置不写，原生侧没有可选项。
+    'profiles': !multiProfile || activeProfileId == null
+        ? const <Map<String, Object?>>[]
+        : <Map<String, Object?>>[
+            <String, Object?>{'id': activeProfileId, 'name': profileName},
+            for (final WidgetProfileInput p in otherProfiles)
+              if (p.id != activeProfileId)
+                <String, Object?>{
+                  'id': p.id,
+                  'name': p.name,
+                  'blocks': profileBlocks(p.goals, p.srs),
+                },
+          ],
   };
 }
 

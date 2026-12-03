@@ -148,6 +148,9 @@ data class WidgetNowPlaying(
     val skipSeconds: Int,
 )
 
+/** One entry of `profiles`: what the per-widget profile choice lists. */
+data class WidgetProfileOption(val id: Int, val name: String)
+
 data class WidgetSnapshot(
     /** Stat day key (yyyy-MM-dd) the today numbers were computed for. */
     val day: String,
@@ -177,9 +180,14 @@ data class WidgetSnapshot(
     val privacyHideTitles: Boolean = false,
     val privacyHideDefinitions: Boolean = false,
     val privacyHideProfile: Boolean = false,
-    /** Active profile name; shown only when the user has more than one profile. */
+    /**
+     * Name of the profile this snapshot shows (the active one, or the one the widget instance
+     * pinned, see [WidgetStore.resolveProfile]); shown only when the user has more than one profile.
+     */
     val profileName: String = "",
     val profileMulti: Boolean = false,
+    /** Every profile (active first) for the per-widget profile choice; empty with a single profile. */
+    val profiles: List<WidgetProfileOption> = emptyList(),
     val todayTotalMs: Long = 0L,
     val categories: List<WidgetCategory> = emptyList(),
     /** 0 = no time goal configured. */
@@ -247,13 +255,39 @@ object WidgetStore {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY, json).apply()
     }
 
-    fun load(context: Context, now: Long = System.currentTimeMillis()): WidgetSnapshot? {
+    /**
+     * The stored snapshot as [profileId] sees it (null = follow the active profile), with the
+     * midnight rollover applied when its time has passed.
+     */
+    fun load(context: Context, profileId: Int? = null, now: Long = System.currentTimeMillis()): WidgetSnapshot? {
         val raw = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY, null) ?: return null
         return try {
-            parse(resolveRollover(JSONObject(raw), now), now)
+            parse(resolveRollover(resolveProfile(JSONObject(raw), profileId), now), now)
         } catch (_: Exception) {
             null
         }
+    }
+
+    /**
+     * A widget pinned to a profile other than the active one: replace the profile-scoped top-level
+     * keys with that profile's `blocks` (Dart computed them with the same function as the top level),
+     * and its name. Runs before [resolveRollover] because `rollover` is one of those keys. Null, the
+     * active profile (no `blocks`), or a profile that no longer exists all keep the active one.
+     * Same rule as the Apple widgets' `pinned(to:)`.
+     */
+    internal fun resolveProfile(o: JSONObject, profileId: Int?): JSONObject {
+        if (profileId == null) return o
+        val list = o.optJSONArray("profiles") ?: return o
+        val entry = (0 until list.length())
+            .mapNotNull { list.optJSONObject(it) }
+            .firstOrNull { it.optInt("id", Int.MIN_VALUE) == profileId } ?: return o
+        val blocks = entry.optJSONObject("blocks") ?: return o
+        val out = JSONObject(o.toString())
+        blocks.keys().forEach { key -> out.put(key, blocks.get(key)) }
+        (out.optJSONObject("profile") ?: JSONObject().also { out.put("profile", it) })
+            .put("name", entry.optString("name"))
+            .put("id", profileId)
+        return out
     }
 
     /**
@@ -319,10 +353,10 @@ object WidgetStore {
      * update and does not call `provideGlance` again for it, so data read once in
      * `provideGlance` would stay stale until the session ends.
      */
-    fun changes(context: Context): Flow<WidgetSnapshot?> = callbackFlow {
+    fun changes(context: Context, profileId: Int? = null): Flow<WidgetSnapshot?> = callbackFlow {
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-            if (key == KEY) trySend(load(context))
+            if (key == KEY) trySend(load(context, profileId))
         }
         prefs.registerOnSharedPreferenceChangeListener(listener)
         awaitClose { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
@@ -480,6 +514,13 @@ object WidgetStore {
             privacyHideDefinitions = privacy?.optBoolean("hideDefinitions", false) ?: false,
             privacyHideProfile = privacy?.optBoolean("hideProfile", false) ?: false,
             profileName = o.optJSONObject("profile")?.optString("name").orEmpty(),
+            profiles = o.optJSONArray("profiles")?.let { a ->
+                (0 until a.length()).mapNotNull { i ->
+                    a.optJSONObject(i)?.takeIf { it.has("id") }?.let {
+                        WidgetProfileOption(it.optInt("id"), it.optString("name"))
+                    }
+                }
+            } ?: emptyList(),
             profileMulti = o.optJSONObject("profile")?.optBoolean("multi", false) ?: false,
             todayTotalMs = today?.optLong("totalMs", 0L)?.coerceAtLeast(0L) ?: 0L,
             categories = categories,

@@ -9,7 +9,10 @@ import WidgetKit
 
 struct FushiSrsWidget: Widget {
   var body: some WidgetConfiguration {
-    StaticConfiguration(kind: "app.fushi.widgets.srs", provider: FushiSnapshotProvider()) { entry in
+    // 内容随配置变（目标 / 复习去向）：「编辑小组件」可以选配置，不选 = 跟随激活配置。
+    AppIntentConfiguration(
+      kind: "app.fushi.widgets.srs", intent: FushiProfileIntent.self, provider: FushiPinnedSnapshotProvider()
+    ) { entry in
       FushiSrsView(entry: entry).fushiWidgetBackground()
     }
     .configurationDisplayName(Text(FushiGallery.srsName))
@@ -123,7 +126,10 @@ struct FushiSrsSplitBar: View {
 
 struct FushiStudyWidget: Widget {
   var body: some WidgetConfiguration {
-    StaticConfiguration(kind: "app.fushi.widgets.study", provider: FushiSnapshotProvider()) { entry in
+    // 内容随配置变（目标 / 复习去向）：「编辑小组件」可以选配置，不选 = 跟随激活配置。
+    AppIntentConfiguration(
+      kind: "app.fushi.widgets.study", intent: FushiProfileIntent.self, provider: FushiPinnedSnapshotProvider()
+    ) { entry in
       FushiStudyView(entry: entry).fushiWidgetBackground()
     }
     .configurationDisplayName(Text(FushiGallery.studyName))

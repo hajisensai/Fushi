@@ -40,6 +40,8 @@
     <string name="widget_config_theme_light">Light</string>
     <string name="widget_config_theme_dark">Dark</string>
     <string name="widget_config_privacy">Privacy (titles and definitions)</string>
+    <string name="widget_config_profile">Profile (goals and reviews)</string>
+    <string name="widget_config_profile_follow">Follow the active profile</string>
     <string name="widget_config_privacy_follow">Follow app setting</string>
     <string name="widget_config_privacy_show">Show</string>
     <string name="widget_config_privacy_hide">Hide</string>
