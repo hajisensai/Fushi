@@ -214,13 +214,12 @@ class BackupRestoreService {
   /// the "what's inside" manifest for the import dialog (TODO-1358). Streams like
   /// [validateBackup]; returns an empty summary on any read error.
   ///
-  /// [peekHostContext] 仅测试：窥探时把包内库迁到当前 schema 用的开库上下文，缺省是覆盖 /
-  /// 合并导入同一个入口 `AppDatabaseHostContexts.backupBlob(meta.sourceRoots)`。第 3 批各段
-  /// 落齐前生产上下文拒绝升级真实旧库，测试借它走通迁移成功的分支。
+  /// 窥探时把包内库迁到当前 schema 用的开库上下文与覆盖 / 合并导入同一个入口
+  /// （`_backupBlobContext(meta.sourceRoots)`；测试换上下文也只走
+  /// [debugBackupBlobHostContext] 这一个口子）。
   static Future<BackupContentSummary> summarizeBackupFile(
-    String zipPath, {
-    @visibleForTesting DatabaseHostContext? peekHostContext,
-  }) async {
+    String zipPath,
+  ) async {
     InputFileStream? input;
     try {
       input = InputFileStream(zipPath);
@@ -249,9 +248,9 @@ class BackupRestoreService {
         peek = await _peekContentRowCounts(
           zipPath,
           dbEntry.name,
-          hostContext:
-              peekHostContext ??
-              _backupBlobContext(meta?.sourceRoots ?? StorageRootTable.none),
+          hostContext: _backupBlobContext(
+            meta?.sourceRoots ?? StorageRootTable.none,
+          ),
         );
       }
       return summarizeBackupEntries(
@@ -280,8 +279,9 @@ class BackupRestoreService {
   }
 
   /// Streams the backup's main-DB blob (entry [dbEntryName]; the small metadata
-  /// DB — media lives in separate zip entries) to a temp file and returns its
-  /// `video_books` and `audiobooks` row counts, or null on any failure.
+  /// DB — media lives in separate zip entries) to a temp file and returns the
+  /// row counts of every DB-blob category ([_ContentRowCounts]), or null on any
+  /// failure.
   ///
   /// 数之前先用 [hostContext]（与覆盖 / 合并导入打开包内库同一个入口）把临时副本迁到当前
   /// schema：计数用的是本版规则表的表名（[backupTablesFollowing]），覆盖导入剥离的也是迁移
@@ -289,10 +289,10 @@ class BackupRestoreService {
   /// `audiobook_pos_*` / `tts_resume_*` 偏好键 → `audiobook_progress` / `tts_resume_points`，
   /// `*_coverage_*` → `media_play_coverage`），会把只有这些数据的包判成「没有进度 / 统计」。
   /// 迁移失败（如第 3 批段未齐时的 `Batch3IncompleteError`）返回 null，调用方按未知处理。
-  /// Used by
-  /// [summarizeBackupFile] to offer the video / audiobooks import toggles for
-  /// OLD backups that predate [BackupMeta.videoBookCount] /
-  /// [BackupMeta.audiobookCount] (BUG-779 / BUG-781). Reuses the isolate-backed
+  ///
+  /// Used by [summarizeBackupFile] to offer the DB-blob category toggles for
+  /// OLD backups whose meta lacks the row counts (BUG-779 / BUG-781). Reuses the
+  /// isolate-backed
   /// [_extractEntriesStreaming] so a large metadata DB never materializes on
   /// the UI isolate.
   static Future<_ContentRowCounts?> _peekContentRowCounts(
@@ -373,7 +373,6 @@ class BackupRestoreService {
     }
   }
 
-  /// `SELECT COUNT(*)` of [table] on an open read-only sqlite [db], or 0 when the
   /// 从 [dbDirectory] 的库里删掉「音乐」类别的用户数据表（子表在前）。
   static Future<void> _stripMusicUserData(String dbDirectory) async {
     final FushiDatabase db = FushiDatabase(
@@ -391,6 +390,7 @@ class BackupRestoreService {
     }
   }
 
+  /// `SELECT COUNT(*)` of [table] on an open read-only sqlite [db], or 0 when the
   /// table is absent (older-schema backup blob). [where] 可选的行过滤条件。
   static int _countTableIfPresent(
     sqlite.Database db,
@@ -446,7 +446,7 @@ class BackupRestoreService {
     late final bool hasSqliteHeader;
     try {
       hasSqliteHeader = await _hasSqliteHeader(localLayerPath);
-    } catch (e, st) {
+    } on Exception catch (e, st) {
       debugPrint(
         'BackupRestoreService._reapplyDeviceLocalTablesFromBak: '
         'restore-local copy could not be inspected: $e\n$st',
@@ -499,7 +499,7 @@ class BackupRestoreService {
       await db.customStatement('DETACH DATABASE devbak');
       await db.customStatement('PRAGMA wal_checkpoint(TRUNCATE)');
       return true;
-    } catch (e, st) {
+    } on Exception catch (e, st) {
       // Best-effort preservation: a corrupt/unreadable imported DB must not
       // abort the whole restore (the primary overwrite already landed).
       debugPrint(
@@ -894,7 +894,7 @@ class BackupRestoreService {
       });
       await db.customStatement('DETACH DATABASE crbak');
       await db.customStatement('PRAGMA wal_checkpoint(TRUNCATE)');
-    } catch (e, st) {
+    } on Exception catch (e, st) {
       debugPrint(
         'BackupRestoreService._reapplyExcludedContentRegistry failed: '
         '$e\n$st',
@@ -2582,16 +2582,16 @@ class BackupRestoreService {
       AppStorageArea.mergePendingMarker.pathUnder(dbDirectory),
     );
     if (!sidecar.existsSync()) return false;
+    // 标记只用来找额外的暂存库；读不懂（坏 JSON / 不是对象）就只清固定位置的那些。
     try {
-      final Map<String, dynamic> decoded =
-          jsonDecode(await sidecar.readAsString()) as Map<String, dynamic>;
-      final Object? mergeSrc = decoded['mergeSrc'];
-      if (mergeSrc is String) {
+      if (jsonDecode(await sidecar.readAsString()) case <String, Object?>{
+        'mergeSrc': final String mergeSrc,
+      }) {
         await _safeDelete(mergeSrc);
         await _safeDelete('$mergeSrc-wal');
         await _safeDelete('$mergeSrc-shm');
       }
-    } catch (e, st) {
+    } on Exception catch (e, st) {
       debugPrint('BackupRestoreService.recoverMergeRestore failed: $e\n$st');
     }
     await _safeDelete(
@@ -2646,6 +2646,14 @@ class BackupRestoreService {
     final String bakPath = AppStorageArea.preRestoreSnapshot.pathUnder(
       dbDirectory,
     );
+    // 失败分两类（与 v183 宿主步骤同一口径，设计 §2.5）：
+    // - 库 / 文件系统故障（`Exception`：SQLite 错误、IO 错误）可重来：标记、bak 都留着，
+    //   下次启动重放同一组幂等操作。
+    // - 确定性的契约违背（`Error`：bak 里有指向不存在来源的 `fushi-src://`
+    //   [_sourcePathTranslator]、第 3 批段未齐时的 `Batch3IncompleteError` 等）重来也一样：
+    //   不吞、原样上抛，宿主中止这次启动并留下错误，标记与 bak 原样留着等修复——按可重来处理
+    //   只会让每次启动都静默卡在同一处，后面的设置回灌与复习库收尾永远不跑。
+    //
     // 回灌副本按「bak + 此刻主库的来源」重做，不沿用内联路径留下的那份：标记先于换库写下，
     // 崩在换库之前时主库还是本机旧库，来源 id 要按它换（等于不换）；崩在换库之后才按换进来的
     // 库换。bak 不在时没有可回灌的东西，下面各步按「副本不在」记日志。
@@ -2661,8 +2669,7 @@ class BackupRestoreService {
           hostRoots: incoming.hostRoots,
           incomingSources: incoming.defined.sources,
         );
-      } catch (e, st) {
-        // 可重试（库 / 文件系统故障）：标记、bak 都留着，下次启动重来。
+      } on Exception catch (e, st) {
         debugPrint(
           'BackupRestoreService.recoverPendingRestore: restore-local copy '
           'could not be prepared; retaining sidecar and pre-restore.bak: '
@@ -2671,74 +2678,65 @@ class BackupRestoreService {
         return;
       }
     }
-    bool sidecarStateApplied = false;
-    bool shouldReapplyDeviceLocalTables = false;
+    final String raw;
     try {
-      final raw = await sidecar.readAsString();
-      final decoded = jsonDecode(raw) as Map<String, dynamic>;
-      shouldReapplyDeviceLocalTables =
-          decoded['preserveDeviceLocalTables'] == true;
-      if (decoded['mode'] == 'settings') {
-        await _reapplySettingsLayer(dbDirectory, localLayerPath);
-      } else {
-        // 'prefs' mode, or a legacy bare-map sidecar (no 'mode' field).
-        // TODO-1193: preserve the LOCAL settings/profiles layer from bak first
-        // (a settings/profiles-excluded backup crashed mid-import), then re-apply
-        // device-local sync config — same order as the inline path.
-        final bool preserveSettings = decoded['preserveSettings'] == true;
-        final bool preserveProfiles = decoded['preserveProfiles'] == true;
-        if (preserveSettings || preserveProfiles) {
-          await _reapplyExcludedSettingsLayers(
-            dbDirectory,
-            localLayerPath,
-            reapplySettings: preserveSettings,
-            reapplyProfiles: preserveProfiles,
-          );
-        }
-        final Map<String, dynamic> prefsRaw =
-            (decoded['prefs'] as Map<String, dynamic>?) ?? decoded;
-        final prefs = prefsRaw.map((k, v) => MapEntry(k, v as String));
-        if (prefs.isNotEmpty) await _applyPreservedConfig(dbDirectory, prefs);
-        await _clearInstallScopedPrefs(dbDirectory);
-      }
-      // 复习库的处置（幂等；见 [_recoverSrsRestorePlan]）。早于一切复习库打开；放在档案层回灌之后，与内联路径
-      // 3d 同序（新建的「（备份）」profile 不被回灌冲掉）。
-      await _recoverSrsRestorePlan(dbDirectory, decoded['srs']);
-      sidecarStateApplied = true;
-    } on FormatException catch (e, st) {
-      // A malformed marker cannot describe settings/prefs, but the independent
-      // pre-restore DB snapshot can still rescue device-local tables. Preserve
-      // the historical behavior of dropping an irreparably corrupt marker once
-      // that table replay succeeds.
+      raw = await sidecar.readAsString();
+    } on FileSystemException catch (e, st) {
       debugPrint(
-        'BackupRestoreService.recoverPendingRestore: corrupt sidecar: '
-        '$e\n$st',
+        'BackupRestoreService.recoverPendingRestore: sidecar unreadable; '
+        'retaining it: $e\n$st',
       );
-      sidecarStateApplied = true;
-    } on TypeError catch (e, st) {
-      debugPrint(
-        'BackupRestoreService.recoverPendingRestore: invalid sidecar shape: '
-        '$e\n$st',
-      );
-      sidecarStateApplied = true;
-    } catch (e, st) {
-      // Database/filesystem failures are retryable. Keep both artifacts so the
-      // next startup can replay the same idempotent operations.
-      debugPrint('BackupRestoreService.recoverPendingRestore failed: $e\n$st');
       return;
     }
-
-    if (!sidecarStateApplied) return;
-    if (shouldReapplyDeviceLocalTables) {
-      final bool deviceLocalTablesReapplied =
-          await _reapplyDeviceLocalTablesFromBak(dbDirectory, localLayerPath);
-      if (!deviceLocalTablesReapplied) {
+    // 标记读不懂（不是 JSON 对象、字段类型不对）：它描述不了要回灌什么，只能丢掉；bak 原样
+    // 留作覆盖前快照（用户可从快照补回）。
+    final _PendingRestoreMarker? marker = _PendingRestoreMarker.parse(raw);
+    if (marker == null) {
+      debugPrint(
+        'BackupRestoreService.recoverPendingRestore: corrupt sidecar dropped',
+      );
+    } else {
+      try {
+        if (marker.settingsMode) {
+          await _reapplySettingsLayer(dbDirectory, localLayerPath);
+        } else {
+          // 'prefs' mode, or a legacy bare-map sidecar (no 'mode' field).
+          // TODO-1193: preserve the LOCAL settings/profiles layer from bak first
+          // (a settings/profiles-excluded backup crashed mid-import), then
+          // re-apply device-local sync config — same order as the inline path.
+          if (marker.preserveSettings || marker.preserveProfiles) {
+            await _reapplyExcludedSettingsLayers(
+              dbDirectory,
+              localLayerPath,
+              reapplySettings: marker.preserveSettings,
+              reapplyProfiles: marker.preserveProfiles,
+            );
+          }
+          if (marker.prefs.isNotEmpty) {
+            await _applyPreservedConfig(dbDirectory, marker.prefs);
+          }
+          await _clearInstallScopedPrefs(dbDirectory);
+        }
+        // 复习库的处置（幂等；见 [_recoverSrsRestorePlan]）。早于一切复习库打开；放在档案层
+        // 回灌之后，与内联路径 3d 同序（新建的「（备份）」profile 不被回灌冲掉）。
+        await _recoverSrsRestorePlan(dbDirectory, marker.srs);
+      } on Exception catch (e, st) {
         debugPrint(
-          'BackupRestoreService.recoverPendingRestore: retaining sidecar and '
-          'pre-restore.bak / restore-local copy because device-local table '
-          'replay did not finish.',
+          'BackupRestoreService.recoverPendingRestore failed: $e\n$st',
         );
         return;
+      }
+      if (marker.preserveDeviceLocalTables) {
+        final bool deviceLocalTablesReapplied =
+            await _reapplyDeviceLocalTablesFromBak(dbDirectory, localLayerPath);
+        if (!deviceLocalTablesReapplied) {
+          debugPrint(
+            'BackupRestoreService.recoverPendingRestore: retaining sidecar and '
+            'pre-restore.bak / restore-local copy because device-local table '
+            'replay did not finish.',
+          );
+          return;
+        }
       }
     }
     await _safeDelete(sidecar.path);
@@ -2976,7 +2974,7 @@ class BackupRestoreService {
         }
       }
       return out;
-    } catch (e, st) {
+    } on Exception catch (e, st) {
       // Current DB unreadable/corrupt: nothing to preserve. Import the backup
       // as-is rather than aborting — a broken local DB shouldn't block restore.
       debugPrint('BackupRestoreService._readDeviceLocalPrefs failed: $e\n$st');
@@ -3040,7 +3038,7 @@ class BackupRestoreService {
         await (db.delete(db.preferences)..where((t) => t.key.isIn(keys))).go();
       }
       await db.customStatement('PRAGMA wal_checkpoint(TRUNCATE)');
-    } catch (e, st) {
+    } on Exception catch (e, st) {
       // 导入的库打不开（不是 SQLite / 已损坏）：与 [_readDeviceLocalPrefs] 同口径，
       // 不因这一步把整次恢复判失败——那样的库本来就读不出任何偏好。
       debugPrint(
@@ -3498,4 +3496,64 @@ class _BackupExtractRequest {
   final String zipPath;
   final List<MapEntry<String, String>> entries;
   final SendPort sendPort;
+}
+
+/// 覆盖导入的待恢复标记（`restorePendingMarker` sidecar）解析后的形态
+/// （[BackupRestoreService.recoverPendingRestore]）。
+final class _PendingRestoreMarker {
+  const _PendingRestoreMarker({
+    required this.settingsMode,
+    required this.preserveDeviceLocalTables,
+    required this.preserveSettings,
+    required this.preserveProfiles,
+    required this.prefs,
+    required this.srs,
+  });
+
+  /// `mode: settings`：不导入设置，整层设置从本机回灌。否则是 `prefs` 模式（或没有 `mode`
+  /// 的老形态：整个对象就是要保留的偏好）。
+  final bool settingsMode;
+  final bool preserveDeviceLocalTables;
+  final bool preserveSettings;
+  final bool preserveProfiles;
+
+  /// 要写回的设备本地偏好（原始值）。
+  final Map<String, String> prefs;
+
+  /// 复习库的处置（`srs` 键）。
+  final _SrsRecoveryPlan srs;
+
+  /// 解析标记正文 [raw]。不是 JSON 对象、或字段类型不对时返回 null：只做类型检查、不做类型
+  /// 断言，坏标记不变成 `Error`（设计 §2.5），由调用方按「读不懂」处理。
+  static _PendingRestoreMarker? parse(String raw) {
+    final Object? decoded;
+    try {
+      decoded = jsonDecode(raw);
+    } on FormatException {
+      return null;
+    }
+    if (decoded is! Map<String, Object?>) return null;
+    final _SrsRecoveryPlan? srs = _SrsRecoveryPlan.parse(decoded['srs']);
+    if (srs == null) return null;
+    final Object? mode = decoded['mode'];
+    // 老形态（没有 `mode`）：整个对象就是偏好。
+    final Object? prefsRaw =
+        decoded['prefs'] ??
+        (mode == null ? decoded : const <String, Object?>{});
+    if (prefsRaw is! Map<String, Object?>) return null;
+    final Map<String, String> prefs = <String, String>{};
+    for (final MapEntry<String, Object?> e in prefsRaw.entries) {
+      final Object? value = e.value;
+      if (value is! String) return null;
+      prefs[e.key] = value;
+    }
+    return _PendingRestoreMarker(
+      settingsMode: mode == 'settings',
+      preserveDeviceLocalTables: decoded['preserveDeviceLocalTables'] == true,
+      preserveSettings: decoded['preserveSettings'] == true,
+      preserveProfiles: decoded['preserveProfiles'] == true,
+      prefs: prefs,
+      srs: srs,
+    );
+  }
 }

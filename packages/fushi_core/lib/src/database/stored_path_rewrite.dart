@@ -280,6 +280,33 @@ Future<({int rewritten, int undecodable})> rewritePathPrefRows(
   return (rewritten: rewritten, undecodable: undecodable);
 }
 
+/// [rewritePathPrefRows] 依次套到两张偏好表（[PathPrefTable.values]），两项计数各自相加。
+/// 宿主步骤把两项都记进账本的 `detail_json`（设计 §2.2）：解不开的行不改、不报错，只有计数
+/// 留下诊断。
+Future<({int rewritten, int undecodable})> rewritePathPrefTables(
+  FushiDatabase db,
+  Map<String, PathValueShape> shapes, {
+  required PathElementMapper Function(PathValueShape shape) elementsFor,
+  required bool live,
+  String? valueContains,
+}) async {
+  int rewritten = 0;
+  int undecodable = 0;
+  for (final PathPrefTable table in PathPrefTable.values) {
+    final ({int rewritten, int undecodable}) result = await rewritePathPrefRows(
+      db,
+      table,
+      shapes,
+      elementsFor: elementsFor,
+      live: live,
+      valueContains: valueContains,
+    );
+    rewritten += result.rewritten;
+    undecodable += result.undecodable;
+  }
+  return (rewritten: rewritten, undecodable: undecodable);
+}
+
 /// 把一行**裸 SQL 形态**的表行（列名 → 值，例如撤销快照整行抓下、之后整行插回的行）里
 /// 清单登记的路径列换成库内形态，供裸 SQL 写回前调用。
 ///
@@ -366,16 +393,13 @@ Future<int> rehomeStoredPathsOfSource(
   }
   int total = counts.distinctRewritten;
   final Map<String, PathValueShape> shapes = pathPrefShapesOf(db.prefRegistry);
-  for (final PathPrefTable table in PathPrefTable.values) {
-    total += (await rewritePathPrefRows(
-      db,
-      table,
-      shapes,
-      elementsFor: elementsFor,
-      live: true,
-      valueContains: prefix,
-    )).rewritten;
-  }
+  total += (await rewritePathPrefTables(
+    db,
+    shapes,
+    elementsFor: elementsFor,
+    live: true,
+    valueContains: prefix,
+  )).rewritten;
   await refreshMusicTrackPathKeys(db);
   return total;
 }
@@ -425,15 +449,12 @@ Future<int> adoptStoredPathsIntoSource(FushiDatabase db, int sourceId) async {
   }
   int total = counts.distinctRewritten;
   final Map<String, PathValueShape> shapes = pathPrefShapesOf(db.prefRegistry);
-  for (final PathPrefTable table in PathPrefTable.values) {
-    total += (await rewritePathPrefRows(
-      db,
-      table,
-      shapes,
-      elementsFor: elementsFor,
-      live: true,
-    )).rewritten;
-  }
+  total += (await rewritePathPrefTables(
+    db,
+    shapes,
+    elementsFor: elementsFor,
+    live: true,
+  )).rewritten;
   await refreshMusicTrackPathKeys(db);
   return total;
 }
@@ -472,15 +493,12 @@ Future<int> rewriteAllStoredPaths(
   int total = counts.distinctRewritten;
   if (!includePreferences) return total;
   final Map<String, PathValueShape> shapes = pathPrefShapesOf(db.prefRegistry);
-  for (final PathPrefTable table in PathPrefTable.values) {
-    total += (await rewritePathPrefRows(
-      db,
-      table,
-      shapes,
-      elementsFor: (PathValueShape _) => elements,
-      live: true,
-    )).rewritten;
-  }
+  total += (await rewritePathPrefTables(
+    db,
+    shapes,
+    elementsFor: (PathValueShape _) => elements,
+    live: true,
+  )).rewritten;
   return total;
 }
 

@@ -193,6 +193,34 @@ void main() {
     expect(iconPrefRemovals, 1);
   });
 
+  test('解不开的本地发音库登记行原样留着，计数进账本 detail', () async {
+    await seedV182();
+    await db.customStatement(
+      'INSERT INTO profile_settings (profile_id, category, key, value) '
+      "VALUES (77, 'pref', 'audio_source_configs', 'j:[not json')",
+    );
+
+    final AppLayoutStep s = step();
+    await s.prepare();
+    final Map<String, Object?> detail = await db.transaction(() => s.apply(db));
+    await s.finish();
+
+    final Map<String, Object?> localAudio =
+        detail['localAudio']! as Map<String, Object?>;
+    expect(localAudio['prefRowsRewritten'], 3);
+    expect(localAudio['prefRowsUndecodable'], 1);
+    expect(
+      await db
+          .customSelect(
+            'SELECT value FROM profile_settings '
+            "WHERE key = 'audio_source_configs'",
+          )
+          .map((QueryRow r) => r.read<String>('value'))
+          .getSingle(),
+      'j:[not json',
+    );
+  });
+
   test('账本提交后、改名前崩溃：库已指新位置，下次启动 finish 接着搬；再跑是空操作', () async {
     await seedV182();
     final AppLayoutStep first = step();

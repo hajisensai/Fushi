@@ -168,6 +168,19 @@ int _prefixCount(sqlite.Database db, String prefix) =>
             .first
         as int;
 
+/// 读包摘要，包内库按测试开库上下文迁（[BackupRestoreService.debugBackupBlobHostContext]，与
+/// 覆盖 / 合并导入同一个换上下文的口子）：第 3 批各段落齐前生产上下文拒绝升级真实旧库，借它
+/// 走通迁移成功的分支。
+Future<BackupContentSummary> _summarizeWithTestContext(String zipPath) async {
+  BackupRestoreService.debugBackupBlobHostContext = (StorageRootTable _) =>
+      DatabaseHostContext.forTests();
+  try {
+    return await BackupRestoreService.summarizeBackupFile(zipPath);
+  } finally {
+    BackupRestoreService.debugBackupBlobHostContext = null;
+  }
+}
+
 void main() {
   late Directory tmp;
 
@@ -218,11 +231,9 @@ void main() {
     expect(migratedStates, greaterThan(0));
 
     // 测试开库上下文窥探：迁移走通，按本版口径现数（= 迁移后跟进度走的各表合计）。
-    final BackupContentSummary counted =
-        await BackupRestoreService.summarizeBackupFile(
-          rawZip,
-          peekHostContext: DatabaseHostContext.forTests(),
-        );
+    final BackupContentSummary counted = await _summarizeWithTestContext(
+      rawZip,
+    );
     expect(counted.countFor(BackupCategory.progress), _sum(migrated));
 
     final String migratedZip = await _zip(
@@ -286,11 +297,9 @@ void main() {
     expect(migrated['audiobook_progress'], greaterThan(0));
     expect(migrated['tts_resume_points'], greaterThan(0));
 
-    final BackupContentSummary counted =
-        await BackupRestoreService.summarizeBackupFile(
-          rawZip,
-          peekHostContext: DatabaseHostContext.forTests(),
-        );
+    final BackupContentSummary counted = await _summarizeWithTestContext(
+      rawZip,
+    );
     expect(
       counted.countFor(BackupCategory.progress),
       _sum(migrated),

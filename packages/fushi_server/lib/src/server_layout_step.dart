@@ -242,7 +242,8 @@ final class ServerLayoutStep extends FileHostStep {
 
   @override
   Future<Map<String, Object?>> apply(FushiDatabase db) async {
-    final int localAudio = await _rewriteLocalAudioEntries(db);
+    final ({int rewritten, int undecodable}) localAudio =
+        await _rewriteLocalAudioEntries(db);
     final List<Map<String, Object?>> sources = await _rewriteSourceRoots(db);
     return <String, Object?>{
       'moves': <Map<String, String>>[
@@ -253,7 +254,9 @@ final class ServerLayoutStep extends FileHostStep {
           'to': paths.localAudioLibraries.path,
         },
       ],
-      'localAudioEntriesRewritten': localAudio,
+      'localAudioEntriesRewritten': localAudio.rewritten,
+      // 解不开的登记行原样留着，只留计数（设计 §2.2）。
+      'localAudioEntriesUndecodable': localAudio.undecodable,
       'sourceRootsRewritten': sources,
     };
   }
@@ -261,8 +264,10 @@ final class ServerLayoutStep extends FileHostStep {
   /// `local_audio_dbs` 里 v182 的内部副本 → 新库目录下的逻辑路径（v182 → v183 唯一一份规则
   /// [relocateV182LocalAudioCopy]，与 app 的布局步骤同一份）：support 顶层的副本直接指库
   /// 目录；别处记的同名副本——v182 服务端不论记的绝对前缀是什么都按文件名在库目录里找它，
-  /// 所以 [hasCopy] 恒真。两张偏好表都改。返回改了几行。
-  Future<int> _rewriteLocalAudioEntries(FushiDatabase db) async {
+  /// 所以 [hasCopy] 恒真。两张偏好表都改。返回改了几行、几行解不开（[rewritePathPrefTables]）。
+  Future<({int rewritten, int undecodable})> _rewriteLocalAudioEntries(
+    FushiDatabase db,
+  ) async {
     final PathElementMapper elements = MappingStoredPathElements(
       (StoredPath stored) => relocateV182LocalAudioCopy(
         stored,
@@ -270,19 +275,14 @@ final class ServerLayoutStep extends FileHostStep {
         existsInPlace: (StoredPath _) => false,
       ),
     );
-    int rewritten = 0;
-    for (final PathPrefTable table in PathPrefTable.values) {
-      rewritten += (await rewritePathPrefRows(
-        db,
-        table,
-        const <String, PathValueShape>{
-          LocalAudioLibraryStore.entriesPrefKey: kLocalAudioDbsPathShape,
-        },
-        elementsFor: (PathValueShape _) => elements,
-        live: true,
-      )).rewritten;
-    }
-    return rewritten;
+    return rewritePathPrefTables(
+      db,
+      const <String, PathValueShape>{
+        LocalAudioLibraryStore.entriesPrefKey: kLocalAudioDbsPathShape,
+      },
+      elementsFor: (PathValueShape _) => elements,
+      live: true,
+    );
   }
 
   /// 落在被搬目录里的本地来源根改到新位置。返回改了哪些（id、旧、新）。

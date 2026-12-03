@@ -272,12 +272,25 @@ void main() {
     );
     expect(File(landedEpisode()).readAsStringSync(), 'EPISODE-2');
     final Map<String, Object?> video = rawRow(
-      'SELECT video_path, playlist_json FROM video_books WHERE book_uid = ?',
+      'SELECT video_path, cover_path, playlist_json FROM video_books '
+      'WHERE book_uid = ?',
       <Object?>['v-src-playlist'],
     );
     expect(
       video['video_path'],
       rootRegistry.toStored(landedEpisode()).encode(),
+    );
+    // BUG-5807：包内库按**源设备**根迁（`_migrateBackupBlob`），不是换进主库之后按本机根开库
+    // 才迁——按本机根判，源设备 documents（[_srcDocuments]）下的值只会落成 fushi-ext:。
+    expect(
+      video['cover_path'],
+      'fushi-root://documents/video_covers/v-src-playlist.jpg',
+    );
+    expect(
+      rawRow('SELECT extract_dir FROM epub_books WHERE book_key = ?', <Object?>[
+        'b-win-epub',
+      ])['extract_dir'],
+      'fushi-root://documents/books/b-win-epub/extracted',
     );
     final List<String> episodes = <String>[
       for (final Object? e

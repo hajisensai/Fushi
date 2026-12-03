@@ -1373,9 +1373,31 @@ class BackupService {
   final FushiDatabase _db;
   final String _dbDirectory;
 
-  /// 这次导出的根表（[backupTreeRoots]，只拼一次）：按树打包与导出副本上删来源时的改判
-  /// （[_stripOrphanUserDataTables]）都从它取。
+  /// 这次导出的根表（[backupTreeRoots]，只拼一次）：按树打包、导出副本上删来源时的改判
+  /// （[_stripOrphanUserDataTables]）与解析活库路径（[_liveMapper]）都从它取——support 根
+  /// 只有这一个来源（[_dbDirectory]），不读进程根注册表登记的那份。
   final StorageRootTable _treeRoots;
+
+  /// 解析活库里库内路径用的换算器：受管根是 [_treeRoots]，库定义的根（来源根、下载根）读活库
+  /// （[_LiveRoots]，恢复侧同一个）。每次导出 / 计数开头拼一次。
+  Future<StoredPathMapper> _liveMapper() async =>
+      (await _LiveRoots.of(_db, _treeRoots)).mapper;
+
+  /// 路径类偏好 [key] 的库内原始值 [stored] 按 [mapper] 换成本机形态（同
+  /// [FushiDatabase.localPrefValue]，只是根取 [_liveMapper]）。解不开的值原样。
+  String _localPrefValueIn(StoredPathMapper mapper, String key, String stored) {
+    final PathValueShape? shape = pathPrefShapesOf(_db.prefRegistry)[key];
+    if (shape == null) return stored;
+    try {
+      return rewritePrefPathValue(
+        stored,
+        shape,
+        ResolvingPathElements(mapper.tryResolve),
+      );
+    } on FormatException {
+      return stored;
+    }
+  }
 
   /// 本机 SRS 存储（`srs.db`）；null 或返回 null = 本机没有可读的 srs.db（复习从没用过 /
   /// 非主进程）。SRS 仍在主库老表里（还没搬迁）时由主库副本按老形态带走。
@@ -1537,6 +1559,7 @@ class BackupService {
     final Directory rootDir = Directory(root);
     if (!await rootDir.exists()) return const <String>[];
     final String rootNorm = rootDir.path.replaceAll(r'\', '/');
+    final StoredPathMapper mapper = await _liveMapper();
     final Set<String> seen = <String>{};
     final List<String> result = <String>[];
     for (final String key in <String>[
@@ -1546,7 +1569,7 @@ class BackupService {
       // 低层读口交库内形态（字体路径是逻辑路径文本）；按本机文件判断前换成本机形态。
       final String? stored = await _db.getPref(key);
       if (stored == null || stored.isEmpty) continue;
-      final String json = _db.localPrefValue(key, stored);
+      final String json = _localPrefValueIn(mapper, key, stored);
       for (final String path in _fontPathsFromPrefJson(json)) {
         if (path.isEmpty) continue;
         if (!_isUnderRoot(path, rootNorm)) continue;
@@ -1942,8 +1965,14 @@ class BackupService {
       };
       // 随包散文件（[BackupMeta.externalFiles]）：库内路径文本 → 包内路径。
       final Map<String, String> externalFiles = <String, String>{};
+      final StoredPathMapper liveMapper = await _liveMapper();
       if (includeVideos) {
-        await _collectVideoFiles(files, externalFiles, videoKeys: videoKeys);
+        await _collectVideoFiles(
+          files,
+          externalFiles,
+          liveMapper,
+          videoKeys: videoKeys,
+        );
       }
       if (wants(BackupCategory.localAudio)) {
         await _collectLocalAudioFiles(files);
@@ -1961,7 +1990,7 @@ class BackupService {
         if (!includeVideos) return false;
         if (videoKeys != null && !videoKeys.contains(v.bookUid)) return false;
         final StoredPath? path = v.videoPath;
-        return _isStreamingVideoPath(rootRegistry.localPathOrEmpty(path)) ||
+        return _isStreamingVideoPath(_localPathOrEmptyIn(liveMapper, path)) ||
             (path != null && externalFiles.containsKey(path.encode()));
       }
 
@@ -2011,6 +2040,7 @@ class BackupService {
           _booksRootDirectory,
           files,
           externalFiles,
+          liveMapper,
         );
       }
       final meta = BackupMeta(
@@ -2062,6 +2092,7 @@ class BackupService {
             books,
             _booksRootDirectory,
             files,
+            liveMapper,
           );
         }
       }
@@ -2671,6 +2702,7 @@ class BackupService {
     List<EpubBookRow> allBooks,
     String booksRootDirectory,
     Map<String, String> into,
+    StoredPathMapper mapper,
   ) async {
     final Directory booksRoot = Directory(booksRootDirectory);
     if (!await booksRoot.exists()) return;
@@ -2680,7 +2712,7 @@ class BackupService {
       // The book's extracted directory subtree (epub + html/images/fonts +
       // in-tree cover) — the bulk of its content.
       await _collectSubtreeUnderRoot(
-        rootRegistry.localPathOrEmpty(b.extractDir),
+        _localPathOrEmptyIn(mapper, b.extractDir),
         booksRootDirectory,
         rootNorm,
         into,
@@ -2715,25 +2747,20 @@ class BackupService {
     String? booksRootDirectory,
     Map<String, String> into,
     Map<String, String> externalFiles,
+    StoredPathMapper mapper,
   ) async {
     final String? rootNorm = booksRootDirectory?.replaceAll(r'\', '/');
     for (final EpubBookRow b in allBooks) {
       if (bookKeys != null && !bookKeys.contains(b.bookKey)) continue;
       final StoredPath? extractDir = b.extractDir;
       if (extractDir == null) continue;
-      if (!DownloadLayout.isMangaBookDirectory(
-        rootRegistry.localPathOrEmpty(b.extractDir),
-        b.bookKey,
-      )) {
+      final String? local = mapper.tryResolve(extractDir);
+      if (local == null ||
+          !DownloadLayout.isMangaBookDirectory(local, b.bookKey)) {
         continue;
       }
-      if (rootNorm != null &&
-          _isUnderRoot(rootRegistry.localPathOrEmpty(b.extractDir), rootNorm)) {
-        continue;
-      }
-      final Directory dir = Directory(
-        rootRegistry.localPathOrEmpty(b.extractDir),
-      );
+      if (rootNorm != null && _isUnderRoot(local, rootNorm)) continue;
+      final Directory dir = Directory(local);
       if (!await dir.exists()) continue;
       externalFiles[extractDir.encode()] = p.posix.join(
         _downloadMangaPrefix,
@@ -2742,10 +2769,7 @@ class BackupService {
       await for (final FileSystemEntity entity in dir.list(recursive: true)) {
         if (entity is! File) continue;
         final String relative = p
-            .relative(
-              entity.path,
-              from: rootRegistry.tryResolveNullable(b.extractDir),
-            )
+            .relative(entity.path, from: local)
             .replaceAll(r'\', '/');
         into[p.posix.join(_downloadMangaPrefix, b.bookKey, relative)] =
             entity.path;
@@ -2836,25 +2860,35 @@ class BackupService {
   /// every video (legacy full export).
   Future<void> _collectVideoFiles(
     Map<String, String> into,
-    Map<String, String> externalFiles, {
+    Map<String, String> externalFiles,
+    StoredPathMapper mapper, {
     Set<String>? videoKeys,
   }) async {
     final Set<String> usedArchiveRelativePaths = <String>{};
-    final List<VideoBookRow> rows = await _db.allVideoBooks();
-    for (final VideoBookRow row in rows) {
-      if (videoKeys != null && !videoKeys.contains(row.bookUid)) continue;
+    // 读库内原文（不经列转换器）：键就是库内路径文本，解析只按 [mapper]。
+    final List<QueryRow> rows = await _db
+        .customSelect(
+          'SELECT book_uid, video_path, playlist_json FROM video_books',
+        )
+        .get();
+    for (final QueryRow row in rows) {
+      final String bookUid = row.read<String>('book_uid');
+      if (videoKeys != null && !videoKeys.contains(bookUid)) continue;
       int index = 0;
-      for (final StoredPath stored in _videoPathsForRow(row)) {
+      for (final StoredPath stored in _storedVideoPaths(
+        row.readNullable<String>('video_path'),
+        row.readNullable<String>('playlist_json'),
+      )) {
         final String key = stored.encode();
         if (externalFiles.containsKey(key)) continue;
-        final String? videoPath = rootRegistry.tryResolve(stored);
+        final String? videoPath = mapper.tryResolve(stored);
         if (videoPath == null || videoPath.isEmpty) continue;
         // 打包的是这个路径上的文件本身（本地 .strm 指针照打）；DVD title 是虚拟路径，没有可打包的文件。
         if (!await videoPathFileExists(videoPath)) continue;
         final String archivePath = p.posix.join(
           _videosPrefix,
           _videoArchiveRelativePath(
-            bookUid: row.bookUid,
+            bookUid: bookUid,
             sourcePath: videoPath,
             index: index,
             used: usedArchiveRelativePaths,
@@ -2868,30 +2902,31 @@ class BackupService {
   }
 
   /// 一行视频引用的本地文件（主文件 + 播放列表各集），按库内形态给出：随包散文件以库内路径
-  /// 文本为键（[BackupMeta.externalFiles]），与恢复侧改写的值逐字节相同。
-  ///
-  /// `playlist_json` 的读口交本机形态（列转换器解析过），各集按写入边界同一个换算
-  /// （[RootRegistry.toStored]）换回库内形态。
-  static Iterable<StoredPath> _videoPathsForRow(VideoBookRow row) sync* {
-    final StoredPath? videoPath = row.videoPath;
-    if (videoPath != null) yield videoPath;
-    final String? playlistJson = row.playlistJson;
+  /// 文本为键（[BackupMeta.externalFiles]），与恢复侧改写的值逐字节相同。[videoPath] /
+  /// [playlistJson] 是库内原文（`playlist_json` 每项的 `path` 已是库内形态，按清单的形态
+  /// [kPlaylistJsonShape] 取出，不经根注册表）；解不开的播放列表当没有。
+  static Iterable<StoredPath> _storedVideoPaths(
+    String? videoPath,
+    String? playlistJson,
+  ) sync* {
+    final StoredPath? main = videoPath == null
+        ? null
+        : const OptionalStoredPathConverter().fromSql(videoPath);
+    if (main != null) yield main;
     if (playlistJson == null || playlistJson.isEmpty) return;
-    final List<String> paths = <String>[];
+    final List<StoredPath> episodes = <StoredPath>[];
     try {
-      final dynamic decoded = jsonDecode(playlistJson);
-      if (decoded is! List) return;
-      for (final dynamic entry in decoded) {
-        if (entry is! Map) continue;
-        final Object? path = entry['path'];
-        if (path is String && path.isNotEmpty) paths.add(path);
-      }
-    } catch (_) {
+      kPlaylistJsonShape.rewrite(
+        playlistJson,
+        MappingStoredPathElements((StoredPath path) {
+          episodes.add(path);
+          return path;
+        }),
+      );
+    } on FormatException {
       return;
     }
-    for (final String path in paths) {
-      yield rootRegistry.toStored(path);
-    }
+    yield* episodes;
   }
 
   static String _videoArchiveRelativePath({
