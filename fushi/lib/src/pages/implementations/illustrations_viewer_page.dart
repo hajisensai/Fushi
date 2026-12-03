@@ -5,7 +5,8 @@ import 'package:flutter/foundation.dart' show compute;
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi_audio/fushi_audio.dart'
     show ReaderPosition, ReaderPositionRepository;
-import 'package:fushi_core/fushi_core.dart' show FushiDatabase;
+import 'package:fushi_core/fushi_core.dart'
+    show FushiDatabase, computeWithRoots;
 import 'package:fushi_engine/epub/epub_book.dart' show EpubBook, EpubImageRef;
 import 'package:fushi/src/media/audiobook/audiobook_bridge.dart'
     show TtuTocEntry;
@@ -124,7 +125,10 @@ class _IllustrationsViewerPageState extends State<IllustrationsViewerPage> {
       // 按章分），与阅读器那条后台计算同一处理。
       Map<String, int> anchorOffsets;
       try {
-        anchorOffsets = await compute(computeTocAnchorCharOffsets, book);
+        anchorOffsets = await computeWithRoots(
+          computeTocAnchorCharOffsets,
+          book,
+        );
       } catch (e, stack) {
         ErrorLogService.instance.log(
           'IllustrationsViewer.tocAnchorOffsets',

@@ -1,5 +1,4 @@
 import 'dart:io';
-import 'dart:isolate';
 import 'package:archive/archive_io.dart';
 import 'package:fushi_engine/media/manga/manga_importer.dart';
 import 'package:fushi_engine/utils/archive/native_zip.dart';
@@ -53,7 +52,7 @@ MokuroPayload? readExportableMangaPayload(String extractDir) {
 /// 判据（整份 `manga.json` 解析 + 逐页核对）与整树打包都在一次性后台 isolate 里做，
 /// 理由同 `repackageExtractedEpub`。
 Future<bool> repackageMangaBook(String extractDir, String outputPath) =>
-    Isolate.run(
+    runIsolateWithRoots(
       () => _repackageMangaBookSync(extractDir, outputPath),
       debugName: 'repackage-manga',
     );

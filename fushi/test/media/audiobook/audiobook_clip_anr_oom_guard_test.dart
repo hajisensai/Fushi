@@ -11,7 +11,7 @@ import 'package:test/test.dart';
 /// 2. 单 headless WebView 循环 `takeScreenshot()`，每帧 8.3MB native 位图 + N 份 PNG 全
 ///    驻留 → native OOM；且 `takeScreenshot()` 无超时（load 有 8s 超时，截图没）。
 ///
-/// 修复：JPEG 编码卸到后台 isolate（`encodeClipTextFrameAsJpgAsync` 经 `Isolate.run`）；
+/// 修复：JPEG 编码卸到后台 isolate（`encodeClipTextFrameAsJpgAsync` 经 `runIsolateWithRoots`）；
 /// 渲染层从「返回 `List<Uint8List?>`」改逐帧回调（`AudiobookClipFrameSink`），调用方渲一帧
 /// →编码→落盘母帧→释放，内存里只驻留一帧；`takeScreenshot()` 加 `.timeout(...)`。
 ///
@@ -39,7 +39,7 @@ void main() {
       'lib/src/pages/implementations/reader_fushi/audiobook.part.dart';
 
   group('(a) JPEG 编码卸到后台 isolate（不在 UI isolate 同步跑 2MP 解码/编码）', () {
-    test('encodeClipTextFrameAsJpgAsync 存在且经 Isolate.run 卸载', () {
+    test('encodeClipTextFrameAsJpgAsync 存在且经 runIsolateWithRoots 卸载', () {
       final String code = _read(exportPath);
       expect(
         code.contains('Future<Uint8List?> encodeClipTextFrameAsJpgAsync('),
@@ -53,7 +53,7 @@ void main() {
         isolateWrap.hasMatch(code),
         isTrue,
         reason:
-            '异步封装必须经 Isolate.run 调同步 encodeClipTextFrameAsJpg，'
+            '异步封装必须经 runIsolateWithRoots 调同步 encodeClipTextFrameAsJpg，'
             '否则 2MP 解码/编码仍跑在 UI isolate → 安卓 ANR',
       );
     });

@@ -71,7 +71,7 @@ import 'package:fushi/src/reader/reader_floating_ball.dart';
 import 'package:fushi/src/sync/desktop_lookup_service.dart';
 import 'package:fushi/src/sync/manual_sync_ui.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
-import 'package:fushi_core/fushi_core.dart' show ProfileRow;
+import 'package:fushi_core/fushi_core.dart' show ProfileRow, computeWithRoots;
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/content_language_picker.dart'
@@ -1840,7 +1840,10 @@ class _AppFloatingBallHostState extends ConsumerState<AppFloatingBallHost>
       return;
     }
     if (photo == null) return; // 用户在相机里取消。
-    final Uint8List? bytes = await compute(normalizeCameraOcrPhoto, photo);
+    final Uint8List? bytes = await computeWithRoots(
+      normalizeCameraOcrPhoto,
+      photo,
+    );
     if (bytes == null) {
       _toast(t.floating_ball_ocr_failed);
       return;

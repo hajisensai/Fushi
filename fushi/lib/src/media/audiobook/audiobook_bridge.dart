@@ -8,6 +8,7 @@ import 'package:fushi_engine/epub/epub_book.dart';
 import 'package:fushi/src/utils/misc/fushi_color.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
+import 'package:fushi_core/fushi_core.dart' show computeWithRoots;
 
 /// WebView ↔ Flutter 双向通道，用于有声书句子高亮和点击跳转。
 ///
@@ -786,13 +787,16 @@ void 0;
     final int chapterCount = book.chapters.length;
     final List<_SearchTextJob> jobs = cache.staleJobs(book.chapters);
     if (jobs.isNotEmpty) {
-      final List<String> built = await compute(_buildSearchTexts, jobs);
+      final List<String> built = await computeWithRoots(
+        _buildSearchTexts,
+        jobs,
+      );
       // 按发任务时的版本快照入账：isolate 读盘期间章节被换掉
       // （discardCachedHtml）的，记的仍是旧版本号，下次搜索照样重算。
       cache.store(chapterCount, jobs, built);
     }
     final List<String> texts = cache.texts;
-    return compute(
+    return computeWithRoots(
       _searchIsolate,
       _SearchParams(chapterTexts: texts, query: query),
     );

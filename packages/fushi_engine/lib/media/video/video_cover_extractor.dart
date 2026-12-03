@@ -26,12 +26,11 @@
 library;
 
 import 'dart:io';
-import 'dart:isolate';
 import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:fushi_core/fushi_core.dart'
-    show StoredPath, UriPath, storedPathNamingText;
+    show StoredPath, UriPath, storedPathNamingText, runIsolateWithRoots;
 import 'package:fushi_engine/media/cover_file_writer.dart';
 import 'package:fushi_engine/media/image_kernels.dart';
 import 'package:fushi_engine/media/media_extensions.dart'
@@ -571,7 +570,7 @@ typedef CoverFrameGrabber =
 typedef CoverBlackFrameDetector = Future<bool> Function(Uint8List bytes);
 
 Future<bool> _isNearlyBlackFrameOffThread(Uint8List bytes) =>
-    Isolate.run(() => isNearlyBlackFrame(bytes));
+    runIsolateWithRoots(() => isNearlyBlackFrame(bytes));
 
 /// BUG-3044：按 [candidateSeconds] 依次抽帧，把**第一张非黑帧**发布为 [outputPath]。
 ///

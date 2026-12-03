@@ -1,5 +1,4 @@
 import 'dart:io';
-import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:flutter/services.dart' show FontLoader;
@@ -11,6 +10,7 @@ import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi_compute/fushi_compute.dart'
     show FushiComputeUnavailableError, FushiFont;
 import 'package:path/path.dart' as p;
+import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
 
 /// Registers a user-imported custom font with the Flutter engine so it can be
 /// used for the app-wide UI [TextTheme], not just the reader WebView.
@@ -225,7 +225,7 @@ class AppFontLoader {
         // container (WOFF2 first, then WOFF 1.0). WOFF2 走原生 fushi_compute
         // （CJK 字体解码仍要几十毫秒），WOFF 是 zlib：都放后台 isolate，别占首帧前的
         // UI isolate。
-        final Uint8List? sfnt = await Isolate.run(
+        final Uint8List? sfnt = await runIsolateWithRoots(
           () => isWoff2
               ? FushiFont.instance.woff2ToSfnt(bytes)
               : FontDecoder.woffToSfnt(bytes),

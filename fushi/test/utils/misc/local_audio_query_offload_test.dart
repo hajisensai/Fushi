@@ -14,7 +14,7 @@ import 'package:fushi/src/utils/misc/tts_channel.dart';
 ///    打开、零 DDL——索引统一由绑定期的 `ensureIndexes` 建（对齐 Android
 ///    `TtsChannelHandler` 启动后台建索引的做法）。
 /// 2. 桌面 `TtsChannel.queryLocalAudio` / `extractLocalAudio` 的同步 SQLite 体
-///    必须跑在 `Isolate.run` 里，否则调用方（lookup_audio_playback）的
+///    必须跑在 `runIsolateWithRoots` 里，否则调用方（lookup_audio_playback）的
 ///    `.timeout(500ms)` 是死代码：async 函数体在首个 await 前同步跑完。
 /// 3. `TtsChannel.speak` 已删（全仓零调用者的死代码），不得复活。
 String _read(String path) => File(path).readAsStringSync();
@@ -29,7 +29,7 @@ String _slice(String source, String startMarker, String endMarker) {
 }
 
 void main() {
-  group('source guards: read-only query path + Isolate.run offload', () {
+  group('source guards: read-only query path + runIsolateWithRoots offload', () {
     final String dbSrc = _read('lib/src/utils/misc/local_audio_db.dart');
     final String ttsSrc = _read('lib/src/utils/misc/tts_channel.dart');
 
@@ -120,7 +120,7 @@ void main() {
       );
     });
 
-    test('desktop queryLocalAudio runs its SQLite body in Isolate.run', () {
+    test('desktop queryLocalAudio runs its SQLite body in runIsolateWithRoots', () {
       final String body = _slice(
         ttsSrc,
         'Future<Map<String, dynamic>?> queryLocalAudio(',
@@ -128,19 +128,19 @@ void main() {
       );
       expect(
         body,
-        contains('Isolate.run('),
+        contains('runIsolateWithRoots('),
         reason: '同步 SQLite 不下放 isolate，调用方 .timeout(500ms) 就是死代码',
       );
       expect(body, contains('LocalAudioDb.queryMeta('));
     });
 
-    test('desktop extractLocalAudio runs its SQLite body in Isolate.run', () {
+    test('desktop extractLocalAudio runs its SQLite body in runIsolateWithRoots', () {
       final String body = _slice(
         ttsSrc,
         'Future<String?> extractLocalAudio(',
         'Future<bool> playFile(',
       );
-      expect(body, contains('Isolate.run('));
+      expect(body, contains('runIsolateWithRoots('));
       expect(body, contains('LocalAudioDb.extractBlob('));
     });
 
@@ -159,8 +159,8 @@ void main() {
       );
       expect(
         body.indexOf('LocalAudioDb.waitForPendingIndexing('),
-        lessThan(body.indexOf('Isolate.run(')),
-        reason: '等必须发生在把查询交给 Isolate.run 之前，等在后面等于没等',
+        lessThan(body.indexOf('runIsolateWithRoots(')),
+        reason: '等必须发生在把查询交给 runIsolateWithRoots 之前，等在后面等于没等',
       );
     });
 
@@ -179,7 +179,7 @@ void main() {
         );
         expect(
           body.indexOf('LocalAudioDb.waitForPendingIndexing('),
-          lessThan(body.indexOf('Isolate.run(')),
+          lessThan(body.indexOf('runIsolateWithRoots(')),
         );
       },
     );
@@ -195,7 +195,7 @@ void main() {
   });
 
   group(
-    'desktop TtsChannel local-audio behavior (real sqlite via Isolate.run)',
+    'desktop TtsChannel local-audio behavior (real sqlite via runIsolateWithRoots)',
     () {
       late Directory tmp;
       late String dbPath;
@@ -252,7 +252,7 @@ void main() {
       });
 
       test(
-        'setLocalAudioDbs + queryLocalAudio round-trips through Isolate.run',
+        'setLocalAudioDbs + queryLocalAudio round-trips through runIsolateWithRoots',
         () async {
           await TtsChannel.instance.setLocalAudioDbs(<LocalAudioDbConfig>[
             LocalAudioDbConfig(path: dbPath),

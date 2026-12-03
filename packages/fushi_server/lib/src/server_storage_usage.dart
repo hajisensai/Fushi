@@ -8,9 +8,9 @@
 library;
 
 import 'dart:io';
-import 'dart:isolate';
 
-import 'package:fushi_core/fushi_core.dart' show scratchSessionDirectory;
+import 'package:fushi_core/fushi_core.dart'
+    show scratchSessionDirectory, runIsolateWithRoots;
 import 'package:fushi_engine/foundation/storage_area.dart';
 import 'package:fushi_engine/storage/storage_usage.dart';
 import 'package:fushi_engine/storage/storage_usage_scanner.dart';
@@ -37,7 +37,7 @@ StorageUsageHost serverStorageUsageHost(
   documentsRootIsOwned: () async => true,
   sharedDocumentsRoots: () async => const <Directory>[],
   areaOnlyRoots: <StorageRootId, String>{StorageRootId.hostData: paths.dataDir},
-  run: run ?? Isolate.run,
+  run: run ?? runIsolateWithRoots,
 );
 
 /// 服务端一个进程一份的占用快照服务。

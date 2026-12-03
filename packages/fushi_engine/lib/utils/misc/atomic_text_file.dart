@@ -2,10 +2,10 @@ import 'dart:async';
 import 'dart:collection';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:isolate';
 import 'dart:math';
 
-import 'package:fushi_core/fushi_core.dart' show systemTempRootDirectory;
+import 'package:fushi_core/fushi_core.dart'
+    show systemTempRootDirectory, runIsolateWithRoots;
 import 'package:fushi_engine/platform/windows_posix_rename.dart';
 import 'package:path/path.dart' as p;
 
@@ -176,7 +176,7 @@ Future<void> _replaceTarget(File temporary, File target) {
 /// 在一次性的后台 isolate 里做 [renameReplacingWithPosixSemantics]。顶层函数：
 /// 发给 isolate 的闭包只捕获两个路径字符串。
 Future<bool> _renameOffIsolate(String source, String target) =>
-    Isolate.run<bool>(
+    runIsolateWithRoots<bool>(
       () => renameReplacingWithPosixSemantics(source, target),
       debugName: 'atomic-write-rename',
     );

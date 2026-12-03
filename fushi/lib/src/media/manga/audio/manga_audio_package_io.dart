@@ -15,6 +15,7 @@ import 'dart:typed_data';
 import 'package:archive/archive_io.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_package.dart';
 import 'package:fushi_engine/utils/archive/native_zip.dart';
+import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots, spawnJobScopedIsolate;
 
 /// 导出 / 导入失败。[code] 稳定（路由的错误码、界面文案都按它分），[details] 是逐条
 /// 说明（缺失的文件、出错的卷）。
@@ -131,7 +132,7 @@ Future<void> extractMangaAudioPackageZip({
 
 /// 包里所有文件条目的解压后总字节（读中央目录，不解压）。
 Future<int> mangaAudioPackageUncompressedBytes(String zipPath) =>
-    Isolate.run(() {
+    runIsolateWithRoots(() {
       final InputFileStream input = InputFileStream(zipPath);
       try {
         int total = 0;
@@ -149,7 +150,7 @@ Future<int> mangaAudioPackageUncompressedBytes(String zipPath) =>
 Future<MangaAudioPackageManifest> readMangaAudioPackageManifest(
   String zipPath,
 ) async {
-  final String? text = await Isolate.run(() {
+  final String? text = await runIsolateWithRoots(() {
     final InputFileStream input;
     try {
       input = InputFileStream(zipPath);
@@ -233,7 +234,7 @@ Future<void> _runWorker(
     );
   });
   try {
-    isolate = await Isolate.spawn<List<Object?>>(
+    isolate = await spawnJobScopedIsolate<List<Object?>>(
       entry,
       <Object?>[port.sendPort, ...args],
       onExit: exitPort.sendPort,

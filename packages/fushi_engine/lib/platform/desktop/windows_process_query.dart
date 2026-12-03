@@ -36,7 +36,6 @@ library;
 
 import 'dart:ffi';
 import 'dart:io';
-import 'dart:isolate';
 
 import 'package:ffi/ffi.dart';
 import 'package:fushi_core/fushi_core.dart';
@@ -168,7 +167,7 @@ Future<List<WindowsProcessEntry>> windowsProcessesHoldingFiles(
   if (!Platform.isWindows || paths.isEmpty) {
     return const <WindowsProcessEntry>[];
   }
-  return Isolate.run<List<WindowsProcessEntry>>(
+  return runIsolateWithRoots<List<WindowsProcessEntry>>(
     () =>
         _Win32.instance?.processesHoldingFiles(paths) ??
         const <WindowsProcessEntry>[],

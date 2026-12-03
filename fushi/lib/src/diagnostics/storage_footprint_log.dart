@@ -8,13 +8,13 @@
 
 import 'dart:async';
 import 'dart:io';
-import 'dart:isolate';
 
 import 'package:flutter/foundation.dart';
 import 'package:fushi/src/storage/app_paths.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi_engine/storage/storage_tree_walk.dart';
 import 'package:path_provider/path_provider.dart';
+import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
 
 /// 日志 source 标签（不是 i18n key）。
 const String kStorageFootprintSource = 'Storage.footprint';
@@ -129,7 +129,7 @@ Future<void> logStorageFootprint({
   required String rootLabel,
 }) async {
   try {
-    final StorageFootprint footprint = await Isolate.run(
+    final StorageFootprint footprint = await runIsolateWithRoots(
       () => measureStorageFootprint(root),
       debugName: 'storage-footprint',
     );

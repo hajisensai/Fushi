@@ -19,7 +19,6 @@ library;
 
 import 'dart:convert';
 import 'dart:io';
-import 'dart:isolate';
 
 import 'package:fushi_srs/fushi_srs.dart';
 import 'package:path/path.dart' as p;
@@ -27,6 +26,7 @@ import 'package:path/path.dart' as p;
 import 'package:fushi_engine/srs/srs_backup_merge.dart';
 import 'package:fushi_engine/srs/srs_db_store.dart'
     show srsCacheConfig, srsProfileHasUserData;
+import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
 
 /// 清单条目名。
 const String kSrsBackupManifestEntry = 'srs/manifest.json';
@@ -225,7 +225,7 @@ Future<SrsBackupBundleManifest?> srsExportBackupStreams({
   final List<(String, String)> plain = <(String, String)>[
     for (final SrsBackupProfile pr in withData) (pr.uid, pr.name),
   ];
-  final List<Map<String, Object?>> raw = await Isolate.run(
+  final List<Map<String, Object?>> raw = await runIsolateWithRoots(
     () => _exportStreams(address, lib, plain, outDir),
     debugName: 'srs-backup-export',
   );
@@ -415,7 +415,7 @@ Future<SrsBackupLanded> srsLandBackupUnit({
   };
   final int address = core.address;
   final String? lib = core.libraryPath;
-  return Isolate.run(
+  return runIsolateWithRoots(
     () => SrsBackupLanded(
       SrsCore.fromAddress(address, libraryPath: lib).sync2(op, request).map,
     ),

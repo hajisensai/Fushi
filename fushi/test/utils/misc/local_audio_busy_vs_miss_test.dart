@@ -9,6 +9,7 @@ import 'package:fushi/src/utils/misc/local_audio_db.dart';
 import 'package:fushi/src/utils/misc/tts_channel.dart';
 import 'package:fushi/src/utils/misc/word_audio_resolver.dart';
 import 'package:sqlite3/sqlite3.dart';
+import 'package:fushi_core/fushi_core.dart' show spawnJobScopedIsolate;
 
 /// BUG-1413（BUG-1365 同族的残留边界）：本地音频库「这次没答上」曾与「库里真没
 /// 这个词」压成同一个 `null`。
@@ -40,7 +41,7 @@ void _holdExclusiveLock(List<Object?> args) {
 /// 在另一个 isolate 上持有 [dbPath] 的独占锁，直到调用返回的释放回调。
 Future<Future<void> Function()> _lockExclusively(String dbPath) async {
   final ReceivePort ready = ReceivePort();
-  final Isolate isolate = await Isolate.spawn(_holdExclusiveLock, <Object?>[
+  final Isolate isolate = await spawnJobScopedIsolate(_holdExclusiveLock, <Object?>[
     dbPath,
     ready.sendPort,
   ]);
@@ -158,7 +159,7 @@ void main() {
       );
     }, timeout: const Timeout(Duration(seconds: 120)));
 
-    test('TtsChannel.queryLocalAudio 把 busy 穿透 Isolate.run 边界', () async {
+    test('TtsChannel.queryLocalAudio 把 busy 穿透 runIsolateWithRoots 边界', () async {
       await TtsChannel.instance.setLocalAudioDbs(<LocalAudioDbConfig>[
         LocalAudioDbConfig(path: dbPath),
       ]);

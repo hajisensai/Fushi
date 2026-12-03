@@ -44,6 +44,7 @@ import 'package:fushi/src/utils/misc/platform_utils.dart';
 import 'package:fushi/src/utils/misc/show_app_dialog.dart';
 import 'package:fushi/src/utils/adaptive/fushi_page_backdrop.dart';
 import 'package:fushi/src/utils/components/fushi_scrollbar.dart';
+import 'package:fushi_core/fushi_core.dart' show computeWithRoots;
 
 /// 某一卷的插图表 + 文件解析（兄弟卷由页面层在 isolate 解析后提供）。
 class ReaderGalleryVolumeImages {
@@ -667,7 +668,7 @@ class _ReaderGalleryPageState extends State<ReaderGalleryPage> {
     }
     if (pathBySrc.isEmpty) return;
     unawaited(
-      compute(
+      computeWithRoots(
         probeIllustrationSizes,
         pathBySrc.values.toList(growable: false),
       ).then<void>(

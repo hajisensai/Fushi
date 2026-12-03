@@ -60,7 +60,7 @@ class EpubSpreadAnalyzer {
 
     if (pairs.isEmpty) return <int, bool>{};
 
-    return compute(_analyzeInIsolate, pairs);
+    return computeWithRoots(_analyzeInIsolate, pairs);
   }
 
   /// Save results to Drift preferences.
