@@ -91,9 +91,13 @@ hooks=$(git rev-parse --path-format=absolute --git-path hooks)
 # registered below, one line per version and hook: the sha256 of the block as
 # written -- begin marker to end marker, LF, the version line left out. The
 # guard installs the blocks and fails when the text it gets is not the one
-# registered for block_version. Changing a block: bump block_version and ADD
-# the new lines (the guard prints them); a registered line is never edited or
-# removed, and two versions never register the same text.
+# registered for block_version. Changing a block: bump block_version, ADD
+# the new lines (the guard prints them) and save each new block as written to
+# tool/git_hooks/block_snapshots/v<version>/<hook>.block. Every registered line
+# must have that snapshot and equal its sha256, and every snapshot must be
+# registered, so a registered line cannot be edited or removed without the
+# guard going red; snapshots are only ever added. Two versions never register
+# the same text.
 #   fushi-hook-block-sha256 2 post-checkout bcaff1adc85c5aa5b39c0699c833c12ed1d61aaf20a61e71957b2cc7df708a64
 #   fushi-hook-block-sha256 2 post-merge 005a1a55b2af614bf963555e2cfd85ddc6bd2a0a401a0f1f88520928d71e6308
 #   fushi-hook-block-sha256 2 pre-commit e55523053898fc6ca885064491ad860f82354b448bc0058701ce28949f1f0c7c
