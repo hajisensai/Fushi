@@ -117,12 +117,7 @@ Future<void> dropV182SandboxLedger(V183SegmentContext ctx) async {
 /// 本次开库的两个换算器：路径值用的（[paths]）与根定义值用的（[rootDefinitions]，不含
 /// `downloads` 根）。
 final class V183PathMappers {
-  V183PathMappers._(
-    this.paths,
-    this.rootDefinitions,
-    this.databaseRoots,
-    this.relocations,
-  );
+  V183PathMappers._(this.paths, this.rootDefinitions, this.databaseRoots);
 
   /// 路径值的换算器。
   final StoredPathMapper paths;
@@ -133,28 +128,13 @@ final class V183PathMappers {
   /// 库里定义的根（含被拒的来源根，写诊断）。
   final DatabaseDefinedRoots databaseRoots;
 
-  /// 段内就指到新落点的 v182 顶层文件（开库上下文的 [DatabaseHostContext.v182Relocations]：
-  /// 只有备份包内库带，本机库为空、由宿主步骤改值）。
-  final List<V182TopLevelRelocation> relocations;
-
   /// [shape] 对应的换算器。
   StoredPathMapper forShape(PathValueShape shape) =>
       shape is RootDefinitionShape ? rootDefinitions : paths;
 
-  /// 迁移方向的元素换算：[shape] 对应的换算器判根，再按 [relocations] 指到 v183 布局里的
-  /// 新落点（根定义值不是文件，不搬）。
-  PathElementMapper storing(PathValueShape shape) {
-    final StoredPathMapper mapper = forShape(shape);
-    if (shape is RootDefinitionShape || relocations.isEmpty) {
-      return StoringPathElements(mapper.classify);
-    }
-    return StoringPathElements(
-      (String value) => V182TopLevelRelocation.relocateAll(
-        relocations,
-        mapper.classify(value),
-      ),
-    );
-  }
+  /// 迁移方向的元素换算：[shape] 对应的换算器判根。
+  PathElementMapper storing(PathValueShape shape) =>
+      StoringPathElements(forShape(shape).classify);
 }
 
 /// 本次开库的换算器：根表（开库上下文惰性解析）+ 库里定义的根（来源表、下载根偏好）+
@@ -169,7 +149,6 @@ Future<V183PathMappers> v183PathMappers(V183SegmentContext ctx) async {
     buildStoredPathMapper(roots, databaseRoots, legacyHints: legacyHints),
     rootDefinitionMapper(roots, databaseRoots, legacyHints: legacyHints),
     databaseRoots,
-    ctx.host.v182Relocations,
   );
 }
 

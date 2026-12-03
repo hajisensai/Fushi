@@ -72,8 +72,8 @@ StoredPath localAudioLibraryCopyPath(String name) {
 
 /// v183 布局：v182 散在 support 顶层的副本收进库目录（设计 §2.5 H1 / H2）。两个宿主的布局
 /// 步骤都搬这一组文件，并在步骤的 `apply` 里经 [relocateV182LocalAudioCopy] 把指向旧副本的值
-/// 换成库目录里的逻辑路径（与账本同一个事务）；副本随库直接解进库目录的 app 备份包内库在
-/// v183 库段里就换（开库上下文的 `v182Relocations`），旧版 Profile 文档入站同样经它。
+/// 换成库目录里的逻辑路径（与账本同一个事务）；格式 1 备份包内库迁到 v183 之后、旧版
+/// Profile 文档入站同样经它（v183 库段不碰，见 [V182TopLevelRelocation]）。
 final V182TopLevelRelocation kV182LocalAudioCopyRelocation =
     V182TopLevelRelocation(
       root: EngineStorageArea.localAudioLibraries.root,
