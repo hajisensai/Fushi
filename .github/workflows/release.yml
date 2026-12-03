@@ -2293,6 +2293,7 @@ jobs:
         groups: all
 
     - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
+      id: flutter
       if: ${{ success() }}
       env:
         FUSHI_CI_EFFECT: none
@@ -2386,8 +2387,11 @@ jobs:
 
     # 不参加根 workspace 的包（清单在 tool/pub_get_standalone.sh）的 analyze：PR 上由 main.yml /
     # ci-config-gate.yml 跑，合并后的结果与直推的提交在这里再过一次。
+    # 只要 Flutter SDK（取它的 dart）：这些包自己 pub get，上面 analyze / fushi_lints 门红了它照跑。
     - name: Analyze the standalone packages (not workspace members)
-      if: matrix.part == 'checks'
+      if: ${{ !cancelled() && matrix.part == 'checks' && steps.flutter.outcome == 'success' }}
+      env:
+        FUSHI_CI_EFFECT: none
       shell: bash
       run: bash tool/analyze_standalone.sh
 

@@ -366,6 +366,26 @@ void main() {
     );
   });
 
+  test('执行器派生只收函数形状的形参：同名撞车不传染，规模有上限（BUG-5813 第三审）', () {
+    final Set<String> keys = scan.executors.derivedKeys;
+    // 这些都是 `String` 形参转交给同名集合方法（`_ids.contains(id)`、`get(path)`），曾因按名字
+    // 撞上某个真执行器被派生进来，再沿 `.contains(p)` / `.add(p)` 传染到延后回调。
+    for (final String notExecutor in <String>[
+      'AgentLiveSessions.contains#0',
+      'AdminClient.get#0',
+      'AgentAskReport.knows#0',
+    ]) {
+      expect(keys, isNot(contains(notExecutor)), reason: notExecutor);
+    }
+    // 上限：撞名传染回来时派生规模会成千上万地涨（第三审实测 6626）。真长出新执行器、超了就核对
+    // 新增的每一条确实是「这次调用里就跑交来的函数」，再把上限调到新值。
+    expect(
+      keys.length,
+      lessThanOrEqualTo(_derivedExecutorCeiling),
+      reason: '派生 ${keys.length} 个：\n${(keys.toList()..sort()).join('\n')}',
+    );
+  });
+
   group('变异实测（在真实源码上把删掉的旧写法加回去，必须判红）', () {
     test('(a) 绑定类里不带限定名的 instance 包 try → isAvailable', () {
       final List<_Finding> added = mutate(
@@ -1061,25 +1081,30 @@ void main() {
     );
 
     test(
-      '(z3) 备份 peek / 合并预览删掉点名转交、只剩 catch-all：runIsolateJob 交出的解包 worker 照样追到，红（BUG-5813 复审）',
+      '(z3) 备份摘要 / peek / 合并预览删掉点名转交、只剩 catch-all：runIsolateJob 交出的解包 worker 照样追到，红（BUG-5813 复审）',
       () {
         // _backupExtractWorker 经 runIsolateJob（登记的 spawn 执行器）在后台 isolate 用原生 zlib，
-        // 加载失败以原 Error 带回 await 处；这两处必须先把它原样上抛。
-        for (final String marker in <String>[
-          '原生 zlib（[_extractEntriesStreaming]',
-          '原生 zlib 加载失败原样上抛，不退回通用确认框',
-        ]) {
+        // 加载失败以原 Error 带回 await 处；这三处必须先把它原样上抛。注释首句 → 删掉后守卫点名的
+        // 那个被罩住的调用（summarizeBackupFile 经 _peekContentRowCounts 解包）。
+        for (final MapEntry<String, String> e in <String, String>{
+          '原生 zlib（[_extractEntriesStreaming]':
+              'BackupRestoreService._extractEntriesStreaming',
+          '原生 zlib 加载失败原样上抛，不退回通用确认框':
+              'BackupRestoreService._extractEntriesStreaming',
+          '解包跑在 [runIsolateJob] 里':
+              'BackupRestoreService._peekContentRowCounts',
+        }.entries) {
           final List<_Finding> added = mutate(
             'fushi/lib/src/sync/backup_service/restore.part.dart',
             RegExp(
               r'on NativeLibraryUnavailableError \{\n\s*// '
-              '${RegExp.escape(marker)}'
+              '${RegExp.escape(e.key)}'
               r'[\s\S]*?rethrow;\n\s*\} ',
             ),
             (Match m) => '',
           );
           expect(added.map((_Finding f) => '${f.rule} ${f.what}'), <String>[
-            '4 catch 罩住 BackupRestoreService._extractEntriesStreaming',
+            '4 catch 罩住 ${e.value}',
           ], reason: added.join('\n'));
         }
       },
@@ -2616,6 +2641,18 @@ Future<void> viaHelperOfHelper() async {
 void _onEach(Stream<int> s, void Function() cb) {
   s.listen((_) => cb());
 }
+typedef Job = void Function();
+typedef JobAlias = Job;
+void _viaTypedef(JobAlias job) => job();
+void _viaFunction(Function job) => Future.sync(() => job());
+class Queue {
+  void add(void Function() job) => job();
+}
+class Names {
+  final List<String> _all = <String>[];
+  void add(String name) => _all.add(name);
+  bool has(String name) => _all.contains(name);
+}
 void Function()? _stored;
 void _keep(void Function() cb) {
   _stored = cb;
@@ -2648,8 +2685,43 @@ Future<void> deferred(Stream<int> s) async {
         );
         expect(s.executors.derivedKeys, isNot(contains('_onEach#1')));
         expect(s.executors.derivedKeys, isNot(contains('_keep#0')));
+        // 函数 typedef（含别名到它的 typedef）与 `Function` 都是函数形状；`String` 形参转交给同名
+        // 实例方法只是撞名，不派生。
+        expect(
+          s.executors.derivedKeys,
+          containsAll(<String>[
+            '_viaTypedef#0',
+            '_viaFunction#0',
+            'Queue.add#0',
+          ]),
+        );
+        expect(s.executors.derivedKeys, isNot(contains('Names.add#0')));
       },
     );
+
+    test('spawn 转交对齐：形参用函数 typedef 声明也认，非函数形参不认（BUG-5813 第三审）', () {
+      const String file = 'fushi/lib/src/demo_spawn.dart';
+      expect(
+        _spawnForwarders(<String, _Parsed>{
+          file: _Parsed.of(file, '''
+import 'dart:isolate';
+typedef Entry = void Function(SendPort port);
+typedef EntryAlias = Entry;
+Future<void> viaTypedef(EntryAlias entry, SendPort port) async {
+  await Isolate.spawn(entry, port);
+}
+Future<void> viaGeneric(void Function(SendPort) entry, SendPort port) async {
+  await Isolate.spawn(entry, port);
+}
+Future<void> viaString(String name, SendPort port) async {
+  await Isolate.spawn(_run, name);
+}
+void _run(String name) {}
+'''),
+        }),
+        <String>{'$file#viaTypedef', '$file#viaGeneric'},
+      );
+    });
 
     test('规则 5 按条件的真值走：与布尔常量比较、取反、&& / || 都算进去', () {
       final _Scan s = run(<String, String>{
@@ -5940,6 +6012,10 @@ Iterable<(Expression, _ArgSlot)> _argSlotsOf(AstNode invocation) sync* {
   }
 }
 
+/// [_Executors.derivedKeys] 的规模上限（见「执行器派生只收函数形状的形参」）。2026-12-03 实测 2596 个
+/// （只收函数形状形参之前是 6626），留约 15% 给新长出的真执行器；撞名传染回来会一下冲破它。
+const int _derivedExecutorCeiling = 3000;
+
 /// 一个执行器形参：在哪个声明里（所在类；顶层为 null）、是不是实例成员、第几个位置形参 / 哪个命名
 /// 形参。
 typedef _ExecutorParam = ({
@@ -6023,17 +6099,15 @@ final class _Executors {
 
   /// 从 [parsed] 派生执行器（见类注释）。
   static _Executors of(Map<String, _Parsed> parsed) {
-    // 形参声明成扫描面里的类 / mixin / enum / extension type（不是函数类型别名）：那个值不是函数，
-    // 体里同名的 `p(…)` 只能是别的东西（同名成员），不算调用形参。
-    final Set<String> classes = <String>{
-      for (final _Parsed f in parsed.values)
-        for (final CompilationUnitMember d in f.ast.declarations)
-          if (_supertypeClauses(d) case (final String name, _)) name,
-    };
+    // 只收函数形状的形参（[_isFunctionShaped]）：声明成 `String` / `Uri` / 扫描面里的类之类的值不是
+    // 函数，体里同名的 `p(…)` 只能是别的东西，转交给同名方法（`_ids.contains(id)`、`_all.add(x)`）
+    // 也只是撞名——放进来会沿同名实例方法一路传染，把 `_listeners.add(() => op())` 这类延后回调
+    // 也当成「这次调用里就跑」（BUG-5813 第三审实测派生出 6626 个形参）。
+    final Set<String> typedefs = _functionTypedefs(parsed);
     final List<_ExecutorCandidate> candidates = <_ExecutorCandidate>[
       for (final _Parsed f in parsed.values)
         for (final _ExecutorCandidate c in f.executorCandidates)
-          if (!classes.contains(c.declaredType)) c,
+          if (_isFunctionShaped(c.formal, typedefs)) c,
     ];
     final Map<String, List<_ExecutorParam>> derived =
         <String, List<_ExecutorParam>>{};
@@ -6068,7 +6142,7 @@ final class _ExecutorCandidate {
   _ExecutorCandidate._(
     this.name,
     this.param,
-    this.declaredType,
+    this.formal,
     this._sites,
     this._prefixes,
   );
@@ -6076,8 +6150,8 @@ final class _ExecutorCandidate {
   final String name;
   final _ExecutorParam param;
 
-  /// 形参声明的类型名（`Foo` / `Foo<T>` 的 `Foo`；函数类型、没写类型为 null）。
-  final String? declaredType;
+  /// 形参声明本身（[_Executors.of] 按它的类型筛掉不是函数的形参）。
+  final FormalParameter formal;
 
   /// 每一处要经过的位次：这一处本身是转交时的那个位次（排在最前），加上从它往外每层闭包交到的位次。
   /// 有一层闭包没交给任何调用（存进变量 / 字段、局部函数）的那一处不收。
@@ -6130,18 +6204,7 @@ final class _ExecutorCandidate {
                   <_ArgSlot>[slot, ...chain],
         ];
         if (sites.isNotEmpty) {
-          out.add(
-            _ExecutorCandidate._(
-              name,
-              param,
-              switch (fp.type) {
-                NamedType(:final Token name) => name.lexeme,
-                _ => null,
-              },
-              sites,
-              prefixes,
-            ),
-          );
+          out.add(_ExecutorCandidate._(name, param, fp, sites, prefixes));
         }
       }
     }
@@ -6248,6 +6311,7 @@ const List<_SpawnExecutor> _spawnExecutors = <_SpawnExecutor>[
 /// [parsed] 里把函数型形参（`… Function(…)` 类型或函数型形参）放进 `Isolate.spawn(…)` 实参（含嵌套
 /// 构造）的声明：`文件#名字`。
 Set<String> _spawnForwarders(Map<String, _Parsed> parsed) {
+  final Set<String> typedefs = _functionTypedefs(parsed);
   final Set<String> out = <String>{};
   for (final _Parsed f in parsed.values) {
     if (!f.identifiers.contains('spawn')) continue;
@@ -6270,7 +6334,8 @@ Set<String> _spawnForwarders(Map<String, _Parsed> parsed) {
       };
       if (params?.parameters.any(
             (FormalParameter fp) =>
-                _isFunctionTyped(fp) && used.contains(fp.name?.lexeme),
+                _isFunctionShaped(fp, typedefs) &&
+                used.contains(fp.name?.lexeme),
           ) ??
           false) {
         out.add('${f.file}#$name');
@@ -6299,9 +6364,53 @@ Set<String> _spawnForwarders(Map<String, _Parsed> parsed) {
   return null;
 }
 
-/// [fp] 的类型是函数类型（`R Function(…)`，可空也算）或它本身是函数型形参（`void f(int x)`）。
-bool _isFunctionTyped(FormalParameter fp) =>
-    fp.functionTypedSuffix != null || fp.type is GenericFunctionType;
+/// [fp] 是函数形状的形参：类型写成 `R Function(…)`（可空也算）、`Function`、扫描面里的函数 typedef
+/// （[typedefs]，[_functionTypedefs]），它本身是函数型形参（`void f(int x)`），或没写类型（看不出
+/// 不是函数，偏严）。其余写了类型的（`String`、`Uri`、扫描面里的类、类型形参）一律不是。
+bool _isFunctionShaped(FormalParameter fp, Set<String> typedefs) =>
+    fp.functionTypedSuffix != null ||
+    switch (fp.type) {
+      null || GenericFunctionType() => true,
+      NamedType(:final Token name) =>
+        name.lexeme == 'Function' || typedefs.contains(name.lexeme),
+      _ => false,
+    };
+
+/// 扫描面里声明成函数类型的 typedef 名：`typedef F = R Function(…)`、旧式 `typedef R F(…)`，以及
+/// 别名到它们（或 `Function`）的 `typedef G = F`。按名字认（与 [_Executors] 同口径，不做类型解析）。
+Set<String> _functionTypedefs(Map<String, _Parsed> parsed) {
+  final Set<String> out = <String>{};
+  final Map<String, String> aliases = <String, String>{};
+  for (final _Parsed f in parsed.values) {
+    for (final CompilationUnitMember d in f.ast.declarations) {
+      switch (d) {
+        case FunctionTypeAlias(:final Token name):
+          out.add(name.lexeme);
+        case GenericTypeAlias(:final Token name, :final TypeAnnotation type):
+          switch (type) {
+            case GenericFunctionType():
+              out.add(name.lexeme);
+            case NamedType(name: final Token target):
+              aliases[name.lexeme] = target.lexeme;
+            default:
+          }
+        default:
+      }
+    }
+  }
+  bool grew = true;
+  while (grew) {
+    grew = false;
+    for (final MapEntry<String, String> a in aliases.entries) {
+      if (out.contains(a.key)) continue;
+      if (a.value == 'Function' || out.contains(a.value)) {
+        out.add(a.key);
+        grew = true;
+      }
+    }
+  }
+  return out;
+}
 
 /// 一条 `import` / `export`：指向的文件（仓库相对路径）、`show` 名单（没写为 null）、`hide` 名单、
 /// 导入前缀。

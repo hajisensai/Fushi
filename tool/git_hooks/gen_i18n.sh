@@ -51,6 +51,17 @@ if ! fushi_drop_git_env; then
   say "git rev-parse --local-env-vars failed; not starting any Dart with git's repository variables set"
   hook_exit 1
 fi
+# The hook block that called this script lives in the hooks directory every
+# worktree shares; an installer from before block versions (any worktree on an
+# older ref running its setup) rewrites it with its own older block (BUG-5789).
+# This script comes from the tree just checked out, so it is the newest code
+# that runs here: say how to put the block back. Read-only (install.sh --check).
+if [ "$kind" != setup ] && [ -f "$root/tool/git_hooks/install.sh" ]; then
+  if ! stale=$(sh "$root/tool/git_hooks/install.sh" --check 2>&1); then
+    say "the shared git hook blocks are older than this checkout's -- an older ref's setup rewrote them (BUG-5789). Restore them: sh tool/git_hooks/install.sh"
+    printf '%s\n' "$stale" | sed 's/^/  /' >&2
+  fi
+fi
 gen="$root/fushi/tool/gen_i18n.dart"
 [ -f "$gen" ] || exit 0
 cfg="$root/.dart_tool/package_config.json"

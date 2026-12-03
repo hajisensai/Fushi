@@ -705,6 +705,11 @@ class _ShelfSyncRun {
       _forgetExpiredDaily();
     } on LeaderboardUploadOwnedElsewhere {
       rethrow;
+    } on NativeLibraryUnavailableError {
+      // 每个请求都经签名身份（`LeaderboardIdentity.sign`，原生 p256）：加载失败是硬依赖缺失，不是
+      // 「同步中途失败」，原样上抛，不包进 [LeaderboardSyncException]（否则调用方按业务失败转成
+      // 退出码 / 提示吞掉，BUG-5822）。其余兜底待收窄成 `on Exception`（BUG-5816）。
+      rethrow;
     } on Object catch (e, st) {
       if (_isOwnedElsewhere(e)) throw const LeaderboardUploadOwnedElsewhere();
       throw LeaderboardSyncException(

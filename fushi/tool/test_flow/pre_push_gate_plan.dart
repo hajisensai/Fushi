@@ -58,7 +58,8 @@ GateLane laneOf(LocalGate gate) => switch (gate) {
   LocalGate.extensionJsTests => GateLane.test,
   LocalGate.flutterAnalyze ||
   LocalGate.packageAnalyze ||
-  LocalGate.fushiLintsGate => GateLane.analyze,
+  LocalGate.fushiLintsGate ||
+  LocalGate.standaloneAnalyze => GateLane.analyze,
 };
 
 /// How [gate] runs.
@@ -76,7 +77,8 @@ GateRun runOf(LocalGate gate) => switch (gate) {
   LocalGate.nativeQuickRustTests ||
   LocalGate.jsBehaviorTests ||
   LocalGate.extensionJsTests ||
-  LocalGate.fushiLintsGate => GateRun.ciCommands,
+  LocalGate.fushiLintsGate ||
+  LocalGate.standaloneAnalyze => GateRun.ciCommands,
   LocalGate.goldenTests || LocalGate.flutterAnalyze => GateRun.ciFlutterCommand,
   LocalGate.appTests ||
   LocalGate.packageTests ||
@@ -108,7 +110,8 @@ bool loadsHostNativeLibs(LocalGate gate) => switch (gate) {
   LocalGate.extensionJsTests ||
   LocalGate.flutterAnalyze ||
   LocalGate.packageAnalyze ||
-  LocalGate.fushiLintsGate => false,
+  LocalGate.fushiLintsGate ||
+  LocalGate.standaloneAnalyze => false,
 };
 
 /// The CI-computed environment variables a [GateRun.ciCommands] gate
@@ -128,6 +131,8 @@ Set<String> providedEnvOf(LocalGate gate) => switch (gate) {
 HeavyKind? leaseKindOf(LocalGate gate) => switch (gate) {
   // It starts an analysis server per mounted package.
   LocalGate.fushiLintsGate => HeavyKind.analyze,
+  // It runs `dart analyze` once per standalone package.
+  LocalGate.standaloneAnalyze => HeavyKind.analyze,
   _ => null,
 };
 
@@ -185,7 +190,8 @@ Set<LocalGate> scheduledGates(
       LocalGate.jsBehaviorTests || LocalGate.extensionJsTests => own.jsSuites,
       LocalGate.flutterAnalyze => own.analyze,
       LocalGate.packageAnalyze => own.analyze && own.packageAnalyze,
-      LocalGate.fushiLintsGate => own.analyze && due.contains(gate),
+      LocalGate.fushiLintsGate ||
+      LocalGate.standaloneAnalyze => own.analyze && due.contains(gate),
     })
       gate,
 };

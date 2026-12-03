@@ -17,6 +17,8 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../../tool/test_flow/ci_step_independence.dart';
+import '../../tool/test_flow/ci_workflows.dart';
 import '../../tool/test_flow/git_bash.dart';
 import '../helpers/workspace_pubspec.dart';
 
@@ -39,7 +41,8 @@ const Map<String, String> _resolvers = <String, String>{
   'tool/analyze_standalone.sh': 'CI 上各自求解的包的 analyze（main.yml 快门等）',
 };
 
-/// 跑 `tool/analyze_standalone.sh` 的 CI 步骤：workflow → 这一步是否必须无条件（不带 `if:`）。
+/// 跑 `tool/analyze_standalone.sh` 的 CI 步骤：workflow → 这一步是不是快门步骤（本 workflow
+/// 跑了它就跑、红了就红，判据见 [_gateStepProblem]）。
 /// 各自求解的包不在 `fushi/` 的 `flutter analyze` 里，插件包自己也不在挂载点分析里（2026-12：
 /// fushi_lints/lib 的 analyze 红一路带进 develop，PR 上没有任何一步报）。
 const Map<String, bool> _analyzeSteps = <String, bool>{
@@ -74,33 +77,36 @@ List<String> _standalone(String script) {
   ];
 }
 
-/// workflow 里第 [at] 行（步骤的一个键）所在的整个步骤块：从本步骤的 `- ` 行到下一个同级
-/// 步骤（或缩进更浅的行：别的 job / 顶层键）之前。步骤的键写在 `run:` 前后都算进来。
-List<String> _stepBlock(List<String> lines, int at) {
-  int indentOf(String l) => l.length - l.trimLeft().length;
-  final int keyIndent = indentOf(lines[at]);
-  int start = at;
-  while (start >= 0 &&
-      !(lines[start].trimLeft().startsWith('- ') &&
-          indentOf(lines[start]) < keyIndent)) {
-    start--;
+/// 一个依赖条件：本步骤要的准备步骤成功了（`steps.<id>.outcome == 'success'`）。
+final RegExp _dependency = RegExp(
+  r"^steps\.[A-Za-z0-9_-]+\.outcome == 'success'$",
+);
+
+/// 快门步骤 [step] 哪里会让它「不一定跑 / 红了也不算红」；null = 没有。
+///
+/// 快门步骤不带 `continue-on-error:`；`if:` 只许写「前面的步骤红了也跑」（`!cancelled()` /
+/// `always()`）加它要的准备步骤成功：不挂计划 / 事件 / 路径条件，本 workflow 跑了它就跑。
+/// 不写 `if:` 也不行——那是隐式 `success()`，同 job 前面任何一个检查红了它就被跳过、结论
+/// 不存在（ci_step_independence.dart 规则 1、2；这一步当初不写 if 合进 develop，被那条守卫
+/// 判红，2026-12-03）。
+String? _gateStepProblem(CiStep step) {
+  if (step.continueOnError) return 'continue-on-error';
+  final String? condition = step.condition;
+  if (condition == null || ciStatusOf(condition) != CiStatus.runs) {
+    return 'if 不是「!cancelled() / always() && 依赖步骤成功」：$condition';
   }
-  if (start < 0) fail('第 ${at + 1} 行不在任何步骤里');
-  final int dash = indentOf(lines[start]);
-  int end = start + 1;
-  while (end < lines.length &&
-      (lines[end].trim().isEmpty || indentOf(lines[end]) > dash)) {
-    end++;
+  for (final String part in ciConditionConjuncts(condition)) {
+    if (part == '!cancelled()' || part == 'always()') continue;
+    if (!_dependency.hasMatch(part)) return 'if 带了依赖以外的条件：$part';
   }
-  return lines.sublist(start, end);
+  return null;
 }
 
-/// 步骤块里让它「不一定跑 / 红了也不算红」的键（`if:`、`continue-on-error:`），按出现顺序。
-List<String> _conditionalKeys(List<String> step) => <String>[
-  for (final String l in step)
-    if (RegExp(r'^\s*(?:- )?(if|continue-on-error):').firstMatch(l)
-        case final RegExpMatch m)
-      m[1]!,
+/// [workflow] 里跑 `tool/analyze_standalone.sh` 的步骤。
+List<CiStep> _analyzeStepsOf(CiWorkflow workflow) => <CiStep>[
+  for (final CiJob job in workflow.jobs)
+    for (final CiStep s in job.steps)
+      if (s.commands.contains('bash tool/analyze_standalone.sh')) s,
 ];
 
 void main() {
@@ -305,81 +311,62 @@ void main() {
     );
     expect(analyze, contains('analyze --fatal-infos'));
 
-    final RegExp call = RegExp(
-      r'^\s*run:\s*bash\s+tool/analyze_standalone\.sh\s*$',
-    );
     for (final MapEntry<String, bool> e in _analyzeSteps.entries) {
-      final List<String> lines = read(e.key).split('\n');
-      final int at = lines.indexWhere(call.hasMatch);
+      final List<CiStep> steps = _analyzeStepsOf(
+        parseCiWorkflow(e.key.split('/').last, read(e.key)),
+      );
       expect(
-        at,
-        isNonNegative,
-        reason: '${e.key} 没有跑 tool/analyze_standalone.sh 的步骤',
+        steps,
+        hasLength(1),
+        reason: '${e.key} 要恰好有一个跑 tool/analyze_standalone.sh 的步骤',
       );
       if (!e.value) continue;
       expect(
-        _conditionalKeys(_stepBlock(lines, at)),
-        isEmpty,
+        _gateStepProblem(steps.single),
+        isNull,
         reason:
-            '${e.key} 里跑 tool/analyze_standalone.sh 的步骤带了 if: / '
-            'continue-on-error:，快门得无条件跑、红了就红',
+            '${e.key} 里跑 tool/analyze_standalone.sh 的步骤不是快门步骤：if 只许写'
+            "`\${{ !cancelled() && steps.<准备步骤>.outcome == 'success' }}`，"
+            '不许 continue-on-error',
       );
     }
   });
 
-  test('判据自检：快门步骤按整个步骤块判 if: / continue-on-error:', () {
-    List<String> keysOf(String yaml) {
-      final List<String> lines = yaml.split('\n');
-      return _conditionalKeys(
-        _stepBlock(
-          lines,
-          lines.indexWhere((String l) => l.contains('analyze_standalone')),
-        ),
+  test('判据自检：快门步骤只许「红了也跑 + 准备步骤成功」，别的条件都不许', () {
+    String? problemOf(String keys) {
+      final CiWorkflow w = parseCiWorkflow(
+        'x.yml',
+        'on: pull_request\n'
+            'jobs:\n'
+            '  j:\n'
+            '    runs-on: ubuntu-latest\n'
+            '    steps:\n'
+            '    - uses: actions/checkout@v6\n'
+            '      id: checkout\n'
+            '    - name: Analyze\n'
+            '$keys'
+            '      run: bash tool/analyze_standalone.sh\n',
       );
+      return _gateStepProblem(_analyzeStepsOf(w).single);
     }
 
-    const String before = '''
-    steps:
-    - name: Previous
-      if: always()
-      run: echo hi
-''';
-    const String after = '''
-    - name: Next
-      if: failure()
-      run: echo bye
-  other-job:
-    if: always()
-''';
-    // 前后步骤 / 别的 job 的 if: 不算本步骤的。
-    expect(
-      keysOf(
-        '$before    - name: Analyze\n'
-        '      shell: bash\n'
-        '      run: bash tool/analyze_standalone.sh\n\n$after',
-      ),
-      isEmpty,
-    );
-    for (final (String step, String key) in <(String, String)>[
-      (
-        '    - name: Analyze\n      if: false\n      run: bash tool/analyze_standalone.sh\n',
-        'if',
-      ),
-      (
-        '    - name: Analyze\n      run: bash tool/analyze_standalone.sh\n      if: false\n',
-        'if',
-      ),
-      (
-        '    - name: Analyze\n      run: bash tool/analyze_standalone.sh\n'
-            '      continue-on-error: true\n',
-        'continue-on-error',
-      ),
-      (
-        '    - if: github.event_name == \'push\'\n      run: bash tool/analyze_standalone.sh\n',
-        'if',
-      ),
+    for (final String ok in <String>[
+      "      if: \${{ !cancelled() && steps.checkout.outcome == 'success' }}\n",
+      '      if: \${{ always() }}\n',
     ]) {
-      expect(keysOf('$before$step$after'), <String>[key], reason: step);
+      expect(problemOf(ok), isNull, reason: ok);
+    }
+    for (final String bad in <String>[
+      // 不写 if = 隐式 success()：前面的检查红了它就被跳过。
+      '',
+      '      if: \${{ success() }}\n',
+      "      if: github.event_name == 'push'\n",
+      "      if: \${{ !cancelled() && github.event_name == 'push' }}\n",
+      "      if: \${{ !cancelled() && steps.plan.outputs.packages == 'true' }}\n",
+      "      if: \${{ !cancelled() && steps.checkout.outcome == 'success' }}\n"
+          '      continue-on-error: true\n',
+    ]) {
+      expect(problemOf(bad), isNotNull, reason: bad);
     }
   });
 
