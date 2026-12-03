@@ -13,6 +13,12 @@
 ///   来源（元素回调除外），其中有判不了的。
 /// 它们的出路是**改进判据**让它能证明来源（降下来再改登记数），不是把测试挪出 `test/`、
 /// 换写法躲开判据。
+///
+/// 相对基线只随判据收紧而升：`fushi/tool/test_flow/regex_ledger_monotonic.dart`（history-guard.yml
+/// 的 regex-ledger-monotonic job）在有上调时拿基线版与 HEAD 版判据在同一棵树上各扫一遍，只放行
+/// 判据收紧多数出来的那部分。基线判据要带 `regexCapturesUnderTest` 一族入口（#4830 引入）；
+/// #4830 本身的 PR 与它合入 develop 的那次推送，基线都没有这组入口，这个 job 按设计红一次
+/// （集成方拍板接受，不加特例）。之后基线早于 #4830 的分支有上调就先合 develop。
 const Map<String, int> regexDartSourceCaptureLedger = <String, int>{
   'test/android/local_audio_null_reading_query_guard_test.dart': 1,
   'test/android/notification_small_icon_guard_test.dart': 1,
