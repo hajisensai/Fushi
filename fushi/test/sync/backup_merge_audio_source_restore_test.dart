@@ -29,8 +29,14 @@ void main() {
     addTearDown(() => cleanupTempDir(srcRoot));
     final String srcDbDir = p.join(srcRoot.path, 'support');
     Directory(srcDbDir).createSync(recursive: true);
-    final String srcLadb = p.join(srcDbDir, 'local_audio_123.db');
-    File(srcLadb).writeAsStringSync('LADB');
+    final String srcLadb = p.join(
+      srcDbDir,
+      'local_audio',
+      'local_audio_123.db',
+    );
+    File(srcLadb)
+      ..parent.createSync(recursive: true)
+      ..writeAsStringSync('LADB');
     final String srcLadbJson = srcLadb.replaceAll(r'\', r'\\');
     addTearDown(restoreEmptyTestStorageRoots);
     registerTestStorageRoots(
@@ -83,6 +89,12 @@ void main() {
     await seed.setPref('audio_source_configs', 'j:[]');
     await seed.close();
 
+    // 按生产装配：本机 support 根就是合并目标的数据库目录（重挂按根注册表解析）。
+    registerTestStorageRoots(
+      documents: p.join(curRoot.path, 'docs'),
+      support: curDbDir,
+    );
+    addTearDown(restoreEmptyTestStorageRoots);
     await BackupRestoreService.mergeRestoreBackup(
       dbDirectory: curDbDir,
       zipPath: zip,
@@ -103,14 +115,20 @@ void main() {
     expect(localAudio, isNotNull);
     expect(audioCfg, contains('localAudio'));
     // The local-audio DB file travelled and was copied into this device's dir.
-    expect(File(p.join(curDbDir, 'local_audio_123.db')).existsSync(), isTrue);
-    // Paths are re-homed onto THIS device's support dir, not the source's.
+    expect(
+      File(p.join(curDbDir, 'local_audio', 'local_audio_123.db')).existsSync(),
+      isTrue,
+    );
+    // Paths resolve onto THIS device's local-audio library directory (stored as
+    // `fushi-root://support/local_audio/<name>`, read back in local form).
     // Compare slash-agnostically (the pref stores JSON-escaped backslashes).
     String flat(String s) => s.replaceAll(r'\', '/').replaceAll('//', '/');
-    final String curName = p.basename(curRoot.path); // audsrc_cur_XXXX
+    final String homed = flat(
+      p.join(curDbDir, 'local_audio', 'local_audio_123.db'),
+    );
     final String srcName = p.basename(srcRoot.path); // audsrc_src_XXXX
-    expect(flat(audioCfg!), contains(curName));
-    expect(flat(localAudio!), contains(curName));
+    expect(flat(audioCfg!), contains(homed));
+    expect(flat(localAudio!), contains(homed));
     expect(flat(audioCfg), isNot(contains(srcName)));
   });
 
@@ -152,6 +170,12 @@ void main() {
     );
     await seed.close();
 
+    // 按生产装配：本机 support 根就是合并目标的数据库目录（重挂按根注册表解析）。
+    registerTestStorageRoots(
+      documents: p.join(curRoot.path, 'docs'),
+      support: curDbDir,
+    );
+    addTearDown(restoreEmptyTestStorageRoots);
     await BackupRestoreService.mergeRestoreBackup(
       dbDirectory: curDbDir,
       zipPath: zip,

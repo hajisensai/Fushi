@@ -128,6 +128,17 @@ enum AppStorageArea implements StorageArea {
     lifecycle: StorageLifecycle.libraryContent,
   ),
 
+  /// 改下载根时「搬已下载内容」的进行中记录 `<support>/download_root_move.json`
+  /// （`DownloadRootMigrator.move`）：动任何文件之前写下，搬完删掉。中途崩溃留下的由启动时
+  /// `DownloadRootMigrator.recoverInterruptedMove` 按库里的下载根是否已提交续完或撤回。
+  downloadRootMoveJournal(
+    id: 'download_root_move_journal',
+    root: StorageRootId.support,
+    relativePath: 'download_root_move.json',
+    category: StorageCategoryId.database,
+    lifecycle: StorageLifecycle.control,
+  ),
+
   /// iOS「文件」App 收件箱收进来的文件（拍板台 nLXhu0d7gV，`inbox_imports/<域>/<批次>/`）。
   inboxImports(
     id: 'inbox_imports',
@@ -1065,11 +1076,14 @@ enum AppStorageArea implements StorageArea {
     lifecycle: StorageLifecycle.userData,
   ),
 
-  /// 用户自选的窗口图标 `<平台 support>/window_icon_custom.png`（单个文件）。
-  windowIconCustom(
-    id: 'window_icon_custom',
+  /// 窗口图标目录 `<平台 support>/window_icons`：用户自选的图标 `custom.png` 与预设图标的
+  /// 导出副本 `preset_<预设>.png`（Windows 原生 `setWindowIcon` 从文件路径解码，
+  /// `app_icon_preferences.dart`）。v182 散在平台 support 顶层（`window_icon_*.png`），由
+  /// v183 宿主步骤 `d2/layout_app` 收进来。
+  windowIcons(
+    id: 'window_icons',
     root: StorageRootId.platformSupport,
-    relativePath: 'window_icon_custom.png',
+    relativePath: 'window_icons',
     category: StorageCategoryId.database,
     lifecycle: StorageLifecycle.userData,
   ),

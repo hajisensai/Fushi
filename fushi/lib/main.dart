@@ -84,11 +84,12 @@ import 'package:fushi/src/sync/sync_backend.dart';
 import 'package:fushi/src/sync/obfuscating_sync_backend.dart';
 import 'package:fushi/src/sync/sync_error_messages.dart';
 import 'package:fushi/src/focus/fushi_focus_controller.dart';
+import 'package:fushi/src/utils/misc/app_icon_apply.dart'
+    show restoreWindowsWindowIcon;
 import 'package:fushi/src/utils/misc/app_icon_preferences.dart';
 import 'package:fushi/src/utils/misc/channel_constants.dart';
 import 'package:fushi/src/utils/misc/flutter_error_log.dart';
 import 'package:fushi/src/utils/misc/present_watchdog.dart';
-import 'package:fushi/src/utils/misc/shortcut_icon_sync.dart';
 import 'package:fushi/src/utils/misc/smooth_wheel_scroll.dart';
 import 'package:fushi/src/utils/misc/code_integrity_log.dart';
 import 'package:fushi/src/utils/misc/hang_watchdog_log.dart';
@@ -366,34 +367,6 @@ void srsWriteHostMain() {
 /// 冷启动恢复 Windows 窗口 / 任务栏图标的在途操作；显窗前等它落定。永不以错误结束。
 Future<void>? _startupWindowIconRestore;
 
-Future<void> _restoreWindowsWindowIcon(AppIconSelection selection) async {
-  try {
-    final String? iconPath = selection.usesCustomFile
-        ? selection.customPath
-        : await exportPresetIconToFile(selection.presetKey);
-    if (iconPath != null && File(iconPath).existsSync()) {
-      final bool applied = await WindowCaptionChannel.setWindowIcon(iconPath);
-      if (applied) {
-        // TODO-901：安装器更新可能把桌面 / 开始菜单 / 任务栏固定项的
-        // IconLocation 重置回 exe；同一档图标又不能靠重新点选触发设置页同步。
-        // 冷启动成功恢复窗口图标后，用同一源文件字节重写 .lnk 以自愈。
-        // 不 await：这里还在 runApp 之前，.lnk 自愈是尽力而为、与首帧无关，
-        // 没有理由让每次启动都等它（编码 + 原生改写 + shell 通知）。
-        unawaited(() async {
-          try {
-            final Uint8List iconBytes = await File(iconPath).readAsBytes();
-            await syncWindowsShortcutIcons(iconBytes);
-          } catch (e) {
-            debugPrint('[Fushi] shortcut icon sync failed: $e');
-          }
-        }());
-      }
-    }
-  } catch (e) {
-    debugPrint('[Fushi] window icon restore failed: $e');
-  }
-}
-
 /// Application execution starts here.
 ///
 /// [args] are the Dart entrypoint arguments. On Windows the runner forwards the
@@ -622,7 +595,7 @@ void main([List<String> args = const <String>[]]) {
         // 不在这里 await：窗口此刻还藏着，图标只需在显窗前就位（[_releaseStartupFrame]
         // 显窗前等它），让导出图标文件 + 原生设置与后面的初始化并行（实测 22-30 ms）。
         if (Platform.isWindows) {
-          _startupWindowIconRestore = _restoreWindowsWindowIcon(startupAppIcon);
+          _startupWindowIconRestore = restoreWindowsWindowIcon(startupAppIcon);
         }
       }
       StartupTimeline.mark('window-icon');

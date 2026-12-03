@@ -18,9 +18,10 @@ import 'temp_dir_cleanup.dart';
 /// rebase json-decoded the whole tagged string and silently no-op'd. The fix
 /// (a) strips/re-applies the tag and (b) re-homes BOTH prefs by FILENAME.
 ///
-/// 第 3 批 D2-backup 起两个偏好里的路径存逻辑路径（`fushi-root://support/local_audio_<ts>.db`，
-/// 写入边界按 `PrefKey.pathShape` 换算），`.db` 落回本机 support 根，换设备不改写就解析到本机。
-/// 用例按两台设备各自登记受管根，库用带 app 偏好登记表的上下文开。
+/// 第 3 批 D2-backup 起两个偏好里的路径存逻辑路径，写入边界按 `PrefKey.pathShape` 换算，换设备
+/// 不改写就解析到本机；D2-app 起副本的落点是本机 support 根下的库目录
+/// （`EngineStorageArea.localAudioLibraries`，`fushi-root://support/local_audio/<文件名>`），恢复
+/// 直接解进库目录。用例按两台设备各自登记受管根，库用带 app 偏好登记表的上下文开。
 void main() {
   group('cross-machine import (production tagged prefs)', () {
     late Directory src;
@@ -51,7 +52,11 @@ void main() {
         'and stay PrefCodec-tagged', () async {
       final String srcDbDir = p.join(src.path, 'db');
       Directory(srcDbDir).createSync(recursive: true);
-      final String laPath = p.join(srcDbDir, 'local_audio_111.db');
+      final String laPath = p.join(
+        srcDbDir,
+        'local_audio',
+        'local_audio_111.db',
+      );
       await writeFile(laPath, 'FORVO');
       await writeFile('$laPath-wal', 'WAL');
       registerTestStorageRoots(documents: src.path, support: srcDbDir);
@@ -102,7 +107,16 @@ void main() {
         zipPath: zip,
       );
 
-      expect(File(p.join(dstDbDir, 'local_audio_111.db')).existsSync(), isTrue);
+      final String dstCopy = p.join(
+        dstDbDir,
+        'local_audio',
+        'local_audio_111.db',
+      );
+      expect(File(dstCopy).existsSync(), isTrue);
+      expect(
+        File(p.join(dstDbDir, 'local_audio_111.db')).existsSync(),
+        isFalse,
+      );
 
       final FushiDatabase restored = FushiDatabase.forTestingDirectory(
         dstDbDir,
@@ -125,7 +139,7 @@ void main() {
                 )
                 as List<dynamic>;
         final String dbsPath = (dbs.single as Map)['path'] as String;
-        expect(dbsPath, startsWith(dstDbDir));
+        expect(p.equals(dbsPath, dstCopy), isTrue, reason: dbsPath);
         expect(File(dbsPath).existsSync(), isTrue);
 
         final List<dynamic> cfgs =
@@ -148,7 +162,11 @@ void main() {
         'the export (paths are personal) — a fresh import has none', () async {
       final String srcDbDir = p.join(src.path, 'db');
       Directory(srcDbDir).createSync(recursive: true);
-      final String laPath = p.join(srcDbDir, 'local_audio_333.db');
+      final String laPath = p.join(
+        srcDbDir,
+        'local_audio',
+        'local_audio_333.db',
+      );
       await writeFile(laPath, 'NHK');
 
       final FushiDatabase db = FushiDatabase.forTesting(

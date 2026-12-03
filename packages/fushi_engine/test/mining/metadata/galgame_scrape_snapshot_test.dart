@@ -79,6 +79,44 @@ void main() {
   Future<GalgameScrapeSnapshot> roundTrip(GalgameScrapeSnapshot s) async =>
       GalgameScrapeSnapshot.fromJson(s.toJson());
 
+  test('BUG-5812：先前的封面本机解析不了，撤销把原逻辑路径写回，不抹成没有', () async {
+    // 来源 999 本机没有登记。
+    final StoredPath foreign = StoredPath.inSource(999, 'covers/g1.png');
+    await db.setGalgameCoverPath('g1', foreign);
+    final GalgameScrapeSnapshot snap = await roundTrip(
+      await captureGalgameScrapeSnapshot(
+        db,
+        gameId: 'g1',
+        source: 'vndb',
+        backupDirectory: backups,
+      ),
+    );
+    expect(snap.cover, foreign);
+    expect(snap.coverPath, isNull);
+    final GalgameScrapeAfter after = await apply(
+      source: 'vndb',
+      externalId: 'v1',
+      newCoverExt: '.jpg',
+    );
+    final GalgameScrapeRevertResult r = await revertGalgameScrape(
+      db,
+      snap,
+      after: after,
+    );
+    expect(r.status, GalgameScrapeRevertStatus.restored);
+    expect((await db.getGalgame('g1'))!.coverPath, foreign);
+    expect(File(after.coverPath!).existsSync(), isFalse, reason: '这次下载的新图删掉');
+  });
+
+  test('换成逻辑路径之前写下的载荷（记本机路径）照样读得回', () {
+    final String local = p.join(covers.path, 'g1.png');
+    final GalgameScrapeSnapshot snap = GalgameScrapeSnapshot.fromJson(
+      <String, Object?>{'gameId': 'g1', 'source': 'vndb', 'coverPath': local},
+    );
+    expect(snap.cover, rootRegistry.toStored(local));
+    expect(snap.coverPath, local);
+  });
+
   test('先前没有该源：撤销删掉源行、两列回到原值', () async {
     final GalgameScrapeSnapshot snap = await roundTrip(
       await captureGalgameScrapeSnapshot(

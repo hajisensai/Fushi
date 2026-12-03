@@ -60,8 +60,14 @@ void main() {
     File(
       p.join(srcDictDir, 'JMdict', 'index.json'),
     ).writeAsStringSync('{"title":"JMdict"}');
-    final String srcLadb = p.join(srcDbDir, 'local_audio_123.db');
-    File(srcLadb).writeAsStringSync('PACK_AUDIO');
+    final String srcLadb = p.join(
+      srcDbDir,
+      'local_audio',
+      'local_audio_123.db',
+    );
+    File(srcLadb)
+      ..parent.createSync(recursive: true)
+      ..writeAsStringSync('PACK_AUDIO');
     final String srcLadbJson = srcLadb.replaceAll(r'\', r'\\');
 
     useDevice('pack_src');
@@ -119,8 +125,14 @@ void main() {
     );
     Directory(curDbDir).createSync(recursive: true);
     Directory(curDictDir).createSync(recursive: true);
-    final String ownLadb = p.join(curDbDir, 'local_audio_999.db');
-    File(ownLadb).writeAsStringSync('OWN_AUDIO');
+    final String ownLadb = p.join(
+      curDbDir,
+      'local_audio',
+      'local_audio_999.db',
+    );
+    File(ownLadb)
+      ..parent.createSync(recursive: true)
+      ..writeAsStringSync('OWN_AUDIO');
     final String ownLadbJson = ownLadb.replaceAll(r'\', r'\\');
     useDevice('device');
     final FushiDatabase seed = FushiDatabase.forTestingDirectory(
@@ -205,7 +217,9 @@ void main() {
     // 发音库：文件拷进来，且两份注册项都在本机原有条目之后追加了它；本机自己的
     // 条目（含远程来源与本机发音库）一个不少、文件不被覆盖。
     expect(
-      File(p.join(curDbDir, 'local_audio_123.db')).readAsStringSync(),
+      File(
+        p.join(curDbDir, 'local_audio', 'local_audio_123.db'),
+      ).readAsStringSync(),
       'PACK_AUDIO',
     );
     expect(File(ownLadb).readAsStringSync(), 'OWN_AUDIO');

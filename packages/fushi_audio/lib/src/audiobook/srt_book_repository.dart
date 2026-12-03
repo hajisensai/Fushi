@@ -164,9 +164,11 @@ class SrtBookRepository {
     required List<String> persisted,
   }) async {
     final String uid = book.uid;
-    book.audioPaths = List<String>.from(persisted);
-    book.audioRoot = null;
-    await save(book);
+    // 只写音频两列（[patchByUid] 换音频时连带清 `audio_root`）：整行 [save] 会让字幕 /
+    // 封面路径经本机路径绕一圈，本机解析不了的被抹掉（BUG-5812）。
+    if (!await patchByUid(uid, audioPaths: List<String>.from(persisted))) {
+      throw StateError('replaceAudio: SRT book uid=$uid vanished mid-import');
+    }
     final SrtBookRow? row = await _db.getSrtBookByUid(uid);
     if (row != null) {
       await _mirrorAudioToAudiobook(

@@ -8281,6 +8281,19 @@ class PreferencesRepository extends ChangeNotifier
     notifyListeners();
   }
 
+  /// 换下载根：根与历史根一次落盘（同一事务，见 [setPrefs]）。调用方在自己的库事务里调时
+  /// （`AppModel._commitDownloadSaveRoot`：不搬内容时先改书库的行），一起提交或一起回滚。
+  Future<void> setDownloadSaveRootWithHistory({
+    required String root,
+    required String history,
+  }) async {
+    await setPrefs(<String, dynamic>{
+      'download_save_root': root,
+      'download_save_root_history': history,
+    });
+    notifyListeners();
+  }
+
   /// TODO-1024 / BUG-479：上次更新检查结果缓存（解码后；无/畸形 → null）。检查时先读它
   /// 乐观即时反馈，网络刷新在后台跑完再写回——不再每次冷查 GitHub 才知道结果（恒快）。
   UpdateCheckCacheEntry? get updateCheckCache => UpdateCheckCacheEntry.decode(

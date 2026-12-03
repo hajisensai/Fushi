@@ -85,15 +85,15 @@ void main() {
     addTearDown(binding.cancel);
     final StoredPath episode = StoredPath.inRoot(
       StorageRootId.downloads,
-      'show/ep1.mkv',
+      'manga/show/ep1.cbz',
     );
     // 没设偏好：宿主给的默认下载根（比 documents 长，最长前缀优先）。
     expect(
       rootRegistry.resolve(episode),
-      '/d/anime_downloads/content/show/ep1.mkv',
+      '/d/anime_downloads/content/manga/show/ep1.cbz',
     );
     expect(
-      rootRegistry.toStored('/d/anime_downloads/content/show/ep1.mkv'),
+      rootRegistry.toStored('/d/anime_downloads/content/manga/show/ep1.cbz'),
       episode,
     );
 
@@ -110,13 +110,13 @@ void main() {
         const Duration(milliseconds: 10),
         (_) => rootRegistry.tryResolve(episode),
       ).firstWhere(
-        (String? v) => v != '/d/anime_downloads/content/show/ep1.mkv',
+        (String? v) => v != '/d/anime_downloads/content/manga/show/ep1.cbz',
       ),
-      completion('/mnt/sd/dl/show/ep1.mkv'),
+      completion('/mnt/sd/dl/manga/show/ep1.cbz'),
     );
     expect(
-      rootRegistry.toStored('/mnt/sd/dl/a.mkv'),
-      StoredPath.inRoot(StorageRootId.downloads, 'a.mkv'),
+      rootRegistry.toStored('/mnt/sd/dl/music/a.flac'),
+      StoredPath.inRoot(StorageRootId.downloads, 'music/a.flac'),
     );
   });
 
@@ -241,8 +241,8 @@ void main() {
         PrefCodec.encode('/mnt/sd/dl'),
       );
       expect(
-        rootRegistry.toStored('/mnt/sd/dl/a.mkv'),
-        StoredPath.inRoot(StorageRootId.downloads, 'a.mkv'),
+        rootRegistry.toStored('/mnt/sd/dl/manga/a.cbz'),
+        StoredPath.inRoot(StorageRootId.downloads, 'manga/a.cbz'),
       );
     });
 

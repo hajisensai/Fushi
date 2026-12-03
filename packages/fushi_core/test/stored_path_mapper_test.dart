@@ -317,4 +317,81 @@ void main() {
       }
     });
   });
+
+  group('根作用域（只覆盖随根搬走的顶层项）', () {
+    final StoredPathMapper shared = StoredPathMapper(
+      roots: StorageRootTable(
+        <StorageRootId, String>{
+          StorageRootId.documents: '/home/u/Documents',
+          StorageRootId.downloads: '/dl',
+        },
+        scopes: <StorageRootId, Set<String>>{
+          StorageRootId.documents: <String>{'video_covers', 'fushi_books'},
+        },
+      ),
+    );
+
+    test('共享 Documents：自有顶层项归根，用户自己的文件是外部路径', () {
+      expect(
+        shared.classify('/home/u/Documents/Video_Covers/a.jpg').encode(),
+        'fushi-root://documents/Video_Covers/a.jpg',
+      );
+      expect(
+        shared.classify('/home/u/Documents/Movies/x.mkv'),
+        isA<ExternalPath>(),
+      );
+      // 根本身与作用域外的同名前缀都不归根。
+      expect(shared.classify('/home/u/Documents'), isA<ExternalPath>());
+      expect(
+        shared.classify('/home/u/Documents/video_covers2/a.jpg'),
+        isA<ExternalPath>(),
+      );
+    });
+
+    test('下载根天生只覆盖 manga / music（下载根换位置只搬这两个域）', () {
+      expect(
+        shared.classify('/dl/manga/s/1.cbz').encode(),
+        'fushi-root://downloads/manga/s/1.cbz',
+      );
+      expect(shared.classify('/dl/torrent/a.mkv'), isA<ExternalPath>());
+      expect(
+        StorageRootTable(
+          const <StorageRootId, String>{},
+        ).scopeOf(StorageRootId.downloads),
+        kDownloadsRootTopLevelEntries,
+      );
+    });
+
+    test('下载根嵌在 documents 根里：作用域外的落到外层 documents 根', () {
+      final StoredPathMapper m = StoredPathMapper(
+        roots: StorageRootTable(<StorageRootId, String>{
+          StorageRootId.documents: '/d',
+          StorageRootId.downloads: '/d/downloads',
+        }),
+      );
+      expect(
+        m.classify('/d/downloads/manga/a.cbz').encode(),
+        'fushi-root://downloads/manga/a.cbz',
+      );
+      expect(
+        m.classify('/d/downloads/torrent/a.mkv').encode(),
+        'fushi-root://documents/downloads/torrent/a.mkv',
+      );
+    });
+
+    test('withRoots 保留作用域', () {
+      final StorageRootTable t = StorageRootTable(
+        <StorageRootId, String>{StorageRootId.documents: '/a'},
+        scopes: <StorageRootId, Set<String>>{
+          StorageRootId.documents: <String>{'X'},
+        },
+      );
+      expect(
+        t
+            .withRoots(<StorageRootId, String>{StorageRootId.support: '/s'})
+            .scopeOf(StorageRootId.documents),
+        <String>{'x'},
+      );
+    });
+  });
 }

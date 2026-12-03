@@ -17,7 +17,10 @@
 /// 库里要跟着改的值（[ServerLayoutStep.apply]，与账本同一个事务）：
 ///
 /// - `local_audio_dbs` 偏好里 v182 语义的内部副本（文件名是 `local_audio_<n>.db` 的条目；v182
-///   按文件名把它重挂到库目录）改成 `fushi-root://support/local_audio/<文件名>`。
+///   按文件名把它重挂到库目录）改成 `fushi-root://support/local_audio/<文件名>`（引擎
+///   `relocateV182LocalAudioCopy`，与 app 同一份规则：support 顶层的副本直接指库目录，别处记的
+///   同名副本按 v182 语义重挂）。v183 `d2/*` 库段不碰它们：值与搬文件在本步骤同一个提交点，
+///   中途崩溃时源还在、账本没写。
 /// - 落在被搬目录里的本地来源根（`media_sources.root_path`：服务端自己的下载来源就在
 ///   `<documents>/downloads`）改成新位置。根的**定义**是绝对路径（设计 §3.1），根一挪定义
 ///   就得跟着改；来源里的文件存的是相对来源根 / 下载根的逻辑路径，一个字节不用动。
@@ -44,15 +47,17 @@
 /// 状态。数据目录里的东西搬到一半时任何服务都还没起（宿主步骤在服务之前跑）。
 library;
 
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/foundation/host_steps.dart';
-import 'package:fushi_engine/foundation/storage_area.dart';
 import 'package:fushi_engine/media/torrent/torrent_fast_resume.dart';
 import 'package:fushi_engine/sync/local_audio_library_store.dart'
-    show LocalAudioLibraryStore;
+    show
+        LocalAudioLibraryStore,
+        kLocalAudioCopyFileName,
+        kLocalAudioDbsPathShape,
+        relocateV182LocalAudioCopy;
 import 'package:fushi_server/src/config/server_config.dart';
 import 'package:fushi_server/src/server_paths.dart';
 import 'package:path/path.dart' as p;
@@ -160,18 +165,13 @@ final class ServerLayoutStep extends FileHostStep {
     if (!support.existsSync()) return const <_Move>[];
     return <_Move>[
       for (final FileSystemEntity e in support.listSync(followLinks: false))
-        if (e is File && _localAudioFile.hasMatch(p.basename(e.path)))
+        if (e is File && kLocalAudioCopyFileName.hasMatch(p.basename(e.path)))
           _Move.file(
             e.path,
             p.join(paths.localAudioLibraries.path, p.basename(e.path)),
           ),
     ];
   }
-
-  static final RegExp _localAudioFile = RegExp(
-    r'^local_audio_\d+\.db(-wal|-shm)?$',
-  );
-  static final RegExp _localAudioDb = RegExp(r'^local_audio_\d+\.db$');
 
   List<_Move> _allMoves() => <_Move>[..._directoryMoves, ..._localAudioMoves()];
 
@@ -258,63 +258,31 @@ final class ServerLayoutStep extends FileHostStep {
     };
   }
 
-  /// `local_audio_dbs` 里 v182 的内部副本（文件名形如 `local_audio_<n>.db`，v182 不论记的
-  /// 绝对前缀是什么都按文件名重挂到库目录）→ 新库目录下的逻辑路径。返回改了几条。
+  /// `local_audio_dbs` 里 v182 的内部副本 → 新库目录下的逻辑路径（v182 → v183 唯一一份规则
+  /// [relocateV182LocalAudioCopy]，与 app 的布局步骤同一份）：support 顶层的副本直接指库
+  /// 目录；别处记的同名副本——v182 服务端不论记的绝对前缀是什么都按文件名在库目录里找它，
+  /// 所以 [hasCopy] 恒真。两张偏好表都改。返回改了几行。
   Future<int> _rewriteLocalAudioEntries(FushiDatabase db) async {
-    const String key = LocalAudioLibraryStore.entriesPrefKey;
-    final String? raw = await db.getPref(key);
-    if (raw == null) return 0;
-    final Object? decoded = PrefCodec.decode<Object?>(raw, null);
-    if (decoded is! String || decoded.isEmpty) return 0;
-    final Object? list;
-    try {
-      list = jsonDecode(decoded);
-    } on FormatException {
-      return 0;
-    }
-    if (list is! List<Object?>) return 0;
+    final PathElementMapper elements = MappingStoredPathElements(
+      (StoredPath stored) => relocateV182LocalAudioCopy(
+        stored,
+        hasCopy: (String _) => true,
+        existsInPlace: (StoredPath _) => false,
+      ),
+    );
     int rewritten = 0;
-    final List<Object?> out = <Object?>[
-      for (final Object? entry in list)
-        if (entry is Map<String, Object?> && entry['path'] is String)
-          () {
-            final String? moved = _movedLocalAudioPath(
-              entry['path']! as String,
-            );
-            if (moved == null) return entry;
-            rewritten++;
-            return <String, Object?>{...entry, 'path': moved};
-          }()
-        else
-          entry,
-    ];
-    if (rewritten == 0) return 0;
-    await db.putPrefRowUnstamped(key, PrefCodec.encode(jsonEncode(out)));
-    return rewritten;
-  }
-
-  /// [stored]（库内形态）若是 v182 的内部副本，返回新库目录下的逻辑路径文本；否则 null。
-  String? _movedLocalAudioPath(String stored) {
-    final String name;
-    try {
-      name = switch (StoredPath.parse(stored)) {
-        RootedPath(:final String rel) => rel.split('/').last,
-        ExternalPath(:final String absolute) => _basenameAnySeparator(absolute),
-        SourcePath() || UriPath() => '',
-      };
-    } on FormatException {
-      return null;
+    for (final PathPrefTable table in PathPrefTable.values) {
+      rewritten += (await rewritePathPrefRows(
+        db,
+        table,
+        const <String, PathValueShape>{
+          LocalAudioLibraryStore.entriesPrefKey: kLocalAudioDbsPathShape,
+        },
+        elementsFor: (PathValueShape _) => elements,
+        live: true,
+      )).rewritten;
     }
-    if (!_localAudioDb.hasMatch(name)) return null;
-    final EngineStorageArea area = EngineStorageArea.localAudioLibraries;
-    return StoredPath.inRoot(area.root, '${area.relativePath}/$name').encode();
-  }
-
-  static String _basenameAnySeparator(String path) {
-    final int cut = path.lastIndexOf('/') > path.lastIndexOf(r'\')
-        ? path.lastIndexOf('/')
-        : path.lastIndexOf(r'\');
-    return cut < 0 ? path : path.substring(cut + 1);
+    return rewritten;
   }
 
   /// 落在被搬目录里的本地来源根改到新位置。返回改了哪些（id、旧、新）。

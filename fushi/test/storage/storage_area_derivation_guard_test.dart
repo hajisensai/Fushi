@@ -1062,21 +1062,15 @@ const DerivationCounts _rootLayout = <String, Map<String, int>>{
 /// 一个登记过的目录，那是改磁盘布局（并入发版前那一次迁移）。在那之前它们留在存储页的
 /// 「数据库 · 只读」里。
 ///
-/// - `local_audio_library_store.dart` / `local_audio_manager.dart`：
-///   `local_audio_<时间戳>.db`（本地音频库，文件名带导入时间戳；引擎那份落
-///   `<support>/local_audio`，库里存成 `fushi-root://`，不再按文件名找回；app 那份
-///   还在 `<support>` 顶层，外加按库里存的文件名找回它的那一处）。
-/// - `app_icon_preferences.dart`：`<平台 support>/window_icon_<预设>.png`（预设窗口图标的
-///   导出副本，每个预设一个文件）。
+/// - `local_audio_library_store.dart`：`local_audio_<时间戳>.db`（本地音频库，文件名带导入
+///   时间戳；落 `<support>/local_audio`，库里存成 `fushi-root://`，不再按文件名找回；app 的
+///   `LocalAudioManager` 同样落库目录，v182 的顶层副本由 `d2/layout_app` 收进来）。
 /// - `shortcut_icon_sync.dart`：`<平台 support>/shortcut_icon_<内容哈希>.ico`（快捷方式
 ///   图标，按源图内容哈希命名，旧哈希的文件写新文件前清掉）。
 /// - `audio_recorder_enhancement.dart`：`<平台 support>/<字段 key>/audioRecorder[Temp]`
 ///   （制卡录音的工作目录，第一段是字段的 key）。
 /// - `database_check_action.dart`：`<support>/<主库名>.check-bak-<毫秒戳>.db`（数据库检查
 ///   修复前的备份快照，存储页的「数据库备份快照」所有者按名字形状认领）。
-/// - `backup_service/restore.part.dart` 的 `name`：备份包里的本地音频库解回
-///   `<support>/local_audio_<时间戳>.db`（同上面那个家族；名字来自归档条目，先过
-///   `_localAudioFileName` 的形状校验）。
 /// - `backup_service/srs_restore.part.dart`：覆盖还原把本机复习库改名成回退副本
 ///   `<support>/srs4.db.pre-restore-<时间>[-序号]`（存储页的「数据库备份快照」所有者按
 ///   名字形状认领）。
@@ -1086,20 +1080,12 @@ const DerivationCounts _pendingLayoutMigration = <String, Map<String, int>>{
   'lib/src/creator/enhancements/audio_recorder_enhancement.dart': <String, int>{
     r'${field.uniqueKey}': 2,
   },
-  'lib/src/models/local_audio_manager.dart': <String, int>{
-    r'internalName': 1,
-    r'_basenameAnySep(storedPath)': 1,
-  },
   'lib/src/settings/database_check_action.dart': <String, int>{
     r'databaseCheckBackupFileName(DateTime.now().millisecondsSinceEpoch)': 1,
   },
-  'lib/src/sync/backup_service/restore.part.dart': <String, int>{r'name': 1},
   'lib/src/sync/backup_service/srs_restore.part.dart': <String, int>{
     r'rollbackName': 1,
     r"'$rollbackName-$i'": 1,
-  },
-  'lib/src/utils/misc/app_icon_preferences.dart': <String, int>{
-    r'window_icon_$presetKey.png': 1,
   },
   'lib/src/utils/misc/shortcut_icon_sync.dart': <String, int>{r'$name': 1},
 };
@@ -1117,9 +1103,6 @@ const DerivationCounts _hostBaseDirectoryNames = <String, Map<String, int>>{
 /// 不是派生新落点：把库里一条过期的绝对路径按它相对 documents 的那一截重新接到当前
 /// documents 根上（BUG-1115 的沙盒重定位），段是存量路径本身。
 const DerivationCounts _existingEntries = <String, Map<String, int>>{
-  'lib/src/media/video/video_resource_check.dart': <String, int>{
-    r'relative': 1,
-  },
   'lib/src/storage/app_paths.dart': <String, int>{r'metricKitDirectoryName': 1},
   'lib/src/sync/backup_service/restore.part.dart': <String, int>{
     r'normalizedRelative': 1,

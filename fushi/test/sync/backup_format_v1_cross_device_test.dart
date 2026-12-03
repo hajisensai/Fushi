@@ -68,8 +68,11 @@ void main() {
     await cleanupTempDir(tmp);
   });
 
-  /// v182 发版库 + 格式 1 清单（记源设备的书库根、随包视频的源绝对路径）+ 那一集视频文件。
-  String buildFormat1Pack() {
+  /// v182 发版库 + 格式 1 清单（记源设备的书库根、随包视频的源绝对路径）+ 那一集视频文件；
+  /// [localAudio] 是随包的本地发音库副本（`localAudio/<名>` → 内容）。
+  String buildFormat1Pack({
+    Map<String, String> localAudio = const <String, String>{},
+  }) {
     final Directory srcDir = Directory(p.join(tmp.path, 'src'))..createSync();
     final String dbPath = p.join(srcDir.path, fushiDatabaseFileName);
     final sqlite.Database db = sqlite.sqlite3.open(dbPath);
@@ -104,6 +107,12 @@ void main() {
     enc.addArchiveFile(
       ArchiveFile('videos/$_packedEpisodeRel', video.length, video),
     );
+    for (final MapEntry<String, String> e in localAudio.entries) {
+      final List<int> bytes = utf8.encode(e.value);
+      enc.addArchiveFile(
+        ArchiveFile('localAudio/${e.key}', bytes.length, bytes),
+      );
+    }
     enc.close();
     return zipPath;
   }
@@ -142,6 +151,38 @@ void main() {
   }
 
   String landedEpisode() => p.join(dstVideos, 'v-src-playlist', '1-S01E02.mkv');
+
+  /// 本机库里偏好 [key] 的值（去掉 `PrefCodec` 标签的 JSON 列表）里每条的 `path`（没有的为
+  /// null）。
+  List<String?> prefPaths(String key) {
+    final String raw =
+        rawRow('SELECT value FROM preferences WHERE key = ?', <Object?>[
+              key,
+            ])['value']!
+            as String;
+    return <String?>[
+      for (final Object? e
+          in jsonDecode(raw.substring(raw.indexOf(':') + 1)) as List<Object?>)
+        (e! as Map<String, Object?>)['path'] as String?,
+    ];
+  }
+
+  /// v182 本地发音库登记（fixture：源设备 support 顶层的副本 + 一个引用模式的外部库）导进来
+  /// 之后：包里带着的副本解进库目录，登记按 v182 → v183 同一份换算指到库目录里的它；外部库
+  /// 原样。清单没记源设备 support 根，副本值先落成 `fushi-ext:`，靠按名规则认出来。
+  Future<void> expectLocalAudioLanded() async {
+    const String copy = 'local_audio_1700000000000.db';
+    final String landed = p.join(dstSupport, 'local_audio', copy);
+    expect(File(landed).readAsStringSync(), 'FORVO');
+    expect(File(p.join(dstSupport, copy)).existsSync(), isFalse);
+    const String inLibrary = 'fushi-root://support/local_audio/$copy';
+    expect(prefPaths('local_audio_dbs'), <String>[
+      inLibrary,
+      r'fushi-ext:F:\Audio\nhk.db',
+    ]);
+    expect(prefPaths('audio_source_configs'), <String?>[inLibrary, null]);
+    expect(rootRegistry.resolve(StoredPath.parse(inLibrary)), landed);
+  }
 
   test('合并导入：documents 下的值按源设备根落成 fushi-root（本机原样解析）；随包视频改到落点；'
       'fushi-src 的来源 id 换成本机的', () async {
@@ -332,6 +373,38 @@ void main() {
       isTrue,
       reason: 'pre-restore.bak 本体原样留作覆盖前快照',
     );
+  });
+
+  test('合并导入 v182 包：本地发音库副本解进库目录，登记换到库目录（按名认副本）', () async {
+    final String zip = buildFormat1Pack(
+      localAudio: const <String, String>{
+        'local_audio_1700000000000.db': 'FORVO',
+      },
+    );
+    await createLiveDb(const <(String, String)>[]);
+
+    await BackupRestoreService.mergeRestoreBackup(
+      dbDirectory: dstSupport,
+      zipPath: zip,
+    );
+
+    await expectLocalAudioLanded();
+  });
+
+  test('覆盖导入 v182 包：本地发音库副本解进库目录，登记换到库目录（按名认副本）', () async {
+    final String zip = buildFormat1Pack(
+      localAudio: const <String, String>{
+        'local_audio_1700000000000.db': 'FORVO',
+      },
+    );
+    await createLiveDb(const <(String, String)>[]);
+
+    await BackupRestoreService.restoreBackup(
+      dbDirectory: dstSupport,
+      zipPath: zip,
+    );
+
+    await expectLocalAudioLanded();
   });
 
   test('格式 2 清单里越界的包内路径：动任何文件之前整包拒绝', () async {

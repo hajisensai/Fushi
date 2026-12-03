@@ -18,7 +18,7 @@
 ///    一律在 `K`，所以这里把 uid 命名空间搬过来，只做这一次（[_unifyBookBoundNamespaces]）。
 ///
 /// 路径值原样搬（v182 的绝对路径），由排在后面的 `d2/srt_books` 段一并改写成 `StoredPath`
-/// 文本形态（`path_rebase_coverage.dart` 已登记这两列）。
+/// 文本形态（StoredPath 清单 `stored_path_inventory.dart` 已登记这两列）。
 library;
 
 import 'dart:convert';

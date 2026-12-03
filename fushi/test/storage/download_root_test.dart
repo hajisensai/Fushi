@@ -11,7 +11,7 @@ import 'package:fushi/src/media/manga/library/online_manga_library_service.dart'
 import 'package:fushi/src/media/manga/library/online_manga_reshelf.dart';
 import 'package:fushi/src/media/manga/library/online_manga_runtime_adapter.dart';
 import 'package:fushi/src/media/manga/library/online_manga_shelf_sidecar.dart';
-import 'package:fushi/src/storage/data_root_migrator.dart';
+import 'package:fushi/src/storage/app_storage_areas.dart';
 import 'package:fushi/src/storage/directory_move.dart';
 import 'package:fushi/src/storage/download_layout.dart';
 import 'package:fushi/src/storage/download_root_migrator.dart';
@@ -393,10 +393,28 @@ void main() {
   });
 
   group('DownloadRootMigrator', () {
-    // 按生产宿主装配：受管根已登记、库定义的根已绑定，当前下载根偏好是旧根；搬成功后
-    // app 再把偏好切到新根（`AppModel.changeDownloadSaveRoot` 的 `_applyDownloadSaveRoot`）。
+    // 按生产宿主装配：受管根已登记、库定义的根已绑定，当前下载根偏好是旧根；迁移器落好
+    // 文件后经 `commitRoot` 把偏好切到新根（`AppModel._commitDownloadSaveRoot`）。
     Future<void> useDownloadRoot(String root) =>
         db.setPref(kDownloadSaveRootPrefKey, PrefCodec.encode(root));
+
+    /// 进行中记录落在 support 根（`AppStorageArea.downloadRootMoveJournal`，与生产同一处）。
+    File journalFile() => File(
+      AppStorageArea.downloadRootMoveJournal.pathUnder(
+        p.join(temp.path, 'support'),
+      ),
+    );
+
+    /// 每次新建一个迁移器（模拟重启后的那一个也是新实例，只靠磁盘上的记录接上）。
+    DownloadRootMigrator newMigrator() =>
+        DownloadRootMigrator(database: db, journal: journalFile());
+
+    /// 生产的不搬分支：改行与切根同一个事务（`AppModel._commitDownloadSaveRoot`）。
+    Future<void> detachAndSwitch(String newRootPref) =>
+        db.transaction(() async {
+          await newMigrator().detach(newRootPref: newRootPref);
+          await useDownloadRoot(newRootPref);
+        });
 
     setUp(() async {
       registerTestStorageRoots(
@@ -437,16 +455,17 @@ void main() {
       await insertBook('k1', mangaDir);
       await insertBook('k2', booksDir);
 
-      final DownloadRootMigrator real = DownloadRootMigrator(database: db);
+      final DownloadRootMigrator real = newMigrator();
       expect(await real.hasMovableContent(oldRoot), isTrue);
       final DownloadRootMoveReport report = await real.move(
         oldRoot: oldRoot,
         newRoot: newRoot,
+        commitRoot: () => useDownloadRoot(newRoot),
       );
 
       expect(report.succeeded, isTrue, reason: report.detail);
-      await useDownloadRoot(newRoot);
       expect(report.movedDomains, <String>['manga', 'music']);
+      expect(journalFile().existsSync(), isFalse, reason: '搬完删掉进行中记录');
       expect(
         File(p.join(newRoot, 'manga', 'k1', 'manga.json')).existsSync(),
         isTrue,
@@ -483,12 +502,13 @@ void main() {
         ..writeAsStringSync('half');
       await insertBook('k1', mangaDir);
 
-      final DownloadRootMoveReport report = await DownloadRootMigrator(
-        database: db,
-      ).move(oldRoot: oldRoot, newRoot: newRoot);
+      final DownloadRootMoveReport report = await newMigrator().move(
+        oldRoot: oldRoot,
+        newRoot: newRoot,
+        commitRoot: () => useDownloadRoot(newRoot),
+      );
 
       expect(report.succeeded, isTrue);
-      await useDownloadRoot(newRoot);
       expect(
         File(p.join(newRoot, 'manga', 'k1', 'a.jpg')).readAsStringSync(),
         'A',
@@ -507,18 +527,21 @@ void main() {
         ..createSync(recursive: true)
         ..writeAsStringSync('A');
       await insertBook('k1', mangaDir);
-      final DownloadRootMigrator migrator = DownloadRootMigrator(database: db);
+      final DownloadRootMigrator migrator = newMigrator();
 
+      Future<void> mustNotCommit() async => fail('rejected moves never commit');
       final DownloadRootMoveReport busy = await migrator.move(
         oldRoot: oldRoot,
         newRoot: p.join(temp.path, 'new'),
         busyReason: 'running',
+        commitRoot: mustNotCommit,
       );
       expect(busy.failure, DownloadRootMoveFailure.busy);
 
       final DownloadRootMoveReport nested = await migrator.move(
         oldRoot: oldRoot,
         newRoot: p.join(oldRoot, 'manga', 'inner'),
+        commitRoot: mustNotCommit,
       );
       expect(nested.failure, DownloadRootMoveFailure.nested);
 
@@ -575,9 +598,11 @@ void main() {
         p.join(fx.newRoot, 'music', 'p', 'a.flac'),
       ).createSync(recursive: true);
 
-      final DownloadRootMoveReport report = await DownloadRootMigrator(
-        database: db,
-      ).move(oldRoot: fx.oldRoot, newRoot: fx.newRoot);
+      final DownloadRootMoveReport report = await newMigrator().move(
+        oldRoot: fx.oldRoot,
+        newRoot: fx.newRoot,
+        commitRoot: () async => fail('failed copies never commit'),
+      );
 
       expect(report.failure, DownloadRootMoveFailure.copyFailed);
       expect(report.movedDomains, isEmpty);
@@ -588,23 +613,263 @@ void main() {
       );
     });
 
-    test('改书库失败：事务回滚，全部域撤回', () async {
+    test('不搬：归下载根的行改成原处的外部路径，切根后仍指旧根的文件', () async {
+      final String oldRoot = p.join(temp.path, 'old');
+      final String newRoot = p.join(temp.path, 'new');
+      final String mangaDir = p.join(oldRoot, 'manga', 'k1');
+      File(p.join(mangaDir, 'a.jpg'))
+        ..createSync(recursive: true)
+        ..writeAsStringSync('A');
+      await insertBook('k1', mangaDir);
+      expect(
+        (await db.getEpubBook('k1'))!.extractDir!.encode(),
+        'fushi-root://downloads/manga/k1',
+      );
+
+      await detachAndSwitch(newRoot);
+
+      expect(
+        (await db.getEpubBook('k1'))!.extractDir!.encode(),
+        'fushi-ext:$mangaDir',
+      );
+      expect(
+        rootRegistry.resolveNullable((await db.getEpubBook('k1'))!.extractDir),
+        mangaDir,
+      );
+    });
+
+    test('提交新下载根失败：已落的域全部撤回，行仍按旧根解析到原文件', () async {
       final ({String oldRoot, String newRoot, String mangaDir}) fx =
           await twoDomains();
-      DataRootMigrator.debugFailMidRebase = true;
-      addTearDown(() => DataRootMigrator.debugFailMidRebase = false);
 
-      final DownloadRootMoveReport report = await DownloadRootMigrator(
-        database: db,
-      ).move(oldRoot: fx.oldRoot, newRoot: fx.newRoot);
+      final DownloadRootMoveReport report = await newMigrator().move(
+        oldRoot: fx.oldRoot,
+        newRoot: fx.newRoot,
+        commitRoot: () => db.transaction(() async {
+          await useDownloadRoot(fx.newRoot);
+          throw const FileSystemException('injected commit failure');
+        }),
+      );
 
-      expect(report.failure, DownloadRootMoveFailure.databaseFailed);
+      expect(report.failure, DownloadRootMoveFailure.commitFailed);
+      expect(report.detail, contains('injected commit failure'));
       expectUntouched(fx);
-      expect(Directory(p.join(fx.newRoot, 'music')).existsSync(), isFalse);
       expect(
         rootRegistry.resolveNullable((await db.getEpubBook('k1'))!.extractDir),
         fx.mangaDir,
       );
+    });
+
+    /// 复制落地（目标已有部分内容）时，在「提交前」「提交后、删旧目录前」各模拟一次崩溃
+    /// （`Error` 不被迁移器当失败处理，原样上抛 = 进程停在那一步）：行解析到的位置上文件
+    /// 都在。
+    Future<({String oldRoot, String newRoot, String mangaDir})>
+    copyLanding() async {
+      final String oldRoot = p.join(temp.path, 'old');
+      final String newRoot = p.join(temp.path, 'new');
+      final String mangaDir = p.join(oldRoot, 'manga', 'k1');
+      File(p.join(mangaDir, 'a.jpg'))
+        ..createSync(recursive: true)
+        ..writeAsStringSync('A');
+      Directory(p.join(newRoot, 'manga')).createSync(recursive: true);
+      await insertBook('k1', mangaDir);
+      return (oldRoot: oldRoot, newRoot: newRoot, mangaDir: mangaDir);
+    }
+
+    Future<void> expectRowFileTogether() async {
+      final String? dir = rootRegistry.resolveNullable(
+        (await db.getEpubBook('k1'))!.extractDir,
+      );
+      expect(File(p.join(dir!, 'a.jpg')).readAsStringSync(), 'A');
+    }
+
+    test('提交前崩溃（复制落地）：库仍指旧根，旧根文件未删；重启恢复后与没搬过一样', () async {
+      final ({String oldRoot, String newRoot, String mangaDir}) fx =
+          await copyLanding();
+      await expectLater(
+        newMigrator().move(
+          oldRoot: fx.oldRoot,
+          newRoot: fx.newRoot,
+          commitRoot: () async => throw StateError('crash before commit'),
+        ),
+        throwsStateError,
+      );
+      expect(
+        rootRegistry.resolveNullable((await db.getEpubBook('k1'))!.extractDir),
+        fx.mangaDir,
+      );
+      await expectRowFileTogether();
+      expect(journalFile().existsSync(), isTrue, reason: '记录先于落文件写下');
+
+      final DownloadRootMoveRecovery? recovery = await newMigrator()
+          .recoverInterruptedMove();
+      expect(recovery!.outcome, DownloadRootMoveRecoveryOutcome.rolledBack);
+      expect(recovery.problems, isEmpty);
+      expect(journalFile().existsSync(), isFalse);
+      await expectRowFileTogether();
+      // 目标原本就有（不是本次新建）：合并复制进去的不碰，旧根原件仍在。
+      expect(File(p.join(fx.mangaDir, 'a.jpg')).existsSync(), isTrue);
+    });
+
+    test('提交后、删旧目录前崩溃（复制落地）：库已指新根；重启恢复补删旧目录', () async {
+      final ({String oldRoot, String newRoot, String mangaDir}) fx =
+          await copyLanding();
+      await expectLater(
+        newMigrator().move(
+          oldRoot: fx.oldRoot,
+          newRoot: fx.newRoot,
+          commitRoot: () async {
+            await useDownloadRoot(fx.newRoot);
+            throw StateError('crash after commit');
+          },
+        ),
+        throwsStateError,
+      );
+      expect(
+        rootRegistry.resolveNullable((await db.getEpubBook('k1'))!.extractDir),
+        p.join(fx.newRoot, 'manga', 'k1'),
+      );
+      await expectRowFileTogether();
+
+      final DownloadRootMoveRecovery? recovery = await newMigrator()
+          .recoverInterruptedMove();
+      expect(recovery!.outcome, DownloadRootMoveRecoveryOutcome.completed);
+      expect(recovery.problems, isEmpty);
+      expect(Directory(p.join(fx.oldRoot, 'manga')).existsSync(), isFalse);
+      expect(journalFile().existsSync(), isFalse);
+      await expectRowFileTogether();
+    });
+
+    /// 改名落地：目标不存在（同卷 `rename`），源在提交之前就离开了旧根。
+    Future<({String oldRoot, String newRoot, String mangaDir})>
+    renameLanding() async {
+      final String oldRoot = p.join(temp.path, 'old');
+      final String newRoot = p.join(temp.path, 'new');
+      final String mangaDir = p.join(oldRoot, 'manga', 'k1');
+      File(p.join(mangaDir, 'a.jpg'))
+        ..createSync(recursive: true)
+        ..writeAsStringSync('A');
+      await insertBook('k1', mangaDir);
+      return (oldRoot: oldRoot, newRoot: newRoot, mangaDir: mangaDir);
+    }
+
+    test('提交前崩溃（改名落地）：重启恢复把域改名回旧根，库与文件对得上', () async {
+      final ({String oldRoot, String newRoot, String mangaDir}) fx =
+          await renameLanding();
+      await expectLater(
+        newMigrator().move(
+          oldRoot: fx.oldRoot,
+          newRoot: fx.newRoot,
+          commitRoot: () async => throw StateError('crash before commit'),
+        ),
+        throwsStateError,
+      );
+      // 崩在这里：库仍指旧根，域已经改名到新根（同卷 O(1) 搬移）。
+      expect(Directory(p.join(fx.newRoot, 'manga')).existsSync(), isTrue);
+      expect(Directory(p.join(fx.oldRoot, 'manga')).existsSync(), isFalse);
+
+      final DownloadRootMoveRecovery? recovery = await newMigrator()
+          .recoverInterruptedMove();
+      expect(recovery!.outcome, DownloadRootMoveRecoveryOutcome.rolledBack);
+      expect(recovery.problems, isEmpty);
+      expect(Directory(p.join(fx.newRoot, 'manga')).existsSync(), isFalse);
+      expect(
+        rootRegistry.resolveNullable((await db.getEpubBook('k1'))!.extractDir),
+        fx.mangaDir,
+      );
+      await expectRowFileTogether();
+      expect(journalFile().existsSync(), isFalse);
+      expect(await newMigrator().recoverInterruptedMove(), isNull);
+    });
+
+    test('提交后崩溃（改名落地）：重启恢复认出已提交，文件留在新根', () async {
+      final ({String oldRoot, String newRoot, String mangaDir}) fx =
+          await renameLanding();
+      await expectLater(
+        newMigrator().move(
+          oldRoot: fx.oldRoot,
+          newRoot: fx.newRoot,
+          commitRoot: () async {
+            await useDownloadRoot(fx.newRoot);
+            throw StateError('crash after commit');
+          },
+        ),
+        throwsStateError,
+      );
+
+      final DownloadRootMoveRecovery? recovery = await newMigrator()
+          .recoverInterruptedMove();
+      expect(recovery!.outcome, DownloadRootMoveRecoveryOutcome.completed);
+      expect(
+        rootRegistry.resolveNullable((await db.getEpubBook('k1'))!.extractDir),
+        p.join(fx.newRoot, 'manga', 'k1'),
+      );
+      await expectRowFileTogether();
+      expect(journalFile().existsSync(), isFalse);
+    });
+
+    test('新旧根相同：提交失败也按契约报 commitFailed，不抛', () async {
+      final String root = p.join(temp.path, 'old');
+      final DownloadRootMoveReport report = await newMigrator().move(
+        oldRoot: root,
+        newRoot: root,
+        commitRoot: () async =>
+            throw const FileSystemException('injected commit failure'),
+      );
+      expect(report.failure, DownloadRootMoveFailure.commitFailed);
+      expect(report.detail, contains('injected commit failure'));
+      expect(journalFile().existsSync(), isFalse);
+    });
+
+    test('默认下载根在 documents 里：不搬切到自定义根后行归 documents 根，与 toStored 同值', () async {
+      final String docs = p.join(temp.path, 'docs');
+      final String defaultRoot = p.join(docs, 'anime_downloads', 'content');
+      rootRegistry.registerRoots(
+        StorageRootTable(<StorageRootId, String>{
+          StorageRootId.documents: docs,
+          StorageRootId.support: p.join(temp.path, 'support'),
+          StorageRootId.downloads: defaultRoot,
+        }),
+      );
+      await useDownloadRoot('');
+      final String mangaDir = p.join(defaultRoot, 'manga', 'k1');
+      File(p.join(mangaDir, 'a.jpg'))
+        ..createSync(recursive: true)
+        ..writeAsStringSync('A');
+      await insertBook('k1', mangaDir);
+      expect(
+        (await db.getEpubBook('k1'))!.extractDir!.encode(),
+        'fushi-root://downloads/manga/k1',
+      );
+
+      await detachAndSwitch(p.join(temp.path, 'custom'));
+
+      final StoredPath? row = (await db.getEpubBook('k1'))!.extractDir;
+      expect(
+        row!.encode(),
+        'fushi-root://documents/anime_downloads/content/manga/k1',
+      );
+      expect(row, rootRegistry.toStored(mangaDir));
+      expect(rootRegistry.resolve(row), mangaDir);
+    });
+
+    test('下载根只覆盖随根搬的域：torrent / 发现页产物不归下载根', () {
+      final String oldRoot = p.join(temp.path, 'old');
+      expect(
+        rootRegistry.toStored(p.join(oldRoot, 'manga', 'k', 'a.jpg')).encode(),
+        'fushi-root://downloads/manga/k/a.jpg',
+      );
+      expect(
+        rootRegistry.toStored(p.join(oldRoot, 'music', 'p', 'a.flac')).encode(),
+        'fushi-root://downloads/music/p/a.flac',
+      );
+      for (final String rel in <String>[
+        'fushi/ep01.mkv',
+        'discovery/video/x',
+      ]) {
+        final String abs = p.joinAll(<String>[oldRoot, ...rel.split('/')]);
+        expect(rootRegistry.toStored(abs).encode(), 'fushi-ext:$abs');
+      }
     });
   });
 

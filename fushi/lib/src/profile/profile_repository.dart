@@ -22,6 +22,9 @@ import 'package:fushi/src/profile/language_binding.dart';
 import 'package:fushi/src/profile/profile_keys.dart';
 import 'package:fushi/src/profile/profile_settings_view.dart';
 import 'package:fushi/src/profile/remote_dictionary_profile_meta.dart';
+import 'package:fushi/src/prefs/fushi_pref_registry.dart'
+    show kFushiPrefRegistry;
+import 'package:fushi/src/storage/v182_local_audio_copies.dart';
 import 'package:fushi/src/sync/backup_path_rebase.dart'
     show rebaseFontCatalogJson, rebaseFontListJson;
 import 'package:fushi/src/sync/pref_redaction_policy.dart';
@@ -750,6 +753,60 @@ class ProfileRepository {
   /// 一律抛 [ProfileImportException]（**在写 DB 之前**）。
   ProfileExport parseProfileExport(String json) => parseProfileDocument(json);
 
+  /// 旧版（`schemaVersion` < 183，缺字段的更老文件同样）导出的 Profile 文档里，本地发音库偏好
+  /// （[kLocalAudioPathPrefKeys]）记的是源设备上 v182 形态的绝对路径，复制模式的副本还在
+  /// support 顶层。入站时按 v182 → v183 的同一份规则换成库内形态（[V182LocalAudioCopies]：
+  /// 判根后 support 顶层的副本指库目录，别处记的同名副本按本机磁盘认）——v183 库段与宿主
+  /// 步骤 `d2/layout_app` 只改了本机库，步骤完成之后进来的旧文档（Profile JSON 导入、旧版
+  /// 对端经互联传来的配置）不经这里就会指到已被搬走的旧落点。
+  ///
+  /// 只换这几个键：别的路径类偏好照旧在套用 Profile 时经偏好写入边界判根（字体路径导出时
+  /// 被剥成相对，有自己的还原，不能先当绝对路径判根）。值解不开时整份拒绝
+  /// （[ProfileImportException]，写库之前）。
+  ProfileExport _withV183LocalAudioPaths(ProfileExport export) {
+    if (export.schemaVersion >= kBatch3SchemaVersion) return export;
+    final Map<String, PathValueShape> shapes = pathPrefShapesOf(
+      kFushiPrefRegistry,
+    );
+    if (!export.settings.any(
+      (ProfileSettingEntry e) =>
+          e.category == ProfileKeys.categoryPref &&
+          kLocalAudioPathPrefKeys.contains(e.key) &&
+          shapes.containsKey(e.key),
+    )) {
+      return export;
+    }
+    final V182LocalAudioCopies copies =
+        V182LocalAudioCopies.scanRegisteredSupport();
+    final List<ProfileSettingEntry> settings = <ProfileSettingEntry>[];
+    for (final ProfileSettingEntry e in export.settings) {
+      final PathValueShape? shape = shapes[e.key];
+      if (e.category != ProfileKeys.categoryPref ||
+          shape == null ||
+          !kLocalAudioPathPrefKeys.contains(e.key)) {
+        settings.add(e);
+        continue;
+      }
+      try {
+        settings.add(
+          ProfileSettingEntry(
+            category: e.category,
+            key: e.key,
+            value: copies.storeV182PrefValue(shape, e.value),
+          ),
+        );
+      } on UnstorablePathValueException catch (error) {
+        throw ProfileImportException('undecodable ${e.key}: $error');
+      }
+    }
+    return ProfileExport(
+      profileName: export.profileName,
+      formatVersion: export.formatVersion,
+      schemaVersion: export.schemaVersion,
+      settings: settings,
+    );
+  }
+
   /// 从导出 JSON 导回一个 Profile。
   ///
   /// 解析 + 校验阶段任何问题都在写 DB 前抛 [ProfileImportException]（事务零
@@ -766,7 +823,9 @@ class ProfileRepository {
     ProfileImportMode mode = ProfileImportMode.createNew,
     int? targetProfileId,
   }) async {
-    final ProfileExport export = parseProfileExport(json);
+    final ProfileExport export = _withV183LocalAudioPaths(
+      parseProfileExport(json),
+    );
 
     switch (mode) {
       case ProfileImportMode.createNew:

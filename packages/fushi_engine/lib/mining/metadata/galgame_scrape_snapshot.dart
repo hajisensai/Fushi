@@ -44,7 +44,7 @@ class GalgameScrapeSnapshot {
     required this.source,
     required this.primarySource,
     required this.releaseDate,
-    required this.coverPath,
+    required this.cover,
     required this.coverStamp,
     required this.coverBackup,
     required this.sourceRow,
@@ -58,12 +58,21 @@ class GalgameScrapeSnapshot {
       throw const FormatException('游戏刮削快照缺 gameId / source');
     }
     final Object? row = raw['sourceRow'];
+    final Object? cover = raw['cover'];
+    final Object? legacyCoverPath = raw['coverPath'];
     return GalgameScrapeSnapshot(
       gameId: gameId,
       source: source,
       primarySource: raw['primarySource'] as String?,
       releaseDate: raw['releaseDate'] as String?,
-      coverPath: raw['coverPath'] as String?,
+      cover: switch (cover) {
+        final String text => StoredPath.parse(text),
+        // 换成逻辑路径之前写下的载荷（`ai_agent_actions` 里持久化的）记的是本机路径：
+        // 抓快照时它在本机解析得了，按本机路径换算回去与当时的列值一致。
+        _ when legacyCoverPath is String && legacyCoverPath.isNotEmpty =>
+          rootRegistry.toStored(legacyCoverPath),
+        _ => null,
+      },
       coverStamp: raw['coverStamp'] as String?,
       coverBackup: raw['coverBackup'] as String?,
       sourceRow: row is Map ? GalgameScrapeSourceRow.fromJson(row) : null,
@@ -76,7 +85,16 @@ class GalgameScrapeSnapshot {
   final String source;
   final String? primarySource;
   final String? releaseDate;
-  final String? coverPath;
+
+  /// 执行前 `cover_path` 列的原值（逻辑路径）：撤销原样写回它，不经本机路径绕一圈——本机
+  /// 解析不了的逻辑路径绕一圈就成了「没有」（BUG-5812）。
+  final StoredPath? cover;
+
+  /// [cover] 在本机的路径；没有封面或本机解析不了为 null。
+  String? get coverPath {
+    final String? local = rootRegistry.tryResolveNullable(cover);
+    return (local == null || local.isEmpty) ? null : local;
+  }
 
   /// 执行前封面文件的指纹（[galgameCoverStamp]）。
   final String? coverStamp;
@@ -92,7 +110,7 @@ class GalgameScrapeSnapshot {
     'source': source,
     'primarySource': primarySource,
     'releaseDate': releaseDate,
-    'coverPath': coverPath,
+    'cover': cover?.encode(),
     'coverStamp': coverStamp,
     'coverBackup': coverBackup,
     'sourceRow': sourceRow?.toJson(),
@@ -194,7 +212,10 @@ Future<GalgameScrapeSnapshot> captureGalgameScrapeSnapshot(
   for (final GalgameSourceRow row in await db.getGalgameSources(gameId)) {
     if (row.source == source) sourceRow = GalgameScrapeSourceRow.fromRow(row);
   }
-  final String? coverPath = rootRegistry.tryResolveNullable(game.coverPath);
+  final String? localCover = rootRegistry.tryResolveNullable(game.coverPath);
+  final String? coverPath = (localCover == null || localCover.isEmpty)
+      ? null
+      : localCover;
   final String? stamp = galgameCoverStamp(coverPath);
   String? backup;
   if (stamp != null) {
@@ -214,7 +235,7 @@ Future<GalgameScrapeSnapshot> captureGalgameScrapeSnapshot(
     source: source,
     primarySource: game.primarySource,
     releaseDate: game.releaseDate,
-    coverPath: coverPath,
+    cover: game.coverPath,
     coverStamp: stamp,
     coverBackup: backup,
     sourceRow: sourceRow,
@@ -348,10 +369,7 @@ Future<GalgameScrapeRevertResult> revertGalgameScrape(
         releaseDate: snapshot.releaseDate,
       );
       if (coverChanged) {
-        await db.setGalgameCoverPath(
-          snapshot.gameId,
-          rootRegistry.toStoredNullable(beforePath),
-        );
+        await db.setGalgameCoverPath(snapshot.gameId, snapshot.cover);
       }
     });
   } on Object catch (e) {

@@ -12,6 +12,8 @@ import 'package:fushi_engine/media/video/strm_file.dart'
         kNetworkStreamSchemes,
         kSourceLibrarySftpScheme;
 import 'package:fushi_engine/sync/aggregate_merge_service.dart';
+import 'package:fushi_engine/sync/local_audio_library_store.dart'
+    show kLocalAudioCopyDbName;
 import 'package:fushi_engine/sync/fushi_library_host_service.dart'
     show capFutureSyncStampSql, trustedStoredSyncStampSql;
 import 'package:fushi/src/models/preference_keys.dart'
@@ -2663,8 +2665,11 @@ class BackupMergeEngine {
   ///   `local_audio_*.db` files yet never registered them — the pack's
   ///   pronunciation audio silently never worked.
   ///
-  /// [BackupService] re-homes the embedded paths onto this device's support dir
-  /// afterwards (by filename), for adopted and appended entries alike.
+  /// The paths need no re-homing here: a format-2 blob stores logical paths
+  /// (`fushi-root://support/local_audio/<name>`, resolved on this device), and
+  /// a format-1 (v182) blob was converted by the single v182 → v183 rule when
+  /// it was migrated (`_migrateBackupBlob` → `V182LocalAudioCopies`), before
+  /// this merge reads it.
   Future<void> _mergeAudioSourcePrefs() async {
     for (final String key in _audioSourcePrefKeys) {
       final String? src = await _readPrefValue(key, isSrc: true);
@@ -2685,13 +2690,12 @@ class BackupMergeEngine {
     }
   }
 
-  /// Internal local-audio copies are named `local_audio_<digits>.db` and land
-  /// flat in the support dir with the SAME name on every device, so the
-  /// filename is their identity across machines (timestamp + pid naming makes
-  /// two different files with one name practically impossible).
-  static final RegExp _internalLocalAudioName = RegExp(
-    r'^local_audio_\d+\.db$',
-  );
+  /// Internal local-audio copies are named `local_audio_<digits>.db`
+  /// ([kLocalAudioCopyDbName]) and land in the library directory with the SAME
+  /// name on every device, so the filename is their identity across machines
+  /// (timestamp + pid naming makes two different files with one name
+  /// practically impossible).
+  static final RegExp _internalLocalAudioName = kLocalAudioCopyDbName;
 
   /// Identity of a local-audio registry entry's [path]: the filename for an
   /// internal copy (paths differ per device, the name does not), the full path

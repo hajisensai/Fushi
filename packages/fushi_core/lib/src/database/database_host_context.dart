@@ -24,6 +24,51 @@ import 'package:path/path.dart' as p;
 import '../prefs/pref_key.dart';
 import '../storage/managed_area.dart';
 import '../storage/storage_root_id.dart';
+import '../storage/stored_path.dart';
+
+/// v183 宿主布局步骤把 v182 散在某个根**顶层**、文件名匹配 [names] 的文件收进同一个根下的
+/// 目录 [directory]（设计 §2.5 H1 `d2/layout_app` / H2 `d2/layout_server`：本地发音库副本
+/// `<support>/local_audio_<n>.db` → `<support>/local_audio/`）。
+///
+/// 这是 v182 → v183 一跳的「顶层副本 → 库目录」规则本身（[relocate]），**不进 v183 库段**：
+/// 改值与搬文件必须在同一个提交点（设计 §2.5 文件步骤纪律），库段却可能由不跑宿主步骤的进程
+/// 执行（Android `:popup` 可能先于主进程升级库），段里先改值，文件要等主进程跑完宿主步骤才到，
+/// 这个窗口里读者按新值找不到文件。所以由各接收 v182 形态值的入口在文件就位的同一处套用：
+/// - 本机库 / 服务端库：宿主步骤的 `apply`（与账本同一个事务），随后 `finish` 搬文件；
+/// - 格式 1（v182）备份包内库：包内库迁到 v183 之后（包里的副本随后直接解进库目录）；
+/// - 旧版 Profile 文档入站。
+///
+/// 声明只在一处（两个宿主共用引擎里的同一份，引擎的 `relocateV182LocalAudioCopy` 第一步就是它）。
+final class V182TopLevelRelocation {
+  /// 见各字段。
+  V182TopLevelRelocation({
+    required this.root,
+    required this.names,
+    required this.directory,
+  }) {
+    if (directory.isEmpty || directory.startsWith('/')) {
+      throw ArgumentError.value(directory, 'directory', 'relative path');
+    }
+  }
+
+  /// 文件所在的根。
+  final StorageRootId root;
+
+  /// v182 落点的文件名（整名匹配）。
+  final RegExp names;
+
+  /// 收进去的目录（[root] 下的相对路径，`/` 分隔）。
+  final String directory;
+
+  /// [path] 若是 [root] 顶层、名字匹配 [names] 的文件，返回它在 [directory] 里的逻辑路径；
+  /// 否则原样。
+  StoredPath relocate(StoredPath path) => switch (path) {
+    RootedPath(root: final StorageRootId at, :final String rel)
+        when at == root && !rel.contains('/') && names.hasMatch(rel) =>
+      StoredPath.inRoot(root, '$directory/$rel'),
+    _ => path,
+  };
+}
 
 /// 本次开库用来判「绝对路径属于哪个根」的根表：根 id → 该宿主上的绝对路径。
 ///
@@ -40,9 +85,17 @@ final class StorageRootTable {
   StorageRootTable(
     Map<StorageRootId, String> roots, {
     List<PathPrefixAlias> pathAliases = const <PathPrefixAlias>[],
+    Map<StorageRootId, Set<String>> scopes =
+        const <StorageRootId, Set<String>>{},
     ManagedAreaTable? managedAreas,
   }) : _roots = Map<StorageRootId, String>.unmodifiable(roots),
        pathAliases = List<PathPrefixAlias>.unmodifiable(pathAliases),
+       _scopes = <StorageRootId, Set<String>>{
+         for (final MapEntry<StorageRootId, Set<String>> e in scopes.entries)
+           e.key: Set<String>.unmodifiable(<String>{
+             for (final String name in e.value) name.toLowerCase(),
+           }),
+       },
        managedAreas = managedAreas ?? ManagedAreaTable.none {
     for (final MapEntry<StorageRootId, String> e in _roots.entries) {
       if (e.value.isEmpty) {
@@ -54,16 +107,35 @@ final class StorageRootTable {
   /// 同一处的别名写法（见类文档）。
   final List<PathPrefixAlias> pathAliases;
 
+  final Map<StorageRootId, Set<String>> _scopes;
+
   /// 本宿主的受管区域表（见构造器）。
   final ManagedAreaTable managedAreas;
 
-  /// 同样的别名与区域、根换成 [roots]（`downloads` 这类由库里偏好决定的根补进来时用）。
+  /// 同样的别名、作用域与区域、根换成 [roots]（`downloads` 这类由库里偏好决定的根补进来时用）。
   StorageRootTable withRoots(Map<StorageRootId, String> roots) =>
       StorageRootTable(
         roots,
         pathAliases: pathAliases,
+        scopes: _scopes,
         managedAreas: managedAreas,
       );
+
+  /// [root] 只覆盖的顶层项（小写基名）；null = 整个根。
+  ///
+  /// 逻辑路径 `fushi-root://<root>/<rel>` 的含义是「随根走」：根换位置（数据根迁移、换下载
+  /// 根、散书并回）时只搬文件、库不动。所以一个根只能覆盖**会随它一起搬走**的那些顶层项：
+  /// - 老安装扁平布局的 documents 根就是用户自己的 Documents（app 只搬自有顶层项），宿主
+  ///   登记自有项作用域；
+  /// - Android 落选书库根只并回自有项，宿主同样登记；
+  /// - 下载根只有在线漫画 / 音乐插件两个域随根搬（torrent 做种不搬、发现页下载是暂存），
+  ///   这是根本身的事实（[kDownloadsRootTopLevelEntries]），不由宿主决定。
+  ///
+  /// 作用域外的文件落在根目录下也不归这个根：换算器（`StoredPathMapper`）把它们交给更短的
+  /// 根（例如默认下载根里的种子落到 documents 根）或落成 `fushi-ext:`。
+  Set<String>? scopeOf(StorageRootId root) =>
+      _scopes[root] ??
+      (root == StorageRootId.downloads ? kDownloadsRootTopLevelEntries : null);
 
   /// 没有任何根（只用于不跑 v183 改写的场合：内存测试库、纯 schema 探针）。
   static final StorageRootTable none = StorageRootTable(

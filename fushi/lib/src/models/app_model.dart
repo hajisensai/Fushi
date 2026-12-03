@@ -88,6 +88,8 @@ import 'package:http/http.dart' as http;
 import 'package:http/io_client.dart';
 import 'package:remove_emoji/remove_emoji.dart';
 import 'package:url_launcher/url_launcher.dart';
+import 'package:fushi/src/utils/misc/app_icon_apply.dart'
+    show reloadAppIconAfterLayoutMove;
 import 'package:fushi/src/utils/misc/screen_wakelock.dart';
 import 'package:fushi/src/utils/misc/system_tts.dart'
     show systemTtsDictionaryLanguages;
@@ -219,7 +221,6 @@ import 'package:fushi/src/storage/download_layout.dart';
 import 'package:fushi/src/storage/download_root_migrator.dart';
 import 'package:fushi/src/storage/export_directory.dart';
 import 'package:fushi/src/storage/installer_data_root_bootstrap.dart';
-import 'package:fushi/src/storage/sandbox_relocation.dart';
 import 'package:fushi/src/storage/storage_usage_service.dart'
     show StorageUsageService;
 import 'package:fushi/src/startup/database_session.dart';
@@ -1562,8 +1563,8 @@ class AppModel
             },
             // BUG-2815：现读而非快照——host 服务只在互联启动时构造一次，快照会让之后
             // 新增 / 删除的本地音频库在对端清单与导出里都看不见。
-            // BUG-3702：path 归一到本机落点，别的设备带来的库引用才能按本机文件导出。
-            localAudioEntries: () => localAudioDbsOnThisDevice,
+            // BUG-3702：path 是本机落点（偏好读边界按本机的根解析逻辑路径）。
+            localAudioEntries: () => localAudioDbs,
             localAudioStagingDir: temporaryDirectory,
             onLocalAudioImported: importSyncedLocalAudioDb,
             audioDatabaseRoot: Directory(
@@ -1731,7 +1732,7 @@ class AppModel
     };
     // 本地音频库：itemKey 是内容身份（HBK-AUDIT-022），展示本机这份库的显示名。
     final Map<String, String> localAudioTitles = <String, String>{};
-    for (final LocalAudioDbEntry e in localAudioDbsOnThisDevice) {
+    for (final LocalAudioDbEntry e in localAudioDbs) {
       final String? id = await resolveLocalAudioContentId(e);
       if (id != null) localAudioTitles.putIfAbsent(id, () => e.displayName);
     }
@@ -2153,11 +2154,14 @@ class AppModel
     final Directory animeDownloadsDirectory = await AppPaths.areaDirectory(
       AppStorageArea.animeDownloads,
     );
+    final Directory platformSupportDirectory =
+        await AppPaths.platformSupportRootDirectory();
     final HostStepRunner runner = _hostStepRunnerSlot.obtain(
       session,
       () => buildAppHostStepRunner(
         database: session.database,
         databaseDirectory: _databaseDirectory.path,
+        platformSupportDirectory: platformSupportDirectory.path,
         animeDownloadsDirectory: animeDownloadsDirectory,
         resolveLegacyDownloadBackend: () =>
             _legacyDownloadBackend(session.database),
@@ -2178,6 +2182,11 @@ class AppModel
         failure.error,
         failure.stackTrace,
       );
+    }
+    // `d2/layout_app` 刚把自选窗口图标搬进 `window_icons/`：启动早期（开库之前）按新落点
+    // 读选择时文件还在旧处，这里按新落点重读并重设一次窗口图标。
+    if (report.applied.contains(V183HostStepId.d2LayoutApp)) {
+      unawaited(reloadAppIconAfterLayoutMove());
     }
   }
 
@@ -6376,6 +6385,17 @@ class AppModel
       // 这一代库走；同一个实例也是各步骤消费端的重试入口（LNReader 面的「状态读取失败 →
       // 重试」），见 [_runHostStep]。
       await _runHostSteps(session);
+      // 上次改下载根「搬已下载内容」中途崩溃：在任何读写下载目录的服务起来之前，按库里的
+      // 下载根是否已提交续完或撤回（[DownloadRootMigrator.recoverInterruptedMove]）。
+      final DownloadRootMoveRecovery? downloadRootRecovery = await session
+          .whileOpen(_downloadRootMigrator().recoverInterruptedMove());
+      if (downloadRootRecovery != null) {
+        ErrorLogService.instance.log(
+          'AppModel.downloadRootMoveRecovery',
+          downloadRootRecovery.toString(),
+          StackTrace.current,
+        );
+      }
       _startLibraryEnrichment(session);
       _startManagedFileKeeper(session);
       _installMediaServerRouteFailover(session);
@@ -6438,20 +6458,10 @@ class AppModel
         _databaseDirectory.path,
       );
 
-      // 沙箱重定位自愈：数据根被**平台**挪走后，把库里的绝对路径重基过去。
-      //
-      // iOS 每次安装/更新都会换掉 app 容器 UUID，文件随容器走、库里记的旧路径
-      // 集体悬空 —— 症状是「更新一次，整个书架全部『找不到书籍文件』」，每次更新
-      // 复发。这一步必须在**任何消费路径的东西读库之前**跑（下面的 SyncRepository
-      // 迁移、各 repository 的 load、媒体历史都要读路径列），也必须在
-      // recoverPendingImport **之后**：崩在半途的备份导入恢复出来的库同样带着
-      // 导出设备的旧根，要一起重基。
-      //
-      // 自愈失败只上报、不阻塞启动：用户至多回到修复前的状态，绝不能因为对账
-      // 出错而进不去 app（台账故意不写，下次启动会重试）。
       StartupTimeline.mark('pending-restore');
-      // 改写了全库路径、或被磁盘反证拒绝的，都要能从反馈日志里看见（反馈
-      // RCv76PPoiJ 时这一步做了什么完全无迹可查）。
+      // 书库根位置的启动期纠正要能从反馈日志里看见（反馈 RCv76PPoiJ 时这一步做了什么
+      // 完全无迹可查）。库里存逻辑路径（第 3 批 D2）：根换了位置（iOS 每次更新换容器
+      // UUID、Android 内外部判定翻转）只需按本次解析出的根登记，库不改写。
       for (final String note in AppPaths.androidLocationCorrections) {
         ErrorLogService.instance.logDataLocation(
           'AppPaths.androidLocation',
@@ -6459,9 +6469,8 @@ class AppModel
         );
       }
       // 拍板台 review-library-anchor-both-roots：两个书库根都有书、主库作证选定之后，
-      // 把散在落选根里的书并回书库根（先改写库内路径再搬文件；有内容不同的同名文件
-      // 就整次放弃、什么都不动）。必须在台账重基之前：并完之后库里不再有落选根前缀的
-      // 路径，台账若停在落选根，重基抽样也不会被那几本散书反证拦下。
+      // 把散在落选根里的书并回书库根（搬文件 + 把这批行的根从落选根改成书库根；有内容
+      // 不同的同名文件就整次放弃、什么都不动）。
       final Directory? strayLibraryRoot = AppPaths.androidStrayLibraryRoot;
       if (strayLibraryRoot != null) {
         final AndroidStrayMergeOutcome merge =
@@ -6469,25 +6478,10 @@ class AppModel
               db: _database,
               libraryRoot: _appDirectory,
               strayRoot: strayLibraryRoot,
-              supportRoot: _databaseDirectory.path,
             );
         ErrorLogService.instance.logDataLocation(
           'AppPaths.androidStrayLibrary',
           '${strayLibraryRoot.path} → ${_appDirectory.path}：${merge.describe()}',
-        );
-      }
-      final SandboxRelocationOutcome relocation =
-          await SandboxRelocation.reconcile(
-            db: _database,
-            documentsRoot: _appDirectory.path,
-            supportRoot: _databaseDirectory.path,
-            onError: (Object e, StackTrace stack) => ErrorLogService.instance
-                .log('AppModel.sandboxRelocation', e, stack),
-          );
-      if (relocation.isNoteworthy) {
-        ErrorLogService.instance.logDataLocation(
-          'AppModel.sandboxRelocation',
-          relocation.toString(),
         );
       }
       // BUG-5490：本次启动用的数据根。只在和环里上一次记的不一样时占一条——平静的启动
@@ -6502,7 +6496,7 @@ class AppModel
         ),
       );
       // BUG-5492：书库消失哨兵（只 Android：外部 `Android/data` 书库能被文件管理器 / 电脑 /
-      // 清理工具整树删掉）。必须在书库根判定、散书合并、沙箱重定位之后：此刻的
+      // 清理工具整树删掉）。必须在书库根判定、散书合并之后：此刻的
       // `_appDirectory` 才是本次真正用的书库根。只判定、只写哨兵与记录，不动书库文件；
       // 发现被清空就把现场留在记录里，首页提示用户上传日志。
       if (Platform.isAndroid) {
@@ -9828,25 +9822,32 @@ class AppModel
     if (trimmed.isEmpty) return DownloadSaveRootIssue.notAbsolute;
     final DownloadSaveRootIssue? issue = await checkDownloadSaveRoot(trimmed);
     if (issue != null) return issue;
-    await _applyDownloadSaveRoot(trimmed);
+    await _applyDownloadSaveRoot(trimmed, contentMoved: false);
     return null;
   }
 
   /// 恢复默认下载根（清空配置 key）。旧根同样降级为历史根，不丢任务。
-  Future<void> resetDownloadSaveRoot() => _applyDownloadSaveRoot('');
+  Future<void> resetDownloadSaveRoot() =>
+      _applyDownloadSaveRoot('', contentMoved: false);
 
   /// 旧下载根里有没有可以搬的已下载内容（在线漫画 / 音乐插件曲目）。设置页据此
   /// 决定改目录时要不要问「把已下载的内容一起搬过去吗」。
   Future<bool> downloadRootHasMovableContent() async => _downloadRootMigrator()
       .hasMovableContent(await _effectiveDownloadSaveRoot());
 
-  DownloadRootMigrator _downloadRootMigrator() =>
-      DownloadRootMigrator(database: database);
+  DownloadRootMigrator _downloadRootMigrator() => DownloadRootMigrator(
+    database: database,
+    journal: File(
+      AppStorageArea.downloadRootMoveJournal.pathUnder(_databaseDirectory.path),
+    ),
+  );
 
   /// 设置页的改下载根入口：[newRoot] 空串 = 恢复默认根。
   ///
-  /// [moveContent]=true 时先把旧根里可搬的域（[kMigratableDownloadDomains]）搬到新根
-  /// 并改写书库路径，**搬成功才切根**；搬失败旧根原样生效、返回原因（不静默）。
+  /// [moveContent]=true 时先把旧根里可搬的域（[kMigratableDownloadDomains]）落到新根，
+  /// 落好后由迁移器在删旧目录**之前**提交新下载根（[_commitDownloadSaveRoot]，库里的行不动，
+  /// 提交后按新根解析）；落文件或提交失败旧根原样生效、返回原因（不静默）。不搬时这些域
+  /// 留在旧根，库里归下载根的行与新下载根在一个事务里提交（行按旧位置重新判根）。
   /// torrent 与发现页下载从不搬（见 [kMigratableDownloadDomains]）。[busyReason] 由
   /// 调用方给出（还有在写这些目录的下载任务时非空），非空则拒绝搬移。
   Future<({DownloadSaveRootIssue? issue, DownloadRootMoveReport? move})>
@@ -9860,37 +9861,80 @@ class AppModel
       final DownloadSaveRootIssue? issue = await checkDownloadSaveRoot(trimmed);
       if (issue != null) return (issue: issue, move: null);
     }
-    DownloadRootMoveReport? report;
-    if (moveContent) {
-      final String oldRoot = await _effectiveDownloadSaveRoot();
-      final String newActive = trimmed.isEmpty
-          ? await _resolveDownloadDefaultSaveRoot()
-          : trimmed;
-      report = await _downloadRootMigrator().move(
-        oldRoot: oldRoot,
-        newRoot: newActive,
-        busyReason: busyReason,
-      );
-      if (!report.succeeded) return (issue: null, move: report);
+    if (!moveContent) {
+      await _applyDownloadSaveRoot(trimmed, contentMoved: false);
+      OnlineMangaReshelf.notifyChanged();
+      return (issue: null, move: null);
     }
-    await _applyDownloadSaveRoot(trimmed);
+    final String previousActive = _activeDownloadSaveRootForHistory;
+    final String oldRoot = await _effectiveDownloadSaveRoot();
+    final String newActive = trimmed.isEmpty
+        ? await _resolveDownloadDefaultSaveRoot()
+        : trimmed;
+    final DownloadRootMoveReport report = await _downloadRootMigrator().move(
+      oldRoot: oldRoot,
+      newRoot: newActive,
+      busyReason: busyReason,
+      commitRoot: () => _commitDownloadSaveRoot(
+        trimmed,
+        previousActive: previousActive,
+        detachRows: false,
+      ),
+    );
+    if (!report.succeeded) return (issue: null, move: report);
+    _activateDownloadSaveRoot(trimmed, previousActive: previousActive);
     OnlineMangaReshelf.notifyChanged();
     return (issue: null, move: report);
   }
 
+  /// 换根前的活动根（进历史根列表）。
+  String get _activeDownloadSaveRootForHistory =>
+      _embeddedTorrentSaveRoots?.active ?? prefsRepo.downloadSaveRoot.trim();
+
   /// 落盘 + 就地换活动根。[newRoot] 空串 = 恢复默认根。
-  Future<void> _applyDownloadSaveRoot(String newRoot) async {
-    final String previousActive =
-        _embeddedTorrentSaveRoots?.active ?? prefsRepo.downloadSaveRoot.trim();
-    await prefsRepo.setDownloadSaveRoot(newRoot);
-    if (previousActive.isNotEmpty) {
-      await prefsRepo.setDownloadSaveRootHistory(
-        encodeSaveRootHistory(<String>[
-          previousActive,
-          ...decodeSaveRootHistory(prefsRepo.downloadSaveRootHistory),
-        ]),
-      );
+  ///
+  /// [contentMoved]=false：旧下载根里可搬域的产物留在原处，库里归下载根的行与新根在同一个
+  /// 事务里提交（[DownloadRootMigrator.detach] 按旧位置重新判根）——否则它们会跟着下载根
+  /// 解析到新根下不存在的位置。
+  Future<void> _applyDownloadSaveRoot(
+    String newRoot, {
+    required bool contentMoved,
+  }) async {
+    final String previousActive = _activeDownloadSaveRootForHistory;
+    await _commitDownloadSaveRoot(
+      newRoot,
+      previousActive: previousActive,
+      detachRows: !contentMoved,
+    );
+    _activateDownloadSaveRoot(newRoot, previousActive: previousActive);
+  }
+
+  /// 提交新下载根（一个库事务）：[detachRows] 时先把归旧下载根的行改判根，再写根与历史根
+  /// 偏好。下载根就是库里的偏好，行与根一起提交或一起回滚。
+  Future<void> _commitDownloadSaveRoot(
+    String newRoot, {
+    required String previousActive,
+    required bool detachRows,
+  }) => database.transaction(() async {
+    if (detachRows) {
+      await _downloadRootMigrator().detach(newRootPref: newRoot);
     }
+    final List<String> history = decodeSaveRootHistory(
+      prefsRepo.downloadSaveRootHistory,
+    );
+    await prefsRepo.setDownloadSaveRootWithHistory(
+      root: newRoot,
+      history: previousActive.isEmpty
+          ? prefsRepo.downloadSaveRootHistory
+          : encodeSaveRootHistory(<String>[previousActive, ...history]),
+    );
+  });
+
+  /// 新下载根已提交后，就地换活动根（内存状态与下载会话，不碰库）。
+  void _activateDownloadSaveRoot(
+    String newRoot, {
+    required String previousActive,
+  }) {
     final String active = newRoot.trim().isEmpty
         ? downloadDefaultSaveRoot
         : newRoot.trim();
@@ -15170,17 +15214,10 @@ class AppModel
     );
   }
 
-  /// 登记条目 [e]（存储 path）的内容身份：登记里存了就用，否则按本机实际落点现算
-  /// （后台 isolate，带进程内缓存）。文件不在本机也没存身份返回 null。
+  /// 登记条目 [e] 的内容身份：登记里存了就用，否则按本机落点现算（后台 isolate，带
+  /// 进程内缓存）。文件不在本机也没存身份返回 null。
   Future<String?> _localAudioContentIdOf(LocalAudioDbEntry e) =>
-      resolveLocalAudioContentId(
-        e.copyWith(
-          path: LocalAudioManager.resolveInternalPath(
-            e.path,
-            databaseDirectory.path,
-          ),
-        ),
-      );
+      resolveLocalAudioContentId(e);
 
   /// 删掉内容身份为 [contentId] 的所有本地音频登记（含内部副本文件），返回删掉的
   /// 条数。删除墓碑与互联删除端点只认内容身份（HBK-AUDIT-022）：显示名在各端可以
@@ -15897,13 +15934,8 @@ class AppModel
 
   // ── local audio DB (delegated to LocalAudioManager) ─────────────────
 
+  /// 本地发音库登记（`path` 是本机路径：库里存逻辑路径，偏好读边界按本机的根解析）。
   List<LocalAudioDbEntry> get localAudioDbs => _localAudioManager.entries;
-
-  /// [localAudioDbs] 的 path 归一到本机实际文件位置（见
-  /// [LocalAudioManager.entriesOnThisDevice]）。互联同步只认这份：存储 path 可能
-  /// 是别的设备的（BUG-3702）。
-  List<LocalAudioDbEntry> get localAudioDbsOnThisDevice =>
-      _localAudioManager.entriesOnThisDevice;
 
   /// 把外部音频库文件拷进库目录，返回内部副本 entry（不写 prefs、不通知 native）。
   /// 持久化交给后续 [setAudioSourceConfigs]。
@@ -15934,13 +15966,8 @@ class AppModel
     await _localAudioManager.bindForNativeHandler();
   }
 
-  Future<bool> isLocalAudioDbAvailable(String storedPath) async {
-    final String resolved = LocalAudioManager.resolveInternalPath(
-      storedPath,
-      databaseDirectory.path,
-    );
-    return File(resolved).exists();
-  }
+  /// 登记里的 [path]（偏好读边界已解析成本机路径）在本机有没有文件。
+  Future<bool> isLocalAudioDbAvailable(String path) => File(path).exists();
 
   /// 枚举一个本地音频库内的全部子来源名（用于「编辑来源」对话框）。
   Future<List<String>> listLocalAudioSources(String path) =>
@@ -16000,10 +16027,7 @@ class AppModel
       final String? id = available
           ? await resolveLocalAudioContentId(
               LocalAudioDbEntry(
-                path: LocalAudioManager.resolveInternalPath(
-                  stored,
-                  databaseDirectory.path,
-                ),
+                path: stored,
                 displayName: s.displayLabel,
                 contentId: storedId,
               ),

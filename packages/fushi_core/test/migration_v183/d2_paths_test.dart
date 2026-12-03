@@ -56,7 +56,9 @@ void main() {
         ...tables,
         kD2PreferencesSegmentId,
         kD2ProfileSettingsSegmentId,
+        kD2LegacyRootLedgerSegmentId,
       });
+      expect(ids.last, kD2LegacyRootLedgerSegmentId, reason: '台账要等全部换算用完才删');
     });
   });
 
@@ -454,10 +456,12 @@ void main() {
       );
       expect(v['game.exe'], 'fushi-src://4/VN/vn.exe');
       expect(v['game.cover'], 'fushi-root://documents/game_covers/g-1.jpg');
+      // 下载根只覆盖随根搬走的域（manga / music）；torrent 落点在下载根下也存原处的
+      // 绝对路径——改下载根时 torrent 从不搬（TODO-1961），行跟着根走就分家了。
       expect(
         v['dl.observed'],
-        'fushi-root://downloads/Show',
-        reason: '下载根 = 偏好 download_save_root 定义的根',
+        r'fushi-ext:D:\Downloads\Fushi\Show',
+        reason: '下载根作用域外（torrent 分类目录）是外部路径',
       );
       expect(v['dl.final'], 'fushi-src://1/Show/S01E01.mkv');
       expect(v['track'], 'fushi-src://3/Album/01.flac');
@@ -531,6 +535,31 @@ void main() {
           kD2ProfileSettingsSegmentId,
         ]),
       );
+    });
+
+    test('V182TopLevelRelocation 只认同根、顶层、名字匹配的值', () {
+      final V182TopLevelRelocation relocation = V182TopLevelRelocation(
+        root: StorageRootId.support,
+        names: RegExp(r'^local_audio_\d+\.db$'),
+        directory: 'local_audio',
+      );
+      expect(
+        relocation.relocate(
+          StoredPath.inRoot(StorageRootId.support, 'local_audio_1.db'),
+        ),
+        StoredPath.inRoot(
+          StorageRootId.support,
+          'local_audio/local_audio_1.db',
+        ),
+      );
+      for (final StoredPath untouched in <StoredPath>[
+        StoredPath.inRoot(StorageRootId.support, 'x/local_audio_1.db'),
+        StoredPath.inRoot(StorageRootId.documents, 'local_audio_1.db'),
+        StoredPath.inRoot(StorageRootId.support, 'fushi.db'),
+        StoredPath.external(r'D:\x\local_audio_1.db'),
+      ]) {
+        expect(relocation.relocate(untouched), untouched);
+      }
     });
 
     test('Android：两种包路径别名归一、content:// 原样', () async {
@@ -650,6 +679,16 @@ void main() {
               "SELECT cover_path FROM video_books WHERE book_uid = '$bookUid'",
         })['cover'],
         'fushi-root://documents/video_covers/ledger.jpg',
+      );
+      // 台账只为这一次换算服务：换算完由 d2/legacy_root_ledger 删掉（运行期不再写它）。
+      expect(
+        _readValues(dbPath, <String, String>{
+          'n':
+              "SELECT CAST(COUNT(*) AS TEXT) FROM preferences "
+              "WHERE key IN ('sandbox_last_documents_root', "
+              "'sandbox_last_support_root')",
+        })['n'],
+        '0',
       );
     });
 

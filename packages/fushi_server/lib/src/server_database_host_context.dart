@@ -35,7 +35,8 @@ StorageRootTable serverStorageRoots(ServerPaths paths) =>
 ///
 /// 根表惰性解析（[DatabaseHostContext.resolveRoots]，只有 v183 改写路径的段才调），给的是
 /// **v182 布局**的根（[serverV182MigrationRoots]）：要升级的库只可能是旧版写的，路径指向
-/// 旧布局；宿主步骤 `d2/layout_server` 在开库之后才把目录搬到当前布局。
+/// 旧布局；宿主步骤 `d2/layout_server` 在开库之后才把目录搬到当前布局。support 顶层的本地
+/// 发音库副本同样由该步骤连值（`apply`，与账本同一个事务）带文件（`finish`）一起搬。
 DatabaseHostContext serverDatabaseHostContext(ServerPaths paths) =>
     DatabaseHostContext(
       resolveRoots: () async => serverV182MigrationRoots(

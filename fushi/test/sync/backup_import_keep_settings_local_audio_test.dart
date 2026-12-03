@@ -67,8 +67,14 @@ void main() {
       final String srcDbDir = p.join(src.path, 'db');
       Directory(srcDbDir).createSync(recursive: true);
       // Internal-copy name so import re-homes it by filename onto this device.
-      final String laPath = p.join(srcDbDir, 'local_audio_777.db');
-      await File(laPath).writeAsString('FORVO-DB-BYTES');
+      final String laPath = p.join(
+        srcDbDir,
+        'local_audio',
+        'local_audio_777.db',
+      );
+      await (File(
+        laPath,
+      )..parent.createSync(recursive: true)).writeAsString('FORVO-DB-BYTES');
       registerTestStorageRoots(documents: src.path, support: srcDbDir);
 
       final FushiDatabase srcDb = FushiDatabase.forTestingDirectory(
@@ -115,6 +121,7 @@ void main() {
       await srcDb.close();
 
       // ── Overwrite import KEEPING this device's settings (DB already closed). ──
+      // 按生产装配：本机 support 根就是恢复目标的数据库目录。
       registerTestStorageRoots(documents: dst.path, support: dstDbDir);
       await BackupRestoreService.restoreBackup(
         dbDirectory: dstDbDir,
@@ -158,7 +165,14 @@ void main() {
       expect((dbs.single as Map)['displayName'], '声優');
       // And the .db FILE crossed over + the stored path was re-homed onto this device.
       final String homedPath = (dbs.single as Map)['path'] as String;
-      expect(homedPath, startsWith(dstDbDir));
+      expect(
+        p.equals(
+          homedPath,
+          p.join(dstDbDir, 'local_audio', 'local_audio_777.db'),
+        ),
+        isTrue,
+        reason: homedPath,
+      );
       expect(File(homedPath).existsSync(), isTrue);
     },
   );

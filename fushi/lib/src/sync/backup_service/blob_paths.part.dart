@@ -59,12 +59,17 @@ final class _BackupBlobPaths {
 /// 定义的根、同一份旧容器提示）换成库内路径，与行里改写出的值逐字节相同；格式 1 不记下载根
 /// 漫画，按包里实际带着的 `download_manga/<bookKey>/` 认那几本书的 `extract_dir`。
 ///
+/// 格式 1 包内库的本地发音库登记按 v182 → v183 同一份换算改到库目录
+/// （[V182LocalAudioCopies]：包里带着或本机 [supportDirectory] 已有这份副本就指库目录里的它；
+/// 包里的副本之后直接解进库目录，值与文件一起落地）。格式 2 的包是 v183 写的，值已是库内形态。
+///
 /// 随包散文件的清单（键与包内路径）在这里一次校验完：坏键、越界的包内路径整包拒绝
 /// （[FormatException]）。迁移失败照常抛。调用方在任何破坏性动作之前调，抛了本机什么都没动。
 Future<_BackupBlobPaths> _migrateBackupBlob({
   required String dbPath,
   required BackupMeta? meta,
   required Archive archive,
+  required String supportDirectory,
 }) async {
   final StorageRootTable sourceRoots =
       meta?.sourceRoots ?? StorageRootTable.none;
@@ -84,6 +89,10 @@ Future<_BackupBlobPaths> _migrateBackupBlob({
         packed[StoredPath.parse(e.key)] = _checkedPackedArchivePath(e.value);
       }
     } else {
+      await V182LocalAudioCopies.scan(
+        Directory(supportDirectory),
+        incoming: _archiveLocalAudioCopyNames(archive),
+      ).rewritePrefRows(db);
       final StoredPathMapper mapper = buildStoredPathMapper(
         sourceRoots,
         defined,
@@ -113,6 +122,17 @@ Future<_BackupBlobPaths> _migrateBackupBlob({
     await db.close();
   }
 }
+
+/// 包里带着的本地发音库副本名（`localAudio/<名>`，只认库文件本身 [kLocalAudioCopyDbName]）。
+Set<String> _archiveLocalAudioCopyNames(Archive archive) => <String>{
+  for (final ArchiveFile f in archive.files)
+    if (f.isFile)
+      if (f.name.replaceAll(r'\', '/') case final String name
+          when name.startsWith('$_localAudioPrefix/'))
+        if (name.substring(_localAudioPrefix.length + 1) case final String base
+            when kLocalAudioCopyDbName.hasMatch(base))
+          base,
+};
 
 /// 包里带着书目录的下载根漫画（`download_manga/<bookKey>/…` 的 bookKey）。
 Set<String> _archiveDownloadMangaBookKeys(Archive archive) => <String>{

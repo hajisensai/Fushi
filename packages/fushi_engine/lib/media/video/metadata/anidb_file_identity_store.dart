@@ -22,7 +22,10 @@ class AnidbFileIdentityRecord {
   final String ed2k;
   final int size;
   final AnidbFileIdentity? identity;
-  final String? filePath;
+
+  /// 最近一次见到这份内容的文件（逻辑路径，附属提示）。存取都是库里的原值：记录读出来再
+  /// 写回（补集信息）不经本机路径绕一圈，本机解析不了的路径不会被抹掉（BUG-5812）。
+  final StoredPath? filePath;
   final DateTime? fileModifiedAt;
   final DateTime resolvedAt;
 
@@ -192,7 +195,7 @@ class AnidbFileIdentityDatabaseStore implements AnidbFileIdentityStore {
         isDeprecated: Value(identity?.isDeprecated ?? false),
         fileState: Value(identity?.fileState ?? 0),
         animeType: Value(identity?.animeType ?? ''),
-        filePath: Value(rootRegistry.toStoredNullable(record.filePath)),
+        filePath: Value(record.filePath),
         fileModifiedAt: Value(record.fileModifiedAt?.millisecondsSinceEpoch),
         missAttempts: Value(identity == null ? record.missAttempts : 0),
         resolvedAt: Value(record.resolvedAt.millisecondsSinceEpoch),
@@ -232,7 +235,7 @@ class AnidbFileIdentityDatabaseStore implements AnidbFileIdentityStore {
               fileState: row.fileState,
               animeType: row.animeType,
             ),
-      filePath: rootRegistry.tryResolveNullable(row.filePath),
+      filePath: row.filePath,
       fileModifiedAt: row.fileModifiedAt == null
           ? null
           : DateTime.fromMillisecondsSinceEpoch(row.fileModifiedAt!),
