@@ -510,17 +510,16 @@ struct FushiWidgetSnapshot: Decodable {
     return dates.sorted()
   }
 
-  func label(_ key: String, _ fallback: String) -> String {
-    if let value = labels[key], !value.isEmpty { return value }
-    return fallback
-  }
+  func label(_ key: String) -> String { fushiWidgetLabel(key, in: labels) }
+
+  func kindLabel(_ kind: String) -> String { fushiWidgetKindLabel(kind, in: labels) }
 
   /// 模块关着 = false；快照没带该键时按开着处理。
   func moduleEnabled(_ key: String) -> Bool { modules[key] ?? true }
 
   /// 隐私开关打开时标题换成种类名（与 Android 同口径）。
   func displayTitle(_ media: Media) -> String {
-    privacy.hideTitles ? label("kind_\(media.kind)", media.kind) : media.title
+    privacy.hideTitles ? kindLabel(media.kind) : media.title
   }
 
   /// 「今日一词」：按统计日在最近的词里轮换（同一天固定同一个词）。
@@ -602,3 +601,115 @@ extension KeyedDecodingContainer where K == AnyKey {
     (try? decodeIfPresent(Bool.self, forKey: AnyKey(key))) ?? value
   }
 }
+
+/// 小组件文案：app 推来的（当前语言），否则 app 自己的英文（[fushiWidgetLabelFallbacks]，
+/// 例如 Fushi 还没运行过）。调用处不再各写一份英文兜底。
+func fushiWidgetLabel(_ key: String, in labels: [String: String]?) -> String {
+  if let value = labels?[key], !value.isEmpty { return value }
+  return fushiWidgetLabelFallbacks[key] ?? key
+}
+
+/// `kind_<kind>` 种类名；app 没有这个种类的文案时首字母大写显示（与 Android 同口径）。
+func fushiWidgetKindLabel(_ kind: String, in labels: [String: String]?) -> String {
+  let key = "kind_\(kind)"
+  if let value = labels?[key], !value.isEmpty { return value }
+  return fushiWidgetLabelFallbacks[key] ?? (kind.prefix(1).uppercased() + String(kind.dropFirst()))
+}
+
+/// app 对每个小组件文案键的英文（`lib/src/platform/widget_snapshot_labels.dart` 的
+/// `buildWidgetLabels()`），在 app 推来自己的文案前显示。生成的：
+/// test/platform/home_widgets/widget_native_text_guard_test.dart 重写下面这段
+/// （`FUSHI_WRITE_WIDGET_LABELS=1 flutter test <该文件>`），过期就红。
+// BEGIN GENERATED widget label fallbacks
+let fushiWidgetLabelFallbacks: [String: String] = [
+  "activeDays": "Active days",
+  "agoDays": "{n} d ago",
+  "agoHours": "{n} h ago",
+  "agoMinutes": "{n} min ago",
+  "agoNow": "Just now",
+  "allCaughtUp": "All caught up",
+  "ankiPermission": "AnkiDroid permission needed",
+  "books": "Books",
+  "continueEmpty": "Nothing in progress",
+  "dashboardTitle": "Today's immersion",
+  "downloadFailed": "Failed",
+  "downloadPaused": "Paused",
+  "downloadQueued": "Queued",
+  "downloadsActive": "{n} active",
+  "downloadsTitle": "Downloads",
+  "dueTomorrow": "Due tomorrow",
+  "games": "Games",
+  "goal": "Goal",
+  "goalsMore": "+{n} more",
+  "goalsTitle": "Daily goals",
+  "goalsTitleMixed": "Goals",
+  "kind_audiobook": "Audiobook",
+  "kind_book": "Books",
+  "kind_game": "Games",
+  "kind_manga": "Manga",
+  "kind_music": "Music",
+  "kind_video": "Video",
+  "listening": "Listening",
+  "longest": "Longest",
+  "lookUp": "Look up",
+  "lookup": "Lookup",
+  "lookupCamera": "Camera",
+  "lookupClipboard": "Clipboard",
+  "lookupHint": "Type or paste",
+  "manga": "Manga",
+  "next": "Next",
+  "nextWord": "Next word",
+  "noDownloads": "No active downloads",
+  "noGoals": "Set goals in Fushi",
+  "noVocab": "No vocabulary yet",
+  "nothingPlaying": "Nothing playing",
+  "nowPlaying": "Now playing",
+  "ofGoal": "of goal",
+  "onDeckEmpty": "Nothing in progress",
+  "onDeckNoServers": "No media servers",
+  "onDeckOff": "Server items are off: enable them in the media server settings",
+  "onDeckTitle": "On deck",
+  "openAnki": "Open AnkiDroid",
+  "openToRefresh": "Open Fushi to refresh",
+  "openToSetUp": "Open Fushi to set up",
+  "pause": "Pause",
+  "play": "Play",
+  "previous": "Previous",
+  "providerAnki": "AnkiDroid",
+  "providerFushi": "Fushi SRS",
+  "reading": "Reading",
+  "recent": "Recent",
+  "recentDays": "Last 35 days",
+  "recentHeatmapDays": "Last 112 days",
+  "resume": "Continue",
+  "review": "Review",
+  "reviewNow": "Review now",
+  "reviewedToday": "Reviewed today",
+  "settings": "Settings",
+  "skipBack": "Back {n} s",
+  "skipForward": "Forward {n} s",
+  "srsDone": "Done for today",
+  "srsDue": "Due",
+  "srsEtaHint": "Estimated time to finish",
+  "srsLearn": "Learning",
+  "srsNew": "New",
+  "srsOff": "Review is off",
+  "srsSetup": "Choose a review app",
+  "stats": "Statistics",
+  "streak": "Streak",
+  "streakDays": "days",
+  "streakSrs": "Review streak",
+  "thisMonth": "This month",
+  "today": "Today",
+  "updatedAgo": "Updated {age}",
+  "video": "Video",
+  "vocab": "Vocabulary",
+  "vocabTitle": "Vocabulary of the day",
+  "vsLastWeek": "vs last week",
+  "watching": "Watching",
+  "weekGoalDays": "Goal days",
+  "weekReviews": "Reviews",
+  "weekly": "This week",
+  "zeroTime": "0 min",
+]
+// END GENERATED widget label fallbacks

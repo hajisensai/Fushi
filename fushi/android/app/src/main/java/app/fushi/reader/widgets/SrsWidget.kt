@@ -45,17 +45,6 @@ import kotlinx.coroutines.withContext
 import java.text.NumberFormat
 import java.util.Locale
 
-/** Deep link that opens Fushi's own review queue. */
-private const val SRS_LINK = "fushi://widget/srs"
-
-/** English fallbacks for the snapshot labels, used before the app has pushed its i18n. */
-private const val SRS_DUE_FALLBACK = "Cards due"
-private const val SRS_DONE_FALLBACK = "All caught up"
-
-private fun WidgetSnapshot?.srsDueLabel(): String = this?.label("srsDue", SRS_DUE_FALLBACK) ?: SRS_DUE_FALLBACK
-
-private fun WidgetSnapshot?.srsDoneLabel(): String = this?.label("srsDone", SRS_DONE_FALLBACK) ?: SRS_DONE_FALLBACK
-
 // ---------------------------------------------------------------------------
 // AnkiDroid due counts, read live and natively (no Flutter involved)
 // ---------------------------------------------------------------------------
@@ -131,10 +120,10 @@ private fun ankiLaunchAction(context: Context, packageName: String): Action? {
 
 /** Action for a "review" entry given the snapshot's provider; null = no sensible action. */
 internal fun reviewAction(context: Context, s: WidgetSnapshot?): Action = when (s?.srsProvider) {
-    "fushi" -> openLink(context, SRS_LINK)
+    "fushi" -> openLink(context, WidgetLinks.SRS)
     "anki" -> ankiLaunchAction(context, s.ankiPackage.ifEmpty { AnkiDroidTarget.resolve(context)?.packageName.orEmpty() })
-        ?: openLink(context, "fushi://widget/settings/cards")
-    else -> openLink(context, "fushi://widget/settings/cards")
+        ?: openLink(context, WidgetLinks.SETTINGS_CARDS)
+    else -> openLink(context, WidgetLinks.SETTINGS_CARDS)
 }
 
 // ---------------------------------------------------------------------------
@@ -163,9 +152,9 @@ open class SrsWidget : FushiGlanceWidget() {
     override fun Content(context: Context, snapshot: WidgetSnapshot?, cfg: WidgetConfig) {
         if (snapshot == null) {
             if (sizeClass().compact) {
-                CompactMessage("Open Fushi", openLink(context, "fushi://widget/open"))
+                CompactMessage("Open Fushi", openLink(context, WidgetLinks.OPEN))
             } else {
-                SetupHint(null, "Open Fushi to set up this widget")
+                SetupHint(null)
             }
             return
         }
@@ -225,7 +214,7 @@ private fun StatRow(label: String, value: Int, accent: Boolean = false) {
 
 @Composable
 private fun CaughtUp(s: WidgetSnapshot?) = Text(
-    s.srsDoneLabel(),
+    s.label("srsDone"),
     maxLines = 2,
     style = TextStyle(color = GlanceTheme.colors.onSurface, fontSize = 18.sp, fontWeight = FontWeight.Bold),
 )
@@ -277,7 +266,7 @@ private fun CompactDue(s: WidgetSnapshot, due: Int, etaShort: String, etaLong: S
             if (due > 0) {
                 val text = compactCount(due)
                 val exact = NumberFormat.getIntegerInstance().format(due.toLong())
-                val dueLabel = s.srsDueLabel()
+                val dueLabel = s.label("srsDue")
                 Text(
                     text,
                     maxLines = 1,
@@ -302,7 +291,7 @@ private fun CompactDue(s: WidgetSnapshot, due: Int, etaShort: String, etaLong: S
                 )
                 Gap(2)
                 Text(
-                    s.srsDoneLabel(),
+                    s.label("srsDone"),
                     maxLines = 2,
                     style = TextStyle(
                         color = GlanceTheme.colors.onSurface,
@@ -318,7 +307,7 @@ private fun CompactDue(s: WidgetSnapshot, due: Int, etaShort: String, etaLong: S
 
 /** Accessibility text for an estimate: "<hint>: <long form>". */
 private fun etaDescription(s: WidgetSnapshot, etaShort: String, etaLong: String): String =
-    "${s.label("srsEtaHint", "Estimated time to finish")}: ${etaLong.ifEmpty { etaShort }}"
+    "${s.label("srsEtaHint")}: ${etaLong.ifEmpty { etaShort }}"
 
 /** Primary pill with a clock and the compact estimate; the clock is dropped in tight cells. */
 @Composable
@@ -394,44 +383,44 @@ private fun FushiSrs(context: Context, s: WidgetSnapshot) {
     val size = sizeClass()
     val due = s.srsDue
     if (size.compact) {
-        CompactDue(s, due, s.srsEtaShort, s.srsEtaLong, openLink(context, SRS_LINK))
+        CompactDue(s, due, s.srsEtaShort, s.srsEtaLong, openLink(context, WidgetLinks.SRS))
         return
     }
-    val updated = ageText(context, s)
-    WidgetRoot(url = SRS_LINK) {
+    val updated = ageText(s)
+    WidgetRoot(url = WidgetLinks.SRS) {
         Row(modifier = GlanceModifier.fillMaxSize()) {
             Column(modifier = GlanceModifier.defaultWeight().fillMaxHeight()) {
-                Label(s.withProfile(s.srsLabel.ifEmpty { s.srsDueLabel() }), GlanceTheme.colors.primary)
+                Label(s.withProfile(s.srsLabel.ifEmpty { s.label("srsDue") }), GlanceTheme.colors.primary)
                 Spacer(GlanceModifier.defaultWeight())
                 if (due > 0) {
                     BigNumber(due, size.large)
-                    Label(s.srsDueLabel(), size = 11)
+                    Label(s.label("srsDue"), size = 11)
                     if (s.srsEtaLong.isNotEmpty()) {
                         Gap(2)
                         EtaLine(s, s.srsEtaLong)
                     }
                     Gap(6)
-                    Chip(s.label("reviewNow", "Review now"))
+                    Chip(s.label("reviewNow"))
                 } else {
                     CaughtUp(s)
                 }
                 if (size.tall && updated.isNotEmpty() && !size.wide) {
                     Gap(4)
-                    Label(s.template("updatedAgo", "Updated {age}", "age" to updated), size = 10)
+                    Label(s.template("updatedAgo", "age" to updated), size = 10)
                 }
             }
             if (size.wide) {
                 Spacer(GlanceModifier.width(14.dp))
                 Column(modifier = GlanceModifier.defaultWeight().fillMaxHeight(), verticalAlignment = Alignment.CenterVertically) {
-                    StatRow(s.label("srsNew", "New"), s.srsNew)
-                    StatRow(s.label("srsLearn", "Learning"), s.srsLearn)
-                    StatRow(s.label("srsDue", "Review"), s.srsReview)
+                    StatRow(s.label("srsNew"), s.srsNew)
+                    StatRow(s.label("srsLearn"), s.srsLearn)
+                    StatRow(s.label("srsDue"), s.srsReview)
                     Gap(4)
-                    StatRow(s.label("reviewedToday", "Reviewed today"), s.srsReviewedToday, accent = true)
-                    if (size.tall) StatRow(s.label("dueTomorrow", "Due tomorrow"), s.srsDueTomorrow)
+                    StatRow(s.label("reviewedToday"), s.srsReviewedToday, accent = true)
+                    if (size.tall) StatRow(s.label("dueTomorrow"), s.srsDueTomorrow)
                     if (updated.isNotEmpty() && size.tall) {
                         Gap(4)
-                        Label(s.template("updatedAgo", "Updated {age}", "age" to updated), size = 10)
+                        Label(s.template("updatedAgo", "age" to updated), size = 10)
                     }
                 }
             }
@@ -451,16 +440,16 @@ private fun AnkiSrs(context: Context, s: WidgetSnapshot, anki: AnkiDue?) {
         AnkiDue.Status.OK -> {
             val launch = ankiLaunchAction(context, anki.packageName)
             // Launching is handled natively; with no launch intent the tap opens card settings.
-            WidgetRootAction(launch ?: openLink(context, "fushi://widget/settings/cards")) {
+            WidgetRootAction(launch ?: openLink(context, WidgetLinks.SETTINGS_CARDS)) {
                 Row(modifier = GlanceModifier.fillMaxSize()) {
                     Column(modifier = GlanceModifier.defaultWeight().fillMaxHeight()) {
                         Label(title, GlanceTheme.colors.primary)
                         Spacer(GlanceModifier.defaultWeight())
                         if (anki.total > 0) {
                             BigNumber(anki.total, size.large)
-                            Label(s.srsDueLabel(), size = 11)
+                            Label(s.label("srsDue"), size = 11)
                             Gap(6)
-                            Chip(s.label("openAnki", context.getString(R.string.widget_anki_open)))
+                            Chip(s.label("openAnki"))
                         } else {
                             CaughtUp(s)
                         }
@@ -468,23 +457,23 @@ private fun AnkiSrs(context: Context, s: WidgetSnapshot, anki: AnkiDue?) {
                     if (size.wide) {
                         Spacer(GlanceModifier.width(14.dp))
                         Column(modifier = GlanceModifier.defaultWeight().fillMaxHeight(), verticalAlignment = Alignment.CenterVertically) {
-                            StatRow(s.label("srsLearn", "Learning"), anki.learn)
-                            StatRow(s.label("srsDue", "Review"), anki.review)
-                            StatRow(s.label("srsNew", "New"), anki.new)
+                            StatRow(s.label("srsLearn"), anki.learn)
+                            StatRow(s.label("srsDue"), anki.review)
+                            StatRow(s.label("srsNew"), anki.new)
                         }
                     }
                 }
             }
         }
-        AnkiDue.Status.NOT_INSTALLED -> MessageState(title, context.getString(R.string.widget_anki_missing), null, "fushi://widget/settings/cards", context)
+        AnkiDue.Status.NOT_INSTALLED -> MessageState(title, context.getString(R.string.widget_anki_missing), null, WidgetLinks.SETTINGS_CARDS, context)
         AnkiDue.Status.NO_PERMISSION -> MessageState(
             title,
-            s.label("ankiPermission", context.getString(R.string.widget_anki_permission)),
+            s.label("ankiPermission"),
             null,
-            "fushi://widget/settings/cards",
+            WidgetLinks.SETTINGS_CARDS,
             context,
         )
-        else -> MessageState(title, context.getString(R.string.widget_anki_unavailable), null, "fushi://widget/settings/cards", context)
+        else -> MessageState(title, context.getString(R.string.widget_anki_unavailable), null, WidgetLinks.SETTINGS_CARDS, context)
     }
 }
 
@@ -494,7 +483,7 @@ private fun AnkiSrs(context: Context, s: WidgetSnapshot, anki: AnkiDue?) {
  */
 @Composable
 private fun CompactAnki(context: Context, s: WidgetSnapshot, anki: AnkiDue?) {
-    val settings = openLink(context, "fushi://widget/settings/cards")
+    val settings = openLink(context, WidgetLinks.SETTINGS_CARDS)
     when (anki?.status) {
         AnkiDue.Status.OK ->
             CompactDue(s, anki.total, "", "", ankiLaunchAction(context, anki.packageName) ?: settings)
@@ -508,14 +497,14 @@ private fun CompactAnki(context: Context, s: WidgetSnapshot, anki: AnkiDue?) {
 private fun NoneSrs(s: WidgetSnapshot) {
     val context = androidx.glance.LocalContext.current
     if (sizeClass().compact) {
-        CompactMessage(s.label("srsSetup", "Choose a review app"), openLink(context, "fushi://widget/settings/cards"))
+        CompactMessage(s.label("srsSetup"), openLink(context, WidgetLinks.SETTINGS_CARDS))
         return
     }
     MessageState(
-        s.srsDueLabel(),
-        s.label("srsSetup", "Choose a review app"),
+        s.label("srsDue"),
+        s.label("srsSetup"),
         null,
-        "fushi://widget/settings/cards",
+        WidgetLinks.SETTINGS_CARDS,
         context,
     )
 }

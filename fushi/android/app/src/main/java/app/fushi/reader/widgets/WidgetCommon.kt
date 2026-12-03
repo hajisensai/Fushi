@@ -114,17 +114,17 @@ internal fun glyphOf(title: String): String =
     if (title.isEmpty()) "" else String(Character.toChars(title.codePointAt(0)))
 
 /**
- * "just now" / "5 min ago" / "3 h ago" / "2 d ago": Dart-localized templates from the snapshot
- * (`agoNow` / `agoMinutes` / `agoHours` / `agoDays`), native string resources as fallback.
+ * "Just now" / "5 min ago" / "3 h ago" / "2 d ago": Dart-localized templates from the snapshot
+ * (`agoNow` / `agoMinutes` / `agoHours` / `agoDays`), filled at render time.
  */
-internal fun ageText(context: Context, s: WidgetSnapshot): String {
+internal fun ageText(s: WidgetSnapshot): String {
     if (s.generatedAt <= 0) return ""
     val minutes = ((System.currentTimeMillis() - s.generatedAt) / 60_000L).coerceAtLeast(0)
     return when {
-        minutes < 1 -> s.label("agoNow", context.getString(app.fushi.reader.R.string.widget_age_now))
-        minutes < 60 -> s.template("agoMinutes", context.getString(app.fushi.reader.R.string.widget_age_minutes, minutes.toInt()), "n" to minutes.toString())
-        minutes < 24 * 60 -> s.template("agoHours", context.getString(app.fushi.reader.R.string.widget_age_hours, (minutes / 60).toInt()), "n" to (minutes / 60).toString())
-        else -> s.template("agoDays", context.getString(app.fushi.reader.R.string.widget_age_days, (minutes / (24 * 60)).toInt()), "n" to (minutes / (24 * 60)).toString())
+        minutes < 1 -> s.label("agoNow")
+        minutes < 60 -> s.template("agoMinutes", "n" to minutes.toString())
+        minutes < 24 * 60 -> s.template("agoHours", "n" to (minutes / 60).toString())
+        else -> s.template("agoDays", "n" to (minutes / (24 * 60)).toString())
     }
 }
 
@@ -369,15 +369,21 @@ internal fun Cover(media: WidgetMedia, bitmap: Bitmap?, modifier: GlanceModifier
 }
 
 /**
- * Generic "open Fushi" hint. With a [snapshot] the localized `openToSetUp` label wins over
- * [fallback]; pass `null` to show a specific (already localized) empty-state message verbatim.
+ * Generic "open Fushi" hint: the localized `openToSetUp` label. Before the app has pushed any
+ * snapshot ([snapshot] null) a widget may show its own more specific [preLaunch] text instead.
  */
 @Composable
-internal fun SetupHint(snapshot: WidgetSnapshot?, fallback: String, url: String = "fushi://widget/open") {
+internal fun SetupHint(snapshot: WidgetSnapshot?, preLaunch: String? = null, url: String = WidgetLinks.OPEN) {
+    MessageHint(if (snapshot == null && preLaunch != null) preLaunch else snapshot.label("openToSetUp"), url)
+}
+
+/** A widget-filling empty-state [message] (already localized), tapping through to [url]. */
+@Composable
+internal fun MessageHint(message: String, url: String = WidgetLinks.OPEN) {
     WidgetRoot(url = url) {
         Column(modifier = GlanceModifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
             Text(
-                snapshot?.label("openToSetUp", fallback) ?: fallback,
+                message,
                 maxLines = 4,
                 style = TextStyle(color = GlanceTheme.colors.onSurfaceVariant, fontSize = 13.sp),
             )
@@ -387,7 +393,7 @@ internal fun SetupHint(snapshot: WidgetSnapshot?, fallback: String, url: String 
 
 @Composable
 internal fun StaleHint(snapshot: WidgetSnapshot) {
-    Label(snapshot.label("openToRefresh", "Open Fushi to refresh"), GlanceTheme.colors.error, size = 11)
+    Label(snapshot.label("openToRefresh"), GlanceTheme.colors.error, size = 11)
 }
 
 /** A progress ring drawn with Canvas (Glance has no arc primitive), tinted with theme colors. */
