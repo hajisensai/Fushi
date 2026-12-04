@@ -12587,6 +12587,8 @@
   "stat_vs_prev": "vs vorige 14d",
   "stat_week_past": "Afgelopen week",
   "stat_weighted_avg_speed": "Weighted Avg",
+  "stats_wrapped_failed": "Couldn't open your year in review",
+  "stats_wrapped_preparing": "Preparing your year in review…",
   "status_monitor_copy": "De laatste 2 minuten kopiëren",
   "status_monitor_corner_bottom_left": "Linksonder",
   "status_monitor_corner_bottom_right": "Rechtsonder",

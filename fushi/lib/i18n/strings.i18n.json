@@ -12587,6 +12587,8 @@
   "stat_vs_prev": "vs prev 14d",
   "stat_week_past": "Past week",
   "stat_weighted_avg_speed": "Weighted avg",
+  "stats_wrapped_failed": "Couldn't open your year in review",
+  "stats_wrapped_preparing": "Preparing your year in review…",
   "status_monitor_copy": "Copy the last 2 minutes",
   "status_monitor_corner_bottom_left": "Bottom left",
   "status_monitor_corner_bottom_right": "Bottom right",

@@ -12587,6 +12587,8 @@
   "stat_vs_prev": "önceki 14g ile karş.",
   "stat_week_past": "Geçen hafta",
   "stat_weighted_avg_speed": "Weighted Avg",
+  "stats_wrapped_failed": "Couldn't open your year in review",
+  "stats_wrapped_preparing": "Preparing your year in review…",
   "status_monitor_copy": "Son 2 dakikayı kopyala",
   "status_monitor_corner_bottom_left": "Sol alt",
   "status_monitor_corner_bottom_right": "Sağ alt",

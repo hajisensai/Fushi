@@ -12587,6 +12587,8 @@
   "stat_vs_prev": "前14日比",
   "stat_week_past": "過去1週間",
   "stat_weighted_avg_speed": "Weighted Avg",
+  "stats_wrapped_failed": "Couldn't open your year in review",
+  "stats_wrapped_preparing": "Preparing your year in review…",
   "status_monitor_copy": "直近 2 分間をコピー",
   "status_monitor_corner_bottom_left": "左下",
   "status_monitor_corner_bottom_right": "右下",
