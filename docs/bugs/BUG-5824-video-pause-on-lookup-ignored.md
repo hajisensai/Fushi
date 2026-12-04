@@ -13,4 +13,5 @@
   - `fushi/test/sync/video_remote_host_test.dart`：开关关着查词不暂停、关闭不发命令；开关关着先试听再关闭，回到试听前位置并续播。
   - `fushi/test/media/playback/playback_hold_set_guard_test.dart`：查词类来源（lookup / companionLookup / remoteLookup / desktopLyricsLookup）不许把 `pause` 写死成 `true`（唯一例外 `_borrowPlayback` 登记了理由）；每个查词入口把对应开关传进 `acquire`。
   - `video_lookup_resume_static_test.dart` / `companion_lookup_pause_wiring_test.dart`：视频页入口带开关，选词光标明写 `pause: true`。
-- **备注**：「查词后从句首重播」（`restartSentenceAfterLookup`）视频侧同样没接，属于新增行为，另作提议，不在本修复范围。视频页面无法 headless 运行，视频页 / 网页视频页的接线只有源码守卫，未在真机复测。
+- **验证**：Windows 真机探针 `fushi/integration_test/video_pause_on_lookup_setting_itest.dart`（真 media_kit + 真 WebView2 弹窗，隔离数据根），exit 0、1 项执行通过：开关关 → 弹窗开着播放头 2800→4800 ms 继续走、词条正常画出，Esc 后照常播；开关开 → 播放头 2000→2000 ms 停住，Esc 后续播。
+- **备注**：「查词后从句首重播」（`restartSentenceAfterLookup`）视频侧同样没接，属于新增行为，另作提议，不在本修复范围。网页视频页与手机遥控的视频端未做真机复测（前者有源码守卫，后者有行为测试）。
