@@ -215,7 +215,8 @@
 | 第 1 批其余与拍板后续 | #4632、#4636 复审通过，在第二批合并里验证；#4631、#4628、#4637～#4640 第四轮返修中，见 §10 |
 | i18n 拆分（P5） | 等第 1 批的 PR 合完再做，避免与它们的 i18n 改动冲突 |
 | 第 2 批 | 已并入：C2 相关的 AI 作废 wire（#4664）、K1 / K3 / K4（#4671）、A3 / A4（#4681）、D4 / D5（#4674），见 §13；B1 / B4 / B6（#4672）、C2 + C5（#4668）、H2 / H4 / H6（#4676）、J1～J3（#4679）、F2～F4（#4680）第九轮返修中 |
-| 第 3、4 批 | 未开始（第 2 批合完后开工，第 3 批合成一次迁移） |
+| 第 3 批 | 6 条流已并入 `integration/batch3`（`e4bff50a7a`），收口中：合 develop、全量验证、开整批 PR |
+| 第 4 批 | 第一轮各上帝对象拆出第一块，见 §14；G6 直接进 develop；剩余块排第二轮 |
 
 ## 6. 第 0 批的结论与遗留
 
@@ -457,3 +458,18 @@
 | drift 后台 isolate 未关库泄漏 | BUG-5649 |
 | 只改 lib、不改 Windows 专属测试文件的 PR 不开 windows job；逐用例 `testOn: 'windows'` 的用例在 CI 上零执行；FAT / exFAT / 网络盘上退回 `File.rename` 未实测 | BUG-5651 遗留 |
 | 第 13 批 fushi_server 过载那轮出现的另一个 serve 进程来源 | 未查到，重跑未复现 |
+
+## 14. 第 4 批第一轮（2026-12-04 ～ 12-05）
+
+流程收紧：每条流一次复审、至多一次返修，不再复审（用户 2026-12-04 嫌额度与速度）。
+
+| 流 | PR | 结果 | 剩余（第二轮） |
+|---|---|---|---|
+| F7 AppModel | #4883 → batch4 `d93e341e0a` | 抽出五个域服务的 Provider，直取存量（292 文件 / 2437 处）用 `app_model_domain_access_baseline.tsv` 棘轮冻住 | 方案表其余 12 个服务；直取存量随 F3 清零；BUG-5848 |
+| G6 阅读器 State | #4877（base=develop） | 拆出 `ReaderStudyClockController`、`ReaderChapterContentCache`；G1～G5 只在 develop，故直接合 develop | 其余 9 块（cue 集、有声书绑定、歌词、视口、翻页、选区、制卡、开书会话、面板）；阅读计时与 `StudyClockRunGate` 两套判据合一属行为口径，另议 |
+| H7 视频页 | #4878 → batch4 `e5f91f7ada` | `VideoPlaybackBackend` 每后端一实现（第一步） | 第二步 BUG-5839：字幕存取策略、网页档控制器、其余 172 处分支；依赖只在 develop 的 H3 |
+| L4 漫画页 State | #4879 → batch4 `3d74b234b8` | 拆出分镜导航、学习会话、进度记录 | OCR、查词制卡、输入、换章装载、全屏 chrome + 静态纯函数 5 块 |
+| N5 下载管线 | #4876 → batch4 `edb90fcf4e` | 按内容形态的特例分支收进策略对象，命名单一实现 | sealed `ReleasePayload` 落库 + 按阶段拆处理器 + 定向查询索引：要加列，并进第 3 批那次迁移（发版前只一次） |
+| O2 皮肤分支 | #4875 → batch4 `3b20e51c85` | 一部分收进组件，`skin_branch_leak_ratchet` 棘轮 | 功能页约 181 文件 / 457 处按目录逐页收；阅读器 / 视频 / 漫画三页 147 处等对应拆分完成；`theme_notifier.dart` 34 处要先把判据源头挪进 `utils/adaptive` |
+
+**基线问题**：`integration/batch3` / `batch4` 起点比 develop 落后约 1230 个提交，G1～G5、H3 只在 develop 上。第二轮不在旧基线上继续：第 3 批、第 4 批先各自合 develop 一次后开整批 PR 合入，第二轮从新的 develop 另开集成分支。
