@@ -66,9 +66,12 @@ final class V182LocalAudioCopies {
   );
 
   /// 把 [db] 里两张偏好表（`preferences` / `profile_settings`）的本地发音库登记
-  /// （[kLocalAudioPathPrefKeys]，形态取库的偏好登记表）逐个路径 [relocate]。返回改了几行。
-  /// 调用方负责事务（宿主步骤在账本事务里调）。
-  Future<int> rewritePrefRows(FushiDatabase db) async {
+  /// （[kLocalAudioPathPrefKeys]，形态取库的偏好登记表）逐个路径 [relocate]。返回改了几行、
+  /// 几行解不开（[rewritePathPrefTables]；宿主步骤记进账本 `detail_json`）。调用方负责事务
+  /// （宿主步骤在账本事务里调）。
+  Future<({int rewritten, int undecodable})> rewritePrefRows(
+    FushiDatabase db,
+  ) async {
     final Map<String, PathValueShape> shapes = <String, PathValueShape>{
       for (final MapEntry<String, PathValueShape> e in pathPrefShapesOf(
         db.prefRegistry,
@@ -76,17 +79,12 @@ final class V182LocalAudioCopies {
         if (kLocalAudioPathPrefKeys.contains(e.key)) e.key: e.value,
     };
     final PathElementMapper elements = MappingStoredPathElements(relocate);
-    int rewritten = 0;
-    for (final PathPrefTable table in PathPrefTable.values) {
-      rewritten += (await rewritePathPrefRows(
-        db,
-        table,
-        shapes,
-        elementsFor: (PathValueShape _) => elements,
-        live: true,
-      )).rewritten;
-    }
-    return rewritten;
+    return rewritePathPrefTables(
+      db,
+      shapes,
+      elementsFor: (PathValueShape _) => elements,
+      live: true,
+    );
   }
 
   /// 本机绝对路径形态的 [relocate]（旧包导入时偏好已按本机形态读出）：判根 → 换算 → 解析回

@@ -3,8 +3,6 @@ import 'dart:io';
 
 import 'package:archive/archive_io.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:fushi/src/prefs/fushi_pref_registry.dart';
-import 'package:fushi/src/storage/app_database_host_context.dart';
 import 'package:fushi/src/storage/app_storage_areas.dart';
 import 'package:fushi/src/sync/backup_service.dart';
 import 'package:fushi_core/fushi_core.dart';
@@ -22,9 +20,8 @@ import 'temp_dir_cleanup.dart';
 /// v183（路径变逻辑路径，`fushi-root://` 换设备原样解析）、随包视频只改引用它的值、
 /// `fushi-src://` 的来源 id 换成本机库的。fixture 是 `fushi_core` v183 迁移夹具同一份。
 ///
-/// 第 3 批各段落齐前生产开库上下文拒绝升级真实 v182 库（`Batch3IncompleteError`），包内库
-/// 用测试开库上下文（未落地的段按空操作）开，根表与旧容器提示仍是生产的
-/// （[BackupRestoreService.debugBackupBlobHostContext]）。
+/// 包内库走生产开库工厂 `AppDatabaseHostContexts.backupBlob`（根表是清单记的源设备根），
+/// 没有测试替换：工厂的根表或旧容器提示写错，这里直接红。
 final File _v182Fixture = File(
   p.join(
     '..',
@@ -54,16 +51,9 @@ void main() {
     Directory(dstSupport).createSync(recursive: true);
     Directory(dstVideos).createSync(recursive: true);
     registerTestStorageRoots(documents: dstDocuments, support: dstSupport);
-    BackupRestoreService.debugBackupBlobHostContext =
-        (StorageRootTable roots) => DatabaseHostContext.forTests(
-          resolveRoots: () async => roots,
-          prefRegistry: kFushiPrefRegistry,
-          legacyHints: AppDatabaseHostContexts.backupBlobLegacyHints,
-        );
   });
 
   tearDown(() async {
-    BackupRestoreService.debugBackupBlobHostContext = null;
     restoreEmptyTestStorageRoots();
     await cleanupTempDir(tmp);
   });
@@ -272,12 +262,25 @@ void main() {
     );
     expect(File(landedEpisode()).readAsStringSync(), 'EPISODE-2');
     final Map<String, Object?> video = rawRow(
-      'SELECT video_path, playlist_json FROM video_books WHERE book_uid = ?',
+      'SELECT video_path, cover_path, playlist_json FROM video_books '
+      'WHERE book_uid = ?',
       <Object?>['v-src-playlist'],
     );
     expect(
       video['video_path'],
       rootRegistry.toStored(landedEpisode()).encode(),
+    );
+    // BUG-5807：包内库按**源设备**根迁（`_migrateBackupBlob`），不是换进主库之后按本机根开库
+    // 才迁——按本机根判，源设备 documents（[_srcDocuments]）下的值只会落成 fushi-ext:。
+    expect(
+      video['cover_path'],
+      'fushi-root://documents/video_covers/v-src-playlist.jpg',
+    );
+    expect(
+      rawRow('SELECT extract_dir FROM epub_books WHERE book_key = ?', <Object?>[
+        'b-win-epub',
+      ])['extract_dir'],
+      'fushi-root://documents/books/b-win-epub/extracted',
     );
     final List<String> episodes = <String>[
       for (final Object? e
