@@ -333,6 +333,22 @@ E1（扫描器进引擎）还没做，所以本 PR 在 `fushi_engine` 建 `Sourc
 
 本批**不搬**、留在偏好表按 `state` 不抬版本号的键族：视频的逐条播放偏好（`video_remote_delay_` / `audio_track_` / `secondary_*`、`video_volume_`、`video_speed_`）以及 `tts_resume_`、`airing_calendar_`、`updates_last_check_`、`video_danmaku_episode/`、`music_lyric_coverage_`、`spread_match:`、`gal_*`。取舍见 §10 Q3。
 
+**F5b 盘点后留在偏好表的状态键族（集成方 2026-12-05 拍板采纳，拍板台 `design-b3-f5b-st-*`）**
+
+判据（逐族套用）：按**内容实体逐条增长**的状态（每条视频 / 每本书 / 每个游戏一行，条目越多键越多）才搬专用状态表——这类状态在 KV 表里没有外键、删不干净、备份和同步只能按键名猜归属；按**本机 / Profile / 来源 / 提供方**这类小集合计数的标记，条目数有上界、生命周期跟设备走，留在偏好表由登记表的策略（设备本地、凭据）管，不进 v183 迁移。今后新增状态键族照同一判据定去向，未写去向的族由 `fushi/test/prefs/state_pref_family_disposition_guard_test.dart` 拦下。单一真相源：`packages/fushi_core/lib/src/database/migrations/v183/state_family_dispositions.dart`。
+
+| 键族 | 去向 | 理由 |
+|---|---|---|
+| `<导入类型>/last_picked_file` | 留 | 一种导入类型一个键（有上界），值是本机外部路径，不挂内容实体 |
+| `mining_tts_fallback_voice::<profile>` | 留 | 按 Profile 停放的 TTS 兜底声音，设备本地，本质是设置 |
+| `music_scan_parser_revision::<source>` | 留 | 按来源的解析修订号，丢了只触发一次重解析，可重算 |
+| `srs_day_rollover_pending::<profile>` | 留 | 按 Profile 的待补写日界，一次性标记 |
+| `srs_day_rollover_seen::<profile>` | 留 | 按 Profile 最后采纳的日界修改记录 id |
+| `sync_online_library_peer:<device>` | 留 | 互联在线源条目清单信箱，按对端设备计数 |
+| `media_source_secret_<source>` | 留 | 来源凭据（不进备份 / 快照 / 同步）；挪进系统密钥库是另一件事 |
+| `<site>_book_series_merge_declined_v1` | 留 | 追番「不合并」名单，一个追踪站点一个键 |
+| `bookmarks_<旧 bookKey>` | **搬**（例外，确认做） | 遗留偏好书签按书逐条增长：v183 f5b/state 段一次并进 `bookmarks` 表、整族退役（PR #4805） |
+
 ### 3.6 H1 `VideoProgressStore`
 
 审计：video/video-progress-single-store（修正版：`ProgressPolicy` 按后端取门槛；completed 镜像一起收；读侧改调 store）。
