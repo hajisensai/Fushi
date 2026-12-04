@@ -10,7 +10,6 @@ import 'package:fushi_core/fushi_core.dart';
 
 import 'fake_asset_store.dart';
 import 'sync_orchestrator_test.dart' show FakeSyncBackend;
-import '../helpers/stored_playlist_fixture.dart';
 
 // BUG-619 re-report / TODO-1340: per-book metadata/cover files that spilled
 // directly into the sync root (from the old empty-title `ensureBookFolder('')`
@@ -287,10 +286,13 @@ void main() {
             title: Value('K-ON!'),
             videoPath: const Value<StoredPath?>(null),
             currentEpisode: Value(47),
+            // 库内原文带 v182 写下的逐集 positionMs：本地库的播放列表经清理一字不动。
             playlistJson: Value<List<StoredPlaylistEntry>?>(
-              storedPlaylist(<({String title, String path})>[
-                (title: 'ep47', path: '/ep47.mp4'),
-              ]),
+              StoredPlaylistConverter.decode(
+                '[{"title":"ep47",'
+                '"path":"${rootRegistry.toStored('/ep47.mp4').encode()}",'
+                '"positionMs":633174}]',
+              ),
             ),
           ),
         );
@@ -355,7 +357,10 @@ void main() {
         );
         expect(vb, isNotNull);
         expect(vb!.currentEpisode, 47);
-        expect(vb.playlistJson, contains('633174'));
+        expect(
+          StoredPlaylistConverter.encode(vb.playlistJson!),
+          contains('"positionMs":633174'),
+        );
       },
     );
   });
