@@ -369,7 +369,7 @@ sealed class _SrsRecoveryPlan {
         return _LegacySrsRecoveryPlan(plan);
       case final Map<Object?, Object?> plan:
         final Object? rollback = plan['rollback'];
-        final Object? profiles = plan['profiles'] ?? const <Object?>[];
+        final Object profiles = plan['profiles'] ?? const <Object?>[];
         if (rollback is! String || profiles is! List<Object?>) return null;
         final List<Map<String, String>> pending = <Map<String, String>>[];
         for (final Object? pr in profiles) {

@@ -3535,7 +3535,7 @@ final class _PendingRestoreMarker {
     if (srs == null) return null;
     final Object? mode = decoded['mode'];
     // 老形态（没有 `mode`）：整个对象就是偏好。
-    final Object? prefsRaw =
+    final Object prefsRaw =
         decoded['prefs'] ??
         (mode == null ? decoded : const <String, Object?>{});
     if (prefsRaw is! Map<String, Object?>) return null;
