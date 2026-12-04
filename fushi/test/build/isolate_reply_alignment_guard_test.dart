@@ -47,9 +47,6 @@ const Map<String, String> _kNotRequestReply = <String, String>{
   'fushi/lib/src/dictionary/dict_resource_materializer.dart#_materializeWorker':
       '逐目录「触读 1 字节」探测：回给宿主的本来就是每个目录的诊断文本（null = 可读），是结果不是'
       '失败信封；纯 Dart 文件 I/O，不碰原生库',
-  'packages/fushi_engine/lib/media/video/bluray/aacs_stream_relay.dart#_serve':
-      '有意脱敏：启动失败只回 AacsUnitDecryptException 原对象或「起不来」，路径、bearer URL、密钥'
-      '字节都不许跨 error / log 边界（见文件内注释）；它是一个流中继，不是请求 / 回信',
 };
 
 final Directory _repo = Directory.current.parent;
