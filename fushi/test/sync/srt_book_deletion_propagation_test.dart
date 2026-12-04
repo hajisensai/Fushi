@@ -98,7 +98,7 @@ void main() {
       expect(await srtTombstones(), isEmpty);
     });
 
-    test('磁盘清理抛异常时墓碑仍然写下去（墓碑必须排在所有磁盘操作之前）', () async {
+    test('磁盘尾活（原件删除的解析）抛异常时墓碑仍然写下去（墓碑必须排在所有磁盘操作之前）', () async {
       // 「同时删除本地文件」把一批会抛的磁盘操作塞进了删除链路（权限拒绝、网络盘
       // 掉线、Windows 句柄占用）。这些尾活一旦排在墓碑前面，一次失败就静默吞掉
       // 用户「从所有设备删除」的意图——而那正是本文件盯的那条契约。
@@ -107,7 +107,12 @@ void main() {
           throw const FileSystemException('boom');
 
       await expectLater(
-        repo.delete('srt/throws', propagateDeletion: true),
+        repo.delete(
+          'srt/throws',
+          propagateDeletion: true,
+          // 持久目录归回收器（BUG-5825），删除路径里剩下的磁盘尾活是原件删除。
+          deleteLocalFiles: true,
+        ),
         throwsA(isA<FileSystemException>()),
       );
 

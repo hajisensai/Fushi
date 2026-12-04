@@ -2224,11 +2224,19 @@ class AppModel
   void _startManagedFileKeeper(DatabaseSession session) {
     if (!debugManagedFileKeeperEnabled) return;
     session.own<ManagedFileKeeper>(
-      () => ManagedFileKeeper(
-        session.database,
-        areas: kAppStorageAreas.managedAreas,
-      )..start(),
-      (ManagedFileKeeper keeper) => keeper.stop(),
+      () {
+        final ManagedFileKeeper keeper = ManagedFileKeeper(
+          session.database,
+          areas: kAppStorageAreas.managedAreas,
+        )..start();
+        // 存储页的受管区域占用读这一代的账本（BUG-5818）。
+        StorageUsageService.shared.attachManagedLedger(keeper.storageView);
+        return keeper;
+      },
+      (ManagedFileKeeper keeper) {
+        StorageUsageService.shared.detachManagedLedger();
+        return keeper.stop();
+      },
       label: 'ManagedFileKeeper',
     );
   }

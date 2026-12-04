@@ -364,13 +364,15 @@ void main() {
           '"fushi-root://documents/audiobooks/s1/02.mp3"]',
     );
     await ledger.syncAll();
-    expect(await _refs(db), hasLength(2));
+    // 两个音频 + 按 uid 派生的持久目录（BUG-5825）。
+    expect(await _refs(db), hasLength(3));
     await db.customStatement(
       'UPDATE srt_books SET audio_paths_json = '
       '\'["fushi-root://documents/audiobooks/s1/02.mp3"]\' '
       "WHERE uid = 's1'",
     );
     expect(await _refs(db), <String>[
+      'srt_book_persist_dir:1->documents/${_home('s1')}',
       'srt_book:1->documents/audiobooks/s1/02.mp3',
     ]);
     expect(await _state(db, 'audiobooks/s1/01.mp3'), 'pending_delete');
@@ -625,6 +627,32 @@ void main() {
     expect(usage.files, 4, reason: 'd、e.mp3、f、g/02.mp3（g 待删，不再罩着它）');
     expect(usage.measuredBytes, 105);
     expect(usage.unmeasured, 1, reason: '只有 e.mp3 待测');
+  });
+
+  test('usageEntries：最外层在盘条目，目录里登记过的文件的属主并到目录上（存储页按属主聚合，BUG-5818）', () async {
+    await _audiobook(
+      db,
+      'B',
+      audioPaths: '["fushi-root://documents/${_home('B')}/01.mp3"]',
+    );
+    await _audiobook(db, 'Gone');
+    await ledger.drainIntake();
+    await db.customStatement(
+      "UPDATE managed_files SET bytes = 70 WHERE rel_path = ?",
+      <Object>[_home('B')],
+    );
+    await db.customStatement("DELETE FROM audiobooks WHERE book_key = 'Gone'");
+
+    final List<ManagedUsageEntry> entries = await ledger.usageEntries();
+    final ManagedUsageEntry home = entries.single;
+    expect(home.key, ManagedFileKey(StorageRootId.documents, _home('B')));
+    expect(home.areaId, 'audiobooks');
+    expect(home.isDir, isTrue);
+    expect(home.bytes, 70);
+    expect(home.owners, <ManagedFileOwner>{
+      (kind: ManagedFileOwnerKind.audiobookPersistDir, id: '1'),
+      (kind: ManagedFileOwnerKind.audiobook, id: '1'),
+    }, reason: '目录里的 01.mp3 不单列，它的属主并到持久目录上；待删的 Gone 不算');
   });
 
   test('discard：账本区域里没登记的路径以待删交给回收器；已在账本里的不动；区域外不归账本', () async {

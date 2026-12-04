@@ -154,6 +154,38 @@ final class ManagedLedgerSyncReport {
 /// 某区域在账本里的用量。
 typedef ManagedAreaUsage = ({int files, int measuredBytes, int unmeasured});
 
+/// 引用受管文件的一个属主：种类 + 属主主键的文本形态（`managed_file_refs.owner_id`，公式见
+/// [ManagedFileOwnerKind.ownerIdSql]）。
+typedef ManagedFileOwner = ({ManagedFileOwnerKind kind, String id});
+
+/// 账本里一条最外层的在盘条目（[ManagedFileLedger.usageEntries]，存储页的明细与总量，
+/// BUG-5818）。
+final class ManagedUsageEntry {
+  /// 见字段。
+  const ManagedUsageEntry({
+    required this.key,
+    required this.areaId,
+    required this.isDir,
+    required this.bytes,
+    required this.owners,
+  });
+
+  /// 条目的键。
+  final ManagedFileKey key;
+
+  /// 所在区域（`StorageArea.id`）。
+  final String areaId;
+
+  /// 目录型条目。
+  final bool isDir;
+
+  /// 整棵树的字节数；null = 还没对账测过（存储页显示「测量中」并唤醒对账）。
+  final int? bytes;
+
+  /// 引用它、或引用它里面登记过的文件的属主（目录的字节已含里面的文件，属主按目录聚合）。
+  final Set<ManagedFileOwner> owners;
+}
+
 /// 属主想登记的一个文件。
 final class _Wanted {
   const _Wanted(this.key, this.areaId, this.isDir);
@@ -995,6 +1027,52 @@ final class ManagedFileLedger {
           unmeasured: row.read<int>('u'),
         ),
     };
+  }
+
+  /// 最外层的在盘条目与它们的属主（存储页受管区域的明细与总量，BUG-5818）。与
+  /// [usageByArea] 同一个「最外层」口径，只取 `live`（`missing` 不在盘上，不占空间）；
+  /// 落在目录型条目里的文件的引用并到那个目录上。
+  Future<List<ManagedUsageEntry>> usageEntries() async {
+    final List<QueryRow> rows = await _db
+        .customSelect(
+          'SELECT f.root_id, f.rel_path, f.area_id, f.is_dir, f.bytes, '
+          'r.owner_kind, r.owner_id FROM managed_files f '
+          'LEFT JOIN managed_file_refs r ON r.root_id = f.root_id AND '
+          '(r.rel_path = f.rel_path OR (f.is_dir = 1 AND '
+          "substr(r.rel_path, 1, length(f.rel_path) + 1) = f.rel_path || '/')) "
+          "WHERE f.state = 'live' AND $_kTopLevelLiveSql "
+          'ORDER BY f.root_id, f.rel_path',
+          readsFrom: <ResultSetImplementation<dynamic, dynamic>>{
+            _db.managedFiles,
+            _db.managedFileRefs,
+          },
+        )
+        .get();
+    final Map<ManagedFileKey, ManagedUsageEntry> out =
+        <ManagedFileKey, ManagedUsageEntry>{};
+    for (final QueryRow row in rows) {
+      final StorageRootId? root = _rootOf(row.read<String>('root_id'));
+      if (root == null) continue;
+      final ManagedFileKey key = ManagedFileKey(
+        root,
+        row.read<String>('rel_path'),
+      );
+      final ManagedUsageEntry entry = out[key] ??= ManagedUsageEntry(
+        key: key,
+        areaId: row.read<String>('area_id'),
+        isDir: row.read<int>('is_dir') == 1,
+        bytes: row.readNullable<int>('bytes'),
+        owners: <ManagedFileOwner>{},
+      );
+      final String? kindName = row.readNullable<String>('owner_kind');
+      final ManagedFileOwnerKind? kind = kindName == null
+          ? null
+          : ManagedFileOwnerKind.fromSql(kindName);
+      if (kind != null) {
+        entry.owners.add((kind: kind, id: row.read<String>('owner_id')));
+      }
+    }
+    return out.values.toList();
   }
 
   void _notifyLedgerChanged() => _db.notifyUpdates(<TableUpdate>{

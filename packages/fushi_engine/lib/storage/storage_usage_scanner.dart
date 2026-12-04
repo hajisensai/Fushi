@@ -19,11 +19,17 @@
 ///
 /// 磁盘 IO 全部经 [StorageUsageHost.run] 放后台，且只补快照里缺的部分
 /// （`storage_usage_snapshot.dart`）；走树的实现只有 `storage_tree_walk.dart` 一份。
+///
+/// 受管文件账本登记的区域（[StorageUsageHost.ledger]，BUG-5818）不整树走盘：账本里最外层
+/// 条目的字节取账本记的（区域根的直接子项是账本条目时直接用它、认领路径是账本条目时也
+/// 一样），只有账本之外的子项（没登记的残留）才量；账本还没测过的条目按 0 计、类目记
+/// [StorageCategoryUsage.unmeasured] 并唤醒一次对账。
 library;
 
 import 'dart:io';
 
 import 'package:fushi_engine/foundation/storage_area.dart';
+import 'package:fushi_engine/storage/storage_ledger_view.dart';
 import 'package:fushi_engine/storage/storage_tree_walk.dart';
 import 'package:fushi_engine/storage/storage_usage.dart';
 import 'package:fushi_engine/storage/storage_usage_snapshot.dart';
@@ -41,6 +47,7 @@ class StorageUsageHost {
     required this.sharedDocumentsRoots,
     required this.run,
     this.areaOnlyRoots = const <StorageRootId, String>{},
+    this.ledger,
   });
 
   /// 受管存储区域登记表。
@@ -72,6 +79,10 @@ class StorageUsageHost {
   /// 只按登记区域统计的根（根 → 路径）：根本身不整个归存储页管，里面登记过的区域各
   /// 算各的类目（无头服务端数据目录顶层的 `sync_data`、`logs`…）。
   final Map<StorageRootId, String> areaOnlyRoots;
+
+  /// 本宿主的受管文件账本（每轮扫描读一次）；null / 返回 null = 没接账本（没有回收器的
+  /// 进程），账本区域也整树测量。
+  final Future<StorageLedgerView?> Function()? ledger;
 }
 
 /// 类目根的直接子项里已经有条目认领了一部分时，剩下的怎么铺。
@@ -180,6 +191,7 @@ class _ScanContext implements StorageScanContext {
     required this.run,
     required this.snapshot,
     required this.cacheRootPaths,
+    required this.ledger,
   });
 
   @override
@@ -193,6 +205,30 @@ class _ScanContext implements StorageScanContext {
 
   final StorageUsageSnapshot snapshot;
   final List<String> cacheRootPaths;
+
+  @override
+  final StorageLedgerView? ledger;
+
+  /// [path]（[root] 的直接子项）是账本条目时，按账本字节造的子项（不走盘）。
+  StorageChild? _ledgerChild(final String root, final String path) {
+    final StorageLedgerEntry? e = ledger?.at(path);
+    if (e == null) return null;
+    return StorageChild(
+      path: path,
+      label: '${p.basename(root)}/${p.basename(path)}',
+      bytes: e.bytes ?? 0,
+      isFile: !e.isDir,
+    );
+  }
+
+  /// [root] 的直接子项里是账本条目的那些（列目录时当已知子项，不走它们的树）。
+  Map<String, StorageChild> _ledgerChildrenOf(final String root) =>
+      <String, StorageChild>{
+        for (final StorageLedgerEntry e
+            in ledger?.entries ?? const <StorageLedgerEntry>[])
+          if (p.equals(p.dirname(e.path), root))
+            e.path: _ledgerChild(root, e.path)!,
+      };
 
   /// 本轮正在列的根（同一个根被两个类目同时要时只列一次）。
   final Map<String, Future<List<StorageChild>>> _listing =
@@ -236,12 +272,16 @@ class _ScanContext implements StorageScanContext {
     final List<String> roots,
     final List<List<String>> pathGroups,
   ) async {
-    final Map<String, Map<String, StorageChild>>
-    missingRoots = <String, Map<String, StorageChild>>{
-      for (final String root in roots)
-        if (snapshot.childrenOf(root) == null && !_listing.containsKey(root))
-          root: Map<String, StorageChild>.of(snapshot.knownChildrenOf(root)),
-    };
+    final Map<String, Map<String, StorageChild>> missingRoots =
+        <String, Map<String, StorageChild>>{
+          for (final String root in roots)
+            if (snapshot.childrenOf(root) == null &&
+                !_listing.containsKey(root))
+              root: <String, StorageChild>{
+                ...snapshot.knownChildrenOf(root),
+                ..._ledgerChildrenOf(root),
+              },
+        };
     final List<String> missingPaths = <String>{
       for (final List<String> group in pathGroups)
         for (final String path in group)
@@ -268,11 +308,13 @@ class _ScanContext implements StorageScanContext {
     final List<StorageChild> children = <StorageChild>[];
     for (final String root in roots) {
       final Future<List<StorageChild>>? pending = _listing[root];
-      children.addAll(
-        pending != null
-            ? await pending
-            : snapshot.childrenOf(root) ?? const <StorageChild>[],
-      );
+      // 快照里沿用的子项也换成本轮账本的字节（账本条目的字节以账本为准）。
+      for (final StorageChild child
+          in pending != null
+              ? await pending
+              : snapshot.childrenOf(root) ?? const <StorageChild>[]) {
+        children.add(_ledgerChild(root, child.path) ?? child);
+      }
     }
     return (
       children: children,
@@ -306,7 +348,9 @@ Future<StorageUsageReport> scanStorageUsage({
   final void Function(StorageCategoryUsage category)? onCategory,
   final void Function(Object error)? onEnumerateError,
 }) async {
+  final StorageLedgerView? ledger = await host.ledger?.call();
   final _ScanContext context = _ScanContext(
+    ledger: ledger,
     documents: await host.documentsRoot(),
     support: await host.supportRoot(),
     platformSupport: await host.platformSupportRoot(),
@@ -326,6 +370,18 @@ Future<StorageUsageReport> scanStorageUsage({
   if (drop.isNotEmpty) {
     snapshot.invalidate(scan.areaRootsOf(drop), restatFiles: true);
   }
+  // 账本条目的字节以账本为准：认领路径正好是账本条目时不走盘（还没测过的按 0 计，
+  // 类目记待测数、唤醒对账）。
+  final Map<StorageCategoryId, int> unmeasured = <StorageCategoryId, int>{};
+  for (final StorageLedgerEntry e
+      in ledger?.entries ?? const <StorageLedgerEntry>[]) {
+    snapshot.putBytes(e.path, e.bytes ?? 0);
+    if (e.bytes != null) continue;
+    final StorageArea? area = host.areas.byId(e.areaId);
+    if (area == null) continue;
+    unmeasured[area.category] = (unmeasured[area.category] ?? 0) + 1;
+  }
+  if (unmeasured.isNotEmpty) ledger!.requestMeasure();
   final bool docsOwned = await host.documentsRootIsOwned();
   // 每个类目自己列它的根（同一个根被两个类目要时只列一次，见 [_ScanContext._listing]），
   // 认领路径正好是这次列出来的某个直接子项时（一本书一个目录）不再走盘。不把所有根攒成
@@ -343,8 +399,17 @@ Future<StorageUsageReport> scanStorageUsage({
       ),
       _ => await scan.areas(id, residual: _Residual.hideClaimedChildren),
     });
-    categories.add(usage);
-    onCategory?.call(usage);
+    final int pending = unmeasured[id] ?? 0;
+    final StorageCategoryUsage counted = pending == 0
+        ? usage
+        : StorageCategoryUsage(
+            id: usage.id,
+            bytes: usage.bytes,
+            entries: usage.entries,
+            unmeasured: pending,
+          );
+    categories.add(counted);
+    onCategory?.call(counted);
   }
   return StorageUsageReport(categories: categories, scannedAt: now);
 }

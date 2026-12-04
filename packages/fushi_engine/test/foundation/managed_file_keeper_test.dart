@@ -7,6 +7,7 @@ import 'package:drift/drift.dart' show QueryRow, Variable;
 import 'package:drift/native.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/foundation/managed_file_keeper.dart';
+import 'package:fushi_engine/storage/storage_ledger_view.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 
@@ -442,6 +443,31 @@ void main() {
         isTrue,
         reason: '按整棵树最新的修改时间判年龄',
       );
+    });
+
+    test('存储页的账本快照：待测条目经 requestMeasure 唤醒一次对账补上字节（BUG-5818）', () async {
+      final ManagedFileKeeper live = ManagedFileKeeper(
+        db,
+        firstReconcileAfter: const Duration(hours: 1),
+      );
+      addTearDown(live.stop);
+      live.start();
+      final File audio = await write(documents, '${home('m1')}/01.mp3');
+      await srt('m1');
+      await live.runPass();
+
+      final StorageLedgerView before = await live.storageView();
+      final StorageLedgerEntry entry = before.entries.single;
+      expect(entry.path, p.join(documents, home('m1')));
+      expect(entry.bytes, isNull, reason: '登记后还没对账测过');
+      expect(entry.owners, <ManagedFileOwner>{
+        (kind: ManagedFileOwnerKind.srtBookPersistDir, id: '1'),
+      });
+
+      before.requestMeasure();
+      await live.runPass(); // 串行：等唤醒的那轮对账跑完。
+      final StorageLedgerView after = await live.storageView();
+      expect(after.entries.single.bytes, audio.lengthSync());
     });
 
     test('同名覆盖作废的持久目录：再没人认领时由对账兜底收回', () async {

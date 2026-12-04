@@ -3,6 +3,7 @@ import 'dart:isolate';
 
 import 'package:fushi_core/fushi_core.dart'
     show FushiDatabase, scratchRootDirectory;
+import 'package:fushi_engine/storage/storage_ledger_view.dart';
 import 'package:fushi_engine/storage/storage_tree_walk.dart';
 import 'package:fushi_engine/storage/storage_usage.dart';
 import 'package:fushi_engine/storage/storage_usage_scanner.dart';
@@ -14,6 +15,8 @@ import 'package:fushi/src/storage/app_storage_areas.dart';
 
 export 'package:fushi_engine/storage/storage_tree_walk.dart'
     show StorageChild, treeBytesSync;
+export 'package:fushi_engine/storage/storage_ledger_view.dart'
+    show StorageLedgerEntry, StorageLedgerView;
 export 'package:fushi_engine/storage/storage_usage.dart';
 export 'package:fushi_engine/storage/storage_usage_snapshot_service.dart'
     show StorageUsageFreshness;
@@ -55,8 +58,25 @@ class StorageUsageService {
         sharedDocumentsRoots:
             sharedDocumentsRoots ?? _defaultSharedDocumentsRoots,
         run: _run,
+        ledger: () async => _ledgerSource?.call(),
       ),
     );
+  }
+
+  /// 这一代库的受管文件账本快照（[attachManagedLedger]）；没接时账本区域也整树测量。
+  Future<StorageLedgerView> Function()? _ledgerSource;
+
+  /// 受管文件账本登记的区域（书、有声书持久目录、视频封面 / 字幕副本、游戏封面）的占用
+  /// 改读这一代库的账本（BUG-5818）：明细按属主取账本条目、字节取账本记的，还没测过的
+  /// 由快照里的 `requestMeasure` 唤醒回收器对账去补。app 传这一代回收器的
+  /// `ManagedFileKeeper.storageView`；本代关闭时 [detachManagedLedger]。
+  void attachManagedLedger(final Future<StorageLedgerView> Function() source) {
+    _ledgerSource = source;
+  }
+
+  /// 撤掉 [attachManagedLedger]（这一代库连接要关了）。
+  void detachManagedLedger() {
+    _ledgerSource = null;
   }
 
   /// 生产代码共用的实例（见类注释）。

@@ -263,6 +263,13 @@ class StorageAreaRegistry {
         ManagedArea(a.id, a.root, a.relativePath),
   ]);
 
+  late final Map<String, StorageArea> _byId = <String, StorageArea>{
+    for (final StorageArea a in areas) a.id: a,
+  };
+
+  /// id 为 [id] 的区域；不在本宿主登记表里为 null。
+  StorageArea? byId(String id) => _byId[id];
+
   /// [root] 下的全部区域。
   Iterable<StorageArea> under(StorageRootId root) =>
       areas.where((StorageArea a) => a.root == root);

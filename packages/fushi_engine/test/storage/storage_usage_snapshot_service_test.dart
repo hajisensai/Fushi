@@ -201,7 +201,7 @@ void main() {
       expect(wire['totalBytes'], 129);
       expect(
         (wire['categories']! as List<Map<String, Object?>>).first.keys,
-        <String>['id', 'bytes', 'entries'],
+        <String>['id', 'bytes', 'entries', 'unmeasured'],
       );
     });
 

@@ -637,8 +637,12 @@ class _StorageUsageViewState extends ConsumerState<StorageUsageView> {
       // 一致；Apple 下图标是强调色单色、按下是 systemFill 高亮），不再混用列表项。
       AdaptiveSettingsRow(
         title: _categoryTitle(id),
-        // 占比（与环形图同一口径）；0 字节 / 扫描中不显示。
-        subtitle: usage != null && usage.bytes > 0 && total > 0
+        // 受管文件账本还有没测过大小的条目（BUG-5818）：字节还不全，显示「测量中」
+        // （扫描已唤醒对账去补，补完库表更新会让下一次读到全量）。否则显示占比（与
+        // 环形图同一口径）；0 字节 / 扫描中不显示。
+        subtitle: usage != null && usage.unmeasured > 0
+            ? t.storage_category_measuring
+            : usage != null && usage.bytes > 0 && total > 0
             ? _percentLabel(usage.bytes / total)
             : null,
         icon: _categoryIcons[id],

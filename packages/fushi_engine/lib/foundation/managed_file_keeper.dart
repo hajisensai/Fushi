@@ -32,6 +32,7 @@ import 'package:path/path.dart' as p;
 
 import 'package:fushi_engine/foundation/engine_log.dart';
 import 'package:fushi_engine/foundation/engine_platform_hooks.dart';
+import 'package:fushi_engine/storage/storage_ledger_view.dart';
 import 'package:fushi_engine/storage/storage_tree_walk.dart';
 
 /// 对账扫描收什么。
@@ -262,6 +263,25 @@ final class ManagedFileKeeper {
   /// 测试用；平时由表更新唤醒。不依赖表更新通知，所以裸 SQL 写库（drift 不通知）之后也
   /// 能补上。
   Future<void> runPass() => _serialized(_passUnlocked);
+
+  bool _measureRequested = false;
+
+  /// 存储页发现账本里有还没测过大小的条目时唤醒一次对账（补 `bytes`，BUG-5818）。已经
+  /// 排着一次就不重复排；没起（未 [start]）或已停时什么都不做。
+  void requestReconcile() {
+    if (_updates == null || _stopped || _measureRequested) return;
+    _measureRequested = true;
+    unawaited(
+      _serialized(() async {
+        _measureRequested = false;
+        await _reconcileUnlocked();
+      }),
+    );
+  }
+
+  /// 存储页的账本快照（[readStorageLedgerView]）：有待测条目时唤醒本回收器对账。
+  Future<StorageLedgerView> storageView() =>
+      readStorageLedgerView(_ledger, requestMeasure: requestReconcile);
 
   /// 立刻对账一次（含随后的回收）。
   Future<ManagedReconcileReport> reconcile() async {

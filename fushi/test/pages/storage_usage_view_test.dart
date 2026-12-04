@@ -4,7 +4,12 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_core/fushi_core.dart'
-    show DatabaseSnapshotDeletionResult, deleteDatabaseSnapshotFiles;
+    show
+        DatabaseSnapshotDeletionResult,
+        ManagedFileOwner,
+        ManagedFileOwnerKind,
+        deleteDatabaseSnapshotFiles,
+        managedLedgerAreaIds;
 import 'package:fushi_engine/sync/interconnect_file_box_prune.dart'
     show InterconnectSyncDataUsage;
 import 'package:path/path.dart' as p;
@@ -143,6 +148,75 @@ void main() {
     expect(find.text(t.storage_overview_total), findsOneWidget);
     // 书籍类目 2 KB（类目行 trailing）。
     expect(find.text('2.0 KB'), findsWidgets);
+  });
+
+  testWidgets('BUG-5818：书籍类目的字节取账本；账本里有没测过的条目时类目行显示「测量中」并唤醒对账', (
+    WidgetTester tester,
+  ) async {
+    final String bookA = p.join(docs.path, 'fushi_books', 'keyA');
+    final String bookB = p.join(docs.path, 'fushi_books', 'keyB');
+    writeFile(p.join(bookA, 'ch1.html'), 10);
+    writeFile(p.join(bookB, 'ch1.html'), 10);
+    int measureRequests = 0;
+    const ManagedFileOwner ownerA = (
+      kind: ManagedFileOwnerKind.epubBook,
+      id: 'keyA',
+    );
+    const ManagedFileOwner ownerB = (
+      kind: ManagedFileOwnerKind.epubBook,
+      id: 'keyB',
+    );
+    final StorageUsageService svc = service()
+      ..attachManagedLedger(
+        () async => StorageLedgerView(
+          areaIds: managedLedgerAreaIds(),
+          entries: <StorageLedgerEntry>[
+            StorageLedgerEntry(
+              path: bookA,
+              areaId: 'epub_books',
+              isDir: true,
+              bytes: 3072,
+              owners: const <ManagedFileOwner>{ownerA},
+            ),
+            StorageLedgerEntry(
+              path: bookB,
+              areaId: 'epub_books',
+              isDir: true,
+              bytes: null,
+              owners: const <ManagedFileOwner>{ownerB},
+            ),
+          ],
+          requestMeasure: () => measureRequests++,
+        ),
+      );
+
+    await tester.pumpWidget(
+      wrap(
+        view(
+          service: svc,
+          books: () async => <StorageBookRef>[
+            StorageBookRef(
+              id: 'keyA',
+              title: 'A',
+              extractDir: bookA,
+              ledgerOwners: const <ManagedFileOwner>{ownerA},
+            ),
+            StorageBookRef(
+              id: 'keyB',
+              title: 'B',
+              extractDir: bookB,
+              ledgerOwners: const <ManagedFileOwner>{ownerB},
+            ),
+          ],
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // 类目总量 = 账本记的 3 KB（盘上只有 20 字节：没有整树走盘）。
+    expect(find.text('3.0 KB'), findsWidgets);
+    expect(find.text(t.storage_category_measuring), findsOneWidget);
+    expect(measureRequests, greaterThanOrEqualTo(1));
   });
 
   testWidgets('展开书籍类目并删除单条：确认后走注入回调并重扫', (WidgetTester tester) async {
