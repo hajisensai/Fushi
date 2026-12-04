@@ -37,10 +37,11 @@
 
 <!-- BUGS-INDEX:BEGIN（自动生成，勿手改；改完跑 `dart run tool/bug.dart reindex`）-->
 
-> 共 5052 条。点号进各自文件。
+> 共 5053 条。点号进各自文件。
 
 | BUG | 修复 | 测试 | 标题 |
 |---|:--:|:--:|---|
+| [BUG-5826](bugs/BUG-5826-git-program-literal-to-non-launch-callee.md) | 🚧 | 🚧 | git 登记面守卫：`'git'` 程序字面量交给非起进程的调用、shell 数组展开在命令位置，两处仍按「当场交给 git」放行 |
 | [BUG-5823](bugs/BUG-5823-ci-linux-server-smoke-dict-ls-indented-json.md) | 🚧 | 🚧 | ci-linux-server-smoke-dict-ls-indented-json |
 | [BUG-5822](bugs/BUG-5822-native-always-rule4-instance-member-blind-spot.md) | 🚧 | ✅ | native-always-rule4-instance-member-blind-spot |
 | [BUG-5817](bugs/BUG-5817-channel-unsupported-error-escapes-boundary.md) | 🚧 | 🚧 | channel-unsupported-error-escapes-boundary |
@@ -62,7 +63,7 @@
 | [BUG-5796](bugs/BUG-5796-heavy-cache-green-on-changed-tree.md) | ✅ | ✅ | heavy 的绿结果缓存会把运行中被改 / 被删的树记成绿 |
 | [BUG-5794](bugs/BUG-5794-seek-lint-const-duration-reading.md) | ✅ | ✅ | fushi_seek_landing_guess 不把常量 Duration 的读数认作常量 |
 | [BUG-5791](bugs/BUG-5791-remote-analyze-red-verdict-lost.md) | ✅ | ✅ | 远端跑的 analyze 有 issue 时，结论行「N issues found.」传不回来 |
-| [BUG-5789](bugs/BUG-5789-hook-block-downgraded-by-old-ref-setup.md) | 🚧 | 🚧 | 停在 BUG-5749 修复前提交上的 worktree 跑 setup，会把全机共用的 git 钩子块降级回不清 GIT_DIR 的旧版 |
+| [BUG-5789](bugs/BUG-5789-hook-block-downgraded-by-old-ref-setup.md) | ✅ | ✅ | 停在 BUG-5749 修复前提交上的 worktree 跑 setup，会把全机共用的 git 钩子块降级回不清 GIT_DIR 的旧版 |
 | [BUG-5787](bugs/BUG-5787-analyze-split-part-many-roots.md) | ✅ | ✅ | 拆分 analyze 的一份带几十条路径：每条路径各编一遍 fushi_lints 插件、各开一个分析驱动，空等二十多分钟后撞 16 GB 上限 |
 | [BUG-5786](bugs/BUG-5786-secret-files-tracked.md) | ✅ | ✅ | 烘进包的密钥真值经 skip-worktree 被提交进 develop |
 | [BUG-5783](bugs/BUG-5783-injected-script-guard-dataflow-edges.md) | 🚧 | 🚧 | injected-script-guard-dataflow-edges |
