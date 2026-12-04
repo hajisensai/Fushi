@@ -92,11 +92,12 @@ void main() {
         factory,
       );
       expect(removeLocalAudio, greaterThan(factory));
+      // 实参与闭包体之间容忍 dart format 折行。
       for (final String arg in <String>[
-        'videoSubtitleExplicitLanguage: () => jimakuDefaultLanguage',
-        'videoDefaultContentLanguage: () => defaultContentLanguage',
+        r'videoSubtitleExplicitLanguage:\s*\(\)\s*=>\s*prefsRepo\.jimakuDefaultLanguage\b',
+        r'videoDefaultContentLanguage:\s*\(\)\s*=>\s*defaultContentLanguage\b',
       ]) {
-        final int at = src.indexOf(arg, factory);
+        final int at = src.indexOf(RegExp(arg), factory);
         expect(at, greaterThan(factory), reason: '生产 host service 要接 $arg');
         expect(at, lessThan(removeLocalAudio), reason: '$arg 必须在 host 构造里');
       }

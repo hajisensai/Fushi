@@ -16,6 +16,8 @@ import 'package:fushi_dictionary/fushi_dictionary.dart';
 import '../helpers/test_platform_services.dart';
 import '../helpers/popup_mining_target_overrides.dart';
 import '../helpers/memory_prefs.dart';
+import 'package:fushi/src/models/preferences_repository.dart';
+import '../helpers/noop_search_history.dart';
 
 /// BUG-3225 同一 PR 的顶部区域 M3E 化（app 外查词窗 popup_dictionary_page）：
 /// - MD3：关闭钮并进搜索栏同一枚 tonal 胶囊（仍在横滑包装之外、点它直接关）、
@@ -24,6 +26,7 @@ import '../helpers/memory_prefs.dart';
 /// - Apple 设计系统：维持原布局（独立 × + 搜索胶囊 + 分隔线）。
 class _TopBarAppModel extends AppModel {
   _TopBarAppModel() : super(testPlatformServices()) {
+    wirePreferencesForTesting(fixedTestPrefs());
     wireMemoryHost(this, _testHost);
   }
 
@@ -31,16 +34,11 @@ class _TopBarAppModel extends AppModel {
   int get maximumTerms => 10;
 
   @override
-  double get popupMaxWidth => 400;
-
-  @override
   List<String> get enabledAudioSources => const <String>[];
 
   @override
-  void addToSearchHistory({
-    required String historyKey,
-    required String searchTerm,
-  }) {}
+  MediaHistoryRepository get mediaHistoryRepo =>
+      NoopSearchHistoryRepository(() => super.mediaHistoryRepo);
 
   @override
   void addToDictionaryHistory({required DictionarySearchResult result}) {}
@@ -55,6 +53,22 @@ class _TopBarAppModel extends AppModel {
   }) async {
     return DictionarySearchResult(searchTerm: searchTerm);
   }
+
+  @override
+  void wirePreferencesForTesting(PreferencesRepository prefsRepo) =>
+      super.wirePreferencesForTesting(
+        prefsRepo is _TopBarAppModelPrefs
+            ? prefsRepo
+            : _TopBarAppModelPrefs(prefsRepo),
+      );
+}
+
+/// [_TopBarAppModel] 覆写的偏好 getter，其余读写落到当下接着的那份偏好上。
+class _TopBarAppModelPrefs extends PreferencesRepository {
+  _TopBarAppModelPrefs(super.base) : super.sharing();
+
+  @override
+  double get popupMaxWidth => 400;
 }
 
 ThemeData _theme({

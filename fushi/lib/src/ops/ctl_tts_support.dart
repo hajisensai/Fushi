@@ -213,7 +213,7 @@ void debugOverrideTtsCtlDeps(OpContext context, TtsCtlDeps deps) =>
 
 /// 漫画模块开着（漫画有声挂在漫画模块下；本地漫画不受 iOS 上架合规门约束）。
 void requireTtsMangaModule(TtsCtlDeps deps) {
-  if (!deps.appModel.moduleEnabled(ModuleId.manga)) {
+  if (!deps.appModel.prefsRepo.moduleEnabled(ModuleId.manga)) {
     throw const CtlFailure.rejected('漫画模块已在设置里关闭');
   }
 }

@@ -14,6 +14,7 @@ import '../helpers/test_platform_services.dart';
 import '../torrent/nyaa_html_fixture.dart';
 import '../helpers/glass_unwrap.dart';
 import '../helpers/memory_prefs.dart';
+import 'package:fushi/src/models/preferences_repository.dart';
 
 /// TODO-2485：AnimeDownloadDialog 初始上下文入参。
 /// ① initialMedia（合集绑 anilistId 时本地合成）→ 直达选种段：Nyaa 查询词与
@@ -150,7 +151,28 @@ void main() {
 }
 
 class _FakeAppModel extends AppModel {
-  _FakeAppModel(this._httpHandler) : super(testPlatformServices());
+  _FakeAppModel(this._httpHandler) : super(testPlatformServices()) {
+    wirePreferencesForTesting(fixedTestPrefs());
+  }
+
+  final Future<http.Response> Function(http.Request request) _httpHandler;
+
+  @override
+  Future<http.Client> createDownloadHttpClient() async =>
+      MockClient(_httpHandler);
+
+  @override
+  void wirePreferencesForTesting(PreferencesRepository prefsRepo) =>
+      super.wirePreferencesForTesting(
+        prefsRepo is _FakeAppModelPrefs
+            ? prefsRepo
+            : _FakeAppModelPrefs(prefsRepo),
+      );
+}
+
+/// [_FakeAppModel] 覆写的偏好 getter，其余读写落到当下接着的那份偏好上。
+class _FakeAppModelPrefs extends PreferencesRepository {
+  _FakeAppModelPrefs(super.base) : super.sharing();
 
   // Fushi 不内置 BT 站：番剧选种走用户添加的 Nyaa 式站点。
   @override
@@ -163,8 +185,6 @@ class _FakeAppModel extends AppModel {
       nyaaCategories: const <BtSiteDomain, String>{BtSiteDomain.anime: '1_0'},
     ),
   ];
-
-  final Future<http.Response> Function(http.Request request) _httpHandler;
 
   @override
   String get jimakuApiKey => 'key';
@@ -181,8 +201,4 @@ class _FakeAppModel extends AppModel {
   // BT 前的 P2P 说明不在这些用例的范围里。
   @override
   bool get p2pDownloadNoticeDismissed => true;
-
-  @override
-  Future<http.Client> createDownloadHttpClient() async =>
-      MockClient(_httpHandler);
 }

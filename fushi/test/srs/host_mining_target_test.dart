@@ -81,11 +81,26 @@ class _TargetAppModel extends AppModel {
   final SrsMiningTarget? _target;
 
   @override
-  SrsMiningTarget get srsMiningTarget => _target ?? super.srsMiningTarget;
-
-  @override
   SrsMiningTarget get hostSrsMiningTarget =>
       _target ?? super.hostSrsMiningTarget;
+
+  @override
+  void wirePreferencesForTesting(PreferencesRepository prefsRepo) =>
+      super.wirePreferencesForTesting(
+        prefsRepo is _TargetAppModelPrefs
+            ? prefsRepo
+            : _TargetAppModelPrefs(prefsRepo, this),
+      );
+}
+
+/// [_TargetAppModel] 覆写的偏好成员，其余读写落到当下接着的那份偏好上。
+class _TargetAppModelPrefs extends PreferencesRepository {
+  _TargetAppModelPrefs(super.base, this._app) : super.sharing();
+
+  final _TargetAppModel _app;
+
+  @override
+  SrsMiningTarget get srsMiningTarget => _app._target ?? super.srsMiningTarget;
 }
 
 Map<String, String> _fields(String expression, String reading) =>
@@ -307,10 +322,14 @@ void main() {
     }
 
     test('激活配置 = 复习、书的配置 = Anki：对端转发的卡仍落主机复习', () async {
-      await prefs.setSrsMiningTarget(SrsMiningTarget.srs.wire);
+      await prefs.setSrsMiningTarget(SrsMiningTarget.srs);
       final AppModel app = wiredAppModel(srsEnabled: true, target: null);
       openBoundWork(SrsMiningTarget.anki);
-      expect(app.srsMiningTarget, SrsMiningTarget.anki, reason: '本机制卡跟着书走');
+      expect(
+        app.prefsRepo.srsMiningTarget,
+        SrsMiningTarget.anki,
+        reason: '本机制卡跟着书走',
+      );
       expect(app.hostSrsMiningTarget, SrsMiningTarget.srs);
 
       final RemoteMineResult out = await app
@@ -323,10 +342,10 @@ void main() {
     });
 
     test('激活配置 = Anki、书的配置 = 复习：对端转发的卡仍写主机 Anki', () async {
-      await prefs.setSrsMiningTarget(SrsMiningTarget.anki.wire);
+      await prefs.setSrsMiningTarget(SrsMiningTarget.anki);
       final AppModel app = wiredAppModel(srsEnabled: true, target: null);
       openBoundWork(SrsMiningTarget.srs);
-      expect(app.srsMiningTarget, SrsMiningTarget.srs);
+      expect(app.prefsRepo.srsMiningTarget, SrsMiningTarget.srs);
       expect(app.hostMiningAnkiRepository, same(anki), reason: '链上没有复习层');
 
       final RemoteMineResult out = await app

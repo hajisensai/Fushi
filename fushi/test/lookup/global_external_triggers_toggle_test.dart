@@ -81,8 +81,8 @@ void main() {
       ..themeNotifier = (ThemeNotifier(db, () => const TextTheme())
         ..onPreferencesLoaded());
     wireTempAppDirectory(appModel);
-    expect(appModel.appExternalHotkeysEnabled, isTrue, reason: '默认开');
-    await appModel.setAppExternalHotkeysEnabled(false);
+    expect(appModel.prefsRepo.appExternalHotkeysEnabled, isTrue, reason: '默认开');
+    await appModel.prefsRepo.setAppExternalHotkeysEnabled(false);
     appModel.shortcutRegistry.loadDefaults(TargetPlatform.windows);
     // 再给全局查词绑一个鼠标侧键（后退键 = 3），验证 RawInput 那条也受开关管。
     final ShortcutBindingSet defaults = appModel.shortcutRegistry.bindingsFor(
@@ -122,7 +122,7 @@ void main() {
     expect(mouseTriggerButtons.where((int b) => b != 0), isEmpty);
 
     // 打开：按当前绑定装上三条触发源。
-    await appModel.setAppExternalHotkeysEnabled(true);
+    await appModel.prefsRepo.setAppExternalHotkeysEnabled(true);
     await controller.applyAppExternalTriggersEnabled();
     await pumpEventQueue();
     expect(backends, hasLength(1));
@@ -139,7 +139,7 @@ void main() {
     expect(mouseTriggerButtons.last, 3);
 
     // 再关：后端拆掉、状态清空、手柄入口注销、侧键监听撤掉。
-    await appModel.setAppExternalHotkeysEnabled(false);
+    await appModel.prefsRepo.setAppExternalHotkeysEnabled(false);
     await controller.applyAppExternalTriggersEnabled();
     await pumpEventQueue();
     expect(backends.single.disposed, isTrue);

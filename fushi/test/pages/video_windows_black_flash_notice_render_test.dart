@@ -18,6 +18,8 @@ import 'package:fushi_core/fushi_core.dart';
 
 import '../helpers/test_platform_services.dart';
 import '../helpers/theme_fixture.dart';
+import '../helpers/memory_prefs.dart';
+import 'package:fushi/src/models/preferences_repository.dart';
 
 // TODO-1116/1119 / BUG-545 real render verification.
 //
@@ -262,7 +264,22 @@ void main() {
 }
 
 class _NoticeTestAppModel extends AppModel {
-  _NoticeTestAppModel() : super(testPlatformServices());
+  _NoticeTestAppModel() : super(testPlatformServices()) {
+    wirePreferencesForTesting(fixedTestPrefs());
+  }
+
+  @override
+  void wirePreferencesForTesting(PreferencesRepository prefsRepo) =>
+      super.wirePreferencesForTesting(
+        prefsRepo is _NoticeTestAppModelPrefs
+            ? prefsRepo
+            : _NoticeTestAppModelPrefs(prefsRepo),
+      );
+}
+
+/// [_NoticeTestAppModel] 覆写的偏好 getter，其余读写落到当下接着的那份偏好上。
+class _NoticeTestAppModelPrefs extends PreferencesRepository {
+  _NoticeTestAppModelPrefs(super.base) : super.sharing();
 
   @override
   bool get reverseReaderBottomBar => false;

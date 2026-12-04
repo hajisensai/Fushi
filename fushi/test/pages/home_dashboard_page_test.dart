@@ -345,7 +345,7 @@ void main() {
   Future<void> storeHomeLayout({
     List<HomeWidgetItem>? compact,
     List<HomeWidgetItem>? wide,
-  }) => appModel.setHomeWidgetLayout(
+  }) => appModel.prefsRepo.setHomeWidgetLayout(
     HomeWidgetLayout(compact: compact, wide: wide),
   );
 
@@ -1310,7 +1310,7 @@ void main() {
       WidgetTester tester,
     ) async {
       useSize(tester, Size(width, 800));
-      await appModel.setReadingGoalDailyChars(30000);
+      await appModel.prefsRepo.setReadingGoalDailyChars(30000);
       // 窄网格里学习头部行挂在「今日」2×1（满宽一行高）。
       await storeHomeLayout(
         compact: const <HomeWidgetItem>[
@@ -2921,7 +2921,7 @@ void main() {
   ) async {
     dashboardLayout = ShellContentLayout.collage;
     useSize(tester, const Size(1280, 900));
-    await appModel.setReadingGoalDailyChars(1000);
+    await appModel.prefsRepo.setReadingGoalDailyChars(1000);
     // 今天读 800 字 / 10 分钟（seedSampleData）。
     await seedSampleData();
     await tester.pumpWidget(buildApp());
@@ -3001,7 +3001,7 @@ void main() {
   ) async {
     useSize(tester, const Size(1280, 900));
     await seedSampleData();
-    await appModel.setStudyGoals(<StudyGoal>[
+    await appModel.prefsRepo.setStudyGoals(<StudyGoal>[
       goalRecord('t', StudyGoalId.total, 20),
       goalRecord('c', StudyGoalId.chars, 500),
       goalRecord('m', StudyGoalId.mined, 5),
@@ -3014,7 +3014,7 @@ void main() {
       ),
       goalRecord('w', StudyGoalId.chars, 5000, period: StudyGoalPeriod.weekly),
     ]);
-    await appModel.setHomeTodayLayout(StudyGoalTodayLayout.overview);
+    await appModel.prefsRepo.setHomeTodayLayout(StudyGoalTodayLayout.overview);
     await storeHomeLayout(
       wide: const <HomeWidgetItem>[
         HomeWidgetItem(HomeWidgetKind.today, HomeWidgetSize(3, 3)),
@@ -3101,11 +3101,11 @@ void main() {
   testWidgets('今日格总览版式：格子矮时只列放得下的几条 + 「还有 N 个」', (WidgetTester tester) async {
     useSize(tester, const Size(1280, 900));
     await seedSampleData();
-    await appModel.setStudyGoals(<StudyGoal>[
+    await appModel.prefsRepo.setStudyGoals(<StudyGoal>[
       for (int i = 0; i < 6; i++)
         goalRecord('g$i', StudyGoalId.total, 20 + i * 10),
     ]);
-    await appModel.setHomeTodayLayout(StudyGoalTodayLayout.overview);
+    await appModel.prefsRepo.setHomeTodayLayout(StudyGoalTodayLayout.overview);
     await storeHomeLayout(
       wide: const <HomeWidgetItem>[
         HomeWidgetItem(HomeWidgetKind.today, HomeWidgetSize(2, 1)),
@@ -3150,11 +3150,11 @@ void main() {
   ) async {
     useSize(tester, const Size(1280, 900));
     await seedSampleData();
-    await appModel.setStudyGoals(<StudyGoal>[
+    await appModel.prefsRepo.setStudyGoals(<StudyGoal>[
       goalRecord('c', StudyGoalId.chars, 500),
       goalRecord('t', StudyGoalId.total, 20),
     ]);
-    await appModel.setHomeTodayMainGoal('c');
+    await appModel.prefsRepo.setHomeTodayMainGoal('c');
     await storeHomeLayout(
       wide: const <HomeWidgetItem>[
         HomeWidgetItem(HomeWidgetKind.today, HomeWidgetSize(3, 2)),
@@ -3206,7 +3206,7 @@ void main() {
     useSize(tester, const Size(1280, 900));
     await prefs.setDefaultContentLanguage('ja');
     await seedSampleData();
-    await appModel.setStudyGoals(<StudyGoal>[
+    await appModel.prefsRepo.setStudyGoals(<StudyGoal>[
       goalRecord('jd', StudyGoalId.chars, 500, language: 'ja'),
       goalRecord(
         'jw',
@@ -3282,7 +3282,7 @@ void main() {
     await tester.pumpWidget(buildApp());
     await pumpDashboard(tester);
     expect(tester.takeException(), isNull);
-    expect(appModel.studyGoals, isEmpty);
+    expect(appModel.prefsRepo.studyGoals, isEmpty);
     expect(
       find.byKey(const ValueKey<String>('home-today-goal-pager')),
       findsNothing,
@@ -3297,7 +3297,7 @@ void main() {
     useSize(tester, const Size(1280, 900));
     await seedSampleData();
     // 删光目标 = 写入空表：与新装同一个空状态。
-    await appModel.setStudyGoals(const <StudyGoal>[]);
+    await appModel.prefsRepo.setStudyGoals(const <StudyGoal>[]);
     await tester.pumpWidget(buildApp());
     await pumpDashboard(tester);
     expect(find.text(t.stat_goal_set), findsOneWidget);
@@ -3333,7 +3333,7 @@ void main() {
     await pumpSheet(tester);
 
     expect(tester.takeException(), isNull);
-    final StudyGoal saved = appModel.studyGoals.single;
+    final StudyGoal saved = appModel.prefsRepo.studyGoals.single;
     expect(saved.metric, StudyGoalId.chars);
     expect(saved.period, StudyGoalPeriod.daily);
     expect(saved.language, isNull);
@@ -3354,12 +3354,12 @@ void main() {
   ) async {
     useSize(tester, const Size(1280, 900));
     await seedSampleData();
-    await appModel.setStudyGoals(<StudyGoal>[
+    await appModel.prefsRepo.setStudyGoals(<StudyGoal>[
       goalRecord('t', StudyGoalId.total, 20),
       goalRecord('m', StudyGoalId.mined, 5),
       goalRecord('c', StudyGoalId.chars, 1000),
     ]);
-    await appModel.setHomeTodayMainGoal('t');
+    await appModel.prefsRepo.setHomeTodayMainGoal('t');
     await tester.pumpWidget(buildApp());
     await pumpDashboard(tester);
 
@@ -3393,14 +3393,14 @@ void main() {
       tester.widget<Semantics>(page('m')).properties.label,
       contains('0 / 5'),
     );
-    expect(appModel.homeTodayPageGoal, 'm');
-    expect(appModel.homeTodayMainGoal, 't');
+    expect(appModel.prefsRepo.homeTodayPageGoal, 'm');
+    expect(appModel.prefsRepo.homeTodayMainGoal, 't');
   });
 
   testWidgets('今日格「左右滑动」：缺省只翻每日目标，选「全部目标」后周目标也进来', (WidgetTester tester) async {
     useSize(tester, const Size(1280, 900));
     await seedSampleData();
-    await appModel.setStudyGoals(<StudyGoal>[
+    await appModel.prefsRepo.setStudyGoals(<StudyGoal>[
       goalRecord('d', StudyGoalId.total, 20),
       goalRecord('w', StudyGoalId.chars, 5000, period: StudyGoalPeriod.weekly),
     ]);
@@ -3421,7 +3421,7 @@ void main() {
       findsNothing,
     );
 
-    await appModel.setHomeTodaySwipeGoals(StudyGoalSwipeScope.all);
+    await appModel.prefsRepo.setHomeTodaySwipeGoals(StudyGoalSwipeScope.all);
     await tester.pumpWidget(buildApp());
     await pumpDashboard(tester);
     expect(tester.takeException(), isNull);
@@ -3436,7 +3436,7 @@ void main() {
   ) async {
     useSize(tester, const Size(1280, 900));
     await seedSampleData();
-    await appModel.setStudyGoals(<StudyGoal>[
+    await appModel.prefsRepo.setStudyGoals(<StudyGoal>[
       goalRecord('d', StudyGoalId.total, 20),
       goalRecord('w', StudyGoalId.chars, 5000, period: StudyGoalPeriod.weekly),
       goalRecord(
@@ -3446,8 +3446,8 @@ void main() {
         period: StudyGoalPeriod.monthly,
       ),
     ]);
-    await appModel.setHomeTodayMainGoal('w');
-    expect(appModel.homeTodaySwipeGoals, StudyGoalSwipeScope.daily);
+    await appModel.prefsRepo.setHomeTodayMainGoal('w');
+    expect(appModel.prefsRepo.homeTodaySwipeGoals, StudyGoalSwipeScope.daily);
     await tester.pumpWidget(buildApp());
     await pumpDashboard(tester);
     expect(tester.takeException(), isNull);
@@ -3474,8 +3474,8 @@ void main() {
     await tester.pump(const Duration(milliseconds: 600));
     expect(page('d'), findsOneWidget);
     // 拍板 pr3980-today-main-goal-vs-swipe-page：滑动只记当前页，不改主目标。
-    expect(appModel.homeTodayPageGoal, 'd');
-    expect(appModel.homeTodayMainGoal, 'w');
+    expect(appModel.prefsRepo.homeTodayPageGoal, 'd');
+    expect(appModel.prefsRepo.homeTodayMainGoal, 'w');
 
     // 重建（重开首页）后停在滑到的每日目标，周主目标仍在页里、滑得回去。
     await tester.pumpWidget(buildApp());
@@ -3492,17 +3492,17 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 600));
     expect(page('w'), findsOneWidget);
-    expect(appModel.homeTodayPageGoal, 'w');
-    expect(appModel.homeTodayMainGoal, 'w');
+    expect(appModel.prefsRepo.homeTodayPageGoal, 'w');
+    expect(appModel.prefsRepo.homeTodayMainGoal, 'w');
   });
 
   testWidgets('今日格目标翻页：点按格子进「目标」设置子页', (WidgetTester tester) async {
     useSize(tester, const Size(1280, 900));
     await seedSampleData();
-    await appModel.setStudyGoals(<StudyGoal>[
+    await appModel.prefsRepo.setStudyGoals(<StudyGoal>[
       goalRecord('r', StudyGoalId.reading, 20),
     ]);
-    await appModel.setHomeTodayMainGoal('r');
+    await appModel.prefsRepo.setHomeTodayMainGoal('r');
     await tester.pumpWidget(buildApp());
     await pumpDashboard(tester);
 
@@ -3554,11 +3554,11 @@ void main() {
     // 与真实 app 一样：偏好变更转发成 AppModel 通知（首页 ref.watch 靠它重建）。
     appModel.forwardPreferenceChangesForTesting();
     await seedSampleData();
-    await appModel.setStudyGoals(<StudyGoal>[
+    await appModel.prefsRepo.setStudyGoals(<StudyGoal>[
       goalRecord('t', StudyGoalId.total, 20),
       goalRecord('c', StudyGoalId.chars, 1000),
     ]);
-    await appModel.setHomeTodayMainGoal('t');
+    await appModel.prefsRepo.setHomeTodayMainGoal('t');
     await storeHomeLayout(
       wide: const <HomeWidgetItem>[
         HomeWidgetItem(HomeWidgetKind.today, HomeWidgetSize(3, 2)),
@@ -3587,7 +3587,7 @@ void main() {
     );
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 600));
-    expect(appModel.homeTodayPageGoal, 'c');
+    expect(appModel.prefsRepo.homeTodayPageGoal, 'c');
     // 当前页写穿偏好（真 DB isolate）后才通知：真实事件循环里等写完，再走一帧
     // 让首页按新当前页重建。
     await tester.runAsync(
@@ -3611,10 +3611,10 @@ void main() {
   ) async {
     useSize(tester, const Size(1280, 900));
     await seedSampleData();
-    await appModel.setStudyGoals(<StudyGoal>[
+    await appModel.prefsRepo.setStudyGoals(<StudyGoal>[
       goalRecord('w', StudyGoalId.chars, 5000, period: StudyGoalPeriod.weekly),
     ]);
-    await appModel.setHomeTodayMainGoal('w');
+    await appModel.prefsRepo.setHomeTodayMainGoal('w');
     await storeHomeLayout(
       wide: const <HomeWidgetItem>[
         HomeWidgetItem(HomeWidgetKind.today, HomeWidgetSize(3, 2)),
@@ -3680,7 +3680,7 @@ void main() {
   ) async {
     useSize(tester, const Size(1280, 900));
     await seedSampleData();
-    await appModel.setStudyGoals(<StudyGoal>[
+    await appModel.prefsRepo.setStudyGoals(<StudyGoal>[
       goalRecord(
         'w',
         StudyGoalId.chars,
@@ -3689,7 +3689,7 @@ void main() {
         language: 'ja',
       ),
     ]);
-    await appModel.setHomeTodayMainGoal('w');
+    await appModel.prefsRepo.setHomeTodayMainGoal('w');
     await prefs.setDefaultContentLanguage('ja');
     await storeHomeLayout(
       wide: const <HomeWidgetItem>[
@@ -3748,7 +3748,7 @@ void main() {
   testWidgets('今日格周目标今天休息：内环淡下去写「休息日」，大字回到本周数值', (WidgetTester tester) async {
     useSize(tester, const Size(1280, 900));
     await seedSampleData();
-    await appModel.setStudyGoals(<StudyGoal>[
+    await appModel.prefsRepo.setStudyGoals(<StudyGoal>[
       StudyGoal(
         id: 'w',
         metric: StudyGoalId.chars,
@@ -3757,7 +3757,7 @@ void main() {
         activeWeekdays: notToday(),
       ),
     ]);
-    await appModel.setHomeTodayMainGoal('w');
+    await appModel.prefsRepo.setHomeTodayMainGoal('w');
     await storeHomeLayout(
       wide: const <HomeWidgetItem>[
         HomeWidgetItem(HomeWidgetKind.today, HomeWidgetSize(3, 2)),
@@ -3797,12 +3797,12 @@ void main() {
     // 与真实 app 一样：偏好变更转发成 AppModel 通知（首页 ref.watch 靠它重建）。
     appModel.forwardPreferenceChangesForTesting();
     await seedSampleData();
-    await appModel.setStudyGoals(<StudyGoal>[
+    await appModel.prefsRepo.setStudyGoals(<StudyGoal>[
       goalRecord('t', StudyGoalId.total, 20),
       goalRecord('m', StudyGoalId.mined, 5),
       goalRecord('c', StudyGoalId.chars, 1000),
     ]);
-    await appModel.setHomeTodayMainGoal('t');
+    await appModel.prefsRepo.setHomeTodayMainGoal('t');
     await tester.pumpWidget(buildApp());
     await pumpDashboard(tester);
     Finder page(String id) =>
@@ -3810,7 +3810,7 @@ void main() {
     expect(page('t'), findsOneWidget);
 
     // 别处（设置页）改主目标：不重开首页，翻页直接跳过去。
-    await appModel.setHomeTodayMainGoal('c');
+    await appModel.prefsRepo.setHomeTodayMainGoal('c');
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 600));
     expect(tester.takeException(), isNull);
@@ -3818,12 +3818,12 @@ void main() {
     expect(page('t'), findsNothing);
 
     // 删掉排在前面的目标：页号变了，显示的仍是同一条主目标。
-    await appModel.removeStudyGoal('t');
+    await appModel.prefsRepo.removeStudyGoal('t');
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 600));
     expect(tester.takeException(), isNull);
     expect(page('c'), findsOneWidget);
-    expect(appModel.homeTodayMainGoal, 'c');
+    expect(appModel.prefsRepo.homeTodayMainGoal, 'c');
   });
 
   testWidgets('设置「你的目标」：删除立即生效，提示条「撤销」把目标放回原位', (WidgetTester tester) async {
@@ -3831,12 +3831,12 @@ void main() {
     // 与真实 app 一样：偏好变更转发成 AppModel 通知（首页 ref.watch 靠它重建）。
     appModel.forwardPreferenceChangesForTesting();
     await seedSampleData();
-    await appModel.setStudyGoals(<StudyGoal>[
+    await appModel.prefsRepo.setStudyGoals(<StudyGoal>[
       goalRecord('t', StudyGoalId.total, 20),
       goalRecord('m', StudyGoalId.mined, 5),
       goalRecord('c', StudyGoalId.chars, 1000),
     ]);
-    await appModel.setHomeTodayMainGoal('t');
+    await appModel.prefsRepo.setHomeTodayMainGoal('t');
     await tester.pumpWidget(buildApp());
     await pumpDashboard(tester);
     await tester.tap(find.byKey(const ValueKey<String>('home-today-goal-t')));
@@ -3862,7 +3862,10 @@ void main() {
     await pumpSheet(tester);
 
     expect(tester.takeException(), isNull);
-    expect(appModel.studyGoals.map((StudyGoal g) => g.id), <String>['t', 'c']);
+    expect(appModel.prefsRepo.studyGoals.map((StudyGoal g) => g.id), <String>[
+      't',
+      'c',
+    ]);
     expect(
       find.byKey(const ValueKey<String>('study-goal-row-m')),
       findsNothing,
@@ -3877,7 +3880,7 @@ void main() {
     );
     await pumpSheet(tester);
     expect(tester.takeException(), isNull);
-    expect(appModel.studyGoals.map((StudyGoal g) => g.id), <String>[
+    expect(appModel.prefsRepo.studyGoals.map((StudyGoal g) => g.id), <String>[
       't',
       'm',
       'c',
@@ -3892,8 +3895,8 @@ void main() {
     useSize(tester, const Size(1280, 900));
     appModel.forwardPreferenceChangesForTesting();
     await seedSampleData();
-    await appModel.setSrsMiningTarget(SrsMiningTarget.anki);
-    await appModel.setStudyGoals(<StudyGoal>[
+    await appModel.prefsRepo.setSrsMiningTarget(SrsMiningTarget.anki);
+    await appModel.prefsRepo.setStudyGoals(<StudyGoal>[
       goalRecord('t', StudyGoalId.total, 20),
       goalRecord('r', StudyGoalId.reviews, 50),
     ]);
@@ -3970,7 +3973,7 @@ void main() {
     // 高窗口：趋势栏（含「分析」折叠区）整列都建出来。
     useSize(tester, const Size(1280, 3200));
     await seedSampleData();
-    await appModel.setStudyGoals(<StudyGoal>[
+    await appModel.prefsRepo.setStudyGoals(<StudyGoal>[
       goalRecord('c', StudyGoalId.chars, 1000),
     ]);
     await tester.pumpWidget(buildApp());
@@ -4020,7 +4023,7 @@ void main() {
   ) async {
     useSize(tester, const Size(1280, 3200));
     await seedSampleData();
-    await appModel.setStudyGoals(<StudyGoal>[
+    await appModel.prefsRepo.setStudyGoals(<StudyGoal>[
       goalRecord(
         'm',
         StudyGoalId.chars,
@@ -4081,7 +4084,7 @@ void main() {
     useSize(tester, const Size(1280, 900));
     await seedSampleData();
     // 从没有目标开始（删光过）：经典外观的「设定目标」入口。
-    await appModel.setStudyGoals(const <StudyGoal>[]);
+    await appModel.prefsRepo.setStudyGoals(const <StudyGoal>[]);
     // 本周一（若今天不是周一）再读 500 字：周目标分子要把它算进去，日目标不算。
     final StatWindow w = StatWindow(DateTime.now());
     final int weekChars = w.weekFromKey == w.todayKey ? 800 : 800 + 500;
@@ -4138,7 +4141,7 @@ void main() {
     await pumpSheet(tester);
 
     expect(tester.takeException(), isNull);
-    final StudyGoal saved = appModel.studyGoals.single;
+    final StudyGoal saved = appModel.prefsRepo.studyGoals.single;
     expect(saved.period, StudyGoalPeriod.weekly);
     expect(saved.target, 2000);
     // 周目标不是经典外观 → 今日格换成目标页，进度按本周字数。
@@ -4158,7 +4161,7 @@ void main() {
     useSize(tester, const Size(1280, 900));
     await prefs.setDefaultContentLanguage('ja');
     await seedSampleData();
-    await appModel.setStudyGoals(<StudyGoal>[
+    await appModel.prefsRepo.setStudyGoals(<StudyGoal>[
       goalRecord(
         'jw',
         StudyGoalId.chars,
@@ -4275,7 +4278,7 @@ void main() {
     useSize(tester, const Size(1280, 900));
     await prefs.setDefaultContentLanguage('ja');
     await seedSampleData();
-    await appModel.setStudyGoals(<StudyGoal>[
+    await appModel.prefsRepo.setStudyGoals(<StudyGoal>[
       // 日语：两条每日 + 一条每周 + 一条每月（多于三条只画前三条）。
       goalRecord(
         'jm',
@@ -4364,7 +4367,7 @@ void main() {
     useSize(tester, const Size(1280, 900));
     await prefs.setDefaultContentLanguage('ja');
     await seedSampleData();
-    await appModel.setStudyGoals(<StudyGoal>[
+    await appModel.prefsRepo.setStudyGoals(<StudyGoal>[
       goalRecord('jd', StudyGoalId.chars, 1000, language: 'ja'),
       goalRecord('jl', StudyGoalId.listening, 60, language: 'ja'),
       goalRecord('zd', StudyGoalId.chars, 2000, language: 'zh'),
@@ -4561,7 +4564,7 @@ void main() {
     useSize(tester, const Size(1280, 900));
     await prefs.setDefaultContentLanguage('ja');
     await seedSampleData();
-    await appModel.setStudyGoals(<StudyGoal>[
+    await appModel.prefsRepo.setStudyGoals(<StudyGoal>[
       goalRecord('jd', StudyGoalId.chars, 1000, language: 'ja'),
       goalRecord('jl', StudyGoalId.listening, 30, language: 'ja'),
       goalRecord('zd', StudyGoalId.chars, 2000, language: 'zh'),
@@ -4619,7 +4622,10 @@ void main() {
     );
     await pumpDashboard(tester);
     expect(tester.takeException(), isNull);
-    expect(appModel.homeWidgetLayout.wide!.single.goals, <String>['zd', 'jl']);
+    expect(appModel.prefsRepo.homeWidgetLayout.wide!.single.goals, <String>[
+      'zd',
+      'jl',
+    ]);
 
     final Finder card = find.byKey(
       const ValueKey<String>('home-language-goals-card/ja'),
@@ -4660,7 +4666,7 @@ void main() {
     useSize(tester, const Size(1280, 900));
     await prefs.setDefaultContentLanguage('ja');
     await seedSampleData();
-    await appModel.setStudyGoals(<StudyGoal>[
+    await appModel.prefsRepo.setStudyGoals(<StudyGoal>[
       goalRecord('jd', StudyGoalId.chars, 1000, language: 'ja'),
       goalRecord('jl', StudyGoalId.listening, 30, language: 'ja'),
     ]);
@@ -4817,7 +4823,7 @@ void main() {
     );
     await pumpDashboard(tester);
     expect(tester.takeException(), isNull);
-    final List<HomeWidgetItem> wide = appModel.homeWidgetLayout.wide!;
+    final List<HomeWidgetItem> wide = appModel.prefsRepo.homeWidgetLayout.wide!;
     expect(
       wide
           .where((HomeWidgetItem e) => e.kind == HomeWidgetKind.languageGoals)
@@ -4869,7 +4875,7 @@ void main() {
       findsNothing,
     );
     expect(enter, findsOneWidget);
-    expect(appModel.homeWidgetLayout.wide, custom);
+    expect(appModel.prefsRepo.homeWidgetLayout.wide, custom);
   });
 
   testWidgets('焦点可遍历：Tab 能落到主角卡（整卡是唯一停靠点）与横滑行封面卡', (WidgetTester tester) async {

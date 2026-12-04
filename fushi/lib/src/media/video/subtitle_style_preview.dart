@@ -106,9 +106,9 @@ class _SubtitleStylePreviewState extends State<SubtitleStylePreview> {
         context,
         style:
             videoSubtitleStyleDraft.value ??
-            VideoSubtitleStyle.decode(appModel.videoSubtitleStyle),
+            VideoSubtitleStyle.decode(appModel.prefsRepo.videoSubtitleStyle),
         fontFamily: appModel.subtitleFontFamily,
-        uiScale: widget.uiScale ?? appModel.appUiScale,
+        uiScale: widget.uiScale ?? appModel.themeNotifier.appUiScale,
       ),
     );
   }

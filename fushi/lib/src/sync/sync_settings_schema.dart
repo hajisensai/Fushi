@@ -1232,9 +1232,9 @@ List<SettingsItem> buildMineToServerItems() {
       subtitle: t.anki_mine_to_server_hint,
       icon: FushiIcons.ankiCard,
       visible: available,
-      value: (SettingsContext ctx) => ctx.appModel.mineToServerEnabled,
+      value: (SettingsContext ctx) => ctx.appModel.prefsRepo.mineToServer,
       onChanged: (SettingsContext ctx, bool value) =>
-          ctx.appModel.setMineToServer(value),
+          ctx.appModel.prefsRepo.setMineToServer(value),
     ),
     // §4.8（所有者 2026-11-06）：手机选卡落到主机的哪里——主机默认（只带本机当前 profile，由主机
     // 自己的设置决定）/ 主机的某份复习 profile 与牌组 / 主机的 Anki 牌组。按主机存在本机。
@@ -1243,7 +1243,7 @@ List<SettingsItem> buildMineToServerItems() {
       title: t.anki_mine_to_server_target,
       icon: FushiIcons.ankiCard,
       visible: (SettingsContext ctx) =>
-          available(ctx) && ctx.appModel.mineToServerEnabled,
+          available(ctx) && ctx.appModel.prefsRepo.mineToServer,
       subtitleBuilder: (SettingsContext ctx) =>
           mineToServerTargetSubtitle(_mineTargetAccess(ctx.appModel)),
       onTap: (SettingsContext ctx) async {
@@ -1838,8 +1838,8 @@ class _SyncSettingsState {
 /// 「保存到」用到的 AppModel 能力（选择器不直接 import AppModel，见 [MineToServerTargetAccess]）。
 MineToServerTargetAccess _mineTargetAccess(AppModel appModel) =>
     MineToServerTargetAccess(
-      targets: () => appModel.mineToServerTargets,
-      labels: () => appModel.mineToServerTargetLabels,
+      targets: () => appModel.prefsRepo.mineToServerTargets,
+      labels: () => appModel.prefsRepo.mineToServerTargetLabels,
       askHost: () => appModel.createRemoteMiningClient().miningTargets(),
-      save: appModel.setMineToServerTarget,
+      save: appModel.prefsRepo.setMineToServerTarget,
     );

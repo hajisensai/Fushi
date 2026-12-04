@@ -36,7 +36,6 @@ import 'package:material_ui/material_ui.dart';
 
 import 'package:fushi/src/focus/focus_activation.dart';
 import 'package:fushi/src/focus/page_focus_ownership.dart';
-import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_browse_card_tile.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_browse_dialogs.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_browse_inspector.dart';
@@ -70,6 +69,7 @@ import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
 import 'package:fushi/src/srs/srs_navigation.dart';
 import 'package:fushi/src/srs/srs_action_error_text.dart';
+import 'package:fushi/src/models/app_model.dart';
 
 import 'package:fushi/src/utils/components/fushi_skin.dart';
 
@@ -218,7 +218,7 @@ class _SrsBrowsePageState extends ConsumerState<SrsBrowsePage> {
     super.initState();
     _savedViews = decodeSrsBrowseSavedViews(_readSavedViewsPref());
     _columns = decodeSrsBrowseColumns(
-      ref.read(appProvider).srsBrowseTableColumns,
+      ref.read(preferencesRepositoryProvider).srsBrowseTableColumns,
     );
     // 组字结束时常常只有 composing 区间变、文本不变（日文输入法回车确认），TextField 的 onChanged 不报；
     // 草稿的提交值只能跟着控制器的整份 value 走。
@@ -757,7 +757,7 @@ class _SrsBrowsePageState extends ConsumerState<SrsBrowsePage> {
       () => _columns = decodeSrsBrowseColumns(encodeSrsBrowseColumns(picked)),
     );
     await ref
-        .read(appProvider)
+        .read(preferencesRepositoryProvider)
         .setSrsBrowseTableColumns(encodeSrsBrowseColumns(_columns));
   }
 
@@ -843,12 +843,13 @@ class _SrsBrowsePageState extends ConsumerState<SrsBrowsePage> {
     ];
   }
 
-  String _readSavedViewsPref() => ref.read(appProvider).srsBrowseSavedViews;
+  String _readSavedViewsPref() =>
+      ref.read(preferencesRepositoryProvider).srsBrowseSavedViews;
 
   Future<void> _writeSavedViews(List<SrsBrowseSavedView> views) async {
     setState(() => _savedViews = views);
     await ref
-        .read(appProvider)
+        .read(preferencesRepositoryProvider)
         .setSrsBrowseSavedViews(encodeSrsBrowseSavedViews(views));
     if (_session != null) unawaited(_refreshMeta(_session!, first: false));
   }

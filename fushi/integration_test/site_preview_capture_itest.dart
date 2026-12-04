@@ -411,7 +411,7 @@ Future<void> _importDemoDictionaries(AppModel appModel) async {
     }
   }
   debugPrint(
-    '[site-preview] dictionaries=${appModel.dictionaries.length}'
+    '[site-preview] dictionaries=${appModel.dictRepo.dictionaries.length}'
     ' (zips=${zips.length})',
   );
 }
@@ -1121,10 +1121,10 @@ void main() {
       await launchFushiTestApp();
       expect(await waitForHome(tester), isTrue, reason: '主页应在 90s 内出现');
       final AppModel appModel = await readyAppModel(tester);
-      await appModel.setAppThemeKey('m3-baseline');
-      await appModel.setBrightnessMode('light');
-      await appModel.setOnboardingFinished(value: true);
-      await appModel.setOnboardingHomeCardDismissed(value: true);
+      await appModel.themeNotifier.setAppThemeKey('m3-baseline');
+      await appModel.themeNotifier.setBrightnessMode('light');
+      await appModel.prefsRepo.setOnboardingFinished(value: true);
+      await appModel.prefsRepo.setOnboardingHomeCardDismissed(value: true);
       // 视频库顶上「配置可选在线服务」横幅（缺 API key 的提示）不进官网截图。
       await appModel.prefsRepo.dismissVideoOnlineServicesSetup();
       await _hold(tester, const Duration(seconds: 2));

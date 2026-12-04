@@ -71,7 +71,9 @@ final Provider<bool> srsModuleEnabledProvider = Provider<bool>(
 final Provider<bool> srsMiningToReviewProvider = Provider<bool>(
   (Ref ref) =>
       ref.watch(srsModuleEnabledProvider) &&
-      ref.watch(appProvider.select((AppModel app) => app.srsMiningTarget)) ==
+      ref.watch(
+            appProvider.select((AppModel app) => app.prefsRepo.srsMiningTarget),
+          ) ==
           SrsMiningTarget.srs,
 );
 
@@ -108,7 +110,7 @@ class SrsMiningChoices {
 final Provider<SrsCardAppearance> srsCardAppearanceProvider =
     Provider<SrsCardAppearance>(
       (Ref ref) => ref.watch(
-        appProvider.select((AppModel app) => app.srsCardAppearance),
+        appProvider.select((AppModel app) => app.prefsRepo.srsCardAppearance),
       ),
     );
 
@@ -140,7 +142,7 @@ final Provider<List<String>> srsCardFontFamiliesProvider =
 /// hideHardAndEasy；键盘 2/4 仍有效）。
 final Provider<bool> srsReviewHideHardEasyProvider = Provider<bool>(
   (Ref ref) => ref.watch(
-    appProvider.select((AppModel app) => app.srsReviewHideHardEasy),
+    appProvider.select((AppModel app) => app.prefsRepo.srsReviewHideHardEasy),
   ),
 );
 
@@ -148,7 +150,7 @@ final Provider<bool> srsReviewHideHardEasyProvider = Provider<bool>(
 final Provider<SrsReviewGestureMap> srsReviewGesturesProvider =
     Provider<SrsReviewGestureMap>(
       (Ref ref) => ref.watch(
-        appProvider.select((AppModel app) => app.srsReviewGestures),
+        appProvider.select((AppModel app) => app.prefsRepo.srsReviewGestures),
       ),
     );
 
@@ -156,7 +158,9 @@ final Provider<SrsReviewGestureMap> srsReviewGesturesProvider =
 final Provider<SrsReviewReplayButton> srsReviewReplayButtonProvider =
     Provider<SrsReviewReplayButton>(
       (Ref ref) => ref.watch(
-        appProvider.select((AppModel app) => app.srsReviewReplayButton),
+        appProvider.select(
+          (AppModel app) => app.prefsRepo.srsReviewReplayButton,
+        ),
       ),
     );
 
@@ -164,14 +168,14 @@ final Provider<SrsReviewReplayButton> srsReviewReplayButtonProvider =
 final Provider<SrsReviewImageSize> srsReviewImageSizeProvider =
     Provider<SrsReviewImageSize>(
       (Ref ref) => ref.watch(
-        appProvider.select((AppModel app) => app.srsReviewImageSize),
+        appProvider.select((AppModel app) => app.prefsRepo.srsReviewImageSize),
       ),
     );
 
 /// 评分按钮是否显示下次间隔（按 profile 偏好，默认显示）。
 final Provider<bool> srsReviewShowIntervalsProvider = Provider<bool>(
   (Ref ref) => ref.watch(
-    appProvider.select((AppModel app) => app.srsReviewShowIntervals),
+    appProvider.select((AppModel app) => app.prefsRepo.srsReviewShowIntervals),
   ),
 );
 
@@ -179,33 +183,37 @@ final Provider<bool> srsReviewShowIntervalsProvider = Provider<bool>(
 /// 唤出，与小说、漫画阅读器一致）。
 final Provider<bool> srsReviewChromeFloatingProvider = Provider<bool>(
   (Ref ref) => ref.watch(
-    appProvider.select((AppModel app) => app.srsReviewChromeFloating),
+    appProvider.select((AppModel app) => app.prefsRepo.srsReviewChromeFloating),
   ),
 );
 
 /// 复习页页头是否显示剩余卡数（按 profile 偏好，默认显示；对齐 Anki「显示剩余卡片数量」）。
 final Provider<bool> srsReviewShowCountsProvider = Provider<bool>(
-  (Ref ref) =>
-      ref.watch(appProvider.select((AppModel app) => app.srsReviewShowCounts)),
+  (Ref ref) => ref.watch(
+    appProvider.select((AppModel app) => app.prefsRepo.srsReviewShowCounts),
+  ),
 );
 
 /// 复习时直接编辑（按 profile 偏好，默认关；反馈 cbzyXZlK-t / yrXhexdOaR）：开着时答案面底栏多一排
 /// 编辑键（加粗 / 高亮 / 清除格式 / 字段 AI 改写），作用于卡面上选中的文字所在的字段。
 final Provider<bool> srsReviewInlineEditProvider = Provider<bool>(
-  (Ref ref) =>
-      ref.watch(appProvider.select((AppModel app) => app.srsReviewInlineEdit)),
+  (Ref ref) => ref.watch(
+    appProvider.select((AppModel app) => app.prefsRepo.srsReviewInlineEdit),
+  ),
 );
 
 /// 复习卡面音频音量（0–1，按 profile 偏好，默认 1）：卡面点播与自动连播都按它播。
 final Provider<double> srsReviewVolumeProvider = Provider<double>(
-  (Ref ref) =>
-      ref.watch(appProvider.select((AppModel app) => app.srsReviewVolume)),
+  (Ref ref) => ref.watch(
+    appProvider.select((AppModel app) => app.prefsRepo.srsReviewVolume),
+  ),
 );
 
 /// 复习页卡面缩放倍率（Ctrl / ⌘ + 滚轮、Ctrl + 加减号 / 0），按 profile 偏好。
 final Provider<double> srsReviewZoomProvider = Provider<double>(
-  (Ref ref) =>
-      ref.watch(appProvider.select((AppModel app) => app.srsReviewZoom)),
+  (Ref ref) => ref.watch(
+    appProvider.select((AppModel app) => app.prefsRepo.srsReviewZoom),
+  ),
 );
 
 /// 卡面可供给的导入字体目录（app 字体库目录；测试覆写）。null = 不供给导入字体。
@@ -296,7 +304,7 @@ srsStoreProvider = FutureProvider<SrsDbStore?>((Ref ref) async {
     app.database,
   ).getOrCreateDeviceId();
   final Directory support = await ref.watch(srsSupportRootProvider)();
-  int rolloverHour() => app.statDayResetHour;
+  int rolloverHour() => app.prefsRepo.statDayResetHour;
   bool reused = false;
   final SrsDbStore store = await stores.activate(
     profileUid,

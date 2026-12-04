@@ -237,7 +237,7 @@ SettingsDestination buildCardCreationDestination() {
                   .watch(ankiViewModelProvider)
                   .settings
                   .useAnkiConnectOnMobile,
-              mineToServer: c.appModel.mineToServerEnabled,
+              mineToServer: c.appModel.prefsRepo.mineToServer,
             ),
         hasRevealTarget: true,
         title: t.anki_backup_import,
@@ -594,7 +594,7 @@ SettingsDestination _buildAnkiPanel(AnkiSettingsPanel panel, String title) {
 /// 平台服务装配的宿主里也能求值）。
 bool _toReview(SettingsContext c) =>
     c.appModel.moduleVisibility.isEnabled(ModuleId.srs) &&
-    c.appModel.srsMiningTarget == SrsMiningTarget.srs;
+    c.appModel.prefsRepo.srsMiningTarget == SrsMiningTarget.srs;
 
 /// 只作用于 Anki 的项：目标为 Fushi 复习时隐藏，否则再看 [inner]（默认恒可见）。
 SettingsVisibility _ankiOnly([SettingsVisibility? inner]) =>
@@ -644,7 +644,7 @@ List<AnkiSectionRow> _ankiConfiguredRows(SettingsContext c) {
     if (hostPlatform.isIOS &&
         ankiMobileLedgerIsDuplicateSource(
           useAnkiConnectOnMobile: s.settings.useAnkiConnectOnMobile,
-          mineToServer: c.appModel.mineToServerEnabled,
+          mineToServer: c.appModel.prefsRepo.mineToServer,
         ))
       AnkiSectionRow.backupImport,
   ];

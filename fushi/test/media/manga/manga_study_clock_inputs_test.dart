@@ -220,7 +220,7 @@ void main() {
         init,
         contains(
           '_study = MangaStudySession(\n'
-          '      startMode: appModelNoUpdate.readerStudyClockStartMode,',
+          '      startMode: appModelNoUpdate.prefsRepo.readerStudyClockStartMode,',
         ),
       );
       expect(

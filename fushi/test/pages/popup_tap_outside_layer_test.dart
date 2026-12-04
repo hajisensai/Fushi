@@ -8,6 +8,8 @@ import 'package:fushi_dictionary/fushi_dictionary.dart';
 
 import '../helpers/test_platform_services.dart';
 import '../helpers/memory_prefs.dart';
+import 'package:fushi/src/models/preferences_repository.dart';
+import 'package:fushi/src/models/theme_notifier.dart';
 
 /// TODO-834（反转 TODO-720 / BUG-403）：区分两种「点弹窗外」——
 ///  (A) 点**所有弹窗矩形外**的真空白（全屏 barrier `onTap`）= 一次性清整栈，触发会话
@@ -20,30 +22,16 @@ import '../helpers/memory_prefs.dart';
 /// 真实 [DictionaryPopupWebView] 在单测 harness 起不来，故经 `debugPopupStack` 断言
 /// 栈生命周期（宿主不渲染 buildDictionary）。
 class TapOutsideTestAppModel extends AppModel {
-  TapOutsideTestAppModel() : super(testPlatformServices());
+  TapOutsideTestAppModel() : super(testPlatformServices()) {
+    wirePreferencesForTesting(fixedTestPrefs());
+    themeNotifier = _TapOutsideTestAppModelTheme();
+  }
 
   @override
   int get maximumTerms => 10;
 
   @override
-  double get popupMaxWidth => 360;
-
-  @override
-  double get dictionaryFontSize => 16;
-
-  @override
-  double get popupMaxHeight => 360;
-
-  @override
-  bool get popupBottomDocked => false;
-  @override
-  double get appUiScale => 1.0;
-
-  @override
   List<String> get enabledAudioSources => const <String>[];
-
-  @override
-  bool get lowMemoryMode => false;
 
   @override
   void addToDictionaryHistory({required DictionarySearchResult result}) {}
@@ -60,6 +48,40 @@ class TapOutsideTestAppModel extends AppModel {
     // 渲染回调即可翻可见），让嵌套层在单测里也能成为「可见层」。
     return DictionarySearchResult(searchTerm: searchTerm);
   }
+
+  @override
+  void wirePreferencesForTesting(PreferencesRepository prefsRepo) =>
+      super.wirePreferencesForTesting(
+        prefsRepo is _TapOutsideTestAppModelPrefs
+            ? prefsRepo
+            : _TapOutsideTestAppModelPrefs(prefsRepo),
+      );
+}
+
+/// [TapOutsideTestAppModel] 覆写的偏好 getter，其余读写落到当下接着的那份偏好上。
+class _TapOutsideTestAppModelPrefs extends PreferencesRepository {
+  _TapOutsideTestAppModelPrefs(super.base) : super.sharing();
+
+  @override
+  double get popupMaxWidth => 360;
+
+  @override
+  double get dictionaryFontSize => 16;
+
+  @override
+  double get popupMaxHeight => 360;
+
+  @override
+  bool get popupBottomDocked => false;
+
+  @override
+  bool get lowMemoryMode => false;
+}
+
+/// [TapOutsideTestAppModel] 覆写的 [ThemeNotifier] 成员。
+class _TapOutsideTestAppModelTheme extends Fake implements ThemeNotifier {
+  @override
+  double get appUiScale => 1.0;
 }
 
 class TapOutsideHostPage extends BaseSourcePage {

@@ -23,6 +23,18 @@ class _FakeAppModel extends AppModel {
   _FakeAppModel() : super(testPlatformServices());
 
   @override
+  void wireThemeForTesting(ThemeNotifier theme) => super.wireThemeForTesting(
+    theme is _FakeAppModelTheme
+        ? theme
+        : (_FakeAppModelTheme(theme)..onPreferencesLoaded()),
+  );
+}
+
+/// [_FakeAppModel] 覆写的 [ThemeNotifier] 成员。
+class _FakeAppModelTheme extends ThemeNotifier {
+  _FakeAppModelTheme(super.base) : super.sharing();
+
+  @override
   List<CustomThemeEntry> get customThemes => const <CustomThemeEntry>[];
 
   @override

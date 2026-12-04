@@ -267,7 +267,7 @@ class _ReadingStatisticsPageState extends BasePageState<ReadingStatisticsPage>
       // 只为 [_dailyFacts]；起点是环上那条字数目标**自己周期窗口**的起点（周 / 月目标
       // 要整窗分子，HBK-AUDIT-219），两份读互不依赖、一起发出去。
       final String goalFactsFrom = studyGoalStatsCharsFactsFrom(
-        studyGoalStatsCharsGoal(appModelNoUpdate.studyGoals),
+        studyGoalStatsCharsGoal(appModelNoUpdate.prefsRepo.studyGoals),
         _window.todayKey,
       );
       final Future<StatFacts> factsF = loadStatFacts(
@@ -287,7 +287,7 @@ class _ReadingStatisticsPageState extends BasePageState<ReadingStatisticsPage>
       final StatFacts facts = mediaVisibility.visibleStatFacts(await factsF);
       _goalMediaLanguages = await loadStudyGoalMediaLanguagesFor(
         db,
-        appModelNoUpdate.studyGoals,
+        appModelNoUpdate.prefsRepo.studyGoals,
       );
       _bookFacts = facts.dailyBooks.toList();
       _dailyFacts = (await goalFactsF).daily;
@@ -421,7 +421,7 @@ class _ReadingStatisticsPageState extends BasePageState<ReadingStatisticsPage>
     _todayChars = studyGoalCharsForDay(_bookFacts, w.todayKey);
     _todayStudyChars = studyGoalCharsForDay(_dailyFacts, w.todayKey);
     final StudyGoal? charGoal = studyGoalStatsCharsGoal(
-      appModelNoUpdate.studyGoals,
+      appModelNoUpdate.prefsRepo.studyGoals,
     );
     _charGoalProgress = charGoal == null
         ? null
@@ -1000,8 +1000,9 @@ class _ReadingStatisticsPageState extends BasePageState<ReadingStatisticsPage>
                                 ? t.stat_goal
                                 : studyGoalLabel(
                                     goalRecord,
-                                    unitChoice:
-                                        appModelNoUpdate.readingGoalTextUnit,
+                                    unitChoice: appModelNoUpdate
+                                        .prefsRepo
+                                        .readingGoalTextUnit,
                                   ),
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,

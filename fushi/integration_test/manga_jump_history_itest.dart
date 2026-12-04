@@ -491,11 +491,12 @@ void main() {
           await _pumpFor(tester, const Duration(seconds: 2));
           final AppModel appModel = await readyAppModel(tester);
           // 翻页模式强制单页：横屏 runner 下「自动」会拼双页，页号按 spread 跳 2。
-          final String baseSpreadPreference = appModel.mangaSpreadPreference;
+          final String baseSpreadPreference =
+              appModel.prefsRepo.mangaSpreadPreference;
           final List<String> failures = <String>[];
           final Map<String, Object?> evidence = <String, Object?>{};
           try {
-            await appModel.setMangaSpreadPreference('single');
+            await appModel.prefsRepo.setMangaSpreadPreference('single');
             for (final String mode in <String>['spread', 'webtoon']) {
               try {
                 await _runMode(tester, appModel, mode, failures, evidence);
@@ -504,7 +505,9 @@ void main() {
               }
             }
           } finally {
-            await appModel.setMangaSpreadPreference(baseSpreadPreference);
+            await appModel.prefsRepo.setMangaSpreadPreference(
+              baseSpreadPreference,
+            );
           }
           debugPrint('[manga-jump-history] evidence=${jsonEncode(evidence)}');
           for (final String f in failures) {

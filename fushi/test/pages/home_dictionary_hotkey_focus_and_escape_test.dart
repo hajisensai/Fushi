@@ -20,6 +20,8 @@ import 'package:package_info_plus/package_info_plus.dart';
 
 import '../helpers/test_platform_services.dart';
 import '../helpers/memory_prefs.dart';
+import 'package:fushi/src/models/dictionary_repository.dart';
+import '../helpers/noop_search_history.dart';
 
 /// 用户请求（Flow Launcher 式用法）：app 外热键「置顶主窗并打开查词页」
 /// （[ShortcutAction.globalExternalOpenLookupPage] → [AppModel.requestHomeDictionaryTab]
@@ -37,7 +39,9 @@ import '../helpers/memory_prefs.dart';
 /// [AppModel.requestHomeDictionaryTab]，最小化断言 mock 的 `window_manager` 通道
 /// 真收到了 `minimize`。
 class _HotkeyAppModel extends AppModel {
-  _HotkeyAppModel(this._dir) : super(testPlatformServices());
+  _HotkeyAppModel(this._dir) : super(testPlatformServices()) {
+    wirePreferencesForTesting(fixedTestPrefs());
+  }
 
   final Directory _dir;
   final List<String> searchedTerms = <String>[];
@@ -63,28 +67,11 @@ class _HotkeyAppModel extends AppModel {
   bool get isDatabaseOpen => true;
 
   @override
-  bool get isFirstTimeSetup => false;
-
-  @override
-  bool get onboardingCompleted => true;
-
-  @override
-  List<DictionarySearchResult> get dictionaryHistory =>
-      <DictionarySearchResult>[];
-
-  @override
-  List<Dictionary> get dictionaries => <Dictionary>[
-    Dictionary(name: 'Test', formatKey: 'test', order: 0),
-  ];
-
-  @override
   int get maximumTerms => 10;
 
   @override
-  void addToSearchHistory({
-    required String historyKey,
-    required String searchTerm,
-  }) {}
+  MediaHistoryRepository get mediaHistoryRepo =>
+      NoopSearchHistoryRepository(() => super.mediaHistoryRepo);
 
   @override
   void addToDictionaryHistory({required DictionarySearchResult result}) {}
@@ -100,6 +87,63 @@ class _HotkeyAppModel extends AppModel {
     searchedTerms.add(searchTerm);
     return DictionarySearchResult(searchTerm: searchTerm);
   }
+
+  @override
+  void wirePreferencesForTesting(PreferencesRepository prefsRepo) =>
+      super.wirePreferencesForTesting(
+        prefsRepo is _HotkeyAppModelPrefs
+            ? prefsRepo
+            : _HotkeyAppModelPrefs(prefsRepo),
+      );
+
+  /// 没接库的用例（不开库会话）也读到覆写的词典成员：退到建在永不打开的底库上的覆写版。
+  @override
+  DictionaryRepository get dictRepo =>
+      databaseSessionForTesting == null ? _unwiredDict : super.dictRepo;
+
+  late final _HotkeyAppModelDict _unwiredDict = _HotkeyAppModelDict(
+    unwiredTestDatabase(),
+  );
+
+  @override
+  void wireDatabaseForTesting(
+    FushiDatabase db, {
+    DictionaryRepository? dictionaryRepository,
+  }) => super.wireDatabaseForTesting(
+    db,
+    dictionaryRepository:
+        dictionaryRepository ??
+        _HotkeyAppModelDict(
+          db,
+          onHistoryLoaded: notifyListeners,
+          isLowMemory: () => prefsRepo.lowMemoryMode,
+        ),
+  );
+}
+
+/// [_HotkeyAppModel] 覆写的偏好 getter，其余读写落到当下接着的那份偏好上。
+class _HotkeyAppModelPrefs extends PreferencesRepository {
+  _HotkeyAppModelPrefs(super.base) : super.sharing();
+
+  @override
+  bool get isFirstTimeSetup => false;
+
+  @override
+  bool get onboardingCompleted => true;
+}
+
+/// [_HotkeyAppModel] 覆写的 [DictionaryRepository] 成员（接库时注入这一代的库会话，其余照真仓库）。
+class _HotkeyAppModelDict extends DictionaryRepository {
+  _HotkeyAppModelDict(super.db, {super.onHistoryLoaded, super.isLowMemory});
+
+  @override
+  List<DictionarySearchResult> get dictionaryHistory =>
+      <DictionarySearchResult>[];
+
+  @override
+  List<Dictionary> get dictionaries => <Dictionary>[
+    Dictionary(name: 'Test', formatKey: 'test', order: 0),
+  ];
 }
 
 const ValueKey<String> _searchFieldKey = ValueKey<String>(
@@ -277,7 +321,7 @@ void main() {
       WidgetTester tester,
     ) async {
       final _HotkeyAppModel appModel = await _pumpHome(tester);
-      await appModel.setLookupPageEscapeMinimizesWindow(true);
+      await appModel.prefsRepo.setLookupPageEscapeMinimizesWindow(true);
       await _settle(tester);
 
       appModel.requestHomeDictionaryTab(focusSearch: true);
@@ -308,7 +352,7 @@ void main() {
     ) async {
       final _HotkeyAppModel appModel = await _pumpHome(tester);
       expect(
-        appModel.lookupPageEscapeMinimizesWindow,
+        appModel.prefsRepo.lookupPageEscapeMinimizesWindow,
         isFalse,
         reason: '默认必须关：这是 opt-in 行为。',
       );
@@ -335,7 +379,7 @@ void main() {
       WidgetTester tester,
     ) async {
       final _HotkeyAppModel appModel = await _pumpHome(tester);
-      await appModel.setLookupPageEscapeMinimizesWindow(true);
+      await appModel.prefsRepo.setLookupPageEscapeMinimizesWindow(true);
       await _settle(tester);
       expect(find.byType(HomeDictionaryPage), findsNothing);
       _windowCalls.clear();

@@ -358,7 +358,7 @@ void main() {
       expect(
         RegExp(
           r'get _videoMiningAnimatedFormat =>\s*_view\?\.prefs\.videoMiningAnimatedFormat\s*\?\?\s*'
-          r'_appModel\.videoMiningAnimatedFormat;',
+          r'_appModel\.prefsRepo\.videoMiningAnimatedFormat;',
         ).hasMatch(src),
         isTrue,
         reason: '_videoMiningAnimatedFormat 必须读用户偏好（视图或 AppModel），不能写死',

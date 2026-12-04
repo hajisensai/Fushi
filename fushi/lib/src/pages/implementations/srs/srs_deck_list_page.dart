@@ -271,7 +271,7 @@ class _SrsDeckListPageState extends ConsumerState<SrsDeckListPage> {
   /// 页面卸载得比确认框弹出还早（框根本没弹）时撤回「本次启动已问过」，下次进复习页再问。
   Future<bool> _confirmFirstSync({required bool sync}) async {
     final AppModel app = ref.read(appProvider);
-    if (app.srsSync2MergeConfirmed) return true;
+    if (app.prefsRepo.srsSync2MergeConfirmed) return true;
     final SrsAppRuntime? runtime = sync
         ? ref.read(srsAppRuntimeProvider)
         : null;
@@ -283,7 +283,9 @@ class _SrsDeckListPageState extends ConsumerState<SrsDeckListPage> {
     final bool ok = await ensureSrsFirstSyncConfirmed(context, app, store);
     if (ok) {
       if (runtime != null) await runtime.syncNow();
-    } else if (sync && !app.srsSync2MergeConfirmed && !context.mounted) {
+    } else if (sync &&
+        !app.prefsRepo.srsSync2MergeConfirmed &&
+        !context.mounted) {
       _askedFirstSync = false;
     }
     return ok;

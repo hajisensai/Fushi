@@ -22,18 +22,24 @@ import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 
 import '../helpers/fake_anki_repository.dart';
 import '../helpers/test_platform_services.dart';
+import 'package:fushi/src/models/theme_notifier.dart';
 
 class _TestAppModel extends AppModel {
   _TestAppModel(PlatformServices platformServices, this._db)
-    : super(platformServices);
+    : super(platformServices) {
+    themeNotifier = _TestAppModelTheme();
+  }
 
   final FushiDatabase _db;
 
   @override
-  double get appUiScale => 1.0;
-
-  @override
   FushiDatabase get database => _db;
+}
+
+/// [_TestAppModel] 覆写的 [ThemeNotifier] 成员。
+class _TestAppModelTheme extends Fake implements ThemeNotifier {
+  @override
+  double get appUiScale => 1.0;
 }
 
 /// 读库行这一步就抛（磁盘 I/O 错误）：[VideoFushiPage] 的

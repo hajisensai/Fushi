@@ -41,6 +41,7 @@ import 'package:path/path.dart' as p;
 
 import '../../helpers/test_platform_services.dart';
 import '../../helpers/shortcut_scope.dart';
+import '../../helpers/memory_prefs.dart';
 
 /// 作品页阶段 C（设计稿 2026-09-12 §1.3 / §2.3 / §5）：「下载全部」、「完成后自动
 /// 识别」chip、「识别本章」、「识别全部已下载」、订阅 / 新章自动下载。
@@ -158,6 +159,7 @@ class _RecordingRegistry extends MangaOcrJobRegistry {
 class _TestAppModel extends AppModel {
   _TestAppModel(this._db, this._library, Directory root, {this.downloads})
     : super(testPlatformServices()) {
+    wirePreferencesForTesting(fixedTestPrefs());
     // 真 PreferencesRepository 挂在同一个内存 DB 上：chip 的写穿要能在
     // `preferences` 表里查到。
     wireLocalAudioForTesting(
@@ -185,10 +187,6 @@ class _TestAppModel extends AppModel {
     OnlineMangaRuntimeKind runtime,
   ) => _library;
 
-  /// 钉成内置引擎走无交互路径（不依赖出厂默认，Lens 要过上传同意闸门）。
-  @override
-  String get mangaOcrEnginePreference => MangaOcrEnginePreference.localOnnx.key;
-
   @override
   Future<void> openMedia({
     required WidgetRef ref,
@@ -203,6 +201,23 @@ class _TestAppModel extends AppModel {
   }) async {
     opened.add(item);
   }
+
+  @override
+  void wirePreferencesForTesting(PreferencesRepository prefsRepo) =>
+      super.wirePreferencesForTesting(
+        prefsRepo is _TestAppModelPrefs
+            ? prefsRepo
+            : _TestAppModelPrefs(prefsRepo),
+      );
+}
+
+/// [_TestAppModel] 覆写的偏好 getter，其余读写落到当下接着的那份偏好上。
+class _TestAppModelPrefs extends PreferencesRepository {
+  _TestAppModelPrefs(super.base) : super.sharing();
+
+  /// 钉成内置引擎走无交互路径（不依赖出厂默认，Lens 要过上传同意闸门）。
+  @override
+  String get mangaOcrEnginePreference => MangaOcrEnginePreference.localOnnx.key;
 }
 
 Widget _harness(
@@ -420,7 +435,7 @@ void main() {
       bookKey = row.bookKey;
       await tester.pumpWidget(_harness(appModel, bookKey, registry: registry));
       await _pumpUntil(tester, find.byKey(_moreKey));
-      expect(appModel.mangaDownloadAutoOcr, isFalse);
+      expect(appModel.prefsRepo.mangaDownloadAutoOcr, isFalse);
 
       await tester.tap(find.byKey(_moreKey));
       await _settle(tester);
@@ -430,7 +445,7 @@ void main() {
       await _settle(tester);
     });
 
-    expect(appModel.mangaDownloadAutoOcr, isTrue);
+    expect(appModel.prefsRepo.mangaDownloadAutoOcr, isTrue);
     final String? raw = await db.getPref('manga_download_auto_ocr');
     expect(raw, isNotNull, reason: '偏好必须写穿到 preferences 表，不是只改内存');
     expect(PrefCodec.decode(raw!, false), isTrue);

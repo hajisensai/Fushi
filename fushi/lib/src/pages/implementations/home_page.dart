@@ -615,7 +615,7 @@ class _HomePageState extends BasePageState<HomePage>
       appModelNoUpdate.moduleVisibility,
     );
     _currentTab = homeInitialTab(
-      startupModule: appModelNoUpdate.startupModule,
+      startupModule: appModelNoUpdate.prefsRepo.startupModule,
       tabs: initialTabs,
     );
     _previousTab = homeLandingTab(initialTabs);
@@ -655,14 +655,14 @@ class _HomePageState extends BasePageState<HomePage>
       if (!mounted) return;
       // 在下面任何分支改写 first_time_setup 之前取：「下载 → 浏览」搬迁提示要据此
       // 区分全新安装与升级（见 browse_moved_notice.dart）。
-      final bool freshInstall = appModelNoUpdate.isFirstTimeSetup;
+      final bool freshInstall = appModelNoUpdate.prefsRepo.isFirstTimeSetup;
       final RecommendedPackTutorialState tutorialState =
           RecommendedPackTutorialState(appModelNoUpdate.appDirectory);
       if (await tutorialState.shouldPrompt) {
         // Persist before the prompt can consume its receipt or open a tutorial.
         // Killing the app in the tutorial must not replay the setup wizard.
-        appModelNoUpdate.setFirstTimeSetupFlag();
-        await appModelNoUpdate.setOnboardingCompleted(value: true);
+        appModelNoUpdate.prefsRepo.setFirstTimeSetupFlag();
+        await appModelNoUpdate.prefsRepo.setOnboardingCompleted(value: true);
       }
       if (!mounted) return;
       // Serialize follow-up with ordinary onboarding and update dialogs.
@@ -681,22 +681,24 @@ class _HomePageState extends BasePageState<HomePage>
       );
       if (!mounted) return;
 
-      if (!tutorialOffered && appModel.isFirstTimeSetup) {
+      if (!tutorialOffered && appModel.prefsRepo.isFirstTimeSetup) {
         appModel.setLastSelectedDictionaryFormat(
           JapaneseLanguage.instance.standardFormat,
         );
-        appModel.setFirstTimeSetupFlag();
+        appModel.prefsRepo.setFirstTimeSetupFlag();
         // 全新安装：把新手引导标成「待完成」再进下面的弹出分支。既有安装升级
         // 上来时该键缺省即 true（不弹）；中途杀进程下次启动值仍是 false，会
         // 重新弹出（缺省语义见 PreferencesRepository.onboardingCompleted）。
-        await appModel.setOnboardingCompleted(value: false);
+        await appModel.prefsRepo.setOnboardingCompleted(value: false);
         // 「走完」与「弹过」分开记：跳过向导后首页常驻一张引导卡，走完才收。
-        await appModel.setOnboardingFinished(value: false);
+        await appModel.prefsRepo.setOnboardingFinished(value: false);
       }
 
       // 新手引导在更新弹窗之前弹（避免两个模态抢同一帧）；向导关闭（完成/
       // 跳过/返回）后统一标记完成，之后可从「设置 → 系统」随时重新打开。
-      if (mounted && !tutorialOffered && !appModel.onboardingCompleted) {
+      if (mounted &&
+          !tutorialOffered &&
+          !appModel.prefsRepo.onboardingCompleted) {
         await Navigator.of(context).push(
           adaptivePageRoute<void>(
             context: context,
@@ -704,7 +706,7 @@ class _HomePageState extends BasePageState<HomePage>
             fullscreenDialog: true,
           ),
         );
-        await appModel.setOnboardingCompleted(value: true);
+        await appModel.prefsRepo.setOnboardingCompleted(value: true);
       }
 
       // 「选一种库页布局」（G1）：升级上来、从没选过库页布局的老用户弹一次（新安装
@@ -772,14 +774,14 @@ class _HomePageState extends BasePageState<HomePage>
           // BUG-457：beta/debug 通道用 buildNumber 还原本机已安装 release sequence，
           // 避免无后缀 `X.Y.Z` release 包永判「已是最新」。
           currentBuildNumber: appModel.packageInfo.buildNumber,
-          neverRemind: appModel.updateNeverRemind,
-          autoInstall: appModel.updateAutoInstall,
-          betaChannel: appModel.updateBetaChannel,
-          debugChannel: appModel.updateDebugChannel,
-          customProxy: appModel.updateCustomProxy,
+          neverRemind: appModel.prefsRepo.updateNeverRemind,
+          autoInstall: appModel.prefsRepo.updateAutoInstall,
+          betaChannel: appModel.prefsRepo.updateBetaChannel,
+          debugChannel: appModel.prefsRepo.updateDebugChannel,
+          customProxy: appModel.prefsRepo.updateCustomProxy,
           // TODO-1024 / BUG-479：启动期后台检查跑完即把结果写回缓存，下次「检查更新」
           // 直接读缓存乐观反馈（恒快）。auto 路径不读缓存（仍后台静默刷新）。
-          cacheWriter: appModel.setUpdateCheckCache,
+          cacheWriter: appModel.prefsRepo.setUpdateCheckCache,
           // v101：把「确实有新版」这条事实同时投进更新中心。既有对话框照旧——
           // 用户点掉对话框之后，红点与更新页仍留着这条，不再是「弹过一次就没了」。
           // 回调是同步的（投递不该挡住更新流程），所以这里 unawaited 出去。
@@ -1155,7 +1157,7 @@ class _HomePageState extends BasePageState<HomePage>
     } else if (AppLifecycleState.detached == state) {
       _videoScrapeRuntime.currentController?.markInterrupted();
     } else if (AppLifecycleState.paused == state) {
-      if (appModel.lowMemoryMode) {
+      if (appModel.prefsRepo.lowMemoryMode) {
         PaintingBinding.instance.imageCache.clear();
       }
       final item = appModel.currentMediaItem;
@@ -2099,7 +2101,7 @@ class _HomePageState extends BasePageState<HomePage>
     // 『设置』大标题」的二级界面，统一成 Windows / macOS 的样子）。切走靠 rail，
     // 系统返回键由 [HomeSettingsTabContent] 的 PopScope 切回来源 tab。
     final List<HomeTab> tabs = _activeTabs();
-    final bool reversed = appModel.reverseNavigationBar;
+    final bool reversed = appModel.prefsRepo.reverseNavigationBar;
     final List<AdaptiveNavItem> items = _navItems(tabs);
     final List<AdaptiveNavItem> displayItems = reversed
         ? items.reversed.toList()
@@ -2357,7 +2359,7 @@ class _HomePageState extends BasePageState<HomePage>
       homeModuleSwipeTarget(
         tabs: _activeTabs(),
         current: _visibleTab,
-        reversed: appModel.reverseNavigationBar,
+        reversed: appModel.prefsRepo.reverseNavigationBar,
         fingerTowardStart: fingerTowardStart,
         textDirection: Directionality.of(context),
       );
@@ -2369,7 +2371,7 @@ class _HomePageState extends BasePageState<HomePage>
     // FAB（同桌面，见 [_backgroundTasksHostedByChrome]）。
     _shellFabHostedByBar = _backgroundTasksHostedByChrome();
     final List<HomeTab> tabs = _activeTabs();
-    final bool reversed = appModel.reverseNavigationBar;
+    final bool reversed = appModel.prefsRepo.reverseNavigationBar;
     final List<AdaptiveNavItem> items = _navItems(tabs);
     final List<AdaptiveNavItem> displayItems = reversed
         ? items.reversed.toList()
@@ -2437,8 +2439,8 @@ class _HomePageState extends BasePageState<HomePage>
             onGlassExpand: _appleChrome.expand,
             glassContentUnder: _appleChrome.contentUnderBottom,
             glassSearchIndex: glassSearchIndex,
-            showLabels: appModel.navBarLabelsVisible,
-            barStyle: appModel.navBarStyle,
+            showLabels: appModel.prefsRepo.navBarLabelsVisible,
+            barStyle: appModel.prefsRepo.navBarStyle,
             // 反转底栏方向：查词钮 / FAB 跟着翻到左侧，整条底栏镜像。
             searchLeading: reversed,
             // 按下横拖（或长按后拖）选中指示器到目标模块（MD3 悬浮底栏）：落地
@@ -4340,11 +4342,11 @@ class _HomePageState extends BasePageState<HomePage>
             ).extent;
             final double navFabExtent = materialNavBarFabExtent(
               context,
-              showLabels: appModel.navBarLabelsVisible,
+              showLabels: appModel.prefsRepo.navBarLabelsVisible,
             );
             final double sideInset =
                 kAdaptiveNavFloatingMargin + (navFabExtent - fabExtent) / 2;
-            final bool leading = appModel.reverseNavigationBar;
+            final bool leading = appModel.prefsRepo.reverseNavigationBar;
             return Align(
               alignment: leading
                   ? AlignmentDirectional.bottomStart

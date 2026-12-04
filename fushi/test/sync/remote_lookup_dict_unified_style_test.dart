@@ -90,7 +90,7 @@ void main() {
       expect(
         appModel,
         contains(
-          'dictionaryUnifiedStyleProvider: () => dictionaryUnifiedStyle',
+          'dictionaryUnifiedStyleProvider: () => prefsRepo.dictionaryUnifiedStyle',
         ),
         reason: '必须读 app 内弹窗注入用的同一个偏好，不得另存一份',
       );

@@ -276,7 +276,7 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
     // TODO-perf（开媒体反馈）：openMedia 已改为不阻塞等 audio_service 冷启，这里
     // 是 handler 的真正消费点（session attach/start 挂媒体通知与控制流）——await
     // 同一份记忆化 future 补齐时序契约；已就绪时立即返回，零额外开销。
-    await appModel.initialiseAudioHandler();
+    await appModel.audioCtrl.initialiseHandler();
     final AudiobookSession session = appModel.audiobookSession;
     // 旧引用是 session 控制器：先 detach（不 dispose）。reader 字段清掉等下面重接。
     _detachAudioSlotFromReader(session);
@@ -1470,8 +1470,8 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
       sentenceNormCharOffset: normOffset,
       sentenceNormCharLength: normLength,
       delayMs: audioController?.delayMs.value ?? 0,
-      headPadMs: appModel.miningAudioHeadPadMs,
-      tailPadMs: appModel.miningAudioTailPadMs,
+      headPadMs: appModel.prefsRepo.miningAudioHeadPadMs,
+      tailPadMs: appModel.prefsRepo.miningAudioTailPadMs,
     );
     if (clip == null ||
         clip.audioFileIndex < 0 ||

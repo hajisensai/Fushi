@@ -86,7 +86,7 @@ final Provider<String> srsDefsLayoutCssProvider = Provider<String>(
         SrsDefsLayoutConfig(
           columns: app.popupDictionaryColumns,
           autoExpandRows: app.popupAutoExpandDictionaries,
-          collapseDictionaries: app.collapseDictionaries,
+          collapseDictionaries: app.prefsRepo.collapseDictionaries,
           collapsedDictionaryNames: popupCollapsedDictionaryNames(app),
           expandedDictionaryNames: popupExpandedDictionaryNames(app),
           mainLabel: t.srs_card_label_main_dictionary,

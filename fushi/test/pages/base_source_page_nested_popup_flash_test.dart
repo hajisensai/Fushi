@@ -14,6 +14,8 @@ import '../helpers/fake_inappwebview_platform.dart';
 import '../helpers/test_platform_services.dart';
 import '../helpers/popup_mining_target_overrides.dart';
 import '../helpers/memory_prefs.dart';
+import 'package:fushi/src/models/preferences_repository.dart';
+import 'package:fushi/src/models/theme_notifier.dart';
 
 /// TODO-058: the SECOND (nested) dictionary popup must not flash white. The
 /// first lookup reuses the pre-warmed WebView (warm slot) so it shows instantly
@@ -28,7 +30,10 @@ import '../helpers/memory_prefs.dart';
 /// fake test WebView never fires real lifecycle callbacks).
 class NestedFlashAppModel extends AppModel {
   NestedFlashAppModel({this.results = const <DictionaryEntry>[]})
-    : super(testPlatformServices());
+    : super(testPlatformServices()) {
+    wirePreferencesForTesting(fixedTestPrefs());
+    themeNotifier = _NestedFlashAppModelTheme();
+  }
 
   /// Entries every searchDictionary returns. Non-empty -> the nested cold layer
   /// must wait for render; empty -> the "no results" Flutter placeholder shows
@@ -39,31 +44,12 @@ class NestedFlashAppModel extends AppModel {
   int get maximumTerms => 10;
 
   @override
-  double get popupMaxWidth => 360;
-
-  @override
-  double get dictionaryFontSize => 16;
-
-  @override
-  double get popupMaxHeight => 360;
-
-  // TODO-108: popupBottomDocked 读 prefsRepo（本 fake 未 wire），与现有
-  // popupMaxWidth/Height 同属弹窗布局路径，照例覆写避免 prefsRepo 空指针。
-  @override
-  bool get popupBottomDocked => false;
-  @override
-  double get appUiScale => 1.0;
-
-  @override
   List<String> get enabledAudioSources => const <String>[];
 
   // 该 fake 不跑 initialise()，prefsRepo 是未初始化 late；autoRead 路径读它会抛
   // （被 _autoReadWord 的 try/catch 吞掉，但污染测试日志）→ 直接断空。
   @override
   List<AudioSourceConfig> get audioSourceConfigs => const <AudioSourceConfig>[];
-
-  @override
-  bool get lowMemoryMode => false;
 
   @override
   void addToDictionaryHistory({required DictionarySearchResult result}) {}
@@ -78,6 +64,42 @@ class NestedFlashAppModel extends AppModel {
   }) async {
     return DictionarySearchResult(searchTerm: searchTerm, entries: results);
   }
+
+  @override
+  void wirePreferencesForTesting(PreferencesRepository prefsRepo) =>
+      super.wirePreferencesForTesting(
+        prefsRepo is _NestedFlashAppModelPrefs
+            ? prefsRepo
+            : _NestedFlashAppModelPrefs(prefsRepo),
+      );
+}
+
+/// [NestedFlashAppModel] 覆写的偏好 getter，其余读写落到当下接着的那份偏好上。
+class _NestedFlashAppModelPrefs extends PreferencesRepository {
+  _NestedFlashAppModelPrefs(super.base) : super.sharing();
+
+  @override
+  double get popupMaxWidth => 360;
+
+  @override
+  double get dictionaryFontSize => 16;
+
+  @override
+  double get popupMaxHeight => 360;
+
+  // TODO-108: popupBottomDocked 读 prefsRepo（本 fake 未 wire），与现有
+  // popupMaxWidth/Height 同属弹窗布局路径，照例覆写避免 prefsRepo 空指针。
+  @override
+  bool get popupBottomDocked => false;
+
+  @override
+  bool get lowMemoryMode => false;
+}
+
+/// [NestedFlashAppModel] 覆写的 [ThemeNotifier] 成员。
+class _NestedFlashAppModelTheme extends Fake implements ThemeNotifier {
+  @override
+  double get appUiScale => 1.0;
 }
 
 class NestedFlashHostPage extends BaseSourcePage {

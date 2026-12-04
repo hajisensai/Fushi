@@ -412,13 +412,18 @@ extension _VideoWebSource on _VideoFushiPageState {
     _secondaryDelayMs = playbackRow?.secondaryDelayMs;
     _playbackSpeed = await _readPersistedSpeed();
     _playbackVolume = await _readPersistedVolume();
-    _subtitleStyle = VideoSubtitleStyle.decode(appModel.videoSubtitleStyle);
-    _asbConfig = VideoAsbplayerConfig.decode(appModel.videoAsbplayerConfig);
-    _controlLayoutNotifier.value = appModel.videoControlLayout;
+    _subtitleStyle = VideoSubtitleStyle.decode(
+      appModel.prefsRepo.videoSubtitleStyle,
+    );
+    _asbConfig = VideoAsbplayerConfig.decode(
+      appModel.prefsRepo.videoAsbplayerConfig,
+    );
+    _controlLayoutNotifier.value = appModel.prefsRepo.videoControlLayout;
     _immersiveControlLayoutJson.value =
-        appModel.videoImmersiveControlLayoutJson;
-    _customActionBindingsNotifier.value = appModel.videoCustomActionBindings;
-    _videoFitMode = appModel.videoFitMode;
+        appModel.prefsRepo.videoImmersiveControlLayoutJson;
+    _customActionBindingsNotifier.value =
+        appModel.prefsRepo.videoCustomActionBindings;
+    _videoFitMode = appModel.prefsRepo.videoFitMode;
     // 浏览器共享的站点设置（广告拦截 / 网页深色 / 网站设置）：与 app 内浏览器同一个服务、同一份
     // 偏好，见 `web_video_browser_settings.dart`。与浏览器标签页同法：建 WebView 前先等缓存
     // 引擎进内存（本地反序列化，不等网络），否则首页子资源请求与 documentStart 取的
@@ -451,7 +456,7 @@ extension _VideoWebSource on _VideoFushiPageState {
       onNetflixMetadata: _onWebNetflixMetadata,
       adblock: adblock,
       browserPrefs: appModel.prefsRepo,
-    )..qualityTargetHeight = appModel.youtubeQualityTargetHeight;
+    )..qualityTargetHeight = appModel.prefsRepo.youtubeQualityTargetHeight;
     final VideoPlayerController controller = VideoPlayerController();
     final WebVideoPlatformPlayer platform = WebVideoPlatformPlayer(
       evaluate: session.evaluate,
@@ -546,7 +551,7 @@ extension _VideoWebSource on _VideoFushiPageState {
           episodeUrl: bound,
           lastPositionMs: row.lastPositionMs,
           intent: EpisodeStartIntent.initialOpen,
-          mode: appModel.videoResumeMode,
+          mode: appModel.prefsRepo.videoResumeMode,
         );
       }
     }
@@ -768,7 +773,7 @@ extension _VideoWebSource on _VideoFushiPageState {
             episodeUrl: url,
             lastPositionMs: bound.lastPositionMs,
             intent: EpisodeStartIntent.listSelect,
-            mode: appModel.videoResumeMode,
+            mode: appModel.prefsRepo.videoResumeMode,
           )
         : null;
     unawaited(_loadLiveChatForCurrentVideo());
@@ -940,7 +945,7 @@ extension _VideoWebSource on _VideoFushiPageState {
   /// 默认字幕语言（与内置网页播放器同一条偏好链，[webVideoPreferredSubtitleLanguage]）。
   String? get _webPreferredSubtitleLanguage =>
       webVideoPreferredSubtitleLanguage(
-        subtitleWorkbenchLanguage: appModel.jimakuDefaultLanguage,
+        subtitleWorkbenchLanguage: appModel.prefsRepo.jimakuDefaultLanguage,
         bookLanguage: _bookRow?.language,
         defaultContentLanguage: appModel.defaultContentLanguage,
       );

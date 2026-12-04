@@ -760,7 +760,7 @@ final ankiRepositoryProvider = Provider<BaseAnkiRepository>((ref) {
   // 偏好装载后才会有人读它：入站的 AnkiMobile 回跳在初始化完成前只入队（main.dart），
   // 没装载就读抛。
   final bool mineToServer = ref.watch(
-    appProvider.select((AppModel m) => m.mineToServerEnabled),
+    appProvider.select((AppModel m) => m.prefsRepo.mineToServer),
   );
   if (!mineToServer) {
     // 反馈 JAEwvc6Lmr：离线已制卡缓存包在本机后端最里层——待发队列补发、自动重排
@@ -844,7 +844,9 @@ BaseAnkiRepository _withSrsMining(
   return SrsMiningAnkiRepository(
     inner: repo,
     miner: () => _readSrsMiner(ref, followWorkSession: followWorkSession),
-    backgroundMining: background ? () => appModel.srsMiningBackground : null,
+    backgroundMining: background
+        ? () => appModel.prefsRepo.srsMiningBackground
+        : null,
     onBackgroundOutcome: background ? showSrsBackgroundMineOutcome : null,
     // 只读打开复习库的辅助进程（Android `:popup` 查词窗 / 第二块屏面板）里，写入转交主进程执行（BUG-5542）。
     writer: appModel.srsNoteWriter,
@@ -958,7 +960,7 @@ Future<SrsMiner?> _readSrsMiner(
           .minerFor(
             profileUid: await app.database.profileUidOf(miningProfileId),
             destination: app.srsMiningDestination,
-            fallbackRolloverHour: () => app.statDayResetHour,
+            fallbackRolloverHour: () => app.prefsRepo.statDayResetHour,
           );
     }
     final SrsDbStore? store = await ref.read(srsStoreProvider.future);

@@ -56,7 +56,7 @@ Future<void> maybeShowBrowseMovedNotice({
   required bool freshInstall,
 }) async {
   final BrowseMovedNoticeDecision decision = decideBrowseMovedNotice(
-    handled: appModel.browseMovedNoticeHandled,
+    handled: appModel.prefsRepo.browseMovedNoticeHandled,
     freshInstall: freshInstall,
     browseAvailable: ModuleId.browse.availableOn(
       isWindows: appModel.platformServices.isWindows,
@@ -64,10 +64,10 @@ Future<void> maybeShowBrowseMovedNotice({
       isIOS: appModel.platformServices.isIOS,
       isAndroid: appModel.platformServices.isAndroid,
     ),
-    browseEnabled: appModel.moduleEnabled(ModuleId.browse),
+    browseEnabled: appModel.prefsRepo.moduleEnabled(ModuleId.browse),
   );
   if (decision == BrowseMovedNoticeDecision.none) return;
-  await appModel.setBrowseMovedNoticeHandled();
+  await appModel.prefsRepo.setBrowseMovedNoticeHandled();
   if (decision != BrowseMovedNoticeDecision.show || !context.mounted) return;
   await showBrowseMovedNoticeDialog(context);
 }

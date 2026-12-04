@@ -459,8 +459,10 @@ mixin DictionaryPageMixin {
           expression: expression.isEmpty ? null : expression,
           deck: deck,
           fields: fields,
-          layout: ref.read(appProvider).advancedMiningLayout,
-          setLayout: ref.read(appProvider).setAdvancedMiningLayout,
+          layout: ref.read(preferencesRepositoryProvider).advancedMiningLayout,
+          setLayout: ref
+              .read(preferencesRepositoryProvider)
+              .setAdvancedMiningLayout,
           // 单词音频：与弹窗 ♪「选择音频源」同一份候选（读音空时与 ♪ 一样退回原形）。
           wordAudio: expression.isEmpty
               ? null
@@ -535,8 +537,9 @@ mixin DictionaryPageMixin {
     // 随界面大小放大（同 base 的 popupMaxWidth/Height）。Phase B 拖把手时用预览态
     // [_popupResizePreview] 临时覆盖偏好实时预览（松手落库，见 [_onMixinPopupResizeEnd]）。
     final double preferredMaxHeight =
-        (_popupResizePreview?.height ?? mixinAppModel.popupMaxHeight) *
-        mixinAppModel.appUiScale;
+        (_popupResizePreview?.height ??
+            mixinAppModel.prefsRepo.popupMaxHeight) *
+        mixinAppModel.themeNotifier.appUiScale;
     final double effectiveMaxHeight = _popupResizePreview != null
         ? preferredMaxHeight
         : (autoFitHeight ?? preferredMaxHeight)
@@ -557,8 +560,9 @@ mixin DictionaryPageMixin {
       screen: screen,
       bottomDocked: _popupBottomDocked,
       maxWidth:
-          (_popupResizePreview?.width ?? mixinAppModel.popupMaxWidth) *
-          mixinAppModel.appUiScale,
+          (_popupResizePreview?.width ??
+              mixinAppModel.prefsRepo.popupMaxWidth) *
+          mixinAppModel.themeNotifier.appUiScale,
       maxHeight: forcedDock
           ? lookupHostDockedHeight(screen)
           : effectiveMaxHeight,
@@ -596,8 +600,8 @@ mixin DictionaryPageMixin {
   void _onMixinPopupResizeStart() {
     setState(() {
       _popupResizePreview = LookupSize(
-        mixinAppModel.popupMaxWidth,
-        mixinAppModel.popupMaxHeight,
+        mixinAppModel.prefsRepo.popupMaxWidth,
+        mixinAppModel.prefsRepo.popupMaxHeight,
       );
       _popupResizeAnchorTopLeft = _topPopupAnchoredRect?.topLeft;
       _popupResizeAnchorSelection = _topPopupSelectionRect;
@@ -609,14 +613,17 @@ mixin DictionaryPageMixin {
   void _onMixinPopupResizeUpdate(Offset deltaPx) {
     final LookupSize base =
         _popupResizePreview ??
-        LookupSize(mixinAppModel.popupMaxWidth, mixinAppModel.popupMaxHeight);
+        LookupSize(
+          mixinAppModel.prefsRepo.popupMaxWidth,
+          mixinAppModel.prefsRepo.popupMaxHeight,
+        );
     setState(() {
       _popupResizePreview = resolveDraggedLookupSize(
         currentBaseWidth: base.width,
         currentBaseHeight: base.height,
         deltaWidthPx: deltaPx.dx,
         deltaHeightPx: deltaPx.dy,
-        uiScale: mixinAppModel.appUiScale,
+        uiScale: mixinAppModel.themeNotifier.appUiScale,
       );
     });
   }
@@ -626,8 +633,8 @@ mixin DictionaryPageMixin {
     final LookupSize? committed = _popupResizePreview;
     setState(() => _popupResizePreview = null);
     if (committed != null) {
-      mixinAppModel.setPopupMaxWidth(committed.width);
-      mixinAppModel.setPopupMaxHeight(committed.height);
+      mixinAppModel.prefsRepo.setPopupMaxWidth(committed.width);
+      mixinAppModel.prefsRepo.setPopupMaxHeight(committed.height);
     }
   }
 
@@ -739,12 +746,12 @@ mixin DictionaryPageMixin {
       case ScreenOcrCardImageKind.auto:
         return writeScreenOcrCardImage(
           source,
-          imageTier: model.miningImageQuality,
+          imageTier: model.prefsRepo.miningImageQuality,
         );
       case ScreenOcrCardImageKind.crop:
         return writeScreenOcrCardImage(
           source,
-          imageTier: model.miningImageQuality,
+          imageTier: model.prefsRepo.miningImageQuality,
           crop: plan.crop,
           mosaic: plan.mosaic,
         );
@@ -1323,7 +1330,7 @@ mixin DictionaryPageMixin {
   }) {
     // 真实空结果收成「未找到」空态的高度，否则按内容测量（见 layoutAutoFitHeight）。
     final double emptyHeight =
-        kLookupPopupEmptyHeight * mixinAppModel.appUiScale;
+        kLookupPopupEmptyHeight * mixinAppModel.themeNotifier.appUiScale;
     final double? fitHeight = entry.layoutAutoFitHeight(
       emptyHeight: emptyHeight,
     );
@@ -1480,14 +1487,17 @@ mixin DictionaryPageMixin {
               return;
             }
             final double preferredMaxHeight =
-                mixinAppModel.popupMaxHeight * mixinAppModel.appUiScale;
+                mixinAppModel.prefsRepo.popupMaxHeight *
+                mixinAppModel.themeNotifier.appUiScale;
             // JS 上报的视口是 WebView 的布局高度，对应的外壳是
             // [fullPopupHeight]（WebView 按它布局），不是裁剪后的 pos.height。
             final double nextHeight = resolveAutoFitPopupHeight(
               currentPopupHeight: fullPopupHeight,
               contentHeight: contentHeight,
               viewportHeight: viewportHeight,
-              minHeight: kLookupPopupMinHeight * mixinAppModel.appUiScale,
+              minHeight:
+                  kLookupPopupMinHeight *
+                  mixinAppModel.themeNotifier.appUiScale,
               maxHeight: preferredMaxHeight,
             );
             if ((nextHeight - (entry.autoFitHeight ?? pos.height)).abs() < 1) {
@@ -1624,7 +1634,7 @@ mixin DictionaryPageMixin {
           headerWidget: buildPopupHeaderFor(index),
           topBarScale: dictionaryPopupTopBarScale(
             appUiScale: mixinAppModel.popupUiScale,
-            dictionaryFontSize: mixinAppModel.dictionaryFontSize,
+            dictionaryFontSize: mixinAppModel.prefsRepo.dictionaryFontSize,
           ),
         ),
       ),
@@ -1845,7 +1855,7 @@ mixin DictionaryPageMixin {
       return 0;
     }
     if (result.entries.isNotEmpty) {
-      mixinAppModel.addToSearchHistory(
+      mixinAppModel.mediaHistoryRepo.addToSearchHistory(
         historyKey: DictionaryMediaType.instance.uniqueKey,
         searchTerm: trimmed,
       );
@@ -1968,7 +1978,7 @@ mixin DictionaryPageMixin {
       final bool empty = result.entries.isEmpty && result.kanjiResults.isEmpty;
       if (empty && refineSource == null) return;
       if (!empty) {
-        mixinAppModel.addToSearchHistory(
+        mixinAppModel.mediaHistoryRepo.addToSearchHistory(
           historyKey: DictionaryMediaType.instance.uniqueKey,
           searchTerm: trimmed,
         );

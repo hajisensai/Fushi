@@ -66,7 +66,7 @@ void main() {
       final FloatingLyricStyleSettings base = appModel
           .floatingLyricStyleSettings();
       return buildFloatingLyricStyle(
-        theme: appModel.theme,
+        theme: appModel.themeNotifier.theme,
         settings: FloatingLyricStyleSettings(
           fontSize: 26,
           textOpacity: base.textOpacity,

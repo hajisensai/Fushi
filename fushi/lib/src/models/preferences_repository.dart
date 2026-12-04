@@ -6,7 +6,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:fushi_audio/fushi_audio.dart'
     show kDefaultReadingIdleTimeout, kStudyIdleTimeoutPrefKey;
 import 'package:fushi_core/fushi_core.dart';
-import 'package:fushi_dictionary/fushi_dictionary.dart' show FushiDicts;
+import 'package:fushi_dictionary/fushi_dictionary.dart'
+    show DictionaryUpdateInterval, FushiDicts;
 import 'package:fushi/src/mining/gal_mining_settings.dart';
 import 'package:fushi/src/models/prefs_core_access.dart';
 import 'package:fushi/src/prefs/app_pref_keys.dart'
@@ -69,6 +70,8 @@ import 'package:fushi/src/media/listening_reminder.dart'
 import 'package:fushi/src/media/discovery/alist_site_config.dart';
 import 'package:fushi/src/media/discovery/audiobookshelf_server_config.dart';
 import 'package:fushi/src/media/discovery/opds_server_config.dart';
+import 'package:fushi_engine/media/audiobook/audiobookshelf/audiobookshelf_models.dart'
+    show AudiobookshelfTokens;
 import 'package:fushi/src/media/kavita/kavita_server_config.dart';
 import 'package:fushi/src/media/video/subtitle/video_subtitle_folder_memory.dart';
 import 'package:fushi/src/media/video/video_resume.dart';
@@ -143,6 +146,21 @@ import 'package:fushi/src/media/video/video_remote_control_layout.dart';
 import 'package:fushi/src/stats/reader_study_clock_start_mode.dart';
 import 'package:fushi/src/media/video/video_custom_action_bindings.dart';
 import 'package:fushi/src/media/video/video_immersive_mode.dart';
+import 'package:fushi/src/media/video/video_immersive_control_layout.dart';
+import 'package:fushi/src/media/music/lyrics/karaoke/karaoke_stage_plan.dart'
+    show MusicAssRenderPreference;
+import 'package:fushi/src/models/home_dashboard_panel.dart';
+import 'package:fushi/src/models/home_widget_layout.dart'
+    show HomeWidgetLayout, decodeHomeWidgetLayout, encodeHomeWidgetLayout;
+import 'package:fushi/src/srs/srs_card_appearance.dart' show SrsCardAppearance;
+import 'package:fushi/src/srs/srs_review_gestures.dart'
+    show SrsReviewGestureMap;
+import 'package:fushi/src/srs/srs_review_layout.dart'
+    show SrsReviewImageSize, SrsReviewReplayButton;
+import 'package:fushi/src/sync/fushi_api_access_policy.dart';
+import 'package:fushi/src/updates/update_probes.dart'
+    show kMihonExtensionAutoUpdatePref;
+import 'package:fushi_engine/srs/srs_mining_target.dart' show SrsMiningTarget;
 import 'package:fushi/src/media/video/video_playlist_order.dart';
 import 'package:fushi/src/media/video/video_lua_capability.dart';
 import 'package:fushi/src/media/video/video_clip_export_preferences.dart';
@@ -307,6 +325,16 @@ class PreferencesRepository extends ChangeNotifier
   PreferencesRepository.readOnlySnapshot(this._db, Map<String, String> prefs)
     : _readOnly = true,
       _core = _db.fixedPrefsCore(prefs);
+
+  /// 与 [base] 同一份偏好（同一个库、同一个 [PrefsCore]、同样的可写性）的另一个仓库对象：
+  /// 测试替身继承它、只覆写个别 getter，其余读写落到 [base] 背后那份偏好上。
+  @visibleForTesting
+  PreferencesRepository.sharing(PreferencesRepository base)
+    : _db = base._db,
+      _readOnly = base._readOnly,
+      _core = base._core {
+    _core.addSnapshotListener(_onSnapshotReplaced);
+  }
 
   /// true = [PreferencesRepository.readOnlySnapshot] 建的只读视图。
   final bool _readOnly;
@@ -830,12 +858,16 @@ class PreferencesRepository extends ChangeNotifier
     notifyListeners();
   }
 
-  /// 检查周期的持久化 `.name`（daily/weekly/monthly）。默认 'weekly'。
-  String get dictionaryUpdateIntervalName =>
-      getPref('dictionary_update_interval', defaultValue: 'weekly') as String;
+  /// 词典自动更新的检查周期，持久化为 `.name`（daily/weekly/monthly）。默认 weekly。
+  DictionaryUpdateInterval get dictionaryUpdateInterval =>
+      DictionaryUpdateInterval.fromName(
+        getPref('dictionary_update_interval', defaultValue: 'weekly') as String,
+      );
 
-  Future<void> setDictionaryUpdateIntervalName(String name) async {
-    await setPref('dictionary_update_interval', name);
+  Future<void> setDictionaryUpdateInterval(
+    DictionaryUpdateInterval interval,
+  ) async {
+    await setPref('dictionary_update_interval', interval.name);
     notifyListeners();
   }
 
@@ -1427,13 +1459,21 @@ class PreferencesRepository extends ChangeNotifier
 
   /// Fushi API「允许谁连」（[FushiApiAccessMode.wireName]）。缺省 = `lan`：改造前
   /// 服务恒绑 0.0.0.0，升级的老用户保持原样不断连（用户 2026-10-20 拍板）。
-  String get fushiApiAccessMode =>
-      getPref('fushi_api_access_mode', defaultValue: 'lan') as String;
+  FushiApiAccessMode get fushiApiAccessMode => FushiApiAccessMode.fromWireName(
+    getPref('fushi_api_access_mode', defaultValue: 'lan') as String,
+  );
 
-  Future<void> setFushiApiAccessMode(String value) async {
-    await setPref('fushi_api_access_mode', value);
+  Future<void> setFushiApiAccessMode(FushiApiAccessMode value) async {
+    await setPref('fushi_api_access_mode', value.wireName);
     notifyListeners();
   }
+
+  /// 由偏好拼出的网络层访问策略。白名单写入前已在设置里校验过，这里遇到非法条目
+  /// （手改偏好 / 旧数据）只丢弃该条——丢弃只会收紧放行范围，不会放宽。
+  FushiApiAccessPolicy get fushiApiAccessPolicy => FushiApiAccessPolicy(
+    mode: fushiApiAccessMode,
+    allowedNetworks: parseFushiIpNetworks(fushiApiAllowedNetworks).networks,
+  );
 
   /// 「指定网段」模式的白名单原文（每行一个 IP / CIDR）。
   String get fushiApiAllowedNetworks =>
@@ -2996,6 +3036,33 @@ class PreferencesRepository extends ChangeNotifier
 
   /// 用户自配的 Audiobookshelf 服务器清单（设备本地；含 base64 令牌）。
   /// 逐条容错同 [discoveryOpdsServers]。
+  /// 协议层刷新令牌后的持久化：refresh token 每次刷新都轮换，不写回的话下次冷
+  /// 启动拿的是已作废的旧值，宽限期一过就只能重新登录。
+  ///
+  /// 只落偏好、**不**重建注册表：调用方就是注册表里正在跑请求的那个源实例，
+  /// 重建会把它 close 掉。它手上已经是新令牌，不需要重建来「生效」。
+  Future<void> setDiscoveryAudiobookshelfTokens(
+    String configId,
+    AudiobookshelfTokens tokens,
+  ) => setDiscoveryAudiobookshelfServers(
+    replaceAudiobookshelfTokens(
+      discoveryAudiobookshelfServers,
+      configId,
+      tokens,
+    ),
+  );
+
+  /// OPDS 地址探测（BUG-3525）打通了另一条目录地址时的写回：只改那一台服务器
+  /// 的 `catalogUrl` 并落偏好；不重建注册表（同 [setDiscoveryAudiobookshelfTokens]
+  /// 的取舍——调用方就是正在跑请求的源实例，它已在内存里记住了打通的地址）。
+  Future<void> setDiscoveryOpdsCatalogUrl(String configId, Uri catalogUrl) =>
+      setDiscoveryOpdsServers(<OpdsServerConfig>[
+        for (final OpdsServerConfig server in discoveryOpdsServers)
+          server.id == configId
+              ? server.copyWith(catalogUrl: catalogUrl)
+              : server,
+      ]);
+
   List<AudiobookshelfServerConfig> get discoveryAudiobookshelfServers {
     final String raw =
         getPref('discovery_audiobookshelf_servers', defaultValue: '') as String;
@@ -3676,13 +3743,24 @@ class PreferencesRepository extends ChangeNotifier
     notifyListeners();
   }
 
-  /// 沉浸布局（`VideoImmersiveControlLayout`）的持久化 JSON；空串 = 没改过，按普通
-  /// 布局派生。解码要用普通布局做派生基准，放在 AppModel 那一层组合。
+  /// 沉浸布局的存值（JSON）；空串 = 没改过。播放页存这份原值而不是解码结果：「没改过」
+  /// 要跟着页面上实时变化的普通布局派生（见 [videoImmersiveControlLayout]）。
   String get videoImmersiveControlLayoutJson =>
       getPref('video_immersive_control_layout', defaultValue: '') as String;
 
-  Future<void> setVideoImmersiveControlLayoutJson(String json) async {
-    await setPref('video_immersive_control_layout', json);
+  /// 当前生效的沉浸布局：没改过时按当前普通布局（[videoControlLayout]）派生（锁按钮
+  /// 跟着普通布局走）。
+  VideoImmersiveControlLayout get videoImmersiveControlLayout =>
+      VideoImmersiveControlLayout.decode(
+        videoImmersiveControlLayoutJson,
+        base: videoControlLayout,
+      );
+
+  /// 落盘沉浸布局；null = 恢复默认（清空存值，回到派生）。
+  Future<void> setVideoImmersiveControlLayout(
+    VideoImmersiveControlLayout? layout,
+  ) async {
+    await setPref('video_immersive_control_layout', layout?.encode() ?? '');
     notifyListeners();
   }
 
@@ -4495,18 +4573,20 @@ class PreferencesRepository extends ChangeNotifier
   // 一次性判定）。判定还没跑过（标记缺失：升级后主进程尚未启动过的 :popup 进程、
   // 刚整层恢复了一份老备份）一律按 'anki'——宁可照旧发 Anki，也不把老用户的卡误送进
   // 复习。
-  String get srsMiningTarget {
+  SrsMiningTarget get srsMiningTarget {
     final Object? stored = getPref(srsMiningTargetKey, defaultValue: null);
-    if (stored is String) return stored;
+    if (stored is String) return SrsMiningTarget.fromWire(stored);
     final Object? installDefault = getPref(
       srsMiningTargetInstallDefaultKey,
       defaultValue: null,
     );
-    return installDefault is String ? installDefault : 'anki';
+    return SrsMiningTarget.fromWire(
+      installDefault is String ? installDefault : 'anki',
+    );
   }
 
-  Future<void> setSrsMiningTarget(String wire) async {
-    await setPref(srsMiningTargetKey, wire);
+  Future<void> setSrsMiningTarget(SrsMiningTarget target) async {
+    await setPref(srsMiningTargetKey, target.wire);
     notifyListeners();
   }
 
@@ -4531,29 +4611,33 @@ class PreferencesRepository extends ChangeNotifier
 
   // 复习页卡面手势映射（SrsReviewGestureMap.encode() 的 JSON）。默认 '' = 默认映射
   // （点空白切换顶栏，其余不绑）。
-  String get srsReviewGestures =>
-      getPref('srs_review_gestures', defaultValue: '') as String;
+  SrsReviewGestureMap get srsReviewGestures => SrsReviewGestureMap.decode(
+    getPref('srs_review_gestures', defaultValue: '') as String,
+  );
 
-  Future<void> setSrsReviewGestures(String json) async {
-    await setPref('srs_review_gestures', json);
+  Future<void> setSrsReviewGestures(SrsReviewGestureMap value) async {
+    await setPref('srs_review_gestures', value.encode());
     notifyListeners();
   }
 
   // 复习卡面图片大小（SrsReviewImageSize.wire）。默认 'original'。
-  String get srsReviewImageSize =>
-      getPref('srs_review_image_size', defaultValue: 'original') as String;
+  SrsReviewImageSize get srsReviewImageSize => SrsReviewImageSize.fromWire(
+    getPref('srs_review_image_size', defaultValue: 'original') as String,
+  );
 
-  Future<void> setSrsReviewImageSize(String wire) async {
-    await setPref('srs_review_image_size', wire);
+  Future<void> setSrsReviewImageSize(SrsReviewImageSize value) async {
+    await setPref('srs_review_image_size', value.wire);
     notifyListeners();
   }
 
   // 复习页底部重播键的位置（SrsReviewReplayButton.wire）。默认 'off'。
-  String get srsReviewReplayButton =>
-      getPref('srs_review_replay_button', defaultValue: 'off') as String;
+  SrsReviewReplayButton get srsReviewReplayButton =>
+      SrsReviewReplayButton.fromWire(
+        getPref('srs_review_replay_button', defaultValue: 'off') as String,
+      );
 
-  Future<void> setSrsReviewReplayButton(String wire) async {
-    await setPref('srs_review_replay_button', wire);
+  Future<void> setSrsReviewReplayButton(SrsReviewReplayButton value) async {
+    await setPref('srs_review_replay_button', value.wire);
     notifyListeners();
   }
 
@@ -4972,8 +5056,11 @@ class PreferencesRepository extends ChangeNotifier
 
   // 首页 dashboard 面板显示档（JSON map，见 models/home_dashboard_panel.dart）。
   // 空串 = 全部面板按各自的默认判据（auto）。
-  String get homeDashboardPanels =>
-      getPref('home_dashboard_panels', defaultValue: '') as String;
+  // 只读：首页小组件网格迁移首个布局时读（`migrateHomeWidgetLayout`），不再写。
+  Map<HomeDashboardPanel, HomeDashboardPanelMode> get homeDashboardPanelModes =>
+      decodeHomeDashboardPanelModes(
+        getPref('home_dashboard_panels', defaultValue: '') as String,
+      );
 
   Future<void> setHomeDashboardPanels(String json) async {
     await setPref('home_dashboard_panels', json);
@@ -4981,11 +5068,12 @@ class PreferencesRepository extends ChangeNotifier
   }
 
   // 首页小组件网格布局（JSON，见 models/home_widget_layout.dart）。空串 = 没编辑过。
-  String get homeWidgetLayout =>
-      getPref('home_widget_layout', defaultValue: '') as String;
+  HomeWidgetLayout get homeWidgetLayout => decodeHomeWidgetLayout(
+    getPref('home_widget_layout', defaultValue: '') as String,
+  );
 
-  Future<void> setHomeWidgetLayout(String json) async {
-    await setPref('home_widget_layout', json);
+  Future<void> setHomeWidgetLayout(HomeWidgetLayout layout) async {
+    await setPref('home_widget_layout', encodeHomeWidgetLayout(layout));
     notifyListeners();
   }
 
@@ -5008,11 +5096,14 @@ class PreferencesRepository extends ChangeNotifier
   }
 
   // 复习卡面外观（JSON，见 SrsCardAppearance）。空串 = 模板默认外观。
-  String get srsCardAppearance =>
-      getPref('srs_card_appearance', defaultValue: '') as String;
+  // 词频聚合不是卡面自己的设置，跟随查词的「词频聚合」叠上去（见
+  // SrsCardAppearance.aggregateFrequency）。
+  SrsCardAppearance get srsCardAppearance => SrsCardAppearance.decode(
+    getPref('srs_card_appearance', defaultValue: '') as String,
+  ).copyWith(aggregateFrequency: harmonicFrequency);
 
-  Future<void> setSrsCardAppearance(String json) async {
-    await setPref('srs_card_appearance', json);
+  Future<void> setSrsCardAppearance(SrsCardAppearance appearance) async {
+    await setPref('srs_card_appearance', appearance.encode());
     notifyListeners();
   }
 
@@ -6556,12 +6647,15 @@ class PreferencesRepository extends ChangeNotifier
 
   /// 卡拉 OK 字幕页里 ASS 歌词的默认显示：`auto`（按特效检测）/ `original`（libass 原样）/
   /// `structured`（逐字歌词）。默认 `auto`（音乐 P3，设计 §6.3）。
-  String get musicKaraokeAssRender =>
-      (getPref('music_karaoke_ass_render', defaultValue: 'auto') as String?) ??
-      'auto';
+  MusicAssRenderPreference get musicKaraokeAssRender =>
+      MusicAssRenderPreference.fromPref(
+        (getPref('music_karaoke_ass_render', defaultValue: 'auto')
+                as String?) ??
+            'auto',
+      );
 
-  Future<void> setMusicKaraokeAssRender(String value) async {
-    await setPref('music_karaoke_ass_render', value);
+  Future<void> setMusicKaraokeAssRender(MusicAssRenderPreference value) async {
+    await setPref('music_karaoke_ass_render', value.prefValue);
     notifyListeners();
   }
 
@@ -7726,6 +7820,14 @@ class PreferencesRepository extends ChangeNotifier
     notifyListeners();
   }
 
+  /// 「后台自动更新扩展」开关（漫画与视频扩展共用，默认关）。
+  bool get mihonExtensionAutoUpdate =>
+      getPref(kMihonExtensionAutoUpdatePref, defaultValue: false) as bool;
+
+  Future<void> setMihonExtensionAutoUpdate(bool value) async {
+    await setPref(kMihonExtensionAutoUpdatePref, value);
+  }
+
   bool get mangaPanelNavigation =>
       getPref(
             'manga_panel_navigation',
@@ -7737,8 +7839,6 @@ class PreferencesRepository extends ChangeNotifier
     await setPref('manga_panel_navigation', value);
     notifyListeners();
   }
-
-  bool get mangaPanelNavigationEnabled => mangaPanelNavigation;
 
   /// 一键制卡的卡图默认裁到所在分镜（只在分镜模型可用且非条漫时生效）。
   bool get mangaMiningCropToPanel =>
@@ -8251,6 +8351,9 @@ class PreferencesRepository extends ChangeNotifier
     notifyListeners();
   }
 
+  /// 当前是否在用默认下载根（设置页据此禁用「恢复默认」）。
+  bool get downloadSaveRootIsDefault => downloadSaveRoot.trim().isEmpty;
+
   String get downloadSaveRoot =>
       getPref('download_save_root', defaultValue: '') as String;
 
@@ -8323,8 +8426,18 @@ class PreferencesRepository extends ChangeNotifier
 
   // ── low memory mode (raw pref only; side effect in AppModel) ─────────
 
+  /// 某媒体类型（`MediaType.uniqueKey`）上次选中的来源（`MediaSource.uniqueKey`）；没选过 = null。
+  String? currentSourceKeyFor(String mediaTypeKey) =>
+      getPref('current_source/$mediaTypeKey', defaultValue: null) as String?;
+
+  Future<void> setCurrentSourceKey(String mediaTypeKey, String sourceKey) =>
+      setPref('current_source/$mediaTypeKey', sourceKey);
+
   bool get lowMemoryMode =>
       getPref('low_memory_mode', defaultValue: false) as bool;
+
+  /// 查词历史最多保留几条（低内存模式下收紧）。
+  int get maximumDictionaryHistoryItems => lowMemoryMode ? 5 : 10;
 
   // ── reading goals (TODO-1046) ────────────────────────────────────────
   // Daily/weekly reading targets measured in characters. 0 = unset/off,
@@ -8346,6 +8459,9 @@ class PreferencesRepository extends ChangeNotifier
               )
               as int)
           .clamp(readingIdleTimeoutMinutesMin, readingIdleTimeoutMinutesMax);
+
+  Duration get readingIdleTimeout =>
+      Duration(minutes: readingIdleTimeoutMinutes);
 
   Future<void> setReadingIdleTimeoutMinutes(int value) async {
     await setPref(
@@ -8531,6 +8647,59 @@ class PreferencesRepository extends ChangeNotifier
   Future<void> setStudyGoals(List<StudyGoal> goals) async {
     await setPref('study_goals', encodeStudyGoals(goals));
     notifyListeners();
+  }
+
+  /// 追加一条目标（列表末尾）。
+  Future<void> addStudyGoal(StudyGoal goal) =>
+      setStudyGoals(<StudyGoal>[...studyGoals, goal]);
+
+  /// 按 id 整条替换；id 不在列表里时什么都不做。
+  Future<void> updateStudyGoal(StudyGoal goal) async {
+    final List<StudyGoal> goals = studyGoals;
+    final int index = goals.indexWhere((StudyGoal g) => g.id == goal.id);
+    if (index < 0) return;
+    await setStudyGoals(<StudyGoal>[...goals]..[index] = goal);
+  }
+
+  /// 按 id 删除。
+  Future<void> removeStudyGoal(String id) => setStudyGoals(<StudyGoal>[
+    for (final StudyGoal g in studyGoals)
+      if (g.id != id) g,
+  ]);
+
+  /// 把 [goal] 放回第 [index] 位（删除后「撤销」：回到原来的位置）。id 已在列表里时
+  /// 什么都不做；[index] 超出范围时夹到末尾。
+  Future<void> insertStudyGoal(StudyGoal goal, int index) async {
+    final List<StudyGoal> goals = studyGoals;
+    if (goals.any((StudyGoal g) => g.id == goal.id)) return;
+    await setStudyGoals(
+      <StudyGoal>[...goals]..insert(index.clamp(0, goals.length), goal),
+    );
+  }
+
+  /// 按 [ids] 的先后重排目标记录（设置 › 目标的组内拖动 / 上移下移）。顺序只有记录
+  /// 列表这一份真值：[ids] 里没有的记录按原先后排在末尾，不认识的 id 忽略，记录本身
+  /// 一条不增不减；顺序没变时不写偏好。
+  Future<void> reorderStudyGoals(List<String> ids) async {
+    final List<StudyGoal> goals = studyGoals;
+    final Map<String, StudyGoal> byId = <String, StudyGoal>{
+      for (final StudyGoal g in goals) g.id: g,
+    };
+    final List<StudyGoal> next = <StudyGoal>[
+      for (final String id in ids.toSet())
+        if (byId[id] case final StudyGoal g) g,
+    ];
+    final Set<String> placed = <String>{for (final StudyGoal g in next) g.id};
+    next.addAll(goals.where((StudyGoal g) => !placed.contains(g.id)));
+    bool same = true;
+    for (int i = 0; i < goals.length; i++) {
+      if (goals[i].id != next[i].id) {
+        same = false;
+        break;
+      }
+    }
+    if (same) return;
+    await setStudyGoals(next);
   }
 
   /// 首页「今日」格的主目标：记录 id（[StudyGoal.id]）；'' / 指不到记录 = 第一页。

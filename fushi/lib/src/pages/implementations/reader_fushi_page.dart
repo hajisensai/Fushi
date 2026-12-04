@@ -2445,7 +2445,7 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
 
   /// 阅读器底栏的隐形界面缩放系数：取自全局 appUiScale（阅读器子树被中和器改写成
   /// 1.0，故不能用 FushiAppUiScale.of）。在 build 里读 appModel 会随缩放变化重建。
-  double get _readerChromeScale => appModel.appUiScale;
+  double get _readerChromeScale => appModel.themeNotifier.appUiScale;
 
   // BUG-1438：曾有 `_readerImageMenuScale = normalize(_readerChromeScale)`，把 chrome
   // 的缩放口径套到右键菜单 / 选区操作条上。那是错的——菜单由 PopupMenuRoute / 根
@@ -3092,7 +3092,8 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
   // The WebView char caret and focus-layer hops are part of the experimental
   // keyboard/gamepad focus navigation system. Page-turn and media shortcuts stay
   // active when the switch is off.
-  bool get _focusNavEnabled => appModel.experimentalFocusNavigationEnabled;
+  bool get _focusNavEnabled =>
+      appModel.prefsRepo.experimentalFocusNavigationEnabled;
 
   // Serializes the cursor's async JS operations. A gamepad D-pad auto-repeats
   // ~9×/s and a move that turns the page (move → _paginate → reanchor) round-
@@ -3429,7 +3430,7 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
     _attachControllerLookup();
     // 阅读计时开始方式：打开书这一刻定初值（手动 / 翻页后开始 = 先暂停）。
     _studyClockStartGate = ReaderStudyClockStartGate(
-      appModelNoUpdate.readerStudyClockStartMode,
+      appModelNoUpdate.prefsRepo.readerStudyClockStartMode,
     );
     // chrome 状态机的变更（含自动收起计时到点）统一经此重建。
     _chrome.addListener(_onChromeControllerChanged);
@@ -4429,7 +4430,8 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
     // - 开启（=true）：只 detachReader，控制器留在 [AudiobookSession] 进程级常驻
     //   持有者里继续后台播放（保 TODO-291 阶段2 的后台续播）。
     appModel.audiobookSession.detachReader(this);
-    if ((_sourceReviewSession != null || !appModel.audiobookBackgroundPlay) &&
+    if ((_sourceReviewSession != null ||
+            !appModel.prefsRepo.audiobookBackgroundPlay) &&
         _audiobookController != null &&
         identical(appModel.audiobookSession.controller, _audiobookController)) {
       // fire-and-forget 必须 catchError：dispose 同步签名无法 await，stop 内
@@ -4492,7 +4494,8 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
     // 返回无效，等句子停了那次返回才生效」。会话可见状态由同步首段负责，native 资源
     // 释放与「用户已经离开这一页」无因果关系，改 fire-and-forget（catchError 兜住
     // 平台异常，语义与 dispose 路径一致）。
-    if ((_sourceReviewSession != null || !appModel.audiobookBackgroundPlay) &&
+    if ((_sourceReviewSession != null ||
+            !appModel.prefsRepo.audiobookBackgroundPlay) &&
         _audiobookController != null &&
         identical(appModel.audiobookSession.controller, _audiobookController)) {
       unawaited(
@@ -4804,13 +4807,13 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
     // 章首（裸 window.scrollY 无分页模式的 snap/lock 保护）。在缩放变化那一帧采锚 + 置旗，
     // 过渡帧 settle 后重锚回原字符。门控/序列见 [_reanchorContinuousForUiScale]。
     // 用 select 只监听 appUiScale 标量，避免 AppModel 任意字段变更都触发重锚。
-    ref.listen<double>(appProvider.select((AppModel m) => m.appUiScale), (
-      double? previous,
-      double next,
-    ) {
-      if (previous == null || previous == next) return;
-      _reanchorContinuousForUiScale();
-    });
+    ref.listen<double>(
+      appProvider.select((AppModel m) => m.themeNotifier.appUiScale),
+      (double? previous, double next) {
+        if (previous == null || previous == next) return;
+        _reanchorContinuousForUiScale();
+      },
+    );
 
     // TODO-690 / BUG-399：透明 LayoutBuilder 作为桌面窗口 resize → 重排的通道。
     // 位于 FushiAppUiScaleNeutralizer 之下（路由层 ReaderFushiSource.buildLaunchPage
@@ -5220,7 +5223,7 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
   Widget _buildChapterTransitionOverlay(Color backgroundColor) {
     final MemoryImage? snapshot = _chapterTransitionSnapshot;
     if (snapshot == null) return ColoredBox(color: backgroundColor);
-    final Duration fadeDuration = appModel.einkMode
+    final Duration fadeDuration = appModel.themeNotifier.einkMode
         ? Duration.zero
         : const Duration(milliseconds: 140);
     return IgnorePointer(
@@ -5273,7 +5276,7 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
       // 不符（[readerPresetFor] 返回 null）时不能再把预设 key 传进去，否则 Dart 侧
       // 已回落到派生深色、正文却仍是浅纸。走 default 分支吃 customBg/customFg。
       themeOverride: _readerPresetApplies
-          ? appModel.readerThemeKey
+          ? appModel.themeNotifier.readerThemeKey
           : 'system-theme',
       // 正文字体按**书自己的语言**选链（与界面语言无关）：中文界面下打开日文书，
       // 界面该是中文字形、正文该是日文字形，两个独立的正确答案。
@@ -5303,8 +5306,8 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
           : _colorToCssRgba(palette.nativeSelection),
       // 墨水屏模式：全局单开关叠加在阅读器主题之上（纯黑白+线式高亮+关过渡），
       // 黑白方向跟 app 明暗模式，与全局 E-ink ColorScheme 一致。
-      einkMode: appModel.einkMode,
-      einkDark: appModel.isDarkMode,
+      einkMode: appModel.themeNotifier.einkMode,
+      einkDark: appModel.themeNotifier.isDarkMode,
       // 高亮笔触的落笔动画开关与节奏只认 Dart 侧 fushiMotionEnabled（减弱动态效果 / 墨水屏
       // 归零）；切换时 didChangeDependencies 重下发样式表。
       motionEnabled: _readerMotionEnabled,
@@ -5839,8 +5842,10 @@ $liveConfigJs
                     endDeltaMs: endDeltaMs,
                   ),
               stopPreview: onStopSentenceAudioPreview,
-              nudgeStepMs: appModel.advancedMiningAudioNudgeStepMs,
-              onNudgeStepChanged: appModel.setAdvancedMiningAudioNudgeStepMs,
+              nudgeStepMs: appModel.prefsRepo.advancedMiningAudioNudgeStepMs,
+              onNudgeStepChanged: (int ms) => unawaited(
+                appModel.prefsRepo.setAdvancedMiningAudioNudgeStepMs(ms),
+              ),
             )
           : null,
       onClosed: hasAudiobook ? onStopSentenceAudioPreview : null,

@@ -78,9 +78,7 @@ Future<Map<String, int>> loadStudyMinedByDay(
 bool studyGoalsUseBuiltInSrs(
   PreferencesRepository prefs, {
   required bool miningToReview,
-}) =>
-    SrsMiningTarget.fromWire(prefs.srsMiningTarget) != SrsMiningTarget.anki &&
-    miningToReview;
+}) => prefs.srsMiningTarget != SrsMiningTarget.anki && miningToReview;
 
 /// 内置 SRS 首页统计的「日序号 → 复习数」换成统计日 key 的日表（[today] 是 SRS 的
 /// 今日序号，对到 [window] 的今日；SRS 有自己的日界，这里按天对齐）。

@@ -146,7 +146,7 @@ String lapisBackupMessage(LapisBackupOutcome? outcome) {
 /// 重排弹窗 / 控制通道可选的词频词典名：引擎当前装载的、且没被隐藏的。
 /// 隐藏的词频词典根本不进引擎（`AppModel.bucketDictPaths`），列表只给已装载的。
 List<String> loadedFrequencyDictionaryNames(AppModel appModel) {
-  return appModel.freqDictionaries
+  return appModel.dictRepo.freqDictionaries
       .where((Dictionary d) => !d.isHidden(JapaneseLanguage.instance))
       .map((Dictionary d) => d.name)
       .toList();

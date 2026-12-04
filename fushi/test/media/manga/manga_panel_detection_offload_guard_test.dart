@@ -90,7 +90,7 @@ void main() {
       reason: '制卡取分镜不能再按阅读模式关掉：webtoon 模式下读普通漫画也有分镜格',
     );
     expect(
-      page.contains('appModel.mangaPanelNavigation&&_mode.isPaged'),
+      page.contains('appModel.prefsRepo.mangaPanelNavigation&&_mode.isPaged'),
       isTrue,
     );
     for (final String flat in <String>[nav, page]) {

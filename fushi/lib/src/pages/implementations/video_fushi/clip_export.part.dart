@@ -299,7 +299,7 @@ extension _VideoClipExport on _VideoFushiPageState {
     // 尺寸都在这里一次性取好。
     final VideoSubtitleStyle style = _subtitleStyle;
     final Size? area = context.size;
-    final bool respectAssStyle = appModel.videoRespectAssStyle;
+    final bool respectAssStyle = appModel.prefsRepo.videoRespectAssStyle;
 
     return (ClipSubtitleCue cue, ClipFrameSize frame) {
       final double viewportHeight = (area == null || frame.width <= 0)
@@ -372,7 +372,7 @@ extension _VideoClipExport on _VideoFushiPageState {
     subtitleRenderer: _clipExportSubtitleRenderer(),
     // 用户设的视频码率（0 = 跟随源，导出层归一成 null）。在这里取值而不是在
     // 标起点时取：用户常在标完起点、按导出前才去快捷面板改码率。
-    videoBitrateKbps: appModel.videoClipExportVideoBitrateKbps,
+    videoBitrateKbps: appModel.prefsRepo.videoClipExportVideoBitrateKbps,
   );
 
   /// 片段导出的「源身份」：起点与终点必须落在同一个源上。本机 = 文件路径；互联远端 =
@@ -635,11 +635,12 @@ extension _VideoClipExport on _VideoFushiPageState {
       positionMs: controller?.positionMs ?? 0,
       extension: extension,
     );
-    switch (appModel.videoScreenshotDestination) {
+    switch (appModel.prefsRepo.videoScreenshotDestination) {
       case VideoScreenshotDestination.clipboard:
         await _copyScreenshotToClipboard(bytes: bytes, extension: extension);
       case VideoScreenshotDestination.directory:
-        final String directory = appModel.videoScreenshotDirectory.trim();
+        final String directory = appModel.prefsRepo.videoScreenshotDirectory
+            .trim();
         if (directory.isEmpty) {
           // 没设过目录就退回对话框而不是静默丢文件：宁可多一次对话框，也不要把图
           // 写到用户不知道的地方。

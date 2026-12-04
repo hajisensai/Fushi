@@ -48,7 +48,7 @@ class SrsCtlDeps {
 
   factory SrsCtlDeps.of(OpContext context) => SrsCtlDeps(
     store: () => readSrsStore(context.ref),
-    moduleEnabled: () => context.appModel.moduleEnabled(ModuleId.srs),
+    moduleEnabled: () => context.appModel.prefsRepo.moduleEnabled(ModuleId.srs),
     libraryDir: () => srsLibraryDirOf(context.appModel),
   );
 

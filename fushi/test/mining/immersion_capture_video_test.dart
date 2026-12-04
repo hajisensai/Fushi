@@ -73,7 +73,7 @@ void main() {
       source,
       isNot(
         contains(
-          '_appModel.videoMiningImageMode != VideoMiningImageMode.videoClip &&',
+          '_appModel.prefsRepo.videoMiningImageMode != VideoMiningImageMode.videoClip &&',
         ),
       ),
     );

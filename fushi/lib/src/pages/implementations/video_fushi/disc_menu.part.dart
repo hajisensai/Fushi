@@ -211,7 +211,7 @@ extension _VideoDiscMenu on _VideoFushiPageState {
   bool get _wantsDiscAutoFullscreen =>
       widget.openBlurayMenu &&
       !isMobilePlatform &&
-      appModel.videoDiscAutoFullscreen;
+      appModel.prefsRepo.videoDiscAutoFullscreen;
 
   /// 原盘会话里「返回」此刻落在哪一级（页面浮层、全屏已由调用方先处理）；不是原盘会话
   /// 或已在退出时为 null。层级：正片全屏 → 正片窗口 → 盘自己的菜单 → 详情页。
@@ -790,7 +790,7 @@ extension _VideoDiscMenu on _VideoFushiPageState {
     final ImageProvider? cover = widget.discLaunchCover;
     if (!widget.openBlurayMenu ||
         cover == null ||
-        !appModel.videoDiscLaunchAnimation) {
+        !appModel.prefsRepo.videoDiscLaunchAnimation) {
       return child;
     }
     return Stack(

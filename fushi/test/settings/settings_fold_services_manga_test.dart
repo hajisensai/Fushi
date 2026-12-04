@@ -144,9 +144,9 @@ void main() {
       expect(summary('manga.section.viewing'), isNull);
 
       await tester.runAsync(() async {
-        await appModel.setMangaBackground('white');
-        await appModel.setMangaZoomPercent(150);
-        await appModel.setMangaPageAnimation('fade');
+        await appModel.prefsRepo.setMangaBackground('white');
+        await appModel.prefsRepo.setMangaZoomPercent(150);
+        await appModel.prefsRepo.setMangaPageAnimation('fade');
       });
       expect(
         summary('manga.section.display'),
@@ -180,7 +180,9 @@ void main() {
     });
 
     testWidgets('页面上收起的分组不渲染行，分组头显示摘要', (WidgetTester tester) async {
-      await tester.runAsync(() => appModel.setMangaBackground('white'));
+      await tester.runAsync(
+        () => appModel.prefsRepo.setMangaBackground('white'),
+      );
       await _pumpPage(tester, db, appModel, buildMangaDestination());
       expect(find.text(t.manga_reading_direction), findsOneWidget);
       // 分组头 + 顶部分区跳转条各一处。

@@ -212,7 +212,7 @@ void main() {
       final VideoSheetHarness harness = await VideoSheetHarness.create();
       addTearDown(harness.dispose);
       await tester.runAsync(
-        () => harness.appModel.setVideoSubtitleStyle(
+        () => harness.appModel.prefsRepo.setVideoSubtitleStyle(
           VideoSubtitleStyle.encode(
             VideoSubtitleStyle.defaults.copyWith(outlineThickness: 2),
           ),
@@ -225,7 +225,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(
         VideoSubtitleStyle.decode(
-          harness.appModel.videoSubtitleStyle,
+          harness.appModel.prefsRepo.videoSubtitleStyle,
         ).outlineThickness,
         0,
       );

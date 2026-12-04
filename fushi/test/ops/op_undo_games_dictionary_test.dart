@@ -24,6 +24,9 @@ import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
 
 import '../helpers/test_platform_services.dart';
+import '../helpers/memory_prefs.dart';
+import 'package:fushi/src/models/dictionary_repository.dart';
+import 'package:fushi/src/models/preferences_repository.dart';
 
 /// 游戏与词典域写操作的撤销往返（spec §11）：经 [OpInvoker] 以模型身份执行 →
 /// `undo.revert` → 状态回到执行前；执行后被手动改过的，撤销报 superseded 且不覆盖。
@@ -62,7 +65,9 @@ class _FakeGalgameRepo implements GalgameRepository {
 }
 
 class _TestAppModel extends AppModel {
-  _TestAppModel() : super(testPlatformServices());
+  _TestAppModel() : super(testPlatformServices()) {
+    wirePreferencesForTesting(fixedTestPrefs());
+  }
 
   final _FakeGalgameRepo repo = _FakeGalgameRepo();
 
@@ -71,9 +76,6 @@ class _TestAppModel extends AppModel {
 
   @override
   GalgameRepository get galgameRepo => repo;
-
-  @override
-  bool moduleEnabled(ModuleId module) => true;
 
   Dictionary _copy(Dictionary d) => Dictionary.fromJson(d.toJson());
 
@@ -84,24 +86,6 @@ class _TestAppModel extends AppModel {
     for (final Dictionary d in stored)
       if (d.type == type) _copy(d),
   ]..sort((Dictionary a, Dictionary b) => a.order.compareTo(b.order)));
-
-  @override
-  List<Dictionary> get dictionaries => <Dictionary>[
-    for (final Dictionary d in stored) _copy(d),
-  ];
-
-  @override
-  List<Dictionary> get termDictionaries => _ofType(DictionaryType.term);
-
-  @override
-  List<Dictionary> get freqDictionaries => _ofType(DictionaryType.frequency);
-
-  @override
-  List<Dictionary> get pitchDictionaries => _ofType(DictionaryType.pitch);
-
-  @override
-  List<Dictionary> get kanjiSectionDictionaries =>
-      kanjiSectionDictionariesOf(dictionaries);
 
   @override
   Future<void> toggleDictionaryHidden(Dictionary dictionary) async {
@@ -123,24 +107,6 @@ class _TestAppModel extends AppModel {
     for (final Dictionary d in newDictionaries) {
       _stored(d.name).order = d.order;
     }
-  }
-
-  @override
-  Future<void> setDictionaryDisplayName(
-    Dictionary dictionary,
-    String? displayName,
-  ) async {
-    final String? v = displayName?.trim();
-    _stored(dictionary.name).displayName =
-        (v == null || v.isEmpty || v == dictionary.name) ? null : v;
-  }
-
-  @override
-  Future<void> setDictionaryLanguageOverride(
-    Dictionary dictionary,
-    String? language,
-  ) async {
-    _stored(dictionary.name).languageOverride = language;
   }
 
   @override
@@ -171,6 +137,69 @@ class _TestAppModel extends AppModel {
       ),
     );
     onImportSuccess();
+  }
+
+  @override
+  void wirePreferencesForTesting(PreferencesRepository prefsRepo) =>
+      super.wirePreferencesForTesting(
+        prefsRepo is _TestAppModelPrefs
+            ? prefsRepo
+            : _TestAppModelPrefs(prefsRepo),
+      );
+
+  @override
+  late final DictionaryRepository dictRepo = _TestAppModelDict(this);
+}
+
+/// [_TestAppModel] 覆写的偏好 getter，其余读写落到当下接着的那份偏好上。
+class _TestAppModelPrefs extends PreferencesRepository {
+  _TestAppModelPrefs(super.base) : super.sharing();
+
+  @override
+  bool moduleEnabled(ModuleId module) => true;
+}
+
+/// [_TestAppModel] 覆写的 [DictionaryRepository] 成员。
+class _TestAppModelDict extends Fake implements DictionaryRepository {
+  _TestAppModelDict(this._app);
+
+  final _TestAppModel _app;
+
+  @override
+  List<Dictionary> get dictionaries => <Dictionary>[
+    for (final Dictionary d in _app.stored) _app._copy(d),
+  ];
+
+  @override
+  List<Dictionary> get termDictionaries => _app._ofType(DictionaryType.term);
+
+  @override
+  List<Dictionary> get freqDictionaries =>
+      _app._ofType(DictionaryType.frequency);
+
+  @override
+  List<Dictionary> get pitchDictionaries => _app._ofType(DictionaryType.pitch);
+
+  @override
+  List<Dictionary> get kanjiSectionDictionaries =>
+      kanjiSectionDictionariesOf(dictionaries);
+
+  @override
+  Future<void> setDictionaryDisplayName(
+    Dictionary dictionary,
+    String? displayName,
+  ) async {
+    final String? v = displayName?.trim();
+    _app._stored(dictionary.name).displayName =
+        (v == null || v.isEmpty || v == dictionary.name) ? null : v;
+  }
+
+  @override
+  Future<void> setDictionaryLanguageOverride(
+    Dictionary dictionary,
+    String? language,
+  ) async {
+    _app._stored(dictionary.name).languageOverride = language;
   }
 }
 
@@ -711,7 +740,7 @@ void main() {
       for (final Dictionary d in app.stored) d.name: d,
     };
     List<String> termOrder() => <String>[
-      for (final Dictionary d in app.termDictionaries) d.name,
+      for (final Dictionary d in app.dictRepo.termDictionaries) d.name,
     ];
 
     test('dict.set：启停 + 排序 + 显示名一次撤销回原样', () async {

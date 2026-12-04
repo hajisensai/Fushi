@@ -32,9 +32,11 @@ void main() {
   ).readAsStringSync();
 
   group('M1 swatch row renders one swatch per custom theme', () {
-    test('iterates appModel.customThemes into swatches', () {
+    test('iterates appModel.themeNotifier.customThemes into swatches', () {
       expect(
-        actions.contains('appModel.customThemes.asMap().entries.map('),
+        actions.contains(
+          'appModel.themeNotifier.customThemes.asMap().entries.map(',
+        ),
         isTrue,
         reason: 'swatch row no longer loops over the custom theme list',
       );
@@ -115,7 +117,7 @@ void main() {
         expect(
           RegExp(
             r'final String\? activeCustomThemeId =\s*\n?\s*'
-            r'appModel\.activeCustomThemeEntry\?\.id;',
+            r'appModel\.themeNotifier\.activeCustomThemeEntry\?\.id;',
           ).hasMatch(actions),
           isTrue,
           reason: 'active custom theme id must be resolved once up front',
@@ -219,19 +221,26 @@ void main() {
 
     test('apply routes through the list model (upsert + select + key)', () {
       expect(
-        page.contains('appModel.upsertCustomTheme(entry)'),
+        page.contains('appModel.themeNotifier.upsertCustomTheme(entry)'),
         isTrue,
         reason: 'apply must persist into the list model',
       );
-      expect(page.contains('appModel.selectCustomTheme(entry.id)'), isTrue);
+      expect(
+        page.contains('appModel.themeNotifier.selectCustomTheme(entry.id)'),
+        isTrue,
+      );
       // 「应用」= 用户选这个主题：走用户选主题的唯一入口 pickAppThemeKey（先关掉
       // 正在生效的取色覆盖），维护者在拍板台 pr3775 拍板接受这一行为。
       expect(
-        page.contains(r"appModel.pickAppThemeKey('custom-theme:${entry.id}')"),
+        page.contains(
+          r"appModel.themeNotifier.pickAppThemeKey('custom-theme:${entry.id}')",
+        ),
         isTrue,
       );
       expect(
-        page.contains(r"appModel.setAppThemeKey('custom-theme:${entry.id}')"),
+        page.contains(
+          r"appModel.themeNotifier.setAppThemeKey('custom-theme:${entry.id}')",
+        ),
         isFalse,
         reason: 'apply must not bypass the user pick entry',
       );
@@ -243,7 +252,10 @@ void main() {
         isTrue,
         reason: 'delete button label missing',
       );
-      expect(page.contains('appModel.deleteCustomTheme(_entryId)'), isTrue);
+      expect(
+        page.contains('appModel.themeNotifier.deleteCustomTheme(_entryId)'),
+        isTrue,
+      );
       expect(
         page.contains('t.delete_custom_theme_confirm'),
         isTrue,

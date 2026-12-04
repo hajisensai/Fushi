@@ -62,9 +62,9 @@ GraphicSubtitleOcrPrepare? _prepareGraphicOcr(
     imageDirPath: dir,
     engines: engines,
     preference: MangaOcrEnginePreferenceKey.fromKey(
-      appModel.mangaOcrEnginePreference,
+      appModel.prefsRepo.mangaOcrEnginePreference,
     ),
-    lensLanguage: appModel.mangaOcrLensLanguage,
+    lensLanguage: appModel.prefsRepo.mangaOcrLensLanguage,
     // 无人值守：不上传任何画面。
     confirmLensUpload: () async => false,
     aiContext: aiContext,

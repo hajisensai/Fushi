@@ -15,12 +15,15 @@ import 'package:package_info_plus/package_info_plus.dart';
 import '../helpers/test_platform_services.dart';
 import '../helpers/theme_fixture.dart';
 import '../helpers/memory_prefs.dart';
+import 'package:fushi/src/models/preferences_repository.dart';
 
 /// 反馈 sOLqsIv6R9：「下载执行设备」是「交给互联电脑办」唯一的控件，AI 设置页的
 /// 链接落在这一行上。没配对任何 host 时这一行也得在（说明 + 去配对），否则链接
 /// 落空、定位挂点一直悬着。
 class _TestAppModel extends AppModel {
-  _TestAppModel() : super(testPlatformServices());
+  _TestAppModel() : super(testPlatformServices()) {
+    wirePreferencesForTesting(fixedTestPrefs());
+  }
 
   @override
   Locale get appLocale => const Locale('en', 'US');
@@ -32,6 +35,19 @@ class _TestAppModel extends AppModel {
     version: '1.0.0',
     buildNumber: '1',
   );
+
+  @override
+  void wirePreferencesForTesting(PreferencesRepository prefsRepo) =>
+      super.wirePreferencesForTesting(
+        prefsRepo is _TestAppModelPrefs
+            ? prefsRepo
+            : _TestAppModelPrefs(prefsRepo),
+      );
+}
+
+/// [_TestAppModel] 覆写的偏好 getter，其余读写落到当下接着的那份偏好上。
+class _TestAppModelPrefs extends PreferencesRepository {
+  _TestAppModelPrefs(super.base) : super.sharing();
 
   @override
   QbConnectionConfig? get qbConnectionConfig => null;

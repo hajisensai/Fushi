@@ -32,12 +32,12 @@ void main() {
     expect(end, greaterThan(start));
     final String body = appModelSrc.substring(start, end);
     expect(
-      body.contains('await initialiseAudioHandler()'),
+      body.contains('await audioCtrl.initialiseHandler()'),
       isFalse,
       reason: 'push 前 await 冷启 = 点击后零反馈的那段，禁止回归',
     );
     expect(
-      body.contains('unawaited(initialiseAudioHandler())'),
+      body.contains('unawaited(audioCtrl.initialiseHandler())'),
       isTrue,
       reason: '必须仍在 openMedia 起跑（尽早并行热身），只是不阻塞',
     );
@@ -65,7 +65,7 @@ void main() {
     expect(sessionUse, greaterThan(slotStart));
     final String beforeSession = readerSrc.substring(slotStart, sessionUse);
     expect(
-      beforeSession.contains('await appModel.initialiseAudioHandler();'),
+      beforeSession.contains('await appModel.audioCtrl.initialiseHandler();'),
       isTrue,
       reason:
           'session attach/start 挂媒体通知前 handler 必须就绪——'
@@ -79,6 +79,6 @@ void main() {
     );
     expect(start, greaterThanOrEqualTo(0));
     final String body = appModelSrc.substring(start, start + 800);
-    expect(body.contains('await initialiseAudioHandler();'), isTrue);
+    expect(body.contains('await audioCtrl.initialiseHandler();'), isTrue);
   });
 }

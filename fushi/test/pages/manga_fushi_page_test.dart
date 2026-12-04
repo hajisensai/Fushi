@@ -47,11 +47,15 @@ import 'package:fushi/src/ocr/system_ocr_channel.dart';
 import 'package:path/path.dart' as p;
 
 import '../helpers/test_platform_services.dart';
+import '../helpers/memory_prefs.dart';
+import 'package:fushi/src/models/theme_notifier.dart';
 
 /// 暴露内存库的测试 [AppModel]：漫画页 post-frame 的 `_loadBook` 无需真实后端即可
 /// 查询。弹窗布局 getter 照 base_source_page 系测试惯例覆写（热槽 seed 会读）。
 class _MangaTestAppModel extends AppModel {
   _MangaTestAppModel(this._db) : super(testPlatformServices()) {
+    wirePreferencesForTesting(fixedTestPrefs());
+    themeNotifier = _MangaTestAppModelTheme();
     // 偏好与来源偏好（覆盖标题、阅读器设置）落在同一份内存库上；调用方先装载
     // `db.prefsCore`。生产里两者由初始化接好（偏好装载 + 库会话接来源）。
     wirePreferencesForTesting(PreferencesRepository(_db));
@@ -63,6 +67,24 @@ class _MangaTestAppModel extends AppModel {
 
   @override
   FushiDatabase get database => _db;
+
+  // 工具栏布局走 prefsRepo（测试里为 null）：给出厂布局。
+  @override
+  MangaControlLayout mangaControlLayoutFor({required bool compact}) =>
+      MangaControlLayout.defaults;
+
+  @override
+  void wirePreferencesForTesting(PreferencesRepository prefsRepo) =>
+      super.wirePreferencesForTesting(
+        prefsRepo is _MangaTestAppModelPrefs
+            ? prefsRepo
+            : _MangaTestAppModelPrefs(prefsRepo),
+      );
+}
+
+/// [_MangaTestAppModel] 覆写的偏好 getter，其余读写落到当下接着的那份偏好上。
+class _MangaTestAppModelPrefs extends PreferencesRepository {
+  _MangaTestAppModelPrefs(super.base) : super.sharing();
 
   @override
   bool get lowMemoryMode => false;
@@ -78,8 +100,6 @@ class _MangaTestAppModel extends AppModel {
 
   @override
   bool get popupBottomDocked => false;
-  @override
-  double get appUiScale => 1.0;
 
   @override
   String get mangaSpreadPreference => 'auto';
@@ -116,11 +136,6 @@ class _MangaTestAppModel extends AppModel {
   @override
   bool get mangaChromeFloating => false;
 
-  // 工具栏布局走 prefsRepo（测试里为 null）：给出厂布局。
-  @override
-  MangaControlLayout mangaControlLayoutFor({required bool compact}) =>
-      MangaControlLayout.defaults;
-
   @override
   bool get mangaVolumeKeyPaging => false;
 
@@ -137,6 +152,12 @@ class _MangaTestAppModel extends AppModel {
   String get mangaOcrLensLanguage => 'ja';
 }
 
+/// [_MangaTestAppModel] 覆写的 [ThemeNotifier] 成员。
+class _MangaTestAppModelTheme extends Fake implements ThemeNotifier {
+  @override
+  double get appUiScale => 1.0;
+}
+
 /// 进入即整卷识别（自动模式）用的 fake：触发方式默认 automatic，引擎偏好可选。
 class _AutoOcrAppModel extends _MangaTestAppModel {
   _AutoOcrAppModel(super.db, {required this.engine});
@@ -144,11 +165,26 @@ class _AutoOcrAppModel extends _MangaTestAppModel {
   final String engine;
 
   @override
+  void wirePreferencesForTesting(PreferencesRepository prefsRepo) =>
+      super.wirePreferencesForTesting(
+        prefsRepo is _AutoOcrAppModelPrefs
+            ? prefsRepo
+            : _AutoOcrAppModelPrefs(prefsRepo, this),
+      );
+}
+
+/// [_AutoOcrAppModel] 在 [_MangaTestAppModelPrefs] 之上再覆写的成员。
+class _AutoOcrAppModelPrefs extends _MangaTestAppModelPrefs {
+  _AutoOcrAppModelPrefs(super.base, this._app);
+
+  final _AutoOcrAppModel _app;
+
+  @override
   MangaReaderPreferences get mangaReaderPreferences =>
       const MangaReaderPreferences();
 
   @override
-  String get mangaOcrEnginePreference => engine;
+  String get mangaOcrEnginePreference => _app.engine;
 }
 
 /// 系统 OCR / Lens 两个整卷 runner 的 fake：记下每次整卷请求，事件由测试推。
@@ -219,6 +255,19 @@ class _NoPlayServicesSetup implements SystemOcrModelSetup {
 /// 悬浮顶栏偏好开的 fake。
 class _FloatingChromeAppModel extends _MangaTestAppModel {
   _FloatingChromeAppModel(super.db);
+
+  @override
+  void wirePreferencesForTesting(PreferencesRepository prefsRepo) =>
+      super.wirePreferencesForTesting(
+        prefsRepo is _FloatingChromeAppModelPrefs
+            ? prefsRepo
+            : _FloatingChromeAppModelPrefs(prefsRepo),
+      );
+}
+
+/// [_FloatingChromeAppModel] 在 [_MangaTestAppModelPrefs] 之上再覆写的成员。
+class _FloatingChromeAppModelPrefs extends _MangaTestAppModelPrefs {
+  _FloatingChromeAppModelPrefs(super.base);
 
   @override
   bool get mangaChromeFloating => true;

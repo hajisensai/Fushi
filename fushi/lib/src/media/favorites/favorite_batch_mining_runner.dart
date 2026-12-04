@@ -158,7 +158,7 @@ class FavoriteBatchMiningRunner {
     Map<String, String> fields,
     FavoriteVideoClipPlan plan,
   ) async {
-    final bool tagTitles = appModel.autoAddBookNameToTags;
+    final bool tagTitles = appModel.prefsRepo.autoAddBookNameToTags;
     String? audioFailure;
     final ImmersionMiningResult res = await ImmersionMiningEngine().mine(
       ImmersionMiningRequest(
@@ -174,9 +174,9 @@ class FavoriteBatchMiningRunner {
         bookTitleTag: tagTitles
             ? BaseAnkiRepository.sanitizeTitleTag(plan.titleTag)
             : null,
-        imageMode: appModel.videoMiningImageMode,
-        animatedFormat: appModel.videoMiningAnimatedFormat,
-        stillFormat: appModel.videoMiningStillFormat,
+        imageMode: appModel.prefsRepo.videoMiningImageMode,
+        animatedFormat: appModel.prefsRepo.videoMiningAnimatedFormat,
+        stillFormat: appModel.prefsRepo.videoMiningStillFormat,
       ),
       compression: _compression(),
       tempDir: AppPaths.sessionTempDirectory().then((Directory d) => d.path),
@@ -310,7 +310,7 @@ class FavoriteBatchMiningRunner {
         documentTitle: rawTitle,
         statTitle: rawTitle,
         titleTag: rawTitle,
-        tagTitle: appModel.autoAddBookNameToTags,
+        tagTitle: appModel.prefsRepo.autoAddBookNameToTags,
       );
     }
     if (!item.isVideo &&
@@ -343,7 +343,7 @@ class FavoriteBatchMiningRunner {
       documentTitle: documentTitle,
       statTitle: rawTitle,
       titleTag: documentTitle,
-      tagTitle: appModel.autoAddBookNameToTags,
+      tagTitle: appModel.prefsRepo.autoAddBookNameToTags,
       coverPath: coverPath,
     );
   }
@@ -481,9 +481,9 @@ class FavoriteBatchMiningRunner {
   }
 
   MiningMediaCompression _compression() => MiningMediaCompression.resolve(
-    imageTier: appModel.miningImageQuality,
-    audioTier: appModel.miningAudioQuality,
-    format: appModel.videoMiningAnimatedFormat,
+    imageTier: appModel.prefsRepo.miningImageQuality,
+    audioTier: appModel.prefsRepo.miningAudioQuality,
+    format: appModel.prefsRepo.videoMiningAnimatedFormat,
   );
 
   // ── 按 bookKey 缓存的查库 ─────────────────────────────────────────────────

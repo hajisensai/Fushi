@@ -68,11 +68,10 @@ SettingsDestination buildListeningDestination() {
             subtitle: t.audiobook_background_play_hint,
             icon: FushiIcons.playCircle,
             value: (SettingsContext settingsContext) =>
-                settingsContext.appModel.audiobookBackgroundPlay,
+                settingsContext.appModel.prefsRepo.audiobookBackgroundPlay,
             onChanged: (SettingsContext settingsContext, bool value) async {
-              await settingsContext.appModel.setAudiobookBackgroundPlay(
-                value: value,
-              );
+              await settingsContext.appModel.prefsRepo
+                  .setAudiobookBackgroundPlay(value: value);
               settingsContext.refresh();
             },
           ),
@@ -82,9 +81,11 @@ SettingsDestination buildListeningDestination() {
             subtitle: t.show_media_notification_hint,
             icon: FushiIcons.notifications,
             value: (SettingsContext settingsContext) =>
-                settingsContext.appModel.showMediaNotification,
+                settingsContext.appModel.prefsRepo.showMediaNotification,
             onChanged: (SettingsContext settingsContext, bool value) async {
-              await settingsContext.appModel.setShowMediaNotification(value);
+              await settingsContext.appModel.prefsRepo.setShowMediaNotification(
+                value,
+              );
               // 退书后台听书时会话仍在播：当场换通知形态（完整 ↔ 最简），与阅读器
               // 快捷设置的开关走同一入口（BUG-3777 A）。
               settingsContext.appModel.audiobookSession
@@ -128,11 +129,10 @@ SettingsDestination buildListeningDestination() {
                 ),
             ],
             selected: (SettingsContext settingsContext) =>
-                settingsContext.appModel.audiobookJumpThresholdSec,
+                settingsContext.appModel.prefsRepo.audiobookJumpThresholdSec,
             onChanged: (SettingsContext settingsContext, int value) async {
-              await settingsContext.appModel.setAudiobookJumpThresholdSec(
-                value,
-              );
+              await settingsContext.appModel.prefsRepo
+                  .setAudiobookJumpThresholdSec(value);
               settingsContext.refresh();
             },
           ),
@@ -292,11 +292,10 @@ SettingsDestination buildListeningDestination() {
             defaultValue: true,
             visible: (_) => isAsrSupported,
             value: (SettingsContext settingsContext) =>
-                settingsContext.appModel.audiobookAutoTranscribe,
+                settingsContext.appModel.prefsRepo.audiobookAutoTranscribe,
             onChanged: (SettingsContext settingsContext, bool value) async {
-              await settingsContext.appModel.setAudiobookAutoTranscribe(
-                value: value,
-              );
+              await settingsContext.appModel.prefsRepo
+                  .setAudiobookAutoTranscribe(value: value);
               settingsContext.refresh();
             },
           ),
@@ -310,11 +309,13 @@ SettingsDestination buildListeningDestination() {
             defaultValue: false,
             visible: (_) => isAsrSupported,
             enabled: (SettingsContext settingsContext) =>
-                settingsContext.appModel.audiobookAutoTranscribe,
-            value: (SettingsContext settingsContext) =>
-                settingsContext.appModel.audiobookAutoTranscribeWithoutText,
+                settingsContext.appModel.prefsRepo.audiobookAutoTranscribe,
+            value: (SettingsContext settingsContext) => settingsContext
+                .appModel
+                .prefsRepo
+                .audiobookAutoTranscribeWithoutText,
             onChanged: (SettingsContext settingsContext, bool value) async {
-              await settingsContext.appModel
+              await settingsContext.appModel.prefsRepo
                   .setAudiobookAutoTranscribeWithoutText(value: value);
               settingsContext.refresh();
             },
@@ -331,13 +332,14 @@ SettingsDestination buildListeningDestination() {
             defaultValue: false,
             visible: (_) => isAsrSupported,
             enabled: (SettingsContext settingsContext) =>
-                settingsContext.appModel.audiobookAutoTranscribe,
-            value: (SettingsContext settingsContext) =>
-                settingsContext.appModel.audiobookFolderImportTranscribe,
+                settingsContext.appModel.prefsRepo.audiobookAutoTranscribe,
+            value: (SettingsContext settingsContext) => settingsContext
+                .appModel
+                .prefsRepo
+                .audiobookFolderImportTranscribe,
             onChanged: (SettingsContext settingsContext, bool value) async {
-              await settingsContext.appModel.setAudiobookFolderImportTranscribe(
-                value: value,
-              );
+              await settingsContext.appModel.prefsRepo
+                  .setAudiobookFolderImportTranscribe(value: value);
               settingsContext.refresh();
             },
           ),
@@ -363,7 +365,7 @@ SettingsDestination buildListeningDestination() {
             // 平台判据只认 channel 那一处。
             visible: (_) => FloatingLyricChannel.supported,
             value: (SettingsContext settingsContext) =>
-                settingsContext.appModel.showFloatingLyric,
+                settingsContext.appModel.prefsRepo.showFloatingLyric,
             onChanged: (SettingsContext settingsContext, bool value) async {
               // TODO-1069/1070：走语义意图入口，置位（非翻转）+ 有会话时原子拉/隐
               // 原生悬浮窗 + 写意图 pref。旧实现只裸写 setShowFloatingLyric 旁路，
@@ -389,7 +391,7 @@ SettingsDestination buildListeningDestination() {
             step: 1,
             value: (SettingsContext settingsContext) {
               final int lines =
-                  settingsContext.appModel.floatingLyricVisibleLines;
+                  settingsContext.appModel.prefsRepo.floatingLyricVisibleLines;
               // Android 上自动档按 3 句渲染（见 floatingLyricVisibleSpan）。
               final bool autoAvailable = floatingLyricDesktopWindowOn(
                 Platform.operatingSystem,
@@ -417,10 +419,12 @@ SettingsDestination buildListeningDestination() {
             max: 64,
             step: 1,
             value: (SettingsContext settingsContext) =>
-                settingsContext.appModel.floatingLyricFontSize,
+                settingsContext.appModel.prefsRepo.floatingLyricFontSize,
             format: (double value) => value.round().toString(),
             onChanged: (SettingsContext settingsContext, double value) async {
-              await settingsContext.appModel.setFloatingLyricFontSize(value);
+              await settingsContext.appModel.prefsRepo.setFloatingLyricFontSize(
+                value,
+              );
               // TODO-1069：改字号后把整支 style（含 fontSize）经 FloatingLyricChannel
               // .updateStyle 即时推给原生悬浮窗——与透明度三项对齐。漏掉这一步时字号
               // 只写了 pref，原生窗不刷新，得等改透明度才顺带把字号推过去。
@@ -436,9 +440,10 @@ SettingsDestination buildListeningDestination() {
             icon: FushiIcons.touch,
             visible: _floatingLyricOn,
             value: (SettingsContext settingsContext) =>
-                settingsContext.appModel.floatingLyricClickLookup,
+                settingsContext.appModel.prefsRepo.floatingLyricClickLookup,
             onChanged: (SettingsContext settingsContext, bool value) async {
-              await settingsContext.appModel.setFloatingLyricClickLookup(value);
+              await settingsContext.appModel.prefsRepo
+                  .setFloatingLyricClickLookup(value);
               settingsContext.refresh();
             },
           ),
@@ -623,9 +628,10 @@ SettingsDestination buildListeningDestination() {
             visible: _floatingLyricOn,
             title: t.floating_lyric_bg_opacity,
             icon: Icons.gradient_outlined,
-            value: (SettingsContext c) => c.appModel.floatingLyricBgOpacity,
+            value: (SettingsContext c) =>
+                c.appModel.prefsRepo.floatingLyricBgOpacity,
             write: (SettingsContext c, int v) =>
-                c.appModel.setFloatingLyricBgOpacity(v),
+                c.appModel.prefsRepo.setFloatingLyricBgOpacity(v),
           ),
           // TODO-370: 悬浮字幕「文字透明度」+「按钮底色透明度」自定义（0..100%，
           // 100=保持现观感）。
@@ -634,9 +640,10 @@ SettingsDestination buildListeningDestination() {
             visible: _floatingLyricOn,
             title: t.floating_lyric_text_opacity,
             icon: Icons.opacity_outlined,
-            value: (SettingsContext c) => c.appModel.floatingLyricTextOpacity,
+            value: (SettingsContext c) =>
+                c.appModel.prefsRepo.floatingLyricTextOpacity,
             write: (SettingsContext c, int v) =>
-                c.appModel.setFloatingLyricTextOpacity(v),
+                c.appModel.prefsRepo.setFloatingLyricTextOpacity(v),
           ),
           _floatingLyricPercentItem(
             id: 'listening.floating_lyric_context_opacity',
@@ -655,9 +662,9 @@ SettingsDestination buildListeningDestination() {
             title: t.floating_lyric_button_bg_opacity,
             icon: Icons.smart_button_outlined,
             value: (SettingsContext c) =>
-                c.appModel.floatingLyricButtonBgOpacity,
+                c.appModel.prefsRepo.floatingLyricButtonBgOpacity,
             write: (SettingsContext c, int v) =>
-                c.appModel.setFloatingLyricButtonBgOpacity(v),
+                c.appModel.prefsRepo.setFloatingLyricButtonBgOpacity(v),
           ),
           SettingsSliderItem(
             id: 'listening.floating_lyric_outline_width',
@@ -701,13 +708,15 @@ SettingsDestination buildListeningDestination() {
             min: 0,
             max: 48,
             step: 2,
-            value: (SettingsContext settingsContext) =>
-                settingsContext.appModel.floatingLyricCornerRadius.toDouble(),
+            value: (SettingsContext settingsContext) => settingsContext
+                .appModel
+                .prefsRepo
+                .floatingLyricCornerRadius
+                .toDouble(),
             format: (double value) => '${value.round()}',
             onChanged: (SettingsContext settingsContext, double value) async {
-              await settingsContext.appModel.setFloatingLyricCornerRadius(
-                value.round(),
-              );
+              await settingsContext.appModel.prefsRepo
+                  .setFloatingLyricCornerRadius(value.round());
               await settingsContext.appModel.audiobookSession
                   .applyFloatingLyricStyle();
               settingsContext.refresh();
@@ -724,8 +733,11 @@ SettingsDestination buildListeningDestination() {
             min: 0,
             max: 1200,
             step: 40,
-            value: (SettingsContext settingsContext) =>
-                settingsContext.appModel.floatingLyricWidth.toDouble(),
+            value: (SettingsContext settingsContext) => settingsContext
+                .appModel
+                .prefsRepo
+                .floatingLyricWidth
+                .toDouble(),
             format: (double value) =>
                 value.round() == 0 ? t.audio_panel_auto : '${value.round()}',
             onChanged: (SettingsContext settingsContext, double value) async {
@@ -734,7 +746,9 @@ SettingsDestination buildListeningDestination() {
               final int width = rounded <= 0
                   ? 0
                   : (rounded < 200 ? 200 : rounded);
-              await settingsContext.appModel.setFloatingLyricWidth(width);
+              await settingsContext.appModel.prefsRepo.setFloatingLyricWidth(
+                width,
+              );
               await settingsContext.appModel.audiobookSession
                   .applyFloatingLyricStyle();
               settingsContext.refresh();
@@ -753,7 +767,7 @@ String audiobookJumpThresholdLabel(int seconds) => seconds % 60 == 0
 
 /// 悬浮字幕有原生后端（Android overlay / Windows 原生窗 / macOS NSPanel）且已开启。
 bool _floatingLyricOn(SettingsContext c) =>
-    FloatingLyricChannel.supported && c.appModel.showFloatingLyric;
+    FloatingLyricChannel.supported && c.appModel.prefsRepo.showFloatingLyric;
 
 /// 只有桌面富文本原生窗吃的项（Windows DirectWrite，与 galgame 台词浮窗同一个
 /// 窗类；macOS TextKit NSPanel）：字体 / 粗体 / 行高 / 字距 / 对齐 / 边距 / 描边 /
@@ -761,13 +775,13 @@ bool _floatingLyricOn(SettingsContext c) =>
 bool _floatingLyricDesktopOn(SettingsContext c) =>
     FloatingLyricChannel.supported &&
     floatingLyricDesktopWindowOn(Platform.operatingSystem) &&
-    c.appModel.showFloatingLyric;
+    c.appModel.prefsRepo.showFloatingLyric;
 
 /// 竖排：只有 Windows 原生窗实现。
 bool _floatingLyricVerticalOn(SettingsContext c) =>
     FloatingLyricChannel.supported &&
     floatingLyricVerticalTextOn(Platform.operatingSystem) &&
-    c.appModel.showFloatingLyric;
+    c.appModel.prefsRepo.showFloatingLyric;
 
 /// 写偏好 → 整份样式重推给原生窗 → 刷新设置页。
 Future<void> _commitFloatingLyricStyle(
@@ -843,7 +857,8 @@ List<SettingsItem> buildListeningReminderItems() {
       subtitle: t.listening_reminder_setting_hint,
       icon: FushiIcons.audiobook,
       defaultValue: false,
-      value: (SettingsContext c) => c.appModel.listeningReminderEnabled,
+      value: (SettingsContext c) =>
+          c.appModel.prefsRepo.listeningReminderEnabled,
       onChanged: (SettingsContext c, bool value) async {
         await enableListeningReminder(c.appModel, value: value);
         c.refresh();
@@ -856,7 +871,8 @@ List<SettingsItem> buildListeningReminderItems() {
       dropdown: true,
       defaultValue: kListeningReminderMinutesDefault,
       // 开关关着时档位不生效：置灰但照旧显示所选值。
-      enabled: (SettingsContext c) => c.appModel.listeningReminderEnabled,
+      enabled: (SettingsContext c) =>
+          c.appModel.prefsRepo.listeningReminderEnabled,
       options: <SettingsSegmentOption<int>>[
         for (final int minutes in kListeningReminderMinutesChoices)
           SettingsSegmentOption<int>(
@@ -864,9 +880,10 @@ List<SettingsItem> buildListeningReminderItems() {
             label: t.listening_reminder_interval_option(n: minutes),
           ),
       ],
-      selected: (SettingsContext c) => c.appModel.listeningReminderMinutes,
+      selected: (SettingsContext c) =>
+          c.appModel.prefsRepo.listeningReminderMinutes,
       onChanged: (SettingsContext c, int value) async {
-        await c.appModel.setListeningReminderMinutes(value);
+        await c.appModel.prefsRepo.setListeningReminderMinutes(value);
         c.refresh();
       },
     ),

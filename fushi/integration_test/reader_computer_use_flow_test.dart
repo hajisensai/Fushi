@@ -119,8 +119,8 @@ Future<void> _enableFocusNavigation(
   WidgetTester tester,
   AppModel appModel,
 ) async {
-  if (appModel.experimentalFocusNavigationEnabled) return;
-  await appModel.setExperimentalFocusNavigationEnabled(true);
+  if (appModel.prefsRepo.experimentalFocusNavigationEnabled) return;
+  await appModel.prefsRepo.setExperimentalFocusNavigationEnabled(true);
   await tester.pump(const Duration(seconds: 1));
 }
 

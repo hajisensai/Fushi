@@ -13,6 +13,8 @@ import 'package:fushi/src/ops/ctl_video_player_support.dart';
 import 'package:fushi/src/ops/op_catalog_assembly.dart';
 import 'package:fushi/src/ops/op_context.dart';
 import 'package:fushi/src/ops/op_routes.dart';
+import '../helpers/memory_prefs.dart';
+import 'package:fushi/src/models/preferences_repository.dart';
 
 /// longRunning 操作的状态读数（spec §6.1）：真实描述 + 真实目录装配，状态路由换成
 /// 内存替身（同 METHOD + pattern）。每种状态来源验「进行中 → 非终态」「完成 →
@@ -21,11 +23,19 @@ import 'package:fushi/src/ops/op_routes.dart';
 
 class _FakeApp implements AppModel {
   @override
-  bool moduleEnabled(ModuleId module) => true;
-
-  @override
   dynamic noSuchMethod(Invocation invocation) =>
       throw UnsupportedError('状态测试不应访问 AppModel.${invocation.memberName}');
+
+  @override
+  late final PreferencesRepository prefsRepo = _FakeAppPrefs(fixedTestPrefs());
+}
+
+/// [_FakeApp] 覆写的偏好 getter，其余读写落到当下接着的那份偏好上。
+class _FakeAppPrefs extends PreferencesRepository {
+  _FakeAppPrefs(super.base) : super.sharing();
+
+  @override
+  bool moduleEnabled(ModuleId module) => true;
 }
 
 class _FakeRef implements WidgetRef {

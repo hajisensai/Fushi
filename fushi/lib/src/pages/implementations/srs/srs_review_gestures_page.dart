@@ -72,7 +72,7 @@ class SrsReviewGesturesPage extends ConsumerWidget {
                 );
             if (picked == null || picked == selected) return;
             // 选择页开着期间映射可能已变（重置等）：按最新的写。
-            await app.setSrsReviewGestures(
+            await app.prefsRepo.setSrsReviewGestures(
               ref.read(srsReviewGesturesProvider).withBinding(side, g, picked),
             );
           },
@@ -107,7 +107,8 @@ class SrsReviewGesturesPage extends ConsumerWidget {
           icon: FushiIcons.restart,
           tooltip: t.srs_review_gestures_reset,
           enabled: !map.isDefault,
-          onTap: () => app.setSrsReviewGestures(SrsReviewGestureMap.defaults),
+          onTap: () =>
+              app.prefsRepo.setSrsReviewGestures(SrsReviewGestureMap.defaults),
         ),
       ],
       children: <Widget>[

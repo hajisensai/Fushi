@@ -20,6 +20,9 @@ import 'package:fushi_dictionary/fushi_dictionary.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 
 import '../helpers/test_platform_services.dart';
+import '../helpers/memory_prefs.dart';
+import 'package:fushi/src/models/dictionary_repository.dart';
+import '../helpers/noop_search_history.dart';
 
 /// BUG-2719：首页 tab 正文跨布局断点保持 State。
 ///
@@ -35,19 +38,13 @@ import '../helpers/test_platform_services.dart';
 
 class _HomeShellAppModel extends AppModel {
   _HomeShellAppModel(this._dir, {required this.dictionariesEnabled})
-    : super(testPlatformServices());
+    : super(testPlatformServices()) {
+    wirePreferencesForTesting(fixedTestPrefs());
+  }
 
   final Directory _dir;
   final bool dictionariesEnabled;
   final List<String> searchedTerms = <String>[];
-
-  // 「功能模块」用户意愿的唯一读取点（[AppModel.moduleVisibility] 经 `prefOf`
-  // 调它合成可见集合），故只桩这一个方法即可决定查词 tab 的显隐；其余模块仍走
-  // 真实偏好，平台判据仍由 [ModuleId.availableOn] 判。
-  @override
-  bool moduleEnabled(ModuleId module) => module == ModuleId.lookup
-      ? dictionariesEnabled
-      : super.moduleEnabled(module);
 
   @override
   PackageInfo get packageInfo => PackageInfo(
@@ -71,32 +68,14 @@ class _HomeShellAppModel extends AppModel {
   @override
   bool get isDatabaseOpen => true;
 
-  // 跳过新手引导整条路由（不属于本测试主题）。
-  @override
-  bool get isFirstTimeSetup => false;
-
-  @override
-  bool get onboardingCompleted => true;
-
   // ── 查词页需要的最小桩（与 home_dictionary_pending_on_mount_test 同构）──
-
-  @override
-  List<DictionarySearchResult> get dictionaryHistory =>
-      <DictionarySearchResult>[];
-
-  @override
-  List<Dictionary> get dictionaries => <Dictionary>[
-    Dictionary(name: 'Test', formatKey: 'test', order: 0),
-  ];
 
   @override
   int get maximumTerms => 10;
 
   @override
-  void addToSearchHistory({
-    required String historyKey,
-    required String searchTerm,
-  }) {}
+  MediaHistoryRepository get mediaHistoryRepo =>
+      NoopSearchHistoryRepository(() => super.mediaHistoryRepo);
 
   @override
   void addToDictionaryHistory({required DictionarySearchResult result}) {}
@@ -112,6 +91,74 @@ class _HomeShellAppModel extends AppModel {
     searchedTerms.add(searchTerm);
     return DictionarySearchResult(searchTerm: searchTerm);
   }
+
+  @override
+  void wirePreferencesForTesting(PreferencesRepository prefsRepo) =>
+      super.wirePreferencesForTesting(
+        prefsRepo is _HomeShellAppModelPrefs
+            ? prefsRepo
+            : _HomeShellAppModelPrefs(prefsRepo, this),
+      );
+
+  /// 没接库的用例（不开库会话）也读到覆写的词典成员：退到建在永不打开的底库上的覆写版。
+  @override
+  DictionaryRepository get dictRepo =>
+      databaseSessionForTesting == null ? _unwiredDict : super.dictRepo;
+
+  late final _HomeShellAppModelDict _unwiredDict = _HomeShellAppModelDict(
+    unwiredTestDatabase(),
+  );
+
+  @override
+  void wireDatabaseForTesting(
+    FushiDatabase db, {
+    DictionaryRepository? dictionaryRepository,
+  }) => super.wireDatabaseForTesting(
+    db,
+    dictionaryRepository:
+        dictionaryRepository ??
+        _HomeShellAppModelDict(
+          db,
+          onHistoryLoaded: notifyListeners,
+          isLowMemory: () => prefsRepo.lowMemoryMode,
+        ),
+  );
+}
+
+/// [_HomeShellAppModel] 覆写的偏好 getter，其余读写落到当下接着的那份偏好上。
+class _HomeShellAppModelPrefs extends PreferencesRepository {
+  _HomeShellAppModelPrefs(super.base, this._app) : super.sharing();
+
+  final _HomeShellAppModel _app;
+
+  // 「功能模块」用户意愿的唯一读取点（[AppModel.moduleVisibility] 经 `prefOf`
+  // 调它合成可见集合），故只桩这一个方法即可决定查词 tab 的显隐；其余模块仍走
+  // 真实偏好，平台判据仍由 [ModuleId.availableOn] 判。
+  @override
+  bool moduleEnabled(ModuleId module) => module == ModuleId.lookup
+      ? _app.dictionariesEnabled
+      : super.moduleEnabled(module);
+
+  // 跳过新手引导整条路由（不属于本测试主题）。
+  @override
+  bool get isFirstTimeSetup => false;
+
+  @override
+  bool get onboardingCompleted => true;
+}
+
+/// [_HomeShellAppModel] 覆写的 [DictionaryRepository] 成员（接库时注入这一代的库会话，其余照真仓库）。
+class _HomeShellAppModelDict extends DictionaryRepository {
+  _HomeShellAppModelDict(super.db, {super.onHistoryLoaded, super.isLowMemory});
+
+  @override
+  List<DictionarySearchResult> get dictionaryHistory =>
+      <DictionarySearchResult>[];
+
+  @override
+  List<Dictionary> get dictionaries => <Dictionary>[
+    Dictionary(name: 'Test', formatKey: 'test', order: 0),
+  ];
 }
 
 Future<_HomeShellAppModel> _pumpHome(

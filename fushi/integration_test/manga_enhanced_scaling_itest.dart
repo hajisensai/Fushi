@@ -188,12 +188,12 @@ void main() {
         appModel.database,
       ).save(bookUid: book.uid, sectionIndex: _probePage, normCharOffset: 0);
 
-      final String spreadBefore = appModel.mangaSpreadPreference;
-      final bool floatingBefore = appModel.mangaChromeFloating;
+      final String spreadBefore = appModel.prefsRepo.mangaSpreadPreference;
+      final bool floatingBefore = appModel.prefsRepo.mangaChromeFloating;
       final NavigatorState navigator = appModel.navigatorKey.currentState!;
       try {
-        await appModel.setMangaSpreadPreference('single');
-        await appModel.setMangaChromeFloating(true);
+        await appModel.prefsRepo.setMangaSpreadPreference('single');
+        await appModel.prefsRepo.setMangaChromeFloating(true);
         final BuildContext context = navigator.context;
         if (!context.mounted) fail('navigator unmounted');
         unawaited(
@@ -355,8 +355,8 @@ void main() {
       } finally {
         navigator.popUntil((Route<dynamic> route) => route.isFirst);
         await tester.pump(const Duration(seconds: 1));
-        await appModel.setMangaSpreadPreference(spreadBefore);
-        await appModel.setMangaChromeFloating(floatingBefore);
+        await appModel.prefsRepo.setMangaSpreadPreference(spreadBefore);
+        await appModel.prefsRepo.setMangaChromeFloating(floatingBefore);
         if (bookDir.existsSync()) bookDir.deleteSync(recursive: true);
       }
     },

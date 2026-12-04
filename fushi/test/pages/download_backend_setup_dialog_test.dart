@@ -18,6 +18,7 @@ import '../helpers/test_platform_services.dart';
 import '../helpers/glass_unwrap.dart';
 import '../helpers/theme_fixture.dart';
 import '../helpers/memory_prefs.dart';
+import 'package:fushi/src/models/preferences_repository.dart';
 
 /// 下载后端的**呈现顺序**与**配置引导**。
 ///
@@ -29,7 +30,9 @@ class _TestAppModel extends AppModel {
     this.embeddedReady = true,
     this.embeddedRuntime = true,
   }) : _config = config,
-       super(testPlatformServices());
+       super(testPlatformServices()) {
+    wirePreferencesForTesting(fixedTestPrefs());
+  }
 
   QbConnectionConfig _config;
 
@@ -60,9 +63,6 @@ class _TestAppModel extends AppModel {
   );
 
   @override
-  QbConnectionConfig? get qbConnectionConfig => _config;
-
-  @override
   Future<void> setQbConnectionConfig(QbConnectionConfig? config) async {
     saved = config;
     if (config != null) _config = config;
@@ -89,6 +89,24 @@ class _TestAppModel extends AppModel {
 
   @override
   String get downloadSaveRoot => saveRoot;
+
+  @override
+  void wirePreferencesForTesting(PreferencesRepository prefsRepo) =>
+      super.wirePreferencesForTesting(
+        prefsRepo is _TestAppModelPrefs
+            ? prefsRepo
+            : _TestAppModelPrefs(prefsRepo, this),
+      );
+}
+
+/// [_TestAppModel] 覆写的偏好 getter，其余读写落到当下接着的那份偏好上。
+class _TestAppModelPrefs extends PreferencesRepository {
+  _TestAppModelPrefs(super.base, this._app) : super.sharing();
+
+  final _TestAppModel _app;
+
+  @override
+  QbConnectionConfig? get qbConnectionConfig => _app._config;
 }
 
 Future<Widget> _harness(

@@ -93,7 +93,7 @@ Future<void> downloadAndImportRecommendedDictionary({
   void Function()? onDownloaded,
 }) async {
   final Dictionary? restoreTarget = recommendedDictionaryRestoreTarget(
-    appModel.dictionaries,
+    appModel.dictRepo.dictionaries,
     rec,
     fileHealth: DictionaryFileHealthMonitor.instance.value,
   );

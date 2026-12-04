@@ -125,8 +125,8 @@ Future<String?> showAsrTranscribeSheet({
   }
   if (appModel != null) {
     final AppModel model = appModel;
-    getter = languageGetter ?? () => model.asrTranscribeLanguage;
-    setter = languageSetter ?? model.setAsrTranscribeLanguage;
+    getter = languageGetter ?? () => model.prefsRepo.asrTranscribeLanguage;
+    setter = languageSetter ?? model.prefsRepo.setAsrTranscribeLanguage;
   }
   // 「在互联 host 上运行」：已配对 host 宣告 jobs.kinds 含 asr 时面板多一个运行位置。
   final InterconnectJobClient? remote =

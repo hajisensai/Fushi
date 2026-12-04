@@ -350,7 +350,7 @@ void main() {
         code,
         contains(
           'selected:(SettingsContextsettingsContext)=>'
-          'settingsContext.appModel.p2pProxyMode',
+          'settingsContext.appModel.prefsRepo.p2pProxyMode',
         ),
       );
       // 三档一个不能少；值与 prefs 层字面量一致。

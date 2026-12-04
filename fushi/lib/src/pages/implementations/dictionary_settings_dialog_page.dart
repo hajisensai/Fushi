@@ -871,8 +871,8 @@ class _DictCssEditorDialogState extends State<DictCssEditorDialog> {
       listen: false,
     ).read(profileDraftCoordinatorProvider);
     final Object profileDraftScope = _profileDraftCoordinator.draftScope;
-    _dictNames = _appModel.dictionaries.map((d) => d.name).toList();
-    _dictDisplayNames = _appModel.dictionaries
+    _dictNames = _appModel.dictRepo.dictionaries.map((d) => d.name).toList();
+    _dictDisplayNames = _appModel.dictRepo.dictionaries
         .map((d) => d.effectiveDisplayName)
         .toList();
     final _DictCssDraftSession? existingDraft = _dictCssDraftSession;
@@ -1160,9 +1160,12 @@ class _DictCssEditorDialogState extends State<DictCssEditorDialog> {
               in _draft.cssByDictionary.entries) {
             final String? dictionaryName = entry.key;
             if (dictionaryName == null) {
-              await _appModel.setGlobalDictCSS(entry.value);
+              await _appModel.prefsRepo.setGlobalDictCSS(entry.value);
             } else {
-              await _appModel.setCustomCSSForDict(dictionaryName, entry.value);
+              await _appModel.prefsRepo.setCustomCSSForDict(
+                dictionaryName,
+                entry.value,
+              );
             }
           }
           // null = 本次没碰过可视化页。不能拿 `?? []` 兜底——那会把用户已存的
@@ -1240,8 +1243,8 @@ class _DictCssEditorDialogState extends State<DictCssEditorDialog> {
     return _draft.cssByDictionary.putIfAbsent(
       _selectedDictionaryName,
       () => _isGlobal
-          ? _appModel.globalDictCSS
-          : _appModel.getCustomCSSForDict(_currentDictName),
+          ? _appModel.prefsRepo.globalDictCSS
+          : _appModel.prefsRepo.getCustomCSSForDict(_currentDictName),
     );
   }
 

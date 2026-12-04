@@ -174,7 +174,7 @@ void main() {
     expect(popupInit, greaterThan(0));
     final String popupInitBody = appModel.substring(
       popupInit,
-      appModel.indexOf('Future<void> refreshPrefCache(', popupInit),
+      appModel.indexOf('\n  }\n', popupInit),
     );
     expect(popupInitBody, contains('settleRemoteLookupHostSwitches('));
     expect(

@@ -140,7 +140,7 @@ void main() {
           reason: 'home must render before seeding',
         );
         final AppModel appModel = await readyAppModel(tester);
-        await appModel.setExperimentalFocusNavigationEnabled(true);
+        await appModel.prefsRepo.setExperimentalFocusNavigationEnabled(true);
         for (int i = 0; i < 8; i++) {
           await tester.pump(const Duration(milliseconds: 250));
         }

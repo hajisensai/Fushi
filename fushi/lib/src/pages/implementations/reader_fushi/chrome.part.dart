@@ -1215,8 +1215,8 @@ extension _ReaderChrome on _ReaderFushiPageState {
   // reader 只保留设置开关，翻转后委托 session 装/清通知卡片。
 
   Future<void> _toggleMediaNotification() async {
-    final bool newValue = !appModel.showMediaNotification;
-    await appModel.setShowMediaNotification(newValue);
+    final bool newValue = !appModel.prefsRepo.showMediaNotification;
+    await appModel.prefsRepo.setShowMediaNotification(newValue);
     appModel.audiobookSession.onMediaNotificationToggled(enabled: newValue);
   }
 
@@ -1841,7 +1841,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
 
   /// 工具栏样式：悬浮（默认，M3E floating toolbar）/ 贴边（整宽实体条）。
   bool get _floatingToolbars =>
-      readerToolbarsFloating(appModel.readerToolbarStyle);
+      readerToolbarsFloating(appModel.prefsRepo.readerToolbarStyle);
 
   /// 底部 chrome 的内容高（不含系统底 inset / 状态行带），挤压态据此预留。
   ///
@@ -2310,7 +2310,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
                 unawaited(_showAppearanceSheet(initialSubPage: 'audiobook')),
             backgroundColor: _chromeSurfaceColor(),
             foregroundColor: _themeTextColor(),
-            reversed: appModel.reverseReaderBottomBar,
+            reversed: appModel.prefsRepo.reverseReaderBottomBar,
             // TODO-830: per-reader 功能反转（getter 内部走 readerSettings?
             // 分层，否则退化全局）；与 reversed 的位置镜像维度正交。
             invertSkip: ReaderFushiSource.instance.invertAudiobookSkipDirection,
@@ -2512,7 +2512,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
   /// 「反转底栏」（reverseReaderBottomBar）仍是整体镜像。
   Widget _buildSettingsBar() {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-    final bool reversed = appModel.reverseReaderBottomBar;
+    final bool reversed = appModel.prefsRepo.reverseReaderBottomBar;
     final List<Widget> barItems = _bottomSlotButtons();
     return _wrapBottomChromeBar(
       key: const ValueKey<String>('fushi_reader_bottom_slots_bar'),
@@ -2674,7 +2674,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
 
       _syncDictionaryTheme();
       // BUG-2213：面板里可能改了空闲门分钟数，关掉即生效（不必等下次 _ensureStudyClock）。
-      _studyClock?.idleTimeout = appModel.readingIdleTimeout;
+      _studyClock?.idleTimeout = appModel.prefsRepo.readingIdleTimeout;
     } finally {
       notifier.removeListener(onKindChanged);
       if (identical(_panelKind, notifier)) _panelKind = null;
@@ -2936,21 +2936,21 @@ extension _ReaderChrome on _ReaderFushiPageState {
       onToggleLyricsMode: _toggleLyricsMode,
       onOpenLyricsControlLayout: () =>
           unawaited(_showLyricsControlLayoutEditor()),
-      showFloatingLyric: appModel.showFloatingLyric,
+      showFloatingLyric: appModel.prefsRepo.showFloatingLyric,
       onToggleFloatingLyric: _toggleFloatingLyric,
-      floatingLyricFontSize: appModel.floatingLyricFontSize,
+      floatingLyricFontSize: appModel.prefsRepo.floatingLyricFontSize,
       onFloatingLyricFontSizeChanged: (v) async {
-        await appModel.setFloatingLyricFontSize(v);
+        await appModel.prefsRepo.setFloatingLyricFontSize(v);
         // 整份样式重推（与设置页同一条链路）：只推几项会把圆角 / 窗宽 / 字体等
         // 未传字段打回原生默认值（快捷设置改一次字号圆角就没了）。
         await appModel.audiobookSession.applyFloatingLyricStyle();
       },
-      floatingLyricClickLookup: appModel.floatingLyricClickLookup,
+      floatingLyricClickLookup: appModel.prefsRepo.floatingLyricClickLookup,
       onFloatingLyricClickLookupChanged: (bool value) async {
-        await appModel.setFloatingLyricClickLookup(value);
+        await appModel.prefsRepo.setFloatingLyricClickLookup(value);
         await FloatingLyricChannel.setClickLookupEnabled(value);
       },
-      showMediaNotification: appModel.showMediaNotification,
+      showMediaNotification: appModel.prefsRepo.showMediaNotification,
       onToggleMediaNotification: _toggleMediaNotification,
       charProgress: _progressCurrentChars != null && _progressTotalChars != null
           ? (_progressCurrentChars!, _progressTotalChars!)
@@ -4087,11 +4087,11 @@ extension _ReaderChrome on _ReaderFushiPageState {
   /// `activeCustomTheme*` getter 解析——条目优先、旧扁平偏好兜底、非自定义 key
   /// 恒 null；null 的角色由 [resolveReaderThemeColors] 按真实 ColorScheme 派生。
   ReaderThemeOverrides get _customReaderThemeOverrides => (
-    bg: appModel.activeCustomThemeBackgroundColor,
-    fg: appModel.activeCustomThemeFontColor,
-    selection: appModel.activeCustomThemeSelectionColor,
-    selectionText: appModel.activeCustomThemeSelectionTextColor,
-    link: appModel.activeCustomThemeLinkColor,
+    bg: appModel.themeNotifier.activeCustomThemeBackgroundColor,
+    fg: appModel.themeNotifier.activeCustomThemeFontColor,
+    selection: appModel.themeNotifier.activeCustomThemeSelectionColor,
+    selectionText: appModel.themeNotifier.activeCustomThemeSelectionTextColor,
+    link: appModel.themeNotifier.activeCustomThemeLinkColor,
   );
 
   /// 当前主题 key 解析出的阅读器角色色，统一经 [resolveReaderThemeColors]：
@@ -4102,28 +4102,28 @@ extension _ReaderChrome on _ReaderFushiPageState {
     // einkMode 分支，黑白方向跟 app 明暗）。Dart 侧若仍按预设纸色（ecru 等）
     // 画 Scaffold / 桌面顶栏 / 工具栏，正文四周与顶上就切出一条异色带——两边
     // 必须同源。高亮色角色照旧走主题（CSS 侧墨水屏另行线式化）。
-    if (appModel.einkMode) {
-      final bool dark = appModel.isDarkMode;
+    if (appModel.themeNotifier.einkMode) {
+      final bool dark = appModel.themeNotifier.isDarkMode;
       final ReaderThemeColors themed = resolveReaderThemeColors(
-        themeKey: appModel.readerThemeKey,
+        themeKey: appModel.themeNotifier.readerThemeKey,
         presetMap: _themeMap,
-        scheme: appModel.buildColorScheme(
+        scheme: appModel.themeNotifier.buildColorScheme(
           dark ? Brightness.dark : Brightness.light,
         ),
         customOverrides: _customReaderThemeOverrides,
-        audioHighlightOverride: appModel.audioHighlightColor,
+        audioHighlightOverride: appModel.themeNotifier.audioHighlightColor,
       );
       return einkReaderThemeColors(themed, dark: dark);
     }
     return resolveReaderThemeColors(
-      themeKey: appModel.readerThemeKey,
+      themeKey: appModel.themeNotifier.readerThemeKey,
       presetMap: _themeMap,
-      scheme: appModel.buildColorScheme(
-        appModel.isDarkMode ? Brightness.dark : Brightness.light,
+      scheme: appModel.themeNotifier.buildColorScheme(
+        appModel.themeNotifier.isDarkMode ? Brightness.dark : Brightness.light,
       ),
       customOverrides: _customReaderThemeOverrides,
       // TODO-977：全局音频高亮色覆盖（与主题解耦），对所有主题生效。
-      audioHighlightOverride: appModel.audioHighlightColor,
+      audioHighlightOverride: appModel.themeNotifier.audioHighlightColor,
     );
   }
 
@@ -4131,12 +4131,12 @@ extension _ReaderChrome on _ReaderFushiPageState {
   /// 选区、工具栏底色这些五角色之外的槽位从这里取。预设纸色 / 自定义钉了纸色 /
   /// 墨水屏时为 null，各调用点保持旧行为。
   FushiReaderPalette? get _followThemePalette {
-    if (appModel.einkMode) return null;
+    if (appModel.themeNotifier.einkMode) return null;
     return readerFollowThemePalette(
-      themeKey: appModel.readerThemeKey,
+      themeKey: appModel.themeNotifier.readerThemeKey,
       presetMap: _themeMap,
-      scheme: appModel.buildColorScheme(
-        appModel.isDarkMode ? Brightness.dark : Brightness.light,
+      scheme: appModel.themeNotifier.buildColorScheme(
+        appModel.themeNotifier.isDarkMode ? Brightness.dark : Brightness.light,
       ),
       customOverrides: _customReaderThemeOverrides,
     );
@@ -4146,10 +4146,12 @@ extension _ReaderChrome on _ReaderFushiPageState {
   /// [readerPresetFor]）；墨水屏下 CSS 另走纯黑白，这里只管非墨水屏。
   bool get _readerPresetApplies =>
       readerPresetFor(
-        themeKey: appModel.readerThemeKey,
+        themeKey: appModel.themeNotifier.readerThemeKey,
         presetMap: _themeMap,
-        scheme: appModel.buildColorScheme(
-          appModel.isDarkMode ? Brightness.dark : Brightness.light,
+        scheme: appModel.themeNotifier.buildColorScheme(
+          appModel.themeNotifier.isDarkMode
+              ? Brightness.dark
+              : Brightness.light,
         ),
       ) !=
       null;
@@ -4163,8 +4165,8 @@ extension _ReaderChrome on _ReaderFushiPageState {
       palette?.rubyText,
       palette?.nativeSelection,
       _readerPresetApplies,
-      appModel.einkMode,
-      appModel.isDarkMode,
+      appModel.themeNotifier.einkMode,
+      appModel.themeNotifier.isDarkMode,
     );
   }
 
@@ -4201,9 +4203,9 @@ extension _ReaderChrome on _ReaderFushiPageState {
     // HBK-AUDIT-117: persist the reader theme here, in the theme-change flow,
     // instead of as a hidden side effect of _applyChapterHighlights (which only
     // ran when the chapter had favorites).
-    await _settings?.setTheme(appModel.readerThemeKey);
+    await _settings?.setTheme(appModel.themeNotifier.readerThemeKey);
     _syncDictionaryTheme();
-    if (appModel.showFloatingLyric) {
+    if (appModel.prefsRepo.showFloatingLyric) {
       // reader 主题变了：让 session 用新的 reader 样式重刷悬浮窗
       // （reader 样式已在 attach 时 install 进 session）。
       await appModel.audiobookSession.applyFloatingLyricStyle();
@@ -4227,10 +4229,10 @@ extension _ReaderChrome on _ReaderFushiPageState {
     // 主题带上 FushiEinkTheme 扩展、配色取 app ColorScheme。这里只负责把
     // AppModel / 阅读器主题的当前取值喂进去。
     final DictionaryPopupTheme resolved = resolveDictionaryPopupTheme(
-      eink: appModel.einkMode,
-      einkDark: appModel.isDarkMode,
+      eink: appModel.themeNotifier.einkMode,
+      einkDark: appModel.themeNotifier.isDarkMode,
       readerDark: _isReaderThemeDark,
-      buildColorScheme: appModel.buildColorScheme,
+      buildColorScheme: appModel.themeNotifier.buildColorScheme,
       textTheme: appModel.textTheme,
       glassDesign: appModel.themeNotifier.designSystem == 'glass',
       glass: appModel.themeNotifier.glassMaterial,

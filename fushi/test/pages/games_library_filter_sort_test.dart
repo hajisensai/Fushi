@@ -217,7 +217,7 @@ void main() {
 
     // 筛选偏好持久化（下次进页面还在）。
     final GalgameLibraryView saved = GalgameLibraryView.decode(
-      appModel.galgameLibraryView,
+      appModel.prefsRepo.galgameLibraryView,
     );
     expect(saved.status, GalgamePlayStatus.playing);
   });

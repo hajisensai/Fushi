@@ -291,7 +291,7 @@ class _SrsAnkiMigrationPageState extends ConsumerState<SrsAnkiMigrationPage>
     required String summary,
     bool sourceProbablyOpen = false,
   }) async {
-    final PrefStore prefs = ref.read(appProvider).prefsRepo;
+    final PrefStore prefs = ref.read(preferencesRepositoryProvider);
     final SrsAnkiMigrationSettings? settings =
         await openSrsAnkiMigrationSetupPage(
           context,
@@ -352,8 +352,8 @@ class _SrsAnkiMigrationPageState extends ConsumerState<SrsAnkiMigrationPage>
     final AppModel app = ref.read(appProvider);
     // 迁移完成后切卡片去向：任务可能在本页关掉之后才结束，偏好写入口在入队时就绑好。
     final SrsCardTargetSwitch cardTargetSwitch = SrsCardTargetSwitch(
-      setMiningTarget: app.setSrsMiningTarget,
-      setMineToServer: app.setMineToServer,
+      setMiningTarget: app.prefsRepo.setSrsMiningTarget,
+      setMineToServer: app.prefsRepo.setMineToServer,
     );
     final SrsImportTask task = ref
         .read(srsImportControllerProvider)

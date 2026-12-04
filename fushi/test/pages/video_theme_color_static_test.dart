@@ -51,7 +51,10 @@ void main() {
         reason: '字幕样式必须经 _subtitleStyle.$method 解析，不能绕过主题/缩放',
       );
     }
-    expect(source, contains('double get _videoUiScale => appModel.appUiScale'));
+    expect(
+      source,
+      contains('double get _videoUiScale => appModel.themeNotifier.appUiScale'),
+    );
     expect(source, contains('uiScale: _videoUiScale'));
     expect(source, isNot(contains('FushiAppUiScale.of(context)')));
     expect(source, isNot(contains('fontWeight: _subtitleStyle.fontWeight')));

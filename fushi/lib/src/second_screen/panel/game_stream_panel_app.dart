@@ -86,9 +86,9 @@ class GameStreamCompanionApp extends ConsumerWidget {
       );
     }
     return _app(
-      theme: appModel.theme,
-      darkTheme: appModel.darkTheme,
-      themeMode: appModel.themeMode,
+      theme: appModel.themeNotifier.theme,
+      darkTheme: appModel.themeNotifier.darkTheme,
+      themeMode: appModel.themeNotifier.themeMode,
       dictionaryReady: true,
     );
   }

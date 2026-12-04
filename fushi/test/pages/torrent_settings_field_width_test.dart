@@ -15,6 +15,7 @@ import 'package:package_info_plus/package_info_plus.dart';
 import '../helpers/test_platform_services.dart';
 import '../helpers/theme_fixture.dart';
 import '../helpers/memory_prefs.dart';
+import 'package:fushi/src/models/preferences_repository.dart';
 
 // BUG-1858 守卫：设置页里**只有一条**输入框宽度规则——与普通设置行共用同一条
 // 16px 左右基线，正文吃满剩下的宽度。
@@ -25,7 +26,9 @@ import '../helpers/memory_prefs.dart';
 // 撑满，两层限宽随之删除。本守卫钉住：内容容器与每一个输入框都吃满 pane 宽减去
 // 两边各 16px，且左边缘落在同一条基线上。
 class _TestAppModel extends AppModel {
-  _TestAppModel() : super(testPlatformServices());
+  _TestAppModel() : super(testPlatformServices()) {
+    wirePreferencesForTesting(fixedTestPrefs());
+  }
 
   @override
   Locale get appLocale => const Locale('en', 'US');
@@ -37,6 +40,19 @@ class _TestAppModel extends AppModel {
     version: '1.0.0',
     buildNumber: '1',
   );
+
+  @override
+  void wirePreferencesForTesting(PreferencesRepository prefsRepo) =>
+      super.wirePreferencesForTesting(
+        prefsRepo is _TestAppModelPrefs
+            ? prefsRepo
+            : _TestAppModelPrefs(prefsRepo),
+      );
+}
+
+/// [_TestAppModel] 覆写的偏好 getter，其余读写落到当下接着的那份偏好上。
+class _TestAppModelPrefs extends PreferencesRepository {
+  _TestAppModelPrefs(super.base) : super.sharing();
 
   // prefs 未初始化的裸 AppModel：把本组件 build 路径读到的两个 pref-backed
   // getter 换成常量默认（qb 未配置 → 桌面解析成内置引擎，字段最全）。

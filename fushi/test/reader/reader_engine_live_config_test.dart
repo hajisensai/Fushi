@@ -132,7 +132,7 @@ void main() {
       );
       expect(
         body,
-        contains('scanNonJapaneseText: appModel.scanNonJapaneseText'),
+        contains('scanNonJapaneseText: appModel.prefsRepo.scanNonJapaneseText'),
       );
       expect(body, contains('ReaderEngineConfig.liveUpdateInvocation('));
       // install 那份用同一套派生（两处一起改，别漂）。

@@ -2114,7 +2114,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   // 喂进 [VideoSubtitleStyle.resolveBackgroundColor]；显式选过的颜色仍逐字尊重。
   Color _subtitleBackgroundColor(ColorScheme cs) =>
       kDefaultSubtitleBackgroundColor;
-  double get _videoUiScale => appModel.appUiScale;
+  double get _videoUiScale => appModel.themeNotifier.appUiScale;
 
   /// OSD（音量 / 亮度 / 通知卡、横滑跳转提示、制卡队列角标、小窗圆钮）的底色。
   ///
@@ -2550,9 +2550,9 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   List<VideoDanmakuItem> _danmakuVisibleItems = const <VideoDanmakuItem>[];
 
   /// TODO-1376：弹幕样式（字号/不透明度/速度/显示区域）与屏蔽规则，源自全局偏好。
-  late VideoDanmakuStyle _danmakuStyle = appModel.videoDanmakuStyle;
+  late VideoDanmakuStyle _danmakuStyle = appModel.prefsRepo.videoDanmakuStyle;
   late VideoDanmakuBlockRules _danmakuBlockRules = parseVideoDanmakuBlockRules(
-    appModel.videoDanmakuBlockRulesText,
+    appModel.prefsRepo.videoDanmakuBlockRulesText,
   );
 
   /// 库内 part 文件（extension）改状态的入口：扩展不被视作 State 子类实例成员，
@@ -2581,7 +2581,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   ValueNotifier<bool>? _videoTimeShowsRemainingNotifier;
   ValueNotifier<bool> get _videoTimeShowsRemaining =>
       _videoTimeShowsRemainingNotifier ??= ValueNotifier<bool>(
-        _appModel.videoTimeDisplayRemaining,
+        _appModel.prefsRepo.videoTimeDisplayRemaining,
       );
 
   /// 切换底栏时间显示（已播 ⇄ 剩余）并记住。
@@ -2589,7 +2589,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     _pokeControlsVisible();
     final bool next = !_videoTimeShowsRemaining.value;
     _videoTimeShowsRemaining.value = next;
-    unawaited(_appModel.setVideoTimeDisplayRemaining(next));
+    unawaited(_appModel.prefsRepo.setVideoTimeDisplayRemaining(next));
   }
 
   /// 字幕跳转列表面板的可见性（TODO-069；asbplayer 式 transcript 面板）。
@@ -3264,7 +3264,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   /// [VideoStudyAccrualArbiter] 报到（与浏览器扩展视频同时播放时只一边入账时长）。
   late final StudyClockRunGate _studyClockGate = StudyClockRunGate.forClock(
     _activeWatchClock,
-    idleTimeout: () => appModel.readingIdleTimeout,
+    idleTimeout: () => appModel.prefsRepo.readingIdleTimeout,
     focusHeldByOwnWindow: () =>
         GlobalLookupController.instance.desktopLookupInFlight,
     onApplied: (bool running, bool appForeground) =>
@@ -3982,7 +3982,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
 
   /// 作品图谱 L2：本集识别出的 OP / ED（见 `video_fushi/theme_song.part.dart`）。
   late final VideoThemeSongTracker _themeSongTracker = VideoThemeSongTracker(
-    autoSkip: () => appModel.videoThemeSongAutoSkip,
+    autoSkip: () => appModel.prefsRepo.videoThemeSongAutoSkip,
     onAutoSkip: (int targetMs) => unawaited(_controller?.seekMs(targetMs)),
   );
 
@@ -4193,7 +4193,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
           _mangaOcrModelDownloads,
         ]),
         () =>
-            '${appModel.mangaOcrLocalModel}|'
+            '${appModel.prefsRepo.mangaOcrLocalModel}|'
             '${_mangaOcrModelDownloads.isActive(_smartSubtitleMaskOcrModel)}',
       );
 
@@ -4379,7 +4379,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   String get _subtitleLanguageTag =>
       _resolvedSubtitleLanguageTag ??
       resolveSubtitleLanguageTarget(
-        explicitSubtitlePreference: appModel.jimakuDefaultLanguage,
+        explicitSubtitlePreference: appModel.prefsRepo.jimakuDefaultLanguage,
         videoContentLanguage: _bookRow?.language,
         globalDefaultContentLanguage: appModel.defaultContentLanguage,
       )?.tag ??
@@ -4419,7 +4419,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     // 桌面控制通道遥控（`fushi_cli play`）：按路由压栈顺序登记，最上层的视频页优先。
     videoPlaybackRemotes.register(_playbackRemote);
     _attachControllerLookup();
-    // 不在 initState 读 appModel.lowMemoryMode（它读 prefsRepo，未初始化会抛；
+    // 不在 initState 读 appModel.prefsRepo.lowMemoryMode（它读 prefsRepo，未初始化会抛；
     // 错误态 smoke 用未初始化 AppModel）。先建空 controller，真实 lowMemory 留到
     // _seedWarmPopup（成功路径、必已初始化）再设——与 base_source_page 同范式。
     _popup = DictionaryPopupController(
@@ -4467,9 +4467,9 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     // ——锁生命周期绑定可见性，关闭路径无需逐个复位。
     WidgetsBinding.instance.addObserver(this);
     // 拍板台 P9AS-fvjJh：播放中在快捷设置里开关「竖屏时显示字幕列表」立即换版式。
-    _portraitSubtitleListPref = appModel.videoPortraitSubtitleList;
+    _portraitSubtitleListPref = appModel.prefsRepo.videoPortraitSubtitleList;
     appModel.prefsRepo.addListener(_onPortraitPrefsChanged);
-    _liveChatShowAuthorPref = appModel.videoLiveChatShowAuthor;
+    _liveChatShowAuthorPref = appModel.prefsRepo.videoLiveChatShowAuthor;
     appModel.prefsRepo.addListener(_onLiveChatPrefsChanged);
     _exitFlushCallback = ExitFlushRegistry.instance.register(
       _flushAllForProcessExit,
@@ -4614,7 +4614,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     // 理由见 [VideoPlayerController.suspendVideoForBackground]），回前台在
     // `resumed` 分支还原。不按住播放：没停过，回来也就不必续播。
     if (VideoFushiPage.shouldKeepAudioInBackground(
-      backgroundPlayEnabled: appModel.videoBackgroundPlay,
+      backgroundPlayEnabled: appModel.prefsRepo.videoBackgroundPlay,
       isMobile: isMobilePlatform,
     )) {
       unawaited(controller.suspendVideoForBackground());
@@ -4649,7 +4649,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
             return audio.audioHandler;
           },
           controls: VideoMediaSessionControls.of(audio),
-          fullNotification: () => appModel.showMediaNotification,
+          fullNotification: () => appModel.prefsRepo.showMediaNotification,
           holds: _playbackHolds,
         );
     unawaited(
@@ -4773,7 +4773,9 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     // 全局样式解码过一次（_subtitleStyle），会话就绪后按生效值重取。
     if (!mounted) return;
     setState(() {
-      _subtitleStyle = VideoSubtitleStyle.decode(appModel.videoSubtitleStyle);
+      _subtitleStyle = VideoSubtitleStyle.decode(
+        appModel.prefsRepo.videoSubtitleStyle,
+      );
     });
   }
 
@@ -5102,7 +5104,8 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
             manager: appModel.animeMihonManager,
             playlistCollectionId: widget.playlistCollectionId,
             subtitleLanguageResolver: () => resolveSubtitleDownloadLanguage(
-              explicitSubtitlePreference: appModel.jimakuDefaultLanguage,
+              explicitSubtitlePreference:
+                  appModel.prefsRepo.jimakuDefaultLanguage,
               globalDefaultContentLanguage: appModel.defaultContentLanguage,
             ),
           );
@@ -5323,15 +5326,20 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     _secondaryDelayMs = playbackRow?.secondaryDelayMs;
     _playbackSpeed = await _readPersistedSpeed();
     _playbackVolume = await _readPersistedVolume();
-    _subtitleStyle = VideoSubtitleStyle.decode(appModel.videoSubtitleStyle);
-    _asbConfig = VideoAsbplayerConfig.decode(appModel.videoAsbplayerConfig);
-    _controlLayoutNotifier.value = appModel.videoControlLayout;
+    _subtitleStyle = VideoSubtitleStyle.decode(
+      appModel.prefsRepo.videoSubtitleStyle,
+    );
+    _asbConfig = VideoAsbplayerConfig.decode(
+      appModel.prefsRepo.videoAsbplayerConfig,
+    );
+    _controlLayoutNotifier.value = appModel.prefsRepo.videoControlLayout;
     _immersiveControlLayoutJson.value =
-        appModel.videoImmersiveControlLayoutJson;
-    _customActionBindingsNotifier.value = appModel.videoCustomActionBindings;
-    _lockWindowAspectRatio = appModel.videoLockWindowAspectRatio;
-    _videoFitMode = appModel.videoFitMode;
-    _videoHdrOutputMode = appModel.videoHdrOutputMode;
+        appModel.prefsRepo.videoImmersiveControlLayoutJson;
+    _customActionBindingsNotifier.value =
+        appModel.prefsRepo.videoCustomActionBindings;
+    _lockWindowAspectRatio = appModel.prefsRepo.videoLockWindowAspectRatio;
+    _videoFitMode = appModel.prefsRepo.videoFitMode;
+    _videoHdrOutputMode = appModel.prefsRepo.videoHdrOutputMode;
 
     // 统一合集 Phase 3：本集若作为某 playlist 合集的一集打开（widget.playlistCollectionId
     // 非空），从合集成员建兄弟集列表（剧集面板 / 上下集 / 连播上下文）。每集是独立
@@ -5490,17 +5498,22 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     _secondaryDelayMs = null;
     _playbackSpeed = await _readPersistedSpeed();
     _playbackVolume = await _readPersistedVolume();
-    _subtitleStyle = VideoSubtitleStyle.decode(appModel.videoSubtitleStyle);
-    _asbConfig = VideoAsbplayerConfig.decode(appModel.videoAsbplayerConfig);
-    _controlLayoutNotifier.value = appModel.videoControlLayout;
+    _subtitleStyle = VideoSubtitleStyle.decode(
+      appModel.prefsRepo.videoSubtitleStyle,
+    );
+    _asbConfig = VideoAsbplayerConfig.decode(
+      appModel.prefsRepo.videoAsbplayerConfig,
+    );
+    _controlLayoutNotifier.value = appModel.prefsRepo.videoControlLayout;
     _immersiveControlLayoutJson.value =
-        appModel.videoImmersiveControlLayoutJson;
-    _customActionBindingsNotifier.value = appModel.videoCustomActionBindings;
+        appModel.prefsRepo.videoImmersiveControlLayoutJson;
+    _customActionBindingsNotifier.value =
+        appModel.prefsRepo.videoCustomActionBindings;
     // BUG-2691：画面 fit 与 HDR 输出是全局设置，本地路径（上面 `_init` 本体）读了，
     // 远端路径此前漏读——Emby / Jellyfin / 互联播放恒按默认 auto / contain，用户设的
     // 「关闭」「始终」对远端片源全不生效。
-    _videoFitMode = appModel.videoFitMode;
-    _videoHdrOutputMode = appModel.videoHdrOutputMode;
+    _videoFitMode = appModel.prefsRepo.videoFitMode;
+    _videoHdrOutputMode = appModel.prefsRepo.videoHdrOutputMode;
 
     // 客户端合集连播（Phase 3 合集 = N 个独立 VideoBooks 行）：host 不把兄弟集填进
     // RemoteVideoInfo.episodes（那是旧单行 playlistJson 模型），故由 client 用合集成员列表
@@ -5769,7 +5782,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
       // （见 PreferencesRepository.remoteSubtitleSources），这里在落回 host 默认字幕之前重放。
       // 合集连播下按成员 id 记忆字幕选择（键 = (成员 id, 0)）；单视频/host-playlist 沿用
       // (_activeBookUid, index)。
-      final String? persistedSub = appModel.remoteSubtitleSource(
+      final String? persistedSub = appModel.prefsRepo.remoteSubtitleSource(
         identity.progressKey.uid,
         episodeIndex: identity.progressKey.episodeIndex,
       );
@@ -5784,7 +5797,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
           ? pickRemoteStartupSubtitleTrack(
               seq.state.remoteEmbeddedSubtitleTracks,
               preferences: parseSubtitleLanguagePreferences(
-                appModel.videoSubtitlePreferredLanguages,
+                appModel.prefsRepo.videoSubtitlePreferredLanguages,
               ),
               languageTag: _subtitleLanguageTag,
             )
@@ -6214,7 +6227,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
         100.0;
     // 上限随 mpv 配置的「音量上限」；controller 开片时还会按同一上限再 clamp 一次。
     final double max = VideoMpvConfig.decode(
-      appModel.videoMpvConfig,
+      appModel.prefsRepo.videoMpvConfig,
     ).volumeMax.toDouble();
     return v.clamp(0.0, max).toDouble();
   }
@@ -6258,7 +6271,11 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     unawaited(
       _saveReviewableChoice(
         _ReviewChoiceKind.primarySubtitle,
-        () => appModel.setRemoteSubtitleSource(uid, episodeIndex, source),
+        () => appModel.prefsRepo.setRemoteSubtitleSource(
+          uid,
+          episodeIndex,
+          source,
+        ),
       ),
     );
   }
@@ -6575,7 +6592,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
         (await resolveVideoSubtitleLanguageTarget(
           appModel.database,
           row,
-          explicitSubtitlePreference: appModel.jimakuDefaultLanguage,
+          explicitSubtitlePreference: appModel.prefsRepo.jimakuDefaultLanguage,
           globalDefaultContentLanguage: appModel.defaultContentLanguage,
           preferredCollectionId: widget.playlistCollectionId,
         ))?.tag ??
@@ -7235,13 +7252,13 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
           externalSubtitlePath ?? _currentSubtitleSource,
         );
     final VideoMpvConfig mpvConfig = VideoMpvConfig.decode(
-      appModel.videoMpvConfig,
+      appModel.prefsRepo.videoMpvConfig,
     );
     // 解析启用的 mpv 着色器为绝对路径（桌面 libmpv 生效，移动端最终静默）。
     // 「画质增强」主开关关闭时保留持久化勾选，但运行时旁路所有 shader。
     final List<String> shaderPaths = mpvConfig.highQuality
         ? await resolveEnabledShaderPaths(
-            decodeEnabledShaders(appModel.videoShadersEnabled),
+            decodeEnabledShaders(appModel.prefsRepo.videoShadersEnabled),
           )
         : const <String>[];
     // 装载 mpv_scripts 目录全部 Lua 脚本（目录即开关，对齐 mpv `scripts/`；每 Player
@@ -7283,7 +7300,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
         cues: cues,
         initialPositionMs: initialPositionMs,
         startIntent: startIntent,
-        resumeMode: appModel.videoResumeMode,
+        resumeMode: appModel.prefsRepo.videoResumeMode,
         initialSpeed: _playbackSpeed,
         initialVolume: _playbackVolume,
         externalSubtitlePath: externalSubtitlePath,
@@ -7303,7 +7320,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
         verifiedBlurayJavaHome: verifiedBlurayJavaHome,
         onEmbeddedSubtitleAutoLoad: _handleEmbeddedSubtitleAutoLoad,
         preferredSubtitleLanguages: parseSubtitleLanguagePreferences(
-          appModel.videoSubtitlePreferredLanguages,
+          appModel.prefsRepo.videoSubtitlePreferredLanguages,
         ),
         subtitleLanguageTag: _subtitleLanguageTag,
       );
@@ -7330,7 +7347,9 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     // BUG-2032：随包 libmpv 有没有编 Lua 是按平台固定的二进制事实，探到就落 pref，
     // 让全局设置页（无播放器）也能如实说明脚本开关在本平台是否可用。
     if (controller.luaCapability != MpvLuaCapability.unknown) {
-      unawaited(appModel.setVideoMpvLuaCapability(controller.luaCapability));
+      unawaited(
+        appModel.prefsRepo.setVideoMpvLuaCapability(controller.luaCapability),
+      );
     }
     // TODO-1000：远端/流视频（videoPath==null）把制卡抽取源设为可 seek 的流 URL，使
     // ImmersionMiningEngine 能从流 URL 按时间戳裁 GIF/音频（本地视频仍用 videoPath）。
@@ -7580,7 +7599,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     if (_backend.remote != null || controller.isBlurayNavigationSession) return;
     if (_currentSecondarySubtitleSource != null) return;
     final List<String> preferences = parseSubtitleLanguagePreferences(
-      appModel.videoSecondarySubtitlePreferredLanguages,
+      appModel.prefsRepo.videoSecondarySubtitlePreferredLanguages,
     );
     if (preferences.isEmpty) return;
     final String? videoPath = _currentVideoPath;
@@ -7730,7 +7749,9 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     // 换集 / 换成员不是「打开」。不在 initState 读：错误态 smoke 的 AppModel 未初始化。
     if (!_studyStartModeApplied) {
       _studyStartModeApplied = true;
-      _studyClockGate.applyStartMode(appModel.readerStudyClockStartMode);
+      _studyClockGate.applyStartMode(
+        appModel.prefsRepo.readerStudyClockStartMode,
+      );
     }
     // 单集看完上报：媒体服务器的集（直接播放或已入库的 media-server:// 行）走
     // [_remoteTrackingCompletion]（按服务器 ProviderIds 关联）；其余书架书走本地链路；
@@ -7753,7 +7774,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
               mediaKey: uid,
               title: title,
               // 起表时再由计时门从设置刷（[applyStudyClockRun]）。
-              idleTimeout: appModel.readingIdleTimeout,
+              idleTimeout: appModel.prefsRepo.readingIdleTimeout,
               // 与浏览器扩展视频同时播放时只一边入账时长（[VideoStudyAccrualArbiter]）。
               isActive: () => _studyAccrualClaim.timeAllowed,
               onWriteError: (Object e, StackTrace st) => ErrorLogService
@@ -8263,7 +8284,8 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     }
   }
 
-  VideoImmersiveMode get _videoImmersiveMode => appModel.videoImmersiveMode;
+  VideoImmersiveMode get _videoImmersiveMode =>
+      appModel.prefsRepo.videoImmersiveMode;
 
   // 「指针控制」门控（控制条按钮 / 滚轮 / 右键菜单等触摸/鼠标发起的完整控制）：
   // 沉浸锁定态仅 full 模式放行，防止误触。
@@ -9101,7 +9123,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     if (!mounted) return;
     // 成功路径调用，此刻 AppModel 必已初始化 → 安全读取真实 lowMemory 设入 controller
     // （seedWarmSlot/dismissAt 据此决定是否保留热槽）。
-    _popup.lowMemory = appModel.lowMemoryMode;
+    _popup.lowMemory = appModel.prefsRepo.lowMemoryMode;
     setState(() => _popup.seedWarmSlot());
     _syncPopupOverlay();
     // 诊断时间轴（2026-09-22）：这一行是「小内存模式为什么查词变慢」的分叉点——低内存
@@ -9252,7 +9274,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     return VideoGraphicSubtitleOcrOverlay(
       controller: controller,
       fit: videoFitModeToBoxFit(_videoFitMode),
-      scope: appModel.videoPauseOcrScope,
+      scope: appModel.prefsRepo.videoPauseOcrScope,
       manualRequestSerial: manualSerial,
       onEnableRequested: () => unawaited(_enablePauseOcrForGraphicSubtitles()),
       prepare: _prepareGraphicSubtitleOcr,
@@ -9300,7 +9322,9 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   /// 「仅图片字幕」（提示只在图片字幕上出现，用户要的就是这一档）；要扩到所有视频去
   /// 设置里选。写完偏好重建本页，覆盖层拿到新 scope 后立即识别当前帧。
   Future<void> _enablePauseOcrForGraphicSubtitles() async {
-    await appModel.setVideoPauseOcrScope(VideoPauseOcrScope.graphicSubtitles);
+    await appModel.prefsRepo.setVideoPauseOcrScope(
+      VideoPauseOcrScope.graphicSubtitles,
+    );
     if (mounted) setState(() {});
   }
 
@@ -9386,9 +9410,9 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
                 : (Future<void> Function() _) => consent.decideAiDefault(),
           ),
       preference: MangaOcrEnginePreferenceKey.fromKey(
-        appModel.mangaOcrEnginePreference,
+        appModel.prefsRepo.mangaOcrEnginePreference,
       ),
-      lensLanguage: appModel.mangaOcrLensLanguage,
+      lensLanguage: appModel.prefsRepo.mangaOcrLensLanguage,
       confirmLensUpload: consent != null
           ? consent.confirmLensUpload
           : () async =>
@@ -11011,7 +11035,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
         on = true;
       // 弹幕开关：开着 = secondary tonal 选中态（M3E toggle），关 = 中性。
       case VideoControlItem.danmaku:
-        on = appModel.videoDanmakuEnabled;
+        on = appModel.prefsRepo.videoDanmakuEnabled;
       case VideoControlItem.subtitleTrack:
         {
           final String? source = _currentSubtitleSource;
@@ -11978,7 +12002,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
         return FushiIcons.forum;
       // 图标表达当前状态（同沉浸锁）：开 = 弹幕气泡，关 = 划掉的气泡。
       case VideoControlItem.danmaku:
-        return appModel.videoDanmakuEnabled
+        return appModel.prefsRepo.videoDanmakuEnabled
             ? FushiIcons.danmaku
             : FushiIcons.danmakuOff;
       // Non-chip special renders never reach here (filtered by isChipRenderable).
@@ -12087,7 +12111,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
         return t.video_live_chat_title;
       // tooltip 说「按下会怎样」：开着时提示隐藏，关着时提示显示。
       case VideoControlItem.danmaku:
-        return appModel.videoDanmakuEnabled
+        return appModel.prefsRepo.videoDanmakuEnabled
             ? t.video_control_danmaku_hide
             : t.video_control_danmaku_show;
       case VideoControlItem.volume:
@@ -12283,7 +12307,9 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
         // 与设置面板「显示弹幕」开关同一出口（[_setVideoDanmakuEnabled]：写穿
         // `video_danmaku_enabled` 偏好，开则按当前视频重新加载、关则清空可见弹幕）。
         _pokeControlsVisible();
-        unawaited(_setVideoDanmakuEnabled(!appModel.videoDanmakuEnabled));
+        unawaited(
+          _setVideoDanmakuEnabled(!appModel.prefsRepo.videoDanmakuEnabled),
+        );
         break;
       // Non-chip / handled-by-legacy items never reach here.
       case VideoControlItem.volume:
@@ -12960,7 +12986,9 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   /// 用「记住的作品方向」，再否则按「进入视频时的方向」设置（默认横屏）。判据在纯
   /// Dart 的 [resolveVideoOrientationLock]。
   VideoOrientationLock get _videoOrientationLock => resolveVideoOrientationLock(
-    entry: VideoEntryOrientation.fromStorage(appModel.videoEntryOrientation),
+    entry: VideoEntryOrientation.fromStorage(
+      appModel.prefsRepo.videoEntryOrientation,
+    ),
     override: _orientationOverride ?? _rememberedOrientation,
     videoAspectRatio: _videoAspectRatio,
   );
@@ -13050,7 +13078,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   Future<void> _setLockWindowAspectRatio(bool value) async {
     if (_lockWindowAspectRatio == value) return;
     _lockWindowAspectRatio = value;
-    await appModel.setVideoLockWindowAspectRatio(value);
+    await appModel.prefsRepo.setVideoLockWindowAspectRatio(value);
     await _syncWindowAspectRatioLock();
     if (mounted) setState(() {});
   }
@@ -13061,7 +13089,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   Future<void> _setVideoFitMode(VideoFitMode mode) async {
     if (_videoFitMode == mode) return;
     _videoFitMode = mode;
-    await appModel.setVideoFitMode(mode);
+    await appModel.prefsRepo.setVideoFitMode(mode);
     if (mounted) setState(() {});
   }
 
@@ -13070,13 +13098,13 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     if (_videoHdrOutputMode == mode) return;
     _videoHdrOutputMode = mode;
     _controller?.configureHdrOutput(mode: mode);
-    await appModel.setVideoHdrOutputMode(mode);
+    await appModel.prefsRepo.setVideoHdrOutputMode(mode);
   }
 
   /// 「YouTube 画质」目标：落盘；网页档（Windows 上 YouTube 走站点播放器）当场下发给站点
   /// 播放器重选档位。mpv 路径播放中换档走画质侧栏，这里的目标对下次打开生效。
   Future<void> _setYoutubeQualityTargetHeight(int height) async {
-    await appModel.setYoutubeQualityTargetHeight(height);
+    await appModel.prefsRepo.setYoutubeQualityTargetHeight(height);
     await _backend.webSession?.setQualityTarget(height);
   }
 
@@ -13087,7 +13115,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   /// immediately after quick settings or the on-player editor saves.
   Future<void> _setVideoControlLayout(VideoControlLayout layout) async {
     _controlLayoutNotifier.value = layout;
-    await appModel.setVideoControlLayout(layout);
+    await appModel.prefsRepo.setVideoControlLayout(layout);
     if (mounted) setState(() {});
   }
 
@@ -13097,7 +13125,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     VideoImmersiveControlLayout? layout,
   ) async {
     _immersiveControlLayoutJson.value = layout?.encode() ?? '';
-    await appModel.setVideoImmersiveControlLayout(layout);
+    await appModel.prefsRepo.setVideoImmersiveControlLayout(layout);
     if (mounted) setState(() {});
   }
 
@@ -13107,7 +13135,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     VideoCustomActionBindings bindings,
   ) async {
     _customActionBindingsNotifier.value = bindings;
-    await appModel.setVideoCustomActionBindings(bindings);
+    await appModel.prefsRepo.setVideoCustomActionBindings(bindings);
     if (mounted) setState(() {});
   }
 
@@ -13159,7 +13187,9 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
 
   Future<void> _setAsbConfig(VideoAsbplayerConfig config) async {
     _asbConfig = config;
-    await appModel.setVideoAsbplayerConfig(VideoAsbplayerConfig.encode(config));
+    await appModel.prefsRepo.setVideoAsbplayerConfig(
+      VideoAsbplayerConfig.encode(config),
+    );
     if (mounted) setState(() {});
   }
 
@@ -13210,20 +13240,20 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   /// 遮蔽态「悬停 / 点击显形」总闸（设置面板 / 全局设置页共用）：落盘后重建本页，
   /// overlay 立刻按新值决定悬停 / 点击是否还能揭开遮蔽。
   Future<void> _setVideoSubtitleObscureReveal(bool value) async {
-    await appModel.setVideoSubtitleObscureReveal(value);
+    await appModel.prefsRepo.setVideoSubtitleObscureReveal(value);
     if (!mounted) return;
     _rebuild(() {});
   }
 
   /// 副字幕「临时显形」开关，同 [_setVideoSubtitleObscureReveal]。
   Future<void> _setVideoSecondarySubtitleObscureReveal(bool value) async {
-    await appModel.setVideoSecondarySubtitleObscureReveal(value);
+    await appModel.prefsRepo.setVideoSecondarySubtitleObscureReveal(value);
     if (!mounted) return;
     _rebuild(() {});
   }
 
   Future<void> _setVideoRespectAssStyle(bool value) async {
-    await appModel.setVideoRespectAssStyle(value);
+    await appModel.prefsRepo.setVideoRespectAssStyle(value);
     if (!mounted) return;
     _rebuild(() {});
   }
@@ -13231,7 +13261,9 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   Future<void> _persistSubtitleStyle(VideoSubtitleStyle style) async {
     // 写 notifier 即刷新字幕 overlay（video-36f），不再整页 setState。
     _subtitleStyle = style;
-    await appModel.setVideoSubtitleStyle(VideoSubtitleStyle.encode(style));
+    await appModel.prefsRepo.setVideoSubtitleStyle(
+      VideoSubtitleStyle.encode(style),
+    );
   }
 
   /// 切换字幕模糊（'B' 热键 + 设置面板共用）。TODO-840 Part B：在「模糊」与「不遮蔽」
@@ -13239,7 +13271,8 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   /// 模糊」直觉）。隐藏态由 [_toggleSubtitleHide] / [_cycleSubtitleObscure] 管理。
   Future<void> _toggleSubtitleBlur() async {
     final VideoSubtitleObscureMode next =
-        appModel.videoSubtitleObscureMode == VideoSubtitleObscureMode.blur
+        appModel.prefsRepo.videoSubtitleObscureMode ==
+            VideoSubtitleObscureMode.blur
         ? VideoSubtitleObscureMode.none
         : VideoSubtitleObscureMode.blur;
     await _setSubtitleObscureMode(next);
@@ -13247,13 +13280,16 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
 
   /// 循环字幕遮蔽三态（Shift+B，TODO-840 Part B）：不遮蔽 → 模糊 → 隐藏 → …。
   Future<void> _cycleSubtitleObscure() async {
-    await _setSubtitleObscureMode(appModel.videoSubtitleObscureMode.next);
+    await _setSubtitleObscureMode(
+      appModel.prefsRepo.videoSubtitleObscureMode.next,
+    );
   }
 
   /// 开/关「隐藏主字幕」（H，TODO-840 Part B）：隐藏态按 H 回到不遮蔽，否则置为隐藏。
   Future<void> _toggleSubtitleHide() async {
     final VideoSubtitleObscureMode next =
-        appModel.videoSubtitleObscureMode == VideoSubtitleObscureMode.hide
+        appModel.prefsRepo.videoSubtitleObscureMode ==
+            VideoSubtitleObscureMode.hide
         ? VideoSubtitleObscureMode.none
         : VideoSubtitleObscureMode.hide;
     await _setSubtitleObscureMode(next);
@@ -13267,7 +13303,8 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   /// p90 20ms、最坏 113ms，真实繁忙库上还得排在在途写之后）——用户报的「切换遮罩模式
   /// 好卡」的一半。Future 仍 await 住：落盘失败照旧抛给调用方，不吞异常。
   Future<void> _setSubtitleObscureMode(VideoSubtitleObscureMode mode) async {
-    final Future<void> persisted = appModel.setVideoSubtitleObscureMode(mode);
+    final Future<void> persisted = appModel.prefsRepo
+        .setVideoSubtitleObscureMode(mode);
     if (mounted) setState(() {});
     await persisted;
   }
@@ -13275,14 +13312,14 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   /// 循环**副字幕**遮蔽三态（Shift+G，TODO-1382）：不遮蔽 → 模糊 → 隐藏 → …。
   Future<void> _cycleSecondarySubtitleObscure() async {
     await _setSecondarySubtitleObscureMode(
-      appModel.videoSecondarySubtitleObscureMode.next,
+      appModel.prefsRepo.videoSecondarySubtitleObscureMode.next,
     );
   }
 
   /// 开/关「隐藏副字幕」（Shift+H，TODO-1382）：隐藏态再按回到不遮蔽，否则置为隐藏。
   Future<void> _toggleSecondarySubtitleHide() async {
     final VideoSubtitleObscureMode next =
-        appModel.videoSecondarySubtitleObscureMode ==
+        appModel.prefsRepo.videoSecondarySubtitleObscureMode ==
             VideoSubtitleObscureMode.hide
         ? VideoSubtitleObscureMode.none
         : VideoSubtitleObscureMode.hide;
@@ -13294,7 +13331,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   Future<void> _setSecondarySubtitleObscureMode(
     VideoSubtitleObscureMode mode,
   ) async {
-    final Future<void> persisted = appModel
+    final Future<void> persisted = appModel.prefsRepo
         .setVideoSecondarySubtitleObscureMode(mode);
     if (mounted) setState(() {});
     await persisted;
@@ -13311,10 +13348,12 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     List<String> enabledNames,
   ) async {
     final VideoMpvConfig cfg = VideoMpvConfig.decode(
-      appModel.videoMpvConfig,
+      appModel.prefsRepo.videoMpvConfig,
     ).copyWith(highQuality: highQuality);
-    await appModel.setVideoMpvConfig(VideoMpvConfig.encode(cfg));
-    await appModel.setVideoShadersEnabled(encodeEnabledShaders(enabledNames));
+    await appModel.prefsRepo.setVideoMpvConfig(VideoMpvConfig.encode(cfg));
+    await appModel.prefsRepo.setVideoShadersEnabled(
+      encodeEnabledShaders(enabledNames),
+    );
     await _controller?.applyMpvConfig(cfg);
     final List<String> paths = highQuality
         ? await resolveEnabledShaderPaths(enabledNames)
@@ -13769,11 +13808,11 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
       // 着色器/mpv 配置面板内嵌（不弹独立对话框）：着色器勾选 → 持久化启用集 +
       // 解析绝对路径 + 实时应用；mpv 配置即改即生效。
       onApplyShaders: (List<String> enabledNames) async {
-        await appModel.setVideoShadersEnabled(
+        await appModel.prefsRepo.setVideoShadersEnabled(
           encodeEnabledShaders(enabledNames),
         );
         final VideoMpvConfig cfg = VideoMpvConfig.decode(
-          appModel.videoMpvConfig,
+          appModel.prefsRepo.videoMpvConfig,
         );
         final List<String> paths = cfg.highQuality
             ? await resolveEnabledShaderPaths(enabledNames)
@@ -13781,7 +13820,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
         await _controller?.applyShaders(paths);
       },
       onMpvConfigChanged: (VideoMpvConfig cfg) async {
-        await appModel.setVideoMpvConfig(VideoMpvConfig.encode(cfg));
+        await appModel.prefsRepo.setVideoMpvConfig(VideoMpvConfig.encode(cfg));
         final VideoPlayerController? controller = _controller;
         await controller?.applyMpvConfig(cfg);
         // 「音量上限」调低时 controller 已把音量收进新上限：显示与持久化跟上。
@@ -13795,7 +13834,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
         }
         final List<String> paths = cfg.highQuality
             ? await resolveEnabledShaderPaths(
-                decodeEnabledShaders(appModel.videoShadersEnabled),
+                decodeEnabledShaders(appModel.prefsRepo.videoShadersEnabled),
               )
             : const <String>[];
         await _controller?.applyShaders(paths);
@@ -13810,7 +13849,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
       onVideoFitModeChanged: _setVideoFitMode,
       onHdrOutputModeChanged: _setVideoHdrOutputMode,
       onYoutubeQualityChanged: _setYoutubeQualityTargetHeight,
-      onImmersiveModeChanged: appModel.setVideoImmersiveMode,
+      onImmersiveModeChanged: appModel.prefsRepo.setVideoImmersiveMode,
       onDanmakuEnabledChanged: _setVideoDanmakuEnabled,
       onDanmakuOnlineEnabledChanged: _setVideoDanmakuOnlineEnabled,
       onDanmakuMaxActiveChanged: _setVideoDanmakuMaxActive,
@@ -13820,7 +13859,8 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
       onDanmakuBlockRulesChanged: _setVideoDanmakuBlockRules,
       onManualDanmakuMatch: _openDanmakuManualMatch,
       // 「从本机 mpv 导入」找不到时用户手动指定的 mpv 目录，记住下次优先扫。
-      onMpvShaderDirChanged: (String dir) => appModel.setVideoMpvShaderDir(dir),
+      onMpvShaderDirChanged: (String dir) =>
+          appModel.prefsRepo.setVideoMpvShaderDir(dir),
       // 一键画质档位：原子落「mpv 内置缩放开关 + 启用集」并实时应用（着色器文件由
       // 着色器视图在回调前已下载到目录）。统一在此一处写两套 pref，消除两回调顺序耦合。
       onSelectShaderTier:
@@ -14613,9 +14653,9 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   void _maybeToggleImmersiveSubtitleReveal(Offset globalPosition) {
     if (!videoImmersiveTapRevealsSubtitle(
       immersiveLocked: _immersiveLocked.value,
-      tapRevealEnabled: appModel.videoImmersiveTapReveal,
-      obscureMode: appModel.videoSubtitleObscureMode,
-      revealOnInteraction: appModel.videoSubtitleObscureReveal,
+      tapRevealEnabled: appModel.prefsRepo.videoImmersiveTapReveal,
+      obscureMode: appModel.prefsRepo.videoSubtitleObscureMode,
+      revealOnInteraction: appModel.prefsRepo.videoSubtitleObscureReveal,
     )) {
       return;
     }
@@ -14726,7 +14766,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   /// 界面大小≠100% 时菜单偏离鼠标 factor≈scale（用户报「调界面大小后右键菜单不在鼠标处」）。
   ///
   /// 修复与查词浮层（[_lookupAt]/[_buildPopupOverlay]）同范式：不读 scale 数值逆算
-  /// （界面大小「自动」模式下生效 scale 由视口/平台动态算出，≠ `appModel.appUiScale`），
+  /// （界面大小「自动」模式下生效 scale 由视口/平台动态算出，≠ `appModel.themeNotifier.appUiScale`），
   /// 而用 `localToGlobal(..., ancestor: overlay)` 把右键点从 controls 盒子的本地（真实）
   /// 空间沿真实渲染变换链一路映射到 **Overlay 盒子** 坐标系——其间的 FittedBox 缩放被
   /// render transform 链自动吸收，对任意 scale（含自动模式）都自洽、无残差；缩放=1 时

@@ -188,19 +188,18 @@ void main() {
   });
 
   group('source guards: 句数各层接线', () {
-    test('app_model 委托 getter/setter + session 注入闭包', () {
+    test('session 注入闭包现读偏好仓库（AppModel 不再转发）', () {
       final String appModel = File(
         'lib/src/models/app_model.dart',
       ).readAsStringSync();
       expect(
-        appModel.contains(
-          'int get floatingLyricVisibleLines => prefsRepo.floatingLyricVisibleLines',
-        ),
-        isTrue,
+        appModel.contains('get floatingLyricVisibleLines'),
+        isFalse,
+        reason: '句数只在偏好仓库上读写（F7：AppModel 不留转发）',
       );
       expect(
         appModel.contains(
-          'floatingLyricVisibleLines: () => floatingLyricVisibleLines',
+          'floatingLyricVisibleLines: () => prefsRepo.floatingLyricVisibleLines',
         ),
         isTrue,
         reason: 'AudiobookSession 构造必须注入句数闭包',

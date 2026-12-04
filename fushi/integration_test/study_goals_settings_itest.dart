@@ -191,7 +191,7 @@ void main() {
       final AppModel appModel = await readyAppModel(tester);
       final NavigatorState nav = appModel.navigatorKey.currentState!;
       await appModel.prefsRepo.setDefaultContentLanguage('ja');
-      await appModel.setStudyGoals(_userGoals());
+      await appModel.prefsRepo.setStudyGoals(_userGoals());
       HomePage.debugSelectTab?.call(HomeTab.settings);
       await _settle(tester);
 
@@ -214,8 +214,8 @@ void main() {
         final String p = look.name;
         await _step('$p-apply', () async {
           await appModel.themeNotifier.setDesignSystem(look.design);
-          await appModel.setGlassMaterial(look.glass);
-          await appModel.setEinkMode(look.eink);
+          await appModel.themeNotifier.setGlassMaterial(look.glass);
+          await appModel.themeNotifier.setEinkMode(look.eink);
           await _settle(tester, 10);
         });
         await _step('$p-settings', () async {
@@ -261,8 +261,8 @@ void main() {
         });
       }
       await appModel.themeNotifier.setDesignSystem('auto');
-      await appModel.setGlassMaterial(FushiGlassMaterial.off);
-      await appModel.setEinkMode(false);
+      await appModel.themeNotifier.setGlassMaterial(FushiGlassMaterial.off);
+      await appModel.themeNotifier.setEinkMode(false);
       _log('errors: ${errors.length}');
       for (final String e in errors.take(10)) {
         _log('error: $e');

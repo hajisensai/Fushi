@@ -78,7 +78,7 @@ extension _VideoLiveChat on _VideoFushiPageState {
         !_liveChatVisible.value &&
         videoLiveChatOpensOnLoad(
           wasOpen: wasOpen,
-          autoOpen: appModel.videoLiveChatAutoOpen,
+          autoOpen: appModel.prefsRepo.videoLiveChatAutoOpen,
           probeFailed: next.probeFailed,
         )) {
       _openLiveChat();
@@ -326,7 +326,7 @@ extension _VideoLiveChat on _VideoFushiPageState {
   /// 偏好仓库通知：「聊天栏显示用户名」变了就重建（设置面板里切换即时生效）。
   void _onLiveChatPrefsChanged() {
     if (!mounted) return;
-    final bool value = appModel.videoLiveChatShowAuthor;
+    final bool value = appModel.prefsRepo.videoLiveChatShowAuthor;
     if (value == _liveChatShowAuthorPref) return;
     _rebuild(() => _liveChatShowAuthorPref = value);
   }

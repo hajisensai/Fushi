@@ -31,7 +31,6 @@ import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart'
 import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart'
     show FushiAppleMetrics;
 import 'package:fushi/src/media/music/server/music_servers.dart';
-import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/pages/implementations/music/music_plugin_pages.dart';
 import 'package:fushi/src/pages/implementations/music/music_server_pages.dart';
 import 'package:fushi/src/pages/implementations/music/music_track_row_surface.dart'
@@ -57,6 +56,7 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_chips.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart';
 import 'package:fushi/src/utils/components/section_swipe_navigator.dart';
 import 'package:fushi/src/utils/misc/platform_utils.dart';
+import 'package:fushi/src/models/app_model.dart';
 
 import 'package:fushi/src/utils/components/fushi_skin.dart';
 
@@ -223,7 +223,9 @@ class _MusicSourcesRecommendViewState
   }
 
   Future<void> _setStorefront(String sf) async {
-    await ref.read(appProvider).prefsRepo.setMusicAppleMusicStorefront(sf);
+    await ref
+        .read(preferencesRepositoryProvider)
+        .setMusicAppleMusicStorefront(sf);
     widget.onSourcesChanged();
   }
 
@@ -327,8 +329,7 @@ class _MusicSourcesRecommendViewState
             trailing: browser.kind == MusicServerKind.appleMusic
                 ? _AppleMusicRegionButton(
                     storefront: ref
-                        .read(appProvider)
-                        .prefsRepo
+                        .read(preferencesRepositoryProvider)
                         .musicAppleMusicStorefront,
                     onChanged: (String v) => unawaited(_setStorefront(v)),
                   )

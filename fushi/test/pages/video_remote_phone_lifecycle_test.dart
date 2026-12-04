@@ -27,36 +27,34 @@ import 'package:http/testing.dart';
 import '../helpers/fake_inappwebview_platform.dart';
 import '../helpers/test_platform_services.dart';
 import '../helpers/memory_prefs.dart';
+import 'package:fushi/src/models/preferences_repository.dart';
+import 'package:fushi/src/models/theme_notifier.dart';
+import '../helpers/noop_search_history.dart';
 
 /// 弹框布局读到的那几项偏好；本机词典查询在遥控页里必须一次都不发生。
 class _RemotePageAppModel extends AppModel {
-  _RemotePageAppModel() : super(testPlatformServices());
+  _RemotePageAppModel() : super(testPlatformServices()) {
+    wirePreferencesForTesting(fixedTestPrefs());
+  }
+
+  @override
+  void wireThemeForTesting(ThemeNotifier theme) => super.wireThemeForTesting(
+    theme is _RemotePageAppModelTheme
+        ? theme
+        : (_RemotePageAppModelTheme(theme)..onPreferencesLoaded()),
+  );
 
   int localSearches = 0;
 
   @override
   int get maximumTerms => 10;
   @override
-  double get popupMaxWidth => 360;
-  @override
-  double get popupMaxHeight => 360;
-  @override
-  double get dictionaryFontSize => 16;
-  @override
-  bool get popupBottomDocked => false;
-  @override
-  double get appUiScale => 1.0;
-  @override
-  bool get lowMemoryMode => false;
-  @override
   List<String> get enabledAudioSources => const <String>[];
   @override
   void addToDictionaryHistory({required DictionarySearchResult result}) {}
   @override
-  void addToSearchHistory({
-    required String historyKey,
-    required String searchTerm,
-  }) {}
+  MediaHistoryRepository get mediaHistoryRepo =>
+      NoopSearchHistoryRepository(() => super.mediaHistoryRepo);
   @override
   Future<DictionarySearchResult> searchDictionary({
     required String searchTerm,
@@ -68,6 +66,42 @@ class _RemotePageAppModel extends AppModel {
     localSearches++;
     return DictionarySearchResult(searchTerm: searchTerm);
   }
+
+  @override
+  void wirePreferencesForTesting(PreferencesRepository prefsRepo) =>
+      super.wirePreferencesForTesting(
+        prefsRepo is _RemotePageAppModelPrefs
+            ? prefsRepo
+            : _RemotePageAppModelPrefs(prefsRepo),
+      );
+}
+
+/// [_RemotePageAppModel] 覆写的偏好 getter，其余读写落到当下接着的那份偏好上。
+class _RemotePageAppModelPrefs extends PreferencesRepository {
+  _RemotePageAppModelPrefs(super.base) : super.sharing();
+
+  @override
+  double get popupMaxWidth => 360;
+
+  @override
+  double get popupMaxHeight => 360;
+
+  @override
+  double get dictionaryFontSize => 16;
+
+  @override
+  bool get popupBottomDocked => false;
+
+  @override
+  bool get lowMemoryMode => false;
+}
+
+/// [_RemotePageAppModel] 覆写的 [ThemeNotifier] 成员。
+class _RemotePageAppModelTheme extends ThemeNotifier {
+  _RemotePageAppModelTheme(super.base) : super.sharing();
+
+  @override
+  double get appUiScale => 1.0;
 }
 
 void main() {

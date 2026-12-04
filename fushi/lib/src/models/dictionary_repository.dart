@@ -725,9 +725,16 @@ class DictionaryRepository {
   /// 已启用且开着「用这台服务器查词典」）。随服务器词典一起装载 / 重读——主进程跟随
   /// 配对列表广播（RemoteDictionaryCatalogService），弹窗进程在
   /// [reloadMetadataIfChangedInDb] 里对账。远端查词的总闸
-  /// （`AppModel.remoteLookupEnabled`）就从这里派生，没有单独的全局开关。
+  /// （[remoteLookupEnabled]）就从这里派生，没有单独的全局开关。
   Set<String> get remoteLookupHostIds =>
       (_loadedRemoteSnapshot ?? (throw _notLoaded())).hosts;
+
+  /// 远端词典查词的总闸：**派生值**，至少一台已配对 host 开着「用这台服务器查词典」
+  /// （[remoteLookupHostIds]，即 [remoteDictionaryLookupHostIdsOf] 口径）才为 true。
+  /// 用户拍板（2026-11-09）删掉了与每台 host 开关重复的全局开关；存量偏好
+  /// `remote_lookup_enabled` 只剩一次性迁移读它
+  /// （`PreferencesRepository.settleRemoteLookupHostSwitches`），没有任何 UI 再写它。
+  bool get remoteLookupEnabled => remoteLookupHostIds.isNotEmpty;
 
   /// 读服务器词典目录行与此刻参与查词的 host（配对列表是同一个库里的偏好，见
   /// [remoteDictionaryLookupHostIdsOf]）。

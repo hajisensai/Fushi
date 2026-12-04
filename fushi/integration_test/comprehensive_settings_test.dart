@@ -73,7 +73,7 @@ void main() {
         // 此前只是碰巧吃到 app_smoke 残留的持久化偏好）。与 app_smoke /
         // feature_flows 同范式先开开关；放在偏好快照之前，避免开关本身混进
         // 「控件写穿 DB」的 before/after 差异断言。
-        await appModel.setExperimentalFocusNavigationEnabled(true);
+        await appModel.prefsRepo.setExperimentalFocusNavigationEnabled(true);
         for (int i = 0; i < 8; i++) {
           await tester.pump(const Duration(milliseconds: 250));
         }

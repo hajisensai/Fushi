@@ -80,9 +80,9 @@ SettingsDestination buildServicesDestination() {
             id: 'services.jimaku',
             title: 'Jimaku',
             scope: VideoExternalProviderScope.jimaku,
-            status: (SettingsContext c) => !c.appModel.jimakuEnabled
+            status: (SettingsContext c) => !c.appModel.prefsRepo.jimakuEnabled
                 ? t.settings_service_disabled
-                : c.appModel.jimakuApiKey.trim().isEmpty
+                : c.appModel.prefsRepo.jimakuApiKey.trim().isEmpty
                 ? t.settings_service_not_configured
                 : t.settings_service_configured,
             entries: <SettingsBodySearchEntry>[
@@ -144,9 +144,10 @@ SettingsDestination buildServicesDestination() {
             id: 'services.subdl',
             title: 'SubDL',
             scope: VideoExternalProviderScope.subdl,
-            status: (SettingsContext c) => !c.appModel.videoSubtitleSubdlEnabled
+            status: (SettingsContext c) =>
+                !c.appModel.prefsRepo.videoSubtitleSubdlEnabled
                 ? t.settings_service_disabled
-                : c.appModel.videoSubtitleSubdlApiKey.trim().isEmpty
+                : c.appModel.prefsRepo.videoSubtitleSubdlApiKey.trim().isEmpty
                 ? t.settings_service_not_configured
                 : t.settings_service_configured,
             entries: <SettingsBodySearchEntry>[
@@ -164,7 +165,8 @@ SettingsDestination buildServicesDestination() {
             title: t.settings_services_ajatt_title,
             subtitle: t.video_ajatt_enabled_hint,
             icon: FushiIcons.subtitles,
-            value: (SettingsContext c) => c.appModel.videoSubtitleAjattEnabled,
+            value: (SettingsContext c) =>
+                c.appModel.prefsRepo.videoSubtitleAjattEnabled,
             onChanged: (SettingsContext c, bool value) =>
                 c.appModel.setVideoSubtitleAjattEnabled(value),
             defaultValue: true,
@@ -190,7 +192,7 @@ SettingsDestination buildServicesDestination() {
             id: 'services.bt_sites',
             title: t.bt_site_section_title,
             status: (SettingsContext c) {
-              final List<BtSiteConfig> sites = c.appModel.btSites;
+              final List<BtSiteConfig> sites = c.appModel.prefsRepo.btSites;
               if (sites.isEmpty) return t.settings_service_not_configured;
               return sites.any((BtSiteConfig site) => site.enabled)
                   ? t.settings_service_configured
@@ -537,7 +539,7 @@ SettingsDestination buildServicesDestination() {
             id: 'services.danmaku.configure',
             title: 'Dandanplay',
             subtitleBuilder: (SettingsContext c) =>
-                c.appModel.videoDanmakuConfig.baseUrl.trim().isEmpty
+                c.appModel.prefsRepo.videoDanmakuConfig.baseUrl.trim().isEmpty
                 ? t.settings_service_builtin
                 : t.settings_service_configured,
             child: () => SettingsDestination(
@@ -554,15 +556,21 @@ SettingsDestination buildServicesDestination() {
                       icon: FushiIcons.server,
                       keyboardType: TextInputType.url,
                       value: (SettingsContext settingsContext) =>
-                          settingsContext.appModel.videoDanmakuConfig.baseUrl,
+                          settingsContext
+                              .appModel
+                              .prefsRepo
+                              .videoDanmakuConfig
+                              .baseUrl,
                       onChanged:
                           (
                             SettingsContext settingsContext,
                             String value,
                           ) async {
-                            final DandanplayConfig current =
-                                settingsContext.appModel.videoDanmakuConfig;
-                            await settingsContext.appModel
+                            final DandanplayConfig current = settingsContext
+                                .appModel
+                                .prefsRepo
+                                .videoDanmakuConfig;
+                            await settingsContext.appModel.prefsRepo
                                 .setVideoDanmakuConfig(
                                   current.copyWith(baseUrl: value.trim()),
                                 );
@@ -607,7 +615,7 @@ SettingsItem buildSubtitleSearchLanguageItem() {
           label: jimakuLanguageLabel(language),
         ),
     ],
-    selected: (SettingsContext c) => c.appModel.jimakuDefaultLanguage,
+    selected: (SettingsContext c) => c.appModel.prefsRepo.jimakuDefaultLanguage,
     onChanged: (SettingsContext c, String value) =>
         c.appModel.setJimakuDefaultLanguage(value),
     defaultValue: '',

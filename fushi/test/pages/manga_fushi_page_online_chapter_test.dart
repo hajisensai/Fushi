@@ -31,6 +31,8 @@ import 'package:image/image.dart' as img;
 import 'package:path/path.dart' as p;
 
 import '../helpers/test_platform_services.dart';
+import '../helpers/memory_prefs.dart';
+import 'package:fushi/src/models/theme_notifier.dart';
 
 /// 在线书架条目在阅读器里的三条路（设计稿 2026-09-12 §5「阅读器」+ 2026-09-26
 /// 补记）：当前章**已下载** → 章目录当本地卷装载、不打源；**未下载** → 在线直读
@@ -96,6 +98,8 @@ class _FakeAdapter implements OnlineMangaRuntimeAdapter {
 class _MangaTestAppModel extends AppModel {
   _MangaTestAppModel(this._db, this._library, this._temp)
     : super(testPlatformServices()) {
+    wirePreferencesForTesting(fixedTestPrefs());
+    themeNotifier = _MangaTestAppModelTheme();
     // 偏好与来源偏好（覆盖标题、阅读器设置）落在同一份内存库上；调用方先装载
     // `db.prefsCore`。生产里两者由初始化接好（偏好装载 + 库会话接来源）。
     wirePreferencesForTesting(PreferencesRepository(_db));
@@ -124,27 +128,51 @@ class _MangaTestAppModel extends AppModel {
     OnlineMangaRuntimeKind runtime,
   ) => _library;
 
+  // 工具栏布局走 prefsRepo（测试里为 null）：给出厂布局。
+  @override
+  MangaControlLayout mangaControlLayoutFor({required bool compact}) =>
+      MangaControlLayout.defaults;
+
+  @override
+  void wirePreferencesForTesting(PreferencesRepository prefsRepo) =>
+      super.wirePreferencesForTesting(
+        prefsRepo is _MangaTestAppModelPrefs
+            ? prefsRepo
+            : _MangaTestAppModelPrefs(prefsRepo),
+      );
+}
+
+/// [_MangaTestAppModel] 覆写的偏好 getter，其余读写落到当下接着的那份偏好上。
+class _MangaTestAppModelPrefs extends PreferencesRepository {
+  _MangaTestAppModelPrefs(super.base) : super.sharing();
+
   @override
   bool get lowMemoryMode => false;
+
   @override
   double get popupMaxWidth => 360;
 
   @override
   double get dictionaryFontSize => 16;
+
   @override
   double get popupMaxHeight => 360;
+
   @override
   bool get popupBottomDocked => false;
-  @override
-  double get appUiScale => 1.0;
+
   @override
   String get mangaSpreadPreference => 'auto';
+
   @override
   String get mangaReadingDirection => 'rtl';
+
   @override
   int get mangaZoomPercent => 100;
+
   @override
   int get mangaZoomSensitivity => kMangaZoomSensitivityDefault;
+
   @override
   String get mangaPageAnimation => MangaPageAnimation.slide.key;
 
@@ -157,6 +185,7 @@ class _MangaTestAppModel extends AppModel {
   @override
   double get mangaSwipePageTurnSensitivity =>
       kMangaSwipePageTurnSensitivityDefault;
+
   @override
   bool get mangaTapZonePaging => true;
 
@@ -164,10 +193,6 @@ class _MangaTestAppModel extends AppModel {
   @override
   bool get mangaChromeFloating => false;
 
-  // 工具栏布局走 prefsRepo（测试里为 null）：给出厂布局。
-  @override
-  MangaControlLayout mangaControlLayoutFor({required bool compact}) =>
-      MangaControlLayout.defaults;
   @override
   bool get mangaVolumeKeyPaging => false;
 
@@ -183,6 +208,12 @@ class _MangaTestAppModel extends AppModel {
 
   @override
   String get mangaOcrLensLanguage => 'ja';
+}
+
+/// [_MangaTestAppModel] 覆写的 [ThemeNotifier] 成员。
+class _MangaTestAppModelTheme extends Fake implements ThemeNotifier {
+  @override
+  double get appUiScale => 1.0;
 }
 
 /// 本平台没有内置 OCR：任何识别入口探测下来都是「没有可用引擎」。

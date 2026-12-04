@@ -312,12 +312,12 @@ void main() {
     int onAfterEnable = 0;
     if (videoReady) {
       await hooks().debugPlay();
-      await appModel.setVideoDanmakuEnabled(false);
+      await appModel.prefsRepo.setVideoDanmakuEnabled(false);
       await hooks().debugSeekMs(0);
       await _wait(2000);
       await _measure('off#1 pos0-12s', budgetMs);
 
-      await appModel.setVideoDanmakuEnabled(true);
+      await appModel.prefsRepo.setVideoDanmakuEnabled(true);
       await hooks().debugSeekMs(1000);
       await _wait(9000); // 第一条弹幕滚完一屏，屏上条数进入稳态
       onAfterEnable = _onScreenDanmaku();
@@ -327,12 +327,12 @@ void main() {
       await _wait(9000);
       await _measure('on-dense pos40-50s', budgetMs);
 
-      await appModel.setVideoDanmakuEnabled(false);
+      await appModel.prefsRepo.setVideoDanmakuEnabled(false);
       await _wait(1000);
       await _measure('off#2 pos51-61s', budgetMs);
 
       // 观感对照帧：暂停在固定位置，修前修后同一画面。
-      await appModel.setVideoDanmakuEnabled(true);
+      await appModel.prefsRepo.setVideoDanmakuEnabled(true);
       await hooks().debugPause();
       await hooks().debugSeekMs(45000);
       await _wait(2500);

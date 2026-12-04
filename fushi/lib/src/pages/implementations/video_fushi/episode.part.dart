@@ -88,7 +88,7 @@ extension _VideoEpisode on _VideoFushiPageState {
     final int? nextEpisode = _autoAdvanceTargetEpisode();
     // TODO-639　三门控(自动连播开关/有下一集/未在换集)任一不满足都停在本集结束。
     if (!shouldAutoPlayNextOnCompletion(
-      autoPlayNextEnabled: appModel.videoAutoPlayNext,
+      autoPlayNextEnabled: appModel.prefsRepo.videoAutoPlayNext,
       hasNextEpisode: nextEpisode != null,
       alreadyAdvancing: _autoAdvanceInFlight,
     )) {
@@ -106,7 +106,8 @@ extension _VideoEpisode on _VideoFushiPageState {
   int? _autoAdvanceTargetEpisode() {
     final List<_PlaylistEpisodeRef> episodes = _episodes;
     final int cur = _currentEpisode;
-    if (appModel.videoPlaylistOrder == VideoPlaylistOrder.sequential) {
+    if (appModel.prefsRepo.videoPlaylistOrder ==
+        VideoPlaylistOrder.sequential) {
       return sequentialNextEpisode(count: episodes.length, current: cur);
     }
     final ({List<_PlaylistEpisodeRef> episodes, int current, int? target})?

@@ -528,7 +528,7 @@ class _MusicVolumeButtonState extends State<MusicVolumeButton> {
     final AppModel appModel = ProviderScope.containerOf(
       context,
     ).read(appProvider);
-    final double volume = _dragging ?? appModel.musicVolume;
+    final double volume = _dragging ?? appModel.prefsRepo.musicVolume;
     return FushiMenuAnchor(
       controller: _menu,
       alignmentOffset: const Offset(-96, 8),
@@ -537,7 +537,7 @@ class _MusicVolumeButtonState extends State<MusicVolumeButton> {
       menuChildren: <Widget>[
         StatefulBuilder(
           builder: (BuildContext context, StateSetter setInner) {
-            final double v = _dragging ?? appModel.musicVolume;
+            final double v = _dragging ?? appModel.prefsRepo.musicVolume;
             return SizedBox(
               width: 240,
               child: Row(

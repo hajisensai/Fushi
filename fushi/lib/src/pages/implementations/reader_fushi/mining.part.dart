@@ -162,21 +162,21 @@ extension _ReaderMining on _ReaderFushiPageState {
           // 原生 Transformer + AacAdtsCueAudioRewriter 特例），两端都吃这个档。
           final MiningMediaCompression mediaCompression =
               MiningMediaCompression.resolve(
-                imageTier: appModel.miningImageQuality,
-                audioTier: appModel.miningAudioQuality,
+                imageTier: appModel.prefsRepo.miningImageQuality,
+                audioTier: appModel.prefsRepo.miningAudioQuality,
               );
           // 倍速制卡：开关开着且有声书正以非 1× 播放时，句子音频按同一倍率变速不变调
           // （`-af atempo`），卡片听感与阅读时一致。开关关 / 1× 时 tempo 为 null，走
           // 与现状逐字节相同的参数表（[buildFfmpegAtempoFilter] 对 1.0 返回 null）。
           // 读的是控制器当前实时倍速而非落库偏好：用户刚拨的倍速就是这次制卡的倍速。
           final double? sentenceAudioTempo =
-              appModel.miningAudioFollowPlaybackSpeed
+              appModel.prefsRepo.miningAudioFollowPlaybackSpeed
               ? _audiobookController?.speed
               : null;
           // 句子音频跟随播放音量（d7mXlstcv9）：开关开着时片段整体加上有声书播放器当前
           // 音量滑块的增益（按本平台播放后端的真实音量曲线换算）；关 → null（原始电平）。
           final double? sentenceAudioGainDb = audiobookMiningClipGainDb(
-            followPlayback: appModel.miningAudioFollowPlaybackVolume,
+            followPlayback: appModel.prefsRepo.miningAudioFollowPlaybackVolume,
             volume: _audiobookController?.volume,
             curve: audiobookPlaybackVolumeCurve,
           );
@@ -238,7 +238,7 @@ extension _ReaderMining on _ReaderFushiPageState {
 
     // 合集名标签（同「自动添加书名到标签」开关）：反查当前书/有声书所属合集名，作独立 tag。
     // 开关关闭或不属任何合集时 null 不追加。DB 反查放此处（_prepareMiningContext 本就 async）。
-    final String? collectionTag = appModel.autoAddBookNameToTags
+    final String? collectionTag = appModel.prefsRepo.autoAddBookNameToTags
         ? BaseAnkiRepository.sanitizeTitleTag(await _resolveCollectionName())
         : null;
 
@@ -279,7 +279,7 @@ extension _ReaderMining on _ReaderFushiPageState {
       // P4 判断：Anki 标签是卡片上的组织性显示标注（与 {document-title} 同为
       // 给人看），与 documentTitle 同源过门面——两者不同名会破坏 buildNoteTags
       // 与创建器 TagsField 的去重口径。
-      bookTitleTag: appModel.autoAddBookNameToTags
+      bookTitleTag: appModel.prefsRepo.autoAddBookNameToTags
           ? BaseAnkiRepository.sanitizeTitleTag(displayDocumentTitle)
           : null,
       collectionTag: collectionTag,
@@ -288,7 +288,8 @@ extension _ReaderMining on _ReaderFushiPageState {
       // 文案要跟界面语言，fushi_anki 都拿不到，故在这里格式化好注入；落哪个字段由
       // AnkiNoteComposer.charPositionTargetField 判。开关关闭或锚点取不到时为 null。
       charPositionText:
-          appModel.autoAddCharPositionToTags && snapshotCharPosition != null
+          appModel.prefsRepo.autoAddCharPositionToTags &&
+              snapshotCharPosition != null
           ? t.anki_char_position_misc_info_value(position: snapshotCharPosition)
           : null,
     );

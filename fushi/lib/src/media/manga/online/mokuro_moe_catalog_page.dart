@@ -104,7 +104,7 @@ class _MokuroMoeCatalogPageState extends ConsumerState<MokuroMoeCatalogPage> {
               child: MokuroMoeCatalogView(
                 db: widget.db ?? appModel.database,
                 embedded: true,
-                enabledOverride: appModel.mangaOnlineCatalogEnabled,
+                enabledOverride: appModel.prefsRepo.mangaOnlineCatalogEnabled,
                 snapshotNotifier: _snapshot,
               ),
             ),

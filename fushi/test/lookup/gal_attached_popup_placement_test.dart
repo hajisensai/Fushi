@@ -10,13 +10,61 @@ import 'package:fushi_dictionary/fushi_dictionary.dart';
 
 import '../helpers/test_platform_services.dart';
 import '../helpers/memory_prefs.dart';
+import 'package:fushi/src/models/dictionary_repository.dart';
+import 'package:fushi/src/models/preferences_repository.dart';
+import 'package:fushi/src/models/theme_notifier.dart';
 
 class _LookupAppModel extends AppModel {
   _LookupAppModel()
-    : super(testPlatformServices(isWindows: true, isDesktop: true));
+    : super(testPlatformServices(isWindows: true, isDesktop: true)) {
+    wirePreferencesForTesting(fixedTestPrefs());
+    themeNotifier = _LookupAppModelTheme();
+  }
 
   @override
+  int get popupDictionaryColumns => 1;
+
+  @override
+  int get popupAutoExpandDictionaries => 0;
+
+  @override
+  LookupSize get overlayLookupEffectiveSize => const LookupSize(420.0, 600.0);
+
+  @override
+  List<String> get enabledAudioSources => const <String>[];
+
+  @override
+  Future<DictionarySearchResult> searchDictionary({
+    required String searchTerm,
+    required bool searchWithWildcards,
+    int? overrideMaximumTerms,
+    bool useCache = true,
+    bool allowRemoteLookup = true,
+  }) async {
+    return DictionarySearchResult(searchTerm: searchTerm);
+  }
+
+  @override
+  void wirePreferencesForTesting(PreferencesRepository prefsRepo) =>
+      super.wirePreferencesForTesting(
+        prefsRepo is _LookupAppModelPrefs
+            ? prefsRepo
+            : _LookupAppModelPrefs(prefsRepo),
+      );
+
+  @override
+  late final DictionaryRepository dictRepo = _LookupAppModelDict();
+}
+
+/// [_LookupAppModel] 覆写的 [ThemeNotifier] 成员。
+class _LookupAppModelTheme extends Fake implements ThemeNotifier {
+  @override
   double get appUiScale => 1.0;
+}
+
+/// [_LookupAppModel] 覆写的偏好 getter，其余读写落到当下接着的那份偏好上。
+class _LookupAppModelPrefs extends PreferencesRepository {
+  _LookupAppModelPrefs(super.base) : super.sharing();
 
   // 偏好仓库是一份空的内存库（setUpAll 里接），controller.start 读到的显示类偏好在这里
   // 钉值；应用外快捷键总开关取生产默认（开），保持热键注册路径与真实启动一致。
@@ -39,12 +87,6 @@ class _LookupAppModel extends AppModel {
   double get popupInstantScrollTouchStep => 0.5;
 
   @override
-  int get popupDictionaryColumns => 1;
-
-  @override
-  int get popupAutoExpandDictionaries => 0;
-
-  @override
   bool get deduplicatePitchAccents => false;
 
   @override
@@ -58,37 +100,24 @@ class _LookupAppModel extends AppModel {
 
   @override
   bool get compactGlossaries => false;
+
   @override
   bool get dictionaryUnifiedStyle => true;
 
   @override
-  LookupSize get overlayLookupEffectiveSize => const LookupSize(420.0, 600.0);
-
-  @override
   bool get lookupBlockCapture => false;
-
-  @override
-  List<Dictionary> get dictionaries => const <Dictionary>[];
-
-  @override
-  List<String> get enabledAudioSources => const <String>[];
 
   @override
   Map<String, String> get customDictCSS => const <String, String>{};
 
   @override
   String get globalDictCSS => '';
+}
 
+/// [_LookupAppModel] 覆写的 [DictionaryRepository] 成员。
+class _LookupAppModelDict extends Fake implements DictionaryRepository {
   @override
-  Future<DictionarySearchResult> searchDictionary({
-    required String searchTerm,
-    required bool searchWithWildcards,
-    int? overrideMaximumTerms,
-    bool useCache = true,
-    bool allowRemoteLookup = true,
-  }) async {
-    return DictionarySearchResult(searchTerm: searchTerm);
-  }
+  List<Dictionary> get dictionaries => const <Dictionary>[];
 }
 
 Map<String, Object?> _mapArguments(MethodCall call) {

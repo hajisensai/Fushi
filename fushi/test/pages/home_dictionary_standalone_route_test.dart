@@ -4,12 +4,16 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi_core/fushi_core.dart' show FushiDatabase;
 import 'package:fushi/src/pages/implementations/home_dictionary_page.dart';
 import 'package:fushi/src/sync/desktop_lookup_service.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
 
 import '../helpers/test_platform_services.dart';
 import '../helpers/memory_prefs.dart';
+import 'package:fushi/src/models/dictionary_repository.dart';
+import 'package:fushi/src/models/theme_notifier.dart';
+import '../helpers/noop_search_history.dart';
 
 /// 「功能模块 → 查词」关掉后 [HomeTab.dictionaries] 从底栏消失，`_selectTab` 会拒绝
 /// 切到它。查词是全局能力（桌面查词热键 / 悬浮字幕点词 / 剪贴板 mainTab 分区 / 浏览器
@@ -26,28 +30,21 @@ class _StandaloneRouteAppModel extends AppModel {
     wireMemoryHost(this, _testHost);
   }
 
+  @override
+  void wireThemeForTesting(ThemeNotifier theme) => super.wireThemeForTesting(
+    theme is _StandaloneRouteAppModelTheme
+        ? theme
+        : (_StandaloneRouteAppModelTheme(theme)..onPreferencesLoaded()),
+  );
+
   final List<String> searchedTerms = <String>[];
-
-  @override
-  double get appUiScale => 1.0;
-
-  @override
-  List<DictionarySearchResult> get dictionaryHistory =>
-      <DictionarySearchResult>[];
-
-  @override
-  List<Dictionary> get dictionaries => <Dictionary>[
-    Dictionary(name: 'Test', formatKey: 'test', order: 0),
-  ];
 
   @override
   int get maximumTerms => 10;
 
   @override
-  void addToSearchHistory({
-    required String historyKey,
-    required String searchTerm,
-  }) {}
+  MediaHistoryRepository get mediaHistoryRepo =>
+      NoopSearchHistoryRepository(() => super.mediaHistoryRepo);
 
   @override
   void addToDictionaryHistory({required DictionarySearchResult result}) {}
@@ -63,6 +60,55 @@ class _StandaloneRouteAppModel extends AppModel {
     searchedTerms.add(searchTerm);
     return DictionarySearchResult(searchTerm: searchTerm);
   }
+
+  /// 没接库的用例（不开库会话）也读到覆写的词典成员：退到建在永不打开的底库上的覆写版。
+  @override
+  DictionaryRepository get dictRepo =>
+      databaseSessionForTesting == null ? _unwiredDict : super.dictRepo;
+
+  late final _StandaloneRouteAppModelDict _unwiredDict =
+      _StandaloneRouteAppModelDict(unwiredTestDatabase());
+
+  @override
+  void wireDatabaseForTesting(
+    FushiDatabase db, {
+    DictionaryRepository? dictionaryRepository,
+  }) => super.wireDatabaseForTesting(
+    db,
+    dictionaryRepository:
+        dictionaryRepository ??
+        _StandaloneRouteAppModelDict(
+          db,
+          onHistoryLoaded: notifyListeners,
+          isLowMemory: () => prefsRepo.lowMemoryMode,
+        ),
+  );
+}
+
+/// [_StandaloneRouteAppModel] 覆写的 [ThemeNotifier] 成员。
+class _StandaloneRouteAppModelTheme extends ThemeNotifier {
+  _StandaloneRouteAppModelTheme(super.base) : super.sharing();
+
+  @override
+  double get appUiScale => 1.0;
+}
+
+/// [_StandaloneRouteAppModel] 覆写的 [DictionaryRepository] 成员（接库时注入这一代的库会话，其余照真仓库）。
+class _StandaloneRouteAppModelDict extends DictionaryRepository {
+  _StandaloneRouteAppModelDict(
+    super.db, {
+    super.onHistoryLoaded,
+    super.isLowMemory,
+  });
+
+  @override
+  List<DictionarySearchResult> get dictionaryHistory =>
+      <DictionarySearchResult>[];
+
+  @override
+  List<Dictionary> get dictionaries => <Dictionary>[
+    Dictionary(name: 'Test', formatKey: 'test', order: 0),
+  ];
 }
 
 /// 首屏是一个「别的页面」，用它来验证 pop 之后真的退回来了（等价于用户在阅读器 /

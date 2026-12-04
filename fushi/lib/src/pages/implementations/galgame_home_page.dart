@@ -225,8 +225,9 @@ class _GalgameHomePageState extends ConsumerState<GalgameHomePage> {
     });
   }
 
-  bool _readHideNsfw() =>
-      GalgameLibraryView.decode(_appModel.galgameLibraryView).hideNsfw;
+  bool _readHideNsfw() => GalgameLibraryView.decode(
+    _appModel.prefsRepo.galgameLibraryView,
+  ).hideNsfw;
 
   /// 跟随游戏库「隐藏成人向」偏好（GA20：首页与随机推荐同一偏好）。
   late bool _hideNsfw = _readHideNsfw();
@@ -727,9 +728,9 @@ class _GalgameHomePageState extends ConsumerState<GalgameHomePage> {
   /// 再经 [galgameLibraryViewRequestNotifier] 通知已挂载的库页就地换视图。
   Future<void> _openLibraryWith(GalgameLibraryViewRequest request) async {
     final GalgameLibraryView next = request.applyTo(
-      GalgameLibraryView.decode(_appModel.galgameLibraryView),
+      GalgameLibraryView.decode(_appModel.prefsRepo.galgameLibraryView),
     );
-    await _appModel.setGalgameLibraryView(next.encode());
+    await _appModel.prefsRepo.setGalgameLibraryView(next.encode());
     galgameLibraryViewRequestNotifier.value = request;
     if (mounted) widget.onShowLibrary();
   }

@@ -142,7 +142,7 @@ String? _checkScope(
     );
   }
   if (!requireInstalled) return dictionary;
-  final bool installed = c.appModel.dictionaries.any(
+  final bool installed = c.appModel.dictRepo.dictionaries.any(
     (Dictionary d) => d.name == dictionary,
   );
   if (!installed) throw ArgumentError('没有名为「$dictionary」的词典');

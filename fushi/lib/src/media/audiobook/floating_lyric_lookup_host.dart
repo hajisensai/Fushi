@@ -248,7 +248,7 @@ class _FloatingLyricLookupHostState
   /// 查词请求即最早的安全 seed 时机。[DictionaryPopupController.seedWarmSlot]
   /// 幂等（已有条目 / 低内存直接 no-op），每次查词前调无副作用。
   void _ensureWarmPopup() {
-    _popup.lowMemory = _appModel.lowMemoryMode;
+    _popup.lowMemory = _appModel.prefsRepo.lowMemoryMode;
     _popup.seedWarmSlot();
   }
 

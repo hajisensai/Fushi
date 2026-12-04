@@ -61,7 +61,7 @@ void popupMain() {
       final appModel = container.read(appProvider);
       // 弹窗进程的制卡结果 toast 同样听「制卡提示」开关（闭包每次现读；偏好装载前
       // 的判法在 AppModel.mineNoticeFilter 里）。
-      FushiToast.mineNoticeFilter = appModel.mineNoticeFilter;
+      FushiToast.mineNoticeFilter = appModel.prefsRepo.mineNoticeShown;
       unawaited(appModel.initialiseForDictionaryPopup());
     },
     (exception, stack) {
@@ -263,18 +263,21 @@ class _PopupDictAppState extends ConsumerState<PopupDictApp> {
       child: MaterialApp(
         navigatorKey: _toastNavigatorKey,
         debugShowCheckedModeBanner: false,
-        builder: (BuildContext context, Widget? child) =>
-            _buildWithSpacing(context, child, appModel.appUiScale),
+        builder: (BuildContext context, Widget? child) => _buildWithSpacing(
+          context,
+          child,
+          appModel.themeNotifier.appUiScale,
+        ),
         // 透明浮窗不垫页面背景层（底色 + 形状），见 [withoutFushiPageBackdrop]。
         theme: withoutFushiPageBackdrop(
-          appModel.overrideDictionaryTheme ?? appModel.theme,
+          appModel.overrideDictionaryTheme ?? appModel.themeNotifier.theme,
         ),
         darkTheme: appModel.overrideDictionaryTheme != null
             ? null
-            : withoutFushiPageBackdrop(appModel.darkTheme),
+            : withoutFushiPageBackdrop(appModel.themeNotifier.darkTheme),
         themeMode: appModel.overrideDictionaryTheme != null
             ? ThemeMode.light
-            : appModel.themeMode,
+            : appModel.themeNotifier.themeMode,
         // TODO-951 症状C：不再用 ValueKey 强制重建整页——那会每次新 ProcessText 都丢弃
         // 并重建 PopupDictionaryPage（含其 DictionaryPopupController + 弹窗 WebView），
         // 冷加载一次 popup.html/JS/CSS 露白屏一瞬（用户报「每次查词已有弹窗会闪」）。

@@ -359,7 +359,9 @@ class _FushiServerConfigWidgetState extends State<_FushiServerConfigWidget>
     );
     if (!forget || !mounted) return;
     try {
-      await widget.settingsContext.appModel.forgetRemoteDictionaryHost(hostId);
+      await widget.settingsContext.appModel.dictRepo.forgetRemoteDictionaryHost(
+        hostId,
+      );
     } on Exception catch (e, stack) {
       ErrorLogService.instance.log('SyncConfig.forgetDictionaries', e, stack);
     }

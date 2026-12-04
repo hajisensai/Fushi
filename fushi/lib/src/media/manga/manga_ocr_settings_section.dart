@@ -341,7 +341,7 @@ class _MangaOcrSettingsSectionState
   String _readPath() {
     final String Function()? getter = widget.mokuroPathGetter;
     if (getter != null) return getter();
-    return ref.read(appProvider).mangaExternalMokuroPath;
+    return ref.read(preferencesRepositoryProvider).mangaExternalMokuroPath;
   }
 
   Future<void> _writePath(String value) async {
@@ -350,7 +350,9 @@ class _MangaOcrSettingsSectionState
       await setter(value);
       return;
     }
-    await ref.read(appProvider).setMangaExternalMokuroPath(value);
+    await ref
+        .read(preferencesRepositoryProvider)
+        .setMangaExternalMokuroPath(value);
   }
 
   String _readEnginePreference() {

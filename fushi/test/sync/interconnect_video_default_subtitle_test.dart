@@ -1085,7 +1085,7 @@ void main() {
         'Future<void> _uploadRemoteSubtitleToHost(',
       );
       const String gate =
-          'if (!appModel.videoSubtitleAutoUploadToHost) return;';
+          'if (!appModel.prefsRepo.videoSubtitleAutoUploadToHost) return;';
       final int gateAt = upload.indexOf(gate);
       expect(gateAt, isNonNegative, reason: '「导入的字幕自动上传到服务端」关掉时必须直接返回');
       expect(gateAt, lessThan(upload.indexOf('_remoteHostVideoTarget()')));
