@@ -1180,6 +1180,7 @@
   "audiobook_studio_failure_book_missing": "Het boekbestand kon niet worden geopend",
   "audiobook_studio_failure_cache_busy": "Sommige zinnen worden afgespeeld en konden niet opnieuw worden gegenereerd",
   "audiobook_studio_failure_encode_failed": "Audiocodering mislukt",
+  "audiobook_studio_failure_generated_body": "This book's text was generated from a subtitle-only book, so it can't get its own audiobook",
   "audiobook_studio_failure_internal": "Onverwachte fout",
   "audiobook_studio_failure_rate_limited_paused": "Gepauzeerd: de onlinedienst beperkt verzoeken. Probeer het later opnieuw om verder te gaan waar het stopte.",
   "audiobook_studio_failure_verify_failed": "Spraakherkenning mislukt",

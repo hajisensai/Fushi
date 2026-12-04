@@ -182,6 +182,62 @@ void main() {
     }
   });
 
+  test('建 audiobooks 行只经 AudiobookRepository.ensureAudiobook（生成正文判据在那一层）', () {
+    // v183 I1 复审第 6 轮：「独立字幕书的生成正文不能另配有声书」曾只接在 ctl 的 attach /
+    // transcribe 两个入口，服务端 CLI `audiobook align`、TTS 渲染、导入对话框照样能给同一
+    // 个书架条目再造一个 `bk:` 身份。判据收进建行入口 ensureAudiobook
+    // （requireBodyBook），直接建行（`ensureAudiobookRow` / `upsertAudiobook`）只留在下面
+    // 列明理由的地方。
+    const Map<String, String> direct = <String, String>{
+      'packages/fushi_core/lib/src/database/database_prefs_media.part.dart':
+          '定义处',
+      'packages/fushi_audio/lib/src/audiobook/audiobook_repository.dart':
+          'ensureAudiobook：先 requireBodyBook 再建行',
+      'packages/fushi_engine/lib/sync/sync_asset_package_service.dart':
+          '同步包按行原样落地对端的 audiobooks 段（对端的状态，不是本机往书上挂有声书）',
+      'fushi/lib/src/media/manga/audio/manga_audio_library.dart':
+          '漫画有声成品的清单登记行：漫画书不会是独立字幕书的生成正文（生成正文恒为 EPUB）',
+    };
+    final RegExp create = RegExp(r'\b(?:ensureAudiobookRow|upsertAudiobook)\(');
+    final List<String> offenders = <String>[
+      for (final File f in libDartFiles())
+        if (!direct.containsKey(rel(f)) &&
+            create.hasMatch(f.readAsStringSync()))
+          rel(f),
+    ];
+    expect(
+      offenders,
+      isEmpty,
+      reason:
+          '往书上挂有声书一律经 AudiobookRepository.ensureAudiobook（或它之上的 '
+          'replaceAudio / replaceAlignment / alignAndPersistAudiobook），'
+          '生成正文判据在那一层',
+    );
+    for (final String path in direct.keys) {
+      final File f = File(p.join(repoRoot.path, path));
+      expect(f.existsSync(), isTrue, reason: '白名单里的 $path 已不存在，删掉这一条');
+      expect(
+        create.hasMatch(f.readAsStringSync()),
+        isTrue,
+        reason: '$path 已不再直接建行，从白名单删掉',
+      );
+    }
+    final String repo = File(
+      p.join(
+        repoRoot.path,
+        'packages/fushi_audio/lib/src/audiobook/audiobook_repository.dart',
+      ),
+    ).readAsStringSync();
+    final int ensure = repo.indexOf('Future<void> ensureAudiobook(');
+    expect(ensure, greaterThan(0));
+    final String body = repo.substring(ensure);
+    expect(
+      body.indexOf('requireBodyBook('),
+      allOf(greaterThan(0), lessThan(body.indexOf('ensureAudiobookRow('))),
+      reason: 'ensureAudiobook 建行前必须先过 requireBodyBook',
+    );
+  });
+
   test('有声书库操作按身份绑定判字幕书种类', () {
     // attach / rematch / transcribe 判「这条字幕书行是正文书的配音还是独立字幕书」只认
     // SrtBook.textBookKey。`book_key` 非空不等于有正文书绑定：独立字幕书的 book_key 指向
