@@ -32,8 +32,8 @@
 #
 # 第四个 job 守正则抠 Dart 源码守卫（fushi/test/build/regex_declaration_body_guard_test.dart）
 # 的两张表——账本与 `_notDartSource` 豁免表——相对基线只随判据收紧而升、判据只许收紧：
-# 有上调或判据闭包有改动时在同一棵树上用基线版与 HEAD 版判据各扫一遍，任何键上 HEAD 判据
-# 少数即红（放宽），上调只放行 HEAD 判据多数出来的那部分。要基线的
+# 有上调或判据闭包有改动时在同一棵树上用基线版与 HEAD 版判据各扫一遍，HEAD 判据少数的每一处
+# 捕获都要有 HEAD 判据给出的同一处证据（否则是放宽，红），上调只放行 HEAD 判据多数出来的那部分。要基线的
 # 历史，守卫测试拿不到（dist worker 是工作树快照、PR CI 多数 job 浅克隆），所以拆成脚本
 # 放在这里的全历史 job 跑。PR 比
 # merge-base(base.sha, 合并提交)..合并提交，推 develop / main 比 before..after。规则在
