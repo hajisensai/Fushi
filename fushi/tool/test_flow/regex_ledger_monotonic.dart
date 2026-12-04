@@ -25,8 +25,11 @@
 //    上用基线版与 HEAD 版判据各扫一遍。两版判据各取对应提交的版本放进
 //    `fushi/.dart_tool/regex_ledger_monotonic/` 下的临时目录、按同一个包解析运行，全树循环、
 //    计数与豁免判定都在判据文件里（regexCapturesUnderTest 等）。
-//    - 放宽：任何一个键（账本与豁免表两种计数）上 HEAD 判据数出来的比基线判据少，判红——
-//      判据少数一处就是对一处正则捕获视而不见，与往表里多记一处是同一件事。
+//    - 放宽：逐处捕获（`文件:行`）比。HEAD 判据比基线判据少数的每一处，都必须在 HEAD 判据
+//      输出的证据清单（[RegexClearance]：判成非 Dart 的扩展名 / 路径来源，或正则不含捕获组，
+//      定位到同一处用途）里；有一处没有证据（跳过文件、漏数某类）就判红。只看计数分不清
+//      「判据变准」与「判据放宽」，按捕获逐个对证据才分得清。放行的每一处连同证据打印出来
+//      供审查。
 //    - 上调归因：只有 HEAD 判据数出来比基线判据多的那部分上调放行（判据收紧带来的）；基线
 //      判据在 HEAD 树上也数得出来的上调（代码引入的）判红。
 //    判据没动、表也没上调时不扫。
@@ -51,7 +54,12 @@ const String judgeEntry = 'fushi/test/helpers/dart_source_regex_scan.dart';
 typedef TableRead = ({Map<String, int> table, List<String> problems});
 
 /// 两版判据各自在同一棵树上数出来的、两张表形状的计数。
-typedef JudgeTally = ({Map<String, int> ledger, Map<String, int> exemptable});
+typedef JudgeTally = ({
+  Map<String, int> ledger,
+  Map<String, int> exemptable,
+  Map<String, int> captures,
+  Map<String, List<String>> cleared,
+});
 
 /// 账本源码里 `regexDartSourceCaptureLedger` 的条目。[strict] 时形状不对的都记成问题。
 TableRead readLedger(String? source, {required bool strict}) {
@@ -153,18 +161,34 @@ List<String> attributionProblems({
 
 int _positive(int n) => n > 0 ? n : 0;
 
-/// 判据放宽：同一棵树上 HEAD 判据在某个键上数得比基线判据少（含整键消失），判红。
-List<String> looseningProblems({
-  required String table,
-  required Map<String, int> baseJudge,
-  required Map<String, int> headJudge,
-}) => <String>[
-  for (final MapEntry<String, int> b in baseJudge.entries)
-    if ((headJudge[b.key] ?? 0) < b.value)
-      '$table 的 ${b.key}：在同一棵树上基线判据数出 ${b.value}、HEAD 判据只数出 '
-          '${headJudge[b.key] ?? 0}——判据放宽了。判据只许收紧；要降表里的数，改被扫的代码'
-          '（改走语法树，dart_decl_ast.dart），不改判据',
-];
+/// 判据少数的捕获逐处对证据：键是 `文件:行`（[baseCaptures] / [headCaptures] 是该行的捕获
+/// 处数），HEAD 判据少数的每一处都要在 [headCleared] 的同一个键下有一条证据。返回没有证据的
+/// （判红）与有证据放行的（打印供审查）。
+({List<String> problems, List<String> released}) dropEvidence({
+  required Map<String, int> baseCaptures,
+  required Map<String, int> headCaptures,
+  required Map<String, List<String>> headCleared,
+}) {
+  final List<String> problems = <String>[];
+  final List<String> released = <String>[];
+  for (final String key in baseCaptures.keys.toList()..sort()) {
+    final int dropped = baseCaptures[key]! - (headCaptures[key] ?? 0);
+    if (dropped <= 0) continue;
+    final List<String> proof = headCleared[key] ?? const <String>[];
+    if (proof.length < dropped) {
+      problems.add(
+        '$key：同一棵树上基线判据数出 ${baseCaptures[key]} 处捕获、HEAD 判据数出 '
+        '${headCaptures[key] ?? 0} 处，少数的 $dropped 处只有 ${proof.length} 条证据'
+        '${proof.isEmpty ? '' : '（${proof.join('；')}）'}——判据放宽了（跳过文件、漏数某类）。'
+        '判据只许收紧、变准要给出同一处的证据；要降表里的数，改被扫的代码（改走语法树，'
+        'dart_decl_ast.dart）',
+      );
+    } else {
+      released.add('$key：少数 $dropped 处，证据 ${proof.join('；')}');
+    }
+  }
+  return (problems: problems, released: released);
+}
 
 /// 两版判据闭包里不同的文件（新增、删掉或内容变了），按路径排序。
 List<String> judgeDiff(Map<String, String> base, Map<String, String> head) =>
@@ -261,7 +285,12 @@ Map<String, String> judgeClosure(String? Function(String path) show) {
 
 /// 判据源码缺稳定入口（`regexCapturesUnderTest` 一族，#4830 起）时的提示，带着则为 null。
 /// 只在要拿两版判据各扫一遍时查（判据有改动或表有上调）：基线早于 #4830 的分支先合 develop。
-String? staleJudgeProblem(String judgeSource, {required String label}) {
+/// [evidence]：HEAD 版判据还要能给出证据清单（`regexClearedKeys`）。
+String? staleJudgeProblem(
+  String judgeSource, {
+  required String label,
+  bool evidence = false,
+}) {
   final Set<String> names = <String>{
     for (final CompilationUnitMember d in parseString(
       content: judgeSource,
@@ -273,6 +302,7 @@ String? staleJudgeProblem(String judgeSource, {required String label}) {
     'regexCapturesUnderTest',
     'regexLedgerCounts',
     'regexExemptableCounts',
+    if (evidence) 'regexClearedKeys',
   ];
   if (names.containsAll(entry)) return null;
   return '$label 判据没有 ${entry.join(' / ')}（早于 #4830），表里的上调没法归因到判据收紧：'
@@ -293,7 +323,9 @@ String _join(String from, String rel) {
 
 const String _tallyMarker = 'REGEX_LEDGER_TALLY ';
 
-const String _driver =
+/// 驱动：[evidence] 时（HEAD 版判据）连证据清单一起输出；基线版判据只要带
+/// `regexCapturesUnderTest` 一族（逐处捕获的键在驱动里由 `line` 算，不要求基线带新函数）。
+String _driver({required bool evidence}) =>
     '''
 import 'dart:convert';
 import 'dart:io';
@@ -301,11 +333,20 @@ import 'dart:io';
 import '$judgeEntry';
 
 Future<void> main(List<String> args) async {
+  ${evidence ? 'final Map<String, List<RegexClearance>> cleared = <String, List<RegexClearance>>{};' : ''}
   final Map<String, List<RegexCapture>> found =
-      await regexCapturesUnderTest(args.single);
+      await regexCapturesUnderTest(args.single${evidence ? ', cleared: cleared' : ''});
+  final Map<String, int> captures = <String, int>{};
+  for (final MapEntry<String, List<RegexCapture>> f in found.entries) {
+    for (final RegexCapture c in f.value) {
+      captures['\${f.key}:\${c.line}'] = (captures['\${f.key}:\${c.line}'] ?? 0) + 1;
+    }
+  }
   stdout.writeln('$_tallyMarker\${jsonEncode(<String, Object>{
     'ledger': regexLedgerCounts(found),
     'exemptable': regexExemptableCounts(found),
+    'captures': captures,
+    'cleared': ${evidence ? 'regexClearedKeys(cleared)' : '<String, Object>{}'},
   })}');
 }
 ''';
@@ -396,7 +437,7 @@ Future<void> main(List<String> args) async {
   }
   final List<String> stale = <String>[
     ?staleJudgeProblem(baseJudge[judgeEntry]!, label: '基线 $range'),
-    ?staleJudgeProblem(headJudge[judgeEntry]!, label: head),
+    ?staleJudgeProblem(headJudge[judgeEntry]!, label: head, evidence: true),
   ];
   if (stale.isNotEmpty) _report('$range 的判据改动 / 表上调没法用两版判据核对', stale);
   stdout.writeln(
@@ -411,17 +452,16 @@ Future<void> main(List<String> args) async {
   try {
     final JudgeTally baseTally = await _runJudge('base', baseJudge, work, root);
     final JudgeTally headTally = await _runJudge('HEAD', headJudge, work, root);
+    final ({List<String> problems, List<String> released}) drops = dropEvidence(
+      baseCaptures: baseTally.captures,
+      headCaptures: headTally.captures,
+      headCleared: headTally.cleared,
+    );
+    for (final String r in drops.released) {
+      stdout.writeln('regex_ledger_monotonic：判据变准放行 $r');
+    }
     final List<String> problems = <String>[
-      ...looseningProblems(
-        table: '账本计数',
-        baseJudge: baseTally.ledger,
-        headJudge: headTally.ledger,
-      ),
-      ...looseningProblems(
-        table: '可豁免计数',
-        baseJudge: baseTally.exemptable,
-        headJudge: headTally.exemptable,
-      ),
+      ...drops.problems,
       ...attributionProblems(
         table: '账本',
         raises: ledgerRaises,
@@ -458,7 +498,7 @@ Future<JudgeTally> _runJudge(
       ..writeAsStringSync(f.value);
   }
   final File driver = File('${dir.path}/driver.dart')
-    ..writeAsStringSync(_driver);
+    ..writeAsStringSync(_driver(evidence: label == 'HEAD'));
   final Stopwatch watch = Stopwatch()..start();
   final ProcessResult r = Process.runSync(
     Platform.resolvedExecutable,
@@ -494,7 +534,18 @@ Future<JudgeTally> _runJudge(
     };
   }
 
-  return (ledger: counts('ledger'), exemptable: counts('exemptable'));
+  final Object? cleared = json is Map<String, Object?> ? json['cleared'] : null;
+  if (cleared is! Map<String, Object?>) _fail('$label 判据的输出缺 cleared：$line');
+  return (
+    ledger: counts('ledger'),
+    exemptable: counts('exemptable'),
+    captures: counts('captures'),
+    cleared: <String, List<String>>{
+      for (final MapEntry<String, Object?> e in cleared.entries)
+        if (e.value case final List<Object?> l)
+          e.key: <String>[...l.whereType<String>()],
+    },
+  );
 }
 
 // 表里有中文：按 UTF-8 读 git 的输出，不用系统代码页（Windows 上是 GBK 一类，读坏了

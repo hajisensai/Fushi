@@ -121,41 +121,55 @@ class _Sites {
 
 /// 一处「对 Dart 源码原文做正则捕获」。[proven]：至少一个调用点绑定下文本追到了 `.dart`
 /// 路径（已证明是 Dart）；为假时只是来源判不了（经过来源未知的形参，或读文件的路径看不出
-/// 扩展名），按 Dart 算（fail-closed）。
+/// 扩展名），按 Dart 算（fail-closed）。[evidence]：判成这样的证据（已证明时是追到的 `.dart`
+/// 路径，判不了时是判不了的原因）。
 typedef RegexCapture = ({
   int line,
   List<String> patterns,
   bool valueCapture,
   bool proven,
+  String evidence,
 });
+
+/// 一处拿正则匹配文本、但判据**不算**捕获的用途（[line] 是同一处用途的行号，与
+/// [RegexCapture.line] 同一口径），[evidence] 是不算的证据：每个调用点绑定下要么文本判成非
+/// Dart（按扩展名过滤出的扩展名、追到的非 Dart 路径，或纯内存字符串），要么正则不含捕获组。
+/// 判据变准让某处捕获不再计数时，账本只随判据收紧而升的检查（regex_ledger_monotonic.dart）
+/// 按它逐处核对：少数的那一处必须在这里有证据，否则就是判据放宽（跳过文件、漏数某类）。
+typedef RegexClearance = ({int line, String evidence});
 
 /// [tree] 里路径 [path]（相对树根、`/` 分隔）的文件里对 Dart 源码原文做正则捕获的调用，
 /// 源码顺序。数据流在整棵树上追（文件头），树按需解析（[ResolvedDartTree.settle]）。
+///
+/// [cleared] 不为 null 时，判据不算捕获的用途连同证据追加进去（[RegexClearance]）。
 Future<List<RegexCapture>> dartSourceRegexCaptures(
   ResolvedDartTree tree,
-  String path,
-) async {
+  String path, {
+  List<RegexClearance>? cleared,
+}) async {
   // 先看不解析的语法树：没有拿正则匹配文本的用途，就不用解析。
   final CompilationUnit parsed = parseString(
     content: tree.text(path),
     throwIfDiagnostics: false,
   ).unit;
   if (_uses(parsed).isEmpty) return const <RegexCapture>[];
-  return tree.settle(() => _captures(tree, path));
+  return tree.settle(() => _captures(tree, path, cleared));
 }
 
 /// 合成语料：[files]（路径 → 原文，路径相对一个不落盘的树根，在当前包的 `test/` 下）组成
 /// 一棵树，扫其中的 [path]。
 Future<List<RegexCapture>> dartSourceRegexCapturesIn(
   Map<String, String> files,
-  String path,
-) => dartSourceRegexCaptures(
+  String path, {
+  List<RegexClearance>? cleared,
+}) => dartSourceRegexCaptures(
   ResolvedDartTree.open(
     root: '${Directory.current.path}/test/zz_synth_${pid}_${_synthCount++}',
     paths: const <String>[],
     overlays: files,
   ),
   path,
+  cleared: cleared,
 );
 
 int _synthCount = 0;
@@ -173,10 +187,12 @@ const Set<String> regexScanSelf = <String>{
 /// 这个函数连同下面的计数（[regexLedgerCounts]、[regexExemptableCounts]）与豁免判定
 /// （[regexValueCaptureProblems]）都是判据：账本只减不增的检查
 /// （`tool/test_flow/regex_ledger_monotonic.dart`）在同一棵树上拿基线版与 HEAD 版判据各调
-/// 一次它们比计数，改名或改签名时那边按基线是否带这几个函数分流。
+/// 一次它们比计数与逐处捕获，改名或改签名时那边按基线是否带这几个函数分流。[cleared] 不为
+/// null 时收判据不算捕获的用途与证据（文件 → [RegexClearance]，[regexClearedKeys]）。
 Future<Map<String, List<RegexCapture>>> regexCapturesUnderTest(
-  String root,
-) async {
+  String root, {
+  Map<String, List<RegexClearance>>? cleared,
+}) async {
   final ResolvedDartTree tree = ResolvedDartTree.open(
     root: root,
     paths: ResolvedDartTree.dartFilesUnder(root, <String>[
@@ -188,10 +204,41 @@ Future<Map<String, List<RegexCapture>>> regexCapturesUnderTest(
   final Map<String, List<RegexCapture>> found = <String, List<RegexCapture>>{};
   for (final String path in tree.paths) {
     if (!path.startsWith('test/') || regexScanSelf.contains(path)) continue;
-    final List<RegexCapture> hits = await dartSourceRegexCaptures(tree, path);
+    final List<RegexClearance> clear = <RegexClearance>[];
+    final List<RegexCapture> hits = await dartSourceRegexCaptures(
+      tree,
+      path,
+      cleared: cleared == null ? null : clear,
+    );
     if (hits.isNotEmpty) found[path] = hits;
+    if (clear.isNotEmpty) cleared?[path] = clear;
   }
   return found;
+}
+
+/// 逐处捕获的键：`文件:行` → 该行的捕获处数（值捕获与否都算）。
+Map<String, int> regexCaptureKeys(Map<String, List<RegexCapture>> found) {
+  final Map<String, int> out = <String, int>{};
+  for (final MapEntry<String, List<RegexCapture>> f in found.entries) {
+    for (final RegexCapture c in f.value) {
+      final String key = '${f.key}:${c.line}';
+      out[key] = (out[key] ?? 0) + 1;
+    }
+  }
+  return out;
+}
+
+/// 判据不算捕获的用途的键：`文件:行` → 证据（同一行多处按处列）。
+Map<String, List<String>> regexClearedKeys(
+  Map<String, List<RegexClearance>> cleared,
+) {
+  final Map<String, List<String>> out = <String, List<String>>{};
+  for (final MapEntry<String, List<RegexClearance>> f in cleared.entries) {
+    for (final RegexClearance c in f.value) {
+      (out['${f.key}:${c.line}'] ??= <String>[]).add(c.evidence);
+    }
+  }
+  return out;
 }
 
 /// 账本的形状：文件 → 不是值捕获的处数。
@@ -235,7 +282,11 @@ List<String> regexValueCaptureProblems(
             'callsNamed / namedArgumentOf / body）',
 ];
 
-List<RegexCapture> _captures(ResolvedDartTree tree, String path) {
+List<RegexCapture> _captures(
+  ResolvedDartTree tree,
+  String path,
+  List<RegexClearance>? cleared,
+) {
   final _Program program = _Program(tree);
   final _Unit? main = program.load(path);
   if (main == null) throw StateError('读不到 $path');
@@ -248,14 +299,23 @@ List<RegexCapture> _captures(ResolvedDartTree tree, String path) {
     // 正则与文本都可能是所在函数的形参：逐个调用点绑定实参分别判，不把 A 处的正则
     // 与 B 处的文本拼在一起。
     final Set<String> patterns = <String>{};
+    final Set<String> evidence = <String>{};
+    final Set<String> clearance = <String>{};
     bool hit = false;
     bool value = false;
     bool proven = false;
     for (final _Bound bound in flow.callSiteBindings(at)) {
       final List<String>? ps = flow.patternsOf(re, bound);
-      if (ps != null && !ps.any(_mayHaveGroup)) continue;
-      final _Verdict? verdict = flow.dartVerdict(subject, bound);
-      if (verdict == null) continue;
+      if (ps != null && !ps.any(_mayHaveGroup)) {
+        clearance.add('正则不含捕获组：${ps.join(' | ')}');
+        continue;
+      }
+      final (_Verdict? verdict, String why) = flow.dartEvidence(subject, bound);
+      if (verdict == null) {
+        clearance.add(why);
+        continue;
+      }
+      evidence.add(why);
       hit = true;
       proven = proven || verdict == _Verdict.proven;
       final List<String> known = <String>[
@@ -265,12 +325,22 @@ List<RegexCapture> _captures(ResolvedDartTree tree, String path) {
       patterns.addAll(known);
       value = value || known.any(capturesValue);
     }
-    if (!hit) continue;
+    final int line = main.cu.lineInfo.getLocation(at.offset).lineNumber;
+    if (!hit) {
+      cleared?.add((
+        line: line,
+        evidence: clearance.isEmpty
+            ? '没有调用点绑定（入口没被调用）'
+            : (clearance.toList()..sort()).join('；'),
+      ));
+      continue;
+    }
     out.add((
-      line: main.cu.lineInfo.getLocation(at.offset).lineNumber,
+      line: line,
       patterns: patterns.toList(),
       valueCapture: value,
       proven: proven,
+      evidence: (evidence.toList()..sort()).join('；'),
     ));
   }
   return out;
@@ -371,10 +441,10 @@ const Set<String> _reads = <String>{
   'readAsBytes',
 };
 
-/// 文本按 Dart 源码算的理由（[_Flow.dartVerdict]）。
+/// 文本按 Dart 源码算的理由（[_Flow.dartEvidence]）。
 enum _Verdict { proven, undetermined }
 
-/// [_Flow.dartVerdict] 的追踪状态。
+/// [_Flow.dartEvidence] 的追踪状态。
 class _Origin {
   final Set<String> paths = <String>{};
   final Set<(AstNode, int, bool)> seen = <(AstNode, int, bool)>{};
@@ -1735,17 +1805,34 @@ class _Flow {
   /// [subject] 按 Dart 源码文本算的理由（判法见文件头）：追到了 `.dart` 路径为
   /// [_Verdict.proven]；经过来源未知的形参、或读文件的路径看不出扩展名为
   /// [_Verdict.undetermined]；不是 Dart 为 null。
-  _Verdict? dartVerdict(Expression subject, _Bound bound) {
+  ///
+  /// 连同证据返回：已证明时是追到的 `.dart` 路径 / 过滤扩展名，判不了时是原因，非 Dart 时是
+  /// 按扩展名过滤出的扩展名、追到的非 Dart 路径，或「纯内存字符串」。
+  (_Verdict?, String) dartEvidence(Expression subject, _Bound bound) {
     final _Origin o = _Origin();
     _source(subject, bound, 0, o);
-    if (o.paths.any(_dartPath.hasMatch) || o.filterExts.contains('.dart')) {
-      return _Verdict.proven;
+    final List<String> dart = <String>[
+      ...o.paths.where(_dartPath.hasMatch),
+      if (o.filterExts.contains('.dart')) '列目录按扩展名过滤 .dart',
+    ]..sort();
+    if (dart.isNotEmpty) {
+      return (_Verdict.proven, '已证明 Dart：${dart.join(', ')}');
     }
-    if (o.unknown) return _Verdict.undetermined;
-    if (o.filterExts.isNotEmpty || o.paths.any(_otherPath.hasMatch)) {
-      return null;
+    if (o.unknown) {
+      return (_Verdict.undetermined, '来源判不了：经过来源未知的形参');
     }
-    return o.opaque ? _Verdict.undetermined : null;
+    if (o.filterExts.isNotEmpty) {
+      return (
+        null,
+        '非 Dart：列目录按扩展名过滤 ${(o.filterExts.toList()..sort()).join(', ')}',
+      );
+    }
+    final List<String> other = o.paths.where(_otherPath.hasMatch).toList()
+      ..sort();
+    if (other.isNotEmpty) return (null, '非 Dart：路径 ${other.join(', ')}');
+    return o.opaque
+        ? (_Verdict.undetermined, '来源判不了：读了文件或调了追不进去的函数，看不出扩展名')
+        : (null, '非 Dart：纯内存字符串（没有读文件、没有追不进去的调用）');
   }
 
   /// 按「文本」追 [n] 的来源：读文件的调用记下路径（[_path]）并记为 opaque；追得进去的

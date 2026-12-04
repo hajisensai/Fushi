@@ -976,27 +976,38 @@ Future<String> snapshot(Runner git) async {
   });
 
   test('判据自检：列目录再按扩展名过滤，元素的扩展名取过滤条件里的字面量', () async {
-    Future<List<RegexCapture>> scan(String filter) =>
-        dartSourceRegexCapturesIn(<String, String>{
-          'test/a/a_test.dart':
-              "import 'dart:io';\n"
-              'void main() {\n'
-              '  final List<File> fs = Directory(\'x\')\n'
-              '      .listSync(recursive: true)\n'
-              '      .whereType<File>()\n'
-              '      .where((File f) => $filter)\n'
-              '      .toList()\n'
-              '    ..sort((File a, File b) => a.path.compareTo(b.path));\n'
-              '  for (final File p in fs) {\n'
-              "    for (final RegExpMatch m in RegExp(r'^\\+\\+\\+ b/(\\S+)')\n"
-              '        .allMatches(p.readAsStringSync())) {\n'
-              '      print(m.group(1));\n'
-              '    }\n'
-              '  }\n'
-              '}\n',
-        }, 'test/a/a_test.dart');
-    // 名单外的扩展名（`.patch`）也定成非 Dart：扩展名来自过滤条件，不看名单。
-    expect(await scan("f.path.endsWith('.patch')"), isEmpty);
+    Future<List<RegexCapture>> scan(
+      String filter, [
+      List<RegexClearance>? cleared,
+    ]) => dartSourceRegexCapturesIn(
+      <String, String>{
+        'test/a/a_test.dart':
+            "import 'dart:io';\n"
+            'void main() {\n'
+            '  final List<File> fs = Directory(\'x\')\n'
+            '      .listSync(recursive: true)\n'
+            '      .whereType<File>()\n'
+            '      .where((File f) => $filter)\n'
+            '      .toList()\n'
+            '    ..sort((File a, File b) => a.path.compareTo(b.path));\n'
+            '  for (final File p in fs) {\n'
+            "    for (final RegExpMatch m in RegExp(r'^\\+\\+\\+ b/(\\S+)')\n"
+            '        .allMatches(p.readAsStringSync())) {\n'
+            '      print(m.group(1));\n'
+            '    }\n'
+            '  }\n'
+            '}\n',
+      },
+      'test/a/a_test.dart',
+      cleared: cleared,
+    );
+    // 名单外的扩展名（`.patch`）也定成非 Dart：扩展名来自过滤条件，不看名单。不算的那一处
+    // 连同证据输出，行号与算捕获时同一口径（regex_ledger_monotonic 逐处对证据）。
+    final List<RegexClearance> cleared = <RegexClearance>[];
+    expect(await scan("f.path.endsWith('.patch')", cleared), isEmpty);
+    expect(cleared, hasLength(1));
+    expect(cleared.single.line, 10);
+    expect(cleared.single.evidence, contains('列目录按扩展名过滤 .patch'));
     expect(
       await scan("f.path.endsWith('.diff') || f.path.endsWith('.PATCH')"),
       isEmpty,
@@ -1008,6 +1019,8 @@ Future<String> snapshot(Runner git) async {
     // `.dart` 即已证明是 Dart。
     final List<RegexCapture> dart = await scan("f.path.endsWith('_test.dart')");
     expect(dart.single.proven, isTrue);
+    expect(dart.single.line, 10);
+    expect(dart.single.evidence, contains('已证明 Dart'));
     expect(
       (await scan(
         "f.path.endsWith('.patch') || f.path.endsWith('.dart')",
@@ -1217,7 +1230,7 @@ Future<String> snapshot(Runner git) async {
       expect(attribute((1, 2), baseJudge: 3, headJudge: 1), hasLength(1));
     });
 
-    test('判据只许收紧：判据有改动就两版各扫，任何键上 HEAD 判据少数一处即红', () {
+    test('判据只许收紧：判据有改动就两版各扫，少数的捕获逐处对证据', () {
       const Map<String, String> judge = <String, String>{
         'fushi/test/helpers/dart_source_regex_scan.dart': 'a',
         'fushi/test/helpers/ast_receiver.dart': 'b',
@@ -1240,29 +1253,64 @@ Future<String> snapshot(Runner git) async {
         <String>['fushi/test/helpers/ast_receiver.dart'],
       );
 
+      // 逐处捕获（`文件:行`）比，少数的每一处都要在 HEAD 判据的证据清单里有同一处的证据。
       const Map<String, int> base = <String, int>{
-        'test/a.dart': 2,
-        'test/b.dart': 1,
+        'test/a.dart:10': 1,
+        'test/a.dart:20': 2,
+        'test/b.dart:5': 1,
       };
-      List<String> loosen(Map<String, int> head) =>
-          looseningProblems(table: '账本计数', baseJudge: base, headJudge: head);
-      // 变异：判据改宽、跳过 test/b.dart（HEAD 判据数不到它）→ 红。
-      expect(loosen(<String, int>{'test/a.dart': 2}), <Matcher>[
-        allOf(contains('test/b.dart'), contains('判据放宽')),
-      ]);
-      // 变异：判据少认一处（某个键少数）→ 红。
+      ({List<String> problems, List<String> released}) drop(
+        Map<String, int> head, [
+        Map<String, List<String>> cleared = const <String, List<String>>{},
+      ]) => dropEvidence(
+        baseCaptures: base,
+        headCaptures: head,
+        headCleared: cleared,
+      );
+      // 判据变准：test/b.dart:5 判成非 Dart，证据定位到同一处 → 放行，证据打印出来。
+      final ({List<String> problems, List<String> released}) precise = drop(
+        <String, int>{'test/a.dart:10': 1, 'test/a.dart:20': 2},
+        <String, List<String>>{
+          'test/b.dart:5': <String>['非 Dart：列目录按扩展名过滤 .patch'],
+        },
+      );
+      expect(precise.problems, isEmpty);
+      expect(precise.released.single, contains('.patch'));
+      // 变异：判据改宽、跳过 test/b.dart（没有证据）→ 红。
       expect(
-        loosen(<String, int>{'test/a.dart': 1, 'test/b.dart': 1}),
+        drop(<String, int>{'test/a.dart:10': 1, 'test/a.dart:20': 2}).problems,
+        <Matcher>[allOf(contains('test/b.dart:5'), contains('判据放宽'))],
+      );
+      // 变异：误判成非 Dart，但证据对不上同一处捕获（行号错开 / 别的文件）→ 红。
+      expect(
+        drop(
+          <String, int>{'test/a.dart:10': 1, 'test/a.dart:20': 2},
+          <String, List<String>>{
+            'test/b.dart:6': <String>['非 Dart：纯内存字符串'],
+            'test/a.dart:5': <String>['非 Dart：纯内存字符串'],
+          },
+        ).problems,
         hasLength(1),
       );
-      // 收紧（多数）或不变 → 不红；多出来的新键也不算放宽。
-      expect(loosen(base), isEmpty);
+      // 同一行少数两处只有一条证据 → 红（按处数对，不按行放行）。
       expect(
-        loosen(<String, int>{
-          'test/a.dart': 3,
-          'test/b.dart': 1,
-          'test/c.dart': 1,
-        }),
+        drop(
+          <String, int>{'test/a.dart:10': 1, 'test/b.dart:5': 1},
+          <String, List<String>>{
+            'test/a.dart:20': <String>['正则不含捕获组：x'],
+          },
+        ).problems,
+        <Matcher>[contains('test/a.dart:20')],
+      );
+      // 收紧（多数）或不变 → 不红，也没有要放行的。
+      expect(drop(base).problems, isEmpty);
+      expect(drop(base).released, isEmpty);
+      expect(
+        drop(<String, int>{
+          ...base,
+          'test/a.dart:10': 2,
+          'test/c.dart:1': 1,
+        }).problems,
         isEmpty,
       );
     });
@@ -1287,6 +1335,7 @@ Future<String> snapshot(Runner git) async {
         staleJudgeProblem(
           closure['fushi/test/helpers/dart_source_regex_scan.dart']!,
           label: 'HEAD',
+          evidence: true,
         ),
         isNull,
       );
