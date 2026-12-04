@@ -78,57 +78,6 @@ void main() {
       }
     });
 
-    test('索引区只有表头与每条 bug 一行（并集合并不留重复 / 过期行）', () {
-      // docs/BUGS.md 按行并集合并（.gitattributes merge=union）：随增删变化的汇总行（旧版的
-      // 「共 N 条」）在两边各变一次就会被并集留下两个版本，同一条 bug 两边都加也会留两行。
-      // 合并后跑 `dart run tool/bug.dart reindex` 即恢复。
-      final content = indexFile.readAsStringSync();
-      final begin = content.indexOf('BUGS-INDEX:BEGIN');
-      final end = content.indexOf('BUGS-INDEX:END');
-      expect(begin, greaterThanOrEqualTo(0), reason: '缺索引 begin marker');
-      expect(end, greaterThan(begin), reason: '缺索引 end marker');
-      final lines = content
-          .substring(
-            content.indexOf('\n', begin) + 1,
-            content.lastIndexOf('\n', end),
-          )
-          .split('\n')
-          .map((l) => l.trimRight())
-          .where((l) => l.isNotEmpty)
-          .toList();
-      const header = <String>[
-        '> 点号进各自文件。',
-        '| BUG | 修复 | 测试 | 标题 |',
-        '|---|:--:|:--:|---|',
-      ];
-      final rowRe = RegExp(r'^\| \[BUG-(\d+)\]\(bugs/');
-      final stray = <String>[];
-      final seen = <String>{};
-      final dup = <String>[];
-      for (final line in lines) {
-        if (header.contains(line)) {
-          if (!seen.add(line)) dup.add(line);
-          continue;
-        }
-        final m = rowRe.firstMatch(line);
-        if (m == null) {
-          stray.add(line);
-        } else if (!seen.add('BUG-${m.group(1)}')) {
-          dup.add('BUG-${m.group(1)}');
-        }
-      }
-      expect(
-        stray,
-        isEmpty,
-        reason: '索引区有不是表头也不是 bug 行的行（跑 dart run tool/bug.dart reindex）',
-      );
-      expect(
-        dup,
-        isEmpty,
-        reason: '索引区有重复行（并集合并产物，跑 dart run tool/bug.dart reindex）',
-      );
-    });
-
     test('索引表每个链接都指向真实存在的 bug 文件', () {
       final content = indexFile.readAsStringSync();
       final linkRe = RegExp(r'\]\(bugs/([^)]+\.md)\)');

@@ -3223,7 +3223,6 @@
   "download_task_import_blocked_archive_password": "壓縮包有密碼：重新匯入並輸入密碼",
   "download_task_import_blocked_archive_tool_missing": "解壓這個壓縮包需要 7-Zip 命令行工具，本機未安裝",
   "download_task_import_blocked_archive_volumes": "分卷壓縮檔不齊全：要從第一卷（.001）匯入，其餘各卷放在同一個資料夾內",
-  "download_task_import_blocked_document_unreadable": "The file couldn't be opened (damaged, encrypted, or has no pages). Retrying won't help.",
   "download_task_kind_all": "全部類型",
   "download_task_kind_filter": "按類型篩選",
   "download_task_kind_label": "類型",

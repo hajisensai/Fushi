@@ -3223,7 +3223,6 @@
   "download_task_import_blocked_archive_password": "L'archive est protégée par un mot de passe. Importez-la à nouveau et saisissez le mot de passe.",
   "download_task_import_blocked_archive_tool_missing": "L'extraction de cette archive nécessite l'outil en ligne de commande 7-Zip, qui n'est pas installé",
   "download_task_import_blocked_archive_volumes": "L'archive fractionnée est incomplète : importez-la à partir du premier volume (.001) et gardez tous les volumes dans le même dossier",
-  "download_task_import_blocked_document_unreadable": "The file couldn't be opened (damaged, encrypted, or has no pages). Retrying won't help.",
   "download_task_kind_all": "Tous les types",
   "download_task_kind_filter": "Filtrer par type",
   "download_task_kind_label": "Type",

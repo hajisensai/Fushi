@@ -1022,7 +1022,7 @@ class EmbeddedTorrentHost {
   ///   **绝不 pause 未完成的种子**（那才是真的掐死下载）。
   ///
   /// 老 DLL 没有新原语时整体降级为不动作（宁可上传也不掐下载），只记一次日志。
-  /// 每个维护节拍（`EmbeddedTorrentMaintenanceTicker`）调用一次；仅状态变化时下发 FFI。异常静默吞。
+  /// 每个维护时钟节拍（[runMaintenance]）调用一次；仅状态变化时下发 FFI。异常静默吞。
   /// 返回本轮实际改变的对象数（会话开关算 1，每个种子算 1）。
   int sweepUploadPolicy() {
     try {

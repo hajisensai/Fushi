@@ -3223,7 +3223,6 @@
   "download_task_import_blocked_archive_password": "El archivo comprimido está protegido con contraseña. Vuelve a importarlo e introduce la contraseña.",
   "download_task_import_blocked_archive_tool_missing": "Extraer este archivo comprimido requiere la herramienta de línea de comandos 7-Zip, que no está instalada",
   "download_task_import_blocked_archive_volumes": "El archivo comprimido dividido está incompleto: impórtalo desde el primer volumen (.001) y conserva todos los volúmenes en la misma carpeta",
-  "download_task_import_blocked_document_unreadable": "The file couldn't be opened (damaged, encrypted, or has no pages). Retrying won't help.",
   "download_task_kind_all": "Todos los tipos",
   "download_task_kind_filter": "Filtrar por tipo",
   "download_task_kind_label": "Tipo",

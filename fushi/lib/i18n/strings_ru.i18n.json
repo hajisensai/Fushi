@@ -3223,7 +3223,6 @@
   "download_task_import_blocked_archive_password": "Архив защищён паролем. Импортируйте его снова и введите пароль.",
   "download_task_import_blocked_archive_tool_missing": "Для распаковки этого архива нужна утилита командной строки 7-Zip, которая не установлена",
   "download_task_import_blocked_archive_volumes": "Многотомный архив неполон: импортируйте его с первого тома (.001) и держите все тома в одной папке",
-  "download_task_import_blocked_document_unreadable": "The file couldn't be opened (damaged, encrypted, or has no pages). Retrying won't help.",
   "download_task_kind_all": "Все типы",
   "download_task_kind_filter": "Фильтр по типу",
   "download_task_kind_label": "Тип",

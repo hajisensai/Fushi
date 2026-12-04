@@ -3223,7 +3223,6 @@
   "download_task_import_blocked_archive_password": "Arsip dilindungi kata sandi. Impor lagi dan masukkan kata sandinya.",
   "download_task_import_blocked_archive_tool_missing": "Mengekstrak arsip ini memerlukan alat baris perintah 7-Zip, yang belum terpasang",
   "download_task_import_blocked_archive_volumes": "Arsip terpisah tidak lengkap: impor dari volume pertama (.001) dan simpan semua volume di folder yang sama",
-  "download_task_import_blocked_document_unreadable": "The file couldn't be opened (damaged, encrypted, or has no pages). Retrying won't help.",
   "download_task_kind_all": "Semua jenis",
   "download_task_kind_filter": "Filter menurut jenis",
   "download_task_kind_label": "Jenis",
