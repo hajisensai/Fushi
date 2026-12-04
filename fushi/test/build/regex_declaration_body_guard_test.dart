@@ -1256,11 +1256,11 @@ Future<String> snapshot(Runner git) async {
       // 被扫的树（本脚本核验证据时读的原文）。
       const Map<String, String> tree = <String, String>{
         'test/a.dart':
-            "void main() {\n"
+            'void main() {\n'
             "  final fs = Directory('x').listSync().where((f) => f.path.endsWith('.patch'));\n"
             "  RegExp(r'^ab+c').firstMatch(t);\n"
             "  final css = 'theme.css';\n"
-            "}\n",
+            '}\n',
       };
       String? source(String file) => tree[file];
       CaptureClass c(int rank, [List<String> ps = const <String>[]]) =>
