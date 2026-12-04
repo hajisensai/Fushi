@@ -1463,6 +1463,14 @@ void main() {
             '\$psi.Arguments = "config alias.x !x"',
         "\$p = (New-Object System.Diagnostics.ProcessStartInfo 'git', 'status')",
         "Invoke-Checked -Executable git -Arguments @('config', 'alias.x', '!x')",
+        // 程序位置上带目录的 git 和裸 git 一样红，不看后面的参数形状。
+        r"Start-Process 'C:\Program Files\Git\bin\git.exe' -ArgumentList 'x'",
+        r'Start-Process -FilePath "C:\Git\bin\git.exe" -Wait',
+        r"$psi = New-Object System.Diagnostics.ProcessStartInfo 'C:\Git\bin\git.exe'",
+        r'New-Object -TypeName System.Diagnostics.ProcessStartInfo '
+            r"-ArgumentList 'C:\Git\bin\git.exe'",
+        // 没登记进 _psPathCommands 的命令收下 git 程序名：红。
+        r'$x = Get-ChildItem git',
       ]) {
         expect(problemsOf(src, path: 'x.ps1'), isNotEmpty, reason: src);
       }
@@ -1478,6 +1486,9 @@ void main() {
         "\$psi.FileName = 'git'\n\$psi.Arguments = 'status'",
         '\$v = (git rev-parse HEAD)',
         '& git -C \$d status',
+        // 不在程序位置上、后面也不像 git 参数的带目录路径。
+        r"Write-Output 'C:\Git\bin\git.exe'",
+        r"Copy-Item 'C:\Git\bin\git.exe' $dest",
       ]) {
         expect(problemsOf(src, path: 'x.ps1'), isEmpty, reason: src);
       }
@@ -2104,6 +2115,21 @@ void main() {
         "'dart fushi/tool/i18n_merge_driver.dart %O %A %B']);",
       );
       expect(changed.commands.keys, <String>['merge.fushi-i18n-json.driver']);
+    });
+  });
+
+  test('PowerShell 路径类命令是封闭登记：只减不增、每条有理由', () {
+    expect(
+      _psPathCommands.length,
+      _psPathCommandCeiling,
+      reason:
+          '_psPathCommands 有 ${_psPathCommands.length} 条，上限 '
+          '_psPathCommandCeiling = $_psPathCommandCeiling：删了登记就把上限调到现状；'
+          '新增要经集成方同意，同一 PR 调高上限并写理由（优先改调用方的写法）',
+    );
+    _psPathCommands.forEach((String name, String why) {
+      expect(name, name.toLowerCase(), reason: '$name 要写成小写');
+      expect(why.trim(), isNotEmpty, reason: '$name 没写登记理由');
     });
   });
 
@@ -4857,9 +4883,16 @@ void _scanShellLine(String line, int start, String src, GitConfigScan scan) {
   }
 
   for (int gitAt = 0; gitAt < words.length; gitAt++) {
-    if (!_gitWord.hasMatch(words[gitAt].text) &&
-        !(_commandPosition(words, gitAt) &&
-            _gitCommandWord.hasMatch(words[gitAt].text))) {
+    // 带目录的程序名只在命令位置（程序位置）上当 git；在别的命令的实参位置上
+    // 只认裸的 `git`（`Invoke-Checked git @(…)`），`Copy-Item 'C:\…\git.exe' $d`
+    // 是文件路径（[_gitHeadCounts] 同一条原则）。
+    final String w = words[gitAt].text;
+    final bool program =
+        _gitWord.hasMatch(w) &&
+        (_commandPosition(words, gitAt) ||
+            RegExp('^$_gitBareName\$').hasMatch(w));
+    if (!program &&
+        !(_commandPosition(words, gitAt) && _gitCommandWord.hasMatch(w))) {
       continue;
     }
     int j = gitAt + 1;
@@ -6378,14 +6411,16 @@ void _scanPsGitConsumers(String src, GitConfigScan scan) {
     final String word = cmd.group(1)!;
     // 表达式模式（`$x -eq 'git'`、`foreach ($t in 'git', …)`）：不是命令的实参。
     if (!RegExp(r'^[A-Za-z][\w.-]*$').hasMatch(word)) continue;
-    if (_psPathCommands.contains(word.toLowerCase())) continue;
+    if (_psPathCommands.containsKey(word.toLowerCase())) continue;
     final Match? after = RegExp(r'[ \t]*').matchAsPrefix(src, e);
     if (src.startsWith('@(', after!.end)) continue;
-    // 带目录的只是路径（`Join-Path $env:LOCALAPPDATA 'Programs/Git'`）：后面紧跟
-    // 像 git 参数的字面量（逗号列表里的下一个、或空格隔开的下一个）才算
-    // （与 [_gitHeadCounts] 同一条收窄）。
+    // 带目录的不在程序位置上时只是路径（`Join-Path $env:LOCALAPPDATA
+    // 'Programs/Git'`）：后面紧跟像 git 参数的字面量（逗号列表里的下一个、或空格
+    // 隔开的下一个）才算（与 [_gitHeadCounts] 同一条收窄）。在程序位置上
+    // （[_psProgramPosition]）带不带目录都是 git，不看后面。
     if (!_bareGitLiteral(src.substring(s, e)) &&
         RegExp('^[\'"]').hasMatch(src.substring(s, e)) &&
+        !_psProgramPosition(src, word, cmd.end, s) &&
         !_psNextShaped(src, e)) {
       continue;
     }
@@ -6398,12 +6433,56 @@ void _scanPsGitConsumers(String src, GitConfigScan scan) {
   }
 }
 
-/// 只把实参当名字 / 路径用、不起进程、也收不下参数表的 PowerShell 命令（小写）：
-/// git 程序名交给它们不是交出一条命令行（[_scanPsGitConsumers]）。
-const Set<String> _psPathCommands = <String>{
-  'get-command', 'gcm', 'join-path', 'split-path', 'test-path', //
-  'resolve-path',
+/// 只把实参当名字 / 路径用、不起进程、也收不下参数表的 PowerShell 命令（小写
+/// 命令名 → 理由）：git 程序名交给它们不是交出一条命令行（[_scanPsGitConsumers]）。
+///
+/// 封闭登记、只减不增，与 [_gitCommandLineWrappers] 同一套规矩：条数等于
+/// [_psPathCommandCeiling]（测试「PowerShell 路径类命令是封闭登记」断言）。每条
+/// 写明为什么它不起进程、收不下参数表。**新增要经集成方同意**，在同一 PR 里调高
+/// 上限并写理由；删掉一条要把上限调低。优先改调用方的写法，不往这里加。
+const Map<String, String> _psPathCommands = <String, String>{
+  'get-command':
+      '只查找命令、返回 CommandInfo（tool/git_bash.ps1、worker_setup.ps1 找 Git for '
+      'Windows 的安装目录），不起进程；结果的 .Source 再拿去起进程时是变量，'
+      '照常按变量判',
+  'gcm': 'Get-Command 的内置别名，同上',
+  'join-path': '只拼路径字符串（Join-Path \$base \'Git\' 是安装目录），不起进程',
+  'split-path': '只拆路径字符串，不起进程',
+  'test-path': '只判断路径是否存在，不起进程',
+  'resolve-path': '只把路径解析成绝对路径，不起进程',
 };
+
+/// [_psPathCommands] 的条数上限（= 现有条数）。
+const int _psPathCommandCeiling = 6;
+
+/// PowerShell 命令模式里，命令 [word]（第一个词在 [cmdEnd] 结束）的实参从 [at]
+/// 起是不是程序位置：`Start-Process` / `start` / `saps` 的 `-FilePath` 值或第一个
+/// 位置参数，`New-Object … ProcessStartInfo` 的第一个构造参数（类型名后面紧跟的，
+/// 或 `-ArgumentList` 的第一个元素），以及任何命令的 `-FilePath` / `-FileName` 值。
+/// 程序位置上的带目录 git（`'C:\…\git.exe'`）和裸 git 一样判红，不看后面的参数
+/// 形状。
+bool _psProgramPosition(String src, String word, int cmdEnd, int at) {
+  final String between = src.substring(cmdEnd, at);
+  if (RegExp(
+    r'-(?:FilePath|FileName)\s*:?\s*$',
+    caseSensitive: false,
+  ).hasMatch(between)) {
+    return true;
+  }
+  final String w = word.toLowerCase();
+  if ((w == 'start-process' || w == 'start' || w == 'saps') &&
+      between.trim().isEmpty) {
+    return true;
+  }
+  if (w == 'new-object' &&
+      RegExp(
+        r'ProcessStartInfo\s+(?:-ArgumentList\s+)?$',
+        caseSensitive: false,
+      ).hasMatch(between)) {
+    return true;
+  }
+  return false;
+}
 
 /// PowerShell 命令模式里 [end] 之后紧跟的下一个实参（逗号列表里的下一个，或
 /// 空格隔开的下一个）是像 git 参数的字符串字面量（[_gitArgShaped]）。
