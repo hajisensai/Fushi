@@ -469,7 +469,7 @@ void main() {
       File(src).copySync(path);
       await db.customStatement(
         'UPDATE music_tracks SET path = ? WHERE track_uid = ?',
-        <Object?>[path, 't1'],
+        <Object?>[rootRegistry.toStored(path).encode(), 't1'],
       );
       await service().scrapeTrack('t1');
       final MusicTagWriteback wb = MusicTagWriteback(

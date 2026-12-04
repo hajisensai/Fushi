@@ -1,4 +1,3 @@
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:drift/drift.dart' show Table, TableInfo, Variable;
@@ -185,7 +184,11 @@ void main() {
     await db.customUpdate(
       'UPDATE audiobooks SET audio_paths_json = ?1 WHERE book_key = ?2',
       variables: <Variable<Object>>[
-        Variable<String>(jsonEncode(abBefore)),
+        Variable<String>(
+          StoredPathListConverter.encode(<StoredPathElement>[
+            for (final String path in abBefore) rootRegistry.toStored(path),
+          ]),
+        ),
         Variable<String>(bookKey),
       ],
       updates: <TableInfo<Table, Object?>>{db.audiobooks},

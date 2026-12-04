@@ -37,10 +37,19 @@
 
 <!-- BUGS-INDEX:BEGIN（自动生成，勿手改；改完跑 `dart run tool/bug.dart reindex`）-->
 
-> 共 5098 条。点号进各自文件。
+> 共 5107 条。点号进各自文件。
 
 | BUG | 修复 | 测试 | 标题 |
 |---|:--:|:--:|---|
+| [BUG-5851](bugs/BUG-5851-overlay-mine-sentence-bridge-never-reaches-repo.md) | 🚧 | 🚧 | overlay-mine-sentence-bridge-never-reaches-repo |
+| [BUG-5850](bugs/BUG-5850-galgame-scrape-dialog-use-does-not-close.md) | 🚧 | 🚧 | galgame-scrape-dialog-use-does-not-close |
+| [BUG-5849](bugs/BUG-5849-beforeopen-long-lived-subscriptions-trapped-in-drift-open-zone.md) | 🚧 | ✅ | beforeopen-long-lived-subscriptions-trapped-in-drift-open-zone |
+| [BUG-5847](bugs/BUG-5847-stored-path-join-mixed-separators-windows-forward-slash-root.md) | ✅ | ✅ | stored-path-join-mixed-separators-windows-forward-slash-root |
+| [BUG-5846](bugs/BUG-5846-develop-tip-ci-test-reds-outside-batch3.md) | 🚧 | 🚧 | develop-tip-ci-test-reds-outside-batch3 |
+| [BUG-5845](bugs/BUG-5845-home-dashboard-continue-logo-tile-test-timeout.md) | 🚧 | 🚧 | home-dashboard-continue-logo-tile-test-timeout |
+| [BUG-5844](bugs/BUG-5844-develop-source-guards-drifted-stale-anchors.md) | 🚧 | 🚧 | develop-source-guards-drifted-stale-anchors |
+| [BUG-5843](bugs/BUG-5843-video-remote-default-subtitle-catch-narrowed-to-exception.md) | 🚧 | 🚧 | video-remote-default-subtitle-catch-narrowed-to-exception |
+| [BUG-5842](bugs/BUG-5842-video-page-stale-remote-episode-failure-test-hangs.md) | 🚧 | 🚧 | video-page-stale-remote-episode-failure-test-hangs |
 | [BUG-5841](bugs/BUG-5841-backup-merge-manga-chapter-states-no-landing-broadcast.md) | 🚧 | 🚧 | backup-merge-manga-chapter-states-no-landing-broadcast |
 | [BUG-5840](bugs/BUG-5840-subtitle-selection-two-typed-codecs.md) | 🚧 | 🚧 | subtitle-selection-two-typed-codecs |
 | [BUG-5837](bugs/BUG-5837-server-audiobook-prune-test-persist-dir.md) | ✅ | ✅ | 服务端有声书对账用例仍按「对账直接删持久目录」断言（managed-ledger 合入后红） |
@@ -86,7 +95,7 @@
 | [BUG-5793](bugs/BUG-5793-v183-s01-ddl-breaks-minimal-ladder-fixtures.md) | 🚧 | 🚧 | v183-s01-ddl-breaks-minimal-ladder-fixtures |
 | [BUG-5792](bugs/BUG-5792-unbounded-sql-in-lists.md) | 🚧 | 🚧 | unbounded-sql-in-lists |
 | [BUG-5791](bugs/BUG-5791-remote-analyze-red-verdict-lost.md) | ✅ | ✅ | 远端跑的 analyze 有 issue 时，结论行「N issues found.」传不回来 |
-| [BUG-5790](bugs/BUG-5790-old-ladder-migration-tests-cannot-cross-v183.md) | 🚧 | 🚧 | old-ladder-migration-tests-cannot-cross-v183 |
+| [BUG-5790](bugs/BUG-5790-old-ladder-migration-tests-cannot-cross-v183.md) | ✅ | ✅ | old-ladder-migration-tests-cannot-cross-v183 |
 | [BUG-5789](bugs/BUG-5789-hook-block-downgraded-by-old-ref-setup.md) | ✅ | ✅ | 停在 BUG-5749 修复前提交上的 worktree 跑 setup，会把全机共用的 git 钩子块降级回不清 GIT_DIR 的旧版 |
 | [BUG-5788](bugs/BUG-5788-e5-enrichment-handlers-stored-path.md) | ✅ | ✅ | e5-enrichment-handlers-stored-path |
 | [BUG-5787](bugs/BUG-5787-analyze-split-part-many-roots.md) | ✅ | ✅ | 拆分 analyze 的一份带几十条路径：每条路径各编一遍 fushi_lints 插件、各开一个分析驱动，空等二十多分钟后撞 16 GB 上限 |

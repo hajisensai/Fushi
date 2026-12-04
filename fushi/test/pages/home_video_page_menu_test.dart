@@ -35,6 +35,7 @@ import 'package:fushi/src/media/video/cover_ui/video_frame_cover_picker.dart';
 import 'package:fushi/src/media/tags/tag_picker_sheet.dart';
 import 'package:fushi/src/media/video/video_library_section.dart';
 import 'package:fushi_engine/sync/deletion_propagation.dart';
+import 'package:fushi_engine/foundation/managed_file_keeper.dart';
 import 'package:fushi_engine/media/video/video_storage.dart';
 import 'package:fushi_engine/media/video/video_subtitle_source.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
@@ -58,6 +59,7 @@ import '../helpers/shell_tab.dart';
 import '../helpers/test_platform_services.dart';
 import '../helpers/video_header_more.dart';
 import '../helpers/shortcut_scope.dart';
+import '../helpers/managed_file_reclaim.dart';
 import '../helpers/pump_real_until.dart';
 import '../helpers/video_progress_fields.dart';
 
@@ -321,23 +323,36 @@ void main() {
     );
   }
 
+  /// 第 3 批 D3：封面 / 导入字幕副本是受管文件，删行触发器释放账本引用、由唯一回收器
+  /// [ManagedFileKeeper] 删；删除链自己只打扫按视频路径派生的缓存（内嵌字幕抽取缓存）。
+  /// 这里每轮让回收器跑一整轮（生产上它由表更新唤醒；套件里不起它的定时器 / 表订阅），
+  /// 直到 [isDone]。
   Future<void> waitForAsyncCleanup(
     WidgetTester tester,
+    ManagedFileKeeper reclaim,
     bool Function() isDone,
   ) async {
-    // TODO-1383：轮询「页面卸载后的异步资产回收（跨临时目录删若干文件）」完成。原 2s
-    // 上界在并发全量 flutter test（8 个 isolate 抢盘 IO + CPU 时间片）下不够——回收本身
-    // 会完成，只是拿不到足够 wall-clock 片，2s 内没删完 → 后续 existsSync 断言误红。放宽
-    // 到 30s 纯属等待上界（isDone 一真即刻退出，通过路径零变慢），不弱化任何断言；若回收
-    // 真的永不完成（真 bug）仍会在更宽上界后照样失败。
-    await pumpRealUntil(
-      tester,
-      isDone,
-      what: '回收跑完',
-      timeout: const Duration(seconds: 30),
-      realStep: const Duration(milliseconds: 20),
-      pumpStep: const Duration(milliseconds: 20),
-    );
+    // TODO-1383：轮询「删除链尾活 + 回收器」跑完（跨临时目录删若干文件）。原 2s 上界在
+    // 并发全量 flutter test（8 个 isolate 抢盘 IO + CPU 时间片）下不够——回收本身会完成，
+    // 只是拿不到足够 wall-clock 片。30s 纯属等待上界（isDone 一真即刻退出，通过路径零
+    // 变慢），不弱化任何断言；若回收真的永不完成（真 bug）仍会在更宽上界后照样失败。
+    // 回收器删文件前会清整张图片缓存（生产的 releaseImageCacheBeforeDelete：Windows 上
+    // 解码器持有文件句柄），墙上仍在的封面随即重新解码。那次解码在 fake-async 里起、要真实
+    // 事件循环才落定；不等它落定就结束用例，解码缓冲在进程里一直映射着那张封面文件，后面
+    // 的用例删不掉它（Windows errno 32）。所以「跑完」= 断言的回收完成且没有在途解码。
+    bool settled() =>
+        isDone() && PaintingBinding.instance.imageCache.pendingImageCount == 0;
+    final Stopwatch watch = Stopwatch()..start();
+    while (!settled()) {
+      if (watch.elapsed > const Duration(seconds: 30)) {
+        fail('回收跑完: not reached within 0:00:30.000000');
+      }
+      await tester.runAsync(() async {
+        await reclaim.runPass();
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+      });
+      await tester.pump(const Duration(milliseconds: 20));
+    }
     await tester.pumpAndSettle();
   }
 
@@ -1413,6 +1428,10 @@ void main() {
     WidgetTester tester,
   ) async {
     resetAppOwnedVideoAssetDirs();
+    final ManagedFileKeeper reclaim = installManagedFileReclaim(
+      db,
+      documents: pathProviderDir.path,
+    );
     final deleted = await seedVideoWithAssets(
       bookUid: 'video/1',
       title: 'Episode One',
@@ -1458,6 +1477,7 @@ void main() {
     await tester.pumpAndSettle();
     await waitForAsyncCleanup(
       tester,
+      reclaim,
       () =>
           !deleted.cover.existsSync() &&
           !deleted.subtitle.existsSync() &&
@@ -1482,6 +1502,10 @@ void main() {
 
   testWidgets('批量删除只回收选中视频资产且保留其他视频仍引用的字幕', (WidgetTester tester) async {
     resetAppOwnedVideoAssetDirs();
+    final ManagedFileKeeper reclaim = installManagedFileReclaim(
+      db,
+      documents: pathProviderDir.path,
+    );
     final File sharedSubtitle = writeAppOwnedAsset(
       dirName: VideoStorage.subtitlesDirName,
       fileName: 'shared.srt',
@@ -1542,6 +1566,7 @@ void main() {
     await finishBatchDelete(tester);
     await waitForAsyncCleanup(
       tester,
+      reclaim,
       () =>
           !selectedOne.cover.existsSync() &&
           !selectedTwo.cover.existsSync() &&
@@ -1572,6 +1597,10 @@ void main() {
 
   testWidgets('批量删除 DB 后页面卸载仍会回收 app-owned 视频资产', (WidgetTester tester) async {
     resetAppOwnedVideoAssetDirs();
+    final ManagedFileKeeper reclaim = installManagedFileReclaim(
+      db,
+      documents: pathProviderDir.path,
+    );
     final selectedOne = await seedVideoWithAssets(
       bookUid: 'video/1',
       title: 'Episode One',
@@ -1641,6 +1670,7 @@ void main() {
     repo.allowDeleteReturn.complete();
     await waitForAsyncCleanup(
       tester,
+      reclaim,
       () =>
           !selectedOne.cover.existsSync() &&
           !selectedOne.subtitle.existsSync() &&

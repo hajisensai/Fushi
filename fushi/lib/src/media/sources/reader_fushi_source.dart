@@ -1213,10 +1213,14 @@ class ReaderFushiSource extends ReaderMediaSource {
         // 不在这里删：它们是删掉的那些行的受管文件（`epub_books.extract_dir` 带账本声明，
         // 持久目录按书键派生登记，第 3 批 D3 / BUG-5825），删行的触发器已释放引用，由
         // 唯一回收器 `ManagedFileKeeper` 删（目录被占用时记失败、下轮再试，不翻转删除
-        // 结果）。这里只删按解压路径命名、落在 support 根的派生插图表缓存。
+        // 结果）。这里只删按解压路径命名、落在 support 根的派生插图表缓存，以及在线漫画
+        // 落在下载根（不是受管根，账本不回收）里的书目录。
         if (bookRow != null && !keepFiles) {
           await deleteEpubImageIndexCache(
             rootRegistry.localPathOrEmpty(bookRow.extractDir),
+          );
+          await OnlineMangaLibraryService.deleteDownloadedBookDirectory(
+            bookRow,
           );
         }
         // v155：条目附加图（横版背景 / logo）行已随 deleteEpubBook 同事务删，删行的
