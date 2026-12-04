@@ -237,10 +237,7 @@ void main() {
       "VALUES (77, 'pref', 'local_audio_dbs', 'j:[not json')",
     );
 
-    final ServerLayoutStep s = ServerLayoutStep(
-      paths,
-      torrentEngine: () => torrentEngine,
-    );
+    final ServerLayoutStep s = ServerLayoutStep(paths, db);
     await s.prepare();
     final Map<String, Object?> detail = await db.transaction(() => s.apply(db));
     await s.finish();
