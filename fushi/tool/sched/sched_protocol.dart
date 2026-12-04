@@ -226,12 +226,23 @@ const int kSchedProtocol = 1;
 /// under it; a Windows step's pipes copy through package:fushi_ffi_view's
 /// out-of-line views (sched_daemon.dart, step_processes_windows.dart).
 ///
-/// 29: an inherited-stdio step of a process without a console (a detached
+/// 29: a remote slot is this machine's, not one scheduler's: its tenure,
+/// lock state, pushed and prepared commits live in
+/// <heavyDir>/remote-slots/ (sched_remote_claims.dart), and a scheduler
+/// claims the slot (an OS lock) only from a batch's take to its end, a
+/// prefetch only for its push. Another scheduler here uses the slot under
+/// the same lock the moment the claim is let go; a slot claimed by one is
+/// placed around (SchedNode.busySlots) without a backoff, and a claim lost
+/// to a race is `taken`, never `busy`. A lock found lost is taken again
+/// under the same tenure. 2026-12-04: the shared daemon met slots held by
+/// this machine's private daemons busy 471 times.
+///
+/// 30: an inherited-stdio step of a process without a console (a detached
 /// daemon) gets CREATE_NO_WINDOW instead of a visible console window, and
 /// the WMI-started daemon's own console window is hidden (SW_HIDE) rather
 /// than a focus-taking Windows Terminal window (step_processes_windows.dart,
 /// sched_launch.dart schedSpawnViaWmi).
-const int kSchedGeneration = 29;
+const int kSchedGeneration = 30;
 
 /// How long a `placeable` question waits for remote nodes not yet probed
 /// (a daemon just started) before it is answered with what is known.

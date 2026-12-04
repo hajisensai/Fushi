@@ -13,6 +13,7 @@ import '../../tool/sched/sched_peaks.dart' show kSchedPeaksFile;
 import '../../tool/sched/sched_policy.dart';
 import '../../tool/sched/sched_protocol.dart';
 import '../../tool/sched/sched_remote.dart';
+import '../../tool/sched/sched_remote_nodes.dart';
 import '../../tool/sched/sched_work.dart';
 import '../../tool/sched/sched_worker_scripts.dart';
 import '../../tool/sched/sched_worker_config.dart' show DistMemShort;
@@ -776,6 +777,66 @@ void main() {
       expect(busy, 1);
     });
 
+    // 2026-12-04: this machine's private daemons held the remote slots
+    // between their batches and the shared daemon met them busy 471 times,
+    // backing off as if another machine's run held them (self-mac ran 2 %
+    // of the time). A slot another scheduler here uses is a fact read from
+    // the machine's record: placed around, never backed off from.
+    test('a slot another scheduler here uses is placed around without a '
+        'backoff, and every remote task ends by yielding its slot', () async {
+      final _FakeRemote r1 = _FakeRemote('r1', slots: 2)
+        ..elsewhere[0] = 'scheduler pid 1 (sched-dev/x)';
+      final SchedDaemon d = await startDaemon(
+        remotes: <SchedRemote>[r1],
+        place: schedPlace,
+        compat: false,
+        // Any backoff would outlast the test.
+        busyBackoff: const Duration(hours: 1),
+      );
+      final SchedClient c = await connect();
+      await _until(() => d.debugWorld().nodes.last.healthy);
+      await _until(() => d.debugWorld().nodes.last.busySlots.contains(0));
+
+      final SchedJobHandle h = c.submit(jobReq(1, localAllowed: false));
+      final List<SchedJobEvent> ev = collect(h);
+      await _until(() => r1.running.isNotEmpty);
+      expect(r1.running.keys, <int>[1], reason: 'slot 0 is in use here');
+      r1.finish(1, exitCode: 0);
+      await _until(() => ev.whereType<SchedJobDone>().isNotEmpty);
+      await _until(() => r1.yields.contains(1));
+
+      // The other scheduler is done with slot 0; this one claims it in a
+      // race it loses once (`taken`): no backoff, the units come back and
+      // the slot is used as soon as the record says it is free.
+      r1.elsewhere.clear();
+      await _until(() => d.debugWorld().nodes.last.busySlots.isEmpty);
+      r1.readyScript.add(
+        const SchedRemoteFailure(
+          SchedRemoteFailureKind.taken,
+          'r1#1: in use by scheduler pid 2 (sched-dev/y)',
+        ),
+      );
+      final SchedJobHandle h2 = c.submit(jobReq(2, localAllowed: false));
+      final List<SchedJobEvent> ev2 = collect(h2);
+      await _until(() {
+        for (final int slot in r1.running.keys.toList()) {
+          r1.finish(slot, exitCode: 0);
+        }
+        return ev2.whereType<SchedJobDone>().isNotEmpty;
+      });
+      expect(r1.readyScript, isEmpty, reason: 'the taken answer was met');
+      expect(d.debugWorld().nodes.last.busySlots, isEmpty);
+      expect(
+        ev2.whereType<SchedNote>().where(
+          (SchedNote n) => n.text.contains('go elsewhere'),
+        ),
+        isEmpty,
+        reason: 'taken is no failure the client hears of',
+      );
+      // Every batch that ran and the one that was taken yielded its slot.
+      await _until(() => r1.yields.length == r1.runCount + 1);
+    });
+
     test('the busy backoff doubles for each busy answer in a row, capped', () {
       expect(
         <int>[
@@ -1154,6 +1215,148 @@ void main() {
         private.debugWorld().nodes.last.measuredMb['test'],
         heavyPadMb(9000),
       );
+    });
+
+    // Review of #4869: every daemon here probed every node on its own and
+    // kept its own failure marks; N daemons asked a friend's machine N times
+    // a minute and learnt each failure again by sending it work.
+    test('a remote node is probed by one scheduler of the machine, the others '
+        'read its result; what one learns of it the others know', () async {
+      final _FakeRemote a = _FakeRemote('r1', slots: 1)
+        ..memTotalMb = 16384
+        ..probeGate = Completer<void>();
+      final _FakeRemote b = _FakeRemote('r1', slots: 1)..memTotalMb = 16384;
+      final SchedDaemon shared = await startDaemon(remotes: <SchedRemote>[a]);
+      final SchedClient c = await connect();
+      await _until(() => a.probes == 1);
+      final SchedDaemon private = await startDaemon(
+        remotes: <SchedRemote>[b],
+        stateName: 'sched-dev/abc',
+      );
+      private.debugUseConfig(configPath());
+      private.debugProbeAll();
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+      expect(b.probes, 0, reason: 'the shared daemon probes it right now');
+      expect(private.debugWorld().nodes.last.healthy, isFalse);
+
+      a.probeGate!.complete();
+      a.probeGate = null;
+      await _until(() => private.debugWorld().nodes.last.healthy);
+      expect(b.probes, 0, reason: 'it read the shared daemon\'s probe');
+      expect(shared.debugWorld().nodes.last.healthy, isTrue);
+
+      // A prepare key the shared daemon failed on r1 is avoided there by
+      // the private one too, without sending it work first.
+      a.readyScript.add(
+        const SchedRemoteFailure(SchedRemoteFailureKind.prepare, 'pub get'),
+      );
+      collect(c.submit(jobReq(1, localAllowed: false, prepareKey: 'pk1')));
+      await _until(
+        () => shared.debugWorld().nodes.last.cannotPrepare.contains('pk1'),
+      );
+      await _until(
+        () => private.debugWorld().nodes.last.cannotPrepare.contains('pk1'),
+      );
+      expect(b.probes, 0);
+    });
+
+    // Review of #4869: the daemon's own reason (no develop worker files
+    // for a trusted node) was kept from its own probes; with another
+    // daemon probing the node it was never learnt, and once learnt never
+    // cleared.
+    test('a reason of this daemon\'s own counts whoever probes the node, '
+        'and goes the moment it does', () async {
+      final _FakeRemote a = _FakeRemote('r1', slots: 1)..memTotalMb = 16384;
+      final _FakeRemote b = _FakeRemote('r1', slots: 1)
+        ..memTotalMb = 16384
+        ..ownWhy = 'develop\'s worker scripts not read yet (offline)';
+      final SchedDaemon shared = await startDaemon(remotes: <SchedRemote>[a]);
+      await connect(); // probes run while there are clients
+      await _until(() => shared.debugWorld().nodes.last.healthy);
+      final SchedDaemon private = await startDaemon(
+        remotes: <SchedRemote>[b],
+        stateName: 'sched-dev/abc',
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+      expect(b.probes, 0, reason: 'the shared daemon probed it just now');
+      final SchedNode seen = private.debugWorld().nodes.last;
+      expect(seen.healthy, isFalse);
+      expect(seen.unhealthyWhy, contains('worker scripts not read yet'));
+      expect(
+        shared.debugWorld().nodes.last.healthy,
+        isTrue,
+        reason: 'no fact of the machine',
+      );
+
+      b.ownWhy = null;
+      expect(private.debugWorld().nodes.last.healthy, isTrue);
+      expect(b.probes, 0);
+    });
+
+    // Review of #4869: the verdict was worked out from what the probing
+    // daemon had last read, so a machine failure another daemon recorded
+    // meanwhile was written back as healthy.
+    test('a probe result keeps a machine failure another scheduler recorded '
+        'while it ran', () async {
+      final _FakeRemote r1 = _FakeRemote('r1', slots: 1)
+        ..memTotalMb = 16384
+        ..probeGate = Completer<void>();
+      final SchedDaemon d = await startDaemon(remotes: <SchedRemote>[r1]);
+      await connect();
+      await _until(() => r1.probes == 1);
+      SchedRemoteNodeStore(
+        Directory('${tmp.path}/remote-nodes'),
+        node: 'r1',
+        address: 'fake:r1',
+      ).update(
+        (SchedRemoteNodeState s) => s
+          ..machineWhy = 'errno = 448 untrusted mount point'
+          ..machineUntilUs = DateTime.now()
+              .add(const Duration(hours: 6))
+              .microsecondsSinceEpoch,
+      );
+      r1.probeGate!.complete();
+      r1.probeGate = null;
+      await _until(
+        () => d.debugWorld().nodes.last.unhealthyWhy != 'not probed yet',
+      );
+      expect(d.debugWorld().nodes.last.healthy, isFalse);
+      expect(d.debugWorld().nodes.last.unhealthyWhy, contains('errno = 448'));
+    });
+
+    // Review of #4869: a probe whose result could not be recorded never
+    // let the probe lock go, and no scheduler of the machine probed the
+    // node again.
+    test('a probe result that cannot be recorded still lets the probe lock '
+        'go', () async {
+      final SchedRemoteNodeStore store = SchedRemoteNodeStore(
+        Directory('${tmp.path}/remote-nodes'),
+        node: 'r1',
+        address: 'fake:r1',
+      );
+      // Both copies are directories: every write of the record fails.
+      final List<Directory> blocks = <Directory>[
+        for (final String c in <String>['a', 'b'])
+          Directory('${store.dir.path}/${store.key}.$c.json')
+            ..createSync(recursive: true),
+      ];
+      final List<String> logs = <String>[];
+      final _FakeRemote r1 = _FakeRemote('r1', slots: 1)..memTotalMb = 16384;
+      final SchedDaemon d = await startDaemon(
+        remotes: <SchedRemote>[r1],
+        onLog: logs.add,
+      );
+      await connect();
+      await _until(
+        () => logs.any((String l) => l.contains('recording its probe failed')),
+      );
+      await _until(() => store.tryProbe());
+      store.probeDone();
+      for (final Directory b in blocks) {
+        b.deleteSync();
+      }
+      d.debugProbeAll();
+      await _until(() => d.debugWorld().nodes.last.healthy);
     });
 
     test('placeable names the other machines that could run each work at '
@@ -2403,6 +2606,12 @@ class _FakeRemote implements SchedRemote {
   @override
   final String name;
   @override
+  String get address => 'fake:$name';
+
+  /// SchedRemote.ownWhy: this daemon's own reason not to use it.
+  @override
+  String? ownWhy;
+  @override
   final DistPlatform platform;
   @override
   Set<String> get capabilities => const <String>{};
@@ -2602,9 +2811,25 @@ class _FakeRemote implements SchedRemote {
         );
   }
 
+  /// What inUseElsewhere reports: slots another scheduler here uses.
+  final Map<int, String> elsewhere = <int, String>{};
+
   @override
-  Future<void> release(int slot) async {
+  Map<int, String> get inUseElsewhere => <int, String>{...elsewhere};
+
+  /// Slots yieldSlot() was called for, in order.
+  final List<int> yields = <int>[];
+
+  @override
+  Future<void> yieldSlot(int slot) async => yields.add(slot);
+
+  /// The idleFor of every release().
+  final List<Duration?> releaseIdleFor = <Duration?>[];
+
+  @override
+  Future<void> release(int slot, {Duration? idleFor}) async {
     releases.add(slot);
+    releaseIdleFor.add(idleFor);
     held.remove(slot);
   }
 

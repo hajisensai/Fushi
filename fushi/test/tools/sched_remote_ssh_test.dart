@@ -15,6 +15,7 @@ import '../../tool/sched/sched_exes.dart';
 import '../../tool/sched/sched_launch.dart'
     show SchedResources, kSchedResourceFiles, schedBundleResources;
 import '../../tool/sched/sched_remote.dart';
+import '../../tool/sched/sched_remote_claims.dart';
 import '../../tool/sched/sched_remote_ssh.dart';
 import '../../tool/sched/sched_work.dart';
 import '../../tool/test_flow/dist_plan.dart';
@@ -209,6 +210,10 @@ const DistWorkerConfig _shimConfig = DistWorkerConfig(
 void main() {
   late _Transport t;
   late SshSchedRemote node;
+  // This machine's record of the remote slots (sched_remote_claims.dart),
+  // fresh for each test.
+  late Directory claimsDir;
+  late SchedRemoteClaims claims;
   final List<String> logs = <String>[];
   void log(String line) => logs.add(line);
 
@@ -216,14 +221,28 @@ void main() {
     config,
     slotScript: _slotScript,
     workerFiles: _haveFiles,
+    claims: claims,
     start: t.start,
     killTree: (Process p) async => p.kill(),
   );
 
   setUp(() {
     logs.clear();
+    claimsDir = Directory.systemTemp.createTempSync('sched_claims_');
+    claims = SchedRemoteClaims(claimsDir, owner: 'scheduler A');
     t = _Transport(_happy);
     node = make(_shimConfig);
+  });
+
+  tearDown(() {
+    // A test may leave a slot claimed (a ready without its yieldSlot, a
+    // gate never opened): its lock file stays open, and on Windows the
+    // directory with it; each test has its own, so nothing carries over.
+    try {
+      claimsDir.deleteSync(recursive: true);
+    } on FileSystemException {
+      // Left in the temp directory.
+    }
   });
 
   // Review of #4821: ssh that does not start here (no perl for its process
@@ -238,6 +257,7 @@ void main() {
         _shimConfig,
         slotScript: _slotScript,
         workerFiles: _haveFiles,
+        claims: claims,
         start:
             (
               String executable,
@@ -806,6 +826,247 @@ void main() {
     expect(t.pushes, hasLength(2));
   });
 
+  // 2026-12-04: every scheduler of this machine (the shared daemon and
+  // each checkout's private one) kept its own tenure per slot and held the
+  // lock between batches; the others met it `busy: in use by dist_test run
+  // <id> (between steps ...)` 471 times. The slot is the machine's now.
+  group("this machine's schedulers share a slot", () {
+    late SchedRemoteClaims otherClaims;
+    late SshSchedRemote other;
+
+    setUp(() {
+      otherClaims = SchedRemoteClaims(claimsDir, owner: 'scheduler B');
+      other = SshSchedRemote(
+        _shimConfig,
+        slotScript: _slotScript,
+        workerFiles: _haveFiles,
+        claims: otherClaims,
+        start: t.start,
+        killTree: (Process p) async => p.kill(),
+      );
+    });
+
+    test('a slot one uses is taken for the other until it is yielded, then '
+        'used under the same lock, warm, with nothing sent', () async {
+      await node.ready(0, _snapA, log: log);
+      final String tenure = node.tenureOf(0)!;
+      expect(other.inUseElsewhere, <int, String>{0: 'scheduler A'});
+      expect(node.inUseElsewhere, isEmpty);
+      await expectLater(
+        other.ready(0, _snapA, log: log),
+        throwsA(
+          isA<SchedRemoteFailure>()
+              .having(
+                (SchedRemoteFailure f) => f.kind,
+                'kind',
+                SchedRemoteFailureKind.taken,
+              )
+              .having(
+                (SchedRemoteFailure f) => f.message,
+                'message',
+                contains('scheduler A'),
+              ),
+        ),
+      );
+      // A prefetch goes around it (slot 2 is free: taken, pushed, let go).
+      await other.prefetch(_snapA, log: log);
+      expect(t.where('lock').map((_Call c) => c.remote.split(' ')[1]), <String>[
+        '1',
+        '2',
+      ]);
+      expect(node.inUseElsewhere, isEmpty, reason: 'the prefetch let go');
+      expect(node.heldSlots, <int>{0, 1}, reason: "the machine's locks");
+
+      await node.yieldSlot(0);
+      expect(other.inUseElsewhere, isEmpty);
+      final int before = t.calls.length;
+      await other.ready(0, _snapA, log: log);
+      expect(t.calls.length, before, reason: 'held, warm and confirmed');
+      expect(other.tenureOf(0), tenure);
+      expect(node.inUseElsewhere, <int, String>{0: 'scheduler B'});
+
+      // Another snapshot: pushed under the same tenure, never locked anew.
+      await other.ready(0, _snapB, log: log);
+      expect(t.where('lock'), hasLength(2));
+      expect(t.pushes.last.args, contains('+$_b:refs/dist/$tenure'));
+      await other.yieldSlot(0);
+      expect(node.warmCommit(0), _b, reason: 'what B prepared there');
+      final int after = t.calls.length;
+      await node.ready(0, _snapB, log: log);
+      expect(t.calls.length, after, reason: 'warm with B already');
+    });
+
+    // Review of #4869: the daemon named slots from 0 and the worker from 1,
+    // so a busy friend#1 in the log was the worker's slot 2.
+    test(
+      'a slot is named as its worker numbers it, in every message',
+      () async {
+        await node.ready(1, _snapA, log: log);
+        expect(t.where('lock').single.remote, startsWith('lock 2 '));
+        await expectLater(
+          other.ready(1, _snapA, log: log),
+          throwsA(
+            isA<SchedRemoteFailure>().having(
+              (SchedRemoteFailure f) => f.message,
+              'message',
+              startsWith('friend#2: '),
+            ),
+          ),
+        );
+        t.reply = (_Call c) => !c.isGit && c.remote.startsWith('lock ')
+            ? _fail(75, 'busy: in use by dist_test run 20261130-000000-ffff\n')
+            : _happy(c);
+        await expectLater(
+          other.ready(0, _snapA, log: log),
+          throwsA(
+            isA<SchedRemoteFailure>().having(
+              (SchedRemoteFailure f) => f.message,
+              'message',
+              startsWith('friend#1: '),
+            ),
+          ),
+        );
+        expect(t.where('lock').last.remote, startsWith('lock 1 '));
+      },
+    );
+
+    test('a lock found lost is taken again under the same tenure', () async {
+      await node.ready(0, _snapA, log: log);
+      final String tenure = node.tenureOf(0)!;
+      t.reply = (_Call c) => !c.isGit && c.remote.startsWith('run ')
+          ? _fail(2, 'error: slot is not locked; call lock first\n')
+          : _happy(c);
+      await node.run(
+        0,
+        const SchedTestWork(package: 'fushi'),
+        <String>['test/a_test.dart'],
+        timeout: const Duration(minutes: 1),
+        onLine: (_) {},
+        log: log,
+      );
+      expect(node.tenureOf(0), isNull);
+      // The far end still has it under that tenure (a shim without slot.sh
+      // turns its own owner away): ours, not busy.
+      t.reply = (_Call c) => !c.isGit && c.remote.startsWith('lock ')
+          ? _fail(
+              75,
+              'busy: in use by dist_test run $tenure '
+              '(between steps, last heartbeat 3s ago)\n',
+            )
+          : _happy(c);
+      await node.ready(0, _snapA, log: log);
+      expect(t.where('lock').map((_Call c) => c.remote), <String>[
+        'lock 1 $tenure 0',
+        'lock 1 $tenure 0',
+      ]);
+      expect(node.tenureOf(0), tenure);
+    });
+
+    // Review of #4869: taken again under the same tenure, the far end
+    // found its own owner and only refreshed the lock, so the next batch
+    // ran next to what the stalled step had left there.
+    test('a slot not trusted any more is reclaimed: what is left on it is '
+        'ended before anything runs there', () async {
+      await node.ready(0, _snapA, log: log);
+      final String tenure = node.tenureOf(0)!;
+      expect(t.where('kill'), isEmpty, reason: 'a first take is no reclaim');
+      t.reply = (_Call c) => !c.isGit && c.remote.startsWith('prepare ')
+          ? _fail(76, 'stalled: pub get made no progress for 600s\n')
+          : _happy(c);
+      await expectLater(
+        node.ready(0, _snapB, log: log),
+        throwsA(isA<SchedRemoteFailure>()),
+      );
+      t.reply = _happy;
+      final int from = t.calls.length;
+      await node.ready(0, _snapB, log: log);
+      final List<String> after = <String>[
+        for (final _Call c in t.calls.skip(from))
+          c.isGit ? 'push' : c.remote.split(' ').take(2).join(' '),
+      ];
+      expect(after, <String>['lock 1', 'kill 1', 'push', 'prepare 1']);
+      expect(t.where('lock').last.remote, 'lock 1 $tenure 0');
+      // Trusted again: a renewal later sends no kill.
+      await node.ready(0, _snapB, log: log);
+      expect(t.where('kill'), hasLength(1));
+    });
+
+    test('a record its scheduler left in use is not trusted: cold, '
+        'reclaimed, never warm', () async {
+      final SchedRemoteSlotClaim dead = SchedRemoteClaims(
+        claimsDir,
+        owner: 'scheduler D (died)',
+      ).slot(node: 'friend', host: 'u@friend', checkout: 'work');
+      expect(dead.tryClaim(), isTrue);
+      dead.write(
+        SchedRemoteSlotRecord(
+          tenure: '20261204-120000-dddd',
+          held: true,
+          confirmedMs: DateTime.now().millisecondsSinceEpoch,
+          have: const <String>{_a},
+          warm: _a,
+          user: 'scheduler D (died)',
+          inUse: true,
+        ),
+      );
+      dead.unclaim();
+      expect(node.warmCommit(0), _a, reason: 'what the record says');
+
+      await node.ready(0, _snapA, log: log);
+      expect(t.where('lock').single.remote, 'lock 1 20261204-120000-dddd 0');
+      expect(t.where('kill').single.remote, 'kill 1');
+      expect(t.pushes, hasLength(1), reason: 'what it had is not trusted');
+      expect(t.where('prepare').single.remote, 'prepare 1 $_a');
+    });
+
+    test('a reclaim whose kill fails takes nothing on: the next take '
+        'reclaims again', () async {
+      await node.ready(0, _snapA, log: log);
+      t.reply = (_Call c) => !c.isGit && c.remote.startsWith('run ')
+          ? _fail(2, 'error: slot is not locked; call lock first\n')
+          : _happy(c);
+      await node.run(
+        0,
+        const SchedTestWork(package: 'fushi'),
+        <String>['test/a_test.dart'],
+        timeout: const Duration(minutes: 1),
+        onLine: (_) {},
+        log: log,
+      );
+      t.reply = (_Call c) => !c.isGit && c.remote.startsWith('kill ')
+          ? _fail(255, 'ssh: connect to host friend: timed out\n')
+          : _happy(c);
+      await expectLater(
+        node.ready(0, _snapA, log: log),
+        throwsA(
+          isA<SchedRemoteFailure>().having(
+            (SchedRemoteFailure f) => f.kind,
+            'kind',
+            SchedRemoteFailureKind.unreachable,
+          ),
+        ),
+      );
+      expect(t.where('prepare'), hasLength(1), reason: 'nothing ran there');
+      t.reply = _happy;
+      await node.ready(0, _snapA, log: log);
+      expect(t.where('kill'), hasLength(2));
+    });
+
+    test('an idle release leaves a slot another used within idleFor, and a '
+        "closing scheduler leaves another's warm slot", () async {
+      await node.ready(0, _snapA, log: log);
+      await node.yieldSlot(0);
+      await other.release(0, idleFor: const Duration(minutes: 10));
+      expect(t.where('finish'), isEmpty);
+      await other.close();
+      expect(t.where('finish'), isEmpty);
+      expect(node.heldSlots, <int>{0});
+      await node.close();
+      expect(t.where('finish').single.remote, startsWith('finish 1 '));
+      expect(node.heldSlots, isEmpty);
+    });
+  });
+
   test('close() lets go of locks whose take was in flight, after it lands; '
       'nothing takes a lock afterwards', () async {
     final Completer<void> gate = Completer<void>();
@@ -891,6 +1152,34 @@ void main() {
     setUp(() {
       t.reply = trusted;
       node = make(mac);
+    });
+
+    test('a reclaim asks worker_slot.sh to end the leftovers even for its '
+        'own owner; a first take does not', () async {
+      final SchedRemoteSlotClaim dead =
+          SchedRemoteClaims(claimsDir, owner: 'scheduler D (died)').slot(
+            node: 'mac',
+            host: 'me@mac',
+            checkout: schedRemoteCheckout(mac, 1),
+          );
+      expect(dead.tryClaim(), isTrue);
+      dead.write(
+        const SchedRemoteSlotRecord(
+          tenure: '20261204-120000-dddd',
+          held: true,
+          inUse: true,
+        ),
+      );
+      dead.unclaim();
+      await node.ready(1, _snapA, log: log);
+      await node.ready(0, _snapA, log: log);
+      final List<String> takes = <String>[
+        for (final _Call c in t.calls)
+          if (!c.isGit && c.remote.contains('bash -s -- take')) c.remote,
+      ];
+      expect(takes, hasLength(2));
+      expect(takes[0], contains(' 20261204-120000-dddd 0 reclaim'));
+      expect(takes[1], isNot(contains('reclaim')));
     });
 
     test('take sends worker_slot.sh; every step checks the tenure owns the '
@@ -1029,6 +1318,7 @@ void main() {
         mac,
         slotScript: _slotScript,
         workerFiles: () => (files: have, why: null),
+        claims: claims,
         start: t.start,
         killTree: (Process p) async => p.kill(),
       );
@@ -1117,14 +1407,16 @@ void main() {
         mac,
         slotScript: _slotScript,
         workerFiles: () => (files: null, why: 'develop unreachable'),
+        claims: claims,
         start: t.start,
         killTree: (Process p) async => p.kill(),
       );
       t.reply = (_Call c) => _ok('flutter=3.50.0\nfree_disk_gb=300\n');
-      expect(
-        (await bare.probe()).unhealthyWhy,
-        contains('develop unreachable'),
-      );
+      // Its own reason, not the machine's: the probe (shared by every
+      // scheduler of the machine) does not carry it, ownWhy says it live.
+      expect((await bare.probe()).unhealthyWhy, isNull);
+      expect(bare.ownWhy, contains('develop unreachable'));
+      expect(node.ownWhy, isNull);
       t.calls.clear();
       t.reply = trusted;
       await expectLater(
@@ -1186,6 +1478,7 @@ void main() {
       config.absolute.path,
       slotScript: _slotScript,
       workerFiles: _haveFiles,
+      claims: claims,
     );
     expect(nodes.map((SchedRemote n) => '${n.name}:${n.slots}'), <String>[
       'mac:3',
@@ -1196,6 +1489,7 @@ void main() {
         '${dir.absolute.path}/missing.json',
         slotScript: _slotScript,
         workerFiles: _haveFiles,
+        claims: claims,
       ),
       throwsFormatException,
     );
@@ -1205,6 +1499,7 @@ void main() {
         config.absolute.path,
         slotScript: _slotScript,
         workerFiles: _haveFiles,
+        claims: claims,
       ),
       throwsFormatException,
     );
@@ -1254,6 +1549,7 @@ void main() {
       config.path,
       slotScript: loaded.slotScript,
       workerFiles: _haveFiles,
+      claims: claims,
       start: t.start,
       killTree: (Process p) async => p.kill(),
     ).single;
@@ -1270,6 +1566,7 @@ void main() {
         'workers.local.json',
         slotScript: _slotScript,
         workerFiles: _haveFiles,
+        claims: claims,
       ),
       throwsFormatException,
     );

@@ -1,19 +1,25 @@
 #!/usr/bin/env bash
 # dist_test worker: who has a checkout (the lock, its heartbeat, takeover).
 #
-# The scheduler daemon (tool/sched/sched_remote_ssh.dart) is the only
-# caller: it takes a checkout's lock once and keeps it across batches and
-# jobs until it lets it go, so there is no queue and no handing over between
-# batches here (the ticket queue and `yield` of 2026-11-15 are gone).
+# The scheduler daemons (tool/sched/sched_remote_ssh.dart) are the only
+# callers. The schedulers of one machine share a checkout's lock under one
+# tenure (the machine's record, sched_remote_claims.dart): it is taken once
+# and kept across batches, jobs and schedulers until one of them lets it
+# go, so there is no queue and no handing over between batches here (the
+# ticket queue and `yield` of 2026-11-15 are gone). Another machine's
+# scheduler is another owner, turned away busy.
 #
-#   take <checkout> <runId> [waitSeconds]
+#   take <checkout> <runId> [waitSeconds] [reclaim]
 #       Takes the checkout's lock at once, or exit 75 `busy: in use by
 #       dist_test run <id> (<who works on it>)`. Asked again by the run that
-#       has it: still its lock, and the heartbeat is refreshed. A stale lock
-#       is taken over (below). [waitSeconds] is accepted and ignored (older
-#       coordinators and shims pass it). Before the lock is judged, worker
-#       scripts on the checkout that no ssh session is behind any more are
-#       ended (sweep_orphans).
+#       has it: still its lock, and the heartbeat is refreshed -- and with
+#       `reclaim` (the scheduler no longer trusts what ran under it: a step
+#       stalled and only its local end was killed, a scheduler died using
+#       it), what still works on the checkout is ended first, as for a lock
+#       newly taken. A stale lock is taken over (below). [waitSeconds] is
+#       accepted and ignored (older coordinators and shims pass it). Before
+#       the lock is judged, worker scripts on the checkout that no ssh
+#       session is behind any more are ended (sweep_orphans).
 #   drop <checkout> <runId>
 #       The run is over here: its ref and its lock (if it has it) go.
 #   exes <capability>=<program>,... ...
@@ -459,13 +465,38 @@ try_lock() {
   return 1
 }
 
+# Ends what still works on the checkout: the installed worker_kill.sh
+# (beside this file behind the shim; DIST_SCRIPTS, the scheduler's install,
+# on a trusted machine that gets this on stdin), never a snapshot's. Only
+# once the lock is the caller's: before that it may be another live run's.
+# Fails (status 1, why on stderr) when worker_kill.sh fails, or -- with
+# `required`, for a reclaim, whose whole point it is -- when there is none
+# to run (a take with no installed scripts, which no scheduler sends, ends
+# nothing).
+end_leftovers() {
+  if [ ! -f "$SCRIPTS/worker_kill.sh" ]; then
+    [ "${1:-}" = required ] || return 0
+    echo "no worker_kill.sh in $SCRIPTS to end what is left" >&2
+    return 1
+  fi
+  DIST_CHECKOUT="$(pwd)" bash "$SCRIPTS/worker_kill.sh" ||
+    { echo "worker_kill.sh failed (exit $?)" >&2; return 1; }
+}
+
 cmd_take() {
-  local wait=${1:-0}
+  local wait=${1:-0} mode=${2:-}
   case "$wait" in ''|*[!0-9]*) die "bad wait '$wait'" ;; esac
+  case "$mode" in ''|reclaim) ;; *) die "bad take mode '$mode'" ;; esac
   sweep_orphans
   if [ "$(owner)" = "$run" ] && [ -d "$state/lock" ]; then
-    # Its own lock asked for again (a refresh, or a lost answer).
+    # Its own lock asked for again: a refresh (or a lost answer), or a
+    # reclaim, whose leftovers go before the lock is handed back.
     touch -c "$state/lock"
+    # Not ended: refused, the lock still its own, so the caller's next
+    # take reclaims again (never "locked" over what still runs there).
+    if [ "$mode" = reclaim ] && ! end_leftovers required; then
+      die "reclaim of $dir: what is left there was not ended"
+    fi
     echo "locked $dir"
     exit 0
   fi
@@ -481,13 +512,12 @@ cmd_take() {
       exit "$EX_BUSY"
     fi
     echo "$run" > "$state/lock/owner"
-    # Leftover batch processes are only killed once the lock is ours:
-    # before that they may be another live run's. By the installed
-    # worker_kill.sh (beside this file behind the shim; DIST_SCRIPTS, the
-    # scheduler's install, on a trusted machine that gets this on stdin),
-    # never a snapshot's.
-    if [ -f "$SCRIPTS/worker_kill.sh" ]; then
-      DIST_CHECKOUT="$(pwd)" bash "$SCRIPTS/worker_kill.sh"
+    # Leftover batch processes are only killed once the lock is ours. Not
+    # ended: the lock goes again (this run has no record of it) and the
+    # take is refused.
+    if ! end_leftovers; then
+      rm -rf "$state/lock"
+      die "take of $dir: what is left there was not ended"
     fi
     echo "locked $dir"
     exit 0
@@ -509,7 +539,7 @@ cmd_drop() {
 }
 
 case "$verb" in
-  take) cmd_take "${4:-0}" ;;
+  take) cmd_take "${4:-0}" "${5:-}" ;;
   drop) cmd_drop ;;
-  *) die "usage: worker_slot.sh take|drop <checkout> <runId> [waitSeconds]" ;;
+  *) die "usage: worker_slot.sh take|drop <checkout> <runId> [waitSeconds] [reclaim]" ;;
 esac

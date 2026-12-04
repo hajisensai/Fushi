@@ -407,7 +407,7 @@ final List<Reviewed> reviewedLines = <Reviewed>[
         r'mktemp -d "$u/fetch.XXXXXX"（worker 账户的 ~/.fushi-worker/update 下新建），trap 退出即删；'
         '只取官方 develop 尖端的树与清单里几份 worker 文件，不碰任何已有仓库',
     <String, int>{
-      r'sgit clone --quiet --bare -¦-depth 1 --filter=blob:none --single-branch \':
+      r'safe_git clone --quiet --bare -¦-depth 1 --filter=blob:none --single-branch \':
           1,
     },
   ),

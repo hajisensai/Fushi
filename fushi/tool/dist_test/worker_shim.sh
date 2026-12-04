@@ -62,7 +62,7 @@
 # HTTPS_PROXY / https_proxy for pub / cargo / Gradle downloads, or
 # ANDROID_HOME / JAVA_HOME; a line that is not KEY=value is ignored and
 # hello / `status` say which (`prepare_env_ignored=`). Of it, `update` uses
-# the proxy variables only (sgit). The requester can set none of them.
+# the proxy variables only (safe_git). The requester can set none of them.
 #
 # The scripts a step runs (worker_files.txt: worker_prepare.sh,
 # worker_run.sh, ... and what they source) are the installed copies in
@@ -700,7 +700,7 @@ GIT_ENV_KEEP='PATH SYSTEMROOT WINDIR TEMP TMP'
 GIT_ENV_PROXY='HTTP_PROXY HTTPS_PROXY ALL_PROXY NO_PROXY'
 
 # $1 (a variable name) is one of GIT_ENV_PROXY, in any case. No process
-# per call: sgit asks it of every variable of the environment.
+# per call: safe_git asks it of every variable of the environment.
 proxy_env_name() {
   local p hit=1 was=
   shopt -q nocasematch && was=1
@@ -712,7 +712,7 @@ proxy_env_name() {
   return $hit
 }
 
-sgit() {
+safe_git() {
   local -a keep=()
   local v kv
   for v in $GIT_ENV_KEEP; do
@@ -774,7 +774,7 @@ scripts_version_of() { # <dir> <manifest>
     [ -n "$dest" ] && [ -f "$1/$dest" ] && present+=("$1/$dest")
   done <<< "$entries"
   if [ ${#present[@]} -gt 0 ]; then
-    out=$(sgit --git-dir=/dev/null hash-object --no-filters -- "${present[@]}" 2>/dev/null < /dev/null) ||
+    out=$(safe_git --git-dir=/dev/null hash-object --no-filters -- "${present[@]}" 2>/dev/null < /dev/null) ||
       { echo unreadable; return 0; }
     # No mapfile: macOS's /bin/bash is 3.2.
     while IFS= read -r line; do blobs+=("$line"); done <<< "$out"
@@ -789,7 +789,7 @@ scripts_version_of() { # <dir> <manifest>
       lines+="$dest missing"$'\n'
     fi
   done <<< "$entries"
-  printf '%s' "$lines" | sgit --git-dir=/dev/null hash-object --stdin
+  printf '%s' "$lines" | safe_git --git-dir=/dev/null hash-object --stdin
 }
 
 # A checkout lock someone holds now: its heartbeat is younger than the
@@ -897,14 +897,14 @@ do_update() { # <force>
   # Only the trees of develop's tip, then the few files: a few MB. A
   # transfer that stalls for a minute is given up (macOS has no `timeout`).
   local repo="$tmp/repo"
-  sgit clone --quiet --bare --depth 1 --filter=blob:none --single-branch \
+  safe_git clone --quiet --bare --depth 1 --filter=blob:none --single-branch \
     --branch "$UPDATE_BRANCH" "$UPDATE_URL" "$repo" < /dev/null > "$tmp/git.log" 2>&1 ||
     update_failed "fetching $UPDATE_URL $UPDATE_BRANCH failed: $(tail -1 "$tmp/git.log" | tr -d '\r')"
   local commit
-  commit=$(sgit --git-dir="$repo" rev-parse --verify -q 'HEAD^{commit}' < /dev/null) ||
+  commit=$(safe_git --git-dir="$repo" rev-parse --verify -q 'HEAD^{commit}' < /dev/null) ||
     update_failed "$UPDATE_BRANCH has no commit"
   mkdir "$tmp/new" || update_failed "no temp dir"
-  sgit --git-dir="$repo" show "$commit:$UPDATE_DIR/$UPDATE_MANIFEST" \
+  safe_git --git-dir="$repo" show "$commit:$UPDATE_DIR/$UPDATE_MANIFEST" \
     > "$tmp/manifest" 2> "$tmp/git.log" < /dev/null ||
     update_failed "$UPDATE_BRANCH $commit has no $UPDATE_DIR/$UPDATE_MANIFEST"
   local entries src dest
@@ -915,7 +915,7 @@ do_update() { # <force>
     update_failed "$UPDATE_MANIFEST at $commit does not list the shim and itself"
   fi
   while read -r src dest; do
-    sgit --git-dir="$repo" show "$commit:$UPDATE_DIR/$src" > "$tmp/new/$dest" \
+    safe_git --git-dir="$repo" show "$commit:$UPDATE_DIR/$src" > "$tmp/new/$dest" \
       2> "$tmp/git.log" < /dev/null ||
       update_failed "$commit has no $UPDATE_DIR/$src"
     case "$dest" in
