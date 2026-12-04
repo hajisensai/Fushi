@@ -292,7 +292,7 @@ class _SrsAnkiMigrationPageState extends ConsumerState<SrsAnkiMigrationPage>
     required String summary,
     bool sourceProbablyOpen = false,
   }) async {
-    final PrefStore prefs = ref.read(appProvider).prefsRepo;
+    final PrefStore prefs = ref.read(preferencesRepositoryProvider);
     final SrsAnkiMigrationSettings? settings =
         await openSrsAnkiMigrationSetupPage(
           context,

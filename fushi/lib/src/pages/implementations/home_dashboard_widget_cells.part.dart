@@ -954,7 +954,7 @@ extension _HomeWidgetCells on _HomeDashboardPageState {
     // 总览版式列出全部目标（主目标 / 左右滑范围只管聚焦版式）。
     final bool overview =
         !classic &&
-        ref.read(appProvider).prefsRepo.homeTodayLayout ==
+        ref.read(preferencesRepositoryProvider).homeTodayLayout ==
             StudyGoalTodayLayout.overview;
     final List<StudyGoalProgress> goals = !_initialLoadDone || classic
         ? const <StudyGoalProgress>[]
@@ -1575,7 +1575,7 @@ extension _HomeWidgetCells on _HomeDashboardPageState {
     final int goal = classicGoal?.target ?? 0;
     final StudyGoalUnit unit = classicGoal == null
         ? StudyGoalUnit.chars
-        : studyGoalUnitOf(classicGoal, appModel.readingGoalTextUnit);
+        : studyGoalUnitOf(classicGoal, appModel.prefsRepo.readingGoalTextUnit);
     final String todayKey = _statWindow.todayKey;
     final int todayChars = studyGoalCharsForDay(_dailyRows, todayKey);
     final int goalChars = todayChars;

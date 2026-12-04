@@ -58,7 +58,8 @@ class _ScanAppModel extends AppModel {
   List<AudioSourceConfig> get audioSourceConfigs => const <AudioSourceConfig>[];
 
   @override
-  MediaHistoryRepository get mediaHistoryRepo => NoopSearchHistoryRepository();
+  MediaHistoryRepository get mediaHistoryRepo =>
+      NoopSearchHistoryRepository(() => super.mediaHistoryRepo);
 
   @override
   void addToDictionaryHistory({required DictionarySearchResult result}) {}

@@ -161,4 +161,11 @@ class _NoopReloadPrefs extends Fake implements PreferencesRepository {
   Future<void> refreshFromDb([
     PrefsSnapshotCause cause = PrefsSnapshotCause.reload,
   ]) async {}
+
+  // `preferencesRepositoryProvider` 跟着仓库通知重建依赖方：订阅 / 退订。替身不发通知。
+  @override
+  void addListener(VoidCallback listener) {}
+
+  @override
+  void removeListener(VoidCallback listener) {}
 }

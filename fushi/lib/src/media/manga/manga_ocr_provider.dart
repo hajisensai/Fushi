@@ -32,7 +32,7 @@ final Provider<MangaOcrService> mangaOcrServiceProvider =
         localModel: MangaOcrLocalModel.forPlatform(key),
         // 开关现读：设置里改了不必重建服务，下一次识别就按新值组装识别器与缓存签名。
         ignoreFurigana: () =>
-            ref.read(appProvider).prefsRepo.mangaOcrIgnoreFurigana,
+            ref.read(preferencesRepositoryProvider).mangaOcrIgnoreFurigana,
       );
     });
 

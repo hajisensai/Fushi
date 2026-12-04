@@ -259,11 +259,12 @@ const List<String> _mutableFieldBaseline = <String>[
 /// F7：`AppModel` 的偏好纯转发 getter 删掉后，闭包从 `() => showFloatingLyric` 改写成
 /// `() => prefsRepo.showFloatingLyric`——读取本来就发生（经转发 getter 现读当前仓库），
 /// 只是现在字面可见，`audiobookSession` / `gamepadService` / `einkFullRefresh` 与
-/// `syncServerController` 的 +2 是这样来的，不是新绑的一代。
+/// `syncServerController` 的 +2 是这样来的（`audiobookSession` 的 `studyIdleTimeout` 由
+/// `readingIdleTimeout` 改成 `prefsRepo.readingIdleTimeout` 同理），不是新绑的一代。
 const Map<String, int> _lateFinalGenerationReadBaseline = <String, int>{
   'videoRemoteHost': 3,
   'syncServerController': 26,
-  'audiobookSession': 6,
+  'audiobookSession': 7,
   'gamepadService': 1,
   'einkFullRefresh': 2,
   'musicLyrics': 2,

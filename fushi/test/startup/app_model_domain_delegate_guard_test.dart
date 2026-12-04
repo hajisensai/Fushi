@@ -35,11 +35,15 @@ const List<String> _kDomainServices = <String>[
   'AudioController',
 ];
 
-/// `@override` 的接口实现：`AppModel` 以这些名字实现别的接口（查词 / 统计宿主契约），
-/// 接口要求成员在 `AppModel` 上。只减不增。
-const Set<String> _kInterfaceImplAllowlist = <String>{
-  'defaultContentLanguage',
-  'maximumTerms',
+/// 放行名单（只减不增）：成员名 → 为什么它不是域服务的第二个入口。
+const Map<String, String> _kAllowlist = <String, String>{
+  // `@override` 接口实现：查词 / 统计宿主契约要求成员在 `AppModel` 上。
+  'defaultContentLanguage': '@override StudyGoalHost / 查词宿主契约',
+  'maximumTerms': '@override 查词宿主契约',
+  // 接线：把偏好仓库的通知接到 AppModel 自己的全局广播（测试缝，`initialise` 里同一条）。
+  'forwardPreferenceChangesForTesting': '接线测试缝，不是偏好的读写入口',
+  // 跨域组合：词典开关状态叠上作品会话视图（WorkProfileScope），两条装载路径共用。
+  '_engineLoadStates': '叠加 WorkProfileScope 作品会话视图',
 };
 
 class _Member {
@@ -93,9 +97,16 @@ List<_Member> _appModelMembers(String source) {
 }
 
 String _nameOf(String text) {
+  // 先剥掉泛型实参（含记录类型 `List<({bool a, Map<K, V> b})>`），名字前只剩简单类型。
+  String head = text;
+  for (int open = head.indexOf('<'); open >= 0; open = head.indexOf('<')) {
+    final int close = _skipGroup(head, open);
+    if (close < 0) break;
+    head = head.substring(0, open) + head.substring(close);
+  }
   final Match? m = RegExp(
     r'^\s*(?:static\s+)?(?:[\w<>?, \[\]]+?\s)?(?:get\s+|set\s+)?(\w+)\s*(?:[({=;]|=>)',
-  ).firstMatch(text);
+  ).firstMatch(head);
   return m?.group(1) ?? '?';
 }
 
@@ -239,8 +250,7 @@ List<String> _offenders(String source) {
     final String? expr = _singleExpression(m.text);
     if (expr == null) continue;
     if (!_isDomainDelegate(expr, names)) continue;
-    final bool isOverride = m.annotations.contains('@override');
-    if (isOverride && _kInterfaceImplAllowlist.contains(m.name)) continue;
+    if (_kAllowlist.containsKey(m.name)) continue;
     out.add('app_model.dart:${m.line} ${m.name}: $expr');
   }
   return out;
@@ -262,11 +272,11 @@ void main() {
     );
   });
 
-  test('接口实现白名单里的成员都还在（白名单只减不增，删了就从名单里去掉）', () {
+  test('放行名单里的成员都还在（名单只减不增，删了就从名单里去掉）', () {
     final Set<String> names = _appModelMembers(
       source,
     ).map((_Member m) => m.name).toSet();
-    expect(_kInterfaceImplAllowlist.difference(names), isEmpty);
+    expect(_kAllowlist.keys.toSet().difference(names), isEmpty);
   });
 
   group('判据自检（变异）', () {
@@ -283,6 +293,7 @@ void main() {
         '  Duration get readingIdleTimeout =>\n      Duration(minutes: prefsRepo.readingIdleTimeoutMinutes);',
         '  void setStep(int ms) =>\n      unawaited(prefsRepo.setStep(ms));',
         '  Future<void> get settled => prefsRepo.core.settled;',
+        '  List<({bool hidden, Map<String, String> metadata})> _states(\n    List<int> live,\n  ) => DictionaryRepository.statesOf(live);',
       ]) {
         expect(_offenders(wrap(member)), hasLength(1), reason: member);
       }

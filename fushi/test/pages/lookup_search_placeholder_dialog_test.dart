@@ -53,7 +53,8 @@ class _PlaceholderTestAppModel extends AppModel {
   void addToDictionaryHistory({required DictionarySearchResult result}) {}
 
   @override
-  MediaHistoryRepository get mediaHistoryRepo => NoopSearchHistoryRepository();
+  MediaHistoryRepository get mediaHistoryRepo =>
+      NoopSearchHistoryRepository(() => super.mediaHistoryRepo);
 
   @override
   Future<DictionarySearchResult> searchDictionary({

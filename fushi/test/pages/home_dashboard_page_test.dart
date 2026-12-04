@@ -3282,7 +3282,7 @@ void main() {
     await tester.pumpWidget(buildApp());
     await pumpDashboard(tester);
     expect(tester.takeException(), isNull);
-    expect(appModel.studyGoals, isEmpty);
+    expect(appModel.prefsRepo.studyGoals, isEmpty);
     expect(
       find.byKey(const ValueKey<String>('home-today-goal-pager')),
       findsNothing,
@@ -3333,7 +3333,7 @@ void main() {
     await pumpSheet(tester);
 
     expect(tester.takeException(), isNull);
-    final StudyGoal saved = appModel.studyGoals.single;
+    final StudyGoal saved = appModel.prefsRepo.studyGoals.single;
     expect(saved.metric, StudyGoalId.chars);
     expect(saved.period, StudyGoalPeriod.daily);
     expect(saved.language, isNull);
@@ -3818,7 +3818,7 @@ void main() {
     expect(page('t'), findsNothing);
 
     // 删掉排在前面的目标：页号变了，显示的仍是同一条主目标。
-    await appModel.removeStudyGoal('t');
+    await appModel.prefsRepo.removeStudyGoal('t');
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 600));
     expect(tester.takeException(), isNull);
@@ -3862,7 +3862,10 @@ void main() {
     await pumpSheet(tester);
 
     expect(tester.takeException(), isNull);
-    expect(appModel.studyGoals.map((StudyGoal g) => g.id), <String>['t', 'c']);
+    expect(appModel.prefsRepo.studyGoals.map((StudyGoal g) => g.id), <String>[
+      't',
+      'c',
+    ]);
     expect(
       find.byKey(const ValueKey<String>('study-goal-row-m')),
       findsNothing,
@@ -3877,7 +3880,7 @@ void main() {
     );
     await pumpSheet(tester);
     expect(tester.takeException(), isNull);
-    expect(appModel.studyGoals.map((StudyGoal g) => g.id), <String>[
+    expect(appModel.prefsRepo.studyGoals.map((StudyGoal g) => g.id), <String>[
       't',
       'm',
       'c',
@@ -4138,7 +4141,7 @@ void main() {
     await pumpSheet(tester);
 
     expect(tester.takeException(), isNull);
-    final StudyGoal saved = appModel.studyGoals.single;
+    final StudyGoal saved = appModel.prefsRepo.studyGoals.single;
     expect(saved.period, StudyGoalPeriod.weekly);
     expect(saved.target, 2000);
     // 周目标不是经典外观 → 今日格换成目标页，进度按本周字数。

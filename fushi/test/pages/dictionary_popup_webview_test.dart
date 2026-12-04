@@ -219,8 +219,11 @@ void main() {
       expect(source, contains('Future<void> _pushInstantScrollPreference()'));
       expect(
         source,
-        contains(
-          'final bool enabled = ref.read(appProvider).prefsRepo.popupInstantScroll',
+        matches(
+          RegExp(
+            r'final bool enabled = ref\s*\.read\(preferencesRepositoryProvider\)'
+            r'\s*\.popupInstantScroll',
+          ),
         ),
         reason:
             'Theme/dependency changes must re-push the current preference '

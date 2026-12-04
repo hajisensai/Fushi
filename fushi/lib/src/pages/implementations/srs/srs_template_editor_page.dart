@@ -365,8 +365,7 @@ class _SrsTemplateEditorPageState extends ConsumerState<SrsTemplateEditorPage> {
     final SrsVisualCompileContext? ctx = _visualCtx;
     if (type == null || ctx == null) return null;
     final AiProviderConfig? provider = ref
-        .read(appProvider)
-        .prefsRepo
+        .read(preferencesRepositoryProvider)
         .resolveAiFeatureProvider(AiFeature.srsTemplate);
     // 没有可用提供商就一个请求都不发（BUG-2694）。
     if (provider == null) return t.ai_assist_no_provider;

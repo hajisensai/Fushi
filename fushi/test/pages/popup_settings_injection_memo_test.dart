@@ -1117,4 +1117,9 @@ class _MemoAppModelDict extends DictionaryRepository {
 
   @override
   List<Dictionary> get dictionaries => _app.dictionariesValue;
+
+  // 真仓库从装载缓存推导改名投影；替身的词典表是覆写的，投影跟着它推（没装载不读缓存）。
+  @override
+  Map<String, String> get displayNameOverrides =>
+      dictionaryDisplayNameOverridesOf(dictionaries);
 }

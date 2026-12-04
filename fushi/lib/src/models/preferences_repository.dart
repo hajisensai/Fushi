@@ -8649,6 +8649,59 @@ class PreferencesRepository extends ChangeNotifier
     notifyListeners();
   }
 
+  /// 追加一条目标（列表末尾）。
+  Future<void> addStudyGoal(StudyGoal goal) =>
+      setStudyGoals(<StudyGoal>[...studyGoals, goal]);
+
+  /// 按 id 整条替换；id 不在列表里时什么都不做。
+  Future<void> updateStudyGoal(StudyGoal goal) async {
+    final List<StudyGoal> goals = studyGoals;
+    final int index = goals.indexWhere((StudyGoal g) => g.id == goal.id);
+    if (index < 0) return;
+    await setStudyGoals(<StudyGoal>[...goals]..[index] = goal);
+  }
+
+  /// 按 id 删除。
+  Future<void> removeStudyGoal(String id) => setStudyGoals(<StudyGoal>[
+    for (final StudyGoal g in studyGoals)
+      if (g.id != id) g,
+  ]);
+
+  /// 把 [goal] 放回第 [index] 位（删除后「撤销」：回到原来的位置）。id 已在列表里时
+  /// 什么都不做；[index] 超出范围时夹到末尾。
+  Future<void> insertStudyGoal(StudyGoal goal, int index) async {
+    final List<StudyGoal> goals = studyGoals;
+    if (goals.any((StudyGoal g) => g.id == goal.id)) return;
+    await setStudyGoals(
+      <StudyGoal>[...goals]..insert(index.clamp(0, goals.length), goal),
+    );
+  }
+
+  /// 按 [ids] 的先后重排目标记录（设置 › 目标的组内拖动 / 上移下移）。顺序只有记录
+  /// 列表这一份真值：[ids] 里没有的记录按原先后排在末尾，不认识的 id 忽略，记录本身
+  /// 一条不增不减；顺序没变时不写偏好。
+  Future<void> reorderStudyGoals(List<String> ids) async {
+    final List<StudyGoal> goals = studyGoals;
+    final Map<String, StudyGoal> byId = <String, StudyGoal>{
+      for (final StudyGoal g in goals) g.id: g,
+    };
+    final List<StudyGoal> next = <StudyGoal>[
+      for (final String id in ids.toSet())
+        if (byId[id] case final StudyGoal g) g,
+    ];
+    final Set<String> placed = <String>{for (final StudyGoal g in next) g.id};
+    next.addAll(goals.where((StudyGoal g) => !placed.contains(g.id)));
+    bool same = true;
+    for (int i = 0; i < goals.length; i++) {
+      if (goals[i].id != next[i].id) {
+        same = false;
+        break;
+      }
+    }
+    if (same) return;
+    await setStudyGoals(next);
+  }
+
   /// 首页「今日」格的主目标：记录 id（[StudyGoal.id]）；'' / 指不到记录 = 第一页。
   /// 只由设置「主目标」改；左右滑动不写它（滑动位置在 [homeTodayPageGoal]），所以
   /// 周 / 月主目标在「左右滑动 = 每日」时也一直留在翻页里。

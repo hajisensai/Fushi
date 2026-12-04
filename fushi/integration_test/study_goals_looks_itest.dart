@@ -405,7 +405,7 @@ void main() {
       final AppModel appModel = await readyAppModel(tester);
       final NavigatorState nav = appModel.navigatorKey.currentState!;
 
-      _log('fresh goals: ${appModel.studyGoals}');
+      _log('fresh goals: ${appModel.prefsRepo.studyGoals}');
       await _seedFacts(appModel);
       // 新装（没编辑过目标）= 没有目标，「今日」格经典外观（字数 +「设定目标」）。
       await appModel.prefsRepo.setHomeWidgetLayout(
@@ -594,7 +594,7 @@ void main() {
           await _settle(tester, 4);
           await _shot(tester, '$p-11-undo-snackbar');
           _log(
-            '$p after delete: goals=${appModel.studyGoals.length} '
+            '$p after delete: goals=${appModel.prefsRepo.studyGoals.length} '
             'snackbars=${find.byType(SnackBar, skipOffstage: false).evaluate().length} '
             'deletedText=${find.text(t.study_goal_deleted, skipOffstage: false).evaluate().length} '
             'undo=${find.byKey(const ValueKey<String>('study-goal-undo-delete'), skipOffstage: false).evaluate().length}',
@@ -606,7 +606,7 @@ void main() {
             (tester.widget(undo) as dynamic).onPressed();
             await _settle(tester, 12);
           }
-          _log('$p goals after undo: ${appModel.studyGoals.length}');
+          _log('$p goals after undo: ${appModel.prefsRepo.studyGoals.length}');
           // 撤销没生效时也把目标表复原，后面的外观照同一批目标截图。
           await appModel.prefsRepo.setStudyGoals(_seedGoals());
           nav.pop();
@@ -617,7 +617,7 @@ void main() {
         // scriptExact / lx 标记）→ 解析时归一成「中文」；一行格写「已完成 / 目标」+ 度量；
         // 挑了三条的宽一行格并排三条。普通态 + 编辑态各一张。
         await _step('$p-wide-1row', () async {
-          final List<StudyGoal> keep = appModel.studyGoals;
+          final List<StudyGoal> keep = appModel.prefsRepo.studyGoals;
           final List<StudyGoal> legacy = decodeStudyGoals(
             '[{"id":"g-zh-hant-listen","metric":"listening","period":"daily",'
             '"target":30,"language":"zh-Hant"}]',
@@ -638,7 +638,7 @@ void main() {
           );
           await _settle(tester, 20);
           _log(
-            '$p legacy zh goal language: ${appModel.studyGoals.last.language}',
+            '$p legacy zh goal language: ${appModel.prefsRepo.studyGoals.last.language}',
           );
           _log(
             '$p wide-1row zh texts: '
@@ -711,7 +711,7 @@ void main() {
         // 第五轮：完成状态（超出 / 完成 / 休息日 / 没开始）与「今日」格总览版式
         // （大 / 小格、分区卡 / 色块），聚焦版式同一批目标，设置行的状态环。
         await _step('$p-round5', () async {
-          final List<StudyGoal> keep = appModel.studyGoals;
+          final List<StudyGoal> keep = appModel.prefsRepo.studyGoals;
           await appModel.prefsRepo.setSrsMiningTarget(SrsMiningTarget.srs);
           await appModel.prefsRepo.setStudyGoals(_round5Goals());
           await appModel.prefsRepo.setHomeTodayLayout(
@@ -798,7 +798,7 @@ void main() {
         await appModel.prefsRepo.setStatWeekStart(DateTime.sunday);
         await appModel.prefsRepo.setHomeWidgetLayout(_layoutA());
         await _settle(tester, 40);
-        _log('kept goals for widgets: ${appModel.studyGoals.length}');
+        _log('kept goals for widgets: ${appModel.prefsRepo.studyGoals.length}');
         return;
       }
       // 复原外观（runner 每次是隔离库，复原只为保险）。

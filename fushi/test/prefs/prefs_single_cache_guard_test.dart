@@ -573,23 +573,20 @@ void main() {
 
     test('「偏好整体换了一份」没有手写刷新名单', () {
       final String app = _code(File('lib/src/models/app_model.dart'));
-      // 入口就是发事件这一步。
-      expect(
-        RegExp(
-          r'Future<void> refreshPrefCache\(\[\s*PrefsSnapshotCause cause = '
-          r'PrefsSnapshotCause\.reload,\s*\]\) => prefsRepo\.refreshFromDb\(cause\);',
-        ).hasMatch(app),
-        isTrue,
-        reason:
-            'refreshPrefCache 只发事件；从偏好派生的状态在 _registerPrefMirrors '
-            '（或各自的消费方）登记成 PrefMirror，不要往这里加「还要刷新谁」。',
+      // 入口就是发事件这一步（偏好仓库自己的 refreshFromDb；AppModel 上的
+      // refreshPrefCache / refreshPrefCacheIfChanged 转发已删，调用方直接用仓库）。
+      final String prefsRepoSrc = _code(
+        File('lib/src/models/preferences_repository.dart'),
       );
       expect(
         RegExp(
-          r'Future<bool> refreshPrefCacheIfChanged\(\) =>\s*'
-          r'prefsRepo\.refreshFromDbIfChanged\(\);',
-        ).hasMatch(app),
+          r'Future<void> refreshFromDb\(\[\s*PrefsSnapshotCause cause = '
+          r'PrefsSnapshotCause\.reload,\s*\]\) => _load\(cause\);',
+        ).hasMatch(prefsRepoSrc),
         isTrue,
+        reason:
+            'refreshFromDb 只重载并发事件；从偏好派生的状态在 _registerPrefMirrors '
+            '（或各自的消费方）登记成 PrefMirror，不要往这里加「还要刷新谁」。',
       );
       // 旧名单的入口都不在了。
       for (final String gone in <String>[
@@ -601,6 +598,7 @@ void main() {
         '_lastSeenPrefsVersion',
         'invalidateAnkiStateAfterPrefsChange',
         'notifyWorkProfileScopeChanged',
+        'refreshPrefCache',
       ]) {
         final List<String> hits = <String>[
           for (final File f in _dartFiles('lib'))
@@ -612,12 +610,12 @@ void main() {
       final String vm = _code(File('lib/src/profile/profile_view_model.dart'));
       expect(vm.contains('ref.invalidate('), isFalse);
       expect(
-        vm.contains('refreshPrefCache(PrefsSnapshotCause.profileSwitch)'),
+        vm.contains('refreshFromDb(PrefsSnapshotCause.profileSwitch)'),
         isTrue,
       );
       // 设置同步导入同一条路。
       expect(
-        'refreshPrefCache(PrefsSnapshotCause.settingsImport)'
+        'prefsRepo.refreshFromDb(PrefsSnapshotCause.settingsImport)'
             .allMatches(app)
             .length,
         2,
@@ -737,7 +735,7 @@ const Map<String, int> _kWholeAppModelWatches = <String, int>{
   'lib/src/pages/implementations/opds_server_settings_section.dart': 1,
   'lib/src/pages/implementations/srs/srs_field_ai_action.dart': 1,
   'lib/src/pages/implementations/srs/srs_field_info_page.dart': 1,
-  'lib/src/pages/implementations/srs/srs_history_page.dart': 2,
+  'lib/src/pages/implementations/srs/srs_history_page.dart': 1,
   'lib/src/pages/implementations/srs/srs_remote_review_page.dart': 1,
   'lib/src/pages/implementations/srs/srs_template_editor_page.dart': 2,
   'lib/src/pages/implementations/tag_filter_sheet.dart': 11,

@@ -244,10 +244,10 @@ class WidgetSnapshotSource {
       for (final ModuleId id in ModuleId.values) modules.isEnabled(id) ? 1 : 0,
       appModel.prefsRepo.srsMiningTarget.wire,
       // 目标记录（含迁移态）+ 全局文字单位 + 默认内容语言（语言目标的兜底）。
-      encodeStudyGoals(appModel.studyGoals),
+      encodeStudyGoals(appModel.prefsRepo.studyGoals),
       // 一周从星期几开始：每周目标的窗口与热力图的星期对齐都跟着它。
       appModel.prefsRepo.statWeekStart,
-      appModel.readingGoalTextUnit.wire,
+      appModel.prefsRepo.readingGoalTextUnit.wire,
       appModel.defaultContentLanguage,
       appModel.prefsRepo.widgetPrivacyHideTitles ? 1 : 0,
       appModel.prefsRepo.widgetPrivacyHideDefinitions ? 1 : 0,
@@ -313,7 +313,7 @@ class WidgetSnapshotSource {
     final StatWindow window = StatWindow(now);
 
     final StatFacts facts = await loadStatFacts(db, activityLimit: 0);
-    final List<StudyGoal> goals = appModel.studyGoals;
+    final List<StudyGoal> goals = appModel.prefsRepo.studyGoals;
     final Map<String, String> goalMediaLanguages =
         await loadStudyGoalMediaLanguagesFor(db, goals);
     final WidgetOnDeckInput onDeck = await _collectOnDeck(appModel);

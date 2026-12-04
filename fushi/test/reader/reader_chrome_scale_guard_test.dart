@@ -69,7 +69,7 @@ void main() {
       matches(
         RegExp(
           r'double get popupUiScale => resolvePopupUiScale\(\s*'
-          r'appUiScale: themeNotifier\.appUiScale,\s*popupScaleFactor: popupUiScaleFactor,',
+          r'appUiScale: themeNotifier\.appUiScale,\s*popupScaleFactor: prefsRepo\.popupUiScale,',
         ),
       ),
     );

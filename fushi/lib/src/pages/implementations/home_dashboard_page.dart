@@ -1148,8 +1148,10 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
           ..addListener(_scheduleReload);
     // 「显示远端条目」门控翻转（BUG-1182 同款，视频页已修、本页此前漏了）：
     // 翻开 → 立即补拉远端；关掉 → 立即清掉已混排进「继续」/时间轴的远端条目。
-    _prefsRepoForRemoteGate = ref.read(appProvider).prefsRepo
-      ..addListener(_onPrefsChangedForRemoteGate);
+    final PreferencesRepository prefsForRemoteGate = ref.read(
+      preferencesRepositoryProvider,
+    )..addListener(_onPrefsChangedForRemoteGate);
+    _prefsRepoForRemoteGate = prefsForRemoteGate;
     _updateCount = HomeUpdateCount(ref.read(appProvider).updateFeedService);
   }
 
@@ -4658,7 +4660,9 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
   /// 目标 → 它。其余情况（别的目标 / 多条 / 限定语言 / 周月目标）走目标翻页
   /// （[_todayClassic] 为 false）。
   StudyGoal? get _classicCharsGoal {
-    final List<StudyGoal> goals = ref.read(appProvider).studyGoals;
+    final List<StudyGoal> goals = ref
+        .read(preferencesRepositoryProvider)
+        .studyGoals;
     if (goals.length != 1) return null;
     final StudyGoal g = goals.single;
     return g.metric == StudyGoalId.chars &&
@@ -4670,7 +4674,8 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
 
   /// 「今日」格是不是经典外观（今日字数大字 + 时长 + 字数目标环）。
   bool get _todayClassic =>
-      ref.read(appProvider).studyGoals.isEmpty || _classicCharsGoal != null;
+      ref.read(preferencesRepositoryProvider).studyGoals.isEmpty ||
+      _classicCharsGoal != null;
 
   /// 学习头部行（[HomeStudyHeader]）：学习域（书 + 视频字幕 + 游戏 hook 文本）今日
   /// 字数 vs 经典字数目标（[_classicCharsGoal]，与小组件同一条记录、同一分子函数，
@@ -4695,7 +4700,10 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
       value: goal == null
           ? formatStatChars(todayChars)
           : statGoalProgressLabel(
-              unit: studyGoalUnitOf(goal, appModel.readingGoalTextUnit),
+              unit: studyGoalUnitOf(
+                goal,
+                appModel.prefsRepo.readingGoalTextUnit,
+              ),
               read: todayChars,
               goal: goal.target,
             ),
@@ -4763,7 +4771,7 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
     final AppModel appModel = ref.read(appProvider);
     return buildStudyGoalsInput(
       prefs: appModel.prefsRepo,
-      goals: appModel.studyGoals,
+      goals: appModel.prefsRepo.studyGoals,
       mediaLanguages: _goalMediaLanguages,
       daily: _dailyRows,
       window: _statWindow,

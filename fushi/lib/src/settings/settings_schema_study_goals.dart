@@ -63,10 +63,10 @@ SettingsDestination buildStudyGoalsDestination() {
             searchTitle: t.settings_study_goals_section_list,
             searchKeywords: (SettingsContext c) => <String>[
               t.settings_study_goals_add,
-              for (final StudyGoal g in c.appModel.studyGoals)
-                studyGoalRowTitle(g, c.appModel.readingGoalTextUnit),
+              for (final StudyGoal g in c.appModel.prefsRepo.studyGoals)
+                studyGoalRowTitle(g, c.appModel.prefsRepo.readingGoalTextUnit),
               for (final StudyGoalGroup group in groupStudyGoals(
-                c.appModel.studyGoals,
+                c.appModel.prefsRepo.studyGoals,
               ))
                 studyGoalGroupTitle(group),
             ],
@@ -100,7 +100,8 @@ SettingsDestination buildStudyGoalsDestination() {
                 label: t.widget_goal_words,
               ),
             ],
-            selected: (SettingsContext c) => c.appModel.readingGoalTextUnit,
+            selected: (SettingsContext c) =>
+                c.appModel.prefsRepo.readingGoalTextUnit,
             onChanged: (SettingsContext c, StudyGoalUnitChoice v) async {
               await c.appModel.prefsRepo.setReadingGoalTextUnit(v);
               c.refresh();
@@ -204,7 +205,9 @@ List<Widget> buildStudyGoalRows(
     appModel,
   );
   return <Widget>[
-    for (final StudyGoalGroup group in groupStudyGoals(appModel.studyGoals))
+    for (final StudyGoalGroup group in groupStudyGoals(
+      appModel.prefsRepo.studyGoals,
+    ))
       StudyGoalGroupBlock(
         key: ValueKey<String>('study-goal-group-${group.id}'),
         group: group,
@@ -275,7 +278,7 @@ class _StudyGoalGroupBlockState extends State<StudyGoalGroupBlock> {
     if (from == to || to < 0 || to >= goals.length) return;
     final List<String> ids = reorderStudyGoalsInGroup(
       allIds: <String>[
-        for (final StudyGoal g in widget.appModel.studyGoals) g.id,
+        for (final StudyGoal g in widget.appModel.prefsRepo.studyGoals) g.id,
       ],
       groupIds: <String>[for (final StudyGoal g in goals) g.id],
       from: from,
@@ -285,7 +288,7 @@ class _StudyGoalGroupBlockState extends State<StudyGoalGroupBlock> {
     moved.insert(to, moved.removeAt(from));
     setState(() => _pending = moved);
     try {
-      await widget.appModel.reorderStudyGoals(ids);
+      await widget.appModel.prefsRepo.reorderStudyGoals(ids);
     } finally {
       // 落库失败也清掉乐观顺序：列表回到偏好真值，不显示一个没存上的顺序。
       if (mounted) setState(() => _pending = null);
@@ -419,7 +422,10 @@ class _StudyGoalGroupBlockState extends State<StudyGoalGroupBlock> {
               progress: p,
               loaded: widget.progress.loaded,
             ),
-            title: studyGoalRowTitle(goal, appModel.readingGoalTextUnit),
+            title: studyGoalRowTitle(
+              goal,
+              appModel.prefsRepo.readingGoalTextUnit,
+            ),
             subtitle: lines.isEmpty ? null : lines.join('\n'),
             subtitleMaxLines: reviewsHidden != null ? 4 : 2,
             trailing: Row(
@@ -554,13 +560,13 @@ SettingsSegmentedItem<String> _mainGoalItem() {
       ),
     ],
     optionsBuilder: (SettingsContext c) {
-      final StudyGoalUnitChoice unit = c.appModel.readingGoalTextUnit;
+      final StudyGoalUnitChoice unit = c.appModel.prefsRepo.readingGoalTextUnit;
       return <SettingsSegmentOption<String>>[
         SettingsSegmentOption<String>(
           value: '',
           label: t.settings_study_goals_main_first,
         ),
-        for (final StudyGoal g in c.appModel.studyGoals)
+        for (final StudyGoal g in c.appModel.prefsRepo.studyGoals)
           SettingsSegmentOption<String>(
             value: g.id,
             label: studyGoalLabel(g, unitChoice: unit),
@@ -569,7 +575,9 @@ SettingsSegmentedItem<String> _mainGoalItem() {
     },
     selected: (SettingsContext c) {
       final String id = c.appModel.prefsRepo.homeTodayMainGoal;
-      return c.appModel.studyGoals.any((StudyGoal g) => g.id == id) ? id : '';
+      return c.appModel.prefsRepo.studyGoals.any((StudyGoal g) => g.id == id)
+          ? id
+          : '';
     },
     onChanged: (SettingsContext c, String id) async {
       await c.appModel.prefsRepo.setHomeTodayMainGoal(id);
@@ -656,7 +664,7 @@ class StudyGoalSettingsProgress extends ChangeNotifier {
   StudyGoalProgress? progressOf(StudyGoal goal, BuildContext context) {
     final StatWindow? window = _window;
     if (window == null) return null;
-    final List<StudyGoal> goals = _appModel.studyGoals;
+    final List<StudyGoal> goals = _appModel.prefsRepo.studyGoals;
     // 周起始日也进键：改了「一周从星期几开始」，每周目标的窗口跟着变。
     final String key = '${StatWindow.weekStartDay}|${encodeStudyGoals(goals)}';
     if (key != _goalsKey) {

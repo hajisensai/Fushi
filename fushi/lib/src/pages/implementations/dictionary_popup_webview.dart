@@ -2326,7 +2326,9 @@ JSON.stringify((function(){
 
   Future<void> _pushInstantScrollPreference() async {
     if (_controller == null || !mounted) return;
-    final bool enabled = ref.read(appProvider).prefsRepo.popupInstantScroll;
+    final bool enabled = ref
+        .read(preferencesRepositoryProvider)
+        .popupInstantScroll;
     await _controller!.evaluateJavascript(
       source: ReaderCaretScripts.instantScrollInvocation(enabled),
     );
@@ -3209,8 +3211,7 @@ JSON.stringify((function(){
                     : double.tryParse(raw?.toString() ?? '');
                 if (fs == null) return null;
                 ref
-                    .read(appProvider)
-                    .prefsRepo
+                    .read(preferencesRepositoryProvider)
                     .setDictionaryFontSize(clampPopupZoomFontSize(fs));
                 return null;
               },

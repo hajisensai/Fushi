@@ -85,7 +85,7 @@ Future<AdvancedMiningDeckSection> loadAdvancedMiningDeckSection(
             .firstOrNull
             ?.$1;
         if (id == null) return;
-        await ref.read(appProvider).prefsRepo.setSrsMiningDeckId(id);
+        await ref.read(preferencesRepositoryProvider).setSrsMiningDeckId(id);
       },
     );
   }

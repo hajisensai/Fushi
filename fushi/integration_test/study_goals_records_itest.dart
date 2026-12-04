@@ -468,7 +468,7 @@ void main() {
         await _settle(tester, 4);
         await tapKey('study-goal-save');
         await _shot(tester, '08-settings-after-edit');
-        _log('after edit goals: ${appModel.studyGoals}');
+        _log('after edit goals: ${appModel.prefsRepo.studyGoals}');
       });
 
       // 7. 删除日语每月目标（看有没有撤销）。
@@ -477,7 +477,7 @@ void main() {
         await tapKey('study-goal-delete');
         await _settle(tester, 4);
         await _shot(tester, '09-settings-after-delete');
-        _log('after delete goals: ${appModel.studyGoals}');
+        _log('after delete goals: ${appModel.prefsRepo.studyGoals}');
         _log(
           'undo snackbar: '
           '${find.byKey(const ValueKey<String>('study-goal-undo-delete')).evaluate().length}',
@@ -490,7 +490,7 @@ void main() {
           (tester.widget(undo) as dynamic).onPressed();
           await _settle(tester, 12);
           await _shot(tester, '09b-settings-after-undo');
-          _log('after undo goals: ${appModel.studyGoals}');
+          _log('after undo goals: ${appModel.prefsRepo.studyGoals}');
           // 再删一次，后面的步骤沿用「没有日语月目标」。
           await tapKey('study-goal-row-g-ja-monthly');
           await tapKey('study-goal-delete');

@@ -130,7 +130,10 @@ void main() {
       final String body = src.substring(start, end);
 
       // Persist + switch the in-process locale, unconditionally.
-      expect(body.contains("_setPref('app_locale', localeTag)"), isTrue);
+      expect(
+        body.contains("prefsRepo.setPref('app_locale', localeTag)"),
+        isTrue,
+      );
       expect(body.contains('LocaleSettings.setLocaleRaw(localeTag)'), isTrue);
       // Desktop branch: hot-reload (notifyListeners) and return BEFORE the
       // restart branch is ever considered.

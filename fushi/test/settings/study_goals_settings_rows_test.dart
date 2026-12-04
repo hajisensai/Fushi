@@ -91,7 +91,7 @@ void main() {
   Finder byKey(String key) => find.byKey(ValueKey<String>(key));
 
   List<String> ids() => <String>[
-    for (final StudyGoal g in appModel.studyGoals) g.id,
+    for (final StudyGoal g in appModel.prefsRepo.studyGoals) g.id,
   ];
 
   Future<void> pumpRows(WidgetTester tester) async {

@@ -208,12 +208,12 @@ class _VideoDownloadSubscriptionsPanelState
   }
 
   int get _autoDisableDays => readVideoDownloadSubscriptionAutoDisableDays(
-    ref.read(appProvider).prefsRepo,
+    ref.read(preferencesRepositoryProvider),
   );
 
   Future<void> _setAutoDisableDays(int days) async {
     await writeVideoDownloadSubscriptionAutoDisableDays(
-      ref.read(appProvider).prefsRepo,
+      ref.read(preferencesRepositoryProvider),
       days,
     );
     if (mounted) setState(() {});

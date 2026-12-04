@@ -240,7 +240,7 @@ class _SrsReviewPageState extends ConsumerState<SrsReviewPage>
     final double z =
         (value.clamp(_kZoomMin, _kZoomMax) * 20).roundToDouble() / 20;
     if ((z - ref.read(srsReviewZoomProvider)).abs() < 0.001) return;
-    unawaited(ref.read(appProvider).prefsRepo.setSrsReviewZoom(z));
+    unawaited(ref.read(preferencesRepositoryProvider).setSrsReviewZoom(z));
   }
 
   void _zoomBy(double delta) =>

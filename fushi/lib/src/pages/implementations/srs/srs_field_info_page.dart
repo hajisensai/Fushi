@@ -228,8 +228,7 @@ class _SrsFieldInfoPageState extends ConsumerState<SrsFieldInfoPage> {
     final SrsFieldDef? field = _field;
     if (type == null || field == null || _aiBusy) return;
     final AiProviderConfig? provider = ref
-        .read(appProvider)
-        .prefsRepo
+        .read(preferencesRepositoryProvider)
         .resolveAiFeatureProvider(AiFeature.srsTemplate);
     if (provider == null) {
       // 没有可用提供商就一个请求都不发（BUG-2694）。

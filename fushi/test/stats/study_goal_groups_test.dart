@@ -1,5 +1,5 @@
 // 设置 › 目标按语言分组（第五轮）：分组规则、组内重排只动本组的位置、
-// AppModel.reorderStudyGoals 是唯一的顺序写入口。
+// PreferencesRepository.reorderStudyGoals 是唯一的顺序写入口。
 import 'dart:io';
 
 import 'package:drift/native.dart';
@@ -116,7 +116,7 @@ void main() {
     });
   });
 
-  group('AppModel.reorderStudyGoals', () {
+  group('PreferencesRepository.reorderStudyGoals', () {
     late FushiDatabase db;
     late AppModel appModel;
     late Directory storeDir;
@@ -142,7 +142,7 @@ void main() {
     });
 
     List<String> ids() => <String>[
-      for (final StudyGoal g in appModel.studyGoals) g.id,
+      for (final StudyGoal g in appModel.prefsRepo.studyGoals) g.id,
     ];
 
     test('persists the new order (read back from the repository)', () async {
@@ -152,7 +152,7 @@ void main() {
         from: 0,
         to: 1,
       );
-      await appModel.reorderStudyGoals(next);
+      await appModel.prefsRepo.reorderStudyGoals(next);
       expect(ids(), next);
       // 新开一份仓库从库里读：顺序真的落库了。
       final PreferencesRepository fresh = PreferencesRepository(db);
@@ -161,7 +161,7 @@ void main() {
     });
 
     test('unknown ids ignored, missing ids kept at the end', () async {
-      await appModel.reorderStudyGoals(const <String>[
+      await appModel.prefsRepo.reorderStudyGoals(const <String>[
         'ghost',
         'all-chars',
         'mined',
@@ -177,7 +177,7 @@ void main() {
         'reviews',
         'ja-chars',
       ]);
-      expect(appModel.studyGoals.length, goals.length);
+      expect(appModel.prefsRepo.studyGoals.length, goals.length);
     });
   });
 }

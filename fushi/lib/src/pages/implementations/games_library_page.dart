@@ -3689,7 +3689,7 @@ class GamesLibraryLayoutToggle extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final PreferencesRepository prefs = ref.read(appProvider).prefsRepo;
+    final PreferencesRepository prefs = ref.read(preferencesRepositoryProvider);
     return ListenableBuilder(
       listenable: prefs,
       builder: (BuildContext context, Widget? _) {

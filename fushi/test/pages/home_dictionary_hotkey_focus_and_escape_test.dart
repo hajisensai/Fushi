@@ -70,7 +70,8 @@ class _HotkeyAppModel extends AppModel {
   int get maximumTerms => 10;
 
   @override
-  MediaHistoryRepository get mediaHistoryRepo => NoopSearchHistoryRepository();
+  MediaHistoryRepository get mediaHistoryRepo =>
+      NoopSearchHistoryRepository(() => super.mediaHistoryRepo);
 
   @override
   void addToDictionaryHistory({required DictionarySearchResult result}) {}

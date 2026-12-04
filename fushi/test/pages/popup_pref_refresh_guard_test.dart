@@ -55,12 +55,12 @@ void main() {
     expect(at, greaterThan(0), reason: 'refreshForWarmDictionaryPopup 锚点不在了');
     final String body = model.substring(at, model.indexOf('\n  }\n', at));
     expect(
-      body.contains('await refreshPrefCacheIfChanged();'),
+      body.contains('await prefsRepo.refreshFromDbIfChanged();'),
       isTrue,
       reason: 'TODO-855：偏好仍须经 prefs_version 门控，不得改成无条件全量刷新',
     );
     expect(
-      body.contains('await refreshPrefCache()'),
+      body.contains('await prefsRepo.refreshFromDb()'),
       isFalse,
       reason: 'TODO-855 回归：热路径不得无条件 refreshPrefCache()',
     );

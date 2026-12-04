@@ -52,7 +52,8 @@ class _App extends SrsTestAppModel {
   @override
   void addToDictionaryHistory({required DictionarySearchResult result}) {}
   @override
-  MediaHistoryRepository get mediaHistoryRepo => NoopSearchHistoryRepository();
+  MediaHistoryRepository get mediaHistoryRepo =>
+      NoopSearchHistoryRepository(() => super.mediaHistoryRepo);
 
   @override
   void wirePreferencesForTesting(PreferencesRepository prefsRepo) =>

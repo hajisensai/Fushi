@@ -365,7 +365,9 @@ class _AnkiSettingsBodyState extends ConsumerState<AnkiSettingsBody> {
           unawaited(_enableFushiReview());
           return;
         }
-        unawaited(ref.read(appProvider).prefsRepo.setSrsMiningTarget(target));
+        unawaited(
+          ref.read(preferencesRepositoryProvider).setSrsMiningTarget(target),
+        );
       },
     );
   }
@@ -1920,37 +1922,41 @@ class _AnkiSettingsBodyState extends ConsumerState<AnkiSettingsBody> {
       debugPrint('Lapis 预览基线读取失败，退回内置副本: $e');
     }
     if (!mounted) return;
-    final LapisVisualEditorResult?
-    result = await Navigator.of(context).push<LapisVisualEditorResult>(
-      adaptivePageRoute<LapisVisualEditorResult>(
-        context: context,
-        builder: (BuildContext context) => LapisStyleEditorPage(
-          initialCustomCss: settings.lapisCustomCss,
-          fontScalePercent: settings.lapisFontScalePercent,
-          noteTypeFields: noteTypeFields,
-          initialFieldMappings: settings.fieldMappings,
-          initialBlocks: settings.lapisCustomBlocks,
-          baseCss: baseCss,
-          // 映射编辑仍按**本地**卡型门控：远端字段候选只服务区域摆放，映射
-          // 本身是本地制卡配置，本地没选卡型就没有可写的映射目标。
-          pickHandlebar: localNoteTypeFields.isEmpty
-              ? null
-              : (String field, String currentValue) =>
-                    _pickHandlebar(field, currentValue),
-          // 「让 AI 帮忙」的提供商按功能指派解析；编辑器本身零 Riverpod 依赖，
-          // 所以在这里读偏好再传进去。
-          aiEnabled: isAiModuleEnabled(ref.read(appProvider).moduleVisibility),
-          savedPromptStoreOf: () => ref.read(appProvider).prefsRepo,
-          resolveAiProvider: () {
-            final PreferencesRepository prefs = ref.read(appProvider).prefsRepo;
-            return prefs.aiFeatureAssignments.resolve(
-              AiFeature.lapisStyle,
-              prefs.aiProviders,
-            );
-          },
-        ),
-      ),
-    );
+    final LapisVisualEditorResult? result = await Navigator.of(context)
+        .push<LapisVisualEditorResult>(
+          adaptivePageRoute<LapisVisualEditorResult>(
+            context: context,
+            builder: (BuildContext context) => LapisStyleEditorPage(
+              initialCustomCss: settings.lapisCustomCss,
+              fontScalePercent: settings.lapisFontScalePercent,
+              noteTypeFields: noteTypeFields,
+              initialFieldMappings: settings.fieldMappings,
+              initialBlocks: settings.lapisCustomBlocks,
+              baseCss: baseCss,
+              // 映射编辑仍按**本地**卡型门控：远端字段候选只服务区域摆放，映射
+              // 本身是本地制卡配置，本地没选卡型就没有可写的映射目标。
+              pickHandlebar: localNoteTypeFields.isEmpty
+                  ? null
+                  : (String field, String currentValue) =>
+                        _pickHandlebar(field, currentValue),
+              // 「让 AI 帮忙」的提供商按功能指派解析；编辑器本身零 Riverpod 依赖，
+              // 所以在这里读偏好再传进去。
+              aiEnabled: isAiModuleEnabled(
+                ref.read(appProvider).moduleVisibility,
+              ),
+              savedPromptStoreOf: () => ref.read(preferencesRepositoryProvider),
+              resolveAiProvider: () {
+                final PreferencesRepository prefs = ref.read(
+                  preferencesRepositoryProvider,
+                );
+                return prefs.aiFeatureAssignments.resolve(
+                  AiFeature.lapisStyle,
+                  prefs.aiProviders,
+                );
+              },
+            ),
+          ),
+        );
     if (result == null) return;
     await applyLapisVisualEditorResult(vm, result);
   }

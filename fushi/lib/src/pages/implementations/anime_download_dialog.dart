@@ -733,7 +733,10 @@ class _AnimeDownloadDialogState extends ConsumerState<AnimeDownloadDialog>
     final AniListMedia? media = _selectedMedia;
     if (media == null) return;
     final int guardId = media.id;
-    final String apiKey = ref.read(appProvider).prefsRepo.jimakuApiKey.trim();
+    final String apiKey = ref
+        .read(preferencesRepositoryProvider)
+        .jimakuApiKey
+        .trim();
     setState(() {
       _jimakuLoading = true;
       _jimakuLoaded = false;
@@ -895,7 +898,10 @@ class _AnimeDownloadDialogState extends ConsumerState<AnimeDownloadDialog>
   Future<void> _loadJimakuFilesFor(JimakuEntry entry) async {
     final AniListMedia? media = _selectedMedia;
     if (media == null) return;
-    final String apiKey = ref.read(appProvider).prefsRepo.jimakuApiKey.trim();
+    final String apiKey = ref
+        .read(preferencesRepositoryProvider)
+        .jimakuApiKey
+        .trim();
     if (apiKey.isEmpty) return;
     setState(() {
       _selectedJimakuEntry = entry;
@@ -987,8 +993,7 @@ class _AnimeDownloadDialogState extends ConsumerState<AnimeDownloadDialog>
   /// 选种用的站点：用户 BT 站里第一个启用、能搜动画的 Nyaa 式站点（与番剧订阅
   /// 服务 `animeSiteProvider` 同一选法）。Fushi 不内置任何 BT 站。
   BtSiteConfig? get _animeSite => ref
-      .read(appProvider)
-      .prefsRepo
+      .read(preferencesRepositoryProvider)
       .btSites
       .where(
         (BtSiteConfig site) =>

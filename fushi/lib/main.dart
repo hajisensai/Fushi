@@ -1465,12 +1465,11 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
       ref.read(appProvider).navigatorKey,
     );
     FushiToast.mineNoticeFilter = ref
-        .read(appProvider)
-        .prefsRepo
+        .read(preferencesRepositoryProvider)
         .mineNoticeShown;
     installAnkiVideoTemplateFallbackNotice(
       navigatorKey: ref.read(appProvider).navigatorKey,
-      prefs: () => ref.read(appProvider).prefsRepo,
+      prefs: () => ref.read(preferencesRepositoryProvider),
     );
     installFushiApiPortConflictNotice(
       navigatorKey: ref.read(appProvider).navigatorKey,
@@ -2106,7 +2105,7 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
   void _onHiddenToTray() {
     unawaited(DesktopWindowPlacement.saveCurrentBoundsNow());
     if (!mounted) return;
-    final PreferencesRepository prefs = ref.read(appProvider).prefsRepo;
+    final PreferencesRepository prefs = ref.read(preferencesRepositoryProvider);
     if (prefs.desktopTrayHintShown) return;
     unawaited(prefs.setDesktopTrayHintShown(true));
     unawaited(

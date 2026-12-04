@@ -5,13 +5,13 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fushi_engine/srs/apkg/srs_donation_export.dart';
 import 'package:fushi_engine/srs/srs_db_store.dart';
 
-import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/store_compliance.dart';
 import 'package:fushi/src/profile/profile_view_model.dart';
 import 'package:fushi/src/srs/donation/srs_donation_client.dart';
 import 'package:fushi/src/srs/donation/srs_donation_eligibility.dart';
 import 'package:fushi/src/srs/srs_home_stats.dart';
 import 'package:fushi/src/srs/srs_providers.dart';
+import 'package:fushi/src/models/app_model.dart';
 
 /// 捐赠偏好写完后递增：横幅判据重算。
 final StateProvider<int> srsDonationPrefsRevisionProvider = StateProvider<int>(
@@ -49,7 +49,7 @@ final Provider<SrsDonationPrefsState> srsDonationPrefsProvider =
           (ProfileUiState s) => s.activeProfileId,
         ),
       );
-      return SrsDonationPrefs(ref.read(appProvider).prefsRepo).read();
+      return SrsDonationPrefs(ref.read(preferencesRepositoryProvider)).read();
     });
 
 /// 当前 profile 在服务端的捐赠状态（GET；null = 复习库不可用）。
@@ -132,6 +132,6 @@ Future<void> updateSrsDonationPrefs(
   WidgetRef ref,
   Future<void> Function(SrsDonationPrefs prefs) write,
 ) async {
-  await write(SrsDonationPrefs(ref.read(appProvider).prefsRepo));
+  await write(SrsDonationPrefs(ref.read(preferencesRepositoryProvider)));
   ref.read(srsDonationPrefsRevisionProvider.notifier).state++;
 }

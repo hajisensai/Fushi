@@ -656,9 +656,7 @@ import 'package:fushi/src/platform/platform_services.dart';
 import 'package:fushi/src/platform/platform_providers.dart';
 import 'package:fushi/src/stats/study_goal_host.dart';
 import 'package:fushi/src/stats/study_goal_record.dart'
-    show StudyGoal, StudyGoalReviewsHidden, studyGoalReviewsHiddenFor;
-import 'package:fushi_engine/stats/study_goal_language.dart'
-    show StudyGoalUnitChoice;
+    show StudyGoalReviewsHidden, studyGoalReviewsHiddenFor;
 import 'package:fushi/src/media/audiobook/tts/studio/audio_production_host.dart';
 import 'package:fushi/src/media/import/external_storage_access.dart';
 import 'package:fushi/src/platform/host_platform.dart';
@@ -708,6 +706,77 @@ final Map<String, Field> fieldsByKey = Map.unmodifiable(
 final appProvider = ChangeNotifierProvider<AppModel>((ref) {
   return AppModel(ref.read(platformServicesProvider));
 });
+
+// ── 五个域服务各自的 Riverpod 入口（架构重构 F7）────────────────────
+//
+// 偏好、主题、词典仓库、媒体 / 搜索历史、音频控制早已是独立的服务类，但以前只能经
+// `ref.watch(appProvider).prefsRepo` 这类直取路径拿到：调用方要依赖 `AppModel` 这个类型，
+// 还要订阅它的全局广播。这里给每个服务一个 Provider，调用方直接 `ref.watch` / `ref.read`
+// 它；`AppModel` 只是装配方（建服务、按库会话换代）。
+//
+// 换代：服务实例随库会话换（切库 / 切配置），Provider 用 `appProvider.select` 取当前一代，
+// 换代时依赖方跟着拿到新实例。
+//
+// 重建粒度：偏好仓库、主题、媒体历史本身是 [ChangeNotifier]，它们的 Provider 在服务通知时
+// 通知依赖方——与以前经 `AppModel` 全局广播收到的通知一一对应，但不再被别的域的变化牵连。
+// 词典仓库与音频控制不是 [Listenable]（它们的变化以前就由 `AppModel` 显式广播），Provider
+// 只在换代时变；要跟词典内容变化重建的界面仍订阅对应的通知源（见各自文档）。
+//
+// 写在 `app_model.dart` 里而不是单独一个文件：它们要 `appProvider`，单独成文件就会被页面
+// import 进大 import 环（`import_cycle_guard_test`，与 [secondScreenControllerProvider] 同理）。
+//
+// `AppModel` 之外不再新写 `appModel.prefsRepo` / `.themeNotifier` / `.dictRepo` /
+// `.mediaHistoryRepo` / `.audioCtrl` 这类直取路径（`app_model_domain_access_ratchet_test`
+// 按文件计数，只减不增）。
+
+/// 依赖方跟着 [service] 的通知重建；Provider 重算（换代）或销毁时退订。
+T _followService<T extends Listenable>(Ref<T> ref, T service) {
+  void onChanged() => ref.notifyListeners();
+  service.addListener(onChanged);
+  ref.onDispose(() => service.removeListener(onChanged));
+  return service;
+}
+
+/// 本代已装载的偏好仓库（没装载就读抛，与 `AppModel.prefsRepo` 同一判据）。按键粒度的
+/// 订阅用 `prefProvider(key)`；这里给要调仓库方法、读多项偏好的调用方。
+final Provider<PreferencesRepository> preferencesRepositoryProvider =
+    Provider<PreferencesRepository>(
+      (Ref<PreferencesRepository> ref) => _followService(
+        ref,
+        ref.watch(appProvider.select((AppModel m) => m.prefsRepo)),
+      ),
+    );
+
+/// 本代的主题（配色、界面缩放、自定义主题、纸张）。
+final Provider<ThemeNotifier> themeProvider = Provider<ThemeNotifier>(
+  (Ref<ThemeNotifier> ref) => _followService(
+    ref,
+    ref.watch(appProvider.select((AppModel m) => m.themeNotifier)),
+  ),
+);
+
+/// 本代的媒体 / 搜索历史仓库。
+final Provider<MediaHistoryRepository> mediaHistoryProvider =
+    Provider<MediaHistoryRepository>(
+      (Ref<MediaHistoryRepository> ref) => _followService(
+        ref,
+        ref.watch(appProvider.select((AppModel m) => m.mediaHistoryRepo)),
+      ),
+    );
+
+/// 本代的词典仓库（没有开着的库会话就读抛，与 `AppModel.dictRepo` 同一判据）。只在换代时变。
+final Provider<DictionaryRepository> dictionaryRepositoryProvider =
+    Provider<DictionaryRepository>(
+      (Ref<DictionaryRepository> ref) =>
+          ref.watch(appProvider.select((AppModel m) => m.dictRepo)),
+    );
+
+/// 进程级的音频控制（播放流、音频 handler）。
+final Provider<AudioController> audioControllerProvider =
+    Provider<AudioController>(
+      (Ref<AudioController> ref) =>
+          ref.watch(appProvider.select((AppModel m) => m.audioCtrl)),
+    );
 
 /// [sectionTabOrderAppFallback] 的应用实现：读写偏好。它在初始化里装上，二级页签只在
 /// 初始化完成后的界面里出现，那时根 `ProviderScope` 在、偏好已装载；取不到容器就抛。
@@ -12809,72 +12878,6 @@ class AppModel
       prefsRepo.hasExplicitPopupAutoExpandDictionaries
       ? prefsRepo.popupAutoExpandDictionaries
       : 1;
-
-  /// 文字目标单位（全局）。
-  @override
-  StudyGoalUnitChoice get readingGoalTextUnit => prefsRepo.readingGoalTextUnit;
-
-  /// 学习目标记录（没编辑过时由旧偏好现算，见 [PreferencesRepository.studyGoals]）。
-  @override
-  List<StudyGoal> get studyGoals => prefsRepo.studyGoals;
-
-  /// 追加一条目标（列表末尾）。
-  @override
-  Future<void> addStudyGoal(StudyGoal goal) =>
-      prefsRepo.setStudyGoals(<StudyGoal>[...studyGoals, goal]);
-
-  /// 按 id 整条替换；id 不在列表里时什么都不做。
-  @override
-  Future<void> updateStudyGoal(StudyGoal goal) async {
-    final List<StudyGoal> goals = studyGoals;
-    final int index = goals.indexWhere((StudyGoal g) => g.id == goal.id);
-    if (index < 0) return;
-    await prefsRepo.setStudyGoals(<StudyGoal>[...goals]..[index] = goal);
-  }
-
-  /// 按 id 删除。
-  @override
-  Future<void> removeStudyGoal(String id) =>
-      prefsRepo.setStudyGoals(<StudyGoal>[
-        for (final StudyGoal g in studyGoals)
-          if (g.id != id) g,
-      ]);
-
-  /// 把 [goal] 放回第 [index] 位（删除后「撤销」：回到原来的位置）。id 已在列表里时
-  /// 什么都不做；[index] 超出范围时夹到末尾。
-  @override
-  Future<void> insertStudyGoal(StudyGoal goal, int index) async {
-    final List<StudyGoal> goals = studyGoals;
-    if (goals.any((StudyGoal g) => g.id == goal.id)) return;
-    await prefsRepo.setStudyGoals(
-      <StudyGoal>[...goals]..insert(index.clamp(0, goals.length), goal),
-    );
-  }
-
-  /// 按 [ids] 的先后重排目标记录（设置 › 目标的组内拖动 / 上移下移）。顺序只有记录
-  /// 列表这一份真值：[ids] 里没有的记录按原先后排在末尾，不认识的 id 忽略，记录本身
-  /// 一条不增不减；顺序没变时不写偏好。
-  Future<void> reorderStudyGoals(List<String> ids) async {
-    final List<StudyGoal> goals = studyGoals;
-    final Map<String, StudyGoal> byId = <String, StudyGoal>{
-      for (final StudyGoal g in goals) g.id: g,
-    };
-    final List<StudyGoal> next = <StudyGoal>[
-      for (final String id in ids.toSet())
-        if (byId[id] case final StudyGoal g) g,
-    ];
-    final Set<String> placed = <String>{for (final StudyGoal g in next) g.id};
-    next.addAll(goals.where((StudyGoal g) => !placed.contains(g.id)));
-    bool same = true;
-    for (int i = 0; i < goals.length; i++) {
-      if (goals[i].id != next[i].id) {
-        same = false;
-        break;
-      }
-    }
-    if (same) return;
-    await prefsRepo.setStudyGoals(next);
-  }
 
   /// 复习目标为什么在首页上不出现（与 `srsMiningToReviewProvider` 同一判据：复习模块
   /// 开着、挖词目标是 Fushi 复习时才有复习数）。

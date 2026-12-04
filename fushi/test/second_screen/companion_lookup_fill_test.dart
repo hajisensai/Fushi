@@ -35,7 +35,8 @@ class _LookupAppModel extends AppModel {
   List<String> get enabledAudioSources => const <String>[];
 
   @override
-  MediaHistoryRepository get mediaHistoryRepo => NoopSearchHistoryRepository();
+  MediaHistoryRepository get mediaHistoryRepo =>
+      NoopSearchHistoryRepository(() => super.mediaHistoryRepo);
 
   @override
   void addToDictionaryHistory({required DictionarySearchResult result}) {}

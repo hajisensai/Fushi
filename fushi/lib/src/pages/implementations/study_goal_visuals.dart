@@ -791,7 +791,7 @@ Future<List<String>?> showHomeTileGoalsPicker({
   required String? language,
   required List<String> current,
 }) async {
-  final List<StudyGoal> goals = appModel.studyGoals;
+  final List<StudyGoal> goals = appModel.prefsRepo.studyGoals;
   final List<String> chosen = <String>[
     for (final String id in current)
       if (goals.any((StudyGoal g) => g.id == id)) id,
@@ -920,7 +920,9 @@ Widget _goalPickRow(
     leading: _LanguageDot(
       colors: studyGoalColorsOf(context, language: goal.language),
     ),
-    title: Text(studyGoalLabel(goal, unitChoice: appModel.readingGoalTextUnit)),
+    title: Text(
+      studyGoalLabel(goal, unitChoice: appModel.prefsRepo.readingGoalTextUnit),
+    ),
     subtitle: Text(
       '${studyGoalPeriodLabel(goal.period)} · ${studyGoalTargetLabel(goal)}',
     ),

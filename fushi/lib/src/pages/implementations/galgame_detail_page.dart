@@ -2027,8 +2027,7 @@ class _GalgameMiningOverridesHostState
     extends ConsumerState<_GalgameMiningOverridesHost> {
   Future<void> _save(GalGameMiningOverrides next) async {
     await ref
-        .read(appProvider)
-        .prefsRepo
+        .read(preferencesRepositoryProvider)
         .setGalMiningOverrides(widget.gameId, next);
     // 覆盖层落在偏好表，AppModel 不一定为它发通知：写完自己重建一次。
     if (mounted) setState(() {});

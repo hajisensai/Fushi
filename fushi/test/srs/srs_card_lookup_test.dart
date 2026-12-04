@@ -54,7 +54,8 @@ class _LookupApp extends AppModel {
   @override
   void addToDictionaryHistory({required DictionarySearchResult result}) {}
   @override
-  MediaHistoryRepository get mediaHistoryRepo => NoopSearchHistoryRepository();
+  MediaHistoryRepository get mediaHistoryRepo =>
+      NoopSearchHistoryRepository(() => super.mediaHistoryRepo);
 
   @override
   void wirePreferencesForTesting(PreferencesRepository prefsRepo) =>
