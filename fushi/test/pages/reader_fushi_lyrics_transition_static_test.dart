@@ -34,7 +34,7 @@ void main() {
     final String transitionOverlay = _functionSource(
       source,
       '  Widget _buildChapterTransitionOverlay(Color backgroundColor)',
-      '  String _buildStyleTag()',
+      '  String _computeStyleTag()',
     );
     final int plainBackgroundEarlyReturn = transitionOverlay.indexOf(
       'if (snapshot == null) return ColoredBox(',

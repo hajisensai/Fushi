@@ -423,7 +423,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
     final ModalRoute<Object?>? owner = ModalRoute.of(context);
     if (_sideSheetOpen ||
         _appearanceSheetOpen ||
-        _studyClockModalDepth > 0 ||
+        _studyClock.modalHeld ||
         (owner != null && !owner.isCurrent)) {
       // A delayed WebView message must not recreate controls over another route.
       await _clearReaderAppSelection();
@@ -1041,7 +1041,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
     final bool contextMenu = resolvedFile == null;
     // BUG-2208：全屏看图期间停表（路由 pop 后按判据续表）。
     unawaited(
-      _withStudyClockPaused(
+      _studyClock.whilePaused(
         () => Navigator.push(
           context,
           illustrationZoomRoute(
@@ -1136,7 +1136,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
             .round();
     // BUG-2208：插图画廊是从阅读器 push 出去的全页路由，压住期间停表。
     unawaited(
-      _withStudyClockPaused(
+      _studyClock.whilePaused(
         () => Navigator.push(
           context,
           MaterialPageRoute<void>(
@@ -2087,9 +2087,9 @@ extension _ReaderChrome on _ReaderFushiPageState {
         );
       case ReaderControlItem.studyTimer:
         // 与状态行计时键 [ReaderStudyClockButton]、快捷键同一入口；图标按手动暂停
-        // 旗换（[_toggleStudyClockManualPause] 经 _rebuild 翻旗，顶栏 / 悬浮球
+        // 旗换（[_studyClock.toggleManualPause] 经 _rebuild 翻旗，顶栏 / 悬浮球
         // 随之重建），文案是「按下去会怎样」。
-        final bool paused = _studyClockManualPause;
+        final bool paused = _studyClock.manualPause;
         return ReaderHeaderAction(
           key: const ValueKey<String>('fushi_reader_study_timer_button'),
           icon: paused ? FushiIcons.timerOff : FushiIcons.timer,
@@ -2101,7 +2101,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
             ShortcutAction.readerToggleStudyClock,
           ),
           semanticsId: 'fushi.reader.control.study_timer',
-          onPressed: _toggleStudyClockManualPause,
+          onPressed: _studyClock.toggleManualPause,
         );
       case ReaderControlItem.title:
         // 书名不是按钮：顶栏由 showsTitle 决定画不画，底栏槽位不接受它。
@@ -2574,7 +2574,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
   /// 共用；停靠边是用户在设置页头换过的那一侧，默认右）。
   ///
   /// 停表：导航 / 有声书 / 设置压着正文期间停表（BUG-2208），统计侧板不停表
-  /// （它自己画实时秒表）——按当前种类实时增减 [_studyClockModalDepth] 的一层
+  /// （它自己画实时秒表）——按当前种类实时持有 / 释放阅读时钟的一层停表
   /// （[_syncPanelClockHold]），切换种类时跟着变。
   ///
   /// [navLanding]：导航面板直接落在哪一页（工具栏「书签」键 → 书签段；歌词模式
@@ -2678,8 +2678,8 @@ extension _ReaderChrome on _ReaderFushiPageState {
       );
 
       _syncDictionaryTheme();
-      // BUG-2213：面板里可能改了空闲门分钟数，关掉即生效（不必等下次 _ensureStudyClock）。
-      _studyClock?.idleTimeout = appModel.readingIdleTimeout;
+      // BUG-2213：面板里可能改了空闲门分钟数，关掉即生效（不必等下次起表）。
+      _studyClock.refreshIdleTimeout();
     } finally {
       notifier.removeListener(onKindChanged);
       if (identical(_panelKind, notifier)) _panelKind = null;
@@ -2699,8 +2699,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
     final bool want = kind != null && kind != _kReaderPanelStatistics;
     if (want == _panelHoldsClock) return;
     _panelHoldsClock = want;
-    _studyClockModalDepth += want ? 1 : -1;
-    if (mounted) _syncStudyClockRunState();
+    _studyClock.holdModal(want);
   }
 
   /// 侧板旁的面板切换工具栏（宽 / 平板档）：导航 /（有声书）/ 阅读设置 / 统计。
@@ -3349,8 +3348,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
 
   Future<void> _reloadWithCurrentSettings() async {
     if (_controller == null) return;
-    _sanitizedCssCache.clear();
-    _invalidateStyleCache();
+    _chapterContent.invalidateAll();
     // TODO-1128: structural layout changes routed through onLayoutReloadLive
     // (spread mode/direction, merge-image toggle) may change the virtual-page
     // map, so rebuild it from the current settings before reloading. Cheap and
@@ -3665,9 +3663,9 @@ extension _ReaderChrome on _ReaderFushiPageState {
   /// 字时 / 阅读位置（本章、全书进度条）/ 今天（时长、字数、查词、制卡）/ 本书累计 /
   /// 预计读完 / 打开完整记录。
   ///
-  /// 此前是 640px 居中对话框并经 `_withStudyClockPaused` 停表（BUG-2208：弹层压着
+  /// 此前是 640px 居中对话框并经 `_studyClock.whilePaused` 停表（BUG-2208：弹层压着
   /// 正文不算阅读）。侧栏不遮正文、正文照常可读，故**不停表**——样稿要的就是一块
-  /// 实时走的秒表加一颗暂停键（[_toggleStudyClockManualPause]，与状态行计时块
+  /// 实时走的秒表加一颗暂停键（[_studyClock.toggleManualPause]，与状态行计时块
   /// 同一入口）。
   void _openReadingStatistics() {
     unawaited(_openReaderPanel(_kReaderPanelStatistics));
@@ -3677,7 +3675,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
   Widget _buildStatisticsSheet() {
     return ReaderStatisticsSheet(
       bookTitle: _book?.title ?? '',
-      sessionTotals: _readingSessionTotals,
+      sessionTotals: _studyClock.sessionTotals,
       loadBookTotals: _loadReaderBookStatTotals,
       progress: () => (
         chapterCurrent: _footerChapterCurrentChars,
@@ -3685,7 +3683,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
         bookCurrent: _progressCurrentChars,
         bookTotal: _progressTotalChars,
       ),
-      onTogglePause: _toggleStudyClockManualPause,
+      onTogglePause: _studyClock.toggleManualPause,
       onOpenFullRecords: () {
         Navigator.of(context).maybePop();
         unawaited(_openStatisticsCenter());
@@ -3694,12 +3692,12 @@ extension _ReaderChrome on _ReaderFushiPageState {
   }
 
   /// 统计侧栏「打开完整记录」→ 统计中心（阅读 tab）。侧栏本身不停表，但这是
-  /// 压住正文的全页路由（BUG-2208），与画廊同款经 [_withStudyClockPaused]。
+  /// 压住正文的全页路由（BUG-2208），与画廊同款经 [ReaderStudyClockController.whilePaused]。
   Future<void> _openStatisticsCenter() async {
     if (!mounted) return;
     await _clearReaderAppSelection();
     if (!mounted) return;
-    await _withStudyClockPaused(
+    await _studyClock.whilePaused(
       () => Navigator.of(context).push(
         MaterialPageRoute<void>(
           builder: (_) =>
@@ -3707,22 +3705,6 @@ extension _ReaderChrome on _ReaderFushiPageState {
         ),
       ),
     );
-  }
-
-  /// 手动计时开关：暂停 → `stop()` 结算并封段；继续 → `start()` 重锚 tick 起点开
-  /// 新段。旗标同时门住 [_ensureStudyClock] 与生命周期 resumed 的自动起表。
-  ///
-  /// 入口是**正文里那颗计时开关键**（[ReaderStudyClockButton]）：状态行形态在
-  /// [ReaderStatusFooter.onTapTracker]（连同整块读数的命中区），播放条唤出、状态行
-  /// 让位（BUG-2467）后在 [ReaderStatusInline.onToggleTimer]——两种底部形态下那颗键
-  /// 都在场且都真的可点，停 / 续当场生效。统计侧栏里还有一颗同源的暂停键
-  /// （`_SessionClock`，侧栏不遮正文故不停表）。
-  void _toggleStudyClockManualPause() {
-    _ensureStudyClock();
-    // 开始方式门持有暂停旗：手动停 / 续同时结束「翻页后开始」的等待（用户已亲手决定）。
-    _rebuild(() => _studyClockStartGate.toggleManualPause());
-    // 统一判据（BUG-2209）：切后台期间点「继续」只是清旗、回前台再起表。
-    _syncStudyClockRunState();
   }
 
   /// 有声书面板「对齐文件」：打开导入对话框并预填当前音频（对话框内可选文件 /
@@ -3733,7 +3715,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
     final Audiobook? audiobook = _audiobookController?.audiobook;
     final AudiobookRepository repo = AudiobookRepository(appModel.database);
     // BUG-2208：导入 / 对齐对话框压着正文期间停表。
-    await _withStudyClockPaused(
+    await _studyClock.whilePaused(
       () => showAppDialog<void>(
         context: context,
         builder: (ctx) => AudiobookImportDialog(
@@ -3774,7 +3756,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
       widget.bookKey,
     );
     if (!mounted) return;
-    final String? srtPath = await _withStudyClockPaused(
+    final String? srtPath = await _studyClock.whilePaused(
       () => showAsrTranscribeSheet(
         tone: ImportTone.coral,
         context: context,
@@ -3849,7 +3831,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
     key: const ValueKey<String>('fushi_status_footer'),
     bottomInset: _stableBottomInset,
     centered: centered,
-    sessionTotals: _readingSessionTotals,
+    sessionTotals: _studyClock.sessionTotals,
     currentChars: _progressCurrentChars,
     totalChars: _progressTotalChars,
     showTimer: ReaderFushiSource.instance.showReadingTimer,
@@ -3872,7 +3854,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
         ? () => _handleFloatingChromeReveal()
         : _toggleChrome,
     // 计时段 = 手动暂停 / 继续；字数 / 字每时 / 进度 = 打开统计浮层。
-    onTapTracker: _toggleStudyClockManualPause,
+    onTapTracker: _studyClock.toggleManualPause,
     onTapProgress: _openReadingStatistics,
   );
 
@@ -3944,7 +3926,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
 
   /// 播放条右端的状态文字（与状态行同一套文案 / 同一读口），只在桌面端播放条可见时用。
   Widget _buildBarStatusText() => ReaderStatusInline(
-    sessionTotals: _readingSessionTotals,
+    sessionTotals: _studyClock.sessionTotals,
     currentChars: _progressCurrentChars,
     totalChars: _progressTotalChars,
     showTimer: ReaderFushiSource.instance.showReadingTimer,
@@ -3952,14 +3934,9 @@ extension _ReaderChrome on _ReaderFushiPageState {
     showChars: ReaderFushiSource.instance.showSessionChars,
     showSpeed: ReaderFushiSource.instance.showCharsPerHour,
     textColor: _themeTextColor(),
-    onToggleTimer: _toggleStudyClockManualPause,
+    onToggleTimer: _studyClock.toggleManualPause,
     onOpenStats: _openReadingStatistics,
   );
-
-  /// 状态行左侧的会话累计读口：账只在 [StudyClock] 一本（v92 纪律），时钟未建
-  /// （首屏未就绪）时给零值 + 未计时。
-  StudySessionTotals _readingSessionTotals() =>
-      _studyClock?.sessionTotals() ?? (durationMs: 0, chars: 0, active: false);
 
   // ── Top Progress Bar ──────────────────────────────────────────────
 
@@ -4169,7 +4146,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
   void _onAppThemeMaybeChanged() {
     if (!mounted || _settings == null) return;
     if (_readerThemeSignature() == _cssThemeSignature) return;
-    _invalidateStyleCache();
+    _chapterContent.invalidateStyle();
     unawaited(_onThemeChanged());
     unawaited(_applyStylesLive());
   }

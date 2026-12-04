@@ -570,15 +570,16 @@ enum K {
   });
 
   test('缓存键与反查表只收 EpubResolvedPath', () {
-    final String page = File(
-      'lib/src/pages/implementations/reader_fushi_page.dart',
+    final String cache = File(
+      'lib/src/pages/implementations/reader_fushi/controllers/'
+      'reader_chapter_content_cache.dart',
     ).readAsStringSync();
     // 按语法树取字段的声明类型（field_declaration_scan）：dart format 折行、
     // 注释、别处同名的类型串都不影响判据。
-    expect(declaredFieldTypes(page, '_sanitizedCssCache'), <String>[
-      'Map<EpubResolvedPath, Uint8List>',
+    expect(declaredFieldTypes(cache, '_css'), <String>[
+      'LinkedHashMap<EpubResolvedPath, Uint8List>',
     ]);
-    expect(declaredFieldTypes(page, '_sanitizedHtmlCache'), <String>[
+    expect(declaredFieldTypes(cache, '_html'), <String>[
       'LinkedHashMap<EpubResolvedPath, SanitizedChapterHtml>',
     ]);
     final String index = File(
@@ -877,11 +878,14 @@ const Map<String, Map<String, _Use>> registry = <String, Map<String, _Use>>{
       r"indexOf(anchor)",
     ], _listIndex),
   },
+  'lib/src/pages/implementations/reader_fushi/controllers/reader_chapter_content_cache.dart':
+      <String, _Use>{
+        'ReaderChapterContentCache.chapterIndexOf': _Use(<String>[
+          r'indexOf(path)',
+        ], _listIndex),
+      },
   'lib/src/pages/implementations/reader_fushi/webview.part.dart':
       <String, _Use>{
-        '_ReaderWebView._chapterIndexForFilePath': _Use(<String>[
-          r"indexOf(filePath)",
-        ], _listIndex),
         '_ReaderWebView._readerResourcePayload': _Use(<String>[
           r"startsWith('/fonts/')",
           r"startsWith('/epub/')",

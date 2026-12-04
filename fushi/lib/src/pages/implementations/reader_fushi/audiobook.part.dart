@@ -499,7 +499,7 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
     appModel.currentLookupLanguage = resolved;
     if (resolved == _contentLanguage) return;
     _contentLanguage = resolved;
-    _invalidateStyleCache();
+    _chapterContent.invalidateStyle();
   }
 
   /// 把 reader 主题样式 + reader 弹窗查词装进 session（attach 期悬浮窗用 reader 主题）。
@@ -609,7 +609,7 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
 
   /// 某章的坐标映射表。调用方保证 [section] 在范围内。
   ///
-  /// 已下发给 WebView 的章直接取 [_sanitizedHtmlCache] 里随 HTML 一起建的那份（与运行时
+  /// 已下发给 WebView 的章直接取 [_chapterContent] 里随 HTML 一起建的那份（与运行时
   /// DOM 同源）；还没下发的章（有声书跨章、开书前按 cue 定起点）经
   /// [ReaderResourceSanitizer.chapterTextMap] 走同一条清洗链建，按章 LRU 缓存 3 章——当前章
   /// 与相邻章就够，长有声书一路播下去不该攒下整本书的逐字表。
@@ -617,7 +617,7 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
     final EpubResolvedPath? filePath = _chapterFilePath(section);
     final SanitizedChapterHtml? served = filePath == null
         ? null
-        : _sanitizedHtmlCache[filePath];
+        : _chapterContent.servedHtml(filePath);
     if (served != null) return served.textMap;
     final String html = _book!.chapters[section].html;
     final ({String html, ChapterTextMap? map})? cached = _chapterTextMaps
@@ -776,11 +776,11 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
     // 滚动回传（不经滚动采样 `_runScrollSample`），听一小时只计到空闲门 10 分钟；
     // 非歌词模式的跟随也顺带经过（无害，与滚动回传的 touch 幂等）。暂停态的被动
     // 高亮（重开 / 手动跳句）不算播放，不喂。
-    if (controller.isPlaying) _studyClock?.touch();
+    if (controller.isPlaying) _studyClock.touch();
     // BUG-2558：播放态翻转（媒体中心暂停键 / 耳机键 / 播完 / 拔耳机）要立刻把时钟运行
     // 态对齐回判据——后台听书时它是唯一能豁免生命周期停表的输入，而暂停之后没有新的
     // cue 会再来叫醒这里。
-    _noteAudiobookPlayingForStudyClock(controller.isPlaying);
+    _studyClock.noteAudiobookPlaying(controller.isPlaying);
 
     // 这一次通知要不要把当前句滚进视口：状态机随通知给出唯一答案。显式跳句落定的
     // 那一次（反馈 yk2XDOGh-H，暂停中也 reveal）与强制对齐只随它发出的那一次通知生效，
@@ -2317,7 +2317,7 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
     final AudiobookRepository repo = AudiobookRepository(appModel.database);
 
     // BUG-2208：导入对话框压着正文期间停表。
-    await _withStudyClockPaused(
+    await _studyClock.whilePaused(
       () => showAppDialog<void>(
         context: context,
         builder: (ctx) => AudiobookImportDialog(
@@ -2349,7 +2349,7 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
     final SrtBook? book = await repo.findByUid(_srtBookUid!);
     if (book == null || !mounted) return;
 
-    final SrtBookReimportOutcome? outcome = await _withStudyClockPaused(
+    final SrtBookReimportOutcome? outcome = await _studyClock.whilePaused(
       () => showAppDialog<SrtBookReimportOutcome>(
         context: context,
         builder: (_) => SrtBookReimportDialog(

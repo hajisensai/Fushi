@@ -73,7 +73,7 @@ extension _ReaderSeamlessChapters on _ReaderFushiPageState {
     // ── 同步部分：第一个 await 之前完成换章，之后到达的任何 JS 回调都看到新章号 ──
     studyDiag('reader', 'seamless → chapter=$to (leave current unit)');
     _progressPollTimer?.cancel();
-    unawaited(_flushReadingStats());
+    unawaited(_studyClock.flush());
     // 与 [_beginNavigation] 同一个采样点：离开那章的当前单元在离开这一刻结算。
     _readLedger.leave();
     // 在线书：阅读中途挂邻章时取回的字数（多半就是正要进的这一章）此刻才能换
@@ -150,7 +150,7 @@ extension _ReaderSeamlessChapters on _ReaderFushiPageState {
       currentReaderSection: to,
       success: true,
     );
-    _ensureStudyClock();
+    _studyClock.ensure();
     unawaited(_refreshProgress());
     _startProgressPoll();
     final int? prefetchTarget = _htmlPrefetchTarget(to);

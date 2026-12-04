@@ -167,10 +167,11 @@ import 'package:fushi/src/reader/reader_vertical_punctuation_font.dart';
 import 'package:fushi/src/reader/reader_caret_scripts.dart';
 import 'package:fushi/src/reader/reader_controller_word_step_scripts.dart';
 import 'package:fushi/src/reader/reader_session_remote.dart';
+import 'package:fushi/src/pages/implementations/reader_fushi/controllers/reader_chapter_content_cache.dart';
+import 'package:fushi/src/pages/implementations/reader_fushi/controllers/reader_study_clock_controller.dart';
 import 'package:fushi_compute/fushi_compute.dart'
     show ChapterTextMap, MatchableOffset, StudyOffset, StudySpan;
 import 'package:fushi/src/reader/reader_audio_cue_offset_index.dart';
-import 'package:fushi/src/reader/reader_chapter_path_index.dart';
 import 'package:fushi/src/reader/reader_chapter_perf_trace.dart';
 import 'package:fushi/src/reader/reader_chapter_install.dart';
 import 'package:fushi/src/reader/reading_position_driver.dart';
@@ -822,36 +823,6 @@ int absoluteCharOffsetOf({
   final int chapterChars = chapterCharCounts[chapter];
   final int clamped = charOffset > chapterChars ? chapterChars : charOffset;
   return chapterCumulativeChars[chapter] + clamped;
-}
-
-/// 阅读时钟「此刻可跑」的统一判据（BUG-2209 / BUG-2208 / BUG-2558）。
-///
-/// 三个正交旗：用户点状态行计时器手动暂停（[manualPause]）、app 切后台 / 桌面失焦
-/// （[lifecycleStopped]）、阅读器面板 / 弹层 / 全页路由压在正文上（[modalDepth] > 0，
-/// 对齐 Hoshi Android 的 `modalPaused`）。任一为真都不算在读。页面里所有 start /
-/// stop 决策只经这一个判据——旧实现 `_ensureStudyClock` 只看手动暂停旗，后台听书
-/// 跟随每次翻章 / 进度刷新都经它把已被生命周期停掉的时钟重新起表。
-///
-/// BUG-2558：[audiobookPlaying]（有声书**此刻真在出声**）是唯一能豁免生命周期停表
-/// 的输入。切后台 / 锁屏 / 桌面 Alt+Tab 之后音频经媒体中心继续播，用户就是在听书
-/// 学习，这段时间必须照常计时；一旦媒体中心按下暂停 / 播完 / 会话结束，
-/// [audiobookPlaying] 立刻回到 false，判据随之停表。BUG-2209 防的「后台挂起 / 熄屏 /
-/// 睡眠的墙钟被一次性计入」依然成立——**没在播就不计**，豁免要的是正在出声这条具体
-/// 证据，不是「后台」这个状态本身。
-///
-/// 后台分支**不看 [modalDepth]**：[modalDepth] 的语义是「用户在操作压住正文的面板，
-/// 不是在读」，而屏幕已经关掉 / 窗口已经切走时面板一样不可见，这条语义不成立；从有声
-/// 书面板点下播放再锁屏是最常见的听书路径，看 [modalDepth] 会把它整段吞掉。前台仍按
-/// BUG-2208 原样停表（面板开着听书 = 在调面板）。[manualPause] 任何时候都一票否决。
-bool studyClockMayRun({
-  required bool manualPause,
-  required bool lifecycleStopped,
-  required int modalDepth,
-  required bool audiobookPlaying,
-}) {
-  if (manualPause) return false;
-  if (lifecycleStopped) return audiobookPlaying;
-  return modalDepth == 0;
 }
 
 // BUG-2424：跨章去抖判据 `chapterTurnCoolingDown` 连同 TODO-1229 / BUG-568 / BUG-1829
@@ -1988,7 +1959,7 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
       _position.cancelPendingPersist();
       _readLedger.reset();
       _suppressPositionPersist = false;
-      _syncStudyClockRunState();
+      _studyClock.sync();
       unawaited(_syncAndFlushPosition());
     }
     _sourceReviewWasActive = _sourceReviewActive;
@@ -2098,9 +2069,9 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
   /// 不需要播种。
   late final ReadUnitLedger _readLedger = ReadUnitLedger(
     onCredit: (List<(int, int)> fresh) =>
-        _ensureStudyClock().addChars(readUnitsLength(fresh)),
+        _studyClock.ensure().addChars(readUnitsLength(fresh)),
     onRetract: (List<(int, int)> retracted) =>
-        _ensureStudyClock().retractChars(readUnitsLength(retracted)),
+        _studyClock.ensure().retractChars(readUnitsLength(retracted)),
   );
 
   /// 听书跟随 reveal 落定后的进度补刷（见 `_scheduleReanchorSettleProgressRefresh`）。
@@ -2126,31 +2097,13 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
   set _chapterCumulativeChars(List<int> v) =>
       _progress.chapterCumulativeChars = v;
 
-  /// 书自带 CSS 的净化结果缓存（拦截器热路径，键 = 文件绝对路径）。与
-  /// [_sanitizedHtmlCache] 对称封顶：HTML 侧早有 LRU 上限，这侧此前无上限，
-  /// 超多 CSS 的书翻遍全书后按路径无限累积。CSS 不随主题/字号变
-  /// （_reloadWithCurrentSettings 整体清），逐出后重算无正确性影响。
-  static const int _kSanitizedCssCacheLimit = 24;
-  final Map<EpubResolvedPath, Uint8List> _sanitizedCssCache =
-      <EpubResolvedPath, Uint8List>{};
-
-  // BUG-270 (TODO-296 B): cross-chapter LRU cache of fully sanitized + style-
-  // injected chapter HTML, keyed by absolute file path. The styleTag is baked
-  // into each cached entry, so the cache MUST be dropped on every style
-  // invalidation (see _invalidateStyleCache). Forward/back paging and prefetch
-  // both hit this cache, turning a repeat chapter visit into an in-memory map
-  // lookup instead of disk read + utf8 decode + sanitize + regex inject.
-  static const int _kChapterHtmlCacheLimit = 6;
-  final LinkedHashMap<EpubResolvedPath, SanitizedChapterHtml>
-  _sanitizedHtmlCache = LinkedHashMap<EpubResolvedPath, SanitizedChapterHtml>();
-
-  /// 章节文档路径 → 章号反查表（novel-17e），由 `_chapterIndexForFilePath` 按需建、
-  /// 书的章节表或解包目录变了自动重建。
-  ReaderChapterPathIndex? _chapterPathIndex;
+  /// 下发给正文 WebView 的章节内容缓存子域（G6）：章节 HTML LRU、书自带 CSS 净化
+  /// 缓存、正文 `<style>` 标签与样式代际、章节路径反查表、在飞预取去重。
+  final ReaderChapterContentCache _chapterContent = ReaderChapterContentCache();
 
   /// TODO-perf（跨章·图片）预热配额（PR#469 审查）：`_prefetchAdjacentChapterImages`
   /// 把整解码后的位图塞进 WebView 图片缓存，整页插图书（1600×2400 PNG × N）在移动端
-  /// 是实打实的内存压力。对齐 [_kChapterHtmlCacheLimit] 那侧的上限思路，这里按张数 +
+  /// 是实打实的内存压力。对齐 [ReaderChapterContentCache.htmlLimit] 那侧的上限思路，这里按张数 +
   /// 磁盘字节双封顶；预热是尽力而为，超配额停下只是少省一点，不影响正确性。
   static const int _kImagePrefetchMaxCount = 4;
   static const int _kImagePrefetchMaxBytes = 8 * 1024 * 1024;
@@ -2160,10 +2113,6 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
   /// 按目标章与当前章的相对位置更新；同章重恢复（换字号/重排版）不改方向。
   int _chapterAdvanceDirection = 1;
 
-  // BUG-270: in-flight prefetch dedup — the file path currently being warmed in
-  // the background, so a navigation that lands on it does not race a second read.
-  EpubResolvedPath? _prefetchingHtmlPath;
-
   /// 本书的内容语言（BCP-47）。来自 EpubBooks.language：导入时由 OPF 的
   /// dc:language 回填，或用户在书籍设置里手动指定。null = 未知，正文字体退回
   /// 浏览器默认（不猜，见 content_font_chain.dart）。
@@ -2172,13 +2121,6 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
   /// 本书自带的正文语言（EPUB `dc:language` / SRT 书卡上手动指定），全局默认内容语言
   /// 改变时用它重新解析 [_contentLanguage]（BUG-2471：改默认语言实时生效）。
   String? _explicitContentLanguage;
-
-  String? _cachedStyleTag;
-
-  /// 样式代际：[_invalidateStyleCache] 每次自增。真异步预取（读盘/净化期间样式
-  /// 可能变更）据此丢弃过期结果——styleTag 烤进缓存条目，旧代际结果入缓存=脏数据
-  /// （用户刚换的字号/主题被预取章悄悄换回旧样式）。
-  int _styleEpoch = 0;
 
   /// 进程退出 flush 回调引用（TODO-086/BUG-191）：initState 登记到
   /// [ExitFlushRegistry]，dispose 注销。退出路径统一 await，保证未到 debounce
@@ -2392,7 +2334,8 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
   /// settings / statistics，见 chrome.part 的 `_openReaderPanel`）；没开面板时 null。
   ValueNotifier<String>? _panelKind;
 
-  /// 当前面板会话是否持有 [_studyClockModalDepth] 的一层（统计侧板不停表）。
+  /// 当前面板会话是否持有阅读时钟的一层停表（[ReaderStudyClockController.holdModal]，
+  /// 统计侧板不停表）。
   bool _panelHoldsClock = false;
 
   bool get _appearanceSheetOpen => _chrome.appearanceSheetOpen;
@@ -2535,47 +2478,10 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
   /// 关查词弹窗后的「恢复播放」还在途、播放器尚未起播（见 `_clearLookupState`）。
   bool _lookupResumeInFlight = false;
 
-  /// v92：本页**唯一**的阅读时钟兼累计器（时长 / 字数同一段同一 uid），取代旧的
-  /// `ReadingTimeTracker` + `_sessionReadingMs` / `_sessionCharsRead` 三处各算各的账
-  /// （BUG-1052 / BUG-1107 的形状）。页面不再持有任何可被重锚的会话计数字段。
-  StudyClock? _studyClock;
-
-  /// 阅读计时开始方式（手动 / 打开即开始 / 翻页后开始）与手动暂停旗的唯一持有者。
-  /// 打开书那一刻按设置定初值（[initState] 里建），会话内改设置不影响已打开的书。
-  late final ReaderStudyClockStartGate _studyClockStartGate;
-
-  /// 会话计时被手动暂停（用户点状态行计时器 / 统计侧栏 / 快捷键 P，或开始方式为
-  /// 「手动」/「翻页后开始」而尚未开始）。为 true 时 [_ensureStudyClock] / 生命周期
-  /// resumed 都不再 `start()`，直到用户点继续或（翻页后开始）首次向前翻页；切屏自动
-  /// 暂停（BUG-892）与之正交——账仍只在 [StudyClock] 一本。
-  bool get _studyClockManualPause => _studyClockStartGate.manualPause;
-
-  /// app 切后台 / 桌面失焦期间为 true（`didChangeAppLifecycleState`）。BUG-2209：
-  /// 后台听书跟随会经 [_ensureStudyClock] 反复到达，必须有一枚生命周期旗让它知道
-  /// 「现在不许起表」，而不是只看手动暂停旗。
-  bool _studyClockLifecycleStopped = false;
-
-  /// 压在正文上的面板 / 弹层 / 全页路由计数（BUG-2208）。> 0 时时钟停表：调半小时
-  /// 外观参数、翻目录、搜书、看插图都不是阅读。经 [_withStudyClockPaused] 增减。
-  int _studyClockModalDepth = 0;
-
-  /// 根导航上有没有路由压住阅读器（[studyCoverTracker] 的统一判据）。与
-  /// [_studyClockModalDepth] 一起进判据：整页路由、对话框、侧板、菜单——不管是阅读器
-  /// 自己弹的、悬浮球 / 通知 / 全局快捷键从页面外推上来的，还是以后新加的入口——都
-  /// 默认停表；只有路由构造时带了 [StudyClockTransparentSettings] 的弹层（统计侧板、
-  /// 制卡操作单 / 高级制卡）不停。旧实现只认 [PageRoute]、其余靠各入口自己包 [_withStudyClockPaused]，新入口
-  /// 一漏就照计（BUG-3994）。
-  late final StudyCoverWatch _studyCoverWatch = StudyCoverWatch(
-    onChanged: () {
-      if (mounted) _syncStudyClockRunState();
-    },
-  );
-
-  /// 上一次喂给 [_noteAudiobookPlayingForStudyClock] 的有声书播放态镜像（BUG-2558）。
-  ///
-  /// **只用于边沿检测**（播放态翻转时才 sync 时钟运行态）；[_studyClockMayRun] 判定时
-  /// 现读控制器，不读这里——镜像滞后一帧无所谓，判据滞后就会多计。
-  bool _audiobookPlayingForStudyClock = false;
+  /// 阅读计时子域（G6）：本页唯一的阅读时钟、开始方式门、停表旗与「被路由盖住」
+  /// 观察都归它；页面只把生命周期 / 面板 / 有声书播放态喂进去。打开书这一刻按设置
+  /// 定开始方式（[initState] 里建）。
+  late final ReaderStudyClockController _studyClock;
 
   // TODO-291 阶段2：audioHandler 控制流（play/seek/skip/悬浮字幕翻转）订阅已上移到
   // [AudiobookSession]（进程级），reader 不再持有这些订阅。
@@ -3024,8 +2930,24 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
     _sourceReviewSession?.addListener(_onSourceReviewChanged);
     _attachControllerLookup();
     // 阅读计时开始方式：打开书这一刻定初值（手动 / 翻页后开始 = 先暂停）。
-    _studyClockStartGate = ReaderStudyClockStartGate(
-      appModelNoUpdate.readerStudyClockStartMode,
+    _studyClock = ReaderStudyClockController(
+      createClock: () => StudyClock(
+        database: appModel.database,
+        mediaKind: kActivityMediaBook,
+        mediaKey: widget.bookKey,
+        title: _book?.title ?? widget.bookKey,
+        format: BookFormat.epub.dbValue,
+        onWriteError: (Object e, StackTrace st) =>
+            ErrorLogService.instance.log('StudyClock.write(epub)', e, st),
+        deferWrite: ExitFlushRegistry.instance.defer,
+      ),
+      startMode: appModelNoUpdate.readerStudyClockStartMode,
+      idleTimeout: () => appModel.readingIdleTimeout,
+      sourceReviewActive: () => _sourceReviewActive,
+      audiobookPlaying: () => _audiobookController?.isPlaying ?? false,
+      isMounted: () => mounted,
+      onPauseStateChanged: () => _rebuild(() {}),
+      beforeCover: _clearReaderAppSelection,
     );
     // chrome 状态机的变更（含自动收起计时到点）统一经此重建。
     _chrome.addListener(_onChromeControllerChanged);
@@ -3043,7 +2965,7 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
       ReaderFushiPage.debugJumpToFavorite = _jumpToFavoriteSentence;
       ReaderFushiPage.debugJumpSection = (int index) =>
           _jumpToChapterAnchor(index, null, source: JumpSource.tableOfContents);
-      ReaderFushiPage.debugFlushReadingStats = _flushReadingStats;
+      ReaderFushiPage.debugFlushReadingStats = _studyClock.flush;
       return true;
     }());
     WidgetsBinding.instance.addObserver(this);
@@ -3768,7 +3690,6 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
     WorkProfileScope.instance.leave(this);
     // 离开这本书 = 撤掉它登记的书本排版（全局设置从未被改写）。
     _settings?.leaveBookLayout(this);
-    _studyCoverWatch.dispose();
     _pageCurlDrag = null;
     _pageCurl?.dispose();
     _pageCurl = null;
@@ -3790,10 +3711,9 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
     // 关书不是翻走：站着的那页不结算（`ReadUnitLedger` 类文档），只停表。
     //
     // 全程零 DB IO：dispose 是同步的，在这里发起的事务没有任何人持有它的 future，
-    // 与随后的 `db.close()` 互等。[StudyClock.detach] 把停表攒下的写交给
-    // [ExitFlushRegistry] 的退出汇合点统一 await。时钟为空 = 本页从没开始计时，
-    // 整段跳过。
-    _studyClock?.detach();
+    // 与随后的 `db.close()` 互等。[ReaderStudyClockController.dispose] 走时钟的
+    // 零 IO `detach`，停表攒下的写交给 [ExitFlushRegistry] 的退出汇合点统一 await。
+    _studyClock.dispose();
     readerSessionRemotes.unregister(_sessionRemote);
     _detachControllerLookup();
     _companion.dispose();
@@ -3930,7 +3850,7 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
   Future<void> onSourcePagePop() async {
     await _syncAndFlushPosition();
     // 关书不是翻走：站着的那页不结算（`ReadUnitLedger` 类文档），只把时钟写穿。
-    await _flushReadingStats();
+    await _studyClock.flush();
     // TODO-831：「退出后续播」关闭（audiobookBackgroundPlay=false）时，把真正
     // 停会话从 dispose 提前到这里——此刻页面仍 mounted、pop 动画尚未开始，
     // [AudiobookSession.stop] 的**同步首段**（第一个 await 之前）就把会话置空
@@ -4053,13 +3973,12 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
       // 熄屏、睡眠期间的墙钟时长会在恢复时被一次性计入（34h 的书 / 单小时 >1h / 凌晨
       // 幻影阅读）。这就是「切屏自动暂停」：stop() 先结算失焦瞬间的部分窗口（受
       // kMaxReadingGap 守卫）再封段落库，时长与字数在同一段里一起写穿。
-      // BUG-2209：置生命周期旗再经统一判据停表——后台听书跟随经 _ensureStudyClock
+      // BUG-2209：置生命周期旗再经统一判据停表——后台听书跟随经 _studyClock.ensure
       // 到达时看到旗子，不会把时钟重新起起来。
       // BUG-2558：判据里「有声书此刻在播」能豁免这枚旗（媒体中心后台播放 = 在听书
-      // 学习，照常计时），所以这里只管置旗，停不停交给 _syncStudyClockRunState。
+      // 学习，照常计时），所以这里只管置旗，停不停交给统一判据。
       // 熄屏 / 挂起但**没在播**的情形与从前完全一致：判据照样停表。
-      _studyClockLifecycleStopped = true;
-      _syncStudyClockRunState();
+      _studyClock.setLifecycleStopped(true);
     } else if (state == AppLifecycleState.resumed) {
       // TODO-900: OS 层失焦（Alt+Tab 切窗）后 Flutter 不保证把 primaryFocus 归还到
       // 页级 [_focusNode]，导致切窗回来后页级 / 全局快捷键全死，且因是焦点状态而非可
@@ -4070,8 +3989,7 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
       // 墙钟基准——后者会连同重锚前那段**真实前台阅读时长**一起抹掉。start() 只重锚
       // tick 起点并开新段；不存在第二个可被重置的时钟。用户手动暂停 / 面板仍开着时
       // 不自动续表（统一判据 studyClockMayRun）。
-      _studyClockLifecycleStopped = false;
-      _syncStudyClockRunState();
+      _studyClock.setLifecycleStopped(false);
       // BUG-2961：后台听书期间视口这份「音频位置的投影」会丢：WebView 不可见被节流，
       // 跟随滚动没落地；帧被冻结，积压的 post-frame（跨章恢复重锚的提交）到回前台第一
       // 帧才执行，把视口拽回进章那一句。之前只能等下一次 cue 变化才纠正。排在第一帧
@@ -4166,7 +4084,7 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    _studyCoverWatch.attach(ModalRoute.of(context));
+    _studyClock.attachRoute(ModalRoute.of(context));
     _companion.attach(ModalRoute.of(context));
     final LyricsThemeHostState? themeHost = LyricsThemeHost.maybeOf(context);
     if (!identical(themeHost, _lyricsThemeHost)) {
@@ -4202,7 +4120,7 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
     if (motionEnabled != _readerMotionEnabled) {
       _readerMotionEnabled = motionEnabled;
       if (_settings != null) {
-        _invalidateStyleCache();
+        _chapterContent.invalidateStyle();
         unawaited(_applyStylesLive());
       }
     }
@@ -4709,10 +4627,6 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
     );
   }
 
-  String _buildStyleTag() {
-    return _cachedStyleTag ??= _computeStyleTag();
-  }
-
   /// _computeStyleTag / _currentStyleJson 共享的正文 CSS 生成（此前两处以相同参数各调
   /// 一次 [ReaderContentStyles.css]，任一参数改动要双处同步，否则 <style> 标签与
   /// beginStyleReanchor 下发的 CSS 漂移）。两个包装分别包 <style> 标签 / jsonEncode。
@@ -4776,14 +4690,6 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
     return '<style id="fushi-reader-style">\n${_currentReaderCss()}\n</style>';
   }
 
-  void _invalidateStyleCache() {
-    _cachedStyleTag = null;
-    _styleEpoch++;
-    // BUG-270: cached chapter HTML bakes in the styleTag, so any style change
-    // must drop it — the next served chapter then rebuilds with the fresh tag.
-    _sanitizedHtmlCache.clear();
-  }
-
   /// TODO-756b：把“鼠标悬停即自动查词”开关（[ReaderFushiSource.hoverAutoLookup]）
   /// live 下发给 WebView 的全局 `window.__hoverAutoLookup`。setup 脚本注入初值，此处
   /// 在配置变化时改同一全局，无需整章重注入。半销毁 WebView 抛 PlatformException 时
@@ -4825,7 +4731,7 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
 
   Future<void> _applyStylesLive() async {
     if (_controller == null || _settings == null) return;
-    _invalidateStyleCache();
+    _chapterContent.invalidateStyle();
     // _settings 即 ReaderFushiSource.readerSettings 本体，setReaderPref* 已在触发本
     // 回调前写穿同一对象，无需再 _syncSettingsFromHive 自拷贝（旧 TTU 死桥）。
     if (!mounted || _controller == null) return;
@@ -4845,7 +4751,7 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
     if (contentLanguage != _contentLanguage) {
       _contentLanguage = contentLanguage;
       appModel.currentLookupLanguage = contentLanguage;
-      _invalidateStyleCache();
+      _chapterContent.invalidateStyle();
     }
     // BUG-2471：先把引擎里已物化的 per-nav 值热更新（边距像素变量、滑动阈值、滚轮静默
     // 窗、扫描非日文），再换 CSS——否则新样式表里 `var(--reader-margin-*, Xvh)` 的回退值
@@ -5055,7 +4961,7 @@ $liveConfigJs
   AudioCue? _lookupRestartCue;
 
   /// 还没下发过的章节的坐标映射表（按章 LRU，见 [_chapterTextMapFor]）。已下发的章直接用
-  /// [_sanitizedHtmlCache] 里随 HTML 一起建的那份。
+  /// [_chapterContent] 里随 HTML 一起建的那份。
   final LinkedHashMap<int, ({String html, ChapterTextMap? map})>
   _chapterTextMaps = LinkedHashMap<int, ({String html, ChapterTextMap? map})>();
   ({int offset, int length, String text})? _cachedSelectionRange;

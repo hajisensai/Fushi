@@ -382,7 +382,7 @@ void main() {
       expect(settled, isNonNegative);
       for (final String local in <String>[
         'await _flushPosition();',
-        'await _flushReadingStats();',
+        'await _studyClock.flush();',
         'await _audiobookController?.flushPosition();',
       ]) {
         final int at = exit.indexOf(local);
