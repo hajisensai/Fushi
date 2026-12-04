@@ -22,7 +22,7 @@ void main() {
       'Title',
     );
     expect(
-      () => videoLibraryWorkDirectoryName(' :: ', null, legacy: true),
+      () => videoLibraryWorkDirectoryName('. .', null, legacy: true),
       throwsFormatException,
     );
     expect(

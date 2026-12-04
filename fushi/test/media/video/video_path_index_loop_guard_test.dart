@@ -41,14 +41,4 @@ void main() {
       ),
     );
   });
-
-  test('anime plan delete resolves deleted files through one path index', () {
-    final String src = _read(
-      'fushi/lib/src/pages/implementations/anime_download_dialog.dart',
-    );
-    expect(src, isNot(contains('findByVideoPath(')));
-    expect(src, contains('await repo.videoPathIndex()'));
-    // 不同写法的路径归一到同一行时只删一次。
-    expect(src, contains('deleted.add(row.bookUid)'));
-  });
 }

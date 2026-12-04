@@ -630,12 +630,16 @@ class VideoDownloadOrganizer {
             legacy: request.legacyUnderscoreNames,
           ),
         ]);
-      } else if (episodeNumber != null) {
+      } else if ((seasonNumber, episodeNumber) case (
+        final int season,
+        final int episode,
+      )) {
+        // 认出集号时季号一定已定（上面同一分支里赋值）。
         recognizedEpisodes += 1;
         relative = _portableJoin(<String>[
           displayRoot,
-          videoLibrarySeasonDirectoryName(seasonNumber),
-          '${videoLibraryEpisodeFileStem(displayRoot, seasonNumber, episodeNumber)}'
+          videoLibrarySeasonDirectoryName(season),
+          '${videoLibraryEpisodeFileStem(displayRoot, season, episode)}'
               '$extension',
         ]);
       } else if (identical(file, mainMovie)) {
