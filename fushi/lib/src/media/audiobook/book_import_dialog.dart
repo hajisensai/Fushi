@@ -18,6 +18,7 @@ import 'package:fushi/src/media/drag_drop/import_dialog_drop.dart';
 import 'package:fushi_asr_core/asr_core.dart';
 import 'package:fushi/src/asr_host/asr_host.dart';
 import 'package:fushi/src/media/audiobook/asr_transcribe_sheet.dart';
+import 'package:fushi/src/media/audiobook/audiobook_file_order_section.dart';
 import 'package:fushi_engine/media/audiobook/audiobook_alignment_service.dart';
 import 'package:fushi_engine/media/audiobook/audiobook_subtitle_formats.dart';
 import 'package:fushi_engine/media/audiobook/standalone_subtitle_book.dart';
@@ -560,6 +561,10 @@ class _BookImportDialogState extends State<BookImportDialog>
               children: <Widget>[_audioRow(), _subtitleRow(), _coverRow()],
             ),
           ),
+          if (_audioPaths.length > 1) ...[
+            const SizedBox(height: importDialogRhythm),
+            stagger(AudiobookFileOrderSection(paths: _audioPaths)),
+          ],
           const SizedBox(height: importDialogRhythm),
           stagger(_bookDetails()),
           if (_audioOnlyHint != AudioOnlyImportHint.none) ...[
@@ -1050,11 +1055,10 @@ class _BookImportDialogState extends State<BookImportDialog>
         allowedExtensions: AudiobookStorage.audioExtensionsNoDot,
       );
       if (!mounted) return;
-      paths.sort(compareAudioFilePath);
 
       if (paths.isNotEmpty) {
         setState(() {
-          _audioPaths = paths;
+          _audioPaths = orderAudiobookFiles(paths);
           _audioCoverPath = null;
         });
         if (_coverPath == null) {

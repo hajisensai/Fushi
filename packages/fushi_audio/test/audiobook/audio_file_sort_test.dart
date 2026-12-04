@@ -75,4 +75,50 @@ void main() {
       ]);
     });
   });
+
+  group('orderAudiobookFiles', () {
+    test('orders an unordered selection naturally, input untouched', () {
+      final List<String> dropped = <String>[
+        '/drop/Part 10.mp3',
+        '/drop/Part 2.mp3',
+        '/drop/Part 1.mp3',
+      ];
+
+      final List<String> ordered = orderAudiobookFiles(dropped);
+
+      expect(ordered, <String>[
+        '/drop/Part 1.mp3',
+        '/drop/Part 2.mp3',
+        '/drop/Part 10.mp3',
+      ]);
+      // The caller's list keeps its order (it may be the stored list).
+      expect(dropped.first, '/drop/Part 10.mp3');
+      // Growable: callers may append (e.g. the manga drama list).
+      ordered.add('/drop/Part 11.mp3');
+      expect(ordered, hasLength(4));
+    });
+
+    test('is the same order as sorting with compareAudioFilePath', () {
+      final List<String> paths = <String>[
+        r'C:\b\disc 2 - 01.m4a',
+        '/a/disc 1 - 02.m4a',
+        '/c/第１０話.mp3',
+        '/c/第２話.mp3',
+        '/d/intro.mp3',
+        '/d/Chapter 01.mp3',
+      ];
+
+      expect(
+        orderAudiobookFiles(paths),
+        List<String>.of(paths)..sort(compareAudioFilePath),
+      );
+    });
+
+    test('empty and single selections pass through', () {
+      expect(orderAudiobookFiles(const <String>[]), isEmpty);
+      expect(orderAudiobookFiles(const <String>['/x/only.mp3']), <String>[
+        '/x/only.mp3',
+      ]);
+    });
+  });
 }

@@ -6,7 +6,11 @@ import 'package:flutter/foundation.dart' show listEquals;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fushi_audio/fushi_audio.dart'
-    show AudiobookRepository, AudiobookStorage, SrtBookRepository;
+    show
+        AudiobookRepository,
+        AudiobookStorage,
+        SrtBookRepository,
+        orderAudiobookFiles;
 import 'package:path/path.dart' as p;
 
 import 'package:fushi/src/media/audiobook/audiobook_transcribe_tasks_section.dart';
@@ -554,7 +558,8 @@ class _BrowsePageState extends ConsumerState<BrowsePage>
     final AppModel appModel = ref.read(appProvider);
     final List<VideoDownloadJobFileRow> rows = await appModel.database
         .getVideoDownloadJobFiles(job.jobId);
-    final List<String> audioPaths = <String>[
+    // 播放顺序只由 orderAudiobookFiles 定（BUG-5841：此前是 code-unit 序）。
+    final List<String> audioPaths = orderAudiobookFiles(<String>[
       for (final VideoDownloadJobFileRow row in rows)
         if (row.selected &&
             (row.finalAbsolutePath?.trim().isNotEmpty ?? false) &&
@@ -562,7 +567,7 @@ class _BrowsePageState extends ConsumerState<BrowsePage>
               p.extension(row.finalAbsolutePath!).toLowerCase(),
             ))
           row.finalAbsolutePath!,
-    ]..sort();
+    ]);
     final AudiobookMaterialMatch match = await _matchAudiobookMaterials(
       appModel,
       job: job,

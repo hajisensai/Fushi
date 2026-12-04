@@ -809,32 +809,15 @@ class _CollectionsPageState extends BasePageState<CollectionsPage>
     rawSnapshot: item.bookTitle,
   );
 
+  /// 收藏行的音频文件：与播放会话同一个解析（[resolveAudiobookPlaybackFiles]），
+  /// 下标即 `AudioCue.audioFileIndex`——此前这里手抄了一份同样的规则。
   Future<List<File>> _resolveAudioFiles({
     required List<String>? audioPaths,
     required String? audioRoot,
-  }) async {
-    if (audioPaths != null && audioPaths.isNotEmpty) {
-      final files = <File>[];
-      for (final path in audioPaths) {
-        final f = File(path);
-        if (await f.exists()) files.add(f);
-      }
-      return files;
-    }
-    if (audioRoot != null) {
-      final dir = Directory(audioRoot);
-      if (!await dir.exists()) return [];
-      final entries = await dir.list().toList();
-      final files =
-          entries
-              .whereType<File>()
-              .where((f) => AudiobookStorage.isAudioFile(f.path))
-              .toList()
-            ..sort((a, b) => compareAudioFilePath(a.path, b.path));
-      return files;
-    }
-    return [];
-  }
+  }) => resolveAudiobookPlaybackFiles(
+    audioPaths: audioPaths,
+    audioRoot: audioRoot,
+  );
 
   Future<void> _playItemAudio(_CollectionItem item) async {
     final String? bookKey = item.bookKey;

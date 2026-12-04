@@ -8,6 +8,7 @@ import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi_asr_core/asr_core.dart';
 import 'package:fushi/src/asr_host/asr_host.dart';
 import 'package:fushi/src/media/audiobook/asr_transcribe_sheet.dart';
+import 'package:fushi/src/media/audiobook/audiobook_file_order_section.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/audiobook_m4b_export_flow.dart';
 import 'package:fushi/src/media/audiobook/book_import_dialog.dart'
     show ImportMatchOptionsCard;
@@ -361,6 +362,11 @@ class _AudiobookImportDialogState extends State<AudiobookImportDialog>
                 ),
               ],
             ),
+            // 已存的列表就是播放顺序（原样画，不再排）。
+            if ((ab.audioPaths?.length ?? 0) > 1) ...[
+              SizedBox(height: tokens.spacing.gap),
+              AudiobookFileOrderSection(paths: ab.audioPaths!),
+            ],
             if (healthRow != null) ...[
               SizedBox(height: tokens.spacing.gap),
               healthRow,
@@ -539,6 +545,10 @@ class _AudiobookImportDialogState extends State<AudiobookImportDialog>
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           stagger(_audioSourceRow()),
+          if ((_audioPaths?.length ?? 0) > 1) ...[
+            SizedBox(height: tokens.spacing.gap),
+            stagger(AudiobookFileOrderSection(paths: _audioPaths!)),
+          ],
           if (!widget.audioOnly) ...[
             SizedBox(height: tokens.spacing.gap * 1.5),
             stagger(
@@ -736,11 +746,10 @@ class _AudiobookImportDialogState extends State<AudiobookImportDialog>
         allowedExtensions: AudiobookStorage.audioExtensionsNoDot,
       );
       if (!mounted) return;
-      paths.sort(compareAudioFilePath);
 
       if (paths.isNotEmpty) {
         setState(() {
-          _audioPaths = paths;
+          _audioPaths = orderAudiobookFiles(paths);
           _audioDir = null;
         });
       }
