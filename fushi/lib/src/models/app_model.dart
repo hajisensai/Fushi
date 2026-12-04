@@ -6616,7 +6616,9 @@ class AppModel
     unawaited(_normalizeLocalAudioLibrariesQuietly());
     // BUG-5828 存量修复：删有声书时被漏下的 EPUB 配对行（顶替原书卡、音频已删）。
     // 同上：后台跑、不挡启动、不进书架读路径；判据与幂等性见
-    // [SrtBookRepository.removeOrphanedPairedRows]。
+    // [SrtBookRepository.removeOrphanedPairedRows]。晚于书架出图也无妨：删行改变
+    // `watchSrtBookUids()` 的集合，[srtBooksProvider] 自己重读（BUG-793），这里不另
+    // invalidate。
     unawaited(_removeOrphanedPairedSrtBooksQuietly());
     final readerSettings = ReaderSettings(_database);
     await readerSettings.initialise();

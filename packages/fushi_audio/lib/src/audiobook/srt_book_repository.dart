@@ -624,6 +624,9 @@ class SrtBookRepository {
   /// 修复前 `deleteAudiobook` 只删 `audiobooks` 半边，配对行留下来继续顶替书架上的
   /// 原书卡，音频指着已被删掉的持久目录。现在删除级联会连它一起删，这里只清存量。
   /// 幂等：清完之后再跑一遍什么都不删；不改 schema、不进书架读路径（app 启动后台跑）。
+  /// 跑得比书架首次出图晚也不用另外通知：删行走 `deleteSrtBookByUid`，书架书单订阅的
+  /// `watchSrtBookUids()` uid 集合随之变化、自动重读（BUG-793 的那条响应式来源）；
+  /// 什么都没删就不写表，书架不重读。
   ///
   /// 一行要**同时**满足才算孤儿：
   /// 1. uid 是本机配对行形态（[epubBackedSrtBookUid] 派生）——独立字幕书永不命中；
