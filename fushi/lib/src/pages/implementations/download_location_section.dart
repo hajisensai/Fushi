@@ -222,7 +222,7 @@ class _DownloadLocationSectionState
                   ),
                 ),
               ),
-              if (!app.downloadSaveRootIsDefault)
+              if (!app.prefsRepo.downloadSaveRootIsDefault)
                 AdaptiveSettingsRow(
                   key: const ValueKey<String>('downloads.save_root_reset'),
                   title: t.download_save_root_reset,

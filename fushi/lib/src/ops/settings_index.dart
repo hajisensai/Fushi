@@ -6,6 +6,7 @@ import 'package:fushi/i18n/strings.g.dart';
 
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/models/theme_notifier.dart' show ThemeNotifier;
 import 'package:fushi/src/ops/ctl_settings_body_items.dart';
 import 'package:fushi/src/ops/ctl_settings_credential_endpoints.dart';
 import 'package:fushi/src/ops/ctl_settings_values.dart';
@@ -106,9 +107,9 @@ final Map<String, SettingsIndexVirtual> settingsIndexVirtuals =
       'appearance.theme': SettingsIndexVirtual(
         read: (AppModel appModel) => appModel.themeNotifier.appThemeKey,
         options: (AppModel appModel) => <(String, String)>[
-          ('system-theme', AppModel.themeLabel('system-theme')),
-          for (final String key in AppModel.themePresets.keys)
-            (key, AppModel.themeLabel(key)),
+          ('system-theme', ThemeNotifier.themeLabel('system-theme')),
+          for (final String key in ThemeNotifier.themePresets.keys)
+            (key, ThemeNotifier.themeLabel(key)),
           for (final (int i, CustomThemeEntry entry)
               in appModel.themeNotifier.customThemes.indexed)
             ('custom-theme:${entry.id}', _customThemeLabel(entry, i)),
@@ -124,7 +125,7 @@ final Map<String, SettingsIndexVirtual> settingsIndexVirtuals =
             return _customThemeLabel(active, i < 0 ? 0 : i);
           }
           if (value.startsWith('custom-theme:')) return null;
-          return AppModel.themeLabel(value);
+          return ThemeNotifier.themeLabel(value);
         },
         // 与设置页点色卡同一入口：用户选主题会关掉正在生效的背景图 / 图标取色。
         write: (SettingsContext context, String value) async {

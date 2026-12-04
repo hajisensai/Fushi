@@ -1978,7 +1978,7 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
         // 自定义过的完全按存档尺寸（用户 2026-11-17）。补出来的尺寸回写进完整列表，
         // 首次编辑以填满后的样子为起点，进编辑态不会缩回去露出空洞。
         if (_widgetSessions[grid] == null &&
-            appModel.homeWidgetLayout.itemsFor(grid) == null) {
+            appModel.prefsRepo.homeWidgetLayout.itemsFor(grid) == null) {
           visible = fillHomeWidgetGaps(visible, grid);
           final Map<String, HomeWidgetSize> filled = <String, HomeWidgetSize>{
             for (final HomeWidgetItem e in visible) e.slot: e.size,
@@ -2170,13 +2170,12 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
   List<HomeWidgetItem> _widgetItemsFor(AppModel appModel, HomeGridKind grid) {
     final HomeWidgetEditSession? session = _widgetSessions[grid];
     if (session != null) return session.items;
-    final List<HomeWidgetItem>? stored = appModel.homeWidgetLayout.itemsFor(
-      grid,
-    );
+    final List<HomeWidgetItem>? stored = appModel.prefsRepo.homeWidgetLayout
+        .itemsFor(grid);
     if (stored != null) return stored;
     return migrateHomeWidgetLayout(
       grid: grid,
-      modes: appModel.homeDashboardPanelModes,
+      modes: appModel.prefsRepo.homeDashboardPanelModes,
       auto: _widgetAutoFacts(watch: true),
     );
   }
@@ -2232,7 +2231,7 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
     final AppModel appModel = ref.read(appProvider);
     final List<HomeWidgetItem> defaults = migrateHomeWidgetLayout(
       grid: _widgetGrid,
-      modes: appModel.homeDashboardPanelModes,
+      modes: appModel.prefsRepo.homeDashboardPanelModes,
       auto: _widgetAutoFacts(watch: false),
     );
     _editWidgets((List<HomeWidgetItem> _) => defaults);
@@ -2243,7 +2242,7 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
   Future<void> _finishWidgetEdit() async {
     if (!_editingWidgets) return;
     final AppModel appModel = ref.read(appProvider);
-    HomeWidgetLayout layout = appModel.homeWidgetLayout;
+    HomeWidgetLayout layout = appModel.prefsRepo.homeWidgetLayout;
     bool changed = false;
     for (final MapEntry<HomeGridKind, HomeWidgetEditSession> e
         in _widgetSessions.entries) {
@@ -2251,7 +2250,7 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
       layout = layout.withItems(e.key, e.value.items);
       changed = true;
     }
-    if (changed) await appModel.setHomeWidgetLayout(layout);
+    if (changed) await appModel.prefsRepo.setHomeWidgetLayout(layout);
     if (!mounted) return;
     setState(() {
       _editingWidgets = false;

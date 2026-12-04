@@ -1082,7 +1082,8 @@ class _DictionaryDialogPageState extends BasePageState {
   Widget _buildAutoUpdateCard() {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
     final bool autoUpdate = appModel.prefsRepo.autoUpdateDictionaries;
-    final DictionaryUpdateInterval interval = appModel.dictionaryUpdateInterval;
+    final DictionaryUpdateInterval interval =
+        appModel.prefsRepo.dictionaryUpdateInterval;
     final DateTime? lastUpdate = appModel.prefsRepo.lastDictionaryUpdateAt;
     final String lastUpdateText = lastUpdate == null
         ? t.dict_auto_update_never
@@ -1134,7 +1135,7 @@ class _DictionaryDialogPageState extends BasePageState {
               ],
               selected: interval,
               onChanged: (DictionaryUpdateInterval value) async {
-                await appModel.setDictionaryUpdateInterval(value);
+                await appModel.prefsRepo.setDictionaryUpdateInterval(value);
                 if (mounted) setState(() {});
               },
             ),
@@ -3007,7 +3008,10 @@ class _DictionaryDialogPageState extends BasePageState {
                 dictionary,
                 _nextCollapseState(state),
               )
-            : appModel.cycleDictionaryCollapseState(dictionary),
+            : appModel.dictRepo.cycleDictionaryCollapseState(
+                dictionary,
+                JapaneseLanguage.instance.languageCode,
+              ),
       ),
     );
   }
@@ -3798,7 +3802,11 @@ class _DictionaryDialogPageState extends BasePageState {
   ) => _saveDictionaryChange(
     () => _sectionTypeOf(dictionary) == DictionaryType.kanji
         ? appModel.setDictionaryKanjiCardCollapseState(dictionary, target)
-        : appModel.setDictionaryCollapseState(dictionary, target),
+        : appModel.dictRepo.setDictionaryCollapseState(
+            dictionary,
+            JapaneseLanguage.instance.languageCode,
+            target,
+          ),
   );
 
   /// 宽屏右侧侧板：选中了词典 = 它的详情；没选 = 概览（四类计数 + 自动更新）。
@@ -4110,7 +4118,11 @@ class _DictionaryDialogPageState extends BasePageState {
       );
       return;
     }
-    await appModel.setDictionaryHidden(dictionary, !enabled);
+    await appModel.dictRepo.setDictionaryHidden(
+      dictionary,
+      JapaneseLanguage.instance.languageCode,
+      !enabled,
+    );
     // 「两者」行只有一个开关：服务器上同名的目录行跟着走，否则删掉本机那份之后
     // 目录行会带着旧开关冒出来（推送时关着，之后打开了，回来还是关的）。各 host 都跟，
     // 含没开「用于查词」的——它们不在 remoteDictionaries 里，但那台 host 重新打开查词

@@ -34,6 +34,7 @@ import '../helpers/fake_inappwebview_platform.dart';
 import '../helpers/popup_mining_target_overrides.dart';
 import 'srs_test_support.dart';
 import '../helpers/memory_prefs.dart';
+import '../helpers/noop_search_history.dart';
 
 /// 复习页 + 查词弹窗要读的 app 设置（与 srs_card_lookup_test 的 `_LookupApp` 同口径），快捷键按
 /// Windows 默认表装载（[SrsTestAppModel]）。
@@ -47,16 +48,11 @@ class _App extends SrsTestAppModel {
   @override
   List<String> get enabledAudioSources => const <String>[];
   @override
-  SrsCardAppearance get srsCardAppearance => const SrsCardAppearance();
-  @override
   List<AudioSourceConfig> get audioSourceConfigs => const <AudioSourceConfig>[];
   @override
   void addToDictionaryHistory({required DictionarySearchResult result}) {}
   @override
-  void addToSearchHistory({
-    required String historyKey,
-    required String searchTerm,
-  }) {}
+  MediaHistoryRepository get mediaHistoryRepo => NoopSearchHistoryRepository();
 
   @override
   void wirePreferencesForTesting(PreferencesRepository prefsRepo) =>
@@ -83,6 +79,9 @@ class _AppPrefs extends SrsTestAppModelPrefs {
 
   @override
   bool get lowMemoryMode => false;
+
+  @override
+  SrsCardAppearance get srsCardAppearance => const SrsCardAppearance();
 }
 
 Future<DictionarySearchResult> _fakeSearch(String term, int max) async =>

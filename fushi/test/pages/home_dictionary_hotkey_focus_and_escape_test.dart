@@ -21,6 +21,7 @@ import 'package:package_info_plus/package_info_plus.dart';
 import '../helpers/test_platform_services.dart';
 import '../helpers/memory_prefs.dart';
 import 'package:fushi/src/models/dictionary_repository.dart';
+import '../helpers/noop_search_history.dart';
 
 /// 用户请求（Flow Launcher 式用法）：app 外热键「置顶主窗并打开查词页」
 /// （[ShortcutAction.globalExternalOpenLookupPage] → [AppModel.requestHomeDictionaryTab]
@@ -69,10 +70,7 @@ class _HotkeyAppModel extends AppModel {
   int get maximumTerms => 10;
 
   @override
-  void addToSearchHistory({
-    required String historyKey,
-    required String searchTerm,
-  }) {}
+  MediaHistoryRepository get mediaHistoryRepo => NoopSearchHistoryRepository();
 
   @override
   void addToDictionaryHistory({required DictionarySearchResult result}) {}

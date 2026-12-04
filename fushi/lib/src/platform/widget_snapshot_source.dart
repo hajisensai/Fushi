@@ -242,7 +242,7 @@ class WidgetSnapshotSource {
     final String signature = <Object?>[
       LocaleSettings.currentLocale.languageTag,
       for (final ModuleId id in ModuleId.values) modules.isEnabled(id) ? 1 : 0,
-      appModel.srsMiningTarget.wire,
+      appModel.prefsRepo.srsMiningTarget.wire,
       // 目标记录（含迁移态）+ 全局文字单位 + 默认内容语言（语言目标的兜底）。
       encodeStudyGoals(appModel.studyGoals),
       // 一周从星期几开始：每周目标的窗口与热力图的星期对齐都跟着它。
@@ -624,7 +624,7 @@ class WidgetSnapshotSource {
   /// provider 规则（不另设开关，见 docs/agent/android-widgets.md）：制卡去向是 Anki
   /// → `anki`；去向是 Fushi 复习且复习模块开着 → `fushi`；其余 → `none`。
   Future<WidgetSrsInput> _collectSrs(AppModel appModel, DateTime now) async {
-    if (appModel.srsMiningTarget == SrsMiningTarget.anki) {
+    if (appModel.prefsRepo.srsMiningTarget == SrsMiningTarget.anki) {
       return WidgetSrsInput(
         provider: WidgetSrsProvider.anki,
         label: t.widget_label_provider_anki,

@@ -14,6 +14,7 @@ import '../helpers/memory_prefs.dart';
 import 'package:fushi/src/platform/platform_providers.dart';
 import 'package:fushi/src/models/dictionary_repository.dart';
 import 'package:fushi/src/models/theme_notifier.dart';
+import '../helpers/noop_search_history.dart';
 
 /// TODO-376 返工回归守卫：桌面悬浮字幕点词 / 深链在词典页挂载前排入的 pending
 /// 必须在挂载时被消费。
@@ -41,10 +42,7 @@ class _PendingOnMountAppModel extends AppModel {
   int get maximumTerms => 10;
 
   @override
-  void addToSearchHistory({
-    required String historyKey,
-    required String searchTerm,
-  }) {}
+  MediaHistoryRepository get mediaHistoryRepo => NoopSearchHistoryRepository();
 
   @override
   void addToDictionaryHistory({required DictionarySearchResult result}) {}

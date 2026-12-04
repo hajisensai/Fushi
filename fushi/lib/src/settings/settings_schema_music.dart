@@ -508,9 +508,10 @@ SettingsDestination buildMusicDestination() {
                   },
                 ),
             ],
-            selected: (SettingsContext c) => c.appModel.musicKaraokeAssRender,
+            selected: (SettingsContext c) =>
+                c.appModel.prefsRepo.musicKaraokeAssRender,
             onChanged: (SettingsContext c, MusicAssRenderPreference value) =>
-                c.appModel.setMusicKaraokeAssRender(value),
+                c.appModel.prefsRepo.setMusicKaraokeAssRender(value),
             defaultValue: MusicAssRenderPreference.auto,
           ),
         ],

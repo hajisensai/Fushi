@@ -408,7 +408,7 @@ const Map<String, String> kCoveredElsewhere = <String, String>{
   'system/Share usage statistics':
       'test/updates/usage_heartbeat_test.dart（关掉开关不发心跳、反馈不带安装 id）',
   // v92 阅读空闲门（分钟）：写 prefsRepo（changed=true），生效点是阅读器建
-  // StudyClock 时读一次 appModel.readingIdleTimeout——harness 里没有阅读器。
+  // StudyClock 时读一次 appModel.prefsRepo.readingIdleTimeout——harness 里没有阅读器。
   // 空闲门行为由 study_clock_test「阅读空闲门」用例咬住，接线由
   // statistics_write_convergence_guard_test ⑤ 咬住。
   'general/Idle timeout':

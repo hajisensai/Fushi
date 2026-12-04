@@ -18,6 +18,7 @@ import '../helpers/popup_mining_target_overrides.dart';
 import '../helpers/memory_prefs.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/models/theme_notifier.dart';
+import '../helpers/noop_search_history.dart';
 
 class PopupTestAppModel extends AppModel {
   PopupTestAppModel() : super(testPlatformServices()) {
@@ -39,10 +40,7 @@ class PopupTestAppModel extends AppModel {
   List<String> get enabledAudioSources => const <String>[];
 
   @override
-  void addToSearchHistory({
-    required String historyKey,
-    required String searchTerm,
-  }) {}
+  MediaHistoryRepository get mediaHistoryRepo => NoopSearchHistoryRepository();
 
   @override
   void addToDictionaryHistory({required DictionarySearchResult result}) {}

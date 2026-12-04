@@ -485,7 +485,7 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
       if (tracker == null || !tracker.isSampling) return null;
       return tracker.clock;
     },
-    idleTimeout: () => _appModel.readingIdleTimeout,
+    idleTimeout: () => _appModel.prefsRepo.readingIdleTimeout,
     focusHeldByOwnWindow: () =>
         GlobalLookupController.instance.desktopLookupInFlight,
     onApplied: (bool running, bool appForeground) =>
@@ -1190,7 +1190,7 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
           mediaKey: widget.bookUid,
           title: row.title,
           // 起表时再由计时门从设置刷（[applyStudyClockRun]）。
-          idleTimeout: _appModel.readingIdleTimeout,
+          idleTimeout: _appModel.prefsRepo.readingIdleTimeout,
           // 与浏览器扩展视频同时播放时只一边入账时长（[VideoStudyAccrualArbiter]）。
           isActive: () => _studyAccrualClaim.timeAllowed,
           onWriteError: (Object e, StackTrace st) => ErrorLogService.instance

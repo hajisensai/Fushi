@@ -423,9 +423,12 @@ void main() {
       );
       expect(
         body,
-        contains('clock.idleTimeout = appModel.readingIdleTimeout;'),
+        contains('clock.idleTimeout = appModel.prefsRepo.readingIdleTimeout;'),
       );
-      expect(body, isNot(contains('idleTimeout: appModel.readingIdleTimeout')));
+      expect(
+        body,
+        isNot(contains('idleTimeout: appModel.prefsRepo.readingIdleTimeout')),
+      );
     });
 
     test('外观面板关闭时也刷一次', () {
@@ -436,7 +439,9 @@ void main() {
       );
       expect(
         body,
-        contains('_studyClock?.idleTimeout = appModel.readingIdleTimeout;'),
+        contains(
+          '_studyClock?.idleTimeout = appModel.prefsRepo.readingIdleTimeout;',
+        ),
       );
     });
   });

@@ -20,6 +20,7 @@ import 'package:fushi/src/platform/platform_providers.dart';
 import 'package:fushi/src/models/dictionary_repository.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/models/theme_notifier.dart';
+import '../helpers/noop_search_history.dart';
 
 /// 源文本条点字 = Yomitan 式**扫描**：整句留在条上、留在搜索框里，变的只有下方那份
 /// 查词结果和条上的高亮跨度。
@@ -57,10 +58,7 @@ class _ScanAppModel extends AppModel {
   List<AudioSourceConfig> get audioSourceConfigs => const <AudioSourceConfig>[];
 
   @override
-  void addToSearchHistory({
-    required String historyKey,
-    required String searchTerm,
-  }) {}
+  MediaHistoryRepository get mediaHistoryRepo => NoopSearchHistoryRepository();
 
   @override
   void addToDictionaryHistory({required DictionarySearchResult result}) {}

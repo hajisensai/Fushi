@@ -6916,7 +6916,7 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
       mediaKey: widget.bookKey,
       title: _bookRow?.title ?? widget.bookKey,
       format: BookFormat.manga.dbValue,
-      idleTimeout: appModel.readingIdleTimeout,
+      idleTimeout: appModel.prefsRepo.readingIdleTimeout,
       onWriteError: (Object e, StackTrace st) =>
           ErrorLogService.instance.log('StudyClock.write(manga)', e, st),
       deferWrite: ExitFlushRegistry.instance.defer,

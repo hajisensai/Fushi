@@ -21,6 +21,7 @@ import 'package:fushi/src/platform/platform_providers.dart';
 import 'package:fushi/src/models/dictionary_repository.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/models/theme_notifier.dart';
+import '../helpers/noop_search_history.dart';
 
 /// BUG-4209：查词页结果区点 ✓（这个词以前制过卡）→ 操作单「覆写」，以及 ☆ 收藏，
 /// 都要带上源文本条那一句作例句。真 [HomeDictionaryPage] + 注入的假 Anki 后端 /
@@ -54,10 +55,7 @@ class _AppModel extends AppModel {
   List<AudioSourceConfig> get audioSourceConfigs => const <AudioSourceConfig>[];
 
   @override
-  void addToSearchHistory({
-    required String historyKey,
-    required String searchTerm,
-  }) {}
+  MediaHistoryRepository get mediaHistoryRepo => NoopSearchHistoryRepository();
 
   @override
   void addToDictionaryHistory({required DictionarySearchResult result}) {}

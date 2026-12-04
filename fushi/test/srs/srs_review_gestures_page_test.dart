@@ -35,21 +35,15 @@ class _GesturesApp extends AppModel {
   final bool hideHardEasy;
 
   @override
-  SrsReviewGestureMap get srsReviewGestures => map;
-
-  @override
-  Future<void> setSrsReviewGestures(SrsReviewGestureMap value) async {
-    map = value;
-    notifyListeners();
-  }
-
-  @override
   void wirePreferencesForTesting(PreferencesRepository prefsRepo) =>
       super.wirePreferencesForTesting(
         prefsRepo is _GesturesAppPrefs
             ? prefsRepo
             : _GesturesAppPrefs(prefsRepo, this),
       );
+
+  /// 覆写版服务改了状态：像生产里的变更转发那样通知本模型的监听者。
+  void fakeChanged() => notifyListeners();
 }
 
 /// [_GesturesApp] 覆写的偏好 getter，其余读写落到当下接着的那份偏好上。
@@ -60,6 +54,15 @@ class _GesturesAppPrefs extends PreferencesRepository {
 
   @override
   bool get srsReviewHideHardEasy => _app.hideHardEasy;
+
+  @override
+  SrsReviewGestureMap get srsReviewGestures => _app.map;
+
+  @override
+  Future<void> setSrsReviewGestures(SrsReviewGestureMap value) async {
+    _app.map = value;
+    _app.fakeChanged();
+  }
 }
 
 Future<void> _pump(
@@ -271,7 +274,7 @@ void main() {
         findsOneWidget,
       );
 
-      await app.setSrsReviewGestures(
+      await app.prefsRepo.setSrsReviewGestures(
         app.map.withBinding(
           SrsReviewSide.back,
           SrsReviewGesture.swipeRight,

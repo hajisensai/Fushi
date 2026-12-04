@@ -385,26 +385,26 @@ Widget buildThemeSelector(SettingsContext settingsContext) {
                     brightness: brightness,
                     pureBlack: pureBlack,
                   ),
-                  label: AppModel.themeLabel('system-theme'),
+                  label: ThemeNotifier.themeLabel('system-theme'),
                   overlay: FushiIcons.ai,
                   selected:
                       appModel.themeNotifier.appThemeKey == 'system-theme',
                   onTap: () => pickTheme('system-theme'),
                 ),
                 // M3 经典种子预设（基线紫 + Google 经典色板 + 中性灰）。
-                ...AppModel.themePresets.entries.map((
+                ...ThemeNotifier.themePresets.entries.map((
                   MapEntry<String, ThemePreset> entry,
                 ) {
                   return FushiThemePresetCard(
                     cellWidth: cellWidth,
                     key: ValueKey<String>('theme-preset-${entry.key}'),
                     seed: entry.value.seed,
-                    scheme: AppModel.buildPresetColorScheme(
+                    scheme: ThemeNotifier.buildPresetColorScheme(
                       entry.value,
                       brightness,
                       pureBlack: pureBlack,
                     ),
-                    label: AppModel.themeLabel(entry.key),
+                    label: ThemeNotifier.themeLabel(entry.key),
                     selected: appModel.themeNotifier.appThemeKey == entry.key,
                     onTap: () => pickTheme(entry.key),
                   );
@@ -545,7 +545,7 @@ ReaderThemeColors readerFollowPaperPreview(
   required bool dark,
 }) {
   return resolveReaderThemeColors(
-    themeKey: appModel.readerFollowThemeKey,
+    themeKey: appModel.themeNotifier.storedAppThemeKey,
     presetMap: kReaderPaperPresets,
     scheme: appModel.themeNotifier.buildColorScheme(
       dark ? Brightness.dark : Brightness.light,

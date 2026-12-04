@@ -16,6 +16,7 @@ import '../helpers/test_platform_services.dart';
 import '../helpers/memory_prefs.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/models/theme_notifier.dart';
+import '../helpers/noop_search_history.dart';
 
 /// P1-A / P1-D（2026-10-20，用户：查词卡手）：mixin 家族（视频页 / 首页词典 /
 /// texthooker …）的查词弹窗层直接订阅 controller（[DictionaryPopupEntryBinding]）。
@@ -44,10 +45,7 @@ class _SpeedAppModel extends AppModel {
   void addToDictionaryHistory({required DictionarySearchResult result}) {}
 
   @override
-  void addToSearchHistory({
-    required String historyKey,
-    required String searchTerm,
-  }) {}
+  MediaHistoryRepository get mediaHistoryRepo => NoopSearchHistoryRepository();
 
   @override
   Future<DictionarySearchResult> searchDictionary({

@@ -94,6 +94,7 @@ import '../helpers/fake_inappwebview_platform.dart';
 import '../helpers/popup_mining_target_overrides.dart';
 import '../helpers/memory_prefs.dart';
 import '../helpers/shortcut_scope.dart';
+import '../helpers/noop_search_history.dart';
 
 /// 确定性假引擎（同 packages/fushi_engine/test/srs/srs_db_store_test.dart）。
 class _FakeEngine implements FsrsEngine {
@@ -177,25 +178,7 @@ class _LayoutApp extends SrsTestAppModel {
   bool counts = true;
   double volume = 1.0;
 
-  @override
-  SrsReviewReplayButton get srsReviewReplayButton => replay;
-
-  @override
-  Future<void> setSrsReviewReplayButton(SrsReviewReplayButton value) async {
-    replay = value;
-    notifyListeners();
-  }
-
   SrsReviewImageSize imageSize = SrsReviewImageSize.original;
-
-  @override
-  SrsReviewImageSize get srsReviewImageSize => imageSize;
-
-  @override
-  Future<void> setSrsReviewImageSize(SrsReviewImageSize value) async {
-    imageSize = value;
-    notifyListeners();
-  }
 
   @override
   void wirePreferencesForTesting(PreferencesRepository prefsRepo) =>
@@ -241,6 +224,24 @@ class _LayoutAppPrefs extends SrsTestAppModelPrefs {
     _app.intervals = value;
     _app.fakeChanged();
   }
+
+  @override
+  SrsReviewReplayButton get srsReviewReplayButton => _app.replay;
+
+  @override
+  Future<void> setSrsReviewReplayButton(SrsReviewReplayButton value) async {
+    _app.replay = value;
+    _app.fakeChanged();
+  }
+
+  @override
+  SrsReviewImageSize get srsReviewImageSize => _app.imageSize;
+
+  @override
+  Future<void> setSrsReviewImageSize(SrsReviewImageSize value) async {
+    _app.imageSize = value;
+    _app.fakeChanged();
+  }
 }
 
 /// 卡面查词：弹窗几何 / 历史读偏好的那几项钉成常量（测试里偏好层没初始化）。
@@ -258,10 +259,7 @@ class _LookupApp extends SrsTestAppModel {
   @override
   void addToDictionaryHistory({required DictionarySearchResult result}) {}
   @override
-  void addToSearchHistory({
-    required String historyKey,
-    required String searchTerm,
-  }) {}
+  MediaHistoryRepository get mediaHistoryRepo => NoopSearchHistoryRepository();
 
   @override
   void wirePreferencesForTesting(PreferencesRepository prefsRepo) =>

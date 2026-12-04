@@ -1147,7 +1147,7 @@ PopupStaticSettingsJs buildPopupStaticSettingsJs({
   // Anki `{single-glossary-<名>}` token 的 key，替换它会静默打断上述全部），
   // popup.js 只在**渲染词典名文本**的那几处查这张表。只装真正改过名的条目。
   final String dictionaryDisplayNames = jsonEncode(
-    appModel.dictionaryDisplayNameOverrides,
+    appModel.dictRepo.displayNameOverrides,
   );
   // effective* = 可视化规则的编译产物 + 用户手写（产物在前、手写在后）。这里
   // 绝不能用裸 globalDictCSS / customDictCSS——那是编辑器回填用的原文。
@@ -1175,7 +1175,7 @@ PopupStaticSettingsJs buildPopupStaticSettingsJs({
   // 标记（「新卡」/「复习中」）打开的同一张笔记编辑页——两颗按钮去同一个地方，popup.js
   // 据此只留状态标记一颗。
   final bool srsMiningToReview =
-      srsEnabled && appModel.srsMiningTarget == SrsMiningTarget.srs;
+      srsEnabled && appModel.prefsRepo.srsMiningTarget == SrsMiningTarget.srs;
 
   final String slotKey =
       '${options.globalLookup}|${options.mobileExternal}'

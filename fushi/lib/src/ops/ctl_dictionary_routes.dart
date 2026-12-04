@@ -293,7 +293,7 @@ List<CtlRoute> buildDictionaryCtlRoutes(OpContext context) {
           : null;
       return <String, Object?>{
         'backend': backend,
-        'mineToServer': model.mineToServerEnabled,
+        'mineToServer': model.prefsRepo.mineToServer,
         'configured': settings.isConfigured,
         'deck': settings.selectedDeckName,
         'model': settings.selectedNoteTypeName,

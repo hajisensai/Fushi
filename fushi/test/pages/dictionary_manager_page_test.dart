@@ -41,10 +41,6 @@ class _FakeAppModel extends AppModel {
       <String, DictionaryFormat>{'yomichan': YomichanFormat.instance};
 
   @override
-  DictionaryUpdateInterval get dictionaryUpdateInterval =>
-      DictionaryUpdateInterval.weekly;
-
-  @override
   Future<void> toggleDictionaryHidden(Dictionary dictionary) async {
     const String code = 'ja';
     dictionary.hiddenLanguages = dictionary.hiddenLanguages.contains(code)
@@ -53,34 +49,12 @@ class _FakeAppModel extends AppModel {
   }
 
   @override
-  Future<void> setDictionaryHidden(Dictionary dictionary, bool hidden) async {
-    dictionary.hiddenLanguages = <String>[
-      for (final String code in dictionary.hiddenLanguages)
-        if (code != 'ja') code,
-      if (hidden) 'ja',
-    ];
-  }
-
-  @override
-  Future<void> setDictionaryCollapseState(
-    Dictionary dictionary,
-    DictionaryCollapseState state,
-  ) async {
-    dictionary.expandedLanguages = state == DictionaryCollapseState.expanded
-        ? <String>['ja']
-        : <String>[];
-    dictionary.collapsedLanguages = state == DictionaryCollapseState.collapsed
-        ? <String>['ja']
-        : <String>[];
-  }
-
-  @override
   Future<void> setDictionaryKanjiCardCollapseState(
     Dictionary dictionary,
     DictionaryCollapseState state,
   ) async {
     if (!dictionary.hasEmbeddedKanji) {
-      return setDictionaryCollapseState(dictionary, state);
+      return dictRepo.setDictionaryCollapseState(dictionary, 'ja', state);
     }
     final Map<String, String> metadata = Map<String, String>.of(
       dictionary.metadata,
@@ -92,22 +66,6 @@ class _FakeAppModel extends AppModel {
       (Dictionary d) => d.name == dictionary.name,
     );
     store[index] = dictionary.copyWith(metadata: metadata);
-  }
-
-  @override
-  Future<void> cycleDictionaryCollapseState(Dictionary dictionary) async {
-    const String code = 'ja';
-    switch (dictionary.collapseStateFor(JapaneseLanguage.instance)) {
-      case DictionaryCollapseState.inherit:
-        dictionary.expandedLanguages = <String>[code];
-        dictionary.collapsedLanguages = <String>[];
-      case DictionaryCollapseState.expanded:
-        dictionary.expandedLanguages = <String>[];
-        dictionary.collapsedLanguages = <String>[code];
-      case DictionaryCollapseState.collapsed:
-        dictionary.expandedLanguages = <String>[];
-        dictionary.collapsedLanguages = <String>[];
-    }
   }
 
   @override
@@ -145,6 +103,52 @@ class _FakeAppModelDict extends Fake implements DictionaryRepository {
   _FakeAppModelDict(this._app);
 
   final _FakeAppModel _app;
+
+  @override
+  Future<void> setDictionaryHidden(
+    Dictionary dictionary,
+    String languageCode,
+    bool hidden,
+  ) async {
+    dictionary.hiddenLanguages = <String>[
+      for (final String code in dictionary.hiddenLanguages)
+        if (code != 'ja') code,
+      if (hidden) 'ja',
+    ];
+  }
+
+  @override
+  Future<void> setDictionaryCollapseState(
+    Dictionary dictionary,
+    String languageCode,
+    DictionaryCollapseState state,
+  ) async {
+    dictionary.expandedLanguages = state == DictionaryCollapseState.expanded
+        ? <String>['ja']
+        : <String>[];
+    dictionary.collapsedLanguages = state == DictionaryCollapseState.collapsed
+        ? <String>['ja']
+        : <String>[];
+  }
+
+  @override
+  Future<void> cycleDictionaryCollapseState(
+    Dictionary dictionary,
+    String languageCode,
+  ) async {
+    const String code = 'ja';
+    switch (dictionary.collapseStateFor(JapaneseLanguage.instance)) {
+      case DictionaryCollapseState.inherit:
+        dictionary.expandedLanguages = <String>[code];
+        dictionary.collapsedLanguages = <String>[];
+      case DictionaryCollapseState.expanded:
+        dictionary.expandedLanguages = <String>[];
+        dictionary.collapsedLanguages = <String>[code];
+      case DictionaryCollapseState.collapsed:
+        dictionary.expandedLanguages = <String>[];
+        dictionary.collapsedLanguages = <String>[];
+    }
+  }
 
   @override
   List<Dictionary> get dictionaries => _app._sorted();
@@ -191,6 +195,10 @@ class _FakeAppModelDict extends Fake implements DictionaryRepository {
 /// [_FakeAppModel] 覆写的偏好 getter，其余读写落到当下接着的那份偏好上。
 class _FakeAppModelPrefs extends PreferencesRepository {
   _FakeAppModelPrefs(super.base) : super.sharing();
+
+  @override
+  DictionaryUpdateInterval get dictionaryUpdateInterval =>
+      DictionaryUpdateInterval.weekly;
 
   @override
   bool get autoUpdateDictionaries => false;

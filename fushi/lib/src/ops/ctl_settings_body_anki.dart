@@ -148,9 +148,9 @@ CtlBodyPage _overviewPage() => CtlBodyPage(
           label: t.srs_mining_target_srs,
         ),
       ],
-      selected: (SettingsContext c) => c.appModel.srsMiningTarget,
+      selected: (SettingsContext c) => c.appModel.prefsRepo.srsMiningTarget,
       onChanged: (SettingsContext c, SrsMiningTarget v) =>
-          c.appModel.setSrsMiningTarget(v),
+          c.appModel.prefsRepo.setSrsMiningTarget(v),
       // 复习模块（默认关）开着时才出现，与页面一致。
       visible: (SettingsContext c) => c.ref.read(srsModuleEnabledProvider),
     ),
@@ -161,7 +161,7 @@ CtlBodyPage _overviewPage() => CtlBodyPage(
       subtitle: t.srs_mining_background_hint,
       value: (SettingsContext c) => c.appModel.prefsRepo.srsMiningBackground,
       onChanged: (SettingsContext c, bool v) =>
-          c.appModel.setSrsMiningBackground(v),
+          c.appModel.prefsRepo.setSrsMiningBackground(value: v),
       visible: (SettingsContext c) => c.ref.read(srsModuleEnabledProvider),
     ),
   ],

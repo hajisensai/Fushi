@@ -760,7 +760,7 @@ final ankiRepositoryProvider = Provider<BaseAnkiRepository>((ref) {
   // 偏好装载后才会有人读它：入站的 AnkiMobile 回跳在初始化完成前只入队（main.dart），
   // 没装载就读抛。
   final bool mineToServer = ref.watch(
-    appProvider.select((AppModel m) => m.mineToServerEnabled),
+    appProvider.select((AppModel m) => m.prefsRepo.mineToServer),
   );
   if (!mineToServer) {
     // 反馈 JAEwvc6Lmr：离线已制卡缓存包在本机后端最里层——待发队列补发、自动重排

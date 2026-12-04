@@ -36,6 +36,7 @@ import '../helpers/popup_mining_target_overrides.dart';
 import '../helpers/test_platform_services.dart';
 import '../helpers/memory_prefs.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
+import '../helpers/noop_search_history.dart';
 
 /// 弹窗几何 / 历史读偏好的那几项钉成常量（测试里偏好层没初始化）。
 class _LookupApp extends AppModel {
@@ -49,16 +50,11 @@ class _LookupApp extends AppModel {
   @override
   List<String> get enabledAudioSources => const <String>[];
   @override
-  SrsCardAppearance get srsCardAppearance => const SrsCardAppearance();
-  @override
   List<AudioSourceConfig> get audioSourceConfigs => const <AudioSourceConfig>[];
   @override
   void addToDictionaryHistory({required DictionarySearchResult result}) {}
   @override
-  void addToSearchHistory({
-    required String historyKey,
-    required String searchTerm,
-  }) {}
+  MediaHistoryRepository get mediaHistoryRepo => NoopSearchHistoryRepository();
 
   @override
   void wirePreferencesForTesting(PreferencesRepository prefsRepo) =>
@@ -85,6 +81,9 @@ class _LookupAppPrefs extends PreferencesRepository {
 
   @override
   bool get lowMemoryMode => false;
+
+  @override
+  SrsCardAppearance get srsCardAppearance => const SrsCardAppearance();
 }
 
 /// [_LookupApp] 覆写的 [ThemeNotifier] 成员。

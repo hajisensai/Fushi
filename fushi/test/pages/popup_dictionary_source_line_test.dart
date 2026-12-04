@@ -24,6 +24,7 @@ import '../helpers/popup_mining_target_overrides.dart';
 import '../helpers/memory_prefs.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/models/theme_notifier.dart';
+import '../helpers/noop_search_history.dart';
 
 /// BUG-2899 / BUG-2900：截屏识字 / 悬浮字幕点字把「被点字所在的整行 + 被点字下标」
 /// 交给 app 外查词窗。查词窗必须：
@@ -54,9 +55,6 @@ class _SourceLineAppModel extends AppModel {
   bool get isInitialised => true;
 
   @override
-  Future<bool> refreshPrefCacheIfChanged() async => false;
-
-  @override
   Future<bool> refreshForWarmDictionaryPopup() async => false;
 
   @override
@@ -71,10 +69,7 @@ class _SourceLineAppModel extends AppModel {
   List<String> get enabledAudioSources => const <String>[];
 
   @override
-  void addToSearchHistory({
-    required String historyKey,
-    required String searchTerm,
-  }) {}
+  MediaHistoryRepository get mediaHistoryRepo => NoopSearchHistoryRepository();
 
   @override
   void addToDictionaryHistory({required DictionarySearchResult result}) {}

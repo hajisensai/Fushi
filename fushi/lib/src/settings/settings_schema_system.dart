@@ -492,9 +492,10 @@ SettingsDestination buildSystemDestination() {
                 (StoreRestrictedCapability.onlineMangaSource.isAvailable ||
                     StoreRestrictedCapability.onlineVideoSource.isAvailable),
             value: (SettingsContext settingsContext) =>
-                settingsContext.appModel.mihonExtensionAutoUpdate,
+                settingsContext.appModel.prefsRepo.mihonExtensionAutoUpdate,
             onChanged: (SettingsContext settingsContext, bool value) async {
-              await settingsContext.appModel.setMihonExtensionAutoUpdate(value);
+              await settingsContext.appModel.prefsRepo
+                  .setMihonExtensionAutoUpdate(value);
               settingsContext.refresh();
             },
           ),
@@ -585,7 +586,7 @@ SettingsDestination buildSystemDestination() {
             value: (SettingsContext c) =>
                 c.appModel.prefsRepo.networkProxyUsername,
             onChanged: (SettingsContext c, String value) async {
-              await c.appModel.setNetworkProxyUsername(value.trim());
+              await c.appModel.prefsRepo.setNetworkProxyUsername(value.trim());
               resetSyncHttpClient();
             },
           ),
@@ -599,7 +600,7 @@ SettingsDestination buildSystemDestination() {
             value: (SettingsContext c) =>
                 c.appModel.prefsRepo.networkProxyPassword,
             onChanged: (SettingsContext c, String value) async {
-              await c.appModel.setNetworkProxyPassword(value);
+              await c.appModel.prefsRepo.setNetworkProxyPassword(value);
               resetSyncHttpClient();
             },
           ),

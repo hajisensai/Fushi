@@ -234,14 +234,14 @@ void main() {
   /// 复习模块开 + 挖词目标（默认 Anki）。
   Future<void> useSrs({required SrsMiningTarget target}) async {
     await appModel.setModuleEnabled(ModuleId.srs, true);
-    await appModel.setSrsMiningTarget(target);
+    await appModel.prefsRepo.setSrsMiningTarget(target);
   }
 
   /// 往偏好 `home_widget_layout` 写一份布局（= 用户编辑过首页）。
   Future<void> storeLayout({
     List<HomeWidgetItem>? compact,
     List<HomeWidgetItem>? wide,
-  }) => appModel.setHomeWidgetLayout(
+  }) => appModel.prefsRepo.setHomeWidgetLayout(
     HomeWidgetLayout(compact: compact, wide: wide),
   );
 
@@ -413,7 +413,7 @@ void main() {
       await settle(tester);
       expect(panel, findsNothing);
       expect(
-        appModel.homeWidgetLayout.compact!.single.kind,
+        appModel.prefsRepo.homeWidgetLayout.compact!.single.kind,
         HomeWidgetKind.srsReview,
         reason: '不可用不改布局',
       );

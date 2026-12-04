@@ -283,7 +283,10 @@ class _SrsCardAppearancePageState extends ConsumerState<SrsCardAppearancePage> {
 
   void _set(SrsCardAppearance a) {
     final AppModel app = ref.read(appProvider);
-    srsRunLogged('SrsCardAppearance.save', () => app.setSrsCardAppearance(a));
+    srsRunLogged(
+      'SrsCardAppearance.save',
+      () => app.prefsRepo.setSrsCardAppearance(a),
+    );
   }
 
   // ---------------------------------------------------------------- 字体

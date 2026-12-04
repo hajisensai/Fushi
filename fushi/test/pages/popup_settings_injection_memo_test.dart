@@ -995,8 +995,6 @@ class MemoAppModel extends AppModel {
   Directory? appDirectoryOverride;
 
   @override
-  double get popupUiScaleFactor => popupUiScaleFactorValue;
-  @override
   int get popupDictionaryColumns => popupDictionaryColumnsValue;
   @override
   int get popupAutoExpandDictionaries => popupAutoExpandDictionariesValue;
@@ -1101,6 +1099,9 @@ class _MemoAppModelPrefs extends PreferencesRepository {
 
   @override
   String get globalDictCSS => _app.globalDictCSSValue;
+
+  @override
+  double get popupUiScale => _app.popupUiScaleFactorValue;
 }
 
 /// [MemoAppModel] 覆写的 [DictionaryRepository] 成员（接库时注入这一代的库会话，其余照真仓库）。

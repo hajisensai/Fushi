@@ -21,6 +21,7 @@ import 'package:package_info_plus/package_info_plus.dart';
 import '../helpers/test_platform_services.dart';
 import '../helpers/memory_prefs.dart';
 import 'package:fushi/src/models/dictionary_repository.dart';
+import '../helpers/noop_search_history.dart';
 
 /// 用户报告：底栏点「查词」进不了输入状态——搜索框既不聚焦（键盘不弹），上一次的
 /// 查询词还留在框里，得先手动点 × 再点框。
@@ -63,10 +64,7 @@ class _NavTapAppModel extends AppModel {
   int get maximumTerms => 10;
 
   @override
-  void addToSearchHistory({
-    required String historyKey,
-    required String searchTerm,
-  }) {}
+  MediaHistoryRepository get mediaHistoryRepo => NoopSearchHistoryRepository();
 
   @override
   void addToDictionaryHistory({required DictionarySearchResult result}) {}

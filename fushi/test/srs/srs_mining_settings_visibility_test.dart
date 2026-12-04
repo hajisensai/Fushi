@@ -7,6 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/anki/anki_view_model.dart'
     show pendingMineCountProvider;
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/platform/platform_providers.dart'
     show platformServicesProvider;
 import 'package:fushi/src/pages/implementations/anki_settings_page.dart'
@@ -33,13 +34,28 @@ class _TargetAppModel extends AppModel {
   ModuleVisibility get moduleVisibility =>
       ModuleVisibility(<ModuleId>{if (srsModuleOn) ModuleId.srs});
 
-  @override
-  SrsMiningTarget get srsMiningTarget => _target;
-
   void switchTo(SrsMiningTarget target) {
     _target = target;
     notifyListeners();
   }
+
+  @override
+  void wirePreferencesForTesting(PreferencesRepository prefsRepo) =>
+      super.wirePreferencesForTesting(
+        prefsRepo is _TargetAppModelPrefs
+            ? prefsRepo
+            : _TargetAppModelPrefs(prefsRepo, this),
+      );
+}
+
+/// [_TargetAppModel] 覆写的偏好成员，其余读写落到当下接着的那份偏好上。
+class _TargetAppModelPrefs extends PreferencesRepository {
+  _TargetAppModelPrefs(super.base, this._app) : super.sharing();
+
+  final _TargetAppModel _app;
+
+  @override
+  SrsMiningTarget get srsMiningTarget => _app._target;
 }
 
 /// 只作用于 Anki 的正文条目（目标 = Fushi 复习时必须不可见）。

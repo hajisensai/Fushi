@@ -25,6 +25,7 @@ import '../helpers/popup_mining_target_overrides.dart';
 import '../helpers/test_platform_services.dart';
 import '../helpers/memory_prefs.dart';
 import 'package:fushi/src/models/theme_notifier.dart';
+import '../helpers/noop_search_history.dart';
 
 /// 截屏识字制卡带图的接线（反馈 Gz7z6Y6Mbr / mOe5HjBtuG）：真 [PopupDictionaryPage]
 /// （[DictionaryPageMixin] 的截屏识字宿主）+ 假 Anki 仓库，锁住
@@ -45,9 +46,6 @@ class _CardImageAppModel extends AppModel {
   bool get isInitialised => true;
 
   @override
-  Future<bool> refreshPrefCacheIfChanged() async => false;
-
-  @override
   Future<bool> refreshForWarmDictionaryPopup() async => false;
 
   @override
@@ -61,10 +59,7 @@ class _CardImageAppModel extends AppModel {
   List<String> get enabledAudioSources => const <String>[];
 
   @override
-  void addToSearchHistory({
-    required String historyKey,
-    required String searchTerm,
-  }) {}
+  MediaHistoryRepository get mediaHistoryRepo => NoopSearchHistoryRepository();
 
   @override
   void addToDictionaryHistory({required DictionarySearchResult result}) {}

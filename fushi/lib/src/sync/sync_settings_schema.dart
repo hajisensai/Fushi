@@ -1232,7 +1232,7 @@ List<SettingsItem> buildMineToServerItems() {
       subtitle: t.anki_mine_to_server_hint,
       icon: FushiIcons.ankiCard,
       visible: available,
-      value: (SettingsContext ctx) => ctx.appModel.mineToServerEnabled,
+      value: (SettingsContext ctx) => ctx.appModel.prefsRepo.mineToServer,
       onChanged: (SettingsContext ctx, bool value) =>
           ctx.appModel.prefsRepo.setMineToServer(value),
     ),
@@ -1243,7 +1243,7 @@ List<SettingsItem> buildMineToServerItems() {
       title: t.anki_mine_to_server_target,
       icon: FushiIcons.ankiCard,
       visible: (SettingsContext ctx) =>
-          available(ctx) && ctx.appModel.mineToServerEnabled,
+          available(ctx) && ctx.appModel.prefsRepo.mineToServer,
       subtitleBuilder: (SettingsContext ctx) =>
           mineToServerTargetSubtitle(_mineTargetAccess(ctx.appModel)),
       onTap: (SettingsContext ctx) async {
@@ -1841,5 +1841,5 @@ MineToServerTargetAccess _mineTargetAccess(AppModel appModel) =>
       targets: () => appModel.prefsRepo.mineToServerTargets,
       labels: () => appModel.prefsRepo.mineToServerTargetLabels,
       askHost: () => appModel.createRemoteMiningClient().miningTargets(),
-      save: appModel.setMineToServerTarget,
+      save: appModel.prefsRepo.setMineToServerTarget,
     );

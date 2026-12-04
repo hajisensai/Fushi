@@ -65,7 +65,7 @@ void main() {
     expect(sessionUse, greaterThan(slotStart));
     final String beforeSession = readerSrc.substring(slotStart, sessionUse);
     expect(
-      beforeSession.contains('await appModel.initialiseAudioHandler();'),
+      beforeSession.contains('await appModel.audioCtrl.initialiseHandler();'),
       isTrue,
       reason:
           'session attach/start 挂媒体通知前 handler 必须就绪——'

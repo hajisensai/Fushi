@@ -1464,7 +1464,10 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
     ArchivePasswords.provider = AppArchivePasswordProvider.forNavigator(
       ref.read(appProvider).navigatorKey,
     );
-    FushiToast.mineNoticeFilter = ref.read(appProvider).mineNoticeFilter;
+    FushiToast.mineNoticeFilter = ref
+        .read(appProvider)
+        .prefsRepo
+        .mineNoticeShown;
     installAnkiVideoTemplateFallbackNotice(
       navigatorKey: ref.read(appProvider).navigatorKey,
       prefs: () => ref.read(appProvider).prefsRepo,
@@ -3650,7 +3653,7 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
                                   constraints.hasBoundedHeight
                               ? constraints.biggest
                               : MediaQuery.sizeOf(context);
-                          final double uiScale = appModel
+                          final double uiScale = appModel.themeNotifier
                               .resolveAppUiScaleForViewport(
                                 viewport: viewport,
                                 platform: Theme.of(context).platform,

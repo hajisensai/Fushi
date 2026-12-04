@@ -740,7 +740,7 @@ class _MusicKaraokeStagePageState extends ConsumerState<MusicKaraokeStagePage> {
         hasRawAss: assPath != null,
         hasEffects: timeline?.hasEffects ?? false,
         hasTimeline: timeline?.isSynced ?? false,
-        preference: _app.musicKaraokeAssRender,
+        preference: _app.prefsRepo.musicKaraokeAssRender,
         picture: widget.picture,
       );
     });

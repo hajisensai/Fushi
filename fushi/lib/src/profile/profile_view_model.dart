@@ -594,7 +594,8 @@ final profileViewModelProvider =
       // 这里没有、也不该有「切完要刷新谁」的名单。
       Future<void> onApplied() => ref
           .read(appProvider)
-          .refreshPrefCache(PrefsSnapshotCause.profileSwitch);
+          .prefsRepo
+          .refreshFromDb(PrefsSnapshotCause.profileSwitch);
 
       // 游戏会话的进入在启动之后才发起，那时本 provider 可能已因切配置重建、本 ref 已失效，
       // 所以经容器（比单个 provider 活得长）去取 App。取值仍是用到时才取：构建视图模型
@@ -606,6 +607,6 @@ final profileViewModelProvider =
         profileDraftCoordinator,
         deletionCascade: srsProfileCleanupFor(ref),
         onWorkScopeSettled: () =>
-            container.read(appProvider).workProfileScopeSettled,
+            container.read(appProvider).prefsRepo.core.settled,
       );
     });

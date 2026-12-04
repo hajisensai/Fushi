@@ -92,7 +92,9 @@ void main() {
     final AppModel appModel = await readyAppModel(tester);
     await appModel.setModuleEnabled(ModuleId.srs, true);
     // 底部每段音频一颗重播键（放左侧），一起看。runner 是隔离库，不用还原。
-    await appModel.setSrsReviewReplayButton(SrsReviewReplayButton.start);
+    await appModel.prefsRepo.setSrsReviewReplayButton(
+      SrsReviewReplayButton.start,
+    );
     await _pumpFor(tester, const Duration(seconds: 1));
 
     final BuildContext rootContext = appModel.navigatorKey.currentContext!;

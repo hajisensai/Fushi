@@ -23,9 +23,6 @@ class _PaperAppModel extends AppModel {
 
   /// 主题替身写了纸张：像生产里主题变更转发那样通知本模型的监听者。
   void paperChanged() => notifyListeners();
-
-  @override
-  String get readerFollowThemeKey => 'm3-teal';
 }
 
 /// [_PaperAppModel] 覆写的 [ThemeNotifier] 成员。
@@ -33,6 +30,9 @@ class _PaperAppModelTheme extends Fake implements ThemeNotifier {
   _PaperAppModelTheme(this._app);
 
   final _PaperAppModel _app;
+
+  @override
+  String get storedAppThemeKey => 'm3-teal';
 
   @override
   String? readerPaperFor({required bool dark}) => _app.papers[dark];

@@ -13,6 +13,7 @@ import '../helpers/test_platform_services.dart';
 import '../helpers/memory_prefs.dart';
 import 'package:fushi/src/models/dictionary_repository.dart';
 import 'package:fushi/src/models/theme_notifier.dart';
+import '../helpers/noop_search_history.dart';
 
 /// 「功能模块 → 查词」关掉后 [HomeTab.dictionaries] 从底栏消失，`_selectTab` 会拒绝
 /// 切到它。查词是全局能力（桌面查词热键 / 悬浮字幕点词 / 剪贴板 mainTab 分区 / 浏览器
@@ -42,10 +43,7 @@ class _StandaloneRouteAppModel extends AppModel {
   int get maximumTerms => 10;
 
   @override
-  void addToSearchHistory({
-    required String historyKey,
-    required String searchTerm,
-  }) {}
+  MediaHistoryRepository get mediaHistoryRepo => NoopSearchHistoryRepository();
 
   @override
   void addToDictionaryHistory({required DictionarySearchResult result}) {}

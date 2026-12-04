@@ -345,7 +345,7 @@ void main() {
   Future<void> storeHomeLayout({
     List<HomeWidgetItem>? compact,
     List<HomeWidgetItem>? wide,
-  }) => appModel.setHomeWidgetLayout(
+  }) => appModel.prefsRepo.setHomeWidgetLayout(
     HomeWidgetLayout(compact: compact, wide: wide),
   );
 
@@ -3892,7 +3892,7 @@ void main() {
     useSize(tester, const Size(1280, 900));
     appModel.forwardPreferenceChangesForTesting();
     await seedSampleData();
-    await appModel.setSrsMiningTarget(SrsMiningTarget.anki);
+    await appModel.prefsRepo.setSrsMiningTarget(SrsMiningTarget.anki);
     await appModel.prefsRepo.setStudyGoals(<StudyGoal>[
       goalRecord('t', StudyGoalId.total, 20),
       goalRecord('r', StudyGoalId.reviews, 50),
@@ -4619,7 +4619,10 @@ void main() {
     );
     await pumpDashboard(tester);
     expect(tester.takeException(), isNull);
-    expect(appModel.homeWidgetLayout.wide!.single.goals, <String>['zd', 'jl']);
+    expect(appModel.prefsRepo.homeWidgetLayout.wide!.single.goals, <String>[
+      'zd',
+      'jl',
+    ]);
 
     final Finder card = find.byKey(
       const ValueKey<String>('home-language-goals-card/ja'),
@@ -4817,7 +4820,7 @@ void main() {
     );
     await pumpDashboard(tester);
     expect(tester.takeException(), isNull);
-    final List<HomeWidgetItem> wide = appModel.homeWidgetLayout.wide!;
+    final List<HomeWidgetItem> wide = appModel.prefsRepo.homeWidgetLayout.wide!;
     expect(
       wide
           .where((HomeWidgetItem e) => e.kind == HomeWidgetKind.languageGoals)
@@ -4869,7 +4872,7 @@ void main() {
       findsNothing,
     );
     expect(enter, findsOneWidget);
-    expect(appModel.homeWidgetLayout.wide, custom);
+    expect(appModel.prefsRepo.homeWidgetLayout.wide, custom);
   });
 
   testWidgets('焦点可遍历：Tab 能落到主角卡（整卡是唯一停靠点）与横滑行封面卡', (WidgetTester tester) async {

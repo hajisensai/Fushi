@@ -1206,7 +1206,8 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
         preview: _previewMiningAudio,
         stopPreview: _rangePreview.stop,
         nudgeStepMs: appModel.prefsRepo.advancedMiningAudioNudgeStepMs,
-        onNudgeStepChanged: appModel.setAdvancedMiningAudioNudgeStepMs,
+        onNudgeStepChanged: (int ms) =>
+            unawaited(appModel.prefsRepo.setAdvancedMiningAudioNudgeStepMs(ms)),
       ),
       onClosed: _closeAdvancedMiningSession,
     );
@@ -3294,7 +3295,7 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
             hasRawAss: true,
             hasEffects: _lyrics?.timeline.hasEffects ?? false,
             hasTimeline: _lyrics?.timeline.isSynced ?? false,
-            preference: appModel.musicKaraokeAssRender,
+            preference: appModel.prefsRepo.musicKaraokeAssRender,
           ) ==
           MusicKaraokeOverlay.original;
 

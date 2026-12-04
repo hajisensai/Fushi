@@ -408,7 +408,9 @@ void main() {
       _log('fresh goals: ${appModel.studyGoals}');
       await _seedFacts(appModel);
       // 新装（没编辑过目标）= 没有目标，「今日」格经典外观（字数 +「设定目标」）。
-      await appModel.setHomeWidgetLayout(_layoutB(const HomeWidgetSize(2, 1)));
+      await appModel.prefsRepo.setHomeWidgetLayout(
+        _layoutB(const HomeWidgetSize(2, 1)),
+      );
       await appModel.themeNotifier.setShellContentLayout(
         ShellContentLayout.grid,
       );
@@ -422,7 +424,7 @@ void main() {
         '${_texts(find.byKey(const ValueKey<String>('home-study-card')))}',
       );
 
-      await appModel.setSrsMiningTarget(SrsMiningTarget.anki);
+      await appModel.prefsRepo.setSrsMiningTarget(SrsMiningTarget.anki);
       await appModel.prefsRepo.setStudyGoals(_seedGoals());
       await appModel.prefsRepo.setHomeTodaySwipeGoals(StudyGoalSwipeScope.all);
       _log('reviews hidden: ${appModel.studyGoalReviewsHidden}');
@@ -459,7 +461,7 @@ void main() {
           await appModel.themeNotifier.setGlassMaterial(look.glass);
           await appModel.themeNotifier.setBrightnessMode(look.brightness);
           await appModel.themeNotifier.setEinkMode(look.eink);
-          await appModel.setHomeWidgetLayout(_layoutA());
+          await appModel.prefsRepo.setHomeWidgetLayout(_layoutA());
           await appModel.themeNotifier.setShellContentLayout(
             ShellContentLayout.grid,
           );
@@ -491,7 +493,7 @@ void main() {
           );
           await _settle(tester, 20);
           await _shot(tester, '$p-03-home-poster');
-          await appModel.setHomeWidgetLayout(
+          await appModel.prefsRepo.setHomeWidgetLayout(
             _layoutB(const HomeWidgetSize(2, 1)),
           );
           await _settle(tester, 20);
@@ -501,12 +503,12 @@ void main() {
           );
           await _settle(tester, 20);
           await _shot(tester, '$p-05-home-card-small');
-          await appModel.setHomeWidgetLayout(
+          await appModel.prefsRepo.setHomeWidgetLayout(
             _layoutB(const HomeWidgetSize(1, 1)),
           );
           await _settle(tester, 20);
           await _shot(tester, '$p-06-home-card-1x1');
-          await appModel.setHomeWidgetLayout(_layoutC());
+          await appModel.prefsRepo.setHomeWidgetLayout(_layoutC());
           await _settle(tester, 20);
           await _shot(tester, '$p-13-home-picked-card');
           for (final String lang in <String>['ja', 'zh', 'ko']) {
@@ -535,7 +537,7 @@ void main() {
           await appModel.themeNotifier.setShellContentLayout(
             ShellContentLayout.grid,
           );
-          await appModel.setHomeWidgetLayout(_layoutA());
+          await appModel.prefsRepo.setHomeWidgetLayout(_layoutA());
           await _settle(tester, 20);
         });
 
@@ -624,7 +626,7 @@ void main() {
             ...keep,
             ...legacy,
           ]);
-          await appModel.setHomeWidgetLayout(
+          await appModel.prefsRepo.setHomeWidgetLayout(
             decodeHomeWidgetLayout(
               '{"v":1,"compact":[{"k":"language_goals","c":2,"r":1,"l":"zh-Hant"},'
               '{"k":"language_goals","c":2,"r":1,"l":"ja",'
@@ -653,7 +655,7 @@ void main() {
           await _shot(tester, '$p-18-wide-1row-edit');
           await tapKey('home-widget-edit-done');
           await appModel.prefsRepo.setStudyGoals(keep);
-          await appModel.setHomeWidgetLayout(_layoutA());
+          await appModel.prefsRepo.setHomeWidgetLayout(_layoutA());
           await _settle(tester, 20);
         });
 
@@ -710,12 +712,12 @@ void main() {
         // （大 / 小格、分区卡 / 色块），聚焦版式同一批目标，设置行的状态环。
         await _step('$p-round5', () async {
           final List<StudyGoal> keep = appModel.studyGoals;
-          await appModel.setSrsMiningTarget(SrsMiningTarget.srs);
+          await appModel.prefsRepo.setSrsMiningTarget(SrsMiningTarget.srs);
           await appModel.prefsRepo.setStudyGoals(_round5Goals());
           await appModel.prefsRepo.setHomeTodayLayout(
             StudyGoalTodayLayout.overview,
           );
-          await appModel.setHomeWidgetLayout(_layoutA());
+          await appModel.prefsRepo.setHomeWidgetLayout(_layoutA());
           await _settle(tester, 30);
           await _shot(tester, '$p-19-overview-card');
           _log(
@@ -727,7 +729,7 @@ void main() {
           );
           await _settle(tester, 20);
           await _shot(tester, '$p-20-overview-poster');
-          await appModel.setHomeWidgetLayout(
+          await appModel.prefsRepo.setHomeWidgetLayout(
             _layoutB(const HomeWidgetSize(2, 1)),
           );
           await _settle(tester, 20);
@@ -744,7 +746,7 @@ void main() {
           await appModel.prefsRepo.setHomeTodayLayout(
             StudyGoalTodayLayout.focus,
           );
-          await appModel.setHomeWidgetLayout(_layoutA());
+          await appModel.prefsRepo.setHomeWidgetLayout(_layoutA());
           await _settle(tester, 20);
           await _shot(tester, '$p-23-focus-states');
           for (final String lang in <String>['ja', 'zh', 'all']) {
@@ -785,7 +787,7 @@ void main() {
           await _shot(tester, '$p-26-settings-today-layout');
           nav.pop();
           await _settle(tester);
-          await appModel.setSrsMiningTarget(SrsMiningTarget.anki);
+          await appModel.prefsRepo.setSrsMiningTarget(SrsMiningTarget.anki);
           await appModel.prefsRepo.setStudyGoals(keep);
           await _settle(tester, 10);
         });
@@ -794,7 +796,7 @@ void main() {
       if (_keepForWidgets) {
         // 小组件：周从周日开始（热力图的行起始日跟着变），目标留着。
         await appModel.prefsRepo.setStatWeekStart(DateTime.sunday);
-        await appModel.setHomeWidgetLayout(_layoutA());
+        await appModel.prefsRepo.setHomeWidgetLayout(_layoutA());
         await _settle(tester, 40);
         _log('kept goals for widgets: ${appModel.studyGoals.length}');
         return;

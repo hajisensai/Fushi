@@ -1987,7 +1987,7 @@ extension _ReaderNavigation on _ReaderFushiPageState {
     );
     // BUG-2213：空闲门分钟数每次都从设置刷（字段本就可变）——旧实现只在建时钟时
     // 快照一次，阅读中改设置要退出重开书才生效。
-    clock.idleTimeout = appModel.readingIdleTimeout;
+    clock.idleTimeout = appModel.prefsRepo.readingIdleTimeout;
     // 手动暂停 / 切后台 / 面板打开时不自动起表（章导航 / 进度刷新都会经这里）：
     // 统一判据，见 [studyClockMayRun]（BUG-2209：旧实现只看手动暂停旗，后台听书
     // 跟随每次翻章都把生命周期已停掉的时钟重新起表）。

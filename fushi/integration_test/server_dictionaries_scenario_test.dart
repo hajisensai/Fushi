@@ -889,7 +889,10 @@ void main() {
               appModel.dictRepo.dictionaries.map((Dictionary d) => d.name),
             );
             hostName = await _pair(tester, appModel);
-            await _pumpUntil(tester, () => appModel.remoteLookupEnabled);
+            await _pumpUntil(
+              tester,
+              () => appModel.dictRepo.remoteLookupEnabled,
+            );
             final bool filled = await _pumpUntil(
               tester,
               () => appModel.dictRepo.remoteDictionaries.length >= 7,
@@ -2084,7 +2087,7 @@ void main() {
               'before=$dbBefore after=$dbKept',
             );
             _check(
-              !appModel.remoteLookupEnabled,
+              !appModel.dictRepo.remoteLookupEnabled,
               '6 unpaired: remote lookup derived off',
             );
             await _shot(tester, '22-unpaired-keep');

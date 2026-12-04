@@ -13,6 +13,7 @@ import '../helpers/popup_mining_target_overrides.dart';
 import '../helpers/memory_prefs.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/models/theme_notifier.dart';
+import '../helpers/noop_search_history.dart';
 
 /// TODO-1379：app 外查词窗（PopupDictionaryPage）的常驻隐藏热槽是 Android 原生
 /// InAppWebView 平台视图——IgnorePointer 只挡 Flutter 命中测试，挡不住原生视图直接
@@ -50,10 +51,7 @@ class ParkedPopupTestAppModel extends AppModel {
   List<String> get enabledAudioSources => const <String>[];
 
   @override
-  void addToSearchHistory({
-    required String historyKey,
-    required String searchTerm,
-  }) {}
+  MediaHistoryRepository get mediaHistoryRepo => NoopSearchHistoryRepository();
 
   @override
   void addToDictionaryHistory({required DictionarySearchResult result}) {}

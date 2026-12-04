@@ -1853,7 +1853,7 @@ mixin DictionaryPageMixin {
       return 0;
     }
     if (result.entries.isNotEmpty) {
-      mixinAppModel.addToSearchHistory(
+      mixinAppModel.mediaHistoryRepo.addToSearchHistory(
         historyKey: DictionaryMediaType.instance.uniqueKey,
         searchTerm: trimmed,
       );
@@ -1976,7 +1976,7 @@ mixin DictionaryPageMixin {
       final bool empty = result.entries.isEmpty && result.kanjiResults.isEmpty;
       if (empty && refineSource == null) return;
       if (!empty) {
-        mixinAppModel.addToSearchHistory(
+        mixinAppModel.mediaHistoryRepo.addToSearchHistory(
           historyKey: DictionaryMediaType.instance.uniqueKey,
           searchTerm: trimmed,
         );

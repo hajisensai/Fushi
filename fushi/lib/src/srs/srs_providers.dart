@@ -71,7 +71,9 @@ final Provider<bool> srsModuleEnabledProvider = Provider<bool>(
 final Provider<bool> srsMiningToReviewProvider = Provider<bool>(
   (Ref ref) =>
       ref.watch(srsModuleEnabledProvider) &&
-      ref.watch(appProvider.select((AppModel app) => app.srsMiningTarget)) ==
+      ref.watch(
+            appProvider.select((AppModel app) => app.prefsRepo.srsMiningTarget),
+          ) ==
           SrsMiningTarget.srs,
 );
 
@@ -108,7 +110,7 @@ class SrsMiningChoices {
 final Provider<SrsCardAppearance> srsCardAppearanceProvider =
     Provider<SrsCardAppearance>(
       (Ref ref) => ref.watch(
-        appProvider.select((AppModel app) => app.srsCardAppearance),
+        appProvider.select((AppModel app) => app.prefsRepo.srsCardAppearance),
       ),
     );
 
@@ -148,7 +150,7 @@ final Provider<bool> srsReviewHideHardEasyProvider = Provider<bool>(
 final Provider<SrsReviewGestureMap> srsReviewGesturesProvider =
     Provider<SrsReviewGestureMap>(
       (Ref ref) => ref.watch(
-        appProvider.select((AppModel app) => app.srsReviewGestures),
+        appProvider.select((AppModel app) => app.prefsRepo.srsReviewGestures),
       ),
     );
 
@@ -156,7 +158,9 @@ final Provider<SrsReviewGestureMap> srsReviewGesturesProvider =
 final Provider<SrsReviewReplayButton> srsReviewReplayButtonProvider =
     Provider<SrsReviewReplayButton>(
       (Ref ref) => ref.watch(
-        appProvider.select((AppModel app) => app.srsReviewReplayButton),
+        appProvider.select(
+          (AppModel app) => app.prefsRepo.srsReviewReplayButton,
+        ),
       ),
     );
 
@@ -164,7 +168,7 @@ final Provider<SrsReviewReplayButton> srsReviewReplayButtonProvider =
 final Provider<SrsReviewImageSize> srsReviewImageSizeProvider =
     Provider<SrsReviewImageSize>(
       (Ref ref) => ref.watch(
-        appProvider.select((AppModel app) => app.srsReviewImageSize),
+        appProvider.select((AppModel app) => app.prefsRepo.srsReviewImageSize),
       ),
     );
 

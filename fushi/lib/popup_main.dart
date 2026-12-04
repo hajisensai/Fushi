@@ -61,7 +61,7 @@ void popupMain() {
       final appModel = container.read(appProvider);
       // 弹窗进程的制卡结果 toast 同样听「制卡提示」开关（闭包每次现读；偏好装载前
       // 的判法在 AppModel.mineNoticeFilter 里）。
-      FushiToast.mineNoticeFilter = appModel.mineNoticeFilter;
+      FushiToast.mineNoticeFilter = appModel.prefsRepo.mineNoticeShown;
       unawaited(appModel.initialiseForDictionaryPopup());
     },
     (exception, stack) {

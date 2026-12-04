@@ -5843,7 +5843,9 @@ $liveConfigJs
                   ),
               stopPreview: onStopSentenceAudioPreview,
               nudgeStepMs: appModel.prefsRepo.advancedMiningAudioNudgeStepMs,
-              onNudgeStepChanged: appModel.setAdvancedMiningAudioNudgeStepMs,
+              onNudgeStepChanged: (int ms) => unawaited(
+                appModel.prefsRepo.setAdvancedMiningAudioNudgeStepMs(ms),
+              ),
             )
           : null,
       onClosed: hasAudiobook ? onStopSentenceAudioPreview : null,

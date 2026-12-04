@@ -134,16 +134,6 @@ class _FakeAppModel extends AppModel {
   final List<(String, bool)> catalogHiddenWrites = <(String, bool)>[];
 
   @override
-  Future<void> setDictionaryHidden(Dictionary dictionary, bool hidden) async {
-    store
-        .firstWhere((Dictionary d) => d.name == dictionary.name)
-        .hiddenLanguages = hidden
-        ? <String>['ja']
-        : <String>[];
-    dictionary.hiddenLanguages = hidden ? <String>['ja'] : <String>[];
-  }
-
-  @override
   Future<void> updateMixedDictionaryOrder(
     List<Dictionary> newDictionaries,
     List<RemoteDictionary> remoteDictionaries,
@@ -187,10 +177,6 @@ class _FakeAppModel extends AppModel {
       <String, DictionaryFormat>{'yomichan': YomichanFormat.instance};
 
   @override
-  DictionaryUpdateInterval get dictionaryUpdateInterval =>
-      DictionaryUpdateInterval.weekly;
-
-  @override
   late final DictionaryRepository dictRepo = _FakeAppModelDict(this);
 
   @override
@@ -207,6 +193,20 @@ class _FakeAppModelDict extends Fake implements DictionaryRepository {
   _FakeAppModelDict(this._app);
 
   final _FakeAppModel _app;
+
+  @override
+  Future<void> setDictionaryHidden(
+    Dictionary dictionary,
+    String languageCode,
+    bool hidden,
+  ) async {
+    _app.store
+        .firstWhere((Dictionary d) => d.name == dictionary.name)
+        .hiddenLanguages = hidden
+        ? <String>['ja']
+        : <String>[];
+    dictionary.hiddenLanguages = hidden ? <String>['ja'] : <String>[];
+  }
 
   @override
   List<Dictionary> get dictionaries => _app._sorted();
@@ -285,6 +285,10 @@ class _FakeAppModelDict extends Fake implements DictionaryRepository {
 /// [_FakeAppModel] 覆写的偏好 getter，其余读写落到当下接着的那份偏好上。
 class _FakeAppModelPrefs extends PreferencesRepository {
   _FakeAppModelPrefs(super.base) : super.sharing();
+
+  @override
+  DictionaryUpdateInterval get dictionaryUpdateInterval =>
+      DictionaryUpdateInterval.weekly;
 
   @override
   bool get autoUpdateDictionaries => false;

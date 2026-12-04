@@ -2674,7 +2674,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
 
       _syncDictionaryTheme();
       // BUG-2213：面板里可能改了空闲门分钟数，关掉即生效（不必等下次 _ensureStudyClock）。
-      _studyClock?.idleTimeout = appModel.readingIdleTimeout;
+      _studyClock?.idleTimeout = appModel.prefsRepo.readingIdleTimeout;
     } finally {
       notifier.removeListener(onKindChanged);
       if (identical(_panelKind, notifier)) _panelKind = null;

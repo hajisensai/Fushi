@@ -497,7 +497,7 @@ Future<void> resetVideoImmersiveControlLayoutDual(
   if (host?.onImmersiveControlLayoutChanged != null) {
     await host!.onImmersiveControlLayoutChanged!(null);
   } else {
-    await context.appModel.setVideoImmersiveControlLayout(null);
+    await context.appModel.prefsRepo.setVideoImmersiveControlLayout(null);
   }
   context.refresh();
 }

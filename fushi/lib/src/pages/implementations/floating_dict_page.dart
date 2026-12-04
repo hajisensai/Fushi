@@ -290,7 +290,7 @@ class _FloatingDictPageState extends ConsumerState<FloatingDictPage> {
       onMineEntry: _exportToAnki,
       // 词典改名（v95）：真名 -> 显示名，只含改过名的。有查词结果就说明词典仓库已
       // 装载（查词本身读它）；没装载就抛（BUG-5637），不给空表冒充「没改过名」。
-      dictionaryDisplayNames: appModel.dictionaryDisplayNameOverrides,
+      dictionaryDisplayNames: appModel.dictRepo.displayNameOverrides,
     );
   }
 

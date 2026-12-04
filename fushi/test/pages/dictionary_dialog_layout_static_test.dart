@@ -181,7 +181,12 @@ void main() {
     );
     expect(
       source,
-      contains('appModel.setDictionaryHidden(dictionary, !enabled)'),
+      matches(
+        RegExp(
+          r'appModel\.dictRepo\.setDictionaryHidden\(\s*dictionary,\s*'
+          r'JapaneseLanguage\.instance\.languageCode,\s*!enabled,?\s*\)',
+        ),
+      ),
     );
     expect(
       source,
@@ -199,7 +204,12 @@ void main() {
     );
     expect(
       source,
-      contains('appModel.setDictionaryCollapseState(dictionary, target)'),
+      matches(
+        RegExp(
+          r'appModel\.dictRepo\.setDictionaryCollapseState\(\s*dictionary,\s*'
+          r'JapaneseLanguage\.instance\.languageCode,\s*target,?\s*\)',
+        ),
+      ),
     );
     expect(
       source,
@@ -432,7 +442,12 @@ void main() {
     final String btnSource = source.substring(btnStart, btnEnd);
     expect(
       btnSource,
-      contains('appModel.cycleDictionaryCollapseState(dictionary)'),
+      matches(
+        RegExp(
+          r'appModel\.dictRepo\.cycleDictionaryCollapseState\(\s*dictionary,\s*'
+          r'JapaneseLanguage\.instance\.languageCode,?\s*\)',
+        ),
+      ),
     );
     expect(btnSource, contains('_saveDictionaryChange('));
     final int saveStart = source.indexOf('Future<bool> _saveDictionaryChange(');

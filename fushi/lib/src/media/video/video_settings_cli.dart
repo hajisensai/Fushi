@@ -161,7 +161,7 @@ final SettingsCliValue videoImmersiveControlLayoutCli = SettingsCliValue(
     final VideoQuickSettingsHost? host = videoQuickSettingsHostOf(c);
     final VideoImmersiveControlLayout layout =
         host?.immersiveControlLayout?.call() ??
-        c.appModel.videoImmersiveControlLayout;
+        c.appModel.prefsRepo.videoImmersiveControlLayout;
     return layout.encode();
   },
   write: (SettingsContext c, String raw) async {
@@ -184,7 +184,7 @@ final SettingsCliValue videoImmersiveControlLayoutCli = SettingsCliValue(
     if (host?.onImmersiveControlLayoutChanged != null) {
       await host!.onImmersiveControlLayoutChanged!(layout);
     } else {
-      await c.appModel.setVideoImmersiveControlLayout(layout);
+      await c.appModel.prefsRepo.setVideoImmersiveControlLayout(layout);
     }
     c.refresh();
   },

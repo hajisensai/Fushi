@@ -315,7 +315,9 @@ class _AnkiSettingsBodyState extends ConsumerState<AnkiSettingsBody> {
                       subtitle: t.srs_mining_background_hint,
                       value: appModel.prefsRepo.srsMiningBackground,
                       onChanged: (bool v) async {
-                        await appModel.setSrsMiningBackground(v);
+                        await appModel.prefsRepo.setSrsMiningBackground(
+                          value: v,
+                        );
                         if (mounted) setState(() {});
                       },
                     ),
@@ -363,7 +365,7 @@ class _AnkiSettingsBodyState extends ConsumerState<AnkiSettingsBody> {
           unawaited(_enableFushiReview());
           return;
         }
-        unawaited(ref.read(appProvider).setSrsMiningTarget(target));
+        unawaited(ref.read(appProvider).prefsRepo.setSrsMiningTarget(target));
       },
     );
   }
@@ -380,7 +382,7 @@ class _AnkiSettingsBodyState extends ConsumerState<AnkiSettingsBody> {
     if (!ok || !mounted) return;
     final AppModel app = ref.read(appProvider);
     await app.setModuleEnabled(ModuleId.srs, true);
-    await app.setSrsMiningTarget(SrsMiningTarget.srs);
+    await app.prefsRepo.setSrsMiningTarget(SrsMiningTarget.srs);
   }
 
   /// 「Anki」分组的一行（见 [AnkiSectionRow]）。

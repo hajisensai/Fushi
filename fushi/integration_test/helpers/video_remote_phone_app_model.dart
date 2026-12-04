@@ -7,6 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/models/dictionary_repository.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/models/theme_notifier.dart';
+import '../../test/helpers/noop_search_history.dart';
 
 /// 手机字幕遥控器 itest 用的 AppModel：只补查词弹框渲染要读的偏好。遥控页的查词
 /// 只问已配对电脑，本机词典一次都不该被查——[localSearches] 用来断言这一点。
@@ -31,10 +32,7 @@ class VideoRemotePhoneAppModel extends AppModel {
   @override
   void addToDictionaryHistory({required DictionarySearchResult result}) {}
   @override
-  void addToSearchHistory({
-    required String historyKey,
-    required String searchTerm,
-  }) {}
+  MediaHistoryRepository get mediaHistoryRepo => NoopSearchHistoryRepository();
 
   @override
   Future<DictionarySearchResult> searchDictionary({

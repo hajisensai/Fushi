@@ -250,7 +250,7 @@ void main() {
         throwsA(isA<PrefsNotLoadedError>()),
       );
       expect(
-        () => app.workProfileScopeSettled,
+        () => app.prefsRepo.core.settled,
         throwsA(isA<PrefsNotLoadedError>()),
       );
       expect(
@@ -258,7 +258,7 @@ void main() {
         throwsA(isA<PrefsNotLoadedError>()),
       );
       expect(
-        () => app.mineToServerEnabled,
+        () => app.prefsRepo.mineToServer,
         throwsA(isA<PrefsNotLoadedError>()),
       );
       // 以前「装载前给默认值」的那批也一样抛（复审盘点删掉的分支：模块门控、下载、发现源、
@@ -294,7 +294,7 @@ void main() {
       // 制卡提示过滤同样直接读开关：AnkiMobile 回跳在初始化完成前只入队（main.dart），
       // 装载前不会有制卡结果提示。
       expect(
-        () => app.mineNoticeFilter(MineToastStatus.added),
+        () => app.prefsRepo.mineNoticeShown(MineToastStatus.added),
         throwsA(isA<PrefsNotLoadedError>()),
       );
       // 建了没装载的仓库交不进去——「门已放行、缓存还没装载」这一态不存在。
@@ -332,7 +332,7 @@ void main() {
             .map((InputBinding b) => b.key),
         <LogicalKeyboardKey>[LogicalKeyboardKey.keyG],
       );
-      expect(app.mineNoticeFilter(MineToastStatus.added), isTrue);
+      expect(app.prefsRepo.mineNoticeShown(MineToastStatus.added), isTrue);
       expect(app.prefsRepo.statDayResetHour, 0);
     });
 

@@ -267,7 +267,7 @@ void main() {
       expect(find.byType(SnackBar), findsNothing);
       expect(h.prefs.getPref('onboarding_completed'), isTrue);
       expect(h.prefs.getPref('first_time_setup'), isFalse);
-      expect(h.app.srsMiningTarget, SrsMiningTarget.anki);
+      expect(h.app.prefsRepo.srsMiningTarget, SrsMiningTarget.anki);
 
       await tester.runAsync(() => h.app.setModuleEnabled(ModuleId.srs, true));
       await _settle(tester);
@@ -287,7 +287,7 @@ void main() {
         },
       );
       expect(_srsNavEntry(), findsWidgets, reason: '新装默认开');
-      expect(h.app.srsMiningTarget, SrsMiningTarget.srs);
+      expect(h.app.prefsRepo.srsMiningTarget, SrsMiningTarget.srs);
 
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pump(const Duration(milliseconds: 10));

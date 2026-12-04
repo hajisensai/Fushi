@@ -295,7 +295,7 @@ void main() {
           await appModel.prefsRepo.setHomeTodayLayout(
             StudyGoalTodayLayout.focus,
           );
-          await appModel.setHomeWidgetLayout(_layoutBig());
+          await appModel.prefsRepo.setHomeWidgetLayout(_layoutBig());
           HomePage.debugSelectTab?.call(HomeTab.settings);
           await _settle(tester);
           HomePage.debugSelectTab?.call(HomeTab.home);
@@ -324,7 +324,7 @@ void main() {
         // C：小「今日」格与一行高的「语言目标」格带进度差。
         await _step('$p-small', () async {
           await appModel.prefsRepo.setHomeTodayMainGoal('w-ja');
-          await appModel.setHomeWidgetLayout(_layoutSmall());
+          await appModel.prefsRepo.setHomeWidgetLayout(_layoutSmall());
           await _settle(tester, 20);
           await _shot(tester, '$p-05-small-tiles-pace');
           logCard('$p small today', 'home-study-card');
@@ -336,7 +336,7 @@ void main() {
           await appModel.prefsRepo.setHomeTodayLayout(
             StudyGoalTodayLayout.overview,
           );
-          await appModel.setHomeWidgetLayout(_layoutOverview());
+          await appModel.prefsRepo.setHomeWidgetLayout(_layoutOverview());
           await _settle(tester, 20);
           await _shot(tester, '$p-06-overview');
           logCard('$p overview', 'home-study-card');

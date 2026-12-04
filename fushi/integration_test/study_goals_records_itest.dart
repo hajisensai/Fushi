@@ -289,7 +289,7 @@ void main() {
       await _seedFacts(appModel);
       await appModel.prefsRepo.setStudyGoals(_seedGoals());
       await appModel.prefsRepo.setHomeTodaySwipeGoals(StudyGoalSwipeScope.all);
-      await appModel.setHomeWidgetLayout(_layout());
+      await appModel.prefsRepo.setHomeWidgetLayout(_layout());
       await appModel.themeNotifier.setShellContentLayout(
         ShellContentLayout.grid,
       );
@@ -368,12 +368,12 @@ void main() {
           HomeWidgetSize(2, 1),
           HomeWidgetSize(2, 2),
         ]) {
-          await appModel.setHomeWidgetLayout(_layout(today: size));
+          await appModel.prefsRepo.setHomeWidgetLayout(_layout(today: size));
           await _settle(tester, 20);
           await _shot(tester, '04-today-${size.cols}x${size.rows}');
           dumpToday('size ${size.cols}x${size.rows}');
         }
-        await appModel.setHomeWidgetLayout(_layout());
+        await appModel.prefsRepo.setHomeWidgetLayout(_layout());
         await _settle(tester, 20);
       });
 
@@ -557,7 +557,7 @@ void main() {
 
       // 11. 没有目标的语言（韩语）= 空态。
       await _step('empty-state', () async {
-        await appModel.setHomeWidgetLayout(
+        await appModel.prefsRepo.setHomeWidgetLayout(
           _layout(
             extra: const <HomeWidgetItem>[
               HomeWidgetItem(

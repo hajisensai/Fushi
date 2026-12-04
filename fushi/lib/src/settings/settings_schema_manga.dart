@@ -576,9 +576,9 @@ SettingsSection _mangaSpreadPanelsSection() {
         title: t.manga_panel_navigation,
         subtitle: t.manga_panel_navigation_subtitle,
         icon: Icons.view_carousel_outlined,
-        value: (SettingsContext c) => c.appModel.mangaPanelNavigationEnabled,
+        value: (SettingsContext c) => c.appModel.prefsRepo.mangaPanelNavigation,
         onChanged: (SettingsContext c, bool value) =>
-            c.appModel.setMangaPanelNavigationEnabled(value),
+            c.appModel.prefsRepo.setMangaPanelNavigation(value),
         defaultValue: kMangaPanelNavigationDefault,
       ),
       SettingsSwitchItem(

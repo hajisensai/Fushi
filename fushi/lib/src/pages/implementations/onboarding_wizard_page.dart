@@ -668,7 +668,7 @@ class _OnboardingWizardPageState extends BasePageState<OnboardingWizardPage>
       applyOnboardingReviewMethod(
         method,
         setModuleEnabled: appModelNoUpdate.setModuleEnabled,
-        setMiningTarget: appModelNoUpdate.setSrsMiningTarget,
+        setMiningTarget: appModelNoUpdate.prefsRepo.setSrsMiningTarget,
         // 换笔记类型要先打开复习库（首次会建表、播种内置项），不让「下一步」等它。
         adoptFushiCard: () async => unawaited(_adoptFushiCard()),
       );

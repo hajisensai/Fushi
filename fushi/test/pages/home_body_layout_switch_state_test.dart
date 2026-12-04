@@ -22,6 +22,7 @@ import 'package:package_info_plus/package_info_plus.dart';
 import '../helpers/test_platform_services.dart';
 import '../helpers/memory_prefs.dart';
 import 'package:fushi/src/models/dictionary_repository.dart';
+import '../helpers/noop_search_history.dart';
 
 /// BUG-2719：首页 tab 正文跨布局断点保持 State。
 ///
@@ -73,10 +74,7 @@ class _HomeShellAppModel extends AppModel {
   int get maximumTerms => 10;
 
   @override
-  void addToSearchHistory({
-    required String historyKey,
-    required String searchTerm,
-  }) {}
+  MediaHistoryRepository get mediaHistoryRepo => NoopSearchHistoryRepository();
 
   @override
   void addToDictionaryHistory({required DictionarySearchResult result}) {}

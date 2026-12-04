@@ -241,7 +241,7 @@ void main() {
             ]) {
           await appModel.themeNotifier.setShellContentLayout(layout);
           for (final HomeWidgetSize size in sizes) {
-            await appModel.setHomeWidgetLayout(_layout(size));
+            await appModel.prefsRepo.setHomeWidgetLayout(_layout(size));
             HomePage.debugSelectTab?.call(HomeTab.home);
             await _settle(tester, 20);
             final String name = '$look-$shell-${size.cols}x${size.rows}';
@@ -256,7 +256,9 @@ void main() {
         await appModel.themeNotifier.setShellContentLayout(
           ShellContentLayout.grid,
         );
-        await appModel.setHomeWidgetLayout(_layout(const HomeWidgetSize(4, 2)));
+        await appModel.prefsRepo.setHomeWidgetLayout(
+          _layout(const HomeWidgetSize(4, 2)),
+        );
         HomePage.debugSelectTab?.call(HomeTab.home);
         await _settle(tester, 20);
         final Finder open = find.byKey(

@@ -8,6 +8,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/models/theme_notifier.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_browse_page.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_card_appearance_page.dart';
@@ -34,12 +35,28 @@ class _App extends SrsTestAppModel {
   SrsCardAppearance value = const SrsCardAppearance();
 
   @override
-  SrsCardAppearance get srsCardAppearance => value;
+  void wirePreferencesForTesting(PreferencesRepository prefsRepo) =>
+      super.wirePreferencesForTesting(
+        prefsRepo is _AppPrefs ? prefsRepo : _AppPrefs(prefsRepo, this),
+      );
+
+  /// 覆写版服务改了状态：像生产里的变更转发那样通知本模型的监听者。
+  void fakeChanged() => notifyListeners();
+}
+
+/// [_App] 覆写的偏好成员，其余读写落到当下接着的那份偏好上。
+class _AppPrefs extends SrsTestAppModelPrefs {
+  _AppPrefs(super.base, this._app);
+
+  final _App _app;
+
+  @override
+  SrsCardAppearance get srsCardAppearance => _app.value;
 
   @override
   Future<void> setSrsCardAppearance(SrsCardAppearance appearance) async {
-    value = appearance;
-    notifyListeners();
+    _app.value = appearance;
+    _app.fakeChanged();
   }
 }
 

@@ -1135,9 +1135,9 @@ SettingsDestination buildLookupDestination() {
             commitOnRelease: true,
             defaultValue: kPopupUiScaleDefault,
             value: (SettingsContext settingsContext) =>
-                settingsContext.appModel.popupUiScaleFactor,
+                settingsContext.appModel.prefsRepo.popupUiScale,
             onChanged: (SettingsContext settingsContext, double value) async {
-              await settingsContext.appModel.setPopupUiScaleFactor(value);
+              await settingsContext.appModel.prefsRepo.setPopupUiScale(value);
               settingsContext.refresh();
             },
           ),

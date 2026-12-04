@@ -40,6 +40,19 @@ class _SlowApplyAppModel extends AppModel {
     themeNotifier = _SlowApplyAppModelTheme();
   }
 
+  @override
+  bool get isInitialised => true;
+
+  @override
+  bool isDictionaryInstalledOnDisk(String name) => true;
+}
+
+/// 切配置的应用阶段走 [PreferencesRepository.refreshFromDb]：真实地整表重读并发「偏好快照
+/// 替换」（由它派生的 Riverpod 状态随之重建），登记的镜像里最慢的一条是重载词典——这里用
+/// 闸门把应用阶段卡住。
+class _SlowApplyPrefs extends PreferencesRepository {
+  _SlowApplyPrefs(super.db);
+
   Completer<void>? applyGate;
 
   /// 偏好已重读、事件已发，应用阶段停在闸门前。是个标志而不是 Completer：本对象建在测试的
@@ -48,18 +61,10 @@ class _SlowApplyAppModel extends AppModel {
   bool reachedApplyGate = false;
 
   @override
-  bool get isInitialised => true;
-
-  @override
-  bool isDictionaryInstalledOnDisk(String name) => true;
-
-  // 真实的 refreshPrefCache：偏好缓存整表重读并发「偏好快照替换」（由它派生的 Riverpod
-  // 状态随之重建），登记的镜像里最慢的一条是重载词典——这里用闸门把应用阶段卡住。
-  @override
-  Future<void> refreshPrefCache([
+  Future<void> refreshFromDb([
     PrefsSnapshotCause cause = PrefsSnapshotCause.reload,
   ]) async {
-    await super.refreshPrefCache(cause);
+    await super.refreshFromDb(cause);
     reachedApplyGate = true;
     final Completer<void>? gate = applyGate;
     if (gate != null) await gate.future;
@@ -86,7 +91,7 @@ void main() {
     final FushiDatabase db = FushiDatabase.forTesting(
       DatabaseConnection(NativeDatabase.memory()),
     );
-    final PreferencesRepository prefs = PreferencesRepository(db);
+    final _SlowApplyPrefs prefs = _SlowApplyPrefs(db);
     await prefs.loadFromDb();
     final Directory dir = Directory.systemTemp.createTempSync('fushi_fb_prof');
     final _SlowApplyAppModel app = _SlowApplyAppModel()
@@ -94,7 +99,7 @@ void main() {
       ..wireDatabaseForTesting(db);
     final Completer<void> snapGate = Completer<void>();
     final Completer<void> applyGate = Completer<void>();
-    app.applyGate = applyGate;
+    prefs.applyGate = applyGate;
     addTearDown(() async {
       if (!snapGate.isCompleted) snapGate.complete();
       if (!applyGate.isCompleted) applyGate.complete();
@@ -228,10 +233,10 @@ void main() {
     // ankiRepositoryProvider 已失效、视图模型已重建）。
     snapGate.complete();
     // 等切换确实走到闸门（偏好重读是真实 IO，不靠固定时长猜它跑完没有）。
-    for (int i = 0; i < 200 && !app.reachedApplyGate; i++) {
+    for (int i = 0; i < 200 && !prefs.reachedApplyGate; i++) {
       await real(25);
     }
-    expect(app.reachedApplyGate, isTrue, reason: '切换没有走到应用阶段');
+    expect(prefs.reachedApplyGate, isTrue, reason: '切换没有走到应用阶段');
     await real(500);
     expect(labelOf('Target'), findsOneWidget, reason: '应用 / 重建阶段仍显示目标');
     expect(labelOf('Default'), findsNothing);

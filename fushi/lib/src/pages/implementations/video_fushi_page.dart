@@ -3265,7 +3265,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   /// [VideoStudyAccrualArbiter] 报到（与浏览器扩展视频同时播放时只一边入账时长）。
   late final StudyClockRunGate _studyClockGate = StudyClockRunGate.forClock(
     _activeWatchClock,
-    idleTimeout: () => appModel.readingIdleTimeout,
+    idleTimeout: () => appModel.prefsRepo.readingIdleTimeout,
     focusHeldByOwnWindow: () =>
         GlobalLookupController.instance.desktopLookupInFlight,
     onApplied: (bool running, bool appForeground) =>
@@ -5824,7 +5824,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
       // （见 PreferencesRepository.remoteSubtitleSources），这里在落回 host 默认字幕之前重放。
       // 合集连播下按成员 id 记忆字幕选择（键 = (成员 id, 0)）；单视频/host-playlist 沿用
       // (_activeBookUid, index)。
-      final String? persistedSub = appModel.remoteSubtitleSource(
+      final String? persistedSub = appModel.prefsRepo.remoteSubtitleSource(
         identity.progressKey.uid,
         episodeIndex: identity.progressKey.episodeIndex,
       );
@@ -7803,7 +7803,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
               mediaKey: uid,
               title: title,
               // 起表时再由计时门从设置刷（[applyStudyClockRun]）。
-              idleTimeout: appModel.readingIdleTimeout,
+              idleTimeout: appModel.prefsRepo.readingIdleTimeout,
               // 与浏览器扩展视频同时播放时只一边入账时长（[VideoStudyAccrualArbiter]）。
               isActive: () => _studyAccrualClaim.timeAllowed,
               onWriteError: (Object e, StackTrace st) => ErrorLogService
@@ -13157,7 +13157,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     VideoImmersiveControlLayout? layout,
   ) async {
     _immersiveControlLayoutJson.value = layout?.encode() ?? '';
-    await appModel.setVideoImmersiveControlLayout(layout);
+    await appModel.prefsRepo.setVideoImmersiveControlLayout(layout);
     if (mounted) setState(() {});
   }
 

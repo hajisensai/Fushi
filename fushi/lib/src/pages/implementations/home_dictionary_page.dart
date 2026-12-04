@@ -605,7 +605,7 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
     final trimmed = _controller.text.trim();
     if (trimmed.isEmpty || _result == null || _result!.entries.isEmpty) return;
     _historyWritten = true;
-    appModel.addToSearchHistory(
+    appModel.mediaHistoryRepo.addToSearchHistory(
       historyKey: mediaType.uniqueKey,
       searchTerm: trimmed,
     );
@@ -1426,7 +1426,7 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
   void _removeRecentSearch(String term) {
     // 仓库先同步删缓存再异步落库，这一帧重建时被滑走的那行已经不在列表里。
     unawaited(
-      appModel.removeFromSearchHistory(
+      appModel.mediaHistoryRepo.removeFromSearchHistory(
         historyKey: mediaType.uniqueKey,
         searchTerm: term,
       ),
@@ -1862,7 +1862,7 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
           _result != null &&
           _result!.entries.isNotEmpty) {
         _historyWritten = true;
-        appModel.addToSearchHistory(
+        appModel.mediaHistoryRepo.addToSearchHistory(
           historyKey: mediaType.uniqueKey,
           searchTerm: trimmed,
         );
@@ -1952,7 +1952,7 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
 
       if (writeHistory) {
         _historyWritten = true;
-        appModel.addToSearchHistory(
+        appModel.mediaHistoryRepo.addToSearchHistory(
           historyKey: mediaType.uniqueKey,
           searchTerm: trimmed,
         );

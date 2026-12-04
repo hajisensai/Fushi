@@ -8,6 +8,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_anki/fushi_anki.dart';
 import 'package:fushi/src/anki/anki_view_model.dart';
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/platform/platform_providers.dart';
 import 'package:fushi/src/platform/platform_services.dart';
 import 'package:fushi/src/profile/profile_repository.dart';
@@ -34,9 +35,7 @@ class _FakeAppModel extends ChangeNotifier implements AppModel {
   @override
   bool isDictionaryInstalledOnDisk(String name) => true;
   @override
-  Future<void> refreshPrefCache([
-    PrefsSnapshotCause cause = PrefsSnapshotCause.reload,
-  ]) async {}
+  final PreferencesRepository prefsRepo = _NoopReloadPrefs();
   @override
   Future<void> reloadDictionariesFromDb() => gate.future;
   @override
@@ -153,4 +152,13 @@ void main() {
     slowApply.complete();
     await switching;
   });
+}
+
+/// 切配置的应用阶段只调 [PreferencesRepository.refreshFromDb]；本用例只看词典重载那道闸，
+/// 重读偏好在这里是空操作，其余成员用到就抛。
+class _NoopReloadPrefs extends Fake implements PreferencesRepository {
+  @override
+  Future<void> refreshFromDb([
+    PrefsSnapshotCause cause = PrefsSnapshotCause.reload,
+  ]) async {}
 }

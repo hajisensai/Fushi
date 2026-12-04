@@ -188,7 +188,6 @@ import 'package:fushi/src/onboarding/recommended_pack_tutorial_state.dart';
 import 'package:fushi/src/second_screen/second_screen_controller.dart';
 import 'package:fushi/src/second_screen/second_screen_host.dart';
 import 'package:fushi/src/srs/srs_app_host.dart';
-import 'package:fushi/src/srs/srs_card_appearance.dart';
 import 'package:fushi/src/srs/srs_generation_kind.dart';
 import 'package:fushi/src/srs/srs_mining.dart';
 import 'package:fushi_engine/srs/srs_mining_target.dart';
@@ -196,10 +195,6 @@ import 'package:fushi/src/srs/srs_profile_stores.dart';
 import 'package:fushi/src/srs/srs_storage_host.dart';
 import 'package:fushi/src/srs/srs_write_relay.dart';
 import 'package:fushi/src/srs/srs_write_relay_channel.dart';
-import 'package:fushi/src/srs/srs_review_gestures.dart';
-import 'package:fushi/src/srs/srs_review_layout.dart';
-import 'package:fushi/src/models/home_dashboard_panel.dart';
-import 'package:fushi/src/models/home_widget_layout.dart';
 import 'package:fushi/src/storage/android_stray_library_merge.dart';
 import 'package:fushi/src/storage/library_content_audit.dart';
 import 'package:fushi/src/storage/library_sentinel.dart';
@@ -406,7 +401,6 @@ import 'package:fushi_engine/media/video/organize/video_filename_organize_servic
     show
         VideoFilenameOrganizeService,
         videoFilenameOrganizeShouldConsultBackend;
-import 'package:fushi/src/media/video/video_immersive_control_layout.dart';
 import 'package:fushi_engine/media/tracking/media_tracking_repository.dart';
 import 'package:fushi_engine/media/tracking/tracking_provider.dart'
     show TrackingProvider;
@@ -459,7 +453,6 @@ import 'package:fushi_engine/sync/host_jobs/host_job_runner.dart';
 import 'package:fushi_engine/sync/deletion_propagation.dart';
 import 'package:fushi_engine/sync/host_identity.dart'
     show HostIdentity, HostIdentityBook;
-import 'package:fushi/src/sync/fushi_api_access_policy.dart';
 import 'package:fushi/src/sync/app_host_services.dart';
 import 'package:fushi/src/sync/fushi_server_controller.dart';
 import 'package:fushi/src/sync/interconnect_source_share_kinds.dart';
@@ -483,14 +476,12 @@ import 'package:fushi/src/sync/video_remote_host.dart';
 import 'package:fushi/src/sync/video_remote_library_port.dart';
 import 'package:fushi/src/models/theme_notifier.dart' as theme_notifier;
 import 'package:fushi/src/models/theme_notifier.dart'
-    show ThemeNotifier, CustomThemeEntry, ThemePreset;
+    show ThemeNotifier, CustomThemeEntry;
 // TODO-930: re-export the multi-theme value type so `fushi/models.dart`
 // consumers (theme swatch row, CustomThemePage) can name it.
 export 'package:fushi/src/models/theme_notifier.dart'
     show CustomThemeEntry, ThemePreset, ThemeAccentOverrideSource;
 import 'package:fushi/src/models/audio_controller.dart';
-import 'package:fushi/src/media/music/lyrics/karaoke/karaoke_stage_plan.dart'
-    show MusicAssRenderPreference;
 import 'package:fushi/src/media/music/lyrics/lrclib_client.dart';
 import 'package:fushi/src/media/music/download_release_audio_intake.dart';
 import 'package:fushi/src/media/music/music_view_style.dart'
@@ -1856,7 +1847,7 @@ class AppModel
     if (!report.needsLocalLibraryRefresh) return;
 
     if (report.serviceConfigsImported > 0) {
-      await refreshPrefCache(PrefsSnapshotCause.settingsImport);
+      await prefsRepo.refreshFromDb(PrefsSnapshotCause.settingsImport);
       // 导入的服务配置不是「静态设置」，它们是 provider runtime 的构造入参：
       // Jimaku / OpenSubtitles / Torznab / TMDB 的 client 在
       // [prepareVideoDownloadProviders] 里按当时的 key 一次性建好，key 为空的
@@ -1874,7 +1865,7 @@ class AppModel
         report.serviceConfigsImported == 0) {
       // 「同步设置」（AWp-0BtDDv）写进了别的设备的设置：偏好缓存、各媒体源设置、
       // 主题、快捷键都要从 DB 重读，否则要等下次冷启动才生效。
-      await refreshPrefCache(PrefsSnapshotCause.settingsImport);
+      await prefsRepo.refreshFromDb(PrefsSnapshotCause.settingsImport);
       notifyListeners();
     }
 
@@ -2714,7 +2705,7 @@ class AppModel
       }),
       // 自动更新开着时：扩展两个域在启动这一轮无视 24 小时间隔照查——自动安装
       // 只在「刚启动、还没碰过在线源」时做，被推迟的更新要在下次启动兑现。
-      dueOnStart: mihonExtensionAutoUpdate
+      dueOnStart: prefsRepo.mihonExtensionAutoUpdate
           ? const <UpdateFeedKind>{
               UpdateFeedKind.mangaExtension,
               UpdateFeedKind.animeExtension,
@@ -3138,7 +3129,7 @@ class AppModel
           // 闭包——本字段在 AppModel 字段初始化期构造，那时 database / 偏好都还没 ready。
           // 库没开时给 null（会话按「不记统计 / 不监听 cue 表」降级），不去碰 late 字段。
           database: () => isDatabaseReady ? database : null,
-          studyIdleTimeout: () => readingIdleTimeout,
+          studyIdleTimeout: () => prefsRepo.readingIdleTimeout,
           // 与音乐 / 后台视频争同一个系统媒体会话：后开播的认领，被抢的暂停。
           mediaSeat: audioCtrl.seat(MediaSessionOwner.audiobook),
         )
@@ -3398,7 +3389,7 @@ class AppModel
       engine: engine,
       database: () => isDatabaseReady ? database : null,
       listeningCountsAsStudy: () => prefsRepo.musicListeningCountsAsStudy,
-      idleTimeout: () => readingIdleTimeout,
+      idleTimeout: () => prefsRepo.readingIdleTimeout,
       lyricsFor: live.timelineFor,
       setLyricsWanted: live.setStudyWanted,
     );
@@ -3427,11 +3418,6 @@ class AppModel
     musicLyricsLive.onSettingsChanged();
     musicSession.refreshMediaSession();
   }
-
-  MusicAssRenderPreference get musicKaraokeAssRender =>
-      MusicAssRenderPreference.fromPref(prefsRepo.musicKaraokeAssRender);
-  Future<void> setMusicKaraokeAssRender(MusicAssRenderPreference value) =>
-      prefsRepo.setMusicKaraokeAssRender(value.prefValue);
 
   Future<void> setMusicListeningCountsAsStudy(bool value) async {
     await prefsRepo.setMusicListeningCountsAsStudy(value);
@@ -3979,7 +3965,7 @@ class AppModel
     final DatabaseSession? previous = _session;
     if (previous != null && !previous.isClosed) {
       try {
-        await _flushDictionaryWritesBeforeClose();
+        await dictRepo.flushPendingWritesNow();
       } on Exception catch (e, stack) {
         // Keep the old connection/repository alive if flushing fails; opening
         // another DB instance would abandon the uncommitted state.
@@ -4446,9 +4432,6 @@ class AppModel
   /// Maximum number of quick actions.
   final int maximumQuickActions = 6;
 
-  /// Maximum number of dictionary history items.
-  int get maximumDictionaryHistoryItems => prefsRepo.lowMemoryMode ? 5 : 10;
-
   /// Maximum number of headwords in a returned dictionary result for
   /// performance purposes.
   final int defaultMaximumDictionaryTermsInResult = 10;
@@ -4471,15 +4454,6 @@ class AppModel
     }
     return null;
   }
-
-  /// 词典改名投影（真名 -> 显示名，只含改过名的）。推导在
-  /// [dictionaryDisplayNameOverridesOf] 单点完成。
-  ///
-  /// 走 [dictionaries] 而不是直接读 `dictRepo`：那个 getter 是子类的覆盖点
-  /// （测试替身靠它喂词典列表），绕过去就会在 `dictRepo` 这个 late 字段上炸
-  /// LateInitializationError——实测过。
-  Map<String, String> get dictionaryDisplayNameOverrides =>
-      dictionaryDisplayNameOverridesOf(dictRepo.dictionaries);
 
   /// 被用户在词典管理里关掉的词典名集合，查词结果生成与弹窗注入共用这一个真相源。
   ///
@@ -7317,24 +7291,6 @@ class AppModel
     },
   };
 
-  /// `preferences` 表被整体换过（[cause]：切 Profile、设置同步导入……）：偏好缓存整表重读
-  /// 一次，生效值变了的键各自发信号，登记的 [PrefMirror] 重放。就这一步，没有后续名单。
-  Future<void> refreshPrefCache([
-    PrefsSnapshotCause cause = PrefsSnapshotCause.reload,
-  ]) => prefsRepo.refreshFromDb(cause);
-
-  /// TODO-855: refresh the preference cache only when the persisted prefs
-  /// version in the DB differs from the last value this process reconciled
-  /// against ([PrefsCore.reloadIfVersionChanged]). This is the warm-reuse
-  /// :popup hot path: a separate process whose cache survives across external
-  /// lookups but never observes the main app's profile switches / preference
-  /// edits directly. A single indexed row read gates the full reload.
-  ///
-  /// Returns whether a reload happened. Riverpod state derived from preferences
-  /// follows by itself (`prefsSnapshotEpochProvider`).
-  Future<bool> refreshPrefCacheIfChanged() =>
-      prefsRepo.refreshFromDbIfChanged();
-
   /// Android app 外查词（`:popup` 进程）热复用前的跨进程对账：常驻进程只在冷启动
   /// 装载一次状态，主进程之后的改动它都看不见。三件事：
   ///
@@ -7347,7 +7303,7 @@ class AppModel
   ///
   /// 返回偏好是否变过。
   Future<bool> refreshForWarmDictionaryPopup() async {
-    final bool prefsChanged = await refreshPrefCacheIfChanged();
+    final bool prefsChanged = await prefsRepo.refreshFromDbIfChanged();
     if (await dictRepo.reloadMetadataIfChangedInDb()) {
       await _rebuildDictPathsCacheAsync();
       dictRepo.clearDictionaryResultsCache();
@@ -7358,36 +7314,12 @@ class AppModel
 
   // ── sync pref helpers (delegated to PreferencesRepository) ──────────
 
-  dynamic _getPref(String key, {dynamic defaultValue}) =>
-      prefsRepo.getPref(key, defaultValue: defaultValue);
-
-  Future<void> _setPref(String key, dynamic value) =>
-      prefsRepo.setPref(key, value);
-
   // _bindLocalAudioDbForNativeHandler moved to LocalAudioManager.bindForNativeHandler
 
   // _rowToDictionary, _dictionaryToCompanion, _persistDictionary
   // moved to DictionaryRepository.
 
   // ── Theme delegates (logic moved to ThemeNotifier) ──────────────────
-
-  static Map<String, ThemePreset> get themePresets =>
-      ThemeNotifier.themePresets;
-
-  static ColorScheme buildPresetColorScheme(
-    ThemePreset preset,
-    Brightness brightness, {
-    bool pureBlack = false,
-  }) => ThemeNotifier.buildPresetColorScheme(
-    preset,
-    brightness,
-    pureBlack: pureBlack,
-  );
-
-  static String themeLabel(String key) => ThemeNotifier.themeLabel(key);
-
-  /// 「跟随主题」时阅读器纸色所跟的主题键（偏好原值，可能是旧纸色 id）。
-  String get readerFollowThemeKey => themeNotifier.storedAppThemeKey;
 
   /// 自定义条目在当前系统取色 / 纯黑 / 墨水屏下的配色（编辑页预览与设置色卡）。
   /// 走 [theme_notifier.buildCustomThemeEntryColorScheme] 同一条解析链，
@@ -7435,7 +7367,7 @@ class AppModel
     final Map<String, String> customCss = effectiveCustomDictCSS;
     // 词典改名（v95）：必须一并进下面的缓存判定——否则改完名命中旧实例、
     // revision 不变，扩展永远拉不到新名。
-    final Map<String, String> displayNames = dictionaryDisplayNameOverrides;
+    final Map<String, String> displayNames = dictRepo.displayNameOverrides;
     // 词典字体：与 in-app 弹窗同一份「词典字体」设置（按指纹 memo，未变时返回同一实例）。
     final ExtensionDictionaryFont font = browserExtensionDictionaryFont(this);
     return _browserExtensionPopupCss = _popupDictionaryCssReusing(
@@ -7760,50 +7692,12 @@ class AppModel
     };
   }
 
-  /// 查词弹窗独立缩放系数（偏好 `popup_ui_scale`，反馈 2jGkpD-iD6）。弹窗宿主在
-  /// `isInitialised` 之后才读它（见 popup_main.dart）。
-  double get popupUiScaleFactor => prefsRepo.popupUiScale;
-  Future<void> setPopupUiScaleFactor(double factor) =>
-      prefsRepo.setPopupUiScale(factor);
-
   /// 查词弹窗**内容与弹窗 Dart 侧元素**的生效缩放 = 界面大小 × 弹窗缩放系数。所有弹窗
   /// 宿主（内容 zoom 注入、顶栏按钮、`:popup` 进程）只从这里取，不各自乘一份。弹窗盒子
   /// 尺寸仍按 [appUiScale] 算（见 `lookup/popup_ui_scale.dart`）。
   double get popupUiScale => resolvePopupUiScale(
     appUiScale: themeNotifier.appUiScale,
-    popupScaleFactor: popupUiScaleFactor,
-  );
-  double resolveAppUiScaleForViewport({
-    required Size viewport,
-    required TargetPlatform platform,
-  }) => themeNotifier.resolveAppUiScaleForViewport(
-    viewport: viewport,
-    platform: platform,
-  );
-
-  // TODO-928: 委托层同步删 `brightnessMode` 参数（不再透传）。
-  Future<void> applyCustomTheme({
-    required Color seed,
-    Color? fontColor,
-    Color? backgroundColor,
-    Color? selectionColor,
-    Color? primaryColor,
-    Color? secondaryColor,
-    Color? tertiaryColor,
-    Color? containerColor,
-    Color? sentenceAudioHighlightColor,
-    Color? linkColor,
-  }) => themeNotifier.applyCustomTheme(
-    seed: seed,
-    fontColor: fontColor,
-    backgroundColor: backgroundColor,
-    selectionColor: selectionColor,
-    primaryColor: primaryColor,
-    secondaryColor: secondaryColor,
-    tertiaryColor: tertiaryColor,
-    containerColor: containerColor,
-    sentenceAudioHighlightColor: sentenceAudioHighlightColor,
-    linkColor: linkColor,
+    popupScaleFactor: prefsRepo.popupUiScale,
   );
 
   // targetLanguage getter 已删（2026-07-26，用户指令）：它恒返回
@@ -7816,7 +7710,7 @@ class AppModel
   /// Get the last selected dictionary format from persisted preferences.
   DictionaryFormat get lastSelectedDictionaryFormat {
     String firstDictionaryFormatName = dictionaryFormats.values.first.uniqueKey;
-    String lastDictionaryFormatName = _getPref(
+    String lastDictionaryFormatName = prefsRepo.getPref(
       'last_selected_dictionary_format',
       defaultValue: firstDictionaryFormatName,
     );
@@ -7827,7 +7721,7 @@ class AppModel
   /// Get the current app locale from persisted preferences.
   /// Defaults to system locale if supported, otherwise en-US.
   Locale get appLocale {
-    String? saved = _getPref('app_locale');
+    String? saved = prefsRepo.getPref('app_locale');
     if (saved != null && saved.isNotEmpty && locales.containsKey(saved)) {
       return locales[saved]!;
     }
@@ -7868,7 +7762,7 @@ class AppModel
   /// path still restarts on every platform via its own call site
   /// (`data_root.part.dart`), and is intentionally unaffected by this method.
   Future<void> setAppLocale(String localeTag) async {
-    await _setPref('app_locale', localeTag);
+    await prefsRepo.setPref('app_locale', localeTag);
     LocaleSettings.setLocaleRaw(localeTag);
     // 语法说明译文表即时换掉：不重启的桌面端也要跟着变（BUG-2038）。
     await applyTransformDescriptionLocale(localeTag);
@@ -7893,7 +7787,10 @@ class AppModel
     DictionaryFormat dictionaryFormat,
   ) async {
     String lastDictionaryFormatName = dictionaryFormat.uniqueKey;
-    await _setPref('last_selected_dictionary_format', lastDictionaryFormatName);
+    await prefsRepo.setPref(
+      'last_selected_dictionary_format',
+      lastDictionaryFormatName,
+    );
   }
 
   /// 显式全局广播（= 本 model 的 `notifyListeners`，对外可调用）。
@@ -7927,18 +7824,6 @@ class AppModel
   ReaderControlLayout readerControlLayoutFor({required bool compact}) => compact
       ? prefsRepo.readerCompactControlLayout
       : prefsRepo.readerControlLayout;
-
-  /// 沉浸布局：没改过时按当前普通布局派生（锁按钮跟着普通布局走）。
-  VideoImmersiveControlLayout get videoImmersiveControlLayout =>
-      VideoImmersiveControlLayout.decode(
-        prefsRepo.videoImmersiveControlLayoutJson,
-        base: prefsRepo.videoControlLayout,
-      );
-
-  /// 落盘沉浸布局；null = 恢复默认（清空存值，回到派生）。
-  Future<void> setVideoImmersiveControlLayout(
-    VideoImmersiveControlLayout? layout,
-  ) => prefsRepo.setVideoImmersiveControlLayoutJson(layout?.encode() ?? '');
 
   /// 值没变直接返回：字幕搜索 / 合集面板在「输入框与面板打开时的 key 不同」时每次
   /// 搜索都会调到这里（面板的初始 key 不随保存刷新），按原值重建一遍下载管线运行时
@@ -8240,14 +8125,6 @@ class AppModel
   /// 不经公开 getter，不会把自己判成「在用」。
   bool _onlineSourcesTouched = false;
 
-  /// 「后台自动更新扩展」开关（漫画与视频扩展共用，默认关）。
-  bool get mihonExtensionAutoUpdate =>
-      prefsRepo.getPref(kMihonExtensionAutoUpdatePref, defaultValue: false)
-          as bool;
-
-  Future<void> setMihonExtensionAutoUpdate(bool value) =>
-      prefsRepo.setPref(kMihonExtensionAutoUpdatePref, value);
-
   /// 后台扩展检查要用的 manager：已建就用；没建时只有自动更新开着、平台与合规
   /// 门都过、且库里确有这个生态的已装扩展，才为它建一个（建 manager 不起
   /// sidecar，sidecar 要等真去装时才起）。其余情况返回 null，这一轮跳过——与
@@ -8258,7 +8135,8 @@ class AppModel
       MihonMediaKind.anime => _animeMihonManager,
     };
     if (existing != null) return existing;
-    if (!mihonExtensionAutoUpdate || !MihonRuntimeFactory.isSupported) {
+    if (!prefsRepo.mihonExtensionAutoUpdate ||
+        !MihonRuntimeFactory.isSupported) {
       return null;
     }
     final StoreRestrictedCapability capability = switch (kind) {
@@ -8291,7 +8169,7 @@ class AppModel
       refreshStores: manager.refreshStores,
       available: () => manager.available,
       installed: () => manager.installed,
-      autoUpdate: mihonExtensionAutoUpdate
+      autoUpdate: prefsRepo.mihonExtensionAutoUpdate
           ? MihonExtensionAutoUpdater(
               isIdle: () => !_onlineSourcesTouched,
               install:
@@ -8999,7 +8877,7 @@ class AppModel
   Future<String> _effectiveDownloadSaveRoot() async {
     final String? active = _embeddedTorrentSaveRoots?.active;
     if (active != null && active.isNotEmpty) return active;
-    final String configured = _configuredDownloadSaveRoot;
+    final String configured = prefsRepo.downloadSaveRoot.trim();
     if (configured.isEmpty) return _resolveDownloadDefaultSaveRoot();
     if (_downloadSaveRootProbed != configured) {
       final DownloadSaveRootIssue? issue = await checkDownloadSaveRoot(
@@ -9033,18 +8911,12 @@ class AppModel
     );
   }
 
-  /// 已保存的下载根配置（空串 = 用默认根）。
-  String get _configuredDownloadSaveRoot => prefsRepo.downloadSaveRoot.trim();
-
   /// 当前生效的下载根（新任务落点）。未解析完成时回退到已保存的配置值/空串。
   String get downloadSaveRoot =>
       _embeddedTorrentSaveRoots?.active ??
-      (_configuredDownloadSaveRoot.isNotEmpty
-          ? _configuredDownloadSaveRoot
+      (prefsRepo.downloadSaveRoot.trim().isNotEmpty
+          ? prefsRepo.downloadSaveRoot.trim()
           : downloadDefaultSaveRoot);
-
-  /// 当前是否在用默认下载根（设置页据此禁用「恢复默认」）。
-  bool get downloadSaveRootIsDefault => _configuredDownloadSaveRoot.isEmpty;
 
   /// 启动时配置目录不可用而回退默认根的原因（null = 没发生过回退）。
   DownloadSaveRootIssue? get downloadSaveRootIssue => _downloadSaveRootIssue;
@@ -10375,8 +10247,9 @@ class AppModel
               // 用户填的是服务端根 / 网页地址、探测打通了真正的目录端点时
               // 写回（BUG-3525）。只落偏好不重建注册表：本实例已在内存里记住
               // 打通的地址，重建只会打断正在进行的浏览。
-              onCatalogUrlResolved: (Uri resolved) =>
-                  unawaited(persistOpdsCatalogUrl(server.id, resolved)),
+              onCatalogUrlResolved: (Uri resolved) => unawaited(
+                prefsRepo.setDiscoveryOpdsCatalogUrl(server.id, resolved),
+              ),
             ),
         // 用户自配的 AList / OpenList 站点：同上，一条配置 = 一个源实例。
         for (final AListSiteConfig site in prefsRepo.discoveryAListSites)
@@ -10440,24 +10313,15 @@ class AppModel
     await reloadDiscoverySources();
   }
 
-  /// OPDS 地址探测（BUG-3525）打通了另一条目录地址时的写回：只改那一台服务器
-  /// 的 `catalogUrl` 并落偏好；不重建注册表（同 [persistAudiobookshelfTokens]
-  /// 的取舍——调用方就是正在跑请求的源实例，它已在内存里记住了打通的地址）。
-  Future<void> persistOpdsCatalogUrl(String configId, Uri catalogUrl) =>
-      prefsRepo.setDiscoveryOpdsServers(<OpdsServerConfig>[
-        for (final OpdsServerConfig server in prefsRepo.discoveryOpdsServers)
-          server.id == configId
-              ? server.copyWith(catalogUrl: catalogUrl)
-              : server,
-      ]);
-
   /// 每台 Audiobookshelf 服务器一个共享协议层实例（令牌轮换不能被多个实例踩）。
   /// 其它地方要访问 ABS 一律经它借，见 [AudiobookshelfApiRegistry]。
   AudiobookshelfApiRegistry get audiobookshelfApis =>
       _audiobookshelfApisSlot.obtain(
         _processLifetime,
         () => AudiobookshelfApiRegistry(
-          persistTokens: persistAudiobookshelfTokens,
+          // 调用时现取这一代的偏好仓库（注册表活过换库）。
+          persistTokens: (String configId, AudiobookshelfTokens tokens) =>
+              prefsRepo.setDiscoveryAudiobookshelfTokens(configId, tokens),
         ),
       );
   late final OwnedSlot<AudiobookshelfApiRegistry> _audiobookshelfApisSlot =
@@ -10509,22 +10373,6 @@ class AppModel
   /// 起会话用的解析器：本机书照旧，绑在服务器上的字幕书走流式。
   AudiobookSessionLauncher newAudiobookSessionLauncher() =>
       AudiobookSessionLauncher(database, remoteResolver: remotePlaybackFor);
-
-  /// 协议层刷新令牌后的持久化：refresh token 每次刷新都轮换，不写回的话下次冷
-  /// 启动拿的是已作废的旧值，宽限期一过就只能重新登录。
-  ///
-  /// 只落偏好、**不**重建注册表：调用方就是注册表里正在跑请求的那个源实例，
-  /// 重建会把它 close 掉。它手上已经是新令牌，不需要重建来「生效」。
-  Future<void> persistAudiobookshelfTokens(
-    String configId,
-    AudiobookshelfTokens tokens,
-  ) => prefsRepo.setDiscoveryAudiobookshelfServers(
-    replaceAudiobookshelfTokens(
-      prefsRepo.discoveryAudiobookshelfServers,
-      configId,
-      tokens,
-    ),
-  );
 
   /// 「全部源」聚合排除的源 id（用户显式单选某源时不受限）。
   Set<String> get discoveryDisabledSourceIds => <String>{
@@ -10930,11 +10778,6 @@ class AppModel
   bool _supportsEmbeddedTorrent() =>
       hostPlatform.isDesktop || hostPlatform.isAndroid;
 
-  /// 远端/流媒体视频用户手选的字幕来源持久化（退出重进恢复；根因见
-  /// [PreferencesRepository.remoteSubtitleSources]）。
-  String? remoteSubtitleSource(String bookUid, {int episodeIndex = 0}) =>
-      prefsRepo.remoteSubtitleSource(bookUid, episodeIndex: episodeIndex);
-
   // 注：远端视频播放偏好（调轴/音轨/副字幕源/副字幕调轴）不再走本层门面——统一
   // 落 `video_remote_*_` prefs 键对（播放偏好同步泛化批，键定义在
   // fushi_library_host_service.dart，页面直用 prefsRepo.getPref/setPref）。
@@ -11046,11 +10889,6 @@ class AppModel
 
   // ── dictionary auto-update (TODO-861③, ported from Hoshi 94d0c41) ────
 
-  DictionaryUpdateInterval get dictionaryUpdateInterval =>
-      DictionaryUpdateInterval.fromName(prefsRepo.dictionaryUpdateIntervalName);
-  Future<void> setDictionaryUpdateInterval(DictionaryUpdateInterval interval) =>
-      prefsRepo.setDictionaryUpdateIntervalName(interval.name);
-
   /// TODO-861③：启动时 check-due 自动更新词典（前台、静默、不弹错）。先用纯函数
   /// [shouldAutoUpdateDictionaries] 守门（未开 / 未到期 / 无可更新 / 正忙 → 直接
   /// 返回），再逐本拉远端 index 比 revision、有新版才下载 force 重导。**失败不中断
@@ -11074,7 +10912,7 @@ class AppModel
     if (!shouldAutoUpdateDictionaries(
       now: DateTime.now(),
       lastUpdate: prefsRepo.lastDictionaryUpdateAt,
-      interval: dictionaryUpdateInterval,
+      interval: prefsRepo.dictionaryUpdateInterval,
       hasUpdatable: updatable.isNotEmpty,
       isBusy: dictionaryDownloadController.isBusy,
     )) {
@@ -11247,30 +11085,6 @@ class AppModel
     return resumed.future;
   }
 
-  /// BUG-2158：折叠三态循环（继承 → 显式展开 → 显式折叠 → 继承）。
-  /// 旧的 `toggleDictionaryCollapsed` 双态入口已删除，不与本方法并存。
-  Future<void> cycleDictionaryCollapseState(Dictionary dictionary) =>
-      dictRepo.cycleDictionaryCollapseState(
-        dictionary,
-        JapaneseLanguage.instance.languageCode,
-      );
-
-  Future<void> setDictionaryCollapseState(
-    Dictionary dictionary,
-    DictionaryCollapseState state,
-  ) => dictRepo.setDictionaryCollapseState(
-    dictionary,
-    JapaneseLanguage.instance.languageCode,
-    state,
-  );
-
-  Future<void> setDictionaryHidden(Dictionary dictionary, bool hidden) =>
-      dictRepo.setDictionaryHidden(
-        dictionary,
-        JapaneseLanguage.instance.languageCode,
-        hidden,
-      );
-
   /// 汉字卡的折叠三态（拍板台 6uasoIUvSR，「汉字」分区里的折叠控件）：混合词典写它
   /// 汉字部分自己的键，纯 kanji 词典就是它自己的三态（它没有术语部分）。
   Future<void> setDictionaryKanjiCardCollapseState(
@@ -11278,7 +11092,11 @@ class AppModel
     DictionaryCollapseState state,
   ) => dictionary.hasEmbeddedKanji
       ? dictRepo.setDictionaryKanjiPartCollapseState(dictionary, state)
-      : setDictionaryCollapseState(dictionary, state);
+      : dictRepo.setDictionaryCollapseState(
+          dictionary,
+          JapaneseLanguage.instance.languageCode,
+          state,
+        );
 
   Future<void> toggleDictionaryHidden(Dictionary dictionary) async {
     await dictRepo.toggleDictionaryHidden(
@@ -11529,7 +11347,7 @@ class AppModel
     // 恢复由后台探测 / 目录刷新发现，下一次查词立刻重新并发远端。
     final bool tryRemoteFirst =
         allowRemoteLookup &&
-        remoteLookupEnabled &&
+        dictRepo.remoteLookupEnabled &&
         !_remoteDictionaryLookupKnownDead;
     // 远端（已配对电脑 / 服务器）与本地**并发**发起，两边都有结果时**合并**成一份
     // （用户 2026-11-09 拍板，[mergeDictionarySearchResults]）：以前远端一给结果就只用
@@ -11877,7 +11695,7 @@ class AppModel
     List<FushiRubySpan> rubySpans = const <FushiRubySpan>[],
     ProfileSettingsView? profileView,
   }) async {
-    if (!remoteLookupEnabled) return null;
+    if (!dictRepo.remoteLookupEnabled) return null;
     // 全部查词 host 都已判为不可达时直接短路（BUG-1302 / BUG-4692）：不短路的话设备
     // 离线/换网/休眠时每次查词都要重付一遍「3s × 候选数」的传输层超时。只有部分 host
     // 判死时由客户端逐 host 跳过（[RemoteDictionaryReachability.shouldSkip]）。
@@ -12041,7 +11859,7 @@ class AppModel
     // _resolveAudioSlot、书架后台听书 startBackgroundListening）await 同一份，
     // 「会话挂通知前 handler 必就绪」的时序契约不变。方法自带兜底构造、永不抛，
     // unawaited 安全。
-    unawaited(initialiseAudioHandler());
+    unawaited(audioCtrl.initialiseHandler());
 
     _currentMediaSource = mediaSource;
     if (item != null) {
@@ -12230,30 +12048,6 @@ class AppModel
 
   // ── search history & stash (delegated to MediaHistoryRepository) ────
 
-  void addToSearchHistory({
-    required String historyKey,
-    required String searchTerm,
-  }) => mediaHistoryRepo.addToSearchHistory(
-    historyKey: historyKey,
-    searchTerm: searchTerm,
-  );
-
-  Future<void> removeFromSearchHistory({
-    required String historyKey,
-    required String searchTerm,
-  }) => mediaHistoryRepo.removeFromSearchHistory(
-    historyKey: historyKey,
-    searchTerm: searchTerm,
-  );
-
-  bool isTermInSearchHistory({
-    required String historyKey,
-    required String searchTerm,
-  }) => mediaHistoryRepo.isTermInSearchHistory(
-    historyKey: historyKey,
-    searchTerm: searchTerm,
-  );
-
   void addToStash({required List<String> terms}) {
     if (terms.isEmpty) return;
     if (!terms.any((t) => t.trim().isNotEmpty)) return;
@@ -12298,14 +12092,6 @@ class AppModel
     );
   }
 
-  void updateDictionaryResultScrollIndex({
-    required DictionarySearchResult result,
-    required int newIndex,
-  }) => dictRepo.updateDictionaryResultScrollIndex(
-    result: result,
-    newIndex: newIndex,
-  );
-
   /// 从查词历史里移除一条（首页查词左栏行尾「⋯」菜单）。
   void removeFromDictionaryHistory({required String searchTerm}) {
     dictRepo.removeHistoryResult(searchTerm);
@@ -12345,79 +12131,10 @@ class AppModel
   /// no persisted media source, use the first source in the list.
   MediaSource getCurrentSourceForMediaType({required MediaType mediaType}) {
     MediaSource fallbackSource = mediaSources[mediaType]!.values.first;
-    String uniqueKey = _getPref(
-      'current_source/${mediaType.uniqueKey}',
-      defaultValue: fallbackSource.uniqueKey,
+    final String? uniqueKey = prefsRepo.currentSourceKeyFor(
+      mediaType.uniqueKey,
     );
-
     return mediaSources[mediaType]![uniqueKey] ?? fallbackSource;
-  }
-
-  /// For a given [MediaType], set the selected media source.
-  void setCurrentSourceForMediaType({
-    required MediaType mediaType,
-    required MediaSource mediaSource,
-  }) {
-    _setPref('current_source/${mediaType.uniqueKey}', mediaSource.uniqueKey);
-  }
-
-  List<MediaItem> getMediaTypeHistory({required MediaType mediaType}) =>
-      mediaHistoryRepo.getMediaTypeHistory(mediaTypeKey: mediaType.uniqueKey);
-
-  List<MediaItem> getMediaSourceHistory({required MediaSource mediaSource}) =>
-      mediaHistoryRepo.getMediaSourceHistory(
-        mediaSourceKey: mediaSource.uniqueKey,
-      );
-
-  /// Returns the last navigated directory the user used for picking a file for a
-  /// certain media type.
-  Directory? getLastPickedDirectory(MediaType type) {
-    String path = _getPref(
-      '${type.uniqueKey}/last_picked_file',
-      defaultValue: '',
-    );
-    if (path.isEmpty) {
-      return null;
-    }
-
-    Directory directory = Directory(path);
-    if (!directory.existsSync()) {
-      return null;
-    }
-    return directory;
-  }
-
-  /// Returns the last navigated directory the user used for picking a file for a
-  /// certain media type.
-  void setLastPickedDirectory({
-    required MediaType type,
-    required Directory directory,
-  }) {
-    _setPref('${type.uniqueKey}/last_picked_file', directory.path);
-  }
-
-  /// Returns valid file picker directories. If there is a last picked directory for
-  /// a media type, this will be included as first on the list. Otherwise, external
-  /// root directories will be included.
-  Future<List<Directory>> getFilePickerDirectoriesForMediaType(
-    MediaType type,
-  ) async {
-    List<Directory> directories = [];
-    Directory? lastPickedDirectory = getLastPickedDirectory(type);
-    if (lastPickedDirectory != null) {
-      directories.add(lastPickedDirectory);
-    }
-
-    final List<String> defaultPaths = await platformServices.directory
-        .getDefaultPickerDirectories();
-    for (final String dirPath in defaultPaths) {
-      final Directory directory = Directory(dirPath);
-      if (!directories.contains(directory)) {
-        directories.add(directory);
-      }
-    }
-
-    return directories;
   }
 
   // ── player preferences (delegated to PreferencesRepository) ─────────
@@ -12449,14 +12166,7 @@ class AppModel
 
   // ── player streams & audio handler (delegated to AudioController) ───
 
-  Future<void> initialiseAudioHandler() => audioCtrl.initialiseHandler();
-
   // ── 作品级配置会话（反馈 kEFPY4cuKZ） ─────────────────────────────────
-
-  /// 最近一次作品级配置会话变化后的重放完成时（进入作品的入口等它再读阅读器设置）。
-  /// 会话装上 / 撤下由 [PrefsCore] 的叠加层管线处理：作品级键按生效值 diff 发信号，登记的
-  /// [PrefMirror]（[_registerPrefMirrors]）重放——全局偏好表从未被改动。
-  Future<void> get workProfileScopeSettled => prefsRepo.core.settled;
 
   /// 本实例跑在 Android `:popup` 进程 / 悬浮词典 engine（[initialiseForDictionaryPopup]）里。
   bool _isDictionaryPopupProcess = false;
@@ -12505,7 +12215,7 @@ class AppModel
         platformServices.createAnkiRepository(),
       ),
     );
-    await workProfileScopeSettled;
+    await prefsRepo.core.settled;
   }
 
   // ── 进程级常驻有声书会话编排（TODO-291 阶段2） ─────────────────────────
@@ -12585,7 +12295,7 @@ class AppModel
   Future<BackgroundListenResult> startBackgroundListening(
     String bookKey,
   ) async {
-    await initialiseAudioHandler();
+    await audioCtrl.initialiseHandler();
     final AudiobookSessionLauncher launcher = newAudiobookSessionLauncher();
     final AudiobookSessionStartRequest? req = await launcher.resolve(bookKey);
     if (req == null) {
@@ -12823,7 +12533,7 @@ class AppModel
       }
     }
 
-    dictRepo.addHistoryResult(result, maximumDictionaryHistoryItems);
+    dictRepo.addHistoryResult(result, prefsRepo.maximumDictionaryHistoryItems);
   }
 
   /// Check if the database is still open.
@@ -12867,12 +12577,6 @@ class AppModel
   void removeDatabaseCloseQuiescer(Future<void> Function() quiesce) {
     _databaseCloseQuiescers.remove(quiesce);
   }
-
-  /// Metadata operations queued in Dart have not necessarily reached Drift.
-  /// Every DB close boundary must drain them, including partial-init retries.
-  /// 只在本代会话还开着时调（会话开着就有仓库，见 [_beginDatabaseSession]）。
-  Future<void> _flushDictionaryWritesBeforeClose() =>
-      dictRepo.flushPendingWritesNow();
 
   /// Safely shutdown and stop database operations.
   Future<void> shutdown() async {
@@ -12991,14 +12695,6 @@ class AppModel
 
   // ── tags, card export, CSS (delegated) ──────────────────────────────
 
-  // 互联「制卡到服务端」开关（透传 prefsRepo）。默认 false=本地制卡。没装载就读抛。
-  bool get mineToServerEnabled => prefsRepo.mineToServer;
-  Future<void> setMineToServerTarget(
-    String hostId,
-    RemoteMiningTarget? target, {
-    String? label,
-  }) => prefsRepo.setMineToServerTarget(hostId, target, label: label);
-
   /// 主进程回到前台时重读查词弹窗（`:popup` 进程）会写的偏好行（BUG-4289，见
   /// [PreferencesRepository.popupWrittenKeys]）。只在初始化完成后调（main.dart 回到前台
   /// 的那一处先过 [isInitialised] 门）；没装载就读抛。
@@ -13007,60 +12703,13 @@ class AppModel
     if (await prefsRepo.reloadPopupWrittenPrefs()) notifyListeners();
   }
 
-  // 复习模块的「挖词目标」（透传 prefsRepo）。没设过取本安装的出厂默认（新装 srs / 老用户
-  // anki）。没装载就读抛。
-  SrsMiningTarget get srsMiningTarget =>
-      SrsMiningTarget.fromWire(prefsRepo.srsMiningTarget);
-  Future<void> setSrsMiningTarget(SrsMiningTarget target) =>
-      prefsRepo.setSrsMiningTarget(target.wire);
-
   /// 不叠本机作品会话的挖词目标（激活配置的值）：替别的设备 / 浏览器扩展 / 游戏串流接收端
   /// 制卡（`hostMiningAnkiRepositoryProvider`）用——主机此刻打开着哪本书与对端无关。
   SrsMiningTarget get hostSrsMiningTarget {
     final PreferencesRepository prefs = prefsRepo;
-    return SrsMiningTarget.fromWire(
-      prefs.withoutWorkScope(() => prefs.srsMiningTarget),
-    );
+    return prefs.withoutWorkScope(() => prefs.srsMiningTarget);
   }
 
-  Future<void> setSrsMiningBackground(bool value) =>
-      prefsRepo.setSrsMiningBackground(value: value);
-
-  // 旧首页可选面板显示档（只读，透传 prefsRepo）：首页小组件网格迁移首个布局时读
-  // （[migrateHomeWidgetLayout]），不再写。
-  Map<HomeDashboardPanel, HomeDashboardPanelMode> get homeDashboardPanelModes =>
-      decodeHomeDashboardPanelModes(prefsRepo.homeDashboardPanels);
-
-  // 首页小组件网格的两份布局（透传 prefsRepo）。
-  HomeWidgetLayout get homeWidgetLayout =>
-      decodeHomeWidgetLayout(prefsRepo.homeWidgetLayout);
-  Future<void> setHomeWidgetLayout(HomeWidgetLayout layout) =>
-      prefsRepo.setHomeWidgetLayout(encodeHomeWidgetLayout(layout));
-
-  // 复习卡面外观（透传 prefsRepo）。
-  // 词频聚合不是卡面自己的设置，跟随查词的「词频聚合」叠上去（见
-  // SrsCardAppearance.aggregateFrequency）。
-  SrsCardAppearance get srsCardAppearance => SrsCardAppearance.decode(
-    prefsRepo.srsCardAppearance,
-  ).copyWith(aggregateFrequency: prefsRepo.harmonicFrequency);
-  Future<void> setSrsCardAppearance(SrsCardAppearance appearance) =>
-      prefsRepo.setSrsCardAppearance(appearance.encode());
-
-  // 复习页布局（透传 prefsRepo）。
-  SrsReviewReplayButton get srsReviewReplayButton =>
-      SrsReviewReplayButton.fromWire(prefsRepo.srsReviewReplayButton);
-  Future<void> setSrsReviewReplayButton(SrsReviewReplayButton value) =>
-      prefsRepo.setSrsReviewReplayButton(value.wire);
-  // 复习页卡面手势映射（透传 prefsRepo）。
-  SrsReviewGestureMap get srsReviewGestures =>
-      SrsReviewGestureMap.decode(prefsRepo.srsReviewGestures);
-  Future<void> setSrsReviewGestures(SrsReviewGestureMap value) =>
-      prefsRepo.setSrsReviewGestures(value.encode());
-  // 复习卡面图片大小（透传 prefsRepo）。
-  SrsReviewImageSize get srsReviewImageSize =>
-      SrsReviewImageSize.fromWire(prefsRepo.srsReviewImageSize);
-  Future<void> setSrsReviewImageSize(SrsReviewImageSize value) =>
-      prefsRepo.setSrsReviewImageSize(value.wire);
   // 挖词目标 = Fushi 复习时的落地位置（牌组 / 笔记类型 / 非内置类型的字段映射）。
   SrsMiningDestination get srsMiningDestination =>
       srsMiningDestinationIn(prefsRepo);
@@ -13112,15 +12761,6 @@ class AppModel
       overrides: prefsRepo.galMiningOverrides(gameId),
     );
   }
-
-  void setAdvancedMiningAudioNudgeStepMs(int ms) =>
-      unawaited(prefsRepo.setAdvancedMiningAudioNudgeStepMs(ms));
-
-  /// [FushiToast.mineNoticeFilter] 的唯一接线（主进程与弹窗进程都装它）。entry point 在
-  /// 偏好装载前就装上过滤，但制卡结果提示只在初始化完成后出现（AnkiMobile 回跳的确认
-  /// 送达在初始化完成前只入队，见 main.dart），所以直接读开关，没装载就读抛。
-  bool mineNoticeFilter(MineToastStatus status) =>
-      prefsRepo.mineNoticeShown(status);
 
   /// TODO-1357: 查词弹窗「列数 / 自动展开词典数」的平台三态默认解析（纯函数，供守卫）。
   /// - 用户显式设过（[hasExplicit]）→ 一律遵从其存储值 [stored]（尊重用户）。
@@ -13242,11 +12882,8 @@ class AppModel
   StudyGoalReviewsHidden? get studyGoalReviewsHidden =>
       studyGoalReviewsHiddenFor(
         srsModuleEnabled: moduleVisibility.isEnabled(ModuleId.srs),
-        miningToAnki: srsMiningTarget != SrsMiningTarget.srs,
+        miningToAnki: prefsRepo.srsMiningTarget != SrsMiningTarget.srs,
       );
-
-  Duration get readingIdleTimeout =>
-      Duration(minutes: prefsRepo.readingIdleTimeoutMinutes);
 
   /// 用户在设置里改日界：本机统计日界 + 当前配置复习的翻日时刻（profile 字段，随同步 v2 传到别的设备，
   /// 多设备的「今天」一致，见 `SrsDbStore.dayContext`）。
@@ -13360,13 +12997,6 @@ class AppModel
   static String _srsDayRolloverSeenKey(String profileUid) =>
       '$kSrsDayRolloverSeenPrefKeyPrefix$profileUid';
 
-  /// 远端词典查词的总闸：**派生值**，至少一台已配对 host 开着「用这台服务器查词典」
-  /// （[DictionaryRepository.remoteLookupHostIds]，即 [remoteDictionaryLookupHostIdsOf]
-  /// 口径）才为 true。用户拍板（2026-11-09）删掉了与每台 host 开关重复的全局开关；
-  /// 存量偏好 `remote_lookup_enabled` 只剩一次性迁移读它
-  /// （[PreferencesRepository.settleRemoteLookupHostSwitches]），没有任何 UI 再写它。
-  bool get remoteLookupEnabled => dictRepo.remoteLookupHostIds.isNotEmpty;
-
   /// 配对列表的内存副本（主进程跟随 [SyncRepository.fushiClientUrlsRevision]），只给
   /// 设置页「查词 › 词典服务器」那行的同步副标题用（[remoteDictionaryServersSummary]）。
   /// 查词闸门不读它（弹窗进程没有这条广播），读 [remoteLookupEnabled]。
@@ -13392,20 +13022,6 @@ class AppModel
 
   void _onPairedFushiClientUrlsChanged() =>
       unawaited(refreshPairedFushiClientUrls());
-
-  FushiApiAccessMode get fushiApiAccessMode =>
-      FushiApiAccessMode.fromWireName(prefsRepo.fushiApiAccessMode);
-  Future<void> setFushiApiAccessMode(FushiApiAccessMode value) =>
-      prefsRepo.setFushiApiAccessMode(value.wireName);
-
-  /// 由偏好拼出的网络层访问策略。白名单写入前已在设置里校验过，这里遇到非法条目
-  /// （手改偏好 / 旧数据）只丢弃该条——丢弃只会收紧放行范围，不会放宽。
-  FushiApiAccessPolicy get fushiApiAccessPolicy => FushiApiAccessPolicy(
-    mode: fushiApiAccessMode,
-    allowedNetworks: parseFushiIpNetworks(
-      prefsRepo.fushiApiAllowedNetworks,
-    ).networks,
-  );
 
   /// 端口 / 密钥 / 访问范围变更后的统一收尾：服务开着就按新配置重启，并把新的
   /// host/port/token 写进本机已解压的浏览器扩展副本（扩展靠它自动配置；此前只在
@@ -13928,7 +13544,7 @@ class AppModel
       chosenTarget: (String hostId) => prefsRepo.mineToServerTargets[hostId],
       onTargetUnavailable: (String hostId, RemoteMiningTarget? landed) {
         if (prefsRepo.mineToServerTargets[hostId] == null) return;
-        unawaited(setMineToServerTarget(hostId, null));
+        unawaited(prefsRepo.setMineToServerTarget(hostId, null));
         onTargetUnavailable?.call(landed);
       },
     );
@@ -13990,7 +13606,7 @@ class AppModel
     final BrowserVideoStudyBridge bridge = BrowserVideoStudyBridge(
       database: () => database,
       // 暂停且在场时的空闲门：与阅读面 / app 内视频同一设置。
-      studyIdleTimeout: () => readingIdleTimeout,
+      studyIdleTimeout: () => prefsRepo.readingIdleTimeout,
     );
     // 桥本身跟 server manager 同寿命（进程级），但它持 StudyClock 写链：每一代关库前
     // 封段并等写完，否则最后一段丢、或 stop 落在已关闭连接上。幂等，可与
@@ -14227,8 +13843,7 @@ class AppModel
   /// 配置**的复习副本（[extensionSrsMinerForView]），不碰 App 激活配置的复习、也不改发 Anki。
   BaseAnkiRepository hostMiningRepositoryForView(ProfileSettingsView view) {
     if (!moduleVisibility.isEnabled(ModuleId.srs) ||
-        SrsMiningTarget.fromWire(view.prefs.srsMiningTarget) !=
-            SrsMiningTarget.srs) {
+        view.prefs.srsMiningTarget != SrsMiningTarget.srs) {
       return platformServices.createAnkiRepository(
         settingsStore: view.ankiSettingsStore,
       );
@@ -14477,7 +14092,7 @@ class AppModel
       await _ensureYomitanManager().start(
         port: prefsRepo.fushiApiPort,
         apiKey: prefsRepo.fushiApiKey,
-        accessPolicy: fushiApiAccessPolicy,
+        accessPolicy: prefsRepo.fushiApiAccessPolicy,
       );
       // 用户在提醒弹出前已从别处把服务器开起来：过时的冲突不再弹。
       fushiApiStartupPortConflict.value = null;
@@ -14857,14 +14472,6 @@ class AppModel
     _applyEmbeddedTorrentProxy();
   }
 
-  Future<void> setNetworkProxyUsername(String value) async {
-    await prefsRepo.setNetworkProxyUsername(value);
-  }
-
-  Future<void> setNetworkProxyPassword(String value) async {
-    await prefsRepo.setNetworkProxyPassword(value);
-  }
-
   Future<void> setP2pProxyMode(String mode) async {
     await prefsRepo.setP2pProxyMode(mode);
     _applyEmbeddedTorrentProxy();
@@ -14918,10 +14525,6 @@ class AppModel
   }) => compact
       ? prefsRepo.setMangaCompactControlLayout(layout)
       : prefsRepo.setMangaControlLayout(layout);
-  bool get mangaPanelNavigationEnabled => prefsRepo.mangaPanelNavigation;
-
-  Future<void> setMangaPanelNavigationEnabled(bool value) =>
-      prefsRepo.setMangaPanelNavigation(value);
 
   // ── low memory mode (side effect stays here) ─────────────────────────
 
@@ -15733,7 +15336,7 @@ class _AppModelRemoteLookupService
     );
     _appModel.dictRepo.addHistoryResult(
       result,
-      _appModel.maximumDictionaryHistoryItems,
+      _appModel.prefsRepo.maximumDictionaryHistoryItems,
     );
   }
 

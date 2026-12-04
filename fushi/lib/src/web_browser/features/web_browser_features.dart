@@ -118,7 +118,7 @@ List<WebBrowserFeature> buildWebBrowserFeatures(
             database: app.database,
             mediaKey: mediaKey,
             title: title,
-            idleTimeout: app.readingIdleTimeout,
+            idleTimeout: app.prefsRepo.readingIdleTimeout,
           ),
     ),
   ].where((WebBrowserFeature f) => f.available).toList();

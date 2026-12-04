@@ -338,7 +338,7 @@ class _MangaReadAloudSupport implements MangaReadAloudHost {
     try {
       MangaAudioPlaybackDriver? driver = _activeDriver();
       if (driver == null) {
-        await _s.appModel.initialiseAudioHandler();
+        await _s.appModel.audioCtrl.initialiseHandler();
         final AudiobookSessionStartRequest req =
             await resolveMangaAudioSessionRequest(
               db,

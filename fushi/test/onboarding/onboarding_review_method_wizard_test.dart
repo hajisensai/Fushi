@@ -198,7 +198,7 @@ void main() {
       t.onboarding_finish_title,
     );
     expect(app.prefsRepo.moduleEnabled(ModuleId.srs), isTrue);
-    expect(app.srsMiningTarget, SrsMiningTarget.srs);
+    expect(app.prefsRepo.srsMiningTarget, SrsMiningTarget.srs);
     expect(rest, isNot(contains(t.onboarding_step_anki_title)));
     expect(rest, isNot(contains(t.onboarding_step_first_anki_card_title)));
     expect(rest, contains(t.onboarding_srs_title));
@@ -223,7 +223,7 @@ void main() {
     await tester.runAsync(
       () => Future<void>.delayed(const Duration(milliseconds: 50)),
     );
-    expect(app.srsMiningTarget, SrsMiningTarget.anki);
+    expect(app.prefsRepo.srsMiningTarget, SrsMiningTarget.anki);
     expect(app.prefsRepo.moduleEnabled(ModuleId.srs), isFalse);
 
     await tester.tap(find.text(t.onboarding_action_next));

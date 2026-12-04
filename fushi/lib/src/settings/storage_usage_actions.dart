@@ -83,7 +83,7 @@ class StorageUsageActions {
         ],
         // 只翻译明细行的 label；真名列表照旧驱动目录扫描与删除路由。
         dictionaryDisplayNamesProvider: () async =>
-            appModel.dictionaryDisplayNameOverrides,
+            appModel.dictRepo.displayNameOverrides,
         deleteBook: (String bookKey) async {
           final DeleteBookResult result = await ReaderFushiSource.instance
               .deleteBook(

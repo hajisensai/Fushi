@@ -90,7 +90,7 @@ class SrsReviewLayoutSheet extends ConsumerWidget {
               ),
             ],
             onChanged: (SrsReviewReplayButton v) =>
-                app.setSrsReviewReplayButton(v),
+                app.prefsRepo.setSrsReviewReplayButton(v),
           ),
           AdaptiveSettingsSliderRow(
             key: const ValueKey<String>('srs-review-layout-volume'),
@@ -164,7 +164,8 @@ class SrsReviewLayoutSheet extends ConsumerWidget {
                 label: Text(t.srs_review_layout_image_large),
               ),
             ],
-            onChanged: (SrsReviewImageSize v) => app.setSrsReviewImageSize(v),
+            onChanged: (SrsReviewImageSize v) =>
+                app.prefsRepo.setSrsReviewImageSize(v),
           ),
           if (showDesignSkin) _designSkinRow(ref, app),
         ],
@@ -182,7 +183,7 @@ class SrsReviewLayoutSheet extends ConsumerWidget {
       subtitle: t.srs_card_appearance_design_skin_hint,
       value: a.designSkin,
       onChanged: (bool v) =>
-          app.setSrsCardAppearance(a.copyWith(designSkin: v)),
+          app.prefsRepo.setSrsCardAppearance(a.copyWith(designSkin: v)),
     );
   }
 }

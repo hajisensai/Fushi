@@ -102,13 +102,14 @@ SettingsDestination buildLocalServicesDestination() {
             ],
             defaultValue: FushiApiAccessMode.lan,
             selected: (SettingsContext settingsContext) =>
-                settingsContext.appModel.fushiApiAccessMode,
+                settingsContext.appModel.prefsRepo.fushiApiAccessMode,
             onChanged:
                 (
                   SettingsContext settingsContext,
                   FushiApiAccessMode value,
                 ) async {
-                  await settingsContext.appModel.setFushiApiAccessMode(value);
+                  await settingsContext.appModel.prefsRepo
+                      .setFushiApiAccessMode(value);
                   await _applyConfigChange(settingsContext);
                   settingsContext.refresh();
                 },
@@ -118,7 +119,8 @@ SettingsDestination buildLocalServicesDestination() {
             title: t.fushi_api_allowed_networks_title,
             icon: FushiIcons.filterList,
             visible: (SettingsContext c) =>
-                c.appModel.fushiApiAccessMode == FushiApiAccessMode.allowList,
+                c.appModel.prefsRepo.fushiApiAccessMode ==
+                FushiApiAccessMode.allowList,
             subtitleBuilder: (SettingsContext c) {
               final List<FushiIpNetwork> networks = parseFushiIpNetworks(
                 c.appModel.prefsRepo.fushiApiAllowedNetworks,
@@ -205,7 +207,7 @@ String fushiApiReachDescription(SettingsContext c) {
   if (!appModel.prefsRepo.fushiApiServerEnabled) {
     return t.fushi_api_reach_server_off;
   }
-  final FushiApiAccessMode mode = appModel.fushiApiAccessMode;
+  final FushiApiAccessMode mode = appModel.prefsRepo.fushiApiAccessMode;
   if (mode == FushiApiAccessMode.localOnly) {
     return t.fushi_api_reach_local_only;
   }

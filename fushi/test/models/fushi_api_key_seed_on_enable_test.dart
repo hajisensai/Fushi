@@ -147,13 +147,15 @@ void main() {
 
   test('访问范围：缺省局域网（老用户不断连），白名单非法条目只丢弃不放宽', () async {
     final AppModel appModel = await _prefsBackedAppModel();
-    expect(appModel.fushiApiAccessMode, FushiApiAccessMode.lan);
+    expect(appModel.prefsRepo.fushiApiAccessMode, FushiApiAccessMode.lan);
 
-    await appModel.setFushiApiAccessMode(FushiApiAccessMode.allowList);
+    await appModel.prefsRepo.setFushiApiAccessMode(
+      FushiApiAccessMode.allowList,
+    );
     await appModel.prefsRepo.setFushiApiAllowedNetworks(
       '192.168.1.0/24\nbogus',
     );
-    final FushiApiAccessPolicy policy = appModel.fushiApiAccessPolicy;
+    final FushiApiAccessPolicy policy = appModel.prefsRepo.fushiApiAccessPolicy;
     expect(policy.mode, FushiApiAccessMode.allowList);
     expect(policy.allowedNetworks.map((FushiIpNetwork n) => n.source), <String>[
       '192.168.1.0/24',

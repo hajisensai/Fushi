@@ -13,6 +13,7 @@ import '../helpers/popup_mining_target_overrides.dart';
 import '../helpers/memory_prefs.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/models/theme_notifier.dart';
+import '../helpers/noop_search_history.dart';
 
 /// BUG-094: the video player seeds one persistent hidden warm popup slot and
 /// reuses it for every lookup (via [DictionaryPageMixin.pushNestedPopup] with
@@ -38,10 +39,7 @@ class MixinTestAppModel extends AppModel {
   void addToDictionaryHistory({required DictionarySearchResult result}) {}
 
   @override
-  void addToSearchHistory({
-    required String historyKey,
-    required String searchTerm,
-  }) {}
+  MediaHistoryRepository get mediaHistoryRepo => NoopSearchHistoryRepository();
 
   @override
   Future<DictionarySearchResult> searchDictionary({

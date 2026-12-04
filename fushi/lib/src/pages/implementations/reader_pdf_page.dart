@@ -310,7 +310,7 @@ class _ReaderPdfPageState extends BaseSourcePageState<ReaderPdfPage>
       mediaKey: widget.bookKey,
       title: row.title,
       format: BookFormat.pdf.dbValue,
-      idleTimeout: appModel.readingIdleTimeout,
+      idleTimeout: appModel.prefsRepo.readingIdleTimeout,
       onWriteError: (Object e, StackTrace st) =>
           ErrorLogService.instance.log('StudyClock.write(pdf)', e, st),
       deferWrite: ExitFlushRegistry.instance.defer,
@@ -850,7 +850,7 @@ class _ReaderPdfPageState extends BaseSourcePageState<ReaderPdfPage>
           .resolve(widget.bookKey);
       if (req == null || !mounted) return;
       // 会话挂媒体通知与控制流前要等 audio_service 就绪（同 EPUB 阅读器）。
-      await appModel.initialiseAudioHandler();
+      await appModel.audioCtrl.initialiseHandler();
       if (!mounted) return;
       final AudiobookSession session = appModel.audiobookSession;
       final AudiobookPlayerController? existing = session.controller;
