@@ -8,6 +8,7 @@ import 'package:fushi/src/media/audiobook/audiobook_storage_platform.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
+import '../../helpers/audiobook_launch.dart';
 import '../../helpers/memory_prefs.dart';
 
 /// BUG（#3722 c48 gap-novelmisc-1）：书架「重新定位文件」只改写 `srt_books` 一侧，
@@ -112,7 +113,7 @@ void main() {
     expect(result, isA<SrtBookRelocated>());
 
     final AudiobookSessionStartRequest? request =
-        await AudiobookSessionLauncher(db).resolve(bookKey);
+        (await AudiobookSessionLauncher(db).resolve(bookKey)).readyRequest;
     expect(request, isNotNull);
     expect(request!.isSrtBookSource, isFalse);
     expect(
@@ -133,7 +134,7 @@ void main() {
     expect(result, isA<SrtBookRelocated>());
 
     final AudiobookSessionStartRequest? request =
-        await AudiobookSessionLauncher(db).resolve(bookKey);
+        (await AudiobookSessionLauncher(db).resolve(bookKey)).readyRequest;
     expect(request, isNotNull);
     expect(
       request!.isSrtBookSource,
@@ -258,7 +259,7 @@ void main() {
     expect(dirtyPersist.existsSync(), isFalse, reason: '脏行的持久目录随行删除');
 
     final AudiobookSessionStartRequest? request =
-        await AudiobookSessionLauncher(db).resolve(dirtyKey);
+        (await AudiobookSessionLauncher(db).resolve(dirtyKey)).readyRequest;
     expect(request, isNotNull);
     expect(request!.isSrtBookSource, isTrue);
     expect(request.audioFiles.map((File f) => f.path).toList(), <String>[
@@ -286,7 +287,7 @@ void main() {
     expect(picked.existsSync(), isTrue, reason: '整目录删除会删掉用户刚选的文件');
 
     final AudiobookSessionStartRequest? request =
-        await AudiobookSessionLauncher(db).resolve(dirtyKey);
+        (await AudiobookSessionLauncher(db).resolve(dirtyKey)).readyRequest;
     expect(request, isNotNull);
     expect(request!.isSrtBookSource, isTrue);
     expect(request.audioFiles.map((File f) => f.path).toList(), <String>[

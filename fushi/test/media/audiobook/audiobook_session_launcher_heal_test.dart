@@ -8,6 +8,7 @@ import 'package:fushi/src/media/audiobook/audiobook_storage_platform.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
+import '../../helpers/audiobook_launch.dart';
 import '../../helpers/memory_prefs.dart';
 
 /// TODO-1032 PR2 regression: pins down "re-imported audio is wrong" at the
@@ -85,9 +86,9 @@ void main() {
 
     // Pre-condition: resolve returns the stale Audiobook audio.
     final AudiobookSessionLauncher launcher = AudiobookSessionLauncher(db);
-    final AudiobookSessionStartRequest? before = await launcher.resolve(
+    final AudiobookSessionStartRequest? before = (await launcher.resolve(
       bookKey,
-    );
+    )).readyRequest;
     expect(before, isNotNull);
     expect(
       before!.audioFiles.single.path,
@@ -108,7 +109,9 @@ void main() {
     // Post-condition: the dirty row is healed away, so resolve falls through to
     // the SrtBook and returns the freshly imported audio.
     expect(await db.getAudiobookByBookKey(bookKey), isNull);
-    final AudiobookSessionStartRequest? after = await launcher.resolve(bookKey);
+    final AudiobookSessionStartRequest? after = (await launcher.resolve(
+      bookKey,
+    )).readyRequest;
     expect(after, isNotNull);
     expect(after!.audioFiles, hasLength(1));
     expect(
@@ -143,9 +146,9 @@ void main() {
     );
 
     final AudiobookSessionLauncher launcher = AudiobookSessionLauncher(db);
-    final AudiobookSessionStartRequest? request = await launcher.resolve(
+    final AudiobookSessionStartRequest? request = (await launcher.resolve(
       bookKey,
-    );
+    )).readyRequest;
 
     expect(request, isNotNull);
     expect(
@@ -177,9 +180,9 @@ void main() {
     await SrtBookRepository(db).save(book);
 
     final AudiobookSessionLauncher launcher = AudiobookSessionLauncher(db);
-    final AudiobookSessionStartRequest? request = await launcher.resolve(
+    final AudiobookSessionStartRequest? request = (await launcher.resolve(
       bookKey,
-    );
+    )).readyRequest;
 
     expect(request, isNotNull);
     expect(request!.isSrtBookSource, isTrue);

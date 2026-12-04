@@ -3,6 +3,8 @@ import 'dart:io';
 import 'package:drift/native.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/i18n/strings.g.dart';
+import 'package:fushi/src/media/audiobook/audiobook_launch_refusal.dart';
 import 'package:fushi/src/media/audiobook/audiobook_session_launcher.dart';
 import 'package:fushi/src/media/audiobook/audiobook_storage_platform.dart';
 import 'package:fushi_audio/fushi_audio.dart';
@@ -87,6 +89,20 @@ void main() {
     await SrtBookRepository(db).save(book);
   }
 
+  /// The refusal for [bookKey], failing the test on any other outcome.
+  Future<AudiobookLaunchAudioIncomplete> refusalFor(String bookKey) async {
+    final AudiobookLaunchResult result = await AudiobookSessionLauncher(
+      db,
+    ).resolve(bookKey);
+    expect(result, isA<AudiobookLaunchAudioIncomplete>());
+    return result as AudiobookLaunchAudioIncomplete;
+  }
+
+  List<String> missingNames(AudiobookLaunchAudioIncomplete refusal) => <String>[
+    for (final AudiobookMissingFile f in refusal.missing)
+      '${f.position}:${f.fileName}',
+  ];
+
   group('EPUB audiobook row', () {
     test('every registered file present: the session gets them in stored '
         'order, index for index', () async {
@@ -95,49 +111,106 @@ void main() {
       );
       await saveEpubAudiobook('book-complete', paths);
 
-      final AudiobookSessionStartRequest? request =
-          await AudiobookSessionLauncher(db).resolve('book-complete');
+      final AudiobookLaunchResult result = await AudiobookSessionLauncher(
+        db,
+      ).resolve('book-complete');
 
-      expect(request, isNotNull);
-      expect(<String>[for (final File f in request!.audioFiles) f.path], paths);
+      expect(result, isA<AudiobookLaunchReady>());
+      final AudiobookSessionStartRequest request =
+          (result as AudiobookLaunchReady).request;
+      expect(<String>[for (final File f in request.audioFiles) f.path], paths);
     });
 
     test('a missing middle file does not shift later files onto earlier '
-        'indices: the session does not start', () async {
+        'indices: no session, and the refusal names file 2 of 3', () async {
       final List<String> paths = threeFiles(
         Directory(p.join(docsDir.path, 'gap')),
         missing: <int>{1},
       );
       await saveEpubAudiobook('book-gap', paths);
 
-      final AudiobookSessionStartRequest? request =
-          await AudiobookSessionLauncher(db).resolve('book-gap');
+      // Before BUG-5842 the session started with [01, 03]: index 1 (the cues
+      // of 02.mp3) played 03.mp3 and index 2 was out of range. Before the
+      // refusal carried its reason, the reader opened silently.
+      final AudiobookLaunchAudioIncomplete refusal = await refusalFor(
+        'book-gap',
+      );
+      expect(missingNames(refusal), <String>['2:02.mp3']);
+      expect(refusal.total, 3);
+      expect(refusal.missing.single.index, 1);
+      // No subtitle-book row registers these files, so the shelf has no
+      // "Relocate file" for this book: the message must not point there.
+      expect(refusal.relocatableFromShelf, isFalse);
+    });
 
-      // Before the fix the session started with [01, 03]: index 1 (the cues
-      // of 02.mp3) played 03.mp3 and index 2 was out of range.
+    test('a missing trailing file is refused too (the last cues would have '
+        'had no file)', () async {
+      final List<String> paths = threeFiles(
+        Directory(p.join(docsDir.path, 'tail')),
+        missing: <int>{2},
+      );
+      await saveEpubAudiobook('book-tail', paths);
+
+      final AudiobookLaunchAudioIncomplete refusal = await refusalFor(
+        'book-tail',
+      );
+      expect(missingNames(refusal), <String>['3:03.mp3']);
+      expect(refusal.total, 3);
+    });
+
+    test('every registered file missing: still a refusal naming them all, '
+        'not "no audiobook"', () async {
+      final List<String> paths = threeFiles(
+        Directory(p.join(docsDir.path, 'none')),
+        missing: <int>{0, 1, 2},
+      );
+      await saveEpubAudiobook('book-none', paths);
+
+      final AudiobookLaunchAudioIncomplete refusal = await refusalFor(
+        'book-none',
+      );
+      expect(missingNames(refusal), <String>[
+        '1:01.mp3',
+        '2:02.mp3',
+        '3:03.mp3',
+      ]);
+    });
+
+    test('no audiobook at all: no audio', () async {
       expect(
-        request?.audioFiles.map((File f) => p.basename(f.path)).toList(),
-        isNull,
-        reason: 'a session with a gap would play cues over the wrong file',
+        await AudiobookSessionLauncher(db).resolve('never-imported'),
+        isA<AudiobookLaunchNoAudio>(),
       );
     });
   });
 
   group('standalone subtitle book row', () {
-    test('a missing middle file: the session does not start', () async {
+    test('a missing first file: no session; the shelf card offers Relocate, '
+        'so the refusal says so', () async {
       final List<String> paths = threeFiles(
         Directory(p.join(docsDir.path, 'srt-gap')),
         missing: <int>{0},
       );
       await saveStandaloneSrtBook('srt-gap', paths);
 
-      final AudiobookSessionStartRequest? request =
-          await AudiobookSessionLauncher(db).resolve('srt-gap');
-
-      expect(
-        request?.audioFiles.map((File f) => p.basename(f.path)).toList(),
-        isNull,
+      final AudiobookLaunchAudioIncomplete refusal = await refusalFor(
+        'srt-gap',
       );
+      expect(missingNames(refusal), <String>['1:01.mp3']);
+      expect(refusal.relocatableFromShelf, isTrue);
+    });
+
+    test('two missing files: both listed in order', () async {
+      final List<String> paths = threeFiles(
+        Directory(p.join(docsDir.path, 'srt-two')),
+        missing: <int>{0, 2},
+      );
+      await saveStandaloneSrtBook('srt-two', paths);
+
+      final AudiobookLaunchAudioIncomplete refusal = await refusalFor(
+        'srt-two',
+      );
+      expect(missingNames(refusal), <String>['1:01.mp3', '3:03.mp3']);
     });
 
     test('every registered file present: stored order', () async {
@@ -146,11 +219,52 @@ void main() {
       );
       await saveStandaloneSrtBook('srt-complete', paths);
 
-      final AudiobookSessionStartRequest? request =
-          await AudiobookSessionLauncher(db).resolve('srt-complete');
+      final AudiobookLaunchResult result = await AudiobookSessionLauncher(
+        db,
+      ).resolve('srt-complete');
 
-      expect(request, isNotNull);
-      expect(<String>[for (final File f in request!.audioFiles) f.path], paths);
+      expect(result, isA<AudiobookLaunchReady>());
+      expect(<String>[
+        for (final File f
+            in (result as AudiobookLaunchReady).request.audioFiles)
+          f.path,
+      ], paths);
+    });
+  });
+
+  group('refusal message (shared by every launcher caller)', () {
+    test('one missing file: names it and its position, points at the shelf '
+        'action when there is one', () {
+      const AudiobookLaunchAudioIncomplete refusal =
+          AudiobookLaunchAudioIncomplete(
+            missing: <AudiobookMissingFile>[
+              AudiobookMissingFile(index: 3, path: '/books/a/04.mp3'),
+            ],
+            total: 7,
+            relocatableFromShelf: true,
+          );
+      final String message = audiobookAudioIncompleteMessage(refusal);
+      expect(message, contains('04.mp3'));
+      expect(message, contains('4 of 7'));
+      expect(message, contains(t.audiobook_relocate));
+    });
+
+    test('several missing files: count + first one; no shelf action → '
+        're-import hint', () {
+      const AudiobookLaunchAudioIncomplete refusal =
+          AudiobookLaunchAudioIncomplete(
+            missing: <AudiobookMissingFile>[
+              AudiobookMissingFile(index: 1, path: '/books/a/02.mp3'),
+              AudiobookMissingFile(index: 4, path: '/books/a/05.mp3'),
+            ],
+            total: 7,
+            relocatableFromShelf: false,
+          );
+      final String message = audiobookAudioIncompleteMessage(refusal);
+      expect(message, contains('2 of 7'));
+      expect(message, contains('02.mp3'));
+      expect(message, isNot(contains(t.audiobook_relocate)));
+      expect(message, contains(t.audiobook_launch_missing_fix_reimport));
     });
   });
 }

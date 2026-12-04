@@ -86,6 +86,7 @@ import 'package:fushi_engine/epub/epub_storage.dart';
 import 'package:fushi/src/media/audiobook/audiobook_bridge.dart';
 import 'package:fushi/src/media/audiobook/audiobook_follow_style.dart';
 import 'package:fushi/src/media/audiobook/audiobook_session.dart';
+import 'package:fushi/src/media/audiobook/audiobook_launch_refusal.dart';
 import 'package:fushi/src/media/audiobook/audiobook_session_launcher.dart';
 import 'package:fushi/src/media/audiobook/remote/audiobook_remote_playback.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_studio_page.dart';
@@ -2342,6 +2343,10 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
   final Set<String> _revealedImageKeys = <String>{};
 
   AudiobookPlayerController? _audiobookController;
+
+  /// 本书登记了本机音频、但缺文件，所以没起有声书会话（[_resolveAudioSlot] 写）。
+  /// 听书按钮 / B 键据此先告诉用户缺的是哪个文件，再给朗读 / 导入入口。
+  AudiobookLaunchAudioIncomplete? _audiobookLaunchRefusal;
 
   /// 播放态 → chrome 重建的监听状态（见 chrome.part 的 `_syncChromePlaybackListener`）。
   AudiobookPlayerController? _chromePlaybackListened;

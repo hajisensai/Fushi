@@ -30,6 +30,7 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_render.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_timeline.dart';
 import 'package:path/path.dart' as p;
+import '../../../helpers/audiobook_launch.dart';
 import '../../../helpers/memory_prefs.dart';
 
 /// 手写清单：5 页。
@@ -856,9 +857,9 @@ void main() {
       final AudiobookRepository repo = AudiobookRepository(db);
       // 库里存的是「只数句子」的口径：第二句中间。
       await repo.updatePositionMs(bookKey: 'vol', positionMs: 1200 + 300);
-      final AudiobookSessionStartRequest req = (await AudiobookSessionLauncher(
+      final AudiobookSessionStartRequest req = ((await AudiobookSessionLauncher(
         db,
-      ).resolve('vol'))!;
+      ).resolve('vol')).readyRequest)!;
       final MangaAudioPlaybackPlan plan = MangaAudioPlaybackPlan.build(
         _manifest(),
       );
@@ -911,7 +912,7 @@ void main() {
             overrideTitleOf: ReaderFushiSource.instance.overrideTitleForBookKey,
           );
       final AudiobookSessionStartRequest fromLauncher =
-          (await AudiobookSessionLauncher(db).resolve('vol'))!;
+          ((await AudiobookSessionLauncher(db).resolve('vol')).readyRequest)!;
       for (final AudiobookSessionStartRequest req
           in <AudiobookSessionStartRequest>[fromReader, fromLauncher]) {
         expect(req.info.coverPath, isNotNull);

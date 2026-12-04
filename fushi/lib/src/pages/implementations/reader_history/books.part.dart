@@ -1770,20 +1770,22 @@ extension _ReaderHistoryBooks on _ReaderFushiHistoryPageState {
         .startBackgroundListening(bookKey);
     if (!mounted) return;
     switch (result) {
-      case BackgroundListenResult.started:
+      case BackgroundListenStarted():
         break;
-      case BackgroundListenResult.noAudio:
+      case BackgroundListenNoAudio():
         FushiToast.show(
           msg: t.floating_lyric_no_audio,
           severity: ToastSeverity.error,
         );
-        break;
-      case BackgroundListenResult.loadFailed:
+      case BackgroundListenAudioIncomplete(
+        :final AudiobookLaunchAudioIncomplete refusal,
+      ):
+        showAudiobookAudioIncomplete(refusal);
+      case BackgroundListenLoadFailed():
         FushiToast.show(
           msg: t.audiobook_load_error,
           severity: ToastSeverity.error,
         );
-        break;
     }
     _rebuild(() {});
   }

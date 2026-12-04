@@ -99,7 +99,7 @@ void main() {
       expect(missing.detachedAudioPaths(converted), brokenPaths);
       expect(
         await AudiobookSessionLauncher(db).resolve('K3'),
-        isNull,
+        isA<AudiobookLaunchNoAudio>(),
         reason: '转成纯字幕书后打开不应再起有声书会话',
       );
 
