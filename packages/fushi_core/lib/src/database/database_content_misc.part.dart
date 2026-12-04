@@ -1962,8 +1962,8 @@ mixin _FushiDbContentMisc
     await (delete(audioCues)..where((t) => t.bookKey.equals(bookKey))).go();
     await (delete(audiobooks)..where((t) => t.bookKey.equals(bookKey))).go();
     // TODO-616：同事务清 shelf_entry。v83 起 epub 域 entryKey = uid。
-    // 若该书还登记过 'srt' 行（EPUB 附属有声书），deleteAudiobookByBookKey 已
-    // 幂等清，此处只清 'epub' 行。
+    // 若该书还登记过 'srt' 行（EPUB 附属有声书），删除有声书的级联
+    // （deleteAudiobookAndPairedSrtBooks）已幂等清，此处只清 'epub' 行。
     if (bookUid != null && bookUid.isNotEmpty) {
       await deleteShelfEntry(MediaKind.epub, bookUid);
       // v83 顺手修的历史缺口：epub 删除此前不清合集成员行 → 计数虚高、

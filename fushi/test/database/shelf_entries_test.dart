@@ -131,7 +131,7 @@ void main() {
     });
 
     test(
-      'deleteAudiobookByBookKey 删纯有声书 srt shelf_entry（entryKey=bookKey）',
+      'deleteAudiobookAndPairedSrtBooks 删纯有声书 srt shelf_entry（entryKey=bookKey）',
       () async {
         await db.customStatement(
           'INSERT INTO audiobooks (book_key, alignment_format, alignment_path) '
@@ -140,7 +140,7 @@ void main() {
         // 纯有声书登记键 = bookKey（mediaType='srt'）。
         await db.upsertShelfOrder(MediaKind.srt, 'ab1', 1);
 
-        await db.deleteAudiobookByBookKey('ab1');
+        await db.deleteAudiobookAndPairedSrtBooks('ab1');
         expect(
           await db.getShelfEntry(MediaKind.srt, 'ab1'),
           isNull,

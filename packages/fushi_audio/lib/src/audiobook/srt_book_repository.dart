@@ -388,11 +388,11 @@ class SrtBookRepository {
   ///    同一 bookKey 且都有「带音频的 SrtBook 配对行」，唯一可靠区分点就是
   ///    Audiobook 行**自身是否带对齐字幕**——带对齐 → 真有声书会话来源，绝不删。
   ///
-  /// cue 隔离：[AudiobookRepository.deleteAudiobook] 删 audio_cues 按 **bookKey**
+  /// cue 隔离：[FushiDatabase.deleteAudiobookRowOnly] 删 audio_cues 按 **bookKey**
   /// （裸 EPUB key）；SrtBook 自己的 cue key 是 **uid**（`srtbook_epub_<bookKey>`，
   /// 见 [cuesFor] 用 `t.bookKey.equals(uid)`）——不同命名空间，删脏行 cue 天然不碰
   /// SrtBook cue。进度隔离：SrtBook 进度 pref key 为 `audiobook_pos_<uid>`，脏行
-  /// 进度为 `audiobook_pos_<bookKey>`，`deleteAudiobook` 只删表行+cue+persistDir，
+  /// 进度为 `audiobook_pos_<bookKey>`，这里只删表行+cue+persistDir，
   /// 不删 pref，且 key 本就不同——删脏行不连带丢 SrtBook 进度。
   ///
   /// 目录隔离：脏行的持久目录（按 bookKey 派生）平时随行一起删；但 [keptAudio] 里
@@ -408,20 +408,18 @@ class SrtBookRepository {
     final AudiobookRow? abRow = await _db.getAudiobookByBookKey(bookKey);
     if (abRow == null) return; // 无 Audiobook 行 → 无脏行可愈合
     // guard 3: 带对齐字幕 = 真 EPUB 有声书（含 v29 backfill 的配对来源），绝不删。
-    // alignmentPath / alignmentFormat 为 NOT NULL 列，真有声书恒非空；脏行恒为空。
-    final bool hasAlignment =
-        abRow.alignmentPath.isNotEmpty || abRow.alignmentFormat.isNotEmpty;
-    if (hasAlignment) return;
+    // 判据只在 [AudiobookRowPairing.ownsPairedSrtBooks] 一处（删除级联同源）。
+    if (abRow.ownsPairedSrtBooks) return;
 
-    // 确证为 audioOnly 脏行：删行（连带 bookKey 命名空间下的脏 cue）。
+    // 确证为 audioOnly 脏行：只撤这一行登记（连带 bookKey 命名空间下的脏 cue），
+    // srt 行是真书、必须留下——所以这里**不能**走用户删除的
+    // [AudiobookRepository.deleteAudiobook]（它连配对 srt 行一起删，BUG-5828）。
+    await _db.deleteAudiobookRowOnly(bookKey);
     for (final String path in keptAudio) {
-      if (await AudiobookStorage.persistDirContains(bookKey, path)) {
-        // 字幕书登记的文件就在脏行目录里：只删行与脏 cue，目录不动。
-        await _db.deleteAudiobookByBookKey(bookKey);
-        return;
-      }
+      // 字幕书登记的文件就在脏行目录里：目录不动。
+      if (await AudiobookStorage.persistDirContains(bookKey, path)) return;
     }
-    await AudiobookRepository(_db).deleteAudiobook(bookKey);
+    await AudiobookStorage.deletePersistDir(bookKey);
   }
 
   Future<void> save(SrtBook book) async {
@@ -619,6 +617,75 @@ class SrtBookRepository {
     } on FormatException {
       return const <String>[];
     }
+  }
+
+  /// 收掉「删有声书时被漏下」的 EPUB 配对行（BUG-5828 的存量修复），返回删掉的行数。
+  ///
+  /// 修复前 `deleteAudiobook` 只删 `audiobooks` 半边，配对行留下来继续顶替书架上的
+  /// 原书卡，音频指着已被删掉的持久目录。现在删除级联会连它一起删，这里只清存量。
+  /// 幂等：清完之后再跑一遍什么都不删；不改 schema、不进书架读路径（app 启动后台跑）。
+  ///
+  /// 一行要**同时**满足才算孤儿：
+  /// 1. uid 是本机配对行形态（[epubBackedSrtBookUid] 派生）——独立字幕书永不命中；
+  /// 2. 没有同 bookKey 的 `audiobooks` 行；
+  /// 3. 登记过音频，且每一条（`audioPaths` 与 `audioRoot`）都在
+  ///    `persistDir(bookKey)` 里、都已不存在——那个目录只有删有声书会整个删掉。
+  ///
+  /// 判据刻意窄：「配对行自己持有音频、没有 `audiobooks` 行」是合法状态（脏行愈合
+  /// [_healDirtyAudiobookRow] 的结果，会话启动器回退到它起播），它的音频要么在别处、
+  /// 要么就在保留下来的同一目录里且存在。引用模式导入的有声书被删后，配对行指着用户
+  /// 自己的文件（仍在），与愈合状态无法区分，不在这里收。
+  Future<int> removeOrphanedPairedRows() async {
+    final Set<String> audiobookKeys = <String>{
+      for (final AudiobookRow r in await _db.getAllAudiobooks()) r.bookKey,
+    };
+    int removed = 0;
+    for (final SrtBookRow row in await _db.getAllSrtBooks()) {
+      if (row.bookKey.isEmpty || row.uid != epubBackedSrtBookUid(row.bookKey)) {
+        continue;
+      }
+      if (audiobookKeys.contains(row.bookKey)) continue;
+      if (!await _audioOnlyInDeletedPersistDir(row)) continue;
+      // 探盘在事务外；删之前在事务里重读一次：期间若导入了这本书的有声书（建了
+      // audiobooks 行 / 改了配对行的音频），这行就不再是孤儿。
+      final int deleted = await _db.transaction(() async {
+        if (await _db.getAudiobookByBookKey(row.bookKey) != null) return 0;
+        final SrtBookRow? current = await _db.getSrtBookByUid(row.uid);
+        if (current == null ||
+            current.audioPathsJson != row.audioPathsJson ||
+            current.audioRoot != row.audioRoot) {
+          return 0;
+        }
+        return _db.deleteSrtBookByUid(row.uid);
+      });
+      if (deleted == 0) continue;
+      removed += deleted;
+      await AudiobookStorage.deletePersistDir(row.uid);
+    }
+    return removed;
+  }
+
+  /// [removeOrphanedPairedRows] 的判据 3：登记过音频，且全部在 `persistDir(bookKey)`
+  /// 里、全部不存在。坏 JSON 当作没登记（不删）。
+  static Future<bool> _audioOnlyInDeletedPersistDir(SrtBookRow row) async {
+    final List<String> paths =
+        _decodeAudioPaths(row.audioPathsJson) ?? const <String>[];
+    final String? root = row.audioRoot;
+    final bool hasRoot = root != null && root.isNotEmpty;
+    if (paths.isEmpty && !hasRoot) return false;
+    for (final String path in paths) {
+      if (!await AudiobookStorage.persistDirContains(row.bookKey, path)) {
+        return false;
+      }
+      if (await File(path).exists()) return false;
+    }
+    if (hasRoot) {
+      if (!await AudiobookStorage.persistDirContains(row.bookKey, root)) {
+        return false;
+      }
+      if (await Directory(root).exists()) return false;
+    }
+    return true;
   }
 
   /// Deletes the SRT book + its on-disk persist dir. [SrtBookDeleteResult

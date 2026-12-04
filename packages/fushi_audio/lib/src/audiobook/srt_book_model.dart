@@ -1,5 +1,13 @@
 import 'audiobook_model.dart' show AudioCue;
 
+/// EPUB 有声书配对 srt_books 行的稳定派生 uid `srtbook_epub_<bookKey>`（TODO-894）。
+///
+/// 同 bookKey 恒定 → 写入路径（`writeEpubBackedSrtBook`）经 upsert-on-uid 幂等；
+/// 独立字幕书的 uid 是 `srtbook_<timestamp_ms>`，两者不相交。「这行是不是本机写下的
+/// EPUB 配对行」的判据（重建正文的负向闸门、添加书籍文件、转纯字幕书、孤儿配对行
+/// 修复）都从这里派生，不另抄前缀。
+String epubBackedSrtBookUid(String bookKey) => 'srtbook_epub_$bookKey';
+
 /// 独立 SRT 有声书元数据。
 ///
 /// 不依赖 EPUB，由 SRT 字幕文件 + 音频目录共同构成一本"书"。

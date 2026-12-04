@@ -57,11 +57,13 @@ void main() {
       expect(await db.getAllAudiobooks(), hasLength(2));
     });
 
-    test('deleteAudiobookByBookKey removes the row', () async {
+    test('deleteAudiobookAndPairedSrtBooks removes the row', () async {
       final db = await _openDb();
       await db.upsertAudiobook(_audiobook());
 
-      final count = await db.deleteAudiobookByBookKey('book/1');
+      final count = (await db.deleteAudiobookAndPairedSrtBooks(
+        'book/1',
+      )).audiobookRows;
       expect(count, 1);
       expect(await db.getAudiobookByBookKey('book/1'), isNull);
     });

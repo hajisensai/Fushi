@@ -990,6 +990,73 @@ void main() {
       expect(externalDir.existsSync(), isTrue);
     });
 
+    test('deleteAudiobook 走共享级联：配对 srt 行一并删、独立字幕书留下、'
+        '只写 audiobook 墓碑（BUG-5828）', () async {
+      final Directory audioDir = Directory(
+        p.join(tmp.path, 'docs', 'audiobooks', 'pair-audio'),
+      );
+      final String pairedUid = await _insertAudiobook(
+        db: db,
+        bookKey: 'ttu-pair',
+        audioDir: audioDir,
+      );
+      for (final (String uid, String key) in <(String, String)>[
+        ('srtbook_1', ''),
+        ('srtbook_2', 'generated-body'),
+      ]) {
+        await db.upsertSrtBook(
+          SrtBooksCompanion.insert(
+            uid: uid,
+            title: uid,
+            srtPath: '/subs/$uid.srt',
+            importedAt: 0,
+            bookKey: Value(key),
+          ),
+        );
+      }
+
+      await _buildSvc(db: db).deleteAudiobook('ttu-pair');
+
+      expect(await db.getSrtBookByUid(pairedUid), isNull);
+      expect(
+        <String>[for (final SrtBookRow r in await db.getAllSrtBooks()) r.uid]
+          ..sort(),
+        <String>['srtbook_1', 'srtbook_2'],
+      );
+      expect(
+        <String>[
+          for (final SyncDeletionTombstoneRow t
+              in await db.getSyncDeletionTombstones())
+            '${t.mediaType}:${t.itemKey}',
+        ],
+        <String>['${SyncTombstoneKind.audiobook.dbValue}:ttu-pair'],
+      );
+    });
+
+    test('deleteAudiobook 对没对齐的脏行只撤脏行，旁边的 srt 行是真书、留下', () async {
+      await db.upsertAudiobook(
+        AudiobooksCompanion.insert(
+          bookKey: 'ttu-dirty',
+          alignmentFormat: '',
+          alignmentPath: '',
+        ),
+      );
+      await db.upsertSrtBook(
+        SrtBooksCompanion.insert(
+          uid: 'srtbook_3',
+          title: 'subtitle book',
+          srtPath: '/subs/3.srt',
+          importedAt: 0,
+          bookKey: const Value('ttu-dirty'),
+        ),
+      );
+
+      await _buildSvc(db: db).deleteAudiobook('ttu-dirty');
+
+      expect(await db.getAudiobookByBookKey('ttu-dirty'), isNull);
+      expect(await db.getSrtBookByUid('srtbook_3'), isNotNull);
+    });
+
     test('deleteAudiobook 不存在的 bookKey 静默跳过（幂等）', () async {
       final LocalLibraryHostService svc = _buildSvc(db: db);
       // 不应抛异常

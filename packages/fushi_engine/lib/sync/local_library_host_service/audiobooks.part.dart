@@ -296,18 +296,12 @@ final class LocalAudiobookLibraryHost extends _LibraryHostModule
         // 先取 audioRoot，再删 DB 行（磁盘清理在 DB 删除后，同 deleteBook 顺序）。
         final String? audioRoot = ab.audioRoot;
 
-        // 删除 SrtBooks 行（按 bookKey），其关联的 SrtBook 级别 audioCues 由事务处理。
-        // getSrtBookByBookKey 先拿 uid，再用 deleteSrtBookByUid 级联删 audioCue 行。
-        final SrtBookRow? srt = await _db.getSrtBookByBookKey(bookKey);
-        if (srt != null) {
-          // 关联 SRT 书（bookKey 非空）的跨设备身份是 bookKey，由下面的 audiobook
-          // 墓碑覆盖；不另写 srtbook 墓碑，否则对端会弹两条重复确认（与
-          // SrtBookRepository.delete 的 standalone 判据同源）。
-          await _db.deleteSrtBookByUid(srt.uid);
-        }
-
-        // 删除 Audiobooks 行（及其 audioCues 级联，via deleteAudiobookByBookKey）。
-        await _db.deleteAudiobookByBookKey(bookKey);
+        // 与 app 删除弹窗、消费远端墓碑同一个 DB 级联（BUG-5828）：Audiobooks 行 +
+        // cue + 同 bookKey 的配对 SrtBooks 行（按 uid 级联它们的 cue / 书架 / 合集），
+        // 一个事务。配对行的跨设备身份是 bookKey，由下面的 audiobook 墓碑覆盖；不另写
+        // srtbook 墓碑，否则对端会弹两条重复确认（与 SrtBookRepository.delete 的
+        // standalone 判据同源）。
+        await _db.deleteAudiobookAndPairedSrtBooks(bookKey);
         // BUG-2945：同步删除墓碑，其它设备经 /api/tombstones 跟着删。
         await _writeHostSyncTombstone(SyncTombstoneKind.audiobook, bookKey);
 

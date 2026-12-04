@@ -411,7 +411,8 @@ Future<void> restoreAudiobookRegistration(
 ) async {
   final AudiobookRepository repo = AudiobookRepository(db);
   if (snapshot['exists'] != true) {
-    await db.deleteAudiobookByBookKey(bookKey);
+    // 撤销登记回到前态：只撤这行登记，不是「用户删除有声书」的级联。
+    await db.deleteAudiobookRowOnly(bookKey);
   } else {
     final Object? rawCues = snapshot['cues'];
     final List<AudioCuesCompanion> cues = <AudioCuesCompanion>[

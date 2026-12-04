@@ -10,6 +10,18 @@ part of 'database.dart';
 /// （BUG-5618）。键名冻结，不追改。
 const String kLegacyBookmarksPrefKeyPrefix = 'bookmarks_';
 
+/// 一行 `audiobooks` 是否拥有同 bookKey 的 `srt_books` 行（它的 srt 半边）。
+extension AudiobookRowPairing on AudiobookRow {
+  /// 带对齐字幕 = 真有声书：导入对话框、工作室、对齐服务、互联收包写配对 srt 行之前
+  /// 都先写对齐（`alignmentPath` / `alignmentFormat` 是 NOT NULL 列，真有声书恒非空）。
+  /// 两列都空的是旧版 audioOnly 导入误落的脏行，同 bookKey 的 srt 行才是真书。
+  ///
+  /// 删除级联（`deleteAudiobookAndPairedSrtBooks`）与脏行愈合
+  /// （`SrtBookRepository._healDirtyAudiobookRow`）共用这一处判据。
+  bool get ownsPairedSrtBooks =>
+      alignmentPath.isNotEmpty || alignmentFormat.isNotEmpty;
+}
+
 mixin _FushiDbPrefsMedia
     on _$FushiDatabase, _FushiDbInfra, _FushiDbLibrary, _FushiDbTagsSync {
   // ── preferences helpers ─────────────────────────────────────────
@@ -868,11 +880,54 @@ mixin _FushiDbPrefsMedia
   Future<int> patchSrtBook(String uid, SrtBooksCompanion patch) =>
       (update(srtBooks)..where((t) => t.uid.equals(uid))).write(patch);
 
-  Future<int> deleteAudiobookByBookKey(String bookKey) => transaction(() async {
+  /// 「用户删掉了这本有声书」的唯一 DB 级联（BUG-5828）：删 `audiobooks` 行、它在
+  /// bookKey 命名空间下的 cue 与 srt shelf_entry，**连同它的 srt 半边**——同 bookKey
+  /// 的 `srt_books` 行（`writeEpubBackedSrtBook` 写的配对行，含互联下载落地时沿用
+  /// 对端 uid 的那种），一个事务。
+  ///
+  /// 调用方：删除弹窗（`AudiobookRepository.deleteAudiobook`）、消费远端 `audiobook`
+  /// 删除墓碑（同一个 repository 方法，`propagateDeletion: false`）、互联 host 删除、
+  /// 备份按类目剥离有声书。以前只删 `audiobooks` 半边，配对行留下来继续顶替书架上
+  /// 的原书卡（`audiobookShadowedBookKeys`），音频指着已删的持久目录。
+  ///
+  /// srt 半边的归属判据与 [AudiobookRowPairing.ownsPairedSrtBooks] 同源：只有带对齐
+  /// 字幕的真有声书才拥有同 bookKey 的 srt 行。没对齐的脏行（旧版 audioOnly 误落）
+  /// 旁边那条 srt 行才是真书（`SrtBookRepository._healDirtyAudiobookRow` 的判据），
+  /// 这时只删脏行。bookKey 为空时不碰任何 srt 行（空 bookKey 的 srt 行是独立字幕书）。
+  /// 配对行的跨设备身份是 bookKey，由调用方写的 `audiobook` 墓碑覆盖，这里不写也
+  /// 不要求 `srtbook` 墓碑。
+  ///
+  /// 返回删掉的 `audiobooks` 行数与被一并删掉的 srt uid（调用方据此回收它们的持久
+  /// 目录）。
+  Future<({int audiobookRows, List<String> pairedSrtUids})>
+  deleteAudiobookAndPairedSrtBooks(String bookKey) => transaction(() async {
+    final AudiobookRow? row = await getAudiobookByBookKey(bookKey);
+    final List<String> pairedSrtUids =
+        bookKey.isNotEmpty && row != null && row.ownsPairedSrtBooks
+        ? await (selectOnly(srtBooks)
+                ..addColumns([srtBooks.uid])
+                ..where(srtBooks.bookKey.equals(bookKey)))
+              .map((TypedResult r) => r.read(srtBooks.uid)!)
+              .get()
+        : const <String>[];
+    for (final String uid in pairedSrtUids) {
+      await deleteSrtBookByUid(uid);
+    }
+    final int audiobookRows = await deleteAudiobookRowOnly(bookKey);
+    return (audiobookRows: audiobookRows, pairedSrtUids: pairedSrtUids);
+  });
+
+  /// 只删 `audiobooks` 这一行（及它 bookKey 命名空间下的 cue 与 srt shelf_entry），
+  /// **不碰**同 bookKey 的 `srt_books` 行。
+  ///
+  /// 不是「删除有声书」：用户删除一律走 [deleteAudiobookAndPairedSrtBooks]。本方法只给
+  /// 「这行登记本身要撤掉、旁边的 srt 行是真书」的调用方——愈合没对齐的脏行
+  /// （`SrtBookRepository._healDirtyAudiobookRow`）、撤销一次登记回到前态（漫画音频
+  /// `restoreAudiobookRegistration`）——以及上面的级联自身。
+  Future<int> deleteAudiobookRowOnly(String bookKey) => transaction(() async {
     await (delete(audioCues)..where((t) => t.bookKey.equals(bookKey))).go();
     // TODO-616：纯有声书 shelf_entry 以 mediaType='srt'、entryKey=bookKey 登记
-    // （deleteAudiobookByBookKey 拿不到 srtUid——srtUid 级联在上层 host
-    // deleteAudiobook；故登记键 = 删除键 = bookKey）。幂等（删 0 行不报错）。
+    // （登记键 = 删除键 = bookKey）。幂等（删 0 行不报错）。
     await deleteShelfEntry(MediaKind.srt, bookKey);
     return (delete(audiobooks)..where((t) => t.bookKey.equals(bookKey))).go();
   });

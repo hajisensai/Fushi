@@ -1,6 +1,10 @@
 import 'package:fushi_audio/fushi_audio_core.dart';
 import 'package:fushi_core/fushi_core.dart';
 
+// uid 派生规则的唯一定义在 fushi_audio（启动修复 `removeOrphanedPairedRows` 也要用，
+// fushi_audio 不依赖本包）；这里转出，既有 import 本文件的调用方不变。
+export 'package:fushi_audio/fushi_audio_core.dart' show epubBackedSrtBookUid;
+
 /// TODO-894：为一条 EPUB-backed 有声书补写配对的 srt_books 行。
 ///
 /// EPUB-backed 路径（`BookImportDialog._importEpubWithAlignment`）只写 Audiobooks
@@ -15,7 +19,6 @@ import 'package:fushi_core/fushi_core.dart';
 /// 但既有行上的值必须原样带过去，整行覆盖不是清列的借口（BUG-1678）。
 ///
 /// 原寄生在 book_import_dialog.dart 里被反向依赖，迁出到共享目录（审计 §1-K）。
-String epubBackedSrtBookUid(String bookKey) => 'srtbook_epub_$bookKey';
 
 ///
 /// 配对行与「继承原书所属合集」（[FushiDatabase.inheritPairedSrtCollections]）同一

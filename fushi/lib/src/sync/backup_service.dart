@@ -981,12 +981,15 @@ Future<void> _retainVideos(String dbDirectory, Set<String> keep) async {
 
 /// Audiobook analogue of [_retainVideos] (BUG-781): DELETEs every `audiobooks`
 /// row whose `bookKey` is NOT in [keep], via the canonical
-/// [FushiDatabase.deleteAudiobookByBookKey] cascade (its `audio_cues` rows +
-/// the `srt` shelf entry). [keep] empty strips every audiobook (the audiobooks
+/// [FushiDatabase.deleteAudiobookAndPairedSrtBooks] cascade (its `audio_cues`
+/// rows, the `srt` shelf entry and its paired same-bookKey `srt_books` row —
+/// left behind, that row would keep shadowing the restored book's card with
+/// audio that never travelled, BUG-5828). [keep] empty strips every audiobook (the audiobooks
 /// category was unticked). Same root fix as books/videos: an audiobook whose
 /// audio never travelled must not survive as a "ghost audiobook" (a shelf entry
 /// + alignment rows pointing at audio files that are not on this device). Does
-/// NOT touch standalone `srt_books` rows — those are their own shelf items, not
+/// NOT touch standalone `srt_books` rows (empty bookKey / no aligned audiobook
+/// on their bookKey) — those are their own shelf items, not
 /// counted in the audiobooks category (which is `getAllAudiobooks()` = the
 /// epub-attached `Audiobooks` table).
 Future<void> _retainAudiobooks(String dbDirectory, Set<String> keep) async {
@@ -997,7 +1000,7 @@ Future<void> _retainAudiobooks(String dbDirectory, Set<String> keep) async {
   try {
     for (final AudiobookRow a in await db.getAllAudiobooks()) {
       if (keep.contains(a.bookKey)) continue;
-      await db.deleteAudiobookByBookKey(a.bookKey);
+      await db.deleteAudiobookAndPairedSrtBooks(a.bookKey);
     }
     await db.customStatement('VACUUM');
     await db.customStatement('PRAGMA wal_checkpoint(TRUNCATE)');

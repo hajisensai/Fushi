@@ -116,6 +116,8 @@ const Map<String, BackupTableRule> backupTableRules = <String, BackupTableRule>{
   'book_tombstones': BackupTableRule.follows(<BackupCategory>{
     BackupCategory.books,
   }),
+  // 独立字幕书无类别、恒随包；EPUB 有声书的配对行随 `_retainAudiobooks` 与它的
+  // audiobooks 行同删（BUG-5828）。
   'srt_books': BackupTableRule.rowLevel('无类别：独立字幕书架条目恒随包'),
 
   // ── 有声书 ──

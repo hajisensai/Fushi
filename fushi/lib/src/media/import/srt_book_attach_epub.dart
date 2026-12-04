@@ -2,8 +2,6 @@ import 'dart:io';
 
 import 'package:fushi_audio/fushi_audio_core.dart';
 
-import 'package:fushi_engine/media/import/epub_backed_srt_book.dart';
-
 /// 给「没有用户 EPUB 正文」的字幕书补一本书籍文件时，书籍导入对话框需要的预填。
 ///
 /// 背景（反馈 Q0kWQNkF2f / Ulw9gIyZGk）：在 Fushi 里下载有声书并自动转录字幕后，

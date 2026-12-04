@@ -177,8 +177,9 @@ DeletionDisclosure buildDeletionDisclosure({
       );
     case DeletionDisclosureTarget.attachedAudiobook:
       // 真实删除集合见 AudiobookRepository.deleteAudiobook：
-      //   1) deleteAudiobookByBookKey 删 audio_cues / shelf_entries / audiobooks 行；
-      //   2) AudiobookStorage.deletePersistDir(bookKey) 递归删整个持久化目录。
+      //   1) deleteAudiobookAndPairedSrtBooks 删 audio_cues / shelf_entries /
+      //      audiobooks 行，连同同 bookKey 的配对 srt_books 行（BUG-5828）；
+      //   2) AudiobookStorage.deletePersistDir 递归删整个持久化目录。
       // 书本身、解压目录、阅读进度都不动。
       return DeletionDisclosure(
         willDelete: <String>[t.delete_disclosure_audiobook_files],

@@ -6614,6 +6614,10 @@ class AppModel
     // 本地音频库补内容身份 + 收掉内容相同的重复登记（拍板 pr3481）：要扫库，
     // 后台跑，不挡启动；只在主进程跑（弹窗进程不改登记）。
     unawaited(_normalizeLocalAudioLibrariesQuietly());
+    // BUG-5828 存量修复：删有声书时被漏下的 EPUB 配对行（顶替原书卡、音频已删）。
+    // 同上：后台跑、不挡启动、不进书架读路径；判据与幂等性见
+    // [SrtBookRepository.removeOrphanedPairedRows]。
+    unawaited(_removeOrphanedPairedSrtBooksQuietly());
     final readerSettings = ReaderSettings(_database);
     await readerSettings.initialise();
     // TODO-1393 self-heal: recover custom-font entries whose stored absolute
@@ -16034,6 +16038,25 @@ class AppModel
     } on Exception catch (error, stack) {
       ErrorLogService.instance.log(
         'AppModel.normalizeLocalAudioLibraries',
+        error,
+        stack,
+      );
+    }
+  }
+
+  Future<void> _removeOrphanedPairedSrtBooksQuietly() async {
+    try {
+      final int removed = await SrtBookRepository(
+        _database,
+      ).removeOrphanedPairedRows();
+      if (removed > 0) {
+        debugPrint(
+          '[Fushi] init: removed $removed orphaned audiobook-paired srt row(s)',
+        );
+      }
+    } on Exception catch (error, stack) {
+      ErrorLogService.instance.log(
+        'AppModel.removeOrphanedPairedSrtBooks',
         error,
         stack,
       );

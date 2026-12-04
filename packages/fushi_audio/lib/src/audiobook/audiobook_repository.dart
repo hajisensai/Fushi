@@ -255,6 +255,14 @@ class AudiobookRepository {
     return (jsonDecode(raw) as List<dynamic>).cast<String>();
   }
 
+  /// 用户删除这本有声书（删除弹窗、消费远端 `audiobook` 删除墓碑都走这里）。DB 一步
+  /// 走 [FushiDatabase.deleteAudiobookAndPairedSrtBooks]：`audiobooks` 行与它的配对
+  /// `srt_books` 行同一事务删掉，书架上的原书卡随之回来（BUG-5828）。配对行的跨设备
+  /// 身份是 bookKey，下面这一条 `audiobook` 墓碑就覆盖它，对端消费时走同一个级联。
+  ///
+  /// 只想撤掉 `audiobooks` 这一行、保留同 bookKey 的 srt 行（脏行愈合）的调用方不该
+  /// 用本方法，见 [FushiDatabase.deleteAudiobookRowOnly]。
+  ///
   /// [propagateDeletion]（默认 false）：true 时记一条 `audiobook` sync 删除墓碑，供同步
   /// 发布到远端标记、其他设备逐条确认后也删（对应删除弹窗「同步删除」）。false（含消费
   /// 远端删除标记路径）只删本机，绝不回写墓碑造成循环。app 层按 DeleteScope 传入。
@@ -281,8 +289,8 @@ class AudiobookRepository {
     final String syncTombstoneKey = propagateDeletion
         ? await _db.syncDeletionBookKeyOf(bookKey)
         : bookKey;
-    // deleteAudiobookByBookKey 内部已先删 audioCues 再删 audiobooks。
-    await _db.deleteAudiobookByBookKey(bookKey);
+    final ({int audiobookRows, List<String> pairedSrtUids}) removed = await _db
+        .deleteAudiobookAndPairedSrtBooks(bookKey);
     if (propagateDeletion) {
       try {
         await _db.writeSyncDeletionTombstone(
@@ -295,6 +303,11 @@ class AudiobookRepository {
       }
     }
     await AudiobookStorage.deletePersistDir(bookKey);
+    // 配对行按 uid 也可能有自己的持久目录（在配对行上重新定位 / 换过音频），行删了
+    // 目录就成了没人认领的孤儿（与 SrtBookRepository.delete 同一回收口径）。
+    for (final String uid in removed.pairedSrtUids) {
+      await AudiobookStorage.deletePersistDir(uid);
+    }
     if (before == null) return const LocalFileDeleteReport();
     return deleteAudiobookLocalFiles(before.audioPaths);
   }
