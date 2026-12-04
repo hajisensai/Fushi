@@ -4,6 +4,7 @@ import 'package:test/test.dart';
 import 'package:fushi_engine/media/torrent/torrent_backend.dart';
 import 'package:fushi_engine/media/video/download/video_download_organizer.dart';
 import 'package:fushi_engine/media/video/download/video_download_path_mapping.dart';
+import 'package:fushi_engine/media/video/video_library_naming.dart';
 import 'package:path/path.dart' as p;
 
 /// 本机侧根目录，按**当前平台**给。
@@ -52,10 +53,13 @@ void main() {
         planFor(legacy: true).files.single.targetRelativePath,
         'Re_Zero_ _Ex_ (2016)/Season 01/Re_Zero_ _Ex_ (2016) - S01E03.mkv',
       );
-      expect(videoOrganizationDisplayRoot('A: B', null), 'A： B');
-      expect(videoOrganizationDisplayRoot('A: B', 1, legacy: true), 'A_ B (1)');
+      expect(videoLibraryWorkDirectoryName('A: B', null), 'A： B');
       expect(
-        () => videoOrganizationDisplayRoot('\u0001', null),
+        videoLibraryWorkDirectoryName('A: B', 1, legacy: true),
+        'A_ B (1)',
+      );
+      expect(
+        () => videoLibraryWorkDirectoryName('\u0001', null),
         throwsFormatException,
       );
     });

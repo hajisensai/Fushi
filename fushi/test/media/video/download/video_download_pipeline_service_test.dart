@@ -28,6 +28,7 @@ import 'package:fushi_engine/media/video/download/download_confirmed_identity.da
         videoDownloadJobConfirmedLookups;
 import 'package:fushi_engine/media/video/download/video_download_backend_identity.dart';
 import 'package:fushi_engine/media/video/download/video_download_path_mapping.dart';
+import 'package:fushi_engine/media/video/download/video_download_organization.dart';
 import 'package:fushi_engine/media/video/download/video_download_pipeline_service.dart';
 import 'package:fushi_engine/media/video/download/video_download_subtitle_language.dart';
 import 'package:fushi_engine/media/video/download/video_media_reference_codec.dart';
@@ -1569,9 +1570,9 @@ void main() {
         expect(backend.moveStorageCalls, 0);
 
         final (_PipelineEnvironment discovery, _, _) = await setUpCompleted(
-          organizationPolicy: manualDiscoveryOrganizationPolicy(
+          organizationPolicy: DiscoveryImportOrganization(
             DiscoveryMediaKind.novel,
-          ),
+          ).stored,
         );
         final VideoDownloadJobRow job = (await discovery.database
             .getVideoDownloadJob('relocate-job'))!;
@@ -4233,20 +4234,6 @@ void main() {
   group('enqueueManual', () {
     const String manualMagnet = 'magnet:?xt=urn:btih:$_torrentHash&dn=Manual';
 
-    test('organizationPolicy 与发现域互相换算，未知策略返回 null', () {
-      for (final DiscoveryMediaKind kind in DiscoveryMediaKind.values) {
-        expect(
-          discoveryKindOfOrganizationPolicy(
-            manualDiscoveryOrganizationPolicy(kind),
-          ),
-          kind,
-        );
-      }
-      expect(discoveryKindOfOrganizationPolicy('library'), isNull);
-      expect(discoveryKindOfOrganizationPolicy('legacy'), isNull);
-      expect(discoveryKindOfOrganizationPolicy('discovery-unknown'), isNull);
-    });
-
     test('磁力视频任务落 manual 行：无发现身份、策略 library', () async {
       final _PipelineEnvironment environment =
           await _PipelineEnvironment.create(backend: _FakeTorrentBackend());
@@ -5937,9 +5924,9 @@ void main() {
           jobId: 'discovery',
           hash: discoveryHash,
           withoutTargetSource: true,
-          organizationPolicy: manualDiscoveryOrganizationPolicy(
+          organizationPolicy: DiscoveryImportOrganization(
             DiscoveryMediaKind.novel,
-          ),
+          ).stored,
         );
         await environment.database.deleteMediaSource(oldSource);
 

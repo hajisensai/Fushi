@@ -12,6 +12,7 @@ import 'package:fushi_engine/media/video/organize/video_filename_organize_servic
 import 'package:fushi_engine/media/video/organize/video_library_listing.dart';
 import 'package:fushi_engine/media/video/organize/video_placement_audit.dart';
 import 'package:fushi_engine/media/video/organize/video_work_regroup.dart';
+import 'package:fushi_engine/media/video/video_library_naming.dart';
 import 'package:fushi_engine/media/video/video_filename_parser.dart'
     show VideoNameInfo, parseVideoPath;
 import 'package:path/path.dart' as p;
@@ -442,7 +443,7 @@ class _VideoOrganizeCtl {
           if (uid != null) {
             local++;
             (boundTo[uid] ??= <String>[]).add(
-              _slot(season.seasonNumber, e.episodeNumber),
+              videoLibraryEpisodeToken(season.seasonNumber, e.episodeNumber),
             );
           }
           if (uid == null && !all) continue;
@@ -501,10 +502,6 @@ class _VideoOrganizeCtl {
       'files': files,
     };
   }
-
-  static String _slot(int season, int episode) =>
-      'S${season.toString().padLeft(2, '0')}'
-      'E${episode.toString().padLeft(2, '0')}';
 
   // ── 合集分栏 ────────────────────────────────────────────────────────────
 
@@ -581,7 +578,7 @@ class _VideoOrganizeCtl {
         'boundTo': <String>[
           for (final VideoMetadataEpisodeRow e in bound)
             if (seasonNumberById[e.seasonId] case final int n)
-              _slot(n, e.episodeNumber),
+              videoLibraryEpisodeToken(n, e.episodeNumber),
         ],
         if (bound.firstOrNull?.anidbMatchRating case final String rating)
           'match': rating,
@@ -832,7 +829,7 @@ class _VideoOrganizeCtl {
                 .firstOrNull;
       if (target == null) {
         throw CtlFailure.notFound(
-          '《${work.title}》没有 ${_slot(season, episode)} 这一集（video detail --all 看全部集）',
+          '《${work.title}》没有 ${videoLibraryEpisodeToken(season, episode)} 这一集（video detail --all 看全部集）',
         );
       }
       // 目标集原先的绑定也要进快照：改绑会把它指到这个文件上。
@@ -849,7 +846,7 @@ class _VideoOrganizeCtl {
         throw CtlFailure(
           409,
           kVideoEpisodeOccupiedCode,
-          '${_slot(season, episode)} 已绑着另一个本机文件（$occupant），没有改绑',
+          '${videoLibraryEpisodeToken(season, episode)} 已绑着另一个本机文件（$occupant），没有改绑',
         );
       }
       // 指定与改绑同一个事务：不留「有指定、没改绑」的半成品。
@@ -1004,7 +1001,8 @@ class _VideoOrganizeCtl {
             f.bookUid,
             f.workId,
             <String>[
-              for (final (int s, int e) in f.slots) _slotLabel(s, e),
+              for (final (int s, int e) in f.slots)
+                videoLibraryEpisodeToken(s, e),
             ].join(','),
             f.minutes,
             path,
@@ -1012,10 +1010,6 @@ class _VideoOrganizeCtl {
       ],
     };
   }
-
-  static String _slotLabel(int season, int episode) =>
-      'S${season.toString().padLeft(2, '0')}'
-      'E${episode.toString().padLeft(2, '0')}';
 
   /// `video regroup <bookUid...> --to standalone | new --name <名> | collection:<id>`。
   Future<Object?> regroup(CtlCall call) async {

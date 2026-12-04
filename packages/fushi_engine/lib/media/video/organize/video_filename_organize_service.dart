@@ -992,7 +992,7 @@ class VideoFilenameOrganizeService {
             ? workDir
             : p.join(
                 workDir,
-                canonicalVideoSeasonDirectoryName(seasonNumbers[seasonId]!),
+                videoLibrarySeasonDirectoryName(seasonNumbers[seasonId]!),
               );
         final String from = p.normalize(
           rootRegistry.localPathOrEmpty(artifact.path),
