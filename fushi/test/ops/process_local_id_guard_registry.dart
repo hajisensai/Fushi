@@ -764,15 +764,6 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
       'browser tab id (time-based)',
 
   // ── 操作层 import 得到的文件（包） ──
-  // 程序内的常量查找表：键是 wire 名 / 字段名，表在加载时就定下，进程里不发号。
-  '../packages/fushi_anki/lib/src/anki_models.dart#AnkiHandlebar._byWire':
-      'static lookup table keyed by the handlebar wire name',
-  '../packages/fushi_anki/lib/src/fushi_field_role.dart#FushiFieldRole._byExactName':
-      'static lookup table keyed by the note field name',
-  '../packages/fushi_anki/lib/src/fushi_field_role.dart#_roleByNormalizedOwnName':
-      'static lookup table keyed by the normalized note field name',
-  '../packages/fushi_anki/lib/src/lapis_preset.dart#_lapisRoleByNormalizedName':
-      'static lookup table keyed by the normalized Lapis field name',
   '../packages/fushi_anki/lib/src/ankiconnect/ankiconnect_repository.dart#_MediaUploadCoordinator._states':
       'media file name',
   // 按名字反查枚举成员的静态表：键是枚举自带的写死名字（占位符 wire、字段角色的卡片名 /
