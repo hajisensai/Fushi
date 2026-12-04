@@ -479,7 +479,10 @@ void main() {
 
       final StorageLedgerView before = await live.storageView();
       final StorageLedgerEntry entry = before.entries.single;
-      expect(entry.path, p.join(documents, home('m1')));
+      expect(
+        p.normalize(entry.path),
+        p.normalize(p.join(documents, home('m1'))),
+      );
       expect(entry.bytes, isNull, reason: '登记后还没测过');
       expect(entry.owners, <ManagedFileOwner>{
         (kind: ManagedFileOwnerKind.srtBookPersistDir, id: '1'),

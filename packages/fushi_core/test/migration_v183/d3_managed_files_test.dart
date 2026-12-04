@@ -670,23 +670,35 @@ void main() {
       "created_at) VALUES ('documents', 'audiobooks/b/c', 'audiobook', '7', 1), "
       "('documents', 'audiobooks/b-x', 'audiobook', '8', 1)",
     );
-    final Map<String, (int?, Set<ManagedFileOwner>)> entries =
-        <String, (int?, Set<ManagedFileOwner>)>{
-          for (final ManagedUsageEntry e in await ledger.usageEntries())
-            e.key.encoded: (e.bytes, e.owners),
-        };
-    expect(entries, <String, (int?, Set<ManagedFileOwner>)>{
-      'fushi-root://documents/audiobooks/b': (
-        10,
-        <ManagedFileOwner>{(kind: ManagedFileOwnerKind.audiobook, id: '7')},
-      ),
-      'fushi-root://documents/audiobooks/b-x': (
-        3,
-        <ManagedFileOwner>{(kind: ManagedFileOwnerKind.audiobook, id: '8')},
-      ),
-      'fushi-root://documents/audiobooks/bc': (5, <ManagedFileOwner>{}),
-      'fushi-root://support/audiobooks/b/c': (6, <ManagedFileOwner>{}),
-    }, reason: '别的根上同名的路径不被 documents 的目录罩着');
+    final List<ManagedUsageEntry> entries = await ledger.usageEntries();
+    expect(
+      <String, int?>{
+        for (final ManagedUsageEntry e in entries) e.key.encoded: e.bytes,
+      },
+      <String, int?>{
+        'fushi-root://documents/audiobooks/b': 10,
+        'fushi-root://documents/audiobooks/b-x': 3,
+        'fushi-root://documents/audiobooks/bc': 5,
+        'fushi-root://support/audiobooks/b/c': 6,
+      },
+      reason: '别的根上同名的路径不被 documents 的目录罩着',
+    );
+    expect(
+      <String, Set<String>>{
+        for (final ManagedUsageEntry e in entries)
+          e.key.encoded: <String>{
+            for (final ManagedFileOwner o in e.owners)
+              '${o.kind.sqlValue}:${o.id}',
+          },
+      },
+      <String, Set<String>>{
+        'fushi-root://documents/audiobooks/b': <String>{'audiobook:7'},
+        'fushi-root://documents/audiobooks/b-x': <String>{'audiobook:8'},
+        'fushi-root://documents/audiobooks/bc': <String>{},
+        'fushi-root://support/audiobooks/b/c': <String>{},
+      },
+      reason: 'b/c 的引用并到 b 上；b-x 自己的引用归它自己',
+    );
     expect((await ledger.usageByArea())['audiobooks']!.measuredBytes, 24);
   });
 

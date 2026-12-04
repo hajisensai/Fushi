@@ -2,7 +2,11 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:fushi_core/fushi_core.dart'
-    show audiobookPersistDirName, fushiDebugPrint;
+    show
+        WriteResidueKind,
+        audiobookPersistDirName,
+        deleteWriteResidue,
+        fushiDebugPrint;
 import 'package:path/path.dart' as p;
 
 abstract final class AudiobookStorage {
@@ -573,8 +577,8 @@ abstract final class AudiobookStorage {
     // 从此都是垃圾。先落标记再删——删到一半被杀 / 删不掉时，下一次同步靠标记知道
     // 不能把它们挪回去。删不掉只记日志：换音频已经成立，不该让它报失败。
     _markRetiredCommitted(retired);
-    await _deleteSwapDir(incoming);
-    await _deleteSwapDir(retired);
+    await _deleteSwapDir(incoming, WriteResidueKind.staging);
+    await _deleteSwapDir(retired, WriteResidueKind.replacedBackup);
     return persisted;
   }
 
@@ -660,7 +664,7 @@ abstract final class AudiobookStorage {
         );
       }
     }
-    await _deleteSwapDir(incoming);
+    await _deleteSwapDir(incoming, WriteResidueKind.staging);
     // 旧文件都挪回去了才删批次；有挪不回去的就留着（没有标记），下一次同步开头再试。
     if (batch != null) await _deleteSwapDirIfEmpty(batch);
     await _deleteSwapDirIfEmpty(retired);
@@ -682,10 +686,10 @@ abstract final class AudiobookStorage {
     Directory incoming,
     Directory retired,
   ) async {
-    await _deleteSwapDir(incoming);
+    await _deleteSwapDir(incoming, WriteResidueKind.staging);
     for (final Directory batch in _retiredBatches(retired)) {
       if (File(p.join(batch.path, retiredCommittedMarker)).existsSync()) {
-        await _deleteSwapDir(batch);
+        await _deleteSwapDir(batch, WriteResidueKind.replacedBackup);
         continue;
       }
       for (final FileSystemEntity f in batch.listSync()) {
@@ -705,9 +709,12 @@ abstract final class AudiobookStorage {
     await _deleteSwapDirIfEmpty(retired);
   }
 
-  static Future<void> _deleteSwapDir(Directory dir) async {
+  static Future<void> _deleteSwapDir(
+    Directory dir,
+    WriteResidueKind kind,
+  ) async {
     try {
-      if (dir.existsSync()) await dir.delete(recursive: true);
+      await deleteWriteResidue(dir, kind);
     } catch (e) {
       fushiDebugPrint('[fushi-import] swap cleanup: ${dir.path} failed: $e');
     }

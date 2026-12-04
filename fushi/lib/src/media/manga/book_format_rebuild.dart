@@ -306,9 +306,7 @@ abstract final class BookFormatRebuild {
         pageSource: MangaPageSource.disposable,
       );
     } finally {
-      if (staging.existsSync()) {
-        await staging.delete(recursive: true);
-      }
+      await deleteWriteResidue(staging, WriteResidueKind.staging);
     }
   }
 
