@@ -108,9 +108,9 @@ Future<(File, File)> _seedPlaylist(FushiDatabase db, Directory dir) async {
       title: 'Show',
       videoPath: rootRegistry.toStored(ep1.path),
       playlistJson: Value<List<StoredPlaylistEntry>?>(
-        storedPlaylist(<({String title, String path, int positionMs})>[
-          (title: 'EP1', path: ep1.path, positionMs: 0),
-          (title: 'EP2', path: ep2.path, positionMs: 0),
+        storedPlaylist(<({String title, String path})>[
+          (title: 'EP1', path: ep1.path),
+          (title: 'EP2', path: ep2.path),
         ]),
       ),
     ),

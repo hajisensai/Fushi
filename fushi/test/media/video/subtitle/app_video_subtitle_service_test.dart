@@ -309,12 +309,10 @@ void main() {
       await addBook(
         'pl',
         ep1,
-        playlistJson: storedPlaylist(
-          <({String title, String path, int positionMs})>[
-            (title: '1', path: ep1, positionMs: 0),
-            (title: '2', path: ep2, positionMs: 0),
-          ],
-        ),
+        playlistJson: storedPlaylist(<({String title, String path})>[
+          (title: '1', path: ep1),
+          (title: '2', path: ep2),
+        ]),
       );
       final AppVideoSubtitleTarget target = await buildService().resolveBook(
         'pl',

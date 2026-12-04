@@ -34,7 +34,6 @@ import 'package:path/path.dart' as p;
 import '../../helpers/test_storage_roots.dart';
 
 import '../../helpers/video_progress_seed.dart';
-import '../../helpers/stored_playlist_fixture.dart';
 
 FushiDatabase _memDb() => FushiDatabase.forTesting(NativeDatabase.memory());
 
@@ -276,11 +275,13 @@ void main() {
       // 另一行播放列表也收着这一集：各集 path 跟着换，各集进度原样。
       final String otherEp = p.join(tmp.path, 'elsewhere', 'ep09.mkv');
       _video(otherEp, fill: 9);
-      final List<StoredPlaylistEntry> playlist =
-          storedPlaylist(<({String title, String path, int positionMs})>[
-            (title: 'ep09', path: otherEp, positionMs: 1),
-            (title: 'ep10', path: oldFile, positionMs: 2),
-          ]);
+      // 库里的原文带 v182 遗留的逐集 positionMs：换路径时条目别的字段原样。
+      final List<StoredPlaylistEntry> playlist = StoredPlaylistConverter.decode(
+        '[{"title":"ep09","path":"${rootRegistry.toStored(otherEp).encode()}",'
+        '"positionMs":1},'
+        '{"title":"ep10","path":"${rootRegistry.toStored(oldFile).encode()}",'
+        '"positionMs":2}]',
+      );
       await db
           .into(db.videoBooks)
           .insert(
@@ -323,7 +324,10 @@ void main() {
       final List<StoredPlaylistEntry> entries =
           rows['playlist/mix']!.playlistJson!;
       expect(rootRegistry.tryResolve(entries[1].path), newFile);
-      expect(entries[1].positionMs, 2);
+      expect(
+        StoredPlaylistConverter.encode(entries),
+        endsWith('"positionMs":2}]'),
+      );
       expect(rootRegistry.tryResolve(entries[0].path), otherEp);
       expect(
         await db.getVideoSubtitleTextOverrides(

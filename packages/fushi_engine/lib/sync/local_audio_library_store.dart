@@ -26,6 +26,7 @@ import 'package:fushi_core/fushi_core.dart'
         RootedPath,
         SourcePath,
         StoredPath,
+        UnreadablePath,
         UriPath,
         V182TopLevelRelocation;
 import 'package:fushi_engine/foundation/pref_store.dart';
@@ -102,7 +103,7 @@ StoredPath relocateV182LocalAudioCopy(
     RootedPath(:final String rel) => rel.split('/').last,
     ExternalPath(:final String absolute) => _basenameAnySeparator(absolute),
     SourcePath(:final String rel) => rel.split('/').last,
-    UriPath() => '',
+    UriPath() || UnreadablePath() => '',
   };
   if (!kLocalAudioCopyDbName.hasMatch(name)) return stored;
   final StoredPath moved = localAudioLibraryCopyPath(name);

@@ -250,7 +250,7 @@ class VideoBookRepository {
 
   /// 统一合集 Phase 2：把一个多集播放列表拆成 N 条独立 VideoBooks 行 + 一个 playlist
   /// [MediaCollections]（成员按序）。是「导入时拆集」的单一真相源，落库形状沿用已
-  /// 删除的 v38 拆集迁移（每集自带的 positionMs 记成该集的断点，时刻未知；
+  /// 删除的 v38 拆集迁移（新建的集没有断点；
   /// 每集 uid = coreUniqueVideoBookUid(coreSingleVideoBookUid(path))；playlistJson 不写、
   /// currentEpisode 恒 0；completed_at 不设）。整批包一个事务：全成或全回滚。
   ///
@@ -321,7 +321,6 @@ class VideoBookRepository {
           ),
           sourceId: sourceId,
         );
-        await _adoptPlaylistEntryPosition(uid, e);
         if (reuseExistingPaths) {
           // 同一份清单里同一路径出现两次：第二次复用本次刚建的那行。
           final VideoBookRow created = (await _db.getVideoBookByBookUid(uid))!;
@@ -474,7 +473,6 @@ class VideoBookRepository {
           ),
           sourceId: sourceId,
         );
-        await _adoptPlaylistEntryPosition(uid, e);
         await _db.addToCollection(
           collectionId,
           MediaKind.video,
@@ -784,15 +782,6 @@ class VideoBookRepository {
     return out;
   }
 
-  /// 播放列表条目自带的断点（m3u8 清单里记的每集进度）记成新建那一集的断点；时刻
-  /// 未知（戳 0），任何带戳的进度都比它新。
-  Future<void> _adoptPlaylistEntryPosition(String uid, PlaylistEntry e) async {
-    if (e.positionMs <= 0) return;
-    await VideoProgressStore.of(
-      _db,
-    ).putPosition(VideoProgressKey(uid), positionMs: e.positionMs, at: 0);
-  }
-
   /// 清除观看进度（卡菜单「清除观看进度」）：进度表上断点归零、看完标记清掉，两者都
   /// 盖戳 = 现在（[VideoProgressStore.clear]）；同一事务把行上的集指针归零——这几项
   /// 合起来才是「这一集有没有看过的痕迹」。
@@ -969,8 +958,8 @@ class VideoBookRepository {
           ]);
       for (final VideoBookRow row in books) {
         // 字幕来源按本机文本形态判（本机解析不了的 = 不可能被本机的改名 / 移动搬走）。
-        final String? subtitleSource = _localFileSubtitle(row.subtitleSource);
-        final String? secondarySubtitle = _localFileSubtitle(
+        final String? subtitleSource = localSubtitleFileOf(row.subtitleSource);
+        final String? secondarySubtitle = localSubtitleFileOf(
           settings[row.bookUid]?.secondarySubtitle,
         );
         final VideoPathRemap remap = remapVideoBookPaths(
@@ -2011,12 +2000,6 @@ class VideoBookRepository {
     await _db.updateVideoBookSubtitleSource(bookUid, subtitleSource);
   });
 }
-
-/// 字幕来源里本地字幕文件在本机的路径；别的态、本机解析不了时 null。
-String? _localFileSubtitle(StoredSubtitleSource? source) => switch (source) {
-  StoredSubtitleFile(:final StoredPath path) => rootRegistry.tryResolve(path),
-  _ => null,
-};
 
 /// [VideoBookRepository.videoPathIndex] 的结果：归一路径 → 视频行。
 class VideoPathIndex {

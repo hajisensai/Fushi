@@ -386,12 +386,7 @@ final class LocalVideoLibraryHost extends _LibraryHostModule
   /// 时另有沿用规则，按集下标下发会把它错配到别的集上——这类行维持原来只看 sidecar。
   /// 值来自 host 自己的 DB（不接受外部路径），扩展名再过一道字幕白名单。
   Future<String?> _persistedExternalSubtitlePath(VideoBookRow row) async {
-    final String? persisted = switch (row.subtitleSource) {
-      StoredSubtitleFile(:final StoredPath path) => rootRegistry.tryResolve(
-        path,
-      ),
-      _ => null,
-    };
+    final String? persisted = localSubtitleFileOf(row.subtitleSource);
     if (persisted == null || !isImportedExternalSubtitlePath(persisted)) {
       return null;
     }
@@ -1254,12 +1249,18 @@ final class LocalVideoLibraryHost extends _LibraryHostModule
       final VideoBookRow? row = await _db.getVideoBookByBookUid(id);
       if (row == null) throw StateError('unknown video: $id');
       final Map<String, String?> cleared = <String, String?>{};
+      final List<String> clearedUnresolvable = <String>[];
       final Set<String> toBackUp = <String>{};
       if (which.clearsPrimary) {
-        cleared['primary'] = _clearedSourceText(row.subtitleSource);
+        _recordClearedSource(
+          'primary',
+          row.subtitleSource,
+          cleared: cleared,
+          unresolvable: clearedUnresolvable,
+        );
         final String? own = _ownSidecarPath(
           rootRegistry.localPathOrEmpty(row.videoPath),
-          _localSubtitleText(row.subtitleSource),
+          localSubtitleFileOf(row.subtitleSource),
         );
         if (own != null) toBackUp.add(own);
       }
@@ -1270,10 +1271,15 @@ final class LocalVideoLibraryHost extends _LibraryHostModule
         final StoredSubtitleSource? secondary = (await playback.row(
           id,
         ))?.secondarySubtitle;
-        cleared['secondary'] = _clearedSourceText(secondary);
+        _recordClearedSource(
+          'secondary',
+          secondary,
+          cleared: cleared,
+          unresolvable: clearedUnresolvable,
+        );
         final String? own = _ownSidecarPath(
           rootRegistry.localPathOrEmpty(row.videoPath),
-          _localSubtitleText(secondary),
+          localSubtitleFileOf(secondary),
         );
         if (own != null) toBackUp.add(own);
       }
@@ -1326,6 +1332,7 @@ final class LocalVideoLibraryHost extends _LibraryHostModule
       }
       result = VideoSubtitleClearResult(
         clearedSources: cleared,
+        clearedUnresolvableSources: clearedUnresolvable,
         backedUpFiles: backedUp,
         remainingSidecars:
             isNetworkOnlyVideoPath(
@@ -1595,18 +1602,26 @@ Future<List<String>?> _listDirFileNamesAsync(String dir) async {
   }
 }
 
+/// 把清掉的字幕来源 [source] 记进清字幕结果：本机文本形态进 [cleared]（null = 本来就空）；
+/// 本机解析不了的字幕文件只把 [key] 记进 [unresolvable]——它确实被清掉了，不能报成
+/// 「本来就空」，也不把库内的逻辑路径文本当本机路径发出去。
+void _recordClearedSource(
+  String key,
+  StoredSubtitleSource? source, {
+  required Map<String, String?> cleared,
+  required List<String> unresolvable,
+}) {
+  final String? local = localSubtitleSourceText(source);
+  if (source != null && local == null) {
+    unresolvable.add(key);
+  } else {
+    cleared[key] = local;
+  }
+}
+
 /// [source] 是不是 [videoPath] **自己的** sidecar 字幕文件：与视频同目录、文件名是
 /// `<视频 stem><字幕后缀>`。是则返回规范化路径，否则（别处的文件、`embedded:<n>`、
 /// `off:`、网络路径、空）返回 null——清字幕时只有这一种文件可以动。
-/// 字幕来源的本机文本形态；本机解析不了的文件 null。
-String? _localSubtitleText(StoredSubtitleSource? source) =>
-    source == null ? null : localSubtitleSourceText(source);
-
-/// 清字幕结果里报给调用方的「清之前的值」：本机文本形态；本机解析不了的文件报库内文本
-/// （它确实被清掉了，不能报成「本来就空」）。
-String? _clearedSourceText(StoredSubtitleSource? source) =>
-    source == null ? null : localSubtitleSourceText(source) ?? source.encode();
-
 String? _ownSidecarPath(String videoPath, String? source) {
   if (source == null || source.trim().isEmpty) return null;
   if (isNetworkOnlyVideoPath(videoPath) || !p.isAbsolute(source)) return null;

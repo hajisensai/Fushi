@@ -12,8 +12,6 @@
 /// - 同 bookKey 二次调用幂等：行数不增、uid 不变。
 library;
 
-import 'dart:convert';
-
 import 'package:drift/drift.dart' hide isNull, isNotNull;
 import 'package:drift/native.dart';
 import 'package:test/test.dart';

@@ -19,6 +19,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 
 import 'package:fushi/main.dart' as app;
+import 'package:fushi_engine/media/video/progress/video_progress_store.dart';
 import 'package:fushi_engine/media/video/video_book_repository.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/pages/implementations/video_fushi_page.dart';
@@ -138,8 +139,11 @@ void main() {
         );
 
         // 退出后 DB 应记下刚才播放到的位置（容许整秒节流与 flush 之间的 ~1s 容差）。
-        final VideoBookRow? afterExit = await repo.getByBookUid(_kBookUid);
-        final int savedPos = afterExit!.playlistJson![0].positionMs;
+        // 逐集进度在 video_progress 表（v183 H1；第 0 集的键就是视频身份），不在
+        // playlist_json 里。
+        final int savedPos = (await repo.progress.read(
+          const VideoProgressKey(_kBookUid),
+        )).positionMs;
         expect(
           savedPos,
           greaterThan(1000),

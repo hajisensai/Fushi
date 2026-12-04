@@ -360,10 +360,7 @@ Future<({int wrote, bool keepRow})> _carryOverSubtitles(
       : path;
 
   // 只有选着的字幕文件有产物可认；本机解析不了的不认（找不到它）。
-  final String? selected = switch (row.subtitleSource) {
-    StoredSubtitleFile(:final StoredPath path) => rootRegistry.tryResolve(path),
-    _ => null,
-  };
+  final String? selected = localSubtitleFileOf(row.subtitleSource);
   // 网络来源的行（条目地址）旁边没有本地文件可找：只认行上选着的那份。
   final bool localAudio = !isLegacyRemoteAudioOnlyVideoBook(row);
   final List<String> ownCandidates = <String>[

@@ -159,18 +159,26 @@ void main() {
     );
   });
 
-  test('读出边界解不开的值不静默：列读成「没有」、偏好原值交回，都计数', () {
+  test('读出边界解不开的值不静默：整值坏读成「没有」、坏元素单独降级、偏好原值交回，都计数', () {
     rootRegistry.registerRoots(
       StorageRootTable(<StorageRootId, String>{StorageRootId.documents: '/d'}),
     );
     PathValueReadDiagnostics.reset();
     const PathValueShape list = JsonPathShape(JsonListOf(JsonPathString()));
     expect(const StoredPathListConverter().fromSql('not json'), isNull);
-    expect(
-      const StoredPathListConverter().fromSql('["/d/not-a-stored-form"]'),
-      isNull,
-      reason: '元素不是库内形态 = 整值解不开，不猜',
+    final List<StoredPath>? partial = const StoredPathListConverter().fromSql(
+      '["/d/not-a-stored-form","fushi-root://documents/a.ttf"]',
     );
+    expect(partial, <StoredPath>[
+      const UnreadablePath('/d/not-a-stored-form'),
+      StoredPath.inRoot(StorageRootId.documents, 'a.ttf'),
+    ], reason: '元素不是库内形态：只这一个元素读不出，不猜、不坏整值');
+    expect(
+      rootRegistry.tryResolve(partial!.first),
+      isNull,
+      reason: '读不出的元素不指向任何文件（没有回退文本）',
+    );
+    expect(storedPathNamingText(partial.first), '');
     expect(resolvePrefPathValue(list, 's:{'), 's:{');
     expect(PathValueReadDiagnostics.undecodable, 3);
     expect(
@@ -180,6 +188,69 @@ void main() {
       <StoredPath>[StoredPath.inRoot(StorageRootId.documents, 'a.ttf')],
     );
     expect(PathValueReadDiagnostics.undecodable, 3);
+  });
+
+  test('坏元素按元素降级：空串 / 非字符串元素、坏条目、坏封面读出再写回逐字不变', () {
+    PathValueReadDiagnostics.reset();
+    const String list =
+        '["fushi-src://999/a.mp3","",5,null,"fushi-root://documents/b.mp3"]';
+    final List<StoredPath> paths = const StoredPathListConverter().fromSql(
+      list,
+    )!;
+    expect(paths, hasLength(5), reason: '下标不变（cue 的文件下标按它排）');
+    expect(paths[1], const UnreadablePath(''));
+    expect(paths[2], const UnreadablePath(5));
+    expect(paths[3], const UnreadablePath(null));
+    expect(const StoredPathListConverter().toSql(paths), list);
+    // 经模型改别的元素再写回：坏元素仍是库里的原文。
+    final List<StoredPath> edited = <StoredPath>[
+      ...paths.take(4),
+      StoredPath.inRoot(StorageRootId.documents, 'c.mp3'),
+    ];
+    expect(
+      const StoredPathListConverter().toSql(edited),
+      '["fushi-src://999/a.mp3","",5,null,"fushi-root://documents/c.mp3"]',
+    );
+
+    const String playlist =
+        '[{"title":"E1","path":"","positionMs":3},"junk",'
+        '{"title":"E3"},{"path":"fushi-src://999/e4.mkv","extra":true}]';
+    final List<StoredPlaylistEntry> entries = const StoredPlaylistConverter()
+        .fromSql(playlist)!;
+    expect(entries, hasLength(4), reason: '坏一集不坏整列，集号不变');
+    expect(entries.map((StoredPlaylistEntry e) => e.title), <String>[
+      'E1',
+      '',
+      'E3',
+      '',
+    ]);
+    expect(entries[0].path, const UnreadablePath(''));
+    expect(entries[2].path, const UnreadablePath(null));
+    expect(entries[3].path, StoredPath.inSource(999, 'e4.mkv'));
+    expect(const StoredPlaylistConverter().toSql(entries), playlist);
+
+    const String snapshot = '{"title":"t","imageUrl":"not a stored form"}';
+    final MediaOpenSnapshot read = const MediaOpenSnapshotConverter().fromSql(
+      snapshot,
+    );
+    expect(read.fields, <String, Object?>{'title': 't'});
+    expect(read.image, const UnreadablePath('not a stored form'));
+    expect(localImageUrlOf(read.image!), isNull);
+    expect(const MediaOpenSnapshotConverter().toSql(read), snapshot);
+    expect(
+      const MediaOpenSnapshotConverter().toSql(
+        const MediaOpenSnapshotConverter().fromSql('{"imageUrl":""}'),
+      ),
+      '{"imageUrl":""}',
+    );
+    // 空串、null 元素与坏文本都计数（快照里的空封面不算坏值）；没有一处整值作废。
+    expect(PathValueReadDiagnostics.undecodable, 7);
+
+    expect(
+      () => const StoredPathConverter().toSql(const UnreadablePath('')),
+      throwsArgumentError,
+      reason: '读不出的元素只属于路径值，单值路径列不收',
+    );
   });
 
   test('类型化模型读出不解析元素：本机解析不了的元素原样留在模型里，解析交给根注册表', () {

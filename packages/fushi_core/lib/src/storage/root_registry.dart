@@ -191,6 +191,7 @@ String storedPathNamingText(StoredPath? path) => path == null
             SourcePath(:final String rel) => rel,
             ExternalPath(:final String absolute) => absolute,
             UriPath(:final String uri) => uri,
+            UnreadablePath() => '',
           };
 
 /// 字幕来源 [source] 在本机的文本形态（播放器的选择状态、互联 / 状态同步的 wire 值）：关闭与

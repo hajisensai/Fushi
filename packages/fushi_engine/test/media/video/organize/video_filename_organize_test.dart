@@ -203,32 +203,32 @@ void main() {
       );
     });
 
-    test('playlistJson 只换命中集的 path，各集进度与本机解析不了的集原样保留', () {
+    test('playlistJson 只换命中集的 path，条目别的字段与本机解析不了的集原样保留', () {
       final String a = p.join(Directory.systemTemp.path, 'a.mkv');
       final String b = p.join(Directory.systemTemp.path, 'b.mkv');
       // 另一台设备来源里的一集：本机解析不了，不得被换算成别的值（BUG-5812）。
       final StoredPath elsewhere = StoredPath.inSource(999, 'Show/c.mkv');
-      final List<StoredPlaylistEntry> next =
-          remapPlaylist(<StoredPlaylistEntry>[
-            StoredPlaylistEntry(
-              title: 'A',
-              path: rootRegistry.toStored(a),
-              positionMs: 42,
-            ),
-            StoredPlaylistEntry(
-              title: 'B',
-              path: rootRegistry.toStored(b),
-              positionMs: 7,
-            ),
-            StoredPlaylistEntry(title: 'C', path: elsewhere, positionMs: 3),
-          ], MovedMediaFiles(<String, String>{a: '$a.new'}))!;
+      final String storedB = rootRegistry.toStored(b).encode();
+      final String elsewhereText = elsewhere.encode();
+      final List<StoredPlaylistEntry> read = StoredPlaylistConverter.decode(
+        '[{"title":"A","path":"${rootRegistry.toStored(a).encode()}",'
+        '"positionMs":42},'
+        '{"title":"B","path":"$storedB","positionMs":7},'
+        '{"title":"C","path":"$elsewhereText","positionMs":3}]',
+      );
+      final List<StoredPlaylistEntry> next = remapPlaylist(
+        read,
+        MovedMediaFiles(<String, String>{a: '$a.new'}),
+      )!;
       expect(next[0].title, 'A');
       expect(rootRegistry.tryResolve(next[0].path), p.normalize('$a.new'));
-      expect(next[0].positionMs, 42);
       expect(next[1].path, rootRegistry.toStored(b));
+      expect(next[2].path, elsewhere);
       expect(
-        next[2],
-        StoredPlaylistEntry(title: 'C', path: elsewhere, positionMs: 3),
+        StoredPlaylistConverter.encode(next),
+        '[{"title":"A","path":"${next[0].path.encode()}","positionMs":42},'
+        '{"title":"B","path":"$storedB","positionMs":7},'
+        '{"title":"C","path":"$elsewhereText","positionMs":3}]',
       );
       expect(
         remapPlaylist(<StoredPlaylistEntry>[
@@ -334,7 +334,7 @@ void main() {
         'video/re',
         const VideoPlaybackSettingsCompanion(
           secondarySubtitle: Value<StoredSubtitleSource?>(
-            storedSubtitleSourceOrNull('embedded:2'),
+            StoredSubtitleEmbedded('2'),
           ),
         ),
       );
@@ -1273,16 +1273,8 @@ void main() {
           videoPath: rootRegistry.toStored(a),
           sourceId: Value<int?>(sourceId),
           playlistJson: Value<List<StoredPlaylistEntry>?>(<StoredPlaylistEntry>[
-            StoredPlaylistEntry(
-              title: '1',
-              path: rootRegistry.toStored(a),
-              positionMs: 11,
-            ),
-            StoredPlaylistEntry(
-              title: '2',
-              path: rootRegistry.toStored(b),
-              positionMs: 22,
-            ),
+            StoredPlaylistEntry(title: '1', path: rootRegistry.toStored(a)),
+            StoredPlaylistEntry(title: '2', path: rootRegistry.toStored(b)),
           ]),
         ),
       );
@@ -1351,7 +1343,6 @@ void main() {
         p.normalize(p.join(season, 'show 01.mkv')),
       );
       final List<StoredPlaylistEntry> entries = row.playlistJson!;
-      expect(entries[1].positionMs, 22);
       expect(
         rootRegistry.tryResolve(entries[1].path),
         p.normalize(p.join(season, 'show 02.mkv')),

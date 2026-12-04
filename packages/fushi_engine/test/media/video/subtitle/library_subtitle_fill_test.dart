@@ -179,7 +179,12 @@ void main() {
           videoPath: rootRegistry.toStored(video.path),
         ),
       );
-      if (source != null) await db.updateVideoBookSubtitleSource(uid, source);
+      if (source != null) {
+        await db.updateVideoBookSubtitleSource(
+          uid,
+          storedSubtitleSourceOf(source),
+        );
+      }
       return (await librarySubtitleFillItems(
         db,
         bookUids: <String>[uid],

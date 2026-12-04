@@ -98,9 +98,9 @@ void main() {
           title: Value('Show'),
           videoPath: Value(rootRegistry.toStored('/show/e0.mkv')),
           playlistJson: Value<List<StoredPlaylistEntry>?>(
-            storedPlaylist(<({String title, String path, int positionMs})>[
-              (title: 'e0', path: '/show/e0.mkv', positionMs: 0),
-              (title: 'e1', path: '/show/e1.mkv', positionMs: 0),
+            storedPlaylist(<({String title, String path})>[
+              (title: 'e0', path: '/show/e0.mkv'),
+              (title: 'e1', path: '/show/e1.mkv'),
             ]),
           ),
         ),

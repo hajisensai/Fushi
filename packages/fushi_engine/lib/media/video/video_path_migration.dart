@@ -134,8 +134,8 @@ VideoPathRemap remapVideoBookPaths({
 /// null = 这列不动。
 ///
 /// 只改命中集的路径（新路径经写入边界判根），其余集的路径原样是库里原来的
-/// [StoredPath]（本机解析不了的那几集照样保留），各集进度 `positionMs` 不动——播放列表的
-/// 进度就存在这里，重写整条会把它们抹掉。
+/// [StoredPath]（本机解析不了的那几集照样保留）；命中集只换路径
+/// （[StoredPlaylistEntry.withPath]），条目里别的字段原样。
 List<StoredPlaylistEntry>? remapPlaylist(
   List<StoredPlaylistEntry>? playlist,
   MovedMediaFiles moved,
@@ -152,13 +152,7 @@ List<StoredPlaylistEntry>? remapPlaylist(
       continue;
     }
     changed = true;
-    next.add(
-      StoredPlaylistEntry(
-        title: entry.title,
-        path: rootRegistry.toStored(newPath),
-        positionMs: entry.positionMs,
-      ),
-    );
+    next.add(entry.withPath(rootRegistry.toStored(newPath)));
   }
   return changed ? next : null;
 }

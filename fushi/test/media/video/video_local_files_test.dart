@@ -72,7 +72,7 @@ void main() {
       final List<StoredPlaylistEntry> playlist = <StoredPlaylistEntry>[
         _entry('e1', StoredPath.external(r'D:\v\e1.mkv')),
         _entry('gone', StoredPath.inSource(999, 'e2.mkv')),
-        _entry('e3', StoredPath.external(r'D:\v\e3.mkv'), positionMs: 3),
+        _entry('e3', StoredPath.external(r'D:\v\e3.mkv')),
       ];
       expect(playlistEntryPaths(playlist), <String>[
         r'D:\v\e1.mkv',
@@ -489,8 +489,5 @@ void main() {
   });
 }
 
-StoredPlaylistEntry _entry(
-  String title,
-  StoredPath path, {
-  int positionMs = 0,
-}) => StoredPlaylistEntry(title: title, path: path, positionMs: positionMs);
+StoredPlaylistEntry _entry(String title, StoredPath path) =>
+    StoredPlaylistEntry(title: title, path: path);

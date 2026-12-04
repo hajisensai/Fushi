@@ -567,12 +567,7 @@ class LibrarySubtitleFill {
     ];
     final StoredSubtitleSource? source = book.subtitleSource;
     // 本机解析不了的字幕文件按「文件不在」算（与选的文件被删同一分支）。
-    final String? registeredFile = switch (source) {
-      StoredSubtitleFile(:final StoredPath path) => rootRegistry.tryResolve(
-        path,
-      ),
-      _ => null,
-    };
+    final String? registeredFile = localSubtitleFileOf(source);
     final bool registeredExists =
         registeredFile != null &&
         !SubtitleSource.isHostSidecarPersisted(registeredFile) &&

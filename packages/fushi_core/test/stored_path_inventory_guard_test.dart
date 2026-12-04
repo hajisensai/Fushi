@@ -3,13 +3,14 @@ import 'package:drift/native.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:test/test.dart';
 
-/// 各编码 / JSON 形态的库内文本样本（元素含本机多半解析不了的来源形态）。
+/// 各编码 / JSON 形态的库内文本样本（元素含本机多半解析不了的来源形态与读不出的坏元素）。
 final Map<PathValueShape, String> _canonicalSamples = <PathValueShape, String>{
   kPathListJsonShape:
-      '["fushi-src://999/a.mp3","fushi-root://documents/b.mp3"]',
+      '["fushi-src://999/a.mp3","",7,"fushi-root://documents/b.mp3"]',
   kSubtitleSourceShape: 'fushi-src://999/a.ass',
   kPlaylistJsonShape:
-      '[{"title":"E1","path":"fushi-src://999/e1.mkv","positionMs":42}]',
+      '[{"title":"E1","path":"fushi-src://999/e1.mkv","positionMs":42},'
+      '{"title":"E2","path":""},"junk"]',
   kMediaSnapshotJsonShape:
       '{"title":"t","imageUrl":"fushi-root://documents/c.jpg"}',
 };

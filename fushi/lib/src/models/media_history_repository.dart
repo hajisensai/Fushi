@@ -78,26 +78,33 @@ class MediaHistoryRepository extends ChangeNotifier {
     return item;
   }
 
-  /// [item] 的整行。[item] 没有封面、库里那一行的封面在本机解析不了时（读出来就没有封面，
+  /// 写 [item] 的整行。[item] 没有封面、库里那一行的封面在本机解析不了时（读出来就没有封面，
   /// [_rowToMediaItem]）保留库里的封面：没显示不等于用户去掉了它，按读出的视图写回会把
-  /// 另一台设备上的封面抹掉。
-  Future<MediaOpenHistoryCompanion> _companionOf(MediaItem item) async {
+  /// 另一台设备上的封面抹掉。读库里的封面与写整行在同一个事务里，并发写同一条历史时不会拿
+  /// 旧读值覆盖。
+  Future<void> _upsert(MediaItem item) => _db.transaction(() async {
     final MediaOpenHistoryCompanion companion = _mediaItemToCompanion(item);
-    if (item.imageUrl?.isNotEmpty ?? false) return companion;
+    if (item.imageUrl?.isNotEmpty ?? false) {
+      await _db.upsertMediaOpenHistory(companion);
+      return;
+    }
     final StoredPath? held = (await _db.getMediaOpenHistory(
       item.mediaSourceIdentifier,
       item.mediaIdentifier,
     ))?.snapshotJson.image;
-    if (held == null || localImageUrlOf(held) != null) return companion;
-    return companion.copyWith(
-      snapshotJson: Value(
-        MediaOpenSnapshot(
-          fields: companion.snapshotJson.value.fields,
-          image: held,
-        ),
-      ),
+    await _db.upsertMediaOpenHistory(
+      held == null || localImageUrlOf(held) != null
+          ? companion
+          : companion.copyWith(
+              snapshotJson: Value(
+                MediaOpenSnapshot(
+                  fields: companion.snapshotJson.value.fields,
+                  image: held,
+                ),
+              ),
+            ),
     );
-  }
+  });
 
   static MediaOpenHistoryCompanion _mediaItemToCompanion(MediaItem item) {
     final Map<String, dynamic> fields = item.toJson()
@@ -131,7 +138,7 @@ class MediaHistoryRepository extends ChangeNotifier {
     _mediaItemsCache.insert(0, item);
 
     // v80：PK (mediaSource, mediaId) 即 uniqueKey 语义，upsert 天然覆盖旧行。
-    await _db.upsertMediaOpenHistory(await _companionOf(item));
+    await _upsert(item);
     await _db.trimMediaHistory(
       item.mediaTypeIdentifier,
       maximumMediaHistoryItems,
@@ -146,7 +153,7 @@ class MediaHistoryRepository extends ChangeNotifier {
       (m) => m.uniqueKey == item.uniqueKey,
     );
     if (idx >= 0) _mediaItemsCache[idx] = item;
-    await _db.upsertMediaOpenHistory(await _companionOf(item));
+    await _upsert(item);
   }
 
   Future<void> removeFromReadingList(String mediaIdentifier) async {

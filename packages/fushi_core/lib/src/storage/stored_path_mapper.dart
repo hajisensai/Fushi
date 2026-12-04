@@ -191,6 +191,10 @@ final class StoredPathMapper {
     ),
     ExternalPath(:final String absolute) => absolute,
     UriPath(:final String uri) => uri,
+    UnreadablePath() => throw UnresolvableStoredPathException(
+      path,
+      'the stored value is not a readable path',
+    ),
   };
 
   /// 同 [resolve]，解析不了时返回 null。

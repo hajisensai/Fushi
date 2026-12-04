@@ -357,10 +357,9 @@ Future<String?> audiobookRegistrationRevision(
     // 指纹取库内文本：与本机挂载位置无关，数据根迁移前后不变。
     row.alignmentPath?.encode(),
     row.audioRoot?.encode(),
-    <String>[
-      for (final StoredPath path in row.audioPathsJson ?? const <StoredPath>[])
-        path.encode(),
-    ],
+    StoredPathListConverter.toJsonValues(
+      row.audioPathsJson ?? const <StoredPath>[],
+    ),
     for (final AudioCueRow c in cues)
       <Object?>[
         c.chapterHref,
@@ -395,10 +394,9 @@ Future<Map<String, Object?>> captureAudiobookRegistration(
   return <String, Object?>{
     'exists': true,
     'storedAudioRoot': row.audioRoot?.encode(),
-    'storedAudioPaths': <String>[
-      for (final StoredPath path in row.audioPathsJson ?? const <StoredPath>[])
-        path.encode(),
-    ],
+    'storedAudioPaths': StoredPathListConverter.toJsonValues(
+      row.audioPathsJson ?? const <StoredPath>[],
+    ),
     'storedAudioPathsNull': row.audioPathsJson == null,
     'alignmentFormat': row.alignmentFormat,
     'storedAlignmentPath': row.alignmentPath?.encode(),
@@ -437,10 +435,9 @@ StoredPath? _snapshotPath(
 List<StoredPath>? _snapshotAudioPaths(Map<String, Object?> snapshot) {
   if (snapshot.containsKey('storedAudioPaths')) {
     if (snapshot['storedAudioPathsNull'] == true) return null;
-    return <StoredPath>[
-      for (final Object? e in snapshot['storedAudioPaths']! as List<Object?>)
-        StoredPath.parse(e! as String),
-    ];
+    return StoredPathListConverter.fromJsonValues(
+      snapshot['storedAudioPaths']! as List<Object?>,
+    );
   }
   final String? legacy = snapshot['audioPathsJson'] as String?;
   if (legacy == null || legacy.isEmpty) return null;

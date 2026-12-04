@@ -631,11 +631,12 @@ void main() {
           ..writeAsBytesSync(<int>[0]);
         final File ep1 = File(p.join(series.path, 'ep1.mp4'))
           ..writeAsBytesSync(<int>[0]);
-        final List<StoredPlaylistEntry> playlistJson =
-            storedPlaylist(<({String title, String path, int positionMs})>[
-              (title: 'Episode 1', path: ep0.path, positionMs: 0),
-              (title: 'Episode 2', path: ep1.path, positionMs: 0),
-            ]);
+        final List<StoredPlaylistEntry> playlistJson = storedPlaylist(
+          <({String title, String path})>[
+            (title: 'Episode 1', path: ep0.path),
+            (title: 'Episode 2', path: ep1.path),
+          ],
+        );
 
         await db.upsertVideoBook(
           VideoBooksCompanion.insert(
@@ -740,11 +741,12 @@ void main() {
       final File ep1 = File(p.join(series.path, 'ep1.mkv'))
         ..writeAsBytesSync(<int>[2]);
       File(p.join(series.path, 'ep1.ja.srt')).writeAsStringSync('sub1');
-      final List<StoredPlaylistEntry> playlistJson =
-          storedPlaylist(<({String title, String path, int positionMs})>[
-            (title: 'E0', path: ep0.path, positionMs: 0),
-            (title: 'E1', path: ep1.path, positionMs: 0),
-          ]);
+      final List<StoredPlaylistEntry> playlistJson = storedPlaylist(
+        <({String title, String path})>[
+          (title: 'E0', path: ep0.path),
+          (title: 'E1', path: ep1.path),
+        ],
+      );
       await db.upsertVideoBook(
         VideoBooksCompanion.insert(
           bookUid: 'video/series2',

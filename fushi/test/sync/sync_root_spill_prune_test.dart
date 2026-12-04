@@ -288,8 +288,8 @@ void main() {
             videoPath: const Value<StoredPath?>(null),
             currentEpisode: Value(47),
             playlistJson: Value<List<StoredPlaylistEntry>?>(
-              storedPlaylist(<({String title, String path, int positionMs})>[
-                (title: 'ep47', path: '/ep47.mp4', positionMs: 633174),
+              storedPlaylist(<({String title, String path})>[
+                (title: 'ep47', path: '/ep47.mp4'),
               ]),
             ),
           ),

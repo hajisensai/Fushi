@@ -12,8 +12,10 @@
 /// 文本是同一份格式（v183 `d2/*` 段、裸 SQL 写口 `storeRawPathColumns`、换根改写都按形态
 /// 直接改库内文本），结构守卫 `stored_path_inventory_guard_test.dart` 断言两者一致。
 ///
-/// 读出方向遇到整值解不开（坏 JSON、元素不是合法的库内形态）时读成「没有」（null / 空模型）
-/// 并计数（[PathValueReadDiagnostics]）：v183 已把这类值原样保留，它们在改写前后一样读不出来。
+/// 坏一条不坏整值（与 `stored_path_shape.dart` 的 [JsonPathNode] 同口径）：值里**一个元素**
+/// 读不出合法的库内形态（空串、不是字符串、缺 `path` 的条目……）时，只这一个元素读成
+/// [UnreadablePath] 并计数（[PathValueReadDiagnostics]），下标不变，写回时原文原样写回；
+/// 只有**整值**解不开（坏 JSON、顶层不是数组 / 对象）才读成「没有」（null / 空模型）并计数。
 ///
 /// 纯 Dart，app 与无头服务端共用。
 library;
@@ -36,7 +38,7 @@ abstract interface class PathValueColumnConverter {
 /// 读取边界上容忍的坏值的计数（只增不减，诊断用）。
 ///
 /// 读出方向遇到库里解不开的路径值（v183 `d2/*` 段已把它们计进 `detail_json` 原样保留）时
-/// 读成「没有」，但**不静默**：每次计一笔、打一行诊断。
+/// 整值读成「没有」、单个元素读成 [UnreadablePath]，但**不静默**：每次计一笔、打一行诊断。
 abstract final class PathValueReadDiagnostics {
   static int _undecodable = 0;
 
@@ -47,7 +49,7 @@ abstract final class PathValueReadDiagnostics {
   static void record(String what, Object cause) {
     _undecodable++;
     fushiDebugPrint(
-      'PathValueReadDiagnostics: undecodable $what value read as absent '
+      'PathValueReadDiagnostics: undecodable $what '
       '($cause); total $_undecodable',
     );
   }
@@ -57,12 +59,29 @@ abstract final class PathValueReadDiagnostics {
   static void reset() => _undecodable = 0;
 }
 
-StoredPath _parseElement(Object? value) {
-  if (value is! String) {
-    throw FormatException('expected a stored path string', '$value');
+/// 路径值里一个路径元素：合法的库内形态读成对应的 [StoredPath]，否则读成保留原文的
+/// [UnreadablePath] 并计数（[what] 是值的种类）。
+StoredPath _elementOf(Object? value, String what) {
+  if (value is String) {
+    try {
+      return StoredPath.parse(value);
+    } on FormatException catch (e) {
+      PathValueReadDiagnostics.record('$what element', e.message);
+      return UnreadablePath(value);
+    }
   }
-  return StoredPath.parse(value);
+  PathValueReadDiagnostics.record(
+    '$what element',
+    'expected a stored path string, got ${value.runtimeType}',
+  );
+  return UnreadablePath(value);
 }
+
+/// 路径元素写回 JSON 的值：[UnreadablePath] 写回库里的原值，其余写库内文本。
+Object? _elementJson(StoredPath path) => switch (path) {
+  UnreadablePath(:final Object? raw) => raw,
+  _ => path.encode(),
+};
 
 // ── 路径清单 ─────────────────────────────────────────────────────────
 
@@ -77,18 +96,31 @@ final class StoredPathListConverter
   @override
   PathValueShape get shape => kPathListJsonShape;
 
-  /// 解码库内文本；解不开时抛 [FormatException]。
+  /// 解码库内文本；整值解不开（坏 JSON、顶层不是数组）时抛 [FormatException]，单个元素
+  /// 读不出时该元素是 [UnreadablePath]。
   static List<StoredPath> decode(String stored) {
     final Object? decoded = jsonDecode(stored);
     if (decoded is! List) {
       throw FormatException('expected a JSON array', stored);
     }
-    return List<StoredPath>.unmodifiable(decoded.map(_parseElement));
+    return fromJsonValues(decoded);
   }
 
   /// 库内文本（[decode] 的逆）。
   static String encode(List<StoredPath> paths) =>
-      jsonEncode(<String>[for (final StoredPath p in paths) p.encode()]);
+      jsonEncode(toJsonValues(paths));
+
+  /// 已解开的 JSON 数组 → 清单（[decode] 去掉 JSON 文本那一层；操作记录等把清单嵌进
+  /// 别的 JSON 时用）。读不出的元素是 [UnreadablePath]。
+  static List<StoredPath> fromJsonValues(List<Object?> values) =>
+      List<StoredPath>.unmodifiable(<StoredPath>[
+        for (final Object? element in values) _elementOf(element, 'path list'),
+      ]);
+
+  /// [fromJsonValues] 的逆：每个元素的 JSON 值（[UnreadablePath] 是库里的原值）。
+  static List<Object?> toJsonValues(List<StoredPath> paths) => <Object?>[
+    for (final StoredPath p in paths) _elementJson(p),
+  ];
 
   @override
   List<StoredPath>? fromSql(String? fromDb) {
@@ -238,67 +270,88 @@ final class StoredSubtitleSourceConverter
 
 // ── 播放列表 ─────────────────────────────────────────────────────────
 
-/// `video_books.playlist_json` 的一集：标题、视频的逻辑路径、本集自己的播放进度（毫秒）。
+/// `video_books.playlist_json` 的一集：标题与视频的逻辑路径。
+///
+/// 从库里读出的条目带着库里的 JSON 原值（[StoredPlaylistEntry.fromJson]），写回时原样写回：
+/// 条目里别的字段（v182 遗留、恒为 0 的 `positionMs` 等）、键序都不变；读不出路径的条目
+/// （不是对象、缺 `path`、`path` 不是合法的库内形态）[path] 是 [UnreadablePath]，同样原样
+/// 写回。代码新建的条目（[StoredPlaylistEntry.new]）只有 `title` 与 `path`——逐集播放进度在
+/// `video_progress` 表（v183 H1），不在这一列。
 @immutable
 final class StoredPlaylistEntry {
-  /// 见字段。
-  const StoredPlaylistEntry({
+  /// 新条目。
+  const StoredPlaylistEntry({required this.title, required this.path})
+    : _read = false,
+      _stored = null;
+
+  const StoredPlaylistEntry._read({
     required this.title,
     required this.path,
-    this.positionMs = 0,
-  });
+    required Object? stored,
+  }) : _read = true,
+       _stored = stored;
 
-  /// 解码一个 JSON 对象；`path` 不是合法的 [StoredPath] 文本时抛 [FormatException]。
+  /// 读一个库里的 JSON 元素；读不出路径时 [path] 是 [UnreadablePath]（不抛）。
   factory StoredPlaylistEntry.fromJson(Object? json) {
     if (json is! Map) {
-      throw FormatException('expected a playlist entry object', '$json');
+      PathValueReadDiagnostics.record(
+        'playlist entry',
+        'expected a JSON object, got ${json.runtimeType}',
+      );
+      return StoredPlaylistEntry._read(
+        title: '',
+        path: UnreadablePath(json),
+        stored: json,
+      );
     }
     final Object? title = json['title'];
-    final Object? position = json['positionMs'];
-    return StoredPlaylistEntry(
+    return StoredPlaylistEntry._read(
       title: title is String ? title : '',
-      path: _parseElement(json['path']),
-      // 旧 playlistJson 没有 positionMs 字段：缺省 0。
-      positionMs: position is int ? position : 0,
+      path: _elementOf(json['path'], 'playlist entry'),
+      stored: json,
     );
   }
 
   /// 标题。
   final String title;
 
-  /// 视频的逻辑路径。
+  /// 视频的逻辑路径；读不出时 [UnreadablePath]。
   final StoredPath path;
 
-  /// 本集自己的播放进度（毫秒）。
-  final int positionMs;
+  /// 是不是从库里读出的条目（[_stored] 有效）。
+  final bool _read;
 
-  /// 只改 [positionMs] 的副本。
-  StoredPlaylistEntry copyWith({int? positionMs}) => StoredPlaylistEntry(
-    title: title,
-    path: path,
-    positionMs: positionMs ?? this.positionMs,
-  );
+  /// 从库里读出时库里的 JSON 原值。
+  final Object? _stored;
 
-  /// JSON 对象（库内形态：`path` 是 [StoredPath] 文本）。
-  Map<String, Object?> toJson() => <String, Object?>{
-    'title': title,
-    'path': path.encode(),
-    'positionMs': positionMs,
+  /// 只换路径的副本（搬文件 / 改名后跟着改库）。读出的条目里别的字段与键序原样保留，只把
+  /// `path` 换成 [next]；库里那一集不是 JSON 对象时（读不出的坏值）副本是新条目。
+  StoredPlaylistEntry withPath(StoredPath next) => switch (_stored) {
+    final Map<Object?, Object?> stored when _read => StoredPlaylistEntry._read(
+      title: title,
+      path: next,
+      stored: <Object?, Object?>{...stored, 'path': _elementJson(next)},
+    ),
+    _ => StoredPlaylistEntry(title: title, path: next),
   };
+
+  /// 写回的 JSON 值：读出的条目是库里的原值，新条目是 `{title, path}`。
+  Object? toJson() => _read
+      ? _stored
+      : <String, Object?>{'title': title, 'path': _elementJson(path)};
 
   @override
   bool operator ==(Object other) =>
       other is StoredPlaylistEntry &&
       other.title == title &&
       other.path == path &&
-      other.positionMs == positionMs;
+      jsonEncode(other.toJson()) == jsonEncode(toJson());
 
   @override
-  int get hashCode => Object.hash(title, path, positionMs);
+  int get hashCode => Object.hash(title, path, jsonEncode(toJson()));
 
   @override
-  String toString() =>
-      'StoredPlaylistEntry($title, ${path.encode()}, $positionMs)';
+  String toString() => 'StoredPlaylistEntry($title, ${path.encode()})';
 }
 
 /// 播放列表列的转换器。NULL / 空串读成 null（单视频）。
@@ -311,15 +364,17 @@ final class StoredPlaylistConverter
   @override
   PathValueShape get shape => kPlaylistJsonShape;
 
-  /// 解码库内文本；解不开时抛 [FormatException]。
+  /// 解码库内文本；整值解不开（坏 JSON、顶层不是数组）时抛 [FormatException]，单集读不出
+  /// 路径时该集的 [StoredPlaylistEntry.path] 是 [UnreadablePath]（下标不变：集号按它排）。
   static List<StoredPlaylistEntry> decode(String stored) {
     final Object? decoded = jsonDecode(stored);
     if (decoded is! List) {
       throw FormatException('expected a JSON array', stored);
     }
-    return List<StoredPlaylistEntry>.unmodifiable(
-      decoded.map(StoredPlaylistEntry.fromJson),
-    );
+    return List<StoredPlaylistEntry>.unmodifiable(<StoredPlaylistEntry>[
+      for (final Object? element in decoded)
+        StoredPlaylistEntry.fromJson(element),
+    ]);
   }
 
   /// 库内文本（[decode] 的逆）。
@@ -374,28 +429,28 @@ final class MediaOpenSnapshot {
     return MediaOpenSnapshot(fields: fields, image: _imageOf(fields));
   }
 
-  /// 封面坏掉（不是合法的库内形态）只丢封面、计一笔，不连累整条快照的其余字段。
-  static StoredPath? _imageOf(Map<String, Object?> fields) {
-    final Object? image = fields[imageUrlKey];
-    if (image is! String || image.isEmpty) return null;
-    try {
-      return StoredPath.parse(image);
-    } on FormatException catch (e) {
-      PathValueReadDiagnostics.record('media snapshot image', e.message);
-      return null;
-    }
-  }
+  /// 没有封面（缺键）null；封面读不出合法形态（空串、不是字符串、坏文本）是保留原文的
+  /// [UnreadablePath]（计一笔，写回原样），不连累整条快照的其余字段。
+  ///
+  /// 空串是「空」不是坏值：读成不计数的 [UnreadablePath]（照样不指向文件），写回仍是空串。
+  static StoredPath? _imageOf(Map<String, Object?> fields) =>
+      switch (fields[imageUrlKey]) {
+        null when !fields.containsKey(imageUrlKey) => null,
+        '' => const UnreadablePath(''),
+        final Object? image => _elementOf(image, 'media snapshot image'),
+      };
 
   /// 其余字段（不含 `imageUrl`）。
   final Map<String, Object?> fields;
 
-  /// 封面：本地封面的逻辑路径或远端地址（[UriPath]）；没有封面 null。
+  /// 封面：本地封面的逻辑路径或远端地址（[UriPath]）；读不出时 [UnreadablePath]；没有封面
+  /// null。
   final StoredPath? image;
 
   /// 库内文本（[MediaOpenSnapshot.decode] 的逆）。
   String encode() => jsonEncode(<String, Object?>{
     ...fields,
-    if (image case final StoredPath image) imageUrlKey: image.encode(),
+    if (image case final StoredPath image) imageUrlKey: _elementJson(image),
   });
 
   @override

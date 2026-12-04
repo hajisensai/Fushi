@@ -1846,9 +1846,9 @@ void main() {
         'Show S02E01.ja.srt',
         'Show S02E02.ja.srt',
       ]);
-      final String s2e1Sub = (await repo.getByBookUid(
-        s2e1.bookUid,
-      ))!.subtitleSource!;
+      final String s2e1Sub = localSubtitleFileOf(
+        (await repo.getByBookUid(s2e1.bookUid))!.subtitleSource,
+      )!;
       expect(s2e1Sub, contains('Show S02E01.ja.srt'));
       expect(File(s2e1Sub).readAsStringSync(), contains('Show S02E01.ja.srt'));
 

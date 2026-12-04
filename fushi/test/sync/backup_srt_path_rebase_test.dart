@@ -1,4 +1,3 @@
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:drift/drift.dart' show Value;
@@ -139,7 +138,7 @@ void main() {
         );
         expect(
           File(
-            rootRegistry.localPathsOrEmpty(row.audioPathsJson!)[0] as String,
+            rootRegistry.localPathsOrEmpty(row.audioPathsJson!)[0],
           ).existsSync(),
           isTrue,
         );

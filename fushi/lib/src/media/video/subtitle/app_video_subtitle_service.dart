@@ -33,9 +33,12 @@ import 'package:fushi_core/fushi_core.dart'
         FushiDatabase,
         MediaCollectionItemRow,
         MediaCollectionRow,
+        StoredSubtitleSource,
         VideoBookRow,
+        localSubtitleFileOf,
         platformPathKey,
-        rootRegistry;
+        rootRegistry,
+        storedSubtitleSourceOf;
 import 'package:fushi_engine/media/video/disc/disc_angle.dart'
     show DiscAngleRef, discAnglePath, parseDiscAnglePath;
 import 'package:fushi_engine/media/video/disc/disc_format.dart'
@@ -207,12 +210,7 @@ class VideoBookSubtitleSink implements AppSubtitleOutputSink {
     final String? bookUid = episode.bookUid;
     if (bookUid == null) return const <String>[];
     final VideoBookRow? row = await database.getVideoBookByBookUid(bookUid);
-    final String? source = switch (row?.subtitleSource) {
-      StoredSubtitleFile(:final StoredPath path) => rootRegistry.tryResolve(
-        path,
-      ),
-      _ => null,
-    };
+    final String? source = localSubtitleFileOf(row?.subtitleSource);
     return source != null && isImportedExternalSubtitlePath(source)
         ? <String>[source]
         : const <String>[];
@@ -263,12 +261,7 @@ class VideoBookSubtitleSink implements AppSubtitleOutputSink {
     if (row == null) return false;
     final StoredSubtitleSource? currentSource = row.subtitleSource;
     // 当前选的字幕文件在本机的路径；本机解析不了的仍是用户的选择（下面照样不覆盖）。
-    final String? current = switch (currentSource) {
-      StoredSubtitleFile(:final StoredPath path) => rootRegistry.tryResolve(
-        path,
-      ),
-      _ => null,
-    };
+    final String? current = localSubtitleFileOf(currentSource);
     final VideoBookRepository repo = VideoBookRepository(database);
     if (replace || (current != null && supersedes.contains(current))) {
       if (current == output) return false;

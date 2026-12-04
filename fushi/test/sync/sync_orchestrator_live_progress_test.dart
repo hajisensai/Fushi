@@ -1145,9 +1145,9 @@ void main() {
           videoPath: rootRegistry.toStored(ep0.path),
           // 第 2 集在 host 本机也只是个地址：闸门只认 DB 行，不认媒体字节。
           playlistJson: Value<List<StoredPlaylistEntry>?>(
-            storedPlaylist(<({String title, String path, int positionMs})>[
-              (title: 'E1', path: ep0.path, positionMs: 0),
-              (title: 'E2', path: 'https://example.com/e2.m3u8', positionMs: 0),
+            storedPlaylist(<({String title, String path})>[
+              (title: 'E1', path: ep0.path),
+              (title: 'E2', path: 'https://example.com/e2.m3u8'),
             ]),
           ),
         ),

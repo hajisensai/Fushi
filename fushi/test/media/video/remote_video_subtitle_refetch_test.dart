@@ -156,7 +156,7 @@ void main() {
       p.join(destDir, '$uid.srt'),
     );
     expect(
-      File(after.subtitleSource!).readAsStringSync(),
+      File(localSubtitleFileOf(after.subtitleSource)!).readAsStringSync(),
       contains('新しい字幕その一'),
     );
     final List<AudioCue> cues = await repo.loadCues(uid);

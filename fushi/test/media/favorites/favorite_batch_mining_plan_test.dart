@@ -54,9 +54,9 @@ AudioCue _cue({
 
 List<StoredPlaylistEntry> _playlist(
   List<({String title, String path})> episodes,
-) => storedPlaylist(<({String title, String path, int positionMs})>[
+) => storedPlaylist(<({String title, String path})>[
   for (final ({String title, String path}) e in episodes)
-    (title: e.title, path: e.path, positionMs: 0),
+    (title: e.title, path: e.path),
 ]);
 
 void main() {

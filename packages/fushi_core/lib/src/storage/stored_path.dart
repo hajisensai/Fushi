@@ -10,6 +10,10 @@
 /// | [ExternalPath] | `fushi-ext:<绝对路径原样>` | 落不进任何根的外部路径（无损保留） |
 /// | [UriPath] | `content://…`、`http(s)://…`、`smb://…` 原样 | 不是本机文件系统路径 |
 ///
+/// 此外还有一种只在编码 / JSON 路径值（路径清单、播放列表、打开历史快照）的**元素**上出现的
+/// [UnreadablePath]：库里这一个元素读不出上面四种形态（空串、不是字符串……），原文原样保留、
+/// 原样写回，不指向任何文件。它不由 [StoredPath.parse] 产生，单值路径列的转换器拒绝写它。
+///
 /// 文本形态是**持久化格式**：前缀、根 id（`StorageRootId.name`）、`rel` 的规范都冻结。
 /// `rel` 用 `/` 分隔、不以 `/` 开头、不含空段 / `.` / `..` / 反斜杠，不做 URI 编码
 /// （按前缀切，不走 `Uri.parse`）；空 `rel` 表示根本身。
@@ -18,11 +22,14 @@
 /// 由引擎的根注册表负责（D2-core）。纯 Dart：app 与无头服务端共用。
 library;
 
+import 'dart:convert' show jsonEncode;
+
 import 'package:drift/drift.dart';
 
 import 'storage_root_id.dart';
 
-/// 逻辑路径。构造只能经下面四个工厂或 [StoredPath.parse]，每种形态在构造期校验。
+/// 逻辑路径。构造只能经下面四个工厂或 [StoredPath.parse]，每种形态在构造期校验（路径值元素
+/// 的 [UnreadablePath] 除外，见该类）。
 sealed class StoredPath {
   const StoredPath._();
 
@@ -268,6 +275,51 @@ final class UriPath extends StoredPath {
   int get hashCode => Object.hash(UriPath, uri);
 }
 
+/// 编码 / JSON 路径值里读不出合法形态的**一个元素**（设计 §3.1「坏一条不坏整值」）：空串、
+/// 不是字符串的 JSON 值、认得前缀但内容不合规的文本……[raw] 是库里这个元素的 JSON 原值，
+/// 经模型读出、改别的元素 / 字段再写回时原样写回（[jsonValue]），不被抹掉也不被改写。
+///
+/// 它不指向任何文件：根注册表解析它恒抛 / 返回 null，读者走「文件不在」分支；起名字的文本是
+/// 空串。只由路径值列的元素解码（`stored_path_values.dart`）构造；单值路径列
+/// （[StoredPathConverter] / [OptionalStoredPathConverter]）拒绝写它——那些列的值整列合法
+/// （v183 保证），把清单里读不出的元素抄进单值列是调用方的错。
+final class UnreadablePath extends StoredPath {
+  /// 见 [raw]。
+  const UnreadablePath(this.raw) : super._();
+
+  /// 库里这个元素的 JSON 原值（字符串、数字、null、对象……）。
+  final Object? raw;
+
+  /// 写回 JSON 时用的原值（即 [raw]）。
+  Object? get jsonValue => raw;
+
+  /// 字符串原值原样；其余是原值的 JSON 文本（诊断 / 比较用，不是合法的库内形态）。
+  @override
+  String encode() => switch (raw) {
+    final String text => text,
+    _ => jsonEncode(raw),
+  };
+
+  @override
+  bool operator ==(Object other) =>
+      other is UnreadablePath &&
+      (other.raw is String) == (raw is String) &&
+      other.encode() == encode();
+
+  @override
+  int get hashCode => Object.hash(UnreadablePath, raw is String, encode());
+}
+
+/// 单值路径列写入前的检查：[UnreadablePath] 只属于编码 / JSON 路径值的元素。
+String _encodeForColumn(StoredPath value) => switch (value) {
+  UnreadablePath() => throw ArgumentError.value(
+    value.encode(),
+    'value',
+    'an unreadable path-value element cannot be stored in a single-path column',
+  ),
+  _ => value.encode(),
+};
+
 /// drift 列转换器：列里存 [StoredPath.encode] 的文本，读出时 [StoredPath.parse]。
 ///
 /// 路径列改成 `text().map(const StoredPathConverter())()` 后，仓库写入只能传
@@ -280,7 +332,7 @@ final class StoredPathConverter extends TypeConverter<StoredPath, String> {
   StoredPath fromSql(String fromDb) => StoredPath.parse(fromDb);
 
   @override
-  String toSql(StoredPath value) => value.encode();
+  String toSql(StoredPath value) => _encodeForColumn(value);
 }
 
 /// NOT NULL 路径列上「空串 = 没有」的转换器（清单形态 `StoredPathShape.bareOrEmpty`）：
@@ -299,5 +351,6 @@ final class OptionalStoredPathConverter
       fromDb.isEmpty ? null : StoredPath.parse(fromDb);
 
   @override
-  String toSql(StoredPath? value) => value?.encode() ?? '';
+  String toSql(StoredPath? value) =>
+      value == null ? '' : _encodeForColumn(value);
 }

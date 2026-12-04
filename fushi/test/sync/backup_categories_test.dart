@@ -102,12 +102,8 @@ void main() {
         title: 'Film',
         videoPath: rootRegistry.toStored(p.join(videos, 'Film.mp4')),
         playlistJson: Value<List<StoredPlaylistEntry>?>(
-          storedPlaylist(<({String title, String path, int positionMs})>[
-            (
-              title: 'Episode 1',
-              path: p.join(videos, 'Episode1.mkv'),
-              positionMs: 0,
-            ),
+          storedPlaylist(<({String title, String path})>[
+            (title: 'Episode 1', path: p.join(videos, 'Episode1.mkv')),
           ]),
         ),
       ),

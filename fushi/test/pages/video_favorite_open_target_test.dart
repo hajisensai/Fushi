@@ -209,9 +209,9 @@ void main() {
 }
 
 List<StoredPlaylistEntry> _twoEpisodes() =>
-    storedPlaylist(<({String title, String path, int positionMs})>[
-      (title: 'E1', path: '/e1.mkv', positionMs: 0),
-      (title: 'E2', path: '/e2.mkv', positionMs: 0),
+    storedPlaylist(<({String title, String path})>[
+      (title: 'E1', path: '/e1.mkv'),
+      (title: 'E2', path: '/e2.mkv'),
     ]);
 
 VideoBookRow _row({

@@ -363,35 +363,44 @@ void main() {
     expect(all.map((e) => e.bookUid), containsAll(['video/a', 'video/b']));
   });
 
-  test('playlistJson 读改写：改一集进度写回，本机解析不了的那一集原样（BUG-5812）', () async {
+  test('playlistJson 读改写：改一集的路径写回，本机解析不了的集与读不出的集原样（BUG-5812）', () async {
     final db = FushiDatabase.forTesting(NativeDatabase.memory());
     addTearDown(db.close);
     final repo = VideoBookRepository(db);
-    // 第 1 集在另一台设备的来源里（本机没有来源 999）：本机解析不了。
-    final StoredPath elsewhere = StoredPath.inSource(999, 'Show/e1.mkv');
     await repo.saveVideoBook(
       VideoBooksCompanion(
         bookUid: Value('video/playlist/p'),
         title: Value('PL'),
         videoPath: Value(rootRegistry.toStored('/e0.mkv')),
-        playlistJson: Value<List<StoredPlaylistEntry>?>(<StoredPlaylistEntry>[
-          StoredPlaylistEntry(
-            title: 'e0',
-            path: rootRegistry.toStored('/e0.mkv'),
-          ),
-          StoredPlaylistEntry(title: 'e1', path: elsewhere, positionMs: 7),
-        ]),
       ),
     );
+    // 库里的原文：第 0 集本机可解析；第 1 集在另一台设备的来源里（本机没有来源 999）；
+    // 第 2 集路径是空串、第 3 集不是对象（读不出的坏元素）；各集带 v182 遗留的 positionMs。
+    final String e0 = rootRegistry.toStored('/e0.mkv').encode();
+    final String stored =
+        '[{"title":"e0","path":"$e0","positionMs":0},'
+        '{"title":"e1","path":"fushi-src://999/Show/e1.mkv","positionMs":7},'
+        '{"title":"e2","path":"","positionMs":0},'
+        '42]';
+    await db.customStatement(
+      'UPDATE video_books SET playlist_json = ? WHERE book_uid = ?',
+      <Object?>[stored, 'video/playlist/p'],
+    );
 
-    // 退出时把第 0 集进度写回：读出的模型改一个字段、整列写回。
     final List<StoredPlaylistEntry> read = (await repo.getByBookUid(
       'video/playlist/p',
     ))!.playlistJson!;
+    expect(read, hasLength(4), reason: '坏一集不坏整列，下标不变');
     expect(rootRegistry.tryResolve(read[1].path), isNull);
+    expect(read[2].path, isA<UnreadablePath>());
+    expect(read[3].path, isA<UnreadablePath>());
+    expect(rootRegistry.tryResolve(read[2].path), isNull);
+
+    // 第 0 集的文件被搬走：读出的模型只换这一集的路径、整列写回。
+    final StoredPath moved = rootRegistry.toStored('/moved/e0.mkv');
     final List<StoredPlaylistEntry> next = <StoredPlaylistEntry>[
-      read[0].copyWith(positionMs: 42500),
-      read[1],
+      read[0].withPath(moved),
+      ...read.skip(1),
     ];
     await (db.update(
       db.videoBooks,
@@ -401,21 +410,19 @@ void main() {
       ),
     );
 
-    final List<StoredPlaylistEntry> after = (await repo.getByBookUid(
-      'video/playlist/p',
-    ))!.playlistJson!;
-    expect(after[0].positionMs, 42500);
-    expect(after[1].path, elsewhere, reason: '解析不了的那一集不得被改写');
-    expect(after[1].positionMs, 7);
     expect(
       await db
           .customSelect(
-            "SELECT playlist_json AS v FROM video_books "
+            'SELECT playlist_json AS v FROM video_books '
             "WHERE book_uid = 'video/playlist/p'",
           )
           .map((QueryRow r) => r.read<String>('v'))
           .getSingle(),
-      contains(elsewhere.encode()),
+      '[{"title":"e0","path":"${moved.encode()}","positionMs":0},'
+      '{"title":"e1","path":"fushi-src://999/Show/e1.mkv","positionMs":7},'
+      '{"title":"e2","path":"","positionMs":0},'
+      '42]',
+      reason: '只有换了路径的那一集变；解析不了的集、读不出的集与别的字段逐字不变',
     );
   });
 
@@ -1024,17 +1031,9 @@ void main() {
             rootRegistry.toStored(p.join(dir.path, 'list.m3u8')),
           ),
           playlistJson: Value<List<StoredPlaylistEntry>?>(
-            storedPlaylist(<({String title, String path, int positionMs})>[
-              (
-                title: 'ep01',
-                path: p.join(dir.path, 'ep01.mkv'),
-                positionMs: 0,
-              ),
-              (
-                title: 'ep02',
-                path: p.join(dir.path, 'ep02.mkv'),
-                positionMs: 0,
-              ),
+            storedPlaylist(<({String title, String path})>[
+              (title: 'ep01', path: p.join(dir.path, 'ep01.mkv')),
+              (title: 'ep02', path: p.join(dir.path, 'ep02.mkv')),
             ]),
           ),
         ),

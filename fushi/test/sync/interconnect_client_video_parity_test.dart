@@ -554,9 +554,9 @@ void main() {
             storedSubtitleSourceOrNull(downloaded.path),
           ),
           playlistJson: Value<List<StoredPlaylistEntry>?>(
-            storedPlaylist(<({String title, String path, int positionMs})>[
-              (title: 'a', path: video.path, positionMs: 0),
-              (title: 'b', path: other.path, positionMs: 0),
+            storedPlaylist(<({String title, String path})>[
+              (title: 'a', path: video.path),
+              (title: 'b', path: other.path),
             ]),
           ),
         ),
