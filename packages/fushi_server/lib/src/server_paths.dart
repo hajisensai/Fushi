@@ -249,8 +249,11 @@ class ServerPaths extends EnginePaths {
 /// 本机临时根（`scratch`）不进表：那里的东西不该被持久引用，旧值落 `fushi-ext:` 原样保留。
 ///
 /// [managedAreas] 给 v183 的受管文件账本回填（D3）判区域：开本机库升级时传
-/// [kServerStorageAreas] 的受管区域（受管区域都在 `documents` / `support` 根下、v182 与
-/// 当前布局相同，`d2/layout_server` 不搬它们）；读备份包内库时留空（不登记账本）。
+/// [kServerStorageAreas] 的受管区域；读备份包内库时留空（不登记账本）。这张表含受管根上
+/// 的全部区域，其中有些（词典资源、手动种子、下载保存根等）`d2/layout_server` 会搬；回填只
+/// 认账本声明的区域（`managedLedgerAreaIds()`：书 / 有声书 / 视频封面与字幕 / 游戏封面），
+/// 这些在 v182 与当前布局里落点相同、`d2/layout_server` 不搬，所以按当前布局判区域是对的
+/// （`storage_area_derivation_guard_test` 守着账本区域不是搬迁源或目标）。
 StorageRootTable serverV182MigrationRoots(
   String dataDir, {
   ManagedAreaTable? managedAreas,

@@ -303,10 +303,12 @@ class BookContentRecovery {
     }
   }
 
+  /// 删本次恢复的暂存（书库根下的 staging、下载中转目录）：写入事务自己的残留
+  /// （[deleteWriteResidue]）。
   static Future<void> _clean(Directory? directory) async {
     if (directory == null) return;
     try {
-      if (await directory.exists()) await directory.delete(recursive: true);
+      await deleteWriteResidue(directory, WriteResidueKind.staging);
     } on FileSystemException {
       // Temporary folders remain eligible for the ordinary import cleanup.
     }

@@ -7,7 +7,7 @@ import 'package:path/path.dart' as p;
 
 import 'package:fushi_engine/media/audiobook/audiobook_alignment_service.dart'
     show
-        deletePersistedSubtitleCopy,
+        discardPersistedSubtitleCopy,
         parseCuesForFormat,
         throwIfAlignmentCancelled;
 import 'package:fushi_engine/media/audiobook/audiobook_cue_file_split.dart';
@@ -208,6 +208,7 @@ Future<SrtBookReimportOutcome> reimportSrtBook({
     final Directory persistDir = await AudiobookStorage.ensurePersistDir(uid);
     final String previousSrt = book.srtPath;
     final String persistedSrt = await AudiobookStorage.persistFileWithProgress(
+      contentSink: ManagedLedgerContentSink(db),
       File(subtitlePath),
       persistDir,
       onProgress: (int copied, int total) =>
@@ -253,7 +254,8 @@ Future<SrtBookReimportOutcome> reimportSrtBook({
       // 持久目录里那份旧副本时 `persistFileWithProgress` 返回的是它自己，不能删）。
       book.srtPath = previousSrt;
       if (!p.equals(persistedSrt, subtitlePath)) {
-        await deletePersistedSubtitleCopy(
+        await discardPersistedSubtitleCopy(
+          db: db,
           persistDir: persistDir,
           oldPath: persistedSrt,
           keepPath: previousSrt,
@@ -264,7 +266,8 @@ Future<SrtBookReimportOutcome> reimportSrtBook({
 
     // ④ 旧副本已没有行指着它，删掉。keepPath：新字幕就是那份旧副本（重新喂回
     // 自己）时不删。只删持久目录里的（引用的原件不碰）。
-    await deletePersistedSubtitleCopy(
+    await discardPersistedSubtitleCopy(
+      db: db,
       persistDir: persistDir,
       oldPath: previousSrt,
       keepPath: persistedSrt,

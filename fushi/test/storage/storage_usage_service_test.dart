@@ -3,7 +3,14 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_audio/fushi_audio.dart' show AudiobookStorage;
-import 'package:fushi_core/fushi_core.dart' show fnv1a32Hex;
+import 'package:fushi_core/fushi_core.dart'
+    show
+        ManagedFileOwner,
+        ManagedFileOwnerKind,
+        audiobookPersistDirName,
+        fnv1a32Hex,
+        kAudiobookPersistArea,
+        managedLedgerAreaIds;
 import 'package:path/path.dart' as p;
 
 import 'package:fushi/src/settings/storage_usage_actions.dart';
@@ -49,13 +56,52 @@ void main() {
   StorageUsageService service({
     bool documentsRootIsFushiOwned = true,
     List<Directory> sharedDocumentsRoots = const <Directory>[],
-  }) => StorageUsageService(
-    documentsRoot: () async => docs,
-    supportRoot: () async => support,
-    cacheRoots: () async => <Directory>[cache],
-    documentsRootIsFushiOwned: () async => documentsRootIsFushiOwned,
-    sharedDocumentsRoots: () async => sharedDocumentsRoots,
+    StorageLedgerView? ledger,
+  }) {
+    final StorageUsageService svc = StorageUsageService(
+      documentsRoot: () async => docs,
+      supportRoot: () async => support,
+      cacheRoots: () async => <Directory>[cache],
+      documentsRootIsFushiOwned: () async => documentsRootIsFushiOwned,
+      sharedDocumentsRoots: () async => sharedDocumentsRoots,
+    );
+    if (ledger != null) svc.attachManagedLedger(() async => ledger);
+    return svc;
+  }
+
+  /// 受管文件账本的一轮快照（BUG-5818）。
+  StorageLedgerView ledgerOf(
+    List<StorageLedgerEntry> entries, {
+    Future<bool> Function()? onMeasure,
+  }) => StorageLedgerView(
+    areaIds: managedLedgerAreaIds(),
+    entries: entries,
+    requestMeasure: onMeasure ?? () async => false,
   );
+
+  StorageLedgerEntry ledgerEntry(
+    String path,
+    String areaId,
+    int? bytes,
+    Set<ManagedFileOwner> owners,
+  ) => StorageLedgerEntry(
+    path: path,
+    areaId: areaId,
+    isDir: true,
+    bytes: bytes,
+    owners: owners,
+  );
+
+  ManagedFileOwner epub(String key) =>
+      (kind: ManagedFileOwnerKind.epubBook, id: key);
+  ManagedFileOwner audiobook(String id) =>
+      (kind: ManagedFileOwnerKind.audiobook, id: id);
+  ManagedFileOwner audiobookHome(String id) =>
+      (kind: ManagedFileOwnerKind.audiobookPersistDir, id: id);
+  ManagedFileOwner srtBook(String id) =>
+      (kind: ManagedFileOwnerKind.srtBook, id: id);
+  ManagedFileOwner srtHome(String id) =>
+      (kind: ManagedFileOwnerKind.srtBookPersistDir, id: id);
 
   group('treeBytesSync', () {
     test('递归求和整棵树', () {
@@ -76,17 +122,21 @@ void main() {
     });
   });
 
-  test('书籍所有者用的 persistDirPathUnder 就是真实落盘目录', () async {
-    // 用真实导入原语落盘（不是自算哈希自验自证）：ensurePersistDir 是唯一的
-    // 持久目录创建点，所有者枚举条目时用的是它背后的同一个函数（不再有扫描端
-    // 自己抄的一份派生）。
+  test('账本按书键派生的持久目录就是导入原语的真实落盘目录（BUG-5825）', () async {
+    // 用真实导入原语落盘（不是自算哈希自验自证）：ensurePersistDir 是唯一的持久目录
+    // 创建点，账本登记持久目录用的是它背后的同一个函数（存储页的书明细按账本属主取，
+    // 不再自己派生）。
     AudiobookStorage.documentsRootResolver = () async => docs;
     addTearDown(() => AudiobookStorage.documentsRootResolver = null);
     const String persistKey = 'book-key-123';
     final Directory real = await AudiobookStorage.ensurePersistDir(persistKey);
     expect(
-      AudiobookStorage.persistDirPathUnder(docs.path, persistKey),
       real.path,
+      p.join(
+        docs.path,
+        kAudiobookPersistArea,
+        audiobookPersistDirName(persistKey),
+      ),
     );
     // 哈希口径回归锚（与 fushi_core stable_hash 金标同源）。
     expect(
@@ -203,25 +253,54 @@ void main() {
       );
       writeFile(p.join(srtAudioA.path, 'audio2.mp3'), 40);
 
-      final List<StorageCategoryUsage> all = await service()
-          .scanWith(
-            books: <StorageBookRef>[
-              StorageBookRef(
-                id: 'keyA',
-                title: 'A',
-                extractDir: bookA,
-                persistKeys: const <String>['keyA', 'srtbook_1'],
-              ),
-              StorageBookRef(
-                id: 'keyB',
-                title: 'B',
-                extractDir: bookB,
-                persistKeys: const <String>['keyB'],
-              ),
-            ],
-            dictionaryNames: const <String>[],
-          )
-          .toList();
+      // 账本（BUG-5818）：解压目录与两个持久目录都是登记过的受管目录，字节已测。
+      final List<StorageCategoryUsage> all =
+          await service(
+                ledger: ledgerOf(<StorageLedgerEntry>[
+                  ledgerEntry(bookA, 'epub_books', 100, <ManagedFileOwner>{
+                    epub('keyA'),
+                  }),
+                  ledgerEntry(bookB, 'epub_books', 300, <ManagedFileOwner>{
+                    epub('keyB'),
+                  }),
+                  ledgerEntry(
+                    audioA.path,
+                    'audiobooks',
+                    500,
+                    <ManagedFileOwner>{audiobookHome('1')},
+                  ),
+                  ledgerEntry(
+                    srtAudioA.path,
+                    'audiobooks',
+                    40,
+                    <ManagedFileOwner>{srtHome('7')},
+                  ),
+                ]),
+              )
+              .scanWith(
+                books: <StorageBookRef>[
+                  StorageBookRef(
+                    id: 'keyA',
+                    title: 'A',
+                    extractDir: bookA,
+                    ledgerOwners: <ManagedFileOwner>{
+                      epub('keyA'),
+                      audiobook('1'),
+                      audiobookHome('1'),
+                      srtBook('7'),
+                      srtHome('7'),
+                    },
+                  ),
+                  StorageBookRef(
+                    id: 'keyB',
+                    title: 'B',
+                    extractDir: bookB,
+                    ledgerOwners: <ManagedFileOwner>{epub('keyB')},
+                  ),
+                ],
+                dictionaryNames: const <String>[],
+              )
+              .toList();
 
       final StorageCategoryUsage books = all.singleWhere(
         (StorageCategoryUsage u) => u.id == StorageCategoryId.books,
@@ -231,8 +310,8 @@ void main() {
       // BUG-2096：孤儿目录也是一条明细。旧实现只铺 DB 已知的书，孤儿只体现在
       // 「类目总量 − 明细之和」的差里，而页面从不显示那个差。
       expect(books.entries.length, 3);
-      // 降序：A = 100 + 500 + 40 = 640 在前，B = 300 次之（B 的 persist 目录
-      // 不存在，计 0），孤儿 11 最后。
+      // 降序：A = 100 + 500 + 40 = 640 在前，B = 300 次之，孤儿 11（不在账本里，
+      // 照旧整树量）最后。
       expect(books.entries[0].id, 'keyA');
       expect(books.entries[0].bytes, 640);
       expect(books.entries[1].id, 'keyB');
@@ -253,6 +332,112 @@ void main() {
       );
     });
 
+    test('BUG-5818：账本区域的字节取账本记的（不走盘），没测过的计待测并唤醒对账；账本外的残留照旧量', () async {
+      final String bookA = p.join(docs.path, 'fushi_books', 'keyA');
+      final String bookC = p.join(docs.path, 'fushi_books', 'keyC');
+      writeFile(p.join(bookA, 'ch1.html'), 100);
+      writeFile(p.join(bookC, 'ch1.html'), 30);
+      writeFile(p.join(docs.path, 'fushi_books', 'orphan', 'x.html'), 11);
+      int measureRequests = 0;
+
+      final List<StorageCategoryUsage> all =
+          await service(
+                ledger: ledgerOf(
+                  <StorageLedgerEntry>[
+                    // 账本记的字节与盘上不同：以账本为准，证明没有整树走盘。
+                    ledgerEntry(bookA, 'epub_books', 999, <ManagedFileOwner>{
+                      epub('keyA'),
+                    }),
+                    ledgerEntry(bookC, 'epub_books', null, <ManagedFileOwner>{
+                      epub('keyC'),
+                    }),
+                  ],
+                  onMeasure: () async {
+                    measureRequests++;
+                    return false;
+                  },
+                ),
+              )
+              .scanWith(
+                books: <StorageBookRef>[
+                  StorageBookRef(
+                    id: 'keyA',
+                    title: 'A',
+                    extractDir: bookA,
+                    ledgerOwners: <ManagedFileOwner>{epub('keyA')},
+                  ),
+                  StorageBookRef(
+                    id: 'keyC',
+                    title: 'C',
+                    extractDir: bookC,
+                    ledgerOwners: <ManagedFileOwner>{epub('keyC')},
+                  ),
+                ],
+                dictionaryNames: const <String>[],
+              )
+              .toList();
+
+      final StorageCategoryUsage books = all.singleWhere(
+        (StorageCategoryUsage u) => u.id == StorageCategoryId.books,
+      );
+      expect(books.bytes, 999 + 0 + 11);
+      expect(books.unmeasured, 1, reason: 'keyC 还没测过');
+      expect(measureRequests, 1, reason: '一轮扫描唤醒一次测量');
+      expect(
+        <String, int>{
+          for (final StorageEntryUsage e in books.entries) e.id: e.bytes,
+        },
+        <String, int>{
+          'keyA': 999,
+          'keyC': 0,
+          p.join(docs.path, 'fushi_books', 'orphan'): 11,
+        },
+      );
+      for (final StorageCategoryUsage u in all) {
+        if (u.id != StorageCategoryId.books) expect(u.unmeasured, 0);
+      }
+    });
+
+    test('measureManagedLedger：转给这一代账本的测量口；没接账本 / 撤掉后返回 false', () async {
+      expect(await service().measureManagedLedger(), isFalse);
+      int calls = 0;
+      final StorageLedgerView view = ledgerOf(
+        const <StorageLedgerEntry>[],
+        onMeasure: () async {
+          calls++;
+          return true;
+        },
+      );
+      Future<StorageLedgerView> source() async => view;
+      final StorageUsageService svc = service()..attachManagedLedger(source);
+      expect(await svc.measureManagedLedger(), isTrue);
+      expect(calls, 1);
+      svc.detachManagedLedger(source);
+      expect(await svc.measureManagedLedger(), isFalse);
+      expect(calls, 1);
+    });
+
+    test('detachManagedLedger 只撤自己接上的那一代：新一代先接、旧一代后撤，新一代的账本留着', () async {
+      int newer = 0;
+      Future<StorageLedgerView> older() async =>
+          ledgerOf(const <StorageLedgerEntry>[], onMeasure: () async => false);
+      Future<StorageLedgerView> current() async => ledgerOf(
+        const <StorageLedgerEntry>[],
+        onMeasure: () async {
+          newer++;
+          return true;
+        },
+      );
+      final StorageUsageService svc = service()
+        ..attachManagedLedger(older)
+        ..attachManagedLedger(current)
+        ..detachManagedLedger(older);
+      expect(await svc.measureManagedLedger(), isTrue);
+      expect(newer, 1, reason: '旧一代后撤不清掉新一代');
+      svc.detachManagedLedger(current);
+      expect(await svc.measureManagedLedger(), isFalse);
+    });
+
     test('BUG-1893：同步导入的明文音频目录（非哈希）计进明细，且不重复计数', () async {
       // 互联/同步拉来的有声书落 audiobooks/<safeDirName(bookKey)>——**明文**目录，
       // 不是 fnv1a32Hex(key)。旧实现只按哈希反推，这本书的明细恒为 0，几 GB 音频
@@ -262,33 +447,40 @@ void main() {
       final String plainDir = p.join(docs.path, 'audiobooks', 'My Sync Book');
       writeFile(p.join(plainDir, 'a.mp3'), 500);
       writeFile(p.join(plainDir, 'b.mp3'), 200);
-      // 哈希目录根本不存在（同步导入从不建它）。
-      expect(
-        Directory(
-          AudiobookStorage.persistDirPathUnder(docs.path, 'keyA'),
-        ).existsSync(),
-        isFalse,
-      );
-
-      final List<StorageCategoryUsage> all = await service()
-          .scanWith(
-            books: <StorageBookRef>[
-              StorageBookRef(
-                id: 'keyA',
-                title: 'A',
-                extractDir: bookA,
-                persistKeys: const <String>['keyA'],
-                // DB 真相源：audioRoot（目录）+ audioPathsJson（它下面的文件）。
-                audioPaths: <String>[
-                  plainDir,
-                  p.join(plainDir, 'a.mp3'),
-                  p.join(plainDir, 'b.mp3'),
+      final List<StorageCategoryUsage> all =
+          await service(
+                ledger: ledgerOf(<StorageLedgerEntry>[
+                  ledgerEntry(bookA, 'epub_books', 100, <ManagedFileOwner>{
+                    epub('keyA'),
+                  }),
+                  // 明文目录按 audio_root 登记成目录型受管文件，里面的音频并到它上面。
+                  ledgerEntry(plainDir, 'audiobooks', 700, <ManagedFileOwner>{
+                    audiobook('1'),
+                  }),
+                ]),
+              )
+              .scanWith(
+                books: <StorageBookRef>[
+                  StorageBookRef(
+                    id: 'keyA',
+                    title: 'A',
+                    extractDir: bookA,
+                    ledgerOwners: <ManagedFileOwner>{
+                      epub('keyA'),
+                      audiobook('1'),
+                      audiobookHome('1'),
+                    },
+                    // DB 真相源：audioRoot（目录）+ audioPathsJson（它下面的文件）。
+                    audioPaths: <String>[
+                      plainDir,
+                      p.join(plainDir, 'a.mp3'),
+                      p.join(plainDir, 'b.mp3'),
+                    ],
+                  ),
                 ],
-              ),
-            ],
-            dictionaryNames: const <String>[],
-          )
-          .toList();
+                dictionaryNames: const <String>[],
+              )
+              .toList();
 
       final StorageCategoryUsage books = all.singleWhere(
         (StorageCategoryUsage u) => u.id == StorageCategoryId.books,
@@ -297,11 +489,7 @@ void main() {
       // 明细之和 == 类目总量：音频不再只出现在差额里。
       expect(books.entries.single.bytes, 800);
       // 目录与它下面的文件同时喂进来时只留目录（去嵌套），不会 800 变 1500。
-      expect(books.entries.single.paths, <String>[
-        bookA,
-        AudiobookStorage.persistDirPathUnder(docs.path, 'keyA'),
-        plainDir,
-      ]);
+      expect(books.entries.single.paths, <String>[bookA, plainDir]);
       expect(books.entries.single.externalPaths, isEmpty);
     });
 
@@ -312,23 +500,37 @@ void main() {
       final Directory persist = await AudiobookStorage.ensurePersistDir('keyA');
       writeFile(p.join(persist.path, 'audio.mp3'), 640);
 
-      final List<StorageCategoryUsage> all = await service()
-          .scanWith(
-            books: <StorageBookRef>[
-              StorageBookRef(
-                id: 'keyA',
-                title: 'A',
-                extractDir: p.join(docs.path, 'fushi_books', 'keyA'),
-                persistKeys: const <String>['keyA'],
-                audioPaths: <String>[
-                  persist.path,
-                  p.join(persist.path, 'audio.mp3'),
+      final List<StorageCategoryUsage> all =
+          await service(
+                ledger: ledgerOf(<StorageLedgerEntry>[
+                  ledgerEntry(
+                    persist.path,
+                    'audiobooks',
+                    640,
+                    <ManagedFileOwner>{audiobook('1'), audiobookHome('1')},
+                  ),
+                ]),
+              )
+              .scanWith(
+                books: <StorageBookRef>[
+                  StorageBookRef(
+                    id: 'keyA',
+                    title: 'A',
+                    extractDir: p.join(docs.path, 'fushi_books', 'keyA'),
+                    ledgerOwners: <ManagedFileOwner>{
+                      epub('keyA'),
+                      audiobook('1'),
+                      audiobookHome('1'),
+                    },
+                    audioPaths: <String>[
+                      persist.path,
+                      p.join(persist.path, 'audio.mp3'),
+                    ],
+                  ),
                 ],
-              ),
-            ],
-            dictionaryNames: const <String>[],
-          )
-          .toList();
+                dictionaryNames: const <String>[],
+              )
+              .toList();
 
       final StorageCategoryUsage books = all.singleWhere(
         (StorageCategoryUsage u) => u.id == StorageCategoryId.books,
@@ -348,20 +550,33 @@ void main() {
       writeFile(p.join(persist.path, 'ch1.mp3'), 300);
       writeFile(p.join(persist.path, 'sub.srt'), 20);
 
-      final List<StorageCategoryUsage> all = await service()
-          .scanWith(
-            books: <StorageBookRef>[
-              const StorageBookRef(
-                id: 'srt-uid-1',
-                title: 'S',
-                extractDir: '',
-                persistKeys: <String>['srt-uid-1'],
-                standaloneSubtitleBook: true,
-              ),
-            ],
-            dictionaryNames: const <String>[],
-          )
-          .toList();
+      final List<StorageCategoryUsage> all =
+          await service(
+                ledger: ledgerOf(<StorageLedgerEntry>[
+                  ledgerEntry(
+                    persist.path,
+                    'audiobooks',
+                    320,
+                    <ManagedFileOwner>{srtHome('3')},
+                  ),
+                ]),
+              )
+              .scanWith(
+                books: <StorageBookRef>[
+                  StorageBookRef(
+                    id: 'srt-uid-1',
+                    title: 'S',
+                    extractDir: '',
+                    ledgerOwners: <ManagedFileOwner>{
+                      srtBook('3'),
+                      srtHome('3'),
+                    },
+                    standaloneSubtitleBook: true,
+                  ),
+                ],
+                dictionaryNames: const <String>[],
+              )
+              .toList();
 
       final StorageCategoryUsage books = all.singleWhere(
         (StorageCategoryUsage u) => u.id == StorageCategoryId.books,
@@ -388,7 +603,6 @@ void main() {
                 id: 'keyA',
                 title: 'A',
                 extractDir: bookA,
-                persistKeys: const <String>['keyA'],
                 audioPaths: <String>[external],
               ),
             ],
@@ -533,12 +747,7 @@ void main() {
       final List<StorageCategoryUsage> all = await service()
           .scanWith(
             books: <StorageBookRef>[
-              StorageBookRef(
-                id: 'keyA',
-                title: 'A',
-                extractDir: bookA,
-                persistKeys: const <String>['keyA'],
-              ),
+              StorageBookRef(id: 'keyA', title: 'A', extractDir: bookA),
             ],
             dictionaryNames: const <String>[],
           )

@@ -1,6 +1,8 @@
 import 'dart:io';
 
 import 'package:test/test.dart';
+
+import 'managed_content_sink_fake.dart';
 import 'package:fushi_audio/src/audiobook/audiobook_storage.dart';
 import 'package:path/path.dart' as p;
 
@@ -26,10 +28,12 @@ void main() {
       ..writeAsStringSync('BBBBBB');
 
     final String destA = await AudiobookStorage.persistFileWithProgress(
+      contentSink: testContentSink,
       a,
       persistDir,
     );
     final String destB = await AudiobookStorage.persistFileWithProgress(
+      contentSink: testContentSink,
       b,
       persistDir,
     );

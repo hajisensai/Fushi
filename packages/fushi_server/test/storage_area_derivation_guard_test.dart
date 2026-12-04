@@ -1,7 +1,7 @@
 import 'dart:io';
 
 import 'package:fushi_core/fushi_core.dart'
-    show ManagedArea, ManagedAreaTable, StoredPathColumn, kStoredPathColumns;
+    show ManagedArea, ManagedAreaTable, managedLedgerAreaIds;
 import 'package:fushi_engine/foundation/storage_area.dart';
 import 'package:fushi_server/src/server_paths.dart';
 import 'package:test/test.dart';
@@ -72,10 +72,8 @@ void main() {
 
   test('受管文件账本声明的区域都在本宿主的受管区域表里，且不被更深的区域遮住（第 3 批 D3）', () {
     final ManagedAreaTable table = kServerStorageAreas.managedAreas;
-    final Set<String> declared = <String>{
-      for (final StoredPathColumn column in kStoredPathColumns)
-        ...?column.ledger?.areas,
-    };
+    // 账本列声明的区域加按书键派生的持久目录所在区域（BUG-5825）。
+    final Set<String> declared = managedLedgerAreaIds();
     expect(declared, isNotEmpty);
     // 服务端不跑 galgame：游戏封面区只在 app 登记，服务端库里即使有同步来的游戏行，
     // 它们的封面也不在服务端的受管区里（账本不登记、不回收）。只许减。
@@ -88,6 +86,25 @@ void main() {
         id,
         reason: '$id 里的文件被认成了别的区域：账本列只收它声明的区域',
       );
+    }
+  });
+
+  test('账本区域不是 d2/layout_server 的搬迁源或目标：v183 回填按当前布局判区域才成立（第 3 批 D3）', () {
+    final ManagedAreaTable table = kServerStorageAreas.managedAreas;
+    bool overlaps(String a, String b) =>
+        a == b || a.startsWith('$b/') || b.startsWith('$a/');
+    for (final String id in managedLedgerAreaIds()) {
+      final ManagedArea? area = table.byId[id];
+      if (area == null) continue; // app 独有的区域（上一条测试列着）。
+      for (final ServerV182Area old in ServerV182Area.values) {
+        expect(old.successor.id, isNot(id), reason: '${old.name} 搬进账本区域 $id');
+        expect(
+          old.root == area.root &&
+              overlaps(old.relativePath, area.relativePath),
+          isFalse,
+          reason: '${old.name} 的旧落点与账本区域 $id 重叠',
+        );
+      }
     }
   });
 }

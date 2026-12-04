@@ -2,8 +2,12 @@ import 'dart:io';
 
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/epub/epub_importer.dart';
+import 'package:fushi_engine/epub/epub_image_index_cache.dart'
+    show deleteEpubImageIndexCache;
 import 'package:fushi_engine/epub/epub_storage.dart';
 import 'package:fushi_engine/epub/pdf_book_layout.dart';
+import 'package:fushi_engine/foundation/managed_file_keeper.dart'
+    show discardIntoManagedReclaim;
 import 'package:fushi_engine/media/manga/manga_storage.dart';
 import 'package:fushi_engine/sync/ttu_filename.dart';
 import 'package:fushi_engine/storage/storage_tree_walk.dart'
@@ -359,7 +363,10 @@ class OrphanBookRecovery {
     return OrphanBookRestoreResult(restored: restored, failures: failures);
   }
 
-  /// 删除一个孤儿目录（只允许书库根的直接子目录，且不能是任何书的 `extract_dir`）。
+  /// 删除一个孤儿目录（只允许书库根的直接子目录，且不能是任何书的 `extract_dir`）：以待删
+  /// 交给受管文件回收器（[discardIntoManagedReclaim]；受管区域只有回收器一家删，回收前
+  /// 它还会再核对一次没有任何路径列指着这里，BUG-5825）。孤儿扫描排除账本里待回收的键，
+  /// 所以交出去之后它立刻不再列出。
   Future<void> deleteDirectory(String directory) async {
     if (!p.equals(p.dirname(directory), booksRoot)) {
       throw ArgumentError.value(directory, 'directory', 'not under books root');
@@ -375,7 +382,10 @@ class OrphanBookRecovery {
     )) {
       throw StateError('directory belongs to a live book: $directory');
     }
-    await EpubStorage.deleteBookDir(directory);
+    await deleteEpubImageIndexCache(directory);
+    if (!await discardIntoManagedReclaim(database, directory, isDir: true)) {
+      throw StateError('directory is not in a managed area: $directory');
+    }
   }
 }
 

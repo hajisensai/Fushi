@@ -35,7 +35,6 @@ import 'package:fushi_audio/fushi_audio_core.dart'
         StandaloneSrtTextBinding,
         loadAllAudiobookIdentityRows,
         loadAudiobookIdentityRowsByWireIdentity,
-        loadSrtBookRowsForBody,
         readTextWithEncoding;
 import 'package:fushi_engine/media/audiobook/standalone_subtitle_book.dart'
     show srtBookHasGeneratedBody;
@@ -180,9 +179,10 @@ typedef LibraryExclusiveRunner =
 typedef LibraryPdfBookImporter =
     Future<String?> Function(File pdfFile, String title);
 
-/// 对端删书时清掉 DB 行以外的东西（有声书 / 配对字幕书目录、override 书名与封面）。
-typedef LibraryBookDiskCleanup =
-    Future<void> Function(EpubBookRow row, List<String> srtUids);
+/// 对端删书时清掉 DB 行以外、只有宿主知道放在哪的东西（override 书名与封面）。书的解压
+/// 目录、有声书 / 配对字幕书持久目录是那些行的受管文件，删行后由回收器删（BUG-5825），
+/// 不归这个钩子。
+typedef LibraryBookDiskCleanup = Future<void> Function(EpubBookRow row);
 
 /// 推送方随书带来的显示名 → 本机 override（LWW），返回是否采纳。
 typedef LibraryOverrideTitleAdopter =

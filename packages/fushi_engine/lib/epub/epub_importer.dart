@@ -78,7 +78,7 @@ class EpubImporter {
         () => _parseInIsolate(_ParseArgs(bytes: bytes, extractDir: tempDir)),
       );
     } catch (_) {
-      _tryDeleteDir(tempDir);
+      _tryDeleteResidue(tempDir, WriteResidueKind.staging);
       rethrow;
     }
     return _persistParsed(
@@ -127,7 +127,7 @@ class EpubImporter {
         ),
       );
     } catch (_) {
-      _tryDeleteDir(tempDir);
+      _tryDeleteResidue(tempDir, WriteResidueKind.staging);
       rethrow;
     }
     return _persistParsed(
@@ -182,7 +182,7 @@ class EpubImporter {
         policy: policy,
         format: BookFormat.epub.dbValue,
         // 同名书受管内容已丢（UXtYShn4Yj）：新解出的树原子换进它的书目录，回写原行
-        // 的章节元数据。暂存目录被搬走，回滚时的 `_tryDeleteDir(tempDir)` 是空操作；
+        // 的章节元数据。暂存目录被搬走，回滚时删暂存目录是空操作；
         // 原书目录不记进 [extractDir]，后续失败也不会删到它。
         restore: (EpubBookRow existing) async {
           // 插图索引缓存按解压目录路径记，跟着旧树一起作废（恢复后路径不变）。
@@ -304,8 +304,15 @@ class EpubImporter {
           engineLog.log('EpubImporter.rollbackDelete', e, stack);
         }
       }
-      _tryDeleteDir(extractDir);
-      _tryDeleteDir(tempDir);
+      if (inserted == null) {
+        // 还没写进库：落位的目录是本次自己的未提交写入，当场删。
+        _tryDeleteResidue(extractDir, WriteResidueKind.uncommitted);
+      }
+      // 已经写进库的：上面删掉那一行，账本把它的解压目录交给回收器——受管区域只有回收器
+      // 删（BUG-5825），这里不再删第二遍；暂存目录正好就是它（已在原位）时也不能删。
+      if (inserted == null || tempDir != extractDir) {
+        _tryDeleteResidue(tempDir, WriteResidueKind.staging);
+      }
       rethrow;
     }
   }
@@ -573,7 +580,7 @@ class EpubImporter {
       );
     } catch (e, stack) {
       engineLog.log('EpubImporter.rebuildInPlace', e, stack);
-      _tryDeleteDir(tempDir);
+      _tryDeleteResidue(tempDir, WriteResidueKind.staging);
       rethrow;
     }
   }
@@ -642,14 +649,13 @@ class EpubImporter {
     forceCopyFallback: forceCopyFallback,
   );
 
-  static void _tryDeleteDir(String path) {
-    final Directory dir = Directory(path);
-    if (dir.existsSync()) {
-      try {
-        dir.deleteSync(recursive: true);
-      } catch (e, stack) {
-        engineLog.log('EpubImporter.cleanupDir', e, stack);
-      }
+  /// 删本次导入自己的残留 [path]（[deleteWriteResidueSync]）；删不掉只记日志，不掩盖原始
+  /// 异常。
+  static void _tryDeleteResidue(String path, WriteResidueKind kind) {
+    try {
+      deleteWriteResidueSync(Directory(path), kind);
+    } catch (e, stack) {
+      engineLog.log('EpubImporter.cleanupDir', e, stack);
     }
   }
 }

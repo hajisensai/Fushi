@@ -296,7 +296,9 @@ class AppTtsRenderRunner implements TtsRenderRunner {
       );
     }
 
-    final Directory persistDir = await AudiobookStorage.ensurePersistDir(
+    // 只取路径不建目录：渲染可能跑好几个小时，书的有声书行要到入库才落库，空的持久目录
+    // 先建出来会被对账当成未登记的孤儿收走（BUG-5825 复审）；入库（[_import]）时才建。
+    final Directory persistDir = await AudiobookStorage.persistDirOf(
       job.bookKey,
     );
     final TtsAudioCache cache = await tts.cache();
@@ -1033,8 +1035,11 @@ class AppTtsRenderRunner implements TtsRenderRunner {
 
     // 先停掉这本书的播放：句柄不放，持久目录里的旧音频删不掉 / 换不掉。
     await appModel.audiobookSession.stopIfPlayingAny(<String>[job.bookKey]);
+    // 持久目录到这一步才建（见渲染开头）：之后马上写成品、落库。
+    await AudiobookStorage.ensurePersistDir(job.bookKey);
     // 同步语义：持久目录里不在这组里的音频（这本书之前的有声书）一并清掉。
     final List<String> persistedAudio = await AudiobookStorage.syncAudioFiles(
+      contentSink: ManagedLedgerContentSink(db),
       persistDir,
       <String>[
         for (final TtsRenderChapter c in chapters)

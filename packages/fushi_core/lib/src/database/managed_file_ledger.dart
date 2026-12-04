@@ -28,6 +28,10 @@
 /// 落在宿主区域表（[ManagedAreaTable]，`StorageRootTable.managedAreas`）的某个区域里、且该
 /// 区域在本列声明的 [ManagedLedgerSpec.areas] 之内。其余（来源里的文件、外部路径、URL、
 /// 根下别处的文件）不登记、永远不由账本删除。
+///
+/// 另一种登记来源是属主按键派生的目录（[ManagedDerivedDir]：有声书 / 字幕书持久目录，
+/// BUG-5825）：属主行在、键非空，它就登记成该属主的目录型受管文件；入队、释放、权威核对
+/// 都按键列判，与路径列同一套流程。
 library;
 
 import 'dart:convert';
@@ -35,6 +39,7 @@ import 'dart:convert';
 import 'package:drift/drift.dart';
 
 import '../storage/managed_area.dart';
+import '../storage/root_registry.dart';
 import '../storage/storage_root_id.dart';
 import '../storage/stored_path.dart';
 import '../storage/stored_path_shape.dart';
@@ -147,8 +152,71 @@ final class ManagedLedgerSyncReport {
   };
 }
 
-/// 某区域在账本里的用量。
-typedef ManagedAreaUsage = ({int files, int measuredBytes, int unmeasured});
+/// 引用受管文件的一个属主：种类 + 属主主键的文本形态（`managed_file_refs.owner_id`，公式见
+/// [ManagedFileOwnerKind.ownerIdSql]）。
+typedef ManagedFileOwner = ({ManagedFileOwnerKind kind, String id});
+
+/// 账本里一条最外层的在盘条目（[ManagedFileLedger.usageEntries]，存储页的明细与总量，
+/// BUG-5818）。
+final class ManagedUsageEntry {
+  /// 见字段。
+  const ManagedUsageEntry({
+    required this.key,
+    required this.areaId,
+    required this.isDir,
+    required this.bytes,
+    required this.owners,
+  });
+
+  /// 条目的键。
+  final ManagedFileKey key;
+
+  /// 所在区域（`StorageArea.id`）。
+  final String areaId;
+
+  /// 目录型条目。
+  final bool isDir;
+
+  /// 整棵树的字节数；null = 还没对账测过（存储页显示「测量中」并唤醒对账）。
+  final int? bytes;
+
+  /// 引用它、或引用它里面登记过的文件的属主（目录的字节已含里面的文件，属主按目录聚合）。
+  final Set<ManagedFileOwner> owners;
+}
+
+/// 一条要核对 / 测量的在册条目（[ManagedFileLedger.checkoutForMeasure]）。
+///
+/// [token] 是**测量令牌**：取条目时 `managed_files.last_verified_at` 的值（从没核对过的
+/// 先盖上本轮的取号时刻）。内容一变，字节就连同 `last_verified_at` 一起清空：属主行写入时
+/// 由库触发器（`managed_file_triggers.dart`「字节失效」），写入原语落盘结束时经
+/// [ManagedContentSink]，回收器删掉目录里的东西时经 [ManagedFileLedger.forgetReclaimed] /
+/// [ManagedFileLedger.recordReclaimFailure]。所以量完写回时令牌对不上 = 量的过程中内容又
+/// 变了，这次结果作废、条目留在待测里（[ManagedFileLedger.recordMeasured]）。
+final class ManagedMeasureTicket {
+  /// 见字段。
+  const ManagedMeasureTicket({
+    required this.key,
+    required this.isDir,
+    required this.live,
+    required this.bytes,
+    required this.token,
+  });
+
+  /// 条目的键。
+  final ManagedFileKey key;
+
+  /// 目录型条目。
+  final bool isDir;
+
+  /// 取条目时的状态是 `live`（否则是 `missing`）。
+  final bool live;
+
+  /// 取条目时账本记的字节；null = 待测。
+  final int? bytes;
+
+  /// 测量令牌（见类文档）。
+  final int token;
+}
 
 /// 属主想登记的一个文件。
 final class _Wanted {
@@ -178,6 +246,85 @@ final class _CollectPathElements implements PathElementMapper {
 
 /// SQLite 一条语句的变量上限之内的分批大小。
 const int _kChunk = 400;
+
+/// 一条在册（不是待删）的账本行，[ManagedFileLedger._inRegister] 读出来的形态。
+final class _RegisterRow {
+  const _RegisterRow(
+    this.key,
+    this.areaId,
+    this.isDir,
+    this.state,
+    this.bytes,
+    this.lastVerifiedAt,
+  );
+
+  final ManagedFileKey key;
+  final String areaId;
+  final bool isDir;
+  final String state;
+  final int? bytes;
+  final int? lastVerifiedAt;
+
+  bool get live => state == ManagedFileState.live.sqlValue;
+}
+
+/// 在册的行与它们之间的「目录罩着」关系（[ManagedFileLedger.usageEntries] 的「最外层」
+/// 口径）。
+///
+/// 「最外层」= 不落在另一条在册的目录型条目里面（目录的字节已含它，不重复计）。判定按每行
+/// 的祖先前缀在目录键集合里等值查：O(行数 × 路径深度)，不在 SQL 里做前缀自连接（那用不上
+/// 索引，是 O(n²)）。
+final class _Register {
+  _Register(this.rows)
+    : _dirs = <ManagedFileKey>{
+        for (final _RegisterRow r in rows)
+          if (r.isDir) r.key,
+      };
+
+  final List<_RegisterRow> rows;
+  final Set<ManagedFileKey> _dirs;
+
+  /// 罩着 [key] 的最外层在册目录（不含 [key] 自己）；没有返回 null。从最短的前缀查起，
+  /// 第一个命中的就是最外层。
+  ManagedFileKey? outermostDirAbove(ManagedFileKey key) {
+    final String rel = key.rel;
+    for (int i = rel.indexOf('/'); i >= 0; i = rel.indexOf('/', i + 1)) {
+      final ManagedFileKey candidate = ManagedFileKey(
+        key.root,
+        rel.substring(0, i),
+      );
+      if (_dirs.contains(candidate)) return candidate;
+    }
+    return null;
+  }
+
+  /// 最外层的在册行。
+  Iterable<_RegisterRow> get topLevel =>
+      rows.where((_RegisterRow r) => outermostDirAbove(r.key) == null);
+
+  /// 里面有登记过、在盘上却待测的条目的最外层目录：里面的文件变了（属主行写入时触发器
+  /// 清了那个文件的字节），目录的整树字节也跟着待测。触发器只清直接引用的条目（按前缀
+  /// 找祖先目录在 SQL 里只能扫全表），罩着它的目录在这里派生。
+  late final Set<ManagedFileKey> staleDirs = <ManagedFileKey>{
+    for (final _RegisterRow r in rows)
+      if (r.live && r.bytes == null)
+        if (outermostDirAbove(r.key) case final ManagedFileKey dir) dir,
+  };
+
+  /// [row] 当前可信的字节：自己待测或在 [staleDirs] 里为 null。
+  int? bytesOf(_RegisterRow row) =>
+      staleDirs.contains(row.key) ? null : row.bytes;
+}
+
+/// 账本会登记的全部区域（`StorageArea.id`）：路径清单上账本列声明的区域，加上属主派生
+/// 目录（[ManagedDerivedDir]）落在的区域。宿主据此知道哪些区域的占用由账本给出（存储页，
+/// BUG-5818），守卫据此核对这些区域都在宿主的受管区域表里。
+Set<String> managedLedgerAreaIds() => <String>{
+  for (final StoredPathColumn column in kStoredPathColumns)
+    ...?column.ledger?.areas,
+  for (final ManagedFileOwnerKind kind in ManagedFileOwnerKind.values)
+    if (kind.derivedDir case final ManagedDerivedDir derived) derived.areaId,
+};
 
 /// 库侧账本（见库文档）。
 final class ManagedFileLedger {
@@ -259,13 +406,16 @@ final class ManagedFileLedger {
     if (add.isEmpty && release.isEmpty) return report;
     await _db.batch((Batch b) {
       for (final (String ownerId, _Wanted w) in add) {
-        // 先保证文件行在、且不是待删（被重新引用的待删文件复活），再登记引用。
+        // 先保证文件行在、且不是待删（被重新引用的待删文件复活），再登记引用。复活的行
+        // 清掉字节与核对时刻：释放之后盘上可能已是别的内容，由下一轮测量补（存储页这时
+        // 显示「测量中」）。
         b.customStatement(
           'INSERT INTO managed_files (root_id, rel_path, area_id, is_dir, state, '
           "state_since, attempts, created_at) VALUES (?, ?, ?, ?, 'live', ?, 0, ?) "
           'ON CONFLICT (root_id, rel_path) DO UPDATE SET '
           "state = 'live', state_since = excluded.state_since, attempts = 0, "
-          "last_error = NULL WHERE managed_files.state = 'pending_delete'",
+          'last_error = NULL, bytes = NULL, last_verified_at = NULL '
+          "WHERE managed_files.state = 'pending_delete'",
           <Object>[
             w.key.root.name,
             w.key.rel,
@@ -303,11 +453,11 @@ final class ManagedFileLedger {
     ManagedLedgerSyncReport report,
   ) async {
     final List<StoredPathColumn> columns = kind.ledgerColumns();
+    final ManagedDerivedDir? derived = kind.derivedDir;
     final TableInfo<Table, Object?> table = kind.ownerTable(_db);
     final String idSql = kind.ownerIdSql(_db, row: 't');
     final String select =
-        'SELECT $idSql AS owner_id, '
-        '${<String>[for (int i = 0; i < columns.length; i++) 't."${columns[i].of(_db).name}" AS c$i'].join(', ')} '
+        'SELECT ${<String>['$idSql AS owner_id', for (int i = 0; i < columns.length; i++) 't."${columns[i].of(_db).name}" AS c$i', if (derived != null) 't."${derived.keyColumn(_db).name}" AS k'].join(', ')} '
         'FROM "${table.actualTableName}" t';
     final Map<String, Map<ManagedFileKey, _Wanted>> out =
         <String, Map<ManagedFileKey, _Wanted>>{};
@@ -321,6 +471,14 @@ final class ManagedFileLedger {
         for (final _Wanted w in _classify(columns[i], value, report)) {
           mine.putIfAbsent(w.key, () => w);
         }
+      }
+      if (derived != null) {
+        final _Wanted? w = _derive(
+          derived,
+          row.readNullable<String>('k'),
+          report,
+        );
+        if (w != null) mine.putIfAbsent(w.key, () => w);
       }
     }
 
@@ -387,6 +545,26 @@ final class ManagedFileLedger {
       );
     }
     return out;
+  }
+
+  /// 派生目录声明 [derived] 上键为 [key] 的目录（空键不派生；区域不在宿主表里只计数）。
+  _Wanted? _derive(
+    ManagedDerivedDir derived,
+    String? key,
+    ManagedLedgerSyncReport report,
+  ) {
+    final String? leaf = key == null ? null : derived.leafOf(key);
+    if (leaf == null) return null;
+    final ManagedArea? area = areas.byId[derived.areaId];
+    if (area == null) {
+      report.outsideArea++;
+      return null;
+    }
+    return _Wanted(
+      ManagedFileKey(area.root, '${area.relativePath}/$leaf'),
+      area.id,
+      true,
+    );
   }
 
   /// [kind] 的现有引用（[ownerIds] 为 null = 全部）。
@@ -485,10 +663,15 @@ final class ManagedFileLedger {
       );
       if (kind == null) continue;
       (owners[kind] ??= <String>{}).add(row.read<String>('owner_id'));
-      final StoredPathColumn? column = _ledgerColumn(
-        kind,
-        row.read<String>('column_name'),
-      );
+      final String columnName = row.read<String>('column_name');
+      final ManagedDerivedDir? derived = kind.derivedDir;
+      if (derived != null) {
+        if (derived.keyColumn(_db).name != columnName) continue;
+        final _Wanted? w = _derive(derived, row.read<String>('value'), report);
+        if (w != null) named.putIfAbsent(w.key, () => w);
+        continue;
+      }
+      final StoredPathColumn? column = _ledgerColumn(kind, columnName);
       if (column == null) continue;
       for (final _Wanted w in _classify(
         column,
@@ -584,12 +767,13 @@ final class ManagedFileLedger {
   );
 
   /// [keys] 里仍被库里**任何**路径列（不只账本列：最近打开的快照、音乐播放记录……都算）
-  /// 指着的文件——回收前的权威核对。目录键还认「有值落在目录里面」。
+  /// 指着的文件——回收前的权威核对。目录键还认「有值落在目录里面」；派生目录
+  /// （[ManagedDerivedDir]）还认「有属主行的键派生出它」。
   Future<Set<ManagedFileKey>> referencedAnywhere(
     Iterable<(ManagedFileKey, bool)> keys,
   ) async {
     final List<(ManagedFileKey, bool)> all = keys.toList(growable: false);
-    final Set<ManagedFileKey> out = <ManagedFileKey>{};
+    final Set<ManagedFileKey> out = await _derivedReferenced(all);
     for (int i = 0; i < all.length; i += 50) {
       final List<(ManagedFileKey, bool)> chunk = all.sublist(
         i,
@@ -598,6 +782,47 @@ final class ManagedFileLedger {
       for (final StoredPathColumn column in kStoredPathColumns) {
         if (out.length == all.length) return out;
         await _referencedIn(column, chunk, out);
+      }
+    }
+    return out;
+  }
+
+  /// [keys] 里是某个属主行按键派生出的目录的那些（派生目录只按目录键核对）。
+  Future<Set<ManagedFileKey>> _derivedReferenced(
+    List<(ManagedFileKey, bool)> keys,
+  ) async {
+    final Set<ManagedFileKey> out = <ManagedFileKey>{};
+    for (final ManagedFileOwnerKind kind in ManagedFileOwnerKind.values) {
+      final ManagedDerivedDir? derived = kind.derivedDir;
+      if (derived == null) continue;
+      final ManagedArea? area = areas.byId[derived.areaId];
+      if (area == null) continue;
+      final String prefix = '${area.relativePath}/';
+      final Set<ManagedFileKey> candidates = <ManagedFileKey>{
+        for (final (ManagedFileKey key, bool isDir) in keys)
+          if (isDir &&
+              !out.contains(key) &&
+              areas.areaOf(key.root, key.rel) == area &&
+              key.rel.startsWith(prefix) &&
+              !key.rel.substring(prefix.length).contains('/'))
+            key,
+      };
+      if (candidates.isEmpty) continue;
+      // 派生不可逆（哈希），按属主表的键整列算一遍：属主表是书级的小表。
+      final String keyColumn = derived.keyColumn(_db).name;
+      final List<QueryRow> rows = await _db
+          .customSelect(
+            'SELECT "$keyColumn" AS k FROM '
+            '"${kind.ownerTable(_db).actualTableName}" WHERE "$keyColumn" != \'\'',
+          )
+          .get();
+      final Set<String> leaves = <String>{
+        for (final QueryRow row in rows)
+          if (derived.leafOf(row.read<String>('k')) case final String leaf)
+            leaf,
+      };
+      for (final ManagedFileKey key in candidates) {
+        if (leaves.contains(key.rel.substring(prefix.length))) out.add(key);
       }
     }
     return out;
@@ -671,14 +896,16 @@ final class ManagedFileLedger {
     }
   }
 
-  /// [keys] 复活为 `live`（回收前核对发现仍被引用）。引用由队列排空 / 对账补登记。
+  /// [keys] 复活为 `live`（回收前核对发现仍被引用）。引用由队列排空 / 对账补登记；字节与
+  /// 核对时刻清掉，由下一轮测量补（释放之后盘上可能已是别的内容）。
   Future<void> revive(Iterable<ManagedFileKey> keys) async {
     final int now = _now();
     await _db.batch((Batch b) {
       for (final ManagedFileKey key in keys) {
         b.customStatement(
           "UPDATE managed_files SET state = 'live', state_since = ?, "
-          'attempts = 0, last_error = NULL WHERE root_id = ? AND rel_path = ? '
+          'attempts = 0, last_error = NULL, bytes = NULL, last_verified_at = NULL '
+          'WHERE root_id = ? AND rel_path = ? '
           "AND state = 'pending_delete'",
           <Object>[now, key.root.name, key.rel],
         );
@@ -722,8 +949,13 @@ final class ManagedFileLedger {
     updateKind: UpdateKind.update,
   );
 
-  /// 回收完成：删掉 [key] 的账本行（仍是待删、仍无引用才删）。
-  Future<void> forgetReclaimed(ManagedFileKey key) => _forgetPending(key);
+  /// 回收完成：删掉 [key] 的账本行（仍是待删、仍无引用才删），并在同一个事务里让罩着它的
+  /// 在册目录型条目的字节失效（[_invalidateBytes]）：回收器删的是目录里面的东西（交回的
+  /// 换下字幕副本、目录里的墓碑）时，目录的整树字节就变了，之后不会再有属主写入替它失效。
+  Future<void> forgetReclaimed(ManagedFileKey key) => _db.transaction(() async {
+    await _forgetPending(key);
+    await _invalidateBytes(key, self: false);
+  });
 
   Future<void> _forgetPending(ManagedFileKey key) => _db.customUpdate(
     'DELETE FROM managed_files WHERE root_id = ? AND rel_path = ? '
@@ -737,27 +969,81 @@ final class ManagedFileLedger {
     updateKind: UpdateKind.delete,
   );
 
-  /// 回收失败（被占用 / 权限）：保持待删，`attempts + 1`、记原因，不原地重试。
+  /// 回收失败（被占用 / 权限）：保持待删，`attempts + 1`、记原因，不原地重试。递归删可能
+  /// 删到一半才失败，罩着它的目录型条目的字节同样失效（见 [forgetReclaimed]）。
   Future<void> recordReclaimFailure(ManagedFileKey key, String error) =>
-      _db.customUpdate(
-        'UPDATE managed_files SET attempts = attempts + 1, last_error = ? '
-        'WHERE root_id = ? AND rel_path = ?',
-        variables: <Variable<Object>>[
-          Variable<String>(error),
-          Variable<String>(key.root.name),
-          Variable<String>(key.rel),
+      _db.transaction(() async {
+        await _db.customUpdate(
+          'UPDATE managed_files SET attempts = attempts + 1, last_error = ? '
+          'WHERE root_id = ? AND rel_path = ?',
+          variables: <Variable<Object>>[
+            Variable<String>(error),
+            Variable<String>(key.root.name),
+            Variable<String>(key.rel),
+          ],
+          updates: <TableInfo<Table, Object?>>{_db.managedFiles},
+          updateKind: UpdateKind.update,
+        );
+        await _invalidateBytes(key, self: false);
+      });
+
+  /// 受管区域里 [path] 的内容刚变过（写入原语落盘 / 删除收尾，经 [ManagedContentSink]）：
+  /// 让它自己、罩着它的在册目录型条目、它里面的在册条目的字节失效——字节与测量令牌一起
+  /// 清空，同属主行写入时的库触发器。量到一半的结果按令牌作废，存储页把它们算作待测、
+  /// 唤醒补量。不是 `fushi-root://` 的路径（不归账本）什么都不做。
+  Future<void> invalidateBytesAt(StoredPath path) async {
+    if (path is! RootedPath) return;
+    await _invalidateBytes(
+      ManagedFileKey(path.root, path.rel),
+      self: true,
+      descendants: true,
+    );
+  }
+
+  /// 清掉 [key] 的祖先目录型在册条目（[self] 时连同 [key] 自己，[descendants] 时连同它
+  /// 里面的在册条目）的字节与测量令牌。已经待测的不改；改了才通知存储页重读。
+  Future<void> _invalidateBytes(
+    ManagedFileKey key, {
+    required bool self,
+    bool descendants = false,
+  }) async {
+    final String rel = key.rel;
+    final List<String> ancestors = <String>[
+      for (int i = rel.indexOf('/'); i >= 0; i = rel.indexOf('/', i + 1))
+        rel.substring(0, i),
+    ];
+    final List<String> conditions = <String>[
+      if (ancestors.isNotEmpty)
+        '(is_dir = 1 AND rel_path IN (${_marks(ancestors.length)}))',
+      if (self) 'rel_path = ?',
+      if (descendants) 'substr(rel_path, 1, ?) = ?',
+    ];
+    if (conditions.isEmpty) return;
+    final int n = await _db.customUpdate(
+      'UPDATE managed_files SET bytes = NULL, last_verified_at = NULL '
+      "WHERE root_id = ? AND state != 'pending_delete' AND "
+      '(bytes IS NOT NULL OR last_verified_at IS NOT NULL) AND '
+      '(${conditions.join(' OR ')})',
+      variables: <Variable<Object>>[
+        Variable<String>(key.root.name),
+        for (final String ancestor in ancestors) Variable<String>(ancestor),
+        if (self) Variable<String>(rel),
+        if (descendants) ...<Variable<Object>>[
+          Variable<int>(rel.length + 1),
+          Variable<String>('$rel/'),
         ],
-        updates: <TableInfo<Table, Object?>>{_db.managedFiles},
-        updateKind: UpdateKind.update,
-      );
+      ],
+    );
+    if (n > 0) _notifyLedgerChanged();
+  }
 
   /// 待删文件在释放之后又被写过（同名覆盖、重新导入到同一目录）：盘上已不是被释放的那份
   /// 内容，这条待删作废——删掉账本行（仍是待删、仍无引用才删），**不删文件**。
   ///
   /// 不用「把释放时刻推到现在」表达新内容：那样下一轮回收时 mtime 已早于新时刻，保护
   /// 只管得住一轮。新内容的属主行落库时经待分类队列重新登记；始终没人认领的按未登记
-  /// 文件处理：图片区域由对账扫描兜底、书的解压目录交孤儿书找回，有声书目录没有兜底
-  /// （`audiobooks/` 只扫回收墓碑）。回收器自己改名出来的墓碑不走这里（按构造就是被
+  /// 文件处理：图片区域与有声书区域由对账扫描（过了孤儿最小年龄）收回、交回收器删，书的
+  /// 解压目录交孤儿书找回。回收器自己改名出来的墓碑不走这里（按构造就是被
   /// 释放的内容，删失败照 [recordReclaimFailure] 留待下一轮）。
   Future<void> abandonSuperseded(ManagedFileKey key) => _forgetPending(key);
 
@@ -778,41 +1064,83 @@ final class ManagedFileLedger {
     return changed;
   }
 
-  /// 有引用的文件（`live` / `missing`），给对账核对磁盘。
-  Future<List<ManagedFileRow>> referencedFiles() =>
-      (_db.select(_db.managedFiles)..where(
-            ($ManagedFilesTable t) =>
-                t.state.isNotValue(ManagedFileState.pendingDelete.sqlValue),
-          ))
-          .get();
-
-  /// 对账结果：[present] 时置 `live`、写 [bytes]（null = 不改）与核对时刻；否则置 `missing`。
-  Future<void> recordVerified(
-    ManagedFileKey key, {
-    required bool present,
-    int? bytes,
+  /// 取一批要核对 / 测量的在册条目（`live` / `missing`），带测量令牌（[ManagedMeasureTicket]）。
+  ///
+  /// [unmeasuredOnly] 为 true 时只取待测的（`bytes` 为 NULL：新登记、复活、属主行写过之后
+  /// 被触发器清空的、`missing` 的；加上里面有待测条目的最外层目录 [_Register.staleDirs]）
+  /// ——存储页每次打开唤醒的就是这一种，平时只有刚变过的几条，不把整个账本重新走盘
+  /// （BUG-5818 复审）。为 false 时取全部（低频对账：核对每条
+  /// 在不在盘上，并兜底重量 Fushi 之外改动过的内容）。
+  ///
+  /// 从没核对过的（`last_verified_at` 为 NULL）先在同一个事务里盖上本轮取号时刻当令牌。
+  Future<List<ManagedMeasureTicket>> checkoutForMeasure({
+    required bool unmeasuredOnly,
   }) {
+    return _db.transaction(() async {
+      await _db.customStatement(
+        'UPDATE managed_files SET last_verified_at = ? WHERE '
+        "state != 'pending_delete' AND last_verified_at IS NULL",
+        <Object>[_now()],
+      );
+      final _Register register = await _inRegister();
+      return <ManagedMeasureTicket>[
+        for (final _RegisterRow row in register.rows)
+          // 令牌在同一个事务里刚盖过，在册行都有。
+          if ((!unmeasuredOnly || register.bytesOf(row) == null) &&
+              row.lastVerifiedAt != null)
+            ManagedMeasureTicket(
+              key: row.key,
+              isDir: row.isDir,
+              live: row.live,
+              bytes: row.bytes,
+              token: row.lastVerifiedAt!,
+            ),
+      ];
+    });
+  }
+
+  /// 写回一条的核对 / 测量结果：[present] 时置 `live`、写测到的 [bytes]（null = 这次没量出来
+  /// （被占用 / 权限），保留原值）；不在盘上置 `missing` 并清掉字节（不占空间，重新出现时
+  /// 重测）。核对时刻记成现在。
+  ///
+  /// 只在令牌还对得上时写（[ManagedMeasureTicket]）：量的过程中属主行被写过（触发器清了
+  /// 字节与令牌）、条目被释放 / 改名墓碑，这次结果都作废。结果和账本原样相同时不写（不
+  /// 触发表更新，存储页不会因此重读）。返回是否写了库。
+  Future<bool> recordMeasured(
+    ManagedMeasureTicket ticket, {
+    required bool present,
+    required int? bytes,
+  }) async {
+    final bool changed = present
+        ? !ticket.live || (bytes != null && bytes != ticket.bytes)
+        : ticket.live || ticket.bytes != null;
+    if (!changed) return false;
     final int now = _now();
     final ManagedFileState state = present
         ? ManagedFileState.live
         : ManagedFileState.missing;
-    return _db.customUpdate(
+    final int n = await _db.customUpdate(
       'UPDATE managed_files SET state = ?, '
       'state_since = CASE WHEN state = ? THEN state_since ELSE ? END, '
-      'bytes = COALESCE(?, bytes), last_verified_at = ? '
-      "WHERE root_id = ? AND rel_path = ? AND state != 'pending_delete'",
+      'bytes = CASE WHEN ? THEN COALESCE(?, bytes) ELSE NULL END, '
+      'last_verified_at = ? '
+      'WHERE root_id = ? AND rel_path = ? '
+      "AND state != 'pending_delete' AND last_verified_at IS ?",
       variables: <Variable<Object>>[
         Variable<String>(state.sqlValue),
         Variable<String>(state.sqlValue),
         Variable<int>(now),
+        Variable<bool>(present),
         Variable<int>(bytes),
         Variable<int>(now),
-        Variable<String>(key.root.name),
-        Variable<String>(key.rel),
+        Variable<String>(ticket.key.root.name),
+        Variable<String>(ticket.key.rel),
+        Variable<int>(ticket.token),
       ],
       updates: <TableInfo<Table, Object?>>{_db.managedFiles},
       updateKind: UpdateKind.update,
     );
+    return n > 0;
   }
 
   /// 磁盘上有、账本里没有的孤儿文件登记为待删（对账扫区域发现的）：回收器删之前照样做
@@ -842,6 +1170,21 @@ final class ManagedFileLedger {
     _notifyLedgerChanged();
   }
 
+  /// 把账本会登记的区域里一个**没登记**的路径交给回收器删（导入失败留下的持久目录、用户
+  /// 丢弃的孤儿书目录）：以待删入账，回收器删之前照样做 [referencedAnywhere] 核对。受管
+  /// 区域里的删除只有回收器一家（BUG-5825），别处不直接递归删。已在账本里的键不动（它有
+  /// 自己的引用 / 待删状态）。[path] 不在账本会登记的区域里返回 false：不归账本，调用方
+  /// 自行处置。
+  Future<bool> discard(StoredPath path, {required bool isDir}) async {
+    if (path is! RootedPath) return false;
+    final ManagedArea? area = areas.areaOf(path.root, path.rel);
+    if (area == null || !managedLedgerAreaIds().contains(area.id)) return false;
+    await adoptOrphans(<(ManagedFileKey, String)>[
+      (ManagedFileKey(path.root, path.rel), area.id),
+    ], isDir: isDir);
+    return true;
+  }
+
   /// 账本里已知的 [root] 下、以 [relPrefix] 开头的键（对账扫区域时比对用）。
   Future<Set<String>> knownRels(StorageRootId root, String relPrefix) async {
     final List<QueryRow> rows = await _db
@@ -860,26 +1203,77 @@ final class ManagedFileLedger {
     };
   }
 
-  /// 各区域在账本里的用量（存储页的快速总量；`unmeasured` = 还没对账测过大小的条数）。
-  Future<Map<String, ManagedAreaUsage>> usageByArea() async {
+  /// 最外层的在盘条目与它们的属主（存储页受管区域的明细与总量，BUG-5818）。「最外层」=
+  /// 不落在另一条在册目录型条目里面（目录的字节已含它，不重复计）；只取 `live`（`missing`
+  /// 不在盘上，不占空间）；落在目录型条目里的文件的引用并到罩着它的最外层目录上。
+  ///
+  /// 两张表各顺序读一遍，归并在内存里做（见 [_Register]）：存储页每次扫描都读它，对账
+  /// 也在同一条连接上，查询不能随条目数平方增长。
+  Future<List<ManagedUsageEntry>> usageEntries() async {
+    final _Register register = await _inRegister();
+    final Map<ManagedFileKey, ManagedUsageEntry> out =
+        <ManagedFileKey, ManagedUsageEntry>{
+          for (final _RegisterRow row in register.topLevel)
+            if (row.live)
+              row.key: ManagedUsageEntry(
+                key: row.key,
+                areaId: row.areaId,
+                isDir: row.isDir,
+                bytes: register.bytesOf(row),
+                owners: <ManagedFileOwner>{},
+              ),
+        };
+    if (out.isEmpty) return const <ManagedUsageEntry>[];
+    final List<QueryRow> refs = await _db
+        .customSelect(
+          'SELECT root_id, rel_path, owner_kind, owner_id FROM managed_file_refs',
+          readsFrom: <ResultSetImplementation<dynamic, dynamic>>{
+            _db.managedFileRefs,
+          },
+        )
+        .get();
+    for (final QueryRow ref in refs) {
+      final StorageRootId? root = _rootOf(ref.read<String>('root_id'));
+      final ManagedFileOwnerKind? kind = ManagedFileOwnerKind.fromSql(
+        ref.read<String>('owner_kind'),
+      );
+      if (root == null || kind == null) continue;
+      final ManagedFileKey key = ManagedFileKey(
+        root,
+        ref.read<String>('rel_path'),
+      );
+      final ManagedUsageEntry? entry =
+          out[register.outermostDirAbove(key) ?? key];
+      entry?.owners.add((kind: kind, id: ref.read<String>('owner_id')));
+    }
+    return out.values.toList(growable: false);
+  }
+
+  /// 在册（不是待删）的全部行，按键排好（输出顺序稳定）。
+  Future<_Register> _inRegister() async {
     final List<QueryRow> rows = await _db
         .customSelect(
-          'SELECT area_id, COUNT(*) AS n, COALESCE(SUM(bytes), 0) AS b, '
-          'SUM(CASE WHEN bytes IS NULL THEN 1 ELSE 0 END) AS u '
-          "FROM managed_files WHERE state != 'pending_delete' GROUP BY area_id",
+          'SELECT root_id, rel_path, area_id, is_dir, state, bytes, '
+          'last_verified_at FROM '
+          "managed_files WHERE state != 'pending_delete' "
+          'ORDER BY root_id, rel_path',
           readsFrom: <ResultSetImplementation<dynamic, dynamic>>{
             _db.managedFiles,
           },
         )
         .get();
-    return <String, ManagedAreaUsage>{
+    return _Register(<_RegisterRow>[
       for (final QueryRow row in rows)
-        row.read<String>('area_id'): (
-          files: row.read<int>('n'),
-          measuredBytes: row.read<int>('b'),
-          unmeasured: row.read<int>('u'),
-        ),
-    };
+        if (_rootOf(row.read<String>('root_id')) case final StorageRootId root)
+          _RegisterRow(
+            ManagedFileKey(root, row.read<String>('rel_path')),
+            row.read<String>('area_id'),
+            row.read<int>('is_dir') == 1,
+            row.read<String>('state'),
+            row.readNullable<int>('bytes'),
+            row.readNullable<int>('last_verified_at'),
+          ),
+    ]);
   }
 
   void _notifyLedgerChanged() => _db.notifyUpdates(<TableUpdate>{
@@ -967,3 +1361,34 @@ Future<int> managedFilesPendingDeleteCount(FushiDatabase db) async =>
             )
             .getSingle())
         .read<int>('n');
+
+/// 受管区域里内容变动的上报口：往账本覆盖的目录里写 / 删东西的原语（有声书持久目录的
+/// `AudiobookStorage.syncAudioFiles` / `persistFileWithProgress` / `adoptFile`）落盘结束时
+/// （成功或撤回）按落点上报一次，账本让罩着它的条目字节失效
+/// （[ManagedFileLedger.invalidateBytesAt]）。
+///
+/// 起因（BUG-5818 第三轮复审）：账本字节原先只靠属主行写入的库触发器失效，前提是调用方
+/// 「先落盘、再写属主行」。换音频的被换下旧音频、换字幕的旧副本都是写库**之后**才删的，
+/// 撤回也不会再写属主行：这期间量出的整树字节按令牌照样写得回去，之后再没人让它失效。
+/// 失效改由写入原语自己按落点做，不依赖调用方的写入顺序；原语的签名要求这个口子（守卫
+/// `fushi/test/storage/managed_area_single_deleter_guard_test.dart`），回收器删目录里的
+/// 东西时由 [ManagedFileLedger.forgetReclaimed] / [ManagedFileLedger.recordReclaimFailure]
+/// 在同一个事务里失效。
+abstract interface class ManagedContentSink {
+  /// [path]（本机绝对路径）的内容刚变过。
+  Future<void> contentChanged(String path);
+}
+
+/// 宿主的 [ManagedContentSink]：按本 isolate 的根注册表把路径换成逻辑路径，交账本失效。
+final class ManagedLedgerContentSink implements ManagedContentSink {
+  /// [db] 是宿主当前这一代库。
+  const ManagedLedgerContentSink(this._db);
+
+  final FushiDatabase _db;
+
+  @override
+  Future<void> contentChanged(String path) => ManagedFileLedger(
+    _db,
+    rootRegistry.hostRoots.managedAreas,
+  ).invalidateBytesAt(rootRegistry.toStored(path));
+}

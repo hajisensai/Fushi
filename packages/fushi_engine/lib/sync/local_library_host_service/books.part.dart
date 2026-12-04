@@ -437,18 +437,9 @@ final class LocalBookLibraryHost extends _LibraryHostModule
       final EpubBookRow? row = _findBookByTitleOrKey(rows, title);
       if (row == null) return; // 幂等：不存在则静默跳过
 
-      // 字幕书的 uid 住在即将被级联删掉的 srt_books 行上：删行前先取，DB 行外的清理
-      // （[_cleanupBookOnDisk]）放到删行**成功之后**——先删有声书持久目录 / override
-      // 封面、再删行失败，书留着而它的有声书副本已经没了。按单一身份取这本书名下的
-      // **全部**字幕书行（v183 I1；配对行与生成正文的独立字幕书可能同时在），与 app 侧
-      // 删书同一入口。
-      final List<String> srtUids = <String>[
-        for (final SrtBookRow srt in await loadSrtBookRowsForBody(
-          _db,
-          row.bookKey,
-        ))
-          srt.uid,
-      ];
+      // DB 行外的清理（[_cleanupBookOnDisk]：override 书名与封面）放到删行**成功之后**——
+      // 先清再删行失败，书留着而它的封面已经没了。解压目录、有声书 / 配对字幕书持久目录
+      // 是这些行的受管文件，删行触发器释放引用、由回收器删（BUG-5825）。
 
       // DB 事务：删除 EpubBooks 行及其所有关联行（readerPositions / bookmarks /
       // srtBooks / audioCues / audiobooks）。见 HBK-AUDIT-041。
@@ -457,7 +448,7 @@ final class LocalBookLibraryHost extends _LibraryHostModule
         row.bookKey,
         tombstone: true,
       );
-      if (deleted > 0) await _cleanupBookOnDisk?.call(row, srtUids);
+      if (deleted > 0) await _cleanupBookOnDisk?.call(row);
       // BUG-2945：再记同步删除墓碑。上面的 tombstone 只防旧备份复活，其它设备
       // 拉 /api/tombstones 读的是 sync_deletion_tombstones——host 不写，「从所有
       // 设备删除」就只删掉了发起端与 host 两份。
@@ -469,13 +460,8 @@ final class LocalBookLibraryHost extends _LibraryHostModule
         );
       }
 
-      // extractDir 磁盘目录：DB 删除后再清理（与 reader_fushi_source 同顺序）。
-      if (rootRegistry.localPathOrEmpty(row.extractDir).isNotEmpty) {
-        final Directory dir = Directory(
-          rootRegistry.localPathOrEmpty(row.extractDir),
-        );
-        if (await dir.exists()) await dir.delete(recursive: true);
-      }
+      // 解压目录是这一行的受管文件：删行触发器已释放引用，由唯一回收器
+      // `ManagedFileKeeper` 删（BUG-5825），这里不碰磁盘。
     });
   }
 

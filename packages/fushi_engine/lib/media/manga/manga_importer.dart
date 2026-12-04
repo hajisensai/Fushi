@@ -795,11 +795,16 @@ class MangaImporter {
           engineLog.log('MangaImporter.rollbackDelete', rollbackError, stack);
         }
       }
-      for (final String? own in <String?>[placedDir, stagedDir]) {
-        if (own == null) continue;
+      // 行已插成的：上面删掉那一行，账本把落位的书目录交给回收器（受管区域只有回收器
+      // 删，BUG-5825），这里不删第二遍。
+      for (final (String? own, WriteResidueKind kind)
+          in <(String?, WriteResidueKind)>[
+            if (inserted == null) (placedDir, WriteResidueKind.uncommitted),
+            (stagedDir, WriteResidueKind.staging),
+          ]) {
+        if (own == null || (inserted != null && own == placedDir)) continue;
         try {
-          final Directory dir = Directory(own);
-          if (dir.existsSync()) dir.deleteSync(recursive: true);
+          deleteWriteResidueSync(Directory(own), kind);
         } catch (cleanupError, stack) {
           engineLog.log('MangaImporter.rollbackDir', cleanupError, stack);
         }
@@ -855,8 +860,7 @@ class MangaImporter {
       return target.bookKey;
     } catch (_) {
       try {
-        final Directory dir = Directory(staged);
-        if (dir.existsSync()) dir.deleteSync(recursive: true);
+        deleteWriteResidueSync(Directory(staged), WriteResidueKind.staging);
       } catch (cleanupError, stack) {
         engineLog.log('MangaImporter.rebuildInPlace', cleanupError, stack);
       }

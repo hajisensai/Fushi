@@ -150,7 +150,10 @@ class AdminApi {
   /// 存储占用（`GET /api/admin/storage/usage`）：与 app 同一个扫描器、同一种占用快照，
   /// 一个进程一份（见 server_storage_usage.dart）。
   late final StorageUsageSnapshotService storageUsage =
-      serverStorageUsageService(ctx.paths);
+      serverStorageUsageService(
+        ctx.paths,
+        ledger: ctx.managedFiles?.storageView,
+      );
 
   /// 整机备份端点（`/api/admin/backups*`，见 admin_backups.dart）。
   late final AdminBackups backups = AdminBackups(ctx);

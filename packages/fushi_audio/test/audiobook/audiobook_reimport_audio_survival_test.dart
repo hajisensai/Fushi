@@ -2,6 +2,8 @@ import 'dart:io';
 
 import 'package:drift/native.dart';
 import 'package:test/test.dart';
+
+import 'managed_content_sink_fake.dart';
 import 'package:fushi_audio/src/audiobook/audiobook_health.dart';
 import 'package:fushi_audio/src/audiobook/audiobook_model.dart';
 import 'package:fushi_audio/src/audiobook/audiobook_position_rebase.dart';
@@ -66,6 +68,7 @@ void main() {
       final File a = writeSource('01.mp3', 'AAA');
 
       final List<String> got = await AudiobookStorage.syncAudioFiles(
+        contentSink: testContentSink,
         dir,
         <String>[a.path],
       );
@@ -86,6 +89,7 @@ void main() {
     () async {
       final Directory dir = persistDir();
       final List<String> first = await AudiobookStorage.syncAudioFiles(
+        contentSink: testContentSink,
         dir,
         <String>[
           writeSource('01.mp3', 'AAA').path,
@@ -96,6 +100,7 @@ void main() {
       // 「沿用现有音频」= 把落地后的路径原样喂回来。旧的两步写法在这里会先把它们
       // 删掉，再去读已不存在的文件而抛 FileSystemException。
       final List<String> again = await AudiobookStorage.syncAudioFiles(
+        contentSink: testContentSink,
         dir,
         first,
       );
@@ -115,6 +120,7 @@ void main() {
     () async {
       final Directory dir = persistDir();
       final List<String> first = await AudiobookStorage.syncAudioFiles(
+        contentSink: testContentSink,
         dir,
         <String>[
           writeSource('01.mp3', 'AAA').path,
@@ -125,6 +131,7 @@ void main() {
 
       // 混合：留下第一个，把第二个换掉。三种情况（全换/全留/混合）同一条路径。
       final List<String> mixed = await AudiobookStorage.syncAudioFiles(
+        contentSink: testContentSink,
         dir,
         <String>[first.first, fresh.path],
       );

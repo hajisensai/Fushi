@@ -15,9 +15,17 @@
 ///   不删文件：盘上已不是被释放的那份）；删不掉（被占用 / 权限）保持待删、
 ///   `attempts + 1`、记原因，**不原地重试**——等下一次有新回收工作的唤醒或下次启动。
 /// - **对账**（低频）：先排空队列，再按全部属主行重建引用（恢复备份后的首轮对账就是它）、
-///   没引用的行置待删、核对磁盘（置 `missing` / 补 `bytes`）、扫「只放账本文件」的目录
-///   （[ManagedSweep]）把没登记的孤儿 / 残留墓碑交给回收器（取代旧的 `gcOrphanCovers` /
-///   附加图目录扫描）。
+///   没引用的行置待删、核对磁盘（置 `missing` / 全部重新量 `bytes`，兜底 Fushi 之外的改动）、
+///   扫「只放账本文件」的目录（[ManagedSweep]）把没登记的孤儿 / 残留墓碑交给回收器（取代
+///   旧的 `gcOrphanCovers` / 附加图目录扫描）。
+/// - **测量**：账本字节由改动方失效，三条路：属主行一写，库触发器清掉它引用的条目的字节
+///   （`managed_file_triggers.dart`）；往受管目录里写 / 删的原语落盘结束时经
+///   [ManagedContentSink] 按落点失效（不靠调用方「先落盘、再写属主行」的顺序）；回收器删掉
+///   目录里的东西时在同一个事务里让罩着它的目录失效（[ManagedFileLedger.forgetReclaimed]）。
+///   存储页打开时 [requestMeasure] 只补量待测的条目（BUG-5818 复审）。量不出来（判类型之后
+///   被删、读不了）给 null、保留原值，不记成 0。测量不占回收 / 排空的串行锁：结果按测量令牌写回
+///   （[ManagedMeasureTicket]），量的过程中内容又变了、条目被释放 / 改名，写回自动作废。
+///   一批条目在同一个后台 isolate 里量（分块，停机时最多等一块）。
 ///
 /// 目录回收先在库事务里把目录改名成墓碑（`<rel>.fushi-reclaim-<ms>`）并把账本行改记成
 /// 墓碑名，事务外再递归删：大目录不在事务里删，中途崩溃账本也记着墓碑、下次接着删。
@@ -32,6 +40,7 @@ import 'package:path/path.dart' as p;
 
 import 'package:fushi_engine/foundation/engine_log.dart';
 import 'package:fushi_engine/foundation/engine_platform_hooks.dart';
+import 'package:fushi_engine/storage/storage_ledger_view.dart';
 import 'package:fushi_engine/storage/storage_tree_walk.dart';
 
 /// 对账扫描收什么。
@@ -39,10 +48,17 @@ enum ManagedSweepKind {
   /// 目录只放账本文件：没登记的图片文件（非递归、只认图片扩展名）是孤儿。
   images,
 
-  /// 目录里放着账本管的目录（书的解压目录、有声书目录），没登记的目录**不**一定是孤儿
+  /// 目录里放着账本管的目录（书的解压目录），没登记的目录**不**一定是孤儿
   /// （见 [kEngineManagedSweeps]），只收回收器自己留下的墓碑（`*.fushi-reclaim-*`：
   /// 改名后、递归删完前进程被杀，账本行又随库事务回滚丢了的那种）。
   reclaimTombstones,
+
+  /// 目录的直接子项全由账本认领（有声书区域：每本书的持久目录按书键派生登记，BUG-5825）：
+  /// 既不是账本键、里面也没有账本键的直接子项（文件或目录，含回收墓碑）是孤儿——导入
+  /// 失败没落库的持久目录、被同名覆盖作废（`abandonSuperseded`）后再没人认领的目录。
+  /// 点开头的是导入暂存（`.staging`），不收；目录按整棵树里最新的修改时间判年龄（导入
+  /// 往子目录里慢慢写时不会被当成旧孤儿）。
+  unregisteredEntries,
 }
 
 /// 对账时扫描的目录：区域 [areaId] 下的 [subdir]（空串 = 区域本身），按 [kind] 收孤儿。
@@ -68,11 +84,11 @@ final class ManagedSweep {
 ///
 /// - 视频封面目录顶层（各书封面）与合集封面、附加图、条目附加图三个子目录只放账本文件，
 ///   没登记的图片是孤儿。
-/// - 书的解压目录区域、有声书区域只收回收墓碑，**不**把没登记的目录当孤儿：
-///   `fushi_books/` 里没人引用的书目录是「孤儿书找回」（app `orphan_book_recovery.dart`）
-///   列给用户找回的数据，自动删掉就毁了这项功能；`audiobooks/` 的目录有的只由书键哈希
-///   派生地认领（`AudiobookStorage.persistDirPathUnder`，存储页 `storage_owners.dart`），
-///   不全在路径列里。这两个区域的「属主写下又删掉」靠待分类队列入账，不靠扫盘。
+/// - 书的解压目录区域只收回收墓碑，**不**把没登记的目录当孤儿：`fushi_books/` 里没人
+///   引用的书目录是「孤儿书找回」（app `orphan_book_recovery.dart`）列给用户找回的数据，
+///   自动删掉就毁了这项功能；它的「属主写下又删掉」靠待分类队列入账，不靠扫盘。
+/// - 有声书区域的直接子项全由账本认领（持久目录按书键派生登记、同步来的明文目录在
+///   `audio_root` 上），没登记的就是孤儿（[ManagedSweepKind.unregisteredEntries]，BUG-5825）。
 /// - 字幕目录不扫：外挂字幕副本池里不是每一份都由路径列引用（见 `VideoStorage` 类文档）。
 const List<ManagedSweep> kEngineManagedSweeps = <ManagedSweep>[
   ManagedSweep('video_covers'),
@@ -80,11 +96,18 @@ const List<ManagedSweep> kEngineManagedSweeps = <ManagedSweep>[
   ManagedSweep('video_covers', subdir: 'images'),
   ManagedSweep('video_covers', subdir: 'items'),
   ManagedSweep('epub_books', kind: ManagedSweepKind.reclaimTombstones),
-  ManagedSweep('audiobooks', kind: ManagedSweepKind.reclaimTombstones),
+  ManagedSweep(
+    kAudiobookPersistArea,
+    kind: ManagedSweepKind.unregisteredEntries,
+  ),
 ];
 
 /// 回收器一页的条数（一页一个持写锁的事务：页小一点，前台写库等锁的时间就短）。
 const int _kReclaimPage = 50;
+
+/// 测量一块的条数：一块在一个后台 isolate 里量完；停机（[ManagedFileKeeper.stop]）最多
+/// 等一块。
+const int _kMeasureChunk = 64;
 
 /// 孤儿扫描只认的扩展名（封面 / 附加图）。
 const Set<String> _kSweepExtensions = <String>{
@@ -218,22 +241,25 @@ final class ManagedFileKeeper {
     _reconcileTimer = Timer(firstReconcileAfter, _reconcileTick);
   }
 
-  /// 停止（宿主关库前）。进行中的一轮跑完才返回。
+  /// 停止（宿主关库前）。进行中的一轮（含测量的当前一块）跑完才返回。
   Future<void> stop() async {
     _stopped = true;
     _debounceTimer?.cancel();
     _reconcileTimer?.cancel();
     await _updates?.cancel();
     _updates = null;
-    await _running;
+    while (_running != null || _measures.isNotEmpty) {
+      await Future.wait(<Future<void>>[
+        if (_running case final Future<void> running) running,
+        ..._measures,
+      ]);
+    }
   }
 
   void _reconcileTick() {
     if (_stopped) return;
     unawaited(
-      _serialized(() async {
-        await _reconcileUnlocked();
-      }).whenComplete(() {
+      _reconcile().whenComplete(() {
         if (!_stopped) _reconcileTimer = Timer(reconcileEvery, _reconcileTick);
       }),
     );
@@ -253,14 +279,34 @@ final class ManagedFileKeeper {
   /// 能补上。
   Future<void> runPass() => _serialized(_passUnlocked);
 
-  /// 立刻对账一次（含随后的回收）。
-  Future<ManagedReconcileReport> reconcile() async {
-    late ManagedReconcileReport report;
-    await _serialized(() async {
-      report = await _reconcileUnlocked();
-    });
-    return report;
+  Future<bool>? _measuring;
+
+  /// 进行中的测量（[stop] 等它们的当前一块跑完）。
+  final Set<Future<void>> _measures = <Future<void>>{};
+
+  /// 存储页要账本字节时唤醒一轮测量：只补量待测的条目（字节为空：新登记、复活、属主行
+  /// 写过之后被触发器清空的，加上里面有待测条目的目录），不把整个账本重新走盘
+  /// （BUG-5818 复审）。账本字节「沿用到属主行变动为止」。
+  ///
+  /// 返回这一轮是否改了账本。已有一轮在跑就共用它的结果；没起（未 [start]）或已停返回
+  /// false。不占回收 / 排空的串行锁（见库文档「测量」）。
+  Future<bool> requestMeasure() {
+    if (_updates == null || _stopped) return Future<bool>.value(false);
+    return _measuring ??= () async {
+      try {
+        return (await _measure(unmeasuredOnly: true)).wrote;
+      } finally {
+        _measuring = null;
+      }
+    }();
   }
+
+  /// 存储页的账本快照（[readStorageLedgerView]），测量口是本回收器的 [requestMeasure]。
+  Future<StorageLedgerView> storageView() =>
+      readStorageLedgerView(_ledger, requestMeasure: requestMeasure);
+
+  /// 立刻对账一次（含随后的回收）。
+  Future<ManagedReconcileReport> reconcile() => _reconcile();
 
   /// 同一时刻只跑一轮；跑的时候来的唤醒合并成跑完后的再一轮。
   Future<void> _serialized(Future<void> Function() body) async {
@@ -419,9 +465,8 @@ final class ManagedFileKeeper {
         // 释放之后又被写过（同名覆盖、重新导入到同一目录）：盘上已不是被释放的那份内容，
         // 这条待删作废——删账本行、不删文件。释放时刻不改写（改写成「现在」只挡得住一轮：
         // 下一轮 mtime 就早于新时刻、照删不误）。新内容的属主行落库时经待分类队列重新
-        // 登记；始终没人认领的就是未登记文件：图片区域由对账扫描（过了 [orphanMinAge]）
-        // 兜底，书的解压目录交给孤儿书找回；有声书目录**没有**兜底（`audiobooks/` 只扫
-        // 墓碑，见 [kEngineManagedSweeps]；持久目录全部入账后才能改扫未登记目录，BUG-5825）。
+        // 登记；始终没人认领的就是未登记文件：图片区域与有声书区域由对账扫描（过了
+        // [orphanMinAge]）兜底收回，书的解压目录交给孤儿书找回（见 [kEngineManagedSweeps]）。
         await _ledger.abandonSuperseded(key);
         report.superseded++;
         return;
@@ -469,46 +514,107 @@ final class ManagedFileKeeper {
     }
   }
 
-  Future<ManagedReconcileReport> _reconcileUnlocked() async {
+  /// 对账：登记与释放、全量核对测量、孤儿扫描与回收。前后两段在串行锁里，中间的测量
+  /// 不占锁（见库文档「测量」）。
+  Future<ManagedReconcileReport> _reconcile() async {
     final ManagedReconcileReport report = ManagedReconcileReport();
-    await _ledger.drainIntake();
-    report.sync = await _ledger.syncAll();
-    report.released = await _ledger.releaseUnreferenced();
-    for (final ManagedFileRow row in await _ledger.referencedFiles()) {
-      if (_stopped) return report;
-      final ManagedFileKey? key = _keyOf(row);
-      if (key == null) continue;
-      final String? path = rootRegistry.tryResolve(key.stored);
-      if (path == null) continue;
-      final FileSystemEntityType type = await FileSystemEntity.type(
-        path,
-        followLinks: false,
-      );
-      final bool present = type != FileSystemEntityType.notFound;
-      if (!present) report.missing++;
-      final int? bytes = present && row.bytes == null
-          ? await _sizeOf(path, type)
-          : null;
-      final bool stateChanged =
-          row.state !=
-          (present ? ManagedFileState.live : ManagedFileState.missing).sqlValue;
-      if (stateChanged || bytes != null || row.lastVerifiedAt == null) {
-        await _ledger.recordVerified(key, present: present, bytes: bytes);
-      }
-    }
-    report.orphans = await _sweepOrphans();
-    report.reclaim = await _reclaimUnlocked();
+    await _serialized(() async {
+      await _ledger.drainIntake();
+      report.sync = await _ledger.syncAll();
+      report.released = await _ledger.releaseUnreferenced();
+    });
+    if (_stopped) return report;
+    final ({bool wrote, int missing, bool stopped}) verified = await _measure(
+      unmeasuredOnly: false,
+    );
+    report.missing = verified.missing;
+    if (verified.stopped || _stopped) return report;
+    await _serialized(() async {
+      report.orphans = await _sweepOrphans();
+      report.reclaim = await _reclaimUnlocked();
+    });
     return report;
   }
 
-  static Future<int?> _sizeOf(String path, FileSystemEntityType type) async {
+  /// 一轮核对测量（[unmeasuredOnly] 见 [ManagedFileLedger.checkoutForMeasure]）：在不在
+  /// 盘上（置 `live` / `missing`），在盘上的量整树字节（文件取长度，目录走一遍树），一块
+  /// 条目在一个后台 isolate 里量完。按测量令牌写回，结果和账本相同的不写、不触发表更新。
+  Future<({bool wrote, int missing, bool stopped})> _measure({
+    required bool unmeasuredOnly,
+  }) {
+    final Future<({bool wrote, int missing, bool stopped})> run =
+        _measureUntracked(unmeasuredOnly: unmeasuredOnly);
+    final Future<void> tracked = run.then<void>((_) {});
+    _measures.add(tracked);
+    return run.whenComplete(() => _measures.remove(tracked));
+  }
+
+  Future<({bool wrote, int missing, bool stopped})> _measureUntracked({
+    required bool unmeasuredOnly,
+  }) async {
+    bool wrote = false;
+    int missing = 0;
     try {
-      if (type == FileSystemEntityType.file) return await File(path).length();
-      if (type != FileSystemEntityType.directory) return null;
-      return await measureTreeBytes(path);
-    } on FileSystemException {
-      return null;
+      final List<ManagedMeasureTicket> tickets = await _ledger
+          .checkoutForMeasure(unmeasuredOnly: unmeasuredOnly);
+      for (int i = 0; i < tickets.length; i += _kMeasureChunk) {
+        if (_stopped) return (wrote: wrote, missing: missing, stopped: true);
+        final List<ManagedMeasureTicket> chunk = tickets.sublist(
+          i,
+          i + _kMeasureChunk > tickets.length
+              ? tickets.length
+              : i + _kMeasureChunk,
+        );
+        final List<ManagedMeasureTicket> absent = <ManagedMeasureTicket>[];
+        final List<(ManagedMeasureTicket, String)> sized =
+            <(ManagedMeasureTicket, String)>[];
+        final List<ManagedMeasureTicket> unsized = <ManagedMeasureTicket>[];
+        for (final ManagedMeasureTicket ticket in chunk) {
+          final String? path = rootRegistry.tryResolve(ticket.key.stored);
+          if (path == null) continue;
+          switch (await FileSystemEntity.type(path, followLinks: false)) {
+            case FileSystemEntityType.notFound:
+              absent.add(ticket);
+            case FileSystemEntityType.file || FileSystemEntityType.directory:
+              sized.add((ticket, path));
+            default:
+              // 符号链接等：在盘上，但不量（不跟随链接）。
+              unsized.add(ticket);
+          }
+        }
+        // null = 这次没量出来（判类型之后被删 / 挪走、树里有读不了的项）：原样交给
+        // recordMeasured，保留原值，不记成 0 字节。
+        final List<int?> bytes = await measureTreesBytes(<String>[
+          for (final (ManagedMeasureTicket _, String path) in sized) path,
+        ]);
+        if (_stopped) return (wrote: wrote, missing: missing, stopped: true);
+        missing += absent.length;
+        for (final ManagedMeasureTicket ticket in absent) {
+          wrote |= await _ledger.recordMeasured(
+            ticket,
+            present: false,
+            bytes: null,
+          );
+        }
+        for (final ManagedMeasureTicket ticket in unsized) {
+          wrote |= await _ledger.recordMeasured(
+            ticket,
+            present: true,
+            bytes: null,
+          );
+        }
+        for (int j = 0; j < sized.length; j++) {
+          wrote |= await _ledger.recordMeasured(
+            sized[j].$1,
+            present: true,
+            bytes: bytes[j],
+          );
+        }
+      }
+    } catch (e, stack) {
+      engineLog.log('managedFiles.measure', e, stack);
     }
+    return (wrote: wrote, missing: missing, stopped: false);
   }
 
   Future<int> _sweepOrphans() async {
@@ -527,42 +633,92 @@ final class ManagedFileKeeper {
       final Directory dir = Directory(dirPath);
       if (!await dir.exists()) continue;
       final Set<String> known = await _ledger.knownRels(area.root, '$baseRel/');
-      final List<(ManagedFileKey, String)> orphans =
+      // 账本键所在的直接子项（键本身是直接子项，或在某个直接子项里面）。
+      final Set<String> claimedChildren = <String>{
+        for (final String rel in known)
+          '$baseRel/${rel.substring(baseRel.length + 1).split('/').first}',
+      };
+      final List<(ManagedFileKey, String)> orphanFiles =
           <(ManagedFileKey, String)>[];
-      final bool tombstones = sweep.kind == ManagedSweepKind.reclaimTombstones;
+      final List<(ManagedFileKey, String)> orphanDirs =
+          <(ManagedFileKey, String)>[];
       try {
         await for (final FileSystemEntity e in dir.list(followLinks: false)) {
           final String name = p.basename(e.path);
-          if (tombstones) {
-            if (e is! Directory ||
-                !name.contains(kManagedReclaimTombstoneMarker)) {
-              continue;
-            }
-          } else {
-            if (e is! File) continue;
-            final String lower = name.toLowerCase();
-            if (!_kSweepExtensions.contains(p.extension(lower)) ||
-                lower.contains('.tmp.') ||
-                lower.contains('.fushi-scrape-cleanup')) {
-              continue;
-            }
-          }
           final String rel = '$baseRel/$name';
-          if (known.contains(rel)) continue;
-          final FileStat stat = await e.stat();
-          if (stat.modified.millisecondsSinceEpoch > cutoff) continue;
-          orphans.add((ManagedFileKey(area.root, rel), area.id));
+          switch (sweep.kind) {
+            case ManagedSweepKind.images:
+              if (e is! File) continue;
+              final String lower = name.toLowerCase();
+              if (!_kSweepExtensions.contains(p.extension(lower)) ||
+                  lower.contains('.tmp.') ||
+                  lower.contains('.fushi-scrape-cleanup') ||
+                  known.contains(rel)) {
+                continue;
+              }
+              final FileStat stat = await e.stat();
+              if (stat.modified.millisecondsSinceEpoch > cutoff) continue;
+              orphanFiles.add((ManagedFileKey(area.root, rel), area.id));
+            case ManagedSweepKind.reclaimTombstones:
+              if (e is! Directory ||
+                  !name.contains(kManagedReclaimTombstoneMarker) ||
+                  known.contains(rel)) {
+                continue;
+              }
+              final FileStat stat = await e.stat();
+              if (stat.modified.millisecondsSinceEpoch > cutoff) continue;
+              orphanDirs.add((ManagedFileKey(area.root, rel), area.id));
+            case ManagedSweepKind.unregisteredEntries:
+              if (name.startsWith('.') || claimedChildren.contains(rel)) {
+                continue;
+              }
+              if (e is Directory) {
+                if (await _newestModifiedMs(e) > cutoff) continue;
+                orphanDirs.add((ManagedFileKey(area.root, rel), area.id));
+              } else if (e is File) {
+                final FileStat stat = await e.stat();
+                if (stat.modified.millisecondsSinceEpoch > cutoff) continue;
+                orphanFiles.add((ManagedFileKey(area.root, rel), area.id));
+              }
+          }
         }
       } on FileSystemException catch (e) {
         engineLog.log('managedFiles.sweep', e);
         continue;
       }
-      if (orphans.isNotEmpty) {
-        await _ledger.adoptOrphans(orphans, isDir: tombstones);
-        adopted += orphans.length;
+      if (orphanFiles.isNotEmpty) {
+        await _ledger.adoptOrphans(orphanFiles);
+        adopted += orphanFiles.length;
+      }
+      if (orphanDirs.isNotEmpty) {
+        await _ledger.adoptOrphans(orphanDirs, isDir: true);
+        adopted += orphanDirs.length;
       }
     }
     return adopted;
+  }
+
+  /// [dir] 整棵树里最新的修改时间（目录自身与全部子项）。有子项读不到（列目录失败 /
+  /// stat 失败）就返回「现在」：看不到的子项可能正是刚写的，按已看到的算会把目录判得
+  /// 比实际更旧、当成孤儿收走；当作刚写过，这一轮不收、下一轮再看。
+  Future<int> _newestModifiedMs(Directory dir) async {
+    try {
+      final FileStat self = await dir.stat();
+      if (self.type == FileSystemEntityType.notFound) return _now();
+      int newest = self.modified.millisecondsSinceEpoch;
+      await for (final FileSystemEntity e in dir.list(
+        recursive: true,
+        followLinks: false,
+      )) {
+        final FileStat stat = await e.stat();
+        if (stat.type == FileSystemEntityType.notFound) return _now();
+        final int at = stat.modified.millisecondsSinceEpoch;
+        if (at > newest) newest = at;
+      }
+      return newest;
+    } on FileSystemException {
+      return _now();
+    }
   }
 
   static ManagedFileKey? _keyOf(ManagedFileRow row) {
@@ -572,3 +728,16 @@ final class ManagedFileKeeper {
     return null;
   }
 }
+
+/// 把受管区域里一个**没登记**的本机路径交给回收器删（[ManagedFileLedger.discard]）：导入
+/// 失败留下的持久目录、用户丢弃的孤儿书目录。受管区域里的删除只有 [ManagedFileKeeper] 一家
+/// （BUG-5825），调用方不直接递归删。按本 isolate 的根注册表换成逻辑路径、按宿主的受管区域
+/// 表判区域；返回 false = [path] 不在账本会登记的区域里（不归账本，调用方自行处置）。
+Future<bool> discardIntoManagedReclaim(
+  FushiDatabase db,
+  String path, {
+  required bool isDir,
+}) => ManagedFileLedger(
+  db,
+  rootRegistry.hostRoots.managedAreas,
+).discard(rootRegistry.toStored(path), isDir: isDir);

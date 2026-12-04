@@ -266,7 +266,7 @@ class StorageBookRef {
     required this.id,
     required this.title,
     required this.extractDir,
-    this.persistKeys = const <String>[],
+    this.ledgerOwners = const <ManagedFileOwner>{},
     this.audioPaths = const <String>[],
     this.standaloneSubtitleBook = false,
   });
@@ -282,15 +282,14 @@ class StorageBookRef {
   /// EPUB 正文载体，传空串。
   final String extractDir;
 
-  /// 有声书 persist 目录（`AudiobookStorage.persistDirPathUnder`）的键集合，与删除侧
-  /// 完全一致（`AudiobookRepository.delete` 传 bookKey、`SrtBookRepository` 传 SRT
-  /// uid）：EPUB 配音频 = bookKey，字幕书音频 = 关联 `SrtBooks.uid`。**不是**
-  /// `EpubBooks.uid`（那是 v81 的本机机器 id，从不入哈希——审查 H1）。
-  final List<String> persistKeys;
+  /// 这本书在受管文件账本里的属主（BUG-5818）：正文行、配对的有声书行与字幕书行，以及
+  /// 它们按书键派生的持久目录（`audiobook_persist_dir` / `srt_book_persist_dir`）。这本书
+  /// 占的受管文件 = 账本里这些属主引用的条目（[StorageLedgerView.byOwner]），不再按书键
+  /// 哈希自己派生持久目录。
+  final Set<ManagedFileOwner> ledgerOwners;
 
-  /// 库里记的音频真实路径（`AudiobookStorage.recordedAudioPaths`）。BUG-1893：互联 /
-  /// 同步拉来的有声书落的是明文目录，不是 persist 哈希目录——只看 [persistKeys] 就
-  /// 永远找不到它们。
+  /// 库里记的音频真实路径（`AudiobookStorage.recordedAudioPaths`）：受管区域之外的引用
+  /// 导入原件只读展示（受管区域里的已是账本条目）。
   final List<String> audioPaths;
 
   /// 纯字幕书 / standalone 有声书：没有 EpubBooks 行，删除走 `SrtBookRepository.delete`
@@ -318,9 +317,9 @@ class _BookEntryOwner extends StorageEntryOwner {
       StorageEntryDeleteOutcome.of(await deleteById(entry.id));
 }
 
-/// 书库（`fushi_books` + `audiobooks`）的所有者。一本书占的路径 = 解压正文 +
-/// persist 目录（[AudiobookStorage.persistDirPathUnder]，与写入侧同一个函数）+ 库里
-/// 记着的音频路径。
+/// 书库（`fushi_books` + `audiobooks`）的所有者。一本书占的路径 = 解压正文 + 账本里
+/// 这本书的属主引用的受管文件（解压目录、有声书持久目录、明文音频…，字节取账本记的，
+/// BUG-5818）+ 库里记着的音频路径。
 class BookStorageOwner extends StorageAreaOwner {
   BookStorageOwner({
     required this.books,
@@ -341,19 +340,21 @@ class BookStorageOwner extends StorageAreaOwner {
 
   @override
   Future<List<StorageClaim>> enumerate(StorageScanContext context) async {
-    final String documents = context.documents.path;
+    final StorageLedgerView? ledger = context.ledger;
     return <StorageClaim>[
       for (final StorageBookRef book in await books())
         StorageClaim(
           id: book.id,
           label: book.title,
           owner: book.standaloneSubtitleBook ? _subtitle : _epub,
-          paths: <String>[
+          paths: <String>{
             if (book.extractDir.isNotEmpty) book.extractDir,
-            for (final String key in book.persistKeys)
-              if (key.isNotEmpty)
-                AudiobookStorage.persistDirPathUnder(documents, key),
-          ],
+            if (ledger != null)
+              for (final ManagedFileOwner owner in book.ledgerOwners)
+                for (final StorageLedgerEntry e
+                    in ledger.byOwner[owner] ?? const <StorageLedgerEntry>[])
+                  e.path,
+          }.toList(),
           referencedPaths: book.audioPaths,
         ),
     ];
@@ -381,14 +382,23 @@ Future<List<StorageBookRef>> loadStorageBookRefs(FushiDatabase db) async {
       ),
     );
   }
-  final Map<String, List<String>> srtUidsByBookKey = <String, List<String>>{};
+  final Map<String, Set<ManagedFileOwner>> ownersByBookKey =
+      <String, Set<ManagedFileOwner>>{};
+  for (final AudiobookRow ab in audiobookRows) {
+    if (ab.bookKey.isEmpty) continue;
+    (ownersByBookKey[ab.bookKey] ??= <ManagedFileOwner>{}).addAll(
+      _audiobookOwners(ab),
+    );
+  }
   final List<SrtBookRow> standaloneSrtRows = <SrtBookRow>[];
   for (final SrtBookRow srt in srtRows) {
     if (srt.bookKey.isEmpty) {
       standaloneSrtRows.add(srt);
       continue;
     }
-    (srtUidsByBookKey[srt.bookKey] ??= <String>[]).add(srt.uid);
+    (ownersByBookKey[srt.bookKey] ??= <ManagedFileOwner>{}).addAll(
+      _srtBookOwners(srt),
+    );
     (audioPathsByBookKey[srt.bookKey] ??= <String>[]).addAll(
       AudiobookStorage.recordedAudioPaths(
         audioRoot: rootRegistry.tryResolveNullable(srt.audioRoot),
@@ -402,10 +412,10 @@ Future<List<StorageBookRef>> loadStorageBookRefs(FushiDatabase db) async {
         id: row.bookKey,
         title: row.title,
         extractDir: rootRegistry.localPathOrEmpty(row.extractDir),
-        persistKeys: <String>[
-          row.bookKey,
-          ...srtUidsByBookKey[row.bookKey] ?? const <String>[],
-        ],
+        ledgerOwners: <ManagedFileOwner>{
+          (kind: ManagedFileOwnerKind.epubBook, id: row.bookKey),
+          ...ownersByBookKey[row.bookKey] ?? const <ManagedFileOwner>{},
+        },
         audioPaths: audioPathsByBookKey[row.bookKey] ?? const <String>[],
       ),
     for (final SrtBookRow srt in standaloneSrtRows)
@@ -414,7 +424,7 @@ Future<List<StorageBookRef>> loadStorageBookRefs(FushiDatabase db) async {
         title: srt.title,
         // 无 EPUB 正文载体：磁盘占用全在 persist 目录 / audioRoot 里。
         extractDir: '',
-        persistKeys: <String>[srt.uid],
+        ledgerOwners: _srtBookOwners(srt),
         audioPaths: AudiobookStorage.recordedAudioPaths(
           audioRoot: rootRegistry.tryResolveNullable(srt.audioRoot),
           audioPathsJson: srt.audioPathsJson,
@@ -423,6 +433,19 @@ Future<List<StorageBookRef>> loadStorageBookRefs(FushiDatabase db) async {
       ),
   ];
 }
+
+// 属主在账本里的身份是主键的文本形态（`ManagedFileOwnerKind.ownerIdSql`）：`epub_books`
+// 是 `book_key`，`audiobooks` / `srt_books` 是整数 `id`。
+
+Set<ManagedFileOwner> _audiobookOwners(AudiobookRow row) => <ManagedFileOwner>{
+  (kind: ManagedFileOwnerKind.audiobook, id: '${row.id}'),
+  (kind: ManagedFileOwnerKind.audiobookPersistDir, id: '${row.id}'),
+};
+
+Set<ManagedFileOwner> _srtBookOwners(SrtBookRow row) => <ManagedFileOwner>{
+  (kind: ManagedFileOwnerKind.srtBook, id: '${row.id}'),
+  (kind: ManagedFileOwnerKind.srtBookPersistDir, id: '${row.id}'),
+};
 
 // ── 词典 ────────────────────────────────────────────────────────────────────
 

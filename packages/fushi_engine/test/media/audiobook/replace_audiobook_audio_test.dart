@@ -9,7 +9,7 @@ import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 
 /// EPUB 有声书「只换音频」的引擎入口 [replaceAudiobookAudio]（app ctl 路由与服务端
-/// 有声书库根重扫共用）与换字幕后回收旧持久副本的 [deletePersistedSubtitleCopy]。
+/// 有声书库根重扫共用）与换字幕后回收旧持久副本的 [discardPersistedSubtitleCopy]。
 void main() {
   late Directory tmp;
   late FushiDatabase db;
@@ -156,7 +156,7 @@ void main() {
     expect(registered.alignmentPath, '/persist/new.srt');
   });
 
-  test('deletePersistedSubtitleCopy only removes a replaced copy inside the '
+  test('discardPersistedSubtitleCopy only removes a replaced copy inside the '
       'persist dir', () async {
     final Directory persist = await AudiobookStorage.ensurePersistDir('Book');
     final File old = File(p.join(persist.path, 'book.srt'))
@@ -167,19 +167,22 @@ void main() {
       ..parent.createSync(recursive: true)
       ..writeAsStringSync('user');
 
-    await deletePersistedSubtitleCopy(
+    await discardPersistedSubtitleCopy(
+      db: db,
       persistDir: persist,
       oldPath: fresh.path,
       keepPath: fresh.path,
     );
     expect(fresh.existsSync(), isTrue, reason: '新副本就是旧路径时不删');
-    await deletePersistedSubtitleCopy(
+    await discardPersistedSubtitleCopy(
+      db: db,
       persistDir: persist,
       oldPath: outside.path,
       keepPath: fresh.path,
     );
     expect(outside.existsSync(), isTrue, reason: '持久目录外的是用户原件，绝不删');
-    await deletePersistedSubtitleCopy(
+    await discardPersistedSubtitleCopy(
+      db: db,
       persistDir: persist,
       oldPath: old.path,
       keepPath: fresh.path,

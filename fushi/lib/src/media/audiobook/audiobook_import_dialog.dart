@@ -905,6 +905,7 @@ class _AudiobookImportDialogState extends State<AudiobookImportDialog>
         // mutating the stateful _alignmentPath, so a retry after a failure
         // re-reads the user-picked source rather than a stale persisted copy.
         persistedAlignment = await AudiobookStorage.persistFileWithProgress(
+          contentSink: ManagedLedgerContentSink(widget.repo.database),
           File(_alignmentPath!),
           persistDir,
         );
@@ -941,6 +942,7 @@ class _AudiobookImportDialogState extends State<AudiobookImportDialog>
       // 就在目录里（换字幕模式回填的正是已持久化路径），先清就把源删了。
       String copyingName = '';
       final List<String> persistedPaths = await AudiobookStorage.syncAudioFiles(
+        contentSink: ManagedLedgerContentSink(widget.repo.database),
         persistDir,
         audioCopyFiles.map((File f) => f.path).toList(),
         copy: !referenceAudio,

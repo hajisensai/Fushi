@@ -27,7 +27,13 @@ export 'src/database/migrations/v183/i1_audiobook_identity_sql.dart'
         kEpubBackedSrtUidPrefix;
 export 'src/database/migrations/v183/ledger.dart';
 export 'src/database/migrations/v183/managed_file_triggers.dart'
-    show ManagedFileOwnerKind, kManagedFileReleaseTriggerName;
+    show
+        ManagedDerivedDir,
+        ManagedFileOwnerKind,
+        audiobookPersistDirName,
+        kAudiobookPersistArea,
+        kManagedFileReleaseTriggerName,
+        managedFileBytesTriggerNames;
 export 'src/database/migrations/v183/retired_pref_families.dart';
 export 'src/database/migrations/v183/runner.dart'
     show
@@ -85,6 +91,7 @@ export 'src/storage/storage_root_id.dart';
 export 'src/storage/stored_path.dart';
 export 'src/storage/stored_path_mapper.dart';
 export 'src/storage/stored_path_shape.dart';
+export 'src/storage/write_residue.dart';
 export 'src/utils/file_content_identity.dart';
 export 'src/utils/fushi_debug_print.dart';
 export 'src/utils/jp_codepoint_fold.dart';

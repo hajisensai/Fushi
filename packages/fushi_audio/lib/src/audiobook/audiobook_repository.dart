@@ -442,10 +442,11 @@ class AudiobookRepository {
   /// 删行**前**快照。返回逐条删除结果，调用方负责记日志并告诉用户「N 个没删掉」。
   ///
   /// 磁盘操作**全部**排在墓碑之后：DB 行是唯一真相源，删完行这本书对用户就已经消失；
-  /// 持久目录（正文 bookKey 与每个 srt uid 的哈希目录；各行 `audio_root` 落在持久根里的
-  /// 明文目录归受管文件账本回收）与原件删除都是删完再打扫的尾活，
-  /// Windows 上会因句柄占用抛 errno 32/145。把墓碑排在尾活后面，一次尾活失败就静默吞掉
-  /// 用户「从所有设备删除」的意图。
+  /// 原件删除是删完再打扫的尾活，Windows 上会因句柄占用抛 errno 32/145。把墓碑排在尾活
+  /// 后面，一次尾活失败就静默吞掉用户「从所有设备删除」的意图。持久目录（正文 bookKey 与
+  /// 每个 srt uid 的哈希目录）与各行 `audio_root` 落在持久根里的明文目录都不在这里删：
+  /// 它们是这些行的受管文件（第 3 批 D3 / BUG-5825），删行的触发器已释放引用，由唯一回收器
+  /// `ManagedFileKeeper` 删。
   Future<LocalFileDeleteReport> deleteAudiobookIdentity(
     String audiobookId, {
     bool propagateDeletion = false,
@@ -500,15 +501,9 @@ class AudiobookRepository {
       }
     }
 
-    for (final String key in <String>{
-      ?bookKey,
-      for (final SrtBookRow srt in srtRows) srt.uid,
-    }) {
-      await AudiobookStorage.deletePersistDir(key);
-    }
-    // 各行 `audio_root` 落在持久根里的明文目录（同步导入，BUG-1893）不在这里删：
-    // `audiobooks.audio_root` / `srt_books.audio_root` 带受管文件账本声明（第 3 批
-    // D3），删行触发器已释放引用，由唯一回收器 `ManagedFileKeeper` 删；引用导入的外部
+    // 持久目录与各行 `audio_root` 落在持久根里的明文目录（同步导入，BUG-1893）不在这里
+    // 删：它们是这些行的受管文件（持久目录按键派生登记，BUG-5825；`audio_root` 带账本
+    // 声明），删行触发器已释放引用，由唯一回收器 `ManagedFileKeeper` 删；引用导入的外部
     // 目录不在任何受管区之内，账本从不登记，绝不会被递归删（TODO-935 ①A）。
 
     if (!deleteLocalFiles) return const LocalFileDeleteReport();

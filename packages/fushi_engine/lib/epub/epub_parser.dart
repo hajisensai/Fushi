@@ -3,6 +3,8 @@ import 'dart:typed_data';
 
 import 'package:archive/archive_io.dart';
 import 'package:fushi_compute/fushi_compute.dart';
+import 'package:fushi_core/fushi_core.dart'
+    show WriteResidueKind, deleteWriteResidueSync;
 import 'package:meta/meta.dart' show visibleForTesting;
 import 'package:path/path.dart' as p;
 import 'package:xml/xml.dart';
@@ -183,8 +185,8 @@ class EpubParser {
     } catch (e) {
       archive?.clearSync();
       input.closeSync();
-      if (e is EpubArchiveCorruptException && createdHere && dir.existsSync()) {
-        dir.deleteSync(recursive: true);
+      if (e is EpubArchiveCorruptException && createdHere) {
+        deleteWriteResidueSync(dir, WriteResidueKind.uncommitted);
       }
       rethrow;
     }
@@ -1466,8 +1468,12 @@ class EpubStagedExtraction {
       _extractStage(deferred: true);
     } on EpubArchiveCorruptException {
       close();
-      final Directory dir = Directory(_extractDir);
-      if (_createdHere && dir.existsSync()) dir.deleteSync(recursive: true);
+      if (_createdHere) {
+        deleteWriteResidueSync(
+          Directory(_extractDir),
+          WriteResidueKind.uncommitted,
+        );
+      }
       rethrow;
     }
   }

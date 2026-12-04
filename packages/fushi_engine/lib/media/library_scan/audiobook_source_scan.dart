@@ -260,7 +260,7 @@ Future<String?> _importAudiobookFolder(
           uid: book.uid,
           bookKey: '',
           savedBook: true,
-          persistDir: await AudiobookStorage.ensurePersistDir(book.uid),
+          persistDir: await AudiobookStorage.persistDirOf(book.uid),
         );
         throw FormatException(
           'subtitle has no cues, not imported: ${plan.subtitlePath}',
@@ -425,15 +425,16 @@ Future<bool> _sameFileBytes(String source, String copy) async {
 Future<void> _rollBackBook(FushiDatabase db, String bookKey) async {
   final EpubBookRow? row = await db.getEpubBook(bookKey);
   await db.deleteEpubBook(bookKey);
-  await AudiobookStorage.deletePersistDir(bookKey);
-  // 解压目录由受管文件账本回收（删行触发器释放引用，回收器删）；这里只删派生缓存。
+  // 解压目录、有声书持久目录都由受管文件账本回收（删行触发器释放引用，回收器删；持久目录
+  // 按书键派生登记，BUG-5825）；这里只删派生缓存。
   final String extractDir = rootRegistry.localPathOrEmpty(row?.extractDir);
   if (extractDir.isNotEmpty) await deleteEpubImageIndexCache(extractDir);
 }
 
-/// 有声书来源的对账：书来源同一套 [pruneMissingBookRows]（源 = 书目录 / 散放音频文件），
-/// 之后回收被删书在 `<documents>/audiobooks/` 下的持久目录（只放字幕副本；音频是
-/// 引用导入，留在来源根原处，不碰）。扫描对账与「移除并清理」共用。
+/// 有声书来源的对账：书来源同一套 [pruneMissingBookRows]（源 = 书目录 / 散放音频文件）。
+/// 被删书在 `<documents>/audiobooks/` 下的持久目录（只放字幕副本；音频是引用导入，留在
+/// 来源根原处，不碰）是这些行的受管文件，删行后由回收器删（BUG-5825）。扫描对账与
+/// 「移除并清理」共用。
 ///
 /// [index] 必须已由本轮扫描收尾（按与扫描同一份列目录 + [planAudiobookFolders] 给出的
 /// 现存源，[SourceEntryIndex.save] 带 `seen`）。
@@ -445,45 +446,16 @@ Future<LibraryPruneReport> pruneAudiobookSourceRows({
   Set<String>? baselineBookUids,
   LibraryPruneThreshold threshold = const LibraryPruneThreshold(),
   bool force = false,
-}) async {
-  // 对账前记下本来源的书各自的持久目录键（对齐书 = bookKey，独立字幕书 = SrtBook uid）。
-  final Map<String, List<String>> persistKeys = <String, List<String>>{};
-  for (final BookSourceRow row in await loadBookSourceRows(db)) {
-    if (row.sourceId != sourceId) continue;
-    // 名下全部字幕书行按单一身份取（v183 I1），与删书清持久目录同一入口。
-    persistKeys[row.bookKey] = <String>[
-      row.bookKey,
-      for (final SrtBookRow srt in await loadSrtBookRowsForBody(
-        db,
-        row.bookKey,
-      ))
-        if (srt.uid.isNotEmpty) srt.uid,
-    ];
-  }
-  final LibraryPruneReport report = await pruneMissingBookRows(
-    db: db,
-    sourceId: sourceId,
-    root: root,
-    kind: SourceLibraryKind.audiobook,
-    index: index,
-    baselineBookUids: baselineBookUids,
-    threshold: threshold,
-    force: force,
-  );
-  if (report.deleted > 0) {
-    for (final MapEntry<String, List<String>> e in persistKeys.entries) {
-      if (await db.getEpubBook(e.key) != null) continue;
-      for (final String key in e.value) {
-        try {
-          await AudiobookStorage.deletePersistDir(key);
-        } catch (err, stack) {
-          engineLog.log('SourceLibraryScanner.audiobookPrune', err, stack);
-        }
-      }
-    }
-  }
-  return report;
-}
+}) => pruneMissingBookRows(
+  db: db,
+  sourceId: sourceId,
+  root: root,
+  kind: SourceLibraryKind.audiobook,
+  index: index,
+  baselineBookUids: baselineBookUids,
+  threshold: threshold,
+  force: force,
+);
 
 /// 一个有声书目录此刻的「入库形态」：引擎判据（`classifyDiscoveryDirectory`，与首次
 /// 导入同一套）挑出的音频清单（自然序）与字幕，外加廉价的目录签名。

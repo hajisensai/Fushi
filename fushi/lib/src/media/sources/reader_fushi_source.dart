@@ -1089,8 +1089,9 @@ class ReaderFushiSource extends ReaderMediaSource {
       // same bookKey) inside one transaction. Previously deleteBook ALSO
       // deleted the audiobook/srt rows via the repos, double-deleting the same
       // rows and splitting the deletion across non-atomic layers. We now let
-      // the transaction own all row deletes and only run the non-redundant
-      // on-disk cleanups (deletePersistDir, extracted dir) afterwards.
+      // the transaction own all row deletes. The extract dir and the audiobook
+      // persist dirs are managed files of those rows: the delete triggers release
+      // them and the single reclaimer (ManagedFileKeeper) removes them.
       //
       // The book's on-disk extract dir and the srt uid must be resolved BEFORE
       // the transaction, because deleteEpubBook deletes the rows they live on.
@@ -1199,15 +1200,11 @@ class ReaderFushiSource extends ReaderMediaSource {
       // 泄漏——这正是用户「为什么删不掉」的真实根因。改为与下方 VACUUM 同一纪律：尾活
       // 失败只记日志、不翻转删除结果（磁盘副本孤儿无害，DB 行已消失不会再被引用）。
       try {
-        // On-disk cleanups (not covered by the DB transaction). The audiobook
-        // persist dir is keyed by the book's own key now (no legacy uid).
-        await AudiobookStorage.deleteBookAudioPersistDirs(bookKey, <String>[
-          for (final SrtBook book in srtBooks) book.uid,
-        ]);
-        // 解压目录（`fushi_books/<key>`）不在这里删：`epub_books.extract_dir` 带受管
-        // 文件账本声明（第 3 批 D3），删行的触发器已释放引用，由唯一回收器
-        // `ManagedFileKeeper` 删（目录被占用时记失败、下轮再试，不翻转删除结果）。这里
-        // 只删按解压路径命名、落在 support 根的派生插图表缓存。
+        // 解压目录（`fushi_books/<key>`）与有声书 / 字幕书持久目录（`audiobooks/<键哈希>`）
+        // 不在这里删：它们是删掉的那些行的受管文件（`epub_books.extract_dir` 带账本声明，
+        // 持久目录按书键派生登记，第 3 批 D3 / BUG-5825），删行的触发器已释放引用，由
+        // 唯一回收器 `ManagedFileKeeper` 删（目录被占用时记失败、下轮再试，不翻转删除
+        // 结果）。这里只删按解压路径命名、落在 support 根的派生插图表缓存。
         if (bookRow != null && !keepFiles) {
           await deleteEpubImageIndexCache(
             rootRegistry.localPathOrEmpty(bookRow.extractDir),
@@ -1331,32 +1328,17 @@ class ReaderFushiSource extends ReaderMediaSource {
   /// `LocalLibraryHostService.deleteBook`）的「DB 行以外」清理，接在它的
   /// `cleanupBookOnDisk` 上。
   ///
-  /// host 删书不经 [deleteBook]：行、墓碑、解压目录由 host 服务自己处理，但有声书 /
-  /// 配对字幕书的持久目录和 override 书名 / 封面只有 app 知道放在哪。以前这个钩子在
-  /// app 里没接（#3722 c37 审查遗留，与 BUG-4979 同一根因）：对端删掉的书在 host 上
-  /// 留着几百 MB 的有声书副本，同名重导还带出旧封面。
+  /// host 删书不经 [deleteBook]：行、墓碑由 host 服务自己处理，override 书名 / 封面只有
+  /// app 知道放在哪（#3722 c37 审查遗留，与 BUG-4979 同一根因：同名重导带出旧封面）。
+  /// 解压目录与有声书 / 配对字幕书的持久目录是删掉的那些行的受管文件，由回收器删
+  /// （BUG-5825），不在这里。
   ///
   /// host 服务在删行**成功之后**才调（与 [deleteBook] 同序：DB 行是唯一真相源，删行
-  /// 失败时书还在，它的有声书副本与封面不能先没了）；配对字幕书的 uid 住在已被级联
-  /// 删掉的 srt_books 行上，由 host 服务删行前取好经 [srtUids] 传进来。与
-  /// [deleteBook] 的尾活同一纪律：磁盘目录被占用等失败只记日志；封面清理独立于前面
-  /// 的失败。行已删，这本书的条目附加图（横版背景 / logo）行也随事务删了，文件在
-  /// 这里按「不再被引用」回收（host 删书一次一本，与单删同样当场回收）。
+  /// 失败时书还在，它的封面不能先没了）。与 [deleteBook] 的尾活同一纪律：失败只记日志。
   Future<void> cleanupBookFilesForHostDelete({
-    required FushiDatabase db,
     required AppModel appModel,
     required EpubBookRow row,
-    required List<String> srtUids,
   }) async {
-    try {
-      await AudiobookStorage.deleteBookAudioPersistDirs(row.bookKey, srtUids);
-    } catch (e, stack) {
-      ErrorLogService.instance.log(
-        'ReaderFushiSource.hostDeleteBook.cleanup',
-        e,
-        stack,
-      );
-    }
     await _clearBookOverridesLogged(
       appModel: appModel,
       bookKey: row.bookKey,

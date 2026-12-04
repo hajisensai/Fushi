@@ -146,11 +146,10 @@ DeletionDisclosure buildDeletionDisclosure({
       // 真实删除集合见 ReaderFushiSource.deleteBook：
       //   1) FushiDatabase.deleteEpubBook 事务删阅读进度/书签/字幕 cue/有声书行/
       //      书架行/标签映射；
-      //   2) AudiobookStorage.deleteBookAudioPersistDirs(bookKey, srt.uid…) 递归删
-      //      `<documents>/audiobooks/<hash>`；
-      //   3) 解压目录 `<documents>/fushi_books/<key>`：删 epub_books 行的触发器释放
-      //      受管文件账本里的引用（第 3 批 D3），由唯一回收器 ManagedFileKeeper 在后台
-      //      整目录删（被占用时记失败、下轮再试）。
+      //   2) 解压目录 `<documents>/fushi_books/<key>` 与有声书 / 字幕书持久目录
+      //      `<documents>/audiobooks/<hash>`：删行的触发器释放受管文件账本里的引用
+      //      （第 3 批 D3 / BUG-5825），由唯一回收器 ManagedFileKeeper 在后台整目录删
+      //      （被占用时记失败、下轮再试）。
       // 不删：epub_books.epubPath 只存文件名，删除路径从不据它删用户原始文件；
       //       reading_statistics / reading_hourly_logs 默认留着；勾了「同时删除
       //       统计数据」才由 deleteBook 走 deleteReadingStatisticsForTitle 清掉
