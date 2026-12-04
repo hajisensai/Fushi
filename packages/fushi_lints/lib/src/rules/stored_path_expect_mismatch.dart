@@ -6,11 +6,15 @@ import 'package:analyzer/error/error.dart';
 
 import '../ledger/stored_path_expect_mismatch.dart';
 import '../ratchet.dart';
+import 'stored_path_compare_by_value.dart';
 import 'stored_path_untyped_leak.dart';
 
-/// 测试里的 `expect(actual, matcher)` 不许一边是 fushi_core 的 `StoredPath`、另一边是
-/// 字符串（含 `equals('…')` / `endsWith('…')` / `contains('…')` 这类字符串匹配器、
-/// `List<String>` 对 `Iterable<StoredPath>`）。
+/// 测试里的 `expect(actual, matcher)` 不许一边是 fushi_core 的路径值、另一边是字符串
+/// （含 `equals('…')` / `endsWith('…')` / `contains('…')` 这类字符串匹配器、
+/// `List<String>` 对 `Iterable<StoredPath>`）。路径值是 `StoredPath` 与编码 / JSON 路径列的
+/// 类型化模型（`List<StoredPath>` 清单、字幕来源、播放列表、打开快照，
+/// [StoredPathCompareByValue.isPathValueType]）：`expect(row.audioPathsJson, '{坏 JSON')`
+/// 与 `expect(row.subtitleSource, '/a.ass')` 同样永远不成立。
 ///
 /// 被守住的那类问题：`expect` 的两个形参都是 `dynamic`，路径列换成 `StoredPath` 后
 /// `expect(row.videoPath, '/a.mkv')` 照样编过，跑起来才红（`not an <Instance of
@@ -156,7 +160,10 @@ class _Collector extends RecursiveAstVisitor<void> {
   }
 
   static _Side _sideOfValue(DartType? type) {
-    if (StoredPathUntypedLeak.isStoredPath(type)) return _Side.storedPath;
+    if (StoredPathUntypedLeak.isStoredPath(type) ||
+        StoredPathCompareByValue.isPathValueType(type)) {
+      return _Side.storedPath;
+    }
     if (StoredPathExpectMismatch.isStringType(type)) return _Side.string;
     return _Side.other;
   }

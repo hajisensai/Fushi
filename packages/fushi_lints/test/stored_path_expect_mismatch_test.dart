@@ -31,6 +31,29 @@ void f(StoredPath path, StoredPath? cover, String local, List<StoredPath> all) {
               t.lintAt(src, 'all, contains', length: 3),
             ]);
           },
+      'pathValueModelAgainstString_reported':
+          (StoredPathExpectMismatchTest t) async {
+            // 编码 / JSON 路径列的类型化模型（清单、字幕来源）同样不能拿字符串比。
+            final String src = '''
+import 'package:fushi_core/src/storage/stored_path.dart';
+import 'package:fushi_core/src/storage/stored_path_values.dart';
+import 'package:matcher/matcher.dart';
+
+void f(List<StoredPath>? paths, StoredSubtitleSource? source, String raw) {
+  expect(paths, '{not json');
+  expect(source, '/a.ass');
+  expect(raw, equals(source));
+  expect(paths, isNull);
+  expect(source, source);
+}
+''';
+            final String path = t.writePackageFile('test/c_test.dart', src);
+            await t.assertDiagnosticsInFile(path, <ExpectedDiagnostic>[
+              t.lintAt(src, "paths, '{not json'", length: 5),
+              t.lintAt(src, "source, '/a.ass'", length: 6),
+              t.lintAt(src, 'raw, equals', length: 3),
+            ]);
+          },
       'likeWithLike_clean': (StoredPathExpectMismatchTest t) async {
         final String path = t.writePackageFile('test/b_test.dart', '''
 import 'package:fushi_core/src/storage/stored_path.dart';
@@ -73,7 +96,8 @@ class StoredPathExpectMismatchTest extends FushiRuleTest {
   void setUp() {
     rule = StoredPathExpectMismatch();
     newPackage('fushi_core')
-        .addFile('lib/src/storage/stored_path.dart', _storedPath);
+      ..addFile('lib/src/storage/stored_path.dart', _storedPath)
+      ..addFile('lib/src/storage/stored_path_values.dart', _storedPathValues);
     newPackage('matcher').addFile('lib/matcher.dart', _matcher);
     super.setUp();
   }
@@ -81,6 +105,10 @@ class StoredPathExpectMismatchTest extends FushiRuleTest {
 
 const String _storedPath = '''
 sealed class StoredPath {}
+''';
+
+const String _storedPathValues = '''
+sealed class StoredSubtitleSource {}
 ''';
 
 const String _matcher = '''

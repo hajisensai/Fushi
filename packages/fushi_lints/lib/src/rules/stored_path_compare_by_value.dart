@@ -87,17 +87,19 @@ class StoredPathCompareByValue extends RatchetedRule {
           !_isDrift(t.element.library.uri)) {
         continue;
       }
-      return _isPathValue(t.typeArguments.first);
+      return isPathValueType(t.typeArguments.first);
     }
     return false;
   }
 
-  static bool _isPathValue(DartType type) {
+  /// [type] 是不是路径值类型：`StoredPath`、`stored_path_values.dart` 的类型化列模型
+  /// （字幕来源、播放列表条目、打开快照），或元素为它们的 `List`（含可空）。
+  static bool isPathValueType(DartType? type) {
     if (type is! InterfaceType) return false;
     if (_pathValueLibraries.contains(type.element.library.uri.toString())) {
       return true;
     }
-    return type.isDartCoreList && _isPathValue(type.typeArguments.first);
+    return type.isDartCoreList && isPathValueType(type.typeArguments.first);
   }
 
   static bool _isDrift(Uri uri) =>

@@ -96,6 +96,9 @@ class _FakeBackend implements TorrentBackend {
 
 void main() {
   group('规范名与 sidecar 认领（纯函数）', () {
+    // 不开库的用例也要换算路径值（toStored / tryResolve）：先登记一张空根表。
+    setUp(() => rootRegistry.registerRoots(StorageRootTable.none));
+
     test('电影：标题 (年份)；Windows 非法字符换全角替身而不是 _', () {
       expect(
         canonicalVideoFileStem(

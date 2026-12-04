@@ -191,6 +191,7 @@ void main() {
   });
 
   test('坏元素按元素降级：空串 / 非字符串元素、坏条目、坏封面读出再写回逐字不变', () {
+    rootRegistry.registerRoots(StorageRootTable.none);
     PathValueReadDiagnostics.reset();
     const String list =
         '["fushi-src://999/a.mp3","",5,null,"fushi-root://documents/b.mp3"]';
@@ -415,8 +416,8 @@ void main() {
               .read<String>('playlist_json');
       expect(
         stored,
-        '[{"title":"E1","path":"fushi-src://$book/a.mkv","positionMs":0},'
-        '{"title":"E2","path":"https://h/x","positionMs":0}]',
+        '[{"title":"E1","path":"fushi-src://$book/a.mkv"},'
+        '{"title":"E2","path":"https://h/x"}]',
         reason: '库内的播放列表路径改挂到剩下的来源',
       );
     });

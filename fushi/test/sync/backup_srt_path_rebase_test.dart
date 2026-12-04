@@ -1,6 +1,6 @@
 import 'dart:io';
 
-import 'package:drift/drift.dart' show Value;
+import 'package:drift/drift.dart' show QueryRow, Value, Variable;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/sync/backup_service.dart';
 import 'package:fushi_core/fushi_core.dart';
@@ -206,7 +206,20 @@ void main() {
     try {
       final SrtBookRow? row = await dstDb.getSrtBookByUid('srtbook_1');
       expect(row, isNotNull, reason: '坏 JSON 不得让整次导入失败');
-      expect(row!.audioPathsJson, '{not json at all', reason: '坏值原样保留');
+      expect(row!.audioPathsJson, isNull, reason: '整值解不开：模型读成「没有」');
+      expect(
+        await dstDb
+            .customSelect(
+              'SELECT audio_paths_json AS v FROM srt_books WHERE uid = ?',
+              variables: <Variable<Object>>[
+                const Variable<String>('srtbook_1'),
+              ],
+            )
+            .map((QueryRow r) => r.read<String>('v'))
+            .getSingle(),
+        '{not json at all',
+        reason: '坏值原样保留',
+      );
       expect(
         rootRegistry.resolveNullable(row.srtPath),
         p.join(dstAudio, 'u1', 'sub.srt'),

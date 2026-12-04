@@ -17,6 +17,10 @@ import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 
 void main() {
+  // 纯函数用例按本机路径造字幕来源（storedSubtitleSourceOf 经写入边界判根）：先登记一张
+  // 空根表；开库的用例由库自己绑定根。
+  setUp(() => rootRegistry.registerRoots(StorageRootTable.none));
+
   group('judgeSubtitleCoverage', () {
     SubtitleCoverage judge({
       String? source,
