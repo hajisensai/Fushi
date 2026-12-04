@@ -401,20 +401,41 @@ void main() {
     test('measureManagedLedger：转给这一代账本的测量口；没接账本 / 撤掉后返回 false', () async {
       expect(await service().measureManagedLedger(), isFalse);
       int calls = 0;
-      final StorageUsageService svc = service(
-        ledger: ledgerOf(
-          const <StorageLedgerEntry>[],
-          onMeasure: () async {
-            calls++;
-            return true;
-          },
-        ),
+      final StorageLedgerView view = ledgerOf(
+        const <StorageLedgerEntry>[],
+        onMeasure: () async {
+          calls++;
+          return true;
+        },
       );
+      Future<StorageLedgerView> source() async => view;
+      final StorageUsageService svc = service()..attachManagedLedger(source);
       expect(await svc.measureManagedLedger(), isTrue);
       expect(calls, 1);
-      svc.detachManagedLedger();
+      svc.detachManagedLedger(source);
       expect(await svc.measureManagedLedger(), isFalse);
       expect(calls, 1);
+    });
+
+    test('detachManagedLedger 只撤自己接上的那一代：新一代先接、旧一代后撤，新一代的账本留着', () async {
+      int newer = 0;
+      Future<StorageLedgerView> older() async =>
+          ledgerOf(const <StorageLedgerEntry>[], onMeasure: () async => false);
+      Future<StorageLedgerView> current() async => ledgerOf(
+        const <StorageLedgerEntry>[],
+        onMeasure: () async {
+          newer++;
+          return true;
+        },
+      );
+      final StorageUsageService svc = service()
+        ..attachManagedLedger(older)
+        ..attachManagedLedger(current)
+        ..detachManagedLedger(older);
+      expect(await svc.measureManagedLedger(), isTrue);
+      expect(newer, 1, reason: '旧一代后撤不清掉新一代');
+      svc.detachManagedLedger(current);
+      expect(await svc.measureManagedLedger(), isFalse);
     });
 
     test('BUG-1893：同步导入的明文音频目录（非哈希）计进明细，且不重复计数', () async {

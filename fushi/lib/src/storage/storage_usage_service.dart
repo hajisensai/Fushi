@@ -73,15 +73,18 @@ class StorageUsageService {
     _ledgerSource = source;
   }
 
-  /// 撤掉 [attachManagedLedger]（这一代库连接要关了）。之后账本区域整树走盘：账本给的字节
-  /// 从不写进占用快照（`storage_usage_scanner.dart`），不会被沿用。
-  void detachManagedLedger() {
-    _ledgerSource = null;
+  /// 撤掉 [attachManagedLedger] 接上的 [source]（那一代库连接要关了）。之后账本区域整树
+  /// 走盘：账本给的字节从不写进占用快照（`storage_usage_scanner.dart`），不会被沿用。
+  ///
+  /// 只在当前接着的还是 [source] 时才撤：库会话切换时新一代可能先接上、旧一代后撤，
+  /// 不能把新一代的账本撤掉（同一实例同一方法的 tear-off 相等，app 传回 attach 时那个）。
+  void detachManagedLedger(final Future<StorageLedgerView> Function() source) {
+    if (_ledgerSource == source) _ledgerSource = null;
   }
 
-  /// 让这一代回收器把账本条目重新量一遍（`ManagedFileKeeper.requestMeasure`）：账本字节是
-  /// 上次核对时刻的整树大小，登记之后目录内容还会变。返回是否改了账本——改了就再取一次
-  /// [report]（存储页据此在测量写回后自动重读）。没接账本返回 false。
+  /// 让这一代回收器补量账本里待测的条目（`ManagedFileKeeper.requestMeasure`）：账本字节
+  /// 沿用到属主行变动为止，属主行一写库触发器就把它清成待测。返回是否改了账本——改了就
+  /// 再取一次 [report]（存储页据此在测量写回后自动重读）。没接账本返回 false。
   Future<bool> measureManagedLedger() async {
     final StorageLedgerView? view = await _ledgerSource?.call();
     return view == null ? false : view.requestMeasure();

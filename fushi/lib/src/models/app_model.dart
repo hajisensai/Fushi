@@ -2234,7 +2234,7 @@ class AppModel
         return keeper;
       },
       (ManagedFileKeeper keeper) {
-        StorageUsageService.shared.detachManagedLedger();
+        StorageUsageService.shared.detachManagedLedger(keeper.storageView);
         return keeper.stop();
       },
       label: 'ManagedFileKeeper',
