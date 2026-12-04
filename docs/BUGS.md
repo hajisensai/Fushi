@@ -37,14 +37,15 @@
 
 <!-- BUGS-INDEX:BEGIN（自动生成，勿手改；改完跑 `dart run tool/bug.dart reindex`）-->
 
-> 共 5057 条。点号进各自文件。
+> 共 5058 条。点号进各自文件。
 
 | BUG | 修复 | 测试 | 标题 |
 |---|:--:|:--:|---|
+| [BUG-5836](bugs/BUG-5836-sched-old-slot-no-take-lock.md) | 🚧 | 🚧 | 过渡期：代数 ≤30 的调度器发旧版 worker_slot.sh，不认接管者锁 take.lock |
 | [BUG-5835](bugs/BUG-5835-regex-ledger-evidence-full-source.md) | 🚧 | 🚧 | 正则账本证据核验只核一条来源，能被同行拼接 / 同名调用绕过 |
 | [BUG-5834](bugs/BUG-5834-srs-empty-legacy-main-tables-block-open.md) | ✅ | ✅ | srs-empty-legacy-main-tables-block-open |
 | [BUG-5833](bugs/BUG-5833-git-entry-env-regex-dart-source.md) | 🚧 | 🚧 | git_entry_env_test 用正则抠 Dart 源码 40 处 |
-| [BUG-5831](bugs/BUG-5831-sched-remote-lock-held-idle.md) | 🚧 | 🚧 | 跨机器：批与批之间远端槽锁仍被本机守护进程持着，别的机器只能 busy |
+| [BUG-5831](bugs/BUG-5831-sched-remote-lock-held-idle.md) | ✅ | ✅ | 跨机器：批与批之间远端槽锁仍被本机守护进程持着，别的机器只能 busy |
 | [BUG-5826](bugs/BUG-5826-git-program-literal-to-non-launch-callee.md) | 🚧 | 🚧 | git 登记面守卫：`'git'` 程序字面量交给非起进程的调用、shell 数组展开在命令位置，两处仍按「当场交给 git」放行 |
 | [BUG-5823](bugs/BUG-5823-ci-linux-server-smoke-dict-ls-indented-json.md) | 🚧 | 🚧 | ci-linux-server-smoke-dict-ls-indented-json |
 | [BUG-5822](bugs/BUG-5822-native-always-rule4-instance-member-blind-spot.md) | 🚧 | ✅ | native-always-rule4-instance-member-blind-spot |

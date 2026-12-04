@@ -139,6 +139,9 @@ const List<DistHostExecutable> kDistHostExecutables = <DistHostExecutable>[
 
 /// Programs tests start by name that every worker of the platform the test
 /// runs them on has (the toolchain and the OS's own tools): no capability.
+/// A shell's own commands count as the OS's tools: `echo` is cmd's and sh's
+/// builtin and /bin/echo, wherever a test runs it (with runInShell on
+/// Windows; step_processes_test.dart, 2026-12-04).
 const Set<String> kDistBaselinePrograms = <String>{
   'attrib',
   'bash',
@@ -147,6 +150,7 @@ const Set<String> kDistBaselinePrograms = <String>{
   'cmd.exe',
   'conhost.exe',
   'dart',
+  'echo',
   'explorer',
   'flutter',
   'git',

@@ -216,6 +216,7 @@ void main() {
           have: <String>{'c$i'},
           warm: 'c$i',
           userToken: 'tok',
+          handover: i.isEven,
         ),
       );
       final SchedRemoteSlotRecord back = c.read();
@@ -223,6 +224,7 @@ void main() {
       expect(back.held, isTrue);
       expect(back.have, <String>{'c$i'});
       expect(back.warm, 'c$i');
+      expect(back.handover, i.isEven);
     }
     c.unclaim();
   });

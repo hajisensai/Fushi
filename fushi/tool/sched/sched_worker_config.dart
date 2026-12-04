@@ -486,11 +486,6 @@ const Duration kDistPrepareStall = Duration(seconds: 150);
 /// a first build of every crate); this bounds a worker that cannot report.
 const Duration kDistPrepareCeiling = Duration(hours: 3);
 
-/// The most `git checkout` + `git clean` of a pushed snapshot may take on a
-/// trusted worker (seconds on a warm checkout; it prints nothing while it
-/// works, so only a ceiling can bound it).
-const Duration kDistCheckoutCeiling = Duration(minutes: 15);
-
 /// How much longer than the queue wait it asked for an ask for a checkout
 /// (`lock` / `init`) may take: the connection, and worker_kill.sh ending
 /// what a run that is gone left on the checkout (TERM, 10 s, KILL).
