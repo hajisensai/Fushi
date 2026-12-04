@@ -74,9 +74,18 @@ class StorageUsageService {
     _ledgerSource = source;
   }
 
-  /// 撤掉 [attachManagedLedger]（这一代库连接要关了）。
+  /// 撤掉 [attachManagedLedger]（这一代库连接要关了）。之后账本区域整树走盘：账本给的字节
+  /// 从不写进占用快照（`storage_usage_scanner.dart`），不会被沿用。
   void detachManagedLedger() {
     _ledgerSource = null;
+  }
+
+  /// 让这一代回收器把账本条目重新量一遍（`ManagedFileKeeper.requestMeasure`）：账本字节是
+  /// 上次核对时刻的整树大小，登记之后目录内容还会变。返回是否改了账本——改了就再取一次
+  /// [report]（存储页据此在测量写回后自动重读）。没接账本返回 false。
+  Future<bool> measureManagedLedger() async {
+    final StorageLedgerView? view = await _ledgerSource?.call();
+    return view == null ? false : view.requestMeasure();
   }
 
   /// 生产代码共用的实例（见类注释）。

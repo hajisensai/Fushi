@@ -72,11 +72,11 @@ void main() {
   /// 受管文件账本的一轮快照（BUG-5818）。
   StorageLedgerView ledgerOf(
     List<StorageLedgerEntry> entries, {
-    void Function()? onMeasure,
+    Future<bool> Function()? onMeasure,
   }) => StorageLedgerView(
     areaIds: managedLedgerAreaIds(),
     entries: entries,
-    requestMeasure: onMeasure ?? () {},
+    requestMeasure: onMeasure ?? () async => false,
   );
 
   StorageLedgerEntry ledgerEntry(
@@ -342,15 +342,21 @@ void main() {
 
       final List<StorageCategoryUsage> all =
           await service(
-                ledger: ledgerOf(<StorageLedgerEntry>[
-                  // 账本记的字节与盘上不同：以账本为准，证明没有整树走盘。
-                  ledgerEntry(bookA, 'epub_books', 999, <ManagedFileOwner>{
-                    epub('keyA'),
-                  }),
-                  ledgerEntry(bookC, 'epub_books', null, <ManagedFileOwner>{
-                    epub('keyC'),
-                  }),
-                ], onMeasure: () => measureRequests++),
+                ledger: ledgerOf(
+                  <StorageLedgerEntry>[
+                    // 账本记的字节与盘上不同：以账本为准，证明没有整树走盘。
+                    ledgerEntry(bookA, 'epub_books', 999, <ManagedFileOwner>{
+                      epub('keyA'),
+                    }),
+                    ledgerEntry(bookC, 'epub_books', null, <ManagedFileOwner>{
+                      epub('keyC'),
+                    }),
+                  ],
+                  onMeasure: () async {
+                    measureRequests++;
+                    return false;
+                  },
+                ),
               )
               .scanWith(
                 books: <StorageBookRef>[
@@ -376,7 +382,7 @@ void main() {
       );
       expect(books.bytes, 999 + 0 + 11);
       expect(books.unmeasured, 1, reason: 'keyC 还没测过');
-      expect(measureRequests, 1, reason: '一轮扫描唤醒一次对账');
+      expect(measureRequests, 1, reason: '一轮扫描唤醒一次测量');
       expect(
         <String, int>{
           for (final StorageEntryUsage e in books.entries) e.id: e.bytes,
@@ -390,6 +396,25 @@ void main() {
       for (final StorageCategoryUsage u in all) {
         if (u.id != StorageCategoryId.books) expect(u.unmeasured, 0);
       }
+    });
+
+    test('measureManagedLedger：转给这一代账本的测量口；没接账本 / 撤掉后返回 false', () async {
+      expect(await service().measureManagedLedger(), isFalse);
+      int calls = 0;
+      final StorageUsageService svc = service(
+        ledger: ledgerOf(
+          const <StorageLedgerEntry>[],
+          onMeasure: () async {
+            calls++;
+            return true;
+          },
+        ),
+      );
+      expect(await svc.measureManagedLedger(), isTrue);
+      expect(calls, 1);
+      svc.detachManagedLedger();
+      expect(await svc.measureManagedLedger(), isFalse);
+      expect(calls, 1);
     });
 
     test('BUG-1893：同步导入的明文音频目录（非哈希）计进明细，且不重复计数', () async {

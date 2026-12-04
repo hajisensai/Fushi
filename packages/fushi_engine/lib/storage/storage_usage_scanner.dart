@@ -23,9 +23,11 @@
 /// 受管文件账本登记的区域（[StorageUsageHost.ledger]，BUG-5818）不整树走盘：账本里最外层
 /// 条目的字节取账本记的（区域根的直接子项是账本条目时直接用它、认领路径是账本条目时也
 /// 一样），只有账本之外的子项（没登记的残留）才量；账本还没测过的条目按 0 计、类目记
-/// [StorageCategoryUsage.unmeasured] 并唤醒一次对账。
+/// [StorageCategoryUsage.unmeasured] 并唤醒一次测量。账本字节每轮扫描现取，**不写进占用
+/// 快照**：快照只存走盘量出来的数（撤掉账本后的那一轮要整树重量，不能沿用账本给的数）。
 library;
 
+import 'dart:async';
 import 'dart:io';
 
 import 'package:fushi_engine/foundation/storage_area.dart';
@@ -285,7 +287,7 @@ class _ScanContext implements StorageScanContext {
     final List<String> missingPaths = <String>{
       for (final List<String> group in pathGroups)
         for (final String path in group)
-          if (snapshot.bytesOf(path) == null) path,
+          if (ledger?.at(path) == null && snapshot.bytesOf(path) == null) path,
     }.toList();
     if (missingRoots.isNotEmpty || missingPaths.isNotEmpty) {
       final Future<
@@ -297,7 +299,17 @@ class _ScanContext implements StorageScanContext {
           ({Map<String, List<StorageChild>> listed, Map<String, int> sized}) r,
         ) {
           final List<StorageChild> children = r.listed[root]!;
-          snapshot.putChildren(root, children);
+          // 账本条目的字节不进快照（见库文档）：只存走盘量出来的子项；有账本子项时这一层
+          // 记成不完整，下一轮重新列这个根（已知子项不再量，账本子项照样现取账本）。
+          final List<StorageChild> measured = <StorageChild>[
+            for (final StorageChild child in children)
+              if (ledger?.at(child.path) == null) child,
+          ];
+          snapshot.putChildren(
+            root,
+            measured,
+            complete: measured.length == children.length,
+          );
           return children;
         });
       }
@@ -322,10 +334,17 @@ class _ScanContext implements StorageScanContext {
         for (final List<String> group in pathGroups)
           group.fold<int>(
             0,
-            (int sum, String path) => sum + (snapshot.bytesOf(path) ?? 0),
+            (int sum, String path) => sum + (_bytesOf(path) ?? 0),
           ),
       ],
     );
+  }
+
+  /// [path] 的整树字节：账本条目取本轮账本（没测过按 0），否则取快照里走盘量的。
+  int? _bytesOf(final String path) {
+    final StorageLedgerEntry? e = ledger?.at(path);
+    if (e != null) return e.bytes ?? 0;
+    return snapshot.bytesOf(path);
   }
 }
 
@@ -370,18 +389,17 @@ Future<StorageUsageReport> scanStorageUsage({
   if (drop.isNotEmpty) {
     snapshot.invalidate(scan.areaRootsOf(drop), restatFiles: true);
   }
-  // 账本条目的字节以账本为准：认领路径正好是账本条目时不走盘（还没测过的按 0 计，
-  // 类目记待测数、唤醒对账）。
+  // 账本条目的字节以账本为准：认领路径正好是账本条目时不走盘（[_ScanContext._bytesOf]，
+  // 还没测过的按 0 计，类目记待测数、唤醒一轮测量；不写进快照）。
   final Map<StorageCategoryId, int> unmeasured = <StorageCategoryId, int>{};
   for (final StorageLedgerEntry e
       in ledger?.entries ?? const <StorageLedgerEntry>[]) {
-    snapshot.putBytes(e.path, e.bytes ?? 0);
     if (e.bytes != null) continue;
     final StorageArea? area = host.areas.byId(e.areaId);
     if (area == null) continue;
     unmeasured[area.category] = (unmeasured[area.category] ?? 0) + 1;
   }
-  if (unmeasured.isNotEmpty) ledger!.requestMeasure();
+  if (unmeasured.isNotEmpty) unawaited(ledger!.requestMeasure());
   final bool docsOwned = await host.documentsRootIsOwned();
   // 每个类目自己列它的根（同一个根被两个类目要时只列一次，见 [_ScanContext._listing]），
   // 认领路径正好是这次列出来的某个直接子项时（一本书一个目录）不再走盘。不把所有根攒成

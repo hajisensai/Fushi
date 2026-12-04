@@ -15,7 +15,7 @@
 ///   不删文件：盘上已不是被释放的那份）；删不掉（被占用 / 权限）保持待删、
 ///   `attempts + 1`、记原因，**不原地重试**——等下一次有新回收工作的唤醒或下次启动。
 /// - **对账**（低频）：先排空队列，再按全部属主行重建引用（恢复备份后的首轮对账就是它）、
-///   没引用的行置待删、核对磁盘（置 `missing` / 补 `bytes`）、扫「只放账本文件」的目录
+///   没引用的行置待删、核对磁盘（置 `missing` / 重新量 `bytes`）、扫「只放账本文件」的目录
 ///   （[ManagedSweep]）把没登记的孤儿 / 残留墓碑交给回收器（取代旧的 `gcOrphanCovers` /
 ///   附加图目录扫描）。
 ///
@@ -264,24 +264,32 @@ final class ManagedFileKeeper {
   /// 能补上。
   Future<void> runPass() => _serialized(_passUnlocked);
 
-  bool _measureRequested = false;
+  Future<bool>? _measuring;
 
-  /// 存储页发现账本里有还没测过大小的条目时唤醒一次对账（补 `bytes`，BUG-5818）。已经
-  /// 排着一次就不重复排；没起（未 [start]）或已停时什么都不做。
-  void requestReconcile() {
-    if (_updates == null || _stopped || _measureRequested) return;
-    _measureRequested = true;
-    unawaited(
-      _serialized(() async {
-        _measureRequested = false;
-        await _reconcileUnlocked();
-      }),
-    );
+  /// 存储页要账本字节时唤醒一轮测量（[_verifyUnlocked]：每条在册条目重新核对在不在盘上、
+  /// 重新量整树字节，BUG-5818）。登记之后目录内容还会变（重新制作 TTS、换音频 / 字幕），
+  /// 账本字节只代表上次核对时刻，所以打开存储页就重新量一遍、变了再让页面重读。
+  ///
+  /// 返回这一轮是否改了账本。已有一轮排着 / 在跑就共用它的结果；没起（未 [start]）或已停
+  /// 返回 false。
+  Future<bool> requestMeasure() {
+    if (_updates == null || _stopped) return Future<bool>.value(false);
+    return _measuring ??= () async {
+      try {
+        bool wrote = false;
+        await _serialized(() async {
+          wrote = (await _verifyUnlocked()).wrote;
+        });
+        return wrote;
+      } finally {
+        _measuring = null;
+      }
+    }();
   }
 
-  /// 存储页的账本快照（[readStorageLedgerView]）：有待测条目时唤醒本回收器对账。
+  /// 存储页的账本快照（[readStorageLedgerView]），测量口是本回收器的 [requestMeasure]。
   Future<StorageLedgerView> storageView() =>
-      readStorageLedgerView(_ledger, requestMeasure: requestReconcile);
+      readStorageLedgerView(_ledger, requestMeasure: requestMeasure);
 
   /// 立刻对账一次（含随后的回收）。
   Future<ManagedReconcileReport> reconcile() async {
@@ -503,8 +511,24 @@ final class ManagedFileKeeper {
     await _ledger.drainIntake();
     report.sync = await _ledger.syncAll();
     report.released = await _ledger.releaseUnreferenced();
+    final ({bool wrote, int missing, bool stopped}) verified =
+        await _verifyUnlocked();
+    report.missing = verified.missing;
+    if (verified.stopped) return report;
+    report.orphans = await _sweepOrphans();
+    report.reclaim = await _reclaimUnlocked();
+    return report;
+  }
+
+  /// 核对每条在册条目：在不在盘上（置 `live` / `missing`），在盘上的**重新量**整树字节
+  /// （文件取长度，目录走一遍树）。字节不是只补空值：登记之后目录内容还会变，账本字节
+  /// 只代表这一次核对时刻（[ManagedFileLedger.recordVerified]）。只有状态或字节变了
+  /// （或从没核对过）才写库，没变化的一轮不写、不触发表更新。
+  Future<({bool wrote, int missing, bool stopped})> _verifyUnlocked() async {
+    bool wrote = false;
+    int missing = 0;
     for (final ManagedFileRow row in await _ledger.referencedFiles()) {
-      if (_stopped) return report;
+      if (_stopped) return (wrote: wrote, missing: missing, stopped: true);
       final ManagedFileKey? key = _keyOf(row);
       if (key == null) continue;
       final String? path = rootRegistry.tryResolve(key.stored);
@@ -514,20 +538,20 @@ final class ManagedFileKeeper {
         followLinks: false,
       );
       final bool present = type != FileSystemEntityType.notFound;
-      if (!present) report.missing++;
-      final int? bytes = present && row.bytes == null
-          ? await _sizeOf(path, type)
-          : null;
+      if (!present) missing++;
+      final int? bytes = present ? await _sizeOf(path, type) : null;
       final bool stateChanged =
           row.state !=
           (present ? ManagedFileState.live : ManagedFileState.missing).sqlValue;
-      if (stateChanged || bytes != null || row.lastVerifiedAt == null) {
+      final bool bytesChanged = present
+          ? bytes != null && bytes != row.bytes
+          : row.bytes != null;
+      if (stateChanged || bytesChanged || row.lastVerifiedAt == null) {
         await _ledger.recordVerified(key, present: present, bytes: bytes);
+        wrote = true;
       }
     }
-    report.orphans = await _sweepOrphans();
-    report.reclaim = await _reclaimUnlocked();
-    return report;
+    return (wrote: wrote, missing: missing, stopped: false);
   }
 
   static Future<int?> _sizeOf(String path, FileSystemEntityType type) async {

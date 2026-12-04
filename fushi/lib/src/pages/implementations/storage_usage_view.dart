@@ -99,6 +99,23 @@ class _StorageUsageViewState extends ConsumerState<StorageUsageView> {
     final StorageUsageReport? latest = widget.service.latest;
     if (latest != null) _applyReport(latest);
     _rescan();
+    unawaited(_measureLedger());
+  }
+
+  /// 让回收器把受管文件账本重新量一遍（BUG-5818）：账本字节是上次核对时刻的整树大小，
+  /// 登记之后目录内容还会变；还没测过的条目显示「测量中」。测量写回了账本（字节变了 /
+  /// 补上了）就再读一次，页面不用手动刷新。
+  Future<void> _measureLedger() async {
+    final bool changed;
+    try {
+      changed = await widget.service.measureManagedLedger();
+    } catch (e) {
+      debugPrint('[storage] ledger measure failed: $e');
+      return;
+    }
+    if (changed && mounted) {
+      await _rescan(freshness: StorageUsageFreshness.reuse);
+    }
   }
 
   /// 重新取一份占用报告，量完一个类目显示一个（新数字到之前继续显示上一份的）。
@@ -458,7 +475,10 @@ class _StorageUsageViewState extends ConsumerState<StorageUsageView> {
           icon: const FushiIcon(FushiIcons.refresh),
           onPressed: _scanning
               ? null
-              : () => _rescan(freshness: StorageUsageFreshness.rescan),
+              : () {
+                  _rescan(freshness: StorageUsageFreshness.rescan);
+                  unawaited(_measureLedger());
+                },
         ),
       ],
     );
@@ -638,7 +658,7 @@ class _StorageUsageViewState extends ConsumerState<StorageUsageView> {
       AdaptiveSettingsRow(
         title: _categoryTitle(id),
         // 受管文件账本还有没测过大小的条目（BUG-5818）：字节还不全，显示「测量中」
-        // （扫描已唤醒对账去补，补完库表更新会让下一次读到全量）。否则显示占比（与
+        // （[_measureLedger] 等测量写回后自动重读一次）。否则显示占比（与
         // 环形图同一口径）；0 字节 / 扫描中不显示。
         subtitle: usage != null && usage.unmeasured > 0
             ? t.storage_category_measuring

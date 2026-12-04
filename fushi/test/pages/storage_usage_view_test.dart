@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
@@ -150,7 +151,7 @@ void main() {
     expect(find.text('2.0 KB'), findsWidgets);
   });
 
-  testWidgets('BUG-5818：书籍类目的字节取账本；账本里有没测过的条目时类目行显示「测量中」并唤醒对账', (
+  testWidgets('BUG-5818：书籍类目的字节取账本；没测过的条目显示「测量中」，测量写回后页面自动重读', (
     WidgetTester tester,
   ) async {
     final String bookA = p.join(docs.path, 'fushi_books', 'keyA');
@@ -158,6 +159,8 @@ void main() {
     writeFile(p.join(bookA, 'ch1.html'), 10);
     writeFile(p.join(bookB, 'ch1.html'), 10);
     int measureRequests = 0;
+    int? bytesB;
+    final Completer<bool> measured = Completer<bool>();
     const ManagedFileOwner ownerA = (
       kind: ManagedFileOwnerKind.epubBook,
       id: 'keyA',
@@ -182,11 +185,14 @@ void main() {
               path: bookB,
               areaId: 'epub_books',
               isDir: true,
-              bytes: null,
+              bytes: bytesB,
               owners: const <ManagedFileOwner>{ownerB},
             ),
           ],
-          requestMeasure: () => measureRequests++,
+          requestMeasure: () {
+            measureRequests++;
+            return measured.future;
+          },
         ),
       );
 
@@ -217,6 +223,23 @@ void main() {
     expect(find.text('3.0 KB'), findsWidgets);
     expect(find.text(t.storage_category_measuring), findsOneWidget);
     expect(measureRequests, greaterThanOrEqualTo(1));
+
+    // 回收器量完、写回账本：页面不用手动刷新，自己重读一次（复审 nit）。重读是第二轮
+    // 扫描，与上面删除用例同理要经 runAsync 用真实事件循环驱动。
+    bytesB = 1024;
+    measured.complete(true);
+    for (int i = 0; i < 20; i++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 20)),
+      );
+      await tester.pump();
+      if (find.text(t.storage_category_measuring).evaluate().isEmpty &&
+          find.byType(FushiCircularProgressIndicator).evaluate().isEmpty) {
+        break;
+      }
+    }
+    expect(find.text(t.storage_category_measuring), findsNothing);
+    expect(find.text('4.0 KB'), findsWidgets);
   });
 
   testWidgets('展开书籍类目并删除单条：确认后走注入回调并重扫', (WidgetTester tester) async {

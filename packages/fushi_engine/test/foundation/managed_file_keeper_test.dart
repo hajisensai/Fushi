@@ -283,6 +283,27 @@ void main() {
         .usageByArea();
     expect(usage['video_covers']!.files, 2);
     expect(usage['video_covers']!.measuredBytes, 'video_covers/a.jpg'.length);
+
+    // 文件型：测过之后被覆盖写成别的大小，下一轮对账账本字节跟上（复审：字节曾只补空值）。
+    await file(support, 'video_covers/a.jpg').writeAsString('y' * 300);
+    await keeper.reconcile();
+    expect(
+      (await keeper.ledger.usageByArea())['video_covers']!.measuredBytes,
+      300,
+    );
+    // 不在盘上：置 missing 并清掉字节；重新出现时重测。
+    await file(support, 'video_covers/a.jpg').delete();
+    await keeper.reconcile();
+    expect(
+      (await keeper.ledger.usageByArea())['video_covers']!.measuredBytes,
+      0,
+    );
+    await write(support, 'video_covers/a.jpg');
+    await keeper.reconcile();
+    expect(
+      (await keeper.ledger.usageByArea())['video_covers']!.measuredBytes,
+      'video_covers/a.jpg'.length,
+    );
   });
 
   test('属主写下后在跟随者登记前就被删（导入失败后补偿删行）：目录照样由回收器删掉', () async {
@@ -445,7 +466,7 @@ void main() {
       );
     });
 
-    test('存储页的账本快照：待测条目经 requestMeasure 唤醒一次对账补上字节（BUG-5818）', () async {
+    test('存储页的账本快照：待测条目经 requestMeasure 唤醒一轮测量补上字节（BUG-5818）', () async {
       final ManagedFileKeeper live = ManagedFileKeeper(
         db,
         firstReconcileAfter: const Duration(hours: 1),
@@ -459,15 +480,50 @@ void main() {
       final StorageLedgerView before = await live.storageView();
       final StorageLedgerEntry entry = before.entries.single;
       expect(entry.path, p.join(documents, home('m1')));
-      expect(entry.bytes, isNull, reason: '登记后还没对账测过');
+      expect(entry.bytes, isNull, reason: '登记后还没测过');
       expect(entry.owners, <ManagedFileOwner>{
         (kind: ManagedFileOwnerKind.srtBookPersistDir, id: '1'),
       });
 
-      before.requestMeasure();
-      await live.runPass(); // 串行：等唤醒的那轮对账跑完。
+      expect(await before.requestMeasure(), isTrue, reason: '补了字节 = 改了账本');
       final StorageLedgerView after = await live.storageView();
       expect(after.entries.single.bytes, audio.lengthSync());
+      expect(
+        await after.requestMeasure(),
+        isFalse,
+        reason: '盘上没变：这一轮不写库（页面不会因此再重读）',
+      );
+    });
+
+    test('测过之后目录变大 / 变小：下一轮测量账本字节跟上（BUG-5818 复审）', () async {
+      final ManagedFileKeeper live = ManagedFileKeeper(
+        db,
+        firstReconcileAfter: const Duration(hours: 1),
+      );
+      addTearDown(live.stop);
+      live.start();
+      final File first = await write(documents, '${home('g1')}/01.mp3');
+      await srt('g1');
+      await live.runPass();
+      await live.requestMeasure();
+      Future<int?> bytes() async =>
+          (await live.storageView()).entries.single.bytes;
+      expect(await bytes(), first.lengthSync());
+
+      // 重新制作 / 换音频：目录里多了文件。
+      final File second = await write(documents, '${home('g1')}/sub/02.mp3');
+      expect(await live.requestMeasure(), isTrue);
+      expect(await bytes(), first.lengthSync() + second.lengthSync());
+
+      // 删掉一部分：变小。
+      await first.delete();
+      expect(await live.requestMeasure(), isTrue);
+      expect(await bytes(), second.lengthSync());
+
+      // 对账（低频那条路）用的是同一份测量。
+      await second.writeAsString('x' * 100);
+      await live.reconcile();
+      expect(await bytes(), 100);
     });
 
     test('同名覆盖作废的持久目录：再没人认领时由对账兜底收回', () async {
