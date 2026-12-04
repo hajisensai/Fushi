@@ -52,6 +52,7 @@ class RemoteMangaChapterState {
     required this.pageCount,
     required this.readAt,
     required this.updatedAtMs,
+    this.viewedAt,
   });
 
   /// 0-based 页码。
@@ -70,6 +71,11 @@ class RemoteMangaChapterState {
   /// 最后一次改动的时刻：LWW 的依据，也是「继续阅读」选章的依据，落地时逐字保留。
   final int updatedAtMs;
 
+  /// 最后一次在阅读器里看这一章的时刻（v183 只增字段 `viewedAt`，`MangaChapterStates.viewedAt`）；
+  /// null = 没看过，或对端是不带这一项的旧版。落地时与本端已有的取大，不参与 LWW 与同戳次序
+  /// （阅读必同时刷新 [updatedAtMs]，变化总随行一起传）。
+  final int? viewedAt;
+
   factory RemoteMangaChapterState.fromRow(MangaChapterStateRow row) =>
       RemoteMangaChapterState(
         lastPage: row.lastPage,
@@ -77,6 +83,7 @@ class RemoteMangaChapterState {
         pageCount: row.pageCount,
         readAt: row.readAt,
         updatedAtMs: row.updatedAt,
+        viewedAt: row.viewedAt,
       );
 
   /// 落进本端 `manga_chapter_states` 的一行。
@@ -91,17 +98,22 @@ class RemoteMangaChapterState {
     pageCount: pageCount,
     readAt: readAt,
     updatedAt: updatedAtMs,
+    viewedAt: viewedAt,
   );
 
-  /// 只换时间戳的副本。
-  RemoteMangaChapterState withUpdatedAt(int atMs) => atMs == updatedAtMs
+  /// 只换时间戳（[updatedAtMs] 与 [viewedAt]）的副本。
+  RemoteMangaChapterState withStamps({
+    required int updatedAtMs,
+    int? viewedAt,
+  }) => updatedAtMs == this.updatedAtMs && viewedAt == this.viewedAt
       ? this
       : RemoteMangaChapterState(
           lastPage: lastPage,
           lastFraction: lastFraction,
           pageCount: pageCount,
           readAt: readAt,
-          updatedAtMs: atMs,
+          updatedAtMs: updatedAtMs,
+          viewedAt: viewedAt,
         );
 
   Map<String, Object?> toJson() => <String, Object?>{
@@ -110,6 +122,7 @@ class RemoteMangaChapterState {
     if (pageCount != null) 'pageCount': pageCount,
     if (readAt != null) 'readAt': readAt,
     'updatedAt': updatedAtMs,
+    if (viewedAt != null) 'viewedAt': viewedAt,
   };
 
   /// 解析一章；缺 `updatedAt` 或字段类型不对 → [FormatException]（整份拒收，不猜）。
@@ -133,6 +146,7 @@ class RemoteMangaChapterState {
       pageCount: intOf('pageCount'),
       readAt: intOf('readAt'),
       updatedAtMs: updatedAt,
+      viewedAt: intOf('viewedAt'),
     );
   }
 
@@ -143,16 +157,23 @@ class RemoteMangaChapterState {
       other.lastFraction == lastFraction &&
       other.pageCount == pageCount &&
       other.readAt == readAt &&
-      other.updatedAtMs == updatedAtMs;
+      other.updatedAtMs == updatedAtMs &&
+      other.viewedAt == viewedAt;
 
   @override
-  int get hashCode =>
-      Object.hash(lastPage, lastFraction, pageCount, readAt, updatedAtMs);
+  int get hashCode => Object.hash(
+    lastPage,
+    lastFraction,
+    pageCount,
+    readAt,
+    updatedAtMs,
+    viewedAt,
+  );
 
   @override
   String toString() =>
       'RemoteMangaChapterState(page=$lastPage, fraction=$lastFraction, '
-      'pages=$pageCount, readAt=$readAt, at=$updatedAtMs)';
+      'pages=$pageCount, readAt=$readAt, at=$updatedAtMs, viewedAt=$viewedAt)';
 }
 
 /// 章状态表 → `{"states": {…}}`。
@@ -221,10 +242,20 @@ bool mangaChapterStateReplaces({
 }
 
 /// 落地前把 [s] 的戳截到 [capFutureSyncStamp]（与 [mangaChapterStateReplaces] 的比较口径一致）。
+/// 阅读时刻 [RemoteMangaChapterState.viewedAt] 同样截：它决定书在最近阅读里的次序，时钟走快的
+/// 设备写下的毒戳不该把书永远钉在最前。
 RemoteMangaChapterState cappedMangaChapterState(
   RemoteMangaChapterState s, {
   required int nowMs,
-}) => s.withUpdatedAt(capFutureSyncStamp(s.updatedAtMs, nowMs: nowMs));
+}) {
+  final int? viewedAt = s.viewedAt;
+  return s.withStamps(
+    updatedAtMs: capFutureSyncStamp(s.updatedAtMs, nowMs: nowMs),
+    viewedAt: viewedAt == null
+        ? null
+        : capFutureSyncStamp(viewedAt, nowMs: nowMs),
+  );
+}
 
 /// 一本书一次按章 LWW 的计划：[pull] = host 较新、要落到本端的章（戳已截），[push] = 本端较新、
 /// 要推给 host 的章（原样，host 收到时自己截）。两端相同的章两边都不出现。

@@ -190,6 +190,10 @@ void main() {
     await fresh.customStatement(
       'ALTER TABLE srt_books DROP COLUMN detached_audio_paths_json',
     );
+    // L1 的阅读时刻列（review-b3-l1-manga-recency）。
+    await fresh.customStatement(
+      'ALTER TABLE manga_chapter_states DROP COLUMN viewed_at',
+    );
     // H1 删掉的三列（v182 的进度列）加回来。
     for (final String column in <String>[
       'last_position_ms INTEGER NOT NULL DEFAULT 0',
