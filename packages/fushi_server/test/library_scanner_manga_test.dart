@@ -19,7 +19,6 @@ import 'package:fushi_server/src/library_scanner.dart';
 import 'package:fushi_server/src/server_paths.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
-import 'support/test_database_roots.dart';
 
 /// 服务端库扫描的 manga 根：`.mokuro` 卷 + 纯页图目录经引擎 `MangaImporter`
 /// 落 `epub_books(format=manga)`，产物落在 `ServerPaths.documents/fushi_books/`。
@@ -112,7 +111,6 @@ void main() {
     // 测试的产物落进上一个已删除的临时目录。
     EpubStorage.debugBaseDirectoryOverride = null;
     db = FushiDatabase.forTesting(NativeDatabase.memory());
-    await bindServerTestDatabaseRoots(db);
     scanner = LibraryScanner(db: db, subtitleLanguage: 'ja');
   });
 

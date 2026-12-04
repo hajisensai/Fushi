@@ -9,7 +9,6 @@ import 'package:fushi_server/src/library_scanner.dart';
 import 'package:fushi_server/src/server_paths.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
-import 'support/test_database_roots.dart';
 
 /// 服务端库扫描的**对账**：手动删掉视频文件后，重扫要回收「行还在、文件没了」的
 /// 条目及其刮削资料。
@@ -34,7 +33,6 @@ void main() {
         setup: (db) => db.execute('PRAGMA foreign_keys = ON'),
       ),
     );
-    await bindServerTestDatabaseRoots(db);
   });
 
   tearDown(() async {
