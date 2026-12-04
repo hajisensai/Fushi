@@ -337,7 +337,7 @@ void main() {
   test('TODO-446: 自动文本内封字幕抽取失败必须走 OSD 提示', () {
     final String applyLoad = region(
       'Future<void> _applyLoad({',
-      '/// 位置持久化（controller 每秒至多一次回调）。',
+      '/// 本地片源的位置持久化（controller 每秒至多一次回调 / flush / dispose）。',
     );
     expect(
       applyLoad.contains('onEmbeddedSubtitleAutoLoad:'),
@@ -352,7 +352,7 @@ void main() {
 
     final String handler = region(
       'void _handleEmbeddedSubtitleAutoLoad(',
-      '/// 位置持久化（controller 每秒至多一次回调）。',
+      '/// 本地片源的位置持久化（controller 每秒至多一次回调 / flush / dispose）。',
     );
     expect(
       handler.contains('DefaultEmbeddedSubtitleLoadStatus.loaded'),
@@ -384,13 +384,15 @@ void main() {
       panel.contains('if (_jimakuQuery() != null)'),
       isTrue,
       reason:
-          'Jimaku 入口门控必须按「能否算出番名 query」判定，不能用 !_isRemote '
+          'Jimaku 入口门控必须按「能否算出番名 query」判定，不能用 _backend.remote == null '
           '把远端视频整条入口隐藏（TODO-573）',
     );
     expect(
-      panel.contains('if (!_isRemote && _currentVideoPath != null)'),
+      panel.contains(
+        'if (_backend.remote == null && _currentVideoPath != null)',
+      ),
       isFalse,
-      reason: '旧的 !_isRemote 门控会让远端视频看不到「自动获取字幕」，必须移除',
+      reason: '旧的 _backend.remote == null 门控会让远端视频看不到「自动获取字幕」，必须移除',
     );
     // 入口本体仍在（标题 + 打开对话框）。
     expect(panel.contains('t.video_subtitle_search_open'), isTrue);
@@ -417,7 +419,7 @@ void main() {
     // **当前**条目的 _effectiveRemoteInfo——widget.remoteInfo 是首播那一集，换集后
     // 已陈旧。回退到 host 标题这条语义不变，只是来源换成了不会过期的那份。
     expect(
-      query.contains('_effectiveRemoteInfo?.title'),
+      query.contains('_backend.remote?.info.title'),
       isTrue,
       reason: '远端无本地文件名，query 必须能回退到 host 下发的当前条目标题',
     );
@@ -427,9 +429,9 @@ void main() {
       reason: 'widget.remoteInfo 是首播那一集，换集后陈旧，不得再当 query 来源',
     );
     expect(
-      query.contains('_isRemote'),
+      query.contains('_backend.remote != null'),
       isTrue,
-      reason: '远端分支按 _isRemote 取标题作为 query 来源',
+      reason: '远端分支按 _backend.remote != null 取标题作为 query 来源',
     );
 
     // _openJimakuDialog：远端下载后内存应用（_applyRemoteSubtitle，不写本地 DB），
@@ -444,9 +446,9 @@ void main() {
       reason: '对话框 query 复用 _jimakuQuery，不再直接读 _currentVideoPath',
     );
     expect(
-      dialog.contains('if (_isRemote)'),
+      dialog.contains('if (_backend.remote != null)'),
       isTrue,
-      reason: '远端必须按 _isRemote 分流：没有本地 DB 行，不能走持久化链路',
+      reason: '远端必须按 _backend.remote != null 分流：没有本地 DB 行，不能走持久化链路',
     );
     expect(
       dialog.contains('_applyRemoteSubtitle(controller, downloaded)'),

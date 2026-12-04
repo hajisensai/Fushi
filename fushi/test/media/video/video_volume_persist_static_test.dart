@@ -140,19 +140,19 @@ void main() {
       final String localInit = region(
         page,
         'Future<void> _init() async {',
-        'Future<void> _initRemote() async {',
+        'Future<void> _initRemote(RemoteVideoPlaybackBackend remote) async {',
       );
       // 统一合集 Phase 3：单视频与播放列表某一集都照 _loadSingle 加载（每集是独立
       // VideoBooks 行），故只需保证持久化音量在 _loadSingle 前读到。
       expect(
         localInit.indexOf('_playbackVolume = await _readPersistedVolume()'),
-        lessThan(localInit.indexOf('_loadSingle(row)')),
+        lessThan(localInit.indexOf('_loadSingle(row,')),
         reason: 'single-video / playlist-episode load must see volume first',
       );
 
       final String remoteInit = region(
         page,
-        'Future<void> _initRemote() async {',
+        'Future<void> _initRemote(RemoteVideoPlaybackBackend remote) async {',
         'Future<double> _readPersistedSpeed() async',
       );
       expect(

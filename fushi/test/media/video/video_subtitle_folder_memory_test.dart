@@ -91,9 +91,7 @@ void main() {
       final String page = read(
         'lib/src/pages/implementations/video_fushi_page.dart',
       );
-      final int load = page.indexOf(
-        'Future<void> _loadSingle(VideoBookRow row)',
-      );
+      final int load = page.indexOf('Future<void> _loadSingle(');
       expect(load, greaterThanOrEqualTo(0));
       final int sidecar = page.indexOf('await _detectSidecar(', load);
       final int folder = page.indexOf(
@@ -132,7 +130,7 @@ void main() {
       expect(
         part,
         contains(
-          'if (!_isRemote &&\n'
+          'if (_backend.remote == null &&\n'
           '          _currentVideoPath != null &&\n'
           '          canRelistPickedDirectoryInPlace)\n'
           '        _subtitleFolderTile(controller),',

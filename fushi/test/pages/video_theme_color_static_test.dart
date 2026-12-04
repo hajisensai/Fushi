@@ -74,8 +74,10 @@ void main() {
     // 唯一例外是网页档（底层合成）：站点画面在 Flutter 下面，Video 必须透明才透得出来，
     // 黑边由页面里的 <video> 自己垫（web_video_glue.js 的 video-only 样式）。
     expect(
-      source,
-      contains('fill: _webMode ? Colors.transparent : Colors.black,'),
+      source.replaceAll(RegExp(r'\s+'), ' '),
+      contains(
+        'fill: _backend.rendersInWebPage ? Colors.transparent : Colors.black,',
+      ),
     );
     expect(
       source,

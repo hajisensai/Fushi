@@ -73,12 +73,10 @@ extension _VideoQuality on _VideoFushiPageState {
   /// 当前是否为 YouTube 流（据 [UrlStreamVideoClient.youtubeCaptionsUrl] 存的 watch URL）。
   /// 非空即可懒解析画质档。
   String? get _currentYoutubeWatchUrl {
-    final RemoteVideoClient? client = _effectiveRemoteClient;
-    if (client is UrlStreamVideoClient) {
-      final String? captions = client.youtubeCaptionsUrl;
-      if (captions != null && isYoutubeUrl(captions)) return captions;
-    }
-    return null;
+    final String? captions = _backend
+        .capability<UrlStreamVideoClient>()
+        ?.youtubeCaptionsUrl;
+    return captions != null && isYoutubeUrl(captions) ? captions : null;
   }
 
   bool get _isYoutubeStream => _currentYoutubeWatchUrl != null;
@@ -87,10 +85,9 @@ extension _VideoQuality on _VideoFushiPageState {
   /// 决定直播放还是转码）与互联 host（按档切段转码成 HLS）共用这一条。不支持的来源
   /// 为 null。
   RemoteVideoQualityLimit? get _mediaServerQuality {
-    // 能力接口不是 RemoteVideoClient 的子类型，`is` 不能在 RemoteVideoClient 上提升，
-    // 先退成 Object（与 _reportRemotePlaybackStopped 同款写法）。
-    final Object? client = _effectiveRemoteClient;
-    if (client is! RemoteVideoQualityLimit) return null;
+    final RemoteVideoQualityLimit? client = _backend
+        .capability<RemoteVideoQualityLimit>();
+    if (client == null) return null;
     // 实现了接口不等于此刻有档可选：互联 client 恒实现它，但对端跑不了 ffmpeg
     // （移动端 host）或用户关了转码开关时档位表是空的。空表还显菜单，用户点进去
     // 只会看到一屏空白。
@@ -100,8 +97,7 @@ extension _VideoQuality on _VideoFushiPageState {
   /// 视频源扩展的「线路」能力：同一集多条候选（hoster × 画质），起播由 client 按
   /// 扩展的 `preferred` / 排序默认选，用户在画质菜单里换。非扩展来源为 null。
   RemoteVideoStreamVariants? get _streamVariantsClient {
-    final Object? client = _effectiveRemoteClient;
-    return client is RemoteVideoStreamVariants ? client : null;
+    return _backend.capability<RemoteVideoStreamVariants>();
   }
 
   /// 当前集的线路候选；只有一条时没有可换的，菜单不显。
@@ -183,8 +179,9 @@ extension _VideoQuality on _VideoFushiPageState {
   /// 的解析结果会覆盖 B 集状态，B 的画质菜单显 A 的档、切档播 A 的流（换集状态泄漏）。
   Future<void> _ensureYoutubeVariantsLoaded() async {
     final VideoEpisodeSession seq = _episodeSlot.current;
-    final RemoteVideoClient? client = _effectiveRemoteClient;
-    if (client is! UrlStreamVideoClient || _currentYoutubeWatchUrl == null) {
+    final UrlStreamVideoClient? client = _backend
+        .capability<UrlStreamVideoClient>();
+    if (client == null || _currentYoutubeWatchUrl == null) {
       return;
     }
     if (seq.state.youtubeVariantsResolved || seq.state.youtubeVariantsLoading) {
@@ -365,8 +362,9 @@ extension _VideoQuality on _VideoFushiPageState {
 
   /// 当前远端 client 是不是支持自适应的互联 host（有档可选才谈得上自适应）。
   InterconnectSyncBackend? get _adaptiveQualityClient {
-    final Object? client = _effectiveRemoteClient;
-    if (client is! InterconnectSyncBackend) return null;
+    final InterconnectSyncBackend? client = _backend
+        .capability<InterconnectSyncBackend>();
+    if (client == null) return null;
     return client.qualityPresets.isEmpty ? null : client;
   }
 
@@ -580,8 +578,9 @@ extension _VideoQuality on _VideoFushiPageState {
 
   /// 「原画」行的副标题：源文件码率（知道时）。
   String? get _originalQualitySubtitle {
-    final Object? client = _effectiveRemoteClient;
-    if (client is! InterconnectSyncBackend) return null;
+    final InterconnectSyncBackend? client = _backend
+        .capability<InterconnectSyncBackend>();
+    if (client == null) return null;
     return formatBitrate(client.sourceBitrate);
   }
 

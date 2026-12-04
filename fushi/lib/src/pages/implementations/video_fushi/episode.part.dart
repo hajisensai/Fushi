@@ -33,20 +33,15 @@ extension _VideoEpisode on _VideoFushiPageState {
     // 媒体服务器的流在播放途中断了（EOF 远在片尾之前）：先问一次线路故障转移器，
     // 换到另一条可达线路就按当前位置重新取流接着播；换不了才按「播完」处理
     // （拍板台 design-media-server-failover-transport）。
-    final RemoteVideoClient? client = _effectiveRemoteClient;
-    if (client is RemoteVideoRouteFailover &&
+    final RemoteVideoRouteFailover? client = _backend
+        .capability<RemoteVideoRouteFailover>();
+    if (client != null &&
         !_streamRouteFailoverInFlight &&
         isInterruptedStreamEnd(
           positionMs: positionMs,
           durationMs: durationMs,
         )) {
-      unawaited(
-        _recoverInterruptedStream(
-          session,
-          client as RemoteVideoRouteFailover,
-          positionMs!,
-        ),
-      );
+      unawaited(_recoverInterruptedStream(session, client, positionMs!));
       return;
     }
     _finishPlaybackCompleted(session, positionMs);
@@ -207,7 +202,7 @@ extension _VideoEpisode on _VideoFushiPageState {
     // 列表 / 合集），换集 = 同一个 WebView 导航到那一集的播放页；落书 / 进度 / 字幕身份由
     // [_onWebState] 按新地址接上。列表里那一集不是网页站地址（合集里混着直链 / 本地文件）
     // 就照本地换集换页，新页按它自己的地址分流。
-    if (_webMode &&
+    if (_backend.rendersInWebPage &&
         (!_streamBookEpisodes ||
             (index < _webEpisodeUrls.length &&
                 shouldOpenInWebVideoPlayer(_webEpisodeUrls[index])))) {
@@ -219,18 +214,19 @@ extension _VideoEpisode on _VideoFushiPageState {
     // → [VideoEpisodeSlot.open]）时旧一程按它自己的身份收尾（同步释放流 → 精确位置落
     // 按集 prefs → 上报停止，不等落库），再按 host 集序号重新建流，取代慢路径旧集。
     // 每集一本流媒体书的列表（[_streamBookEpisodes]）不在这里：它和本地合集一样换页
-    // （远端键见 [_remoteEpisodeIdentity]）。
-    if (_isRemote && !_streamBookEpisodes) {
+    // （远端键见 [RemoteVideoPlaybackBackend.episodeIdentity]）。
+    final RemoteVideoPlaybackBackend? remote = _backend.remote;
+    if (remote != null && !_streamBookEpisodes) {
       // BUG-2119：与本地分支同律，远端换集也不等落库——旧一程的收尾 future 由
       // [_episodeSlot] 交给 [_remoteTeardown] 托管、错误只记日志，落库抛错 / 挂死都
       // 挡不住换集。
-      final VideoEpisodeExit exit = _remoteEpisodeExit();
+      final VideoEpisodeExit exit = _remoteEpisodeExit(remote);
       _watchTracker?.onEpisodeChanged();
       // 视频源扩展取流是秒到几十秒级：这段时间旧集不能继续响着播——先停，换集 OSD
       // （[_buildRemoteSwitchOverlay]）接手反馈；新集 load 内 autoPlay 起播。
       await _controller?.pause();
       if (!mounted) return;
-      await _openRemoteEpisode(index, startIntent: intent, exit: exit);
+      await _openRemoteEpisode(remote, index, startIntent: intent, exit: exit);
       return;
     }
 
@@ -288,11 +284,13 @@ extension _VideoEpisode on _VideoFushiPageState {
         // 每集一本流媒体书的列表从内核 / 网页档换页：本集按它自己那条路落断点。
         final String uid = _activeBookUid;
         persistInBackground(
-          persist: () => _webMode
-              ? _recordWebProgress(uid, curPos)
-              : _isRemote
-              ? _recordAndReportRemoteProgress(leavingIdentity, curPos)
-              : _recordLocalProgress(uid, curPos),
+          persist: () => switch (_backend) {
+            WebVideoPlaybackBackend() => _recordWebProgress(uid, curPos),
+            final RemoteVideoPlaybackBackend remote =>
+              _recordAndReportRemoteProgress(remote, leavingIdentity, curPos),
+            LocalVideoPlaybackBackend() || RemoteDiscVideoPlaybackBackend() =>
+              _recordLocalProgress(uid, curPos),
+          },
           onPersistError: (Object error, StackTrace stack) => ErrorLogService
               .instance
               .log('VideoFushiPage.switchEpisodePersist', error, stack),
@@ -742,15 +740,13 @@ extension _VideoEpisode on _VideoFushiPageState {
     });
   }
 
-  /// 远端集封面（[_PlaylistEpisodeRef.coverUrl]）的取图器：网页档的剧集剧照来自
-  /// 站点公开 CDN（Netflix metadata），用站点取图器；其余按来源客户端。剧集面板与
-  /// 手机遥控选集（`_remoteEpisodeCover`）共用。
-  RemoteCoverFetcher? get _episodeCoverFetcher => _webMode
-      ? const WebVideoCoverFetcher()
+  /// 远端集封面（[_PlaylistEpisodeRef.coverUrl]）的取图器：来源后端的封面能力
+  /// （网页档是站点取图器，远端流按来源客户端，见 [VideoPlaybackBackend.capability]）。
+  /// 剧集面板与手机遥控选集（`_remoteEpisodeCover`）共用。
+  RemoteCoverFetcher? get _episodeCoverFetcher => _streamBookEpisodes
       // 每集一本书的列表：远端封面是站点公开 CDN 上的缩略图（YouTube），与网页档同一个取图器。
-      : _streamBookEpisodes
       ? const WebVideoCoverFetcher()
-      : remoteCoverFetcherFor(widget.remoteClient ?? _resolvedStreamClient);
+      : _backend.capability<RemoteCoverFetcher>();
 
   /// 季 chip 文案：`s<N>` → 「第 N 季」；extras → 「PV·特典」（与合集详情页
   /// `_groupLabel` 同一套 i18n）。

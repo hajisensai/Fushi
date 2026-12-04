@@ -24,8 +24,8 @@ extension _VideoThemeSong on _VideoFushiPageState {
       ..setSpans(const <ThemeSongSpan>[])
       ..attach(controller.positionMsListenable);
     if (videoPath == null ||
-        _isRemote ||
-        _webMode ||
+        _backend.remote != null ||
+        _backend.rendersInWebPage ||
         controller.isBlurayNavigationSession ||
         !isLocalVideoFilePath(videoPath)) {
       return;

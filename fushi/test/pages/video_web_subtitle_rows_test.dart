@@ -147,7 +147,9 @@ void main() {
     );
     expect(
       importOuter,
-      contains('if(!_webMode&&_currentVideoPath==null)return;'),
+      contains(
+        'if(!_backend.rendersInWebPage&&_currentVideoPath==null)return;',
+      ),
     );
     expect(
       importOuter,

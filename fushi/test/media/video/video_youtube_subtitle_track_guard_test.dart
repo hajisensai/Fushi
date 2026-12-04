@@ -84,9 +84,11 @@ void main() {
       );
       // 派生自真实客户端的 youtubeCaptionTracks，无独立可失步状态。
       expect(
-        subtitleSrc.contains('client.youtubeCaptionTracks'),
+        subtitleSrc.contains(
+          '_backend.capability<UrlStreamVideoClient>()?.youtubeCaptionTracks',
+        ),
         isTrue,
-        reason: '列表必须派生自 client.youtubeCaptionTracks',
+        reason: '列表必须派生自来源客户端的 youtubeCaptionTracks',
       );
     });
 
@@ -109,7 +111,7 @@ void main() {
               'SubtitleSource.isOff(_currentSubtitleSource) ||',
             ) &&
             subtitleSrc.contains(
-              '(_isRemote && _currentSubtitleSource == null)',
+              '(_backend.remote != null && _currentSubtitleSource == null)',
             ),
         isTrue,
         reason:
@@ -132,7 +134,10 @@ void main() {
         'List<Widget> _buildSecondarySubtitleRows(',
       );
       expect(start, greaterThanOrEqualTo(0));
-      final int remote = subtitleSrc.indexOf('if (_isRemote) {', start);
+      final int remote = subtitleSrc.indexOf(
+        'if (_backend.remote != null) {',
+        start,
+      );
       final int local = subtitleSrc.indexOf(
         'if (_subtitleMenuLoading)',
         remote,

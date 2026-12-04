@@ -78,7 +78,7 @@ extension _VideoFullscreen on _VideoFushiPageState {
     }
     // 网页档：站点画面是 WebView2 子窗口，不会跟进新推的全屏路由——只做窗口全屏，
     // 页面本身铺满（见 web_source.part.dart）。
-    if (_webMode) return _toggleWebWindowFullscreen();
+    if (_backend.rendersInWebPage) return _toggleWebWindowFullscreen();
     return isFullscreen(context)
         ? _exitVideoFullscreen(context)
         : _pushNeutralizedVideoFullscreen(context);

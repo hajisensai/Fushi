@@ -284,7 +284,7 @@ void main() {
 
     final String locate = source
         .split('RemoteDiscHostTitle? _remoteDiscHostTitle() {')[1]
-        .split('bool get _subtitleAppliesInMemory')[0];
+        .split('Future<void> _uploadRemoteSubtitleToHost(')[0];
     expect(locate, contains('controller.isRemoteDiscSession'));
     expect(locate, contains('_discLearningBlocked'));
     // 多角度 title 按正在播的角度交给 host（角度成员路径）。
@@ -302,7 +302,8 @@ void main() {
       router.indexOf('discTitle != null'),
       lessThan(
         router.indexOf(
-          '_isRemote && _remoteHostVideoTargetOf(session) == null',
+          '_backend.remote != null &&\n'
+          '        _remoteHostVideoTargetOf(session) == null',
         ),
       ),
     );
@@ -334,7 +335,7 @@ void main() {
     );
     expect(
       studioPanel.indexOf('_remoteDiscHostTitle()'),
-      lessThan(studioPanel.indexOf('if (_isRemote)')),
+      lessThan(studioPanel.indexOf('if (_backend.remote != null)')),
     );
 
     final String target = source
@@ -357,7 +358,7 @@ void main() {
     final String timing = source
         .split('Future<_SubtitleTimingAudio?> _resolveSubtitleTimingAudio()')[1]
         .split('Future<_SubtitleTimingAudio?> _cachedRemoteTimingAudio(')[0];
-    expect(timing, contains('widget.remoteDisc?.fetchTitleAudio'));
+    expect(timing, contains('_backend.remoteDisc?.fetchTitleAudio'));
     expect(timing, contains("'disc|\${discTitle.key}|"));
     expect(
       source
@@ -374,13 +375,13 @@ void main() {
         .split('String _remoteEmbeddedSubtitleSource(')[0];
     expect(apply, contains('controller.claimDiscTrackOwnership();'));
     expect(
-      apply.indexOf('widget.remoteDisc != null'),
+      apply.indexOf('_backend.remoteDisc != null'),
       lessThan(apply.indexOf('_rememberRemoteSubtitleSource(')),
     );
     final String select = source
         .split('Future<bool> _selectSubtitleSource(')[1]
         .split('final String bookUid = _activeBookUid;')[0];
-    expect(select, contains('widget.remoteDisc != null'));
+    expect(select, contains('_backend.remoteDisc != null'));
     expect(select, contains('_applyRemoteSubtitle('));
   });
 
@@ -399,7 +400,10 @@ void main() {
         .split('Future<void> _generateSubtitleWithSpeechModel(')[0];
     expect(
       router,
-      contains('_isRemote && _remoteHostVideoTargetOf(session) == null'),
+      contains(
+        '_backend.remote != null &&\n'
+        '        _remoteHostVideoTargetOf(session) == null',
+      ),
     );
     expect(
       router,
@@ -506,7 +510,7 @@ void main() {
     expect(gate, contains('_canRunWebSubtitlePipeline'));
     expect(
       web.split('bool get _canRunWebSubtitlePipeline =>')[1],
-      contains('encrypted: _webSession?.lastState?.encrypted ?? false'),
+      contains('encrypted: _backend.webSession?.lastState?.encrypted ?? false'),
     );
 
     final String router = source
@@ -514,7 +518,7 @@ void main() {
         .split('Future<void> _generateSubtitleWithSpeechModel(')[0];
     expect(router, contains('await _openWebSubtitlePipeline(controller)'));
     expect(
-      router.indexOf('if (_webMode)'),
+      router.indexOf('if (_backend.rendersInWebPage)'),
       lessThan(router.indexOf('_remoteHostVideoTargetOf(session) == null')),
     );
 
@@ -523,7 +527,9 @@ void main() {
         .split('final String? videoPath = _localPipelineMediaPath;')[0];
     expect(
       studioPanel,
-      contains('if (_webMode) return _webSubtitleStudioPanel(controller);'),
+      contains(
+        'if (_backend.rendersInWebPage) return _webSubtitleStudioPanel(controller);',
+      ),
     );
 
     final String aiReference = source
@@ -581,7 +587,7 @@ void main() {
     expect(target, contains('.resolveStream('));
     expect(
       target,
-      contains('repo.updateSubtitleSource(bookUid, subtitlePath)'),
+      contains('remember: (String subtitlePath) => repo.updateSubtitleSource('),
     );
     expect(target, contains('videoStreamSubtitleFrameSource('));
     expect(

@@ -431,7 +431,10 @@ void main() {
     final String router = File(
       'lib/src/anki/card_source_router.dart',
     ).readAsStringSync().replaceAll('\r\n', '\n');
-    expect(mining, contains('_resolvedStreamInfo != null &&'));
+    // 本页按库行解析出来的远端（不是调用方交进来的）才是媒体库里的在线条目：判定在
+    // 后端上（VideoPlaybackBackend.streamsLibraryEntry，见
+    // test/media/video/backend/video_playback_backend_test.dart）。
+    expect(mining, contains('_backend.streamsLibraryEntry &&'));
     expect(
       mining,
       contains('CardSourceLink.isContentAddressedVideoUid(sourceUid)'),
@@ -451,6 +454,6 @@ void main() {
       contains('if (source != null && source.fingerprint != null) {'),
     );
     // 在线合集：链接 uid 已定位成员，链接里的 episodeIndex 不得盖掉它。
-    expect(video, contains('((_resolvedStreamStartIndex == null'));
+    expect(video, contains('((remote.launchStartIndex == null'));
   });
 }

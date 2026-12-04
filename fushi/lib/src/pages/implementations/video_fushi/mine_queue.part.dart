@@ -20,7 +20,7 @@ extension _VideoMineQueuePart on _VideoFushiPageState {
   /// （smoke / widget 测试没有 AppModel）直接当 0。
   Future<void> _refreshStagedMineCount() async {
     // 网页档的待制卡是 web_mine_queue（等内置档重放），不是看完再制卡的暂存。
-    if (_webMode) {
+    if (_backend.rendersInWebPage) {
       final int pending = await _webMineQueue.pendingCount(_activeBookUid);
       if (mounted) _stagedMineCount.value = pending;
       return;
@@ -130,7 +130,7 @@ extension _VideoMineQueuePart on _VideoFushiPageState {
     );
     if (_stagedMineCount.value == 0 && inFlight.isEmpty) return;
     // 网页档的角标数是重放队列（留给内置档），退页不提交任何东西。
-    if (_webMode) return;
+    if (_backend.rendersInWebPage) return;
     final String bookUid = _activeBookUid;
     final BaseAnkiRepository repo;
     try {
@@ -212,7 +212,7 @@ extension _VideoMineQueuePart on _VideoFushiPageState {
             // 可截图的「制卡优先」——就是这里的提示（拍板 cbKi3PN0G7-r2）。
             final String label = staged == 0
                 ? t.video_mine_in_progress(count: inFlight)
-                : !_webMode
+                : !_backend.rendersInWebPage
                 ? t.video_mine_queue_badge(count: staged)
                 : _webHosting == WebVideoHosting.windowed
                 ? t.web_video_mode_mine_queued_switch(count: staged)
@@ -232,7 +232,7 @@ extension _VideoMineQueuePart on _VideoFushiPageState {
                       onTap: staged > 0
                           ? () => unawaited(
                               // 网页档：切到可捕获的内置档逐句重放落卡。
-                              _webMode
+                              _backend.rendersInWebPage
                                   ? _runWebMineQueue()
                                   : _openVideoMineQueue(),
                             )

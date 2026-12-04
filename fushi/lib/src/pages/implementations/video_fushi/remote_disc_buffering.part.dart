@@ -8,7 +8,7 @@ extension _VideoRemoteDiscBuffering on _VideoFushiPageState {
   /// controller 通知时喂一次缓冲态（只在流式原盘会话里挂）。
   void _onRemoteDiscBufferingChanged() {
     final VideoPlayerController? controller = _controller;
-    if (!mounted || controller == null || widget.remoteDisc == null) return;
+    if (!mounted || controller == null || _backend.remoteDisc == null) return;
     if (!_videoReadyToShow) return; // 开盘前的建连缓冲不算。
     final bool suggest = _remoteDiscBufferingMonitor.update(
       buffering: controller.isBuffering,
@@ -34,7 +34,7 @@ extension _VideoRemoteDiscBuffering on _VideoFushiPageState {
   void _downloadRemoteDiscFromNotice() {
     _dismissRemoteDiscBufferingNotice();
     final Future<void> Function()? download =
-        widget.remoteDisc?.downloadToDevice;
+        _backend.remoteDisc?.downloadToDevice;
     if (download == null) return;
     unawaited(
       download().catchError((Object error, StackTrace stack) {
@@ -49,9 +49,9 @@ extension _VideoRemoteDiscBuffering on _VideoFushiPageState {
   }
 
   Widget _buildRemoteDiscBufferingNoticeOverlay() {
-    if (widget.remoteDisc == null) return const SizedBox.shrink();
+    if (_backend.remoteDisc == null) return const SizedBox.shrink();
     final ColorScheme cs = _videoChromeColorScheme(context);
-    final bool canDownload = widget.remoteDisc?.downloadToDevice != null;
+    final bool canDownload = _backend.remoteDisc?.downloadToDevice != null;
     return Positioned(
       top: 0,
       left: 0,

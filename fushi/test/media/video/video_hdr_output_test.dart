@@ -184,7 +184,9 @@ void main() {
     final String src = File(
       'lib/src/pages/implementations/video_fushi_page.dart',
     ).readAsStringSync();
-    final int start = src.indexOf('Future<void> _initRemote() async {');
+    final int start = src.indexOf(
+      'Future<void> _initRemote(RemoteVideoPlaybackBackend remote) async {',
+    );
     expect(start, greaterThan(0));
     final RegExpMatch? methodEnd = RegExp(
       r'\r?\n  }\r?\n',
