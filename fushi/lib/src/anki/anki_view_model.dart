@@ -19,6 +19,7 @@ import 'package:fushi/src/anki/remote_mining_anki_repository.dart';
 import 'package:fushi/src/mining/mining_image_mode_target.dart'
     show probeSynchronizedClipSupport;
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/platform/host_platform.dart';
 import 'package:fushi/src/prefs/pref_providers.dart';
 import 'package:fushi_core/fushi_core.dart' show PrefsSnapshotCause;
 import 'package:fushi/src/platform/platform_providers.dart';
@@ -335,6 +336,23 @@ class AnkiViewModel extends StateNotifier<AnkiUiState> {
       ),
     );
     state = state.copyWith(settings: updated);
+  }
+
+  /// 「Anki 应用」：指定制卡发到哪一份 AnkiDroid（[packageName] 为 `null` = 自动）。
+  ///
+  /// 选择由 native 持有（每次 provider 调用当场解析），这里只把它交过去。牌组 / 笔记
+  /// 类型属于那一份的收藏，切完立刻 [fetchConfiguration]：它先申请新那份自己的读写
+  /// 权限，再按 id → 名称对上已存的牌组 / 笔记类型（两份收藏经 AnkiWeb 同步过时 id
+  /// 相同，否则按名称），设置页随即显示对上的结果。离线已制卡缓存按应用分作用域
+  /// （[AnkiRepository.minedCacheScope]），不用清。待发队列按当前设置重放，跟着走。
+  Future<void> chooseAnkiDroidApp(String? packageName) async {
+    try {
+      await AnkiRepository.chooseApp(packageName);
+    } on PlatformException catch (e) {
+      state = state.copyWith(errorMessage: e.message ?? e.code);
+      return;
+    }
+    await fetchConfiguration();
   }
 
   Future<LapisSetupResult> createLapisSetup() async {
@@ -1067,6 +1085,23 @@ AnkiAutoRepositionScheduler _autoRepositionScheduler(
   ref.onDispose(scheduler.dispose);
   return scheduler;
 }
+
+/// 这台设备上装着的 AnkiDroid API 应用与用户的选择（设置里的「Anki 应用」行）。
+/// 状态在 native，autoDispose：每次进设置页重新问一次，切换后由调用方 invalidate。
+/// 非 Android 没有 AnkiDroid，不问。
+final AutoDisposeFutureProvider<AnkiDroidApps> ankiDroidAppsProvider =
+    FutureProvider.autoDispose<AnkiDroidApps>((Ref ref) async {
+      if (!hostPlatform.isAndroid) return AnkiDroidApps.none;
+      return AnkiRepository.listApps();
+    });
+
+/// [ankiDroidAppsProvider] 的当前值，没取到（取数中 / 出错）时为 [AnkiDroidApps.none]。
+/// 设置行与它的可见性判据都读这一个同步值，取数中时不闪出一行空选择。
+final AutoDisposeProvider<AnkiDroidApps> ankiDroidAppsSnapshotProvider =
+    Provider.autoDispose<AnkiDroidApps>(
+      (AutoDisposeProviderRef<AnkiDroidApps> ref) =>
+          ref.watch(ankiDroidAppsProvider).valueOrNull ?? AnkiDroidApps.none,
+    );
 
 final ankiViewModelProvider = StateNotifierProvider<AnkiViewModel, AnkiUiState>(
   (ref) {
