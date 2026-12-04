@@ -44,6 +44,24 @@ _allowed = <String, ({int count, String why})>{
     count: 1,
     why: 'Kavita 同步记账超上限时按记账时刻淘汰最旧的条目（排序），不是断点的合并',
   ),
+  // 下面四处的 `.at` 不是断点戳，是别的领域对象的时刻，按它排序展示；`.at` 按名字认，
+  // 认不出语义，逐个登记（不放宽匹配：排序后取 `.last` 也是一种「挑最新」）。
+  'lib/src/pages/implementations/srs/srs_browse_inspector.dart': (
+    count: 1,
+    why: 'SRS 卡片检视器按复习记录时刻排时间线，不是断点',
+  ),
+  'lib/src/pages/implementations/srs/srs_edit_history_page.dart': (
+    count: 1,
+    why: 'SRS 编辑历史按记录时刻倒序列出，不是断点',
+  ),
+  'lib/src/platform/widget_snapshot.dart': (
+    count: 1,
+    why: '桌面小组件的 SRS 到期步按到期时刻排序，不是断点',
+  ),
+  'lib/src/media/music/lyrics/visualizer/modes/hanabi/hanabi_scene.dart': (
+    count: 1,
+    why: '歌词可视化花火按爆点时刻排序，不是断点',
+  ),
   'lib/src/media/video/video_library_overview.dart': (
     count: 1,
     why: '「继续观看」在多条远端条目里挑最近一条，不是两份断点的合并',

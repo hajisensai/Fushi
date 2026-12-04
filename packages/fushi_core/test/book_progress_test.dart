@@ -332,13 +332,16 @@ void main() {
         chapterKey: 'c1',
       ))!;
       final int localViewed = local.viewedAt!;
+      int landed = 0;
       Future<MangaChapterStateRow> land(int? viewedAt) async {
+        landed++;
         await db.upsertMangaChapterStatesWhere(
           bookUid: 'u-ch',
           rows: <MangaChapterStateRow>[
+            // 每次都是更新的一份（LWW 胜出），只看阅读时刻怎么落。
             local.copyWith(
-              lastPage: local.lastPage + 1,
-              updatedAt: local.updatedAt + 1,
+              lastPage: local.lastPage + landed,
+              updatedAt: local.updatedAt + landed,
               viewedAt: Value<int?>(viewedAt),
             ),
           ],
