@@ -10,6 +10,7 @@ import 'package:fushi_core/fushi_core.dart';
 
 import 'fake_asset_store.dart';
 import 'sync_orchestrator_test.dart' show FakeSyncBackend;
+import '../helpers/stored_playlist_fixture.dart';
 
 // BUG-619 re-report / TODO-1340: per-book metadata/cover files that spilled
 // directly into the sync root (from the old empty-title `ensureBookFolder('')`
@@ -286,8 +287,10 @@ void main() {
             title: Value('K-ON!'),
             videoPath: const Value<StoredPath?>(null),
             currentEpisode: Value(47),
-            playlistJson: Value(
-              '[{"title":"ep47","path":"/ep47.mp4","positionMs":633174}]',
+            playlistJson: Value<List<StoredPlaylistEntry>?>(
+              storedPlaylist(<({String title, String path, int positionMs})>[
+                (title: 'ep47', path: '/ep47.mp4', positionMs: 633174),
+              ]),
             ),
           ),
         );

@@ -54,7 +54,9 @@ void main() {
         title: Value<String>(path.split('/').last.split('.').first),
         videoPath: Value<StoredPath?>(rootRegistry.toStored(path)),
         coverPath: Value<StoredPath?>(rootRegistry.toStoredNullable(coverPath)),
-        subtitleSource: Value<String?>(subtitlePath),
+        subtitleSource: Value<StoredSubtitleSource?>(
+          storedSubtitleSourceOrNull(subtitlePath),
+        ),
       ),
       sourceId: sourceId,
     );
@@ -277,7 +279,10 @@ void main() {
     expect(first.sourceId, sourceId);
     expect(first.lastPositionMs, 111);
     expect(rootRegistry.resolveNullable(first.coverPath), '/covers/e01.jpg');
-    expect(first.subtitleSource, '/library/Show S01E01.srt');
+    expect(
+      localSubtitleSourceText(first.subtitleSource),
+      '/library/Show S01E01.srt',
+    );
     expect(second.sourceId, otherSourceId, reason: '不得抢占其它来源的既有归属');
     expect(second.lastPositionMs, 222);
     expect(

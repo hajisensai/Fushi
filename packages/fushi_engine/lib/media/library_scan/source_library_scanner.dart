@@ -4166,9 +4166,15 @@ class SourceLibraryScanner {
             // 字幕 sidecar 只在旧字幕已失效、新位置有字幕时才跟着换。
             rebindMoves[rootRegistry.localPathOrEmpty(moved.videoPath)] =
                 item.videoPath;
-            if (await _isDeadLocalPath(moved.subtitleSource)) {
-              if (await subtitleOf(item) case final String subtitle) {
-                rebindMoves[moved.subtitleSource!] = subtitle;
+            // 本机解析不了的字幕文件不是本机能判死活的文件，不跟着换。
+            if (moved.subtitleSource case StoredSubtitleFile(
+              :final StoredPath path,
+            )) {
+              final String? oldSubtitle = rootRegistry.tryResolve(path);
+              if (oldSubtitle != null && await _isDeadLocalPath(oldSubtitle)) {
+                if (await subtitleOf(item) case final String subtitle) {
+                  rebindMoves[oldSubtitle] = subtitle;
+                }
               }
             }
             sidecarArtifactPaths ??= <String>[
@@ -4183,9 +4189,13 @@ class SourceLibraryScanner {
                 candidates: <String?>[
                   rootRegistry.tryResolveNullable(moved.coverPath),
                   // 副字幕源在逐条播放设置里（v183 F5b）。
-                  (await VideoPlaybackSettingsStore(
+                  switch ((await VideoPlaybackSettingsStore(
                     _db,
-                  ).row(moved.bookUid))?.secondarySubtitle,
+                  ).row(moved.bookUid))?.secondarySubtitle) {
+                    StoredSubtitleFile(:final StoredPath path) =>
+                      rootRegistry.tryResolve(path),
+                    _ => null,
+                  },
                   ...sidecarArtifactPaths,
                 ],
               ),
@@ -4288,7 +4298,13 @@ class SourceLibraryScanner {
               title: Value(title),
               videoPath: Value(rootRegistry.toStored(item.videoPath)),
               coverPath: const Value<StoredPath?>(null),
-              subtitleSource: Value<String?>(subtitleSource),
+              subtitleSource: Value<StoredSubtitleSource?>(
+                subtitleSource == null
+                    ? null
+                    : StoredSubtitleSource.file(
+                        rootRegistry.toStored(subtitleSource),
+                      ),
+              ),
               subtitleFormat: Value<String?>(subtitleFormat),
               streamSpecJson: Value<String?>(streamSpecJson),
               embeddedSubtitleTrack: subtitleSource == null

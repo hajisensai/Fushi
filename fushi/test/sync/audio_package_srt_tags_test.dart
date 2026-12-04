@@ -30,7 +30,9 @@ void main() {
       AudiobooksCompanion.insert(
         bookKey: 'ttu-tag',
         audioRoot: Value(rootRegistry.toStored(sourceAudio.path)),
-        audioPathsJson: Value(jsonEncode(<String>[track.path])),
+        audioPathsJson: Value<List<StoredPath>?>(
+          rootRegistry.toStoredAll(<String>[track.path]),
+        ),
         alignmentFormat: 'srt',
         alignmentPath: rootRegistry.toStored(alignment.path),
       ),
@@ -40,7 +42,9 @@ void main() {
         uid: 'srtbook_epub_ttu-tag',
         title: 'Tagged',
         audioRoot: Value(rootRegistry.toStored(sourceAudio.path)),
-        audioPathsJson: Value(jsonEncode(<String>[track.path])),
+        audioPathsJson: Value<List<StoredPath>?>(
+          rootRegistry.toStoredAll(<String>[track.path]),
+        ),
         srtPath: rootRegistry.toStored(alignment.path),
         importedAt: 1,
         bookKey: const Value('ttu-tag'),

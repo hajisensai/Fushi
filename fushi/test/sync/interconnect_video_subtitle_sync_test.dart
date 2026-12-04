@@ -170,7 +170,7 @@ void main() {
       expect(landed.readAsStringSync(), _srtContent);
 
       final VideoBookRow row = (await db.getVideoBookByBookUid('video/movie'))!;
-      expect(row.subtitleSource, landed.path);
+      expect(localSubtitleSourceText(row.subtitleSource), landed.path);
       expect(row.subtitleFormat, 'srt');
       expect(
         row.embeddedSubtitleTrack,
@@ -292,7 +292,10 @@ void main() {
         isTrue,
       );
       // host 端首选 sidecar 按学习语言（ja）解析并落行：.ja.ass 优先于 .srt。
-      expect(hosted.subtitleSource, endsWith('.ja.ass'));
+      expect(
+        localSubtitleSourceText(hosted.subtitleSource),
+        endsWith('.ja.ass'),
+      );
       expect(hosted.subtitleFormat, 'ass');
       expect(hosted.embeddedSubtitleTrack, isNull);
 

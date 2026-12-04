@@ -3,7 +3,8 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_audio/fushi_audio.dart' show AudiobookStorage;
-import 'package:fushi_core/fushi_core.dart' show fnv1a32Hex;
+import 'package:fushi_core/fushi_core.dart'
+    show StorageRootId, StorageRootTable, StoredPath, fnv1a32Hex, rootRegistry;
 import 'package:path/path.dart' as p;
 
 import 'package:fushi/src/settings/storage_usage_actions.dart';
@@ -95,23 +96,39 @@ void main() {
     );
   });
 
-  test('库里记着的音频路径：audioRoot 与 audioPathsJson 两列全取，坏值不抛', () {
+  test('库里记着的音频路径：audioRoot 与 audioPaths 两列全取，本机解析不了的不计', () {
+    rootRegistry.registerRoots(
+      StorageRootTable(<StorageRootId, String>{
+        StorageRootId.documents: p.join(Directory.systemTemp.path, 'docs'),
+      }),
+    );
+    addTearDown(rootRegistry.reset);
+    final StoredPath audioRoot = StoredPath.inRoot(
+      StorageRootId.documents,
+      'root',
+    );
+    final StoredPath inRoot = StoredPath.inRoot(
+      StorageRootId.documents,
+      'root/1.mp3',
+    );
+    final StoredPath external = StoredPath.external('/b/2.mp3');
     expect(
       AudiobookStorage.recordedAudioPaths(
-        audioRoot: '/a/root',
-        audioPathsJson: '["/a/root/1.mp3", "", 3, "/b/2.mp3"]',
+        audioRoot: audioRoot,
+        audioPaths: <StoredPath>[
+          inRoot,
+          StoredPath.inSource(999, 'gone.mp3'),
+          external,
+        ],
       ),
-      <String>['/a/root', '/a/root/1.mp3', '/b/2.mp3'],
+      <String>[
+        rootRegistry.resolve(audioRoot),
+        rootRegistry.resolve(inRoot),
+        '/b/2.mp3',
+      ],
     );
     expect(
-      AudiobookStorage.recordedAudioPaths(
-        audioRoot: '/a/root',
-        audioPathsJson: '{not json',
-      ),
-      <String>['/a/root'],
-    );
-    expect(
-      AudiobookStorage.recordedAudioPaths(audioRoot: '', audioPathsJson: null),
+      AudiobookStorage.recordedAudioPaths(audioRoot: null, audioPaths: null),
       isEmpty,
     );
   });

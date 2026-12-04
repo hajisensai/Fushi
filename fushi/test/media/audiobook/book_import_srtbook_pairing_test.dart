@@ -71,7 +71,7 @@ void main() {
         '/abs/persist/$bookKey/aligned.srt',
         reason: 'srtPath 必须等于 audiobook.alignmentPath（同批落盘文件）',
       );
-      expect((jsonDecode(row.audioPathsJson!) as List).cast<String>(), <String>[
+      expect(rootRegistry.localPathsOrEmpty(row.audioPathsJson!), <String>[
         '/abs/persist/$bookKey/disc1.mp3',
         '/abs/persist/$bookKey/disc2.mp3',
       ]);

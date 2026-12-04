@@ -5391,7 +5391,7 @@ class VideoDownloadPipelineService {
           subtitle.finalPath != null) {
         await _videoRepository.updateSubtitleSource(
           uid,
-          rootRegistry.tryResolveNullable(subtitle.finalPath),
+          StoredSubtitleSource.file(subtitle.finalPath!),
         );
       }
     }

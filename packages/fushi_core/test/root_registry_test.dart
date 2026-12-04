@@ -159,20 +159,58 @@ void main() {
     );
   });
 
-  test('读出边界解不开的值原值交回并计数（不静默）', () {
+  test('读出边界解不开的值不静默：列读成「没有」、偏好原值交回，都计数', () {
     rootRegistry.registerRoots(
       StorageRootTable(<StorageRootId, String>{StorageRootId.documents: '/d'}),
     );
     PathValueReadDiagnostics.reset();
     const PathValueShape list = JsonPathShape(JsonListOf(JsonPathString()));
-    expect(resolvePathValue(list, 'not json'), 'not json');
-    expect(resolvePrefPathValue(list, 's:{'), 's:{');
-    expect(PathValueReadDiagnostics.undecodable, 2);
+    expect(const StoredPathListConverter().fromSql('not json'), isNull);
     expect(
-      resolvePathValue(list, '["fushi-root://documents/a.ttf"]'),
-      '["/d/a.ttf"]',
+      const StoredPathListConverter().fromSql('["/d/not-a-stored-form"]'),
+      isNull,
+      reason: '元素不是库内形态 = 整值解不开，不猜',
     );
-    expect(PathValueReadDiagnostics.undecodable, 2);
+    expect(resolvePrefPathValue(list, 's:{'), 's:{');
+    expect(PathValueReadDiagnostics.undecodable, 3);
+    expect(
+      const StoredPathListConverter().fromSql(
+        '["fushi-root://documents/a.ttf"]',
+      ),
+      <StoredPath>[StoredPath.inRoot(StorageRootId.documents, 'a.ttf')],
+    );
+    expect(PathValueReadDiagnostics.undecodable, 3);
+  });
+
+  test('类型化模型读出不解析元素：本机解析不了的元素原样留在模型里，解析交给根注册表', () {
+    rootRegistry.registerRoots(
+      StorageRootTable(<StorageRootId, String>{StorageRootId.documents: '/d'}),
+    );
+    final List<StoredPath>? paths = const StoredPathListConverter().fromSql(
+      '["fushi-src://999/a.mp3","fushi-root://documents/b.mp3"]',
+    );
+    expect(paths, <StoredPath>[
+      StoredPath.inSource(999, 'a.mp3'),
+      StoredPath.inRoot(StorageRootId.documents, 'b.mp3'),
+    ]);
+    expect(rootRegistry.tryResolve(paths!.first), isNull, reason: '没有回退文本');
+    expect(rootRegistry.localPathOrEmpty(paths.first), '');
+    expect(rootRegistry.resolve(paths.last), '/d/b.mp3');
+    expect(
+      localSubtitleSourceText(StoredSubtitleSource.file(paths.first)),
+      isNull,
+    );
+    expect(localSubtitleSourceText(StoredSubtitleSource.off), 'off:');
+    expect(
+      storedSubtitleSourceOf('embedded:2'),
+      StoredSubtitleSource.embedded(2),
+    );
+    expect(
+      storedSubtitleSourceOf('/d/s.ass'),
+      StoredSubtitleSource.file(
+        StoredPath.inRoot(StorageRootId.documents, 's.ass'),
+      ),
+    );
   });
 
   group('写入口返回时注册表已是新的', () {
@@ -272,10 +310,14 @@ void main() {
               title: 'A',
               videoPath: episode,
               sourceId: Value<int?>(book),
-              // 行值是本机形态（PathValueConverter），库内存成来源形态。
-              playlistJson: const Value<String?>(
-                '[{"path":"/mnt/m/a.mkv"},{"path":"https://h/x"}]',
-              ),
+              playlistJson:
+                  Value<List<StoredPlaylistEntry>?>(<StoredPlaylistEntry>[
+                    StoredPlaylistEntry(title: 'E1', path: episode),
+                    StoredPlaylistEntry(
+                      title: 'E2',
+                      path: rootRegistry.toStored('https://h/x'),
+                    ),
+                  ]),
             ),
           );
 
@@ -287,8 +329,11 @@ void main() {
       expect(row.videoPath, StoredPath.inSource(book, 'a.mkv'));
       expect(rootRegistry.resolve(row.videoPath!), '/mnt/m/a.mkv');
       expect(
-        row.playlistJson,
-        '[{"path":"/mnt/m/a.mkv"},{"path":"https://h/x"}]',
+        <String>[
+          for (final StoredPlaylistEntry e in row.playlistJson!)
+            rootRegistry.resolve(e.path),
+        ],
+        <String>['/mnt/m/a.mkv', 'https://h/x'],
       );
       final String stored =
           (await db
@@ -299,7 +344,8 @@ void main() {
               .read<String>('playlist_json');
       expect(
         stored,
-        '[{"path":"fushi-src://$book/a.mkv"},{"path":"https://h/x"}]',
+        '[{"title":"E1","path":"fushi-src://$book/a.mkv","positionMs":0},'
+        '{"title":"E2","path":"https://h/x","positionMs":0}]',
         reason: '库内的播放列表路径改挂到剩下的来源',
       );
     });

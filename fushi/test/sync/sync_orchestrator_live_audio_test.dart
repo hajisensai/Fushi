@@ -1032,7 +1032,7 @@ void main() {
       await localDb.upsertAudiobook(
         AudiobooksCompanion.insert(
           bookKey: 'HostAudioBook',
-          audioPathsJson: const Value('[]'),
+          audioPathsJson: const Value<List<StoredPath>?>(<StoredPath>[]),
           alignmentFormat: 'srt',
           alignmentPath: rootRegistry.toStored(localSrt.path),
         ),
@@ -1102,7 +1102,7 @@ void main() {
       await hostDb.upsertAudiobook(
         AudiobooksCompanion.insert(
           bookKey: 'HealPushBook',
-          audioPathsJson: const Value('[]'),
+          audioPathsJson: const Value<List<StoredPath>?>(<StoredPath>[]),
           alignmentFormat: 'srt',
           alignmentPath: rootRegistry.toStored(hostBrokenSrt.path),
         ),
@@ -1135,14 +1135,18 @@ void main() {
           importedAt: DateTime.now().millisecondsSinceEpoch,
           bookKey: const Value('HealPushBook'),
           audioRoot: Value(rootRegistry.toStored(localRoot.path)),
-          audioPathsJson: Value(jsonEncode(<String>[localTrack.path])),
+          audioPathsJson: Value<List<StoredPath>?>(
+            rootRegistry.toStoredAll(<String>[localTrack.path]),
+          ),
         ),
       );
       await localDb.upsertAudiobook(
         AudiobooksCompanion.insert(
           bookKey: 'HealPushBook',
           audioRoot: Value(rootRegistry.toStored(localRoot.path)),
-          audioPathsJson: Value(jsonEncode(<String>[localTrack.path])),
+          audioPathsJson: Value<List<StoredPath>?>(
+            rootRegistry.toStoredAll(<String>[localTrack.path]),
+          ),
           alignmentFormat: 'srt',
           alignmentPath: rootRegistry.toStored(localSrt.path),
         ),
@@ -1559,7 +1563,9 @@ void main() {
       await db.upsertAudiobook(
         AudiobooksCompanion.insert(
           bookKey: bookKey,
-          audioPathsJson: Value(jsonEncode(<String>[track.path])),
+          audioPathsJson: Value<List<StoredPath>?>(
+            rootRegistry.toStoredAll(<String>[track.path]),
+          ),
           alignmentFormat: 'srt',
           alignmentPath: rootRegistry.toStored(srt.path),
         ),

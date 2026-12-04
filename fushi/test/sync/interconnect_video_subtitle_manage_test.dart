@@ -57,7 +57,9 @@ Future<File> _seedVideo(
       bookUid: 'video/movie',
       title: 'Movie',
       videoPath: rootRegistry.toStored(video.path),
-      subtitleSource: Value<String?>(subtitleSource),
+      subtitleSource: Value<StoredSubtitleSource?>(
+        storedSubtitleSourceOrNull(subtitleSource),
+      ),
       subtitleFormat: Value<String?>(subtitleSource == null ? null : 'srt'),
     ),
   );
@@ -65,7 +67,9 @@ Future<File> _seedVideo(
     await db.patchVideoPlaybackSettings(
       'video/movie',
       VideoPlaybackSettingsCompanion(
-        secondarySubtitle: Value<String?>(secondarySubtitleSource),
+        secondarySubtitle: Value<StoredSubtitleSource?>(
+          storedSubtitleSourceOrNull(secondarySubtitleSource),
+        ),
       ),
     );
   }
@@ -115,10 +119,12 @@ void main() {
       ).videos.clearVideoSubtitle('video/movie');
 
       final VideoBookRow row = (await db.getVideoBookByBookUid('video/movie'))!;
-      expect(row.subtitleSource, isNull);
+      expect(localSubtitleSourceText(row.subtitleSource), isNull);
       expect(row.subtitleFormat, isNull);
       expect(
-        (await db.getVideoPlaybackSettings('video/movie'))?.secondarySubtitle,
+        localSubtitleSourceText(
+          (await db.getVideoPlaybackSettings('video/movie'))?.secondarySubtitle,
+        ),
         'embedded:2',
         reason: 'which=primary 不碰副字幕',
       );
@@ -160,10 +166,10 @@ void main() {
           );
 
       final VideoBookRow row = (await db.getVideoBookByBookUid('video/movie'))!;
-      expect(row.subtitleSource, isNull);
+      expect(localSubtitleSourceText(row.subtitleSource), isNull);
       final VideoPlaybackSettingsRow settings = (await db
           .getVideoPlaybackSettings('video/movie'))!;
-      expect(settings.secondarySubtitle, isNull);
+      expect(localSubtitleSourceText(settings.secondarySubtitle), isNull);
       expect(settings.secondarySubtitleAt, greaterThan(0), reason: '清除是一次带戳选择');
       expect(outside.existsSync(), isTrue);
       expect(neighbour.existsSync(), isTrue);
@@ -232,7 +238,11 @@ void main() {
       expect(File('${ja.path}.fushi-bak').existsSync(), isFalse);
       expect(en.readAsStringSync(), 'en');
       final VideoBookRow row = (await db.getVideoBookByBookUid('video/movie'))!;
-      expect(row.subtitleSource, ja.path, reason: '文件没挪成就不能先清 DB');
+      expect(
+        localSubtitleSourceText(row.subtitleSource),
+        ja.path,
+        reason: '文件没挪成就不能先清 DB',
+      );
       expect(row.subtitleFormat, 'srt');
       expect(await db.getCuesForBook('video/movie'), hasLength(1));
     });
@@ -349,7 +359,9 @@ void main() {
         expect(json['path'], sidecar.path);
         expect(sidecar.existsSync(), isTrue);
         expect(
-          (await db.getVideoBookByBookUid('video/movie'))!.subtitleSource,
+          localSubtitleSourceText(
+            (await db.getVideoBookByBookUid('video/movie'))!.subtitleSource,
+          ),
           sidecar.path,
         );
       },

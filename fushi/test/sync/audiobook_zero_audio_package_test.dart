@@ -63,7 +63,9 @@ Future<void> _seedHealthyBook(FushiDatabase db, Directory root) async {
     AudiobooksCompanion.insert(
       bookKey: 'ttu-99',
       audioRoot: Value(rootRegistry.toStored(root.path)),
-      audioPathsJson: Value(jsonEncode(<String>[track.path])),
+      audioPathsJson: Value<List<StoredPath>?>(
+        rootRegistry.toStoredAll(<String>[track.path]),
+      ),
       alignmentFormat: 'srt',
       alignmentPath: rootRegistry.toStored(alignment.path),
     ),
@@ -73,7 +75,9 @@ Future<void> _seedHealthyBook(FushiDatabase db, Directory root) async {
       uid: 'srtbook_epub_ttu-99',
       title: 'Healthy',
       audioRoot: Value(rootRegistry.toStored(root.path)),
-      audioPathsJson: Value(jsonEncode(<String>[track.path])),
+      audioPathsJson: Value<List<StoredPath>?>(
+        rootRegistry.toStoredAll(<String>[track.path]),
+      ),
       srtPath: rootRegistry.toStored(alignment.path),
       importedAt: 9,
       bookKey: const Value('ttu-99'),
@@ -298,7 +302,7 @@ void main() {
 
       expect(
         await audiobookAudioIsIntact(
-          audioPathsJson: jsonEncode(<String>[track.path]),
+          audioPathsJson: rootRegistry.toStoredAll(<String>[track.path]),
           audioRoot: null,
         ),
         isTrue,
@@ -306,7 +310,7 @@ void main() {
       track.deleteSync();
       expect(
         await audiobookAudioIsIntact(
-          audioPathsJson: jsonEncode(<String>[track.path]),
+          audioPathsJson: rootRegistry.toStoredAll(<String>[track.path]),
           audioRoot: null,
         ),
         isFalse,
@@ -320,7 +324,10 @@ void main() {
       addTearDown(() => temp.delete(recursive: true));
 
       expect(
-        await audiobookAudioIsIntact(audioPathsJson: '[]', audioRoot: null),
+        await audiobookAudioIsIntact(
+          audioPathsJson: const <StoredPath>[],
+          audioRoot: null,
+        ),
         isFalse,
         reason: '空清单曾被书架断链判据当成「没问题」，同步侧不能重复这个错',
       );

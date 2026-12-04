@@ -1417,7 +1417,9 @@ void main() {
       AudiobooksCompanion.insert(
         bookKey: localKey,
         audioRoot: Value(rootRegistry.toStored(pathProviderDir.path)),
-        audioPathsJson: Value(jsonEncode(<String>[localTrack.path])),
+        audioPathsJson: Value<List<StoredPath>?>(
+          rootRegistry.toStoredAll(<String>[localTrack.path]),
+        ),
         alignmentFormat: 'srt',
         alignmentPath: rootRegistry.toStored('${pathProviderDir.path}/a.srt'),
       ),
@@ -1496,7 +1498,7 @@ void main() {
     await db.upsertAudiobook(
       AudiobooksCompanion.insert(
         bookKey: localKey,
-        audioPathsJson: const Value('[]'),
+        audioPathsJson: const Value<List<StoredPath>?>(<StoredPath>[]),
         alignmentFormat: 'srt',
         alignmentPath: rootRegistry.toStored('${pathProviderDir.path}/a.srt'),
       ),

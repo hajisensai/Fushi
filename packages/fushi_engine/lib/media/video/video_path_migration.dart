@@ -15,8 +15,8 @@
 /// 出错也最该被单测钉死的部分。IO 留给仓库层。
 library;
 
-import 'dart:convert';
-
+import 'package:fushi_core/fushi_core.dart'
+    show StoredPlaylistEntry, rootRegistry;
 import 'package:path/path.dart' as p;
 
 import 'package:fushi_engine/media/video/subtitle_text_override_keys.dart';
@@ -130,38 +130,37 @@ VideoPathRemap remapVideoBookPaths({
   );
 }
 
-/// 多集播放列表书（`playlistJson` = `[{title,path,positionMs}]`）在 [moved] 下的
-/// 新 JSON；没有任何一集被搬走（或 JSON 读不懂）返回 null = 这列不动。
+/// 多集播放列表书（`playlistJson`）在 [moved] 下的新播放列表；没有任何一集被搬走返回
+/// null = 这列不动。
 ///
-/// 只改命中集的 `path`，其余键（`positionMs` 各集进度、将来新增的字段）原样
-/// 保留——播放列表的进度就存在这里，重写整条会把它们抹掉。
-String? remapPlaylistJson(String? playlistJson, MovedMediaFiles moved) {
-  if (playlistJson == null || playlistJson.trim().isEmpty || moved.isEmpty) {
-    return null;
-  }
-  final Object? decoded;
-  try {
-    decoded = jsonDecode(playlistJson);
-  } on FormatException {
-    return null;
-  }
-  if (decoded is! List<Object?>) return null;
+/// 只改命中集的路径（新路径经写入边界判根），其余集的路径原样是库里原来的
+/// [StoredPath]（本机解析不了的那几集照样保留），各集进度 `positionMs` 不动——播放列表的
+/// 进度就存在这里，重写整条会把它们抹掉。
+List<StoredPlaylistEntry>? remapPlaylist(
+  List<StoredPlaylistEntry>? playlist,
+  MovedMediaFiles moved,
+) {
+  if (playlist == null || playlist.isEmpty || moved.isEmpty) return null;
   bool changed = false;
-  final List<Object?> next = <Object?>[];
-  for (final Object? entry in decoded) {
-    final Object? path = entry is Map<String, Object?> ? entry['path'] : null;
-    final String? newPath = path is String ? moved.newPathFor(path) : null;
+  final List<StoredPlaylistEntry> next = <StoredPlaylistEntry>[];
+  for (final StoredPlaylistEntry entry in playlist) {
+    final String? newPath = moved.newPathFor(
+      rootRegistry.tryResolve(entry.path),
+    );
     if (newPath == null) {
       next.add(entry);
       continue;
     }
     changed = true;
-    next.add(<String, Object?>{
-      ...entry! as Map<String, Object?>,
-      'path': newPath,
-    });
+    next.add(
+      StoredPlaylistEntry(
+        title: entry.title,
+        path: rootRegistry.toStored(newPath),
+        positionMs: entry.positionMs,
+      ),
+    );
   }
-  return changed ? jsonEncode(next) : null;
+  return changed ? next : null;
 }
 
 /// 字幕文本覆盖层（`video_subtitle_text_overrides`）在 [moved] 下要换的源键：
@@ -179,7 +178,7 @@ String? remapPlaylistJson(String? playlistJson, MovedMediaFiles moved) {
 Map<String, Map<String, String>> remapSubtitleOverrideSourceKeys({
   required String bookUid,
   required String? videoPath,
-  required String? playlistJson,
+  required List<StoredPlaylistEntry>? playlist,
   required String? subtitleSource,
   required String? secondarySubtitleSource,
   required MovedMediaFiles moved,
@@ -191,23 +190,13 @@ Map<String, Map<String, String>> remapSubtitleOverrideSourceKeys({
   final Map<int, List<String>> episodeVideos = <int, List<String>>{
     0: <String>[if (isRemappableMediaPath(videoPath)) videoPath!],
   };
-  if (playlistJson != null && playlistJson.trim().isNotEmpty) {
-    Object? decoded;
-    try {
-      decoded = jsonDecode(playlistJson);
-    } on FormatException {
-      decoded = null;
-    }
-    if (decoded is List<Object?>) {
-      for (int i = 0; i < decoded.length; i++) {
-        final Object? entry = decoded[i];
-        final Object? path = entry is Map<String, Object?>
-            ? entry['path']
-            : null;
-        if (path is String && isRemappableMediaPath(path)) {
-          (episodeVideos[i] ??= <String>[]).add(path);
-        }
-      }
+  final List<StoredPlaylistEntry> entries =
+      playlist ?? const <StoredPlaylistEntry>[];
+  for (int i = 0; i < entries.length; i++) {
+    // 本机解析不了的那一集不可能被本机的改名 / 移动搬走。
+    final String? path = rootRegistry.tryResolve(entries[i].path);
+    if (isRemappableMediaPath(path)) {
+      (episodeVideos[i] ??= <String>[]).add(path!);
     }
   }
   final Set<String> pickedSources = <String>{

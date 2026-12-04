@@ -305,7 +305,9 @@ void main() {
         title: Value(title),
         videoPath: Value(rootRegistry.toStored(video.path)),
         coverPath: Value(rootRegistry.toStored(cover.path)),
-        subtitleSource: Value(subtitle.path),
+        subtitleSource: Value<StoredSubtitleSource?>(
+          storedSubtitleSourceOrNull(subtitle.path),
+        ),
       ),
     );
     return (

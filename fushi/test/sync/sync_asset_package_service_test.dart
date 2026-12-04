@@ -385,7 +385,9 @@ void main() {
         AudiobooksCompanion.insert(
           bookKey: 'ttu-42',
           audioRoot: Value(rootRegistry.toStored(sourceAudio.path)),
-          audioPathsJson: Value(jsonEncode(<String>[track.path])),
+          audioPathsJson: Value<List<StoredPath>?>(
+            rootRegistry.toStoredAll(<String>[track.path]),
+          ),
           alignmentFormat: 'srt',
           alignmentPath: rootRegistry.toStored(alignment.path),
           healthKindRaw: const Value('healthy'),
@@ -400,7 +402,9 @@ void main() {
           title: 'Standalone',
           author: const Value('Author'),
           audioRoot: Value(rootRegistry.toStored(sourceAudio.path)),
-          audioPathsJson: Value(jsonEncode(<String>[track.path])),
+          audioPathsJson: Value<List<StoredPath>?>(
+            rootRegistry.toStoredAll(<String>[track.path]),
+          ),
           srtPath: rootRegistry.toStored(alignment.path),
           coverPath: Value(rootRegistry.toStored(cover.path)),
           importedAt: 1234,
@@ -446,9 +450,10 @@ void main() {
         rootRegistry.resolveNullable(audiobook.audioRoot),
         p.join(targetAudio.path, 'ttu-42'),
       );
-      expect(jsonDecode(audiobook.audioPathsJson!) as List<dynamic>, <String>[
-        p.join(targetAudio.path, 'ttu-42', 'track01.m4b'),
-      ]);
+      expect(
+        rootRegistry.localPathsOrEmpty(audiobook.audioPathsJson!),
+        <String>[p.join(targetAudio.path, 'ttu-42', 'track01.m4b')],
+      );
       expect(
         await File(
           rootRegistry.localPathOrEmpty(audiobook.alignmentPath),
@@ -512,7 +517,9 @@ void main() {
             title: 'Standalone SRT',
             author: const Value('Voice Author'),
             audioRoot: Value(rootRegistry.toStored(sourceAudio.path)),
-            audioPathsJson: Value(jsonEncode(<String>[track.path])),
+            audioPathsJson: Value<List<StoredPath>?>(
+              rootRegistry.toStoredAll(<String>[track.path]),
+            ),
             srtPath: rootRegistry.toStored(subs.path),
             coverPath: Value(rootRegistry.toStored(cover.path)),
             importedAt: 4242,
@@ -585,7 +592,7 @@ void main() {
           rootRegistry.resolveNullable(srt.coverPath),
           p.join(targetAudio.path, 'srt-standalone-1', 'cover.png'),
         );
-        expect(jsonDecode(srt.audioPathsJson!) as List<dynamic>, <String>[
+        expect(rootRegistry.localPathsOrEmpty(srt.audioPathsJson!), <String>[
           p.join(targetAudio.path, 'srt-standalone-1', 'voice.mp3'),
         ]);
         expect(
@@ -641,7 +648,9 @@ void main() {
           AudiobooksCompanion.insert(
             bookKey: 'ttu-big',
             audioRoot: Value(rootRegistry.toStored(sourceAudio.path)),
-            audioPathsJson: Value(jsonEncode(<String>[track.path])),
+            audioPathsJson: Value<List<StoredPath>?>(
+              rootRegistry.toStoredAll(<String>[track.path]),
+            ),
             alignmentFormat: 'srt',
             alignmentPath: rootRegistry.toStored(alignment.path),
           ),
@@ -651,7 +660,9 @@ void main() {
             uid: 'srtbook_epub_ttu-big',
             title: 'Big',
             audioRoot: Value(rootRegistry.toStored(sourceAudio.path)),
-            audioPathsJson: Value(jsonEncode(<String>[track.path])),
+            audioPathsJson: Value<List<StoredPath>?>(
+              rootRegistry.toStoredAll(<String>[track.path]),
+            ),
             srtPath: rootRegistry.toStored(alignment.path),
             importedAt: 1,
             bookKey: const Value('ttu-big'),
@@ -726,7 +737,9 @@ void main() {
               uid: 'srt-ok',
               title: 'T',
               audioRoot: Value(rootRegistry.toStored(sourceAudio.path)),
-              audioPathsJson: Value(jsonEncode(<String>[track.path])),
+              audioPathsJson: Value<List<StoredPath>?>(
+                rootRegistry.toStoredAll(<String>[track.path]),
+              ),
               srtPath: rootRegistry.toStored(subs.path),
               importedAt: 1,
               bookKey: const Value(''),
@@ -780,7 +793,9 @@ void main() {
             AudiobooksCompanion.insert(
               bookKey: 'key-ok',
               audioRoot: Value(rootRegistry.toStored(sourceAudio.path)),
-              audioPathsJson: Value(jsonEncode(<String>[track.path])),
+              audioPathsJson: Value<List<StoredPath>?>(
+                rootRegistry.toStoredAll(<String>[track.path]),
+              ),
               alignmentFormat: 'srt',
               alignmentPath: rootRegistry.toStored(alignment.path),
             ),
@@ -790,7 +805,9 @@ void main() {
               uid: 'srtbook_epub_key-ok',
               title: 'T',
               audioRoot: Value(rootRegistry.toStored(sourceAudio.path)),
-              audioPathsJson: Value(jsonEncode(<String>[track.path])),
+              audioPathsJson: Value<List<StoredPath>?>(
+                rootRegistry.toStoredAll(<String>[track.path]),
+              ),
               srtPath: rootRegistry.toStored(alignment.path),
               importedAt: 1,
               bookKey: const Value('key-ok'),

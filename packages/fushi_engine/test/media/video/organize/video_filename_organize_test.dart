@@ -2,7 +2,6 @@
 // 按刮削资料把文件（及跟着它走的 sidecar）改成规范名；在做种的文件走引擎改名
 // 保住做种；库里按路径关联的列跟着改；失败整条回滚；可撤销。
 
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:drift/drift.dart' show Value;
@@ -204,30 +203,37 @@ void main() {
       );
     });
 
-    test('playlistJson 只换命中集的 path，各集进度原样保留', () {
+    test('playlistJson 只换命中集的 path，各集进度与本机解析不了的集原样保留', () {
       final String a = p.join(Directory.systemTemp.path, 'a.mkv');
       final String b = p.join(Directory.systemTemp.path, 'b.mkv');
-      final String next = remapPlaylistJson(
-        jsonEncode(<Object?>[
-          <String, Object?>{'title': 'A', 'path': a, 'positionMs': 42},
-          <String, Object?>{'title': 'B', 'path': b, 'positionMs': 7},
-        ]),
-        MovedMediaFiles(<String, String>{a: '$a.new'}),
-      )!;
-      final List<Object?> decoded = jsonDecode(next) as List<Object?>;
-      expect(decoded[0], <String, Object?>{
-        'title': 'A',
-        'path': p.normalize('$a.new'),
-        'positionMs': 42,
-      });
-      expect((decoded[1]! as Map<String, Object?>)['path'], b);
+      // 另一台设备来源里的一集：本机解析不了，不得被换算成别的值（BUG-5812）。
+      final StoredPath elsewhere = StoredPath.inSource(999, 'Show/c.mkv');
+      final List<StoredPlaylistEntry> next =
+          remapPlaylist(<StoredPlaylistEntry>[
+            StoredPlaylistEntry(
+              title: 'A',
+              path: rootRegistry.toStored(a),
+              positionMs: 42,
+            ),
+            StoredPlaylistEntry(
+              title: 'B',
+              path: rootRegistry.toStored(b),
+              positionMs: 7,
+            ),
+            StoredPlaylistEntry(title: 'C', path: elsewhere, positionMs: 3),
+          ], MovedMediaFiles(<String, String>{a: '$a.new'}))!;
+      expect(next[0].title, 'A');
+      expect(rootRegistry.tryResolve(next[0].path), p.normalize('$a.new'));
+      expect(next[0].positionMs, 42);
+      expect(next[1].path, rootRegistry.toStored(b));
       expect(
-        remapPlaylistJson(
-          jsonEncode(<Object?>[
-            <String, Object?>{'title': 'B', 'path': b},
-          ]),
-          MovedMediaFiles(<String, String>{a: '$a.new'}),
-        ),
+        next[2],
+        StoredPlaylistEntry(title: 'C', path: elsewhere, positionMs: 3),
+      );
+      expect(
+        remapPlaylist(<StoredPlaylistEntry>[
+          StoredPlaylistEntry(title: 'B', path: rootRegistry.toStored(b)),
+        ], MovedMediaFiles(<String, String>{a: '$a.new'})),
         isNull,
       );
     });
@@ -247,10 +253,16 @@ void main() {
           remapSubtitleOverrideSourceKeys(
             bookUid: 'video/show',
             videoPath: p.join(d1, 'ep01.mkv'),
-            playlistJson: jsonEncode(<Object?>[
-              <String, Object?>{'path': p.join(d1, 'ep01.mkv')},
-              <String, Object?>{'path': p.join(d2, 'ep02.mkv')},
-            ]),
+            playlist: <StoredPlaylistEntry>[
+              StoredPlaylistEntry(
+                title: '1',
+                path: rootRegistry.toStored(p.join(d1, 'ep01.mkv')),
+              ),
+              StoredPlaylistEntry(
+                title: '2',
+                path: rootRegistry.toStored(p.join(d2, 'ep02.mkv')),
+              ),
+            ],
             subtitleSource: p.join(d1, 'ep01.ja.srt'),
             secondarySubtitleSource: 'embedded:1',
             moved: moved,
@@ -310,7 +322,9 @@ void main() {
           bookUid: 'video/re',
           title: 'ぼっち・ざ・ろっく！ Re:',
           videoPath: rootRegistry.toStored(video),
-          subtitleSource: Value<String?>(subtitle),
+          subtitleSource: Value<StoredSubtitleSource?>(
+            storedSubtitleSourceOrNull(subtitle),
+          ),
         ),
       );
       await VideoProgressStore.of(
@@ -319,7 +333,9 @@ void main() {
       await db.patchVideoPlaybackSettings(
         'video/re',
         const VideoPlaybackSettingsCompanion(
-          secondarySubtitle: Value<String?>('embedded:2'),
+          secondarySubtitle: Value<StoredSubtitleSource?>(
+            storedSubtitleSourceOrNull('embedded:2'),
+          ),
         ),
       );
       await db
@@ -389,9 +405,14 @@ void main() {
         rootRegistry.resolveNullable(row.videoPath),
         p.normalize(newVideo()),
       );
-      expect(row.subtitleSource, p.normalize(newSubtitle()));
       expect(
-        (await db.getVideoPlaybackSettings('video/re'))?.secondarySubtitle,
+        localSubtitleSourceText(row.subtitleSource),
+        p.normalize(newSubtitle()),
+      );
+      expect(
+        localSubtitleSourceText(
+          (await db.getVideoPlaybackSettings('video/re'))?.secondarySubtitle,
+        ),
         'embedded:2',
       );
       expect(row.lastPositionMs, 12345);
@@ -705,12 +726,14 @@ void main() {
           .getVideoSubtitleTextOverrides(
             videoKey: 'video/re',
             sourceKey: subtitleTextOverrideSourceKey(
-              (await book('video/re')).subtitleSource,
+              localSubtitleSourceText((await book('video/re')).subtitleSource),
             ),
           );
       expect(mine.single.editedText, '改后');
       expect(
-        subtitleTextOverrideSourceKey((await book('video/re')).subtitleSource),
+        subtitleTextOverrideSourceKey(
+          localSubtitleSourceText((await book('video/re')).subtitleSource),
+        ),
         isNot(oldKey),
       );
       final List<VideoSubtitleTextOverrideRow> other = await db
@@ -904,7 +927,9 @@ void main() {
           bookUid: uid,
           title: movieTitle,
           videoPath: rootRegistry.toStored(path ?? video),
-          subtitleSource: Value<String?>(path == null ? subtitle : null),
+          subtitleSource: Value<StoredSubtitleSource?>(
+            storedSubtitleSourceOrNull(path == null ? subtitle : null),
+          ),
           sourceId: Value<int?>(sourceId),
         ),
       );
@@ -982,7 +1007,10 @@ void main() {
         rootRegistry.resolveNullable(row.videoPath),
         p.normalize(newVideo()),
       );
-      expect(row.subtitleSource, p.normalize(newSubtitle()));
+      expect(
+        localSubtitleSourceText(row.subtitleSource),
+        p.normalize(newSubtitle()),
+      );
       expect(row.lastPositionMs, 777);
 
       final VideoFilenameOrganizeResult undo = await service.apply(
@@ -1244,12 +1272,18 @@ void main() {
           title: 'Show',
           videoPath: rootRegistry.toStored(a),
           sourceId: Value<int?>(sourceId),
-          playlistJson: Value<String?>(
-            jsonEncode(<Object?>[
-              <String, Object?>{'title': '1', 'path': a, 'positionMs': 11},
-              <String, Object?>{'title': '2', 'path': b, 'positionMs': 22},
-            ]),
-          ),
+          playlistJson: Value<List<StoredPlaylistEntry>?>(<StoredPlaylistEntry>[
+            StoredPlaylistEntry(
+              title: '1',
+              path: rootRegistry.toStored(a),
+              positionMs: 11,
+            ),
+            StoredPlaylistEntry(
+              title: '2',
+              path: rootRegistry.toStored(b),
+              positionMs: 22,
+            ),
+          ]),
         ),
       );
       for (final int n in <int>[1, 2]) {
@@ -1316,11 +1350,10 @@ void main() {
         rootRegistry.resolveNullable(row.videoPath),
         p.normalize(p.join(season, 'show 01.mkv')),
       );
-      final List<Object?> entries =
-          jsonDecode(row.playlistJson!) as List<Object?>;
-      expect((entries[1]! as Map<String, Object?>)['positionMs'], 22);
+      final List<StoredPlaylistEntry> entries = row.playlistJson!;
+      expect(entries[1].positionMs, 22);
       expect(
-        (entries[1]! as Map<String, Object?>)['path'],
+        rootRegistry.tryResolve(entries[1].path),
         p.normalize(p.join(season, 'show 02.mkv')),
       );
       // 旧目录里还有不相干的文件（setUp 放的电影）：不是搬空的目录，原样保留。

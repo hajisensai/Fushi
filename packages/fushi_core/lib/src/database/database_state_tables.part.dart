@@ -358,6 +358,7 @@ mixin _FushiDbStateTables on _$FushiDatabase {
         String field,
         _VideoPlaybackSyncField f,
       ) {
+        if (!f.exportable(row)) return;
         add(
           kStateSyncVideoPlayback,
           row.videoUid,
@@ -673,6 +674,8 @@ Object? _tryJsonDecode(String text) {
   return (false, null);
 }
 
+bool _alwaysExportable(VideoPlaybackSettingsRow row) => true;
+
 (bool, String?) _parseSyncString(Object? v) {
   if (v == null) return (true, null);
   if (v is String) return (true, v.isEmpty ? null : v);
@@ -691,10 +694,21 @@ Object? _tryJsonDecode(String text) {
 
 /// `video_playback_settings` 的一个同步字段：读本机值 / 戳、校验对端值、写进 patch。
 final class _VideoPlaybackSyncField {
-  const _VideoPlaybackSyncField(this.value, this.at, this.parse, this.put);
+  const _VideoPlaybackSyncField(
+    this.value,
+    this.at,
+    this.parse,
+    this.put, {
+    this.exportable = _alwaysExportable,
+  });
 
+  /// 本机值的 wire 形态。
   final Object? Function(VideoPlaybackSettingsRow row) value;
   final int Function(VideoPlaybackSettingsRow row) at;
+
+  /// 这一行的本字段能不能发：本机解析不了的路径值没有 wire 形态，不发（发 null 会把对端的
+  /// 值清掉）。
+  final bool Function(VideoPlaybackSettingsRow row) exportable;
 
   /// (ok, 值)：ok=false = 对端值形状不对，跳过。
   final (bool, Object?) Function(Object? raw) parse;
@@ -708,81 +722,90 @@ final class _VideoPlaybackSyncField {
 }
 
 /// [kStateSyncFields] 里 `video_playback_settings` 各字段的读写（守卫核对两边同一组字段）。
-final Map<String, _VideoPlaybackSyncField> _kVideoPlaybackSyncFields =
-    <String, _VideoPlaybackSyncField>{
-      'delay': _VideoPlaybackSyncField(
-        (VideoPlaybackSettingsRow r) => r.delayMs,
-        (VideoPlaybackSettingsRow r) => r.delayAt,
-        _parseSyncInt,
-        (VideoPlaybackSettingsCompanion p, Object? v, int at) => p.copyWith(
-          delayMs: Value<int?>(v as int?),
-          delayAt: Value<int>(at),
-        ),
+final Map<String, _VideoPlaybackSyncField>
+_kVideoPlaybackSyncFields = <String, _VideoPlaybackSyncField>{
+  'delay': _VideoPlaybackSyncField(
+    (VideoPlaybackSettingsRow r) => r.delayMs,
+    (VideoPlaybackSettingsRow r) => r.delayAt,
+    _parseSyncInt,
+    (VideoPlaybackSettingsCompanion p, Object? v, int at) =>
+        p.copyWith(delayMs: Value<int?>(v as int?), delayAt: Value<int>(at)),
+  ),
+  'audio_track': _VideoPlaybackSyncField(
+    (VideoPlaybackSettingsRow r) => r.audioTrackId,
+    (VideoPlaybackSettingsRow r) => r.audioTrackAt,
+    _parseSyncString,
+    (VideoPlaybackSettingsCompanion p, Object? v, int at) => p.copyWith(
+      audioTrackId: Value<String?>(v as String?),
+      audioTrackAt: Value<int>(at),
+    ),
+  ),
+  // wire 值是本机文本形态（`off:` / `embedded:<n>` / 本机路径，[localSubtitleSourceText]）；
+  // 收到的经写入边界换成库内模型。
+  'secondary_subtitle': _VideoPlaybackSyncField(
+    (VideoPlaybackSettingsRow r) => switch (r.secondarySubtitle) {
+      final StoredSubtitleSource s => localSubtitleSourceText(s),
+      null => null,
+    },
+    (VideoPlaybackSettingsRow r) => r.secondarySubtitleAt,
+    _parseSyncString,
+    (VideoPlaybackSettingsCompanion p, Object? v, int at) => p.copyWith(
+      secondarySubtitle: Value<StoredSubtitleSource?>(
+        v == null ? null : storedSubtitleSourceOf(v as String),
       ),
-      'audio_track': _VideoPlaybackSyncField(
-        (VideoPlaybackSettingsRow r) => r.audioTrackId,
-        (VideoPlaybackSettingsRow r) => r.audioTrackAt,
-        _parseSyncString,
-        (VideoPlaybackSettingsCompanion p, Object? v, int at) => p.copyWith(
-          audioTrackId: Value<String?>(v as String?),
-          audioTrackAt: Value<int>(at),
-        ),
-      ),
-      'secondary_subtitle': _VideoPlaybackSyncField(
-        (VideoPlaybackSettingsRow r) => r.secondarySubtitle,
-        (VideoPlaybackSettingsRow r) => r.secondarySubtitleAt,
-        _parseSyncString,
-        (VideoPlaybackSettingsCompanion p, Object? v, int at) => p.copyWith(
-          secondarySubtitle: Value<String?>(v as String?),
-          secondarySubtitleAt: Value<int>(at),
-        ),
-      ),
-      'secondary_delay': _VideoPlaybackSyncField(
-        (VideoPlaybackSettingsRow r) => r.secondaryDelayMs,
-        (VideoPlaybackSettingsRow r) => r.secondaryDelayAt,
-        _parseSyncInt,
-        (VideoPlaybackSettingsCompanion p, Object? v, int at) => p.copyWith(
-          secondaryDelayMs: Value<int?>(v as int?),
-          secondaryDelayAt: Value<int>(at),
-        ),
-      ),
-      'volume': _VideoPlaybackSyncField(
-        (VideoPlaybackSettingsRow r) => r.volume,
-        (VideoPlaybackSettingsRow r) => r.volumeAt,
-        _parseSyncDouble,
-        (VideoPlaybackSettingsCompanion p, Object? v, int at) => p.copyWith(
-          volume: Value<double?>(v as double?),
-          volumeAt: Value<int>(at),
-        ),
-      ),
-      'speed': _VideoPlaybackSyncField(
-        (VideoPlaybackSettingsRow r) => r.speed,
-        (VideoPlaybackSettingsRow r) => r.speedAt,
-        _parseSyncDouble,
-        (VideoPlaybackSettingsCompanion p, Object? v, int at) => p.copyWith(
-          speed: Value<double?>(v as double?),
-          speedAt: Value<int>(at),
-        ),
-      ),
-      'orientation': _VideoPlaybackSyncField(
-        (VideoPlaybackSettingsRow r) => r.orientation,
-        (VideoPlaybackSettingsRow r) => r.orientationAt,
-        _parseSyncOrientation,
-        (VideoPlaybackSettingsCompanion p, Object? v, int at) => p.copyWith(
-          orientation: Value<String?>(v as String?),
-          orientationAt: Value<int>(at),
-        ),
-      ),
-      'danmaku_episode': _VideoPlaybackSyncField(
-        (VideoPlaybackSettingsRow r) => r.danmakuEpisodeId,
-        (VideoPlaybackSettingsRow r) => r.danmakuEpisodeAt,
-        _parseSyncDanmakuEpisode,
-        (VideoPlaybackSettingsCompanion p, Object? v, int at) => p.copyWith(
-          danmakuEpisodeId: Value<int?>(v as int?),
-          danmakuEpisodeAt: Value<int>(at),
-        ),
-      ),
-    };
+      secondarySubtitleAt: Value<int>(at),
+    ),
+    exportable: (VideoPlaybackSettingsRow r) => switch (r.secondarySubtitle) {
+      final StoredSubtitleSource s => localSubtitleSourceText(s) != null,
+      null => true,
+    },
+  ),
+  'secondary_delay': _VideoPlaybackSyncField(
+    (VideoPlaybackSettingsRow r) => r.secondaryDelayMs,
+    (VideoPlaybackSettingsRow r) => r.secondaryDelayAt,
+    _parseSyncInt,
+    (VideoPlaybackSettingsCompanion p, Object? v, int at) => p.copyWith(
+      secondaryDelayMs: Value<int?>(v as int?),
+      secondaryDelayAt: Value<int>(at),
+    ),
+  ),
+  'volume': _VideoPlaybackSyncField(
+    (VideoPlaybackSettingsRow r) => r.volume,
+    (VideoPlaybackSettingsRow r) => r.volumeAt,
+    _parseSyncDouble,
+    (VideoPlaybackSettingsCompanion p, Object? v, int at) => p.copyWith(
+      volume: Value<double?>(v as double?),
+      volumeAt: Value<int>(at),
+    ),
+  ),
+  'speed': _VideoPlaybackSyncField(
+    (VideoPlaybackSettingsRow r) => r.speed,
+    (VideoPlaybackSettingsRow r) => r.speedAt,
+    _parseSyncDouble,
+    (VideoPlaybackSettingsCompanion p, Object? v, int at) => p.copyWith(
+      speed: Value<double?>(v as double?),
+      speedAt: Value<int>(at),
+    ),
+  ),
+  'orientation': _VideoPlaybackSyncField(
+    (VideoPlaybackSettingsRow r) => r.orientation,
+    (VideoPlaybackSettingsRow r) => r.orientationAt,
+    _parseSyncOrientation,
+    (VideoPlaybackSettingsCompanion p, Object? v, int at) => p.copyWith(
+      orientation: Value<String?>(v as String?),
+      orientationAt: Value<int>(at),
+    ),
+  ),
+  'danmaku_episode': _VideoPlaybackSyncField(
+    (VideoPlaybackSettingsRow r) => r.danmakuEpisodeId,
+    (VideoPlaybackSettingsRow r) => r.danmakuEpisodeAt,
+    _parseSyncDanmakuEpisode,
+    (VideoPlaybackSettingsCompanion p, Object? v, int at) => p.copyWith(
+      danmakuEpisodeId: Value<int?>(v as int?),
+      danmakuEpisodeAt: Value<int>(at),
+    ),
+  ),
+};
 
 /// 守卫用：`video_playback_settings` 读写实现覆盖的字段（必须等于 [kStateSyncFields]
 /// 里登记的那组）。

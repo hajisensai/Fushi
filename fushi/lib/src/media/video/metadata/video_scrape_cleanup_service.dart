@@ -1,7 +1,6 @@
 /// 视频刮削记录、生成 sidecar 与兼容封面投影的全局清理边界。
 library;
 
-import 'dart:convert';
 import 'dart:ffi';
 import 'dart:io';
 
@@ -1154,20 +1153,13 @@ class VideoScrapeCleanupService {
       if (!_isRemotePath(rootRegistry.localPathOrEmpty(book.videoPath))) {
         result.add(_pathKey(rootRegistry.localPathOrEmpty(book.videoPath)));
       }
-      final String? playlistJson = book.playlistJson;
-      if (playlistJson == null || playlistJson.isEmpty) continue;
-      try {
-        final Object? decoded = jsonDecode(playlistJson);
-        if (decoded is! List<Object?>) continue;
-        for (final Object? value in decoded) {
-          if (value is! Map<String, Object?>) continue;
-          final Object? path = value['path'];
-          if (path is String && path.isNotEmpty && !_isRemotePath(path)) {
-            result.add(_pathKey(path));
-          }
+      for (final StoredPlaylistEntry entry
+          in book.playlistJson ?? const <StoredPlaylistEntry>[]) {
+        // 本机解析不了的那一集不在本机磁盘上，护不护都一样。
+        final String? path = rootRegistry.tryResolve(entry.path);
+        if (path != null && path.isNotEmpty && !_isRemotePath(path)) {
+          result.add(_pathKey(path));
         }
-      } on FormatException {
-        // 损坏 playlist 仍至少由 videoPath 护住；清理不因用户旧数据而中断。
       }
     }
     return result;

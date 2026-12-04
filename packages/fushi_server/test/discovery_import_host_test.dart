@@ -79,10 +79,13 @@ void main() {
     expect(outcome.importedCount, 1);
     final List<AudiobookRow> audiobooks = await db.getAllAudiobooks();
     expect(audiobooks, hasLength(1));
-    expect(audiobooks.single.audioPathsJson, contains('neko.mp3'));
+    final String audio = rootRegistry
+        .localPathsOrEmpty(audiobooks.single.audioPathsJson!)
+        .join('|');
+    expect(audio, contains('neko.mp3'));
     expect(
-      audiobooks.single.audioPathsJson,
-      isNot(contains(pack.path.replaceAll(r'\', r'\\'))),
+      audio,
+      isNot(contains(pack.path)),
       reason: '音频拷进持久目录，不引用下载目录（删种子不影响库）',
     );
     expect(await db.getSrtBookByBookKey(audiobooks.single.bookKey), isNotNull);

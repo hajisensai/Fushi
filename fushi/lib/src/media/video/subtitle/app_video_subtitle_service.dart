@@ -207,7 +207,12 @@ class VideoBookSubtitleSink implements AppSubtitleOutputSink {
     final String? bookUid = episode.bookUid;
     if (bookUid == null) return const <String>[];
     final VideoBookRow? row = await database.getVideoBookByBookUid(bookUid);
-    final String? source = row?.subtitleSource;
+    final String? source = switch (row?.subtitleSource) {
+      StoredSubtitleFile(:final StoredPath path) => rootRegistry.tryResolve(
+        path,
+      ),
+      _ => null,
+    };
     return source != null && isImportedExternalSubtitlePath(source)
         ? <String>[source]
         : const <String>[];
@@ -256,19 +261,26 @@ class VideoBookSubtitleSink implements AppSubtitleOutputSink {
   }) async {
     final VideoBookRow? row = await database.getVideoBookByBookUid(bookUid);
     if (row == null) return false;
-    final String? current = row.subtitleSource;
+    final StoredSubtitleSource? currentSource = row.subtitleSource;
+    // 当前选的字幕文件在本机的路径；本机解析不了的仍是用户的选择（下面照样不覆盖）。
+    final String? current = switch (currentSource) {
+      StoredSubtitleFile(:final StoredPath path) => rootRegistry.tryResolve(
+        path,
+      ),
+      _ => null,
+    };
     final VideoBookRepository repo = VideoBookRepository(database);
     if (replace || (current != null && supersedes.contains(current))) {
       if (current == output) return false;
       await repo.saveSubtitleSelection(
         bookUid: bookUid,
-        subtitleSource: output,
+        subtitleSource: storedSubtitleSourceOf(output),
         cues: const <AudioCue>[],
       );
       return true;
     }
-    if (current != null && current.trim().isNotEmpty) return false;
-    await repo.updateSubtitleSource(bookUid, output);
+    if (currentSource != null) return false;
+    await repo.updateSubtitleSource(bookUid, storedSubtitleSourceOf(output));
     return true;
   }
 }

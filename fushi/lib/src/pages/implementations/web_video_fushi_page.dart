@@ -2581,7 +2581,7 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
   /// 重进时读回这本书登记的生成字幕（`subtitleSource`，由管线落点写）：文件还在就作为生成
   /// 字幕轨装上（站点视频 key 还没到时，到了再挂）。
   Future<void> _restoreGeneratedSubtitle(VideoBookRow row) async {
-    final String? source = row.subtitleSource;
+    final String? source = localSubtitleFileOf(row.subtitleSource);
     if (source == null ||
         !isExternalSubtitleFilePathForMenu(source) ||
         !await File(source).exists()) {

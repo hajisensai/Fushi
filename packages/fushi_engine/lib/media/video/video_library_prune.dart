@@ -83,7 +83,9 @@ Future<Map<String, String>> videoSourceMembers(
         row.readWithConverter<StoredPath?, String>(t.videoPath),
       ),
       ...playlistEntryPaths(
-        row.readWithConverter<String?, String>(t.playlistJson),
+        row.readWithConverter<List<StoredPlaylistEntry>?, String>(
+          t.playlistJson,
+        ),
       ),
     }) {
       if (path.isEmpty) continue;
@@ -216,7 +218,9 @@ Future<Map<String, List<String>>> _videoRowMemberPaths(
             row.readWithConverter<StoredPath?, String>(t.videoPath),
           ),
           ...playlistEntryPaths(
-            row.readWithConverter<String?, String>(t.playlistJson),
+            row.readWithConverter<List<StoredPlaylistEntry>?, String>(
+              t.playlistJson,
+            ),
           ),
         }.where((String path) => path.isNotEmpty),
       ];

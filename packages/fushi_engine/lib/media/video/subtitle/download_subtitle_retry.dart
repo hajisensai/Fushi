@@ -197,7 +197,10 @@ Future<DownloadSubtitleRetryReport> retryUnavailableDownloadSubtitles({
       if (installedPath != null &&
           book != null &&
           !subtitleSourceBlocksBackfill(book.subtitleSource)) {
-        await database.updateVideoBookSubtitleSource(bookUid, installedPath);
+        await database.updateVideoBookSubtitleSource(
+          bookUid,
+          StoredSubtitleSource.file(rootRegistry.toStored(installedPath)),
+        );
       }
       continue;
     }

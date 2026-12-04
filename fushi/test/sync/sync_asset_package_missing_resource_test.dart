@@ -66,7 +66,9 @@ Future<(File, File, File)> _seedSrtBackedBook(
     AudiobooksCompanion.insert(
       bookKey: 'ttu-77',
       audioRoot: Value(rootRegistry.toStored(sourceAudio.path)),
-      audioPathsJson: Value(jsonEncode(<String>[track.path])),
+      audioPathsJson: Value<List<StoredPath>?>(
+        rootRegistry.toStoredAll(<String>[track.path]),
+      ),
       alignmentFormat: 'srt',
       alignmentPath: rootRegistry.toStored(alignment.path),
     ),
@@ -76,7 +78,9 @@ Future<(File, File, File)> _seedSrtBackedBook(
       uid: 'srtbook_epub_ttu-77',
       title: 'Paired',
       audioRoot: Value(rootRegistry.toStored(sourceAudio.path)),
-      audioPathsJson: Value(jsonEncode(<String>[track.path])),
+      audioPathsJson: Value<List<StoredPath>?>(
+        rootRegistry.toStoredAll(<String>[track.path]),
+      ),
       srtPath: rootRegistry.toStored(alignment.path),
       coverPath: Value(rootRegistry.toStored(cover.path)),
       importedAt: 7,
@@ -207,7 +211,9 @@ void main() {
           uid: 'srt-standalone-77',
           title: 'Standalone',
           audioRoot: Value(rootRegistry.toStored(sourceAudio.path)),
-          audioPathsJson: Value(jsonEncode(<String>[voice.path])),
+          audioPathsJson: Value<List<StoredPath>?>(
+            rootRegistry.toStoredAll(<String>[voice.path]),
+          ),
           srtPath: rootRegistry.toStored(subs.path),
           importedAt: 9,
           bookKey: const Value(''),
@@ -318,8 +324,9 @@ void main() {
       final AudiobookRow audiobook = (await targetDb.getAudiobookByBookKey(
         'ttu-77',
       ))!;
-      final List<dynamic> audioPaths =
-          jsonDecode(audiobook.audioPathsJson!) as List<dynamic>;
+      final List<dynamic> audioPaths = rootRegistry.localPathsOrEmpty(
+        audiobook.audioPathsJson!,
+      );
       expect(audioPaths, hasLength(1));
       expect(
         File(audioPaths.single as String).existsSync(),
@@ -430,8 +437,9 @@ void main() {
       );
 
       final SrtBookRow srt = (await targetDb.getSrtBookByUid('srt-folder-1'))!;
-      final List<dynamic> audioPaths =
-          jsonDecode(srt.audioPathsJson!) as List<dynamic>;
+      final List<dynamic> audioPaths = rootRegistry.localPathsOrEmpty(
+        srt.audioPathsJson!,
+      );
       expect(audioPaths, hasLength(2), reason: 'folder 模式的书导入后必须真的有音频');
       for (final dynamic path in audioPaths) {
         expect(File(path as String).existsSync(), isTrue);

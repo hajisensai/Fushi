@@ -195,7 +195,7 @@ void registerVideoDiscoveryDownloadPipelineTests() {
         books.every((VideoBookRow row) => row.sourceId == sourceId),
         isTrue,
       );
-      expect(firstBook.subtitleSource, subtitle.path);
+      expect(localSubtitleSourceText(firstBook.subtitleSource), subtitle.path);
       final List<VideoDownloadJobFileRow> jobFiles = await database
           .getVideoDownloadJobFiles(jobId);
       expect(jobFiles, hasLength(2));

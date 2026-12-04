@@ -472,7 +472,9 @@ void main() {
           AudiobooksCompanion.insert(
             bookKey: audioKey,
             audioRoot: Value(rootRegistry.toStored(audioDir.path)),
-            audioPathsJson: Value(jsonEncode(<String>[track.path])),
+            audioPathsJson: Value<List<StoredPath>?>(
+              rootRegistry.toStoredAll(<String>[track.path]),
+            ),
             alignmentFormat: 'srt',
             alignmentPath: rootRegistry.toStored(align.path),
           ),
@@ -482,7 +484,9 @@ void main() {
             uid: 'srtbook_epub_$audioKey',
             title: 'AudioBook',
             audioRoot: Value(rootRegistry.toStored(audioDir.path)),
-            audioPathsJson: Value(jsonEncode(<String>[track.path])),
+            audioPathsJson: Value<List<StoredPath>?>(
+              rootRegistry.toStoredAll(<String>[track.path]),
+            ),
             srtPath: rootRegistry.toStored(align.path),
             importedAt: 0,
             bookKey: Value(audioKey),

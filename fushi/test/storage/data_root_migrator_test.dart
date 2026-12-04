@@ -100,8 +100,8 @@ void main() {
           audioRoot: Value(
             rootRegistry.toStored(p.join(oldDocsPath, 'audiobooks', 'Bk')),
           ),
-          audioPathsJson: Value(
-            jsonEncode(<String>[
+          audioPathsJson: Value<List<StoredPath>?>(
+            rootRegistry.toStoredAll(<String>[
               p.join(oldDocsPath, 'audiobooks', 'Bk', 'a.mp3'),
             ]),
           ),
@@ -115,8 +115,8 @@ void main() {
           audioRoot: Value(
             rootRegistry.toStored(p.join(oldDocsPath, 'audiobooks', 'SrtOnly')),
           ),
-          audioPathsJson: Value(
-            jsonEncode(<String>[
+          audioPathsJson: Value<List<StoredPath>?>(
+            rootRegistry.toStoredAll(<String>[
               p.join(oldDocsPath, 'audiobooks', 'SrtOnly', 'line.mp3'),
             ]),
           ),
@@ -263,8 +263,9 @@ void main() {
             rootRegistry.resolveNullable(a.alignmentPath),
             startsWith(newDocs.path),
           );
-          final List<dynamic> paths =
-              jsonDecode(a.audioPathsJson!) as List<dynamic>;
+          final List<dynamic> paths = rootRegistry.localPathsOrEmpty(
+            a.audioPathsJson!,
+          );
           expect(paths.single as String, startsWith(newDocs.path));
 
           final SrtBookRow s = (await db.getAllSrtBooks()).single;
@@ -281,8 +282,9 @@ void main() {
             rootRegistry.resolveNullable(s.coverPath),
             startsWith(newDocs.path),
           );
-          final List<dynamic> srtAudioPaths =
-              jsonDecode(s.audioPathsJson!) as List<dynamic>;
+          final List<dynamic> srtAudioPaths = rootRegistry.localPathsOrEmpty(
+            s.audioPathsJson!,
+          );
           expect(srtAudioPaths.single as String, startsWith(newDocs.path));
 
           // TODO-1255：video_books.cover_path 已 rebase 到新根（即便 video_path 是外部
@@ -422,8 +424,9 @@ void main() {
           rootRegistry.resolveNullable(a.alignmentPath),
           startsWith(oldDocsPath),
         );
-        final List<dynamic> audioPaths =
-            jsonDecode(a.audioPathsJson!) as List<dynamic>;
+        final List<dynamic> audioPaths = rootRegistry.localPathsOrEmpty(
+          a.audioPathsJson!,
+        );
         expect(audioPaths.single as String, startsWith(oldDocsPath));
 
         final SrtBookRow s = (await db.getAllSrtBooks()).single;

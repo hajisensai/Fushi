@@ -134,15 +134,17 @@ void main() {
           title: 'ep01',
           videoPath: rootRegistry.toStored(p.join(root, 'Show', 'ep01.mkv')),
           // Fushi 下载后放在视频旁的字幕：不在种子里，引擎不搬。
-          subtitleSource: Value<String?>(p.join(root, 'Show', 'ep01.zh.srt')),
+          subtitleSource: Value<StoredSubtitleSource?>(
+            storedSubtitleSourceOrNull(p.join(root, 'Show', 'ep01.zh.srt')),
+          ),
         ),
       );
       // 种子里自带的字幕（副字幕源，在逐条播放设置里）：引擎一起搬。
       await db.patchVideoPlaybackSettings(
         'video/ep01',
         VideoPlaybackSettingsCompanion(
-          secondarySubtitle: Value<String?>(
-            p.join(root, 'Show', 'ep01.ja.ass'),
+          secondarySubtitle: Value<StoredSubtitleSource?>(
+            storedSubtitleSourceOrNull(p.join(root, 'Show', 'ep01.ja.ass')),
           ),
         ),
       );
@@ -191,7 +193,7 @@ void main() {
       final VideoBookRow book = await _book(db, 'video/ep01');
       expect(rootRegistry.resolveNullable(book.videoPath), renamed);
       expect(
-        book.subtitleSource,
+        localSubtitleSourceText(book.subtitleSource),
         p.join(root, 'Show', 'ep01.zh.srt'),
         reason: '改名只动那一个文件，字幕原地不动',
       );
@@ -249,12 +251,14 @@ void main() {
         p.join(moved, 'Show', 'ep01.mkv'),
       );
       expect(
-        book.subtitleSource,
+        localSubtitleSourceText(book.subtitleSource),
         p.join(root, 'Show', 'ep01.zh.srt'),
         reason: 'BUG-3538：sidecar 不在种子里、引擎不搬，库不能改到没有文件的新位置',
       );
       expect(
-        (await db.getVideoPlaybackSettings('video/ep01'))?.secondarySubtitle,
+        localSubtitleSourceText(
+          (await db.getVideoPlaybackSettings('video/ep01'))?.secondarySubtitle,
+        ),
         p.join(moved, 'Show', 'ep01.ja.ass'),
         reason: '种子自带的字幕被引擎一起搬走，库跟着改',
       );

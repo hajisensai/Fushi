@@ -2,6 +2,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/pages/implementations/collections_page.dart';
 import 'package:fushi/src/pages/implementations/video_fushi_page.dart';
 import 'package:fushi_core/fushi_core.dart';
+import '../helpers/stored_playlist_fixture.dart';
 
 void main() {
   group('resolveVideoFavoriteOpenTarget', () {
@@ -9,11 +10,7 @@ void main() {
       'playlist favorite carries episode index and cue startMs to video page',
       () {
         final target = resolveVideoFavoriteOpenTarget(
-          row: _row(
-            playlistJson:
-                '[{"title":"E1","path":"/e1.mkv"},{"title":"E2","path":"/e2.mkv"}]',
-            currentEpisode: 0,
-          ),
+          row: _row(playlistJson: _twoEpisodes(), currentEpisode: 0),
           favoriteSectionIndex: 1,
           favoriteStartMs: 42000,
         );
@@ -27,11 +24,7 @@ void main() {
       'playlist legacy favorite without episode anchor degrades to current open',
       () {
         final target = resolveVideoFavoriteOpenTarget(
-          row: _row(
-            playlistJson:
-                '[{"title":"E1","path":"/e1.mkv"},{"title":"E2","path":"/e2.mkv"}]',
-            currentEpisode: 1,
-          ),
+          row: _row(playlistJson: _twoEpisodes(), currentEpisode: 1),
           favoriteSectionIndex: null,
           favoriteStartMs: 42000,
         );
@@ -59,20 +52,19 @@ void main() {
       },
     );
 
-    test('playlist favorite clamps stale episode index before opening video', () {
-      final target = resolveVideoFavoriteOpenTarget(
-        row: _row(
-          playlistJson:
-              '[{"title":"E1","path":"/e1.mkv"},{"title":"E2","path":"/e2.mkv"}]',
-          currentEpisode: 0,
-        ),
-        favoriteSectionIndex: 99,
-        favoriteStartMs: 12345,
-      );
+    test(
+      'playlist favorite clamps stale episode index before opening video',
+      () {
+        final target = resolveVideoFavoriteOpenTarget(
+          row: _row(playlistJson: _twoEpisodes(), currentEpisode: 0),
+          favoriteSectionIndex: 99,
+          favoriteStartMs: 12345,
+        );
 
-      expect(target.episodeIndex, 1);
-      expect(target.startMs, 12345);
-    });
+        expect(target.episodeIndex, 1);
+        expect(target.startMs, 12345);
+      },
+    );
   });
 
   group('resolveVideoFavoriteAudioClip', () {
@@ -90,35 +82,30 @@ void main() {
       expect(clip.endMs, 14345);
     });
 
-    test('playlist favorite cuts the episode file selected by sectionIndex', () {
-      final clip = resolveVideoFavoriteAudioClip(
-        row: _row(
-          playlistJson:
-              '[{"title":"E1","path":"/e1.mkv"},{"title":"E2","path":"/e2.mkv"}]',
-          currentEpisode: 0,
-        ),
-        favoriteSectionIndex: 1,
-        favoriteStartMs: 42000,
-        favoriteDurationMs: 3000,
-      );
+    test(
+      'playlist favorite cuts the episode file selected by sectionIndex',
+      () {
+        final clip = resolveVideoFavoriteAudioClip(
+          row: _row(playlistJson: _twoEpisodes(), currentEpisode: 0),
+          favoriteSectionIndex: 1,
+          favoriteStartMs: 42000,
+          favoriteDurationMs: 3000,
+        );
 
-      expect(clip, isNotNull);
-      expect(
-        clip!.filePath,
-        '/e2.mkv',
-        reason: '多集收藏句要抽它收藏那一集的文件，而非 videoPath/第一集',
-      );
-      expect(clip.startMs, 42000);
-      expect(clip.endMs, 45000);
-    });
+        expect(clip, isNotNull);
+        expect(
+          clip!.filePath,
+          '/e2.mkv',
+          reason: '多集收藏句要抽它收藏那一集的文件，而非 videoPath/第一集',
+        );
+        expect(clip.startMs, 42000);
+        expect(clip.endMs, 45000);
+      },
+    );
 
     test('playlist favorite clamps a stale episode index', () {
       final clip = resolveVideoFavoriteAudioClip(
-        row: _row(
-          playlistJson:
-              '[{"title":"E1","path":"/e1.mkv"},{"title":"E2","path":"/e2.mkv"}]',
-          currentEpisode: 0,
-        ),
+        row: _row(playlistJson: _twoEpisodes(), currentEpisode: 0),
         favoriteSectionIndex: 99,
         favoriteStartMs: 1000,
         favoriteDurationMs: 500,
@@ -162,7 +149,11 @@ void main() {
 
     test('returns null on a corrupt playlist json', () {
       final clip = resolveVideoFavoriteAudioClip(
-        row: _row(playlistJson: 'not-json', currentEpisode: 0),
+        row: _row(
+          // 坏值由列转换器读成 null（计一笔诊断），不抛。
+          playlistJson: const StoredPlaylistConverter().fromSql('not-json'),
+          currentEpisode: 0,
+        ),
         favoriteSectionIndex: 0,
         favoriteStartMs: 1000,
         favoriteDurationMs: 500,
@@ -217,8 +208,14 @@ void main() {
   });
 }
 
+List<StoredPlaylistEntry> _twoEpisodes() =>
+    storedPlaylist(<({String title, String path, int positionMs})>[
+      (title: 'E1', path: '/e1.mkv', positionMs: 0),
+      (title: 'E2', path: '/e2.mkv', positionMs: 0),
+    ]);
+
 VideoBookRow _row({
-  required String? playlistJson,
+  required List<StoredPlaylistEntry>? playlistJson,
   required int currentEpisode,
 }) => VideoBookRow(
   bookUid: 'video/playlist/show',

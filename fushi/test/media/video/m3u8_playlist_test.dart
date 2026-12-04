@@ -1,6 +1,8 @@
+import 'package:fushi_core/fushi_core.dart';
 import 'package:test/test.dart';
 import 'package:fushi_engine/media/video/m3u8_playlist.dart';
 import 'package:path/path.dart' as p;
+import '../../helpers/stored_playlist_fixture.dart';
 
 /// 龙女仆「观看顺序.m3u8」样例片段：标准扩展 M3U，`#EXTINF:-1,<中文标题>` +
 /// 下一行 Windows 反斜杠相对路径（相对 m3u8 所在目录）。
@@ -230,26 +232,30 @@ plain.mkv
   });
 
   group('playlistEpisodeCount（卡片角标/单视频区分用）', () {
-    test('null / 空串 → 0（单视频）', () {
+    test('null（没有播放列表，含读不出的坏值）→ 0（单视频）', () {
       expect(playlistEpisodeCount(null), 0);
-      expect(playlistEpisodeCount(''), 0);
+      expect(playlistEpisodeCount(const <StoredPlaylistEntry>[]), 0);
     });
 
-    test('多集 JSON → 集数', () {
-      const String json =
-          '[{"title":"E1","path":"/a.mkv","positionMs":0},'
-          '{"title":"E2","path":"/b.mkv","positionMs":0},'
-          '{"title":"E3","path":"/c.mkv","positionMs":0}]';
-      expect(playlistEpisodeCount(json), 3);
+    test('多集 → 集数', () {
+      expect(
+        playlistEpisodeCount(
+          storedPlaylistOfPaths(<String>['/a.mkv', '/b.mkv', '/c.mkv']),
+        ),
+        3,
+      );
     });
 
     test('单元素列表 → 1（不算播放列表，<2）', () {
-      expect(playlistEpisodeCount('[{"title":"E1","path":"/a.mkv"}]'), 1);
+      expect(
+        playlistEpisodeCount(storedPlaylistOfPaths(<String>['/a.mkv'])),
+        1,
+      );
     });
 
-    test('坏 JSON → 0（当单视频，不抛）', () {
-      expect(playlistEpisodeCount('{not a list}'), 0);
-      expect(playlistEpisodeCount('garbage'), 0);
+    test('坏 JSON 由列转换器读成 null → 0（当单视频，不抛）', () {
+      expect(const StoredPlaylistConverter().fromSql('{not a list}'), isNull);
+      expect(const StoredPlaylistConverter().fromSql('garbage'), isNull);
     });
   });
 

@@ -47,8 +47,11 @@ final class VideoPlaybackSettingsStore {
     delayAt: row?.delayAt ?? 0,
     audioTrackId: row?.audioTrackId,
     audioTrackAt: row?.audioTrackAt ?? 0,
-    secondarySubtitleSource: row?.secondarySubtitle,
-    secondarySubtitleAt: row?.secondarySubtitleAt ?? 0,
+    secondarySubtitleSource: _localSecondary(row),
+    // 本机解析不了的副字幕文件不带戳：发出去的「null + 戳」会被对端当成显式清除。
+    secondarySubtitleAt: _secondaryUnresolvable(row)
+        ? 0
+        : row?.secondarySubtitleAt ?? 0,
     secondaryDelayMs: row?.secondaryDelayMs,
     secondaryDelayAt: row?.secondaryDelayAt ?? 0,
     completedAt: completedAt,
@@ -78,7 +81,7 @@ final class VideoPlaybackSettingsStore {
         series?.audioTrackId,
         row?.audioTrackId,
       ),
-      secondarySubtitleSource: row?.secondarySubtitle,
+      secondarySubtitleSource: _localSecondary(row),
       secondaryDelayMs: effectiveSeriesSecondaryDelayMs(
         series?.secondarySubtitleDelayMs,
         row?.secondaryDelayMs,
@@ -91,6 +94,17 @@ final class VideoPlaybackSettingsStore {
       completedMarkedAt: completedMarkedAt,
     ),
   );
+
+  /// 副字幕来源的本机文本形态（[VideoPlaybackSyncState] 是播放器 / wire 的形态）；本机
+  /// 解析不了的文件 null。
+  static String? _localSecondary(VideoPlaybackSettingsRow? row) =>
+      switch (row?.secondarySubtitle) {
+        final StoredSubtitleSource source => localSubtitleSourceText(source),
+        null => null,
+      };
+
+  static bool _secondaryUnresolvable(VideoPlaybackSettingsRow? row) =>
+      row?.secondarySubtitle != null && _localSecondary(row) == null;
 
   /// 写主字幕调轴与它的戳（[atMs] 缺省 = 现在）。返回盖下的戳。
   Future<int> stampDelay(String videoUid, int delayMs, {int? atMs}) async {
@@ -122,17 +136,18 @@ final class VideoPlaybackSettingsStore {
     return at;
   }
 
-  /// 写副字幕来源与它的戳；[source] null = 显式清除。返回盖下的戳。
+  /// 写副字幕来源与它的戳；[source] null = 显式清除。返回盖下的戳。调用方手里是本机
+  /// 文本形态（播放器 / 对端交来的新选择）时经 `storedSubtitleSourceOf` 换算。
   Future<int> stampSecondarySubtitle(
     String videoUid,
-    String? source, {
+    StoredSubtitleSource? source, {
     int? atMs,
   }) async {
     final int at = atMs ?? _now();
     await _db.patchVideoPlaybackSettings(
       videoUid,
       VideoPlaybackSettingsCompanion(
-        secondarySubtitle: Value<String?>(source),
+        secondarySubtitle: Value<StoredSubtitleSource?>(source),
         secondarySubtitleAt: Value<int>(at),
       ),
     );
@@ -141,11 +156,13 @@ final class VideoPlaybackSettingsStore {
 
   /// 副字幕文件被搬走（改名 / 换下载位置）后把来源改写成新路径。**不盖戳**：这是本机
   /// 文件位置的跟随，不是用户的新选择，不应在互联 LWW 里盖过对端更晚的真实选择。
-  Future<void> relocateSecondarySubtitle(String videoUid, String newPath) =>
+  Future<void> relocateSecondarySubtitle(String videoUid, StoredPath newPath) =>
       _db.patchVideoPlaybackSettings(
         videoUid,
         VideoPlaybackSettingsCompanion(
-          secondarySubtitle: Value<String?>(newPath),
+          secondarySubtitle: Value<StoredSubtitleSource?>(
+            StoredSubtitleSource.file(newPath),
+          ),
         ),
       );
 

@@ -12,6 +12,7 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
 
 import '../helpers/storage_test_owners.dart';
+import '../helpers/stored_playlist_fixture.dart';
 
 // settings-storage-page-open-jank：打开 设置 › 存储 时 UI isolate 卡顿。
 //
@@ -195,7 +196,11 @@ void main() {
             bookUid: 'video-1',
             title: 'Video 1',
             videoPath: rootRegistry.toStored('/docs/videos/v1.mkv'),
-            playlistJson: Value(fatJson),
+            playlistJson: Value<List<StoredPlaylistEntry>?>(
+              storedPlaylistOfPaths(
+                List<String>.filled(200, '/docs/videos/v1-episode.mkv'),
+              ),
+            ),
           ),
         );
       });

@@ -61,8 +61,8 @@ void main() {
         uid: 'srtbook_1',
         title: 'Audio Book',
         audioRoot: Value(rootRegistry.toStored(p.join(srcAudio, 'u1'))),
-        audioPathsJson: Value(
-          jsonEncode(<String>[
+        audioPathsJson: Value<List<StoredPath>?>(
+          rootRegistry.toStoredAll(<String>[
             p.join(srcAudio, 'u1', '01.mp3'),
             p.join(srcAudio, 'u1', '02.mp3'),
           ]),
@@ -128,7 +128,7 @@ void main() {
           rootRegistry.resolveNullable(row.coverPath),
           p.join(dstAudio, 'u1', 'cover.jpg'),
         );
-        expect(jsonDecode(row.audioPathsJson!), <String>[
+        expect(rootRegistry.localPathsOrEmpty(row.audioPathsJson!), <String>[
           p.join(dstAudio, 'u1', '01.mp3'),
           p.join(dstAudio, 'u1', '02.mp3'),
         ]);
@@ -138,7 +138,9 @@ void main() {
           isTrue,
         );
         expect(
-          File(jsonDecode(row.audioPathsJson!)[0] as String).existsSync(),
+          File(
+            rootRegistry.localPathsOrEmpty(row.audioPathsJson!)[0] as String,
+          ).existsSync(),
           isTrue,
         );
       } finally {
@@ -175,7 +177,7 @@ void main() {
         rootRegistry.resolveNullable(row.coverPath),
         p.join(dstAudio, 'u1', 'cover.jpg'),
       );
-      expect(jsonDecode(row.audioPathsJson!), <String>[
+      expect(rootRegistry.localPathsOrEmpty(row.audioPathsJson!), <String>[
         p.join(dstAudio, 'u1', '01.mp3'),
         p.join(dstAudio, 'u1', '02.mp3'),
       ]);

@@ -1,5 +1,4 @@
-import 'dart:convert';
-
+import 'package:fushi_core/fushi_core.dart' show StoredPlaylistEntry;
 import 'package:meta/meta.dart';
 import 'package:path/path.dart' as p;
 
@@ -11,18 +10,10 @@ import 'package:fushi_engine/media/video/strm_file.dart'
 // master 的联网探测（IO）单独成文件，从这里转出口：播放页只 import 本库。
 export 'package:fushi_engine/media/video/hls_master_probe.dart';
 
-/// **纯函数**：从 `VideoBooks.playlistJson` 解析出集数；空 / 非播放列表 / 解析失败
-/// 返回 0。供视频库卡片角标与「单视频 vs 播放列表」区分用——返回 ≥2 即播放列表。
-int playlistEpisodeCount(String? playlistJson) {
-  if (playlistJson == null || playlistJson.isEmpty) return 0;
-  try {
-    final dynamic decoded = jsonDecode(playlistJson);
-    if (decoded is List) return decoded.length;
-  } catch (_) {
-    // 坏 JSON：当单视频处理（返回 0），不抛。
-  }
-  return 0;
-}
+/// **纯函数**：`VideoBooks.playlistJson` 的集数；没有播放列表（含读不出的坏值）返回 0。
+/// 供视频库卡片角标与「单视频 vs 播放列表」区分用——返回 ≥2 即播放列表。
+int playlistEpisodeCount(List<StoredPlaylistEntry>? playlistJson) =>
+    playlistJson?.length ?? 0;
 
 /// **纯函数**：视频库卡片的观看进度分数 [0,1]；返回 `null` = 无可展示进度（不画进度
 /// 条）。TODO-1346：`VideoBooks` 不持久化视频总时长（时长只在播放期从 controller 得到），

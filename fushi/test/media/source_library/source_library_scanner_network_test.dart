@@ -1285,11 +1285,12 @@ void main() {
       final AudiobookRow? ab = await db.getAudiobookByBookKey(bookKey);
       expect(ab, isNotNull, reason: '网络来源的同名 srt + mp3 也要升级成有声书');
       expect(ab!.audioPathsJson, isNotNull);
-      final List<Object?> audio =
-          jsonDecode(ab.audioPathsJson!) as List<Object?>;
+      final List<String> audio = rootRegistry.localPathsOrEmpty(
+        ab.audioPathsJson!,
+      );
       expect(audio, hasLength(1));
       expect(
-        File(audio.single! as String).existsSync(),
+        File(audio.single).existsSync(),
         isTrue,
         reason: '音频必须落进书的持久目录，而不是指向已删除的临时文件',
       );
@@ -1358,11 +1359,9 @@ void main() {
       expect(summary.attachedAudiobookCount, 1);
       final String bookKey = (await db.getAllEpubBooks()).single.bookKey;
       final AudiobookRow ab = (await db.getAudiobookByBookKey(bookKey))!;
-      final List<String> audio = <String>[
-        for (final Object? path
-            in jsonDecode(ab.audioPathsJson!) as List<Object?>)
-          path! as String,
-      ];
+      final List<String> audio = rootRegistry.localPathsOrEmpty(
+        ab.audioPathsJson!,
+      );
       expect(audio, hasLength(2));
       expect(audio.toSet(), hasLength(2), reason: '两条音频路径必须不同');
       expect(

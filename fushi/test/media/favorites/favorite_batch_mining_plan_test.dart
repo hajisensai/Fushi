@@ -1,12 +1,16 @@
-import 'dart:convert';
-
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/favorites/favorite_batch_mining_plan.dart';
 import 'package:fushi/src/media/favorites/favorite_mining_item.dart';
 import 'package:fushi_anki/fushi_anki.dart' show AnkiMiningSource;
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_core/fushi_core.dart'
-    show kStatSourceBook, kStatSourceGame, kStatSourceMusic, kStatSourceVideo;
+    show
+        StoredPlaylistEntry,
+        kStatSourceBook,
+        kStatSourceGame,
+        kStatSourceMusic,
+        kStatSourceVideo;
+import '../../helpers/stored_playlist_fixture.dart';
 
 FavoriteMiningItem _item({
   String source = kFavoriteSentenceSourceBook,
@@ -48,11 +52,12 @@ AudioCue _cue({
   ..endMs = endMs
   ..audioFileIndex = audioFileIndex;
 
-String _playlist(List<({String title, String path})> episodes) =>
-    jsonEncode(<Map<String, Object>>[
-      for (final ({String title, String path}) e in episodes)
-        <String, Object>{'title': e.title, 'path': e.path, 'positionMs': 0},
-    ]);
+List<StoredPlaylistEntry> _playlist(
+  List<({String title, String path})> episodes,
+) => storedPlaylist(<({String title, String path, int positionMs})>[
+  for (final ({String title, String path}) e in episodes)
+    (title: e.title, path: e.path, positionMs: 0),
+]);
 
 void main() {
   group('planVideoFavoriteMedia', () {

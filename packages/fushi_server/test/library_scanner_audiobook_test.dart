@@ -155,10 +155,13 @@ void main() {
     expect(books.single.sourceId, source!.id);
     final SrtBookRow? srt = await db.getSrtBookByBookKey(books.single.bookKey);
     expect(srt, isNotNull);
-    expect(srt!.audioPathsJson, contains('01.mp3'));
+    final String srtAudio = rootRegistry
+        .localPathsOrEmpty(srt!.audioPathsJson!)
+        .join('|');
+    expect(srtAudio, contains('01.mp3'));
     expect(
-      srt.audioPathsJson,
-      contains(p.join(root.path, 'Neko').replaceAll(r'\', r'\\')),
+      srtAudio,
+      contains(p.join(root.path, 'Neko')),
       reason: '库根里的音频是引用导入，不拷进数据目录',
     );
 
@@ -206,8 +209,8 @@ void main() {
     final List<AudiobookRow> audiobooks = await db.getAllAudiobooks();
     expect(audiobooks, hasLength(1));
     expect(
-      audiobooks.single.audioPathsJson,
-      contains(p.join(root.path, 'Neko', 'neko.mp3').replaceAll(r'\', r'\\')),
+      rootRegistry.localPathsOrEmpty(audiobooks.single.audioPathsJson!),
+      contains(p.join(root.path, 'Neko', 'neko.mp3')),
     );
     final EpubBookRow? book = await db.getEpubBook(audiobooks.single.bookKey);
     expect(book?.sourceId, isNotNull);

@@ -22,8 +22,6 @@ import 'package:fushi_engine/media/video/download/download_confirmed_identity.da
 import 'package:fushi_engine/media/video/metadata/video_metadata_models.dart'
     show VideoMetadataMediaKind;
 import 'package:fushi_engine/media/video/video_filename_parser.dart';
-import 'package:fushi_engine/media/video/video_subtitle_source.dart'
-    show SubtitleSource;
 import 'package:fushi_engine/sync/fushi_library_host_service.dart'
     show VideoSubtitleBackfillReport;
 import 'package:path/path.dart' as p;
@@ -80,7 +78,10 @@ Future<VideoSubtitleBackfillReport?> backfillLibraryVideoSubtitle({
       installedPath != null &&
       target.isDiscMember &&
       !subtitleSourceBlocksBackfill(book.subtitleSource)) {
-    await database.updateVideoBookSubtitleSource(book.bookUid, installedPath);
+    await database.updateVideoBookSubtitleSource(
+      book.bookUid,
+      StoredSubtitleSource.file(rootRegistry.toStored(installedPath)),
+    );
   }
   return VideoSubtitleBackfillReport(
     outcome: result.outcome.name,
@@ -278,19 +279,17 @@ Future<VideoMediaReference> withDownloadConfirmedIdentity(
       : mergeDownloadConfirmedIdentity(media, confirmed);
 }
 
-/// 库里存的主字幕源是否算「已有字幕」、挡住补字幕。null / 空不挡；`off:`（用户
-/// 显式关闭）与外挂文件路径挡；内嵌轨选择按 [embeddedSelectionBlocks]。
+/// 库里存的主字幕源是否算「已有字幕」、挡住补字幕。null 不挡；`off:`（用户显式关闭）与
+/// 外挂文件挡（本机解析不了的文件同样挡：那是用户的选择，不替它换）；内嵌轨选择按
+/// [embeddedSelectionBlocks]。
 bool subtitleSourceBlocksBackfill(
-  String? subtitleSource, {
+  StoredSubtitleSource? subtitleSource, {
   bool embeddedSelectionBlocks = true,
-}) {
-  final String source = subtitleSource?.trim() ?? '';
-  if (source.isEmpty) return false;
-  if (SubtitleSource.isEmbeddedPersisted(source)) {
-    return embeddedSelectionBlocks;
-  }
-  return true;
-}
+}) => switch (subtitleSource) {
+  null => false,
+  StoredSubtitleEmbedded() => embeddedSelectionBlocks,
+  StoredSubtitleOff() || StoredSubtitleFile() => true,
+};
 
 /// 作品的 provider 身份行 → `externalIds`（provider 归一成小写）。同一 provider
 /// 有多行（大小写不同的旧行）时**保留首选**：主身份（`isPrimary`）在前，其余按

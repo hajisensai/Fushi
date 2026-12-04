@@ -23,6 +23,7 @@ import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
 import '../support/app_host_test_assembly.dart';
+import '../helpers/stored_playlist_fixture.dart';
 
 FushiDatabase _memDb() =>
     FushiDatabase.forTesting(DatabaseConnection(NativeDatabase.memory()));
@@ -143,8 +144,8 @@ void main() {
         bookUid: 'video/playlist',
         title: 'Playlist',
         videoPath: rootRegistry.toStored(localVid.path),
-        playlistJson: const Value<String?>(
-          '[{"path":"/a.mp4"},{"path":"/b.mp4"}]',
+        playlistJson: Value<List<StoredPlaylistEntry>?>(
+          storedPlaylistOfPaths(<String>['/a.mp4', '/b.mp4']),
         ),
       ),
     );

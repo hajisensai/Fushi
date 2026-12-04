@@ -1122,7 +1122,7 @@ void main() {
       rootRegistry.resolveNullable(row!.alignmentPath),
       first.absolute.path,
     );
-    expect(jsonDecode(row.audioPathsJson!) as List<dynamic>, hasLength(2));
+    expect(rootRegistry.localPathsOrEmpty(row.audioPathsJson!), hasLength(2));
     final List<AudioCueRow> cues = await db.getCuesForBook(bookKey);
     expect(cues.map((AudioCueRow c) => c.cueText), <String>[
       'line 0',

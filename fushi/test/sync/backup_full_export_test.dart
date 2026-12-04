@@ -79,8 +79,8 @@ void main() {
           ),
           audioRoot: Value(rootRegistry.toStored(p.join(srcAudio, 'h'))),
           // 路径列表列存逻辑路径文本的 JSON 数组（与写入边界一致）。
-          audioPathsJson: Value(
-            jsonEncode(<String>[
+          audioPathsJson: Value<List<StoredPath>?>(
+            rootRegistry.toStoredAll(<String>[
               rootRegistry.toStored(p.join(srcAudio, 'h', 'a.mp3')).encode(),
             ]),
           ),
@@ -153,8 +153,9 @@ void main() {
           rootRegistry.resolveNullable(ab.alignmentPath),
           p.join(dstAudio, 'h', 'align.srt'),
         );
-        final List<dynamic> audioPaths =
-            jsonDecode(ab.audioPathsJson!) as List<dynamic>;
+        final List<dynamic> audioPaths = rootRegistry.localPathsOrEmpty(
+          ab.audioPathsJson!,
+        );
         // 仓库读口已按本机根换算成本机路径。
         expect(audioPaths, <String>[p.join(dstAudio, 'h', 'a.mp3')]);
       } finally {

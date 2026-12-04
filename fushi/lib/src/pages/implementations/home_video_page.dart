@@ -4582,7 +4582,11 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
         bookUid: Value(bookUid),
         title: Value(video.title),
         videoPath: Value(rootRegistry.toStored(dest.path)),
-        subtitleSource: Value<String?>(subtitle.source),
+        subtitleSource: Value<StoredSubtitleSource?>(
+          subtitle.source == null
+              ? null
+              : storedSubtitleSourceOf(subtitle.source!),
+        ),
         subtitleFormat: Value<String?>(subtitle.format),
         embeddedSubtitleTrack: subtitle.source == null
             ? const Value<int?>(0)

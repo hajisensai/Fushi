@@ -77,6 +77,20 @@ void main() {
     return uid;
   }
 
+  /// 给 [uid] 登记一份播放列表（各集按写入边界换成库内形态）。
+  Future<void> setPlaylist(String uid, List<String> paths) =>
+      (db.update(db.videoBooks)..where((t) => t.bookUid.equals(uid))).write(
+        VideoBooksCompanion(
+          playlistJson: Value<List<StoredPlaylistEntry>?>(<StoredPlaylistEntry>[
+            for (int i = 0; i < paths.length; i++)
+              StoredPlaylistEntry(
+                title: '${i + 1}',
+                path: rootRegistry.toStored(paths[i]),
+              ),
+          ]),
+        ),
+      );
+
   /// 与扫描同一条路径：按扫描计划（同一份列目录 + 归类判据，对账自己不列目录，BUG-5658）
   /// 对齐成员并收尾一轮，再对账。
   Future<LibraryPruneReport> prune(
@@ -146,11 +160,10 @@ void main() {
         p.join(root.path, 'S', 'ep1.mkv'),
         sourceId: sid,
       );
-      await repo.updatePlaylistJson(
-        season,
-        '[{"title":"1","path":${_json(p.join(root.path, 'S', 'ep1.mkv'))}},'
-        '{"title":"2","path":${_json(p.join(root.path, 'S', 'ep2.mkv'))}}]',
-      );
+      await setPlaylist(season, <String>[
+        p.join(root.path, 'S', 'ep1.mkv'),
+        p.join(root.path, 'S', 'ep2.mkv'),
+      ]);
 
       final Map<String, String> members = await videoSourceMembers(
         db,
@@ -462,11 +475,7 @@ void main() {
         ..createSync(recursive: true)
         ..writeAsStringSync('x');
       final String uid = await addVideo(ep1, sourceId: sid);
-      await repo.updatePlaylistJson(
-        uid,
-        '[{"title":"1","path":${_json(ep1)}},'
-        '{"title":"2","path":${_json(ep2)}}]',
-      );
+      await setPlaylist(uid, <String>[ep1, ep2]);
 
       final LibraryPruneReport partial = await prune(root, sid);
       expect(partial.deleted, 0);
@@ -494,12 +503,7 @@ void main() {
       File(ep2).writeAsStringSync('x');
       final String ep3 = 'fushi-src://$inner/ep3.mkv';
       final String uid = await addVideo(ep1, sourceId: sid);
-      await repo.updatePlaylistJson(
-        uid,
-        '[{"title":"1","path":${_json(ep1)}},'
-        '{"title":"2","path":${_json(ep2)}},'
-        '{"title":"3","path":${_json(ep3)}}]',
-      );
+      await setPlaylist(uid, <String>[ep1, ep2, ep3]);
 
       final LibraryPruneReport report = await prune(root, sid, force: true);
       expect(report.deleted, 0);
@@ -666,5 +670,3 @@ void main() {
 }
 
 /// JSON 字符串字面量（路径里的反斜杠转义）。
-String _json(String value) =>
-    '"${value.replaceAll(r'\', r'\\').replaceAll('"', r'\"')}"';

@@ -1723,7 +1723,7 @@ extension _VideoWebSource on _VideoFushiPageState {
     final VideoBookRow? row = await appModel.database.getVideoBookByBookUid(
       bookUid,
     );
-    final String? source = row?.subtitleSource;
+    final String? source = localSubtitleFileOf(row?.subtitleSource);
     if (source == null ||
         !isExternalSubtitleFilePathForMenu(source) ||
         !await File(source).exists()) {

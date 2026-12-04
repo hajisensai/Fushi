@@ -47,7 +47,9 @@ Future<String> _insertAudiobook({
     AudiobooksCompanion.insert(
       bookKey: bookKey,
       audioRoot: Value(rootRegistry.toStored(audioDir.path)),
-      audioPathsJson: Value(jsonEncode(<String>[track.path])),
+      audioPathsJson: Value<List<StoredPath>?>(
+        rootRegistry.toStoredAll(<String>[track.path]),
+      ),
       alignmentFormat: 'srt',
       alignmentPath: rootRegistry.toStored(align.path),
     ),
@@ -57,7 +59,9 @@ Future<String> _insertAudiobook({
       uid: srtUid,
       title: 'Test Audiobook',
       audioRoot: Value(rootRegistry.toStored(audioDir.path)),
-      audioPathsJson: Value(jsonEncode(<String>[track.path])),
+      audioPathsJson: Value<List<StoredPath>?>(
+        rootRegistry.toStoredAll(<String>[track.path]),
+      ),
       srtPath: rootRegistry.toStored(align.path),
       importedAt: 0,
       bookKey: Value(bookKey),
@@ -359,7 +363,9 @@ void main() {
           uid: uid,
           title: title,
           audioRoot: Value(rootRegistry.toStored(audioDir.path)),
-          audioPathsJson: Value(jsonEncode(<String>[track.path])),
+          audioPathsJson: Value<List<StoredPath>?>(
+            rootRegistry.toStoredAll(<String>[track.path]),
+          ),
           srtPath: rootRegistry.toStored(subs.path),
           importedAt: 1,
           bookKey: const Value(''),

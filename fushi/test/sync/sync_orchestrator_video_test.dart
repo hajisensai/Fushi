@@ -16,6 +16,7 @@ import 'package:path/path.dart' as p;
 
 import 'fake_asset_store.dart';
 import 'sync_orchestrator_test.dart' show FakeSyncBackend;
+import '../helpers/stored_playlist_fixture.dart';
 
 FushiDatabase _memDb() => FushiDatabase.forTesting(NativeDatabase.memory());
 
@@ -293,7 +294,9 @@ void main() {
             bookUid: 'video/Playlist',
             title: 'Playlist',
             videoPath: rootRegistry.toStored(p.join(tmp.path, 'ep1.mp4')),
-            playlistJson: const Value('[{"title":"ep1","path":"/ep1.mp4"}]'),
+            playlistJson: Value<List<StoredPlaylistEntry>?>(
+              storedPlaylistOfPaths(<String>['/ep1.mp4']),
+            ),
           ),
         );
 

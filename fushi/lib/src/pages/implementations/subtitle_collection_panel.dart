@@ -1448,7 +1448,7 @@ class _SubtitleCollectionPanelState extends State<SubtitleCollectionPanel> {
       );
       await _repo.saveSubtitleSelection(
         bookUid: target.bookUid,
-        subtitleSource: path,
+        subtitleSource: storedSubtitleSourceOf(path),
         cues: cues,
       );
     }

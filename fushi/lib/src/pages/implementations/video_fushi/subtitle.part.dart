@@ -1326,7 +1326,10 @@ extension _VideoSubtitle on _VideoFushiPageState {
     await _saveReviewableChoice(_ReviewChoiceKind.secondarySubtitle, () async {
       // 值与戳同行写进逐条播放设置：本机播放与互联 LWW 读的是同一份，对端能
       // 跟随本机选择。
-      await _playbackSettings.stampSecondarySubtitle(bookUid, persisted);
+      await _playbackSettings.stampSecondarySubtitle(
+        bookUid,
+        storedSubtitleSourceOf(persisted),
+      );
     });
     if (!current()) return false;
     _rebuild(() => _currentSecondarySubtitleSource = persisted);
@@ -1360,7 +1363,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
       // 显式关闭同样带戳写，跨设备传播（off 哨兵原样入通道）。
       await _playbackSettings.stampSecondarySubtitle(
         bookUid,
-        SubtitleSource.offSentinel,
+        StoredSubtitleSource.off,
       );
     });
     if (!current()) return;
@@ -2482,7 +2485,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
       _saveReviewableChoice(_ReviewChoiceKind.secondarySubtitle, () async {
         final int nowMs = await _playbackSettings.stampSecondarySubtitle(
           uid,
-          source,
+          storedSubtitleSourceOf(source),
         );
         _pushRemotePlayback(
           uid,
@@ -2585,7 +2588,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
       _saveReviewableChoice(_ReviewChoiceKind.secondarySubtitle, () async {
         final int nowMs = await _playbackSettings.stampSecondarySubtitle(
           uid,
-          source,
+          storedSubtitleSourceOf(source),
         );
         _pushRemotePlayback(
           uid,
@@ -5283,7 +5286,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
         _ReviewChoiceKind.primarySubtitle,
         () => widget.repo.saveSubtitleSelection(
           bookUid: bookUid,
-          subtitleSource: persisted,
+          subtitleSource: storedSubtitleSourceOf(persisted),
           cues: const <AudioCue>[],
         ),
       );
@@ -5411,11 +5414,14 @@ extension _VideoSubtitle on _VideoFushiPageState {
       if (singleVideo) {
         await widget.repo.saveSubtitleSelection(
           bookUid: bookUid,
-          subtitleSource: persisted,
+          subtitleSource: storedSubtitleSourceOf(persisted),
           cues: cues,
         );
       } else {
-        await widget.repo.updateSubtitleSource(bookUid, persisted);
+        await widget.repo.updateSubtitleSource(
+          bookUid,
+          storedSubtitleSourceOf(persisted),
+        );
       }
     });
     if (!isCurrent()) return false;
@@ -5459,13 +5465,13 @@ extension _VideoSubtitle on _VideoFushiPageState {
       if (singleVideo) {
         await widget.repo.saveSubtitleSelection(
           bookUid: bookUid,
-          subtitleSource: SubtitleSource.offSentinel,
+          subtitleSource: StoredSubtitleSource.off,
           cues: const <AudioCue>[],
         );
       } else {
         await widget.repo.updateSubtitleSource(
           bookUid,
-          SubtitleSource.offSentinel,
+          StoredSubtitleSource.off,
         );
       }
     });

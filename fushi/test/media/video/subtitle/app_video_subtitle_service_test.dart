@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:fushi_asr_core/asr_core.dart' show AsrAudioProfile;
@@ -33,6 +32,7 @@ import 'package:path/path.dart' as p;
 
 import '../../../helpers/fake_ai_text_completer.dart';
 import '../../../helpers/fake_video_subtitle.dart';
+import '../../../helpers/stored_playlist_fixture.dart';
 
 void main() {
   late FushiDatabase db;
@@ -113,14 +113,16 @@ void main() {
     String uid,
     String path, {
     String? subtitleSource,
-    String? playlistJson,
+    List<StoredPlaylistEntry>? playlistJson,
   }) => db.upsertVideoBook(
     VideoBooksCompanion(
       bookUid: Value<String>(uid),
       title: Value<String>(uid),
       videoPath: Value<StoredPath?>(rootRegistry.toStored(path)),
-      subtitleSource: Value<String?>(subtitleSource),
-      playlistJson: Value<String?>(playlistJson),
+      subtitleSource: Value<StoredSubtitleSource?>(
+        storedSubtitleSourceOrNull(subtitleSource),
+      ),
+      playlistJson: Value<List<StoredPlaylistEntry>?>(playlistJson),
     ),
   );
 
@@ -307,10 +309,12 @@ void main() {
       await addBook(
         'pl',
         ep1,
-        playlistJson: jsonEncode(<Map<String, String>>[
-          <String, String>{'title': '1', 'path': ep1},
-          <String, String>{'title': '2', 'path': ep2},
-        ]),
+        playlistJson: storedPlaylist(
+          <({String title, String path, int positionMs})>[
+            (title: '1', path: ep1, positionMs: 0),
+            (title: '2', path: ep2, positionMs: 0),
+          ],
+        ),
       );
       final AppVideoSubtitleTarget target = await buildService().resolveBook(
         'pl',
@@ -527,7 +531,12 @@ void main() {
       expect(filesUnder(discRoot), before, reason: '盘结构里不能写字幕');
       // 登记进这个 title 行（替换原盘内嵌轨的旧选择）：重进这张盘时字幕菜单按库里的
       // subtitleSource 把它列成候选。
-      expect((await db.getVideoBookByBookUid('bd'))!.subtitleSource, expected);
+      expect(
+        localSubtitleSourceText(
+          (await db.getVideoBookByBookUid('bd'))!.subtitleSource,
+        ),
+        expected,
+      );
       expect(job.registeredBookUids, <String>['bd']);
     });
 
@@ -575,7 +584,12 @@ void main() {
       );
       expect(File(output).existsSync(), isTrue);
       expect(filesUnder(discRoot), before, reason: '盘结构里不能写字幕');
-      expect((await db.getVideoBookByBookUid('bd'))!.subtitleSource, output);
+      expect(
+        localSubtitleSourceText(
+          (await db.getVideoBookByBookUid('bd'))!.subtitleSource,
+        ),
+        output,
+      );
       expect(job.registeredBookUids, <String>['bd']);
     });
 
@@ -685,7 +699,12 @@ void main() {
         reason: output,
       );
       expect(filesUnder(discRoot), before, reason: '盘结构里不能写字幕');
-      expect((await db.getVideoBookByBookUid('dvd'))!.subtitleSource, output);
+      expect(
+        localSubtitleSourceText(
+          (await db.getVideoBookByBookUid('dvd'))!.subtitleSource,
+        ),
+        output,
+      );
 
       // 盘不在了：照常报文件不在，不进管线。
       File(p.join(discRoot, 'VIDEO_TS', 'VIDEO_TS.IFO')).deleteSync();
@@ -741,7 +760,12 @@ void main() {
       );
       expect(videoSubtitleJobId(angle), isNot(videoSubtitleJobId(title)));
       expect(filesUnder(discRoot), before, reason: '盘结构里不能写字幕');
-      expect((await db.getVideoBookByBookUid('dvd'))!.subtitleSource, output);
+      expect(
+        localSubtitleSourceText(
+          (await db.getVideoBookByBookUid('dvd'))!.subtitleSource,
+        ),
+        output,
+      );
       expect(job.registeredBookUids, <String>['dvd']);
     });
 
@@ -803,12 +827,16 @@ void main() {
       final String srt1 = p.join(p.dirname(ep1), 'ep01.ja.srt');
       expect(File(srt1).existsSync(), isTrue);
       expect(
-        (await db.getVideoBookByBookUid('a'))!.subtitleSource,
+        localSubtitleSourceText(
+          (await db.getVideoBookByBookUid('a'))!.subtitleSource,
+        ),
         srt1,
         reason: '没有字幕选择的条目登记新字幕',
       );
       expect(
-        (await db.getVideoBookByBookUid('b'))!.subtitleSource,
+        localSubtitleSourceText(
+          (await db.getVideoBookByBookUid('b'))!.subtitleSource,
+        ),
         '/user/picked.srt',
         reason: '用户自己选过的字幕不覆盖',
       );
@@ -861,7 +889,12 @@ void main() {
       expect(job.status, AppVideoSubtitleJobStatus.succeeded);
       final String srt = p.join(p.dirname(ep1), 'ep01.ja.srt');
       expect(File(srt).existsSync(), isTrue);
-      expect((await db.getVideoBookByBookUid('a'))!.subtitleSource, srt);
+      expect(
+        localSubtitleSourceText(
+          (await db.getVideoBookByBookUid('a'))!.subtitleSource,
+        ),
+        srt,
+      );
       expect(
         await db.getCuesForBook('a'),
         isEmpty,
@@ -902,7 +935,12 @@ void main() {
       );
       await first.done;
       expect(first.status, AppVideoSubtitleJobStatus.succeeded);
-      expect((await db.getVideoBookByBookUid('a'))!.subtitleSource, ass);
+      expect(
+        localSubtitleSourceText(
+          (await db.getVideoBookByBookUid('a'))!.subtitleSource,
+        ),
+        ass,
+      );
 
       // 参考字幕没了：这次只出 SRT。
       File(zhAss).deleteSync();
@@ -915,7 +953,9 @@ void main() {
       expect(File(ass).existsSync(), isFalse, reason: '过期的本管线 ASS 不留');
       expect(File(srt).existsSync(), isTrue);
       expect(
-        (await db.getVideoBookByBookUid('a'))!.subtitleSource,
+        localSubtitleSourceText(
+          (await db.getVideoBookByBookUid('a'))!.subtitleSource,
+        ),
         srt,
         reason: '库里选着的旧 ASS 被删了，切到本轮的 SRT',
       );

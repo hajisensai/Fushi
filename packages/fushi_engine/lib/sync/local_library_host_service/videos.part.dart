@@ -386,11 +386,16 @@ final class LocalVideoLibraryHost extends _LibraryHostModule
   /// 时另有沿用规则，按集下标下发会把它错配到别的集上——这类行维持原来只看 sidecar。
   /// 值来自 host 自己的 DB（不接受外部路径），扩展名再过一道字幕白名单。
   Future<String?> _persistedExternalSubtitlePath(VideoBookRow row) async {
-    final String? persisted = row.subtitleSource;
+    final String? persisted = switch (row.subtitleSource) {
+      StoredSubtitleFile(:final StoredPath path) => rootRegistry.tryResolve(
+        path,
+      ),
+      _ => null,
+    };
     if (persisted == null || !isImportedExternalSubtitlePath(persisted)) {
       return null;
     }
-    if (_parsePlaylistEntries(row.playlistJson).length > 1) return null;
+    if (playlistEpisodeCount(row.playlistJson) > 1) return null;
     if (isNetworkOnlyVideoPath(persisted)) return null;
     return _existingFilePathAsync(persisted);
   }
@@ -399,30 +404,13 @@ final class LocalVideoLibraryHost extends _LibraryHostModule
   /// （≤1 集）返回空列表 = 单视频语义（向后兼容）。**只取 index+title**，host 端
   /// 文件 path 留在 host（client 用 episodeIndex 反查），绝不进 [RemoteVideoEpisode]。
   List<RemoteVideoEpisode> _episodesFromRow(VideoBookRow row) {
-    final List<PlaylistEntry> entries = _parsePlaylistEntries(row.playlistJson);
+    final List<StoredPlaylistEntry> entries =
+        row.playlistJson ?? const <StoredPlaylistEntry>[];
     if (entries.length <= 1) return const <RemoteVideoEpisode>[];
     return <RemoteVideoEpisode>[
       for (int i = 0; i < entries.length; i++)
         RemoteVideoEpisode(index: HostEpisodeIndex(i), title: entries[i].title),
     ];
-  }
-
-  /// 纯解析 `playlistJson` 为 [PlaylistEntry] 列表（坏 JSON 返回空）。下标与
-  /// [videoBookEpisodePath]（按集反查文件）一致。
-  List<PlaylistEntry> _parsePlaylistEntries(String? playlistJson) {
-    if (playlistJson == null || playlistJson.isEmpty) {
-      return const <PlaylistEntry>[];
-    }
-    try {
-      final dynamic decoded = jsonDecode(playlistJson);
-      if (decoded is! List) return const <PlaylistEntry>[];
-      return <PlaylistEntry>[
-        for (final dynamic e in decoded)
-          if (e is Map) PlaylistEntry.fromJson(e.cast<String, dynamic>()),
-      ];
-    } catch (_) {
-      return const <PlaylistEntry>[];
-    }
   }
 
   /// 按 (bookUid=[id], [episodeIndex]) 从 host DB 反查该集真实视频文件路径（TODO-885）。
@@ -918,7 +906,12 @@ final class LocalVideoLibraryHost extends _LibraryHostModule
         merged.secondarySubtitleAt != held.secondarySubtitleAt) {
       await playback.stampSecondarySubtitle(
         id,
-        merged.secondarySubtitleSource,
+        switch (merged.secondarySubtitleSource) {
+          final String source when source.isNotEmpty => storedSubtitleSourceOf(
+            source,
+          ),
+          _ => null,
+        },
         atMs: merged.secondarySubtitleAt,
       );
     }
@@ -1263,10 +1256,10 @@ final class LocalVideoLibraryHost extends _LibraryHostModule
       final Map<String, String?> cleared = <String, String?>{};
       final Set<String> toBackUp = <String>{};
       if (which.clearsPrimary) {
-        cleared['primary'] = row.subtitleSource;
+        cleared['primary'] = _clearedSourceText(row.subtitleSource);
         final String? own = _ownSidecarPath(
           rootRegistry.localPathOrEmpty(row.videoPath),
-          row.subtitleSource,
+          _localSubtitleText(row.subtitleSource),
         );
         if (own != null) toBackUp.add(own);
       }
@@ -1274,11 +1267,13 @@ final class LocalVideoLibraryHost extends _LibraryHostModule
         _db,
       );
       if (which.clearsSecondary) {
-        final String? secondary = (await playback.row(id))?.secondarySubtitle;
-        cleared['secondary'] = secondary;
+        final StoredSubtitleSource? secondary = (await playback.row(
+          id,
+        ))?.secondarySubtitle;
+        cleared['secondary'] = _clearedSourceText(secondary);
         final String? own = _ownSidecarPath(
           rootRegistry.localPathOrEmpty(row.videoPath),
-          secondary,
+          _localSubtitleText(secondary),
         );
         if (own != null) toBackUp.add(own);
       }
@@ -1312,7 +1307,7 @@ final class LocalVideoLibraryHost extends _LibraryHostModule
                 bookUid: Value(id),
                 title: Value(row.title),
                 videoPath: Value(row.videoPath),
-                subtitleSource: const Value<String?>(null),
+                subtitleSource: const Value<StoredSubtitleSource?>(null),
                 subtitleFormat: const Value<String?>(null),
               ),
             );
@@ -1511,7 +1506,9 @@ final class LocalVideoLibraryHost extends _LibraryHostModule
         bookUid: Value(id),
         title: Value(row.title),
         videoPath: Value(row.videoPath),
-        subtitleSource: Value<String?>(preferred),
+        subtitleSource: Value<StoredSubtitleSource?>(
+          StoredSubtitleSource.file(rootRegistry.toStored(preferred)),
+        ),
         subtitleFormat: Value<String?>(ext),
         embeddedSubtitleTrack: const Value<int?>(null),
       ),
@@ -1601,6 +1598,15 @@ Future<List<String>?> _listDirFileNamesAsync(String dir) async {
 /// [source] 是不是 [videoPath] **自己的** sidecar 字幕文件：与视频同目录、文件名是
 /// `<视频 stem><字幕后缀>`。是则返回规范化路径，否则（别处的文件、`embedded:<n>`、
 /// `off:`、网络路径、空）返回 null——清字幕时只有这一种文件可以动。
+/// 字幕来源的本机文本形态；本机解析不了的文件 null。
+String? _localSubtitleText(StoredSubtitleSource? source) =>
+    source == null ? null : localSubtitleSourceText(source);
+
+/// 清字幕结果里报给调用方的「清之前的值」：本机文本形态；本机解析不了的文件报库内文本
+/// （它确实被清掉了，不能报成「本来就空」）。
+String? _clearedSourceText(StoredSubtitleSource? source) =>
+    source == null ? null : localSubtitleSourceText(source) ?? source.encode();
+
 String? _ownSidecarPath(String videoPath, String? source) {
   if (source == null || source.trim().isEmpty) return null;
   if (isNetworkOnlyVideoPath(videoPath) || !p.isAbsolute(source)) return null;

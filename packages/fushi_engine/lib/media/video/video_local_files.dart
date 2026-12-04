@@ -15,12 +15,15 @@
 /// uid，不能改，也不该被借来当删除判据。
 library;
 
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:fushi_core/fushi_core.dart'
     show
         LocalFileDeleteReport,
+        StoredPath,
+        StoredPlaylistEntry,
+        StoredSubtitleFile,
+        StoredSubtitleSource,
         VideoBookRow,
         VideoPlaybackSettingsRow,
         deleteLocalFiles,
@@ -35,7 +38,6 @@ import 'package:fushi_engine/media/video/dvd/dvd_angle.dart'
 import 'package:fushi_engine/media/video/dvd/dvd_disc.dart' show isDvdTitlePath;
 import 'package:fushi_engine/media/video/dvd/dvd_title_path.dart'
     show dvdDiscRootForTitlePath, dvdTitleNumberForPath, dvdTitlePath;
-import 'package:fushi_engine/media/video/m3u8_playlist.dart' show PlaylistEntry;
 import 'package:fushi_engine/sync/ttu_filename.dart' show sanitizeTtuFilename;
 import 'package:fushi_engine/media/video/video_sidecar.dart'
     show listSidecarSubtitles;
@@ -71,20 +73,14 @@ bool isLocalVideoFilePath(String path) {
   return p.isAbsolute(trimmed);
 }
 
-/// 纯函数：从 `playlistJson`（`[{title,path}]`）解出各集路径；空 / 坏 JSON → 空表。
-List<String> playlistEntryPaths(String? playlistJson) {
-  if (playlistJson == null || playlistJson.isEmpty) return const <String>[];
-  try {
-    final dynamic decoded = jsonDecode(playlistJson);
-    if (decoded is! List) return const <String>[];
-    return <String>[
-      for (final dynamic item in decoded)
-        if (item is Map<String, dynamic>) PlaylistEntry.fromJson(item).path,
-    ];
-  } catch (_) {
-    return const <String>[];
-  }
-}
+/// 播放列表（`playlistJson`）各集在本机的路径，下标即集号；没有播放列表 → 空表。本机
+/// 解析不了的那一集是空串（[RootRegistry.localPathsOrEmpty]），按「文件不在」处理。
+List<String> playlistEntryPaths(List<StoredPlaylistEntry>? playlistJson) =>
+    rootRegistry.localPathsOrEmpty(<StoredPath>[
+      for (final StoredPlaylistEntry entry
+          in playlistJson ?? const <StoredPlaylistEntry>[])
+        entry.path,
+    ]);
 
 /// 纯函数：视频行第 [episodeIndex] 集的文件路径（host 按集反查文件的唯一判据：播放
 /// 端点、按集字幕、字幕任务共用）。下标从 0 起，与 `?episode=` 同口径：
@@ -95,7 +91,7 @@ List<String> playlistEntryPaths(String? playlistJson) {
 /// 路径只来自这一行自己的库数据，不接受外部传入的路径。
 String? videoBookEpisodePath({
   required String videoPath,
-  String? playlistJson,
+  List<StoredPlaylistEntry>? playlistJson,
   required int episodeIndex,
 }) {
   if (episodeIndex < 0) return null;
@@ -172,7 +168,7 @@ String? _dvdDiscTitlePath({
 /// 保留形如本地绝对路径的。空表 = 没有任何本地文件可删（远端流 / 相对 / 空路径）。
 List<String> localVideoFileCandidates({
   required String videoPath,
-  String? playlistJson,
+  List<StoredPlaylistEntry>? playlistJson,
 }) {
   final Set<String> seen = <String>{};
   final List<String> out = <String>[];
@@ -343,12 +339,14 @@ Set<String> referencedLocalSubtitlePaths(
   Map<String, VideoPlaybackSettingsRow> settings,
 ) => <String>{
   for (final VideoBookRow row in rows)
-    for (final String? source in <String?>[
+    for (final StoredSubtitleSource? source in <StoredSubtitleSource?>[
       row.subtitleSource,
       settings[row.bookUid]?.secondarySubtitle,
     ])
-      if (source != null && isLocalVideoFilePath(source))
-        platformPathKey(source.trim()),
+      if (source case StoredSubtitleFile(:final StoredPath path))
+        if (rootRegistry.tryResolve(path) case final String local
+            when isLocalVideoFilePath(local))
+          platformPathKey(local.trim()),
 };
 
 /// 把选择器交回的视频路径变成**可长期落库**的路径（反馈 HfXM-ECaE8）。

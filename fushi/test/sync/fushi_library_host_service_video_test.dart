@@ -15,6 +15,7 @@ import '../support/app_host_test_assembly.dart';
 import '../helpers/video_progress_seed.dart';
 import 'package:fushi_engine/media/video/progress/video_progress_store.dart';
 import '../helpers/video_progress_fields.dart';
+import '../helpers/stored_playlist_fixture.dart';
 
 /// 最小 LocalLibraryHostService 实例（不需要词典/书籍功能）。
 LocalLibraryHostService _makeService({
@@ -458,7 +459,7 @@ void main() {
       ))!;
       expect(row.delayMs, -1500);
       expect(row.audioTrackId, '3');
-      expect(row.secondarySubtitle, 'embedded:4');
+      expect(localSubtitleSourceText(row.secondarySubtitle), 'embedded:4');
       expect(row.secondaryDelayMs, 250);
       // 滞后设备旧戳不得回退（逐字段独立判定：只带旧戳 delay 的 PUT 不影响其它字段）。
       await svc.videos.putVideoPlayback(
@@ -630,25 +631,18 @@ void main() {
           ..writeAsBytesSync(<int>[0]);
         final File ep1 = File(p.join(series.path, 'ep1.mp4'))
           ..writeAsBytesSync(<int>[0]);
-        final String playlistJson = jsonEncode(<Map<String, dynamic>>[
-          <String, dynamic>{
-            'title': 'Episode 1',
-            'path': ep0.path,
-            'positionMs': 0,
-          },
-          <String, dynamic>{
-            'title': 'Episode 2',
-            'path': ep1.path,
-            'positionMs': 0,
-          },
-        ]);
+        final List<StoredPlaylistEntry> playlistJson =
+            storedPlaylist(<({String title, String path, int positionMs})>[
+              (title: 'Episode 1', path: ep0.path, positionMs: 0),
+              (title: 'Episode 2', path: ep1.path, positionMs: 0),
+            ]);
 
         await db.upsertVideoBook(
           VideoBooksCompanion.insert(
             bookUid: 'video/series',
             title: 'My Series',
             videoPath: rootRegistry.toStored(ep0.path),
-            playlistJson: Value<String?>(playlistJson),
+            playlistJson: Value<List<StoredPlaylistEntry>?>(playlistJson),
             currentEpisode: const Value<int>(1),
           ),
         );
@@ -746,16 +740,17 @@ void main() {
       final File ep1 = File(p.join(series.path, 'ep1.mkv'))
         ..writeAsBytesSync(<int>[2]);
       File(p.join(series.path, 'ep1.ja.srt')).writeAsStringSync('sub1');
-      final String playlistJson = jsonEncode(<Map<String, dynamic>>[
-        <String, dynamic>{'title': 'E0', 'path': ep0.path, 'positionMs': 0},
-        <String, dynamic>{'title': 'E1', 'path': ep1.path, 'positionMs': 0},
-      ]);
+      final List<StoredPlaylistEntry> playlistJson =
+          storedPlaylist(<({String title, String path, int positionMs})>[
+            (title: 'E0', path: ep0.path, positionMs: 0),
+            (title: 'E1', path: ep1.path, positionMs: 0),
+          ]);
       await db.upsertVideoBook(
         VideoBooksCompanion.insert(
           bookUid: 'video/series2',
           title: 'Series2',
           videoPath: rootRegistry.toStored(ep0.path),
-          playlistJson: Value<String?>(playlistJson),
+          playlistJson: Value<List<StoredPlaylistEntry>?>(playlistJson),
         ),
       );
     }

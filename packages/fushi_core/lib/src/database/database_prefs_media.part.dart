@@ -761,6 +761,17 @@ mixin _FushiDbPrefsMedia
     mediaOpenHistory,
   )..orderBy([(t) => OrderingTerm.desc(t.openedAt)])).get();
 
+  /// 一条最近打开；没有时 null。
+  Future<MediaOpenHistoryRow?> getMediaOpenHistory(
+    String mediaSource,
+    String mediaId,
+  ) =>
+      (select(mediaOpenHistory)..where(
+            (t) =>
+                t.mediaSource.equals(mediaSource) & t.mediaId.equals(mediaId),
+          ))
+          .getSingleOrNull();
+
   /// upsert 一条最近打开（PK = (mediaSource, mediaId)，重开同条目刷新行）。
   Future<void> upsertMediaOpenHistory(MediaOpenHistoryCompanion entry) =>
       into(mediaOpenHistory).insertOnConflictUpdate(entry);
@@ -883,7 +894,7 @@ mixin _FushiDbPrefsMedia
       AudiobooksCompanion.insert(
         bookKey: bookKey,
         audioRoot: Value<StoredPath?>(registered?.audioRoot),
-        audioPathsJson: Value<String?>(registered?.audioPathsJson),
+        audioPathsJson: Value<List<StoredPath>?>(registered?.audioPathsJson),
         alignmentFormat: registered == null ? '' : 'srt',
         alignmentPath: registered?.srtPath,
       ),

@@ -23,7 +23,11 @@ void main() {
   test('带戳四字段：值与戳同行写；null + 戳 = 显式清除', () async {
     expect(await store.stampDelay('v', -1500, atMs: 100), 100);
     await store.stampAudioTrack('v', '3', atMs: 200);
-    await store.stampSecondarySubtitle('v', 'embedded:2', atMs: 300);
+    await store.stampSecondarySubtitle(
+      'v',
+      StoredSubtitleSource.embedded(2),
+      atMs: 300,
+    );
     await store.stampSecondaryDelay('v', 250, atMs: 400);
     VideoPlaybackSyncState s = VideoPlaybackSettingsStore.stampedOf(
       await store.row('v'),

@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:fushi/src/media/import/srt_book_attach_epub.dart'
     show srtBookCanAttachEpub;
 import 'package:fushi_audio/fushi_audio_core.dart';
+import 'package:fushi_core/fushi_core.dart' show StoredPath, rootRegistry;
 
 /// 反馈 IHgBrvHizT：书架上「音频文件丢失」的字幕书卡怎么收场。
 ///
@@ -39,15 +40,15 @@ class SrtBookMissingAudio {
     return AudiobookStorage.hasMissingPaths(paths, exists: _exists);
   }
 
-  /// 用户是否对**当前这组**路径关过提示。
+  /// 用户是否对**当前这组**路径关过提示（按库里的 [StoredPath] 比，不按本机视图）。
   bool isDismissed(SrtBook book) {
-    final List<String>? paths = book.audioPaths;
+    final List<StoredPath>? paths = book.storedAudioPaths;
     if (paths == null || paths.isEmpty) return false;
-    final List<String>? dismissed = book.audioMissingDismissedPaths;
+    final List<StoredPath>? dismissed = book.audioMissingDismissedPaths;
     return dismissed != null && _samePaths(dismissed, paths);
   }
 
-  static bool _samePaths(List<String> a, List<String> b) {
+  static bool _samePaths(List<StoredPath> a, List<StoredPath> b) {
     if (a.length != b.length) return false;
     for (int i = 0; i < a.length; i++) {
       if (a[i] != b[i]) return false;
@@ -96,28 +97,32 @@ class SrtBookMissingAudio {
 
   /// 转成纯字幕书时暂存的原路径；没有暂存、或行上又有了音频（重新导入 / 重新定位）
   /// 时返回 null——此时「恢复音频」没有意义，不给。
-  List<String>? detachedAudioPaths(SrtBook book) {
-    final List<String>? current = book.audioPaths;
+  List<StoredPath>? detachedAudioPaths(SrtBook book) {
+    final List<StoredPath>? current = book.storedAudioPaths;
     if (current != null && current.isNotEmpty) return null;
     final String? root = book.audioRoot;
     if (root != null && root.isNotEmpty) return null;
-    final List<String>? paths = book.detachedAudioPaths;
+    final List<StoredPath>? paths = book.detachedAudioPaths;
     return paths == null || paths.isEmpty ? null : paths;
   }
 
-  /// 不再提示当前这组断链路径。
+  /// 不再提示当前这组断链路径（仓库按行上登记的那组 [StoredPath] 记，本机解析不了的路径
+  /// 也记得住）。
   Future<void> dismiss(SrtBook book) async {
-    final List<String>? paths = book.audioPaths;
+    final List<StoredPath>? paths = book.storedAudioPaths;
     if (paths == null || paths.isEmpty) return;
-    final List<String> dismissed = List<String>.of(paths);
-    if (await _repository.setAudioMissingDismissed(book.uid, dismissed)) {
-      book.audioMissingDismissedPaths = dismissed;
-    }
+    final List<StoredPath>? dismissed = await _repository
+        .setAudioMissingDismissed(book.uid, dismissed: true);
+    if (dismissed != null) book.audioMissingDismissedPaths = dismissed;
   }
 
   /// 撤销 [dismiss]：恢复提示。
   Future<void> undismiss(SrtBook book) async {
-    if (await _repository.setAudioMissingDismissed(book.uid, null)) {
+    if (await _repository.setAudioMissingDismissed(
+          book.uid,
+          dismissed: false,
+        ) !=
+        null) {
       book.audioMissingDismissedPaths = null;
     }
   }
@@ -126,10 +131,11 @@ class SrtBookMissingAudio {
   /// 副本同步，返回是否真写了行。
   Future<bool> convertToSubtitleOnly(SrtBook book) async {
     if (!canConvertToSubtitleOnly(book)) return false;
-    final List<String>? detached = await _repository.detachAudio(book.uid);
+    final List<StoredPath>? detached = await _repository.detachAudio(book.uid);
     if (detached == null) return false;
     book
       ..audioPaths = null
+      ..storedAudioPaths = null
       ..detachedAudioPaths = detached;
     return true;
   }
@@ -137,12 +143,13 @@ class SrtBookMissingAudio {
   /// 撤销 [convertToSubtitleOnly]：把暂存的原路径写回行上并清暂存（同一条 UPDATE）。
   Future<bool> restoreAudio(SrtBook book) async {
     if (detachedAudioPaths(book) == null) return false;
-    final List<String>? restored = await _repository.restoreDetachedAudio(
+    final List<StoredPath>? restored = await _repository.restoreDetachedAudio(
       book.uid,
     );
     if (restored == null) return false;
     book
-      ..audioPaths = restored
+      ..storedAudioPaths = restored
+      ..audioPaths = rootRegistry.localPathsOrEmpty(restored)
       ..audioRoot = null
       ..detachedAudioPaths = null;
     return true;

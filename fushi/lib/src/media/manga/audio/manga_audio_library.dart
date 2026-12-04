@@ -341,7 +341,7 @@ Future<MangaAudioImportResult> importMangaAudioManifest(
 bool audiobookRowHasRegistration(AudiobookRow row) =>
     rootRegistry.localPathOrEmpty(row.alignmentPath).isNotEmpty ||
     row.audioRoot != null ||
-    (row.audioPathsJson != null && row.audioPathsJson != '[]');
+    (row.audioPathsJson?.isNotEmpty ?? false);
 
 /// [bookKey] 当前有声登记的指纹（对齐格式 / 路径、音频列表、整组 cue）；没有行为 null。
 /// 导入的撤销据此判断导入之后有没有被别的操作（重新生成、单句补回、再导入）改过。
@@ -357,7 +357,10 @@ Future<String?> audiobookRegistrationRevision(
     // 指纹取库内文本：与本机挂载位置无关，数据根迁移前后不变。
     row.alignmentPath?.encode(),
     row.audioRoot?.encode(),
-    row.audioPathsJson,
+    <String>[
+      for (final StoredPath path in row.audioPathsJson ?? const <StoredPath>[])
+        path.encode(),
+    ],
     for (final AudioCueRow c in cues)
       <Object?>[
         c.chapterHref,
@@ -375,6 +378,11 @@ Future<String?> audiobookRegistrationRevision(
 
 /// 导入会改的那部分登记的前态快照（可 JSON 往返，撤销载荷持久化进本机操作记录）：
 /// audiobooks 行的音频 / 对齐四列、整组 cue、播放断点。没有登记时 `exists` = false。
+///
+/// 路径列存库里的逻辑路径文本（`storedAudioRoot` / `storedAudioPaths` /
+/// `storedAlignmentPath`），撤销原样写回，不经本机路径绕一圈（本机解析不了的值照样放回，
+/// BUG-5812 同类）。v182 写进操作记录的旧载荷存的是本机路径（`audioRoot` /
+/// `audioPathsJson` / `alignmentPath`），[restoreAudiobookRegistration] 按写入边界换算读回。
 Future<Map<String, Object?>> captureAudiobookRegistration(
   FushiDatabase db,
   String bookKey,
@@ -386,10 +394,14 @@ Future<Map<String, Object?>> captureAudiobookRegistration(
   }
   return <String, Object?>{
     'exists': true,
-    'audioRoot': rootRegistry.tryResolveNullable(row.audioRoot),
-    'audioPathsJson': row.audioPathsJson,
+    'storedAudioRoot': row.audioRoot?.encode(),
+    'storedAudioPaths': <String>[
+      for (final StoredPath path in row.audioPathsJson ?? const <StoredPath>[])
+        path.encode(),
+    ],
+    'storedAudioPathsNull': row.audioPathsJson == null,
     'alignmentFormat': row.alignmentFormat,
-    'alignmentPath': rootRegistry.tryResolveNullable(row.alignmentPath),
+    'storedAlignmentPath': row.alignmentPath?.encode(),
     'cues': <Map<String, Object?>>[
       for (final AudioCueRow c in await db.getCuesForBook(bookKey))
         <String, Object?>{
@@ -405,6 +417,36 @@ Future<Map<String, Object?>> captureAudiobookRegistration(
     ],
     'positionMs': positionMs,
   };
+}
+
+/// 快照里的一条路径：新载荷读逻辑路径文本 [storedKey]，v182 旧载荷读本机路径 [legacyKey]
+/// 经写入边界换算。
+StoredPath? _snapshotPath(
+  Map<String, Object?> snapshot,
+  String storedKey,
+  String legacyKey,
+) {
+  if (snapshot.containsKey(storedKey)) {
+    final Object? stored = snapshot[storedKey];
+    return stored is String ? StoredPath.parse(stored) : null;
+  }
+  return rootRegistry.toStoredNullable(snapshot[legacyKey] as String?);
+}
+
+/// 快照里的音频清单（同 [_snapshotPath]：v182 旧载荷 `audioPathsJson` 是本机路径的 JSON）。
+List<StoredPath>? _snapshotAudioPaths(Map<String, Object?> snapshot) {
+  if (snapshot.containsKey('storedAudioPaths')) {
+    if (snapshot['storedAudioPathsNull'] == true) return null;
+    return <StoredPath>[
+      for (final Object? e in snapshot['storedAudioPaths']! as List<Object?>)
+        StoredPath.parse(e! as String),
+    ];
+  }
+  final String? legacy = snapshot['audioPathsJson'] as String?;
+  if (legacy == null || legacy.isEmpty) return null;
+  return rootRegistry.toStoredAll(
+    (jsonDecode(legacy) as List<Object?>).cast<String>(),
+  );
 }
 
 /// 把 [bookKey] 的登记放回 [snapshot]（[captureAudiobookRegistration] 抓的前态）。
@@ -441,12 +483,14 @@ Future<void> restoreAudiobookRegistration(
         bookKey,
         AudiobooksCompanion(
           audioRoot: Value<StoredPath?>(
-            rootRegistry.toStoredNullable(snapshot['audioRoot'] as String?),
+            _snapshotPath(snapshot, 'storedAudioRoot', 'audioRoot'),
           ),
-          audioPathsJson: Value<String?>(snapshot['audioPathsJson'] as String?),
+          audioPathsJson: Value<List<StoredPath>?>(
+            _snapshotAudioPaths(snapshot),
+          ),
           alignmentFormat: Value<String>('${snapshot['alignmentFormat']}'),
           alignmentPath: Value<StoredPath?>(
-            rootRegistry.toStoredNullable(snapshot['alignmentPath'] as String?),
+            _snapshotPath(snapshot, 'storedAlignmentPath', 'alignmentPath'),
           ),
         ),
       );

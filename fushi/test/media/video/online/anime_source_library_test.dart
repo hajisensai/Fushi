@@ -323,7 +323,9 @@ void main() {
       database.videoBooks,
     )..where(($VideoBooksTable t) => t.bookUid.equals(first.id))).write(
       VideoBooksCompanion(
-        subtitleSource: Value<String?>(subtitle),
+        subtitleSource: Value<StoredSubtitleSource?>(
+          storedSubtitleSourceOrNull(subtitle),
+        ),
         subtitleFormat: const Value<String?>('srt'),
       ),
     );
@@ -333,7 +335,7 @@ void main() {
       File(p.join(root.path, 'ep1.mp4'))..writeAsBytesSync(<int>[1]),
     );
     final VideoBookRow row = (await repository.getByBookUid(first.id))!;
-    expect(row.subtitleSource, subtitle);
+    expect(localSubtitleSourceText(row.subtitleSource), subtitle);
     expect(row.subtitleFormat, 'srt');
   });
 

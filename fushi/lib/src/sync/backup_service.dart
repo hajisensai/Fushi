@@ -2870,27 +2870,13 @@ class BackupService {
   /// 一行视频引用的本地文件（主文件 + 播放列表各集），按库内形态给出：随包散文件以库内路径
   /// 文本为键（[BackupMeta.externalFiles]），与恢复侧改写的值逐字节相同。
   ///
-  /// `playlist_json` 的读口交本机形态（列转换器解析过），各集按写入边界同一个换算
-  /// （[RootRegistry.toStored]）换回库内形态。
+  /// `playlist_json` 的各集本就是库内形态（[StoredPlaylistEntry.path]），原样给出。
   static Iterable<StoredPath> _videoPathsForRow(VideoBookRow row) sync* {
     final StoredPath? videoPath = row.videoPath;
     if (videoPath != null) yield videoPath;
-    final String? playlistJson = row.playlistJson;
-    if (playlistJson == null || playlistJson.isEmpty) return;
-    final List<String> paths = <String>[];
-    try {
-      final dynamic decoded = jsonDecode(playlistJson);
-      if (decoded is! List) return;
-      for (final dynamic entry in decoded) {
-        if (entry is! Map) continue;
-        final Object? path = entry['path'];
-        if (path is String && path.isNotEmpty) paths.add(path);
-      }
-    } catch (_) {
-      return;
-    }
-    for (final String path in paths) {
-      yield rootRegistry.toStored(path);
+    for (final StoredPlaylistEntry entry
+        in row.playlistJson ?? const <StoredPlaylistEntry>[]) {
+      yield entry.path;
     }
   }
 

@@ -1,5 +1,3 @@
-import 'dart:convert';
-
 import 'package:drift/drift.dart';
 import 'package:flutter/foundation.dart';
 import 'package:fushi_core/fushi_core.dart';
@@ -55,15 +53,16 @@ class MediaHistoryRepository extends ChangeNotifier {
   ];
 
   static MediaItem _rowToMediaItem(MediaOpenHistoryRow r) {
-    Map<String, dynamic> snapshot;
-    try {
-      snapshot = jsonDecode(r.snapshotJson) as Map<String, dynamic>;
-    } catch (_) {
-      snapshot = <String, dynamic>{};
-    }
+    final MediaOpenSnapshot snapshot = r.snapshotJson;
+    // 封面在本机解析不了（宿主没有该根）：不显示封面，库里的值不动。
+    final String? imageUrl = switch (snapshot.image) {
+      final StoredPath image => localImageUrlOf(image),
+      null => null,
+    };
     final MediaItem item = MediaItem.fromJson(<String, dynamic>{
       'title': '',
-      ...snapshot,
+      ...snapshot.fields,
+      if (imageUrl != null) MediaOpenSnapshot.imageUrlKey: imageUrl,
       'mediaIdentifier': r.mediaId,
       'mediaTypeIdentifier': r.mediaType,
       'mediaSourceIdentifier': r.mediaSource,
@@ -79,12 +78,34 @@ class MediaHistoryRepository extends ChangeNotifier {
     return item;
   }
 
+  /// [item] 的整行。[item] 没有封面、库里那一行的封面在本机解析不了时（读出来就没有封面，
+  /// [_rowToMediaItem]）保留库里的封面：没显示不等于用户去掉了它，按读出的视图写回会把
+  /// 另一台设备上的封面抹掉。
+  Future<MediaOpenHistoryCompanion> _companionOf(MediaItem item) async {
+    final MediaOpenHistoryCompanion companion = _mediaItemToCompanion(item);
+    if (item.imageUrl?.isNotEmpty ?? false) return companion;
+    final StoredPath? held = (await _db.getMediaOpenHistory(
+      item.mediaSourceIdentifier,
+      item.mediaIdentifier,
+    ))?.snapshotJson.image;
+    if (held == null || localImageUrlOf(held) != null) return companion;
+    return companion.copyWith(
+      snapshotJson: Value(
+        MediaOpenSnapshot(
+          fields: companion.snapshotJson.value.fields,
+          image: held,
+        ),
+      ),
+    );
+  }
+
   static MediaOpenHistoryCompanion _mediaItemToCompanion(MediaItem item) {
-    final Map<String, dynamic> snapshot = item.toJson()
+    final Map<String, dynamic> fields = item.toJson()
       ..removeWhere(
         (String key, Object? value) =>
             value == null || _columnedKeys.contains(key),
       );
+    final Object? imageUrl = fields[MediaOpenSnapshot.imageUrlKey];
     return MediaOpenHistoryCompanion(
       mediaType: Value(item.mediaTypeIdentifier),
       mediaSource: Value(item.mediaSourceIdentifier),
@@ -92,7 +113,14 @@ class MediaHistoryRepository extends ChangeNotifier {
       openedAt: Value(DateTime.now().millisecondsSinceEpoch),
       position: Value(item.position),
       duration: Value(item.duration),
-      snapshotJson: Value(jsonEncode(snapshot)),
+      snapshotJson: Value(
+        MediaOpenSnapshot(
+          fields: fields,
+          image: imageUrl is String && imageUrl.isNotEmpty
+              ? storedImageUrlOf(imageUrl)
+              : null,
+        ),
+      ),
     );
   }
 
@@ -103,7 +131,7 @@ class MediaHistoryRepository extends ChangeNotifier {
     _mediaItemsCache.insert(0, item);
 
     // v80：PK (mediaSource, mediaId) 即 uniqueKey 语义，upsert 天然覆盖旧行。
-    await _db.upsertMediaOpenHistory(_mediaItemToCompanion(item));
+    await _db.upsertMediaOpenHistory(await _companionOf(item));
     await _db.trimMediaHistory(
       item.mediaTypeIdentifier,
       maximumMediaHistoryItems,
@@ -118,7 +146,7 @@ class MediaHistoryRepository extends ChangeNotifier {
       (m) => m.uniqueKey == item.uniqueKey,
     );
     if (idx >= 0) _mediaItemsCache[idx] = item;
-    await _db.upsertMediaOpenHistory(_mediaItemToCompanion(item));
+    await _db.upsertMediaOpenHistory(await _companionOf(item));
   }
 
   Future<void> removeFromReadingList(String mediaIdentifier) async {

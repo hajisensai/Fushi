@@ -19,17 +19,17 @@ library;
 import 'dart:async';
 import 'dart:isolate';
 
-import 'package:drift/drift.dart' show ResultSetImplementation, TypeConverter;
+import 'package:drift/drift.dart' show ResultSetImplementation;
 import 'package:meta/meta.dart' show visibleForTesting;
 
 import '../database/database.dart';
 import '../database/database_host_context.dart';
 import '../database/stored_path_roots.dart';
 import '../prefs/prefs_core.dart';
-import '../utils/fushi_debug_print.dart';
 import 'stored_path.dart';
 import 'stored_path_mapper.dart';
 import 'stored_path_shape.dart';
+import 'stored_path_values.dart';
 
 /// 根注册表（见库文档）。
 final class RootRegistry {
@@ -106,6 +106,12 @@ final class RootRegistry {
   String localPathOrEmpty(StoredPath? path) =>
       path == null ? '' : mapper.tryResolve(path) ?? '';
 
+  /// [paths] 逐个 [localPathOrEmpty]：下标不变（cue 的文件下标、播放列表的集号按它排），
+  /// 本机解析不了的元素是空串。同 [localPathOrEmpty]，结果不得再经 [toStored] 写回。
+  List<String> localPathsOrEmpty(Iterable<StoredPath> paths) => <String>[
+    for (final StoredPath path in paths) localPathOrEmpty(path),
+  ];
+
   /// 把一个本机绝对路径（或 URI、或已是逻辑路径的文本）换成要写进库的 [StoredPath]。
   /// [value] 不得为空。
   StoredPath toStored(String value) => mapper.classify(value);
@@ -116,6 +122,11 @@ final class RootRegistry {
     mapper; // 没登记就抛 StateError（同 [mapper]）。
     return _rootDefinitionMapper!.classify(value);
   }
+
+  /// [values] 逐个 [toStored]（刚落盘 / 选择器交来的一组本机路径，顺序不变）。
+  List<StoredPath> toStoredAll(Iterable<String> values) => <StoredPath>[
+    for (final String value in values) toStored(value),
+  ];
 
   /// [value] 为 null 或空串时 null，否则同 [toStored]。
   StoredPath? toStoredNullable(String? value) =>
@@ -181,6 +192,60 @@ String storedPathNamingText(StoredPath? path) => path == null
             ExternalPath(:final String absolute) => absolute,
             UriPath(:final String uri) => uri,
           };
+
+/// 字幕来源 [source] 在本机的文本形态（播放器的选择状态、互联 / 状态同步的 wire 值）：关闭与
+/// 内嵌轨是它们的编码（`off:` / `embedded:<n>`），本地字幕文件是本机路径；本机解析不了
+/// （宿主没有该根 / 来源）时 null——调用方按「文件不在」处理，出 wire 时不发该值。没有来源
+/// （[source] 为 null）同样 null。
+///
+/// 写回库**不得**把这里的结果再经 [storedSubtitleSourceOf] 绕一圈：没改的值传库里原来的
+/// [StoredSubtitleSource]。
+String? localSubtitleSourceText(StoredSubtitleSource? source) =>
+    switch (source) {
+      null => null,
+      StoredSubtitleFile(:final StoredPath path) => rootRegistry.tryResolve(
+        path,
+      ),
+      StoredSubtitleOff() || StoredSubtitleEmbedded() => source.encode(),
+    };
+
+/// 字幕来源里字幕文件在本机的路径；不是文件（关闭 / 内嵌轨）、没有来源、本机解析不了时 null。
+String? localSubtitleFileOf(StoredSubtitleSource? source) => switch (source) {
+  StoredSubtitleFile(:final StoredPath path) => rootRegistry.tryResolve(path),
+  _ => null,
+};
+
+/// [localSubtitleSourceText] 的逆：本机文本形态（播放器 / 对端交来的选择）→ 库内模型，本地文件
+/// 经写入边界判根（[RootRegistry.toStored]）。[local] 不得为空。
+StoredSubtitleSource storedSubtitleSourceOf(String local) {
+  if (local == SubtitleSourceShape.offSentinel) return StoredSubtitleSource.off;
+  if (local.startsWith(SubtitleSourceShape.embeddedPrefix)) {
+    return StoredSubtitleEmbedded(
+      local.substring(SubtitleSourceShape.embeddedPrefix.length),
+    );
+  }
+  return StoredSubtitleFile(rootRegistry.toStored(local));
+}
+
+/// 打开历史快照封面（[MediaOpenSnapshot.image]）的本机文本形态（`MediaItem.imageUrl`）：
+/// 远端地址原样，本地封面是本机路径的 `file://` URI；本机解析不了时 null（不显示封面）。
+/// 同 [localSubtitleSourceText]，结果不得再经 [storedImageUrlOf] 写回没改过的值。
+String? localImageUrlOf(StoredPath image) => switch (image) {
+  UriPath(:final String uri) => uri,
+  _ => switch (rootRegistry.tryResolve(image)) {
+    final String path => FileUriPathCodec.fileUriOf(path),
+    null => null,
+  },
+};
+
+/// [localImageUrlOf] 的逆：`MediaItem.imageUrl`（http(s) 地址或本地封面的 `file://` URI）
+/// → 库内 [StoredPath]，本地封面经写入边界判根。[local] 不得为空。
+StoredPath storedImageUrlOf(String local) =>
+    rootRegistry.toStored(FileUriPathCodec.filePathOf(local) ?? local);
+
+/// [storedSubtitleSourceOf] 的可空版：[local] 为 null / 空（没有选择）时 null。
+StoredSubtitleSource? storedSubtitleSourceOrNull(String? local) =>
+    local == null || local.isEmpty ? null : storedSubtitleSourceOf(local);
 
 /// [bindDatabaseDefinedRoots] 的绑定；这一代连接关闭时 [cancel]。
 final class DatabaseRootsBinding {
@@ -249,30 +314,6 @@ final class UnstorablePathValueException implements Exception {
       'UnstorablePathValueException(${shape.runtimeType}): ${cause.message}';
 }
 
-/// 读取边界上容忍的坏值的计数（只增不减，诊断用）。
-///
-/// 读出方向遇到库里解不开的路径值（v183 `d2/*` 段已把它们计进 `detail_json` 原样保留：
-/// 它们在改写前后一样读不出来）时把原值交给读者——读者自己的解码同样会失败、走它的
-/// 「没有」分支——但**不静默**：每次计一笔、打一行诊断。
-abstract final class PathValueReadDiagnostics {
-  static int _undecodable = 0;
-
-  /// 读出方向遇到的解不开的值的次数。
-  static int get undecodable => _undecodable;
-
-  static void _record(PathValueShape shape, FormatException cause) {
-    _undecodable++;
-    fushiDebugPrint(
-      'RootRegistry: undecodable ${shape.runtimeType} value passed through '
-      'unresolved (${cause.message}); total $_undecodable',
-    );
-  }
-
-  /// 归零（测试用）。
-  @visibleForTesting
-  static void reset() => _undecodable = 0;
-}
-
 /// 写入边界：值 [value] 里按形态 [shape] 找到的每个本机路径换成逻辑路径文本（`StoredPath`
 /// 编码）。编码 / JSON 列与路径类偏好值落库前调；JSON 解不开时抛
 /// [UnstorablePathValueException]（不把未换算的值写进库）。
@@ -284,45 +325,6 @@ String storePathValue(PathValueShape shape, String value) {
   }
 }
 
-/// 读取边界：[storePathValue] 的逆（逻辑路径文本 → 本机路径）。解析不了的单个元素（来源已删、
-/// 宿主没有该根）保留逻辑路径文本：它不可能等于任何本机路径，读者照常走「文件不在」分支，
-/// 写回时还原成同一个逻辑路径（无损）。整个值解不开时原值交回并计数
-/// （[PathValueReadDiagnostics]）。
-String resolvePathValue(PathValueShape shape, String value) {
-  try {
-    return shape.rewrite(value, _resolving);
-  } on FormatException catch (e) {
-    PathValueReadDiagnostics._record(shape, e);
-    return value;
-  }
-}
-
-/// 编码 / JSON 路径列（清单里不是整值路径、也没有行条件的列）的 drift 转换器：Dart 侧是
-/// 本机形态（绝对路径、`file://` URI），库里是逻辑路径文本；写入经 [storePathValue]、读出经
-/// [resolvePathValue]，与整值列的 `StoredPath` 类型一样在仓库边界换算、不能绕开（设计 §3.1）。
-/// 空串原样（各列自己的「没有」）。
-///
-/// 结构守卫（`stored_path_inventory_guard_test.dart`）断言这些列的转换器形态就是清单里的
-/// 形态。
-///
-/// 注意：drift 在这类列上的 `equals` / `isIn` / `like` 比较的是**库内文本**；要按本机值
-/// 比较用 `equalsValue`（经 [toSql] 换算）。
-final class PathValueConverter extends TypeConverter<String, String> {
-  /// 见 [shape]。
-  const PathValueConverter(this.shape);
-
-  /// 值里路径的位置。
-  final PathValueShape shape;
-
-  @override
-  String fromSql(String fromDb) =>
-      fromDb.isEmpty ? fromDb : resolvePathValue(shape, fromDb);
-
-  @override
-  String toSql(String value) =>
-      value.isEmpty ? value : storePathValue(shape, value);
-}
-
 /// 偏好原始值（带 `PrefCodec` 标签）的 [storePathValue]。
 String storePrefPathValue(PathValueShape shape, String raw) {
   try {
@@ -332,12 +334,16 @@ String storePrefPathValue(PathValueShape shape, String raw) {
   }
 }
 
-/// 偏好原始值（带 `PrefCodec` 标签）的 [resolvePathValue]。
+/// 偏好原始值（带 `PrefCodec` 标签）的读取边界（[storePrefPathValue] 的逆：逻辑路径文本 →
+/// 本机路径）。整个值解不开时原值交回并计数（[PathValueReadDiagnostics]）。
 String resolvePrefPathValue(PathValueShape shape, String raw) {
   try {
     return rewritePrefPathValue(raw, shape, _resolving);
   } on FormatException catch (e) {
-    PathValueReadDiagnostics._record(shape, e);
+    PathValueReadDiagnostics.record(
+      'preference ${shape.runtimeType}',
+      e.message,
+    );
     return raw;
   }
 }

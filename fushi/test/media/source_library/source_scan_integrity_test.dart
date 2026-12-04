@@ -14,7 +14,6 @@
 // 「SourceLibraryScanner.scan manga source」组里（要用那里的压缩包夹具）。
 
 import 'dart:async';
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:drift/drift.dart' show Value;
@@ -35,6 +34,7 @@ import 'package:path/path.dart' as p;
 import '../../helpers/test_storage_roots.dart';
 
 import '../../helpers/video_progress_seed.dart';
+import '../../helpers/stored_playlist_fixture.dart';
 
 FushiDatabase _memDb() => FushiDatabase.forTesting(NativeDatabase.memory());
 
@@ -258,7 +258,9 @@ void main() {
           coverPath: Value<StoredPath?>(
             rootRegistry.toStoredNullable(oldCover),
           ),
-          subtitleSource: Value<String?>(oldSub),
+          subtitleSource: Value<StoredSubtitleSource?>(
+            storedSubtitleSourceOrNull(oldSub),
+          ),
         ),
       );
       await db.upsertVideoSubtitleTextOverride(
@@ -274,10 +276,11 @@ void main() {
       // 另一行播放列表也收着这一集：各集 path 跟着换，各集进度原样。
       final String otherEp = p.join(tmp.path, 'elsewhere', 'ep09.mkv');
       _video(otherEp, fill: 9);
-      final String playlist = jsonEncode(<Map<String, Object?>>[
-        <String, Object?>{'title': 'ep09', 'path': otherEp, 'positionMs': 1},
-        <String, Object?>{'title': 'ep10', 'path': oldFile, 'positionMs': 2},
-      ]);
+      final List<StoredPlaylistEntry> playlist =
+          storedPlaylist(<({String title, String path, int positionMs})>[
+            (title: 'ep09', path: otherEp, positionMs: 1),
+            (title: 'ep10', path: oldFile, positionMs: 2),
+          ]);
       await db
           .into(db.videoBooks)
           .insert(
@@ -285,7 +288,7 @@ void main() {
               bookUid: 'playlist/mix',
               title: 'mix',
               videoPath: rootRegistry.toStored(otherEp),
-              playlistJson: Value<String?>(playlist),
+              playlistJson: Value<List<StoredPlaylistEntry>?>(playlist),
             ),
           );
 
@@ -313,12 +316,15 @@ void main() {
         rootRegistry.resolveNullable(row.coverPath),
         p.join(newDir, 'ep10-poster.jpg'),
       );
-      expect(row.subtitleSource, p.join(newDir, 'ep10.srt'));
-      final List<Object?> entries =
-          jsonDecode(rows['playlist/mix']!.playlistJson!) as List<Object?>;
-      expect((entries[1]! as Map<String, Object?>)['path'], newFile);
-      expect((entries[1]! as Map<String, Object?>)['positionMs'], 2);
-      expect((entries[0]! as Map<String, Object?>)['path'], otherEp);
+      expect(
+        localSubtitleSourceText(row.subtitleSource),
+        p.join(newDir, 'ep10.srt'),
+      );
+      final List<StoredPlaylistEntry> entries =
+          rows['playlist/mix']!.playlistJson!;
+      expect(rootRegistry.tryResolve(entries[1].path), newFile);
+      expect(entries[1].positionMs, 2);
+      expect(rootRegistry.tryResolve(entries[0].path), otherEp);
       expect(
         await db.getVideoSubtitleTextOverrides(
           videoKey: 'video/ep10',

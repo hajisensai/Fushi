@@ -261,7 +261,9 @@ void main() {
       final String sidecar = p.join(tmp.path, 'videos', 'Show - 03.ja.srt');
       expect(rootRegistry.resolveNullable(row.finalPath), sidecar);
       expect(
-        (await db.getVideoBookByBookUid(book.bookUid))!.subtitleSource,
+        localSubtitleSourceText(
+          (await db.getVideoBookByBookUid(book.bookUid))!.subtitleSource,
+        ),
         sidecar,
       );
     });

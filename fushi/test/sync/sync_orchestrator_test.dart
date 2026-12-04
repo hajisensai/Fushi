@@ -429,7 +429,9 @@ void main() {
         AudiobooksCompanion.insert(
           bookKey: srcKey,
           audioRoot: Value(rootRegistry.toStored(srcAudioRoot.path)),
-          audioPathsJson: Value(jsonEncode(<String>[track.path])),
+          audioPathsJson: Value<List<StoredPath>?>(
+            rootRegistry.toStoredAll(<String>[track.path]),
+          ),
           alignmentFormat: 'srt',
           alignmentPath: rootRegistry.toStored(align.path),
         ),
@@ -439,7 +441,9 @@ void main() {
           uid: 'srtbook_epub_$srcKey',
           title: 'MyBook',
           audioRoot: Value(rootRegistry.toStored(srcAudioRoot.path)),
-          audioPathsJson: Value(jsonEncode(<String>[track.path])),
+          audioPathsJson: Value<List<StoredPath>?>(
+            rootRegistry.toStoredAll(<String>[track.path]),
+          ),
           srtPath: rootRegistry.toStored(align.path),
           importedAt: 1,
           bookKey: Value(srcKey),
@@ -940,7 +944,9 @@ void main() {
         AudiobooksCompanion.insert(
           bookKey: key,
           audioRoot: Value(rootRegistry.toStored(audioRoot.path)),
-          audioPathsJson: Value(jsonEncode(<String>[track.path])),
+          audioPathsJson: Value<List<StoredPath>?>(
+            rootRegistry.toStoredAll(<String>[track.path]),
+          ),
           alignmentFormat: 'srt',
           alignmentPath: rootRegistry.toStored(align.path),
         ),
@@ -950,7 +956,9 @@ void main() {
           uid: 'srtbook_epub_$key',
           title: key,
           audioRoot: Value(rootRegistry.toStored(audioRoot.path)),
-          audioPathsJson: Value(jsonEncode(<String>[track.path])),
+          audioPathsJson: Value<List<StoredPath>?>(
+            rootRegistry.toStoredAll(<String>[track.path]),
+          ),
           srtPath: rootRegistry.toStored(align.path),
           importedAt: 1,
           bookKey: Value(key),

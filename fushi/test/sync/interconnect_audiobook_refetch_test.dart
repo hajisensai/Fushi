@@ -71,7 +71,9 @@ Future<void> _seedHost(FushiDatabase db, Directory dir) async {
     AudiobooksCompanion.insert(
       bookKey: _bookKey,
       audioRoot: Value(rootRegistry.toStored(dir.path)),
-      audioPathsJson: Value(jsonEncode(<String>[track.path])),
+      audioPathsJson: Value<List<StoredPath>?>(
+        rootRegistry.toStoredAll(<String>[track.path]),
+      ),
       alignmentFormat: 'srt',
       alignmentPath: rootRegistry.toStored(subs.path),
       matchRatePct: const Value(80),
@@ -82,7 +84,9 @@ Future<void> _seedHost(FushiDatabase db, Directory dir) async {
       uid: _srtUid,
       title: '吾輩は猫である',
       audioRoot: Value(rootRegistry.toStored(dir.path)),
-      audioPathsJson: Value(jsonEncode(<String>[track.path])),
+      audioPathsJson: Value<List<StoredPath>?>(
+        rootRegistry.toStoredAll(<String>[track.path]),
+      ),
       srtPath: rootRegistry.toStored(subs.path),
       importedAt: 1,
       bookKey: const Value(_bookKey),
@@ -124,7 +128,9 @@ Future<void> _seedHostStandalone(FushiDatabase db, Directory dir) async {
       uid: _soloUid,
       title: 'ソロ',
       audioRoot: Value(rootRegistry.toStored(dir.path)),
-      audioPathsJson: Value(jsonEncode(<String>[track.path])),
+      audioPathsJson: Value<List<StoredPath>?>(
+        rootRegistry.toStoredAll(<String>[track.path]),
+      ),
       srtPath: rootRegistry.toStored(subs.path),
       importedAt: 2,
     ),
@@ -265,8 +271,9 @@ void main() {
     final AudiobookRow before = (await clientDb.getAudiobookByBookKey(
       _bookKey,
     ))!;
-    final List<String> audioBefore =
-        (jsonDecode(before.audioPathsJson!) as List<dynamic>).cast<String>();
+    final List<String> audioBefore = rootRegistry.localPathsOrEmpty(
+      before.audioPathsJson!,
+    );
     final List<int> audioBytesBefore = File(
       audioBefore.single,
     ).readAsBytesSync();
@@ -454,12 +461,16 @@ void main() {
     final AudiobookRow hostRow = (await hostDb.getAudiobookByBookKey(
       _bookKey,
     ))!;
-    final List<String> paths =
-        (jsonDecode(hostRow.audioPathsJson!) as List<dynamic>).cast<String>()
-          ..add(extra.path);
+    final List<String> paths = rootRegistry.localPathsOrEmpty(
+      hostRow.audioPathsJson!,
+    )..add(extra.path);
     await hostDb.patchAudiobook(
       _bookKey,
-      AudiobooksCompanion(audioPathsJson: Value(jsonEncode(paths))),
+      AudiobooksCompanion(
+        audioPathsJson: Value<List<StoredPath>?>(
+          rootRegistry.toStoredAll(paths),
+        ),
+      ),
     );
     await _retranscribeOnHost(hostDb, hostAudio);
 
@@ -537,8 +548,9 @@ void main() {
       expect(await soloCueTexts(), <String>['一行目', '二行目']);
       await clientDb.seedAudiobookPosition(_soloUid, 4321);
       final SrtBookRow before = (await clientDb.getSrtBookByUid(_soloUid))!;
-      final List<String> audioBefore =
-          (jsonDecode(before.audioPathsJson!) as List<dynamic>).cast<String>();
+      final List<String> audioBefore = rootRegistry.localPathsOrEmpty(
+        before.audioPathsJson!,
+      );
       final List<int> audioBytes = File(audioBefore.single).readAsBytesSync();
 
       await _retranscribeStandaloneOnHost(

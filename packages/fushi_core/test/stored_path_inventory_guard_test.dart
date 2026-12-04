@@ -3,6 +3,17 @@ import 'package:drift/native.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:test/test.dart';
 
+/// 各编码 / JSON 形态的库内文本样本（元素含本机多半解析不了的来源形态）。
+final Map<PathValueShape, String> _canonicalSamples = <PathValueShape, String>{
+  kPathListJsonShape:
+      '["fushi-src://999/a.mp3","fushi-root://documents/b.mp3"]',
+  kSubtitleSourceShape: 'fushi-src://999/a.ass',
+  kPlaylistJsonShape:
+      '[{"title":"E1","path":"fushi-src://999/e1.mkv","positionMs":42}]',
+  kMediaSnapshotJsonShape:
+      '{"title":"t","imageUrl":"fushi-root://documents/c.jpg"}',
+};
+
 /// 第 3 批 D2-core：路径列清单的结构守卫（设计 §3.1「清单」）。遍历 `allTables` 的**每个**
 /// 文本列（不按列名筛），每列必须恰好在 [kStoredPathColumns]（文件引用）或
 /// [kNotStoredPathTextColumns]（写明理由的豁免）里有一条声明——新增一列文本而忘了判断它是不
@@ -103,41 +114,28 @@ void main() {
       } else if (spec.rowFilter != null) {
         expect(converter, isNull, reason: '$name：条件路径列在仓库按行条件换算');
       } else {
-        // 可空列上 drift 把转换器包一层 null 透传，拿不到 shape：按行为判——同一组样本经
-        // 列转换器写入与按清单形态 [storePathValue] 换算的结果（或同样抛）一致。
+        // 编码 / JSON 路径列：Dart 侧是元素为 StoredPath 的类型化模型，转换器带的形态就是
+        // 清单里的形态（v183、裸 SQL 写口、换根改写都按清单形态改库内文本，两边必须是同一份
+        // 格式）；库内文本读进模型再写回逐字不变。
         expect(
           converter,
-          isA<TypeConverter<Object?, Object?>>(),
-          reason: '$name：编码 / JSON 路径列必须用 PathValueConverter',
+          isA<PathValueColumnConverter>(),
+          reason: '$name：编码 / JSON 路径列必须用类型化的 PathValueColumnConverter',
+        );
+        expect(
+          identical((converter! as PathValueColumnConverter).shape, spec.shape),
+          isTrue,
+          reason: '$name：转换器形态必须是清单里的形态',
         );
         final TypeConverter<Object?, Object?> c =
-            converter! as TypeConverter<Object?, Object?>;
-        rootRegistry.registerRoots(
-          StorageRootTable(<StorageRootId, String>{
-            StorageRootId.documents: '/d',
-          }),
+            converter as TypeConverter<Object?, Object?>;
+        final String? sample = _canonicalSamples[spec.shape];
+        expect(sample, isNotNull, reason: '$name：形态缺往返样本');
+        expect(
+          c.toSql(c.fromSql(sample)),
+          sample,
+          reason: '$name：库内文本经模型往返逐字不变（样本 $sample）',
         );
-        addTearDown(rootRegistry.reset);
-        Object? outcome(String Function() run) {
-          try {
-            return run();
-          } on UnstorablePathValueException {
-            return #unstorable;
-          }
-        }
-
-        for (final String sample in <String>[
-          '/d/a.ass',
-          '["/d/a.mp3"]',
-          '[{"path":"/d/a.mkv"}]',
-          '{"imageUrl":"file:///d/a.jpg"}',
-        ]) {
-          expect(
-            outcome(() => c.toSql(sample)! as String),
-            outcome(() => storePathValue(spec.shape, sample)),
-            reason: '$name：转换器形态必须是清单里的形态（样本 $sample）',
-          );
-        }
       }
       switch (spec.empty) {
         case EmptyStoredPath.toNull:

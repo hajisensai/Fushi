@@ -117,20 +117,17 @@ class SubtitleCoverage {
 /// ——用户要的是这种语言的字幕。
 SubtitleCoverage judgeSubtitleCoverage({
   required String wanted,
-  required String? subtitleSource,
+  required StoredSubtitleSource? subtitleSource,
   required bool registeredFileExists,
   required String? registeredFileLanguage,
   required List<String> coveringFiles,
   required List<SubtitleFillTrack> tracks,
 }) {
-  final String source = subtitleSource?.trim() ?? '';
-  if (SubtitleSource.isOff(source)) {
+  if (subtitleSource is StoredSubtitleOff) {
     return const SubtitleCoverage(SubtitleCoverageKind.userDisabled);
   }
-  if (source.isNotEmpty && SubtitleSource.isEmbeddedPersisted(source)) {
-    final int? index = int.tryParse(
-      source.substring(SubtitleSource.embeddedPrefix.length),
-    );
+  if (subtitleSource is StoredSubtitleEmbedded) {
+    final int? index = subtitleSource.streamIndex;
     for (final SubtitleFillTrack track in tracks) {
       if (track.subtitleIndex == index &&
           normalizeSubtitleLanguageCode(track.language) == wanted) {
@@ -141,12 +138,12 @@ SubtitleCoverage judgeSubtitleCoverage({
         );
       }
     }
-  } else if (source.isNotEmpty &&
+  } else if (subtitleSource is StoredSubtitleFile &&
       registeredFileExists &&
       registeredFileLanguage == wanted) {
     return SubtitleCoverage(
       SubtitleCoverageKind.covered,
-      detail: p.basename(source),
+      detail: p.basename(storedPathNamingText(subtitleSource.path)),
     );
   }
   if (coveringFiles.isNotEmpty) {
@@ -184,15 +181,14 @@ SubtitleCoverage judgeSubtitleCoverage({
 /// 只在「没选 / 选的文件已经不在 / 选的是别种语言的内封轨」时顶替；用户选了一份
 /// 还在的别种语言**文件**时不动它（那是用户亲手放的，补上的字幕照样在轨道列表里）。
 bool subtitleFillMayTakeSelection({
-  required String? subtitleSource,
+  required StoredSubtitleSource? subtitleSource,
   required bool registeredFileExists,
-}) {
-  final String source = subtitleSource?.trim() ?? '';
-  if (source.isEmpty) return true;
-  if (SubtitleSource.isOff(source)) return false;
-  if (SubtitleSource.isEmbeddedPersisted(source)) return true;
-  return !registeredFileExists;
-}
+}) => switch (subtitleSource) {
+  null => true,
+  StoredSubtitleOff() => false,
+  StoredSubtitleEmbedded() => true,
+  StoredSubtitleFile() => !registeredFileExists,
+};
 
 // ---------------------------------------------------------------------------
 // 端口
@@ -351,8 +347,8 @@ class SubtitleFillOutcome {
   /// [SubtitleFillAction.downloadedRetimed] 的命中率。
   final int? matchPercent;
 
-  /// 改写选择之前的 `subtitle_source`（撤销用）。
-  final String? previousSubtitleSource;
+  /// 改写选择之前的 `subtitle_source`（撤销用；库里原来的值，原样写回）。
+  final StoredSubtitleSource? previousSubtitleSource;
 
   /// 这次写了 `subtitle_source`。
   final bool selectionChanged;
@@ -383,7 +379,8 @@ class SubtitleFillOutcome {
     if (plan != null) 'plan': plan!.name,
     if (detail != null) 'detail': detail,
     if (matchPercent != null) 'matchPercent': matchPercent,
-    if (selectionChanged) 'previousSubtitleSource': previousSubtitleSource,
+    if (selectionChanged)
+      'previousSubtitleSource': previousSubtitleSource?.encode(),
     if (selectionChanged) 'selectionChanged': true,
     if (extraFiles.isNotEmpty) 'extraFiles': extraFiles,
     if (notes.isNotEmpty) 'notes': notes,
@@ -568,20 +565,27 @@ class LibrarySubtitleFill {
           language: facts.subtitleTracks[i].language,
         ),
     ];
-    final String? source = book.subtitleSource?.trim();
-    final bool sourceIsFile =
-        source != null &&
-        source.isNotEmpty &&
-        !SubtitleSource.isOff(source) &&
-        !SubtitleSource.isEmbeddedPersisted(source) &&
-        !SubtitleSource.isHostSidecarPersisted(source);
-    final bool registeredExists = sourceIsFile && await File(source).exists();
+    final StoredSubtitleSource? source = book.subtitleSource;
+    // 本机解析不了的字幕文件按「文件不在」算（与选的文件被删同一分支）。
+    final String? registeredFile = switch (source) {
+      StoredSubtitleFile(:final StoredPath path) => rootRegistry.tryResolve(
+        path,
+      ),
+      _ => null,
+    };
+    final bool registeredExists =
+        registeredFile != null &&
+        !SubtitleSource.isHostSidecarPersisted(registeredFile) &&
+        await File(registeredFile).exists();
     final SubtitleCoverage coverage = judgeSubtitleCoverage(
       wanted: wanted,
       subtitleSource: source,
       registeredFileExists: registeredExists,
       registeredFileLanguage: registeredExists
-          ? await subtitleFileLanguage(source, videoPath: item.videoPath)
+          ? await subtitleFileLanguage(
+              registeredFile,
+              videoPath: item.videoPath,
+            )
           : null,
       coveringFiles: await _coveringFiles(item, wanted),
       tracks: tracks,
@@ -884,7 +888,10 @@ class LibrarySubtitleFill {
   }) async {
     bool changed = alreadyRegistered;
     if (mayTake) {
-      await database.updateVideoBookSubtitleSource(item.bookUid, path);
+      await database.updateVideoBookSubtitleSource(
+        item.bookUid,
+        storedSubtitleSourceOf(path),
+      );
       changed = true;
     } else if (!alreadyRegistered) {
       // 用户选着一份还在的别种语言文件：不动它。普通文件的 sidecar 会出现在轨道
@@ -949,7 +956,7 @@ Future<int> undoLibrarySubtitleFill(
     bool touched = false;
     if (o.selectionChanged) {
       final VideoBookRow? row = await database.getVideoBookByBookUid(o.bookUid);
-      if (row != null && row.subtitleSource == path) {
+      if (row != null && row.subtitleSource == storedSubtitleSourceOf(path)) {
         await database.updateVideoBookSubtitleSource(
           o.bookUid,
           o.previousSubtitleSource,

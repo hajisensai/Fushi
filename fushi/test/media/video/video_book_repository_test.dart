@@ -1,8 +1,7 @@
 import 'dart:async';
-import 'dart:convert';
 import 'dart:io';
 
-import 'package:drift/drift.dart' show Value;
+import 'package:drift/drift.dart' show QueryRow, Value;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_engine/foundation/engine_paths.dart';
@@ -25,6 +24,7 @@ import 'package:path/path.dart' as p;
 import '../../helpers/video_progress_seed.dart';
 import 'package:fushi_engine/media/video/progress/video_progress_store.dart';
 import '../../helpers/video_progress_fields.dart';
+import '../../helpers/stored_playlist_fixture.dart';
 
 class _PausingDeleteVideoBookRepository extends VideoBookRepository {
   _PausingDeleteVideoBookRepository(super.db);
@@ -135,7 +135,9 @@ void main() {
           bookUid: Value('video/relocated'),
           title: Value('Relocated'),
           videoPath: Value(rootRegistry.toStored('/old/movie.mp4')),
-          subtitleSource: Value('/old/movie.srt'),
+          subtitleSource: Value<StoredSubtitleSource?>(
+            storedSubtitleSourceOrNull('/old/movie.srt'),
+          ),
         ),
       );
       await seedVideoProgress(db, 'video/relocated', positionMs: 1234);
@@ -143,12 +145,12 @@ void main() {
       await repo.updateLocalMediaPaths(
         'video/relocated',
         videoPath: rootRegistry.toStored('/new/movie.mp4'),
-        subtitleSource: '/new/movie.srt',
+        subtitleSource: storedSubtitleSourceOf('/new/movie.srt'),
       );
 
       final VideoBookRow row = (await repo.getByBookUid('video/relocated'))!;
       expect(rootRegistry.resolveNullable(row.videoPath), '/new/movie.mp4');
-      expect(row.subtitleSource, '/new/movie.srt');
+      expect(localSubtitleSourceText(row.subtitleSource), '/new/movie.srt');
       expect(row.title, 'Relocated');
       expect(row.lastPositionMs, 1234);
     },
@@ -164,7 +166,9 @@ void main() {
         bookUid: Value('video/relink'),
         title: Value('Relink'),
         videoPath: Value(rootRegistry.toStored('/cleared/cache/movie.mp4')),
-        subtitleSource: Value('/keep/movie.srt'),
+        subtitleSource: Value<StoredSubtitleSource?>(
+          storedSubtitleSourceOrNull('/keep/movie.srt'),
+        ),
       ),
     );
     await seedVideoProgress(db, 'video/relink', positionMs: 4321);
@@ -178,7 +182,7 @@ void main() {
 
     final VideoBookRow row = (await repo.getByBookUid('video/relink'))!;
     expect(rootRegistry.resolveNullable(row.videoPath), '/new/real/movie.mp4');
-    expect(row.subtitleSource, '/keep/movie.srt');
+    expect(localSubtitleSourceText(row.subtitleSource), '/keep/movie.srt');
     expect(row.lastPositionMs, 4321);
     expect(row.title, 'Relink');
   });
@@ -208,12 +212,14 @@ void main() {
 
       await repo.saveSubtitleSelection(
         bookUid: 'video/sel',
-        subtitleSource: '/subs/sel.ass',
+        subtitleSource: storedSubtitleSourceOf('/subs/sel.ass'),
         cues: [cue],
       );
       expect(await repo.loadCues('video/sel'), hasLength(1));
       expect(
-        (await repo.getByBookUid('video/sel'))!.subtitleSource,
+        localSubtitleSourceText(
+          (await repo.getByBookUid('video/sel'))!.subtitleSource,
+        ),
         '/subs/sel.ass',
       );
 
@@ -224,7 +230,12 @@ void main() {
         cues: const [],
       );
       expect(await repo.loadCues('video/sel'), isEmpty);
-      expect((await repo.getByBookUid('video/sel'))!.subtitleSource, isNull);
+      expect(
+        localSubtitleSourceText(
+          (await repo.getByBookUid('video/sel'))!.subtitleSource,
+        ),
+        isNull,
+      );
     },
   );
 
@@ -242,27 +253,47 @@ void main() {
 
     final VideoPlaybackSettingsStore settings = VideoPlaybackSettingsStore(db);
     // Fresh row: no secondary subtitle.
-    expect((await settings.row('video/dual'))?.secondarySubtitle, isNull);
+    expect(
+      localSubtitleSourceText(
+        (await settings.row('video/dual'))?.secondarySubtitle,
+      ),
+      isNull,
+    );
 
     // Set primary + secondary to different sources; both persist independently.
-    await repo.updateSubtitleSource('video/dual', 'embedded:0');
-    await settings.stampSecondarySubtitle('video/dual', 'embedded:1');
+    await repo.updateSubtitleSource(
+      'video/dual',
+      StoredSubtitleSource.embedded(0),
+    );
+    await settings.stampSecondarySubtitle(
+      'video/dual',
+      StoredSubtitleSource.embedded(1),
+    );
     expect(
-      (await repo.getByBookUid('video/dual'))!.subtitleSource,
+      localSubtitleSourceText(
+        (await repo.getByBookUid('video/dual'))!.subtitleSource,
+      ),
       'embedded:0',
     );
-    expect((await settings.row('video/dual'))!.secondarySubtitle, 'embedded:1');
+    expect(
+      localSubtitleSourceText(
+        (await settings.row('video/dual'))!.secondarySubtitle,
+      ),
+      'embedded:1',
+    );
 
     // Clearing secondary (null) leaves primary untouched; the clear is stamped.
     await settings.stampSecondarySubtitle('video/dual', null);
     expect(
-      (await repo.getByBookUid('video/dual'))!.subtitleSource,
+      localSubtitleSourceText(
+        (await repo.getByBookUid('video/dual'))!.subtitleSource,
+      ),
       'embedded:0',
     );
     final VideoPlaybackSettingsRow cleared = (await settings.row(
       'video/dual',
     ))!;
-    expect(cleared.secondarySubtitle, isNull);
+    expect(localSubtitleSourceText(cleared.secondarySubtitle), isNull);
     expect(cleared.secondarySubtitleAt, greaterThan(0));
   });
 
@@ -332,61 +363,61 @@ void main() {
     expect(all.map((e) => e.bookUid), containsAll(['video/a', 'video/b']));
   });
 
-  test('updatePlaylistJson round-trips per-episode positions', () async {
+  test('playlistJson 读改写：改一集进度写回，本机解析不了的那一集原样（BUG-5812）', () async {
     final db = FushiDatabase.forTesting(NativeDatabase.memory());
     addTearDown(db.close);
     final repo = VideoBookRepository(db);
+    // 第 1 集在另一台设备的来源里（本机没有来源 999）：本机解析不了。
+    final StoredPath elsewhere = StoredPath.inSource(999, 'Show/e1.mkv');
     await repo.saveVideoBook(
       VideoBooksCompanion(
-        bookUid: Value('video/playlist/x'),
+        bookUid: Value('video/playlist/p'),
         title: Value('PL'),
         videoPath: Value(rootRegistry.toStored('/e0.mkv')),
-        playlistJson: Value('[]'),
+        playlistJson: Value<List<StoredPlaylistEntry>?>(<StoredPlaylistEntry>[
+          StoredPlaylistEntry(
+            title: 'e0',
+            path: rootRegistry.toStored('/e0.mkv'),
+          ),
+          StoredPlaylistEntry(title: 'e1', path: elsewhere, positionMs: 7),
+        ]),
       ),
     );
 
-    const String updated =
-        '[{"title":"e0","path":"/e0.mkv","positionMs":8000},'
-        '{"title":"e1","path":"/e1.mkv","positionMs":3000}]';
-    await repo.updatePlaylistJson('video/playlist/x', updated);
+    // 退出时把第 0 集进度写回：读出的模型改一个字段、整列写回。
+    final List<StoredPlaylistEntry> read = (await repo.getByBookUid(
+      'video/playlist/p',
+    ))!.playlistJson!;
+    expect(rootRegistry.tryResolve(read[1].path), isNull);
+    final List<StoredPlaylistEntry> next = <StoredPlaylistEntry>[
+      read[0].copyWith(positionMs: 42500),
+      read[1],
+    ];
+    await (db.update(
+      db.videoBooks,
+    )..where((t) => t.bookUid.equals('video/playlist/p'))).write(
+      VideoBooksCompanion(
+        playlistJson: Value<List<StoredPlaylistEntry>?>(next),
+      ),
+    );
 
-    final row = await repo.getByBookUid('video/playlist/x');
-    expect(row!.playlistJson, updated);
+    final List<StoredPlaylistEntry> after = (await repo.getByBookUid(
+      'video/playlist/p',
+    ))!.playlistJson!;
+    expect(after[0].positionMs, 42500);
+    expect(after[1].path, elsewhere, reason: '解析不了的那一集不得被改写');
+    expect(after[1].positionMs, 7);
+    expect(
+      await db
+          .customSelect(
+            "SELECT playlist_json AS v FROM video_books "
+            "WHERE book_uid = 'video/playlist/p'",
+          )
+          .map((QueryRow r) => r.read<String>('v'))
+          .getSingle(),
+      contains(elsewhere.encode()),
+    );
   });
-
-  test(
-    'per-episode position survives a playlistJson round-trip via repo',
-    () async {
-      // Mirrors the exit-flush path: VideoFushiPage._recordLocalProgress encodes the
-      // updated _episodes back to playlistJson; on re-open _init reads
-      // entry.positionMs and seeks there. This locks the persistence half.
-      final db = FushiDatabase.forTesting(NativeDatabase.memory());
-      addTearDown(db.close);
-      final repo = VideoBookRepository(db);
-      await repo.saveVideoBook(
-        VideoBooksCompanion(
-          bookUid: Value('video/playlist/p'),
-          title: Value('PL'),
-          videoPath: Value(rootRegistry.toStored('/e0.mkv')),
-          playlistJson: Value(
-            '[{"title":"e0","path":"/e0.mkv","positionMs":0},'
-            '{"title":"e1","path":"/e1.mkv","positionMs":0}]',
-          ),
-        ),
-      );
-
-      // Simulate the exit flush of episode 1 at 42_500ms.
-      const String flushed =
-          '[{"title":"e0","path":"/e0.mkv","positionMs":0},'
-          '{"title":"e1","path":"/e1.mkv","positionMs":42500}]';
-      await repo.updatePlaylistJson('video/playlist/p', flushed);
-
-      expect(
-        (await repo.getByBookUid('video/playlist/p'))!.playlistJson,
-        flushed,
-      );
-    },
-  );
 
   test('clearWatchProgress 清行级四列并把互联 LWW 镜像键盖成「0 @ 现在」', () async {
     final db = FushiDatabase.forTesting(NativeDatabase.memory());
@@ -954,7 +985,9 @@ void main() {
           bookUid: const Value('video/ep02'),
           title: const Value('ep02'),
           videoPath: Value(rootRegistry.toStored(p.join(dir.path, 'ep02.mkv'))),
-          subtitleSource: Value(p.join(dir.path, 'ep01.srt')),
+          subtitleSource: Value<StoredSubtitleSource?>(
+            storedSubtitleSourceOrNull(p.join(dir.path, 'ep01.srt')),
+          ),
         ),
       );
 
@@ -990,16 +1023,18 @@ void main() {
           videoPath: Value(
             rootRegistry.toStored(p.join(dir.path, 'list.m3u8')),
           ),
-          playlistJson: Value(
-            jsonEncode(<Map<String, String>>[
-              <String, String>{
-                'title': 'ep01',
-                'path': p.join(dir.path, 'ep01.mkv'),
-              },
-              <String, String>{
-                'title': 'ep02',
-                'path': p.join(dir.path, 'ep02.mkv'),
-              },
+          playlistJson: Value<List<StoredPlaylistEntry>?>(
+            storedPlaylist(<({String title, String path, int positionMs})>[
+              (
+                title: 'ep01',
+                path: p.join(dir.path, 'ep01.mkv'),
+                positionMs: 0,
+              ),
+              (
+                title: 'ep02',
+                path: p.join(dir.path, 'ep02.mkv'),
+                positionMs: 0,
+              ),
             ]),
           ),
         ),
