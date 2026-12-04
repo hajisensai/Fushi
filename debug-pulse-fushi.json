@@ -1,6 +1,6 @@
 {
  "schema": 1,
- "generatedAt": "2026-12-04T10:41:39Z",
+ "generatedAt": "2026-12-04T10:47:00Z",
  "repo": "hajisensai/Fushi",
  "develop": {
   "sha": "373e36afcaeda89b85f249e02f4c61288d692cb4",
@@ -13,16 +13,44 @@
    "sha": "2b42d8cea8339b633d13462dac3e268c8af47df6",
    "unknown": false,
    "publishedAt": "2026-12-04T10:41:20Z",
+   "testflight": true,
+   "baseSeq": 34813,
+   "prs": [],
+   "direct": [
+    {
+     "sha": "2b42d8cea8339b633d13462dac3e268c8af47df6",
+     "subject": "Merge remote-tracking branch 'origin/fix/hidden-task-hang' into HEAD"
+    }
+   ],
+   "truncated": false,
+   "platforms": {
+    "android": {
+     "state": "building",
+     "url": "https://github.com/hajisensai/Fushi/actions/runs/47308819409"
+    },
+    "windows": {
+     "state": "ok"
+    },
+    "macos": {
+     "state": "ok"
+    },
+    "ios": {
+     "state": "ok"
+    }
+   }
+  },
+  {
+   "seq": 34813,
+   "version": "3.4.2",
+   "sha": "0dde208e448388aeea0e975bb6db07affa879501",
+   "unknown": false,
+   "publishedAt": "2026-12-04T10:46:42Z",
    "testflight": false,
    "baseSeq": 33340,
    "prs": [
     4873
    ],
    "direct": [
-    {
-     "sha": "2b42d8cea8339b633d13462dac3e268c8af47df6",
-     "subject": "Merge remote-tracking branch 'origin/fix/hidden-task-hang' into HEAD"
-    },
     {
      "sha": "772e855e28255f8b91c78f0635533e6d1431b9b5",
      "subject": "Merge remote-tracking branch 'origin/fix/hidden-task-nits' into HEAD"
@@ -679,8 +707,7 @@
    "truncated": false,
    "platforms": {
     "android": {
-     "state": "building",
-     "url": "https://github.com/hajisensai/Fushi/actions/runs/47308819409"
+     "state": "ok"
     },
     "windows": {
      "state": "ok"
@@ -726,9 +753,9 @@
    "version": "3.4.2",
    "sha": "3869996bd39c171cc7cccb739aabe70298b997c7",
    "unknown": false,
-   "publishedAt": "2026-11-29T04:10:29Z",
+   "publishedAt": "2026-11-29T03:13:51Z",
    "testflight": false,
-   "baseSeq": 33327,
+   "baseSeq": 33260,
    "prs": [],
    "direct": [
     {
@@ -738,35 +765,7 @@
     {
      "sha": "f15011508d0128b53b72d9374ac1a51fb76fa5fd",
      "subject": "chore(bugs): settle BUG number collisions on d02b183df"
-    }
-   ],
-   "truncated": false,
-   "platforms": {
-    "android": {
-     "state": "ok"
     },
-    "windows": {
-     "state": "failed",
-     "url": "https://github.com/hajisensai/Fushi/actions/runs/46215499939"
-    },
-    "macos": {
-     "state": "ok"
-    },
-    "ios": {
-     "state": "ok"
-    }
-   }
-  },
-  {
-   "seq": 33327,
-   "version": "3.4.2",
-   "sha": "d02b183df0c33f7a15eb65539d7b20eccd3c92a6",
-   "unknown": false,
-   "publishedAt": "2026-11-29T02:18:33Z",
-   "testflight": false,
-   "baseSeq": 33260,
-   "prs": [],
-   "direct": [
     {
      "sha": "d02b183df0c33f7a15eb65539d7b20eccd3c92a6",
      "subject": "Merge remote-tracking branch 'origin/arch/op-task-identity' into integration/arch-merge-4"
@@ -798,16 +797,16 @@
      "state": "ok"
     },
     "windows": {
-     "state": "built",
-     "url": "https://github.com/hajisensai/Fushi/actions/runs/46212290700"
+     "state": "failed",
+     "url": "https://github.com/hajisensai/Fushi/actions/runs/46215499939"
     },
     "macos": {
-     "state": "built",
-     "url": "https://github.com/hajisensai/Fushi/actions/runs/46212290700"
+     "state": "failed",
+     "url": "https://github.com/hajisensai/Fushi/actions/runs/46215499939"
     },
     "ios": {
-     "state": "built",
-     "url": "https://github.com/hajisensai/Fushi/actions/runs/46212290700"
+     "state": "failed",
+     "url": "https://github.com/hajisensai/Fushi/actions/runs/46215499939"
     }
    }
   }
@@ -837,15 +836,15 @@
     "url": "https://github.com/hajisensai/Fushi/actions/runs/47316617207"
    },
    "windows": {
-    "state": "queued",
+    "state": "building",
     "url": "https://github.com/hajisensai/Fushi/actions/runs/47316617141"
    },
    "macos": {
-    "state": "queued",
+    "state": "building",
     "url": "https://github.com/hajisensai/Fushi/actions/runs/47316617141"
    },
    "ios": {
-    "state": "queued",
+    "state": "building",
     "url": "https://github.com/hajisensai/Fushi/actions/runs/47316617141"
    }
   }
