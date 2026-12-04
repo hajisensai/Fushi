@@ -1440,9 +1440,9 @@ void main() {
         expect(problemsOf(src), isNotEmpty, reason: src);
       }
       for (final String src in <String>[
-        "$psi# \$psi.Arguments = \$x 只是注释\n"
+        '$psi# \$psi.Arguments = \$x 只是注释\n'
             "\$psi.Arguments = 'config alias.x !x' # 注释",
-        "$psi\$psi.Arguments = \"config alias.x !x\"\n"
+        '$psi\$psi.Arguments = "config alias.x !x"\n'
             "\$other.FileName = 'dart'\n\$other.Arguments = \$anything",
       ]) {
         expect(problemsOf(src), isEmpty, reason: src);
@@ -1454,7 +1454,7 @@ void main() {
       // 宁可多红（PR #4848 第五轮集成方拍板）：守卫看不出接收者是断言还是会把
       // 表留下来再改的调用；合法写法是程序名与参数表分开。
       for (final String src in <String>[
-        "void zz(List<List<String>> calls) {\n"
+        'void zz(List<List<String>> calls) {\n'
             "  expect(calls.single, <String>['git', 'status']);\n}",
         "void zz(FakeRunner f) { f.record(<String>['git', 'status']); }",
         "void zz() { log.info(<String>['git', 'status']); }",
