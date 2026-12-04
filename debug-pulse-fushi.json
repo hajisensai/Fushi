@@ -1,12 +1,52 @@
 {
  "schema": 1,
- "generatedAt": "2026-12-04T11:13:58Z",
+ "generatedAt": "2026-12-04T11:50:50Z",
  "repo": "hajisensai/Fushi",
  "develop": {
   "sha": "373e36afcaeda89b85f249e02f4c61288d692cb4",
   "seq": 34857
  },
  "builds": [
+  {
+   "seq": 34857,
+   "version": "3.4.2",
+   "sha": "373e36afcaeda89b85f249e02f4c61288d692cb4",
+   "unknown": false,
+   "publishedAt": "2026-12-04T11:50:31Z",
+   "testflight": true,
+   "baseSeq": 34816,
+   "prs": [],
+   "direct": [
+    {
+     "sha": "373e36afcaeda89b85f249e02f4c61288d692cb4",
+     "subject": "Merge remote-tracking branch 'origin/fix/sched-remote-lock-handoff' into HEAD"
+    },
+    {
+     "sha": "2a8ffefc7507b9e445f5f6beb8c75381d7799360",
+     "subject": "docs(bugs): 登记 BUG-5835 正则账本证据只核一条来源"
+    },
+    {
+     "sha": "9b489ab89f4b518ece2d2a7e5a0b8c7085c8f5bf",
+     "subject": "Merge remote-tracking branch 'origin/fix/regex-ledger-develop' into HEAD"
+    }
+   ],
+   "truncated": false,
+   "platforms": {
+    "android": {
+     "state": "built",
+     "url": "https://github.com/hajisensai/Fushi/actions/runs/47316617207"
+    },
+    "windows": {
+     "state": "ok"
+    },
+    "macos": {
+     "state": "ok"
+    },
+    "ios": {
+     "state": "ok"
+    }
+   }
+  },
   {
    "seq": 34816,
    "version": "3.4.2",
@@ -725,7 +765,7 @@
    "version": "3.4.2",
    "sha": "4753e248eb3ca357d18872de77146357a4ddb38d",
    "unknown": false,
-   "publishedAt": "2026-12-03T05:28:10Z",
+   "publishedAt": "2026-12-03T04:58:15Z",
    "testflight": false,
    "baseSeq": 33329,
    "prs": [
@@ -738,13 +778,13 @@
      "state": "ok"
     },
     "windows": {
-     "state": "ok"
+     "state": "none"
     },
     "macos": {
-     "state": "ok"
+     "state": "none"
     },
     "ios": {
-     "state": "ok"
+     "state": "none"
     }
    }
   },
@@ -811,44 +851,7 @@
    }
   }
  ],
- "pending": {
-  "headSha": "373e36afcaeda89b85f249e02f4c61288d692cb4",
-  "headSeq": 34857,
-  "prs": [],
-  "direct": [
-   {
-    "sha": "373e36afcaeda89b85f249e02f4c61288d692cb4",
-    "subject": "Merge remote-tracking branch 'origin/fix/sched-remote-lock-handoff' into HEAD"
-   },
-   {
-    "sha": "2a8ffefc7507b9e445f5f6beb8c75381d7799360",
-    "subject": "docs(bugs): 登记 BUG-5835 正则账本证据只核一条来源"
-   },
-   {
-    "sha": "9b489ab89f4b518ece2d2a7e5a0b8c7085c8f5bf",
-    "subject": "Merge remote-tracking branch 'origin/fix/regex-ledger-develop' into HEAD"
-   }
-  ],
-  "truncated": false,
-  "platforms": {
-   "android": {
-    "state": "building",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/47316617207"
-   },
-   "windows": {
-    "state": "building",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/47316617141"
-   },
-   "macos": {
-    "state": "building",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/47316617141"
-   },
-   "ios": {
-    "state": "building",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/47316617141"
-   }
-  }
- },
+ "pending": null,
  "prs": {
   "4856": {
    "number": 4856,
