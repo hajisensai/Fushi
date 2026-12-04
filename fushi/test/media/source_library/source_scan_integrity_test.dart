@@ -14,6 +14,7 @@
 // 「SourceLibraryScanner.scan manga source」组里（要用那里的压缩包夹具）。
 
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:drift/drift.dart' show Value;
@@ -274,10 +275,18 @@ void main() {
       _video(otherEp, fill: 9);
       // 库里的原文带 v182 遗留的逐集 positionMs：换路径时条目别的字段原样。
       final List<StoredPlaylistEntry> playlist = StoredPlaylistConverter.decode(
-        '[{"title":"ep09","path":"${rootRegistry.toStored(otherEp).encode()}",'
-        '"positionMs":1},'
-        '{"title":"ep10","path":"${rootRegistry.toStored(oldFile).encode()}",'
-        '"positionMs":2}]',
+        jsonEncode(<Map<String, Object?>>[
+          <String, Object?>{
+            'title': 'ep09',
+            'path': rootRegistry.toStored(otherEp).encode(),
+            'positionMs': 1,
+          },
+          <String, Object?>{
+            'title': 'ep10',
+            'path': rootRegistry.toStored(oldFile).encode(),
+            'positionMs': 2,
+          },
+        ]),
       );
       await db
           .into(db.videoBooks)

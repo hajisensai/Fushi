@@ -2,6 +2,7 @@
 // 按刮削资料把文件（及跟着它走的 sidecar）改成规范名；在做种的文件走引擎改名
 // 保住做种；库里按路径关联的列跟着改；失败整条回滚；可撤销。
 
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:drift/drift.dart' show Value;
@@ -211,13 +212,17 @@ void main() {
       final String b = p.join(Directory.systemTemp.path, 'b.mkv');
       // 另一台设备来源里的一集：本机解析不了，不得被换算成别的值（BUG-5812）。
       final StoredPath elsewhere = StoredPath.inSource(999, 'Show/c.mkv');
-      final String storedB = rootRegistry.toStored(b).encode();
-      final String elsewhereText = elsewhere.encode();
+      // 库内原文（路径按 JSON 转义：Windows 路径里有反斜杠）。
+      String stored(String title, StoredPath path, int positionMs) =>
+          jsonEncode(<String, Object?>{
+            'title': title,
+            'path': path.encode(),
+            'positionMs': positionMs,
+          });
       final List<StoredPlaylistEntry> read = StoredPlaylistConverter.decode(
-        '[{"title":"A","path":"${rootRegistry.toStored(a).encode()}",'
-        '"positionMs":42},'
-        '{"title":"B","path":"$storedB","positionMs":7},'
-        '{"title":"C","path":"$elsewhereText","positionMs":3}]',
+        '[${stored('A', rootRegistry.toStored(a), 42)},'
+        '${stored('B', rootRegistry.toStored(b), 7)},'
+        '${stored('C', elsewhere, 3)}]',
       );
       final List<StoredPlaylistEntry> next = remapPlaylist(
         read,
@@ -229,9 +234,9 @@ void main() {
       expect(next[2].path, elsewhere);
       expect(
         StoredPlaylistConverter.encode(next),
-        '[{"title":"A","path":"${next[0].path.encode()}","positionMs":42},'
-        '{"title":"B","path":"$storedB","positionMs":7},'
-        '{"title":"C","path":"$elsewhereText","positionMs":3}]',
+        '[${stored('A', next[0].path, 42)},'
+        '${stored('B', rootRegistry.toStored(b), 7)},'
+        '${stored('C', elsewhere, 3)}]',
       );
       expect(
         remapPlaylist(<StoredPlaylistEntry>[
